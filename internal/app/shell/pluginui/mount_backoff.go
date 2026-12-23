@@ -228,6 +228,10 @@ func (m *Manager) EnsureDeclarativeSurfaceMounted(pluginID, generation, slotID, 
 		if scheduleGrace {
 			m.scheduleNativeSlotGrace(surfaceID, mountSeq)
 		}
+		if kind == pluginapi.UISlotWelcomeLine && shouldInvalidate && cleanGen != "" {
+			// 欢迎语推送已落入展示缓存，短暂宽限后主动释放挂载计数，允许 onDemand 插件正常空闲退出。
+			m.scheduleWelcomeLineUnmount(pluginID, cleanGen, surfaceID, mountSeq)
+		}
 		if shouldInvalidate && m.lifeCtx.Err() == nil {
 			m.invalidate()
 		}

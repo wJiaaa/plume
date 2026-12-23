@@ -1,6 +1,5 @@
 // collab_plugins_flow_test.go 验证内置协作插件总装注册、设置页呈现、协作工具热启停、
-// plume.review 对 plume.subagents delegate 工具的动态发现与降级、/btw 与 /review 斜杠命令全链路接线，
-// 以及动态右侧面板（AgentsPanel / SideChatPanel）与双会话分屏（split-view）共存。
+// /btw 斜杠命令与会话受限命令全链路接线，以及动态右侧面板（AgentsPanel / SideChatPanel）与双会话分屏（split-view）共存。
 package shell
 
 import (
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatcomposer "plume/internal/app/chat/composer"
 	"plume/internal/app/state"
@@ -53,9 +51,9 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 				ready[e.ID] = true
 			}
 		}
-		return ready["plume.review"] && ready["plume.sessions"] &&
+		return ready["plume.sessions"] &&
 			ready["plume.subagents"] && ready["plume.side-chat"] && ready["plume.spawn-session"] &&
-			ready["plume.pull-requests"] && ready["plume.image"] &&
+			ready["plume.image"] &&
 			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"]
 	})
 	drainHarnessUpdates(h)
@@ -66,17 +64,15 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 13 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 11 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
 		"plume.usage",
-		"plume.review",
 		"plume.sessions",
 		"plume.worktree",
 		"plume.spawn-session",
 		"plume.side-chat",
 		"plume.subagents",
-		"plume.pull-requests",
 		"plume.image",
 		"plume.browser",
 		"plume.preview",
@@ -126,7 +122,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h.app.Signals.Notify()
 	h.settle()
 
-	// 3. 校验全部 15 个纯契约协作工具均注册至 a.RT.Agent.Registry()，且会话级过滤器严格区分顶层与子会话资格。
+	// 3. 校验全部 14 个纯契约协作工具均注册至 a.RT.Agent.Registry()，且会话级过滤器严格区分顶层与子会话资格。
 	top := seedTestSession(t, h, "顶层主会话", nil)
 	sideChild, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{
 		ParentID: top.ID,
@@ -143,16 +139,15 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.subagents/task", "plume.subagents/stop_subagent",
 		"plume.spawn-session/spawn_session", "plume.spawn-session/hand_off_to_session", "plume.spawn-session/dismiss_task", "plume.spawn-session/archive_session",
 		"plume.sessions/list_sessions", "plume.sessions/read_session", "plume.sessions/send_message",
-		"plume.review/review_brief",
 	}
 	sideOnlyTools := []string{
 		"plume.side-chat/read_main_chat", "plume.side-chat/control_main", "plume.side-chat/dispatch_task", "plume.side-chat/send_to_session",
 	}
-	all15 := append(append([]string{}, topTools...), append(sideOnlyTools, "plume.subagents/yield")...)
-	if len(all15) != 15 {
-		t.Fatalf("协作工具期望 15 个，实际清单=%d", len(all15))
+	all14 := append(append([]string{}, topTools...), append(sideOnlyTools, "plume.subagents/yield")...)
+	if len(all14) != 14 {
+		t.Fatalf("协作工具期望 14 个，实际清单=%d", len(all14))
 	}
-	for _, name := range all15 {
+	for _, name := range all14 {
 		if _, ok := agentReg.Lookup(name); !ok {
 			t.Fatalf("a.RT.Agent.Registry() 缺少已注册协作工具 %q", name)
 		}
@@ -179,7 +174,6 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		{"plume.side-chat", sideChild.ID, "plume.side-chat/read_main_chat"},
 		{"plume.spawn-session", top.ID, "plume.spawn-session/spawn_session"},
 		{"plume.sessions", top.ID, "plume.sessions/send_message"},
-		{"plume.review", top.ID, "plume.review/review_brief"},
 	}
 	for _, tc := range toggleChecks {
 		if err := h.app.actions.SetPluginEnabled(tc.pluginID, false); err != nil {
@@ -203,73 +197,7 @@ func TestCollabBuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	}
 }
 
-func TestCollabReviewDynamicDelegateDiscoveryAndDegradation(t *testing.T) {
-	h := newSplitE2EHarness(t)
-	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	s1 := seedTestSession(t, h, "代码审阅会话", nil)
-	h.app.sessions.OpenSession(s1.ID)
-	waitSessionLoaded(t, h, s1.ID)
-
-	execReview := func(args string) pluginapi.CommandExecResponse {
-		t.Helper()
-		type cmdRes struct {
-			resp pluginapi.CommandExecResponse
-			err  error
-		}
-		ch := make(chan cmdRes, 1)
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			resp, _, err := pluginRT.CommandHub().Execute(ctx, "/review", args, s1.ID, h.app.SessionCWD(s1.ID))
-			ch <- cmdRes{resp: resp, err: err}
-		}()
-		var got cmdRes
-		h.applyUntil("执行纯契约 /review 命令", func() bool {
-			select {
-			case got = <-ch:
-				return true
-			default:
-				return false
-			}
-		})
-		if got.err != nil {
-			t.Fatalf("执行 /review %q 失败: %v", args, got.err)
-		}
-		return got.resp
-	}
-
-	// 1. plume.subagents 启用时：/review 应经 tools.list 动态发现 Kind=="delegate" 的 task 工具（绝非 stop_subagent）。
-	resEnabled := execReview("HEAD~1 --effort high")
-	if !resEnabled.Handled || strings.TrimSpace(resEnabled.Prompt) == "" {
-		t.Fatalf("启用 subagents 时 /review 应返回审阅编排提示词，got=%+v", resEnabled)
-	}
-	if !strings.Contains(resEnabled.Prompt, "Delegated via `plume.subagents/task`") || !strings.Contains(resEnabled.Prompt, "`review_brief`") {
-		t.Fatalf("启用 subagents 时 /review 应动态发现 task delegate 工具并引用 review_brief，实际提示词：\n%s", resEnabled.Prompt)
-	}
-	if strings.Contains(resEnabled.Prompt, "stop_subagent") {
-		t.Fatalf("/review 不得误将控制工具 stop_subagent 识别为 delegate 主工具：\n%s", resEnabled.Prompt)
-	}
-
-	// 2. 热停用 plume.subagents 后：对齐 Electron 策略，/review 拒绝单会话自审并引导开启子智能体，不发送伪审阅提示词。
-	if err := h.app.actions.SetPluginEnabled("plume.subagents", false); err != nil {
-		t.Fatalf("停用 plume.subagents 失败: %v", err)
-	}
-	resDisabled := execReview("HEAD~1 --effort high")
-	if !resDisabled.Handled || strings.TrimSpace(resDisabled.Prompt) != "" || strings.TrimSpace(resDisabled.Output) == "" {
-		t.Fatalf("停用 subagents 后 /review 不应返回审阅提示词而应给出开启引导，got=%+v", resDisabled)
-	}
-
-	// 3. 重新启用 plume.subagents 后立即恢复 delegate 动态发现。
-	if err := h.app.actions.SetPluginEnabled("plume.subagents", true); err != nil {
-		t.Fatalf("重启用 plume.subagents 失败: %v", err)
-	}
-	resReenabled := execReview("HEAD~1 --effort medium")
-	if !resReenabled.Handled || !strings.Contains(resReenabled.Prompt, "Delegated via `plume.subagents/task`") {
-		t.Fatalf("重启用 subagents 后 /review 应重新发现 task 工具，got=%+v", resReenabled)
-	}
-}
-
-func TestCollabSlashCommandsBtwAndReviewEndToEnd(t *testing.T) {
+func TestCollabSlashCommandsBtwEndToEnd(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)
 	m := locales.In("zh-Hans")
@@ -290,21 +218,9 @@ func TestCollabSlashCommandsBtwAndReviewEndToEnd(t *testing.T) {
 		return false
 	}
 
-	// 1. /btw 与 /review 均可在斜杠补全菜单中被发现，且随插件热停用实时隐藏。
-	h.applyUntil("外部纯契约命令 /btw 与 /review 进入斜杠补全菜单", func() bool {
-		return hasSlashItem("btw", "/btw") && hasSlashItem("rev", "/review")
-	})
-	if err := h.app.actions.SetPluginEnabled("plume.review", false); err != nil {
-		t.Fatal(err)
-	}
-	h.applyUntil("停用 plume.review 后斜杠补全菜单隐藏 /review", func() bool {
-		return !hasSlashItem("rev", "/review")
-	})
-	if err := h.app.actions.SetPluginEnabled("plume.review", true); err != nil {
-		t.Fatal(err)
-	}
-	h.applyUntil("重启用 plume.review 后斜杠补全菜单恢复 /review", func() bool {
-		return hasSlashItem("rev", "/review")
+	// 1. /btw 可在斜杠补全菜单中被发现，且随插件热停用实时隐藏。
+	h.applyUntil("外部纯契约命令 /btw 进入斜杠补全菜单", func() bool {
+		return hasSlashItem("btw", "/btw")
 	})
 	if err := h.app.actions.SetPluginEnabled("plume.side-chat", false); err != nil {
 		t.Fatal(err)
@@ -362,10 +278,7 @@ func TestCollabSessionGatedSlashCommandsHiddenAndBlockedOnBlankChat(t *testing.T
 		return false
 	}
 
-	// 1. 冷启动空白新对话：/review 可见，侧聊与子 Agent 命令在斜杠补全与 Cmd+K 均隐藏。
-	h.applyUntil("空白新对话 /review 进入斜杠补全菜单", func() bool {
-		return hasSlashItem("rev", "/review")
-	})
+	// 1. 冷启动空白新对话：侧聊与子 Agent 命令在斜杠补全与 Cmd+K 均隐藏。
 	for _, pair := range [][2]string{
 		{"side", "/side"},
 		{"btw", "/btw"},

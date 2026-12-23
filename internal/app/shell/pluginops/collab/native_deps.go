@@ -1,4 +1,4 @@
-// native_deps.go 承载协作类内置原生视图（V04–V14 及 V13b）的薄 Deps 工厂、共享模型选择器与设置/实时态聚合。
+// native_deps.go 承载协作类内置原生视图（V05–V14 及 V13b）的薄 Deps 工厂、共享模型选择器与设置/实时态聚合。
 package collab
 
 import (
@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	viewsreview "plume/internal/app/pluginviews/collab/review"
 	viewssessions "plume/internal/app/pluginviews/collab/sessions"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
@@ -361,20 +360,6 @@ func (h *Host) ResolveSpawnThinking(sessionID, modelID string) viewsspawn.ModelT
 	return info
 }
 
-// PreviewFileFunc 构造供 V04 review 简报卡片使用的受控文件预览回调。
-func (h *Host) PreviewFileFunc(v pluginsurface.View) func(sessionID, relPath string) error {
-	return func(sessionID, relPath string) error {
-		if h == nil || h.deps.ResolveFilePreviewPath == nil || h.deps.OpenFilePreview == nil {
-			return errors.New("file preview unavailable")
-		}
-		resolved, err := h.deps.ResolveFilePreviewPath(cmp.Or(strings.TrimSpace(sessionID), strings.TrimSpace(v.SessionID)), relPath)
-		if err == nil {
-			h.deps.OpenFilePreview(resolved)
-		}
-		return err
-	}
-}
-
 // OpenSession 须在 UI 主线程调用：校验目标会话存在后原地切焦或在分屏窗格打开。
 func (h *Host) OpenSession(targetSessionID string, split bool) error {
 	sid := strings.TrimSpace(targetSessionID)
@@ -506,11 +491,6 @@ func (h *Host) SubagentChildLiveMeta(childSessionID string) viewssubagents.Child
 		CurrentActivity: meta.CurrentActivity,
 		Writing:         meta.Writing,
 	}
-}
-
-// NewReviewViewDeps 为 V04 plume.review 审阅简报卡片构造宿主依赖。
-func (h *Host) NewReviewViewDeps(v pluginsurface.View) viewsreview.Deps {
-	return viewsreview.Deps{Preview: h.PreviewFileFunc(v)}
 }
 
 // NewSessionsViewDeps 为 V05 plume.sessions 发信回执卡片构造宿主依赖。

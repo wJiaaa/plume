@@ -22,7 +22,6 @@ import (
 // 透明转导出 state/workflow 开始页状态与跨插件纯数据摘要类型，保持单包 ≤ 20 生产文件红线。
 type (
 	StartPaneState          = statewf.StartPaneState
-	StartPanePRItem         = statewf.StartPanePRItem
 	StartPaneSubagentItem   = statewf.StartPaneSubagentItem
 	StartPanePreviewItem    = statewf.StartPanePreviewItem
 	StartPaneImageItem      = statewf.StartPaneImageItem

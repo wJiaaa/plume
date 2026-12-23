@@ -12,7 +12,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/infra/locales"
-	domainpr "plume/internal/plugin/builtin/vcs/pullrequests"
 )
 
 func hasShellStatusRole(tt *ui.Tester) bool {
@@ -43,7 +42,7 @@ func dumpRailSwitchShot(t *testing.T, h *harness, name string) {
 	}
 }
 
-func TestRailPageSwitchPullRequestsAndGalleryNoSkeletonFlicker(t *testing.T) {
+func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "zh-Hans")
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)
@@ -52,9 +51,9 @@ func TestRailPageSwitchPullRequestsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	h.app.Prefs.Theme = "dark"
 	h.app.Prefs.ReduceMotion = "off"
 
-	prPageID := "ext:" + domainpr.PluginID + ":" + domainpr.RailPageID
+	botsPageID := "ext:plume.bots:bots"
 	galleryPageID := "ext:plume.image:gallery"
-	h.app.Prefs.SetSidebarTopNav([]string{"home", prPageID, galleryPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{"home", botsPageID, galleryPageID})
 	h.notifyAll()
 	h.tester.SetDark(true)
 	h.tester.Resize(1280, 760)
@@ -63,19 +62,19 @@ func TestRailPageSwitchPullRequestsAndGalleryNoSkeletonFlicker(t *testing.T) {
 
 	m := locales.In("zh-Hans")
 
-	// 1. 首次切入「拉取请求」（未连接账号空态），等待本地 RPC 落定。
-	if err := h.tester.Click("拉取请求"); err != nil {
-		t.Fatalf("点击顶部导航「拉取请求」失败: %v", err)
+	// 1. 首次切入「拍档」（无拍档空态），等待本地 RPC 落定。
+	if err := h.tester.Click("拍档"); err != nil {
+		t.Fatalf("点击顶部导航「拍档」失败: %v", err)
 	}
-	h.applyUntil("首次切入拉取请求并呈现未连接账号空态", func() bool {
+	h.applyUntil("首次切入拍档并呈现空态", func() bool {
 		h.tester.Frame()
-		return h.app.MainWindow().ActivePluginRailPage == prPageID &&
-			h.tester.HasText(m.PrEmptyNoAccountsTitle())
+		return h.app.MainWindow().ActivePluginRailPage == botsPageID &&
+			h.tester.HasText(m.BotsEmptyTitle())
 	})
 	h.settle()
-	dumpRailSwitchShot(t, h, "01_pr_steady")
+	dumpRailSwitchShot(t, h, "01_bots_steady")
 
-	// 2. 从「拉取请求」切到「画廊」：本地快加载不得在任何过渡帧出现骨架屏或重影。
+	// 2. 从「拍档」切到「画廊」：本地快加载不得在任何过渡帧出现骨架屏或重影。
 	if err := h.tester.Click("画廊"); err != nil {
 		t.Fatalf("点击顶部导航「画廊」失败: %v", err)
 	}
@@ -97,30 +96,37 @@ func TestRailPageSwitchPullRequestsAndGalleryNoSkeletonFlicker(t *testing.T) {
 		t.Fatal("画廊页落定后不得残留骨架屏")
 	}
 
-	// 3. 离开 PR 超过 200ms（侧栏退场已卸载、prWorkspaces 已释放）后再切回「拉取请求」：
-	// 必须命中宿主 ViewCache，首帧即呈现缓存空态，且过渡全程零骨架屏重播。
-	if err := h.tester.Click("拉取请求"); err != nil {
-		t.Fatalf("切回顶部导航「拉取请求」失败: %v", err)
+	// 3. 离开「拍档」后再切回：首帧即渲染拍档侧栏且绝不重播骨架屏，25 帧过渡全程零骨架并稳定收敛至空态。
+	if err := h.tester.Click("拍档"); err != nil {
+		t.Fatalf("切回顶部导航「拍档」失败: %v", err)
 	}
 	h.tester.Frame()
 	if hasShellStatusRole(h.tester) {
-		t.Fatal("切回已访问过的拉取请求页首帧绝不得重播骨架屏")
+		t.Fatal("切回已访问过的拍档页首帧绝不得重播骨架屏")
 	}
-	if !h.tester.HasText(m.PrEmptyNoAccountsTitle()) {
-		t.Fatalf("切回拉取请求页首帧应命中宿主 ViewCache 直接展示空态，texts=%v", h.tester.Texts())
+	if !h.tester.HasText(m.BotsNewAgent()) {
+		t.Fatalf("切回拍档页首帧应即刻展示拍档侧栏入口，texts=%v", h.tester.Texts())
 	}
-	dumpRailSwitchShot(t, h, "03_back_to_pr_f00")
+	dumpRailSwitchShot(t, h, "03_back_to_bots_f00")
 	for i := 1; i <= 25; i++ {
 		h.tester.Advance(16 * time.Millisecond)
 		if hasShellStatusRole(h.tester) {
-			t.Fatalf("切回拉取请求页第 %d 帧绝不得出现骨架屏重播", i)
+			t.Fatalf("切回拍档页第 %d 帧绝不得出现骨架屏重播", i)
 		}
 		if i == 2 || i == 5 || i == 18 {
-			dumpRailSwitchShot(t, h, fmt.Sprintf("03_back_to_pr_f%02d", i))
+			dumpRailSwitchShot(t, h, fmt.Sprintf("03_back_to_bots_f%02d", i))
 		}
 	}
+	h.applyUntil("切回拍档页收敛至空态", func() bool {
+		h.tester.Frame()
+		return h.app.MainWindow().ActivePluginRailPage == botsPageID &&
+			h.tester.HasText(m.BotsEmptyTitle())
+	})
 	h.settle()
+	if hasShellStatusRole(h.tester) {
+		t.Fatal("切回拍档页收敛后不得残留骨架屏")
+	}
 	if h.tester.Animating() {
-		t.Fatal("切回拉取请求页收敛后应严格 0fps 停钟")
+		t.Fatal("切回拍档页收敛后应严格 0fps 停钟")
 	}
 }

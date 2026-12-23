@@ -54,7 +54,7 @@ from bg_driver import (  # noqa: E402
 )
 
 
-# 全部 26 个已静态登记的内置原生视图入口（V01–V25 不含已迁至市场的定时任务 + V15b PR 侧栏 + V13b subagent-delivery）。
+# 内置原生视图入口清单（原定时任务与拉取请求已迁至官方市场插件）。
 BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V01", "plugin_id": "plume.worktree", "slot": "composer_chip", "slot_id": "worktree_chip", "web_slot": False},
     {"id": "V02", "plugin_id": "plume.worktree", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
@@ -70,9 +70,6 @@ BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V13", "plugin_id": "plume.subagents", "slot": "tool_card", "slot_id": "subagent-task-card", "web_slot": False},
     {"id": "V13b", "plugin_id": "plume.subagents", "slot": "agent_delivery", "slot_id": "subagent-delivery", "web_slot": False},
     {"id": "V14", "plugin_id": "plume.subagents", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
-    {"id": "V15", "plugin_id": "plume.pull-requests", "slot": "page", "slot_id": "pull-requests", "web_slot": False},
-    {"id": "V15b", "plugin_id": "plume.pull-requests", "slot": "page_sidebar", "slot_id": "pull-requests-sidebar", "web_slot": False},
-    {"id": "V16", "plugin_id": "plume.pull-requests", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
     {"id": "V17", "plugin_id": "plume.image", "slot": "page", "slot_id": "gallery", "web_slot": False},
     {"id": "V18", "plugin_id": "plume.image", "slot": "tool_card", "slot_id": "image-card", "web_slot": False},
     {"id": "V21", "plugin_id": "plume.preview", "slot": "tool_card", "slot_id": "preview-card", "web_slot": True},
@@ -263,7 +260,6 @@ class IsolatedTestServices:
         self.origin_a_port: int = 0
         self.origin_b_port: int = 0
         self.origin_c_port: int = 0
-        self.pr_mock_port: int = 0
         self.llm_mock_port: int = 0
 
     @property
@@ -281,10 +277,6 @@ class IsolatedTestServices:
         return f"http://localhost:{self.origin_c_port}"
 
     @property
-    def pr_base_url(self) -> str:
-        return f"http://127.0.0.1:{self.pr_mock_port}"
-
-    @property
     def llm_base_url(self) -> str:
         return f"http://127.0.0.1:{self.llm_mock_port}"
 
@@ -292,7 +284,6 @@ class IsolatedTestServices:
         self.origin_b_port = self._start_origin_b()
         self.origin_c_port = self._start_origin_c()
         self.origin_a_port = self._start_origin_a()
-        self.pr_mock_port = self._start_pr_mock()
         self.llm_mock_port = self._start_llm_mock()
 
     def stop(self) -> None:
@@ -485,54 +476,6 @@ class IsolatedTestServices:
                 self.wfile.write(body)
 
         return self._start_http(OriginCHandler)
-
-    def _start_pr_mock(self) -> int:
-        audit = self.audit
-
-        class PRMockHandler(http.server.BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: Any) -> None:
-                return
-
-            def _send_json(self, code: int, obj: Any) -> None:
-                raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-                self.send_response(code)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
-
-            def do_GET(self) -> None:
-                parsed = urllib.parse.urlparse(self.path)
-                audit.record("pr_mock", "GET", parsed.path, query=parsed.query)
-                if parsed.path.endswith("/user"):
-                    self._send_json(200, {"login": "e2e-reviewer", "name": "E2E Reviewer"})
-                elif "search/issues" in parsed.path:
-                    self._send_json(
-                        200,
-                        {
-                            "total_count": 1,
-                            "items": [
-                                {
-                                    "number": 42,
-                                    "title": "feat(e2e): synthetic PR fixture",
-                                    "state": "open",
-                                    "html_url": f"http://127.0.0.1:{self.server.server_address[1]}/acme/plume/pull/42",
-                                    "repository_url": f"http://127.0.0.1:{self.server.server_address[1]}/api/v3/repos/acme/plume",
-                                    "user": {"login": "e2e-author"},
-                                    "updated_at": "2026-12-14T10:00:00Z",
-                                }
-                            ],
-                        },
-                    )
-                else:
-                    self._send_json(200, {"ok": True})
-
-            def do_POST(self) -> None:
-                parsed = urllib.parse.urlparse(self.path)
-                audit.record("pr_mock", "POST", parsed.path)
-                self._send_json(201, {"id": 9001, "body": "recorded"})
-
-        return self._start_http(PRMockHandler)
 
     def _start_llm_mock(self) -> int:
         audit = self.audit
@@ -894,7 +837,7 @@ def seed_isolated_environment(
     now_ms = int(time.time() * 1000)
 
     # 2. 写基础偏好、项目列表与本地无密钥 Mock LLM Provider。
-    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏呈现 pull-requests / gallery。
+    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏呈现 gallery。
     prefs = {
         "onboardingCompleted": True,
         "theme": "light",
@@ -1075,27 +1018,6 @@ def seed_isolated_environment(
         "plume.side-chat",
         {
             "settings": {"defaultModelId": "", "confirmCloseTab": True},
-        },
-    )
-    write_plugin_store(
-        "plume.pull-requests",
-        {
-            "accounts": {
-                "version": 1,
-                "accounts": [
-                    {
-                        "id": "acct-e2e-gh",
-                        "platform": "github",
-                        "baseUrl": services.pr_base_url,
-                        "label": "E2E Local Forge",
-                        "username": "e2e-reviewer",
-                        "displayName": "E2E Reviewer",
-                        "enabled": True,
-                        "createdAt": iso_now,
-                        "updatedAt": iso_now,
-                    }
-                ],
-            }
         },
     )
 
@@ -2648,158 +2570,6 @@ def run_views_suite(
 
     record_view("V14", "subagents settings role catalog", v14_pos, "empty role save validation & Escape close", v14_neg)
 
-    # --- V15 & V15b: vcs/pullrequests page + page_sidebar ---
-    def v15b_pos() -> dict[str, Any]:
-        # 优先点击出厂默认侧栏上的 pull-requests 入口；若侧栏未固定则回退通过设置手势打开。
-        pr_rail = next(
-            (
-                n
-                for n in ui_h.nodes()
-                if str(n.get("role") or "") == "button"
-                and (str(n.get("key") or "").startswith("topnav-") or str(n.get("key") or "").startswith("shortcut-"))
-                and "plume.pull-requests" in str(n.get("key") or "")
-            ),
-            None,
-        )
-        opened_via = "sidebar"
-        if pr_rail is not None:
-            ui_h.click(pr_rail)
-            ui_h.tick_animation(0.35)
-        else:
-            opened_via = "settings_open_page_gesture"
-            ui_h.open_settings_section(("代码托管", "Code hosting", "Code Hosting"), nav_key="snav-hosting")
-            open_btn = ui_h.wait_for(
-                "PR settings open-page button",
-                5.0,
-                lambda: ui_h.find(keys=("pr-settings-open-page-btn",)),
-            )
-            ui_h.click(open_btn)
-            ui_h.tick_animation(0.35)
-            ui_h.close_settings()
-        sidebar = ui_h.wait_for(
-            "V15b PR sidebar controls",
-            6.0,
-            lambda: ui_h.find(keys=("pr-refresh-btn", "pr-search-input", "pr-list-scroll")),
-        )
-        return {"sidebar_key": sidebar.get("key"), "opened_via": opened_via, "mounted": True}
-
-    def v15b_neg() -> dict[str, Any]:
-        search = ui_h.wait_for(
-            "V15b PR search input",
-            5.0,
-            lambda: ui_h.find(keys=("pr-search-input",)) or ui_h.find(role="textField", key_contains=("pr-side", "search")),
-        )
-        ui_h.set_text(search, "__no_match_pr_9999__")
-        ui_h.wait_for(
-            "V15b PR search filtered out synthetic PR",
-            5.0,
-            lambda: ui_h.find(contains=("feat(e2e): synthetic PR fixture",)) is None,
-        )
-        ui_h.set_text(search, "")
-        return {"unmatched_search_graceful": True}
-
-    record_view("V15b", "PR sidebar single-column mount", v15b_pos, "PR sidebar unmatched search boundary", v15b_neg)
-
-    def v15_pos() -> dict[str, Any]:
-        page = ui_h.wait_for(
-            "V15 PR detail/empty stage",
-            5.0,
-            lambda: ui_h.find(key_prefixes=("pr-detail-",)),
-        )
-        return {"pr_page_mounted": page is not None, "stage_key": page.get("key")}
-
-    def v15_neg() -> dict[str, Any]:
-        home_btn = ui_h.wait_for(
-            "V15 home nav button",
-            5.0,
-            lambda: ui_h.find(keys=("topnav-home-btn",)) or ui_h.find(labels=("主页", "Home")),
-        )
-        ui_h.click(home_btn)
-        ui_h.tick_animation(0.25)
-        pr_page_gone = ui_h.wait_for(
-            "V15 PR page unmounted",
-            5.0,
-            lambda: ui_h.find(key_prefixes=("pr-detail-",)) is None,
-        )
-        pr_sidebar_gone = ui_h.wait_for(
-            "V15 PR sidebar unmounted",
-            5.0,
-            lambda: ui_h.find(keys=("pr-refresh-btn", "pr-list-scroll")) is None,
-        )
-        return {
-            "pr_page_unmounted": bool(pr_page_gone),
-            "pr_sidebar_unmounted": bool(pr_sidebar_gone),
-        }
-
-    record_view("V15", "PR main workspace stage mount", v15_pos, "PR page & sidebar unmount cleanly", v15_neg)
-
-    # --- V16: vcs/pullrequests native_settings ---
-    def v16_pos() -> dict[str, Any]:
-        ui_h.open_settings_section(("代码托管", "Code hosting", "Code Hosting"), nav_key="snav-hosting")
-        # 防回归断言：确认设置左栏不再出现重复的 snav-ext-settings:plume.pull-requests 项。
-        dup_nav = ui_h.find(keys=("snav-ext-settings:plume.pull-requests",))
-        if dup_nav is not None:
-            raise AssertionError(f"duplicate pull-requests settings nav item detected: {dup_nav}")
-        ctrl = ui_h.wait_for(
-            "V16 PR settings controls",
-            5.0,
-            lambda: ui_h.find(keys=("pr-settings-open-page-btn", "pr-acct-card-acct-e2e-gh", "pr-acct-sw-acct-e2e-gh")),
-        )
-        acct = ui_h.wait_for(
-            "V16 seeded PR account visible",
-            5.0,
-            lambda: ui_h.find(key_prefixes=("pr-acct-card-",), contains=("E2E Local Forge", "e2e-reviewer")),
-        )
-        return {
-            "settings_control_key": ctrl.get("key"),
-            "seeded_account_visible": acct is not None,
-            "no_duplicate_hosting_nav": True,
-        }
-
-    def v16_neg() -> dict[str, Any]:
-        add_btn = ui_h.wait_for(
-            "V16 PR add account button",
-            5.0,
-            lambda: ui_h.find(keys=("pr-settings-add-btn",)) or ui_h.find(labels=("添加账号", "Add account")),
-        )
-        ui_h.click(add_btn)
-        ui_h.tick_animation(0.25)
-        ui_h.wait_for("V16 PR account editor dialog", 5.0, lambda: ui_h.find(keys=("pr-acct-ed-dialog",)))
-        save_btn = ui_h.wait_for(
-            "V16 PR account save button",
-            5.0,
-            lambda: ui_h.find(keys=("pr-ed-save",)) or ui_h.find(labels=("验证并保存", "保存", "Save", "Verify")),
-        )
-        ui_h.click(save_btn)
-        ui_h.tick_animation(0.25)
-        err_node = ui_h.wait_for(
-            "V16 empty PAT validation error",
-            5.0,
-            lambda: ui_h.find(contains=("请填写个人访问令牌", "PAT", "token", "Token")),
-        )
-        if ui_h.find(keys=("pr-acct-ed-dialog",)) is None:
-            raise AssertionError("V16 PR account dialog closed despite empty token")
-        cancel = ui_h.wait_for(
-            "V16 PR account editor cancel button",
-            5.0,
-            lambda: ui_h.find(keys=("pr-ed-cancel",)) or ui_h.find(labels=("取消", "Cancel")),
-        )
-        ui_h.click(cancel)
-        ui_h.tick_animation(0.25)
-        ui_h.wait_for("V16 PR account dialog closed", 5.0, lambda: ui_h.find(keys=("pr-acct-ed-dialog",)) is None)
-        ui_h.close_settings()
-        unmounted = ui_h.wait_for(
-            "V16 PR settings unmounted",
-            5.0,
-            lambda: ui_h.find(keys=("pr-settings-open-page-btn", "pr-acct-card-acct-e2e-gh")) is None,
-        )
-        return {
-            "empty_token_validation_shown": err_node is not None,
-            "empty_token_rejected_and_closed": bool(unmounted),
-        }
-
-    record_view("V16", "PR accounts list & zero token echo", v16_pos, "add account empty token validation & cancel", v16_neg)
-
     # --- V17: ops/image page (gallery) ---
     def v17_pos() -> dict[str, Any]:
         ui_h.open_rail_page(("画廊", "Gallery", "图片"), slot_key_contains="plume.image")
@@ -3247,22 +3017,14 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError(f"Usage refresh button did not switch to English: {en_refresh}")
         f_en = ui_h.snap("matrix_locale_en")
 
-        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下 pull-requests 与 gallery 侧栏入口均存在、非空且零中文残留！
+        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下 gallery 侧栏入口存在、非空且零中文残留！
         ui_h.close_settings()
-        en_pr = ui_h.wait_for(
-            "T07 English pull-requests rail button",
-            5.0,
-            lambda: ui_h.find(keys=("topnav-ext:plume.pull-requests:pull-requests-btn",)),
-        )
         en_gallery = ui_h.wait_for(
             "T07 English gallery rail button",
             5.0,
             lambda: ui_h.find(keys=("shortcut-ext:plume.image:gallery-btn",)),
         )
-        en_pr_label = str(en_pr.get("label") or "").strip()
         en_gallery_label = str(en_gallery.get("label") or "").strip()
-        if not en_pr_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_pr_label):
-            raise AssertionError(f"pull-requests rail button empty or kept Chinese in English locale: {en_pr!r}")
         if not en_gallery_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_gallery_label):
             raise AssertionError(f"gallery rail button empty or kept Chinese in English locale: {en_gallery!r}")
 
@@ -3275,7 +3037,6 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError("locale switch frame hash unchanged")
         return {
             "en_usage_refreshed": en_usage_ok,
-            "en_pr_label": en_pr_label,
             "en_gallery_label": en_gallery_label,
             "en_rail_labels_zero_cjk": True,
             "zh_sha": f_zh["sha256"],
@@ -4162,11 +3923,11 @@ def run_preview_suite(
             ui_h.click(toggle)
             ui_h.tick_animation(0.35)
 
-        ui_h.open_rail_page(("拉取请求", "Pull Requests"), slot_key_contains="plume.pull-requests")
+        ui_h.open_rail_page(("画廊", "Gallery", "图片"), slot_key_contains="plume.image")
         ui_h.wait_for(
-            "pr-page zero webview check",
+            "gallery-page zero webview check",
             5.0,
-            lambda: ui_h.find(keys=("pr-refresh-btn", "pr-list-scroll")),
+            lambda: ui_h.find(keys=("gallery-heading", "gallery-search-input")),
         )
         ui_h.wait_for("T09 native business page webview count == 0", 5.0, lambda: ui_h.webview_count() == 0)
         wv_on_native = ui_h.webview_count()
@@ -4323,7 +4084,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             "origin_a": services.origin_a,
             "origin_b": services.origin_b,
             "origin_c": services.origin_c,
-            "pr_mock": services.pr_base_url,
             "llm_mock": services.llm_base_url,
         }
 

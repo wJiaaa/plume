@@ -595,3 +595,22 @@ func (h *Host) SendStateSync(ctx context.Context, pluginID string, body pluginap
 	}
 	return inst.transport.SendStateSync(ctx, body)
 }
+
+// EnsureReady 按需唤醒指定已启用插件并完成 v2 握手，返回活跃实例代际标签；已就绪时直接复用不重启。
+func (h *Host) EnsureReady(ctx context.Context, pluginID string) (string, error) {
+	ep, inst, _, cancel, isProbe, err := h.prepareReadyPluginCall(ctx, pluginID, defaultUIRPCTimeoutMs)
+	if err != nil {
+		return "", err
+	}
+	defer cancel()
+	ep.recordCallSuccess(isProbe)
+	return inst.instanceGenTag, nil
+}
+
+// WakeAndSendStateSync 向指定已启用插件投递 state.sync 通知；若插件处于休眠态则先单飞按需冷启动再投递，并刷新业务活跃时间。
+func (h *Host) WakeAndSendStateSync(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error {
+	_, err := dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, defaultUIRPCTimeoutMs, "sync", func(c context.Context, inst *runningInstance) (struct{}, error) {
+		return struct{}{}, inst.transport.SendStateSync(c, body)
+	})
+	return err
+}

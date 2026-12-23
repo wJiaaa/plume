@@ -1,4 +1,4 @@
-// clients_views_device_test.go 验证 MediaClient.List/ListMeta、diff_workspace 与 media_gallery
+// clients_views_device_test.go 验证 MediaClient.List/ListMeta、media_gallery
 // ui.rpc 分发器及 NewAttachMediaDraftAction 端到端行为与边界反例。
 package pluginsdk_test
 
@@ -122,51 +122,16 @@ func TestMediaClientListAndListMeta(t *testing.T) {
 	}
 }
 
-func TestDispatchDiffWorkspaceAndMediaGalleryRPC(t *testing.T) {
+func TestDispatchMediaGalleryRPC(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.views", Version: "1.0.0"})
-	unread := false
-
-	diffHandlers := pluginsdk.DiffWorkspaceRPCHandlers{
-		List: func(_ context.Context, req pluginapi.DiffWorkspaceListRequest, _ *pluginsdk.Host) (pluginapi.DiffWorkspaceListResponse, error) {
-			if req.Query == "bad-resp" {
-				return pluginapi.DiffWorkspaceListResponse{
-					Items: []pluginapi.DiffWorkspaceItem{{ID: "i1", Title: "bad", URL: "javascript:alert(1)"}},
-				}, nil
-			}
-			return pluginapi.DiffWorkspaceListResponse{
-				Items:  nil, // 验证分发器自动将 nil 切片归一化为 []
-				Total:  0,
-				Offset: req.Offset,
-				Limit:  req.Limit,
-			}, nil
-		},
-		Detail: func(_ context.Context, req pluginapi.DiffWorkspaceDetailRequest, _ *pluginsdk.Host) (pluginapi.DiffWorkspaceDetailResponse, error) {
-			return pluginapi.DiffWorkspaceDetailResponse{
-				Item:       pluginapi.DiffWorkspaceItem{ID: req.ItemID, Title: "Change 1", Untrusted: true},
-				Untrusted:  true,
-				TotalFiles: 0,
-			}, nil
-		},
-		Patch: func(_ context.Context, req pluginapi.DiffWorkspacePatchRequest, _ *pluginsdk.Host) (pluginapi.DiffWorkspacePatchResponse, error) {
-			return pluginapi.DiffWorkspacePatchResponse{
-				ItemID:   req.ItemID,
-				FilePath: req.FilePath,
-				Patch:    "@@ -1 +1 @@\n-a\n+b\n",
-				ByteSize: 18,
-			}, nil
-		},
-		Action: func(_ context.Context, req pluginapi.DiffWorkspaceActionRequest, _ *pluginsdk.Host) (pluginapi.DiffWorkspaceActionResponse, error) {
-			return pluginapi.DiffWorkspaceActionResponse{
-				OK:            true,
-				Message:       "done:" + req.ActionID,
-				RefreshDetail: true,
-				Unread:        &unread,
-			}, nil
-		},
-	}
 
 	galleryHandlers := pluginsdk.MediaGalleryRPCHandlers{
 		List: func(_ context.Context, req pluginapi.MediaGalleryListRequest, _ *pluginsdk.Host) (pluginapi.MediaGalleryListResponse, error) {
+			if req.Query == "bad-resp" {
+				return pluginapi.MediaGalleryListResponse{
+					Items: []pluginapi.MediaGalleryItem{{ID: "i1", MediaRef: "https://example.com/bad.png"}},
+				}, nil
+			}
 			return pluginapi.MediaGalleryListResponse{
 				Items:        nil,
 				EmptyLibrary: true,
@@ -186,9 +151,6 @@ func TestDispatchDiffWorkspaceAndMediaGalleryRPC(t *testing.T) {
 	}
 
 	if err := srv.OnUIRPC(func(ctx context.Context, req pluginapi.UIRPCRequest, host *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
-		if resp, handled, err := pluginsdk.DispatchDiffWorkspaceRPC(ctx, req, host, diffHandlers); handled {
-			return resp, err
-		}
 		if resp, handled, err := pluginsdk.DispatchMediaGalleryRPC(ctx, req, host, galleryHandlers); handled {
 			return resp, err
 		}
@@ -199,56 +161,7 @@ func TestDispatchDiffWorkspaceAndMediaGalleryRPC(t *testing.T) {
 
 	h := plugintest.New(t, srv, plugintest.WithSessionID("sess-1"))
 
-	// 1. diff_workspace 4 个方法正常往返（含空 args 默认 {} 与 nil 切片归一化 []）。
-	listResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{SurfaceID: "dw", Method: pluginapi.DiffWorkspaceRPCList})
-	if err != nil {
-		t.Fatalf("diff_workspace.list failed: %v", err)
-	}
-	var gotList pluginapi.DiffWorkspaceListResponse
-	if err := json.Unmarshal(listResp.Result, &gotList); err != nil || gotList.Items == nil {
-		t.Fatalf("expected non-nil empty items slice, raw=%s err=%v", string(listResp.Result), err)
-	}
-
-	detailResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "dw",
-		Method:    pluginapi.DiffWorkspaceRPCDetail,
-		Args:      json.RawMessage(`{"itemId":"pr-1"}`),
-	})
-	if err != nil {
-		t.Fatalf("diff_workspace.detail failed: %v", err)
-	}
-	var gotDetail pluginapi.DiffWorkspaceDetailResponse
-	if err := json.Unmarshal(detailResp.Result, &gotDetail); err != nil || gotDetail.Item.ID != "pr-1" || gotDetail.Files == nil {
-		t.Fatalf("unexpected detail response: raw=%s err=%v", string(detailResp.Result), err)
-	}
-
-	patchResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "dw",
-		Method:    pluginapi.DiffWorkspaceRPCPatch,
-		Args:      json.RawMessage(`{"itemId":"pr-1","filePath":"pkg/pluginapi/views_device.go"}`),
-	})
-	if err != nil {
-		t.Fatalf("diff_workspace.patch failed: %v", err)
-	}
-	var gotPatch pluginapi.DiffWorkspacePatchResponse
-	if err := json.Unmarshal(patchResp.Result, &gotPatch); err != nil || gotPatch.ByteSize != 18 {
-		t.Fatalf("unexpected patch response: %+v err=%v", gotPatch, err)
-	}
-
-	actResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "dw",
-		Method:    pluginapi.DiffWorkspaceRPCAction,
-		Args:      json.RawMessage(`{"itemId":"pr-1","actionId":"approve"}`),
-	})
-	if err != nil {
-		t.Fatalf("diff_workspace.action failed: %v", err)
-	}
-	var gotAct pluginapi.DiffWorkspaceActionResponse
-	if err := json.Unmarshal(actResp.Result, &gotAct); err != nil || !gotAct.OK || gotAct.Unread == nil || *gotAct.Unread {
-		t.Fatalf("unexpected action response: %+v err=%v", gotAct, err)
-	}
-
-	// 2. media_gallery 正常路由 + 未注册 Action 返回 CodeUnsupported。
+	// 1. media_gallery 正常路由 + 未注册 Action 返回 CodeUnsupported。
 	mgListResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{SurfaceID: "mg", Method: pluginapi.MediaGalleryRPCList})
 	if err != nil {
 		t.Fatalf("media_gallery.list failed: %v", err)
@@ -278,29 +191,29 @@ func TestDispatchDiffWorkspaceAndMediaGalleryRPC(t *testing.T) {
 	})
 	assertPluginErrCode(t, err, pluginapi.CodeUnsupported)
 
-	// 3. 未知字段、非法参数与非法响应均按错误码精确拒绝；未命中方法穿透到自定义路由。
+	// 2. 未知字段、非法参数与非法响应均按错误码精确拒绝；未命中方法穿透到自定义路由。
 	_, err = h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "dw",
-		Method:    pluginapi.DiffWorkspaceRPCList,
+		SurfaceID: "mg",
+		Method:    pluginapi.MediaGalleryRPCList,
 		Args:      json.RawMessage(`{"unknownField":1}`),
 	})
 	assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument)
 
 	_, err = h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "dw",
-		Method:    pluginapi.DiffWorkspaceRPCPatch,
-		Args:      json.RawMessage(`{"itemId":"pr-1","filePath":"../escape.go"}`),
+		SurfaceID: "mg",
+		Method:    pluginapi.MediaGalleryRPCList,
+		Args:      json.RawMessage(`{"limit":9999}`),
 	})
 	assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument)
 
 	_, err = h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: "dw",
-		Method:    pluginapi.DiffWorkspaceRPCList,
+		SurfaceID: "mg",
+		Method:    pluginapi.MediaGalleryRPCList,
 		Args:      json.RawMessage(`{"query":"bad-resp"}`),
 	})
 	assertPluginErrCode(t, err, pluginapi.CodeInvalidResult)
 
-	customResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{SurfaceID: "dw", Method: "custom.ping"})
+	customResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{SurfaceID: "mg", Method: "custom.ping"})
 	if err != nil || string(customResp.Result) != `{"custom":true}` {
 		t.Fatalf("expected fallthrough to custom handler, got raw=%s err=%v", string(customResp.Result), err)
 	}

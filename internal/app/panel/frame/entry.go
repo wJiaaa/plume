@@ -66,7 +66,6 @@ type Host struct {
 	OpenPluginMarket        func()
 	OpenRailPage            func(pageID string)
 	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
-	OpenPullRequest         func(prKey string)
 	OpenSubagentTask        func(sessionID, taskID string)
 	OpenSideChatSession     func(parentID, sideID string)
 	OpenPreviewArtifact     func(sessionID, snapID string)

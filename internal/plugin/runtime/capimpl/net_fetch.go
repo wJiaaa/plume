@@ -1,5 +1,5 @@
 // net_fetch.go 实现受控 net.fetch 网络代理：复用 infra/netguard 抗 SSRF 客户端与 capgate.MatchDomain 域名白名单，
-// 支持显式禁用重定向、跨源认证头剥离、大响应体分块传输与按插件隔离的自建企业域名动态放行。
+// 支持显式禁用重定向、跨源认证头剥离与大响应体分块传输。
 package capimpl
 
 import (
@@ -13,9 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +33,6 @@ const (
 	fetchChunkCacheTTL    = 60 * time.Second
 	fetchChunkCacheBudget = 48 * 1024 * 1024
 	fetchChunkCacheMaxCnt = 8
-	pullRequestsPluginID  = "plume.pull-requests"
 )
 
 var (
@@ -77,14 +74,9 @@ type fetchChunkEntry struct {
 }
 
 type netFetchState struct {
-	mu            sync.Mutex
-	dynDomains    map[string]map[string]int
-	chunks        map[string]fetchChunkEntry
-	chunkBytes    int64
-	cachedModTime time.Time
-	cachedSize    int64
-	cachedValid   bool
-	cachedHosts   []string
+	mu         sync.Mutex
+	chunks     map[string]fetchChunkEntry
+	chunkBytes int64
 }
 
 var (
@@ -101,8 +93,7 @@ func getNetFetchState(r *Router, create bool) *netFetchState {
 	st := netFetchStates[wp]
 	if st == nil && create {
 		st = &netFetchState{
-			dynDomains: make(map[string]map[string]int),
-			chunks:     make(map[string]fetchChunkEntry),
+			chunks: make(map[string]fetchChunkEntry),
 		}
 		netFetchStates[wp] = st
 		runtime.AddCleanup(r, func(k weak.Pointer[Router]) {
@@ -113,132 +104,6 @@ func getNetFetchState(r *Router, create bool) *netFetchState {
 	}
 	netFetchStatesMu.Unlock()
 	return st
-}
-
-// AuthorizeNetFetchDomain 为指定插件临时或持久授权精确企业实例主机名（严禁通配符），返回幂等释放函数；
-// 目标仍须通过 netguard SSRF 校验且仅对清单已声明 CapNetFetch 的插件生效。
-func (r *Router) AuthorizeNetFetchDomain(pluginID, rawHostOrURL string) (func(), bool) {
-	pid := strings.TrimSpace(pluginID)
-	host, ok := extractExactFetchHost(rawHostOrURL)
-	if r == nil || pid == "" || !ok {
-		return func() {}, false
-	}
-	st := getNetFetchState(r, true)
-	st.mu.Lock()
-	if st.dynDomains[pid] == nil {
-		st.dynDomains[pid] = make(map[string]int)
-	}
-	st.dynDomains[pid][host]++
-	st.mu.Unlock()
-
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			st.mu.Lock()
-			if m := st.dynDomains[pid]; m != nil {
-				if m[host] <= 1 {
-					delete(m, host)
-				} else {
-					m[host]--
-				}
-				if len(m) == 0 {
-					delete(st.dynDomains, pid)
-				}
-			}
-			st.mu.Unlock()
-		})
-	}, true
-}
-
-// DynamicNetFetchDomains 返回指定插件当前获宿主受控放行的精确企业主机名列表（按 pluginID 隔离）。
-func (r *Router) DynamicNetFetchDomains(pluginID string) []string {
-	pid := strings.TrimSpace(pluginID)
-	if r == nil || pid == "" {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	var out []string
-	add := func(h string) {
-		if h != "" {
-			if _, dup := seen[h]; !dup {
-				seen[h] = struct{}{}
-				out = append(out, h)
-			}
-		}
-	}
-	if st := getNetFetchState(r, false); st != nil {
-		st.mu.Lock()
-		for h, cnt := range st.dynDomains[pid] {
-			if cnt > 0 {
-				add(h)
-			}
-		}
-		st.mu.Unlock()
-	}
-	if pid == pullRequestsPluginID && r.dataDir != "" {
-		for _, h := range r.persistedPullRequestHosts() {
-			add(h)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
-func (r *Router) persistedPullRequestHosts() []string {
-	path, err := r.pluginStorageFile(pullRequestsPluginID, "store.json")
-	if err != nil {
-		return nil
-	}
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		if st := getNetFetchState(r, false); st != nil {
-			st.mu.Lock()
-			st.cachedValid, st.cachedHosts = false, nil
-			st.mu.Unlock()
-		}
-		return nil
-	}
-	st := getNetFetchState(r, true)
-	st.mu.Lock()
-	if st.cachedValid && st.cachedModTime.Equal(info.ModTime()) && st.cachedSize == info.Size() {
-		cp := append([]string(nil), st.cachedHosts...)
-		st.mu.Unlock()
-		return cp
-	}
-	st.mu.Unlock()
-
-	obj, err := readJSONObjectFile(path)
-	if err != nil {
-		return nil
-	}
-	var doc struct {
-		Accounts []struct {
-			BaseURL string `json:"baseUrl"`
-			Enabled bool   `json:"enabled"`
-		} `json:"accounts"`
-	}
-	if raw := obj["accounts"]; len(raw) > 0 {
-		_ = json.Unmarshal(raw, &doc)
-	}
-	seen := make(map[string]struct{}, len(doc.Accounts))
-	hosts := make([]string, 0, len(doc.Accounts))
-	for _, acct := range doc.Accounts {
-		if !acct.Enabled {
-			continue
-		}
-		if h, ok := extractExactFetchHost(acct.BaseURL); ok {
-			if _, dup := seen[h]; !dup {
-				seen[h] = struct{}{}
-				hosts = append(hosts, h)
-			}
-		}
-	}
-	sort.Strings(hosts)
-	st.mu.Lock()
-	st.cachedModTime, st.cachedSize, st.cachedValid = info.ModTime(), info.Size(), true
-	st.cachedHosts = append([]string(nil), hosts...)
-	st.mu.Unlock()
-	return hosts
 }
 
 func (r *Router) handleNetFetch(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -261,7 +126,7 @@ func (r *Router) handleNetFetch(ctx context.Context, req capgate.Request) (json.
 	if err != nil {
 		return nil, err
 	}
-	allowedDomains := r.effectiveNetFetchDomains(req.Caller)
+	allowedDomains := callerNetFetchDomains(req.Caller)
 	enforceSSRF := r.httpClient == nil
 	if err := validateFetchTarget(parsedURL, allowedDomains, enforceSSRF); err != nil {
 		return nil, mapFetchError(ctx, nil, err)
@@ -444,28 +309,6 @@ func (r *Router) resolveFetchLimit(requested int64) int64 {
 	return limit
 }
 
-func (r *Router) effectiveNetFetchDomains(caller capgate.CallerIdentity) []string {
-	static := callerNetFetchDomains(caller)
-	if len(static) == 0 {
-		return nil
-	}
-	extra := r.DynamicNetFetchDomains(caller.PluginID)
-	if len(extra) == 0 {
-		return static
-	}
-	seen := make(map[string]struct{}, len(static)+len(extra))
-	merged := make([]string, 0, len(static)+len(extra))
-	for _, list := range [][]string{static, extra} {
-		for _, d := range list {
-			if _, dup := seen[d]; !dup {
-				seen[d] = struct{}{}
-				merged = append(merged, d)
-			}
-		}
-	}
-	return merged
-}
-
 func (r *Router) buildFetchClient(timeout time.Duration, allowedDomains []string, enforceSSRF, followRedirects bool) (*http.Client, bool) {
 	wrapRedirect := func(base func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
 		if !followRedirects {
@@ -515,29 +358,6 @@ func (r *Router) buildFetchClient(timeout time.Duration, allowedDomains []string
 	})
 	client.CheckRedirect = wrapRedirect(client.CheckRedirect)
 	return client, true
-}
-
-func extractExactFetchHost(raw string) (string, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", false
-	}
-	if !strings.Contains(s, "://") {
-		s = "https://" + s
-	}
-	u, err := url.Parse(s)
-	if err != nil {
-		return "", false
-	}
-	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
-	if scheme != "http" && scheme != "https" {
-		return "", false
-	}
-	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
-	if h == "" || len(h) > 253 || strings.ContainsAny(h, "*:/ \t\r\n") || !capgate.MatchDomain(h, []string{h}) {
-		return "", false
-	}
-	return h, true
 }
 
 func parseFetchURL(raw string) (*url.URL, error) {

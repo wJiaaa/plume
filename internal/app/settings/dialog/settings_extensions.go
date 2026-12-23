@@ -98,8 +98,6 @@ func pluginIDForSettingsSection(sec state.SettingsSectionID) (string, bool) {
 		return "plume.subagents", true
 	case state.SecWorktree:
 		return "plume.worktree", true
-	case state.SecHosting:
-		return "plume.pull-requests", true
 	case state.SecBrowser:
 		return "plume.browser", true
 	case state.SecUsage:
@@ -190,8 +188,6 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, m lo
 		a.buildPluginDrivenSettingsPage(m, "plume.subagents", m.SettingsNavAgents(), m.SettingsAgentsIntro(), m.SettingsAgentsPluginDisabled(), icons.Bot, true)
 	case state.SecWorktree:
 		a.buildPluginDrivenSettingsPage(m, "plume.worktree", m.SettingsNavWorktree(), m.SettingsWorktreeIntro(), m.SettingsPluginDisabledGeneric(), icons.GitFork, true)
-	case state.SecHosting:
-		a.buildPluginDrivenSettingsPage(m, "plume.pull-requests", m.SettingsNavHosting(), m.SettingsHostingIntro(), m.SettingsPluginDisabledGeneric(), icons.GitPullRequestArrow, true)
 	case state.SecBrowser:
 		a.buildPluginDrivenSettingsPage(m, "plume.browser", m.SettingsNavBrowser(), m.SettingsBrowserIntro(), m.SettingsPluginDisabledGeneric(), icons.Compass, true)
 	case state.SecUsage:

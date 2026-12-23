@@ -28,7 +28,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 		{ID: testSidebarShortcutHosts, Title: "主机监控"},
 		{ID: state.SidebarShortcutGallery, Title: "画廊"},
 		{ID: testSidebarShortcutScheduled, Title: "定时任务"},
-		{ID: state.SidebarShortcutPullRequests, Title: "拉取请求"},
+		{ID: testSidebarShortcutPullRequests, Title: "拉取请求"},
 	}
 	for _, availW := range []float32{220, 216, 200, 180} {
 		baseVis, baseOv := partitionTopNavItems(items, availW, state.SidebarTopNavMaxVisible, ui.Font{Size: 13, Weight: 500})
@@ -105,7 +105,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 		{ID: testSidebarShortcutScheduled, Title: "定时任务", Icon: icons.Clock, Order: 30},
 	}
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{

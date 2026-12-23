@@ -17,9 +17,9 @@
   - 伴随多批次外置，主仓已沉淀 4 项跨插件通用原语：`page_sidebar` TSX 与受控文件/剪贴板交互、`PlumeChatPane` 与清单动态会话工具隔离、`human.request` 权威 `ToolName`/`Meta` 精准审批卡、`terminal.stream` 与 `PlumeTerminal`（含字号热更新与密码掩码）；同时已完成 `scheduled`（`v2.8`）、`ssh`（`v2.8`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）、`hooks`（9 生命周期事件脚本钩子，`v2.10`）的物理剥离，并在 `plume-plugins` 完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks` 及 `screenshot` 的 `mygo-tsx` 化演进；
   - `go.mod` 已切回上游正式发布的 `github.com/egoist/mygo v1.0.0-beta.15`（已移除临时 `kittors/mygo` 本地/fork `replace`）；但 `mygo-tsx` 尚无稳定 tag（死循环中断 `#2` 仍待上游收口），因此全面向**不可信第三方市场插件**放开 `tsx` 仍须满足阶段三剩余准入条件；后续其余内置模块是否继续外拆参见 [`architecture-evolution-roadmap.md`](architecture-evolution-roadmap.md)。
 - **留存与后续外拆分组口径**：
-  - **已完成外置**：主仓物理剥离 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`com.plumeai.ssh`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（`v2.10`）、`hooks`（`v2.10`）；`plume-plugins` 已完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks` 及 `screenshot` 的 `mygo-tsx` 化演进；
+  - **已完成外置**：主仓物理剥离 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`com.plumeai.ssh`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（`v2.10`）、`hooks`（`v2.10`）、`review`（`com.plumeai.review`）与 `pull-requests`（`com.plumeai.pull-requests`，同步沉淀 `<PlumeDiff>` 与 `closeSidebarDrawer()`）；`plume-plugins` 已完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks`、`review`、`pull-requests` 及 `screenshot` 的 `mygo-tsx` 化演进；
   - **保留在本体**：`subagents`、`sidechat`、`spawnsession`、`sessions`、`web/browser`、`web/preview`、`collab/bots`（涉及高频核心主链路、宿主 WebView 租约或深度多代理编排），以及 `ops/usage`（使用统计；高频开箱需求且无 `pkg/pluginapi` 私有契约包袱，经评估确定不外迁）；
-  - **后续优先试点（按需推进）**：`ops/image`、`vcs/pullrequests` 等相对独立模块。
+  - **后续优先试点（按需推进）**：`ops/image` 等相对独立模块。
 - **2026-12-21 初始路线对比结论（保留作决策背景）**：
   1. **走声明式 JSON 外拆成本与体验双承压**：为拆出单个重型终端工作台，需在主仓心脏位置永久维护一套高复杂度的工作台声明式协议，且声明式 UI 仍存在固有微交互差距；因此最终未采用声明式工作台重写 SSH，而是转向 `mygo-tsx`。
   2. **走 HTML WebView 会造成未来双倍返工**：隔离 WebView 虽已补齐官方 Satin 基础样式表（`internal/app/shell/pluginui/`），但多开内存成本与 macOS WebKit 显存问题（`#3344`/`#3381`）仍在，且若将来转向原生方案，当前为复杂功能写的 HTML 界面仍需重写。

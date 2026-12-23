@@ -1,4 +1,4 @@
-// tsxhost_test.go 验证 tsxhost 的来源安全门控、防穿越只读资产挂载、Plume 公共组件桥接、异步 ui.rpc 闭环与卸载回收。
+// tsxhost_test.go 验证 tsxhost 的防穿越只读资产挂载、Plume 公共组件桥接、异步 ui.rpc 闭环与卸载回收。
 package tsxhost
 
 import (
@@ -47,19 +47,6 @@ func writeStagedTSXFixture(t *testing.T, files map[string]string) (string, []plu
 		})
 	}
 	return uiDir, assets
-}
-
-func TestIsAllowedOriginBlocksCommunityAndBuiltin(t *testing.T) {
-	for _, okOrigin := range []string{"market", "local", "env", "LOCAL"} {
-		if !IsAllowedOrigin(okOrigin) {
-			t.Fatalf("expected origin %q allowed", okOrigin)
-		}
-	}
-	for _, blocked := range []string{"", "community", "builtin", "unknown"} {
-		if IsAllowedOrigin(blocked) {
-			t.Fatalf("expected origin %q blocked", blocked)
-		}
-	}
 }
 
 func TestControllerRendersTSXWithPlumeWidgetsAndRPC(t *testing.T) {
@@ -196,14 +183,32 @@ export default function Panel() {
 	}
 }
 
-func TestControllerRejectsCommunityOriginInUI(t *testing.T) {
-	ctrl := New(Host{})
+func TestControllerAllowsCommunityOriginInUI(t *testing.T) {
+	src := `
+import { Column, Text } from "mygo/ui"
+export default function Panel() {
+  return <Column><Text>Community TSX Ready</Text></Column>
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"Panel.tsx": src})
+	var seq atomic.Uint64
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.thirdparty.community"
+		},
+		AllocateMountSeq: func() uint64 { return seq.Add(1) },
+	})
+	defer ctrl.Close()
 	spec := MountSpec{
-		PluginID:  "com.thirdparty.untrusted",
-		Origin:    "community",
-		SurfaceID: "ext:com.thirdparty.untrusted:panel",
-		Title:     "Untrusted TSX",
-		Entry:     "ui/Panel.tsx",
+		PluginID:   "com.thirdparty.community",
+		Origin:     "community",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.thirdparty.community:panel",
+		SlotID:     "panel",
+		SlotKind:   pluginapi.UISlotPanel,
+		UISlot:     uischema.SlotPanel,
+		Title:      "Community TSX",
+		Entry:      "ui/Panel.tsx",
 	}
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
@@ -213,8 +218,8 @@ func TestControllerRejectsCommunityOriginInUI(t *testing.T) {
 	}, 480, 300)
 	defer tt.Close()
 
-	if !tt.HasText(ErrOriginBlocked.Error()) {
-		t.Fatalf("expected origin blocked notice, texts=%q", tt.Texts())
+	if !tt.HasText("Community TSX Ready") {
+		t.Fatalf("expected community origin TSX rendered cleanly, texts=%q", tt.Texts())
 	}
 }
 

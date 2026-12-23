@@ -31,8 +31,9 @@ type testRailPagesFixture struct {
 }
 
 const (
-	testSidebarShortcutScheduled = "ext:com.plumeai.scheduled:scheduled"
-	testSidebarShortcutHosts     = "ext:com.example.ops:hosts"
+	testSidebarShortcutScheduled    = "ext:com.plumeai.scheduled:scheduled"
+	testSidebarShortcutPullRequests = "ext:com.plumeai.pull-requests:pull-requests"
+	testSidebarShortcutHosts        = "ext:com.example.ops:hosts"
 )
 
 func newShortcutTestFixture(extra ...testRailPageEntry) *testRailPagesFixture {
@@ -53,8 +54,8 @@ func newShortcutTestFixture(extra ...testRailPageEntry) *testRailPagesFixture {
 			{
 				id:      "plume.pr",
 				enabled: true,
-				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutPullRequests, Title: "拉取请求", Description: "代码托管 PR 列表与审查", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}},
-				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutPullRequests, Title: "Pull Requests", Description: "Pull requests and reviews", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}},
+				specs:   []stateplugins.RailPageSpec{{ID: testSidebarShortcutPullRequests, Title: "拉取请求", Description: "代码托管 PR 列表与审查", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: testSidebarShortcutPullRequests, Title: "Pull Requests", Description: "Pull requests and reviews", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}},
 			},
 			{
 				id:      "com.example.ops",
@@ -119,7 +120,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	a := &state.App{
 		SidebarOpen: true,
 	}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -269,6 +270,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 	a.SessionList.Shortcuts.PickerOpen = false
 	a.Prefs.ResetAllSidebarNav()
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests})
 	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutScheduled)
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
@@ -278,7 +280,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		t.Fatalf("短按「拉取请求」失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutPullRequests {
+	if a.MainWindow().ActivePluginRailPage != testSidebarShortcutPullRequests {
 		t.Fatalf("短按应打开 pull-requests 页，实际=%q", a.MainWindow().ActivePluginRailPage)
 	}
 	if err := tester.Click("拉取请求"); err != nil {
@@ -349,7 +351,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	projIdle, _ := tester.Find("项目")
 
 	// 新增「拉取请求」：100ms 时下方「项目」应处于平滑过渡中间位，400ms 后稳定落位（+32px）。
-	a.Prefs.ToggleSidebarShortcut(state.SidebarShortcutPullRequests)
+	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutPullRequests)
 	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
@@ -556,7 +558,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	for i, it := range topNav {
 		gotTop[i] = it.ID
 	}
-	wantTop := []string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests}
+	wantTop := []string{state.SidebarTopNavHome}
 	if !slices.Equal(gotTop, wantTop) {
 		t.Fatalf("全新默认 Preferences 顶部导航解析不符：want=%v got=%v", wantTop, gotTop)
 	}
@@ -579,10 +581,10 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 		title string
 		desc  string
 	}{
-		testSidebarShortcutScheduled:      {title: "Scheduled", desc: "Scheduled automation and run history"},
-		state.SidebarShortcutGallery:      {title: "Gallery", desc: "Generated images and editing"},
-		testSidebarShortcutHosts:          {title: "Ops Hosts", desc: "Remote monitoring and terminals"},
-		state.SidebarShortcutPullRequests: {title: "Pull Requests", desc: "Pull requests and reviews"},
+		testSidebarShortcutScheduled:    {title: "Scheduled", desc: "Scheduled automation and run history"},
+		state.SidebarShortcutGallery:    {title: "Gallery", desc: "Generated images and editing"},
+		testSidebarShortcutHosts:        {title: "Ops Hosts", desc: "Remote monitoring and terminals"},
+		testSidebarShortcutPullRequests: {title: "Pull Requests", desc: "Pull requests and reviews"},
 	}
 	hasHan := func(text string) bool {
 		for _, r := range text {

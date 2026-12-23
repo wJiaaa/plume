@@ -53,10 +53,10 @@ type slideTestFixture struct {
 
 func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	t.Helper()
-	pr := &slideStubSidebarSpec{pageID: state.SidebarShortcutPullRequests, headerText: "PR 侧栏头部", actionLabel: "PR 侧栏操作"}
+	pr := &slideStubSidebarSpec{pageID: testSidebarShortcutPullRequests, headerText: "PR 侧栏头部", actionLabel: "PR 侧栏操作"}
 	ops := &slideStubSidebarSpec{pageID: testSidebarShortcutHosts, headerText: "运维侧栏头部", actionLabel: "运维侧栏操作"}
 	pages := []stateplugins.RailPageSpec{
-		{ID: state.SidebarShortcutPullRequests, Title: "拉取请求", Tooltip: "拉取请求", Icon: icons.GitPullRequestArrow, Order: 10},
+		{ID: testSidebarShortcutPullRequests, Title: "拉取请求", Tooltip: "拉取请求", Icon: icons.GitPullRequestArrow, Order: 10},
 		{ID: testSidebarShortcutHosts, Title: "主机监控", Tooltip: "主机监控", Icon: icons.Server, Order: 20},
 		{ID: testSidebarShortcutScheduled, Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 30},
 	}
@@ -75,7 +75,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	}
 	fx := &slideTestFixture{pr: pr, ops: ops}
 	fx.app = &state.App{SidebarOpen: true, Sessions: sessions}
-	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts, testSidebarShortcutScheduled})
+	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, testSidebarShortcutScheduled})
 	fx.app.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions})
 	fx.host = &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -424,7 +424,7 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 	drawerRest := mustFind(t, drawerTester, m.MenuNewChat())
 
 	// 切换至 PR 页：常驻侧栏先推进至收敛，抽屉按自身独立时钟仍停留在 55ms 双层中段，验证零状态串扰。
-	fx.app.OpenPluginRailPage(state.SidebarShortcutPullRequests)
+	fx.app.OpenPluginRailPage(testSidebarShortcutPullRequests)
 	fx.app.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	permTester.Frame()
 	drawerTester.Frame()
@@ -482,14 +482,14 @@ func TestSidebarBodySlideDoesNotRemountLeavingPane(t *testing.T) {
 	// 1. 进入 PR 后再切回主页：PR 作为退场层滑出时应复用原存活节点，绝不重复挂载第二份子树。
 	mustClick(t, tester, "拉取请求")
 	stepFrame(tester, 260*time.Millisecond)
-	if mounts[state.SidebarShortcutPullRequests] != 1 {
-		t.Fatalf("首次进入 PR 侧栏应仅挂载 1 次，实际=%d", mounts[state.SidebarShortcutPullRequests])
+	if mounts[testSidebarShortcutPullRequests] != 1 {
+		t.Fatalf("首次进入 PR 侧栏应仅挂载 1 次，实际=%d", mounts[testSidebarShortcutPullRequests])
 	}
 
 	mustClick(t, tester, "主页")
 	stepFrame(tester, 55*time.Millisecond)
-	if mounts[state.SidebarShortcutPullRequests] != 1 {
-		t.Fatalf("离开 PR 侧栏滑出退场时不得重新挂载 PR，实际挂载次数=%d", mounts[state.SidebarShortcutPullRequests])
+	if mounts[testSidebarShortcutPullRequests] != 1 {
+		t.Fatalf("离开 PR 侧栏滑出退场时不得重新挂载 PR，实际挂载次数=%d", mounts[testSidebarShortcutPullRequests])
 	}
 	stepFrame(tester, 220*time.Millisecond)
 

@@ -15,7 +15,6 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 )
 
 // Publish 接收带真实实例代际标签的 ui.publish 视图事件：
@@ -200,11 +199,6 @@ func (h *Host) OpenPluginSlot(pluginID, slotID string) {
 	if kind := h.ResolvePanelKind(pluginID, slot); kind != "" && h.deps.LaunchPanelKind != nil {
 		h.deps.LaunchPanelKind(kind)
 	}
-}
-
-// OpenDevicePullRequestSlot 打开 plume.pull-requests 活动栏独立页（须在 UI 主线程调用）。
-func (h *Host) OpenDevicePullRequestSlot(_ string) {
-	h.OpenPluginSlot(vcspr.PluginID, vcspr.RailPageID)
 }
 
 // OpenHostRailPageIfRegistered 仅在目标归属当前 pluginID 且命中已注册独立页（且非面板标签）时导航。

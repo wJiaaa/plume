@@ -1,4 +1,4 @@
-// portability_review_sessions_test.go 验证 collab/review 与 collab/sessions 在仓库外零改写编译后，
+// portability_review_sessions_test.go 验证 collab/sessions 在仓库外零改写编译后，
 // 经官方 Ed25519 签名高版本市场包自动接替内置契约插件并在真实 OS SandboxLauncher 沙箱中跑通端到端业务、
 // 对抗第三方未授权密钥伪造高版本拒载，以及卸载后无损回落进程内内置版本的完整闭环。
 package pluginruntime
@@ -19,18 +19,14 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/scratch"
-	"plume/internal/plugin/builtin/collab/review"
 	"plume/internal/plugin/builtin/collab/sessions"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/runtime/capext"
@@ -208,29 +204,6 @@ func seedCollabPortabilitySessions(t *testing.T, ctx context.Context, store *ses
 		Role:    llm.RoleUser,
 		Content: []llm.Content{{Type: "text", Text: "请重点核查官方签名接替后的并发安全与状态持久化"}},
 	}), "append first utterance")
-	e2eMust(t, store.Append(ctx, originSess.ID, llm.Message{
-		Role:    llm.RoleUser,
-		Content: []llm.Content{{Type: "text", Text: "确认审阅简报 intent.md 写入真实会话临时区"}},
-	}), "append second utterance")
-
-	planDetailsJSON, err := json.Marshal(workflow.PlanDetails{
-		PlanID: "plan-07",
-		Title:  "Official Supersede Plan",
-		Plan:   "1. Allow official market plume.* in reconcile\n2. Verify review & sessions in sandbox",
-		File:   "plans/plan-07.md",
-		Status: "approved",
-	})
-	e2eMust(t, err, "marshal approved plan details")
-	e2eMust(t, store.Append(ctx, originSess.ID, llm.Message{
-		Role: llm.RoleUser,
-		Content: []llm.Content{{
-			Type:      "tool_result",
-			ToolUseID: "plan-call-07",
-			Name:      "submit_plan",
-			Result:    "approved",
-			Details:   planDetailsJSON,
-		}},
-	}), "append approved plan tool result")
 
 	workerSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ProjectID: "proj-alpha",
@@ -283,136 +256,6 @@ func seedCollabPortabilitySessions(t *testing.T, ctx context.Context, store *ses
 		reviewerSess: reviewerSess,
 		otherSess:    otherSess,
 		workDir:      workDir,
-	}
-}
-
-func assertReviewBriefEndToEnd(
-	t *testing.T,
-	ctx context.Context,
-	rt *Runtime,
-	agentReg *agent.Registry,
-	scratchMgr *scratch.Manager,
-	surfMu *sync.Mutex,
-	surfState *pluginsurface.State,
-	fix collabPortabilityFixture,
-	callID string,
-	focusMarker string,
-) {
-	t.Helper()
-	toolName := review.PluginID + "/" + review.BriefToolName
-	tool, ok := agentReg.LookupFor(fix.originSess.ID, toolName, rt.ToolFilter())
-	if !ok {
-		t.Fatalf("expected %s to be registered and active in agent.Registry", toolName)
-	}
-
-	input, err := json.Marshal(map[string]any{
-		"background":     "Verify official Ed25519 market supersede for review & sessions",
-		"decisions":      []string{"Reuse existing out-of-repo builder", "Enforce event-driven waits"},
-		"implementation": "Updated isUntrustedBuiltinNamespaceSpoof to allow authorized official market plume.*",
-		"files":          []string{"internal/plugin/runtime/services_reconcile.go", "internal/plugin/runtime/portability_helper_test.go"},
-		"out_of_scope":   "App shell wiring",
-		"unverified":     "Windows AppContainer execution on macOS host",
-		"focus":          focusMarker,
-	})
-	e2eMust(t, err, "marshal review_brief input")
-
-	tc := &agent.ToolContext{
-		CallID:     callID,
-		SessionID:  fix.originSess.ID,
-		IsTopLevel: true,
-		Scratch:    scratchMgr,
-		Scope:      workspace.Scope{CWD: fix.workDir},
-	}
-	out := tool.Execute(ctx, tc, input)
-	if out.IsError {
-		t.Fatalf("review_brief returned error: %+v", out)
-	}
-
-	var det review.BriefDetails
-	e2eMust(t, json.Unmarshal(out.Details, &det), "unmarshal review.BriefDetails")
-	if det.RelPath != review.IntentRelPath ||
-		det.SessionID != fix.originSess.ID ||
-		det.FileCount != 2 ||
-		det.UserUtterances != 2 ||
-		!det.HasApprovedPlan ||
-		det.ApprovedPlanTitle != "Official Supersede Plan" ||
-		det.ApprovedPlanFile != "plans/plan-07.md" ||
-		det.BytesWritten <= 0 {
-		t.Fatalf("unexpected review.BriefDetails: %+v", det)
-	}
-	if strings.Contains(string(out.Details), `"summaryCard"`) {
-		t.Fatalf("review_brief details must not contain legacy summaryCard: %s", string(out.Details))
-	}
-	if det.Path == "" || det.Background == "" || det.Focus != focusMarker || len(det.Files) != 2 {
-		t.Fatalf("unexpected review.BriefDetails business fields: %+v", det)
-	}
-
-	sessionScratchDir, err := scratchMgr.EnsureSessionDir(fix.originSess.ID)
-	e2eMust(t, err, "ensure origin scratch dir")
-	intentDiskPath := filepath.Join(sessionScratchDir, filepath.FromSlash(review.IntentRelPath))
-	rawMD, err := os.ReadFile(intentDiskPath)
-	e2eMust(t, err, "read real review/intent.md from disk")
-	mdText := string(rawMD)
-	for _, needle := range []string{
-		"# Review Brief",
-		focusMarker,
-		"请重点核查官方签名接替后的并发安全与状态持久化",
-		"确认审阅简报 intent.md 写入真实会话临时区",
-		"## Approved Plan Summary",
-		"Official Supersede Plan",
-		"plans/plan-07.md",
-	} {
-		if !strings.Contains(mdText, needle) {
-			t.Fatalf("review/intent.md missing %q:\n%s", needle, mdText)
-		}
-	}
-
-	e2eWaitUntil(t, 5*time.Second, "plume.review StartPaneItem published", func() bool {
-		surfMu.Lock()
-		defer surfMu.Unlock()
-		for _, item := range surfState.StartPaneItems(fix.originSess.ID) {
-			if item.Owner == review.PluginID &&
-				item.Kind == "review" &&
-				item.SessionID == fix.originSess.ID &&
-				item.TargetPath == review.IntentRelPath {
-				return true
-			}
-		}
-		return false
-	})
-}
-
-func assertReviewSettingsKVHigh(t *testing.T, ctx context.Context, rt *Runtime) {
-	t.Helper()
-	raw, err := rt.InvokeCapability(ctx, review.PluginID, pluginapi.CapStoreRead, "get", "", json.RawMessage(`{"key":"settings"}`))
-	e2eMust(t, err, "CapStoreRead plume.review settings")
-	var resp struct {
-		Found bool            `json:"found"`
-		Value review.Settings `json:"value"`
-	}
-	e2eMust(t, json.Unmarshal(raw, &resp), "decode plume.review settings KV")
-	if !resp.Found || resp.Value.DefaultEffort != review.EffortHigh {
-		t.Fatalf("expected persisted KV defaultEffort=high, got found=%v val=%+v", resp.Found, resp.Value)
-	}
-}
-
-func assertReviewSlashCommandHighDelegate(t *testing.T, ctx context.Context, rt *Runtime, fix collabPortabilityFixture) {
-	t.Helper()
-	resp, found, err := rt.CommandHub().Execute(ctx, "/review", "", fix.originSess.ID, fix.workDir)
-	e2eMust(t, err, "execute /review command")
-	if !found || !resp.Handled {
-		t.Fatalf("expected /review command handled by %s, got found=%v resp=%+v", review.PluginID, found, resp)
-	}
-	for _, needle := range []string{
-		"- Effort: `high`",
-		"Delegated via `task`",
-		"4 parallel specialized",
-		review.BriefToolName,
-		review.IntentRelPath,
-	} {
-		if !strings.Contains(resp.Prompt, needle) {
-			t.Fatalf("/review prompt missing %q:\n%s", needle, resp.Prompt)
-		}
 	}
 }
 
@@ -606,28 +449,7 @@ func TestPortabilityReviewSessions(t *testing.T) {
 	ctx := context.Background()
 	repoRoot := portabilityRepoRoot(t)
 
-	// 1. 仓库外独立 Go 1.22.0 模块零源码改写编译 review@1.1.0 与 sessions@1.1.0。
-	reviewMainSrc := `package main
-
-import (
-	"context"
-	"os"
-
-	"example.com/portable-review/review"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
-)
-
-func main() {
-	srv, _ := review.NewServer(pluginapi.Identity{
-		ID:      "plume.review",
-		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
-	}, nil)
-	if err := srv.Run(context.Background()); err != nil {
-		os.Exit(1)
-	}
-}
-`
+	// 1. 仓库外独立 Go 1.22.0 模块零源码改写编译 sessions@1.1.0。
 	sessionsMainSrc := `package main
 
 import (
@@ -649,14 +471,6 @@ func main() {
 	}
 }
 `
-	reviewBin, reviewSHA := buildOutOfRepoPortablePlugin(
-		t,
-		repoRoot,
-		"example.com/portable-review",
-		"review",
-		"internal/plugin/builtin/collab/review",
-		reviewMainSrc,
-	)
 	sessionsBin, sessionsSHA := buildOutOfRepoPortablePlugin(
 		t,
 		repoRoot,
@@ -713,13 +527,13 @@ func main() {
 	thirdPartyPriv := addThirdPartyTrustKey(t, &policy, portableCollabThirdPartyKeyID, []string{"plume.", "thirdparty."})
 
 	// 安装未授权第三方密钥签名的伪造 plume.spoof-collab，验证独立伪造 plume.* 100% 被拒且零进程。
-	_, spoofManifest := review.NewServer(pluginapi.Identity{
+	_, spoofManifest := sessions.NewServer(pluginapi.Identity{
 		ID:      portableSpoofCollabID,
 		Version: "1.1.0",
 		API:     pluginapi.V2_2Range,
-	}, nil)
+	})
 	spoofManifest, spoofUI := attachPortableStubHTMLSlots(spoofManifest)
-	installOfficialSignedPlumePlugin(t, pluginsDir, spoofManifest, reviewBin, reviewSHA, spoofUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
+	installOfficialSignedPlumePlugin(t, pluginsDir, spoofManifest, sessionsBin, sessionsSHA, spoofUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
 
 	sandboxLauncher := newRealSandboxLauncher(t)
 	var surfMu sync.Mutex
@@ -753,25 +567,9 @@ func main() {
 		LetterLedger: ledger,
 		CauseTracker: causeTracker,
 		PeerPacer:    peerPacer,
-		ListTools: func(context.Context, string) ([]capext.ToolMetaSummary, error) {
-			return []capext.ToolMetaSummary{
-				{Name: "read", Kind: "view", Builtin: true},
-				{Name: "task", Kind: review.DelegateToolKind, Plugin: "plume.subagents", Builtin: true},
-			}, nil
-		},
 	})
 
 	// 注册内置 1.0.0（InMemoryTransport）。
-	builtinReviewManifest, builtinReviewRun := review.ContractSpec(pluginapi.Identity{
-		ID:      review.PluginID,
-		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
-	}, nil)
-	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
-		Manifest:  builtinReviewManifest,
-		RunStream: builtinReviewRun,
-	}), "register builtin plume.review@1.0.0")
-
 	builtinSessionsManifest, builtinSessionsRun := sessions.ContractSpec(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "1.0.0",
@@ -784,63 +582,30 @@ func main() {
 
 	e2eMust(t, rt.RefreshAndSync(ctx), "initial RefreshAndSync")
 	assertForgedBuiltinNamespaceRejected(t, rt, portableSpoofCollabID)
-	if _, leaked := agentReg.LookupFor(fix.originSess.ID, portableSpoofCollabID+"/"+review.BriefToolName, rt.ToolFilter()); leaked {
+	if _, leaked := agentReg.LookupFor(fix.originSess.ID, portableSpoofCollabID+"/"+sessions.ToolListSessions, rt.ToolFilter()); leaked {
 		t.Fatalf("forged %s must never register tools into agent.Registry", portableSpoofCollabID)
 	}
 
-	assertCatalogPhaseReady(t, rt, review.PluginID, pluginhost.OriginBuiltin)
 	assertCatalogPhaseReady(t, rt, sessions.PluginID, pluginhost.OriginBuiltin)
 	if stats := rt.Host().Stats(); stats.RunningProcs != 0 {
 		t.Fatalf("builtin 1.0.0 plugins must run in-process with 0 external procs, got %+v", stats)
 	}
 
-	// 通过内置 1.0.0 的真实设置交互动作将 defaultEffort="high" 写入持久化 KV。
-	var reviewSettingsSurf pluginsurface.Surface
-	e2eWaitUntil(t, 5*time.Second, "builtin plume.review native_settings published", func() bool {
-		surfMu.Lock()
-		defer surfMu.Unlock()
-		docs := surfState.NativeSettingsFor(review.PluginID)
-		if len(docs) == 0 {
-			return false
-		}
-		reviewSettingsSurf = docs[0]
-		return true
-	})
-	e2eMust(t, rt.Host().DispatchActionForGeneration(ctx, review.PluginID, reviewSettingsSurf.Generation, reviewSettingsSurf.SurfaceID, reviewSettingsSurf.SessionID, uischema.ActionEvent{
-		DocumentID: reviewSettingsSurf.Document.ID,
-		Slot:       uischema.SlotNativeSettings,
-		Revision:   reviewSettingsSurf.Revision,
-		ActionID:   "default_effort",
-		Values: map[string]json.RawMessage{
-			"default_effort": json.RawMessage(`"high"`),
-		},
-	}), "set plume.review defaultEffort=high on builtin 1.0.0")
-	assertReviewSettingsKVHigh(t, ctx, rt)
-
-	// 对抗检查 1：无 AllowReservedPlume 的第三方密钥签发更高版本 plume.review@2.0.0 绝不接替内置 1.0.0。
-	_, thirdPartyReviewV2 := review.NewServer(pluginapi.Identity{
-		ID:      review.PluginID,
+	// 对抗检查 1：无 AllowReservedPlume 的第三方密钥签发更高版本 plume.sessions@2.0.0 绝不接替内置 1.0.0。
+	_, thirdPartySessionsV2 := sessions.NewServer(pluginapi.Identity{
+		ID:      sessions.PluginID,
 		Version: "2.0.0",
 		API:     pluginapi.V2_2Range,
-	}, nil)
-	thirdPartyReviewV2, thirdPartyReviewUI := attachPortableStubHTMLSlots(thirdPartyReviewV2)
-	installOfficialSignedPlumePlugin(t, pluginsDir, thirdPartyReviewV2, reviewBin, reviewSHA, thirdPartyReviewUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
-	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync after third-party plume.review@2.0.0")
-	assertFallbackToBuiltinInProcess(t, rt, review.PluginID, "1.0.0")
+	})
+	thirdPartySessionsV2, thirdPartySessionsUI := attachPortableStubHTMLSlots(thirdPartySessionsV2)
+	installOfficialSignedPlumePlugin(t, pluginsDir, thirdPartySessionsV2, sessionsBin, sessionsSHA, thirdPartySessionsUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
+	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync after third-party plume.sessions@2.0.0")
+	assertFallbackToBuiltinInProcess(t, rt, sessions.PluginID, "1.0.0")
 	if stats := rt.Host().Stats(); stats.RunningProcs != 0 {
-		t.Fatalf("third-party plume.review@2.0.0 must never launch external process, stats=%+v", stats)
+		t.Fatalf("third-party plume.sessions@2.0.0 must never launch external process, stats=%+v", stats)
 	}
 
 	// 3. 官方 Ed25519 签名 1.1.0 自动接替内置，并在真实 SandboxLauncher 下跑通全套端到端业务。
-	_, rawOfficialReviewV11 := review.NewServer(pluginapi.Identity{
-		ID:      review.PluginID,
-		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
-	}, nil)
-	assertExternalEmptyMountableRejected(t, rawOfficialReviewV11)
-	officialReviewV11, officialReviewUI := attachPortableStubHTMLSlots(rawOfficialReviewV11)
-	installOfficialSignedPlumePlugin(t, pluginsDir, officialReviewV11, reviewBin, reviewSHA, officialReviewUI, portableCollabOfficialKeyID, officialPriv)
-
 	_, rawOfficialSessionsV11 := sessions.NewServer(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "1.1.0",
@@ -851,65 +616,33 @@ func main() {
 	installOfficialSignedPlumePlugin(t, pluginsDir, officialSessionsV11, sessionsBin, sessionsSHA, officialSessionsUI, portableCollabOfficialKeyID, officialPriv)
 
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync for official 1.1.0 supersede")
-	reviewPID := assertOfficialMarketSupersedesBuiltin(t, rt, review.PluginID, "1.1.0")
-	sessionsPID := assertOfficialMarketSupersedesBuiltin(t, rt, sessions.PluginID, "1.1.0")
-	if reviewPID == sessionsPID {
-		t.Fatalf("expected distinct OS sandbox subprocess PIDs for review and sessions, both=%d", reviewPID)
-	}
-
-	// 核验 KV 偏好零断代保留，且沙箱 1.1.0 新实例发布的 native_settings 与 /review 命令均读到 high 力度。
-	e2eWaitUntil(t, 5*time.Second, "market plume.review@1.1.0 native_settings reflects defaultEffort=high", func() bool {
-		surfMu.Lock()
-		defer surfMu.Unlock()
-		for _, doc := range surfState.NativeSettingsFor(review.PluginID) {
-			if doc.Generation == reviewSettingsSurf.Generation {
-				continue
-			}
-			for _, node := range doc.Document.Nodes {
-				if node.ID == "default_effort" && node.Value == string(review.EffortHigh) {
-					return true
-				}
-			}
-		}
-		return false
-	})
-	assertReviewSettingsKVHigh(t, ctx, rt)
-	assertReviewSlashCommandHighDelegate(t, ctx, rt, fix)
-	assertReviewBriefEndToEnd(t, ctx, rt, agentReg, scratchMgr, &surfMu, surfState, fix, "call-review-brief-market", "sandbox-market-1.1.0-focus")
+	_ = assertOfficialMarketSupersedesBuiltin(t, rt, sessions.PluginID, "1.1.0")
 
 	// 核验 plume.sessions 1.1.0 在沙箱下完整跑通 list_sessions / read_session / send_message / InterceptModelContext。
 	assertSessionsListTool(t, ctx, rt, agentReg, fix, "call-sessions-list-market")
 	assertSessionsReadSendAndIntercept(t, ctx, rt, agentReg, hub, ledger, wokeCh, fix)
 
-	// 4. 对抗检查 2：用第三方密钥签发的更高版本 plume.review@2.0.0 覆写磁盘后绝不接替（无损回落内置 1.0.0）。
-	installOfficialSignedPlumePlugin(t, pluginsDir, thirdPartyReviewV2, reviewBin, reviewSHA, thirdPartyReviewUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
+	// 4. 对抗检查 2：用第三方密钥签发的更高版本 plume.sessions@2.0.0 覆写磁盘后绝不接替（无损回落内置 1.0.0）。
+	installOfficialSignedPlumePlugin(t, pluginsDir, thirdPartySessionsV2, sessionsBin, sessionsSHA, thirdPartySessionsUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync after overwriting with third-party 2.0.0")
-	assertFallbackToBuiltinInProcess(t, rt, review.PluginID, "1.0.0")
-	assertCatalogPhaseReady(t, rt, review.PluginID, pluginhost.OriginBuiltin)
+	assertFallbackToBuiltinInProcess(t, rt, sessions.PluginID, "1.0.0")
+	assertCatalogPhaseReady(t, rt, sessions.PluginID, pluginhost.OriginBuiltin)
 
-	// 卸载磁盘上的市场包目录并刷新，断言两者均停止外部沙箱进程（PID 回收为 0）并无损回落至内置 1.0.0。
-	e2eMust(t, os.RemoveAll(filepath.Join(pluginsDir, review.PluginID)), "uninstall market plume.review")
+	// 卸载磁盘上的市场包目录并刷新，断言停止外部沙箱进程（PID 回收为 0）并无损回落至内置 1.0.0。
 	e2eMust(t, os.RemoveAll(filepath.Join(pluginsDir, sessions.PluginID)), "uninstall market plume.sessions")
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync after uninstalling market packages")
 
-	assertFallbackToBuiltinInProcess(t, rt, review.PluginID, "1.0.0")
 	assertFallbackToBuiltinInProcess(t, rt, sessions.PluginID, "1.0.0")
-	assertCatalogPhaseReady(t, rt, review.PluginID, pluginhost.OriginBuiltin)
 	assertCatalogPhaseReady(t, rt, sessions.PluginID, pluginhost.OriginBuiltin)
 	if stats := rt.Host().Stats(); stats.RunningProcs != 0 {
 		t.Fatalf("expected 0 external RunningProcs after market uninstall fallback, got %+v", stats)
 	}
-	for _, pid := range []string{review.PluginID, sessions.PluginID} {
-		entry, found := e2eFindEntry(rt, pid)
-		if !found || len(entry.Shadows) != 0 {
-			t.Fatalf("expected %s Shadows cleared after uninstall, found=%v shadows=%v", pid, found, entry.Shadows)
-		}
+	entry, found := e2eFindEntry(rt, sessions.PluginID)
+	if !found || len(entry.Shadows) != 0 {
+		t.Fatalf("expected %s Shadows cleared after uninstall, found=%v shadows=%v", sessions.PluginID, found, entry.Shadows)
 	}
 
-	// 验证无损回落内置 1.0.0（InMemoryTransport）后核心工具、命令与旧 KV 偏好继续全通。
-	assertReviewSettingsKVHigh(t, ctx, rt)
-	assertReviewSlashCommandHighDelegate(t, ctx, rt, fix)
-	assertReviewBriefEndToEnd(t, ctx, rt, agentReg, scratchMgr, &surfMu, surfState, fix, "call-review-brief-fallback", "builtin-fallback-1.0.0-focus")
+	// 验证无损回落内置 1.0.0（InMemoryTransport）后核心工具继续全通。
 	assertSessionsListTool(t, ctx, rt, agentReg, fix, "call-sessions-list-fallback")
 }
 
@@ -921,22 +654,22 @@ func TestIsUntrustedBuiltinNamespaceSpoof(t *testing.T) {
 	}{
 		{
 			name:  "builtin plume plugin allowed",
-			entry: pluginhost.PluginEntry{ID: review.PluginID, Origin: pluginhost.OriginBuiltin},
+			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginBuiltin},
 			want:  false,
 		},
 		{
 			name:  "official authorized market plume plugin allowed",
-			entry: pluginhost.PluginEntry{ID: review.PluginID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: true},
+			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: true},
 			want:  false,
 		},
 		{
 			name:  "unauthorized market plume plugin blocked",
-			entry: pluginhost.PluginEntry{ID: review.PluginID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: false},
+			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginMarket, ReservedPlumeAuthorized: false},
 			want:  true,
 		},
 		{
 			name:  "local plume plugin blocked even if flag set",
-			entry: pluginhost.PluginEntry{ID: review.PluginID, Origin: pluginhost.OriginLocal, ReservedPlumeAuthorized: true},
+			entry: pluginhost.PluginEntry{ID: sessions.PluginID, Origin: pluginhost.OriginLocal, ReservedPlumeAuthorized: true},
 			want:  true,
 		},
 		{

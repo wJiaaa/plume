@@ -1,7 +1,7 @@
 // builtin_views_roundtrip_test.go 实现 T04 与 W01–W35 全链路验收测试：
 // 覆盖 SQLite v6 级联删除与账本保留、真实主壳目录缓存与受保护审批拦截、
-// 13 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
-// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 26 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
+// 12 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
+// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 25 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
 package shell
 
 import (
@@ -38,14 +38,12 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
-	collabreview "plume/internal/plugin/builtin/collab/review"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
-	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
@@ -537,7 +535,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ext.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 960, 600)
 				ext.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
-					PageID: "ext:plume.pull-requests:pull-requests", Width: 240,
+					PageID: "ext:plume.bots:bots", Width: 240,
 				})
 				ext.BuildPluginSettingsBody("plume.worktree")
 				ext.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
@@ -549,7 +547,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 					PaneID: "pane-main", WindowID: state.MainWindowID, SessionID: s1.ID, Width: 560,
 				})
 				ext.BuildToolCard(locales.Messages{}, stateplugins.ToolCardReq{
-					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-review", ToolName: "review_brief", Width: 520,
+					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-sessions", ToolName: "send_message", Width: 520,
 				})
 				ext.BuildRequestCard(stateplugins.RequestCardReq{
 					SessionID: s1.ID, PaneID: "pane-main", WindowID: state.MainWindowID,
@@ -562,7 +560,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.drainUpdates()
 
 		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口）。
-		for _, pid := range []string{"plume.image", "plume.pull-requests", "plume.worktree", "plume.side-chat", "plume.review", "plume.spawn-session"} {
+		for _, pid := range []string{"plume.image", "plume.bots", "plume.worktree", "plume.side-chat", "plume.sessions", "plume.spawn-session"} {
 			if len(env.h.app.pluginUIMgr.ActiveNativeSurfaces(pid)) == 0 {
 				t.Fatalf("W05 主壳真实入口未能激活插件 %s 的原生表面", pid)
 			}
@@ -694,50 +692,17 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("W10_W11_ReviewAndSessionsRoundTrip", func(t *testing.T) {
+	t.Run("W11_SessionsRoundTrip", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		wsDir := t.TempDir()
-		reviewDir := filepath.Join(wsDir, "review")
-		if err := os.MkdirAll(reviewDir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(reviewDir, "intent.md"), []byte("# Review Intent\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		s1, err := env.h.store.CreateWithOptions(context.Background(), session.CreateOptions{Title: "W10-W11 协作会话 1", CWD: wsDir})
+		s1, err := env.h.store.CreateWithOptions(context.Background(), session.CreateOptions{Title: "W11 协作会话 1", CWD: wsDir})
 		if err != nil {
 			t.Fatalf("创建带工作区会话失败: %v", err)
 		}
-		s2 := seedTestSession(t, env.h, "W10-W11 协作会话 2", nil)
+		s2 := seedTestSession(t, env.h, "W11 协作会话 2", nil)
 		env.h.app.Sessions = append([]session.Summary{s1}, env.h.app.Sessions...)
 		env.h.app.sessions.OpenSession(s1.ID)
 		env.h.settle()
-
-		// W10: plume.review 挂载 review-brief-card，拒绝路径穿越并放行工作区内合法文件预览。
-		revGen, revSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.review", Slot: pluginapi.UISlotToolCard, SlotID: "review-brief-card",
-			SurfaceID: "ext:plume.review:review-brief-card:c1", SessionID: s1.ID, Shown: true,
-		})
-		badTok, err := env.h.app.pluginUIMgr.IssueGesture("plume.review", revGen, "ext:plume.review:review-brief-card:c1", revSeq, string(uischema.HostActionOpenPanel), "file_preview")
-		if err != nil {
-			t.Fatalf("签发 review 手势失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.review", revGen, revSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.review:review-brief-card:c1", Method: "open_preview", SessionID: s1.ID,
-			Args: json.RawMessage(fmt.Sprintf(`{"path":"../../etc/passwd","sessionId":%q,"gestureToken":%q}`, s1.ID, badTok)),
-		}); err == nil {
-			t.Fatal("W10 越权穿越路径 open_preview 必须被拒绝")
-		}
-		goodTok, err := env.h.app.pluginUIMgr.IssueGesture("plume.review", revGen, "ext:plume.review:review-brief-card:c1", revSeq, string(uischema.HostActionOpenPanel), "file_preview")
-		if err != nil {
-			t.Fatalf("签发合法 review 手势失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.review", revGen, revSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.review:review-brief-card:c1", Method: "open_preview", SessionID: s1.ID,
-			Args: json.RawMessage(fmt.Sprintf(`{"path":"review/intent.md","sessionId":%q,"gestureToken":%q}`, s1.ID, goodTok)),
-		}); err != nil {
-			t.Fatalf("W10 合法工作区 review/intent.md open_preview 失败: %v", err)
-		}
 
 		// W11: plume.sessions 挂载 send-message-card，缺参数拒错 + 带真手势跳转目标会话。
 		sessGen, sessSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
@@ -931,55 +896,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			Args: json.RawMessage(`{"name":"qa-checker","scope":"user"}`),
 		}); err != nil {
 			t.Fatalf("W20 delete_role 失败: %v", err)
-		}
-	})
-
-	t.Run("W21_W22_PullRequestsRoundTrip", func(t *testing.T) {
-		env := newRoundTripEnv(t, nil)
-		pageGen, pageSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.pull-requests", Slot: pluginapi.UISlotPage, SlotID: "pull-requests",
-			SurfaceID: "ext:plume.pull-requests:pull-requests", Shown: true,
-		})
-		setGen, setSeq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.pull-requests", Slot: pluginapi.UISlotNativeSettings, SlotID: "settings",
-			SurfaceID: "ext:plume.pull-requests:settings", Shown: true,
-		})
-
-		// W21：diff_workspace.list 无账号安全返回空列表，非越界崩溃。
-		rawList, err := env.invokeMountedRPC("plume.pull-requests", pageGen, pageSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.pull-requests:pull-requests", Method: pluginapi.DiffWorkspaceRPCList, Args: json.RawMessage(`{}`),
-		})
-		if err != nil {
-			t.Fatalf("W21 diff_workspace.list 失败: %v", err)
-		}
-		if !json.Valid(rawList) {
-			t.Fatalf("W21 diff_workspace.list 返回非法 JSON: %s", rawList)
-		}
-
-		// W22：pr.accounts.* 安全边界——缺凭据新增拒错、未知 ID 启停/删除拒错、账号列表零凭据回显。
-		if _, err := env.invokeMountedRPC("plume.pull-requests", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.pull-requests:settings", Method: "pr.accounts.save",
-			Args: json.RawMessage(`{"platform":"github","baseUrl":"https://api.github.com","label":"no-token","token":"","enabled":true}`),
-		}); err == nil {
-			t.Fatal("W22 新增账号缺少凭据必须被 pr.accounts.save 拒绝")
-		}
-		if _, err := env.invokeMountedRPC("plume.pull-requests", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.pull-requests:settings", Method: "pr.accounts.set_enabled",
-			Args: json.RawMessage(`{"id":"missing-acc","enabled":false}`),
-		}); err == nil {
-			t.Fatal("W22 未知账号 ID set_enabled 必须报错")
-		}
-		if _, err := env.invokeMountedRPC("plume.pull-requests", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.pull-requests:settings", Method: "pr.accounts.delete",
-			Args: json.RawMessage(`{"id":"missing-acc"}`),
-		}); err == nil {
-			t.Fatal("W22 未知账号 ID delete 必须报错")
-		}
-		rawAcc, err := env.invokeMountedRPC("plume.pull-requests", setGen, setSeq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.pull-requests:settings", Method: "pr.accounts.list", Args: json.RawMessage(`{}`),
-		})
-		if err != nil || strings.Contains(string(rawAcc), `"token"`) {
-			t.Fatalf("W22 pr.accounts.list 失败或含明文 token 字段: %s err=%v", rawAcc, err)
 		}
 	})
 
@@ -1210,8 +1126,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}{
 			{"plume.session-status-cards", pluginapi.UISlotSessionMark, "session-cards-mark"},
 			{"plume.session-status-cards", pluginapi.UISlotNativeSettings, "settings"},
-			{"plume.review", pluginapi.UISlotNativeSettings, "settings"},
-			{"plume.review", pluginapi.UISlotStartPaneItem, "review-intent"},
 			{"plume.sessions", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.spawn-session", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.spawn-session", pluginapi.UISlotGeneralSettings, "general-settings"},
@@ -1221,8 +1135,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			{"plume.side-chat", pluginapi.UISlotStartPaneItem, "side-chat-tabs"},
 			{"plume.subagents", pluginapi.UISlotMentions, "subagents-mentions"},
 			{"plume.subagents", pluginapi.UISlotStartPaneItem, "subagents-tasks"},
-			{"plume.pull-requests", pluginapi.UISlotEnvironmentSection, "env-pr"},
-			{"plume.pull-requests", pluginapi.UISlotStartPaneItem, "start-pr"},
 			{"plume.image", pluginapi.UISlotStartPaneItem, "start-image"},
 			{"plume.worktree", pluginapi.UISlotDeleteNote, "delete_note"},
 			{"plume.browser", pluginapi.UISlotLinkOpener, "browser-link-opener"},
@@ -1530,18 +1442,16 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 28 项静态原生键指定真实插件后端实现的 RPC 探测方法（严禁返回 CodeUnsupported）。
+		// 为全部 22 项静态原生键指定真实插件后端实现的 RPC 探测方法（严禁返回 CodeUnsupported）。
 		rpcProbeFor := map[string]struct {
 			method string
 			args   func(mountSeq uint64) string
 		}{
 			"plume.worktree":      {method: "worktree.get_config", args: func(uint64) string { return `{}` }},
-			"plume.review":        {method: "open_preview", args: func(uint64) string { return `{"path":""}` }}, // 返回参数/预览错误但不应是 CodeUnsupported
 			"plume.sessions":      {method: "open_session", args: func(uint64) string { return `{"targetSessionId":""}` }},
 			"plume.spawn-session": {method: "offer.dismiss", args: func(uint64) string { return `{"offerId":"probe"}` }},
 			"plume.side-chat":     {method: "sidechat.get_settings", args: func(uint64) string { return `{}` }},
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
-			"plume.pull-requests": {method: "pr.accounts.list", args: func(uint64) string { return `{}` }},
 			"plume.image":         {method: "image.get_panel_width", args: func(uint64) string { return `{}` }},
 			"plume.preview":       {method: pluginapi.WebSurfaceRPCState, args: func(seq uint64) string { return fmt.Sprintf(`{"mountSeq":%d}`, seq) }},
 			"plume.browser":       {method: "browser.settings", args: func(uint64) string { return `{"op":"get"}` }},
@@ -1549,8 +1459,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 26 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
-		w35MountKeys := expected26BuiltinNativeKeys
+		// W35 Part 1：对全部 22 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
+		w35MountKeys := expected22BuiltinNativeKeys
 		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
 			mountSeq := uint64(idx + 1)
@@ -1589,8 +1499,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				if errors.As(rpcErr, &apiErr) && apiErr.Code == pluginapi.CodeUnsupported {
 					t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 返回 CodeUnsupported: %v", item.code, item.key.PluginID, probe.method, rpcErr)
 				}
-				// review/sessions/spawnsession 的探测带空参数预期业务参数校验错，其余必须成功。
-				if item.key.PluginID != "plume.review" && item.key.PluginID != "plume.sessions" && item.key.PluginID != "plume.spawn-session" {
+				// sessions/spawnsession 的探测带空参数预期业务参数校验错，其余必须成功。
+				if item.key.PluginID != "plume.sessions" && item.key.PluginID != "plume.spawn-session" {
 					t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 失败: %v", item.code, item.key.PluginID, probe.method, rpcErr)
 				}
 			}
@@ -1612,38 +1522,36 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 12 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 26 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// W35 Part 1b：直连全部 10 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 22 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_12_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		t.Run("all_10_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
 				"plume.worktree":      builtinContractRun(vcsworktree.ContractSpec(pluginapi.Identity{ID: "plume.worktree", Version: "1.0.0"})),
-				"plume.review":        builtinContractRun(collabreview.ContractSpec(pluginapi.Identity{ID: "plume.review", Version: "1.0.0"}, nil)),
 				"plume.sessions":      builtinContractRun(collabsessions.ContractSpec(pluginapi.Identity{ID: "plume.sessions", Version: "1.0.0"})),
 				"plume.spawn-session": builtinContractRun(collabspawnsession.ContractSpec(pluginapi.Identity{ID: "plume.spawn-session", Version: "1.0.0"})),
 				"plume.side-chat":     builtinContractRun(collabsidechat.ContractSpec(pluginapi.Identity{ID: "plume.side-chat", Version: "1.0.0"})),
 				"plume.subagents":     builtinContractRun(collabsubagents.ContractSpec(pluginapi.Identity{ID: "plume.subagents", Version: "1.0.0"})),
-				"plume.pull-requests": builtinContractRun(vcspr.ContractSpec(pluginapi.Identity{ID: "plume.pull-requests", Version: "1.0.0"})),
 				"plume.image":         builtinContractRun(opsimage.ContractSpec(pluginapi.Identity{ID: "plume.image", Version: "1.0.0"})),
 				"plume.preview":       builtinContractRun(webpreview.ContractSpec(pluginapi.Identity{ID: "plume.preview", Version: "1.0.0"})),
 				"plume.browser":       builtinContractRun(webbrowser.ContractSpec(pluginapi.Identity{ID: "plume.browser", Version: "1.0.0"})),
 				"plume.usage":         builtinContractRun(opsusage.ContractSpec(pluginapi.Identity{ID: "plume.usage", Version: "1.0.0"})),
 				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 12 {
-				t.Fatalf("W35 期望覆盖 12 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 10 {
+				t.Fatalf("W35 期望覆盖 10 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
 				code string
 				key  pluginui.NativeViewKey
-			}, 12)
+			}, 10)
 			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
 
 			var pluginSideUnmounts atomic.Int32
-			testedPlugins := make(map[string]bool, 12)
+			testedPlugins := make(map[string]bool, 10)
 
 			for pid, runStream := range contractRunners {
 				items := keysByPlugin[pid]
@@ -1724,7 +1632,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 12 || pluginSideUnmounts.Load() != 26 {
+			if len(testedPlugins) != 10 || pluginSideUnmounts.Load() != 22 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
@@ -2005,22 +1913,22 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
 			defer mgr.Close()
 
-			const surfID = "ext:plume.pull-requests:pull-requests:remount-race"
+			const surfID = "ext:plume.bots:bots:remount-race"
 			nvCtx := pluginui.NativeViewContext{
-				PluginID: "plume.pull-requests", Slot: pluginapi.UISlotPage, SlotID: "pull-requests", SurfaceID: surfID, WindowID: "win-1", Shown: true,
+				PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots", SurfaceID: surfID, WindowID: "win-1", Shown: true,
 			}
 			seq1, ok := mgr.EnsureNativeViewMounted(nvCtx)
 			if !ok || seq1 == 0 {
 				t.Fatal("初始挂载失败")
 			}
-			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.pull-requests", surfID); err != nil {
+			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.bots", surfID); err != nil {
 				t.Fatalf("等待 seq1 提交失败: %v", err)
 			}
 			seq2 := mgr.SyncNativeViewMountSeq(surfID, "win-2", seq1+1)
 			if seq2 <= seq1 {
 				t.Fatalf("重挂序号应递增: seq1=%d seq2=%d", seq1, seq2)
 			}
-			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.pull-requests", surfID); err != nil {
+			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.bots", surfID); err != nil {
 				t.Fatalf("等待 seq2 提交失败: %v", err)
 			}
 

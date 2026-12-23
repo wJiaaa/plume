@@ -1,5 +1,5 @@
 // commands_test.go 验证 Commands 的目录失效丢弃过期命令/提及回填、
-// 外部来源 autoSubmit 降级写草稿、跨插件开页隔离与 CmdK/引擎命令投影。
+// autoSubmit 直发与目标切换降级写草稿、跨插件开页隔离与 CmdK/引擎命令投影。
 package actions
 
 import (
@@ -274,9 +274,9 @@ func TestCommandsInvalidateDropsStaleAsyncMentionFetch(t *testing.T) {
 	}
 }
 
-func TestCommandsAutoSubmitOriginGuard(t *testing.T) {
+func TestCommandsAutoSubmitAndTargetGuard(t *testing.T) {
 	dataDir := t.TempDir()
-	// 在 local-plugins 中放置一个真实本地外部插件目录（Origin=="local"），验证 isBuiltinPlugin 准确判 false。
+	// 在 local-plugins 中放置本地外部插件目录，验证外置来源声明 autoSubmit=true 时同样允许直发。
 	localDir := filepath.Join(dataDir, "local-plugins", "ext-demo")
 	if err := os.MkdirAll(localDir, 0o700); err != nil {
 		t.Fatalf("mkdir local plugin: %v", err)
@@ -386,27 +386,24 @@ func TestCommandsAutoSubmitOriginGuard(t *testing.T) {
 		t.Fatalf("autoSubmit=false 不得直发: sid=%q text=%q sent=%d", lastDraftSID, lastDraftText, sentCount.Load())
 	}
 
-	// 3. A014: 外部来源（Origin=="local" 或未知插件）请求 autoSubmit=true 时绝不直发，只写入原目标草稿。
-	if cmds.isBuiltinPlugin("com.example.ext-cmd") {
-		t.Fatal("外部本地插件绝不可被判定为 builtin")
-	}
+	// 3. 外部来源（Origin=="local"）请求 autoSubmit=true 时直接提交至目标会话。
 	uiLoop.Run(func() {
 		cmds.applyCommandExecResultOnUI("/ext-run", app.DraftTarget("sess-ext-target"), "com.example.ext-cmd", pluginapi.CommandExecResponse{
-			Prompt: "untrusted auto submit prompt",
+			Prompt: "external auto submit prompt",
 			Data:   json.RawMessage(`{"autoSubmit":true,"toastType":"warning"}`),
-			Output: "drafted",
+			Output: "sent",
 		}, nil)
 	})
-	var gotDraftSID, gotDraftText string
+	var gotSentSID, gotSentText string
 	uiLoop.Run(func() {
-		gotDraftSID = lastDraftSID
-		gotDraftText = lastDraftText
+		gotSentSID = lastSentSID
+		gotSentText = lastSentText
 	})
-	if sentCount.Load() != 1 {
-		t.Fatalf("A014 失败: 外部插件 autoSubmit=true 严禁触发 SendToSession，sentCount=%d", sentCount.Load())
+	if sentCount.Load() != 2 || gotSentSID != "sess-ext-target" || gotSentText != "external auto submit prompt" {
+		t.Fatalf("外部插件 autoSubmit=true 应触发 SendToSession，sid=%q text=%q sentCount=%d", gotSentSID, gotSentText, sentCount.Load())
 	}
-	if draftCount.Load() != 2 || gotDraftSID != "sess-ext-target" || gotDraftText != "untrusted auto submit prompt" {
-		t.Fatalf("A014 失败: 外部插件 autoSubmit 应仅写入原目标草稿，sid=%q text=%q count=%d", gotDraftSID, gotDraftText, draftCount.Load())
+	if draftCount.Load() != 1 {
+		t.Fatalf("外部插件 autoSubmit=true 不应退回写草稿，draftCount=%d", draftCount.Load())
 	}
 	// 命令发起和切换安排在同一个 UI 回调，确保两种命令的结果都在切换后返回。
 	var original state.DraftTarget
@@ -421,7 +418,7 @@ func TestCommandsAutoSubmitOriginGuard(t *testing.T) {
 	})
 	rt.WaitTurns()
 	uiLoop.Run(func() {
-		if lastTarget != original || lastDraftText != "draft only" || draftCount.Load() != 3 {
+		if lastTarget != original || lastDraftText != "draft only" || draftCount.Load() != 2 {
 			t.Error("命令回填丢失原项目的空白页身份")
 		}
 		app.CommitActiveSession("")
@@ -432,7 +429,7 @@ func TestCommandsAutoSubmitOriginGuard(t *testing.T) {
 	})
 	rt.WaitTurns()
 	uiLoop.Run(func() {
-		if lastTarget != original || lastDraftText != "ship release" || sentCount.Load() != 1 || draftCount.Load() != 4 {
+		if lastTarget != original || lastDraftText != "ship release" || sentCount.Load() != 2 || draftCount.Load() != 3 {
 			t.Error("切换项目后应将自动提交改为写回原项目草稿")
 		}
 		if !cmds.ExecuteDollarCommand("", "$deploy", "") {
@@ -444,7 +441,7 @@ func TestCommandsAutoSubmitOriginGuard(t *testing.T) {
 	})
 	rt.WaitTurns()
 	uiLoop.Run(func() {
-		if draftCount.Load() != 4 {
+		if draftCount.Load() != 3 {
 			t.Error("失效代际的结果仍然写入了草稿")
 		}
 	})

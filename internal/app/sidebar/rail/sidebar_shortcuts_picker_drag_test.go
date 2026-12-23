@@ -29,7 +29,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		}}},
 	)
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts, "top-only"})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, "top-only"})
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, "list-only"})
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
 	h := &Host{
@@ -172,7 +172,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	fx.setEnabled("plume.pr", false)
 
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),

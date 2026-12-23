@@ -49,10 +49,10 @@ The right workbench hosts multiple tabs per session:
 
 **Partners** lets you define custom agents with their own prompts, models, permissions, memory, and skills, then talk to them 1-on-1 or pull multiple agents into a group chat.
 
-Plume ships with 13 hot-toggleable built-in extensions that you can enable or disable without restarting:
-- Collaboration: Partners, subagents, side chat, linked and peer sessions, and multi-agent `/review`
-- Git and engineering: Git worktree isolation and Pull Request review for GitHub, GitLab, Gitee, and Gitea
-- Operations and utilities: a built-in browser with agent automation and Chrome cookie sync, live interactive HTML/JS/CSS preview, AI image generation with a searchable gallery, session status cards, and token/cost usage analytics with a 53-week heatmap (additional extensions such as Scheduled Tasks and SSH Console are available from the Marketplace)
+Plume ships with 11 hot-toggleable built-in extensions that you can enable or disable without restarting:
+- Collaboration: Partners, subagents, side chat, and linked/peer sessions
+- Git and engineering: Git worktree isolation
+- Operations and utilities: a built-in browser with agent automation and Chrome cookie sync, live interactive HTML/JS/CSS preview, AI image generation with a searchable gallery, session status cards, and token/cost usage analytics with a 53-week heatmap (additional extensions such as Pull Requests, Code Review `/review`, Scheduled Tasks, and SSH Console are available from the Marketplace)
 
 ### Plugins, Skills, and MCP
 

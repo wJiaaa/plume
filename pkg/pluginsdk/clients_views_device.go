@@ -1,4 +1,4 @@
-// clients_views_device.go 扩展 MediaClient 列表与元数据检索能力，并提供 diff_workspace / media_gallery
+// clients_views_device.go 扩展 MediaClient 列表与元数据检索能力，并提供 media_gallery
 // 强类型 ui.rpc 分发器以及草稿附带媒体引用的 HostAction 构造辅助。
 package pluginsdk
 
@@ -55,14 +55,6 @@ func (c *MediaClient) ListMeta(ctx context.Context, req pluginapi.MediaListMetaR
 	return out, nil
 }
 
-// DiffWorkspaceRPCHandlers 汇总差异评审工作台视图（diff_workspace）的 4 类强类型 ui.rpc 处理器。
-type DiffWorkspaceRPCHandlers struct {
-	List   func(context.Context, pluginapi.DiffWorkspaceListRequest, *Host) (pluginapi.DiffWorkspaceListResponse, error)
-	Detail func(context.Context, pluginapi.DiffWorkspaceDetailRequest, *Host) (pluginapi.DiffWorkspaceDetailResponse, error)
-	Patch  func(context.Context, pluginapi.DiffWorkspacePatchRequest, *Host) (pluginapi.DiffWorkspacePatchResponse, error)
-	Action func(context.Context, pluginapi.DiffWorkspaceActionRequest, *Host) (pluginapi.DiffWorkspaceActionResponse, error)
-}
-
 // MediaGalleryRPCHandlers 汇总媒体画廊视图（media_gallery）的 3 类强类型 ui.rpc 处理器。
 type MediaGalleryRPCHandlers struct {
 	List   func(context.Context, pluginapi.MediaGalleryListRequest, *Host) (pluginapi.MediaGalleryListResponse, error)
@@ -72,31 +64,6 @@ type MediaGalleryRPCHandlers struct {
 
 type viewValidatable interface {
 	Validate() error
-}
-
-// DispatchDiffWorkspaceRPC 按 method 分发 diff_workspace.* ui.rpc 请求并校验请求与响应边界。
-// 命中 4 类标准方法时返回 handled=true；未命中时返回 handled=false 供调用方继续路由其余方法。
-func DispatchDiffWorkspaceRPC(ctx context.Context, req pluginapi.UIRPCRequest, host *Host, h DiffWorkspaceRPCHandlers) (pluginapi.UIRPCResponse, bool, error) {
-	switch req.Method {
-	case pluginapi.DiffWorkspaceRPCList:
-		return dispatchTypedViewRPC(ctx, req, host, h.List, func(out *pluginapi.DiffWorkspaceListResponse) {
-			if out.Items == nil {
-				out.Items = []pluginapi.DiffWorkspaceItem{}
-			}
-		})
-	case pluginapi.DiffWorkspaceRPCDetail:
-		return dispatchTypedViewRPC(ctx, req, host, h.Detail, func(out *pluginapi.DiffWorkspaceDetailResponse) {
-			if out.Files == nil {
-				out.Files = []pluginapi.DiffWorkspaceFile{}
-			}
-		})
-	case pluginapi.DiffWorkspaceRPCPatch:
-		return dispatchTypedViewRPC(ctx, req, host, h.Patch, nil)
-	case pluginapi.DiffWorkspaceRPCAction:
-		return dispatchTypedViewRPC(ctx, req, host, h.Action, nil)
-	default:
-		return pluginapi.UIRPCResponse{}, false, nil
-	}
 }
 
 // DispatchMediaGalleryRPC 按 method 分发 media_gallery.* ui.rpc 请求并校验请求与响应边界。

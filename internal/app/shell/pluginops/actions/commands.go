@@ -52,7 +52,7 @@ type extMentionReq struct {
 }
 
 // Commands 无锁管理外部插件斜杠命令、美元命令、CmdK 项与 @ 提及查询缓存。
-// 目录失效时递增代际号并通过 CAS 拒收过期异步回填；外部插件请求 autoSubmit 时降级仅写入原目标草稿。
+// 目录失效时递增代际号并通过 CAS 拒收过期异步回填；命令声明 autoSubmit 且目标仍激活时直接提交，否则写入原目标草稿。
 type Commands struct {
 	host          *Host
 	cmdCache      atomic.Pointer[extCmdSnapshot]
@@ -428,12 +428,11 @@ func (c *Commands) applyCommandExecResultOnUI(
 		_ = json.Unmarshal(resp.Data, &cmdMeta)
 	}
 	if p := strings.TrimSpace(resp.Prompt); p != "" {
-		// 仅内置来源（Origin=="builtin"）允许 autoSubmit 直发；外部来源一律降级写入原目标草稿（A014）。
 		sid := target.SessionID
 		app := c.host.deps.App
 		// 空 ID 只在原项目的空白页仍处于活动态时可直发，避免迟到结果覆盖新会话。
 		sameTarget := sid != "" || (app.ActiveSessionID() == "" && app.CurrentID == "" && app.DraftTarget("") == target)
-		if cmdMeta.AutoSubmit && sameTarget && c.isBuiltinPlugin(execPluginID) {
+		if cmdMeta.AutoSubmit && sameTarget {
 			if c.host.deps.SendToSession == nil {
 				c.host.pushToastOnUI(ui.Toast{Title: fmt.Sprintf("%s: turn controller unavailable", fullName), Type: "error"})
 				return
@@ -599,14 +598,6 @@ func (c *Commands) MentionItems(req stateplugins.MentionQuery, _ locales.Message
 		return snap.items
 	}
 	return nil
-}
-
-func (c *Commands) isBuiltinPlugin(pluginID string) bool {
-	if c == nil || c.host == nil || strings.TrimSpace(pluginID) == "" {
-		return false
-	}
-	e, ok := pluginCatalogEntry(c.host.pluginRT(), strings.TrimSpace(pluginID))
-	return ok && strings.TrimSpace(e.Origin) == "builtin"
 }
 
 // buildExternalCmdKEntry 把插件命令投影成 Cmd+K 条目；插件清单声明了图标就用它，否则用终端图标。

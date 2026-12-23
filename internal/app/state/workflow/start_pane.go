@@ -87,17 +87,6 @@ func (s *StartPaneState) ToggleExpanded(sectionID string) {
 	s.ExpandedSections[sectionID] = true
 }
 
-// StartPanePRItem 描述开始页「拉取请求」动态分区中的单条 PR 摘要。
-type StartPanePRItem struct {
-	Key        string
-	Number     int
-	Title      string
-	Repo       string
-	State      string
-	CheckState string
-	SameRepo   bool
-}
-
 // StartPaneSubagentItem 描述开始页「子代理」动态分区中的单条子智能体任务摘要。
 type StartPaneSubagentItem struct {
 	TaskID    string
@@ -140,7 +129,6 @@ type StartPaneRailPageItem struct {
 
 // StartPanePluginSnapshot 汇总所有已启用内置/外部插件向右侧面板「开始」页贡献的只读快照。
 type StartPanePluginSnapshot struct {
-	PullRequests     []StartPanePRItem
 	Subagents        []StartPaneSubagentItem
 	PreviewArtifacts []StartPanePreviewItem
 	ImageArtifacts   []StartPaneImageItem

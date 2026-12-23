@@ -1,4 +1,4 @@
-// types.go 定义 tsxhost 原生 TSX 插件宿主的来源安全门控、窄回调契约、挂载描述与内存只读资产文件系统。
+// types.go 定义 tsxhost 原生 TSX 插件宿主的资源上限、窄回调契约、挂载描述与内存只读资产文件系统。
 package tsxhost
 
 import (
@@ -16,11 +16,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/shell/pluginui/tsxhost/embedded"
 	"plume/internal/app/shell/pluginui/tsxhost/media"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -33,20 +35,6 @@ const (
 	// MaxClipboardCopyBytes 限制 PlumeHost.copyText 单次写入系统剪贴板的 UTF-8 字节上限（1 MiB）。
 	MaxClipboardCopyBytes = 1 << 20
 )
-
-// ErrOriginBlocked 表示当前插件来源不在试点期允许加载 presentation="tsx" 的信任轨道内。
-var ErrOriginBlocked = errors.New("tsx presentation is restricted to official market and local plugins")
-
-// IsAllowedOrigin 判定给定插件来源是否允许加载 presentation="tsx" 视图。
-// 在上游 mygo-tsx#2 死循环超时打断完备前，显式拒绝未审第三方社区源（community）与内置轨道（builtin）。
-func IsAllowedOrigin(origin string) bool {
-	switch strings.ToLower(strings.TrimSpace(origin)) {
-	case "market", "local", "env":
-		return true
-	default:
-		return false
-	}
-}
 
 // ModalStyle 描述外部 TSX 模态窗向宿主声明的尺寸上限与暗幕样式偏好（如换肤工坊透明预览暗幕）。
 type ModalStyle struct {
@@ -116,6 +104,8 @@ type Host struct {
 	SetTerminalFont       func(pluginID, streamID string, fontSize float32)
 	SetTerminalTheme      func(pluginID, streamID, themeJSON string)
 	CaptureTerminalTail   func(pluginID, streamID string, maxLines int) (string, error)
+	EditorTheme           func(theme.Palette) *editor.Theme
+	CloseSidebarDrawer    func()
 	OnModalStyleChanged   func(surfaceID string)
 	Notify                func(pluginID, message, tone string)
 	Locale                func() string

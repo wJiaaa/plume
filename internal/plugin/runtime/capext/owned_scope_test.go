@@ -181,6 +181,31 @@ func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
 	}); err == nil {
 		t.Fatal("expected restricted session start rejected when policy missing")
 	}
+
+	// 具备完整 sessions.subsession（无 owned-* 受限作用域）的外置插件，不得再因非 plume. 前缀被强制降权为受限/隔离会话。
+	fullCaller := capgate.CallerIdentity{
+		PluginID: "com.example.full-agent",
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapSessionsSubsession},
+		},
+	}
+	fullRaw, err := h.handleSubsession(ctx, capgate.Request{
+		Caller:  fullCaller,
+		Action:  "launch",
+		Payload: json.RawMessage(`{"owner":"com.example.full-agent","title":"full"}`),
+	})
+	if err != nil {
+		t.Fatalf("unscoped external launch failed: %v", err)
+	}
+	var fullResp pluginapi.SubsessionLaunchResponse
+	_ = json.Unmarshal(fullRaw, &fullResp)
+	fullSum, err := st.Get(ctx, fullResp.SessionID)
+	if err != nil {
+		t.Fatalf("get unscoped external session: %v", err)
+	}
+	if fullSum.Owner != "com.example.full-agent" || fullSum.Restricted || fullSum.IsolatedContext {
+		t.Fatalf("unscoped external plugin must not be force-restricted by id prefix, got %+v", fullSum)
+	}
 }
 
 type stubWorktreeOps struct {

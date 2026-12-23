@@ -296,22 +296,13 @@ func (h *Host) handleCollabOpenPanelOnUI(pluginID, panelTarget string, payload, 
 		return true, nil
 	}
 	if strings.EqualFold(panelTarget, "settings") {
-		switch strings.ToLower(strField("section")) {
-		case "worktree":
+		if strings.EqualFold(strField("section"), "worktree") {
 			if h.deps.App != nil {
 				h.deps.App.OpenSettings(state.SecWorktree)
 				h.deps.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			}
 			res["panel"] = "settings"
 			res["section"] = string(state.SecWorktree)
-			return true, nil
-		case "hosting":
-			if h.deps.App != nil {
-				h.deps.App.OpenSettings(state.SecHosting)
-				h.deps.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-			}
-			res["panel"] = "settings"
-			res["section"] = string(state.SecHosting)
 			return true, nil
 		}
 		if pid := strings.TrimSpace(pluginID); pid != "" {

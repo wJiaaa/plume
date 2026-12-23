@@ -57,6 +57,7 @@ type Runtime struct {
 	obsHub             *capext.ObservationHub
 	alarms             *AlarmManager
 	notifs             *NotificationManager
+	slotCache          *slotDocCache
 	dataDir            string
 	baseCtx            context.Context
 	baseCancel         context.CancelFunc
@@ -75,6 +76,7 @@ type Runtime struct {
 	onStartupReady            func(context.Context)
 	htmlStateSyncCb           func(pluginID, topic string, payload any)
 	hostActionGestureVerifier func(pluginID, generation, surfaceID, actionID, targetID, token string) bool
+	shortcutGestureIssuer     func(pluginID, actionID string) string
 	onActionResult            func(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool)
 	uiBridge                  uiBridgeCallbacks
 	activePlugins             map[string]struct{}
@@ -308,7 +310,6 @@ func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 		cfg.CapabilityRouter = rt.capRouter
 	}
 	rt.capGate = capgate.NewGate(cfg.CapabilityRouter, cfg.CapabilityQuota)
-	rt.capGate.SetDynamicNetFetchDomains(rt.capRouter.DynamicNetFetchDomains)
 	if cfg.UIBatch == nil {
 		cfg.UIBatch = pluginhost.NewUIBatch(pluginhost.UIBatchConfig{
 			Deliver: update,
@@ -320,13 +321,13 @@ func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 	}
 	rt.initSubsystems(&cfg)
 	rt.host = pluginhost.New(cfg)
-	rt.host.SetDynamicNetFetchDomains(rt.capRouter.DynamicNetFetchDomains)
 	var alarmClock func() time.Time
 	if cfg.Clock != nil {
 		clk := cfg.Clock
 		alarmClock = clk.Now
 	}
 	rt.notifs = NewNotificationManager(rt.dataDir)
+	rt.slotCache = newSlotDocCache(rt.dataDir, alarmClock)
 	rt.alarms = NewAlarmManager(AlarmManagerOptions{
 		DataDir:         rt.dataDir,
 		Clock:           alarmClock,

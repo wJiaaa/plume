@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 13 个纯契约内置插件的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 11 个纯契约内置插件的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -32,7 +32,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
-	collabreview "plume/internal/plugin/builtin/collab/review"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
@@ -40,7 +39,6 @@ import (
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
-	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
@@ -50,7 +48,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 13 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
+// RegisterBuiltinContractPlugins 静态登记 11 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
 // dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
 func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, seeds capabilities.StartupSeeds, dataDir string) error {
 	var specs []pluginruntime.BuiltinContractSpec
@@ -60,13 +58,11 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	sideSeed := &collabsidechat.Settings{SeedBindingsJSON: seeds.Bindings, SeedMarksJSON: seeds.Marks}
 	register(opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"}, nil))
 	register(opsusage.ContractSpec(pluginapi.Identity{ID: opsusage.PluginID, Version: "1.0.0"}))
-	register(collabreview.ContractSpec(pluginapi.Identity{ID: collabreview.PluginID, Version: "1.0.0"}, nil))
 	register(collabsessions.ContractSpec(pluginapi.Identity{ID: collabsessions.PluginID, Version: "1.0.0"}))
 	register(vcsworktree.ContractSpec(pluginapi.Identity{ID: vcsworktree.PluginID, Version: vcsworktree.DefaultVersion}))
 	register(collabspawnsession.ContractSpec(pluginapi.Identity{ID: collabspawnsession.PluginID, Version: collabspawnsession.DefaultVersion}))
 	register(collabsidechat.ContractSpec(pluginapi.Identity{ID: collabsidechat.PluginID, Version: collabsidechat.DefaultVersion}, sideSeed))
 	register(collabsubagents.ContractSpec(pluginapi.Identity{ID: collabsubagents.PluginID, Version: collabsubagents.DefaultVersion}))
-	register(vcspr.ContractSpec(pluginapi.Identity{ID: vcspr.PluginID, Version: "1.0.0"}))
 	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}, opsimage.ParseLegacyGallerySeed(seeds.Gallery)...))
 	register(webpreview.ContractSpec(pluginapi.Identity{ID: webpreview.PluginID, Version: "1.0.0"}))
 	register(webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"}))
@@ -78,7 +74,7 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	return rt.RegisterBuiltinContractPlugin(specs...)
 }
 
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 26 项内置原生视图并绑定停用卸载回调。
+// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 22 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
@@ -125,6 +121,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 	pluginRT.SetOnPluginDisabledCallback(func(ev pluginruntime.PluginDisabledEvent) {
 		stillDisabled := pluginRT.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !pluginRT.IsPluginEnabled(ev.PluginID)
 		if stillDisabled {
+			pluginRT.ClearCachedSlots(ev.PluginID)
 			if a.screenHost != nil {
 				a.screenHost.ClosePlugin(ev.PluginID)
 			}
@@ -166,6 +163,7 @@ func (a *app) rollbackPluginUIManager(pluginRT *pluginruntime.Runtime) {
 		pluginRT.SetHTMLStateSyncCallback(nil)
 		pluginRT.SetUIHTMLPublishCallback(nil)
 		pluginRT.SetHostActionGestureVerifier(nil)
+		pluginRT.SetShortcutGestureIssuer(nil)
 	}
 	if a.PluginSurfaces != nil {
 		a.PluginSurfaces.SetGestureIssuer(nil)
@@ -211,7 +209,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 
 	extUI := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
 		Manager: a.pluginUIMgr, Surfaces: a.PluginSurfaces, WindowFn: a.mainWin.Load, CatalogVersionFn: pluginRT.CatalogVersion,
-		RunAsyncUI: a.runAsyncUI,
+		RunAsyncUI:  a.runAsyncUI,
+		EditorTheme: a.tsxEditorTheme,
 		WindowIDFn: func() string {
 			if w := a.CurrentWindow(); w != nil {
 				return w.WindowID
@@ -490,13 +489,14 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	})
 	pluginRT.SetHostActionBridge(a.actions.Handle)
 	addCleanup(func() { pluginRT.SetHostActionBridge(nil) })
-	if store != nil {
-		// 等待首轮外部插件扫描与常驻插件就绪后再可靠投递崩溃恢复记录，全部确认接收后再清库。
-		pluginRT.SetOnStartupReady(func(readyCtx context.Context) {
+	// 等待首轮外部插件扫描就绪后恢复宿主持久化全局热键，并在有会话库时可靠投递崩溃恢复记录。
+	pluginRT.SetOnStartupReady(func(readyCtx context.Context) {
+		a.restoreAndBootstrapGlobalShortcuts(readyCtx, pluginRT)
+		if store != nil {
 			deliverStartupRecoveredTurns(readyCtx, pluginRT, store)
-		})
-		addCleanup(func() { pluginRT.SetOnStartupReady(nil) })
-	}
+		}
+	})
+	addCleanup(func() { pluginRT.SetOnStartupReady(nil) })
 	if notifs := pluginRT.Notifications(); notifs != nil {
 		notifs.SetChangedCallback(func() {
 			if rt != nil {

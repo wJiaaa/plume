@@ -1,5 +1,5 @@
-// media_pr_cards_test.go 验证可见卡片多窗格切换与回收、受控媒体复制/另存为/揭示、
-// PR 本地匹配/临时工作区/交接与取消，以及目录/通知/工作树告警聚合。
+// media_pr_cards_test.go 验证可见卡片多窗格切换与回收、受控媒体复制/另存为/揭示，
+// 以及目录/通知/工作树告警聚合。
 package actions
 
 import (
@@ -9,7 +9,6 @@ import (
 	"image/color"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -20,14 +19,12 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -276,87 +273,6 @@ func TestMediaCopySaveRevealAndGalleryActions(t *testing.T) {
 	// 验证原生视图工厂均可非空构造。
 	_ = h.ImageDeps(viewA, true)
 	_ = h.UsageDeps()
-	_ = h.PullRequestsDeps(viewA)
-	_ = h.PullRequestsSidebarDeps()
-	_ = h.PullRequestsAccountsDeps()
-}
-
-func TestPullRequestsMatchTempWorkspaceAndHandoff(t *testing.T) {
-	dataDir := t.TempDir()
-	repoDir := t.TempDir()
-	runGit := func(args ...string) {
-		cmd := exec.Command("git", append([]string{"-C", repoDir}, args...)...)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v failed: %v (%s)", args, err, string(out))
-		}
-	}
-	runGit("init")
-	runGit("remote", "add", "origin", "https://github.com/acme/demo-repo.git")
-
-	projects := []project.Project{{ID: "proj-1", Name: "Demo", Path: repoDir}}
-	matched := MatchLocalPRProjectID(context.Background(), projects, "https://github.com", "acme/demo-repo")
-	if matched != "proj-1" {
-		t.Fatalf("期望匹配到本地项目 proj-1，实际=%q", matched)
-	}
-	canceledCtx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if got := MatchLocalPRProjectID(canceledCtx, projects, "https://github.com", "acme/demo-repo"); got != "" {
-		t.Fatalf("取消上下文不应匹配项目，实际=%q", got)
-	}
-
-	// PreparePRTempWorkspace 过滤非法 slug 并生成只读 PR.md。
-	wsDir, err := PreparePRTempWorkspace(dataDir, viewspr.HandoffRequest{
-		Platform:      "github",
-		BaseURL:       "https://github.com",
-		RepoFullName:  "acme/demo-repo",
-		Number:        42,
-		Title:         "Fix race",
-		WorkspaceSlug: "../escape",
-		Markdown:      "# PR 42\n",
-	})
-	if err != nil {
-		t.Fatalf("PreparePRTempWorkspace: %v", err)
-	}
-	if !strings.HasPrefix(wsDir, filepath.Join(dataDir, "pr-workspaces")) {
-		t.Fatalf("临时工作区必须位于受控 pr-workspaces 目录内，实际=%q", wsDir)
-	}
-	if raw, readErr := os.ReadFile(filepath.Join(wsDir, "PR.md")); readErr != nil || string(raw) != "# PR 42" {
-		t.Fatalf("PR.md 内容异常: raw=%q err=%v", string(raw), readErr)
-	}
-
-	// HandoffPRToAgent 命中本地项目并调用 NewChatInProject + ApplyComposerDraft。
-	app, rt := newTestAppAndRuntime(t, dataDir, nil)
-	app.Projects = projects
-	var createdProjectID, draftedText string
-	h := New(Deps{
-		App:     app,
-		RT:      rt,
-		DataDir: dataDir,
-		NewChatInProject: func(projectID string) {
-			createdProjectID = projectID
-		},
-		ApplyComposerDraft: func(_ state.DraftTarget, text string, _ bool, _ []string) {
-			draftedText = text
-		},
-	})
-	defer h.Close()
-
-	h.HandoffPRToAgent(viewspr.HandoffRequest{
-		BaseURL:      "https://github.com",
-		RepoFullName: "acme/demo-repo",
-		Number:       42,
-		DraftText:    "Review PR #42",
-	})
-	if createdProjectID != "proj-1" || draftedText != "Review PR #42" {
-		t.Fatalf("PR 交接本地项目异常: proj=%q draft=%q", createdProjectID, draftedText)
-	}
-
-	// ApplyPullRequestsActionResult 拦截危险外链。
-	if err := h.ApplyPullRequestsActionResult(pluginsurface.View{}, pluginapi.DiffWorkspaceActionResponse{
-		OpenURL: "file:///etc/passwd",
-	}); err == nil {
-		t.Fatal("PR 动作返回 file:// 外链必须被拦截")
-	}
 }
 
 func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {

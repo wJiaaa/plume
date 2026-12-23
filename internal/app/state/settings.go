@@ -79,7 +79,6 @@ const (
 	SecMemory          SettingsSectionID = "memory"          // 长期记忆（用户与项目）
 	SecScripts         SettingsSectionID = "scripts"         // 项目脚本
 	SecWorktree        SettingsSectionID = "worktree"        // Git 工作树
-	SecHosting         SettingsSectionID = "hosting"         // 代码托管（拉取请求）
 	SecBrowser         SettingsSectionID = "browser"         // 内置浏览器
 	SecUsage           SettingsSectionID = "usage"           // 使用统计
 	SecStorage         SettingsSectionID = "storage"         // 本地存储与清理
@@ -387,7 +386,6 @@ var SettingsNavGroups = []SettingsNavGroup{
 	{ID: "vcs", Title: func(m locales.Messages) string { return m.SettingsNavGroupVCS() }, Items: []SettingsNavItem{
 		{ID: SecScripts, Label: func(m locales.Messages) string { return m.SettingsNavScripts() }, Icon: icons.PlayOutline},
 		{ID: SecWorktree, Label: func(m locales.Messages) string { return m.SettingsNavWorktree() }, Icon: icons.GitFork},
-		{ID: SecHosting, Label: func(m locales.Messages) string { return m.SettingsNavHosting() }, Icon: icons.GitPullRequestArrow},
 	}},
 	{ID: "data", Title: func(m locales.Messages) string { return m.SettingsNavGroupData() }, Items: []SettingsNavItem{
 		{ID: SecUsage, Label: func(m locales.Messages) string { return m.SettingsNavUsage() }, Icon: icons.BarChart3},

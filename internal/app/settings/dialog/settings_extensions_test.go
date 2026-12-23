@@ -412,7 +412,6 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 	}{
 		{name: "usage", sec: state.SecUsage, pluginID: "plume.usage"},
 		{name: "worktree", sec: state.SecWorktree, pluginID: "plume.worktree"},
-		{name: "hosting", sec: state.SecHosting, pluginID: "plume.pull-requests"},
 		{name: "browser", sec: state.SecBrowser, pluginID: "plume.browser"},
 	}
 
@@ -720,7 +719,6 @@ func TestPluginNativeSettingsChildOverlayGuardBlocksSettingsClose(t *testing.T) 
 		{sec: state.SecWorktree, wantPID: "plume.worktree"},
 		{sec: state.SecUsage, wantPID: "plume.usage"},
 		{sec: state.SecAgents, wantPID: "plume.subagents"},
-		{sec: state.SecHosting, wantPID: "plume.pull-requests"},
 		{sec: state.SecBrowser, wantPID: "plume.browser"},
 		{sec: state.SecPlugins, wantPID: ""},
 		{sec: state.SettingsSectionID(externalSettingsSectionPrefix + "vendor.custom"), wantPID: "vendor.custom"},

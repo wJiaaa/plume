@@ -199,12 +199,14 @@ func (s *Service) registerShortcutOnMain(pid, sid, acc string, instanceGen uint6
 	}
 	accToUnreg := s.detachBoundLocked(key)
 	s.shortcuts[key] = entry
+	s.persistedPlugins[pid] = true
 	s.shortcutMu.Unlock()
 
 	if accToUnreg != "" {
 		s.cfg.HotkeyBinder.Unregister(accToUnreg)
 	}
 	s.bindEntryOnMain(key, entry)
+	s.persistShortcutsSnapshot()
 
 	s.shortcutMu.RLock()
 	status := s.entryStatusLocked(entry)
@@ -220,18 +222,29 @@ func (s *Service) unregisterKeyOnMain(key shortcutKey, instanceGen uint64) error
 	}
 	accToUnreg := s.detachBoundLocked(key)
 	delete(s.shortcuts, key)
+	if key.pluginID != "" {
+		s.persistedPlugins[key.pluginID] = true
+	}
 	s.shortcutMu.Unlock()
 	if accToUnreg != "" {
 		s.cfg.HotkeyBinder.Unregister(accToUnreg)
 	}
+	s.persistShortcutsSnapshot()
 	return nil
 }
 
 func (s *Service) releaseShortcutOnMain(key shortcutKey, instanceGen uint64) {
 	s.shortcutMu.Lock()
 	cur, ok := s.shortcuts[key]
-	// 仅在精确匹配实例代际时摘除绑定，确保旧代际租约撤销绝不误删新代际同名热键。
+	// 仅在精确匹配实例代际时处理，确保旧代际租约撤销绝不误删新代际同名热键。
 	if !ok || cur == nil || (instanceGen > 0 && cur.instanceGen != instanceGen) {
+		s.shortcutMu.Unlock()
+		return
+	}
+	// 插件仍处于启用态时，说明本次是 onDemand 进程空闲回收而非停用/卸载；
+	// 保留系统热键并交由宿主代管（instanceGen 归零以便下次按需唤醒后的新代际无缝接管）。
+	if s.cfg.IsPluginEnabled != nil && s.cfg.IsPluginEnabled(key.pluginID) {
+		cur.instanceGen = 0
 		s.shortcutMu.Unlock()
 		return
 	}
@@ -297,9 +310,14 @@ func (s *Service) unregisterPluginShortcuts(pluginID string) {
 				delete(s.shortcuts, key)
 			}
 		}
+		_, hadPersisted := s.persistedPlugins[pluginID]
+		delete(s.persistedPlugins, pluginID)
 		s.shortcutMu.Unlock()
 		for _, acc := range toUnreg {
 			s.cfg.HotkeyBinder.Unregister(acc)
+		}
+		if len(toUnreg) > 0 || hadPersisted {
+			s.persistShortcutsSnapshot()
 		}
 	})
 }

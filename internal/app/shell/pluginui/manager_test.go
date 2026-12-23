@@ -571,13 +571,13 @@ func TestHandleBridgeCallRoutingGestureAndUnmountPlugin(t *testing.T) {
 		t.Fatal("expired gestureToken must be rejected")
 	}
 
-	// P0-3：非顶层卡片（SlotPanel）即使持有合法宿主令牌也严禁发起 send；顶层卡片（SlotRequestCard）允许。
+	// 任意已挂载槽位（SlotPanel 与 SlotRequestCard）持有效宿主手势令牌均可发起 send，无手势令牌仍拒绝。
 	tokPanelSend, err := mgr.IssueGestureToken("com.demo.rpc", "s-a", instA.Page(), "click")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.HandleBridgeCall(ctx, "com.demo.rpc", "s-a", instA.Page(), BridgeRequest{Kind: "send", Text: "hi", GestureToken: tokPanelSend}); err == nil {
-		t.Fatal("send from SlotPanel must be rejected")
+	if _, err := mgr.HandleBridgeCall(ctx, "com.demo.rpc", "s-a", instA.Page(), BridgeRequest{Kind: "send", Text: "hi", GestureToken: tokPanelSend}); err != nil {
+		t.Fatalf("send from SlotPanel with host gestureToken failed: %v", err)
 	}
 	tokCardSend, err := mgr.IssueGestureToken("com.demo.rpc", "s-card", instCard.Page(), "click")
 	if err != nil {

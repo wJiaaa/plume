@@ -154,14 +154,86 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 			return mimeType, raw, err
 		},
 		WriteClipboardText: a.Host.WriteClipboardText, WriteClipboardImage: a.Host.WriteClipboardImage, OnShortcutTriggered: pluginRT.SendShortcutTriggered,
+		IsPluginEnabled:         pluginRT.IsPluginEnabled,
 		IssueGesture:            a.pluginUIMgr.NewActivePluginGestureIssuer(pluginRT.InstanceGeneration),
 		SaveFileDialog:          a.Host.SaveFileDialog,
 		VerifyGesture:           a.pluginUIMgr.NewActivePluginGestureVerifier(pluginRT.InstanceGeneration),
 		ResolvePluginOwnedRoots: pluginRT.PluginOwnedRoots,
 	})
+	pluginRT.SetShortcutGestureIssuer(a.pluginUIMgr.NewActivePluginGestureIssuer(pluginRT.InstanceGeneration))
 	if a.MainWindow().OnboardingOpen {
 		a.screenHost.SetShortcutsSuspended(true)
 	}
+}
+
+// restoreAndBootstrapGlobalShortcuts 在插件目录首轮就绪后恢复持久化全局快捷键，
+// 仅对尚未落盘同步过的启用态 global.shortcut 插件执行一次性冷启动引导，避免 onDemand 插件每次开机常驻。
+func (a *app) restoreAndBootstrapGlobalShortcuts(ctx context.Context, pluginRT *pluginruntime.Runtime) {
+	if a == nil || a.screenHost == nil || pluginRT == nil {
+		return
+	}
+	a.screenHost.RestorePersistedShortcuts(pluginRT.IsPluginEnabled)
+	if ctx == nil {
+		ctx = a.lifecycleCtx()
+	}
+	for _, entry := range pluginRT.CatalogSnapshot() {
+		if ctx.Err() != nil {
+			return
+		}
+		if entry.Status != "enabled" || !pluginDeclaresCapability(entry.Capabilities, string(pluginapi.CapGlobalShortcut)) {
+			continue
+		}
+		if a.screenHost.HasPersistedShortcutState(entry.ID) {
+			continue
+		}
+		wakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		// 引导失败仅跳过，不阻塞其余插件初始化，用户打开设置页或点击入口时仍可再次触发注册。
+		_, _ = pluginRT.EnsurePluginReady(wakeCtx, entry.ID)
+		cancel()
+	}
+}
+
+func (a *app) bootstrapPluginGlobalShortcutIfNeeded(pluginID string) {
+	if a == nil || a.screenHost == nil || a.RT == nil {
+		return
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" || a.screenHost.HasPersistedShortcutState(pid) {
+		return
+	}
+	pluginRT := a.pluginRT.Load()
+	if pluginRT == nil || !pluginRT.IsPluginEnabled(pid) {
+		return
+	}
+	declares := false
+	for _, entry := range pluginRT.CatalogSnapshot() {
+		if entry.ID == pid && entry.Status == "enabled" {
+			declares = pluginDeclaresCapability(entry.Capabilities, string(pluginapi.CapGlobalShortcut))
+			break
+		}
+	}
+	if !declares {
+		return
+	}
+	lifeCtx := a.lifecycleCtx()
+	a.RT.Spawn(func() {
+		if lifeCtx.Err() != nil || a.screenHost.HasPersistedShortcutState(pid) {
+			return
+		}
+		wakeCtx, cancel := context.WithTimeout(lifeCtx, 15*time.Second)
+		defer cancel()
+		// 仅在热启用后补一次轻量唤醒让插件向 screenhost 注册默认热键，失败不影响主流程。
+		_, _ = pluginRT.EnsurePluginReady(wakeCtx, pid)
+	})
+}
+
+func pluginDeclaresCapability(caps []string, want string) bool {
+	for _, c := range caps {
+		if c == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) lifecycleCtx() context.Context {

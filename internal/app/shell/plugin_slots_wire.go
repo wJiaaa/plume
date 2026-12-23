@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -95,10 +96,8 @@ func (a *app) wirePluginOpsHosts() {
 			},
 			DeclarePageScope: a.declareRailPanelScope,
 		},
-		ResolveFilePreviewPath: func(sid, rel string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, rel) },
-		OpenFilePreview:        a.openFilePreview,
-		OpenSplitSession:       func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
-		OpenRailPage:           func(pageID string) { a.actions.OpenRailPage(pageID) },
+		OpenSplitSession: func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
+		OpenRailPage:     func(pageID string) { a.actions.OpenRailPage(pageID) },
 	})
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
@@ -119,11 +118,9 @@ func (a *app) wirePluginOpsHosts() {
 		NewExternalEngineProbeAction: func(name string, probe func(context.Context, string) (int, error)) func(func(error)) {
 			return setproviders.NewExternalEngineProbeAction(s, &a.settings.providers, name, probe)
 		},
-		EditorTheme: func(p theme.Palette) *editor.Theme { return chatmd.PlumeEditorTheme(s, p, p.CodeBg) },
 		OpenAnnotate: func(absPath, sid string, onSaved func([]byte)) {
 			deskannotate.OpenWithCallback(&a.desktop.annotate, absPath, sid, onSaved)
 		},
-		NewChatInProject: bind1H(s, &a.sidebar.projects, sidebarproj.NewChatInProject),
 		AllowExportDir: func(pid, dir string) error {
 			if a.screenHost == nil {
 				return errors.New("screen host unavailable")
@@ -209,6 +206,9 @@ func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {
 		}
 		a.Prefs.SetPluginEnabled(pluginID, enabled)
 		a.SavePreferences()
+		if enabled {
+			a.bootstrapPluginGlobalShortcutIfNeeded(pluginID)
+		}
 	})
 }
 
@@ -330,4 +330,28 @@ func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 		RefreshGeneralSettings: func() { a.extUI.RefreshGeneralSettings() },
 		SettingsNavEntries:     func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
 	}
+}
+
+func (a *app) tsxEditorTheme(p theme.Palette) *editor.Theme {
+	return chatmd.PlumeEditorTheme(&a.App, p, p.CodeBg)
+}
+
+func (a *app) closeCompactSidebarDrawer() {
+	if a == nil || !a.SidebarOpen {
+		return
+	}
+	a.SidebarOpen = false
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout)
+}
+
+func trimTerminalTailLines(text string, maxLines int) string {
+	norm := strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(norm, "\n")
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if maxLines > 0 && len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return strings.Join(lines, "\n")
 }

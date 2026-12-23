@@ -4,8 +4,10 @@ package pluginui
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,6 +22,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/tsxhost"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -559,4 +563,76 @@ func resolveRegularBoundFile(boundPath, requestedPath string) (string, bool) {
 	}
 	absPath, err := filepath.Abs(cleanBound)
 	return absPath, err == nil
+}
+
+func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
+	if a == nil {
+		return nil
+	}
+	if a.tsxHost != nil {
+		return a.tsxHost
+	}
+	mgr := a.cfg.Manager
+	deps := tsxhost.AdapterDeps{
+		CloseModal:     a.CloseNativeModal,
+		Locale:         locales.ActiveLocale,
+		UnavailableErr: ErrManagerClosed,
+		Media:          func() tsxhost.MediaBridge { return a.tsxMedia },
+		Interaction:    func() tsxhost.InteractionBridge { return a.tsxInteraction },
+		ChatPane:       func() tsxhost.ChatPaneBridge { return a.tsxChatPane },
+		Terminal:       func() tsxhost.TerminalBridge { return a.tsxTerminal },
+		EditorTheme:    a.cfg.EditorTheme,
+		OnModalStyleChanged: func(_ string) {
+			if a.nativeSlots != nil {
+				a.nativeSlots.RefreshModalStyle()
+			}
+		},
+	}
+	if mgr != nil {
+		deps.StagedUIAssets = func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			if mgr.cfg.Runtime == nil {
+				return "", "", nil, false
+			}
+			return mgr.cfg.Runtime.StagedUIAssets(pluginID)
+		}
+		deps.AllocateMountSeq = func() uint64 { return mgr.mountSeqAtomic.Add(1) }
+		deps.MountUI = func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			if mgr.cfg.Runtime == nil {
+				return nil, "", ErrManagerClosed
+			}
+			return mgr.cfg.Runtime.MountUI(ctx, pluginID, req)
+		}
+		deps.UnmountUI = func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error {
+			if mgr.cfg.Runtime == nil {
+				return nil
+			}
+			return mgr.cfg.Runtime.UnmountUI(ctx, pluginID, instanceGeneration, body)
+		}
+		deps.InvokeUIRPC = func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+			if mgr.cfg.Runtime == nil {
+				return pluginapi.UIRPCResponse{}, ErrManagerClosed
+			}
+			return mgr.cfg.Runtime.InvokeUIRPC(ctx, pluginID, instanceGeneration, mountSeq, req)
+		}
+		deps.IssueGesture = mgr.IssueDeclarativeGesture
+		deps.IssueTSXGesture = mgr.IssueTSXGesture
+		deps.ClearSurfaceGestures = mgr.ClearSurfaceGestures
+		deps.SetSurfaceOverlayOpen = mgr.SetSurfaceOverlayOpen
+		deps.ResolveRequest = mgr.ResolveTSXRequest
+		deps.OpenLink = func(rawURL, sessionID string, forceExternal bool) (bool, error) {
+			if forceExternal || !a.HasLinkOpener() {
+				return false, nil
+			}
+			return a.OpenLink(rawURL, sessionID, false)
+		}
+		deps.HostAction = mgr.cfg.HostActionFn
+		deps.OnErrorToast = mgr.cfg.OnErrorToast
+		deps.OnConsole = mgr.cfg.OnTSXConsole
+		deps.OnError = mgr.reportError
+	}
+	a.tsxHost = tsxhost.NewControllerFromAdapter(deps)
+	if mgr != nil {
+		mgr.setTSXControllerHooks(a.tsxHost)
+	}
+	return a.tsxHost
 }

@@ -55,6 +55,9 @@ type Config struct {
 	WriteClipboardText  func(text string)
 	WriteClipboardImage func(png []byte) error
 	OnShortcutTriggered func(pluginID string, ev pluginapi.ShortcutTriggeredEvent)
+	// IsPluginEnabled 查询指定插件当前是否处于启用态；注入后，onDemand 进程正常空闲退出触发的 ReleaseShortcut
+	// 将保留宿主托管的持久化全局热键，仅在插件被停用或卸载时释放。
+	IsPluginEnabled func(pluginID string) bool
 	// IssueGesture 由宿主单源手势登记表签发一次性手势令牌（未注入时返回空串，绝不伪造本地假令牌）。
 	IssueGesture func(pluginID, actionID string) string
 	// SaveFileDialog 弹出系统原生「另存为」保存对话框；未注入时默认走 mygo.Dialog.Save。
@@ -87,11 +90,12 @@ type Service struct {
 	cfg Config
 
 	// shortcutMu 仅短持保护内存快捷键映射表，绝不跨 HotkeyBinder 或 PostUI 调用持有。
-	shortcutMu    sync.RWMutex
-	shortcuts     map[shortcutKey]*shortcutEntry
-	boundByAcc    map[string]shortcutKey
-	suspended     atomic.Bool
-	whenReadyOnce sync.Once
+	shortcutMu       sync.RWMutex
+	shortcuts        map[shortcutKey]*shortcutEntry
+	boundByAcc       map[string]shortcutKey
+	persistedPlugins map[string]bool
+	suspended        atomic.Bool
+	whenReadyOnce    sync.Once
 
 	// exportMu 串行化授权导出目录的懒加载、候选深拷贝、原子写盘与内存提交。
 	exportMu     sync.Mutex
@@ -118,10 +122,11 @@ func New(cfg Config) *Service {
 		cfg.WindowFactory = defaultWindowFactory
 	}
 	return &Service{
-		cfg:        cfg,
-		shortcuts:  make(map[shortcutKey]*shortcutEntry),
-		boundByAcc: make(map[string]shortcutKey),
-		exportDirs: make(map[string][]string),
+		cfg:              cfg,
+		shortcuts:        make(map[shortcutKey]*shortcutEntry),
+		boundByAcc:       make(map[string]shortcutKey),
+		persistedPlugins: make(map[string]bool),
+		exportDirs:       make(map[string][]string),
 	}
 }
 

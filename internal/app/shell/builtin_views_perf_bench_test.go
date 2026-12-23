@@ -34,7 +34,6 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	viewworktree "plume/internal/app/pluginviews/vcs/worktree"
 	viewsbrowser "plume/internal/app/pluginviews/web/browser"
 	viewspreview "plume/internal/app/pluginviews/web/preview"
@@ -45,14 +44,12 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -843,7 +840,6 @@ func TestBuiltinViewsPerfT10(t *testing.T) {
 		{"terminal_high_freq_resize", benchTerminalHighFreqResize},
 		{"gallery_1000_thumbs_zoom", benchGallery1000ThumbsZoom},
 		{"toolcards_1000_single_update", benchToolcards1000SingleUpdate},
-		{"pr_diff_200_files_lazy", benchPRDiff200FilesLazy},
 		{"subsession_streaming_update", benchSubsessionStreamingUpdate},
 		{"browser_url_edit_bg_nav", benchBrowserURLEditBgNav},
 		{"preview_tweak_slider", benchPreviewTweakSlider},
@@ -1421,184 +1417,6 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 		assertEffectiveW: func(t *testing.T) {
 			if updates <= 0 || targetCard.DurationMs <= 0 || targetCard.LiveOutput == "" {
 				t.Errorf("toolcards_1000_single_update 实效负载为 0：updates=%d duration=%d", updates, targetCard.DurationMs)
-			}
-		},
-	})
-}
-
-// 场景 5：PR 200 文件按需 Diff 展开与滚动（常规 5–10s ≥ 600 帧 × 3 轮）。
-func benchPRDiff200FilesLazy(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
-	const fileCount = 200
-	now := time.Now().UTC()
-	prID := "acct-1::acme/plume#200"
-	prItem := pluginapi.DiffWorkspaceItem{
-		ID:            prID,
-		Title:         "Perf 200-file lazy diff PR",
-		Repo:          "acme/plume",
-		Number:        200,
-		State:         "open",
-		Author:        "perf-bot",
-		UpdatedAtUnix: now.Unix(),
-		ChangedFiles:  fileCount,
-		Meta:          map[string]string{"accountId": "acct-1", "platform": "github", "groups": "waiting_review"},
-	}
-	files := make([]pluginapi.DiffWorkspaceFile, 0, fileCount)
-	for i := 1; i <= fileCount; i++ {
-		files = append(files, pluginapi.DiffWorkspaceFile{
-			Path:        fmt.Sprintf("pkg/module_%03d/handler_%03d.go", (i-1)/10, i),
-			Status:      "modified",
-			Added:       4,
-			Removed:     2,
-			Version:     "v1",
-			InlinePatch: fmt.Sprintf("@@ -1,4 +1,6 @@\n package module\n-var old_%03d = 1\n-var legacy_%03d = false\n+var next_%03d = 2\n+var modern_%03d = true\n+var extraA_%03d = \"ok\"\n+var extraB_%03d = 42", i, i, i, i, i, i),
-		})
-	}
-	listRaw, _ := json.Marshal(pluginapi.DiffWorkspaceListResponse{Items: []pluginapi.DiffWorkspaceItem{prItem}})
-	detailRaw, _ := json.Marshal(pluginapi.DiffWorkspaceDetailResponse{Item: prItem, TotalFiles: fileCount, Files: files})
-	acctRaw, _ := json.Marshal(map[string]any{
-		"accounts": []map[string]any{{
-			"id": "acct-1", "platform": "github", "baseUrl": "https://github.com",
-			"label": "GH", "username": "me", "enabled": true, "hasToken": true,
-		}},
-	})
-	initCtx, _ := json.Marshal(map[string]any{"tab": "code", "reducedMotion": true})
-
-	cache := diffstream.NewDiffStateCache(diffstream.DiffStateCacheOptions{})
-	rpc := &perfRPCCounter{}
-	pal := theme.Compute(false, theme.AccentBlue, 0.5)
-	pal.Reduced = true
-	palSig := ui.NewSignal(pal)
-
-	v := pluginsurface.View{
-		PluginID:       vcspr.PluginID,
-		SlotID:         vcspr.RailPageID,
-		SurfaceID:      "ext:plume.pull-requests:pull-requests",
-		WindowID:       "win-perf-pr-200",
-		InitialContext: initCtx,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			var resp json.RawMessage
-			switch method {
-			case pluginapi.DiffWorkspaceRPCList:
-				resp = listRaw
-			case pluginapi.DiffWorkspaceRPCDetail:
-				resp = detailRaw
-			case "pr.accounts.list":
-				resp = acctRaw
-			default:
-				resp = json.RawMessage(`{"ok":true}`)
-			}
-			rpc.recordCall(len(args), len(resp), true)
-			if done != nil {
-				done(resp, nil)
-			}
-		},
-		Subscribe: func(func(string, json.RawMessage)) func() { return func() {} },
-	}
-	deps := viewspr.Deps{
-		NewDiffCache: func() *diffstream.DiffStateCache { return cache },
-	}
-
-	tt := ui.NewTester(func() {
-		layout.BindWindowScrollClaim(ui.Current())
-		theme.Bind(palSig)
-		viewspr.BuildPage(v, deps)
-	}, 1280, 820)
-	t.Cleanup(func() {
-		assertTesterDiagnosticsClean(t, tt)
-		tt.Close()
-	})
-	tt.SetLocale("zh-Hans")
-	for range 4 {
-		tt.Frame()
-	}
-
-	// 验证初始 200 文件折叠状态下零构建（严格按需）。
-	initBuilds := cache.Stats().Builds
-	if initBuilds != 0 {
-		t.Fatalf("PR 200 文件初始折叠态严禁预构建 DiffState，实际 Builds=%d", initBuilds)
-	}
-	// 点击展开首文件并断言真实触发了按需构建（Builds > 0 且 <= 2），严禁忽略点击失败。
-	if err := tt.Click(files[0].Path); err != nil {
-		t.Fatalf("PR 200 文件展开首文件 %q 点击失败: %v", files[0].Path, err)
-	}
-	tt.Frame()
-	afterFirstClickBuilds := cache.Stats().Builds
-	if afterFirstClickBuilds == 0 || afterFirstClickBuilds > 2 {
-		t.Fatalf("PR 200 文件展开首文件后 DiffStateCache Builds 须在 [1,2]，实际=%+v", cache.Stats())
-	}
-
-	scrollPt := ui.Point{X: 640, Y: 440}
-	var (
-		toggleOps    int
-		clickMisses  int
-		firstMissErr string
-	)
-	const prCycleLen = 40
-	return runPerfScenario(t, cfg, perfScenarioSpec{
-		name:            "pr_diff_200_files_lazy",
-		category:        "regular_5_10s",
-		heavy:           false,
-		sanityMinFrames: prCycleLen,
-		cycleLen:        prCycleLen,
-		baselineNote:    "V15 PR 200 文件按需 DiffStateCache 展开/折叠与连续对称滚轮滚动",
-		rpc:             rpc,
-		frameCount:      func() int { return tt.Stats().Frames },
-		warmup: func(n int) {
-			for range n {
-				tt.Frame()
-			}
-		},
-		idleFrame: func() {
-			tt.Frame()
-		},
-		stepFrame: func(frameIdx int) (string, bool, bool) {
-			rpc.setLocalPhase(true)
-			slot := frameIdx % prCycleLen
-			switch {
-			case slot == 0:
-				target := files[(frameIdx/prCycleLen)%3].Path
-				if err := tt.Click(target); err != nil {
-					clickMisses++
-					if firstMissErr == "" {
-						firstMissErr = fmt.Sprintf("toggle %s: %v", target, err)
-					}
-					tt.Frame()
-				} else {
-					toggleOps++
-				}
-				return "pr_diff_toggle_file", true, true
-			case slot >= 37:
-				tt.Frame()
-				return "pr_diff_settle_frame", true, false
-			case slot <= 18:
-				tt.Wheel(scrollPt, 0, 72, true, 0)
-				return "pr_diff_scroll_down", true, true
-			default:
-				// 负值上滚略大于下滚步幅，确保回顶后前 3 个文件行始终在视口内可点击。
-				tt.Wheel(scrollPt, 0, -96, true, 0)
-				return "pr_diff_scroll_up", true, true
-			}
-		},
-		verifyWork: func() map[string]any {
-			st := cache.Stats()
-			return map[string]any{
-				"total_files":              fileCount,
-				"init_builds":              initBuilds,
-				"after_first_click_builds": afterFirstClickBuilds,
-				"cache_builds":             st.Builds,
-				"cache_entries":            st.Entries,
-				"toggle_ops":               toggleOps,
-				"click_misses":             clickMisses,
-			}
-		},
-		assertEffectiveW: func(t *testing.T) {
-			st := cache.Stats()
-			if clickMisses != 0 {
-				t.Errorf("pr_diff_200_files_lazy 存在未命中点击 (%d 次，首错=%s)", clickMisses, firstMissErr)
-			}
-			if initBuilds != 0 || afterFirstClickBuilds <= 0 || st.Builds <= 0 || toggleOps <= 0 {
-				t.Errorf("pr_diff_200_files_lazy 实效负载异常：initBuilds=%d afterFirst=%d builds=%d toggleOps=%d",
-					initBuilds, afterFirstClickBuilds, st.Builds, toggleOps)
 			}
 		},
 	})
@@ -2430,8 +2248,6 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				switch method {
 				case pluginapi.MediaGalleryRPCList:
 					done(json.RawMessage(`{"items":[],"total":0}`), nil)
-				case pluginapi.DiffWorkspaceRPCList:
-					done(json.RawMessage(`{"items":[]}`), nil)
 				case "scheduled.list":
 					done(json.RawMessage(`{"tasks":[]}`), nil)
 				default:
@@ -2475,7 +2291,6 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				}
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					viewworktree.BuildChip(makeTrackedView(vcsworktree.PluginID, vcsworktree.ComposerChipSlotID, fmt.Sprintf("t11-wt-%d", r), r), viewworktree.Deps{})
-					viewspr.BuildPage(makeTrackedView(vcspr.PluginID, vcspr.RailPageID, fmt.Sprintf("t11-pr-%d", r), r), viewspr.Deps{})
 					viewsimage.BuildGallery(makeTrackedView(opsimage.PluginID, "gallery", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
 					viewspreview.BuildPanel(makeTrackedView(webpreview.PluginID, webpreview.PanelSlotID, fmt.Sprintf("t11-pv-%d", r), r), viewspreview.Deps{
 						BuildViewport:    func(string) {},

@@ -398,15 +398,6 @@ func (m *Manager) handleHostAction(ctx context.Context, pluginID, surfaceID stri
 	if !act.Kind.Valid() {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported host action %q", act.Kind))
 	}
-	if act.Kind == uischema.HostActionSend {
-		m.mu.RLock()
-		inst := m.st.instances[surfaceID]
-		allowed := inst != nil && inst.desc.PluginID == pluginID && isSendAllowedSlot(inst.desc.Slot)
-		m.mu.RUnlock()
-		if !allowed {
-			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "send action is only allowed from top-level conversation or request cards")
-		}
-	}
 	if act.RequiresGesture() && act.GestureToken == "" {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("host action %q requires gestureToken", act.Kind))
 	}

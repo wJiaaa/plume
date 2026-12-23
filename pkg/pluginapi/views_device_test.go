@@ -1,4 +1,4 @@
-// views_device_test.go 验证 diff_workspace / media_gallery 标准 RPC 常量、manifest-v2.schema.json 清旧同步、
+// views_device_test.go 验证 media_gallery 标准 RPC 常量、manifest-v2.schema.json 清旧同步、
 // 全部强类型 DTO JSON 往返以及分页、路径穿越、危险链接与体积上限等安全边界反例。
 package pluginapi
 
@@ -15,13 +15,9 @@ import (
 
 func TestDeviceViewRPCConstantsAndManifestSchema(t *testing.T) {
 	rpcs := map[string]string{
-		"diff_workspace.list":   DiffWorkspaceRPCList,
-		"diff_workspace.detail": DiffWorkspaceRPCDetail,
-		"diff_workspace.patch":  DiffWorkspaceRPCPatch,
-		"diff_workspace.action": DiffWorkspaceRPCAction,
-		"media_gallery.list":    MediaGalleryRPCList,
-		"media_gallery.detail":  MediaGalleryRPCDetail,
-		"media_gallery.action":  MediaGalleryRPCAction,
+		"media_gallery.list":   MediaGalleryRPCList,
+		"media_gallery.detail": MediaGalleryRPCDetail,
+		"media_gallery.action": MediaGalleryRPCAction,
 	}
 	for want, got := range rpcs {
 		if got != want {
@@ -161,184 +157,6 @@ func TestDeviceViewSafetyHelpers(t *testing.T) {
 		if err := ValidateViewPage(tc.off, tc.lim); err == nil {
 			t.Fatalf("expected page (%d,%d) rejected", tc.off, tc.lim)
 		}
-	}
-}
-
-func TestDiffWorkspaceDTORoundtripAndBounds(t *testing.T) {
-	if DiffWorkspaceRPCList != "diff_workspace.list" ||
-		DiffWorkspaceRPCDetail != "diff_workspace.detail" ||
-		DiffWorkspaceRPCPatch != "diff_workspace.patch" ||
-		DiffWorkspaceRPCAction != "diff_workspace.action" {
-		t.Fatal("unexpected diff_workspace RPC method constants")
-	}
-
-	unreadFalse := false
-	item := DiffWorkspaceItem{
-		ID:            "pr-42",
-		Title:         "Refactor transport layer",
-		Subtitle:      "acme/plume #42",
-		Repo:          "acme/plume",
-		Number:        42,
-		State:         "open",
-		Author:        "alice",
-		AvatarURL:     "https://example.com/avatar/alice.png",
-		BranchHead:    "feat/transport",
-		BranchBase:    "main",
-		Draft:         false,
-		Unread:        true,
-		UpdatedAtUnix: 1700000100,
-		Added:         120,
-		Removed:       45,
-		ChangedFiles:  3,
-		Badges:        []DiffWorkspaceBadge{{Text: "needs-review", Tone: "warning", Icon: "eye"}},
-		URL:           "https://example.com/acme/plume/pull/42",
-		Untrusted:     true,
-		Meta:          map[string]string{"sha": "abc1234", "scope": "core"},
-	}
-
-	listReq := DiffWorkspaceListRequest{Filter: "assigned", State: "open", Repo: "acme/plume", Query: "transport", Cursor: "c1", Offset: 0, Limit: 25, Refresh: true}
-	listResp := DiffWorkspaceListResponse{
-		Items:      []DiffWorkspaceItem{item},
-		Total:      1,
-		Offset:     0,
-		Limit:      25,
-		HasMore:    false,
-		NextCursor: "c2",
-		Unread:     1,
-		Filters:    []string{"assigned", "mentions"},
-		EmptyHint:  "No open items",
-	}
-	detailReq := DiffWorkspaceDetailRequest{ItemID: "pr-42", Refresh: true}
-	detailResp := DiffWorkspaceDetailResponse{
-		Item:           item,
-		Body:           "Summary line 1\nSummary line 2",
-		Untrusted:      true,
-		TotalFiles:     2,
-		TruncatedFiles: true,
-		Files: []DiffWorkspaceFile{{
-			Path:        "pkg/pluginapi/views_device.go",
-			OldPath:     "pkg/pluginapi/old_views.go",
-			Status:      "renamed",
-			Added:       100,
-			Removed:     20,
-			Binary:      false,
-			TooLarge:    false,
-			PatchRef:    "ref-1",
-			Version:     "v1",
-			InlinePatch: "@@ -1,2 +1,3 @@\n+line\n",
-		}},
-		Comments: []DiffWorkspaceComment{{
-			ID:            "cmt-1",
-			Author:        "bob",
-			AvatarURL:     "media://sess-1/bob.png",
-			Body:          "Please check edge case.\nThanks!",
-			Path:          "pkg/pluginapi/views_device.go",
-			Line:          42,
-			Side:          "right",
-			CreatedAtUnix: 1700000200,
-			Resolved:      false,
-			Untrusted:     true,
-		}},
-		Checks: []DiffWorkspaceCheck{{
-			Name:       "unit-tests",
-			Status:     "completed",
-			Conclusion: "success",
-			Summary:    "All green",
-			URL:        "https://example.com/runs/1",
-		}},
-		Actions: []DiffWorkspaceAction{{
-			ID:           "approve",
-			Label:        "Approve",
-			Icon:         "check",
-			Tone:         "success",
-			Style:        "primary",
-			Confirm:      "Approve this change?",
-			RequiresBody: false,
-		}},
-	}
-	patchReq := DiffWorkspacePatchRequest{ItemID: "pr-42", FilePath: "pkg/pluginapi/views_device.go", PatchRef: "ref-1", Version: "v1"}
-	patchResp := DiffWorkspacePatchResponse{
-		ItemID:    "pr-42",
-		FilePath:  "pkg/pluginapi/views_device.go",
-		PatchRef:  "ref-1",
-		Version:   "v1",
-		Patch:     "@@ -1 +1 @@\n-old\n+new\n",
-		OldText:   "old\n",
-		NewText:   "new\n",
-		Binary:    false,
-		Truncated: false,
-		ByteSize:  24,
-	}
-	actReq := DiffWorkspaceActionRequest{
-		ItemID:   "pr-42",
-		ActionID: "comment",
-		FilePath: "pkg/pluginapi/views_device.go",
-		Line:     12,
-		Body:     "Looks solid\nShip it",
-		Params:   map[string]string{"mode": "single"},
-	}
-	actResp := DiffWorkspaceActionResponse{
-		OK:              true,
-		Message:         "Comment posted",
-		RefreshList:     true,
-		RefreshDetail:   true,
-		Unread:          &unreadFalse,
-		PromptText:      "Review PR #42\nCheck tests",
-		OpenURL:         "https://example.com/acme/plume/pull/42",
-		OpenSessionID:   "sess-42",
-		DraftText:       "Please address review comments",
-		AttachMediaRefs: []string{"media://sess-42/screenshot.png"},
-	}
-
-	assertDTOValidRoundtrip(t, "DiffWorkspaceListRequest", listReq, &DiffWorkspaceListRequest{}, "filter", "limit", "refresh")
-	assertDTOValidRoundtrip(t, "DiffWorkspaceListResponse", listResp, &DiffWorkspaceListResponse{}, "branchHead", "branchBase", "changedFiles", "untrusted", "updatedAtUnix", "meta")
-	assertDTOValidRoundtrip(t, "DiffWorkspaceDetailRequest", detailReq, &DiffWorkspaceDetailRequest{}, "itemId", "refresh")
-	assertDTOValidRoundtrip(t, "DiffWorkspaceDetailResponse", detailResp, &DiffWorkspaceDetailResponse{}, "totalFiles", "truncatedFiles", "inlinePatch", "comments", "checks", "actions", "untrusted")
-	assertDTOValidRoundtrip(t, "DiffWorkspacePatchRequest", patchReq, &DiffWorkspacePatchRequest{}, "itemId", "filePath", "patchRef", "version")
-	assertDTOValidRoundtrip(t, "DiffWorkspacePatchResponse", patchResp, &DiffWorkspacePatchResponse{}, "oldText", "newText", "byteSize")
-	assertDTOValidRoundtrip(t, "DiffWorkspaceActionRequest", actReq, &DiffWorkspaceActionRequest{}, "actionId", "filePath", "params")
-	var gotActResp DiffWorkspaceActionResponse
-	assertDTOValidRoundtrip(t, "DiffWorkspaceActionResponse", actResp, &gotActResp, "refreshList", "refreshDetail", "unread", "promptText", "openUrl", "openSessionId", "draftText", "attachMediaRefs")
-	if gotActResp.Unread == nil || *gotActResp.Unread != false {
-		t.Fatalf("expected Unread pointer false preserved, got %+v", gotActResp.Unread)
-	}
-
-	// 反例矩阵：越界分页、路径穿越、危险链接、非法 tone/side、超大 patch、非法 mediaRef。
-	badCases := []struct {
-		name string
-		val  viewValidatable
-	}{
-		{"negative offset", DiffWorkspaceListRequest{Offset: -1}},
-		{"oversized limit", DiffWorkspaceListRequest{Limit: MaxViewListLimit + 1}},
-		{"item missing title", DiffWorkspaceItem{ID: "i1"}},
-		{"item javascript url", DiffWorkspaceItem{ID: "i1", Title: "t", URL: "javascript:alert(1)"}},
-		{"item negative added", DiffWorkspaceItem{ID: "i1", Title: "t", Added: -1}},
-		{"badge invalid tone", DiffWorkspaceItem{ID: "i1", Title: "t", Badges: []DiffWorkspaceBadge{{Text: "ok", Tone: "purple"}}}},
-		{"file traversal path", DiffWorkspaceDetailResponse{Item: item, Files: []DiffWorkspaceFile{{Path: "../etc/passwd"}}}},
-		{"file unsafe oldPath", DiffWorkspaceDetailResponse{Item: item, Files: []DiffWorkspaceFile{{Path: "a.go", OldPath: "/abs.go"}}}},
-		{"comment invalid side", DiffWorkspaceDetailResponse{Item: item, Comments: []DiffWorkspaceComment{{ID: "c1", Body: "hi", Side: "middle"}}}},
-		{"comment empty body", DiffWorkspaceDetailResponse{Item: item, Comments: []DiffWorkspaceComment{{ID: "c1", Body: ""}}}},
-		{"detail totalFiles smaller than files", DiffWorkspaceDetailResponse{Item: item, Files: []DiffWorkspaceFile{{Path: "a.go"}, {Path: "b.go"}}, TotalFiles: 1}},
-		{"patch traversal filePath", DiffWorkspacePatchRequest{ItemID: "i1", FilePath: "a/../b.go"}},
-		{"patch oversized combined text", DiffWorkspacePatchResponse{
-			ItemID:   "i1",
-			FilePath: "a.go",
-			OldText:  strings.Repeat("a", MaxDiffWorkspacePatchBytes/2+1),
-			NewText:  strings.Repeat("b", MaxDiffWorkspacePatchBytes/2+1),
-		}},
-		{"patch NUL control char", DiffWorkspacePatchResponse{ItemID: "i1", FilePath: "a.go", Patch: "abc\x00def"}},
-		{"action response unsafe openUrl", DiffWorkspaceActionResponse{OK: true, OpenURL: "file:///etc/passwd"}},
-		{"action response unsafe attachMediaRef", DiffWorkspaceActionResponse{OK: true, AttachMediaRefs: []string{"media://../escape.png"}}},
-		{"action response attachMediaRefs overflow", DiffWorkspaceActionResponse{OK: true, AttachMediaRefs: makeMediaRefsForTest(MaxAttachMediaRefs + 1)}},
-	}
-	for _, tc := range badCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := tc.val.Validate()
-			var perr *Error
-			if !errors.As(err, &perr) || perr.Code != CodeInvalidArgument {
-				t.Fatalf("expected CodeInvalidArgument for %s, got %v", tc.name, err)
-			}
-		})
 	}
 }
 

@@ -17,10 +17,18 @@ import (
 	"plume/internal/plugin/runtime/capext"
 )
 
-const stateSyncSendTimeout = 3 * time.Second
+const (
+	stateSyncSendTimeout = 3 * time.Second
+	shortcutWakeTimeout  = 15 * time.Second
+)
 
 type stateSyncSender interface {
 	SendStateSync(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
+}
+
+type wakeStateSyncSender interface {
+	EnsureReady(ctx context.Context, pluginID string) (string, error)
+	WakeAndSendStateSync(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 }
 
 // hostResourceBridge 是 BindExtendedCapabilities 的默认 capext.ResourceBridge 实现，
@@ -323,24 +331,91 @@ func (rt *Runtime) SetLocale(locale string) {
 	}()
 }
 
-// SendShortcutTriggered 在后台向指定已运行的外部插件单向投递全局快捷键触发通知（绝不阻塞主线程或热键回调）。
+// SetShortcutGestureIssuer 绑定全局快捷键唤醒休眠插件后用于补签单源手势令牌的回调。
+func (rt *Runtime) SetShortcutGestureIssuer(fn func(pluginID, actionID string) string) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.shortcutGestureIssuer = fn
+	rt.mu.Unlock()
+}
+
+// EnsurePluginReady 按需唤醒指定已启用外部插件并完成握手，供首次热键引导等宿主场景复用。
+func (rt *Runtime) EnsurePluginReady(ctx context.Context, pluginID string) (string, error) {
+	if rt == nil || rt.host == nil {
+		return "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin runtime unavailable")
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+	if ctx == nil {
+		ctx = rt.workerBaseCtx()
+	}
+	if sender, ok := any(rt.host).(wakeStateSyncSender); ok && sender != nil {
+		return sender.EnsureReady(ctx, pid)
+	}
+	return "", pluginapi.NewError(pluginapi.CodeUnsupported, "plugin host does not support wake")
+}
+
+// SendShortcutTriggered 在后台向指定已启用插件投递全局快捷键触发通知（绝不阻塞主线程或热键回调）；
+// 若插件处于 onDemand 休眠态，则先按需唤醒并在必要时补签绑定新实例代际的手势令牌后再投递。
 func (rt *Runtime) SendShortcutTriggered(pluginID string, ev pluginapi.ShortcutTriggeredEvent) {
 	if rt == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(ev.ID) == "" {
 		return
 	}
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return
-	}
-	parent := rt.workerBaseCtx()
 	pid := strings.TrimSpace(pluginID)
-	body := pluginapi.StateSyncBody{
-		Scope: pluginapi.StateScopeShortcut,
-		Data:  raw,
-	}
+	parent := rt.workerBaseCtx()
 	go func() {
-		ctx, cancel := context.WithTimeout(parent, stateSyncSendTimeout)
+		ctx, cancel := context.WithTimeout(parent, shortcutWakeTimeout)
 		defer cancel()
+
+		rt.mu.RLock()
+		customFn := rt.stateSyncFn
+		gestureIssuer := rt.shortcutGestureIssuer
+		rt.mu.RUnlock()
+
+		if customFn != nil {
+			raw, err := json.Marshal(ev)
+			if err != nil {
+				return
+			}
+			body := pluginapi.StateSyncBody{Scope: pluginapi.StateScopeShortcut, Data: raw}
+			if err := customFn(ctx, pid, body); err != nil {
+				rt.reportError("shortcut.sync:"+pid, err)
+			}
+			return
+		}
+		if !rt.IsPluginEnabled(pid) {
+			return
+		}
+
+		sender, canWake := any(rt.host).(wakeStateSyncSender)
+		if canWake && sender != nil {
+			if _, err := sender.EnsureReady(ctx, pid); err != nil {
+				rt.reportError("shortcut.wake:"+pid, err)
+				return
+			}
+			if strings.TrimSpace(ev.GestureToken) == "" && gestureIssuer != nil {
+				ev.GestureToken = strings.TrimSpace(gestureIssuer(pid, "shortcut:"+ev.ID))
+			}
+		}
+
+		raw, err := json.Marshal(ev)
+		if err != nil {
+			return
+		}
+		body := pluginapi.StateSyncBody{
+			Scope: pluginapi.StateScopeShortcut,
+			Data:  raw,
+		}
+		if canWake && sender != nil {
+			if err := sender.WakeAndSendStateSync(ctx, pid, body); err != nil {
+				rt.reportError("shortcut.sync:"+pid, err)
+			}
+			return
+		}
 		if err := rt.sendStateSyncToPlugin(ctx, pid, body); err != nil {
 			rt.reportError("shortcut.sync:"+pid, err)
 		}

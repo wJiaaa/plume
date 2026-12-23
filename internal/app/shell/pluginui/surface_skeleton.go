@@ -547,3 +547,91 @@ func (a *ExternalUIAdapter) mountDeclarativeLargeSlot(
 	}
 	return true
 }
+
+const welcomeLineAutoUnmountDelay = 250 * time.Millisecond
+
+type cachedSlotReader interface {
+	CachedComposerItem(pluginID, slotID, generation string) (uischema.Document, string, bool)
+	CachedWelcomeLine(pluginID, slotID, generation, locale string) (uischema.Document, bool)
+}
+
+// CachedComposerItem 查询同安装代际下的持久化 composer_item 展示缓存。
+func (m *Manager) CachedComposerItem(pluginID, slotID, generation string) (uischema.Document, string, bool) {
+	if m == nil || m.cfg.Runtime == nil {
+		return uischema.Document{}, "", false
+	}
+	reader, ok := m.cfg.Runtime.(cachedSlotReader)
+	if !ok || reader == nil {
+		return uischema.Document{}, "", false
+	}
+	return reader.CachedComposerItem(pluginID, slotID, generation)
+}
+
+// CachedWelcomeLine 查询同安装代际、同语言且当日有效的持久化 welcome_line 展示缓存。
+func (m *Manager) CachedWelcomeLine(pluginID, slotID, generation, locale string) (uischema.Document, bool) {
+	if m == nil || m.cfg.Runtime == nil {
+		return uischema.Document{}, false
+	}
+	reader, ok := m.cfg.Runtime.(cachedSlotReader)
+	if !ok || reader == nil {
+		return uischema.Document{}, false
+	}
+	return reader.CachedWelcomeLine(pluginID, slotID, generation, locale)
+}
+
+func (m *Manager) scheduleWelcomeLineUnmount(pluginID, instanceGen, surfaceID string, mountSeq uint64) {
+	if m == nil || m.cfg.Runtime == nil || pluginID == "" || instanceGen == "" || surfaceID == "" {
+		return
+	}
+	go func() {
+		timer := time.NewTimer(welcomeLineAutoUnmountDelay)
+		defer timer.Stop()
+		select {
+		case <-m.lifeCtx.Done():
+			return
+		case <-timer.C:
+		}
+		m.mu.RLock()
+		stillSame := !m.st.closed && m.st.nativeMounts[surfaceID].mountSeq == mountSeq
+		m.mu.RUnlock()
+		if !stillSame {
+			return
+		}
+		uCtx, cancel := context.WithTimeout(m.lifeCtx, unmountRPCTimeout)
+		defer cancel()
+		// 卸载通知仅用于归还宿主挂载计数以允许 onDemand 插件正常空闲退出，插件已停止时错误无害。
+		_ = m.cfg.Runtime.UnmountUI(uCtx, pluginID, instanceGen, pluginapi.UIUnmountBody{
+			SurfaceID: surfaceID,
+			MountSeq:  mountSeq,
+			Reason:    "welcome_line_cached",
+		})
+	}()
+}
+
+func (a *ExternalUIAdapter) cachedWelcomeLine(locale string) (string, bool) {
+	if a == nil || a.cfg.Manager == nil {
+		return "", false
+	}
+	slots := a.slotsByKind(pluginapi.UISlotWelcomeLine, "")
+	if len(slots) == 0 {
+		return "", false
+	}
+	allCached := true
+	for _, e := range slots {
+		doc, ok := a.cfg.Manager.CachedWelcomeLine(e.PluginID, e.Slot.ID, e.Generation, locale)
+		if !ok {
+			allCached = false
+			continue
+		}
+		if doc.Disabled {
+			continue
+		}
+		if text := firstNonEmptyStr(doc.Title, doc.Subtitle, firstNodeSummaryText(doc.Nodes)); text != "" {
+			return text, true
+		}
+	}
+	if allCached {
+		return "", true
+	}
+	return "", false
+}

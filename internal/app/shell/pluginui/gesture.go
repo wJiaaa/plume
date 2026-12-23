@@ -1,5 +1,5 @@
 // gesture.go 实现宿主管控的一次性短 TTL 手势令牌（16 字节加密随机 hex、30s TTL、单次消费、单表面限频防刷）、
-// send 动作的顶层对话/请求卡槽位白名单校验、request.{answer,decline,allowAuto} 路由与静态槽位 ui.rpc 调用。
+// request.{answer,decline,allowAuto} 路由与静态槽位 ui.rpc 调用。
 package pluginui
 
 import (
@@ -54,16 +54,6 @@ func isHostGestureTokenHex(tok string) bool {
 		}
 	}
 	return true
-}
-
-// isSendAllowedSlot 仅允许顶层对话/请求类卡片槽位发起 send 动作，阻断后台页、面板或设置页伪造发消息。
-func isSendAllowedSlot(slot uischema.SlotKind) bool {
-	switch slot {
-	case uischema.SlotToolCard, uischema.SlotRequestCard, uischema.SlotConversationCard, uischema.SlotAgentDelivery:
-		return true
-	default:
-		return false
-	}
 }
 
 // isHighRiskStaticSlotAction 判定外置静态槽位（菜单/划选/队列）不得跳过精确动作与目标绑定的高危宿主动作。
@@ -196,14 +186,13 @@ func (m *Manager) consumeGestureInternal(
 	// 因为严禁持 m.mu 调用外部 TSX 控制器回调，所以若令牌归属 TSX 表面则在锁外先做一次无锁身份快照查询。
 	var tsxPID string
 	var tsxSeq uint64
-	var tsxSlot pluginapi.UISlotKind
 	var tsxActive bool
 	if forHostAction {
 		m.mu.RLock()
 		peekRec, peekOK := m.st.gestures[token]
 		m.mu.RUnlock()
 		if peekOK && peekRec.tsxSurface && peekRec.mountSeq > 0 {
-			tsxPID, _, tsxSeq, tsxSlot, tsxActive = m.activeTSXSurfaceIdentity(peekRec.surfaceID)
+			tsxPID, _, tsxSeq, _, tsxActive = m.activeTSXSurfaceIdentity(peekRec.surfaceID)
 		}
 	}
 	now := m.now()
@@ -270,15 +259,9 @@ func (m *Manager) consumeGestureInternal(
 				if !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
 					return false
 				}
-				if uischema.HostActionKind(actionID) == uischema.HostActionSend && !isSendAllowedSlot(uischema.SlotKind(tsxSlot)) {
-					return false
-				}
 			} else {
 				inst := m.st.nativeInstances[rec.surfaceID]
 				if inst == nil || inst.pluginID != pluginID || inst.mountSeq != rec.mountSeq {
-					return false
-				}
-				if uischema.HostActionKind(actionID) == uischema.HostActionSend && !isSendAllowedSlot(uischema.SlotKind(inst.slot)) {
 					return false
 				}
 			}

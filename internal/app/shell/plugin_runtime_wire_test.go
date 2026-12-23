@@ -29,7 +29,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
-	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -536,9 +535,9 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 	// 所以须在 setGateway 之前写入并加载旧版 preferences.json，避免后台写盘覆写夹具导致旧种子丢失。
 	if err := os.WriteFile(filepath.Join(h.app.DataDir, "preferences.json"), []byte(`{
   "plugins": {
-    "plume.review": {
+    "plume.sessions": {
       "enabled": true,
-      "settings": {"defaultEffort": "high"}
+      "settings": {"defaultMode": "notify"}
     }
   }
 }`), 0o600); err != nil {
@@ -549,9 +548,9 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 		t.Fatalf("LoadPreferences failed: %v", err)
 	}
 	var seedProbe struct {
-		DefaultEffort string `json:"defaultEffort"`
+		DefaultMode string `json:"defaultMode"`
 	}
-	if decErr := json.Unmarshal(loadedPrefs.LegacyPluginSettings()["plume.review"], &seedProbe); decErr != nil || seedProbe.DefaultEffort != "high" {
+	if decErr := json.Unmarshal(loadedPrefs.LegacyPluginSettings()["plume.sessions"], &seedProbe); decErr != nil || seedProbe.DefaultMode != "notify" {
 		t.Fatalf("legacy preferences seed not loaded: err=%v probe=%+v", decErr, seedProbe)
 	}
 	loadedPrefs.ReduceMotion = "on"
@@ -578,7 +577,7 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 	}
 	t.Cleanup(unregV2)
 
-	h.applyUntil("3 个 onStartup 纯契约内置插件就绪且 plume.usage 已登记启用", func() bool {
+	h.applyUntil("onStartup 纯契约内置插件就绪且 plume.usage 已登记启用", func() bool {
 		ready := map[string]bool{}
 		usageEnabled := false
 		for _, e := range pluginRT.CatalogSnapshot() {
@@ -589,7 +588,7 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 				usageEnabled = true
 			}
 		}
-		return ready["plume.session-status-cards"] && usageEnabled && ready["plume.review"] && ready["plume.sessions"]
+		return ready["plume.session-status-cards"] && usageEnabled && ready["plume.sessions"]
 	})
 
 	cat := h.app.actions.PluginCatalog(locales.In("zh-Hans"))
@@ -600,7 +599,6 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 	wantMeta := map[string]stateplugins.PluginCategory{
 		"plume.session-status-cards": stateplugins.CategoryAppearance,
 		"plume.usage":                stateplugins.CategoryWorkspace,
-		"plume.review":               stateplugins.CategoryWorkflow,
 		"plume.sessions":             stateplugins.CategoryCollaboration,
 	}
 	for id, wantCat := range wantMeta {
@@ -625,30 +623,10 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 		})
 	}
 
-	// 验证 plume.review 的旧 DefaultEffort="high" 种子生效（不传 --effort 时生成 4 路深度审阅提示词）。
-	s1 := seedTestSession(t, h, "种子迁移校验", nil)
-	type cmdOut struct {
-		resp pluginapi.CommandExecResponse
-		err  error
-	}
-	ch := make(chan cmdOut, 1)
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		resp, _, err := pluginRT.CommandHub().Execute(ctx, "/review", "", s1.ID, h.app.SessionCWD(s1.ID))
-		ch <- cmdOut{resp: resp, err: err}
-	}()
-	var got cmdOut
-	h.applyUntil("执行 /review 验证 DefaultEffort 种子迁移", func() bool {
-		select {
-		case got = <-ch:
-			return true
-		default:
-			return false
-		}
-	})
-	if got.err != nil || !got.resp.Handled || !strings.Contains(got.resp.Prompt, "`high`") {
-		t.Fatalf("legacy DefaultEffort=high seed did not take effect: err=%v resp=%+v", got.err, got.resp)
+	// 验证旧版 preferences.json 种子已原子导入 plume.sessions 的独立插件 KV 存储。
+	storeRaw, readErr := os.ReadFile(filepath.Join(h.app.DataDir, "plugin-data", "plume.sessions", "store.json"))
+	if readErr != nil || !strings.Contains(string(storeRaw), `"notify"`) {
+		t.Fatalf("legacy plugin settings seed did not migrate to plugin KV: err=%v raw=%s", readErr, string(storeRaw))
 	}
 }
 
@@ -732,7 +710,7 @@ func TestHostActionOpenPanelFilePreviewAndPathGuard(t *testing.T) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			raw, err := h.app.actions.Handle(ctx, "plume.review", act)
+			raw, err := h.app.actions.Handle(ctx, "com.plumeai.review", act)
 			ch <- res{raw: raw, err: err}
 		}()
 		var got res
@@ -827,6 +805,48 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
 		t.Fatalf("RegisterBuiltinContractPlugins failed: %v", err)
 	}
+	emitCh := make(chan string, 1)
+	startItemPluginID := "com.example.startpane-fp"
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              startItemPluginID,
+			Version:         "1.0.0",
+			DisplayName:     "StartPane FingerPrint Probe",
+			Description:     "Test StartPaneFingerprint domain notification",
+			API:             pluginapi.V2_2Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind:  pluginapi.UISlotStartPaneItem,
+				ID:    "fp-item",
+				Title: "FP Item",
+			}},
+		},
+		RunStream: func(ctx context.Context, in io.Reader, out io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: startItemPluginID, Version: "1.0.0", API: pluginapi.V2_2Range})
+			_ = srv.OnStarted(func(startedCtx context.Context, host *pluginsdk.Host) {
+				go func() {
+					select {
+					case sid := <-emitCh:
+						_ = host.PublishStartPaneItem(startedCtx, 1, uischema.StartPaneItem{
+							ID:         "fp-item-1",
+							Kind:       "review",
+							Title:      "审阅简报",
+							Subtitle:   "校验 StartPaneFingerprint 增量通知",
+							TargetPath: "review/intent.md",
+							SessionID:  sid,
+						})
+					case <-startedCtx.Done():
+					}
+				}()
+			})
+			return srv.RunStream(ctx, in, out)
+		},
+	}); err != nil {
+		t.Fatalf("register startpane probe plugin failed: %v", err)
+	}
 	unreg, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
 	if err != nil {
 		t.Fatalf("wirePluginRuntimeV2 failed: %v", err)
@@ -834,14 +854,13 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	t.Cleanup(unreg)
 
 	startupBuiltinIDs := []string{
-		"plume.review",
+		startItemPluginID,
 		"plume.sessions",
 		"plume.side-chat",
 		"plume.spawn-session",
 		"plume.subagents",
 		"plume.image",
 		"plume.session-status-cards",
-		"plume.pull-requests",
 		"plume.browser",
 		"plume.preview",
 		"plume.bots",
@@ -879,19 +898,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 	sidebarBefore := h.app.Signals.Signal(kit.DomainSidebar).Peek()
 	fpBefore := h.app.PluginSurfaces.StartPaneFingerprint()
 
-	args, _ := json.Marshal(map[string]any{
-		"background":     "校验 StartPaneFingerprint 增量通知",
-		"implementation": "写入审阅简报以触发 StartPaneItem 发布",
-	})
-	out := runAgentToolWithHarness(t, h, pluginRT, "plume.review/review_brief", &agent.ToolContext{
-		SessionID:  s1.ID,
-		CallID:     "call-fp-1",
-		IsTopLevel: true,
-		Scratch:    h.app.RT.Data.ScratchMgr,
-	}, args)
-	if out.IsError {
-		t.Fatalf("review_brief failed: %s", out.Content)
-	}
+	emitCh <- s1.ID
 
 	h.applyUntil("StartPaneFingerprint 变化通知 DomainPanel 与 DomainPlugins", func() bool {
 		return h.app.PluginSurfaces.StartPaneFingerprint() != fpBefore &&

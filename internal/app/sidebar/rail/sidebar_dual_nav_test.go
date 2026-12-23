@@ -25,6 +25,7 @@ import (
 func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -67,7 +68,7 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 		t.Fatalf("点击顶部导航「拉取请求」失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutPullRequests {
+	if a.MainWindow().ActivePluginRailPage != testSidebarShortcutPullRequests {
 		t.Fatalf("点击顶部导航应切换至 pull-requests 页，实际=%q", a.MainWindow().ActivePluginRailPage)
 	}
 	tester.Advance(60 * time.Millisecond)
@@ -105,7 +106,7 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -144,7 +145,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		t.Fatalf("长按松手不应误切页，实际=%q", a.MainWindow().ActivePluginRailPage)
 	}
 
-	// 2. 在统一浮层内移出「主机监控」与「拉取请求」、点击「恢复默认」（恢复仅含 home/pull-requests 的默认顶栏），再重新加入「主机监控」测拖拽调序。
+	// 2. 在统一浮层内移出「主机监控」后点击「恢复默认」（恢复仅含 home 的默认顶栏），再重新加入「拉取请求」与「主机监控」测拖拽调序。
 	if err := tester.Click("从顶部导航移出 主机监控"); err != nil {
 		t.Fatalf("浮层内移出主机监控失败: %v", err)
 	}
@@ -152,17 +153,17 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	if a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
 		t.Fatal("浮层点击移出后主机监控应从顶部导航移除")
 	}
-	if err := tester.Click("从顶部导航移出 拉取请求"); err != nil {
-		t.Fatalf("浮层内移出拉取请求失败: %v", err)
-	}
-	tester.Frame()
 	if err := tester.Click("恢复默认"); err != nil {
 		t.Fatalf("点击恢复默认失败: %v", err)
 	}
 	tester.Frame()
-	if !a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutPullRequests) || a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
-		t.Fatal("恢复默认后顶栏应仅保留主页与拉取请求")
+	if a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutPullRequests) || a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
+		t.Fatal("恢复默认后顶栏应仅保留主页")
 	}
+	if err := tester.Click("拉取请求 · 加入顶部导航"); err != nil {
+		t.Fatalf("重新加入拉取请求到顶部导航失败: %v", err)
+	}
+	tester.Frame()
 	if err := tester.Click("主机监控 · 加入顶部导航"); err != nil {
 		t.Fatalf("重新加入主机监控到顶部导航失败: %v", err)
 	}
@@ -189,7 +190,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	tester.Frame()
 	tester.Release(dragEnd)
 	tester.Frame()
-	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, []string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, state.SidebarShortcutPullRequests}) {
+	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, []string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutPullRequests}) {
 		t.Fatalf("浮层内拖拽后顶部导航顺序不符：got=%v", got)
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -201,7 +202,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	if _, ok := tester.Find("从顶部导航移出 主机监控"); ok {
 		t.Fatal("关闭统一浮层后顶栏绝不可残留或闪现任何 × 移除角标")
 	}
-	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 
@@ -217,7 +218,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	tester.Frame()
 	tester.Release(ui.Point{X: rSched2.X + 2, Y: rSched2.Y + rSched2.H/2})
 	tester.Frame()
-	wantTop := []string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, state.SidebarShortcutPullRequests}
+	wantTop := []string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutPullRequests}
 	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, wantTop) {
 		t.Fatalf("横向拖拽后顶部导航顺序不符：want=%v got=%v", wantTop, got)
 	}
@@ -248,7 +249,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	// 给顶部导航放 6 项触发横向宽度/数量溢出，同时给快捷列表放 5 项触发纵向数量溢出（>4）。
 	fx.add(testRailPageEntry{id: "plume.docs", specs: []stateplugins.RailPageSpec{{ID: "docs", Title: "知识库", Icon: icons.BookOpen, BadgeCount: 4}}})
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts, "notes", "metrics", "deploy"})
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, state.SidebarShortcutPullRequests, "audit", "docs"})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, testSidebarShortcutPullRequests, "audit", "docs"})
 
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -456,7 +457,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, state.SidebarShortcutPullRequests, state.SidebarShortcutGallery})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutPullRequests, state.SidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),

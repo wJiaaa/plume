@@ -39,7 +39,6 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	var (
 		openedFile   string
 		openedURL    string
-		openedPR     string
 		openedSub    string
 		openedSide   string
 		openedPrev   string
@@ -114,13 +113,11 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 		OpenURL:             func(u, _ string, _ bool) error { openedURL = u; return nil },
 		OpenPlanPanel:       func(_, _, title, _, _ string) { openedPlan = title },
 		OpenImagesLightbox:  func(imgs []llm.Content, _ int) { openedImages = len(imgs) },
-		OpenPullRequest:     func(key string) { openedPR = key },
 		OpenSubagentTask:    func(_, tid string) { openedSub = tid },
 		OpenSideChatSession: func(_, sid string) { openedSide = sid },
 		OpenPreviewArtifact: func(_, id string) { openedPrev = id },
 		CollectStartPanePlugins: func(_, _ string, _ locales.Messages) state.StartPanePluginSnapshot {
 			return state.StartPanePluginSnapshot{
-				PullRequests:     []state.StartPanePRItem{{Key: "acc::org/plume#12", Number: 12, Title: "Center start pane", Repo: "org/plume", State: "open", CheckState: "success", SameRepo: true}},
 				Subagents:        []state.StartPaneSubagentItem{{TaskID: "task-9", SessionID: "sub-9", Agent: "research", Title: "排查对齐根因", Running: true}},
 				PreviewArtifacts: []state.StartPanePreviewItem{{ID: "snap-1", SessionID: "sess-1", Title: "交互布局演示"}},
 				BrowserLinks:     []state.StartPaneLinkItem{{Title: "Plume Docs", URL: "https://plume.dev/docs"}},
@@ -163,7 +160,6 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 
 	// 2. 验证采集到的多类真实数据均正确渲染并可点击直达。
 	wantTexts := []string{
-		"Center start pane",
 		"排查对齐根因",
 		"确认布局细节",
 		"开始页重构方案",
@@ -183,9 +179,6 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	}
 
 	// 3. 逐个验证点击回调贯通。
-	if err := tester.Click("Center start pane"); err != nil {
-		t.Fatal(err)
-	}
 	if err := tester.Click("排查对齐根因"); err != nil {
 		t.Fatal(err)
 	}
@@ -209,11 +202,11 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	}
 	tester.Frame()
 
-	if openedPR != "acc::org/plume#12" || openedSub != "task-9" || openedSide != "side-1" ||
+	if openedSub != "task-9" || openedSide != "side-1" ||
 		openedPlan != "开始页重构方案" || openedPrev != "snap-1" || openedURL != "https://plume.dev/docs" ||
 		openedImages != 1 || openedFile != "/skills/unslop/SKILL.md" {
-		t.Fatalf("点击回调链路存在遗漏: pr=%q sub=%q side=%q plan=%q prev=%q url=%q imgs=%d file=%q",
-			openedPR, openedSub, openedSide, openedPlan, openedPrev, openedURL, openedImages, openedFile)
+		t.Fatalf("点击回调链路存在遗漏: sub=%q side=%q plan=%q prev=%q url=%q imgs=%d file=%q",
+			openedSub, openedSide, openedPlan, openedPrev, openedURL, openedImages, openedFile)
 	}
 
 	// 4. 验证自定义分区浮层可经 BuildStartPaneOverlays 正常打开并在 Esc 检测中消费 Escape。

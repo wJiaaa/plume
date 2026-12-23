@@ -118,7 +118,6 @@ func (a *app) wirePanelHosts() {
 		},
 		OpenRailPage:            a.actions.OpenRailPage,
 		CollectStartPanePlugins: a.actions.CollectStartPanePlugins,
-		OpenPullRequest:         a.actions.OpenDevicePullRequestSlot,
 		OpenSubagentTask:        a.collab.OpenSubagentTask,
 		OpenSideChatSession:     a.collab.OpenSideChatSession,
 		OpenPluginSlot:          a.actions.OpenPluginSlot,

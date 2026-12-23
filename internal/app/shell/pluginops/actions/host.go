@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
@@ -22,7 +21,6 @@ import (
 	"plume/internal/infra/locales"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/ui/tokens/theme"
 )
 
 // VisibleCards 汇总单帧对话流视口内可见的外部插件卡片标识，供主线程驱动离屏 WebView 回收。
@@ -64,10 +62,8 @@ type Deps struct {
 	OpenPluginSettings           func(pluginID string)
 	NewExternalEngineProbeAction func(displayName string, probe func(ctx context.Context, cwd string) (int, error)) func(onDone func(error))
 
-	// PR 与图像原生视图所需的跨业务域能力（由组合根绑定 chat/markdown、desktop/annotate、sidebar/projects）。
-	EditorTheme      func(p theme.Palette) *editor.Theme
-	OpenAnnotate     func(absPath, sessionID string, onSaved func(rawPNG []byte))
-	NewChatInProject func(projectID string)
+	// 图像原生视图所需的跨业务域标注回调（由组合根绑定 desktop/annotate）。
+	OpenAnnotate func(absPath, sessionID string, onSaved func(rawPNG []byte))
 
 	// 目录授权回调（由组合根绑定 screenhost.Service）。
 	AllowExportDir func(pluginID, dir string) error
@@ -157,7 +153,7 @@ func (h *Host) SetOpenExternal(fn func(string) error) {
 	h.openExternal.Store(&fn)
 }
 
-// Close 幂等关闭宿主，取消所有在途后台任务（命令/提及拉取、PR 匹配、目录导出、媒体保存等）并失效缓存。
+// Close 幂等关闭宿主，取消所有在途后台任务（命令/提及拉取、目录导出、媒体保存等）并失效缓存。
 // 可在任意线程重复调用。
 func (h *Host) Close() {
 	if h == nil {

@@ -449,7 +449,7 @@ func makeInProcHostActionStream(sendReqs <-chan pluginapi.UIHostActionRequest, r
 	}
 }
 
-func TestHostActionSendAllowedSlotRestrictionAndInstanceGeneration(t *testing.T) {
+func TestHostActionSendGestureGuardAndInstanceGeneration(t *testing.T) {
 	rt := NewWithConfig(pluginhost.Config{DataDir: t.TempDir(), Launcher: noopAvailableLauncher{}}, nil)
 	defer rt.Close(context.Background())
 
@@ -469,8 +469,6 @@ func TestHostActionSendAllowedSlotRestrictionAndInstanceGeneration(t *testing.T)
 			UISlots: []pluginapi.UISlotDecl{
 				{Kind: pluginapi.UISlotPanel, ID: "side-panel"},
 				{Kind: pluginapi.UISlotPage, ID: "main-page"},
-				{Kind: pluginapi.UISlotSessionMenuItem, ID: "menu-item"},
-				{Kind: pluginapi.UISlotQuoteAction, ID: "quote-act"},
 				{Kind: pluginapi.UISlotToolCard, ID: "card-tool", Tools: []string{"t1"}},
 				{Kind: pluginapi.UISlotRequestCard, ID: "card-req", Tools: []string{"t1"}},
 				{Kind: pluginapi.UISlotConversationCard, ID: "card-conv"},
@@ -491,7 +489,6 @@ func TestHostActionSendAllowedSlotRestrictionAndInstanceGeneration(t *testing.T)
 		return json.RawMessage(`{"ok":true}`), nil
 	})
 
-	// 经 MountUI 触发就绪并登记动态自定义 SurfaceID 的挂载槽位类型。
 	_, mountedGen, err := rt.MountUI(context.Background(), pid, pluginapi.UIMountRequest{
 		SurfaceID: "mounted-custom-card", SlotID: "card-tool", Kind: pluginapi.UISlotToolCard, MountSeq: 1,
 	})
@@ -512,13 +509,13 @@ func TestHostActionSendAllowedSlotRestrictionAndInstanceGeneration(t *testing.T)
 		t.Fatalf("InstanceGeneration unknown plugin = (%q, %v), want (\"\", false)", gotGen, alive)
 	}
 
-	sendAction := func(surfaceID string) error {
+	sendAction := func(surfaceID, tok string) error {
 		t.Helper()
 		sendReqs <- pluginapi.UIHostActionRequest{
 			Action:       string(uischema.HostActionSend),
 			SurfaceID:    surfaceID,
 			SessionID:    "sess-1",
-			GestureToken: "valid-tok",
+			GestureToken: tok,
 			Payload:      json.RawMessage(`{"text":"hello"}`),
 		}
 		select {
@@ -530,31 +527,23 @@ func TestHostActionSendAllowedSlotRestrictionAndInstanceGeneration(t *testing.T)
 		}
 	}
 
-	// 面板、独立页、静态菜单、划选槽、空表面、未声明表面及跨插件表面发起 send 一律拒绝。
-	deniedSurfaces := []string{
-		"",
-		"ext:" + pid + ":side-panel",
-		"ext:" + pid + ":side-panel:1",
-		"mounted-custom-panel",
-		"ext:" + pid + ":main-page",
-		"menu-item",
-		"quote-act",
-		"ext:" + pid + ":unknown-slot",
-		"ext:other.plugin:card-tool:c1",
-	}
-	for _, sid := range deniedSurfaces {
-		err := sendAction(sid)
+	// 缺少或伪造手势令牌时，无论何种槽位均拒绝 send。
+	for _, badTok := range []string{"", "forged-tok"} {
+		err := sendAction("mounted-custom-panel", badTok)
 		var perr *pluginapi.Error
 		if !errors.As(err, &perr) || perr.Code != pluginapi.CodePermissionDenied {
-			t.Fatalf("send from disallowed surface %q must return permission_denied, got %v", sid, err)
+			t.Fatalf("send with bad token %q must return permission_denied, got %v", badTok, err)
 		}
 	}
 	if bridgeCalls.Load() != 0 {
-		t.Fatalf("disallowed send must never reach host bridge, calls=%d", bridgeCalls.Load())
+		t.Fatalf("invalid-gesture send must never reach host bridge, calls=%d", bridgeCalls.Load())
 	}
 
-	// 顶层对话/请求类卡片槽位（含已 MountUI 登记与清单 UISlots 匹配）携带有效手势应放行。
+	// 任意槽位（面板、独立页及各类卡片）携带有效手势均放行 send。
 	allowedSurfaces := []string{
+		"mounted-custom-panel",
+		"ext:" + pid + ":side-panel",
+		"ext:" + pid + ":main-page",
 		"mounted-custom-card",
 		"ext:" + pid + ":card-tool:call-1",
 		"ext:" + pid + ":card-req:req-1",
@@ -562,8 +551,8 @@ func TestHostActionSendAllowedSlotRestrictionAndInstanceGeneration(t *testing.T)
 		"ext:" + pid + ":card-deliv:sess-1:1",
 	}
 	for _, sid := range allowedSurfaces {
-		if err := sendAction(sid); err != nil {
-			t.Fatalf("send from allowed card surface %q unexpectedly failed: %v", sid, err)
+		if err := sendAction(sid, "valid-tok"); err != nil {
+			t.Fatalf("send from surface %q with valid gesture unexpectedly failed: %v", sid, err)
 		}
 	}
 	if int(bridgeCalls.Load()) != len(allowedSurfaces) {

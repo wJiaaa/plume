@@ -15,16 +15,12 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	pluginhost "plume/internal/plugin/host"
-	"plume/internal/ui/engines/pluginsurface"
 )
-
-type surfaceSlotKey struct{ pluginID, surfaceID string }
 
 type uiBridgeCallbacks struct {
 	toolLines               manifestRuleSyncer[uischema.ToolLineRule]
 	skins                   manifestRuleSyncer[uischema.SkinManifest]
 	replyTransforms         manifestRuleSyncer[uischema.ReplyTransformRule]
-	mountedSlotKinds        map[surfaceSlotKey]pluginapi.UISlotKind
 	onProvidersChanged      func(pluginID string)
 	onEngineCommandsChanged func(pluginID string)
 }
@@ -42,11 +38,7 @@ func (rt *Runtime) MountUI(ctx context.Context, pluginID string, req pluginapi.U
 	if rt == nil || rt.host == nil {
 		return nil, "", pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
 	}
-	raw, gen, err := rt.host.MountUI(ctx, pluginID, req)
-	if err == nil {
-		rt.recordMountedSurfaceSlot(pluginID, req.SurfaceID, req.Kind)
-	}
-	return raw, gen, err
+	return rt.host.MountUI(ctx, pluginID, req)
 }
 
 // InstanceGeneration 返回指定插件当前活跃运行实例的唯一实例代际标签（未运行或不存在时返回 "", false）。
@@ -91,33 +83,6 @@ func (rt *Runtime) OnAction(owner, generation, surfaceID, sessionID string, even
 	return nil
 }
 
-func (rt *Runtime) deliverSnapshot(docs []pluginhost.PublishedDocument) {
-	rt.mu.RLock()
-	setter := rt.setSurfaces
-	rt.mu.RUnlock()
-	if setter == nil {
-		return
-	}
-	if len(docs) == 0 {
-		setter(nil)
-		return
-	}
-	surfaces := make([]pluginsurface.Surface, len(docs))
-	for i, d := range docs {
-		surfaces[i] = pluginsurface.Surface{
-			Owner:      d.PluginID,
-			OwnerName:  d.DisplayName,
-			Generation: d.Generation,
-			SurfaceID:  d.SurfaceID,
-			SlotID:     d.SlotID,
-			SessionID:  d.SessionID,
-			Revision:   d.Revision,
-			Document:   d.Document,
-		}
-	}
-	setter(surfaces)
-}
-
 func (rt *Runtime) verifyHostActionGesture(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest, act uischema.HostAction) error {
 	rt.mu.RLock()
 	verifier := rt.hostActionGestureVerifier
@@ -153,11 +118,6 @@ func (rt *Runtime) SetHostActionBridge(fn func(ctx context.Context, pluginID str
 		act, err := decodeHostActionRequest(req)
 		if err != nil {
 			return nil, err
-		}
-		if act.Kind == uischema.HostActionSend {
-			if err := rt.verifySendHostActionSlot(pluginID, req.SurfaceID); err != nil {
-				return nil, err
-			}
 		}
 		if act.RequiresGesture() {
 			if err := rt.verifyHostActionGesture(ctx, pluginID, req, act); err != nil {
@@ -463,11 +423,6 @@ func (rt *Runtime) notifyEngineCommandsChanged(pluginID string) {
 }
 
 func (rt *Runtime) syncToolLineRules(pluginID string, active bool, slots []pluginapi.UISlotDecl, deferred *syncDeferredWork) {
-	if !active {
-		if pid := strings.TrimSpace(pluginID); pid != "" {
-			rt.deleteMountedSurfaceSlots(func(k surfaceSlotKey) bool { return k.pluginID == pid })
-		}
-	}
 	cb, errs := collectManifestRuleSync(rt, &rt.uiBridge.toolLines, pluginID, active, slots, rt.extractToolLineRules)
 	appendManifestRuleSync(deferred, cb, errs)
 }
@@ -512,90 +467,7 @@ func (rt *Runtime) extractToolLineRules(slots []pluginapi.UISlotDecl) ([]uischem
 }
 
 func (rt *Runtime) pruneRemovedToolLineOwners(seenIDs map[string]struct{}, deferred *syncDeferredWork) {
-	rt.deleteMountedSurfaceSlots(func(k surfaceSlotKey) bool {
-		_, ok := seenIDs[k.pluginID]
-		return !ok
-	})
 	appendManifestRuleSync(deferred, collectManifestRulePrune(rt, &rt.uiBridge.toolLines, seenIDs), nil)
-}
-
-func (rt *Runtime) deleteMountedSurfaceSlots(match func(surfaceSlotKey) bool) {
-	if rt == nil {
-		return
-	}
-	rt.mu.Lock()
-	for k := range rt.uiBridge.mountedSlotKinds {
-		if match(k) {
-			delete(rt.uiBridge.mountedSlotKinds, k)
-		}
-	}
-	rt.mu.Unlock()
-}
-
-func (rt *Runtime) recordMountedSurfaceSlot(pluginID, surfaceID string, kind pluginapi.UISlotKind) {
-	pid, sid := strings.TrimSpace(pluginID), strings.TrimSpace(surfaceID)
-	if rt == nil || pid == "" || sid == "" || kind == "" {
-		return
-	}
-	rt.mu.Lock()
-	if rt.uiBridge.mountedSlotKinds == nil {
-		rt.uiBridge.mountedSlotKinds = map[surfaceSlotKey]pluginapi.UISlotKind{}
-	}
-	rt.uiBridge.mountedSlotKinds[surfaceSlotKey{pid, sid}] = kind
-	rt.mu.Unlock()
-}
-
-// isSendAllowedHostActionSlot 与 pluginui.isSendAllowedSlot 保持一致，仅允许顶层对话/请求卡片槽位发起 send。
-func isSendAllowedHostActionSlot(slot uischema.SlotKind) bool {
-	switch slot {
-	case uischema.SlotToolCard, uischema.SlotRequestCard, uischema.SlotConversationCard, uischema.SlotAgentDelivery:
-		return true
-	}
-	return false
-}
-
-func (rt *Runtime) verifySendHostActionSlot(pluginID, surfaceID string) error {
-	if slot, ok := rt.resolveHostActionSlotKind(pluginID, surfaceID); ok && isSendAllowedHostActionSlot(slot) {
-		return nil
-	}
-	return pluginapi.NewError(pluginapi.CodePermissionDenied, "send action is only allowed from top-level conversation or request cards")
-}
-
-func (rt *Runtime) resolveHostActionSlotKind(pluginID, surfaceID string) (uischema.SlotKind, bool) {
-	pid, sid := strings.TrimSpace(pluginID), strings.TrimSpace(surfaceID)
-	if rt == nil || pid == "" || sid == "" {
-		return "", false
-	}
-	rt.mu.RLock()
-	mountedKind := rt.uiBridge.mountedSlotKinds[surfaceSlotKey{pid, sid}]
-	rt.mu.RUnlock()
-	if mountedKind != "" {
-		return uischema.SlotKind(mountedKind), true
-	}
-	if rt.host == nil {
-		return "", false
-	}
-	for _, entry := range rt.host.List().Plugins {
-		if entry.ID != pid {
-			continue
-		}
-		var prefixKind uischema.SlotKind
-		for _, slot := range entry.UISlots {
-			slotID := strings.TrimSpace(slot.ID)
-			if slotID == "" {
-				continue
-			}
-			extKey := "ext:" + pid + ":" + slotID
-			if sid == slotID || sid == extKey {
-				return uischema.SlotKind(slot.Kind), true
-			}
-			if prefixKind == "" && strings.HasPrefix(sid, extKey+":") {
-				prefixKind = uischema.SlotKind(slot.Kind)
-			}
-		}
-		return prefixKind, prefixKind != ""
-	}
-	return "", false
 }
 
 func decodeHostActionRequest(req pluginapi.UIHostActionRequest) (uischema.HostAction, error) {

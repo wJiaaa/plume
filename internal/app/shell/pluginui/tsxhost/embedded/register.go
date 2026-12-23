@@ -6,6 +6,9 @@ import (
 	"sync/atomic"
 
 	tsx "github.com/egoist/mygo-tsx"
+	"github.com/egoist/mygo/ui/editor"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 var keySeq atomic.Uint64
@@ -20,6 +23,7 @@ type Hooks struct {
 	BuildTerminal    func(pluginID, surfaceID, streamID string, fontSize float32)
 	SetTerminalFont  func(pluginID, streamID string, fontSize float32)
 	SetTerminalTheme func(pluginID, streamID, themeJSON string)
+	EditorTheme      func(theme.Palette) *editor.Theme
 }
 
 func (h Hooks) isClosed() bool {
@@ -30,8 +34,9 @@ func nextKey(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, keySeq.Add(1))
 }
 
-// Register 向指定 tsx.App 注册 PlumeChatPane 与 PlumeTerminal 宿主嵌入式表面组件。
+// Register 向指定 tsx.App 注册 PlumeChatPane、PlumeTerminal 与 PlumeDiff 宿主嵌入式表面组件。
 func Register(app *tsx.App, h Hooks) {
 	tsx.TypedComponent[plumeChatPaneProps](app, "PlumeChatPane", func(p tsx.Props) { mountPlumeChatPane(p, h) })
 	tsx.TypedComponent[plumeTerminalProps](app, "PlumeTerminal", func(p tsx.Props) { mountPlumeTerminal(p, h) })
+	tsx.TypedComponent[plumeDiffProps](app, "PlumeDiff", func(p tsx.Props) { mountPlumeDiff(p, h) })
 }

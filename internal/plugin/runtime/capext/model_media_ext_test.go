@@ -1032,26 +1032,6 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 		execRes.Images[0].RevisedPrompt != "first edit" || execRes.Images[1].RevisedPrompt != "second edit" {
 		t.Fatalf("unexpected ExecuteImageGeneration output: %+v", execRes)
 	}
-
-	// 4. PrepareReadOnlyWorkspaceFile 拒绝非法 slug，且隔离目录仅保留单一只读文件（清理残留文件）。
-	wsBase := t.TempDir()
-	if _, err := PrepareReadOnlyWorkspaceFile(wsBase, "pr-workspaces", "../escape", "PR.md", []byte("x")); err == nil {
-		t.Fatal("expected traversal slug rejected")
-	}
-	dirPath, err := PrepareReadOnlyWorkspaceFile(wsBase, "pr-workspaces", "github-acme-pr-1", "PR.md", []byte("# PR #1\n"))
-	if err != nil {
-		t.Fatalf("PrepareReadOnlyWorkspaceFile first write failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(dirPath, "stale.txt"), []byte("old"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := PrepareReadOnlyWorkspaceFile(wsBase, "pr-workspaces", "github-acme-pr-1", "PR.md", []byte("# PR #1 v2\n")); err != nil {
-		t.Fatalf("PrepareReadOnlyWorkspaceFile second write failed: %v", err)
-	}
-	ents, err := os.ReadDir(dirPath)
-	if err != nil || len(ents) != 1 || ents[0].Name() != "PR.md" {
-		t.Fatalf("expected only PR.md in temp workspace, got ents=%v err=%v", ents, err)
-	}
 }
 
 type capextImageHookOps struct {

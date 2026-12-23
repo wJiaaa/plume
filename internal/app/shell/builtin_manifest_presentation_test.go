@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 13 个内置插件改由清单声明后的目录分类、图标与入口中英文文案，和改由清单声明前的展示一致。
+// builtin_manifest_presentation_test.go 锁定 11 个内置插件改由清单声明后的目录分类、图标与入口中英文文案，和改由清单声明前的展示一致。
 package shell
 
 import (
@@ -20,13 +20,11 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 	}{
 		"plume.session-status-cards": {pluginapi.CategoryAppearance, "sparkles"},
 		"plume.usage":                {pluginapi.CategoryWorkspace, "bar-chart-3"},
-		"plume.review":               {pluginapi.CategoryWorkflow, "file-search"},
 		"plume.sessions":             {pluginapi.CategoryCollaboration, "messages-square"},
 		"plume.worktree":             {pluginapi.CategoryWorkspace, "git-fork"},
 		"plume.spawn-session":        {pluginapi.CategoryCollaboration, "git-fork"},
 		"plume.side-chat":            {pluginapi.CategoryCollaboration, "messages-square"},
 		"plume.subagents":            {pluginapi.CategoryCollaboration, "bot"},
-		"plume.pull-requests":        {pluginapi.CategoryWorkflow, "git-pull-request"},
 		"plume.image":                {pluginapi.CategoryWorkspace, "images"},
 		"plume.preview":              {pluginapi.CategoryWorkspace, "layout-grid"},
 		"plume.browser":              {pluginapi.CategoryWorkspace, "globe"},
@@ -73,14 +71,12 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		}
 	}
 	checkPages("zh-Hans", map[string]entryCopy{
-		"ext:plume.image:gallery":               {"画廊", "AI 生图作品相册与改图"},
-		"ext:plume.pull-requests:pull-requests": {"拉取请求", "代码托管 PR 列表与审查"},
-		"ext:plume.bots:bots":                   {"拍档", ""},
+		"ext:plume.image:gallery": {"画廊", "AI 生图作品相册与改图"},
+		"ext:plume.bots:bots":     {"拍档", ""},
 	})
 	checkPages("en", map[string]entryCopy{
-		"ext:plume.image:gallery":               {"Gallery", "Generated images and editing"},
-		"ext:plume.pull-requests:pull-requests": {"Pull Requests", "Pull requests and reviews"},
-		"ext:plume.bots:bots":                   {"Partners", ""},
+		"ext:plume.image:gallery": {"Gallery", "Generated images and editing"},
+		"ext:plume.bots:bots":     {"Partners", ""},
 	})
 
 	checkPanels := func(lang string, want map[string]entryCopy) {

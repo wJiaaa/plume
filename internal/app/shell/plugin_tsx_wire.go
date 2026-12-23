@@ -151,6 +151,7 @@ func (a *app) bindTSXInteraction(extUI *pluginui.ExternalUIAdapter, addCleanup f
 			}
 			deliver(pluginui.TSXPathPickResult{Status: "ok", Paths: verified})
 		},
+		CloseSidebarDrawer: a.closeCompactSidebarDrawer,
 	})
 	if addCleanup != nil {
 		addCleanup(func() {
@@ -585,18 +586,6 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 			extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{})
 		})
 	}
-}
-
-func trimTerminalTailLines(text string, maxLines int) string {
-	norm := strings.ReplaceAll(text, "\r\n", "\n")
-	lines := strings.Split(norm, "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-	if maxLines > 0 && len(lines) > maxLines {
-		lines = lines[len(lines)-maxLines:]
-	}
-	return strings.Join(lines, "\n")
 }
 
 // validateTSXSelectedPaths 校验由系统文件框或 OS 拖放传入的路径集合：

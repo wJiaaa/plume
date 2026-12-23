@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 及后续外置剥离已删文件/目录与退役符号零残留）；
-2. internal/app/pluginviews/... 12 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 13 份内置契约清单槽位排他性、shell/*.go 全量 26 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+2. internal/app/pluginviews/... 10 叶子包直接依赖隔离、零锁与包级 GoDoc；
+3. 11 份内置契约清单槽位排他性、shell/*.go 全量 22 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -52,6 +52,10 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/infra/platform/noderuntime",
     "internal/core/agent/runtime/hooks",
     "internal/app/settings/dialog/hooks",
+    # pull-requests 外置剥离后的防回潮路径。
+    "internal/plugin/builtin/vcs/pullrequests",
+    "internal/app/pluginviews/vcs/pullrequests",
+    "internal/app/shell/pluginops/actions/pr_actions.go",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -79,28 +83,30 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "nativePayloads",
     "NativeViewPayload",
     "NativeViewPayloadSeq",
+    "DiffWorkspaceRPCList",
+    "DispatchDiffWorkspaceRPC",
+    "AuthorizeNetFetchDomain",
+    "SecHosting",
+    "SidebarShortcutPullRequests",
 )
 
-# 12 个内置原生视图叶子包（相对 internal/app/pluginviews；scheduled、ssh 已迁出）。
+# 10 个内置原生视图叶子包（相对 internal/app/pluginviews；scheduled、ssh、review、pullrequests 已迁出）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
-    "collab/review",
     "collab/sessions",
     "collab/sidechat",
     "collab/spawnsession",
     "collab/subagents",
     "vcs/worktree",
-    "vcs/pullrequests",
     "ops/image",
     "ops/usage",
     "web/browser",
     "web/preview",
 )
 
-# 13 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 11 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
-    "collab/review": "plume.review",
     "collab/sessions": "plume.sessions",
     "collab/sidechat": "plume.side-chat",
     "collab/spawnsession": "plume.spawn-session",
@@ -108,17 +114,15 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "ops/image": "plume.image",
     "ops/sessioncards": "plume.session-status-cards",
     "ops/usage": "plume.usage",
-    "vcs/pullrequests": "plume.pull-requests",
     "vcs/worktree": "plume.worktree",
     "web/browser": "plume.browser",
     "web/preview": "plume.preview",
 }
 
-# 全部 26 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面与左栏，不含已迁出的 V03 scheduled 与 V19–V20 ssh）。
+# 全部 22 项内置原生视图静态绑定键（V01–V25 + Stage 3.5 subagent-delivery + Bots 页面与左栏，不含已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests 与 V19–V20 ssh）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
-    ("plume.review", "tool_card", "review-brief-card"),
     ("plume.sessions", "tool_card", "send-message-card"),
     ("plume.spawn-session", "request_card", "offer-request"),
     ("plume.spawn-session", "tool_card", "spawn-tool-card"),
@@ -130,9 +134,6 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.subagents", "tool_card", "subagent-task-card"),
     ("plume.subagents", "agent_delivery", "subagent-delivery"),
     ("plume.subagents", "native_settings", "settings"),
-    ("plume.pull-requests", "page", "pull-requests"),
-    ("plume.pull-requests", "page_sidebar", "pull-requests-sidebar"),
-    ("plume.pull-requests", "native_settings", "settings"),
     ("plume.image", "page", "gallery"),
     ("plume.image", "tool_card", "image-card"),
     ("plume.preview", "tool_card", "preview-card"),
@@ -1223,7 +1224,7 @@ def _write_text(path: Path, content: str) -> None:
 
 def _build_valid_synthetic_repo(root: Path) -> None:
     """构造通过全部门禁规则的最小合法合成仓库。"""
-    # 1. 12 个视图叶子包（带包注释、合法导入、无锁）。
+    # 1. 11 个视图叶子包（带包注释、合法导入、无锁）。
     for leaf in EXPECTED_VIEW_LEAVES:
         pkg_name = leaf.rsplit("/", 1)[-1]
         _write_text(
@@ -1245,7 +1246,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 13 份内置契约插件清单（含全部 26 个原生绑定对应槽位 + session-status-cards）。
+    # 2. 12 份内置契约插件清单（含全部 25 个原生绑定对应槽位 + session-status-cards）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
@@ -1283,7 +1284,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 26 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 25 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(

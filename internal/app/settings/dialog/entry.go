@@ -452,7 +452,7 @@ func isPluginSettingsSection(sec state.SettingsSectionID) bool {
 		return true
 	}
 	switch sec {
-	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecHosting, state.SecBrowser, state.SecUsage:
+	case state.SecAgents, state.SecPlugins, state.SecWorktree, state.SecBrowser, state.SecUsage:
 		return true
 	}
 	return false

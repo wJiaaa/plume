@@ -194,13 +194,9 @@ func (c *Controller) publishLiveSnapshot() {
 	c.liveSurfaces.Store(&snap)
 }
 
-// Render 挂载并渲染单个外部插件的 presentation="tsx" 视图；来源受限或资产缺失时安全降级为空态反馈。
+// Render 挂载并渲染单个外部插件的 presentation="tsx" 视图；资产缺失或加载异常时安全降级为空态反馈。
 func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 	if c == nil {
-		return
-	}
-	if !IsAllowedOrigin(spec.Origin) {
-		renderFallbackCard(spec, ErrOriginBlocked.Error(), fillHeight)
 		return
 	}
 	rec, err := c.ensureSurface(spec)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -15,7 +16,6 @@ import (
 	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -469,77 +469,6 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 	})
 }
 
-func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
-	if a == nil {
-		return nil
-	}
-	if a.tsxHost != nil {
-		return a.tsxHost
-	}
-	mgr := a.cfg.Manager
-	deps := tsxhost.AdapterDeps{
-		CloseModal:     a.CloseNativeModal,
-		Locale:         locales.ActiveLocale,
-		UnavailableErr: ErrManagerClosed,
-		Media:          func() tsxhost.MediaBridge { return a.tsxMedia },
-		Interaction:    func() tsxhost.InteractionBridge { return a.tsxInteraction },
-		ChatPane:       func() tsxhost.ChatPaneBridge { return a.tsxChatPane },
-		Terminal:       func() tsxhost.TerminalBridge { return a.tsxTerminal },
-		OnModalStyleChanged: func(_ string) {
-			if a.nativeSlots != nil {
-				a.nativeSlots.RefreshModalStyle()
-			}
-		},
-	}
-	if mgr != nil {
-		deps.StagedUIAssets = func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			if mgr.cfg.Runtime == nil {
-				return "", "", nil, false
-			}
-			return mgr.cfg.Runtime.StagedUIAssets(pluginID)
-		}
-		deps.AllocateMountSeq = func() uint64 { return mgr.mountSeqAtomic.Add(1) }
-		deps.MountUI = func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			if mgr.cfg.Runtime == nil {
-				return nil, "", ErrManagerClosed
-			}
-			return mgr.cfg.Runtime.MountUI(ctx, pluginID, req)
-		}
-		deps.UnmountUI = func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error {
-			if mgr.cfg.Runtime == nil {
-				return nil
-			}
-			return mgr.cfg.Runtime.UnmountUI(ctx, pluginID, instanceGeneration, body)
-		}
-		deps.InvokeUIRPC = func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			if mgr.cfg.Runtime == nil {
-				return pluginapi.UIRPCResponse{}, ErrManagerClosed
-			}
-			return mgr.cfg.Runtime.InvokeUIRPC(ctx, pluginID, instanceGeneration, mountSeq, req)
-		}
-		deps.IssueGesture = mgr.IssueDeclarativeGesture
-		deps.IssueTSXGesture = mgr.IssueTSXGesture
-		deps.ClearSurfaceGestures = mgr.ClearSurfaceGestures
-		deps.SetSurfaceOverlayOpen = mgr.SetSurfaceOverlayOpen
-		deps.ResolveRequest = mgr.ResolveTSXRequest
-		deps.OpenLink = func(rawURL, sessionID string, forceExternal bool) (bool, error) {
-			if forceExternal || !a.HasLinkOpener() {
-				return false, nil
-			}
-			return a.OpenLink(rawURL, sessionID, false)
-		}
-		deps.HostAction = mgr.cfg.HostActionFn
-		deps.OnErrorToast = mgr.cfg.OnErrorToast
-		deps.OnConsole = mgr.cfg.OnTSXConsole
-		deps.OnError = mgr.reportError
-	}
-	a.tsxHost = tsxhost.NewControllerFromAdapter(deps)
-	if mgr != nil {
-		mgr.setTSXControllerHooks(a.tsxHost)
-	}
-	return a.tsxHost
-}
-
 type externalSlotMountReq struct {
 	entry     ExternalSlotEntry
 	surfaceID string
@@ -646,4 +575,69 @@ func WriteTSXPluginTypeDefs(path string) error {
 // GenerateTSXPluginTypeDefs 生成当前 TSX 宿主的完整 TypeScript 声明文本（供 stdout 输出与校验使用）。
 func GenerateTSXPluginTypeDefs() (string, error) {
 	return tsxhost.GeneratePluginTypeDefs()
+}
+
+func (a *ExternalUIAdapter) buildComposerItemsWithFallback(sessionID string) bool {
+	if a == nil {
+		return false
+	}
+	hasLive := a.BuildNativeSlotForSession(uischema.SlotComposerItem, sessionID)
+	hasStatic := nativeslots.BuildStaticComposerButtons(func() []nativeslots.StaticComposerButton {
+		if a.cfg.Surfaces != nil {
+			_ = a.cfg.Surfaces.Rev()
+		}
+		if a.cfg.CatalogVersionFn != nil {
+			_ = a.cfg.CatalogVersionFn()
+		}
+		loc := pluginapi.NormalizeLocale(i18n.Locale())
+		slots := a.slotsByKind(pluginapi.UISlotComposerItem, "")
+		if len(slots) == 0 {
+			return nil
+		}
+		liveOwned := make(map[string]struct{})
+		for _, surf := range a.nativeSurfacesBySlot(uischema.SlotComposerItem, "") {
+			if surf.SessionID != "" && surf.SessionID != sessionID {
+				continue
+			}
+			liveOwned[surf.Owner+"\x00"+surf.Document.ID] = struct{}{}
+		}
+		var out []nativeslots.StaticComposerButton
+		for _, e := range slots {
+			if e.Origin == "builtin" || strings.TrimSpace(e.Slot.Icon) == "" {
+				continue
+			}
+			if _, has := liveOwned[e.PluginID+"\x00"+e.Slot.ID]; has {
+				continue
+			}
+			iconName := strings.TrimSpace(e.Slot.Icon)
+			tip := firstNonEmptyStr(e.Slot.Text(loc).Title, e.DisplayName, e.Slot.ID)
+			if a.cfg.Manager != nil {
+				if cached, cachedLoc, ok := a.cfg.Manager.CachedComposerItem(e.PluginID, e.Slot.ID, e.Generation); ok {
+					if cached.Disabled {
+						continue
+					}
+					if ic := strings.TrimSpace(cached.Icon); ic != "" {
+						iconName = ic
+					}
+					if tt := strings.TrimSpace(cached.Tooltip); tt != "" && pluginapi.NormalizeLocale(cachedLoc) == loc {
+						tip = tt
+					}
+				}
+			}
+			out = append(out, nativeslots.StaticComposerButton{
+				Key:        externalSlotKey(e.PluginID, e.Slot.ID),
+				PluginID:   e.PluginID,
+				SlotID:     e.Slot.ID,
+				Generation: e.Generation,
+				Icon:       iconName,
+				Tooltip:    tip,
+			})
+		}
+		return out
+	}, func(btn nativeslots.StaticComposerButton) {
+		if e, ok := a.findSlot(pluginapi.UISlotComposerItem, btn.Key); ok {
+			a.fireAction(e, "click", sessionID, nil)
+		}
+	})
+	return hasLive || hasStatic
 }

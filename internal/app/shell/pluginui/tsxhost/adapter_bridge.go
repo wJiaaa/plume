@@ -9,8 +9,11 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 const tsxNotifyTimeout = 2 * time.Second
@@ -30,6 +33,7 @@ type InteractionBridge struct {
 	CopyText              func(ctx context.Context, pluginID, text string) error
 	PickPaths             func(owner, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
 	AuthorizeDroppedFiles func(owner, generation, surfaceID string, paths []string, deliver func(PathPickResult))
+	CloseSidebarDrawer    func()
 }
 
 // ChatPaneBridge 封装壳层向外部 TSX 视图注入的受限专属会话聊天窗格回调（强制 Owner == pluginID）。
@@ -71,6 +75,7 @@ type AdapterDeps struct {
 	Interaction           func() InteractionBridge
 	ChatPane              func() ChatPaneBridge
 	Terminal              func() TerminalBridge
+	EditorTheme           func(theme.Palette) *editor.Theme
 	UnavailableErr        error
 }
 
@@ -266,6 +271,12 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 				return "", errors.New("host terminal capture unavailable")
 			}
 			return tb.CaptureTail(pluginID, streamID, maxLines)
+		},
+		EditorTheme: deps.EditorTheme,
+		CloseSidebarDrawer: func() {
+			if inter := readInteraction(); inter.CloseSidebarDrawer != nil {
+				inter.CloseSidebarDrawer()
+			}
 		},
 		OnModalStyleChanged: deps.OnModalStyleChanged,
 		Notify: func(pluginID, message, tone string) {

@@ -13,8 +13,6 @@ const (
 	SidebarShortcutExtensions = "extensions"
 	// SidebarShortcutGallery 是内置画廊独立页的规范快捷标识。
 	SidebarShortcutGallery = "ext:plume.image:gallery"
-	// SidebarShortcutPullRequests 是内置拉取请求独立页的规范快捷标识。
-	SidebarShortcutPullRequests = "ext:plume.pull-requests:pull-requests"
 
 	// SidebarNavSlotTopBar 表示第一自定义导航入口（新对话上方横向胶囊导航栏）。
 	SidebarNavSlotTopBar = "top_bar"
@@ -31,7 +29,6 @@ const (
 func DefaultSidebarTopNav() []string {
 	return []string{
 		SidebarTopNavHome,
-		SidebarShortcutPullRequests,
 	}
 }
 
@@ -49,8 +46,6 @@ func canonicalizeSidebarNavID(raw string) string {
 	switch id {
 	case "gallery":
 		return SidebarShortcutGallery
-	case "pull-requests":
-		return SidebarShortcutPullRequests
 	default:
 		return id
 	}

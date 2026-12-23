@@ -352,6 +352,7 @@ func (c *DefaultCollabSubsessionCoordinator) buildCreateOptions(ctx context.Cont
 			}
 		}
 	}
+	scopeFlags := ScopeFlagsFromContext(ctx)
 	opts := session.CreateOptions{
 		ProjectID:       projID,
 		CWD:             cwd,
@@ -364,9 +365,9 @@ func (c *DefaultCollabSubsessionCoordinator) buildCreateOptions(ctx context.Cont
 		PinModel:        req.PinModel,
 		Steward:         req.Steward,
 		PermissionMode:  req.PermissionMode,
-		Restricted:      isRestrictedLaunch(ctx, req),
-		IsolatedContext: isIsolatedLaunch(ctx, req),
-		RequireWorktree: req.UseWorktree && (ScopeFlagsFromContext(ctx).RequireWorktree || isRestrictedLaunch(ctx, req)),
+		Restricted:      scopeFlags.Restricted,
+		IsolatedContext: scopeFlags.IsolatedContext,
+		RequireWorktree: req.UseWorktree && scopeFlags.RequireWorktree,
 	}
 	if req.ParentSessionID == "" {
 		opts.Owner = req.Owner
@@ -453,22 +454,6 @@ func (c *DefaultCollabSubsessionCoordinator) startTurnWithRaw(ctx context.Contex
 		return "", raw, nil
 	}
 	return "", nil, pluginapi.NewError(pluginapi.CodeUnsupported, "subsession start handler is not configured")
-}
-
-func isRestrictedLaunch(ctx context.Context, req pluginapi.SubsessionLaunchRequest) bool {
-	if ScopeFlagsFromContext(ctx).Restricted {
-		return true
-	}
-	owner := strings.TrimSpace(req.Owner)
-	return owner != "" && !strings.HasPrefix(owner, "plume.")
-}
-
-func isIsolatedLaunch(ctx context.Context, req pluginapi.SubsessionLaunchRequest) bool {
-	if ScopeFlagsFromContext(ctx).IsolatedContext {
-		return true
-	}
-	owner := strings.TrimSpace(req.Owner)
-	return owner != "" && !strings.HasPrefix(owner, "plume.")
 }
 
 func (c *DefaultCollabSubsessionCoordinator) ensureRestrictedPolicyReady(ctx context.Context, sid string) error {

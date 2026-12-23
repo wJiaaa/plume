@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -47,6 +48,8 @@ type ExternalUIAdapterConfig struct {
 	RunAsyncUI func(bg func() func()) bool
 	// OpenModalFn 供 Cmd+K 通用打开任意声明了 modal 槽位的外部插件原生模态窗。
 	OpenModalFn func(pluginID, slotID string)
+	// EditorTheme 为外部 TSX 的 <PlumeDiff> 提供与当前代码配色一致的语法主题，未提供时回退至默认主题。
+	EditorTheme func(theme.Palette) *editor.Theme
 }
 
 // ExternalUIAdapter 统一承接插件第一层隔离 HTML 视图与第二层原生轻槽位，经预编译槽位索引与窄 Host 契约接入桌面壳层。

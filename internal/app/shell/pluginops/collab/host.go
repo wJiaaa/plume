@@ -45,25 +45,23 @@ type StartTurnFunc func(
 
 // Deps 汇集构造协作宿主所需的共享状态、控制器与薄回调依赖。
 type Deps struct {
-	App                    *state.App
-	Runtime                *state.Runtime
-	DataDir                string
-	Sessions               *sessionctl.Controller
-	Turns                  *turnctl.Controller
-	Transcript             *chattranscript.Host
-	ChooseModelForPane     func(pane *state.ChatPane, modelIndex int)
-	SubagentTabs           *turnhost.SubagentTabBinder
-	WorktreeCoord          *wt.Coordinator
-	PluginRuntime          func() *pluginruntime.Runtime
-	StartTurn              StartTurnFunc
-	Panels                 PanelBridge
-	ResolveFilePreviewPath func(sessionID, relPath string) (string, error)
-	OpenFilePreview        func(absPath string)
-	OpenSplitSession       func(sessionID string) bool
-	OpenRailPage           func(pageID string)
-	ReloadSessions         func()
-	AttachmentStrip        func(key string, paths func() []string, onRemove func(path string)) // 画主对话同款附件条，转交插件原生视图
-	ListRow                ListRowFunc
+	App                *state.App
+	Runtime            *state.Runtime
+	DataDir            string
+	Sessions           *sessionctl.Controller
+	Turns              *turnctl.Controller
+	Transcript         *chattranscript.Host
+	ChooseModelForPane func(pane *state.ChatPane, modelIndex int)
+	SubagentTabs       *turnhost.SubagentTabBinder
+	WorktreeCoord      *wt.Coordinator
+	PluginRuntime      func() *pluginruntime.Runtime
+	StartTurn          StartTurnFunc
+	Panels             PanelBridge
+	OpenSplitSession   func(sessionID string) bool
+	OpenRailPage       func(pageID string)
+	ReloadSessions     func()
+	AttachmentStrip    func(key string, paths func() []string, onRemove func(path string)) // 画主对话同款附件条，转交插件原生视图
+	ListRow            ListRowFunc
 }
 
 // HubControllerBinder 由组合根提供，在单代 CollabHub 接线确立后绑定外部控制器回调，并返回同代仍持有所有权时执行的对称清理函数。

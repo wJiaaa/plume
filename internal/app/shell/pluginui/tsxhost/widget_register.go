@@ -105,6 +105,7 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 		embHooks.BuildTerminal = host.BuildTerminal
 		embHooks.SetTerminalFont = host.SetTerminalFont
 		embHooks.SetTerminalTheme = host.SetTerminalTheme
+		embHooks.EditorTheme = host.EditorTheme
 	}
 	embedded.Register(app, embHooks)
 }

@@ -794,7 +794,6 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	catalogVer.Store(1)
 	slots := []ExternalSlotEntry{
 		{PluginID: "plume.image", Origin: "builtin", DisplayName: "AI 生图与画廊", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "画廊", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Gallery"}}, Order: 20}},
-		{PluginID: "plume.pull-requests", Origin: "builtin", DisplayName: "拉取请求", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "pull-requests", Title: "拉取请求", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Pull Requests"}}, Order: 40}},
 		{PluginID: "plume.bots", Origin: "builtin", DisplayName: "拍档", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "拍档", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Partners"}}, Order: 45}},
 		{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "侧边聊天", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Side Chat", Description: "Side Chat"}}, MultiInstance: true, Order: 10}},
 		{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "子智能体", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Subagents", Description: "Subagents"}}, Order: 20}},
@@ -821,13 +820,12 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	zhPages := adapter.RailPages(zh)
 	enPages1 := adapter.RailPages(en)
 	enPages2 := adapter.RailPages(en)
-	if len(enPages1) != 3 || &enPages1[0] != &enPages2[0] || cap(enPages1) != len(enPages1) {
+	if len(enPages1) != 2 || &enPages1[0] != &enPages2[0] || cap(enPages1) != len(enPages1) {
 		t.Fatalf("English RailPages must reuse clipped backing array: len=%d cap=%d", len(enPages1), cap(enPages1))
 	}
 	wantZHPage := map[string]string{
-		stateprefs.SidebarShortcutGallery:      "画廊",
-		stateprefs.SidebarShortcutPullRequests: "拉取请求",
-		"ext:plume.bots:bots":                  "拍档",
+		stateprefs.SidebarShortcutGallery: "画廊",
+		"ext:plume.bots:bots":             "拍档",
 	}
 	for _, p := range zhPages {
 		if want := wantZHPage[p.ID]; p.Title != want {
@@ -835,9 +833,8 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		}
 	}
 	wantENPage := map[string]string{
-		stateprefs.SidebarShortcutGallery:      "Gallery",
-		stateprefs.SidebarShortcutPullRequests: "Pull Requests",
-		"ext:plume.bots:bots":                  "Partners",
+		stateprefs.SidebarShortcutGallery: "Gallery",
+		"ext:plume.bots:bots":             "Partners",
 	}
 	for _, p := range enPages1 {
 		if want := wantENPage[p.ID]; p.Title != want {

@@ -434,6 +434,16 @@ func (b *pluginHostBridge) CaptureTerminalTail(streamID string, maxLines int) (s
 	return b.host.CaptureTerminalTail(b.rec.spec.PluginID, sid, maxLines)
 }
 
+// CloseSidebarDrawer 在窄屏抽屉态由 page_sidebar 点选条目后收起宿主左侧抽屉。
+func (b *pluginHostBridge) CloseSidebarDrawer() {
+	if b == nil || b.rec == nil || b.rec.closed.Load() {
+		return
+	}
+	if b.host != nil && b.host.CloseSidebarDrawer != nil {
+		b.host.CloseSidebarDrawer()
+	}
+}
+
 // openMarkdownLink 强制经 Plume 外链协议白名单与宿主受控通道打开 Markdown 链接（优先走内置浏览器 link_opener），
 // 并立即消费本次点击产生的瞬态手势窗口，避免残留给后台 JS 窃用。
 func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {

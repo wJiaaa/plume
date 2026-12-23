@@ -13,7 +13,7 @@
 - **Phase 3（`1c63cbd4`）**：`sessionctl` / `turnctl` 消除多阶段散写，收口至 `internal/app/shell/wire.go` 的 `wireControllerDeps()` 单点装配；抽出 `internal/app/state/workflow.SessionActions` 与 `internal/app/shell/app_actions.go`；清零 `panel/frame/entry.go` 死参数与冗余双轨回调，补齐 CI AST Rule 4 追踪盲区。
 - **P0 / P1 / P2 专项治理（`9a622f8a`）**：建立 `pkg/pluginapi.SupportsUISlotPresentation` 唯一呈现契约并打通初始 TSX 9 类槽位挂载与对话流卡片离屏卸载；拆出 `internal/plugin/runtime/capext/subsessions/` 并统一 `Launch` / `Start` 单一 `LaunchPolicy`；收紧 `pluginsurface.NativeHost` 边界；加固 `internal/plugin/runtime` 确定性并发关停与 5 项 `-race` 合同测试；清零 `pluginsurface` 硬编码中文并补齐 `ARCHITECTURE.md` 新增功能速查表。
 - **内置 SSH 彻底剥离与 TSX 跨插件原语沉淀（`ade2653a` / `833a0ab5`）**：将原内置 `plume.ssh` 全量迁出至官方市场插件 `com.plumeai.ssh`，物理清退 `internal/plugin/builtin/ops/ssh`、`internal/plugin/runtime/capext/sshhost`、`internal/app/pluginviews/ops/ssh`、`internal/app/shell/pluginops/ssh`、`pkg/pluginapi/views_device_ssh*.go`、`CapSSH` 及专属词条（零双轨、零旧保险库迁移壳）；同步沉淀 4 项跨插件通用原语（`page_sidebar` TSX 与受控文件/剪贴板交互、`PlumeChatPane` 与清单动态会话工具隔离、`human.request` 权威 `ToolName`/`Meta` 精准审批卡、`terminal.stream` 与 `PlumeTerminal`），拆分 `tsxhost/{basic,embedded,form,interaction,media}`，并将 CI 门禁基线收紧至 13 内置插件 / 26 视图绑定 / 12 视图包 / 4 `pluginops` 叶子 / 15 条 Shell 同域边。
-- **上游 MyGo 主线对齐与多批次外置收官（`v2.8`–`v2.10`）**：`go.mod` 已切回上游正式发布的 `github.com/egoist/mygo v1.0.0-beta.15`（无 `kittors/mygo` 本地/fork `replace`）；主仓已完成 `scheduled`（`v2.8`）、`ssh`（`v2.8`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）、`hooks`（9 生命周期事件脚本钩子，`v2.10`）的物理剥离；官方插件市场 `plume-plugins` 已同步完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks` 与 `screenshot` 的 `mygo-tsx` 化演进。
+- **上游 MyGo 主线对齐与多批次外置收官（`v2.8`–`v2.10`）**：`go.mod` 已切回上游正式发布的 `github.com/egoist/mygo v1.0.0-beta.15`（无 `kittors/mygo` 本地/fork `replace`）；主仓已完成 `scheduled`（`v2.8`）、`ssh`（`v2.8`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）、`hooks`（9 生命周期事件脚本钩子，`v2.10`）、`review`（多路 `/review` 代码审阅与 `review_brief` 原生 TSX 工具卡片）以及 `pull-requests`（GitHub / GitLab / Gitee / Gitea 四平台 PR 审查工作台，含 `DiffWorkspace*` 私有契约、`SecHosting`、`net.fetch` 动态域名后门清零及 `<PlumeDiff>` 原生 TSX 组件沉淀）的物理剥离；官方插件市场 `plume-plugins` 已同步完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks`、`review`、`pull-requests` 与 `screenshot` 的 `mygo-tsx` 化演进。
 
 ---
 
@@ -21,11 +21,11 @@
 
 ### 现状基线
 
-- 主仓 `internal/app/pluginviews/` 当前承载 **12 个**内置原生视图子包（140 个生产文件 / 约 5.58 万行生产 Go 代码；原 `ops/ssh` 已作为首个重型 `mygo-tsx` 样本完成剥离并迁至 `com.plumeai.ssh`）。
-- 独立契约模块 `pkg/pluginapi/` 当前已压降至 **17/20** 生产文件（8,527 行；SSH 专属契约已清退），剩余服务于单个内置功能的垂直设备/视图契约文件共 3 个、合计 1,843 行：
-  - `pkg/pluginapi/views_device_web.go`（614 行）→ 主要服务 `web/preview` 与合并状态
-  - `pkg/pluginapi/views_device_browser.go`（586 行）→ 仅 `web/browser`
-  - `pkg/pluginapi/views_device.go`（643 行）→ `diff_workspace.*` 仅 `vcs/pullrequests`、`media_gallery.*` 仅 `ops/image`
+- 主仓 `internal/app/pluginviews/` 当前承载 **10 个**内置原生视图子包（原 `ops/ssh`、`collab/review`、`vcs/pullrequests` 已迁至官方市场插件 `com.plumeai.ssh`、`com.plumeai.review`、`com.plumeai.pull-requests`）。
+- 独立契约模块 `pkg/pluginapi/` 当前为 **17/20** 生产文件（SSH 与 `DiffWorkspace*` 专属契约已清退），剩余服务于单个内置功能的垂直设备/视图契约文件共 3 个：
+  - `pkg/pluginapi/views_device_web.go` → 主要服务 `web/preview` 与合并状态
+  - `pkg/pluginapi/views_device_browser.go` → 仅 `web/browser`
+  - `pkg/pluginapi/views_device.go` → `media_gallery.*` 仅 `ops/image`（`diff_workspace.*` 已彻底移除）
 
 此前这类重功能无法真正外置，核心瓶颈在于外部插件不能编写原生 MyGo UI。随着 `mygo-tsx` 宿主（`internal/app/shell/pluginui/tsxhost/` 及 5 个子包，共 37 个生产文件 / 6,721 行）、10 类槽位契约（含 `page_sidebar`）以及多批次外置沉淀出的流式终端、内嵌聊天窗格与审批原语打通，重型功能外置路径已经过实战验证。
 
@@ -33,8 +33,8 @@
 
 建议按“宿主耦合从轻到重、视觉组件复用价值从高到低”的顺序逐个推进，而非停下业务统一掀翻：
 
-1. **已完成外置闭环**：主仓已物理剥离 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`ade2653a`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）与 `hooks`（9 生命周期事件脚本钩子，`v2.10`）；并在 `plume-plugins` 完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks` 及 `screenshot` 的 `mygo-tsx` 化演进。
-2. **后续优先试点**：`ops/image`（画廊）→ `vcs/pullrequests`（PR 工作台）。
+1. **已完成外置闭环**：主仓已物理剥离 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`ade2653a`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）、`hooks`（9 生命周期事件脚本钩子，`v2.10`）、`review`（`com.plumeai.review`）与 `pull-requests`（`com.plumeai.pull-requests`）；并在 `plume-plugins` 完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks`、`review`、`pull-requests` 及 `screenshot` 的 `mygo-tsx` 化演进。
+2. **后续优先试点**：`ops/image`（画廊）。
 3. **保留在主仓 / 审慎评估（不强求外置）**：
    - **产品基础能力保留**：`ops/usage`（使用统计）经评估确定长期留在主仓——虽技术上可迁往 `mygo-tsx` 市场插件，但查看 Token 消耗与费用属于高频开箱需求，且当前零 `pkg/pluginapi` 私有契约、边界清晰，外迁减负收益有限而重写交互图表成本偏高。
    - **强耦合模块审慎评估**：强绑定宿主 WebView 租约或深度耦合主对话/多代理编排的模块（如 `web/browser`、`web/preview`、`collab/bots`、`collab/subagents`）。如果外置后反而要在 `pkg/pluginapi` 长期维持大量单插件专属 RPC 与宿主镜像，**允许评估后长期留在主仓，不以“外置率 100%”作为目标**。

@@ -4,10 +4,7 @@ package capext
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +15,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/resources"
-	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/plugin/runtime/capext/appearancehost"
 	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/plugin/runtime/capext/subsessions"
@@ -144,28 +140,6 @@ type ModelCompleteResponse struct {
 	Model        string `json:"model,omitempty"`
 	InputTokens  int    `json:"inputTokens,omitempty"`
 	OutputTokens int    `json:"outputTokens,omitempty"`
-}
-
-// PrepareReadOnlyWorkspaceFile 制备仅包含单一只读文件的隔离临时目录（清除其他残留文件并以 0600 原子写盘）。
-func PrepareReadOnlyWorkspaceFile(dataDir, subDir, slug, fileName string, content []byte) (string, error) {
-	if strings.TrimSpace(dataDir) == "" || strings.TrimSpace(slug) == "" || strings.ContainsAny(slug, `/\`) || slug == "." || slug == ".." {
-		return "", errors.New("invalid temporary workspace path")
-	}
-	dirPath := filepath.Join(filepath.Clean(dataDir), subDir, slug)
-	if err := os.MkdirAll(dirPath, 0o700); err != nil {
-		return "", err
-	}
-	if ents, err := os.ReadDir(dirPath); err == nil {
-		for _, e := range ents {
-			if e.Name() != fileName {
-				_ = os.RemoveAll(filepath.Join(dirPath, e.Name()))
-			}
-		}
-	}
-	if err := atomicfile.WritePrivate(filepath.Join(dirPath, fileName), content); err != nil {
-		return "", err
-	}
-	return dirPath, nil
 }
 
 const (

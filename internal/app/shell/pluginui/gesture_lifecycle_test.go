@@ -142,7 +142,7 @@ func TestSingleSourceOneShotGestureRegistry(t *testing.T) {
 		t.Fatal("MountSeq 推进后旧序号签发的手势令牌必须失效")
 	}
 
-	// 3. 收紧单源手势核验：拒绝已退役 cmd:*、原生视图非精确 actionID/targetID 绕过，以及非对话/请求卡槽位伪造 send。
+	// 3. 收紧单源手势核验：拒绝已退役 cmd:* 与原生视图非精确 actionID/targetID 绕过；任意活跃槽位持精确 send 手势可一次性放行。
 	if mgr.VerifyHostActionGesture("plume.image", instGen, "", string(uischema.HostActionOpenPanel), "ext:plume.image:gallery", "cmd:gallery") {
 		t.Fatal("已退役的 cmd:gallery 令牌必须被单源手势登记表拒绝")
 	}
@@ -162,13 +162,16 @@ func TestSingleSourceOneShotGestureRegistry(t *testing.T) {
 	if mgr.VerifyHostActionGesture("com.demo.g", instGen2, "surf-native", string(uischema.HostActionOpenPanel), "panel-1", tokCustom) {
 		t.Fatal("原生视图非 HostActionKind 动作名不得绕过核验执行 openPanel")
 	}
-	// 面板槽位原生视图即使签发 actionID="send" 也不得通过 send 动作核验。
+	// 面板槽位原生视图签发精确 actionID="send" 与目标时应一次性放行，且不得重放。
 	tokPanelSend, err := mgr.IssueGesture("com.demo.g", instGen2, "surf-native", curSeq2, string(uischema.HostActionSend), "sess-1")
 	if err != nil {
 		t.Fatalf("IssueGesture panel send: %v", err)
 	}
+	if !mgr.VerifyHostActionGesture("com.demo.g", instGen2, "surf-native", string(uischema.HostActionSend), "sess-1", tokPanelSend) {
+		t.Fatal("面板槽位持精确 send 手势令牌应放行")
+	}
 	if mgr.VerifyHostActionGesture("com.demo.g", instGen2, "surf-native", string(uischema.HostActionSend), "sess-1", tokPanelSend) {
-		t.Fatal("面板槽位原生视图不得发起 send 宿主动作")
+		t.Fatal("send 手势令牌不得二次重放")
 	}
 	// 原生视图绑定精确 HostActionKind 与目标时，错动作/错目标必拒，精确匹配一次性放行。
 	tokExact, err := mgr.IssueGesture("com.demo.g", instGen2, "surf-native", curSeq2, string(uischema.HostActionOpenPanel), "panel-a")

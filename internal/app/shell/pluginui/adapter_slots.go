@@ -544,9 +544,9 @@ func buildDeliveryRowContext(req stateplugins.DeliveryRowReq) json.RawMessage {
 	return raw
 }
 
-// BuildComposerItems 渲染 composer_item 原生轻槽位。
+// BuildComposerItems 渲染 composer_item 原生轻槽位（优先实时文档，未启动插件回落清单/缓存静态图标按钮并点击按需唤醒）。
 func (a *ExternalUIAdapter) BuildComposerItems(sessionID string) bool {
-	return a.BuildNativeSlotForSession(uischema.SlotComposerItem, sessionID)
+	return a.buildComposerItemsWithFallback(sessionID)
 }
 
 // BuildSessionToolbar 渲染 session_toolbar 原生轻槽位。
@@ -611,8 +611,8 @@ func (a *ExternalUIAdapter) HasWelcomeLine() bool {
 }
 
 // CurrentWelcomeLine 返回优先级最高的插件 welcome_line 文本，供欢迎页窄 Host 槽位渲染；
-// 已声明槽位但尚未首推时返回 ("", false) 以保留占位并触发按需挂载；插件显式推送 Disabled 文档时视为已就绪留空。
-func (a *ExternalUIAdapter) CurrentWelcomeLine(_ string) (string, bool) {
+// 优先返回实时文档，进程休眠或冷启动时回落同日同语持久化缓存，未命中时返回 ("", false) 留占位并按需挂载。
+func (a *ExternalUIAdapter) CurrentWelcomeLine(locale string) (string, bool) {
 	surfaces := a.nativeSurfacesBySlot(uischema.SlotWelcomeLine, "")
 	for _, surf := range surfaces {
 		if surf.Document.Disabled {
@@ -625,7 +625,7 @@ func (a *ExternalUIAdapter) CurrentWelcomeLine(_ string) (string, bool) {
 	if len(surfaces) > 0 || len(a.slotsByKind(pluginapi.UISlotWelcomeLine, "")) == 0 {
 		return "", true
 	}
-	return "", false
+	return a.cachedWelcomeLine(locale)
 }
 
 // RefreshWelcomeLine 按 (surfaceID, generation) 去重异步触发声明了 welcome_line 槽位的插件挂载。

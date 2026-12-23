@@ -1,15 +1,24 @@
-// ui_rules_ext.go 提供泛型零 IPC 清单规则同步器 manifestRuleSyncer，统一桥接 tool_line、skin 与 reply_transform 的热同步与卸载清理。
+// ui_rules_ext.go 提供泛型零 IPC 清单规则同步器 manifestRuleSyncer、快照投递桥接与轻量槽位持久化缓存，
+// 统一桥接 tool_line、skin、reply_transform 的热同步及 composer_item/welcome_line 的休眠态展示保活。
 package pluginruntime
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/infra/storage/atomicfile"
 	pluginhost "plume/internal/plugin/host"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 type manifestRuleSyncer[T any] struct {
@@ -216,4 +225,288 @@ func (rt *Runtime) extractReplyTransformRules(slots []pluginapi.UISlotDecl) ([]u
 		rules = append(rules, rule)
 	}
 	return rules, errs
+}
+
+const slotCacheFileName = "plugin-slot-cache.json"
+
+type slotCacheKey struct {
+	pluginID string
+	slot     uischema.SlotKind
+	slotID   string
+}
+
+type cachedSlotEntry struct {
+	PluginID   string            `json:"pluginId"`
+	Slot       uischema.SlotKind `json:"slot"`
+	SlotID     string            `json:"slotId"`
+	Generation string            `json:"generation"`
+	Locale     string            `json:"locale"`
+	DayKey     string            `json:"dayKey,omitempty"`
+	Document   uischema.Document `json:"document"`
+}
+
+type persistedSlotCacheFile struct {
+	Version int               `json:"version"`
+	Entries []cachedSlotEntry `json:"entries"`
+}
+
+type slotDocCache struct {
+	path   string
+	nowFn  func() time.Time
+	mu     sync.RWMutex
+	saveMu sync.Mutex
+	items  map[slotCacheKey]cachedSlotEntry
+}
+
+func newSlotDocCache(dataDir string, nowFn func() time.Time) *slotDocCache {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	var path string
+	if dir := strings.TrimSpace(dataDir); dir != "" {
+		path = filepath.Join(filepath.Clean(dir), slotCacheFileName)
+	}
+	c := &slotDocCache{
+		path:  path,
+		nowFn: nowFn,
+		items: make(map[slotCacheKey]cachedSlotEntry),
+	}
+	c.loadFromDisk()
+	return c
+}
+
+func (c *slotDocCache) loadFromDisk() {
+	if c == nil || c.path == "" {
+		return
+	}
+	raw, err := os.ReadFile(c.path)
+	if err != nil {
+		return
+	}
+	var disk persistedSlotCacheFile
+	if json.Unmarshal(raw, &disk) != nil {
+		return
+	}
+	for _, entry := range disk.Entries {
+		pid := strings.TrimSpace(entry.PluginID)
+		sid := strings.TrimSpace(entry.SlotID)
+		if pid == "" || sid == "" || !isCacheableDisplaySlot(entry.Slot) {
+			continue
+		}
+		if entry.Document.Validate() != nil {
+			continue
+		}
+		entry.PluginID = pid
+		entry.SlotID = sid
+		entry.Locale = pluginapi.NormalizeLocale(entry.Locale)
+		c.items[slotCacheKey{pluginID: pid, slot: entry.Slot, slotID: sid}] = entry
+	}
+}
+
+func isCacheableDisplaySlot(slot uischema.SlotKind) bool {
+	return slot == uischema.SlotComposerItem || slot == uischema.SlotWelcomeLine
+}
+
+func (c *slotDocCache) record(docs []pluginhost.PublishedDocument, genLookup func(string) string, locale string) {
+	if c == nil || len(docs) == 0 {
+		return
+	}
+	normLoc := pluginapi.NormalizeLocale(locale)
+	dayKey := c.nowFn().Format("2006-01-02")
+	changed := false
+
+	c.mu.Lock()
+	for _, d := range docs {
+		if strings.TrimSpace(d.SessionID) != "" || !isCacheableDisplaySlot(d.Document.Slot) {
+			continue
+		}
+		pid := strings.TrimSpace(d.PluginID)
+		sid := strings.TrimSpace(d.Document.ID)
+		if pid == "" || sid == "" {
+			continue
+		}
+		catGen := strings.TrimSpace(genLookup(pid))
+		if catGen == "" {
+			continue
+		}
+		key := slotCacheKey{pluginID: pid, slot: d.Document.Slot, slotID: sid}
+		next := cachedSlotEntry{
+			PluginID:   pid,
+			Slot:       d.Document.Slot,
+			SlotID:     sid,
+			Generation: catGen,
+			Locale:     normLoc,
+			Document:   d.Document.Clone(),
+		}
+		if d.Document.Slot == uischema.SlotWelcomeLine {
+			next.DayKey = dayKey
+		}
+		if prev, exists := c.items[key]; !exists || !sameCachedSlotEntry(prev, next) {
+			c.items[key] = next
+			changed = true
+		}
+	}
+	c.mu.Unlock()
+
+	if changed {
+		c.persist()
+	}
+}
+
+func (c *slotDocCache) clearPlugin(pluginID string) {
+	pid := strings.TrimSpace(pluginID)
+	if c == nil || pid == "" {
+		return
+	}
+	changed := false
+	c.mu.Lock()
+	for k := range c.items {
+		if k.pluginID == pid {
+			delete(c.items, k)
+			changed = true
+		}
+	}
+	c.mu.Unlock()
+	if changed {
+		c.persist()
+	}
+}
+
+func (c *slotDocCache) persist() {
+	if c == nil || c.path == "" {
+		return
+	}
+	c.mu.RLock()
+	entries := make([]cachedSlotEntry, 0, len(c.items))
+	for _, entry := range c.items {
+		cp := entry
+		cp.Document = entry.Document.Clone()
+		entries = append(entries, cp)
+	}
+	c.mu.RUnlock()
+
+	slices.SortFunc(entries, func(a, b cachedSlotEntry) int {
+		if v := cmp.Compare(a.PluginID, b.PluginID); v != 0 {
+			return v
+		}
+		if v := cmp.Compare(string(a.Slot), string(b.Slot)); v != 0 {
+			return v
+		}
+		return cmp.Compare(a.SlotID, b.SlotID)
+	})
+	raw, err := json.MarshalIndent(persistedSlotCacheFile{Version: 1, Entries: entries}, "", "  ")
+	if err != nil {
+		return
+	}
+	c.saveMu.Lock()
+	// 轻量槽位缓存落盘失败不影响运行期渲染，下次推送将自动覆盖重写。
+	_ = atomicfile.WritePrivate(c.path, append(raw, '\n'))
+	c.saveMu.Unlock()
+}
+
+func sameCachedSlotEntry(a, b cachedSlotEntry) bool {
+	if a.PluginID != b.PluginID || a.Slot != b.Slot || a.SlotID != b.SlotID ||
+		a.Generation != b.Generation || a.Locale != b.Locale || a.DayKey != b.DayKey {
+		return false
+	}
+	ra, errA := json.Marshal(a.Document)
+	rb, errB := json.Marshal(b.Document)
+	return errA == nil && errB == nil && bytes.Equal(ra, rb)
+}
+
+func (rt *Runtime) deliverSnapshot(docs []pluginhost.PublishedDocument) {
+	rt.recordCachedSlotDocs(docs)
+	rt.mu.RLock()
+	setter := rt.setSurfaces
+	rt.mu.RUnlock()
+	if setter == nil {
+		return
+	}
+	if len(docs) == 0 {
+		setter(nil)
+		return
+	}
+	surfaces := make([]pluginsurface.Surface, len(docs))
+	for i, d := range docs {
+		surfaces[i] = pluginsurface.Surface{
+			Owner:      d.PluginID,
+			OwnerName:  d.DisplayName,
+			Generation: d.Generation,
+			SurfaceID:  d.SurfaceID,
+			SlotID:     d.SlotID,
+			SessionID:  d.SessionID,
+			Revision:   d.Revision,
+			Document:   d.Document,
+		}
+	}
+	setter(surfaces)
+}
+
+func (rt *Runtime) recordCachedSlotDocs(docs []pluginhost.PublishedDocument) {
+	if rt == nil || rt.slotCache == nil || len(docs) == 0 {
+		return
+	}
+	locale := pluginapi.LocaleZhHans
+	var gens map[string]string
+	if rt.host != nil {
+		locale = rt.host.CurrentLocale()
+		cat := rt.host.List()
+		gens = make(map[string]string, len(cat.Plugins))
+		for _, p := range cat.Plugins {
+			gens[p.ID] = p.Generation
+		}
+	}
+	rt.slotCache.record(docs, func(pid string) string { return gens[pid] }, locale)
+}
+
+// CachedComposerItem 返回同安装代际下最近一次持久化的 composer_item 快照及语言标识，
+// 供休眠态 onDemand 插件在输入框渲染静态兜底入口或遵循用户隐藏开关。
+func (rt *Runtime) CachedComposerItem(pluginID, slotID, generation string) (uischema.Document, string, bool) {
+	if rt == nil || rt.slotCache == nil {
+		return uischema.Document{}, "", false
+	}
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(slotID)
+	gen := strings.TrimSpace(generation)
+	if pid == "" || sid == "" || gen == "" {
+		return uischema.Document{}, "", false
+	}
+	rt.slotCache.mu.RLock()
+	entry, ok := rt.slotCache.items[slotCacheKey{pluginID: pid, slot: uischema.SlotComposerItem, slotID: sid}]
+	rt.slotCache.mu.RUnlock()
+	if !ok || entry.Generation != gen {
+		return uischema.Document{}, "", false
+	}
+	return entry.Document.Clone(), entry.Locale, true
+}
+
+// CachedWelcomeLine 返回同安装代际、同语言且当日有效的 welcome_line 快照，
+// 供欢迎页在插件空闲回收或冷启动期间零进程直出语录。
+func (rt *Runtime) CachedWelcomeLine(pluginID, slotID, generation, locale string) (uischema.Document, bool) {
+	if rt == nil || rt.slotCache == nil {
+		return uischema.Document{}, false
+	}
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(slotID)
+	gen := strings.TrimSpace(generation)
+	if pid == "" || sid == "" || gen == "" {
+		return uischema.Document{}, false
+	}
+	normLoc := pluginapi.NormalizeLocale(locale)
+	today := rt.slotCache.nowFn().Format("2006-01-02")
+	rt.slotCache.mu.RLock()
+	entry, ok := rt.slotCache.items[slotCacheKey{pluginID: pid, slot: uischema.SlotWelcomeLine, slotID: sid}]
+	rt.slotCache.mu.RUnlock()
+	if !ok || entry.Generation != gen || entry.Locale != normLoc || entry.DayKey != today {
+		return uischema.Document{}, false
+	}
+	return entry.Document.Clone(), true
+}
+
+// ClearCachedSlots 清除指定插件的轻量展示槽位持久化缓存（仅在停用或卸载时调用，进程空闲回收时保留）。
+func (rt *Runtime) ClearCachedSlots(pluginID string) {
+	if rt == nil || rt.slotCache == nil {
+		return
+	}
+	rt.slotCache.clearPlugin(pluginID)
 }

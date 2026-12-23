@@ -162,7 +162,7 @@ func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
 			testSidebarShortcutScheduled,
 			testSidebarShortcutHosts,
 			state.SidebarShortcutGallery,
-			state.SidebarShortcutPullRequests,
+			testSidebarShortcutPullRequests,
 			state.SidebarShortcutExtensions,
 		})
 		a.Prefs.SetSidebarShortcuts([]string{"notes", "metrics", "deploy", "docs", "kb"})

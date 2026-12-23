@@ -25,7 +25,6 @@ type CollectCallbacks struct {
 	OpenImagesLightbox   func(imgs []llm.Content, index int)
 	OpenURL              func(rawURL, sid string, forceExternal bool) error
 	OpenBrowserOmnibox   func(sid, cwd, raw string)
-	OpenPullRequest      func(prKey string)
 	OpenSubagentTask     func(sid, taskID string)
 	OpenSideChatSession  func(parentID, sideID string)
 	OpenPreviewArtifact  func(sid, snapID string)
@@ -62,11 +61,7 @@ func CollectAllSections(
 	}
 	loading := func(id string) bool { return a.Views[id] != nil && a.Views[id].Loading }
 	sections := []SectionSnapshot{
-		BuildPRSection(plug.PullRequests, cb.OpenPullRequest, func() {
-			if cb.OpenPullRequest != nil {
-				cb.OpenPullRequest("")
-			}
-		}),
+		{ID: SectionPullRequests},
 		collectSubagentsSection(a.Sessions, loading, sid, plug.Subagents, cb),
 		collectSideQuestionsSection(a.Sessions, loading, sid, cb),
 		collectBgTasksSection(jobs, a.AgentRuntime.JobsPanel.Endpoints, cb),
