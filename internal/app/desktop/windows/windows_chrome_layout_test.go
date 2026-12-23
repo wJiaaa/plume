@@ -3,7 +3,11 @@ package windows
 
 import (
 	"fmt"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -493,5 +497,97 @@ func TestPopoutWindowsCaptionMaximizeFollowsWindowState(t *testing.T) {
 				t.Fatalf("关闭副窗口应释放监听：offMax=%d offUnm=%d", fw.offMaxCalls, fw.offUnmCalls)
 			}
 		})
+	}
+}
+
+func savePopoutChromeShot(t *testing.T, tt *ui.Tester, dir, name string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("创建截图目录失败: %v", err)
+	}
+	path := filepath.Join(dir, name+".png")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("创建截图失败: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatalf("编码截图失败: %v", err)
+	}
+	t.Logf("saved shot: %s", path)
+}
+
+func TestDumpChrome2PopoutScreenshots(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_CHROME2_SHOTS"))
+	if dir == "" {
+		t.Skip("未设置 PLUME_DUMP_CHROME2_SHOTS，跳过截图导出")
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	for _, prof := range popoutChromeProfiles {
+		if prof.name == "mac-fullscreen" {
+			continue
+		}
+		// 独立会话窗
+		aSess := &state.App{
+			CurrentID: "s-shot",
+			RT:        &state.Runtime{},
+			Prefs:     state.DefaultPreferences(),
+			Views:     map[string]*state.SessionView{"s-shot": {Id: "s-shot"}},
+		}
+		hSess := &Host{
+			WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
+			SessionPopoutHost: SessionPopoutHost{
+				SessionActions: &stubSessionActions{titleByID: func(string) string { return "独立会话窗口 · " + prof.name }},
+				BuildChatPaneFor: func(_ *state.WindowScope, _ *state.PaneScope) {
+					ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(8)).Children(func() {
+						ui.Text("独立会话主体区域（顶栏高 40px）").Style(s.FontSize(14), s.TextColor(p.InkMuted))
+					})
+				},
+			},
+		}
+		sw := &state.SessionPopoutWindow{SessionID: "s-shot", Win: &maxStatePopoutWin{}}
+		vSess := newView(aSess, hSess)
+		ttSess := ui.NewTester(func() {
+			theme.Bind(ui.NewSignal(p))
+			vSess.buildSessionWindowView(sw)
+		}, 780, 420)
+		ttSess.SetLocale("zh-Hans")
+		ttSess.SetTitleBar(prof.bar)
+		ttSess.Frame()
+		savePopoutChromeShot(t, ttSess, dir, "popout_session_"+prof.name)
+		ttSess.Close()
+
+		// 独立面板窗
+		aPan := &state.App{CurrentID: "s-shot", Prefs: state.DefaultPreferences()}
+		pw := &PanelPopoutWindow{
+			ID:       4,
+			WindowID: state.PanelWindowID(4),
+			TabRef:   statewf.PanelTabRef{ID: 4, Kind: string(state.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(4), SessionID: "s-shot"}},
+			Win:      &maxStatePopoutWin{},
+		}
+		hPan := &Host{
+			WindowChromeHost: WindowChromeHost{PlatformOS: prof.goos},
+			PanelPopoutMetaHost: PanelPopoutMetaHost{
+				PanelTabIcon:  func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
+				PanelTabLabel: func(statewf.PanelTabRef, locales.Messages) string { return "独立面板窗口 · " + prof.name },
+				BuildSinglePanelTabContent: func(_ *state.WindowScope, _ statewf.PanelTabRef, _ float32) {
+					ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(8)).Children(func() {
+						ui.Text("独立面板主体区域（顶栏高 40px）").Style(s.FontSize(14), s.TextColor(p.InkMuted))
+					})
+				},
+			},
+			panelWindows: []*PanelPopoutWindow{pw},
+		}
+		vPan := newView(aPan, hPan)
+		ttPan := ui.NewTester(func() {
+			theme.Bind(ui.NewSignal(p))
+			vPan.buildPanelWindowView(pw)
+		}, 720, 420)
+		ttPan.SetLocale("zh-Hans")
+		ttPan.SetTitleBar(prof.bar)
+		ttPan.Frame()
+		savePopoutChromeShot(t, ttPan, dir, "popout_panel_"+prof.name)
+		ttPan.Close()
 	}
 }

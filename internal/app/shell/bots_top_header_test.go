@@ -5,6 +5,8 @@ package shell
 import (
 	"fmt"
 	"math"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -416,5 +418,107 @@ func TestBotsSwitchFrameByFrameNoBlankOrTitleMismatch(t *testing.T) {
 		if (topGroup && bodyBot) || (topBot && bodyGroup) {
 			t.Fatalf("群B→拍档 第 %d 帧: 标题与正文错配 topBot=%v topGroup=%v bodyBot=%v bodyGroup=%v", frame, topBot, topGroup, bodyBot, bodyGroup)
 		}
+	}
+}
+
+func TestDumpChrome2MainScreenshots(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_CHROME2_SHOTS"))
+	if dir == "" {
+		t.Skip("未设置 PLUME_DUMP_CHROME2_SHOTS，跳过截图导出")
+	}
+	m := locales.In("zh-Hans")
+	targetProfiles := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	for _, prof := range targetProfiles {
+		h := newHarness(t)
+		h.app.platformOS = prof.goos
+		h.app.Prefs.ReduceMotion = "on"
+		h.tester.SetLocale("zh-Hans")
+		h.tester.SetTitleBar(prof.bar)
+		h.tester.Resize(1240, 760)
+		h.tester.SetDark(false)
+		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.settle()
+
+		chatSID, _, groupAName, _, _, botName := seedBotsTwoGroups(t, h)
+		if prof.name == "mac" {
+			h.app.LeavePluginRailPage()
+			h.app.sessions.OpenSession(chatSID)
+			h.applyUntil("主对话加载完成", func() bool {
+				v := h.app.Views[chatSID]
+				return v != nil && !v.Loading
+			})
+			h.app.SidebarOpen = true
+			h.setPanelOpen(false)
+			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.settle()
+			saveChromeShot(t, h, dir, "mac_chat_compare")
+		}
+
+		// 切到拍档页，先拍群聊再拍拍档私聊。
+		h.app.actions.OpenRailPage(botsPageSurface)
+		h.app.SidebarOpen = true
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		h.applyUntil("群与拍档出现在侧栏", func() bool {
+			h.tester.Frame()
+			return h.tester.HasText(groupAName) && h.tester.HasText(botName)
+		})
+		if err := h.tester.Click(groupAName); err != nil {
+			t.Fatalf("%s 进入群聊失败: %v", prof.name, err)
+		}
+		h.applyUntil("群聊页就绪", func() bool {
+			h.tester.Frame()
+			_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+			return ok
+		})
+		h.app.SidebarOpen = true
+		h.setPanelOpen(false)
+		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.settle()
+		saveChromeShot(t, h, dir, prof.name+"_group")
+
+		if prof.name == "mac" {
+			h.app.SidebarOpen = false
+			h.setPanelOpen(true)
+			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.settle()
+			saveChromeShot(t, h, dir, "mac_group_side_closed_panel_open")
+			h.app.SidebarOpen = true
+			h.setPanelOpen(false)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.settle()
+		}
+
+		if prof.name == "windows" {
+			h.tester.SetDark(true)
+			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays, kit.DomainTheme)
+			h.settle()
+			saveChromeShot(t, h, dir, "windows_group_dark")
+			h.tester.SetDark(false)
+			h.app.Signals.Notify(kit.DomainTheme)
+			h.settle()
+		}
+
+		if err := h.tester.Click(botName); err != nil {
+			t.Fatalf("%s 进入拍档失败: %v", prof.name, err)
+		}
+		h.applyUntil("拍档页就绪", func() bool {
+			h.tester.Frame()
+			_, okGear := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+			_, okToggle := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+			return okGear && !okToggle
+		})
+		h.app.SidebarOpen = true
+		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.settle()
+		saveChromeShot(t, h, dir, prof.name+"_bot")
 	}
 }
