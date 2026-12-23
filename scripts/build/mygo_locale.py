@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为 MyGo beta.15 应用语言统计、安装器、虚拟列表像素对齐与 CoreText 中文标点补丁，并复用内容哈希缓存避免击穿 GOCACHE。
+"""为 MyGo beta.15 应用语言统计、安装器、虚拟列表像素对齐、CoreText 中文标点与多 span 链接悬停补丁，并复用内容哈希缓存避免击穿 GOCACHE。
 
 设计原则：
 1. 按 MyGo 版本、module Sum 与各份 patch 的 SHA-256 生成确定性缓存目录
@@ -147,6 +147,7 @@ def prepare_module(root: Path) -> Path:
         script_dir / "mygo-virtual-paint.patch",
         script_dir / "mygo-virtual-follow.patch",
         script_dir / "mygo-coretext-cjk-punct.patch",
+        script_dir / "mygo-richtext-hover.patch",
     ]
     source = _ensure_patched_source(module, patches)
 

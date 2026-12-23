@@ -1,0 +1,52 @@
+--- a/ui/richtext.go
++++ b/ui/richtext.go
+@@ -448,6 +448,18 @@ func (tn *textNode) spanAt(i int) int {
+ 	return k
+ }
+ 
++// sameRun reports whether span indexes a and b belong to the same RichText
++// element, or match directly when spans have no owning run node.
++func (tn *textNode) sameRun(a, b int) bool {
++	if a == b {
++		return true
++	}
++	if a < 0 || b < 0 || a >= len(tn.runs) || b >= len(tn.runs) {
++		return false
++	}
++	return tn.runs[a] != 0 && tn.runs[a] == tn.runs[b]
++}
++
+ // spanStyle returns the look of run k: a link's, and its Hover's while
+ // the pointer is on it.
+ func (tn *textNode) spanStyle(k int) cstyle {
+@@ -457,8 +469,11 @@ func (tn *textNode) spanStyle(k int) cstyle {
+ 		tn.e.styles.merge(&m, &st)
+ 		st = m
+ 	}
+-	if k == tn.hover && st.Hover != nil {
++	if tn.hover >= 0 && tn.sameRun(k, tn.hover) && st.Hover != nil {
+ 		st.mergeOwn(st.Hover)
++	}
++	if tn.e.focused == tn.id && tn.fl >= 0 && tn.sameRun(k, tn.fl) && st.Focused != nil {
++		st.mergeOwn(st.Focused)
+ 	}
+ 	if a, ok := runFade(&st); ok {
+ 		st.TextColor = fadeColor(st.TextColor, a)
+@@ -534,7 +549,7 @@ func (tn *textNode) linkAt(x, y float32) int {
+ // link's, which shows it so.
+ func (tn *textNode) pointerOver(x, y float32) style.CursorShape {
+ 	k := tn.linkAt(x, y)
+-	if k != tn.hover {
++	if !tn.sameRun(k, tn.hover) {
+ 		tn.hover = k
+ 		tn.e.mark(tn.id, dirtyPaint)
+ 		if tn.tips && tn.e.tips != nil {
+@@ -611,7 +626,7 @@ func (tn *textNode) pointer(ev PointerEvent) {
+ 		if unit != 0 && k < 0 {
+ 			tn.selectingChanged()
+ 		}
+-		if ev.Kind == PointerRelease && k >= 0 && tn.isLink(k) && tn.linkAt(ev.X, ev.Y) == k {
++		if ev.Kind == PointerRelease && k >= 0 && tn.isLink(k) && tn.sameRun(tn.linkAt(ev.X, ev.Y), k) {
+ 			tn.open(k)
+ 		}
+ 	}
