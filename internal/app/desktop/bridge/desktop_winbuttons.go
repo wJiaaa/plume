@@ -88,6 +88,9 @@ func (a *view) buildWindowsCaptionButtons(h float32) {
 		a.app.Signals.Watch(kit.DomainSidebar)
 		a.app.Signals.Watch(kit.DomainPanel)
 		return a.hasModalBackdropOpen()
+	}, func() bool {
+		a.app.Signals.Watch(kit.DomainOverlays)
+		return a.app.MainWindow().Maximized
 	}, a.app.Host.MinimizeMainWindow, a.app.Host.ToggleMaximizeMainWindow, a.app.Host.CloseMainWindow)
 }
 
@@ -104,24 +107,35 @@ func (a *view) buildWindowsCaptionButtonsForLive(
 ) {
 	// 因为各调用方已按平台或 WindowChrome.CustomButtons 门控，此处不再重复判断 runtime.GOOS，
 	// 以便测试能在任意平台验证主窗口自绘按钮的几何与命中行为。
-	a.buildWindowsCaptionButtonsContentLive(h, 44, keyPrefix, dimmedFn, onMin, onMax, onClose)
+	a.buildWindowsCaptionButtonsContentLive(h, 44, keyPrefix, dimmedFn, nil, onMin, onMax, onClose)
 }
 
 func (a *view) buildWindowsCaptionButtonsContent(
 	h float32, keyPrefix string, dimmed bool,
 	onMin, onMax, onClose func(),
 ) {
-	a.buildWindowsCaptionButtonsContentLive(h, 44, keyPrefix, func() bool { return dimmed }, onMin, onMax, onClose)
+	a.buildWindowsCaptionButtonsContentLive(h, 44, keyPrefix, func() bool { return dimmed }, nil, onMin, onMax, onClose)
 }
 
 func (a *view) buildWindowsCaptionButtonsContentLive(
-	h, btnW float32, keyPrefix string, dimmedFn func() bool,
+	h, btnW float32, keyPrefix string, dimmedFn, maximizedFn func() bool,
 	onMin, onMax, onClose func(),
 ) {
 	r := theme.Reader()
 	heightAttr := s.Height(s.Fill)
 	if h > 0 {
 		heightAttr = s.Height(h)
+	}
+	var maximizedMemo *ui.Memo[bool]
+	maxLabelFn := locales.WindowMaximizeLabel
+	if maximizedFn != nil {
+		maximizedMemo = ui.NewMemo(maximizedFn)
+		maxLabelFn = func() string {
+			if maximizedMemo.Get() {
+				return locales.WindowRestoreLabel()
+			}
+			return locales.WindowMaximizeLabel()
+		}
 	}
 	ui.Row().Key(keyPrefix+"-caption-buttons").
 		Style(
@@ -134,25 +148,39 @@ func (a *view) buildWindowsCaptionButtonsContentLive(
 			}),
 		).
 		Children(func() {
-			a.winCaptionBtn(keyPrefix+"-btn-min", locales.WindowMinimizeLabel, icons.Minus, btnW, false, false, r, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-min", locales.WindowMinimizeLabel, btnW, false, false, r, func() {
 				if onMin != nil {
 					onMin()
 				}
+			}, func() {
+				action.AnimatedIconGroup(keyPrefix+"-btn-min-ico", icons.Minus, 12.5, s.Color{})
 			})
-			a.winCaptionBtn(keyPrefix+"-btn-max", locales.WindowMaximizeLabel, icons.Maximize2, btnW, false, true, r, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-max", maxLabelFn, btnW, false, true, r, func() {
 				if onMax != nil {
 					onMax()
 				}
+			}, func() {
+				if maximizedMemo == nil {
+					action.AnimatedIconGroup(keyPrefix+"-btn-max-ico", icons.Maximize2, 12.5, s.Color{})
+					return
+				}
+				ui.Show(maximizedMemo.Get, func() {
+					action.AnimatedIconGroup(keyPrefix+"-btn-restore-ico", icons.Copy, 11.5, s.Color{})
+				}, func() {
+					action.AnimatedIconGroup(keyPrefix+"-btn-max-ico", icons.Square, 11.5, s.Color{})
+				})
 			})
-			a.winCaptionBtn(keyPrefix+"-btn-close", locales.WindowCloseLabel, icons.Close, btnW, true, false, r, func() {
+			a.winCaptionBtn(keyPrefix+"-btn-close", locales.WindowCloseLabel, btnW, true, false, r, func() {
 				if onClose != nil {
 					onClose()
 				}
+			}, func() {
+				action.AnimatedIconGroup(keyPrefix+"-btn-close-ico", icons.Close, 12.5, s.Color{})
 			})
 		})
 }
 
-func (a *view) winCaptionBtn(key string, labelFn func() string, icon *ui.SVG, btnW float32, danger, maximize bool, r ui.Reader[theme.Palette], onClick func()) {
+func (a *view) winCaptionBtn(key string, labelFn func() string, btnW float32, danger, maximize bool, r ui.Reader[theme.Palette], onClick, iconBody func()) {
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:     key,
 		Label:   labelFn,
@@ -177,7 +205,9 @@ func (a *view) winCaptionBtn(key string, labelFn func() string, icon *ui.SVG, bt
 		},
 		OnClick: onClick,
 		Children: func(_ primitive.InteractiveState) {
-			action.AnimatedIconGroup(key+"-ico", icon, 12.5, s.Color{})
+			if iconBody != nil {
+				iconBody()
+			}
 		},
 	})
 	if maximize {

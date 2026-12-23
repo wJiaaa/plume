@@ -11369,16 +11369,28 @@ func (msgs Messages) WindowMinimizeLabel() string {
 	return Catalog.Format(msgs.locale, "windowMinimizeLabel", nil)
 }
 
-// WindowMaximizeLabel says "最大化或还原"
+// WindowMaximizeLabel says "最大化"
 // in the language the app shows.
 func WindowMaximizeLabel() string {
 	return Catalog.Say("windowMaximizeLabel", nil)
 }
 
-// WindowMaximizeLabel says "最大化或还原"
+// WindowMaximizeLabel says "最大化"
 // in the language of msgs.
 func (msgs Messages) WindowMaximizeLabel() string {
 	return Catalog.Format(msgs.locale, "windowMaximizeLabel", nil)
+}
+
+// WindowRestoreLabel says "还原"
+// in the language the app shows.
+func WindowRestoreLabel() string {
+	return Catalog.Say("windowRestoreLabel", nil)
+}
+
+// WindowRestoreLabel says "还原"
+// in the language of msgs.
+func (msgs Messages) WindowRestoreLabel() string {
+	return Catalog.Format(msgs.locale, "windowRestoreLabel", nil)
 }
 
 // WindowCloseLabel says "关闭窗口"

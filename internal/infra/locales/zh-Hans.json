@@ -2960,7 +2960,8 @@
     }
   },
   "windowMinimizeLabel": "最小化",
-  "windowMaximizeLabel": "最大化或还原",
+  "windowMaximizeLabel": "最大化",
+  "windowRestoreLabel": "还原",
   "windowCloseLabel": "关闭窗口",
   "settingsAboutReleasesTitle": "版本发布",
   "settingsAboutReleasesDetail": "在浏览器中查看全部历史版本与发行说明",
