@@ -1,7 +1,8 @@
-// installer_guard.go 封装跨平台安装前目录可写性预检（防 macOS 只读卷/App Translocation）与多文件升级后 .mygo-files 废弃文件清理。
+// installer_guard.go 封装跨平台安装前目录可写性预检（防 macOS 只读卷/App Translocation）、macOS Bundle 结构校验与升级残留清理。
 package ota
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -93,6 +94,58 @@ func cleanupStaleManifestFiles(targetDir string, prevEntries []string, newFiles 
 		if err := os.RemoveAll(stalePath); err != nil && renameFn != nil {
 			// Windows 下旧进程仍映射废弃 DLL/EXE 时允许重命名为 .old，交由下次启动 CleanupPendingOldFiles 回收。
 			_ = renameFn(stalePath, chooseWindowsOldPath(stalePath, stamp, 1000+idx))
+		}
+	}
+}
+
+func locateDarwinAppRoot(extractDir string) (string, error) {
+	if pathExists(filepath.Join(extractDir, "Contents", "Info.plist")) {
+		return extractDir, nil
+	}
+	entries, err := os.ReadDir(extractDir)
+	if err != nil {
+		return "", fmt.Errorf("ota/darwin: read extracted dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".app") {
+			return filepath.Join(extractDir, e.Name()), nil
+		}
+	}
+	return "", errors.New("ota/darwin: extracted package does not contain an .app bundle")
+}
+
+func validateDarwinBundleStructure(appPath string) error {
+	plistPath := filepath.Join(appPath, "Contents", "Info.plist")
+	if info, err := os.Stat(plistPath); err != nil || info.IsDir() || info.Size() == 0 {
+		return errors.New("ota/darwin: invalid bundle missing Contents/Info.plist")
+	}
+	macosDir := filepath.Join(appPath, "Contents", "MacOS")
+	entries, err := os.ReadDir(macosDir)
+	if err != nil {
+		return fmt.Errorf("ota/darwin: missing Contents/MacOS directory: %w", err)
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			return nil
+		}
+	}
+	return errors.New("ota/darwin: Contents/MacOS contains no executable binary")
+}
+
+// cleanupStaleDarwinNewBundles 在应用启动期静默清理异常中断残留的 .plume-ota-new-*.app 暂存目录。
+func cleanupStaleDarwinNewBundles(parentDir string) {
+	entries, err := os.ReadDir(parentDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".plume-ota-new-") && strings.HasSuffix(strings.ToLower(name), ".app") {
+			// 启动期无活跃安装事务，清理上次异常退出遗留的暂存目录；无权删除时静默跳过。
+			_ = os.RemoveAll(filepath.Join(parentDir, name))
 		}
 	}
 }

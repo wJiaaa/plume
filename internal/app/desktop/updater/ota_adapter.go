@@ -53,17 +53,24 @@ func NewDefaultUpdater(dataDir string) state.AppUpdater {
 	if strings.TrimSpace(dataDir) != "" {
 		workDir = filepath.Join(dataDir, "ota-cache")
 	}
-	return NewOTAUpdaterAdapter(OTAUpdaterConfig{
+	cfg := OTAUpdaterConfig{
 		FeedURL:    embedded.FeedURL,
 		PublicKey:  pub,
 		Channel:    string(embedded.Channel),
 		WorkDir:    workDir,
 		Fallback:   MygoUpdaterAdapter{},
+		OnQuit:     func() { mygo.App.Quit() },
 		OnRelaunch: func() { mygo.App.Relaunch() },
 		ChannelFeedURL: func(ch string) string {
 			return ResolveChannelFeedURL(embedded.FeedURL, ch)
 		},
-	})
+	}
+	if runtime.GOOS == "darwin" {
+		// 因为 macOS 运行中替换 .app 再走 mygo.App.Relaunch()（底层 open -n）会让 Dock 产生第二个临时图标，
+		// 所以 macOS 改由 L0 安装器先验签暂存并挂载退出后替换重启 helper，再直接经 OnQuit 正常退出旧进程。
+		cfg.OnRelaunch = nil
+	}
+	return NewOTAUpdaterAdapter(cfg)
 }
 
 // ResolveChannelFeedURL 将基础 GitHub latest 清单地址按目标更新渠道（stable / beta）解析为实际拉取 URL。
@@ -330,8 +337,9 @@ func (h *otaReleaseHandle) ApplyAndRelaunch(ctx context.Context) error {
 	if prepared == nil {
 		return errors.New("ota update package is not ready to install")
 	}
-	// 因为热重启若先在当前进程内拉起新实例再退出，新进程会撞上旧进程尚未释放的单实例锁直接退出，
-	// 所以生产环境优先先仅执行磁盘原子替换（relaunch=false），再交由 onRelaunch（mygo.App.Relaunch）有序退旧启新。
+	// 因为 Windows/Linux 热重启若先在当前进程内拉起新实例再退出，新进程会撞上旧进程尚未释放的单实例锁直接退出，
+	// 所以配置了 onRelaunch 时先仅执行磁盘原子替换（relaunch=false），再交由 onRelaunch（mygo.App.Relaunch）有序退旧启新；
+	// macOS 默认仅配置 onQuit，由 L0 安装器先验签暂存并挂载退出后替换重启 helper，再经 onQuit 退出旧进程以复接原 Dock 图标。
 	if h.onRelaunch != nil {
 		if err := h.engine.Install(ctx, prepared, false); err != nil {
 			return err
