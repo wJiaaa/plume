@@ -128,6 +128,9 @@ func (s *Server) OnIntercept(hook pluginapi.InterceptorHook, phase pluginapi.Int
 	if !pluginapi.ValidInterceptorHook(hook) || !pluginapi.ValidInterceptorPhase(phase) || fn == nil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid interceptor %q (%s) or nil handler", hook, phase))
 	}
+	if phase == pluginapi.PhasePrompt && hook != pluginapi.InterceptToolApprove {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor phase %q is only valid for tool.approve", phase))
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ensureMutableLocked("interceptor"); err != nil {
@@ -137,14 +140,26 @@ func (s *Server) OnIntercept(hook pluginapi.InterceptorHook, phase pluginapi.Int
 	if _, exists := s.interceptors[key]; exists {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate interceptor %q (%s)", hook, phase))
 	}
+	// 与清单校验 CheckInterceptor 单钩子去重保持一致：PhasePrompt 不可与同 hook 其他 phase 并存。
+	if phase == pluginapi.PhasePrompt {
+		for k := range s.interceptors {
+			if k.hook == hook {
+				return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q phase conflict", hook))
+			}
+		}
+	} else if _, hasPrompt := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhasePrompt}]; hasPrompt {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q already registered for prompt phase", hook))
+	}
 	if phase == pluginapi.PhaseBoth {
 		_, hasBefore := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseBefore}]
 		_, hasAfter := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseAfter}]
 		if hasBefore || hasAfter {
 			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q phase conflict", hook))
 		}
-	} else if _, both := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseBoth}]; both {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q already registered for both phases", hook))
+	} else if phase != pluginapi.PhasePrompt {
+		if _, both := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseBoth}]; both {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q already registered for both phases", hook))
+		}
 	}
 	s.interceptors[key] = fn
 	return nil
@@ -307,6 +322,17 @@ func (s *Server) OnUIAction(fn UIActionHandler) error {
 	})
 }
 
+// OnShutdown 注册插件收到 OpShutdown 时的本地有界资源与子进程清理回调（仅限本地清理，禁调 Host 出站 RPC）。
+func (s *Server) OnShutdown(fn ShutdownHandler) error {
+	return s.registerOnce("shutdown handler", fn == nil, func() bool {
+		if s.onShutdown != nil {
+			return false
+		}
+		s.onShutdown = fn
+		return true
+	})
+}
+
 func (s *Server) registerOnce(name string, isNil bool, assignIfEmpty func() bool) error {
 	if isNil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, name+" must not be nil")
@@ -351,7 +377,17 @@ func (s *Server) lookupIntercept(hook pluginapi.InterceptorHook, phase pluginapi
 	if fn := s.interceptors[interceptKey{hook: hook, phase: phase}]; fn != nil {
 		return fn
 	}
+	if phase == pluginapi.PhasePrompt {
+		return nil
+	}
 	return s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseBoth}]
+}
+
+func (s *Server) lookupShutdown() ShutdownHandler {
+	s.mu.RLock()
+	fn := s.onShutdown
+	s.mu.RUnlock()
+	return fn
 }
 
 func (s *Server) lookupCommand(prefix, name string) CommandHandler {

@@ -217,6 +217,7 @@ func cloneToolContextForRequest(tc *agent.ToolContext, baseCallID, requestID str
 		return nil
 	}
 	cp := *tc
+	cp.ClearPreApproval()
 	cp.AnsweredBy = ""
 	cp.CurrentToolInput = nil
 	cp.UpdatedToolInput = nil

@@ -312,10 +312,19 @@ func (a *view) pluginsState() *pluginsview.State {
 
 func (a *view) openPluginSettings(pluginID string) {
 	kit.EnsureScroll(&a.app.Settings.SettingsScroll).ScrollTo(0, 0)
+	id := strings.TrimSpace(pluginID)
+	if id != "" {
+		if _, found := a.findExternalSettingsNavEntry(locales.In(locales.ActiveLocale()), id); found {
+			a.deactivatePluginsSettings()
+			a.app.OpenSettings(state.SettingsSectionID(externalSettingsSectionPrefix + id))
+			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			return
+		}
+	}
 	a.app.AgentRuntime.SettingsPluginsActive = true
 	st := a.pluginsState()
 	st.ResetTransient()
-	if id := strings.TrimSpace(pluginID); id != "" {
+	if id != "" {
 		st.OpenDetail(id)
 	}
 	st.Notify()

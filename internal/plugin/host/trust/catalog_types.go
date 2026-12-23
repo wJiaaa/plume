@@ -82,6 +82,7 @@ type PluginEntry struct {
 	DisabledReason          string
 	Generation              string
 	Runtime                 pluginapi.RuntimeKind
+	API                     pluginapi.VersionRange
 	Tools                   []QualifiedTool
 	ToolDefs                []pluginapi.ToolDef
 	Hooks                   []pluginapi.EventHook

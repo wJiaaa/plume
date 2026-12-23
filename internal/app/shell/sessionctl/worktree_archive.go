@@ -547,6 +547,7 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 			if !exists || curSum.Archived || strings.TrimSpace(curSum.ProjectID) != expectedProjID || (curSum.CWD != fallbackCWD && curSum.CWD != newCWD) {
 				return
 			}
+			prevCWD := strings.TrimSpace(curSum.CWD)
 			if updated != nil {
 				persistedProj, persistedCWD := strings.TrimSpace(updated.ProjectID), strings.TrimSpace(updated.CWD)
 				app.PatchSessionSummary(sid, func(row *session.Summary) {
@@ -557,6 +558,9 @@ func (s *Controller) HandleWorktreeArchive(sid, projectID, cwd string, archived 
 						row.CWD = persistedCWD
 					}
 				})
+				if persistedCWD != "" {
+					s.PublishSessionWorkspaceChanged(sid, prevCWD, persistedCWD)
+				}
 			}
 			if newCWD != "" {
 				s.OnWorktreeCWDChanged(sid, targetProj, newCWD)

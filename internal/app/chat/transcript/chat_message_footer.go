@@ -541,7 +541,7 @@ func (a *view) buildReplyActionsFor(
 				})
 			}
 			if a.host.BuildReplyActions != nil {
-				a.host.BuildReplyActions(sid)
+				a.host.BuildReplyActions(hookSID)
 			}
 		},
 	})

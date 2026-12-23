@@ -309,7 +309,7 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 				Entry:       item.Entry,
 				Title:       firstNonEmptyStr(item.Title, item.DisplayName, item.PluginID),
 				Icon:        item.Icon,
-				SessionID:   a.cfg.Manager.CurrentSessionID(),
+				SessionID:   firstNonEmptyStr(item.SessionID, a.cfg.Manager.CurrentSessionID()),
 			}, true)
 		},
 		UnmountTSXModal: func(surfaceID, reason string) {
@@ -345,7 +345,7 @@ func (a *ExternalUIAdapter) BuildNativeSlotOverlays() {
 
 // OpenNativeModal 打开目标插件声明的原生模态窗，未找到对应已启用槽位时返回 false。
 func (a *ExternalUIAdapter) OpenNativeModal(pluginID, slotID string) bool {
-	return a != nil && a.nativeSlots != nil && a.nativeSlots.OpenModal(pluginID, slotID)
+	return a.OpenNativeModalForSession(pluginID, slotID, "")
 }
 
 // CloseNativeModal 立即关闭匹配的原生模态窗并异步清理草稿与底层挂载。

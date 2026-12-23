@@ -536,13 +536,15 @@ func (a *ExternalUIAdapter) buildSlotSurfaceCache(
 		cache.sessionBadges = a.compileSessionBadges(accent)
 		cache.railMeters = a.compileRailMeters(cat)
 	}
-	cache.settingsNavEntries = compileSettingsNavEntries(cat, firstNativeSettings)
+	cache.settingsNavEntriesZh = compileSettingsNavEntries(cat, firstNativeSettings, pluginapi.LocaleZhHans)
+	cache.settingsNavEntriesEn = compileSettingsNavEntries(cat, firstNativeSettings, pluginapi.LocaleEn)
 	return cache
 }
 
 func compileSettingsNavEntries(
 	cat *slotCatalogCache,
 	firstNativeSettings map[string]pluginsurface.Surface,
+	locale string,
 ) []stateplugins.SettingsNavEntry {
 	if cat == nil {
 		return nil
@@ -558,12 +560,13 @@ func compileSettingsNavEntries(
 				continue
 			}
 			seen[e.PluginID] = struct{}{}
-			title := firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID)
-			sub := ""
+			txt := e.Slot.Text(locale)
+			title := firstNonEmptyStr(txt.Title, e.DisplayName, e.PluginID)
+			sub := strings.TrimSpace(txt.Description)
 			if kind == pluginapi.UISlotNativeSettings {
 				if doc, ok := firstNativeSettings[e.PluginID]; ok {
 					title = firstNonEmptyStr(doc.Document.Title, title)
-					sub = strings.TrimSpace(doc.Document.Subtitle)
+					sub = firstNonEmptyStr(strings.TrimSpace(doc.Document.Subtitle), sub)
 				}
 			}
 			out = append(out, stateplugins.SettingsNavEntry{

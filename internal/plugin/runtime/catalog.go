@@ -3,8 +3,10 @@ package pluginruntime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	pluginhost "plume/internal/plugin/host"
@@ -358,6 +360,48 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 	default:
 		// 转发队列已满时按有界策略丢弃，绝不阻塞 UI 线程或事件广播者。
 	}
+}
+
+// DeliverRecoveredTurn 在启动期向所有已启用且具备 sessions.read 能力的 turn.recovered 订阅者可靠定向投递崩溃恢复记录。
+// 当无订阅者时立即返回 true 以便调用方清理待恢复记录；有订阅者时仅当全部目标成功确认接收才返回 true。
+func (rt *Runtime) DeliverRecoveredTurn(
+	ctx context.Context,
+	sessionID, turnID string,
+	payload pluginapi.TurnRecoveredPayload,
+) bool {
+	if rt == nil || rt.host == nil {
+		return false
+	}
+	subs := rt.host.EnabledEventSubscribers(pluginapi.EventTurnRecovered)
+	if len(subs) == 0 {
+		return true
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return false
+	}
+	ev := pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnRecovered,
+		EventID:   fmt.Sprintf("rec-%d", rt.hookSeq.Add(1)),
+		SessionID: strings.TrimSpace(sessionID),
+		TurnID:    strings.TrimSpace(turnID),
+		Payload:   raw,
+	}
+	if err := ev.Validate(); err != nil {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	allOK := true
+	for _, pid := range subs {
+		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		if err := rt.host.DeliverHookEvent(callCtx, pid, ev); err != nil {
+			allOK = false
+		}
+		cancel()
+	}
+	return allOK
 }
 
 func (rt *Runtime) resolveEventSessionOwner(ctx context.Context, ev pluginapi.HookEvent) string {

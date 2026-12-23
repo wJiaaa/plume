@@ -101,7 +101,7 @@ func (c *Controller) closeActiveModalInternal(reason string) {
 		// 退场动画期间保活内容键、宽高与半透明暗幕快照，避免关闭首帧变空白空壳或暗幕跳暗；动画结束后再真正卸载 TSX 实例。
 		ck := c.lastModalContentKey
 		if isTSX {
-			ck = modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, isTSX: true}
+			ck = modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, sessionID: m.SessionID, isTSX: true}
 		}
 		c.closingModal = &closingModalSnapshot{
 			state:         m,
@@ -366,7 +366,7 @@ func (c *Controller) renderMainModalLayer(
 			}
 			var next modalContentKey
 			if m.Presentation == pluginapi.PresentationTSX {
-				next = modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, isTSX: true}
+				next = modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, sessionID: m.SessionID, isTSX: true}
 			} else if surf, ok := c.host.Surfaces.ModalSurface(m.PluginID, m.SlotID); ok {
 				next = modalContentKey{surfaceID: surf.SurfaceID, docID: surf.Document.ID, gen: surf.Generation, hasDoc: true}
 			} else {

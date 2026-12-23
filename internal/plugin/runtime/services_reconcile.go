@@ -260,7 +260,7 @@ func (rt *Runtime) syncPluginSubsystems(
 	rt.syncPluginBridgeTools(p, active, br)
 	if ha != nil {
 		if active && len(p.Interceptors) > 0 {
-			ha.SyncPluginInterceptors(p.ID, p.Interceptors)
+			ha.SyncPluginInterceptorsForAPI(p.ID, p.Interceptors, p.API)
 		} else {
 			ha.RemovePluginInterceptors(p.ID)
 		}

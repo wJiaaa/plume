@@ -185,8 +185,11 @@ func (h *Host) handleActionOnUI(
 	case uischema.HostActionOpenModal:
 		modalSlot := cmp.Or(target, pstr("slotId", "modal"))
 		res["modal"] = modalSlot
-		if extUI := h.extUI(); extUI == nil || !extUI.OpenNativeModal(pluginID, modalSlot) {
+		if extUI := h.extUI(); extUI == nil || !extUI.OpenNativeModalForSession(pluginID, modalSlot, sid) {
 			return fmt.Errorf("modal slot %q not registered for plugin %q", modalSlot, pluginID)
+		}
+		if h.deps.App != nil && h.deps.App.Host.FocusMainWindow != nil {
+			h.deps.App.Host.FocusMainWindow()
 		}
 		return nil
 	case uischema.HostActionCloseModal:

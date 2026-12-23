@@ -35,6 +35,7 @@ type Host struct {
 	OpenGitPanel                 func(cwd string)
 	SyncOpenPanelsWorkspace      func(force bool)
 	OnWorkspaceMutated           func(cwd string, paths ...string)
+	OnSessionWorkspaceCommitted  func(sessionID, prevCWD, newCWD string)
 
 	moves map[string]*sessionMove
 }

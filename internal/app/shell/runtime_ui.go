@@ -21,6 +21,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -239,16 +240,42 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 	if normOutcome == pluginapi.OutcomeFailed {
 		errMsg = a.lastSessionFailureMessage(sid)
 	}
+	var payload json.RawMessage
+	if stopReason := canonicalTurnStopReason(outcome); stopReason != "" {
+		if raw, err := json.Marshal(pluginapi.TurnFinishedPayload{StopReason: stopReason}); err == nil {
+			payload = raw
+		}
+	}
 	a.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		SessionID: sid,
 		TurnID:    a.activeTurnID(sid),
 		Outcome:   normOutcome,
 		Error:     errMsg,
+		Payload:   payload,
 	})
 	a.sessions.OnWorktreeTurnFinished(sid)
 	a.web.OnTurnFinished(sid)
 	a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
+}
+
+func canonicalTurnStopReason(outcome string) string {
+	switch strings.ToLower(strings.TrimSpace(outcome)) {
+	case "completed", "done", "ok", "success":
+		return string(session.StopReasonDone)
+	case "cancelled", "canceled", "aborted", "stopped":
+		return string(session.StopReasonAborted)
+	case "failed", "error":
+		return string(session.StopReasonError)
+	case "max_turns":
+		return string(session.StopReasonMaxTurns)
+	case "stalled":
+		return string(session.StopReasonStalled)
+	case "interrupted":
+		return string(session.StopReasonInterrupted)
+	default:
+		return ""
+	}
 }
 
 func (a *app) lastSessionFailureMessage(sid string) string {

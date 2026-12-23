@@ -4,6 +4,7 @@ package pluginruntime
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -71,6 +72,7 @@ type Runtime struct {
 	mountSeqFn                func() uint64
 	onInstanceStopped         func(pluginID string, instanceGen uint64)
 	onCatalogChanged          func()
+	onStartupReady            func(context.Context)
 	htmlStateSyncCb           func(pluginID, topic string, payload any)
 	hostActionGestureVerifier func(pluginID, generation, surfaceID, actionID, targetID, token string) bool
 	onActionResult            func(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool)
@@ -183,6 +185,8 @@ func NewWithOptions(dataDir string, update func(fn func()), initialEnabled func(
 		},
 		TrustPolicy:      pluginhost.ReleaseTrustPolicy(),
 		HostAPI:          pluginapi.HostAPIRange,
+		ShutdownGrace:    2 * time.Second,
+		CloseBudget:      4500 * time.Millisecond,
 		InitialEnabledFn: initialEnabled,
 	}, update)
 }
@@ -343,6 +347,7 @@ func (rt *Runtime) BindAgent(reg *agent.Registry) {
 	}
 	br := agentbridge.New(reg, rt.host, rt.capRouter, rt.resolveToolMediaRef)
 	ha := agentbridge.NewHookAdapter(reg, rt.host, rt.resolveToolMediaRef)
+	ha.SetTelemetryObserver(rt.NewTelemetryObserver())
 	rt.mu.Lock()
 	rt.agentBridge = br
 	rt.hookAdapter = ha
@@ -539,7 +544,26 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 		if rt.alarms != nil && !rt.IsClosed() {
 			rt.alarms.Start(runCtx)
 		}
+		// 等待常驻插件自动预热收敛后再通知启动期恢复投递方，避免崩溃恢复事件因插件未 Ready 而丢失。
+		if rt.host.WaitAutoPlugins(runCtx) && !rt.IsClosed() {
+			rt.mu.RLock()
+			onReady := rt.onStartupReady
+			rt.mu.RUnlock()
+			if onReady != nil {
+				onReady(runCtx)
+			}
+		}
 	}()
+}
+
+// SetOnStartupReady 注册首轮外部插件扫描与常驻插件自动预热完成后的异步回调（如可靠投递崩溃恢复事件）。
+func (rt *Runtime) SetOnStartupReady(fn func(context.Context)) {
+	if rt == nil {
+		return
+	}
+	rt.mu.Lock()
+	rt.onStartupReady = fn
+	rt.mu.Unlock()
 }
 
 // withHostCatalogSuppressed 在宿主启停/刷新期间屏蔽中间态目录早发，并通过叶锁 suppressMu 原子配对计数与脏标志；
@@ -585,10 +609,22 @@ func (rt *Runtime) IsClosed() bool {
 	return rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil)
 }
 
-// Close 在应用退出前有界关闭宿主与合批器，按「锁内原子取消并阻断新调度 → 停闹钟 → 停宿主并触发实例租约撤销 → 等后台协程收净 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
+// Close 在应用退出前先以有界预算广播 app.quitting，再按「取消调度 → 停闹钟 → 停宿主并撤销租约 → 等后台协程 → 清残余租约 → 关内部子系统」顺序幂等回收。
 func (rt *Runtime) Close(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return nil
+	}
+	if rt.host.HasEventSubscribers(pluginapi.EventAppQuitting) {
+		quitParent := ctx
+		if quitParent == nil {
+			quitParent = context.Background()
+		}
+		quitCtx, quitCancel := context.WithTimeout(quitParent, 2*time.Second)
+		rt.host.DeliverEventToReadySubscribers(quitCtx, pluginapi.HookEvent{
+			Name:    pluginapi.EventAppQuitting,
+			EventID: fmt.Sprintf("quit-%d", rt.hookSeq.Add(1)),
+		})
+		quitCancel()
 	}
 	rt.mu.Lock()
 	if rt.baseCancel != nil {

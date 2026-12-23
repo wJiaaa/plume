@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"unicode/utf8"
 
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
@@ -407,4 +409,172 @@ func isValidOpName(s string) bool {
 		}
 	}
 	return true
+}
+
+const maxLifecyclePathBytes = 4096
+
+// TurnFinishedPayload 描述 turn.finished 事件的可选结构化终态附加信息（仅披露标准停机原因，不泄露目录或权限档位）。
+type TurnFinishedPayload struct {
+	StopReason string `json:"stopReason,omitempty"`
+}
+
+// Validate 校验 turn.finished 附加停机原因格式合法。
+func (p TurnFinishedPayload) Validate() error {
+	if p.StopReason != "" && !manifestcheck.IsOptDisplayText(p.StopReason, 64) {
+		return NewError(CodeInvalidArgument, "turn.finished stopReason invalid")
+	}
+	return nil
+}
+
+// DecodeTurnFinishedPayload 从 turn.finished 事件中解码可选 TurnFinishedPayload；载荷为空时返回零值且无错。
+func DecodeTurnFinishedPayload(ev HookEvent) (TurnFinishedPayload, error) {
+	if ev.Name != EventTurnFinished {
+		return TurnFinishedPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventTurnFinished, ev.Name))
+	}
+	if len(ev.Payload) == 0 {
+		return TurnFinishedPayload{}, nil
+	}
+	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "turn.finished payload", nil, []string{"stopReason"})
+	if err != nil {
+		return TurnFinishedPayload{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := TurnFinishedPayload{StopReason: strings.TrimSpace(r.OptStr("stopReason"))}
+	if r.Err != nil {
+		return TurnFinishedPayload{}, NewError(CodeInvalidArgument, "turn.finished payload: "+r.Err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return TurnFinishedPayload{}, err
+	}
+	return out, nil
+}
+
+// TurnRecoveredPayload 描述宿主启动后向具备 sessions.read 能力的订阅者可靠投递的崩溃中断回合恢复快照。
+type TurnRecoveredPayload struct {
+	StopReason     string `json:"stopReason"`
+	CWD            string `json:"cwd,omitempty"`
+	PermissionMode string `json:"permissionMode,omitempty"`
+}
+
+// Validate 校验崩溃恢复载荷的停机原因、可选路径长度与权限档位格式。
+func (p TurnRecoveredPayload) Validate() error {
+	if !manifestcheck.IsValidDisplayText(p.StopReason, 1, 64) {
+		return NewError(CodeInvalidArgument, "turn.recovered requires valid stopReason")
+	}
+	if len(p.CWD) > maxLifecyclePathBytes || strings.ContainsRune(p.CWD, '\x00') {
+		return NewError(CodeInvalidArgument, "turn.recovered cwd invalid")
+	}
+	if p.PermissionMode != "" && !manifestcheck.IsOptDisplayText(p.PermissionMode, 32) {
+		return NewError(CodeInvalidArgument, "turn.recovered permissionMode invalid")
+	}
+	return nil
+}
+
+// DecodeTurnRecoveredPayload 从 turn.recovered 事件中解码并校验 TurnRecoveredPayload。
+func DecodeTurnRecoveredPayload(ev HookEvent) (TurnRecoveredPayload, error) {
+	if ev.Name != EventTurnRecovered {
+		return TurnRecoveredPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventTurnRecovered, ev.Name))
+	}
+	if len(ev.Payload) == 0 || len(ev.Payload) > MaxPayloadBytes {
+		return TurnRecoveredPayload{}, NewError(CodeInvalidArgument, "turn.recovered requires non-empty payload within 256 KiB")
+	}
+	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "turn.recovered payload", []string{"stopReason"}, []string{"cwd", "permissionMode"})
+	if err != nil {
+		return TurnRecoveredPayload{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := TurnRecoveredPayload{
+		StopReason:     strings.TrimSpace(r.ReqStr("stopReason")),
+		CWD:            strings.TrimSpace(r.OptStr("cwd")),
+		PermissionMode: strings.TrimSpace(r.OptStr("permissionMode")),
+	}
+	if r.Err != nil {
+		return TurnRecoveredPayload{}, NewError(CodeInvalidArgument, "turn.recovered payload: "+r.Err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return TurnRecoveredPayload{}, err
+	}
+	return out, nil
+}
+
+// SessionWorkspaceChangedPayload 描述已持久化提交的会话工作目录变更前后路径（仅投递给具备 sessions.read 的订阅者）。
+type SessionWorkspaceChangedPayload struct {
+	PreviousCWD string `json:"previousCwd,omitempty"`
+	CWD         string `json:"cwd"`
+}
+
+// Validate 校验会话工作目录变更载荷的路径有效性。
+func (p SessionWorkspaceChangedPayload) Validate() error {
+	if strings.TrimSpace(p.CWD) == "" || len(p.CWD) > maxLifecyclePathBytes || strings.ContainsRune(p.CWD, '\x00') {
+		return NewError(CodeInvalidArgument, "session.workspace_changed requires valid cwd")
+	}
+	if len(p.PreviousCWD) > maxLifecyclePathBytes || strings.ContainsRune(p.PreviousCWD, '\x00') {
+		return NewError(CodeInvalidArgument, "session.workspace_changed previousCwd invalid")
+	}
+	return nil
+}
+
+// DecodeSessionWorkspaceChangedPayload 从 session.workspace_changed 事件中解码并校验路径变更载荷。
+func DecodeSessionWorkspaceChangedPayload(ev HookEvent) (SessionWorkspaceChangedPayload, error) {
+	if ev.Name != EventSessionWorkspaceChanged {
+		return SessionWorkspaceChangedPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventSessionWorkspaceChanged, ev.Name))
+	}
+	if len(ev.Payload) == 0 || len(ev.Payload) > MaxPayloadBytes {
+		return SessionWorkspaceChangedPayload{}, NewError(CodeInvalidArgument, "session.workspace_changed requires non-empty payload within 256 KiB")
+	}
+	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "session.workspace_changed payload", []string{"cwd"}, []string{"previousCwd"})
+	if err != nil {
+		return SessionWorkspaceChangedPayload{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := SessionWorkspaceChangedPayload{
+		PreviousCWD: strings.TrimSpace(r.OptStr("previousCwd")),
+		CWD:         strings.TrimSpace(r.ReqStr("cwd")),
+	}
+	if r.Err != nil {
+		return SessionWorkspaceChangedPayload{}, NewError(CodeInvalidArgument, "session.workspace_changed payload: "+r.Err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return SessionWorkspaceChangedPayload{}, err
+	}
+	return out, nil
+}
+
+// SessionPathPayload 描述 session.opened / session.archived / session.deleted 事件在删除或清理前捕获的受控工作目录快照。
+// 宿主仅向已声明 sessions.read 能力的订阅者透传该载荷，无权限订阅者收到空载荷。
+type SessionPathPayload struct {
+	CWD string `json:"cwd,omitempty"`
+}
+
+// Validate 校验受控会话目录快照路径合法性。
+func (p SessionPathPayload) Validate() error {
+	if len(p.CWD) > maxLifecyclePathBytes || strings.ContainsRune(p.CWD, '\x00') {
+		return NewError(CodeInvalidArgument, "session path payload cwd invalid")
+	}
+	return nil
+}
+
+// DecodeSessionPathPayload 从会话生命周期事件中解码可选 SessionPathPayload；载荷为空时返回零值且无错。
+func DecodeSessionPathPayload(ev HookEvent) (SessionPathPayload, error) {
+	switch ev.Name {
+	case EventSessionOpened, EventSessionArchived, EventSessionDeleted:
+	default:
+		return SessionPathPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("unexpected event %q for session path payload", ev.Name))
+	}
+	if len(ev.Payload) == 0 {
+		return SessionPathPayload{}, nil
+	}
+	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "session path payload", nil, []string{"cwd"})
+	if err != nil {
+		return SessionPathPayload{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := SessionPathPayload{CWD: strings.TrimSpace(r.OptStr("cwd"))}
+	if r.Err != nil {
+		return SessionPathPayload{}, NewError(CodeInvalidArgument, "session path payload: "+r.Err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return SessionPathPayload{}, err
+	}
+	return out, nil
 }

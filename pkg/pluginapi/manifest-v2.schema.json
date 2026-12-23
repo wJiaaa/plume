@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plume:pluginapi:v2:manifest",
-  "title": "Plume plugin manifest 2.9",
+  "title": "Plume plugin manifest 2.10",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -113,7 +113,10 @@
           "alarm.fired",
           "notification.clicked",
           "telemetry.event",
-          "session.truncated"
+          "session.truncated",
+          "session.workspace_changed",
+          "turn.recovered",
+          "app.quitting"
         ]
       }
     },
@@ -228,8 +231,9 @@
             "context.compact"
           ]
         },
-        "phase": { "enum": ["before", "after", "both"] },
-        "order": { "type": "integer", "minimum": -10000, "maximum": 10000 }
+        "phase": { "enum": ["before", "after", "both", "prompt"] },
+        "order": { "type": "integer", "minimum": -10000, "maximum": 10000 },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 65000 }
       }
     },
     "command": {

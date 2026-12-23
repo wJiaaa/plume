@@ -559,9 +559,30 @@ func (a *ExternalUIAdapter) BuildTurnFooter(_ string) bool {
 	return a.BuildNativeSlot(uischema.SlotTurnFooter)
 }
 
-// BuildReplyActions 渲染 reply_action 原生轻槽位。
-func (a *ExternalUIAdapter) BuildReplyActions(_ string) bool {
-	return a.BuildNativeSlot(uischema.SlotReplyAction)
+// BuildReplyActions 按会话作用域渲染 reply_action 原生轻槽位。
+func (a *ExternalUIAdapter) BuildReplyActions(sessionID string) bool {
+	return a.BuildNativeSlotForSession(uischema.SlotReplyAction, sessionID)
+}
+
+// OpenNativeModalForSession 打开目标插件声明的原生模态窗并透传触发来源会话 ID（分屏副窗格不串主会话）。
+func (a *ExternalUIAdapter) OpenNativeModalForSession(pluginID, slotID, sessionID string) bool {
+	return a != nil && a.nativeSlots != nil && a.nativeSlots.OpenModalForSession(pluginID, slotID, sessionID)
+}
+
+// SettingsNavEntries 返回预编译只读的已启用外部插件设置左侧导航条目（按请求语言返回复用底层数组，已排序去重）；调用方不得修改返回切片。
+func (a *ExternalUIAdapter) SettingsNavEntries(m locales.Messages) []stateplugins.SettingsNavEntry {
+	surfSnap := a.surfaceSnapshot()
+	if surfSnap == nil {
+		return nil
+	}
+	list := surfSnap.settingsNavEntriesZh
+	if pluginapi.NormalizeLocale(m.Locale()) == pluginapi.LocaleEn {
+		list = surfSnap.settingsNavEntriesEn
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	return list
 }
 
 // BuildComposerHint 渲染 composer_hint 原生轻槽位。

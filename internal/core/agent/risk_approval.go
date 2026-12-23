@@ -292,10 +292,15 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		req.ToolInput = append(json.RawMessage(nil), tc.CurrentToolInput...)
 	}
 
-	origReason, origDetail := req.Reason, req.Detail
-	isEsc, isDataWrite := IsProtectedApprovalFor(tc.Scope, tc.Permission, tc.EffectiveReadOnly, req)
-	// 因为 MustAskHuman 代表宿主裁决的强制人审红线（与提权语义解耦），所以并入 protected 阻断前置钩子自动放行与永久授权。
-	protected := isEsc || isDataWrite || req.MustAskHuman
+	origReason, origDetail, origAllowAlways := req.Reason, req.Detail, req.AllowAlways
+	check := CheckProtectedToolInput(tc.Scope, tc.Permission, tc.EffectiveReadOnly, req.ToolName, req.ToolInput, &req)
+	isEsc, isDataWrite := check.IsEscalation, check.IsDataDirWrite
+	// 因为 MustAskHuman/MalformedInput 代表宿主裁决的强制人审红线（与提权语义解耦），所以并入 protected 阻断前置钩子自动放行与永久授权。
+	protected := check.Protected()
+	isInteraction := req.ToolName == "ask_user" || req.ToolName == "submit_plan"
+	// 仅对不允许「以后不再问」的非交互式审批锁死 PreToolUse 预批准与 PermissionRequest 自动放行（fail-closed），
+	// 不改变既有 BeforeToolApprove (order<1000) 对未显式设 AllowAlways 审批请求的既有语义。
+	promptAllowBlocked := protected || (!origAllowAlways && !isInteraction)
 	noAlways := protected || tc.DisableAlwaysAllow
 	sessionScoped := isSessionScopedApprovalSubject(req.Subject)
 	req.IsEscalation = isEsc
@@ -304,8 +309,11 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	}
 
 	hooks := tc.effectiveHooks()
-	var preHooks, postHooks []Hook
+	var preHooks, promptHooks, postHooks []Hook
 	for _, h := range hooks {
+		if h.BeforeHumanApprove != nil {
+			promptHooks = append(promptHooks, h)
+		}
 		if h.BeforeToolApprove == nil {
 			continue
 		}
@@ -346,21 +354,23 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	}
 
 	preDec := ToolApprovePass
-	for _, h := range preHooks {
-		res, err := h.BeforeToolApprove(ctx, makeIn())
-		if err != nil {
-			continue
-		}
-		req.Reason = appendPreservingOriginal(origReason, req.Reason, res.AppendReason)
-		req.Detail = appendPreservingOriginal(origDetail, req.Detail, res.AppendDetail)
-		switch res.Decision {
-		case ToolApproveDeny:
-			return finish(false, DecisionDeny, "hook", nil)
-		case ToolApproveAsk:
-			preDec = ToolApproveAsk
-		case ToolApproveAllow:
-			if !protected && preDec != ToolApproveAsk {
-				preDec = ToolApproveAllow
+	if !req.SkipPromptHooks {
+		for _, h := range preHooks {
+			res, err := h.BeforeToolApprove(ctx, makeIn())
+			if err != nil {
+				continue
+			}
+			req.Reason = appendPreservingOriginal(origReason, req.Reason, res.AppendReason)
+			req.Detail = appendPreservingOriginal(origDetail, req.Detail, res.AppendDetail)
+			switch res.Decision {
+			case ToolApproveDeny:
+				return finish(false, DecisionDeny, "hook", nil)
+			case ToolApproveAsk:
+				preDec = ToolApproveAsk
+			case ToolApproveAllow:
+				if !protected && preDec != ToolApproveAsk {
+					preDec = ToolApproveAllow
+				}
 			}
 		}
 	}
@@ -370,9 +380,11 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	for rejudged := true; rejudged; {
 		rejudged = false
 		switch {
-		case !noAlways && !sessionScoped && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
+		case !req.SkipPromptHooks && !noAlways && !sessionScoped && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
 			approved, dec, source = true, DecisionAlwaysAllow, "always_allow"
-		case !protected && preDec == ToolApproveAllow:
+		case !req.SkipPromptHooks && !protected && preDec == ToolApproveAllow:
+			approved, dec, source = true, DecisionAllowOnce, "hook"
+		case !req.SkipPromptHooks && !promptAllowBlocked && preDec != ToolApproveAsk && tc.consumePreApproval(req.CallID, req.ToolName, req.ToolInput):
 			approved, dec, source = true, DecisionAllowOnce, "hook"
 		// 只有「请求批准」出审批卡：完全访问直接放行；帮我批准把到这里还要问人的操作自动拦下，原因回给模型。
 		case mode == PermissionFull:
@@ -383,14 +395,42 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		case tc.approver == nil:
 			source = "unavailable"
 		default:
+			// 确定性人审前阶段（如 PermissionRequest）：仅在宿主确认即将弹出人工审批卡前触发。
+			if !req.SkipPromptHooks && !isInteraction && len(promptHooks) > 0 {
+				promptDec := ToolApprovePass
+				for _, h := range promptHooks {
+					res, err := h.BeforeHumanApprove(ctx, makeIn())
+					if err != nil {
+						continue
+					}
+					req.Reason = appendPreservingOriginal(origReason, req.Reason, res.AppendReason)
+					req.Detail = appendPreservingOriginal(origDetail, req.Detail, res.AppendDetail)
+					switch res.Decision {
+					case ToolApproveDeny:
+						return finish(false, DecisionDeny, "hook", nil)
+					case ToolApproveAsk:
+						promptDec = ToolApproveAsk
+					case ToolApproveAllow:
+						if !promptAllowBlocked && promptDec != ToolApproveAsk {
+							promptDec = ToolApproveAllow
+						}
+					}
+				}
+				if !promptAllowBlocked && promptDec == ToolApproveAllow {
+					approved, dec, source = true, DecisionAllowOnce, "hook"
+					break
+				}
+			}
 			dec, appErr = tc.approver(ctx, req)
 			switch {
 			case appErr == nil && dec == DecisionRejudge && req.Rejudge:
-				// 卡挂着时用户切了档：交回发起方按新档位从头再判（命令要跟着换沙箱），不算人拒绝。
+				// 卡挂着时用户切了档：清除旧预批准并交回发起方按新档位从头再判（命令要跟着换沙箱），不算人拒绝。
+				tc.ClearPreApproval()
 				tc.SyncPermission()
 				return finish(false, DecisionDeny, "rejudge", ErrPermissionChanged)
 			case appErr == nil && dec == DecisionRejudge:
 				// 不会自己重判的发起方在这里按新档位再走一遍：完全访问放行，帮我批准拦下，仍是请求批准就重新出卡。
+				tc.ClearPreApproval()
 				mode, _, _ = tc.liveMode()
 				dec, rejudged = DecisionDeny, true
 			case appErr != nil:

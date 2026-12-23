@@ -194,7 +194,11 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 		}
 	}
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.Store == nil {
+		prevCWD := prev.CWD
 		a.app.PatchSessionSummary(sessionID, preview)
+		if a.host.OnSessionWorkspaceCommitted != nil {
+			a.host.OnSessionWorkspaceCommitted(sessionID, prevCWD, a.app.SessionCWD(sessionID))
+		}
 		a.notifySessionMoveCommitted(sessionID)
 		return
 	}
@@ -213,9 +217,13 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 		if a.host.moves[sessionID] != move {
 			return
 		}
+		committedPrevCWD := move.cwd
 		if err == nil {
 			// 移出项目时，库内保留的目录可能与上次乐观移动的目标不同。
 			move.projectID, move.cwd = updated.ProjectID, updated.CWD
+			if a.host.OnSessionWorkspaceCommitted != nil {
+				a.host.OnSessionWorkspaceCommitted(sessionID, committedPrevCWD, updated.CWD)
+			}
 		}
 		if generation != move.generation {
 			return

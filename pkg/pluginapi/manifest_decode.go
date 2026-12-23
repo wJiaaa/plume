@@ -196,7 +196,7 @@ func decodeToolDefNode(n *strictjson.Node) (ToolDef, error) {
 }
 
 func decodeInterceptorNode(n *strictjson.Node) (InterceptorDecl, error) {
-	if err := n.CheckObjectFields([]string{"hook", "phase"}, []string{"order"}); err != nil {
+	if err := n.CheckObjectFields([]string{"hook", "phase"}, []string{"order", "timeoutMs"}); err != nil {
 		return InterceptorDecl{}, err
 	}
 	r := strictjson.FieldReader{Node: n}
@@ -209,6 +209,14 @@ func decodeInterceptorNode(n *strictjson.Node) (InterceptorDecl, error) {
 		return InterceptorDecl{}, fmt.Errorf("order must be integer in -10000..10000")
 	}
 	ic.Order = int(order)
+	if v, ok, err := n.OptInt64("timeoutMs"); err != nil {
+		return InterceptorDecl{}, err
+	} else if ok {
+		if v < MinInterceptorTimeoutMs || v > MaxInterceptorTimeoutMs {
+			return InterceptorDecl{}, fmt.Errorf("timeoutMs must be integer in %d..%d", MinInterceptorTimeoutMs, MaxInterceptorTimeoutMs)
+		}
+		ic.TimeoutMs = int(v)
+	}
 	return ic, nil
 }
 
@@ -469,7 +477,7 @@ func (m Manifest) validateInner() error {
 		v.EventHook(string(ev), ValidEventHook(ev))
 	}
 	for _, ic := range m.Interceptors {
-		v.Interceptor(string(ic.Hook), string(ic.Phase), ValidInterceptorHook(ic.Hook), ValidInterceptorPhase(ic.Phase), ic.Order)
+		v.Interceptor(string(ic.Hook), string(ic.Phase), ValidInterceptorHook(ic.Hook), ValidInterceptorPhase(ic.Phase), ic.Order, ic.TimeoutMs)
 	}
 	v.Check(validateManifestTools(m.Tools))
 	for _, c := range m.Commands {

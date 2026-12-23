@@ -262,7 +262,8 @@ func DecodeHookInterceptRequest(raw json.RawMessage) (HookInterceptRequest, erro
 	if r.Err != nil {
 		return HookInterceptRequest{}, NewError(CodeInvalidArgument, "hook.intercept: "+r.Err.Error())
 	}
-	if !ValidInterceptorHook(out.Hook) || (out.Phase != PhaseBefore && out.Phase != PhaseAfter) {
+	validPhase := out.Phase == PhaseBefore || out.Phase == PhaseAfter || (out.Phase == PhasePrompt && out.Hook == InterceptToolApprove)
+	if !ValidInterceptorHook(out.Hook) || !validPhase {
 		return HookInterceptRequest{}, NewError(CodeInvalidArgument, "invalid hook.intercept hook or phase")
 	}
 	return out, nil

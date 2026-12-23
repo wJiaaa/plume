@@ -253,6 +253,7 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		Shadows:                 slices.Clone(cand.Shadows),
 		Generation:              cand.Generation,
 		Runtime:                 m.Runtime,
+		API:                     m.API,
 		ToolDefs:                cloneToolDefs(m.Tools),
 		Hooks:                   slices.Clone(m.Events),
 		Capabilities:            cloneCapabilityGrants(m.Capabilities),

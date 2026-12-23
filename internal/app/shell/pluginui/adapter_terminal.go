@@ -521,15 +521,6 @@ func (a *ExternalUIAdapter) renderNativeSettingsSection(
 	a.renderNativeSettingsSkeleton("", nativeSlots)
 }
 
-// SettingsNavEntries 返回预编译只读的已启用外部插件设置左侧导航条目（已排序去重）；调用方不得修改返回切片。
-func (a *ExternalUIAdapter) SettingsNavEntries(_ locales.Messages) []stateplugins.SettingsNavEntry {
-	surfSnap := a.surfaceSnapshot()
-	if surfSnap == nil || len(surfSnap.settingsNavEntries) == 0 {
-		return nil
-	}
-	return surfSnap.settingsNavEntries
-}
-
 func indexCompiledSlotKind(cache *slotCatalogCache, kind pluginapi.UISlotKind, list []ExternalSlotEntry) {
 	switch kind {
 	case pluginapi.UISlotToolCard:

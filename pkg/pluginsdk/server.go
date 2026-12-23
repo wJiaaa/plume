@@ -81,6 +81,10 @@ type UIRPCHandler func(context.Context, pluginapi.UIRPCRequest, *Host) (pluginap
 // UIActionHandler 处理原生轻槽位交互、菜单项点击或关闭守卫回调（ui.action）。
 type UIActionHandler func(context.Context, pluginapi.UIActionRequest, *Host) error
 
+// ShutdownHandler 处理插件进程收到宿主 OpShutdown 时的本地有界资源与子进程清理回调。
+// 注意：该回调可能由停用、热更新、熔断回收或应用退出触发，仅用于本地资源收尾，严禁在回调内调用 Host 出站 RPC。
+type ShutdownHandler func(context.Context)
+
 type interceptKey struct {
 	hook  pluginapi.InterceptorHook
 	phase pluginapi.InterceptorPhase
@@ -121,6 +125,7 @@ type Server struct {
 	onUIUnmount         UIUnmountHandler
 	onUIRPC             UIRPCHandler
 	onUIAction          UIActionHandler
+	onShutdown          ShutdownHandler
 
 	locale        atomic.Value
 	droppedEvents atomic.Uint64

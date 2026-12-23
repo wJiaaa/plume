@@ -2,6 +2,7 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -92,22 +93,24 @@ type StepEndResult struct {
 // Hook 是内置包与外部插件挂载到循环各阶段的统一钩子接口。
 // Order 决定洋葱层级（默认 0，小值在外层）：before 阶段按 Order 稳定正序执行，after 阶段按逆序执行。
 type Hook struct {
-	Name                  string
-	Order                 int
-	SystemPrompt          func(cwd string, extraRoots []string) string
-	PromptHook            SessionPromptHook
-	SessionMaxSteps       func(sessionID string) int
-	SessionReadOnly       func(sessionID string) bool
-	BeforePromptSubmit    func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
-	TransformModelContext func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
-	BeforeToolApprove     func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)
-	AfterToolApprove      func(ctx context.Context, in ToolApproveOutcome) error
-	BeforeModel           func(ctx context.Context, history []llm.Message) []llm.Message
-	BeforeTool            func(ctx context.Context, tc *ToolContext, call llm.Content) *ToolOutput
-	AfterTool             func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
-	AfterStepEnd          func(ctx context.Context, in StepEndInput) (StepEndResult, error)
-	BeforeCompact         func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
-	AfterCompact          func(ctx context.Context, in CompactOutcome) error
+	Name                         string
+	Order                        int
+	SystemPrompt                 func(cwd string, extraRoots []string) string
+	PromptHook                   SessionPromptHook
+	SessionMaxSteps              func(sessionID string) int
+	SessionReadOnly              func(sessionID string) bool
+	BeforePromptSubmit           func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
+	BeforePromptSubmitOnContinue bool // 为 true 时在 req.Continue 续跑场景也回调 BeforePromptSubmit（v2.10+ 显式按需启用，不改变旧插件行为）
+	TransformModelContext        func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
+	BeforeToolApprove            func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)
+	BeforeHumanApprove           func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error) // 确定性人审前阶段：仅在宿主即将调用 tc.approver 弹出审批卡前触发
+	AfterToolApprove             func(ctx context.Context, in ToolApproveOutcome) error
+	BeforeModel                  func(ctx context.Context, history []llm.Message) []llm.Message
+	BeforeTool                   func(ctx context.Context, tc *ToolContext, call llm.Content) *ToolOutput
+	AfterTool                    func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
+	AfterStepEnd                 func(ctx context.Context, in StepEndInput) (StepEndResult, error)
+	BeforeCompact                func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
+	AfterCompact                 func(ctx context.Context, in CompactOutcome) error
 }
 
 // CloneFileChangeRef 返回 FileChangeRef 的深拷贝，防止外层 AfterTool 钩子通过切片别名篡改本体文件变更记录。
@@ -253,18 +256,24 @@ func (k *Kernel) IsTopLevelSession(ctx context.Context, req TurnRequest) bool {
 }
 
 // RunBeforePromptSubmit 按洋葱正序执行 UserPromptSubmit 生命周期与所有 prompt.submit 插件钩子，返回附加指令或阻断原因。
+// 在 req.Continue 续跑场景下跳过旧版 BeforeUserPrompt 及未显式开启续跑支持的插件，避免改变既有插件契约。
 func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, perm PermissionMode) (appendCtx, blockReason string, blocked bool) {
-	if k == nil || req == nil || req.Continue {
+	if k == nil || req == nil {
 		return "", "", false
 	}
-	if lc := k.TurnLifecycle(); lc.BeforeUserPrompt != nil {
-		if blk, reason := lc.BeforeUserPrompt(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), req.Text); blk {
-			return "", cmp.Or(strings.TrimSpace(reason), "已由 UserPromptSubmit 钩子拦截本次发送"), true
+	if !req.Continue {
+		if lc := k.TurnLifecycle(); lc.BeforeUserPrompt != nil {
+			if blk, reason := lc.BeforeUserPrompt(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), req.Text); blk {
+				return "", cmp.Or(strings.TrimSpace(reason), "已由 UserPromptSubmit 钩子拦截本次发送"), true
+			}
 		}
 	}
 	var appends []string
 	for _, h := range k.EnabledHooks() {
 		if h.BeforePromptSubmit == nil {
+			continue
+		}
+		if req.Continue && !h.BeforePromptSubmitOnContinue {
 			continue
 		}
 		res, err := h.BeforePromptSubmit(ctx, PromptSubmitInput{
@@ -274,13 +283,13 @@ func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, pe
 		if err != nil {
 			continue
 		}
-		if cwd := strings.TrimSpace(res.OverrideCWD); cwd != "" {
+		if cwd := strings.TrimSpace(res.OverrideCWD); cwd != "" && !req.Continue {
 			req.Scope.CWD = cwd
 		}
 		if extra := strings.TrimSpace(res.AppendContext); extra != "" {
 			appends = append(appends, extra)
 		}
-		if res.Block {
+		if res.Block && !req.Continue {
 			return "", cmp.Or(strings.TrimSpace(res.Reason), "已由 prompt.submit 钩子拦截本次发送"), true
 		}
 	}
@@ -289,6 +298,13 @@ func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, pe
 
 // RunSingleTool 执行单个工具调用：依次完成取消检查、TopLevelOnly 硬拦截、BeforeTool、参数校验、只读门控、工具执行与 AfterTool 逆序洋葱。
 func (k *Kernel) RunSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
+	if tc != nil {
+		if call.ID != "" {
+			tc.CallID = call.ID
+		}
+		tc.ClearPreApproval()
+		defer tc.ClearPreApproval()
+	}
 	if ctx.Err() != nil {
 		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: locales.ToolStatusStopped()}
 	}
@@ -323,6 +339,13 @@ func (k *Kernel) RunSingleTool(ctx context.Context, tc *ToolContext, call llm.Co
 	}
 	if tc != nil {
 		tc.CurrentToolInput = in
+	}
+	if updated && tc != nil && tc.ReadOnlyBatchScheduled && !ToolReadOnlyForCall(tool, in) {
+		// 因为该调用已随只读并发批次启动，所以严禁前置改参将其转为有副作用操作破坏执行序不变量。
+		return ToolOutput{
+			Content: fmt.Sprintf("工具 %s 已在只读并发组中调度，禁止拦截器改写为非只读操作", call.Name),
+			IsError: true, Status: "denied", Summary: fmt.Sprintf("%s: 拒绝只读并发组改写为写操作", call.Name),
+		}
 	}
 	if problems := guard.ArgumentProblems(in, tool.Definition().InputSchema); len(problems) > 0 {
 		return ToolOutput{
@@ -362,7 +385,7 @@ func (k *Kernel) ExecuteExternalTool(ctx context.Context, tc *ToolContext, name 
 	return k.RunSingleTool(ctx, tc, call, k.registry.enabledHooks())
 }
 
-// RunBeforeToolHooks 按 Order 稳定正序执行 tool.execute before 钩子链，并强制保持 EffectiveReadOnly 不变量。
+// RunBeforeToolHooks 按 Order 稳定正序执行 tool.execute before 钩子链，并强制保持 EffectiveReadOnly 与改参后预批准失效不变量。
 func RunBeforeToolHooks(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) *ToolOutput {
 	curCall := call
 	for _, h := range SortHooksStable(hooks) {
@@ -373,9 +396,13 @@ func RunBeforeToolHooks(ctx context.Context, tc *ToolContext, call llm.Content, 
 		if tc != nil && len(tc.UpdatedToolInput) > 0 {
 			curCall.Input, tc.CurrentToolInput = tc.UpdatedToolInput, tc.UpdatedToolInput
 		}
+		prevIn := curCall.Input
 		override := h.BeforeTool(ctx, tc, curCall)
 		if tc != nil && wasReadOnly && !tc.EffectiveReadOnly {
 			tc.EffectiveReadOnly = true
+		}
+		if tc != nil && len(tc.UpdatedToolInput) > 0 && !bytes.Equal(prevIn, tc.UpdatedToolInput) {
+			tc.invalidatePreApprovalIfInputChanged(tc.UpdatedToolInput)
 		}
 		if override != nil {
 			return override

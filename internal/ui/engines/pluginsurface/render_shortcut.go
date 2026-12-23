@@ -17,6 +17,18 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func hasToneNodes(nodes []uischema.Node, tone uischema.Tone) bool {
+	for _, n := range nodes {
+		if n.Tone == tone {
+			return true
+		}
+		if len(n.Children) > 0 && hasToneNodes(n.Children, tone) {
+			return true
+		}
+	}
+	return false
+}
+
 func isIconOnlySurface(doc uischema.Document) bool {
 	return len(doc.Nodes) == 0 &&
 		strings.TrimSpace(doc.Title) == "" &&
@@ -64,6 +76,72 @@ func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *moun
 		Children: func(primitive.InteractiveState) {
 			ui.DynamicOn(iconMemo.Get, func(name string) {
 				ui.Icon(icons.ByName(name)).Style(s.Width(15), s.Height(15))
+			})
+		},
+	})
+	guard.attachPress(el, ms, actionIDFn)
+	bindDisplayedSurface(el, ms)
+}
+
+// renderIconOnlyReplyActionButtonReactive 对齐原版消息回复底栏图标按钮规格（26x26、12.5px 图标、RBtn 圆角与告警着色）。
+func (st *State) renderIconOnlyReplyActionButtonReactive(keyPrefix string, ms *mountedSurface) {
+	r := theme.Reader()
+	guard := newActionPressGuard()
+	actionIDFn := func() string { return ms.surfPeek().Document.ID }
+	disabledFn := func() bool { return ms.surf().Document.Disabled }
+	tipFn := func() string { return st.inlineTooltip(ms.surf()) }
+	lblFn := func() string {
+		surf := ms.surf()
+		if lbl := strings.TrimSpace(st.inlineTooltip(surf)); lbl != "" {
+			return lbl
+		}
+		return surf.Document.ID
+	}
+	iconMemo := ui.NewMemo(func() string {
+		return strings.ToLower(strings.TrimSpace(ms.surf().Document.Icon))
+	})
+
+	el := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        keyPrefix + "-reply-icon-btn",
+		Label:      lblFn,
+		Tooltip:    tipFn,
+		Tone:       primitive.ToneSubtle,
+		Radius:     primitive.RadiusBtn,
+		PressScale: theme.PressScaleDown,
+		Width:      26,
+		Height:     26,
+		ShrinkZero: true,
+		Align:      s.Center,
+		Justify:    s.Center,
+		Disabled:   disabledFn,
+		ExtraStyle: []s.Attr{
+			s.Dynamic(func() s.Attr {
+				if disabledFn() {
+					return s.Opacity(0.45)
+				}
+				return s.Of()
+			}),
+		},
+		OnClick: func() { guard.submitClick(ms, actionIDFn) },
+		Children: func(ist primitive.InteractiveState) {
+			ui.DynamicOn(iconMemo.Get, func(name string) {
+				ui.Icon(icons.ByName(name)).Style(
+					s.Width(12.5), s.Height(12.5),
+					s.TextColor(func() s.Color {
+						sub := strings.ToLower(strings.TrimSpace(ms.surf().Document.Subtitle))
+						cur := r.Get()
+						switch sub {
+						case "danger":
+							return cur.Danger
+						case "warning":
+							return cur.Warning
+						}
+						if name == "shield-alert" {
+							return cur.Warning
+						}
+						return ist.IconColor()
+					}),
+				)
 			})
 		},
 	})

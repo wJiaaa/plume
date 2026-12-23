@@ -433,6 +433,7 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 			if !exists || curSum.Archived || strings.TrimSpace(curSum.ProjectID) != expectedProjID || (curSum.CWD != wsReq.FallbackCWD && curSum.CWD != newCWD) {
 				return
 			}
+			prevCWD := strings.TrimSpace(curSum.CWD)
 			if hasUpdated {
 				persistedProj, persistedCWD := strings.TrimSpace(updatedCopy.ProjectID), strings.TrimSpace(updatedCopy.CWD)
 				t.App.PatchSessionSummary(sessionID, func(row *session.Summary) {
@@ -443,6 +444,9 @@ func (t *Controller) prepareTurnWorkspaceForTurn(
 						row.CWD = persistedCWD
 					}
 				})
+				if persistedCWD != "" && t.Sessions != nil {
+					t.Sessions.PublishSessionWorkspaceChanged(sessionID, prevCWD, persistedCWD)
+				}
 			}
 			if newCWD != "" && snap.onWorktreeCWDChange != nil {
 				snap.onWorktreeCWDChange(sessionID, targetProjID, newCWD)

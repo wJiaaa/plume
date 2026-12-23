@@ -12,6 +12,11 @@ func ActiveLocale() string {
 	return i18n.Locale()
 }
 
+// Locale 返回该消息集绑定的语言标签（为空表示源语言 zh-Hans）。
+func (m Messages) Locale() string {
+	return m.locale
+}
+
 type wrappedError struct {
 	msg string
 	err error

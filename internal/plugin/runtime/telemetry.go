@@ -86,8 +86,8 @@ func (o *runtimeTelemetryObserver) RecordHookTrace(sessionID, callID, requestID 
 	if sid == "" || len(trace.Layers) == 0 {
 		return
 	}
-	// step.end 与 context.compact 保持与历史口径一致，不作为独立 hook 轨迹条目录入。
-	if trace.Hook == "step.end" || trace.Hook == "context.compact" {
+	// step.end、context.compact 与无 requestId 的 model.context 不作为独立顶层 hook 轨迹条目录入。
+	if trace.Hook == "step.end" || trace.Hook == "context.compact" || (trace.Hook == "model.context" && strings.TrimSpace(requestID) == "") {
 		return
 	}
 	tCopy := trace

@@ -2,8 +2,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -183,25 +185,26 @@ var ErrPermissionChanged = errors.New("agent: permission mode changed while wait
 
 // ApprovalRequest 描述一张需要人工确认的审批卡内容。
 type ApprovalRequest struct {
-	RecordAnswerer func(string)    `json:"-"`
-	ID             string          `json:"id,omitempty"`
-	CallID         string          `json:"callId,omitempty"`
-	SessionID      string          `json:"sessionId,omitempty"`
-	ToolName       string          `json:"toolName,omitempty"`
-	Title          string          `json:"title,omitempty"`
-	Summary        string          `json:"summary,omitempty"`
-	Reason         string          `json:"reason,omitempty"`
-	Detail         string          `json:"detail,omitempty"`
-	DiffPath       string          `json:"diffPath,omitempty"`
-	DiffOld        string          `json:"diffOld,omitempty"`
-	DiffNew        string          `json:"diffNew,omitempty"`
-	Subject        string          `json:"subject,omitempty"`
-	Plugin         string          `json:"plugin,omitempty"`    // 提出方命名空间：空表示核心，非空表示对应插件/内置工具集
-	ToolInput      json.RawMessage `json:"toolInput,omitempty"` // 当前工具调用原始/改写后入参，供外层审批护栏与 PermissionRequest 钩子核验
-	AllowAlways    bool            `json:"allowAlways,omitempty"`
-	IsEscalation   bool            `json:"isEscalation,omitempty"` // 显式标记提权审批，任何外层 tool.approve 钩子均不可改为放行
-	MustAskHuman   bool            `json:"mustAskHuman,omitempty"` // 显式标记强制人工确认（如凭据红线、持久化写入、高危警示），独立于提权语义且不可被钩子或永久授权绕过
-	Rejudge        bool            `json:"-"`                      // 发起方认 ErrPermissionChanged、会按新档位从头再判（命令要跟着换沙箱）；没标的由审批闸门按新档位兜底
+	RecordAnswerer  func(string)    `json:"-"`
+	ID              string          `json:"id,omitempty"`
+	CallID          string          `json:"callId,omitempty"`
+	SessionID       string          `json:"sessionId,omitempty"`
+	ToolName        string          `json:"toolName,omitempty"`
+	Title           string          `json:"title,omitempty"`
+	Summary         string          `json:"summary,omitempty"`
+	Reason          string          `json:"reason,omitempty"`
+	Detail          string          `json:"detail,omitempty"`
+	DiffPath        string          `json:"diffPath,omitempty"`
+	DiffOld         string          `json:"diffOld,omitempty"`
+	DiffNew         string          `json:"diffNew,omitempty"`
+	Subject         string          `json:"subject,omitempty"`
+	Plugin          string          `json:"plugin,omitempty"`    // 提出方命名空间：空表示核心，非空表示对应插件/内置工具集
+	ToolInput       json.RawMessage `json:"toolInput,omitempty"` // 当前工具调用原始/改写后入参，供外层审批护栏与 PermissionRequest 钩子核验
+	AllowAlways     bool            `json:"allowAlways,omitempty"`
+	IsEscalation    bool            `json:"isEscalation,omitempty"` // 显式标记提权审批，任何外层 tool.approve 钩子均不可改为放行
+	MustAskHuman    bool            `json:"mustAskHuman,omitempty"` // 显式标记强制人工确认（如凭据红线、持久化写入、高危警示），独立于提权语义且不可被钩子或永久授权绕过
+	SkipPromptHooks bool            `json:"-"`                      // 为 true 表示本次审批由前置拦截层（如 PreToolUse ask）直接发起，跳过 tool.approve 外层/人审前钩子与预批准防递归
+	Rejudge         bool            `json:"-"`                      // 发起方认 ErrPermissionChanged、会按新档位从头再判（命令要跟着换沙箱）；没标的由审批闸门按新档位兜底
 }
 
 // Approver 由宿主界面实现：阻塞等待人在审批卡上作答或 ctx 取消。
@@ -252,45 +255,113 @@ func (tc *ToolContext) takeAutoBlocked() (string, bool) {
 	return tc.autoBlocked.reason, tc.autoBlocked.hit
 }
 
+// preApprovalGrant 绑定单次工具调用的一次性前置预批准凭据，防止跨调用、子能力克隆或后续改参后被复用。
+type preApprovalGrant struct {
+	callID      string
+	toolName    string
+	inputDigest [32]byte
+	consumed    bool
+}
+
+func preApprovalInputDigest(raw json.RawMessage) [32]byte {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		trimmed = []byte("{}")
+	}
+	return sha256.Sum256(trimmed)
+}
+
 // ToolContext 为一次工具调用提供工作区边界、权限档、审批、资源路由与只读会话库访问。
 type ToolContext struct {
-	autoBlocked         *autoBlockNote
-	AnsweredBy          string
-	SessionID           string
-	TurnID              string
-	CallID              string
-	IsTopLevel          bool
-	Scope               workspace.Scope
-	Permission          PermissionMode
-	PermissionTightened bool // 为 true 表示本轮权限曾被未信任工作区或策略收紧，严禁因 Plan 批准静默提权至 PermissionAuto
-	EffectiveReadOnly   bool // 计划模式开启或继承自父会话时为 true，本体强拒写工具并锁死只读沙箱
-	DisableAlwaysAllow  bool // 为 true 时本轮禁止命中已有永久授权，也禁止新增永久授权（如 turn_only 收紧态）
-	OnOutput            func(chunk string)
-	Store               *session.Store
-	Scratch             *scratch.Manager
-	Artifacts           *scratch.ArtifactStore
-	Resources           *resources.Router
-	FileChanges         *filechanges.Manager
-	BgJobs              *bgjobs.Manager
-	Wakeups             *wakeups.Manager
-	Telemetry           telemetry.Observer
-	EngineID            string
-	HasTool             func(name string) bool
-	HumanRequester      workflow.HumanRequester
-	LaunchPlanSession   workflow.PlanSessionLauncher
-	OnPlanApproved      func(enableAuto bool)
-	SoloToolCall        bool
-	CurrentToolInput    json.RawMessage // 当前正在执行的工具入参（含应用 UpdatedToolInput 后的最新值）
-	UpdatedToolInput    json.RawMessage // PreToolUse 钩子改写后的工具入参（可选）
-	approver            Approver
-	livePermission      func(cwd string) (PermissionMode, uint64)
-	permissionRev       uint64 // Permission 对应的切档次数，实时来源的次数比它新才换档
-	alwaysStore         *AlwaysAllowStore
-	alwaysMu            *sync.Mutex
-	alwaysAllow         map[string]bool
-	toolFilter          SessionToolFilter
-	registry            *Registry
-	hooks               []Hook
+	autoBlocked            *autoBlockNote
+	preApproval            *preApprovalGrant
+	AnsweredBy             string
+	SessionID              string
+	TurnID                 string
+	CallID                 string
+	IsTopLevel             bool
+	ReadOnlyBatchScheduled bool // 为 true 表示本调用已被排入并行只读工具批次，禁止前置改参将其改为有副作用操作
+	Scope                  workspace.Scope
+	Permission             PermissionMode
+	PermissionTightened    bool // 为 true 表示本轮权限曾被未信任工作区或策略收紧，严禁因 Plan 批准静默提权至 PermissionAuto
+	EffectiveReadOnly      bool // 计划模式开启或继承自父会话时为 true，本体强拒写工具并锁死只读沙箱
+	DisableAlwaysAllow     bool // 为 true 时本轮禁止命中已有永久授权，也禁止新增永久授权（如 turn_only 收紧态）
+	OnOutput               func(chunk string)
+	Store                  *session.Store
+	Scratch                *scratch.Manager
+	Artifacts              *scratch.ArtifactStore
+	Resources              *resources.Router
+	FileChanges            *filechanges.Manager
+	BgJobs                 *bgjobs.Manager
+	Wakeups                *wakeups.Manager
+	Telemetry              telemetry.Observer
+	EngineID               string
+	HasTool                func(name string) bool
+	HumanRequester         workflow.HumanRequester
+	LaunchPlanSession      workflow.PlanSessionLauncher
+	OnPlanApproved         func(enableAuto bool)
+	SoloToolCall           bool
+	CurrentToolInput       json.RawMessage // 当前正在执行的工具入参（含应用 UpdatedToolInput 后的最新值）
+	UpdatedToolInput       json.RawMessage // PreToolUse 钩子改写后的工具入参（可选）
+	approver               Approver
+	livePermission         func(cwd string) (PermissionMode, uint64)
+	permissionRev          uint64 // Permission 对应的切档次数，实时来源的次数比它新才换档
+	alwaysStore            *AlwaysAllowStore
+	alwaysMu               *sync.Mutex
+	alwaysAllow            map[string]bool
+	toolFilter             SessionToolFilter
+	registry               *Registry
+	hooks                  []Hook
+}
+
+// GrantPreApproval 为当前单次工具调用登记绑定调用标识、工具名与生效入参摘要的一次性前置预批准。
+// 该凭据仅对首次匹配的非受保护审批生效一次，且绝不可绕过受保护红线或被子能力请求继承。
+func (tc *ToolContext) GrantPreApproval(callID, toolName string, rawInput json.RawMessage) {
+	if tc == nil {
+		return
+	}
+	name := strings.TrimSpace(toolName)
+	if name == "" {
+		return
+	}
+	tc.preApproval = &preApprovalGrant{
+		callID:      strings.TrimSpace(callID),
+		toolName:    name,
+		inputDigest: preApprovalInputDigest(rawInput),
+	}
+}
+
+// ClearPreApproval 清除当前工具上下文上的前置预批准凭据，供调用起止、子请求克隆、改参失效与切档重判使用。
+func (tc *ToolContext) ClearPreApproval() {
+	if tc != nil {
+		tc.preApproval = nil
+	}
+}
+
+func (tc *ToolContext) invalidatePreApprovalIfInputChanged(rawInput json.RawMessage) {
+	if tc == nil || tc.preApproval == nil {
+		return
+	}
+	if tc.preApproval.inputDigest != preApprovalInputDigest(rawInput) {
+		tc.preApproval = nil
+	}
+}
+
+func (tc *ToolContext) consumePreApproval(callID, toolName string, rawInput json.RawMessage) bool {
+	if tc == nil || tc.preApproval == nil || tc.preApproval.consumed {
+		return false
+	}
+	if tc.preApproval.toolName != strings.TrimSpace(toolName) {
+		return false
+	}
+	if cid := strings.TrimSpace(callID); tc.preApproval.callID != "" && cid != "" && tc.preApproval.callID != cid {
+		return false
+	}
+	if tc.preApproval.inputDigest != preApprovalInputDigest(rawInput) {
+		return false
+	}
+	tc.preApproval.consumed = true
+	return true
 }
 
 // AskHuman 通过 30 分钟非审批通道向用户发问或提交计划，不经权限模式、alwaysAllow 与审批钩子。

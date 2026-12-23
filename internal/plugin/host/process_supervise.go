@@ -4,6 +4,7 @@ package pluginhost
 import (
 	"context"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -22,11 +23,13 @@ func clampToolConcurrency(n int) int {
 	return n
 }
 
-// setToolConcurrency 仅在 hello 握手完成、实例发布为 Ready 之前调用以应用协商后的工具并发上限。
+// setToolConcurrency 仅在 hello 握手完成、实例发布为 Ready 之前调用以应用协商后的工具与同步钩子并发上限。
 func (inst *runningInstance) setToolConcurrency(n int) {
 	n = clampToolConcurrency(n)
 	inst.toolLimit = n
 	inst.toolSem = make(chan struct{}, n)
+	hookSlots := max(defaultHookChannelConcurrency, n)
+	inst.hookSem = make(chan struct{}, hookSlots)
 }
 
 // setHelloFeatures 仅在 hello 握手完成、实例发布为 Ready 之前写入该实例协商的特性集合，之后并发只读。
@@ -459,6 +462,95 @@ func (inst *runningInstance) sessionEventDispatchLoop() {
 			inst.releaseUIEvent(false)
 		}
 	}
+}
+
+// WaitAutoPlugins 等待已排队的常驻插件自动启动批次收敛（或 ctx 先取消），供启动期可靠恢复投递做就绪屏障。
+func (h *Host) WaitAutoPlugins(ctx context.Context) bool {
+	if h == nil {
+		return true
+	}
+	done := make(chan struct{})
+	go func() {
+		h.startWG.Wait()
+		close(done)
+	}()
+	if ctx == nil {
+		<-done
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// EnabledEventSubscribers 返回所有已启用、未隔离且通过事件能力门控的订阅插件 ID（按字典序稳定返回）。
+func (h *Host) EnabledEventSubscribers(ev pluginapi.EventHook) []string {
+	if h == nil || h.closed.Load() || !pluginapi.ValidEventHook(ev) {
+		return nil
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.closed.Load() {
+		return nil
+	}
+	var ids []string
+	for _, ep := range h.externals {
+		ep.mu.Lock()
+		ok := canReceiveHookEventLocked(ep, ev) && ep.state != StateQuarantined
+		id := ep.id
+		ep.mu.Unlock()
+		if ok {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// DeliverEventToReadySubscribers 并发向当前已 Ready 且通过能力门控的订阅者定向投递有应答事件（如 app.quitting），
+// 绝不冷启动休眠插件，返回成功收到确认的订阅者数量。
+func (h *Host) DeliverEventToReadySubscribers(ctx context.Context, ev pluginapi.HookEvent) int {
+	if h == nil || h.closed.Load() || ev.Validate() != nil {
+		return 0
+	}
+	h.mu.RLock()
+	if h.closed.Load() {
+		h.mu.RUnlock()
+		return 0
+	}
+	var ids []string
+	for _, ep := range h.externals {
+		ep.mu.Lock()
+		if canReceiveHookEventLocked(ep, ev.Name) && ep.state == StateReady && ep.activeInst != nil {
+			ids = append(ids, ep.id)
+		}
+		ep.mu.Unlock()
+	}
+	h.mu.RUnlock()
+	if len(ids) == 0 {
+		return 0
+	}
+	var (
+		wg        sync.WaitGroup
+		mu        sync.Mutex
+		delivered int
+	)
+	for _, pid := range ids {
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			if err := h.DeliverHookEvent(ctx, id, ev); err == nil {
+				mu.Lock()
+				delivered++
+				mu.Unlock()
+			}
+		}(pid)
+	}
+	wg.Wait()
+	return delivered
 }
 
 // StartAutoPlugins 按插件 ID 确定性顺序预热拉起所有处于启用态、未等待依赖且声明 ActivationOnStartup 的未运行常驻插件，

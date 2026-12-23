@@ -339,7 +339,8 @@ func resolveActionTarget(doc uischema.Document, actionID string) (requiresGestur
 			return false, actionScopeMain, fmt.Errorf("unknown actionId %q", actionID)
 		}
 		if actionID == doc.ID {
-			return doc.Slot == uischema.SlotComposerItem && isIconOnlySurface(doc), actionScopeMain, nil
+			isGestureIconSlot := doc.Slot == uischema.SlotComposerItem || doc.Slot == uischema.SlotReplyAction
+			return isGestureIconSlot && isIconOnlySurface(doc), actionScopeMain, nil
 		}
 	}
 	return false, actionScopeMain, fmt.Errorf("unknown actionId %q", actionID)

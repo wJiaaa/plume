@@ -122,7 +122,7 @@ func (h *DefaultHarness) executeToolBatch(
 	var cbMu sync.Mutex
 	var terminate string
 	soloCall := len(calls) == 1 && k.Registry() != nil && len(k.DefinitionsFor(tc)) > 1
-	runOne := func(i int) {
+	runOne := func(i int, readOnlyBatch bool) {
 		call := calls[i]
 		if cb.OnToolStart != nil {
 			cbMu.Lock()
@@ -131,6 +131,8 @@ func (h *DefaultHarness) executeToolBatch(
 		}
 		start := time.Now()
 		callTC := *tc
+		callTC.ClearPreApproval()
+		callTC.ReadOnlyBatchScheduled = readOnlyBatch
 		callTC.SyncPermission() // 前一个调用挂卡时用户切了档，后面的调用按新档位判
 		callTC.CallID = call.ID
 		callTC.CurrentToolInput = call.Input
@@ -204,14 +206,14 @@ func (h *DefaultHarness) executeToolBatch(
 				n := idx
 				go func() {
 					defer wg.Done()
-					runOne(n)
+					runOne(n, true)
 				}()
 			}
 			wg.Wait()
 			i = j
 			continue
 		}
-		runOne(i)
+		runOne(i, false)
 		i++
 	}
 	return results, effectiveInputs, skipRep, allReadOnly, terminate

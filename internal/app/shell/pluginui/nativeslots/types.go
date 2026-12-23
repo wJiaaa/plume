@@ -53,6 +53,7 @@ type ModalSlotItem struct {
 	Icon         string
 	Presentation pluginapi.UISlotPresentation
 	Entry        string
+	SessionID    string // 触发打开模态窗的来源会话 ID（分屏/独立窗格透传，空值回退主窗口当前会话）
 	Order        int
 }
 
@@ -105,6 +106,7 @@ type activeModalState struct {
 	Icon         string
 	Presentation pluginapi.UISlotPresentation
 	Entry        string
+	SessionID    string
 	TimedOut     bool
 }
 
@@ -119,6 +121,7 @@ func (m *activeModalState) toSlotItem() ModalSlotItem {
 		Icon:         m.Icon,
 		Presentation: m.Presentation,
 		Entry:        m.Entry,
+		SessionID:    m.SessionID,
 	}
 }
 
@@ -137,6 +140,7 @@ type modalContentKey struct {
 	docID     string
 	gen       string
 	entry     string
+	sessionID string
 	hasDoc    bool
 	isTSX     bool
 	timedOut  bool
@@ -235,6 +239,11 @@ func (c *Controller) IsSurfaceAlive(owner, generation, surfaceID string) bool {
 
 // OpenModal 按声明式目录核验并打开目标插件的原生模态窗，立即释放冲突瞬态弹层并异步唤醒插件。
 func (c *Controller) OpenModal(pluginID, slotID string) bool {
+	return c.OpenModalForSession(pluginID, slotID, "")
+}
+
+// OpenModalForSession 打开目标插件的原生模态窗并绑定触发来源会话 ID，确保分屏副窗格与独立窗格不串会话。
+func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) bool {
 	if c == nil {
 		return false
 	}
@@ -242,13 +251,14 @@ func (c *Controller) OpenModal(pluginID, slotID string) bool {
 	if !ok {
 		return false
 	}
+	sid := strings.TrimSpace(sessionID)
 	c.DismissPopover()
 	if c.host.PrepareOpenModal != nil {
 		c.host.PrepareOpenModal()
 	}
 	surfID := item.SurfaceID()
 	if c.activeModal != nil {
-		if c.activeModal.PluginID == item.PluginID && c.activeModal.SurfaceID == surfID {
+		if c.activeModal.PluginID == item.PluginID && c.activeModal.SurfaceID == surfID && c.activeModal.SessionID == sid {
 			c.activeModal.TimedOut = false
 			if c.activeModal.Presentation != pluginapi.PresentationTSX {
 				c.mountModalSlot(c.activeModal)
@@ -261,6 +271,7 @@ func (c *Controller) OpenModal(pluginID, slotID string) bool {
 	if cm := c.closingModal; cm != nil {
 		sameLiveTSX := cm.pendingTSXEnd && cm.state != nil &&
 			cm.state.SurfaceID == surfID && cm.state.Generation == item.Generation &&
+			cm.state.SessionID == sid &&
 			item.Presentation == pluginapi.PresentationTSX
 		if sameLiveTSX {
 			// 退场动画中途重新打开同一 TSX 表面：直接取消待卸载状态并无缝逆转回打开态。
@@ -283,6 +294,7 @@ func (c *Controller) OpenModal(pluginID, slotID string) bool {
 		Icon:         item.Icon,
 		Presentation: item.Presentation,
 		Entry:        item.Entry,
+		SessionID:    sid,
 	}
 	if c.activeModal.Presentation != pluginapi.PresentationTSX {
 		c.mountModalSlot(c.activeModal)

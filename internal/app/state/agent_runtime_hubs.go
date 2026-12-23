@@ -327,7 +327,18 @@ func (e *ExtensionHub) Close(ctx context.Context) {
 		e.Wakeups.Close()
 	}
 	if e.ExtBundle != nil {
-		if err := e.ExtBundle.Close(ctx); err != nil {
+		// 即使 ShutdownPlugins 耗尽外层预算，也为 LSP/MCP/IdleSummarizer 收尾分配独立保底超时。
+		bundleCtx := ctx
+		var bundleCancel context.CancelFunc
+		if bundleCtx == nil || bundleCtx.Err() != nil {
+			bundleCtx, bundleCancel = context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		} else if dl, ok := bundleCtx.Deadline(); !ok || time.Until(dl) < 1500*time.Millisecond {
+			bundleCtx, bundleCancel = context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		}
+		if bundleCancel != nil {
+			defer bundleCancel()
+		}
+		if err := e.ExtBundle.Close(bundleCtx); err != nil {
 			log.Printf("plume: close ext bundle warning: %v", err)
 		}
 	}

@@ -301,7 +301,8 @@ type slotSurfaceCache struct {
 	invalidationSeq       uint64
 	surfaceRev            uint64
 	accentRGBA            uint32
-	settingsNavEntries    []stateplugins.SettingsNavEntry
+	settingsNavEntriesZh  []stateplugins.SettingsNavEntry
+	settingsNavEntriesEn  []stateplugins.SettingsNavEntry
 	envSections           []environment.SectionSnapshot
 	sessionBadges         []stateplugins.SidebarBadge
 	railMeters            []stateplugins.RailMeterItem

@@ -141,8 +141,8 @@ func isHiddenSlotSurface(slot uischema.SlotKind, surf Surface) bool {
 	switch slot {
 	case uischema.SlotComposerItem:
 		return doc.Disabled && isIconOnlySurface(doc)
-	case uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotDeleteNote, uischema.SlotGeneralSettings:
-		// 横幅、提醒与常规页嵌入行槽位发布 Disabled 且空 Nodes 视作显式清空，不渲染空占位。
+	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotDeleteNote, uischema.SlotGeneralSettings:
+		// 回复底栏动作、横幅、提醒与常规页嵌入行发布 Disabled 且空 Nodes 视作显式清空，不渲染空占位。
 		return doc.Disabled && len(doc.Nodes) == 0
 	default:
 		return false
@@ -268,7 +268,11 @@ func (st *State) buildInlineSurfaceReactive(ms *mountedSurface) {
 	ui.DynamicOn(shapeMemo.Get, func(shape inlineSurfaceShape) {
 		switch shape {
 		case inlineShapeIconOnly:
-			st.renderIconOnlyComposerButtonReactive(keyPrefix, ms)
+			if initSurf.Document.Slot == uischema.SlotReplyAction {
+				st.renderIconOnlyReplyActionButtonReactive(keyPrefix, ms)
+			} else {
+				st.renderIconOnlyComposerButtonReactive(keyPrefix, ms)
+			}
 		case inlineShapeChipOnly:
 			st.renderInlineChipReactive(keyPrefix, ms)
 		case inlineShapeNodes:
@@ -431,18 +435,6 @@ func (st *State) mountCollapsibleBannerList(
 	})
 }
 
-func hasDangerToneNodes(nodes []uischema.Node) bool {
-	for _, n := range nodes {
-		if n.Tone == uischema.ToneDanger {
-			return true
-		}
-		if len(n.Children) > 0 && hasDangerToneNodes(n.Children) {
-			return true
-		}
-	}
-	return false
-}
-
 func (st *State) buildComposerAboveBannerReactive(ms *mountedSurface) {
 	r := theme.Reader()
 	initSurf := ms.surfPeek()
@@ -479,8 +471,12 @@ func (st *State) buildComposerAboveBannerReactive(ms *mountedSurface) {
 			ui.Icon(ic).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-					if strings.EqualFold(iconName, "clock") || hasDangerToneNodes(ms.surf().Document.Nodes) {
+					nodes := ms.surf().Document.Nodes
+					if strings.EqualFold(iconName, "clock") || hasToneNodes(nodes, uischema.ToneDanger) {
 						return cur.Danger
+					}
+					if strings.EqualFold(iconName, "shield-alert") || hasToneNodes(nodes, uischema.ToneWarning) {
+						return cur.Warning
 					}
 					return cur.InkMuted
 				})),

@@ -485,7 +485,8 @@ func (r *Runtime) Close(waitTimeout time.Duration, onBeforeWait func(), onAfterW
 			r.Collab.Close()
 		}
 		if r.Ext != nil {
-			shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			// 为应用退出事件（2s）+ 外部插件关闭预算（4.5s）及扩展收尾留足总预算，避免提前截断 ShutdownGrace=2s。
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 6500*time.Millisecond)
 			r.Ext.Close(shutCtx)
 			shutCancel()
 		}

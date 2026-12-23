@@ -94,9 +94,10 @@ type ToolDef struct {
 
 // InterceptorDecl 描述清单声明的同步分阶段洋葱拦截器。
 type InterceptorDecl struct {
-	Hook  InterceptorHook  `json:"hook"`
-	Phase InterceptorPhase `json:"phase"`
-	Order int              `json:"order,omitempty"`
+	Hook      InterceptorHook  `json:"hook"`
+	Phase     InterceptorPhase `json:"phase"`
+	Order     int              `json:"order,omitempty"`
+	TimeoutMs int              `json:"timeoutMs,omitempty"`
 }
 
 // CommandDecl 描述插件声明的 / 或 $ 斜杠命令。

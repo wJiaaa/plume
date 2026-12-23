@@ -325,10 +325,23 @@ func CheckUISlotSidebarFooter(kind, id, modalSlotID, entry string, modals map[st
 	return nil
 }
 
-// CheckEventHook 校验单条异步事件钩子名合法性与去重。
-func CheckEventHook(name string, valid bool, seen map[string]struct{}) error {
+// MinInterceptorTimeoutMs 与 MaxInterceptorTimeoutMs 定义清单中同步拦截器可声明的超时期限范围（毫秒）。
+// 上限设为 65000ms 以为 60s 业务脚本预留 5s 编解码、调度与回包余量，避免业务超时误触发宿主线协议熔断。
+const (
+	MinInterceptorTimeoutMs = 100
+	MaxInterceptorTimeoutMs = 65000
+)
+
+// CheckEventHook 校验单条异步事件钩子名合法性、v2.10 版本门控与去重。
+func CheckEventHook(name string, valid bool, apiMaxMinor uint16, seen map[string]struct{}) error {
 	if !valid {
 		return fmt.Errorf("unsupported event hook %q", name)
+	}
+	switch name {
+	case "session.workspace_changed", "turn.recovered", "app.quitting":
+		if apiMaxMinor < 10 {
+			return fmt.Errorf("event %q requires api version >= 2.10", name)
+		}
 	}
 	if _, dup := seen[name]; dup {
 		return fmt.Errorf("duplicate event hook %q", name)
@@ -337,20 +350,44 @@ func CheckEventHook(name string, valid bool, seen map[string]struct{}) error {
 	return nil
 }
 
-// ValidateEventCapabilities 校验需要配套能力授权的事件订阅（如 telemetry.event 须声明 telemetry.observe）。
+// ValidateEventCapabilities 校验需要配套能力授权的事件订阅（如 telemetry.event 须声明 telemetry.observe，
+// 携带工作目录快照的 session.workspace_changed 与 turn.recovered 须声明 sessions.read）。
 func ValidateEventCapabilities(events, capabilities map[string]struct{}) error {
 	if _, sub := events["telemetry.event"]; sub {
 		if _, ok := capabilities["telemetry.observe"]; !ok {
 			return fmt.Errorf("event %q requires capability %q", "telemetry.event", "telemetry.observe")
 		}
 	}
+	for _, ev := range []string{"session.workspace_changed", "turn.recovered"} {
+		if _, sub := events[ev]; sub {
+			if _, ok := capabilities["sessions.read"]; !ok {
+				return fmt.Errorf("event %q requires capability %q", ev, "sessions.read")
+			}
+		}
+	}
 	return nil
 }
 
-// CheckInterceptor 校验单条同步拦截器钩子、阶段、排序范围与去重。
-func CheckInterceptor(hook, phase string, validHook, validPhase bool, order int, seen map[string]struct{}) error {
+// CheckInterceptor 校验单条同步拦截器钩子、阶段、排序范围、v2.10 超时/阶段门控与去重。
+func CheckInterceptor(hook, phase string, validHook, validPhase bool, order, timeoutMs int, apiMaxMinor uint16, seen map[string]struct{}) error {
 	if !validHook || !validPhase {
 		return fmt.Errorf("invalid interceptor hook %q or phase %q", hook, phase)
+	}
+	if phase == "prompt" {
+		if hook != "tool.approve" {
+			return fmt.Errorf("interceptor phase %q is only valid for tool.approve", phase)
+		}
+		if apiMaxMinor < 10 {
+			return fmt.Errorf("interceptor phase %q requires api version >= 2.10", phase)
+		}
+	}
+	if timeoutMs != 0 {
+		if apiMaxMinor < 10 {
+			return fmt.Errorf("interceptor %q timeoutMs requires api version >= 2.10", hook)
+		}
+		if timeoutMs < MinInterceptorTimeoutMs || timeoutMs > MaxInterceptorTimeoutMs {
+			return fmt.Errorf("interceptor %q timeoutMs must be in %d..%d", hook, MinInterceptorTimeoutMs, MaxInterceptorTimeoutMs)
+		}
 	}
 	if order < -10000 || order > 10000 {
 		return fmt.Errorf("interceptor %q order out of range", hook)

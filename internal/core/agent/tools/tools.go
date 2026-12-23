@@ -268,15 +268,16 @@ func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, raw
 			return dec.Path, nil
 		}
 		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:    toolName,
-			Title:       locales.ToolAskReadTitle(),
-			Summary:     shown,
-			Reason:      dec.Reason,
-			Detail:      dec.Path,
-			Subject:     dec.Subject,
-			Plugin:      dec.Plugin,
-			AllowAlways: dec.AllowAlways,
-			Rejudge:     true,
+			ToolName:     toolName,
+			Title:        locales.ToolAskReadTitle(),
+			Summary:      shown,
+			Reason:       dec.Reason,
+			Detail:       dec.Path,
+			Subject:      dec.Subject,
+			Plugin:       dec.Plugin,
+			AllowAlways:  dec.AllowAlways,
+			MustAskHuman: dec.MustAskHuman,
+			Rejudge:      true,
 		})
 		if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
 			continue // 卡挂着时用户切了档：按新档位从头再判
@@ -308,18 +309,19 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 			title = locales.ToolAskWriteTitle()
 		}
 		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:    toolName,
-			Title:       title,
-			Summary:     shown,
-			Reason:      dec.Reason,
-			Detail:      dec.Path,
-			DiffPath:    shown,
-			DiffOld:     oldText,
-			DiffNew:     newText,
-			Subject:     dec.Subject,
-			Plugin:      dec.Plugin,
-			AllowAlways: dec.AllowAlways,
-			Rejudge:     true,
+			ToolName:     toolName,
+			Title:        title,
+			Summary:      shown,
+			Reason:       dec.Reason,
+			Detail:       dec.Path,
+			DiffPath:     shown,
+			DiffOld:      oldText,
+			DiffNew:      newText,
+			Subject:      dec.Subject,
+			Plugin:       dec.Plugin,
+			AllowAlways:  dec.AllowAlways,
+			MustAskHuman: dec.MustAskHuman,
+			Rejudge:      true,
 		})
 		if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
 			continue // 卡挂着时用户切了档：按新档位从头再判

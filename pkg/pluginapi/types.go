@@ -41,6 +41,8 @@ const (
 	MaxTimeoutMs            = 1800000
 	MinToolTimeoutMs        = 50
 	DefaultToolTimeoutMs    = 30000
+	MinInterceptorTimeoutMs = manifestcheck.MinInterceptorTimeoutMs
+	MaxInterceptorTimeoutMs = manifestcheck.MaxInterceptorTimeoutMs
 	DefaultBusyRetryAfterMs = 100
 	MinToolConcurrency      = 1
 	DefaultToolConcurrency  = 4
@@ -108,8 +110,11 @@ var V2_8Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 8}
 // V2_9Range 是 Plume v2.9 协议版本区间 [2.0, 2.9]（向后兼容 v2.0 至 v2.8 插件，新增受控遥测观察 telemetry.observe、session.truncated 截断事件与 panel 槽位快捷键声明）。
 var V2_9Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 9}
 
+// V2_10Range 是 Plume v2.10 协议版本区间 [2.0, 2.10]（向后兼容 v2.0 至 v2.9 插件，新增同步拦截器可配超时、tool.approve 人审前确定性阶段 prompt，以及 session.workspace_changed、turn.recovered 与 app.quitting 生命周期事件）。
+var V2_10Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 10}
+
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_9Range
+var HostAPIRange = V2_10Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -187,17 +192,20 @@ type EventHook string
 
 // EventSessionOpened 等常量定义宿主广播给插件的只读生命周期事件名。
 const (
-	EventSessionOpened       EventHook = "session.opened"
-	EventSessionClosed       EventHook = "session.closed"
-	EventSessionDeleted      EventHook = "session.deleted"
-	EventSessionArchived     EventHook = "session.archived"
-	EventSessionStopped      EventHook = "session.stopped"
-	EventContextReset        EventHook = "context.reset"
-	EventTurnFinished        EventHook = "turn.finished"
-	EventAlarmFired          EventHook = "alarm.fired"
-	EventNotificationClicked EventHook = "notification.clicked"
-	EventTelemetry           EventHook = "telemetry.event"
-	EventSessionTruncated    EventHook = "session.truncated"
+	EventSessionOpened           EventHook = "session.opened"
+	EventSessionClosed           EventHook = "session.closed"
+	EventSessionDeleted          EventHook = "session.deleted"
+	EventSessionArchived         EventHook = "session.archived"
+	EventSessionStopped          EventHook = "session.stopped"
+	EventContextReset            EventHook = "context.reset"
+	EventTurnFinished            EventHook = "turn.finished"
+	EventAlarmFired              EventHook = "alarm.fired"
+	EventNotificationClicked     EventHook = "notification.clicked"
+	EventTelemetry               EventHook = "telemetry.event"
+	EventSessionTruncated        EventHook = "session.truncated"
+	EventSessionWorkspaceChanged EventHook = "session.workspace_changed"
+	EventTurnRecovered           EventHook = "turn.recovered"
+	EventAppQuitting             EventHook = "app.quitting"
 )
 
 // ValidEventHook 报告 h 是否为 v2 支持的生命周期或宿主回调事件名称。
@@ -205,7 +213,8 @@ func ValidEventHook(h EventHook) bool {
 	switch h {
 	case EventSessionOpened, EventSessionClosed, EventSessionDeleted,
 		EventSessionArchived, EventSessionStopped, EventContextReset, EventTurnFinished,
-		EventAlarmFired, EventNotificationClicked, EventTelemetry, EventSessionTruncated:
+		EventAlarmFired, EventNotificationClicked, EventTelemetry, EventSessionTruncated,
+		EventSessionWorkspaceChanged, EventTurnRecovered, EventAppQuitting:
 		return true
 	default:
 		return false
@@ -254,16 +263,18 @@ func ValidInterceptorHook(h InterceptorHook) bool {
 // InterceptorPhase 表示同步洋葱拦截器的订阅或触发阶段。
 type InterceptorPhase string
 
-// PhaseBefore、PhaseAfter 与 PhaseBoth 定义拦截器在调用前后的介入阶段。
+// PhaseBefore、PhaseAfter、PhaseBoth 与 PhasePrompt 定义拦截器在调用前后或确定性人审前的介入阶段。
 const (
 	PhaseBefore InterceptorPhase = "before"
 	PhaseAfter  InterceptorPhase = "after"
 	PhaseBoth   InterceptorPhase = "both"
+	// PhasePrompt 仅用于 tool.approve，表示在宿主已完成权限矩阵、永久允许与外层策略裁决、确定即将唤起人工审批前介入。
+	PhasePrompt InterceptorPhase = "prompt"
 )
 
 // ValidInterceptorPhase 报告 p 是否为合法的拦截阶段声明。
 func ValidInterceptorPhase(p InterceptorPhase) bool {
-	return p == PhaseBefore || p == PhaseAfter || p == PhaseBoth
+	return p == PhaseBefore || p == PhaseAfter || p == PhaseBoth || p == PhasePrompt
 }
 
 // Capability 是 v2 受控宿主能力声明枚举（覆盖 12 类能力域）。
@@ -367,21 +378,28 @@ func (e HookEvent) Validate() error {
 	if !manifestcheck.IsValidOpaqueRef(e.EventID) {
 		return NewError(CodeInvalidArgument, "invalid eventId")
 	}
-	globalEvent := e.Name == EventAlarmFired || e.Name == EventNotificationClicked
+	globalEvent := e.Name == EventAlarmFired || e.Name == EventNotificationClicked || e.Name == EventAppQuitting
 	if !globalEvent || e.SessionID != "" {
 		if !manifestcheck.IsValidOpaqueRef(e.SessionID) {
 			return NewError(CodeInvalidArgument, "invalid sessionId")
 		}
 	}
-	if e.Name == EventTurnFinished {
+	switch e.Name {
+	case EventTurnFinished:
 		if !manifestcheck.IsValidOpaqueRef(e.TurnID) || !ValidHookOutcome(e.Outcome) {
 			return NewError(CodeInvalidArgument, "turn.finished requires valid turnId and outcome")
 		}
 		if len([]rune(e.Error)) > 1024 {
 			return NewError(CodeInvalidArgument, "turn.finished error exceeds 1024 runes")
 		}
-	} else if e.TurnID != "" || e.Outcome != "" || e.Error != "" {
-		return NewError(CodeInvalidArgument, "turnId, outcome and error are only valid for turn.finished")
+	case EventTurnRecovered:
+		if !manifestcheck.IsValidOpaqueRef(e.TurnID) || e.Outcome != "" || e.Error != "" {
+			return NewError(CodeInvalidArgument, "turn.recovered requires valid turnId without outcome or error")
+		}
+	default:
+		if e.TurnID != "" || e.Outcome != "" || e.Error != "" {
+			return NewError(CodeInvalidArgument, "turnId, outcome and error are only valid for turn.finished")
+		}
 	}
 	if len(e.Payload) > MaxPayloadBytes {
 		return NewError(CodeInvalidArgument, "hook.event payload exceeds 256 KiB limit")

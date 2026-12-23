@@ -266,15 +266,16 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 			}
 			// 统一经 tc.Approve（外层 WrapApprover）单次派发 PermissionRequest 钩子并强制安全护栏。
 			ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-				ToolName:    req.Meta.QualifiedName,
-				Title:       req.Title,
-				Summary:     req.Title,
-				Detail:      req.DetailJSON,
-				Subject:     req.Subject,
-				Plugin:      req.Meta.PluginNamespace,
-				ToolInput:   toolInput,
-				AllowAlways: req.AllowAlways,
-				Rejudge:     true,
+				ToolName:     req.Meta.QualifiedName,
+				Title:        req.Title,
+				Summary:      req.Title,
+				Detail:       req.DetailJSON,
+				Subject:      req.Subject,
+				Plugin:       req.Meta.PluginNamespace,
+				ToolInput:    toolInput,
+				AllowAlways:  req.AllowAlways,
+				MustAskHuman: !req.AllowAlways,
+				Rejudge:      true,
 			})
 			if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
 				continue // 卡挂着时用户切了档：按新档位从头再判

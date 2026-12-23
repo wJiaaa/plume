@@ -21,6 +21,7 @@ type peer struct {
 	v21         *engineProcState
 	termStreams *terminalStreamState
 
+	parentCtx     context.Context
 	sessionCtx    context.Context
 	cancelSession context.CancelFunc
 
@@ -47,6 +48,9 @@ type peer struct {
 }
 
 func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
+	if parent == nil {
+		parent = context.Background()
+	}
 	sctx, rawCancel := context.WithCancel(parent)
 	server.mu.RLock()
 	toolLimit := server.toolConcurrency
@@ -58,6 +62,7 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 		server:          server,
 		v21:             newEngineProcState(),
 		termStreams:     newTerminalStreamState(),
+		parentCtx:       parent,
 		sessionCtx:      sctx,
 		activeInbound:   make(map[string]context.CancelFunc),
 		pendingOutbound: make(map[string]chan outboundResponse),
@@ -116,6 +121,26 @@ func (p *peer) failSession(err error) {
 	}
 	p.mu.Unlock()
 	p.cancelSession()
+}
+
+// shutdownCleanupBudget 根据 OpShutdown 帧超时计算本地清理预算，留出 150ms 回包冲洗余量并钳制在 [100ms, 1800ms]。
+func shutdownCleanupBudget(timeoutMs int) time.Duration {
+	const (
+		minBudget     = 100 * time.Millisecond
+		maxBudget     = 1800 * time.Millisecond
+		replyHeadroom = 150 * time.Millisecond
+	)
+	if timeoutMs <= 0 {
+		return maxBudget
+	}
+	budget := time.Duration(timeoutMs)*time.Millisecond - replyHeadroom
+	if budget < minBudget {
+		return minBudget
+	}
+	if budget > maxBudget {
+		return maxBudget
+	}
+	return budget
 }
 
 func (p *peer) finishGracefully() {
@@ -216,16 +241,60 @@ func (p *peer) handleInboundRequest(env pluginapi.Envelope) error {
 			return pluginapi.NewError(pluginapi.CodeProtocolError, "invalid shutdown body")
 		}
 		p.mu.Lock()
+		alreadyDraining := p.draining
 		p.draining = true
-		p.mu.Unlock()
-		flushed := make(chan struct{})
-		if err := p.sendOK(env.ID, json.RawMessage(`{}`), true, flushed); err == nil {
-			select {
-			case <-flushed:
-			case <-time.After(250 * time.Millisecond):
-			}
+		for id, cancel := range p.activeInbound {
+			delete(p.activeInbound, id)
+			cancel()
 		}
-		p.finishGracefully()
+		onShutdown := p.server.lookupShutdown()
+		added := false
+		if !alreadyDraining && onShutdown != nil {
+			added = p.tryAddBusinessLocked()
+		}
+		p.mu.Unlock()
+		if alreadyDraining {
+			_ = p.sendOK(env.ID, json.RawMessage(`{}`), true, nil)
+			return nil
+		}
+		if onShutdown == nil || !added {
+			flushed := make(chan struct{})
+			if err := p.sendOK(env.ID, json.RawMessage(`{}`), true, flushed); err == nil {
+				select {
+				case <-flushed:
+				case <-time.After(250 * time.Millisecond):
+				}
+			}
+			p.finishGracefully()
+			return nil
+		}
+		// 因为 runReadLoop 是唯一读循环且 stdin EOF 会触发 cancelSession，所以清理回调在独立协程中
+		// 基于 Serve 外部 parentCtx 与有界预算运行，避免被 EOF 误杀或阻塞读循环。
+		budget := shutdownCleanupBudget(env.TimeoutMs)
+		reqID := env.ID
+		go func() {
+			defer p.businessWG.Done()
+			shutdownCtx, cancel := context.WithTimeout(p.parentCtx, budget)
+			defer cancel()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer func() { _ = recover() }() // 兜底吞掉回调 panic，确保仍能完成 OK 回包与正常退出。
+				onShutdown(shutdownCtx)
+			}()
+			select {
+			case <-done:
+			case <-shutdownCtx.Done():
+			}
+			flushed := make(chan struct{})
+			if err := p.sendOK(reqID, json.RawMessage(`{}`), true, flushed); err == nil {
+				select {
+				case <-flushed:
+				case <-time.After(150 * time.Millisecond):
+				}
+			}
+			p.finishGracefully()
+		}()
 		return nil
 	}
 

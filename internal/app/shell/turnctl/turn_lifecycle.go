@@ -375,6 +375,8 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 			outcome = "max_turns"
 		case res.Stop.Reason == session.StopReasonStalled:
 			outcome = "stalled"
+		case res.Stop.Reason == session.StopReasonInterrupted:
+			outcome = "interrupted"
 		}
 		if t.OnTurnFinished != nil {
 			t.OnTurnFinished(view.Id, outcome)

@@ -3,6 +3,7 @@
 package sessionctl
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/workspace"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -196,6 +198,47 @@ func (s *Controller) PublishSessionArchiveOrDelete(sessionID string, deleted, wa
 	}
 }
 
+func marshalSessionPathPayload(cwd string) json.RawMessage {
+	clean := strings.TrimSpace(cwd)
+	if clean == "" {
+		return nil
+	}
+	raw, err := json.Marshal(pluginapi.SessionPathPayload{CWD: clean})
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// PublishSessionWorkspaceChanged 在会话工作目录持久化提交成功后广播 session.workspace_changed 事件。
+// 仅当同一会话的规范路径真实变化时发送，避免乐观预览、失败回滚或 UI 标签切换误触发。
+func (s *Controller) PublishSessionWorkspaceChanged(sessionID, prevCWD, newCWD string) {
+	if s == nil || s.PublishLifecycleHook == nil {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	next := strings.TrimSpace(newCWD)
+	prev := strings.TrimSpace(prevCWD)
+	if sid == "" || next == "" {
+		return
+	}
+	if prev != "" && workspace.SameFilePath(workspace.Canonical(prev), workspace.Canonical(next)) {
+		return
+	}
+	raw, err := json.Marshal(pluginapi.SessionWorkspaceChangedPayload{
+		PreviousCWD: prev,
+		CWD:         next,
+	})
+	if err != nil {
+		return
+	}
+	s.PublishLifecycleHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionWorkspaceChanged,
+		SessionID: sid,
+		Payload:   raw,
+	})
+}
+
 // PublishSessionOpened 发布会话打开事件、按 TTL 触发工作树探测并通知外部订阅方（须在 UI 主线程调用）。
 func (s *Controller) PublishSessionOpened(sessionID string) {
 	if s == nil || s.App == nil {
@@ -206,7 +249,11 @@ func (s *Controller) PublishSessionOpened(sessionID string) {
 		return
 	}
 	if s.PublishLifecycleHook != nil {
-		s.PublishLifecycleHook(pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, SessionID: sid})
+		s.PublishLifecycleHook(pluginapi.HookEvent{
+			Name:      pluginapi.EventSessionOpened,
+			SessionID: sid,
+			Payload:   marshalSessionPathPayload(s.App.SessionCWD(sid)),
+		})
 	}
 	s.OnWorktreeSessionOpened(sid)
 }
@@ -237,7 +284,15 @@ func (s *Controller) PublishSessionArchived(sessionID, projectID, cwd string, ar
 	}
 	if archived {
 		if s.PublishLifecycleHook != nil {
-			s.PublishLifecycleHook(pluginapi.HookEvent{Name: pluginapi.EventSessionArchived, SessionID: sid})
+			snapCWD := strings.TrimSpace(cwd)
+			if snapCWD == "" {
+				snapCWD = s.App.SessionCWD(sid)
+			}
+			s.PublishLifecycleHook(pluginapi.HookEvent{
+				Name:      pluginapi.EventSessionArchived,
+				SessionID: sid,
+				Payload:   marshalSessionPathPayload(snapCWD),
+			})
 		}
 	} else if s.PublishObservation != nil {
 		// 恢复归档不触发 session.archived 清理钩子，仅以 archived=false 通知观察流与工作树恢复器。
@@ -259,8 +314,14 @@ func (s *Controller) PublishSessionDeleted(sessionID string) {
 	if sid == "" {
 		return
 	}
+	// 在工作树清理与会话内存快照移除前捕获目录快照，供具备 sessions.read 能力的订阅者完成 SessionEnd 收尾。
+	snapCWD := s.App.SessionCWD(sid)
 	if s.PublishLifecycleHook != nil {
-		s.PublishLifecycleHook(pluginapi.HookEvent{Name: pluginapi.EventSessionDeleted, SessionID: sid})
+		s.PublishLifecycleHook(pluginapi.HookEvent{
+			Name:      pluginapi.EventSessionDeleted,
+			SessionID: sid,
+			Payload:   marshalSessionPathPayload(snapCWD),
+		})
 	}
 	s.OnWorktreeSessionDeleted(sid)
 	if s.OnSessionDeletedNotify != nil {

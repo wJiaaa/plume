@@ -116,15 +116,16 @@ func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, 
 		askTitle = locales.ToolAskBashEscalateTitle()
 	}
 	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-		ToolName:    toolName,
-		Title:       askTitle,
-		Summary:     label,
-		Reason:      dec.Reason,
-		Detail:      command,
-		Subject:     dec.Subject,
-		Plugin:      dec.Plugin,
-		AllowAlways: dec.AllowAlways,
-		Rejudge:     true,
+		ToolName:     toolName,
+		Title:        askTitle,
+		Summary:      label,
+		Reason:       dec.Reason,
+		Detail:       command,
+		Subject:      dec.Subject,
+		Plugin:       dec.Plugin,
+		AllowAlways:  dec.AllowAlways,
+		MustAskHuman: dec.MustAskHuman,
+		Rejudge:      true,
 	})
 	if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
 		return sandbox.Policy{}, nil, true

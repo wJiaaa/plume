@@ -80,8 +80,9 @@ func (a *app) wireSidebarHosts() {
 			}
 			panelgit.OpenGitPanel(s, &a.panels.git)
 		},
-		SyncOpenPanelsWorkspace: syncOpenPanels,
-		OnWorkspaceMutated:      a.sessions.NotifyWorkspaceMutated,
+		SyncOpenPanelsWorkspace:     syncOpenPanels,
+		OnWorkspaceMutated:          a.sessions.NotifyWorkspaceMutated,
+		OnSessionWorkspaceCommitted: a.sessions.PublishSessionWorkspaceChanged,
 	}
 	a.sidebar.rail = sidebarrail.Host{
 		Projects:                      &a.sidebar.projects,

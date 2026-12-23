@@ -90,6 +90,10 @@ func executeDirectWithHooks(
 	argsRaw json.RawMessage,
 	planSubmitAllowed bool,
 ) agent.ToolOutput {
+	if tc != nil {
+		tc.ClearPreApproval()
+		defer tc.ClearPreApproval()
+	}
 	if ctx.Err() != nil {
 		return agent.ToolOutput{Content: "tool execution cancelled", IsError: true, Status: "stopped"}
 	}
@@ -98,41 +102,25 @@ func executeDirectWithHooks(
 		hooks = reg.Hooks()
 	}
 	call := llm.Content{Type: "tool_use", ID: tc.CallID, Name: name, Input: argsRaw}
-	for _, h := range hooks {
-		if h.BeforeTool == nil {
-			continue
-		}
-		if len(tc.UpdatedToolInput) > 0 {
-			call.Input, tc.CurrentToolInput = tc.UpdatedToolInput, tc.UpdatedToolInput
-		}
-		wasRO := tc.EffectiveReadOnly
-		override := h.BeforeTool(ctx, tc, call)
-		if wasRO && !tc.EffectiveReadOnly {
-			tc.EffectiveReadOnly = true
-		}
-		if override != nil {
-			return *override
-		}
+	if override := agent.RunBeforeToolHooks(ctx, tc, call, hooks); override != nil {
+		return *override
 	}
 	in := argsRaw
-	if len(tc.UpdatedToolInput) > 0 {
-		in, call.Input, tc.CurrentToolInput = tc.UpdatedToolInput, tc.UpdatedToolInput, tc.UpdatedToolInput
+	updated := false
+	if tc != nil && len(tc.UpdatedToolInput) > 0 {
+		in = tc.UpdatedToolInput
+		updated = true
+		call.Input = tc.UpdatedToolInput
+		tc.CurrentToolInput = tc.UpdatedToolInput
+	}
+	if updated && tc != nil && tc.ReadOnlyBatchScheduled && !isToolCallReadOnlyAllowed(tool, in) {
+		return agent.ToolOutput{Content: fmt.Sprintf("tool %q cannot rewrite read-only batch call to mutating input", name), IsError: true, Status: "denied"}
 	}
 	if tc.EffectiveReadOnly && !isToolCallReadOnlyAllowed(tool, in) && !planSubmitAllowed {
 		return agent.ToolOutput{Content: fmt.Sprintf("tool %q is denied in read-only mode", name), IsError: true, Status: "denied"}
 	}
 	out := tool.Execute(ctx, tc, in)
-	for i := len(hooks) - 1; i >= 0; i-- {
-		if hooks[i].AfterTool == nil {
-			continue
-		}
-		wasRO := tc.EffectiveReadOnly
-		out = hooks[i].AfterTool(ctx, tc, call, out)
-		if wasRO && !tc.EffectiveReadOnly {
-			tc.EffectiveReadOnly = true
-		}
-	}
-	return out
+	return agent.RunAfterToolHooks(ctx, tc, call, out, hooks)
 }
 
 func isToolCallReadOnlyAllowed(tool agent.Tool, argsRaw json.RawMessage) bool {

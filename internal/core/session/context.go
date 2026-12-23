@@ -204,6 +204,67 @@ func (s *Store) SetTurnStop(ctx context.Context, sessionID string, stop *TurnSto
 	})
 }
 
+// PeekRecoveredStopFailures 以只读方式查询尚未确认投递的重启恢复中断记录，不清除数据库状态。
+func (s *Store) PeekRecoveredStopFailures(ctx context.Context) ([]RecoveredStopFailure, error) {
+	if s == nil || s.eng == nil {
+		return nil, nil
+	}
+	var pending []RecoveredStopFailure
+	err := s.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
+		rows, err := ro.Query(ctx, `SELECT id, context FROM sessions WHERE context LIKE '%"pendingStopFailure"%'`)
+		if err != nil {
+			return err
+		}
+		for _, raw := range rows.Values {
+			row := sqlitedb.RowOf(raw)
+			rec := parseContextRecord(row.String(1))
+			if rec.PendingStopFailure == nil {
+				continue
+			}
+			failure := *rec.PendingStopFailure
+			failure.SessionID = row.String(0)
+			pending = append(pending, failure)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return pending, nil
+}
+
+// ClearRecoveredStopFailure 仅在 sessionID 与 turnID 匹配当前待恢复记录时将其清除，
+// 供启动期确认外部订阅者接收后再提交清理，避免误清更新回合或因启动竞态丢事件。
+func (s *Store) ClearRecoveredStopFailure(ctx context.Context, sessionID, turnID string) error {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, "SELECT context FROM sessions WHERE id = ?", sessionID)
+		if err != nil || len(rows.Values) == 0 {
+			return err
+		}
+		rec := parseContextRecord(sqlitedb.RowOf(rows.Values[0]).String(0))
+		if rec.PendingStopFailure == nil {
+			return nil
+		}
+		if strings.TrimSpace(rec.PendingStopFailure.TurnID) != strings.TrimSpace(turnID) {
+			return nil
+		}
+		rec.PendingStopFailure = nil
+		if rec.IsEmpty() {
+			_, err = rw.Execute(ctx, "UPDATE sessions SET context = NULL WHERE id = ?", sessionID)
+			return err
+		}
+		body, err := json.Marshal(rec)
+		if err != nil {
+			return err
+		}
+		_, err = rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", string(body), sessionID)
+		return err
+	})
+}
+
 // TakeRecoveredStopFailures 在单写事务中认领并清除重启恢复通知，防止再次启动或重复绑定时重新派发。
 func (s *Store) TakeRecoveredStopFailures(ctx context.Context) ([]RecoveredStopFailure, error) {
 	if s == nil || s.eng == nil {

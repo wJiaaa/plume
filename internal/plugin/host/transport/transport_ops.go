@@ -76,7 +76,14 @@ func (t *HostTransport) Intercept(ctx context.Context, req pluginapi.HookInterce
 	if _, err := pluginapi.DecodeHookInterceptRequest(raw); err != nil {
 		return pluginapi.HookInterceptResponse{}, err
 	}
-	budget := EffectiveBudgetMs(ctx, defaultSyncHookBudgetMs)
+	// 若调用方已赋予显式 deadline，允许放宽至 v2.10 拦截上限 65000ms；无 deadline 时维持 2s 兜底上限。
+	capMs := defaultSyncHookBudgetMs
+	if ctx != nil {
+		if _, hasDeadline := ctx.Deadline(); hasDeadline {
+			capMs = pluginapi.MaxInterceptorTimeoutMs
+		}
+	}
+	budget := EffectiveBudgetMs(ctx, capMs)
 	if budget <= 0 {
 		return pluginapi.HookInterceptResponse{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "hook.intercept deadline exceeded")
 	}

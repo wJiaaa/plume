@@ -127,15 +127,16 @@ func (t *lspTool) Execute(ctx context.Context, tc *agent.ToolContext, input json
 					title = "允许 LSP 重命名修改文件"
 				}
 				reqApproval := agent.ApprovalRequest{
-					ToolName:    "lsp",
-					Title:       title,
-					Summary:     p.DisplayPath,
-					Reason:      p.Reason,
-					Detail:      p.Path,
-					Subject:     p.Subject,
-					Plugin:      p.Plugin,
-					ToolInput:   inputCopy,
-					AllowAlways: p.AllowAlways,
+					ToolName:     "lsp",
+					Title:        title,
+					Summary:      p.DisplayPath,
+					Reason:       p.Reason,
+					Detail:       p.Path,
+					Subject:      p.Subject,
+					Plugin:       p.Plugin,
+					ToolInput:    inputCopy,
+					AllowAlways:  p.AllowAlways,
+					MustAskHuman: !p.AllowAlways,
 				}
 				if p.Write {
 					reqApproval.DiffPath = p.Path

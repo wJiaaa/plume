@@ -141,14 +141,40 @@ func (h *Host) CallToolWithContext(
 }
 
 // Intercept 在同步钩子通道向指定插件发送分阶段洋葱拦截请求（hook.intercept）。
+// 若清单为该拦截器声明了合法 TimeoutMs，则采用该预算（兼容 PhaseBoth 覆盖 Before/After），否则沿用既有默认预算。
 func (h *Host) Intercept(ctx context.Context, pluginID string, req pluginapi.HookInterceptRequest) (pluginapi.HookInterceptResponse, error) {
-	budgetMs := defaultInterceptTimeoutMs
-	if req.Hook == pluginapi.InterceptPromptSubmit {
-		budgetMs = defaultPromptSubTimeoutMs
-	}
+	budgetMs := h.resolveInterceptorTimeoutMs(pluginID, req.Hook, req.Phase)
 	return dispatchChannelRPC(h, ctx, pluginID, slotHook, budgetMs, "ic", func(c context.Context, inst *runningInstance) (pluginapi.HookInterceptResponse, error) {
 		return inst.transport.Intercept(c, req)
 	})
+}
+
+func (h *Host) resolveInterceptorTimeoutMs(pluginID string, hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase) int {
+	fallback := defaultInterceptTimeoutMs
+	if hook == pluginapi.InterceptPromptSubmit {
+		fallback = defaultPromptSubTimeoutMs
+	}
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
+		return fallback
+	}
+	ep.mu.Lock()
+	var decls []pluginapi.InterceptorDecl
+	if ep.activeInst != nil {
+		decls = ep.activeInst.manifest.Interceptors
+	} else if ep.current != nil {
+		decls = ep.current.Manifest.Interceptors
+	}
+	ep.mu.Unlock()
+	for _, d := range decls {
+		if d.Hook != hook || d.TimeoutMs <= 0 {
+			continue
+		}
+		if d.Phase == phase || (d.Phase == pluginapi.PhaseBoth && (phase == pluginapi.PhaseBefore || phase == pluginapi.PhaseAfter)) {
+			return min(d.TimeoutMs, pluginapi.MaxInterceptorTimeoutMs)
+		}
+	}
+	return fallback
 }
 
 // ListCommands 在同步钩子通道查询指定插件动态注册的命令列表（command.list）。
@@ -261,6 +287,24 @@ func (h *Host) HasEventSubscribers(ev pluginapi.EventHook) bool {
 	return false
 }
 
+func eventRequiresSessionsRead(ev pluginapi.EventHook) bool {
+	return ev == pluginapi.EventSessionWorkspaceChanged || ev == pluginapi.EventTurnRecovered
+}
+
+func eventCarriesPathSnapshot(ev pluginapi.EventHook) bool {
+	return ev == pluginapi.EventSessionOpened || ev == pluginapi.EventSessionArchived || ev == pluginapi.EventSessionDeleted
+}
+
+func externalHasCapLocked(ep *externalPlugin, cap pluginapi.Capability) bool {
+	if ep.current == nil || !hasCapabilityGrant(ep.current.Manifest.Capabilities, cap) {
+		return false
+	}
+	if ep.activeInst != nil && !hasCapabilityGrant(ep.activeInst.manifest.Capabilities, cap) {
+		return false
+	}
+	return true
+}
+
 func canReceiveHookEventLocked(ep *externalPlugin, ev pluginapi.EventHook) bool {
 	if ep.current == nil || ep.current.Disabled() || ep.userDisabled || ep.waitingDeps {
 		return false
@@ -268,13 +312,11 @@ func canReceiveHookEventLocked(ep *externalPlugin, ev pluginapi.EventHook) bool 
 	if _, subscribed := ep.events[ev]; !subscribed {
 		return false
 	}
-	if ev == pluginapi.EventTelemetry {
-		if !hasCapabilityGrant(ep.current.Manifest.Capabilities, pluginapi.CapTelemetryObserve) {
-			return false
-		}
-		if ep.activeInst != nil && !hasCapabilityGrant(ep.activeInst.manifest.Capabilities, pluginapi.CapTelemetryObserve) {
-			return false
-		}
+	if ev == pluginapi.EventTelemetry && !externalHasCapLocked(ep, pluginapi.CapTelemetryObserve) {
+		return false
+	}
+	if eventRequiresSessionsRead(ev) && !externalHasCapLocked(ep, pluginapi.CapSessionsRead) {
+		return false
 	}
 	return true
 }
@@ -304,14 +346,23 @@ func (h *Host) emitWithOwner(ctx context.Context, ev pluginapi.HookEvent, ownerP
 		h.mu.RUnlock()
 		return
 	}
-	var readyInsts []*runningInstance
+	type readyDelivery struct {
+		inst *runningInstance
+		ev   pluginapi.HookEvent
+	}
+	var readyInsts []readyDelivery
 	ownerDelivered := false
 	ownerShouldWake := false
+	stripPath := eventCarriesPathSnapshot(ev.Name) && len(ev.Payload) > 0
 	for _, ep := range h.externals {
 		ep.mu.Lock()
 		subscribed := canReceiveHookEventLocked(ep, ev.Name)
 		if subscribed && ep.state == StateReady && ep.activeInst != nil {
-			readyInsts = append(readyInsts, ep.activeInst)
+			outEv := ev
+			if stripPath && !externalHasCapLocked(ep, pluginapi.CapSessionsRead) {
+				outEv.Payload = nil
+			}
+			readyInsts = append(readyInsts, readyDelivery{inst: ep.activeInst, ev: outEv})
 			if ownerPluginID != "" && ep.id == ownerPluginID {
 				ownerDelivered = true
 			}
@@ -322,8 +373,8 @@ func (h *Host) emitWithOwner(ctx context.Context, ev pluginapi.HookEvent, ownerP
 	}
 	h.mu.RUnlock()
 
-	for _, inst := range readyInsts {
-		if !inst.enqueueHook(ev) {
+	for _, target := range readyInsts {
+		if !target.inst.enqueueHook(target.ev) {
 			h.droppedHooks.Add(1)
 		}
 	}
@@ -354,14 +405,20 @@ func (h *Host) DeliverHookEvent(ctx context.Context, pluginID string, ev plugina
 		return cerr
 	}
 	_, subscribed := ep.events[ev.Name]
-	hasTelemetryCap := ev.Name != pluginapi.EventTelemetry ||
-		(ep.current != nil && hasCapabilityGrant(ep.current.Manifest.Capabilities, pluginapi.CapTelemetryObserve))
+	hasTelemetryCap := ev.Name != pluginapi.EventTelemetry || externalHasCapLocked(ep, pluginapi.CapTelemetryObserve)
+	hasSessionsCap := externalHasCapLocked(ep, pluginapi.CapSessionsRead)
 	ep.mu.Unlock()
 	if !subscribed {
 		return pluginapi.NewError(pluginapi.CodeNotFound, fmt.Sprintf("plugin %q does not subscribe to event %q", pluginID, ev.Name))
 	}
 	if !hasTelemetryCap {
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("plugin %q lacks capability %q", pluginID, pluginapi.CapTelemetryObserve))
+	}
+	if eventRequiresSessionsRead(ev.Name) && !hasSessionsCap {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("plugin %q lacks capability %q", pluginID, pluginapi.CapSessionsRead))
+	}
+	if eventCarriesPathSnapshot(ev.Name) && len(ev.Payload) > 0 && !hasSessionsCap {
+		ev.Payload = nil
 	}
 	_, callErr := dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, 30000, "hook", func(c context.Context, inst *runningInstance) (struct{}, error) {
 		return struct{}{}, inst.transport.InvokeHookEvent(c, ev)
@@ -425,11 +482,22 @@ func dispatchChannelRPC[T any](
 		}
 		release = inst.releaseTool
 	case slotHook:
-		if err := inst.acquireHook(callCtx); err != nil {
+		// 将等槽排队预算与单次 RPC 执行预算物理隔离：先以独立 queueCtx 等槽，拿到槽位后再基于外层 ctx
+		// 重建满额 rpcCtx 执行本次调用，防止前序排队耗时挤压本次 RPC 并误触发熔断强杀。
+		queueCtx, qCancel := context.WithTimeout(ctx, time.Duration(budgetMs)*time.Millisecond)
+		qErr := inst.acquireHook(queueCtx)
+		qCancel()
+		if qErr != nil {
 			ep.finishNeutralProbe(isProbe)
-			return zero, err
+			if ctx.Err() == nil && errors.Is(queueCtx.Err(), context.DeadlineExceeded) {
+				return zero, pluginapi.NewError(pluginapi.CodeBusy, "plugin sync hook concurrency limit reached")
+			}
+			return zero, qErr
 		}
 		release = inst.releaseHook
+		var rpcCancel context.CancelFunc
+		callCtx, rpcCancel = context.WithTimeout(ctx, time.Duration(budgetMs)*time.Millisecond)
+		defer rpcCancel()
 	case slotUIEvent:
 		if err := inst.acquireUIEvent(callCtx); err != nil {
 			ep.finishNeutralProbe(isProbe)

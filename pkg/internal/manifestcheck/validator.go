@@ -6,6 +6,7 @@ import "encoding/json"
 // Validator 在单次 Manifest 校验期间持有多段去重集合并锁存首个错误（非并发安全，单次校验即用即弃）。
 type Validator struct {
 	err           error
+	apiMaxMinor   uint16
 	uiAssets      map[string]struct{}
 	uiAssetsBytes int64
 	injSet        map[string]struct{}
@@ -54,8 +55,9 @@ func (v *Validator) check(err error) {
 // Check 锁存外部校验函数返回的错误。
 func (v *Validator) Check(err error) { v.check(err) }
 
-// Header 校验清单头部字段。
+// Header 校验清单头部字段并记录协商上限次版本供后续特性门控复用。
 func (v *Validator) Header(manifestVersion int, id, version, displayName, description string, apiMajor, apiMinMinor, apiMaxMinor uint16) {
+	v.apiMaxMinor = apiMaxMinor
 	if v.err == nil {
 		v.check(ValidateHeader(manifestVersion, id, version, displayName, description, apiMajor, apiMinMinor, apiMaxMinor))
 	}
@@ -99,10 +101,10 @@ func (v *Validator) ProvidedService(name, version, desc string) {
 	}
 }
 
-// EventHook 校验单条异步事件钩子名与去重。
+// EventHook 校验单条异步事件钩子名、版本门控与去重。
 func (v *Validator) EventHook(name string, valid bool) {
 	if v.err == nil {
-		v.check(CheckEventHook(name, valid, v.events))
+		v.check(CheckEventHook(name, valid, v.apiMaxMinor, v.events))
 	}
 }
 
@@ -113,10 +115,10 @@ func (v *Validator) CheckEventCapabilities() {
 	}
 }
 
-// Interceptor 校验单条同步拦截器声明。
-func (v *Validator) Interceptor(hook, phase string, validHook, validPhase bool, order int) {
+// Interceptor 校验单条同步拦截器声明及可选超时预算。
+func (v *Validator) Interceptor(hook, phase string, validHook, validPhase bool, order, timeoutMs int) {
 	if v.err == nil {
-		v.check(CheckInterceptor(hook, phase, validHook, validPhase, order, v.interceptors))
+		v.check(CheckInterceptor(hook, phase, validHook, validPhase, order, timeoutMs, v.apiMaxMinor, v.interceptors))
 	}
 }
 
