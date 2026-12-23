@@ -189,10 +189,21 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 	pillSlot := func(key string, show func() bool, padFn func() s.Edges) {
 		ui.Show(func() bool {
 			a.watchDomains(kit.DomainOverlays)
-			return show() && deskupdater.HasHeaderUpdatePill(&a.App)
+			return show() && (deskupdater.HasHeaderUpdatePill(&a.App) || vs.pillWidthAnim.Get() > 0.5 || vs.pillPresenceAnim.Get() > 0.01)
 		}, func() {
-			ui.Row().Key(key).Style(s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(padFn)).DragWindow().Children(func() {
-				deskupdater.BuildHeaderUpdatePill(&a.App, &a.desktop.updater, 0)
+			ui.Row().Key(key).Style(s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(func() s.Edges {
+				p := max(float32(0), min(float32(1), vs.pillPresenceAnim.Get()))
+				e := padFn()
+				return s.Pad(e.Top, e.Right*p, e.Bottom, e.Left*p)
+			})).DragWindow().Children(func() {
+				deskupdater.BuildHeaderUpdatePillWithLayout(&a.App, &a.desktop.updater, deskupdater.HeaderUpdatePillLayoutSpec{
+					Width: func() float32 { return vs.pillWidthAnim.Get() },
+					ContentAlpha: func() float32 {
+						p := vs.pillPresenceAnim.Get()
+						w := vs.pillWidthAnim.Get()
+						return max(float32(0), min(float32(1), p*min(float32(1), w/24)))
+					},
+				})
 			})
 		})
 	}

@@ -180,5 +180,193 @@ func TestSidebarToggleTitleAndTabMonotonic(t *testing.T) {
 	}
 	assertMonotonicSeries(t, "面板最大化-收起侧栏-加号", collect("max-collapse", readTabPlus, false), 0.05)
 	assertMonotonicSeries(t, "面板最大化-展开侧栏-加号", collect("max-expand", readTabPlus, false), 0.05)
-	_ = state.UpdateState{}
+}
+
+func assertMaxStepRatio(t *testing.T, label string, xs []float32, maxRatio float32, minSpan float32) {
+	t.Helper()
+	if len(xs) < 2 {
+		return
+	}
+	lo, hi := xs[0], xs[0]
+	for _, x := range xs[1:] {
+		lo, hi = min(lo, x), max(hi, x)
+	}
+	span := hi - lo
+	if span < minSpan {
+		return
+	}
+	for i := 1; i < len(xs); i++ {
+		step := float32(math.Abs(float64(xs[i] - xs[i-1])))
+		if step > span*maxRatio+0.5 {
+			t.Errorf("%s 第 %d 帧跳变过大: prev=%.2f cur=%.2f step=%.2f span=%.2f (%.0f%%)", label, i, xs[i-1], xs[i], step, span, step/span*100)
+		}
+	}
+}
+
+func findUpdatePillBounds(tt *ui.Tester) (ui.Rect, bool) {
+	for _, in := range tt.AccessAll() {
+		if in.Role != ui.RoleButton || in.Bounds.Y >= kit.MainToolbarHeight-0.5 || in.Bounds.W <= 0.5 {
+			continue
+		}
+		n := in.Name
+		if len(n) > 0 && (hasPrefixAny(n, "更新 v", "下载中", "已暂停") || n == "重启后更新" || n == "更新失败") {
+			return in.UnclippedBounds, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
+func hasPrefixAny(s string, prefixes ...string) bool {
+	for _, p := range prefixes {
+		if len(s) >= len(p) && s[:len(p)] == p {
+			return true
+		}
+	}
+	return false
+}
+
+func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
+	m := locales.In("zh-Hans")
+	h := newHarness(t)
+	h.app.platformOS = "darwin"
+	h.app.Prefs.ReduceMotion = "off"
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
+	h.tester.Resize(1240, 760)
+	now := time.Now().UnixMilli()
+	s1 := seedTestSession(t, h, "更新按钮过渡验证", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查更新按钮"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "好的。"}}, Timestamp: now - 1000},
+	})
+	h.app.sessions.OpenSession(s1.ID)
+	h.notifyAll()
+	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
+	h.app.SidebarOpen = true
+	h.setPanelOpen(false)
+	h.app.HostRuntime.Upd = state.UpdateState{}
+	h.app.Signals.Notify(kit.DomainOverlays)
+	h.settle()
+
+	stepUpd := func(label string, u state.UpdateState, capture bool) (envXs, pillXs []float32) {
+		var shots []image.Image
+		rec := func(i int) {
+			if r, ok := h.tester.AccessByRole(ui.RoleButton, m.EnvToggleLabel()); ok {
+				envXs = append(envXs, r.UnclippedBounds.X)
+			}
+			if r, ok := findUpdatePillBounds(h.tester); ok {
+				pillXs = append(pillXs, r.X)
+			}
+			if capture && (i == 0 || i == 2 || i == 5 || i == 8 || i == 12 || i == 20) {
+				shots = append(shots, cropTopStrip(h.tester.Image(), 56))
+			}
+		}
+		rec(0)
+		h.app.HostRuntime.Upd = u
+		h.app.Signals.Notify(kit.DomainOverlays)
+		pumpHarnessUpdates(h)
+		h.tester.Frame()
+		rec(1)
+		for i := 2; i <= 25; i++ {
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			rec(i)
+		}
+		pumpHarnessUpdates(h)
+		h.settle()
+		rec(26)
+		if capture {
+			saveMotionStrip(t, "1.2-pill-"+label+".png", shots)
+		}
+		return envXs, pillXs
+	}
+
+	avail := state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	envAppear, pillAppear := stepUpd("appear", avail, true)
+	assertMaxStepRatio(t, "更新出现-环境", envAppear, 0.24, 10)
+	assertMaxStepRatio(t, "更新出现-胶囊", pillAppear, 0.24, 10)
+
+	dl := avail
+	dl.Status, dl.Total, dl.Downloaded = state.UpdateDownloading, 100<<20, 1<<20
+	envDL, pillDL := stepUpd("to-downloading", dl, true)
+	assertMaxStepRatio(t, "变下载中-环境", envDL, 0.24, 4)
+	assertMaxStepRatio(t, "变下载中-胶囊", pillDL, 0.24, 4)
+
+	baseRect, ok := findUpdatePillBounds(h.tester)
+	if !ok {
+		t.Fatal("下载中找不到更新胶囊")
+	}
+	for pct := 1; pct <= 100; pct += 7 {
+		d := dl
+		d.Downloaded = int64(pct) << 20
+		h.app.HostRuntime.Upd = d
+		h.app.Signals.Notify(kit.DomainOverlays)
+		pumpHarnessUpdates(h)
+		h.tester.Frame()
+		r, ok := findUpdatePillBounds(h.tester)
+		if !ok {
+			t.Fatalf("进度 %d%% 找不到更新胶囊", pct)
+		}
+		if math.Abs(float64(r.X-baseRect.X)) > 0.5 || math.Abs(float64((r.X+r.W)-(baseRect.X+baseRect.W))) > 0.5 {
+			t.Fatalf("进度 %d%% 胶囊左右边发生移动: base=[%.2f,%.2f] got=[%.2f,%.2f]", pct, baseRect.X, baseRect.X+baseRect.W, r.X, r.X+r.W)
+		}
+	}
+	d100 := dl
+	d100.Downloaded = 100 << 20
+	h.app.HostRuntime.Upd = d100
+	h.app.Signals.Notify(kit.DomainOverlays)
+	pumpHarnessUpdates(h)
+	h.tester.Frame()
+	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.X-baseRect.X)) > 0.5 || math.Abs(float64(r.W-baseRect.W)) > 0.5 {
+		t.Fatalf("进度 100%% 胶囊左右边发生移动: base=%+v got=%+v", baseRect, r)
+	}
+
+	rd := avail
+	rd.Status = state.UpdateReady
+	envReady, pillReady := stepUpd("to-ready", rd, true)
+	assertMaxStepRatio(t, "变重启-环境", envReady, 0.24, 4)
+	assertMaxStepRatio(t, "变重启-胶囊", pillReady, 0.24, 4)
+
+	envDisappear, _ := stepUpd("disappear", state.UpdateState{}, true)
+	assertMaxStepRatio(t, "更新消失-环境", envDisappear, 0.24, 10)
+
+	// 切换页面和开合面板时不得重播更新按钮宽度过渡。
+	h.app.HostRuntime.Upd = avail
+	h.app.Signals.Notify(kit.DomainOverlays)
+	h.settle()
+	steadyRect, ok := findUpdatePillBounds(h.tester)
+	if !ok {
+		t.Fatal("稳态找不到更新胶囊")
+	}
+	h.app.sessions.OpenSession("")
+	h.notifyAll()
+	pumpHarnessUpdates(h)
+	h.tester.Frame()
+	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.W-steadyRect.W)) > 0.5 {
+		t.Fatalf("切页时更新胶囊不应重播过渡: steady=%+v got=%+v ok=%v", steadyRect, r, ok)
+	}
+	h.setPanelOpen(true)
+	pumpHarnessUpdates(h)
+	h.tester.Frame()
+	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.W-steadyRect.W)) > 0.5 {
+		t.Fatalf("开面板时更新胶囊不应重播过渡: steady=%+v got=%+v ok=%v", steadyRect, r, ok)
+	}
+	h.setPanelOpen(false)
+	h.settle()
+
+	// 关闭动效时更新按钮出现、消失直接到位。
+	h.app.Prefs.ReduceMotion = "on"
+	h.app.HostRuntime.Upd = state.UpdateState{}
+	h.app.Signals.Notify(kit.DomainOverlays)
+	pumpHarnessUpdates(h)
+	h.tester.Frame()
+	if _, ok := findUpdatePillBounds(h.tester); ok {
+		t.Fatal("关闭动效时更新胶囊消失应直接到位")
+	}
+	h.app.HostRuntime.Upd = avail
+	h.app.Signals.Notify(kit.DomainOverlays)
+	pumpHarnessUpdates(h)
+	h.tester.Frame()
+	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.W-steadyRect.W)) > 0.5 {
+		t.Fatalf("关闭动效时更新胶囊出现应直接到位: steady=%+v got=%+v ok=%v", steadyRect, r, ok)
+	}
 }

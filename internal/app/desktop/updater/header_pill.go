@@ -21,7 +21,58 @@ const (
 	headerUpdatePillHeight   float32 = 24
 	headerPopoverReopenGuard         = 150 * time.Millisecond
 	headerPillMaxWidth       float32 = 180
+	// headerPillChromeW = 左右内边距 9*2 + 左右边框 1*2 + 图标 12 + 图文间距 5。
+	headerPillChromeW float32 = 37
 )
+
+func measurePillTextWidth(label string, c *ui.Context) float32 {
+	var fam, lang string
+	if c != nil {
+		fam = c.Theme().Font
+		lang = c.Locale()
+	}
+	font := ui.Font{Family: fam, Size: theme.FontCaption, Weight: int(theme.WeightMedium), Lang: lang}
+	var width float32
+	for _, glyph := range ui.Shape(label, font) {
+		width = max(width, glyph.X+glyph.Advance)
+	}
+	return width
+}
+
+func headerUpdatePillMetrics(a *state.App, c *ui.Context) (pillW, textW float32) {
+	if a == nil {
+		return 0, 0
+	}
+	var loc string
+	if c != nil {
+		loc = c.Locale()
+	}
+	m := locales.In(loc)
+	u := a.HostRuntime.Upd
+	var rawW float32
+	switch u.Status {
+	case state.UpdateDownloading:
+		rawW = max(
+			measurePillTextWidth(m.UpdaterHeaderDownloading(100), c),
+			measurePillTextWidth(m.UpdaterHeaderDownloading(88), c),
+		)
+	case state.UpdatePaused:
+		rawW = max(
+			measurePillTextWidth(m.UpdaterHeaderPaused(100), c),
+			measurePillTextWidth(m.UpdaterHeaderPaused(88), c),
+		)
+	case state.UpdateReady:
+		rawW = measurePillTextWidth(m.UpdaterHeaderReady(), c)
+	case state.UpdateError:
+		rawW = measurePillTextWidth(m.UpdaterHeaderError(), c)
+	default:
+		rawW = measurePillTextWidth(m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(u.Version), "v")), c)
+	}
+	// 上取整并留 2px 整形余量，确保 tnum/子像素取整下文案永不换行或被右缘裁切。
+	textW = float32(math.Ceil(float64(rawW))) + 2
+	pillW = min(headerPillMaxWidth, headerPillChromeW+textW)
+	return pillW, max(float32(0), pillW-headerPillChromeW)
+}
 
 func (a *view) onHeaderUpdatePillClick() {
 	u := &a.app.HostRuntime.Upd
@@ -47,11 +98,13 @@ func (a *view) buildHeaderUpdatePillInline(rightMargin float32) {
 		a.app.Signals.Watch(kit.DomainOverlays)
 		return a.hasHeaderUpdatePill()
 	}, func() {
-		var extra []s.Attr
+		var spec HeaderUpdatePillLayoutSpec
 		if rightMargin > 0 {
-			extra = append(extra, s.Margin(0, rightMargin, 0, 0))
+			spec.OnHandle = nil
+			a.buildHeaderUpdatePillCore(spec, s.Margin(0, rightMargin, 0, 0))
+			return
 		}
-		a.buildHeaderUpdatePillCore(extra...)
+		a.buildHeaderUpdatePillCore(spec)
 	})
 }
 
@@ -86,7 +139,7 @@ func headerPillTone(cur theme.Palette, st state.UpdateStatus) (fg, bg, hoverBg, 
 	return
 }
 
-func (a *view) buildHeaderUpdatePillCore(hostAttrs ...s.Attr) {
+func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAttrs ...s.Attr) {
 	c := ui.Current()
 	r := theme.Reader()
 	localeFn := func() string {
@@ -156,11 +209,39 @@ func (a *view) buildHeaderUpdatePillCore(hostAttrs ...s.Attr) {
 		}
 	}
 
+	metricsMemo := ui.NewMemo(func() [2]float32 {
+		a.app.Signals.Watch(kit.DomainOverlays)
+		_ = localeFn()
+		pw, tw := headerUpdatePillMetrics(a.app, c)
+		return [2]float32{pw, tw}
+	})
+	readPillW := func() float32 {
+		if spec.Width != nil {
+			return max(float32(0), spec.Width())
+		}
+		return metricsMemo.Get()[0]
+	}
+	readAlpha := func() float32 {
+		if spec.ContentAlpha != nil {
+			return max(float32(0), min(float32(1), spec.ContentAlpha()))
+		}
+		return 1
+	}
+
 	styleAttrs := append([]s.Attr{
+		s.Width(func() s.Length { return s.Px(readPillW()) }),
 		s.MaxWidth(headerPillMaxWidth),
 		s.Overflow(s.Clip),
-		s.BorderWidth(1),
+		// 宽过渡压到小于默认内边距/边框时同步钳制，避免 MyGo 强制外宽大于目标槽宽而挤碰左侧按钮或切平圆角。
+		s.Padding(func() s.Edges {
+			w := readPillW()
+			return s.Pad(0, min(float32(9), w/2))
+		}),
+		s.BorderWidth(func() float32 {
+			return min(float32(1), readPillW()/2)
+		}),
 		s.Gap(5),
+		ui.LiveOpacity(readAlpha),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			fg, bg, hoverBg, border, _ := headerPillTone(cur, statusMemo.Get())
 			return s.Of(
@@ -182,7 +263,6 @@ func (a *view) buildHeaderUpdatePillCore(hostAttrs ...s.Attr) {
 		Tone:             primitive.ToneBare,
 		Radius:           primitive.RadiusPill,
 		Height:           headerUpdatePillHeight,
-		Padding:          s.Padding(0, 9),
 		Justify:          s.Center,
 		ShrinkZero:       true,
 		Expanded: func() bool {
@@ -192,7 +272,14 @@ func (a *view) buildHeaderUpdatePillCore(hostAttrs ...s.Attr) {
 		ExtraStyle: styleAttrs,
 		OnClick:    a.onHeaderUpdatePillClick,
 	})
-	btn.Ref(&a.app.HostRuntime.Upd.HeaderBtnHandle)
+	if spec.IgnoreInput != nil {
+		btn.IgnoreInput(spec.IgnoreInput)
+	}
+	if spec.OnHandle != nil {
+		spec.OnHandle(btn)
+	} else {
+		btn.Ref(&a.app.HostRuntime.Upd.HeaderBtnHandle)
+	}
 	btn.Draw(func(painter *ui.Painter, rect ui.Rect) {
 		st := statusMemo.Peek()
 		if st != state.UpdateDownloading && st != state.UpdatePaused {
@@ -240,6 +327,8 @@ func (a *view) buildHeaderUpdatePillCore(hostAttrs ...s.Attr) {
 			ui.Icon(ic).Style(s.Width(12), s.Height(12), s.NoShrink(true))
 		})
 		ui.Text(labelFn).Style(
+			s.Width(func() s.Length { return s.Px(metricsMemo.Get()[1]) }),
+			s.TextAlign(s.Center),
 			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.FontFeatures("tnum"),
 		)
 	})

@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -56,6 +57,8 @@ type shellViewState struct {
 	sidebarDragW, panelDragW         *ui.Signal[float32]
 	sidebarEdge, panelEdge           *ui.Signal[bool]
 	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
+	pillWidthAnim, pillPresenceAnim  *ui.Animated
+	pillTargetW                      ui.Reader[float32]
 	swipeNav                         *anim.SwipeNavController
 }
 
@@ -392,6 +395,37 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		}
 		firstGeomSync = false
 	})
+	type pillWatchKey struct {
+		has     bool
+		status  state.UpdateStatus
+		targetW float32
+	}
+	pillAnim := ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseInOut}
+	pillKeyMemo := ui.NewMemo(func() pillWatchKey {
+		a.watchDomains(kit.DomainOverlays)
+		_ = c.Locale()
+		has := deskupdater.HasHeaderUpdatePill(&a.App)
+		w := deskupdater.MeasureHeaderUpdatePillWidth(&a.App, c)
+		return pillWatchKey{has: has, status: a.HostRuntime.Upd.Status, targetW: w}
+	})
+	initPill := ui.Untrack(pillKeyMemo.Get)
+	pillWidthAnim := ui.NewAnimated(initPill.targetW, pillAnim)
+	pillPresenceAnim := ui.NewAnimated(boolToFloat32(initPill.has), pillAnim)
+	firstPillWatch := true
+	ui.Watch(pillKeyMemo.Get, func(cur, prev pillWatchKey) {
+		if firstPillWatch {
+			firstPillWatch = false
+			return
+		}
+		if cur == prev {
+			return
+		}
+		instant := ui.Untrack(reducedFn)
+		anim.JumpOrAnimate(pillWidthAnim, cur.targetW, pillAnim, instant)
+		anim.JumpOrAnimate(pillPresenceAnim, boolToFloat32(cur.has), pillAnim, instant)
+	})
+	pillTargetW := ui.NewMemo(func() float32 { return pillKeyMemo.Get().targetW })
+
 	return &shellViewState{
 		vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,
 		sidebarDragW: sidebarDragW, sidebarEdge: sidebarEdge, panelDragW: panelDragW, panelEdge: panelEdge,
@@ -400,6 +434,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			g := geomMemo.Get()
 			return boolToFloat32(panelEdge.Get() && !g.slide.WantMax && g.slide.MaxProgress <= 0.01 && !g.slide.SingleStacked)
 		}, anim.HoverFadeAnimation(), reducedFn),
+		pillWidthAnim: pillWidthAnim, pillPresenceAnim: pillPresenceAnim, pillTargetW: pillTargetW,
 	}
 }
 
