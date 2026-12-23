@@ -126,7 +126,7 @@ func (h *DefaultHarness) observeRetry(turn turnTraceState, step int, n llm.Retry
 	})
 }
 
-func (h *DefaultHarness) observeCompaction(ev compaction.ProgressEvent) {
+func (h *DefaultHarness) observeCompaction(turnNo int, ev compaction.ProgressEvent) {
 	obs := h.kernel.Observer()
 	if obs == nil || !obs.Enabled() {
 		return
@@ -134,6 +134,7 @@ func (h *DefaultHarness) observeCompaction(ev compaction.ProgressEvent) {
 	telemetry.RecordCompaction(obs, telemetry.CompactionInput{
 		EngineID:   DefaultHarnessID,
 		SessionID:  ev.SessionID,
+		Turn:       turnNo,
 		At:         time.Now().UnixMilli(),
 		Stage:      string(ev.Stage),
 		Via:        ev.Via,

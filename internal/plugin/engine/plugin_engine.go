@@ -157,7 +157,7 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	if k != nil {
 		extraCtx, blockReason, blocked := k.RunBeforePromptSubmit(ctx, &req, initPerm)
 		if blocked {
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, blockReason)
+			result.Stop = k.FinishTurnStop(ctx, req.SessionID, engineID, 0, session.StopReasonError, blockReason)
 			return result, nil
 		}
 		promptAppendCtx = extraCtx
@@ -306,6 +306,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	turnNo := e.emitTurnStartTelemetry(telObs, engineID, req, priorMsgs)
 	tc := BuildToolContext(ctx, turnID, store, k, e.cfg.Deps.ScratchMgr, req, effReadOnly)
 	tc.EngineID = engineID
+	tc.TurnNo = turnNo
 	if tc.Telemetry == nil {
 		tc.Telemetry = telObs
 	}

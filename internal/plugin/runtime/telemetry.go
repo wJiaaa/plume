@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -66,16 +66,29 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 	if !pluginapi.ValidTelemetrySource(src) {
 		return
 	}
-	apiEv := mapToPluginTelemetryEvent(ev, sid, src, o.rt.nextTelemetrySeq(sid))
-	raw, ok := marshalTelemetryWithinLimit(&apiEv)
-	if !ok {
+	// 先在锁外完成脱敏与超限裁剪（以最大合法 seq 占位预算），避免校验失败空耗序号或把重计算拖进会话临界区。
+	apiEv := mapToPluginTelemetryEvent(ev, sid, src, pluginapi.MaxSafeInt)
+	if !trimTelemetryWithinLimit(&apiEv) {
 		return
 	}
+	// 因为并发只读工具批可能同时上报同一会话的遥测事件，所以按会话串行化 seq 分配与 PublishLifecycle 入队，
+	// 保证大 seq 绝不抢在小 seq 之前进入转发队列。
+	st := o.rt.telemetrySeqState(sid)
+	st.mu.Lock()
+	next := st.seq + 1
+	apiEv.Seq = clampSafeInt64(next)
+	raw, err := json.Marshal(&apiEv)
+	if err != nil || len(raw) > pluginapi.MaxPayloadBytes {
+		st.mu.Unlock()
+		return
+	}
+	st.seq = next
 	o.rt.PublishLifecycle(context.Background(), pluginapi.HookEvent{
 		Name:      pluginapi.EventTelemetry,
 		SessionID: sid,
 		Payload:   raw,
 	})
+	st.mu.Unlock()
 }
 
 func (o *runtimeTelemetryObserver) RecordHookTrace(sessionID, callID, requestID string, trace telemetry.HookTrace) {
@@ -104,13 +117,18 @@ func (o *runtimeTelemetryObserver) RecordHookTrace(sessionID, callID, requestID 
 	})
 }
 
-func (rt *Runtime) nextTelemetrySeq(sessionID string) int64 {
+type sessionTelemetrySeq struct {
+	mu  sync.Mutex
+	seq int64
+}
+
+func (rt *Runtime) telemetrySeqState(sessionID string) *sessionTelemetrySeq {
 	if v, ok := rt.telemetrySeq.Load(sessionID); ok {
-		return v.(*atomic.Int64).Add(1)
+		return v.(*sessionTelemetrySeq)
 	}
-	ctr := &atomic.Int64{}
-	actual, _ := rt.telemetrySeq.LoadOrStore(sessionID, ctr)
-	return actual.(*atomic.Int64).Add(1)
+	st := &sessionTelemetrySeq{}
+	actual, _ := rt.telemetrySeq.LoadOrStore(sessionID, st)
+	return actual.(*sessionTelemetrySeq)
 }
 
 func mapToPluginTelemetryEvent(ev telemetry.Event, sid string, src pluginapi.TelemetrySource, seq int64) pluginapi.TelemetryEvent {
@@ -157,16 +175,16 @@ func mapToPluginTelemetryEvent(ev telemetry.Event, sid string, src pluginapi.Tel
 	}
 }
 
-func marshalTelemetryWithinLimit(ev *pluginapi.TelemetryEvent) (json.RawMessage, bool) {
+func trimTelemetryWithinLimit(ev *pluginapi.TelemetryEvent) bool {
 	if ev.Validate() != nil {
-		return nil, false
+		return false
 	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
-		return nil, false
+		return false
 	}
 	if len(raw) <= pluginapi.MaxPayloadBytes {
-		return raw, true
+		return true
 	}
 	// 超出 256 KiB 线协议上限时分档兜底二次裁剪大文本字段与工具名表，保证单条事件永不因体积超限被静默丢弃。
 	for _, capBytes := range []int{16 * 1024, 4 * 1024, 512, 0} {
@@ -187,10 +205,10 @@ func marshalTelemetryWithinLimit(ev *pluginapi.TelemetryEvent) (json.RawMessage,
 		}
 		raw, err = json.Marshal(ev)
 		if err == nil && len(raw) <= pluginapi.MaxPayloadBytes {
-			return raw, true
+			return true
 		}
 	}
-	return nil, false
+	return false
 }
 
 func mapTelemetryUsage(u *telemetry.UsageSnapshot) *pluginapi.TelemetryUsage {

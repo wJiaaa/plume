@@ -104,7 +104,7 @@ type Runtime struct {
 	sessionOwnerFn            func(ctx context.Context, sessionID string) string
 	mediaRefResolver          agentbridge.MediaRefResolver
 	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
-	telemetrySeq              sync.Map // sessionID(string) -> *atomic.Int64
+	telemetrySeq              sync.Map // sessionID(string) -> *sessionTelemetrySeq
 
 	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
 	toggleMu sync.Mutex

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -250,5 +251,86 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 	reborn, err := pluginapi.DecodeTelemetryEvent(readEvent())
 	if err != nil || reborn.Seq != 1 {
 		t.Fatalf("expected seq reset to 1 after session.deleted cleanup, got ev=%+v err=%v", reborn, err)
+	}
+}
+
+func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
+	ctx := context.Background()
+	rt := NewWithConfig(pluginhost.Config{DataDir: t.TempDir()}, nil)
+	defer func() { _ = rt.Close(ctx) }()
+
+	const workers = 8
+	const perWorker = 4
+	const total = workers * perWorker
+
+	hookCh := make(chan pluginapi.HookEvent, total+8)
+	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.trace-conc",
+			Version:         "1.0.0",
+			DisplayName:     "Trace Concurrent",
+			API:             pluginapi.V2_9Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapTelemetryObserve, Reason: "observe"}},
+			Tools: []pluginapi.ToolDef{{
+				Name:        "wake",
+				Description: "wake",
+				InputSchema: json.RawMessage(`{"type":"object"}`),
+			}},
+		},
+		RunStream: makeTelemetryReceiverStream(hookCh, nil),
+	}); err != nil {
+		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+	}
+	if err := rt.RefreshAndSync(ctx); err != nil {
+		t.Fatalf("RefreshAndSync: %v", err)
+	}
+	if _, err := rt.Host().Call(ctx, "plume.trace-conc/wake", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("wake receiver: %v", err)
+	}
+
+	obs := rt.NewTelemetryObserver()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		workerIdx := w
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < perWorker; j++ {
+				payload := strings.Repeat("a", (workerIdx%4)*2048)
+				obs.Record(telemetry.Event{
+					SessionID: "s-conc",
+					EngineID:  "plume.default-harness",
+					At:        1700000000000 + int64(workerIdx*10+j),
+					Turn:      1,
+					Source:    telemetry.SourceToolCall,
+					Status:    telemetry.StatusRunning,
+					Summary:   "tool read",
+					Input:     payload,
+				})
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	for wantSeq := int64(1); wantSeq <= total; wantSeq++ {
+		select {
+		case raw := <-hookCh:
+			ev, err := pluginapi.DecodeTelemetryEvent(raw)
+			if err != nil {
+				t.Fatalf("decode #%d: %v", wantSeq, err)
+			}
+			if ev.Seq != wantSeq {
+				t.Fatalf("concurrent telemetry seq out of order: got=%d want=%d", ev.Seq, wantSeq)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for telemetry seq %d/%d", wantSeq, total)
+		}
 	}
 }

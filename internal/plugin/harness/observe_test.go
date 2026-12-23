@@ -185,7 +185,7 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if capturedTC.SessionID != sess.ID || capturedTC.TurnID != "turn-fixed-1" || !capturedTC.IsTopLevel {
+	if capturedTC.SessionID != sess.ID || capturedTC.TurnID != "turn-fixed-1" || capturedTC.TurnNo != 1 || !capturedTC.IsTopLevel {
 		t.Fatalf("agent.ToolContext 元数据注入异常：%+v", capturedTC)
 	}
 	if capturedTC.BgJobs != bgMgr || capturedTC.Wakeups != wakeMgr || capturedTC.Telemetry != obs || capturedTC.Scratch != scratchMgr || capturedTC.EngineID != DefaultHarnessID {
@@ -194,6 +194,18 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	}
 	if capturedTC.HasTool == nil || !capturedTC.HasTool("monitor") || !capturedTC.HasTool("echo_secret") {
 		t.Fatalf("顶层会话 HasTool 判定异常")
+	}
+
+	// 验证单轮内全部遥测事件（含 tool-call、tool-result 与 turn end lifecycle）统一携带正确的 Turn=1 与 EngineID。
+	turnEvents := obs.Snapshot()
+	if len(turnEvents) == 0 {
+		t.Fatal("首轮结束后应采集到遥测事件")
+	}
+	for i, ob := range turnEvents {
+		if ob.Turn != 1 || ob.EngineID != DefaultHarnessID {
+			t.Fatalf("第 %d 条回合事件 Turn/EngineID 异常（source=%s summary=%q）：turn=%d engine=%q",
+				i, ob.Source, ob.Summary, ob.Turn, ob.EngineID)
+		}
 	}
 
 	// 主动记录后台送达轨迹并触发一次压缩以验证 SourceCompaction 采集。

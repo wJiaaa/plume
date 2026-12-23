@@ -514,7 +514,7 @@ func RecordToolResult(obs Observer, in ToolResultInput) {
 }
 
 // RecordApproval 采集单次工具审批结果的脱敏遥测事件。
-func RecordApproval(obs Observer, engineID, sessionID, toolName, callID, reqSummary string, granted bool, err error) {
+func RecordApproval(obs Observer, engineID, sessionID string, turn int, toolName, callID, reqSummary string, granted bool, err error) {
 	if obs == nil || !obs.Enabled() {
 		return
 	}
@@ -533,6 +533,7 @@ func RecordApproval(obs Observer, engineID, sessionID, toolName, callID, reqSumm
 		SessionID: sid,
 		EngineID:  strings.TrimSpace(engineID),
 		At:        time.Now().UnixMilli(),
+		Turn:      max(0, turn),
 		Source:    SourceApproval,
 		Status:    status,
 		Summary:   SanitizeText(fmt.Sprintf("approval %s: %s", name, outcome), maxSummaryRunes),

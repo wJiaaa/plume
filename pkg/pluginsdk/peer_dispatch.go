@@ -4,9 +4,127 @@ package pluginsdk
 import (
 	"context"
 	"encoding/json"
+	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
+
+const (
+	maxPendingOrderedHooksPerSession = 256
+	maxPendingOrderedHooksTotal      = 2048
+)
+
+type orderedHookBucket struct {
+	pending  []pluginapi.HookEvent
+	draining bool
+}
+
+// orderedHookQueue 为高突发且强保序的会话级异步事件（telemetry.event / session.truncated / session.deleted）
+// 提供按 sessionId 隔离的有界 FIFO 串行派发，避免与 ui.rpc 争抢 channelUIEvent 并发槽位或乱序到达。
+type orderedHookQueue struct {
+	mu           sync.Mutex
+	closed       bool
+	totalPending int
+	buckets      map[string]*orderedHookBucket
+	peer         *peer
+}
+
+func newOrderedHookQueue(p *peer) *orderedHookQueue {
+	return &orderedHookQueue{
+		buckets: make(map[string]*orderedHookBucket),
+		peer:    p,
+	}
+}
+
+func isOrderedSessionHook(ev pluginapi.HookEvent) bool {
+	if ev.SessionID == "" {
+		return false
+	}
+	switch ev.Name {
+	case pluginapi.EventTelemetry, pluginapi.EventSessionTruncated, pluginapi.EventSessionDeleted:
+		return true
+	default:
+		return false
+	}
+}
+
+func (q *orderedHookQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	q.totalPending = 0
+	clear(q.buckets)
+	q.mu.Unlock()
+}
+
+func (q *orderedHookQueue) enqueue(ev pluginapi.HookEvent) {
+	sid := ev.SessionID
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	b := q.buckets[sid]
+	if b == nil {
+		b = &orderedHookBucket{}
+		q.buckets[sid] = b
+	}
+	if len(b.pending) >= maxPendingOrderedHooksPerSession || q.totalPending >= maxPendingOrderedHooksTotal {
+		q.mu.Unlock()
+		q.peer.server.droppedEvents.Add(1)
+		return
+	}
+	b.pending = append(b.pending, ev)
+	q.totalPending++
+	startWorker := false
+	if !b.draining {
+		if q.peer.tryAddBusiness() {
+			b.draining = true
+			startWorker = true
+		} else {
+			// 会话已进入停机封口，回退刚入队的待处理项避免残留。
+			b.pending[len(b.pending)-1] = pluginapi.HookEvent{}
+			b.pending = b.pending[:len(b.pending)-1]
+			q.totalPending--
+			if len(b.pending) == 0 {
+				delete(q.buckets, sid)
+			}
+		}
+	}
+	q.mu.Unlock()
+	if startWorker {
+		go q.drain(sid, b)
+	}
+}
+
+func (q *orderedHookQueue) drain(sid string, b *orderedHookBucket) {
+	defer q.peer.businessWG.Done()
+	for {
+		q.mu.Lock()
+		if q.closed || q.peer.sessionCtx.Err() != nil || len(b.pending) == 0 {
+			b.draining = false
+			if len(b.pending) == 0 {
+				delete(q.buckets, sid)
+			}
+			q.mu.Unlock()
+			return
+		}
+		ev := b.pending[0]
+		b.pending[0] = pluginapi.HookEvent{}
+		b.pending = b.pending[1:]
+		q.totalPending--
+		if len(b.pending) == 0 && cap(b.pending) > 64 {
+			b.pending = nil
+		}
+		q.mu.Unlock()
+
+		q.runHookSafely(ev)
+	}
+}
+
+func (q *orderedHookQueue) runHookSafely(ev pluginapi.HookEvent) {
+	defer func() { _ = recover() }()
+	_, _ = q.peer.dispatchHookEvent(q.peer.sessionCtx, ev)
+}
 
 func (p *peer) dispatchRequest(reqCtx context.Context, env pluginapi.Envelope, ch channelKind, reqCancel context.CancelFunc) {
 	released := false
