@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func TestReadLocalesForUIReactiveSwitchAndFallback(t *testing.T) {
@@ -217,14 +218,126 @@ func TestEditorMenuAndCollapsedDiffFollowLocale(t *testing.T) {
 		if !ref.Valid() || !ref.Focused() || ed.SelectedText() != "package" {
 			t.Fatalf("编辑器状态丢失，焦点=%t，选区=%q", ed.Focused(), ed.SelectedText())
 		}
-		if err := tt.RightClick("Code editor"); err != nil || !slices.Contains(tt.Menu(), "Copy") {
-			t.Fatalf("切换后英文菜单异常：%v %v", tt.Menu(), err)
+		readMenuItems := func() []string {
+			tt.Frame()
+			tt.Frame()
+			if tt.SystemMenu() != nil {
+				t.Fatalf("只读 EditorView 不应弹出系统原生菜单：%v", tt.Menu())
+			}
+			var items []string
+			for _, acc := range tt.AccessAll() {
+				if acc.Role == ui.RoleMenuItem {
+					items = append(items, acc.Name)
+				}
+			}
+			return items
+		}
+		if err := tt.RightClick("Code editor"); err != nil {
+			t.Fatalf("英文态右键失败：%v", err)
+		}
+		enItems := readMenuItems()
+		if !slices.Contains(enItems, "Copy") || !slices.Contains(enItems, "Select All") || slices.Contains(enItems, "Cut") || slices.Contains(enItems, "Selection") {
+			t.Fatalf("切换后英文菜单异常：%v", enItems)
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(220 * time.Millisecond)
+		if ed.SelectedText() != "package" {
+			t.Fatalf("按 Escape 关闭菜单后不应清空原有选区，got=%q", ed.SelectedText())
 		}
 		tt.SetLocale("zh-Hans")
 		tt.Frame()
-		if err := tt.RightClick("代码编辑器"); err != nil || !slices.Contains(tt.Menu(), "复制") || builds != 1 {
-			t.Fatalf("中文菜单未恢复或整窗重建：%v %v，根挂载=%d", tt.Menu(), err, builds)
+		if err := tt.RightClick("代码编辑器"); err != nil {
+			t.Fatalf("中文态右键失败：%v", err)
 		}
+		zhItems := readMenuItems()
+		if !slices.Contains(zhItems, "复制") || !slices.Contains(zhItems, "全选") || slices.Contains(zhItems, "剪切") || slices.Contains(zhItems, "选择") || builds != 1 {
+			t.Fatalf("中文菜单未恢复或整窗重建：%v，根挂载=%d", zhItems, builds)
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(220 * time.Millisecond)
+	}
+}
+
+func TestReadOnlyEditorContextMenuActionsAndStyle(t *testing.T) {
+	ed := &editor.State{
+		Buffer:            editor.NewBuffer("package demo\nfunc Hello() string { return \"ok\" }\n"),
+		ReadOnly:          true,
+		GutterPadding:     10,
+		Whitespace:        editor.WhitespaceNone,
+		NoStickyScroll:    true,
+		NoScrollbarCarets: true,
+	}
+	var ref ui.Element
+	extraClicked := false
+	tt := ui.NewTester(func() {
+		EditorViewWithMenu(ed, &ref, func(m locales.Messages, closeMenu func()) {
+			overlay.MenuSeparator()
+			overlay.MenuItem(overlay.MenuItemSpec{
+				Key:   "test-extra",
+				Title: m.SettingsRevealInFinder(),
+				OnClick: func() {
+					closeMenu()
+					extraClicked = true
+				},
+			})
+		}).Style(s.Width(s.Fill), s.Height(200))
+	}, 640, 320)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	// 1. 选中一段文字后右键，应弹出 Plume 自绘菜单且点击「复制」写入剪贴板。
+	ed.Select(0, 12)
+	tt.Frame()
+	if err := tt.RightClick("代码编辑器"); err != nil {
+		t.Fatalf("右键只读编辑器失败：%v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click("复制"); err != nil {
+		t.Fatalf("点击「复制」失败：%v", err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != "package demo" {
+		t.Fatalf("点击「复制」后剪贴板应为选中文本，got=%q", got)
+	}
+
+	// 2. 右键点击「全选」应选中全部正文并保持焦点。
+	if err := tt.RightClick("代码编辑器"); err != nil {
+		t.Fatalf("第二次右键失败：%v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click("全选"); err != nil {
+		t.Fatalf("点击「全选」失败：%v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if got := ed.SelectedText(); got != ed.Buffer.String() {
+		t.Fatalf("点击「全选」应选中全文，got=%q want=%q", got, ed.Buffer.String())
+	}
+
+	// 3. 验证追加的业务菜单项可执行，且克隆同步保留新增样式字段。
+	if err := tt.RightClick("代码编辑器"); err != nil {
+		t.Fatalf("第三次右键失败：%v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	if err := tt.Click("在访达中显示"); err != nil {
+		t.Fatalf("点击追加菜单项失败：%v", err)
+	}
+	tt.Frame()
+	if !extraClicked {
+		t.Fatal("追加的右键菜单项回调未触发")
+	}
+	cloned := cloneEditorState(ed)
+	if cloned.GutterPadding != 10 || cloned.Whitespace != editor.WhitespaceNone || !cloned.NoStickyScroll || !cloned.NoScrollbarCarets {
+		t.Fatalf("cloneEditorState 未保留只读编辑器样式配置：%+v", cloned)
+	}
+	if len(tt.Untracked()) > 0 || len(tt.OwnedWrites()) > 0 || len(tt.StaticEffects()) > 0 {
+		t.Fatalf("只读编辑器右键菜单存在响应式告警：untracked=%v ownedWrites=%v staticEffects=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
 	}
 }
 

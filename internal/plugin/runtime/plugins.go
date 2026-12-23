@@ -17,6 +17,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/session"
 	workspacesandbox "plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/platform"
 	"plume/internal/infra/storage/vault"
@@ -104,8 +105,8 @@ type Runtime struct {
 	sessionOwnerFn            func(ctx context.Context, sessionID string) string
 	mediaRefResolver          agentbridge.MediaRefResolver
 	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
-	telemetrySeq              sync.Map // sessionID(string) -> *atomic.Int64
-
+	telemetrySeq              sync.Map // sessionID(string) -> *sessionTelemetrySeq
+	sessionStore              atomic.Pointer[session.Store]
 	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
 	toggleMu sync.Mutex
 

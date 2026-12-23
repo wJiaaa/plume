@@ -636,3 +636,105 @@ export default function SelectOverlayDemo() {
 		t.Fatalf("关闭 PlumeSelect 后应释放宿主子弹层登记，events=%v", overlayEvents)
 	}
 }
+
+func TestPlumeSegmentedFillWidthFalseHugsContentInColumn(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeSegmented } from "mygo/go"
+
+export default function HooksModeDemo() {
+  const [mode, setMode] = createSignal(1)
+  return (
+    <Column style={{ width: "100%", gap: 12, padding: 12 }}>
+      <Text>{() => "mode:" + mode()}</Text>
+      <Column style={{ width: "100%", gap: 6 }}>
+        <Text>执行模式</Text>
+        <PlumeSegmented
+          key="hooks-ed-mode"
+          labels='["Shell","进程"]'
+          selected={() => mode()}
+          fillWidth={false}
+          onChange={(idx: number) => setMode(idx)}
+        />
+      </Column>
+      <Column style={{ width: "100%", gap: 6 }}>
+        <Text>满宽对照</Text>
+        <PlumeSegmented
+          key="hooks-ed-fill"
+          labels='["选项甲","选项乙"]'
+          selected={() => mode()}
+          fillWidth
+          onChange={(idx: number) => setMode(idx)}
+        />
+      </Column>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"HooksModeDemo.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.hooks-seg-test"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		Locale: func() string { return "zh-Hans" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.hooks-seg-test",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.hooks-seg-test:settings",
+		SlotID:     "settings",
+		SlotKind:   pluginapi.UISlotSettings,
+		UISlot:     uischema.SlotSettings,
+		Entry:      "ui/HooksModeDemo.tsx",
+		Title:      "Hooks Mode",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(true, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 600, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	var groups []ui.AccessInfo
+	for _, info := range tt.AccessAll() {
+		if info.Role == ui.RoleRadioGroup {
+			groups = append(groups, info)
+		}
+	}
+	if len(groups) != 2 {
+		t.Fatalf("应渲染 2 个分段器 RadioGroup，got=%d all=%+v", len(groups), tt.AccessAll())
+	}
+	compactGroup := groups[0]
+	fillGroup := groups[1]
+
+	shellRect, okShell := tt.Find("Shell")
+	procRect, okProc := tt.Find("进程")
+	if !okShell || !okProc {
+		t.Fatalf("未找到 Shell/进程 选项：ok=(%v,%v)", okShell, okProc)
+	}
+	contentSpan := (procRect.X + procRect.W) - shellRect.X
+	if compactGroup.Bounds.W >= 360 || compactGroup.Bounds.W > contentSpan+24 {
+		t.Fatalf("Column 中 fillWidth=false 的 PlumeSegmented 不应拉满整行：groupW=%.1f contentSpan=%.1f bounds=%+v",
+			compactGroup.Bounds.W, contentSpan, compactGroup.Bounds)
+	}
+	if fillGroup.Bounds.W < 540 {
+		t.Fatalf("fillWidth=true 的 PlumeSegmented 应撑满容器宽度：fillGroup=%+v", fillGroup.Bounds)
+	}
+
+	if err := tt.Click("Shell"); err != nil {
+		t.Fatalf("点击 Shell 失败：%v", err)
+	}
+	tt.Advance(40 * time.Millisecond)
+	if !tt.HasText("mode:0") {
+		t.Fatalf("点击 Shell 后 mode 应切为 0，texts=%q", tt.Texts())
+	}
+}

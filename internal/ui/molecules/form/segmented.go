@@ -149,7 +149,8 @@ func SegmentedWithSpec(spec SegmentedSpec) ui.Element {
 	case spec.Grow:
 		trackAttrs = append(trackAttrs, s.Grow(1), s.MinWidth(0))
 	default:
-		trackAttrs = append(trackAttrs, s.NoShrink(true))
+		// 因为非满宽模式的选项按内容排版，所以外轨显式声明 s.Width(s.Fit) 阻断父 Column 默认 Stretch，避免右侧拉出空白轨道。
+		trackAttrs = append(trackAttrs, s.Width(s.Fit), s.NoShrink(true))
 	}
 	track := parts.Group.Key(key).Style(trackAttrs...)
 	if spec.Label != nil {

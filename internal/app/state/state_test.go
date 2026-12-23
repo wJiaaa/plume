@@ -385,6 +385,18 @@ func TestDraftQuotesEqualContract(t *testing.T) {
 			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "user"}},
 			want: false,
 		},
+		{
+			name: "仅 SourcePath 不同不等",
+			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourcePath: "/a.md", SourceLabel: "a.md"}},
+			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourcePath: "/b.md", SourceLabel: "a.md"}},
+			want: false,
+		},
+		{
+			name: "仅行号区间不同不等",
+			a:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourceLabel: "a.go", StartLine: 1, EndLine: 3}},
+			b:    []DraftQuote{{Id: q1.Id, Text: q1.Text, From: "file", SourceLabel: "a.go", StartLine: 1, EndLine: 4}},
+			want: false,
+		},
 		{name: "多元素完全相等", a: []DraftQuote{q1, q2}, b: []DraftQuote{q1, q2}, want: true},
 		{
 			name: "忽略瞬态 PendingInsert 字段差异",

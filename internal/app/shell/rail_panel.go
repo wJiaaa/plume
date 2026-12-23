@@ -164,33 +164,113 @@ func (a *app) followRailPanelToFile(path string) {
 	}
 }
 
+func (a *app) railFrozenHooks(vs *shellViewState) (freeze func() bool, veil func() float32) {
+	freeze = func() bool {
+		return vs.layoutMemo.Get().railPanel && vs.stageFrozen()
+	}
+	veil = func() float32 {
+		if !vs.layoutMemo.Get().railPanel {
+			return 0
+		}
+		return vs.stageVeilProgress()
+	}
+	return freeze, veil
+}
+
 // buildRailPage 渲染插件独立页；页面借用了右侧面板时，在页面右边摆上主对话同一个面板，页面随面板开合让出宽度。
 func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState, railID string) {
 	if a.extUI == nil || !a.extUI.HasRailPage(railID) {
 		return
 	}
 	m := locales.In(ui.Untrack(ui.Current().Locale))
+	freeze, veil := a.railFrozenHooks(vs)
 	// 因为内置原生页经 mountNativeView.box.Size() 响应式更新宽高、外置 HTML 页经 Fill/Grow 弹性铺满，
 	// 所以不再按 frameInnerW/stageH 重建子树；借用右侧面板时与主对话共用冻结容器与淡出遮罩。
-	a.buildStageBodySlot(palRes, vs.stageW, func() bool {
-		return vs.layoutMemo.Get().railPanel && vs.stageFrozen()
-	}, func() float32 {
-		if !vs.layoutMemo.Get().railPanel {
-			return 0
-		}
-		return vs.stageVeilProgress()
-	}, func() {
+	a.buildStageBodySlot(palRes, vs.stageW, freeze, veil, func() {
 		ui.Box().Key("plugin-rail-page-"+railID).Style(
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 			s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
 		).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
 	})
+	a.buildRailBorrowedPanel(vs)
+}
+
+func (a *app) buildRailBorrowedPanel(vs *shellViewState) {
 	ui.Show(func() bool { return vs.layoutMemo.Get().railPanel }, func() {
 		panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
-			InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
-			PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
+			InnerPanelW:    func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
+			PanelProgress:  vs.panelProgress,
+			MaxProgress:    vs.maxProgress,
 			Compact:        vs.narrowDrawer,
 			ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
 		})
+	})
+}
+
+type mainPageKey struct{ mode, railID string }
+
+func (a *app) buildTSXRailStageMemos(pageMemo *ui.Memo[mainPageKey]) (*ui.Memo[string], *ui.Memo[mainPageKey]) {
+	activeTSX := ui.NewMemo(func() string {
+		pk := pageMemo.Get()
+		if pk.mode == "rail" && a.extUI != nil && a.extUI.IsTSXRailPage(pk.railID) {
+			return pk.railID
+		}
+		return ""
+	})
+	stageMemo := ui.NewMemo(func() mainPageKey {
+		pk := pageMemo.Get()
+		if pk.mode == "rail" && a.extUI != nil && a.extUI.IsTSXRailPage(pk.railID) {
+			return mainPageKey{mode: "tsx-rail"}
+		}
+		return pk
+	})
+	return activeTSX, stageMemo
+}
+
+// buildTSXRailKeepAliveHost 以 MyGo Element.Hidden 有限保活外部 TSX 独立页：
+// 切离时隐藏不销毁以保留草稿、筛选、开关与滚动现场，并由 PageKeepAlive 负责 LRU 上限与离页空闲卸载；
+// 借用右侧面板最大化/还原时与主对话及普通插件页共用冻结容器与淡出遮罩。
+func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], vs *shellViewState, activeTSXPage *ui.Memo[string]) {
+	if a.extUI == nil {
+		return
+	}
+	c := ui.Current()
+	first := true
+	ui.Watch(activeTSXPage.Get, func(next, _ string) {
+		if first {
+			first = false
+			if next != "" && c != nil {
+				c.Post(func() { a.extUI.SyncActiveTSXRailPage(next) })
+			}
+			return
+		}
+		a.extUI.SyncActiveTSXRailPage(next)
+	})
+	keptMemo := ui.NewMemoFunc(func() []string {
+		return a.extUI.KeptTSXRailPages()
+	}, slices.Equal)
+	freeze, veil := a.railFrozenHooks(vs)
+	ui.Row().Key("tsx-rail-keepalive-host").Style(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
+	).Hidden(func() bool {
+		return activeTSXPage.Get() == "" || (vs.layoutMemo.Get().railPanel && vs.maxProgress() >= 1)
+	}).Children(func() {
+		panelframe.BuildFrozenStageSlot(
+			"tsx-stage-clip", "tsx-stage-inner", vs.stageW, freeze, freeze, veil,
+			func() (s.Color, bool) { return palRes.Peek().Shell, freeze() },
+			func() {
+				ui.For(keptMemo, func(id string) string { return id }, func(railID string) {
+					ui.Box().Key("plugin-rail-page-"+railID).Style(
+						s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+						s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+					).Hidden(func() bool {
+						return activeTSXPage.Get() != railID
+					}).Children(func() {
+						m := locales.In(ui.Untrack(ui.Current().Locale))
+						a.extUI.BuildRailPage(m, railID, 0, 0)
+					})
+				})
+			},
+		)
 	})
 }

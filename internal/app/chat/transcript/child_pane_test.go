@@ -839,3 +839,69 @@ func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestChildPaneVisibilityTogglesClaimAndVisibleRegistration(t *testing.T) {
+	a := newWiringTestApp()
+	a.Views["s-vis"] = &state.SessionView{Id: "s-vis"}
+
+	var events []string
+	claimFn := func(sid, owner string) func() {
+		events = append(events, "claim:"+owner+":"+sid)
+		return func() {
+			events = append(events, "release:"+owner+":"+sid)
+		}
+	}
+
+	cp := NewChildPane(&Host{})
+	visibleSig := ui.NewSignal(true)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
+	tester := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Box().Key("child-vis-wrap").Style(s.Width(360), s.Height(520)).Hidden(func() bool {
+				return !visibleSig.Get()
+			}).Children(func() {
+				cp.Build(a, ChildPaneOptions{
+					PaneID:         "plugin-chat-vis",
+					SessionID:      "s-vis",
+					Width:          360,
+					Height:         520,
+					ClaimApprovals: true,
+					OnClaim:        claimFn,
+					Visible:        visibleSig.Get,
+				})
+			})
+		})
+	}, 360, 520)
+	defer tester.Close()
+
+	tester.Frame()
+	if len(events) != 1 || events[0] != "claim:plugin-chat-vis:s-vis" {
+		t.Fatalf("初始可见态应认领审批，got=%v", events)
+	}
+	if len(a.Composer.VisibleChildPanes) != 1 {
+		t.Fatalf("初始可见态应登记进 VisibleChildPanes，got=%d", len(a.Composer.VisibleChildPanes))
+	}
+
+	// 外层保活隐藏：必须释放审批认领与 VisibleChildPanes，避免吞掉全局审批浮条或拦截拖放。
+	visibleSig.Set(false)
+	tester.Frame()
+	if len(events) != 2 || events[1] != "release:plugin-chat-vis:s-vis" {
+		t.Fatalf("隐藏保活态应释放审批认领，got=%v", events)
+	}
+	if len(a.Composer.VisibleChildPanes) != 0 {
+		t.Fatalf("隐藏保活态应移出 VisibleChildPanes，got=%d", len(a.Composer.VisibleChildPanes))
+	}
+
+	// 切回可见：必须恢复审批认领与 VisibleChildPanes，且零重建。
+	visibleSig.Set(true)
+	tester.Frame()
+	if len(events) != 3 || events[2] != "claim:plugin-chat-vis:s-vis" {
+		t.Fatalf("恢复可见态应重新认领审批，got=%v", events)
+	}
+	if len(a.Composer.VisibleChildPanes) != 1 {
+		t.Fatalf("恢复可见态应重新登记进 VisibleChildPanes，got=%d", len(a.Composer.VisibleChildPanes))
+	}
+
+	cp.ReleaseAll()
+	assertCleanReactive(t, tester)
+}

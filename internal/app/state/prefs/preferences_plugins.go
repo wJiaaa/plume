@@ -16,6 +16,19 @@ const (
 	MaxChatSplitRatio float32 = 0.8
 )
 
+// IsSessionGroupsEnabled 返回侧栏是否启用纯逻辑会话分组能力（缺省 nil 表示开启）。
+func (p Preferences) IsSessionGroupsEnabled() bool {
+	return p.SessionGroupsEnabled == nil || *p.SessionGroupsEnabled
+}
+
+// SetSessionGroupsEnabled 显式设置侧栏纯逻辑会话分组开关状态。
+func (p *Preferences) SetSessionGroupsEnabled(enabled bool) {
+	if p == nil {
+		return
+	}
+	p.SessionGroupsEnabled = BoolPtr(enabled)
+}
+
 // IsSplitViewEnabled 返回是否启用双会话分屏舞台能力（缺省 nil 表示开启）。
 func (p Preferences) IsSplitViewEnabled() bool {
 	return p.SplitViewEnabled == nil || *p.SplitViewEnabled

@@ -632,6 +632,7 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 		deps.OnError = mgr.reportError
 	}
 	a.tsxHost = tsxhost.NewControllerFromAdapter(deps)
+	a.tsxHost.BindPageKeepAlive(a.tsxKeepAlive)
 	if mgr != nil {
 		mgr.setTSXControllerHooks(a.tsxHost)
 	}

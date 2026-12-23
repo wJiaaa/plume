@@ -130,6 +130,11 @@ func applyChatCompatParams(payload map[string]any, providerID, modelID string, o
 	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(providerID, modelID, llm.ParamCacheKey) {
 		payload["prompt_cache_key"] = sid
 	}
+	if tier := llm.NormalizeServiceTier(opts.ServiceTier); tier != llm.ServiceTierStandard &&
+		!llm.IsParamDropped(providerID, modelID, llm.ParamServiceTier) {
+		payload["service_tier"] = string(tier)
+		sent.ServiceTier = true
+	}
 	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
 	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
 	if supportsThinking && effort != llm.ThinkingOff {
@@ -149,6 +154,11 @@ func applyResponsesCompatParams(payload map[string]any, providerID, modelID stri
 	var sent llm.SentParams
 	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(providerID, modelID, llm.ParamCacheKey) {
 		payload["prompt_cache_key"] = sid
+	}
+	if tier := llm.NormalizeServiceTier(opts.ServiceTier); tier != llm.ServiceTierStandard &&
+		!llm.IsParamDropped(providerID, modelID, llm.ParamServiceTier) {
+		payload["service_tier"] = string(tier)
+		sent.ServiceTier = true
 	}
 	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
 	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)

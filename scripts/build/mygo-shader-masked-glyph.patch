@@ -1,0 +1,14 @@
+--- a/internal/gpu/gpu.go
++++ b/internal/gpu/gpu.go
+@@ -1391,7 +1391,10 @@ func (b *Builder) addMaskedEffect(s *scene.Scene, op *scene.Op, fx *scene.Effect
+ 			Inner:  [4]float32{text.Contrast, boost},
+ 			UV:     [4]float32{float32(g.U) / aw, float32(g.V) / ah, float32(g.U+g.UW) / aw, float32(g.V+g.VH) / ah},
+ 			Grad:   [4]float32{fx.Origin[0], fx.Origin[1], 1, 0},
+-			Params: [4]float32{6, 1, 0, opacity(op.Opacity)},
++			// 因为四个 GPU 后端的顶点着色器会对 kind > 5.5 四边外扩 1px 并线性外推 UV，
++			// 而无仿射变换的遮罩字形片段着色器将 glyphCov 固定为 1 且不钳制 UV，
++			// 所以此处与 OpGlyphs 一致使用 kind=2（仍由 Params[1]=1 走遮罩字形分支），避免外扩行采样到图集邻行残留像素。
++			Params: [4]float32{2, 1, 0, opacity(op.Opacity)},
+ 		}
+ 		if !b.prepare(&in, op.Transform.Mul(g.Transform), cur) {
+ 			continue

@@ -27,16 +27,17 @@ const (
 // ThinkingEffort 控制模型的思考档位。
 type ThinkingEffort string
 
-// ThinkingOff 至 ThinkingMax 定义统一的模型深度思考档位枚举。
+// ThinkingOff 至 ThinkingPersistent 定义统一的模型深度思考档位枚举。
 const (
-	ThinkingOff     ThinkingEffort = "off"
-	ThinkingMinimal ThinkingEffort = "minimal"
-	ThinkingLow     ThinkingEffort = "low"
-	ThinkingMedium  ThinkingEffort = "medium"
-	ThinkingHigh    ThinkingEffort = "high"
-	ThinkingXHigh   ThinkingEffort = "xhigh"
-	ThinkingMax     ThinkingEffort = "max"
-	ThinkingUltra   ThinkingEffort = "ultra"
+	ThinkingOff        ThinkingEffort = "off"
+	ThinkingMinimal    ThinkingEffort = "minimal"
+	ThinkingLow        ThinkingEffort = "low"
+	ThinkingMedium     ThinkingEffort = "medium"
+	ThinkingHigh       ThinkingEffort = "high"
+	ThinkingXHigh      ThinkingEffort = "xhigh"
+	ThinkingMax        ThinkingEffort = "max"
+	ThinkingUltra      ThinkingEffort = "ultra"
+	ThinkingPersistent ThinkingEffort = "persistent"
 )
 
 // NormalizeThinkingEffort 保留标准及非空自定义档位；空值仍兼容为关闭。
@@ -96,6 +97,7 @@ type Content struct {
 	DiffPath   string          `json:"diffPath,omitempty"`
 	DiffOld    string          `json:"diffOld,omitempty"`
 	DiffNew    string          `json:"diffNew,omitempty"`
+	StartedAt  int64           `json:"startedAt,omitempty"`
 	DurationMs int64           `json:"durationMs,omitempty"`
 	Details    json.RawMessage `json:"details,omitempty"`
 	Changes    *FileChangeRef  `json:"changes,omitempty"`
@@ -371,6 +373,8 @@ type StreamOptions struct {
 	System   string
 	Tools    []ToolDefinition
 	Thinking ThinkingEffort
+	// ServiceTier 指定本次请求的服务优先级档位（如 OpenAI 的 "priority"）；空串表示标准默认，不发送该字段。
+	ServiceTier ServiceTier
 	// SupportsThinking 为 nil 表示旧调用方未提供模型能力；非 nil 时严格按模型能力发思考开关。
 	SupportsThinking *bool
 	// SupportsImages 为 nil 时默认允许发图；为 false 时将用户与工具结果中的图片降级为文字占位。

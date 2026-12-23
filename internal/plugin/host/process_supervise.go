@@ -398,6 +398,13 @@ func (inst *runningInstance) enqueueHook(ev pluginapi.HookEvent) bool {
 	}
 }
 
+func (inst *runningInstance) touchBusinessActivity() {
+	now := inst.host.clock.Now()
+	inst.mu.Lock()
+	inst.lastBusinessAt = now
+	inst.mu.Unlock()
+}
+
 func (inst *runningInstance) hookDispatchLoop() {
 	defer close(inst.hookLoopDone)
 	for {
@@ -407,15 +414,19 @@ func (inst *runningInstance) hookDispatchLoop() {
 		case <-inst.waitDone:
 			return
 		case ev := <-inst.hookQueue:
+			// 因为 SendHookEvent 是单向非阻塞通知且本循环已单协程串行发送，
+			// 所以不争抢与长超时 ui.rpc 共享的 uiEventSem，避免慢 UI RPC 导致高频遥测事件被 500ms 误丢。
 			hctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
-			if err := inst.acquireUIEvent(hctx); err != nil {
-				cancel()
+			err := inst.transport.SendHookEvent(hctx, ev)
+			cancel()
+			if err != nil {
 				inst.host.droppedHooks.Add(1)
 				continue
 			}
-			_ = inst.transport.SendHookEvent(hctx, ev)
-			cancel()
-			inst.releaseUIEvent(true)
+			// 遥测与截断属于被动只读广播，不刷新业务活跃时间，保证关窗后的 onDemand 插件可按空闲超时正常回收。
+			if ev.Name != pluginapi.EventTelemetry && ev.Name != pluginapi.EventSessionTruncated {
+				inst.touchBusinessActivity()
+			}
 		}
 	}
 }
@@ -451,15 +462,13 @@ func (inst *runningInstance) sessionEventDispatchLoop() {
 		case <-inst.waitDone:
 			return
 		case ev := <-inst.sessionEventQueue:
+			// SendSessionEvent 同样是单向非阻塞通知，独立于 uiEventSem 以防止与 UI RPC 相互阻塞。
 			sctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
-			if err := inst.acquireUIEvent(sctx); err != nil {
-				cancel()
-				inst.host.droppedHooks.Add(1)
-				continue
-			}
-			_ = inst.transport.SendSessionEvent(sctx, ev)
+			err := inst.transport.SendSessionEvent(sctx, ev)
 			cancel()
-			inst.releaseUIEvent(false)
+			if err != nil {
+				inst.host.droppedHooks.Add(1)
+			}
 		}
 	}
 }

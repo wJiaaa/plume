@@ -11,10 +11,28 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// 模型与引擎一起提交。档位有独立的确认顺序，后改档位不能吞掉先前的模型失败。
+type selectionKind uint8
+
+const (
+	selectionKindModel selectionKind = iota
+	selectionKindEffort
+	selectionKindServiceTier
+)
+
+// 模型与引擎一起提交；思考档位与速度档位各自独立确认，避免后发变更吞掉先前的模型失败。
 type selectionKey struct {
-	id    string
-	model bool
+	id   string
+	kind selectionKind
+}
+
+func selectionKindFor(change session.ModelChange) selectionKind {
+	if change.Model != "" {
+		return selectionKindModel
+	}
+	if change.UpdateServiceTier {
+		return selectionKindServiceTier
+	}
+	return selectionKindEffort
 }
 
 type selectionWrites struct {
@@ -28,7 +46,7 @@ func (s *Controller) AwaitModelWrite(id string, resume func(bool)) bool {
 	if s == nil {
 		return false
 	}
-	writes := s.selectionWrites[selectionKey{id: id, model: true}]
+	writes := s.selectionWrites[selectionKey{id: id, kind: selectionKindModel}]
 	if writes == nil {
 		return false
 	}
@@ -37,7 +55,7 @@ func (s *Controller) AwaitModelWrite(id string, resume func(bool)) bool {
 	return true
 }
 
-// SaveSelection 在主线程提交会话模型或思考档位选择；仅在写队列受理后应用局部乐观补丁并推进选择修订号。
+// SaveSelection 在主线程提交会话模型、思考档位或速度档位选择；仅在写队列受理后应用局部乐观补丁并推进选择修订号。
 // 刚转正的会话可能尚未加入侧栏，仍允许经写队列落库并推进修订号。
 func (s *Controller) SaveSelection(id string, change session.ModelChange) bool {
 	a := s.App
@@ -61,7 +79,7 @@ func (s *Controller) enqueueSelection(id string, oldRow session.Summary, exists 
 	if rt.Data.DBWriter == nil {
 		return context.Canceled
 	}
-	key := selectionKey{id: id, model: change.Model != ""}
+	key := selectionKey{id: id, kind: selectionKindFor(change)}
 	writes := s.selectionWrites[key]
 	if writes == nil {
 		writes = &selectionWrites{}
@@ -70,13 +88,14 @@ func (s *Controller) enqueueSelection(id string, oldRow session.Summary, exists 
 				Model:          oldRow.Model,
 				HarnessID:      oldRow.HarnessID,
 				ThinkingEffort: oldRow.ThinkingEffort,
+				ServiceTier:    oldRow.ServiceTier,
 			}
 		}
 	}
 	revision := writes.revision + 1
 	var writeErr error
 	accepted := rt.Data.DBWriter.Submit(func() {
-		updated, err := store.SetModelThinkingAndHarness(context.Background(), id, change.Model, change.ThinkingEffort, change.HarnessID, change.UpdateHarness)
+		updated, err := store.ApplyModelChange(context.Background(), id, change)
 		if dispatch != nil {
 			dispatch(func() { s.finishSelection(key, writes, revision, updated, err) })
 		} else {
@@ -109,6 +128,7 @@ func (s *Controller) finishSelection(key selectionKey, writes *selectionWrites, 
 			Model:          updated.Model,
 			HarnessID:      updated.HarnessID,
 			ThinkingEffort: updated.ThinkingEffort,
+			ServiceTier:    updated.ServiceTier,
 		}
 	}
 	if revision != writes.revision {
@@ -123,26 +143,35 @@ func (s *Controller) finishSelection(key selectionKey, writes *selectionWrites, 
 	if !exists {
 		// 目标已删除或未命中摘要行时，不伪造行、不弹迟到错误，但仍释放关联视图的待重发等待态。
 		if err != nil {
-			if view := a.Views[key.id]; key.model && view != nil {
+			if view := a.Views[key.id]; key.kind == selectionKindModel && view != nil {
 				view.PendingResend = nil
 			}
 		}
 		return
 	}
-	if key.model {
+	switch key.kind {
+	case selectionKindModel:
 		if cur.Model != writes.committed.Model || cur.HarnessID != writes.committed.HarnessID {
 			a.PatchSessionSummary(key.id, func(row *session.Summary) {
 				row.Model = writes.committed.Model
 				row.HarnessID = writes.committed.HarnessID
 			})
 		}
-	} else if cur.ThinkingEffort != writes.committed.ThinkingEffort {
-		a.PatchSessionSummary(key.id, func(row *session.Summary) {
-			row.ThinkingEffort = writes.committed.ThinkingEffort
-		})
+	case selectionKindServiceTier:
+		if cur.ServiceTier != writes.committed.ServiceTier {
+			a.PatchSessionSummary(key.id, func(row *session.Summary) {
+				row.ServiceTier = writes.committed.ServiceTier
+			})
+		}
+	default:
+		if cur.ThinkingEffort != writes.committed.ThinkingEffort {
+			a.PatchSessionSummary(key.id, func(row *session.Summary) {
+				row.ThinkingEffort = writes.committed.ThinkingEffort
+			})
+		}
 	}
 	if err != nil {
-		if view := a.Views[key.id]; key.model && view != nil {
+		if view := a.Views[key.id]; key.kind == selectionKindModel && view != nil {
 			view.PendingResend = nil
 		}
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})

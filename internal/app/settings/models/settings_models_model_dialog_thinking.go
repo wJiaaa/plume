@@ -24,6 +24,7 @@ type modelEditorSignals struct {
 	out         *ui.Signal[string]
 	imageOut    *ui.Signal[bool]
 	thinking    *ui.Signal[bool]
+	fastMode    *ui.Signal[bool]
 	images      *ui.Signal[bool]
 	tools       *ui.Signal[bool]
 	prices      [4]*ui.Signal[string]
@@ -41,6 +42,9 @@ func syncModelIDDerivedFields(d *state.ModelEditorModalState) {
 	if !d.ImageTouched {
 		d.ImageOutput = llm.IsImageModelID(d.ModelID)
 	}
+	if !d.FastModeTouched {
+		d.SupportsFastMode = llm.DefaultSupportsFastMode(d.API, d.BaseURL, d.Route, d.ModelID)
+	}
 	d.LastModelID = d.ModelID
 }
 
@@ -53,6 +57,7 @@ func newModelEditorSignals(d *state.ModelEditorModalState) *modelEditorSignals {
 		out:         ui.NewSignal(d.MaxOutputTokens),
 		imageOut:    ui.NewSignal(d.ImageOutput),
 		thinking:    ui.NewSignal(d.SupportsThinking),
+		fastMode:    ui.NewSignal(d.SupportsFastMode),
 		images:      ui.NewSignal(d.SupportsImages),
 		tools:       ui.NewSignal(d.SupportsTools),
 		errText:     ui.NewSignal(d.ErrText),
@@ -83,6 +88,9 @@ func (ms *modelEditorSignals) syncFrom(d *state.ModelEditorModalState) {
 	}
 	if ms.thinking.Peek() != d.SupportsThinking {
 		ms.thinking.Set(d.SupportsThinking)
+	}
+	if ms.fastMode.Peek() != d.SupportsFastMode {
+		ms.fastMode.Set(d.SupportsFastMode)
 	}
 	if ms.images.Peek() != d.SupportsImages {
 		ms.images.Set(d.SupportsImages)

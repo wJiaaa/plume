@@ -28,6 +28,7 @@ import (
 
 // Host 定义文件预览与交付审核面板所需的最小跨大域回调契约，并按 tabID 自治持有私有运行态。
 type Host struct {
+	AddFileQuote                     func(q state.DraftQuote, sessionID string, fromPopout bool)
 	BuildDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	BuildPreviewFileTree             func(keyPrefix, treeKey, openPath string, onPick func(path string))
 	CleanupDocumentViewer            func(viewerID string)
@@ -37,6 +38,7 @@ type Host struct {
 	EnsurePreviewTab                 func(filePath string) (statewf.PanelTabRef, bool)
 	EnsureReviewTab                  func() (statewf.PanelTabRef, bool)
 	FocusLatestPreviewTab            func() bool
+	HasAnyOverlayOpen                func() bool
 	MatchDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	NotifyPopoutWindows              func()
 	OnPersistNeeded                  func(tabID int)

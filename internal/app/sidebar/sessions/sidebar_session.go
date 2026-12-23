@@ -67,6 +67,7 @@ func NewSessionListState() state.SessionListState {
 		SessRects:      map[string]ui.Rect{},
 		ProjEls:        map[string]ui.Element{},
 		SessEls:        map[string]ui.Element{},
+		Groups:         state.SessionGroupsState{Els: map[string]ui.Element{}},
 	}
 }
 

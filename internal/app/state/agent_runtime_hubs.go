@@ -35,6 +35,7 @@ type DataHub struct {
 	PrefsWriter   *storageprefs.Writer
 	DBWriter      *actor.SerialQueue
 	ProjectWriter *actor.SerialQueue
+	GroupWriter   *actor.SerialQueue
 	AlwaysAllow   *agent.AlwaysAllowStore
 	PromptPresets *prompt.PresetStore
 	ScratchMgr    *scratch.Manager
@@ -78,6 +79,9 @@ func (d *DataHub) Close() {
 	}
 	if d.ProjectWriter != nil {
 		d.ProjectWriter.Close()
+	}
+	if d.GroupWriter != nil {
+		d.GroupWriter.Close()
 	}
 	if d.PrefsWriter != nil {
 		d.PrefsWriter.Close()

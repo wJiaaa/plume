@@ -5,12 +5,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
@@ -328,8 +331,11 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 		kit.SyncEditorClones(srcEd)
 	})
 
+	selQuote := &state.SelectionQuoteState{}
+	extraMenu := a.previewEditorExtraMenu(st, mountedEd, selQuote)
 	if !isLargeSoftWrapPreview(st) {
-		kit.EditorViewWithRef(mountedEd, &st.EditorHandle).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		edHost := kit.EditorViewWithMenu(mountedEd, &st.EditorHandle, extraMenu).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, edHost, mountedEd)
 		return
 	}
 	// 大软换行代码/文本文件在分屏拖拽期间冻结排版宽度并由外层实时裁切，松手后一次性重排。
@@ -342,7 +348,7 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 		}
 	})
 	clip.Children(func() {
-		kit.EditorViewWithRef(mountedEd, &st.EditorHandle).Key(key).Style(s.Height(s.Fill), s.Dynamic(func() s.Attr {
+		kit.EditorViewWithMenu(mountedEd, &st.EditorHandle, extraMenu).Key(key).Style(s.Height(s.Fill), s.Dynamic(func() s.Attr {
 			if a.isPanelResizing() || a.app.SidebarResizer.IsDragging() {
 				w := lastStableW
 				if w <= 0 && a.host.PanelBoundsWidth != nil {
@@ -355,6 +361,85 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 			return s.Of(s.Grow(1), s.MinWidth(0))
 		}))
 	})
+	a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, clip, mountedEd)
+}
+
+func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, selQuote *state.SelectionQuoteState) func(m locales.Messages, closeMenu func()) {
+	if st == nil {
+		return nil
+	}
+	filePath := st.Path
+	relPath := st.RelPath
+	canQuote := a.host.AddFileQuote != nil && mountedEd != nil
+	if filePath == "" && !canQuote {
+		return nil
+	}
+	return func(m locales.Messages, closeMenu func()) {
+		c := ui.Current()
+		if canQuote {
+			selected := ui.Untrack(mountedEd.SelectedText)
+			if strings.TrimSpace(selected) != "" {
+				lines := ui.Untrack(func() [2]int {
+					sl, el := editorSelectionLineRange(mountedEd)
+					return [2]int{sl, el}
+				})
+				overlay.MenuSeparator()
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key:   "prev-ed-ctx-quote",
+					Icon:  icons.QuoteOpen,
+					Title: m.ChatQuoteToComposer(),
+					OnClick: func() {
+						closeMenu()
+						a.quotePreviewSelection(st, selected, lines[0], lines[1])
+						if selQuote != nil {
+							selQuote.Dismiss()
+							selQuote.Bump()
+						}
+					},
+				})
+			}
+		}
+		if filePath == "" {
+			return
+		}
+		overlay.MenuSeparator()
+		copyTitle := m.SettingsModelsCopyPath()
+		copyTarget := filePath
+		if relPath != "" {
+			copyTitle = m.MdContextCopyRelPath()
+			copyTarget = relPath
+		}
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key:   "prev-ed-ctx-copy-path",
+			Icon:  icons.Copy,
+			Title: copyTitle,
+			OnClick: func() {
+				closeMenu()
+				if c != nil {
+					c.WriteClipboard(copyTarget)
+				}
+				a.app.PushToast(ui.Toast{Title: m.MdContextCopiedPathToast(), Type: "success"})
+			},
+		})
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key:   "prev-ed-ctx-reveal",
+			Icon:  icons.FolderOpen,
+			Title: m.SettingsRevealInFinder(),
+			OnClick: func() {
+				closeMenu()
+				mygo.Shell.ShowItemInFolder(filePath)
+			},
+		})
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key:   "prev-ed-ctx-open-default",
+			Icon:  icons.ExternalLink,
+			Title: m.PreviewOpenDefault(),
+			OnClick: func() {
+				closeMenu()
+				a.app.OpenLocalPath(filePath)
+			},
+		})
+	}
 }
 
 func (a *view) buildLargeTextBanner(tabID int, st *TabState) {
@@ -428,17 +513,19 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 		prep = preparePreviewMarkdown(st.Text)
 		st.MdPrepared = prep
 	}
+	selQuote := &state.SelectionQuoteState{}
 	if prep != nil && prep.ChunkCount() > 1 {
 		indices := make([]int, prep.ChunkCount())
 		for i := range indices {
 			indices[i] = i
 		}
 		wrap := ui.Box().Key(fmt.Sprintf("prev-md-list-wrap-%d-%d", tabID, st.ContentGen)).
-			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).
-			Selectable()
+			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip))
+		a.bindPreviewMarkdownContextMenu(wrap, st, selQuote)
+		wrap.Selectable()
+		var listEl *ui.ListElement[int, int]
 		wrap.Children(func() {
 			anchor := layout.NewResizeScrollAnchor()
-			var listEl *ui.ListElement[int, int]
 			listEl = ui.List(indices, func(i int) int { return i }, func(i int, row ui.ListRow) {
 				anchor.TrackRow(row.Index, row.Element())
 				topPad, botPad := float32(12), float32(0)
@@ -474,15 +561,25 @@ func (a *view) renderPreviewMarkdown(tabID int, st *TabState) {
 				OnScrollEvent: func(_ ui.ScrollEvent) { anchor.ClearLock() },
 			})
 		})
+		a.mountPreviewMarkdownSelectionQuote(tabID, st, selQuote, wrap, listEl.Element, scrollSt)
 		return
 	}
-	layout.NativeScroll(fmt.Sprintf("prev-md-scroll-%d", tabID), scrollSt, layout.NativeScrollOptions{
-		TopInset: 6, BottomInset: func() float32 { return 6 },
-	}, func() {
-		ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tabID)).Style(
-			s.Width(s.Fill), s.MinWidth(0), s.Padding(12, 12),
-		).Children(func() {
-			markdown.View(st.Text, &st.Md).Key(fmt.Sprintf("prev-md-view-%d-%d", tabID, st.ContentGen))
+	selectHost := ui.Box().Key(fmt.Sprintf("prev-md-single-host-%d-%d", tabID, st.ContentGen)).
+		Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip))
+	a.bindPreviewMarkdownContextMenu(selectHost, st, selQuote)
+	selectHost.Selectable()
+	var scEl ui.Element
+	selectHost.Children(func() {
+		layout.NativeScroll(fmt.Sprintf("prev-md-scroll-%d", tabID), scrollSt, layout.NativeScrollOptions{
+			TopInset: 6, BottomInset: func() float32 { return 6 },
+			OnScrollElement: func(el ui.Element) { scEl = el },
+		}, func() {
+			ui.Box().Key(fmt.Sprintf("prev-md-wrap-%d", tabID)).Style(
+				s.Width(s.Fill), s.MinWidth(0), s.Padding(12, 12),
+			).Children(func() {
+				markdown.View(st.Text, &st.Md).Key(fmt.Sprintf("prev-md-view-%d-%d", tabID, st.ContentGen))
+			})
 		})
 	})
+	a.mountPreviewMarkdownSelectionQuote(tabID, st, selQuote, selectHost, scEl, scrollSt)
 }

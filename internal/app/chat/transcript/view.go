@@ -101,3 +101,56 @@ func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {
 		a.host.SyncSessionWindowDraft(cp.SessionID)
 	}
 }
+
+func (cp *ChildPane) bindVisibilityAndClaim(
+	a *state.App,
+	entry *childPaneEntry,
+	id string,
+	chatPane *pane.ChatPane,
+	opts ChildPaneOptions,
+	canWrite bool,
+) {
+	entry.regGen++
+	gen := entry.regGen
+	compRef := &a.Composer
+	applyVisible := func(vis bool) {
+		effOpts := opts
+		if !vis {
+			effOpts.ClaimApprovals = false
+		}
+		cp.syncClaim(a, entry, id, effOpts)
+		if vis && canWrite && !opts.Popout {
+			a.RegisterVisibleChildPane(chatPane)
+			return
+		}
+		unregisterVisibleChildPane(compRef, chatPane)
+	}
+	if opts.Visible == nil {
+		applyVisible(true)
+		if canWrite && !opts.Popout {
+			// 因为重渲染会先建新节点再清理旧节点，所以按递增 regGen 守卫 OnCleanup 避免旧回调误删新注册项。
+			ui.OnCleanup(func() {
+				if entry.regGen == gen {
+					unregisterVisibleChildPane(compRef, chatPane)
+				}
+			})
+		}
+		return
+	}
+	applyVisible(ui.Untrack(opts.Visible))
+	first := true
+	ui.Watch(opts.Visible, func(next, _ bool) {
+		if first {
+			first = false
+			return
+		}
+		if entry.regGen == gen {
+			applyVisible(next)
+		}
+	})
+	ui.OnCleanup(func() {
+		if entry.regGen == gen {
+			applyVisible(false)
+		}
+	})
+}

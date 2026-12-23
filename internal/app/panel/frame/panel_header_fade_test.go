@@ -18,9 +18,12 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func maxBandColorDiff(img *image.RGBA, x0, y0, x1, y1 int, ref color.RGBA) float64 {
@@ -231,4 +234,180 @@ func TestPanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPanelHeaderTabsKeepStableWidthOnSelection(t *testing.T) {
+	tmpDir := t.TempDir()
+	previewBlob := makePreviewBlob(t, tmpDir, "chat_selection_quote.go")
+
+	const inlineKind = "ext:test:inline-browser"
+	const longInlineTitle = "documentation_reference_overview_page"
+	const shortInlineTitle = "浏览器"
+	activeInlineID := "tab-short"
+
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-tab-stable-width",
+		Prefs:     state.Preferences{PanelWidth: 620},
+		Sessions:  []session.Summary{{ID: "sess-tab-stable-width", Title: "标签宽度稳定"}},
+	}
+	h := &Host{
+		PopoutPanelTab: func(int) {},
+		PluginSlotsHost: PluginSlotsHost{
+			HasPluginPanelKind: func(kind string) bool { return kind == inlineKind },
+			PanelTabMeta: func(_ int, kind string, _ locales.Messages) (stateplugins.PanelTabMeta, bool) {
+				if kind != inlineKind {
+					return stateplugins.PanelTabMeta{}, false
+				}
+				return stateplugins.PanelTabMeta{
+					Title: shortInlineTitle,
+					InlineTabs: []stateplugins.PanelInlineTab{
+						{
+							ID:       "tab-long",
+							Title:    longInlineTitle,
+							Active:   activeInlineID == "tab-long",
+							Closable: true,
+							OnSelect: func() {
+								activeInlineID = "tab-long"
+								a.Signals.Notify(kit.DomainPanel)
+							},
+						},
+						{
+							ID:       "tab-short",
+							Title:    shortInlineTitle,
+							Active:   activeInlineID == "tab-short",
+							Closable: true,
+							OnSelect: func() {
+								activeInlineID = "tab-short"
+								a.Signals.Notify(kit.DomainPanel)
+							},
+						},
+					},
+				}, true
+			},
+		},
+	}
+	ctrl := NewController(a, h)
+	previewRef, ok := ctrl.Open(OpenRequest{
+		Kind:           state.PanelPreview,
+		RestoreVersion: statewf.PanelRestoreVersionV1,
+		InitialBlob:    previewBlob,
+		OpenPanel:      true,
+	})
+	if !ok {
+		t.Fatal("打开预览标签失败")
+	}
+	inlineRef, ok := ctrl.Open(OpenRequest{
+		Kind:      state.PanelTabKind(inlineKind),
+		OpenPanel: true,
+	})
+	if !ok {
+		t.Fatal("打开内联插件标签失败")
+	}
+	ctrl.Select(inlineRef.ID)
+
+	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal.Reduced = true
+	palSig := ui.NewSignal(pal)
+
+	tester := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Background(pal.WindowBg)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+			BuildPanelTopRowLive(h, PanelTopRowLiveLayout{
+				PanelW:        func() float32 { return 620 },
+				PanelProgress: func() float32 { return 1 },
+				MaxProgress:   func() float32 { return 0 },
+				LeftPad:       func() float32 { return 10 },
+				RightPad:      func() float32 { return 42 },
+				Compact:       func() bool { return false },
+			})
+		})
+	}, 960, 80)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.SetDark(false)
+	tester.SetVibrancy(false)
+	tester.Frame()
+	tester.Frame()
+
+	if maxX := ui.Untrack(ctrl.TabScroll().MaxX); maxX > 1 {
+		t.Fatalf("宽面板下三枚标签不应横向溢出，实际 maxX=%.1f", maxX)
+	}
+
+	mustBounds := func(name string) ui.Rect {
+		t.Helper()
+		acc, found := tester.AccessNamed(name)
+		if !found || acc.Bounds.W <= 0 {
+			t.Fatalf("未定位到控件 %q: found=%v bounds=%+v", name, found, acc.Bounds)
+		}
+		return acc.Bounds
+	}
+
+	addLabel := locales.In("zh-Hans").PanelAddLabel()
+	previewBefore := mustBounds("chat_selection_quote.go")
+	inlineLongBefore := mustBounds(longInlineTitle)
+	inlineShortBefore := mustBounds(shortInlineTitle)
+	addBefore := mustBounds(addLabel)
+	maxChipSelW := panelTabLabelMaxWidth + 48
+	if previewBefore.W > maxChipSelW || inlineLongBefore.W > maxChipSelW {
+		t.Fatalf("长标题标签应保持单行上限截断（<=%.0f），实际 preview=%.2f inline=%.2f",
+			maxChipSelW, previewBefore.W, inlineLongBefore.W)
+	}
+
+	// 1. 激活左侧长标题普通标签：自身宽度、相邻标签与加号按钮位置必须保持不变。
+	if err := tester.Click("chat_selection_quote.go"); err != nil {
+		t.Fatalf("点击普通标签失败: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if act, ok := ctrl.ActiveTab(); !ok || act.ID != previewRef.ID {
+		t.Fatalf("点击后应激活普通标签 %d，实际 %+v ok=%v", previewRef.ID, act, ok)
+	}
+	previewAfter := mustBounds("chat_selection_quote.go")
+	inlineLongAfter := mustBounds(longInlineTitle)
+	inlineShortAfter := mustBounds(shortInlineTitle)
+	addAfter := mustBounds(addLabel)
+
+	if math.Abs(float64(previewAfter.W-previewBefore.W)) > 0.5 {
+		t.Fatalf("激活普通标签后宽度发生跳变: before=%.2f after=%.2f", previewBefore.W, previewAfter.W)
+	}
+	if math.Abs(float64(inlineLongAfter.X-inlineLongBefore.X)) > 0.5 {
+		t.Fatalf("激活普通标签后相邻内联标签位置漂移: before=%.2f after=%.2f", inlineLongBefore.X, inlineLongAfter.X)
+	}
+	if math.Abs(float64(inlineShortAfter.X-inlineShortBefore.X)) > 0.5 {
+		t.Fatalf("激活普通标签后右侧标签位置漂移: before=%.2f after=%.2f", inlineShortBefore.X, inlineShortAfter.X)
+	}
+	if math.Abs(float64(addAfter.X-addBefore.X)) > 0.5 {
+		t.Fatalf("激活普通标签后加号按钮位置漂移: before=%.2f after=%.2f", addBefore.X, addAfter.X)
+	}
+
+	// 2. 激活长标题内联子标签：内联标签与普通标签宽度及加号按钮位置均保持稳定。
+	if err := tester.Click(longInlineTitle); err != nil {
+		t.Fatalf("点击长标题内联子标签失败: %v", err)
+	}
+	tester.Frame()
+	tester.Frame()
+	if activeInlineID != "tab-long" {
+		t.Fatalf("点击后应激活内联子标签 tab-long，实际 %q", activeInlineID)
+	}
+	previewAfterInline := mustBounds("chat_selection_quote.go")
+	inlineLongAfterInline := mustBounds(longInlineTitle)
+	inlineShortAfterInline := mustBounds(shortInlineTitle)
+	addAfterInline := mustBounds(addLabel)
+
+	if math.Abs(float64(inlineLongAfterInline.W-inlineLongBefore.W)) > 0.5 {
+		t.Fatalf("激活内联子标签后宽度发生跳变: before=%.2f after=%.2f", inlineLongBefore.W, inlineLongAfterInline.W)
+	}
+	if math.Abs(float64(previewAfterInline.W-previewBefore.W)) > 0.5 {
+		t.Fatalf("失活普通标签后宽度发生跳变: before=%.2f after=%.2f", previewBefore.W, previewAfterInline.W)
+	}
+	if math.Abs(float64(inlineShortAfterInline.X-inlineShortBefore.X)) > 0.5 {
+		t.Fatalf("激活内联子标签后右侧标签位置漂移: before=%.2f after=%.2f", inlineShortBefore.X, inlineShortAfterInline.X)
+	}
+	if math.Abs(float64(addAfterInline.X-addBefore.X)) > 0.5 {
+		t.Fatalf("激活内联子标签后加号按钮位置漂移: before=%.2f after=%.2f", addBefore.X, addAfterInline.X)
+	}
+
+	assertNoReactiveIssues(t, tester)
 }

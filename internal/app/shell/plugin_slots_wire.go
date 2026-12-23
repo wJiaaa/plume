@@ -312,6 +312,7 @@ func (a *app) sidebarRailPluginSlots() sidebarrail.PluginSlotsHost {
 		RailPages:            func(m locales.Messages) []stateplugins.RailPageSpec { return a.extUI.RailPages(m) },
 		HasRailPageSidebar:   func(pageID string) bool { return a.extUI.HasRailPageSidebar(pageID) },
 		BuildRailPageSidebar: func(m locales.Messages, req stateplugins.PageSidebarReq) { a.extUI.BuildRailPageSidebar(m, req) },
+		KeptRailPageSidebars: func() []string { return a.extUI.KeptTSXRailPageSidebars() },
 		SidebarBadges: func(req stateplugins.SidebarSessionReq, m locales.Messages) []stateplugins.SidebarBadge {
 			return a.extUI.SessionBadges(req, m)
 		},

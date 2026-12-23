@@ -635,3 +635,23 @@ func TestOTAUpdaterCheckNewerLocalVersionReportsUpToDate(t *testing.T) {
 		t.Fatalf("已是最新状态不应残留错误文案：%q", app.HostRuntime.Upd.ErrText)
 	}
 }
+
+func TestDefaultUpdaterUsesQuitDeferredRelaunchOnDarwin(t *testing.T) {
+	upd := NewDefaultUpdater(t.TempDir())
+	adapter, ok := upd.(*OTAUpdaterAdapter)
+	if !ok {
+		t.Fatalf("NewDefaultUpdater 应返回 *OTAUpdaterAdapter，got=%T", upd)
+	}
+	if runtime.GOOS == "darwin" {
+		if adapter.cfg.OnQuit == nil {
+			t.Fatal("macOS 默认更新器必须配置 OnQuit 以配合退出后延迟替换重启")
+		}
+		if adapter.cfg.OnRelaunch != nil {
+			t.Fatal("macOS 默认更新器不得配置 OnRelaunch，否则会先原位替换再走 open -n 产生第二个 Dock 图标")
+		}
+		return
+	}
+	if adapter.cfg.OnRelaunch == nil {
+		t.Fatal("非 macOS 默认更新器必须保留 OnRelaunch 顺序退旧启新路径")
+	}
+}

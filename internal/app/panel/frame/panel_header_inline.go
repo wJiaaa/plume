@@ -189,7 +189,6 @@ func (c *Controller) buildPanelInlineTabChip(
 	isCurrent func() bool,
 	initNeedReveal bool,
 	revealSeq ui.Reader[uint64],
-	multiTabFn func() bool,
 	edgePos func() (isFirst, isLast bool),
 	scroll ui.Element,
 	scrollSt *ui.ScrollState,
@@ -299,12 +298,7 @@ func (c *Controller) buildPanelInlineTabChip(
 				buildInlineTabLeading(pal, keySuffix, readInline)
 				ui.Text(labelFn).Style(
 					s.FontSize(13),
-					s.MaxWidth(func() s.Length {
-						if multiTabFn() && !isCurrent() {
-							return s.Px(108)
-						}
-						return s.Px(144)
-					}),
+					s.MaxWidth(panelTabLabelMaxWidth),
 					s.SingleLine(true), s.Ellipsis("…"),
 				)
 			})

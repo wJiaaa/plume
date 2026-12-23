@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -202,4 +204,89 @@ func TestUIEventChannelDropsOverflowNotifiesAndCounts(t *testing.T) {
 		t.Fatalf("expected 3 dropped events, got %d", got)
 	}
 	close(release)
+}
+
+func TestOrderedSessionHooksPreserveWireOrderUnderBurst(t *testing.T) {
+	srv := New(pluginapi.Identity{ID: "fixture.ordered-hooks", Version: "1.0.0"})
+	// 故意将 channelUIEvent 并发上限设为 2，验证 32 条连续遥测/截断/删除突发不会触顶丢包且严格保序。
+	mustNoErr(t, srv.WithUIEventConcurrency(2))
+
+	var (
+		mu   sync.Mutex
+		got  []string
+		done = make(chan struct{})
+	)
+	record := func(tag string) {
+		mu.Lock()
+		got = append(got, tag)
+		mu.Unlock()
+	}
+	mustNoErr(t, srv.OnHook(string(pluginapi.EventTelemetry), func(_ context.Context, ev pluginapi.HookEvent) error {
+		te, err := pluginapi.DecodeTelemetryEvent(ev)
+		if err != nil {
+			return err
+		}
+		record(fmt.Sprintf("telemetry:%d", te.Seq))
+		return nil
+	}))
+	mustNoErr(t, srv.OnHook(string(pluginapi.EventSessionTruncated), func(_ context.Context, _ pluginapi.HookEvent) error {
+		record("truncated")
+		return nil
+	}))
+	mustNoErr(t, srv.OnHook(string(pluginapi.EventSessionDeleted), func(_ context.Context, _ pluginapi.HookEvent) error {
+		record("deleted")
+		close(done)
+		return nil
+	}))
+
+	h := startServer(t, srv)
+	h.handshake("fixture.ordered-hooks", "1.0.0", 4)
+
+	const count = 30
+	want := make([]string, 0, count+2)
+	for seq := int64(1); seq <= count; seq++ {
+		payload, _ := json.Marshal(pluginapi.TelemetryEvent{
+			Seq:       seq,
+			SessionID: "s-burst",
+			At:        1000 + seq,
+			Source:    pluginapi.TelemetrySourceRequest,
+			Summary:   fmt.Sprintf("req-%d", seq),
+		})
+		body, _ := json.Marshal(pluginapi.HookEvent{
+			Name:      pluginapi.EventTelemetry,
+			EventID:   fmt.Sprintf("e-%d", seq),
+			SessionID: "s-burst",
+			Payload:   payload,
+		})
+		h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpHookEvent, Body: body})
+		want = append(want, fmt.Sprintf("telemetry:%d", seq))
+	}
+	truncBody, _ := json.Marshal(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionTruncated,
+		EventID:   "e-trunc",
+		SessionID: "s-burst",
+		Payload:   json.RawMessage(`{"cutoffMs":1000}`),
+	})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpHookEvent, Body: truncBody})
+	want = append(want, "truncated")
+
+	delBody, _ := json.Marshal(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionDeleted,
+		EventID:   "e-del",
+		SessionID: "s-burst",
+		Payload:   json.RawMessage(`{}`),
+	})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpHookEvent, Body: delBody})
+	want = append(want, "deleted")
+
+	waitChan(t, done, "ordered session hook drain")
+	if dropped := srv.DroppedEvents(); dropped != 0 {
+		t.Fatalf("expected 0 dropped events for ordered session hook burst, got %d", dropped)
+	}
+	mu.Lock()
+	gotSnap := append([]string(nil), got...)
+	mu.Unlock()
+	if !slices.Equal(gotSnap, want) {
+		t.Fatalf("ordered session hooks arrived out of order:\n got=%v\nwant=%v", gotSnap, want)
+	}
 }

@@ -20,11 +20,13 @@ const (
 	ParamIncludeEncrypted DroppedParam = "include-encrypted"
 	ParamCacheKey         DroppedParam = "cache-key"
 	ParamCacheControl     DroppedParam = "cache-control"
+	ParamServiceTier      DroppedParam = "service-tier"
 )
 
 // SentParams 记录本次请求实际发出的易被拒绝参数，防止未发该参数时误学降级。
 type SentParams struct {
 	ReasoningOff bool
+	ServiceTier  bool
 }
 
 // ReasoningReplay 表示助手历史推理块在下一轮请求里的回放档位（从严到宽单调降级）。
@@ -76,6 +78,10 @@ var requestParamSignals = []paramSignal{
 	{
 		pattern: regexp.MustCompile(`(?i)cache_control`),
 		drop:    ParamCacheControl,
+	},
+	{
+		pattern: regexp.MustCompile(`(?i)\bservice_tier\b`),
+		drop:    ParamServiceTier,
 	},
 }
 
@@ -131,6 +137,9 @@ func LearnDroppedParam(providerID, modelID, errText string, sent *SentParams) bo
 			continue
 		}
 		if sig.drop == ParamReasoningOff && sent != nil && !sent.ReasoningOff {
+			continue
+		}
+		if sig.drop == ParamServiceTier && sent != nil && !sent.ServiceTier {
 			continue
 		}
 		hit = sig.drop

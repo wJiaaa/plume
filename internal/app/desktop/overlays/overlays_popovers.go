@@ -3,7 +3,9 @@ package overlays
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -202,15 +204,8 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
 			},
 			Body: func(_ ui.Element) {
-				ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Gap(8), s.Align(s.Start)).Children(func() {
-					ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Padding(1, 0)).Children(func() {
-						ui.Text(current.Text).Style(
-							s.FontSize(13), s.LineHeight(1.5),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-							s.MaxLines(6),
-						).Selectable()
-					})
-					rmTip := locales.ChatRemoveQuote
+				rmTip := locales.ChatRemoveQuote
+				removeBtn := func() {
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:              "quote-preview-rm",
 						Label:            rmTip,
@@ -241,6 +236,87 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 						Children: func(_ primitive.InteractiveState) {
 							kit.AnimatedIconGroup("quote-preview-rm-ic", icons.Close, 12, s.Color{})
 						},
+					})
+				}
+				srcRef := current.SourceRef()
+				if srcRef == "" {
+					ui.Row().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Gap(8), s.Align(s.Start)).Children(func() {
+						ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Padding(1, 0)).Children(func() {
+							ui.Text(current.Text).Style(
+								s.FontSize(13), s.LineHeight(1.5),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+								s.MaxLines(6),
+							).Selectable()
+						})
+						removeBtn()
+					})
+					return
+				}
+				fileBase := filepath.Base(strings.TrimSpace(current.SourcePath))
+				if fileBase == "" || fileBase == "." {
+					fileBase = filepath.Base(strings.TrimSpace(current.SourceLabel))
+				}
+				fileLook := icons.FileLookFor(fileBase, false, false)
+				closePreview := func() {
+					draft.QuotePreviewID = ""
+					draft.QuoteChips.AnchorRect = ui.Rect{}
+					draft.QuoteChips.Version++
+					if ps != nil && win.AnchorPaneID == ps.PaneID {
+						win.ClearAnchorPane()
+					}
+					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainComposer)
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Padding(8, 8, 8, 12), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+						canOpen := strings.TrimSpace(current.SourcePath) != "" && a.host.OpenFilePreview != nil
+						if canOpen {
+							openPath := current.SourcePath
+							primitive.ClickableBox(primitive.ClickableBoxSpec{
+								Key:        "quote-preview-src",
+								Label:      func() string { return srcRef },
+								Tooltip:    func() string { return srcRef },
+								Tone:       primitive.ToneGhost,
+								Radius:     primitive.RadiusXS,
+								Height:     22,
+								Padding:    s.Padding(0, 6, 0, 4),
+								Gap:        5,
+								ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0)},
+								OnClick: func() {
+									closePreview()
+									a.host.OpenFilePreview(openPath)
+								},
+								Children: func(_ primitive.InteractiveState) {
+									ui.Icon(fileLook.Icon).Style(
+										s.Width(12), s.Height(12), s.NoShrink(true),
+										s.TextColor(func() s.Color { return fileLook.Color(r.Get().DarkMix) }),
+									)
+									ui.Text(srcRef).Style(
+										s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+									)
+								},
+							})
+						} else {
+							ui.Row().Style(s.Shrink(1), s.MinWidth(0), s.Gap(5), s.Align(s.Center)).Children(func() {
+								ui.Icon(fileLook.Icon).Style(
+									s.Width(12), s.Height(12), s.NoShrink(true),
+									s.TextColor(func() s.Color { return fileLook.Color(r.Get().DarkMix) }),
+								)
+								ui.Text(srcRef).Style(
+									s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+								).Tooltip(func() string { return srcRef })
+							})
+						}
+						ui.Spacer()
+						removeBtn()
+					})
+					ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, 4, 1, 0)).Children(func() {
+						ui.Text(current.Text).Style(
+							s.FontSize(13), s.LineHeight(1.5),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.MaxLines(6),
+						).Selectable()
 					})
 				})
 			},

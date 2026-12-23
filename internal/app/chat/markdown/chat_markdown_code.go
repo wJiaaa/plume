@@ -26,14 +26,21 @@ import (
 func (a *view) plumeEditorTheme(p theme.Palette, bg s.Color) *editor.Theme {
 	ct := codetheme.SyntaxColors(p, bg, a.app.Prefs.CodeLightThemeID(), a.app.Prefs.CodeDarkThemeID())
 	fg := ct.Text
-	ct.LineNumber = fg.Alpha(0.45)
+	ct.LineNumber = fg.Alpha(0.42)
 	ct.ActiveLineNumber = fg
 	ct.ActiveLine = fg.Alpha(0.04)
-	ct.Selection = p.Accent.Alpha(0.24)
-	ct.InactiveSelection = fg.Alpha(0.10)
+	ct.ActiveLineGutter = fg.Alpha(0.05)
+	ct.GutterBorder = fg.Alpha(0.08)
+	ct.StickyBorder = fg.Alpha(0.12)
+	ct.Selection = p.Accent.Alpha(0.22)
+	ct.InactiveSelection = p.Accent.Alpha(0.14)
 	ct.Cursor = fg
-	ct.IndentGuide = fg.Alpha(0.10)
-	ct.ActiveIndentGuide = fg.Alpha(0.22)
+	ct.MatchingBracket = p.Accent.Alpha(0.28)
+	ct.Match = p.Accent.Alpha(0.24)
+	ct.CurrentMatch = p.Accent.Alpha(0.42)
+	ct.Occurrence = p.Accent.Alpha(0.12)
+	ct.IndentGuide = fg.Alpha(0.09)
+	ct.ActiveIndentGuide = fg.Alpha(0.20)
 	if ct.Added.A == 0 {
 		ct.Added = p.Ok
 	}

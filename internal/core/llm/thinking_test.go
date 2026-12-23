@@ -93,10 +93,40 @@ func TestThinkingOptionsCompatibilityAndNearestFallback(t *testing.T) {
 }
 
 func TestThinkingBudgets(t *testing.T) {
-	cases := map[ThinkingEffort]int{ThinkingMinimal: 1024, ThinkingLow: 4096, ThinkingMedium: 12288, ThinkingHigh: 24576, ThinkingXHigh: 32768, ThinkingMax: 65536, ThinkingUltra: 131072}
+	cases := map[ThinkingEffort]int{
+		ThinkingMinimal:    1024,
+		ThinkingLow:        4096,
+		ThinkingMedium:     12288,
+		ThinkingHigh:       24576,
+		ThinkingXHigh:      32768,
+		ThinkingMax:        65536,
+		ThinkingUltra:      131072,
+		ThinkingPersistent: 262144,
+	}
 	for level, want := range cases {
 		if got := ThinkingBudget(level); got != want {
 			t.Errorf("ThinkingBudget(%q) = %d, want %d", level, got, want)
 		}
+	}
+}
+
+func TestThinkingPersistentStepDownAndAnthropicMapping(t *testing.T) {
+	opts := []ThinkingOption{
+		{ID: ThinkingLow},
+		{ID: ThinkingMedium},
+		{ID: ThinkingHigh},
+		{ID: ThinkingXHigh},
+		{ID: ThinkingMax},
+		{ID: ThinkingUltra},
+		{ID: ThinkingPersistent},
+	}
+	if got := StepDownThinkingEffort(ThinkingPersistent, opts); got != ThinkingUltra {
+		t.Fatalf("StepDownThinkingEffort(persistent) = %q, want %q", got, ThinkingUltra)
+	}
+	if got := ResolveThinkingOption(ThinkingPersistent, opts[:5]).ID; got != ThinkingMax {
+		t.Fatalf("ResolveThinkingOption(persistent on 5-stop) = %q, want %q", got, ThinkingMax)
+	}
+	if got := MapAnthropicEffort(ThinkingPersistent); got != "max" {
+		t.Fatalf("MapAnthropicEffort(persistent) = %q, want max", got)
 	}
 }

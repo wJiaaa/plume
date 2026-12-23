@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为 MyGo beta.15 应用语言统计、安装器、虚拟列表像素对齐、CoreText 中文标点与多 span 链接悬停补丁，并复用内容哈希缓存避免击穿 GOCACHE。
+"""为 MyGo beta.15 应用语言统计、安装器、虚拟列表像素对齐、CoreText 中文标点、多 span 链接悬停与 Shader.Fill 遮罩字形防渗色补丁，并复用内容哈希缓存避免击穿 GOCACHE。
 
 设计原则：
 1. 按 MyGo 版本、module Sum 与各份 patch 的 SHA-256 生成确定性缓存目录
@@ -140,7 +140,7 @@ def prepare_module(root: Path) -> Path:
     # 带 replace 时 go mod download 返回的是替换模块本身，Path 为 fork 路径。
     found = (module["Path"], module["Version"])
     if found not in ((MYGO_MODULE, EXPECTED_VERSION), EXPECTED_REPLACEMENT) or "Replace" in module:
-        raise SystemExit("MyGo 依赖已变化，请复核跨线程语言、虚拟列表绘制与 CoreText 中文标点回归并移除或更新 scripts/build/mygo-*.patch")
+        raise SystemExit("MyGo 依赖已变化，请复核跨线程语言、虚拟列表绘制、CoreText 中文标点与 Shader.Fill 遮罩字形回归并移除或更新 scripts/build/mygo-*.patch")
 
     script_dir = Path(__file__).resolve().parent
     patches = [
@@ -150,6 +150,7 @@ def prepare_module(root: Path) -> Path:
         script_dir / "mygo-virtual-follow.patch",
         script_dir / "mygo-coretext-cjk-punct.patch",
         script_dir / "mygo-richtext-hover.patch",
+        script_dir / "mygo-shader-masked-glyph.patch",
     ]
     source = _ensure_patched_source(module, patches)
 

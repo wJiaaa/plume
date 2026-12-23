@@ -266,8 +266,19 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		if err != nil {
 			return locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 		}
+		traceDeleteStmt := sqlitedb.Statement{
+			SQL:  "DELETE FROM trace_events WHERE session_id = ? AND record_seq >= ?",
+			Args: []any{sessionID, fromSeq},
+		}
+		if fromSeq <= 0 {
+			traceDeleteStmt = sqlitedb.Statement{
+				SQL:  "DELETE FROM trace_events WHERE session_id = ?",
+				Args: []any{sessionID},
+			}
+		}
 		statements := []sqlitedb.Statement{
 			{SQL: "DELETE FROM records WHERE session_id = ? AND seq >= ?", Args: []any{sessionID, fromSeq}},
+			traceDeleteStmt,
 			{SQL: "DELETE FROM drafts WHERE session_id = ?", Args: []any{sessionID}},
 			update,
 			{SQL: "UPDATE sessions SET context = ? WHERE id = ?", Args: []any{ctxArg, sessionID}},
@@ -343,6 +354,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 			CWD:            srcSummary.CWD,
 			Model:          srcSummary.Model,
 			ThinkingEffort: srcSummary.ThinkingEffort,
+			ServiceTier:    srcSummary.ServiceTier,
 			HarnessID:      srcSummary.HarnessID,
 			ForkedFrom:     sessionID,
 			MessageCount:   len(copied),
@@ -367,7 +379,9 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 		}
 		stmts := make([]sqlitedb.Statement, 0, len(copied)+1)
 		stmts = append(stmts, insert)
+		seqMap := make(map[int]int, len(copiedRecs))
 		for i, rec := range copiedRecs {
+			seqMap[rec.Seq] = i
 			msgBody, err := marshalRecordBody(rec)
 			if err != nil {
 				return err
@@ -377,6 +391,9 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 				Args: []any{forkSummary.ID, i, string(msgBody)},
 			})
 			stmts = appendMediaRefInserts(stmts, forkSummary.ID, rec.Message, now)
+		}
+		if traceStmts, tErr := buildForkTraceEventStatementsOn(ctx, rw, sessionID, forkSummary.ID, throughSeq, seqMap); tErr == nil {
+			stmts = append(stmts, traceStmts...)
 		}
 		if _, err := rw.Transaction(ctx, stmts); err != nil {
 			return locales.Wrap(locales.SessionErrFork(sessionID, err.Error()), err)

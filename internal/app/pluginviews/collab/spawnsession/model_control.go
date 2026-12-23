@@ -137,7 +137,6 @@ func buildSpawnFallbackModelTrigger(
 			isMax: idx == len(opts)-1,
 		}
 	})
-	dotCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.65) })
 	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -165,8 +164,7 @@ func buildSpawnFallbackModelTrigger(
 					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 				if len(opts) > 1 {
-					ui.Text("·").Style(s.FontSize(11), s.TextColor(dotCol), s.SingleLine(true), s.NoShrink(true))
-					ui.Row().Style(s.Gap(3.5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					ui.Row().Style(s.Gap(3.5), s.Margin(0, 0, 0, 2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 						overlay.InlineEffortBars(
 							r,
 							func() int { return effMemo.Get().lit },

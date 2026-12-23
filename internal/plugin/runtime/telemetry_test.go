@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent/runtime/telemetry"
+	"plume/internal/core/session"
 	pluginhost "plume/internal/plugin/host"
 )
 
@@ -250,5 +253,197 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 	reborn, err := pluginapi.DecodeTelemetryEvent(readEvent())
 	if err != nil || reborn.Seq != 1 {
 		t.Fatalf("expected seq reset to 1 after session.deleted cleanup, got ev=%+v err=%v", reborn, err)
+	}
+}
+
+func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
+	ctx := context.Background()
+	rt := NewWithConfig(pluginhost.Config{DataDir: t.TempDir()}, nil)
+	defer func() { _ = rt.Close(ctx) }()
+
+	const workers = 8
+	const perWorker = 4
+	const total = workers * perWorker
+
+	hookCh := make(chan pluginapi.HookEvent, total+8)
+	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.trace-conc",
+			Version:         "1.0.0",
+			DisplayName:     "Trace Concurrent",
+			API:             pluginapi.V2_9Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapTelemetryObserve, Reason: "observe"}},
+			Tools: []pluginapi.ToolDef{{
+				Name:        "wake",
+				Description: "wake",
+				InputSchema: json.RawMessage(`{"type":"object"}`),
+			}},
+		},
+		RunStream: makeTelemetryReceiverStream(hookCh, nil),
+	}); err != nil {
+		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+	}
+	if err := rt.RefreshAndSync(ctx); err != nil {
+		t.Fatalf("RefreshAndSync: %v", err)
+	}
+	if _, err := rt.Host().Call(ctx, "plume.trace-conc/wake", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("wake receiver: %v", err)
+	}
+
+	obs := rt.NewTelemetryObserver()
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		workerIdx := w
+		go func() {
+			defer wg.Done()
+			<-start
+			for j := 0; j < perWorker; j++ {
+				payload := strings.Repeat("a", (workerIdx%4)*2048)
+				obs.Record(telemetry.Event{
+					SessionID: "s-conc",
+					EngineID:  "plume.default-harness",
+					At:        1700000000000 + int64(workerIdx*10+j),
+					Turn:      1,
+					Source:    telemetry.SourceToolCall,
+					Status:    telemetry.StatusRunning,
+					Summary:   "tool read",
+					Input:     payload,
+				})
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	for wantSeq := int64(1); wantSeq <= total; wantSeq++ {
+		select {
+		case raw := <-hookCh:
+			ev, err := pluginapi.DecodeTelemetryEvent(raw)
+			if err != nil {
+				t.Fatalf("decode #%d: %v", wantSeq, err)
+			}
+			if ev.Seq != wantSeq {
+				t.Fatalf("concurrent telemetry seq out of order: got=%d want=%d", ev.Seq, wantSeq)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timed out waiting for telemetry seq %d/%d", wantSeq, total)
+		}
+	}
+}
+
+func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	store, err := session.Open(ctx, filepath.Join(tmp, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rt := NewWithConfig(pluginhost.Config{DataDir: tmp}, nil)
+	defer func() { _ = rt.Close(ctx) }()
+	rt.SetSessionStore(store)
+
+	obs := rt.NewTelemetryObserver()
+	// 1. 即使未安装任何遥测插件，绑定 sessionStore 后宿主默认始终开启轻量落盘。
+	if !obs.Enabled() {
+		t.Fatal("observer must be enabled when sessionStore is bound even without telemetry plugins")
+	}
+	obs.Record(telemetry.Event{
+		SessionID: sess.ID, EngineID: "plume.default-harness", At: 1700000001000, Turn: 1,
+		Source: telemetry.SourceLifecycle, Status: telemetry.StatusRunning, Summary: "turn start",
+	})
+	obs.Record(telemetry.Event{
+		SessionID: sess.ID, EngineID: "plume.default-harness", At: 1700000001050, Turn: 1,
+		Source: telemetry.SourceUser, Status: telemetry.StatusDone, Summary: "user text should not duplicate",
+	})
+	obs.Record(telemetry.Event{
+		SessionID: sess.ID, EngineID: "plume.default-harness", At: 1700000001200, Turn: 1,
+		Source: telemetry.SourceRequest, Status: telemetry.StatusDone, Summary: "request Bearer secret_persist_123456",
+		RequestID: "r1", Usage: &telemetry.UsageSnapshot{Input: 50, Output: 10, CostUSD: 0.002},
+	})
+
+	rawPersisted, err := store.ListRawTraceEvents(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("ListRawTraceEvents: %v", err)
+	}
+	if len(rawPersisted) != 2 || rawPersisted[0].Source != "lifecycle" || rawPersisted[1].Source != "request" {
+		t.Fatalf("expected only lightweight lifecycle+request persisted without user duplication, got=%+v", rawPersisted)
+	}
+	if strings.Contains(rawPersisted[1].Summary, "secret_persist_123456") {
+		t.Fatalf("persisted trace event leaked secret: %q", rawPersisted[1].Summary)
+	}
+
+	// 2. 注册休眠态 onDemand 插件后继续落盘，绝不冷启动该插件。
+	hookCh := make(chan pluginapi.HookEvent, 8)
+	var starts atomic.Int32
+	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.trace-ondemand",
+			Version:         "1.0.0",
+			DisplayName:     "Trace OnDemand",
+			API:             pluginapi.V2_9Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapTelemetryObserve, Reason: "observe"}},
+			Tools: []pluginapi.ToolDef{{
+				Name:        "wake",
+				Description: "wake",
+				InputSchema: json.RawMessage(`{"type":"object"}`),
+			}},
+		},
+		RunStream: makeTelemetryReceiverStream(hookCh, &starts),
+	}); err != nil {
+		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+	}
+	if err := rt.RefreshAndSync(ctx); err != nil {
+		t.Fatalf("RefreshAndSync: %v", err)
+	}
+
+	obs.Record(telemetry.Event{
+		SessionID: sess.ID, EngineID: "plume.default-harness", At: 1700000001300, Turn: 1,
+		Source: telemetry.SourceApproval, Status: telemetry.StatusDone, Summary: "approval bash: approved",
+	})
+	if starts.Load() != 0 {
+		t.Fatalf("persisting trace must not wake dormant onDemand plugin, starts=%d", starts.Load())
+	}
+	rawPersisted, err = store.ListRawTraceEvents(ctx, sess.ID)
+	if err != nil || len(rawPersisted) != 3 {
+		t.Fatalf("expected 3 persisted events while dormant, got=%d err=%v", len(rawPersisted), err)
+	}
+
+	// 3. 唤醒插件后，事件先落盘再自动实时推送给已就绪插件。
+	if _, err := rt.Host().Call(ctx, "plume.trace-ondemand/wake", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("wake plugin: %v", err)
+	}
+	obs.Record(telemetry.Event{
+		SessionID: sess.ID, EngineID: "plume.default-harness", At: 1700000001400, Turn: 1,
+		Source: telemetry.SourceLifecycle, Status: telemetry.StatusDone, Summary: "turn end: done",
+	})
+	select {
+	case rawHook := <-hookCh:
+		ev, derr := pluginapi.DecodeTelemetryEvent(rawHook)
+		if derr != nil || ev.Summary != "turn end: done" || ev.Seq != 1 {
+			t.Fatalf("unexpected live pushed event: ev=%+v err=%v", ev, derr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for live telemetry push")
+	}
+	rawPersisted, err = store.ListRawTraceEvents(ctx, sess.ID)
+	if err != nil || len(rawPersisted) != 4 || rawPersisted[3].Summary != "turn end: done" {
+		t.Fatalf("expected live event also persisted first, got=%+v err=%v", rawPersisted, err)
 	}
 }

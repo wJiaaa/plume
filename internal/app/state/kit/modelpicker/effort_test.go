@@ -70,6 +70,9 @@ func TestModelPickerIntegratedEffortTriggerSliderAndKeyboardStep(t *testing.T) {
 	if !slices.Contains(tt.Texts(), "中") {
 		t.Fatalf("合体触发器应内联展示当前档位「中」，texts=%q", tt.Texts())
 	}
+	if slices.Contains(tt.Texts(), "·") {
+		t.Fatalf("共享模型触发器的模型名与推理强度之间不应渲染中点分隔符，texts=%q", tt.Texts())
+	}
 	if err := tt.Click("Claude Opus 4.7"); err != nil {
 		t.Fatalf("点击合体触发器失败：%v", err)
 	}

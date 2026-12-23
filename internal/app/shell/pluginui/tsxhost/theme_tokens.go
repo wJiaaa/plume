@@ -5,10 +5,13 @@ package tsxhost
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -163,11 +166,42 @@ func syncSurfaceAmbientSignals(c *Controller, rec *surfaceRecord, container ui.E
 		if rec.windowHidden != nil && rec.windowHidden.Peek() != next.windowHidden {
 			rec.windowHidden.Set(next.windowHidden)
 		}
-		if rec.surfaceWidth != nil && rec.surfaceWidth.Peek() != next.surfaceWidth {
-			rec.surfaceWidth.Set(next.surfaceWidth)
+		// 隐藏保活态下容器不参与布局且尺寸回落为 0，保留上次有效尺寸避免响应式窄屏布局误抖动。
+		if rec.surfaceVisible == nil || rec.surfaceVisible.Peek() {
+			if next.surfaceWidth > 0 && rec.surfaceWidth != nil && rec.surfaceWidth.Peek() != next.surfaceWidth {
+				rec.surfaceWidth.Set(next.surfaceWidth)
+			}
+			if next.surfaceHeight > 0 && rec.surfaceHeight != nil && rec.surfaceHeight.Peek() != next.surfaceHeight {
+				rec.surfaceHeight.Set(next.surfaceHeight)
+			}
 		}
-		if rec.surfaceHeight != nil && rec.surfaceHeight.Peek() != next.surfaceHeight {
-			rec.surfaceHeight.Set(next.surfaceHeight)
-		}
+	})
+}
+
+func renderFallbackCard(spec MountSpec, detail string, fillHeight bool) {
+	r := theme.Reader()
+	title := strings.TrimSpace(spec.Title)
+	if title == "" {
+		title = strings.TrimSpace(spec.DisplayName)
+	}
+	if title == "" {
+		title = strings.TrimSpace(spec.PluginID)
+	}
+	heightAttr := s.MinHeight(180)
+	if fillHeight {
+		heightAttr = s.Grow(1)
+	}
+	ui.Column().Key("ext-tsx-fb-"+spec.SurfaceID).Style(
+		s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
+		}),
+	).Children(func() {
+		feedback.EmptyState(feedback.EmptySpec{
+			Key:      "ext-tsx-empty-" + spec.SurfaceID,
+			Icon:     icons.ByName(spec.Icon),
+			Title:    func() string { return title },
+			Subtitle: func() string { return detail },
+		})
 	})
 }

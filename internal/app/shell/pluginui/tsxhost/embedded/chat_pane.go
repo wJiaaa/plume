@@ -23,6 +23,7 @@ type ChatPaneOptions struct {
 	ReadOnly       bool
 	HidePermission bool
 	ClaimApprovals bool
+	Visible        func() bool
 }
 
 type plumeChatPaneProps struct {
@@ -78,6 +79,7 @@ func mountPlumeChatPane(p tsx.Props, h Hooks) {
 					ReadOnly:       readOnly,
 					HidePermission: hidePermission,
 					ClaimApprovals: claimApprovals,
+					Visible:        h.SurfaceVisible,
 				})
 			}
 		})

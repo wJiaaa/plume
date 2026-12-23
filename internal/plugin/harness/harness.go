@@ -65,6 +65,10 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	req.TurnID = agent.EnsureTurnID(req.TurnID)
 	origCWD := strings.TrimSpace(req.Scope.CWD)
 	perm := agent.NormalizePermissionMode(req.Permission)
+	var turn turnTraceState
+	finishStop := func(reason session.TurnStopReason, errMsg string) session.TurnStop {
+		return k.FinishTurnStop(ctx, req.SessionID, DefaultHarnessID, turn.turnNo, reason, errMsg)
+	}
 	// 所有停轮分支在返回时统一补全持久化停机原因，确保首字前取消、护栏停轮与早期错误均落盘一致。
 	defer func() {
 		if ctx.Err() != nil && (result.Stop.Reason == session.StopReasonAborted || runErr != nil) {
@@ -72,14 +76,14 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			if errors.Is(context.Cause(ctx), agent.ErrTurnInterrupted) {
 				reason = session.StopReasonInterrupted
 			}
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, reason, "")
+			result.Stop = finishStop(reason, "")
 		} else if result.Stop.Reason == "" && runErr != nil {
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, runErr.Error())
+			result.Stop = finishStop(session.StopReasonError, runErr.Error())
 		}
 	}()
 	promptAppendCtx, blockedReason, blocked := k.RunBeforePromptSubmit(ctx, &req, perm)
 	if blocked {
-		result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, blockedReason)
+		result.Stop = finishStop(session.StopReasonError, blockedReason)
 		return result, nil
 	}
 	finalCWD := strings.TrimSpace(req.Scope.CWD)
@@ -129,7 +133,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		}
 		result.UserSeq = seq
 	}
-	turn := h.beginTurnObservation(ctx, &req)
+	turn = h.beginTurnObservation(ctx, &req, result.UserSeq)
 	toolDefs, toolMetas, hooks := k.ResolveTurnTools(req, turn.isTopLevel)
 	maxSteps := resolveTurnMaxSteps(req.MaxSteps, req.SessionID, hooks)
 
@@ -137,6 +141,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	req.Prompt.ReadOnly = effReadOnly
 	tc := k.NewTurnToolContext(ctx, &req, &perm, effReadOnly, turn.isTopLevel)
 	tc.EngineID = DefaultHarnessID
+	tc.TurnNo = turn.turnNo
 
 	if store != nil && req.SessionID != "" {
 		_ = store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
@@ -159,13 +164,14 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	var lastReqAt time.Time
 
 	for step := 0; step < maxSteps; step++ {
+		tc.AssistantRecordSeq = nil
 		// 用户在这一轮里切了档：从这一步起按新档位走（同一批里的工具调用在执行前还会各自再对一次）。
 		if tc.SyncPermission() {
 			perm = tc.Permission
 		}
 		rawHistory, err := store.Messages(ctx, req.SessionID)
 		if err != nil {
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
+			result.Stop = finishStop(session.StopReasonError, err.Error())
 			return result, err
 		}
 		history, ctxRec := h.projectRequestMessages(ctx, req.SessionID, rawHistory)
@@ -177,7 +183,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			max(latestCompactedAt(ctxRec), ctxRec.ViewsAt),
 		)
 		if overflow.Stage == 0 && compaction.ShouldAutoCompact(usageSnap.UsedTokens, len(history), budget) {
-			if cRes, cErr := h.compactTurnSession(ctx, model, req, cb, lastReqAt, "auto"); cErr == nil && cRes.Compacted {
+			if cRes, cErr := h.compactTurnSession(ctx, model, req, cb, turn.turnNo, lastReqAt, "auto"); cErr == nil && cRes.Compacted {
 				if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
 					cb.OnContextEstimate(*cRes.Record.Estimate)
 				}
@@ -223,8 +229,8 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		stepCB := h.wrapStepCallbacks(turn, step, cb)
 		reply, thinkingMS, discardedOut, modelErr := h.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, stepCB)
 		stepSpend := buildStepSpendContext(prepared, ctxRec, discardedOut)
-		h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
 		if h.tryRecoverContextOverflow(ctx, model, req, cb, turn, step, history, &ctxRec, modelErr, &overflow) {
+			h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), nil)
 			retryingStep = true
 			step--
 			continue
@@ -246,8 +252,9 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息（清理失败不影响本次中止返回）。
 			result.Reply.StopReason = llm.StopAborted
 			_ = store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
+			h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), nil)
 			h.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
+			result.Stop = finishStop(session.StopReasonAborted, "")
 			return result, nil
 		}
 		if reply.Role == "" {
@@ -260,10 +267,14 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		}
 		replySeq, err := store.AppendReturningSeq(context.WithoutCancel(ctx), req.SessionID, reply)
 		if err != nil {
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
+			h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), nil)
+			result.Stop = finishStop(session.StopReasonError, err.Error())
 			return result, err
 		}
 		result.ReplySeq = replySeq
+		seqCopy := replySeq
+		tc.AssistantRecordSeq = &seqCopy
+		h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), &seqCopy)
 		if cb.OnStepSaved != nil {
 			cb.OnStepSaved(step, replySeq)
 		}
@@ -271,12 +282,12 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			errText := ""
 			if ctx.Err() != nil && modelErr == nil {
 				result.Reply.StopReason, errText = llm.StopAborted, "aborted"
-				result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
+				result.Stop = finishStop(session.StopReasonAborted, "")
 			} else {
 				if modelErr != nil {
 					errText = modelErr.Error()
 				}
-				result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, errText)
+				result.Stop = finishStop(session.StopReasonError, errText)
 			}
 			h.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 			return result, modelErr
@@ -288,7 +299,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		)
 		if handled {
 			if hErr != nil {
-				result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, hErr.Error())
+				result.Stop = finishStop(session.StopReasonError, hErr.Error())
 				return result, hErr
 			}
 			if cont {
@@ -297,7 +308,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 				}
 				continue
 			}
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, stopReason, stopErr)
+			result.Stop = finishStop(stopReason, stopErr)
 			return result, nil
 		}
 		thinkingOverride = ""
@@ -318,10 +329,10 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 				nextSyntheticNote = note
 				continue
 			} else if stopReason != "" {
-				result.Stop = k.FinishTurnStop(ctx, req.SessionID, stopReason, stopErr)
+				result.Stop = finishStop(stopReason, stopErr)
 				return result, nil
 			}
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
+			result.Stop = finishStop(session.StopReasonDone, "")
 			return result, nil
 		}
 
@@ -335,7 +346,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 				return result, err
 			}
 			if exhausted {
-				result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, reason)
+				result.Stop = finishStop(session.StopReasonError, reason)
 				return result, nil
 			}
 			nextSyntheticNote = note
@@ -344,16 +355,16 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		recovery.ResetNormalProgress()
 		stalledReason, stepNote, term, err := h.runAndRecordToolStep(ctx, req, tc, reply, calls, hooks, cb, thinkingMS, stepSpend, repWatch, awaitWatch, recovery, wfTrack)
 		if err != nil {
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())
+			result.Stop = finishStop(session.StopReasonError, err.Error())
 			return result, err
 		}
 		if ctx.Err() != nil {
 			result.Reply.StopReason = llm.StopAborted
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonAborted, "")
+			result.Stop = finishStop(session.StopReasonAborted, "")
 			return result, nil
 		}
 		if workflow.IsSilentTerminate(term) {
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
+			result.Stop = finishStop(session.StopReasonDone, "")
 			return result, nil
 		}
 		if stalledReason != "" {
@@ -361,15 +372,15 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			// 按正常完成结束本轮，严禁误标 StopReasonStalled 误导用户。
 			if req.Waiters != nil {
 				if cnt, _ := req.Waiters.PendingSummary(req.SessionID); cnt > 0 {
-					result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonDone, "")
+					result.Stop = finishStop(session.StopReasonDone, "")
 					return result, nil
 				}
 			}
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonStalled, stalledReason)
+			result.Stop = finishStop(session.StopReasonStalled, stalledReason)
 			return result, nil
 		}
 		if cont, stopReason, stopErr, note := h.runAfterStepEnd(ctx, req, perm, step, reply, true, false, &stepEndContinues, step+1 < maxSteps); stopReason != "" {
-			result.Stop = k.FinishTurnStop(ctx, req.SessionID, stopReason, stopErr)
+			result.Stop = finishStop(stopReason, stopErr)
 			return result, nil
 		} else if cont && note != "" {
 			stepNote = joinStepNote(stepNote, note)
@@ -378,6 +389,6 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			nextSyntheticNote = stepNote
 		}
 	}
-	result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonMaxTurns, locales.LoopMaxStepsLimit())
+	result.Stop = finishStop(session.StopReasonMaxTurns, locales.LoopMaxStepsLimit())
 	return result, nil
 }

@@ -44,7 +44,10 @@ func TestClipTextAndSanitizeText(t *testing.T) {
 func TestRecordHelpersShortCircuitWhenDisabledOrNil(t *testing.T) {
 	disabled := &spyObserver{enabled: false}
 	for _, obs := range []Observer{nil, disabled} {
-		RecordSystem(obs, "plume.default-harness", "s1", 1, 1000, "r1", "system text", 2)
+		RecordSystem(obs, SystemInput{
+			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1, At: 1000,
+			RequestID: "r1", SystemPrompt: "system text", SectionCount: 2,
+		})
 		RecordRequestMeta(obs, RequestEventInput{
 			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1, RequestID: "r1",
 			MessageCount: 3, ToolCount: 1, ToolNames: []string{"bash"}, StopReason: "end_turn",
@@ -58,7 +61,10 @@ func TestRecordHelpersShortCircuitWhenDisabledOrNil(t *testing.T) {
 		RecordNotice(obs, "plume.default-harness", "s1", "c1", "done", "detail")
 		RecordToolCall(obs, ToolCallInput{EngineID: "plume.default-harness", SessionID: "s1", ToolName: "read", CallID: "c1"})
 		RecordToolResult(obs, ToolResultInput{EngineID: "plume.default-harness", SessionID: "s1", ToolName: "read", CallID: "c1"})
-		RecordApproval(obs, "plume.default-harness", "s1", "bash", "c1", "run cmd", true, nil)
+		RecordApproval(obs, ApprovalInput{
+			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1,
+			ToolName: "bash", CallID: "c1", ReqSummary: "run cmd", Granted: true,
+		})
 	}
 	if len(disabled.events) != 0 {
 		t.Fatalf("disabled observer must not receive any event, got %d", len(disabled.events))
@@ -69,7 +75,10 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 	obs := &spyObserver{enabled: true}
 	const eng = "plume.default-harness"
 
-	RecordSystem(obs, eng, "s1", 2, 1000, "req-1", "prompt Bearer secret_sys_12345678", 3)
+	RecordSystem(obs, SystemInput{
+		EngineID: eng, SessionID: "s1", Turn: 2, At: 1000, RequestID: "req-1",
+		SystemPrompt: "prompt Bearer secret_sys_12345678", SectionCount: 3,
+	})
 	RecordRequestMeta(obs, RequestEventInput{
 		EngineID:     eng,
 		SessionID:    "s1",
@@ -112,7 +121,10 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		RawInput: `{"token":"super_secret_input_12345"}`, Output: "Bearer out_secret_12345678",
 		StartedAt: 1700, FinishedAt: 1850,
 	})
-	RecordApproval(obs, eng, "s1", "bash", "c1", "Bearer apr_secret_12345678", false, errors.New("canceled"))
+	RecordApproval(obs, ApprovalInput{
+		EngineID: eng, SessionID: "s1", Turn: 2, ToolName: "bash", CallID: "c1",
+		ReqSummary: "Bearer apr_secret_12345678", Granted: false, Err: errors.New("canceled"),
+	})
 
 	if len(obs.events) != 10 {
 		t.Fatalf("expected 10 recorded events, got %d", len(obs.events))
@@ -151,7 +163,7 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		t.Fatalf("unexpected ToolResult event: %+v", toolRes)
 	}
 	aprEv := obs.events[9]
-	if aprEv.Status != StatusInterrupted {
-		t.Fatalf("expected approval error -> StatusInterrupted, got %+v", aprEv)
+	if aprEv.Status != StatusInterrupted || aprEv.Turn != 2 {
+		t.Fatalf("expected approval error -> StatusInterrupted turn=2, got %+v", aprEv)
 	}
 }

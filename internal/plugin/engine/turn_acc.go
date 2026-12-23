@@ -287,8 +287,12 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		}
 	default: // "tool_done"
 		out := cmp.Or(ev.ToolOutput, tc.liveOutput.String())
-		var durMs int64
+		var (
+			startedMs int64
+			durMs     int64
+		)
 		if !tc.startedAt.IsZero() {
+			startedMs = tc.startedAt.UnixMilli()
 			durMs = max(int64(0), time.Since(tc.startedAt).Milliseconds())
 		}
 		acc.totalTools++
@@ -298,7 +302,8 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		}
 		tr := llm.Content{
 			Type: "tool_result", ToolUseID: id, Name: tc.name, Result: out,
-			DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew, IsError: ev.IsError, DurationMs: durMs,
+			DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew,
+			IsError: ev.IsError, StartedAt: startedMs, DurationMs: durMs,
 		}
 		if !ev.IsError && out == "" {
 			tr.Summary = "ok"
@@ -311,10 +316,6 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		}
 		call := tc.callBlock()
 		subPost := acc.subagentPostFn("tool_done", id, tc.name, call.Input, out, ev.IsError)
-		startedMs := int64(0)
-		if !tc.startedAt.IsZero() {
-			startedMs = tc.startedAt.UnixMilli()
-		}
 		telPost := acc.toolDoneTelemetryPostFn(tc.name, id, tr.Status, ev.IsError, tr.Summary, string(call.Input), out, startedMs, durMs)
 		return combinePostFns(telPost, combinePostFns(subPost, combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) })))
 	}
@@ -431,6 +432,6 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 	if stopReason != session.StopReasonDone {
 		result.Stop = PersistTurnStop(ctx, acc.store, acc.sessionID, stopReason, stopErr)
 	}
-	acc.emitFinalizeTelemetry(finalSnap, stepIdx, turnStartedAt, nowMs, llmStop, stopReason, stopErr, usage)
+	acc.emitFinalizeTelemetry(finalSnap, stepIdx, savedSeq, turnStartedAt, nowMs, llmStop, stopReason, stopErr, usage)
 	return result, finalErr
 }

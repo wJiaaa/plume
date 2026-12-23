@@ -15,11 +15,12 @@ import (
 
 // peer 表示一次 Serve 会话的协议传输、握手状态、四通道有界并发池与双向请求关联。
 type peer struct {
-	server      *Server
-	writer      *boundedWriter
-	host        *Host
-	v21         *engineProcState
-	termStreams *terminalStreamState
+	server       *Server
+	writer       *boundedWriter
+	host         *Host
+	v21          *engineProcState
+	termStreams  *terminalStreamState
+	orderedHooks *orderedHookQueue
 
 	parentCtx     context.Context
 	sessionCtx    context.Context
@@ -71,11 +72,13 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 		tombstones:      newTombstoneRing(),
 		shutdownDone:    make(chan struct{}),
 	}
-	// cancelSession 同步取消会话上下文并关闭 v21 异步事件分发，确保发生在 Serve 的 businessWG.Wait 之前且零竞态。
+	// cancelSession 同步取消会话上下文并关闭异步有序事件分发，确保发生在 Serve 的 businessWG.Wait 之前且零竞态。
+	p.orderedHooks = newOrderedHookQueue(p)
 	p.cancelSession = func() {
 		rawCancel()
 		p.v21.close()
 		p.termStreams.close()
+		p.orderedHooks.close()
 	}
 	p.v21.bindLifecycle(sctx.Done(), &p.businessWG)
 	p.termStreams.bindLifecycle(sctx.Done(), &p.businessWG)
@@ -508,6 +511,15 @@ func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
 		}
 		p.termStreams.dispatch(ev)
 		return nil
+	}
+	if env.Op == pluginapi.OpHookEvent {
+		if draining {
+			return nil
+		}
+		if ev, err := pluginapi.DecodeHookEvent(env.Body); err == nil && isOrderedSessionHook(ev) {
+			p.orderedHooks.enqueue(ev)
+			return nil
+		}
 	}
 
 	ch, ok := inboundNotifyChannel(env.Op)

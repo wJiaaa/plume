@@ -6,6 +6,8 @@ package state
 import (
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
@@ -504,4 +506,121 @@ func (a *App) RemoveHistorySessions(removed map[string]bool) {
 	}
 	a.History = cleaned
 	a.HistoryIdx = index
+}
+
+// SessionTreeNode 描述侧栏分组内一个顶层会话及其同组分叉/派生子会话列表。
+type SessionTreeNode struct {
+	Summary  session.Summary
+	Children []session.Summary
+}
+
+// SidebarGroupsCache 缓存侧栏分组、排序与父子会话树，签名未变时每帧零排序零重分配。
+type SidebarGroupsCache struct {
+	Valid              bool
+	Sig                uint64
+	SessionCount       int
+	GroupCount         int
+	ProjectCount       int
+	Pinned             []session.Summary
+	PinnedTree         []SessionTreeNode
+	PinnedRootIDs      []string
+	ByGroup            map[string][]session.Summary
+	GroupTrees         map[string][]SessionTreeNode
+	GroupRootIDs       map[string][]string
+	AllGroupSessions   []session.Summary
+	ByProject          map[string][]session.Summary
+	ProjectTrees       map[string][]SessionTreeNode
+	ProjectRootIDs     map[string][]string
+	AllProjectSessions []session.Summary
+	Loose              []session.Summary
+	LooseTree          []SessionTreeNode
+	LooseRootIDs       []string
+}
+
+// SessionGroupMenuState 描述侧栏逻辑分组的右键或更多操作菜单状态。
+type SessionGroupMenuState struct {
+	GroupID   string
+	FromPoint bool
+	Point     ui.Point
+}
+
+// SessionGroupDialogState 描述逻辑分组的新建/重命名共用模态弹窗状态。
+type SessionGroupDialogState struct {
+	GroupID         string
+	Draft           string
+	AttachSessionID string
+	Input           ui.Element
+}
+
+// SessionGroupDeleteState 描述删除逻辑分组二次确认弹窗状态（仅解散归类，不删不归档会话）。
+type SessionGroupDeleteState struct {
+	GroupID      string
+	Name         string
+	SessionCount int
+}
+
+// SidebarGroupDragState 追踪逻辑分组头在侧栏内的拖拽排序态。
+type SidebarGroupDragState struct {
+	Active, Started                bool
+	GroupID, Title                 string
+	From, To                       int
+	StartX, StartY, DeltaX, DeltaY float32
+	PointerX, PointerY             float32
+	DragY                          *ui.Signal[float32]
+}
+
+// SessionGroupsState 汇聚主线程侧栏纯逻辑分组列表、菜单、弹窗与拖拽命中活体元素。
+type SessionGroupsState struct {
+	Items          []session.Group
+	Menu           *SessionGroupMenuState
+	MenuAnchor     ui.Element
+	Dialog         *SessionGroupDialogState
+	DeleteConfirm  *SessionGroupDeleteState
+	Drag           SidebarGroupDragState
+	Els            map[string]ui.Element
+	ProjectsDropEl ui.Element
+	LooseDropEl    ui.Element
+}
+
+// FindGroup 按逻辑分组 ID 查找配置指针与下标。
+func (a *App) FindGroup(id string) (*session.Group, int) {
+	if a == nil || id == "" {
+		return nil, -1
+	}
+	for i := range a.SessionList.Groups.Items {
+		if a.SessionList.Groups.Items[i].ID == id {
+			return &a.SessionList.Groups.Items[i], i
+		}
+	}
+	return nil, -1
+}
+
+// IsSessionGroupsEnabled 报告用户当前是否在常规设置中启用了侧栏逻辑会话分组。
+func (a *App) IsSessionGroupsEnabled() bool {
+	return a != nil && a.Prefs.IsSessionGroupsEnabled()
+}
+
+// DismissSessionGroupUI 关闭并复位侧栏逻辑分组相关的瞬态菜单、弹窗与拖拽命中态，不改动持久化分组数据。
+func (a *App) DismissSessionGroupUI() {
+	if a == nil {
+		return
+	}
+	g := &a.SessionList.Groups
+	g.Menu = nil
+	g.Dialog = nil
+	g.DeleteConfirm = nil
+	g.Drag = SidebarGroupDragState{DragY: g.Drag.DragY}
+	a.SessionList.SessDrag.HoverGroupID = ""
+	a.SessionList.SessDrag.HoverUngroup = ""
+	if a.SessionList.Menu != nil && a.SessionList.Menu.Mode == "groups" {
+		a.SessionList.Menu.Mode = ""
+	}
+}
+
+// HasGroupDialog 判断是否存在打开中的逻辑分组新建/重命名或删除确认框。
+func (a *App) HasGroupDialog() bool {
+	if !a.IsSessionGroupsEnabled() {
+		return false
+	}
+	return a.SessionList.Groups.Dialog != nil || a.SessionList.Groups.DeleteConfirm != nil
 }

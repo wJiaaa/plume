@@ -46,6 +46,7 @@ type PluginSlotsHost struct {
 	RailPages                func(m locales.Messages) []stateplugins.RailPageSpec
 	HasRailPageSidebar       func(pageID string) bool
 	BuildRailPageSidebar     func(m locales.Messages, req stateplugins.PageSidebarReq)
+	KeptRailPageSidebars     func() []string
 	SidebarBadges            func(req stateplugins.SidebarSessionReq, m locales.Messages) []stateplugins.SidebarBadge
 	InterceptSidebarClick    func(sessionID string, mods ui.Modifiers) bool
 	RailMeters               func() []stateplugins.RailMeterItem
@@ -89,7 +90,7 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 			}
 			return a.Settings.SettingsOpen || win.CmdK.Open ||
 				win.Lightbox.Active != nil || win.NotifyOpen || a.SessionList.Menu != nil ||
-				a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen ||
+				a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen ||
 				win.HasAnyPanePopoverOpen() || (a.Host.IsPanelAddMenuOpen != nil && a.Host.IsPanelAddMenuOpen())
 		},
 		ClosePopovers:      win.CloseTransientPopovers,
@@ -161,9 +162,14 @@ func BuildTopRightMetersInline(a *state.App, h *Host, winW float32, withSeparato
 	railmeters.BuildTopRightInline(&a.SessionList.RailMeter, &a.Signals, h.metersHostFor(a), winW, withSeparator)
 }
 
-// BuildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
+// BuildSessionTreeNodes 按已缓存的父子嵌套树渲染一组项目内会话，支持项目内拖拽排序与跨区拖入逻辑分组。
 func BuildSessionTreeNodes(a *state.App, h *Host, keyPrefix string, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
-	newView(a, h).buildSessionTreeNodes(keyPrefix, projectID, nodes, rootIDs, draggable, now)
+	newView(a, h).buildSessionTreeNodes(keyPrefix, "project", projectID, nodes, rootIDs, draggable, now)
+}
+
+// BuildSessionTreeNodesFor 按指定来源分区（"group"/"project"/"loose"）渲染父子会话树并绑定组内排序与跨区拖拽。
+func BuildSessionTreeNodesFor(a *state.App, h *Host, keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
+	newView(a, h).buildSessionTreeNodes(keyPrefix, sourceKind, containerID, nodes, rootIDs, draggable, now)
 }
 
 // SidebarLiveLayout 描述左侧常驻侧栏的响应式几何源，拖拽调宽与开合滑行期间零重建更新样式。

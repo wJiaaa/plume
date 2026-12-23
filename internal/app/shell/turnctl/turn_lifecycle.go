@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -23,6 +24,26 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
+
+// buildTurnStreamOptionsOnUI 在主线程按模型能力与会话偏好构造单轮流式请求参数，避免向不支持的模型透传 service_tier。
+func (t *Controller) buildTurnStreamOptionsOnUI(
+	model state.ComposerModel,
+	activeEffort llm.ThinkingEffort,
+	activeTier llm.ServiceTier,
+) llm.StreamOptions {
+	a, rt := t.App, t.App.RT
+	supportsThinking, supportsImages := model.SupportsThinking, model.SupportsImages
+	return llm.StreamOptions{
+		Thinking:         llm.EffectiveThinking(activeEffort, supportsThinking, model.ThinkingOptions),
+		ServiceTier:      llm.EffectiveServiceTier(activeTier, model.SupportsFastMode),
+		SupportsThinking: &supportsThinking,
+		SupportsImages:   &supportsImages,
+		ThinkingOptions:  model.ThinkingOptions,
+		RetrySource:      rt.RetryPolicy,
+		Route:            model.Route,
+		MediaDir:         deskmedia.MediaDir(a),
+	}
+}
 
 // StartAutoTitleAsync 启动首轮后台智能标题生成：正常首轮结束不取消它，但删除/弃置会话或退出应用时立即取消。
 func (t *Controller) StartAutoTitleAsync(
@@ -265,6 +286,7 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	}
 	a.Composer.DraftModelID = ""
 	a.Composer.DraftThinkingEffort = ""
+	a.Composer.DraftServiceTier = ""
 	if planMode {
 		a.AgentRuntime.Workflow.PlanDraftMode = false
 	}

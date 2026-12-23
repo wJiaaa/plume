@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -217,6 +218,17 @@ func WithMediaLineage(edges ...pluginapi.MediaLineageEdge) Option {
 // WithFilesExportRevealHandler 注册自定义 files.export/reveal 回调（便于模拟系统文件管理器定位失败或自定义校验）。
 func WithFilesExportRevealHandler(fn func(context.Context, string, string) error) Option {
 	return func(c *harnessConfig) { c.backend.filesExportRevealFn = fn }
+}
+
+// WithTelemetry 预置指定会话在模拟宿主中的脱敏调用轨迹（供 telemetry.observe/list 测试）。
+func WithTelemetry(sessionID string, entries ...pluginapi.TelemetryEvent) Option {
+	return func(c *harnessConfig) {
+		sid := strings.TrimSpace(sessionID)
+		if sid == "" {
+			return
+		}
+		c.backend.telemetry[sid] = append([]pluginapi.TelemetryEvent(nil), entries...)
+	}
 }
 
 // WorkspaceFile 读取虚拟工作区中当前文件内容及其 CAS FileStamp。

@@ -2321,6 +2321,18 @@ func (msgs Messages) CommonCopied() string {
 	return Catalog.Format(msgs.locale, "commonCopied", nil)
 }
 
+// CommonSelectAll says "全选"
+// in the language the app shows.
+func CommonSelectAll() string {
+	return Catalog.Say("commonSelectAll", nil)
+}
+
+// CommonSelectAll says "全选"
+// in the language of msgs.
+func (msgs Messages) CommonSelectAll() string {
+	return Catalog.Format(msgs.locale, "commonSelectAll", nil)
+}
+
 // ChatVersionPrev says "上一版回答"
 // in the language the app shows.
 func ChatVersionPrev() string {
@@ -12365,6 +12377,30 @@ func (msgs Messages) SettingsCollapseArchiveDetail() string {
 	return Catalog.Format(msgs.locale, "settingsCollapseArchiveDetail", nil)
 }
 
+// SettingsSessionGroupsTitle says "启用会话分组"
+// in the language the app shows.
+func SettingsSessionGroupsTitle() string {
+	return Catalog.Say("settingsSessionGroupsTitle", nil)
+}
+
+// SettingsSessionGroupsTitle says "启用会话分组"
+// in the language of msgs.
+func (msgs Messages) SettingsSessionGroupsTitle() string {
+	return Catalog.Format(msgs.locale, "settingsSessionGroupsTitle", nil)
+}
+
+// SettingsSessionGroupsDetail says "…"
+// in the language the app shows.
+func SettingsSessionGroupsDetail() string {
+	return Catalog.Say("settingsSessionGroupsDetail", nil)
+}
+
+// SettingsSessionGroupsDetail says "…"
+// in the language of msgs.
+func (msgs Messages) SettingsSessionGroupsDetail() string {
+	return Catalog.Format(msgs.locale, "settingsSessionGroupsDetail", nil)
+}
+
 // SettingsArchivedFilterAll says "全部项目"
 // in the language the app shows.
 func SettingsArchivedFilterAll() string {
@@ -17683,6 +17719,18 @@ func (msgs Messages) SettingsThinkingUltra() string {
 	return Catalog.Format(msgs.locale, "settingsThinkingUltra", nil)
 }
 
+// SettingsThinkingPersistent says "持久"
+// in the language the app shows.
+func SettingsThinkingPersistent() string {
+	return Catalog.Say("settingsThinkingPersistent", nil)
+}
+
+// SettingsThinkingPersistent says "持久"
+// in the language of msgs.
+func (msgs Messages) SettingsThinkingPersistent() string {
+	return Catalog.Format(msgs.locale, "settingsThinkingPersistent", nil)
+}
+
 // EffortMinimalDetail says "只做最低限度的思考。"
 // in the language the app shows.
 func EffortMinimalDetail() string {
@@ -17729,6 +17777,18 @@ func EffortUltraDetail() string {
 // in the language of msgs.
 func (msgs Messages) EffortUltraDetail() string {
 	return Catalog.Format(msgs.locale, "effortUltraDetail", nil)
+}
+
+// EffortPersistentDetail says "持续深度推理模式，复杂难题不提前收敛。"
+// in the language the app shows.
+func EffortPersistentDetail() string {
+	return Catalog.Say("effortPersistentDetail", nil)
+}
+
+// EffortPersistentDetail says "持续深度推理模式，复杂难题不提前收敛。"
+// in the language of msgs.
+func (msgs Messages) EffortPersistentDetail() string {
+	return Catalog.Format(msgs.locale, "effortPersistentDetail", nil)
 }
 
 // ModelEditorThinkingLevels says "思考档位"
@@ -46665,4 +46725,508 @@ func TsxTerminalDisconnected() string {
 // in the language of msgs.
 func (msgs Messages) TsxTerminalDisconnected() string {
 	return Catalog.Format(msgs.locale, "tsxTerminalDisconnected", nil)
+}
+
+// SidebarSectionGroups says "分组"
+// in the language the app shows.
+func SidebarSectionGroups() string {
+	return Catalog.Say("sidebarSectionGroups", nil)
+}
+
+// SidebarSectionGroups says "分组"
+// in the language of msgs.
+func (msgs Messages) SidebarSectionGroups() string {
+	return Catalog.Format(msgs.locale, "sidebarSectionGroups", nil)
+}
+
+// SidebarNewGroup says "新建分组"
+// in the language the app shows.
+func SidebarNewGroup() string {
+	return Catalog.Say("sidebarNewGroup", nil)
+}
+
+// SidebarNewGroup says "新建分组"
+// in the language of msgs.
+func (msgs Messages) SidebarNewGroup() string {
+	return Catalog.Format(msgs.locale, "sidebarNewGroup", nil)
+}
+
+// SidebarGroupLabel says "分组 {name}"
+// in the language the app shows.
+func SidebarGroupLabel(name string) string {
+	return Catalog.Say("sidebarGroupLabel", map[string]any{"name": name})
+}
+
+// SidebarGroupLabel says "分组 {name}"
+// in the language of msgs.
+func (msgs Messages) SidebarGroupLabel(name string) string {
+	return Catalog.Format(msgs.locale, "sidebarGroupLabel", map[string]any{"name": name})
+}
+
+// SidebarGroupActions says "分组操作"
+// in the language the app shows.
+func SidebarGroupActions() string {
+	return Catalog.Say("sidebarGroupActions", nil)
+}
+
+// SidebarGroupActions says "分组操作"
+// in the language of msgs.
+func (msgs Messages) SidebarGroupActions() string {
+	return Catalog.Format(msgs.locale, "sidebarGroupActions", nil)
+}
+
+// SidebarGroupActionsLabel says "「{name}」的分组操作"
+// in the language the app shows.
+func SidebarGroupActionsLabel(name string) string {
+	return Catalog.Say("sidebarGroupActionsLabel", map[string]any{"name": name})
+}
+
+// SidebarGroupActionsLabel says "「{name}」的分组操作"
+// in the language of msgs.
+func (msgs Messages) SidebarGroupActionsLabel(name string) string {
+	return Catalog.Format(msgs.locale, "sidebarGroupActionsLabel", map[string]any{"name": name})
+}
+
+// SidebarGroupDropMoveHint says "移入此组"
+// in the language the app shows.
+func SidebarGroupDropMoveHint() string {
+	return Catalog.Say("sidebarGroupDropMoveHint", nil)
+}
+
+// SidebarGroupDropMoveHint says "移入此组"
+// in the language of msgs.
+func (msgs Messages) SidebarGroupDropMoveHint() string {
+	return Catalog.Format(msgs.locale, "sidebarGroupDropMoveHint", nil)
+}
+
+// SidebarGroupDropUngroupHint says "松手移出分组"
+// in the language the app shows.
+func SidebarGroupDropUngroupHint() string {
+	return Catalog.Say("sidebarGroupDropUngroupHint", nil)
+}
+
+// SidebarGroupDropUngroupHint says "松手移出分组"
+// in the language of msgs.
+func (msgs Messages) SidebarGroupDropUngroupHint() string {
+	return Catalog.Format(msgs.locale, "sidebarGroupDropUngroupHint", nil)
+}
+
+// SidebarGroupDragUngroupPill says "移出分组"
+// in the language the app shows.
+func SidebarGroupDragUngroupPill() string {
+	return Catalog.Say("sidebarGroupDragUngroupPill", nil)
+}
+
+// SidebarGroupDragUngroupPill says "移出分组"
+// in the language of msgs.
+func (msgs Messages) SidebarGroupDragUngroupPill() string {
+	return Catalog.Format(msgs.locale, "sidebarGroupDragUngroupPill", nil)
+}
+
+// GroupMenuRename says "重命名"
+// in the language the app shows.
+func GroupMenuRename() string {
+	return Catalog.Say("groupMenuRename", nil)
+}
+
+// GroupMenuRename says "重命名"
+// in the language of msgs.
+func (msgs Messages) GroupMenuRename() string {
+	return Catalog.Format(msgs.locale, "groupMenuRename", nil)
+}
+
+// GroupMenuDelete says "删除分组"
+// in the language the app shows.
+func GroupMenuDelete() string {
+	return Catalog.Say("groupMenuDelete", nil)
+}
+
+// GroupMenuDelete says "删除分组"
+// in the language of msgs.
+func (msgs Messages) GroupMenuDelete() string {
+	return Catalog.Format(msgs.locale, "groupMenuDelete", nil)
+}
+
+// GroupCreateTitle says "新建分组"
+// in the language the app shows.
+func GroupCreateTitle() string {
+	return Catalog.Say("groupCreateTitle", nil)
+}
+
+// GroupCreateTitle says "新建分组"
+// in the language of msgs.
+func (msgs Messages) GroupCreateTitle() string {
+	return Catalog.Format(msgs.locale, "groupCreateTitle", nil)
+}
+
+// GroupRenameTitle says "重命名分组"
+// in the language the app shows.
+func GroupRenameTitle() string {
+	return Catalog.Say("groupRenameTitle", nil)
+}
+
+// GroupRenameTitle says "重命名分组"
+// in the language of msgs.
+func (msgs Messages) GroupRenameTitle() string {
+	return Catalog.Format(msgs.locale, "groupRenameTitle", nil)
+}
+
+// GroupNameFieldLabel says "分组名称"
+// in the language the app shows.
+func GroupNameFieldLabel() string {
+	return Catalog.Say("groupNameFieldLabel", nil)
+}
+
+// GroupNameFieldLabel says "分组名称"
+// in the language of msgs.
+func (msgs Messages) GroupNameFieldLabel() string {
+	return Catalog.Format(msgs.locale, "groupNameFieldLabel", nil)
+}
+
+// GroupNamePlaceholder says "输入分组名称，例如：发布冲刺、待跟进"
+// in the language the app shows.
+func GroupNamePlaceholder() string {
+	return Catalog.Say("groupNamePlaceholder", nil)
+}
+
+// GroupNamePlaceholder says "输入分组名称，例如：发布冲刺、待跟进"
+// in the language of msgs.
+func (msgs Messages) GroupNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "groupNamePlaceholder", nil)
+}
+
+// GroupCreateAttachDesc says "创建后将自动把「{title}」移入该分组（不修改工作目录）。"
+// in the language the app shows.
+func GroupCreateAttachDesc(title string) string {
+	return Catalog.Say("groupCreateAttachDesc", map[string]any{"title": title})
+}
+
+// GroupCreateAttachDesc says "创建后将自动把「{title}」移入该分组（不修改工作目录）。"
+// in the language of msgs.
+func (msgs Messages) GroupCreateAttachDesc(title string) string {
+	return Catalog.Format(msgs.locale, "groupCreateAttachDesc", map[string]any{"title": title})
+}
+
+// GroupCreateSubmit says "创建"
+// in the language the app shows.
+func GroupCreateSubmit() string {
+	return Catalog.Say("groupCreateSubmit", nil)
+}
+
+// GroupCreateSubmit says "创建"
+// in the language of msgs.
+func (msgs Messages) GroupCreateSubmit() string {
+	return Catalog.Format(msgs.locale, "groupCreateSubmit", nil)
+}
+
+// GroupDeleteDialogLabel says "删除这个分组？"
+// in the language the app shows.
+func GroupDeleteDialogLabel() string {
+	return Catalog.Say("groupDeleteDialogLabel", nil)
+}
+
+// GroupDeleteDialogLabel says "删除这个分组？"
+// in the language of msgs.
+func (msgs Messages) GroupDeleteDialogLabel() string {
+	return Catalog.Format(msgs.locale, "groupDeleteDialogLabel", nil)
+}
+
+// GroupDeleteDialogTitle says "删除分组「{name}」？"
+// in the language the app shows.
+func GroupDeleteDialogTitle(name string) string {
+	return Catalog.Say("groupDeleteDialogTitle", map[string]any{"name": name})
+}
+
+// GroupDeleteDialogTitle says "删除分组「{name}」？"
+// in the language of msgs.
+func (msgs Messages) GroupDeleteDialogTitle(name string) string {
+	return Catalog.Format(msgs.locale, "groupDeleteDialogTitle", map[string]any{"name": name})
+}
+
+// GroupDeleteDialogDetailWithSessions says "仅移除该逻辑分组，分组内的 {count} …"
+// in the language the app shows.
+func GroupDeleteDialogDetailWithSessions(count int) string {
+	return Catalog.Say("groupDeleteDialogDetailWithSessions", map[string]any{"count": count})
+}
+
+// GroupDeleteDialogDetailWithSessions says "仅移除该逻辑分组，分组内的 {count} …"
+// in the language of msgs.
+func (msgs Messages) GroupDeleteDialogDetailWithSessions(count int) string {
+	return Catalog.Format(msgs.locale, "groupDeleteDialogDetailWithSessions", map[string]any{"count": count})
+}
+
+// GroupDeleteDialogDetailEmpty says "仅移除该逻辑分组，不会影响任何会话。"
+// in the language the app shows.
+func GroupDeleteDialogDetailEmpty() string {
+	return Catalog.Say("groupDeleteDialogDetailEmpty", nil)
+}
+
+// GroupDeleteDialogDetailEmpty says "仅移除该逻辑分组，不会影响任何会话。"
+// in the language of msgs.
+func (msgs Messages) GroupDeleteDialogDetailEmpty() string {
+	return Catalog.Format(msgs.locale, "groupDeleteDialogDetailEmpty", nil)
+}
+
+// GroupCreatedToast says "已创建分组「{name}」"
+// in the language the app shows.
+func GroupCreatedToast(name string) string {
+	return Catalog.Say("groupCreatedToast", map[string]any{"name": name})
+}
+
+// GroupCreatedToast says "已创建分组「{name}」"
+// in the language of msgs.
+func (msgs Messages) GroupCreatedToast(name string) string {
+	return Catalog.Format(msgs.locale, "groupCreatedToast", map[string]any{"name": name})
+}
+
+// GroupRenamedToast says "已重命名分组为「{name}」"
+// in the language the app shows.
+func GroupRenamedToast(name string) string {
+	return Catalog.Say("groupRenamedToast", map[string]any{"name": name})
+}
+
+// GroupRenamedToast says "已重命名分组为「{name}」"
+// in the language of msgs.
+func (msgs Messages) GroupRenamedToast(name string) string {
+	return Catalog.Format(msgs.locale, "groupRenamedToast", map[string]any{"name": name})
+}
+
+// GroupDeletedToast says "已删除分组「{name}」"
+// in the language the app shows.
+func GroupDeletedToast(name string) string {
+	return Catalog.Say("groupDeletedToast", map[string]any{"name": name})
+}
+
+// GroupDeletedToast says "已删除分组「{name}」"
+// in the language of msgs.
+func (msgs Messages) GroupDeletedToast(name string) string {
+	return Catalog.Format(msgs.locale, "groupDeletedToast", map[string]any{"name": name})
+}
+
+// GroupSaveFailedToast says "保存分组列表失败：{reason}"
+// in the language the app shows.
+func GroupSaveFailedToast(reason string) string {
+	return Catalog.Say("groupSaveFailedToast", map[string]any{"reason": reason})
+}
+
+// GroupSaveFailedToast says "保存分组列表失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) GroupSaveFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "groupSaveFailedToast", map[string]any{"reason": reason})
+}
+
+// GroupMoveSessionFailedToast says "移动会话分组失败：{reason}"
+// in the language the app shows.
+func GroupMoveSessionFailedToast(reason string) string {
+	return Catalog.Say("groupMoveSessionFailedToast", map[string]any{"reason": reason})
+}
+
+// GroupMoveSessionFailedToast says "移动会话分组失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) GroupMoveSessionFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "groupMoveSessionFailedToast", map[string]any{"reason": reason})
+}
+
+// GroupMovedToToast says "已移入分组「{name}」"
+// in the language the app shows.
+func GroupMovedToToast(name string) string {
+	return Catalog.Say("groupMovedToToast", map[string]any{"name": name})
+}
+
+// GroupMovedToToast says "已移入分组「{name}」"
+// in the language of msgs.
+func (msgs Messages) GroupMovedToToast(name string) string {
+	return Catalog.Format(msgs.locale, "groupMovedToToast", map[string]any{"name": name})
+}
+
+// GroupRemovedFromToast says "已移出分组"
+// in the language the app shows.
+func GroupRemovedFromToast() string {
+	return Catalog.Say("groupRemovedFromToast", nil)
+}
+
+// GroupRemovedFromToast says "已移出分组"
+// in the language of msgs.
+func (msgs Messages) GroupRemovedFromToast() string {
+	return Catalog.Format(msgs.locale, "groupRemovedFromToast", nil)
+}
+
+// SessionMenuGroup says "分组"
+// in the language the app shows.
+func SessionMenuGroup() string {
+	return Catalog.Say("sessionMenuGroup", nil)
+}
+
+// SessionMenuGroup says "分组"
+// in the language of msgs.
+func (msgs Messages) SessionMenuGroup() string {
+	return Catalog.Format(msgs.locale, "sessionMenuGroup", nil)
+}
+
+// SessionMenuMoveToGroup says "移到分组"
+// in the language the app shows.
+func SessionMenuMoveToGroup() string {
+	return Catalog.Say("sessionMenuMoveToGroup", nil)
+}
+
+// SessionMenuMoveToGroup says "移到分组"
+// in the language of msgs.
+func (msgs Messages) SessionMenuMoveToGroup() string {
+	return Catalog.Format(msgs.locale, "sessionMenuMoveToGroup", nil)
+}
+
+// SessionMenuGroupTargetLabel says "选择目标分组"
+// in the language the app shows.
+func SessionMenuGroupTargetLabel() string {
+	return Catalog.Say("sessionMenuGroupTargetLabel", nil)
+}
+
+// SessionMenuGroupTargetLabel says "选择目标分组"
+// in the language of msgs.
+func (msgs Messages) SessionMenuGroupTargetLabel() string {
+	return Catalog.Format(msgs.locale, "sessionMenuGroupTargetLabel", nil)
+}
+
+// SessionMenuCurrentGroup says "当前分组"
+// in the language the app shows.
+func SessionMenuCurrentGroup() string {
+	return Catalog.Say("sessionMenuCurrentGroup", nil)
+}
+
+// SessionMenuCurrentGroup says "当前分组"
+// in the language of msgs.
+func (msgs Messages) SessionMenuCurrentGroup() string {
+	return Catalog.Format(msgs.locale, "sessionMenuCurrentGroup", nil)
+}
+
+// SessionMenuNoGroups says "暂无分组"
+// in the language the app shows.
+func SessionMenuNoGroups() string {
+	return Catalog.Say("sessionMenuNoGroups", nil)
+}
+
+// SessionMenuNoGroups says "暂无分组"
+// in the language of msgs.
+func (msgs Messages) SessionMenuNoGroups() string {
+	return Catalog.Format(msgs.locale, "sessionMenuNoGroups", nil)
+}
+
+// SessionMenuNewGroup says "新建分组…"
+// in the language the app shows.
+func SessionMenuNewGroup() string {
+	return Catalog.Say("sessionMenuNewGroup", nil)
+}
+
+// SessionMenuNewGroup says "新建分组…"
+// in the language of msgs.
+func (msgs Messages) SessionMenuNewGroup() string {
+	return Catalog.Format(msgs.locale, "sessionMenuNewGroup", nil)
+}
+
+// SessionGroupErrEmptyName says "分组名称不能为空"
+// in the language the app shows.
+func SessionGroupErrEmptyName() string {
+	return Catalog.Say("sessionGroupErrEmptyName", nil)
+}
+
+// SessionGroupErrEmptyName says "分组名称不能为空"
+// in the language of msgs.
+func (msgs Messages) SessionGroupErrEmptyName() string {
+	return Catalog.Format(msgs.locale, "sessionGroupErrEmptyName", nil)
+}
+
+// SessionGroupErrReadList says "读取分组列表失败：{reason}"
+// in the language the app shows.
+func SessionGroupErrReadList(reason string) string {
+	return Catalog.Say("sessionGroupErrReadList", map[string]any{"reason": reason})
+}
+
+// SessionGroupErrReadList says "读取分组列表失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) SessionGroupErrReadList(reason string) string {
+	return Catalog.Format(msgs.locale, "sessionGroupErrReadList", map[string]any{"reason": reason})
+}
+
+// SessionGroupErrInvalidJSON says "分组列表格式无效：{reason}"
+// in the language the app shows.
+func SessionGroupErrInvalidJSON(reason string) string {
+	return Catalog.Say("sessionGroupErrInvalidJSON", map[string]any{"reason": reason})
+}
+
+// SessionGroupErrInvalidJSON says "分组列表格式无效：{reason}"
+// in the language of msgs.
+func (msgs Messages) SessionGroupErrInvalidJSON(reason string) string {
+	return Catalog.Format(msgs.locale, "sessionGroupErrInvalidJSON", map[string]any{"reason": reason})
+}
+
+// SpeedTitle says "速度"
+// in the language the app shows.
+func SpeedTitle() string {
+	return Catalog.Say("speedTitle", nil)
+}
+
+// SpeedTitle says "速度"
+// in the language of msgs.
+func (msgs Messages) SpeedTitle() string {
+	return Catalog.Format(msgs.locale, "speedTitle", nil)
+}
+
+// SpeedStandard says "标准"
+// in the language the app shows.
+func SpeedStandard() string {
+	return Catalog.Say("speedStandard", nil)
+}
+
+// SpeedStandard says "标准"
+// in the language of msgs.
+func (msgs Messages) SpeedStandard() string {
+	return Catalog.Format(msgs.locale, "speedStandard", nil)
+}
+
+// SpeedFast says "快速"
+// in the language the app shows.
+func SpeedFast() string {
+	return Catalog.Say("speedFast", nil)
+}
+
+// SpeedFast says "快速"
+// in the language of msgs.
+func (msgs Messages) SpeedFast() string {
+	return Catalog.Format(msgs.locale, "speedFast", nil)
+}
+
+// SpeedFastTooltip says "优先通道加速响应，消耗更高额度"
+// in the language the app shows.
+func SpeedFastTooltip() string {
+	return Catalog.Say("speedFastTooltip", nil)
+}
+
+// SpeedFastTooltip says "优先通道加速响应，消耗更高额度"
+// in the language of msgs.
+func (msgs Messages) SpeedFastTooltip() string {
+	return Catalog.Format(msgs.locale, "speedFastTooltip", nil)
+}
+
+// SpeedTriggerTooltip says "快速模式已开启"
+// in the language the app shows.
+func SpeedTriggerTooltip() string {
+	return Catalog.Say("speedTriggerTooltip", nil)
+}
+
+// SpeedTriggerTooltip says "快速模式已开启"
+// in the language of msgs.
+func (msgs Messages) SpeedTriggerTooltip() string {
+	return Catalog.Format(msgs.locale, "speedTriggerTooltip", nil)
+}
+
+// ModelCapFastMode says "快速模式（Priority）"
+// in the language the app shows.
+func ModelCapFastMode() string {
+	return Catalog.Say("modelCapFastMode", nil)
+}
+
+// ModelCapFastMode says "快速模式（Priority）"
+// in the language of msgs.
+func (msgs Messages) ModelCapFastMode() string {
+	return Catalog.Format(msgs.locale, "modelCapFastMode", nil)
 }

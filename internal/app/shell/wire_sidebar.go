@@ -27,7 +27,10 @@ func (a *app) wireSidebarHosts() {
 	s := &a.App
 	syncOpenPanels := a.turns.MakeSyncOpenPanelsWithBarrier(a.panelCtrl.SyncOpenPanelsWorkspace, a.sessions.NotifyBranchWorkspaceMutated)
 	a.sidebar.sessions = sidebarsess.Host{
-		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
+		AllDisplayProviders: bind0R(s, setproviders.AllDisplayProviders),
+		BuildSessionTreeNodes: func(kp, sourceKind, cid string, nodes []state.SessionTreeNode, roots []string, drag bool, now time.Time) {
+			sidebarrail.BuildSessionTreeNodesFor(s, &a.sidebar.rail, kp, sourceKind, cid, nodes, roots, drag, now)
+		},
 		CleanupDeletedSessions:       a.sessions.CleanupDeletedSessions,
 		ExportSessionMarkdown:        a.sessions.ExportSessionMarkdown,
 		ExportSessionSQLite:          a.sessions.ExportSessionSQLite,

@@ -131,6 +131,10 @@ func cloneProvider(p llm.ProviderConfig) llm.ProviderConfig {
 				v := *m.ImageOutput
 				m.ImageOutput = &v
 			}
+			if m.SupportsFastMode != nil {
+				v := *m.SupportsFastMode
+				m.SupportsFastMode = &v
+			}
 			if len(m.ThinkingOptions) > 0 {
 				m.ThinkingOptions = append([]byte(nil), m.ThinkingOptions...)
 			}

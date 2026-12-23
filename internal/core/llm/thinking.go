@@ -18,7 +18,7 @@ type ThinkingOption struct {
 // 标准档位从浅到深；自定义档位可以附加在模型配置中。
 var StandardThinkingLevels = []ThinkingEffort{
 	ThinkingOff, ThinkingMinimal, ThinkingLow, ThinkingMedium,
-	ThinkingHigh, ThinkingXHigh, ThinkingMax, ThinkingUltra,
+	ThinkingHigh, ThinkingXHigh, ThinkingMax, ThinkingUltra, ThinkingPersistent,
 }
 
 // DefaultThinkingOptions 是未配置 thinkingOptions 的兼容默认组。
@@ -284,6 +284,8 @@ func ThinkingBudget(level ThinkingEffort) int {
 		return 65536
 	case ThinkingUltra:
 		return 131072
+	case ThinkingPersistent:
+		return 262144
 	default:
 		return 0
 	}
@@ -297,7 +299,7 @@ func StepDownThinkingEffort(cur ThinkingEffort, options []ThinkingOption) Thinki
 	}
 	order := []ThinkingEffort{
 		ThinkingMinimal, ThinkingLow, ThinkingMedium, ThinkingHigh,
-		ThinkingXHigh, ThinkingMax, ThinkingUltra,
+		ThinkingXHigh, ThinkingMax, ThinkingUltra, ThinkingPersistent,
 	}
 	curIdx := -1
 	for i, lvl := range order {
@@ -339,7 +341,7 @@ func MapAnthropicEffort(level ThinkingEffort) string {
 		return "high"
 	case ThinkingXHigh:
 		return "xhigh"
-	case ThinkingMax, ThinkingUltra:
+	case ThinkingMax, ThinkingUltra, ThinkingPersistent:
 		return "max"
 	default:
 		return ""

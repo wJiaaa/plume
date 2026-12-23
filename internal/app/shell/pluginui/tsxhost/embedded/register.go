@@ -18,6 +18,7 @@ type Hooks struct {
 	PluginID         string
 	SurfaceID        string
 	IsClosed         func() bool
+	SurfaceVisible   func() bool
 	BuildChatPane    func(pluginID, surfaceID string, opts ChatPaneOptions)
 	ReleaseChatPane  func(pluginID, surfaceID string)
 	BuildTerminal    func(pluginID, surfaceID, streamID string, fontSize float32)

@@ -2,6 +2,8 @@
 package kit
 
 import (
+	"fmt"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -11,6 +13,7 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -99,6 +102,14 @@ func DialogActionButton[L ui.StringValue](key string, label L, tone DialogAction
 	overlay.DialogActionButton(key, label, tone, disabled, onClick)
 }
 
+type readOnlyEditorMenuState struct {
+	seq      uint64
+	point    ui.Point
+	label    string
+	selected string
+	editorEl ui.Element
+}
+
 // EditorView 让挂载时缓存的菜单词条跟随语言，同时复用编辑器的缓冲区与选区。
 func EditorView(st *editor.State) ui.Element {
 	return EditorViewWithRef(st, nil)
@@ -106,11 +117,39 @@ func EditorView(st *editor.State) ui.Element {
 
 // EditorViewWithRef 将面板句柄绑定到真正接收键盘输入的元素。
 func EditorViewWithRef(st *editor.State, ref *ui.Element) ui.Element {
-	host := localizedEditor(st.FitContent, nil, func() ui.Element {
-		focused := st.Focused()
+	return EditorViewWithMenu(st, ref, nil)
+}
+
+// EditorViewWithMenu 挂载代码编辑器并绑定可选句柄；当编辑器为只读且未自定义原生 ContextMenu 时，
+// 统一改用 Plume Satin overlay.Popover 精简菜单（复制/全选/查找，并支持在底部追加业务项）。
+func EditorViewWithMenu(st *editor.State, ref *ui.Element, extraMenu func(m locales.Messages, closeMenu func())) ui.Element {
+	usePlumeMenu := st != nil && st.ReadOnly && st.ContextMenu == nil
+	var menuSig *ui.Signal[*readOnlyEditorMenuState]
+	var menuSeq uint64
+	host := localizedEditor(st != nil && st.FitContent, func() {
+		if !usePlumeMenu {
+			return
+		}
+		menuSig = ui.NewSignal[*readOnlyEditorMenuState](nil)
+		mountReadOnlyEditorMenuHost(st, menuSig, extraMenu)
+	}, func() ui.Element {
+		focused := st != nil && st.Focused()
 		ed := editor.View(st)
 		if ref != nil {
 			ed.Ref(ref)
+		}
+		if usePlumeMenu && menuSig != nil {
+			ed = overlay.BindRightClick(ed, func(pt ui.Point) {
+				// 捕获右键瞬间的选区文本，避免菜单接管焦点后丢失待复制内容。
+				menuSeq++
+				menuSig.Set(&readOnlyEditorMenuState{
+					seq:      menuSeq,
+					point:    pt,
+					label:    st.Label,
+					selected: ui.Untrack(st.SelectedText),
+					editorEl: ed,
+				})
+			})
 		}
 		if focused {
 			ed.Focus()
@@ -124,6 +163,119 @@ func EditorViewWithRef(st *editor.State, ref *ui.Element) ui.Element {
 		return ui.Untrack(st.ScrollX), ui.Untrack(st.MaxScrollX)
 	})
 	return host
+}
+
+func mountReadOnlyEditorMenuHost(
+	st *editor.State,
+	menuSig *ui.Signal[*readOnlyEditorMenuState],
+	extraMenu func(m locales.Messages, closeMenu func()),
+) {
+	c := ui.Current()
+	baseKey := fmt.Sprintf("ed-ro-ctx-%p", st)
+	overlay.PopoverHostKeyed(func() string {
+		cur := menuSig.Get()
+		if cur == nil {
+			return ""
+		}
+		return fmt.Sprintf("%s-%d", baseKey, cur.seq)
+	}, overlay.PopoverHostOptions{}, func(activeKey string) {
+		p := menuSig.Peek()
+		if p == nil {
+			return
+		}
+		closeMenu := func() {
+			if menuSig.Peek() != nil {
+				menuSig.Set(nil)
+			}
+		}
+		refocus := func() {
+			if c == nil || !p.editorEl.Valid() {
+				return
+			}
+			// 等浮层卸载完成后归还焦点，确保选区高亮与后续键盘快捷键立即生效。
+			c.Post(func() {
+				if p.editorEl.Valid() {
+					p.editorEl.Focus()
+				}
+			})
+		}
+		lbl := p.label
+		overlay.Popover(overlay.PopoverSpec{
+			Key:          activeKey,
+			FromPoint:    true,
+			Point:        p.point,
+			Placement:    overlay.PlacementBottom,
+			Align:        overlay.AlignStart,
+			Width:        overlay.PopoverWidthCompact,
+			MaxHeight:    overlay.PopoverMaxHeight,
+			Surface:      overlay.SurfaceMenu,
+			Role:         ui.RoleMenu,
+			Label:        func() string { return lbl },
+			HandleEscape: true,
+			OnClose:      closeMenu,
+			OnCard: func(card ui.Element) {
+				// 因为编辑器聚焦且有选区时会优先消费 KeyEscape 去清空选区，
+				// 所以菜单展开时由无焦点环的浮层卡片接管焦点，按 Esc 直接关闭菜单并保留选区。
+				card.Focusable().FocusRing(false).Focus()
+				card.OverlayShortcut(0, ui.KeyEscape, func() {
+					closeMenu()
+					refocus()
+				})
+			},
+			Body: func(ui.Element) {
+				ui.DynamicOn(c.Locale, func(loc string) {
+					m := locales.In(loc)
+					hasSel := p.selected != ""
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:          "ed-ctx-copy",
+							Icon:         icons.Copy,
+							Title:        m.CommonCopy(),
+							TrailingText: ShortcutLabel("C"),
+							Disabled:     !hasSel,
+							OnClick: func() {
+								closeMenu()
+								txt := ui.Untrack(st.SelectedText)
+								if txt == "" {
+									txt = p.selected
+								}
+								if txt != "" && c != nil {
+									c.WriteClipboard(txt)
+								}
+								refocus()
+							},
+						})
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:          "ed-ctx-select-all",
+							Icon:         icons.CheckSquare,
+							Title:        m.CommonSelectAll(),
+							TrailingText: ShortcutLabel("A"),
+							OnClick: func() {
+								closeMenu()
+								st.Run(editor.SelectAll)
+								refocus()
+							},
+						})
+						if !st.FitContent {
+							overlay.MenuItem(overlay.MenuItemSpec{
+								Key:          "ed-ctx-find",
+								Icon:         icons.Search,
+								Title:        m.ToolVerbFind(),
+								TrailingText: ShortcutLabel("F"),
+								OnClick: func() {
+									closeMenu()
+									st.Run(editor.Find)
+								},
+							})
+						}
+						if extraMenu != nil {
+							extraMenu(m, closeMenu)
+						}
+					})
+				})
+			},
+		})
+	})
 }
 
 // DiffView 隔离差异视图在初次挂载及布局期挂载默认部件（分隔条、行号槽按钮、变更块操作）时的语言读取，
@@ -245,10 +397,12 @@ func cloneEditorState(src *editor.State) *editor.State {
 	dst := &editor.State{
 		Buffer: src.Buffer, Font: src.Font, LineHeight: src.LineHeight, TabSize: src.TabSize, Indent: src.Indent,
 		SoftWrap: src.SoftWrap, WrapColumn: src.WrapColumn, LineNumbers: src.LineNumbers, GutterDigits: src.GutterDigits,
-		ReadOnly: src.ReadOnly, Whitespace: src.Whitespace, WrapGuides: src.WrapGuides, NoIndentGuides: src.NoIndentGuides,
-		NoScrollPastEnd: src.NoScrollPastEnd, ScrollMargin: src.ScrollMargin, NoAutoClose: src.NoAutoClose,
-		NoFolding: src.NoFolding, NoActiveLine: src.NoActiveLine, CursorShape: src.CursorShape, FitContent: src.FitContent,
-		KeepScrollbars: src.KeepScrollbars, NoScrollbars: src.NoScrollbars, Scrollbar: src.Scrollbar,
+		GutterPadding: src.GutterPadding, ReadOnly: src.ReadOnly, Whitespace: src.Whitespace, WrapGuides: src.WrapGuides,
+		NoIndentGuides: src.NoIndentGuides, NoStickyScroll: src.NoStickyScroll, NoScrollPastEnd: src.NoScrollPastEnd,
+		ScrollMargin: src.ScrollMargin, NoAutoClose: src.NoAutoClose, NoFolding: src.NoFolding,
+		KeepFoldMarkers: src.KeepFoldMarkers, BracketColors: src.BracketColors, NoActiveLine: src.NoActiveLine,
+		CursorShape: src.CursorShape, FitContent: src.FitContent, KeepScrollbars: src.KeepScrollbars,
+		NoScrollbars: src.NoScrollbars, NoScrollbarCarets: src.NoScrollbarCarets, Scrollbar: src.Scrollbar,
 		Placeholder: src.Placeholder, Label: src.Label, Theme: src.Theme, Bindings: src.Bindings,
 		MultiCursorModifier: src.MultiCursorModifier, DiffBase: src.DiffBase, OnCompletion: src.OnCompletion,
 		OnHover: src.OnHover, HoverDelay: src.HoverDelay, NoPointerHover: src.NoPointerHover, OnDefinition: src.OnDefinition,

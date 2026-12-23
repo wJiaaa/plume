@@ -27,7 +27,7 @@ type turnTraceState struct {
 	lastSystem string
 }
 
-func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.TurnRequest) turnTraceState {
+func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.TurnRequest, userSeq int) turnTraceState {
 	k := h.kernel
 	req.TurnID = agent.EnsureTurnID(req.TurnID)
 	st := turnTraceState{
@@ -54,6 +54,11 @@ func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.Tu
 			}
 		}
 	}
+	var recSeq *int
+	if userSeq >= 0 {
+		v := userSeq
+		recSeq = &v
+	}
 	summary := "turn start"
 	if req.Continue {
 		summary = "turn continue"
@@ -65,6 +70,7 @@ func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.Tu
 		Source:    telemetry.SourceLifecycle,
 		Status:    telemetry.StatusRunning,
 		Turn:      st.turnNo,
+		RecordSeq: recSeq,
 		Summary:   summary,
 		Detail:    redact.Text("turnId=" + req.TurnID),
 		StartedAt: st.startedAt,
@@ -81,6 +87,7 @@ func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.Tu
 			Source:    src,
 			Status:    telemetry.StatusDone,
 			Turn:      st.turnNo,
+			RecordSeq: recSeq,
 			Summary:   sum,
 			Input:     telemetry.SanitizeText(req.Text, telemetry.MaxSnippetRunes),
 		})
@@ -126,7 +133,7 @@ func (h *DefaultHarness) observeRetry(turn turnTraceState, step int, n llm.Retry
 	})
 }
 
-func (h *DefaultHarness) observeCompaction(ev compaction.ProgressEvent) {
+func (h *DefaultHarness) observeCompaction(turnNo int, ev compaction.ProgressEvent) {
 	obs := h.kernel.Observer()
 	if obs == nil || !obs.Enabled() {
 		return
@@ -134,6 +141,7 @@ func (h *DefaultHarness) observeCompaction(ev compaction.ProgressEvent) {
 	telemetry.RecordCompaction(obs, telemetry.CompactionInput{
 		EngineID:   DefaultHarnessID,
 		SessionID:  ev.SessionID,
+		Turn:       turnNo,
 		At:         time.Now().UnixMilli(),
 		Stage:      string(ev.Stage),
 		Via:        ev.Via,
@@ -153,6 +161,7 @@ func (h *DefaultHarness) observeModelStep(
 	prepared preparedStepContext,
 	reply llm.Message,
 	modelErr, ctxErr error,
+	recordSeq *int,
 ) {
 	obs := h.kernel.Observer()
 	if obs == nil || !obs.Enabled() || turn == nil || strings.TrimSpace(turn.sessionID) == "" {
@@ -189,7 +198,16 @@ func (h *DefaultHarness) observeModelStep(
 	reqID := fmt.Sprintf("%s-s%d", turn.turnID, step+1)
 	if strings.TrimSpace(prepared.System) != "" && prepared.System != turn.lastSystem {
 		turn.lastSystem = prepared.System
-		telemetry.RecordSystem(obs, DefaultHarnessID, turn.sessionID, turn.turnNo, startedAt, reqID, prepared.System, len(prepared.Sections))
+		telemetry.RecordSystem(obs, telemetry.SystemInput{
+			EngineID:     DefaultHarnessID,
+			SessionID:    turn.sessionID,
+			Turn:         turn.turnNo,
+			RecordSeq:    recordSeq,
+			At:           startedAt,
+			RequestID:    reqID,
+			SystemPrompt: prepared.System,
+			SectionCount: len(prepared.Sections),
+		})
 	}
 	toolNames := make([]string, 0, len(prepared.Tools))
 	for _, td := range prepared.Tools {
@@ -203,6 +221,7 @@ func (h *DefaultHarness) observeModelStep(
 		EngineID:     DefaultHarnessID,
 		SessionID:    turn.sessionID,
 		Turn:         turn.turnNo,
+		RecordSeq:    recordSeq,
 		RequestID:    reqID,
 		Provider:     provider,
 		Model:        modelID,

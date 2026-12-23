@@ -1,4 +1,4 @@
-// schema.go 定义 sessions.db Schema v8 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v8）、
+// schema.go 定义 sessions.db Schema v9 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v9）、
 // 基于 L0 sqlitedb.Engine 的安全打开入口及版本校验。
 package session
 
@@ -14,8 +14,8 @@ import (
 	"plume/internal/infra/storage/sqlitedb"
 )
 
-// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v8：通用媒体元数据 media_assets 与衍生血缘 media_lineage）。
-const CurrentSchemaVersion = 8
+// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v9：受控运行遥测旁路记录表 trace_events）。
+const CurrentSchemaVersion = 9
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = sqlitedb.ErrSchemaTooNew
@@ -154,6 +154,24 @@ var sessionBaselineDDL = []string{
 		CHECK (parent_id != child_id)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_media_lineage_child ON media_lineage(child_id)`,
+	// 以下 v9 运行遥测旁路元数据表及索引固定追加在末尾，保持 0..23 历史位置索引不变。
+	`CREATE TABLE IF NOT EXISTS trace_events (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+		seq INTEGER NOT NULL,
+		turn INTEGER NOT NULL DEFAULT 0,
+		record_seq INTEGER NOT NULL DEFAULT -1,
+		at INTEGER NOT NULL,
+		engine_id TEXT NOT NULL DEFAULT '',
+		source TEXT NOT NULL,
+		status TEXT NOT NULL DEFAULT '',
+		call_id TEXT NOT NULL DEFAULT '',
+		request_id TEXT NOT NULL DEFAULT '',
+		body TEXT NOT NULL,
+		UNIQUE (session_id, seq)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_trace_events_session_seq ON trace_events(session_id, seq)`,
+	`CREATE INDEX IF NOT EXISTS idx_trace_events_session_rec ON trace_events(session_id, record_seq)`,
 }
 
 var sessionSecondaryIndexDDL = sessionBaselineDDL[16:18]
@@ -170,6 +188,7 @@ func sessionSchemaSpec() sqlitedb.SchemaSpec {
 			{ToVersion: 6, Apply: migrateV5ToV6},
 			{ToVersion: 7, Apply: migrateV6ToV7},
 			{ToVersion: 8, Apply: migrateV7ToV8},
+			{ToVersion: 9, Apply: migrateV8ToV9},
 		},
 	}
 }
@@ -346,7 +365,11 @@ func migrateV6ToV7(ctx context.Context, rw *sqlitedb.DB) error {
 }
 
 func migrateV7ToV8(ctx context.Context, rw *sqlitedb.DB) error {
-	return execMigrationDDL(ctx, rw, sessionBaselineDDL[18:])
+	return execMigrationDDL(ctx, rw, sessionBaselineDDL[18:24])
+}
+
+func migrateV8ToV9(ctx context.Context, rw *sqlitedb.DB) error {
+	return execMigrationDDL(ctx, rw, sessionBaselineDDL[24:])
 }
 
 func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {

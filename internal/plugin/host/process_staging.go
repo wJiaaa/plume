@@ -22,7 +22,7 @@ import (
 const (
 	// defaultMaxRunningProcesses 限制外部插件常驻并发进程上限（内置纯契约插件不占此配额）。
 	defaultMaxRunningProcesses       = 16
-	defaultHookQueueCapacity         = 32
+	defaultHookQueueCapacity         = 256
 	defaultSessionEventQueueCapacity = 64
 	defaultHeartbeatInterval         = 5 * time.Second
 	defaultHeartbeatTimeout          = 1 * time.Second

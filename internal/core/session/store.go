@@ -65,6 +65,7 @@ type Summary struct {
 	TitleEdited     bool               `json:"titleEdited,omitempty"`
 	TitleRefresh    *TitleRefreshState `json:"titleRefresh,omitempty"`
 	ProjectID       string             `json:"projectId,omitempty"`
+	GroupID         string             `json:"groupId,omitempty"`
 	CWD             string             `json:"cwd,omitempty"`
 	ParentSessionID string             `json:"parentId,omitempty"`
 	Owner           string             `json:"owner,omitempty"`
@@ -80,6 +81,7 @@ type Summary struct {
 	Unread          bool               `json:"unread,omitempty"`
 	Model           string             `json:"model,omitempty"`
 	ThinkingEffort  string             `json:"thinkingEffort,omitempty"`
+	ServiceTier     string             `json:"serviceTier,omitempty"`
 	HarnessID       string             `json:"harnessId,omitempty"`
 	Stop            *TurnStop          `json:"stop,omitempty"`
 	MessageCount    int                `json:"messageCount,omitempty"`
@@ -273,6 +275,7 @@ type CreateOptions struct {
 	TitleEdited                bool
 	Model                      string
 	ThinkingEffort             string
+	ServiceTier                string
 	HarnessID                  string
 	PinModel                   bool
 	Steward                    string
@@ -430,6 +433,7 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 			PinModel:        opts.PinModel,
 			Model:           strings.TrimSpace(opts.Model),
 			ThinkingEffort:  strings.TrimSpace(opts.ThinkingEffort),
+			ServiceTier:     strings.TrimSpace(opts.ServiceTier),
 			HarnessID:       strings.TrimSpace(opts.HarnessID),
 			CreatedAt:       now,
 			UpdatedAt:       now,

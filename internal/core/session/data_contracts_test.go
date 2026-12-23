@@ -41,6 +41,7 @@ var (
 		"records",
 		"sessions",
 		"spend",
+		"trace_events",
 	}
 	expectedSchemaIndexes = []string{
 		"idx_media_assets_created",
@@ -57,6 +58,8 @@ var (
 		"idx_sessions_updated",
 		"idx_spend_session_id",
 		"idx_spend_ts",
+		"idx_trace_events_session_rec",
+		"idx_trace_events_session_seq",
 	}
 )
 

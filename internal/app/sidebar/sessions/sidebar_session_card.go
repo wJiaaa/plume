@@ -60,7 +60,7 @@ func hoverCardNow(c *ui.Context) time.Time {
 }
 
 func (a *view) isSidebarDragging() bool {
-	return a.app.SessionList.ProjDrag.Started || a.app.SessionList.SessDrag.Started
+	return a.app.SessionList.ProjDrag.Started || a.app.SessionList.SessDrag.Started || a.app.SessionList.Groups.Drag.Started
 }
 
 func (a *view) isWindowFocused() bool {
@@ -78,7 +78,7 @@ func (a *view) hasHoverCardBlocker(c *ui.Context) bool {
 	if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
 		return true
 	}
-	return a.app.HasProjectDialog() || a.isSidebarDragging()
+	return a.app.HasProjectDialog() || a.app.HasGroupDialog() || a.isSidebarDragging()
 }
 
 // clearShownHoverCardOnly 仅卸载当前展示中的旧卡片，严禁触碰 Hover* 意图层或清零 ShownRect/MeasuredHSig/反转 LeavingSig。

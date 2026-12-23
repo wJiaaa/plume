@@ -51,6 +51,7 @@ type fakeBackend struct {
 	defaultCWD      string
 	defaultModel    string
 	appearance      pluginapi.AppearanceStateResponse
+	telemetry       map[string][]pluginapi.TelemetryEvent
 
 	approveFn           func(context.Context, pluginsdk.ApproveRequest) (pluginsdk.ApproveResult, error)
 	askHumanFn          func(context.Context, pluginsdk.AskHumanRequest) (pluginsdk.AskHumanResult, error)
@@ -86,6 +87,7 @@ func newFakeBackend() *fakeBackend {
 			ThemeSource: "system",
 			Source:      "none",
 		},
+		telemetry:  make(map[string][]pluginapi.TelemetryEvent),
 		serviceFns: make(map[string]func(context.Context, pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)),
 		capFns:     make(map[pluginapi.Capability]func(context.Context, pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error)),
 	}
@@ -142,9 +144,74 @@ func (b *fakeBackend) handleCapability(ctx context.Context, req pluginapi.Capabi
 		return b.handleAppearance(req)
 	case pluginapi.CapProviderDefaultModel:
 		return b.handleProviderDefaultModel(req)
+	case pluginapi.CapTelemetryObserve:
+		return b.handleTelemetry(req)
 	default:
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, fmt.Sprintf("capability %q has no fake backend", req.Capability))
 	}
+}
+
+func (b *fakeBackend) handleTelemetry(req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "", pluginapi.TelemetryObserveActionList:
+	default:
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported telemetry.observe action")
+	}
+	var in pluginapi.TelemetryListRequest
+	if len(req.Payload) > 0 {
+		if err := json.Unmarshal(req.Payload, &in); err != nil {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid telemetry.observe payload")
+		}
+	}
+	if err := in.Validate(); err != nil {
+		return pluginapi.CapabilityResult{}, err
+	}
+	sid := strings.TrimSpace(in.SessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(req.SessionID)
+	}
+	if sid == "" {
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessionId is required")
+	}
+	limit := in.Limit
+	if limit <= 0 {
+		limit = pluginapi.DefaultTelemetryListLimit
+	}
+	if limit > pluginapi.MaxTelemetryListLimit {
+		limit = pluginapi.MaxTelemetryListLimit
+	}
+	b.mu.Lock()
+	all := append([]pluginapi.TelemetryEvent(nil), b.telemetry[sid]...)
+	b.mu.Unlock()
+	total := len(all)
+	offset := in.Offset
+	if offset > total {
+		offset = total
+	}
+	end := offset + limit
+	if end > total {
+		end = total
+	}
+	page := all[offset:end]
+	if page == nil {
+		page = []pluginapi.TelemetryEvent{}
+	}
+	engineID := ""
+	for _, ev := range all {
+		if ev.EngineID != "" {
+			engineID = ev.EngineID
+			break
+		}
+	}
+	return marshalCapData(pluginapi.TelemetryListResponse{
+		SessionID:  sid,
+		EngineID:   engineID,
+		Total:      total,
+		Offset:     offset,
+		NextOffset: end,
+		HasMore:    end < total,
+		Entries:    page,
+	})
 }
 
 func (b *fakeBackend) handleProviderDefaultModel(req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {

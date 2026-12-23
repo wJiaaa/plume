@@ -304,3 +304,26 @@ func TestRegistryTracksFailedSourcesAndClearsOnRecovery(t *testing.T) {
 		t.Fatal("注销失败源后 HasFailedSources 必须清零")
 	}
 }
+
+func TestCloneProviderDeepCopiesSupportsFastMode(t *testing.T) {
+	fast := true
+	orig := llm.ProviderConfig{
+		ID:      MagpieProviderID,
+		Name:    "Magpie",
+		API:     llm.APIOpenAIResponses,
+		BaseURL: "https://magpie.example.com/v1",
+		Enabled: true,
+		Models: []llm.ProviderModel{{
+			ModelID:          "gpt-5.4",
+			SupportsFastMode: &fast,
+		}},
+	}
+	cloned := cloneProvider(orig)
+	if cloned.Models[0].SupportsFastMode == nil || !*cloned.Models[0].SupportsFastMode {
+		t.Fatalf("cloned SupportsFastMode should be true: %+v", cloned.Models[0].SupportsFastMode)
+	}
+	*cloned.Models[0].SupportsFastMode = false
+	if !*orig.Models[0].SupportsFastMode {
+		t.Fatal("mutating cloned SupportsFastMode pointer leaked into original provider")
+	}
+}

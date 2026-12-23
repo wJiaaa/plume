@@ -63,7 +63,7 @@ func (w *WindowScope) CloseTransientPopovers() {
 		pickerOwned := a.Workspace.ProjectPickerOpen && ownsMain(a.Workspace.ProjectPickerWindowID)
 		branchOwned := a.Workspace.BranchMenuOpen && ownsMain(a.Workspace.BranchMenuWindowID)
 		hadOther = hadOther ||
-			menuOwned || a.Workspace.ProjectMenu != nil ||
+			menuOwned || a.Workspace.ProjectMenu != nil || a.SessionList.Groups.Menu != nil ||
 			a.SessionList.ProjectSortMenuOpen || pickerOwned || branchOwned ||
 			a.SessionList.Shortcuts.HasOverlay() || a.HostRuntime.Upd.HeaderPopoverOpen ||
 			(a.Host.IsPluginFooterPopoverOpen != nil && a.Host.IsPluginFooterPopoverOpen()) ||
@@ -73,6 +73,7 @@ func (w *WindowScope) CloseTransientPopovers() {
 			a.CloseSessionMenu()
 		}
 		a.Workspace.ProjectMenu, a.SessionList.ProjectSortMenuOpen = nil, false
+		a.SessionList.Groups.Menu = nil
 		if pickerOwned {
 			a.Workspace.ProjectPickerOpen, a.Workspace.ProjectPickerWindowID = false, ""
 		}

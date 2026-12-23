@@ -352,6 +352,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		pluginRT.BindAgent(rt.Agent.Registry())
 	}
 	if rt != nil && rt.Ext != nil {
+		pluginRT.SetSessionStore(store)
 		prevObs := rt.Ext.SetTelemetryObserver(pluginRT.NewTelemetryObserver())
 		prevTrunc := rt.Ext.SetSessionTruncatedPublisher(pluginRT.PublishSessionTruncated)
 		if rt.Agent != nil && rt.Agent.Observer() == nil {
@@ -360,6 +361,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		addCleanup(func() {
 			rt.Ext.SetSessionTruncatedPublisher(prevTrunc)
 			rt.Ext.SetTelemetryObserver(prevObs)
+			pluginRT.SetSessionStore(nil)
 		})
 	}
 	addCleanup(a.collab.AttachRuntime(pluginRT, store))

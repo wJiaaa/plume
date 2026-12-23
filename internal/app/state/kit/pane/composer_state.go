@@ -3,6 +3,8 @@
 package pane
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,7 +39,9 @@ type ComposerDraftState struct {
 	WelcomeScroll                                                                  *ui.ScrollState
 	ComposerArriveAt, ComposerFlightStart                                          time.Time
 	ComposerLastCentered, ComposerFlightPending, ComposerFlightActive              bool
-	DraftModelID, DraftThinkingEffort                                              string
+	DraftModelID                                                                   string
+	DraftThinkingEffort                                                            string
+	DraftServiceTier                                                               string
 }
 
 // EnsureWelcomeScroll 惰性初始化并返回欢迎区滚动状态，避免 1.0 零值 ScrollState。
@@ -244,13 +248,71 @@ func ParseQuoteChipID(chipID string) (string, bool) {
 	return id, ok && id != ""
 }
 
-// DraftQuote 是输入框内联的一条对话引用。
+// DraftQuote 是输入框内联的一条对话或文件划词引用。
 type DraftQuote struct {
 	Id            string
 	Text          string
-	From          string // "user" | "assistant"
+	From          string // "user" | "assistant" | "file"
+	SourcePath    string // 可选：文件引用对应的磁盘绝对路径（内存文档或对话引用为空）
+	SourceLabel   string // 可选：文件引用展示路径（工作区相对路径、缩短路径或内存文档名）
+	StartLine     int    // 可选：代码/源码引用 1-based 起始行号（0 表示无行号）
+	EndLine       int    // 可选：代码/源码引用 1-based 结束行号（0 表示单行或无行号）
 	Handle        ui.Element
 	PendingInsert bool
+}
+
+// HasFileSource 报告该引文是否携带右侧文件来源元数据。
+func (q DraftQuote) HasFileSource() bool {
+	return strings.TrimSpace(q.SourceLabel) != "" || strings.TrimSpace(q.SourcePath) != ""
+}
+
+// Equal 比较两条草稿引用的语义内容（含可选文件来源与行号）是否一致，忽略运行期 Handle 与 PendingInsert。
+func (q DraftQuote) Equal(other DraftQuote) bool {
+	return q.Id == other.Id &&
+		q.Text == other.Text &&
+		q.From == other.From &&
+		q.SourcePath == other.SourcePath &&
+		q.SourceLabel == other.SourceLabel &&
+		q.StartLine == other.StartLine &&
+		q.EndLine == other.EndLine
+}
+
+// SourceRef 返回用于预览弹层与发送正文的来源定位串（如 path/to/file.go:12-25）。
+func (q DraftQuote) SourceRef() string {
+	base := strings.TrimSpace(q.SourceLabel)
+	if base == "" {
+		base = strings.TrimSpace(q.SourcePath)
+	}
+	if base == "" {
+		return ""
+	}
+	return appendQuoteLineRange(base, q.StartLine, q.EndLine)
+}
+
+// SourceShortRef 返回用于行内芯片与剪贴板的紧凑来源标识（如 file.go:12-25）。
+func (q DraftQuote) SourceShortRef() string {
+	base := strings.TrimSpace(q.SourceLabel)
+	if base == "" {
+		base = strings.TrimSpace(q.SourcePath)
+	}
+	if base == "" {
+		return ""
+	}
+	name := filepath.Base(base)
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = base
+	}
+	return appendQuoteLineRange(name, q.StartLine, q.EndLine)
+}
+
+func appendQuoteLineRange(name string, startLine, endLine int) string {
+	if startLine <= 0 {
+		return name
+	}
+	if endLine > startLine {
+		return fmt.Sprintf("%s:%d-%d", name, startLine, endLine)
+	}
+	return fmt.Sprintf("%s:%d", name, startLine)
 }
 
 // ChipToken 返回写入输入框草稿文本的占位符内部标识（格式 quote:<id>）；Id 为空时返回空串。
@@ -258,21 +320,25 @@ func (q DraftQuote) ChipToken() string {
 	return QuoteChipID(q.Id)
 }
 
-// ChipLabel 返回展示在输入框行内引文芯片中的单行摘要（折叠空白与换行，最多保留 25 个字符后尾截断）。
+// ChipLabel 返回展示在输入框行内引文芯片中的单行摘要（折叠空白与换行，最多保留 25 个字符后尾截断；文件引用附带文件名与行号）。
 func (q DraftQuote) ChipLabel() string {
 	collapsed := strings.Join(strings.Fields(q.Text), " ")
 	if collapsed == "" {
 		return ""
 	}
+	excerpt := collapsed
 	runes := []rune(collapsed)
-	if len(runes) <= QuoteChipExcerptRunes {
-		return collapsed
+	if len(runes) > QuoteChipExcerptRunes {
+		head := strings.TrimRight(string(runes[:QuoteChipExcerptRunes]), " \t")
+		if head == "" {
+			head = string(runes[:QuoteChipExcerptRunes])
+		}
+		excerpt = head + "…"
 	}
-	head := strings.TrimRight(string(runes[:QuoteChipExcerptRunes]), " \t")
-	if head == "" {
-		head = string(runes[:QuoteChipExcerptRunes])
+	if src := q.SourceShortRef(); src != "" {
+		return src + " · " + excerpt
 	}
-	return head + "…"
+	return excerpt
 }
 
 // CopyText 返回从输入框复制含引文芯片选区时的可读纯文本。
@@ -280,6 +346,9 @@ func (q DraftQuote) CopyText() string {
 	t := strings.TrimSpace(q.Text)
 	if t == "" {
 		return ""
+	}
+	if src := q.SourceRef(); src != "" {
+		return src + "\n“" + t + "”"
 	}
 	return "“" + t + "”"
 }

@@ -195,9 +195,9 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 	ss := app.SettingsSignals()
 	rootBuilds, unmounts := 0, 0
 	var (
-		autoTitleHits, showThinkingHits, collapseHits, notifyHits, keepAwakeHits *int
-		appearanceRevHits, defaultModelsRevHits, retryRevHits, projectLayersHits *int
-		alwaysAllowHits, openHits, sectionHits, fontSizeHits, chatWsHits         *int
+		autoTitleHits, showThinkingHits, collapseHits, sessionGroupsHits, notifyHits, keepAwakeHits *int
+		appearanceRevHits, defaultModelsRevHits, retryRevHits, projectLayersHits                    *int
+		alwaysAllowHits, openHits, sectionHits, fontSizeHits, chatWsHits                            *int
 	)
 
 	tester := ui.NewTesterWith(func() {
@@ -207,6 +207,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 		autoTitleHits = watchSignalHits(ss.AutoTitle)
 		showThinkingHits = watchSignalHits(ss.ShowThinking)
 		collapseHits = watchSignalHits(ss.CollapseProjectOnArchive)
+		sessionGroupsHits = watchSignalHits(ss.SessionGroupsEnabled)
 		notifyHits = watchSignalHits(ss.Notifications)
 		keepAwakeHits = watchSignalHits(ss.KeepAwake)
 		appearanceRevHits = watchSignalHits(ss.AppearanceRev)
@@ -258,6 +259,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsShowThinkingTitle())
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsCollapseArchiveTitle())
+	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsSessionGroupsTitle())
 	tester.Frame()
 
 	// 向下滚动通用页使底部桌面分组开关进入视口。
@@ -266,13 +268,13 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsNotificationsTitle())
 	clickRoleByName(t, tester, ui.RoleSwitch, m.SettingsKeepAwakeTitle())
 	tester.Frame()
-	if !app.Prefs.ShowThinking || !app.Prefs.CollapseProjectOnArchive || app.Prefs.NotificationsEnabled() || app.Prefs.KeepAwakeEnabled() {
-		t.Fatalf("通用开关写回失败：showThinking=%v collapse=%v notify=%v keepAwake=%v",
-			app.Prefs.ShowThinking, app.Prefs.CollapseProjectOnArchive, app.Prefs.NotificationsEnabled(), app.Prefs.KeepAwakeEnabled())
+	if !app.Prefs.ShowThinking || !app.Prefs.CollapseProjectOnArchive || app.Prefs.IsSessionGroupsEnabled() || app.Prefs.NotificationsEnabled() || app.Prefs.KeepAwakeEnabled() {
+		t.Fatalf("通用开关写回失败：showThinking=%v collapse=%v sessionGroups=%v notify=%v keepAwake=%v",
+			app.Prefs.ShowThinking, app.Prefs.CollapseProjectOnArchive, app.Prefs.IsSessionGroupsEnabled(), app.Prefs.NotificationsEnabled(), app.Prefs.KeepAwakeEnabled())
 	}
-	if *showThinkingHits != 1 || *collapseHits != 1 || *notifyHits != 1 || *keepAwakeHits != 1 {
-		t.Fatalf("通用开关细粒度信号命中次数异常：showThinking=%d collapse=%d notify=%d keepAwake=%d",
-			*showThinkingHits, *collapseHits, *notifyHits, *keepAwakeHits)
+	if *showThinkingHits != 1 || *collapseHits != 1 || *sessionGroupsHits != 1 || *notifyHits != 1 || *keepAwakeHits != 1 {
+		t.Fatalf("通用开关细粒度信号命中次数异常：showThinking=%d collapse=%d sessionGroups=%d notify=%d keepAwake=%d",
+			*showThinkingHits, *collapseHits, *sessionGroupsHits, *notifyHits, *keepAwakeHits)
 	}
 
 	// 2. 更新聊天临时工作区目录并点击「恢复默认」，验证原位更新且「恢复默认」按钮精确显隐。

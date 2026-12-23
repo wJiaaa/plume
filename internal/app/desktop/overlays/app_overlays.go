@@ -135,6 +135,9 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 			return a.app.SessionList.Menu != nil && winOwnsShared(a.app.SessionList.Menu.WindowID) && !(a.app.SessionList.Menu.BelowAnchor && anchorInPopout())
 		}, kit.DomainOverlays, kit.DomainSidebar)
 	}
+	a.showPopoverOverlay(b.BuildGroupMenu, func() bool {
+		return a.app.IsSessionGroupsEnabled() && a.app.SessionList.Groups.Menu != nil
+	}, kit.DomainOverlays, kit.DomainSidebar)
 	a.showPopoverOverlay(b.BuildProjectMenu, func() bool {
 		return a.app.Workspace.ProjectMenu != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
@@ -214,6 +217,12 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 			return a.app.SessionList.ConfirmDelete != nil && win.OwnsSharedConfirm(a.app.SessionList.ConfirmDelete.WindowID)
 		}, kit.DomainOverlays, kit.DomainSidebar)
 	}
+	a.showOverlay(b.BuildGroupDialog, func() bool {
+		return a.app.IsSessionGroupsEnabled() && a.app.SessionList.Groups.Dialog != nil
+	}, kit.DomainOverlays, kit.DomainSidebar)
+	a.showOverlay(b.BuildGroupDeleteDialog, func() bool {
+		return a.app.IsSessionGroupsEnabled() && a.app.SessionList.Groups.DeleteConfirm != nil
+	}, kit.DomainOverlays, kit.DomainSidebar)
 	a.showOverlay(b.BuildProjectFoldersDialog, func() bool {
 		return a.app.Workspace.ProjectFoldersModal != ""
 	}, kit.DomainOverlays, kit.DomainSidebar)

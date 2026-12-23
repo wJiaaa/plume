@@ -33,6 +33,9 @@ type InstallRequest struct {
 	Relaunch bool
 	// RelaunchArgs 是拉起新进程时透传的命令行参数。
 	RelaunchArgs []string
+	// WaitPID 非零时，macOS 安装器在旧进程运行期仅完成解包、验签与同卷暂存，
+	// 待该 PID 完全退出后再执行 .app 原子替换并以不带 -n 的 open 拉起新版本，避免程序坞出现第二个图标。
+	WaitPID int
 	// CodeSignVerifier 可选：macOS 签名核验钩子（为 nil 时使用平台默认 codesign --verify --deep --strict）。
 	CodeSignVerifier func(appPath string) error
 	// ProcessLauncher 可选：新进程拉起钩子（为 nil 时使用平台默认无阻塞重启实现）。
@@ -47,10 +50,19 @@ type Installer interface {
 	CleanupPendingOldFiles(targetPath string) error
 }
 
+type darwinDeferredSwapRequest struct {
+	WaitPID      int
+	TargetApp    string
+	StagedNewApp string
+	Relaunch     bool
+	RelaunchArgs []string
+}
+
 type installerHooks struct {
 	verifyCodeSign func(appPath string) error
 	launchProcess  func(launchPath string, args []string) error
 	rename         func(src, dst string) error
+	deferReplace   func(req darwinDeferredSwapRequest) error
 }
 
 func resolveHooks(req InstallRequest, defVerify func(string) error, defLaunch func(string, []string) error) installerHooks {
@@ -133,6 +145,22 @@ func installDarwinBundle(ctx context.Context, req InstallRequest, hooks installe
 			_ = os.RemoveAll(sameVolNew)
 		}
 	}()
+
+	// 当指定 WaitPID 且具备退出后替换钩子时，先由脱离进程组的外部 helper 等待旧进程退出后再原子替换并重启，
+	// 避免运行期移走 .app 与 open -n 导致 macOS 程序坞分离出第二个临时图标。
+	if req.WaitPID > 0 && hooks.deferReplace != nil {
+		if err := hooks.deferReplace(darwinDeferredSwapRequest{
+			WaitPID:      req.WaitPID,
+			TargetApp:    targetApp,
+			StagedNewApp: sameVolNew,
+			Relaunch:     req.Relaunch,
+			RelaunchArgs: req.RelaunchArgs,
+		}); err != nil {
+			return fmt.Errorf("ota/darwin: schedule post-exit replace: %w", err)
+		}
+		cleanupNew = false
+		return nil
+	}
 
 	if err := atomicReplacePathWithPrev(sameVolNew, targetApp, hooks.rename, true); err != nil {
 		return fmt.Errorf("ota/darwin: %w", err)
@@ -453,6 +481,7 @@ func CleanupPendingOldFilesInDir(targetPath string) error {
 	}
 	if strings.HasSuffix(strings.ToLower(clean), ".app") {
 		_ = os.RemoveAll(clean + ".prev")
+		cleanupStaleDarwinNewBundles(filepath.Dir(clean))
 		return nil
 	}
 	info, err := os.Stat(clean)
@@ -481,40 +510,6 @@ func CleanupPendingOldFilesInDir(targetPath string) error {
 		return nil
 	})
 	return nil
-}
-
-func locateDarwinAppRoot(extractDir string) (string, error) {
-	if pathExists(filepath.Join(extractDir, "Contents", "Info.plist")) {
-		return extractDir, nil
-	}
-	entries, err := os.ReadDir(extractDir)
-	if err != nil {
-		return "", fmt.Errorf("ota/darwin: read extracted dir: %w", err)
-	}
-	for _, e := range entries {
-		if e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".app") {
-			return filepath.Join(extractDir, e.Name()), nil
-		}
-	}
-	return "", errors.New("ota/darwin: extracted package does not contain an .app bundle")
-}
-
-func validateDarwinBundleStructure(appPath string) error {
-	plistPath := filepath.Join(appPath, "Contents", "Info.plist")
-	if info, err := os.Stat(plistPath); err != nil || info.IsDir() || info.Size() == 0 {
-		return errors.New("ota/darwin: invalid bundle missing Contents/Info.plist")
-	}
-	macosDir := filepath.Join(appPath, "Contents", "MacOS")
-	entries, err := os.ReadDir(macosDir)
-	if err != nil {
-		return fmt.Errorf("ota/darwin: missing Contents/MacOS directory: %w", err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			return nil
-		}
-	}
-	return errors.New("ota/darwin: Contents/MacOS contains no executable binary")
 }
 
 type stagedFile struct {

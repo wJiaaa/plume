@@ -468,6 +468,9 @@ func (h *Host) FilesExport() *FilesExportClient { return &FilesExportClient{host
 // Appearance 返回绑定到当前 Host 的运行期外观读写客户端（appearance.read / appearance.write）。
 func (h *Host) Appearance() *AppearanceClient { return &AppearanceClient{host: h} }
 
+// Telemetry 返回绑定到当前 Host 的只读遥测历史查询客户端（telemetry.observe）。
+func (h *Host) Telemetry() *TelemetryClient { return &TelemetryClient{host: h} }
+
 func (h *Host) callCapabilityJSON(ctx context.Context, cap pluginapi.Capability, action, callID, sessionID string, reqVal any, respDst any) error {
 	var rawReq json.RawMessage
 	if reqVal == nil {

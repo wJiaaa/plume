@@ -109,6 +109,39 @@ func TestResolvedChatSplitRatioClamping(t *testing.T) {
 	}
 }
 
+func TestSessionGroupsPrefDefaultAndToggle(t *testing.T) {
+	p := DefaultPreferences()
+	if !p.IsSessionGroupsEnabled() {
+		t.Fatal("SessionGroupsEnabled should default to true")
+	}
+
+	p.SetSessionGroupsEnabled(false)
+	if p.IsSessionGroupsEnabled() {
+		t.Fatal("SetSessionGroupsEnabled(false) should persist false")
+	}
+
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal preferences failed: %v", err)
+	}
+	dir := t.TempDir()
+	if err := WritePreferences(dir, raw); err != nil {
+		t.Fatalf("WritePreferences failed: %v", err)
+	}
+	loaded, err := LoadPreferences(dir)
+	if err != nil {
+		t.Fatalf("LoadPreferences failed: %v", err)
+	}
+	if loaded.IsSessionGroupsEnabled() {
+		t.Fatal("round-trip lost SessionGroupsEnabled=false")
+	}
+
+	loaded.SetSessionGroupsEnabled(true)
+	if !loaded.IsSessionGroupsEnabled() {
+		t.Fatal("SetSessionGroupsEnabled(true) should persist true")
+	}
+}
+
 func TestSplitViewPrefDefaultAndToggle(t *testing.T) {
 	p := DefaultPreferences()
 	if !p.IsSplitViewEnabled() {

@@ -474,6 +474,7 @@ var standardThinkingOptions = []ThinkingOption{
 	newThinkingOption(llm.ThinkingXHigh, locales.Messages.SettingsThinkingXHigh, locales.Messages.EffortXHighDetail),
 	newThinkingOption(llm.ThinkingMax, locales.Messages.SettingsThinkingMax, locales.Messages.EffortMaxDetail),
 	newThinkingOption(llm.ThinkingUltra, locales.Messages.SettingsThinkingUltra, locales.Messages.EffortUltraDetail),
+	newThinkingOption(llm.ThinkingPersistent, locales.Messages.SettingsThinkingPersistent, locales.Messages.EffortPersistentDetail),
 }
 
 // ThinkingEffortIndex 返回推理强度在默认四档中的下标。

@@ -340,15 +340,40 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 		}
 	})
 
-	// 使用按 bodyPaneKey 稳定索引的单层 ui.For 托管进/退场主体：
-	// 当当前主体转为退场层或快速折返时，原活体节点直接复用而不重新挂载（避免 TSX 插件侧栏重跑首帧空态与滚动复位），
+	// 使用按 bodyPaneKey 稳定索引的单层 ui.For 托管进/退场主体与常驻侧栏保活池：
+	// 当当前主体转为退场层、快速折返或切离保活 TSX 独立页时，原活体节点直接复用/隐藏而不重新挂载，
 	// 并通过 LivePose/LiveOpacity 在绘制期驱动位移与淡入淡出，避免每帧触发样式/布局重算。
 	paneIDsMemo := ui.NewMemoFunc(func() []string {
 		pair := pairSig.Get()
-		if pair.showLeaving && pair.leavingID != pair.currentID {
-			return []string{pair.leavingID, pair.currentID}
+		var kept []string
+		if req.keyPrefix == "" && a.host.KeptRailPageSidebars != nil {
+			kept = a.host.KeptRailPageSidebars()
 		}
-		return []string{pair.currentID}
+		if len(kept) == 0 {
+			if pair.showLeaving && pair.leavingID != pair.currentID {
+				return []string{pair.leavingID, pair.currentID}
+			}
+			return []string{pair.currentID}
+		}
+		ids := make([]string, 0, len(kept)+2)
+		appendUnique := func(id string) {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		if pair.currentID == "" || (pair.showLeaving && pair.leavingID == "") {
+			appendUnique("")
+		}
+		for _, id := range kept {
+			if id != "" {
+				appendUnique(id)
+			}
+		}
+		if pair.showLeaving {
+			appendUnique(pair.leavingID)
+		}
+		appendUnique(pair.currentID)
+		return ids
 	}, slices.Equal)
 
 	viewport.Children(func() {
@@ -356,6 +381,10 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 			isLeaving := func() bool {
 				p := pairSig.Get()
 				return p.showLeaving && p.leavingID == paneID
+			}
+			isHidden := func() bool {
+				p := pairSig.Get()
+				return p.currentID != paneID && !(p.showLeaving && p.leavingID == paneID)
 			}
 			pane := ui.Column().Key(req.keyPrefix+"sb-body-pane-"+bodyPaneKey(paneID)).Style(
 				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
@@ -384,7 +413,7 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 					}
 					return 1
 				}),
-			).IgnoreInput(isLeaving)
+			).IgnoreInput(isLeaving).Hidden(isHidden)
 			pane.Children(func() {
 				a.renderSidebarBodyTarget(m, req, sidebarBodyTarget{id: paneID})
 			})

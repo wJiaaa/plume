@@ -302,11 +302,12 @@ func (a *App) SyncSessionModelAndEffortOnSwitch() {
 	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
-// ResetDraftModelSelection 清空空白页临时所选模型与思考档位；停留在空白页时立刻按项目/全局默认链重同步。
+// ResetDraftModelSelection 清空空白页临时所选模型、思考档位与速度档位；停留在空白页时立刻按项目/全局默认链重同步。
 func (a *App) ResetDraftModelSelection() {
-	changed := a.Composer.DraftModelID != "" || a.Composer.DraftThinkingEffort != ""
+	changed := a.Composer.DraftModelID != "" || a.Composer.DraftThinkingEffort != "" || a.Composer.DraftServiceTier != ""
 	a.Composer.DraftModelID = ""
 	a.Composer.DraftThinkingEffort = ""
+	a.Composer.DraftServiceTier = ""
 	if a.CurrentID == "" {
 		a.SyncSessionModelAndEffortOnSwitch()
 	} else if changed {

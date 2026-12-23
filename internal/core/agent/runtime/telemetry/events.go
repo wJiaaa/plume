@@ -52,6 +52,7 @@ type RequestEventInput struct {
 	EngineID     string
 	SessionID    string
 	Turn         int
+	RecordSeq    *int
 	RequestID    string
 	Provider     string
 	Model        string
@@ -115,11 +116,37 @@ type CompactionInput struct {
 	AfterMsgs  int
 }
 
+// SystemInput 描述系统提示词摘要与脱敏预览遥测事件采集入参。
+type SystemInput struct {
+	EngineID     string
+	SessionID    string
+	Turn         int
+	RecordSeq    *int
+	At           int64
+	RequestID    string
+	SystemPrompt string
+	SectionCount int
+}
+
+// ApprovalInput 描述单次工具审批结果遥测事件采集入参。
+type ApprovalInput struct {
+	EngineID   string
+	SessionID  string
+	Turn       int
+	RecordSeq  *int
+	ToolName   string
+	CallID     string
+	ReqSummary string
+	Granted    bool
+	Err        error
+}
+
 // ToolCallInput 描述单个工具开始执行遥测事件采集入参。
 type ToolCallInput struct {
 	EngineID  string
 	SessionID string
 	Turn      int
+	RecordSeq *int
 	ToolName  string
 	CallID    string
 	RawInput  string
@@ -131,6 +158,7 @@ type ToolResultInput struct {
 	EngineID   string
 	SessionID  string
 	Turn       int
+	RecordSeq  *int
 	ToolName   string
 	CallID     string
 	ResStatus  string
@@ -144,32 +172,34 @@ type ToolResultInput struct {
 }
 
 // RecordSystem 采集系统提示词摘要与脱敏预览事件。
-func RecordSystem(obs Observer, engineID, sessionID string, turn int, at int64, requestID, systemPrompt string, sectionCount int) {
+func RecordSystem(obs Observer, in SystemInput) {
 	if obs == nil || !obs.Enabled() {
 		return
 	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || strings.TrimSpace(systemPrompt) == "" {
+	sid := strings.TrimSpace(in.SessionID)
+	if sid == "" || strings.TrimSpace(in.SystemPrompt) == "" {
 		return
 	}
+	at := in.At
 	if at <= 0 {
 		at = time.Now().UnixMilli()
 	}
-	chars := utf8.RuneCountInString(systemPrompt)
+	chars := utf8.RuneCountInString(in.SystemPrompt)
 	summary := fmt.Sprintf("system prompt (%d chars)", chars)
-	if sectionCount > 0 {
-		summary = fmt.Sprintf("system prompt (%d sections, %d chars)", sectionCount, chars)
+	if in.SectionCount > 0 {
+		summary = fmt.Sprintf("system prompt (%d sections, %d chars)", in.SectionCount, chars)
 	}
 	obs.Record(Event{
 		SessionID: sid,
-		EngineID:  strings.TrimSpace(engineID),
+		EngineID:  strings.TrimSpace(in.EngineID),
 		At:        at,
-		Turn:      max(0, turn),
+		Turn:      max(0, in.Turn),
+		RecordSeq: cloneIntPtr(in.RecordSeq),
 		Source:    SourceSystem,
 		Status:    StatusDone,
 		Summary:   SanitizeText(summary, maxSummaryRunes),
-		Input:     SanitizeText(systemPrompt, MaxSnippetRunes),
-		RequestID: strings.TrimSpace(requestID),
+		Input:     SanitizeText(in.SystemPrompt, MaxSnippetRunes),
+		RequestID: strings.TrimSpace(in.RequestID),
 	})
 }
 
@@ -213,6 +243,7 @@ func RecordRequestMeta(obs Observer, in RequestEventInput) {
 		EngineID:   strings.TrimSpace(in.EngineID),
 		At:         finishedAt,
 		Turn:       max(0, in.Turn),
+		RecordSeq:  cloneIntPtr(in.RecordSeq),
 		Source:     SourceRequest,
 		Status:     status,
 		Summary:    SanitizeText(summary, maxSummaryRunes),
@@ -451,6 +482,7 @@ func RecordToolCall(obs Observer, in ToolCallInput) {
 		EngineID:  strings.TrimSpace(in.EngineID),
 		At:        startedAt,
 		Turn:      max(0, in.Turn),
+		RecordSeq: cloneIntPtr(in.RecordSeq),
 		Source:    SourceToolCall,
 		Status:    StatusRunning,
 		Summary:   SanitizeText("tool "+toolName, maxSummaryRunes),
@@ -500,6 +532,7 @@ func RecordToolResult(obs Observer, in ToolResultInput) {
 		EngineID:   strings.TrimSpace(in.EngineID),
 		At:         fin,
 		Turn:       max(0, in.Turn),
+		RecordSeq:  cloneIntPtr(in.RecordSeq),
 		Source:     SourceToolResult,
 		Status:     status,
 		Summary:    SanitizeText(sum, maxSummaryRunes),
@@ -514,32 +547,42 @@ func RecordToolResult(obs Observer, in ToolResultInput) {
 }
 
 // RecordApproval 采集单次工具审批结果的脱敏遥测事件。
-func RecordApproval(obs Observer, engineID, sessionID, toolName, callID, reqSummary string, granted bool, err error) {
+func RecordApproval(obs Observer, in ApprovalInput) {
 	if obs == nil || !obs.Enabled() {
 		return
 	}
-	sid := strings.TrimSpace(sessionID)
+	sid := strings.TrimSpace(in.SessionID)
 	if sid == "" {
 		return
 	}
 	status, outcome := StatusDone, "approved"
-	if err != nil {
-		status, outcome = StatusInterrupted, "error: "+err.Error()
-	} else if !granted {
+	if in.Err != nil {
+		status, outcome = StatusInterrupted, "error: "+in.Err.Error()
+	} else if !in.Granted {
 		status, outcome = StatusCancelled, "denied"
 	}
-	name := strings.TrimSpace(toolName)
+	name := strings.TrimSpace(in.ToolName)
 	obs.Record(Event{
 		SessionID: sid,
-		EngineID:  strings.TrimSpace(engineID),
+		EngineID:  strings.TrimSpace(in.EngineID),
 		At:        time.Now().UnixMilli(),
+		Turn:      max(0, in.Turn),
+		RecordSeq: cloneIntPtr(in.RecordSeq),
 		Source:    SourceApproval,
 		Status:    status,
 		Summary:   SanitizeText(fmt.Sprintf("approval %s: %s", name, outcome), maxSummaryRunes),
-		Detail:    SanitizeText(reqSummary, 400),
+		Detail:    SanitizeText(in.ReqSummary, 400),
 		ToolName:  name,
-		CallID:    strings.TrimSpace(callID),
+		CallID:    strings.TrimSpace(in.CallID),
 	})
+}
+
+func cloneIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 func cloneUsage(u *UsageSnapshot) *UsageSnapshot {

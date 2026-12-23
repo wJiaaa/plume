@@ -175,6 +175,8 @@ func (k *Kernel) ObserveToolStart(tc *ToolContext, call llm.Content, start time.
 	telemetry.RecordToolCall(k.Observer(), telemetry.ToolCallInput{
 		EngineID:  tc.EngineID,
 		SessionID: tc.SessionID,
+		Turn:      tc.TurnNo,
+		RecordSeq: tc.AssistantRecordSeq,
 		ToolName:  call.Name,
 		CallID:    call.ID,
 		RawInput:  string(call.Input),
@@ -190,6 +192,8 @@ func (k *Kernel) ObserveToolDone(tc *ToolContext, call, res llm.Content, start t
 	telemetry.RecordToolResult(k.Observer(), telemetry.ToolResultInput{
 		EngineID:   tc.EngineID,
 		SessionID:  tc.SessionID,
+		Turn:       tc.TurnNo,
+		RecordSeq:  tc.AssistantRecordSeq,
 		ToolName:   call.Name,
 		CallID:     call.ID,
 		ResStatus:  res.Status,
@@ -206,11 +210,21 @@ func observeApproval(tc *ToolContext, req ApprovalRequest, granted bool, err err
 	if tc == nil {
 		return
 	}
-	telemetry.RecordApproval(tc.Telemetry, tc.EngineID, tc.SessionID, req.ToolName, req.CallID, req.Summary, granted, err)
+	telemetry.RecordApproval(tc.Telemetry, telemetry.ApprovalInput{
+		EngineID:   tc.EngineID,
+		SessionID:  tc.SessionID,
+		Turn:       tc.TurnNo,
+		RecordSeq:  tc.AssistantRecordSeq,
+		ToolName:   req.ToolName,
+		CallID:     req.CallID,
+		ReqSummary: req.Summary,
+		Granted:    granted,
+		Err:        err,
+	})
 }
 
 // ObserveTurnEnd 记录本轮停机终态到脱敏遥测流。
-func (k *Kernel) ObserveTurnEnd(sessionID string, reason session.TurnStopReason, errMsg string) {
+func (k *Kernel) ObserveTurnEnd(sessionID, engineID string, turn int, reason session.TurnStopReason, errMsg string) {
 	obs := k.Observer()
 	if obs == nil || !obs.Enabled() || strings.TrimSpace(sessionID) == "" {
 		return
@@ -224,7 +238,9 @@ func (k *Kernel) ObserveTurnEnd(sessionID string, reason session.TurnStopReason,
 	}
 	obs.Record(telemetry.Event{
 		SessionID: sessionID,
+		EngineID:  strings.TrimSpace(engineID),
 		At:        time.Now().UnixMilli(),
+		Turn:      max(0, turn),
 		Source:    telemetry.SourceLifecycle,
 		Status:    status,
 		Summary:   redact.Text("turn end: " + string(reason)),
@@ -233,14 +249,14 @@ func (k *Kernel) ObserveTurnEnd(sessionID string, reason session.TurnStopReason,
 }
 
 // FinishTurnStop 持久化本轮停机原因并上报生命周期结束轨迹。
-func (k *Kernel) FinishTurnStop(ctx context.Context, sessionID string, reason session.TurnStopReason, errMsg string) session.TurnStop {
+func (k *Kernel) FinishTurnStop(ctx context.Context, sessionID, engineID string, turn int, reason session.TurnStopReason, errMsg string) session.TurnStop {
 	st := session.TurnStop{Reason: reason, Error: errMsg}
 	if k != nil && k.store != nil && sessionID != "" {
 		// 停机标记持久化失败时仍将结果通过 TurnResult 返回给内存视图。
 		_ = k.store.SetTurnStop(context.WithoutCancel(ctx), sessionID, &st)
 	}
 	if k != nil {
-		k.ObserveTurnEnd(sessionID, reason, errMsg)
+		k.ObserveTurnEnd(sessionID, engineID, turn, reason, errMsg)
 	}
 	return st
 }

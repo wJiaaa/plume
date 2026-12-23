@@ -56,6 +56,7 @@ func (a *view) providerModelsSectionSignature(providerID string) uint64 {
 		h = kit.FnvMixBool(h, llm.IsImageModel(*mod))
 		h = kit.FnvMixBool(h, mod.SupportsImages)
 		h = kit.FnvMixBool(h, mod.SupportsThinking)
+		h = kit.FnvMixBool(h, llm.SupportsFastMode(*prov, *mod))
 		h = kit.FnvMixBool(h, mod.SupportsTools)
 		h = kit.FnvMixBool(h, a.app.IsModelStarred(fullID))
 		h = kit.FnvMixBool(h, st.SelectedModels[mod.ModelID])

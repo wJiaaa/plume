@@ -671,7 +671,8 @@ func TestSidebarBodySlideNoGhostOverlapOrLongBlank(t *testing.T) {
 	fx.host.BuildRailPageSidebar = func(_ locales.Messages, req stateplugins.PageSidebarReq) {
 		ui.Column().Key(req.KeyPrefix+"slide-ghost-"+req.PageID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(8, 10)).Children(func() {
 			if req.PageID == testSidebarShortcutPullRequests {
-				ui.Spacer().Style(s.Height(210))
+				// 合入默认逻辑分组节头后默认侧栏内容更高，将验影文字放到下方空白带以避免误读旧层墨迹。
+				ui.Spacer().Style(s.Height(340))
 				ui.Text("底部独立验影文字").Style(s.FontSize(13), s.TextColor(theme.Peek().Ink))
 				return
 			}
@@ -699,6 +700,9 @@ func TestSidebarBodySlideNoGhostOverlapOrLongBlank(t *testing.T) {
 	baseNew := regionInkPeak(prImg, newBox, bg)
 	if baseNew < 80 {
 		t.Fatalf("稳态 PR 层墨迹对比度过低: %.1f", baseNew)
+	}
+	if oldAtNew := regionInkPeak(bgImg, newBox, bg); oldAtNew >= 5 {
+		t.Fatalf("稳态主页在验影文字区域存在旧层墨迹 %.1f（需把验影文字移到空白带）", oldAtNew)
 	}
 
 	mustClick(t, tester, "主页")

@@ -49,10 +49,8 @@ func buildTriggerEffortSuffix(pal ui.Reader[theme.Palette], effortMemo *ui.Memo[
 	if effortMemo == nil {
 		return
 	}
-	dotCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.65) })
 	ui.Show(func() bool { return effortMemo.Get().adjustable }, func() {
-		ui.Text("·").Style(s.FontSize(11), s.TextColor(dotCol), s.SingleLine(true), s.NoShrink(true))
-		ui.Row().Style(s.Gap(3.5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+		ui.Row().Style(s.Gap(3.5), s.Margin(0, 0, 0, 2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			overlay.InlineEffortBars(
 				pal,
 				func() int { return effortMemo.Get().litCount },

@@ -34,6 +34,10 @@ func (a *view) thinkingEffortForPane(cp *state.ChatPane) llm.ThinkingEffort {
 	return a.app.ThinkingEffortForSession(a.paneSessionID(cp))
 }
 
+func (a *view) serviceTierForPane(cp *state.ChatPane) llm.ServiceTier {
+	return a.app.ServiceTierForSession(a.paneSessionID(cp))
+}
+
 func (a *view) sessionIsConnectingOrRetrying(sessionID string) bool {
 	view := a.app.Draft
 	if sessionID != "" {
@@ -126,5 +130,26 @@ func (a *view) chooseThinkingEffortForPane(cp *state.ChatPane, nextEffort llm.Th
 		return
 	}
 	a.saveSelection(targetSID, session.ModelChange{ThinkingEffort: string(nextEffort)})
+	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+}
+
+func (a *view) chooseServiceTierForPane(cp *state.ChatPane, nextTier llm.ServiceTier) {
+	targetSID := a.paneSessionID(cp)
+	norm := llm.NormalizeServiceTier(nextTier)
+	// 记住最近一次显式选择的速度档位供空白新会话继承；切回标准时同步清空，避免旧偏好残留在新会话中。
+	a.app.Composer.LastChosenServiceTier = string(norm)
+	if targetSID == "" {
+		if norm == llm.ServiceTierStandard {
+			a.app.Composer.DraftServiceTier = string(llm.ServiceTierDefault)
+		} else {
+			a.app.Composer.DraftServiceTier = string(norm)
+		}
+		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		return
+	}
+	a.saveSelection(targetSID, session.ModelChange{
+		ServiceTier:       string(norm),
+		UpdateServiceTier: true,
+	})
 	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }

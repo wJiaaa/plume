@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost"
@@ -89,6 +88,7 @@ type turnLaunchSnapshot struct {
 	wantEngineAutoTitle bool
 	titleText           string
 	chosenEffortSnap    string
+	chosenTierSnap      string
 	newProjectID        string
 	newCWD              string
 	scopeSnap           workspace.Scope
@@ -267,20 +267,6 @@ func collectTurnAllowedPaths(scope *workspace.Scope, view *state.SessionView, fi
 	}
 }
 
-func (t *Controller) buildTurnStreamOptionsOnUI(model state.ComposerModel, activeEffort llm.ThinkingEffort) llm.StreamOptions {
-	a, rt := t.App, t.App.RT
-	supportsThinking, supportsImages := model.SupportsThinking, model.SupportsImages
-	return llm.StreamOptions{
-		Thinking:         llm.EffectiveThinking(activeEffort, supportsThinking, model.ThinkingOptions),
-		SupportsThinking: &supportsThinking,
-		SupportsImages:   &supportsImages,
-		ThinkingOptions:  model.ThinkingOptions,
-		RetrySource:      rt.RetryPolicy,
-		Route:            model.Route,
-		MediaDir:         deskmedia.MediaDir(a),
-	}
-}
-
 func (t *Controller) captureTurnLaunchSnapshot(
 	view *state.SessionView,
 	user, reply *state.ChatMessage,
@@ -296,6 +282,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 	sessionID := view.Id
 	a.SyncRuntimeConfig()
 	activeEffort := a.ThinkingEffortForSession(sessionID)
+	activeTier := a.ServiceTierForSession(sessionID)
 	titleText := text
 	if displayText != "" {
 		titleText = displayText
@@ -337,9 +324,10 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		turnModel:           t.createTurnModelIfNeeded(model),
 		modelSnap:           model,
 		modelPricingSnap:    sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, model),
-		streamOpts:          t.buildTurnStreamOptionsOnUI(model, activeEffort),
+		streamOpts:          t.buildTurnStreamOptionsOnUI(model, activeEffort, activeTier),
 		titleText:           titleText,
 		chosenEffortSnap:    string(activeEffort),
+		chosenTierSnap:      string(activeTier),
 		newProjectID:        newProjectID,
 		newCWD:              newCWD,
 		scopeSnap:           scopeSnap,
@@ -396,6 +384,7 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 			Model:          snap.modelSnap.Id,
 			HarnessID:      snap.modelSnap.EngineMeta().HarnessID(),
 			ThinkingEffort: snap.chosenEffortSnap,
+			ServiceTier:    snap.chosenTierSnap,
 		})
 		if err != nil {
 			snap.UpdateAndNotify(func() {

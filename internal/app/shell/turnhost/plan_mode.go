@@ -164,6 +164,7 @@ func BuildPlanSessionLauncher(
 			Model:                      chosenModelID,
 			HarnessID:                  wantHarnessID,
 			ThinkingEffort:             src.ThinkingEffort,
+			ServiceTier:                src.ServiceTier,
 			SpawnedFrom:                &session.SpawnedFromInfo{SessionID: src.ID, ToolCallID: toolCallID, ReportBack: true},
 			AllowReportWithoutToolCall: toolCallID == "",
 		})

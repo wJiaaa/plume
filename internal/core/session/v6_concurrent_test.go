@@ -126,12 +126,13 @@ func TestSchemaV1ThroughV5ToV6MigrationAndProjectionSync(t *testing.T) {
 		t.Fatalf("应清理 2 条已归档会话，got=%v", deletedArchived)
 	}
 
-	// 4. 验证未来版本（v9）仍返回 ErrSchemaTooNew 且磁盘零字节改动。
-	futurePath := filepath.Join(tmp, "future-v9.db")
+	// 4. 验证未来版本（CurrentSchemaVersion+1）仍返回 ErrSchemaTooNew 且磁盘零字节改动。
+	futureVer := CurrentSchemaVersion + 1
+	futurePath := filepath.Join(tmp, fmt.Sprintf("future-v%d.db", futureVer))
 	execSQLStatements(t, ctx, futurePath, []string{
 		"PRAGMA journal_mode = DELETE",
 		`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL)`,
-		`PRAGMA user_version = 9`,
+		fmt.Sprintf(`PRAGMA user_version = %d`, futureVer),
 	})
 	beforeHash, beforeSize := fileSHA256AndSize(t, futurePath)
 	futStore, err := Open(ctx, futurePath)

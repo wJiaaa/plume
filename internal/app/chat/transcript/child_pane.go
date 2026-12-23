@@ -49,6 +49,8 @@ type ChildPaneOptions struct {
 	WaitingText    func() string
 	ClaimApprovals bool
 	OnClaim        func(sessionID, owner string) func()
+	// Visible 可选绑定外层保活容器的可见性信号（nil 视为始终可见）；隐藏时自动释放审批认领与拖放登记。
+	Visible func() bool
 }
 
 // childPaneEntry 记录单个嵌入式子会话窗格的隔离状态；仅持有窄子状态指针与窗格回收回调，不持有 *state.App。
@@ -493,7 +495,8 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 			}
 		}
 	}
-	cp.syncClaim(a, entry, id, opts)
+	canWrite := !opts.ReadOnly && !opts.ComposerDisabled
+	cp.bindVisibilityAndClaim(a, entry, id, chatPane, opts, canWrite)
 
 	r := theme.Reader()
 	shellCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
@@ -519,22 +522,6 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 				}
 			}
 		})
-	}
-
-	canWrite := !opts.ReadOnly && !opts.ComposerDisabled
-	entry.regGen++
-	gen := entry.regGen
-	compRef := &a.Composer
-	if canWrite && !opts.Popout {
-		a.RegisterVisibleChildPane(chatPane)
-		// 因为重渲染会先建新节点再清理旧节点，所以按递增 regGen 守卫 OnCleanup 避免旧回调误删新注册项。
-		ui.OnCleanup(func() {
-			if entry.regGen == gen {
-				unregisterVisibleChildPane(compRef, chatPane)
-			}
-		})
-	} else {
-		unregisterVisibleChildPane(compRef, chatPane)
 	}
 
 	root.Children(func() {

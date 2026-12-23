@@ -91,6 +91,9 @@ func readBundleModel(raw json.RawMessage) (llm.ProviderModel, bool) {
 	if b, ok := jsonBool(fields["imageOutput"]); ok {
 		m.ImageOutput = &b
 	}
+	if b, ok := jsonBool(fields["supportsFastMode"]); ok {
+		m.SupportsFastMode = &b
+	}
 	return m, true
 }
 

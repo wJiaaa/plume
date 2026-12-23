@@ -24,24 +24,39 @@ func sessionDropLine(key string, r ui.Reader[theme.Palette]) {
 	ui.Box().Key(key).Style(s.Width(s.Fill), s.Height(2), s.Radius(1), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })))
 }
 
-// buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，项目分组内支持顶层会话拖拽排序。
-func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
+// buildSessionTreeNodes 按已缓存的父子嵌套树渲染一组会话，支持组内拖拽排序与跨区拖拽入组/移出。
+func (a *view) buildSessionTreeNodes(keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time) {
 	r := theme.Reader()
-	canDrag := draggable && projectID != "" && len(nodes) > 1
+	hasGroups := a.app.IsSessionGroupsEnabled() && len(a.app.SessionList.Groups.Items) > 0
+	var canDrag, canReorder bool
+	switch sourceKind {
+	case "group":
+		canDrag = draggable && containerID != ""
+		canReorder = canDrag && len(nodes) > 1
+	case "project":
+		canReorder = draggable && containerID != "" && len(nodes) > 1
+		canDrag = draggable && containerID != "" && (len(nodes) > 1 || hasGroups)
+	case "loose":
+		canDrag = draggable && hasGroups
+	}
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		for idx, node := range nodes {
 			n, i := node, idx
-			if canDrag {
+			if canReorder {
 				ui.Show(func() bool {
 					_ = a.app.Signals.Watch(kit.DomainSidebar)
 					d := a.app.SessionList.SessDrag
-					return d.Started && d.ProjectID == projectID && d.To == i && d.From > i
+					return d.Started && d.HoverGroupID == "" && d.HoverUngroup == "" &&
+						d.SourceKind == sourceKind && d.ProjectID == containerID && d.To == i && d.From > i
 				}, func() { sessionDropLine(keyPrefix+"drop-before-"+n.Summary.ID, r) })
 			}
 			nodeWrap := ui.Column().Key(keyPrefix + "node-" + n.Summary.ID).Style(s.Width(s.Fill))
 			nodeWrap.Children(func() {
-				a.sessionRow(keyPrefix, n.Summary, now, sessionRowOpts{children: n.Children, projectID: projectID, dragIndex: i, canDrag: canDrag, rootIDs: rootIDs, dragHost: nodeWrap})
+				a.sessionRow(keyPrefix, n.Summary, now, sessionRowOpts{
+					children: n.Children, sourceKind: sourceKind, projectID: containerID,
+					dragIndex: i, canDrag: canDrag, rootIDs: rootIDs, dragHost: nodeWrap,
+				})
 				if len(n.Children) > 0 {
 					anim.PlumeCollapseDynamic(keyPrefix+"children-"+n.Summary.ID, func() bool {
 						_ = a.app.Signals.Watch(kit.DomainSidebar)
@@ -49,18 +64,19 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 					}, reducedFn, func() {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0), s.Gap(2)).Children(func() {
 							for _, child := range n.Children {
-								a.sessionRow(keyPrefix+"child-", child, now, sessionRowOpts{nested: true})
+								a.sessionRow(keyPrefix+"child-", child, now, sessionRowOpts{nested: true, sourceKind: sourceKind})
 							}
 						})
 					})
 				}
 			})
 
-			if canDrag {
+			if canReorder {
 				ui.Show(func() bool {
 					_ = a.app.Signals.Watch(kit.DomainSidebar)
 					d := a.app.SessionList.SessDrag
-					return d.Started && d.ProjectID == projectID && d.To == i && d.From < i
+					return d.Started && d.HoverGroupID == "" && d.HoverUngroup == "" &&
+						d.SourceKind == sourceKind && d.ProjectID == containerID && d.To == i && d.From < i
 				}, func() { sessionDropLine(keyPrefix+"drop-after-"+n.Summary.ID, r) })
 			}
 		}
@@ -68,13 +84,14 @@ func (a *view) buildSessionTreeNodes(keyPrefix, projectID string, nodes []state.
 }
 
 type sessionRowOpts struct {
-	nested    bool
-	children  []session.Summary
-	projectID string
-	dragIndex int
-	canDrag   bool
-	rootIDs   []string
-	dragHost  ui.Element
+	nested     bool
+	children   []session.Summary
+	sourceKind string
+	projectID  string
+	dragIndex  int
+	canDrag    bool
+	rootIDs    []string
+	dragHost   ui.Element
 }
 
 func bindSessionRowKbFocus(el ui.Element, kbModeSig *ui.Signal[bool]) {
@@ -269,11 +286,27 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 		if dragEl == (ui.Element{}) {
 			dragEl = *ctx.shell
 		}
+		srcKind := ctx.opts.sourceKind
 		consumeDrag = sidebarsess.BindSessionRowDrag(a.app, mainBtn, sidebarsess.SessionRowDragSpec{
-			ProjectID: ctx.opts.projectID, SessionID: ctx.sessionID, Title: ctx.title, Index: ctx.opts.dragIndex, RootIDs: ctx.opts.rootIDs,
-			Shell: func() ui.Element { return dragEl },
-			OnReorder: func(pid string, rids []string, from, to int) {
-				sidebarproj.ReorderProjectSession(a.app, a.host.Projects, pid, rids, from, to)
+			SourceKind: srcKind,
+			ProjectID:  ctx.opts.projectID,
+			SessionID:  ctx.sessionID,
+			Title:      ctx.title,
+			Index:      ctx.opts.dragIndex,
+			RootIDs:    ctx.opts.rootIDs,
+			Shell:      func() ui.Element { return dragEl },
+			OnReorder: func(cid string, rids []string, from, to int) {
+				if srcKind == "group" {
+					sidebarsess.ReorderGroupSession(a.app, a.host.Sessions, cid, rids, from, to)
+					return
+				}
+				sidebarproj.ReorderProjectSession(a.app, a.host.Projects, cid, rids, from, to)
+			},
+			OnMoveToGroup: func(sid, gid string) {
+				sidebarsess.MoveSessionToGroup(a.app, a.host.Sessions, sid, gid)
+			},
+			OnUngroup: func(sid string) {
+				sidebarsess.MoveSessionToGroup(a.app, a.host.Sessions, sid, "")
 			},
 		})
 	}

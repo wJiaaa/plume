@@ -19,6 +19,7 @@ import (
 // CompactOptions 描述默认代理插件执行会话上下文压缩的输入配置。
 type CompactOptions struct {
 	SessionID    string
+	TurnNo       int
 	WindowTokens int
 	Manual       bool
 	IdleOnly     bool
@@ -49,7 +50,7 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 		if ev.Reason == "" {
 			ev.Reason = opt.Reason
 		}
-		h.observeCompaction(ev)
+		h.observeCompaction(opt.TurnNo, ev)
 		if opt.OnProgress != nil {
 			opt.OnProgress(ev)
 		}
@@ -118,13 +119,21 @@ func (h *DefaultHarness) compactTurnSession(
 	model agent.Model,
 	req agent.TurnRequest,
 	cb agent.TurnCallbacks,
+	turnNo int,
 	lastReqAt time.Time,
 	reason string,
 ) (compaction.CompactResult, error) {
 	return h.Compact(ctx, model, CompactOptions{
-		SessionID: req.SessionID, WindowTokens: req.WindowTokens, Reason: reason, LastReqAt: lastReqAt,
-		ProviderID: req.ProviderID, ModelID: req.ModelID, Pricing: req.Pricing,
-		OnCompaction: cb.OnCompaction, OnProgress: cb.OnCompactionProgress,
+		SessionID:    req.SessionID,
+		TurnNo:       turnNo,
+		WindowTokens: req.WindowTokens,
+		Reason:       reason,
+		LastReqAt:    lastReqAt,
+		ProviderID:   req.ProviderID,
+		ModelID:      req.ModelID,
+		Pricing:      req.Pricing,
+		OnCompaction: cb.OnCompaction,
+		OnProgress:   cb.OnCompactionProgress,
 	})
 }
 
@@ -259,7 +268,7 @@ func (h *DefaultHarness) tryRecoverContextOverflow(
 	if overflow.Stage == 0 {
 		overflow.Stage = 1
 		// 上下文已超长时传零值 lastReqAt 跳过必然再超窗的 L1 热缓存分叉，先执行强制压缩并保留尾部最新工具结果。
-		if cRes, cErr := h.compactTurnSession(ctx, model, req, cb, time.Time{}, "overflow"); cErr == nil && cRes.Compacted {
+		if cRes, cErr := h.compactTurnSession(ctx, model, req, cb, turn.turnNo, time.Time{}, "overflow"); cErr == nil && cRes.Compacted {
 			if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
 				cb.OnContextEstimate(*cRes.Record.Estimate)
 			}

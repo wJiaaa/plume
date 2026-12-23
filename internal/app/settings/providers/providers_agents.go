@@ -79,6 +79,7 @@ func buildDirectProviderComposerModels(list []llm.ProviderConfig, hostCaps plugi
 				MaxOutputTokens:  m.MaxOutputTokens,
 				SupportsThinking: m.SupportsThinking,
 				ThinkingOptions:  llm.ModelThinkingOptions(m.SupportsThinking, m.ThinkingOptions),
+				SupportsFastMode: llm.SupportsFastMode(p, m),
 				SupportsImages:   m.SupportsImages,
 				SupportsTools:    m.SupportsTools,
 				Route:            p.Route,

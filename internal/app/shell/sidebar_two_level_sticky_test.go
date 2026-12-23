@@ -47,6 +47,16 @@ func seedNamedProjectSession(t *testing.T, h *harness, projID, projPath, title s
 	return updated
 }
 
+func seedNamedGroupSession(t *testing.T, h *harness, groupID, title string) session.Summary {
+	t.Helper()
+	s := seedNamedSession(t, h, title)
+	updated, err := h.store.SetGroup(context.Background(), s.ID, groupID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return updated
+}
+
 func refreshHarnessSessions(t *testing.T, h *harness) {
 	t.Helper()
 	list, err := h.store.List(context.Background())
@@ -477,28 +487,28 @@ func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
 	assertNear(t, "窄窗抽屉内 L2 紧贴 L1 下沿 28px", l2Drawer.Y-secDrawer.Y, 28)
 }
 
-// 场景 6：顶部留白固定在滚动容器外缘，起滚时「项目」与首个项目行不得先上滚 8px 或单帧越界跳位。
+// 场景 6：顶部留白固定在滚动容器外缘，起滚时首段「分组」与首个逻辑分组行不得先上滚 8px 或单帧越界跳位。
 func TestSidebarTopSectionMarginFixedNoUpwardScroll(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
-	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "AlphaProj", []string{t.TempDir()})
+	grp := sidebarsess.CreateGroup(&h.app.App, &h.app.sidebar.sessions, "AlphaGrp", "")
 	for i := 1; i <= 5; i++ {
-		seedNamedProjectSession(t, h, proj.ID, proj.Path, fmt.Sprintf("固定顶距验证项目会话 %02d", i))
+		seedNamedGroupSession(t, h, grp.ID, fmt.Sprintf("固定顶距验证分组会话 %02d", i))
 	}
 	for i := 1; i <= 16; i++ {
 		seedNamedSession(t, h, fmt.Sprintf("固定顶距验证自由会话 %02d", i))
 	}
 	refreshHarnessSessions(t, h)
 
-	secTop0, ok := h.tester.Find("项目")
+	secTop0, ok := h.tester.Find("分组")
 	if !ok {
-		t.Fatal("初始静止态找不到「项目」分组标题")
+		t.Fatal("初始静止态找不到「分组」分区标题")
 	}
-	projTop0, ok := h.tester.Find("项目 AlphaProj")
+	grpTop0, ok := h.tester.Find("分组 AlphaGrp")
 	if !ok {
-		t.Fatal("初始静止态找不到首个项目「项目 AlphaProj」")
+		t.Fatal("初始静止态找不到首个逻辑分组「分组 AlphaGrp」")
 	}
-	assertNear(t, "静止态首个项目应紧贴「项目」下沿 28px", projTop0.Y-secTop0.Y, 28)
+	assertNear(t, "静止态首个逻辑分组应紧贴「分组」下沿 28px", grpTop0.Y-secTop0.Y, 28)
 
 	assertLockedY := func(label string, got, want float32) {
 		t.Helper()
@@ -507,26 +517,26 @@ func TestSidebarTopSectionMarginFixedNoUpwardScroll(t *testing.T) {
 		}
 	}
 
-	// 1. 连续小步向下滚动（覆盖 1/3/8/16/40px 区间）：无论首帧还是稳态，「项目」与「AlphaProj」纵坐标都应原地固定。
+	// 1. 连续小步向下滚动（覆盖 1/3/8/16/40px 区间）：无论首帧还是稳态，「分组」与「AlphaGrp」纵坐标都应原地固定。
 	for _, dy := range []float32{1, 2, 5, 8, 24} {
 		h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, dy)
 		h.tester.Frame()
-		secFrame, ok1 := h.tester.Find("项目")
-		projFrame, ok2 := h.tester.Find("项目 AlphaProj")
+		secFrame, ok1 := h.tester.Find("分组")
+		grpFrame, ok2 := h.tester.Find("分组 AlphaGrp")
 		if !ok1 || !ok2 {
 			t.Fatalf("起滚 dy=%.0f 首帧找不到顶部标题：ok1=%v ok2=%v", dy, ok1, ok2)
 		}
-		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 首帧「项目」不得上移", dy), secFrame.Y, secTop0.Y)
-		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 首帧首个项目不得上移", dy), projFrame.Y, projTop0.Y)
+		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 首帧「分组」不得上移", dy), secFrame.Y, secTop0.Y)
+		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 首帧首个逻辑分组不得上移", dy), grpFrame.Y, grpTop0.Y)
 
 		h.settle()
-		secSettled, ok1 := h.tester.Find("项目")
-		projSettled, ok2 := h.tester.Find("项目 AlphaProj")
+		secSettled, ok1 := h.tester.Find("分组")
+		grpSettled, ok2 := h.tester.Find("分组 AlphaGrp")
 		if !ok1 || !ok2 {
 			t.Fatalf("起滚 dy=%.0f 稳态找不到顶部标题：ok1=%v ok2=%v", dy, ok1, ok2)
 		}
-		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 稳态「项目」不得上移", dy), secSettled.Y, secTop0.Y)
-		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 稳态首个项目不得上移", dy), projSettled.Y, projTop0.Y)
+		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 稳态「分组」不得上移", dy), secSettled.Y, secTop0.Y)
+		assertLockedY(fmt.Sprintf("起滚 dy=%.0f 稳态首个逻辑分组不得上移", dy), grpSettled.Y, grpTop0.Y)
 	}
 	if h.app.SidebarScroll.Y() <= 20 {
 		t.Fatalf("下方会话列表应正常滚动，实际 Scroll.Y=%.1f", h.app.SidebarScroll.Y())
@@ -538,23 +548,23 @@ func TestSidebarTopSectionMarginFixedNoUpwardScroll(t *testing.T) {
 	if h.app.SidebarScroll.Y() > 0.5 {
 		t.Fatalf("滚回顶部后 Scroll.Y 应归零，实际 %.1f", h.app.SidebarScroll.Y())
 	}
-	secBack, ok1 := h.tester.Find("项目")
-	projBack, ok2 := h.tester.Find("项目 AlphaProj")
+	secBack, ok1 := h.tester.Find("分组")
+	grpBack, ok2 := h.tester.Find("分组 AlphaGrp")
 	if !ok1 || !ok2 {
 		t.Fatalf("滚回顶部后找不到标题：ok1=%v ok2=%v", ok1, ok2)
 	}
-	assertLockedY("滚回顶部后「项目」纵坐标不变", secBack.Y, secTop0.Y)
-	assertLockedY("滚回顶部后首个项目纵坐标不变", projBack.Y, projTop0.Y)
+	assertLockedY("滚回顶部后「分组」纵坐标不变", secBack.Y, secTop0.Y)
+	assertLockedY("滚回顶部后首个逻辑分组纵坐标不变", grpBack.Y, grpTop0.Y)
 
 	h.tester.Scroll(ui.Point{X: 120, Y: 300}, 0, 12)
 	h.tester.Frame()
-	secFast, ok1 := h.tester.Find("项目")
-	projFast, ok2 := h.tester.Find("项目 AlphaProj")
+	secFast, ok1 := h.tester.Find("分组")
+	grpFast, ok2 := h.tester.Find("分组 AlphaGrp")
 	if !ok1 || !ok2 {
 		t.Fatalf("单步快滚首帧找不到标题：ok1=%v ok2=%v", ok1, ok2)
 	}
-	assertLockedY("单步快滚首帧「项目」不得上窜", secFast.Y, secTop0.Y)
-	assertLockedY("单步快滚首帧首个项目不得上窜", projFast.Y, projTop0.Y)
+	assertLockedY("单步快滚首帧「分组」不得上窜", secFast.Y, secTop0.Y)
+	assertLockedY("单步快滚首帧首个逻辑分组不得上窜", grpFast.Y, grpTop0.Y)
 
 	h.settle()
 	if u := h.tester.Untracked(); len(u) > 0 {
@@ -565,32 +575,32 @@ func TestSidebarTopSectionMarginFixedNoUpwardScroll(t *testing.T) {
 	}
 }
 
-// 场景 7：高速鼠标滚轮与触控板起滚/跨项目推挤/回顶的「首帧真渲染像素校验」——
+// 场景 7：高速鼠标滚轮与触控板起滚/跨分组推挤/回顶的「首帧真渲染像素校验」——
 // 直接比对每次滚动事件后第 1 帧上屏像素，验证两级吸顶、TopClear 与 ScrollView 严格同帧零滞后（无 1 帧上窜虚影或压字）。
 func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
 	skipVisualRasterTestUnderRace(t, "侧栏高速滚动首帧零滞后吸顶像素断言")
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
-	projA := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "AlphaProj", []string{t.TempDir()})
-	projB := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "BetaProj", []string{t.TempDir()})
+	grpA := sidebarsess.CreateGroup(&h.app.App, &h.app.sidebar.sessions, "AlphaGrp", "")
+	grpB := sidebarsess.CreateGroup(&h.app.App, &h.app.sidebar.sessions, "BetaGrp", "")
 	for i := 1; i <= 5; i++ {
-		seedNamedProjectSession(t, h, projA.ID, projA.Path, fmt.Sprintf("首帧零虚影超长测试项目会话 %02d", i))
+		seedNamedGroupSession(t, h, grpA.ID, fmt.Sprintf("首帧零虚影超长测试分组会话 %02d", i))
 	}
 	for i := 1; i <= 4; i++ {
-		seedNamedProjectSession(t, h, projB.ID, projB.Path, fmt.Sprintf("次项目接力超长测试会话 %02d", i))
+		seedNamedGroupSession(t, h, grpB.ID, fmt.Sprintf("次分组接力超长测试会话 %02d", i))
 	}
 	for i := 1; i <= 16; i++ {
 		seedNamedSession(t, h, fmt.Sprintf("自由聊天垫底会话 %02d", i))
 	}
 	refreshHarnessSessions(t, h)
 
-	secTop0, ok := h.tester.Find("项目")
+	secTop0, ok := h.tester.Find("分组")
 	if !ok {
-		t.Fatal("初始静止态找不到「项目」")
+		t.Fatal("初始静止态找不到「分组」")
 	}
-	projTop0, ok := h.tester.Find("项目 AlphaProj")
+	grpTop0, ok := h.tester.Find("分组 AlphaGrp")
 	if !ok {
-		t.Fatal("初始静止态找不到「项目 AlphaProj」")
+		t.Fatal("初始静止态找不到「分组 AlphaGrp」")
 	}
 	refImg := h.tester.Image()
 	outerTop := refImg.RGBAAt(40, 20)
@@ -598,9 +608,9 @@ func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
 	assertTopHeadersExactPixels := func(stage string) {
 		t.Helper()
 		curImg := h.tester.Image()
-		// 直接比对整条 L1「项目」与 L2「AlphaProj」吸顶带的像素，任何 1 帧上窜、消失、重影或下方文字穿透都会立即触发大像素差。
+		// 直接比对整条 L1「分组」与 L2「AlphaGrp」吸顶带的像素，任何 1 帧上窜、消失、重影或下方文字穿透都会立即触发大像素差。
 		x0, x1 := int(secTop0.X), int(secTop0.X+secTop0.W-4)
-		y0, y1 := int(secTop0.Y), int(projTop0.Y+projTop0.H)
+		y0, y1 := int(secTop0.Y), int(grpTop0.Y+grpTop0.H)
 		maxDiff := 0
 		absDiff := func(u, v uint8) int {
 			if u > v {
@@ -661,7 +671,7 @@ func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
 	h.tester.SendScroll(ui.Point{X: 120, Y: 300}, ui.ScrollEvent{DY: 28, Precise: true, Phase: ui.ScrollMoved})
 	assertTopHeadersExactPixels("触控板单帧大步起滚 dy=28 第 1 帧")
 
-	// 5. 跨项目（AlphaProj -> BetaProj）快速鼠标滚轮推挤：每一帧 L1「项目」必须零像素抖动且右侧空白区零底层文字穿帮。
+	// 5. 跨分组（AlphaGrp -> BetaGrp）快速鼠标滚轮推挤：每一帧 L1「分组」必须零像素抖动且右侧空白区零底层文字穿帮。
 	h.tester.Wheel(ui.Point{X: 120, Y: 300}, 0, 220, false, 0)
 	for step := 0; step < 12; step++ {
 		if step > 0 {
@@ -669,7 +679,7 @@ func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
 		}
 		img := h.tester.Image()
 		if leak := maxLumaDiffFrom(img, int(secTop0.X+60), int(secTop0.Y), int(secTop0.X+secTop0.W-4), int(secTop0.Y+secTop0.H), outerTop); leak > 2 {
-			t.Fatalf("跨项目快滚推挤第 %d 帧 L1「项目」区出现底层文字穿帮或色差：maxDiff=%d", step, leak)
+			t.Fatalf("跨分组快滚推挤第 %d 帧 L1「分组」区出现底层文字穿帮或色差：maxDiff=%d", step, leak)
 		}
 	}
 	h.settle()

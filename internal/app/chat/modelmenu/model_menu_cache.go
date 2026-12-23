@@ -243,12 +243,21 @@ func modelMenuViewportHeight(cardH float32, searchable bool) float32 {
 	return modelMenuMaxHeight - 14
 }
 
-func modelMenuViewportHeightWithChrome(cardH float32, searchable, hasEffortFooter bool) float32 {
+type modelMenuChromeSpec struct {
+	searchable      bool
+	hasEffortFooter bool
+	hasSpeedFooter  bool
+}
+
+func modelMenuViewportHeightWithChrome(cardH float32, chrome modelMenuChromeSpec) float32 {
 	extra := float32(0)
-	if hasEffortFooter {
+	if chrome.hasEffortFooter {
 		extra += modelMenuEffortFootH
 	}
-	base := modelMenuViewportHeight(cardH, searchable)
+	if chrome.hasSpeedFooter {
+		extra += modelMenuSpeedFootH
+	}
+	base := modelMenuViewportHeight(cardH, chrome.searchable)
 	if h := base - extra; h > 48 {
 		return h
 	}

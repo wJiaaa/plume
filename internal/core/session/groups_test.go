@@ -1,0 +1,131 @@
+package session
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func TestGroupsPersistenceAndNormalization(t *testing.T) {
+	dir := t.TempDir()
+
+	// 文件不存在时返回空列表且不报错。
+	got, err := LoadGroups(dir)
+	if err != nil {
+		t.Fatalf("LoadGroups empty dir failed: %v", err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("expected empty groups, got %+v", got)
+	}
+
+	if _, err := NewGroup("   "); err == nil {
+		t.Fatal("expected error for blank group name")
+	}
+
+	g1, err := NewGroup("  发布冲刺 ")
+	if err != nil {
+		t.Fatalf("NewGroup failed: %v", err)
+	}
+	g1.SortMode = "manual"
+	g1.SessionOrder = []string{"s2", "s1", "s2", ""}
+
+	g2, err := NewGroup("灵感收集")
+	if err != nil {
+		t.Fatalf("NewGroup failed: %v", err)
+	}
+	g2.SortMode = "invalid-mode"
+
+	// 写入包含重复 ID 和无效项的列表，验证归一化与去重。
+	if err := SaveGroups(dir, []Group{g1, g2, g1, {ID: "", Name: "ignored"}}); err != nil {
+		t.Fatalf("SaveGroups failed: %v", err)
+	}
+
+	loaded, err := LoadGroups(dir)
+	if err != nil {
+		t.Fatalf("LoadGroups failed: %v", err)
+	}
+	if len(loaded) != 2 {
+		t.Fatalf("expected 2 groups after reload, got %d: %+v", len(loaded), loaded)
+	}
+	if loaded[0].ID != g1.ID || loaded[0].Name != "发布冲刺" || loaded[0].SortMode != "manual" {
+		t.Fatalf("unexpected first group: %+v", loaded[0])
+	}
+	if len(loaded[0].SessionOrder) != 2 || loaded[0].SessionOrder[0] != "s2" || loaded[0].SessionOrder[1] != "s1" {
+		t.Fatalf("expected deduplicated SessionOrder [s2 s1], got %+v", loaded[0].SessionOrder)
+	}
+	if loaded[1].ID != g2.ID || loaded[1].SortMode != "" {
+		t.Fatalf("expected invalid SortMode normalized to empty, got %+v", loaded[1])
+	}
+}
+
+func TestStoreSetGroupAndClearGroupPreserveProjectAndCWD(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	s1, err := store.CreateWithOptions(ctx, CreateOptions{
+		Title:     "项目内会话",
+		ProjectID: "proj-alpha",
+		CWD:       "/workspace/alpha",
+	})
+	if err != nil {
+		t.Fatalf("CreateWithOptions s1 failed: %v", err)
+	}
+	s2, err := store.CreateWithOptions(ctx, CreateOptions{
+		Title: "散聊会话",
+	})
+	if err != nil {
+		t.Fatalf("CreateWithOptions s2 failed: %v", err)
+	}
+	s3, err := store.CreateWithOptions(ctx, CreateOptions{
+		Title: "其他分组会话",
+	})
+	if err != nil {
+		t.Fatalf("CreateWithOptions s3 failed: %v", err)
+	}
+
+	// SetGroup 只更新 GroupID，绝不改动 ProjectID、CWD 与 UpdatedAt。
+	u1, err := store.SetGroup(ctx, s1.ID, "grp-1")
+	if err != nil {
+		t.Fatalf("SetGroup s1 failed: %v", err)
+	}
+	if u1.GroupID != "grp-1" || u1.ProjectID != "proj-alpha" || u1.CWD != "/workspace/alpha" || u1.UpdatedAt != s1.UpdatedAt {
+		t.Fatalf("SetGroup mutated unexpected fields: got=%+v orig=%+v", u1, s1)
+	}
+	if _, err := store.SetGroup(ctx, s2.ID, "grp-1"); err != nil {
+		t.Fatalf("SetGroup s2 failed: %v", err)
+	}
+	if _, err := store.SetGroup(ctx, s3.ID, "grp-2"); err != nil {
+		t.Fatalf("SetGroup s3 failed: %v", err)
+	}
+
+	// ClearGroup 仅解除 grp-1 下属会话绑定，不影响 grp-2，且保留 ProjectID 与 CWD。
+	cleared, err := store.ClearGroup(ctx, "grp-1")
+	if err != nil {
+		t.Fatalf("ClearGroup failed: %v", err)
+	}
+	if len(cleared) != 2 {
+		t.Fatalf("expected 2 sessions cleared, got %v", cleared)
+	}
+
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	byID := make(map[string]Summary, len(list))
+	for _, item := range list {
+		byID[item.ID] = item
+	}
+	if got := byID[s1.ID]; got.GroupID != "" || got.ProjectID != "proj-alpha" || got.CWD != "/workspace/alpha" {
+		t.Fatalf("s1 should return to original project/cwd untouched: %+v", got)
+	}
+	if got := byID[s2.ID]; got.GroupID != "" {
+		t.Fatalf("s2 should have empty groupId: %+v", got)
+	}
+	if got := byID[s3.ID]; got.GroupID != "grp-2" {
+		t.Fatalf("s3 in other group must remain untouched: %+v", got)
+	}
+}
