@@ -79,3 +79,39 @@ func TestStartPageDefaultsSilkWallpaperAndAssets(t *testing.T) {
 		t.Fatal("应成功解码内嵌 PNG 的 ICO 图标")
 	}
 }
+
+func TestNormalizeStartPageURLLocalAndIPHosts(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{input: "localhost:3000", want: "http://localhost:3000"},
+		{input: "api.localhost:3000/v1", want: "http://api.localhost:3000/v1"},
+		{input: "dev.local:5173", want: "http://dev.local:5173"},
+		{input: "devbox:3000", want: "http://devbox:3000"},
+		{input: "0.0.0.0:8000", want: "http://127.0.0.1:8000"},
+		{input: "http://[::]:8000/ui", want: "http://[::1]:8000/ui"},
+		{input: "127.0.0.1:8080/health", want: "http://127.0.0.1:8080/health"},
+		{input: "192.168.1.1:8080", want: "http://192.168.1.1:8080"},
+		{input: "203.0.113.10:30601/", want: "http://203.0.113.10:30601/"},
+		{input: "[::1]:3000", want: "http://[::1]:3000"},
+		{input: "github.com", want: "https://github.com"},
+		{input: "https://localhost:8443", want: "https://localhost:8443"},
+		{input: "http://203.0.113.10:30601/", want: "http://203.0.113.10:30601/"},
+	}
+	for _, tc := range cases {
+		got, err := NormalizeStartPageURL(tc.input)
+		if err != nil {
+			t.Fatalf("NormalizeStartPageURL(%q) unexpected error: %v", tc.input, err)
+		}
+		if got != tc.want {
+			t.Fatalf("NormalizeStartPageURL(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+	if _, ok := ParseBareURLHost("devbox:99999"); ok {
+		t.Fatal("ParseBareURLHost must reject out-of-range port")
+	}
+	if _, ok := ParseBareURLHost("bad_host:3000"); ok {
+		t.Fatal("ParseBareURLHost must reject invalid single-label hostname chars")
+	}
+}

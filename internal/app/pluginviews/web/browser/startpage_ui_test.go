@@ -350,3 +350,148 @@ func TestBrowserPanelInlineHeaderModePerTabLockLoadErrorAndLoopBanner(t *testing
 	}
 	assertPanelCleanSignals(t, tt)
 }
+
+func TestPanelSecurityPromptsCertAuthAndPermissions(t *testing.T) {
+	mZH := locales.In("zh-Hans")
+	h := newPanelTestHarness(pluginapi.WebSurfaceStateResponse{
+		Mode:     "browser",
+		ActiveID: "tab-local",
+		Tabs: []pluginapi.BrowserTabView{
+			{ID: "tab-local", URL: "https://localhost:8443/", Title: "Local App", ActiveForUser: true, Loaded: true},
+		},
+	})
+	v, deps := h.buildView("ext:plume.browser:browser-panel", "sess-sec", "main", 1, false, nil, nil)
+
+	var (
+		localSnap     = &PanelLocalSnapshot{}
+		notifyLocal   func()
+		trustedTabID  string
+		authTabID     string
+		authUser      string
+		authPass      string
+		grantedTabID  string
+		grantedReload bool
+		deniedTabID   string
+	)
+	localSnap.SessionID = "sess-sec"
+	localSnap.Tabs = h.state.Tabs
+	localSnap.ActiveTabID = "tab-local"
+	localSnap.LoadErr = "x509: certificate signed by unknown authority"
+	localSnap.LoadErrURL = "https://localhost:8443/"
+	localSnap.CertErr = &PanelCertError{
+		URL:         "https://localhost:8443/",
+		Host:        "localhost",
+		Error:       "x509: certificate signed by unknown authority",
+		Fingerprint: "0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF",
+	}
+
+	deps.InlineHeaderTabs = true
+	deps.WebViewAvailable = func() bool { return true }
+	deps.WatchLocal = func(_ *ui.Context, fn func()) func() {
+		notifyLocal = fn
+		return func() { notifyLocal = nil }
+	}
+	deps.LocalSnapshot = func() *PanelLocalSnapshot {
+		cp := *localSnap
+		return &cp
+	}
+	deps.TrustCert = func(tabID string) { trustedTabID = tabID }
+	deps.SubmitAuth = func(tabID, user, pass string) {
+		authTabID, authUser, authPass = tabID, user, pass
+	}
+	deps.GrantPermission = func(tabID string, reload bool) {
+		grantedTabID, grantedReload = tabID, reload
+	}
+	deps.DenyPermission = func(tabID string) { deniedTabID = tabID }
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() { BuildPanel(v, deps) })
+	}, 720, 720)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	// 1. 自签名证书错误页展示主机名、指纹与信任继续按钮。
+	if !tt.HasText(mZH.BrowserCertErrorTitle("localhost")) || !tt.HasText(mZH.BrowserCertTrustProceed()) {
+		t.Fatalf("证书错误页应展示主机标题与信任按钮，texts=%v", tt.Texts())
+	}
+	if err := tt.Click(mZH.BrowserCertTrustProceed()); err != nil {
+		t.Fatalf("点击信任证书按钮失败：%v", err)
+	}
+	tt.Frame()
+	if trustedTabID != "tab-local" {
+		t.Fatalf("点击信任证书应回调 TrustCert(tab-local)，got=%q", trustedTabID)
+	}
+
+	// 2. HTTP Basic Auth 提示条展示失败重试提示并可输入提交凭据。
+	localSnap.LoadErr = ""
+	localSnap.LoadErrURL = ""
+	localSnap.CertErr = nil
+	localSnap.HasLiveWebView = true
+	localSnap.AuthPrompt = &PanelAuthPrompt{
+		Host: "127.0.0.1", Port: 8080, Realm: "Admin", Scheme: "basic", FailedOnce: true,
+	}
+	if notifyLocal != nil {
+		notifyLocal()
+	}
+	tt.Frame()
+	if !tt.HasText(mZH.BrowserAuthFailedHint()) || !tt.HasText(mZH.BrowserAuthSubmit()) {
+		t.Fatalf("HTTP 认证条应展示失败提示与登录按钮，texts=%v", tt.Texts())
+	}
+	if err := tt.Focus(mZH.BrowserAuthUsernamePlaceholder()); err != nil {
+		t.Fatalf("聚焦用户名输入框失败：%v", err)
+	}
+	tt.Type("admin")
+	if err := tt.Focus(mZH.BrowserAuthPasswordPlaceholder()); err != nil {
+		t.Fatalf("聚焦密码输入框失败：%v", err)
+	}
+	tt.Type("secret123")
+	tt.Frame()
+	if err := tt.Click(mZH.BrowserAuthSubmit()); err != nil {
+		t.Fatalf("点击 HTTP 认证登录按钮失败：%v", err)
+	}
+	tt.Frame()
+	if authTabID != "tab-local" || authUser != "admin" || authPass != "secret123" {
+		t.Fatalf("提交 HTTP 认证回调异常：tab=%q user=%q pass=%q", authTabID, authUser, authPass)
+	}
+
+	// 3. 站点设备权限提示条展示权限标签并响应允许/允许并刷新/拒绝。
+	localSnap.AuthPrompt = nil
+	localSnap.PermPrompt = &PanelPermissionPrompt{
+		Origin:      "http://localhost:3000",
+		Permissions: []string{"camera", "microphone"},
+	}
+	if notifyLocal != nil {
+		notifyLocal()
+	}
+	tt.Frame()
+	wantPermTitle := mZH.BrowserPermPromptTitle("http://localhost:3000", mZH.BrowserPermCamera()+" / "+mZH.BrowserPermMicrophone())
+	if !tt.HasText(wantPermTitle) {
+		t.Fatalf("设备权限条应展示来源与本地化权限名 %q，texts=%v", wantPermTitle, tt.Texts())
+	}
+	if err := tt.Click(mZH.BrowserPermAllow()); err != nil {
+		t.Fatalf("点击允许按钮失败：%v", err)
+	}
+	tt.Frame()
+	if grantedTabID != "tab-local" || grantedReload {
+		t.Fatalf("点击允许应调用 GrantPermission(tab-local, false)，got=(%q, %v)", grantedTabID, grantedReload)
+	}
+	if err := tt.Click(mZH.BrowserPermAllowReload()); err != nil {
+		t.Fatalf("点击允许并刷新按钮失败：%v", err)
+	}
+	tt.Frame()
+	if grantedTabID != "tab-local" || !grantedReload {
+		t.Fatalf("点击允许并刷新应调用 GrantPermission(tab-local, true)，got=(%q, %v)", grantedTabID, grantedReload)
+	}
+	if err := tt.Click(mZH.BrowserPermDeny()); err != nil {
+		t.Fatalf("点击拒绝按钮失败：%v", err)
+	}
+	tt.Frame()
+	if deniedTabID != "tab-local" {
+		t.Fatalf("点击拒绝应调用 DenyPermission(tab-local)，got=%q", deniedTabID)
+	}
+	assertPanelCleanSignals(t, tt)
+}

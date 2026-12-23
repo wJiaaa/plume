@@ -192,6 +192,54 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 				bctrl.SetUserPinnedTab(resolvePoolSID(), pinned)
 			}
 		},
+		TrustCert: func(tabID string) {
+			if svc == nil {
+				return
+			}
+			if sp := resolveSecurityPromptPage(svc.BrowserManager(), resolvePoolSID(), tabID); sp != nil {
+				sp.TrustPendingCertAndReload()
+			}
+		},
+		DismissCertErr: func(tabID string) {
+			if svc == nil {
+				return
+			}
+			if sp := resolveSecurityPromptPage(svc.BrowserManager(), resolvePoolSID(), tabID); sp != nil {
+				sp.DismissPendingCertError()
+			}
+		},
+		SubmitAuth: func(tabID, username, password string) {
+			if svc == nil {
+				return
+			}
+			if sp := resolveSecurityPromptPage(svc.BrowserManager(), resolvePoolSID(), tabID); sp != nil {
+				sp.SubmitAuthAndReload(username, password)
+			}
+		},
+		DismissAuth: func(tabID string) {
+			if svc == nil {
+				return
+			}
+			if sp := resolveSecurityPromptPage(svc.BrowserManager(), resolvePoolSID(), tabID); sp != nil {
+				sp.DismissAuthPrompt()
+			}
+		},
+		GrantPermission: func(tabID string, reload bool) {
+			if svc == nil {
+				return
+			}
+			if sp := resolveSecurityPromptPage(svc.BrowserManager(), resolvePoolSID(), tabID); sp != nil {
+				sp.GrantPendingPermission(reload)
+			}
+		},
+		DenyPermission: func(tabID string) {
+			if svc == nil {
+				return
+			}
+			if sp := resolveSecurityPromptPage(svc.BrowserManager(), resolvePoolSID(), tabID); sp != nil {
+				sp.DenyPendingPermission()
+			}
+		},
 		StartPage: NewBrowserStartPageDeps(svc, h.lifeCtx, notify, onSettings),
 	}
 }

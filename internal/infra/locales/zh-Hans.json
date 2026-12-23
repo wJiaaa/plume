@@ -5575,6 +5575,54 @@
   "browserCrashReload": "重新加载页面",
   "browserStopLoading": "停止加载",
   "browserLoadErrorTitle": "页面加载失败",
+  "browserCertErrorTitle": "证书不受信任：{host}",
+  "@browserCertErrorTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "browserCertFingerprint": "SHA-256 指纹：{fingerprint}",
+  "@browserCertFingerprint": {
+    "placeholders": {
+      "fingerprint": {
+        "type": "String"
+      }
+    }
+  },
+  "browserCertTrustProceed": "信任此证书并继续访问",
+  "browserAuthPromptTitle": "需要登录：{host}",
+  "@browserAuthPromptTitle": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "browserAuthFailedHint": "用户名或密码被服务器拒绝，请重试。",
+  "browserAuthUsernamePlaceholder": "用户名",
+  "browserAuthPasswordPlaceholder": "密码",
+  "browserAuthSubmit": "登录",
+  "browserAuthCancel": "取消",
+  "browserPermPromptTitle": "{origin} 请求使用以下权限：{perms}",
+  "@browserPermPromptTitle": {
+    "placeholders": {
+      "origin": {
+        "type": "String"
+      },
+      "perms": {
+        "type": "String"
+      }
+    }
+  },
+  "browserPermCamera": "摄像头",
+  "browserPermMicrophone": "麦克风",
+  "browserPermGeolocation": "位置信息",
+  "browserPermNotifications": "通知",
+  "browserPermAllow": "允许",
+  "browserPermAllowReload": "允许并刷新",
+  "browserPermDeny": "拒绝",
   "browserRedirectLoopNotice": "页面发生频繁自动刷新或重定向，已暂停加载",
   "browserRedirectLoopRetry": "继续重试",
   "browserCmdOpen": "打开内置浏览器",

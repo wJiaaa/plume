@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"path"
@@ -164,11 +165,11 @@ func classifyTarget(raw string) (classifiedTarget, error) {
 	scheme := strings.ToLower(strings.TrimSpace(parsed.Scheme))
 	switch scheme {
 	case "http", "https":
-		host := strings.TrimSpace(parsed.Host)
-		if host == "" {
+		if strings.TrimSpace(parsed.Host) == "" {
 			return classifiedTarget{}, fmt.Errorf("browser: url %q missing host", trimmed)
 		}
-		lowerHost := strings.ToLower(host)
+		rewriteUnspecifiedBindHost(parsed)
+		lowerHost := strings.ToLower(strings.TrimSpace(parsed.Host))
 		origin := scheme + "://" + lowerHost
 		hostname := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
 		return classifiedTarget{
@@ -235,19 +236,14 @@ func resolveOmniboxInput(ctx context.Context, cli *pluginsdk.WebBrowserClient, r
 		}
 		return target.normalizedURL, nil
 	}
-	if !strings.ContainsAny(trimmed, " \t\r\n") && looksLikeHostOrLoopback(trimmed) {
-		scheme := "https://"
-		lower := strings.ToLower(trimmed)
-		if strings.HasPrefix(lower, "localhost") ||
-			strings.HasPrefix(lower, "127.0.0.1") ||
-			strings.HasPrefix(lower, "[::1]") {
-			scheme = "http://"
+	if !strings.ContainsAny(trimmed, " \t\r\n") {
+		if scheme, ok := parseBareOmniboxTarget(trimmed); ok {
+			target, err := classifyTarget(scheme + trimmed)
+			if err != nil {
+				return "", err
+			}
+			return target.normalizedURL, nil
 		}
-		target, err := classifyTarget(scheme + trimmed)
-		if err != nil {
-			return "", err
-		}
-		return target.normalizedURL, nil
 	}
 	return buildSearchURL(ctx, cli, trimmed)
 }
@@ -425,22 +421,72 @@ func hasExplicitScheme(s string) bool {
 	return true
 }
 
-func looksLikeHostOrLoopback(s string) bool {
-	lower := strings.ToLower(s)
-	if strings.HasPrefix(lower, "localhost") ||
-		strings.HasPrefix(lower, "127.0.0.1") ||
-		strings.HasPrefix(lower, "[::1]") {
-		return true
+// parseBareOmniboxTarget 识别不带协议头的主机/IP/端口输入并返回默认协议。
+// 因为本地服务（localhost/*.localhost/*.local、无点号 host:port）与裸 IP 地址通常直接提供明文 HTTP，所以默认补全 http://，其余公网域名仍默认 https://。
+func parseBareOmniboxTarget(s string) (defaultScheme string, ok bool) {
+	hostPort := s
+	if idx := strings.IndexAny(hostPort, "/?#"); idx >= 0 {
+		hostPort = hostPort[:idx]
 	}
-	host := s
-	if slash := strings.IndexByte(host, '/'); slash >= 0 {
-		host = host[:slash]
+	if hostPort == "" {
+		return "", false
 	}
-	if colon := strings.LastIndexByte(host, ':'); colon >= 0 {
-		host = host[:colon]
+	host := hostPort
+	hasPort := false
+	if h, port, err := net.SplitHostPort(hostPort); err == nil {
+		portNum, convErr := strconv.Atoi(port)
+		if convErr != nil || portNum < 1 || portNum > 65535 {
+			return "", false
+		}
+		host = h
+		hasPort = true
 	}
-	dot := strings.LastIndexByte(host, '.')
-	return dot > 0 && dot < len(host)-1 && len(host)-dot-1 >= 2
+	lowerHost := strings.ToLower(strings.TrimSpace(host))
+	if lowerHost == "" {
+		return "", false
+	}
+	if lowerHost == "localhost" ||
+		strings.HasSuffix(lowerHost, ".localhost") ||
+		strings.HasSuffix(lowerHost, ".local") {
+		return "http://", true
+	}
+	if addr, err := netip.ParseAddr(strings.Trim(lowerHost, "[]")); err == nil {
+		if addr.Is6() && !strings.HasPrefix(hostPort, "[") {
+			return "", false
+		}
+		return "http://", true
+	}
+	if hasPort && isSingleLabelHostname(lowerHost) {
+		return "http://", true
+	}
+	dot := strings.LastIndexByte(lowerHost, '.')
+	if dot <= 0 || dot >= len(lowerHost)-1 || len(lowerHost)-dot-1 < 2 {
+		return "", false
+	}
+	tld := lowerHost[dot+1:]
+	for i := 0; i < len(tld); i++ {
+		if tld[i] < 'a' || tld[i] > 'z' {
+			return "", false
+		}
+	}
+	return "https://", true
+}
+
+func isSingleLabelHostname(host string) bool {
+	if len(host) == 0 || len(host) > 63 || strings.ContainsRune(host, '.') {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		ch := host[i]
+		isAlnum := (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+		if !isAlnum && ch != '-' {
+			return false
+		}
+		if (i == 0 || i == len(host)-1) && !isAlnum {
+			return false
+		}
+	}
+	return true
 }
 
 // formatInspectPrompt 将元素检视捕获视图格式化为面向 Agent 草稿的紧凑 Markdown 上下文块。
@@ -535,6 +581,30 @@ func isValidUIID(s string) bool {
 		}
 	}
 	return true
+}
+
+// rewriteUnspecifiedBindHost 将 0.0.0.0 / [::] 绑定通配地址规范化为可拨号回环地址，
+// 避免 macOS WebKit（0.0.0.0-Day error 103）与 Windows 拒绝连接。
+func rewriteUnspecifiedBindHost(u *url.URL) {
+	if u == nil {
+		return
+	}
+	var nextHost string
+	switch strings.ToLower(strings.TrimSpace(u.Hostname())) {
+	case "0.0.0.0":
+		nextHost = "127.0.0.1"
+	case "::":
+		nextHost = "::1"
+	default:
+		return
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(nextHost, port)
+	} else if strings.Contains(nextHost, ":") {
+		u.Host = "[" + nextHost + "]"
+	} else {
+		u.Host = nextHost
+	}
 }
 
 func sanitizeSingleLine(s string, maxRunes int) string {

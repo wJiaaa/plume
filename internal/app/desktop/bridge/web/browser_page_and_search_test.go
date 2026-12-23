@@ -3,6 +3,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -377,5 +378,213 @@ func TestPreloadOverlayStopsAnimationsWhenHidden(t *testing.T) {
 	// 5. 未挂载遮罩时收到 unlocked 不应懒创建 Shadow DOM，隐藏时应统一调用 stopCursorMotion 清理 rAF/定时器。
 	if !strings.Contains(css, "if (!on && !hostEl)") || !strings.Contains(css, "function stopCursorMotion()") {
 		t.Fatal("preload_overlay.js must short-circuit unlocked state before DOM creation and clear motion timers on hide")
+	}
+}
+
+func TestMyGoConfigAllowsBrowserHTTPAndLocalNetworking(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "..", "mygo.json"))
+	if err != nil {
+		t.Fatalf("read mygo.json: %v", err)
+	}
+	var cfg struct {
+		MacOS struct {
+			InfoPlist map[string]any `json:"infoPlist"`
+		} `json:"macos"`
+		IOS struct {
+			InfoPlist map[string]any `json:"infoPlist"`
+		} `json:"ios"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("unmarshal mygo.json: %v", err)
+	}
+	checkATS := func(platform string, plist map[string]any) {
+		t.Helper()
+		ats, ok := plist["NSAppTransportSecurity"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s.infoPlist missing NSAppTransportSecurity dictionary", platform)
+		}
+		if webOK, _ := ats["NSAllowsArbitraryLoadsInWebContent"].(bool); !webOK {
+			t.Fatalf("%s NSAppTransportSecurity.NSAllowsArbitraryLoadsInWebContent must be true, got %#v", platform, ats["NSAllowsArbitraryLoadsInWebContent"])
+		}
+		if localOK, _ := ats["NSAllowsLocalNetworking"].(bool); !localOK {
+			t.Fatalf("%s NSAppTransportSecurity.NSAllowsLocalNetworking must be true, got %#v", platform, ats["NSAllowsLocalNetworking"])
+		}
+		for _, usageKey := range []string{
+			"NSLocalNetworkUsageDescription",
+			"NSCameraUsageDescription",
+			"NSMicrophoneUsageDescription",
+			"NSLocationWhenInUseUsageDescription",
+		} {
+			desc, _ := plist[usageKey].(string)
+			if strings.TrimSpace(desc) == "" {
+				t.Fatalf("%s.infoPlist missing non-empty %s", platform, usageKey)
+			}
+		}
+	}
+	checkATS("macos", cfg.MacOS.InfoPlist)
+	checkATS("ios", cfg.IOS.InfoPlist)
+}
+
+func TestBrowserSecurityPromptsCertAuthAndPermissions(t *testing.T) {
+	tgt4, err := ResolveTarget("http://0.0.0.0:8000/api", PolicyOptions{})
+	if err != nil || tgt4.URL != "http://127.0.0.1:8000/api" {
+		t.Fatalf("ResolveTarget(0.0.0.0) want http://127.0.0.1:8000/api, got=%+v err=%v", tgt4, err)
+	}
+	tgt6, err := ResolveTarget("http://[::]:8000/api", PolicyOptions{})
+	if err != nil || tgt6.URL != "http://[::1]:8000/api" {
+		t.Fatalf("ResolveTarget([::]) want http://[::1]:8000/api, got=%+v err=%v", tgt6, err)
+	}
+	if !IsCloudMetadataHost("169.254.169.254") || !IsCloudMetadataHost("100.100.100.200") || !IsCloudMetadataHost("0.0.0.0") {
+		t.Fatal("cloud metadata & raw unspecified hosts must stay blocked in metadata guard")
+	}
+
+	drv := NewMyGoDriver(nil)
+	t.Cleanup(drv.Close)
+	binding := PageBinding{SessionID: "sess-sec", ResourceID: "tab-sec", MountSeq: 1}
+	bp := newBrowserPage(drv, nil, binding, nil, "https://localhost:8443/", "Local HTTPS", PolicyOptions{}, false)
+
+	// 1. 自签名证书：首次拒绝并挂起提示；信任精确指纹后同指纹放行、不同指纹仍拒绝。
+	certA := []byte("self-signed-leaf-cert-A")
+	certB := []byte("different-spoofed-cert-B")
+	if bp.handleCertificateError(mygo.CertificateError{
+		URL: "https://localhost:8443", Host: "localhost", Error: "self-signed certificate", Certificate: certA,
+	}) {
+		t.Fatal("untrusted certificate must be rejected before user confirmation")
+	}
+	pendingCert := bp.PendingCertError()
+	if pendingCert == nil || pendingCert.Host != "localhost" || pendingCert.Fingerprint == "" {
+		t.Fatalf("expected pending cert error with SHA-256 fingerprint, got %+v", pendingCert)
+	}
+	if !bp.TrustPendingCertAndReload() {
+		t.Fatal("TrustPendingCertAndReload should succeed for pending cert")
+	}
+	if bp.PendingCertError() != nil {
+		t.Fatal("pending cert error should clear after trust")
+	}
+	if !bp.handleCertificateError(mygo.CertificateError{
+		URL: "https://localhost:8443", Host: "localhost", Error: "self-signed certificate", Certificate: certA,
+	}) {
+		t.Fatal("trusted certificate fingerprint must be allowed on reload")
+	}
+	if bp.handleCertificateError(mygo.CertificateError{
+		URL: "https://localhost:8443", Host: "localhost", Error: "self-signed certificate", Certificate: certB,
+	}) {
+		t.Fatal("different certificate fingerprint for same host must not be auto-trusted")
+	}
+	bp.DismissPendingCertError()
+	if bp.PendingCertError() != nil {
+		t.Fatal("DismissPendingCertError must clear pending cert prompt")
+	}
+
+	// 2. HTTP Basic Auth：首次质询挂起后，WebKit 提交 401 响应体触发同主机 OnDidNavigate 不得误清登录条；
+	// 切往其他主机时清理；提交后消费一次；服务器拒收再问则清缓存并标记 FailedOnce 防止死循环。
+	authReq := mygo.AuthRequest{Host: "127.0.0.1", Port: 8080, Realm: "Admin", Scheme: "basic"}
+	if resp := bp.handleAuthRequest(authReq); resp.Username != "" || resp.Password != "" {
+		t.Fatalf("first auth challenge must cancel and prompt user, got %+v", resp)
+	}
+	// 模拟真实 WebKit 401 时序：认证质询被拒后立即提交 401 页面，登录条必须保留。
+	bp.handleDidNavigate("http://127.0.0.1:8080/admin", false, false)
+	pendingAuth := bp.PendingAuthPrompt()
+	if pendingAuth == nil || pendingAuth.Host != "127.0.0.1" || pendingAuth.Port != 8080 || pendingAuth.FailedOnce {
+		t.Fatalf("401 commit on same host:port must preserve pending auth prompt, got %+v", pendingAuth)
+	}
+	// 导航到不同端口/主机时自动清理过期的认证条。
+	bp.handleDidNavigate("http://localhost:3000/", false, false)
+	if bp.PendingAuthPrompt() != nil {
+		t.Fatal("navigating to a different host:port must clear stale pending auth prompt")
+	}
+	// 重新触发 401 并走完整提交与拒收防死循环闭环。
+	_ = bp.handleAuthRequest(authReq)
+	bp.handleDidNavigate("http://127.0.0.1:8080/admin", false, false)
+	if !bp.SubmitAuthAndReload("admin", "s3cr3t") {
+		t.Fatal("SubmitAuthAndReload should accept non-empty credentials")
+	}
+	if resp := bp.handleAuthRequest(authReq); resp.Username != "admin" || resp.Password != "s3cr3t" {
+		t.Fatalf("expected submitted credentials returned on reload, got %+v", resp)
+	}
+	if resp := bp.handleAuthRequest(authReq); resp.Username != "" || resp.Password != "" {
+		t.Fatalf("re-challenged auth after server rejection must cancel instead of looping, got %+v", resp)
+	}
+	bp.handleDidNavigate("http://127.0.0.1:8080/admin", false, false)
+	if retryAuth := bp.PendingAuthPrompt(); retryAuth == nil || !retryAuth.FailedOnce {
+		t.Fatalf("expected FailedOnce=true preserved across 401 commit, got %+v", retryAuth)
+	}
+	bp.DismissAuthPrompt()
+	if bp.PendingAuthPrompt() != nil {
+		t.Fatal("DismissAuthPrompt must clear pending auth prompt")
+	}
+
+	// 2b. 子资源证书错误在同源 SPA 路由切换时保留，切离原站点或目标主机成功提交时清理。
+	bp.handleDidNavigate("http://localhost:3000/page1", false, false)
+	_ = bp.handleCertificateError(mygo.CertificateError{
+		URL: "https://api.local:8443/v1", Host: "api.local", Error: "self-signed", Certificate: certB,
+	})
+	bp.handleDidNavigate("http://localhost:3000/page2", false, false)
+	if bp.PendingCertError() == nil {
+		t.Fatal("same-origin SPA navigation must preserve different-host subresource cert error")
+	}
+	bp.handleDidNavigate("https://api.local:8443/v1", false, false)
+	if bp.PendingCertError() != nil {
+		t.Fatal("committed navigation to cert error host must clear pending cert prompt")
+	}
+
+	// 3. 站点设备权限：首次挂起提示；允许后放行；另一来源拒绝后记住拒绝不再弹窗；Agent 模式硬拒绝。
+	permReq := mygo.PermissionRequest{
+		Origin:      "http://localhost:3000",
+		Permissions: []mygo.Permission{mygo.PermissionCamera, mygo.PermissionMicrophone},
+	}
+	if bp.handlePermissionRequest(permReq) {
+		t.Fatal("unapproved permission request must return false and prompt")
+	}
+	pendingPerm := bp.PendingPermissionPrompt()
+	if pendingPerm == nil || pendingPerm.Origin != "http://localhost:3000" || len(pendingPerm.Permissions) != 2 {
+		t.Fatalf("unexpected pending permission prompt: %+v", pendingPerm)
+	}
+	if !bp.GrantPendingPermission(false) {
+		t.Fatal("GrantPendingPermission should succeed")
+	}
+	if !bp.handlePermissionRequest(permReq) {
+		t.Fatal("granted origin permissions must be allowed on subsequent request")
+	}
+
+	denyReq := mygo.PermissionRequest{
+		Origin:      "http://192.168.1.10:3000",
+		Permissions: []mygo.Permission{mygo.PermissionGeolocation},
+	}
+	if bp.handlePermissionRequest(denyReq) {
+		t.Fatal("unapproved geolocation request must return false")
+	}
+	if !bp.DenyPendingPermission() {
+		t.Fatal("DenyPendingPermission should succeed")
+	}
+	if bp.handlePermissionRequest(denyReq) || bp.PendingPermissionPrompt() != nil {
+		t.Fatal("explicitly denied origin permission must stay denied without re-prompting")
+	}
+
+	bp.SetAgentMode(true)
+	if bp.handlePermissionRequest(mygo.PermissionRequest{
+		Origin:      "http://localhost:5173",
+		Permissions: []mygo.Permission{mygo.PermissionCamera},
+	}) || bp.PendingPermissionPrompt() != nil {
+		t.Fatal("agent mode must deny device permissions silently without prompting")
+	}
+
+	// 4. 清空站点数据与关闭驱动均会清空全部会话级证书/凭据/权限缓存（不创建无头环境缺失主 RunLoop 的原生 Session）。
+	drv.securityPrompts.clear()
+	bp.SetAgentMode(false)
+	if bp.handleCertificateError(mygo.CertificateError{
+		URL: "https://localhost:8443", Host: "localhost", Error: "self-signed", Certificate: certA,
+	}) {
+		t.Fatal("securityPrompts.clear must clear trusted certificate cache")
+	}
+	if bp.handlePermissionRequest(permReq) {
+		t.Fatal("securityPrompts.clear must clear granted site permissions")
+	}
+	_ = bp.TrustPendingCertAndReload()
+	drv.Close()
+	if bp.handleCertificateError(mygo.CertificateError{
+		URL: "https://localhost:8443", Host: "localhost", Error: "self-signed", Certificate: certA,
+	}) {
+		t.Fatal("driver.Close must clear trusted certificate cache")
 	}
 }

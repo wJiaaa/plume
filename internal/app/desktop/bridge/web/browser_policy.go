@@ -3,6 +3,8 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,8 +14,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/egoist/mygo"
+
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/workspace"
 )
 
@@ -120,6 +126,7 @@ func ResolveTarget(raw string, opts PolicyOptions) (ResolvedTarget, error) {
 		if strings.TrimSpace(parsed.Host) == "" {
 			return ResolvedTarget{}, fmt.Errorf("browser: url %q missing host", trimmed)
 		}
+		browserdata.RewriteUnspecifiedBindHost(parsed)
 		origin := scheme + "://" + strings.ToLower(parsed.Host)
 		return ResolvedTarget{
 			Kind: TargetHTTP, URL: parsed.String(),
@@ -534,4 +541,104 @@ func CanonicalURLKey(rawURL string) string {
 		parsed.Path = ""
 	}
 	return parsed.String()
+}
+
+func certTrustKey(host, fingerprint string) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	fp := strings.ToLower(strings.TrimSpace(fingerprint))
+	if h == "" {
+		return ""
+	}
+	return h + "|" + fp
+}
+
+func certFingerprintHex(der []byte) string {
+	if len(der) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(der)
+	return strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+func resolveCertErrorHost(e mygo.CertificateError) string {
+	if h := strings.ToLower(strings.TrimSpace(e.Host)); h != "" {
+		return h
+	}
+	if u, err := url.Parse(strings.TrimSpace(e.URL)); err == nil {
+		return strings.ToLower(strings.TrimSpace(u.Hostname()))
+	}
+	return ""
+}
+
+func authPromptKey(host string, port int, realm string, isProxy bool) string {
+	h := strings.ToLower(strings.TrimSpace(host))
+	r := strings.TrimSpace(realm)
+	proxyTag := "srv"
+	if isProxy {
+		proxyTag = "proxy"
+	}
+	return fmt.Sprintf("%s|%d|%s|%s", h, port, r, proxyTag)
+}
+
+func sitePermKey(origin, perm string) string {
+	o := strings.ToLower(strings.TrimSpace(origin))
+	k := strings.ToLower(strings.TrimSpace(perm))
+	if o == "" || k == "" {
+		return ""
+	}
+	return o + "|" + k
+}
+
+func normalizePermissionKinds(perms []mygo.Permission) []string {
+	if len(perms) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(perms))
+	seen := make(map[string]struct{}, len(perms))
+	for _, perm := range perms {
+		k := strings.ToLower(strings.TrimSpace(string(perm)))
+		if k == "" {
+			continue
+		}
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, k)
+	}
+	return out
+}
+
+func effectiveURLPort(u *url.URL) int {
+	if u == nil {
+		return 0
+	}
+	if p := strings.TrimSpace(u.Port()); p != "" {
+		if n, err := strconv.Atoi(p); err == nil && n > 0 {
+			return n
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(u.Scheme)) {
+	case "https":
+		return 443
+	case "http":
+		return 80
+	default:
+		return 0
+	}
+}
+
+func sameAuthTarget(authHost string, authPort int, rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || !strings.EqualFold(host, strings.TrimSpace(authHost)) {
+		return false
+	}
+	if authPort <= 0 {
+		return true
+	}
+	return effectiveURLPort(u) == authPort
 }

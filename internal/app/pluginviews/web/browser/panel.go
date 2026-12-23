@@ -24,13 +24,18 @@ type browserViewportOverlayKey struct {
 	tabID, fallbackTitle string
 	fallbackURL          string
 	loadErr, loadErrURL  string
+	certHost, certFP     string
 	vpPreset             string
 	vpW, vpH             int
 	mountSeq             uint64
 }
 
 type browserBarsKey struct {
+	tabID       string
 	approvalSig string
+	certSig     string
+	authSig     string
+	permSig     string
 	wallSig     string
 	errText     string
 }
@@ -72,6 +77,10 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 			st.deps.OnVisibilityChange(false)
 		}
 		clear(st.reloadingTabs)
+		// 卸载时清空认证密码信号，避免残留内存态。
+		if st.authPassSig != nil {
+			st.authPassSig.Set("")
+		}
 		// 因为 MyGo ui.Shortcut 卸载尾槽可能暂留最后一次闭包引用，所以清理时置空 view/deps 断开宿主引用链。
 		st.view = pluginsurface.View{}
 		st.deps = Deps{}
@@ -169,9 +178,15 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 			return browserViewportOverlayKey{mode: "crashed", tabID: snap.activeTab.ID}
 		}
 		if snap.loadErr != "" {
+			certHost, certFP := "", ""
+			if snap.certErr != nil {
+				certHost = snap.certErr.Host
+				certFP = snap.certErr.Fingerprint
+			}
 			return browserViewportOverlayKey{
 				mode: "loaderr", tabID: snap.activeTab.ID,
 				loadErr: snap.loadErr, loadErrURL: snap.loadErrURL,
+				certHost: certHost, certFP: certFP,
 			}
 		}
 		wvAvail := (deps.BuildViewportStack != nil || deps.BuildViewport != nil) &&
@@ -389,10 +404,19 @@ func (st *browserPanelState) buildViewportStateOverlay(ok browserViewportOverlay
 				s.Width(24), s.Height(24),
 				s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
 			)
-			ui.Text(panelLocFn(locales.Messages.BrowserLoadErrorTitle)).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-				s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
+			if ok.certHost != "" {
+				ui.Text(func() string {
+					return locales.In(locales.ActiveLocale()).BrowserCertErrorTitle(ok.certHost)
+				}).Style(
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
+					s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+			} else {
+				ui.Text(panelLocFn(locales.Messages.BrowserLoadErrorTitle)).Style(
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
+					s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+			}
 			detail := ok.loadErr
 			if ok.loadErrURL != "" {
 				detail = ok.loadErrURL + "\n" + ok.loadErr
@@ -401,14 +425,7 @@ func (st *browserPanelState) buildViewportStateOverlay(ok browserViewportOverlay
 				s.FontSize(theme.FontCaption),
 				s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
-			action.Button(action.ButtonSpec{
-				Key:     st.kp + "-loaderr-reload-" + seg,
-				Label:   panelLocFn(locales.Messages.BrowserCrashReload),
-				Icon:    icons.RefreshCw,
-				Tone:    action.TonePrimary,
-				Size:    action.SizeSM,
-				OnClick: func() { st.navigate("reload", "") },
-			})
+			st.buildLoadErrorActions(ok, seg)
 		})
 		return
 	}
@@ -448,8 +465,28 @@ func (st *browserPanelState) buildApprovalAndNoticeBars(stateMemo *ui.Memo[*brow
 		if snap.wall != nil {
 			wallSig = snap.wall.Kind + "|" + snap.wall.Provider + "|" + snap.wall.Reason + "|" + snap.wall.Hint
 		}
+		tabID := ""
+		if snap.activeTab != nil {
+			tabID = snap.activeTab.ID
+		}
+		certSig := ""
+		if snap.certErr != nil && snap.loadErr == "" {
+			certSig = snap.certErr.Host + "|" + snap.certErr.Fingerprint
+		}
+		authSig := ""
+		if snap.authPrompt != nil {
+			authSig = fmt.Sprintf("%s|%d|%s|%t", snap.authPrompt.Host, snap.authPrompt.Port, snap.authPrompt.Realm, snap.authPrompt.FailedOnce)
+		}
+		permSig := ""
+		if snap.permPrompt != nil {
+			permSig = snap.permPrompt.Origin + "|" + strings.Join(snap.permPrompt.Permissions, ",")
+		}
 		return browserBarsKey{
+			tabID:       tabID,
 			approvalSig: ab.String(),
+			certSig:     certSig,
+			authSig:     authSig,
+			permSig:     permSig,
 			wallSig:     wallSig,
 			errText:     snap.lastErr,
 		}
@@ -461,10 +498,11 @@ func (st *browserPanelState) buildApprovalAndNoticeBars(stateMemo *ui.Memo[*brow
 	lineSoft := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 
 	ui.DynamicOn(barsMemo.Get, func(bk browserBarsKey) {
-		if bk.approvalSig == "" && bk.wallSig == "" && bk.errText == "" {
+		if bk.approvalSig == "" && bk.certSig == "" && bk.authSig == "" && bk.permSig == "" && bk.wallSig == "" && bk.errText == "" {
 			return
 		}
 		snap := stateMemo.Peek()
+		st.buildSecurityPromptBars(snap, bk)
 		for _, apr := range snap.approvals {
 			item := apr
 			seg := panelSanitizeKey(item.ApprovalID)

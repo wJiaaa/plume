@@ -2,8 +2,9 @@
 package startpane
 
 import (
-	"net"
 	"strings"
+
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 // LooksLikeDirectURL 判断用户输入是否属于明确的网页地址、本地回环地址或本地 HTML 文件路径。
@@ -24,55 +25,15 @@ func LooksLikeDirectURL(raw string) bool {
 }
 
 func looksLikeHostOrLoopback(s string) bool {
-	hostPort := s
-	hasPathOrQuery := false
-	if idx := strings.IndexAny(hostPort, "/?#"); idx >= 0 {
-		hostPort = hostPort[:idx]
-		hasPathOrQuery = true
-	}
-	if hostPort == "" {
+	res, ok := browserdata.ParseBareURLHost(s)
+	if !ok {
 		return false
 	}
-	host := hostPort
-	if h, port, err := net.SplitHostPort(hostPort); err == nil {
-		if port == "" {
-			return false
-		}
-		for _, r := range port {
-			if r < '0' || r > '9' {
-				return false
-			}
-		}
-		host = h
+	// 带有效顶级域但无路径的裸域名需排除常见源码/文档扩展名（如 main.go、README.md），避免误抢本地文件搜索。
+	if res.IsDomainTLD && !res.HasPathOrQuery {
+		return !isCommonCodeOrDocExt(res.TLD)
 	}
-	lowerHost := strings.ToLower(host)
-	if lowerHost == "localhost" {
-		return true
-	}
-	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
-		return true
-	}
-	// 带有效顶级域的裸域名（如 github.com、docs.rs/foo），排除纯代码文件名（如 foo.go、a.ts、README.md）。
-	dot := strings.LastIndexByte(lowerHost, '.')
-	if dot <= 0 || dot >= len(lowerHost)-2 {
-		return false
-	}
-	if strings.HasPrefix(lowerHost, ".") || strings.Contains(lowerHost, "..") {
-		return false
-	}
-	tld := lowerHost[dot+1:]
-	if len(tld) < 2 || len(tld) > 24 {
-		return false
-	}
-	for _, r := range tld {
-		if r < 'a' || r > 'z' {
-			return false
-		}
-	}
-	if hasPathOrQuery {
-		return true
-	}
-	return !isCommonCodeOrDocExt(tld)
+	return true
 }
 
 func isCommonCodeOrDocExt(ext string) bool {

@@ -96,6 +96,7 @@ type MyGoDriver struct {
 	approvedCheck    atomic.Pointer[func(sessionID, rawURL string) bool]
 	pendingPopups    atomic.Pointer[[]pendingPopupEntry]
 	popupHookOff     atomic.Pointer[func()]
+	securityPrompts  browserSecurityStore
 	closed           atomic.Bool
 	closeCtx         context.Context
 	closeCancel      context.CancelFunc
@@ -194,6 +195,7 @@ func (d *MyGoDriver) Close() {
 	}
 	oldOff := d.popupHookOff.Swap(nil)
 	d.pendingPopups.Store(nil)
+	d.securityPrompts.clear()
 	d.sessionFactories.Range(func(k, _ any) bool {
 		d.sessionFactories.Delete(k)
 		return true
@@ -402,8 +404,9 @@ func (d *MyGoDriver) DeleteCookie(c chromesync.SyncCookie) error {
 	return sess.Cookies.Delete(toMyGoCookie(c))
 }
 
-// ClearSiteData 清空 plume-browser 独立分区内的全部 Cookie、存储与缓存。
+// ClearSiteData 清空 plume-browser 独立分区内的全部 Cookie、存储、缓存与会话级证书/凭据/权限缓存。
 func (d *MyGoDriver) ClearSiteData() error {
+	d.securityPrompts.clear()
 	sess := d.BrowserSession()
 	if sess == nil {
 		return nil

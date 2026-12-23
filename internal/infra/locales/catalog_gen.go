@@ -24423,6 +24423,210 @@ func (msgs Messages) BrowserLoadErrorTitle() string {
 	return Catalog.Format(msgs.locale, "browserLoadErrorTitle", nil)
 }
 
+// BrowserCertErrorTitle says "证书不受信任：{host}"
+// in the language the app shows.
+func BrowserCertErrorTitle(host string) string {
+	return Catalog.Say("browserCertErrorTitle", map[string]any{"host": host})
+}
+
+// BrowserCertErrorTitle says "证书不受信任：{host}"
+// in the language of msgs.
+func (msgs Messages) BrowserCertErrorTitle(host string) string {
+	return Catalog.Format(msgs.locale, "browserCertErrorTitle", map[string]any{"host": host})
+}
+
+// BrowserCertFingerprint says "SHA-256 指纹：{fingerprint}"
+// in the language the app shows.
+func BrowserCertFingerprint(fingerprint string) string {
+	return Catalog.Say("browserCertFingerprint", map[string]any{"fingerprint": fingerprint})
+}
+
+// BrowserCertFingerprint says "SHA-256 指纹：{fingerprint}"
+// in the language of msgs.
+func (msgs Messages) BrowserCertFingerprint(fingerprint string) string {
+	return Catalog.Format(msgs.locale, "browserCertFingerprint", map[string]any{"fingerprint": fingerprint})
+}
+
+// BrowserCertTrustProceed says "信任此证书并继续访问"
+// in the language the app shows.
+func BrowserCertTrustProceed() string {
+	return Catalog.Say("browserCertTrustProceed", nil)
+}
+
+// BrowserCertTrustProceed says "信任此证书并继续访问"
+// in the language of msgs.
+func (msgs Messages) BrowserCertTrustProceed() string {
+	return Catalog.Format(msgs.locale, "browserCertTrustProceed", nil)
+}
+
+// BrowserAuthPromptTitle says "需要登录：{host}"
+// in the language the app shows.
+func BrowserAuthPromptTitle(host string) string {
+	return Catalog.Say("browserAuthPromptTitle", map[string]any{"host": host})
+}
+
+// BrowserAuthPromptTitle says "需要登录：{host}"
+// in the language of msgs.
+func (msgs Messages) BrowserAuthPromptTitle(host string) string {
+	return Catalog.Format(msgs.locale, "browserAuthPromptTitle", map[string]any{"host": host})
+}
+
+// BrowserAuthFailedHint says "用户名或密码被服务器拒绝，请重试。"
+// in the language the app shows.
+func BrowserAuthFailedHint() string {
+	return Catalog.Say("browserAuthFailedHint", nil)
+}
+
+// BrowserAuthFailedHint says "用户名或密码被服务器拒绝，请重试。"
+// in the language of msgs.
+func (msgs Messages) BrowserAuthFailedHint() string {
+	return Catalog.Format(msgs.locale, "browserAuthFailedHint", nil)
+}
+
+// BrowserAuthUsernamePlaceholder says "用户名"
+// in the language the app shows.
+func BrowserAuthUsernamePlaceholder() string {
+	return Catalog.Say("browserAuthUsernamePlaceholder", nil)
+}
+
+// BrowserAuthUsernamePlaceholder says "用户名"
+// in the language of msgs.
+func (msgs Messages) BrowserAuthUsernamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "browserAuthUsernamePlaceholder", nil)
+}
+
+// BrowserAuthPasswordPlaceholder says "密码"
+// in the language the app shows.
+func BrowserAuthPasswordPlaceholder() string {
+	return Catalog.Say("browserAuthPasswordPlaceholder", nil)
+}
+
+// BrowserAuthPasswordPlaceholder says "密码"
+// in the language of msgs.
+func (msgs Messages) BrowserAuthPasswordPlaceholder() string {
+	return Catalog.Format(msgs.locale, "browserAuthPasswordPlaceholder", nil)
+}
+
+// BrowserAuthSubmit says "登录"
+// in the language the app shows.
+func BrowserAuthSubmit() string {
+	return Catalog.Say("browserAuthSubmit", nil)
+}
+
+// BrowserAuthSubmit says "登录"
+// in the language of msgs.
+func (msgs Messages) BrowserAuthSubmit() string {
+	return Catalog.Format(msgs.locale, "browserAuthSubmit", nil)
+}
+
+// BrowserAuthCancel says "取消"
+// in the language the app shows.
+func BrowserAuthCancel() string {
+	return Catalog.Say("browserAuthCancel", nil)
+}
+
+// BrowserAuthCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) BrowserAuthCancel() string {
+	return Catalog.Format(msgs.locale, "browserAuthCancel", nil)
+}
+
+// BrowserPermPromptTitle says "{origin} 请求使用以下权限：{perms}"
+// in the language the app shows.
+func BrowserPermPromptTitle(origin string, perms string) string {
+	return Catalog.Say("browserPermPromptTitle", map[string]any{"origin": origin, "perms": perms})
+}
+
+// BrowserPermPromptTitle says "{origin} 请求使用以下权限：{perms}"
+// in the language of msgs.
+func (msgs Messages) BrowserPermPromptTitle(origin string, perms string) string {
+	return Catalog.Format(msgs.locale, "browserPermPromptTitle", map[string]any{"origin": origin, "perms": perms})
+}
+
+// BrowserPermCamera says "摄像头"
+// in the language the app shows.
+func BrowserPermCamera() string {
+	return Catalog.Say("browserPermCamera", nil)
+}
+
+// BrowserPermCamera says "摄像头"
+// in the language of msgs.
+func (msgs Messages) BrowserPermCamera() string {
+	return Catalog.Format(msgs.locale, "browserPermCamera", nil)
+}
+
+// BrowserPermMicrophone says "麦克风"
+// in the language the app shows.
+func BrowserPermMicrophone() string {
+	return Catalog.Say("browserPermMicrophone", nil)
+}
+
+// BrowserPermMicrophone says "麦克风"
+// in the language of msgs.
+func (msgs Messages) BrowserPermMicrophone() string {
+	return Catalog.Format(msgs.locale, "browserPermMicrophone", nil)
+}
+
+// BrowserPermGeolocation says "位置信息"
+// in the language the app shows.
+func BrowserPermGeolocation() string {
+	return Catalog.Say("browserPermGeolocation", nil)
+}
+
+// BrowserPermGeolocation says "位置信息"
+// in the language of msgs.
+func (msgs Messages) BrowserPermGeolocation() string {
+	return Catalog.Format(msgs.locale, "browserPermGeolocation", nil)
+}
+
+// BrowserPermNotifications says "通知"
+// in the language the app shows.
+func BrowserPermNotifications() string {
+	return Catalog.Say("browserPermNotifications", nil)
+}
+
+// BrowserPermNotifications says "通知"
+// in the language of msgs.
+func (msgs Messages) BrowserPermNotifications() string {
+	return Catalog.Format(msgs.locale, "browserPermNotifications", nil)
+}
+
+// BrowserPermAllow says "允许"
+// in the language the app shows.
+func BrowserPermAllow() string {
+	return Catalog.Say("browserPermAllow", nil)
+}
+
+// BrowserPermAllow says "允许"
+// in the language of msgs.
+func (msgs Messages) BrowserPermAllow() string {
+	return Catalog.Format(msgs.locale, "browserPermAllow", nil)
+}
+
+// BrowserPermAllowReload says "允许并刷新"
+// in the language the app shows.
+func BrowserPermAllowReload() string {
+	return Catalog.Say("browserPermAllowReload", nil)
+}
+
+// BrowserPermAllowReload says "允许并刷新"
+// in the language of msgs.
+func (msgs Messages) BrowserPermAllowReload() string {
+	return Catalog.Format(msgs.locale, "browserPermAllowReload", nil)
+}
+
+// BrowserPermDeny says "拒绝"
+// in the language the app shows.
+func BrowserPermDeny() string {
+	return Catalog.Say("browserPermDeny", nil)
+}
+
+// BrowserPermDeny says "拒绝"
+// in the language of msgs.
+func (msgs Messages) BrowserPermDeny() string {
+	return Catalog.Format(msgs.locale, "browserPermDeny", nil)
+}
+
 // BrowserRedirectLoopNotice says "页面发生频繁自动刷新或重定向，已暂停加载"
 // in the language the app shows.
 func BrowserRedirectLoopNotice() string {

@@ -77,6 +77,7 @@ func (d *MyGoDriver) attachPopupWindow(pg popupPageAdapter, onClosed func(func()
 		cp := u
 		lastPopupURL.Store(&cp)
 	})
+	d.wirePopupSecurityHandlers(pg)
 	if onClosed == nil || entry.opener == nil {
 		return
 	}
@@ -280,8 +281,7 @@ func hasCommittedTarget(st browserPageState) bool {
 }
 
 func resetLoadState(s *browserPageState) {
-	s.loadError = ""
-	s.loadErrorURL = ""
+	resetNavErrorState(s, "")
 	s.redirectLoopBlocked = false
 	s.redirectLoopURL = ""
 	s.autoNavTimes = nil

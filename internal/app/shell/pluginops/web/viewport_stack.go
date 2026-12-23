@@ -167,6 +167,25 @@ func sampleBrowserLocalSnapshot(
 					snap.HasLiveWebView = true
 				}
 			}
+			if sp, ok := handle.(deskweb.SecurityPromptPage); ok && sp != nil {
+				if ce := sp.PendingCertError(); ce != nil {
+					snap.CertErr = &viewsbrowser.PanelCertError{
+						URL: ce.URL, Host: ce.Host, Error: ce.Error, Fingerprint: ce.Fingerprint,
+					}
+				}
+				if ap := sp.PendingAuthPrompt(); ap != nil {
+					snap.AuthPrompt = &viewsbrowser.PanelAuthPrompt{
+						Host: ap.Host, Port: ap.Port, Realm: ap.Realm,
+						Scheme: ap.Scheme, IsProxy: ap.IsProxy, FailedOnce: ap.FailedOnce,
+					}
+				}
+				if pp := sp.PendingPermissionPrompt(); pp != nil {
+					snap.PermPrompt = &viewsbrowser.PanelPermissionPrompt{
+						Origin:      pp.Origin,
+						Permissions: append([]string(nil), pp.Permissions...),
+					}
+				}
+			}
 		}
 	} else if aggLock.Locked && aggLock.TabID == "" {
 		snap.ActiveTabLock = snap.AgentLock
@@ -191,6 +210,18 @@ func browserTabErrorState(mgr *deskweb.BrowserManager, poolSID, tabID string) (s
 		loopBlocked, _ = rp.RedirectLoopState()
 	}
 	return loadErr, loadErrURL, loopBlocked
+}
+
+func resolveSecurityPromptPage(mgr *deskweb.BrowserManager, poolSID, tabID string) deskweb.SecurityPromptPage {
+	if mgr == nil || strings.TrimSpace(tabID) == "" {
+		return nil
+	}
+	_, handle, _, ok := mgr.TryResolveHandle(poolSID, tabID)
+	if !ok || handle == nil {
+		return nil
+	}
+	sp, _ := handle.(deskweb.SecurityPromptPage)
+	return sp
 }
 
 // BuildBrowserPersistentWebViewStack 在单一持久 ui.For 栈中同时挂载当前会话池的全部已加载标签（上限 8 个）：

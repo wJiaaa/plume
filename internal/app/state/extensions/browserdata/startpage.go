@@ -308,7 +308,7 @@ func NormalizeStartPageURL(raw string) (string, error) {
 		return "", errors.New("browser: empty app url")
 	}
 	if !strings.Contains(trimmed, "://") {
-		trimmed = "https://" + trimmed
+		trimmed = DefaultSchemeForHostInput(trimmed) + trimmed
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {
@@ -318,6 +318,7 @@ func NormalizeStartPageURL(raw string) (string, error) {
 	if (scheme != "http" && scheme != "https") || strings.TrimSpace(u.Host) == "" {
 		return "", errors.New("browser: app url must use http or https")
 	}
+	RewriteUnspecifiedBindHost(u)
 	return u.String(), nil
 }
 

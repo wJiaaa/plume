@@ -15,7 +15,31 @@
     "deltas": 3
   },
   "windows": { "installerInclude": "scripts/build/windows.nsh" },
-  "macos": { "minimumSystemVersion": "13.0" },
-  "ios": { "minimumSystemVersion": "17.0" },
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsArbitraryLoadsInWebContent": true,
+        "NSAllowsLocalNetworking": true
+      },
+      "NSLocalNetworkUsageDescription": "Plume accesses local network services and devices opened in its built-in browser.",
+      "NSCameraUsageDescription": "Plume allows web pages you approve in its built-in browser to use the camera.",
+      "NSMicrophoneUsageDescription": "Plume allows web pages you approve in its built-in browser to use the microphone.",
+      "NSLocationWhenInUseUsageDescription": "Plume allows web pages you approve in its built-in browser to access your location."
+    }
+  },
+  "ios": {
+    "minimumSystemVersion": "17.0",
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSAllowsArbitraryLoadsInWebContent": true,
+        "NSAllowsLocalNetworking": true
+      },
+      "NSLocalNetworkUsageDescription": "Plume accesses local network services and devices opened in its built-in browser.",
+      "NSCameraUsageDescription": "Plume allows web pages you approve in its built-in browser to use the camera.",
+      "NSMicrophoneUsageDescription": "Plume allows web pages you approve in its built-in browser to use the microphone.",
+      "NSLocationWhenInUseUsageDescription": "Plume allows web pages you approve in its built-in browser to access your location."
+    }
+  },
   "android": { "minSdk": 26 }
 }

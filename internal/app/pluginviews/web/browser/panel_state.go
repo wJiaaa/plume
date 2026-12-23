@@ -35,6 +35,9 @@ type browserPanelSnap struct {
 	loadErrURL          string
 	redirectLoopBlocked bool
 	hasLiveWebView      bool
+	certErr             *PanelCertError
+	authPrompt          *PanelAuthPrompt
+	permPrompt          *PanelPermissionPrompt
 	notice              string
 	lastErr             string
 	mountSeq            uint64
@@ -61,6 +64,8 @@ type browserPanelState struct {
 	addrDraftSig *ui.Signal[string]
 	vpCustomWSig *ui.Signal[string]
 	vpCustomHSig *ui.Signal[string]
+	authUserSig  *ui.Signal[string]
+	authPassSig  *ui.Signal[string]
 
 	addrEl         *ui.Element
 	emptyAddrEl    *ui.Element
@@ -121,6 +126,8 @@ func newBrowserPanelState(v pluginsurface.View, deps Deps, ctx *ui.Context, r ui
 		addrDraftSig:  ui.NewSignal(""),
 		vpCustomWSig:  ui.NewSignal("1280"),
 		vpCustomHSig:  ui.NewSignal("800"),
+		authUserSig:   ui.NewSignal(""),
+		authPassSig:   ui.NewSignal(""),
 		addrEl:        new(ui.Element),
 		emptyAddrEl:   new(ui.Element),
 		addrFocused:   initCtx.AutoFocus,
@@ -384,6 +391,9 @@ func (st *browserPanelState) samplePanelSnap() *browserPanelSnap {
 				loadErrURL:          ls.LoadErrURL,
 				redirectLoopBlocked: ls.RedirectLoopBlocked,
 				hasLiveWebView:      ls.HasLiveWebView,
+				certErr:             ls.CertErr,
+				authPrompt:          ls.AuthPrompt,
+				permPrompt:          ls.PermPrompt,
 				notice:              strings.TrimSpace(st.surfaceState.Notice),
 				lastErr:             strings.TrimSpace(st.lastErr),
 				mountSeq:            st.mountSeq,

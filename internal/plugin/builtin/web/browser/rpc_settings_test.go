@@ -861,3 +861,62 @@ func TestBrowserCrashTitleUserNavInspectSendAndPopupLogin(t *testing.T) {
 		t.Fatalf("expected popupLogin serialized in tool payload, got %s", res.Content)
 	}
 }
+
+func TestOmniboxLocalServicesAndIPAddresses(t *testing.T) {
+	backend := newFakeBrowserBackend()
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv,
+		plugintest.WithCapabilities(allBrowserCapabilities()...),
+		plugintest.WithCapabilityHandler(pluginapi.CapBrowser, backend.capabilityHandler(t)),
+	)
+	if _, err := callWebSurfaceRPC(t, h, PanelSlotID, pluginapi.WebSurfaceRPCSyncMount, pluginapi.WebSurfaceSyncMountRequest{
+		MountSeq: 1,
+		WindowID: "main",
+		IsPanel:  true,
+		Visible:  true,
+	}); err != nil {
+		t.Fatalf("mount browser panel: %v", err)
+	}
+
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{input: "http://203.0.113.10:30601/", want: "http://203.0.113.10:30601/"},
+		{input: "203.0.113.10:30601/login", want: "http://203.0.113.10:30601/login"},
+		{input: "192.168.1.1:8080", want: "http://192.168.1.1:8080"},
+		{input: "10.0.0.1:3000", want: "http://10.0.0.1:3000"},
+		{input: "127.0.0.1:8080/health", want: "http://127.0.0.1:8080/health"},
+		{input: "localhost:3000", want: "http://localhost:3000"},
+		{input: "api.localhost:3000", want: "http://api.localhost:3000"},
+		{input: "dev.local:5173", want: "http://dev.local:5173"},
+		{input: "devbox:3000", want: "http://devbox:3000"},
+		{input: "grafana:3000/dash", want: "http://grafana:3000/dash"},
+		{input: "0.0.0.0:8000", want: "http://127.0.0.1:8000"},
+		{input: "http://0.0.0.0:8000/api", want: "http://127.0.0.1:8000/api"},
+		{input: "[::1]:3000", want: "http://[::1]:3000"},
+		{input: "https://203.0.113.10:30601/", want: "https://203.0.113.10:30601/"},
+		{input: "github.com", want: "https://github.com"},
+		{input: "v1.23", want: "https://www.google.com/search?q=v1.23"},
+	}
+	if !isCloudMetadataHost("169.254.169.254") {
+		t.Fatal("169.254.169.254 must remain classified as cloud metadata")
+	}
+	for _, tc := range cases {
+		before := len(backend.openCalls)
+		if _, err := callWebSurfaceRPC(t, h, PanelSlotID, pluginapi.WebSurfaceRPCAction, pluginapi.WebSurfaceActionRequest{
+			MountSeq: 1,
+			ActionID: "omnibox",
+			Text:     tc.input,
+		}); err != nil {
+			t.Fatalf("omnibox(%q) failed: %v", tc.input, err)
+		}
+		if len(backend.openCalls) != before+1 {
+			t.Fatalf("omnibox(%q) expected 1 open call, got %d", tc.input, len(backend.openCalls)-before)
+		}
+		got := backend.openCalls[len(backend.openCalls)-1].URL
+		if got != tc.want {
+			t.Fatalf("omnibox(%q) opened %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}

@@ -185,6 +185,30 @@ type StartPageDeps struct {
 	IconColors func() []string
 }
 
+// PanelCertError 描述当前标签页挂起的服务器 TLS 证书校验失败提示（纯值 DTO，零宿主依赖）。
+type PanelCertError struct {
+	URL         string
+	Host        string
+	Error       string
+	Fingerprint string
+}
+
+// PanelAuthPrompt 描述当前标签页挂起的 HTTP Basic/Digest 认证质询提示（纯值 DTO）。
+type PanelAuthPrompt struct {
+	Host       string
+	Port       int
+	Realm      string
+	Scheme     string
+	IsProxy    bool
+	FailedOnce bool
+}
+
+// PanelPermissionPrompt 描述当前标签页挂起的网页设备/通知权限请求提示（纯值 DTO）。
+type PanelPermissionPrompt struct {
+	Origin      string
+	Permissions []string
+}
+
 // PanelLocalSnapshot 描述宿主主线程实时采样的浏览器标签、精确锁态与错误状态快照。
 // 在真实桌面宿主下用于同帧无延迟同步 Agent 高频进度与单标签状态，零 RPC 排队抖动。
 type PanelLocalSnapshot struct {
@@ -199,6 +223,9 @@ type PanelLocalSnapshot struct {
 	LoadErrURL          string
 	RedirectLoopBlocked bool
 	HasLiveWebView      bool
+	CertErr             *PanelCertError
+	AuthPrompt          *PanelAuthPrompt
+	PermPrompt          *PanelPermissionPrompt
 }
 
 // Deps 封装宿主在装配期向内置浏览器主面板注入的受控视口、焦点、单顶栏与起始页回调（I11）。
@@ -230,6 +257,18 @@ type Deps struct {
 	UserPinnedTab func() bool
 	// SetUserPinnedTab 标记或清除用户的手动锁定标签页意图。
 	SetUserPinnedTab func(pinned bool)
+	// TrustCert 将指定标签页当前挂起证书的精确指纹记入本会话信任表并重新加载页面。
+	TrustCert func(tabID string)
+	// DismissCertErr 关闭指定标签页当前挂起的证书信任提示。
+	DismissCertErr func(tabID string)
+	// SubmitAuth 提交指定标签页的 HTTP Basic/Digest 认证凭据并重新加载页面。
+	SubmitAuth func(tabID, username, password string)
+	// DismissAuth 取消指定标签页当前挂起的 HTTP 认证登录提示。
+	DismissAuth func(tabID string)
+	// GrantPermission 授予指定标签页当前挂起的站点设备权限；reload 为 true 时同步刷新页面。
+	GrantPermission func(tabID string, reload bool)
+	// DenyPermission 拒绝指定标签页当前挂起的站点设备权限并记住本会话拒绝决定。
+	DenyPermission func(tabID string)
 	// StartPage 注入起始页持久化与资源回调；为 nil 时使用视图内置默认内存态。
 	StartPage *StartPageDeps
 }

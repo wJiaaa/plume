@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"net"
+	"net/netip"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -520,4 +523,126 @@ func trimRunesEllipsis(s string, maxLen int) string {
 		return string(r)
 	}
 	return string(r[:maxLen]) + "…"
+}
+
+// RewriteUnspecifiedBindHost 将 0.0.0.0 / [::] 绑定通配地址重写为可拨号回环地址（127.0.0.1 / [::1]），
+// 避免 macOS WebKit（0.0.0.0-Day error 103）与 Windows 端拒绝直接连接。
+func RewriteUnspecifiedBindHost(u *url.URL) {
+	if u == nil {
+		return
+	}
+	var nextHost string
+	switch strings.ToLower(strings.TrimSpace(u.Hostname())) {
+	case "0.0.0.0":
+		nextHost = "127.0.0.1"
+	case "::":
+		nextHost = "::1"
+	default:
+		return
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(nextHost, port)
+	} else if strings.Contains(nextHost, ":") {
+		u.Host = "[" + nextHost + "]"
+	} else {
+		u.Host = nextHost
+	}
+}
+
+// IsSingleLabelHostname 判断 host 是否为符合 RFC 1123 的合法无点号单标签主机名（如 devbox、grafana）。
+func IsSingleLabelHostname(host string) bool {
+	if len(host) == 0 || len(host) > 63 || strings.ContainsRune(host, '.') {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		ch := host[i]
+		isAlnum := (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+		if !isAlnum && ch != '-' {
+			return false
+		}
+		if (i == 0 || i == len(host)-1) && !isAlnum {
+			return false
+		}
+	}
+	return true
+}
+
+// BareURLHostResult 描述对不带协议头主机输入的归一化解析结果。
+type BareURLHostResult struct {
+	Host           string
+	DefaultScheme  string
+	HasPathOrQuery bool
+	IsDomainTLD    bool
+	TLD            string
+}
+
+// ParseBareURLHost 统一解析不带协议头的主机/IP/端口输入（internal/app/** 唯一事实源）。
+// 本地回环、.localhost/.local、裸 IP 字面量与单标签 host:port 默认补全 http://，其余公网域名默认 https://。
+func ParseBareURLHost(raw string) (BareURLHostResult, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, " \t\r\n") {
+		return BareURLHostResult{}, false
+	}
+	hostPort := s
+	hasPathOrQuery := false
+	if idx := strings.IndexAny(hostPort, "/?#"); idx >= 0 {
+		hostPort = hostPort[:idx]
+		hasPathOrQuery = true
+	}
+	if hostPort == "" {
+		return BareURLHostResult{}, false
+	}
+	host := hostPort
+	hasPort := false
+	if h, port, err := net.SplitHostPort(hostPort); err == nil {
+		portNum, convErr := strconv.Atoi(port)
+		if convErr != nil || portNum < 1 || portNum > 65535 {
+			return BareURLHostResult{}, false
+		}
+		host = h
+		hasPort = true
+	}
+	lowerHost := strings.ToLower(strings.TrimSpace(host))
+	if lowerHost == "" {
+		return BareURLHostResult{}, false
+	}
+	if lowerHost == "localhost" ||
+		strings.HasSuffix(lowerHost, ".localhost") ||
+		strings.HasSuffix(lowerHost, ".local") {
+		return BareURLHostResult{Host: lowerHost, DefaultScheme: "http://", HasPathOrQuery: hasPathOrQuery}, true
+	}
+	if addr, err := netip.ParseAddr(strings.Trim(lowerHost, "[]")); err == nil {
+		if addr.Is6() && !strings.HasPrefix(hostPort, "[") {
+			return BareURLHostResult{}, false
+		}
+		return BareURLHostResult{Host: strings.Trim(lowerHost, "[]"), DefaultScheme: "http://", HasPathOrQuery: hasPathOrQuery}, true
+	}
+	if hasPort && IsSingleLabelHostname(lowerHost) {
+		return BareURLHostResult{Host: lowerHost, DefaultScheme: "http://", HasPathOrQuery: hasPathOrQuery}, true
+	}
+	dot := strings.LastIndexByte(lowerHost, '.')
+	if dot <= 0 || dot >= len(lowerHost)-2 || strings.HasPrefix(lowerHost, ".") || strings.Contains(lowerHost, "..") {
+		return BareURLHostResult{}, false
+	}
+	tld := lowerHost[dot+1:]
+	if len(tld) < 2 || len(tld) > 24 {
+		return BareURLHostResult{}, false
+	}
+	for i := 0; i < len(tld); i++ {
+		if tld[i] < 'a' || tld[i] > 'z' {
+			return BareURLHostResult{}, false
+		}
+	}
+	return BareURLHostResult{
+		Host: lowerHost, DefaultScheme: "https://",
+		HasPathOrQuery: hasPathOrQuery, IsDomainTLD: true, TLD: tld,
+	}, true
+}
+
+// DefaultSchemeForHostInput 为未显式填写协议的网址输入选择默认协议。
+func DefaultSchemeForHostInput(raw string) string {
+	if res, ok := ParseBareURLHost(raw); ok {
+		return res.DefaultScheme
+	}
+	return "https://"
 }

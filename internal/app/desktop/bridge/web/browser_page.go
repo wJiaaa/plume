@@ -48,6 +48,7 @@ type browserPageState struct {
 	faviconOrigin, loadError, loadErrorURL, redirectLoopURL string
 	redirectLoopBlocked                                     bool
 	autoNavTimes                                            []time.Time
+	sec                                                     *browserPageSecurityState
 }
 
 type browserPage struct {
@@ -117,7 +118,7 @@ func (p *browserPage) wireEvents() {
 	if pg == nil {
 		return
 	}
-	pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
+	p.wireSecurityHandlers(pg)
 	pg.SetWindowOpenHandler(p.handleWindowOpen)
 
 	p.offs = append(p.offs,
@@ -254,11 +255,10 @@ func (p *browserPage) handleDidNavigate(rawURL string, back, fwd bool) {
 	metaChanged := false
 	p.metaSyncGen.Add(1)
 	p.updateState(func(s *browserPageState) {
+		resetNavErrorState(s, u)
 		metaChanged = applyPageURL(s, u)
 		s.agentModeSynced = false
 		s.crashed = false
-		s.loadError = ""
-		s.loadErrorURL = ""
 		s.canGoBack = back
 		s.canGoForward = fwd
 	})
