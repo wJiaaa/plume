@@ -184,19 +184,21 @@ func (m *Manager) updateSlotMeta(pluginID, target string, panelOnly bool, update
 	m.mu.Lock()
 	changed := false
 	if !m.st.closed {
+		latestSeq := max(m.st.mountSeq, m.mountSeqAtomic.Load())
+		m.st.mountSeq = latestSeq
 		cur := m.st.slotMeta[key]
 		if update(&cur) || (trimmedPID != "" && cur.PluginID != trimmedPID) {
 			if trimmedPID != "" {
 				cur.PluginID = trimmedPID
 			}
-			cur.mountSeq = m.st.mountSeq
+			cur.mountSeq = latestSeq
 			m.st.slotMeta[key] = cur
 			changed = true
 			// 因为读路径会在检测到新版本号后再读 slotMeta，所以在持写锁状态下递增版本号以保证可见性顺序。
 			m.slotMetaVer.Add(1)
-		} else if m.st.mountSeq > cur.mountSeq {
+		} else if latestSeq > cur.mountSeq {
 			if _, exists := m.st.slotMeta[key]; exists {
-				cur.mountSeq = m.st.mountSeq
+				cur.mountSeq = latestSeq
 				m.st.slotMeta[key] = cur
 			}
 		}
@@ -358,16 +360,20 @@ func clearPluginSlotMetaLocked(next *managerState, pluginID string) bool {
 	return deleted
 }
 
-func clearPluginSlotMetaBeforeLocked(next *managerState, pluginID string, maxMountSeq uint64) bool {
-	deleted := false
+func clearPluginSlotMetaBeforeLocked(next *managerState, pluginID string, maxMountSeq uint64) (deleted, remaining bool) {
 	prefix := externalSlotPrefix + pluginID + ":"
 	for k, meta := range next.slotMeta {
-		if (meta.PluginID == pluginID || strings.HasPrefix(k, prefix)) && meta.mountSeq <= maxMountSeq {
-			delete(next.slotMeta, k)
-			deleted = true
+		if meta.PluginID != pluginID && !strings.HasPrefix(k, prefix) {
+			continue
 		}
+		if meta.mountSeq > maxMountSeq {
+			remaining = true
+			continue
+		}
+		delete(next.slotMeta, k)
+		deleted = true
 	}
-	return deleted
+	return deleted, remaining
 }
 
 // normalizeMetaKey 归一化槽位元数据键；对带 "ext:" 前缀的目标强制校验归属调用插件，阻断跨插件覆写。

@@ -137,15 +137,21 @@ func clearPluginNativeMountsBeforeLocked(next *managerState, pluginID string, ma
 }
 
 func (m *Manager) nextMountSeqLocked() uint64 {
-	m.st.mountSeq++
-	m.mountSeqAtomic.Store(m.st.mountSeq)
-	return m.st.mountSeq
+	// 因为 TSX 表面通过 mountSeqAtomic 无锁分配序号，所以必须以 mountSeqAtomic 为唯一单调真源，防止回写覆盖已分配的更高序号。
+	seq := m.mountSeqAtomic.Add(1)
+	m.st.mountSeq = seq
+	return seq
 }
 
 func (m *Manager) bumpMountSeqLocked(seq uint64) {
-	if seq > m.st.mountSeq {
-		m.st.mountSeq = seq
-		m.mountSeqAtomic.Store(seq)
+	for {
+		cur := m.mountSeqAtomic.Load()
+		if seq <= cur || m.mountSeqAtomic.CompareAndSwap(cur, seq) {
+			break
+		}
+	}
+	if cur := m.mountSeqAtomic.Load(); cur > m.st.mountSeq {
+		m.st.mountSeq = cur
 	}
 }
 
@@ -471,8 +477,12 @@ func (m *Manager) unmountPluginTracked(pluginID string, maxMountSeq uint64) (cle
 		metaChanged = true
 	}
 	clearPluginLastPanelMountsLocked(m.st, pluginID, "", maxMountSeq)
-	if clearPluginSlotMetaBeforeLocked(m.st, pluginID, maxMountSeq) {
+	smDeleted, smRemaining := clearPluginSlotMetaBeforeLocked(m.st, pluginID, maxMountSeq)
+	if smDeleted {
 		metaChanged = true
+	}
+	if smRemaining {
+		clearedAll = false
 	}
 	if clearedAll {
 		stoppedRelays = detachPluginTermRelaysLocked(m.st, pluginID)
