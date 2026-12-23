@@ -103,34 +103,15 @@ type SidebarProjectDragState struct {
 }
 type SidebarSessionDragState struct {
 	Active, Started                bool
+	SourceKind                     string // "group" | "project" | "loose"
 	ProjectID, SessionID, Title    string
+	HoverGroupID                   string
+	HoverUngroup                   string // "" | "projects" | "loose"
 	From, To                       int
 	StartX, StartY, DeltaX, DeltaY float32
 	PointerX, PointerY             float32
 	RootIDs                        []string
 	DragY                          *ui.Signal[float32]
-}
-type SessionTreeNode struct {
-	Summary  session.Summary
-	Children []session.Summary
-}
-
-// sidebarGroupsCache 缓存侧栏分组、排序与父子会话树，签名未变时每帧零排序零重分配。
-type SidebarGroupsCache struct {
-	Valid              bool
-	Sig                uint64
-	SessionCount       int
-	ProjectCount       int
-	Pinned             []session.Summary
-	PinnedTree         []SessionTreeNode
-	PinnedRootIDs      []string
-	ByProject          map[string][]session.Summary
-	ProjectTrees       map[string][]SessionTreeNode
-	ProjectRootIDs     map[string][]string
-	AllProjectSessions []session.Summary
-	Loose              []session.Summary
-	LooseTree          []SessionTreeNode
-	LooseRootIDs       []string
 }
 
 type SessionListState struct {
@@ -154,6 +135,7 @@ type SessionListState struct {
 	HoverCard   SidebarHoverCardState
 	Shortcuts   SidebarShortcutsUIState
 	RailMeter   kit.RailMeterPopoverState
+	Groups      SessionGroupsState
 	GroupsCache SidebarGroupsCache
 	// TimeTickSig 由侧栏相对时间定时器每 30s 递增，仅由各会话行尾细粒度 DynamicOn 订阅，避免整棵侧栏树周期性重建闪烁。
 	TimeTickSig *ui.Signal[uint64]
@@ -451,8 +433,8 @@ func (a *App) OpenPluginMarket() {
 }
 
 const (
-	SectionKeyPinned, SectionKeyRecent, SectionKeyProjects = "§pinned", "§recent", "§projects"
-	ProjectKeyPrefix, SidebarDragThreshold                 = "proj:", float32(4)
+	SectionKeyPinned, SectionKeyGroups, SectionKeyRecent, SectionKeyProjects = "§pinned", "§groups", "§recent", "§projects"
+	GroupKeyPrefix, ProjectKeyPrefix, SidebarDragThreshold                   = "grp:", "proj:", float32(4)
 )
 
 // StoragePurgeConfirmState 保存存储按时间清理确认弹窗的冻结范围与异步数量预览状态。

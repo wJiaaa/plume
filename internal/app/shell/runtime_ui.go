@@ -46,7 +46,7 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 	pickerInMain := a.Workspace.ProjectPickerOpen && (a.Workspace.ProjectPickerWindowID == "" || a.Workspace.ProjectPickerWindowID == state.MainWindowID)
 	branchInMain := a.Workspace.BranchMenuOpen && (a.Workspace.BranchMenuWindowID == "" || a.Workspace.BranchMenuWindowID == state.MainWindowID)
 	return menuInMain || mainWin.HasSessionDialog() || a.Workspace.ProjectMenu != nil ||
-		a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
+		a.SessionList.Groups.Menu != nil || a.SessionList.ProjectSortMenuOpen || a.SessionList.Shortcuts.HasOverlay() ||
 		pickerInMain || branchInMain ||
 		mainWin.HasAnyPanePopoverOpen() ||
 		mainWin.NotifyOpen || a.extUI.HasFooterPopoverOpen() ||

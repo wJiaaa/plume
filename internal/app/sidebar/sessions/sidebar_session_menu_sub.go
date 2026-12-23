@@ -143,6 +143,82 @@ func (a *view) buildProjectSortMenu() {
 	})
 }
 
+// buildSessionMenuGroupsPage 在同一菜单卡片内渲染「返回 / 逻辑分组列表 / 移出当前分组 / 新建分组…」页面。
+func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary session.Summary, m locales.Messages) {
+	curGrp, _ := a.app.FindGroup(summary.GroupID)
+	closeMenu := func() {
+		a.app.CloseSessionMenu()
+		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	}
+
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:      "smenu-grp-back",
+		Icon:     icons.ChevronLeft,
+		IconSize: 13,
+		Title:    m.CommonBack(),
+		OnClick: func() {
+			menu.Mode = ""
+			a.app.Signals.Notify(kit.DomainOverlays)
+		},
+	})
+	overlay.MenuSeparator()
+
+	if len(a.app.SessionList.Groups.Items) == 0 {
+		overlay.MenuEmpty(m.SessionMenuNoGroups())
+	} else {
+		for _, grp := range a.app.SessionList.Groups.Items {
+			g := grp
+			isCurrent := summary.GroupID == g.ID
+			trailing := ""
+			if isCurrent {
+				trailing = m.SessionMenuCurrentGroup()
+			}
+			overlay.MenuItem(overlay.MenuItemSpec{
+				Key:          "smenu-grp-" + g.ID,
+				Icon:         icons.Layers,
+				IconSize:     13,
+				Title:        g.Name,
+				TrailingText: trailing,
+				Disabled:     isCurrent,
+				OnClick: func() {
+					closeMenu()
+					a.moveSessionToGroup(summary.ID, g.ID)
+				},
+			})
+		}
+	}
+
+	if curGrp != nil {
+		removeName := curGrp.Name
+		if removeName == "" {
+			removeName = m.SessionMenuGroup()
+		}
+		overlay.MenuSeparator()
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key:      "smenu-grp-remove",
+			Icon:     icons.FolderInput,
+			IconSize: 13,
+			Title:    m.SessionMenuRemoveFrom(removeName),
+			OnClick: func() {
+				closeMenu()
+				a.moveSessionToGroup(summary.ID, "")
+			},
+		})
+	}
+
+	overlay.MenuSeparator()
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:      "smenu-grp-new",
+		Icon:     icons.Plus,
+		IconSize: 13,
+		Title:    m.SessionMenuNewGroup(),
+		OnClick: func() {
+			closeMenu()
+			a.openGroupCreateDialog(summary.ID)
+		},
+	})
+}
+
 // buildSessionMenuProjectsPage 在同一菜单卡片内渲染「返回 / 项目列表 / 从 X 中移除」页面（对齐旧版 SessionMenu mode="projects"）。
 func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summary session.Summary, m locales.Messages) {
 	isRunning := a.hasRunningSessionOrSubsessions(summary.ID)

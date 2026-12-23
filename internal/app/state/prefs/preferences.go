@@ -136,6 +136,8 @@ type Preferences struct {
 	PreferredEditor string `json:"preferredEditor,omitempty"`
 	// CollapseProjectOnArchive 控制归档项目全部聊天后是否自动收起该项目分组。
 	CollapseProjectOnArchive bool `json:"collapseProjectOnArchive,omitempty"`
+	// SessionGroupsEnabled 控制侧栏是否启用纯逻辑会话分组功能（缺省 nil 表示开启；关闭仅隐藏分组视图并保留数据）。
+	SessionGroupsEnabled *bool `json:"sessionGroupsEnabled,omitempty"`
 	// EnvironmentCard 记住会话右上角环境卡片的开合、隐藏分区与收起分组。
 	EnvironmentCard *envview.Prefs `json:"environmentCard,omitempty"`
 	// StartPane 记住右侧面板开始页自定义分区的显隐勾选状态。

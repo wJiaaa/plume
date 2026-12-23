@@ -178,6 +178,7 @@ type sidebarTrailKey struct {
 	foldedSig  uint64
 	pillSig    uint64
 	badgesSig  uint64
+	boundProj  string
 	ageText    string
 	locale     string
 }
@@ -241,6 +242,9 @@ func (a *view) computeSidebarTrailKey(
 			k.badgesSig = h
 		}
 	}
+	if opts.sourceKind == "group" {
+		k.boundProj = sidebarsess.ProjectNameForSession(a.app, summary)
+	}
 	if !k.showDraft && (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
 		k.ageText = kit.SessionAgeFor(m, time.UnixMilli(summary.UpdatedAt), now)
 	}
@@ -266,6 +270,17 @@ func (a *view) buildSidebarRowTrailing(
 	}
 	if dec.Active && dec.TrailingIcon != "" {
 		buildSidebarRowTrailingIcon(rowKey, dec, r)
+	}
+	if opts.sourceKind == "group" {
+		if projName := sidebarsess.ProjectNameForSession(a.app, summary); projName != "" {
+			ui.Text(projName).Key(rowKey+"-bound-proj").Style(
+				s.FontSize(10.5), s.LineHeight(1.2), s.Padding(1, 5), s.MaxWidth(64),
+				s.SingleLine(true), s.NoShrink(true),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.TextColor(cur.InkMuted), s.Radius(4), s.Background(cur.Ink.Alpha(0.07)))
+				}),
+			).Tooltip(projName)
+		}
 	}
 	showDraft := !selected && a.app.HasSessionDraft(summary.ID)
 	if showDraft {

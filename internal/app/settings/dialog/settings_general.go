@@ -60,6 +60,17 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				a.app.Signals.Notify(kit.DomainSettings)
 			},
 		)
+		a.buildBoolSettingRowIcon(icons.Layers, "set-session-groups", m.SettingsSessionGroupsTitle(), m.SettingsSessionGroupsDetail(),
+			ss.SessionGroupsEnabled, func(on bool) {
+				if !on {
+					a.app.DismissSessionGroupUI()
+				}
+				a.app.Prefs.SetSessionGroupsEnabled(on)
+				a.app.SavePreferences()
+				a.app.SyncSettingsSignals()
+				a.app.Signals.Notify(kit.DomainSettings, kit.DomainSidebar, kit.DomainOverlays)
+			},
+		)
 		a.buildBoolSettingRowIcon(icons.Columns, "set-split-view", m.SplitPluginName(), m.SplitPluginDesc(),
 			ss.SplitViewEnabled, func(on bool) {
 				if a.host.SetSplitViewEnabled != nil {

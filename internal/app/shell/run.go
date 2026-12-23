@@ -151,6 +151,11 @@ func Run() {
 	} else {
 		a.Projects = projects
 	}
+	if groups, grpErr := session.LoadGroups(dataDir); grpErr != nil && a.ErrorText == "" {
+		a.ErrorText = grpErr.Error()
+	} else if grpErr == nil {
+		a.SessionList.Groups.Items = groups
+	}
 	if provErr := setproviders.LoadProviders(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
 		a.ErrorText = provErr.Error()
 	}

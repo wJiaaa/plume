@@ -49,6 +49,7 @@ type SettingsReactiveSignals struct {
 	ThinkingEffort           *ui.Signal[string]
 	PermissionMode           *ui.Signal[string]
 	CollapseProjectOnArchive *ui.Signal[bool]
+	SessionGroupsEnabled     *ui.Signal[bool]
 	SplitViewEnabled         *ui.Signal[bool]
 	NativeUIEnabled          *ui.Signal[bool]
 	Notifications            *ui.Signal[bool]
@@ -125,6 +126,7 @@ func (a *App) SettingsSignals() *SettingsReactiveSignals {
 		ThinkingEffort:           ui.NewSignal(string(p.ResolvedThinkingEffort())),
 		PermissionMode:           ui.NewSignal(string(p.ResolvedPermissionMode())),
 		CollapseProjectOnArchive: ui.NewSignal(p.CollapseProjectOnArchive),
+		SessionGroupsEnabled:     ui.NewSignal(p.IsSessionGroupsEnabled()),
 		SplitViewEnabled:         ui.NewSignal(p.IsSplitViewEnabled()),
 		NativeUIEnabled:          ui.NewSignal(p.IsNativeUIEnabled()),
 		Notifications:            ui.NewSignal(p.NotificationsEnabled()),
@@ -200,6 +202,7 @@ func (a *App) syncGeneralAndModelSignals(s *SettingsReactiveSignals) {
 	genChanged = syncSettingsSignal(s.ThinkingEffort, string(p.ResolvedThinkingEffort())) || genChanged
 	genChanged = syncSettingsSignal(s.PermissionMode, string(p.ResolvedPermissionMode())) || genChanged
 	genChanged = syncSettingsSignal(s.CollapseProjectOnArchive, p.CollapseProjectOnArchive) || genChanged
+	genChanged = syncSettingsSignal(s.SessionGroupsEnabled, p.IsSessionGroupsEnabled()) || genChanged
 	genChanged = syncSettingsSignal(s.SplitViewEnabled, p.IsSplitViewEnabled()) || genChanged
 	genChanged = syncSettingsSignal(s.NativeUIEnabled, p.IsNativeUIEnabled()) || genChanged
 	genChanged = syncSettingsSignal(s.Notifications, p.NotificationsEnabled()) || genChanged

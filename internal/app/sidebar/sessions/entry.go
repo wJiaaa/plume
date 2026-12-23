@@ -2,6 +2,8 @@
 package sessions
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -19,6 +21,7 @@ type Host struct {
 	Worktree *wt.Coordinator
 
 	AllDisplayProviders          func() []llm.ProviderConfig
+	BuildSessionTreeNodes        func(keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time)
 	CleanupDeletedSessions       func(ids []string, settled map[string]bool)
 	ExportSessionMarkdown        func(sessionID string)
 	ExportSessionSQLite          func(sessionID string)
@@ -43,6 +46,7 @@ type Host struct {
 	archivedGen      map[string]uint64
 	renameGen        map[string]uint64
 	stewardGen       map[string]uint64
+	groupGen         map[string]uint64
 	hoverOpenCancel  func()
 	hoverLeaveCancel func()
 	// rowCards 是插件侧栏行登记的悬停卡片内容，按行 Key 索引（见 RegisterRowCard）。
@@ -86,6 +90,7 @@ func (h *Host) clearMutationGens(ids []string) {
 		delete(h.archivedGen, id)
 		delete(h.renameGen, id)
 		delete(h.stewardGen, id)
+		delete(h.groupGen, id)
 	}
 }
 
@@ -313,6 +318,7 @@ func SidebarTreeStructuralSig(a *state.App, groups *state.SidebarGroupsCache) ui
 		for _, n := range nodes {
 			h = kit.FnvMixString(h, n.Summary.ID)
 			h = kit.FnvMixString(h, n.Summary.Title)
+			h = kit.FnvMixString(h, n.Summary.GroupID)
 			h = kit.FnvMixString(h, n.Summary.ProjectID)
 			h = kit.FnvMixBool(h, n.Summary.Pinned)
 			h = kit.FnvMixUint64(h, uint64(len(n.Children)))
@@ -323,6 +329,19 @@ func SidebarTreeStructuralSig(a *state.App, groups *state.SidebarGroupsCache) ui
 		}
 	}
 	mixNodes(groups.PinnedTree)
+	groupsEnabled := a.IsSessionGroupsEnabled()
+	h = kit.FnvMixBool(h, groupsEnabled)
+	if groupsEnabled {
+		h = kit.FnvMixUint64(h, uint64(len(a.SessionList.Groups.Items)))
+		for _, grp := range a.SessionList.Groups.Items {
+			h = kit.FnvMixString(h, grp.ID)
+			h = kit.FnvMixString(h, grp.Name)
+			if a.SessionList.ShownByProject != nil {
+				h = kit.FnvMixUint64(h, uint64(a.SessionList.ShownByProject[state.GroupKeyPrefix+grp.ID]))
+			}
+			mixNodes(groups.GroupTrees[grp.ID])
+		}
+	}
 	h = kit.FnvMixUint64(h, uint64(len(a.Projects)))
 	for _, proj := range a.Projects {
 		h = kit.FnvMixString(h, proj.ID)
@@ -377,4 +396,86 @@ func ComputeDropTargetFromEls(ids []string, els map[string]ui.Element, fallbackR
 		}
 	}
 	return kit.ComputeDropTargetIndex(ids, rects, keyPrefix, from, pointerY)
+}
+
+// OpenGroupCreateDialog 打开新建逻辑分组弹窗；attachSessionID 非空时创建后自动将该会话移入新分组。
+func OpenGroupCreateDialog(a *state.App, attachSessionID string) {
+	newView(a, nil).openGroupCreateDialog(attachSessionID)
+}
+
+// OpenGroupRenameDialog 打开重命名指定逻辑分组的弹窗。
+func OpenGroupRenameDialog(a *state.App, groupID string) {
+	newView(a, nil).openGroupRenameDialog(groupID)
+}
+
+// CreateGroup 创建一个新的纯逻辑会话分组并按需将 attachSessionID 移入其中。
+func CreateGroup(a *state.App, h *Host, name, attachSessionID string) *session.Group {
+	return newView(a, h).createGroup(name, attachSessionID)
+}
+
+// RenameGroup 重命名指定逻辑分组并异步落盘。
+func RenameGroup(a *state.App, groupID, newName string) {
+	newView(a, nil).renameGroup(groupID, newName)
+}
+
+// DeleteGroup 安全删除指定逻辑分组，仅解散归类并将下属会话退回原项目或「聊天」。
+func DeleteGroup(a *state.App, h *Host, groupID string) {
+	newView(a, h).deleteGroup(groupID)
+}
+
+// MoveGroup 调整逻辑分组在侧栏「分组」区内的显示顺序并异步落盘。
+func MoveGroup(a *state.App, from, to int) {
+	newView(a, nil).moveGroup(from, to)
+}
+
+// ReorderGroupSession 在指定逻辑分组内手动重排顶层会话顺序并切换为手动排序模式。
+func ReorderGroupSession(a *state.App, h *Host, groupID string, currentRootIDs []string, from, to int) {
+	newView(a, h).reorderGroupSession(groupID, currentRootIDs, from, to)
+}
+
+// MoveSessionToGroup 将任意会话移入指定逻辑分组或移出分组（groupID 为空表示移出），不改动其项目与工作目录。
+func MoveSessionToGroup(a *state.App, h *Host, sessionID, groupID string) {
+	newView(a, h).moveSessionToGroup(sessionID, groupID)
+}
+
+// BuildSidebarGroupBlock 渲染侧栏中单个逻辑分组的折叠头、下属会话树与分页翻页行。
+func BuildSidebarGroupBlock(
+	a *state.App,
+	h *Host,
+	keyPrefix string,
+	grpIdx int,
+	grp session.Group,
+	sessions []session.Summary,
+	nodes []state.SessionTreeNode,
+	rootIDs []string,
+	now time.Time,
+	sticky GroupStickyHooks,
+) {
+	newView(a, h).buildSidebarGroupBlock(keyPrefix, grpIdx, grp, sessions, nodes, rootIDs, now, sticky)
+}
+
+// BuildSidebarGroupStickyHeader 在侧栏顶层独立透明吸顶槽内渲染当前吸顶的逻辑分组头。
+func BuildSidebarGroupStickyHeader(a *state.App, h *Host, keyPrefix string, grp session.Group, sessions []session.Summary, onToggle func()) {
+	v := newView(a, h)
+	secKey := state.GroupKeyPrefix + grp.ID
+	open := func() bool {
+		_ = v.app.Signals.Watch(kit.DomainSidebar)
+		return !v.isSectionCollapsed(secKey)
+	}
+	v.buildGroupHeaderShell(keyPrefix+"sticky-grp-"+grp.ID, secKey, -1, grp, sessions, open, false, onToggle)
+}
+
+// BuildGroupMenu 在主窗口挂载逻辑分组的右键与更多操作弹出菜单。
+func BuildGroupMenu(a *state.App, h *Host) {
+	newView(a, h).buildGroupMenu()
+}
+
+// BuildGroupDialog 在主窗口挂载逻辑分组的新建/重命名模态弹窗。
+func BuildGroupDialog(a *state.App, h *Host) {
+	newView(a, h).buildGroupDialog()
+}
+
+// BuildGroupDeleteDialog 在主窗口挂载删除逻辑分组的安全二次确认框。
+func BuildGroupDeleteDialog(a *state.App, h *Host) {
+	newView(a, h).buildGroupDeleteDialog()
 }

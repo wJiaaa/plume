@@ -28,7 +28,7 @@ func TestSettingsRetryAccordionSmoothExpandCollapseAndSwitch(t *testing.T) {
 	h.settle()
 
 	// 滚动常规页，使「请求重试」整张卡片完整落在可见视口内。
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 720)
 	h.settle()
 
 	netBefore, ok := h.tester.Find("网络中断")
@@ -194,7 +194,7 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	h.app.Settings.SettingsSection = state.SecGeneral
 	h.app.Settings.RetryOpenKind = ""
 	h.settle()
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 560)
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
 	h.settle()
 
 	upBefore, ok := h.tester.Find("上游故障")
@@ -221,7 +221,7 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	h.app.Prefs.ReduceMotion = "off"
 	h.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
 	h.settle()
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 560)
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
 	h.settle()
 	if err := h.tester.Click("网络中断"); err != nil {
 		t.Fatalf("ReduceMotion=off 点击「网络中断」失败：%v", err)

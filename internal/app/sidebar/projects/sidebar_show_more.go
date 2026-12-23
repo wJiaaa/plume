@@ -152,18 +152,21 @@ func (a *view) buildProjectShowMore(
 }
 
 type carriedPillKey struct {
-	active    bool
-	isProject bool
-	title     string
+	active     bool
+	kind       string // "project" | "group" | "session"
+	title      string
+	targetHint string
 }
 
-// buildSidebarCarriedPill 在拖拽侧栏项目或会话时挂载单次 Overlay，并经独立 DragY 信号实时平滑跟随指针。
+// buildSidebarCarriedPill 在拖拽侧栏项目、逻辑分组或会话时挂载单次 Overlay，并经独立 DragY 信号实时平滑跟随指针。
 func (a *view) buildSidebarCarriedPill() {
+	c := ui.Current()
 	r := theme.Reader()
-	winSize := ui.Current().Size()
+	winSize := c.Size()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	projDragY := sidebarsess.EnsureDragY(&a.app.SessionList.ProjDrag.DragY, 0)
+	grpDragY := sidebarsess.EnsureDragY(&a.app.SessionList.Groups.Drag.DragY, 0)
 	sessDragY := sidebarsess.EnsureDragY(&a.app.SessionList.SessDrag.DragY, 0)
 
 	ui.DynamicOn(func() carriedPillKey {
@@ -171,9 +174,20 @@ func (a *view) buildSidebarCarriedPill() {
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		switch {
 		case a.app.SessionList.ProjDrag.Started && a.app.SessionList.ProjDrag.Title != "":
-			return carriedPillKey{active: true, isProject: true, title: a.app.SessionList.ProjDrag.Title}
+			return carriedPillKey{active: true, kind: "project", title: a.app.SessionList.ProjDrag.Title}
+		case a.app.SessionList.Groups.Drag.Started && a.app.SessionList.Groups.Drag.Title != "":
+			return carriedPillKey{active: true, kind: "group", title: a.app.SessionList.Groups.Drag.Title}
 		case a.app.SessionList.SessDrag.Started && a.app.SessionList.SessDrag.Title != "":
-			return carriedPillKey{active: true, isProject: false, title: a.app.SessionList.SessDrag.Title}
+			sd := a.app.SessionList.SessDrag
+			hint := ""
+			if sd.HoverGroupID != "" {
+				if grp, _ := a.app.FindGroup(sd.HoverGroupID); grp != nil {
+					hint = "→ " + grp.Name
+				}
+			} else if sd.HoverUngroup != "" {
+				hint = locales.In(c.Locale()).SidebarGroupDragUngroupPill()
+			}
+			return carriedPillKey{active: true, kind: "session", title: sd.Title, targetHint: hint}
 		default:
 			return carriedPillKey{}
 		}
@@ -183,20 +197,27 @@ func (a *view) buildSidebarCarriedPill() {
 		}
 		dragY := sessDragY
 		ic := icons.MessageSquare
-		if k.isProject {
+		switch k.kind {
+		case "project":
 			dragY = projDragY
 			ic = icons.Folder
+		case "group":
+			dragY = grpDragY
+			ic = icons.Layers
 		}
 		readPos := func() (float32, float32) {
 			py := dragY.Get()
 			px := a.app.SessionList.SessDrag.PointerX
-			if k.isProject {
+			switch k.kind {
+			case "project":
 				px = a.app.SessionList.ProjDrag.PointerX
+			case "group":
+				px = a.app.SessionList.Groups.Drag.PointerX
 			}
 			ws := winSize.Get()
 			x, y := px+12, py+12
 			if ws.Width > 0 {
-				x = min(max(float32(8), x), max(float32(8), ws.Width-208))
+				x = min(max(float32(8), x), max(float32(8), ws.Width-240))
 			}
 			if ws.Height > 0 {
 				y = min(max(float32(8), y), max(float32(8), ws.Height-40))
@@ -214,7 +235,7 @@ func (a *view) buildSidebarCarriedPill() {
 					_, y := readPos()
 					return s.Px(y)
 				}),
-				s.MaxWidth(200), s.Padding(6, 10), s.Gap(8), s.Align(s.Center), s.BorderWidth(1),
+				s.MaxWidth(240), s.Padding(6, 10), s.Gap(8), s.Align(s.Center), s.BorderWidth(1),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineSoft))
 				}),
@@ -223,6 +244,9 @@ func (a *view) buildSidebarCarriedPill() {
 			pill.Children(func() {
 				ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(accent), s.NoShrink(true))
 				ui.Text(k.title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				if k.targetHint != "" {
+					ui.Text(k.targetHint).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true), s.NoShrink(true))
+				}
 			})
 		})
 	})

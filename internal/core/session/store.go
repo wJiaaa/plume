@@ -65,6 +65,7 @@ type Summary struct {
 	TitleEdited     bool               `json:"titleEdited,omitempty"`
 	TitleRefresh    *TitleRefreshState `json:"titleRefresh,omitempty"`
 	ProjectID       string             `json:"projectId,omitempty"`
+	GroupID         string             `json:"groupId,omitempty"`
 	CWD             string             `json:"cwd,omitempty"`
 	ParentSessionID string             `json:"parentId,omitempty"`
 	Owner           string             `json:"owner,omitempty"`

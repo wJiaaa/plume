@@ -92,11 +92,14 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 			// 用结构签名保活子树：拖拽、每 30 秒时钟推进或同位置时间戳刷新均不销毁重建节点，避免闪烁与悬停/指针捕获中断。
 			ui.DynamicOn(func() uint64 {
 				_ = a.app.Signals.Watch(kit.DomainSidebar)
+				_ = a.app.SettingsSignals().SessionGroupsEnabled.Get()
 				return kit.FnvMixString(a.sidebarTreeStructuralSig(sidebarsess.SidebarGroups(a.app, a.host.Sessions)), c.Locale())
 			}, func(_ uint64) {
 				sticky.ResetEntries()
+				groupsEnabled := a.app.IsSessionGroupsEnabled()
 				groups := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
-				pinned, byProject, loose := groups.Pinned, groups.ByProject, groups.Loose
+				pinned, loose := groups.Pinned, groups.Loose
+				byGroup, byProject := groups.ByGroup, groups.ByProject
 				// 传入零值 now，由每行尾部细粒度 DynamicOn 订阅 TimeTickSig 与最新 UpdatedAt 局部刷新。
 				var now time.Time
 				firstSection := true
@@ -111,6 +114,12 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 						_ = a.app.Signals.Watch(kit.DomainSidebar)
 						return !sidebarsess.IsSectionCollapsed(a.app, secKey)
 					}
+				}
+				groupSticky := sidebarsess.GroupStickyHooks{
+					Register: func(groupID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool) {
+						sticky.RegisterL2(state.SectionKeyGroups, groupID, headEl, wrapEl, height, isOpen, hasNext)
+					},
+					IsCaptured: sticky.IsL2Captured,
 				}
 				projSticky := projects.ProjectStickyHooks{
 					Register: func(projID string, headEl, wrapEl ui.Element, height float32, isOpen func() bool, hasNext bool) {
@@ -143,15 +152,58 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 								nil,
 								nil,
 								nil,
+								nil,
 							)
 							sticky.RegisterL1(state.SectionKeyPinned, pinnedHead, pinnedWrap, 28, sectionOpenUntracked(state.SectionKeyPinned))
 							anim.PlumeCollapseDynamic(keyPrefix+"col-pinned", open, reducedFn, func() {
-								a.buildSessionTreeNodes(keyPrefix+"pin-", "", groups.PinnedTree, groups.PinnedRootIDs, false, now)
+								a.buildSessionTreeNodes(keyPrefix+"pin-", "pinned", "", groups.PinnedTree, groups.PinnedRootIDs, false, now)
+							})
+						})
+						firstSection = false
+					}
+					if groupsEnabled {
+						groupsWrap := ui.Column().Key(keyPrefix + "sec-wrap-groups").Style(sectionWrapAttrs()...)
+						groupsWrap.Children(func() {
+							open := sectionOpen(state.SectionKeyGroups)
+							groupsHead := a.sectionHeader(
+								keyPrefix+"sec-groups",
+								locales.SidebarSectionGroups,
+								true,
+								func() bool { return sticky.IsL1Captured(state.SectionKeyGroups) },
+								open,
+								func() ([]session.Summary, int) {
+									g := sidebarsess.SidebarGroups(a.app, a.host.Sessions)
+									return g.AllGroupSessions, len(a.app.SessionList.Groups.Items)
+								},
+								func() { sidebarsess.ToggleSectionCollapsed(a.app, state.SectionKeyGroups) },
+								locales.SidebarNewGroup,
+								func() { sidebarsess.OpenGroupCreateDialog(a.app, "") },
+								nil,
+								nil,
+							)
+							sticky.RegisterL1(state.SectionKeyGroups, groupsHead, groupsWrap, 28, sectionOpenUntracked(state.SectionKeyGroups))
+							anim.PlumeCollapseDynamic(keyPrefix+"col-groups", open, reducedFn, func() {
+								ui.Column().Style(s.Width(s.Fill)).Children(func() {
+									for idx, grp := range a.app.SessionList.Groups.Items {
+										sidebarsess.BuildSidebarGroupBlock(
+											a.app, a.host.Sessions,
+											keyPrefix, idx, grp,
+											byGroup[grp.ID], groups.GroupTrees[grp.ID], groups.GroupRootIDs[grp.ID],
+											now, groupSticky,
+										)
+									}
+								})
 							})
 						})
 						firstSection = false
 					}
 					projWrap := ui.Column().Key(keyPrefix + "sec-wrap-projects").Style(sectionWrapAttrs()...)
+					a.app.SessionList.Groups.ProjectsDropEl = projWrap
+					ui.OnCleanup(func() {
+						if a.app.SessionList.Groups.ProjectsDropEl == projWrap {
+							a.app.SessionList.Groups.ProjectsDropEl = ui.Element{}
+						}
+					})
 					projWrap.Children(func() {
 						open := sectionOpen(state.SectionKeyProjects)
 						projHead := a.sectionHeader(
@@ -168,6 +220,11 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 							locales.SidebarNewProject,
 							func() { projects.OpenProjectCreateDialog(a.app) },
 							func() { a.buildProjectSortAction(keyPrefix) },
+							func() bool {
+								_ = a.app.Signals.Watch(kit.DomainSidebar)
+								d := a.app.SessionList.SessDrag
+								return a.app.IsSessionGroupsEnabled() && d.Started && d.HoverUngroup == "projects"
+							},
 						)
 						sticky.RegisterL1(state.SectionKeyProjects, projHead, projWrap, 28, sectionOpenUntracked(state.SectionKeyProjects))
 						anim.PlumeCollapseDynamic(keyPrefix+"col-projects", open, reducedFn, func() {
@@ -186,6 +243,12 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 					firstSection = false
 					if len(loose) > 0 {
 						recentWrap := ui.Column().Key(keyPrefix + "sec-wrap-recent").Style(sectionWrapAttrs()...)
+						a.app.SessionList.Groups.LooseDropEl = recentWrap
+						ui.OnCleanup(func() {
+							if a.app.SessionList.Groups.LooseDropEl == recentWrap {
+								a.app.SessionList.Groups.LooseDropEl = ui.Element{}
+							}
+						})
 						recentWrap.Children(func() {
 							open := sectionOpen(state.SectionKeyRecent)
 							recentHead := a.sectionHeader(
@@ -202,15 +265,21 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 								locales.SidebarNewLooseChat,
 								a.openLooseNewChat,
 								nil,
+								func() bool {
+									_ = a.app.Signals.Watch(kit.DomainSidebar)
+									d := a.app.SessionList.SessDrag
+									return a.app.IsSessionGroupsEnabled() && d.Started && d.HoverUngroup == "loose"
+								},
 							)
 							sticky.RegisterL1(state.SectionKeyRecent, recentHead, recentWrap, 28, sectionOpenUntracked(state.SectionKeyRecent))
 							anim.PlumeCollapseDynamic(keyPrefix+"col-recent", open, reducedFn, func() {
-								a.buildSessionTreeNodes(keyPrefix+"sess-", "", groups.LooseTree, groups.LooseRootIDs, false, now)
+								a.buildSessionTreeNodes(keyPrefix+"sess-", "loose", "", groups.LooseTree, groups.LooseRootIDs, true, now)
 							})
 						})
 					}
 
-					if len(pinned) == 0 && len(a.app.Projects) == 0 && len(loose) == 0 {
+					hasVisibleGroups := groupsEnabled && len(a.app.SessionList.Groups.Items) > 0
+					if len(pinned) == 0 && !hasVisibleGroups && len(a.app.Projects) == 0 && len(loose) == 0 {
 						ui.Column().Key(keyPrefix+"sidebar-empty").Style(
 							s.Width(s.Fill), s.Padding(24, 8), s.Align(s.Center), s.Justify(s.Center),
 						).Children(func() {
@@ -243,8 +312,9 @@ func (a *view) buildSidebarDrawer(topInset float32) {
 		closeDrawer := func() {
 			win := a.app.MainWindow()
 			if (a.app.SessionList.Menu != nil && win.OwnsSharedConfirm(a.app.SessionList.Menu.WindowID)) ||
-				win.HasSessionDialog() || a.app.Workspace.ProjectMenu != nil || a.app.SessionList.ProjectSortMenuOpen ||
-				a.app.SessionList.Shortcuts.HasOverlay() || a.app.HasProjectDialog() ||
+				win.HasSessionDialog() || a.app.Workspace.ProjectMenu != nil || a.app.SessionList.Groups.Menu != nil ||
+				a.app.SessionList.ProjectSortMenuOpen ||
+				a.app.SessionList.Shortcuts.HasOverlay() || a.app.HasProjectDialog() || a.app.HasGroupDialog() ||
 				(a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen()) {
 				return
 			}
@@ -351,6 +421,7 @@ func (a *view) sectionHeader(
 	key string, title func() string, first bool, captured func() bool, open func() bool,
 	summaryFn func() ([]session.Summary, int),
 	onToggle func(), actionLabel func() string, onAction, extraActions func(),
+	ungroupActive func() bool,
 ) ui.Element {
 	r := theme.Reader()
 	wrapAttrs := []s.Attr{s.Width(s.Fill), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)}
@@ -359,11 +430,26 @@ func (a *view) sectionHeader(
 		actionTop = 16
 		wrapAttrs = append(wrapAttrs, s.Padding(16, 0, 0, 0), s.Height(44))
 	}
+	isUngroup := func() bool { return ungroupActive != nil && ungroupActive() }
+	if ungroupActive != nil {
+		wrapAttrs = append(wrapAttrs, theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			if isUngroup() {
+				return s.Of(
+					s.Radius(cur.RBtn), s.Background(cur.AccentDim),
+					s.BorderWidth(1), s.BorderColor(cur.Accent.Alpha(0.55)),
+				)
+			}
+			return s.Of(s.Background(s.Transparent), s.BorderWidth(0))
+		}))
+	}
 	wrap := ui.Box().Key("box-" + key).Style(wrapAttrs...)
 	hoveredSig := ui.NewSignal(false)
 	wrap.OnHover(func(in bool) { hoveredSig.Set(in) })
 	fgColor := func() s.Color {
 		cur := r.Get()
+		if isUngroup() {
+			return cur.Accent
+		}
 		if hoveredSig.Get() {
 			return cur.InkMuted
 		}
@@ -384,7 +470,19 @@ func (a *view) sectionHeader(
 						anim.RotatingChevronReveal(open, func() bool { return !open() || hoveredSig.Get() }, 12, inkMuted, false)
 					}
 					ui.Spacer()
-					ui.Show(func() bool { return !open() }, func() {
+					ui.Show(isUngroup, func() {
+						ui.Text(locales.SidebarGroupDropUngroupHint).Style(
+							s.FontSize(11), s.FontWeight(theme.WeightMedium), s.Padding(1, 6),
+							s.SingleLine(true), s.NoShrink(true),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(
+									s.TextColor(cur.Accent), s.Radius(cur.RPill),
+									s.Background(cur.Shell), s.BorderWidth(1), s.BorderColor(cur.Accent.Alpha(0.45)),
+								)
+							}),
+						)
+					})
+					ui.Show(func() bool { return !open() && !isUngroup() }, func() {
 						summaryRow := ui.Row().Key(key+"-summary").Style(
 							s.Height(s.Fill), s.MinWidth(20), s.Justify(s.End), s.Align(s.Center),
 						)

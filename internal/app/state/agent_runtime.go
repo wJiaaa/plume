@@ -411,6 +411,7 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 		PrefsWriter:   storageprefs.NewWriter(opts.DataDir, opts.OnPrefsWriteErr),
 		DBWriter:      actor.NewSerialQueue(),
 		ProjectWriter: actor.NewSerialQueue(),
+		GroupWriter:   actor.NewSerialQueue(),
 		PromptPresets: prompt.NewPresetStore(opts.DataDir, opts.TrashItem),
 		ScratchMgr:    scratch.NewManager(opts.DataDir),
 		FileChanges:   filechanges.NewManager(opts.DataDir),

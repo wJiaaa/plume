@@ -3205,6 +3205,8 @@
   "settingsCollapseArchiveTitle": "归档后收起项目",
   "settingsCollapseArchiveDetail": "归档一个项目的全部聊天后，自动折叠侧栏中该项目分组",
   "settingsArchivedFilterAll": "全部项目",
+  "settingsSessionGroupsTitle": "启用会话分组",
+  "settingsSessionGroupsDetail": "在侧栏显示自定义逻辑分组，支持自由归类会话（关闭时仅隐藏分组视图，保留已有分组数据）",
   "settingsArchivedLooseGroup": "未归属项目",
   "settingsArchivedExpandAll": "全部展开",
   "settingsArchivedCollapseAll": "全部收起",
@@ -9622,5 +9624,132 @@
       }
     }
   },
-  "tsxTerminalDisconnected": "终端流已断开连接"
+  "tsxTerminalDisconnected": "终端流已断开连接",
+  "sidebarSectionGroups": "分组",
+  "sidebarNewGroup": "新建分组",
+  "sidebarGroupLabel": "分组 {name}",
+  "@sidebarGroupLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarGroupActions": "分组操作",
+  "sidebarGroupActionsLabel": "「{name}」的分组操作",
+  "@sidebarGroupActionsLabel": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarGroupDropMoveHint": "移入此组",
+  "sidebarGroupDropUngroupHint": "松手移出分组",
+  "sidebarGroupDragUngroupPill": "移出分组",
+  "groupMenuRename": "重命名",
+  "groupMenuDelete": "删除分组",
+  "groupCreateTitle": "新建分组",
+  "groupRenameTitle": "重命名分组",
+  "groupNameFieldLabel": "分组名称",
+  "groupNamePlaceholder": "输入分组名称，例如：发布冲刺、待跟进",
+  "groupCreateAttachDesc": "创建后将自动把「{title}」移入该分组（不修改工作目录）。",
+  "@groupCreateAttachDesc": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "groupCreateSubmit": "创建",
+  "groupDeleteDialogLabel": "删除这个分组？",
+  "groupDeleteDialogTitle": "删除分组「{name}」？",
+  "@groupDeleteDialogTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupDeleteDialogDetailWithSessions": "仅移除该逻辑分组，分组内的 {count} 个会话将完整保留并退回原项目或「聊天」列表，不会被删除或归档。",
+  "@groupDeleteDialogDetailWithSessions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "groupDeleteDialogDetailEmpty": "仅移除该逻辑分组，不会影响任何会话。",
+  "groupCreatedToast": "已创建分组「{name}」",
+  "@groupCreatedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupRenamedToast": "已重命名分组为「{name}」",
+  "@groupRenamedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupDeletedToast": "已删除分组「{name}」",
+  "@groupDeletedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupSaveFailedToast": "保存分组列表失败：{reason}",
+  "@groupSaveFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "groupMoveSessionFailedToast": "移动会话分组失败：{reason}",
+  "@groupMoveSessionFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "groupMovedToToast": "已移入分组「{name}」",
+  "@groupMovedToToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "groupRemovedFromToast": "已移出分组",
+  "sessionMenuGroup": "分组",
+  "sessionMenuMoveToGroup": "移到分组",
+  "sessionMenuGroupTargetLabel": "选择目标分组",
+  "sessionMenuCurrentGroup": "当前分组",
+  "sessionMenuNoGroups": "暂无分组",
+  "sessionMenuNewGroup": "新建分组…",
+  "sessionGroupErrEmptyName": "分组名称不能为空",
+  "sessionGroupErrReadList": "读取分组列表失败：{reason}",
+  "@sessionGroupErrReadList": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionGroupErrInvalidJSON": "分组列表格式无效：{reason}",
+  "@sessionGroupErrInvalidJSON": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  }
 }

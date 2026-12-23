@@ -124,10 +124,17 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 
 	menuLabelFn := func() string {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		if menu.Mode == "projects" {
+		switch menu.Mode {
+		case "groups":
+			if a.app.IsSessionGroupsEnabled() {
+				return m.SessionMenuGroupTargetLabel()
+			}
+			return m.SessionMenuLabel()
+		case "projects":
 			return m.SessionMoveTargetLabel()
+		default:
+			return m.SessionMenuLabel()
 		}
-		return m.SessionMenuLabel()
 	}
 	spec := overlay.PopoverSpec{
 		Key:       "session-menu-" + summary.ID,
@@ -191,15 +198,28 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	}
 	spec.Body = func(_ ui.Element) {
 		// 模式切换在卡片内部原地更新（退场期间维持最后一次 menu.Mode 不清空子节点，保证零空壳淡出）。
-		ui.DynamicOn(func() string {
+		type menuPageKey struct {
+			mode          string
+			groupsEnabled bool
+		}
+		ui.DynamicOn(func() menuPageKey {
 			_ = a.app.Signals.Watch(kit.DomainOverlays)
-			return menu.Mode
-		}, func(curMode string) {
-			if curMode == "projects" {
-				a.buildSessionMenuProjectsPage(menu, summary, m)
-				return
+			_ = a.app.SettingsSignals().SessionGroupsEnabled.Get()
+			groupsEnabled := a.app.IsSessionGroupsEnabled()
+			mode := menu.Mode
+			if mode == "groups" && !groupsEnabled {
+				mode = ""
 			}
-			a.renderSessionMenuMainItems(mainCtx)
+			return menuPageKey{mode: mode, groupsEnabled: groupsEnabled}
+		}, func(cur menuPageKey) {
+			switch cur.mode {
+			case "groups":
+				a.buildSessionMenuGroupsPage(menu, summary, m)
+			case "projects":
+				a.buildSessionMenuProjectsPage(menu, summary, m)
+			default:
+				a.renderSessionMenuMainItems(mainCtx)
+			}
 		})
 	}
 	overlay.Popover(spec)
@@ -284,6 +304,20 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 	}
 
 	overlay.MenuSeparator()
+	if a.app.IsSessionGroupsEnabled() {
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key:      "smenu-group",
+			Icon:     icons.Layers,
+			IconSize: 13,
+			Title:    m.SessionMenuMoveToGroup(),
+			OnClick: func() {
+				stopLeaveTimer()
+				menu.Mode = "groups"
+				menu.OpenInSubmenu = false
+				a.app.Signals.Notify(kit.DomainOverlays)
+			},
+		})
+	}
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:      "smenu-project",
 		Icon:     icons.Folder,
