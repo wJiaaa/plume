@@ -150,7 +150,12 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 					_ = c.app.Signals.Watch(kit.DomainPanel)
 					return !c.IsPanelOpen()
 				}).Children(func() {
-					c.buildPanelHeaderControls(mode.compact, animatingFn)
+					c.buildPanelHeaderControls(
+						mode.compact,
+						animatingFn,
+						func() float32 { return metricsMemo.Get().clipW },
+						func() float32 { return metricsMemo.Get().leftPad },
+					)
 				})
 			})
 			if live.Trailing != nil {
@@ -164,11 +169,11 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool) {
-	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving)
+func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
+	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, clipWFn, leftPadFn)
 }
 
-func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, maxMoving func() bool) {
+func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
 	pal := theme.Reader()
 	reducedFn := theme.ReducedOf(pal)
 	isReduced := func() bool { return reducedFn() || c.app.ReduceMotion() }
@@ -291,9 +296,29 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, maxMovi
 		}
 	})
 
+	// 72 是「＋」(22)、切换器与页签/加号间距(最多 4)、中间拖动留白最小宽(4)与右端弹出/全屏操作区(42)之和。
+	const panelHeaderControlsReserve = float32(72)
+	minTabsW := ui.NewMemo(func() float32 {
+		if len(slotsMemo.Get()) == 0 {
+			return 0
+		}
+		var clipW, leftPad float32
+		if clipWFn != nil {
+			clipW = clipWFn()
+		}
+		if leftPadFn != nil {
+			leftPad = leftPadFn()
+		}
+		return min(float32(28), max(float32(0), clipW-leftPad-panelHeaderControlsReserve))
+	})
+
 	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
 		c.buildScopeProjectSwitcher()
-		wrap := ui.Box().Key("panel-tabs-wrap").Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center))
+		wrap := ui.Box().Key("panel-tabs-wrap").Style(
+			s.MinWidth(func() s.Length { return s.Px(minTabsW.Get()) }),
+			s.Shrink(1000),
+			s.Align(s.Center),
+		)
 		wrapSize := wrap.Size()
 		wrap.Children(func() {
 			scroll := ui.ScrollView().Key("panel-tabs-scroll").Scrollbars(false).TrackScroll(scrollSt).

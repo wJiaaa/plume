@@ -158,8 +158,8 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
 		Radius:           primitive.RadiusSM,
 		Height:           24,
 		MaxWidth:         260,
-		// 常规宽度下优先让横向滚页签收缩；极端窄窗连「切换项目 + 加号」都放不下时允许自身收缩裁切，
-		// 严禁向右溢出覆盖右上角弹出与全屏按钮。
+		// 依靠 panel-tabs-wrap 的高收缩权重（Shrink(1000)）让页签先收缩；页签触及最小宽后再由自身收缩裁切，
+		// 避免向右溢出覆盖右上角弹出与全屏按钮。
 		ExtraStyle:  []s.Attr{s.MinWidth(0), s.Shrink(1), s.Overflow(s.Clip)},
 		Padding:     s.Padding(0, 6),
 		Active:      open.Get,

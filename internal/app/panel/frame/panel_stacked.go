@@ -253,12 +253,20 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 		})
 		theme.RepaintOn(body, pal)
 		body.Children(func() {
-			ui.Row().Key("panel-stacked-header").Style(
+			header := ui.Row().Key("panel-stacked-header").Style(
 				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 				s.Align(s.Center), s.Padding(0, 8, 0, 10),
 				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
-			).Children(func() {
-				c.buildPanelHeaderControlsLive(func() bool { return snapMemo.Get().compact }, func() bool { return snapMemo.Get().maxProgress > 0 })
+			)
+			headerSize := header.Size()
+			header.Children(func() {
+				// 上下堆叠标签行左右内边距共 18px（left=10、right=8），传给最小宽计算以对齐并排顶行的 clipW-leftPad。
+				c.buildPanelHeaderControlsLive(
+					func() bool { return snapMemo.Get().compact },
+					func() bool { return snapMemo.Get().maxProgress > 0 },
+					func() float32 { return headerSize.Get().Width },
+					func() float32 { return 18 },
+				)
 			})
 			c.buildPanelPane(nil, nil)
 		})
