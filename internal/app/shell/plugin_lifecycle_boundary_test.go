@@ -61,14 +61,17 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 
 	// 2. 关闭单页仅清理单页挂载与该页检视，不影响插件启用态、对话工具与已有连接。
-	browserPanelSurfID := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
+	browserPanelKind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
+	var browserPanelSurfID string
 	if err := h.app.actions.OpenURL("https://boundary.test/p1", sid, false); err != nil {
 		t.Fatalf("routeOpenURL p1: %v", err)
 	}
 	var seq1 uint64
 	h.applyUntil("等待浏览器面板提交挂载", func() bool {
-		_, _, seq, _, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID)
+		surfID := mountedBrowserPanelSurfID(h)
+		_, _, seq, _, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
 		if ok && seq > 0 && len(webSvc.BrowserManager().ListTabs(sid)) > 0 {
+			browserPanelSurfID = surfID
 			seq1 = seq
 			return true
 		}
@@ -92,7 +95,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	})
 
 	// 关闭单页（经 panelCtrl.Close 触发真实 cleanupPanelTab -> 取消单页检视 + UnmountNativeView）：不关闭插件、不移除对话工具。
-	panelTabIDs := h.app.panelCtrl.MainTabIDsByKind(state.PanelTabKind(browserPanelSurfID))
+	panelTabIDs := h.app.panelCtrl.MainTabIDsByKind(state.PanelTabKind(browserPanelKind))
 	if len(panelTabIDs) == 0 {
 		t.Fatal("expected mounted browser panel tab in panelCtrl")
 	}
@@ -121,8 +124,13 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 	h.applyUntil("等待停用前浏览器原生面板提交挂载", func() bool {
 		h.tester.Frame()
-		_, genTag, _, isNative, mounted := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID)
-		return mounted && isNative && genTag != ""
+		surfID := mountedBrowserPanelSurfID(h)
+		_, genTag, _, isNative, mounted := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
+		if mounted && isNative && genTag != "" {
+			browserPanelSurfID = surfID
+			return true
+		}
+		return false
 	})
 	seqBeforeDisable := h.app.pluginUIMgr.CurrentMountSeq()
 	if err := pluginRT.SetPluginEnabled(ctx, webbrowser.PluginID, false); err != nil {
@@ -161,8 +169,13 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	var liveGen uint64
 	h.applyUntil("重新启用后新页面与新标签可用", func() bool {
 		liveGen = pluginRT.InstanceGen(webbrowser.PluginID)
-		_, _, _, _, mounted := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID)
-		return liveGen > 0 && mounted && len(webSvc.BrowserManager().ListTabs(sid)) > 0
+		surfID := mountedBrowserPanelSurfID(h)
+		_, _, _, _, mounted := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
+		if liveGen > 0 && mounted && len(webSvc.BrowserManager().ListTabs(sid)) > 0 {
+			browserPanelSurfID = surfID
+			return true
+		}
+		return false
 	})
 	if !webSvc.IsLeaseActive(deskweb.Lease{PluginID: webbrowser.PluginID, InstanceGen: liveGen}) {
 		t.Fatal("重新启用后的浏览器活跃租约应为有效态")

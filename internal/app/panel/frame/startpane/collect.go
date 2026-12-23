@@ -25,6 +25,7 @@ type CollectCallbacks struct {
 	OpenImagesLightbox   func(imgs []llm.Content, index int)
 	OpenURL              func(rawURL, sid string, forceExternal bool) error
 	OpenBrowserOmnibox   func(sid, cwd, raw string)
+	FocusBrowserTab      func(sid, surfaceID, tabID string) bool
 	OpenSubagentTask     func(sid, taskID string)
 	OpenSideChatSession  func(parentID, sideID string)
 	OpenPreviewArtifact  func(sid, snapID string)
@@ -76,7 +77,7 @@ func CollectAllSections(
 		collectUploadsSection(cwd, scratchRoot, h.uploadImages, h.uploadFiles, cb),
 		collectSkillsUsedSection(a.Composer.Ac.Skills, h.skillNames, cb),
 	}
-	return mergePluginStartPaneItems(a, sections, sid, cwd, scratchRoot, cb)
+	return mergePluginStartPaneItems(a, sections, sid, cwd, scratchRoot, plug.HasLiveBrowserLinks, cb)
 }
 
 func collectSubagentsSection(sessions []session.Summary, loading func(string) bool, sid string, tasks []state.StartPaneSubagentItem, cb CollectCallbacks) SectionSnapshot {

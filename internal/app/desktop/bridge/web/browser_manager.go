@@ -18,6 +18,7 @@ type managedTab struct {
 	sessionID      string
 	lease          Lease
 	surfaceID      string
+	windowKey      string
 	mountSeq       uint64
 	target         ResolvedTarget
 	url            string
@@ -70,13 +71,16 @@ func (t *managedTab) pageBinding(mountSeq uint64) PageBinding {
 }
 
 type sessionPool struct {
-	sessionID     string
-	tabs          []*managedTab
-	userActiveID  string
-	agentActiveID string
-	agentTabs     map[string]string
-	lastTouched   int64
-	restoredOnly  bool
+	sessionID         string
+	tabs              []*managedTab
+	userActiveID      string
+	agentActiveID     string
+	agentTabs         map[string]string
+	surfaceActiveID   map[string]string
+	surfaceWindowKeys map[string]string
+	visibleSurfaces   map[string]bool
+	lastTouched       int64
+	restoredOnly      bool
 }
 
 func (p *sessionPool) clone() *sessionPool {
@@ -88,6 +92,7 @@ func (p *sessionPool) clone() *sessionPool {
 		lastTouched:   p.lastTouched,
 		restoredOnly:  p.restoredOnly,
 	}
+	clonePoolSurfaceMaps(cp, p)
 	if cp.agentTabs == nil {
 		cp.agentTabs = map[string]string{}
 	}
@@ -257,26 +262,13 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 		if fromAgent {
 			next.turnActive[sid] = true
 		}
-		var tab *managedTab
-		for _, existing := range pool.tabs {
-			if urlKey != "" && CanonicalURLKey(existing.url) == urlKey &&
-				(!normLease.Valid() || !existing.lease.Valid() || existing.lease == normLease) {
-				tab = existing
-				break
+		effSurf := surf
+		if effSurf == "" && len(pool.surfaceWindowKeys) == 1 {
+			for onlySurf := range pool.surfaceWindowKeys {
+				effSurf = onlySurf
 			}
 		}
-		if tab == nil && !newTab {
-			if fromAgent {
-				candID := firstNonEmptyString(pool.agentTabs[normActor.ID], pool.agentActiveID)
-				if cand := findTab(pool, candID); cand != nil && !browserdata.OtherAgentOwnsTab(cand.leases, normActor.ID) &&
-					(!normLease.Valid() || !cand.lease.Valid() || cand.lease == normLease) {
-					tab = cand
-				}
-			} else if cand := findTab(pool, pool.userActiveID); cand != nil &&
-				(!normLease.Valid() || !cand.lease.Valid() || cand.lease == normLease) {
-				tab = cand
-			}
-		}
+		tab := findReusableTabForOpen(pool, normLease, normActor, effSurf, urlKey, newTab, fromAgent)
 		createdNewTab := false
 		prevUser, prevAgent := pool.userActiveID, pool.agentActiveID
 		if tab == nil {
@@ -290,7 +282,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 			// 遵循当前默认自适应视口，避免在窄分栏里无故强制桌面 1280×800 触发非整倍私有缩放重排；
 			// 仅当用户或工具显式指定视口（UpdateViewport/SetViewport）时才切桌面或定制视口。
 			tab = &managedTab{
-				id: newTabID, sessionID: sid, lease: normLease, surfaceID: surf, mountSeq: mountSeq,
+				id: newTabID, sessionID: sid, lease: normLease, surfaceID: effSurf, windowKey: pool.surfaceWindowKeys[effSurf], mountSeq: mountSeq,
 				target: target, url: target.URL, title: target.DisplayLabel, viewport: defaultVP,
 				opGate: make(chan struct{}, 1),
 			}
@@ -301,7 +293,16 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 				tab.lastPopupLogin = nil
 			}
 			if normLease.Valid() {
-				tab.lease, tab.surfaceID, tab.mountSeq = normLease, surf, mountSeq
+				tab.lease = normLease
+				if effSurf != "" && (tab.surfaceID == "" || !fromAgent) {
+					tab.surfaceID = effSurf
+					if wk := pool.surfaceWindowKeys[effSurf]; wk != "" {
+						tab.windowKey = wk
+					}
+					tab.mountSeq = mountSeq
+				} else if tab.surfaceID == effSurf {
+					tab.mountSeq = mountSeq
+				}
 			}
 			tab.target, tab.url = target, target.URL
 			if tab.title == "" {
@@ -314,11 +315,17 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 			if pool.userActiveID == "" {
 				pool.userActiveID = tab.id
 			}
+			if tab.surfaceID != "" && pool.activeIDForSurface(tab.surfaceID) == "" {
+				pool.setSurfaceActive(tab.surfaceID, tab.id)
+			}
 		} else {
 			pool.userActiveID = tab.id
+			if tab.surfaceID != "" {
+				pool.setSurfaceActive(tab.surfaceID, tab.id)
+			}
 		}
 		var info TabInfo
-		info, existingHandle = tabToInfo(pool, tab)
+		info, existingHandle = tabToInfoForSurface(pool, tab, effSurf)
 		prep = PreparedOpenTab{
 			Info: info, sessionID: sid, tabID: tab.id, target: target,
 			fromAgent: fromAgent, hadHandle: existingHandle != nil, createdNewTab: createdNewTab,

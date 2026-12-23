@@ -32,6 +32,7 @@ type persistedBrowserTab struct {
 	LocalPath    string       `json:"localPath,omitempty"`
 	AllowedRoots []string     `json:"allowedRoots,omitempty"`
 	Title        string       `json:"title,omitempty"`
+	WindowKey    string       `json:"windowKey,omitempty"`
 	Viewport     ViewportSpec `json:"viewport,omitempty"`
 }
 
@@ -221,8 +222,10 @@ func hydrateDormantTabsLocked(st *browserManagerState, dataDir string, loaded pe
 			if !ok {
 				continue
 			}
+			wkey := strings.TrimSpace(item.WindowKey)
 			urlKey := CanonicalURLKey(target.URL)
-			if urlKey != "" && seenURL[urlKey] {
+			dedupKey := wkey + "\x00" + urlKey
+			if urlKey != "" && seenURL[dedupKey] {
 				continue
 			}
 			id := strings.TrimSpace(item.ID)
@@ -234,12 +237,13 @@ func hydrateDormantTabsLocked(st *browserManagerState, dataDir string, loaded pe
 			}
 			seenID[id] = true
 			if urlKey != "" {
-				seenURL[urlKey] = true
+				seenURL[dedupKey] = true
 			}
 			title := cmp.Or(strings.TrimSpace(item.Title), target.DisplayLabel)
 			tabs = append(tabs, &managedTab{
 				id:        id,
 				sessionID: sid,
+				windowKey: wkey,
 				target:    target,
 				url:       target.URL,
 				title:     title,
@@ -389,6 +393,7 @@ func persistedTabFromManaged(t *managedTab) (persistedBrowserTab, bool) {
 			LocalPath:    cleanPath,
 			AllowedRoots: slices.Clone(t.target.AllowedRoots),
 			Title:        cmp.Or(title, t.target.DisplayLabel),
+			WindowKey:    t.windowKey,
 			Viewport:     t.viewport,
 		}, true
 	default:
@@ -397,11 +402,12 @@ func persistedTabFromManaged(t *managedTab) (persistedBrowserTab, bool) {
 			return persistedBrowserTab{}, false
 		}
 		return persistedBrowserTab{
-			ID:       t.id,
-			Kind:     TargetHTTP,
-			URL:      u,
-			Title:    cmp.Or(title, t.target.DisplayLabel),
-			Viewport: t.viewport,
+			ID:        t.id,
+			Kind:      TargetHTTP,
+			URL:       u,
+			Title:     cmp.Or(title, t.target.DisplayLabel),
+			WindowKey: t.windowKey,
+			Viewport:  t.viewport,
 		}, true
 	}
 }
@@ -446,7 +452,10 @@ func (m *BrowserManager) BindDormantTabLease(sessionID, tabID string, lease Leas
 	if t == nil || t.lease.Valid() {
 		return nil
 	}
-	surf := strings.TrimSpace(surfaceID)
+	surf := strings.TrimSpace(t.surfaceID)
+	if surf == "" {
+		surf = strings.TrimSpace(surfaceID)
+	}
 	if surf == "" {
 		surf = "browser-panel:" + sid
 	}
@@ -460,7 +469,9 @@ func (m *BrowserManager) BindDormantTabLease(sessionID, tabID string, lease Leas
 			return false
 		}
 		tab.lease = normLease
-		tab.surfaceID = surf
+		if tab.surfaceID == "" {
+			tab.surfaceID = surf
+		}
 		tab.mountSeq = mountSeq
 		return true
 	})

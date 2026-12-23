@@ -39,6 +39,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -135,6 +136,15 @@ func (a *app) wirePluginOpsHosts() {
 		HandleCollabSubsessionOpenPanel: a.collab.HandleSubsessionOpenPanelAction,
 		HandleSideChatOpenPanel:         a.collab.HandleSideChatOpenPanelAction,
 		HandleSubagentPanelToggle:       a.collab.HandleSubagentPanelToggle,
+		HandleBrowserOpenPanel: func(pid, target string, payload, res map[string]any) bool {
+			return a.web != nil && a.web.HandleBrowserOpenPanelAction(pid, target, payload, res)
+		},
+		ListBrowserStartPaneLinks: func(sid string) []statewf.StartPaneLinkItem {
+			if a.web == nil {
+				return nil
+			}
+			return a.web.StartPaneBrowserLinks(sid)
+		},
 		HandleWebPublishEvent: func(pid string, instGen uint64, body pluginapi.UIPublishBody, nativeMatched bool) {
 			a.web.HandlePublishedBrowserSurface(pid, instGen, body, nativeMatched)
 		},
@@ -156,6 +166,24 @@ func (a *app) wireWebHost() {
 		OpenURL:             a.actions.OpenURL,
 		OpenSettings:        a.OpenSettings,
 		OpenPluginSlot:      a.actions.OpenPluginSlot,
+		OpenBrowserTab: func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool) {
+			kind := state.PanelTabKind(a.web.PanelSurfaceID("plume.browser", "browser-panel"))
+			return a.panelCtrl.Open(panelframe.OpenRequest{
+				Kind:       kind,
+				Scope:      scope,
+				Title:      locales.In("").BrowserPanelTitle(),
+				Icon:       icons.Globe,
+				Multiple:   true,
+				OpenPanel:  !background,
+				Background: background,
+			})
+		},
+		FocusBrowserTab: func(tabID int) bool {
+			return a.panelCtrl.RevealOrFocusTab(tabID)
+		},
+		PopoutPanelTab: func(tabID int) {
+			deskwin.PopoutPanelTab(s, &a.desktop.windows, tabID)
+		},
 		OpenBackgroundTab: func(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey) {
 			a.panelCtrl.Open(panelframe.OpenRequest{Kind: kind, Title: title, Icon: icon, Background: true, Scope: scope})
 		},
@@ -177,6 +205,7 @@ func (a *app) wireWebHost() {
 		},
 	})
 	a.panels.frame.OpenBrowserOmnibox = a.web.OpenBrowserOmnibox
+	a.panels.frame.FocusBrowserTab = a.web.FocusBrowserTabByID
 	a.panels.frame.OpenPreviewArtifact = a.web.OpenPreviewArtifact
 }
 

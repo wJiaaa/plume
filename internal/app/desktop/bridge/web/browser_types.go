@@ -172,6 +172,7 @@ func rollbackNewTab(pool *sessionPool, tabID, prevUser, prevAgent string) {
 			continue
 		}
 		pool.tabs = append(pool.tabs[:i], pool.tabs[i+1:]...)
+		pool.reconcileSurfaceActive(t.surfaceID)
 		if pool.userActiveID == tabID {
 			pool.userActiveID = fallbackOrPrev(pool, prevUser, i)
 		}
@@ -214,7 +215,7 @@ func evictExcessSessions(st *browserManagerState) []BrowserPageHandle {
 	}
 	var evictable []cand
 	for sid, pool := range st.sessions {
-		if st.turnActive[sid] {
+		if st.turnActive[sid] || len(pool.visibleSurfaces) > 0 {
 			continue
 		}
 		for _, t := range pool.tabs {
@@ -256,7 +257,7 @@ func tabToInfo(pool *sessionPool, t *managedTab) (TabInfo, BrowserPageHandle) {
 		popupCopy = &cp
 	}
 	return TabInfo{
-		ID: t.id, SessionID: t.sessionID, URL: t.url, Title: t.title, LocalPath: t.target.LocalPath,
+		ID: t.id, SessionID: t.sessionID, SurfaceID: t.surfaceID, WindowKey: t.windowKey, URL: t.url, Title: t.title, LocalPath: t.target.LocalPath,
 		ActiveForUser: pool.userActiveID == t.id, ActiveForBot: pool.agentActiveID == t.id || len(t.leases) > 0,
 		ActiveAgents: browserdata.SnapshotTabLeases(t.leases),
 		Loaded:       t.loaded && t.handle != nil, Creating: t.creating, Viewport: t.viewport, LastPopupLogin: popupCopy,
@@ -373,6 +374,8 @@ func DescribeActLabel(req ActRequest) string { return browserdata.DescribeActLab
 type TabInfo struct {
 	ID             string            `json:"id"`
 	SessionID      string            `json:"sessionId"`
+	SurfaceID      string            `json:"surfaceId,omitempty"`
+	WindowKey      string            `json:"windowKey,omitempty"`
 	URL            string            `json:"url"`
 	Title          string            `json:"title"`
 	LocalPath      string            `json:"localPath,omitempty"`

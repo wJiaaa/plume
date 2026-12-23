@@ -20,7 +20,7 @@ import (
 	"plume/internal/ui/tokens/icons"
 )
 
-// CleanupPanelTab 在关闭浏览器面板标签或弹出窗时取消对应检视轮询并静音/卸载浏览器句柄（须在 UI 主线程调用）。
+// CleanupPanelTab 在关闭浏览器面板标签或弹出窗时取消对应检视轮询并清理该窗口独占的浏览器标签（须在 UI 主线程调用）。
 func (h *Host) CleanupPanelTab(tabID int, kind string) {
 	if h == nil {
 		return
@@ -29,7 +29,13 @@ func (h *Host) CleanupPanelTab(tabID int, kind string) {
 	if kind != browserKind {
 		return
 	}
-	h.CancelInspectPollersBySurface(kind, fmt.Sprintf("%s:%d", kind, tabID))
+	surfID := h.BrowserPanelSurfaceID(tabID)
+	h.CancelInspectPollersBySurface(kind, surfID)
+	poolSID := resolveBrowserSessionForPanelTab(h.deps.App, h.deps.PanelCtrl, h.browserCtrl, tabID)
+	if svc := h.Service(); svc != nil && svc.BrowserManager() != nil && poolSID != "" {
+		poolSID, _ = svc.BrowserManager().ResolveActor(poolSID, "", "")
+	}
+	h.forgetPrimarySurface(poolSID, surfID)
 	CleanupBrowserPanelTab(h.uiActiveSessionID(), h.deps.PanelCtrl, h.browserCtrl, h.Service(), kind, tabID)
 }
 
@@ -59,18 +65,162 @@ func (h *Host) NotifyBrowserPageMeta(sessionID, tabID string) {
 	}
 }
 
-// OpenBrowserPanel 打开或聚焦内置浏览器右侧面板并清除用户本轮抑制标记（须在 UI 主线程调用）。
+// OpenBrowserPanel 打开或聚焦当前会话最相关（优先当前激活或最近活跃）的内置浏览器面板/弹出窗并清除抑制标记（须在 UI 主线程调用）。
 func (h *Host) OpenBrowserPanel(sessionID string) {
+	h.OpenBrowserPanelForSurface(sessionID, "")
+}
+
+// OpenBrowserPanelForSurface 打开或聚焦指定浏览器表面 surfaceID 对应的面板标签或独立副窗；
+// 若未指明具体表面，则优先保留当前已激活或最近活跃的同会话浏览器窗口，避免多窗并存时跳回首个标签页（须在 UI 主线程调用）。
+func (h *Host) OpenBrowserPanelForSurface(sessionID, surfaceID string) {
 	if h == nil || !h.isPluginEnabled(webbrowser.PluginID) {
 		return
 	}
-	if svc := h.Service(); svc != nil {
-		poolSID, _ := svc.BrowserManager().ResolveActor(strings.TrimSpace(sessionID), "", "")
+	poolSID := strings.TrimSpace(sessionID)
+	if svc := h.Service(); svc != nil && svc.BrowserManager() != nil {
+		poolSID, _ = svc.BrowserManager().ResolveActor(poolSID, "", "")
 		h.browserCtrl.ClearUserDismissed(poolSID)
+	}
+	if tabID := parsePanelTabIDFromSurface(surfaceID); tabID > 0 && h.deps.FocusBrowserTab != nil {
+		if h.deps.FocusBrowserTab(tabID) {
+			h.rememberPrimarySurface(poolSID, h.BrowserPanelSurfaceID(tabID))
+			return
+		}
+	}
+	if tabID := h.findLiveBrowserTabIDForSession(poolSID); tabID > 0 && h.deps.FocusBrowserTab != nil {
+		if h.deps.FocusBrowserTab(tabID) {
+			h.rememberPrimarySurface(poolSID, h.BrowserPanelSurfaceID(tabID))
+			return
+		}
+	}
+	if _, ok := h.OpenNewBrowserPanel(poolSID); ok {
+		return
 	}
 	if h.deps.OpenPluginSlot != nil {
 		h.deps.OpenPluginSlot(webbrowser.PluginID, webbrowser.PanelSlotID)
 	}
+}
+
+// OpenNewBrowserPanel 在当前会话主窗口右侧面板显式新建一个独立浏览器面板实例（须在 UI 主线程调用）。
+func (h *Host) OpenNewBrowserPanel(sessionID string) (statewf.PanelTabRef, bool) {
+	if h == nil || !h.isPluginEnabled(webbrowser.PluginID) {
+		return statewf.PanelTabRef{}, false
+	}
+	sid := cmp.Or(strings.TrimSpace(sessionID), h.uiActiveSessionID())
+	poolSID := sid
+	if svc := h.Service(); svc != nil && svc.BrowserManager() != nil {
+		poolSID, _ = svc.BrowserManager().ResolveActor(sid, "", "")
+		h.browserCtrl.ClearUserDismissed(poolSID)
+	}
+	if h.deps.OpenBrowserTab != nil {
+		scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
+		if ref, ok := h.deps.OpenBrowserTab(scope, false); ok && ref.Valid() {
+			h.rememberPrimarySurface(poolSID, h.BrowserPanelSurfaceID(ref.ID))
+			return ref, true
+		}
+	}
+	if h.deps.OpenPluginSlot != nil {
+		h.deps.OpenPluginSlot(webbrowser.PluginID, webbrowser.PanelSlotID)
+	}
+	return statewf.PanelTabRef{}, false
+}
+
+// OpenNewBrowserPopoutWindow 直接新建一个独立浏览器实例并立即弹出为独立 OS 窗口并排展示（须在 UI 主线程调用）。
+func (h *Host) OpenNewBrowserPopoutWindow(sessionID string) {
+	if h == nil || !h.isPluginEnabled(webbrowser.PluginID) || h.deps.OpenBrowserTab == nil || h.deps.PopoutPanelTab == nil {
+		return
+	}
+	sid := cmp.Or(strings.TrimSpace(sessionID), h.uiActiveSessionID())
+	poolSID := sid
+	if svc := h.Service(); svc != nil && svc.BrowserManager() != nil {
+		poolSID, _ = svc.BrowserManager().ResolveActor(sid, "", "")
+		h.browserCtrl.ClearUserDismissed(poolSID)
+	}
+	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: poolSID}
+	ref, ok := h.deps.OpenBrowserTab(scope, true)
+	if !ok || !ref.Valid() {
+		return
+	}
+	h.deps.PopoutPanelTab(ref.ID)
+	h.rememberPrimarySurface(poolSID, h.BrowserPanelSurfaceID(ref.ID))
+}
+
+// MoveBrowserTabToNewWindow 将指定浏览器网页标签拆出并弹出为新的独立浏览器 OS 窗口（须在 UI 主线程调用）。
+// 若来源是主窗停靠面板且仅含这一张网页标签，则直接弹出原面板零拷贝移窗；否则新建独立表面迁移该单页后弹出。
+func (h *Host) MoveBrowserTabToNewWindow(sourcePanelTabID int, poolSID, tabID string) {
+	if h == nil || !h.isPluginEnabled(webbrowser.PluginID) || h.deps.PopoutPanelTab == nil {
+		return
+	}
+	svc := h.Service()
+	ctrl := h.deps.PanelCtrl
+	sid := cmp.Or(strings.TrimSpace(poolSID), h.uiActiveSessionID())
+	if svc != nil && svc.BrowserManager() != nil && sid != "" {
+		sid, _ = svc.BrowserManager().ResolveActor(sid, "", "")
+	}
+	baseKind := h.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	if ctrl != nil && sourcePanelTabID > 0 && !ctrl.HasPopoutTab(sourcePanelTabID) && svc != nil && svc.BrowserManager() != nil {
+		srcSurf := h.BrowserPanelSurfaceID(sourcePanelTabID)
+		if len(listBrowserTabsForPanelTab(ctrl, svc.BrowserManager(), sid, sourcePanelTabID, baseKind, srcSurf)) <= 1 {
+			h.deps.PopoutPanelTab(sourcePanelTabID)
+			return
+		}
+	}
+	if h.deps.OpenBrowserTab == nil || svc == nil || svc.BrowserManager() == nil || strings.TrimSpace(tabID) == "" {
+		return
+	}
+	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}
+	newRef, ok := h.deps.OpenBrowserTab(scope, true)
+	if !ok || !newRef.Valid() {
+		return
+	}
+	newSurf := h.BrowserPanelSurfaceID(newRef.ID)
+	if _, err := svc.BrowserManager().MoveTabToSurface(sid, tabID, h.WebLease(webbrowser.PluginID), newSurf, newRef.Key); err != nil {
+		if ctrl != nil {
+			ctrl.Close(newRef.ID, true)
+		}
+		return
+	}
+	h.deps.PopoutPanelTab(newRef.ID)
+	h.rememberPrimarySurface(sid, newSurf)
+	h.browserCtrl.NotifyLocal()
+	h.notifyPanel()
+}
+
+func (h *Host) findLiveBrowserTabIDForSession(poolSID string) int {
+	if h == nil || h.deps.PanelCtrl == nil {
+		return 0
+	}
+	ctrl := h.deps.PanelCtrl
+	kind := state.PanelTabKind(h.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID))
+	curActive := h.uiActiveSessionID()
+	mainIDs := ctrl.MainTabIDsByKind(kind)
+	if ctrl.IsPanelOpen() {
+		if act, ok := ctrl.ActiveTab(); ok && act.Kind == string(kind) &&
+			browserPanelTabMatchesPool(ctrl, h.browserCtrl, curActive, poolSID, act.ID) {
+			return act.ID
+		}
+	}
+	if v, ok := h.primarySurfaces.Load(poolSID); ok {
+		if candSurf, _ := v.(string); candSurf != "" {
+			if candID := parsePanelTabIDFromSurface(candSurf); candID > 0 &&
+				browserPanelTabMatchesPool(ctrl, h.browserCtrl, curActive, poolSID, candID) {
+				if slices.Contains(mainIDs, candID) || ctrl.HasPopoutTab(candID) {
+					return candID
+				}
+			}
+		}
+	}
+	for i := len(mainIDs) - 1; i >= 0; i-- {
+		if browserPanelTabMatchesPool(ctrl, h.browserCtrl, curActive, poolSID, mainIDs[i]) {
+			return mainIDs[i]
+		}
+	}
+	for _, id := range ctrl.VisibleTabIDsByKind(kind) {
+		if ctrl.HasPopoutTab(id) && browserPanelTabMatchesPool(ctrl, h.browserCtrl, curActive, poolSID, id) {
+			return id
+		}
+	}
+	return 0
 }
 
 // RevealBrowserPanelPolite 执行 Agent 非侵入式礼貌揭示（须在 UI 主线程调用）。
@@ -91,32 +241,52 @@ func (h *Host) RevealBrowserPanelPolite(sessionID string) {
 	)
 }
 
-// StartBrowserNewBlankTab 打开浏览器面板并派发新建空白起始页事件（须在 UI 主线程调用）。
-func (h *Host) StartBrowserNewBlankTab(poolSID string) {
+// StartBrowserNewBlankTab 打开目标浏览器窗口并定向派发新建空白起始页事件（须在 UI 主线程调用）。
+func (h *Host) StartBrowserNewBlankTab(poolSID, surfaceID string) {
 	if h == nil {
 		return
 	}
-	h.OpenBrowserPanel(poolSID)
-	h.DispatchWebHostNativeEvent(webbrowser.PluginID, poolSID, webbrowser.PanelSlotID, "web_surface.updated", map[string]any{
+	targetSurf := strings.TrimSpace(surfaceID)
+	if targetSurf == "" {
+		h.OpenBrowserPanel(poolSID)
+		targetSurf = h.resolveBrowserSurface(webbrowser.PluginID, poolSID, "")
+	}
+	h.DispatchWebHostNativeEventToSurface(webbrowser.PluginID, poolSID, targetSurf, webbrowser.PanelSlotID, "web_surface.updated", map[string]any{
 		"sessionId":        poolSID,
 		"startNewBlankTab": true,
 	})
 }
 
-// OpenBrowserOmnibox 展开浏览器面板并在挂载提交后向插件发起 omnibox 导航动作（须在 UI 主线程调用）。
+// OpenBrowserOmnibox 响应开始页或外部搜索/网址导航：当前停在「开始」页时原地新建独立浏览器实例，
+// 否则复用当前会话已有浏览器表面并在挂载提交后发起 omnibox 导航（须在 UI 主线程调用）。
 func (h *Host) OpenBrowserOmnibox(sessionID, cwd, raw string) {
 	if h == nil || h.pluginUIMgrRef() == nil || !h.isPluginEnabled(webbrowser.PluginID) {
 		return
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), h.uiActiveSessionID())
-	h.OpenBrowserPanel(sid)
+	onStartTab := false
+	if h.deps.PanelCtrl != nil {
+		if act, ok := h.deps.PanelCtrl.ActiveTab(); ok && act.Kind == string(state.PanelStart) {
+			onStartTab = true
+		}
+	}
+	var targetSurf string
+	if onStartTab {
+		if ref, ok := h.OpenNewBrowserPanel(sid); ok && ref.Valid() {
+			targetSurf = h.BrowserPanelSurfaceID(ref.ID)
+		}
+	}
+	if targetSurf == "" {
+		h.OpenBrowserPanel(sid)
+		targetSurf = h.resolveBrowserSurface(webbrowser.PluginID, sid, "")
+	}
 	params := map[string]string{"newTab": "true"}
 	if cleanCWD := strings.TrimSpace(cwd); cleanCWD != "" {
 		params["cwd"] = cleanCWD
 	}
 	h.DispatchWebSurfaceActionAsync(
 		webbrowser.PluginID,
-		h.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID),
+		targetSurf,
 		sid,
 		pluginapi.WebSurfaceActionRequest{
 			ActionID: "omnibox",
@@ -172,10 +342,25 @@ func CleanupBrowserPanelTab(
 	if svc != nil && svc.BrowserManager() != nil && sid != "" {
 		mgr := svc.BrowserManager()
 		poolSID, _ := mgr.ResolveActor(sid, "", "")
-		bctrl.MarkUserDismissed(poolSID)
-		if !hasOtherLiveBrowserPanel(activeSID, ctrl, bctrl, panelKind, poolSID, tabID) {
+		surfID := ""
+		if tabID > 0 && panelKind != "" {
+			surfID = fmt.Sprintf("%s:%d", panelKind, tabID)
+		}
+		otherLive := hasOtherLiveBrowserPanel(activeSID, ctrl, bctrl, panelKind, poolSID, tabID)
+		if surfID != "" {
+			mgr.SetSurfaceVisible(poolSID, surfID, false)
+		}
+		if !otherLive {
+			bctrl.MarkUserDismissed(poolSID)
+		}
+		if otherLive && surfID != "" {
+			// 多窗口并存时仅关闭被关窗口自身归属的标签，绝不干扰其他仍在运行的浏览器窗口。
+			mgr.CloseSurfaceTabs(poolSID, surfID)
+		} else if surfID != "" {
+			// 单窗关闭时仅静音并卸载该窗句柄（保留休眠标签供下次打开恢复），并释放已销毁面板的旧归属避免重开后无法认领。
 			mgr.SilenceSessionMedia(poolSID)
 			mgr.UnloadSessionHandles(poolSID)
+			mgr.ReleaseSurfaceOwnership(poolSID, surfID)
 		}
 	}
 	bctrl.NotifyLocal()
@@ -327,22 +512,36 @@ func ShouldNotifyBrowserPanelMeta(
 	tid := strings.TrimSpace(tabID)
 	var poolSID string
 	var activeTitle string
+	var titleScopeKey string
 	if svc != nil && svc.BrowserManager() != nil {
 		if sid != "" {
 			poolSID, _ = svc.BrowserManager().ResolveActor(sid, "", "")
-			tabs := svc.BrowserManager().ListTabs(poolSID)
+			titleScopeKey = poolSID
 			if tid != "" {
+				info, ok := svc.BrowserManager().TabInfoByID(poolSID, tid)
+				if !ok {
+					return false
+				}
+				var tabs []deskweb.TabInfo
+				if info.SurfaceID != "" {
+					tabs = svc.BrowserManager().ListTabsForSurface(poolSID, info.SurfaceID)
+					titleScopeKey = info.SurfaceID
+				} else {
+					tabs = svc.BrowserManager().ListTabs(poolSID)
+				}
 				isActive := slices.ContainsFunc(tabs, func(t deskweb.TabInfo) bool {
 					return t.ID == tid && t.ActiveForUser
 				})
 				if !isActive {
 					return false
 				}
-			}
-			for _, t := range tabs {
-				if t.ActiveForUser {
-					activeTitle = strings.TrimSpace(t.Title)
-					break
+				activeTitle = strings.TrimSpace(info.Title)
+			} else {
+				for _, t := range svc.BrowserManager().ListTabs(poolSID) {
+					if t.ActiveForUser {
+						activeTitle = strings.TrimSpace(t.Title)
+						break
+					}
 				}
 			}
 		} else if tid != "" {
@@ -374,7 +573,7 @@ func ShouldNotifyBrowserPanelMeta(
 			return false
 		}
 	}
-	if tid != "" && bctrl != nil && !bctrl.ShouldNotifyPanelTitleChanged(poolSID, activeTitle) {
+	if tid != "" && bctrl != nil && !bctrl.ShouldNotifyPanelTitleChanged(cmp.Or(titleScopeKey, poolSID), activeTitle) {
 		return false
 	}
 	return true

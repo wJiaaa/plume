@@ -202,7 +202,21 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 	}
 }
 
-// togglePanelKindShortcut 响应面板专属快捷键（⌃` / ⌘P / ⇧⌘R）：
+// RevealOrFocusTab 展开并选中指定停靠标签，若已弹出独立副窗则直接聚焦该副窗；不存在时返回 false。
+func (c *Controller) RevealOrFocusTab(tabID int) bool {
+	if c == nil || tabID <= 0 {
+		return false
+	}
+	if c.detached[tabID] != nil {
+		if c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
+			return c.host.FocusPopoutWindowByTabID(tabID)
+		}
+		return false
+	}
+	return c.openAndSelectTab(tabID, true)
+}
+
+// togglePanelKindShortcut 响应面板专属快捷键（⌃` / ⌘P / ⇧⌘R / ⌘⇧B）：
 // 面板区正打开且当前就在该面板时收起面板区，否则打开或切到对应面板。
 func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 	c.CloseAddMenu()
@@ -241,6 +255,23 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 		c.addTerminalTab()
 	default:
 		if !isBuiltinPanelKind(kind) {
+			if kind == state.PanelTabKind("ext:plume.browser:browser-panel") {
+				layout := c.ensureHydratedLayout(c.activeScope)
+				for i := len(layout.Tabs) - 1; i >= 0; i-- {
+					if layout.Tabs[i].Kind == string(kind) {
+						c.openAndSelectTab(layout.Tabs[i].ID, true)
+						return
+					}
+				}
+				for _, id := range c.sortedDetachedIDs() {
+					dt := c.detached[id]
+					if dt != nil && dt.Ref.Kind == string(kind) && dt.OriginOwner.SessionID == c.activeScope.SessionID {
+						if c.host != nil && c.host.FocusPopoutWindowByTabID != nil && c.host.FocusPopoutWindowByTabID(id) {
+							return
+						}
+					}
+				}
+			}
 			c.launchPluginPanelKind(kind)
 		}
 	}

@@ -3,7 +3,6 @@ package shell
 
 import (
 	"runtime"
-	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -622,13 +621,7 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 		return turnhost.SubagentPanelTabMeta(&a.App, a.panelCtrl, a.panels.subagentTabs, tabID, m), true
 	}
 	if a.web != nil && kind == a.web.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID) && a.actions.IsPluginEnabled(webbrowser.PluginID) {
-		meta := a.web.BrowserPanelTabMeta(tabID, m)
-		if len(meta.InlineTabs) == 0 && a.extUI != nil {
-			if extMeta, ok := a.extUI.PanelTabMeta(tabID, kind, m); ok && strings.TrimSpace(extMeta.Title) != "" {
-				meta.Title = strings.TrimSpace(extMeta.Title)
-			}
-		}
-		return meta, true
+		return a.web.BrowserPanelTabMeta(tabID, m), true
 	}
 	if a.extUI != nil {
 		return a.extUI.PanelTabMeta(tabID, kind, m)

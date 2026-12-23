@@ -4,6 +4,7 @@ package browser
 
 import (
 	"encoding/json"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -62,6 +63,7 @@ type browserPanelState struct {
 	focusRev    *ui.Signal[uint64]
 
 	addrDraftSig *ui.Signal[string]
+	addrDirtySig *ui.Signal[bool]
 	vpCustomWSig *ui.Signal[string]
 	vpCustomHSig *ui.Signal[string]
 	authUserSig  *ui.Signal[string]
@@ -124,6 +126,7 @@ func newBrowserPanelState(v pluginsurface.View, deps Deps, ctx *ui.Context, r ui
 		overlayRev:    ui.NewSignal[uint64](0),
 		focusRev:      ui.NewSignal[uint64](0),
 		addrDraftSig:  ui.NewSignal(""),
+		addrDirtySig:  ui.NewSignal(false),
 		vpCustomWSig:  ui.NewSignal("1280"),
 		vpCustomHSig:  ui.NewSignal("800"),
 		authUserSig:   ui.NewSignal(""),
@@ -233,6 +236,25 @@ func (st *browserPanelState) isFocused() bool {
 		return st.deps.Focused()
 	}
 	return !st.surfaceState.Blurred
+}
+
+func (st *browserPanelState) setAddrDirty(dirty bool) {
+	if st == nil {
+		return
+	}
+	st.addrDirty = dirty
+	if !st.disposed && st.addrDirtySig != nil && st.addrDirtySig.Peek() != dirty {
+		st.addrDirtySig.Set(dirty)
+	}
+}
+
+func (st *browserPanelState) blurAddrInput() {
+	if st == nil || st.disposed || st.ctx == nil {
+		return
+	}
+	if st.addrEl != nil && st.addrEl.Valid() && ui.Untrack(st.addrEl.Focused) {
+		st.ctx.Blur()
+	}
 }
 
 func (st *browserPanelState) isAddrEditing() bool {
@@ -492,12 +514,59 @@ func (st *browserPanelState) syncAddrFromState(force bool) {
 	if force || active.ID != st.lastSyncedTabID || active.URL != st.lastSyncedURL {
 		st.lastSyncedTabID = active.ID
 		st.lastSyncedURL = active.URL
-		st.addrDirty = false
-		st.awaitingNavSync = false
+		st.setAddrDirty(false)
+		if force || !active.Loading {
+			st.awaitingNavSync = false
+		}
 		if st.addrDraftSig.Peek() != active.URL {
 			st.addrDraftSig.Set(active.URL)
 		}
+	} else if !active.Loading && st.awaitingNavSync {
+		st.awaitingNavSync = false
 	}
+}
+
+// panelCanonicalHistoryKey 将 HTTP(S) URL 归一化为稳定去重键（忽略大小写、默认端口与根路径尾斜杠差异）。
+func panelCanonicalHistoryKey(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(trimmed, "/"))
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	hostPort := host
+	if port != "" {
+		hostPort += ":" + port
+	}
+	p := u.EscapedPath()
+	if p == "" || p == "/" {
+		p = ""
+	}
+	out := scheme + "://" + hostPort + p
+	if u.RawQuery != "" {
+		out += "?" + u.RawQuery
+	}
+	return out
+}
+
+func isBareURLTitle(title, rawURL string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return true
+	}
+	low := strings.ToLower(t)
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		return true
+	}
+	return panelCanonicalHistoryKey(t) == panelCanonicalHistoryKey(rawURL)
 }
 
 func (st *browserPanelState) recordHistory(title, rawURL string) {
@@ -505,13 +574,18 @@ func (st *browserPanelState) recordHistory(title, rawURL string) {
 	if u == "" || u == "about:blank" {
 		return
 	}
+	canon := panelCanonicalHistoryKey(u)
 	t := strings.TrimSpace(title)
 	if t == "" {
 		t = u
 	}
 	for i := range st.history {
-		if strings.EqualFold(st.history[i].URL, u) {
-			st.history[i].Title = t
+		if panelCanonicalHistoryKey(st.history[i].URL) == canon {
+			// 保留已解析出的真实网页标题，不被加载初期的裸 URL 占位标题覆盖。
+			if !isBareURLTitle(t, u) || isBareURLTitle(st.history[i].Title, st.history[i].URL) {
+				st.history[i].Title = t
+			}
+			st.history[i].URL = u
 			if i > 0 {
 				item := st.history[i]
 				copy(st.history[1:i+1], st.history[0:i])
@@ -532,11 +606,17 @@ func (st *browserPanelState) matchHistory(query string, limit int, excludeURLs m
 	}
 	q := strings.ToLower(strings.TrimSpace(query))
 	out := make([]panelHistoryEntry, 0, min(limit, len(st.history)))
+	seen := make(map[string]bool, len(excludeURLs)+limit)
+	for k := range excludeURLs {
+		seen[k] = true
+	}
 	for _, h := range st.history {
-		if excludeURLs[strings.ToLower(h.URL)] {
+		ck := panelCanonicalHistoryKey(h.URL)
+		if seen[ck] || seen[strings.ToLower(h.URL)] {
 			continue
 		}
 		if q == "" || strings.Contains(strings.ToLower(h.Title), q) || strings.Contains(strings.ToLower(h.URL), q) {
+			seen[ck] = true
 			out = append(out, h)
 			if len(out) >= limit {
 				break
@@ -551,7 +631,7 @@ func (st *browserPanelState) startNewBlankTab() {
 		return
 	}
 	st.pendingNewTab = true
-	st.addrDirty = true
+	st.setAddrDirty(true)
 	st.addrFocused = true
 	st.setUserPinned(true)
 	if st.addrDraftSig.Peek() != "" {

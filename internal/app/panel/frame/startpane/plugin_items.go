@@ -20,6 +20,7 @@ func mergePluginStartPaneItems(
 	a *state.App,
 	sections []SectionSnapshot,
 	sid, cwd, scratchRoot string,
+	hasLiveBrowserLinks bool,
 	cb CollectCallbacks,
 ) []SectionSnapshot {
 	entries := collectStartPaneEntries(a, sid, cb)
@@ -41,7 +42,7 @@ func mergePluginStartPaneItems(
 		if !ok {
 			continue
 		}
-		if isDuplicateMergedStartPaneEntry(entry, secID, sid, subSeen, sideSeen, hasHostSideItems) {
+		if isDuplicateMergedStartPaneEntry(entry, secID, sid, subSeen, sideSeen, hasHostSideItems, hasLiveBrowserLinks) {
 			continue
 		}
 		item := buildPluginStartPaneSectionItem(a, entry, secID, sid, cwd, scratchRoot, cb)
@@ -93,9 +94,14 @@ func isDuplicateMergedStartPaneEntry(
 	secID SectionID,
 	currentSID string,
 	subSeen, sideSeen map[string]struct{},
-	hasHostSideItems bool,
+	hasHostSideItems, hasLiveBrowserLinks bool,
 ) bool {
 	switch secID {
+	case SectionLinks:
+		// 宿主已直连 BrowserManager 采集实时浏览器标签时，跳过内置插件粗粒度汇总卡，避免关闭标签后计数滞后或点击误开空窗。
+		if hasLiveBrowserLinks && entry.Owner == "plume.browser" && strings.HasPrefix(strings.TrimSpace(entry.ID), "browser-links-") {
+			return true
+		}
 	case SectionSubagents:
 		cands := subagentEntryDedupTokens(entry, currentSID)
 		for _, tok := range cands {

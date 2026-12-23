@@ -141,14 +141,29 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 		if st.disposed || !st.isFocused() || st.isLocked() {
 			return
 		}
+		if st.deps.OnNewTab != nil && st.deps.OnNewTab() {
+			return
+		}
 		st.startNewBlankTab()
+	}
+	onNewWindowShortcut := func() {
+		if st.disposed || !st.isFocused() || st.deps.OnNewWindow == nil {
+			return
+		}
+		st.deps.OnNewWindow()
 	}
 	if v.Shown != nil {
 		ui.Show(v.Shown.Get, func() {
 			ui.Shortcut(mod, ui.KeyT, onNewTabShortcut)
+			if st.deps.OnNewWindow != nil {
+				ui.Shortcut(mod|ui.Shift, ui.KeyN, onNewWindowShortcut)
+			}
 		})
 	} else {
 		ui.Shortcut(mod, ui.KeyT, onNewTabShortcut)
+		if st.deps.OnNewWindow != nil {
+			ui.Shortcut(mod|ui.Shift, ui.KeyN, onNewWindowShortcut)
+		}
 	}
 
 	// 元素检视激活且视口/更多弹层未打开时，由 ui.Show 门控的 Esc 快捷键负责退出检视模式。
@@ -220,14 +235,13 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 
 	activeTabIDMemo := ui.NewMemo(func() string {
 		snap := stateMemo.Get()
-		if snap.activeTab == nil {
+		if snap.activeTab == nil || snap.crashed || snap.loadErr != "" {
 			return ""
 		}
 		return snap.activeTab.ID
 	})
 	stackSuppressedMemo := ui.NewMemo(func() bool {
-		snap := stateMemo.Get()
-		return !panelReadShown(v) || snap.activeTab == nil || snap.crashed || snap.loadErr != ""
+		return !panelReadShown(v)
 	})
 
 	ui.Column().Key(st.kp).Style(

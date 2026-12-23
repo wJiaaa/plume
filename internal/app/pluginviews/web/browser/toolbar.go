@@ -90,8 +90,9 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 
 	// 当前激活标签切换或页面发生导航时，只要用户未在地址栏聚焦编辑，就自动同步最新 URL 防旧址滞留。
 	type addrSyncKey struct {
-		tabID string
-		url   string
+		tabID   string
+		url     string
+		loading bool
 	}
 	firstAddrSync := true
 	ui.Watch(func() addrSyncKey {
@@ -100,7 +101,7 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 		if snap.activeTab != nil {
 			tid = snap.activeTab.ID
 		}
-		return addrSyncKey{tabID: tid, url: snap.curURL}
+		return addrSyncKey{tabID: tid, url: snap.curURL, loading: snap.loading}
 	}, func(next, prev addrSyncKey) {
 		if firstAddrSync {
 			firstAddrSync = false
@@ -108,7 +109,7 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 		}
 		tabChanged := next.tabID != prev.tabID
 		if tabChanged && !st.pendingNewTab {
-			st.addrDirty = false
+			st.setAddrDirty(false)
 			st.awaitingNavSync = false
 		}
 		focused := st.addrEl != nil && st.addrEl.Valid() && ui.Untrack(st.addrEl.Focused)
@@ -117,10 +118,14 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 		if (!focused || allowNavSync) && !st.addrDirty && !st.pendingNewTab && next.url != "" {
 			st.lastSyncedTabID = next.tabID
 			st.lastSyncedURL = next.url
-			st.awaitingNavSync = false
+			if !next.loading {
+				st.awaitingNavSync = false
+			}
 			if st.addrDraftSig.Peek() != next.url {
 				st.addrDraftSig.Set(next.url)
 			}
+		} else if !next.loading && st.awaitingNavSync {
+			st.awaitingNavSync = false
 		}
 	})
 
@@ -138,7 +143,7 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 			return
 		}
 		if cur != "" {
-			st.addrDirty = false
+			st.setAddrDirty(false)
 			st.pendingNewTab = false
 			st.lastSyncedURL = cur
 			if st.addrDraftSig.Peek() != cur {
@@ -435,7 +440,7 @@ func (st *browserPanelState) buildChromeOmnibox(
 				Placeholder(locales.BrowserAddressPlaceholder).
 				OnChange(func() {
 					if !lockedMemo.Peek() {
-						st.addrDirty = true
+						st.setAddrDirty(true)
 						st.awaitingNavSync = false
 					}
 				}).
@@ -445,6 +450,17 @@ func (st *browserPanelState) buildChromeOmnibox(
 					}
 					if k.Key == ui.KeyEnter {
 						st.navigateFromOmnibox(st.addrDraftSig.Peek(), st.consumePendingNewTab())
+						return true
+					}
+					if k.Key == ui.KeyEscape {
+						curURL := stateMemo.Peek().curURL
+						st.pendingNewTab = false
+						st.setAddrDirty(false)
+						st.awaitingNavSync = false
+						if curURL != "" && st.addrDraftSig.Peek() != curURL {
+							st.addrDraftSig.Set(curURL)
+						}
+						st.blurAddrInput()
 						return true
 					}
 					return false

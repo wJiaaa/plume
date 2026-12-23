@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"fmt"
 	"image/png"
 	"slices"
 	"strings"
@@ -77,6 +78,9 @@ type Deps struct {
 	OpenURL             func(rawURL, sessionID string, forceExternal bool) error
 	OpenSettings        func(sec state.SettingsSectionID)
 	OpenPluginSlot      func(pluginID, slotID string)
+	OpenBrowserTab      func(scope statewf.PanelOwnerKey, background bool) (statewf.PanelTabRef, bool)
+	FocusBrowserTab     func(tabID int) bool
+	PopoutPanelTab      func(tabID int)
 	OpenBackgroundTab   func(kind state.PanelTabKind, title string, icon *ui.SVG, scope statewf.PanelOwnerKey)
 
 	SendSessionMessage func(v *state.SessionView, text string, delivery commands.Delivery) bool
@@ -89,13 +93,14 @@ type Deps struct {
 // Host 统一承载浏览器与交互网页预览宿主能力（webhost.WebHost）、面板控制器与检视轮询生命周期。
 // 内部全部跨线程状态使用 atomic 与纯 string 键 sync.Map，严禁持有互斥锁。
 type Host struct {
-	deps           Deps
-	svc            atomic.Pointer[deskweb.Service]
-	pluginUIMgr    atomic.Pointer[pluginui.Manager]
-	closing        atomic.Bool
-	browserCtrl    *BrowserPanelController
-	inspectCancels sync.Map // sessionID(string) -> *webInspectPollerEntry
-	detachRuntime  atomic.Pointer[func()]
+	deps            Deps
+	svc             atomic.Pointer[deskweb.Service]
+	pluginUIMgr     atomic.Pointer[pluginui.Manager]
+	closing         atomic.Bool
+	browserCtrl     *BrowserPanelController
+	inspectCancels  sync.Map // sessionID(string) -> *webInspectPollerEntry
+	primarySurfaces sync.Map // poolSessionID(string) -> concrete browser surfaceID(string)
+	detachRuntime   atomic.Pointer[func()]
 }
 
 var _ webhost.WebHost = (*Host)(nil)
@@ -374,6 +379,81 @@ func (h *Host) PanelSurfaceID(pluginID, defaultSlotID string) string {
 		}
 	}
 	return "ext:" + pid + ":" + slotID
+}
+
+// BrowserPanelSurfaceID 返回指定面板标签 ID 对应的多实例浏览器表面标识（ext:<pid>:<slot>:<tabID>）。
+func (h *Host) BrowserPanelSurfaceID(tabID int) string {
+	base := h.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	if tabID > 0 {
+		return fmt.Sprintf("%s:%d", base, tabID)
+	}
+	return base
+}
+
+func (h *Host) rememberPrimarySurface(poolSID, surfaceID string) {
+	if h == nil {
+		return
+	}
+	sid := strings.TrimSpace(poolSID)
+	surf := strings.TrimSpace(surfaceID)
+	if surf == "" {
+		return
+	}
+	h.primarySurfaces.Store(sid, surf)
+}
+
+func (h *Host) forgetPrimarySurface(poolSID, surfaceID string) {
+	if h == nil {
+		return
+	}
+	sid := strings.TrimSpace(poolSID)
+	surf := strings.TrimSpace(surfaceID)
+	if surf == "" {
+		return
+	}
+	h.primarySurfaces.CompareAndDelete(sid, surf)
+}
+
+// resolveBrowserSurface 为来自插件或 Agent 的浏览器操作解析目标窗口表面 ID：
+// 显式多实例表面原样保留；未指明具体窗口时优先复用当前会话最近活跃/停靠的已挂载浏览器表面。
+func (h *Host) resolveBrowserSurface(pluginID, poolSID, reqSurfaceID string) string {
+	pid := cmp.Or(strings.TrimSpace(pluginID), webbrowser.PluginID)
+	base := h.PanelSurfaceID(pid, webbrowser.PanelSlotID)
+	want := strings.TrimSpace(reqSurfaceID)
+	if strings.HasPrefix(want, base+":") {
+		return want
+	}
+	sid := strings.TrimSpace(poolSID)
+	var mounted []pluginui.NativeSurfaceSnapshot
+	if uiMgr := h.pluginUIMgrRef(); uiMgr != nil {
+		mounted = uiMgr.ActiveNativeSurfaces(pid)
+	}
+	if v, ok := h.primarySurfaces.Load(sid); ok {
+		if cand, _ := v.(string); strings.HasPrefix(cand, base+":") {
+			if len(mounted) == 0 || slices.ContainsFunc(mounted, func(s pluginui.NativeSurfaceSnapshot) bool {
+				return s.SurfaceID == cand
+			}) {
+				return cand
+			}
+		}
+	}
+	var fallback string
+	for _, s := range mounted {
+		if s.SlotID != webbrowser.PanelSlotID || !strings.HasPrefix(s.SurfaceID, base+":") {
+			continue
+		}
+		surfSID := cmp.Or(strings.TrimSpace(s.SessionID), strings.TrimSpace(s.OwnerSessionID))
+		if sid != "" && surfSID != "" && surfSID != sid {
+			continue
+		}
+		if fallback == "" {
+			fallback = s.SurfaceID
+		}
+	}
+	if fallback != "" {
+		return fallback
+	}
+	return base
 }
 
 func (h *Host) savePNGMedia(ctx context.Context, sessionID string, raw []byte) (string, int, int, error) {

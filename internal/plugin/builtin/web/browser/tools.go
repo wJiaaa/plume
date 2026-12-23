@@ -358,7 +358,7 @@ func (p *browserPlugin) handleActTool(ctx context.Context, run pluginsdk.ToolRun
 	if resp.Page != nil {
 		p.updateSessionWall(sid, resp.Page.Wall)
 		if !isSingleRead {
-			p.afterTabsMutated(ctx, run.Host, sid, resp.Page.Tab.ID, false)
+			p.afterTabsMutated(ctx, run.Host, sid, resp.Page.Tab.SurfaceID, resp.Page.Tab.ID, false)
 		}
 		if in.Read || isSingleRead {
 			summary := fmt.Sprintf("已执行 %s 并读取页面", firstAction)

@@ -44,7 +44,7 @@ func (h *Host) BrowserOpen(
 	} else {
 		mgr.ApproveOrigin(poolSID, target.URL)
 	}
-	panelSurfID := h.PanelSurfaceID(lease.PluginID, webbrowser.PanelSlotID)
+	panelSurfID := h.resolveBrowserSurface(lease.PluginID, poolSID, req.SurfaceID)
 	if req.FromAgent {
 		h.StopBrowserInspectForAgent(mgr, poolSID)
 		mgr.MarkTurnUsingBrowser(poolSID)
@@ -269,6 +269,12 @@ func (h *Host) BrowserTabs(
 	mgr := svc.BrowserManager()
 	sid := h.activeSessionID(cmp.Or(req.SessionID, webhost.WebSessionIDFromContext(ctx)))
 	poolSID, actor := mgr.ResolveActor(sid, req.AgentID, req.AgentLabel)
+	baseKind := h.PanelSurfaceID(cmp.Or(lease.PluginID, webbrowser.PluginID), webbrowser.PanelSlotID)
+	reqSurf := strings.TrimSpace(req.SurfaceID)
+	filterSurf := ""
+	if strings.HasPrefix(reqSurf, baseKind+":") {
+		filterSurf = reqSurf
+	}
 	var closedID string
 	switch req.Op {
 	case "new":
@@ -281,7 +287,7 @@ func (h *Host) BrowserTabs(
 			return pluginapi.WebBrowserTabsResponse{}, MapWebHostErr(err)
 		}
 		mgr.ApproveOrigin(poolSID, target.URL)
-		panelSurfID := h.PanelSurfaceID(lease.PluginID, webbrowser.PanelSlotID)
+		panelSurfID := h.resolveBrowserSurface(lease.PluginID, poolSID, req.SurfaceID)
 		if _, _, err := mgr.OpenTabWithLease(ctx, ToDeskWebLease(lease), poolSID, panelSurfID, target, true, req.FromAgent); err != nil {
 			return pluginapi.WebBrowserTabsResponse{}, MapWebHostErr(err)
 		}
@@ -299,7 +305,12 @@ func (h *Host) BrowserTabs(
 		h.CancelInspectPoller(sid)
 		mgr.OnSessionDeleted(sid)
 	}
-	rawTabs := mgr.ListTabs(poolSID)
+	var rawTabs []deskweb.TabInfo
+	if filterSurf != "" {
+		rawTabs = mgr.ListTabsForSurface(poolSID, filterSurf)
+	} else {
+		rawTabs = mgr.ListTabs(poolSID)
+	}
 	tabs := make([]pluginapi.BrowserTabView, 0, len(rawTabs))
 	var active *pluginapi.BrowserTabView
 	for _, info := range rawTabs {
@@ -496,14 +507,15 @@ func (h *Host) BrowserLinkRoute(
 	} else {
 		svc.BrowserManager().ApproveOrigin(sid, target.URL)
 	}
-	panelSurfID := h.PanelSurfaceID(lease.PluginID, webbrowser.PanelSlotID)
+	panelSurfID := h.resolveBrowserSurface(lease.PluginID, sid, "")
 	info, handle, err := svc.BrowserManager().OpenTabWithLease(ctx, ToDeskWebLease(lease), sid, panelSurfID, target, true, false)
 	if err != nil {
 		return pluginapi.WebBrowserLinkRouteResponse{}, MapWebHostErr(err)
 	}
 	if h.deps.RT != nil {
 		// 因为 link.open 常在 UI 主线程同步触发，所以面板展开必须经异步 Dispatch 投递，严禁同步 CallUI 重入死锁。
-		h.deps.RT.Dispatch(func() { h.OpenBrowserPanel(sid) })
+		targetSurf := cmp.Or(info.SurfaceID, panelSurfID)
+		h.deps.RT.Dispatch(func() { h.OpenBrowserPanelForSurface(sid, targetSurf) })
 	}
 	tv := ToAPIBrowserTab(info, handle)
 	return pluginapi.WebBrowserLinkRouteResponse{

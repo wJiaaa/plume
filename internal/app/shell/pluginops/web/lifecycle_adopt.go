@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -29,6 +30,9 @@ func (h *Host) AdoptDraftPanel(newSID string) {
 	}
 	if h.deps.PanelCtrl != nil {
 		h.deps.PanelCtrl.AdoptDraft(newSID)
+	}
+	if v, ok := h.primarySurfaces.LoadAndDelete(""); ok && strings.TrimSpace(newSID) != "" {
+		h.primarySurfaces.Store(strings.TrimSpace(newSID), v)
 	}
 	MigrateDraftBrowserSession(h.notifyPanel, h.browserCtrl, h.Service(), "", newSID)
 }
@@ -75,6 +79,10 @@ func (h *Host) SyncSurfaceMount(v pluginsurface.View, isPanel bool) {
 		v.Popout,
 		newWV,
 	)
+	if v.PluginID == webbrowser.PluginID && isPanel {
+		sid := cmp.Or(strings.TrimSpace(v.SessionID), strings.TrimSpace(v.OwnerSessionID), h.uiActiveSessionID())
+		h.bindPanelSurfaceWindowKey(sid, v.SurfaceID, v.TabID, v.Popout)
+	}
 }
 
 // SyncPanelSurfaceMount 在面板弹出或回嵌迁移窗口时同步桌面 WebView 面板表面挂载序号与窗口工厂。
@@ -99,6 +107,51 @@ func (h *Host) SyncPanelSurfaceMount(
 		popout,
 		newWV,
 	)
+	if strings.TrimSpace(pluginID) == webbrowser.PluginID {
+		tabID := parsePanelTabIDFromSurface(surfaceID)
+		sid := resolveBrowserSessionForPanelTab(h.deps.App, h.deps.PanelCtrl, h.browserCtrl, tabID)
+		h.bindPanelSurfaceWindowKey(sid, surfaceID, tabID, popout)
+	}
+}
+
+func (h *Host) bindPanelSurfaceWindowKey(sessionID, surfaceID string, tabID int, popout bool) {
+	svc := h.Service()
+	if h == nil || svc == nil || svc.BrowserManager() == nil {
+		return
+	}
+	baseKind := h.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	surf := strings.TrimSpace(surfaceID)
+	if !strings.HasPrefix(surf, baseKind+":") {
+		return
+	}
+	poolSID := strings.TrimSpace(sessionID)
+	if poolSID != "" {
+		poolSID, _ = svc.BrowserManager().ResolveActor(poolSID, "", "")
+	}
+	windowKey := ""
+	if h.deps.PanelCtrl != nil && tabID > 0 {
+		if ref, ok := h.deps.PanelCtrl.TabByID(tabID); ok {
+			windowKey = strings.TrimSpace(ref.Key)
+			if poolSID == "" && strings.TrimSpace(ref.Owner.SessionID) != "" {
+				poolSID, _ = svc.BrowserManager().ResolveActor(ref.Owner.SessionID, "", "")
+			}
+		}
+	}
+	adopt := isPrimaryBrowserPanelTab(h.deps.PanelCtrl, tabID, baseKind)
+	svc.BrowserManager().BindSurfaceWindowKey(poolSID, surf, windowKey, adopt, popout)
+	h.rememberPrimarySurface(poolSID, surf)
+}
+
+func parsePanelTabIDFromSurface(surfaceID string) int {
+	idx := strings.LastIndexByte(strings.TrimSpace(surfaceID), ':')
+	if idx < 0 || idx >= len(surfaceID)-1 {
+		return 0
+	}
+	id, err := strconv.Atoi(strings.TrimSpace(surfaceID)[idx+1:])
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
 }
 
 // OnTurnStarted 在会话新一轮对话开始时释放残留 Agent 锁并清除本轮用户主动收起抑制态。

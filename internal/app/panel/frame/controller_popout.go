@@ -496,6 +496,9 @@ func (c *Controller) BindPopoutWebViewFactory(
 	}
 	if dt := c.detached[tabID]; dt != nil {
 		dt.NewWebView = newWV
+		if newWV != nil {
+			c.notifyMountSeq(tabID, dt.Ref.Kind, dt.Ref.Owner.WindowID, true, dt.MountSeq)
+		}
 	}
 	if c.host != nil && c.host.Preview != nil {
 		preview.ResetPopoutState(c.host.Preview, tabID, newWV)

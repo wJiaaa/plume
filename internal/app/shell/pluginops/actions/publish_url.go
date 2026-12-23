@@ -281,6 +281,10 @@ func (h *Host) OpenPluginSlot(pluginID, slotID string) {
 	if h == nil || slot == "" {
 		return
 	}
+	if h.deps.HandleBrowserOpenPanel != nil &&
+		h.deps.HandleBrowserOpenPanel(pluginID, slot, map[string]any{"sessionId": h.activeSessionIDOnUI()}, nil) {
+		return
+	}
 	if extUI := h.extUI(); extUI != nil {
 		nav := pluginui.StartPaneNavigator{
 			OpenRailPage: h.OpenRailPage,

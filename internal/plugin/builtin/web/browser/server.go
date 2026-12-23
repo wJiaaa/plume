@@ -33,13 +33,19 @@ const (
 )
 
 type surfaceMountState struct {
-	mountSeq   uint64
-	windowID   string
-	popout     bool
-	isPanel    bool
-	resourceID string
-	visible    bool
-	focused    bool
+	mountSeq    uint64
+	windowID    string
+	popout      bool
+	isPanel     bool
+	resourceID  string
+	activeTabID string
+	visible     bool
+	focused     bool
+}
+
+type panelTitleUpdate struct {
+	target string
+	title  string
 }
 
 type sessionState struct {
@@ -82,9 +88,8 @@ type browserPlugin struct {
 	settings        pluginapi.BrowserSettingsView
 	settingsLoaded  bool
 	approvalSeq     uint64
-	lastPanelTitle  string
-	hasPanelTitle   bool
-	titleCh         chan string
+	lastPanelTitles map[string]string
+	titleCh         chan panelTitleUpdate
 	scopes          approvalScopes // 批准共享域（见 approval_scope.go）
 
 	// pubMu 串行化单调递增 revision 与 ui.publish 发送，避免与 mu 嵌套持锁。
@@ -111,7 +116,8 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 		mountedPanels:   make(map[string]surfaceMountState),
 		mountedSettings: make(map[string]surfaceMountState),
 		settings:        defaultSettingsView(),
-		titleCh:         make(chan string, 1),
+		lastPanelTitles: make(map[string]string),
+		titleCh:         make(chan panelTitleUpdate, 4),
 		revs:            make(map[string]uint64),
 	}
 
@@ -272,6 +278,7 @@ func (p *browserPlugin) handleUIUnmount(ctx context.Context, body pluginapi.UIUn
 	p.mu.Lock()
 	if cur, exists := p.mountedPanels[surfaceID]; exists && (body.MountSeq == 0 || body.MountSeq >= cur.mountSeq) {
 		delete(p.mountedPanels, surfaceID)
+		delete(p.lastPanelTitles, surfaceID)
 	}
 	// 设置视图按精确 (surfaceID, mountSeq) 注销（mountSeq==0 兼容无序号调用），防迟到旧卸载误删新挂载。
 	if cur, exists := p.mountedSettings[surfaceID]; exists && (body.MountSeq == 0 || body.MountSeq == cur.mountSeq) {

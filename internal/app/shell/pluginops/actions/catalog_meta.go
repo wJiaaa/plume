@@ -459,6 +459,10 @@ func (h *Host) CollectStartPanePlugins(sessionID, _ string, m locales.Messages) 
 			})
 		}
 	}
+	if h.IsPluginEnabled("plume.browser") && h.deps.ListBrowserStartPaneLinks != nil {
+		snap.HasLiveBrowserLinks = true
+		snap.BrowserLinks = h.deps.ListBrowserStartPaneLinks(sid)
+	}
 	if extUI := h.extUI(); extUI != nil {
 		seen := map[string]struct{}{}
 		for _, spec := range extUI.RailPages(m) {

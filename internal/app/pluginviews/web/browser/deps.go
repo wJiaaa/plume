@@ -269,6 +269,10 @@ type Deps struct {
 	GrantPermission func(tabID string, reload bool)
 	// DenyPermission 拒绝指定标签页当前挂起的站点设备权限并记住本会话拒绝决定。
 	DenyPermission func(tabID string)
+	// OnNewTab 在停靠模式拦截 ⌘T / Ctrl+T 以新建独立浏览器面板标签；返回 true 表示已由宿主处理。
+	OnNewTab func() bool
+	// OnNewWindow 响应 ⌘⇧N / Ctrl+Shift+N 直接弹出新的独立浏览器窗口。
+	OnNewWindow func()
 	// StartPage 注入起始页持久化与资源回调；为 nil 时使用视图内置默认内存态。
 	StartPage *StartPageDeps
 }

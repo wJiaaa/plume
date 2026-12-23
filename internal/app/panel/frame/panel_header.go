@@ -305,6 +305,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 				},
 			})
 			tabCtxMenu := overlay.NewPointMenuController[int]()
+			inlineCtxMenu := overlay.NewPointMenuController[inlineTabCtxTarget]()
 			scroll.Children(func() {
 				inner := ui.Row().Key("panel-tabs-inner").Style(
 					s.Align(s.Center), s.Gap(2), s.NoShrink(true),
@@ -326,7 +327,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 							return len(ts) > 0 && ts[0].key == slotKey, len(ts) > 0 && ts[len(ts)-1].key == slotKey
 						}
 						if slotKey.inlineID != "" {
-							c.buildPanelInlineTabChip(ent.ref, slotKey.inlineID, inlineVer, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize)
+							c.buildPanelInlineTabChip(ent.ref, slotKey.inlineID, inlineVer, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize, inlineCtxMenu)
 							return
 						}
 						c.buildPanelTabChip(ent.ref, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize, tabCtxMenu)
@@ -344,6 +345,38 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 							terminal.OpenRenameDialog(c.app, c.host.Terminal, termTabID)
 						},
 					})
+				})
+			})
+			inlineCtxMenu.Host("panel-inline-tab-ctx", overlay.PopoverWidthCompact, func(target inlineTabCtxTarget, closeMenu func()) {
+				it, ok := c.lookupInlinePanelTab(target.ref, target.inlineID, locales.In(ui.Untrack(locales.ActiveLocale)))
+				if !ok {
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					if it.OnMoveToNewWindow != nil {
+						moveOut := it.OnMoveToNewWindow
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:   "panel-inline-move-new-window",
+							Icon:  icons.ExternalLink,
+							Title: locales.BrowserMoveTabToNewWindow(),
+							OnClick: func() {
+								closeMenu()
+								moveOut()
+							},
+						})
+					}
+					if it.Closable && it.OnClose != nil {
+						closeFn := it.OnClose
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:   "panel-inline-close",
+							Icon:  icons.Close,
+							Title: locales.BrowserCloseTab(),
+							OnClick: func() {
+								closeMenu()
+								closeFn()
+							},
+						})
+					}
 				})
 			})
 		})

@@ -88,6 +88,7 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 	panelCtrl := h.deps.PanelCtrl
 	app := h.deps.App
 	panelKind := h.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	surfID := strings.TrimSpace(v.SurfaceID)
 	resolvePoolSID := func() string {
 		sid := ""
 		if panelCtrl != nil && v.TabID > 0 {
@@ -107,9 +108,12 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 		}
 		return sid
 	}
+	initPoolSID := resolvePoolSID()
 	if bctrl != nil && v.TabID > 0 {
-		bctrl.BindPanelTabSession(v.TabID, resolvePoolSID())
+		bctrl.BindPanelTabSession(v.TabID, initPoolSID)
 	}
+	h.bindPanelSurfaceWindowKey(initPoolSID, surfID, v.TabID, v.Popout)
+	pinKey := func() string { return cmp.Or(surfID, resolvePoolSID()) }
 	notify := func(text string, isErr bool) {
 		tp := ""
 		if isErr {
@@ -122,13 +126,24 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 			app.Signals.Notify(kit.DomainSettings)
 		}
 	}
+	var onNewTab func() bool
+	if !v.Popout {
+		onNewTab = func() bool {
+			_, ok := h.OpenNewBrowserPanel(resolvePoolSID())
+			return ok
+		}
+	}
+	var onNewWindow func()
+	if h.deps.OpenBrowserTab != nil && h.deps.PopoutPanelTab != nil {
+		onNewWindow = func() { h.OpenNewBrowserPopoutWindow(resolvePoolSID()) }
+	}
 
 	return viewsbrowser.Deps{
 		InlineHeaderTabs: true,
 		WebViewAvailable: mygo.WebViewAvailable,
 		Focused:          h.hasAnyWindowFocused,
 		BuildViewportStack: func(stageSize ui.Reader[ui.Size], activeTabID ui.Reader[string], suppressed ui.Reader[bool]) {
-			BuildBrowserPersistentWebViewStack(theme.Reader(), svc, bctrl, resolvePoolSID, stageSize, activeTabID, suppressed)
+			BuildBrowserPersistentWebViewStack(theme.Reader(), svc, panelCtrl, bctrl, resolvePoolSID, surfID, v.Popout, stageSize, activeTabID, suppressed)
 		},
 		Favicon: func(tabID string) *ui.Bitmap {
 			if svc == nil {
@@ -157,12 +172,23 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 			}
 			poolSID := resolvePoolSID()
 			mgr := svc.BrowserManager()
+			if v.Popout && surfID != "" {
+				mgr.SetSurfaceVisible(poolSID, surfID, shown)
+			}
 			if shown {
-				mgr.RestoreSessionMediaMute(poolSID)
+				if surfID != "" {
+					h.rememberPrimarySurface(poolSID, surfID)
+					mgr.RestoreSurfaceMediaMute(poolSID, surfID)
+				} else {
+					mgr.RestoreSessionMediaMute(poolSID)
+				}
 				return
 			}
 			if bctrl != nil && panelCtrl != nil && !panelCtrl.IsPanelOpen() && len(mgr.ActiveAgentSessions(poolSID)) > 0 {
 				bctrl.MarkUserDismissed(poolSID)
+			}
+			if surfID != "" {
+				mgr.SilenceSurfaceMedia(poolSID, surfID)
 			}
 			activeSID := ""
 			if app != nil {
@@ -182,14 +208,14 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 			if svc == nil || svc.BrowserManager() == nil {
 				return nil
 			}
-			return sampleBrowserLocalSnapshot(svc.BrowserManager(), bctrl, resolvePoolSID())
+			return sampleBrowserLocalSnapshot(svc.BrowserManager(), bctrl, resolvePoolSID(), panelKind, surfID)
 		},
 		UserPinnedTab: func() bool {
-			return bctrl != nil && bctrl.IsUserPinnedTab(resolvePoolSID())
+			return bctrl != nil && bctrl.IsUserPinnedTab(pinKey())
 		},
 		SetUserPinnedTab: func(pinned bool) {
 			if bctrl != nil {
-				bctrl.SetUserPinnedTab(resolvePoolSID(), pinned)
+				bctrl.SetUserPinnedTab(pinKey(), pinned)
 			}
 		},
 		TrustCert: func(tabID string) {
@@ -240,7 +266,9 @@ func (h *Host) browserPanelDeps(v pluginsurface.View) viewsbrowser.Deps {
 				sp.DenyPendingPermission()
 			}
 		},
-		StartPage: NewBrowserStartPageDeps(svc, h.lifeCtx, notify, onSettings),
+		OnNewTab:    onNewTab,
+		OnNewWindow: onNewWindow,
+		StartPage:   NewBrowserStartPageDeps(svc, h.lifeCtx, notify, onSettings),
 	}
 }
 

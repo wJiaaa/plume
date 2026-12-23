@@ -101,7 +101,7 @@ func (p *browserPlugin) runBrowserCommand(
 		if err != nil {
 			return pluginapi.CommandExecResponse{}, err
 		}
-		p.afterTabsMutated(ctx, targetHost, sid, openResp.Tab.ID, true)
+		p.afterTabsMutated(ctx, targetHost, sid, openResp.Tab.SurfaceID, openResp.Tab.ID, true)
 		data, _ := json.Marshal(map[string]any{"tabId": openResp.Tab.ID, "url": openResp.Tab.URL})
 		return pluginapi.CommandExecResponse{
 			Handled: true,
@@ -293,20 +293,40 @@ func (p *browserPlugin) publishPanelEvent(
 	topic string,
 	payload any,
 ) error {
+	return p.publishSurfaceEvent(ctx, host, "", topic, payload)
+}
+
+func (p *browserPlugin) publishSurfaceEvent(
+	ctx context.Context,
+	host *pluginsdk.Host,
+	targetSurfaceID, topic string,
+	payload any,
+) error {
 	if host == nil || strings.TrimSpace(topic) == "" {
 		return nil
 	}
+	wantSurf := strings.TrimSpace(targetSurfaceID)
 	p.mu.Lock()
 	targets := make([]uiEventTarget, 0, len(p.mountedPanels)+len(p.mountedSettings)+1)
-	for sid, st := range p.mountedPanels {
-		targets = append(targets, uiEventTarget{
-			surfaceID: sid,
-			slotID:    PanelSlotID,
-			mountSeq:  st.mountSeq,
-		})
+	if wantSurf != "" {
+		if st, ok := p.mountedPanels[wantSurf]; ok {
+			targets = append(targets, uiEventTarget{
+				surfaceID: wantSurf,
+				slotID:    PanelSlotID,
+				mountSeq:  st.mountSeq,
+			})
+		}
+	} else {
+		for sid, st := range p.mountedPanels {
+			targets = append(targets, uiEventTarget{
+				surfaceID: sid,
+				slotID:    PanelSlotID,
+				mountSeq:  st.mountSeq,
+			})
+		}
 	}
 	hasPanelTarget := len(targets) > 0
-	if topic == eventSurfaceSettingsUpdated || topic == eventSurfaceBookmarksUpdated {
+	if wantSurf == "" && (topic == eventSurfaceSettingsUpdated || topic == eventSurfaceBookmarksUpdated) {
 		for sid, st := range p.mountedSettings {
 			targets = append(targets, uiEventTarget{
 				surfaceID: sid,
@@ -317,9 +337,10 @@ func (p *browserPlugin) publishPanelEvent(
 	}
 	p.mu.Unlock()
 	if !hasPanelTarget {
-		// 即使面板尚未挂载，也向默认 PanelSlotID 发送事件，确保宿主能响应自动展开或状态通知。
+		// 即使面板尚未挂载，也向目标或默认 PanelSlotID 发送事件，确保宿主能响应自动展开或状态通知。
+		fallbackSurf := firstNonEmpty(wantSurf, PanelSlotID)
 		targets = append(targets, uiEventTarget{
-			surfaceID: PanelSlotID,
+			surfaceID: fallbackSurf,
 			slotID:    PanelSlotID,
 		})
 	}
@@ -358,26 +379,56 @@ func (p *browserPlugin) publishPanelEvent(
 func (p *browserPlugin) afterTabsMutated(
 	ctx context.Context,
 	host *pluginsdk.Host,
-	sessionID, activeTabID string,
+	sessionID, surfaceID, activeTabID string,
 	revealPanel bool,
 ) {
 	if host == nil {
 		return
 	}
+	targetSurf := strings.TrimSpace(surfaceID)
+	concreteSurf := targetSurf != "" && targetSurf != PanelSlotID
 	tabsResp, err := host.WebBrowser().WithSession(sessionID).Tabs(ctx, pluginapi.WebBrowserTabsRequest{
 		SessionID: sessionID,
 		Op:        "list",
 	})
 	if err == nil {
+		if concreteSurf {
+			_ = p.syncSessionStartPaneItem(ctx, host, sessionID, tabsResp.Tabs)
+			surfTabs := filterTabsBySurface(tabsResp.Tabs, targetSurf)
+			p.recordSurfaceTabsAndPublish(ctx, host, sessionID, targetSurf, surfTabs, activeTabID, revealPanel)
+			return
+		}
 		p.recordSessionTabsAndPublish(ctx, host, sessionID, tabsResp.Tabs, activeTabID, revealPanel)
 		return
 	}
-	_ = p.publishPanelEvent(ctx, host, eventSurfaceUpdated, map[string]any{
+	payload := map[string]any{
 		"sessionId":   sessionID,
 		"activeTabId": activeTabID,
 		"revealPanel": revealPanel,
 		"refresh":     true,
-	})
+	}
+	if concreteSurf {
+		_ = p.publishSurfaceEvent(ctx, host, targetSurf, eventSurfaceUpdated, payload)
+		return
+	}
+	_ = p.publishPanelEvent(ctx, host, eventSurfaceUpdated, payload)
+}
+
+func filterTabsBySurface(tabs []pluginapi.BrowserTabView, surfaceID string) []pluginapi.BrowserTabView {
+	surf := strings.TrimSpace(surfaceID)
+	if surf == "" || len(tabs) == 0 {
+		return tabs
+	}
+	out := make([]pluginapi.BrowserTabView, 0, len(tabs))
+	for _, t := range tabs {
+		if strings.TrimSpace(t.SurfaceID) == surf {
+			out = append(out, t)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	return tabs
 }
 
 func (p *browserPlugin) recordSessionTabsAndPublish(
@@ -394,11 +445,43 @@ func (p *browserPlugin) recordSessionTabsAndPublish(
 		st.activeTabID = activeTabID
 	}
 	st.lastTabs = append([]pluginapi.BrowserTabView(nil), tabs...)
+	_, bareSlotMounted := p.mountedPanels[PanelSlotID]
 	p.mu.Unlock()
 
-	p.syncPanelTitle(ctx, host, resolveActiveTabTitle(tabs, activeTabID))
+	if bareSlotMounted {
+		p.syncPanelTitle(ctx, host, PanelSlotID, resolveActiveTabTitle(tabs, activeTabID))
+	}
 	_ = p.syncSessionStartPaneItem(ctx, host, sessionID, tabs)
 	_ = p.publishPanelEvent(ctx, host, eventSurfaceUpdated, map[string]any{
+		"sessionId":   sessionID,
+		"activeTabId": activeTabID,
+		"tabCount":    len(tabs),
+		"revealPanel": revealPanel,
+		"refresh":     true,
+	})
+}
+
+func (p *browserPlugin) recordSurfaceTabsAndPublish(
+	ctx context.Context,
+	host *pluginsdk.Host,
+	sessionID, surfaceID string,
+	tabs []pluginapi.BrowserTabView,
+	activeTabID string,
+	revealPanel bool,
+) {
+	p.mu.Lock()
+	st := p.getOrCreateSessionLocked(sessionID)
+	if activeTabID != "" {
+		st.activeTabID = activeTabID
+	}
+	if cur, ok := p.mountedPanels[surfaceID]; ok {
+		cur.activeTabID = activeTabID
+		p.mountedPanels[surfaceID] = cur
+	}
+	p.mu.Unlock()
+
+	p.syncPanelTitle(ctx, host, surfaceID, resolveActiveTabTitle(tabs, activeTabID))
+	_ = p.publishSurfaceEvent(ctx, host, surfaceID, eventSurfaceUpdated, map[string]any{
 		"sessionId":   sessionID,
 		"activeTabId": activeTabID,
 		"tabCount":    len(tabs),
@@ -433,7 +516,7 @@ func (p *browserPlugin) runPanelTitleLoop(ctx context.Context, host *pluginsdk.H
 		select {
 		case <-ctx.Done():
 			return
-		case clean := <-p.titleCh:
+		case upd := <-p.titleCh:
 			targetHost := p.resolveHost(host)
 			if targetHost == nil {
 				continue
@@ -442,33 +525,44 @@ func (p *browserPlugin) runPanelTitleLoop(ctx context.Context, host *pluginsdk.H
 			callCtx, cancel := context.WithTimeout(ctx, panelTitleSyncTimeout)
 			_ = targetHost.HostAction(callCtx, uischema.HostAction{
 				Kind:    uischema.HostActionSetTitle,
-				Target:  PanelSlotID,
-				Payload: map[string]any{"title": clean},
+				Target:  firstNonEmpty(upd.target, PanelSlotID),
+				Payload: map[string]any{"title": upd.title},
 			})
 			cancel()
 		}
 	}
 }
 
-func (p *browserPlugin) syncPanelTitle(_ context.Context, host *pluginsdk.Host, title string) {
+func (p *browserPlugin) syncPanelTitle(_ context.Context, host *pluginsdk.Host, surfaceID, title string) {
 	if p.resolveHost(host) == nil || p.titleCh == nil {
 		return
 	}
+	target := firstNonEmpty(surfaceID, PanelSlotID)
 	clean := sanitizeSingleLine(title, uischema.MaxLabelRunes)
 	p.mu.Lock()
-	if len(p.mountedPanels) == 0 || (p.hasPanelTitle && p.lastPanelTitle == clean) {
+	if len(p.mountedPanels) == 0 {
 		p.mu.Unlock()
 		return
 	}
-	p.hasPanelTitle = true
-	p.lastPanelTitle = clean
-	select {
-	case <-p.titleCh:
-	default:
+	if prev, ok := p.lastPanelTitles[target]; ok && prev == clean {
+		p.mu.Unlock()
+		return
 	}
+	if p.lastPanelTitles == nil {
+		p.lastPanelTitles = make(map[string]string)
+	}
+	p.lastPanelTitles[target] = clean
 	select {
-	case p.titleCh <- clean:
+	case p.titleCh <- panelTitleUpdate{target: target, title: clean}:
 	default:
+		select {
+		case <-p.titleCh:
+		default:
+		}
+		select {
+		case p.titleCh <- panelTitleUpdate{target: target, title: clean}:
+		default:
+		}
 	}
 	p.mu.Unlock()
 }

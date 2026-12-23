@@ -290,6 +290,10 @@ func (h *Host) handleCollabOpenPanelOnUI(pluginID, panelTarget string, payload, 
 		h.deps.HandleSideChatOpenPanel(pluginID, panelTarget, payload, res) {
 		return true, nil
 	}
+	if h.deps.HandleBrowserOpenPanel != nil &&
+		h.deps.HandleBrowserOpenPanel(pluginID, panelTarget, payload, res) {
+		return true, nil
+	}
 	if strings.EqualFold(panelTarget, "settings") {
 		if strings.EqualFold(strField("section"), "worktree") {
 			if h.deps.App != nil {

@@ -126,8 +126,9 @@ func (a *view) popoutPanelTab(tabID int) {
 	}
 	if a.app.Host.MainWindowBounds != nil {
 		if mb := a.app.Host.MainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
-			opts.X = mb.X + 72
-			opts.Y = mb.Y + 72
+			step := (len(a.host.panelWindows) % 6) * 32
+			opts.X = mb.X + 72 + step
+			opts.Y = mb.Y + 72 + step
 		}
 	}
 

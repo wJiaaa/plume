@@ -116,8 +116,10 @@ type StartPaneImageItem struct {
 
 // StartPaneLinkItem 描述开始页「链接」动态分区中的单条网页链接摘要。
 type StartPaneLinkItem struct {
-	Title string
-	URL   string
+	Title     string
+	URL       string
+	TabID     string
+	SurfaceID string
 }
 
 // StartPaneRailPageItem 描述开始页「插件 >」子菜单中的已启用扩展工作区页入口。
@@ -129,9 +131,10 @@ type StartPaneRailPageItem struct {
 
 // StartPanePluginSnapshot 汇总所有已启用内置/外部插件向右侧面板「开始」页贡献的只读快照。
 type StartPanePluginSnapshot struct {
-	Subagents        []StartPaneSubagentItem
-	PreviewArtifacts []StartPanePreviewItem
-	ImageArtifacts   []StartPaneImageItem
-	BrowserLinks     []StartPaneLinkItem
-	RailPages        []StartPaneRailPageItem
+	Subagents           []StartPaneSubagentItem
+	PreviewArtifacts    []StartPanePreviewItem
+	ImageArtifacts      []StartPaneImageItem
+	BrowserLinks        []StartPaneLinkItem
+	HasLiveBrowserLinks bool
+	RailPages           []StartPaneRailPageItem
 }

@@ -575,6 +575,16 @@ func postPreviewBridge(t *testing.T, snapID, msgType string, payload map[string]
 	return rr
 }
 
+func mountedBrowserPanelSurfID(h *harness) string {
+	kind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
+	if h != nil && h.app != nil && h.app.panelCtrl != nil && h.app.web != nil {
+		if ids := h.app.panelCtrl.MainTabIDsByKind(state.PanelTabKind(kind)); len(ids) > 0 {
+			return h.app.web.BrowserPanelSurfaceID(ids[len(ids)-1])
+		}
+	}
+	return kind
+}
+
 func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	drv := newE2EFakeWebDriver(t)
@@ -600,7 +610,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	waitSessionLoaded(t, h, sess.ID)
 	sid := sess.ID
 
-	browserPanelSurfID := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
+	browserPanelKind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
 	previewPanelSurfID := "ext:" + webpreview.PluginID + ":" + webpreview.PanelSlotID
 
 	// 1. 协议防火墙与外链路由：危险协议 100% 拦断且绝不进入 OpenExternal；
@@ -626,11 +636,12 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("默认内置浏览器路由失败: %v", err)
 	}
 	h.applyUntil("routeOpenURL 在 PanelOpen==false 时自动展开受控浏览器面板", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(browserPanelSurfID))
+		_, ok := h.findPanelTab(state.PanelTabKind(browserPanelKind))
 		return h.app.panelCtrl.IsPanelOpen() &&
 			ok &&
 			len(svc.BrowserManager().ListTabs(sid)) >= 1
 	})
+	browserPanelSurfID := mountedBrowserPanelSurfID(h)
 
 	// 非活跃分屏会话 sid2 配置独立 CWD 与本地 .html，验证 routeOpenURL 透传 sid2 且按 sid2 CWD 解析，不污染当前活跃会话 sid。
 	cwd2 := t.TempDir()
@@ -669,7 +680,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	}
 	h.app.web.OpenBrowserOmnibox(sid, h.app.DataDir, "https://origin-a.test/home")
 	h.applyUntil("Omnibox 展开受控浏览器面板并完成导航", func() bool {
-		_, ok := h.findPanelTab(state.PanelTabKind(browserPanelSurfID))
+		_, ok := h.findPanelTab(state.PanelTabKind(browserPanelKind))
 		if !h.app.panelCtrl.IsPanelOpen() || !ok {
 			return false
 		}
@@ -765,8 +776,8 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatal("应解析到活跃受控浏览器句柄")
 	}
 	activeFake := activeRaw.(*e2eFakeBrowserPage)
-	if activeFake.binding.SurfaceID != browserPanelSurfID {
-		t.Fatalf("受控浏览器标签 SurfaceID 必须对齐真实面板键 %q，实际=%q", browserPanelSurfID, activeFake.binding.SurfaceID)
+	if activeInfo.SurfaceID != browserPanelSurfID {
+		t.Fatalf("受控浏览器标签 SurfaceID 必须对齐真实多实例面板键 %q，实际=%q", browserPanelSurfID, activeInfo.SurfaceID)
 	}
 
 	devToolsArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{ActionID: "open_devtools", ResourceID: activeInfo.ID})
@@ -899,6 +910,9 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("弹出前重建 sid 浏览器句柄失败: %v", err)
 	}
 	prePopoutFake := prePopoutRaw.(*e2eFakeBrowserPage)
+	if prePopoutFake.binding.SurfaceID != browserPanelSurfID {
+		t.Fatalf("重建后的受控浏览器句柄必须绑定真实多实例面板键 %q，实际=%q", browserPanelSurfID, prePopoutFake.binding.SurfaceID)
+	}
 	browserSeq := svc.CurrentSurfaceMountSeq(browserLease, browserPanelSurfID)
 	browserPagePtr := new(mygo.Page)
 	_, browserLocalURL := svc.RegisterLocalHTML(
@@ -1206,10 +1220,15 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 		t.Helper()
 		h.applyUntil("浏览器面板和 WebView 宿主挂载一致", func() bool {
 			h.tester.Frame()
-			_, generation, seq, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID)
+			surfID := mountedBrowserPanelSurfID(h)
+			_, generation, seq, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
 			lease := h.app.web.WebLease(webbrowser.PluginID)
 			gen, ok := pluginruntime.ParseInstanceGenTag(webbrowser.PluginID, generation)
-			return active && ok && gen == lease.InstanceGen && seq > 0 && svc.CurrentSurfaceMountSeq(lease, browserPanelSurfID) == seq
+			if active && ok && gen == lease.InstanceGen && seq > 0 && svc.CurrentSurfaceMountSeq(lease, surfID) == seq {
+				browserPanelSurfID = surfID
+				return true
+			}
+			return false
 		})
 	}
 
@@ -1295,9 +1314,14 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 	h.applyUntil("等待 genNew 运行就绪并挂载面板", func() bool {
 		h.tester.Frame()
 		genNew = pluginRT.InstanceGen(webbrowser.PluginID)
-		_, genTag, _, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID)
+		surfID := mountedBrowserPanelSurfID(h)
+		_, genTag, _, _, active := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
 		parsed, ok := pluginruntime.ParseInstanceGenTag(webbrowser.PluginID, genTag)
-		return genNew > genOld && active && ok && parsed == genNew && len(svc.BrowserManager().ListTabs(sid)) > 0
+		if genNew > genOld && active && ok && parsed == genNew && len(svc.BrowserManager().ListTabs(sid)) > 0 {
+			browserPanelSurfID = surfID
+			return true
+		}
+		return false
 	})
 	tabsNew := svc.BrowserManager().ListTabs(sid)
 	waitPanel()
@@ -1528,20 +1552,22 @@ func TestWebPublishStaleGenerationAndMountSeqRejected(t *testing.T) {
 	waitSessionLoaded(t, h, sess.ID)
 	sid := sess.ID
 
-	browserPanelSurfID := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
+	var browserPanelSurfID string
 	if err := h.app.actions.OpenURL("https://origin-a.test/home", sid, false); err != nil {
 		t.Fatalf("打开受控浏览器页失败: %v", err)
 	}
 	var activeGen string
 	var activeSeq uint64
 	h.applyUntil("等待浏览器面板提交挂载并取得活跃代际与序号", func() bool {
-		pid, gen, seq, isNative, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID)
+		surfID := mountedBrowserPanelSurfID(h)
+		pid, gen, seq, isNative, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
 		if !ok || !isNative || pid != webbrowser.PluginID || gen == "" || seq == 0 {
 			return false
 		}
 		if len(svc.BrowserManager().ListTabs(sid)) == 0 {
 			return false
 		}
+		browserPanelSurfID = surfID
 		activeGen, activeSeq = gen, seq
 		return true
 	})
@@ -1624,10 +1650,12 @@ func TestWebPublishStaleGenerationAndMountSeqRejected(t *testing.T) {
 	var nextSeq uint64
 	h.applyUntil("等待重载后新代际面板提交挂载", func() bool {
 		h.tester.Frame()
-		pid, gen, seq, isNative, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(browserPanelSurfID)
+		surfID := mountedBrowserPanelSurfID(h)
+		pid, gen, seq, isNative, ok := h.app.pluginUIMgr.ActiveSurfaceIdentity(surfID)
 		if !ok || !isNative || pid != webbrowser.PluginID || gen == "" || gen == activeGen || seq == 0 {
 			return false
 		}
+		browserPanelSurfID = surfID
 		nextGen, nextSeq = gen, seq
 		return len(svc.BrowserManager().ListTabs(sid)) > 0
 	})

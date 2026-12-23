@@ -18,6 +18,7 @@ import (
 	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -66,8 +67,16 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 		return ok && len(meta.InlineTabs) > 0
 	})
 
+	hasNewWindowMemo := ui.NewMemo(func() bool {
+		_ = a.app.Signals.Watch(kit.DomainPanel)
+		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		_ = inlineVer.Get()
+		meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(locales.ActiveLocale()))
+		return ok && meta.OnNewWindow != nil
+	})
+
 	ui.Show(hasInlineMemo.Get, func() {
-		a.buildPopoutInlineTabStrip(pw, pal, inlineVer)
+		a.buildPopoutInlineTabStrip(pw, pal, inlineVer, hasNewWindowMemo)
 	}, func() {
 		ui.Icon(func() *ui.SVG {
 			a.app.Signals.Watch(kit.DomainPanel)
@@ -91,11 +100,33 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 			s.FontSize(13.5), s.FontWeight(600), s.TextColor(s.Palette.Text),
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
+		ui.Show(hasNewWindowMemo.Get, func() {
+			a.buildPopoutNewWindowButton(pw, pal, "empty")
+		})
 	})
 }
 
-func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[theme.Palette], inlineVer *ui.Signal[uint64]) {
+func (a *view) buildPopoutNewWindowButton(pw *PanelPopoutWindow, pal ui.Reader[theme.Palette], suffix string) {
+	action.IconButton(action.IconSpec{
+		Key:              fmt.Sprintf("pw-new-window-%d-%s", pw.ID, suffix),
+		Icon:             icons.ExternalLink,
+		Label:            locales.BrowserNewWindow,
+		Tooltip:          locales.BrowserNewWindow,
+		TooltipPlacement: kit.TooltipBottom,
+		Size:             22,
+		IconSize:         12.5,
+		ShrinkZero:       true,
+		OnClick: func() {
+			if meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(ui.Untrack(locales.ActiveLocale))); ok && meta.OnNewWindow != nil {
+				meta.OnNewWindow()
+			}
+		},
+	}).Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }))
+}
+
+func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[theme.Palette], inlineVer *ui.Signal[uint64], hasNewWindowMemo *ui.Memo[bool]) {
 	scrollSt := ui.NewScrollState()
+	inlineCtxMenu := overlay.NewPointMenuController[string]()
 	idsMemo := ui.NewMemoFunc(func() []string {
 		_ = a.app.Signals.Watch(kit.DomainPanel)
 		_ = a.app.Signals.Watch(kit.DomainPlugins)
@@ -161,8 +192,52 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 					}),
 				).Children(func() {
 					ui.For(idsMemo, func(id string) string { return id }, func(inlineID string) {
-						a.buildPopoutInlineTabChip(pw, inlineID, inlineVer, func() bool { return activeSel.Is(inlineID) }, pal)
+						a.buildPopoutInlineTabChip(pw, inlineID, inlineVer, func() bool { return activeSel.Is(inlineID) }, pal, inlineCtxMenu)
 					})
+				})
+			})
+			inlineCtxMenu.Host(fmt.Sprintf("pw-inline-ctx-%d", pw.ID), overlay.PopoverWidthCompact, func(inlineID string, closeMenu func()) {
+				meta, ok := a.popoutPluginTabMeta(pw.TabRef, locales.In(ui.Untrack(locales.ActiveLocale)))
+				if !ok {
+					return
+				}
+				var it stateplugins.PanelInlineTab
+				found := false
+				for _, cand := range meta.InlineTabs {
+					if cand.ID == inlineID {
+						it = cand
+						found = true
+						break
+					}
+				}
+				if !found {
+					return
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					if it.OnMoveToNewWindow != nil {
+						moveOut := it.OnMoveToNewWindow
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:   fmt.Sprintf("pw-inline-move-win-%d-%s", pw.ID, inlineID),
+							Icon:  icons.ExternalLink,
+							Title: locales.BrowserMoveTabToNewWindow(),
+							OnClick: func() {
+								closeMenu()
+								moveOut()
+							},
+						})
+					}
+					if it.Closable && it.OnClose != nil {
+						closeFn := it.OnClose
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:   fmt.Sprintf("pw-inline-close-%d-%s", pw.ID, inlineID),
+							Icon:  icons.Close,
+							Title: locales.BrowserCloseTab(),
+							OnClick: func() {
+								closeMenu()
+								closeFn()
+							},
+						})
+					}
 				})
 			})
 		})
@@ -183,6 +258,10 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 			},
 		}).Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }))
 
+		ui.Show(hasNewWindowMemo.Get, func() {
+			a.buildPopoutNewWindowButton(pw, pal, "inline")
+		})
+
 		ui.Spacer().Style(s.MinWidth(8), s.Height(s.Fill)).DragWindow()
 	})
 }
@@ -193,6 +272,7 @@ func (a *view) buildPopoutInlineTabChip(
 	inlineVer *ui.Signal[uint64],
 	isCurrent func() bool,
 	pal ui.Reader[theme.Palette],
+	inlineCtxMenu *overlay.PointMenuController[string],
 ) {
 	controlCursor := theme.ControlCursor()
 	readInline := func() (stateplugins.PanelInlineTab, bool) {
@@ -339,6 +419,13 @@ func (a *view) buildPopoutInlineTabChip(
 				)
 			})
 		})
+		if inlineCtxMenu != nil {
+			overlay.BindRightClick(sel, func(pt ui.Point) {
+				if it, ok := peekInline(); ok && (it.OnMoveToNewWindow != nil || (it.Closable && it.OnClose != nil)) {
+					inlineCtxMenu.Open(pt, ui.Untrack(labelFn), inlineID)
+				}
+			})
+		}
 
 		closableMemo := ui.NewMemo(func() bool {
 			if it, ok := readInline(); ok {

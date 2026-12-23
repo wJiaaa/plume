@@ -56,7 +56,7 @@ func (st *browserPanelState) switchTab(tab pluginapi.BrowserTabView) {
 	}
 	st.setUserPinned(true)
 	st.pendingNewTab = false
-	st.addrDirty = false
+	st.setAddrDirty(false)
 	st.awaitingNavSync = false
 	st.lastSyncedTabID = tab.ID
 	st.lastSyncedURL = tab.URL
@@ -178,8 +178,9 @@ func (st *browserPanelState) navigateFromOmnibox(raw string, newTab bool) {
 			st.lastSyncedURL = active.URL
 		}
 	}
-	st.addrDirty = false
+	st.setAddrDirty(false)
 	st.awaitingNavSync = true
+	st.blurAddrInput()
 	params := map[string]string{}
 	if st.cwd != "" {
 		params["cwd"] = st.cwd
@@ -491,7 +492,7 @@ func (st *browserPanelState) handleEvent(topic string, payload json.RawMessage) 
 		}
 		st.crashed = false
 		st.lastErr = ""
-		st.addrDirty = false
+		st.setAddrDirty(false)
 		st.pendingNewTab = false
 		st.awaitingNavSync = false
 		st.lastSyncedTabID = ""

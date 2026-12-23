@@ -311,3 +311,122 @@ func TestToolbarViewportCustomSizeZoomAndSuggestions(t *testing.T) {
 	}
 	assertPanelCleanSignals(t, tt)
 }
+
+func TestToolbarAddressBarSuggestHiddenOnLoadRedirectAndDedupsCanonicalHistory(t *testing.T) {
+	h := newPanelTestHarness(pluginapi.WebSurfaceStateResponse{
+		Mode:     "browser",
+		ActiveID: "tab-1",
+		Tabs: []pluginapi.BrowserTabView{
+			{
+				ID:            "tab-1",
+				URL:           "http://118.145.211.211:30601",
+				Title:         "http://118.145.211.211:30601",
+				ActiveForUser: true,
+				Loaded:        true,
+			},
+			{
+				ID:     "tab-dup",
+				URL:    "http://118.145.211.211:30601/",
+				Title:  "http://118.145.211.211:30601",
+				Loaded: true,
+			},
+			{
+				ID:     "tab-other",
+				URL:    "http://118.145.211.211:30601/kibana",
+				Title:  "http://118.145.211.211:30601",
+				Loaded: true,
+			},
+		},
+	})
+	v, deps := h.buildView("ext:plume.browser:browser-panel:2", "sess-redir", "main", 1, false, nil, nil)
+	deps.InlineHeaderTabs = true
+
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+	mZH := locales.In("zh-Hans")
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() { BuildPanel(v, deps) })
+	}, 720, 760)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	// 1. 聚焦地址栏输入地址并按回车提交：必须失焦、不弹联想条，且后续加载期间多跳重定向平滑回填地址栏。
+	addrLabel := mZH.BrowserAddressPlaceholder()
+	if err := tt.Focus(addrLabel); err != nil {
+		t.Fatalf("聚焦地址栏失败: %v", err)
+	}
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+	if tt.Focused(addrLabel) {
+		t.Fatal("地址栏回车提交导航后应主动失焦，避免蓝色聚焦框与草稿锁死")
+	}
+
+	h.state.Tabs[0].Loading = true
+	h.state.Tabs[0].URL = "http://118.145.211.211:30601/"
+	h.emit(panelTopicUpdated, panelMarshalJSON(h.state))
+	tt.Frame()
+	h.state.Tabs[0].URL = "http://118.145.211.211:30601/login"
+	h.state.Tabs[0].Title = "Elastic"
+	h.state.Tabs[0].Loading = false
+	h.emit(panelTopicUpdated, panelMarshalJSON(h.state))
+	tt.Frame()
+
+	info, ok := tt.AccessNamed(addrLabel)
+	if !ok || info.Value != "http://118.145.211.211:30601/login" {
+		t.Fatalf("重定向完成后地址栏应同步最终 URL，got=%+v ok=%v", info, ok)
+	}
+	for _, txt := range tt.Texts() {
+		if txt == "http://118.145.211.211:30601" || txt == "http://118.145.211.211:30601/kibana" {
+			t.Fatalf("非编辑态/加载重定向后不得弹出历史联想建议条，texts=%v", tt.Texts())
+		}
+	}
+
+	// 2. 用户主动编辑地址栏输入关键字时才弹出建议条：
+	//    根路径无斜杠与带斜杠必须归并为 1 条，当前页被排除，且不同 URL 共享占位标题时改显完整 URL 不重复。
+	if err := tt.Focus(addrLabel); err != nil {
+		t.Fatalf("再次聚焦地址栏失败: %v", err)
+	}
+	tt.Frame()
+	mod := ui.Cmd
+	if runtime.GOOS != "darwin" {
+		mod = ui.Ctrl
+	}
+	tt.Key(mod, ui.KeyA)
+	tt.Key(0, ui.KeyBackspace)
+	tt.Type("118.145.211.211:30601")
+	tt.Frame()
+
+	var exactOriginCount int
+	var hasKibana bool
+	for _, txt := range tt.Texts() {
+		if txt == "http://118.145.211.211:30601" || txt == "http://118.145.211.211:30601/" {
+			exactOriginCount++
+		}
+		if txt == "http://118.145.211.211:30601/kibana" {
+			hasKibana = true
+		}
+	}
+	if exactOriginCount > 1 || !hasKibana {
+		t.Fatalf("历史联想必须规范去重并区分同占位标题子路径：originCount=%d hasKibana=%v texts=%v",
+			exactOriginCount, hasKibana, tt.Texts())
+	}
+
+	// 3. 按 Esc 取消编辑：恢复当前页 URL、失焦并收起建议条。
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.Focused(addrLabel) {
+		t.Fatal("地址栏按 Esc 后应失焦")
+	}
+	infoAfterEsc, _ := tt.AccessNamed(addrLabel)
+	if infoAfterEsc.Value != "http://118.145.211.211:30601/login" {
+		t.Fatalf("按 Esc 后应还原当前页 URL，got=%q", infoAfterEsc.Value)
+	}
+	for _, txt := range tt.Texts() {
+		if txt == "http://118.145.211.211:30601/kibana" {
+			t.Fatalf("按 Esc 退出编辑态后应立即收起建议条，texts=%v", tt.Texts())
+		}
+	}
+	assertPanelCleanSignals(t, tt)
+}

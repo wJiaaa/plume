@@ -80,6 +80,10 @@ type Deps struct {
 	HandleSideChatOpenPanel         func(pluginID, panelTarget string, payload, res map[string]any) bool
 	HandleSubagentPanelToggle       func(pluginID, slotID string, payload map[string]any) bool
 
+	// 浏览器面板聚焦与开始页实时链接回调（由组合根绑定 pluginops/web）。
+	HandleBrowserOpenPanel    func(pluginID, panelTarget string, payload, res map[string]any) bool
+	ListBrowserStartPaneLinks func(sessionID string) []statewf.StartPaneLinkItem
+
 	// 网页事件转发回调（由组合根绑定 pluginops/web）。
 	HandleWebPublishEvent func(pluginID string, instanceGen uint64, body pluginapi.UIPublishBody, nativeMatched bool)
 

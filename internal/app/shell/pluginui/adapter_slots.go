@@ -27,12 +27,13 @@ const (
 	deleteNoteRPCTimeout   = 300 * time.Millisecond
 )
 
-// PanelTabMeta 返回外部插件通过 setTitle/setUnread 设置的面板动态标题与未读红点。
+// PanelTabMeta 返回外部插件通过 setTitle/setUnread 设置的面板动态标题与未读红点；多实例面板严格隔离专属键。
 func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string, _ locales.Messages) (stateplugins.PanelTabMeta, bool) {
 	if a == nil || a.cfg.Manager == nil || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return stateplugins.PanelTabMeta{}, false
 	}
-	meta, ok := a.cfg.Manager.PanelMeta(tabID, kind)
+	e, found := a.findSlot(pluginapi.UISlotPanel, kind)
+	meta, ok := a.cfg.Manager.PanelMetaFor(tabID, kind, found && e.Slot.MultiInstance)
 	if !ok || (!meta.HasTitle && !meta.HasUnread) {
 		return stateplugins.PanelTabMeta{}, false
 	}

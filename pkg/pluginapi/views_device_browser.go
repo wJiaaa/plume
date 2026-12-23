@@ -58,6 +58,7 @@ type (
 	BrowserTabView struct {
 		ID             string                  `json:"id"`
 		SessionID      string                  `json:"sessionId,omitempty"`
+		SurfaceID      string                  `json:"surfaceId,omitempty"`
 		URL            string                  `json:"url,omitempty"`
 		Title          string                  `json:"title,omitempty"`
 		ActiveForUser  bool                    `json:"activeForUser,omitempty"`
@@ -160,6 +161,7 @@ type (
 	// WebBrowserOpenRequest 描述在受控浏览器中打开链接或本机单 HTML 文件的请求载荷。
 	WebBrowserOpenRequest struct {
 		SessionID  string `json:"sessionId,omitempty"`
+		SurfaceID  string `json:"surfaceId,omitempty"`
 		URL        string `json:"url"`
 		NewTab     bool   `json:"newTab,omitempty"`
 		FromAgent  bool   `json:"fromAgent,omitempty"`
@@ -235,6 +237,7 @@ type (
 	// WebBrowserTabsRequest 描述列举、新建、切换、关闭或清理会话浏览器标签页的请求载荷。
 	WebBrowserTabsRequest struct {
 		SessionID  string `json:"sessionId,omitempty"`
+		SurfaceID  string `json:"surfaceId,omitempty"`
 		Op         string `json:"op"`
 		TabID      string `json:"tabId,omitempty"`
 		FromAgent  bool   `json:"fromAgent,omitempty"`
@@ -356,7 +359,7 @@ func (l BrowserAgentLeaseView) Validate() error {
 
 // Validate 校验浏览器标签页脱敏视图的标识、安全地址、标题、视口规格与弹窗登录回写视图。
 func (t BrowserTabView) Validate() error {
-	okTab := manifestcheck.IsValidOpaqueRef(t.ID) && isOptID(t.SessionID) &&
+	okTab := manifestcheck.IsValidOpaqueRef(t.ID) && isOptID(t.SessionID) && isOptID(t.SurfaceID) &&
 		isWebURL(t.URL, false) && manifestcheck.IsOptDisplayText(t.Title, MaxViewTitleRunes)
 	var v viewCheck
 	v.ok(okTab, "bad browser tab")
@@ -443,7 +446,7 @@ func (s BrowserSettingsView) Validate() error {
 
 // Validate 校验受控打开页面请求的会话 ID 与目标安全地址。
 func (r WebBrowserOpenRequest) Validate() error {
-	ok := isOptID(r.SessionID) && isWebURL(r.URL, true) &&
+	ok := isOptID(r.SessionID) && isOptID(r.SurfaceID) && isWebURL(r.URL, true) &&
 		manifestcheck.IsOptDisplayText(r.AgentID, 128) && manifestcheck.IsOptDisplayText(r.AgentLabel, 128)
 	var v viewCheck
 	v.ok(ok, "bad open request")
@@ -518,7 +521,7 @@ func (r WebBrowserTabsRequest) Validate() error {
 	okOp := slices.Contains([]string{"list", "switch", "close", "new", "clear_session"}, r.Op)
 	okTab := (r.Op != "switch" && r.Op != "close" && isOptID(r.TabID)) || manifestcheck.IsValidOpaqueRef(r.TabID)
 	okAgent := manifestcheck.IsOptDisplayText(r.AgentID, 128) && manifestcheck.IsOptDisplayText(r.AgentLabel, 128)
-	return viewOK(isOptID(r.SessionID) && okOp && okTab && okAgent, "bad tabs request")
+	return viewOK(isOptID(r.SessionID) && isOptID(r.SurfaceID) && okOp && okTab && okAgent, "bad tabs request")
 }
 
 // Validate 校验标签管理响应的 20 标签上限、活跃标签与 Agent 锁定状态。

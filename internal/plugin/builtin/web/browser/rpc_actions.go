@@ -34,6 +34,7 @@ func (p *browserPlugin) rpcAction(
 		newTab := strings.EqualFold(strings.TrimSpace(req.Params["newTab"]), "true")
 		openResp, err := cli.Open(ctx, pluginapi.WebBrowserOpenRequest{
 			SessionID: sessionID,
+			SurfaceID: surfaceID,
 			URL:       targetURL,
 			NewTab:    newTab,
 			FromAgent: false,
@@ -50,14 +51,14 @@ func (p *browserPlugin) rpcAction(
 		}
 		removed := p.clearPendingApprovalsForTargets(sessionID, "navigation", targetURL, openResp.Tab.URL)
 		p.notifyClearedApprovals(ctx, host, sessionID, removed, false)
-		p.afterTabsMutated(ctx, host, sessionID, openResp.Tab.ID, true)
+		p.afterTabsMutated(ctx, host, sessionID, firstNonEmpty(openResp.Tab.SurfaceID, surfaceID), openResp.Tab.ID, true)
 		if tok := strings.TrimSpace(req.GestureToken); tok != "" {
 			_ = p.openBrowserPanelWithGesture(ctx, host, tok)
 		}
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: openResp.Tab.ID}, nil
 
 	case "approve_origin":
-		return p.handleApproveOriginAction(ctx, sessionID, req, host)
+		return p.handleApproveOriginAction(ctx, surfaceID, sessionID, req, host)
 
 	case "deny_approval":
 		approvalID := firstNonEmpty(req.Params["approvalId"], req.ResourceID)
@@ -97,7 +98,7 @@ func (p *browserPlugin) rpcAction(
 		if err != nil {
 			return pluginapi.WebSurfaceActionResponse{}, err
 		}
-		p.afterTabsMutated(ctx, host, sessionID, tab.ID, false)
+		p.afterTabsMutated(ctx, host, sessionID, firstNonEmpty(tab.SurfaceID, surfaceID), tab.ID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: tab.ID}, nil
 
 	case "toggle_inspect":
@@ -165,11 +166,11 @@ func (p *browserPlugin) rpcAction(
 			return pluginapi.WebSurfaceActionResponse{}, err
 		}
 		p.updateSessionWall(sessionID, nil)
-		p.afterTabsMutated(ctx, host, sessionID, actResp.TabID, false)
+		p.afterTabsMutated(ctx, host, sessionID, surfaceID, actResp.TabID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: actResp.TabID}, nil
 
 	case "new_blank_tab":
-		_ = p.publishPanelEvent(ctx, host, eventSurfaceUpdated, map[string]any{
+		_ = p.publishSurfaceEvent(ctx, host, surfaceID, eventSurfaceUpdated, map[string]any{
 			"sessionId":        sessionID,
 			"startNewBlankTab": true,
 		})
@@ -206,7 +207,7 @@ func (p *browserPlugin) rpcAction(
 
 func (p *browserPlugin) handleApproveOriginAction(
 	ctx context.Context,
-	sessionID string,
+	surfaceID, sessionID string,
 	req pluginapi.WebSurfaceActionRequest,
 	host *pluginsdk.Host,
 ) (pluginapi.WebSurfaceActionResponse, error) {
@@ -269,12 +270,13 @@ func (p *browserPlugin) handleApproveOriginAction(
 	if openURL != "" && kind != "eval" && host != nil {
 		if openResp, err := host.WebBrowser().WithSession(sessionID).Open(ctx, pluginapi.WebBrowserOpenRequest{
 			SessionID: sessionID,
+			SurfaceID: surfaceID,
 			URL:       openURL,
 			FromAgent: false,
 		}); err == nil && !openResp.Denied {
 			activeID = openResp.Tab.ID
 			p.clearPendingApprovalsForTargets(sessionID, kind, openURL, openResp.Tab.URL)
-			p.afterTabsMutated(ctx, host, sessionID, activeID, false)
+			p.afterTabsMutated(ctx, host, sessionID, firstNonEmpty(openResp.Tab.SurfaceID, surfaceID), activeID, false)
 		}
 	}
 	_ = p.publishPanelEvent(ctx, host, eventSurfaceApprovalResolved, map[string]any{

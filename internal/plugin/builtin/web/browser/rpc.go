@@ -97,11 +97,13 @@ func (p *browserPlugin) handleLinkOpenRPC(
 	default:
 		if routeResp.Handled || routeResp.Route == "in_app" {
 			tabID := ""
+			tabSurf := ""
 			if routeResp.Tab != nil {
 				tabID = routeResp.Tab.ID
+				tabSurf = routeResp.Tab.SurfaceID
 			}
 			out = linkOpenRPCResult{Handled: true, TabID: tabID}
-			p.afterTabsMutated(ctx, host, sid, tabID, true)
+			p.afterTabsMutated(ctx, host, sid, tabSurf, tabID, true)
 			if tok := strings.TrimSpace(args.GestureToken); tok != "" {
 				_ = p.openBrowserPanelWithGesture(ctx, host, tok)
 			}
@@ -131,18 +133,21 @@ func (p *browserPlugin) handleSlotInvokeRPC(
 		_ = json.Unmarshal(req.Args, &args)
 	}
 	sid := firstNonEmpty(args.SessionID, req.SessionID)
+	targetSurf := ""
 	if tabID := strings.TrimSpace(args.TabID); tabID != "" && host != nil {
-		_, _ = host.WebBrowser().WithSession(sid).Tabs(ctx, pluginapi.WebBrowserTabsRequest{
+		if resp, err := host.WebBrowser().WithSession(sid).Tabs(ctx, pluginapi.WebBrowserTabsRequest{
 			SessionID: sid,
 			Op:        "switch",
 			TabID:     tabID,
 			FromAgent: false,
-		})
+		}); err == nil && resp.ActiveTab != nil {
+			targetSurf = strings.TrimSpace(resp.ActiveTab.SurfaceID)
+		}
 	}
 	if tok := strings.TrimSpace(args.GestureToken); tok != "" {
 		_ = p.openBrowserPanelWithGesture(ctx, host, tok)
 	}
-	_ = p.publishPanelEvent(ctx, host, eventSurfaceUpdated, map[string]any{
+	_ = p.publishSurfaceEvent(ctx, host, targetSurf, eventSurfaceUpdated, map[string]any{
 		"sessionId":   sid,
 		"activeTabId": strings.TrimSpace(args.TabID),
 		"revealPanel": true,
@@ -180,6 +185,7 @@ func (p *browserPlugin) rpcState(
 
 	tabsResp, err := host.WebBrowser().WithSession(sessionID).Tabs(ctx, pluginapi.WebBrowserTabsRequest{
 		SessionID: sessionID,
+		SurfaceID: surfaceID,
 		Op:        "list",
 	})
 	if err != nil {
@@ -188,7 +194,6 @@ func (p *browserPlugin) rpcState(
 
 	p.mu.Lock()
 	st := p.getOrCreateSessionLocked(sessionID)
-	st.lastTabs = append([]pluginapi.BrowserTabView(nil), tabsResp.Tabs...)
 	approvals := append([]pluginapi.WebSurfaceApprovalView(nil), st.pendingApprovals...)
 	inspectActive := st.inspectActive
 	var inspectCopy *pluginapi.BrowserInspectCaptureView
@@ -197,14 +202,22 @@ func (p *browserPlugin) rpcState(
 		inspectCopy = &cp
 	}
 	wallCopy := cloneWallInfo(st.lastWall)
-	activeID := pickActiveBrowserTabID(req.ResourceID, tabsResp, st.activeTabID)
+	curMount := p.mountedPanels[surfaceID]
+	cachedActive := firstNonEmpty(curMount.activeTabID, st.activeTabID)
+	activeID := pickActiveBrowserTabID(req.ResourceID, tabsResp, cachedActive)
 	// 因为宿主为每个 state 请求各起协程并发派发，切页前发出的旧请求可能晚于切页后的新请求到达，
 	// 所以偏好标签已被最新快照取代时只照常返回快照（宿主按请求世代丢弃旧响应），不回写缓存活跃页与面板标题。
 	superseded := statePreferenceSuperseded(req.ResourceID, tabsResp)
 	if !superseded {
-		st.activeTabID = activeID
+		if activeID != "" {
+			st.activeTabID = activeID
+		}
+		if curMount.isPanel || curMount.mountSeq > 0 {
+			curMount.activeTabID = activeID
+			p.mountedPanels[surfaceID] = curMount
+		}
 	}
-	curMountSeq := p.mountedPanels[surfaceID].mountSeq
+	curMountSeq := curMount.mountSeq
 	p.mu.Unlock()
 
 	var notice string
@@ -215,7 +228,7 @@ func (p *browserPlugin) rpcState(
 		}
 	}
 	if !superseded {
-		p.syncPanelTitle(ctx, host, resolveActiveTabTitle(tabsResp.Tabs, activeID))
+		p.syncPanelTitle(ctx, host, surfaceID, resolveActiveTabTitle(tabsResp.Tabs, activeID))
 	}
 
 	if approvals == nil {
@@ -257,13 +270,14 @@ func (p *browserPlugin) rpcSyncMount(
 		(req.WindowID != "" && cur.windowID != "" && cur.windowID != req.WindowID))
 
 	p.mountedPanels[surfaceID] = surfaceMountState{
-		mountSeq:   nextSeq,
-		windowID:   firstNonEmpty(req.WindowID, cur.windowID),
-		popout:     req.Popout,
-		isPanel:    req.IsPanel || cur.isPanel,
-		resourceID: firstNonEmpty(req.ResourceID, cur.resourceID),
-		visible:    req.Visible,
-		focused:    req.Focused,
+		mountSeq:    nextSeq,
+		windowID:    firstNonEmpty(req.WindowID, cur.windowID),
+		popout:      req.Popout,
+		isPanel:     req.IsPanel || cur.isPanel,
+		resourceID:  firstNonEmpty(req.ResourceID, cur.resourceID),
+		activeTabID: cur.activeTabID,
+		visible:     req.Visible,
+		focused:     req.Focused,
 	}
 	return pluginapi.WebSurfaceSyncMountResponse{
 		OK:           true,
@@ -288,6 +302,7 @@ func (p *browserPlugin) rpcNavigate(
 	case "goto":
 		openResp, err := cli.Open(ctx, pluginapi.WebBrowserOpenRequest{
 			SessionID: sessionID,
+			SurfaceID: surfaceID,
 			URL:       req.URL,
 			NewTab:    req.NewTab,
 			FromAgent: false,
@@ -302,7 +317,7 @@ func (p *browserPlugin) rpcNavigate(
 				Refresh: true,
 			}, nil
 		}
-		p.afterTabsMutated(ctx, host, sessionID, openResp.Tab.ID, false)
+		p.afterTabsMutated(ctx, host, sessionID, firstNonEmpty(openResp.Tab.SurfaceID, surfaceID), openResp.Tab.ID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: openResp.Tab.ID}, nil
 
 	case "search":
@@ -312,6 +327,7 @@ func (p *browserPlugin) rpcNavigate(
 		}
 		openResp, err := cli.Open(ctx, pluginapi.WebBrowserOpenRequest{
 			SessionID: sessionID,
+			SurfaceID: surfaceID,
 			URL:       searchURL,
 			NewTab:    req.NewTab,
 			FromAgent: false,
@@ -326,7 +342,7 @@ func (p *browserPlugin) rpcNavigate(
 				Refresh: true,
 			}, nil
 		}
-		p.afterTabsMutated(ctx, host, sessionID, openResp.Tab.ID, false)
+		p.afterTabsMutated(ctx, host, sessionID, firstNonEmpty(openResp.Tab.SurfaceID, surfaceID), openResp.Tab.ID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: openResp.Tab.ID}, nil
 
 	case "back", "forward", "reload":
@@ -338,11 +354,11 @@ func (p *browserPlugin) rpcNavigate(
 		if err != nil {
 			return pluginapi.WebSurfaceActionResponse{}, err
 		}
-		p.afterTabsMutated(ctx, host, sessionID, actResp.TabID, false)
+		p.afterTabsMutated(ctx, host, sessionID, surfaceID, actResp.TabID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: actResp.OK, Message: actResp.Message, Refresh: true, ActiveID: actResp.TabID}, nil
 
 	case "stop":
-		_ = p.publishPanelEvent(ctx, host, eventSurfaceStopLoading, map[string]any{
+		_ = p.publishSurfaceEvent(ctx, host, surfaceID, eventSurfaceStopLoading, map[string]any{
 			"sessionId": sessionID,
 			"tabId":     strings.TrimSpace(req.ResourceID),
 			"refresh":   true,
@@ -352,6 +368,7 @@ func (p *browserPlugin) rpcNavigate(
 	case "new_tab":
 		tabsResp, err := cli.Tabs(ctx, pluginapi.WebBrowserTabsRequest{
 			SessionID: sessionID,
+			SurfaceID: surfaceID,
 			Op:        "new",
 			FromAgent: false,
 		})
@@ -362,7 +379,7 @@ func (p *browserPlugin) rpcNavigate(
 		if tabsResp.ActiveTab != nil {
 			activeID = tabsResp.ActiveTab.ID
 		}
-		p.recordSessionTabsAndPublish(ctx, host, sessionID, tabsResp.Tabs, activeID, false)
+		p.afterTabsMutated(ctx, host, sessionID, surfaceID, activeID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: activeID}, nil
 
 	case "switch_tab":
@@ -372,6 +389,7 @@ func (p *browserPlugin) rpcNavigate(
 		}
 		tabsResp, err := cli.Tabs(ctx, pluginapi.WebBrowserTabsRequest{
 			SessionID: sessionID,
+			SurfaceID: surfaceID,
 			Op:        "switch",
 			TabID:     tabID,
 			FromAgent: false,
@@ -379,7 +397,7 @@ func (p *browserPlugin) rpcNavigate(
 		if err != nil {
 			return pluginapi.WebSurfaceActionResponse{}, err
 		}
-		p.recordSessionTabsAndPublish(ctx, host, sessionID, tabsResp.Tabs, tabID, false)
+		p.recordSurfaceTabsAndPublish(ctx, host, sessionID, surfaceID, tabsResp.Tabs, tabID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: tabID}, nil
 
 	case "close_tab":
@@ -389,6 +407,7 @@ func (p *browserPlugin) rpcNavigate(
 		}
 		tabsResp, err := cli.Tabs(ctx, pluginapi.WebBrowserTabsRequest{
 			SessionID: sessionID,
+			SurfaceID: surfaceID,
 			Op:        "close",
 			TabID:     tabID,
 			FromAgent: false,
@@ -400,7 +419,7 @@ func (p *browserPlugin) rpcNavigate(
 		if tabsResp.ActiveTab != nil {
 			activeID = tabsResp.ActiveTab.ID
 		}
-		p.recordSessionTabsAndPublish(ctx, host, sessionID, tabsResp.Tabs, activeID, false)
+		p.afterTabsMutated(ctx, host, sessionID, surfaceID, activeID, false)
 		return pluginapi.WebSurfaceActionResponse{OK: true, Refresh: true, ActiveID: activeID}, nil
 
 	default:

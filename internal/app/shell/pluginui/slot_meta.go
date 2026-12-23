@@ -270,12 +270,21 @@ func (m *Manager) SlotBadgeCount(pluginID, slotID string, fallback int) int {
 
 // PanelMeta 返回指定面板标签页当前的动态标题与未读红点，优先匹配多实例 tab 专属键，再回退到面板 kind 键。
 func (m *Manager) PanelMeta(tabID int, kind string) (SlotMeta, bool) {
+	return m.PanelMetaFor(tabID, kind, false)
+}
+
+// PanelMetaFor 查询面板动态元数据；strictInstance 为真（多实例面板）时仅查专属键，绝不回落合并全局槽位键。
+func (m *Manager) PanelMetaFor(tabID int, kind string, strictInstance bool) (SlotMeta, bool) {
 	if kind = strings.TrimSpace(kind); m == nil || m.st == nil || kind == "" {
 		return SlotMeta{}, false
 	}
 	tabKey := fmt.Sprintf("%s:%d", kind, tabID)
 	m.mu.RLock()
 	tabMeta, hasTab := m.st.slotMeta[tabKey]
+	if strictInstance {
+		m.mu.RUnlock()
+		return tabMeta, hasTab && tabID > 0
+	}
 	merged, hasKind := m.st.slotMeta[kind]
 	m.mu.RUnlock()
 	if !hasTab && !hasKind {

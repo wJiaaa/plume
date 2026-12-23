@@ -381,11 +381,12 @@ func Manifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:        pluginapi.UISlotPanel,
-				ID:          PanelSlotID,
-				Title:       "浏览器",
-				Description: "在工作区旁打开网页与本地 HTML 文档",
-				Icon:        browserIconName,
+				Kind:          pluginapi.UISlotPanel,
+				ID:            PanelSlotID,
+				Title:         "浏览器",
+				Description:   "在工作区旁打开网页与本地 HTML 文档",
+				Icon:          browserIconName,
+				MultiInstance: true,
 				Locales: map[string]pluginapi.UISlotText{
 					pluginapi.LocaleEn: {Title: "Browser", Description: "Open web pages and local HTML documents beside your chat"},
 				},

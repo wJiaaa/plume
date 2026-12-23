@@ -166,8 +166,11 @@ func (m *BrowserManager) SwitchTabForActor(sessionID string, actor AgentActor, t
 			pool.agentActiveID = t.id
 		} else {
 			pool.userActiveID = t.id
+			if t.surfaceID != "" {
+				pool.setSurfaceActive(t.surfaceID, t.id)
+			}
 		}
-		info, h = tabToInfo(pool, t)
+		info, h = tabToInfoForSurface(pool, t, t.surfaceID)
 		return true
 	})
 	if !found {
@@ -219,6 +222,9 @@ func (m *BrowserManager) CloseTab(sessionID, tabID string) error {
 		fallback := fallbackTabID(pool.tabs, idx)
 		if pool.userActiveID == removed.id {
 			pool.userActiveID = fallback
+		}
+		if removed.surfaceID != "" {
+			pool.reconcileSurfaceActive(removed.surfaceID)
 		}
 		if pool.agentActiveID == removed.id {
 			pool.agentActiveID = fallback

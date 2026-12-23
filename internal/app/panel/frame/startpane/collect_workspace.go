@@ -93,42 +93,68 @@ func collectArtifactsSection(cwd, scratchRoot string, plug state.StartPanePlugin
 
 func collectLinksSection(shiftHeld func() bool, sid, cwd string, browserLinks []state.StartPaneLinkItem, msgLinks []string, cb CollectCallbacks) SectionSnapshot {
 	seen := map[string]struct{}{}
+	seenTabs := map[string]struct{}{}
 	var items []SectionItem
-	addLink := func(title, rawURL string) {
-		u := strings.TrimSpace(rawURL)
+	openFallback := func(target string, shift bool) {
+		if cb.OpenURL != nil {
+			_ = cb.OpenURL(target, sid, shift)
+			return
+		}
+		if cb.OpenBrowserOmnibox != nil {
+			cb.OpenBrowserOmnibox(sid, cwd, target)
+		}
+	}
+	addLink := func(item state.StartPaneLinkItem) {
+		u := strings.TrimSpace(item.URL)
 		if u == "" {
 			return
 		}
-		if _, dup := seen[u]; dup {
-			return
+		tid := strings.TrimSpace(item.TabID)
+		surfID := strings.TrimSpace(item.SurfaceID)
+		if tid != "" {
+			if _, dup := seenTabs[tid]; dup {
+				return
+			}
+			seenTabs[tid] = struct{}{}
+			seen[u] = struct{}{}
+		} else {
+			if _, dup := seen[u]; dup {
+				return
+			}
+			seen[u] = struct{}{}
 		}
-		seen[u] = struct{}{}
-		disp, host := FormatLinkDisplay(title, u)
+		disp, host := FormatLinkDisplay(item.Title, u)
 		target := u
+		key := "link-" + target
+		tone := ToneNeutral
+		if tid != "" {
+			key = "browser-tab-" + tid
+			tone = ToneAccent
+		}
 		items = append(items, SectionItem{
-			Key:        "link-" + target,
+			Key:        key,
 			Title:      disp,
 			Subtitle:   host,
 			Tooltip:    target,
-			SearchText: title + " " + target,
+			SearchText: item.Title + " " + target,
 			Icon:       icons.Globe,
+			Tone:       tone,
 			OnClick: func() {
 				shift := shiftHeld()
-				if cb.OpenURL != nil {
-					_ = cb.OpenURL(target, sid, shift)
-					return
+				if !shift && tid != "" && cb.FocusBrowserTab != nil {
+					if cb.FocusBrowserTab(sid, surfID, tid) {
+						return
+					}
 				}
-				if cb.OpenBrowserOmnibox != nil {
-					cb.OpenBrowserOmnibox(sid, cwd, target)
-				}
+				openFallback(target, shift)
 			},
 		})
 	}
 	for _, b := range browserLinks {
-		addLink(b.Title, b.URL)
+		addLink(b)
 	}
 	for _, u := range msgLinks {
-		addLink("", u)
+		addLink(state.StartPaneLinkItem{URL: u})
 	}
 	return SectionSnapshot{
 		ID:         SectionLinks,

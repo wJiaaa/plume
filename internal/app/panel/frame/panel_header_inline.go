@@ -14,9 +14,15 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+type inlineTabCtxTarget struct {
+	ref      statewf.PanelTabRef
+	inlineID string
+}
 
 func inlineHeaderSemanticColor(cur theme.Palette, idx int) s.Color {
 	palette := [6]s.Color{
@@ -188,6 +194,7 @@ func (c *Controller) buildPanelInlineTabChip(
 	scroll ui.Element,
 	scrollSt *ui.ScrollState,
 	wrapSize ui.Reader[ui.Size],
+	inlineCtxMenu *overlay.PointMenuController[inlineTabCtxTarget],
 ) {
 	controlCursor := theme.ControlCursor()
 	uiCtx := currentUIContext()
@@ -303,6 +310,13 @@ func (c *Controller) buildPanelInlineTabChip(
 			})
 		})
 		attachMiddleClose(sel)
+		if inlineCtxMenu != nil {
+			overlay.BindRightClick(sel, func(pt ui.Point) {
+				if it, ok := peekInline(); ok && (it.OnMoveToNewWindow != nil || (it.Closable && it.OnClose != nil)) {
+					inlineCtxMenu.Open(pt, ui.Untrack(labelFn), inlineTabCtxTarget{ref: ref, inlineID: inlineID})
+				}
+			})
+		}
 		buildInlineTabAudioBtn(pal, keySuffix, readInline, peekInline)
 
 		closableMemo := ui.NewMemo(func() bool {

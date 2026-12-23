@@ -24039,6 +24039,30 @@ func (msgs Messages) BrowserCloseTab() string {
 	return Catalog.Format(msgs.locale, "browserCloseTab", nil)
 }
 
+// BrowserNewWindow says "新建浏览器窗口"
+// in the language the app shows.
+func BrowserNewWindow() string {
+	return Catalog.Say("browserNewWindow", nil)
+}
+
+// BrowserNewWindow says "新建浏览器窗口"
+// in the language of msgs.
+func (msgs Messages) BrowserNewWindow() string {
+	return Catalog.Format(msgs.locale, "browserNewWindow", nil)
+}
+
+// BrowserMoveTabToNewWindow says "移至新窗口"
+// in the language the app shows.
+func BrowserMoveTabToNewWindow() string {
+	return Catalog.Say("browserMoveTabToNewWindow", nil)
+}
+
+// BrowserMoveTabToNewWindow says "移至新窗口"
+// in the language of msgs.
+func (msgs Messages) BrowserMoveTabToNewWindow() string {
+	return Catalog.Format(msgs.locale, "browserMoveTabToNewWindow", nil)
+}
+
 // BrowserBack says "后退"
 // in the language the app shows.
 func BrowserBack() string {

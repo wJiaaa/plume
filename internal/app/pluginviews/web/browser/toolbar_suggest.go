@@ -149,28 +149,36 @@ func (st *browserPanelState) buildAddressSuggestRow(
 ) {
 	r := st.r
 	type suggestKey struct {
-		hasTab, locked bool
-		draft, curURL  string
-		bmRev          uint64
-		histCount      int
+		hasTab, locked, editing bool
+		draft, curURL           string
+		bmRev                   uint64
+		histCount               int
 	}
 	ui.DynamicOn(func() suggestKey {
 		snap := stateMemo.Get()
 		return suggestKey{
 			hasTab:    snap.activeTab != nil,
 			locked:    lockedMemo.Get(),
+			editing:   st.addrDirtySig.Get(),
 			draft:     st.addrDraftSig.Get(),
 			curURL:    snap.curURL,
 			bmRev:     st.bookmarkRev.Get(),
 			histCount: len(st.history),
 		}
 	}, func(sk suggestKey) {
-		if !sk.hasTab || sk.locked || sk.draft == "" || sk.draft == sk.curURL {
+		if !sk.hasTab || sk.locked || !sk.editing || sk.draft == "" ||
+			panelCanonicalHistoryKey(sk.draft) == panelCanonicalHistoryKey(sk.curURL) {
 			return
 		}
 		bmHits := panelMatchBookmarks(st.bookmarks, sk.draft, 5)
-		seenURLs := make(map[string]bool, len(bmHits))
+		seenURLs := make(map[string]bool, len(bmHits)+1)
+		if curCanon := panelCanonicalHistoryKey(sk.curURL); curCanon != "" {
+			seenURLs[curCanon] = true
+		}
 		for _, bm := range bmHits {
+			if ck := panelCanonicalHistoryKey(bm.URL); ck != "" {
+				seenURLs[ck] = true
+			}
 			seenURLs[strings.ToLower(strings.TrimSpace(bm.URL))] = true
 		}
 		var histHits []panelHistoryEntry
@@ -179,6 +187,13 @@ func (st *browserPanelState) buildAddressSuggestRow(
 		}
 		if len(bmHits) == 0 && len(histHits) == 0 {
 			return
+		}
+
+		// 若多条不同 URL 历史共享相同的占位标题，改为展示各自完整 URL 避免出现视觉完全重复的建议胶囊。
+		titleCount := make(map[string]int, len(histHits))
+		for _, item := range histHits {
+			lbl := strings.ToLower(panelFirstNonEmpty(item.Title, item.URL))
+			titleCount[lbl]++
 		}
 
 		ui.Row().Key(st.kp+"-addr-suggest").Style(
@@ -201,9 +216,14 @@ func (st *browserPanelState) buildAddressSuggestRow(
 			}
 			for i, item := range histHits {
 				h := item
+				lbl := panelFirstNonEmpty(h.Title, h.URL)
+				if titleCount[strings.ToLower(lbl)] > 1 {
+					lbl = h.URL
+				}
+				displayLbl := lbl
 				action.Button(action.ButtonSpec{
 					Key:     fmt.Sprintf("%s-sug-hist-%d-%s", st.kp, i, panelSanitizeKey(h.URL)),
-					Label:   func() string { return panelFirstNonEmpty(h.Title, h.URL) },
+					Label:   func() string { return displayLbl },
 					Icon:    icons.Clock,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,

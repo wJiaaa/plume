@@ -169,6 +169,7 @@ func ToAPIBrowserTab(info deskweb.TabInfo, h deskweb.BrowserPageHandle) pluginap
 	tv := pluginapi.BrowserTabView{
 		ID:             info.ID,
 		SessionID:      info.SessionID,
+		SurfaceID:      info.SurfaceID,
 		URL:            info.URL,
 		Title:          info.Title,
 		ActiveForUser:  info.ActiveForUser,

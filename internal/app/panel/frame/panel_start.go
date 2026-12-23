@@ -234,6 +234,7 @@ func (c *Controller) prepareStartPaneView(
 		OpenImagesLightbox:  c.host.OpenImagesLightbox,
 		OpenURL:             c.host.OpenURL,
 		OpenBrowserOmnibox:  c.host.OpenBrowserOmnibox,
+		FocusBrowserTab:     c.host.FocusBrowserTab,
 		OpenSubagentTask:    c.host.OpenSubagentTask,
 		OpenSideChatSession: c.host.OpenSideChatSession,
 		OpenPreviewArtifact: c.host.OpenPreviewArtifact,

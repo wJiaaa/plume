@@ -106,17 +106,24 @@ func (h *Host) WrapWebSurfaceView(v pluginsurface.View, mode string) pluginsurfa
 func sampleBrowserLocalSnapshot(
 	mgr *deskweb.BrowserManager,
 	bctrl *BrowserPanelController,
-	poolSID string,
+	poolSID, baseKind, surfaceID string,
 ) *viewsbrowser.PanelLocalSnapshot {
-	rawTabs := mgr.ListTabs(poolSID)
+	surf := strings.TrimSpace(surfaceID)
+	var rawTabs []deskweb.TabInfo
+	if strings.HasPrefix(surf, baseKind+":") {
+		rawTabs = mgr.ListTabsForSurface(poolSID, surf)
+	} else {
+		rawTabs = mgr.ListTabs(poolSID)
+	}
+	pinKey := cmp.Or(surf, poolSID)
 	aggLock := mgr.AgentLock(poolSID)
 	activeAgents := mgr.ActiveAgentSessions(poolSID)
 	if !aggLock.Locked && len(activeAgents) == 0 && bctrl != nil {
-		bctrl.SetUserPinnedTab(poolSID, false)
+		bctrl.SetUserPinnedTab(pinKey, false)
 	}
 	tabs := make([]pluginapi.BrowserTabView, 0, len(rawTabs))
 	activeID := ""
-	userPinned := bctrl != nil && bctrl.IsUserPinnedTab(poolSID)
+	userPinned := bctrl != nil && bctrl.IsUserPinnedTab(pinKey)
 	if aggLock.Locked && aggLock.TabID != "" && !userPinned && len(activeAgents) <= 1 {
 		for _, t := range rawTabs {
 			if t.ID == aggLock.TabID {
@@ -224,14 +231,17 @@ func resolveSecurityPromptPage(mgr *deskweb.BrowserManager, poolSID, tabID strin
 	return sp
 }
 
-// BuildBrowserPersistentWebViewStack 在单一持久 ui.For 栈中同时挂载当前会话池的全部已加载标签（上限 8 个）：
-// ZIndex(0) 后台槽位保持 Fit-to-Panel 缩放与 Opacity(0.004)+IgnoreInput（支持并发后台截图且零拔插切页），
-// ZIndex(1) 实底挡板拦截底层视觉透影与指针事件，ZIndex(2) 激活槽位瞬时翻至顶层开放完整交互。
+// BuildBrowserPersistentWebViewStack 在单一持久 ui.For 栈中同时挂载已加载标签（上限 8 个）：
+// 独立弹出窗严格只挂载自身 surfaceID；主窗停靠面板额外将同主窗兄弟停靠浏览器标签保活在 ZIndex(0)/Opacity(0.004) 槽位，
+// ZIndex(1) 实底挡板拦截底层视觉透影与指针事件，ZIndex(2) 激活槽位瞬时翻至顶层，彻底消除同主窗停靠浏览器切页/关页黑屏。
 func BuildBrowserPersistentWebViewStack(
 	r ui.Reader[theme.Palette],
 	svc *deskweb.Service,
+	ctrl PanelController,
 	bctrl *BrowserPanelController,
 	resolvePoolSID func() string,
+	surfaceID string,
+	popout bool,
 	stageSize ui.Reader[ui.Size],
 	activeTabID ui.Reader[string],
 	suppressed ui.Reader[bool],
@@ -278,7 +288,7 @@ func BuildBrowserPersistentWebViewStack(
 		if suppressed.Get() {
 			return nil
 		}
-		return selectPersistentBrowserWebViews(mgr, resolvePoolSID(), activeTabID.Get())
+		return selectPersistentBrowserWebViews(mgr, ctrl, resolvePoolSID(), surfaceID, popout, activeTabID.Get())
 	}, func(a, b []persistentBrowserWebViewEntry) bool { return slices.Equal(a, b) })
 
 	ui.For(entriesMemo, func(e persistentBrowserWebViewEntry) string { return e.tabID }, func(e persistentBrowserWebViewEntry) {
@@ -360,52 +370,122 @@ func BuildBrowserPersistentWebViewStack(
 	})
 }
 
-func selectPersistentBrowserWebViews(mgr *deskweb.BrowserManager, poolSID, activeID string) []persistentBrowserWebViewEntry {
-	tabs := mgr.ListTabs(poolSID)
-	if len(tabs) == 0 {
-		return nil
-	}
-	byID := make(map[string]persistentBrowserWebViewEntry, len(tabs))
-	for _, tab := range tabs {
-		_, handle, _, ok := mgr.TryResolveHandle(poolSID, tab.ID)
+func selectPersistentBrowserWebViews(
+	mgr *deskweb.BrowserManager,
+	ctrl PanelController,
+	poolSID, surfaceID string,
+	popout bool,
+	activeID string,
+) []persistentBrowserWebViewEntry {
+	byID := make(map[string]persistentBrowserWebViewEntry)
+	ids := selectPersistentBrowserTabIDs(mgr, ctrl, poolSID, surfaceID, popout, activeID, func(tabID string) bool {
+		_, handle, _, ok := mgr.TryResolveHandle(poolSID, tabID)
 		if !ok || handle == nil {
-			continue
+			return false
 		}
 		mp, ok := handle.(browserWebViewPage)
 		if !ok || mp == nil {
-			continue
+			return false
 		}
 		wv := mp.WebView()
 		if wv == nil || wv.IsDestroyed() {
-			continue
+			return false
 		}
-		byID[tab.ID] = persistentBrowserWebViewEntry{tabID: tab.ID, wv: wv, mp: mp}
+		byID[tabID] = persistentBrowserWebViewEntry{tabID: tabID, wv: wv, mp: mp}
+		return true
+	})
+	if len(ids) == 0 {
+		return nil
 	}
-	keep := make(map[string]struct{}, min(len(tabs), maxPersistentBrowserWebViews))
+	out := make([]persistentBrowserWebViewEntry, 0, len(ids))
+	for _, id := range ids {
+		if e, ok := byID[id]; ok {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func selectPersistentBrowserTabIDs(
+	mgr *deskweb.BrowserManager,
+	ctrl PanelController,
+	poolSID, surfaceID string,
+	popout bool,
+	activeID string,
+	ready func(tabID string) bool,
+) []string {
+	surf := strings.TrimSpace(surfaceID)
+	concreteSurf := surf != "" && strings.Count(surf, ":") >= 3
+	var ownTabs []deskweb.TabInfo
+	var siblingDocked []deskweb.TabInfo
+	if concreteSurf {
+		ownTabs = mgr.ListTabsForSurface(poolSID, surf)
+		if !popout {
+			// 主窗停靠浏览器面板共享同一 NSWindow：将同主窗其他未弹出浏览器面板的活标签一并保活在 ZIndex(0) 后台槽位，
+			// 切页或关闭兄弟停靠标签时原生 WKWebView 永不离开 placeWebViews，彻底消除 macOS 重新挂载黑屏闪帧。
+			for _, t := range mgr.ListTabs(poolSID) {
+				if t.SurfaceID == surf {
+					continue
+				}
+				if tabID := parsePanelTabIDFromSurface(t.SurfaceID); tabID > 0 && ctrl != nil {
+					if ctrl.HasPopoutTab(tabID) {
+						continue
+					}
+					if _, exists := ctrl.TabByID(tabID); !exists {
+						continue
+					}
+				}
+				siblingDocked = append(siblingDocked, t)
+			}
+		}
+	} else {
+		ownTabs = mgr.ListTabs(poolSID)
+	}
+	if len(ownTabs) == 0 && len(siblingDocked) == 0 {
+		return nil
+	}
+	ordered := make([]deskweb.TabInfo, 0, len(ownTabs)+len(siblingDocked))
+	ordered = append(ordered, ownTabs...)
+	ordered = append(ordered, siblingDocked...)
+	readySet := make(map[string]struct{}, len(ordered))
+	for _, tab := range ordered {
+		if ready == nil || ready(tab.ID) {
+			readySet[tab.ID] = struct{}{}
+		}
+	}
+	keep := make(map[string]struct{}, min(len(ordered), maxPersistentBrowserWebViews))
 	addKeep := func(id string) {
 		if id == "" || len(keep) >= maxPersistentBrowserWebViews {
 			return
 		}
-		if _, ok := byID[id]; ok {
+		if _, ok := readySet[id]; ok {
 			keep[id] = struct{}{}
 		}
 	}
 	addKeep(activeID)
-	for _, tab := range tabs {
+	for _, tab := range ownTabs {
 		if len(tab.ActiveAgents) > 0 {
 			addKeep(tab.ID)
 		}
 	}
-	for _, tab := range tabs {
+	for _, tab := range ownTabs {
+		addKeep(tab.ID)
+	}
+	for _, tab := range siblingDocked {
+		if len(tab.ActiveAgents) > 0 {
+			addKeep(tab.ID)
+		}
+	}
+	for _, tab := range siblingDocked {
 		addKeep(tab.ID)
 	}
 	if len(keep) == 0 {
 		return nil
 	}
-	out := make([]persistentBrowserWebViewEntry, 0, len(keep))
-	for _, tab := range tabs {
+	out := make([]string, 0, len(keep))
+	for _, tab := range ordered {
 		if _, ok := keep[tab.ID]; ok {
-			out = append(out, byID[tab.ID])
+			out = append(out, tab.ID)
 		}
 	}
 	return out

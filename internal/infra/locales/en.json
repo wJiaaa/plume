@@ -1981,6 +1981,8 @@
   "browserPanelTitle": "Browser",
   "browserNewTab": "New tab",
   "browserCloseTab": "Close tab",
+  "browserNewWindow": "New browser window",
+  "browserMoveTabToNewWindow": "Move tab to new window",
   "browserBack": "Back",
   "browserForward": "Forward",
   "browserReload": "Reload",

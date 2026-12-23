@@ -61,23 +61,24 @@ type PanelBodyReq struct {
 // PanelInlineTab 描述多子标签插件（如内置浏览器）投影到顶层面板标签栏的单个平级子标签。
 // 仅承载纯值、位图/图标与动作回调，确保外层顶栏与独立弹出窗零反向依赖地呈现单行一体化导航栏。
 type PanelInlineTab struct {
-	ID            string
-	Title         string
-	Tooltip       string
-	Icon          *ui.SVG
-	Favicon       *ui.Bitmap
-	BadgeText     string
-	BadgeColorIdx int
-	Active        bool
-	Closable      bool
-	Audible       bool
-	AudioMuted    bool
-	AgentColors   []int
-	AgentQueued   []bool
-	AgentCount    int
-	OnSelect      func()
-	OnClose       func()
-	OnToggleMute  func()
+	ID                string
+	Title             string
+	Tooltip           string
+	Icon              *ui.SVG
+	Favicon           *ui.Bitmap
+	BadgeText         string
+	BadgeColorIdx     int
+	Active            bool
+	Closable          bool
+	Audible           bool
+	AudioMuted        bool
+	AgentColors       []int
+	AgentQueued       []bool
+	AgentCount        int
+	OnSelect          func()
+	OnClose           func()
+	OnToggleMute      func()
+	OnMoveToNewWindow func()
 }
 
 // PanelTabMeta 描述插件为单个顶层面板标签页提供的动态标题、悬停提示、未读圆点与可选内联展平子标签。
@@ -89,6 +90,8 @@ type PanelTabMeta struct {
 	InlineTabs []PanelInlineTab
 	// OnNewInlineTab 在独立弹出窗等单插件顶栏中响应「+」按钮新建一个子标签。
 	OnNewInlineTab func()
+	// OnNewWindow 在独立弹出窗顶栏响应「新建独立窗口」按钮直接拉起同插件的新独立窗口。
+	OnNewWindow func()
 	// Watch 可选订阅插件局部高频状态变更（如多 Agent 指示点、音频与网页标题/Favicon 刷新），
 	// 使顶栏内联标签微粒度自刷新而不触发全窗 kit.DomainPanel 重排。
 	Watch func(c *ui.Context, fn func()) func()

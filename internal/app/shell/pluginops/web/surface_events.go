@@ -15,6 +15,7 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/plugin/runtime/capext/media"
 )
@@ -44,6 +45,11 @@ func WebPayloadBool(m map[string]any, key string) bool {
 
 // DispatchWebHostNativeEvent 将桌面 Web 宿主刷新信号定向投递到匹配插件、槽位与会话的已挂载表面（未挂载不缓存）。
 func (h *Host) DispatchWebHostNativeEvent(pluginID, sessionID, slotID, event string, payload map[string]any) {
+	h.DispatchWebHostNativeEventToSurface(pluginID, sessionID, "", slotID, event, payload)
+}
+
+// DispatchWebHostNativeEventToSurface 将宿主事件精确投递到匹配插件、槽位、会话及可选目标 surfaceID 的已挂载表面。
+func (h *Host) DispatchWebHostNativeEventToSurface(pluginID, sessionID, surfaceID, slotID, event string, payload map[string]any) {
 	uiMgr := h.pluginUIMgrRef()
 	if h == nil || uiMgr == nil {
 		return
@@ -57,6 +63,7 @@ func (h *Host) DispatchWebHostNativeEvent(pluginID, sessionID, slotID, event str
 		return
 	}
 	wantSID := strings.TrimSpace(sessionID)
+	wantSurf := strings.TrimSpace(surfaceID)
 	wantSlot := strings.TrimSpace(slotID)
 	var expectedGen string
 	if rt := h.pluginRT(); rt != nil {
@@ -65,6 +72,9 @@ func (h *Host) DispatchWebHostNativeEvent(pluginID, sessionID, slotID, event str
 		}
 	}
 	for _, surf := range surfs {
+		if wantSurf != "" && surf.SurfaceID != wantSurf {
+			continue
+		}
 		if wantSlot != "" && surf.SlotID != wantSlot {
 			continue
 		}
@@ -228,15 +238,18 @@ func (h *Host) HandleBrowserSurfacePublishEvent(
 	case "web_surface.updated":
 		if WebPayloadBool(m, "revealPanel") && h.deps.RT != nil {
 			startBlank := WebPayloadBool(m, "startNewBlankTab")
-			h.deps.RT.Dispatch(func() { h.OpenBrowserPanel(sid) })
-			if startBlank && !h.hasMountedPluginSurface(pluginID, surfaceID, webbrowser.PanelSlotID) {
-				h.DispatchWebSurfaceActionAsync(
-					pluginID,
-					h.PanelSurfaceID(pluginID, webbrowser.PanelSlotID),
-					sid,
-					pluginapi.WebSurfaceActionRequest{ActionID: "new_blank_tab"},
-				)
-			}
+			h.deps.RT.Dispatch(func() {
+				h.OpenBrowserPanelForSurface(sid, surfaceID)
+				if startBlank {
+					targetSurf := h.resolveBrowserSurface(pluginID, sid, surfaceID)
+					h.DispatchWebSurfaceActionAsync(
+						pluginID,
+						targetSurf,
+						sid,
+						pluginapi.WebSurfaceActionRequest{ActionID: "new_blank_tab"},
+					)
+				}
+			})
 		}
 	}
 }
@@ -361,4 +374,90 @@ func (h *Host) DispatchWebSurfaceActionAsync(
 			rt.Dispatch(func() { app.PushToast(ui.Toast{Title: toastMsg, Type: "error"}) })
 		}
 	})
+}
+
+// StartPaneBrowserLinks 从 BrowserManager 实时读取当前会话池存活网页标签，供开始页「链接」区零滞后展示与精准聚焦。
+func (h *Host) StartPaneBrowserLinks(sessionID string) []statewf.StartPaneLinkItem {
+	svc := h.Service()
+	if h == nil || svc == nil || svc.BrowserManager() == nil || !h.isPluginEnabled(webbrowser.PluginID) {
+		return nil
+	}
+	sid := cmp.Or(strings.TrimSpace(sessionID), h.uiActiveSessionID())
+	poolSID, _ := svc.BrowserManager().ResolveActor(sid, "", "")
+	tabs := svc.BrowserManager().ListTabs(poolSID)
+	if len(tabs) == 0 {
+		return nil
+	}
+	out := make([]statewf.StartPaneLinkItem, 0, len(tabs))
+	for _, t := range tabs {
+		if strings.TrimSpace(t.URL) == "" {
+			continue
+		}
+		out = append(out, statewf.StartPaneLinkItem{
+			Title:     formatBrowserTabDisplayTitle(t),
+			URL:       t.URL,
+			TabID:     t.ID,
+			SurfaceID: t.SurfaceID,
+		})
+	}
+	return out
+}
+
+// FocusBrowserTabByID 切换并聚焦指定浏览器标签页及其所属停靠面板或独立弹出窗（须在 UI 主线程调用）。
+func (h *Host) FocusBrowserTabByID(sessionID, surfaceID, tabID string) bool {
+	svc := h.Service()
+	if h == nil || svc == nil || svc.BrowserManager() == nil || !h.isPluginEnabled(webbrowser.PluginID) {
+		return false
+	}
+	tid := strings.TrimSpace(tabID)
+	if tid == "" {
+		return false
+	}
+	sid := cmp.Or(strings.TrimSpace(sessionID), h.uiActiveSessionID())
+	mgr := svc.BrowserManager()
+	poolSID, _ := mgr.ResolveActor(sid, "", "")
+	info, ok := mgr.TabInfoByID(poolSID, tid)
+	if !ok {
+		return false
+	}
+	_, _ = mgr.SwitchTab(poolSID, tid, false)
+	h.OpenBrowserPanelForSurface(poolSID, cmp.Or(strings.TrimSpace(surfaceID), info.SurfaceID))
+	h.browserCtrl.NotifyLocal()
+	h.notifyPanel()
+	return true
+}
+
+// HandleBrowserOpenPanelAction 拦截来自 plume.browser 的 HostActionOpenPanel / OpenPluginSlot，
+// 优先聚焦已有浏览器窗口（支持显式 surfaceId/tabId），仅在会话无存活浏览器窗口时新建，避免多实例下误开空白起始页。
+func (h *Host) HandleBrowserOpenPanelAction(pluginID, panelTarget string, payload, res map[string]any) bool {
+	if h == nil || strings.TrimSpace(pluginID) != webbrowser.PluginID || !h.isPluginEnabled(webbrowser.PluginID) {
+		return false
+	}
+	baseKind := h.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	target := strings.TrimSpace(panelTarget)
+	if target != webbrowser.PanelSlotID && target != baseKind && !strings.HasPrefix(target, baseKind+":") {
+		return false
+	}
+	strVal := func(k string) string {
+		if v, _ := payload[k].(string); strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+		return ""
+	}
+	sid := cmp.Or(strVal("sessionId"), h.uiActiveSessionID())
+	surfID := strVal("surfaceId")
+	if surfID == "" && strings.HasPrefix(target, baseKind+":") {
+		surfID = target
+	}
+	if tabID := strVal("tabId"); tabID != "" && h.FocusBrowserTabByID(sid, surfID, tabID) {
+		if res != nil {
+			res["panel"] = baseKind
+		}
+		return true
+	}
+	h.OpenBrowserPanelForSurface(sid, surfID)
+	if res != nil {
+		res["panel"] = baseKind
+	}
+	return true
 }

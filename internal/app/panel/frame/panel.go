@@ -505,11 +505,10 @@ func (c *Controller) findReusableDetachedTab(sid, kindStr, explicitKey string, m
 	if c == nil || len(c.detached) == 0 || !c.isContractPluginKind(state.PanelTabKind(kindStr)) {
 		return nil
 	}
-	globalSingleton := kindStr == "browser" || kindStr == "ext:plume.browser:browser-panel"
 	if explicitKey != "" {
 		for _, id := range c.sortedDetachedIDs() {
 			dt := c.detached[id]
-			if dt != nil && dt.Ref.Key == explicitKey && (globalSingleton || dt.OriginOwner.SessionID == sid) {
+			if dt != nil && dt.Ref.Key == explicitKey && dt.OriginOwner.SessionID == sid {
 				return dt
 			}
 		}
@@ -517,7 +516,7 @@ func (c *Controller) findReusableDetachedTab(sid, kindStr, explicitKey string, m
 	if !multiple {
 		for _, id := range c.sortedDetachedIDs() {
 			dt := c.detached[id]
-			if dt != nil && dt.Ref.Kind == kindStr && (globalSingleton || dt.OriginOwner.SessionID == sid) {
+			if dt != nil && dt.Ref.Kind == kindStr && dt.OriginOwner.SessionID == sid {
 				return dt
 			}
 		}

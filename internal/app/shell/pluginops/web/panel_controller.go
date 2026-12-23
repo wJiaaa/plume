@@ -4,6 +4,7 @@ package web
 
 import (
 	"cmp"
+	"fmt"
 	"net"
 	"net/url"
 	"path"
@@ -19,6 +20,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -243,11 +245,13 @@ func (h *Host) BrowserPanelTabMeta(panelTabID int, m locales.Messages) stateplug
 		panelTabID,
 		m,
 		h.StartBrowserNewBlankTab,
+		h.OpenNewBrowserPopoutWindow,
+		h.MoveBrowserTabToNewWindow,
 	)
 }
 
 // BrowserPanelTabMeta 生成内置浏览器右侧面板与独立弹出窗顶栏所需的单行一体化 PanelTabMeta：
-// 有网页标签时展平为平级顶栏芯片，零标签时回落单一「浏览器」入口标签（须在 UI 主线程调用）。
+// 按每个浏览器窗口实例的 surfaceID 隔离展平各自网页标签，零标签时回落单一「浏览器」入口标签（须在 UI 主线程调用）。
 func BrowserPanelTabMeta(
 	a *state.App,
 	ctrl PanelController,
@@ -255,7 +259,9 @@ func BrowserPanelTabMeta(
 	svc *deskweb.Service,
 	panelTabID int,
 	m locales.Messages,
-	onNewBlankTab func(poolSID string),
+	onNewBlankTab func(poolSID, surfaceID string),
+	onNewWindow func(poolSID string),
+	onMoveTabToNewWindow func(panelTabID int, poolSID, tabID string),
 ) stateplugins.PanelTabMeta {
 	rawSID := resolveBrowserSessionForPanelTab(a, ctrl, bctrl, panelTabID)
 	poolSID := rawSID
@@ -266,13 +272,22 @@ func BrowserPanelTabMeta(
 			poolSID, _ = mgr.ResolveActor(poolSID, "", "")
 		}
 	}
+	baseKind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
+	surfID := ""
+	if panelTabID > 0 {
+		surfID = fmt.Sprintf("%s:%d", baseKind, panelTabID)
+	}
+	pinKey := cmp.Or(surfID, poolSID)
 	meta := stateplugins.PanelTabMeta{
 		Title: m.BrowserPanelTitle(),
 		OnNewInlineTab: func() {
 			if onNewBlankTab != nil {
-				onNewBlankTab(poolSID)
+				onNewBlankTab(poolSID, surfID)
 			}
 		},
+	}
+	if onNewWindow != nil {
+		meta.OnNewWindow = func() { onNewWindow(poolSID) }
 	}
 	if bctrl != nil {
 		meta.Watch = bctrl.notifier.Watch
@@ -280,7 +295,7 @@ func BrowserPanelTabMeta(
 	if mgr == nil {
 		return meta
 	}
-	tabs := mgr.ListTabs(poolSID)
+	tabs := listBrowserTabsForPanelTab(ctrl, mgr, poolSID, panelTabID, baseKind, surfID)
 	if len(tabs) == 0 {
 		return meta
 	}
@@ -296,6 +311,8 @@ func BrowserPanelTabMeta(
 		activeID = tabs[0].ID
 	}
 
+	isPopout := ctrl != nil && panelTabID > 0 && ctrl.HasPopoutTab(panelTabID)
+	canMoveOut := onMoveTabToNewWindow != nil && (!isPopout || len(tabs) > 1)
 	inline := make([]stateplugins.PanelInlineTab, 0, len(tabs))
 	for _, tab := range tabs {
 		t := tab
@@ -318,6 +335,10 @@ func BrowserPanelTabMeta(
 			agQueued = append(agQueued, ag.Phase == browserdata.LockPhaseQueued)
 		}
 		tid := t.ID
+		var moveOutFn func()
+		if canMoveOut {
+			moveOutFn = func() { onMoveTabToNewWindow(panelTabID, poolSID, tid) }
+		}
 		inline = append(inline, stateplugins.PanelInlineTab{
 			ID:            tid,
 			Title:         title,
@@ -335,7 +356,7 @@ func BrowserPanelTabMeta(
 			AgentCount:    len(t.ActiveAgents),
 			OnSelect: func() {
 				if bctrl != nil {
-					bctrl.SetUserPinnedTab(poolSID, true)
+					bctrl.SetUserPinnedTab(pinKey, true)
 				}
 				// UI 交互切页忽略竞态下标签已关闭的瞬时错误，随即刷新局部视图。
 				_, _ = mgr.SwitchTab(poolSID, tid, false)
@@ -344,7 +365,7 @@ func BrowserPanelTabMeta(
 				}
 			},
 			OnClose: func() {
-				closeInlineBrowserTab(ctrl, bctrl, svc, panelTabID, poolSID, tid)
+				closeInlineBrowserTab(ctrl, bctrl, svc, panelTabID, poolSID, baseKind, surfID, tid)
 			},
 			OnToggleMute: func() {
 				mgr.ToggleTabAudioMute(poolSID, tid)
@@ -352,10 +373,57 @@ func BrowserPanelTabMeta(
 					bctrl.NotifyLocal()
 				}
 			},
+			OnMoveToNewWindow: moveOutFn,
 		})
 	}
 	meta.InlineTabs = inline
 	return meta
+}
+
+func listBrowserTabsForPanelTab(
+	ctrl PanelController,
+	mgr *deskweb.BrowserManager,
+	poolSID string,
+	panelTabID int,
+	baseKind, surfID string,
+) []deskweb.TabInfo {
+	if mgr == nil {
+		return nil
+	}
+	if surfID == "" {
+		return mgr.ListTabs(poolSID)
+	}
+	tabs := mgr.ListTabsForSurface(poolSID, surfID)
+	if len(tabs) > 0 {
+		return tabs
+	}
+	// 未挂载测试或首帧尚未完成表面绑定前，仅由会话内首个浏览器面板只读承接无主/旧单实例表面标签。
+	if !isPrimaryBrowserPanelTab(ctrl, panelTabID, baseKind) {
+		return nil
+	}
+	all := mgr.ListTabs(poolSID)
+	var unassigned []deskweb.TabInfo
+	for _, t := range all {
+		if t.SurfaceID == "" || t.SurfaceID == baseKind {
+			unassigned = append(unassigned, t)
+		}
+	}
+	return unassigned
+}
+
+func isPrimaryBrowserPanelTab(ctrl PanelController, panelTabID int, baseKind string) bool {
+	if ctrl == nil || panelTabID <= 0 {
+		return true
+	}
+	if ref, ok := ctrl.TabByID(panelTabID); ok && ref.Key == baseKind {
+		return true
+	}
+	mainIDs := ctrl.MainTabIDsByKind(state.PanelTabKind(baseKind))
+	if len(mainIDs) > 0 {
+		return mainIDs[0] == panelTabID
+	}
+	visIDs := ctrl.VisibleTabIDsByKind(state.PanelTabKind(baseKind))
+	return len(visIDs) == 0 || visIDs[0] == panelTabID
 }
 
 func resolveBrowserSessionForPanelTab(
@@ -401,7 +469,7 @@ func closeInlineBrowserTab(
 	bctrl *BrowserPanelController,
 	svc *deskweb.Service,
 	panelTabID int,
-	poolSID, tabID string,
+	poolSID, baseKind, surfID, tabID string,
 ) {
 	if svc == nil || svc.BrowserManager() == nil {
 		return
@@ -412,16 +480,16 @@ func closeInlineBrowserTab(
 			return
 		}
 	}
-	// 忽略已关闭标签的幂等错误，后续按剩余标签数决定是否收起外层面板。
+	// 忽略已关闭标签的幂等错误，后续按当前面板剩余标签数决定是否收起外层面板。
 	_ = mgr.CloseTab(poolSID, tabID)
-	remaining := mgr.ListTabs(poolSID)
+	remaining := listBrowserTabsForPanelTab(ctrl, mgr, poolSID, panelTabID, baseKind, surfID)
 	if len(remaining) > 0 {
 		if bctrl != nil {
 			bctrl.NotifyLocal()
 		}
 		return
 	}
-	// 主窗内关闭最后一张网页标签时同步移除外层浏览器 PanelTab，避免留下空壳；独立弹出窗保持打开显示起始页。
+	// 主窗内关闭该浏览器面板最后一张网页标签时同步移除外层 PanelTab，避免留下空壳；独立弹出窗保持打开显示起始页。
 	if ctrl != nil && panelTabID > 0 && !ctrl.HasPopoutTab(panelTabID) {
 		if _, ok := ctrl.TabByID(panelTabID); ok {
 			ctrl.Close(panelTabID, true)

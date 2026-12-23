@@ -62,6 +62,7 @@ func (m *BrowserManager) revokeMatching(match func(Lease) bool) []Lease {
 			if findTab(pool, pool.userActiveID) == nil {
 				pool.userActiveID = fallbackTabID(pool.tabs, 0)
 			}
+			pool.reconcileAllSurfaceActives()
 			if findTab(pool, pool.agentActiveID) == nil {
 				pool.agentActiveID = fallbackTabID(pool.tabs, 0)
 			}
@@ -630,5 +631,6 @@ func mergeMigratedPool(next *browserManagerState, fromPool *sessionPool, toID st
 			toPool.agentTabs[agID] = tid
 		}
 	}
+	mergePoolSurfaceMaps(toPool, fromPool)
 	return handles
 }
