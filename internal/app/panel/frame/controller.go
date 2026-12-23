@@ -21,10 +21,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 )
 
-const (
-	externalPluginPanelPrefix = "ext:"
-	panelSkinStudioKind       = state.PanelTabKind("skinstudio")
-)
+const externalPluginPanelPrefix = "ext:"
 
 // PanelHeaderState 维护右侧面板顶栏全屏态、激活标签显露、滚轮横滑惯性与中键延迟关闭瞬态（主线程独占，零锁）。
 type PanelHeaderState struct {

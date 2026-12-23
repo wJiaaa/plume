@@ -68,7 +68,7 @@ var toolSemanticIcons = map[string]*ui.SVG{
 	"cron_create": icons.Repeat, "cron_list": icons.Repeat, "cron_delete": icons.Repeat, "skill": icons.BookOpen, "web_search": icons.Globe, "web_fetch": icons.Globe,
 	"browser_open": icons.Compass, "browser_read": icons.Compass, "browser_act": icons.Compass,
 	"browser_tabs": icons.Compass, "browser_viewport": icons.Compass, "browser_screenshot": icons.Compass,
-	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain, "skin_studio_theme": icons.Palette,
+	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain,
 	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText, "read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders,
 	"send_to_session": icons.Send, "spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward, "dismiss_task": icons.Undo2,
 	"archive_session": icons.Archive, "stop_subagent": icons.UserX, "yield": icons.CornerLeftUp,
@@ -137,7 +137,7 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 // ToolCategoryMerges 控制连续工具调用是否聚合为同一颗高质感工具胶囊。
 func ToolCategoryMerges(cat string) bool {
 	switch cat {
-	case "", "ask_user", "submit_plan", "skin_studio_theme":
+	case "", "ask_user", "submit_plan":
 		return false
 	default:
 		return true
@@ -202,8 +202,6 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbMCPCall()
 	case "learn":
 		return m.ToolVerbLearn()
-	case "skin_studio_theme":
-		return m.SkinStudioToolVerb()
 	case "todo_write":
 		return m.ToolVerbTodoWrite()
 	case "ask_user":

@@ -180,16 +180,6 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 			verb = m.ToolVerbRunning()
 		}
 		return ToolCallLabel{Verb: verb, Subject: sub}
-	case "skin_studio_theme":
-		verb := m.SkinStudioToolVerb()
-		if running {
-			verb = m.SkinStudioToolVerbRunning()
-		}
-		subj := strings.TrimSpace(ExtractToolJSONString(args.Effective, "name"))
-		if subj == "" {
-			subj = strings.TrimSpace(ExtractToolJSONString(args.Effective, "id"))
-		}
-		return ToolCallLabel{Verb: verb, Subject: subj}
 	default:
 		lang := toolLangFromMessages(m)
 		if lbl, ok := formatSpecializedToolLabel(m, tc, running, strings.HasPrefix(lang, "zh")); ok {

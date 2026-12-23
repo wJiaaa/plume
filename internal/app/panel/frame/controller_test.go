@@ -159,6 +159,7 @@ func TestControllerActivateScopeRestoreVisibilityAndLegacyMigration(t *testing.T
 					ActiveKey: "preview:" + existingFile,
 					Tabs: []state.SavedPanelTab{
 						{Kind: "skin-studio", Key: "skin-studio"}, // 已废弃：必须跳过
+						{Kind: "skinstudio", Key: "skinstudio"},   // 已退役：必须跳过
 						{Kind: string(state.PanelPreview), Key: "preview:" + missingFile, RestoreVersion: 1, RestoreBlob: missingBlob}, // 缺文件：Restore 失败跳过不留坏标签
 						{Kind: string(state.PanelFiles), Key: string(state.PanelFiles), RestoreVersion: 1},
 						{Kind: string(state.PanelPreview), Key: "preview:" + existingFile, RestoreVersion: 1, RestoreBlob: validBlob},

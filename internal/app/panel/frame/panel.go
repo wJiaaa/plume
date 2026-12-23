@@ -466,7 +466,12 @@ func matchesActiveKey(ref statewf.PanelTabRef, explicitKey, kindStr, wantActiveK
 }
 
 func isDeprecatedLegacyPanelKind(kind string) bool {
-	return strings.TrimSpace(kind) == "skin-studio"
+	switch strings.TrimSpace(kind) {
+	case "skin-studio", "skinstudio":
+		return true
+	default:
+		return false
+	}
 }
 
 func isMultiInstanceBuiltinKind(kind state.PanelTabKind) bool {
@@ -535,7 +540,7 @@ func inferPanelOwner(kind string) string {
 		pluginID, _, _ := strings.Cut(rest, ":")
 		return strings.TrimSpace(pluginID)
 	}
-	if isBuiltinPanelKind(state.PanelTabKind(kind)) || kind == string(panelSkinStudioKind) {
+	if isBuiltinPanelKind(state.PanelTabKind(kind)) {
 		return stateprefs.BuiltinPanelOwner
 	}
 	return ""

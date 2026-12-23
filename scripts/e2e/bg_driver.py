@@ -223,7 +223,7 @@ def _seed_isolated_home(src_home: Path, dst_home: Path) -> None:
             dst_con.close()
             src_con.close()
     # 媒体与预览快照使用只读符号链接（零拷贝且不改动原文件；若仅读取缩略图极快）。
-    for sub in ("session-media", "plugins-data", "skin-studio"):
+    for sub in ("session-media", "plugins-data"):
         src_sub = src_home / sub
         if src_sub.is_dir():
             if sub == "session-media":

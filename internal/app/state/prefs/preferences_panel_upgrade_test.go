@@ -147,7 +147,7 @@ func TestLoadPreferencesUpgradesAllLegacyPanelTabsToSingleTrackIdempotently(t *t
 		{Key: "plan", Kind: "plan", Owner: "builtin", Title: "发布计划", RestoreVersion: 1, RestoreBlob: json.RawMessage(`{"title":"发布计划","filePath":"/repo/PLAN.md","requestId":"req-42","showSource":true}`)},
 		{Key: "review", Kind: "review", Owner: "builtin", Title: "代码审查", RestoreVersion: 1, RestoreBlob: json.RawMessage(`{"dir":"/repo/app","title":"代码审查","turnKey":"turn-7","singleFile":"main.go"}`)},
 		{Key: "tasks", Kind: "tasks", Owner: "builtin"},
-		{Key: "skinstudio", Kind: "skinstudio", Owner: "builtin"},
+		{Key: "skinstudio", Kind: "skinstudio"},
 		{Key: CanonicalPanelKindSideChat, Kind: CanonicalPanelKindSideChat, Owner: "plume.side-chat", Title: "侧边聊天"},
 		{Key: CanonicalPanelKindSubagents, Kind: CanonicalPanelKindSubagents, Owner: "plume.subagents", Title: "子智能体"},
 		{Key: "ext:demo:board", Kind: "ext:demo:board", Owner: "demo", Title: "主看板"},
@@ -155,6 +155,9 @@ func TestLoadPreferencesUpgradesAllLegacyPanelTabsToSingleTrackIdempotently(t *t
 	}
 	if inferPanelTabOwner("trace") != "" {
 		t.Fatalf("已退场的 trace 不得再推断为 builtin owner，实际=%q", inferPanelTabOwner("trace"))
+	}
+	if inferPanelTabOwner("skinstudio") != "" {
+		t.Fatalf("已退场的 skinstudio 不得再推断为 builtin owner，实际=%q", inferPanelTabOwner("skinstudio"))
 	}
 	if !reflect.DeepEqual(full.Tabs, wantTabs) {
 		t.Fatalf("s-full 标签归一化结果不符:\ngot = %#v\nwant= %#v", full.Tabs, wantTabs)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
-1. 物理清旧校验（D01–D39 已删文件/目录与退役符号零残留）；
-2. internal/app/pluginviews/... 13 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 14 份内置契约清单槽位排他性、shell/*.go 全量 28 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+1. 物理清旧校验（D01–D39 及后续外置剥离已删文件/目录与退役符号零残留）；
+2. internal/app/pluginviews/... 12 叶子包直接依赖隔离、零锁与包级 GoDoc；
+3. 13 份内置契约清单槽位排他性、shell/*.go 全量 26 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -42,6 +42,16 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/state/extensions/views",
     "internal/app/pluginviews/scheduled",
     "internal/plugin/runtime/capext/scheduled",
+    # ssh / code-index / hooks 外置剥离后的防回潮路径。
+    "internal/plugin/builtin/ops/ssh",
+    "internal/app/pluginviews/ops/ssh",
+    "internal/app/shell/pluginops/ssh",
+    "internal/plugin/runtime/capext/sshhost",
+    "internal/core/commands/symbols",
+    "internal/core/agent/runtime/lsp",
+    "internal/infra/platform/noderuntime",
+    "internal/core/agent/runtime/hooks",
+    "internal/app/settings/dialog/hooks",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -814,7 +824,7 @@ def _check_view_import(rel_file: str, imp_path: str, line_no: int) -> str | None
 
 
 def check_views_isolation(root: Path, errors: list[str]) -> int:
-    """② internal/app/pluginviews/... 13 叶子包直接依赖、零锁与 GoDoc 校验。"""
+    """② internal/app/pluginviews/... 12 叶子包直接依赖、零锁与 GoDoc 校验。"""
     views_root = root / "internal/app/pluginviews"
     if not views_root.is_dir():
         errors.append("[Views] 缺少视图根目录: internal/app/pluginviews")
@@ -893,7 +903,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
 
 
 def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
-    """收集 14 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
+    """收集 13 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
     out: dict[str, dict[str, str]] = {}
     for rel_pkg in BUILTIN_MANIFEST_PLUGINS:
         pkg_dir = root / "internal/plugin/builtin" / rel_pkg
@@ -911,7 +921,7 @@ def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
 
 
 def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, int]:
-    """③ 14 份内置清单槽位排他性 + shell wire_*.go 28 项静态原生绑定 + 关键测试存在性核查。"""
+    """③ 13 份内置清单槽位排他性 + shell wire_*.go 26 项静态原生绑定 + 关键测试存在性核查。"""
     pkg_consts_by_import = load_builtin_pkg_consts(root)
     manifest_slots_by_plugin: dict[str, set[tuple[str, str]]] = {}
     manifest_count = 0
@@ -998,7 +1008,7 @@ def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, in
                 seen_pairs.add(pair)
         manifest_slots_by_plugin[expected_pid] = seen_pairs
 
-    # 校验全部 28 项原生绑定键在对应内置清单中均有声明。
+    # 校验全部 26 项原生绑定键在对应内置清单中均有声明。
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots = manifest_slots_by_plugin.get(pid)
         if slots is not None and (kind, sid) not in slots:
@@ -1213,7 +1223,7 @@ def _write_text(path: Path, content: str) -> None:
 
 def _build_valid_synthetic_repo(root: Path) -> None:
     """构造通过全部门禁规则的最小合法合成仓库。"""
-    # 1. 13 个视图叶子包（带包注释、合法导入、无锁）。
+    # 1. 12 个视图叶子包（带包注释、合法导入、无锁）。
     for leaf in EXPECTED_VIEW_LEAVES:
         pkg_name = leaf.rsplit("/", 1)[-1]
         _write_text(
@@ -1235,7 +1245,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 14 份内置契约插件清单（含全部 28 个原生绑定对应槽位 + session-status-cards）。
+    # 2. 13 份内置契约插件清单（含全部 26 个原生绑定对应槽位 + session-status-cards）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
@@ -1273,7 +1283,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 28 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 26 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(
