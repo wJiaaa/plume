@@ -80,9 +80,9 @@ func (vs *shellViewState) stageVeilProgress() float32 {
 }
 func (vs *shellViewState) singleStacked() bool { return vs.geomMemo.Get().slide.SingleStacked }
 func (vs *shellViewState) narrowDrawer() bool  { return vs.layoutMemo.Get().narrowDrawer }
-func (vs *shellViewState) pillInCorner() bool {
+func (vs *shellViewState) cornerPillEligible() bool {
 	ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-	return (!ls.inStandalonePage || ls.railPanel) && !g.slide.SingleStacked && ls.panelOpen && (g.slide.WantMax || g.slide.MaxProgress > 0.01)
+	return (!ls.inStandalonePage || ls.railPanel) && !g.slide.SingleStacked && (ls.panelOpen || g.slide.PanelProgress > 0)
 }
 
 func (a *app) view() {

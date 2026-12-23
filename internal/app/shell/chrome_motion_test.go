@@ -370,3 +370,116 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 		t.Fatalf("关闭动效时更新胶囊出现应直接到位: steady=%+v got=%+v ok=%v", steadyRect, r, ok)
 	}
 }
+
+func findPanelMaxBtnBounds(tt *ui.Tester, m locales.Messages) (ui.Rect, bool) {
+	if in, ok := tt.AccessByRole(ui.RoleButton, m.PanelFullScreenLabel()); ok && in.Bounds.W > 0.5 {
+		return in.UnclippedBounds, true
+	}
+	if in, ok := tt.AccessByRole(ui.RoleButton, m.PanelExitFullScreenLabel()); ok && in.Bounds.W > 0.5 {
+		return in.UnclippedBounds, true
+	}
+	return ui.Rect{}, false
+}
+
+func countVisibleTransitions(present []bool) (appears, disappears int) {
+	for i := 1; i < len(present); i++ {
+		if !present[i-1] && present[i] {
+			appears++
+		}
+		if present[i-1] && !present[i] {
+			disappears++
+		}
+	}
+	return appears, disappears
+}
+
+func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
+	m := locales.In("zh-Hans")
+	h := newHarness(t)
+	h.app.platformOS = "darwin"
+	h.app.Prefs.ReduceMotion = "off"
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
+	h.tester.Resize(1240, 760)
+	now := time.Now().UnixMilli()
+	s1 := seedTestSession(t, h, "最大化顶行平滑验证", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查最大化动画"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "好的。"}}, Timestamp: now - 1000},
+	})
+	h.app.sessions.OpenSession(s1.ID)
+	h.notifyAll()
+	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
+	h.app.SidebarOpen = true
+	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	h.setPanelOpen(true)
+	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel, kit.DomainLayout)
+	h.settle()
+
+	runMax := func(label string, target bool, midReverse bool, capture bool) {
+		var fsXs []float32
+		var envPresent []bool
+		var shots []image.Image
+		rec := func(i int) {
+			if r, ok := findPanelMaxBtnBounds(h.tester, m); ok {
+				fsXs = append(fsXs, r.X)
+			}
+			_, hasEnv := h.tester.AccessByRole(ui.RoleButton, m.EnvToggleLabel())
+			envPresent = append(envPresent, hasEnv)
+			if capture && (i == 0 || i == 1 || i == 4 || i == 8 || i == 14 || i == 22) {
+				shots = append(shots, cropTopStrip(h.tester.Image(), 56))
+			}
+		}
+		setMax := func(v bool) {
+			panelframe.SetPanelMaximized(&h.app.panels.frame, v)
+			h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		}
+		rec(0)
+		setMax(target)
+		pumpHarnessUpdates(h)
+		h.tester.Frame()
+		rec(1)
+		for i := 2; i <= 40; i++ {
+			if midReverse && i == 8 {
+				setMax(!target)
+			}
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			rec(i)
+		}
+		pumpHarnessUpdates(h)
+		h.settle()
+		rec(41)
+		if capture {
+			saveMotionStrip(t, "1.3-panel-"+label+".png", shots)
+		}
+		assertMaxStepRatio(t, label+"-全屏按钮", fsXs, 0.24, 10)
+		if !midReverse {
+			assertMonotonicSeries(t, label+"-全屏按钮", fsXs, 0.5)
+		}
+		ap, dis := countVisibleTransitions(envPresent)
+		if !midReverse && (ap > 1 || dis > 1) {
+			t.Errorf("%s-环境按钮出现/消失次数异常: appears=%d disappears=%d", label, ap, dis)
+		}
+	}
+
+	runMax("maximize", true, false, true)
+	if b := h.app.HostRuntime.Upd.HeaderBtnHandle.Bounds(); b.X < 900 {
+		t.Fatalf("最大化后更新胶囊锚点应在右上角: %+v", b)
+	}
+	runMax("restore", false, false, true)
+	if b := h.app.HostRuntime.Upd.HeaderBtnHandle.Bounds(); b.X >= 900 {
+		t.Fatalf("还原后更新胶囊锚点应在左段: %+v", b)
+	}
+	runMax("mid-reverse", true, true, true)
+	if b := h.app.HostRuntime.Upd.HeaderBtnHandle.Bounds(); b.X >= 900 {
+		t.Fatalf("半途反向还原后更新胶囊锚点应在左段: %+v", b)
+	}
+	for mp := float32(0); mp <= 1.0001; mp += 0.01 {
+		if l, c := leftPillFade(mp), cornerPillFade(mp); l > 0.001 && c > 0.001 {
+			t.Fatalf("进度 %.2f 出现左右两份更新按钮同时可见: left=%.3f corner=%.3f", mp, l, c)
+		}
+	}
+	if leftPillFade(0.35) > 0.001 || cornerPillFade(0.35) > 0.001 {
+		t.Fatalf("进度 0.35 交接点两份更新按钮都应为 0: left=%.3f corner=%.3f", leftPillFade(0.35), cornerPillFade(0.35))
+	}
+}
