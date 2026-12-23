@@ -24,6 +24,7 @@ type plumeIconProps struct {
 	Name   string  `json:"name"`
 	Size   float64 `json:"size,omitempty"`
 	Tone   string  `json:"tone,omitempty"`
+	Color  string  `json:"color,omitempty"`
 	Spin   bool    `json:"spin,omitempty"`
 	Rotate float64 `json:"rotate,omitempty"`
 }
@@ -74,6 +75,7 @@ func mountPlumeIcon(p tsx.Props) {
 	nameFn := p.StringFunc("name")
 	sizeFn := p.FloatFunc("size", 14)
 	toneFn := p.StringFunc("tone")
+	colorFnProp := p.StringFunc("color")
 	hasSpin := p.Has("spin")
 	spinFn := p.BoolFunc("spin", false)
 	hasRotate := p.Has("rotate")
@@ -158,6 +160,11 @@ func mountPlumeIcon(p tsx.Props) {
 			}
 			svg := icons.ByName(name)
 			colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+				if raw := strings.TrimSpace(colorFnProp()); raw != "" {
+					if c, ok := parseCSSColor(raw); ok {
+						return c
+					}
+				}
 				return parseIconTintColor(cur, toneFn())
 			})
 			if !hasSpin {
@@ -222,6 +229,10 @@ func parseIconTintColor(cur theme.Palette, tone string) s.Color {
 		return cur.Ok
 	case "violet":
 		return cur.Violet
+	case "white":
+		return s.RGB(255, 255, 255)
+	case "inverse":
+		return cur.Shell
 	default:
 		return cur.Ink
 	}
@@ -311,12 +322,22 @@ func mountPlumeGradient(p tsx.Props) {
 }
 
 func parseGradientColor(raw string) s.Color {
+	if c, ok := parseCSSColor(raw); ok {
+		return c
+	}
+	return s.Transparent
+}
+
+func parseCSSColor(raw string) (s.Color, bool) {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.EqualFold(trimmed, "transparent") {
-		return s.Transparent
+	if trimmed == "" {
+		return s.Transparent, false
+	}
+	if strings.EqualFold(trimmed, "transparent") {
+		return s.Transparent, true
 	}
 	if col, ok := theme.ParseHex(trimmed); ok {
-		return col
+		return col, true
 	}
 	hexBody := strings.TrimPrefix(trimmed, "#")
 	if len(hexBody) == 8 {
@@ -326,7 +347,7 @@ func parseGradientColor(raw string) s.Color {
 			g := uint8((v >> 16) & 0xff)
 			b := uint8((v >> 8) & 0xff)
 			a := float32(v&0xff) / 255.0
-			return s.RGBA(r, g, b, a)
+			return s.RGBA(r, g, b, a), true
 		}
 	}
 	low := strings.ToLower(trimmed)
@@ -339,30 +360,30 @@ func parseGradientColor(raw string) s.Color {
 	case strings.HasPrefix(low, "rgb(") && strings.HasSuffix(low, ")"):
 		inner = trimmed[4 : len(trimmed)-1]
 	default:
-		return s.Transparent
+		return s.Transparent, false
 	}
 	parts := strings.Split(inner, ",")
 	if (!hasAlpha && len(parts) != 3) || (hasAlpha && len(parts) != 4) {
-		return s.Transparent
+		return s.Transparent, false
 	}
 	r, errR := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
 	g, errG := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
 	b, errB := strconv.ParseFloat(strings.TrimSpace(parts[2]), 64)
 	if errR != nil || errG != nil || errB != nil {
-		return s.Transparent
+		return s.Transparent, false
 	}
 	a := 1.0
 	if hasAlpha {
 		parsedA, errA := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64)
 		if errA != nil {
-			return s.Transparent
+			return s.Transparent, false
 		}
 		a = max(0.0, min(1.0, parsedA))
 	}
 	clampByte := func(v float64) uint8 {
 		return uint8(math.Round(max(0.0, min(255.0, v))))
 	}
-	return s.RGBA(clampByte(r), clampByte(g), clampByte(b), float32(a))
+	return s.RGBA(clampByte(r), clampByte(g), clampByte(b), float32(a)), true
 }
 
 func mountPlumeEmptyState(p tsx.Props, h Hooks) {

@@ -860,3 +860,102 @@ export default function GradientDemo() {
 		t.Fatalf("unexpected StaticEffects: %v", staticEff)
 	}
 }
+
+func TestPlumeIconSupportsExplicitColorAndInverseTones(t *testing.T) {
+	dts, err := GeneratePluginTypeDefs()
+	if err != nil {
+		t.Fatalf("GeneratePluginTypeDefs failed: %v", err)
+	}
+	if !strings.Contains(dts, "color?: string") {
+		t.Fatalf("generated .d.ts missing PlumeIcon color prop")
+	}
+
+	src := `
+import { Box, Row, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeIcon } from "mygo/go"
+
+export default function IconTintDemo() {
+  const [ok, setOk] = createSignal(false)
+  return (
+    <Row style={{ width: 220, height: 80, background: "#000000", gap: 12, align: "center", justify: "center" }}>
+      <Box label="ic-white"><PlumeIcon name="close" size={24} tone="white" /></Box>
+      <Box label="ic-inverse"><PlumeIcon name="close" size={24} tone="inverse" /></Box>
+      <Box label="ic-color"><PlumeIcon name="check" size={24} color={() => (ok() ? "#00ff00" : "#ff0000")} /></Box>
+      <PlumeButton text="Flip" onClick={() => setOk(!ok())} />
+    </Row>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"IconTintDemo.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.icontint"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.icontint",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.icontint:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/IconTintDemo.tsx",
+		Title:      "Icon Tint Demo",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 260, 100)
+	defer tt.Close()
+
+	hasRGBIn := func(label string, match func(r, g, b uint8) bool) bool {
+		b, ok := tt.Find(label)
+		if !ok {
+			return false
+		}
+		img := tt.Image()
+		for y := int(b.Y); y < int(b.Y+b.H); y++ {
+			for x := int(b.X); x < int(b.X+b.W); x++ {
+				px := img.RGBAAt(x, y)
+				if match(px.R, px.G, px.B) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	if !hasRGBIn("ic-white", func(r, g, b uint8) bool { return r >= 200 && g >= 200 && b >= 200 }) {
+		t.Fatal("expected tone=\"white\" icon to render white stroke pixels on black background")
+	}
+	if !hasRGBIn("ic-inverse", func(r, g, b uint8) bool { return r >= 200 && g >= 200 && b >= 200 }) {
+		t.Fatal("expected tone=\"inverse\" icon to render light Shell stroke pixels on black background in light mode")
+	}
+	if !hasRGBIn("ic-color", func(r, g, b uint8) bool { return r >= 180 && g <= 60 && b <= 60 }) {
+		t.Fatal("expected initial color=\"#ff0000\" icon to render red stroke pixels")
+	}
+
+	if err := tt.Click("Flip"); err != nil {
+		t.Fatalf("click Flip: %v", err)
+	}
+	tt.Frame()
+	if !hasRGBIn("ic-color", func(r, g, b uint8) bool { return g >= 180 && r <= 60 && b <= 60 }) {
+		t.Fatal("expected reactive color=\"#00ff00\" icon to render green stroke pixels after toggle")
+	}
+	if untracked := tt.Untracked(); len(untracked) > 0 {
+		t.Fatalf("unexpected Untracked reads: %v", untracked)
+	}
+	if staticEff := tt.StaticEffects(); len(staticEff) > 0 {
+		t.Fatalf("unexpected StaticEffects: %v", staticEff)
+	}
+}

@@ -7,6 +7,8 @@ import (
 
 	tsx "github.com/egoist/mygo-tsx"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
 )
 
 var keySeq atomic.Uint64
@@ -35,15 +37,24 @@ type PathPickResult struct {
 	Error  string   `json:"error,omitempty"`
 }
 
-// Hooks 封装媒体预览、文件拖放与飞图组件回调宿主所需的最小窄钩子集合。
+// Hooks 封装媒体预览、文件拖放、飞图与全屏灯箱组件回调宿主所需的最小窄钩子集合。
 type Hooks struct {
 	PluginID              string
+	IsClosed              func() bool
 	MarkTrustedInput      func()
+	EnterOverlay          func()
+	LeaveOverlay          func()
+	Locale                func() string
+	ReducedMotion         func() bool
 	ResolveImageRef       func(pluginID, imageRef string, maxSide int) (*ui.Bitmap, bool)
 	ImageReadyRev         func() uint64
 	ImportImage           func(paths []string, deliver func(FileImportResult))
 	PickPaths             func(opts PathPickOptions, deliver func(PathPickResult))
 	AuthorizeDroppedFiles func(paths []string, deliver func(PathPickResult))
+}
+
+func (h Hooks) isClosed() bool {
+	return h.IsClosed != nil && h.IsClosed()
 }
 
 func (h Hooks) markTrustedInput() {
@@ -52,14 +63,38 @@ func (h Hooks) markTrustedInput() {
 	}
 }
 
+func (h Hooks) enterOverlay() {
+	if h.EnterOverlay != nil {
+		h.EnterOverlay()
+	}
+}
+
+func (h Hooks) leaveOverlay() {
+	if h.LeaveOverlay != nil {
+		h.LeaveOverlay()
+	}
+}
+
+func (h Hooks) messages() locales.Messages {
+	if h.Locale != nil {
+		return locales.In(h.Locale())
+	}
+	return locales.In(locales.ActiveLocale())
+}
+
+func (h Hooks) reducedMotion() bool {
+	return h.ReducedMotion != nil && h.ReducedMotion()
+}
+
 func nextKey(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, keySeq.Add(1))
 }
 
-// Register 向指定 tsx.App 注册 PlumeImageRef、PlumeFileDrop、PlumeFileDropZone 与 PlumeImageFlight。
+// Register 向指定 tsx.App 注册 PlumeImageRef、PlumeFileDrop、PlumeFileDropZone、PlumeImageFlight 与 PlumeLightbox。
 func Register(app *tsx.App, h Hooks) {
 	tsx.TypedComponent[plumeImageRefProps](app, "PlumeImageRef", func(p tsx.Props) { mountPlumeImageRef(p, h) })
 	tsx.TypedComponent[plumeFileDropProps](app, "PlumeFileDrop", func(p tsx.Props) { mountPlumeFileDrop(p, h) })
 	tsx.TypedComponent[plumeFileDropZoneProps](app, "PlumeFileDropZone", func(p tsx.Props) { mountPlumeFileDropZone(p, h) })
 	tsx.TypedComponent[plumeImageFlightProps](app, "PlumeImageFlight", func(p tsx.Props) { mountPlumeImageFlight(p, h) })
+	tsx.TypedComponent[plumeLightboxProps](app, "PlumeLightbox", func(p tsx.Props) { mountPlumeLightbox(p, h) })
 }

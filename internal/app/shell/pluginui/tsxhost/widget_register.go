@@ -75,8 +75,26 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 	})
 
 	mediaHooks := media.Hooks{
-		PluginID:         pluginID,
+		PluginID: pluginID,
+		IsClosed: func() bool {
+			return rec != nil && rec.closed.Load()
+		},
 		MarkTrustedInput: markTrusted,
+		EnterOverlay: func() {
+			rec.enterOverlay(host)
+		},
+		LeaveOverlay: func() {
+			rec.leaveOverlay(host)
+		},
+		Locale: func() string {
+			if rec != nil && rec.locale != nil {
+				return normalizeLocale(rec.locale.Get())
+			}
+			return locales.ActiveLocale()
+		},
+		ReducedMotion: func() bool {
+			return rec != nil && rec.reducedMotion != nil && rec.reducedMotion.Get()
+		},
 		ImportImage: func(paths []string, deliver func(FileImportResult)) {
 			rec.importImage(host, paths, deliver)
 		},
