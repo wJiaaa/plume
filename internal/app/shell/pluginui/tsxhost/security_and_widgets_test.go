@@ -780,3 +780,83 @@ export default function Page() {
 		t.Fatalf("UnmountPlugin must not evict unrelated plugin cache, got %q", got)
 	}
 }
+
+func TestPlumeGradientRendersAndExportsTypeDef(t *testing.T) {
+	dts, err := GeneratePluginTypeDefs()
+	if err != nil {
+		t.Fatalf("GeneratePluginTypeDefs failed: %v", err)
+	}
+	if !strings.Contains(dts, "PlumeGradient") {
+		t.Fatalf("generated .d.ts missing PlumeGradient declaration")
+	}
+
+	src := `
+import { Box, Text, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeGradient } from "mygo/go"
+
+export default function GradientDemo() {
+  const [dark, setDark] = createSignal(false)
+  return (
+    <Box style={{ position: "relative", width: 200, height: 120 }}>
+      <PlumeGradient
+        key="scrim"
+        from="rgba(0,0,0,0)"
+        to={() => (dark() ? "rgba(0,0,0,0.8)" : "rgba(0,0,0,0.62)")}
+        angle={180}
+        style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+      />
+      <Text>{() => (dark() ? "dark" : "normal")}</Text>
+      <PlumeButton text="Toggle" onClick={() => setDark(!dark())} />
+    </Box>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"GradientDemo.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.grad"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.grad",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.grad:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/GradientDemo.tsx",
+		Title:      "Gradient Demo",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 320, 200)
+	defer tt.Close()
+
+	if !tt.HasText("normal") {
+		t.Fatalf("expected initial render text normal, texts=%q", tt.Texts())
+	}
+	if err := tt.Click("Toggle"); err != nil {
+		t.Fatalf("click Toggle: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("dark") {
+		t.Fatalf("expected updated text dark after reactive gradient update, texts=%q", tt.Texts())
+	}
+	if untracked := tt.Untracked(); len(untracked) > 0 {
+		t.Fatalf("unexpected Untracked reads: %v", untracked)
+	}
+	if staticEff := tt.StaticEffects(); len(staticEff) > 0 {
+		t.Fatalf("unexpected StaticEffects: %v", staticEff)
+	}
+}

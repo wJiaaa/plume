@@ -43,4 +43,5 @@ func Register(app *tsx.App, h Hooks) {
 	tsx.TypedComponent[plumeScrollViewProps](app, "PlumeScrollView", mountPlumeScrollView)
 	tsx.TypedComponent[plumeCollapseProps](app, "PlumeCollapse", mountPlumeCollapse)
 	tsx.TypedComponent[plumeSkeletonProps](app, "PlumeSkeleton", mountPlumeSkeleton)
+	tsx.TypedComponent[plumeGradientProps](app, "PlumeGradient", mountPlumeGradient)
 }

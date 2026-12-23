@@ -634,3 +634,110 @@ func TestGarbageCollectMediaPrunesOrphanAssetsAndLineage(t *testing.T) {
 		t.Fatalf("存活节点之间的血缘边不应被误删，got=%d", n)
 	}
 }
+
+func TestMediaAssetDerivesSessionFromMediaRefsSingleSource(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sFirst, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sSecond, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{"shot-sent.png", "shot-standalone.png", "gen-owned.png"} {
+		scope := MediaScopeScreenCap
+		if id == "gen-owned.png" {
+			scope = MediaScopeImageGen
+		}
+		if err := st.RecordMediaRef(ctx, scope, id, "image/png"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.UpsertMediaAsset(ctx, MediaAsset{
+		ObjectID: "shot-sent.png", Scope: MediaScopeScreenCap, Kind: "screenshot",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMediaAsset(ctx, MediaAsset{
+		ObjectID: "shot-standalone.png", Scope: MediaScopeScreenCap, Kind: "screenshot",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertMediaAsset(ctx, MediaAsset{
+		ObjectID: "gen-owned.png", Scope: MediaScopeImageGen, Kind: "generated", SessionID: sFirst.ID,
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 截屏随真实会话消息落库后，media_assets 无需任何回填写操作，直接从 media_refs + sessions 解析归属会话。
+	if err := st.Append(ctx, sFirst.ID, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{
+			{Type: "image", Path: "shot-sent.png", MediaType: "image/png"},
+			{Type: "text", Text: "看看这张截屏"},
+		},
+	}); err != nil {
+		t.Fatalf("Append message with screenshot failed: %v", err)
+	}
+	// 已有显式来源会话的生图被发入第二个会话时，仍优先保留其显式来源会话 sFirst。
+	if err := st.Append(ctx, sSecond.ID, llm.Message{
+		Role: llm.RoleUser,
+		Content: []llm.Content{
+			{Type: "image", Path: "gen-owned.png", MediaType: "image/png"},
+		},
+	}); err != nil {
+		t.Fatalf("Append message with generated image failed: %v", err)
+	}
+
+	items, _, err := st.QueryMediaAssets(ctx, MediaAssetQuery{
+		Scopes: []string{MediaScopeScreenCap, MediaScopeImageGen},
+		Limit:  20,
+	})
+	if err != nil {
+		t.Fatalf("QueryMediaAssets 失败：%v", err)
+	}
+	got := make(map[string]string, len(items))
+	for _, it := range items {
+		got[it.ObjectID] = it.SessionID
+	}
+	if got["shot-sent.png"] != sFirst.ID {
+		t.Fatalf("已发入会话的截屏应从 media_refs 解析出 session_id=%q，实际=%q", sFirst.ID, got["shot-sent.png"])
+	}
+	if got["shot-standalone.png"] != "" {
+		t.Fatalf("未发入任何会话的独立截屏 session_id 应为空，实际=%q", got["shot-standalone.png"])
+	}
+	if got["gen-owned.png"] != sFirst.ID {
+		t.Fatalf("已有显式 session_id 不应被第二会话覆盖，期望=%q 实际=%q", sFirst.ID, got["gen-owned.png"])
+	}
+
+	// 2. 按 SessionID 过滤查询与 MediaAssetLineage 也应命中从 media_refs 派生的会话。
+	filtered, total, err := st.QueryMediaAssets(ctx, MediaAssetQuery{
+		Scopes:    []string{MediaScopeScreenCap, MediaScopeImageGen},
+		SessionID: sFirst.ID,
+		Limit:     20,
+	})
+	if err != nil || total != 2 || len(filtered) != 2 {
+		t.Fatalf("按来源会话过滤应包含截屏与生图两项：total=%d items=%+v err=%v", total, filtered, err)
+	}
+	linAssets, _, err := st.MediaAssetLineage(ctx, "shot-sent.png", []string{MediaScopeScreenCap}, 10)
+	if err != nil || len(linAssets) != 1 || linAssets[0].SessionID != sFirst.ID {
+		t.Fatalf("MediaAssetLineage 应解析出 session_id=%q，实际=%+v err=%v", sFirst.ID, linAssets, err)
+	}
+
+	// 3. 删除来源会话后，截屏自动不再指向已删会话。
+	if err := st.Delete(ctx, sFirst.ID); err != nil {
+		t.Fatalf("Delete sFirst failed: %v", err)
+	}
+	afterDel, _, err := st.MediaAssetLineage(ctx, "shot-sent.png", []string{MediaScopeScreenCap}, 10)
+	if err != nil || len(afterDel) != 1 || afterDel[0].SessionID != "" {
+		t.Fatalf("删除会话后截屏不应再指向失效会话，实际=%+v err=%v", afterDel, err)
+	}
+}

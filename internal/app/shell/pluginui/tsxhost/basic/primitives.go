@@ -1,9 +1,10 @@
-// primitives.go 实现 PlumeIcon（含旋转/品牌/文件图标）、PlumeEmptyState、PlumeCollapse 与 PlumeSkeleton 通用原语。
+// primitives.go 实现 PlumeIcon（含旋转/品牌/文件图标）、PlumeEmptyState、PlumeCollapse、PlumeSkeleton 与 PlumeGradient 通用原语。
 package basic
 
 import (
 	"math"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	tsx "github.com/egoist/mygo-tsx"
@@ -48,6 +49,23 @@ type plumeSkeletonProps struct {
 	Width        float64 `json:"width,omitempty"`
 	WidthPercent float64 `json:"widthPercent,omitempty"`
 	Height       float64 `json:"height,omitempty"`
+}
+
+type plumeGradientProps struct {
+	Key    string  `json:"key,omitempty"`
+	From   string  `json:"from"`
+	To     string  `json:"to"`
+	Angle  float64 `json:"angle,omitempty"`
+	Radius float64 `json:"radius,omitempty"`
+	Oklab  bool    `json:"oklab,omitempty"`
+}
+
+type gradientRenderKey struct {
+	from   string
+	to     string
+	angle  float32
+	radius float32
+	oklab  bool
 }
 
 func mountPlumeIcon(p tsx.Props) {
@@ -250,6 +268,101 @@ func mountPlumeSkeleton(p tsx.Props) {
 		Height: float32(p.Float("height", 0)),
 	}
 	feedback.Skeleton(spec)
+}
+
+// mountPlumeGradient 渲染纯 GPU 线性渐变叠层（直接调用 ui.Painter.FillGradient，零 CPU 遮罩与分条叠色）。
+func mountPlumeGradient(p tsx.Props) {
+	fromFn := p.StringFunc("from")
+	toFn := p.StringFunc("to")
+	angleFn := p.FloatFunc("angle", 180)
+	radiusFn := p.FloatFunc("radius", 0)
+	oklab := p.Bool("oklab", false)
+	key := strings.TrimSpace(p.String("key"))
+
+	ui.DynamicOn(func() gradientRenderKey {
+		return gradientRenderKey{
+			from:   strings.TrimSpace(fromFn()),
+			to:     strings.TrimSpace(toFn()),
+			angle:  float32(angleFn()),
+			radius: float32(radiusFn()),
+			oklab:  oklab,
+		}
+	}, func(st gradientRenderKey) {
+		fromCol := parseGradientColor(st.from)
+		toCol := parseGradientColor(st.to)
+		box := ui.Box()
+		if key != "" {
+			box.Key(key)
+		}
+		box.IgnoreInput(true)
+		p.ApplyStyle(box)
+		box.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			if rect.W <= 0 || rect.H <= 0 {
+				return
+			}
+			painter.FillGradient(rect, ui.LinearGradient{
+				Angle: st.angle,
+				From:  fromCol,
+				To:    toCol,
+				Oklab: st.oklab,
+			}, st.radius)
+		})
+	})
+}
+
+func parseGradientColor(raw string) s.Color {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.EqualFold(trimmed, "transparent") {
+		return s.Transparent
+	}
+	if col, ok := theme.ParseHex(trimmed); ok {
+		return col
+	}
+	hexBody := strings.TrimPrefix(trimmed, "#")
+	if len(hexBody) == 8 {
+		v, err := strconv.ParseUint(hexBody, 16, 32)
+		if err == nil {
+			r := uint8((v >> 24) & 0xff)
+			g := uint8((v >> 16) & 0xff)
+			b := uint8((v >> 8) & 0xff)
+			a := float32(v&0xff) / 255.0
+			return s.RGBA(r, g, b, a)
+		}
+	}
+	low := strings.ToLower(trimmed)
+	var inner string
+	hasAlpha := false
+	switch {
+	case strings.HasPrefix(low, "rgba(") && strings.HasSuffix(low, ")"):
+		inner = trimmed[5 : len(trimmed)-1]
+		hasAlpha = true
+	case strings.HasPrefix(low, "rgb(") && strings.HasSuffix(low, ")"):
+		inner = trimmed[4 : len(trimmed)-1]
+	default:
+		return s.Transparent
+	}
+	parts := strings.Split(inner, ",")
+	if (!hasAlpha && len(parts) != 3) || (hasAlpha && len(parts) != 4) {
+		return s.Transparent
+	}
+	r, errR := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+	g, errG := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+	b, errB := strconv.ParseFloat(strings.TrimSpace(parts[2]), 64)
+	if errR != nil || errG != nil || errB != nil {
+		return s.Transparent
+	}
+	a := 1.0
+	if hasAlpha {
+		parsedA, errA := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64)
+		if errA != nil {
+			return s.Transparent
+		}
+		a = max(0.0, min(1.0, parsedA))
+	}
+	clampByte := func(v float64) uint8 {
+		return uint8(math.Round(max(0.0, min(255.0, v))))
+	}
+	return s.RGBA(clampByte(r), clampByte(g), clampByte(b), float32(a))
 }
 
 func mountPlumeEmptyState(p tsx.Props, h Hooks) {

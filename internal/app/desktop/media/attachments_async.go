@@ -52,7 +52,7 @@ func StartAsyncImageBytes(a *state.App, attID, name string, raw []byte, mediaTyp
 	rawCopy := append([]byte(nil), raw...)
 	update := a.RT.Dispatch
 	runMediaDecodeJob(a.RT, func() {
-		res := processAsyncImageBytes(dir, attID, name, "", rawCopy, mediaType)
+		res := processAsyncImageBytes(dir, attID, name, "", false, rawCopy, mediaType)
 		update(func() {
 			applyPrewarmedBitmaps(a, res.Prewarmed)
 			if onDone != nil {
@@ -68,6 +68,16 @@ func StartAsyncImageFile(a *state.App, attID, cleanPath string, onDone func(Asyn
 	name := filepath.Base(cleanPath)
 	update := a.RT.Dispatch
 	runMediaDecodeJob(a.RT, func() {
+		linfo, lerr := os.Lstat(cleanPath)
+		if lerr != nil {
+			update(func() {
+				if onDone != nil {
+					onDone(AsyncImageResult{AttachmentID: attID, Err: lerr})
+				}
+			})
+			return
+		}
+		isSymlink := linfo.Mode()&os.ModeSymlink != 0
 		info, err := os.Stat(cleanPath)
 		if err != nil {
 			update(func() {
@@ -94,7 +104,7 @@ func StartAsyncImageFile(a *state.App, attID, cleanPath string, onDone func(Asyn
 			})
 			return
 		}
-		res := processAsyncImageBytes(dir, attID, name, cleanPath, raw, "")
+		res := processAsyncImageBytes(dir, attID, name, cleanPath, isSymlink, raw, "")
 		update(func() {
 			applyPrewarmedBitmaps(a, res.Prewarmed)
 			if onDone != nil {
@@ -104,7 +114,7 @@ func StartAsyncImageFile(a *state.App, attID, cleanPath string, onDone func(Asyn
 	})
 }
 
-func processAsyncImageBytes(mediaDir, attID, name, srcPath string, raw []byte, mediaType string) AsyncImageResult {
+func processAsyncImageBytes(mediaDir, attID, name, srcPath string, isSymlink bool, raw []byte, mediaType string) AsyncImageResult {
 	res := AsyncImageResult{AttachmentID: attID, Name: name, SourcePath: srcPath}
 	if len(raw) == 0 {
 		res.Err = fmt.Errorf("%s", locales.AttachImageEmpty())
@@ -125,17 +135,28 @@ func processAsyncImageBytes(mediaDir, attID, name, srcPath string, raw []byte, m
 		res.Err = fmt.Errorf("%s", locales.AttachImageUnsupported(mediaType))
 		return res
 	}
-	filename, optMT, _, err := llm.SaveMediaAsset(mediaDir, name, raw, mediaType)
-	if err != nil {
-		res.Err = err
-		return res
-	}
-	var optRaw []byte
-	if blobPath, _, rerr := llm.ResolveMediaBlobPath(mediaDir, filename); rerr == nil {
-		optRaw, _ = os.ReadFile(blobPath)
-	}
-	if len(optRaw) == 0 {
+	var (
+		filename string
+		optMT    string
+		optRaw   []byte
+	)
+	if existingID, ok := existingManagedMediaBlobID(mediaDir, srcPath, isSymlink); ok {
+		filename = existingID
+		optMT = mediaType
 		optRaw = raw
+	} else {
+		var err error
+		filename, optMT, _, err = llm.SaveMediaAsset(mediaDir, name, raw, mediaType)
+		if err != nil {
+			res.Err = err
+			return res
+		}
+		if blobPath, _, rerr := llm.ResolveMediaBlobPath(mediaDir, filename); rerr == nil {
+			optRaw, _ = os.ReadFile(blobPath)
+		}
+		if len(optRaw) == 0 {
+			optRaw = raw
+		}
 	}
 	res.MediaType = optMT
 	res.MediaPath = filename

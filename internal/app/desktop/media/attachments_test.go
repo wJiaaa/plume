@@ -299,3 +299,40 @@ func countDirFiles(t *testing.T, dir string) int {
 	}
 	return len(entries)
 }
+
+func TestLoadFileAttachmentReusesManagedMediaBlobIdentity(t *testing.T) {
+	dataDir := t.TempDir()
+	app := &state.App{DataDir: dataDir}
+
+	// 构造未压缩（NoCompression）PNG 写入 <DataDir>/media/blobs/，验证若走无损重压会产生不同哈希；
+	// LoadFileAttachment 对已在受管 blobs 目录内的常规图片必须直接复用原 objectID，零重复落盘。
+	img := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for y := 0; y < 64; y++ {
+		for x := 0; x < 64; x++ {
+			img.Set(x, y, color.RGBA{R: uint8(x * 3), G: uint8(y * 3), B: 180, A: 255})
+		}
+	}
+	var rawBuf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := enc.Encode(&rawBuf, img); err != nil {
+		t.Fatal(err)
+	}
+	mediaRoot := llm.MediaRoot(dataDir)
+	origID, blobPath, err := llm.WriteMediaBlobAtomic(mediaRoot, ".png", rawBuf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobsDir := llm.MediaBlobsDir(mediaRoot)
+	beforeCount := countDirFiles(t, blobsDir)
+
+	att, err := LoadFileAttachment(app, blobPath)
+	if err != nil {
+		t.Fatalf("LoadFileAttachment managed blob failed: %v", err)
+	}
+	if att.MediaPath != origID {
+		t.Fatalf("受管 blobs 图片必须复用原 objectID=%q，避免 CAS 分裂，实际=%q", origID, att.MediaPath)
+	}
+	if afterCount := countDirFiles(t, blobsDir); afterCount != beforeCount {
+		t.Fatalf("复用受管 blobs 图片不应新增副本文件：before=%d after=%d", beforeCount, afterCount)
+	}
+}

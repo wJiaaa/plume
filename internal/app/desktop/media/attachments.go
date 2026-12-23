@@ -59,6 +59,11 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 	if err != nil {
 		return state.PendingAttachment{}, err
 	}
+	return a.finalizeImageAttachment(name, filename, optRaw, mediaType), nil
+}
+
+func (a *view) finalizeImageAttachment(name, filename string, raw []byte, mediaType string) state.PendingAttachment {
+	dir := a.mediaDir()
 	now := time.Now()
 	// 尽力刷新既有缩略图时间戳，避免并发 GC 误判；缩略图不存在时无害忽略。
 	_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbLargeMax), now, now)
@@ -66,7 +71,7 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 	a.app.Composer.MediaBitmaps.Init()
 	if a.app.RT.HasDispatch() {
 		a.app.Composer.MediaBitmaps.Generating[filename] = true
-		rawCopy := append([]byte(nil), optRaw...)
+		rawCopy := append([]byte(nil), raw...)
 		update := a.app.RT.Dispatch
 		runMediaDecodeJob(a.app.RT, func() {
 			prewarmed := buildThumbBitmapsInMemory(dir, filename, rawCopy, mediaType)
@@ -83,12 +88,12 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 			})
 		})
 	} else {
-		for k, bmp := range buildThumbBitmapsInMemory(dir, filename, optRaw, mediaType) {
+		for k, bmp := range buildThumbBitmapsInMemory(dir, filename, raw, mediaType) {
 			a.app.Composer.MediaBitmaps.PutWithBudget(k, bmp, maxMediaBitmapEntries, maxMediaBitmapBytes)
 		}
 	}
 	if name == "" {
-		name = locales.AttachClipboardName() + ext
+		name = locales.AttachClipboardName() + extForImageMediaType(mediaType)
 	}
 	a.app.Composer.NextAttachmentID++
 	return state.PendingAttachment{
@@ -98,7 +103,30 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 		IsImage:   true,
 		MediaType: mediaType,
 		MediaPath: filename,
-	}, nil
+	}
+}
+
+// existingManagedMediaBlobID 判定非软链路径是否已位于本应用 <DataDir>/media/blobs/ 下，
+// 命中时直接复用其单段对象 ID，避免二次无损重压导致 CAS 哈希分裂与 media_refs/media_assets 脱钩。
+func existingManagedMediaBlobID(mediaDir, cleanPath string, isSymlink bool) (string, bool) {
+	if isSymlink || strings.TrimSpace(mediaDir) == "" || strings.TrimSpace(cleanPath) == "" {
+		return "", false
+	}
+	base := filepath.Base(cleanPath)
+	if !llm.IsSafeMediaObjectID(base) {
+		return "", false
+	}
+	blobsDir := filepath.Clean(llm.MediaBlobsDir(mediaDir))
+	parentDir := filepath.Clean(filepath.Dir(cleanPath))
+	if parentDir == blobsDir {
+		return base, true
+	}
+	fi1, err1 := os.Stat(parentDir)
+	fi2, err2 := os.Stat(blobsDir)
+	if err1 == nil && err2 == nil && os.SameFile(fi1, fi2) {
+		return base, true
+	}
+	return "", false
 }
 
 // loadFileAttachment 读取本地文件或目录：
@@ -147,6 +175,14 @@ func (a *view) loadFileAttachment(path string) (state.PendingAttachment, error) 
 			return state.PendingAttachment{}, err
 		}
 		if mt := detectImageMediaType(raw, name); extForImageMediaType(mt) != "" {
+			if existingID, ok := existingManagedMediaBlobID(a.mediaDir(), cleanPath, isSymlink); ok {
+				if !llm.IsImageDimensionsSafe(raw) {
+					return state.PendingAttachment{}, errors.New(locales.AttachImageTooLarge())
+				}
+				att := a.finalizeImageAttachment(name, existingID, raw, mt)
+				att.SourcePath = cleanPath
+				return att, nil
+			}
 			att, err := a.saveImageAttachment(name, raw, mt)
 			if err != nil {
 				return state.PendingAttachment{}, err

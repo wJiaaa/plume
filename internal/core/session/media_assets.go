@@ -415,8 +415,12 @@ func buildMediaAssetWhere(scopes []string, q MediaAssetQuery, sqlTokens []string
 		args = append(args, source)
 	}
 	if sid := strings.TrimSpace(q.SessionID); sid != "" {
-		clauses = append(clauses, "a.session_id = ?")
-		args = append(args, sid)
+		clauses = append(clauses, `(a.session_id = ? OR (a.session_id = '' AND EXISTS (
+			SELECT 1 FROM media_refs rs
+			JOIN sessions ss ON ss.id = rs.scope
+			WHERE rs.object_id = a.object_id AND rs.scope = ? AND rs.scope NOT IN (?, ?)
+		)))`)
+		args = append(args, sid, sid, MediaScopeImageGen, MediaScopeScreenCap)
 	}
 	for _, token := range sqlTokens {
 		pattern := escapeLikePattern(token)
@@ -505,6 +509,7 @@ func queryMediaAssetsUnicodeOn(
 
 func mediaAssetSelectPrefix(scopes []string) (string, []any) {
 	ph := sqlPlaceholders(len(scopes))
+	// 当资产未在创建期绑定 session_id（如全局截屏）时，直接以 media_refs + sessions 为单一事实源派生其首次进入的真实会话。
 	sql := `SELECT a.object_id,
 		CASE
 			WHEN a.scope != '' AND EXISTS (
@@ -519,12 +524,24 @@ func mediaAssetSelectPrefix(scopes []string) (string, []any) {
 			), '')
 		END,
 		a.kind, a.source, a.mime, a.width, a.height, a.size,
-		a.session_id, a.call_id, a.title, a.prompt, a.model, a.aspect_ratio,
+		CASE
+			WHEN a.session_id != '' THEN a.session_id
+			ELSE COALESCE((
+				SELECT r2.scope FROM media_refs r2
+				JOIN sessions s2 ON s2.id = r2.scope
+				WHERE r2.object_id = a.object_id
+				  AND r2.scope NOT IN (?, ?)
+				ORDER BY r2.created_at ASC, r2.scope ASC
+				LIMIT 1
+			), '')
+		END,
+		a.call_id, a.title, a.prompt, a.model, a.aspect_ratio,
 		a.batch_index, a.extra_json, a.created_at, a.updated_at
 		FROM media_assets a`
-	args := make([]any, 0, len(scopes)*2)
+	args := make([]any, 0, len(scopes)*2+2)
 	args = appendStringArgs(args, scopes)
 	args = appendStringArgs(args, scopes)
+	args = append(args, MediaScopeImageGen, MediaScopeScreenCap)
 	return sql, args
 }
 
