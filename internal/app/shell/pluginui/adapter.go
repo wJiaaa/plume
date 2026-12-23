@@ -227,6 +227,22 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 	return hasNative
 }
 
+// BuiltinPageHeaderView 返回内置独立页顶行页头的同源 View 句柄（不覆盖 nativeInstance）。
+func (a *ExternalUIAdapter) BuiltinPageHeaderView(pageID string) (pluginsurface.View, bool) {
+	if a == nil || a.cfg.Manager == nil {
+		return pluginsurface.View{}, false
+	}
+	e, ok := a.findSlot(pluginapi.UISlotPage, pageID)
+	if !ok || strings.TrimSpace(e.Origin) != "builtin" {
+		return pluginsurface.View{}, false
+	}
+	winID := a.resolveWindowID("", false)
+	return pluginsurface.View{
+		PluginID: e.PluginID, SlotID: e.Slot.ID, SurfaceID: pageID, WindowID: winID,
+		Shown: ui.NewSignal(true), Cache: a.cfg.Manager.bindViewCache(e.PluginID, e.Generation, winID),
+	}, true
+}
+
 // BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图。
 func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, width, height float32) {
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {

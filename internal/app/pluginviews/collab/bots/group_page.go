@@ -17,7 +17,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const pileHeaderSize = 32
+const (
+	pileHeaderSize      = 24
+	groupMembersMinRowW = 190
+)
 
 // buildGroup 渲染选中群组：正文是消息流和输入框；配置在弹窗里，关掉弹窗就回到对话。
 func (p *pageCtrl) buildGroup(id string) {
@@ -30,7 +33,9 @@ func (p *pageCtrl) buildGroup(id string) {
 			}
 		})
 	}
-	p.buildGroupHeader(id, c)
+	if !p.deps.HostedHeader {
+		p.buildGroupHeader(id, false)
+	}
 	ui.Column().Key("bots-group-chat-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
 		newTimeline(p, c).build()
 		newComposer(p, c).build()
@@ -41,34 +46,48 @@ func (p *pageCtrl) buildGroup(id string) {
 	})
 }
 
-func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
+func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
 	r := theme.Reader()
 	ws := p.ws
 	group := func() groupRecord { return ws.readGroup(id) }
-	ui.Row().Key("bots-ghdr-"+id).Style(
-		s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.Gap(theme.Space10),
-		s.Align(s.Center), s.NoShrink(true),
-	).Children(func() {
-		buildAvatarPile("bots-ghdr-pile-"+id, p.deps, func() []string { return pileKeys(ws, group()) }, pileHeaderSize,
-			func(cur theme.Palette) s.Color { return cur.WindowBg })
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Text(func() string { return group().Name }).Style(
-				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
+	ring := func(cur theme.Palette) s.Color { return cur.WindowBg }
+	rowStyle := []s.Attr{s.Gap(6), s.Align(s.Center), s.MinWidth(0), s.Overflow(s.Clip)}
+	if hosted {
+		ring = func(cur theme.Palette) s.Color { return cur.WindowOuterColor(false) }
+		rowStyle = append(rowStyle, s.Grow(1), s.Height(s.Fill))
+	} else {
+		rowStyle = append(rowStyle, s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.NoShrink(true))
+	}
+	row := ui.Row().Key("bots-ghdr-" + id).Style(rowStyle...)
+	rowSz := row.Size()
+	if hosted {
+		row.DragWindow()
+	}
+	row.Children(func() {
+		buildAvatarPile("bots-ghdr-pile-"+id, p.deps, func() []string { return pileKeys(ws, group()) }, pileHeaderSize, ring)
+		ui.Text(func() string { return group().Name }).Style(
+			s.FontSize(p.deps.fontSize), s.FontWeight(theme.WeightRegular), s.Shrink(1), s.MinWidth(0), s.SingleLine(true),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		)
+		ui.Show(func() bool {
+			w := rowSz.Get().Width
+			return w == 0 || w >= groupMembersMinRowW
+		}, func() {
 			ui.Text(func() string { return locales.BotsGroupMembers(len(group().Members)) }).Style(
-				s.FontSize(theme.FontLabel), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				s.FontSize(theme.FontLabel), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
 		})
+		ui.Spacer().Style(s.MinWidth(4))
 		action.IconButton(action.IconSpec{
-			Key:      "bots-ghdr-config-" + id,
-			Icon:     icons.Settings,
-			Label:    locales.BotsTabConfig,
-			Tooltip:  locales.BotsTabConfig,
-			Size:     28,
-			IconSize: 15,
-			OnClick:  func() { ws.tab.Set(tabConfig) },
+			Key:        "bots-ghdr-config-" + id,
+			Icon:       icons.Settings,
+			Label:      locales.BotsTabConfig,
+			Tooltip:    locales.BotsTabConfig,
+			Size:       28,
+			IconSize:   15,
+			ShrinkZero: true,
+			OnClick:    func() { ws.tab.Set(tabConfig) },
 		})
 	})
 }

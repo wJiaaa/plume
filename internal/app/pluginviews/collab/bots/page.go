@@ -18,8 +18,8 @@ import (
 )
 
 const (
-	headerHeight     = 52
-	headerAvatarSize = 30
+	headerHeight     = 40
+	headerAvatarSize = 24
 	chatAvatarSize   = 64
 	emptyIconSize    = 32
 )
@@ -217,34 +217,64 @@ func (p *pageCtrl) buildEmptyState() {
 	})
 }
 
-// buildHeader 渲染主区顶栏：头像、名称与「对话 | 配置」分段；置顶、静音和删除在左栏右键菜单里。
-func (p *pageCtrl) buildHeader(id string) {
+// BuildTopHeader 在主窗口顶行左段渲染当前拍档或群聊的页头，与 BuildPage 共享同一份工作区信号，
+// 使切换拍档/群聊、改名与成员变更同帧更新；空状态、加载中与加载失败时不渲染内容。
+func BuildTopHeader(v pluginsurface.View, deps Deps) {
+	kit := hostKit{deps}
+	ws, release := acquireWorkspace(v, kit)
+	p := &pageCtrl{ws: ws, deps: kit, view: v}
+	ui.OnCleanup(func() {
+		p.disposed = true
+		release()
+	})
+	ui.DynamicOn(p.key, func(k pageKey) {
+		switch k.mode {
+		case modeBot:
+			p.buildHeader(k.id, true)
+		case modeGroup:
+			p.buildGroupHeader(k.id, true)
+		}
+	})
+}
+
+// buildHeader 渲染拍档页头：24px 头像（可点击打开配置）、名称与配置齿轮（含待确认技能角标）。
+// hosted 为真时挂在主窗口 40px 顶行内，否则作为页内回退顶栏（供未挂载主窗口外壳的包级测试使用）。
+func (p *pageCtrl) buildHeader(id string, hosted bool) {
 	r := theme.Reader()
 	ws := p.ws
 	name := func() string { return ws.readRecord(id).Name }
 	avatarKey := func() string { return ws.readRecord(id).Avatar }
-	ui.Row().Key("bots-hdr-"+id).Style(
-		s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.Gap(theme.Space10),
-		s.Align(s.Center), s.NoShrink(true),
-	).Children(func() {
+	rowStyle := []s.Attr{s.Gap(6), s.Align(s.Center), s.MinWidth(0), s.Overflow(s.Clip)}
+	if hosted {
+		rowStyle = append(rowStyle, s.Grow(1), s.Height(s.Fill))
+	} else {
+		rowStyle = append(rowStyle, s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.NoShrink(true))
+	}
+	row := ui.Row().Key("bots-hdr-" + id).Style(rowStyle...)
+	if hosted {
+		row.DragWindow()
+	}
+	row.Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:     "bots-hdr-avatar-" + id,
-			Label:   locales.BotsTabConfig,
-			Tone:    primitive.ToneGhost,
-			Radius:  primitive.RadiusPill,
-			Width:   headerAvatarSize + 4,
-			Height:  headerAvatarSize + 4,
-			Align:   s.Center,
-			Justify: s.Center,
-			OnClick: func() { ws.tab.Set(tabConfig) },
+			Key:        "bots-hdr-avatar-" + id,
+			Label:      locales.BotsTabConfig,
+			Tone:       primitive.ToneGhost,
+			Radius:     primitive.RadiusPill,
+			Width:      headerAvatarSize,
+			Height:     headerAvatarSize,
+			ShrinkZero: true,
+			Align:      s.Center,
+			Justify:    s.Center,
+			OnClick:    func() { ws.tab.Set(tabConfig) },
 			Children: func(primitive.InteractiveState) {
 				buildAvatar("bots-hdr-av-"+id, p.deps, avatarKey, headerAvatarSize)
 			},
 		})
 		ui.Text(name).Style(
-			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+			s.FontSize(p.deps.fontSize), s.FontWeight(theme.WeightRegular), s.Shrink(1), s.MinWidth(0), s.SingleLine(true),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
+		ui.Spacer().Style(s.MinWidth(4))
 		// 有待确认的技能草稿时，按钮带数字角标，无障碍名称也写明条数。
 		configLabel := func() string {
 			if n := ws.readRecord(id).PendingSkills; n > 0 {
@@ -253,14 +283,15 @@ func (p *pageCtrl) buildHeader(id string) {
 			return locales.BotsTabConfig()
 		}
 		action.IconButton(action.IconSpec{
-			Key:      "bots-hdr-config-" + id,
-			Icon:     icons.Settings,
-			Label:    configLabel,
-			Tooltip:  configLabel,
-			Size:     28,
-			IconSize: 15,
-			Badge:    func() int { return ws.readRecord(id).PendingSkills },
-			OnClick:  func() { ws.tab.Set(tabConfig) },
+			Key:        "bots-hdr-config-" + id,
+			Icon:       icons.Settings,
+			Label:      configLabel,
+			Tooltip:    configLabel,
+			Size:       28,
+			IconSize:   15,
+			ShrinkZero: true,
+			Badge:      func() int { return ws.readRecord(id).PendingSkills },
+			OnClick:    func() { ws.tab.Set(tabConfig) },
 		})
 	})
 }
@@ -268,7 +299,9 @@ func (p *pageCtrl) buildHeader(id string) {
 // buildBot 渲染选中拍档：正文是对话；配置在弹窗里，关掉弹窗就回到对话，聊天滚动位置不受影响。
 func (p *pageCtrl) buildBot(id string) {
 	ws := p.ws
-	p.buildHeader(id)
+	if !p.deps.HostedHeader {
+		p.buildHeader(id, false)
+	}
 	ui.Column().Key("bots-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
 		p.buildChat(id)
 	})

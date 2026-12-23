@@ -24,10 +24,16 @@ const (
 var botsWorkspaces = map[string]*botsWorkspace{}
 
 type workspaceSnapshot struct {
-	Selected string
-	Tab      int
-	Seen     map[string]int64
-	Drafts   map[string]string
+	Selected          string
+	Tab               int
+	Seen              map[string]int64
+	Drafts            map[string]string
+	Bots              []botRecord
+	Groups            []groupRecord
+	Loaded            bool
+	GroupsLoaded      bool
+	SelectedGroupMsgs []groupMessage
+	SelectedLoaded    bool
 }
 
 type mountedView struct {
@@ -61,16 +67,17 @@ type botsWorkspace struct {
 	seenRev      *ui.Signal[uint64]
 	deleteTarget *ui.Signal[string]
 
-	groups       []groupRecord
-	groupsLoaded bool
-	gLoading     bool
-	gPending     bool
-	convs        map[string]*groupConv
-	drafts       map[string]string
-	groupsRev    *ui.Signal[uint64]
-	newGroup     *ui.Signal[bool]
-	groupDraft   *groupDraft
-	groupDelete  *ui.Signal[string]
+	groups         []groupRecord
+	groupsLoaded   bool
+	gLoading       bool
+	gPending       bool
+	convs          map[string]*groupConv
+	drafts         map[string]string
+	groupsRev      *ui.Signal[uint64]
+	newGroup       *ui.Signal[bool]
+	groupDraft     *groupDraft
+	groupDelete    *ui.Signal[string]
+	panelScopeSync func()
 }
 
 // newWorkspace 用视图缓存里的快照作为初值新建工作区，信号建好后不再整体替换。
@@ -81,6 +88,10 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		cache:        cache,
 		seen:         map[string]int64{},
 		backfilling:  map[string]bool{},
+		loaded:       snap.Loaded,
+		groupsLoaded: snap.GroupsLoaded,
+		bots:         slices.Clone(snap.Bots),
+		groups:       slices.Clone(snap.Groups),
 		listRev:      ui.NewSignal(uint64(0)),
 		loadErr:      ui.NewSignal(""),
 		selected:     ui.NewSignal(snap.Selected),
@@ -100,6 +111,11 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 	}
 	for id, at := range snap.Seen {
 		ws.seen[id] = at
+	}
+	if snap.Selected != "" && snap.SelectedLoaded {
+		c := ws.conv(snap.Selected)
+		c.msgs = slices.Clone(snap.SelectedGroupMsgs)
+		c.loaded = true
 	}
 	return ws
 }
@@ -189,7 +205,17 @@ func (ws *botsWorkspace) saveSnapshot() {
 	}
 	snap := workspaceSnapshot{
 		Selected: ws.selected.Peek(), Tab: ws.tab.Peek(), Seen: make(map[string]int64, len(ws.seen)),
-		Drafts: map[string]string{},
+		Drafts:       map[string]string{},
+		Bots:         slices.Clone(ws.bots),
+		Groups:       slices.Clone(ws.groups),
+		Loaded:       ws.loaded,
+		GroupsLoaded: ws.groupsLoaded,
+	}
+	if c := ws.convs[snap.Selected]; c != nil && c.loaded {
+		const maxCachedGroupMsgs = 80
+		start := max(0, len(c.msgs)-maxCachedGroupMsgs)
+		snap.SelectedGroupMsgs = slices.Clone(c.msgs[start:])
+		snap.SelectedLoaded = true
 	}
 	for id, text := range ws.drafts {
 		if _, open := ws.convs[id]; !open {
@@ -398,6 +424,9 @@ func (ws *botsWorkspace) selectBot(id string) {
 	}
 	ws.selected.Set(id)
 	ws.tab.Set(tabChat)
+	if ws.panelScopeSync != nil {
+		ws.panelScopeSync()
+	}
 }
 
 // openNewBot 打开「新建拍档」弹窗。

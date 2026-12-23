@@ -3,6 +3,7 @@
 package bots
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -72,6 +73,56 @@ func TestConfigDialogOpensFromHeaderAndMenuFrameByFrame(t *testing.T) {
 		t.Fatalf("私聊页的配置按钮应弹出拍档配置弹窗，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
+}
+
+func TestBuildTopHeaderHiddenOnLoadingErrorEmpty(t *testing.T) {
+	m := locales.In("zh-Hans")
+	for _, tc := range []struct {
+		name string
+		hold string
+		err  bool
+	}{
+		{name: "loading", hold: rpcList},
+		{name: "error", err: true},
+		{name: "empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge, host := newFakeBridge(), newFakeHost()
+			bridge.hold = tc.hold
+			if tc.err {
+				bridge.errs[rpcList] = errors.New("load boom")
+			}
+			tt := ui.NewTester(func() {
+				v := pluginsurface.View{
+					PluginID:  "plume.bots",
+					SurfaceID: "ext:plume.bots:bots",
+					WindowID:  "hdr-" + tc.name,
+					Call:      bridge.call,
+					Subscribe: bridge.subscribe,
+				}
+				deps := host.native()
+				deps.HostedHeader = true
+				ui.Column().Children(func() {
+					BuildTopHeader(v, deps)
+					BuildPage(v, deps)
+				})
+			}, 800, 600)
+			t.Cleanup(tt.Close)
+			tt.SetLocale("zh-Hans")
+			for range 3 {
+				tt.Frame()
+			}
+			if _, ok := tt.AccessByRole(ui.RoleButton, m.BotsTabConfig()); ok {
+				t.Fatalf("%s 态下顶行不应显示配置齿轮", tc.name)
+			}
+			if tc.name == "empty" && !tt.HasText(m.BotsEmptyTitle()) {
+				t.Fatalf("empty 态下正文应显示空状态标题")
+			}
+			if tc.name == "error" && !tt.HasText(m.CommonRetry()) {
+				t.Fatalf("error 态下正文应显示重试按钮")
+			}
+		})
+	}
 }
 
 // stepUntilIdle 逐帧推进，要求动效至少持续两帧且在 60 帧内停下。

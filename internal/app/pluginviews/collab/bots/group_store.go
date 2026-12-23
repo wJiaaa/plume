@@ -189,6 +189,9 @@ func (ws *botsWorkspace) selectGroup(id string) {
 	}
 	ws.selected.Set(id)
 	ws.tab.Set(tabChat)
+	if ws.panelScopeSync != nil {
+		ws.panelScopeSync()
+	}
 }
 
 // openConfig 选中拍档或群组并打开它的配置弹窗。

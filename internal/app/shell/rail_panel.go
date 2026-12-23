@@ -14,13 +14,50 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
-// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成），以及当前已生效的作用域键。
+// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成）、当前生效作用域键与主壳顶行页头表。
 type railPanelState struct {
 	scopes  map[string]state.PanelScope
 	applied string
+	headers map[string]func(pluginsurface.View)
+}
+
+func (a *app) registerRailPageHeader(pluginID, slotID string, render func(pluginsurface.View)) {
+	key := strings.TrimSpace(pluginID) + "/" + strings.TrimSpace(slotID)
+	if key == "/" || render == nil {
+		return
+	}
+	if a.railPanel.headers == nil {
+		a.railPanel.headers = map[string]func(pluginsurface.View){}
+	}
+	a.railPanel.headers[key] = render
+}
+
+func (a *app) hasRailPageHeader(pageID string) bool {
+	if a.extUI == nil || len(a.railPanel.headers) == 0 {
+		return false
+	}
+	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
+	return ok && a.railPanel.headers[v.PluginID+"/"+v.SlotID] != nil
+}
+
+func (a *app) buildRailPageHeader(pageID string) bool {
+	if a.extUI == nil || len(a.railPanel.headers) == 0 {
+		return false
+	}
+	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
+	if !ok {
+		return false
+	}
+	render := a.railPanel.headers[v.PluginID+"/"+v.SlotID]
+	if render == nil {
+		return false
+	}
+	render(v)
+	return true
 }
 
 // declareRailPanelScope 记录插件独立页 pageID 显示时右侧面板的作用域；scope.Key 为空表示取消借用。
@@ -48,6 +85,9 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 			a.panelCtrl.SyncOpenPanelsWorkspace(false)
 		}
 	}
+	if !a.AgentRuntime.SidebarNav.IsExtensions() && a.MainWindow().ActivePluginRailPage == pageID {
+		a.applyRailPanelScope(scope.Key)
+	}
 	a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 }
 
@@ -57,16 +97,24 @@ func sameDeclaredScope(x, y state.PanelScope) bool {
 		slices.Equal(x.Projects, y.Projects) && slices.Equal(x.Sessions, y.Sessions)
 }
 
-// railPanelFor 返回插件页 pageID 此刻已生效的面板作用域键：页面声明过、且面板已经切过去时才非空。
+// railPanelFor 返回插件页 pageID 已声明的面板作用域键；切到该页时首帧即可同步恢复面板开关与更新胶囊位置。
 func (a *app) railPanelFor(pageID string) string {
-	if sc, ok := a.railPanel.scopes[pageID]; pageID != "" && ok && sc.Key == a.railPanel.applied {
+	if sc, ok := a.railPanel.scopes[pageID]; pageID != "" && ok && sc.Key != "" {
 		return sc.Key
 	}
 	return ""
 }
 
-// watchRailPanelScope 让面板作用域跟着当前插件页声明的作用域走；切换放到下一拍执行，避开在响应式回调里改面板状态。
+// watchRailPanelScope 在页面切换命令与兜底监听两处保持面板作用域同步：
+// 常规入口（OpenPluginRailPage / LeavePluginRailPage）在发信号前同步切换，消除切回群聊首帧闪跳。
 func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
+	mainWin := a.MainWindow()
+	mainWin.OnRailPageChange = func(pageID string) {
+		a.applyRailPanelScope(a.railPanelFor(pageID))
+	}
+	ui.OnCleanup(func() {
+		mainWin.OnRailPageChange = nil
+	})
 	c := ui.Current()
 	ui.Watch(func() string {
 		a.watchDomains(kit.DomainLayout)

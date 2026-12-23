@@ -224,10 +224,18 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 						return s.Pad(0, topRowRightPad(vs, hasToggle), 0, vs.geomMemo.Get().titlePadLeft)
 					}),
 				).Hidden(func() bool { return hasToggle && vs.maxProgress() >= 1 }).DragWindow().Children(func() {
-					if pageToolbarFn != nil {
-						ui.Row().Key("page-toolbar-slot").Style(s.MinWidth(0), s.Shrink(1), s.Height(28), s.Align(s.Center), s.Gap(4), s.Overflow(s.Clip)).Children(pageToolbarFn)
+					if tk.railID != "" && a.hasRailPageHeader(tk.railID) {
+						ui.Row().Key("rail-page-header-slot").Style(
+							s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
+						).DragWindow().Children(func() {
+							a.buildRailPageHeader(tk.railID)
+						})
+					} else {
+						if pageToolbarFn != nil {
+							ui.Row().Key("page-toolbar-slot").Style(s.MinWidth(0), s.Shrink(1), s.Height(28), s.Align(s.Center), s.Gap(4), s.Overflow(s.Clip)).Children(pageToolbarFn)
+						}
+						ui.Spacer()
 					}
-					ui.Spacer()
 					sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, vs.layoutMemo.Peek().winW, false)
 					pillSlot("ext-top-pill", notCorner, func() s.Edges { return s.Pad(0, 0, 0, 8) })
 				})

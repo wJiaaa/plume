@@ -102,14 +102,26 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 			viewsimage.BuildCard(v, a.actions.ImageCardDeps(v))
 		}),
 
-		// V26–V27：「拍档」主页与左栏；通用能力走 NativeHost，动物头像作为拍档专属依赖单独注入
+		// V26–V27：「拍档」主页、顶行页头与左栏；通用能力走 NativeHost，动物头像作为拍档专属依赖单独注入
 		reg(collabbots.PluginID, pluginapi.UISlotPage, collabbots.RailPageID, func(v pluginsurface.View) {
 			av := a.collab.AnimalAvatars()
 			viewsbots.BuildPage(v, viewsbots.Deps{
-				NativeHost: a.collab.NativeHost(v),
-				Avatar:     viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
+				NativeHost:   a.collab.NativeHost(v),
+				Avatar:       viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
+				HostedHeader: true,
 			})
 		}),
+		func() error {
+			a.registerRailPageHeader(collabbots.PluginID, collabbots.RailPageID, func(v pluginsurface.View) {
+				av := a.collab.AnimalAvatars()
+				viewsbots.BuildTopHeader(v, viewsbots.Deps{
+					NativeHost:   a.collab.NativeHost(v),
+					Avatar:       viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
+					HostedHeader: true,
+				})
+			})
+			return nil
+		}(),
 		reg(collabbots.PluginID, pluginapi.UISlotPageSidebar, collabbots.SidebarSlotID, func(v pluginsurface.View) {
 			av := a.collab.AnimalAvatars()
 			viewsbots.BuildSidebar(v, viewsbots.Deps{
