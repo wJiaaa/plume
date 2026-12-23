@@ -4,7 +4,6 @@ package shell
 import (
 	"cmp"
 	"math"
-	"runtime"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -161,37 +160,9 @@ func (a *app) buildTopTitleContent(palRes ui.Reader[theme.Palette], tk topTitleK
 	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, stageW, false)
 }
 
-func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], inCardChatTop bool, geomMemo *ui.Memo[shellFrameGeom]) {
-	lineFloat := theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.LineFloat })
+func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], geomMemo *ui.Memo[shellFrameGeom]) {
 	singleChat := func() {
-		if !inCardChatTop {
-			chattranscript.BuildChatPane(&a.App, &a.chat.transcript)
-			return
-		}
-		ui.Column().Key("chat-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-			titleMemo := ui.NewMemo(a.topTitleKey)
-			ui.Row().Key("chat-top-row").Style(
-				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
-				s.Padding(func() s.Edges { return s.Pad(0, geomMemo.Get().chatPadRight, 0, 10) }),
-				s.Dynamic(func() s.Attr {
-					if titleMemo.Get().show {
-						return s.Of(s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat()))
-					}
-					return s.Attr{}
-				}),
-			).Children(func() {
-				ui.DynamicOn(titleMemo.Get, func(tk topTitleKey) {
-					g := geomMemo.Peek()
-					a.buildTopTitleContent(palRes, tk, g.stageW, g.targetStageW)
-				})
-			})
-			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				prevH := a.ChatSplit.StageH
-				a.ChatSplit.StageH = max(float32(0), prevH-kit.MainToolbarHeight)
-				chattranscript.BuildChatPane(&a.App, &a.chat.transcript)
-				a.ChatSplit.StageH = prevH
-			})
-		})
+		chattranscript.BuildChatPane(&a.App, &a.chat.transcript)
 	}
 	stageActiveMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainLayout)
@@ -203,7 +174,7 @@ func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], inCardChatT
 			stageH := cmp.Or(a.ChatSplit.StageH, g.stageH)
 			prevStageW := a.ChatSplit.StageW
 			a.ChatSplit.StageW = g.stageW
-			ok := a.stage.BuildStageBody(g.stageW, stageH, a.makeStagePaneRenderer(palRes, g.chatPadRight))
+			ok := a.stage.BuildStageBody(g.stageW, stageH, a.makeStagePaneRenderer(palRes))
 			a.ChatSplit.StageW = prevStageW
 			if ok {
 				return
@@ -213,7 +184,7 @@ func (a *app) buildChatStageContent(palRes ui.Reader[theme.Palette], inCardChatT
 	})
 }
 
-func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState) {
+func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState) {
 	a.watchHeaderUpdatePopoverAnchor(vs)
 	pillSlot := func(key string, show func() bool, padFn func() s.Edges) {
 		ui.Show(func() bool {
@@ -245,24 +216,20 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 		})
 		ui.DynamicOn(topMemo.Get, func(tk topKey) {
 			if tk.standalone {
+				hasToggle := tk.railPanel
 				pageToolbarFn := a.resolvePageToolbarFn(palRes)
 				ui.Row().Key("ext-top-drag").Style(
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Overflow(s.Clip),
 					s.Padding(func() s.Edges {
-						if tk.railPanel {
-							return s.Pad(0, stageTopRightPad(vs), 0, vs.geomMemo.Get().titlePadLeft)
-						}
-						return s.Pad(0, 8, 0, vs.geomMemo.Get().titlePadLeft)
+						return s.Pad(0, topRowRightPad(vs, hasToggle), 0, vs.geomMemo.Get().titlePadLeft)
 					}),
-				).DragWindow().Children(func() {
+				).Hidden(func() bool { return hasToggle && vs.maxProgress() >= 1 }).DragWindow().Children(func() {
 					if pageToolbarFn != nil {
-						ui.Row().Key("page-toolbar-slot").Style(s.Height(28), s.Align(s.Center), s.Gap(4)).Children(pageToolbarFn)
+						ui.Row().Key("page-toolbar-slot").Style(s.MinWidth(0), s.Shrink(1), s.Height(28), s.Align(s.Center), s.Gap(4), s.Overflow(s.Clip)).Children(pageToolbarFn)
 					}
 					ui.Spacer()
 					sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, vs.layoutMemo.Peek().winW, false)
-				})
-				pillSlot("ext-top-pill", func() bool { return true }, func() s.Edges {
-					return s.Pad(0, max(float32(0), vs.layoutMemo.Get().panelToggleRight-kit.CardInset), 0, 0)
+					pillSlot("ext-top-pill", notCorner, func() s.Edges { return s.Pad(0, 0, 0, 8) })
 				})
 				if tk.railPanel {
 					a.buildPanelTopRow(vs, pillSlot)
@@ -273,10 +240,7 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 			ui.Row().Key("stage-top-host").Style(
 				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 				s.Padding(func() s.Edges {
-					if vs.geomMemo.Get().slide.MaxProgress > 0 {
-						return s.Edges{}
-					}
-					return s.Pad(0, stageTopRightPad(vs), 0, 0)
+					return s.Pad(0, topRowRightPad(vs, true), 0, 0)
 				}),
 			).Hidden(func() bool { return vs.maxProgress() >= 1 }).Children(func() {
 				a.buildStageTopSlot(palRes, baseTopW, vs.stageFrozen, vs.stageVeilProgress, vs.vibrancy, func() {
@@ -361,8 +325,7 @@ func (a *app) makeStageTitleRenderer(palRes ui.Reader[theme.Palette]) func(desks
 	}
 }
 
-func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad float32) func(deskstage.PaneRenderReq) {
-	lineFloat := theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.LineFloat })
+func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette]) func(deskstage.PaneRenderReq) {
 	return func(req deskstage.PaneRenderReq) {
 		cp := a.resolveStagePane(req)
 		if req.SessionID != "" && a.Views[req.SessionID] == nil && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil {
@@ -380,44 +343,25 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad fl
 		if req.Height > 0 {
 			cp.StageH, a.ChatSplit.StageH = req.Height, req.Height
 		}
-		if !req.Split || runtime.GOOS == "darwin" {
-			chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, cp)
-			return
-		}
-		keyPrefix, padRight := "split-"+cp.ID+"-", float32(8)
-		if cp.ID == pane.SecondaryID && rightPad > padRight {
-			padRight = rightPad
-		}
-		ui.Column().Key(keyPrefix+"card-col").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			topAttrs := []s.Attr{
-				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
-				s.Padding(0, padRight, 0, 10), s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat),
-			}
-			if !req.Focused {
-				topAttrs = append(topAttrs, s.Opacity(0.6))
-			}
-			ui.Row().Key(keyPrefix + "card-top").Style(topAttrs...).Children(func() {
-				a.buildStagePaneTitleControls(palRes, deskstage.StagePaneTopRowReq{
-					PaneID: cp.ID, SessionID: req.SessionID, Focused: req.Focused, Split: true,
-					Width: req.Width, Height: req.Height, CloseTip: req.HeaderSlot.CloseTip,
-					OnClose: req.HeaderSlot.OnClose, OnFocus: req.OnFocus,
-				})
-			})
-			ui.Box().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-				chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, cp)
-			})
-		})
+		chattranscript.BuildChatPaneFor(&a.App, &a.chat.transcript, cp)
 	}
 }
 
-// stageTopRightPad 是顶栏左段右侧的留白：面板收起时给右上角的面板开关让位，面板展开后只留 10px。
-func stageTopRightPad(vs *shellViewState) float32 {
+// topRowRightPad 计算顶行左段右侧留白：
+// 无面板开关时避让窗口按钮区 8px；有面板开关时避让面板开关 8px，面板展开后只留 10px，最大化滑行中归零。
+func topRowRightPad(vs *shellViewState, hasToggle bool) float32 {
 	ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-	room, pw := max(ls.panelTogglePad, ls.panelToggleRight-kit.CardInset+36), float32(0)
+	if !hasToggle {
+		return ls.chromeEndPad
+	}
+	if g.slide.MaxProgress > 0 {
+		return 0
+	}
+	pw := float32(0)
 	if !g.slide.SingleStacked && g.geom.TopRowW >= 0.5 {
 		pw = g.geom.TopRowW
 	}
-	return max(float32(10), room-pw)
+	return max(float32(10), ls.togglePillPad-pw)
 }
 
 // buildPanelTopRow 在顶栏右段画右侧面板的标签行，宽度随面板开合滑动；对话页与借用面板的插件页共用。
@@ -429,7 +373,7 @@ func (a *app) buildPanelTopRow(vs *shellViewState, pillSlot func(key string, sho
 		Trailing: func() {
 			pillSlot("panel-corner-pill", vs.pillInCorner, func() s.Edges {
 				ls := vs.layoutMemo.Get()
-				return s.Pad(0, max(float32(0), ls.panelToggleRight-kit.CardInset+36-ls.panelTogglePad), 0, 8)
+				return s.Pad(0, max(float32(0), ls.togglePillPad-ls.panelTogglePad), 0, 8)
 			})
 		},
 	})

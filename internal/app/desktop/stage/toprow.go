@@ -1,4 +1,4 @@
-// toprow.go 在 macOS 窗口顶行绘制双会话分屏的双侧标题栏与 20px 居中竖向分隔线。
+// toprow.go 在主窗口 40px 顶行绘制双会话分屏的双侧标题栏与 20px 居中竖向分隔线。
 package stage
 
 import (
@@ -12,7 +12,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildStageTopRow 在 macOS 窗口顶行绘制左右双屏标题栏与居中 20px 竖向分隔线；
+// BuildStageTopRow 在主窗口顶行绘制左右双屏标题栏与居中 20px 竖向分隔线；
 // 窄屏退化单屏时返回 false，由宿主回落到标准单屏顶行（避免出现双层标题栏）。
 func (c *Controller) BuildStageTopRow(
 	width, stageH, leftPad, rightPad float32,

@@ -398,7 +398,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 			theme.Bind(ui.NewSignal(p))
 			ui.Show(localeReady, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-					BuildPanel(h, 360, 1, 0, true, false, 10)
+					BuildPanel(h, 360, 1, 0, false, 10)
 				})
 			})
 		}, 360, 620)

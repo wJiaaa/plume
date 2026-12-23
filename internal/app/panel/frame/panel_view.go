@@ -260,10 +260,6 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			}
 			return 0
 		}
-		animatingFn := func() bool {
-			m := metricsMemo.Get()
-			return m.panelProgress < 1 || m.maxMoving
-		}
 
 		shell.Children(func() {
 			// 视频/图片预览在普通面板开合期间实时跟随 panel-shell 实宽并配合柔和淡入淡出，
@@ -296,33 +292,6 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			}).OnFileDrop(c.handlePanelChromeDrop)
 			theme.RepaintOn(body, pal)
 			body.Children(func() {
-				if live.InCardHeader {
-					topRow := ui.Row().Key("panel-top-row").Style(
-						s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
-						s.Align(s.Stretch), s.Overflow(s.Clip),
-						s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
-					)
-					topRow.Children(func() {
-						ui.Row().Key("panel-top-clip").Style(
-							s.Width(func() s.Length {
-								m := metricsMemo.Get()
-								return s.Px(max(float32(0), max(float32(0), m.width-m.borderLeft)-m.toggleRightPad))
-							}),
-							s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-						).Children(func() {
-							ui.Row().Key("panel-top-inner").Style(
-								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 0, 0, 10),
-								ui.LiveOpacity(func() float32 {
-									m := metricsMemo.Get()
-									cw := max(float32(0), max(float32(0), m.width-m.borderLeft)-m.toggleRightPad)
-									return panelTopClipAlpha(cw, m.panelProgress, m.panelOpen)
-								}),
-							).Children(func() {
-								c.buildPanelHeaderControls(mode.compact, true, animatingFn)
-							})
-						})
-					})
-				}
 				panelReveal := motion.NewContentReveal(motion.RevealContent)
 				type panelTabSwitchKey struct {
 					open  bool

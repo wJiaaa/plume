@@ -44,7 +44,7 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-				BuildPanelLive(h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get, InCardHeader: false, ToggleRightPad: func() float32 { return 42 }})
+				BuildPanelLive(h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get, ToggleRightPad: func() float32 { return 42 }})
 			})
 		})
 	}, 1280, 760)
@@ -397,9 +397,9 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 	}
 }
 
-// TestInCardHeaderMaximizeKeepsActionButtonsPinned 验证非 macOS 卡片内顶栏在全屏展开与落位切换左边框瞬间，
+// TestTopRowMaximizeKeepsActionButtonsPinned 验证三端共用顶行在全屏展开与落位切换左边框瞬间，
 // 右上角全屏按钮与面板右缘均零水平跳变。
-func TestInCardHeaderMaximizeKeepsActionButtonsPinned(t *testing.T) {
+func TestTopRowMaximizeKeepsActionButtonsPinned(t *testing.T) {
 	a := &state.App{
 		DataDir:   t.TempDir(),
 		CurrentID: "audit-incard-max",
@@ -427,14 +427,24 @@ func TestInCardHeaderMaximizeKeepsActionButtonsPinned(t *testing.T) {
 	})
 	tester := ui.NewTester(func() {
 		theme.Bind(sig)
-		ui.Row().Style(s.Width(frameOuterW), s.Height(600), s.BorderWidth(0.5)).Children(func() {
-			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Hidden(func() bool { return maxP.Get() >= 1 })
-			BuildPanelLive(h, PanelLiveLayout{
-				InnerPanelW:    width.Get,
-				PanelProgress:  func() float32 { return 1 },
-				MaxProgress:    maxP.Get,
-				InCardHeader:   true,
-				ToggleRightPad: func() float32 { return 42 },
+		ui.Column().Style(s.Width(frameOuterW), s.Height(600)).Children(func() {
+			ui.Row().Style(s.Height(kit.MainToolbarHeight), s.Width(s.Fill), s.NoShrink(true), s.Justify(s.End)).Children(func() {
+				BuildPanelTopRowLive(h, PanelTopRowLiveLayout{
+					PanelW:        func() float32 { return width.Get() + 1 },
+					PanelProgress: func() float32 { return 1 },
+					MaxProgress:   maxP.Get,
+					LeftPad:       func() float32 { return 10 },
+					RightPad:      func() float32 { return 42 },
+				})
+			})
+			ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.BorderWidth(0.5)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Hidden(func() bool { return maxP.Get() >= 1 })
+				BuildPanelLive(h, PanelLiveLayout{
+					InnerPanelW:    width.Get,
+					PanelProgress:  func() float32 { return 1 },
+					MaxProgress:    maxP.Get,
+					ToggleRightPad: func() float32 { return 42 },
+				})
 			})
 		})
 	}, 1000, 600)

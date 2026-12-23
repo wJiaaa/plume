@@ -137,7 +137,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(h, winW, 1, 0, true, false, 10)
+				BuildPanel(h, winW, 1, 0, false, 10)
 				BuildStartPaneOverlays(h)
 			})
 		})
@@ -254,8 +254,17 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	localeReady := ui.NewSignal(false)
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(h, 420, 1, 0, true, false, 10)
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				ui.Row().Style(s.Height(kit.MainToolbarHeight), s.Width(s.Fill), s.NoShrink(true)).Children(func() {
+					BuildPanelTopRowLive(h, PanelTopRowLiveLayout{
+						PanelW: func() float32 { return 420 }, PanelProgress: func() float32 { return 1 },
+						MaxProgress: func() float32 { return 0 }, LeftPad: func() float32 { return 10 },
+						RightPad: func() float32 { return 10 },
+					})
+				})
+				ui.Row().Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
+					BuildPanel(h, 420, 1, 0, false, 10)
+				})
 			})
 			BuildPanelAddMenu(h)
 		})

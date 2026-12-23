@@ -43,7 +43,7 @@ type panelTopRowMetrics struct {
 	panelOpen, fullyMaximized, collapsed, compact, animating bool
 }
 
-// buildPanelTopRowLive 响应式渲染 macOS 顶行里右侧面板上方的标签条与右端操作区：
+// buildPanelTopRowLive 响应式渲染主窗口顶行里右侧面板上方的标签条与右端操作区：
 // 拖拽调宽与滑行期间仅更新宽度/内边距/透明度和分隔线重绘，零重建保留横向滚动位置与动画连续性。
 func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 	readF := func(fn func() float32) float32 {
@@ -150,7 +150,7 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 					_ = c.app.Signals.Watch(kit.DomainPanel)
 					return !c.IsPanelOpen()
 				}).Children(func() {
-					c.buildPanelHeaderControls(mode.compact, false, animatingFn)
+					c.buildPanelHeaderControls(mode.compact, animatingFn)
 				})
 			})
 			if live.Trailing != nil {
@@ -164,11 +164,11 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (c *Controller) buildPanelHeaderControls(compact, inCardHeader bool, maxMoving func() bool) {
-	c.buildPanelHeaderControlsLive(func() bool { return compact }, inCardHeader, maxMoving)
+func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool) {
+	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving)
 }
 
-func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool, maxMoving func() bool) {
+func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, maxMoving func() bool) {
 	pal := theme.Reader()
 	reducedFn := theme.ReducedOf(pal)
 	isReduced := func() bool { return reducedFn() || c.app.ReduceMotion() }

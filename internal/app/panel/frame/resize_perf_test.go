@@ -145,7 +145,6 @@ func TestLargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 				InnerPanelW:    panelWSig.Get,
 				PanelProgress:  func() float32 { return 1 },
 				MaxProgress:    func() float32 { return 0 },
-				InCardHeader:   true,
 				Compact:        func() bool { return false },
 				ToggleRightPad: func() float32 { return 42 },
 			})
@@ -239,7 +238,6 @@ func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 				},
 				PanelProgress:  func() float32 { return 1 },
 				MaxProgress:    func() float32 { return 0 },
-				InCardHeader:   true,
 				Compact:        func() bool { return false },
 				ToggleRightPad: func() float32 { return 42 },
 			})

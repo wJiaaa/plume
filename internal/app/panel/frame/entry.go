@@ -96,12 +96,11 @@ type PanelLiveLayout struct {
 	InnerPanelW    func() float32
 	PanelProgress  func() float32
 	MaxProgress    func() float32
-	InCardHeader   bool
 	Compact        func() bool
 	ToggleRightPad func() float32
 }
 
-// PanelTopRowLiveLayout 描述 macOS 顶行右侧面板标签条的响应式几何源，拖拽调宽期间零重建保留横向滚动位置。
+// PanelTopRowLiveLayout 描述主窗口顶行右侧面板标签条的响应式几何源，拖拽调宽期间零重建保留横向滚动位置。
 type PanelTopRowLiveLayout struct {
 	PanelW        func() float32
 	PanelProgress func() float32
@@ -113,12 +112,11 @@ type PanelTopRowLiveLayout struct {
 }
 
 // BuildPanel 渲染右侧并排面板外壳与当前激活标签页正文。
-func BuildPanel(h *Host, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
+func BuildPanel(h *Host, innerPanelW, panelProgress, maxProgress float32, compact bool, toggleRightPad float32) {
 	BuildPanelLive(h, PanelLiveLayout{
 		InnerPanelW:    func() float32 { return innerPanelW },
 		PanelProgress:  func() float32 { return panelProgress },
 		MaxProgress:    func() float32 { return maxProgress },
-		InCardHeader:   inCardHeader,
 		Compact:        func() bool { return compact },
 		ToggleRightPad: func() float32 { return toggleRightPad },
 	})
@@ -149,7 +147,7 @@ func BuildPanelToggle(h *Host, top, right float32) {
 	h.Ctrl.buildPanelToggle(top, right)
 }
 
-// BuildPanelTopRowLive 按响应式几何源渲染 macOS 顶行面板标签条与右端操作区，避免拖拽改宽期间重建标签滚动条。
+// BuildPanelTopRowLive 按响应式几何源渲染主窗口顶行面板标签条与右端操作区，避免拖拽改宽期间重建标签滚动条。
 func BuildPanelTopRowLive(h *Host, live PanelTopRowLiveLayout) {
 	h.Ctrl.buildPanelTopRowLive(live)
 }

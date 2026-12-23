@@ -132,7 +132,7 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 		panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
 			InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
 			PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
-			InCardHeader: vs.hasHeaderBar, Compact: vs.narrowDrawer,
+			Compact:        vs.narrowDrawer,
 			ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
 		})
 	})

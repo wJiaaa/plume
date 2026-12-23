@@ -70,7 +70,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 				ui.Icon(icons.ArrowDownToLine).Style(s.Width(12), s.Height(12), s.NoShrink(true))
 				ui.Text("更新 v0.3.1").Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 			})
-			v.buildWindowsCaptionButtonsContentLive(kit.MainToolbarHeight, "win", func() bool {
+			v.buildWindowsCaptionButtonsContentLive(kit.MainToolbarHeight, 44, "win", func() bool {
 				a.Signals.Watch(kit.DomainOverlays)
 				return v.hasModalBackdropOpen()
 			}, func() {}, func() {}, func() {})
@@ -113,7 +113,7 @@ func TestRetryCaptionRecoversAfterConfirmationCloses(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c = ui.Current()
 		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			v.buildWindowsCaptionButtonsContentLive(32, "retry-test", func() bool {
+			v.buildWindowsCaptionButtonsContentLive(32, 44, "retry-test", func() bool {
 				a.Signals.Watch(kit.DomainOverlays)
 				dimmed = v.hasModalBackdropOpen()
 				return dimmed

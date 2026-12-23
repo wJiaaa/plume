@@ -256,7 +256,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 				s.Align(s.Center), s.Padding(0, 8, 0, 10),
 				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
 			).Children(func() {
-				c.buildPanelHeaderControlsLive(func() bool { return snapMemo.Get().compact }, true, func() bool { return snapMemo.Get().maxProgress > 0 })
+				c.buildPanelHeaderControlsLive(func() bool { return snapMemo.Get().compact }, func() bool { return snapMemo.Get().maxProgress > 0 })
 			})
 			c.buildPanelPane(nil, nil)
 		})

@@ -132,6 +132,8 @@ type app struct {
 	pluginRT           atomic.Pointer[pluginruntime.Runtime]
 	unregPluginV2      atomic.Pointer[func()]
 	mainWin            atomic.Pointer[mygo.Window]
+	mainFrameHandle    ui.Element
+	platformOS         string
 	worktreeCoord      *wt.Coordinator
 	railPanel          railPanelState
 }

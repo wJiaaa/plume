@@ -187,7 +187,7 @@ func Run() {
 			MinWidth:       760,
 			MinHeight:      500,
 			TitleBarStyle:  mygo.TitleBarHidden,
-			TitleBarHeight: int(kit.NativeHeaderHeight),
+			TitleBarHeight: int(kit.MainToolbarHeight),
 			// 打开在上次关掉的位置。
 			StateKey: "main",
 			Hidden:   os.Getenv("PLUME_E2E_HIDDEN") == "1",
@@ -196,7 +196,6 @@ func Run() {
 		if runtime.GOOS == "darwin" {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
 			options.TitleBarStyle = mygo.TitleBarHiddenInset
-			options.TitleBarHeight = int(kit.MainToolbarHeight)
 			if prefs.VibrancyEnabled() {
 				options.Vibrancy = mygo.VibrancyHUD
 			}
