@@ -32,9 +32,9 @@ type frameSnap struct {
 	winW        float32
 	sideEdgeX   float32
 	panelEdgeX  float32
+	stageW      float32
 	drawerEdgeX float32
 	panelOpen   bool
-	panelProg   float32 // 仅 kind=="panel" 粗估淡出进度，用于排除已不可见的面板顶部控件
 	panelClipW  float32
 }
 
@@ -94,16 +94,16 @@ func isPanelHeaderControlName(name string, m locales.Messages) bool {
 }
 
 type frameRig struct {
-	t         *testing.T
-	h         *harness
-	prof      chromeTestProfile
-	m         locales.Messages
-	winW      float32
-	scenes    int
-	cur       *frameScene
-	panelOpen bool
-	panelProg float32
-	panelAct  bool
+	t                 *testing.T
+	h                 *harness
+	prof              chromeTestProfile
+	m                 locales.Messages
+	winW              float32
+	scenes            int
+	cur               *frameScene
+	panelOpen         bool
+	panelClosedStageW float32
+	panelOpenDiff     float32
 }
 
 func (r *frameRig) panelClipW() float32 {
@@ -178,16 +178,15 @@ func (r *frameRig) snap() frameSnap {
 		winW:        r.winW,
 		sideEdgeX:   sideEdge,
 		panelEdgeX:  r.panelEdgeX(),
+		stageW:      r.h.app.ChatSplit.StageW,
 		drawerEdgeX: drawerEdge,
 		panelOpen:   r.panelOpen,
-		panelProg:   r.panelProg,
 		panelClipW:  r.panelClipW(),
 	}
 }
 
 func (r *frameRig) begin(kind, name string) {
 	r.cur = &frameScene{kind: kind, name: fmt.Sprintf("%s/%s", r.prof.name, name)}
-	r.panelAct = false
 }
 
 func (r *frameRig) rec() {
@@ -197,13 +196,6 @@ func (r *frameRig) rec() {
 func (r *frameRig) frame() {
 	pumpHarnessUpdates(r.h)
 	r.h.tester.Frame()
-	if r.panelAct {
-		target := float32(0)
-		if r.panelOpen {
-			target = 1
-		}
-		r.panelProg += (target - r.panelProg) * 0.25
-	}
 	r.rec()
 }
 
@@ -214,7 +206,6 @@ func (r *frameRig) end() {
 	r.h.tester.Advance(3 * time.Second)
 	pumpHarnessUpdates(r.h)
 	r.h.tester.Frame()
-	r.panelProg = boolToFloat32(r.h.app.panelCtrl.IsPanelOpen())
 	r.panelOpen = r.h.app.panelCtrl.IsPanelOpen()
 	r.rec()
 	r.assertScene(r.cur)
@@ -223,14 +214,10 @@ func (r *frameRig) end() {
 func (r *frameRig) run(kind, name string, n int, act, mid func()) {
 	r.begin(kind, name)
 	r.panelOpen = r.h.app.panelCtrl.IsPanelOpen()
-	r.panelProg = boolToFloat32(r.panelOpen)
 	r.rec()
 	act()
 	pumpHarnessUpdates(r.h)
 	r.panelOpen = r.h.app.panelCtrl.IsPanelOpen()
-	if kind == "panel" {
-		r.panelAct = true
-	}
 	r.rec()
 	for i := 2; i <= n; i++ {
 		if i == 8 && mid != nil {
@@ -338,9 +325,37 @@ func (r *frameRig) assertScene(sc *frameScene) {
 			}
 		}
 	}
-	// 1. 每帧检查：不重叠、不进窗口按钮区（排除淡隐的面板顶部控件）。
+	// 按真实 StageW 几何反推面板开合进度（最大化/还原期间 PanelProgress 恒为 1，不跳过）。
+	isOpenClose := sc.kind == "panel" && (strings.Contains(sc.name, "打开面板") || strings.Contains(sc.name, "收起面板"))
+	isPureOpen := isOpenClose && strings.Contains(sc.name, "打开面板") && !strings.Contains(sc.name, "中途")
+	isPureClose := isOpenClose && strings.Contains(sc.name, "收起面板")
+	var closedStageW, openDiff float32
+	if isPureOpen {
+		closedStageW = sc.frames[0].stageW
+		openDiff = sc.frames[0].stageW - sc.frames[n-1].stageW
+		if openDiff > 1 {
+			r.panelClosedStageW = closedStageW
+			r.panelOpenDiff = openDiff
+		}
+	} else if isPureClose {
+		closedStageW = sc.frames[n-1].stageW
+		openDiff = sc.frames[n-1].stageW - sc.frames[0].stageW
+		if openDiff > 1 {
+			r.panelClosedStageW = closedStageW
+			r.panelOpenDiff = openDiff
+		}
+	} else if isOpenClose {
+		closedStageW = sc.frames[0].stageW
+		openDiff = r.panelOpenDiff
+	}
+	// 1. 每帧检查：不重叠、不进窗口按钮区（按真实进度反推淡出透明度，排除已不可见的面板顶部控件）。
 	for fi, fs := range sc.frames {
-		skipPanelTop := sc.kind == "panel" && framePanelTopAlpha(fs.panelClipW, fs.panelProg, fs.panelOpen) <= 0.05
+		skipPanelTop := false
+		if isOpenClose && openDiff > 1 {
+			pp := max(float32(0), min(float32(1), (closedStageW-fs.stageW)/openDiff))
+			alpha := framePanelTopAlpha(fs.panelClipW, pp, fs.panelOpen)
+			skipPanelTop = alpha <= 0.05
+		}
 		var btns, texts []frameElem
 		for _, el := range fs.elems {
 			if skipPanelTop && isPanelHeaderControlName(el.name, r.m) && el.b.Y < topH {
@@ -679,43 +694,120 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 				r.run("fs", "退出全屏", 24, func() { h.tester.SetTitleBar(prof.bar); h.tester.Frame() }, nil)
 			}
 
-			// 顶行每个按钮：悬停、按下、移开；侧栏按钮只悬停和移开（避免按住可拖动条目触发拖拽排序）。
-			doneHover := map[string]bool{}
-			sideEdge := r.sideEdgeX()
-			for _, el := range r.snap().elems {
-				if el.role != 1 || doneHover[el.name] {
-					continue
+			// 四种稳态下的悬停/按下验证：顶行每个按钮都按下，侧栏仅跳过明确名单内的可拖动条目。
+			isSideDraggable := func(name string) bool {
+				// 1. 会话行（测试种子）与项目行
+				if strings.HasPrefix(name, "整理季度报告的数据口径") || strings.HasPrefix(name, "修复登录页的按钮对齐") {
+					return true
 				}
-				isTop := el.b.Y < kit.MainToolbarHeight-0.5
-				isSide := !isTop && el.b.X < sideEdge-0.5
-				if !isTop && !isSide {
-					continue
+				// 2. 拍档行和群行
+				switch name {
+				case "拍档甲", "拍档乙", "测试群", "另一群":
+					return true
+				// 3. isShortcutDraggable（sidebar_shortcuts.go:139）为真的固定快捷入口（默认「插件市场」）
+				case "插件市场":
+					return true
+				// 4. 顶部导航胶囊（sidebar_topnav.go:293，默认「主页」）
+				case "主页":
+					return true
 				}
-				doneHover[el.name] = true
-				c := el.b.Center()
-				r.begin("hover", "悬停 "+el.name)
-				r.cur.hover = el.name
-				r.rec()
-				h.tester.MoveTo(c)
-				for range 5 {
-					r.frame()
+				return false
+			}
+			runHover := func(tag string, required []string) {
+				snap := r.snap()
+				sideEdge := r.sideEdgeX()
+				for _, req := range required {
+					found := false
+					for _, el := range snap.elems {
+						if el.role == 1 && el.name == req {
+							found = true
+							break
+						}
+					}
+					if !found {
+						t.Errorf("[%s] %s 悬停前缺少必测按钮 %q", prof.name, tag, req)
+					}
 				}
-				if isTop {
-					h.tester.PressButton(c, 0, 1)
+				doneHover := map[string]bool{}
+				total := 0
+				var sidePressed []string
+				for _, el := range snap.elems {
+					if el.role != 1 {
+						continue
+					}
+					isTop := el.b.Y < kit.MainToolbarHeight-0.5
+					isSide := !isTop && el.b.X < sideEdge-0.5
+					if !isTop && !isSide {
+						continue
+					}
+					dk := el.region + "|" + el.name
+					if doneHover[dk] {
+						continue
+					}
+					doneHover[dk] = true
+					press := isTop || (isSide && !isSideDraggable(el.name))
+					mode := "仅悬停"
+					if press {
+						mode = "按下"
+					}
+					total++
+					if isSide && press {
+						sidePressed = append(sidePressed, el.name)
+					}
+					c := el.b.Center()
+					r.begin("hover", fmt.Sprintf("%s 悬停[%s] %s", tag, mode, el.name))
+					r.cur.hover = el.name
+					r.rec()
+					h.tester.MoveTo(c)
 					for range 4 {
 						r.frame()
 					}
-					away := ui.Point{X: 640, Y: 560}
-					h.tester.MoveTo(away)
-					h.tester.ReleaseButton(away, 0)
-				} else {
-					h.tester.MoveTo(ui.Point{X: 640, Y: 560})
+					if press {
+						h.tester.PressButton(c, 0, 1)
+						for range 3 {
+							r.frame()
+						}
+						away := ui.Point{X: 640, Y: 560}
+						h.tester.MoveTo(away)
+						h.tester.ReleaseButton(away, 0)
+					} else {
+						h.tester.MoveTo(ui.Point{X: 640, Y: 560})
+					}
+					for range 4 {
+						r.frame()
+					}
+					r.end()
 				}
-				for range 5 {
-					r.frame()
-				}
-				r.end()
+				t.Logf("%s: 悬停 %s 完成，共 %d 个控件，侧栏按下 %d 个: %v", prof.name, tag, total, len(sidePressed), sidePressed)
 			}
+
+			setUpd(avail)()
+			h.settle()
+			open(s2.ID)()
+			loaded(s2.ID)
+			if r.h.app.panelCtrl.IsPanelOpen() {
+				r.click("面板开关")()
+				h.settle()
+			}
+			runHover("对话页(面板收起)", []string{"侧栏开关", "面板开关", m.EnvToggleLabel(), "更新按钮#角"})
+
+			r.click("面板开关")()
+			h.settle()
+			openPreviewTabs(t, h, "hover.go")
+			runHover("对话页(面板打开)", []string{"侧栏开关", "面板开关", m.EnvToggleLabel(), "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "hover.go"})
+
+			toBots()
+			h.settle()
+			if !r.h.app.panelCtrl.IsPanelOpen() {
+				r.click("面板开关")()
+				h.settle()
+			}
+			openPreviewTabs(t, h, "group-hover.go")
+			runHover("群聊页(面板打开)", []string{"侧栏开关", "面板开关", "配置", "更新按钮", "面板全屏", m.PanelAddLabel(), m.PanelPopoutLabel(), "group-hover.go", "新建拍档"})
+
+			r.click("拍档甲")()
+			h.settle()
+			runHover("拍档页", []string{"侧栏开关", "配置", "更新按钮#角", "拍档甲 配置", "新建拍档"})
 
 			// 窄窗打开和收起侧栏抽屉。
 			open(s2.ID)()
