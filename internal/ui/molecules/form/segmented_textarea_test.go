@@ -119,3 +119,109 @@ func TestTextAreaAndSelectUsePureInputSurfaceInLightMode(t *testing.T) {
 	}
 	assertCleanFormReactive(t, tt)
 }
+
+func TestSegmentedCompactHugsContentInColumnAndRespectsAlignment(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	colSig := ui.NewSignal(0)
+	fieldSig := ui.NewSignal(1)
+	centerSig := ui.NewSignal(0)
+	fillSig := ui.NewSignal(0)
+	overrideSig := ui.NewSignal(0)
+
+	var (
+		colTrack      ui.Element
+		fieldTrack    ui.Element
+		centerTrack   ui.Element
+		fillTrack     ui.Element
+		overrideTrack ui.Element
+	)
+
+	const containerW float32 = 480
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return p })
+		theme.Bind(pal)
+		ui.Column().Style(s.Width(containerW), s.Gap(10)).Children(func() {
+			colTrack = Segmented("seg-col-compact", colSig, []string{"Shell", "进程"}, false)
+
+			Field(FieldSpec{
+				Key:   "fld-seg-mode",
+				Label: "执行模式",
+			}, func() {
+				fieldTrack = Segmented("seg-field-compact", fieldSig, []string{"本地", "远程"}, false)
+			})
+
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+				centerTrack = Segmented("seg-col-center", centerSig, []string{"浅色", "深色"}, false)
+			})
+
+			fillTrack = SegmentedWithSpec(SegmentedSpec{
+				Key:       "seg-col-fill",
+				Selected:  fillSig,
+				FillWidth: true,
+				Options: []SegmentedOption{
+					{Label: func() string { return "均分左" }},
+					{Label: func() string { return "均分右" }},
+				},
+			})
+
+			overrideTrack = Segmented("seg-col-override", overrideSig, []string{"覆写左", "覆写右"}, false)
+			overrideTrack.Style(s.Width(s.Fill))
+		})
+	}, 520, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. 默认 Column（Align=Stretch）下非满宽分段器必须贴合内容，不得拉成整行空白轨道。
+	colBounds := colTrack.LayoutBounds()
+	optShell, okShell := tt.Find("Shell")
+	optProc, okProc := tt.Find("进程")
+	if !okShell || !okProc {
+		t.Fatalf("未找到分段选项 Shell/进程：ok=(%v,%v)", okShell, okProc)
+	}
+	contentSpan := (optProc.X + optProc.W) - optShell.X
+	if colBounds.W >= containerW*0.6 || colBounds.W > contentSpan+20 {
+		t.Fatalf("Column 中非满宽分段器不应被拉宽：trackW=%.1f contentSpan=%.1f containerW=%.1f", colBounds.W, contentSpan, containerW)
+	}
+
+	// 2. form.Field 内部满宽 Column 中同样贴合内容宽度。
+	fieldBounds := fieldTrack.LayoutBounds()
+	if fieldBounds.W >= containerW*0.6 {
+		t.Fatalf("form.Field 中非满宽分段器不应被拉宽：fieldTrackW=%.1f containerW=%.1f", fieldBounds.W, containerW)
+	}
+
+	// 3. 父 Column 显式 Align(Center) 时仍应保持居中，不得被锁死在左侧。
+	centerBounds := centerTrack.LayoutBounds()
+	centerDelta := (centerBounds.X + centerBounds.W/2) - containerW/2
+	if centerDelta < -2 || centerDelta > 2 {
+		t.Fatalf("居中 Column 中的分段器应保持居中：bounds=%+v containerW=%.1f", centerBounds, containerW)
+	}
+
+	// 4. FillWidth=true 仍按整行等宽均分。
+	fillBounds := fillTrack.LayoutBounds()
+	if fillBounds.W < containerW-2 {
+		t.Fatalf("FillWidth=true 应撑满父宽：fillTrackW=%.1f want~%.1f", fillBounds.W, containerW)
+	}
+	fillL, okL := tt.Find("均分左")
+	fillR, okR := tt.Find("均分右")
+	if !okL || !okR {
+		t.Fatalf("未找到 FillWidth 选项：ok=(%v,%v)", okL, okR)
+	}
+	if diff := fillL.W - fillR.W; diff < -2 || diff > 2 {
+		t.Fatalf("FillWidth=true 选项应等宽均分：left=%+v right=%+v", fillL, fillR)
+	}
+
+	// 5. 后置覆写 .Style(s.Width(s.Fill)) 仍可覆盖默认贴合宽度。
+	if overrideW := overrideTrack.LayoutBounds().W; overrideW < containerW-2 {
+		t.Fatalf("后置 Style(Width(Fill)) 应覆盖默认贴合宽度：got=%.1f want~%.1f", overrideW, containerW)
+	}
+
+	// 点击切选项后交互正常。
+	if err := tt.Click("进程"); err != nil {
+		t.Fatalf("点击进程选项失败：%v", err)
+	}
+	tt.Frame()
+	if colSig.Peek() != 1 {
+		t.Fatalf("点击进程后选中索引应为 1，got=%d", colSig.Peek())
+	}
+	assertCleanFormReactive(t, tt)
+}
