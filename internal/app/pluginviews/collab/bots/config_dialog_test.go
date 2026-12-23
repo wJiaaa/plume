@@ -4,6 +4,7 @@ package bots
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -71,6 +72,40 @@ func TestConfigDialogOpensFromHeaderAndMenuFrameByFrame(t *testing.T) {
 	e.clickAccess(ui.RoleButton, m.BotsTabConfig())
 	if !e.tt.HasText(m.CommonDone()) || !e.tt.HasText(m.BotsDeleteAgent()) {
 		t.Fatalf("私聊页的配置按钮应弹出拍档配置弹窗，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+func TestBotHeaderAvatarHasDistinctConfigLabel(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	e := newBotsEnv(t, bridge, host)
+	e.click("小猫")
+	var names []string
+	for _, info := range e.tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.Contains(info.Name, m.BotsTabConfig()) {
+			names = append(names, info.Name)
+		}
+	}
+	wantAvatar := "小猫 " + m.BotsTabConfig()
+	if len(names) != 2 {
+		t.Fatalf("拍档页顶行应恰好有头像和齿轮两个配置按钮，实际 %v", names)
+	}
+	hasAvatar, hasGear := false, false
+	for _, n := range names {
+		if n == wantAvatar {
+			hasAvatar = true
+		}
+		if n == m.BotsTabConfig() {
+			hasGear = true
+		}
+	}
+	if !hasAvatar || !hasGear {
+		t.Fatalf("头像读屏名应为 %q、齿轮为 %q，实际 %v", wantAvatar, m.BotsTabConfig(), names)
+	}
+	e.clickAccess(ui.RoleButton, wantAvatar)
+	if !e.tt.HasText(m.CommonDone()) || !e.tt.HasText(m.BotsDeleteAgent()) {
+		t.Fatalf("点击头像按钮应打开配置弹窗，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
 }

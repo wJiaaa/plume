@@ -3,6 +3,8 @@
 package bots
 
 import (
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -257,7 +259,7 @@ func (p *pageCtrl) buildHeader(id string, hosted bool) {
 	row.Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        "bots-hdr-avatar-" + id,
-			Label:      locales.BotsTabConfig,
+			Label:      func() string { return strings.TrimSpace(name() + " " + locales.BotsTabConfig()) },
 			Tone:       primitive.ToneGhost,
 			Radius:     primitive.RadiusPill,
 			Width:      headerAvatarSize,

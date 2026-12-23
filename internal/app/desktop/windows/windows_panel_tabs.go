@@ -97,7 +97,11 @@ func (a *view) buildPopoutHeaderTitleOrInlineTabs(pw *PanelPopoutWindow, pal ui.
 			}
 			return ""
 		}).Style(
-			s.FontSize(13.5), s.FontWeight(600), s.TextColor(s.Palette.Text),
+			s.FontSize(func() float32 {
+				a.app.Signals.Watch(kit.DomainSettings)
+				return a.app.Prefs.FontSizeValue()
+			}),
+			s.FontWeight(400), s.TextColor(s.Palette.Text),
 			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		ui.Show(hasNewWindowMemo.Get, func() {

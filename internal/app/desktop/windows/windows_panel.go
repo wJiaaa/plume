@@ -344,13 +344,18 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 		h, _ := a.popoutHeaderChrome(barReader.Get())
 		return h
 	}
+	reducedFn := func() bool { return a.app.ReduceMotion() || palReader.Get().Reduced }
+	navStartXAnim := anim.NewNavStartXAnimated(func() float32 {
+		_, ch := a.popoutHeaderChrome(barReader.Get())
+		return ch.NavStartX
+	}, reducedFn)
 	headerPadFn := func() s.Edges {
 		_, ch := a.popoutHeaderChrome(barReader.Get())
 		rightPad := ch.RightInset + 10
 		if ch.CustomButtons {
 			rightPad = ch.RightInset + 8
 		}
-		return s.Pad(0, rightPad, 0, ch.NavStartX)
+		return s.Pad(0, rightPad, 0, navStartXAnim.Get())
 	}
 	maxSig := a.bindPopoutMaximizeWatcher(pw.Win, winScope)
 	pinnedSig := ui.NewSignal(pw.AlwaysOnTop)
@@ -359,7 +364,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	).Children(func() {
 		ui.Row().Key(fmt.Sprintf("pw-hdr-%d", pw.ID)).Style(
 			s.Height(headerHFn), s.NoShrink(true), s.Width(s.Fill),
-			s.Padding(headerPadFn), s.Gap(8), s.Align(s.Center),
+			s.Padding(headerPadFn), s.Gap(6), s.Align(s.Center),
 			s.BorderWidth(0, 0, 0.5, 0),
 			s.BorderColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
 		).DragWindow().Children(func() {

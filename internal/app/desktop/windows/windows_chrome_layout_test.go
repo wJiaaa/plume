@@ -3,12 +3,16 @@ package windows
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -252,10 +256,12 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 
 			// 1. 独立会话窗口（默认 780 与最小 460）
 			var swBody ui.Element
+			sessPrefs := state.DefaultPreferences()
+			sessPrefs.ReduceMotion = "on"
 			aSess := &state.App{
 				CurrentID: "s-pop",
 				RT:        &state.Runtime{},
-				Prefs:     state.DefaultPreferences(),
+				Prefs:     sessPrefs,
 				Views:     map[string]*state.SessionView{"s-pop": {Id: "s-pop", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi", Done: true}}}},
 			}
 			hSess := &Host{
@@ -314,7 +320,9 @@ func TestPopoutWindowChromeLayoutMatrix(t *testing.T) {
 			// 2. 独立面板窗口（普通长标题 & 内联多标签条，默认 720 与最小 360）
 			for _, inline := range []bool{false, true} {
 				var pwBody ui.Element
-				aPan := &state.App{CurrentID: "s-main", Prefs: state.DefaultPreferences()}
+				panPrefs := state.DefaultPreferences()
+				panPrefs.ReduceMotion = "on"
+				aPan := &state.App{CurrentID: "s-main", Prefs: panPrefs}
 				pw := &PanelPopoutWindow{
 					ID:       3,
 					WindowID: state.PanelWindowID(3),
@@ -589,5 +597,278 @@ func TestDumpChrome2PopoutScreenshots(t *testing.T) {
 		ttPan.Frame()
 		savePopoutChromeShot(t, ttPan, dir, "popout_panel_"+prof.name)
 		ttPan.Close()
+	}
+}
+
+func saveSubwinMotionStrip(t *testing.T, name string, frames []image.Image) {
+	t.Helper()
+	if os.Getenv("PLUME_CHROME3_SHOTS") != "1" || len(frames) == 0 {
+		return
+	}
+	dir := filepath.Join("..", "..", "..", "..", "notes", "agy", "shots", "chrome-3")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const gap = 6
+	maxW, totalH := 0, 0
+	for i, img := range frames {
+		b := img.Bounds()
+		if b.Dx() > maxW {
+			maxW = b.Dx()
+		}
+		totalH += b.Dy()
+		if i > 0 {
+			totalH += gap
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, maxW, totalH))
+	draw.Draw(dst, dst.Bounds(), &image.Uniform{C: color.RGBA{226, 232, 240, 255}}, image.Point{}, draw.Src)
+	y := 0
+	for _, img := range frames {
+		b := img.Bounds()
+		draw.Draw(dst, image.Rect(0, y, b.Dx(), y+b.Dy()), img, b.Min, draw.Src)
+		y += b.Dy() + gap
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(f, dst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cropSubwinTopStrip(img image.Image, h int) image.Image {
+	b := img.Bounds()
+	rect := image.Rect(b.Min.X, b.Min.Y, b.Max.X, min(b.Max.Y, b.Min.Y+h))
+	out := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	draw.Draw(out, out.Bounds(), img, rect.Min, draw.Src)
+	return out
+}
+
+func titleInkTotal(img *image.RGBA, r ui.Rect) float64 {
+	b := img.Bounds()
+	x0 := max(b.Min.X, int(math.Floor(float64(r.X)))-2)
+	y0 := max(b.Min.Y, int(math.Floor(float64(r.Y)))-2)
+	x1 := min(b.Max.X, int(math.Ceil(float64(r.X+r.W)))+2)
+	y1 := min(b.Max.Y, int(math.Ceil(float64(r.Y+r.H)))+2)
+	var sum float64
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c := img.RGBAAt(x, y)
+			lum := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+			if lum < 245 {
+				sum += (255 - lum) / 255
+			}
+		}
+	}
+	return sum
+}
+
+func assertSubwinTitleSmooth(t *testing.T, label string, xs []float32, wantX float32) {
+	t.Helper()
+	if len(xs) == 0 {
+		t.Fatalf("%s: 没有采集到标题坐标", label)
+	}
+	lo, hi := xs[0], xs[0]
+	for _, x := range xs[1:] {
+		lo, hi = min(lo, x), max(hi, x)
+	}
+	span := hi - lo
+	if span < 50 {
+		t.Fatalf("%s: 标题总位移异常偏小 span=%.2f xs=%v", label, span, xs)
+	}
+	dir := float32(1)
+	if xs[len(xs)-1] < xs[0] {
+		dir = -1
+	}
+	for i := 1; i < len(xs); i++ {
+		delta := xs[i] - xs[i-1]
+		if delta*dir < -0.5 {
+			t.Errorf("%s 第 %d 帧方向反转: prev=%.2f cur=%.2f", label, i, xs[i-1], xs[i])
+		}
+		if float32(math.Abs(float64(delta))) > span*0.24+0.5 {
+			t.Errorf("%s 第 %d 帧单帧跳变过大: prev=%.2f cur=%.2f span=%.2f", label, i, xs[i-1], xs[i], span)
+		}
+	}
+	if len(xs) > 13 && math.Abs(float64(xs[13]-wantX)) > 0.5 {
+		t.Errorf("%s 第 13 帧（≈208ms）尚未落位 %.2f: got=%.2f", label, wantX, xs[13])
+	}
+}
+
+func TestPopoutTitleStyleSpacingAndFullscreenSmooth(t *testing.T) {
+	m := locales.In("zh-Hans")
+	macBar := popoutChromeProfiles[0].bar
+	title := "副窗口标题统一验证"
+
+	buildPair := func(reduced bool, bar ui.TitleBar) (sessTT, panTT *ui.Tester, sessPrefs, panPrefs state.Preferences) {
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
+		p.Reduced = reduced
+		sessPrefs = state.DefaultPreferences()
+		panPrefs = state.DefaultPreferences()
+		if reduced {
+			sessPrefs.ReduceMotion = "on"
+			panPrefs.ReduceMotion = "on"
+		} else {
+			sessPrefs.ReduceMotion = "off"
+			panPrefs.ReduceMotion = "off"
+		}
+		aSess := &state.App{
+			CurrentID: "s-style",
+			RT:        &state.Runtime{},
+			Prefs:     sessPrefs,
+			Views:     map[string]*state.SessionView{"s-style": {Id: "s-style"}},
+		}
+		hSess := &Host{
+			WindowChromeHost: WindowChromeHost{PlatformOS: "darwin"},
+			SessionPopoutHost: SessionPopoutHost{
+				SessionActions:   &stubSessionActions{titleByID: func(string) string { return title }},
+				BuildChatPaneFor: func(_ *state.WindowScope, _ *state.PaneScope) {},
+			},
+		}
+		sw := &state.SessionPopoutWindow{SessionID: "s-style", Win: &maxStatePopoutWin{}}
+		vSess := newView(aSess, hSess)
+		sessTT = ui.NewTester(func() {
+			theme.Bind(ui.NewSignal(p))
+			vSess.buildSessionWindowView(sw)
+		}, 720, 420)
+		sessTT.SetLocale("zh-Hans")
+		sessTT.SetTitleBar(bar)
+		sessTT.Advance(time.Second)
+		sessTT.Frame()
+
+		aPan := &state.App{CurrentID: "s-style", Prefs: panPrefs}
+		pw := &PanelPopoutWindow{
+			ID:       8,
+			WindowID: state.PanelWindowID(8),
+			TabRef:   statewf.PanelTabRef{ID: 8, Kind: string(state.PanelFiles), Owner: statewf.PanelOwnerKey{WindowID: state.PanelWindowID(8), SessionID: "s-style"}},
+			Win:      &maxStatePopoutWin{},
+		}
+		hPan := &Host{
+			WindowChromeHost: WindowChromeHost{PlatformOS: "darwin"},
+			PanelPopoutMetaHost: PanelPopoutMetaHost{
+				PanelTabIcon:               func(statewf.PanelTabRef) *ui.SVG { return icons.FileText },
+				PanelTabLabel:              func(statewf.PanelTabRef, locales.Messages) string { return title },
+				BuildSinglePanelTabContent: func(_ *state.WindowScope, _ statewf.PanelTabRef, _ float32) {},
+			},
+			panelWindows: []*PanelPopoutWindow{pw},
+		}
+		vPan := newView(aPan, hPan)
+		panTT = ui.NewTester(func() {
+			theme.Bind(ui.NewSignal(p))
+			vPan.buildPanelWindowView(pw)
+		}, 720, 420)
+		panTT.SetLocale("zh-Hans")
+		panTT.SetTitleBar(bar)
+		panTT.Advance(time.Second)
+		panTT.Frame()
+		return sessTT, panTT, sessPrefs, panPrefs
+	}
+
+	// 1. 按钮间距统一为 32px，标题墨迹粗细一致（统一为常规粗细，非 600 加粗）。
+	sessTT, panTT, _, _ := buildPair(true, macBar)
+	defer sessTT.Close()
+	defer panTT.Close()
+	btnDist := func(tt *ui.Tester, dockLabel string) float32 {
+		pin, okP := tt.AccessByRole(ui.RoleButton, m.WindowPin())
+		dock, okD := tt.AccessByRole(ui.RoleButton, dockLabel)
+		if !okP || !okD {
+			t.Fatalf("找不到置顶或回主窗按钮: pin=%v dock=%v", okP, okD)
+		}
+		return dock.Bounds.Center().X - pin.Bounds.Center().X
+	}
+	sessDist := btnDist(sessTT, m.WindowOpenInMain())
+	panDist := btnDist(panTT, m.WindowDockToMain())
+	if math.Abs(float64(sessDist-32)) > 0.5 || math.Abs(float64(panDist-32)) > 0.5 {
+		t.Errorf("副窗口置顶与回主窗按钮中心距应统一为 32px: session=%.2f panel=%.2f", sessDist, panDist)
+	}
+	sessTR, okST := sessTT.Find(title)
+	panTR, okPT := panTT.Find(title)
+	if !okST || !okPT {
+		t.Fatalf("找不到副窗口标题: sess=%v pan=%v", okST, okPT)
+	}
+	sessInk := titleInkTotal(sessTT.Image(), sessTR)
+	panInk := titleInkTotal(panTT.Image(), panTR)
+	if sessInk <= 0 || math.Abs(panInk-sessInk)/sessInk > 0.08 {
+		t.Errorf("面板窗标题粗细/字号应与会话窗一致: sessInk=%.1f panInk=%.1f sessRect=%+v panRect=%+v", sessInk, panInk, sessTR, panTR)
+	}
+	saveSubwinMotionStrip(t, "1.8-popout-style-compare.png", []image.Image{
+		cropSubwinTopStrip(sessTT.Image(), 48),
+		cropSubwinTopStrip(panTT.Image(), 48),
+	})
+
+	// 2. Mac 全屏启动首帧直达。
+	sessFS, panFS, _, _ := buildPair(false, ui.TitleBar{})
+	defer sessFS.Close()
+	defer panFS.Close()
+	if r, ok := sessFS.Find(title); !ok || r.X > 40 {
+		t.Errorf("全屏启动会话窗标题应直达左侧: ok=%v rect=%+v", ok, r)
+	}
+	if r, ok := panFS.Find(title); !ok || r.X > 40 {
+		t.Errorf("全屏启动面板窗标题应直达左侧: ok=%v rect=%+v", ok, r)
+	}
+
+	// 3. Mac 进出全屏时两个副窗口标题 180ms 平滑移动（<=24%、不反转、208ms 内落位）。
+	sessAnim, panAnim, _, _ := buildPair(false, macBar)
+	defer sessAnim.Close()
+	defer panAnim.Close()
+	for _, tc := range []struct {
+		name string
+		tt   *ui.Tester
+	}{
+		{name: "session", tt: sessAnim},
+		{name: "panel", tt: panAnim},
+	} {
+		normalRect, ok := tc.tt.Find(title)
+		if !ok {
+			t.Fatalf("%s 找不到初始标题", tc.name)
+		}
+		fsWantX := normalRect.X - 70
+		run := func(phase string, bar ui.TitleBar, wantX float32) {
+			var xs []float32
+			var shots []image.Image
+			record := func(i int) {
+				if r, ok := tc.tt.Find(title); ok {
+					xs = append(xs, r.X)
+				}
+				if i == 0 || i == 2 || i == 4 || i == 6 || i == 9 || i == 14 {
+					shots = append(shots, cropSubwinTopStrip(tc.tt.Image(), 48))
+				}
+			}
+			record(0)
+			tc.tt.SetTitleBar(bar)
+			for i := 1; i <= 20; i++ {
+				tc.tt.Frame()
+				record(i)
+			}
+			tc.tt.Advance(time.Second)
+			assertSubwinTitleSmooth(t, tc.name+"-"+phase, xs, wantX)
+			saveSubwinMotionStrip(t, fmt.Sprintf("1.8-popout-%s-fs-%s.png", tc.name, phase), shots)
+		}
+		run("enter", ui.TitleBar{}, fsWantX)
+		run("exit", macBar, normalRect.X)
+	}
+
+	// 4. 减弱动效时进出全屏首帧直接到位。
+	sessRed, panRed, _, _ := buildPair(true, macBar)
+	defer sessRed.Close()
+	defer panRed.Close()
+	for _, tc := range []struct {
+		name string
+		tt   *ui.Tester
+	}{
+		{name: "session", tt: sessRed},
+		{name: "panel", tt: panRed},
+	} {
+		normalRect, ok := tc.tt.Find(title)
+		if !ok {
+			t.Fatalf("reduced %s 找不到初始标题", tc.name)
+		}
+		tc.tt.SetTitleBar(ui.TitleBar{})
+		tc.tt.Frame()
+		if r, ok := tc.tt.Find(title); !ok || math.Abs(float64(r.X-(normalRect.X-70))) > 0.5 {
+			t.Errorf("reduced %s 进全屏应直达 %.1f: ok=%v got=%+v", tc.name, normalRect.X-70, ok, r)
+		}
 	}
 }

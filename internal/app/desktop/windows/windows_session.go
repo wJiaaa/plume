@@ -222,13 +222,18 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 		h, _ := a.popoutHeaderChrome(barReader.Get())
 		return h
 	}
+	reducedFn := func() bool { return a.app.ReduceMotion() || palReader.Get().Reduced }
+	navStartXAnim := anim.NewNavStartXAnimated(func() float32 {
+		_, ch := a.popoutHeaderChrome(barReader.Get())
+		return ch.NavStartX
+	}, reducedFn)
 	headerPadFn := func() s.Edges {
 		_, ch := a.popoutHeaderChrome(barReader.Get())
 		rightPad := ch.RightInset + 12
 		if ch.CustomButtons {
 			rightPad = ch.RightInset + 8
 		}
-		return s.Pad(0, rightPad, 0, ch.NavStartX)
+		return s.Pad(0, rightPad, 0, navStartXAnim.Get())
 	}
 	maxSig := a.bindPopoutMaximizeWatcher(sw.Win, swScope)
 	pinnedSig := ui.NewSignal(sw.AlwaysOnTop)
