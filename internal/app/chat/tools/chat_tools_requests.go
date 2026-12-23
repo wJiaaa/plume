@@ -182,22 +182,24 @@ type composerFrameOptions[K comparable] struct {
 // 只换里面的内容。render 期间记下外框已由容器画好并绑定换卡防误触状态；容器不画时卡片照旧自己画。
 func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render func(K)) (*anim.FloatCardFrame[K], func(K)) {
 	var curBlocked ui.Reader[bool]
-	return &anim.FloatCardFrame[K]{
-			Framed:      opts.framed,
-			Style:       func(el ui.Element, on func() bool) { styleComposerFloatFrame(el, on, false) },
-			Overlay:     renderComposerFloatBorder,
-			InstantSwap: opts.instantSwap,
-			BindBlocked: func(b ui.Reader[bool]) { curBlocked = b },
-		}, func(k K) {
-			prevFramed, prevBlocked := a.framedByHost, a.swapBlocked
-			a.framedByHost = opts.framed(k)
-			a.swapBlocked = curBlocked
-			defer func() {
-				a.framedByHost = prevFramed
-				a.swapBlocked = prevBlocked
-			}()
-			render(k)
-		}
+	frame := &anim.FloatCardFrame[K]{
+		Framed:      opts.framed,
+		Style:       func(el ui.Element, on func() bool) { styleComposerFloatFrame(el, on, false) },
+		Overlay:     renderComposerFloatBorder,
+		InstantSwap: opts.instantSwap,
+		BindBlocked: func(b ui.Reader[bool]) { curBlocked = b },
+	}
+	body := func(k K) {
+		prevFramed, prevBlocked := a.framedByHost, a.swapBlocked
+		a.framedByHost = opts.framed(k)
+		a.swapBlocked = curBlocked
+		defer func() {
+			a.framedByHost = prevFramed
+			a.swapBlocked = prevBlocked
+		}()
+		render(k)
+	}
+	return frame, body
 }
 
 // styleComposerFloatCard 给输入框上方的审批/问答卡定宽、标成对话框；外框见 composerFrame。
