@@ -49,6 +49,7 @@ type Palette struct {
 	Accent             s.Color
 	AccentDim          s.Color
 	OnAccent           s.Color
+	Link               s.Color // Markdown 正文链接与同色文件签主色（稳态端点计算并保障对比度，过渡期纯 Oklab 插值）
 	Violet             s.Color
 	Ok                 s.Color
 	Warning            s.Color
@@ -134,6 +135,7 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		cardCol := bg.Mix(fg, 0.03)
 		cardHoverCol := fg.Alpha(0.075)
 		lineSoftCol := bg.Mix(fg, 0.05*k)
+		inkMuted := bg.Mix(fg, 0.72)
 		return Palette{
 			Dark:               true,
 			DarkMix:            1,
@@ -158,13 +160,14 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 			SettingsBorder:     lineSoftCol,
 			SettingsCardBorder: lineSoftCol,
 			Ink:                fg,
-			InkMuted:           bg.Mix(fg, 0.72),
+			InkMuted:           inkMuted,
 			InkFaint:           bg.Mix(fg, 0.56),
 			Icon:               bg.Mix(fg, 0.80),
 			IconMuted:          bg.Mix(fg, 0.64),
 			Accent:             accent,
 			AccentDim:          accent.Alpha(0.14),
 			OnAccent:           ReadableInk(accent, s.Color{}),
+			Link:               ResolveProseLinkColor(bg, fg, inkMuted, accent, true),
 			Violet:             s.Hex("#b18cf5"),
 			Ok:                 s.Hex("#3ecf8e"),
 			Warning:            s.Hex("#fbbf24"),
@@ -195,6 +198,7 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 	windowBg := s.Hex("#f7f7f8")
 	sidebarBase := bg.Mix(fg, 0.042*k*0.45)
 	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
+	inkMuted := bg.Mix(fg, 0.76)
 	return Palette{
 		Dark:               false,
 		DarkMix:            0,
@@ -219,13 +223,14 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		SettingsBorder:     s.RGBA(15, 23, 42, 0.08),
 		SettingsCardBorder: s.RGBA(15, 23, 42, 0.055),
 		Ink:                fg,
-		InkMuted:           bg.Mix(fg, 0.76),
+		InkMuted:           inkMuted,
 		InkFaint:           bg.Mix(fg, 0.62),
 		Icon:               bg.Mix(fg, 0.80),
 		IconMuted:          bg.Mix(fg, 0.64),
 		Accent:             accent,
 		AccentDim:          accent.Alpha(0.10),
 		OnAccent:           ReadableInk(accent, s.Color{}),
+		Link:               ResolveProseLinkColor(bg, fg, inkMuted, accent, false),
 		Violet:             s.Hex("#b18cf5"),
 		Ok:                 s.Hex("#3ecf8e"),
 		Warning:            s.Hex("#d97706"),
@@ -415,6 +420,7 @@ func Mix(from, to Palette, t float32) Palette {
 		Accent:             from.Accent.MixOklab(to.Accent, t),
 		AccentDim:          from.AccentDim.MixOklab(to.AccentDim, t),
 		OnAccent:           from.OnAccent.MixOklab(to.OnAccent, t),
+		Link:               from.Link.MixOklab(to.Link, t),
 		Violet:             from.Violet.MixOklab(to.Violet, t),
 		Ok:                 from.Ok.MixOklab(to.Ok, t),
 		Warning:            from.Warning.MixOklab(to.Warning, t),

@@ -60,6 +60,7 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		cardCol := bg.Mix(fg, 0.03)
 		cardHoverCol := fg.Alpha(0.075)
 		lineSoftCol := bg.Mix(fg, 0.05*k)
+		inkMuted := bg.Mix(fg, 0.72)
 		return Palette{
 			Dark:               true,
 			DarkMix:            1,
@@ -85,13 +86,14 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 			SettingsBorder:     lineSoftCol,
 			SettingsCardBorder: lineSoftCol,
 			Ink:                fg,
-			InkMuted:           bg.Mix(fg, 0.72),
+			InkMuted:           inkMuted,
 			InkFaint:           bg.Mix(fg, 0.56),
 			Icon:               bg.Mix(fg, 0.80),
 			IconMuted:          bg.Mix(fg, 0.64),
 			Accent:             accent,
 			AccentDim:          accent.Alpha(0.14),
 			OnAccent:           ReadableInk(accent, s.Color{}),
+			Link:               ResolveProseLinkColor(bg, fg, inkMuted, accent, true),
 			Violet:             s.Hex("#b18cf5"),
 			Ok:                 s.Hex("#3ecf8e"),
 			Warning:            s.Hex("#fbbf24"),
@@ -143,6 +145,7 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		settingsBorder = lineSoftCol
 		settingsCardBorder = lineSoftCol
 	}
+	inkMuted := bg.Mix(fg, 0.76)
 	return Palette{
 		Dark:               false,
 		DarkMix:            0,
@@ -168,13 +171,14 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		SettingsBorder:     settingsBorder,
 		SettingsCardBorder: settingsCardBorder,
 		Ink:                fg,
-		InkMuted:           bg.Mix(fg, 0.76),
+		InkMuted:           inkMuted,
 		InkFaint:           bg.Mix(fg, 0.62),
 		Icon:               bg.Mix(fg, 0.80),
 		IconMuted:          bg.Mix(fg, 0.64),
 		Accent:             accent,
 		AccentDim:          accent.Alpha(0.10),
 		OnAccent:           ReadableInk(accent, s.Color{}),
+		Link:               ResolveProseLinkColor(bg, fg, inkMuted, accent, false),
 		Violet:             s.Hex("#b18cf5"),
 		Ok:                 s.Hex("#3ecf8e"),
 		Warning:            s.Hex("#d97706"),

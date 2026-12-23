@@ -112,34 +112,96 @@ func TestBodyTextColor(t *testing.T) {
 	}
 }
 
-func TestLinkColor(t *testing.T) {
-	light := theme.Compute(false, theme.AccentBlue, 0.5)
-	dark := theme.Compute(true, theme.AccentBlue, 0.5)
-	mid := theme.Mix(light, dark, 0.5)
+func maxChannelDelta(a, b s.Color) int {
+	abs := func(x, y uint8) int {
+		if x > y {
+			return int(x - y)
+		}
+		return int(y - x)
+	}
+	return max(abs(a.R, b.R), max(abs(a.G, b.G), abs(a.B, b.B)))
+}
 
-	lcLight := LinkColor(light)
-	lcDark := LinkColor(dark)
-	lcMid := LinkColor(mid)
+func TestLinkColorAndInlineSurfaceSmoothAcrossLightDarkTransition(t *testing.T) {
+	lightDefault := theme.Compute(false, theme.AccentBlue, 0.5)
+	darkDefault := theme.Compute(true, theme.AccentBlue, 0.5)
 
-	if lcLight == light.Accent {
-		t.Fatalf("浅色正文链接色应收敛为沉稳钢蓝而非直接使用高饱和 Accent：got=%+v", lcLight)
+	// 复现视频场景：暖底/深炭 Clawd 皮肤 + 陶红强调色在明暗切换中段穿过中灰背景。
+	clawdLight := theme.ApplySkin(lightDefault, theme.SkinOverride{
+		Key:    "clawd-light",
+		Dark:   false,
+		Shell:  s.RGB(250, 249, 245),
+		Ink:    s.RGB(38, 38, 36),
+		Accent: s.RGB(201, 100, 66),
+	})
+	clawdDark := theme.ApplySkin(darkDefault, theme.SkinOverride{
+		Key:      "clawd-dark",
+		Dark:     true,
+		Shell:    s.RGB(38, 38, 36),
+		Ink:      s.RGB(237, 235, 230),
+		InkMuted: s.RGB(168, 166, 158),
+		Accent:   s.RGB(217, 119, 87),
+	})
+
+	pairs := []struct {
+		name        string
+		light, dark theme.Palette
+	}{
+		{"default-blue", lightDefault, darkDefault},
+		{"clawd-terracotta", clawdLight, clawdDark},
+		{"amber", theme.Compute(false, theme.AccentAmber, 0.5), theme.Compute(true, theme.AccentAmber, 0.5)},
+		{"emerald", theme.Compute(false, theme.AccentEmerald, 0.5), theme.Compute(true, theme.AccentEmerald, 0.5)},
+		{"violet", theme.Compute(false, theme.AccentViolet, 0.5), theme.Compute(true, theme.AccentViolet, 0.5)},
 	}
-	if lcDark == dark.Accent {
-		t.Fatalf("深色正文链接色应向次墨柔化而非直接使用原始 Accent：got=%+v", lcDark)
-	}
-	if lcMid == lcLight || lcMid == lcDark {
-		t.Fatalf("明暗中点链接色应按 DarkMix 连续插值：light=%+v mid=%+v dark=%+v", lcLight, lcMid, lcDark)
-	}
-	for name, tc := range map[string]theme.Palette{
-		"light-blue":   light,
-		"dark-blue":    dark,
-		"light-amber":  theme.Compute(false, theme.AccentAmber, 0.5),
-		"dark-emerald": theme.Compute(true, theme.AccentEmerald, 0.5),
-		"light-violet": theme.Compute(false, theme.AccentViolet, 0.5),
-	} {
-		col := LinkColor(tc)
-		if ratio := ContrastRatio(CompositeOver(tc.Shell, col), tc.Shell); ratio < 4.5 {
-			t.Fatalf("%s 链接色对比度不足 4.5：ratio=%.2f col=%+v shell=%+v", name, ratio, col, tc.Shell)
+	airyProf := Resolve(Preset(PresetAiry))
+
+	for _, pair := range pairs {
+		lcLight := LinkColor(pair.light)
+		lcDark := LinkColor(pair.dark)
+		if lcLight == pair.light.Accent {
+			t.Fatalf("%s 浅色链接色应收敛而非直接使用原始 Accent：got=%+v", pair.name, lcLight)
+		}
+		if lcDark == pair.dark.Accent {
+			t.Fatalf("%s 深色链接色应向次墨柔化而非直接使用原始 Accent：got=%+v", pair.name, lcDark)
+		}
+		if ratio := ContrastRatio(CompositeOver(pair.light.Shell, lcLight), pair.light.Shell); ratio < 4.5 {
+			t.Fatalf("%s 浅色稳态链接对比度不足 4.5：ratio=%.2f col=%+v", pair.name, ratio, lcLight)
+		}
+		if ratio := ContrastRatio(CompositeOver(pair.dark.Shell, lcDark), pair.dark.Shell); ratio < 4.5 {
+			t.Fatalf("%s 深色稳态链接对比度不足 4.5：ratio=%.2f col=%+v", pair.name, ratio, lcDark)
+		}
+
+		// 逐帧验证 t=0.00..1.00 过渡期间：链接色与行内代码前景色均连续平滑，无白/黑阶跃闪烁。
+		const steps = 20
+		var prevLink, prevInline s.Color
+		for i := 0; i <= steps; i++ {
+			tm := float32(i) / float32(steps)
+			cur := theme.Mix(pair.light, pair.dark, tm)
+			cur.Animating = i > 0 && i < steps
+
+			curLink := LinkColor(cur)
+			curInline := ResolveInlineSurface(cur, airyProf, cur.InlineCodeBg, cur.InlineCodeFg, true).Foreground
+			if i > 0 {
+				if d := maxChannelDelta(prevLink, curLink); d > 20 {
+					t.Fatalf("%s 链接色在 t=%.2f 出现非连续跳变（单步色差=%d）：prev=%+v cur=%+v shell=%+v",
+						pair.name, tm, d, prevLink, curLink, cur.Shell)
+				}
+				if d := maxChannelDelta(prevInline, curInline); d > 24 {
+					t.Fatalf("%s 行内代码字色在 t=%.2f 出现非连续跳变（单步色差=%d）：prev=%+v cur=%+v shell=%+v",
+						pair.name, tm, d, prevInline, curInline, cur.Shell)
+				}
+			}
+			if cur.Animating {
+				if (curLink.R >= 248 && curLink.G >= 248 && curLink.B >= 248) ||
+					(curLink.R <= 8 && curLink.G <= 8 && curLink.B <= 8) {
+					t.Fatalf("%s 过渡中帧 t=%.2f 链接色闪为极端纯白或纯黑：col=%+v shell=%+v", pair.name, tm, curLink, cur.Shell)
+				}
+				if (curInline.R >= 248 && curInline.G >= 248 && curInline.B >= 248) ||
+					(curInline.R <= 8 && curInline.G <= 8 && curInline.B <= 8) {
+					t.Fatalf("%s 过渡中帧 t=%.2f 行内代码字色闪为极端纯白或纯黑：col=%+v shell=%+v", pair.name, tm, curInline, cur.Shell)
+				}
+			}
+			prevLink, prevInline = curLink, curInline
 		}
 	}
 }

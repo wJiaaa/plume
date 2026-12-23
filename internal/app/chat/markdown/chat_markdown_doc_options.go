@@ -20,10 +20,6 @@ import (
 func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.Palette, docDir, docText string) {
 	c := ui.Current()
 	pal := theme.Reader()
-	curP := p
-	if theme.IsBound() {
-		curP = pal.Peek()
-	}
 	opts.StripEmoji = false
 	opts.HardBreaks = true
 	opts.FileChoiceMenu = nil
@@ -32,7 +28,7 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	opts.CodeLink = nil
 	opts.LinkIcon = nil
 	opts.Preview = nil
-	opts.LinkTransition = linkHoverTransitionFor(curP)
+	opts.LinkTransition = &mdLinkHoverTransition
 	opts.CodeBlock = func(b *markdown.CodeBlockView) {
 		a.buildCodeBlock(b, 0, "", "")
 	}

@@ -102,12 +102,17 @@ func ResolveInlineSurface(p theme.Palette, prof Profile, baseBg, baseFg s.Color,
 		Margin:         prof.InlineMargin,
 		InheritBold:    n.InlineInheritBold,
 	}
+	// 仅在稳态端点执行非线性对比度保护；明暗过渡期间 p.Shell 与 p.Ink 同步穿过中灰，
+	// 对中灰底色强拉 4.5:1 会在 L≈0.179 处产生纯白 ↔ 纯黑不连续跳变闪烁。
+	transitioning := p.Animating || (d > theme.SnapEpsilon && d < 1-theme.SnapEpsilon)
 	if n.InlineStyle == InlineNone {
 		out.HideBackground = true
 		out.Background = s.Color{}
 		out.PaddingX = 0
 		out.Radius = 0
-		out.Foreground = EnsureContrast(fg, p.Shell, p.Ink, 4.5)
+		if !transitioning {
+			out.Foreground = EnsureContrast(fg, p.Shell, p.Ink, 4.5)
+		}
 		return out
 	}
 
@@ -158,13 +163,17 @@ func ResolveInlineSurface(p theme.Palette, prof Profile, baseBg, baseFg s.Color,
 	if !bg.IsSet() || bg.A == 0 {
 		out.HideBackground = true
 		out.Background = s.Color{}
-		out.Foreground = EnsureContrast(fg, p.Shell, p.Ink, 4.5)
+		if !transitioning {
+			out.Foreground = EnsureContrast(fg, p.Shell, p.Ink, 4.5)
+		}
 		return out
 	}
 
 	out.Background = bg
-	compBg := compositeOver(p.Shell, bg)
-	out.Foreground = EnsureContrast(fg, compBg, p.Ink, 4.5)
+	if !transitioning {
+		compBg := compositeOver(p.Shell, bg)
+		out.Foreground = EnsureContrast(fg, compBg, p.Ink, 4.5)
+	}
 	return out
 }
 
@@ -263,21 +272,19 @@ func BodyTextColor(p theme.Palette) s.Color {
 	return p.Shell.Mix(p.Ink, theme.Lerp(0.95, 0.92, p.DarkMix))
 }
 
-// LinkColor 返回随明暗连续过渡且经对比度保护的 Markdown 正文链接与同色文件签主色。
-// 浅色下将高饱和强调色向主墨收敛为沉稳钢蓝（深色向次墨柔化），在保持主题协调的同时避免白底荧光蓝刺眼。
+// LinkColor 返回随主题平滑过渡的 Markdown 正文链接与同色文件签主色。
+// 稳态端点色与 >= 4.5:1 对比度保护在 theme.Palette 构造期完成，明暗切换期由 theme.Mix 做纯 Oklab 插值，
+// 绝不在过渡中段对中灰背景重复触发黑白阶跃。
 func LinkColor(p theme.Palette) s.Color {
-	accent := p.Accent
-	if !accent.IsSet() || accent.A == 0 {
+	if p.Link.IsSet() && p.Link.A > 0 {
+		return p.Link
+	}
+	if !p.Accent.IsSet() || p.Accent.A == 0 {
 		return p.Ink
 	}
-	lightTone := accent.Mix(p.Ink, 0.34)
-	muted := p.InkMuted
-	if !muted.IsSet() || muted.A == 0 {
-		muted = p.Ink
-	}
-	darkTone := accent.Mix(muted, 0.36)
-	base := lightTone.MixOklab(darkTone, p.DarkMix)
-	return EnsureContrast(base, p.Shell, p.Ink, 4.5)
+	light := theme.ResolveProseLinkColor(p.Shell, p.Ink, p.InkMuted, p.Accent, false)
+	dark := theme.ResolveProseLinkColor(p.Shell, p.Ink, p.InkMuted, p.Accent, true)
+	return light.MixOklab(dark, p.DarkMix)
 }
 
 // RuleColor 返回按强弱档位解析后的分割线颜色；Hidden 返回零值色。

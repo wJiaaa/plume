@@ -106,3 +106,49 @@ func ContrastingHexInk(hex string) s.Color {
 	}
 	return ReadableInk(col, s.Hex("#1a1c1f"))
 }
+
+// ResolveProseLinkColor 在稳态色板端点计算 Markdown 正文链接与同色文件签主色，并保障 >= 4.5:1 对比度。
+// 仅在浅色（dark=false）或深色（dark=true）稳态端点调用；明暗过渡期经 Palette.Mix 做纯 Oklab 插值，
+// 避免过渡中灰背景处触发黑白阶跃闪烁。
+func ResolveProseLinkColor(shell, ink, inkMuted, accent s.Color, dark bool) s.Color {
+	if !accent.IsSet() || accent.A == 0 {
+		return ink
+	}
+	var base s.Color
+	if dark {
+		muted := inkMuted
+		if !muted.IsSet() || muted.A == 0 {
+			muted = ink
+		}
+		base = accent.Mix(muted, 0.36)
+	} else {
+		base = accent.Mix(ink, 0.34)
+	}
+	return ensureSteadyContrast(base, shell, ink, 4.5)
+}
+
+func ensureSteadyContrast(fg, bg, fallbackInk s.Color, minRatio float64) s.Color {
+	if minRatio <= 1 || !bg.IsSet() || bg.A == 0 {
+		return fg
+	}
+	if ContrastRatio(fg, bg) >= minRatio {
+		return fg
+	}
+	target := fallbackInk
+	if !target.IsSet() || target.A == 0 || ContrastRatio(target, bg) < minRatio {
+		target = ReadableInk(bg, s.Color{})
+	}
+	lo, hi := float32(0), float32(1)
+	best := target
+	for range 10 {
+		mid := (lo + hi) * 0.5
+		cand := fg.Mix(target, mid)
+		if ContrastRatio(cand, bg) >= minRatio {
+			best = cand
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	return best
+}

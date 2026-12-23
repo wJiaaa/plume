@@ -37,13 +37,6 @@ var mdLinkHoverTransition = ui.Transition{
 	Colors:    true,
 }
 
-func linkHoverTransitionFor(cur theme.Palette) *ui.Transition {
-	if cur.Animating || cur.Reduced {
-		return nil
-	}
-	return &mdLinkHoverTransition
-}
-
 func (a *view) resolveSessionView(sessionID string) *state.SessionView {
 	if sessionID != "" {
 		// 显式指定了 sessionID 时只查目标视图，缺失时不回落到 CurrentView，防止非激活分屏串读激活会话。
@@ -125,7 +118,6 @@ func (a *view) optionsForSession(p theme.Palette, cwd, sessionID string, msgID i
 func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneID string, childMode bool, msgID int, kind OptionKind) {
 	c := ui.Current()
 	pal := theme.Reader()
-	curP := pal.Peek()
 	readMsgs := func() locales.Messages {
 		if c != nil {
 			return locales.In(c.Locale())
@@ -143,7 +135,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 			return a.themeForKind(pal.Get(), kind)
 		}
 	}
-	opts.LinkTransition = linkHoverTransitionFor(curP)
+	opts.LinkTransition = &mdLinkHoverTransition
 	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
 
 	a.bindRichMarkdownOptions(opts, pal, cwd, sessionID, paneID, childMode, msgID, kind, true)

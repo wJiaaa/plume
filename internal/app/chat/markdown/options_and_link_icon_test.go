@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -377,4 +378,104 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 		}
 	}
 	assertCleanReactive(t, ttDup)
+}
+
+// TestMarkdownFileLinkAndInlineCodeTransitionNoWhiteBlackFlash 真实渲染回归：
+// 模拟 Clawd 深炭 ↔ 暖米白皮肤双向明暗切换全过程，逐帧检查文件签（含图标）与行内代码的真实像素，
+// 确保过渡穿过中灰背景时不出现纯白或纯黑跳变闪烁。
+func TestMarkdownFileLinkAndInlineCodeTransitionNoWhiteBlackFlash(t *testing.T) {
+	dir := t.TempDir()
+	testFile := filepath.Join(dir, "arc_chat_experience_test.go")
+	if err := os.WriteFile(testFile, []byte("package demo\n"), 0o600); err != nil {
+		t.Fatalf("write test file: %v", err)
+	}
+	sv := &state.SessionView{Id: "sess-theme-flash"}
+	app := &state.App{
+		CurrentID: "sess-theme-flash",
+		Sessions:  []session.Summary{{ID: "sess-theme-flash", CWD: dir}},
+		Views:     map[string]*state.SessionView{"sess-theme-flash": sv},
+	}
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "sess-theme-flash"
+
+	clawdDark := theme.SkinOverride{
+		Key:      "clawd-dark",
+		Dark:     true,
+		Shell:    s.RGB(38, 38, 36),
+		Ink:      s.RGB(237, 235, 230),
+		InkMuted: s.RGB(168, 166, 158),
+		Accent:   s.RGB(217, 119, 87),
+	}
+	clawdLight := theme.SkinOverride{
+		Key:    "clawd-light",
+		Dark:   false,
+		Shell:  s.RGB(250, 249, 245),
+		Ink:    s.RGB(38, 38, 36),
+		Accent: s.RGB(201, 100, 66),
+	}
+
+	darkSig := ui.NewSignal(true)
+	var res *theme.Resolver
+	mdSrc := "测试 [arc_chat_experience_test.go](arc_chat_experience_test.go) 与 `make check-fast`"
+	tt := ui.NewTesterWith(func() {
+		res = theme.NewResolver(func() theme.Target {
+			if darkSig.Get() {
+				sk := clawdDark
+				return theme.Target{Dark: true, Accent: sk.Accent, Contrast: 0.5, Skin: &sk}
+			}
+			sk := clawdLight
+			return theme.Target{Dark: false, Accent: sk.Accent, Contrast: 0.5, Skin: &sk}
+		})
+		theme.Bind(res)
+		opts := OptionsForPane(app, &Host{}, cp, res.Peek(), dir, 1, KindReply)
+		ui.Box().Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(16),
+			s.Background(theme.Color(func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() {
+			uimd.View(mdSrc, opts).Key("md-theme-transition")
+		})
+	}, 520, 120, ui.TesterOptions{Now: time.Unix(1_000_000, 0)})
+	defer tt.Close()
+
+	tt.Frame()
+	waitIndexed(t, app, dir, "sess-theme-flash", "arc_chat_experience_test.go")
+	tt.Frame()
+	tt.Frame()
+
+	verifyTransition := func(label string, targetDark bool) {
+		darkSig.Set(targetDark)
+		midFrames := 0
+		for step := 1; step <= 18; step++ {
+			tt.Advance(16 * time.Millisecond)
+			cur := res.Peek()
+			if !cur.Animating || cur.Shell.R < 55 || cur.Shell.R > 210 {
+				continue
+			}
+			midFrames++
+			img := tt.Image()
+			b := img.Bounds()
+			// 扫描正文文本带（y=14..48），确认不存在被 EnsureContrast 强拉出的纯白或纯黑尖峰像素。
+			for y := max(b.Min.Y, 14); y < min(b.Max.Y, 48); y++ {
+				for x := max(b.Min.X, 16); x < min(b.Max.X, b.Max.X-16); x++ {
+					px := img.RGBAAt(x, y)
+					if px.R >= 245 && px.G >= 245 && px.B >= 245 {
+						t.Fatalf("%s step=%d (darkMix=%.2f shell=%+v) 出现纯白闪帧像素 (%d,%d)=%+v",
+							label, step, cur.DarkMix, cur.Shell, x, y, px)
+					}
+					if px.R <= 10 && px.G <= 10 && px.B <= 10 {
+						t.Fatalf("%s step=%d (darkMix=%.2f shell=%+v) 出现纯黑闪帧像素 (%d,%d)=%+v",
+							label, step, cur.DarkMix, cur.Shell, x, y, px)
+					}
+				}
+			}
+		}
+		if midFrames == 0 {
+			t.Fatalf("%s 未采样到中灰过渡帧", label)
+		}
+	}
+
+	verifyTransition("dark->light", false)
+	tt.Advance(120 * time.Millisecond)
+	verifyTransition("light->dark", true)
+	assertCleanReactive(t, tt)
 }

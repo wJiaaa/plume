@@ -135,6 +135,9 @@ func TestMixAndWindowOuterColorAndQuantize(t *testing.T) {
 	if mid.Shell.R <= dark.Shell.R || mid.Shell.R >= light.Shell.R {
 		t.Fatalf("Mix(0.5) Shell 应在浅深之间: light=%+v mid=%+v dark=%+v", light.Shell, mid.Shell, dark.Shell)
 	}
+	if !light.Link.IsSet() || !dark.Link.IsSet() || mid.Link != light.Link.MixOklab(dark.Link, 0.5) {
+		t.Fatalf("Mix(0.5) Link 应对稳态两端做纯 Oklab 插值: light=%+v mid=%+v dark=%+v", light.Link, mid.Link, dark.Link)
+	}
 	if got := light.WindowOuterColor(true); got != light.WindowTint {
 		t.Fatalf("浅色稳态毛玻璃应返回 WindowTint: got=%+v want=%+v", got, light.WindowTint)
 	}

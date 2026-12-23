@@ -99,6 +99,7 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	out.Accent = pickColor(skin.Accent, out.Accent)
 	out.AccentDim = pickColor(skin.AccentDim, out.AccentDim)
 	out.OnAccent = ReadableInk(out.Accent, pickColor(skin.OnAccent, out.OnAccent))
+	out.Link = ResolveProseLinkColor(out.Shell, out.Ink, out.InkMuted, out.Accent, skin.Dark)
 	out.Violet = pickColor(skin.Violet, out.Violet)
 	out.Ok = pickColor(skin.Ok, out.Ok)
 	out.Warning = pickColor(skin.Warning, out.Warning)

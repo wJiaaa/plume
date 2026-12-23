@@ -401,7 +401,12 @@ func (st *viewState) linkOf(el ui.Element, r *blockRow, row *pieceRow, isObject 
 			}),
 		}
 		if st.o.LinkTransition != nil {
-			attrs = append(attrs, ui.Animate(st.o.LinkTransition))
+			if theme.IsBound() {
+				// 主题渐变期自动摘除 Colors 滞后，避免链接文字拖尾并与瞬时重绘的 LinkIcon 脱节。
+				attrs = append(attrs, theme.LiveHover())
+			} else {
+				attrs = append(attrs, ui.Animate(st.o.LinkTransition))
+			}
 		}
 		el.Style(attrs...)
 	}
