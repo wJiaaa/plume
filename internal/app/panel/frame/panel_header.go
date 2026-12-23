@@ -266,7 +266,6 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 		return panelHeaderSlotKey{id: act.ID, kind: act.Kind}
 	})
 	activeSel := ui.NewSelector[panelHeaderSlotKey](activeKeyMemo)
-	multiTabMemo := ui.NewMemo(func() bool { return len(slotsMemo.Get()) > 1 })
 	revealSeq := ui.NewSignal(uint64(0))
 	initNeedReveal := false
 	firstReveal := true
@@ -327,10 +326,10 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 							return len(ts) > 0 && ts[0].key == slotKey, len(ts) > 0 && ts[len(ts)-1].key == slotKey
 						}
 						if slotKey.inlineID != "" {
-							c.buildPanelInlineTabChip(ent.ref, slotKey.inlineID, inlineVer, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize, inlineCtxMenu)
+							c.buildPanelInlineTabChip(ent.ref, slotKey.inlineID, inlineVer, isCurrent, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize, inlineCtxMenu)
 							return
 						}
-						c.buildPanelTabChip(ent.ref, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize, tabCtxMenu)
+						c.buildPanelTabChip(ent.ref, isCurrent, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize, tabCtxMenu)
 					})
 				})
 			})

@@ -32,6 +32,7 @@ type panelHeaderSlot struct {
 
 const (
 	panelTabFadeWidth       float32 = 26
+	panelTabLabelMaxWidth   float32 = 144
 	panelTabNativeWheelSpan         = 250 * time.Millisecond
 )
 
@@ -260,13 +261,12 @@ func buildTabCloseButton(
 	}
 }
 
-// buildPanelTabChip 对齐旧版 ClosableTab：图标 + 名称（窄面板下非激活标签适度收窄优先保障激活标签完整展示）+ 关闭按钮 + 中键关闭。
+// buildPanelTabChip 对齐旧版 ClosableTab：图标 + 单行固定上限截断名称 + 关闭按钮 + 中键关闭。
 func (c *Controller) buildPanelTabChip(
 	ref statewf.PanelTabRef,
 	isCurrent func() bool,
 	initNeedReveal bool,
 	revealSeq ui.Reader[uint64],
-	multiTabFn func() bool,
 	edgePos func() (isFirst, isLast bool),
 	scroll ui.Element,
 	scrollSt *ui.ScrollState,
@@ -366,12 +366,7 @@ func (c *Controller) buildPanelTabChip(
 				c.buildPanelTabIconWithBadge(ref, s.Color{}, unreadFn, chipHoverSig)
 				ui.Text(labelFn).Style(
 					s.FontSize(13),
-					s.MaxWidth(func() s.Length {
-						if multiTabFn() && !isCurrent() {
-							return s.Px(104)
-						}
-						return s.Px(144)
-					}),
+					s.MaxWidth(panelTabLabelMaxWidth),
 					s.SingleLine(true), s.Ellipsis("…"),
 				)
 			})
