@@ -59,6 +59,9 @@ type GrowingReplySpec struct {
 	FadeTopOffset float32
 	// FadeInsetLeft 可选：渐隐条左侧缩进（如头像宽度加间距），避免盖住左侧头像列。
 	FadeInsetLeft float32
+	// MaxReleasePxPerMs 可选：释放层推进速率上限（像素/毫秒；<=0 不限速），
+	// 用于在流尾突发多行集中到达时经临界阻尼弹簧平抑单帧位移尖峰。
+	MaxReleasePxPerMs float64
 	// Body 构建实际内容并返回其根元素。
 	Body func() ui.Element
 }
@@ -266,6 +269,10 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 					adv = (buffered + rate*followReleaseTailMs) * (1 - math.Exp(-dt/followReleaseTailMs))
 				default:
 					adv = FollowReleaseSpeed(rate, buffered, st.gap, live) * dt
+				}
+				if spec.MaxReleasePxPerMs > 0 && dt > 0 {
+					// 在释放层而非弹簧位置直接限速，既压住尾段突发尖峰，又保持临界阻尼弹簧速度连续无硬折点。
+					adv = min(adv, spec.MaxReleasePxPerMs*dt)
 				}
 				st.release += min(buffered, adv)
 			} else {

@@ -220,3 +220,58 @@ func TestGrowingReplyEdgeFadeAnd500Lines(t *testing.T) {
 		t.Fatalf("500行测试未真实激活长高度渐隐：longPin=%.0f", longPin)
 	}
 }
+
+func TestGrowingReplyMaxReleaseSpeedBoundsBurstStep(t *testing.T) {
+	live := ui.NewSignal(true)
+	bodyH := ui.NewSignal(float32(60))
+	var pins []float32
+	var settled ui.Reader[bool]
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.NewResolver(func() theme.Target { return theme.Target{} }))
+		ui.Column().Style(s.Width(400), s.Height(600)).Children(func() {
+			settled = GrowingReply(GrowingReplySpec{
+				Key:               "grow-capped",
+				Live:              live.Get,
+				ClipOverflow:      true,
+				MaxReleasePxPerMs: 1.85,
+				OnPinWrite: func(_ string, h float32) {
+					if h >= 0 {
+						pins = append(pins, h)
+					}
+				},
+				Body: func() ui.Element {
+					return ui.Box().Key("grow-capped-body").Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+						return s.Height(s.Px(bodyH.Get()))
+					}))
+				},
+			})
+		})
+	}, 400, 600)
+	defer tt.Close()
+
+	tt.Frame()
+	// 模拟流尾短时间集中增长 240px 后停笔：每帧增量应被平抑在 34px 以内并最终顺利追平。
+	bodyH.Set(300)
+	live.Set(false)
+	for range 45 {
+		tt.Frame()
+		if settled.Peek() {
+			break
+		}
+	}
+	if !settled.Peek() {
+		t.Fatalf("限速释放容器未在合理帧数内追平：pins=%v", pins)
+	}
+	var maxStep float32
+	prevH := float32(60)
+	for _, h := range pins {
+		if step := h - prevH; step > maxStep {
+			maxStep = step
+		}
+		prevH = h
+	}
+	if maxStep > 34 {
+		t.Fatalf("单帧最大增高 %.1fpx 超过限速预期上限 34px (pins=%v)", maxStep, pins)
+	}
+}

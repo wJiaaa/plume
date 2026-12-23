@@ -585,7 +585,9 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		StartFromZero: animateEnter,
 		FadeTopOffset: groupGap + 22 + theme.Space4,
 		FadeInsetLeft: replyAvatarSize + theme.Space10,
-		Body:          renderBody,
+		// 因为流尾集中吐字在 85ms 内可能一次性增加多行高度，所以限制释放层推进上限以平抑群聊跟底单帧位移尖峰。
+		MaxReleasePxPerMs: 1.85,
+		Body:              renderBody,
 	})
 	// 不跟随或减少动效时立即视为高度已追平，防止前一段挡住后续成员开口。
 	syncHeightSettled := func(ok bool) {
