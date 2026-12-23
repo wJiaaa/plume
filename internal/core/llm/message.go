@@ -97,6 +97,7 @@ type Content struct {
 	DiffPath   string          `json:"diffPath,omitempty"`
 	DiffOld    string          `json:"diffOld,omitempty"`
 	DiffNew    string          `json:"diffNew,omitempty"`
+	StartedAt  int64           `json:"startedAt,omitempty"`
 	DurationMs int64           `json:"durationMs,omitempty"`
 	Details    json.RawMessage `json:"details,omitempty"`
 	Changes    *FileChangeRef  `json:"changes,omitempty"`

@@ -176,6 +176,7 @@ func (k *Kernel) ObserveToolStart(tc *ToolContext, call llm.Content, start time.
 		EngineID:  tc.EngineID,
 		SessionID: tc.SessionID,
 		Turn:      tc.TurnNo,
+		RecordSeq: tc.AssistantRecordSeq,
 		ToolName:  call.Name,
 		CallID:    call.ID,
 		RawInput:  string(call.Input),
@@ -192,6 +193,7 @@ func (k *Kernel) ObserveToolDone(tc *ToolContext, call, res llm.Content, start t
 		EngineID:   tc.EngineID,
 		SessionID:  tc.SessionID,
 		Turn:       tc.TurnNo,
+		RecordSeq:  tc.AssistantRecordSeq,
 		ToolName:   call.Name,
 		CallID:     call.ID,
 		ResStatus:  res.Status,
@@ -208,7 +210,17 @@ func observeApproval(tc *ToolContext, req ApprovalRequest, granted bool, err err
 	if tc == nil {
 		return
 	}
-	telemetry.RecordApproval(tc.Telemetry, tc.EngineID, tc.SessionID, tc.TurnNo, req.ToolName, req.CallID, req.Summary, granted, err)
+	telemetry.RecordApproval(tc.Telemetry, telemetry.ApprovalInput{
+		EngineID:   tc.EngineID,
+		SessionID:  tc.SessionID,
+		Turn:       tc.TurnNo,
+		RecordSeq:  tc.AssistantRecordSeq,
+		ToolName:   req.ToolName,
+		CallID:     req.CallID,
+		ReqSummary: req.Summary,
+		Granted:    granted,
+		Err:        err,
+	})
 }
 
 // ObserveTurnEnd 记录本轮停机终态到脱敏遥测流。

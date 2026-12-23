@@ -617,3 +617,40 @@ func TestHarnessFetchProviderToken(t *testing.T) {
 		t.Fatal("expected empty token response to be rejected")
 	}
 }
+
+func TestHarnessTelemetryClientList(t *testing.T) {
+	srv := pluginsdk.New(pluginapi.Identity{
+		ID:      "com.example.traceclient",
+		Version: "1.0.0",
+		API:     pluginapi.V2_11Range,
+	})
+	if err := srv.Tool("inspect_trace", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+		resp, err := run.Host.Telemetry().List(ctx, pluginapi.TelemetryListRequest{SessionID: "sess-trace", Offset: 0, Limit: 1})
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		raw, _ := json.Marshal(resp)
+		return pluginapi.ToolResult{Content: "ok", Output: raw}, nil
+	}); err != nil {
+		t.Fatalf("Tool failed: %v", err)
+	}
+
+	h := plugintest.New(t, srv,
+		plugintest.WithCapabilities(pluginapi.CapTelemetryObserve),
+		plugintest.WithTelemetry("sess-trace",
+			pluginapi.TelemetryEvent{Seq: 1, SessionID: "sess-trace", EngineID: "plume.default-harness", At: 1000, Turn: 1, Source: pluginapi.TelemetrySourceUser, Summary: "hello"},
+			pluginapi.TelemetryEvent{Seq: 2, SessionID: "sess-trace", EngineID: "plume.default-harness", At: 1100, Turn: 1, Source: pluginapi.TelemetrySourceAssistant, Summary: "world"},
+		),
+	)
+	res, err := h.CallTool("inspect_trace", nil)
+	if err != nil {
+		t.Fatalf("CallTool failed: %v", err)
+	}
+	var out pluginapi.TelemetryListResponse
+	if err := json.Unmarshal(res.Result.Output, &out); err != nil {
+		t.Fatalf("unmarshal output: %v", err)
+	}
+	if out.Total != 2 || len(out.Entries) != 1 || !out.HasMore || out.NextOffset != 1 || out.EngineID != "plume.default-harness" {
+		t.Fatalf("unexpected telemetry list response: %+v", out)
+	}
+}

@@ -274,6 +274,7 @@ type ToolContext struct {
 	SessionID              string
 	TurnID                 string
 	TurnNo                 int
+	AssistantRecordSeq     *int
 	CallID                 string
 	IsTopLevel             bool
 	ReadOnlyBatchScheduled bool // 为 true 表示本调用已被排入并行只读工具批次，禁止前置改参将其改为有副作用操作

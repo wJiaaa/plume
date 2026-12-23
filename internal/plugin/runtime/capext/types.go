@@ -401,6 +401,7 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 		return
 	}
 	registerSessionHandlers(r, deps)
+	registerTelemetryHandlers(r, deps)
 	registerPeerSessionHandlers(r, deps)
 	registerStewardHandlers(r, deps)
 	registerEngineListHandler(r, deps)

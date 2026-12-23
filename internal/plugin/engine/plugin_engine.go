@@ -303,7 +303,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 
 	runner := e.cfg.Runner
 	telObs := e.resolveTelemetry(k)
-	turnNo := e.emitTurnStartTelemetry(telObs, engineID, req, priorMsgs)
+	turnNo := e.emitTurnStartTelemetry(telObs, engineID, req, priorMsgs, result.UserSeq)
 	tc := BuildToolContext(ctx, turnID, store, k, e.cfg.Deps.ScratchMgr, req, effReadOnly)
 	tc.EngineID = engineID
 	tc.TurnNo = turnNo

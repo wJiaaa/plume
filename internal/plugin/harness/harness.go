@@ -133,7 +133,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		}
 		result.UserSeq = seq
 	}
-	turn = h.beginTurnObservation(ctx, &req)
+	turn = h.beginTurnObservation(ctx, &req, result.UserSeq)
 	toolDefs, toolMetas, hooks := k.ResolveTurnTools(req, turn.isTopLevel)
 	maxSteps := resolveTurnMaxSteps(req.MaxSteps, req.SessionID, hooks)
 
@@ -164,6 +164,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	var lastReqAt time.Time
 
 	for step := 0; step < maxSteps; step++ {
+		tc.AssistantRecordSeq = nil
 		// 用户在这一轮里切了档：从这一步起按新档位走（同一批里的工具调用在执行前还会各自再对一次）。
 		if tc.SyncPermission() {
 			perm = tc.Permission
@@ -228,8 +229,8 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		stepCB := h.wrapStepCallbacks(turn, step, cb)
 		reply, thinkingMS, discardedOut, modelErr := h.streamStep(ctx, model, req.SessionID, head, startedAt, prepared.Messages, opts, stepCB)
 		stepSpend := buildStepSpendContext(prepared, ctxRec, discardedOut)
-		h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
 		if h.tryRecoverContextOverflow(ctx, model, req, cb, turn, step, history, &ctxRec, modelErr, &overflow) {
+			h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), nil)
 			retryingStep = true
 			step--
 			continue
@@ -251,6 +252,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			// 用户在首字产生前取消且无报错内容时直接清草稿，避免落盘空白占位消息（清理失败不影响本次中止返回）。
 			result.Reply.StopReason = llm.StopAborted
 			_ = store.DropDraft(context.WithoutCancel(ctx), req.SessionID)
+			h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), nil)
 			h.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
 			result.Stop = finishStop(session.StopReasonAborted, "")
 			return result, nil
@@ -265,10 +267,14 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		}
 		replySeq, err := store.AppendReturningSeq(context.WithoutCancel(ctx), req.SessionID, reply)
 		if err != nil {
+			h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), nil)
 			result.Stop = finishStop(session.StopReasonError, err.Error())
 			return result, err
 		}
 		result.ReplySeq = replySeq
+		seqCopy := replySeq
+		tc.AssistantRecordSeq = &seqCopy
+		h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), &seqCopy)
 		if cb.OnStepSaved != nil {
 			cb.OnStepSaved(step, replySeq)
 		}

@@ -23,7 +23,7 @@ func (e *PluginTurnEngine) resolveTelemetry(k *agent.Kernel) telemetry.Observer 
 	return nil
 }
 
-func (e *PluginTurnEngine) emitTurnStartTelemetry(obs telemetry.Observer, engineID string, req agent.TurnRequest, priorMsgs []llm.Message) int {
+func (e *PluginTurnEngine) emitTurnStartTelemetry(obs telemetry.Observer, engineID string, req agent.TurnRequest, priorMsgs []llm.Message, userSeq int) int {
 	if obs == nil || !obs.Enabled() || strings.TrimSpace(req.SessionID) == "" {
 		return 1
 	}
@@ -40,6 +40,11 @@ func (e *PluginTurnEngine) emitTurnStartTelemetry(obs telemetry.Observer, engine
 		turnNo = 1
 	}
 	nowMs := time.Now().UnixMilli()
+	var recSeq *int
+	if userSeq >= 0 {
+		v := userSeq
+		recSeq = &v
+	}
 	summary := "turn start"
 	if req.Continue {
 		summary = "turn continue"
@@ -49,6 +54,7 @@ func (e *PluginTurnEngine) emitTurnStartTelemetry(obs telemetry.Observer, engine
 		EngineID:  engineID,
 		At:        nowMs,
 		Turn:      turnNo,
+		RecordSeq: recSeq,
 		Source:    telemetry.SourceLifecycle,
 		Status:    telemetry.StatusRunning,
 		Summary:   summary,
@@ -61,6 +67,7 @@ func (e *PluginTurnEngine) emitTurnStartTelemetry(obs telemetry.Observer, engine
 			EngineID:  engineID,
 			At:        nowMs,
 			Turn:      turnNo,
+			RecordSeq: recSeq,
 			Source:    telemetry.SourceUser,
 			Status:    telemetry.StatusDone,
 			Summary:   "user message",
@@ -170,10 +177,16 @@ func (acc *TurnAcc) stepTelemetryPostFn(
 	status telemetry.Status,
 	errDetail string,
 	usage *telemetry.UsageSnapshot,
+	recordSeq int,
 ) func() {
 	obs := acc.telemetryObserver()
 	if obs == nil || !obs.Enabled() || snap == nil || strings.TrimSpace(acc.sessionID) == "" {
 		return nil
+	}
+	var recSeqPtr *int
+	if recordSeq >= 0 {
+		v := recordSeq
+		recSeqPtr = &v
 	}
 	toolNames := make([]string, 0, len(snap.toolOrder))
 	for _, id := range snap.toolOrder {
@@ -195,6 +208,7 @@ func (acc *TurnAcc) stepTelemetryPostFn(
 			EngineID:   engineID,
 			SessionID:  sid,
 			Turn:       turnNo,
+			RecordSeq:  recSeqPtr,
 			RequestID:  reqID,
 			Provider:   provider,
 			Model:      modelID,
@@ -234,6 +248,7 @@ func (acc *TurnAcc) stepTelemetryPostFn(
 func (acc *TurnAcc) emitFinalizeTelemetry(
 	finalSnap *engineStepSnap,
 	stepIdx int,
+	savedSeq int,
 	turnStartedAt, nowMs int64,
 	llmStop string,
 	stopReason session.TurnStopReason,
@@ -269,14 +284,20 @@ func (acc *TurnAcc) emitFinalizeTelemetry(
 	}
 	if finalSnap != nil {
 		finalSnap.finishedAt = nowMs
-		if post := acc.stepTelemetryPostFn(finalSnap, llmStop, endStatus, errDetail, usageSnap); post != nil {
+		if post := acc.stepTelemetryPostFn(finalSnap, llmStop, endStatus, errDetail, usageSnap, savedSeq); post != nil {
 			post()
 		}
 	} else {
+		var recSeqPtr *int
+		if savedSeq >= 0 {
+			v := savedSeq
+			recSeqPtr = &v
+		}
 		telemetry.RecordRequestMeta(obs, telemetry.RequestEventInput{
 			EngineID:   acc.engineID,
 			SessionID:  acc.sessionID,
 			Turn:       acc.turnNo,
+			RecordSeq:  recSeqPtr,
 			RequestID:  fmt.Sprintf("%s-s%d", acc.turnID, stepIdx+1),
 			Provider:   acc.agentID,
 			Model:      acc.model.ModelID,

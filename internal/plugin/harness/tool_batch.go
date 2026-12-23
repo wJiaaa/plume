@@ -170,6 +170,7 @@ func (h *DefaultHarness) executeToolBatch(
 			DiffNew:    out.DiffNew,
 			Changes:    out.Changes,
 			Details:    out.Details,
+			StartedAt:  start.UnixMilli(),
 			DurationMs: time.Since(start).Milliseconds(),
 		}
 		results[i] = res

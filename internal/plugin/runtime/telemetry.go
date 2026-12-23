@@ -1,4 +1,4 @@
-// telemetry.go 实现插件运行时受控遥测观察器（NewTelemetryObserver）与会话截断事件发布（PublishSessionTruncated）。
+// telemetry.go 实现插件运行时遥测观察器（NewTelemetryObserver，默认落盘轻量运行元数据至 sessions.db 并向已就绪订阅者实时推送）与会话截断事件发布（PublishSessionTruncated）。
 package pluginruntime
 
 import (
@@ -14,11 +14,21 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent/runtime/telemetry"
+	"plume/internal/core/session"
 	"plume/internal/infra/redact"
 )
 
-// NewTelemetryObserver 返回绑定当前插件运行时的零存储遥测观察器。
-// 无活跃订阅者时 Enabled() 以读锁 O(1) 短路返回 false；有订阅者时按会话分配单调 seq 并经 PublishLifecycle 异步有界投递。
+// SetSessionStore 绑定或解绑宿主会话库，供遥测观察器默认落盘轻量旁路运行元数据。
+func (rt *Runtime) SetSessionStore(store *session.Store) {
+	if rt == nil {
+		return
+	}
+	rt.sessionStore.Store(store)
+}
+
+// NewTelemetryObserver 返回绑定当前插件运行时的统一遥测观察器。
+// 绑定会话库后默认始终持久化轻量运行元数据至 sessions.db（不依赖是否安装或启用遥测插件）；
+// 实时事件流仅向当前已就绪的 telemetry.observe 订阅者按会话单调 seq 异步推送，绝不冷启动休眠插件。
 func (rt *Runtime) NewTelemetryObserver() telemetry.Observer {
 	return &runtimeTelemetryObserver{rt: rt}
 }
@@ -51,11 +61,11 @@ func (o *runtimeTelemetryObserver) Enabled() bool {
 	if o == nil || o.rt == nil || o.rt.host == nil || o.rt.IsClosed() {
 		return false
 	}
-	return o.rt.host.HasEventSubscribers(pluginapi.EventTelemetry)
+	return o.rt.sessionStore.Load() != nil || o.rt.host.HasEventSubscribers(pluginapi.EventTelemetry)
 }
 
 func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
-	if !o.Enabled() {
+	if o == nil || o.rt == nil || o.rt.host == nil || o.rt.IsClosed() {
 		return
 	}
 	sid := sanitizeOpaqueRef(ev.SessionID)
@@ -66,20 +76,33 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 	if !pluginapi.ValidTelemetrySource(src) {
 		return
 	}
+	hasLive := o.rt.host.HasEventSubscribers(pluginapi.EventTelemetry)
+	store := o.rt.sessionStore.Load()
+	shouldPersist := store != nil && session.IsPersistedTraceSource(string(src))
+	if !hasLive && !shouldPersist {
+		return
+	}
 	// 先在锁外完成脱敏与超限裁剪（以最大合法 seq 占位预算），避免校验失败空耗序号或把重计算拖进会话临界区。
 	apiEv := mapToPluginTelemetryEvent(ev, sid, src, pluginapi.MaxSafeInt)
 	if !trimTelemetryWithinLimit(&apiEv) {
 		return
 	}
-	// 因为并发只读工具批可能同时上报同一会话的遥测事件，所以按会话串行化 seq 分配与 PublishLifecycle 入队，
-	// 保证大 seq 绝不抢在小 seq 之前进入转发队列。
+	// 因为并发只读工具批可能同时上报同一会话的遥测事件，所以按会话串行化先落盘与实时推送，
+	// 保证 trace_events 行序与推送顺序一致，且大 seq 绝不抢在小 seq 之前进入转发队列。
 	st := o.rt.telemetrySeqState(sid)
 	st.mu.Lock()
+	defer st.mu.Unlock()
+	if shouldPersist {
+		// 旁路轨迹持久化失败不阻断对话主链路与实时观察推送。
+		_, _, _ = store.AppendTraceEvent(context.Background(), toSessionTraceEvent(apiEv, ev.RecordSeq))
+	}
+	if !hasLive {
+		return
+	}
 	next := st.seq + 1
 	apiEv.Seq = clampSafeInt64(next)
 	raw, err := json.Marshal(&apiEv)
 	if err != nil || len(raw) > pluginapi.MaxPayloadBytes {
-		st.mu.Unlock()
 		return
 	}
 	st.seq = next
@@ -88,7 +111,74 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 		SessionID: sid,
 		Payload:   raw,
 	})
-	st.mu.Unlock()
+}
+
+func toSessionTraceEvent(ev pluginapi.TelemetryEvent, recordSeq *int) session.TraceEvent {
+	var recCopy *int
+	if recordSeq != nil {
+		v := *recordSeq
+		recCopy = &v
+	}
+	var usage *session.TraceUsage
+	if ev.Usage != nil {
+		usage = &session.TraceUsage{
+			Input:      ev.Usage.Input,
+			Output:     ev.Usage.Output,
+			CacheRead:  ev.Usage.CacheRead,
+			CacheWrite: ev.Usage.CacheWrite,
+			CostUSD:    ev.Usage.CostUSD,
+		}
+	}
+	var ht *session.TraceHookTrace
+	if ev.HookTrace != nil {
+		layers := make([]session.TraceHookPass, len(ev.HookTrace.Layers))
+		for i, l := range ev.HookTrace.Layers {
+			layers[i] = session.TraceHookPass{
+				Plugin:        l.Plugin,
+				Order:         l.Order,
+				Outcome:       l.Outcome,
+				ChangedInput:  l.ChangedInput,
+				ChangedOutput: l.ChangedOutput,
+			}
+		}
+		ht = &session.TraceHookTrace{
+			Hook:   ev.HookTrace.Hook,
+			Layers: layers,
+			Inner:  ev.HookTrace.Inner,
+		}
+	}
+	var reqMeta *session.TraceRequestMeta
+	if ev.Request != nil {
+		reqMeta = &session.TraceRequestMeta{
+			MessageCount: ev.Request.MessageCount,
+			ToolCount:    ev.Request.ToolCount,
+			ToolNames:    append([]string(nil), ev.Request.ToolNames...),
+			StopReason:   ev.Request.StopReason,
+		}
+	}
+	return session.TraceEvent{
+		SessionID:  ev.SessionID,
+		EngineID:   ev.EngineID,
+		At:         ev.At,
+		Turn:       ev.Turn,
+		RecordSeq:  recCopy,
+		Source:     string(ev.Source),
+		Status:     string(ev.Status),
+		Summary:    ev.Summary,
+		Detail:     ev.Detail,
+		Input:      ev.Input,
+		ToolName:   ev.ToolName,
+		CallID:     ev.CallID,
+		RequestID:  ev.RequestID,
+		Provider:   ev.Provider,
+		Model:      ev.Model,
+		StartedAt:  ev.StartedAt,
+		FinishedAt: ev.FinishedAt,
+		DurationMs: ev.DurationMs,
+		Usage:      usage,
+		HookTrace:  ht,
+		Request:    reqMeta,
+	}
 }
 
 func (o *runtimeTelemetryObserver) RecordHookTrace(sessionID, callID, requestID string, trace telemetry.HookTrace) {

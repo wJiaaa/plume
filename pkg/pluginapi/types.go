@@ -435,3 +435,45 @@ func IsValidLocalName(s string) bool { return manifestcheck.IsValidLocalName(s) 
 
 // IsSafeRelativePath 校验相对路径安全（拒绝绝对路径、反斜杠、空段、"."、".."、冒号与控制字符）。
 func IsSafeRelativePath(p string) bool { return manifestcheck.IsSafeRelativePath(p) }
+
+// TelemetryObserveActionList 等常量定义 telemetry.observe 只读历史查询能力动作名与默认分页上限。
+const (
+	// TelemetryObserveActionList 查询指定会话由宿主合并投影的完整脱敏调用轨迹列表。
+	TelemetryObserveActionList = "list"
+	// DefaultTelemetryListLimit 为 telemetry.observe/list 未指定 limit 时的默认单页条目上限。
+	DefaultTelemetryListLimit = 500
+	// MaxTelemetryListLimit 为 telemetry.observe/list 单次查询允许的最大分页条目上限。
+	MaxTelemetryListLimit = 2000
+)
+
+// TelemetryListRequest 描述插件经 telemetry.observe/list 分页查询指定会话持久化调用轨迹的入参。
+type TelemetryListRequest struct {
+	SessionID string `json:"sessionId,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+}
+
+// Validate 校验遥测历史查询入参的会话标识与分页范围。
+func (r TelemetryListRequest) Validate() error {
+	if r.SessionID != "" && !manifestcheck.IsValidOpaqueRef(r.SessionID) {
+		return NewError(CodeInvalidArgument, "telemetry.observe list requires valid sessionId")
+	}
+	if r.Offset < 0 {
+		return NewError(CodeInvalidArgument, "telemetry.observe list offset must be non-negative")
+	}
+	if r.Limit < 0 || r.Limit > MaxTelemetryListLimit {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("telemetry.observe list limit must be in 0..%d", MaxTelemetryListLimit))
+	}
+	return nil
+}
+
+// TelemetryListResponse 返回宿主合并 records 原件与 trace_events 旁路元数据后的脱敏调用轨迹分页快照。
+type TelemetryListResponse struct {
+	SessionID  string           `json:"sessionId"`
+	EngineID   string           `json:"engineId,omitempty"`
+	Total      int              `json:"total"`
+	Offset     int              `json:"offset"`
+	NextOffset int              `json:"nextOffset"`
+	HasMore    bool             `json:"hasMore"`
+	Entries    []TelemetryEvent `json:"entries"`
+}

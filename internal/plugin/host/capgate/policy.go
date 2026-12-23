@@ -49,6 +49,10 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != "list" {
 			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported engine.list action %q", action))
 		}
+	case pluginapi.CapTelemetryObserve:
+		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != pluginapi.TelemetryObserveActionList {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported telemetry.observe action %q", action))
+		}
 	case pluginapi.CapProviderDefaultModel:
 		a := strings.ToLower(strings.TrimSpace(action))
 		if a != pluginapi.ProviderDefaultModelActionGet && a != pluginapi.ProviderDefaultModelActionSet {

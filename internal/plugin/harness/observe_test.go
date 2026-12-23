@@ -188,6 +188,22 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	if capturedTC.SessionID != sess.ID || capturedTC.TurnID != "turn-fixed-1" || capturedTC.TurnNo != 1 || !capturedTC.IsTopLevel {
 		t.Fatalf("agent.ToolContext 元数据注入异常：%+v", capturedTC)
 	}
+	if capturedTC.AssistantRecordSeq == nil || *capturedTC.AssistantRecordSeq != 1 {
+		t.Fatalf("agent.ToolContext 应绑定工具调用所属助手记录序号 1，got=%v", capturedTC.AssistantRecordSeq)
+	}
+	storedRecs, rErr := store.Records(ctx, sess.ID)
+	if rErr != nil || len(storedRecs) < 3 {
+		t.Fatalf("expected stored turn records, len=%d err=%v", len(storedRecs), rErr)
+	}
+	var toolResStartedAt int64
+	for _, blk := range storedRecs[2].Message.Content {
+		if blk.Type == "tool_result" && blk.ToolUseID == "call-obs-1" {
+			toolResStartedAt = blk.StartedAt
+		}
+	}
+	if toolResStartedAt <= 0 {
+		t.Fatalf("stored tool_result must record positive StartedAt, got=%d", toolResStartedAt)
+	}
 	if capturedTC.BgJobs != bgMgr || capturedTC.Wakeups != wakeMgr || capturedTC.Telemetry != obs || capturedTC.Scratch != scratchMgr || capturedTC.EngineID != DefaultHarnessID {
 		t.Fatalf("agent.ToolContext 运行时管理器未注入：bg=%v wake=%v tel=%v scratch=%v engine=%q",
 			capturedTC.BgJobs != nil, capturedTC.Wakeups != nil, capturedTC.Telemetry != nil, capturedTC.Scratch != nil, capturedTC.EngineID)

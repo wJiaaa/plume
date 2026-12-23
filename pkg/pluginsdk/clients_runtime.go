@@ -495,3 +495,32 @@ func (c *ProcessStdioClient) OnEvent(procID string, fn func(pluginapi.ProcessStd
 	}
 	return c.host.peer.v21.subscribeProc(procID, fn)
 }
+
+// TelemetryClient 封装宿主只读遥测历史查询能力（telemetry.observe/list）。
+type TelemetryClient struct {
+	host      *Host
+	sessionID string
+}
+
+// List 分页读取指定会话在宿主 sessions.db 中合并投影后的脱敏调用轨迹。
+// 当 req.SessionID 留空时自动回退至当前处理器上下文绑定的会话标识。
+func (c *TelemetryClient) List(ctx context.Context, req pluginapi.TelemetryListRequest) (pluginapi.TelemetryListResponse, error) {
+	if c == nil || c.host == nil {
+		return pluginapi.TelemetryListResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	if err := req.Validate(); err != nil {
+		return pluginapi.TelemetryListResponse{}, err
+	}
+	sid := req.SessionID
+	if sid == "" {
+		sid = c.sessionID
+	}
+	var out pluginapi.TelemetryListResponse
+	if err := c.host.callCapabilityJSON(ctx, pluginapi.CapTelemetryObserve, pluginapi.TelemetryObserveActionList, "", sid, req, &out); err != nil {
+		return pluginapi.TelemetryListResponse{}, err
+	}
+	if out.Entries == nil {
+		out.Entries = []pluginapi.TelemetryEvent{}
+	}
+	return out, nil
+}

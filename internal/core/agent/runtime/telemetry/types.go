@@ -81,6 +81,7 @@ type Event struct {
 	EngineID   string         `json:"engineId,omitempty"`
 	At         int64          `json:"at"`
 	Turn       int            `json:"turn,omitempty"`
+	RecordSeq  *int           `json:"recordSeq,omitempty"`
 	Source     Source         `json:"source"`
 	Status     Status         `json:"status,omitempty"`
 	Summary    string         `json:"summary"`

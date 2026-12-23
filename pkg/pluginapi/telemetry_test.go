@@ -404,6 +404,16 @@ func TestParsePanelShortcutPublicContract(t *testing.T) {
 	assertCodeInvalidArg(t, func() error { _, err := ParsePanelShortcut("Mod+l"); return err }, "lowercase key")
 }
 
+func TestTelemetryListRequestValidation(t *testing.T) {
+	if err := (TelemetryListRequest{SessionID: "sess-1", Offset: 0, Limit: 200}).Validate(); err != nil {
+		t.Fatalf("valid TelemetryListRequest failed: %v", err)
+	}
+	assertCodeInvalidArg(t, func() error { return (TelemetryListRequest{SessionID: "bad\nid"}).Validate() }, "invalid sessionId")
+	assertCodeInvalidArg(t, func() error { return (TelemetryListRequest{Offset: -1}).Validate() }, "negative offset")
+	assertCodeInvalidArg(t, func() error { return (TelemetryListRequest{Limit: -1}).Validate() }, "negative limit")
+	assertCodeInvalidArg(t, func() error { return (TelemetryListRequest{Limit: MaxTelemetryListLimit + 1}).Validate() }, "limit over max")
+}
+
 func assertCodeInvalidArg(t *testing.T, fn func() error, label string) {
 	t.Helper()
 	err := fn()

@@ -98,10 +98,10 @@ func (acc *TurnAcc) advanceStepLocked(ctx context.Context) func() {
 	acc.stepIdx++
 	acc.startedAt = time.Now().UnixMilli()
 	nextStep := acc.stepIdx
-	telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil)
 	if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
 		// 中间步落盘失败不阻断后续流式输出，终态继续写回。
 		_, savedSeq, _ := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
+		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil, savedSeq)
 		return combinePostFns(telPost, func() {
 			if savedSeq >= 0 {
 				callIf2(acc.cb.OnStepSaved, snap.stepIdx, savedSeq)
@@ -110,6 +110,7 @@ func (acc *TurnAcc) advanceStepLocked(ctx context.Context) func() {
 		})
 	}
 	acc.pendingSteps = append(acc.pendingSteps, snap)
+	telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil, -1)
 	return combinePostFns(telPost, func() {
 		callIf2(acc.cb.OnStepStart, nextStep, -1)
 	})
@@ -344,13 +345,13 @@ func (acc *TurnAcc) AcceptSteer(ctx context.Context, store *session.Store, sessi
 		acc.stepIdx++
 		acc.startedAt = time.Now().UnixMilli()
 		nextStep := acc.stepIdx
-		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil)
 		savedSeq := -1
 		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
 			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
 		} else {
 			acc.pendingSteps = append(acc.pendingSteps, snap)
 		}
+		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil, savedSeq)
 		anchorSeq := acc.resolveAnchorSeqLocked(ctx, store, sessionID)
 		userSeq, persistErr := PersistSteeredUserMessage(ctx, store, sessionID, item)
 		if persistErr == nil && userSeq >= 0 {
@@ -394,13 +395,13 @@ func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.St
 		acc.stepIdx++
 		acc.startedAt = time.Now().UnixMilli()
 		nextStep := acc.stepIdx
-		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil)
 		savedSeq := -1
 		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
 			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
 		} else {
 			acc.pendingSteps = append(acc.pendingSteps, snap)
 		}
+		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil, savedSeq)
 		delivSeq := PersistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
 		<-acc.sem
 		onStepSaved, onDelivery, onStepStart := acc.cb.OnStepSaved, acc.cb.OnDelivery, acc.cb.OnStepStart
