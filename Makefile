@@ -46,7 +46,7 @@ check-gates: ## 分波限流执行格式、vet、i18n、依赖白名单、主题
 	@tmpdir="$$(mktemp -d "$${TMPDIR:-/tmp}/plume-gates.XXXXXX")"; trap 'rm -rf "$$tmpdir"' EXIT; \
 	export GOMAXPROCS="$${GOMAXPROCS:-4}" PLUME_IMPORTS_JOBS="$${PLUME_IMPORTS_JOBS:-3}"; \
 	rc=0; \
-	(u="$$(gofmt -l . pkg)"; [ -z "$$u" ] || { echo "$$u" >&2; exit 1; }) >"$$tmpdir/gofmt.log" 2>&1 & p1=$$!; \
+	(u="$$(gofmt -l . pkg | awk '!/^\.claude\//')"; [ -z "$$u" ] || { echo "$$u" >&2; exit 1; }) >"$$tmpdir/gofmt.log" 2>&1 & p1=$$!; \
 	bash scripts/ci/check-theme-transitions.sh >"$$tmpdir/theme.log" 2>&1 & p2=$$!; \
 	bash scripts/ci/check-mygo-pitfalls.sh >"$$tmpdir/pitfalls.log" 2>&1 & p3=$$!; \
 	bash scripts/ci/check-file-size.sh >"$$tmpdir/size.log" 2>&1 & p4=$$!; \

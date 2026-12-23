@@ -4,6 +4,7 @@ package bots
 
 import (
 	"encoding/json"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -13,7 +14,6 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -192,167 +192,259 @@ func pileSlots(n int, size float32) []pileSlot {
 	return []pileSlot{{(size - d) / 2, 0, d, 1.5}, {0, size - d, d, 1.5}, {size - d, size - d, d, 1.5}}
 }
 
-// buildTurnRow 渲染正在回复的成员或排在底部唯一「等着接话」的成员；后者轮到发言时原地复用同一节点，头像和名字不动。
-func (t *timeline) buildTurnRow(it turnItem) {
-	j, r, ws, deps := it.job, theme.Reader(), t.p.ws, t.p.deps
-	key := "bots-live-" + t.c.gid + "-" + itoa(j.ID)
-	isWaiting := ui.NewMemo(func() bool {
-		_ = t.c.rev.Get()
-		return t.c.isJobWaiting(j.ID)
-	})
-	sid := ui.NewMemo(func() string {
-		_ = t.c.rev.Get()
-		if id := t.c.jobSession(j.ID); id != "" {
-			return id
+// buildUnifiedItem 渲染段内单条回复项（工具卡、单一 Markdown 正文节点与失败/停止说明）。
+// 从等待、回复中、进度先到直到正式消息均沿用同一 key 与 MarkdownSpec，切换帧不销毁重建。
+func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
+	c, deps := t.c, t.p.deps
+	entry, ok := c.rowEntryByID(itemID)
+	if !ok {
+		return
+	}
+	key := entry.key
+	liveAtMount := entry.liveAtMount
+	reduced := theme.ReducedOf(theme.Reader())
+	// 已落定且放完追平的条目仅在会话 ID 尚未补齐时订阅 c.rev，拿到后缓存以消除 200 条重复查表。
+	entryFinalized := func() bool { return entry.hasMsg && entry.doneInDisplay() }
+	cachedSid := ""
+	knownSid := func() string {
+		if cachedSid != "" {
+			return cachedSid
 		}
-		return j.SessionID
+		if s := c.rowSessionID(itemID); s != "" {
+			cachedSid = s
+			return s
+		}
+		return ""
+	}
+	readEntry := func() *rowEntry {
+		if entryFinalized() && cachedSid != "" {
+			return entry
+		}
+		_ = c.rev.Get()
+		if cur, exists := c.rowEntryByID(itemID); exists {
+			return cur
+		}
+		return entry
+	}
+	sid := ui.NewMemo(func() string {
+		if s := knownSid(); entryFinalized() && s != "" {
+			return s
+		}
+		_ = c.rev.Get()
+		return knownSid()
 	})
 	startedAt := ui.NewMemo(func() int64 {
-		_ = t.c.rev.Get()
-		if cur, ok := t.c.jobByID(j.ID); ok && cur.StartedAt > 0 {
-			return cur.StartedAt
-		}
-		return j.StartedAt
+		return readEntry().startedAt
 	})
-	live := func() memberLive { return deps.live(sid.Get()) }
-	continued := ui.NewMemo(func() bool {
-		if isWaiting.Get() {
+	isWaiting := ui.NewMemo(func() bool {
+		if entryFinalized() {
 			return false
 		}
-		cont, _ := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
-		return cont
+		return c.isDisplayWaiting(itemID, deps)
 	})
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
-		if isWaiting.Get() {
-			if len(t.c.msgs) == 0 && len(t.c.latestJobs(jobRunning)) == 0 {
-				return s.Padding(0)
+	live := func() memberLive { return deps.live(sid.Get()) }
+	if liveAtMount {
+		ui.Watch(isWaiting.Get, func(waiting, _ bool) {
+			cur := ui.Untrack(readEntry)
+			if waiting {
+				cur.waitedInQueue = true
+				return
 			}
-			return s.Padding(groupGap, 0, 0, 0)
-		}
-		_, gap := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
-		return s.Padding(gap, 0, 0, 0)
-	})).Children(func() {
-		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
-			ui.Show(func() bool { return !continued.Get() }, func() {
-				buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
-			})
+			cur.displayStarted = true
+			if cur.hasMsg && !cur.seenStream && cur.primed != nil && !cur.primed.Peek() {
+				if ui.Untrack(reduced) {
+					cur.primed.Set(true)
+				} else {
+					// 后台已抢跑写完、画面刚轮到从头放字时，先锁住 settled=false 防止误判放完提前变时间和放行下一位。
+					if cur.settled != nil && cur.settled.Peek() {
+						cur.settled.Set(false)
+					}
+					if ctx := ui.Current(); ctx != nil {
+						ctx.Post(func() { cur.primed.Set(true) })
+					}
+				}
+			}
 		})
-		ui.Column().Key(key+"-body").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Dynamic(func() s.Attr {
-				if isWaiting.Get() {
-					return s.Margin(0)
+		if entry.settled != nil {
+			ui.Watch(entry.settled.Get, func(settled, prev bool) {
+				if settled && !prev && (entry.heightSettled == nil || entry.heightSettled.Peek()) {
+					c.invalidateSegs()
 				}
-				return s.Margin(0, 0, theme.Space4, 0)
-			})).Children(func() {
-				ui.Show(func() bool { return !continued.Get() }, func() {
-					ui.Text(func() string { return ws.botName(j.BotID) }).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-					)
-				})
-				if j.By != "" && j.By != authorUser {
-					ui.Show(func() bool { return !continued.Get() }, func() {
-						ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(j.By)) }).Style(
-							s.FontSize(theme.FontLabel), s.SingleLine(true),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-						)
-					})
+			})
+		}
+	}
+	shownAny := ui.NewSignal(false)
+	var mdWrap ui.Element
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		// 非段首（同人续条）轮到自己且正文尚未画出首行时保持淡色「回复中/当前动作」，出首字后收起且依赖外层高水位保证总高不降。
+		if !isHead && liveAtMount {
+			ui.DynamicOn(func() string {
+				if entryFinalized() || isWaiting.Get() {
+					return ""
 				}
-				ui.Show(func() bool { return !isWaiting.Get() && live().AwaitingApproval }, func() {
+				cur := readEntry()
+				if !cur.hasMsg && live().AwaitingApproval {
+					return "approve"
+				}
+				if shownAny.Get() {
+					return ""
+				}
+				if !cur.hasMsg || (cur.msg.Status == "" && strings.TrimSpace(cur.msg.Text) != "") {
+					return "run"
+				}
+				return ""
+			}, func(mode string) {
+				switch mode {
+				case "approve":
 					action.Button(action.ButtonSpec{
 						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
-						OnClick: func() { t.c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: t.c.want.Peek().Seq + 1}) },
+						OnClick: func() { c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: c.want.Peek().Seq + 1}) },
 					})
-				}, func() {
-					buildTurnStatus(key, isWaiting.Get, func() string {
-						if a := live().Activity; a != "" {
-							return a
-						}
-						return locales.BotsJobRunning()
-					})
-				})
-			})
-			ui.Show(func() bool { return !isWaiting.Get() }, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-					if tools := deps.TurnTools; tools != nil {
-						ui.DynamicOn(func() string {
-							if id, at := sid.Get(), startedAt.Get(); id != "" && at > 0 {
-								return id + ":" + itoa(at)
+				case "run":
+					ui.Row().Key(key+"-sub-status").Style(s.Width(s.Fill), s.MinHeight(22), s.Align(s.Center)).Children(func() {
+						buildTurnStatus(key+"-sub", func() bool { return false }, func() string {
+							if a := live().Activity; a != "" {
+								return a
 							}
-							return ""
-						}, func(tok string) {
-							if tok != "" {
-								tools(key+"-tools", sid.Peek(), startedAt.Peek(), 0)
-							}
+							return locales.BotsJobRunning()
 						})
+					})
+				}
+			})
+		}
+		// 工具卡仅在会话或起始时间变化时重建；排队未上台时不提前挂载，切换正式消息那一帧保持 key 不变。
+		if tools := deps.TurnTools; tools != nil {
+			ui.DynamicOn(func() string {
+				cur := readEntry()
+				if isWaiting.Get() {
+					return ""
+				}
+				id, at := sid.Get(), startedAt.Get()
+				if id == "" || at <= 0 {
+					return ""
+				}
+				if cur.hasMsg && (!cur.liveAtMount || cur.nextRoundStarted) && cur.msg.At > 0 {
+					return id + ":" + itoa(at) + ":" + itoa(cur.msg.At)
+				}
+				return id + ":" + itoa(at)
+			}, func(tok string) {
+				if tok == "" {
+					return
+				}
+				cur := ui.Untrack(readEntry)
+				to := int64(0)
+				if cur.hasMsg && (!cur.liveAtMount || cur.nextRoundStarted) {
+					to = cur.msg.At
+				}
+				tools(key+"-tools", sid.Peek(), startedAt.Peek(), to)
+			})
+		}
+		if !liveAtMount && entry.hasMsg {
+			if entry.msg.Text != "" {
+				deps.markdown(pluginsurface.MarkdownSpec{
+					Key: key + "-md", SessionID: ui.Untrack(sid.Get), Text: entry.msg.Text,
+				})
+			}
+		} else {
+			streamText := func() string {
+				if entryFinalized() {
+					return entry.msg.Text
+				}
+				cur := readEntry()
+				if isWaiting.Get() {
+					return ""
+				}
+				if cur.hasMsg {
+					return cur.msg.Text
+				}
+				if txt := live().Text; txt != "" {
+					cur.seenStream = true
+					cur.lastText = txt
+					return txt
+				}
+				return cur.lastText
+			}
+			streamDone := func() bool {
+				if entryFinalized() {
+					return true
+				}
+				cur := readEntry()
+				if isWaiting.Get() {
+					return false
+				}
+				if cur.hasMsg {
+					if !cur.seenStream && cur.primed != nil && !cur.primed.Get() && !ui.Untrack(reduced) {
+						return false
 					}
-					ui.Show(func() bool { return live().Text != "" }, func() {
-						deps.markdown(pluginsurface.MarkdownSpec{
-							Key: key + "-md", SessionID: sid.Peek(),
-							Stream: func() string { return live().Text }, Done: func() bool { return !live().Running },
-						})
+					return true
+				}
+				if cur.hasJob && cur.job.State != jobRunning {
+					return true
+				}
+				return !live().Running
+			}
+			mdWrap = ui.Column().Key(key + "-mdw").Style(s.Width(s.Fill)).Children(func() {
+				ui.DynamicOn(func() bool {
+					cur := readEntry()
+					return sid.Get() != "" || (cur.hasMsg && cur.msg.Text != "")
+				}, func(ready bool) {
+					if !ready {
+						return
+					}
+					cur := ui.Untrack(readEntry)
+					if cur.hasMsg && cur.msg.Text == "" && cur.lastText == "" {
+						return
+					}
+					deps.markdown(pluginsurface.MarkdownSpec{
+						Key: key + "-md", SessionID: ui.Untrack(sid.Get),
+						Stream: streamText, Done: streamDone, Settled: cur.settled,
 					})
 				})
-				// 已有正文时预留与正式消息操作行等高的占位，说完切换为正式消息时下方排队行不跳动。
-				ui.Show(func() bool { return live().Text != "" }, func() {
-					ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0), s.Height(action.ActionRowHeight))
-				})
 			})
-		})
-	})
-}
-
-// buildTurnStatus 在「等着接话」与「回复中 / 当前动作」之间淡入切换；减少动效时直接切换。
-func buildTurnStatus(key string, isWaiting func() bool, runningText func() string) {
-	r := theme.Reader()
-	ui.DynamicOn(isWaiting, func(waiting bool) {
-		k, text := key+"-st-run", runningText
-		if waiting {
-			k, text = key+"-st-wait", locales.BotsWaitingToReply
-		}
-		el := ui.Text(text).Key(k).Style(
-			s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-		)
-		if !ui.Untrack(theme.ReducedOf(r)) {
-			el.Style(theme.MotionAttr(motion.Spec{
-				Transition: ui.Transition{Animation: theme.HoverFadeAnimation(), Opacity: true},
-				Enter:      s.Opacity(0),
-				HasEnter:   true,
-			}))
-		}
-	})
-}
-
-// buildWaitingPile 把 2 位及以上「等着接话」的成员折成底部一行，头像与名字左缘对齐正式气泡。
-func (t *timeline) buildWaitingPile(jobs func() []replyJob) {
-	r, ws, gid := theme.Reader(), t.p.ws, t.c.gid
-	keys := func() []string {
-		list := jobs()
-		out := make([]string, 0, len(list))
-		for _, j := range list {
-			if av := ws.readRecord(j.BotID).Avatar; av != "" {
-				out = append(out, av)
+			if !isHead {
+				hasSourceText := func() bool {
+					cur := readEntry()
+					if cur.hasMsg {
+						return cur.primed == nil || cur.primed.Get()
+					}
+					return live().Text != "" || cur.lastText != ""
+				}
+				ui.Show(func() bool { return !entryFinalized() && !isWaiting.Get() && !shownAny.Get() && hasSourceText() }, func() {
+					ui.AfterFrame(func() {
+						if mdWrap.Valid() && mdWrap.LayoutBounds().H > 0 {
+							shownAny.Set(true)
+						}
+					})
+				})
 			}
 		}
-		return out
-	}
-	ui.Row().Key("bots-wait-pile-"+gid).Style(
-		s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Padding(groupGap, 0, 0, 0),
-	).Children(func() {
-		buildAvatarPileWithCount("bots-wait-av-"+gid, t.p.deps, keys, replyAvatarSize,
-			func(cur theme.Palette) s.Color { return cur.WindowBg })
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-			ui.Text(func() string { return waitingNames(ws, jobs()) }).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
-			ui.Text(locales.BotsWaitingToReply).Style(
-				s.FontSize(theme.FontLabel), s.SingleLine(true), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-			)
+		ui.DynamicOn(func() int64 {
+			if cur := readEntry(); cur.hasMsg && cur.msg.Status != "" && !isWaiting.Get() {
+				return cur.msg.Seq
+			}
+			return 0
+		}, func(seq int64) {
+			if seq == 0 {
+				return
+			}
+			if cur := ui.Untrack(readEntry); cur.hasMsg {
+				t.buildStatusNote(key, cur.msg)
+			}
 		})
 	})
+}
+
+// markdown 交给宿主按主对话的 Markdown 渲染正文；宿主不提供时只退回纯文本（只在测试替身里发生）。
+func (d hostKit) markdown(spec pluginsurface.MarkdownSpec) {
+	if d.Markdown != nil {
+		d.Markdown(spec)
+		return
+	}
+	text := func() string { return spec.Text }
+	if spec.Stream != nil {
+		text = spec.Stream
+	}
+	ui.Text(text).Key(spec.Key).Selectable().Style(s.FontSize(theme.FontBody), s.LineHeight(1.6))
 }
 
 func (t *timeline) buildQueued(names func() string) {
@@ -361,4 +453,84 @@ func (t *timeline) buildQueued(names func() string) {
 		s.FontSize(theme.FontCaption), s.Padding(groupGap, 0, 0, replyAvatarSize+theme.Space10),
 		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 	)
+}
+
+func (t *timeline) buildReplyActions(
+	key string,
+	textFn func() string,
+	focusTarget ui.Element,
+	hovered func() bool,
+	reduced func() bool,
+) {
+	copied := ui.NewSignal(false)
+	action.ActionRow(action.ActionRowSpec{
+		Key:         key + "-acts",
+		Gap:         action.ActionRowReplyGap,
+		OffsetX:     action.ActionRowReplyOffsetX,
+		Hovered:     hovered,
+		FocusTarget: focusTarget,
+		Copied:      copied,
+		Reduced:     reduced,
+		Children: func() {
+			buildTimelineCopyButton(key+"-copy", textFn, copied)
+		},
+	})
+}
+
+func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal[bool]) {
+	btn, _ := action.CopyButton(action.CopySpec{
+		Key:      key,
+		Label:    locales.CommonCopy(),
+		Tooltip:  locales.CommonCopy(),
+		Text:     textFn,
+		Copied:   copied,
+		Size:     action.ActionRowButtonSize,
+		IconSize: action.ActionRowIconSize,
+		Radius:   theme.Peek().RBtn,
+	})
+	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
+}
+
+// buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；
+// 重试成功后这条只是历史，收成一行淡色说明，不再像没解决的错误。
+func (t *timeline) buildStatusNote(key string, m groupMessage) {
+	r := theme.Reader()
+	faint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	if m.Status != jobFailed {
+		ui.Text(locales.BotsReplyStopped).Key(key+"-status").Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
+		return
+	}
+	ws, c := t.p.ws, t.c
+	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
+		if done {
+			ui.Text(failText(m)).Key(key+"-status").Selectable().Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
+			return
+		}
+		ui.Column().Key(key+"-status").Style(
+			s.Width(s.Fill), s.MaxWidth(560), s.Padding(12, 14), s.Gap(6), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Danger.Alpha(0.05).Over(cur.Card)), s.BorderColor(cur.Danger.Alpha(0.26).Over(cur.Line)))
+			}),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(danger), s.NoShrink(true))
+				ui.Text(failText(m)).Selectable().Style(
+					s.FontSize(13.5), s.LineHeight(1.45), s.Grow(1), s.MinWidth(0),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+				ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
+					action.IconButton(action.IconSpec{
+						Key: key + "-retry", Icon: icons.RotateCcw, Label: locales.CommonRetry, Size: 20, IconSize: 11,
+						Radius: theme.Peek().RSM, Disabled: retrying.Get,
+						OnClick: func() { t.retry(m.Seq, retrying, retryErr) },
+					})
+				})
+			})
+			ui.Show(func() bool { return retryErr.Get() != "" }, func() {
+				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+			})
+		})
+	})
 }

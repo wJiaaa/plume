@@ -231,7 +231,7 @@ launch_task() {
 
 run_gofmt() {
 	local unformatted
-	unformatted="$(gofmt -l . pkg)"
+	unformatted="$(gofmt -l . pkg | awk '!/^\.claude\//')"
 	if [ -n "$unformatted" ]; then
 		echo "FAIL: 以下文件未通过 gofmt 检查（请运行 make fmt）：" >&2
 		echo "$unformatted" >&2

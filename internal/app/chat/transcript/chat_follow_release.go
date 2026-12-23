@@ -18,21 +18,10 @@ import (
 )
 
 const (
-	FollowReleaseMs, followReleaseFastRate, followReleaseTailMs = 40.0, 0.5, 80.0
-	followGapMaxMs, followGapResetMs, followGapAlpha            = 300.0, 1500.0, 0.3
-	followTail, followJumpMax                                   = time.Second, 600.0
+	// FollowReleaseMs 转发自 display.FollowReleaseMs，保持包内既有常量名。
+	FollowReleaseMs = display.FollowReleaseMs
+	followTail      = time.Second
 )
-
-type replyGrowth struct {
-	natural, release, flow, gap          float64
-	measured, seenLive, catching         bool
-	ramp                                 display.Spring
-	at, flowAt, since, lastGrow, endedAt time.Time
-}
-
-func followStiffness(rate float64) float64 {
-	return min(1/followTauMinMs, max(1/followTauMaxMs, 3*rate/followChaseLag))
-}
 
 // followAnimStiffness 将跟底弹簧参数换算为等效刚度，避免首次从 Duration 切入较低 Stiffness 时误清 glideFor 触发跳追。
 func followAnimStiffness(an ui.Animation) float64 {
@@ -67,204 +56,32 @@ func shouldEscalateFollowAnim(prev *ui.Animation, next ui.Animation) bool {
 	return next.Spring.Stiffness > prevK*1.8
 }
 
-// FollowReleaseSpeed 返回释放层此刻的放出速率（像素/毫秒）。
+// FollowReleaseSpeed 返回释放层此刻的放出速率（像素/毫秒），实现已下沉至 display.FollowReleaseSpeed。
 func FollowReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
-	if rate >= followReleaseFastRate {
-		return rate + buffered/FollowReleaseMs
-	}
-	if !live {
-		return rate + buffered/followReleaseTailMs
-	}
-	window := max(FollowReleaseMs, min(followGapMaxMs, gap))
-	return max(rate, min(buffered, min(followChaseLag, rate*window))/window) + max(0.0, buffered-min(followChaseLag, rate*window))/FollowReleaseMs
+	return display.FollowReleaseSpeed(rate, buffered, gap, live)
 }
 
 // onGrowingReplyPinWrite 仅用于包内回归测试观测离底期间是否零 60fps 改写 pinnedHSig，生产环境恒为 nil。
 var onGrowingReplyPinWrite func(key string, h float32)
 
-// buildGrowingReply 画一条回复正文：live（还在写、或写完后 followTail 内）且处于底部跟随时按释放层和第一级弹簧追向真实高度；
+// buildGrowingReply 画一条回复正文：复用 display.GrowingReply 按释放层和第一级弹簧追向真实高度；
 // 用户一旦滚离底部或拖拽滚动条立即释放自然高度并停掉 60fps 帧循环，回底后无缝恢复。
 func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readLive, readFollow func() bool, body func() ui.Element) ui.Reader[bool] {
-	initLive := readLive != nil && ui.Untrack(readLive)
-	settledSig, pinnedHSig := ui.NewSignal(!initLive), ui.NewSignal(float32(-1))
-	setPinnedH := func(v float32) {
-		if pinnedHSig.Peek() != v {
-			pinnedHSig.Set(v)
-			if onGrowingReplyPinWrite != nil {
-				onGrowingReplyPinWrite(key, v)
-			}
+	var onChase func(float64, time.Time)
+	if vp != nil {
+		onChase = func(omega float64, now time.Time) {
+			vp.FollowFlow.ChaseOmega, vp.FollowFlow.ChaseAt = omega, now
 		}
 	}
-	isFollowing := func() bool { return readFollow == nil || ui.Untrack(readFollow) }
-	wrap := ui.Column().Key(key).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
-		if h := pinnedHSig.Get(); h >= 0 {
-			return s.Height(s.Px(h))
-		}
-		return s.Attr{}
-	}))
-	var host ui.Element
-	wrap.Children(func() {
-		host = ui.Column().Key(key+"-body").Style(s.Width(s.Fill), s.NoShrink(true))
-		host.Children(func() { body().Style(s.NoShrink(true)) })
+	return display.GrowingReply(display.GrowingReplySpec{
+		Key:        key,
+		Live:       readLive,
+		Follow:     readFollow,
+		Reduced:    a.app.ReduceMotion,
+		OnChase:    onChase,
+		OnPinWrite: onGrowingReplyPinWrite,
+		Body:       body,
 	})
-	if !initLive {
-		return settledSig
-	}
-	st := &replyGrowth{seenLive: true}
-	resetGrowth := func(clearSeen bool) {
-		st.ramp, st.release, st.catching = display.Spring{At: st.natural}, st.natural, false
-		st.seenLive = st.seenLive && !clearSeen
-	}
-	var step func(time.Time) bool
-	loop := ui.OnFrame(func(f ui.Frame) bool { return step != nil && step(f.Now) })
-	loop.Stop()
-	step = func(now time.Time) bool {
-		live := readLive != nil && ui.Untrack(readLive)
-		if live {
-			st.seenLive, st.endedAt = true, time.Time{}
-		} else if st.seenLive && st.endedAt.IsZero() {
-			st.endedAt = now
-		}
-		output := live || (st.seenLive && now.Sub(st.endedAt) < followTail)
-		if host.Valid() && host.LayoutBounds().H > 0 {
-			measured := float64(host.LayoutBounds().H)
-			if st.measured {
-				st.addFlow(now, measured-st.natural)
-			} else {
-				st.ramp, st.release = display.Spring{At: measured}, measured
-			}
-			st.natural, st.measured = measured, true
-		}
-		natural, dt := st.natural, 16.0
-		if !st.at.IsZero() {
-			dt = min(50, max(0, float64(now.Sub(st.at))/float64(time.Millisecond)))
-		}
-		st.at = now
-		if !isFollowing() {
-			resetGrowth(!output)
-			setPinnedH(-1)
-			kit.SetSignalIfChanged(settledSig, !live)
-			return false
-		}
-		settled, pinned, pending := true, false, natural-st.ramp.At
-		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
-		// 流式输出期间 Markdown 临时块重排导致高度小幅回缩（<=48px）时维持单调高水位防整屏下坠抖动，待输出结束再贴合真实高。
-		if st.measured && live && !a.app.ReduceMotion() && pending < 0 && -pending <= 48 {
-			pinned = true
-		} else if !st.measured || !active || a.app.ReduceMotion() || pending < 0 || pending > followJumpMax {
-			resetGrowth(!output)
-		} else {
-			rate := st.outputRate(now)
-			omega := followStiffness(rate)
-			if natural > st.release {
-				buffered, adv := natural-st.release, 0.0
-				switch {
-				case rate >= followReleaseFastRate:
-					adv = (buffered + rate*FollowReleaseMs) * (1 - math.Exp(-dt/FollowReleaseMs))
-				case !live:
-					adv = (buffered + rate*followReleaseTailMs) * (1 - math.Exp(-dt/followReleaseTailMs))
-				default:
-					adv = FollowReleaseSpeed(rate, buffered, st.gap, live) * dt
-				}
-				st.release += min(buffered, adv)
-			} else {
-				st.release = natural
-			}
-			if st.release > st.ramp.At {
-				display.AdvanceSpring(&st.ramp, st.release, omega, dt)
-			}
-			if st.ramp.At > natural {
-				st.ramp = display.Spring{At: natural}
-			}
-			if vp != nil {
-				vp.FollowFlow.ChaseOmega, vp.FollowFlow.ChaseAt = omega, now
-			}
-			pinned = true
-			if natural-st.ramp.At >= 0.5 {
-				settled, st.catching = false, true
-			} else {
-				resetGrowth(!output)
-				pinned = live
-			}
-		}
-		nextPin := float32(-1)
-		if pinned {
-			nextPin = float32(math.Round(st.ramp.At))
-		}
-		setPinnedH(nextPin)
-		kit.SetSignalIfChanged(settledSig, settled)
-		return !settled || live
-	}
-	ensureLoop := func() {
-		if host.Valid() && !loop.Running() && isFollowing() {
-			loop.Start()
-		}
-	}
-	ensureLoop()
-	ui.AfterFrame(func() {
-		if !host.Valid() {
-			return
-		}
-		if h := host.LayoutBounds().H; isFollowing() && st.seenLive && !loop.Running() && h > 0 && math.Abs(float64(h)-st.natural) >= 0.5 {
-			ensureLoop()
-		}
-	})
-	ui.Watch(readLive, func(_, _ bool) { ensureLoop() })
-	if readFollow != nil {
-		ui.Watch(readFollow, func(follow, _ bool) {
-			if !follow {
-				loop.Stop()
-				resetGrowth(false)
-				setPinnedH(-1)
-				if readLive == nil || !ui.Untrack(readLive) {
-					kit.SetSignalIfChanged(settledSig, true)
-				}
-				return
-			}
-			if host.Valid() && host.LayoutBounds().H > 0 {
-				st.natural, st.measured = float64(host.LayoutBounds().H), true
-			}
-			resetGrowth(false)
-			st.at = time.Time{}
-			if st.seenLive || (readLive != nil && ui.Untrack(readLive)) {
-				ensureLoop()
-			}
-		})
-	}
-	ui.OnCleanup(loop.Stop)
-	return settledSig
-}
-func (st *replyGrowth) addFlow(now time.Time, grew float64) {
-	kept, added := 0.0, 0.0
-	if !st.flowAt.IsZero() {
-		kept = st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs)
-	}
-	if grew >= 1 {
-		added = min(grew, followChaseMax)
-	}
-	if added > 0 {
-		if kept < 1 {
-			st.since, st.gap, st.lastGrow = now, 0, time.Time{}
-		}
-		if !st.lastGrow.IsZero() {
-			if iv := float64(now.Sub(st.lastGrow)) / float64(time.Millisecond); iv > followGapResetMs {
-				st.gap = 0
-			} else if iv > 0 && st.gap == 0 {
-				st.gap = min(followGapMaxMs, iv)
-			} else if iv > 0 {
-				st.gap += followGapAlpha * (min(followGapMaxMs, iv) - st.gap)
-			}
-		}
-		st.lastGrow = now
-	}
-	st.flow, st.flowAt = kept+added, now
-}
-func (st *replyGrowth) outputRate(now time.Time) float64 {
-	if st.flowAt.IsZero() {
-		return 0
-	}
-	elapsed := max(150, float64(now.Sub(st.since))/float64(time.Millisecond))
-	return st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs) / (followFlowTauMs * (1 - math.Exp(-elapsed/followFlowTauMs)))
 }
 func firstVisibleTranscriptRound(items []state.TranscriptItem, firstVis int) int {
 	for i := max(0, firstVis); i < len(items); i++ {

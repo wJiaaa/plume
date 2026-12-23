@@ -741,7 +741,7 @@ def resolve_go_expr(
 def iter_prod_files(root: Path) -> list[tuple[Path, str]]:
     """遍历待扫描的生产代码文件（.go 非 _test.go、manifest-v2.schema.json）。"""
     out: list[tuple[Path, str]] = []
-    skip_dirs = {".git", "node_modules", "build", "dist", ".cache", "testdata", "vendor"}
+    skip_dirs = {".git", ".mygo", ".agents", ".claude", "node_modules", "build", "dist", ".cache", "testdata", "vendor"}
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in skip_dirs)
         for fn in sorted(filenames):

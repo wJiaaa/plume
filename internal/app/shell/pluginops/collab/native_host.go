@@ -151,7 +151,7 @@ func (h *Host) markdownRenderer(owner string) func(pluginsurface.MarkdownSpec) {
 		} else {
 			sid = ""
 		}
-		chattranscript.BuildSessionMarkdown(a, h.transcript, spec.Key, sid, cwd, spec.Text, spec.Stream, spec.Done, spec.Bubble)
+		chattranscript.BuildSessionMarkdown(a, h.transcript, spec.Key, sid, cwd, spec.Text, spec.Stream, spec.Done, spec.Settled, spec.Bubble)
 	}
 }
 

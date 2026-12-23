@@ -40,6 +40,8 @@ type Spec struct {
 	Label       func() string
 	Placeholder func() string
 	AutoFocus   bool
+	// MeasureWidth > 0 时按该可用宽度预先估算首帧文本高度，避免新建编辑框第 1→2 帧高度跳动。
+	MeasureWidth float32
 	// FontSize 为 0 时用 14。
 	FontSize float32
 	// MaxLines 为 0 时最多长到 8 行，再多就在框内滚动。
@@ -203,20 +205,21 @@ func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
 		maxLines = defaultMaxLines
 	}
 	input := richinput.View(&h.st, spec.Value, theme.Reader(), richinput.Options{
-		Key:         spec.Key + "-input",
-		Label:       spec.Label,
-		Placeholder: spec.Placeholder,
-		FontSize:    fontSize,
-		LineHeight:  DefaultLineHeight,
-		MinLines:    1,
-		MaxLines:    maxLines,
-		MaxHeight:   spec.MaxHeight,
-		PadTop:      InputPadTop,
-		PadRight:    InputPadRight,
-		PadBottom:   InputPadBottom,
-		PadLeft:     InputPadLeft,
-		AutoFocus:   spec.AutoFocus,
-		Ref:         &h.editor,
+		Key:          spec.Key + "-input",
+		Label:        spec.Label,
+		Placeholder:  spec.Placeholder,
+		FontSize:     fontSize,
+		LineHeight:   DefaultLineHeight,
+		MinLines:     1,
+		MaxLines:     maxLines,
+		MaxHeight:    spec.MaxHeight,
+		PadTop:       InputPadTop,
+		PadRight:     InputPadRight,
+		PadBottom:    InputPadBottom,
+		PadLeft:      InputPadLeft,
+		AutoFocus:    spec.AutoFocus,
+		MeasureWidth: spec.MeasureWidth,
+		Ref:          &h.editor,
 		OnKey: func(key ui.Key, mods ui.Modifiers) bool {
 			if h.mentions != nil && h.mentions.onKey(key, mods) {
 				return true
