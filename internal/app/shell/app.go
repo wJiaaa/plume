@@ -133,6 +133,7 @@ type app struct {
 	unregPluginV2      atomic.Pointer[func()]
 	mainWin            atomic.Pointer[mygo.Window]
 	mainFrameHandle    ui.Element
+	lastChromeRight    float32
 	platformOS         string
 	worktreeCoord      *wt.Coordinator
 	railPanel          railPanelState

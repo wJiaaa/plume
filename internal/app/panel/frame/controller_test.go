@@ -702,7 +702,7 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
 			BuildPanel(h, 420, 1, 0, false, 0)
 		})
-		resizerEl = BuildPanelResizer(h, 1100, 0, 420, kit.PanelMinWidth, 720, 1, 0, 0, widthSig, activeSig)
+		resizerEl = BuildPanelResizer(h, 1100, 0, 420, kit.PanelMinWidth, 720, 1, 0, 0, 0, widthSig, activeSig)
 	}, 1100, 640, ui.TesterOptions{ReduceMotion: true})
 	defer tt.Close()
 	tt.Frame()

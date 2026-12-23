@@ -132,14 +132,14 @@ func BuildPanelAddMenu(h *Host) {
 	h.Ctrl.buildPanelAddMenu()
 }
 
-// BuildPanelResizer 渲染对话区与右侧面板交界处的无外观拖拽调宽热区。
+// BuildPanelResizer 渲染对话区与右侧面板交界处的无外观拖拽调宽热区，rightChrome 为顶行右侧窗口按钮让位宽度。
 func BuildPanelResizer(
 	h *Host,
-	winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32,
+	winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset, rightChrome float32,
 	widthSig *ui.Signal[float32],
 	activeSig *ui.Signal[bool],
 ) ui.Element {
-	return h.Ctrl.buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset, widthSig, activeSig)
+	return h.Ctrl.buildPanelResizer(winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset, rightChrome, widthSig, activeSig)
 }
 
 // BuildPanelToggle 渲染钉在工作区右上角的右侧面板折叠切换按钮。
@@ -207,9 +207,9 @@ func PanelFocusWithin(h *Host) bool {
 	return h.Ctrl.PanelFocusWithin()
 }
 
-// PanelWidthFor 计算当前窗口与侧栏宽度下右侧面板的显示宽度与拖拽上下限。
-func PanelWidthFor(h *Host, windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
-	return h.Ctrl.panelWidthFor(windowWidth, sidebarWidth)
+// PanelWidthFor 计算当前窗口、侧栏宽度与顶行右侧窗口按钮让位（rightChrome）下右侧面板的显示宽度与拖拽上下限。
+func PanelWidthFor(h *Host, windowWidth, sidebarWidth, rightChrome float32) (width, minWidth, maxWidth float32) {
+	return h.Ctrl.panelWidthFor(windowWidth, sidebarWidth, rightChrome)
 }
 
 // SelectPanelTab 激活指定 ID 的面板标签页并按需聚焦终端。

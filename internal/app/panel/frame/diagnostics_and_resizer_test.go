@@ -134,7 +134,7 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
 			BuildPanel(h, 400, 1, 0, false, 0)
 		})
-		resizerEl = BuildPanelResizer(h, 1000, 0, 400, 280, 680, 1, 0, 0, widthSig, activeSig)
+		resizerEl = BuildPanelResizer(h, 1000, 0, 400, 280, 680, 1, 0, 0, 0, widthSig, activeSig)
 	}, 1000, 600, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
@@ -198,7 +198,7 @@ func TestFramePanelResizerClearsChatScrollbarThumb(t *testing.T) {
 				BuildPanel(h, 394, 1, 0, false, 0)
 			})
 		})
-		resizerEl = BuildPanelResizer(h, 1000, 0, 394, 280, 680, 1, 0, 0, widthSig, activeSig)
+		resizerEl = BuildPanelResizer(h, 1000, 0, 394, 280, 680, 1, 0, 0, 0, widthSig, activeSig)
 	}, 1000, 600, ui.TesterOptions{ReduceMotion: true})
 	defer tt.Close()
 	tt.Frame()

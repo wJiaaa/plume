@@ -42,13 +42,15 @@ type stackedStageSnap struct {
 	canVertResize bool
 }
 
-// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列时，是否应采用对话在上、面板在下的上下排轴向。
+// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列（含顶行右侧窗口按钮让位 rightChrome）时，
+// 是否应采用对话在上、面板在下的上下排轴向。
 // 判定仅依赖几何尺寸与非全屏态，不绑定面板展开态，确保面板在窄窗执行关闭动画期间仍留在底部平滑收起。
-func ShouldStackSinglePanel(a *state.App, availableW, stageH float32, maximized bool) bool {
+func ShouldStackSinglePanel(a *state.App, availableW, stageH float32, maximized bool, rightChrome float32) bool {
 	if a == nil || maximized {
 		return false
 	}
-	if availableW <= 0 || availableW >= kit.ContentMinWidth+kit.PanelMinWidth {
+	rc := max(float32(0), rightChrome)
+	if availableW <= 0 || availableW >= kit.ContentMinWidth+kit.PanelMinWidth+rc {
 		return false
 	}
 	return stageH <= 0 || stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap

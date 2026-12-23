@@ -150,9 +150,9 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		narrowDrawer := winW > 0 && winW < kit.CompactWindowWidth
 		inlineOpen := a.SidebarOpen && !narrowDrawer
 		sidebarW, maxSidebarW := sidebarrail.SidebarWidthFor(&a.App, winW)
-		panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*boolToFloat32(inlineOpen))
-		inExtensions, railPageID := a.AgentRuntime.SidebarNav.IsExtensions(), a.actions.ResolveActiveRailPageID()
 		chrome := kit.ResolveWindowChrome(a.platformOS, bar)
+		panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*boolToFloat32(inlineOpen), chrome.RightInset)
+		inExtensions, railPageID := a.AgentRuntime.SidebarNav.IsExtensions(), a.actions.ResolveActiveRailPageID()
 		chromeEndPad := max(float32(8), chrome.RightInset+8-kit.CardInset)
 		panelToggleRight := max(kit.CardInset+8, chrome.RightInset+8)
 		togglePillPad := panelToggleRight - kit.CardInset + 36
@@ -170,11 +170,12 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 
 	a.watchRailPanelScope(layoutMemo)
 	var prevStandalone, prevNarrow bool
-	ui.Watch(func() [3]float32 {
+	ui.Watch(func() [4]float32 {
 		ls := layoutMemo.Get()
-		return [3]float32{ls.winW, boolToFloat32(ls.inStandalonePage), boolToFloat32(ls.narrowDrawer)}
-	}, func(cur, _ [3]float32) {
+		return [4]float32{ls.winW, boolToFloat32(ls.inStandalonePage), boolToFloat32(ls.narrowDrawer), ls.chrome.RightInset}
+	}, func(cur, _ [4]float32) {
 		mainWin.LastWinW = cur[0]
+		a.lastChromeRight = cur[3]
 		inStandalone, narrow := cur[1] > 0.5, cur[2] > 0.5
 		if inStandalone && narrow && (!prevStandalone || !prevNarrow) && a.SidebarOpen {
 			a.SidebarOpen = false
@@ -213,7 +214,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		_, curSideW, leftInset := inlineMetrics(ls, openP)
 		availW := max(float32(0), ls.winW-curSideW-leftInset-kit.CardInset)
 		availH := max(float32(0), ls.winH-ls.topInsetH-kit.CardInset-2*kit.MainFrameBorder)
-		return panelframe.ShouldStackSinglePanel(&a.App, availW, availH, false)
+		return panelframe.ShouldStackSinglePanel(&a.App, availW, availH, false, ls.chrome.RightInset)
 	}
 	wasMax, panelMaxAnim := initLS.wantPanelMax, ui.NewAnimated(boolToFloat32(initLS.wantPanelMax), slideAnim)
 	type panelMaxWatchKey struct {
@@ -412,7 +413,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 			panelframe.BuildPanelResizer(
 				&a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen),
 				ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.PanelProgress, g.slide.MaxProgress,
-				topInset, vs.panelDragW, vs.panelEdge,
+				topInset, ls.chrome.RightInset, vs.panelDragW, vs.panelEdge,
 			)
 		})
 		ui.Show(func() bool { return !vs.layoutMemo.Get().narrowDrawer }, func() {

@@ -21,15 +21,24 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 	avail1500 := float32(1500) - kit.RailWidth - kit.CardInset - 248
 
 	// 1. 单屏模式：100% 保持既有计算公式。
-	wSingle, minSingle, maxSingle := PanelWidthFor(h, 1500, 248)
+	wSingle, minSingle, maxSingle := PanelWidthFor(h, 1500, 248, 0)
 	if wSingle != 500 || minSingle != kit.PanelMinWidth || maxSingle != avail1500-kit.ContentMinWidth {
 		t.Fatalf("单屏公式不应变化：got=(%v, %v, %v)", wSingle, minSingle, maxSingle)
+	}
+	// Windows(138) / Linux(110) 右侧窗口按钮让位直接叠加到面板最小宽。
+	_, minWin, maxWin := PanelWidthFor(h, 1240, 248, 138)
+	if minWin != kit.PanelMinWidth+138 || maxWin != float32(1240)-248-kit.CardInset-kit.ContentMinWidth {
+		t.Fatalf("Windows 单屏最小宽应包含 138 让位：min=%v max=%v", minWin, maxWin)
+	}
+	_, minLinux, _ := PanelWidthFor(h, 1240, 248, 110)
+	if minLinux != kit.PanelMinWidth+110 {
+		t.Fatalf("Linux 单屏最小宽应包含 110 让位：min=%v", minLinux)
 	}
 
 	// 2. 双分屏激活：在 1240px（avail=936 >= 642+260）下为中央双屏预留 2*320+2 = 642px，右侧面板最小压到 260px，三栏仍可共存。
 	a.EnsureSplitStage().OpenSplit("", "s2", 1240)
 	avail1240 := float32(1240) - kit.RailWidth - kit.CardInset - 248
-	wSplit, minSplit, maxSplit := PanelWidthFor(h, 1240, 248)
+	wSplit, minSplit, maxSplit := PanelWidthFor(h, 1240, 248, 0)
 	wantMax := avail1240 - (splitPaneMinWidth*2 + 2)
 	if wSplit != wantMax || minSplit != splitPanelMinWidth || maxSplit != wantMax {
 		t.Fatalf("1240px 双分屏下应为两屏预留 642px 并允许面板压到 260px：got=(%v, %v, %v) wantMax=%v", wSplit, minSplit, maxSplit, wantMax)
@@ -40,7 +49,7 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 
 	// 3. 更窄窗口（1112px, available=856 < 642+260）无法同时容纳双屏与 260px 面板，优雅退回常规单屏最小内容宽公式。
 	avail1112 := float32(1112) - kit.CardInset - 248
-	wNarrow, minNarrow, maxNarrow := PanelWidthFor(h, 1112, 248)
+	wNarrow, minNarrow, maxNarrow := PanelWidthFor(h, 1112, 248, 0)
 	if minNarrow != kit.PanelMinWidth || maxNarrow != avail1112-kit.ContentMinWidth || wNarrow != maxNarrow {
 		t.Fatalf("过窄窗口回落常规公式不符：got=(%v, %v, %v) wantMax=%v", wNarrow, minNarrow, maxNarrow, avail1112-kit.ContentMinWidth)
 	}

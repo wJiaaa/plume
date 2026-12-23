@@ -197,14 +197,16 @@ func (c *Controller) TabTooltipFor(ref statewf.PanelTabRef, m locales.Messages) 
 	}
 }
 
-// panelWidthFor 给出当前窗口和侧栏宽度下面板实际显示的宽度与拖拽上下限；严格按会话独立记忆，
+// panelWidthFor 给出当前窗口、侧栏宽度与顶行右侧窗口按钮让位下面板实际显示的宽度与拖拽上下限；严格按会话独立记忆，
 // 未拖过宽度时按不随侧栏开合变化的窗口基准宽取单屏 40% / 双分屏 30%（上限 420px），仅在触碰当前可用空间上限时钳制。
-func (c *Controller) panelWidthFor(windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
+func (c *Controller) panelWidthFor(windowWidth, sidebarWidth, rightChrome float32) (width, minWidth, maxWidth float32) {
 	splitActive := c.app.IsSplitStageActive()
 	sid := c.activeScope.SessionID
+	rc := max(float32(0), rightChrome)
 	if windowWidth <= 0 {
 		preferred := c.sessionPanelPreferredWidth(sid, 0, splitActive)
-		return preferred, kit.PanelMinWidth, preferred
+		minW := kit.PanelMinWidth + rc
+		return max(preferred, minW), minW, max(preferred, minW)
 	}
 	leftInset := float32(0)
 	if sidebarWidth <= 0 {
@@ -215,11 +217,11 @@ func (c *Controller) panelWidthFor(windowWidth, sidebarWidth float32) (width, mi
 		return 0, 0, 0
 	}
 	preferred := c.sessionPanelPreferredWidth(sid, windowWidth, splitActive)
-	contentMin, panelMin := kit.ContentMinWidth, kit.PanelMinWidth
+	contentMin, panelMin := kit.ContentMinWidth, kit.PanelMinWidth+rc
 	if splitActive {
 		splitMin := splitPaneMinWidth*2 + 2
-		if available >= splitMin+splitPanelMinWidth {
-			contentMin, panelMin = splitMin, splitPanelMinWidth
+		if available >= splitMin+splitPanelMinWidth+rc {
+			contentMin, panelMin = splitMin, splitPanelMinWidth+rc
 		}
 	}
 	if available >= contentMin+panelMin {
@@ -227,7 +229,7 @@ func (c *Controller) panelWidthFor(windowWidth, sidebarWidth float32) (width, mi
 		minWidth = panelMin
 		return min(max(preferred, minWidth), maxWidth), minWidth, maxWidth
 	}
-	maxWidth = min(kit.PanelMinWidth, available*0.5)
+	maxWidth = min(panelMin, available*0.5)
 	minWidth = maxWidth
 	return min(preferred, maxWidth), minWidth, maxWidth
 }
@@ -235,7 +237,7 @@ func (c *Controller) panelWidthFor(windowWidth, sidebarWidth float32) (width, mi
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：
 // 拖拽过程仅更新内存宽度（零磁盘 I/O 与零 Snapshot），松手或双击重置才由 Controller 单点 PersistScope 落盘一次。
 func (c *Controller) buildPanelResizer(
-	winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32,
+	winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset, rightChrome float32,
 	widthSig *ui.Signal[float32],
 	activeSig *ui.Signal[bool],
 ) ui.Element {
@@ -297,7 +299,7 @@ func (c *Controller) buildPanelResizer(
 		DynamicBounds: func() (float32, float32, float32, float32) {
 			_ = c.app.Signals.Watch(kit.DomainLayout)
 			ww := liveWinW()
-			pw, minW, maxW := c.panelWidthFor(ww, liveSideW(ww))
+			pw, minW, maxW := c.panelWidthFor(ww, liveSideW(ww), rightChrome)
 			dw := kit.PanelDefaultWidth
 			if c.activeScope.SessionID != "" {
 				splitActive := c.app.IsSplitStageActive()

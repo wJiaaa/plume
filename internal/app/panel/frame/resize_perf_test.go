@@ -233,7 +233,7 @@ func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 			BuildPanelLive(h, PanelLiveLayout{
 				InnerPanelW: func() float32 {
 					_ = panelWSig.Get()
-					pw, _, _ := PanelWidthFor(h, 1280, 0)
+					pw, _, _ := PanelWidthFor(h, 1280, 0, 0)
 					return pw
 				},
 				PanelProgress:  func() float32 { return 1 },
@@ -241,7 +241,7 @@ func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 				Compact:        func() bool { return false },
 				ToggleRightPad: func() float32 { return 42 },
 			})
-			resizerEl = BuildPanelResizer(h, 1280, 0, 500, kit.PanelMinWidth, 860, 1, 0, 0, panelWSig, edgeSig)
+			resizerEl = BuildPanelResizer(h, 1280, 0, 500, kit.PanelMinWidth, 860, 1, 0, 0, 0, panelWSig, edgeSig)
 		})
 	}, 1280, 760)
 	tester.SetLocale("zh-Hans")

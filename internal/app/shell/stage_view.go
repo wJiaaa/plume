@@ -49,11 +49,11 @@ func (a *app) syncStageGeometryForCurrentSession() {
 	inlineF := boolToFloat32(a.SidebarOpen && winW >= kit.CompactWindowWidth)
 	sidebarW, _ := sidebarrail.SidebarWidthFor(&a.App, winW)
 	curSidebarW, leftInset := kit.SplitShellWidth(sidebarW, inlineF), kit.CardInset*(1-inlineF)
-	panelW, _, _ := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*inlineF)
+	panelW, _, _ := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*inlineF, a.lastChromeRight)
 	topRowFullW := max(float32(0), winW-curSidebarW-kit.CardInset)
 	frameBorders := 2 * kit.MainFrameBorder
 	frameInnerW := max(float32(1), topRowFullW-leftInset-frameBorders)
-	stacked := a.ChatSplit.StageH > 0 && panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+frameBorders, a.ChatSplit.StageH, false)
+	stacked := a.ChatSplit.StageH > 0 && panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+frameBorders, a.ChatSplit.StageH, false, a.lastChromeRight)
 	open := a.panelCtrl.IsPanelOpen()
 	wantMax := open && a.panelCtrl.IsMaximized()
 	slide := panelframe.PanelSlideLayout{

@@ -64,7 +64,7 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	avail := winW - kit.RailWidth - kit.CardInset - sideW
 
 	// 1. 会话 A 使用自身记忆宽度 520。
-	wA, _, _ := PanelWidthFor(h, winW, sideW)
+	wA, _, _ := PanelWidthFor(h, winW, sideW, 0)
 	if wA != 520 {
 		t.Fatalf("会话 A 应恢复自身记忆宽度 520，实际=%v", wA)
 	}
@@ -72,7 +72,7 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	// 2. 切到未拖过宽度的会话 B：动态默认占工作区可用宽度 40%，绝不被会话 A 或全局 PanelWidth 污染。
 	a.CurrentID = "sess-b"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-b"})
-	wB, minB, maxB := PanelWidthFor(h, winW, sideW)
+	wB, minB, maxB := PanelWidthFor(h, winW, sideW, 0)
 	wantDefault := min(maxB, max(minB, float32(math.Round(float64(avail*0.4)))))
 	if wB != wantDefault {
 		t.Fatalf("未拖过宽度的会话 B 应动态默认占可用宽 40%% (%v)，实际=%v", wantDefault, wB)
@@ -80,12 +80,12 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 
 	// 3. 修改会话 B 的内存态宽度为 360 后，切回会话 A 仍保持 520，且全局 Prefs.PanelWidth 未被改写。
 	ctrl.ensureLayout("sess-b").Width = 360
-	if wB2, _, _ := PanelWidthFor(h, winW, sideW); wB2 != 360 {
+	if wB2, _, _ := PanelWidthFor(h, winW, sideW, 0); wB2 != 360 {
 		t.Fatalf("会话 B 独立宽度应为 360，实际=%v", wB2)
 	}
 	a.CurrentID = "sess-a"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-a"})
-	if wA2, _, _ := PanelWidthFor(h, winW, sideW); wA2 != 520 {
+	if wA2, _, _ := PanelWidthFor(h, winW, sideW, 0); wA2 != 520 {
 		t.Fatalf("切回会话 A 应严格保持 520，实际=%v", wA2)
 	}
 	if a.Prefs.PanelWidth != 600 {
@@ -101,24 +101,24 @@ func TestPanelDefaultWidthInvariantAcrossSidebarToggle(t *testing.T) {
 	NewController(a, h)
 
 	const winW float32 = 1508
-	wOpenDefault, _, _ := PanelWidthFor(h, winW, kit.SidebarDefaultWidth)
-	wOpenWide, _, _ := PanelWidthFor(h, winW, 297)
-	wCollapsed, _, _ := PanelWidthFor(h, winW, 0)
+	wOpenDefault, _, _ := PanelWidthFor(h, winW, kit.SidebarDefaultWidth, 0)
+	wOpenWide, _, _ := PanelWidthFor(h, winW, 297, 0)
+	wCollapsed, _, _ := PanelWidthFor(h, winW, 0, 0)
 	if wOpenDefault != wCollapsed || wOpenWide != wCollapsed {
 		t.Fatalf("未拖过宽度的会话收起或拖动侧栏不应改变右侧面板宽度：openDefault=%v openWide=%v collapsed=%v", wOpenDefault, wOpenWide, wCollapsed)
 	}
 
 	// 双分屏模式下收起侧栏同样保持默认宽度稳定。
 	a.EnsureSplitStage().OpenSplit("sess-undragged", "sess-other", winW)
-	wSplitOpen, _, _ := PanelWidthFor(h, winW, kit.SidebarDefaultWidth)
-	wSplitCollapsed, _, _ := PanelWidthFor(h, winW, 0)
+	wSplitOpen, _, _ := PanelWidthFor(h, winW, kit.SidebarDefaultWidth, 0)
+	wSplitCollapsed, _, _ := PanelWidthFor(h, winW, 0, 0)
 	if wSplitOpen != wSplitCollapsed {
 		t.Fatalf("双分屏未拖过宽度的会话收起侧栏不应改变右侧面板宽度：open=%v collapsed=%v", wSplitOpen, wSplitCollapsed)
 	}
 
 	// 窄窗触发 ContentMinWidth 空间保护时，仍按当前可用宽度的 maxWidth 钳制。
 	a.EnsureSplitStage().Reset()
-	wTight, _, maxTight := PanelWidthFor(h, 1050, 320)
+	wTight, _, maxTight := PanelWidthFor(h, 1050, 320, 0)
 	wantTightMax := float32(1050) - 320 - kit.CardInset - kit.ContentMinWidth
 	if maxTight != wantTightMax || wTight != wantTightMax {
 		t.Fatalf("窄窗带侧栏时仍应受可用空间 maxWidth 钳制：got=%v max=%v wantMax=%v", wTight, maxTight, wantTightMax)
@@ -134,15 +134,21 @@ func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {
 	ctrl := NewController(a, h)
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 
-	// 1. 可用宽 < ContentMinWidth(420) + PanelMinWidth(300) = 720 且高度足够时切为上下排；拉宽后自动恢复横排。
-	if !ShouldStackSinglePanel(a, 640, 680, false) {
+	// 1. 可用宽 < ContentMinWidth(420) + PanelMinWidth(300) + rightChrome 且高度足够时切为上下排；拉宽后自动恢复横排。
+	if !ShouldStackSinglePanel(a, 640, 680, false, 0) {
 		t.Fatal("640px 窄工作区打开面板时应切换为上下排布局")
 	}
-	if ShouldStackSinglePanel(a, 760, 680, false) {
+	if ShouldStackSinglePanel(a, 760, 680, false, 0) {
 		t.Fatal("拉宽至 760px (>=720) 后应自动恢复左右横排布局")
 	}
-	if ShouldStackSinglePanel(a, 640, 680, true) {
+	if ShouldStackSinglePanel(a, 640, 680, true, 0) {
 		t.Fatal("面板全屏最大化时不应触发上下排布局")
+	}
+	if !ShouldStackSinglePanel(a, 760, 680, false, 138) || !ShouldStackSinglePanel(a, 760, 680, false, 110) {
+		t.Fatal("Windows(138)/Linux(110) 让位下 760px 窄工作区应切换为上下排")
+	}
+	if ShouldStackSinglePanel(a, 858, 680, false, 138) || ShouldStackSinglePanel(a, 830, 680, false, 110) {
+		t.Fatal("达到 ContentMinWidth+PanelMinWidth+rightChrome 阈值后应恢复左右横排")
 	}
 
 	// 2. 真渲染上下排：对话在上、面板在下、带 4px 间距、面板带标签行与纵向拖拽分隔热区。
@@ -197,13 +203,13 @@ func TestSingleScreenStackedPanelStaysStackedWhileClosing(t *testing.T) {
 	ctrl := NewController(a, h)
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: false})
 
-	if !ShouldStackSinglePanel(a, 640, 680, false) {
+	if !ShouldStackSinglePanel(a, 640, 680, false, 0) {
 		t.Fatal("窄窗关闭面板动画途中（Open=false）仍应维持上下排布局，防止面板瞬间跳回右侧并排")
 	}
-	if ShouldStackSinglePanel(a, 760, 680, false) {
+	if ShouldStackSinglePanel(a, 760, 680, false, 0) {
 		t.Fatal("宽窗关闭面板时不应触发上下排布局")
 	}
-	if ShouldStackSinglePanel(a, 640, 680, true) {
+	if ShouldStackSinglePanel(a, 640, 680, true, 0) {
 		t.Fatal("全屏最大化态不应触发上下排布局")
 	}
 
