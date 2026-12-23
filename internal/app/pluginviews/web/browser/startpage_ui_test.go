@@ -495,3 +495,112 @@ func TestPanelSecurityPromptsCertAuthAndPermissions(t *testing.T) {
 	}
 	assertPanelCleanSignals(t, tt)
 }
+
+func TestStartPageEditJiggleSyncsDeleteBadgeAndTileHits(t *testing.T) {
+	th := newStartPageViewHarness(t, false, false, 640, 720)
+	m := locales.In("zh-Hans")
+
+	// 1. 非编辑态点击应用名称文字区，应仍可穿透命中主热区打开对应 URL。
+	btnInfo0, ok := th.tester.AccessByRole(ui.RoleButton, "GitHub")
+	if !ok {
+		t.Fatalf("未找到 GitHub 主热区按钮")
+	}
+	tileRect := btnInfo0.Bounds
+	// 点击卡片底部靠近文字的位置，验证整卡热区包含标题文字。
+	labelPt := ui.Point{X: tileRect.X + tileRect.W/2, Y: tileRect.Y + tileRect.H - 4}
+	th.tester.ClickAt(labelPt)
+	th.tester.Frame()
+	if len(th.opened) != 1 || !strings.Contains(strings.ToLower(th.opened[0]), "github") {
+		t.Fatalf("点击应用文字区应打开 GitHub，got=%v", th.opened)
+	}
+	// 移开指针避免悬停 Tooltip 落入底部文字区域干扰采样。
+	th.tester.MoveTo(ui.Point{X: 2, Y: 2})
+	th.tester.Advance(220 * time.Millisecond)
+	th.tester.Frame()
+
+	// 2. 进入编辑态后推进抖动相位，验证删除角标位于图标右上角且随图标绕中心做 X/Y 双轴刚体运动，主热区与标题文字保持静止。
+	th.ctrl.setEditMode(true)
+	th.tester.Frame()
+	delLabel := m.BrowserStartMenuDeleteApp() + " GitHub"
+	delInfo0, ok := th.tester.AccessByRole(ui.RoleButton, delLabel)
+	if !ok {
+		t.Fatalf("编辑态未找到 GitHub 删除角标按钮 %q", delLabel)
+	}
+	delRect0 := delInfo0.Bounds
+	if delRect0.X < tileRect.X+tileRect.W*0.5 || delRect0.Y > tileRect.Y+12 {
+		t.Fatalf("删除角标应位于卡片右上角，tile=%+v del=%+v", tileRect, delRect0)
+	}
+	findLabelBounds := func() (ui.Rect, bool) {
+		for _, info := range th.tester.AccessAll() {
+			if info.Name == "GitHub" && info.Role != ui.RoleButton {
+				return info.Bounds, true
+			}
+		}
+		return ui.Rect{}, false
+	}
+	labelRect0, ok := findLabelBounds()
+	if !ok {
+		t.Fatalf("未在无障碍树中找到 GitHub 标题文字节点")
+	}
+	c0X := delRect0.X + delRect0.W/2
+	c0Y := delRect0.Y + delRect0.H/2
+	var maxCenterDX, maxCenterDY float64
+	for i := 0; i < 12; i++ {
+		th.tester.Advance(45 * time.Millisecond)
+		th.tester.Frame()
+		curDel, ok := th.tester.AccessByRole(ui.RoleButton, delLabel)
+		if !ok {
+			t.Fatalf("抖动推进后丢失删除角标 %q", delLabel)
+		}
+		curBtn, ok := th.tester.AccessByRole(ui.RoleButton, "GitHub")
+		if !ok {
+			t.Fatalf("抖动推进后丢失 GitHub 主热区按钮")
+		}
+		if curBtn.Bounds != tileRect {
+			t.Fatalf("编辑态静止抖动期间主热区边界不应移动：want=%+v got=%+v", tileRect, curBtn.Bounds)
+		}
+		curLabelRect, ok := findLabelBounds()
+		if !ok || curLabelRect != labelRect0 {
+			t.Fatalf("编辑态抖动不应移动标题文字边界：ok=%v want=%+v got=%+v", ok, labelRect0, curLabelRect)
+		}
+		if dx := math.Abs(float64(curDel.Bounds.X + curDel.Bounds.W/2 - c0X)); dx > maxCenterDX {
+			maxCenterDX = dx
+		}
+		if dy := math.Abs(float64(curDel.Bounds.Y + curDel.Bounds.H/2 - c0Y)); dy > maxCenterDY {
+			maxCenterDY = dy
+		}
+	}
+	if maxCenterDX < 0.5 || maxCenterDY < 0.8 {
+		t.Fatalf("编辑态抖动期间删除角标中心未随图标绕心旋转同步位移：maxCenterDX=%.3f maxCenterDY=%.3f", maxCenterDX, maxCenterDY)
+	}
+
+	// 3. 点击删除角标应仅打开删除确认框，不得穿透误触编辑弹窗。
+	if err := th.tester.Click(delLabel); err != nil {
+		t.Fatalf("点击删除角标失败：%v", err)
+	}
+	th.tester.Frame()
+	if !th.ctrl.delConfirmOpenSig.Peek() {
+		t.Fatal("点击删除角标应打开删除确认弹窗")
+	}
+	if th.ctrl.appModalOpenSig.Peek() {
+		t.Fatal("点击删除角标不得穿透误触应用编辑弹窗")
+	}
+	th.tester.Key(0, ui.KeyEscape)
+	th.tester.Frame()
+
+	// 4. 编辑态右键卡片文字区应命中应用右键菜单，左键文字区应穿透命中底层主按钮打开应用编辑弹窗。
+	th.tester.RightClickAt(labelPt)
+	th.tester.Frame()
+	if !th.tester.HasText(m.BrowserStartMenuEditApp()) {
+		t.Fatalf("右键应用文字区应弹出应用右键菜单，texts=%q", th.tester.Texts())
+	}
+	th.tester.Key(0, ui.KeyEscape)
+	th.tester.Frame()
+
+	th.tester.ClickAt(labelPt)
+	th.tester.Frame()
+	if !th.ctrl.appModalOpenSig.Peek() || th.ctrl.appModal.nameSig.Peek() != "GitHub" {
+		t.Fatalf("编辑态点击卡片文字区应打开 GitHub 编辑弹窗，open=%v name=%q", th.ctrl.appModalOpenSig.Peek(), th.ctrl.appModal.nameSig.Peek())
+	}
+	assertPanelCleanSignals(t, th.tester)
+}

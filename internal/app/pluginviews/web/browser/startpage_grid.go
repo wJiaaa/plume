@@ -1,5 +1,5 @@
 // startpage_grid.go 渲染 Apple Safari / iTab 风格单层饱满大圆角快捷应用网格：
-// 彻底去除双层套娃灰框、实现丝滑悬停微浮微放大、iOS 长按仅抖动图标块（文字静止锐利）、拖拽重排与右键/删除确认。
+// 彻底去除双层套娃灰框、实现丝滑悬停微浮微放大、iOS 长按图标与删除角标刚体同抖（文字静止锐利）、拖拽重排与右键/删除确认。
 package browser
 
 import (
@@ -182,7 +182,7 @@ func (c *startPageController) buildAppTile(
 		}),
 	)
 
-	// 仅对单层图标方块本身施加悬停轻浮微放大 / 按压微缩 / 编辑态克制抖动。
+	// 对图标与右上角删除角标所在的刚体容器统一施加悬停轻浮微放大 / 按压微缩 / 编辑态克制抖动。
 	iconPose := ui.LivePose(func() s.Transform {
 		_ = dragRev.Get()
 		if c.drag.active && c.drag.moved && c.drag.appID == app.ID {
@@ -220,6 +220,8 @@ func (c *startPageController) buildAppTile(
 	}
 
 	tile.Children(func() {
+		// 因为图标与右上角删除角标需共享同一抖动变换父节点，且不能把删除按钮嵌套进外层 ButtonBase，
+		// 所以这里将主热区拆成铺满 tile 的底层平级按钮，上层视觉列通过 PassThrough / IgnoreInput 透传整卡交互。
 		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:              fmt.Sprintf("sp-app-btn-%s-%s", panelKey, app.ID),
 			Label:            func() string { return app.Name },
@@ -227,7 +229,6 @@ func (c *startPageController) buildAppTile(
 			TooltipPlacement: theme.TooltipBottom,
 			Tone:             primitive.ToneBare,
 			Radius:           primitive.RadiusCard,
-			Padding:          s.Padding(theme.Space4, theme.Space2),
 			OnHover:          hoveredSig.Set,
 			OnClick: func() {
 				if c.drag.suppressC || c.appLongFired {
@@ -244,20 +245,8 @@ func (c *startPageController) buildAppTile(
 					c.openInput(app.URL)
 				}
 			},
-			ExtraStyle: []s.Attr{s.Width(s.Fill), s.Align(s.Center)},
-			Children: func(_ primitive.InteractiveState) {
-				ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Overflow(s.Visible)).Children(func() {
-					ui.Box().Style(
-						s.Width(spAppIconSize), s.Height(spAppIconSize), s.Origin(0.5, 0.5), iconPose,
-					).Children(func() {
-						c.renderAppIconBox(r, app, spAppIconSize, spAppIconRadius)
-					})
-					ui.Text(app.Name).Style(
-						s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-						s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(spAppTileWidth-2), s.TextAlign(s.Center),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-					)
-				})
+			ExtraStyle: []s.Attr{
+				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
 			},
 		})
 		btn.OnPointer(func(ev ui.PointerEvent) {
@@ -343,43 +332,59 @@ func (c *startPageController) buildAppTile(
 		})
 		btn.OnMenuPress(openAppCtxMenu)
 
-		ui.Show(c.editSig.Get, func() {
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:              fmt.Sprintf("sp-app-del-%s-%s", panelKey, app.ID),
-				Label:            func() string { return panelLocNow().BrowserStartMenuDeleteApp() + " " + app.Name },
-				Tooltip:          panelLocFn(locales.Messages.BrowserStartMenuDeleteApp),
-				TooltipPlacement: theme.TooltipTop,
-				Tone:             primitive.ToneBare,
-				Radius:           primitive.RadiusPill,
-				Width:            20,
-				Height:           20,
-				Align:            s.Center,
-				Justify:          s.Center,
-				OnClick: func() {
-					c.requestDeleteApp(app)
-				},
-				ExtraStyle: []s.Attr{
-					s.Position(s.Absolute), s.Top(-2), s.Right(4), s.ZIndex(8),
-					s.BorderWidth(1.5), theme.HoverOf(r),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						badgeBg := cur.Ink.Alpha(theme.Lerp(0.72, 0.86, cur.DarkMix))
-						return s.Of(
-							s.Background(badgeBg),
-							s.BorderColor(cur.Shell.Alpha(0.92)),
-							s.Hover(s.Background(cur.Danger), s.BorderColor(cur.Danger)),
-							theme.PopoverShadowAttr(cur.DarkMix),
-						)
-					}),
-				},
-				Children: func(_ primitive.InteractiveState) {
-					ui.Icon(icons.Close).Style(
-						s.Width(10), s.Height(10),
-						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.TextColor(cur.Shell), s.GroupHover(s.TextColor(s.RGB(255, 255, 255))))
-						}),
-					)
-				},
+		ui.Column().Style(
+			s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space4, theme.Space2), s.Gap(theme.Space6), s.Overflow(s.Visible),
+		).PassThrough(true).Children(func() {
+			ui.Box().Style(
+				s.Width(spAppIconSize), s.Height(spAppIconSize), s.Origin(0.5, 0.5), s.Overflow(s.Visible), iconPose,
+			).PassThrough(true).Children(func() {
+				ui.Box().Style(s.Width(spAppIconSize), s.Height(spAppIconSize)).IgnoreInput(true).Children(func() {
+					c.renderAppIconBox(r, app, spAppIconSize, spAppIconRadius)
+				})
+				ui.Show(c.editSig.Get, func() {
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:              fmt.Sprintf("sp-app-del-%s-%s", panelKey, app.ID),
+						Label:            func() string { return panelLocNow().BrowserStartMenuDeleteApp() + " " + app.Name },
+						Tooltip:          panelLocFn(locales.Messages.BrowserStartMenuDeleteApp),
+						TooltipPlacement: theme.TooltipTop,
+						Tone:             primitive.ToneBare,
+						Radius:           primitive.RadiusPill,
+						Width:            20,
+						Height:           20,
+						Align:            s.Center,
+						Justify:          s.Center,
+						OnClick: func() {
+							c.requestDeleteApp(app)
+						},
+						ExtraStyle: []s.Attr{
+							s.Position(s.Absolute), s.Top(0), s.Right(0), s.X(6), s.Y(-6), s.ZIndex(8),
+							s.BorderWidth(1.5), theme.HoverOf(r),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								badgeBg := cur.Ink.Alpha(theme.Lerp(0.72, 0.86, cur.DarkMix))
+								return s.Of(
+									s.Background(badgeBg),
+									s.BorderColor(cur.Shell.Alpha(0.92)),
+									s.Hover(s.Background(cur.Danger), s.BorderColor(cur.Danger)),
+									theme.PopoverShadowAttr(cur.DarkMix),
+								)
+							}),
+						},
+						Children: func(_ primitive.InteractiveState) {
+							ui.Icon(icons.Close).Style(
+								s.Width(10), s.Height(10),
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									return s.Of(s.TextColor(cur.Shell), s.GroupHover(s.TextColor(s.RGB(255, 255, 255))))
+								}),
+							)
+						},
+					})
+				})
 			})
+			ui.Text(app.Name).Style(
+				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+				s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(spAppTileWidth-2), s.TextAlign(s.Center),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			).IgnoreInput(true)
 		})
 	})
 }
