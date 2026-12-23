@@ -1,9 +1,15 @@
-// sidebar_body_slide_test.go 验证侧栏主体方案 A「轻推淡入」的方向切换、110ms 退场卸载、220ms 收敛、同主体零位移、连点折返、减弱动效瞬切及抽屉隔离。
+// sidebar_body_slide_test.go 验证侧栏主体方案 A「轻推淡入」的方向切换、60ms 退场卸载、220ms 收敛、同主体零位移、连点折返、减弱动效瞬切、无重影及抽屉隔离。
 package rail
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -222,15 +228,15 @@ func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 	assertNudgedRight(t, "主页->PR 入场 PR 层(55ms)", mustFind(t, tester, "PR 侧栏操作"), newChatRest, 3, sidebarSlideEnterDist+0.5)
 	assertChromeStatic("主页->PR 中段")
 
-	// 超过 110ms（120ms）退场旧层应立即卸载，入场层仍在收尾轻推（< 220ms）。
-	stepFrame(tester, 65*time.Millisecond)
+	// 超过 60ms（65ms）退场旧层应立即卸载，入场层仍在收尾轻推（< 220ms）。
+	stepFrame(tester, 10*time.Millisecond)
 	if _, still := tester.Find(m.MenuNewChat()); still {
-		t.Fatal("主页->PR 120ms（>110ms）后默认退场层应已卸载")
+		t.Fatal("主页->PR 65ms（>60ms）后默认退场层应已卸载")
 	}
-	assertNudgedRight(t, "主页->PR 入场 PR 层(120ms)", mustFind(t, tester, "PR 侧栏操作"), newChatRest, 0.5, sidebarSlideEnterDist)
+	assertNudgedRight(t, "主页->PR 入场 PR 层(65ms)", mustFind(t, tester, "PR 侧栏操作"), newChatRest, 0.5, sidebarSlideEnterDist)
 
 	// 超过 220ms（240ms）应完全收敛归位。
-	stepFrame(tester, 120*time.Millisecond)
+	stepFrame(tester, 175*time.Millisecond)
 	prRest := mustFind(t, tester, "PR 侧栏操作")
 	if math.Abs(float64(prRest.X-10)) > 0.5 || math.Abs(float64(prRest.W-newChatRest.W)) > 0.5 {
 		t.Fatalf("PR 收敛后应归位到 X=10 且满宽：got=%+v wantW=%v", prRest, newChatRest.W)
@@ -242,16 +248,16 @@ func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 
 	// 2. 继续向右切：pr(1) -> ops(2)
 	mustClick(t, tester, "主机监控")
-	stepFrame(tester, 55*time.Millisecond)
+	stepFrame(tester, 32*time.Millisecond)
 	assertNudgedLeft(t, "PR->运维 退场 PR 层", mustFind(t, tester, "PR 侧栏操作"), prRest, 2, sidebarSlideExitDist+0.5)
 	assertNudgedRight(t, "PR->运维 入场运维层", mustFind(t, tester, "运维侧栏操作"), prRest, 3, sidebarSlideEnterDist+0.5)
 	assertChromeStatic("PR->运维 中段")
 
-	stepFrame(tester, 65*time.Millisecond)
+	stepFrame(tester, 33*time.Millisecond)
 	if _, still := tester.Find("PR 侧栏操作"); still {
-		t.Fatal("PR->运维 120ms 后 PR 退场层应已卸载")
+		t.Fatal("PR->运维 65ms 后 PR 退场层应已卸载")
 	}
-	stepFrame(tester, 120*time.Millisecond)
+	stepFrame(tester, 175*time.Millisecond)
 	opsRest := mustFind(t, tester, "运维侧栏操作")
 	if math.Abs(float64(opsRest.X-10)) > 0.5 {
 		t.Fatalf("运维页收敛后应归位到 X=10：got=%+v", opsRest)
@@ -259,16 +265,16 @@ func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 
 	// 3. 向左切回：ops(2) -> 主页(0)
 	mustClick(t, tester, "主页")
-	stepFrame(tester, 55*time.Millisecond)
+	stepFrame(tester, 32*time.Millisecond)
 	assertNudgedRight(t, "运维->主页 退场运维层", mustFind(t, tester, "运维侧栏操作"), opsRest, 2, sidebarSlideExitDist+0.5)
 	assertNudgedLeft(t, "运维->主页 入场默认层", mustFind(t, tester, m.MenuNewChat()), newChatRest, 3, sidebarSlideEnterDist+0.5)
 	assertChromeStatic("运维->主页 中段")
 
-	stepFrame(tester, 65*time.Millisecond)
+	stepFrame(tester, 33*time.Millisecond)
 	if _, still := tester.Find("运维侧栏操作"); still {
-		t.Fatal("运维->主页 120ms 后运维退场层应已卸载")
+		t.Fatal("运维->主页 65ms 后运维退场层应已卸载")
 	}
-	stepFrame(tester, 120*time.Millisecond)
+	stepFrame(tester, 175*time.Millisecond)
 	assertRectNear(t, "运维->主页 收敛归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
 	assertCleanRailSignals(t, tester)
 }
@@ -308,11 +314,11 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 	m := locales.In("zh-Hans")
 	newChatRest := mustFind(t, tester, m.MenuNewChat())
 
-	// 1. 三页连点打断：主页(0) -> pr(1) -> [55ms] -> ops(2)
+	// 1. 三页连点打断：主页(0) -> pr(1) -> [90ms，已淡入可见] -> ops(2)
 	mustClick(t, tester, "拉取请求")
-	stepFrame(tester, 55*time.Millisecond)
+	stepFrame(tester, 90*time.Millisecond)
 	prMid := mustFind(t, tester, "PR 侧栏操作")
-	if prMid.X <= newChatRest.X+3 {
+	if prMid.X <= newChatRest.X+1 {
 		t.Fatalf("中段 PR 应在右侧轻推中：rect=%+v", prMid)
 	}
 
@@ -321,19 +327,19 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 	if math.Abs(float64(prInterrupt.X-prMid.X)) > 1.5 {
 		t.Fatalf("三页连点打断瞬间 PR 应承接当前中段位置而非闪回 0：mid=%+v interrupt=%+v", prMid, prInterrupt)
 	}
-	stepFrame(tester, 55*time.Millisecond)
-	prOut55, opsIn55 := mustFind(t, tester, "PR 侧栏操作"), mustFind(t, tester, "运维侧栏操作")
-	if shiftX(prOut55, newChatRest) >= shiftX(prInterrupt, newChatRest)-2 {
-		t.Fatalf("三页连点后 PR 应顺势向左撤出：before=%+v after=%+v", prInterrupt, prOut55)
+	stepFrame(tester, 20*time.Millisecond)
+	prOut20, opsIn20 := mustFind(t, tester, "PR 侧栏操作"), mustFind(t, tester, "运维侧栏操作")
+	if shiftX(prOut20, newChatRest) >= shiftX(prInterrupt, newChatRest)-2 {
+		t.Fatalf("三页连点后 PR 应顺势向左撤出：before=%+v after=%+v", prInterrupt, prOut20)
 	}
-	assertNudgedRight(t, "连点后运维入场层", opsIn55, newChatRest, 3, sidebarSlideEnterDist+0.5)
+	assertNudgedRight(t, "连点后运维入场层", opsIn20, newChatRest, 3, sidebarSlideEnterDist+0.5)
 
-	stepFrame(tester, 65*time.Millisecond)
+	stepFrame(tester, 45*time.Millisecond)
 	if _, hasPR := tester.Find("PR 侧栏操作"); hasPR {
-		t.Fatal("三页连点 120ms 后 PR 退场层应已卸载")
+		t.Fatal("三页连点 65ms 后 PR 退场层应已卸载")
 	}
 
-	stepFrame(tester, 120*time.Millisecond)
+	stepFrame(tester, 180*time.Millisecond)
 	if _, hasDef := tester.Find(m.MenuNewChat()); hasDef {
 		t.Fatal("三页连点收敛后不应残留默认层")
 	}
@@ -342,12 +348,22 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 		t.Fatalf("三页连点收敛后运维层应精准归位：got=%+v", opsDone)
 	}
 
-	// 2. 快速折返打断（A -> B -> A）：20ms 时运维层位移 > 18px，折返时应顺势继续向右撤出绝不倒车。
+	// 2. 快速折返打断（A -> B -> A）：
+	// 2a. 20ms 时运维层仍未开始淡入（透明度为 0），折返时直接跳过退场以避免空白超过 2 帧。
 	mustClick(t, tester, "主页")
 	stepFrame(tester, 260*time.Millisecond)
-
 	mustClick(t, tester, "主机监控")
 	stepFrame(tester, 20*time.Millisecond)
+	mustClick(t, tester, "主页")
+	if _, stillOps := tester.Find("运维侧栏操作"); stillOps {
+		t.Fatal("20ms 未淡入前折返应立即跳过不可见退场层")
+	}
+	stepFrame(tester, 260*time.Millisecond)
+	assertRectNear(t, "未淡入折返收敛默认面板归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+
+	// 2b. 95ms 时运维层已淡入可见，折返时应承接原位顺势向右撤出绝不倒车，且 65ms 后卸载。
+	mustClick(t, tester, "主机监控")
+	stepFrame(tester, 95*time.Millisecond)
 	opsMid2 := mustFind(t, tester, "运维侧栏操作")
 
 	mustClick(t, tester, "主页")
@@ -356,18 +372,18 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 		t.Fatalf("折返瞬间运维层应承接原位零跳变：%v -> %v", opsMid2.X, opsRev0.X)
 	}
 
-	stepFrame(tester, 55*time.Millisecond)
-	opsRev55, defRev55 := mustFind(t, tester, "运维侧栏操作"), mustFind(t, tester, m.MenuNewChat())
-	if opsRev55.X <= opsRev0.X+2 {
-		t.Fatalf("折返 55ms 退场运维层应顺势继续向右撤出绝不倒车：opsX %v -> %v", opsRev0.X, opsRev55.X)
+	stepFrame(tester, 20*time.Millisecond)
+	opsRev20, defRev20 := mustFind(t, tester, "运维侧栏操作"), mustFind(t, tester, m.MenuNewChat())
+	if opsRev20.X <= opsRev0.X+2 {
+		t.Fatalf("折返 20ms 退场运维层应顺势继续向右撤出绝不倒车：opsX %v -> %v", opsRev0.X, opsRev20.X)
 	}
-	assertNudgedLeft(t, "折返 55ms 入场默认层", defRev55, newChatRest, 3, sidebarSlideEnterDist+0.5)
+	assertNudgedLeft(t, "折返 20ms 入场默认层", defRev20, newChatRest, 3, sidebarSlideEnterDist+0.5)
 
-	stepFrame(tester, 65*time.Millisecond)
+	stepFrame(tester, 45*time.Millisecond)
 	if _, stillOps := tester.Find("运维侧栏操作"); stillOps {
-		t.Fatal("折返 120ms 后运维退场层应已卸载")
+		t.Fatal("折返 65ms 后运维退场层应已卸载")
 	}
-	stepFrame(tester, 120*time.Millisecond)
+	stepFrame(tester, 180*time.Millisecond)
 	assertRectNear(t, "折返收敛默认面板归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
 	assertCleanRailSignals(t, tester)
 }
@@ -493,11 +509,11 @@ func TestSidebarBodySlideDoesNotRemountLeavingPane(t *testing.T) {
 	}
 	stepFrame(tester, 220*time.Millisecond)
 
-	// 2. 快速折返（主页 -> 运维 -> [20ms] -> 主页）：运维侧栏仅挂载 1 次，不得因转退场而重挂。
+	// 2. 快速折返（主页 -> 运维 -> [95ms] -> 主页）：运维侧栏仅挂载 1 次，不得因转退场而重挂。
 	mustClick(t, tester, "主机监控")
-	stepFrame(tester, 20*time.Millisecond)
+	stepFrame(tester, 95*time.Millisecond)
 	mustClick(t, tester, "主页")
-	stepFrame(tester, 55*time.Millisecond)
+	stepFrame(tester, 30*time.Millisecond)
 	if mounts[testSidebarShortcutHosts] != 1 {
 		t.Fatalf("快速折返时运维侧栏应仅挂载 1 次，实际=%d", mounts[testSidebarShortcutHosts])
 	}
@@ -549,5 +565,178 @@ func TestTopNavCapsuleLabelWidthStableDuringSpring(t *testing.T) {
 		t.Fatalf("顶栏胶囊半展开中段(W=%.1f)首字上半区仅检测到 %d 个墨迹像素（疑似被压缩成省略号）", midRect.W, inkPixels)
 	}
 	stepFrame(tester, 350*time.Millisecond)
+	assertCleanRailSignals(t, tester)
+}
+
+func regionInkPeak(img *image.RGBA, r ui.Rect, bg color.RGBA) float64 {
+	b := img.Bounds()
+	x0 := max(b.Min.X, int(math.Floor(float64(r.X))))
+	x1 := min(b.Max.X, int(math.Ceil(float64(r.X+r.W))))
+	y0 := max(b.Min.Y, int(math.Floor(float64(r.Y))))
+	y1 := min(b.Max.Y, int(math.Ceil(float64(r.Y+r.H))))
+	var peak int
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			px := img.RGBAAt(x, y)
+			d := max(absInt(int(px.R)-int(bg.R)), max(absInt(int(px.G)-int(bg.G)), absInt(int(px.B)-int(bg.B))))
+			if d > peak {
+				peak = d
+			}
+		}
+	}
+	return float64(peak)
+}
+
+func saveSidebarSwitchStrip(t *testing.T, name string, frames []image.Image) {
+	t.Helper()
+	if os.Getenv("PLUME_CHROME3_SHOTS") != "1" || len(frames) == 0 {
+		return
+	}
+	dir := filepath.Join("..", "..", "..", "..", "notes", "agy", "shots", "chrome-3")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const gap = 6
+	totalW, maxH := 0, 0
+	for i, img := range frames {
+		b := img.Bounds()
+		totalW += b.Dx()
+		if i > 0 {
+			totalW += gap
+		}
+		if b.Dy() > maxH {
+			maxH = b.Dy()
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, totalW, maxH))
+	draw.Draw(dst, dst.Bounds(), &image.Uniform{C: color.RGBA{226, 232, 240, 255}}, image.Point{}, draw.Src)
+	x := 0
+	for _, img := range frames {
+		b := img.Bounds()
+		draw.Draw(dst, image.Rect(x, 0, x+b.Dx(), b.Dy()), img, b.Min, draw.Src)
+		x += b.Dx() + gap
+	}
+	f, err := os.Create(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(f, dst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cropSidebarPane(img image.Image, w, h int) image.Image {
+	b := img.Bounds()
+	rect := image.Rect(b.Min.X, b.Min.Y, min(b.Max.X, b.Min.X+w), min(b.Max.Y, b.Min.Y+h))
+	out := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	draw.Draw(out, out.Bounds(), img, rect.Min, draw.Src)
+	return out
+}
+
+func TestSidebarBodySlideNoGhostOverlapOrLongBlank(t *testing.T) {
+	// 1. 状态机全透明度 × 全相位校验：任何时刻较淡层 <= 0.05，任意 16ms 帧相位连续空白 <= 2 帧，>=60ms 旧层卸载。
+	for _, startAlpha := range []float32{1, 0.8, 0.5, 0.25, 0.1, 0.05, 0.02, 0} {
+		st := &sidebarBodySlideState{
+			initialized: true, direction: 1, leavingStartAlpha: startAlpha,
+		}
+		for ms := time.Duration(0); ms <= sidebarSlideEnterDuration; ms += time.Millisecond {
+			showLeaving, _, outAlpha, _, inAlpha := st.evalFrame(ms)
+			if min(outAlpha, inAlpha) > 0.05 {
+				t.Fatalf("startAlpha=%.2f t=%v 较淡层透明度超过 0.05: out=%.3f in=%.3f", startAlpha, ms, outAlpha, inAlpha)
+			}
+			if ms >= sidebarSlideExitDuration && (showLeaving || outAlpha > 0) {
+				t.Fatalf("startAlpha=%.2f t=%v 旧层应已卸载: show=%v out=%.3f", startAlpha, ms, showLeaving, outAlpha)
+			}
+		}
+		for phase := time.Duration(0); phase < 16*time.Millisecond; phase += time.Millisecond {
+			blankRun := 0
+			for ms := phase; ms <= sidebarSlideEnterDuration; ms += 16 * time.Millisecond {
+				_, _, outAlpha, _, inAlpha := st.evalFrame(ms)
+				if max(outAlpha, inAlpha) < 0.05 {
+					blankRun++
+					if blankRun > 2 {
+						t.Fatalf("startAlpha=%.2f phase=%v t=%v 连续空白帧超过 2 帧: blankRun=%d out=%.3f in=%.3f", startAlpha, phase, ms, blankRun, outAlpha, inAlpha)
+					}
+				} else {
+					blankRun = 0
+				}
+			}
+		}
+	}
+
+	// 2. 真实渲染逐帧采样：把 PR 侧栏文字放在主页空白带下方，避免两层坐标重合误读对方墨迹，验证真实绘制结果无重影与长空白。
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 1)
+	fx.host.BuildRailPageSidebar = func(_ locales.Messages, req stateplugins.PageSidebarReq) {
+		ui.Column().Key(req.KeyPrefix+"slide-ghost-"+req.PageID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(8, 10)).Children(func() {
+			if req.PageID == testSidebarShortcutPullRequests {
+				ui.Spacer().Style(s.Height(210))
+				ui.Text("底部独立验影文字").Style(s.FontSize(13), s.TextColor(theme.Peek().Ink))
+				return
+			}
+			fx.ops.build(req)
+		})
+	}
+	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
+	stepFrame(tester, 300*time.Millisecond)
+	m := locales.In("zh-Hans")
+
+	bgImg := tester.Image()
+	newChatRest := mustFind(t, tester, m.MenuNewChat())
+	bg := bgImg.RGBAAt(int(newChatRest.X+newChatRest.W)-6, int(newChatRest.Y+newChatRest.H/2))
+	oldBox := ui.Rect{X: newChatRest.X + 26, Y: newChatRest.Y + 6, W: 70, H: newChatRest.H - 12}
+	baseOld := regionInkPeak(bgImg, oldBox, bg)
+	if baseOld < 80 {
+		t.Fatalf("稳态默认层墨迹对比度过低: %.1f", baseOld)
+	}
+
+	mustClick(t, tester, "拉取请求")
+	stepFrame(tester, 300*time.Millisecond)
+	prImg := tester.Image()
+	prRest := mustFind(t, tester, "底部独立验影文字")
+	newBox := ui.Rect{X: prRest.X, Y: prRest.Y, W: prRest.W, H: prRest.H}
+	baseNew := regionInkPeak(prImg, newBox, bg)
+	if baseNew < 80 {
+		t.Fatalf("稳态 PR 层墨迹对比度过低: %.1f", baseNew)
+	}
+
+	mustClick(t, tester, "主页")
+	stepFrame(tester, 300*time.Millisecond)
+
+	mustClick(t, tester, "拉取请求")
+	var shots []image.Image
+	blankRun := 0
+	for i := 0; i < 16; i++ {
+		tester.Frame()
+		img := tester.Image()
+		if i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 10 {
+			shots = append(shots, cropSidebarPane(img, 256, 360))
+		}
+		var oldEst, newEst float64
+		if r, ok := tester.Find(m.MenuNewChat()); ok {
+			oldEst = regionInkPeak(img, ui.Rect{X: r.X + 26, Y: r.Y + 6, W: 70, H: r.H - 12}, bg) / baseOld
+		}
+		if r, ok := tester.Find("底部独立验影文字"); ok {
+			newEst = regionInkPeak(img, r, bg) / baseNew
+		}
+		if min(oldEst, newEst) > 0.05 {
+			t.Errorf("第 %d 帧出现新旧列表同时可见重影: old=%.2f new=%.2f", i, oldEst, newEst)
+		}
+		if i >= 4 {
+			if _, stillOld := tester.Find(m.MenuNewChat()); stillOld {
+				t.Errorf("第 %d 帧(>=64ms)旧层仍未卸载", i)
+			}
+		}
+		if max(oldEst, newEst) < 0.05 {
+			blankRun++
+			if blankRun > 2 {
+				t.Errorf("第 %d 帧连续空白超过 2 帧: blankRun=%d old=%.2f new=%.2f", i, blankRun, oldEst, newEst)
+			}
+		} else {
+			blankRun = 0
+		}
+	}
+	saveSidebarSwitchStrip(t, "1.5-sidebar-page-switch.png", shots)
 	assertCleanRailSignals(t, tester)
 }
