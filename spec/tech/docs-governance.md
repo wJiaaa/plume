@@ -9,11 +9,12 @@
 - `docs/adr/`：架构决策记录（ADR），命名 `NNNN-<kebab-slug>.md`（4 位顺序号），记录关键分层边界、安全红线与不可逆演进决策。
 - `docs/features/`：长期产品能力与界面功能规格（含刻意移除特性的防回退记录），命名 `<kebab-slug>.md`。
 - `docs/plugins/`：插件体系与外部 SDK 契约文档（如 `v2.md`）。
+- `docs/research/`：架构演进路线图、技术专题调研与后续方案评估文档，命名 `<kebab-slug>.md`。
 - 日常缺陷、需求与优化统一按 `.agents/skills/plume-flows-authoring` 在云舟建单追踪，不在 `docs/` 下新建任务跟踪目录（长期架构决策落 `docs/adr/`、长期产品/设计规格落 `docs/features/`，并在云舟描述中按需引用仓库相对路径）。
 
 ### 2. 新建与维护流程
 
-- **选区与取号**：长期架构与规格按类型落入 `docs/adr/`、`docs/features/`、`docs/plugins/`；新建 ADR 前先核对 `docs/adr/` 当前最大序号并顺延 `+1`，严禁跳号或复用旧号。
+- **选区与取号**：长期架构与规格按类型落入 `docs/adr/`、`docs/features/`、`docs/plugins/`、`docs/research/`；新建 ADR 前先核对 `docs/adr/` 当前最大序号并顺延 `+1`，严禁跳号或复用旧号。
 - **单一事实源**：不在云舟任务描述与 `docs/` 之间整篇复制粘贴；大规格落 `docs/features/` 或 `docs/adr/`，云舟卡片只写面向协作者的精简目标、验收标准与文档相对路径。
 - **与 `spec/` 的分工**：可复用的长期执行红线与机械门禁沉淀进 `spec/`，不要把一次性任务记录写进 `spec/`；修改 `spec/` 或目录边界时同步检查 `ARCHITECTURE.md` 链接。
 
@@ -34,6 +35,6 @@ rg -n '(/Users/|C:\\Users\\|sk-[A-Za-z0-9]|AIza|ghp_|iShot_|paste-attachments|19
 
 ## 事实来源
 
-- `docs/adr/`、`docs/features/`、`docs/plugins/`
+- `docs/adr/`、`docs/features/`、`docs/plugins/`、`docs/research/`
 - `.agents/skills/plume-flows-authoring/SKILL.md`
 - 相关 rule：[`../safety.md`](../safety.md)、[`../README.md`](../README.md)

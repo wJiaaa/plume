@@ -1,7 +1,7 @@
 # Plume 后续架构演进路线图（按需演进与插件外置主线）
 
 > **文档定位**：本文件记录 Phase 1–3 与 P0/P1/P2 架构治理收官后的长期按需演进主线，供后续迭代查阅与排期。集中式底座重构阶段已经结束，**后续不再以“清理架构债”为由发起全仓重构，而是由真实业务与插件外置迁移驱动按需演进**。  
-> **关联文档**：现行分层与新增功能速查表见 [`ARCHITECTURE.md`](ARCHITECTURE.md)；原生插件 UI 技术调研见 [`plugin-native-ui-research.md`](plugin-native-ui-research.md)；日常评审与硬红线见 [`spec/loop.md`](spec/loop.md) 与 [`spec/domain/plugin-system.md`](spec/domain/plugin-system.md)。
+> **关联文档**：现行分层与新增功能速查表见 [`ARCHITECTURE.md`](../../ARCHITECTURE.md)；原生插件 UI 技术调研见 [`plugin-native-ui-research.md`](plugin-native-ui-research.md)；日常评审与硬红线见 [`spec/loop.md`](../../spec/loop.md) 与 [`spec/domain/plugin-system.md`](../../spec/domain/plugin-system.md)。
 
 ---
 
