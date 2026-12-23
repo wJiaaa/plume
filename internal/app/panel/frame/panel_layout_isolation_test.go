@@ -123,6 +123,21 @@ func TestPanelDefaultWidthInvariantAcrossSidebarToggle(t *testing.T) {
 	if maxTight != wantTightMax || wTight != wantTightMax {
 		t.Fatalf("窄窗带侧栏时仍应受可用空间 maxWidth 钳制：got=%v max=%v wantMax=%v", wTight, maxTight, wantTightMax)
 	}
+
+	// 窄窗群聊等不走上下堆叠的页面：无右侧让位（rc=0）保持原宽度，有右侧让位（rc=138）顶到 minWidth/maxWidth。
+	for _, tc := range []struct {
+		winW, rc, want float32
+	}{
+		{900, 0, 259},
+		{760, 0, 203},
+		{900, 138, 324},
+		{760, 138, 254},
+	} {
+		got, _, _ := PanelWidthFor(h, tc.winW, kit.SidebarDefaultWidth, tc.rc)
+		if got != tc.want {
+			t.Fatalf("窄窗未拖过宽度会话 (winW=%v rc=%v)：got=%v want=%v", tc.winW, tc.rc, got, tc.want)
+		}
+	}
 }
 
 func TestSingleScreenNarrowWindowStacksPanelBelowChat(t *testing.T) {

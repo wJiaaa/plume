@@ -231,9 +231,12 @@ func (c *Controller) panelWidthFor(windowWidth, sidebarWidth, rightChrome float3
 	}
 	maxWidth = min(panelMin, available*0.5)
 	minWidth = maxWidth
-	// 该分支 minWidth 与 maxWidth 收敛为同一点，不能再取 min(preferred, maxWidth)，
-	// 否则窄窗默认 preferred（如 203/259）会压破面板最小宽，把 Windows/Linux 顶行控件挤没。
-	return maxWidth, minWidth, maxWidth
+	// 仅在右侧存在窗口按钮让位（rc > 0，Windows/Linux 按钮在右）时顶到 minWidth，避免默认 preferred 压破最小宽挤没顶行控件；
+	// 无右侧让位（Mac、Mac 全屏、Linux 按钮在左）时保持原有 min(preferred, maxWidth)，确保窄窗宽度与控件坐标不变。
+	if rc > 0 {
+		return maxWidth, minWidth, maxWidth
+	}
+	return min(preferred, maxWidth), minWidth, maxWidth
 }
 
 // buildPanelResizer 在对话区与右侧面板交界处放一条无可见外观的拖拽热区：
