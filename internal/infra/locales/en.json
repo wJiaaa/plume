@@ -4306,5 +4306,11 @@
   "sessionMenuNewGroup": "New group…",
   "sessionGroupErrEmptyName": "Group name cannot be empty",
   "sessionGroupErrReadList": "Failed to read groups: {reason}",
-  "sessionGroupErrInvalidJSON": "Invalid groups JSON: {reason}"
+  "sessionGroupErrInvalidJSON": "Invalid groups JSON: {reason}",
+  "speedTitle": "Speed",
+  "speedStandard": "Standard",
+  "speedFast": "Fast",
+  "speedFastTooltip": "Priority throughput for faster responses at higher usage",
+  "speedTriggerTooltip": "Fast mode on",
+  "modelCapFastMode": "Fast mode (Priority)"
 }

@@ -37,7 +37,9 @@ type ComposerDraftState struct {
 	WelcomeScroll                                                                  *ui.ScrollState
 	ComposerArriveAt, ComposerFlightStart                                          time.Time
 	ComposerLastCentered, ComposerFlightPending, ComposerFlightActive              bool
-	DraftModelID, DraftThinkingEffort                                              string
+	DraftModelID                                                                   string
+	DraftThinkingEffort                                                            string
+	DraftServiceTier                                                               string
 }
 
 // EnsureWelcomeScroll 惰性初始化并返回欢迎区滚动状态，避免 1.0 零值 ScrollState。

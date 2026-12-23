@@ -34,11 +34,12 @@ const (
 	composerBarGap                  float32 = uicomposer.BarGap
 	ComposerModelChromeWidth        float32 = 48
 	ComposerModelCompactChromeWidth float32 = 40
+	composerFastBoltSlotWidth       float32 = 16
 )
 
 type ComposerFitMetrics struct {
 	InnerW, PermFullW, PermIconW, ExternalLeftW   float32
-	HasMeter, HasModel                            bool
+	HasMeter, HasModel, HasFast                   bool
 	ModelNameW, ModelChromeW, ModelCompactChromeW float32
 	ThinkingW, ThinkingIconW, ConfigureModelsW    float32
 }
@@ -100,6 +101,9 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 		}
 		addLeft(chromeW)
 		addLeft(thinkW)
+		if m.HasFast {
+			addLeft(composerFastBoltSlotWidth)
+		}
 	} else {
 		addLeft(m.ConfigureModelsW)
 	}
@@ -124,6 +128,7 @@ type composerFitInputs struct {
 	hasCtx         bool
 	hasModel       bool
 	hasThinking    bool
+	hasFast        bool
 }
 
 func (a *view) resolveComposerFitInputsFor(m locales.Messages, pc paneComposer, hasCtx, hasModel bool, extLeftW float32) composerFitInputs {
@@ -146,6 +151,7 @@ func (a *view) resolveComposerFitInputsFor(m locales.Messages, pc paneComposer, 
 			in.hasThinking = true
 			in.thinkingLabel = options[kit.ThinkingOptionIndex(effort, options)].Label(m)
 		}
+		in.hasFast = modelmenu.PaneFastModeActive(a.app, a.host.ModelMenu, pc.cp)
 	} else {
 		in.configureLabel = m.ChatConfigureModels()
 	}
@@ -163,6 +169,7 @@ func measureComposerFitMetricsFromInputs(c *ui.Context, in composerFitInputs) Co
 		ExternalLeftW:       in.extLeftW,
 		HasMeter:            in.hasCtx,
 		HasModel:            in.hasModel,
+		HasFast:             in.hasFast,
 		ModelChromeW:        ComposerModelChromeWidth,
 		ModelCompactChromeW: ComposerModelCompactChromeWidth,
 		ThinkingIconW:       ComposerBarButtonSize,

@@ -10,6 +10,7 @@ import (
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/llm"
 )
 
 // ComposerUIState 封装窗口级跨窗格共享缓存、主窗格唯一输入框状态容器与多窗格管理器 Panes。
@@ -17,8 +18,10 @@ type ComposerUIState struct {
 	pane.SharedComposerCaches
 	pane.ComposerUIState
 
-	Panes             pane.Manager
-	VisibleChildPanes []*ChatPane
+	// LastChosenServiceTier 记录用户最近一次在输入框显式选择的速度档位，供空白新会话继承。
+	LastChosenServiceTier string
+	Panes                 pane.Manager
+	VisibleChildPanes     []*ChatPane
 }
 
 // 透明转导出 state/kit/pane 类型，保持全仓既有调用零破坏兼容。
@@ -589,4 +592,30 @@ func AnchorSessionID(a *App) string {
 		return ""
 	}
 	return a.CurrentWindow().AnchorSessionID()
+}
+
+// ServiceTierForSession 按目标会话、父级链、空白草稿与最近选择解析响应速度档位。
+func (a *App) ServiceTierForSession(sessionID string) llm.ServiceTier {
+	return a.serviceTierForSessionDepth(sessionID, 0)
+}
+
+func (a *App) serviceTierForSessionDepth(sessionID string, depth int) llm.ServiceTier {
+	if sessionID != "" {
+		if s, ok := a.FindSession(sessionID); ok {
+			if s.ServiceTier != "" {
+				return llm.NormalizeServiceTier(llm.ServiceTier(s.ServiceTier))
+			}
+			if pid := s.ParentID(); pid != "" && pid != sessionID && depth < 4 {
+				return a.serviceTierForSessionDepth(pid, depth+1)
+			}
+		}
+		return llm.ServiceTierStandard
+	}
+	if raw := a.Composer.DraftServiceTier; raw != "" {
+		return llm.NormalizeServiceTier(llm.ServiceTier(raw))
+	}
+	if a.Composer.LastChosenServiceTier != "" {
+		return llm.NormalizeServiceTier(llm.ServiceTier(a.Composer.LastChosenServiceTier))
+	}
+	return llm.ServiceTierStandard
 }

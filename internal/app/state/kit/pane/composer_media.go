@@ -172,6 +172,7 @@ type ComposerModel struct {
 	MaxOutputTokens  int
 	SupportsThinking bool
 	ThinkingOptions  []llm.ThinkingOption
+	SupportsFastMode bool
 	SupportsImages   bool
 	SupportsTools    bool
 	Route            string

@@ -98,6 +98,13 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 			on := imageOut
 			next.ImageOutput = &on
 		}
+		next.SupportsFastMode = nil
+		if d.API == llm.APIOpenAIResponses || d.API == llm.APIOpenAIChat {
+			if fastOn := ms.fastMode.Peek(); fastOn != llm.DefaultSupportsFastMode(d.API, d.BaseURL, d.Route, v.trimmedID) {
+				on := fastOn
+				next.SupportsFastMode = &on
+			}
+		}
 		next = llm.ApplyImageModelDefaults(next)
 		errMsg := setproviders.SaveProviderModel(a.app, a.host.Providers, d.ProviderID, next, d.OrigModelID)
 		if errMsg != "" {
@@ -179,6 +186,12 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 									ui.Show(ms.thinking.Get, func() {
 										buildModelThinkingLevels(d, ms.thinkingRev, m)
 									})
+									if d.API == llm.APIOpenAIResponses || d.API == llm.APIOpenAIChat {
+										buildCapSwitchRow("medit-cap-fast", m.ModelCapFastMode(), ms.fastMode, func(on bool) {
+											d.FastModeTouched = true
+											d.SupportsFastMode = on
+										})
+									}
 								})
 								buildCapSwitchRow("medit-cap-img", m.ModelCapImages(), ms.images, func(on bool) {
 									d.SupportsImages = on
@@ -236,6 +249,11 @@ func buildModelEditorIdentity(d *state.ModelEditorModalState, ms *modelEditorSig
 						img := llm.IsImageModelID(v)
 						d.ImageOutput = img
 						ms.imageOut.Set(img)
+					}
+					if !d.FastModeTouched {
+						fast := llm.DefaultSupportsFastMode(d.API, d.BaseURL, d.Route, v)
+						d.SupportsFastMode = fast
+						ms.fastMode.Set(fast)
 					}
 					d.LastModelID = v
 				}

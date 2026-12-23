@@ -74,6 +74,7 @@ type ProviderModel struct {
 	Pricing          *ModelPricing   `json:"pricing,omitempty"`
 	ThinkingOptions  json.RawMessage `json:"thinkingOptions,omitempty"`
 	ImageOutput      *bool           `json:"imageOutput,omitempty"`
+	SupportsFastMode *bool           `json:"supportsFastMode,omitempty"`
 }
 
 // ProviderConfig 描述一个可持久化保存的模型供应商配置。

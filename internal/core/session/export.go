@@ -174,41 +174,6 @@ func (s *Store) SetUnread(ctx context.Context, sessionID string, unread bool) (S
 	return s.updateSummary(ctx, sessionID, func(summary *Summary) { summary.Unread = unread })
 }
 
-// SetModelAndThinking 持久化单个会话独立记忆的模型 ID 与思考档位（不改变 updatedAt）。
-func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effort string) (Summary, error) {
-	return s.SetModelThinkingAndHarness(ctx, sessionID, model, effort, "", false)
-}
-
-// ModelChange 描述一次模型或思考档位选择。切回原生模型时执行引擎可显式清空。
-type ModelChange struct {
-	Model, ThinkingEffort, HarnessID string
-	UpdateHarness                    bool
-}
-
-// Apply 只修改这次选择涉及的字段，供内存预览与数据库事务共用。
-func (change ModelChange) Apply(summary *Summary) {
-	if change.Model != "" {
-		summary.Model = change.Model
-	}
-	if change.ThinkingEffort != "" {
-		summary.ThinkingEffort = change.ThinkingEffort
-	}
-	if change.UpdateHarness {
-		summary.HarnessID = strings.TrimSpace(change.HarnessID)
-	}
-}
-
-// SetModelThinkingAndHarness 原子持久化会话模型、思考档位和可选的执行引擎绑定。
-func (s *Store) SetModelThinkingAndHarness(ctx context.Context, sessionID, model, effort, harnessID string, updateHarness bool) (Summary, error) {
-	change := ModelChange{Model: model, ThinkingEffort: effort, HarnessID: harnessID, UpdateHarness: updateHarness}
-	return s.updateSummary(ctx, sessionID, change.Apply)
-}
-
-// SetHarnessID 持久化会话绑定的执行引擎插件 ID（不改变 updatedAt）。
-func (s *Store) SetHarnessID(ctx context.Context, sessionID, harnessID string) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) { summary.HarnessID = strings.TrimSpace(harnessID) })
-}
-
 // DeleteOrphan 用于尚未受理的会话创建补偿，原请求取消后仍给删库一次有界完成的机会。
 func (s *Store) DeleteOrphan(ctx context.Context, sessionID string) error {
 	if ctx == nil {

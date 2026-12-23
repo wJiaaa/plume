@@ -37,8 +37,9 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 			app.AgentRuntime.Workflow.CleanupSession(id, "")
 		}
 		if s.selectionWrites != nil {
-			delete(s.selectionWrites, selectionKey{id: id, model: true})
-			delete(s.selectionWrites, selectionKey{id: id, model: false})
+			delete(s.selectionWrites, selectionKey{id: id, kind: selectionKindModel})
+			delete(s.selectionWrites, selectionKey{id: id, kind: selectionKindEffort})
+			delete(s.selectionWrites, selectionKey{id: id, kind: selectionKindServiceTier})
 		}
 		if !settled[id] && app.RT != nil {
 			app.RT.OnSessionDeleted(id)

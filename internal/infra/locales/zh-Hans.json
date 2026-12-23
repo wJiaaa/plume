@@ -9751,5 +9751,11 @@
         "type": "String"
       }
     }
-  }
+  },
+  "speedTitle": "速度",
+  "speedStandard": "标准",
+  "speedFast": "快速",
+  "speedFastTooltip": "优先通道加速响应，消耗更高额度",
+  "speedTriggerTooltip": "快速模式已开启",
+  "modelCapFastMode": "快速模式（Priority）"
 }

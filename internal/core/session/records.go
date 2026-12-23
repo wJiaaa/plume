@@ -343,6 +343,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 			CWD:            srcSummary.CWD,
 			Model:          srcSummary.Model,
 			ThinkingEffort: srcSummary.ThinkingEffort,
+			ServiceTier:    srcSummary.ServiceTier,
 			HarnessID:      srcSummary.HarnessID,
 			ForkedFrom:     sessionID,
 			MessageCount:   len(copied),

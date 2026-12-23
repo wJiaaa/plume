@@ -28,6 +28,7 @@ const (
 	modelMenuInset               = overlay.PopoverMenuInset
 	modelMenuRowHeight           = overlay.PopoverMenuRowH
 	modelMenuEffortFootH         = overlay.EffortFootHeight
+	modelMenuSpeedFootH          = overlay.SpeedFootHeight
 )
 
 // modelMenuSection 是菜单里画出来的一块：收藏列表，或一个供应商。
@@ -257,13 +258,24 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 			isMax:      len(options) > 1 && idx == len(options)-1,
 		}
 	})
+	fastOnMemo := ui.NewMemo(func() bool {
+		_ = a.app.Signals.Watch(kit.DomainComposer)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Signals.Watch(kit.DomainChat)
+		return a.paneFastModeActive(cp)
+	})
 	tipMemo := ui.NewMemo(func() string {
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		model, _ := a.composerModelTriggerLabelFor(cp)
-		base := modelTriggerTooltip(readMsgs(), model)
+		m := readMsgs()
+		base := modelTriggerTooltip(m, model)
 		if ef := effortSnapMemo.Get(); ef.adjustable && ef.tip != "" {
-			return base + " · " + ef.tip
+			base += " · " + ef.tip
+		}
+		if fastOnMemo.Get() {
+			base += " · " + m.SpeedTriggerTooltip()
 		}
 		return base
 	})
@@ -442,6 +454,9 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 					})
 				})
 			})
+			ui.Show(fastOnMemo.Get, func() {
+				overlay.InlineFastBolt(pal, 11.5)
+			})
 			kit.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
 		},
 	})
@@ -457,6 +472,7 @@ type readOnlyBadgeSnap struct {
 	thinkLabel string
 	litCount   int
 	isMax      bool
+	fastOn     bool
 	disabled   bool
 }
 
@@ -491,6 +507,10 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 				isMax = len(options) > 1 && idx == len(options)-1
 			}
 		}
+		fastOn := a.paneFastModeActive(cp)
+		if fastOn && t != "" {
+			t += " · " + m.SpeedTriggerTooltip()
+		}
 		return readOnlyBadgeSnap{
 			label:      label,
 			brand:      kit.BrandOfModel(model.ModelID, model.Name),
@@ -498,6 +518,7 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 			thinkLabel: thinkLabel,
 			litCount:   litCount,
 			isMax:      isMax,
+			fastOn:     fastOn,
 			disabled:   cp != nil && cp.Child.ComposerDisabled,
 		}
 	})
@@ -527,6 +548,9 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 				lit, mx := snap.litCount, snap.isMax
 				buildInlineEffortBars(pal, func() int { return lit }, func() bool { return mx })
 				ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
+			}
+			if snap.fastOn {
+				overlay.InlineFastBolt(pal, 11)
 			}
 		})
 	})

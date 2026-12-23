@@ -47134,3 +47134,75 @@ func SessionGroupErrInvalidJSON(reason string) string {
 func (msgs Messages) SessionGroupErrInvalidJSON(reason string) string {
 	return Catalog.Format(msgs.locale, "sessionGroupErrInvalidJSON", map[string]any{"reason": reason})
 }
+
+// SpeedTitle says "速度"
+// in the language the app shows.
+func SpeedTitle() string {
+	return Catalog.Say("speedTitle", nil)
+}
+
+// SpeedTitle says "速度"
+// in the language of msgs.
+func (msgs Messages) SpeedTitle() string {
+	return Catalog.Format(msgs.locale, "speedTitle", nil)
+}
+
+// SpeedStandard says "标准"
+// in the language the app shows.
+func SpeedStandard() string {
+	return Catalog.Say("speedStandard", nil)
+}
+
+// SpeedStandard says "标准"
+// in the language of msgs.
+func (msgs Messages) SpeedStandard() string {
+	return Catalog.Format(msgs.locale, "speedStandard", nil)
+}
+
+// SpeedFast says "快速"
+// in the language the app shows.
+func SpeedFast() string {
+	return Catalog.Say("speedFast", nil)
+}
+
+// SpeedFast says "快速"
+// in the language of msgs.
+func (msgs Messages) SpeedFast() string {
+	return Catalog.Format(msgs.locale, "speedFast", nil)
+}
+
+// SpeedFastTooltip says "优先通道加速响应，消耗更高额度"
+// in the language the app shows.
+func SpeedFastTooltip() string {
+	return Catalog.Say("speedFastTooltip", nil)
+}
+
+// SpeedFastTooltip says "优先通道加速响应，消耗更高额度"
+// in the language of msgs.
+func (msgs Messages) SpeedFastTooltip() string {
+	return Catalog.Format(msgs.locale, "speedFastTooltip", nil)
+}
+
+// SpeedTriggerTooltip says "快速模式已开启"
+// in the language the app shows.
+func SpeedTriggerTooltip() string {
+	return Catalog.Say("speedTriggerTooltip", nil)
+}
+
+// SpeedTriggerTooltip says "快速模式已开启"
+// in the language of msgs.
+func (msgs Messages) SpeedTriggerTooltip() string {
+	return Catalog.Format(msgs.locale, "speedTriggerTooltip", nil)
+}
+
+// ModelCapFastMode says "快速模式（Priority）"
+// in the language the app shows.
+func ModelCapFastMode() string {
+	return Catalog.Say("modelCapFastMode", nil)
+}
+
+// ModelCapFastMode says "快速模式（Priority）"
+// in the language of msgs.
+func (msgs Messages) ModelCapFastMode() string {
+	return Catalog.Format(msgs.locale, "modelCapFastMode", nil)
+}

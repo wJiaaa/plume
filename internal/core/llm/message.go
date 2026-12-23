@@ -372,6 +372,8 @@ type StreamOptions struct {
 	System   string
 	Tools    []ToolDefinition
 	Thinking ThinkingEffort
+	// ServiceTier 指定本次请求的服务优先级档位（如 OpenAI 的 "priority"）；空串表示标准默认，不发送该字段。
+	ServiceTier ServiceTier
 	// SupportsThinking 为 nil 表示旧调用方未提供模型能力；非 nil 时严格按模型能力发思考开关。
 	SupportsThinking *bool
 	// SupportsImages 为 nil 时默认允许发图；为 false 时将用户与工具结果中的图片降级为文字占位。

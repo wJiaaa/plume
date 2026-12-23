@@ -127,6 +127,7 @@ type ProviderAddModalState struct {
 // 价格框与 pricesAtStore 不再一致时它作废，保存时按表单数字存成手动价格。
 type ModelEditorModalState struct {
 	ProviderID       string
+	API              llm.APIFormat
 	Route            string
 	BaseURL          string
 	OrigModelID      string // 空表示新建
@@ -138,6 +139,8 @@ type ModelEditorModalState struct {
 	MaxOutputTokens  string
 	SupportsThinking bool
 	ThinkingOptions  []llm.ThinkingOption
+	SupportsFastMode bool
+	FastModeTouched  bool
 	SupportsImages   bool
 	SupportsTools    bool
 	ImageOutput      bool
@@ -260,6 +263,7 @@ func (s *SettingsModelsState) OpenModelModal(provider llm.ProviderConfig, m *llm
 	}
 	d := &ModelEditorModalState{
 		ProviderID:       provider.ID,
+		API:              provider.API,
 		Route:            provider.Route,
 		BaseURL:          provider.BaseURL,
 		Base:             base,
@@ -270,6 +274,8 @@ func (s *SettingsModelsState) OpenModelModal(provider llm.ProviderConfig, m *llm
 		MaxOutputTokens:  strconv.Itoa(base.MaxOutputTokens),
 		SupportsThinking: base.SupportsThinking,
 		ThinkingOptions:  llm.DecodeThinkingOptions(base.ThinkingOptions),
+		SupportsFastMode: llm.SupportsFastMode(provider, base),
+		FastModeTouched:  base.SupportsFastMode != nil,
 		SupportsImages:   base.SupportsImages,
 		SupportsTools:    base.SupportsTools,
 		ImageOutput:      llm.IsImageModel(base),

@@ -213,12 +213,19 @@ func (a *view) buildModelMenuCard(
 	activeSel := ui.NewSelector(activeMemo)
 
 	var cardEl ui.Element
-	currentViewH := func() float32 {
-		hasEffort := a.paneHasAdjustableThinking(targetPane)
-		if cardEl.Valid() {
-			return modelMenuViewportHeightWithChrome(cardEl.Bounds().H, mode.searchable, hasEffort)
+	currentChrome := func() modelMenuChromeSpec {
+		return modelMenuChromeSpec{
+			searchable:      mode.searchable,
+			hasEffortFooter: a.paneHasAdjustableThinking(targetPane),
+			hasSpeedFooter:  a.paneSupportsFastMode(targetPane),
 		}
-		return modelMenuViewportHeightWithChrome(0, mode.searchable, hasEffort)
+	}
+	currentViewH := func() float32 {
+		chrome := currentChrome()
+		if cardEl.Valid() {
+			return modelMenuViewportHeightWithChrome(cardEl.Bounds().H, chrome)
+		}
+		return modelMenuViewportHeightWithChrome(0, chrome)
 	}
 
 	setActive := func(next int, keyed bool) {
@@ -311,6 +318,7 @@ func (a *view) buildModelMenuCard(
 	}
 	spec.Footer = func() {
 		a.buildModelMenuEffortFooter(ps, targetPane, pal, readRed, readMsgs)
+		a.buildModelMenuSpeedFooter(targetPane, readMsgs)
 		if mode.notice != "" {
 			buildModelMenuLockFooter(pal, mode.notice)
 		}
@@ -364,7 +372,7 @@ func (a *view) buildModelMenuCard(
 		cardSize := card.Size()
 		windowMemo := ui.NewMemoFunc(func() visibleMenuWindow {
 			snap := snapMemo.Get()
-			viewH := modelMenuViewportHeightWithChrome(cardSize.Get().Height, mode.searchable, a.paneHasAdjustableThinking(targetPane))
+			viewH := modelMenuViewportHeightWithChrome(cardSize.Get().Height, currentChrome())
 			return buildVisibleMenuWindow(a, ps, snap, mode.searchable, scroll.Y(), viewH)
 		}, sameVisibleMenuWindow)
 		rc.windowMemo = windowMemo
