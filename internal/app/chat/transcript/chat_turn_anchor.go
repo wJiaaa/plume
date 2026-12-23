@@ -11,17 +11,13 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/layout"
 )
 
 const (
-	transcriptTopPadding      float32 = 20
-	turnAnchorTopContextRatio float32 = 0.20
-	turnAnchorMinTopContext   float32 = 48
-	turnAnchorMaxTopContext   float32 = 180
-	turnAnchorMaxTopRatio     float32 = 0.35
-	turnAnchorMinTargetSpace  float32 = 120
-	turnAnchorGlideDuration           = 220 * time.Millisecond
-	turnAnchorRetargetDelta   float32 = 8
+	transcriptTopPadding    = layout.TurnAnchorTopPadding
+	turnAnchorGlideDuration = layout.TurnAnchorGlideDuration
+	turnAnchorRetargetDelta = layout.TurnAnchorRetargetDelta
 )
 
 type turnAnchorInputs struct {
@@ -37,18 +33,9 @@ type turnAnchorSnapResult struct {
 	minHeight float32
 }
 
-// computeTurnAnchorTargetSpace 根据列表视口高度与底栏预留计算本回合最小目标净高：
-// 顶部保留约 20%（受最小/最大像素与矮屏占比保护）展示上一轮上下文，其余区域留给新回合向下生长。
+// computeTurnAnchorTargetSpace 委托 layout.ComputeTurnAnchorTargetSpace 计算本回合最小目标净高。
 func computeTurnAnchorTargetSpace(viewH, bottomInset float32) float32 {
-	usableH := viewH - transcriptTopPadding - bottomInset
-	if usableH <= turnAnchorMinTargetSpace {
-		return 0
-	}
-	topContext := min(turnAnchorMaxTopContext, max(turnAnchorMinTopContext, usableH*turnAnchorTopContextRatio))
-	if maxTop := usableH * turnAnchorMaxTopRatio; topContext > maxTop {
-		topContext = maxTop
-	}
-	return max(0, usableH-topContext)
+	return layout.ComputeTurnAnchorTargetSpace(viewH, bottomInset)
 }
 
 func findTurnAnchorRowIndex(items []state.TranscriptItem, msgID int) int {
@@ -230,7 +217,7 @@ func (a *view) applyTurnAnchorSnapEffects(
 	oldMaxY := ui.Untrack(scrollSt.MaxY)
 	oldDist := oldMaxY - ui.Untrack(scrollSt.Y)
 	viewH := listEl.Bounds().H
-	farAway := viewH > 0 && oldDist > viewH*1.5
+	farAway := viewH > 0 && oldDist > viewH*layout.TurnAnchorFarAwayMultiplier
 	instant := reduced || vp.TurnAnchor.FromHistoryWindow || farAway
 	vp.TurnAnchor.FromHistoryWindow = false
 	if tracker != nil {

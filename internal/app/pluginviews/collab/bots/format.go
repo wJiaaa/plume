@@ -4,14 +4,18 @@ package bots
 
 import (
 	"cmp"
+	"math"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 // nowFunc 供测试固定当前时间。
@@ -282,58 +286,13 @@ func isReplyAuthor(author string) bool {
 	return author != authorUser && author != authorSystem
 }
 
-// segmentHeadSeqs 按时间线顺序返回每段的首条消息序号：用户消息与可见系统提示各自独立一段，
-// 同一位拍档连续发出的可见回复（含失败后收成淡色说明的条目，忽略不可见系统消息）合并为一段。
-func (c *groupConv) segmentHeadSeqs() []int64 {
-	var out []int64
-	lastAuthor := ""
-	for _, m := range c.msgs {
-		if !visibleMsg(m) {
-			continue
-		}
-		if isReplyAuthor(m.Author) && isReplyAuthor(lastAuthor) && m.Author == lastAuthor {
-			continue
-		}
-		out = append(out, m.Seq)
-		lastAuthor = m.Author
-	}
-	return out
-}
-
-// segmentSeqs 返回以 headSeq 开头的这一段里的全部可见消息序号（保持时间顺序）。
-func (c *groupConv) segmentSeqs(headSeq int64) []int64 {
-	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= headSeq })
-	if i >= len(c.msgs) || c.msgs[i].Seq != headSeq || !visibleMsg(c.msgs[i]) {
-		return nil
-	}
-	head := c.msgs[i]
-	if !isReplyAuthor(head.Author) {
-		return []int64{head.Seq}
-	}
-	out := []int64{head.Seq}
-	for j := i + 1; j < len(c.msgs); j++ {
-		m := c.msgs[j]
-		if !visibleMsg(m) {
-			continue
-		}
-		if m.Author != head.Author {
-			break
-		}
-		out = append(out, m.Seq)
-	}
-	return out
-}
-
-// segmentCopyText 拼接整段内的非空正文（以空行分隔），跳过淡色失败说明与状态说明。
-func (c *groupConv) segmentCopyText(headSeq int64) string {
+// segTopGap 返回第 segIdx 段的上间距：首段为 0，其余段之间为 groupGap。
+func (c *groupConv) segTopGap(segID uint64) float32 {
 	_ = c.rev.Get()
-	var parts []string
-	for _, seq := range c.segmentSeqs(headSeq) {
-		if m, ok := c.message(seq); ok && strings.TrimSpace(m.Text) != "" {
-			parts = append(parts, m.Text)
-		}
+	if _, idx, ok := c.segByID(segID); ok && idx == 0 {
+		return 0
 	}
-	return strings.Join(parts, "\n\n")
+	return groupGap
 }
 
 // msgTopGap 返回段首消息的上间距：首条可见消息为 0，其余段之间为 groupGap。
@@ -345,45 +304,42 @@ func (c *groupConv) msgTopGap(seq int64) float32 {
 	return groupGap
 }
 
-// hasLiveContinuation 报告 headSeq 这段末尾是否紧跟着同一位拍档正在生成的回复。
-func (c *groupConv) hasLiveContinuation(headSeq int64) bool {
-	_ = c.rev.Get()
-	running := c.latestJobs(jobRunning)
-	if len(running) == 0 {
-		return false
+// replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
+func (c *groupConv) replySession(seq int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ReplySeq == seq {
+				return j.SessionID
+			}
+		}
 	}
-	last, ok := c.lastVisibleMsg()
-	return ok && isReplyAuthor(last.Author) && running[0].BotID == last.Author && slices.Contains(c.segmentSeqs(headSeq), last.Seq)
+	return ""
 }
 
-// jobContinuation 计算运行中回复是否为续条及对应的上间距。
-func (c *groupConv) jobContinuation(jobID int64, botID string, paraGap float32) (continued bool, topGap float32) {
-	_ = c.rev.Get()
-	running := c.latestJobs(jobRunning)
-	idx := slices.IndexFunc(running, func(j replyJob) bool { return j.ID == jobID })
-	if idx < 0 {
-		return false, groupGap
-	}
-	if idx == 0 {
-		last, hasPrev := c.lastVisibleMsg()
-		if !hasPrev {
-			return false, 0
+// jobSession 返回回复 id 此刻所在的成员会话；开工后才开的会话要等群状态刷新才认得出，找不到时为空。
+func (c *groupConv) jobSession(id int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ID == id {
+				return j.SessionID
+			}
 		}
-		if last.Author == botID {
-			return true, paraGap
-		}
-		return false, groupGap
 	}
-	if running[idx-1].BotID == botID {
-		return true, paraGap
-	}
-	return false, groupGap
+	return ""
 }
 
-// turnItem 描述时间线底部的一条发言或唯一等待行；waiting 为 true 时显示「等着接话」。
-type turnItem struct {
-	job     replyJob
-	waiting bool
+// latestJobs 返回所有轮次里处于 state 的回复，按排队先后。
+func (c *groupConv) latestJobs(state string) []replyJob {
+	var out []replyJob
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.State == state {
+				out = append(out, j)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b replyJob) int { return int(a.ID - b.ID) })
+	return out
 }
 
 // jobByID 返回最新调度状态里的回复记录。
@@ -418,19 +374,6 @@ func (c *groupConv) waitingJobs() []replyJob {
 	return out
 }
 
-// turnItems 返回底部按 ID 渲染的气泡行：全部进行中任务，加上仅剩 1 位等待接话的任务（轮到时复用同一行节点）。
-func (c *groupConv) turnItems() []turnItem {
-	running := c.latestJobs(jobRunning)
-	out := make([]turnItem, 0, len(running)+1)
-	for _, j := range running {
-		out = append(out, turnItem{job: j})
-	}
-	if w := c.waitingJobs(); len(w) == 1 {
-		out = append(out, turnItem{job: w[0], waiting: true})
-	}
-	return out
-}
-
 // waitingNames 返回等待接话成员的显示名拼接（保持排队顺序）。
 func waitingNames(ws *botsWorkspace, jobs []replyJob) string {
 	names := make([]string, 0, len(jobs))
@@ -454,4 +397,225 @@ func (c *groupConv) mergeQueuedNames(ws *botsWorkspace) string {
 		}
 	}
 	return strings.Join(names, locales.BotsNameSeparator())
+}
+
+// timelineSingleItem 是单元素 ui.List 的稳定切片，避免每次读取新建切片触发虚拟列表重置。
+var timelineSingleItem = []string{"all"}
+
+// groupTurnAnchor 管理群聊发送与编辑重发后的整列最小高锚定、220ms 滑到位、中断冻结及并发插话从零长出。
+type groupTurnAnchor struct {
+	minHeight        *ui.Signal[float32]
+	seq              int64
+	lastTriggeredSeq int64
+	arrivedSeq       int64
+	bubbleTopY       float32
+	gliding          bool
+	pending          bool
+	frozen           bool
+	fromEdit         bool
+	skipDelay        bool
+	glideEndAt       time.Time
+	glideGoal        float32
+	liveInserts      map[int64]bool
+	editRowSeq       int64
+	editRowEl        ui.Element
+
+	listEl    *ui.ListElement[string, string]
+	contentEl ui.Element
+	scroll    *ui.ScrollState
+	follow    *ui.Signal[bool]
+	ctx       *ui.Context
+}
+
+func (c *groupConv) ensureAnchor() *groupTurnAnchor {
+	if c.anchor == nil {
+		c.anchor = &groupTurnAnchor{minHeight: ui.NewSignal(float32(0)), glideGoal: -1}
+	}
+	return c.anchor
+}
+
+func (a *groupTurnAnchor) bind(ctx *ui.Context, listEl *ui.ListElement[string, string], scroll *ui.ScrollState, follow *ui.Signal[bool]) {
+	a.ctx, a.listEl, a.scroll, a.follow = ctx, listEl, scroll, follow
+}
+
+func (a *groupTurnAnchor) bindContent(el ui.Element) { a.contentEl = el }
+
+func (a *groupTurnAnchor) unbind(listEl *ui.ListElement[string, string]) {
+	if a.listEl != listEl {
+		return
+	}
+	a.ctx = nil
+	a.listEl = nil
+	a.contentEl = ui.Element{}
+	a.scroll = nil
+	a.follow = nil
+	a.editRowEl = ui.Element{}
+	// 离开群聊即收掉旧锚定留白（含回复中途切走）；clear 会保留 lastTriggeredSeq 与 arrivedSeq，避免切回重滑或重放弹出。
+	a.clear()
+}
+
+func (a *groupTurnAnchor) isGlidingOrPending() bool { return a.gliding || a.pending }
+
+func (a *groupTurnAnchor) markLiveInsert(seq int64) {
+	if seq <= 0 || seq == a.lastTriggeredSeq {
+		return
+	}
+	a.lastTriggeredSeq = seq
+	// 滑行期插入第 2 条时立刻放行第 1 条气泡显形，避免下方第 2 条先亮、上方第 1 条仍隐身。
+	a.skipDelay = true
+	if a.liveInserts == nil {
+		a.liveInserts = map[int64]bool{}
+	}
+	a.liveInserts[seq] = true
+}
+
+func (a *groupTurnAnchor) clear() {
+	a.seq, a.bubbleTopY = 0, 0
+	a.pending, a.gliding = false, false
+	a.frozen, a.fromEdit = false, false
+	a.skipDelay, a.glideGoal = false, -1
+	if a.minHeight.Peek() != 0 {
+		a.minHeight.Set(0)
+	}
+}
+
+func (a *groupTurnAnchor) freezeByUser() {
+	if a.listEl != nil && a.listEl.Valid() {
+		a.listEl.HoldPlace()
+	}
+	if a.follow != nil && a.follow.Peek() {
+		a.follow.Set(false)
+	}
+	if a.pending || a.gliding || (a.seq > 0 && !a.frozen) {
+		a.pending, a.gliding, a.frozen = false, false, true
+	}
+}
+
+func (a *groupTurnAnchor) onUserScroll(dy float32) {
+	if a.gliding || a.pending || dy < 0 {
+		a.freezeByUser()
+	}
+}
+
+// startForMessage 在发新消息或编辑重发时计算最小高并启动 220ms EasePlumeOut 滑行；
+// 上方无历史时不撑出假滚动条，离底超 1.5 屏或减少动效时直达终点。
+func (a *groupTurnAnchor) startForMessage(seq int64, bubbleTopY float32, hasPrevVisible, fromEdit, reduced bool) {
+	if seq <= 0 || seq == a.lastTriggeredSeq {
+		return
+	}
+	a.lastTriggeredSeq = seq
+	if !hasPrevVisible || a.listEl == nil || !a.listEl.Valid() || a.scroll == nil {
+		a.clear()
+		if a.follow != nil {
+			a.follow.Set(true)
+		}
+		return
+	}
+	viewH := a.viewH()
+	targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap)
+	if targetSpace <= 0.5 {
+		a.clear()
+		if a.follow != nil {
+			a.follow.Set(true)
+		}
+		return
+	}
+	oldMaxY := ui.Untrack(a.scroll.MaxY)
+	// 发送前整段对话尚未填满视口时不再追加最小高，避免短群第 2 句撑出假溢出把首句顶跑。
+	if oldMaxY <= 0.5 {
+		a.clear()
+		if a.follow != nil {
+			a.follow.Set(true)
+		}
+		return
+	}
+	oldY := ui.Untrack(a.scroll.Y)
+	oldDist := max(0, oldMaxY-oldY)
+	farAway := viewH > 0 && oldDist > viewH*layout.TurnAnchorFarAwayMultiplier
+	instant := reduced || farAway
+
+	a.seq = seq
+	a.bubbleTopY = bubbleTopY
+	a.fromEdit = fromEdit
+	a.frozen = false
+	a.arrivedSeq = 0
+	a.skipDelay = fromEdit || instant
+	a.glideGoal = -1
+	newMinH := bubbleTopY + targetSpace
+	a.minHeight.Set(newMinH)
+	if a.follow != nil {
+		a.follow.Set(true)
+	}
+	a.listEl.HoldPlace()
+	if instant {
+		a.pending, a.gliding = false, false
+		a.listEl.ScrollToEnd()
+		return
+	}
+	a.pending = false
+	a.gliding = true
+	now := time.Now()
+	if a.ctx != nil {
+		now = a.ctx.Now()
+	}
+	a.glideEndAt = now.Add(layout.TurnAnchorGlideDuration)
+	a.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{
+		Duration: layout.TurnAnchorGlideDuration,
+		Ease:     theme.EasePlumeOut,
+	})
+}
+
+// syncGlide 跟随视口高度/maxY 变化重设终点，滑行结束后恢复 FollowEnd，并在冻结上滚与内容填满时回收最小高。
+func (a *groupTurnAnchor) syncGlide(now time.Time) {
+	if a.seq <= 0 || a.listEl == nil || !a.listEl.Valid() || a.scroll == nil {
+		return
+	}
+	curY, curMax := a.scroll.Y(), a.scroll.MaxY()
+	scrolling := a.scroll.Scrolling()
+	realH := a.realContentH()
+	curMin := a.minHeight.Peek()
+
+	if a.gliding {
+		curMin, _ = a.retargetMinHeight(curMin, realH)
+		if !scrolling {
+			dist := curMax - curY
+			if !now.Before(a.glideEndAt) || ui.Untrack(a.listEl.AtEnd) || dist <= 1 {
+				a.gliding = false
+				if !a.frozen && dist > 1 {
+					a.listEl.ScrollToEnd()
+				}
+			}
+			return
+		}
+		if a.glideGoal < 0 {
+			a.glideGoal = curMax
+			return
+		}
+		if math.Abs(float64(curMax-a.glideGoal)) > float64(layout.TurnAnchorRetargetDelta) {
+			if rem := a.glideEndAt.Sub(now); rem > 16*time.Millisecond {
+				a.glideGoal = curMax
+				a.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: rem, Ease: theme.EasePlumeOut})
+			}
+		}
+		return
+	}
+
+	if a.frozen {
+		if curMin <= 0.5 {
+			a.clear()
+		} else if curMax > 0.5 {
+			nextMin := min(curMin, max(0, curMin-max(0, curMax-curY)))
+			if nextMin <= 0.5 || (realH > 0.5 && nextMin <= realH+0.5) {
+				a.clear()
+			} else if math.Abs(float64(nextMin-curMin)) > 0.5 {
+				a.minHeight.Set(nextMin)
+			}
+		}
+		return
+	}
+	if curMin > 0.5 {
+		if _, cleared := a.retargetMinHeight(curMin, realH); cleared {
+			return
+		}
+	}
 }

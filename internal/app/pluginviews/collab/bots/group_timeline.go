@@ -4,7 +4,6 @@
 package bots
 
 import (
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
@@ -51,7 +51,7 @@ type timeline struct {
 	p      *pageCtrl
 	c      *groupConv
 	scroll *ui.ScrollState
-	follow bool
+	follow *ui.Signal[bool]
 	// returning 表示点了「回到底部」正在滑回去，滑行途中的位置变化不算用户往上翻。
 	returning bool
 	// unread 表示离开底部后来了新消息，「回到底部」带提示点。
@@ -59,45 +59,7 @@ type timeline struct {
 }
 
 func newTimeline(p *pageCtrl, c *groupConv) *timeline {
-	return &timeline{p: p, c: c, scroll: ui.NewScrollState(), follow: true, unread: ui.NewSignal(false)}
-}
-
-// replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
-func (c *groupConv) replySession(seq int64) string {
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.ReplySeq == seq {
-				return j.SessionID
-			}
-		}
-	}
-	return ""
-}
-
-// jobSession 返回回复 id 此刻所在的成员会话；开工后才开的会话要等群状态刷新才认得出，找不到时为空。
-func (c *groupConv) jobSession(id int64) string {
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.ID == id {
-				return j.SessionID
-			}
-		}
-	}
-	return ""
-}
-
-// latestJobs 返回所有轮次里处于 state 的回复，按排队先后。
-func (c *groupConv) latestJobs(state string) []replyJob {
-	var out []replyJob
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.State == state {
-				out = append(out, j)
-			}
-		}
-	}
-	slices.SortStableFunc(out, func(a, b replyJob) int { return int(a.ID - b.ID) })
-	return out
+	return &timeline{p: p, c: c, scroll: ui.NewScrollState(), follow: ui.NewSignal(true), unread: ui.NewSignal(false)}
 }
 
 func (t *timeline) build() {
@@ -110,25 +72,12 @@ func (t *timeline) build() {
 		}
 		return out
 	}, slices.Equal)
-	segHeads := ui.NewMemoFunc(func() []int64 {
+	segs := ui.NewMemoFunc(func() []timelineSeg {
 		_ = c.rev.Get()
-		return c.segmentHeadSeqs()
-	}, slices.Equal)
-	turns := ui.NewMemoFunc(func() []turnItem {
-		_ = c.rev.Get()
-		return c.turnItems()
-	}, func(a, b []turnItem) bool {
-		// 仅按 ID 比较，确保单一等待行升为回复中时复用同一 UI 节点（头像、名字不动）。
-		return slices.EqualFunc(a, b, func(x, y turnItem) bool { return x.job.ID == y.job.ID })
-	})
-	waitingPile := ui.NewMemoFunc(func() []replyJob {
-		_ = c.rev.Get()
-		if w := c.waitingJobs(); len(w) >= 2 {
-			return w
-		}
-		return nil
-	}, func(a, b []replyJob) bool {
-		return slices.EqualFunc(a, b, func(x, y replyJob) bool { return x.ID == y.ID && x.BotID == y.BotID })
+		return c.timelineSegs()
+	}, func(a, b []timelineSeg) bool {
+		// 仅按段身份比较，确保等待 → 回复中 → 进度先到 → 正式消息始终复用同一段节点。
+		return slices.EqualFunc(a, b, func(x, y timelineSeg) bool { return x.id == y.id })
 	})
 	mergeQueued := func() string {
 		_ = c.rev.Get()
@@ -136,75 +85,78 @@ func (t *timeline) build() {
 	}
 	empty := func() bool {
 		_ = c.rev.Get()
-		return c.loaded && len(c.msgs) == 0
+		return c.loaded && len(c.msgs) == 0 && len(segs.Get()) == 0
 	}
+	anc := c.ensureAnchor()
+	var listEl *ui.ListElement[string, string]
 	// 外面包一层给边缘渐隐和「回到底部」浮钮做绝对定位参照，尺寸与滚动容器一致且不盖住顶栏。
 	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
-		layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true, FollowEnd: true}, func() {
-			ui.Column().Key("bots-tl-outer-"+c.gid).Style(
-				s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, composerGap, theme.Space24),
-			).Children(func() {
-				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
-					ui.Show(empty, t.buildEmpty)
-					ui.For(segHeads, func(seq int64) int64 { return seq }, t.buildMessage)
-					ui.For(turns, func(it turnItem) int64 { return it.job.ID }, t.buildTurnRow)
-					ui.Show(func() bool { return len(waitingPile.Get()) >= 2 }, func() { t.buildWaitingPile(waitingPile.Get) })
-					ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
+		listWrap := ui.Column().Key("bots-tl-wrap-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Overflow(s.Clip))
+		listWrap.Children(func() {
+			listEl = ui.List(func() []string { return timelineSingleItem }, func(k string) string { return k }, func(_ string, _ ui.ListRow) {
+				ui.Column().Key("bots-tl-outer-"+c.gid).Style(
+					s.Width(s.Fill), s.Align(s.Center), s.Padding(layout.TurnAnchorTopPadding, theme.Space24, composerGap, theme.Space24),
+				).Children(func() {
+					ui.Column().Key("bots-tl-col-"+c.gid).Style(
+						s.Width(s.Fill), s.MaxWidth(timelineMaxWidth),
+						s.MinHeight(func() s.Length { return s.Px(anc.minHeight.Get()) }),
+					).Children(func() {
+						contentEl := ui.Column().Key("bots-tl-content-" + c.gid).Style(s.Width(s.Fill))
+						anc.bindContent(contentEl)
+						contentEl.Children(func() {
+							ui.Show(empty, t.buildEmpty)
+							ui.For(segs, func(sg timelineSeg) uint64 { return sg.id }, t.buildTimelineSeg)
+							ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
+						})
+						contentSz := contentEl.Size()
+						ui.Watch(func() float32 { return contentSz.Get().Height }, func(_, _ float32) {
+							if ctx := ui.Current(); ctx != nil {
+								anc.syncGlide(ctx.Now())
+							}
+						})
+					})
 				})
+			}).Overscan(1).FollowEnd()
+			listEl.Key("bots-tl-"+c.gid).TrackScroll(t.scroll).Scrollbars(false).Style(
+				s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0),
+			)
+			// 仅在列表高度变化时重算锚定留白，避免静止期间空转轮询。
+			listSz := listEl.Size()
+			ui.Watch(func() float32 { return listSz.Get().Height }, func(_, _ float32) {
+				if ctx := ui.Current(); ctx != nil {
+					anc.syncGlide(ctx.Now())
+				}
 			})
 		})
-		// 拍档输入框不浮动，但底部渐隐复用主对话浮动档位且不补实底；停在最底端时收起以免切到操作行。
+		anc.bind(ui.Current(), listEl, t.scroll, t.follow)
+		ui.OnCleanup(func() { anc.unbind(listEl) })
+		layout.AttachNativeListPhysics("bots-tl-"+c.gid, listWrap, listEl.Element, t.scroll, layout.NativeScrollOptions{
+			ShowBarOnHover: true,
+			OnScrollEvent:  func(ev ui.ScrollEvent) { anc.onUserScroll(ev.DY) },
+			OnUserDrag:     anc.freezeByUser,
+		})
+		// 跟随底部期间始终视为停在底端，避免新行入场或流式追高帧间 MaxY 领先导致底部渐隐闪现蒙住头像。
 		layout.BuildScrollEdgeFades(layout.ScrollEdgeFadeSpec{
-			Key:          "bots-tl-" + c.gid,
-			ScrollOffset: t.scroll.Y,
-			ContentBelow: func() float32 { return max(0, t.scroll.MaxY()-t.scroll.Y()) },
-			AtEnd:        func() bool { return t.scroll.MaxY()-t.scroll.Y() <= 1 },
-			BottomMode:   func() layout.BottomEdgeFadeMode { return layout.BottomEdgeFadeDeep },
+			Key:            "bots-tl-" + c.gid,
+			ScrollOffset:   t.scroll.Y,
+			ContentBelow:   func() float32 { return max(0, t.scroll.MaxY()-t.scroll.Y()) },
+			AtEnd:          func() bool { return t.follow.Get() || t.scroll.MaxY()-t.scroll.Y() <= 1 },
+			SuppressBottom: anc.isGlidingOrPending,
+			BottomMode:     func() layout.BottomEdgeFadeMode { return layout.BottomEdgeFadeDeep },
 		})
 		if back := t.p.deps.BackToBottom; back != nil {
 			back(pluginsurface.BackToBottomSpec{
 				Key: "bots-tl-bottom-" + c.gid, Scroll: t.scroll, Unread: t.unread.Get,
 				OnReturn: func() {
-					t.returning, t.follow = true, true
+					anc.clear()
+					t.returning = true
+					t.follow.Set(true)
 					t.unread.Set(false)
 				},
 			})
 		}
 	})
-	t.watchFollow(seqs)
-}
-
-// watchFollow 维护底部跟随状态与未读提示点；同一帧贴底由 ScrollView.FollowEnd 在布局 pass 内直接完成，
-// 避免 Watch(MaxY) 滞后一帧导致面板展开变窄时内容先往下掉再弹回。
-// 往上翻过就不再拉回，新消息只给「回到底部」加提示点；用户自己发消息时重新贴底。
-func (t *timeline) watchFollow(seqs *ui.Memo[[]int64]) {
-	st, c := t.scroll, t.c
-	ui.Watch(st.Y, func(y, _ float32) {
-		atEnd := y >= st.MaxY()-followSlack
-		if t.returning {
-			if !atEnd && st.Scrolling() {
-				return
-			}
-			t.returning = false
-		}
-		t.follow = atEnd
-		if atEnd {
-			t.unread.Set(false)
-		}
-	})
-	ui.Watch(func() int { return len(seqs.Get()) }, func(n, prev int) {
-		if n <= prev || n == 0 {
-			return
-		}
-		if m, ok := c.message(seqs.Peek()[n-1]); ok && m.Author == authorUser {
-			t.follow = true
-			st.ScrollTo(0, math.MaxFloat32)
-			return
-		}
-		if !t.follow {
-			t.unread.Set(true)
-		}
-	})
+	t.watchFollow(seqs, anc)
 }
 
 func (t *timeline) buildEmpty() {
@@ -226,19 +178,21 @@ func (t *timeline) buildEmpty() {
 	})
 }
 
-func (t *timeline) buildMessage(seq int64) {
-	m, ok := t.c.message(seq)
+func (t *timeline) buildTimelineSeg(sg timelineSeg) {
+	e, ok := t.c.rowEntryByID(sg.id)
 	if !ok {
 		return
 	}
-	switch m.Author {
-	case authorUser:
-		t.buildUserBubble(m)
-	case authorSystem:
-		t.buildNotice(m)
-	default:
-		t.buildReply(m)
+	if e.hasMsg && !isReplyAuthor(e.msg.Author) {
+		switch e.msg.Author {
+		case authorUser:
+			t.buildUserBubble(e.msg)
+		case authorSystem:
+			t.buildNotice(e.msg)
+		}
+		return
 	}
+	t.buildReplySeg(sg.id)
 }
 
 // buildNotice 渲染插件的系统提示：居中一行淡色字。「要把 X 加进工作项目吗」还在等回答时，下面给「加入」「不用」两个按钮。
@@ -282,260 +236,389 @@ func (t *timeline) buildNotice(m groupMessage) {
 
 func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
-	c, key := t.c, t.msgKey(m.Seq)
+	c, key, anc := t.c, t.msgKey(m.Seq), t.c.ensureAnchor()
 	editing := func() bool { return c.editSeq.Get() == m.Seq }
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Dynamic(func() s.Attr {
-		padLeft := float32(64)
-		if editing() {
-			padLeft = 0
-		}
-		return s.Padding(c.msgTopGap(m.Seq), 0, 0, padLeft)
-	})).Children(func() {
-		ui.DynamicOn(editing, func(isEditing bool) {
-			if isEditing {
-				t.buildInlineEditor(m)
-				return
+	renderRow := func() {
+		row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Dynamic(func() s.Attr {
+			padLeft := float32(64)
+			if editing() {
+				padLeft = 0
 			}
-			hovered, copied := ui.NewSignal(false), ui.NewSignal(false)
-			// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
-			content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
-			content.OnHover(hovered.Set).Children(func() {
-				if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
-					t.p.deps.Attachments(key+"-att", m.Attachments)
-				}
-				if strings.TrimSpace(m.Text) != "" {
-					ui.Column().Key(key+"-bubble").Style(
-						s.MinWidth(0), s.Padding(9, 14),
-						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
-						}),
-					).Children(func() {
-						t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
-					})
-				}
-				if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
-					return
-				}
-				isLast := func() bool { return c.readIsLastUser(m.Seq) }
-				running := c.readRunning
-				action.ActionRow(action.ActionRowSpec{
-					Key: key + "-acts", Gap: action.ActionRowUserGap, Hovered: hovered.Get,
-					FocusTarget: content, Copied: copied, Reduced: theme.ReducedOf(r),
-					Children: func() {
-						if clk := formatClock(m.At); clk != "" {
-							ui.Text(clk).Style(
-								s.FontSize(12), s.FontFeatures("tnum"),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-							)
+			return s.Padding(c.msgTopGap(m.Seq), 0, 0, padLeft)
+		}))
+		anc.applyBubbleArrive(row, m.Seq, ui.Untrack(theme.ReducedOf(r)))
+		row.Children(func() {
+			mountUserBubbleHeightWrap(key, editing, theme.ReducedOf(r), func() {
+				ui.DynamicOn(editing, func(isEditing bool) {
+					if isEditing {
+						anc.bindEditRow(m.Seq, row)
+						t.buildInlineEditor(m)
+						return
+					}
+					hovered, copied := ui.NewSignal(false), ui.NewSignal(false)
+					// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
+					content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
+					content.OnHover(hovered.Set).Children(func() {
+						if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
+							t.p.deps.Attachments(key+"-att", m.Attachments)
 						}
-						buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
-						action.IconButton(action.IconSpec{
-							Key:      key + "-edit",
-							Icon:     icons.Pencil,
-							Label:    locales.BotsEditAgain,
-							Size:     action.ActionRowButtonSize,
-							IconSize: action.ActionRowIconSize,
-							Radius:   theme.Peek().RBtn,
-							Disabled: func() bool { return running() || !isLast() },
-							Tooltip: func() string {
-								if running() {
-									return locales.ChatEditDisabledRunning()
+						if strings.TrimSpace(m.Text) != "" {
+							ui.Column().Key(key+"-bubble").Style(
+								s.MinWidth(0), s.Padding(9, 14),
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
+								}),
+							).Children(func() {
+								t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
+							})
+						}
+						if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
+							return
+						}
+						isLast := func() bool { return c.readIsLastUser(m.Seq) }
+						running := c.readRunning
+						action.ActionRow(action.ActionRowSpec{
+							Key: key + "-acts", Gap: action.ActionRowUserGap, Hovered: hovered.Get,
+							FocusTarget: content, Copied: copied, Reduced: theme.ReducedOf(r),
+							Children: func() {
+								if clk := formatClock(m.At); clk != "" {
+									ui.Text(clk).Style(
+										s.FontSize(12), s.FontFeatures("tnum"),
+										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+									)
 								}
-								if !isLast() {
-									return locales.ChatEditDisabledNotLast()
-								}
-								return locales.BotsEditAgain()
+								buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
+								action.IconButton(action.IconSpec{
+									Key:      key + "-edit",
+									Icon:     icons.Pencil,
+									Label:    locales.BotsEditAgain,
+									Size:     action.ActionRowButtonSize,
+									IconSize: action.ActionRowIconSize,
+									Radius:   theme.Peek().RBtn,
+									Disabled: func() bool { return running() || !isLast() },
+									Tooltip: func() string {
+										if running() {
+											return locales.ChatEditDisabledRunning()
+										}
+										if !isLast() {
+											return locales.ChatEditDisabledNotLast()
+										}
+										return locales.BotsEditAgain()
+									},
+									OnClick: func() { t.p.ws.beginEdit(c, m) },
+								})
 							},
-							OnClick: func() { t.p.ws.beginEdit(c, m) },
 						})
-					},
+					})
 				})
 			})
 		})
-	})
+	}
+	if anc.isLiveInsert(m.Seq) && !ui.Untrack(theme.ReducedOf(r)) {
+		display.RevealEntrance(key+"-ins", true, false, renderRow)
+		return
+	}
+	renderRow()
 }
 
 func (t *timeline) msgKey(seq int64) string {
 	return "bots-msg-" + t.c.gid + "-" + itoa(seq)
 }
 
-// buildReply 把同一位拍档连着发出的消息（含失败后收成淡色说明的条目）渲染为同一段：
-// 头部只在段首显示一次，段内条与条之间采用正文段落间距，悬停区域覆盖整段，操作行只在段末放一个「复制」。
-func (t *timeline) buildReply(head groupMessage) {
+// buildReplySeg 用统一行身份渲染拍档回复段（从等待、回复中、进度先到直到正式消息全程复用同一段与头部节点）。
+func (t *timeline) buildReplySeg(segID uint64) {
 	r := theme.Reader()
-	ws, c := t.p.ws, t.c
-	headKey := t.msgKey(head.Seq)
-	segKey := "bots-seg-" + c.gid + "-" + itoa(head.Seq)
+	ws, c, deps := t.p.ws, t.c, t.p.deps
+	head, ok := c.rowEntryByID(segID)
+	if !ok {
+		return
+	}
+	headKey := head.key
+	segKey := headKey + "-seg"
 	hovered := ui.NewSignal(false)
-	bot := func() botRecord { return ws.readRecord(head.Author) }
+	headFinalized := func() bool { return head.hasMsg && head.doneInDisplay() }
+	cachedHeadSid := ""
+	knownHeadSid := func() string {
+		if cachedHeadSid != "" {
+			return cachedHeadSid
+		}
+		if s := c.rowSessionID(segID); s != "" {
+			cachedHeadSid = s
+			return s
+		}
+		return ""
+	}
+	readHead := func() *rowEntry {
+		if headFinalized() && cachedHeadSid != "" {
+			return head
+		}
+		_ = c.rev.Get()
+		if cur, exists := c.rowEntryByID(segID); exists {
+			return cur
+		}
+		return head
+	}
+	isWaiting := ui.NewMemo(func() bool {
+		if headFinalized() {
+			return false
+		}
+		return c.isDisplayWaiting(segID, deps)
+	})
+	sid := ui.NewMemo(func() string {
+		if s := knownHeadSid(); headFinalized() && s != "" {
+			return s
+		}
+		_ = c.rev.Get()
+		return knownHeadSid()
+	})
+	pile := ui.NewMemoFunc(func() []replyJob {
+		return c.pileJobsForSeg(segID)
+	}, func(a, b []replyJob) bool {
+		return slices.EqualFunc(a, b, func(x, y replyJob) bool { return x.ID == y.ID && x.BotID == y.BotID })
+	})
+	live := func() memberLive { return deps.live(sid.Get()) }
+	bot := func() botRecord { return ws.readRecord(readHead().author) }
 	name := func() string {
+		if list := pile.Get(); len(list) >= 2 {
+			return waitingNames(ws, list)
+		}
 		if n := bot().Name; n != "" {
 			return n
 		}
 		return locales.BotsFormerMember()
 	}
-	memberSeqs := ui.NewMemoFunc(func() []int64 {
+	itemIDs := ui.NewMemoFunc(func() []uint64 {
 		_ = c.rev.Get()
-		return c.segmentSeqs(head.Seq)
+		if sg, _, exists := c.segByID(segID); exists {
+			return sg.items
+		}
+		return nil
 	}, slices.Equal)
-	row := ui.Row().Key(segKey).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
-		return s.Padding(c.msgTopGap(head.Seq), 0, 0, 0)
-	}))
-	row.OnHover(hovered.Set).Children(func() {
-		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
-			buildAvatar(headKey+"-av", t.p.deps, func() string { return bot().Avatar }, replyAvatarSize)
-		})
-		ui.Column().Key(segKey+"-body").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Row().Key(headKey+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Margin(0, 0, theme.Space4, 0)).Children(func() {
-				ui.Text(name).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
-				if head.Project != "" {
-					ui.Text(func() string { return "· " + ws.projectName(c.gid, head.Project) }).Key(headKey+"-project").Style(
-						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-					)
+	segTailFinalized := func() bool {
+		items := itemIDs.Get()
+		if len(items) == 0 {
+			return false
+		}
+		e, exists := c.rowEntryByID(items[len(items)-1])
+		return exists && e.hasMsg && e.doneInDisplay()
+	}
+	segCopyStatic := func() string {
+		var parts []string
+		for _, id := range itemIDs.Peek() {
+			if e, exists := c.rowEntryByID(id); exists && e.hasMsg && strings.TrimSpace(e.msg.Text) != "" {
+				parts = append(parts, e.msg.Text)
+			}
+		}
+		return strings.Join(parts, "\n\n")
+	}
+	hasTailLiveText := func() bool {
+		if segTailFinalized() {
+			return false
+		}
+		for _, id := range itemIDs.Get() {
+			e, exists := c.rowEntryByID(id)
+			if !exists || e.doneInDisplay() || c.isDisplayWaiting(id, deps) {
+				continue
+			}
+			if e.hasMsg {
+				if (e.settled != nil && !e.settled.Get()) || (e.heightSettled != nil && !e.heightSettled.Get()) {
+					return true
 				}
-				if head.By != "" && head.By != authorUser {
-					ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(head.By)) }).Style(
-						s.FontSize(theme.FontLabel), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-					)
-				}
-				ui.Text(formatClock(head.At)).Style(
-					s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				)
-			})
-			ui.Column().Key(segKey+"-items").Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
-				return s.Gap(t.replyParaGap())
-			})).Children(func() {
-				ui.For(memberSeqs, func(seq int64) int64 { return seq }, t.buildReplyItem)
-			})
-			ui.Show(func() bool {
-				return c.segmentCopyText(head.Seq) != "" && !c.hasLiveContinuation(head.Seq)
-			}, func() {
-				ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0)).Children(func() {
-					t.buildReplyActions(
-						segKey,
-						func() string { return c.segmentCopyText(head.Seq) },
-						row,
-						hovered.Get,
-						theme.ReducedOf(r),
-					)
+				continue
+			}
+			if deps.live(c.rowSessionID(id)).Text != "" || e.lastText != "" {
+				return true
+			}
+		}
+		return false
+	}
+	renderBody := func() ui.Element {
+		row := ui.Row().Key(segKey).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
+			return s.Padding(c.segTopGap(segID), 0, 0, 0)
+		}))
+		row.OnHover(hovered.Set).Children(func() {
+			ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
+				ui.DynamicOn(func() bool { return len(pile.Get()) >= 2 }, func(isPile bool) {
+					if isPile {
+						keys := func() []string {
+							list := pile.Get()
+							out := make([]string, 0, len(list))
+							for _, j := range list {
+								if av := ws.readRecord(j.BotID).Avatar; av != "" {
+									out = append(out, av)
+								}
+							}
+							return out
+						}
+						buildAvatarPileWithCount(headKey+"-pile-av", deps, keys, replyAvatarSize,
+							func(cur theme.Palette) s.Color { return cur.Shell })
+						return
+					}
+					buildAvatar(headKey+"-av", deps, func() string { return bot().Avatar }, replyAvatarSize)
 				})
 			})
-		})
-	})
-}
-
-func (t *timeline) buildReplyItem(seq int64) {
-	m, ok := t.c.message(seq)
-	if !ok {
-		return
-	}
-	key := t.msgKey(m.Seq)
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-		// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
-		// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
-		if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
-			ui.DynamicOn(func() string {
-				_ = t.c.rev.Get()
-				return t.c.replySession(m.Seq)
-			}, func(sid string) {
-				if sid != "" {
-					tools(key+"-tools", sid, m.StartedAt, m.At)
-				}
-			})
-		}
-		if m.Text != "" {
-			t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", SessionID: t.c.replySession(m.Seq), Text: m.Text})
-		}
-		if m.Status != "" {
-			t.buildStatusNote(key, m)
-		}
-	})
-}
-
-func (t *timeline) buildReplyActions(
-	key string,
-	textFn func() string,
-	focusTarget ui.Element,
-	hovered func() bool,
-	reduced func() bool,
-) {
-	copied := ui.NewSignal(false)
-	action.ActionRow(action.ActionRowSpec{
-		Key:         key + "-acts",
-		Gap:         action.ActionRowReplyGap,
-		OffsetX:     action.ActionRowReplyOffsetX,
-		Hovered:     hovered,
-		FocusTarget: focusTarget,
-		Copied:      copied,
-		Reduced:     reduced,
-		Children: func() {
-			buildTimelineCopyButton(key+"-copy", textFn, copied)
-		},
-	})
-}
-
-func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal[bool]) {
-	btn, _ := action.CopyButton(action.CopySpec{
-		Key:      key,
-		Label:    locales.CommonCopy(),
-		Tooltip:  locales.CommonCopy(),
-		Text:     textFn,
-		Copied:   copied,
-		Size:     action.ActionRowButtonSize,
-		IconSize: action.ActionRowIconSize,
-		Radius:   theme.Peek().RBtn,
-	})
-	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
-}
-
-// buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；
-// 重试成功后这条只是历史，收成一行淡色说明，不再像没解决的错误。
-func (t *timeline) buildStatusNote(key string, m groupMessage) {
-	r := theme.Reader()
-	faint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	if m.Status != jobFailed {
-		ui.Text(locales.BotsReplyStopped).Key(key+"-status").Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
-		return
-	}
-	ws, c := t.p.ws, t.c
-	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
-		if done {
-			ui.Text(failText(m)).Key(key+"-status").Selectable().Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
-			return
-		}
-		ui.Column().Key(key+"-status").Style(
-			s.Width(s.Fill), s.MaxWidth(560), s.Padding(12, 14), s.Gap(6), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Danger.Alpha(0.05).Over(cur.Card)), s.BorderColor(cur.Danger.Alpha(0.26).Over(cur.Line)))
-			}),
-		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(danger), s.NoShrink(true))
-				ui.Text(failText(m)).Selectable().Style(
-					s.FontSize(13.5), s.LineHeight(1.45), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
-				ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
-					action.IconButton(action.IconSpec{
-						Key: key + "-retry", Icon: icons.RotateCcw, Label: locales.CommonRetry, Size: 20, IconSize: 11,
-						Radius: theme.Peek().RSM, Disabled: retrying.Get,
-						OnClick: func() { t.retry(m.Seq, retrying, retryErr) },
+			ui.Column().Key(segKey+"-body").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Row().Key(headKey+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Dynamic(func() s.Attr {
+					if isWaiting.Get() {
+						return s.Margin(0)
+					}
+					return s.Margin(0, 0, theme.Space4, 0)
+				})).Children(func() {
+					ui.Text(name).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					ui.Show(func() bool { return readHead().hasMsg && readHead().project != "" }, func() {
+						ui.Text(func() string { return "· " + ws.projectName(c.gid, readHead().project) }).Key(headKey+"-project").Style(
+							s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						)
+					})
+					ui.Show(func() bool {
+						b := readHead().by
+						return b != "" && b != authorUser
+					}, func() {
+						ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(readHead().by)) }).Style(
+							s.FontSize(theme.FontLabel), s.SingleLine(true),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+						)
+					})
+					ui.DynamicOn(func() string {
+						if headFinalized() {
+							return "msg"
+						}
+						cur := readHead()
+						// 正在阻塞等待用户审批的成员必须透出「等你确认」，不能被并发排队显示成「等着接话」。
+						if !cur.hasMsg && live().AwaitingApproval {
+							return "approve"
+						}
+						if isWaiting.Get() {
+							return "wait"
+						}
+						if cur.hasMsg && c.activeSpeakerID(deps) != segID {
+							return "msg"
+						}
+						return "run"
+					}, func(mode string) {
+						switch mode {
+						case "msg":
+							ui.Text(func() string { return formatClock(readHead().msg.At) }).Style(
+								s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+							)
+						case "approve":
+							action.Button(action.ButtonSpec{
+								Key: headKey + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
+								OnClick: func() { c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: c.want.Peek().Seq + 1}) },
+							})
+						default:
+							buildTurnStatus(headKey, isWaiting.Get, func() string {
+								if a := live().Activity; a != "" {
+									return a
+								}
+								return locales.BotsJobRunning()
+							})
+						}
 					})
 				})
-			})
-			ui.Show(func() bool { return retryErr.Get() != "" }, func() {
-				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+				ui.Column().Key(segKey+"-items").Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+					return s.Gap(t.replyParaGap())
+				})).Children(func() {
+					ui.For(itemIDs, func(id uint64) uint64 { return id }, func(id uint64) {
+						t.buildUnifiedItem(id, id == segID)
+					})
+				})
+				ui.DynamicOn(func() uint8 {
+					if segTailFinalized() {
+						if segCopyStatic() != "" {
+							return 1
+						}
+						return 0
+					}
+					if c.segCopyText(segID, deps) != "" && !c.segHasPendingItem(segID, deps) {
+						return 1
+					}
+					if hasTailLiveText() {
+						return 2
+					}
+					return 0
+				}, func(mode uint8) {
+					switch mode {
+					case 1:
+						ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0)).Children(func() {
+							t.buildReplyActions(
+								segKey,
+								func() string { return c.segCopyText(segID, deps) },
+								row,
+								hovered.Get,
+								theme.ReducedOf(r),
+							)
+						})
+					case 2:
+						ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0), s.Height(action.ActionRowHeight))
+					}
+				})
 			})
 		})
+		return row
+	}
+	if !head.liveAtMount || (head.hasMsg && head.doneInDisplay()) {
+		renderBody()
+		return
+	}
+	animateEnter := !head.entered && (!head.hasMsg || head.waitedInQueue)
+	head.entered = true
+	reduced := theme.ReducedOf(r)
+	// 新行入场与流式长高统一由单层 GrowingReply(StartFromZero) 接管，避免外层 RevealEntrance 将后续流式增量重复扣入待展开高度。
+	hs := display.GrowingReply(display.GrowingReplySpec{
+		Key: segKey + "-grow",
+		Live: func() bool {
+			if segTailFinalized() {
+				return false
+			}
+			return c.segGrowingLive(segID, deps)
+		},
+		Follow:        t.follow.Get,
+		Reduced:       reduced,
+		ClipOverflow:  true,
+		WatchWhenIdle: true,
+		StartFromZero: animateEnter,
+		FadeTopOffset: groupGap + 22 + theme.Space4,
+		FadeInsetLeft: replyAvatarSize + theme.Space10,
+		Body:          renderBody,
 	})
+	// 不跟随或减少动效时立即视为高度已追平，防止前一段挡住后续成员开口。
+	syncHeightSettled := func(ok bool) {
+		items := itemIDs.Peek()
+		released := false
+		for i, id := range items {
+			e, exists := c.rowEntryByID(id)
+			if !exists || e.heightSettled == nil || e.heightSettled.Peek() == ok {
+				continue
+			}
+			// 前一条已放完且追平后，不再受同段续条长高影响，防止倒回 liveIDs 把续条挤回排队。
+			if !ok && i < len(items)-1 && e.hasMsg && e.settled != nil && e.settled.Peek() && e.heightSettled.Peek() {
+				continue
+			}
+			e.heightSettled.Set(ok)
+			if ok && e.settled != nil && e.settled.Peek() {
+				released = true
+			}
+		}
+		if released {
+			c.invalidateSegs()
+		}
+	}
+	readHeightSettled := func() bool {
+		if segTailFinalized() {
+			return true
+		}
+		return hs.Get() || !t.follow.Get() || reduced()
+	}
+	if ctx := ui.Current(); ctx != nil {
+		ctx.Post(func() { syncHeightSettled(ui.Untrack(readHeightSettled)) })
+	}
+	ui.Watch(readHeightSettled, func(ok, _ bool) { syncHeightSettled(ok) })
 }
 
 // retry 让没回复成功的成员重来一次；请求期间按钮置灰，失败时在卡片里写明原因。
@@ -551,19 +634,6 @@ func (t *timeline) retry(seq int64, retrying *ui.Signal[bool], retryErr *ui.Sign
 			retryErr.Set(locales.BotsRetryFailed(err.Error()))
 		}
 	})
-}
-
-// markdown 交给宿主按主对话的 Markdown 渲染正文；宿主不提供时只退回纯文本（只在测试替身里发生）。
-func (d hostKit) markdown(spec pluginsurface.MarkdownSpec) {
-	if d.Markdown != nil {
-		d.Markdown(spec)
-		return
-	}
-	text := func() string { return spec.Text }
-	if spec.Stream != nil {
-		text = spec.Stream
-	}
-	ui.Text(text).Key(spec.Key).Selectable().Style(s.FontSize(theme.FontBody), s.LineHeight(1.6))
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

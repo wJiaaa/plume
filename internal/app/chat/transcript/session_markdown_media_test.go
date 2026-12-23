@@ -100,7 +100,7 @@ func (env *mediaEnv) waitIndexed(t *testing.T, file string) {
 func (env *mediaEnv) render(text string, width, height int) *ui.Tester {
 	tt := ui.NewTester(func() {
 		ui.Column().Style().Children(func() {
-			BuildSessionMarkdown(env.app, env.host, "media-md", env.sid, env.dir, text, nil, nil, false)
+			BuildSessionMarkdown(env.app, env.host, "media-md", env.sid, env.dir, text, nil, nil, nil, false)
 		})
 	}, float32(width), float32(height))
 	tt.Frame()

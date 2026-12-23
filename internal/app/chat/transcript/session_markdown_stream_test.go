@@ -12,7 +12,7 @@ import (
 // 切走再挂回来都接着原来的时间线放，不从头重放；流结束时还没放完的字，由回复落定那行接着放完，不整段蹦出来。
 func TestSessionMarkdownStreamPacedLikeMainChat(t *testing.T) {
 	env := newMediaEnv(t)
-	text, done := ui.NewSignal(""), ui.NewSignal(false)
+	text, done, settled := ui.NewSignal(""), ui.NewSignal(false), ui.NewSignal(false)
 	// row：0 是没挂，1 是流式那行，2 是回复落定那行（同一会话、同一段正文）。
 	row := ui.NewSignal(1)
 	tt := ui.NewTester(func() {
@@ -20,9 +20,9 @@ func TestSessionMarkdownStreamPacedLikeMainChat(t *testing.T) {
 			ui.DynamicOn(row.Get, func(r int) {
 				switch r {
 				case 1:
-					BuildSessionMarkdown(env.app, env.host, "live-md", env.sid, env.dir, "", text.Get, done.Get, false)
+					BuildSessionMarkdown(env.app, env.host, "live-md", env.sid, env.dir, "", text.Get, done.Get, settled, false)
 				case 2:
-					BuildSessionMarkdown(env.app, env.host, "reply-md", env.sid, env.dir, ui.Untrack(text.Get), nil, nil, false)
+					BuildSessionMarkdown(env.app, env.host, "reply-md", env.sid, env.dir, ui.Untrack(text.Get), nil, nil, settled, false)
 				}
 			})
 		})
@@ -64,6 +64,9 @@ func TestSessionMarkdownStreamPacedLikeMainChat(t *testing.T) {
 
 	done.Set(true)
 	tt.Frame()
+	if settled.Peek() {
+		t.Fatalf("流已结束但积压未放完时 settled 应为 false")
+	}
 	handed := shown()
 	row.Set(2)
 	tt.Frame()
@@ -73,6 +76,9 @@ func TestSessionMarkdownStreamPacedLikeMainChat(t *testing.T) {
 	tt.Advance(4 * time.Second)
 	if got := shown(); got != total {
 		t.Fatalf("流结束后应把剩下的字放完：显示 %d 字", got)
+	}
+	if !settled.Peek() {
+		t.Fatalf("全部放完后 settled 应为 true")
 	}
 	row.Set(0)
 	tt.Frame()

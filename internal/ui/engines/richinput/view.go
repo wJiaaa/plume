@@ -24,21 +24,23 @@ const (
 
 // Options 配置富文本输入框的视觉参数、高度约束、响应式词元/芯片/幽灵建议与交互回调。
 type Options struct {
-	Key               string
-	Label             func() string // 可选无障碍标签读取器（nil 视为空串；随语言切换零重建更新）
-	Placeholder       func() string // 可选占位文案读取器（nil 视为空串；按列宽与运行态实时切换）
-	FontSize          float32
-	LineHeight        float32
-	CodeFont          string
-	CodeFontSize      float32
-	MinLines          int
-	MaxLines          int
-	MaxHeight         func() float32 // 可选最大高度上限读取器（nil 或 <=0 回退 MaxLines 计算值）
-	PadTop            float32
-	PadRight          float32
-	PadBottom         float32
-	PadLeft           float32
-	AutoFocus         bool
+	Key          string
+	Label        func() string // 可选无障碍标签读取器（nil 视为空串；随语言切换零重建更新）
+	Placeholder  func() string // 可选占位文案读取器（nil 视为空串；按列宽与运行态实时切换）
+	FontSize     float32
+	LineHeight   float32
+	CodeFont     string
+	CodeFontSize float32
+	MinLines     int
+	MaxLines     int
+	MaxHeight    func() float32 // 可选最大高度上限读取器（nil 或 <=0 回退 MaxLines 计算值）
+	PadTop       float32
+	PadRight     float32
+	PadBottom    float32
+	PadLeft      float32
+	AutoFocus    bool
+	// MeasureWidth > 0 且首次挂载尚无历史高度时，按该可用宽度预先估算首帧文本高度，避免第 1→2 帧跳高。
+	MeasureWidth      float32
 	Ref               *ui.Element // 持有挂载后的底层 richtext 编辑器元素
 	TokenMatcher      TokenMatcher
 	TokensVersion     func() int          // 可选响应式词元版本号
@@ -58,9 +60,14 @@ type Options struct {
 	OnAcceptGhost     func(suggestion string)
 }
 
-// MyGo richtext.resolve 将 Padding[1]==0 回退为默认 10px；用精确二进制极小值保留横向 padX（全宽与右滚动条槽），
-// 上下留白交由外层 wrap，使裁剪盒紧贴纯文本视口、滚动时不侵入顶部圆角边框或底部留白。
-const editorMinPadY float32 = 1.0 / 256.0
+const (
+	// MyGo richtext.resolve 将 Padding[1]==0 回退为默认 10px；用精确二进制极小值保留横向 padX（全宽与右滚动条槽），
+	// 上下留白交由外层 wrap，使裁剪盒紧贴纯文本视口、滚动时不侵入顶部圆角边框或底部留白。
+	editorMinPadY float32 = 1.0 / 256.0
+	// MyGo richtext.Editor 会在 ContentHeight 中计入上下各 1px 的内置 editorBorder，首帧估算须同步加上，
+	// 才能与第 2 帧 measureTargetHeight 保持一致（不改动已有稳态高度语义）。
+	styledEditorBorderY float32 = 2
+)
 
 type richInputLayout struct {
 	fontSize         float32
@@ -153,6 +160,11 @@ func newRichInputViewCtx(c *ui.Context, st *State, value *ui.Signal[string], pal
 	if st.LastHeight >= layout.minH && st.LastHeight <= layout.initMaxH {
 		initH = st.LastHeight
 	} else {
+		if opts.MeasureWidth > 0 && value != nil {
+			if est := estimateRichInputHeight(c, value.Peek(), opts.MeasureWidth-opts.PadLeft-opts.PadRight, layout); est > initH {
+				initH = min(est, layout.initMaxH)
+			}
+		}
 		st.LastHeight = initH
 	}
 	st.onComposeChange = opts.OnComposeChange
@@ -172,6 +184,32 @@ func newRichInputViewCtx(c *ui.Context, st *State, value *ui.Signal[string], pal
 		themeRev:     ui.NewSignal(0),
 		curMaxH:      layout.initMaxH,
 	}
+}
+
+func estimateRichInputHeight(c *ui.Context, text string, availW float32, layout richInputLayout) float32 {
+	if c == nil || text == "" || availW <= 1 {
+		return layout.minH
+	}
+	lineH := layout.fontSize * layout.lineHeight
+	st := s.Of(s.FontSize(layout.fontSize), s.LineHeight(layout.lineHeight))
+	lines := strings.Split(text, "\n")
+	var total float32
+	for _, ln := range lines {
+		if ln == "" {
+			total += lineH
+			continue
+		}
+		shaped := c.ShapeText(ln, st, availW)
+		if shaped != nil && shaped.Height > 0 {
+			total += max(lineH, shaped.Height)
+		} else {
+			total += lineH
+		}
+	}
+	if layout.useEditorPadX {
+		total += styledEditorBorderY
+	}
+	return max(layout.minH, min(total, layout.initMaxH))
 }
 
 func syncInitialRichInputState(c *ui.Context, st *State, value *ui.Signal[string], opts Options, layout richInputLayout, myViewGen uint64) {

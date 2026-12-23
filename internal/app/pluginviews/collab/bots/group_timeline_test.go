@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,12 +301,14 @@ func TestGroupTimelineFollowsUntilUserScrollsUp(t *testing.T) {
 		t.Fatalf("回到底部后应继续跟随新内容并清掉提示点：y=%v max=%v unread=%v", st.Y(), st.MaxY(), back.Unread())
 	}
 
-	// 又往上翻了，但自己发了消息：重新贴底。
+	// 又往上翻了，但自己发了消息：经 220ms 平滑滑行重新贴底。
 	st.ScrollTo(0, 0)
 	e.settle()
 	add(authorUser)
 	bridge.emitActivity(gid)
-	e.settle()
+	for range 18 {
+		e.tt.Frame()
+	}
 	if !atBottom() {
 		t.Fatalf("自己发消息后应重新贴底：y=%v max=%v", st.Y(), st.MaxY())
 	}
@@ -813,4 +816,381 @@ func TestGroupTimelineFixedTurnAndWaitingPile(t *testing.T) {
 		t.Fatalf("无人排队时不应再显示等着接话，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
+}
+
+// TestGroupTimelineRowIdentityAndArrivalOrders 覆盖三条到达次序（进度先到、消息先到、同时到）、
+// 停止/失败无消息收起，以及重启后小数字 job.ID 复用不撞键。
+func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "身份测试", botA, botB))
+	at := testNow.Add(-4 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{{Seq: 1, Author: authorUser, Text: "测试到达次序", At: at}}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "测试到达次序", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 100},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: "正在输出的流式正文"})
+	e, rec := newHostedEnv(t, bridge, host)
+	e.tt.Resize(1100, 900)
+	e.click("身份测试")
+	e.settle()
+
+	mdKey := "bots-live-" + gid + "-1-md"
+	if _, ok := rec.md[mdKey]; !ok {
+		t.Fatalf("进行中行应挂载统一 MarkdownSpec：%v", rec.md)
+	}
+	// 1. 进度先到（state 已 done，但 msgs 尚未到），且 live.Text 已被清空：行必须留着且继续显示最后正文，且内容坐标不变。
+	scroll := rec.back[len(rec.back)-1].Scroll
+	contentY := func(needle string) float32 {
+		r, ok := e.tt.Find(needle)
+		if !ok {
+			t.Fatalf("找不到 %q，texts=%q", needle, e.tt.Texts())
+		}
+		return r.Y + scroll.Y()
+	}
+	nameY0 := contentY("小狐")
+	gf.rounds[gid][0].Jobs[0].State = jobDone
+	gf.rounds[gid][0].Jobs[0].ReplySeq = 2
+	host.setLive("gs-a", memberLive{})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:正在输出的流式正文") {
+		t.Fatalf("进度先到、消息未到时行不应消失或丢失最后流式正文，texts=%q", e.tt.Texts())
+	}
+	if _, dup := rec.md["bots-msg-"+gid+"-2-md"]; dup {
+		t.Fatalf("消息未到前不应创建第二条 Markdown 节点：%v", rec.md)
+	}
+	if d := contentY("小狐") - nameY0; d < -1 || d > 1 {
+		t.Fatalf("进度先到时小狐头部位置发生漂移：%.2f", d)
+	}
+
+	// 2. 正式消息随后到达（相同 author + startedAt）：原地复用同一 MarkdownSpec key，不建第二行。
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+		Seq: 2, Author: botA, Text: "正式落定正文", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 100,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:正式落定正文") {
+		t.Fatalf("正式消息到达后应原地换成正式正文，texts=%q", e.tt.Texts())
+	}
+	if _, dup := rec.md["bots-msg-"+gid+"-2-md"]; dup {
+		t.Fatalf("原地切换正式消息时不应重建或新增 Markdown 节点：%v", rec.md)
+	}
+	if d := contentY("小狐") - nameY0; d < -1 || d > 1 {
+		t.Fatalf("正式消息接管后小狐头部位置发生漂移：%.2f", d)
+	}
+
+	// 3. 消息先到、进度未到：msgs 先出现 (botB, at+2000)，稍后 rounds 再补上同 (botB, at+2000) 任务，绝不出两行且位置不漂移。
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+		Seq: 3, Author: botB, Text: "小猫先到的消息", At: at + 3000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 2000,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	catY0 := contentY("小猫")
+	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
+		ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobRunning, StartedAt: at + 2000,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	count := 0
+	for _, txt := range e.tt.Texts() {
+		if txt == "md:小猫先到的消息" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("消息先到、进度后到时应只有一行，实际 %d 行，texts=%q", count, e.tt.Texts())
+	}
+	if d := contentY("小猫") - catY0; d < -1 || d > 1 {
+		t.Fatalf("消息先到后进度补齐时小猫头部位置发生漂移：%.2f", d)
+	}
+
+	// 3b. 消息与进度同时到达：同样只有一行且位置稳定。
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+		Seq: 4, Author: botA, Text: "同时到达的消息", At: at + 3600, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 3200,
+	})
+	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
+		ID: 4, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at + 3200, ReplySeq: 4,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	bothCount := 0
+	for _, txt := range e.tt.Texts() {
+		if txt == "md:同时到达的消息" {
+			bothCount++
+		}
+	}
+	if bothCount != 1 {
+		t.Fatalf("消息与进度同时到达时应只有一行，实际 %d 行", bothCount)
+	}
+
+	// 4. 停止且确实没有消息的任务必须收掉，不留悬着的行。
+	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
+		ID: 3, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 4000,
+	})
+	host.setLive("gs-a", memberLive{Running: true, Text: "半途停掉"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:半途停掉") {
+		t.Fatalf("运行中任务应可见，texts=%q", e.tt.Texts())
+	}
+	gf.rounds[gid][0].Jobs[len(gf.rounds[gid][0].Jobs)-1].State = jobStopped
+	host.setLive("gs-a", memberLive{})
+	bridge.emitActivity(gid)
+	e.settle()
+	if e.tt.HasText("md:半途停掉") {
+		t.Fatalf("停止且无正式消息的回复应收掉，texts=%q", e.tt.Texts())
+	}
+
+	// 5. 重启后同 round 同 job.ID=1 但 startedAt 不同时，必须分配新身份，不与旧消息撞键。
+	gf.rounds[gid] = append(gf.rounds[gid], replyRound{Seq: 1, Goal: "重启复用ID", At: at + 5000, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 5100},
+	}})
+	host.setLive("gs-a", memberLive{Running: true, Text: "新轮次复用同ID"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:正式落定正文") || !e.tt.HasText("md:新轮次复用同ID") {
+		t.Fatalf("任务 ID 重用时旧消息和新回复必须各自独立存在，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineJobDoneWithoutReplySeqClears 验证后端写消息失败（完成且 ReplySeq 为 0）时该行立即收掉，不挡住后一位开口。
+func TestGroupTimelineJobDoneWithoutReplySeqClears(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "无序号收尾测试", botA, botB))
+	at := testNow.Add(-2 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{{Seq: 1, Author: authorUser, Text: "测试无序号收尾", At: at}}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "测试无序号收尾", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 100},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobQueued},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: "未写盘的半截内容"})
+	e, _ := newHostedEnv(t, bridge, host)
+	m := locales.In("zh-Hans")
+	e.tt.Resize(1100, 900)
+	e.click("无序号收尾测试")
+	e.settle()
+	if !e.tt.HasText("md:未写盘的半截内容") || !e.tt.HasText(m.BotsWaitingToReply()) {
+		t.Fatalf("初始应看到小狐回复中与小猫等着接话，texts=%q", e.tt.Texts())
+	}
+
+	// 小狐完成但 ReplySeq=0（后端写消息失败），小猫切为运行中。
+	gf.rounds[gid][0].Jobs = []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at + 100, EndedAt: at + 800, ReplySeq: 0},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobRunning, StartedAt: at + 900},
+	}
+	host.setLive("gs-a", memberLive{})
+	host.setLive("gs-b", memberLive{Running: true, Text: "小猫正常接话"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if e.tt.HasText("md:未写盘的半截内容") {
+		t.Fatalf("完成且 ReplySeq 为 0 的行应直接收掉，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.HasText("md:小猫正常接话") {
+		t.Fatalf("前一位收掉后小猫应正常开口显示正文，texts=%q", e.tt.Texts())
+	}
+	if e.tt.HasText(m.BotsWaitingToReply()) {
+		t.Fatalf("小猫应已不再显示等着接话，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineRetryShowsStatusUntilText 验证续条重试轮到自己且尚未出字时，任一帧都能看到「回复中/当前动作」或正文（断言 i2）。
+func TestGroupTimelineRetryShowsStatusUntilText(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "重试续条测试", botA, botB))
+	at := testNow.Add(-2 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "提问", At: at},
+		{Seq: 2, Author: botA, Text: "第一次失败", Status: jobFailed, At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 100},
+	}
+	gf.rounds[gid] = []replyRound{
+		{Seq: 1, Goal: "提问", At: at, Jobs: []replyJob{
+			{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobFailed, StartedAt: at + 100, EndedAt: at + 900, ReplySeq: 2},
+			{ID: 2, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 1100},
+		}},
+	}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: ""})
+	e, _ := newHostedEnv(t, bridge, host)
+	m := locales.In("zh-Hans")
+	e.tt.Resize(1100, 900)
+	e.click("重试续条测试")
+	e.settle()
+
+	// 续条尚无正文时必须显示「回复中」或当前动作；不能两样都没有。
+	if !e.tt.HasText(m.BotsJobRunning()) {
+		t.Fatalf("断言 i2 失败：续条重试尚未出字时应显示「%s」，texts=%q", m.BotsJobRunning(), e.tt.Texts())
+	}
+	host.setLive("gs-a", memberLive{Running: true, Text: "重试后的新正文"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:重试后的新正文") {
+		t.Fatalf("重试出字后应显示正文，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineAnchorRefillUnlocksFrozenAndReturn 验证内容填满后上滚再滚回底端以及滑行途中上滚后点「回到底部」，
+// 均能解除 frozen、恢复跟随贴底且不误亮未读提示。
+func TestGroupTimelineAnchorRefillUnlocksFrozenAndReturn(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "锚定恢复测试", botA, botB))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	seq := int64(1)
+	for range 14 {
+		gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+			Seq: seq, Author: botA, Text: "历史消息 " + strings.Repeat("填充正文。", 6), At: at + seq*1000,
+		})
+		seq++
+	}
+	bridge.groups = gf
+	e, rec := newHostedEnv(t, bridge, host)
+	e.tt.Resize(1100, 720)
+	e.click("锚定恢复测试")
+	e.settle()
+	if len(rec.back) == 0 {
+		t.Fatal("没有挂回到底部按钮")
+	}
+	back := rec.back[len(rec.back)-1]
+	st := back.Scroll
+	atBottom := func() bool { return st.MaxY()-st.Y() <= 2 }
+	add := func(author, text string) {
+		gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: seq, Author: author, Text: text, At: at + seq*1000})
+		seq++
+		bridge.emitActivity(gid)
+	}
+
+	// 场景 A：发新消息触发锚定 -> 足够多长回复填满 minHeight -> 上滚离开 -> 再滚回底端 -> 须解除 frozen、恢复跟随且不亮未读。
+	add(authorUser, "第一条锚定问题")
+	for range 20 {
+		e.tt.Frame()
+	}
+	for range 16 {
+		add(botB, "填满留白的长回复 "+strings.Repeat("内容。", 10))
+	}
+	e.settle()
+	e.tt.Scroll(ui.Point{X: 600, Y: 360}, 0, -240)
+	e.settle()
+	if st.Y() >= st.MaxY()-50 {
+		t.Fatalf("场景 A 前提未成立：上滚后应离开底部，y=%.2f max=%.2f", st.Y(), st.MaxY())
+	}
+	st.ScrollTo(0, st.MaxY())
+	e.settle()
+	add(botB, "滚回底端后的新回复")
+	e.settle()
+	if back.Unread() || !atBottom() {
+		t.Fatalf("场景 A 失败：填满后上滚再滚回底端应恢复跟随并清未读，unread=%v y=%.2f max=%.2f",
+			back.Unread(), st.Y(), st.MaxY())
+	}
+
+	// 场景 B：发新消息触发 220ms 滑行 -> 第 2 帧上滚打断 -> 点「回到底部」-> 须解除 frozen、恢复跟随且不亮未读。
+	add(authorUser, "第二条锚定问题")
+	e.tt.Frame()
+	e.tt.Frame()
+	e.tt.Scroll(ui.Point{X: 600, Y: 360}, 0, -140)
+	e.settle()
+	back.OnReturn()
+	st.ScrollTo(0, st.MaxY())
+	e.settle()
+	add(botB, "点回到底部后的新回复")
+	e.settle()
+	if back.Unread() || !atBottom() {
+		t.Fatalf("场景 B 失败：滑行打断后点回到底部应恢复跟随并清未读，unread=%v y=%.2f max=%.2f",
+			back.Unread(), st.Y(), st.MaxY())
+	}
+	e.assertClean()
+}
+
+// TestGroupAnchorRefillClearsSeqAndUnlocksFrozen 直接验证填满 minHeight 后再上滚不会锁死 frozen。
+func TestGroupAnchorRefillClearsSeqAndUnlocksFrozen(t *testing.T) {
+	ws := &botsWorkspace{convs: map[string]*groupConv{}}
+	c := ws.conv("g1")
+	scroll := ui.NewScrollState()
+	var listEl *ui.ListElement[string, string]
+	var contentEl ui.Element
+	follow := ui.NewSignal(true)
+	anc := c.ensureAnchor()
+
+	tt := ui.NewTester(func() {
+		listEl = ui.List(timelineSingleItem, func(s string) string { return s }, func(_ string, _ ui.ListRow) {
+			contentEl = ui.Box().Style(s.Width(400), s.Height(1000))
+			anc.bindContent(contentEl)
+		})
+		listEl.TrackScroll(scroll).Style(s.Width(400), s.Height(500))
+		anc.bind(ui.Current(), listEl, scroll, follow)
+	}, 400, 500)
+	tt.Frame()
+
+	// 模拟触发锚定且 minHeight 已被实际内容填满（realH=1000 >= curMin=900）。
+	anc.seq = 5
+	anc.minHeight.Set(900)
+	anc.syncGlide(testNow)
+	// 随后用户上滚再滚回底端：frozen 必须解除，不得卡死 follow。
+	anc.onUserScroll(-120)
+	anc.syncGlide(testNow.Add(50 * time.Millisecond))
+	if anc.frozen || anc.seq != 0 {
+		t.Fatalf("填满后上滚再同步不应锁死 frozen：seq=%d frozen=%v minH=%.2f", anc.seq, anc.frozen, anc.minHeight.Peek())
+	}
+	// 再模拟 frozen=true 且 minHeight=0 的存量状态：syncGlide 必须解除 frozen。
+	anc.seq = 6
+	anc.frozen = true
+	anc.minHeight.Set(0)
+	anc.syncGlide(testNow.Add(100 * time.Millisecond))
+	if anc.frozen || anc.seq != 0 {
+		t.Fatalf("frozen 且 minHeight=0 时 syncGlide 应解除 frozen：seq=%d frozen=%v", anc.seq, anc.frozen)
+	}
+}
+
+// TestGroupAnchorSecondSendDuringGlideKeepsAnchorAndRevealsFirst 验证 220ms 滑行途中（rounds 尚未拉回时）
+// 连发第 2 条不会换锚重滑，且立即取消第 1 条气泡的隐身等待（防止下方第 2 条先亮、上方第 1 条后弹）。
+func TestGroupAnchorSecondSendDuringGlideKeepsAnchorAndRevealsFirst(t *testing.T) {
+	ws := &botsWorkspace{convs: map[string]*groupConv{}}
+	c := ws.conv("g1")
+	c.msgs = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "历史问题"},
+		{Seq: 2, Author: "b1", Text: "历史回复"},
+		{Seq: 3, Author: authorUser, Text: "第一条"},
+	}
+	anc := c.ensureAnchor()
+	anc.seq = 3
+	anc.lastTriggeredSeq = 3
+	anc.gliding = true
+	anc.skipDelay = false
+	anc.glideEndAt = testNow.Add(200 * time.Millisecond)
+
+	c.msgs = append(c.msgs, groupMessage{Seq: 4, Author: authorUser, Text: "滑行途中第二条"})
+	ws.notifyNewUserMsgs(c, []groupMessage{c.msgs[len(c.msgs)-1]})
+
+	if anc.seq != 3 {
+		t.Fatalf("滑行期连发第 2 条不应换锚重滑：want seq=3 got seq=%d", anc.seq)
+	}
+	if !anc.isLiveInsert(4) {
+		t.Fatal("滑行期连发第 2 条应走 markLiveInsert(4)")
+	}
+	if anc.waitingForGlide(testNow, testNow) {
+		t.Fatal("滑行期连发第 2 条后，第 1 条气泡不应继续处于 alpha=0 等待态（避免显隐倒挂）")
+	}
 }

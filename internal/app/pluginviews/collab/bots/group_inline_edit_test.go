@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -396,8 +397,18 @@ func TestGroupInlineEditFrameByFrameAndReduced(t *testing.T) {
 			t.Fatalf("提交替换逐帧期间新问题应只出现 1 份，got=%d", got)
 		}
 		if anc, ok := e.tt.Find("md:历史问题-9"); ok {
-			if prevAnchorY >= 0 && anc.Y != prevAnchorY {
-				t.Fatalf("提交替换逐帧期间上方消息不应乱滚：%.1f→%.1f", prevAnchorY, anc.Y)
+			// 编辑重发对齐主对话 220ms EasePlumeOut 平滑上推至顶部留白处，允许上方消息单调上移，严禁回弹或下坠。
+			if prevAnchorY >= 0 && anc.Y > prevAnchorY+0.5 {
+				t.Fatalf("提交替换逐帧期间上方消息不应回弹或下坠：%.1f→%.1f", prevAnchorY, anc.Y)
+			}
+			prevAnchorY = anc.Y
+		}
+	})
+	// 再推进 6 帧确认 220ms 滑行已完全收敛停稳。
+	stepFrames("submit-settle", func() {
+		if anc, ok := e.tt.Find("md:历史问题-9"); ok {
+			if prevAnchorY >= 0 && math.Abs(float64(anc.Y-prevAnchorY)) > 1.0 {
+				t.Fatalf("编辑重发滑行结束后上方消息未停稳：%.1f→%.1f", prevAnchorY, anc.Y)
 			}
 			prevAnchorY = anc.Y
 		}
