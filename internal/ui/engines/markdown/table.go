@@ -13,9 +13,23 @@ import (
 
 type tableState struct {
 	widths *ui.Signal[[]float32]
-	aligns []parser.Align
 	cells  map[*blockRow]cellWidth
 	buf    []float32
+}
+
+// tableColumnRule 将表格单元格左侧分隔线收口为有界 PaintMaterial，
+// 避免缩放或滚动后 Draw 未知绘制边界导致离屏单元格被迫重绘。
+type tableColumnRule struct {
+	st     *viewState
+	column *ui.Signal[int]
+}
+
+func (r tableColumnRule) PaintMaterial(p *ui.Painter, b ui.Rect, _ [4]float32) {
+	if r.column.Peek() == 0 {
+		return
+	}
+	b.W = 1
+	p.Fill(b, r.st.th.TableBorder, 0)
 }
 
 type cellWidth struct {
@@ -36,30 +50,30 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 		}
 		r.tab = ts
 	}
-	ts.aligns = b.Align
 	cols := len(b.Align)
 	padX := th.Em(th.TableCellPadding[0])
 	maxW := th.Em(th.TableMaxColumn)
 	widths := slices.Grow(ts.buf[:0], cols)[:cols]
 	clear(widths)
-	if b.Open {
+	// 文档末尾表格落定后 b.Open 仍可能为真，仅在流式写入期间保持列宽单调扩张。
+	writing := b.Open && d.Streaming()
+	if writing {
 		copy(widths, ts.widths.Peek())
 	}
 	ts.buf = widths
 	rows := st.kidsOf(r)
 	contentOrLinkChanged := false
 	for k := j + 1; k < b.Next; k = d.Block(k).Next {
-		row := st.rowOf(r, k, 0)
+		rb := d.Block(k)
+		a := float32(1)
+		if st.fade != nil && writing {
+			a = st.fade(rb.Start)
+		}
+		row := st.setLook(r, st.rowOf(r, k, 0), blockLook{alpha: a})
 		if row.number == nil {
 			row.number = ui.NewSignal(0)
 		}
 		row.number.Set(rows.n)
-		rb := d.Block(k)
-		a := float32(1)
-		if st.fade != nil && b.Open {
-			a = st.fade(rb.Start)
-		}
-		row.alpha.Set(a)
 		s := base
 		if rb.Header {
 			s.Weight = th.StrongWeight
@@ -140,8 +154,13 @@ func (st *viewState) table(r *blockRow) {
 			}),
 		).Role(ui.RoleTable)
 		grid.Children(func() {
-			ui.For(r.kids, rowKey, func(row *blockRow) {
+			ui.For(kidsSignal(r), rowKey, func(row *blockRow) {
 				header := row.key.header
+				if row.lookSig == nil && !st.settled() {
+					row.lookSig = ui.NewSignal(row.look)
+				} else if row.lookSig == nil {
+					row.fixed = true
+				}
 				el := ui.Row().Role(ui.RoleRow).Style(style.Dynamic(func() style.Attr {
 					st.watchTheme()
 					s := style.Align(style.Stretch)
@@ -150,7 +169,11 @@ func (st *viewState) table(r *blockRow) {
 					} else if row.number.Get() > 0 && row.number.Get()%2 == 0 && st.th.TableStripe.IsSet() {
 						s = style.Of(s, style.Background(st.th.TableStripe))
 					}
-					if a := row.alpha.Get(); a < 1 {
+					a := row.look.alpha
+					if row.lookSig != nil {
+						a = row.lookSig.Get().alpha
+					}
+					if a < 1 {
 						s = style.Of(s, style.Opacity(a))
 					}
 					return s
@@ -162,7 +185,7 @@ func (st *viewState) table(r *blockRow) {
 				})
 				st.repaintOnTheme(el)
 				el.Children(func() {
-					ui.For(row.kids, rowKey, func(cell *blockRow) {
+					ui.For(kidsSignal(row), rowKey, func(cell *blockRow) {
 						role := ui.RoleCell
 						if header {
 							role = ui.RoleColumnHeader
@@ -176,21 +199,15 @@ func (st *viewState) table(r *blockRow) {
 							return s
 						}))
 						box.Label(cell.plain)
-						box.Draw(func(p *ui.Painter, b ui.Rect) {
-							if cell.number.Peek() > 0 {
-								p.Fill(ui.Rect{X: b.X, Y: b.Y, W: 1, H: b.H}, st.th.TableBorder, 0)
-							}
-						})
+						box.Material(tableColumnRule{st: st, column: cell.number})
 						st.repaintOnTheme(box)
 						box.Children(func() {
 							align := style.Start
-							if k := cell.number.Peek(); k < len(ts.aligns) {
-								switch ts.aligns[k] {
-								case parser.AlignCenter:
-									align = style.Center
-								case parser.AlignRight:
-									align = style.End
-								}
+							switch cell.key.align {
+							case parser.AlignCenter:
+								align = style.Center
+							case parser.AlignRight:
+								align = style.End
 							}
 							s := style.TextAlign(align)
 							if header {

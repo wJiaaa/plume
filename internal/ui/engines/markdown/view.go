@@ -327,13 +327,14 @@ func (st *viewState) mountRoot(root ui.Element) {
 
 func (st *viewState) mountChildren(root ui.Element) {
 	th := &st.th
+	fnKids := kidsSignal(st.footnotes)
 	root.Children(func() {
 		st.blocks(st.root)
-		ui.Show(func() bool { return len(st.footnotes.kids.Get()) > 0 }, func() {
+		ui.Show(func() bool { return len(fnKids.Get()) > 0 }, func() {
 			ui.Column().Style(style.Padding(th.Em(1.2), 0, th.Em(0.6), 0)).Children(func() {
 				ui.Box().Style(style.Height(1), style.Background(st.themeColor(func(t *Theme) style.Color { return t.Rule })))
 			})
-			ui.For(st.footnotes.kids, rowKey, func(r *blockRow) { st.footnote(r) })
+			ui.For(fnKids, rowKey, func(r *blockRow) { st.footnote(r) })
 		})
 	})
 }
@@ -356,6 +357,8 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 		initialShown: initialShown, root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
 		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.ImageRevision()), themeTick: ui.NewSignal[uint64](0),
 	}
+	kidsSignal(st.root)
+	kidsSignal(st.footnotes)
 	st.sb.Doc, st.sb.Theme = st.doc, &st.th
 	root := ui.Column()
 	st.mountRoot(root)

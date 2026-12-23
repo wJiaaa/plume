@@ -269,6 +269,8 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		imgTick:    ui.NewSignal(o.ImageRevision()),
 		themeTick:  ui.NewSignal[uint64](0),
 	}
+	kidsSignal(st.root)
+	kidsSignal(st.footnotes)
 	st.reveal.SnapTo(prep.src)
 	st.sb.Doc, st.sb.Theme = st.doc, &st.th
 	root := ui.Column()
@@ -316,8 +318,7 @@ func (st *viewState) syncBlockIndices(indices []int, base spanStyle) {
 				top = max(top, th.Em(th.Headings[b.Level-1].Top))
 			}
 		}
-		row := st.rowOf(st.root, j, 0)
-		row.top.Set(top)
+		row := st.setLook(st.root, st.rowOf(st.root, j, 0), blockLook{top: top, alpha: 1})
 		st.syncRow(row, j, 0, base)
 		kids.add(row)
 		prevHeading = 0
@@ -345,13 +346,57 @@ func chunkContainsImages(doc *parser.Document, indices []int) bool {
 
 func rowSliceEqual(a, b []*blockRow) bool { return slices.Equal(a, b) }
 
+// kidsSignal 按需为容器块创建子行列表信号，避免普通段落、标题等叶子块白白分配信号。
+func kidsSignal(r *blockRow) *ui.Signal[[]*blockRow] {
+	if r.kids == nil {
+		r.kids = ui.NewSignalFunc[[]*blockRow](nil, rowSliceEqual)
+	}
+	return r.kids
+}
+
+func (r *blockRow) kidRows() []*blockRow {
+	if r.kids == nil {
+		return nil
+	}
+	return r.kids.Peek()
+}
+
+// settled 报告当前视图是否已处于静态稳态（非流式且无淡入或流式特效），
+// 此时新挂载的块、列表项与文本片段可直接省去细粒度信号。
+func (st *viewState) settled() bool {
+	return !st.doc.Streaming() && st.fade == nil && st.streamEffect == nil && !st.streamOverlayActive
+}
+
+// setLook 更新块外观；对稳态无信号挂载的 fixed 行，若顶距或透明度发生变化则替换为新行触发重建。
+func (st *viewState) setLook(parent, row *blockRow, l blockLook) *blockRow {
+	switch {
+	case row.lookSig != nil:
+		row.lookSig.Set(l)
+	case row.fixed && l != row.look:
+		row = st.renewRow(parent, row)
+	}
+	row.look = l
+	return row
+}
+
+func (st *viewState) renewRow(parent, row *blockRow) *blockRow {
+	n := newRow(row.key)
+	n.i = row.i
+	n.pass = row.pass
+	if parent.kidMap == nil {
+		parent.kidMap = map[blockKey]*blockRow{}
+	}
+	parent.kidMap[row.key] = n
+	return n
+}
+
 type kidList struct {
 	cur, out []*blockRow
 	n        int
 	changed  bool
 }
 
-func (st *viewState) kidsOf(r *blockRow) kidList { return kidList{cur: r.kids.Peek()} }
+func (st *viewState) kidsOf(r *blockRow) kidList { return kidList{cur: r.kidRows()} }
 
 func (k *kidList) add(row *blockRow) {
 	if !k.changed {
@@ -373,10 +418,14 @@ func (st *viewState) setKids(r *blockRow, kids *kidList) {
 			delete(r.kidMap, k)
 		}
 	}
+	publishKids(r, kids)
+}
+
+func publishKids(r *blockRow, kids *kidList) {
 	switch {
 	case kids.changed:
-		r.kids.Set(kids.out)
+		kidsSignal(r).Set(kids.out)
 	case kids.n < len(kids.cur):
-		r.kids.Set(slices.Clone(kids.cur[:kids.n]))
+		kidsSignal(r).Set(slices.Clone(kids.cur[:kids.n]))
 	}
 }

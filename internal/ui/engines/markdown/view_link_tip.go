@@ -77,14 +77,17 @@ func (st *viewState) ensureWrappedLinkPointerTrack(r *blockRow) {
 
 // bindLinkTooltip 为链接挂载悬停提示或自定义 Preview；默认使用 Plume 底部气泡并在跨行或存在文件签出口条时精确对齐避让。
 func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) {
-	ui.TooltipBase(el, row.tip, func(tip ui.Element) {
+	fill := func(tip ui.Element) {
 		if row.link.file == nil && st.o.Preview != nil && row.link.live {
-			if fill := st.o.Preview(row.link.dest); fill != nil {
-				fill(tip)
+			if custom := st.o.Preview(row.link.dest); custom != nil {
+				custom(tip)
 				return
 			}
 		}
-		text := row.tip.Peek()
+		text := row.link.tip
+		if row.tip != nil {
+			text = row.tip.Peek()
+		}
 		if text == "" {
 			return
 		}
@@ -141,7 +144,12 @@ func (st *viewState) bindLinkTooltip(el ui.Element, r *blockRow, row *pieceRow) 
 				tipStyle,
 			).PassThrough(true).Role(ui.RoleTooltip).Children(func() { ui.Text(text) })
 		})
-	})
+	}
+	if row.fixed {
+		ui.TooltipBase(el, row.link.tip, fill)
+		return
+	}
+	ui.TooltipBase(el, row.tip, fill)
 }
 
 func resolveLinkTipAnchor(bounds ui.Rect, r *blockRow, lineH float32, bar FileActionPlacement) linkTipAnchor {
@@ -350,8 +358,14 @@ func (st *viewState) sameResolved(i int, r *blockRow) bool {
 }
 
 func sameSpan(a, b ui.Span) bool {
-	return a.Text == b.Text && a.Style == b.Style &&
+	return a.Text == b.Text && a.Style == b.Style && a.Box == b.Box &&
 		a.ObjectWidth == b.ObjectWidth && a.ObjectHeight == b.ObjectHeight && a.ObjectDescent == b.ObjectDescent
+}
+
+// fileLinkBoxID 为单条文件链接生成与行内代码自增序列不冲突的非零 Span.Box 编号。
+func fileLinkBoxID(linkIndex int) uint32 {
+	const fileLinkBoxBit uint32 = 1 << 31
+	return fileLinkBoxBit | uint32(max(linkIndex, 0))
 }
 
 func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
@@ -363,7 +377,7 @@ func inlineContainsImage(inlines []parser.Inline, start, end int) bool {
 	return false
 }
 
-func (st *viewState) formatFileLinkSpans(list []ui.Span, label, line string) []ui.Span {
+func (st *viewState) formatFileLinkSpans(list []ui.Span, label, line string, boxID uint32) []ui.Span {
 	if label == "" {
 		return list
 	}
@@ -405,12 +419,22 @@ func (st *viewState) formatFileLinkSpans(list []ui.Span, label, line string) []u
 		replaced = true
 		labelSp := sp
 		labelSp.Text = shownLabel
-		out = append(out, labelSp)
 		if line != "" {
+			// 因为文件名与行号属于同一个视觉标签，必须共享同一非零 Box，
+			// 让 MyGo 在两者之间消掉内边距、圆角与外边距缝隙。
+			sharedBox := sp.Box
+			if sharedBox == 0 {
+				sharedBox = boxID
+			}
+			labelSp.Box = sharedBox
+			out = append(out, labelSp)
 			lineSp := sp
 			lineSp.Text = line
+			lineSp.Box = sharedBox
 			lineSp.Style = style.Of(sp.Style, style.FontFeatures("tnum"), style.TextColor(th.Link.Alpha(0.7)))
 			out = append(out, lineSp)
+		} else {
+			out = append(out, labelSp)
 		}
 	}
 	if !replaced {

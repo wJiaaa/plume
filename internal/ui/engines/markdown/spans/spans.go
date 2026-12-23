@@ -110,6 +110,8 @@ type Builder struct {
 	style        Style
 	inCode       bool
 	codeOverhang float32
+	codeBox      uint32
+	codeBoxSeq   uint32
 	// html is the stack of inline HTML tags open, as <b>.
 	html []string
 	// Notes numbers footnotes by their definitions' order.
@@ -154,6 +156,8 @@ func (sb *Builder) Build(p *Para, base Style) {
 	sb.cur = nil
 	sb.inCode = false
 	sb.codeOverhang = 0
+	sb.codeBox = 0
+	sb.codeBoxSeq = 0
 	sb.inlines(0, len(sb.in), base)
 	// 从复用池按三索引切出每个 piece 独立只读区间，零额外切片分配且互不串写。
 	for i := range p.Pieces {
@@ -171,6 +175,11 @@ func (sb *Builder) piece(link int) *Piece {
 	return sb.cur
 }
 
+func (sb *Builder) nextCodeBox() {
+	sb.codeBoxSeq++
+	sb.codeBox = sb.codeBoxSeq
+}
+
 func (sb *Builder) pushSpan(link int, sp ui.Span, isCode bool, codeOverhang float32) *Piece {
 	// 流式揭示可能把一段代码拆成多个 span，只在整段边缘留白，保留复制时的原文偏移。
 	if n := len(sb.p.SpanPool); n > 0 && sb.Theme.InlineCodeMargin > 0 {
@@ -178,15 +187,26 @@ func (sb *Builder) pushSpan(link int, sp ui.Span, isCode bool, codeOverhang floa
 		switch {
 		case isCode && !sb.inCode:
 			r, _ := utf8.DecodeLastRuneInString(prev.Text)
-			if m := sb.codeMargin(r, codeOverhang); m > 0 {
+			if m := sb.codeMargin(r, codeOverhang, false); m > 0 {
 				sp.Style = style.Of(sp.Style, style.MarginStart(m))
 			}
 		case !isCode && sb.inCode:
 			r, _ := utf8.DecodeRuneInString(sp.Text)
-			if m := sb.codeMargin(r, sb.codeOverhang); m > 0 {
+			if m := sb.codeMargin(r, sb.codeOverhang, true); m > 0 {
 				prev.Style = style.Of(prev.Style, style.MarginEnd(m))
 			}
 		}
+	}
+	if isCode {
+		// 因为流式切分或文件链接拆分可能把同一段行内代码拆成多个 span，
+		// 统一赋予同一非零 Box 分组，避免中间裂出多余圆角、内边距与外边距缝隙；
+		// 不同代码段则在进入 parser.Code / <code> 时已递增 codeBox，防止相邻代码胶囊粘连。
+		if sb.codeBox == 0 || sb.cur == nil || sb.cur.Link != link {
+			sb.nextCodeBox()
+		}
+		sp.Box = sb.codeBox
+	} else {
+		sb.codeBox = 0
 	}
 	sb.inCode = isCode
 	sb.codeOverhang = codeOverhang
@@ -196,15 +216,33 @@ func (sb *Builder) pushSpan(link int, sp ui.Span, isCode bool, codeOverhang floa
 	return pc
 }
 
-func (sb *Builder) codeMargin(neighbor rune, overhang float32) float32 {
-	if unicode.IsSpace(neighbor) {
+func (sb *Builder) codeMargin(neighbor rune, overhang float32, after bool) float32 {
+	switch {
+	case unicode.IsSpace(neighbor):
 		// CodePaddingX==0 时圆角背景外扩 overhang，遇空格补回等量外边距；CodePaddingX>0 时 overhang==0，不叠加双倍空格。
 		return overhang
-	}
-	if unicode.IsPunct(neighbor) {
-		return overhang + sb.Theme.Em(sb.Theme.InlineCodeMargin)*0.4
+	case unicode.IsPunct(neighbor) && !wideInk(neighbor, after):
+		// 拉丁标点或全角标点朝向代码的一侧为空白半格（如「、」后或「（」前）时，已有天然留白，只保留外扩补偿。
+		return overhang
 	}
 	return overhang + sb.Theme.Em(sb.Theme.InlineCodeMargin)
+}
+
+// wideInk 判断全角标点 r 的字形墨迹是否朝向相邻行内代码（after 为真表示 r 位于代码之后，为假表示位于代码之前）。
+// 按 JLREQ/CLREQ 全角标点占格规律：开括号居右半格、闭括号与常见全角停顿标点居左半格，
+// 仅墨迹贴近代码的一侧需要补充 InlineCodeMargin。
+func wideInk(r rune, after bool) bool {
+	if !(r >= 0x3000 && r <= 0x303F || r >= 0xFE10 && r <= 0xFE1F ||
+		r >= 0xFE30 && r <= 0xFE4F || r >= 0xFF01 && r <= 0xFF60) {
+		return false
+	}
+	switch {
+	case unicode.Is(unicode.Ps, r) || unicode.Is(unicode.Pi, r):
+		return !after
+	case unicode.Is(unicode.Pe, r) || unicode.Is(unicode.Pf, r) || strings.ContainsRune("、。，．：；！？︐︑︒︓︔︕︖﹐﹑﹒﹔﹕﹖﹗", r):
+		return after
+	}
+	return true
 }
 
 // add adds text, which comes from the source's [src, end) (exact when it

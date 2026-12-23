@@ -33,7 +33,8 @@ type paraLink struct {
 	file                                 *FileLink
 }
 
-// pieceRow 是 RichText 中单个稳定行内片段（连续文字 run 或内联对象框）的响应式状态。
+// pieceRow 是 RichText 中单个稳定行内片段（连续文字 run 或内联对象框）的响应式状态；
+// 稳态段落（fixed 为真）直接持有常量值而不分配细粒度信号，内容变更时整体替换为新 pieceRow。
 type pieceRow struct {
 	kind  uint8
 	spans *ui.Signal[[]ui.Span]
@@ -41,9 +42,11 @@ type pieceRow struct {
 	link  paraLink
 	tip   *ui.Signal[string]
 	obj   mathObject
+	sz    [3]float32
 	size  *ui.Signal[[3]float32]
 	el    ui.Element
 	bar   FileActionPlacement
+	fixed bool
 }
 
 type pieceSpec struct {
@@ -114,21 +117,25 @@ func (st *viewState) syncPieces(r *blockRow, j int) {
 	if r.pieces != nil {
 		cur = r.pieces.Peek()
 	}
+	keeps := func(k int, sp pieceSpec) bool {
+		return k < len(cur) && cur[k].kind == sp.kind && (!cur[k].fixed || cur[k].shows(sp))
+	}
 	same := len(cur) == len(specs)
 	for k, sp := range specs {
-		if !same || cur[k].kind != sp.kind {
+		if !same || !keeps(k, sp) {
 			same = false
 			break
 		}
 	}
 	rows := cur
 	if !same {
+		fixed := st.settled()
 		rows = make([]*pieceRow, len(specs))
 		for k, sp := range specs {
-			if k < len(cur) && cur[k].kind == sp.kind {
+			if keeps(k, sp) {
 				rows[k] = cur[k]
 			} else {
-				rows[k] = newPieceRow(sp.kind)
+				rows[k] = newPieceRow(sp.kind, fixed)
 			}
 		}
 	}
@@ -136,18 +143,25 @@ func (st *viewState) syncPieces(r *blockRow, j int) {
 		row := rows[k]
 		if sp.kind&pieceLink != 0 {
 			row.link = sp.link
-			row.tip.Set(sp.link.tip)
+			if row.tip != nil {
+				row.tip.Set(sp.link.tip)
+			}
 		}
 		if sp.kind&pieceObject != 0 {
 			row.obj = sp.obj
-			row.size.Set(sp.size)
+			row.sz = sp.size
+			if row.size != nil {
+				row.size.Set(sp.size)
+			}
 			if row.el.Valid() {
 				row.el.Repaint()
 			}
 		} else if !slices.EqualFunc(sp.spans, row.cur, sameSpan) {
 			cloned := slices.Clone(sp.spans)
 			row.cur = cloned
-			row.spans.Set(cloned)
+			if row.spans != nil {
+				row.spans.Set(cloned)
+			}
 		}
 	}
 	if r.pieces == nil {
@@ -155,6 +169,18 @@ func (st *viewState) syncPieces(r *blockRow, j int) {
 	} else if !same {
 		r.pieces.Set(rows)
 	}
+}
+
+func (row *pieceRow) shows(sp pieceSpec) bool {
+	if sp.kind&pieceLink != 0 {
+		if sp.link.tip != row.link.tip || sp.link.color != row.link.color {
+			return false
+		}
+	}
+	if sp.kind&pieceObject != 0 {
+		return sp.size == row.sz
+	}
+	return slices.EqualFunc(sp.spans, row.cur, sameSpan)
 }
 
 func (st *viewState) buildPieceSpecs(p *para, j int) []pieceSpec {
@@ -204,7 +230,7 @@ func (st *viewState) pieceLinkMeta(inlines []parser.Inline, pc *piece) (uint8, p
 	if file != nil && file.Label != "" {
 		if pc.FileSpans == nil || pc.FileLabel != file.Label || pc.FileLine != file.Line {
 			pc.FileLabel, pc.FileLine = file.Label, file.Line
-			pc.FileSpans = st.formatFileLinkSpans(pc.Spans, file.Label, file.Line)
+			pc.FileSpans = st.formatFileLinkSpans(pc.Spans, file.Label, file.Line, fileLinkBoxID(pc.Link))
 		}
 		spanList = pc.FileSpans
 	}
@@ -271,8 +297,11 @@ func appendSplitPieceSpecs(specs []pieceSpec, list []ui.Span, objects []mathObje
 	return specs, objIdx
 }
 
-func newPieceRow(kind uint8) *pieceRow {
-	row := &pieceRow{kind: kind}
+func newPieceRow(kind uint8, fixed bool) *pieceRow {
+	row := &pieceRow{kind: kind, fixed: fixed}
+	if fixed {
+		return row
+	}
 	if kind&pieceObject != 0 {
 		row.size = ui.NewSignal([3]float32{}).OwnedWrite()
 	} else {
@@ -286,7 +315,12 @@ func newPieceRow(kind uint8) *pieceRow {
 
 func (st *viewState) piece(r *blockRow, row *pieceRow) {
 	if row.kind&pieceObject == 0 {
-		el := ui.Spans(row.spans)
+		var el ui.Element
+		if row.fixed {
+			el = ui.Spans(row.cur)
+		} else {
+			el = ui.Spans(row.spans)
+		}
 		if row.kind&piecePending != 0 {
 			el.Style(style.TextColor(st.themeColor(func(t *Theme) style.Color { return t.Link })))
 			return
@@ -297,8 +331,7 @@ func (st *viewState) piece(r *blockRow, row *pieceRow) {
 		return
 	}
 	isLink := row.kind&pieceLink != 0
-	el := ui.Box().Style(style.Dynamic(func() style.Attr {
-		sz := row.size.Get()
+	look := func(sz [3]float32) style.Attr {
 		s := style.Of(style.Width(sz[0]), style.Height(sz[1]+sz[2]), style.NoShrink(true))
 		if sz[2] > 0 {
 			s = style.Of(s, style.BaselineShift(-sz[2]))
@@ -307,7 +340,14 @@ func (st *viewState) piece(r *blockRow, row *pieceRow) {
 			s = style.Of(s, style.Cursor(style.CursorPointer))
 		}
 		return s
-	})).Draw(func(p *ui.Painter, b ui.Rect) {
+	}
+	var el ui.Element
+	if row.fixed {
+		el = ui.Box().Style(look(row.sz))
+	} else {
+		el = ui.Box().Style(style.Dynamic(func() style.Attr { return look(row.size.Get()) }))
+	}
+	el.Draw(func(p *ui.Painter, b ui.Rect) {
 		if d := row.obj.Draw; d != nil {
 			d(p, b)
 		}

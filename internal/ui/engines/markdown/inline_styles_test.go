@@ -218,7 +218,7 @@ func TestFileLinkUnderlineHoverAndTaskCheckboxRadius(t *testing.T) {
 	for _, pc := range paraRow.pieces.Peek() {
 		if pc.kind&pieceFileLink != 0 {
 			foundFileChip = true
-			spans := pc.spans.Peek()
+			spans := pc.cur
 			if len(spans) < 2 || spans[1].Text != ":9" {
 				t.Fatalf("文件签应拆出独立行号 span，got=%+v", spans)
 			}
@@ -439,4 +439,180 @@ func TestInlineCodeSymmetricPaddingAfterCJKPunctuation(t *testing.T) {
 		t.Fatalf("极窄宽度折行后文本缺失：%q", narrowTT.Texts())
 	}
 	assertCleanTester(t, narrowTT)
+}
+
+func TestCodeFileLinkLineSharesSinglePill(t *testing.T) {
+	th := &Theme{
+		FontSize:           14,
+		LineHeight:         1.68,
+		CodeFont:           `Menlo, "PingFang SC", monospace`,
+		CodeSize:           0.86,
+		CodePaddingX:       4,
+		CodeRadius:         5,
+		CodeRadiusExplicit: true,
+		InlineCodeMargin:   0.18,
+		LinkUnderline:      0.4,
+		Text:               style.RGB(30, 30, 30),
+		Link:               style.RGB(20, 120, 240),
+		Code:               style.RGB(30, 30, 30),
+		CodeBackground:     style.RGB(220, 224, 232),
+	}
+	var v *ViewElement
+	var clicked []string
+	opts := &Options{
+		Theme:  func() *Theme { return th },
+		OnLink: func(dest string) { clicked = append(clicked, dest) },
+		CodeLink: func(code string) (string, bool) {
+			if strings.Contains(code, ".go:") {
+				return "file:" + code, true
+			}
+			return "", false
+		},
+		FileLink: func(dest, label string) (FileLink, bool) {
+			switch dest {
+			case "file:internal/types.go:323":
+				return FileLink{Label: "types.go", Line: ":323"}, true
+			case "file:a.go:1":
+				return FileLink{Label: "a.go", Line: ":1"}, true
+			case "file:b.go:2":
+				return FileLink{Label: "b.go", Line: ":2"}, true
+			default:
+				return FileLink{}, false
+			}
+		},
+	}
+	// 仅首条作为单条像素连续性验证，另构造独立段落验证单胶囊无断缝。
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(style.Background(style.RGB(255, 255, 255)))
+		v = View("定 28 项。`internal/types.go:323` 也确。\n\n[a](file:a.go:1)[b](file:b.go:2)", opts)
+	}, 640, 160)
+	tt.SetLocale("zh-CN")
+	tt.Frame()
+
+	// 1. 第一段：`types.go` 与 `:323` 共享同一个非零 Box。
+	para0 := v.st.root.kids.Peek()[0]
+	var typesBox uint32
+	for _, pc := range para0.pieces.Peek() {
+		if pc.kind&pieceFileLink != 0 {
+			spans := pc.cur
+			if len(spans) != 2 || spans[0].Text != "types.go" || spans[1].Text != ":323" {
+				t.Fatalf("文件签应拆为 types.go 与 :323，got=%+v", spans)
+			}
+			if spans[0].Box == 0 || spans[0].Box != spans[1].Box {
+				t.Fatalf("文件名与行号应共享同一非零 Box，got=%d vs %d", spans[0].Box, spans[1].Box)
+			}
+			typesBox = spans[0].Box
+		}
+	}
+	if typesBox == 0 {
+		t.Fatal("未找到 types.go:323 文件签")
+	}
+
+	// 2. 第二段：紧邻的两个文件链接必须分配不同 Box，互不串并。
+	para1 := v.st.root.kids.Peek()[1]
+	var boxes []uint32
+	for _, pc := range para1.pieces.Peek() {
+		if pc.kind&pieceFileLink != 0 {
+			spans := pc.cur
+			if len(spans) != 2 || spans[0].Box == 0 || spans[0].Box != spans[1].Box {
+				t.Fatalf("相邻文件签内部应共享非零 Box，got=%+v", spans)
+			}
+			boxes = append(boxes, spans[0].Box)
+		}
+	}
+	if len(boxes) != 2 || boxes[0] == boxes[1] {
+		t.Fatalf("相邻两个文件签应有不同 Box 编号，got=%v", boxes)
+	}
+
+	// 3. 像素验证：第一段中 `types.go:323` 所在行只能出现 1 个连续灰底胶囊，不得裂成 2 块。
+	chipInfo, ok := tt.AccessByRole(ui.RoleLink, "types.go:323")
+	if !ok {
+		t.Fatalf("找不到渲染后的 types.go:323 链接节点，texts=%q", tt.Texts())
+	}
+	chipRect := chipInfo.Bounds
+	img := tt.Image()
+	b := img.Bounds()
+	isWhite := func(x, y int) bool {
+		r, g, bl, _ := img.At(x, y).RGBA()
+		return r>>8 >= 248 && g>>8 >= 248 && bl>>8 >= 248
+	}
+	yMid := int(chipRect.Y + chipRect.H/2)
+	yTop := max(b.Min.Y, yMid-3)
+	yBot := min(b.Max.Y-1, yMid+3)
+	x0 := max(b.Min.X, int(chipRect.X))
+	x1 := min(b.Max.X-1, int(chipRect.X+chipRect.W))
+	var segs [][2]int
+	inSeg, segStart := false, 0
+	for x := x0; x <= x1; x++ {
+		colHasFill := true
+		for y := yTop; y <= yBot; y++ {
+			if isWhite(x, y) {
+				colHasFill = false
+				break
+			}
+		}
+		if colHasFill && !inSeg {
+			inSeg, segStart = true, x
+		} else if !colHasFill && inSeg {
+			inSeg = false
+			segs = append(segs, [2]int{segStart, x - 1})
+		}
+	}
+	if inSeg {
+		segs = append(segs, [2]int{segStart, x1})
+	}
+	if len(segs) != 1 || segs[0][1]-segs[0][0]+1 < int(chipRect.W)-8 {
+		t.Fatalf("types.go:323 应渲染为 1 个连续灰底胶囊，实际检测到 %d 段 segs=%v（rect=%+v）", len(segs), segs, chipRect)
+	}
+
+	// 4. 悬停下划线像素验证：悬停在左半边 `types.go` 时，右半边 `:323` 下方也必须同步浮现蓝色下划线；
+	//    反过来悬停在 `:323` 时，左半边 `types.go` 也必须有下划线。
+	countUnderlineBlue := func(rx0, rx1 int) int {
+		frame := tt.Image()
+		fb := frame.Bounds()
+		ux0 := max(fb.Min.X, rx0)
+		ux1 := min(fb.Max.X, rx1)
+		uy0 := max(fb.Min.Y, int(chipRect.Y+chipRect.H)-6)
+		uy1 := min(fb.Max.Y, int(chipRect.Y+chipRect.H)+1)
+		hits := 0
+		for y := uy0; y < uy1; y++ {
+			for x := ux0; x < ux1; x++ {
+				r, _, bl, _ := frame.At(x, y).RGBA()
+				if bl>>8 > (r>>8)+40 && bl>>8 > 160 {
+					hits++
+				}
+			}
+		}
+		return hits
+	}
+	splitX := int(chipRect.X + chipRect.W*0.66)
+	leftStart, rightEnd := int(chipRect.X)+4, int(chipRect.X+chipRect.W)-4
+	restLeft := countUnderlineBlue(leftStart, splitX)
+	restRight := countUnderlineBlue(splitX, rightEnd)
+
+	tt.MoveTo(ui.Point{X: chipRect.X + 16, Y: chipRect.Y + chipRect.H/2})
+	tt.Frame()
+	leftHoverLeft := countUnderlineBlue(leftStart, splitX)
+	leftHoverRight := countUnderlineBlue(splitX, rightEnd)
+	if leftHoverLeft <= restLeft+10 || leftHoverRight <= restRight+10 {
+		t.Fatalf("悬停 types.go 时整条文件签（含 :323）应同步显示下划线：rest=(%d,%d) hover=(%d,%d) rect=%+v；若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行",
+			restLeft, restRight, leftHoverLeft, leftHoverRight, chipRect)
+	}
+
+	tt.MoveTo(ui.Point{X: chipRect.X + chipRect.W - 10, Y: chipRect.Y + chipRect.H/2})
+	tt.Frame()
+	rightHoverLeft := countUnderlineBlue(leftStart, splitX)
+	rightHoverRight := countUnderlineBlue(splitX, rightEnd)
+	if rightHoverLeft <= restLeft+10 || rightHoverRight <= restRight+10 {
+		t.Fatalf("悬停 :323 时整条文件签（含 types.go）应同步显示下划线：rest=(%d,%d) hover=(%d,%d) rect=%+v",
+			restLeft, restRight, rightHoverLeft, rightHoverRight, chipRect)
+	}
+
+	// 5. 点击验证：点击 :323 右半边也能正常触发整条链接。
+	tt.ClickAt(ui.Point{X: chipRect.X + chipRect.W - 10, Y: chipRect.Y + chipRect.H/2})
+	tt.Frame()
+	if len(clicked) != 1 || clicked[0] != "file:internal/types.go:323" {
+		t.Fatalf("点击 :323 应触发整条文件链接，got=%v", clicked)
+	}
+	assertCleanTester(t, tt)
 }

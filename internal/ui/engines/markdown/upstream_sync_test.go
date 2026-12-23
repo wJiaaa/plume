@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 func TestUpstreamSyncStreamAppendAndCompleteTail(t *testing.T) {
@@ -199,6 +200,137 @@ func TestUpstreamSyncCodeBlockTabSize(t *testing.T) {
 	tt.Frame()
 	if !defBox.Valid() || !tab2Box.Valid() {
 		t.Fatal("代码块容器应有效挂载")
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestSettledStaticRowsSkipSignalsAndRenewOnThemeOrEdit(t *testing.T) {
+	src := ui.NewSignal("First [link](https://example.com \"old tip\")\n\n- Alpha\n- Beta\n")
+	spacing := ui.NewSignal[float32](0.75)
+	var v *ViewElement
+	opts := &Options{
+		Theme: func() *Theme {
+			return &Theme{
+				FontSize:     14,
+				BlockSpacing: spacing.Get(),
+			}
+		},
+	}
+	tt := ui.NewTester(func() {
+		v = View(src, opts)
+	}, 600, 300)
+	tt.Frame()
+
+	rootKids := v.st.root.kidRows()
+	if len(rootKids) != 2 {
+		t.Fatalf("应挂载段落与列表两块，实际 %d", len(rootKids))
+	}
+	paraRow := rootKids[0]
+	if !paraRow.fixed || paraRow.lookSig != nil || paraRow.kids != nil || paraRow.kidMap != nil {
+		t.Fatalf("稳态叶子段落不应分配 lookSig/kids/kidMap：fixed=%v lookSig=%v kids=%v kidMap=%v",
+			paraRow.fixed, paraRow.lookSig, paraRow.kids, paraRow.kidMap)
+	}
+	for _, pc := range paraRow.pieces.Peek() {
+		if !pc.fixed || pc.spans != nil || pc.tip != nil || pc.size != nil {
+			t.Fatalf("稳态文本片段不应分配 spans/tip/size 信号：fixed=%v spans=%v tip=%v size=%v",
+				pc.fixed, pc.spans, pc.tip, pc.size)
+		}
+	}
+	listRow := rootKids[1]
+	items := listRow.kidRows()
+	if len(items) != 2 {
+		t.Fatalf("列表应包含 2 项，实际 %d", len(items))
+	}
+	if !items[0].fixed || items[0].lookSig != nil || items[0].number != nil || items[0].task != nil || items[0].label != nil {
+		t.Fatalf("稳态普通列表项不应分配每项信号：fixed=%v lookSig=%v number=%v task=%v label=%v",
+			items[0].fixed, items[0].lookSig, items[0].number, items[0].task, items[0].label)
+	}
+
+	// 热更新 BlockSpacing 时，fixed 列表块的顶距变化应触发 renewRow 并反映到新行 look.top。
+	spacing.Set(1.5)
+	tt.Frame()
+	if gotTop := v.st.root.kidRows()[1].look.top; gotTop < 20 {
+		t.Fatalf("切换主题 BlockSpacing 后稳态块顶距应更新：got=%v", gotTop)
+	}
+
+	// 仅修改链接标题与文本时，fixed pieceRow 应能检测到变更并刷新。
+	src.Set("First [link](https://example.com \"new tip\")\n\n- Alpha\n- Gamma\n")
+	tt.Frame()
+	if !tt.HasText("Gamma") {
+		t.Fatalf("更新静态文档内容后应渲染新文案，texts=%q", tt.Texts())
+	}
+	var gotTip string
+	for _, pc := range v.st.root.kidRows()[0].pieces.Peek() {
+		if pc.kind&pieceLink != 0 {
+			gotTip = pc.link.tip
+		}
+	}
+	if gotTip != "new tip" {
+		t.Fatalf("稳态链接更新标题后应刷新 tip：got=%q", gotTip)
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestBlockHookDetectsEqualLengthSourceEditsAndMarkerChanges(t *testing.T) {
+	src := ui.NewSignal("| A | B |\n| :--- | :--- |\n| 1 | 2 |\n")
+	renders := 0
+	var lastSrc string
+	opts := &Options{
+		BlockKinds: BlockKindMask(parser.Table),
+		Block: func(d *parser.Document, i int) bool {
+			b := d.Block(i)
+			renders++
+			lastSrc = d.Source()[b.Start:b.End]
+			ui.Text(lastSrc)
+			return true
+		},
+	}
+	tt := ui.NewTester(func() {
+		View(src, opts)
+	}, 600, 200)
+	tt.Frame()
+	if renders != 1 {
+		t.Fatalf("初始应触发 1 次自定义表格钩子，实际 %d", renders)
+	}
+
+	// 等长修改表格对齐标记（字节长度、End、Next 完全相同），仍必须触发钩子重绘。
+	src.Set("| A | B |\n| ---: | ---: |\n| 1 | 2 |\n")
+	tt.Frame()
+	if renders != 2 || !strings.Contains(lastSrc, "---:") {
+		t.Fatalf("等长修改表格对齐后应重新触发 Options.Block：renders=%d src=%q", renders, lastSrc)
+	}
+
+	// 有序列表分隔符从 '.' 切换为 ')' 时应重建列表并呈现新标记。
+	listSrc := ui.NewSignal("1. one\n2. two\n")
+	listTT := ui.NewTester(func() {
+		View(listSrc, nil)
+	}, 400, 200)
+	listTT.Frame()
+	if !listTT.HasText("1.") {
+		t.Fatalf("初始有序列表应显示 1.，texts=%q", listTT.Texts())
+	}
+	listSrc.Set("1) one\n2) two\n")
+	listTT.Frame()
+	if !listTT.HasText("1)") {
+		t.Fatalf("有序列表分隔符改为 ) 后应显示 1)，texts=%q", listTT.Texts())
+	}
+	assertCleanTester(t, tt)
+	assertCleanTester(t, listTT)
+}
+
+func TestBuiltinTableColumnMaterialAndAlignmentUpdate(t *testing.T) {
+	src := ui.NewSignal("| Left | Right |\n| :--- | ---: |\n| a | 123 |\n")
+	tt := ui.NewTester(func() {
+		View(src, nil)
+	}, 600, 220)
+	tt.Frame()
+	if !tt.HasText("Left") || !tt.HasText("123") {
+		t.Fatalf("内置表格渲染缺失文本：%q", tt.Texts())
+	}
+	src.Set("| Left | Right |\n| ---: | :--- |\n| a | 123 |\n")
+	tt.Frame()
+	if !tt.HasText("Right") {
+		t.Fatalf("更新表格列对齐后应正常重绘：%q", tt.Texts())
 	}
 	assertCleanTester(t, tt)
 }

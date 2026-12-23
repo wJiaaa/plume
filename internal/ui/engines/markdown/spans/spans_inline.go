@@ -2,6 +2,7 @@
 package spans
 
 import (
+	"html"
 	"strconv"
 	"strings"
 
@@ -66,6 +67,9 @@ func (sb *Builder) inlines(from, to int, s Style) {
 			}
 		case parser.Code:
 			cs := sb.htmlStyle(s)
+			if !cs.Code {
+				sb.nextCodeBox()
+			}
 			cs.Code = true
 			// The code's text is its source's bytes but for the spaces
 			// stripped at its ends and line endings as spaces.
@@ -161,7 +165,7 @@ func (sb *Builder) inlines(from, to int, s Style) {
 			}
 			sb.add("["+alt+"]", n.Start, n.End, false, cs, link)
 		case parser.HTML:
-			if !sb.inlineHTML(n.Text) {
+			if !sb.inlineHTML(n, s, link) {
 				sb.add(n.Text, n.Start, n.End, true, s, link)
 			}
 		case parser.Math:
@@ -307,9 +311,11 @@ func Itoa(n int) string {
 }
 
 // inlineHTML applies the inline HTML tags of formatting language models
-// write, <b>, <i>, <code>, <br> and the like, and reports whether tag was
-// one: others show as text.
-func (sb *Builder) inlineHTML(tag string) bool {
+// write, <b>, <i>, <code>, <br> and the like, and reports whether n's tag was
+// one: others show as text. An <img> shows its description, as a Markdown image
+// within text does, in style s.
+func (sb *Builder) inlineHTML(n *parser.Inline, s Style, link int) bool {
+	tag := n.Text
 	t := strings.ToLower(strings.Trim(tag, "<>/ \t\n"))
 	if i := strings.IndexAny(t, " \t\n"); i >= 0 {
 		t = t[:i]
@@ -317,7 +323,20 @@ func (sb *Builder) inlineHTML(tag string) bool {
 	closing := strings.HasPrefix(tag, "</")
 	switch t {
 	case "br":
-		sb.add("\n", 0, 0, false, sb.style, -1)
+		sb.add("\n", n.Start, n.End, false, sb.style, link)
+		return true
+	case "img":
+		if !closing {
+			cs := s
+			cs.Color = sb.Theme.Muted
+			alt := htmlAttr(tag, "alt")
+			if alt == "" {
+				alt = "image"
+			}
+			sb.add("["+alt+"]", n.Start, n.End, false, cs, link)
+		}
+		return true
+	case "picture", "source":
 		return true
 	case "b", "strong", "i", "em", "u", "ins", "s", "del", "strike", "code", "kbd", "samp", "mark", "sub", "sup", "small":
 	default:
@@ -331,9 +350,57 @@ func (sb *Builder) inlineHTML(tag string) bool {
 			}
 		}
 	} else if !strings.HasSuffix(tag, "/>") {
+		if (t == "code" || t == "samp") && !sb.htmlStyle(s).Code {
+			sb.nextCodeBox()
+		}
 		sb.html = append(sb.html, t)
 	}
 	return true
+}
+
+// htmlAttr 返回 HTML 标签 tag 中属性 name 的反转义值；不存在时返回空串。
+func htmlAttr(tag, name string) string {
+	i := strings.IndexAny(tag, " \t\n")
+	for i >= 0 && i < len(tag) {
+		i += len(tag[i:]) - len(strings.TrimLeft(tag[i:], " \t\n/"))
+		a := i
+		for i < len(tag) && !strings.ContainsRune(" \t\n=/>", rune(tag[i])) {
+			i++
+		}
+		key := tag[a:i]
+		if key == "" {
+			return ""
+		}
+		for i < len(tag) && strings.ContainsRune(" \t\n", rune(tag[i])) {
+			i++
+		}
+		val := ""
+		if i < len(tag) && tag[i] == '=' {
+			i++
+			for i < len(tag) && strings.ContainsRune(" \t\n", rune(tag[i])) {
+				i++
+			}
+			if i < len(tag) && (tag[i] == '"' || tag[i] == '\'') {
+				q := tag[i]
+				e := strings.IndexByte(tag[i+1:], q)
+				if e < 0 {
+					return ""
+				}
+				val = tag[i+1 : i+1+e]
+				i = i + 2 + e
+			} else {
+				a := i
+				for i < len(tag) && !strings.ContainsRune(" \t\n>", rune(tag[i])) {
+					i++
+				}
+				val = tag[a:i]
+			}
+		}
+		if strings.EqualFold(key, name) {
+			return html.UnescapeString(val)
+		}
+	}
+	return ""
 }
 
 // htmlStyle returns s with the inline HTML tags open applied.

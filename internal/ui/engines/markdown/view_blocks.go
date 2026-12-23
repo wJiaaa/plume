@@ -2,7 +2,7 @@
 package markdown
 
 import (
-	"hash/fnv"
+	"hash/maphash"
 	"strings"
 	"time"
 
@@ -18,9 +18,22 @@ type blockKey struct {
 	gen, start, level, listDepth int
 	kind                         parser.Kind
 	ordered, header, images      bool
+	marker                       byte
+	align                        parser.Align
 	alert                        parser.Alert
 	lang                         string
 }
+
+type blockLook struct {
+	top, alpha float32
+}
+
+type itemMarker struct {
+	number int
+	task   parser.Task
+}
+
+var seenSeed = maphash.MakeSeed()
 
 type tableCellOverlayStyle struct {
 	isCell bool
@@ -32,7 +45,10 @@ type tableCellOverlayStyle struct {
 type blockRow struct {
 	key                                         blockKey
 	i, pass, end, mergedEnd                     int
-	top, alpha, width                           *ui.Signal[float32]
+	look                                        blockLook
+	lookSig                                     *ui.Signal[blockLook]
+	fixed                                       bool
+	width                                       *ui.Signal[float32]
 	rev                                         uint32
 	taskRev                                     uint32
 	taskEnd                                     int
@@ -43,12 +59,14 @@ type blockRow struct {
 	para                                        para
 	pieces                                      *ui.Signal[[]*pieceRow]
 	plain, label, text                          *ui.Signal[string]
+	labelText                                   string
 	textEl, el                                  ui.Element
 	cellStyle                                   tableCellOverlayStyle
 	overlay                                     *streamOverlayState
 	ptrX, ptrY, linkLineH                       float32
 	kids                                        *ui.Signal[[]*blockRow]
 	kidMap                                      map[blockKey]*blockRow
+	marker                                      itemMarker
 	number, ver                                 *ui.Signal[int]
 	task                                        *ui.Signal[parser.Task]
 	listOrderedStart, listOrderedCount          int
@@ -57,12 +75,11 @@ type blockRow struct {
 	tab                                         *tableState
 	imgs                                        *ui.Signal[[]imageRef]
 	tableLinkVer                                uint64
-	hookSeen                                    [5]uint64
+	hookSeen                                    [6]uint64
 }
 
 func newRow(k blockKey) *blockRow {
-	return &blockRow{key: k, top: ui.NewSignal(float32(0)), alpha: ui.NewSignal(float32(1)),
-		kids: ui.NewSignalFunc[[]*blockRow](nil, rowSliceEqual), kidMap: map[blockKey]*blockRow{}}
+	return &blockRow{key: k, look: blockLook{alpha: 1}}
 }
 
 func rowKey(r *blockRow) *blockRow { return r }
@@ -76,6 +93,14 @@ func (st *viewState) keyOf(i, listDepth int) blockKey {
 	switch b.Kind {
 	case parser.Paragraph:
 		k.images = imagesOnly(st.doc.Inlines(i))
+	case parser.List:
+		if b.Ordered {
+			k.marker = b.Marker
+		}
+	case parser.TableCell:
+		if a, col := st.doc.Block(st.doc.Block(b.Parent).Parent).Align, i-b.Parent-1; col >= 0 && col < len(a) {
+			k.align = a[col]
+		}
 	case parser.CodeBlock:
 		k.lang = b.Language()
 	}
@@ -220,7 +245,7 @@ func (st *viewState) syncKids(r *blockRow, parent int, tight bool, listDepth int
 				}
 			}
 		}
-		row := st.rowOf(r, j, listDepth)
+		row := st.setLook(r, st.rowOf(r, j, listDepth), blockLook{top: top, alpha: st.alphaOf(j)})
 		row.mergedEnd = 0
 		advanceTo := j
 		if b.Kind == parser.HTMLBlock && d.Block(parent).Kind != parser.Quote {
@@ -242,7 +267,6 @@ func (st *viewState) syncKids(r *blockRow, parent int, tight bool, listDepth int
 				}
 			}
 		}
-		row.top.Set(top)
 		st.syncRow(row, j, listDepth, base)
 		kids.add(row)
 		prevHeading = 0
@@ -259,6 +283,9 @@ func (st *viewState) rowOf(r *blockRow, j, listDepth int) *blockRow {
 	k := st.keyOf(j, listDepth)
 	row := r.kidMap[k]
 	if row == nil {
+		if r.kidMap == nil {
+			r.kidMap = map[blockKey]*blockRow{}
+		}
 		row = newRow(k)
 		r.kidMap[k] = row
 	}
@@ -266,19 +293,34 @@ func (st *viewState) rowOf(r *blockRow, j, listDepth int) *blockRow {
 	return row
 }
 
-func fnv64aString(s string) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(s))
-	return h.Sum64()
+func (st *viewState) alphaOf(j int) float32 {
+	b := st.doc.Block(j)
+	switch b.Kind {
+	case parser.Paragraph, parser.Heading, parser.List, parser.CodeBlock:
+		return 1
+	}
+	if st.streamEffect != nil {
+		fx := st.streamEffect(b.Start, st.th.Text, st.th.FontSize)
+		if !fx.Settled && !fx.Transparent {
+			return max(fx.Alpha, fx.ShadowAlpha)
+		}
+		return 1
+	}
+	if st.fade != nil {
+		return st.fade(b.Start)
+	}
+	return 1
 }
 
-func (st *viewState) hookSignature(r *blockRow, j int, b *parser.Block) [5]uint64 {
+func (st *viewState) hookSignature(r *blockRow, j int, b *parser.Block) [6]uint64 {
+	st.doc.Inlines(j)
+	srcHash := maphash.String(seenSeed, st.doc.Source()[b.Start:b.End])
 	head := (uint64(b.End) << 32) | uint64(b.Revision())
 	nextSlot := uint64(b.Next) << 32
 	switch b.Kind {
 	case parser.Table:
 		if st.fade != nil || st.reveal.Active() {
-			return [5]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), uint64(st.pass), 1, st.imgTick.Peek()}
+			return [6]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), uint64(st.pass), 1, st.imgTick.Peek(), srcHash}
 		}
 		var rev, iconRev uint64
 		var scope string
@@ -287,7 +329,7 @@ func (st *viewState) hookSignature(r *blockRow, j int, b *parser.Block) [5]uint6
 			iconRev = st.o.readLinkIconRev()
 			return struct{}{}
 		})
-		return [5]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), rev, iconRev ^ fnv64aString(scope), st.imgTick.Peek()}
+		return [6]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), rev, iconRev ^ maphash.String(seenSeed, scope), st.imgTick.Peek(), srcHash}
 	case parser.HTMLBlock:
 		raw := ""
 		if r.text != nil {
@@ -297,32 +339,18 @@ func (st *viewState) hookSignature(r *blockRow, j int, b *parser.Block) [5]uint6
 		if strings.Contains(raw, "<img") || strings.Contains(raw, "![") {
 			imgRev = st.imgTick.Peek()
 		}
-		return [5]uint64{head, nextSlot, fnv64aString(raw), imgRev, uint64(r.mergedEnd)}
+		return [6]uint64{head, nextSlot, maphash.String(seenSeed, raw), imgRev, uint64(r.mergedEnd), srcHash}
 	default:
 		var imgRev uint64
 		if r.para.QueriedImage || r.key.images {
 			imgRev = st.imgTick.Peek()
 		}
-		return [5]uint64{head, nextSlot, fnv64aString(st.doc.Lines(j)), imgRev, 0}
+		return [6]uint64{head, nextSlot, maphash.String(seenSeed, st.doc.Lines(j)), imgRev, 0, srcHash}
 	}
 }
 
 func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 	d, th, b := st.doc, &st.th, st.doc.Block(j)
-	switch b.Kind {
-	case parser.Paragraph, parser.Heading, parser.List, parser.CodeBlock:
-	default:
-		a := float32(1)
-		if st.streamEffect != nil {
-			fx := st.streamEffect(b.Start, st.th.Text, st.th.FontSize)
-			if !fx.Settled && !fx.Transparent {
-				a = max(fx.Alpha, fx.ShadowAlpha)
-			}
-		} else if st.fade != nil {
-			a = st.fade(b.Start)
-		}
-		r.alpha.Set(a)
-	}
 	switch b.Kind {
 	case parser.Paragraph:
 		if r.key.images {
@@ -379,17 +407,28 @@ func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 }
 
 func (st *viewState) blocks(r *blockRow) {
-	ui.For(r.kids, rowKey, func(row *blockRow) { st.block(row) })
+	ui.For(kidsSignal(r), rowKey, func(row *blockRow) { st.block(row) })
 }
 
 func (st *viewState) block(r *blockRow) {
-	box := ui.Column().Style(style.Dynamic(func() style.Attr {
-		s := style.Padding(r.top.Get(), 0, 0, 0)
-		if a := r.alpha.Get(); a < 1 {
-			return style.Of(s, style.Opacity(a))
+	var box ui.Element
+	if r.lookSig == nil && st.settled() && r.look.top >= 0 && r.look.alpha >= 1 {
+		// 因为稳态静态块的顶距与透明度已落定，采用零信号常量样式；后续若编辑或换肤改变外观，由 setLook 替换新行重建。
+		r.fixed = true
+		box = ui.Column().Style(style.Padding(r.look.top, 0, 0, 0))
+	} else {
+		if r.lookSig == nil {
+			r.lookSig = ui.NewSignal(r.look)
 		}
-		return s
-	}))
+		box = ui.Column().Style(style.Dynamic(func() style.Attr {
+			l := r.lookSig.Get()
+			s := style.Padding(l.top, 0, 0, 0)
+			if l.alpha < 1 {
+				return style.Of(s, style.Opacity(l.alpha))
+			}
+			return s
+		}))
+	}
 	r.el = box
 	if !st.matchesBlockHook(r.key.kind) {
 		box.Children(func() { st.making(r, func() { st.content(r) }) })

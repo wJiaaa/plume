@@ -57,24 +57,32 @@ func TestInlineCodeMarginAtRunBoundaries(t *testing.T) {
 	var p Para
 	sb.Build(&p, Style{})
 	overhang := th.Em(th.CodeSize) * 0.22
-	punctPad := float32(2) * 0.4
+	// 全角逗号「，」墨迹居左半格、右半格留白：前侧 `ab` 须补足 InlineCodeMargin(2)，后侧 `x` 仅需背景外扩补偿 overhang。
 	want := map[string][2]float32{
 		"a": {overhang + 2, 0},
-		"b": {0, overhang + punctPad},
-		"x": {overhang + punctPad, overhang + 2},
+		"b": {0, overhang + 2},
+		"x": {overhang, overhang + 2},
 		"y": {overhang, overhang},
 	}
+	boxes := map[string]uint32{}
 	for _, span := range p.SpanPool {
 		if margins, ok := want[span.Text]; ok {
 			got := s.Resolve(span.Style).Margin()
 			if math.Abs(float64(got.Left-margins[0])) > 1e-4 || math.Abs(float64(got.Right-margins[1])) > 1e-4 {
 				t.Errorf("%q 边距为 %v，期望 %v", span.Text, got, margins)
 			}
+			boxes[span.Text] = span.Box
 			delete(want, span.Text)
 		}
 	}
 	if len(want) > 0 || p.Runes != 10 {
 		t.Fatalf("流式切分或原文字数异常：缺失 %v，共 %d 字符", want, p.Runes)
+	}
+	if boxes["a"] == 0 || boxes["a"] != boxes["b"] {
+		t.Fatalf("同一行内代码流式切分后的 span 应共享同一非零 Box：a=%d b=%d", boxes["a"], boxes["b"])
+	}
+	if boxes["x"] == 0 || boxes["y"] == 0 || boxes["x"] == boxes["a"] || boxes["y"] == boxes["x"] {
+		t.Fatalf("不同行内代码应分配不同非零 Box：boxes=%v", boxes)
 	}
 }
 
@@ -90,8 +98,8 @@ func TestInlineCodePaddingXAndOuterMargins(t *testing.T) {
 	sb.Build(&p, Style{})
 
 	wantMargin := map[string][2]float32{
-		"ab": {2, 0.8},
-		"x":  {0.8, 2},
+		"ab": {2, 2},
+		"x":  {0, 2},
 		"y":  {0, 0},
 	}
 	for _, span := range p.SpanPool {
@@ -110,5 +118,72 @@ func TestInlineCodePaddingXAndOuterMargins(t *testing.T) {
 	}
 	if len(wantMargin) > 0 {
 		t.Fatalf("缺失行内代码断言项：%v", wantMargin)
+	}
+}
+
+func TestWidePunctuationInlineCodeMarginsAndAdjacentCodeBoxes(t *testing.T) {
+	th := syntax.DefaultTheme(ui.LightTheme())
+	th.FontSize = 16
+	th.CodePaddingX = 4
+	th.InlineCodeMargin = 0.125 // 2px
+	// 开括号「（」右半格有墨迹（仅其后的代码需左边距），闭括号「）」左半格有墨迹（仅其前的代码需右边距）；
+	// 拉丁逗号「,」两侧均不额外叠加边距。
+	doc := parser.Parse("（`open`）、`mid`（`inner`），`tail`, `latin`")
+	sb := Builder{Doc: doc, Theme: th, Block: 1}
+	var p Para
+	sb.Build(&p, Style{})
+
+	want := map[string][2]float32{
+		"open":  {2, 2},
+		"mid":   {0, 0},
+		"inner": {2, 2},
+		"tail":  {0, 0},
+		"latin": {0, 0},
+	}
+	for _, sp := range p.SpanPool {
+		if exp, ok := want[sp.Text]; ok {
+			got := s.Resolve(sp.Style).Margin()
+			if math.Abs(float64(got.Left-exp[0])) > 1e-4 || math.Abs(float64(got.Right-exp[1])) > 1e-4 {
+				t.Errorf("%q 外边距为 %v，期望 %v", sp.Text, got, exp)
+			}
+			delete(want, sp.Text)
+		}
+	}
+	if len(want) > 0 {
+		t.Fatalf("缺失全角标点边距断言项：%v", want)
+	}
+
+	// 相邻的 HTML <code> 元素必须拥有不同的非零 Box，防止胶囊粘连。
+	adjDoc := parser.Parse("<code>foo</code><code>bar</code>")
+	sbAdj := Builder{Doc: adjDoc, Theme: th, Block: 1}
+	var pAdj Para
+	sbAdj.Build(&pAdj, Style{})
+	var fooBox, barBox uint32
+	for _, sp := range pAdj.SpanPool {
+		switch sp.Text {
+		case "foo":
+			fooBox = sp.Box
+		case "bar":
+			barBox = sp.Box
+		}
+	}
+	if fooBox == 0 || barBox == 0 || fooBox == barBox {
+		t.Fatalf("相邻 HTML code 元素应分配不同非零 Box：foo=%d bar=%d", fooBox, barBox)
+	}
+}
+
+func TestInlineHTMLImageAndPictureFallback(t *testing.T) {
+	th := syntax.DefaultTheme(ui.LightTheme())
+	doc := parser.Parse(`前缀 <picture><source srcset="a.webp"><img src="a.png" alt="A &amp; B"></picture> <img src="b.png"> 后缀`)
+	sb := Builder{Doc: doc, Theme: th, Block: 1}
+	var p Para
+	sb.Build(&p, Style{})
+
+	var out string
+	for _, sp := range p.SpanPool {
+		out += sp.Text
+	}
+	if out != "前缀 [A & B] [image] 后缀" {
+		t.Fatalf("行内 HTML img/picture 渲染异常：got=%q", out)
 	}
 }

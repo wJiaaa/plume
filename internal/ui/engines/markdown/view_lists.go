@@ -14,31 +14,33 @@ import (
 
 func (st *viewState) syncList(r *blockRow, j, listDepth int, base spanStyle) {
 	d, th, b := st.doc, &st.th, st.doc.Block(j)
-	if r.width == nil {
+	if r.width == nil && b.Ordered {
 		r.width = ui.NewSignal(th.Em(th.ListIndent))
-	} else if !b.Ordered && r.themeRev != st.themeRev {
-		r.width.Set(th.Em(th.ListIndent))
 	}
 	items := st.kidsOf(r)
 	n := b.Number
 	for k := j + 1; k < b.Next; k = d.Block(k).Next {
-		item := st.rowOf(r, k, listDepth)
-		if item.number == nil {
-			item.number, item.task, item.label = ui.NewSignal(0), ui.NewSignal(parser.NoTask), ui.NewSignal("")
-		}
 		top := float32(0)
 		if items.n > 0 {
 			top = th.Em(th.ItemSpacing)
 		}
-		item.top.Set(top)
 		ib := d.Block(k)
 		a := float32(1)
 		if st.fade != nil {
 			a = st.fade(ib.Start)
 		}
-		item.alpha.Set(a)
-		item.number.Set(n)
-		item.task.Set(ib.Task)
+		item := st.setLook(r, st.rowOf(r, k, listDepth), blockLook{top: top, alpha: a})
+		if m := (itemMarker{number: n, task: ib.Task}); m != item.marker {
+			if item.fixed {
+				item = st.renewRow(r, item)
+				item.look = blockLook{top: top, alpha: a}
+			}
+			item.marker = m
+			if item.number != nil {
+				item.number.Set(n)
+				item.task.Set(ib.Task)
+			}
+		}
 		if ib.Task != parser.NoTask {
 			// 任务项无障碍标签按首段修订号与终点缓存，避免流式每帧重复解析行内节点。
 			rev, end := uint32(0), 0
@@ -48,7 +50,10 @@ func (st *viewState) syncList(r *blockRow, j, listDepth int, base spanStyle) {
 			}
 			if rev != item.taskRev || end != item.taskEnd {
 				item.taskRev, item.taskEnd = rev, end
-				item.label.Set(st.taskName(k))
+				item.labelText = st.taskName(k)
+				if item.label != nil {
+					item.label.Set(item.labelText)
+				}
 			}
 		}
 		itemBase := base
@@ -92,10 +97,22 @@ func (st *viewState) taskName(j int) string {
 func (st *viewState) list(r *blockRow) {
 	depth, ordered, marker := r.key.listDepth, r.key.ordered, st.doc.Block(r.i).Marker
 	ui.Column().Role(ui.RoleList).Children(func() {
-		ui.For(r.kids, rowKey, func(item *blockRow) {
-			item.el = ui.Row().Role(ui.RoleListItem).Style(style.Dynamic(func() style.Attr {
-				return style.Of(style.Align(style.Start), style.Padding(item.top.Get(), 0, 0, 0))
-			}))
+		ui.For(kidsSignal(r), rowKey, func(item *blockRow) {
+			if item.lookSig == nil && item.marker.task == parser.NoTask && st.settled() && item.look.alpha >= 1 {
+				// 稳态普通列表项省去 5 个每项信号与 DynamicOn 包装；任务项保留信号以在勾选时维持焦点。
+				item.fixed = true
+				item.el = ui.Row().Role(ui.RoleListItem).Style(style.Align(style.Start), style.Padding(item.look.top, 0, 0, 0))
+			} else {
+				if item.lookSig == nil {
+					item.lookSig = ui.NewSignal(item.look)
+					item.number = ui.NewSignal(item.marker.number)
+					item.task = ui.NewSignal(item.marker.task)
+					item.label = ui.NewSignal(item.labelText)
+				}
+				item.el = ui.Row().Role(ui.RoleListItem).Style(style.Dynamic(func() style.Attr {
+					return style.Of(style.Align(style.Start), style.Padding(item.lookSig.Get().top, 0, 0, 0))
+				}))
+			}
 			item.el.Children(func() {
 				st.marker(r, item, ordered, marker, depth)
 				ui.Column().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() { st.blocks(item) })
@@ -105,29 +122,54 @@ func (st *viewState) list(r *blockRow) {
 }
 
 func (st *viewState) marker(list, item *blockRow, ordered bool, marker byte, depth int) {
-	th := &st.th
 	box := ui.Row().Style(style.Dynamic(func() style.Attr {
-		s := style.Of(style.Width(list.width.Get()), style.NoShrink(true))
-		if a := item.alpha.Get(); a < 1 {
-			s = style.Of(s, style.Opacity(a))
+		var w float32
+		if ordered {
+			w = list.width.Get()
+		} else {
+			st.watchTheme()
+			w = st.th.Em(st.th.ListIndent)
+		}
+		s := style.Of(style.Width(w), style.NoShrink(true))
+		if item.lookSig != nil {
+			if a := item.lookSig.Get().alpha; a < 1 {
+				s = style.Of(s, style.Opacity(a))
+			}
+		} else if item.look.alpha < 1 {
+			s = style.Of(s, style.Opacity(item.look.alpha))
 		}
 		return s
 	})).Unselectable()
+	orderedLabel := func(read func() string) {
+		mutedCol := st.mutedColor()
+		ui.Text(read).Style(style.Dynamic(func() style.Attr {
+			st.watchTheme()
+			return style.Of(
+				style.TextColor(mutedCol()),
+				style.Width(list.width.Get()-st.th.Em(0.4)),
+				style.TextAlign(style.End),
+				style.FontFeatures("tnum"),
+			)
+		}))
+	}
+	if item.fixed {
+		box.Children(func() {
+			if ordered {
+				label := orderedMarker(item.marker.number, depth, marker)
+				orderedLabel(func() string { return label })
+			} else {
+				st.bullet(depth)
+			}
+		})
+		return
+	}
 	box.Children(func() {
 		ui.DynamicOn(func() bool { return item.task.Get() != parser.NoTask }, func(task bool) {
 			switch {
 			case task:
 				st.checkBox(item)
 			case ordered:
-				mutedCol := st.mutedColor()
-				ui.Text(func() string { return orderedMarker(item.number.Get(), depth, marker) }).Style(style.Dynamic(func() style.Attr {
-					return style.Of(
-						style.TextColor(mutedCol()),
-						style.Width(list.width.Get()-th.Em(0.4)),
-						style.TextAlign(style.End),
-						style.FontFeatures("tnum"),
-					)
-				}))
+				orderedLabel(func() string { return orderedMarker(item.number.Get(), depth, marker) })
 			default:
 				st.bullet(depth)
 			}
@@ -320,7 +362,6 @@ func (st *viewState) syncFootnotes() {
 			row.number = ui.NewSignal(0)
 		}
 		row.number.Set(st.notes[parser.NormalizeLabel(b.Label())])
-		row.top.Set(st.th.Em(0.25))
 		st.syncKids(row, i, false, 0, spanStyle{Color: st.th.Muted, Size: st.th.Em(0.875)})
 		rows.add(row)
 	}
@@ -421,7 +462,7 @@ func (st *viewState) scrollToBlock(i int) {
 }
 
 func (st *viewState) rowOfBlock(r *blockRow, i int) *blockRow {
-	for _, k := range r.kids.Peek() {
+	for _, k := range r.kidRows() {
 		if k.pass != st.pass {
 			continue
 		}
