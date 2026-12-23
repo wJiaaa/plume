@@ -16,8 +16,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const railAccessActionPress uint8 = 1 << 0
-
 func TestSidebarDrawerClickInsideDoesNotCloseAndBackdropCloses(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{
@@ -59,18 +57,9 @@ func TestSidebarDrawerClickInsideDoesNotCloseAndBackdropCloses(t *testing.T) {
 		t.Fatalf("侧栏抽屉尺寸异常：%v", drawerInfo.Bounds)
 	}
 
-	// 验证 RoleNavigation 无障碍节点不暴露 ActionPress（绝不因挂 OnPress 污染无障碍动作）。
-	foundNavNode := false
-	for _, n := range tester.Access().Nodes {
-		if n.Role == ui.RoleNavigation && n.Label == navLabel {
-			foundNavNode = true
-			if uint8(n.Actions)&railAccessActionPress != 0 {
-				t.Fatalf("sidebar-drawer 不应暴露 ActionPress 无障碍动作，actions=%b", n.Actions)
-			}
-		}
-	}
-	if !foundNavNode {
-		t.Fatalf("Access 树中未找到 sidebar-drawer 节点 %q", navLabel)
+	// 验证 RoleNavigation 无障碍节点保持容器语义、不可聚焦（不因防穿透护盾污染成交互控件）。
+	if drawerInfo.Focusable {
+		t.Fatalf("sidebar-drawer RoleNavigation(%q) 不应可聚焦", navLabel)
 	}
 
 	// 1. 点击抽屉内部空态文字、中部空白与靠近右边缘的内边距空白：均不得穿透命中暗幕关闭抽屉。

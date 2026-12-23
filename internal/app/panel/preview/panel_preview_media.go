@@ -83,7 +83,8 @@ func (a *view) ensurePDFWebView(st *TabState) {
 	}
 	wv, err := factory(mygo.WebViewOptions{
 		Page: mygo.PageOptions{
-			Untrusted: true,
+			Untrusted:       true,
+			HighRefreshRate: true,
 		},
 	})
 	if err != nil || wv == nil {
@@ -99,6 +100,7 @@ func (a *view) ensurePDFWebView(st *TabState) {
 		return
 	}
 	page.SetWindowOpenHandler(nil)
+	page.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
 	sid := a.ownerSessionForPreviewState(st)
 	pdfPath := st.Path
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
@@ -193,7 +195,8 @@ func (a *view) ensureDocWebView(st *TabState, rt *docPreviewRuntimeState) {
 	}
 	wv, err := factory(mygo.WebViewOptions{
 		Page: mygo.PageOptions{
-			Untrusted: true,
+			Untrusted:       true,
+			HighRefreshRate: true,
 		},
 	})
 	if err != nil || wv == nil {
@@ -207,6 +210,7 @@ func (a *view) ensureDocWebView(st *TabState, rt *docPreviewRuntimeState) {
 		return
 	}
 	page.SetWindowOpenHandler(nil)
+	page.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
 	sid := rt.SessionID
 	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
 		handleDocWebViewNavigate(e, func(rawURL string) error {

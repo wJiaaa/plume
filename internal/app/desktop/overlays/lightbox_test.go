@@ -397,3 +397,73 @@ func TestLightboxHidesImageTitleAndKeepsTopRightToolbar(t *testing.T) {
 		t.Fatal("点击关闭按钮后应关闭灯箱")
 	}
 }
+
+func TestLightboxShareImageUsesNativeShareAndHandlesFailure(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{DataDir: dir}
+	imgPath := filepath.Join(dir, "shot.png")
+	raw, err := base64.StdEncoding.DecodeString(encodeSolidPNGBase64(t, 16, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imgPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	prevShare := shareLightboxFn
+	t.Cleanup(func() { shareLightboxFn = prevShare })
+
+	var gotOpts mygo.ShareOptions
+	shareLightboxFn = func(opts mygo.ShareOptions) error {
+		gotOpts = opts
+		return nil
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			newView(a, nil).buildImageLightbox()
+		})
+	}, 900, 600)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "shot.png", Path: imgPath}}, 0)
+	tester.Frame()
+
+	if canNativeSharePlatform() {
+		if err := tester.Click("分享图片"); err != nil {
+			t.Fatalf("点击灯箱分享按钮失败：%v", err)
+		}
+		tester.Frame()
+		if len(gotOpts.Files) != 1 || gotOpts.Files[0] != imgPath || gotOpts.Title != "shot.png" {
+			t.Fatalf("系统分享参数异常：%+v", gotOpts)
+		}
+		if gotOpts.Width <= 0 || gotOpts.Height <= 0 {
+			t.Fatalf("系统分享应传入锚点按钮矩形：%+v", gotOpts)
+		}
+	}
+
+	// 验证内联 base64 图片也能落盘到临时文件并正确调用 shareLightboxFn，失败时弹出错误 Toast。
+	shareLightboxFn = func(opts mygo.ShareOptions) error {
+		gotOpts = opts
+		return errors.New("picker unavailable")
+	}
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "inline", Data: encodeSolidPNGBase64(t, 8, 8)}}, 0)
+	tester.Frame()
+	if canNativeSharePlatform() {
+		if err := tester.Click("分享图片"); err != nil {
+			t.Fatalf("再次点击灯箱分享按钮失败：%v", err)
+		}
+		tester.Frame()
+		if len(gotOpts.Files) != 1 {
+			t.Fatalf("内联图分享应生成临时文件路径：%+v", gotOpts)
+		}
+		if _, err := os.Stat(gotOpts.Files[0]); err != nil {
+			t.Fatalf("内联图分享生成的临时文件不存在：%v", err)
+		}
+		_ = os.Remove(gotOpts.Files[0])
+		if len(a.PendingToasts) == 0 || a.PendingToasts[len(a.PendingToasts)-1].Type != "error" {
+			t.Fatalf("分享失败应弹出 error Toast，got=%+v", a.PendingToasts)
+		}
+	}
+}

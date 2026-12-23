@@ -15,8 +15,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const overlaysAccessActionPress uint8 = 1 << 0
-
 func TestLightboxChromeBarsAndPagerClickDoesNotCloseBackdropCloses(t *testing.T) {
 	dir := t.TempDir()
 	a := &state.App{DataDir: dir}
@@ -186,17 +184,12 @@ func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
 	if !okTitle {
 		t.Fatalf("未找到顶部 Toast 标题，texts=%v", tester.Texts())
 	}
-	toastNodeFound := false
-	for _, n := range tester.Access().Nodes {
-		if n.Role == ui.RoleStatus && n.Label == "保存成功" {
-			toastNodeFound = true
-			if uint8(n.Actions)&overlaysAccessActionPress != 0 {
-				t.Fatalf("Toast RoleStatus 不应暴露 ActionPress，actions=%b", n.Actions)
-			}
-		}
-	}
-	if !toastNodeFound {
+	toastInfo, okToast := tester.AccessByRole(ui.RoleStatus, "保存成功")
+	if !okToast {
 		t.Fatalf("Access 树中未找到 Toast RoleStatus 节点，nodes=%+v", tester.AccessAll())
+	}
+	if toastInfo.Focusable {
+		t.Fatalf("Toast RoleStatus 不应可聚焦，info=%+v", toastInfo)
 	}
 
 	// 点击 Toast 标题文字区（含切深色主题后）：不得穿透到下层模态暗幕误关弹窗。

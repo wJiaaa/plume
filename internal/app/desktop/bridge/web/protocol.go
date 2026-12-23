@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/state/extensions/browserdata"
 )
@@ -208,11 +209,11 @@ var (
 // RegisterProtocols 在 mygo.NewWindow 前幂等注册 plume-preview 与 plume-local 自定义协议。
 func RegisterProtocols() {
 	protocolsOnce.Do(func() {
-		if !mygo.Protocol.IsHandled(PreviewScheme) {
-			_ = mygo.Protocol.Handle(PreviewScheme, PreviewHTTPHandler())
+		if !protocol.IsHandled(PreviewScheme) {
+			_ = protocol.Handle(PreviewScheme, PreviewHTTPHandler()) // 进程级协议重复注册属幂等无害场景
 		}
-		if !mygo.Protocol.IsHandled(LocalScheme) {
-			_ = mygo.Protocol.Handle(LocalScheme, LocalHTMLHandler())
+		if !protocol.IsHandled(LocalScheme) {
+			_ = protocol.Handle(LocalScheme, LocalHTMLHandler()) // 进程级协议重复注册属幂等无害场景
 		}
 		protocolsRegistered.Store(true)
 	})

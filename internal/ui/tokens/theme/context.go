@@ -51,12 +51,6 @@ func BuildUITheme(p Palette, dark bool, uiFont string) ui.Theme {
 	th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
 	th.Inverse = p.Ink
 	th.InverseText = p.Shell
-	// 因为 MyGo 自绘菜单（输入框与可选文字的编辑菜单、混入编辑项的右键菜单）默认用 Accent 高亮，
-	// 会显示成蓝底白字，所以这里与自绘弹层菜单行的悬停（primitive.ToneGhost：CardHover 底 + Ink 字）对齐。
-	// CardHover 是半透明叠色，而 MyGo 判断危险项红字、次要文字在高亮上是否看得清时按不透明色算对比度，
-	// 所以先叠到菜单面板底色（Background = Shell）上再交出去：看起来一样，对比度才算得对。
-	th.MenuHighlight = p.CardHover.Over(p.Shell)
-	th.MenuHighlightText = p.Ink
 	return th
 }
 

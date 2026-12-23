@@ -2,9 +2,12 @@
 package overlays
 
 import (
+	"errors"
 	"fmt"
 	"math"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -125,6 +128,74 @@ func (a *view) openLightboxAnnotate(cur state.LightboxImage, m locales.Messages,
 		return
 	}
 	openAnnotate(src, cur.FromBubble, a.app.ActiveSessionID())
+}
+
+var shareLightboxFn = mygo.Share
+
+func canNativeSharePlatform() bool {
+	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+}
+
+func (a *view) resolveLightboxSharePath(cur state.LightboxImage) (string, error) {
+	if p := strings.TrimSpace(cur.Path); p != "" {
+		candidate := p
+		if cur.Root != "" {
+			rel, err := filepath.Rel(cur.Root, p)
+			if err != nil {
+				return "", err
+			}
+			validated, err := markdown.FileImagePath(cur.Root, rel)
+			if err != nil {
+				return "", err
+			}
+			candidate = validated
+		}
+		if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+			return candidate, nil
+		}
+	}
+	raw, err := a.readLightboxImageBytes(cur)
+	if err != nil {
+		return "", err
+	}
+	name := filepath.Base(strings.TrimSpace(cur.Title))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = "image.png"
+	}
+	if filepath.Ext(name) == "" {
+		name += ".png"
+	}
+	shareDir := filepath.Join(os.TempDir(), "plume-share")
+	if err := os.MkdirAll(shareDir, 0o700); err != nil {
+		return "", err
+	}
+	dst := filepath.Join(shareDir, name)
+	if err := media.WriteFileAtomic(dst, raw, 0o600); err != nil {
+		return "", err
+	}
+	return dst, nil
+}
+
+func (a *view) shareLightboxImage(cur state.LightboxImage, anchor ui.Element, m locales.Messages) {
+	sharePath, err := a.resolveLightboxSharePath(cur)
+	if err != nil {
+		a.app.PushToast(ui.Toast{Title: m.LightboxShareFailedToast(err.Error()), Type: "error"})
+		return
+	}
+	opts := mygo.ShareOptions{
+		Files: []string{sharePath},
+		Title: cur.Title,
+	}
+	if anchor.Valid() {
+		b := anchor.Bounds()
+		opts.X = float64(b.X)
+		opts.Y = float64(b.Y)
+		opts.Width = float64(b.W)
+		opts.Height = float64(b.H)
+	}
+	if err := shareLightboxFn(opts); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		a.app.PushToast(ui.Toast{Title: m.LightboxShareFailedToast(err.Error()), Type: "error"})
+	}
 }
 
 func (a *view) saveLightboxImage(cur state.LightboxImage, m locales.Messages) {
@@ -253,6 +324,27 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 			glassIconBtn("lightbox-save", icons.Download, locales.Messages.LightboxSaveAsLabel, locales.Messages.LightboxSaveAsTooltip, theme.TooltipBottom, func() {
 				a.saveLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), curMsg())
 			})
+			if canNativeSharePlatform() {
+				var shareBtn ui.Element
+				shareBtn = primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:              "lightbox-share",
+					Label:            locStr(locales.Messages.LightboxShareLabel),
+					Tooltip:          locStr(locales.Messages.LightboxShareTooltip),
+					TooltipPlacement: theme.TooltipBottom,
+					Tone:             primitive.ToneBare,
+					Width:            30,
+					Height:           30,
+					CustomRadius:     15,
+					Justify:          s.Center,
+					ExtraStyle:       []s.Attr{lbIconBtnAttr, hoverAttr},
+					OnClick: func() {
+						a.shareLightboxImage(ctrl.imageAt(ctrl.idxSig.Peek()), shareBtn, curMsg())
+					},
+					Children: func(_ primitive.InteractiveState) {
+						kit.AnimatedIconGroup("lightbox-share-ic", icons.Share, 15, lbWhite)
+					},
+				})
+			}
 			glassIconBtn("lightbox-close", icons.Close, locales.Messages.LightboxCloseLabel, locales.Messages.SettingsCloseTooltip, theme.TooltipBottom, a.app.CloseImageLightbox)
 		})
 	})

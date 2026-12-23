@@ -105,10 +105,25 @@ func (a *view) tabNeedsCloseConfirm(st *TabState) bool {
 	}
 }
 
+const maxSearchSeedRunes = 200
+
+func seedSearchQueryFromSelection(st *TabState) {
+	if st == nil || st.Term == nil {
+		return
+	}
+	sel := strings.TrimSpace(st.Term.Selection().Text)
+	if sel == "" || strings.ContainsAny(sel, "\r\n") || len([]rune(sel)) > maxSearchSeedRunes {
+		return
+	}
+	st.SearchQuery = sel
+	st.Term.Search(sel)
+}
+
 func (a *view) openTerminalSearch(st *TabState) {
 	if st == nil || st.Term == nil {
 		return
 	}
+	seedSearchQueryFromSelection(st)
 	st.SearchOpen = true
 	st.SearchFocusPending = true
 	a.notifyPanel()
@@ -155,14 +170,11 @@ func (a *view) handleTerminalOnKey(st *TabState, mods ui.Modifiers, key ui.Key) 
 		a.host.ToggleTerminalPanel()
 		return true
 	}
-	// macOS ⌘F、Windows/Linux Ctrl+Shift+F 打开终端查找条（同步刷新 Popout 独立终端窗）。
+	// macOS ⌘F、Windows/Linux Ctrl+Shift+F 打开终端查找条（同步刷新 Popout 独立终端窗并预填当前单行选区）。
 	if (runtime.GOOS == "darwin" && mods == ui.Cmd && key == ui.KeyF) ||
 		(runtime.GOOS != "darwin" && mods == (ui.Ctrl|ui.Shift) && key == ui.KeyF) {
 		runUI(func() {
-			st.SearchOpen = true
-			st.SearchFocusPending = true
-			a.notifyPanel()
-			a.notifyPopoutWindows()
+			a.openTerminalSearch(st)
 		})
 		return true
 	}

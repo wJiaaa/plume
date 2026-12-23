@@ -75,16 +75,17 @@ func buildOpenInPopover(m locales.Messages, st *State, host Host) {
 	cur := selectOpenTarget(host.OpenTargets, host.SelectedOpenID)
 
 	overlay.Popover(overlay.PopoverSpec{
-		Key:       "env-openin-popover",
-		Anchor:    st.OpenInAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignEnd,
-		Width:     overlay.PopoverWidthDefault,
-		WidthMode: overlay.WidthMatchAnchor,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     func() string { return m.EnvSectionOpenIn() },
+		Key:            "env-openin-popover",
+		Anchor:         st.OpenInAnchor,
+		Placement:      overlay.PlacementBottom,
+		Align:          overlay.AlignEnd,
+		Width:          overlay.PopoverWidthDefault,
+		WidthMode:      overlay.WidthMatchAnchor,
+		MaxHeight:      overlay.PopoverMaxHeight,
+		Surface:        overlay.SurfaceMenu,
+		SwallowOutside: true,
+		Role:           ui.RoleMenu,
+		Label:          func() string { return m.EnvSectionOpenIn() },
 		OnClose: func() {
 			st.OpenInMenu = false
 			st.Touch()

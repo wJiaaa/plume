@@ -82,7 +82,8 @@ func buildPasswordTextField(spec passwordFieldSpec) {
 	box.Children(func() {
 		ti := ui.TextInputBase(spec.value).
 			Placeholder(spec.placeholder).
-			Password(func() bool { return !spec.showPlain.Get() })
+			Password(func() bool { return !spec.showPlain.Get() }).
+			InputMethod(false)
 		if spec.onTextKey != nil {
 			ti.OnTextKey(spec.onTextKey)
 		}

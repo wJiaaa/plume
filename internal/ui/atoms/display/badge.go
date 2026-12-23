@@ -122,6 +122,8 @@ func MarkNumber(n int) ui.Element {
 			s.FontSize(theme.FontMicro),
 			s.FontWeight(theme.WeightSemibold),
 			s.FontFeatures("tnum"),
+			s.TextBoxTrim(s.TrimBoth),
+			s.TextBoxEdge(s.EdgeCap, s.EdgeAlphabetic),
 			s.TextColor(s.Palette.AccentText),
 			s.SingleLine(true),
 		)

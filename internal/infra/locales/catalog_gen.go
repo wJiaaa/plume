@@ -5525,6 +5525,42 @@ func (msgs Messages) LightboxSaveAsTooltip() string {
 	return Catalog.Format(msgs.locale, "lightboxSaveAsTooltip", nil)
 }
 
+// LightboxShareLabel says "分享图片"
+// in the language the app shows.
+func LightboxShareLabel() string {
+	return Catalog.Say("lightboxShareLabel", nil)
+}
+
+// LightboxShareLabel says "分享图片"
+// in the language of msgs.
+func (msgs Messages) LightboxShareLabel() string {
+	return Catalog.Format(msgs.locale, "lightboxShareLabel", nil)
+}
+
+// LightboxShareTooltip says "通过系统分享面板发送图片"
+// in the language the app shows.
+func LightboxShareTooltip() string {
+	return Catalog.Say("lightboxShareTooltip", nil)
+}
+
+// LightboxShareTooltip says "通过系统分享面板发送图片"
+// in the language of msgs.
+func (msgs Messages) LightboxShareTooltip() string {
+	return Catalog.Format(msgs.locale, "lightboxShareTooltip", nil)
+}
+
+// LightboxShareFailedToast says "分享图片失败：{reason}"
+// in the language the app shows.
+func LightboxShareFailedToast(reason string) string {
+	return Catalog.Say("lightboxShareFailedToast", map[string]any{"reason": reason})
+}
+
+// LightboxShareFailedToast says "分享图片失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) LightboxShareFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "lightboxShareFailedToast", map[string]any{"reason": reason})
+}
+
 // LightboxReadSourceFailedToast says "读取原图失败：{reason}"
 // in the language the app shows.
 func LightboxReadSourceFailedToast(reason string) string {

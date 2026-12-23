@@ -187,13 +187,15 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 	initFontFamily := a.app.ResolvedCodeFont()
 	env := mergeTerminalEnv(platform.FreshTerminalEnv(), extraEnv)
 
-	// 无活动会话且仅回退到用户默认家目录时，不注册 OpenLink，避免终端把默认家目录路径画成可点击链接；
+	// 无活动会话且仅回退到用户默认家目录时，不注册 OpenLink/LinkAt，避免终端把默认家目录路径画成可点击链接；
 	// 此时 MyGo 仍会自动把显式 URL/OSC 8 链接交给系统处理。
 	var openLinkFn func(link string) bool
+	var linkAtFn func(screen terminal.LinkScreen, col, row int) (terminal.Link, bool)
 	if ownerSID != "" || !st.DirIsFallbackHome {
 		openLinkFn = func(link string) bool {
 			return a.handleTerminalOpenLinkState(st, link)
 		}
+		linkAtFn = detectTerminalLinkAt
 	}
 
 	term, err := factory(terminal.Options{
@@ -204,6 +206,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 		DarkTheme:        plumeTerminalDarkTheme,
 		Padding:          terminal.Padding{X: 10, Y: 8},
 		PaddingColor:     terminal.PaddingExtend,
+		CopyVisibleOnly:  true,
 		ShellIntegration: true,
 		NoExitMessage:    true,
 		OnTitle: func(title string) {
@@ -255,6 +258,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 			})
 		},
 		OpenLink: openLinkFn,
+		LinkAt:   linkAtFn,
 		OnKey: func(mods ui.Modifiers, key ui.Key) bool {
 			return a.handleTerminalOnKey(st, mods, key)
 		},

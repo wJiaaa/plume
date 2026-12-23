@@ -12,7 +12,7 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 		"ArrowLeft": ArrowLeft, "ArrowRight": ArrowRight, "ArrowDown": ArrowDown,
 		"Chevron": Chevron, "ChevronLeft": ChevronLeft, "ChevronDown": ChevronDown, "ChevronUp": ChevronUp,
 		"Plus": Plus, "Minus": Minus, "Close": Close, "Check": Check, "CheckBold": CheckBold, "Search": Search,
-		"Copy": Copy, "Send": Send, "Stop": Stop, "Play": Play, "PlayOutline": PlayOutline,
+		"Copy": Copy, "Share": Share, "Send": Send, "Stop": Stop, "Play": Play, "PlayOutline": PlayOutline,
 		"Pause": Pause, "PauseOutline": PauseOutline, "RotateCw": RotateCw, "CircleDashed": CircleDashed,
 		"ListTodo": ListTodo, "Settings": Settings, "Calendar": Calendar,
 		"Sun": Sun, "Moon": Moon, "Globe": Globe, "Folder": Folder, "File": File,

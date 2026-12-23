@@ -84,20 +84,11 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	}
 
 	// 2. 宽表溢出：悬停时应显示「自动换行」按钮，且按钮严格落在表框可见右上角表头内（与窄表右缘对齐）。
-	// MyGo 1.0 的 AccessInfo.Bounds 是经 ScrollView 裁剪后的可见矩形，真实溢出宽通过未裁剪的 Find(表头首末列) 跨度核验。
+	// MyGo 1.0 的 AccessInfo.Bounds 是经 ScrollView 裁剪后的可见矩形，UnclippedBounds 报告裁剪前的真实溢出宽度。
 	visibleLeft := narrowTbl.Bounds.X
 	visibleRight := narrowTbl.Bounds.X + narrowTbl.Bounds.W
-	wideContentWidth := func() float32 {
-		t.Helper()
-		firstCol, ok1 := h.tester.Find("维度")
-		lastCol, ok2 := h.tester.Find("补充说明")
-		if !ok1 || !ok2 {
-			t.Fatalf("未找到宽表首末列表头：ok1=%v ok2=%v", ok1, ok2)
-		}
-		return (lastCol.X + lastCol.W) - firstCol.X
-	}
-	if wideW := wideContentWidth(); wideW <= narrowTbl.Bounds.W+20 {
-		t.Fatalf("宽表内容宽度应明显超出阅读栏以触发横滚：wideW=%.1f narrowW=%.1f", wideW, narrowTbl.Bounds.W)
+	if wideTbl.UnclippedBounds.W <= narrowTbl.Bounds.W+20 {
+		t.Fatalf("宽表未裁剪内容宽度应明显超出阅读栏以触发横滚：unclippedW=%.1f narrowW=%.1f", wideTbl.UnclippedBounds.W, narrowTbl.Bounds.W)
 	}
 	h.tester.MoveTo(ui.Point{X: visibleLeft + 40, Y: wideTbl.Bounds.Y + 16})
 	h.tester.Frame()
@@ -176,8 +167,8 @@ func TestMarkdownTableWidthAndWrapTogglePlacement(t *testing.T) {
 	}
 	h.settle()
 	tables = findTables()
-	if len(tables) != 2 || wideContentWidth() <= narrowTbl.Bounds.W+20 {
-		t.Fatalf("切回横向滚动后宽表应恢复溢出宽度：wideW=%.1f narrowW=%.1f tables=%+v", wideContentWidth(), narrowTbl.Bounds.W, tables)
+	if len(tables) != 2 || tables[1].UnclippedBounds.W <= narrowTbl.Bounds.W+20 {
+		t.Fatalf("切回横向滚动后宽表应恢复溢出宽度：unclippedW=%.1f narrowW=%.1f tables=%+v", tables[1].UnclippedBounds.W, narrowTbl.Bounds.W, tables)
 	}
 }
 

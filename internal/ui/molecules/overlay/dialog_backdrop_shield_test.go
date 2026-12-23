@@ -12,35 +12,29 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const overlayAccessActionPress uint8 = 1 << 0
-
 func assertRoleNoActionPress(t *testing.T, tt *ui.Tester, role ui.AccessRole, name string) {
 	t.Helper()
-	found := false
-	for _, n := range tt.Access().Nodes {
-		if n.Role == role && n.Label == name {
-			found = true
-			if uint8(n.Actions)&overlayAccessActionPress != 0 {
-				t.Fatalf("无障碍节点 (%v, %q) 不应暴露 ActionPress，actions=%b", role, name, n.Actions)
-			}
-		}
-	}
-	if !found {
+	info, ok := tt.AccessByRole(role, name)
+	if !ok {
 		t.Fatalf("Access 树中未找到无障碍节点 (%v, %q)，all=%+v", role, name, tt.AccessAll())
+	}
+	if info.Bounds.W <= 0 || info.Bounds.H <= 0 {
+		t.Fatalf("无障碍节点 (%v, %q) 尺寸异常：%v", role, name, info.Bounds)
+	}
+	if info.Focusable {
+		t.Fatalf("无障碍容器节点 (%v, %q) 不应可聚焦（避免像按钮被读屏播报）", role, name)
 	}
 }
 
 func assertButtonHasActionPress(t *testing.T, tt *ui.Tester, name string) {
 	t.Helper()
-	for _, n := range tt.Access().Nodes {
-		if n.Role == ui.RoleButton && n.Label == name {
-			if uint8(n.Actions)&overlayAccessActionPress == 0 {
-				t.Fatalf("对照按钮 %q 应暴露 ActionPress，actions=%b", name, n.Actions)
-			}
-			return
-		}
+	info, ok := tt.AccessByRole(ui.RoleButton, name)
+	if !ok {
+		t.Fatalf("Access 树中未找到对照按钮 %q，all=%+v", name, tt.AccessAll())
 	}
-	t.Fatalf("Access 树中未找到对照按钮 %q，all=%+v", name, tt.AccessAll())
+	if !info.Focusable || info.Disabled {
+		t.Fatalf("对照按钮 %q 应可聚焦且未禁用：focusable=%v disabled=%v", name, info.Focusable, info.Disabled)
+	}
 }
 
 func TestModalDialogNestedInDialogHostBackdropShieldAndA11y(t *testing.T) {

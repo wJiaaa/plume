@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/permissionflow"
+	"github.com/egoist/mygo/plugins/screencapture"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -191,7 +192,7 @@ func (s *Service) ScreenPermissionGuide(ctx context.Context) (capext.ScreenPermi
 		}()
 	}
 	return capext.ScreenPermission{
-		Granted:  permissionflow.Allowed(permissionflow.ScreenRecording),
+		Granted:  s.isPermissionAllowed(),
 		Platform: runtime.GOOS,
 	}, nil
 }
@@ -231,7 +232,7 @@ func (s *Service) isPermissionAllowed() bool {
 	if runtime.GOOS != "darwin" || isTestBinary() {
 		return true
 	}
-	return permissionflow.Allowed(permissionflow.ScreenRecording)
+	return screencapture.Access()
 }
 
 func isTestBinary() bool {

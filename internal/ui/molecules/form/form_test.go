@@ -550,3 +550,67 @@ func TestFieldNativeAccessibilityBindings(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestTextFieldNoInputMethodAndExpandingSearchEscapeBlur(t *testing.T) {
+	secret := ui.NewSignal("")
+	urlVal := ui.NewSignal("")
+	searchQ := ui.NewSignal("hello")
+	reducedSig := ui.NewSignal(true)
+
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Accent: theme.AccentBlue, Contrast: 0.5, Reduced: reducedSig.Get()}
+		})
+		theme.Bind(res)
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
+			TextField(TextFieldSpec{
+				InputKey: "tf-secret",
+				Value:    secret,
+				Label:    func() string { return "API 密钥" },
+				Password: true,
+			})
+			TextField(TextFieldSpec{
+				InputKey:      "tf-url",
+				Value:         urlVal,
+				Label:         func() string { return "服务地址" },
+				NoInputMethod: true,
+			})
+			ExpandingSearch(ExpandingSearchSpec{
+				Key:                   "es-blur",
+				Query:                 searchQ,
+				Label:                 func() string { return "筛选列表" },
+				PreserveQueryOnEscape: true,
+			})
+		})
+	}, 480, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	for _, name := range []string{"API 密钥", "服务地址"} {
+		if err := tt.Focus(name); err != nil {
+			t.Fatalf("聚焦 %q 失败：%v", name, err)
+		}
+		tt.Frame()
+		active, noIME := tt.TextInputActive()
+		if !active || !noIME {
+			t.Fatalf("%q 聚焦后应禁用输入法组合：active=%v noInputMethod=%v", name, active, noIME)
+		}
+	}
+
+	if err := tt.Focus("筛选列表"); err != nil {
+		t.Fatalf("聚焦 ExpandingSearch 失败：%v", err)
+	}
+	tt.Frame()
+	if !tt.Focused("筛选列表") {
+		t.Fatal("聚焦后 ExpandingSearch 输入框应处于聚焦态")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.Focused("筛选列表") {
+		t.Fatal("PreserveQueryOnEscape 按 Esc 后应经 Context.Blur() 真正失焦")
+	}
+	if searchQ.Peek() != "hello" {
+		t.Fatalf("PreserveQueryOnEscape 按 Esc 后应保留查询词，got=%q", searchQ.Peek())
+	}
+	assertNoReactiveIssues(t, tt)
+}

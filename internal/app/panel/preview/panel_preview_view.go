@@ -39,6 +39,7 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
 		ed.LineBackgrounds = nil
+		ed.GutterMarks = nil
 		return
 	}
 	lineIdx := st.RevealLine - 1
@@ -46,7 +47,18 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
 		ed.LineBackgrounds = nil
+		ed.GutterMarks = nil
 		return
+	}
+	revealLine := st.RevealLine
+	revealMark := func(a float32) []editor.GutterMark {
+		markAlpha := min(float32(1), max(float32(0.28), a/previewRevealMaxAlpha))
+		return []editor.GutterMark{{
+			Line:    lineIdx,
+			Color:   pal.Peek().Accent.Alpha(markAlpha),
+			Icon:    editor.GutterInfo,
+			Tooltip: fmt.Sprintf("L%d", revealLine),
+		}}
 	}
 	cur := ui.Current()
 	now := cur.Now()
@@ -71,9 +83,11 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
 		ed.LineBackgrounds = nil
+		ed.GutterMarks = nil
 		return
 	}
 	ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(alpha)}}
+	ed.GutterMarks = revealMark(alpha)
 
 	// 通过定时器异步推进淡出并 Refresh，同时同步所有并发副窗格克隆实例，不在渲染体内写内部信号。
 	var cancel func()
@@ -95,11 +109,13 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 				st.RevealLine = 0
 				st.RevealAt = time.Time{}
 				ed.LineBackgrounds = nil
+				ed.GutterMarks = nil
 				ed.Refresh()
 				kit.SyncEditorClones(ed)
 				return
 			}
 			ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(a2)}}
+			ed.GutterMarks = revealMark(a2)
 			ed.Refresh()
 			kit.SyncEditorClones(ed)
 			step(nextWait)

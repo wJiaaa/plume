@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/protocol"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
@@ -43,10 +44,10 @@ var (
 // RegisterProtocol 在主窗口创建前经 sync.Once 注册 plume-plugin-ui 自定义内存协议。
 func RegisterProtocol() {
 	protoOnce.Do(func() {
-		if mygo.Protocol.IsHandled(PluginUIScheme) {
+		if protocol.IsHandled(PluginUIScheme) {
 			return
 		}
-		_ = mygo.Protocol.Handle(PluginUIScheme, PluginUIHTTPHandler()) // 进程级协议重复注册属幂等无害场景
+		_ = protocol.Handle(PluginUIScheme, PluginUIHTTPHandler()) // 进程级协议重复注册属幂等无害场景
 	})
 }
 

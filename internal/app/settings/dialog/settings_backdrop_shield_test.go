@@ -14,25 +14,14 @@ import (
 	"plume/internal/infra/locales"
 )
 
-const settingsAccessActionPress uint8 = 1 << 0
-
 func assertDialogRoleHasNoActionPress(t *testing.T, tt *ui.Tester, label string) ui.AccessInfo {
 	t.Helper()
 	info, ok := tt.AccessByRole(ui.RoleDialog, label)
 	if !ok {
 		t.Fatalf("未找到 RoleDialog(%q)，all=%+v", label, tt.AccessAll())
 	}
-	found := false
-	for _, n := range tt.Access().Nodes {
-		if n.Role == ui.RoleDialog && n.Label == label {
-			found = true
-			if uint8(n.Actions)&settingsAccessActionPress != 0 {
-				t.Fatalf("RoleDialog(%q) 不应暴露 ActionPress，actions=%b", label, n.Actions)
-			}
-		}
-	}
-	if !found {
-		t.Fatalf("Access 树中未找到 RoleDialog(%q)", label)
+	if info.Focusable {
+		t.Fatalf("RoleDialog(%q) 不应可聚焦（避免像按钮被读屏播报）", label)
 	}
 	return info
 }
@@ -110,18 +99,13 @@ func TestSettingsDialogAndNestedAddProviderBackdropShield(t *testing.T) {
 
 	addInfo := assertDialogRoleHasNoActionPress(t, h.tester, m.ProviderAddTitle())
 
-	// 校验对照按钮（取消）确实暴露 ActionPress，避免无障碍断言假阳性。
-	cancelFound := false
-	for _, n := range h.tester.Access().Nodes {
-		if n.Role == ui.RoleButton && n.Label == m.CommonCancel() {
-			cancelFound = true
-			if uint8(n.Actions)&settingsAccessActionPress == 0 {
-				t.Fatalf("二级弹窗取消按钮应暴露 ActionPress，actions=%b", n.Actions)
-			}
-		}
-	}
-	if !cancelFound {
+	// 校验对照按钮（取消）以可交互 RoleButton 暴露，避免无障碍断言假阳性。
+	cancelInfo, okCancel := h.tester.AccessByRole(ui.RoleButton, m.CommonCancel())
+	if !okCancel {
 		t.Fatalf("未找到二级弹窗取消按钮 %q", m.CommonCancel())
+	}
+	if !cancelInfo.Focusable || cancelInfo.Disabled {
+		t.Fatalf("二级弹窗取消按钮应可聚焦且未禁用：focusable=%v disabled=%v", cancelInfo.Focusable, cancelInfo.Disabled)
 	}
 
 	// 6. 点击二级弹窗标题、表单标签空白与底部按钮栏左侧空白（含深浅主题切换后）：均不关闭任一弹窗。

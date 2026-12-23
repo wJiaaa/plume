@@ -29,7 +29,7 @@ var byName = map[string]*ui.SVG{
 	"clipboard-paste": ClipboardPaste, "paintbrush": Paintbrush, "trash": Trash2, "trash-2": Trash2,
 	"eraser": Eraser, "refresh": RefreshCw, "refresh-cw": RefreshCw, "rotate-cw": RotateCw,
 	"rotate-ccw": RotateCcw, "undo": Undo, "redo": Redo2, "forward": Forward, "delete": Delete,
-	"download": Download, "upload": CloudUpload, "cloud-upload": CloudUpload, "cloud-download": CloudDownload,
+	"download": Download, "share": Share, "upload": CloudUpload, "cloud-upload": CloudUpload, "cloud-download": CloudDownload,
 	"paperclip": Paperclip, "pin": Pin, "pin-off": PinOff, "archive": Archive, "archive-restore": ArchiveRestore,
 	"star": Star, "star-filled": StarFilled, "more-horizontal": MoreHorizontal,
 	"ellipsis": MoreHorizontal, "more-vertical": MoreVertical, "ellipsis-vertical": MoreVertical,

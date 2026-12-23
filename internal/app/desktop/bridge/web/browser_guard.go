@@ -242,7 +242,7 @@ func buildPopupWindowOptions(req mygo.WindowOpenRequest, parent *mygo.Window, se
 	w, h := max(req.Width, 360), max(req.Height, 260)
 	return &mygo.WindowOptions{
 		Title: target.DisplayLabel, Width: w, Height: h, Parent: parent,
-		Page: mygo.PageOptions{Session: sess, Untrusted: true, DevTools: mygo.DevToolsEnabled},
+		Page: mygo.PageOptions{Session: sess, Untrusted: true, DevTools: mygo.DevToolsEnabled, HighRefreshRate: true},
 	}
 }
 

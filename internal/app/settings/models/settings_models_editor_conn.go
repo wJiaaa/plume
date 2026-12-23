@@ -126,14 +126,15 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
 		kit.BuildProviderFieldRow("Base URL", "", func() {
 			box, in := form.TextField(form.TextFieldSpec{
-				BoxKey:      "provider-url-box-" + providerID,
-				InputKey:    "provider-url-input-" + providerID,
-				Value:       urlSig,
-				Label:       func() string { return "Base URL" },
-				Placeholder: func() string { return "https://api.example.com/v1" },
-				Height:      theme.HeightForm,
-				FontSize:    theme.FontControl,
-				Ref:         &st.UrlH,
+				BoxKey:        "provider-url-box-" + providerID,
+				InputKey:      "provider-url-input-" + providerID,
+				Value:         urlSig,
+				Label:         func() string { return "Base URL" },
+				Placeholder:   func() string { return "https://api.example.com/v1" },
+				Height:        theme.HeightForm,
+				FontSize:      theme.FontControl,
+				NoInputMethod: true,
+				Ref:           &st.UrlH,
 				OnChange: func(v string) {
 					st.DraftBaseURL = v
 					next := strings.TrimSpace(v)

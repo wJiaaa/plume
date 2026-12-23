@@ -14,32 +14,33 @@ import (
 
 // TextFieldSpec 描述标准单行文本输入框的外观、状态与交互回调。
 type TextFieldSpec struct {
-	BoxKey      string
-	InputKey    string
-	ClearKey    string
-	Value       *ui.Signal[string]
-	Label       func() string // 可选无障碍标签读取器（nil 时回退 Placeholder）
-	Placeholder func() string // 可选占位文案读取器（nil 视为空串）
-	ClearLabel  func() string // 可选清除按钮标签读取器（nil 或空串默认 "Clear"）
-	PrefixIcon  *ui.SVG
-	Height      float32 // 0 时默认 HeightDefault(30)；常用 28 / 30 / 32 / 34
-	FontSize    float32
-	PadX        float32
-	Radius      float32
-	BorderWidth float32 // 0 时默认 1px
-	CardBg      bool    // true 时使用 Card 底色（工具栏/搜索）；false 使用 Input 底色（表单/弹窗）
-	FocusAccent bool    // true 时聚焦态使用主题强调色边框（如胶囊 Omnibox 搜索框）
-	Invalid     bool
-	Clearable   bool
-	Password    bool
-	AutoFocus   bool
-	Disabled    bool
-	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
-	OnChange    func(string)
-	OnSubmit    func()
-	OnTextKey   func(ui.TextKey) bool
-	OnClear     func()
-	MaxLength   int // 可选：最多能输入多少字（按 UTF-16 计，同 HTML maxlength），0 不限
+	BoxKey        string
+	InputKey      string
+	ClearKey      string
+	Value         *ui.Signal[string]
+	Label         func() string // 可选无障碍标签读取器（nil 时回退 Placeholder）
+	Placeholder   func() string // 可选占位文案读取器（nil 视为空串）
+	ClearLabel    func() string // 可选清除按钮标签读取器（nil 或空串默认 "Clear"）
+	PrefixIcon    *ui.SVG
+	Height        float32 // 0 时默认 HeightDefault(30)；常用 28 / 30 / 32 / 34
+	FontSize      float32
+	PadX          float32
+	Radius        float32
+	BorderWidth   float32 // 0 时默认 1px
+	CardBg        bool    // true 时使用 Card 底色（工具栏/搜索）；false 使用 Input 底色（表单/弹窗）
+	FocusAccent   bool    // true 时聚焦态使用主题强调色边框（如胶囊 Omnibox 搜索框）
+	Invalid       bool
+	Clearable     bool
+	Password      bool
+	NoInputMethod bool // 为 true 时禁用系统输入法组合（适用于密码、API Key、URL 与快捷键等非自然语言输入）
+	AutoFocus     bool
+	Disabled      bool
+	Ref           *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
+	OnChange      func(string)
+	OnSubmit      func()
+	OnTextKey     func(ui.TextKey) bool
+	OnClear       func()
+	MaxLength     int // 可选：最多能输入多少字（按 UTF-16 计，同 HTML maxlength），0 不限
 }
 
 // TextField 渲染统一视觉与交互契约的单行输入框，返回外框容器与内部输入元素。
@@ -129,6 +130,9 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 		}
 		if spec.Password {
 			ti.Password(true)
+		}
+		if spec.Password || spec.NoInputMethod {
+			ti.InputMethod(false)
 		}
 		if spec.OnSubmit != nil {
 			ti.OnSubmit(spec.OnSubmit)

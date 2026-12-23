@@ -269,9 +269,7 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 	// 初始 URL 留空，拿到 *mygo.Page 完成五元组绑定、同源导航守卫与加载监听后再 LoadURL，杜绝竞态。
 	wv, err := factory(mygo.WebViewOptions{
 		Page: mygo.PageOptions{
-			Session:   mygo.NewEphemeralSession(),
-			Untrusted: true,
-			DevTools:  mygo.DevToolsDisabled,
+			Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true,
 		},
 	})
 	if err != nil || wv == nil {
@@ -292,6 +290,7 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 		}
 		pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 		pg.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+		pg.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
 		wantPrefix := PreviewScheme + "://" + strings.ToLower(strings.TrimSpace(req.Binding.ResourceID)) + "/"
 		pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
 			if e != nil && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.URL)), wantPrefix) {
@@ -322,7 +321,7 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 	return handle, nil
 }
 
-// buildBrowserPageOptions 构造内置浏览器主标签 WebView 的安全页面配置：持久化独立分区 + Untrusted:true + 全帧预载。
+// buildBrowserPageOptions 构造内置浏览器主标签 WebView 的安全页面配置：持久化独立分区 + Untrusted:true + 全帧预载 + 高刷。
 func buildBrowserPageOptions(sess *mygo.Session) mygo.PageOptions {
 	return mygo.PageOptions{
 		Session:          sess,
@@ -331,6 +330,7 @@ func buildBrowserPageOptions(sess *mygo.Session) mygo.PageOptions {
 		PreloadScript:    BrowserPreloadScript(),
 		PreloadAllFrames: true,
 		SwipeNavigation:  true,
+		HighRefreshRate:  true,
 	}
 }
 

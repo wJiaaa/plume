@@ -1186,6 +1186,16 @@
   },
   "lightboxSaveAsLabel": "另存为",
   "lightboxSaveAsTooltip": "保存图片到本地",
+  "lightboxShareLabel": "分享图片",
+  "lightboxShareTooltip": "通过系统分享面板发送图片",
+  "lightboxShareFailedToast": "分享图片失败：{reason}",
+  "@lightboxShareFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "lightboxReadSourceFailedToast": "读取原图失败：{reason}",
   "@lightboxReadSourceFailedToast": {
     "placeholders": {

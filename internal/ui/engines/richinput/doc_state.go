@@ -209,6 +209,7 @@ func (s *State) ReplaceMarkdownWithChips(md string, value *string, chips []Inlin
 	parsed := s.parseMarkdownWithChips(md, chips, s.lastAvailW, s.lastFontSize, s.lastLineHeight)
 	end := parsed.Len()
 	doc.Edit(func(e *richtext.Edit) {
+		e.Name("Replace Draft")
 		e.Replace(0, e.Text().Len(), parsed)
 		// richtext.Text.Replace 在空替换时会保留旧段样式；
 		// 在同一步撤销内逐段回写目标样式（含代码块语言 CodeInfo），保证替换与撤销均无损。
@@ -247,6 +248,7 @@ func (s *State) InsertMarkdownWithChipsAtCaret(md string, chips []InlineChip, av
 	replaceAll := start == 0 && end == t.Len()
 	nextCaret := start + parsed.Len()
 	doc.Edit(func(e *richtext.Edit) {
+		e.Name("Insert Content")
 		e.Replace(start, end, parsed)
 		if replaceAll {
 			for pStart, para := range parsed.Paragraphs() {
@@ -294,6 +296,7 @@ func (s *State) ReplacePlainRange(startRune, endRune int, replacement string, cu
 	endRune = max(startRune, min(endRune, n))
 	if startRune != endRune || replacement != "" {
 		doc.Edit(func(e *richtext.Edit) {
+			e.Name("Autocomplete")
 			e.ReplaceString(startRune, endRune, replacement, richtext.Attributes{})
 			e.Select(cursorRune, cursorRune)
 		})
@@ -382,6 +385,7 @@ func handleShiftEnter(doc *richtext.Document) bool {
 			return false
 		}
 		doc.Edit(func(e *richtext.Edit) {
+			e.Name("Code Block")
 			e.ReplaceString(ps, pe, "", richtext.Attributes{})
 			e.FormatParagraphs(ps, ps, func(s *richtext.ParagraphStyle) {
 				s.CodeBlock = false
@@ -396,6 +400,7 @@ func handleShiftEnter(doc *richtext.Document) bool {
 		if lang, ok := strings.CutPrefix(line, "```"); ok && lang != "" &&
 			!strings.Contains(lang, "`") && strings.IndexFunc(lang, unicode.IsSpace) < 0 {
 			doc.Edit(func(e *richtext.Edit) {
+				e.Name("Code Block")
 				e.ReplaceString(ps, pe, "", richtext.Attributes{})
 				e.FormatParagraphs(ps, ps, func(s *richtext.ParagraphStyle) {
 					*s = richtext.ParagraphStyle{

@@ -65,14 +65,14 @@ func (m *Manager) createIsolatedWebView(win *mygo.Window, desc SurfaceDescriptor
 	opts := mygo.WebViewOptions{
 		BackgroundColor:   surfaceBgColorForSlot(desc.Slot, bgColor, settingsBgColor),
 		ScrollToContainer: shouldScrollToContainer(desc.Slot),
-		Page:              mygo.PageOptions{Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled},
+		Page:              mygo.PageOptions{Session: mygo.NewEphemeralSession(), Untrusted: true, DevTools: mygo.DevToolsDisabled, HighRefreshRate: true},
 	}
 	if desc.NewWebView != nil {
 		wv := desc.NewWebView(opts)
 		if wv == nil {
 			return nil, ErrWebViewUnavailable
 		}
-		hardenWebViewPage(wv, desc.PluginID, m.reportError)
+		hardenWebViewPage(wv, desc.PluginID, m.reportError, m.cfg.OnTSXConsole)
 		return realWebViewHandle{wv: wv}, nil
 	}
 	if desc.Popout {
@@ -91,7 +91,7 @@ func (m *Manager) createIsolatedWebView(win *mygo.Window, desc SurfaceDescriptor
 	if err != nil || wv == nil {
 		return nil, err
 	}
-	hardenWebViewPage(wv, desc.PluginID, m.reportError)
+	hardenWebViewPage(wv, desc.PluginID, m.reportError, m.cfg.OnTSXConsole)
 	return realWebViewHandle{wv: wv}, nil
 }
 

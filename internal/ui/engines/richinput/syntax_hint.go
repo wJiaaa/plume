@@ -219,6 +219,7 @@ func ComposerTheme(p theme.Palette, fontSize float32, codeFont string, codeFontS
 		QuoteBar:            p.Line,
 		QuoteText:           p.InkMuted,
 		QuoteBarWidth:       2,
+		QuoteIndent:         1.0,
 		ParagraphSpacing:    0,
 	}
 }
@@ -261,6 +262,7 @@ func LiveComposerTheme(fontSize float32, codeFont string, codeFontSize float32) 
 		QuoteBar:            sp.Border,
 		QuoteText:           sp.TextMuted,
 		QuoteBarWidth:       2,
+		QuoteIndent:         1.0,
 		ParagraphSpacing:    0,
 	}
 }

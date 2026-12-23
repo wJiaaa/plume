@@ -409,9 +409,12 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 	}, 640, 480, ui.TesterOptions{ReduceMotion: false})
 	tt.Frame()
 
-	// 1. 跳行高亮应直接作用于活跃挂载的 st.Ed（零克隆隔离），并在停留期后平滑淡出并最终清零。
+	// 1. 跳行高亮应直接作用于活跃挂载的 st.Ed（零克隆隔离），同步挂载 GutterInfo 标记，并在停留期后平滑淡出清零。
 	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].First != 4 {
 		t.Fatalf("首帧应在活跃 st.Ed 上设置第 5 行（索引 4）高亮，got=%+v", st.Ed.LineBackgrounds)
+	}
+	if len(st.Ed.GutterMarks) != 1 || st.Ed.GutterMarks[0].Line != 4 || st.Ed.GutterMarks[0].Icon != editor.GutterInfo || st.Ed.GutterMarks[0].Tooltip != "L5" {
+		t.Fatalf("首帧应在活跃 st.Ed 行号槽设置 GutterInfo(L5) 标记，got=%+v", st.Ed.GutterMarks)
 	}
 	initAlpha := st.Ed.LineBackgrounds[0].Color.A
 	if initAlpha <= 0 {
@@ -422,10 +425,10 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].Color.A >= initAlpha {
 		t.Fatalf("淡出中途 st.Ed 高亮 alpha 应衰减：init=%v cur=%+v", initAlpha, st.Ed.LineBackgrounds)
 	}
-	// 推进超过总时长（1400+360ms）：高亮应彻底清除。
+	// 推进超过总时长（1400+360ms）：高亮与行号槽标记应彻底清除。
 	tt.Advance(300 * time.Millisecond)
-	if st.RevealLine != 0 || len(st.Ed.LineBackgrounds) != 0 {
-		t.Fatalf("淡出结束后应清空 RevealLine 与 LineBackgrounds：line=%d bgs=%+v", st.RevealLine, st.Ed.LineBackgrounds)
+	if st.RevealLine != 0 || len(st.Ed.LineBackgrounds) != 0 || len(st.Ed.GutterMarks) != 0 {
+		t.Fatalf("淡出结束后应清空 RevealLine、LineBackgrounds 与 GutterMarks：line=%d bgs=%+v marks=%+v", st.RevealLine, st.Ed.LineBackgrounds, st.Ed.GutterMarks)
 	}
 
 	// 2. jumpEditorToLine 跳行选区直接作用于活跃挂载的 st.Ed。

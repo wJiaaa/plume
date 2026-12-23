@@ -227,6 +227,9 @@ func TestStateReplaceMarkdownUndoAndStyles(t *testing.T) {
 	if gotLang := st.EnsureDoc().Text().ParagraphStyleAt(0).CodeInfo; gotLang != "go" {
 		t.Fatalf("ReplaceMarkdown should preserve code block CodeInfo, got %q", gotLang)
 	}
+	if gotName := st.EnsureDoc().UndoName(); gotName != "Replace Draft" {
+		t.Fatalf("ReplaceMarkdown should name undo step %q, got %q", "Replace Draft", gotName)
+	}
 
 	// 替换为空字符串应彻底清掉代码块样式，且支持撤销回代码块、再撤销回原标题。
 	st.ReplaceMarkdown("", &val)

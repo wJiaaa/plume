@@ -235,19 +235,70 @@ func isAllowedSurfaceNavigation(pluginID, rawURL string) bool {
 	return strings.EqualFold(u.Scheme, PluginUIScheme) && strings.EqualFold(u.Host, pid)
 }
 
-func hardenWebViewPage(wv *mygo.WebView, pluginID string, onError func(string, error)) {
+const maxWebViewConsoleLogBytes = 512
+
+func sanitizeWebViewConsoleText(msg mygo.ConsoleMessage) string {
+	raw := strings.TrimSpace(msg.Text)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(min(len(raw), maxWebViewConsoleLogBytes))
+	for _, r := range raw {
+		switch {
+		case r == '\r' || r == '\n' || r == '\t':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f:
+			continue
+		default:
+			if b.Len()+len(string(r)) > maxWebViewConsoleLogBytes {
+				return b.String() + "…"
+			}
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" {
+		return ""
+	}
+	if u := strings.TrimSpace(msg.URL); u != "" && msg.Line > 0 {
+		return fmt.Sprintf("%s (%s:%d)", out, u, msg.Line)
+	}
+	return out
+}
+
+func hardenWebViewPage(wv *mygo.WebView, pluginID string, onError func(string, error), onConsole func(string, string, string)) {
 	if wv == nil {
 		return
 	}
 	if pg := wv.Page(); pg != nil {
 		pg.SetPermissionHandler(func(mygo.PermissionRequest) bool { return false })
 		pg.SetWindowOpenHandler(func(mygo.WindowOpenRequest) *mygo.WindowOptions { return nil })
+		// 隔离插件 HTML 页面不得绕过宿主能力网关弹出裸系统文件选择框。
+		pg.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
 		// 显式锁定同源导航，既防止 Untrusted 页面跳转外站，也避免 MyGo 单布尔 programmatic 竞态误取消首屏加载。
 		pg.OnWillNavigate(func(e *mygo.NavigateEvent) {
 			if e != nil && !isAllowedSurfaceNavigation(pluginID, e.URL) {
 				e.PreventDefault()
 			}
 		})
+		if onConsole != nil || onError != nil {
+			pg.OnConsoleMessage(func(msg mygo.ConsoleMessage) {
+				text := sanitizeWebViewConsoleText(msg)
+				if text == "" {
+					return
+				}
+				if onConsole != nil {
+					lvl := string(msg.Level)
+					if lvl == "" {
+						lvl = string(mygo.ConsoleLog)
+					}
+					onConsole(pluginID, lvl, text)
+				} else if msg.Level == mygo.ConsoleError && onError != nil {
+					onError(pluginID, fmt.Errorf("webview console error: %s", text))
+				}
+			})
+		}
 		if onError != nil {
 			pg.OnDidFailLoad(func(loadErr *mygo.LoadError) {
 				if loadErr != nil {

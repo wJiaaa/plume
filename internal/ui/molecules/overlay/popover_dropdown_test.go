@@ -386,3 +386,58 @@ func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestPopoverSwallowOutsideBlocksUnderlyingClick(t *testing.T) {
+	open := ui.NewSignal(true)
+	reducedSig := ui.NewSignal(true)
+	underClicks := 0
+	var anchor ui.Element
+
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Accent: theme.AccentBlue, Contrast: 0.5, Reduced: reducedSig.Get()}
+		})
+		theme.Bind(res)
+		ui.Row().Style(s.Padding(20), s.Gap(40)).Children(func() {
+			ui.Button("锚点按钮").Ref(&anchor)
+			ui.Button("底层按钮").OnClick(func() { underClicks++ })
+		})
+		Popover(PopoverSpec{
+			Key:            "swallow-outside-pop",
+			Open:           open.Get,
+			Anchor:         anchor,
+			Placement:      PlacementBottom,
+			Align:          AlignStart,
+			Width:          180,
+			SwallowOutside: true,
+			NoExit:         true,
+			OnClose:        func() { open.Set(false) },
+			Body: func(ui.Element) {
+				ui.Text("吞没点击测试弹层")
+			},
+		})
+	}, 480, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	underRect, ok := tt.Find("底层按钮")
+	if !ok {
+		t.Fatal("未找到底层按钮")
+	}
+	// 第一次点击外部底层按钮：仅关闭弹层并吞掉点击，底层按钮不应触发。
+	tt.ClickAt(underRect.Center())
+	tt.Frame()
+	if open.Peek() {
+		t.Fatal("SwallowOutside 弹层点击外部后应关闭")
+	}
+	if underClicks != 0 {
+		t.Fatalf("SwallowOutside 应吞掉关闭弹层的那次外部点击，底层按钮被误触发 %d 次", underClicks)
+	}
+	// 弹层关闭后再次点击底层按钮，应正常触发。
+	tt.ClickAt(underRect.Center())
+	tt.Frame()
+	if underClicks != 1 {
+		t.Fatalf("弹层关闭后点击底层按钮应正常触发，got=%d", underClicks)
+	}
+	assertNoReactiveIssues(t, tt)
+}

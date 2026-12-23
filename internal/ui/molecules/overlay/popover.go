@@ -79,6 +79,7 @@ type PopoverSpec struct {
 	Body            func(card ui.Element)
 	Footer          func()
 	NoExit          bool // 兼容字段：为 true 时关闭当帧立刻卸载（0ms 退场）
+	SwallowOutside  bool // 为 true 时点击浮层外部仅关闭本浮层并吞掉该点击，避免误触底层按钮或误关父级模态弹窗
 	HandleEscape    bool
 	CustomChrome    bool // 为 true 时跳过默认浮层描边与阴影，由 OnCard 声明定制极简外框，避免双重响应式绑定
 	OnClose         func()
@@ -146,6 +147,7 @@ func renderPopover(spec PopoverSpec) {
 		role = ui.RoleMenu
 	}
 	place := popoverPlacement(spec.Placement, spec.Align, gap)
+	place.SwallowOutside = spec.SwallowOutside
 	readAnchorRect := func() ui.Rect {
 		if spec.FromPoint {
 			return ui.Rect{X: spec.Point.X, Y: spec.Point.Y}
@@ -191,7 +193,36 @@ func renderPopover(spec PopoverSpec) {
 		enterSide = ui.SideBottom
 	}
 
-	ui.AttachTo(target, place, func(panel ui.Element) {
+	closed := false
+	closeOnce := func() {
+		if !closed && spec.OnClose != nil {
+			closed = true
+			spec.OnClose()
+		}
+	}
+	useSwallowPopover := spec.SwallowOutside && spec.OnClose != nil
+	mountLayer := func(build func(panel ui.Element)) {
+		if !useSwallowPopover {
+			ui.AttachTo(target, place, build)
+			return
+		}
+		// 因为 Placement.SwallowOutside 仅在带 layerOutside 标志的 ui.PopoverBase 图层生效，
+		// 所以开启 SwallowOutside 时改由 PopoverBase 承载外侧点击吞没与关闭通知。
+		localOpen := ui.NewSignal(true)
+		firstOpen := true
+		ui.Watch(localOpen.Get, func(curOpen, _ bool) {
+			if firstOpen {
+				firstOpen = false
+				return
+			}
+			if !curOpen {
+				closeOnce()
+			}
+		})
+		ui.PopoverBase(target, localOpen, build, place)
+	}
+
+	mountLayer(func(panel ui.Element) {
 		// 三层零位移零 ClipMask 分离结构：
 		// 1) panel（l.root，parent==0，透明无 Radius/Clip）：独占 Enter 入场（150ms SatinOpen 淡入 + 锚点原位微展），
 		//    确保 MyGo enters(panel)==true 100% 生效并自动享受 attachedOrigin 精确对齐与翻边自适应；
@@ -331,14 +362,7 @@ func renderPopover(spec PopoverSpec) {
 			} else {
 				card.Label("")
 			}
-			if spec.OnClose != nil {
-				closed := false
-				closeOnce := func() {
-					if !closed {
-						closed = true
-						spec.OnClose()
-					}
-				}
+			if spec.OnClose != nil && !useSwallowPopover {
 				card.OnPressOutside(closeOnce)
 				if !spec.HandleEscape {
 					card.OverlayShortcut(0, ui.KeyEscape, closeOnce)

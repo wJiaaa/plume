@@ -422,6 +422,9 @@ func renderSingleLineInput(
 		if masked {
 			ti.Password(true)
 		}
+		if secret {
+			ti.InputMethod(false)
+		}
 		ti.OnChange(onChange)
 		ti.OnTextKey(func(k ui.TextKey) bool {
 			if k.Key == ui.KeyEnter && onCommit != nil {

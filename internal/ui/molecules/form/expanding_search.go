@@ -472,6 +472,9 @@ func ExpandingSearch(spec ExpandingSearchSpec) ui.Element {
 								if focusSig.Peek() == focusTag {
 									focusSig.Set("")
 								}
+								if ctx != nil {
+									ctx.Blur()
+								}
 								return true
 							}
 							clearAndCollapse()

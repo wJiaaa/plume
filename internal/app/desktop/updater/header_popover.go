@@ -58,16 +58,17 @@ func (a *view) buildHeaderUpdatePopover() {
 	})
 
 	spec := overlay.PopoverSpec{
-		Key:         "header-update-popover",
-		Anchor:      a.app.HostRuntime.Upd.HeaderBtnHandle,
-		Placement:   overlay.PlacementBottom,
-		Align:       overlay.AlignEnd,
-		Width:       headerUpdatePopoverWidth,
-		Surface:     overlay.SurfacePanel,
-		ClosePolicy: overlay.KeepOpen,
-		Role:        ui.RoleDialog,
-		Label:       func() string { return msgsFn().UpdaterDialogTitle() },
-		OnClose:     a.closeHeaderUpdatePopover,
+		Key:            "header-update-popover",
+		Anchor:         a.app.HostRuntime.Upd.HeaderBtnHandle,
+		Placement:      overlay.PlacementBottom,
+		Align:          overlay.AlignEnd,
+		Width:          headerUpdatePopoverWidth,
+		Surface:        overlay.SurfacePanel,
+		ClosePolicy:    overlay.KeepOpen,
+		SwallowOutside: true,
+		Role:           ui.RoleDialog,
+		Label:          func() string { return msgsFn().UpdaterDialogTitle() },
+		OnClose:        a.closeHeaderUpdatePopover,
 	}
 	if !spec.Anchor.Valid() {
 		winW := c.Size().Peek().Width

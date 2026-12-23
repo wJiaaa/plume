@@ -161,7 +161,7 @@ func (s *Service) CaptureInteractive(ctx context.Context, pluginID string, req c
 	capCtx, capCancel := context.WithTimeout(ctx, 15*time.Second)
 	captureFn := s.cfg.CaptureScreenFn
 	if captureFn == nil {
-		captureFn = screencap.CaptureScreen
+		captureFn = captureScreenNative
 	}
 	res, err := captureFn(capCtx)
 	capCancel()
