@@ -2,6 +2,7 @@
 package shell
 
 import (
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -294,9 +295,18 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		if ls.winH > 0 {
 			stageH = max(float32(1), ls.winH-ls.topInsetH-kit.CardInset-frameBorders)
 		}
-		titlePadLeft, panelTopLeftPad := 10+(1-inlineOpen)*(ls.collapsedPad-10), float32(10)
+		titlePadLeft, panelTopLeftPad := float32(10), float32(10)
+		// 因为侧栏宽 curSidebarW 已吸附到整像素，若直接叠加未取整左边距会产生 1px 颤动，
+		// 所以先用同一进度算出标题绝对 X 并取整，再减去已取整起点得到左边距。
+		titleAbsX := float32(math.Round(float64(ls.sidebarW*inlineOpen + 10 + (1-inlineOpen)*(ls.collapsedPad-10))))
+		if inlineOpen < 1 {
+			titlePadLeft = max(float32(0), titleAbsX-curSidebarW)
+		} else {
+			titleAbsX = curSidebarW + 10
+		}
 		if maxP > 0 {
-			panelTopLeftPad = max(float32(10), titlePadLeft-geom.TopRowRemainingW)
+			panelAbsX := curSidebarW + geom.TopRowRemainingW
+			panelTopLeftPad = max(float32(10), float32(math.Round(float64(titleAbsX-panelAbsX))))
 		}
 		return shellFrameGeom{
 			openProgress: openP, inlineOpen: inlineOpen, leftInset: leftInset, curSidebarW: curSidebarW,
