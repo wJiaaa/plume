@@ -261,6 +261,12 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 			key, _ := args["key"].(string)
 			status, _ := details["status"].(string)
 			return "查看工单", key, status, []ToolLineExpandField{{Label: "状态", Value: status, Kind: "badge"}}, true
+		case "image_generate":
+			prompt, _ := args["prompt"].(string)
+			if strings.HasPrefix(lang, "en") {
+				return "Generate image", prompt, "", nil, true
+			}
+			return "生成图片", prompt, "", nil, true
 		case "vendor.jira/empty_verb":
 			return "", "ignored", "", nil, true
 		default:
@@ -283,6 +289,23 @@ func TestSetToolLineEvaluatorPriorityAndFallback(t *testing.T) {
 	}
 	if fields := EvalToolExpandFields(m, entry); len(fields) != 1 || fields[0].Label != "状态" || fields[0].Value != "open" {
 		t.Fatalf("EvalToolExpandFields 应返回插件声明的展开字段，got=%+v", fields)
+	}
+
+	imgEntry := &state.ToolCallEntry{
+		Name:  "image_generate",
+		Input: json.RawMessage("{\"prompt\":\"赛博朋克雨夜街角\\n霓虹灯倒映积水，暖色调电影感光影与远景高塔细节丰富，镜头轻微景深虚化营造静谧氛围感十足画面，远处悬浮列车穿过薄雾灯海与玻璃幕墙高楼天际线\"}"),
+	}
+	imgRunningZH := FormatToolCallLabelFor(m, imgEntry, true, "")
+	if imgRunningZH.Verb != "正在生成图片" || strings.Contains(imgRunningZH.Subject, "\n") || !strings.HasSuffix(imgRunningZH.Subject, "…") {
+		t.Fatalf("运行态 tool_line 应包装为「正在生成图片」并折叠截断多行 prompt，got=%+v", imgRunningZH)
+	}
+	imgRunningEN := FormatToolCallLabelFor(locales.In("en"), imgEntry, true, "")
+	if imgRunningEN.Verb != "Generate image…" {
+		t.Fatalf("英文运行态 tool_line 应包装为 Generate image…，got=%+v", imgRunningEN)
+	}
+	imgWaitingZH := awaitingApprovalLabel(m, imgEntry, "")
+	if imgWaitingZH.Verb != "等你批准：生成图片" {
+		t.Fatalf("待批准态应保持基础动词而非进行态，got=%+v", imgWaitingZH)
 	}
 
 	emptyVerb := FormatToolCallLabelFor(m, &state.ToolCallEntry{

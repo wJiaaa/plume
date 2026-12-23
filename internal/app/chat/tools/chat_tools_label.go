@@ -187,19 +187,57 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 		}
 		if evalPtr := toolLineEval.Load(); evalPtr != nil && *evalPtr != nil {
 			if verb, subject, note, _, ok := (*evalPtr)(tc.Name, lang, decodeToolJSONMap(args.Effective), decodeToolJSONMap(tc.Details)); ok && verb != "" {
-				return ToolCallLabel{Verb: verb, Subject: subject, Note: note}
+				if running {
+					verb = formatRunningGenericVerb(m, lang, verb)
+				}
+				return ToolCallLabel{
+					Verb:    verb,
+					Subject: sanitizeToolLineInline(subject, 60),
+					Note:    sanitizeToolLineInline(note, 60),
+				}
 			}
 		}
 		verb := toolDisplayNameFor(m, tc.Name)
 		if running {
-			if strings.HasPrefix(lang, "zh") && len(verb) > 0 && verb[0] < 0x80 {
-				verb = m.ToolVerbRunningGeneric(" " + verb)
-			} else {
-				verb = m.ToolVerbRunningGeneric(verb)
-			}
+			verb = formatRunningGenericVerb(m, lang, verb)
 		}
 		return ToolCallLabel{Verb: verb, Subject: SummarizeToolInput(tc.Name, args.Effective)}
 	}
+}
+
+func formatRunningGenericVerb(m locales.Messages, lang, verb string) string {
+	if strings.HasPrefix(lang, "zh") {
+		if strings.HasPrefix(verb, "正在") {
+			return verb
+		}
+		if len(verb) > 0 && verb[0] < 0x80 {
+			return m.ToolVerbRunningGeneric(" " + verb)
+		}
+		return m.ToolVerbRunningGeneric(verb)
+	}
+	if strings.HasSuffix(verb, "…") || strings.HasSuffix(verb, "...") {
+		return verb
+	}
+	return m.ToolVerbRunningGeneric(verb)
+}
+
+// sanitizeToolLineInline 将插件 ToolLineRule 提取的多行参数（如生图长 prompt）折叠为单行并限制长度，
+// 防止换行符进入 RunningRow 或折叠工具组单行标题导致排版破损。
+func sanitizeToolLineInline(raw string, maxRunes int) string {
+	if raw == "" {
+		return ""
+	}
+	fields := strings.Fields(raw)
+	if len(fields) == 0 {
+		return ""
+	}
+	clean := strings.Join(fields, " ")
+	if maxRunes > 0 {
+		if runes := []rune(clean); len(runes) > maxRunes {
+			return string(runes[:maxRunes]) + "…"
+		}
+	}
+	return clean
 }
 
 // awaitingApprovalLabel 是等用户批准时的工具行：动作照跑完时的说法写，前面加「等你批准：」。这时工具还没开始跑，

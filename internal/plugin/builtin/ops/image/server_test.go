@@ -67,8 +67,8 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 		t.Fatalf("image_generate inputSchema invalid: %v", err)
 	}
 
-	if len(m.UISlots) != 1 {
-		t.Fatalf("expected exactly 1 UISlot (image-card), got %+v", m.UISlots)
+	if len(m.UISlots) != 2 {
+		t.Fatalf("expected 2 UISlots (image-card + image-tool-line), got %+v", m.UISlots)
 	}
 	cardSlot := m.UISlots[0]
 	if cardSlot.Kind != pluginapi.UISlotToolCard ||
@@ -79,6 +79,30 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 		cardSlot.Tools[0] != ToolName ||
 		cardSlot.Locales[pluginapi.LocaleEn].Title != "Image Generation" {
 		t.Fatalf("unexpected image-card slot: %+v", cardSlot)
+	}
+	lineSlot := m.UISlots[1]
+	if lineSlot.Kind != pluginapi.UISlotToolLine ||
+		lineSlot.ID != toolLineSlotID ||
+		lineSlot.Entry != "" ||
+		len(lineSlot.Tools) != 1 ||
+		lineSlot.Tools[0] != ToolName ||
+		lineSlot.Locales[pluginapi.LocaleEn].Title != "Generate image" {
+		t.Fatalf("unexpected image-tool-line slot: %+v", lineSlot)
+	}
+	var lineRule struct {
+		Tool       string            `json:"tool"`
+		Verb       string            `json:"verb"`
+		VerbByLang map[string]string `json:"verbByLang"`
+		TargetExpr string            `json:"targetExpr"`
+	}
+	if err := json.Unmarshal(lineSlot.ToolLine, &lineRule); err != nil {
+		t.Fatalf("decode image-tool-line rule: %v", err)
+	}
+	if lineRule.Tool != ToolName ||
+		lineRule.Verb != "Generate image" ||
+		lineRule.VerbByLang["zh"] != "生成图片" ||
+		lineRule.TargetExpr != "args.prompt" {
+		t.Fatalf("unexpected image-tool-line rule: %+v", lineRule)
 	}
 
 	// 注入外部非保留身份与二进制产物后必须完整通过外部清单严格校验（可零源码改动仓库外独立发行）。

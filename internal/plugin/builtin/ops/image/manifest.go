@@ -14,7 +14,17 @@ const (
 	defaultPluginVersion = "1.0.0"
 	pluginSlotOrder      = 40
 	toolCardSlotID       = "image-card"
+	toolLineSlotID       = "image-tool-line"
 )
+
+var imageGenerateToolLineJSON = json.RawMessage(`{
+	"tool": "image_generate",
+	"verb": "Generate image",
+	"verbByLang": {
+		"zh": "生成图片"
+	},
+	"targetExpr": "args.prompt"
+}`)
 
 var imageGenerateInputSchema = json.RawMessage(`{
 	"type": "object",
@@ -189,6 +199,16 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				},
 				Tools: []string{ToolName},
 				Order: pluginSlotOrder,
+			},
+			{
+				Kind:  pluginapi.UISlotToolLine,
+				ID:    toolLineSlotID,
+				Title: "生成图片",
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Generate image"},
+				},
+				Tools:    []string{ToolName},
+				ToolLine: append(json.RawMessage(nil), imageGenerateToolLineJSON...),
 			},
 		},
 	}
