@@ -24,16 +24,17 @@ const (
 var botsWorkspaces = map[string]*botsWorkspace{}
 
 type workspaceSnapshot struct {
-	Selected          string
-	Tab               int
-	Seen              map[string]int64
-	Drafts            map[string]string
-	Bots              []botRecord
-	Groups            []groupRecord
-	Loaded            bool
-	GroupsLoaded      bool
-	SelectedGroupMsgs []groupMessage
-	SelectedLoaded    bool
+	Selected              string
+	Tab                   int
+	Seen                  map[string]int64
+	Drafts                map[string]string
+	Bots                  []botRecord
+	Groups                []groupRecord
+	Loaded                bool
+	GroupsLoaded          bool
+	SelectedGroupMsgs     []groupMessage
+	SelectedGroupMsgEpoch int64
+	SelectedLoaded        bool
 }
 
 type mountedView struct {
@@ -115,6 +116,7 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 	if snap.Selected != "" && snap.SelectedLoaded {
 		c := ws.conv(snap.Selected)
 		c.msgs = slices.Clone(snap.SelectedGroupMsgs)
+		c.msgEpoch = snap.SelectedGroupMsgEpoch
 		c.loaded = true
 	}
 	return ws
@@ -212,9 +214,8 @@ func (ws *botsWorkspace) saveSnapshot() {
 		GroupsLoaded: ws.groupsLoaded,
 	}
 	if c := ws.convs[snap.Selected]; c != nil && c.loaded {
-		const maxCachedGroupMsgs = 80
-		start := max(0, len(c.msgs)-maxCachedGroupMsgs)
-		snap.SelectedGroupMsgs = slices.Clone(c.msgs[start:])
+		snap.SelectedGroupMsgs = slices.Clone(c.msgs)
+		snap.SelectedGroupMsgEpoch = c.msgEpoch
 		snap.SelectedLoaded = true
 	}
 	for id, text := range ws.drafts {
