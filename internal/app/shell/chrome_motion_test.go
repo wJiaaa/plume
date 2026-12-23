@@ -483,3 +483,116 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 		t.Fatalf("进度 0.35 交接点两份更新按钮都应为 0: left=%.3f corner=%.3f", leftPillFade(0.35), cornerPillFade(0.35))
 	}
 }
+
+func findUnclippedTextInArea(tt *ui.Tester, text string, minY, maxY float32) (ui.Rect, bool) {
+	for _, in := range tt.AccessAll() {
+		if in.Name == text && in.UnclippedBounds.W > 0.5 && in.UnclippedBounds.H > 0.5 &&
+			in.UnclippedBounds.Y >= minY && in.UnclippedBounds.Y < maxY {
+			return in.UnclippedBounds, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
+func cropTopRegion(img image.Image, h int) image.Image {
+	b := img.Bounds()
+	rect := image.Rect(b.Min.X, b.Min.Y, b.Max.X, min(b.Max.Y, b.Min.Y+h))
+	out := image.NewRGBA(image.Rect(0, 0, rect.Dx(), rect.Dy()))
+	draw.Draw(out, out.Bounds(), img, rect.Min, draw.Src)
+	return out
+}
+
+func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
+	m := locales.In("zh-Hans")
+	h := newHarness(t)
+	h.app.platformOS = "darwin"
+	h.app.Prefs.ReduceMotion = "off"
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
+	h.tester.Resize(1240, 760)
+	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	h.settle()
+
+	_, _, groupAName, _, _, _ := seedBotsTwoGroups(t, h)
+	h.app.actions.OpenRailPage(botsPageSurface)
+	h.app.SidebarOpen = true
+	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+	h.applyUntil("群 A 出现", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText(groupAName)
+	})
+	if err := h.tester.Click(groupAName); err != nil {
+		t.Fatal(err)
+	}
+	h.applyUntil("群 A 就绪", func() bool {
+		h.tester.Frame()
+		_, okGear := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+		_, okToggle := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+		return okGear && okToggle && h.tester.HasText(m.BotsGroupPlaceholder(groupAName))
+	})
+	h.setPanelOpen(true)
+	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel, kit.DomainLayout)
+	h.settle()
+
+	baseTopTitle, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight)
+	if !ok {
+		t.Fatal("基准帧找不到群聊顶行群名")
+	}
+	baseBodyTitle, ok := findUnclippedTextInArea(h.tester, groupAName, kit.MainToolbarHeight, 760)
+	if !ok {
+		t.Fatal("基准帧找不到群聊正文群名")
+	}
+	baseGearInfo, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+	if !ok {
+		t.Fatal("基准帧找不到群聊顶行齿轮")
+	}
+	baseGear := baseGearInfo.UnclippedBounds
+
+	assertFrozenRect := func(phase string, frame int, label string, got, base ui.Rect) {
+		if math.Abs(float64(got.X-base.X)) > 0.5 ||
+			math.Abs(float64(got.Y-base.Y)) > 0.5 ||
+			math.Abs(float64(got.W-base.W)) > 0.5 ||
+			math.Abs(float64(got.H-base.H)) > 0.5 {
+			t.Errorf("%s 第 %d 帧 %s 几何发生变化（未冻结）: base=%+v got=%+v", phase, frame, label, base, got)
+		}
+	}
+
+	run := func(phase string, target bool) {
+		var fsXs []float32
+		var shots []image.Image
+		rec := func(i int) {
+			if r, ok := findPanelMaxBtnBounds(h.tester, m); ok {
+				fsXs = append(fsXs, r.X)
+			}
+			if r, ok := findUnclippedTextInArea(h.tester, groupAName, 0, kit.MainToolbarHeight); ok {
+				assertFrozenRect(phase, i, "顶行群名", r, baseTopTitle)
+			}
+			if r, ok := findUnclippedTextInArea(h.tester, groupAName, kit.MainToolbarHeight, 760); ok {
+				assertFrozenRect(phase, i, "正文群名", r, baseBodyTitle)
+			}
+			if info, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig()); ok {
+				assertFrozenRect(phase, i, "顶行齿轮", info.UnclippedBounds, baseGear)
+			}
+			if i == 0 || i == 2 || i == 5 || i == 8 || i == 14 || i == 22 {
+				shots = append(shots, cropTopRegion(h.tester.Image(), 280))
+			}
+		}
+		rec(0)
+		panelframe.SetPanelMaximized(&h.app.panels.frame, target)
+		h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		for i := 1; i <= 40; i++ {
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			rec(i)
+		}
+		pumpHarnessUpdates(h)
+		h.settle()
+		rec(41)
+		saveMotionStrip(t, "1.4-group-"+phase+".png", shots)
+		assertMaxStepRatio(t, phase+"-全屏按钮", fsXs, 0.24, 10)
+		assertMonotonicSeries(t, phase+"-全屏按钮", fsXs, 0.5)
+	}
+
+	run("maximize", true)
+	run("restore", false)
+}

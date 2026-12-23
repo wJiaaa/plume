@@ -306,77 +306,91 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 			return topKey{singleStacked: g.slide.SingleStacked, splitTop: a.stage != nil && a.stage.IsSplitRendered(ls.winW, g.stageW)}
 		})
 		ui.DynamicOn(topMemo.Get, func(tk topKey) {
+			// 冻结宽度取未最大化时 stage-top-host 的完整宽度，并将右侧 10px 留白放进冻结层内部，
+			// 避免宿主自身 padding 在最大化收尾不足 10px 时把 panel-top-row 向右顶出并在尾帧回弹。
+			renderFrozenTopRow := func(pillKey string, content func()) {
+				baseTopW := func() float32 {
+					ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+					basePanelW := float32(0)
+					if !g.slide.SingleStacked {
+						basePanelW = kit.SplitShellWidth(ls.panelW, g.slide.PanelProgress)
+					}
+					return max(float32(1), ls.winW-g.curSidebarW-kit.CardInset-basePanelW)
+				}
+				ui.Row().Key("stage-top-host").Style(
+					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
+				).Hidden(func() bool { return vs.maxProgress() >= 1 }).Children(func() {
+					a.buildStageTopSlot(palRes, baseTopW, vs.stageFrozen, vs.stageVeilProgress, vs.vibrancy, func() {
+						ui.Row().Key("stage-top-pad").Style(
+							s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
+							s.Padding(func() s.Edges {
+								return s.Pad(0, topRowRightPad(vs, true), 0, 0)
+							}),
+						).Children(func() {
+							content()
+							leftPillSlot(pillKey, true)
+						})
+					})
+				})
+			}
 			if tk.standalone {
 				hasToggle := tk.railPanel
 				pageToolbarFn := a.resolvePageToolbarFn(palRes)
-				ui.Row().Key("ext-top-drag").Style(
-					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Overflow(s.Clip),
-					s.Padding(func() s.Edges {
-						return s.Pad(0, topRowRightPad(vs, hasToggle), 0, vs.geomMemo.Get().titlePadLeft)
-					}),
-				).Hidden(func() bool { return hasToggle && vs.maxProgress() >= 1 }).DragWindow().Children(func() {
-					if tk.railID != "" && a.hasRailPageHeader(tk.railID) {
-						ui.Row().Key("rail-page-header-slot").Style(
-							s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
-						).DragWindow().Children(func() {
-							a.buildRailPageHeader(tk.railID)
-						})
-					} else {
-						if pageToolbarFn != nil {
-							ui.Row().Key("page-toolbar-slot").Style(s.MinWidth(0), s.Shrink(1), s.Height(28), s.Align(s.Center), s.Gap(4), s.Overflow(s.Clip)).Children(pageToolbarFn)
-						}
-						ui.Spacer()
-					}
-					sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, vs.layoutMemo.Peek().winW, false)
-					leftPillSlot("ext-top-pill", hasToggle)
-				})
-				if tk.railPanel {
-					a.buildPanelTopRow(vs, cornerPillSlot)
-				}
-				return
-			}
-			// 冻结宽度取未最大化时 stage-top-host 的完整宽度，并将右侧 10px 留白放进冻结层内部，
-			// 避免宿主自身 padding 在最大化收尾不足 10px 时把 panel-top-row 向右顶出并在尾帧回弹。
-			baseTopW := func() float32 {
-				ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-				basePanelW := float32(0)
-				if !g.slide.SingleStacked {
-					basePanelW = kit.SplitShellWidth(ls.panelW, g.slide.PanelProgress)
-				}
-				return max(float32(1), ls.winW-g.curSidebarW-kit.CardInset-basePanelW)
-			}
-			ui.Row().Key("stage-top-host").Style(
-				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
-			).Hidden(func() bool { return vs.maxProgress() >= 1 }).Children(func() {
-				a.buildStageTopSlot(palRes, baseTopW, vs.stageFrozen, vs.stageVeilProgress, vs.vibrancy, func() {
-					ui.Row().Key("stage-top-pad").Style(
-						s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
+				standaloneHeader := func(padRight func() float32) {
+					ui.Row().Key("ext-top-drag").Style(
+						s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Overflow(s.Clip),
 						s.Padding(func() s.Edges {
-							return s.Pad(0, topRowRightPad(vs, true), 0, 0)
+							return s.Pad(0, padRight(), 0, vs.geomMemo.Get().titlePadLeft)
 						}),
-					).Children(func() {
-						if tk.splitTop {
-							ui.DynamicOn(func() [3]float32 {
-								g := vs.geomMemo.Get()
-								return [3]float32{g.stageW, g.stageH, g.titlePadLeft}
-							}, func(d [3]float32) {
-								if a.stage != nil {
-									a.stage.BuildStageTopRow(d[0], d[1], d[2], 0, a.makeStageTitleRenderer(palRes))
-								}
+					).DragWindow().Children(func() {
+						if tk.railID != "" && a.hasRailPageHeader(tk.railID) {
+							ui.Row().Key("rail-page-header-slot").Style(
+								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
+							).DragWindow().Children(func() {
+								a.buildRailPageHeader(tk.railID)
 							})
 						} else {
-							ui.Row().Key("chat-top-row").Style(
-								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
-								s.Padding(func() s.Edges { return s.Pad(0, 0, 0, vs.geomMemo.Get().titlePadLeft) }),
-							).DragWindow().Children(func() {
-								ui.DynamicOn(a.topTitleKey, func(tk topTitleKey) {
-									a.buildTopTitleContent(palRes, tk, vs.geomMemo.Peek().stageW, vs.geomMemo.Peek().targetStageW)
-								})
-							})
+							if pageToolbarFn != nil {
+								ui.Row().Key("page-toolbar-slot").Style(s.MinWidth(0), s.Shrink(1), s.Height(28), s.Align(s.Center), s.Gap(4), s.Overflow(s.Clip)).Children(pageToolbarFn)
+							}
+							ui.Spacer()
 						}
-						leftPillSlot("stage-top-pill", true)
+						sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, vs.layoutMemo.Peek().winW, false)
+						if !hasToggle {
+							leftPillSlot("ext-top-pill", false)
+						}
 					})
-				})
+				}
+				if hasToggle {
+					renderFrozenTopRow("ext-top-pill", func() {
+						standaloneHeader(func() float32 { return 0 })
+					})
+					a.buildPanelTopRow(vs, cornerPillSlot)
+					return
+				}
+				standaloneHeader(func() float32 { return topRowRightPad(vs, false) })
+				return
+			}
+			renderFrozenTopRow("stage-top-pill", func() {
+				if tk.splitTop {
+					ui.DynamicOn(func() [3]float32 {
+						g := vs.geomMemo.Get()
+						return [3]float32{g.stageW, g.stageH, g.titlePadLeft}
+					}, func(d [3]float32) {
+						if a.stage != nil {
+							a.stage.BuildStageTopRow(d[0], d[1], d[2], 0, a.makeStageTitleRenderer(palRes))
+						}
+					})
+				} else {
+					ui.Row().Key("chat-top-row").Style(
+						s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Gap(6), s.Overflow(s.Clip),
+						s.Padding(func() s.Edges { return s.Pad(0, 0, 0, vs.geomMemo.Get().titlePadLeft) }),
+					).DragWindow().Children(func() {
+						ui.DynamicOn(a.topTitleKey, func(tk topTitleKey) {
+							a.buildTopTitleContent(palRes, tk, vs.geomMemo.Peek().stageW, vs.geomMemo.Peek().targetStageW)
+						})
+					})
+				}
 			})
 			if !tk.singleStacked {
 				a.buildPanelTopRow(vs, cornerPillSlot)

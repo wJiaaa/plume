@@ -171,11 +171,20 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 	}
 	m := locales.In(ui.Untrack(ui.Current().Locale))
 	// 因为内置原生页经 mountNativeView.box.Size() 响应式更新宽高、外置 HTML 页经 Fill/Grow 弹性铺满，
-	// 所以不再按 frameInnerW/stageH 重建子树，防止拖窗或开关侧栏时反复重建页面。
-	ui.Box().Key("plugin-rail-page-"+railID).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
-		s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
-	).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
+	// 所以不再按 frameInnerW/stageH 重建子树；借用右侧面板时与主对话共用冻结容器与淡出遮罩。
+	a.buildStageBodySlot(palRes, vs.stageW, func() bool {
+		return vs.layoutMemo.Get().railPanel && vs.stageFrozen()
+	}, func() float32 {
+		if !vs.layoutMemo.Get().railPanel {
+			return 0
+		}
+		return vs.stageVeilProgress()
+	}, func() {
+		ui.Box().Key("plugin-rail-page-"+railID).Style(
+			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+			s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
+	})
 	ui.Show(func() bool { return vs.layoutMemo.Get().railPanel }, func() {
 		panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
 			InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
