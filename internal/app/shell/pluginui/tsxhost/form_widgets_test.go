@@ -4,6 +4,7 @@ package tsxhost
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -439,5 +440,118 @@ export default function FormDialogDemo() {
 	tt.Advance(260 * time.Millisecond)
 	if !tt.HasText("saved:Tokyo Night") || tt.HasText("Save Look") {
 		t.Fatalf("expected PlumeDialog saved updated text and closed; texts=%q", tt.Texts())
+	}
+}
+
+func TestPlumeTextFieldMonospaceModesAndTypeDefs(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeTextField } from "mygo/go"
+
+export default function MonoFieldsDemo() {
+  const [cmd, setCmd] = createSignal("echo hi")
+  const [script, setScript] = createSignal("set -e")
+  const [inlineCmd, setInlineCmd] = createSignal("npm test")
+
+  return (
+    <Column style={{ width: "fill", gap: 8, padding: 12 }}>
+      <Text>{() => "mono:" + cmd() + "|" + script() + "|" + inlineCmd()}</Text>
+      <PlumeTextField
+        key="mono-single"
+        label="Command"
+        value={() => cmd()}
+        monospace={true}
+        onChange={(v: string) => setCmd(v)}
+      />
+      <PlumeTextField
+        key="mono-multi"
+        label="Script"
+        value={() => script()}
+        multiline
+        minLines={2}
+        maxLines={4}
+        monospace={true}
+        onChange={(v: string) => setScript(v)}
+      />
+      <PlumeTextField
+        key="mono-inline"
+        label="Inline Command"
+        value={() => inlineCmd()}
+        inline
+        monospace={true}
+        onChange={(v: string) => setInlineCmd(v)}
+      />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"MonoFieldsDemo.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.mono-test"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.mono-test",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.mono-test:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/MonoFieldsDemo.tsx",
+		Title:      "Mono",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 640, 480)
+	defer tt.Close()
+
+	if !tt.HasText("mono:echo hi|set -e|npm test") {
+		t.Fatalf("expected initial monospace PlumeTextField state; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("Command"); err != nil {
+		t.Fatalf("focus single monospace field: %v", err)
+	}
+	tt.Type("!")
+	tt.Frame()
+	if err := tt.Click("Script"); err != nil {
+		t.Fatalf("focus multiline monospace field: %v", err)
+	}
+	tt.Type("u")
+	tt.Frame()
+	if err := tt.Click("Inline Command"); err != nil {
+		t.Fatalf("focus inline monospace field: %v", err)
+	}
+	tt.Type("s")
+	tt.Frame()
+	if !tt.HasText("mono:echo hi!|set -eu|npm tests") {
+		t.Fatalf("expected monospace PlumeTextField edits synced; texts=%q", tt.Texts())
+	}
+
+	dts, err := GeneratePluginTypeDefs()
+	if err != nil {
+		t.Fatalf("GeneratePluginTypeDefs failed: %v", err)
+	}
+	idx := strings.Index(dts, "PlumeTextField")
+	if idx < 0 {
+		t.Fatalf("generated .d.ts missing PlumeTextField:\n%s", dts)
+	}
+	snippet := dts[idx:]
+	if end := strings.Index(snippet, "\n}"); end > 0 {
+		snippet = snippet[:end]
+	}
+	if !strings.Contains(snippet, "monospace?: boolean") {
+		t.Fatalf("PlumeTextField .d.ts missing monospace?: boolean:\n%s", snippet)
 	}
 }

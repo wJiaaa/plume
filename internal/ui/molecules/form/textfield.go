@@ -32,6 +32,7 @@ type TextFieldSpec struct {
 	Invalid       bool
 	Clearable     bool
 	Password      bool
+	Monospace     bool // true 时使用等宽字体（适用于命令、路径、JSON 等代码型输入）
 	NoInputMethod bool // 为 true 时禁用系统输入法组合（适用于密码、API Key、URL 与快捷键等非自然语言输入）
 	AutoFocus     bool
 	Disabled      bool
@@ -146,13 +147,17 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 		} else {
 			input.Label("")
 		}
+		inAttrs := []s.Attr{
+			s.FontSize(fontSize), s.Grow(1), s.MinWidth(0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+			}),
+		}
+		if spec.Monospace {
+			inAttrs = append(inAttrs, s.Font("monospace"))
+		}
 		input.
-			Style(
-				s.FontSize(fontSize), s.Grow(1), s.MinWidth(0),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
-				}),
-			).
+			Style(inAttrs...).
 			Disabled(spec.Disabled).
 			ContextMenu(theme.EditContextMenu)
 		if spec.Ref != nil {
@@ -187,6 +192,7 @@ type TextAreaSpec struct {
 	BorderWidth float32
 	CardBg      bool
 	FocusAccent bool
+	Monospace   bool // true 时使用等宽字体（适用于脚本、命令或结构化配置输入）
 	Invalid     bool
 	AutoFocus   bool
 	Disabled    bool
@@ -287,6 +293,9 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
 			}),
+		}
+		if spec.Monospace {
+			inAttrs = append(inAttrs, s.Font("monospace"))
 		}
 		if spec.LineHeight > 0 {
 			inAttrs = append(inAttrs, s.LineHeight(spec.LineHeight))

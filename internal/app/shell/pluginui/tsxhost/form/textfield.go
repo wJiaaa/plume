@@ -33,6 +33,7 @@ type plumeTextFieldProps struct {
 	FocusAccent bool    `json:"focusAccent,omitempty"`
 	Clearable   bool    `json:"clearable,omitempty"`
 	Password    bool    `json:"password,omitempty"`
+	Monospace   bool    `json:"monospace,omitempty"`
 	Invalid     bool    `json:"invalid,omitempty"`
 	Disabled    bool    `json:"disabled,omitempty"`
 	AutoFocus   bool    `json:"autoFocus,omitempty"`
@@ -59,6 +60,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 	}
 	disabledFn := p.BoolFunc("disabled", false)
 	invalidFn := p.BoolFunc("invalid", false)
+	mono := p.Bool("monospace", false)
 	maxLen := p.Int("maxLength", 0)
 	autoFocus := p.Bool("autoFocus", false)
 
@@ -95,6 +97,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 				FontSize:    float32(p.Float("fontSize", 0)),
 				CardBg:      p.Bool("cardBg", false),
 				FocusAccent: p.Bool("focusAccent", false),
+				Monospace:   mono,
 				AutoFocus:   autoFocus,
 				OnChange: func(next string) {
 					h.markTrustedInput()
@@ -132,6 +135,7 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 				FocusAccent: p.Bool("focusAccent", false),
 				Clearable:   p.Bool("clearable", false),
 				Password:    p.Bool("password", false),
+				Monospace:   mono,
 				AutoFocus:   autoFocus,
 				OnChange: func(next string) {
 					h.markTrustedInput()
@@ -292,15 +296,19 @@ func mountPlumeInlineTextField(
 			}
 			return false
 		})
+		inAttrs := []s.Attr{
+			s.Grow(1), s.MinWidth(0), s.FontSize(fontSize),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+			}),
+		}
+		if p.Bool("monospace", false) {
+			inAttrs = append(inAttrs, s.Font("monospace"))
+		}
 		input := ti.Key(key).
 			Disabled(disabledFn).
 			FocusBind(focusSig, "ed").
-			Style(
-				s.Grow(1), s.MinWidth(0), s.FontSize(fontSize),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
-				}),
-			).
+			Style(inAttrs...).
 			ContextMenu(theme.EditContextMenu)
 		if labelFn != nil {
 			input.Label(labelFn)
