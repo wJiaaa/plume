@@ -404,7 +404,8 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		status  state.UpdateStatus
 		targetW float32
 	}
-	pillAnim := ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseInOut}
+	// cubic EaseInOut 峰值斜率偏陡（180ms 下中段单帧约 24.5%），改用平滑 smoothstep（峰值斜率 1.5）确保单帧位移 <= 24%。
+	pillAnim := ui.Animation{Duration: 180 * time.Millisecond, Ease: func(t float32) float32 { return t * t * (3 - 2*t) }}
 	pillKeyMemo := ui.NewMemo(func() pillWatchKey {
 		a.watchDomains(kit.DomainOverlays)
 		_ = c.Locale()

@@ -43,14 +43,17 @@ func headerUpdatePillMetrics(a *state.App, c *ui.Context) (pillW, textW float32)
 	if a == nil {
 		return 0, 0
 	}
+	return headerUpdatePillMetricsFor(a.HostRuntime.Upd.Status, a.HostRuntime.Upd.Version, c)
+}
+
+func headerUpdatePillMetricsFor(status state.UpdateStatus, version string, c *ui.Context) (pillW, textW float32) {
 	var loc string
 	if c != nil {
 		loc = c.Locale()
 	}
 	m := locales.In(loc)
-	u := a.HostRuntime.Upd
 	var rawW float32
-	switch u.Status {
+	switch status {
 	case state.UpdateDownloading:
 		rawW = max(
 			measurePillTextWidth(m.UpdaterHeaderDownloading(100), c),
@@ -66,7 +69,7 @@ func headerUpdatePillMetrics(a *state.App, c *ui.Context) (pillW, textW float32)
 	case state.UpdateError:
 		rawW = measurePillTextWidth(m.UpdaterHeaderError(), c)
 	default:
-		rawW = measurePillTextWidth(m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(u.Version), "v")), c)
+		rawW = measurePillTextWidth(m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(version), "v")), c)
 	}
 	// 上取整并留 6px 整形余量，确保 tnum/子像素取整下版本号等文案永不出现省略号截断。
 	textW = float32(math.Ceil(float64(rawW))) + 6
@@ -149,49 +152,82 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 		return ""
 	}
 	msgsFn := func() locales.Messages { return locales.In(localeFn()) }
-	statusMemo := ui.NewMemo(func() state.UpdateStatus {
+	type pillDisplaySnap struct {
+		status  state.UpdateStatus
+		version string
+		ratio   float32
+		speed   float64
+		popover bool
+	}
+	var lastVisible pillDisplaySnap
+	var hasLastVisible bool
+	// 消失过渡期间底层状态已回落为空闲，沿用最后一次可见快照以免文案、图标与色调闪回默认「更新 v」。
+	displayMemo := ui.NewMemo(func() pillDisplaySnap {
 		a.app.Signals.Watch(kit.DomainOverlays)
-		return a.app.HostRuntime.Upd.Status
+		u := a.app.HostRuntime.Upd
+		if a.hasHeaderUpdatePill() {
+			lastVisible = pillDisplaySnap{
+				status:  u.Status,
+				version: u.Version,
+				ratio:   a.updateProgressRatio(),
+				speed:   u.SpeedBytesPerSec,
+				popover: u.HeaderPopoverOpen,
+			}
+			hasLastVisible = true
+			return lastVisible
+		}
+		if hasLastVisible {
+			snap := lastVisible
+			snap.popover = u.HeaderPopoverOpen
+			return snap
+		}
+		return pillDisplaySnap{
+			status:  u.Status,
+			version: u.Version,
+			ratio:   a.updateProgressRatio(),
+			speed:   u.SpeedBytesPerSec,
+			popover: u.HeaderPopoverOpen,
+		}
+	})
+	statusMemo := ui.NewMemo(func() state.UpdateStatus {
+		return displayMemo.Get().status
 	})
 	reducedFn := func() bool { return r.Get().Reduced }
 	progAnim := theme.AnimateToOrJump(func() float32 {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		st := a.app.HostRuntime.Upd.Status
-		if st != state.UpdateDownloading && st != state.UpdatePaused {
+		d := displayMemo.Get()
+		if d.status != state.UpdateDownloading && d.status != state.UpdatePaused {
 			return 0
 		}
-		return a.updateProgressRatio()
+		return d.ratio
 	}, ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0}}, reducedFn)
 
 	labelFn := func() string {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		u := a.app.HostRuntime.Upd
+		d := displayMemo.Get()
 		m := msgsFn()
-		switch u.Status {
+		switch d.status {
 		case state.UpdateDownloading:
-			return m.UpdaterHeaderDownloading(int(math.Round(float64(a.updateProgressRatio() * 100))))
+			return m.UpdaterHeaderDownloading(int(math.Round(float64(d.ratio * 100))))
 		case state.UpdatePaused:
-			return m.UpdaterHeaderPaused(int(math.Round(float64(a.updateProgressRatio() * 100))))
+			return m.UpdaterHeaderPaused(int(math.Round(float64(d.ratio * 100))))
 		case state.UpdateReady:
 			return m.UpdaterHeaderReady()
 		case state.UpdateError:
 			return m.UpdaterHeaderError()
 		default:
-			return m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(u.Version), "v"))
+			return m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(d.version), "v"))
 		}
 	}
 	tooltipFn := func() string {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		u := a.app.HostRuntime.Upd
-		if u.HeaderPopoverOpen {
+		d := displayMemo.Get()
+		if d.popover {
 			return ""
 		}
 		m := msgsFn()
-		ver := strings.TrimPrefix(strings.TrimSpace(u.Version), "v")
-		pct := int(math.Round(float64(a.updateProgressRatio() * 100)))
-		switch u.Status {
+		ver := strings.TrimPrefix(strings.TrimSpace(d.version), "v")
+		pct := int(math.Round(float64(d.ratio * 100)))
+		switch d.status {
 		case state.UpdateDownloading:
-			if spd := state.FormatByteSpeed(u.SpeedBytesPerSec); spd != "" {
+			if spd := state.FormatByteSpeed(d.speed); spd != "" {
 				return m.UpdaterHeaderTooltipDownloadingSpeed(ver, pct, spd)
 			}
 			return m.UpdaterHeaderTooltipDownloading(ver, pct)
@@ -210,9 +246,9 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 	}
 
 	metricsMemo := ui.NewMemo(func() [2]float32 {
-		a.app.Signals.Watch(kit.DomainOverlays)
+		d := displayMemo.Get()
 		_ = localeFn()
-		pw, tw := headerUpdatePillMetrics(a.app, c)
+		pw, tw := headerUpdatePillMetricsFor(d.status, d.version, c)
 		return [2]float32{pw, tw}
 	})
 	readPillW := func() float32 {

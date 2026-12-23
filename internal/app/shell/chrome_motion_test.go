@@ -326,8 +326,29 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	assertMaxStepRatio(t, "变重启-环境", envReady, 0.24, 4)
 	assertMaxStepRatio(t, "变重启-胶囊", pillReady, 0.24, 4)
 
-	envDisappear, _ := stepUpd("disappear", state.UpdateState{}, true)
+	envDisappear, pillDisappear := stepUpd("disappear", state.UpdateState{}, true)
 	assertMaxStepRatio(t, "更新消失-环境", envDisappear, 0.24, 10)
+	assertMaxStepRatio(t, "更新消失-胶囊", pillDisappear, 0.24, 10)
+
+	// 从「重启后更新」消失时，淡出收缩期间胶囊文案必须保持「重启后更新」，不得闪回默认「更新 v」。
+	h.app.HostRuntime.Upd = rd
+	h.app.Signals.Notify(kit.DomainOverlays)
+	h.settle()
+	h.app.HostRuntime.Upd = state.UpdateState{}
+	h.app.Signals.Notify(kit.DomainOverlays)
+	for i := 1; i <= 15; i++ {
+		pumpHarnessUpdates(h)
+		h.tester.Frame()
+		for _, in := range h.tester.AccessAll() {
+			if in.Role != ui.RoleButton || in.Bounds.Y >= kit.MainToolbarHeight-0.5 || in.Bounds.W <= 0.5 {
+				continue
+			}
+			if hasPrefixAny(in.Name, "更新 v", "下载中", "已暂停") || in.Name == "更新失败" {
+				t.Errorf("更新消失第 %d 帧文案闪回异常态: %q", i, in.Name)
+			}
+		}
+	}
+	h.settle()
 
 	// 切换页面和开合面板时不得重播更新按钮宽度过渡。
 	h.app.HostRuntime.Upd = avail
