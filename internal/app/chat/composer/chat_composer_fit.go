@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
-	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -139,7 +138,8 @@ func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, p
 		metrics.ModelNameW = measureW(modelLabel)
 		if kit.ModelHasAdjustableThinking(model.SupportsThinking, model.ThinkingOptions) {
 			options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-			metrics.ThinkingW = 44 + measureW(options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.app, a.host.ModelMenu, pc.cp), options)].Label(m))
+			metrics.ThinkingW = 24 + measureW(options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.app, a.host.ModelMenu, pc.cp), options)].Label(m))
+			metrics.ThinkingIconW = 14
 		} else {
 			metrics.ThinkingIconW = 0
 		}
@@ -230,7 +230,6 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 					}
 				} else if mk.hasModel && !steer {
 					modelmenu.BuildModelTriggerFor(a.app, a.host.ModelMenu, mk.thinkIconOnly, pc.cp)
-					chatrun.BuildThinkingTriggerFor(a.app, a.host.Running, mk.thinkIconOnly, pc.cp)
 				} else if !steer {
 					a.buildConfigureModelsButtonFor(pc)
 				}

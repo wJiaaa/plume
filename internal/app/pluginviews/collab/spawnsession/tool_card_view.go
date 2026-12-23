@@ -24,7 +24,6 @@ type spawnCardViewState struct {
 	useWorktreeSig *ui.Signal[bool]
 	modelSig       *ui.Signal[string]
 	effortSig      *ui.Signal[string]
-	effortOpen     *ui.Signal[bool]
 	busySig        *ui.Signal[bool]
 	busyActionSig  *ui.Signal[string]
 	errSig         *ui.Signal[string]
@@ -97,7 +96,6 @@ func buildSpawnToolCard(
 		useWorktreeSig: ui.NewSignal(initWT),
 		modelSig:       ui.NewSignal(strings.TrimSpace(initDet.Model)),
 		effortSig:      ui.NewSignal(normalizeEffort(initDet.ThinkingEffort)),
-		effortOpen:     ui.NewSignal(false),
 		busySig:        ui.NewSignal(false),
 		busyActionSig:  ui.NewSignal(""),
 		errSig:         ui.NewSignal(strings.TrimSpace(initDet.ErrorText)),
@@ -252,27 +250,48 @@ func buildPendingSpawnCard(
 				})
 
 				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-					if deps.ModelPicker != nil {
+					if deps.ModelPicker != nil || deps.ResolveThinking != nil {
 						ui.DynamicOn(st.modelSig.Get, func(sel string) {
-							buildSpawnModelPicker(deps, cardKey+"-model", st.originOrViewSession(v), sel, st.busySig.Get, false, st.effortOpen, func(chosen string) {
-								if st.disposed || st.busySig.Peek() || st.statusSig.Peek() != statusPending {
-									return
-								}
-								next := strings.TrimSpace(chosen)
-								st.modelDirty = true
-								st.modelSig.Set(next)
-								meta := cardActionMeta{
-									ProposalID: st.proposalID(),
-									SessionID:  st.originOrViewSession(v),
-									Model:      strPtr(next),
-								}
-								if clamped, changed := clampEffortForModel(st.effortSig.Peek(), deps.ResolveThinking, st.originOrViewSession(v), next); changed {
+							buildSpawnModelPicker(
+								deps,
+								cardKey+"-model",
+								st.originOrViewSession(v),
+								sel,
+								st.modelSig,
+								st.effortSig,
+								st.busySig.Get,
+								false,
+								func(chosen string) {
+									if st.disposed || st.busySig.Peek() || st.statusSig.Peek() != statusPending {
+										return
+									}
+									next := strings.TrimSpace(chosen)
+									st.modelDirty = true
+									st.modelSig.Set(next)
+									meta := cardActionMeta{
+										ProposalID: st.proposalID(),
+										SessionID:  st.originOrViewSession(v),
+										Model:      strPtr(next),
+									}
+									if clamped, changed := clampEffortForModel(st.effortSig.Peek(), deps.ResolveThinking, st.originOrViewSession(v), next); changed {
+										st.effortDirty = true
+										st.effortSig.Set(clamped)
+										meta.ThinkingEffort = strPtr(clamped)
+									}
+									sendProposalOptions(v, st, meta)
+								},
+								func(val string) {
+									if st.disposed || st.busySig.Peek() || st.statusSig.Peek() != statusPending {
+										return
+									}
 									st.effortDirty = true
-									st.effortSig.Set(clamped)
-									meta.ThinkingEffort = strPtr(clamped)
-								}
-								sendProposalOptions(v, st, meta)
-							})
+									sendProposalOptions(v, st, cardActionMeta{
+										ProposalID:     st.proposalID(),
+										SessionID:      st.originOrViewSession(v),
+										ThinkingEffort: strPtr(val),
+									})
+								},
+							)
 						})
 					} else {
 						ui.Text(func() string {
@@ -285,18 +304,6 @@ func buildPendingSpawnCard(
 							s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 						)
 					}
-
-					buildEffortSelector(r, cardKey, st.originOrViewSession(v), st.modelSig, st.effortSig, st.effortOpen, st.busySig.Get, false, deps.ResolveThinking, func(val string) {
-						if st.disposed || st.busySig.Peek() || st.statusSig.Peek() != statusPending {
-							return
-						}
-						st.effortDirty = true
-						sendProposalOptions(v, st, cardActionMeta{
-							ProposalID:     st.proposalID(),
-							SessionID:      st.originOrViewSession(v),
-							ThinkingEffort: strPtr(val),
-						})
-					})
 
 					buildSpawnActionBtn(r, spawnBtnSpec{
 						key: cardKey + "-start",
@@ -365,7 +372,6 @@ func approveProposal(v pluginsurface.View, st *spawnCardViewState) {
 	st.busySig.Set(true)
 	st.busyActionSig.Set(rpcProposalApprove)
 	st.errSig.Set("")
-	st.effortOpen.Set(false)
 
 	wt := st.useWorktreeSig.Peek() && st.worktreeAllowed()
 	meta := cardActionMeta{
@@ -415,7 +421,6 @@ func dismissProposal(v pluginsurface.View, st *spawnCardViewState) {
 	st.busySig.Set(true)
 	st.busyActionSig.Set(rpcProposalDismiss)
 	st.errSig.Set("")
-	st.effortOpen.Set(false)
 
 	meta := cardActionMeta{
 		ProposalID: pid,
@@ -480,7 +485,6 @@ func applySpawnCardUpdate(v pluginsurface.View, st *spawnCardViewState, raw json
 	if nextStatus != statusPending {
 		st.busySig.Set(false)
 		st.busyActionSig.Set("")
-		st.effortOpen.Set(false)
 		st.errSig.Set("")
 	} else if !st.busySig.Peek() && strings.TrimSpace(incoming.ErrorText) != "" {
 		st.errSig.Set(strings.TrimSpace(incoming.ErrorText))

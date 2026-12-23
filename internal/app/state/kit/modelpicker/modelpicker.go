@@ -271,6 +271,61 @@ func (s *State) Notify() {
 	s.collapseRev.Set(s.collapseRev.Peek() + 1)
 }
 
+// EffortOption 描述模型选择器关联的单个推理强度离散档位。
+type EffortOption struct {
+	ID    string
+	Label func() string
+	IsOff bool
+}
+
+// EffortSpec 描述模型选择器可选集成的推理强度展示与底部点阵滑杆契约。
+// Options 返回少于 2 个档位时，触发器自动隐藏内联信号柱且弹层底栏零占位折叠。
+type EffortSpec struct {
+	Options    func() []EffortOption
+	SelectedID func() string
+	OnSelect   func(effortID string)
+}
+
+func resolveActiveEffort(eff *EffortSpec) ([]EffortOption, int, bool) {
+	if eff == nil || eff.Options == nil {
+		return nil, 0, false
+	}
+	opts := eff.Options()
+	if len(opts) <= 1 {
+		return nil, 0, false
+	}
+	sel := ""
+	if eff.SelectedID != nil {
+		sel = strings.TrimSpace(eff.SelectedID())
+	}
+	idx := 0
+	for i, opt := range opts {
+		if strings.EqualFold(strings.TrimSpace(opt.ID), sel) {
+			idx = i
+			break
+		}
+	}
+	return opts, idx, true
+}
+
+func stepActiveEffort(eff *EffortSpec, delta int) bool {
+	if delta == 0 {
+		return false
+	}
+	opts, curIdx, ok := resolveActiveEffort(eff)
+	if !ok {
+		return false
+	}
+	nextIdx := min(max(0, curIdx+delta), len(opts)-1)
+	if nextIdx == curIdx {
+		return false
+	}
+	if eff.OnSelect != nil {
+		eff.OnSelect(strings.TrimSpace(opts[nextIdx].ID))
+	}
+	return true
+}
+
 // Spec 描述模型选择弹层的配置与回调。
 // 所有函数型输入字段均支持静态闭包或 MyGo 1.0 响应式读取器；nil 视为空串或空选项列表。
 type Spec struct {
@@ -283,6 +338,7 @@ type Spec struct {
 	Options            func() []Option // 候选模型列表读取器（nil 视为空列表）
 	FollowDefaultLabel func() string   // 可选：跟随默认项展示文案读取器（nil 或空串时不展示该项）
 	FollowDefaultHint  func() string   // 可选：跟随默认项右侧附带的实际继承模型名提示读取器
+	Effort             *EffortSpec     // 可选：集成底部推理强度 25×3 点阵滑杆
 	Placement          overlay.PopoverPlacement
 	Align              overlay.PopoverAlign
 	Reduced            bool
@@ -298,8 +354,9 @@ type TriggerSpec struct {
 	SelectedID         func() string   // 当前选中模型 ID 读取器（nil 视为空串）
 	Options            func() []Option // 候选模型列表读取器（nil 视为空列表）
 	FollowDefaultLabel func() string   // 跟随默认态下按钮展示文案读取器（nil 视为空串）
-	Width              float32
-	Disabled           func() bool // 可选禁用态读取器（nil 表示始终可交互）
+	Effort             *EffortSpec     // 可选：集成触发器内联 4 格推理强度信号柱与档位词
+	Width              float32         // 最大宽度上限（<= 0 时按模式取默认最大宽度，短文案按内容自适应收缩）
+	Disabled           func() bool     // 可选禁用态读取器（nil 表示始终可交互）
 	OnClick            func()
 }
 

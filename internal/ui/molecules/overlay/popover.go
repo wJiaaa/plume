@@ -78,6 +78,7 @@ type PopoverSpec struct {
 	Aside           func()
 	Body            func(card ui.Element)
 	Footer          func()
+	NoFooterDivider bool // 为 true 时隐藏 Footer 上方 1px 分隔线，供按条件显隐底部区域时避免残留空线
 	NoExit          bool // 兼容字段：为 true 时关闭当帧立刻卸载（0ms 退场）
 	SwallowOutside  bool // 为 true 时点击浮层外部仅关闭本浮层并吞掉该点击，避免误触底层按钮或误关父级模态弹窗
 	HandleEscape    bool

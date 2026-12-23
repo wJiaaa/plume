@@ -59,7 +59,6 @@ type ChatPane struct {
 	Child                 ChildHooks
 	CollapsedApprovalID   string
 	ModelBtnHandle        ui.Element
-	ThinkingBtnHandle     ui.Element
 	PermBtnHandle         ui.Element
 	ContextBtnHandle      ui.Element
 	ProjectPickerHandle   ui.Element

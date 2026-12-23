@@ -410,26 +410,6 @@ func settingsRowModelTriggerLabel(ch settingsChoice, mt settingsModelThinking, s
 	return label
 }
 
-func settingsRowThinkingTriggerLabel(
-	ch settingsChoice,
-	mt settingsModelThinking,
-	m locales.Messages,
-	sm settingsTextSet,
-) string {
-	if ch.Thinking == "" {
-		return fmt.Sprintf(sm.defaultThinking, mt.fallbackThinkingLabel)
-	}
-	if mt.invalidThinking {
-		return sm.levelUnavailable
-	}
-	for _, lv := range mt.thinkingLevels {
-		if lv.ID == ch.Thinking {
-			return settingsThinkingOptionLabel(lv, m, sm)
-		}
-	}
-	return ch.Thinking
-}
-
 func settingsMatchesQuery(def settingsRoleSpec, needle string) bool {
 	if needle == "" {
 		return true

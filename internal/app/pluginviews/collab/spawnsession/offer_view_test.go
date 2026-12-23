@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -76,6 +77,8 @@ func testPalette(dark, reduced bool) theme.Palette {
 func boolPtr(v bool) *bool { return &v }
 
 func makeStubModelPicker(nextModel, nextLabel string) Deps {
+	openSig := ui.NewSignal(false)
+	var anchor ui.Element
 	return Deps{
 		ModelPicker: func(opts ModelPickerOptions) {
 			label := "默认模型"
@@ -90,17 +93,76 @@ func makeStubModelPicker(nextModel, nextLabel string) Deps {
 				Label:    func() string { return "选择模型" },
 				Tone:     primitive.ToneGhost,
 				Disabled: opts.Disabled,
+				Ref:      &anchor,
 				OnClick: func() {
 					if opts.OnBeforeOpen != nil {
 						opts.OnBeforeOpen()
 					}
-					if opts.OnSelect != nil {
-						opts.OnSelect(nextModel)
-					}
+					openSig.Set(!openSig.Peek())
 				},
 				Children: func(_ primitive.InteractiveState) {
 					ui.Text(label).Style(s.FontSize(theme.FontControl))
 				},
+			})
+			overlay.PopoverHost(openSig.Get, overlay.PopoverHostOptions{}, func() {
+				overlay.Popover(overlay.PopoverSpec{
+					Key:             opts.Key + "-pop",
+					Anchor:          anchor,
+					Width:           272,
+					NoFooterDivider: true,
+					OnClose:         func() { openSig.Set(false) },
+					Body: func(_ ui.Element) {
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:   opts.Key + "-pick-next",
+							Title: nextLabel,
+							OnClick: func() {
+								openSig.Set(false)
+								if opts.OnSelect != nil {
+									opts.OnSelect(nextModel)
+								}
+							},
+						})
+					},
+					Footer: func() {
+						ui.Dynamic(func() {
+							var stops []overlay.EffortStop
+							if opts.ThinkingOptions != nil {
+								for _, to := range opts.ThinkingOptions() {
+									id, lbl := to.ID, to.Label
+									stops = append(stops, overlay.EffortStop{
+										ID:    id,
+										Label: func() string { return lbl },
+										IsOff: strings.EqualFold(id, "off"),
+									})
+								}
+							}
+							overlay.BuildEffortFooter(overlay.EffortFooterSpec{
+								Key:         opts.Key + "-eff",
+								Title:       func() string { return "推理强度" },
+								SliderLabel: func() string { return "调整推理强度" },
+								Stops:       stops,
+								CurrentIndex: func() int {
+									cur := ""
+									if opts.SelectedThinking != nil {
+										cur = opts.SelectedThinking()
+									}
+									for i, st := range stops {
+										if strings.EqualFold(st.ID, cur) {
+											return i
+										}
+									}
+									return 0
+								},
+								Reduced: func() bool { return true },
+								OnSelect: func(_ int, id string) {
+									if opts.OnSelectThinking != nil {
+										opts.OnSelectThinking(id)
+									}
+								},
+							})
+						})
+					},
+				})
 			})
 		},
 	}
@@ -327,22 +389,22 @@ func TestOfferCardCollapseModelPickerEffortBusyGuardExpiryAndWithdraw(t *testing
 	}
 	tt.Frame()
 
-	// 经 deps.ModelPicker 切换模型至 p/gamma + 选思考档位「高」并点击「开新会话」。
+	// 经合体 deps.ModelPicker 展开弹层，在底部点阵滑杆选「高」档后再切换模型至 p/gamma 并点击「开新会话」。
 	if err := tt.Click("选择模型"); err != nil {
 		t.Fatalf("点击 ModelPicker 失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("高"); err != nil {
+		t.Fatalf("在合体弹层底部点击高档位失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Model Gamma"); err != nil {
+		t.Fatalf("在合体弹层选择 Model Gamma 失败: %v", err)
 	}
 	tt.Frame()
 	if !tt.HasText("Model Gamma") {
 		t.Fatalf("选择模型后应更新为 Model Gamma，texts=%q", tt.Texts())
 	}
-	if err := tt.Click("思考档位"); err != nil {
-		t.Fatalf("点击思考档位失败: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("高"); err != nil {
-		t.Fatalf("点击高档位失败: %v", err)
-	}
-	tt.Frame()
 	if err := tt.Click("开新会话"); err != nil {
 		t.Fatalf("点击开新会话失败: %v", err)
 	}

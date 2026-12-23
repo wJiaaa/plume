@@ -110,12 +110,6 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 			return ps.Pane != nil && ps.Pane.EnsureComposer().Ac.Open
 		}, kit.DomainOverlays, kit.DomainComposer)
 	}
-	if b.BuildThinkingMenu != nil {
-		a.showPopoverOverlay(func() { b.BuildThinkingMenu(win, ps) }, func() bool {
-			_ = paneSig.ThinkingOpen.Get()
-			return ps.ThinkingOpen
-		}, kit.DomainOverlays)
-	}
 	if b.BuildModelMenu != nil {
 		a.showPopoverByCond(func() { b.BuildModelMenu(win, ps) }, paneSig.ModelMenuOpen.Get)
 	}

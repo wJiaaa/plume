@@ -23,6 +23,7 @@ type settingsCompactTriggerSpec struct {
 	AriaFn  func() string
 	TextFn  func() string
 	Lead    func(func() s.Color)
+	Trail   func()
 	MutedFn func() bool
 	Open    func() bool
 	MaxW    float32
@@ -66,6 +67,9 @@ func settingsBuildCompactTrigger(r ui.Reader[theme.Palette], spec settingsCompac
 					s.Shrink(1),
 					s.MinWidth(0),
 				)
+				if spec.Trail != nil {
+					spec.Trail()
+				}
 				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(settingsFaint(r)), s.NoShrink(true))
 			})
 		},
@@ -331,11 +335,15 @@ func (st *settingsState) bindFallbackModelMenu(anchor ui.Element, openSig *ui.Si
 	renderPopup := func(panel ui.Element) {
 		panel.Label(name)
 		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
-			Key:       "subagents-model-popover-" + name,
-			Anchor:    anchor,
-			Align:     overlay.AlignEnd,
-			Width:     overlay.PopoverWidthWide,
-			MaxHeight: overlay.PopoverMaxHeight,
+			Key:             "subagents-model-popover-" + name,
+			Anchor:          anchor,
+			Align:           overlay.AlignEnd,
+			Width:           overlay.PopoverWidthWide,
+			MaxHeight:       overlay.PopoverMaxHeight,
+			NoFooterDivider: true,
+			Footer: func() {
+				st.buildFallbackEffortFooter(name)
+			},
 		}, func() {
 			ui.DynamicOn(func() settingsMenuPopupKey {
 				return settingsMenuPopupKey{rev: st.revSig.Get(), loc: st.localeTag()}
@@ -402,85 +410,68 @@ func (st *settingsState) bindFallbackModelMenu(anchor ui.Element, openSig *ui.Si
 	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
-func (st *settingsState) bindThinkingMenu(anchor ui.Element, openSig *ui.Signal[bool], name string) {
-	st.trackMenuOpen(openSig)
-	scopedPal, hasScoped := theme.Scoped()
-
-	m := anchor.MenuBase(openSig)
-	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
-	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
-
-	renderPopup := func(panel ui.Element) {
-		panel.Label(name)
-		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
-			Key:       "subagents-think-popover-" + name,
-			Anchor:    anchor,
-			Align:     overlay.AlignEnd,
-			Width:     overlay.PopoverWidthDefault,
-			MaxHeight: overlay.PopoverMaxHeight,
-		}, func() {
-			ui.DynamicOn(func() settingsMenuPopupKey {
-				return settingsMenuPopupKey{rev: st.revSig.Get(), loc: st.localeTag()}
-			}, func(k settingsMenuPopupKey) {
-				msgs := locales.In(k.loc)
-				sm := settingsTextFor(msgs)
-				role := st.roleByName(name)
-				ch := st.choices[name]
-				mt := settingsResolveModelThinking(st, role, ch, msgs, sm)
-				if len(mt.thinkingLevels) == 0 {
-					return
-				}
-				pick := func(thinking string) {
-					st.setChoice(name, ch.Model, thinking)
-				}
-				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					defaultTitle := fmt.Sprintf(sm.defaultThinking, mt.fallbackThinkingLabel)
-					settingsBindIconMenuItem(
-						m,
-						"subagents-think-opt-default",
-						defaultTitle,
-						"",
-						icons.Brain,
-						ch.Thinking == "",
-						func() { pick("") },
-					)
-					if mt.invalidThinking && ch.Thinking != "" {
-						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
-							Key:              "subagents-think-opt-invalid",
-							Title:            sm.levelUnavailable,
-							Subtitle:         ch.Thinking,
-							Selected:         func() bool { return true },
-							ReserveCheckSlot: true,
-							Disabled:         true,
-						})
-					}
-					overlay.StyleMenuSeparator(m.Separator())
-					for idx, lv := range mt.thinkingLevels {
-						opt := lv
-						id := opt.ID
-						settingsBindIconMenuItem(
-							m,
-							fmt.Sprintf("subagents-think-opt-%d", idx),
-							settingsThinkingOptionLabel(opt, msgs, sm),
-							opt.Detail,
-							icons.Brain,
-							ch.Thinking == id,
-							func() { pick(id) },
-						)
-					}
-				})
-			})
-		})
-	}
-
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
+func (st *settingsState) buildFallbackEffortFooter(name string) {
+	stopKeyMemo := ui.NewMemo(func() string {
+		_ = st.revSig.Get()
+		loc := st.localeTag()
+		msgs := locales.In(loc)
+		sm := settingsTextFor(msgs)
+		mt := settingsResolveModelThinking(st, st.roleByName(name), st.choices[name], msgs, sm)
+		if mt.invalidModel || len(mt.thinkingLevels) <= 1 {
+			return ""
+		}
+		var b strings.Builder
+		b.WriteString(loc)
+		for _, lv := range mt.thinkingLevels {
+			b.WriteByte('|')
+			b.WriteString(lv.ID)
+		}
+		return b.String()
+	})
+	ui.DynamicOn(stopKeyMemo.Get, func(key string) {
+		if key == "" {
 			return
 		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
+		loc := st.localeTag()
+		msgs := locales.In(loc)
+		sm := settingsTextFor(msgs)
+		mt := settingsResolveModelThinking(st, st.roleByName(name), st.choices[name], msgs, sm)
+		if mt.invalidModel || len(mt.thinkingLevels) <= 1 {
+			return
+		}
+		stops := make([]overlay.EffortStop, len(mt.thinkingLevels))
+		for i, item := range mt.thinkingLevels {
+			lv := item
+			lbl := settingsThinkingOptionLabel(lv, msgs, sm)
+			stops[i] = overlay.EffortStop{
+				ID:    lv.ID,
+				Label: func() string { return lbl },
+				IsOff: strings.EqualFold(strings.TrimSpace(lv.ID), "off"),
+			}
+		}
+		overlay.BuildEffortFooter(overlay.EffortFooterSpec{
+			Key:         "subagents-effort-" + name,
+			Title:       func() string { return locales.In(st.localeTag()).EffortTitle() },
+			SliderLabel: func() string { return locales.In(st.localeTag()).EffortSliderLabel() },
+			Stops:       stops,
+			CurrentIndex: func() int {
+				_ = st.revSig.Get()
+				curM := locales.In(st.localeTag())
+				curSM := settingsTextFor(curM)
+				curCh := st.choices[name]
+				curMT := settingsResolveModelThinking(st, st.roleByName(name), curCh, curM, curSM)
+				_, _, idx, ok := settingsEffectiveThinking(curCh, curMT, curM, curSM)
+				if !ok {
+					return 0
+				}
+				return idx
+			},
+			OnSelect: func(_ int, id string) {
+				curModel := st.choices[name].Model
+				st.setChoice(name, curModel, strings.TrimSpace(id))
+			},
+		})
+	})
 }
 
 func (st *settingsState) buildAvatarPickerPopover(

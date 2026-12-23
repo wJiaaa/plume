@@ -13,6 +13,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func assertCleanReactiveExt(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("Untracked signal reads: %v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("OwnedWrites detected: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticEffects detected: %v", got)
+	}
+}
+
 // TestThinkingOrbMonochromeRenderAndMotion 验证 9 种 Mood 在深/浅色下均为严格纯单色灰白、
 // breathing 为中空圆环、时间推进产生运动且 ReduceMotion 冻结在代表帧。
 func TestThinkingOrbMonochromeRenderAndMotion(t *testing.T) {
@@ -179,30 +192,15 @@ func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
 				chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *state.ChatMessage { return msg })
-				chatrun.BuildThinkingTriggerFor(a, &chatrun.Host{}, false, cp)
-				chatrun.BuildThinkingMenu(a, &chatrun.Host{})
 			})
 		})
 	}, 640, 480)
 	tt.Frame()
 	tt.Advance(1500 * time.Millisecond)
 
-	// 推进时钟后应渲染估算 token 或秒表，且点击思考触发器可打开点阵滑杆弹层。
+	// 推进时钟后应渲染估算 token 或秒表。
 	if !tt.HasText("tokens") && !tt.HasText("1s") {
 		t.Fatalf("运行指示行推进 1.5s 后应显示计时或 token，实际 texts=%q", tt.Texts())
-	}
-	if err := tt.Click("推理强度"); err != nil {
-		// 触发器无障碍标签含当前档位名，改按前缀按钮查找。
-		for _, acc := range tt.AccessAll() {
-			if acc.Role == ui.RoleButton && acc.Bounds.W > 0 {
-				tt.ClickAt(acc.Bounds.Center())
-				break
-			}
-		}
-	}
-	tt.Advance(160 * time.Millisecond)
-	if !a.PaneScopeFor(cp).ThinkingOpen {
-		t.Fatalf("点击推理强度按钮后应打开思考档位菜单")
 	}
 
 	// 消息结束后应切换为透明占位槽且不残留运行读数。

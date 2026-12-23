@@ -327,6 +327,10 @@ func TestComposerOfferFallbackFrostedCardCleanupAndV06Exclusivity(t *testing.T) 
 		t.Fatalf("V08 回退态点击 ModelPicker 失败: %v", err)
 	}
 	soloTT.Frame()
+	if err := soloTT.Click("Model Delta"); err != nil {
+		t.Fatalf("V08 回退态选择 Model Delta 失败: %v", err)
+	}
+	soloTT.Frame()
 	if err := soloTT.Click("开新会话"); err != nil {
 		t.Fatalf("V08 回退态点击开新会话失败: %v", err)
 	}

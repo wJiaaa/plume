@@ -24,7 +24,6 @@ type offerViewState struct {
 	useWorktreeSig *ui.Signal[bool]
 	modelSig       *ui.Signal[string]
 	effortSig      *ui.Signal[string]
-	effortOpen     *ui.Signal[bool]
 	busySig        *ui.Signal[bool]
 	settledSig     *ui.Signal[bool]
 	expiredSig     *ui.Signal[bool]
@@ -50,7 +49,6 @@ type frostedOfferCardSpec struct {
 	worktreeAllowed   func() bool
 	modelSig          *ui.Signal[string]
 	effortSig         *ui.Signal[string]
-	effortOpen        *ui.Signal[bool]
 	expiredSig        *ui.Signal[bool]
 	errSig            *ui.Signal[string]
 	expiryMemo        *ui.Memo[string]
@@ -86,7 +84,6 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 		useWorktreeSig: ui.NewSignal(initWT),
 		modelSig:       ui.NewSignal(strings.TrimSpace(initOffer.Model)),
 		effortSig:      ui.NewSignal(normalizeEffort(initOffer.ThinkingEffort)),
-		effortOpen:     ui.NewSignal(false),
 		busySig:        ui.NewSignal(false),
 		settledSig:     ui.NewSignal(initSettled),
 		expiredSig:     ui.NewSignal(initExpired),
@@ -107,7 +104,6 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 		cur := st.offerSig.Peek()
 		if cur.id() != "" && offerCoord.isOfferSettled(cur.SessionID, cur.id()) {
 			st.settledSig.Set(true)
-			st.effortOpen.Set(false)
 		}
 	})
 
@@ -139,7 +135,6 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 		offerCoord.markSettled(firstNonEmpty(cur.SessionID, v.SessionID), cur.id())
 		offerCoord.releaseClaim(st.claimID)
 		st.claimID = 0
-		st.effortOpen.Set(false)
 	}
 	expiryMemo := mountOfferExpiryMemo(st.expiresAtSig, st.expiredSig, &st.disposed, onOfferExpired)
 
@@ -163,7 +158,6 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 
 		st.busySig.Set(true)
 		st.errSig.Set("")
-		st.effortOpen.Set(false)
 		if !offerCoord.beginDecision(sid, oid) {
 			st.busySig.Set(false)
 			if offerCoord.isOfferSettled(sid, oid) {
@@ -220,7 +214,6 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 			},
 			modelSig:   st.modelSig,
 			effortSig:  st.effortSig,
-			effortOpen: st.effortOpen,
 			expiredSig: st.expiredSig,
 			errSig:     st.errSig,
 			expiryMemo: expiryMemo,
@@ -314,11 +307,7 @@ func renderFrostedOfferCard(r ui.Reader[theme.Palette], spec frostedOfferCardSpe
 			Align:     s.Center,
 			Expanded:  func() bool { return !spec.collapsedSig.Get() },
 			OnClick: func() {
-				next := !spec.collapsedSig.Peek()
-				spec.collapsedSig.Set(next)
-				if next {
-					spec.effortOpen.Set(false)
-				}
+				spec.collapsedSig.Set(!spec.collapsedSig.Peek())
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
@@ -405,16 +394,26 @@ func renderFrostedOfferCard(r ui.Reader[theme.Palette], spec frostedOfferCardSpe
 							}
 						})
 					})
-					if spec.deps.ModelPicker != nil && spec.modelSig != nil {
+					if (spec.deps.ModelPicker != nil || spec.deps.ResolveThinking != nil) && spec.modelSig != nil {
 						ui.DynamicOn(spec.modelSig.Get, func(sel string) {
-							buildSpawnModelPicker(spec.deps, spec.key+"-model", spec.sessionID, sel, spec.disabledFn, true, spec.effortOpen, func(chosen string) {
-								if spec.onModelChoose != nil {
-									spec.onModelChoose(chosen)
-								}
-							})
+							buildSpawnModelPicker(
+								spec.deps,
+								spec.key+"-model",
+								spec.sessionID,
+								sel,
+								spec.modelSig,
+								spec.effortSig,
+								spec.disabledFn,
+								true,
+								func(chosen string) {
+									if spec.onModelChoose != nil {
+										spec.onModelChoose(chosen)
+									}
+								},
+								spec.onEffortChoose,
+							)
 						})
 					}
-					buildEffortSelector(r, spec.key, spec.sessionID, spec.modelSig, spec.effortSig, spec.effortOpen, spec.disabledFn, true, spec.deps.ResolveThinking, spec.onEffortChoose)
 					buildSpawnActionBtn(r, spawnBtnSpec{
 						key:      spec.key + "-open",
 						label:    textOfferOpenNew,
@@ -477,7 +476,6 @@ func applyOfferCardUpdate(v pluginsurface.View, uiCtx *ui.Context, st *offerView
 	if !merged.isPending() {
 		st.busySig.Set(false)
 		st.settledSig.Set(true)
-		st.effortOpen.Set(false)
 		if strings.EqualFold(strings.TrimSpace(incoming.Status), statusExpired) {
 			st.expiredSig.Set(true)
 		}

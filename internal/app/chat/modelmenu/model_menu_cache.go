@@ -243,6 +243,18 @@ func modelMenuViewportHeight(cardH float32, searchable bool) float32 {
 	return modelMenuMaxHeight - 14
 }
 
+func modelMenuViewportHeightWithChrome(cardH float32, searchable, hasEffortFooter bool) float32 {
+	extra := float32(0)
+	if hasEffortFooter {
+		extra += modelMenuEffortFootH
+	}
+	base := modelMenuViewportHeight(cardH, searchable)
+	if h := base - extra; h > 48 {
+		return h
+	}
+	return 48
+}
+
 // scrollModelMenuActiveIntoView 按虚拟列表几何直接把键盘高亮行滚入视口，使离屏行无需先挂载也能精确滚动。
 func (a *view) scrollModelMenuActiveIntoView(ps *state.PaneScope, layout modelMenuLayout, viewH float32) {
 	if ps == nil || !ps.ModelMenu.Keyed || len(layout.reachable) == 0 {

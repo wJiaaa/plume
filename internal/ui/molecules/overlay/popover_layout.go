@@ -265,8 +265,10 @@ func buildPopoverContent(spec PopoverSpec, card ui.Element) {
 		buildScrollBody()
 	}
 	if spec.Footer != nil {
-		ui.Column().Key(spec.Key+"-footer").Style(
-			style.Width(style.Fill), style.NoShrink(true), style.BorderColor(lineFloat), style.BorderWidth(1, 0, 0, 0),
-		).Children(spec.Footer)
+		ftrAttrs := []style.Attr{style.Width(style.Fill), style.NoShrink(true)}
+		if !spec.NoFooterDivider {
+			ftrAttrs = append(ftrAttrs, style.BorderColor(lineFloat), style.BorderWidth(1, 0, 0, 0))
+		}
+		ui.Column().Key(spec.Key + "-footer").Style(ftrAttrs...).Children(spec.Footer)
 	}
 }

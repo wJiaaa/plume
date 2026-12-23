@@ -6,13 +6,15 @@ package sidechat
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -148,6 +150,8 @@ func TestDispatchCardFourDestinationsPeersModelEffortAndOpenSessionJump(t *testi
 		}
 	}
 	var seenPickerOpts ModelPickerOptions
+	popOpen3 := ui.NewSignal(false)
+	var popAnchor3 ui.Element
 	v3 := h3.makeView(pluginsurface.View{
 		SurfaceID:      "card-new",
 		PaneID:         "pane-left",
@@ -165,19 +169,89 @@ func TestDispatchCardFourDestinationsPeersModelEffortAndOpenSessionJump(t *testi
 					if opts.Selected != "" {
 						lbl = opts.Selected
 					}
-					action.Button(action.ButtonSpec{
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:   opts.Key + "-btn",
 						Label: func() string { return lbl },
-						Size:  action.SizeSM,
-						Tone:  action.ToneGhost,
+						Tone:  primitive.ToneGhost,
+						Ref:   &popAnchor3,
 						OnClick: func() {
-							if opts.OnBeforeOpen != nil {
-								opts.OnBeforeOpen()
-							}
-							if opts.OnSelect != nil {
-								opts.OnSelect("gpt-5")
+							next := !popOpen3.Peek()
+							popOpen3.Set(next)
+							if opts.OnOpenChange != nil {
+								opts.OnOpenChange(next)
 							}
 						},
+						Children: func(_ primitive.InteractiveState) {
+							ui.Text(lbl).Style(s.FontSize(theme.FontControl))
+						},
+					})
+					overlay.PopoverHost(popOpen3.Get, overlay.PopoverHostOptions{}, func() {
+						overlay.Popover(overlay.PopoverSpec{
+							Key:             opts.Key + "-pop",
+							Anchor:          popAnchor3,
+							Width:           272,
+							NoFooterDivider: true,
+							OnClose: func() {
+								popOpen3.Set(false)
+								if opts.OnOpenChange != nil {
+									opts.OnOpenChange(false)
+								}
+							},
+							Body: func(_ ui.Element) {
+								overlay.MenuItem(overlay.MenuItemSpec{
+									Key:   opts.Key + "-pick-gpt5",
+									Title: "gpt-5",
+									OnClick: func() {
+										popOpen3.Set(false)
+										if opts.OnOpenChange != nil {
+											opts.OnOpenChange(false)
+										}
+										if opts.OnSelect != nil {
+											opts.OnSelect("gpt-5")
+										}
+									},
+								})
+							},
+							Footer: func() {
+								ui.Dynamic(func() {
+									var stops []overlay.EffortStop
+									if opts.ThinkingOptions != nil {
+										for _, to := range opts.ThinkingOptions() {
+											id, tLbl := to.ID, to.Label
+											stops = append(stops, overlay.EffortStop{
+												ID:    id,
+												Label: func() string { return tLbl },
+												IsOff: strings.EqualFold(id, "off"),
+											})
+										}
+									}
+									overlay.BuildEffortFooter(overlay.EffortFooterSpec{
+										Key:         opts.Key + "-eff",
+										Title:       func() string { return "推理强度" },
+										SliderLabel: func() string { return "调整推理强度" },
+										Stops:       stops,
+										CurrentIndex: func() int {
+											cur := ""
+											if opts.SelectedThinking != nil {
+												cur = opts.SelectedThinking()
+											}
+											for i, st := range stops {
+												if strings.EqualFold(st.ID, cur) {
+													return i
+												}
+											}
+											return 0
+										},
+										Reduced: func() bool { return true },
+										OnSelect: func(_ int, id string) {
+											if opts.OnSelectThinking != nil {
+												opts.OnSelectThinking(id)
+											}
+										},
+									})
+								})
+							},
+						})
 					})
 				},
 			})
@@ -186,34 +260,28 @@ func TestDispatchCardFourDestinationsPeersModelEffortAndOpenSessionJump(t *testi
 	tt3.SetLocale("zh-Hans")
 	tt3.Frame()
 
-	if seenPickerOpts.Key == "" || !seenPickerOpts.Compact || seenPickerOpts.OnBeforeOpen == nil {
-		t.Fatalf("开新会话行 ModelPickerOptions 须声明 Key/Compact=true/OnBeforeOpen，got=%+v", seenPickerOpts)
+	if seenPickerOpts.Key == "" || !seenPickerOpts.Compact || seenPickerOpts.ThinkingOptions == nil || seenPickerOpts.OnOpenChange == nil {
+		t.Fatalf("开新会话行合体 ModelPickerOptions 须声明 Key/Compact=true/ThinkingOptions/OnOpenChange，got=%+v", seenPickerOpts)
 	}
-	// 先打开思考档位弹层，再触发模型选择器 OnBeforeOpen，验证弹层互斥关闭。
-	if err := tt3.Click("默认档位"); err != nil {
-		t.Fatalf("打开思考档位弹层失败: %v", err)
+	// 打开合体模型与推理强度弹层，先在底部点阵滑杆选「高」，再选模型 gpt-5 收起弹层。
+	if err := tt3.Click("默认模型"); err != nil {
+		t.Fatalf("打开合体模型弹层失败: %v", err)
 	}
 	tt3.Frame()
 	if !tt3.HasText("高") {
-		t.Fatalf("思考档位弹层应已展开，texts=%q", tt3.Texts())
+		t.Fatalf("合体模型弹层底部应展示推理强度刻度，texts=%q", tt3.Texts())
 	}
-	// 选模型 gpt-5（触发 OnBeforeOpen 自动收起思考档位弹层）。
-	if err := tt3.Click("默认模型"); err != nil {
-		t.Fatalf("点击模型选择器失败: %v", err)
-	}
-	tt3.Frame()
-	if !tt3.HasText("gpt-5") || tt3.HasExactText("高") {
-		t.Fatalf("选择模型后应显示 gpt-5 且互斥收起思考档位弹层，texts=%q", tt3.Texts())
-	}
-	// 选思考档位「高」。
-	if err := tt3.Click("默认档位"); err != nil {
-		t.Fatalf("打开思考档位弹层失败: %v", err)
-	}
-	tt3.Frame()
 	if err := tt3.Click("高"); err != nil {
 		t.Fatalf("选择思考档位「高」失败: %v", err)
 	}
 	tt3.Frame()
+	if err := tt3.Click("gpt-5"); err != nil {
+		t.Fatalf("选择模型 gpt-5 失败: %v", err)
+	}
+	tt3.Frame()
+	if !tt3.HasText("gpt-5") || tt3.HasExactText("高") {
+		t.Fatalf("选择模型后应显示 gpt-5 且收起合体弹层，texts=%q", tt3.Texts())
+	}
 	// 切换做完送回开关（关 -> 再开，保持 true 透传）。
 	if err := tt3.Click("做完送回"); err != nil {
 		t.Fatalf("关闭做完送回失败: %v", err)

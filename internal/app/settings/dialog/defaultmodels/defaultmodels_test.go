@@ -380,3 +380,54 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 
 	assertCleanReactive(t, tester)
 }
+
+func TestDefaultChatModelIntegratedEffortFooter(t *testing.T) {
+	st := NewState()
+	effortSig := ui.NewSignal("medium")
+	var savedEffort string
+	host := Host{
+		ChatModels:       sampleChatOptions,
+		ImageModels:      sampleImageOptions,
+		DefaultChatModel: "openai/gpt-5-mini",
+		Reduced:          func() bool { return true },
+		ChatThinkingOptions: func() []modelpicker.EffortOption {
+			return []modelpicker.EffortOption{
+				{ID: "low", Label: func() string { return "低" }},
+				{ID: "medium", Label: func() string { return "中" }},
+				{ID: "high", Label: func() string { return "高" }},
+			}
+		},
+		ChatThinkingEffort: effortSig.Get,
+		OnSelectChatEffort: func(id string) {
+			savedEffort = id
+			effortSig.Set(id)
+		},
+	}
+
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	m := locales.In("zh-Hans")
+
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+			BuildPage(m, st, host)
+		})
+		BuildOverlays(m, st, host)
+	}, 760, 640)
+	defer tt.Close()
+
+	tt.Frame()
+	if err := tt.Click(m.SettingsDefaultChatModelTitle()); err != nil {
+		t.Fatalf("打开默认对话模型弹层失败：%v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("高"); err != nil {
+		t.Fatalf("在默认对话模型弹层底部点击「高」失败：%v", err)
+	}
+	tt.Frame()
+	if savedEffort != "high" || !st.HasChildOverlay() {
+		t.Fatalf("切换默认推理强度后应保存 high 且保持弹层展开：saved=%q open=%v", savedEffort, st.HasChildOverlay())
+	}
+	assertCleanReactive(t, tt)
+}

@@ -239,14 +239,16 @@ func renderMenuCheckSlot(reserve bool, selectedFn func() bool, size float32, col
 
 // MenuPopupSpec 描述挂载在 MyGo MenuBase 弹层面板上的 Plume 统一菜单外观与尺寸配置。
 type MenuPopupSpec struct {
-	Key        string
-	Anchor     ui.Element
-	AnchorSize ui.Reader[ui.Size] // 可选构建期绑定的锚点尺寸读取器，用于 MatchAnchor + MinWidth 模式
-	Align      PopoverAlign
-	Width      float32 // >0 固定宽；<=0 对齐锚点宽度（受 MinWidth 约束）
-	MinWidth   float32
-	MaxHeight  float32 // <=0 默认 PopoverMaxHeight
-	MatchWidth bool    // true 时由 Placement.MatchWidth 精确对齐锚点宽度
+	Key             string
+	Anchor          ui.Element
+	AnchorSize      ui.Reader[ui.Size] // 可选构建期绑定的锚点尺寸读取器，用于 MatchAnchor + MinWidth 模式
+	Align           PopoverAlign
+	Width           float32 // >0 固定宽；<=0 对齐锚点宽度（受 MinWidth 约束）
+	MinWidth        float32
+	MaxHeight       float32 // <=0 默认 PopoverMaxHeight
+	MatchWidth      bool    // true 时由 Placement.MatchWidth 精确对齐锚点宽度
+	NoFooterDivider bool    // true 时省略 Footer 顶部的默认 1px 分隔线
+	Footer          func()  // 可选：固定在滚动列表底部的非滚动区
 }
 
 // MenuPopupPlacement 返回与 Plume 浮层呼吸缝、边距和对齐策略一致的 MyGo MenuBase 弹层定位配置。
@@ -378,8 +380,10 @@ func RenderMenuPopup(panel ui.Element, spec MenuPopupSpec, body func()) {
 		card := ui.Box().Key(spec.Key).Style(cardAttrs...)
 		card.Children(func() {
 			buildPopoverContent(PopoverSpec{
-				Key:     spec.Key,
-				Surface: SurfaceMenu,
+				Key:             spec.Key,
+				Surface:         SurfaceMenu,
+				NoFooterDivider: spec.NoFooterDivider,
+				Footer:          spec.Footer,
 				Body: func(ui.Element) {
 					if body != nil {
 						body()

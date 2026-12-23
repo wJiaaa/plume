@@ -1,7 +1,7 @@
 // deps.go 定义 spawnsession 原生视图包由宿主装配端注入的受控交互回调契约 Deps。
 package spawnsession
 
-// ModelPickerOptions 描述 spawnsession 原生视图渲染共享模型选择器时的样式、文案、禁用态与弹层互斥选项。
+// ModelPickerOptions 描述 spawnsession 原生视图渲染共享模型选择器时的样式、文案、推理强度、禁用态与弹层互斥选项。
 type ModelPickerOptions struct {
 	Key                string
 	Selected           string
@@ -9,9 +9,13 @@ type ModelPickerOptions struct {
 	Width              float32
 	FollowDefaultLabel func() string
 	FollowDefaultHint  func() string
+	ThinkingOptions    func() []ThinkingOption
+	SelectedThinking   func() string
+	OnSelectThinking   func(string)
 	Disabled           func() bool
 	PreferTop          bool
 	OnBeforeOpen       func()
+	OnOpenChange       func(bool)
 	OnSelect           func(string)
 }
 

@@ -594,10 +594,6 @@
     }
   },
   "effortTitle": "推理强度",
-  "effortHelpButton": "各档位说明",
-  "effortFaster": "更快",
-  "effortSmarter": "更聪明",
-  "effortProviderNote": "供应商对推理档位的支持不一；「关闭」始终显式要求不要推理。",
   "effortSliderLabel": "调整推理强度",
   "sidebarResizeLabel": "调整侧边栏宽度",
   "railChat": "对话",

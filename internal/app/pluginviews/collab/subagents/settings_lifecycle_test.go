@@ -294,12 +294,10 @@ func TestSettingsMenuBasePopupContractsEscapeAndChildOverlay(t *testing.T) {
 
 	scopeBtn, okS := tt.AccessByRole(ui.RoleButton, "查看的项目")
 	modelBtn, okM := tt.AccessByRole(ui.RoleButton, "general 跟随主会话 · Claude Sonnet")
-	thinkBtn, okT := tt.AccessByRole(ui.RoleButton, "general 默认 · 中")
 	if !okS || scopeBtn.HasPopup != ui.PopupMenu ||
-		!okM || modelBtn.HasPopup != ui.PopupMenu ||
-		!okT || thinkBtn.HasPopup != ui.PopupMenu {
-		t.Fatalf("3 处菜单触发器均须保持 RoleButton + PopupMenu：scope=(%v,%v) model=(%v,%v) think=(%v,%v)",
-			okS, scopeBtn.HasPopup, okM, modelBtn.HasPopup, okT, thinkBtn.HasPopup)
+		!okM || modelBtn.HasPopup != ui.PopupMenu {
+		t.Fatalf("菜单触发器均须保持 RoleButton + PopupMenu：scope=(%v,%v) model=(%v,%v)",
+			okS, scopeBtn.HasPopup, okM, modelBtn.HasPopup)
 	}
 
 	// 展开作用域菜单 -> 通知 OnChildOverlayChange(true) -> 按 Esc 关闭通知 false。
@@ -320,19 +318,14 @@ func TestSettingsMenuBasePopupContractsEscapeAndChildOverlay(t *testing.T) {
 		t.Fatalf("关闭作用域菜单应通知 OnChildOverlayChange(false)，history=%v", overlayHistory)
 	}
 
-	// 展开行内思考菜单后直接切点回退模型菜单：前者关闭且后者正常展开，随后按 Esc 收起。
-	tt.ClickAt(thinkBtn.Bounds.Center())
-	tt.Frame()
-	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "高"); !ok {
-		t.Fatalf("展开思考菜单应渲染「高」菜单项，access=%+v", tt.AccessAll())
-	}
+	// 展开合体模型菜单（同时包含模型列表项与底部点阵滑杆刻度），随后按 Esc 收起。
 	tt.ClickAt(modelBtn.Bounds.Center())
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "GPT-5"); !ok {
-		t.Fatalf("切换点击回退模型按钮应展开模型菜单，access=%+v", tt.AccessAll())
+		t.Fatalf("点击合体模型按钮应展开模型菜单，access=%+v", tt.AccessAll())
 	}
-	if _, still := tt.AccessByRole(ui.RoleMenuItem, "高"); still {
-		t.Fatal("切点模型菜单时旧的思考菜单必须已关闭")
+	if _, ok := tt.Find("调整推理强度"); !ok {
+		t.Fatalf("合体模型弹层底部应渲染推理强度点阵滑杆，texts=%q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()

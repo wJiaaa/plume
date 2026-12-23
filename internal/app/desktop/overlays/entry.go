@@ -34,7 +34,6 @@ type OverlayBuilders struct {
 	BuildBranchMenuPopover               func(win *state.WindowScope)
 	BuildPermissionMenu                  func(win *state.WindowScope, ps *state.PaneScope)
 	BuildComposerAutocompletePopover     func(win *state.WindowScope, ps *state.PaneScope)
-	BuildThinkingMenu                    func(win *state.WindowScope, ps *state.PaneScope)
 	BuildPanelAddMenu                    func()
 	BuildStartPaneOverlays               func()
 	BuildModelMenu                       func(win *state.WindowScope, ps *state.PaneScope)

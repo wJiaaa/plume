@@ -225,7 +225,7 @@ func (ps *PaneScope) HasTransientPopoverOpen() bool {
 	if ps == nil {
 		return false
 	}
-	if ps.ModelMenu.Open || ps.ThinkingOpen || ps.ThinkingHelpOpen || ps.PermOpen || ps.ContextOpen {
+	if ps.ModelMenu.Open || ps.PermOpen || ps.ContextOpen {
 		return true
 	}
 	if ps.Pane != nil && ps.Pane.Composer != nil {
@@ -240,8 +240,6 @@ func (ps *PaneScope) CloseTransientPopovers() {
 		return
 	}
 	ps.ModelMenu.Open = false
-	ps.ThinkingOpen = false
-	ps.ThinkingHelpOpen = false
 	ps.PermOpen = false
 	ps.ContextOpen = false
 	if ps.Pane != nil && ps.Pane.Composer != nil {
@@ -280,7 +278,6 @@ func (ps *PaneScope) PaneSignals() *PaneReactiveSignals {
 		ModelMenuKeyed:      ui.NewSignal(mm.Keyed),
 		ModelMenuCatalogRev: ui.NewSignal(uint64(0)),
 		ContextMenuOpen:     ui.NewSignal(ps.ContextOpen),
-		ThinkingOpen:        ui.NewSignal(ps.ThinkingOpen),
 		PermOpen:            ui.NewSignal(ps.PermOpen),
 		modelCatalogHash:    ps.modelMenuCatalogHash(),
 	}
@@ -317,7 +314,6 @@ func (ps *PaneScope) SyncSignals() {
 	}
 	ps.SyncModelMenuSignals()
 	ps.SyncContextPopoverSignals()
-	ps.SyncThinkingSignals()
 	ps.SyncPermSignals()
 }
 
@@ -355,19 +351,6 @@ func (ps *PaneScope) SyncContextPopoverSignals() {
 	}
 	if s := ps.Reactive; s != nil {
 		syncOverlaySignal(s.ContextMenuOpen, ps.ContextOpen)
-	}
-	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
-	}
-}
-
-// SyncThinkingSignals 仅差量同步本窗格的思考档位弹层开关信号。
-func (ps *PaneScope) SyncThinkingSignals() {
-	if ps == nil {
-		return
-	}
-	if s := ps.Reactive; s != nil {
-		syncOverlaySignal(s.ThinkingOpen, ps.ThinkingOpen)
 	}
 	if ps.win != nil {
 		ps.win.SyncAnyPanePopoverSignal()

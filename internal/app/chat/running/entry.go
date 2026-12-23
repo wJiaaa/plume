@@ -4,13 +4,11 @@ package running
 import (
 	"context"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state"
 )
 
-// Host 定义欢迎页、思考档位菜单与运行指示行所需的最小跨大域回调契约。
+// Host 定义欢迎页与运行指示行所需的最小跨大域回调契约。
 type Host struct {
-	ModelMenu          *chatmodelmenu.Host
 	BuildComposer      func(centered bool)
 	HasWelcomeLine     func() bool
 	CurrentWelcomeLine func(locale string) (string, bool)
@@ -56,21 +54,6 @@ func BuildRunningIndicatorForLiveWithHandoff(
 	newView(a, nil).buildRunningIndicatorReactive(sv, cp, readTurnMsgs, readMsg, handoff)
 }
 
-// BuildThinkingMenu 在主窗口当前激活窗格挂载推理强度菜单（委托至 BuildThinkingMenuFor）。
-func BuildThinkingMenu(a *state.App, h *Host) {
-	BuildThinkingMenuFor(a, h, a.MainWindow(), a.ActivePaneScope())
-}
-
-// BuildThinkingMenuFor 为指定窗口与持久窗格作用域挂载独立推理强度菜单，确保分屏与副窗互不串扰。
-func BuildThinkingMenuFor(a *state.App, h *Host, win *state.WindowScope, ps *state.PaneScope) {
-	newView(a, h).buildThinkingMenuFor(win, ps)
-}
-
-// BuildThinkingTriggerFor 为指定 ChatPane 渲染推理强度触发按钮。
-func BuildThinkingTriggerFor(a *state.App, h *Host, iconOnly bool, cp *state.ChatPane) {
-	newView(a, h).buildThinkingTriggerFor(iconOnly, cp)
-}
-
 func BuildWelcome(a *state.App, h *Host) {
 	newView(a, h).buildWelcomeFor(a.ActivePane(), nil)
 }
@@ -85,18 +68,4 @@ func paneScopedKey(cp *state.ChatPane, name string) string {
 		return cp.ScopedKey(name)
 	}
 	return name
-}
-
-// paneSessionMotionScope 返回触发器槽位的会话隔离键：切会话或切空白页项目时跳过翻落动效，同会话手动调整时保留。
-func (a *view) paneSessionMotionScope(cp *state.ChatPane) string {
-	var sid string
-	if cp != nil {
-		sid = cp.SessionID
-	} else {
-		sid = a.app.ActiveSessionID()
-	}
-	if sid != "" {
-		return sid
-	}
-	return "blank:" + a.app.Prefs.SelectedProjectID
 }

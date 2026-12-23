@@ -29,6 +29,7 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 		Label:      func() string { return readMsg().SettingsDefaultChatModelTitle() },
 		SelectedID: st.chatModelSig.Get,
 		Options:    chatOpts,
+		Effort:     chatEffortSpecOf(host),
 		Reduced:    reduced,
 		OnSelect: func(modelID string) {
 			st.SetActionError("")

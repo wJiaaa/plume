@@ -10,7 +10,6 @@ import (
 	chatcomposer "plume/internal/app/chat/composer"
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
-	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
@@ -132,7 +131,6 @@ func (a *app) wireHosts() {
 		BuildBranchMenuPopover:               bind1H(s, &a.sidebar.projects, sidebarproj.BuildBranchMenuPopoverFor),
 		BuildPermissionMenu:                  bind2H(s, &a.chat.tools, chattools.BuildPermissionMenuFor),
 		BuildComposerAutocompletePopover:     bind2H(s, &a.chat.composer, chatcomposer.BuildComposerAutocompletePopoverFor),
-		BuildThinkingMenu:                    bind2H(s, &a.chat.running, chatrun.BuildThinkingMenuFor),
 		BuildPanelAddMenu:                    func() { panelframe.BuildPanelAddMenu(&a.panels.frame) },
 		BuildStartPaneOverlays:               func() { panelframe.BuildStartPaneOverlays(&a.panels.frame) },
 		BuildModelMenu:                       bind2H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelMenuFor),

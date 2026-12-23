@@ -475,27 +475,23 @@ func TestSettingsScopeFilteringOverridesAndModelThinking(t *testing.T) {
 	}
 	tester.Frame()
 
-	// 4. 思考强度选择：默认 · 中 -> 选「高」触发 subagents.set_choice。
-	if !tester.HasText("默认 · 中") {
-		t.Fatalf("expected thinking trigger for thinking-capable inherited model; texts=%q", tester.Texts())
+	// 4. 合体模型与推理强度选择：展开模型弹层，在底部点阵滑杆刻度选「高」触发 subagents.set_choice 且菜单保持打开。
+	if !tester.HasText("中") {
+		t.Fatalf("expected inline thinking level for thinking-capable inherited model; texts=%q", tester.Texts())
 	}
-	if err := tester.Click("general 默认 · 中"); err != nil {
-		t.Fatalf("open thinking menu failed: %v", err)
+	if err := tester.Click("general 跟随主会话 · Claude Sonnet"); err != nil {
+		t.Fatalf("open general model menu failed: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("高"); err != nil {
-		t.Fatalf("select high thinking failed: %v", err)
+		t.Fatalf("select high thinking stop failed: %v", err)
 	}
 	tester.Frame()
 	if ch := be.choices["general"]; ch.Thinking != "high" {
 		t.Fatalf("expected general thinking=high persisted via RPC, got %+v", ch)
 	}
 
-	// 5. 切换模型为不支持思考的 GPT-5：持久化 model 且清空 thinking，并隐藏思考按钮。
-	if err := tester.Click("general 跟随主会话 · Claude Sonnet"); err != nil {
-		t.Fatalf("open general model menu failed: %v", err)
-	}
-	tester.Frame()
+	// 5. 在同一弹层切换模型为不支持思考的 GPT-5：持久化 model 且清空 thinking，并隐藏内联思考后缀。
 	if err := tester.Click("GPT-5"); err != nil {
 		t.Fatalf("select GPT-5 failed: %v", err)
 	}
@@ -503,8 +499,8 @@ func TestSettingsScopeFilteringOverridesAndModelThinking(t *testing.T) {
 	if ch := be.choices["general"]; ch.Model != "openai/gpt-5" || ch.Thinking != "" {
 		t.Fatalf("expected model=openai/gpt-5 and thinking cleared, got %+v", ch)
 	}
-	if _, ok := tester.AccessByRole(ui.RoleButton, "general 默认 · 中"); ok {
-		t.Fatalf("non-thinking model GPT-5 should hide thinking trigger")
+	if _, ok := tester.AccessByRole(ui.RoleButton, "general GPT-5"); !ok {
+		t.Fatalf("expected unified trigger updated to GPT-5; texts=%q", tester.Texts())
 	}
 
 	darkSig.Set(true)

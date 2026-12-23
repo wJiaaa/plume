@@ -37,7 +37,6 @@ type PaneReactiveSignals struct {
 	ModelMenuKeyed      *ui.Signal[bool]
 	ModelMenuCatalogRev *ui.Signal[uint64]
 	ContextMenuOpen     *ui.Signal[bool]
-	ThinkingOpen        *ui.Signal[bool]
 	PermOpen            *ui.Signal[bool]
 
 	modelCatalogHash uint64
@@ -52,8 +51,6 @@ type PaneScope struct {
 
 	// 窗格级模型菜单、思考档位、权限与上下文弹层（单一真实所有者；触发按钮句柄由持久 ChatPane 唯一持有）
 	ModelMenu         ModelMenuUIState
-	ThinkingOpen      bool
-	ThinkingHelpOpen  bool
 	ThinkingSliderVal float64
 	PermOpen          bool
 	ContextOpen       bool

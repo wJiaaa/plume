@@ -51,6 +51,7 @@ type pickerReq struct {
 	width                                 float32
 	followDefaultLabel, followDefaultHint func() string
 	placeholder                           func() string
+	effort                                *modelpicker.EffortSpec
 	disabled                              func() bool
 	onBeforeOpen                          func()
 	onOpenChange                          func(bool)
@@ -143,6 +144,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			SelectedID:         readSel,
 			Options:            opts,
 			FollowDefaultLabel: trigLbl,
+			Effort:             req.effort,
 			Width:              cmp.Or(req.width, float32(168)),
 			Disabled:           req.disabled,
 			OnClick: func() {
@@ -170,6 +172,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			Options:            opts,
 			FollowDefaultLabel: followLbl,
 			FollowDefaultHint:  req.followDefaultHint,
+			Effort:             req.effort,
 			Placement:          place,
 			Align:              overlay.AlignEnd,
 			OnClose:            func() { notifyOpen(false) },
@@ -183,10 +186,44 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 	}
 }
 
+func makePickerEffortSpec(
+	optionsFn func() []modelpicker.EffortOption,
+	selectedFn func() string,
+	onSelect func(string),
+) *modelpicker.EffortSpec {
+	if optionsFn == nil {
+		return nil
+	}
+	return &modelpicker.EffortSpec{
+		Options:    optionsFn,
+		SelectedID: selectedFn,
+		OnSelect:   onSelect,
+	}
+}
+
 // SpawnModelPicker 构造供 V06–V08 spawnsession 原生视图使用的共享模型选择器回调。
 func (h *Host) SpawnModelPicker(v pluginsurface.View) func(viewsspawn.ModelPickerOptions) {
 	render := h.newPickerRenderer(v)
 	return func(o viewsspawn.ModelPickerOptions) {
+		var eff *modelpicker.EffortSpec
+		if o.ThinkingOptions != nil {
+			eff = makePickerEffortSpec(func() []modelpicker.EffortOption {
+				src := o.ThinkingOptions()
+				if len(src) == 0 {
+					return nil
+				}
+				out := make([]modelpicker.EffortOption, len(src))
+				for i, item := range src {
+					id, lbl := strings.TrimSpace(item.ID), strings.TrimSpace(item.Label)
+					out[i] = modelpicker.EffortOption{
+						ID:    id,
+						Label: func() string { return cmp.Or(lbl, id) },
+						IsOff: strings.EqualFold(id, "off"),
+					}
+				}
+				return out
+			}, o.SelectedThinking, o.OnSelectThinking)
+		}
 		render(pickerReq{
 			key:                o.Key,
 			selected:           o.Selected,
@@ -195,8 +232,10 @@ func (h *Host) SpawnModelPicker(v pluginsurface.View) func(viewsspawn.ModelPicke
 			preferTop:          o.PreferTop,
 			followDefaultLabel: o.FollowDefaultLabel,
 			followDefaultHint:  o.FollowDefaultHint,
+			effort:             eff,
 			disabled:           o.Disabled,
 			onBeforeOpen:       o.OnBeforeOpen,
+			onOpenChange:       o.OnOpenChange,
 			onSelect:           o.OnSelect,
 		})
 	}
@@ -206,6 +245,25 @@ func (h *Host) SpawnModelPicker(v pluginsurface.View) func(viewsspawn.ModelPicke
 func (h *Host) SideChatModelPicker(v pluginsurface.View) func(viewssidechat.ModelPickerOptions) {
 	render := h.newPickerRenderer(v)
 	return func(o viewssidechat.ModelPickerOptions) {
+		var eff *modelpicker.EffortSpec
+		if o.ThinkingOptions != nil {
+			eff = makePickerEffortSpec(func() []modelpicker.EffortOption {
+				src := o.ThinkingOptions()
+				if len(src) == 0 {
+					return nil
+				}
+				out := make([]modelpicker.EffortOption, len(src))
+				for i, item := range src {
+					id, lbl := strings.TrimSpace(item.ID), strings.TrimSpace(item.Label)
+					out[i] = modelpicker.EffortOption{
+						ID:    id,
+						Label: func() string { return cmp.Or(lbl, id) },
+						IsOff: strings.EqualFold(id, "off"),
+					}
+				}
+				return out
+			}, o.SelectedThinking, o.OnSelectThinking)
+		}
 		render(pickerReq{
 			key:                o.Key,
 			selected:           o.Selected,
@@ -214,8 +272,10 @@ func (h *Host) SideChatModelPicker(v pluginsurface.View) func(viewssidechat.Mode
 			preferTop:          o.PreferTop,
 			followDefaultLabel: o.FollowDefaultLabel,
 			followDefaultHint:  o.FollowDefaultHint,
+			effort:             eff,
 			disabled:           o.Disabled,
 			onBeforeOpen:       o.OnBeforeOpen,
+			onOpenChange:       o.OnOpenChange,
 			openNow:            o.OpenNow,
 			onSelect:           o.OnSelect,
 		})
@@ -226,6 +286,25 @@ func (h *Host) SideChatModelPicker(v pluginsurface.View) func(viewssidechat.Mode
 func (h *Host) SubagentsModelPicker(v pluginsurface.View) func(viewssubagents.ModelPickerOptions) {
 	render := h.newPickerRenderer(v)
 	return func(o viewssubagents.ModelPickerOptions) {
+		var eff *modelpicker.EffortSpec
+		if o.ThinkingOptions != nil {
+			eff = makePickerEffortSpec(func() []modelpicker.EffortOption {
+				src := o.ThinkingOptions()
+				if len(src) == 0 {
+					return nil
+				}
+				out := make([]modelpicker.EffortOption, len(src))
+				for i, item := range src {
+					id, lbl := strings.TrimSpace(item.ID), strings.TrimSpace(item.Label)
+					out[i] = modelpicker.EffortOption{
+						ID:    id,
+						Label: func() string { return cmp.Or(lbl, id) },
+						IsOff: item.IsOff || strings.EqualFold(id, "off"),
+					}
+				}
+				return out
+			}, o.SelectedThinking, o.OnSelectThinking)
+		}
 		render(pickerReq{
 			key:                o.Key,
 			selected:           o.Selected,
@@ -234,6 +313,7 @@ func (h *Host) SubagentsModelPicker(v pluginsurface.View) func(viewssubagents.Mo
 			preferTop:          o.PreferTop,
 			followDefaultLabel: o.FollowDefaultLabel,
 			followDefaultHint:  o.FollowDefaultHint,
+			effort:             eff,
 			disabled:           o.Disabled,
 			onBeforeOpen:       o.OnBeforeOpen,
 			onOpenChange:       o.OnOpenChange,
@@ -446,13 +526,35 @@ func (h *Host) NewSpawnSessionViewDeps(v pluginsurface.View) viewsspawn.Deps {
 	}
 }
 
+// ResolveSideChatThinking 须在 UI 主线程调用：为 sidechat 派单卡解析指定模型或默认继承模型的思考能力与档位。
+func (h *Host) ResolveSideChatThinking(sessionID, modelID string) viewssidechat.ModelThinkingInfo {
+	spawnInfo := h.ResolveSpawnThinking(sessionID, modelID)
+	out := viewssidechat.ModelThinkingInfo{
+		SupportsThinking: spawnInfo.SupportsThinking,
+		DefaultEffort:    spawnInfo.DefaultEffort,
+		DefaultModelName: spawnInfo.DefaultModelName,
+	}
+	if len(spawnInfo.Options) > 0 {
+		out.Options = make([]viewssidechat.ThinkingOption, len(spawnInfo.Options))
+		for i, opt := range spawnInfo.Options {
+			out.Options[i] = viewssidechat.ThinkingOption{
+				ID:        opt.ID,
+				Label:     opt.Label,
+				IsDefault: opt.IsDefault,
+			}
+		}
+	}
+	return out
+}
+
 // NewSideChatViewDeps 为 V09–V11 plume.side-chat 原生视图构造宿主依赖。
 func (h *Host) NewSideChatViewDeps(v pluginsurface.View) viewssidechat.Deps {
 	buildChild, addQuote := turnhost.CollabSideChatChildPair(h.app, h.transcript, v)
 	return viewssidechat.Deps{
-		ModelPicker:   h.SideChatModelPicker(v),
-		BuildChild:    buildChild,
-		AddChildQuote: addQuote,
+		ModelPicker:     h.SideChatModelPicker(v),
+		ResolveThinking: h.ResolveSideChatThinking,
+		BuildChild:      buildChild,
+		AddChildQuote:   addQuote,
 	}
 }
 

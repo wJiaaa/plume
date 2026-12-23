@@ -20,13 +20,14 @@ import (
 
 // 对齐 Plume ModelMenu.tsx + Popover.tsx + theme.css 的常量。
 const (
-	modelMenuWideWidth          = overlay.PopoverWidthWide // MENU_WIDTH.wide
-	modelMenuRailWidth  float32 = 380                      // MODEL_MENU_RAIL_WIDTH
-	modelMenuMaxHeight  float32 = 420                      // MODEL_MENU_MAX_HEIGHT
-	modelMenuSearchFrom         = 8                        // SEARCH_FROM
-	modelMenuShortcuts          = 4                        // SHORTCUTS
-	modelMenuInset              = overlay.PopoverMenuInset
-	modelMenuRowHeight          = overlay.PopoverMenuRowH
+	modelMenuWideWidth           = overlay.PopoverWidthWide // MENU_WIDTH.wide (272px)
+	modelMenuRailWidth   float32 = 380                      // MODEL_MENU_RAIL_WIDTH
+	modelMenuMaxHeight   float32 = 420                      // MODEL_MENU_MAX_HEIGHT
+	modelMenuSearchFrom          = 8                        // SEARCH_FROM
+	modelMenuShortcuts           = 4                        // SHORTCUTS
+	modelMenuInset               = overlay.PopoverMenuInset
+	modelMenuRowHeight           = overlay.PopoverMenuRowH
+	modelMenuEffortFootH         = overlay.EffortFootHeight
 )
 
 // modelMenuSection 是菜单里画出来的一块：收藏列表，或一个供应商。
@@ -134,6 +135,10 @@ func (a *view) openModelMenuFor(cp *state.ChatPane) {
 	ps.CloseTransientPopovers()
 	ps.ModelMenu.Open = true
 	win.SetAnchorPane(cp)
+	if a.paneHasAdjustableThinking(cp) {
+		_, _, idx := a.thinkingModelAndOptionsForPane(cp)
+		ps.ThinkingSliderVal = float64(idx)
+	}
 	ps.ModelMenu.Query = ""
 	ps.ModelMenu.PrevQuery = ""
 	ps.ModelMenu.Pick = state.RailPickAll
@@ -202,7 +207,16 @@ type triggerModelSnap struct {
 	brand kit.ModelBrand
 }
 
-// buildModelTriggerFor 为指定 ChatPane 画模型切换触发器并隔离按钮 Key 与锚点元素引用。
+type triggerEffortSnap struct {
+	adjustable bool
+	optVal     string
+	optLabel   string
+	tip        string
+	litCount   int
+	isMax      bool
+}
+
+// buildModelTriggerFor 为指定 ChatPane 画模型与推理强度单入口合体触发按钮，并隔离按钮 Key 与锚点元素引用。
 func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	c := ui.Current()
 	pal := theme.Reader()
@@ -222,11 +236,36 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		model, label := a.composerModelTriggerLabelFor(cp)
 		return triggerModelSnap{id: model.Id, label: label, brand: kit.BrandOfModel(model.ModelID, model.Name)}
 	})
+	effortSnapMemo := ui.NewMemo(func() triggerEffortSnap {
+		_ = a.app.Signals.Watch(kit.DomainComposer)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Signals.Watch(kit.DomainChat)
+		if !a.paneHasAdjustableThinking(cp) {
+			return triggerEffortSnap{}
+		}
+		_, options, idx := a.thinkingModelAndOptionsForPane(cp)
+		opt := options[idx]
+		m := readMsgs()
+		lbl := opt.Label(m)
+		return triggerEffortSnap{
+			adjustable: true,
+			optVal:     string(opt.Value),
+			optLabel:   lbl,
+			tip:        m.EffortTriggerTooltip(lbl),
+			litCount:   effortInlineBarLitCount(idx, len(options), opt.Value),
+			isMax:      len(options) > 1 && idx == len(options)-1,
+		}
+	})
 	tipMemo := ui.NewMemo(func() string {
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		model, _ := a.composerModelTriggerLabelFor(cp)
-		return modelTriggerTooltip(readMsgs(), model)
+		base := modelTriggerTooltip(readMsgs(), model)
+		if ef := effortSnapMemo.Get(); ef.adjustable && ef.tip != "" {
+			return base + " · " + ef.tip
+		}
+		return base
 	})
 	// 因为 openModelMenuFor/closeModelMenuFor 仅差量同步本窗格 PaneSignals，所以直接订阅窗格信号，避免跨分屏争抢全局锚点。
 	ps := a.app.PaneScopeFor(cp)
@@ -241,7 +280,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	}
 
 	padEdges := s.Edges{Left: 7, Right: 6}
-	outerGap, innerGap, padH := float32(4), float32(5), float32(13)
+	outerGap, innerGap, padH := float32(5), float32(5), float32(13)
 	if compact {
 		padEdges = s.Edges{Left: 4, Right: 4}
 		outerGap, innerGap, padH = 3, 3, 8
@@ -250,7 +289,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	// 厂商标和名字按模型换 key：外层宽度以无过冲临界阻尼弹簧平滑伸缩，内部先轻快退旧再接力落新，丝滑且零重影。
 	roll := anim.VerticalRollTransition()
 	textStyle := s.Of(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium))
-	maxSlotW := float32(260) - padH - outerGap - 12
+	maxSlotW := float32(236) - padH - outerGap - 12
 	targetSlotWMemo := ui.NewMemo(func() float32 {
 		lbl := modelSnapMemo.Get().label
 		textW := c.ShapeText(lbl, textStyle, 0).Width
@@ -262,6 +301,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		chevKey = cp.ID + ":" + chevKey
 	}
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
+	inkFaintDotCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.65) })
 	iconMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })
 
 	lastScope := ui.Untrack(scopeMemo.Get)
@@ -272,6 +312,14 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 			lastModelLabel = ms.label
 		}
 	})
+	lastEffortScope := ui.Untrack(scopeMemo.Get)
+	lastEffortLabel := ui.Untrack(effortSnapMemo.Get).optLabel
+	effortSlotMounted := false
+	ui.Watch(effortSnapMemo.Get, func(ef, _ triggerEffortSnap) {
+		if scopeMemo.Peek() == lastEffortScope {
+			lastEffortLabel = ef.optLabel
+		}
+	})
 	fadeSpec := ui.Animation{Duration: 110 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        paneScopedKey(cp, "composer-model-btn"),
@@ -279,7 +327,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		Tone:       primitive.ToneGhost,
 		Radius:     primitive.RadiusBtn,
 		Height:     28,
-		MaxWidth:   260,
+		MaxWidth:   320,
 		Padding:    s.Padding(padEdges),
 		Gap:        outerGap,
 		Active:     openHereMemo.Get,
@@ -335,6 +383,65 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 					})
 				})
 			})
+
+			ui.Show(func() bool { return effortSnapMemo.Get().adjustable }, func() {
+				if compact {
+					buildInlineEffortBars(
+						pal,
+						func() int { return effortSnapMemo.Get().litCount },
+						func() bool { return effortSnapMemo.Get().isMax },
+					)
+					return
+				}
+				ui.Text("·").Style(s.FontSize(11), s.TextColor(inkFaintDotCol), s.SingleLine(true), s.NoShrink(true))
+				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					buildInlineEffortBars(
+						pal,
+						func() int { return effortSnapMemo.Get().litCount },
+						func() bool { return effortSnapMemo.Get().isMax },
+					)
+					ui.DynamicOn(scopeMemo.Get, func(scope string) {
+						curEf := ui.Untrack(effortSnapMemo.Get).optLabel
+						fadeCross := effortSlotMounted && scope != lastEffortScope && curEf != lastEffortLabel && !ui.Untrack(isReduced)
+						effortSlotMounted, lastEffortScope, lastEffortLabel = true, scope, curEf
+						efSlot := ui.Box().Key(paneScopedKey(cp, "effort-trigger-slot:"+scope)).Style(
+							s.Height(22), s.Justify(s.Center), s.Align(s.Center), s.Overflow(s.Clip),
+						)
+						if fadeCross {
+							fadeAnim := ui.NewAnimated(float32(0.25), fadeSpec)
+							fadeAnim.Animate(1, fadeSpec)
+							efSlot.Style(ui.LiveOpacity(fadeAnim))
+						}
+						efSlot.Children(func() {
+							ui.DynamicOn(func() string { return effortSnapMemo.Get().optVal }, func(val string) {
+								lblBox := ui.Box().Key(paneScopedKey(cp, "effort-trigger-label-"+val))
+								if !ui.Untrack(isReduced) {
+									theme.ApplyMotion(lblBox, roll)
+								}
+								lblBox.Children(func() {
+									ui.Text(func() string { return effortSnapMemo.Get().optLabel }).Style(
+										s.FontSize(theme.FontSmall),
+										s.SingleLine(true),
+										s.FontWeight(func() s.Weight {
+											if effortSnapMemo.Get().isMax {
+												return theme.WeightMedium
+											}
+											return theme.WeightRegular
+										}),
+										s.TextColor(func() s.Color {
+											cur := pal.Get()
+											if effortSnapMemo.Get().isMax {
+												return cur.Violet
+											}
+											return cur.InkMuted
+										}),
+									)
+								})
+							})
+						})
+					})
+				})
+			})
 			kit.DropdownChevron(chevKey, openHereMemo, 12, iconMutedCol)
 		},
 	})
@@ -348,10 +455,12 @@ type readOnlyBadgeSnap struct {
 	brand      kit.ModelBrand
 	tip        string
 	thinkLabel string
+	litCount   int
+	isMax      bool
 	disabled   bool
 }
 
-// buildReadOnlyModelBadgeFor 渲染子智能体插话输入框右下角的只读模型徽章（对齐 Electron ChildComposer ModelBadge）。
+// buildReadOnlyModelBadgeFor 渲染子智能体插话输入框右下角的只读模型徽章（含同款内联 4 格推理强度柱）。
 func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 	c := ui.Current()
 	pal := theme.Reader()
@@ -371,11 +480,15 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 			t = modelTriggerTooltip(m, model)
 		}
 		var thinkLabel string
+		var litCount int
+		var isMax bool
 		if model.SupportsThinking {
 			effort := a.thinkingEffortForPane(cp)
 			options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
 			if idx := kit.ThinkingOptionIndex(effort, options); idx >= 0 && idx < len(options) && effort != "" && effort != "off" {
 				thinkLabel = options[idx].Label(m)
+				litCount = effortInlineBarLitCount(idx, len(options), options[idx].Value)
+				isMax = len(options) > 1 && idx == len(options)-1
 			}
 		}
 		return readOnlyBadgeSnap{
@@ -383,6 +496,8 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 			brand:      kit.BrandOfModel(model.ModelID, model.Name),
 			tip:        t,
 			thinkLabel: thinkLabel,
+			litCount:   litCount,
+			isMax:      isMax,
 			disabled:   cp != nil && cp.Child.ComposerDisabled,
 		}
 	})
@@ -392,7 +507,7 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 			return
 		}
 		attrs := []s.Attr{
-			s.Height(28), s.Shrink(1), s.MinWidth(0), s.MaxWidth(240),
+			s.Height(28), s.Shrink(1), s.MinWidth(0), s.MaxWidth(260),
 			s.Padding(0, 8), s.Gap(5), s.Align(s.Center), s.Overflow(s.Clip),
 		}
 		labelCol := inkMutedCol
@@ -408,7 +523,9 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 			}
 			ui.Text(snap.label).Style(s.FontSize(13), s.FontWeight(400), s.TextColor(labelCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if snap.thinkLabel != "" {
-				ui.Text("·").Style(s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
+				ui.Text("·").Style(s.FontSize(11), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
+				lit, mx := snap.litCount, snap.isMax
+				buildInlineEffortBars(pal, func() int { return lit }, func() bool { return mx })
 				ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
 			}
 		})

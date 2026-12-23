@@ -108,8 +108,11 @@ func TestSettingsCatalogMergeModelPickerOptionsAndChildOverlay(t *testing.T) {
 			break
 		}
 	}
-	if genOpt == nil || !genOpt.Compact || genOpt.Width != 168 {
-		t.Fatalf("expected Compact=true Width=168 on general ModelPickerOptions, got %+v", genOpt)
+	if genOpt == nil || !genOpt.Compact || genOpt.Width != 240 {
+		t.Fatalf("expected Compact=true Width=240 on general ModelPickerOptions, got %+v", genOpt)
+	}
+	if genOpt.ThinkingOptions == nil || genOpt.SelectedThinking == nil || genOpt.OnSelectThinking == nil {
+		t.Fatalf("expected integrated ThinkingOptions/SelectedThinking/OnSelectThinking on ModelPickerOptions, got %+v", genOpt)
 	}
 	if genOpt.FollowDefaultHint == nil || genOpt.FollowDefaultHint() != "Claude Sonnet" {
 		t.Fatalf("expected FollowDefaultHint to reflect live catalog DefaultModel, got %q", func() string {

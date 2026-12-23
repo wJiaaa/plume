@@ -17,7 +17,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const pickerTriggerWidth = float32(220)
+const pickerTriggerWidth = float32(280)
 
 // BuildPage 渲染「设置 › 默认模型」页面主体（下拉弹层由 BuildOverlays 挂载至顶层 Overlay）。
 func BuildPage(m locales.Messages, st *State, host Host) {
@@ -65,8 +65,20 @@ func buildReactiveRow(_ ui.Reader[theme.Palette], icon *ui.SVG, titleFn, detailF
 	table.ReactiveSettingRowWithIcon(icon, titleFn, detailFn, control)
 }
 
+func chatEffortSpecOf(host Host) *modelpicker.EffortSpec {
+	if host.ChatThinkingOptions == nil {
+		return nil
+	}
+	return &modelpicker.EffortSpec{
+		Options:    host.ChatThinkingOptions,
+		SelectedID: host.ChatThinkingEffort,
+		OnSelect:   host.OnSelectChatEffort,
+	}
+}
+
 func buildDefaultChatRow(r ui.Reader[theme.Palette], readMsg func() locales.Messages, st *State, host Host) {
 	chatOpts := func() []modelpicker.Option { return st.chatModelsOf(host) }
+	chatEffort := chatEffortSpecOf(host)
 	buildReactiveRow(r, icons.MessageSquare,
 		func() string { return readMsg().SettingsDefaultChatModelTitle() },
 		func() string { return readMsg().SettingsDefaultChatModelDetail() },
@@ -84,6 +96,7 @@ func buildDefaultChatRow(r ui.Reader[theme.Palette], readMsg func() locales.Mess
 					SelectedID:         st.chatModelSig.Get,
 					Options:            chatOpts,
 					FollowDefaultLabel: func() string { return readMsg().SettingsDefaultChatModelNone() },
+					Effort:             chatEffort,
 					Width:              pickerTriggerWidth,
 					Disabled:           func() bool { return len(chatOpts()) == 0 },
 					OnClick:            func() { st.ToggleSlot(SlotChat) },

@@ -200,9 +200,12 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	if sendRight > cardRight-6 {
 		t.Fatalf("760px 最小三栏下发送按钮不应溢出卡片：sendRight=%.1f cardRight=%.1f", sendRight, cardRight)
 	}
-	thinkRect, ok := h.tester.Find("推理强度：高")
-	if !ok || thinkRect.W > 32 {
-		t.Fatalf("极窄三栏下推理强度钮应收起为 28×28 纯图标按钮，实际 ok=%v rect=%+v", ok, thinkRect)
+	if h.tester.HasText("高") {
+		t.Fatalf("极窄三栏下合体模型按钮应收起推理强度文字，画面上是 %q", h.tester.Texts())
+	}
+	modelRect := h.app.Composer.Panes.Primary.ModelBtnHandle.Bounds()
+	if modelRect.W <= 0 || modelRect.X+modelRect.W > sendRect.X {
+		t.Fatalf("极窄三栏下合体模型按钮应正常布局且不得压迫发送按钮：model=%+v send=%+v", modelRect, sendRect)
 	}
 }
 

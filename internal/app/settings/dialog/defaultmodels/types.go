@@ -39,6 +39,11 @@ type Host struct {
 	SideChatEnabled    func() bool   // 内置侧边聊天插件是否处于启用态
 	Reduced            func() bool
 
+	// 默认对话模型可选内联的全局默认推理强度（当前模型不支持多档推理时返回空切片自动隐藏）。
+	ChatThinkingOptions func() []modelpicker.EffortOption
+	ChatThinkingEffort  func() string
+	OnSelectChatEffort  func(effortID string)
+
 	OnSelectChatModel     func(modelID string)
 	OnSelectImageModel    func(modelID string)
 	OnSelectTitleModel    func(modelID string)

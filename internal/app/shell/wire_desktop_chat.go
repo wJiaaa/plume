@@ -129,7 +129,6 @@ func (a *app) wireChatHosts() {
 		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
 	}
 	a.chat.running = chatrun.Host{
-		ModelMenu:          &a.chat.modelmenu,
 		BuildComposer:      bind1H(s, &a.chat.composer, chatcomposer.BuildComposer),
 		HasWelcomeLine:     func() bool { return a.extUI.HasWelcomeLine() },
 		CurrentWelcomeLine: func(locale string) (string, bool) { return a.extUI.CurrentWelcomeLine(locale) },

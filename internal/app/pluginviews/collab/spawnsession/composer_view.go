@@ -32,7 +32,6 @@ type composerViewState struct {
 	offerUseWorktreeSig *ui.Signal[bool]
 	offerModelSig       *ui.Signal[string]
 	offerEffortSig      *ui.Signal[string]
-	offerEffortOpen     *ui.Signal[bool]
 	offerExpiresAtSig   *ui.Signal[time.Time]
 	offerExpiredSig     *ui.Signal[bool]
 	offerErrSig         *ui.Signal[string]
@@ -61,7 +60,6 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 		offerUseWorktreeSig: ui.NewSignal(false),
 		offerModelSig:       ui.NewSignal(""),
 		offerEffortSig:      ui.NewSignal(""),
-		offerEffortOpen:     ui.NewSignal(false),
 		offerExpiresAtSig:   ui.NewSignal(time.Time{}),
 		offerExpiredSig:     ui.NewSignal(false),
 		offerErrSig:         ui.NewSignal(""),
@@ -107,7 +105,6 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 		}
 		cur := st.offerSig.Peek()
 		offerCoord.markSettled(firstNonEmpty(cur.SessionID, v.SessionID), cur.id())
-		st.offerEffortOpen.Set(false)
 	}
 	expiryMemo := mountOfferExpiryMemo(st.offerExpiresAtSig, st.offerExpiredSig, &st.disposed, onOfferExpired)
 
@@ -171,7 +168,6 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 
 		st.busyOfferIDSig.Set(oid)
 		st.offerErrSig.Set("")
-		st.offerEffortOpen.Set(false)
 		if !offerCoord.beginDecision(sid, oid) {
 			st.busyOfferIDSig.Set("")
 			if offerCoord.isOfferSettled(sid, oid) {
@@ -238,7 +234,6 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 					},
 					modelSig:   st.offerModelSig,
 					effortSig:  st.offerEffortSig,
-					effortOpen: st.offerEffortOpen,
 					expiredSig: st.offerExpiredSig,
 					errSig:     st.offerErrSig,
 					expiryMemo: expiryMemo,
@@ -476,7 +471,6 @@ func applyComposerStateLive(viewSessionID string, uiCtx *ui.Context, st *compose
 		st.offerUseWorktreeSig.Set(nextWT)
 		st.offerModelSig.Set(strings.TrimSpace(offer.Model))
 		st.offerEffortSig.Set(normalizeEffort(offer.ThinkingEffort))
-		st.offerEffortOpen.Set(false)
 		st.offerErrSig.Set("")
 	} else {
 		if offer.WorktreeSupported != nil && !*offer.WorktreeSupported {
@@ -493,7 +487,6 @@ func applyComposerStateLive(viewSessionID string, uiCtx *ui.Context, st *compose
 	}
 	if offer.id() == "" || !offer.isPending() {
 		st.busyOfferIDSig.Set("")
-		st.offerEffortOpen.Set(false)
 	}
 }
 

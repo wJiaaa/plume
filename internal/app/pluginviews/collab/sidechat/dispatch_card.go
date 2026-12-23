@@ -45,8 +45,6 @@ type dispatchController struct {
 	reportBackSig   *ui.Signal[bool]
 	modelIDSig      *ui.Signal[string]
 	effortSig       *ui.Signal[string]
-	effortOpenSig   *ui.Signal[bool]
-	effortAnchor    ui.Element
 	errTextSig      *ui.Signal[string]
 	lastAttempt     *dispatchAttempt
 	lastOverlayOpen bool
@@ -77,7 +75,6 @@ func BuildDispatch(v pluginsurface.View, deps Deps) {
 		reportBackSig: ui.NewSignal(true),
 		modelIDSig:    ui.NewSignal(""),
 		effortSig:     ui.NewSignal(""),
-		effortOpenSig: ui.NewSignal(false),
 		errTextSig:    ui.NewSignal(""),
 	}
 
@@ -92,11 +89,6 @@ func BuildDispatch(v pluginsurface.View, deps Deps) {
 	})
 
 	ctrl.buildRoot()
-}
-
-func (c *dispatchController) setEffortOpen(open bool) {
-	c.effortOpenSig.Set(open)
-	c.syncOverlayState(open)
 }
 
 func (c *dispatchController) syncOverlayState(open bool) {
@@ -248,8 +240,6 @@ func (c *dispatchController) buildPendingCard() {
 		c.buildDestinationRows()
 		c.buildPendingErrorNotice()
 	})
-
-	c.buildEffortPopover()
 }
 
 func (c *dispatchController) buildResolvedRow(targetID, dest string, canJump bool) {

@@ -332,28 +332,6 @@ func nextRunningWake(elapsed, quietFor time.Duration, awaiting bool) time.Durati
 	return wait
 }
 
-// effortThrustPulse 对齐旧 Plume models.css @keyframes plume-thrust：
-// 周期 1.5s，起得陡（0%→18%）、拖得长（18%→70%），按离滑块远近错开让脉冲往回跑。
-func effortThrustPulse(nowMs float64, col, row int, baseIntensity float32) (alpha, scale float32) {
-	const periodMs = 1500.0
-	delayMs := float64((effortSliderCols-1-col)*34 + row*60)
-	phase := math.Mod(nowMs-delayMs, periodMs)
-	if phase < 0 {
-		phase += periodMs
-	}
-	t := float32(phase / periodMs)
-	switch {
-	case t < 0.18:
-		k := anim.EasePlumeSoft(t / 0.18)
-		return baseIntensity + (1-baseIntensity)*k, 1 + 0.35*k
-	case t < 0.70:
-		k := anim.EasePlumeSoft((t - 0.18) / 0.52)
-		return 1 - (1-baseIntensity)*k, 1.35 - 0.35*k
-	default:
-		return baseIntensity, 1
-	}
-}
-
 // TurnRunningCalls 返回本轮已开跑且未完成的调用，按开跑先后排序（对齐 RunningIndicator runningCalls）。
 // 参数还在写、排着队或等批准（startedAt 为零）的不算。
 func TurnRunningCalls(turnMsgs []*state.ChatMessage) []*state.ToolCallEntry {

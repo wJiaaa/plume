@@ -5,6 +5,7 @@ package spawnsession
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -318,28 +320,98 @@ func TestToolCardWorktreeModelEffortBusyRetryAndHandOff(t *testing.T) {
 		},
 	}
 
+	popOpen := ui.NewSignal(false)
+	var popAnchor ui.Element
 	deps := Deps{
 		ModelPicker: func(opts ModelPickerOptions) {
 			label := "Model Alpha"
 			if opts.Selected == "p/beta" {
 				label = "Model Beta"
 			}
+			effText := func() string {
+				if opts.SelectedThinking != nil {
+					return effortLabel(opts.SelectedThinking())
+				}
+				return ""
+			}
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:      opts.Key,
 				Label:    func() string { return "选择模型" },
 				Tone:     primitive.ToneGhost,
 				Disabled: opts.Disabled,
+				Ref:      &popAnchor,
 				OnClick: func() {
 					if opts.OnBeforeOpen != nil {
 						opts.OnBeforeOpen()
 					}
-					if opts.OnSelect != nil {
-						opts.OnSelect("p/beta")
-					}
+					popOpen.Set(!popOpen.Peek())
 				},
 				Children: func(_ primitive.InteractiveState) {
-					ui.Text(label).Style(s.FontSize(theme.FontControl))
+					ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+						ui.Text(label).Style(s.FontSize(theme.FontControl))
+						ui.Text(effText).Style(s.FontSize(theme.FontCaption))
+					})
 				},
+			})
+			overlay.PopoverHost(popOpen.Get, overlay.PopoverHostOptions{}, func() {
+				overlay.Popover(overlay.PopoverSpec{
+					Key:             opts.Key + "-pop",
+					Anchor:          popAnchor,
+					Width:           272,
+					NoFooterDivider: true,
+					OnClose:         func() { popOpen.Set(false) },
+					Body: func(_ ui.Element) {
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:   opts.Key + "-pick-beta",
+							Title: "Model Beta",
+							OnClick: func() {
+								popOpen.Set(false)
+								if opts.OnSelect != nil {
+									opts.OnSelect("p/beta")
+								}
+							},
+						})
+					},
+					Footer: func() {
+						ui.Dynamic(func() {
+							var stops []overlay.EffortStop
+							if opts.ThinkingOptions != nil {
+								for _, to := range opts.ThinkingOptions() {
+									id, lbl := to.ID, to.Label
+									stops = append(stops, overlay.EffortStop{
+										ID:    id,
+										Label: func() string { return lbl },
+										IsOff: strings.EqualFold(id, "off"),
+									})
+								}
+							}
+							overlay.BuildEffortFooter(overlay.EffortFooterSpec{
+								Key:         opts.Key + "-eff",
+								Title:       func() string { return "推理强度" },
+								SliderLabel: func() string { return "调整推理强度" },
+								Stops:       stops,
+								CurrentIndex: func() int {
+									cur := ""
+									if opts.SelectedThinking != nil {
+										cur = opts.SelectedThinking()
+									}
+									for i, st := range stops {
+										if strings.EqualFold(st.ID, cur) {
+											return i
+										}
+									}
+									return 0
+								},
+								Reduced: func() bool { return true },
+								OnSelect: func(_ int, id string) {
+									if opts.OnSelectThinking != nil {
+										opts.OnSelectThinking(id)
+									}
+								},
+							})
+						})
+					},
+				})
 			})
 		},
 	}
@@ -360,26 +432,26 @@ func TestToolCardWorktreeModelEffortBusyRetryAndHandOff(t *testing.T) {
 		t.Fatalf("默认空思考档位应显示「关」，texts=%q", tt.Texts())
 	}
 
-	// 1. 切换工作树开关 + 经 ModelPicker 切 Model Beta + 切思考档位「高」均发 proposal.update_options。
+	// 1. 切换工作树开关 + 展开合体 ModelPicker 切思考档位「高」并切 Model Beta，均发 proposal.update_options。
 	if err := tt.Click("工作树"); err != nil {
 		t.Fatalf("点击工作树开关失败: %v", err)
 	}
 	tt.Frame()
 	if err := tt.Click("选择模型"); err != nil {
-		t.Fatalf("点击 ModelPicker 失败: %v", err)
+		t.Fatalf("点击合体 ModelPicker 失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("高"); err != nil {
+		t.Fatalf("在合体弹层底部选择思考档位「高」失败: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("Model Beta"); err != nil {
+		t.Fatalf("选择 Model Beta 失败: %v", err)
 	}
 	tt.Frame()
 	if !tt.HasText("Model Beta") {
 		t.Fatalf("ModelPicker 选择后应刷新为 Model Beta，texts=%q", tt.Texts())
 	}
-	if err := tt.Click("思考档位"); err != nil {
-		t.Fatalf("点击思考档位失败: %v", err)
-	}
-	tt.Frame()
-	if err := tt.Click("高"); err != nil {
-		t.Fatalf("选择思考档位「高」失败: %v", err)
-	}
-	tt.Frame()
 	if len(calls) != 3 {
 		t.Fatalf("三次选项修改应各触发一次 proposal.update_options，got=%+v", calls)
 	}

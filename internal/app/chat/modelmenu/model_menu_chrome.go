@@ -16,7 +16,7 @@ import (
 
 func (a *view) buildModelMenuSearch(
 	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, querySig *ui.Signal[string],
-	resetList func(), moveActive func(int), commitActive func(),
+	resetList func(), moveActive func(int), commitActive func(), stepEffort func(int) bool,
 ) {
 	m := ui.Untrack(readMsgs)
 	kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
@@ -54,6 +54,14 @@ func (a *view) buildModelMenuSearch(
 			case ui.KeyEnter:
 				commitActive()
 				return true
+			case ui.KeyLeft:
+				if k.Text() == "" && querySig.Peek() == "" && stepEffort != nil && stepEffort(-1) {
+					return true
+				}
+			case ui.KeyRight:
+				if k.Text() == "" && querySig.Peek() == "" && stepEffort != nil && stepEffort(1) {
+					return true
+				}
 			case ui.KeyEscape:
 				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")

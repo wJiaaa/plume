@@ -3089,54 +3089,6 @@ func (msgs Messages) EffortTitle() string {
 	return Catalog.Format(msgs.locale, "effortTitle", nil)
 }
 
-// EffortHelpButton says "各档位说明"
-// in the language the app shows.
-func EffortHelpButton() string {
-	return Catalog.Say("effortHelpButton", nil)
-}
-
-// EffortHelpButton says "各档位说明"
-// in the language of msgs.
-func (msgs Messages) EffortHelpButton() string {
-	return Catalog.Format(msgs.locale, "effortHelpButton", nil)
-}
-
-// EffortFaster says "更快"
-// in the language the app shows.
-func EffortFaster() string {
-	return Catalog.Say("effortFaster", nil)
-}
-
-// EffortFaster says "更快"
-// in the language of msgs.
-func (msgs Messages) EffortFaster() string {
-	return Catalog.Format(msgs.locale, "effortFaster", nil)
-}
-
-// EffortSmarter says "更聪明"
-// in the language the app shows.
-func EffortSmarter() string {
-	return Catalog.Say("effortSmarter", nil)
-}
-
-// EffortSmarter says "更聪明"
-// in the language of msgs.
-func (msgs Messages) EffortSmarter() string {
-	return Catalog.Format(msgs.locale, "effortSmarter", nil)
-}
-
-// EffortProviderNote says "供应商对推理档位的支持不一；「关闭」始终显式要求不要推理。"
-// in the language the app shows.
-func EffortProviderNote() string {
-	return Catalog.Say("effortProviderNote", nil)
-}
-
-// EffortProviderNote says "供应商对推理档位的支持不一；「关闭」始终显式要求不要推理。"
-// in the language of msgs.
-func (msgs Messages) EffortProviderNote() string {
-	return Catalog.Format(msgs.locale, "effortProviderNote", nil)
-}
-
 // EffortSliderLabel says "调整推理强度"
 // in the language the app shows.
 func EffortSliderLabel() string {

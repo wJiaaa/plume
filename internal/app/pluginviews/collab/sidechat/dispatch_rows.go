@@ -14,7 +14,6 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -139,7 +138,6 @@ func (c *dispatchController) buildNewSessionDestRow(busyFn, disabledFn func() bo
 				})
 
 				c.buildModelPickerControl(disabledFn)
-				c.buildEffortTriggerControl(disabledFn)
 			})
 		}, func() {
 			c.submitDispatch(dispatchAttempt{
@@ -152,24 +150,96 @@ func (c *dispatchController) buildNewSessionDestRow(busyFn, disabledFn func() bo
 		})
 }
 
+func (c *dispatchController) resolveDispatchThinking(modelID string) (supports bool, defEffort string, opts []ThinkingOption) {
+	sid := firstNonEmpty(c.detailsSig.Peek().ParentID, c.view.OwnerSessionID, c.view.SessionID)
+	if c.deps.ResolveThinking != nil {
+		info := c.deps.ResolveThinking(sid, strings.TrimSpace(modelID))
+		if !info.SupportsThinking {
+			return false, "off", nil
+		}
+		if len(info.Options) > 0 {
+			return true, strings.ToLower(strings.TrimSpace(info.DefaultEffort)), info.Options
+		}
+	}
+	fallback := make([]ThinkingOption, 0, len(thinkingEffortOptions))
+	for _, item := range thinkingEffortOptions {
+		if item.value == "" {
+			continue
+		}
+		fallback = append(fallback, ThinkingOption{
+			ID:        item.value,
+			Label:     ui.Untrack(item.label),
+			IsDefault: item.value == "medium",
+		})
+	}
+	return true, "medium", fallback
+}
+
 func (c *dispatchController) buildModelPickerControl(disabledFn func() bool) {
 	if c.deps.ModelPicker != nil {
+		var defaultHint func() string
+		if c.deps.ResolveThinking != nil {
+			defaultHint = func() string {
+				sid := firstNonEmpty(c.detailsSig.Get().ParentID, c.view.OwnerSessionID, c.view.SessionID)
+				return strings.TrimSpace(c.deps.ResolveThinking(sid, "").DefaultModelName)
+			}
+		}
 		ui.DynamicOn(c.modelIDSig.Get, func(sel string) {
+			thinkingOptsFn := func() []ThinkingOption {
+				supports, _, opts := c.resolveDispatchThinking(sel)
+				if !supports || len(opts) <= 1 {
+					return nil
+				}
+				return opts
+			}
+			selectedThinkingFn := func() string {
+				if cur := strings.ToLower(strings.TrimSpace(c.effortSig.Get())); cur != "" {
+					return cur
+				}
+				supports, defEff, opts := c.resolveDispatchThinking(sel)
+				if !supports {
+					return "off"
+				}
+				if defEff != "" {
+					return defEff
+				}
+				if len(opts) > 0 {
+					return opts[0].ID
+				}
+				return ""
+			}
 			c.deps.ModelPicker(ModelPickerOptions{
 				Key:                c.cardKey + "-model",
 				Selected:           sel,
 				Compact:            true,
+				Width:              240,
 				FollowDefaultLabel: textDispatchModelInherit,
-				Disabled:           disabledFn,
-				OnBeforeOpen: func() {
-					c.setEffortOpen(false)
+				FollowDefaultHint:  defaultHint,
+				ThinkingOptions:    thinkingOptsFn,
+				SelectedThinking:   selectedThinkingFn,
+				OnSelectThinking: func(val string) {
+					if c.busyDestSig.Peek() != "" {
+						return
+					}
+					c.effortSig.Set(strings.ToLower(strings.TrimSpace(val)))
 				},
+				Disabled:     disabledFn,
+				OnOpenChange: c.syncOverlayState,
 				OnSelect: func(picked string) {
 					if c.busyDestSig.Peek() != "" {
 						return
 					}
-					c.setEffortOpen(false)
-					c.modelIDSig.Set(strings.TrimSpace(picked))
+					next := strings.TrimSpace(picked)
+					c.modelIDSig.Set(next)
+					if cur := strings.ToLower(strings.TrimSpace(c.effortSig.Peek())); cur != "" && c.deps.ResolveThinking != nil {
+						supports, _, opts := c.resolveDispatchThinking(next)
+						valid := supports && slices.ContainsFunc(opts, func(o ThinkingOption) bool {
+							return strings.EqualFold(o.ID, cur)
+						})
+						if !valid {
+							c.effortSig.Set("")
+						}
+					}
 				},
 			})
 		})
@@ -197,73 +267,6 @@ func (c *dispatchController) buildModelPickerControl(disabledFn func() bool) {
 				s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(96),
 			)
 		},
-	})
-}
-
-func (c *dispatchController) buildEffortTriggerControl(disabledFn func() bool) {
-	inkCol := theme.ColorOf(c.r, palInk)
-	mutedCol := theme.ColorOf(c.r, palMuted)
-	labelFn := func() string { return effortLabelFor(c.effortSig.Get()) }
-
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:        c.cardKey + "-effort-select",
-		Label:      labelFn,
-		Tooltip:    textDispatchEffortLabel,
-		Tone:       primitive.ToneGhost,
-		Radius:     primitive.RadiusBtn,
-		Height:     26,
-		Padding:    s.Padding(0, 6),
-		Align:      s.Center,
-		ShrinkZero: true,
-		Active:     c.effortOpenSig.Get,
-		Expanded:   c.effortOpenSig.Get,
-		Disabled:   disabledFn,
-		Ref:        &c.effortAnchor,
-		ExtraStyle: []s.Attr{s.Disabled(s.Opacity(0.42))},
-		OnClick: func() {
-			c.setEffortOpen(!c.effortOpenSig.Peek())
-		},
-		Children: func(_ primitive.InteractiveState) {
-			ui.Row().Style(s.Align(s.Center), s.Gap(3)).Children(func() {
-				ui.Icon(icons.Brain).Style(s.Width(13), s.Height(13), s.TextColor(inkCol), s.NoShrink(true))
-				ui.Text(labelFn).Style(s.FontSize(12.5), s.TextColor(inkCol), s.SingleLine(true), s.MaxWidth(64))
-				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(mutedCol), s.NoShrink(true))
-			})
-		},
-	})
-}
-
-func (c *dispatchController) buildEffortPopover() {
-	overlay.PopoverHost(c.effortOpenSig.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
-			Key:       c.cardKey + "-effort-pop",
-			Anchor:    c.effortAnchor,
-			Placement: overlay.PlacementBottom,
-			Width:     176,
-			MaxHeight: 240,
-			Label:     textDispatchEffortLabel,
-			OnClose:   func() { c.setEffortOpen(false) },
-			Body: func(_ ui.Element) {
-				for _, item := range thinkingEffortOptions {
-					opt := item
-					keySuffix := opt.value
-					if keySuffix == "" {
-						keySuffix = "inherit"
-					}
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:   c.cardKey + "-eff-" + keySuffix,
-						Title: ui.Untrack(opt.label),
-						Selected: func() bool {
-							return strings.EqualFold(strings.TrimSpace(c.effortSig.Get()), opt.value)
-						},
-						OnClick: func() {
-							c.effortSig.Set(opt.value)
-							c.setEffortOpen(false)
-						},
-					})
-				}
-			},
-		})
 	})
 }
 

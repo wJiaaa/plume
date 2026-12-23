@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
 
@@ -65,12 +66,23 @@ func (a *view) saveSideChatDefaultModel(modelID string) error {
 }
 
 func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
+	c := ui.Current()
 	ss := a.app.SettingsSignals()
 	chatID := strings.TrimSpace(a.app.Prefs.Model)
 	if chatID == "" || a.app.ModelIndexByID(chatID) < 0 {
 		if active, ok := a.app.ActiveModel(); ok {
 			chatID = strings.TrimSpace(active.Id)
 		}
+	}
+	resolveChatModel := func() (state.ComposerModel, bool) {
+		_ = ss.DefaultModelsRev.Get()
+		_ = ss.DefaultChatModel.Get()
+		_ = a.app.Signals.Watch(kit.DomainComposer)
+		id := strings.TrimSpace(a.app.Prefs.Model)
+		if idx := a.app.ModelIndexByID(id); idx >= 0 {
+			return a.app.Models[idx], true
+		}
+		return a.app.ActiveModel()
 	}
 	if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil && a.app.RT.Ext.ExtBundle.Memory != nil && !st.MemoryLoaded {
 		if cfg, err := a.app.RT.Ext.ExtBundle.Memory.Settings(); err == nil {
@@ -126,6 +138,50 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 		Reduced: func() bool {
 			_ = ss.ReduceMotion.Get()
 			return a.app.WatchReduceMotion()
+		},
+		ChatThinkingOptions: func() []modelpicker.EffortOption {
+			mdl, ok := resolveChatModel()
+			if !ok || !kit.ModelHasAdjustableThinking(mdl.SupportsThinking, mdl.ThinkingOptions) {
+				return nil
+			}
+			src := kit.ThinkingOptionsForModel(mdl.SupportsThinking, mdl.ThinkingOptions)
+			out := make([]modelpicker.EffortOption, len(src))
+			for i, item := range src {
+				opt := item
+				out[i] = modelpicker.EffortOption{
+					ID:    string(opt.Value),
+					Label: func() string { return opt.Label(locales.In(c.Locale())) },
+					IsOff: opt.Value == llm.ThinkingOff,
+				}
+			}
+			return out
+		},
+		ChatThinkingEffort: func() string {
+			_ = ss.ThinkingEffort.Get()
+			mdl, ok := resolveChatModel()
+			if !ok || !kit.ModelHasAdjustableThinking(mdl.SupportsThinking, mdl.ThinkingOptions) {
+				return ""
+			}
+			src := kit.ThinkingOptionsForModel(mdl.SupportsThinking, mdl.ThinkingOptions)
+			if cur := a.app.Prefs.ResolvedThinkingEffort(); cur != "" {
+				return string(src[kit.ThinkingOptionIndex(cur, src)].Value)
+			}
+			for _, raw := range mdl.ThinkingOptions {
+				if raw.IsDefault {
+					return string(raw.ID)
+				}
+			}
+			return string(src[0].Value)
+		},
+		OnSelectChatEffort: func(effortID string) {
+			a.app.Prefs.ThinkingEffort = strings.TrimSpace(effortID)
+			a.app.LastChosenThinkingEffort = ""
+			a.app.SavePreferences()
+			a.app.SyncSessionModelAndEffortOnSwitch()
+			if a.host.NotifyPopoutWindows != nil {
+				a.host.NotifyPopoutWindows()
+			}
+			a.app.Signals.Notify(kit.DomainSettings)
 		},
 		OnSelectChatModel: func(modelID string) {
 			setproviders.SetDefaultModelID(a.app, a.host.Providers, modelID)

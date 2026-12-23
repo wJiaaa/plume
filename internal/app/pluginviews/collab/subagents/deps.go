@@ -3,7 +3,14 @@ package subagents
 
 import "encoding/json"
 
-// ModelPickerOptions 描述子智能体原生视图渲染共享模型选择器时的样式、文案、禁用态与弹层互斥选项。
+// PickerThinkingOption 描述共享模型选择器内联推理强度滑杆的单个档位。
+type PickerThinkingOption struct {
+	ID    string
+	Label string
+	IsOff bool
+}
+
+// ModelPickerOptions 描述子智能体原生视图渲染共享模型选择器时的样式、文案、推理强度、禁用态与弹层互斥选项。
 type ModelPickerOptions struct {
 	Key                string
 	Selected           string
@@ -11,6 +18,9 @@ type ModelPickerOptions struct {
 	Width              float32
 	FollowDefaultLabel func() string
 	FollowDefaultHint  func() string
+	ThinkingOptions    func() []PickerThinkingOption
+	SelectedThinking   func() string
+	OnSelectThinking   func(string)
 	Disabled           func() bool
 	PreferTop          bool
 	OnBeforeOpen       func()

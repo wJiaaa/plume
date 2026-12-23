@@ -44,13 +44,13 @@ func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 	leftSig := leftScope.PaneSignals()
 	rightSig := rightScope.PaneSignals()
 
-	// 左屏打开模型菜单并输入过滤词，右屏打开自动补全与思考档位弹层。
+	// 左屏打开模型菜单并输入过滤词，右屏打开自动补全与模型/权限弹层。
 	leftScope.ModelMenu.Open = true
 	leftScope.ModelMenu.Query = "opus"
 	leftScope.SyncModelMenuSignals()
 
 	rightPane.EnsureComposer().Ac.Open = true
-	rightScope.ThinkingOpen = true
+	rightScope.PermOpen = true
 	rightScope.ModelMenu.Open = true
 	rightScope.ModelMenu.Query = "gpt"
 	rightScope.SyncSignals()
@@ -58,20 +58,20 @@ func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 	if !leftSig.ModelMenuOpen.Peek() || leftSig.ModelMenuQuery.Peek() != "opus" {
 		t.Fatalf("左屏模型菜单信号异常: open=%v query=%q", leftSig.ModelMenuOpen.Peek(), leftSig.ModelMenuQuery.Peek())
 	}
-	if !rightSig.ModelMenuOpen.Peek() || rightSig.ModelMenuQuery.Peek() != "gpt" || !rightSig.ThinkingOpen.Peek() {
-		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q thinking=%v", rightSig.ModelMenuOpen.Peek(), rightSig.ModelMenuQuery.Peek(), rightSig.ThinkingOpen.Peek())
+	if !rightSig.ModelMenuOpen.Peek() || rightSig.ModelMenuQuery.Peek() != "gpt" || !rightSig.PermOpen.Peek() {
+		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q perm=%v", rightSig.ModelMenuOpen.Peek(), rightSig.ModelMenuQuery.Peek(), rightSig.PermOpen.Peek())
 	}
 	if leftPane.EnsureComposer().Ac.Open || !rightPane.EnsureComposer().Ac.Open {
 		t.Fatalf("左右屏自动补全应互不串扰: left=%v right=%v", leftPane.EnsureComposer().Ac.Open, rightPane.EnsureComposer().Ac.Open)
 	}
 
-	// 仅关闭左屏临时弹层时，右屏的模型菜单、补全与思考弹层必须完整保留。
+	// 仅关闭左屏临时弹层时，右屏的模型菜单、补全与权限弹层必须完整保留。
 	leftScope.CloseTransientPopovers()
 	if leftScope.ModelMenu.Open || leftSig.ModelMenuOpen.Peek() {
 		t.Fatal("关闭左屏弹层后左屏 ModelMenu 应为关闭")
 	}
-	if !rightScope.ModelMenu.Open || !rightSig.ModelMenuOpen.Peek() || !rightScope.ThinkingOpen || !rightPane.EnsureComposer().Ac.Open {
-		t.Fatalf("关闭左屏弹层不得影响右屏: modelOpen=%v thinking=%v ac=%v", rightScope.ModelMenu.Open, rightScope.ThinkingOpen, rightPane.EnsureComposer().Ac.Open)
+	if !rightScope.ModelMenu.Open || !rightSig.ModelMenuOpen.Peek() || !rightScope.PermOpen || !rightPane.EnsureComposer().Ac.Open {
+		t.Fatalf("关闭左屏弹层不得影响右屏: modelOpen=%v perm=%v ac=%v", rightScope.ModelMenu.Open, rightScope.PermOpen, rightPane.EnsureComposer().Ac.Open)
 	}
 
 	// 检查 Overlay Key 隔离：primary 保持基准 key，secondary 自动加窗格前缀。

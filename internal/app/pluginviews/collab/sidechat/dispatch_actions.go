@@ -27,7 +27,7 @@ func (c *dispatchController) submitDispatch(att dispatchAttempt) {
 	}
 	c.busyDestSig.Set(att.destKey)
 	c.errTextSig.Set("")
-	c.setEffortOpen(false)
+	c.syncOverlayState(false)
 	attCopy := att
 	c.lastAttempt = &attCopy
 

@@ -181,12 +181,21 @@ func buildPopoverCard(
 		}
 	}
 
+	hasEffort := func() bool {
+		_, _, ok := resolveActiveEffort(spec.Effort)
+		return ok
+	}
+	stepEffort := func(delta int) bool {
+		return stepActiveEffort(spec.Effort, delta)
+	}
+
 	var cardSize ui.Reader[ui.Size]
 	currentViewH := func() float32 {
+		ef := ui.Untrack(hasEffort)
 		if cardSize != nil {
-			return viewportHeightFromCard(cardSize.Peek().Height, mode.searchable)
+			return viewportHeightFromCardWithEffort(cardSize.Peek().Height, mode.searchable, ef)
 		}
-		return viewportHeightFromCard(0, mode.searchable)
+		return viewportHeightFromCardWithEffort(0, mode.searchable, ef)
 	}
 
 	moveActive := func(delta int) {
@@ -248,6 +257,7 @@ func buildPopoverCard(
 		choose:        chooseReachable,
 		moveActive:    moveActive,
 		commitActive:  commitActive,
+		stepEffort:    stepEffort,
 		closeMenu:     closeMenu,
 		pointerGate:   pointerGate,
 		onRowHover: func(flatIdx int) {
@@ -284,6 +294,12 @@ func buildPopoverCard(
 			buildBrandRail(rc, housesMemo, pickSel)
 		}
 	}
+	if spec.Effort != nil {
+		popSpec.NoFooterDivider = true
+		popSpec.Footer = func() {
+			buildPickerEffortFooter(rc, spec.Effort)
+		}
+	}
 
 	popSpec.OnCard = func(card ui.Element) {
 		cardSize = card.Size()
@@ -300,6 +316,18 @@ func buildPopoverCard(
 		card.OverlayShortcut(0, ui.KeyDown, func() { moveActive(1) })
 		card.OverlayShortcut(0, ui.KeyUp, func() { moveActive(-1) })
 		card.OverlayShortcut(0, ui.KeyEnter, commitActive)
+		if spec.Effort != nil {
+			card.OverlayShortcut(0, ui.KeyLeft, func() {
+				if st.querySig.Peek() == "" {
+					stepEffort(-1)
+				}
+			})
+			card.OverlayShortcut(0, ui.KeyRight, func() {
+				if st.querySig.Peek() == "" {
+					stepEffort(1)
+				}
+			})
+		}
 	}
 
 	popSpec.Body = func(card ui.Element) {
@@ -308,7 +336,7 @@ func buildPopoverCard(
 		}
 		windowMemo := ui.NewMemoFunc(func() visibleWindow {
 			snap := layoutMemo.Get()
-			viewH := viewportHeightFromCard(cardSize.Get().Height, mode.searchable)
+			viewH := viewportHeightFromCardWithEffort(cardSize.Get().Height, mode.searchable, hasEffort())
 			return buildVisibleWindow(snap, popKey, scroll.Y(), viewH)
 		}, sameVisibleWindow)
 
@@ -345,4 +373,66 @@ func buildPopoverCard(
 	}
 
 	overlay.Popover(popSpec)
+}
+
+func buildPickerEffortFooter(rc *pickerRenderCtx, eff *EffortSpec) {
+	if eff == nil || eff.Options == nil {
+		return
+	}
+	stopKeyMemo := ui.NewMemo(func() string {
+		opts, _, ok := resolveActiveEffort(eff)
+		if !ok {
+			return ""
+		}
+		var b strings.Builder
+		for i, opt := range opts {
+			if i > 0 {
+				b.WriteByte('|')
+			}
+			b.WriteString(strings.TrimSpace(opt.ID))
+		}
+		return b.String()
+	})
+	palRed := theme.ReducedOf(rc.r)
+	readRed := func() bool { return rc.reduced || palRed() }
+
+	ui.DynamicOn(stopKeyMemo.Get, func(stopKey string) {
+		if stopKey == "" {
+			return
+		}
+		opts := ui.Untrack(eff.Options)
+		if len(opts) <= 1 {
+			return
+		}
+		stops := make([]overlay.EffortStop, len(opts))
+		for i, item := range opts {
+			opt := item
+			id := strings.TrimSpace(opt.ID)
+			lblFn := opt.Label
+			if lblFn == nil {
+				lblFn = func() string { return id }
+			}
+			stops[i] = overlay.EffortStop{
+				ID:    id,
+				Label: lblFn,
+				IsOff: opt.IsOff,
+			}
+		}
+		overlay.BuildEffortFooter(overlay.EffortFooterSpec{
+			Key:         rc.popKey + "-effort",
+			Title:       locales.EffortTitle,
+			SliderLabel: func() string { return rc.msgs().EffortSliderLabel() },
+			Stops:       stops,
+			CurrentIndex: func() int {
+				_, idx, _ := resolveActiveEffort(eff)
+				return idx
+			},
+			Reduced: readRed,
+			OnSelect: func(_ int, id string) {
+				if eff.OnSelect != nil {
+					eff.OnSelect(id)
+				}
+			},
+		})
+	})
 }

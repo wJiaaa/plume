@@ -19,6 +19,7 @@ type settingsModelThinking struct {
 	invalidModel          bool
 	invalidThinking       bool
 	thinkingLevels        []settingsThinkingOpt
+	fallbackThinkingID    string
 	fallbackThinkingLabel string
 }
 
@@ -272,9 +273,34 @@ func settingsResolveModelThinking(
 		}); idx >= 0 {
 			matched = res.thinkingLevels[idx]
 		}
+		res.fallbackThinkingID = matched.ID
 		res.fallbackThinkingLabel = settingsThinkingOptionLabel(matched, m, sm)
 	}
 	return res
+}
+
+func settingsEffectiveThinking(
+	ch settingsChoice,
+	mt settingsModelThinking,
+	m locales.Messages,
+	sm settingsTextSet,
+) (id, label string, idx int, adjustable bool) {
+	if mt.invalidModel || len(mt.thinkingLevels) <= 1 {
+		return "", "", 0, false
+	}
+	want := strings.TrimSpace(ch.Thinking)
+	if want == "" || mt.invalidThinking {
+		want = mt.fallbackThinkingID
+	}
+	foundIdx := 0
+	for i, lv := range mt.thinkingLevels {
+		if strings.EqualFold(strings.TrimSpace(lv.ID), want) {
+			foundIdx = i
+			break
+		}
+	}
+	picked := mt.thinkingLevels[foundIdx]
+	return picked.ID, settingsThinkingOptionLabel(picked, m, sm), foundIdx, true
 }
 
 var settingsBuiltinRoleNames = map[string]bool{

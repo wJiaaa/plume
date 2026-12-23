@@ -58,7 +58,22 @@ const (
 	chatMaxWidth float32 = 760
 )
 
-// ModelPickerOptions 描述侧聊原生视图向宿主共享模型选择器传入的样式、文案、禁用态与弹层互斥选项。
+// ThinkingOption 描述单个模型支持的思考深度档位快照（纯值 DTO，零核心依赖）。
+type ThinkingOption struct {
+	ID        string
+	Label     string
+	IsDefault bool
+}
+
+// ModelThinkingInfo 描述指定模型（为空表示当前默认继承模型）的思考能力与可用档位快照。
+type ModelThinkingInfo struct {
+	SupportsThinking bool
+	DefaultEffort    string
+	DefaultModelName string
+	Options          []ThinkingOption
+}
+
+// ModelPickerOptions 描述侧聊原生视图向宿主共享模型选择器传入的样式、文案、推理强度、禁用态与弹层互斥选项。
 type ModelPickerOptions struct {
 	Key                string
 	Selected           string
@@ -66,9 +81,13 @@ type ModelPickerOptions struct {
 	Width              float32
 	FollowDefaultLabel func() string
 	FollowDefaultHint  func() string
+	ThinkingOptions    func() []ThinkingOption
+	SelectedThinking   func() string
+	OnSelectThinking   func(string)
 	Disabled           func() bool
 	PreferTop          bool
 	OnBeforeOpen       func()
+	OnOpenChange       func(bool)
 	OpenNow            *ui.Signal[uint64]
 	OnSelect           func(string)
 }
@@ -76,8 +95,10 @@ type ModelPickerOptions struct {
 // Deps 封装宿主在装配期向 sidechat 原生视图注入的受控交互回调。
 // 所有回调均绑定当前挂载视图与已校验父会话，视图包不持有宿主运行时或全局状态。
 type Deps struct {
-	// ModelPicker 渲染共享模型选择器（支持紧凑态、指定宽度、弹层互斥及程序化展开），供 V10 派单卡与 V11 设置页使用。
+	// ModelPicker 渲染共享模型选择器（支持紧凑态、内联推理强度滑杆、弹层互斥及程序化展开），供 V10 派单卡与 V11 设置页使用。
 	ModelPicker func(ModelPickerOptions)
+	// ResolveThinking 根据当前会话与所选模型 ID（为空表示继承默认模型）返回思考能力与可用档位列表。
+	ResolveThinking func(sessionID, modelID string) ModelThinkingInfo
 	// BuildChild 渲染经宿主父子归属校验后的子会话对话流与输入区；
 	// aboveComposer 非空时由宿主挂载于消息列表与输入框之间（对齐 c9e681b7 AboveComposerSlot），承载 TaskStrip。
 	BuildChild func(childSessionID string, aboveComposer func())

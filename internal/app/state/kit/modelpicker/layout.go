@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/layout/viewport"
+	"plume/internal/ui/molecules/overlay"
 )
 
 type flatItemKind uint8
@@ -264,16 +265,27 @@ func clampActive(active, count int) int {
 }
 
 func viewportHeightFromCard(cardH float32, searchable bool) float32 {
+	return viewportHeightFromCardWithEffort(cardH, searchable, false)
+}
+
+func viewportHeightFromCardWithEffort(cardH float32, searchable, hasEffort bool) float32 {
+	extra := float32(0)
+	if hasEffort {
+		extra = overlay.EffortFootHeight
+	}
+	var base float32
 	if cardH > 64 {
 		if searchable {
-			return max(pickerRowHeight, cardH-49)
+			base = cardH - 49
+		} else {
+			base = cardH - 14
 		}
-		return max(pickerRowHeight, cardH-14)
+	} else if searchable {
+		base = pickerMaxHeight - 49
+	} else {
+		base = pickerMaxHeight - 14
 	}
-	if searchable {
-		return pickerMaxHeight - 49
-	}
-	return pickerMaxHeight - 14
+	return max(pickerRowHeight, base-extra)
 }
 
 func scrollActiveIntoView(st *State, layout pickerLayout, viewH float32) {

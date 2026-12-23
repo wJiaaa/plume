@@ -177,10 +177,10 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 		t.Fatalf("子窗格切模型不应改写主窗口 ModelIdx：got=%d want=0", h.app.ModelIdx)
 	}
 
-	// 打开锚定到子窗格的思考强度弹层，向最右端点击切换为最高档。
-	childPS.ThinkingOpen = true
+	// 打开锚定到子窗格的统一模型弹层，在底部思考强度滑杆最右端点击切换为最高档。
+	childPS.ModelMenu.Open = true
 	mainWin.SetAnchorPane(childPane)
-	childPS.SyncThinkingSignals()
+	childPS.SyncModelMenuSignals()
 	h.app.Signals.Notify()
 	h.settle()
 	var sliderRect ui.Rect

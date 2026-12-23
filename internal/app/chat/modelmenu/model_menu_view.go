@@ -1,4 +1,4 @@
-// model_menu_view.go 渲染模型选择弹层主面板、顶部搜索条与左侧厂商筛选轨（MyGo 1.0 Retained Mode）。
+// model_menu_view.go 渲染模型选择弹层主面板、顶部搜索条、左侧厂商筛选轨与底部可视分档点阵滑杆（MyGo 1.0 Retained Mode）。
 package modelmenu
 
 import (
@@ -214,10 +214,11 @@ func (a *view) buildModelMenuCard(
 
 	var cardEl ui.Element
 	currentViewH := func() float32 {
+		hasEffort := a.paneHasAdjustableThinking(targetPane)
 		if cardEl.Valid() {
-			return modelMenuViewportHeight(cardEl.Bounds().H, mode.searchable)
+			return modelMenuViewportHeightWithChrome(cardEl.Bounds().H, mode.searchable, hasEffort)
 		}
-		return modelMenuViewportHeight(0, mode.searchable)
+		return modelMenuViewportHeightWithChrome(0, mode.searchable, hasEffort)
 	}
 
 	setActive := func(next int, keyed bool) {
@@ -260,6 +261,9 @@ func (a *view) buildModelMenuCard(
 	if mode.railed {
 		menuW = modelMenuRailWidth
 	}
+	stepEffort := func(delta int) bool {
+		return a.stepThinkingEffortForPane(ps, targetPane, delta)
+	}
 	rc := &menuRenderCtx{
 		a: a, ps: ps, paneSig: paneSig, pal: pal, readRed: readRed, readMsgs: readMsgs, targetPane: targetPane,
 		searchable: mode.searchable,
@@ -274,20 +278,20 @@ func (a *view) buildModelMenuCard(
 		chooseModel: chooseModel,
 	}
 
-	initMsgs := ui.Untrack(readMsgs)
 	anchorBtn := ps.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.ModelBtnHandle })
 	spec := overlay.PopoverSpec{
-		Key:          ps.ScopedOverlayKey("model-menu"),
-		Anchor:       anchorBtn,
-		Column:       ps.PaneHandle(),
-		Placement:    overlay.PlacementTop,
-		Align:        overlay.AlignStart,
-		Width:        menuW,
-		Role:         ui.RoleMenu,
-		Label:        func() string { return initMsgs.ModelMenuTitle() },
-		ScrollState:  scroll,
-		HandleEscape: true,
-		OnClose:      func() { a.closeModelMenuFor(ps) },
+		Key:             ps.ScopedOverlayKey("model-menu"),
+		Anchor:          anchorBtn,
+		Column:          ps.PaneHandle(),
+		Placement:       overlay.PlacementTop,
+		Align:           overlay.AlignStart,
+		Width:           menuW,
+		Role:            ui.RoleMenu,
+		Label:           func() string { return readMsgs().ModelMenuTitle() },
+		ScrollState:     scroll,
+		HandleEscape:    true,
+		NoFooterDivider: true,
+		OnClose:         func() { a.closeModelMenuFor(ps) },
 	}
 	if ui.Untrack(readRed) {
 		spec.MotionPreset = overlay.MotionInstant
@@ -295,7 +299,7 @@ func (a *view) buildModelMenuCard(
 	if mode.searchable {
 		spec.Height = modelMenuMaxHeight
 		spec.Header = func() {
-			a.buildModelMenuSearch(ps, pal, readMsgs, querySig, resetList, moveActive, commitActive)
+			a.buildModelMenuSearch(ps, pal, readMsgs, querySig, resetList, moveActive, commitActive, stepEffort)
 		}
 	} else {
 		spec.MaxHeight = modelMenuMaxHeight
@@ -305,8 +309,11 @@ func (a *view) buildModelMenuCard(
 			a.buildModelRail(ps, pal, readMsgs, housesMemo, hasStarredMemo, pickSel, pickSig, resetList)
 		}
 	}
-	if mode.notice != "" {
-		spec.Footer = func() { buildModelMenuLockFooter(pal, mode.notice) }
+	spec.Footer = func() {
+		a.buildModelMenuEffortFooter(ps, targetPane, pal, readRed, readMsgs)
+		if mode.notice != "" {
+			buildModelMenuLockFooter(pal, mode.notice)
+		}
 	}
 
 	spec.OnCard = func(card ui.Element) {
@@ -326,6 +333,16 @@ func (a *view) buildModelMenuCard(
 		card.OverlayShortcut(0, ui.KeyDown, func() { moveActive(1) })
 		card.OverlayShortcut(0, ui.KeyUp, func() { moveActive(-1) })
 		card.OverlayShortcut(0, ui.KeyEnter, commitActive)
+		card.OverlayShortcut(0, ui.KeyLeft, func() {
+			if querySig.Peek() == "" {
+				stepEffort(-1)
+			}
+		})
+		card.OverlayShortcut(0, ui.KeyRight, func() {
+			if querySig.Peek() == "" {
+				stepEffort(1)
+			}
+		})
 		if !mode.searchable {
 			digitKeys := [...]ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4}
 			for idx, dk := range digitKeys {
@@ -347,7 +364,7 @@ func (a *view) buildModelMenuCard(
 		cardSize := card.Size()
 		windowMemo := ui.NewMemoFunc(func() visibleMenuWindow {
 			snap := snapMemo.Get()
-			viewH := modelMenuViewportHeight(cardSize.Get().Height, mode.searchable)
+			viewH := modelMenuViewportHeightWithChrome(cardSize.Get().Height, mode.searchable, a.paneHasAdjustableThinking(targetPane))
 			return buildVisibleMenuWindow(a, ps, snap, mode.searchable, scroll.Y(), viewH)
 		}, sameVisibleMenuWindow)
 		rc.windowMemo = windowMemo

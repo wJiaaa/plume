@@ -33,6 +33,7 @@ type pickerRenderCtx struct {
 	choose        func(optIdx int)
 	moveActive    func(delta int)
 	commitActive  func()
+	stepEffort    func(delta int) bool
 	closeMenu     func()
 	pointerGate   *overlay.PointerHoverGate
 	onRowHover    func(flatIdx int)
@@ -86,6 +87,14 @@ func buildSearchBar(rc *pickerRenderCtx) {
 			case ui.KeyEnter:
 				rc.commitActive()
 				return true
+			case ui.KeyLeft:
+				if k.Text() == "" && querySig.Peek() == "" && rc.stepEffort != nil && rc.stepEffort(-1) {
+					return true
+				}
+			case ui.KeyRight:
+				if k.Text() == "" && querySig.Peek() == "" && rc.stepEffort != nil && rc.stepEffort(1) {
+					return true
+				}
 			case ui.KeyEscape:
 				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")

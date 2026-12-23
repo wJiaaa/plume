@@ -180,17 +180,17 @@ func TestPopoutComposerPopoversIsolatedFromMainWindow(t *testing.T) {
 		t.Fatalf("独立窗切模型应只影响 sB：sB=%q sA=%q", gotB.Id, gotA.Id)
 	}
 
-	// 2. 独立窗点开推理强度菜单与权限菜单：均仅在独立窗渲染，主窗无对应弹层。
-	if err := swTester.Click(m.EffortTriggerTooltip(m.SettingsThinkingLow())); err != nil {
-		t.Fatalf("独立窗点击推理强度按钮失败：%v", err)
+	// 2. 独立窗点开统一模型菜单（内含底部推理强度滑杆）与权限菜单：均仅在独立窗渲染，主窗无对应弹层。
+	if err := swTester.Click("Model Beta"); err != nil {
+		t.Fatalf("独立窗点击统一模型触发按钮失败：%v", err)
 	}
 	swTester.Frame()
 	h.tester.Frame()
-	if !swTester.HasText(m.EffortFaster()) || !swTester.HasText(m.EffortSmarter()) {
-		t.Fatalf("独立窗应弹出推理强度面板，texts=%v", swTester.Texts())
+	if _, ok := swTester.Find(m.EffortSliderLabel()); !ok {
+		t.Fatalf("独立窗模型菜单底部应渲染推理强度滑杆，texts=%v", swTester.Texts())
 	}
-	if h.tester.HasText(m.EffortFaster()) || h.tester.HasText(m.EffortSmarter()) {
-		t.Fatalf("独立窗展开推理强度时主窗不得串弹，main texts=%v", h.tester.Texts())
+	if _, ok := h.tester.Find(m.EffortSliderLabel()); ok {
+		t.Fatalf("独立窗展开模型与推理强度菜单时主窗不得串弹，main texts=%v", h.tester.Texts())
 	}
 
 	permLabel := m.PermTriggerLabel(m.SettingsPermissionAuto())

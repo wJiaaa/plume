@@ -51,18 +51,17 @@ func TestSettingsAgentRowsNoOverlapOnNarrowWidth(t *testing.T) {
 
 		editBtn, okE := tester.AccessByRole(ui.RoleButton, "编辑 general")
 		modelBtn, okM := tester.AccessByRole(ui.RoleButton, "general 跟随主会话 · Claude Sonnet")
-		thinkBtn, okT := tester.AccessByRole(ui.RoleButton, "general 默认 · 中")
 		swCtrl, okSw := tester.AccessByRole(ui.RoleSwitch, "启用 general")
 		copyBtn, okC := tester.AccessByRole(ui.RoleButton, "将 general 复制为新智能体")
-		if !okE || !okM || !okT || !okSw || !okC {
-			t.Fatalf("width=%d 缺少智能体行控件：okE=%v okM=%v okT=%v okSw=%v okC=%v texts=%q",
-				width, okE, okM, okT, okSw, okC, tester.Texts())
+		if !okE || !okM || !okSw || !okC {
+			t.Fatalf("width=%d 缺少智能体行控件：okE=%v okM=%v okSw=%v okC=%v texts=%q",
+				width, okE, okM, okSw, okC, tester.Texts())
 		}
 		if editBtn.Bounds.W < 180 {
 			t.Fatalf("width=%d 智能体左侧编辑区被挤压过窄：%#v", width, editBtn.Bounds)
 		}
 		for name, rect := range map[string]ui.Rect{
-			"model": modelBtn.Bounds, "think": thinkBtn.Bounds, "switch": swCtrl.Bounds, "copy": copyBtn.Bounds,
+			"model": modelBtn.Bounds, "switch": swCtrl.Bounds, "copy": copyBtn.Bounds,
 		} {
 			if settingsRectsOverlap(editBtn.Bounds, rect) {
 				t.Fatalf("width=%d 智能体编辑区与 %s 重叠：edit=%#v ctrl=%#v", width, name, editBtn.Bounds, rect)

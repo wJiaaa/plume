@@ -106,26 +106,10 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 		t.Fatal("极简输入框不应再渲染顶部 Git 分支签")
 	}
 
-	// 3. 推理强度（思考档位）弹层。
-	thinkBtn, ok := h.tester.Find("推理强度：关")
-	if !ok {
-		t.Fatalf("找不到推理强度按钮，画面上是 %q", h.tester.Texts())
-	}
-	if err := h.tester.Click("推理强度：关"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	thinkCard, ok := h.tester.Find("推理强度")
-	if !ok {
-		t.Fatal("未弹出推理强度弹层")
-	}
-	assertNear(t, "推理强度弹层宽度", thinkCard.W, overlay.PopoverWidthDefault)
-	assertNear(t, "推理强度底边与触发器顶边间距", thinkCard.Y+thinkCard.H, thinkBtn.Y-overlay.PopoverGap)
-
-	// 5. 上下文用量弹层。
+	// 3. 上下文用量弹层。
 	ctxBtn, ok := h.tester.Find("上下文用量")
 	if !ok {
-		t.Fatal("找不到上下文用量按钮")
+		t.Fatalf("找不到上下文用量按钮，画面上是 %q", h.tester.Texts())
 	}
 	if err := h.tester.Click("上下文用量"); err != nil {
 		t.Fatal(err)
@@ -138,7 +122,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	assertNear(t, "上下文弹层宽度", ctxCard.W, overlay.PopoverWidthPanel)
 	assertNear(t, "上下文弹层底边与触发器顶边间距", ctxCard.Y+ctxCard.H, ctxBtn.Y-overlay.PopoverGap)
 
-	// 6. 模型菜单：输入框向上弹出（底边距 28px 高的模型按钮顶边 8px；模型按钮与权限按钮同处底栏同行）。
+	// 4. 模型与推理强度统一弹层：输入框向上弹出（单列 300px，底边距模型按钮顶边 8px，内含底部点阵滑杆）。
 	modelText, ok := h.tester.Find(testProvider.Models[0].Name)
 	if !ok {
 		t.Fatalf("找不到模型触发按钮，画面上是 %q", h.tester.Texts())
@@ -155,6 +139,9 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	assertNear(t, "模型菜单底边与模型按钮顶边间距", modelCard.Y+modelCard.H, permBtn.Y-overlay.PopoverGap)
 	if modelCard.Y+modelCard.H >= modelText.Y {
 		t.Fatalf("模型菜单不应遮挡模型按钮文字：card=%v text=%v", modelCard, modelText)
+	}
+	if _, ok := h.tester.Find("调整推理强度"); !ok {
+		t.Fatalf("统一模型菜单底部应内嵌推理强度滑杆，画面上是 %q", h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -629,33 +616,11 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		t.Fatal("选中权限项关闭权限菜单后不应聚焦消息输入框")
 	}
 
-	// 3. 打开权限菜单后转点推理强度按钮，焦点不应被抢回消息输入框；再点一次推理强度按钮关闭也不应抢焦。
+	// 3. 打开权限菜单后转点模型触发按钮，焦点不应被抢回消息输入框；再点一次模型触发按钮关闭也不应抢焦。
 	if err := h.tester.Click("权限模式：请求批准"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if err := h.tester.Click("推理强度：关"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	if h.app.ActivePaneScope().PermOpen || !h.app.ActivePaneScope().ThinkingOpen {
-		t.Fatalf("转点推理强度应关闭权限菜单并打开推理强度菜单：perm=%v think=%v", h.app.ActivePaneScope().PermOpen, h.app.ActivePaneScope().ThinkingOpen)
-	}
-	if h.tester.Focused("消息") {
-		t.Fatal("从权限菜单转点推理强度按钮后不应聚焦消息输入框")
-	}
-	if err := h.tester.Click("推理强度：关"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	if h.app.ActivePaneScope().ThinkingOpen {
-		t.Fatal("再次点击推理强度按钮应关闭菜单")
-	}
-	if h.tester.Focused("消息") {
-		t.Fatal("再次点击推理强度按钮关闭菜单后不应聚焦消息输入框")
-	}
-
-	// 4. 模型菜单：点开 -> 按真实触发按钮坐标再点一次关闭（避免误点弹层内同名模型行），不应聚焦消息输入框。
 	modelBtnRect := h.app.Composer.Panes.Primary.ModelBtnHandle.Bounds()
 	if modelBtnRect.W <= 0 || modelBtnRect.H <= 0 {
 		t.Fatalf("模型触发按钮未完成布局：%v", modelBtnRect)
@@ -666,6 +631,22 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		h.tester.Release(modelBtnRect.Center())
 		h.settle()
 	}
+	clickModelTrigger()
+	if h.app.ActivePaneScope().PermOpen || !h.app.ActivePaneScope().ModelMenu.Open {
+		t.Fatalf("转点模型触发器应关闭权限菜单并打开模型菜单：perm=%v model=%v", h.app.ActivePaneScope().PermOpen, h.app.ActivePaneScope().ModelMenu.Open)
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("从权限菜单转点模型触发按钮后不应聚焦消息输入框")
+	}
+	clickModelTrigger()
+	if h.app.ActivePaneScope().ModelMenu.Open {
+		t.Fatal("再次点击模型触发按钮应关闭菜单")
+	}
+	if h.tester.Focused("消息") {
+		t.Fatal("再次点击模型触发按钮关闭菜单后不应聚焦消息输入框")
+	}
+
+	// 4. 模型菜单再次点开与关闭，均不应聚焦消息输入框。
 	clickModelTrigger()
 	if !h.app.ActivePaneScope().ModelMenu.Open {
 		t.Fatal("点击模型按钮应打开模型菜单")

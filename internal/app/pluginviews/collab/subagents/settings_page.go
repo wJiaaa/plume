@@ -17,6 +17,7 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -27,10 +28,12 @@ type settingsRowCtrlSnap struct {
 	modelLabel     string
 	followDefLabel string
 	followDefHint  string
+	thinkID        string
 	thinkLabel     string
+	thinkLitCount  int
+	thinkIsMax     bool
 	engineIcon     string
 	modelMuted     bool
-	thinkMuted     bool
 	hasThinking    bool
 	invalid        bool
 	disabled       bool
@@ -452,9 +455,12 @@ func (st *settingsState) buildAgentRowControls(
 		m := readM()
 		sm := readSM()
 		mt := settingsResolveModelThinking(st, rec, ch, m, sm)
-		tLabel := ""
-		if len(mt.thinkingLevels) > 0 {
-			tLabel = settingsRowThinkingTriggerLabel(ch, mt, m, sm)
+		effID, effLbl, effIdx, adjustable := settingsEffectiveThinking(ch, mt, m, sm)
+		litCount := 0
+		isMax := false
+		if adjustable {
+			litCount = overlay.EffortInlineBarLitCount(effIdx, len(mt.thinkingLevels), strings.EqualFold(effID, "off"))
+			isMax = effIdx == len(mt.thinkingLevels)-1
 		}
 		followLabel := sm.followMain
 		if mt.definedModel != nil || strings.TrimSpace(mt.definedModelID) != "" {
@@ -471,11 +477,13 @@ func (st *settingsState) buildAgentRowControls(
 			modelLabel:     settingsRowModelTriggerLabel(ch, mt, sm),
 			followDefLabel: followLabel,
 			followDefHint:  followHint,
-			thinkLabel:     tLabel,
+			thinkID:        effID,
+			thinkLabel:     effLbl,
+			thinkLitCount:  litCount,
+			thinkIsMax:     isMax,
 			engineIcon:     mt.engineIcon,
 			modelMuted:     ch.Model == "",
-			thinkMuted:     ch.Thinking == "",
-			hasThinking:    len(mt.thinkingLevels) > 0,
+			hasThinking:    adjustable,
 			invalid:        mt.invalidModel || mt.invalidThinking,
 			disabled:       st.disabled[name],
 			customized:     rec.isCustomized(),
@@ -500,24 +508,7 @@ func (st *settingsState) buildAgentRowControls(
 		s.NoShrink(true), s.Wrap(true), s.MaxWidth(s.Percent(100)),
 		s.Align(s.Center), s.Gap(theme.Space6), s.Padding(theme.Space6, theme.Space12, theme.Space6, theme.Space16),
 	).Children(func() {
-		st.buildRowModelControl(r, ctrlMemo, name)
-
-		ui.Show(func() bool { return ctrlMemo.Get().hasThinking }, func() {
-			thinkOpenSig := ui.NewSignal(false)
-			thinkLead := func(fg func() s.Color) {
-				ui.Icon(icons.Brain).Style(s.Width(13), s.Height(13), s.TextColor(fg), s.NoShrink(true))
-			}
-			thinkBtn := settingsBuildCompactTrigger(r, settingsCompactTriggerSpec{
-				Key:     "subagents-think-btn-" + name,
-				AriaFn:  func() string { return name + " " + ctrlMemo.Get().thinkLabel },
-				TextFn:  func() string { return ctrlMemo.Get().thinkLabel },
-				Lead:    thinkLead,
-				MutedFn: func() bool { return ctrlMemo.Get().thinkMuted },
-				Open:    thinkOpenSig.Get,
-				MaxW:    132,
-			})
-			st.bindThinkingMenu(thinkBtn, thinkOpenSig, name)
-		})
+		st.buildRowModelControl(r, readM, readSM, snapMemo, ctrlMemo, name)
 
 		ui.Show(func() bool { return ctrlMemo.Get().invalid }, func() {
 			ui.Box().Key("subagents-alert-"+name).Style(
@@ -544,19 +535,45 @@ func (st *settingsState) buildAgentRowControls(
 
 func (st *settingsState) buildRowModelControl(
 	r ui.Reader[theme.Palette],
+	readM func() locales.Messages,
+	readSM func() settingsTextSet,
+	snapMemo *ui.Memo[settingsListSnap],
 	ctrlMemo *ui.Memo[settingsRowCtrlSnap],
 	name string,
 ) {
 	if st.deps.ModelPicker != nil {
-		ui.Box().Key("subagents-model-host-"+name).Style(s.MaxWidth(168), s.NoShrink(true)).Children(func() {
+		thinkingOptsFn := func() []PickerThinkingOption {
+			sn := snapMemo.Get()
+			m := readM()
+			sm := readSM()
+			mt := settingsResolveModelThinking(st, sn.byName[name], st.choices[name], m, sm)
+			if mt.invalidModel || len(mt.thinkingLevels) <= 1 {
+				return nil
+			}
+			out := make([]PickerThinkingOption, len(mt.thinkingLevels))
+			for i, lv := range mt.thinkingLevels {
+				out[i] = PickerThinkingOption{
+					ID:    lv.ID,
+					Label: settingsThinkingOptionLabel(lv, m, sm),
+					IsOff: strings.EqualFold(strings.TrimSpace(lv.ID), "off"),
+				}
+			}
+			return out
+		}
+		ui.Box().Key("subagents-model-host-"+name).Style(s.MaxWidth(240), s.NoShrink(true)).Children(func() {
 			ui.DynamicOn(func() string { return ctrlMemo.Get().selectedModel }, func(sel string) {
 				st.deps.ModelPicker(ModelPickerOptions{
 					Key:                "subagents-model-" + name,
 					Selected:           sel,
 					Compact:            true,
-					Width:              168,
+					Width:              240,
 					FollowDefaultLabel: func() string { return ctrlMemo.Get().followDefLabel },
 					FollowDefaultHint:  func() string { return ctrlMemo.Get().followDefHint },
+					ThinkingOptions:    thinkingOptsFn,
+					SelectedThinking:   func() string { return ctrlMemo.Get().thinkID },
+					OnSelectThinking: func(thinkingID string) {
+						st.setChoice(name, ctrlMemo.Peek().selectedModel, strings.TrimSpace(thinkingID))
+					},
 					OnBeforeOpen: func() {
 						st.closeAllMenus()
 					},
@@ -587,14 +604,39 @@ func (st *settingsState) buildRowModelControl(
 			ui.Icon(settingsEngineIcon(k[1])).Style(s.Width(13), s.Height(13), s.TextColor(fg), s.NoShrink(true))
 		})
 	}
+	dotCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.65) })
+	modelTrail := func() {
+		ui.Show(func() bool { return ctrlMemo.Get().hasThinking }, func() {
+			ui.Text("·").Style(s.FontSize(11), s.TextColor(dotCol), s.SingleLine(true), s.NoShrink(true))
+			ui.Row().Style(s.Gap(3.5), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+				overlay.InlineEffortBars(
+					r,
+					func() int { return ctrlMemo.Get().thinkLitCount },
+					func() bool { return ctrlMemo.Get().thinkIsMax },
+				)
+				ui.Text(func() string { return ctrlMemo.Get().thinkLabel }).Style(
+					s.FontSize(theme.FontCaption),
+					s.SingleLine(true),
+					s.TextColor(func() s.Color {
+						cur := r.Get()
+						if ctrlMemo.Get().thinkIsMax {
+							return cur.Violet
+						}
+						return cur.InkMuted
+					}),
+				)
+			})
+		})
+	}
 	modelBtn := settingsBuildCompactTrigger(r, settingsCompactTriggerSpec{
 		Key:     "subagents-model-btn-" + name,
 		AriaFn:  func() string { return name + " " + ctrlMemo.Get().modelLabel },
 		TextFn:  func() string { return ctrlMemo.Get().modelLabel },
 		Lead:    modelLead,
+		Trail:   modelTrail,
 		MutedFn: func() bool { return ctrlMemo.Get().modelMuted },
 		Open:    modelOpenSig.Get,
-		MaxW:    168,
+		MaxW:    240,
 	})
 	st.bindFallbackModelMenu(modelBtn, modelOpenSig, name)
 }
