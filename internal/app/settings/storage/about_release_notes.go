@@ -17,6 +17,35 @@ import (
 )
 
 var aboutEmbeddedNotes = map[string]string{
+	"0.3.14": `<!-- lang:zh-Hans -->
+### MyGo v1.0.0-beta.15 与界面交互升级
+- **升级底层运行环境并恢复菜单中性浅灰高亮**：升级至 MyGo v1.0.0-beta.15（含菜单高亮定制分支），接入终端可见区复制、堆栈与续行路径链接识别、选区预填终端查找、前景 WebView 高刷支持、原生截屏与看图灯箱原生分享；输入框与可选文字的右键菜单恢复与全站自绘菜单一致的中性浅灰悬停。
+- **合并模型选择与推理强度入口**：模型选择菜单与推理强度调节合二为一，底栏推理档位改为统一的点阵滑杆；密码、API Key 与 Base URL 输入框默认关闭输入法，减少误输入。
+- **动态标题建议与正文渲染打磨**：对话主题漂移时在顶栏弹出动态标题刷新建议与确认浮层；流式回复播完收尾后再弹出提问与审批卡；修复多段链接悬停联动、macOS 中文标点错位加宽、主题切换期链接悬停拖尾、灯箱打开首帧定锚与标注按钮配色。
+
+### 拍档（Partners）群聊流畅度与动效
+- **平滑出字、交接防抖与扫光状态**：群聊流式回复接入平滑生长容器与底边自然渐隐，按实际播完进度严格串行接力，回复中状态新增扫光动效与无空帧交叉切换；同位拍档连续回复平滑续条，多位排队成员折叠为稳定单行并在轮到时原地过渡。
+- **发送与原地编辑平滑滚动到位**：发送新消息与原地编辑重发支持平滑滑到锚定位置，消除打开或取消原地编辑框时的首帧高度跳变，短群聊未填满视口时不再追加底部留白避免顶起首句，并释放已落定回复的帧订阅以降低开销。
+
+### 插件外置化、媒体底座与性能优化
+- **更多功能迁出至官方插件市场**：物理迁出内置钩子（Hooks）、LSP 语言服务、代码符号索引、调用轨迹（Trace）、拉取请求（PR）与代码审阅、AI 生图与画廊等模块，由官方市场插件按需承接；补齐外置后的市场直达打开、Cmd+K 检索、返航与浮层守卫。
+- **插件契约 v2.11 与中立媒体底座 v8**：统一受管媒体内容寻址（CAS）存储与作用域归属索引，新增渐变与等宽输入原生组件及权威审批护栏；支持已签名市场单平台解包目录通过校验。
+- **热路径性能与稳定性修复**：优化流式输出、输入排版、后台任务缓冲与存储查询热路径；修复重开历史会话重复显示未完成计划提示条、浮层外部点击误关父卡片与底槽图标错位，以及更新/环境/Git 菜单外部点击穿透，并将启动后首次自动检查更新延迟调整为 5 秒。
+
+<!-- lang:en -->
+### MyGo v1.0.0-beta.15 & Interface Upgrades
+- **Updated runtime & restored neutral menu hover**: Upgraded to MyGo v1.0.0-beta.15 (with the menu-highlight fork), adding visible-only terminal copy, traceback/wrapped-path terminal link detection, selection-prefilled terminal search, high-refresh foreground WebViews, native screen capture, and native lightbox sharing; context menus on text fields and selectable text again use the same soft neutral gray hover as all other menus.
+- **Unified model & reasoning picker**: Combined model selection and reasoning effort into one entry with a unified dot-matrix slider in the footer; disabled IME composition by default on password, API key, and Base URL fields.
+- **Dynamic title refresh & rendering polish**: Added a top-bar suggestion popover when a conversation's topic drifts; deferred question and approval cards until foreground streaming finishes; fixed multi-span link hover/click sync, macOS CoreText CJK punctuation width glitches, link hover trails during theme transitions, lightbox opening anchor frames, and annotation button colors.
+
+### Partners Group Chat Smoothness & Motion
+- **Smooth streaming, relay stability & shimmer states**: Group replies now use a smooth growing container with a soft bottom fade and strictly hand off after playback settles, with shimmering replying indicators and zero-blank crossfades; consecutive replies from the same Partner continue smoothly, and queued members collapse into a stable row that transitions in place.
+- **Smooth scroll-to-anchor & lighter settled rows**: Sending or editing and resending in group chats glides smoothly to the anchor without first-frame height jumps when opening or canceling inline edits; short groups that do not fill the viewport no longer append extra bottom padding that pushes the first message up, and settled replies detach per-frame subscriptions to reduce overhead.
+
+### Externalized Plugins, Media Foundation & Performance
+- **More built-ins moved to the official Marketplace**: Externalized built-in Hooks, LSP language services, symbol indexing, call trace, Pull Requests & code review, and AI image generation/gallery into official Marketplace plugins, alongside direct Marketplace links, Cmd+K discovery, back navigation, and popover guards.
+- **Plugin API v2.11 & neutral media store v8**: Unified managed media content-addressed storage (CAS) and scope indexes, added native gradient and monospace input primitives with authoritative approval guards, and allowed signed single-platform unpacked Marketplace bundles to pass CLI verification.
+- **Hot-path performance & stability fixes**: Sped up streaming output, composer layout, background buffers, and storage queries; fixed duplicate unfinished-plan banners on reopened sessions, outside-click dismissal of parent cards and bottom-slot icon drift, click-through on update/environment/Git popovers, and set the initial startup update check delay to 5 seconds.`,
 	"0.3.13": `<!-- lang:zh-Hans -->
 ### 插件生态、SSH 外置化与原生 TSX 宿主
 - **内置 SSH 迁出至插件市场，沉淀跨插件原生原语**：物理清退内置 SSH 后端与视图，转为由官方插件市场 ` + "`com.plumeai.ssh`" + ` 承接；同步沉淀跨插件 TSX 侧栏、嵌入式聊天窗格、流式终端（含字号热更新与密码掩码）及精准审批卡等通用能力。
@@ -352,7 +381,7 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	clean := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	raw := aboutEmbeddedNotes[clean]
 	if raw == "" {
-		raw = aboutEmbeddedNotes["0.3.13"]
+		raw = aboutEmbeddedNotes["0.3.14"]
 	}
 	return SelectAboutReleaseNotes(raw, locale)
 }
