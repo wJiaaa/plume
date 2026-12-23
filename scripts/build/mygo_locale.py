@@ -28,6 +28,7 @@ except ImportError:  # Windows 等无 fcntl 平台降级为无锁原子替换
 
 MYGO_MODULE = "github.com/egoist/mygo"
 EXPECTED_VERSION = "v1.0.0-beta.15"
+EXPECTED_REPLACEMENT = ("github.com/kittors/mygo", "v1.0.0-beta.15.0.20261223093030-8022cdecae36")
 
 
 def _resolve_patch_cache_root() -> Path:
@@ -135,9 +136,10 @@ def _ensure_patched_source(module: dict, patches: list[Path]) -> Path:
 def prepare_module(root: Path) -> Path:
     env = dict(os.environ, GOWORK="off")
     module = json.loads(subprocess.check_output(["go", "mod", "download", "-json", MYGO_MODULE], env=env))
-    # 只放行精确版本，MyGo 再次变动时强制复核全部补丁。
+    # 只放行精确版本或受控 fork，MyGo 再次变动时强制复核全部补丁。
+    # 带 replace 时 go mod download 返回的是替换模块本身，Path 为 fork 路径。
     found = (module["Path"], module["Version"])
-    if found != (MYGO_MODULE, EXPECTED_VERSION) or "Replace" in module:
+    if found not in ((MYGO_MODULE, EXPECTED_VERSION), EXPECTED_REPLACEMENT) or "Replace" in module:
         raise SystemExit("MyGo 依赖已变化，请复核跨线程语言、虚拟列表绘制与 CoreText 中文标点回归并移除或更新 scripts/build/mygo-*.patch")
 
     script_dir = Path(__file__).resolve().parent

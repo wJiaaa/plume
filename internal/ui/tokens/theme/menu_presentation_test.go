@@ -1,7 +1,9 @@
-// menu_presentation_test.go 验证 theme.Bind 自动启用 ui.PopoverMenus、StylePopoverMenu 与 EditContextMenu 正常开关且零告警。
+// menu_presentation_test.go 验证 theme.Bind 自动启用 ui.PopoverMenus、StylePopoverMenu 与 EditContextMenu 正常开关且零告警，
+// 并守护 MyGo 自绘菜单的悬停高亮与自绘弹层菜单行一致（中性浅灰，不用强调色）。
 package theme
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -45,11 +47,21 @@ func TestBindEnablesPopoverMenusAndStyleHelper(t *testing.T) {
 	}
 }
 
-// TestEditContextMenuOpensAndClosesCleanly 验证输入框默认编辑菜单与 EditContextMenu 在深浅主题下均可正常弹出与关闭且零响应式告警。
+func colorDist(a, b s.Color) float64 {
+	dr, dg, db := float64(a.R)-float64(b.R), float64(a.G)-float64(b.G), float64(a.B)-float64(b.B)
+	return math.Sqrt(dr*dr + dg*dg + db*db)
+}
+
+// TestEditContextMenuOpensAndClosesCleanly 验证输入框默认编辑菜单与 EditContextMenu 在深浅主题下均可正常弹出与关闭、
+// 零响应式告警，且悬停行保持与弹层菜单行同源的中性浅灰高亮（非强调色蓝底、不透明色以便对比度计算）。
 func TestEditContextMenuOpensAndClosesCleanly(t *testing.T) {
 	const w, h = 480, 360
 	for _, dark := range []bool{false, true} {
 		pal := Compute(dark, s.Hex("#339cff"), 0.5)
+		th := BuildUITheme(pal, dark, "")
+		if th.MenuHighlight != pal.CardHover.Over(pal.Shell) || th.MenuHighlight.A != 255 || th.MenuHighlightText != pal.Ink {
+			t.Fatalf("dark=%v 菜单高亮应为 CardHover 叠在面板底色上的不透明色、文字 Ink，得到 %v/%v", dark, th.MenuHighlight, th.MenuHighlightText)
+		}
 		palSig := ui.NewSignal(pal)
 		text := ui.NewSignal("hello world")
 		var ctx *ui.Context
@@ -88,6 +100,20 @@ func TestEditContextMenuOpensAndClosesCleanly(t *testing.T) {
 			}
 			tt.MoveTo(item.Bounds.Center())
 			tt.Advance(time.Second)
+			img := tt.Image()
+			sc := float32(img.Bounds().Dx()) / w
+			at := func(x, y float32) s.Color {
+				p := img.RGBAAt(int(x*sc), int(y*sc))
+				return s.RGB(p.R, p.G, p.B)
+			}
+			midY := item.Bounds.Y + item.Bounds.H/2
+			fill, panel := at(item.Bounds.X+3, midY), at(item.Bounds.X-2, midY)
+			if d := colorDist(fill, pal.Accent); d < 80 {
+				t.Errorf("dark=%v %s 悬停行 %v 过于接近强调色 %v（距离 %.0f）", dark, name, fill, pal.Accent, d)
+			}
+			if d := colorDist(fill, panel); d < 3 || d > 40 {
+				t.Errorf("dark=%v %s 悬停行 %v 应是贴近面板 %v 的浅灰（距离 %.0f）", dark, name, fill, panel, d)
+			}
 			tt.Key(0, ui.KeyEscape)
 			tt.Advance(time.Second)
 			if ctx.PopoverMenuOpen() {
