@@ -83,6 +83,7 @@ func (c *Controller) buildFooterButton(keyPrefix, surfID string, itemsMemo *ui.M
 	}
 
 	var anchor ui.Element
+	iconMemo := ui.NewMemo(func() string { return itemFn().Icon })
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:         keyPrefix + "footer-plug-" + surfID,
 		Label:       labelFn,
@@ -102,6 +103,18 @@ func (c *Controller) buildFooterButton(keyPrefix, surfID string, itemsMemo *ui.M
 			}
 			return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 		})},
+		OnHover: func(in bool) {
+			c.popoverCtx = ctx
+			c.onFooterButtonHover(ctx, ui.Untrack(itemFn), surfID, in)
+		},
+		OnClick: func() {
+			c.onFooterButtonClick(ui.Untrack(itemFn), surfID)
+		},
+		Children: func(primitive.InteractiveState) {
+			ui.DynamicOn(iconMemo.Get, func(iconName string) {
+				ui.Icon(icons.ByName(iconName)).Style(s.Width(15.5), s.Height(15.5))
+			})
+		},
 	})
 	c.anchors[surfID] = btn
 	ui.OnCleanup(func() {
@@ -109,24 +122,10 @@ func (c *Controller) buildFooterButton(keyPrefix, surfID string, itemsMemo *ui.M
 			delete(c.anchors, surfID)
 		}
 	})
-
-	iconMemo := ui.NewMemo(func() string { return itemFn().Icon })
-	btn.Children(func() {
-		ui.DynamicOn(iconMemo.Get, func(iconName string) {
-			ui.Icon(icons.ByName(iconName)).Style(s.Width(15.5), s.Height(15.5))
-		})
-	})
-	btn.OnHover(func(in bool) {
-		c.popoverCtx = ctx
-		c.onFooterButtonHover(ctx, ui.Untrack(itemFn), surfID, in)
-	})
 	btn.OnPress(func(down bool) {
 		if down {
 			c.onFooterButtonPress(surfID)
 		}
-	})
-	btn.OnClick(func() {
-		c.onFooterButtonClick(ui.Untrack(itemFn), surfID)
 	})
 }
 

@@ -210,6 +210,8 @@ func renderPopover(spec PopoverSpec) {
 		// 因为 Placement.SwallowOutside 仅在带 layerOutside 标志的 ui.PopoverBase 图层生效，
 		// 所以开启 SwallowOutside 时改由 PopoverBase 承载外侧点击吞没与关闭通知。
 		localOpen := ui.NewSignal(true)
+		alive := true
+		ui.OnCleanup(func() { alive = false })
 		firstOpen := true
 		ui.Watch(localOpen.Get, func(curOpen, _ bool) {
 			if firstOpen {
@@ -217,7 +219,14 @@ func renderPopover(spec PopoverSpec) {
 				return
 			}
 			if !curOpen {
-				closeOnce()
+				// 因为 MyGo 的 OnPressOutside 监听在 pointerDown 之前就已入队 defer runAfterEvent，
+				// 若此处同步执行 OnClose 清空子浮层状态，外层依赖 OnPressOutside 守卫的父容器（如窄屏悬浮环境卡片）
+				// 会在同一次点击内被连带误关；改经 c.Post 延后到本次事件结束后通知关闭，并用 alive 拦截卸载后的过期回调。
+				c.Post(func() {
+					if alive {
+						closeOnce()
+					}
+				})
 			}
 		})
 		ui.PopoverBase(target, localOpen, build, place)

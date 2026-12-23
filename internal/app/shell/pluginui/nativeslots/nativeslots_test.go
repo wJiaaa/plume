@@ -716,3 +716,76 @@ func TestTSXModalPreservesContentAndTranslucentStyleDuringExitAnimation(t *testi
 		t.Fatalf("expected closingModal cleared after exit, got %+v", ctrl.closingModal)
 	}
 }
+
+func TestFooterSlotButtonIconCenteredInsideActiveSurface(t *testing.T) {
+	item := FooterSlotItem{
+		PluginID:    "plume.theme",
+		Generation:  "g1",
+		SlotID:      "theme_palette",
+		DisplayName: "主题外观",
+		Title:       "主题外观",
+		Icon:        "palette",
+	}
+	h := newTestHarness(t, []FooterSlotItem{item}, nil)
+	defer h.tester.Close()
+
+	// 激活悬停浮层，使底槽按钮进入 Active 浅灰底态。
+	h.surfaces.SetSurfaces([]pluginsurface.Surface{makeFooterSurface(item.PluginID, item.Generation, item.SlotID, 1)})
+	h.ctrl.openPopoverImmediate(item, item.SurfaceID())
+	h.tester.Frame()
+
+	btnAcc, ok := h.tester.AccessNamed("主题外观")
+	if !ok {
+		t.Fatalf("未找到侧栏底槽插件按钮，nodes=%v", h.tester.Texts())
+	}
+	r := btnAcc.Bounds
+	img := h.tester.Image()
+	scale := float32(img.Bounds().Dx()) / 900.0
+	lumaAt := func(x, y float32) float64 {
+		px := img.RGBAAt(int(x*scale), int(y*scale))
+		return 0.299*float64(px.R) + 0.587*float64(px.G) + 0.114*float64(px.B)
+	}
+
+	// 校验按钮左右上角均被 Active 浅灰底色对称覆盖，避免 surface 被空内容挤到左侧成竖胶囊。
+	bgLuma := lumaAt(r.X-8, r.Y+4)
+	leftSurf := lumaAt(r.X+4, r.Y+4)
+	rightSurf := lumaAt(r.X+r.W-4, r.Y+4)
+	if bgLuma-leftSurf < 4 || bgLuma-rightSurf < 4 {
+		t.Fatalf("底槽按钮激活态背景应铺满左右两侧：bg=%.1f left=%.1f right=%.1f bounds=%+v", bgLuma, leftSurf, rightSurf, r)
+	}
+	if diff := leftSurf - rightSurf; diff > 3 || diff < -3 {
+		t.Fatalf("底槽按钮左右背景亮度应基本对称，不应偏向一侧：left=%.1f right=%.1f", leftSurf, rightSurf)
+	}
+
+	// 统计图标深色前景像素的水平质心，确保图标居中落在 30x30 视觉层内而非被挤到右侧。
+	var sumX, count float64
+	x0 := int((r.X + 2) * scale)
+	x1 := int((r.X + r.W - 2) * scale)
+	y0 := int((r.Y + 2) * scale)
+	y1 := int((r.Y + r.H - 2) * scale)
+	inkThresh := leftSurf - 25
+	for py := y0; py < y1; py++ {
+		for px := x0; px < x1; px++ {
+			c := img.RGBAAt(px, py)
+			luma := 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+			if luma < inkThresh {
+				sumX += float64(px) / float64(scale)
+				count++
+			}
+		}
+	}
+	if count < 10 {
+		t.Fatalf("按钮内未检测到足够图标前景像素：count=%.0f", count)
+	}
+	centroidX := sumX / count
+	centerX := float64(r.X + r.W/2)
+	if dx := centroidX - centerX; dx > 2.5 || dx < -2.5 {
+		t.Fatalf("底槽图标应居中位于 30x30 按钮内：centroidX=%.2f centerX=%.2f dx=%.2f bounds=%+v", centroidX, centerX, dx, r)
+	}
+	if got := h.tester.Untracked(); len(got) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", got)
+	}
+	if got := h.tester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("存在静态副作用：%v", got)
+	}
+}

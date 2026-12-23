@@ -441,3 +441,76 @@ func TestPopoverSwallowOutsideBlocksUnderlyingClick(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestPopoverSwallowOutsidePreservesGuardedParentOnPressOutside(t *testing.T) {
+	parentOpen := ui.NewSignal(true)
+	childOpen := ui.NewSignal(true)
+	reducedSig := ui.NewSignal(true)
+	underClicks := 0
+	var anchor ui.Element
+
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Accent: theme.AccentBlue, Contrast: 0.5, Reduced: reducedSig.Get()}
+		})
+		theme.Bind(res)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Button("外部按钮").Style(s.Position(s.Absolute), s.Left(12), s.Top(12)).OnClick(func() {
+				underClicks++
+			})
+			ui.Show(parentOpen.Get, func() {
+				ui.Column().Key("parent-card").Style(
+					s.Position(s.Absolute), s.Right(12), s.Top(12), s.Width(200), s.Padding(12),
+				).OnPressOutside(func() {
+					if childOpen.Peek() {
+						return
+					}
+					parentOpen.Set(false)
+				}).Children(func() {
+					ui.Button("子弹层锚点").Ref(&anchor)
+				})
+			})
+		})
+		Popover(PopoverSpec{
+			Key:            "swallow-child-pop",
+			Open:           childOpen.Get,
+			Anchor:         anchor,
+			Placement:      PlacementBottom,
+			Align:          AlignStart,
+			Width:          180,
+			SwallowOutside: true,
+			NoExit:         true,
+			OnClose:        func() { childOpen.Set(false) },
+			Body: func(ui.Element) {
+				ui.Text("子级吞没弹层")
+			},
+		})
+	}, 480, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	underRect, ok := tt.Find("外部按钮")
+	if !ok {
+		t.Fatal("未找到外部按钮")
+	}
+	// 第一次点击外部按钮：关闭子弹层并吞掉底层点击，父卡片通过 childOpen 守卫必须保持打开。
+	tt.ClickAt(underRect.Center())
+	tt.Frame()
+	if childOpen.Peek() {
+		t.Fatal("第一次点击外部后子弹层应关闭")
+	}
+	if underClicks != 0 {
+		t.Fatalf("SwallowOutside 应吞掉第一次点击，外部按钮被误触发 %d 次", underClicks)
+	}
+	if !parentOpen.Peek() {
+		t.Fatal("子弹层关闭当次点击不应让带守卫的父容器 OnPressOutside 误关父容器")
+	}
+
+	// 第二次点击外部按钮：子弹层已关闭，父容器应正常收起。
+	tt.ClickAt(underRect.Center())
+	tt.Frame()
+	if parentOpen.Peek() {
+		t.Fatal("第二次点击外部后父容器应关闭")
+	}
+	assertNoReactiveIssues(t, tt)
+}

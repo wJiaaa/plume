@@ -154,3 +154,76 @@ func TestOverlayCardEscapeLayerByLayerNeverSwallowsSubmenuOrGlobalEsc(t *testing
 	}
 	assertCleanTester(t, tester)
 }
+
+func TestOverlayCardSwallowOutsideSubmenuKeepsParentCardOpen(t *testing.T) {
+	m := testMessages()
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	st := &State{ActiveSessionID: "sess-overlay-swallow", ActiveCWD: "/work/plume", OverlayOpen: true}
+	bgClicks := 0
+	host := Host{
+		ContextHost: ContextHost{
+			SessionID: "sess-overlay-swallow",
+			CWD:       "/work/plume",
+			Reduced:   true,
+			Mode:      ModeOverlay,
+			Prefs:     func() Prefs { return Prefs{Open: true} },
+		},
+		OpenTargetHost: OpenTargetHost{
+			OpenTargets: []OpenTarget{
+				{ID: "zed", Label: "Zed"},
+				{ID: "vscode", Label: "VS Code"},
+			},
+			SelectedOpenID: "zed",
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		theme.With(p, func() {
+			sections := BuildSections(m, st, host)
+			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				ui.ButtonBase().Key("underlying-btn").Style(
+					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				).Label("底层按钮").OnClick(func() {
+					bgClicks++
+				})
+				BuildCard(m, st, host, 640, sections)
+			})
+			BuildOverlays(m, st, host, sections)
+		})
+	}, 640, 480)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Advance(100 * time.Millisecond)
+	tester.Frame()
+
+	st.OpenInMenu = true
+	st.Touch()
+	tester.Frame()
+	if !tester.HasText("VS Code") {
+		t.Fatalf("OpenIn 子菜单应展示候选目标 VS Code，实际=%q", tester.Texts())
+	}
+
+	// 第一次点击卡片与子菜单之外的底层按钮：SwallowOutside 应仅关闭子菜单、吞掉底层点击，且保留父级环境卡片。
+	tester.ClickAt(ui.Point{X: 24, Y: 24})
+	tester.Frame()
+	if st.OpenInMenu {
+		t.Fatal("第一次点击外部后 OpenIn 子菜单应关闭")
+	}
+	if bgClicks != 0 {
+		t.Fatalf("SwallowOutside 子菜单关闭时应吞掉底层按钮点击，bgClicks=%d", bgClicks)
+	}
+	if !st.OverlayOpen {
+		t.Fatal("关闭 SwallowOutside 子菜单的同一次外部点击不应连带关闭父级环境卡片")
+	}
+
+	// 第二次点击卡片外部：此时已无打开子菜单，应正常关闭父级环境卡片。
+	tester.ClickAt(ui.Point{X: 24, Y: 24})
+	tester.Frame()
+	if st.OverlayOpen {
+		t.Fatal("子菜单已关闭后再次点击外部应关闭父级环境卡片")
+	}
+	assertCleanTester(t, tester)
+}
