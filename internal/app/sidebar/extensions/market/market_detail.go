@@ -45,6 +45,8 @@ type DetailCallbacks struct {
 	ExternalMCPGranted      func() bool
 	OnSetExternalMCPGranted func(pluginID string, granted bool) error
 	OnOpenPluginSettings    func(pluginID string)
+	CanOpenPlugin           func() bool
+	OnOpenPlugin            func() bool
 	BuildInlineSettings     func() bool
 	PluginEnabled           func() (enabled bool, canToggle bool)
 	OnTogglePlugin          func(enabled bool) error
@@ -502,6 +504,19 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 						}
 						sig.SyncFromState()
 					})
+				})
+			})
+			ui.Show(func() bool {
+				_ = sig.Rev.Get()
+				return cb.CanOpenPlugin != nil && cb.OnOpenPlugin != nil && cb.CanOpenPlugin()
+			}, func() {
+				action.Button(action.ButtonSpec{
+					Key:     "market-detail-open-plugin",
+					Label:   locales.ExtMarketOpenPlugin,
+					Icon:    icons.ArrowUpRight,
+					Tone:    action.ToneAccent,
+					Size:    action.SizeSM,
+					OnClick: func() { cb.OnOpenPlugin() },
 				})
 			})
 			if cb.HasSettings && cb.BuildInlineSettings != nil {

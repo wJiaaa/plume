@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/plugins/terminal"
+	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 // TerminalConn 抽象适配 mygo/plugins/terminal.Options.Conn 的直连交互终端读写与尺寸同步契约。
@@ -249,6 +251,160 @@ func (m *Manager) BindHostedTerminal(pluginID, connID string, term *terminal.Ter
 		}
 	}
 	return true
+}
+
+// TrackTerminalFocus 监听宿主托管原生终端控件的焦点变化并按表面计数，
+// 供独立页与右侧面板在终端聚焦时保护 Escape 不被全局快捷键抢占退出页面。
+func (m *Manager) TrackTerminalFocus(surfaceID string, el ui.Element) {
+	sid := strings.TrimSpace(surfaceID)
+	if m == nil || sid == "" || !el.Valid() {
+		return
+	}
+	focused := false
+	apply := func(next, notify bool) {
+		if next == focused {
+			return
+		}
+		focused = next
+		m.setTerminalFocus(sid, next, notify)
+	}
+	if ui.Untrack(el.Focused) {
+		apply(true, false)
+	}
+	first := true
+	ui.Watch(el.Focused, func(next, _ bool) {
+		if first {
+			first = false
+			return
+		}
+		apply(next, true)
+	})
+	ui.OnCleanup(func() {
+		apply(false, true)
+	})
+}
+
+// SetTerminalFocus 更新指定表面下聚焦中原生终端的计数，仅在 0/非0 边界翻转时通知宿主刷新快捷键门控。
+func (m *Manager) SetTerminalFocus(surfaceID string, focused bool) {
+	m.setTerminalFocus(strings.TrimSpace(surfaceID), focused, true)
+}
+
+func (m *Manager) setTerminalFocus(surfaceID string, focused, notify bool) {
+	if m == nil || m.st == nil || surfaceID == "" {
+		return
+	}
+	boundaryChanged := false
+	m.mu.Lock()
+	if !m.st.closed {
+		if m.st.focusedTermSurfaces == nil {
+			m.st.focusedTermSurfaces = map[string]int{}
+		}
+		cur := m.st.focusedTermSurfaces[surfaceID]
+		if focused {
+			m.st.focusedTermSurfaces[surfaceID] = cur + 1
+			boundaryChanged = cur == 0
+		} else if cur > 1 {
+			m.st.focusedTermSurfaces[surfaceID] = cur - 1
+		} else if cur == 1 {
+			delete(m.st.focusedTermSurfaces, surfaceID)
+			boundaryChanged = true
+		}
+	}
+	m.mu.Unlock()
+	if boundaryChanged && notify {
+		m.invalidate()
+	}
+}
+
+// HasFocusedTerminal 报告指定表面当前是否存在持有键盘焦点的托管原生终端。
+func (m *Manager) HasFocusedTerminal(surfaceID string) bool {
+	sid := strings.TrimSpace(surfaceID)
+	if m == nil || m.st == nil || sid == "" {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.st.closed {
+		return false
+	}
+	return m.st.focusedTermSurfaces[sid] > 0
+}
+
+// HasFocusedTerminalForPlugin 报告目标插件任意活跃外部表面当前是否存在持有键盘焦点的托管原生终端。
+func (m *Manager) HasFocusedTerminalForPlugin(pluginID string) bool {
+	pid := strings.TrimSpace(pluginID)
+	if m == nil || m.st == nil || pid == "" {
+		return false
+	}
+	prefix := externalSlotPrefix + pid + ":"
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.st.closed {
+		return false
+	}
+	for sid, cnt := range m.st.focusedTermSurfaces {
+		if cnt > 0 && strings.HasPrefix(sid, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *ExternalUIAdapter) hasSurfaceOverlay(surfaceID string) bool {
+	return a != nil && a.cfg.Manager != nil && a.cfg.Manager.HasSurfaceOverlay(surfaceID)
+}
+
+// RailPageConsumesEscape 报告指定插件独立页当前是否应优先消费 Escape（含活跃子弹层或聚焦中的托管原生终端）。
+func (a *ExternalUIAdapter) RailPageConsumesEscape(pageID string) bool {
+	if a.HasRailPageOverlay(pageID) {
+		return true
+	}
+	pageID = strings.TrimSpace(pageID)
+	if a == nil || a.cfg.Manager == nil || pageID == "" || !strings.HasPrefix(pageID, externalSlotPrefix) {
+		return false
+	}
+	if a.cfg.Manager.HasFocusedTerminal(pageID) {
+		return true
+	}
+	if pid := pluginIDFromExternalSurface(pageID); pid != "" {
+		return a.cfg.Manager.HasFocusedTerminalForPlugin(pid)
+	}
+	return false
+}
+
+// PrimaryOpenTarget 解析已启用插件的首选直达交互入口，按独立页 > 原生模态窗 > 右侧面板顺序返回。
+func (a *ExternalUIAdapter) PrimaryOpenTarget(pluginID string) (pluginapi.UISlotKind, string, bool) {
+	pid := strings.TrimSpace(pluginID)
+	if a == nil || pid == "" {
+		return "", "", false
+	}
+	if pages := a.slotsByKind(pluginapi.UISlotPage, pid); len(pages) > 0 {
+		return pluginapi.UISlotPage, externalSlotKey(pages[0].PluginID, pages[0].Slot.ID), true
+	}
+	if modals := a.slotsByKind(pluginapi.UISlotModal, pid); len(modals) > 0 {
+		return pluginapi.UISlotModal, modals[0].Slot.ID, true
+	}
+	if panels := a.slotsByKind(pluginapi.UISlotPanel, pid); len(panels) > 0 {
+		return pluginapi.UISlotPanel, externalSlotKey(panels[0].PluginID, panels[0].Slot.ID), true
+	}
+	return "", "", false
+}
+
+// HasHTMLSettingsSlot 报告目标插件的设置页槽位是否由外置隔离 HTML WebView 承载（TSX 与声明式设置页返回 false）。
+func (a *ExternalUIAdapter) HasHTMLSettingsSlot(pluginID string) bool {
+	pid := strings.TrimSpace(pluginID)
+	if a == nil || pid == "" {
+		return false
+	}
+	for _, e := range a.slotsByKind(pluginapi.UISlotSettings, pid) {
+		if strings.TrimSpace(e.Origin) == "builtin" {
+			continue
+		}
+		if e.Slot.Presentation == "" || e.Slot.Presentation == pluginapi.PresentationHTML {
+			return true
+		}
+	}
+	return false
 }
 
 // ReleasePluginTerminalRelays 注销并停止指定插件名下的全部 PTY 读泵，供停用或租约批量撤销调用。

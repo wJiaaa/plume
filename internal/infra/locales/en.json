@@ -4245,5 +4245,16 @@
   "titleOfferCurrentLabel": "Current: {title}",
   "titleOfferAccept": "Use title",
   "titleOfferKeep": "Keep current",
-  "titleOfferSuppress": "Don't suggest again"
+  "titleOfferSuppress": "Don't suggest again",
+  "cmdKGroupPlaces": "Places",
+  "cmdKPlaceExtensionsTitle": "Extensions",
+  "cmdKPlaceExtensionsSubtitle": "Skills, connectors, and plugin marketplace",
+  "cmdKMarketUninstalledSubtitle": "Marketplace · Not installed",
+  "extMarketOpenPlugin": "Open",
+  "extMarketSourceClientMissing": "Marketplace source client not found",
+  "extMarketInstalledToast": "Installed: {name}",
+  "extMarketUninstalledToast": "Uninstalled: {name}",
+  "chatWorkspaceTempLabel": "Temp Workspace",
+  "chatWorkspaceTempTooltip": "Temp workspace: {path} · Click to view files",
+  "tsxTerminalDisconnected": "Terminal stream disconnected"
 }

@@ -293,6 +293,8 @@ func (a *app) buildTurnHost() turnhost.Host {
 					a.extUI.BuildPluginSettingsBody(pluginID)
 				}
 			},
+			CanOpenPluginEntry: a.actions.CanOpenPluginEntry,
+			OpenPluginEntry:    a.actions.OpenPluginEntry,
 			CleanupRequestCard: func(id string) {
 				if a.extUI != nil {
 					a.extUI.CleanupRequestCard(id)

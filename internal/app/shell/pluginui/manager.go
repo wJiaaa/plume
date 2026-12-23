@@ -55,6 +55,7 @@ type managerState struct {
 	revokedGenSeq                                                                   uint64
 	lastPanelMounts                                                                 map[string]panelMountIdentity
 	termRelays                                                                      map[termRelayKey]*ptyRelay
+	focusedTermSurfaces                                                             map[string]int
 	surfaceOverlays                                                                 map[string]surfaceOverlayState
 	viewCache                                                                       map[viewCacheKey]any
 	flushWaiters                                                                    map[string]chan struct{}
@@ -73,7 +74,7 @@ func newManagerState() *managerState {
 		nativeMounts: map[string]nativeSlotMount{}, nativeViews: map[NativeViewKey]NativeViewRenderer{},
 		nativeInstances: map[string]*nativeViewInstance{}, nativeClearSeq: map[string]uint64{},
 		revokedInstanceGens: map[string]map[string]uint64{}, lastPanelMounts: map[string]panelMountIdentity{},
-		termRelays: map[termRelayKey]*ptyRelay{}, surfaceOverlays: map[string]surfaceOverlayState{},
+		termRelays: map[termRelayKey]*ptyRelay{}, focusedTermSurfaces: map[string]int{}, surfaceOverlays: map[string]surfaceOverlayState{},
 		viewCache: map[viewCacheKey]any{},
 	}
 }

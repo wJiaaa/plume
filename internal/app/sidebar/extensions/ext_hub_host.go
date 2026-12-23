@@ -202,7 +202,7 @@ type MCPConnectorsHost struct {
 	OnOAuthLogout           func(serverID string) error
 }
 
-// PluginsOpsHost 描述已安装/本地插件、代管态、启停、外部 MCP 授权、内联设置与插件级变量配置操作（12 字段）。
+// PluginsOpsHost 描述已安装/本地插件、代管态、启停、直达打开、外部 MCP 授权、内联设置与插件级变量配置操作（14 字段）。
 type PluginsOpsHost struct {
 	Plugins                   []stateext.PluginReserveEntry
 	StewardActivePluginID     func() string
@@ -211,6 +211,8 @@ type PluginsOpsHost struct {
 	OnStopSteward             func()
 	OnInspectLocalDir         func(dir string)
 	OnOpenPluginSettings      func(pluginID string)
+	CanOpenPlugin             func(pluginID string) bool
+	OnOpenPlugin              func(pluginID string) bool
 	OnUninstallLocalPlugin    func(pluginID string) error
 	OnTogglePlugin            func(pluginID string, enabled bool) error
 	OnSetExternalMCPGranted   func(pluginID string, granted bool) error

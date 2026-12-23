@@ -201,3 +201,63 @@ func TestMarketLocaleRoundTripZeroRebuild(t *testing.T) {
 
 	assertCleanMarketSignals(t, tt)
 }
+
+func TestDetailViewOpenPluginButtonVisibilityAndAction(t *testing.T) {
+	pal := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+	entry := coremarket.Entry{
+		ID:              "com.plumeai.pull-requests",
+		Kind:            coremarket.KindPlugin,
+		Name:            "Pull Requests",
+		Version:         "1.0.0",
+		Runtime:         coremarket.RuntimeNativeBin,
+		ProtocolVersion: coremarket.ProtocolVersionV2,
+		BuildURL:        "https://example.invalid/pr.tar.gz",
+		BuildSHA256:     "deadbeef",
+	}
+	hub.Market.Catalog = coremarket.CatalogSnapshot{
+		Loaded:  true,
+		Entries: []coremarket.Entry{entry},
+		Installed: map[string]coremarket.InstalledItem{
+			entry.ID: {ID: entry.ID, Kind: coremarket.KindPlugin, Name: entry.Name, Version: entry.Version},
+		},
+	}
+
+	canOpen := true
+	opened := 0
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Current().Root().Style(s.Background(pal.Shell))
+			BuildDetailView(&hub, entry, "", false, "", "", DetailCallbacks{
+				CanOpenPlugin: func() bool { return canOpen },
+				OnOpenPlugin: func() bool {
+					opened++
+					return true
+				},
+			})
+		})
+	}, 900, 640)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	openLabel := locales.In("zh-Hans").ExtMarketOpenPlugin()
+	if !tt.HasText(openLabel) {
+		t.Fatalf("可直达打开的已安装插件详情页应渲染「打开」按钮，texts=%v", tt.Texts())
+	}
+	if err := tt.Click(openLabel); err != nil {
+		t.Fatalf("点击打开按钮失败: %v", err)
+	}
+	if opened != 1 {
+		t.Fatalf("点击打开按钮应触发 OnOpenPlugin 1 次，got=%d", opened)
+	}
+
+	canOpen = false
+	SyncHubState(&hub)
+	tt.Frame()
+	if tt.HasText(openLabel) {
+		t.Fatalf("停用或无主入口时应隐藏「打开」按钮，texts=%v", tt.Texts())
+	}
+	assertCleanMarketSignals(t, tt)
+}

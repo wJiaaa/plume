@@ -88,10 +88,15 @@ func (a *view) settingsSectionSwitchDirFor(prev, next state.SettingsSectionID, m
 	return 1
 }
 
-// isHTMLWebViewSettingsSection 判定目标设置页是否由原生 WKWebView（OpHole）承载。
-// 因为该类页面自带 180ms 原生骨架屏交叉淡出，所以外层不对容器施加 LiveOpacity/LivePose 以免干扰 OpHole。
-func isHTMLWebViewSettingsSection(sec state.SettingsSectionID) bool {
-	return sec == state.SecUsage || strings.HasPrefix(string(sec), externalSettingsSectionPrefix)
+// isHTMLWebViewSettingsSection 判定目标设置页是否由外置隔离 HTML WebView（OpHole）承载。
+// 仅对真实 HTML 设置槽位抑制外层 LiveOpacity/LivePose 避免干扰 OpHole，原生与 TSX 设置页保留统一滑入转场。
+func (a *view) isHTMLWebViewSettingsSection(sec state.SettingsSectionID) bool {
+	pid, ok := strings.CutPrefix(string(sec), externalSettingsSectionPrefix)
+	if !ok || pid == "" {
+		return false
+	}
+	p := a.pluginSlots()
+	return p != nil && p.IsHTMLSettings != nil && p.IsHTMLSettings(pid)
 }
 
 // settingsPrewarmDelay 让预热避开启动期的加载帧，又早于用户通常第一次打开设置的时机。

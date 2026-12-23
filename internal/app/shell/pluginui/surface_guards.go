@@ -189,11 +189,16 @@ func pluginIDFromExternalSurface(surfaceID string) string {
 }
 
 func clearSurfaceOverlaysLocked(st *managerState, surfaceID string) bool {
+	changed := false
 	if _, ok := st.surfaceOverlays[surfaceID]; ok {
 		delete(st.surfaceOverlays, surfaceID)
-		return true
+		changed = true
 	}
-	return false
+	if _, ok := st.focusedTermSurfaces[surfaceID]; ok {
+		delete(st.focusedTermSurfaces, surfaceID)
+		changed = true
+	}
+	return changed
 }
 
 func clearPluginOverlaysLocked(st *managerState, pluginID string) bool {
@@ -202,6 +207,12 @@ func clearPluginOverlaysLocked(st *managerState, pluginID string) bool {
 	for sid, ov := range st.surfaceOverlays {
 		if ov.pluginID == pluginID || strings.HasPrefix(sid, prefix) {
 			delete(st.surfaceOverlays, sid)
+			changed = true
+		}
+	}
+	for sid := range st.focusedTermSurfaces {
+		if strings.HasPrefix(sid, prefix) {
+			delete(st.focusedTermSurfaces, sid)
 			changed = true
 		}
 	}
@@ -313,12 +324,13 @@ func (a *ExternalUIAdapter) hasPanelEscapeOverlay(tabID int, kind string) bool {
 	if a.cfg.Manager == nil {
 		return false
 	}
-	if a.cfg.Manager.HasSurfaceOverlay(fmt.Sprintf("%s:%d", kind, tabID)) {
+	tabSurfaceID := fmt.Sprintf("%s:%d", kind, tabID)
+	if a.cfg.Manager.HasSurfaceOverlay(tabSurfaceID) || a.cfg.Manager.HasFocusedTerminal(tabSurfaceID) {
 		return true
 	}
 	e, ok := a.findSlot(pluginapi.UISlotPanel, kind)
 	if !ok || !e.Slot.MultiInstance {
-		return a.cfg.Manager.HasSurfaceOverlay(kind)
+		return a.cfg.Manager.HasSurfaceOverlay(kind) || a.cfg.Manager.HasFocusedTerminal(kind)
 	}
 	return false
 }

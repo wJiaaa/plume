@@ -100,6 +100,8 @@ type ExtensionOps struct {
 	OpenPluginSettings    func(pluginID string)
 	HasPluginSettings     func(pluginID string) bool
 	BuildPluginSettings   func(pluginID string)
+	CanOpenPluginEntry    func(pluginID string) bool
+	OpenPluginEntry       func(pluginID string) bool
 	CleanupRequestCard    func(requestID string)
 }
 
@@ -448,6 +450,15 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 			}
 			s.OpenSettings(state.SecPlugins)
 			notify()
+		},
+		CanOpenPlugin: func(pluginID string) bool {
+			return th != nil && th.CanOpenPluginEntry != nil && th.CanOpenPluginEntry(pluginID)
+		},
+		OnOpenPlugin: func(pluginID string) bool {
+			if th == nil || th.OpenPluginEntry == nil {
+				return false
+			}
+			return th.OpenPluginEntry(pluginID)
 		},
 		BuildPluginInlineSettings: func(pluginID string) bool {
 			if th == nil || th.HasPluginSettings == nil || th.BuildPluginSettings == nil || !th.HasPluginSettings(pluginID) {

@@ -1,4 +1,4 @@
-// settings_content_reveal_test.go 验证设置页切换方向推导与原生 WKWebView 页面识别守卫。
+// settings_content_reveal_test.go 验证设置页切换方向推导与外置 HTML WebView 设置页的精确识别守卫。
 package dialog
 
 import (
@@ -24,14 +24,21 @@ func TestSettingsSectionSwitchDirAndWebViewGuard(t *testing.T) {
 		t.Fatalf("从外部插件设置页切回顶部应返回 -1，实际=%d", got)
 	}
 
-	if !isHTMLWebViewSettingsSection(state.SecUsage) {
-		t.Fatalf("SecUsage 应被识别为原生 WKWebView 设置页")
+	v := newView(&state.App{}, &Host{
+		Plugins: &PluginSlotsHost{
+			IsHTMLSettings: func(pluginID string) bool {
+				return pluginID == "com.example.html-settings"
+			},
+		},
+	})
+	if !v.isHTMLWebViewSettingsSection(state.SettingsSectionID("ext-settings:com.example.html-settings")) {
+		t.Fatalf("外置 HTML 设置页应识别为 WKWebView 页面以防 OpHole 闪烁")
 	}
-	if !isHTMLWebViewSettingsSection(state.SettingsSectionID("ext-settings:demo")) {
-		t.Fatalf("ext-settings: 前缀应被识别为原生 WKWebView 设置页")
+	if v.isHTMLWebViewSettingsSection(state.SettingsSectionID("ext-settings:com.plumeai.hooks")) {
+		t.Fatalf("外置 TSX/声明式设置页不应误判为 WKWebView 页，应保留切页滑入动效")
 	}
-	for _, sec := range []state.SettingsSectionID{state.SecGeneral, state.SecAppearance, state.SecModels, state.SecPlugins, state.SecStorage} {
-		if isHTMLWebViewSettingsSection(sec) {
+	for _, sec := range []state.SettingsSectionID{state.SecUsage, state.SecGeneral, state.SecAppearance, state.SecModels, state.SecPlugins, state.SecStorage} {
+		if v.isHTMLWebViewSettingsSection(sec) {
 			t.Fatalf("原生 MyGo 设置页 %q 不应被误判为 WKWebView 页", sec)
 		}
 	}

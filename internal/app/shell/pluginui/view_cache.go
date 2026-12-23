@@ -328,6 +328,7 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 			}
 			return ms.MaxWidth, ms.MaxHeight, ms.BackdropStyle, true
 		},
+		HasTSXOverlay: a.hasSurfaceOverlay,
 	})
 }
 

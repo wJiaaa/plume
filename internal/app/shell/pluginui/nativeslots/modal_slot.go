@@ -305,7 +305,7 @@ func (c *Controller) renderMainModalLayer(
 				c.suppressBackdropPress = false
 				return
 			}
-			if _, hasSub := activeSubDialog(); c.activeModal == nil || hasSub {
+			if c.activeModal == nil || c.hasBlockingModalChildOverlay(activeSubDialog) {
 				c.suppressBackdropPress = true
 				return
 			}
@@ -347,7 +347,7 @@ func (c *Controller) renderMainModalLayer(
 
 		ui.Show(openReader, func() {
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
-				if _, hasSub := activeSubDialog(); hasSub {
+				if c.hasBlockingModalChildOverlay(activeSubDialog) {
 					return
 				}
 				c.CloseModal("", "")
@@ -605,6 +605,16 @@ func (c *Controller) renderSubDialogOverlay(
 			})
 		})
 	})
+}
+
+func (c *Controller) hasBlockingModalChildOverlay(activeSubDialog func() (pluginsurface.Surface, bool)) bool {
+	if _, hasSub := activeSubDialog(); hasSub {
+		return true
+	}
+	if m := c.activeModal; m != nil && m.Presentation == pluginapi.PresentationTSX && c.host.HasTSXOverlay != nil {
+		return c.host.HasTSXOverlay(m.SurfaceID)
+	}
+	return false
 }
 
 func subDialogIdentity(surf pluginsurface.Surface) string {

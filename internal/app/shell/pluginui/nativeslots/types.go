@@ -85,6 +85,7 @@ type Host struct {
 	RenderTSXModal         func(item ModalSlotItem)
 	UnmountTSXModal        func(surfaceID, reason string)
 	TSXModalStyle          func(surfaceID string) (maxW, maxH float32, backdropStyle string, ok bool)
+	HasTSXOverlay          func(surfaceID string) bool
 }
 
 type footerMountRec struct {

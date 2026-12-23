@@ -258,7 +258,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 				return
 			}
 			// 内嵌原生 WKWebView 的设置页自带 180ms 原生骨架屏交叉淡出，不对其外层叠加强制位移/透明度以免干扰 OpHole。
-			if isHTMLWebViewSettingsSection(next) {
+			if a.isHTMLWebViewSettingsSection(next) {
 				contentReveal.Reset()
 				return
 			}

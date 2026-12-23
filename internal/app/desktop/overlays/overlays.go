@@ -221,9 +221,9 @@ func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messag
 }
 
 func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m locales.Messages) {
-	placesGroup := "去处"
+	placesGroup := m.CmdKGroupPlaces()
 	col.add(CmdKEntry{
-		ID: "place-extensions", Group: placesGroup, Title: "扩展", Subtitle: "技能、连接器与插件市场", Icon: icons.Puzzle,
+		ID: "place-extensions", Group: placesGroup, Title: m.CmdKPlaceExtensionsTitle(), Subtitle: m.CmdKPlaceExtensionsSubtitle(), Icon: icons.Puzzle,
 		Run: func() {
 			a.app.CloseSettings()
 			a.app.LeavePluginRailPage()
@@ -232,7 +232,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 			a.app.AgentRuntime.SidebarNav.SwitchTo("extensions")
 			a.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays)
 		},
-	}, "extensions", "plugins", "skills", "connectors", "mcp", "扩展", "插件市场")
+	}, "extensions", "plugins", "skills", "connectors", "mcp", "marketplace", "扩展", "插件市场")
 	if a.host.RailPages != nil {
 		seenPages := map[string]struct{}{}
 		for _, spec := range a.host.RailPages(m) {
@@ -272,6 +272,35 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 			a.app.OpenSettings("")
 		},
 	}, "settings", "preferences", "设置")
+	// 仅在用户输入查询词时检索未安装的官方市场插件，避免空搜索态撑长命令面板主列表。
+	if col.q != "" && a.host.UninstalledMarketCmdKEntries != nil {
+		for idx, pe := range a.host.UninstalledMarketCmdKEntries(m) {
+			if pe.Title == "" {
+				continue
+			}
+			id := fmt.Sprintf("market-plugin-%d", idx)
+			if pe.ID != "" {
+				id = "plugin-" + pe.ID
+			}
+			group := pe.Group
+			if group == "" {
+				group = placesGroup
+			}
+			ic := pe.Icon
+			if ic == nil {
+				ic = icons.Puzzle
+			}
+			run := pe.Run
+			col.add(CmdKEntry{
+				ID: id, Group: group, Title: pe.Title, Subtitle: pe.Subtitle, Icon: ic,
+				Run: func() {
+					if run != nil {
+						run()
+					}
+				},
+			}, pe.Keywords...)
+		}
+	}
 	col.add(CmdKEntry{
 		ID: "act-add-project", Group: m.CmdKGroupProject(), Title: m.CmdKAddProject(), Icon: icons.FolderPlus,
 		Run: func() {

@@ -46418,3 +46418,135 @@ func TitleOfferSuppress() string {
 func (msgs Messages) TitleOfferSuppress() string {
 	return Catalog.Format(msgs.locale, "titleOfferSuppress", nil)
 }
+
+// CmdKGroupPlaces says "去处"
+// in the language the app shows.
+func CmdKGroupPlaces() string {
+	return Catalog.Say("cmdKGroupPlaces", nil)
+}
+
+// CmdKGroupPlaces says "去处"
+// in the language of msgs.
+func (msgs Messages) CmdKGroupPlaces() string {
+	return Catalog.Format(msgs.locale, "cmdKGroupPlaces", nil)
+}
+
+// CmdKPlaceExtensionsTitle says "扩展"
+// in the language the app shows.
+func CmdKPlaceExtensionsTitle() string {
+	return Catalog.Say("cmdKPlaceExtensionsTitle", nil)
+}
+
+// CmdKPlaceExtensionsTitle says "扩展"
+// in the language of msgs.
+func (msgs Messages) CmdKPlaceExtensionsTitle() string {
+	return Catalog.Format(msgs.locale, "cmdKPlaceExtensionsTitle", nil)
+}
+
+// CmdKPlaceExtensionsSubtitle says "技能、连接器与插件市场"
+// in the language the app shows.
+func CmdKPlaceExtensionsSubtitle() string {
+	return Catalog.Say("cmdKPlaceExtensionsSubtitle", nil)
+}
+
+// CmdKPlaceExtensionsSubtitle says "技能、连接器与插件市场"
+// in the language of msgs.
+func (msgs Messages) CmdKPlaceExtensionsSubtitle() string {
+	return Catalog.Format(msgs.locale, "cmdKPlaceExtensionsSubtitle", nil)
+}
+
+// CmdKMarketUninstalledSubtitle says "插件市场 · 未安装"
+// in the language the app shows.
+func CmdKMarketUninstalledSubtitle() string {
+	return Catalog.Say("cmdKMarketUninstalledSubtitle", nil)
+}
+
+// CmdKMarketUninstalledSubtitle says "插件市场 · 未安装"
+// in the language of msgs.
+func (msgs Messages) CmdKMarketUninstalledSubtitle() string {
+	return Catalog.Format(msgs.locale, "cmdKMarketUninstalledSubtitle", nil)
+}
+
+// ExtMarketOpenPlugin says "打开"
+// in the language the app shows.
+func ExtMarketOpenPlugin() string {
+	return Catalog.Say("extMarketOpenPlugin", nil)
+}
+
+// ExtMarketOpenPlugin says "打开"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOpenPlugin() string {
+	return Catalog.Format(msgs.locale, "extMarketOpenPlugin", nil)
+}
+
+// ExtMarketSourceClientMissing says "未找到对应市场源客户端"
+// in the language the app shows.
+func ExtMarketSourceClientMissing() string {
+	return Catalog.Say("extMarketSourceClientMissing", nil)
+}
+
+// ExtMarketSourceClientMissing says "未找到对应市场源客户端"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceClientMissing() string {
+	return Catalog.Format(msgs.locale, "extMarketSourceClientMissing", nil)
+}
+
+// ExtMarketInstalledToast says "已安装：{name}"
+// in the language the app shows.
+func ExtMarketInstalledToast(name string) string {
+	return Catalog.Say("extMarketInstalledToast", map[string]any{"name": name})
+}
+
+// ExtMarketInstalledToast says "已安装：{name}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketInstalledToast(name string) string {
+	return Catalog.Format(msgs.locale, "extMarketInstalledToast", map[string]any{"name": name})
+}
+
+// ExtMarketUninstalledToast says "已卸载：{name}"
+// in the language the app shows.
+func ExtMarketUninstalledToast(name string) string {
+	return Catalog.Say("extMarketUninstalledToast", map[string]any{"name": name})
+}
+
+// ExtMarketUninstalledToast says "已卸载：{name}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketUninstalledToast(name string) string {
+	return Catalog.Format(msgs.locale, "extMarketUninstalledToast", map[string]any{"name": name})
+}
+
+// ChatWorkspaceTempLabel says "临时工作区"
+// in the language the app shows.
+func ChatWorkspaceTempLabel() string {
+	return Catalog.Say("chatWorkspaceTempLabel", nil)
+}
+
+// ChatWorkspaceTempLabel says "临时工作区"
+// in the language of msgs.
+func (msgs Messages) ChatWorkspaceTempLabel() string {
+	return Catalog.Format(msgs.locale, "chatWorkspaceTempLabel", nil)
+}
+
+// ChatWorkspaceTempTooltip says "临时工作区：{path} · 点击查看文件"
+// in the language the app shows.
+func ChatWorkspaceTempTooltip(path string) string {
+	return Catalog.Say("chatWorkspaceTempTooltip", map[string]any{"path": path})
+}
+
+// ChatWorkspaceTempTooltip says "临时工作区：{path} · 点击查看文件"
+// in the language of msgs.
+func (msgs Messages) ChatWorkspaceTempTooltip(path string) string {
+	return Catalog.Format(msgs.locale, "chatWorkspaceTempTooltip", map[string]any{"path": path})
+}
+
+// TsxTerminalDisconnected says "终端流已断开连接"
+// in the language the app shows.
+func TsxTerminalDisconnected() string {
+	return Catalog.Say("tsxTerminalDisconnected", nil)
+}
+
+// TsxTerminalDisconnected says "终端流已断开连接"
+// in the language of msgs.
+func (msgs Messages) TsxTerminalDisconnected() string {
+	return Catalog.Format(msgs.locale, "tsxTerminalDisconnected", nil)
+}

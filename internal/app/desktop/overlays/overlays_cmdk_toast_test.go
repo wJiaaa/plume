@@ -296,3 +296,62 @@ func TestLightboxAnnotateUsesExplicitFromBubbleAndValidatesRoot(t *testing.T) {
 	}
 	assertReactiveClean(t, tester)
 }
+
+func TestCmdKLocalizedPlacesAndUninstalledMarketSearch(t *testing.T) {
+	openedMarket := false
+	a := &state.App{}
+	h := &Host{
+		SessionActionsHost: SessionActionsHost{
+			ProjectNameForSession: func(session.Summary) string { return "" },
+		},
+		PluginSlotsHost: PluginSlotsHost{
+			UninstalledMarketCmdKEntries: func(m locales.Messages) []stateplugins.PluginCmdKEntry {
+				return []stateplugins.PluginCmdKEntry{{
+					ID:       "market-com.plumeai.gallery",
+					Group:    m.SidebarNavMarketplace(),
+					Title:    "Media Gallery",
+					Subtitle: m.CmdKMarketUninstalledSubtitle(),
+					Icon:     icons.Puzzle,
+					Keywords: []string{"gallery", "画廊"},
+					Run:      func() { openedMarket = true },
+				}}
+			},
+		},
+	}
+
+	en := locales.In("en")
+	// 空查询态：英文「去处 / 扩展」必须全部本地化，且不展示未安装的市场插件噪音。
+	emptyEntries := CmdKEntries(a, h, en, "")
+	foundExt := false
+	for _, e := range emptyEntries {
+		if e.ID == "plugin-market-com.plumeai.gallery" {
+			t.Fatal("空查询态不应混入未安装市场插件")
+		}
+		if e.ID == "place-extensions" {
+			foundExt = true
+			if e.Group != en.CmdKGroupPlaces() || e.Title != en.CmdKPlaceExtensionsTitle() || e.Subtitle != en.CmdKPlaceExtensionsSubtitle() {
+				t.Fatalf("英文态 Cmd+K 扩展入口未本地化：%+v", e)
+			}
+		}
+	}
+	if !foundExt {
+		t.Fatal("Cmd+K 缺少 place-extensions 条目")
+	}
+
+	// 有查询词时应检索出未安装的官方市场插件，并可执行跳转回调。
+	matched := CmdKEntries(a, h, en, "gallery")
+	var marketHit *CmdKEntry
+	for i := range matched {
+		if matched[i].ID == "plugin-market-com.plumeai.gallery" {
+			marketHit = &matched[i]
+			break
+		}
+	}
+	if marketHit == nil || marketHit.Subtitle != en.CmdKMarketUninstalledSubtitle() {
+		t.Fatalf("查询 gallery 应命中未安装市场插件条目，got=%+v", matched)
+	}
+	marketHit.Run()
+	if !openedMarket {
+		t.Fatal("执行未安装市场插件条目应触发跳转回调")
+	}
+}

@@ -109,8 +109,13 @@ func (a *view) buildCmdKOverlayBody(
 			firstOpenWatch = false
 			if nextOpen {
 				c.Post(func() {
-					if win.CmdK.Open && searchInput != nil && searchInput.Valid() {
-						searchInput.Focus()
+					if win.CmdK.Open {
+						if a.host.OnCmdKOpened != nil {
+							a.host.OnCmdKOpened()
+						}
+						if searchInput != nil && searchInput.Valid() {
+							searchInput.Focus()
+						}
 					}
 				})
 			}
@@ -121,8 +126,13 @@ func (a *view) buildCmdKOverlayBody(
 		}
 		pointerGate.Reset()
 		c.Post(func() {
-			if win.CmdK.Open && searchInput != nil && searchInput.Valid() {
-				searchInput.Focus()
+			if win.CmdK.Open {
+				if a.host.OnCmdKOpened != nil {
+					a.host.OnCmdKOpened()
+				}
+				if searchInput != nil && searchInput.Valid() {
+					searchInput.Focus()
+				}
 			}
 		})
 	})

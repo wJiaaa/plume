@@ -37,6 +37,7 @@ type PluginSlotsHost struct {
 	SetEnabled             func(pluginID string, enabled bool) error
 	IsEnabled              func(pluginID string) bool
 	HasSettings            func(pluginID string) bool
+	IsHTMLSettings         func(pluginID string) bool
 	HasChildOverlay        func(pluginID string) bool
 	BuildSettings          func(pluginID string, m locales.Messages)
 	BuildGeneralSettings   func(m locales.Messages)

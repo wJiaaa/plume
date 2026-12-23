@@ -348,7 +348,7 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 	}
 	client := s.RT.Ext.MarketManager.ClientFor(entry.EffectiveSourceID())
 	if client == nil {
-		s.AgentRuntime.ExtensionsHub.ActionError = "未找到对应市场源客户端"
+		s.AgentRuntime.ExtensionsHub.ActionError = locales.ExtMarketSourceClientMissing()
 		notifyMarketUI(s, deps)
 		return
 	}
@@ -379,44 +379,53 @@ func InstallEntryAsync(s *state.App, deps Deps, entry coremarket.Entry) {
 					return
 				}
 			}
-			refreshAfterMutation(s, deps, "已安装："+entry.Name)
+			refreshAfterMutation(s, deps, locales.ExtMarketInstalledToast(entry.Name))
 		})
 	})
 }
 
-// UninstallEntry 卸载市场条目并回收其注册的 MCP 服务器配置，插件类目同步刷新外部宿主。
+// UninstallEntry 异步卸载市场条目、等待插件宿主刷新完成后再回主线程回收 MCP 配置并同步界面状态。
 func UninstallEntry(s *state.App, deps Deps, entry coremarket.Entry) {
-	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketStore == nil {
+	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketStore == nil || s.AgentRuntime.ExtensionsHub.Market.BusyEntryID != "" {
 		return
 	}
-	it, err := s.RT.Ext.MarketStore.Uninstall(entry.ID)
-	if err != nil {
-		s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
-		notifyMarketUI(s, deps)
-		return
-	}
-	if it.Kind == coremarket.KindConnector && deps.DeleteMCPServer != nil {
-		for _, sid := range it.ServerIDs {
-			if delErr := deps.DeleteMCPServer(s, sid); delErr != nil {
-				log.Printf("plume: uninstall market connector %q failed: %v", sid, delErr)
-			}
-		}
-	}
-	if it.Kind == coremarket.KindPlugin {
-		if deps.RefreshPlugins != nil {
-			pctx := lifeCtxOrBg(s)
-			spawnBG(s, func() {
+	s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = entry.ID
+	s.AgentRuntime.ExtensionsHub.ActionError = ""
+	notifyMarketUI(s, deps)
+	mktStore, pctx := s.RT.Ext.MarketStore, lifeCtxOrBg(s)
+	spawnBG(s, func() {
+		it, err := mktStore.Uninstall(entry.ID)
+		needUninstallFallback := false
+		if err == nil && it.Kind == coremarket.KindPlugin {
+			if deps.RefreshPlugins != nil {
 				if rErr := deps.RefreshPlugins(pctx); rErr != nil {
 					log.Printf("plume: refresh plugins after market uninstall %q failed: %v", entry.ID, rErr)
-					if deps.OnPluginUninstalled != nil {
-						deps.OnPluginUninstalled(entry.ID)
+					needUninstallFallback = true
+				}
+			} else {
+				needUninstallFallback = true
+			}
+		}
+		installed := mktStore.ListInstalled()
+		postUI(s, func() {
+			s.AgentRuntime.ExtensionsHub.Market.BusyEntryID = ""
+			s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = installed
+			if err != nil {
+				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
+				notifyMarketUI(s, deps)
+				return
+			}
+			if it.Kind == coremarket.KindConnector && deps.DeleteMCPServer != nil {
+				for _, sid := range it.ServerIDs {
+					if delErr := deps.DeleteMCPServer(s, sid); delErr != nil {
+						log.Printf("plume: uninstall market connector %q failed: %v", sid, delErr)
 					}
 				}
-			})
-		} else if deps.OnPluginUninstalled != nil {
-			deps.OnPluginUninstalled(entry.ID)
-		}
-	}
-	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = s.RT.Ext.MarketStore.ListInstalled()
-	refreshAfterMutation(s, deps, "已卸载："+entry.Name)
+			}
+			if it.Kind == coremarket.KindPlugin && needUninstallFallback && deps.OnPluginUninstalled != nil {
+				deps.OnPluginUninstalled(entry.ID)
+			}
+			refreshAfterMutation(s, deps, locales.ExtMarketUninstalledToast(entry.Name))
+		})
+	})
 }

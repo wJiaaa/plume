@@ -479,7 +479,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 		}
 	})
 	extUI.BindTSXTerminal(pluginui.TSXTerminalHooks{
-		Build: func(pluginID, _, streamID string, fontSize float32) {
+		Build: func(pluginID, surfaceID, streamID string, fontSize float32) {
 			mgr := a.pluginUIMgr
 			tsMgr := pluginRT.TerminalStreams()
 			if mgr == nil || tsMgr == nil {
@@ -493,7 +493,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 			if curTerm == nil {
 				conn, ok := tsMgr.LookupStream(pluginID, streamID)
 				if !ok || conn == nil {
-					ui.Text("Terminal stream disconnected").Key("tsx-term-disc-"+streamID).Style(
+					ui.Text(locales.TsxTerminalDisconnected).Key("tsx-term-disc-"+streamID).Style(
 						s.Padding(theme.Space12),
 						s.FontSize(theme.FontCaption),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
@@ -541,12 +541,10 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 				nextTh := buildTSXTerminalTheme(r, loadThemeJSON(pluginID, streamID))
 				curTerm.SetTheme(nextTh, nextTh)
 			})
-			terminal.View(curTerm).Key("tsx-term-native-"+pluginID+"-"+streamID).Style(
-				s.Width(s.Fill),
-				s.Height(s.Fill),
-				s.Grow(1),
-				s.MinHeight(0),
+			termEl := terminal.View(curTerm).Key("tsx-term-native-"+pluginID+"-"+streamID).Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinHeight(0),
 			)
+			mgr.TrackTerminalFocus(surfaceID, termEl)
 		},
 		SetFont: func(pluginID, streamID string, fontSize float32) {
 			if a.pluginUIMgr == nil {

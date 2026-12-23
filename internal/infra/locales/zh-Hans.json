@@ -9581,5 +9581,37 @@
   },
   "titleOfferAccept": "使用新标题",
   "titleOfferKeep": "保留原名",
-  "titleOfferSuppress": "不再提示"
+  "titleOfferSuppress": "不再提示",
+  "cmdKGroupPlaces": "去处",
+  "cmdKPlaceExtensionsTitle": "扩展",
+  "cmdKPlaceExtensionsSubtitle": "技能、连接器与插件市场",
+  "cmdKMarketUninstalledSubtitle": "插件市场 · 未安装",
+  "extMarketOpenPlugin": "打开",
+  "extMarketSourceClientMissing": "未找到对应市场源客户端",
+  "extMarketInstalledToast": "已安装：{name}",
+  "@extMarketInstalledToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketUninstalledToast": "已卸载：{name}",
+  "@extMarketUninstalledToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatWorkspaceTempLabel": "临时工作区",
+  "chatWorkspaceTempTooltip": "临时工作区：{path} · 点击查看文件",
+  "@chatWorkspaceTempTooltip": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "tsxTerminalDisconnected": "终端流已断开连接"
 }

@@ -3,6 +3,7 @@ package shell
 
 import (
 	"runtime"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,6 +16,7 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/shell/turnhost"
+	sidebarext "plume/internal/app/sidebar/extensions"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -41,8 +43,8 @@ func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW fl
 		if chatCWD := a.CurrentSessionCWD(); a.IsChatWorkspacePath(chatCWD) {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:              "chat-ws-top-btn",
-				Label:            func() string { return "临时工作区" },
-				Tooltip:          func() string { return "临时工作区：" + chatCWD + " · 点击查看文件" },
+				Label:            locales.ChatWorkspaceTempLabel,
+				Tooltip:          func() string { return locales.ChatWorkspaceTempTooltip(chatCWD) },
 				TooltipPlacement: theme.TooltipBottom,
 				Tone:             primitive.ToneBare,
 				Radius:           primitive.RadiusBtn,
@@ -68,7 +70,7 @@ func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW fl
 							s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Icon })),
 							s.NoShrink(true),
 						)
-						ui.Text("临时工作区").Style(
+						ui.Text(locales.ChatWorkspaceTempLabel).Style(
 							s.FontSize(11.5),
 							s.FontWeight(theme.WeightMedium),
 							s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.InkMuted })),
@@ -178,13 +180,49 @@ func (a *app) registerGlobalShortcuts() {
 		})
 	})
 
-	// 会话前后历史导航：无浮层遮罩且不在插件独立页时挂载。
+	extSearchFocused := func() bool {
+		hub := &a.AgentRuntime.ExtensionsHub
+		if ptr := hub.FocusFieldPtr(hub.ActiveTab); ptr != nil && strings.TrimSpace(*ptr) != "" {
+			return true
+		}
+		return false
+	}
+	stepBackFromStandalone := func() {
+		if mainWin.ActivePluginRailPage != "" {
+			if a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage) {
+				a.LeavePluginRailPage()
+				a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			}
+			return
+		}
+		if a.AgentRuntime.SidebarNav.IsExtensions() {
+			if strings.TrimSpace(a.AgentRuntime.ExtensionsHub.Market.FocusedEntryID) != "" {
+				a.AgentRuntime.ExtensionsHub.Market.CloseDetail()
+				sidebarext.SyncHubState(&a.AgentRuntime.ExtensionsHub)
+				a.Signals.Notify(kit.DomainPlugins, kit.DomainLayout)
+				return
+			}
+			a.AgentRuntime.LeaveExtensions()
+			a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		}
+	}
+
+	// 会话前后历史导航与独立页/市场页后退返航：无浮层遮罩时挂载。
 	ui.Show(func() bool {
 		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
-		return !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == ""
+		return !a.hasAnyOverlayOpen()
 	}, func() {
 		step := func(delta int) {
-			if !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.panels.frame) {
+			if a.hasAnyOverlayOpen() {
+				return
+			}
+			if mainWin.ActivePluginRailPage != "" || a.AgentRuntime.SidebarNav.IsExtensions() {
+				if delta < 0 {
+					stepBackFromStandalone()
+				}
+				return
+			}
+			if !panelframe.PanelFocusWithin(&a.panels.frame) {
 				a.sessions.StepHistory(delta)
 			}
 		}
@@ -199,17 +237,18 @@ func (a *app) registerGlobalShortcuts() {
 		}
 	})
 
-	// 全局 Escape 仲裁：按 编辑态退出 → 退出插件独立页 → 取消面板全屏 → 停止当前对话 依次生效；无处理目标时不挂载。
+	// 全局 Escape 仲裁：按 编辑态退出 → 退出插件独立页 → 退出插件市场（先详情后列表）→ 取消面板全屏 → 停止当前对话 依次生效；无处理目标时不挂载。
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainPanel, kit.DomainSidebar, kit.DomainChat)
+		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainPanel, kit.DomainSidebar, kit.DomainChat, kit.DomainPlugins)
 		_ = mainWin.EnvCard.Version()
 		if a.hasAnyOverlayOpen() {
 			return false
 		}
 		inExt, inPlugin := a.AgentRuntime.SidebarNav.IsExtensions(), mainWin.ActivePluginRailPage != ""
-		return a.SessionList.Shortcuts.HasAnyEditMode() || inPlugin ||
-			(!inExt && a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized()) ||
-			(!inExt && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App))
+		railCanLeave := inPlugin && (a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage))
+		return a.SessionList.Shortcuts.HasAnyEditMode() || railCanLeave || inExt ||
+			(!inExt && !inPlugin && a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized()) ||
+			(!inExt && !inPlugin && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App))
 	}, func() {
 		ui.Shortcut(0, ui.KeyEscape, func() {
 			if a.hasAnyOverlayOpen() {
@@ -221,11 +260,18 @@ func (a *app) registerGlobalShortcuts() {
 				a.SessionList.Shortcuts.ExitAllEditModes()
 				a.Signals.Notify(kit.DomainSidebar)
 			case inPlugin:
-				a.LeavePluginRailPage()
-				a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
-			case !inExt && a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized() && !panelframe.PanelConsumesEscapeWithHost(&a.panels.frame):
+				if a.extUI == nil || !a.extUI.RailPageConsumesEscape(mainWin.ActivePluginRailPage) {
+					a.LeavePluginRailPage()
+					a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+				}
+			case inExt:
+				if extSearchFocused() {
+					return
+				}
+				stepBackFromStandalone()
+			case a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized() && !panelframe.PanelConsumesEscapeWithHost(&a.panels.frame):
 				panelframe.SetPanelMaximized(&a.panels.frame, false)
-			case !inExt && !panelframe.PanelFocusWithin(&a.panels.frame) && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App):
+			case !panelframe.PanelFocusWithin(&a.panels.frame) && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App):
 				a.turns.StopCurrent()
 			}
 		})

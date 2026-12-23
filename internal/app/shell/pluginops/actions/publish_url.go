@@ -228,6 +228,53 @@ func (h *Host) OpenRailPage(pageID string) {
 	h.deps.App.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
 }
 
+// CanOpenPluginEntry 报告目标已启用插件是否存在可一键直达的主交互入口（独立页、模态窗或右侧面板）。
+func (h *Host) CanOpenPluginEntry(pluginID string) bool {
+	if h == nil {
+		return false
+	}
+	extUI := h.extUI()
+	if extUI == nil {
+		return false
+	}
+	_, _, ok := extUI.PrimaryOpenTarget(pluginID)
+	return ok
+}
+
+// OpenPluginEntry 打开已启用插件的首选交互入口（按独立页 > 原生模态窗 > 右侧面板路由，须在 UI 主线程调用）。
+func (h *Host) OpenPluginEntry(pluginID string) bool {
+	if h == nil || h.deps.App == nil {
+		return false
+	}
+	extUI := h.extUI()
+	if extUI == nil {
+		return false
+	}
+	kind, target, ok := extUI.PrimaryOpenTarget(pluginID)
+	if !ok {
+		return false
+	}
+	switch kind {
+	case pluginapi.UISlotPage:
+		h.deps.App.AgentRuntime.LeaveExtensions()
+		h.OpenRailPage(target)
+		return true
+	case pluginapi.UISlotModal:
+		return extUI.OpenNativeModal(strings.TrimSpace(pluginID), target)
+	case pluginapi.UISlotPanel:
+		if h.deps.LaunchPanelKind == nil {
+			return false
+		}
+		h.deps.App.AgentRuntime.LeaveExtensions()
+		h.deps.App.LeavePluginRailPage()
+		h.deps.App.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+		h.deps.LaunchPanelKind(state.PanelTabKind(target))
+		return true
+	default:
+		return false
+	}
+}
+
 // OpenPluginSlot 按插件起始页导航优先路由目标槽位；未命中时回落至校验归属的右侧面板槽位（须在 UI 主线程调用）。
 func (h *Host) OpenPluginSlot(pluginID, slotID string) {
 	slot := strings.TrimSpace(slotID)

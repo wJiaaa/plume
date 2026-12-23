@@ -13,11 +13,25 @@ var keySeq atomic.Uint64
 // Hooks 封装表单 TSX 组件回调宿主所需的最小窄钩子集合。
 type Hooks struct {
 	MarkTrustedInput func()
+	EnterOverlay     func()
+	LeaveOverlay     func()
 }
 
 func (h Hooks) markTrustedInput() {
 	if h.MarkTrustedInput != nil {
 		h.MarkTrustedInput()
+	}
+}
+
+func (h Hooks) enterOverlay() {
+	if h.EnterOverlay != nil {
+		h.EnterOverlay()
+	}
+}
+
+func (h Hooks) leaveOverlay() {
+	if h.LeaveOverlay != nil {
+		h.LeaveOverlay()
 	}
 }
 

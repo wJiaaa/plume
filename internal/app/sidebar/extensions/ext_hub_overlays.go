@@ -286,6 +286,15 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 			return false
 		},
 		OnOpenPluginSettings: host.OnOpenPluginSettings,
+		CanOpenPlugin: func() bool {
+			return entry.Kind == coremarket.KindPlugin && host.CanOpenPlugin != nil && host.CanOpenPlugin(entry.ID)
+		},
+		OnOpenPlugin: func() bool {
+			if entry.Kind != coremarket.KindPlugin || host.OnOpenPlugin == nil {
+				return false
+			}
+			return host.OnOpenPlugin(entry.ID)
+		},
 		PluginEnabled: func() (enabled bool, canToggle bool) {
 			if entry.Kind != coremarket.KindPlugin || host.OnTogglePlugin == nil {
 				return false, false

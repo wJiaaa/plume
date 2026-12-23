@@ -256,7 +256,11 @@ func (a *app) desktopOverlaysPluginSlots() deskoverlays.PluginSlotsHost {
 		EnvironmentSections: func(req stateplugins.EnvironmentSectionReq, m locales.Messages) []environment.SectionSnapshot {
 			return a.extUI.EnvironmentSections(req, m)
 		},
-		CmdKEntries:        a.actions.MergedCmdKEntries,
+		CmdKEntries: a.actions.MergedCmdKEntries,
+		UninstalledMarketCmdKEntries: func(m locales.Messages) []stateplugins.PluginCmdKEntry {
+			return turnhost.UninstalledMarketCmdKEntries(&a.App, &a.turnHost, m)
+		},
+		OnCmdKOpened:       func() { turnhost.EnsureMarketCatalogForCmdK(&a.App) },
 		RailPages:          func(m locales.Messages) []stateplugins.RailPageSpec { return a.extUI.RailPages(m) },
 		SettingsNavEntries: func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
 		NotificationItems:  a.actions.NotificationItems,
@@ -324,6 +328,7 @@ func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 		SetEnabled:             a.actions.SetPluginEnabled,
 		IsEnabled:              a.actions.IsPluginEnabled,
 		HasSettings:            func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
+		IsHTMLSettings:         func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
 		HasChildOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
 		BuildSettings:          func(pluginID string, _ locales.Messages) { a.extUI.BuildPluginSettingsBody(pluginID) },
 		BuildGeneralSettings:   func(_ locales.Messages) { a.extUI.BuildGeneralSettingsRows() },

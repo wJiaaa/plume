@@ -4,6 +4,7 @@ package marketops
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/png"
@@ -258,5 +259,119 @@ func TestSyncUpdateCheckResultAndRemoveSourceAsync(t *testing.T) {
 	})
 	if selectedAfter != "" || sourceCount != 1 {
 		t.Fatalf("移除选中自定义源后应清空 SelectedSourceID 并仅剩官方源：selected=%q count=%d", selectedAfter, sourceCount)
+	}
+}
+
+func TestUninstallEntryWaitsForRefreshPluginsAndLocalizesToast(t *testing.T) {
+	tt := ui.NewTester(func() {}, 10, 10)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
+
+	dir := t.TempDir()
+	marketDir := filepath.Join(dir, "market")
+	pluginDir := filepath.Join(dir, "plugins", "com.plumeai.demo")
+	if err := os.MkdirAll(marketDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(pluginDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawIdx, err := json.Marshal(struct {
+		Items map[string]coremarket.InstalledItem `json:"items"`
+	}{
+		Items: map[string]coremarket.InstalledItem{
+			"com.plumeai.demo": {
+				ID:      "com.plumeai.demo",
+				Kind:    coremarket.KindPlugin,
+				Name:    "Demo Plugin",
+				Version: "1.0.0",
+				Dir:     pluginDir,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marketDir, "installed.json"), rawIdx, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := coremarket.NewStore(dir)
+
+	uiCh := make(chan func(), 64)
+	pumpDone := make(chan struct{})
+	go func() {
+		defer close(pumpDone)
+		for fn := range uiCh {
+			fn()
+		}
+	}()
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir: dir,
+		Dispatch: func(fn func()) {
+			defer func() { _ = recover() }()
+			uiCh <- fn
+		},
+	})
+	t.Cleanup(func() {
+		rt.Close(time.Second, nil, nil)
+		close(uiCh)
+		<-pumpDone
+	})
+	rt.Ext.MarketStore = st
+	app := &state.App{RT: rt, DataDir: dir}
+	app.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = st.ListInstalled()
+
+	refreshEntered := make(chan struct{})
+	releaseRefresh := make(chan struct{})
+	deps := Deps{
+		RefreshPlugins: func(context.Context) error {
+			close(refreshEntered)
+			<-releaseRefresh
+			return nil
+		},
+	}
+	entry := coremarket.Entry{ID: "com.plumeai.demo", Kind: coremarket.KindPlugin, Name: "Demo Plugin"}
+	rt.CallUI(context.Background(), func() {
+		UninstallEntry(app, deps, entry)
+	})
+
+	select {
+	case <-refreshEntered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待 RefreshPlugins 超时")
+	}
+	var busyBefore string
+	var toastsBefore int
+	rt.CallUI(context.Background(), func() {
+		busyBefore = app.AgentRuntime.ExtensionsHub.Market.BusyEntryID
+		toastsBefore = len(app.PendingToasts)
+	})
+	if busyBefore != "com.plumeai.demo" || toastsBefore != 0 {
+		t.Fatalf("RefreshPlugins 完成前应保持 Busy 状态且不得提前弹卸载 Toast：busy=%q toasts=%d", busyBefore, toastsBefore)
+	}
+
+	close(releaseRefresh)
+	rt.WaitTurns()
+
+	var busyAfter string
+	var installedAfter int
+	var toastTitle string
+	rt.CallUI(context.Background(), func() {
+		busyAfter = app.AgentRuntime.ExtensionsHub.Market.BusyEntryID
+		installedAfter = len(app.AgentRuntime.ExtensionsHub.Market.Catalog.Installed)
+		if len(app.PendingToasts) > 0 {
+			toastTitle = app.PendingToasts[0].Title
+		}
+	})
+	wantToast := locales.In("en").ExtMarketUninstalledToast("Demo Plugin")
+	if busyAfter != "" || installedAfter != 0 || toastTitle != wantToast {
+		t.Fatalf("卸载完成后状态或英文 Toast 不符：busy=%q installed=%d toast=%q want=%q",
+			busyAfter, installedAfter, toastTitle, wantToast)
+	}
+	for _, r := range toastTitle {
+		if unicode.Is(unicode.Han, r) {
+			t.Fatalf("英文态卸载 Toast 残留中文字符: %q", toastTitle)
+		}
 	}
 }

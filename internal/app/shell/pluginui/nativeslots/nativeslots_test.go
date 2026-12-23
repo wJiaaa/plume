@@ -789,3 +789,72 @@ func TestFooterSlotButtonIconCenteredInsideActiveSurface(t *testing.T) {
 		t.Fatalf("存在静态副作用：%v", got)
 	}
 }
+
+func TestTSXModalChildOverlayProtectsEscapeAndBackdrop(t *testing.T) {
+	const (
+		pid    = "com.plumeai.skin-studio"
+		slotID = "studio_modal"
+	)
+	surfaces := pluginsurface.NewState(nil)
+	childOverlayOpen := true
+	ctrl := New(Host{
+		Surfaces: surfaces,
+		ModalSlots: func() []ModalSlotItem {
+			return []ModalSlotItem{{
+				PluginID:     pid,
+				Origin:       "market",
+				DisplayName:  "换肤工坊",
+				Generation:   "g1",
+				SlotID:       slotID,
+				Title:        "换肤工坊",
+				Presentation: pluginapi.PresentationTSX,
+				Entry:        "ui/StudioModal.tsx",
+			}}
+		},
+		RenderTSXModal: func(_ ModalSlotItem) {
+			ui.Column().Key("tsx-child-guard-stub").Children(func() {
+				ui.Text("TSX Modal Guard Body")
+			})
+		},
+		HasTSXOverlay: func(surfaceID string) bool {
+			return surfaceID == SurfaceKey(pid, slotID) && childOverlayOpen
+		},
+		ReduceMotion: func() bool { return true },
+	})
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.BuildModalOverlay()
+	}, 960, 720)
+	defer tt.Close()
+
+	if !ctrl.OpenModal(pid, slotID) {
+		t.Fatal("OpenModal should open TSX modal")
+	}
+	tt.Frame()
+	if !ctrl.HasModalOpen() {
+		t.Fatal("expected TSX modal open")
+	}
+
+	// TSX 子弹层打开期间，按 Escape 与点击遮罩外侧均不得误关外层模态窗。
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !ctrl.HasModalOpen() {
+		t.Fatal("TSX 子弹层开启期间按 Escape 不得关闭父模态窗")
+	}
+	tt.ClickAt(ui.Point{X: 8, Y: 8})
+	tt.Frame()
+	if !ctrl.HasModalOpen() {
+		t.Fatal("TSX 子弹层开启期间点击暗幕遮罩不得关闭父模态窗")
+	}
+
+	// 子弹层关闭后，按 Escape 应正常关闭外层 TSX 模态窗。
+	childOverlayOpen = false
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if ctrl.HasModalOpen() {
+		t.Fatal("TSX 子弹层关闭后按 Escape 应正常关闭父模态窗")
+	}
+}

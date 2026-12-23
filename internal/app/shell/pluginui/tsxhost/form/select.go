@@ -96,6 +96,32 @@ func mountPlumeSelect(p tsx.Props, h Hooks) {
 		return parsePlumeSelectOptions(optionsFn())
 	}, slices.Equal)
 
+	// 同步菜单开关态到宿主活跃子浮层守卫，防止下拉展开期间按 Esc 或点设置遮罩直接关闭外层弹窗/独立页。
+	openSig := ui.NewSignal(false)
+	overlayEntered := false
+	syncOverlay := func(open bool) {
+		if open == overlayEntered {
+			return
+		}
+		overlayEntered = open
+		if open {
+			h.enterOverlay()
+			return
+		}
+		h.leaveOverlay()
+	}
+	firstOpen := true
+	ui.Watch(openSig.Get, func(open, _ bool) {
+		if firstOpen {
+			firstOpen = false
+			return
+		}
+		syncOverlay(open)
+	})
+	ui.OnCleanup(func() {
+		syncOverlay(false)
+	})
+
 	displayFn := func() string {
 		cur := valSig.Get()
 		for _, opt := range parsedOpts.Get() {
@@ -114,6 +140,7 @@ func mountPlumeSelect(p tsx.Props, h Hooks) {
 		}
 	}, func(st selectRenderState) {
 		el := uiform.SelectMenu(uiform.SelectMenuSpec{
+			Open: openSig,
 			Select: uiform.SelectSpec{
 				Key:         key,
 				Label:       st.label,

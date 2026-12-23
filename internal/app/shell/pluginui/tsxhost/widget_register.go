@@ -48,6 +48,12 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 	})
 	form.Register(app, form.Hooks{
 		MarkTrustedInput: markTrusted,
+		EnterOverlay: func() {
+			rec.enterOverlay(host)
+		},
+		LeaveOverlay: func() {
+			rec.leaveOverlay(host)
+		},
 	})
 	interaction.Register(app, interaction.Hooks{
 		IsClosed: func() bool {

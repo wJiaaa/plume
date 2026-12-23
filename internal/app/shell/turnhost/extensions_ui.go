@@ -2,6 +2,7 @@
 package turnhost
 
 import (
+	"cmp"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
@@ -21,6 +23,8 @@ import (
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -120,6 +124,84 @@ func buildHubMarketOps(
 		ops.PluginDetailMeta = th.PluginDetailMeta
 	}
 	return ops
+}
+
+// EnsureMarketCatalogForCmdK 在命令面板打开且市场目录尚未冷启动加载时，静默触发一次后台目录拉取。
+func EnsureMarketCatalogForCmdK(s *state.App) {
+	if s == nil {
+		return
+	}
+	mkt := &s.AgentRuntime.ExtensionsHub.Market
+	if mkt.Catalog.Loaded || mkt.CatalogLoading || mkt.Catalog.CatalogError != "" {
+		return
+	}
+	marketops.EnsureCatalogAsync(s, false, func() { syncExtensionsHub(s) })
+}
+
+// UninstalledMarketCmdKEntries 从已加载的市场目录中筛选尚未安装的官方插件条目，
+// 供 Cmd+K 检索时补齐已外置功能的直达安装入口，点击后直接跳往对应插件的市场详情页。
+func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []stateplugins.PluginCmdKEntry {
+	if s == nil {
+		return nil
+	}
+	catalog := s.AgentRuntime.ExtensionsHub.Market.Catalog
+	if !catalog.Loaded || len(catalog.Entries) == 0 {
+		return nil
+	}
+	installedIDs := make(map[string]struct{}, len(catalog.Installed)+16)
+	for id := range catalog.Installed {
+		installedIDs[strings.TrimSpace(id)] = struct{}{}
+	}
+	if th != nil && th.InstalledPluginMeta != nil {
+		for id := range th.InstalledPluginMeta() {
+			installedIDs[strings.TrimSpace(id)] = struct{}{}
+		}
+	}
+	seen := make(map[string]struct{}, len(catalog.Entries))
+	out := make([]stateplugins.PluginCmdKEntry, 0, len(catalog.Entries))
+	group := m.SidebarNavMarketplace()
+	sub := m.CmdKMarketUninstalledSubtitle()
+	for _, rawEntry := range catalog.Entries {
+		entry := rawEntry
+		if entry.Kind != coremarket.KindPlugin || !entry.IsOfficial() || !entry.CanDirectInstall() {
+			continue
+		}
+		id := strings.TrimSpace(entry.ID)
+		if id == "" {
+			continue
+		}
+		if _, installed := installedIDs[id]; installed {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		title := cmp.Or(strings.TrimSpace(entry.Name), id)
+		keywords := make([]string, 0, len(entry.Keywords)+6)
+		keywords = append(keywords, id, title, entry.Description, entry.Category, "market", "plugin")
+		keywords = append(keywords, entry.Keywords...)
+		out = append(out, stateplugins.PluginCmdKEntry{
+			ID:       "market-" + id,
+			Group:    group,
+			Title:    title,
+			Subtitle: sub,
+			Icon:     icons.Puzzle,
+			Keywords: keywords,
+			Run: func() {
+				s.CloseSettings()
+				s.LeavePluginRailPage()
+				s.MainWindow().CloseTransientPopovers()
+				s.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
+				s.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
+				s.AgentRuntime.ExtensionsHub.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
+				marketops.LoadReadmeAsync(s, entry)
+				syncExtensionsHub(s)
+				s.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays, kit.DomainSidebar)
+			},
+		})
+	}
+	return out
 }
 
 func buildHubMarketSources(s *state.App, mktDeps marketops.Deps) sidebarext.MarketSourcesHost {

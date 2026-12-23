@@ -7,6 +7,9 @@ import (
 
 	"plume/internal/app/shell/turnhost/marketops"
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
+	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 )
 
 func TestBuildPluginHubOpsToggleContract(t *testing.T) {
@@ -62,4 +65,75 @@ func TestBuildPluginHubOpsToggleContract(t *testing.T) {
 			t.Fatalf("底层失败时不应错误刷新缓存或通知，gen=%d->%d notify=%d", genBeforeErr, app.AgentRuntime.ExtHubCacheGen, notifyCount)
 		}
 	})
+}
+
+func TestUninstalledMarketCmdKEntriesFiltersAndOpensDetail(t *testing.T) {
+	app := &state.App{}
+	app.AgentRuntime.ExtensionsHub.EnsureInit()
+	app.AgentRuntime.ExtensionsHub.Market.Catalog = coremarket.CatalogSnapshot{
+		Loaded: true,
+		Entries: []coremarket.Entry{
+			{
+				ID:          "com.plumeai.gallery",
+				Kind:        coremarket.KindPlugin,
+				Name:        "画廊",
+				Description: "媒体作品画廊",
+				BuildURL:    "https://example.invalid/gallery.tar.gz",
+				BuildSHA256: "abc",
+			},
+			{
+				ID:          "com.plumeai.ssh",
+				Kind:        coremarket.KindPlugin,
+				Name:        "SSH",
+				BuildURL:    "https://example.invalid/ssh.tar.gz",
+				BuildSHA256: "def",
+			},
+			{
+				ID:          "com.plumeai.local-only",
+				Kind:        coremarket.KindPlugin,
+				Name:        "Local",
+				BuildURL:    "https://example.invalid/local.tar.gz",
+				BuildSHA256: "ghi",
+			},
+			{
+				ID:          "com.third.party",
+				Kind:        coremarket.KindPlugin,
+				Name:        "Third Party",
+				SourceID:    "custom-src",
+				BuildURL:    "https://example.invalid/third.tar.gz",
+				BuildSHA256: "jkl",
+			},
+			{
+				ID:   "com.plumeai.skill-pack",
+				Kind: coremarket.KindSkill,
+				Name: "Skill Pack",
+			},
+		},
+		Installed: map[string]coremarket.InstalledItem{
+			"com.plumeai.ssh": {ID: "com.plumeai.ssh", Kind: coremarket.KindPlugin},
+		},
+	}
+	th := &Host{
+		ExtensionOps: ExtensionOps{
+			InstalledPluginMeta: func() map[string]stateext.InstalledPluginMeta {
+				return map[string]stateext.InstalledPluginMeta{
+					"com.plumeai.local-only": {ID: "com.plumeai.local-only"},
+				}
+			},
+		},
+	}
+
+	entries := UninstalledMarketCmdKEntries(app, th, locales.In("zh-Hans"))
+	if len(entries) != 1 || entries[0].ID != "market-com.plumeai.gallery" {
+		t.Fatalf("应仅返回未安装的官方市场插件，got=%+v", entries)
+	}
+	entries[0].Run()
+	if !app.AgentRuntime.SidebarNav.IsExtensions() ||
+		app.AgentRuntime.ExtensionsHub.ActiveTab != stateext.TabPlugins ||
+		app.AgentRuntime.ExtensionsHub.Market.FocusedEntryID != "com.plumeai.gallery" {
+		t.Fatalf("执行跳转后应进入插件市场详情页：ext=%v tab=%q focused=%q",
+			app.AgentRuntime.SidebarNav.IsExtensions(),
+			app.AgentRuntime.ExtensionsHub.ActiveTab,
+			app.AgentRuntime.ExtensionsHub.Market.FocusedEntryID)
+	}
 }

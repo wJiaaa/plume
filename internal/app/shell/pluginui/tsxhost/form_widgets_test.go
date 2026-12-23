@@ -555,3 +555,84 @@ export default function MonoFieldsDemo() {
 		t.Fatalf("PlumeTextField .d.ts missing monospace?: boolean:\n%s", snippet)
 	}
 }
+
+func TestPlumeSelectReportsOverlayOpenAndClose(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeSelect } from "mygo/go"
+
+export default function SelectOverlayDemo() {
+  const [val, setVal] = createSignal("alpha")
+  const opts = JSON.stringify([
+    { id: "alpha", label: "Alpha Option" },
+    { id: "beta", label: "Beta Option" },
+  ])
+  return (
+    <Column style={{ width: "fill", height: "fill", padding: 12, gap: 8 }}>
+      <Text>{() => "picked:" + val()}</Text>
+      <PlumeSelect
+        key="demo-sel"
+        label="Mode Select"
+        value={() => val()}
+        options={() => opts}
+        onChange={(v: string) => setVal(v)}
+      />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"SelectOverlayDemo.tsx": src})
+	var overlayEvents []bool
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.sel-overlay"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		SetSurfaceOverlayOpen: func(_ string, open bool) {
+			overlayEvents = append(overlayEvents, open)
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.sel-overlay",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.sel-overlay:settings",
+		SlotID:     "settings",
+		SlotKind:   pluginapi.UISlotSettings,
+		UISlot:     uischema.SlotSettings,
+		Entry:      "ui/SelectOverlayDemo.tsx",
+		Title:      "Select Overlay",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 640, 480)
+	defer tt.Close()
+
+	if err := tt.Click("Mode Select"); err != nil {
+		t.Fatalf("open PlumeSelect: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if len(overlayEvents) == 0 || !overlayEvents[len(overlayEvents)-1] {
+		t.Fatalf("展开 PlumeSelect 应向宿主登记活跃子弹层，events=%v", overlayEvents)
+	}
+
+	if err := tt.Click("Beta Option"); err != nil {
+		t.Fatalf("select Beta Option: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("picked:beta") {
+		t.Fatalf("选择下拉项后应更新选中值，texts=%q", tt.Texts())
+	}
+	if len(overlayEvents) < 2 || overlayEvents[len(overlayEvents)-1] {
+		t.Fatalf("关闭 PlumeSelect 后应释放宿主子弹层登记，events=%v", overlayEvents)
+	}
+}
