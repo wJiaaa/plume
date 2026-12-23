@@ -2321,6 +2321,18 @@ func (msgs Messages) CommonCopied() string {
 	return Catalog.Format(msgs.locale, "commonCopied", nil)
 }
 
+// CommonSelectAll says "全选"
+// in the language the app shows.
+func CommonSelectAll() string {
+	return Catalog.Say("commonSelectAll", nil)
+}
+
+// CommonSelectAll says "全选"
+// in the language of msgs.
+func (msgs Messages) CommonSelectAll() string {
+	return Catalog.Format(msgs.locale, "commonSelectAll", nil)
+}
+
 // ChatVersionPrev says "上一版回答"
 // in the language the app shows.
 func ChatVersionPrev() string {
@@ -12353,18 +12365,6 @@ func (msgs Messages) SettingsCollapseArchiveDetail() string {
 	return Catalog.Format(msgs.locale, "settingsCollapseArchiveDetail", nil)
 }
 
-// SettingsArchivedFilterAll says "全部项目"
-// in the language the app shows.
-func SettingsArchivedFilterAll() string {
-	return Catalog.Say("settingsArchivedFilterAll", nil)
-}
-
-// SettingsArchivedFilterAll says "全部项目"
-// in the language of msgs.
-func (msgs Messages) SettingsArchivedFilterAll() string {
-	return Catalog.Format(msgs.locale, "settingsArchivedFilterAll", nil)
-}
-
 // SettingsSessionGroupsTitle says "启用会话分组"
 // in the language the app shows.
 func SettingsSessionGroupsTitle() string {
@@ -12387,6 +12387,18 @@ func SettingsSessionGroupsDetail() string {
 // in the language of msgs.
 func (msgs Messages) SettingsSessionGroupsDetail() string {
 	return Catalog.Format(msgs.locale, "settingsSessionGroupsDetail", nil)
+}
+
+// SettingsArchivedFilterAll says "全部项目"
+// in the language the app shows.
+func SettingsArchivedFilterAll() string {
+	return Catalog.Say("settingsArchivedFilterAll", nil)
+}
+
+// SettingsArchivedFilterAll says "全部项目"
+// in the language of msgs.
+func (msgs Messages) SettingsArchivedFilterAll() string {
+	return Catalog.Format(msgs.locale, "settingsArchivedFilterAll", nil)
 }
 
 // SettingsArchivedLooseGroup says "未归属项目"

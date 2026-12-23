@@ -633,17 +633,9 @@ func (a *App) HasSessionDraft(sessionID string) bool {
 	return a != nil && sessionID != "" && a.drafts[a.DraftTarget(sessionID)].HasContent()
 }
 
-// DraftQuotesEqual 按顺序比较两份草稿引用切片的语义内容（Id、Text、From）是否完全一致。
+// DraftQuotesEqual 按顺序比较两份草稿引用切片的语义内容（含可选文件来源与行号）是否完全一致。
 // 仅比较草稿持久化与跨窗同步关心的业务字段，刻意忽略运行期 UI 句柄 Handle 与待插入标记 PendingInsert；
 // nil 切片与长度为 0 的空切片均表示无引用，视为相等。
 func DraftQuotesEqual(a, b []DraftQuote) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Id != b[i].Id || a[i].Text != b[i].Text || a[i].From != b[i].From {
-			return false
-		}
-	}
-	return true
+	return slices.EqualFunc(a, b, DraftQuote.Equal)
 }

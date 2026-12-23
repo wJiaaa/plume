@@ -32,7 +32,7 @@ func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, at
 	bodyText, unplacedQuotes := expandInlineQuotesInText(text, quotes)
 	var parts []string
 	for _, item := range unplacedQuotes {
-		if quoted := formatMarkdownBlockquote(item.Text); quoted != "" {
+		if quoted := formatDraftQuoteBlock(item); quoted != "" {
 			parts = append(parts, quoted)
 		}
 	}
@@ -59,6 +59,19 @@ func ComposeOutgoingPayloadWithQuotes(text string, quotes []state.DraftQuote, at
 		parts = append(parts, bodyText)
 	}
 	return strings.Join(parts, "\n\n"), images
+}
+
+func formatDraftQuoteBlock(item state.DraftQuote) string {
+	body := formatMarkdownBlockquote(item.Text)
+	if body == "" {
+		return ""
+	}
+	src := item.SourceRef()
+	if src == "" {
+		return body
+	}
+	header := fmt.Sprintf("> `%s`", strings.ReplaceAll(src, "`", "'"))
+	return header + "\n" + body
 }
 
 func formatMarkdownBlockquote(raw string) string {
@@ -96,7 +109,7 @@ func expandInlineQuotesInText(text string, quotes []state.DraftQuote) (string, [
 		}
 		index := indexByToken[hit.Chip.ID]
 		placed[index] = true
-		if quoted := formatMarkdownBlockquote(quotes[index].Text); quoted != "" {
+		if quoted := formatDraftQuoteBlock(quotes[index]); quoted != "" {
 			blocks = append(blocks, quoted)
 		}
 		cursor = hit.End

@@ -95,3 +95,48 @@ func TestQuotePreviewPopoverAnchorsToInlineChipRectAndRemoves(t *testing.T) {
 		t.Fatal("移除后的引文应暂存至撤销池以备 Cmd+Z 恢复")
 	}
 }
+
+func TestQuotePreviewPopoverShowsFileSourceAndOpensPreview(t *testing.T) {
+	a := &state.App{}
+	a.Composer.Quotes = []state.DraftQuote{{
+		Id:          "q-file",
+		Text:        "return entropy(labels)",
+		From:        "file",
+		SourcePath:  "/ws/pkg/tree.go",
+		SourceLabel: "pkg/tree.go",
+		StartLine:   18,
+		EndLine:     22,
+	}}
+	a.Composer.QuotePreviewID = "q-file"
+	a.Composer.QuoteChips.AnchorRect = ui.Rect{X: 120, Y: 240, W: 220, H: 20}
+
+	openedPath := ""
+	h := &Host{OverlayCoreHost: OverlayCoreHost{
+		OpenFilePreview: func(path string) { openedPath = path },
+	}}
+	p := theme.Compute(true, theme.AccentBlue, 0.5)
+	v := newView(a, h)
+	ps := a.MainWindow().EnsurePane(a.ActivePane())
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			v.buildQuotePreviewPopoverFor(a.MainWindow(), ps)
+		})
+	}, 640, 360)
+	tt.SetLocale("zh-Hans")
+	for range 3 {
+		tt.Frame()
+	}
+	assertReactiveClean(t, tt)
+
+	if !tt.HasText("pkg/tree.go:18-22") || !tt.HasText("return entropy(labels)") {
+		t.Fatalf("文件引文预览弹窗应展示来源路径与引文正文：texts=%q", tt.Texts())
+	}
+	if err := tt.Click("pkg/tree.go:18-22"); err != nil {
+		t.Fatalf("点击文件来源标失败：%v", err)
+	}
+	tt.Frame()
+	if openedPath != "/ws/pkg/tree.go" || a.Composer.QuotePreviewID != "" {
+		t.Fatalf("点击文件来源应打开文件预览并关闭弹层：opened=%q preview=%q", openedPath, a.Composer.QuotePreviewID)
+	}
+	assertReactiveClean(t, tt)
+}

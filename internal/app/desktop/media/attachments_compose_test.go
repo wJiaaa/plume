@@ -180,3 +180,42 @@ func TestComposeOutgoingPayloadWithInlineQuotes(t *testing.T) {
 		t.Fatalf("未落位引文应按原顺序前置且保留普通方括号：%q", partial)
 	}
 }
+
+func TestComposeOutgoingPayloadWithFileQuotes(t *testing.T) {
+	mdQuote := state.DraftQuote{
+		Id:          "q-md",
+		Text:        "第一段结论\n第二段补充",
+		From:        "file",
+		SourcePath:  "/ws/docs/report.md",
+		SourceLabel: "docs/report.md",
+	}
+	codeQuote := state.DraftQuote{
+		Id:          "q-code",
+		Text:        "func entropy(labels []int) float64 {\n\treturn 0\n}",
+		From:        "file",
+		SourcePath:  "/ws/tree.go",
+		SourceLabel: "tree.go",
+		StartLine:   12,
+		EndLine:     14,
+	}
+	singleLine := state.DraftQuote{
+		Id:          "q-line",
+		Text:        "const maxDepth = 8",
+		From:        "file",
+		SourceLabel: "config.go",
+		StartLine:   7,
+		EndLine:     7,
+	}
+
+	out, _ := ComposeOutgoingPayloadWithQuotes("请解释 【quote:q-md】 并优化 【quote:q-code】", []state.DraftQuote{mdQuote, codeQuote}, nil)
+	want := "请解释\n\n> `docs/report.md`\n> 第一段结论\n> 第二段补充\n\n并优化\n\n> `tree.go:12-14`\n> func entropy(labels []int) float64 {\n> \treturn 0\n> }"
+	if out != want {
+		t.Fatalf("文件引文原位展开不符:\ngot:\n%s\nwant:\n%s", out, want)
+	}
+
+	singleOut, _ := ComposeOutgoingPayloadWithQuotes("调整默认值", []state.DraftQuote{singleLine}, nil)
+	wantSingle := "> `config.go:7`\n> const maxDepth = 8\n\n调整默认值"
+	if singleOut != wantSingle {
+		t.Fatalf("单行代码引文展开不符:\ngot:\n%s\nwant:\n%s", singleOut, wantSingle)
+	}
+}

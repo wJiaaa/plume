@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskmedia "plume/internal/app/desktop/media"
+	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -125,6 +126,68 @@ func (s *Controller) DisposeSessionView(view *state.SessionView) {
 		s.publishSessionMetaEvent("session.closed", view.Id, "")
 	}
 	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainOverlays)
+}
+
+const maxFileQuoteRunes = 4000
+
+// AddFileQuote 追加一条来自右侧文件预览的划词引用到目标主会话输入框（支持双分屏与弹出预览窗自动路由）。
+func (s *Controller) AddFileQuote(q state.DraftQuote, sessionID string, fromPopout bool) {
+	a := s.App
+	text := strings.TrimSpace(q.Text)
+	if text == "" {
+		return
+	}
+	if r := []rune(text); len(r) > maxFileQuoteRunes {
+		text = string(r[:maxFileQuoteRunes]) + "…"
+	}
+	target, inPopoutSession := s.resolveFileQuoteTargetPane(strings.TrimSpace(sessionID), fromPopout)
+	if target == nil {
+		return
+	}
+	comp := target.EnsureComposer()
+	comp.NextQuoteID++
+	quoteID := fmt.Sprintf("q-%d", comp.NextQuoteID)
+	if !target.IsPrimary() && target.ID != "" {
+		quoteID = fmt.Sprintf("%s-q-%d", target.ID, comp.NextQuoteID)
+	}
+	q.Id = quoteID
+	q.Text = text
+	q.From = "file"
+	q.Handle = ui.Element{}
+	q.PendingInsert = true
+	comp.Quotes = append(comp.Quotes, q)
+	comp.PendingFocus = true
+	if comp.InputHandle.Valid() {
+		comp.InputHandle.Focus()
+	}
+	if fromPopout && !inPopoutSession && a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
+	}
+	a.Signals.Notify(kit.DomainComposer)
+	if inPopoutSession {
+		deskwin.NotifyPopoutWindows(a)
+	}
+}
+
+func (s *Controller) resolveFileQuoteTargetPane(sessionID string, fromPopout bool) (target *state.ChatPane, inPopoutSession bool) {
+	a := s.App
+	writable := func(cp *state.ChatPane) bool {
+		return cp != nil && !cp.Child.ReadOnly && !cp.Child.ComposerDisabled
+	}
+	if fromPopout && sessionID != "" {
+		if mainPane := a.MainDraftPane(sessionID); writable(mainPane) {
+			return mainPane, false
+		}
+		if sw := a.SessionWindows[sessionID]; sw != nil && !sw.Closing {
+			if p := sw.EnsurePane(); writable(p) {
+				return p, true
+			}
+		}
+	}
+	if active := a.ActivePane(); writable(active) {
+		return active, false
+	}
+	return nil, false
 }
 
 // AddQuote 追加一条对话引用签（支持多引用，来自划词引用或整条消息引用）。

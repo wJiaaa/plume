@@ -294,3 +294,43 @@ func TestManagerPrimaryComposerBindingAndSwapCloseInvariants(t *testing.T) {
 		t.Fatalf("ClosePane(PrimaryID) 晋升后主槽不变量被破坏：primary=%+v input=%q", m.Primary, m.Primary.Composer.Input)
 	}
 }
+
+func TestDraftQuoteFileSourceMetadataFormatting(t *testing.T) {
+	chatQ := DraftQuote{Id: "q-1", Text: "普通对话引文", From: "assistant"}
+	if chatQ.HasFileSource() || chatQ.SourceRef() != "" || chatQ.SourceShortRef() != "" {
+		t.Fatalf("对话引用不应报告文件来源：%+v", chatQ)
+	}
+	if chatQ.ChipLabel() != "普通对话引文" || chatQ.CopyText() != "“普通对话引文”" {
+		t.Fatalf("对话引用 ChipLabel/CopyText 异常：label=%q copy=%q", chatQ.ChipLabel(), chatQ.CopyText())
+	}
+
+	mdQ := DraftQuote{
+		Id:          "q-md",
+		Text:        "第一句  \n  第二句",
+		From:        "file",
+		SourcePath:  "/ws/docs/report.md",
+		SourceLabel: "docs/report.md",
+	}
+	if !mdQ.HasFileSource() || mdQ.SourceRef() != "docs/report.md" || mdQ.SourceShortRef() != "report.md" {
+		t.Fatalf("Markdown 文件引文来源定位异常：ref=%q short=%q", mdQ.SourceRef(), mdQ.SourceShortRef())
+	}
+	if mdQ.ChipLabel() != "report.md · 第一句 第二句" {
+		t.Fatalf("Markdown 文件引文 ChipLabel 异常：%q", mdQ.ChipLabel())
+	}
+
+	codeQ := DraftQuote{
+		Id:          "q-code",
+		Text:        "return 42",
+		From:        "file",
+		SourcePath:  "/ws/pkg/calc.go",
+		SourceLabel: "pkg/calc.go",
+		StartLine:   12,
+		EndLine:     15,
+	}
+	if codeQ.SourceRef() != "pkg/calc.go:12-15" || codeQ.SourceShortRef() != "calc.go:12-15" {
+		t.Fatalf("代码文件引文来源定位异常：ref=%q short=%q", codeQ.SourceRef(), codeQ.SourceShortRef())
+	}
+	if codeQ.ChipLabel() != "calc.go:12-15 · return 42" || codeQ.CopyText() != "pkg/calc.go:12-15\n“return 42”" {
+		t.Fatalf("代码文件引文 ChipLabel/CopyText 异常：label=%q copy=%q", codeQ.ChipLabel(), codeQ.CopyText())
+	}
+}
