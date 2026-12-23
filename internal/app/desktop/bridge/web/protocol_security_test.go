@@ -311,6 +311,21 @@ func TestPreviewProtocolFiveTupleAndBridgeGates(t *testing.T) {
 	if !browserOpts.Untrusted || !browserOpts.PreloadAllFrames || browserOpts.PreloadScript == "" || browserOpts.DevTools != mygo.DevToolsEnabled {
 		t.Fatalf("unexpected browser page options: %+v", browserOpts)
 	}
+	if browserOpts.UserAgentSuffix != browserUserAgentSuffix() {
+		t.Fatalf("unexpected browser UserAgentSuffix: got=%q want=%q", browserOpts.UserAgentSuffix, browserUserAgentSuffix())
+	}
+	if got := browserUserAgentSuffixForOS("darwin"); got != macBrowserSafariUASuffix {
+		t.Fatalf("darwin 必须补全 Safari UserAgentSuffix，实际=%q", got)
+	}
+	for _, otherOS := range []string{"windows", "linux"} {
+		if got := browserUserAgentSuffixForOS(otherOS); got != "" {
+			t.Fatalf("%s 不应追加 Safari UserAgentSuffix，实际=%q", otherOS, got)
+		}
+	}
+	popupOpts := buildPopupWindowOptions(mygo.WindowOpenRequest{URL: "https://accounts.example.com/login"}, nil, nil)
+	if popupOpts == nil || popupOpts.Page.UserAgentSuffix != browserUserAgentSuffix() {
+		t.Fatalf("popup 窗口应透传同平台浏览器 UserAgentSuffix：%+v", popupOpts)
+	}
 
 	handler := PreviewHTTPHandler()
 	doPreview := func(method, rawURL string, pg *mygo.Page, body []byte) *httptest.ResponseRecorder {

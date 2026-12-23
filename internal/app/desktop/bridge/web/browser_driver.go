@@ -323,19 +323,6 @@ func (d *MyGoDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) 
 	return handle, nil
 }
 
-// buildBrowserPageOptions 构造内置浏览器主标签 WebView 的安全页面配置：持久化独立分区 + Untrusted:true + 全帧预载 + 高刷。
-func buildBrowserPageOptions(sess *mygo.Session) mygo.PageOptions {
-	return mygo.PageOptions{
-		Session:          sess,
-		Untrusted:        true,
-		DevTools:         mygo.DevToolsEnabled,
-		PreloadScript:    BrowserPreloadScript(),
-		PreloadAllFrames: true,
-		SwipeNavigation:  true,
-		HighRefreshRate:  true,
-	}
-}
-
 // NewBrowserPage 创建绑定到持久化分区 "plume-browser" 的浏览器页面句柄；无 WebView 环境降级为只读占位页。
 func (d *MyGoDriver) NewBrowserPage(ctx context.Context, req BrowserPageCreateRequest) (BrowserPageHandle, error) {
 	if ctx != nil {

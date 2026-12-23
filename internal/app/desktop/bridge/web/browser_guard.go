@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -18,9 +19,10 @@ import (
 )
 
 const (
-	pendingPopupTTL     = 10 * time.Second
-	popupSettleTimeout  = 8 * time.Second
-	popupSettleInterval = 80 * time.Millisecond
+	pendingPopupTTL          = 10 * time.Second
+	popupSettleTimeout       = 8 * time.Second
+	popupSettleInterval      = 80 * time.Millisecond
+	macBrowserSafariUASuffix = "Version/18.3 Safari/605.1.15"
 )
 
 // PopupOpener 抽象登录弹窗来源页的重载、快照读取与回写接口，便于无头回归测试。
@@ -235,6 +237,34 @@ func prunePendingPopupsSlice(src []pendingPopupEntry, now time.Time) []pendingPo
 	return keep
 }
 
+// browserUserAgentSuffix 返回当前平台内置浏览器补全主流浏览器标识所需的 UserAgentSuffix。
+// macOS 裸 WKWebView 默认 UA 缺少 Version/... Safari/605.1.15，易被站点降级为旧版布局并暴露默认聚焦外框；
+// Windows（WebView2）与 Linux（WebKitGTK）默认 UA 已携带完整主流浏览器标识，保持为空。
+func browserUserAgentSuffix() string {
+	return browserUserAgentSuffixForOS(runtime.GOOS)
+}
+
+func browserUserAgentSuffixForOS(goos string) string {
+	if goos == "darwin" {
+		return macBrowserSafariUASuffix
+	}
+	return ""
+}
+
+// buildBrowserPageOptions 构造内置浏览器主标签 WebView 的安全页面配置：持久化独立分区 + Untrusted:true + 全帧预载 + 高刷。
+func buildBrowserPageOptions(sess *mygo.Session) mygo.PageOptions {
+	return mygo.PageOptions{
+		Session:          sess,
+		Untrusted:        true,
+		DevTools:         mygo.DevToolsEnabled,
+		UserAgentSuffix:  browserUserAgentSuffix(),
+		PreloadScript:    BrowserPreloadScript(),
+		PreloadAllFrames: true,
+		SwipeNavigation:  true,
+		HighRefreshRate:  true,
+	}
+}
+
 func buildPopupWindowOptions(req mygo.WindowOpenRequest, parent *mygo.Window, sess *mygo.Session) *mygo.WindowOptions {
 	target, err := ResolveTarget(req.URL, PolicyOptions{})
 	if err != nil || target.Kind != TargetHTTP || IsCloudMetadataURL(target.URL) {
@@ -243,7 +273,13 @@ func buildPopupWindowOptions(req mygo.WindowOpenRequest, parent *mygo.Window, se
 	w, h := max(req.Width, 360), max(req.Height, 260)
 	return &mygo.WindowOptions{
 		Title: target.DisplayLabel, Width: w, Height: h, Parent: parent,
-		Page: mygo.PageOptions{Session: sess, Untrusted: true, DevTools: mygo.DevToolsEnabled, HighRefreshRate: true},
+		Page: mygo.PageOptions{
+			Session:         sess,
+			Untrusted:       true,
+			DevTools:        mygo.DevToolsEnabled,
+			UserAgentSuffix: browserUserAgentSuffix(),
+			HighRefreshRate: true,
+		},
 	}
 }
 

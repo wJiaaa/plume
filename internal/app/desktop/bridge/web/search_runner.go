@@ -395,6 +395,7 @@ func (r *SearchRunner) createSlot() (*searchSlot, error) {
 			Session:          sess,
 			Untrusted:        true,
 			DevTools:         mygo.DevToolsDisabled,
+			UserAgentSuffix:  browserUserAgentSuffix(),
 			PreloadScript:    SearchPreloadScript(),
 			PreloadAllFrames: true,
 		},
