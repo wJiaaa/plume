@@ -32,7 +32,7 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 			{ID: "2", Content: "实现核心逻辑", Status: workflow.TodoInProgress},
 		},
 	})
-	choicesMD := "请决定下一步：\n```choices\n{\"question\":\"先做哪一步？\",\"choices\":[{\"label\":\"立刻实现\",\"description\":\"直接写代码\",\"send\":\"开始实现\",\"recommended\":true},{\"label\":\"先写单测\",\"send\":\"先写单测\"}]}\n```"
+	choicesMD := "请决定下一步：\n```choices\n{\"question\":\"先做哪一步？\",\"options\":[{\"label\":\"立刻实现\",\"description\":\"直接写代码\",\"send\":\"开始实现\",\"recommended\":true},{\"label\":\"先写单测\",\"send\":\"先写单测\"}]}\n```"
 
 	view := &state.SessionView{
 		Id: sess.ID,
@@ -202,7 +202,9 @@ func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 		HumanRespCh: make(chan workflow.HumanResponse, 1),
 		PlanPayload: &statewf.PlanPayload{
 			Title: "核心重构计划",
+			Goal:  "完成模块重构",
 			Plan:  "## Goal\n完成模块重构\n## Approach\n分阶段落地",
+			Steps: []workflow.PlanStep{{ID: "step-1", Title: "核心重构计划"}},
 			File:  "/tmp/plan-20261204.md",
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
@@ -267,7 +269,9 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 		HumanRespCh: respCh,
 		PlanPayload: &statewf.PlanPayload{
 			Title: "侧边栏调研方案",
+			Goal:  "完成侧边栏会话列表完整梳理",
 			Plan:  "## 目标\n完成侧边栏会话列表完整梳理\n## 方案\n只读调研不改代码",
+			Steps: []workflow.PlanStep{{ID: "step-1", Title: "只读调研不改代码"}},
 			File:  "/tmp/plan-align.md",
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
@@ -302,7 +306,12 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 680, 800) })
 	h.settle()
 	requester := turnhost.BuildHumanRequester(&h.app.App, &h.app.turnHost, sess.ID)
-	compactPayload, _ := json.Marshal(statewf.PlanPayload{Title: "窄窗自动开板守卫", Plan: "## Goal\n不自动开板"})
+	compactPayload, _ := json.Marshal(statewf.PlanPayload{
+		Title: "窄窗自动开板守卫",
+		Goal:  "不自动开板",
+		Plan:  "## Goal\n不自动开板",
+		Steps: []workflow.PlanStep{{ID: "step-1", Title: "窄窗自动开板守卫"}},
+	})
 	reqCtx, cancelReq := context.WithCancel(context.Background())
 	reqErrCh := make(chan error, 1)
 	go func() {
@@ -350,7 +359,12 @@ func TestPlanApprovalCardElectronAlignment(t *testing.T) {
 	// 4. 点击「继续规划」应回传 Accept=false & Decision=keep_planning 并将计划置为 PhaseReviewing。
 	reqID2 := "plan-align-2"
 	respCh2 := make(chan workflow.HumanResponse, 1)
-	p2 := &statewf.PlanPayload{Title: "二次规划校验", Plan: "## 目标\n测试继续规划\n## 步骤\n1. 首步"}
+	p2 := &statewf.PlanPayload{
+		Title: "二次规划校验",
+		Goal:  "测试继续规划",
+		Plan:  "## 目标\n测试继续规划\n## 步骤\n1. 首步",
+		Steps: []workflow.PlanStep{{ID: "step-1", Title: "首步"}},
+	}
 	h.app.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(sess.ID, reqID2, "模型 B", "", p2)
 	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
 		Kind:        statewf.RequestKindPlan,

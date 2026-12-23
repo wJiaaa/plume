@@ -27,7 +27,7 @@ func main() {
 	srv := pluginsdk.NewV2(pluginapi.Identity{
 		ID:      "com.example.hello-go",
 		Version: "0.1.0",
-		API:     pluginapi.V2_0Range,
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 	})
 	schema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}},"required":["path"]}`)
 	if err := srv.Tool("inspect_file", schema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
@@ -70,7 +70,7 @@ func TestInspectFile(t *testing.T) {
 	srv := pluginsdk.NewV2(pluginapi.Identity{
 		ID:      "com.example.hello-go",
 		Version: "0.1.0",
-		API:     pluginapi.V2_0Range,
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 	})
 	// 注册工具后使用 plugintest.New 直连真实线协议：
 	h := plugintest.New(t, srv,

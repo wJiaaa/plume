@@ -96,7 +96,7 @@ func (r PlanReply) ResolvedAction() corewf.PlanDecisionAction {
 	return corewf.PlanDecisionRevise
 }
 
-// PlanPayload 携带 submit_plan 审批卡、统一计划草案与右侧计划面板的展示信息（100% 兼容旧三字段载荷）。
+// PlanPayload 携带 submit_plan 审批卡、统一计划草案与右侧计划面板的结构化展示信息。
 type PlanPayload struct {
 	Title  string              `json:"title"`
 	Plan   string              `json:"plan"`
@@ -129,7 +129,7 @@ func (pp *PlanPayload) DisplayTitle() string {
 	return ""
 }
 
-// ToUnifiedPlan 将 PlanPayload 无损转换为统一计划草案（优先 Draft/Steps，缺失时自动从 Markdown 解析）。
+// ToUnifiedPlan 将 PlanPayload 转换为统一计划草案（优先 Draft，其次按结构化 Goal+Steps 规范化）。
 func (pp *PlanPayload) ToUnifiedPlan(sessionID string) *corewf.UnifiedPlan {
 	if pp == nil {
 		return nil
@@ -148,7 +148,6 @@ func (pp *PlanPayload) ToUnifiedPlan(sessionID string) *corewf.UnifiedPlan {
 		PlanID: pp.PlanID,
 		Title:  pp.Title,
 		Goal:   pp.Goal,
-		Plan:   pp.Plan,
 		Steps:  pp.Steps,
 	}, sessionID, "")
 	if err != nil {

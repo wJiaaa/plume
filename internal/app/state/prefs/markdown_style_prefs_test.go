@@ -1,4 +1,4 @@
-// markdown_style_prefs_test.go 验证阅读排版偏好四来源优先级、0 边界保留、旧字段吸收与插件卸载回退。
+// markdown_style_prefs_test.go 验证阅读排版偏好四来源优先级、0 边界保留、默认回落与插件卸载回退。
 package prefs
 
 import (
@@ -48,14 +48,10 @@ func TestMarkdownStylePrefsRoundTripAndZeroBoundary(t *testing.T) {
 	}
 }
 
-func TestMarkdownStyleLegacySeedAndPluginReconcile(t *testing.T) {
-	on := true
-	p := Preferences{InlineCodeBorder: &on, InlineCodeMode: "syntax"}
-	seeded := p.ResolvedMarkdownStyle()
-	if seeded.Source != MarkdownCustom || seeded.Custom == nil ||
-		seeded.Custom.InlineStyle != markdownstyle.InlineOutline ||
-		seeded.Custom.InlineColorMode != markdownstyle.ColorSyntax {
-		t.Fatalf("旧版 InlineCodeBorder/InlineCodeMode 未平滑吸收：%+v", seeded)
+func TestMarkdownStyleDefaultsAndPluginReconcile(t *testing.T) {
+	var p Preferences
+	if got := p.ResolvedMarkdownStyle(); got != DefaultMarkdownStyle() {
+		t.Fatalf("未设置 MarkdownStyle 时应回落默认方案：%+v", got)
 	}
 
 	// 四来源解析与回退。

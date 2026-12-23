@@ -12,7 +12,8 @@ func TestWorkspaceDirtyTrackerNilAndZeroValueSafe(t *testing.T) {
 	var nilTracker *WorkspaceDirtyTracker
 	nilTracker.MarkDirty("/tmp/ws", "a.go")
 	if nilTracker.HasDirty("/tmp/ws") || nilTracker.PeekDirty("/tmp/ws") != nil ||
-		nilTracker.ConsumeIfAccepted("/tmp/ws", []string{"a.go"}) || nilTracker.Len() != 0 {
+		nilTracker.ConsumeIfAcceptedForSession("/tmp/ws", "sess-1", DirtySnapshot{Version: 1, Paths: []string{"a.go"}}) ||
+		nilTracker.Len() != 0 {
 		t.Fatal("nil WorkspaceDirtyTracker 所有操作应安全无副作用")
 	}
 	nilTracker.Clear("/tmp/ws")
@@ -60,12 +61,20 @@ func TestWorkspaceDirtyTrackerCanonicalCWDNormalization(t *testing.T) {
 		}
 	}
 
-	// 通过软链消费快照后，原始路径也应同步消标。
-	if !tracker.ConsumeIfAccepted(linkDir+"/", want) {
-		t.Fatal("经软链消标应成功返回 true")
+	// 通过软链按会话消费带版本快照后，原始路径与软链对该会话均应同步消标。
+	snap := tracker.PeekDirtyForSession(linkDir+"/", "sess-link")
+	if snap.Version == 0 || !slices.Equal(snap.Paths, want) {
+		t.Fatalf("经软链读取带版本快照异常: %+v", snap)
 	}
-	if tracker.HasDirty(realDir) || tracker.Len() != 0 {
-		t.Fatalf("消标后原始路径不应残留脏标记: has=%v len=%d", tracker.HasDirty(realDir), tracker.Len())
+	if !tracker.ConsumeIfAcceptedForSession(linkDir+"/", "sess-link", snap) {
+		t.Fatal("经软链按会话消标应成功返回 true")
+	}
+	if tracker.HasDirtyForSession(realDir, "sess-link") || tracker.HasDirtyForSession(linkDir, "sess-link") {
+		t.Fatal("消标后原始路径与软链不应再对该会话报告脏标记")
+	}
+	// 无会话归属（空 sessionID）不再走旧路径回退消标。
+	if tracker.ConsumeIfAcceptedForSession(realDir, "", snap) {
+		t.Fatal("空 sessionID 不应触发消标")
 	}
 }
 
@@ -111,50 +120,47 @@ func TestWorkspaceDirtyTrackerConsumePreservesConcurrentAdditions(t *testing.T) 
 	tracker.MarkDirty(dirA, "a.go", "b.go")
 	tracker.MarkDirty(dirB, "other.go")
 
-	// 1. 回合启动前拍照读取待同步脏路径，PeekDirty 绝不提前消标。
-	snapshot := tracker.PeekDirty(dirA)
-	if !slices.Equal(snapshot, []string{"a.go", "b.go"}) {
-		t.Fatalf("启动前快照不符: %v", snapshot)
+	// 1. 回合启动前拍照读取待同步带版本脏路径快照，PeekDirtyForSession 绝不提前消标。
+	snapshot := tracker.PeekDirtyForSession(dirA, "sess-a")
+	if snapshot.Version == 0 || !slices.Equal(snapshot.Paths, []string{"a.go", "b.go"}) {
+		t.Fatalf("启动前快照不符: %+v", snapshot)
 	}
 
-	// 2. 模拟外部引擎回合启动失败（不调用 ConsumeIfAccepted）：脏路径必须保持待同步。
-	if !tracker.HasDirty(dirA) || !slices.Equal(tracker.PeekDirty(dirA), []string{"a.go", "b.go"}) {
+	// 2. 模拟外部引擎回合启动失败（不调用 ConsumeIfAcceptedForSession）：脏路径必须保持待同步。
+	if !tracker.HasDirtyForSession(dirA, "sess-a") || !slices.Equal(tracker.PeekDirtyForSession(dirA, "sess-a").Paths, []string{"a.go", "b.go"}) {
 		t.Fatal("未受理消标前脏路径必须完整保留")
 	}
 
 	// 3. 模拟在回合启动期间同一工作区发生新的撤回/分支切换，新增 c.go 与 d.go。
 	tracker.MarkDirty(dirA, "c.go", "d.go")
 
-	// 4. 外部引擎回合最终成功启动受理，仅按启动前 snapshot 消标：
-	//    必须精准移除 a.go、b.go，完整保留中途新增的 c.go、d.go，且不影响 dirB。
-	if !tracker.ConsumeIfAccepted(dirA, snapshot) {
+	// 4. 外部引擎回合最终成功启动受理，按启动前快照版本推进水位：
+	//    必须精准确认 a.go、b.go，完整保留中途新增的 c.go、d.go，且不影响 dirB。
+	if !tracker.ConsumeIfAcceptedForSession(dirA, "sess-a", snapshot) {
 		t.Fatal("有效快照消标应返回 true")
 	}
-	if got := tracker.PeekDirty(dirA); !slices.Equal(got, []string{"c.go", "d.go"}) {
+	if got := tracker.PeekDirtyForSession(dirA, "sess-a").Paths; !slices.Equal(got, []string{"c.go", "d.go"}) {
 		t.Fatalf("中途新增脏路径不应被误清: got=%v want=[c.go d.go]", got)
 	}
-	if !slices.Equal(tracker.PeekDirty(dirB), []string{"other.go"}) {
-		t.Fatalf("其他工作区脏路径不应受影响: %v", tracker.PeekDirty(dirB))
+	if !slices.Equal(tracker.PeekDirtyForSession(dirB, "sess-a").Paths, []string{"other.go"}) {
+		t.Fatalf("其他工作区脏路径不应受影响: %v", tracker.PeekDirtyForSession(dirB, "sess-a").Paths)
 	}
 
 	// 5. 重复用同一旧快照消标应返回 false 且不误伤剩余路径。
-	if tracker.ConsumeIfAccepted(dirA, snapshot) {
+	if tracker.ConsumeIfAcceptedForSession(dirA, "sess-a", snapshot) {
 		t.Fatal("重复消费旧快照不应返回 true")
 	}
-	if got := tracker.PeekDirty(dirA); !slices.Equal(got, []string{"c.go", "d.go"}) {
+	if got := tracker.PeekDirtyForSession(dirA, "sess-a").Paths; !slices.Equal(got, []string{"c.go", "d.go"}) {
 		t.Fatalf("重复消标后剩余路径不应变化: %v", got)
 	}
 
-	// 6. 下一轮成功受理剩余快照后彻底清空 dirA。
-	nextSnap := tracker.PeekDirty(dirA)
-	if !tracker.ConsumeIfAccepted(dirA, nextSnap) {
+	// 6. 下一轮成功受理剩余快照后彻底消标该会话在 dirA 的待同步路径。
+	nextSnap := tracker.PeekDirtyForSession(dirA, "sess-a")
+	if !tracker.ConsumeIfAcceptedForSession(dirA, "sess-a", nextSnap) {
 		t.Fatal("二轮消标应返回 true")
 	}
-	if tracker.HasDirty(dirA) || tracker.PeekDirty(dirA) != nil {
-		t.Fatal("全部消标后 dirA 应无残留")
-	}
-	if tracker.Len() != 1 {
-		t.Fatalf("仅剩 dirB 有脏路径，Len=%d", tracker.Len())
+	if tracker.HasDirtyForSession(dirA, "sess-a") || tracker.PeekDirtyForSession(dirA, "sess-a").Paths != nil {
+		t.Fatal("全部消标后 sess-a 在 dirA 应无残留")
 	}
 
 	// Clear 与 ClearAll。

@@ -5,7 +5,6 @@ package annotate
 import (
 	"image"
 	"image/color"
-	"math"
 	"strconv"
 	"strings"
 
@@ -181,23 +180,9 @@ func paintMosaicPreview(painter *ui.Painter, m ViewportMapping, it Item, srcImg 
 		painter.Fill(ui.Rect{X: sx0, Y: sy0, W: max(float32(1), sx1-sx0), H: max(float32(1), sy1-sy0)}, toUIColor(avg), 0)
 	}
 
-	if len(it.Points) > 0 {
-		cells := collectMosaicCells(it.Points, block, max(4.0, it.MosaicBrush), imgB.Dx(), imgB.Dy())
-		for _, cell := range cells {
-			drawCell(cell.gx, cell.gy)
-		}
-		return
-	}
-	// 兼容旧版矩形马赛克项
-	r := it.Bounds()
-	gx0 := max(0, int(math.Floor(r.X/float64(block))))
-	gy0 := max(0, int(math.Floor(r.Y/float64(block))))
-	gx1 := min((imgB.Dx()-1)/block, int(math.Floor((r.X+r.W)/float64(block))))
-	gy1 := min((imgB.Dy()-1)/block, int(math.Floor((r.Y+r.H)/float64(block))))
-	for gy := gy0; gy <= gy1; gy++ {
-		for gx := gx0; gx <= gx1; gx++ {
-			drawCell(gx, gy)
-		}
+	cells := collectMosaicCells(it.Points, block, max(4.0, it.MosaicBrush), imgB.Dx(), imgB.Dy())
+	for _, cell := range cells {
+		drawCell(cell.gx, cell.gy)
 	}
 }
 

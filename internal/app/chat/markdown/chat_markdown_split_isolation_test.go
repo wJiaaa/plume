@@ -47,8 +47,8 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	choicesA := "看 `readme.go:7`\n```choices\n{\"question\":\"A 窗格决策？\",\"choices\":[{\"label\":\"选择甲\",\"send\":\"执行甲\"},{\"label\":\"备选甲\",\"send\":\"备选执行甲\"}]}\n```\n<details><summary>展开甲</summary>甲详情</details>"
-	choicesB := "看 `readme.go:9`\n```choices\n{\"question\":\"B 窗格决策？\",\"choices\":[{\"label\":\"选择乙\",\"send\":\"执行乙\"},{\"label\":\"备选乙\",\"send\":\"备选执行乙\"}]}\n```\n<details><summary>展开乙</summary>乙详情</details>"
+	choicesA := "看 `readme.go:7`\n```choices\n{\"question\":\"A 窗格决策？\",\"options\":[{\"label\":\"选择甲\",\"send\":\"执行甲\"},{\"label\":\"备选甲\",\"send\":\"备选执行甲\"}]}\n```\n<details><summary>展开甲</summary>甲详情</details>"
+	choicesB := "看 `readme.go:9`\n```choices\n{\"question\":\"B 窗格决策？\",\"options\":[{\"label\":\"选择乙\",\"send\":\"执行乙\"},{\"label\":\"备选乙\",\"send\":\"备选执行乙\"}]}\n```\n<details><summary>展开乙</summary>乙详情</details>"
 
 	type previewEvent struct {
 		path string
@@ -145,7 +145,7 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 			})
 			// 子窗格不应渲染顶层 choices 交互卡（按普通代码块显示）。
 			ui.Column().Key(childPane.ScopedKey("col")).Style(s.Width(220)).Children(func() {
-				uimd.View("```choices\n{\"question\":\"子窗格不应成卡\",\"choices\":[{\"label\":\"禁显选项一\",\"send\":\"no1\"},{\"label\":\"禁显选项二\",\"send\":\"no2\"}]}\n```", childOpts).Key(childPane.ScopedKey("md-child"))
+				uimd.View("```choices\n{\"question\":\"子窗格不应成卡\",\"options\":[{\"label\":\"禁显选项一\",\"send\":\"no1\"},{\"label\":\"禁显选项二\",\"send\":\"no2\"}]}\n```", childOpts).Key(childPane.ScopedKey("md-child"))
 			})
 		})
 	}, 1100, 640)

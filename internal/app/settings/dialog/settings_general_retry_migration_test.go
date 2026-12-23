@@ -11,25 +11,7 @@ import (
 	"plume/internal/core/workspace/project"
 )
 
-func TestBatch2RetryLegacyMigrationAndSettingsRender(t *testing.T) {
-	// 旧偏好在加载边界升级：retryEnabled=false -> 双规则 0 次重试；retryMaxAttempts=4 -> 双规则 4 次。
-	pOff := state.DefaultPreferences()
-	if upgraded, err := state.UpgradeRawPreferences([]byte(`{"retryEnabled":false}`), &pOff); err != nil || !upgraded {
-		t.Fatalf("旧 retryEnabled=false 升级失败：upgraded=%v err=%v", upgraded, err)
-	}
-	polOff := pOff.ResolvedRetryPolicy()
-	if polOff.Network.Retries == nil || *polOff.Network.Retries != 0 || polOff.Upstream.Retries == nil || *polOff.Upstream.Retries != 0 {
-		t.Fatalf("旧 retryEnabled=false 应迁移为双规则 0 次，实际=%+v", polOff)
-	}
-	pFour := state.DefaultPreferences()
-	if upgraded, err := state.UpgradeRawPreferences([]byte(`{"retryMaxAttempts":4}`), &pFour); err != nil || !upgraded {
-		t.Fatalf("旧 retryMaxAttempts=4 升级失败：upgraded=%v err=%v", upgraded, err)
-	}
-	polFour := pFour.ResolvedRetryPolicy()
-	if polFour.Network.Retries == nil || *polFour.Network.Retries != 4 || polFour.Upstream.Retries == nil || *polFour.Upstream.Retries != 4 {
-		t.Fatalf("旧 retryMaxAttempts=4 应迁移为双规则 4 次，实际=%+v", polFour)
-	}
-
+func TestBatch2RetryAndGeneralSettingsRender(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecGeneral

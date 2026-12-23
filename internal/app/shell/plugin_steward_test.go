@@ -221,7 +221,7 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 			ID:              "plume.plan-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Plan Probe",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{

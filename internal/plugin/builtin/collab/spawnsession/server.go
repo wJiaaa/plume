@@ -1,5 +1,5 @@
 // server.go 实现 plume.spawn-session 纯 v2 契约插件服务端装配（NewServer / ContractSpec）、
-// 启动期旧 Settings 一次性迁入 KV 及线程安全状态持久化。
+// 启动期 KV 状态加载及线程安全状态持久化。
 package spawnsession
 
 import (
@@ -79,7 +79,6 @@ func withOfferPendingHook(fn func(PendingOffer)) serviceOption {
 
 type spawnService struct {
 	identity       pluginapi.Identity
-	legacySeed     *Settings
 	clock          func() time.Time
 	offerTimeout   time.Duration
 	onOfferPending func(PendingOffer)
@@ -126,31 +125,28 @@ type spawnService struct {
 }
 
 // NewServer 构造发行身份参数化的 plume.spawn-session 纯契约插件服务端与对应 v2 清单。
-// 可选 seed 参数用于将旧 PluginPrefs 中的 offers 开关与 200 条 dismissed 列表一次性迁入插件 KV。
-func NewServer(id pluginapi.Identity, seed ...*Settings) (*pluginsdk.Server, pluginapi.Manifest) {
-	return newServerWithOptions(id, pickFirstSeed(seed))
+func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
+	return newServerWithOptions(id)
 }
 
 // ContractSpec 返回便于应用壳层零 pluginsdk 导入装配的内置契约插件清单与双向流运行器。
 // 每次调用 RunStream 都会构造独立 Server 实例，确保热停用后重启用时 revision 与内存状态干净收敛。
-func ContractSpec(id pluginapi.Identity, seed ...*Settings) (pluginapi.Manifest, func(context.Context, io.Reader, io.Writer) error) {
+func ContractSpec(id pluginapi.Identity) (pluginapi.Manifest, func(context.Context, io.Reader, io.Writer) error) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
-	seedCopy := pickFirstSeed(seed)
 	return manifest, func(ctx context.Context, in io.Reader, out io.Writer) error {
-		srv, _ := newServerWithOptions(normID, cloneSettingsPtr(seedCopy))
+		srv, _ := newServerWithOptions(normID)
 		return srv.RunStream(ctx, in, out)
 	}
 }
 
-func newServerWithOptions(id pluginapi.Identity, legacySeed *Settings, opts ...serviceOption) (*pluginsdk.Server, pluginapi.Manifest) {
+func newServerWithOptions(id pluginapi.Identity, opts ...serviceOption) (*pluginsdk.Server, pluginapi.Manifest) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
 	srv := pluginsdk.New(normID)
 
 	svc := &spawnService{
 		identity:          normID,
-		legacySeed:        cloneSettingsPtr(legacySeed),
 		clock:             time.Now,
 		offerTimeout:      DefaultOfferTimeout,
 		readyCh:           make(chan struct{}),
@@ -220,7 +216,7 @@ func (s *spawnService) handleStarted(ctx context.Context, host *pluginsdk.Host) 
 	s.readyOnce.Do(func() {
 		defer close(s.readyCh)
 
-		loadedSettings := s.loadOrMigrateSettings(ctx, host)
+		loadedSettings := s.loadPersistedSettings(ctx, host)
 		loadedState := s.loadPersistedState(ctx, host)
 
 		s.mu.Lock()
@@ -239,11 +235,8 @@ func (s *spawnService) handleStarted(ctx context.Context, host *pluginsdk.Host) 
 	})
 }
 
-func (s *spawnService) loadOrMigrateSettings(ctx context.Context, host *pluginsdk.Host) Settings {
+func (s *spawnService) loadPersistedSettings(ctx context.Context, host *pluginsdk.Host) Settings {
 	if host == nil {
-		if s.legacySeed != nil {
-			return s.normalizeSettings(*s.legacySeed)
-		}
 		return Settings{Offers: BoolPtr(true)}
 	}
 	raw, found, err := host.Store().Get(ctx, kvKeySettings)
@@ -252,14 +245,6 @@ func (s *spawnService) loadOrMigrateSettings(ctx context.Context, host *pluginsd
 		if json.Unmarshal(raw, &loaded) == nil {
 			return s.normalizeSettings(loaded)
 		}
-	}
-	if s.legacySeed != nil {
-		seeded := s.normalizeSettings(*s.legacySeed)
-		if err == nil && !found {
-			// 仅当插件 KV 尚无持久化记录时执行一次性旧偏好迁移，绝不覆盖用户在新 KV 中的后续修改。
-			_ = host.Store().Set(ctx, kvKeySettings, seeded)
-		}
-		return seeded
 	}
 	return Settings{Offers: BoolPtr(true)}
 }

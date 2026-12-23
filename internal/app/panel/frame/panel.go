@@ -465,15 +465,6 @@ func matchesActiveKey(ref statewf.PanelTabRef, explicitKey, kindStr, wantActiveK
 	return ref.Key == wantActiveKey || (explicitKey != "" && explicitKey == wantActiveKey) || kindStr == wantActiveKey
 }
 
-func isDeprecatedLegacyPanelKind(kind string) bool {
-	switch strings.TrimSpace(kind) {
-	case "skin-studio", "skinstudio":
-		return true
-	default:
-		return false
-	}
-}
-
 func isMultiInstanceBuiltinKind(kind state.PanelTabKind) bool {
 	return kind == state.PanelTerminal || kind == state.PanelPreview
 }

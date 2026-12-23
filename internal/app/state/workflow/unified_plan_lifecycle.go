@@ -174,9 +174,6 @@ func (m *UnifiedPlanManager) ApprovePlan(sid string) (ApprovePlanResult, bool) {
 	ensureValidSelection(st)
 
 	diff := corewf.BuildPlanRevisionDiff(st.Baseline, st.Plan)
-	if diff.HasChanges() || strings.TrimSpace(st.Plan.MarkdownFallback) == "" {
-		st.Plan.MarkdownFallback = st.Plan.RenderMarkdown()
-	}
 	prompt := corewf.BuildUserRevisionPrompt(st.Baseline, st.Plan, corewf.PlanDecisionApprove, "")
 
 	// 因为批准执行后首条 todo_write 往往需要数秒才返回，所以若尚无进行中步骤，提前将首个待执行步骤置为 TodoInProgress，避免整卡全空心圆待机。
@@ -327,7 +324,7 @@ func (m *UnifiedPlanManager) SyncFromTodoTool(sid, modelName string, details, in
 	if len(det.Todos) == 0 {
 		return nil
 	}
-	up := corewf.UpgradeLegacyTodoDetails(det, det.PlanID, sid)
+	up := corewf.TodoDetailsToUnifiedPlan(det, det.PlanID, sid)
 	if strings.TrimSpace(up.ModelName) == "" {
 		up.ModelName = strings.TrimSpace(modelName)
 	}
@@ -347,7 +344,7 @@ func (m *UnifiedPlanManager) SyncFromApprovedPlanTool(sid, modelName string, det
 		cur.Plan.Phase != corewf.PhaseDraft && cur.Plan.Phase != corewf.PhaseReviewing && cur.Plan.Phase != corewf.PhaseDone {
 		return cur
 	}
-	up := corewf.UpgradeLegacyPlanDetails(det, det.PlanID, sid)
+	up := corewf.PlanDetailsToUnifiedPlan(det, det.PlanID, sid)
 	up.Phase = corewf.PhaseRunning
 	if strings.TrimSpace(up.ModelName) == "" {
 		up.ModelName = strings.TrimSpace(modelName)

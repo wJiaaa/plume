@@ -412,8 +412,8 @@ func ProjectUnifiedPlan(up *workflow.UnifiedPlan, planSt *SessionPlanState, tl T
 	}
 }
 
-// ProjectLegacyTodos 将未接入 UnifiedPlanManager 的历史 todo_write 会话投影为统一结构。
-func ProjectLegacyTodos(tl TodoTimelineSnap, running, paused, failed, canActGlobal bool) ProjectedPlan {
+// ProjectTodoTimeline 将独立 todo_write 时间线快照（UnifiedPlanManager 未水合时）投影为统一卡片结构。
+func ProjectTodoTimeline(tl TodoTimelineSnap, running, paused, failed, canActGlobal bool) ProjectedPlan {
 	steps := make([]ProjectedStep, 0, len(tl.Items))
 	hasActive, hasFailed, activeStepNum, allSettled := false, false, 0, len(tl.Items) > 0
 	for i, it := range tl.Items {

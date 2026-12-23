@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/codetheme"
@@ -160,16 +161,22 @@ func TestCodeStylePreferencesConsumedByMarkdownTheme(t *testing.T) {
 	bgOff := thOff.CodeBackground
 	borderOff := thOff.CodeBlockBorder
 
-	on := true
-	a.Prefs.InlineCodeBorder = &on
+	custom := markdownstyle.Preset(markdownstyle.PresetAiry)
+	custom.InlineStyle = markdownstyle.InlineOutline
+	a.Prefs.SetMarkdownStyle(stateprefs.MarkdownStylePref{
+		Source:      stateprefs.MarkdownCustom,
+		Preset:      markdownstyle.PresetAiry,
+		Custom:      &custom,
+		LocalSource: stateprefs.MarkdownCustom,
+	})
 	a.Prefs.CodeLetterSpacing = 0.08
 	thOn := v.replyMarkdownTheme(p)
 
 	if thOn == thOff {
-		t.Fatalf("切换 InlineCodeBorder / CodeLetterSpacing 后应重建 Markdown 主题缓存")
+		t.Fatalf("切换 MarkdownStyle 行内描边 / CodeLetterSpacing 后应重建 Markdown 主题缓存")
 	}
 	if thOn.CodeBackground == bgOff && thOn.CodeBlockBorder == borderOff {
-		t.Fatalf("开启 InlineCodeBorder 后行内代码/代码框边界视觉配置应生效")
+		t.Fatalf("开启行内代码描边后行内代码/代码框边界视觉配置应生效")
 	}
 }
 

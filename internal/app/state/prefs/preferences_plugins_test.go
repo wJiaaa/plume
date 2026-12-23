@@ -1,10 +1,9 @@
-// preferences_plugins_test.go 验证内置插件启停/配置持久化读写回环与双会话分屏比例边界钳制。
+// preferences_plugins_test.go 验证内置插件启停/授权持久化读写回环、插件键清理与双会话分屏比例边界钳制。
 package prefs
 
 import (
 	"encoding/json"
 	"math"
-	"strings"
 	"testing"
 )
 
@@ -110,13 +109,10 @@ func TestResolvedChatSplitRatioClamping(t *testing.T) {
 	}
 }
 
-func TestSplitViewPrefDefaultToggleAndMigration(t *testing.T) {
+func TestSplitViewPrefDefaultAndToggle(t *testing.T) {
 	p := DefaultPreferences()
 	if !p.IsSplitViewEnabled() {
 		t.Fatal("SplitViewEnabled should default to true")
-	}
-	if p.MigrateSplitViewPref() {
-		t.Fatal("default preferences without legacy plugin entry should not migrate")
 	}
 
 	p.SetSplitViewEnabled(false)
@@ -127,35 +123,12 @@ func TestSplitViewPrefDefaultToggleAndMigration(t *testing.T) {
 	if !p.IsSplitViewEnabled() {
 		t.Fatal("SetSplitViewEnabled(true) should persist true")
 	}
-
-	// 旧插件记录 enabled=false：迁移继承关闭意图并清除旧键，保留其他插件记录，二次调用幂等。
-	legacy := DefaultPreferences()
-	legacy.SetPluginEnabled(SplitViewMigratedPluginID, false)
-	legacy.SetPluginEnabled("plume.side-chat", false)
-	if !legacy.MigrateSplitViewPref() {
-		t.Fatal("expected MigrateSplitViewPref to migrate legacy disabled entry")
-	}
-	if legacy.IsSplitViewEnabled() {
-		t.Fatal("legacy disabled plume.split-view must migrate to SplitViewEnabled=false")
-	}
-	if _, exists := legacy.Plugins[SplitViewMigratedPluginID]; exists {
-		t.Fatal("legacy plume.split-view key must be deleted after migration")
-	}
-	if legacy.PluginEnabled("plume.side-chat", true) {
-		t.Fatal("other plugin prefs must remain untouched during split-view migration")
-	}
-	if legacy.MigrateSplitViewPref() {
-		t.Fatal("second MigrateSplitViewPref call must be a no-op")
-	}
 }
 
-func TestNativeUIPrefDefaultToggleAndMigration(t *testing.T) {
+func TestNativeUIPrefDefaultAndToggle(t *testing.T) {
 	p := DefaultPreferences()
 	if !p.IsNativeUIEnabled() {
 		t.Fatal("NativeUIEnabled should default to true")
-	}
-	if p.MigrateNativeUIPref() {
-		t.Fatal("default preferences without legacy plugin entry should not migrate")
 	}
 
 	p.SetNativeUIEnabled(false)
@@ -166,155 +139,61 @@ func TestNativeUIPrefDefaultToggleAndMigration(t *testing.T) {
 	if !p.IsNativeUIEnabled() {
 		t.Fatal("SetNativeUIEnabled(true) should persist true")
 	}
-
-	// 旧插件记录 enabled=false：迁移继承关闭意图并清除旧键，保留其他插件记录，二次调用幂等。
-	legacy := DefaultPreferences()
-	legacy.SetPluginEnabled(NativeUIMigratedPluginID, false)
-	legacy.SetPluginEnabled("plume.side-chat", false)
-	if !legacy.MigrateNativeUIPref() {
-		t.Fatal("expected MigrateNativeUIPref to migrate legacy disabled entry")
-	}
-	if legacy.IsNativeUIEnabled() {
-		t.Fatal("legacy disabled plume.native-ui must migrate to NativeUIEnabled=false")
-	}
-	if _, exists := legacy.Plugins[NativeUIMigratedPluginID]; exists {
-		t.Fatal("legacy plume.native-ui key must be deleted after migration")
-	}
-	if legacy.PluginEnabled("plume.side-chat", true) {
-		t.Fatal("other plugin prefs must remain untouched during native-ui migration")
-	}
-	if legacy.MigrateNativeUIPref() {
-		t.Fatal("second MigrateNativeUIPref call must be a no-op")
-	}
 }
 
-func TestLegacyPluginSettingsConsumeAndEdgeCases(t *testing.T) {
-	t.Run("consume_once_clears_memory_and_nil_enabled_entries", func(t *testing.T) {
-		var nilPrefs *Preferences
-		if got := nilPrefs.ConsumeLegacyPluginSettings(); got != nil {
-			t.Fatalf("nil receiver ConsumeLegacyPluginSettings 应返回 nil: %+v", got)
-		}
-
+func TestLoadPreferencesNormalizesPluginKeysAndEmptyEntries(t *testing.T) {
+	t.Run("trims_padded_keys_and_drops_empty_entries", func(t *testing.T) {
 		dir := t.TempDir()
 		raw := `{
   "plugins": {
-    "plume.side-chat": {
-      "enabled": true,
-      "settings": {"defaultModelId": "fast"}
-    },
-    "plume.mem-enabled": {
-      "enabled": false,
-      "settings": {"count": 3}
-    },
-    "plume.mem-nil-enabled": {
-      "settings": {"flag": true}
-    },
-    "plume.mem-null": {
-      "settings": null
-    }
+    "  plume.side-chat  ": {"enabled": false},
+    "plume.keep": {"enabled": true},
+    "  plume.keep  ": {"enabled": false},
+    "plume.mcp-only": {"externalMcpGranted": true},
+    "plume.empty": {},
+    "   ": {"enabled": true}
   }
 }`
 		if err := WritePreferences(dir, []byte(raw)); err != nil {
 			t.Fatal(err)
 		}
-		p, err := LoadPreferences(dir)
+		got, err := LoadPreferences(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// 同时插入仅含 Enabled==nil 的空条目以验证 Consume 清理。
-		p.Plugins["plume.empty-entry"] = PluginPref{}
-
-		consumed := p.ConsumeLegacyPluginSettings()
-		if len(consumed) != 3 {
-			t.Fatalf("期望首次消费返回 3 组有效历史设置，实际 %d: %+v", len(consumed), consumed)
+		if got.PluginEnabled("plume.side-chat", true) {
+			t.Fatalf("应归整带空白键名的 plume.side-chat: %+v", got.Plugins)
 		}
-		if string(consumed["plume.side-chat"]) != `{"defaultModelId": "fast"}` &&
-			string(consumed["plume.side-chat"]) != `{"defaultModelId":"fast"}` {
-			t.Fatalf("plume.side-chat 消费载荷异常: %s", string(consumed["plume.side-chat"]))
+		if !got.PluginEnabled("plume.keep", false) {
+			t.Fatalf("规范键 plume.keep 应优先于带空白键: %+v", got.Plugins)
 		}
-		if string(consumed["plume.mem-enabled"]) != `{"count": 3}` &&
-			string(consumed["plume.mem-enabled"]) != `{"count":3}` {
-			t.Fatalf("plume.mem-enabled 消费载荷异常: %s", string(consumed["plume.mem-enabled"]))
+		if !got.PluginExternalMCPGranted("plume.mcp-only") {
+			t.Fatalf("应保留仅含 ExternalMCPGranted 的插件条目: %+v", got.Plugins)
 		}
-		if string(consumed["plume.mem-nil-enabled"]) != `{"flag": true}` &&
-			string(consumed["plume.mem-nil-enabled"]) != `{"flag":true}` {
-			t.Fatalf("plume.mem-nil-enabled 消费载荷异常: %s", string(consumed["plume.mem-nil-enabled"]))
-		}
-
-		// 验证单次消费后清空所有历史设置与 Enabled==nil 条目，保留显式 Enabled。
-		if second := p.ConsumeLegacyPluginSettings(); len(second) != 0 {
-			t.Fatalf("二次 ConsumeLegacyPluginSettings 必须返回空: %+v", second)
-		}
-		if remaining := p.LegacyPluginSettings(); len(remaining) != 0 {
-			t.Fatalf("消费后 LegacyPluginSettings 必须为空: %+v", remaining)
-		}
-		if _, found := p.legacyPluginSettings["plume.side-chat"]; found {
-			t.Fatal("消费后内存中仍保留侧聊设置")
-		}
-		if !p.PluginEnabled("plume.side-chat", false) || p.PluginEnabled("plume.mem-enabled", true) {
-			t.Fatalf("消费后应完整保留显式启停状态: %+v", p.Plugins)
-		}
-		for _, gone := range []string{"plume.mem-nil-enabled", "plume.mem-null", "plume.empty-entry"} {
-			if _, exists := p.Plugins[gone]; exists {
-				t.Fatalf("消费后应清理 Enabled==nil 的 %s: %+v", gone, p.Plugins)
+		for _, gone := range []string{"  plume.side-chat  ", "  plume.keep  ", "plume.empty", "   ", ""} {
+			if _, exists := got.Plugins[gone]; exists {
+				t.Fatalf("不应保留空白键或空条目 %q: %+v", gone, got.Plugins)
 			}
 		}
 	})
 
-	t.Run("consume_sets_plugins_nil_when_all_entries_had_nil_enabled", func(t *testing.T) {
-		p := Preferences{
-			Plugins: map[string]PluginPref{
-				"plume.only-a": {},
-				"plume.only-b": {},
-			},
-			legacyPluginSettings: map[string]json.RawMessage{
-				"plume.only-a": json.RawMessage(`{"a":1}`),
-				"plume.only-b": json.RawMessage(`null`),
-			},
+	t.Run("sets_plugins_nil_when_all_entries_empty", func(t *testing.T) {
+		dir := t.TempDir()
+		raw := `{
+  "plugins": {
+    "plume.empty-a": {},
+    "   ": {"enabled": false}
+  }
+}`
+		if err := WritePreferences(dir, []byte(raw)); err != nil {
+			t.Fatal(err)
 		}
-		consumed := p.ConsumeLegacyPluginSettings()
-		if len(consumed) != 1 || string(consumed["plume.only-a"]) != `{"a":1}` {
-			t.Fatalf("期望仅消费非 null 条目: %+v", consumed)
+		got, err := LoadPreferences(dir)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if p.Plugins != nil {
-			t.Fatalf("全部空条目清理后 Plugins 应置 nil: %+v", p.Plugins)
-		}
-	})
-
-	t.Run("invalid_empty_and_null_settings_handling", func(t *testing.T) {
-		p := Preferences{
-			legacyPluginSettings: map[string]json.RawMessage{
-				"plume.empty":      json.RawMessage(""),
-				"plume.whitespace": json.RawMessage(" \t\n "),
-				"plume.null":       json.RawMessage("null"),
-				"plume.null-ws":    json.RawMessage("  null  "),
-				"plume.malformed":  json.RawMessage("{invalid-json"),
-				"plume.wrong-type": json.RawMessage(`"not-an-object"`),
-				"  plume.padded  ": json.RawMessage(`{"v": 7}`),
-			},
-		}
-
-		legacy := p.LegacyPluginSettings()
-		for _, skipped := range []string{"plume.empty", "plume.whitespace", "plume.null", "plume.null-ws", "   ", "plume.missing"} {
-			if _, exists := legacy[skipped]; exists {
-				t.Fatalf("不应包含空设置或未知键 %q: %+v", skipped, legacy)
-			}
-		}
-		var dst struct {
-			V int `json:"v"`
-		}
-		for _, id := range []string{"plume.malformed", "plume.wrong-type"} {
-			raw, found := legacy[id]
-			if !found || json.Unmarshal(raw, &dst) == nil {
-				t.Fatalf("错误载荷 %q 应原样交给导入入口并在解码时报错", id)
-			}
-		}
-		if err := json.Unmarshal(legacy["plume.padded"], &dst); err != nil || dst.V != 7 {
-			t.Fatalf("带空格键名的内存夹具应可解码: dst=%+v err=%v", dst, err)
-		}
-		saved, err := json.Marshal(p)
-		if err != nil || strings.Contains(string(saved), "plume.malformed") || !strings.Contains(string(saved), "plume.padded") {
-			t.Fatalf("无效 JSON 不能污染待导入设置的保存: err=%v", err)
+		if got.Plugins != nil {
+			t.Fatalf("全部空条目清理后 Plugins 应置 nil: %+v", got.Plugins)
 		}
 	})
 }

@@ -108,13 +108,13 @@ const (
 	rpcOpenSession     = "open_session"
 )
 
-// Settings 定义 plume.spawn-session 的持久化设置结构，用于插件 KV 存储及旧 PluginPrefs 一次性种子迁入。
+// Settings 定义 plume.spawn-session 的持久化设置结构，用于插件 KV 存储。
 type Settings struct {
 	Offers    *bool    `json:"offers,omitempty"`
 	Dismissed []string `json:"dismissed,omitempty"`
 }
 
-// BoolPtr 返回指向布尔值 v 的指针，便于构造 Settings 种子或更新载荷。
+// BoolPtr 返回指向布尔值 v 的指针，便于构造 Settings 更新载荷。
 func BoolPtr(v bool) *bool { return &v }
 
 // OffersEnabled 返回当前是否启用主动询问另开会话（默认开启）。
@@ -123,36 +123,6 @@ func (s Settings) OffersEnabled() bool {
 		return true
 	}
 	return *s.Offers
-}
-
-// Clone 返回 Settings 的深拷贝副本，避免调用方修改切片或指针污染插件内部状态。
-func (s Settings) Clone() Settings {
-	out := Settings{}
-	if s.Offers != nil {
-		v := *s.Offers
-		out.Offers = &v
-	}
-	if len(s.Dismissed) > 0 {
-		out.Dismissed = append([]string(nil), s.Dismissed...)
-	}
-	return out
-}
-
-func cloneSettingsPtr(src *Settings) *Settings {
-	if src == nil {
-		return nil
-	}
-	cp := src.Clone()
-	return &cp
-}
-
-func pickFirstSeed(seeds []*Settings) *Settings {
-	for _, s := range seeds {
-		if s != nil {
-			return cloneSettingsPtr(s)
-		}
-	}
-	return nil
 }
 
 func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
@@ -165,7 +135,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_2Range
+		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	}
 	return id
 }

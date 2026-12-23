@@ -96,11 +96,11 @@ func SettlePlanDecision(in PlanInput, baseline *UnifiedPlan, planFile string, re
 		_, baseline, _ = NormalizePlanInput(in, "", "")
 	}
 	if baseline == nil {
-		baseline = &UnifiedPlan{PlanID: in.PlanID, Title: in.Title, Goal: in.Goal, PlanFile: planFile, Phase: PhaseDraft, MarkdownFallback: in.Plan}
+		baseline = &UnifiedPlan{PlanID: in.PlanID, Title: in.Title, Goal: in.Goal, PlanFile: planFile, Phase: PhaseDraft}
 	}
 	baseTitle := firstNonEmptyStr(in.Title, baseline.Title)
 	baseGoal := baseline.DisplayGoal()
-	basePlan := firstNonEmptyStr(in.Plan, baseline.RenderMarkdown())
+	basePlan := baseline.RenderMarkdown()
 
 	if reply.Expired {
 		det := PlanDetails{
@@ -226,7 +226,6 @@ func settlePlanApprove(baseline *UnifiedPlan, baseTitle, basePlan, planFile stri
 	} else if finalBody == "" {
 		finalBody = finalPlan.RenderMarkdown()
 	}
-	finalPlan.MarkdownFallback = finalBody
 
 	notes := strings.TrimSpace(reply.Note)
 	det := PlanDetails{
@@ -306,7 +305,7 @@ func TodoWriteInputSchema() map[string]any {
 	}
 }
 
-// SubmitPlanInputSchema 返回升级后 submit_plan 工具的 JSON Schema（原生支持结构化 goal+steps 并向后兼容 title+plan）。
+// SubmitPlanInputSchema 返回 submit_plan 工具的结构化 JSON Schema，统一要求提供 goal 与 steps。
 func SubmitPlanInputSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
@@ -330,7 +329,7 @@ func SubmitPlanInputSchema() map[string]any {
 					"required": []string{"title"},
 				},
 			},
-			"plan": map[string]any{"type": "string"},
 		},
+		"required": []string{"goal", "steps"},
 	}
 }

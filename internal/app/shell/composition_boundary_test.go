@@ -1693,7 +1693,7 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		a, _, pluginRT, dataDir, _ := newBoundaryCompositionApp(t)
 
 		// 预注册冲突的内置插件 ID，使 initPluginUIManager 成功后在 RegisterBuiltinContractPlugins 阶段中途失败。
-		dupManifest, dupRun := opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"}, nil)
+		dupManifest, dupRun := opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"})
 		if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
 			Manifest:  dupManifest,
 			RunStream: dupRun,

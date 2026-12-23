@@ -1,5 +1,5 @@
-// golden_plan_corpus_test.go 覆盖 D10 历史会话黄金语料回归：验证旧版 submit_plan 与 todo_write 工具结果记录
-// （含纯 Markdown PlanDetails、三态 TodoDetails、已退役 report 字段与蛇形别名）无损解码为唯一 UnifiedPlan。
+// golden_plan_corpus_test.go 覆盖结构化 submit_plan 与 todo_write 工具结果黄金语料回归，
+// 验证含蛇形别名及已退役 report 字段的记录无损解码为唯一 UnifiedPlan。
 package workflow
 
 import (
@@ -10,16 +10,24 @@ import (
 	"plume/internal/core/llm"
 )
 
-func TestGoldenHistoricalSessionPlanToolResultsDecodeToUnifiedPlan(t *testing.T) {
-	// 模拟老用户历史会话记录：先有旧版 submit_plan（含纯 Markdown 计划与已审批状态），
-	// 后经多轮旧版 todo_write 推进（含已废弃的 report 字段与蛇形字段）。
-	legacySubmitResult := `{
-		"title": "旧版数据层重构计划",
-		"plan": "## Goal\n完成 SQLite 与 JSON 持久化统一收口\n\n## Approach\n1. 新建 ` + "`internal/infra/storage/sqlitedb/engine.go`" + `\n2. 迁移 ` + "`internal/core/session/store.go`" + `\n3. 补充回归测试",
-		"file": "/tmp/plans/legacy-016.md",
-		"status": "approved"
+func TestGoldenStructuredPlanToolResultsDecodeToUnifiedPlan(t *testing.T) {
+	// 模拟结构化 submit_plan 工具结果后接多轮 todo_write 推进（含蛇形别名与已退役 report 字段）。
+	submitResult := `{
+		"planId": "plan-storage-1",
+		"title": "数据层重构计划",
+		"goal": "完成 SQLite 与 JSON 持久化统一收口",
+		"plan": "## Goal\n完成 SQLite 与 JSON 持久化统一收口",
+		"file": "/tmp/plans/storage-016.md",
+		"status": "approved",
+		"phase": "running",
+		"steps": [
+			{"id": "step-1", "title": "新建 sqlitedb 引擎", "files": ["internal/infra/storage/sqlitedb/engine.go"]},
+			{"id": "step-2", "title": "迁移 session store", "files": ["internal/core/session/store.go"]},
+			{"id": "step-3", "title": "补充回归测试"}
+		]
 	}`
-	legacyTodoMid := `{
+	todoMid := `{
+		"planId": "plan-storage-1",
 		"todos": [
 			{"id": "step-1", "content": "新建 sqlitedb 引擎", "status": "completed", "duration_sec": 18},
 			{"id": "step-2", "content": "迁移 session store", "status": "in_progress", "active_form": "正在迁移 session store"},
@@ -27,7 +35,8 @@ func TestGoldenHistoricalSessionPlanToolResultsDecodeToUnifiedPlan(t *testing.T)
 		],
 		"report": {"summary": "legacy-mid-report-must-be-ignored"}
 	}`
-	legacyTodoDone := `{
+	todoDone := `{
+		"planId": "plan-storage-1",
 		"todos": [
 			{"id": "step-1", "content": "新建 sqlitedb 引擎", "status": "completed", "durationSec": 18},
 			{"id": "step-2", "content": "迁移 session store", "status": "completed", "durationSec": 24},
@@ -40,49 +49,49 @@ func TestGoldenHistoricalSessionPlanToolResultsDecodeToUnifiedPlan(t *testing.T)
 		{
 			Role: llm.RoleAssistant,
 			Content: []llm.Content{
-				{Type: "tool_result", ID: "call-1", Name: "submit_plan", Details: json.RawMessage(legacySubmitResult)},
+				{Type: "tool_result", ID: "call-1", Name: "submit_plan", Details: json.RawMessage(submitResult)},
 			},
 		},
 	}
 	planFromSubmit := LatestUnifiedPlan(msgsSubmitOnly)
 	if planFromSubmit == nil {
-		t.Fatal("历史 submit_plan 工具结果应无损解码为 UnifiedPlan")
+		t.Fatal("submit_plan 工具结果应无损解码为 UnifiedPlan")
 	}
 	if planFromSubmit.Phase != PhaseRunning || !strings.Contains(planFromSubmit.Goal, "SQLite") || len(planFromSubmit.Steps) != 3 {
-		t.Fatalf("历史 submit_plan 解码结果异常：%+v", planFromSubmit)
+		t.Fatalf("submit_plan 解码结果异常：%+v", planFromSubmit)
 	}
-	if planFromSubmit.PlanFile != "/tmp/plans/legacy-016.md" {
-		t.Fatalf("历史 submit_plan 应保留原 PlanFile，got=%q", planFromSubmit.PlanFile)
+	if planFromSubmit.PlanFile != "/tmp/plans/storage-016.md" {
+		t.Fatalf("submit_plan 应保留原 PlanFile，got=%q", planFromSubmit.PlanFile)
 	}
 
 	// 追加运行中 todo_write 后，LatestUnifiedPlan 自动以唯一 UnifiedPlan 汇聚进度。
 	msgsMid := append(msgsSubmitOnly, llm.Message{
 		Role: llm.RoleAssistant,
 		Content: []llm.Content{
-			{Type: "tool_result", ID: "call-2", Name: "todo_write", Details: json.RawMessage(legacyTodoMid)},
+			{Type: "tool_result", ID: "call-2", Name: "todo_write", Details: json.RawMessage(todoMid)},
 		},
 	})
 	planMid := LatestUnifiedPlan(msgsMid)
 	if planMid == nil || planMid.Phase != PhaseRunning || len(planMid.Steps) != 3 {
-		t.Fatalf("历史运行中 todo_write 解码异常：%+v", planMid)
+		t.Fatalf("运行中 todo_write 解码异常：%+v", planMid)
 	}
 	if planMid.Steps[0].State != TodoCompleted || planMid.Steps[1].State != TodoInProgress || planMid.Steps[2].State != TodoPending {
-		t.Fatalf("历史 todo_write 三态映射异常：%+v", planMid.Steps)
+		t.Fatalf("todo_write 状态映射异常：%+v", planMid.Steps)
 	}
 
-	// 追加全完成 todo_write（带已退役 report 字段），确认解码升级为 PhaseDone 且序列化零残留 report 字段。
+	// 追加全完成 todo_write（带已退役 report 字段），确认解码为 PhaseDone 且序列化零残留 report 字段。
 	msgsDone := append(msgsMid, llm.Message{
 		Role: llm.RoleAssistant,
 		Content: []llm.Content{
-			{Type: "tool_result", ID: "call-3", Name: "todo_write", Details: json.RawMessage(legacyTodoDone)},
+			{Type: "tool_result", ID: "call-3", Name: "todo_write", Details: json.RawMessage(todoDone)},
 		},
 	})
 	planDone := LatestUnifiedPlan(msgsDone)
 	if planDone == nil || planDone.Phase != PhaseDone || len(planDone.Steps) != 3 {
-		t.Fatalf("历史完结 todo_write 解码异常：%+v", planDone)
+		t.Fatalf("完结 todo_write 解码异常：%+v", planDone)
 	}
 	if planDone.Steps[0].DurationSec != 18 || planDone.Steps[1].DurationSec != 24 || planDone.Steps[2].DurationSec != 11 {
-		t.Fatalf("历史 todo_write 耗时字段丢失：%+v", planDone.Steps)
+		t.Fatalf("todo_write 耗时字段丢失：%+v", planDone.Steps)
 	}
 	encoded, err := json.Marshal(planDone)
 	if err != nil {

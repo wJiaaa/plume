@@ -61,8 +61,8 @@ func TestAllEightToolsExportUndoAndPerItemProperties(t *testing.T) {
 		Start: Point{70, 125}, Text: "HELLO WORLD", TextWidth: 90,
 	})
 	mosaicItem := doc.AddItem(Item{
-		Kind: ToolMosaic, MosaicBlock: 16,
-		Start: Point{120, 125}, End: Point{190, 155},
+		Kind: ToolMosaic, MosaicBlock: 16, MosaicBrush: 32,
+		Points: []Point{{128, 136}, {160, 136}, {180, 144}},
 	})
 
 	if stepItem.StepNumber != 1 {
@@ -81,6 +81,9 @@ func TestAllEightToolsExportUndoAndPerItemProperties(t *testing.T) {
 	}
 	if len(textItem.Handles()) != 1 || textItem.Handles()[0].Kind != HandleTextRight {
 		t.Fatalf("text must expose 1 right-width handle")
+	}
+	if len(mosaicItem.Handles()) != 0 {
+		t.Fatalf("brush mosaic must expose no corner handles, got %d", len(mosaicItem.Handles()))
 	}
 
 	// 测试手柄命中与无漂移形变
@@ -116,9 +119,9 @@ func TestAllEightToolsExportUndoAndPerItemProperties(t *testing.T) {
 	if decoded.Bounds().Dx() != 200 || decoded.Bounds().Dy() != 160 {
 		t.Fatalf("unexpected exported bounds %v", decoded.Bounds())
 	}
-	// 验证马赛克块 (120..135, 125..140) 内像素一致
-	c1 := decoded.At(122, 127)
-	c2 := decoded.At(126, 131)
+	// 验证马赛克网格块 (gx=8, gy=8 => x=128..143, y=128..143) 内像素一致
+	c1 := decoded.At(130, 130)
+	c2 := decoded.At(134, 130)
 	if c1 != c2 {
 		t.Fatalf("expected mosaic block uniform pixels, got %v vs %v", c1, c2)
 	}

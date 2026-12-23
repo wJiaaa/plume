@@ -1,4 +1,4 @@
-// catalog_test.go 验证插件目录只读映射、多目录优先级透传与恢复、启停状态回调、类型化生命周期事件分发与主机侧 KV 读写导入。
+// catalog_test.go 验证插件目录只读映射、多目录优先级透传与恢复、启停状态回调、类型化生命周期事件分发与主机侧 KV 读写。
 package pluginruntime
 
 import (
@@ -839,11 +839,11 @@ func compactJSONForTest(t *testing.T, raw json.RawMessage) string {
 	return buf.String()
 }
 
-func TestRuntimeStoreKVAndImportLegacyPluginSettings(t *testing.T) {
+func TestRuntimeStoreKVReadWrite(t *testing.T) {
 	rt := New(t.TempDir(), nil)
 	defer rt.Close(context.Background())
 
-	// 1. 缺失键返回 found=false；写入后可精确读回。
+	// 缺失键返回 found=false；写入后可精确读回。
 	if raw, found, err := rt.ReadPluginStoreKey("plume.notes", "settings"); err != nil || found || raw != nil {
 		t.Fatalf("expected missing key, got raw=%s found=%v err=%v", raw, found, err)
 	}
@@ -853,90 +853,5 @@ func TestRuntimeStoreKVAndImportLegacyPluginSettings(t *testing.T) {
 	raw, found, err := rt.ReadPluginStoreKey("plume.notes", "settings")
 	if err != nil || !found || compactJSONForTest(t, raw) != `{"existing":true}` {
 		t.Fatalf("unexpected ReadPluginStoreKey: raw=%s found=%v err=%v", raw, found, err)
-	}
-
-	// 2. ImportLegacyPluginSettings 首次仅导入合法且尚未存在 settings 键的插件，绝不覆盖已有设置，忽略非法 ID 与非法 JSON。
-	imported, err := rt.ImportLegacyPluginSettings(map[string]json.RawMessage{
-		"plume.alpha":  json.RawMessage(`{"mode":"compact"}`),
-		"plume.beta":   json.RawMessage(`{"limit":5}`),
-		"plume.notes":  json.RawMessage(`{"existing":false}`),
-		"../escape":    json.RawMessage(`{"evil":true}`),
-		"bad/id":       json.RawMessage(`{"evil":true}`),
-		"":             json.RawMessage(`{"evil":true}`),
-		"plume.empty":  json.RawMessage(`   `),
-		"plume.broken": json.RawMessage(`{invalid`),
-	})
-	if err != nil || imported != 2 {
-		t.Fatalf("first ImportLegacyPluginSettings got imported=%d err=%v, want 2, nil", imported, err)
-	}
-
-	for pid, want := range map[string]string{
-		"plume.alpha": `{"mode":"compact"}`,
-		"plume.beta":  `{"limit":5}`,
-		"plume.notes": `{"existing":true}`,
-	} {
-		got, ok, rerr := rt.ReadPluginStoreKey(pid, "settings")
-		if rerr != nil || !ok || compactJSONForTest(t, got) != want {
-			t.Fatalf("plugin %s settings mismatch: got=%s ok=%v err=%v want=%s", pid, got, ok, rerr, want)
-		}
-	}
-	if _, ok, rerr := rt.ReadPluginStoreKey("plume.empty", "settings"); rerr != nil || ok {
-		t.Fatalf("empty legacy payload must be ignored, got ok=%v err=%v", ok, rerr)
-	}
-
-	// 3. 二次重复导入严格幂等，绝不覆盖已有 KV。
-	importedAgain, err := rt.ImportLegacyPluginSettings(map[string]json.RawMessage{
-		"plume.alpha": json.RawMessage(`{"mode":"overwritten"}`),
-		"plume.beta":  json.RawMessage(`{"limit":99}`),
-	})
-	if err != nil || importedAgain != 0 {
-		t.Fatalf("second ImportLegacyPluginSettings got imported=%d err=%v, want 0, nil", importedAgain, err)
-	}
-	gotAlpha, ok, err := rt.ReadPluginStoreKey("plume.alpha", "settings")
-	if err != nil || !ok || compactJSONForTest(t, gotAlpha) != `{"mode":"compact"}` {
-		t.Fatalf("second import overwrote existing settings: got=%s ok=%v err=%v", gotAlpha, ok, err)
-	}
-
-	// 4. 部分插件写入失败时，已成功项与用户后续编辑不受整批重试影响，清故障重试可恢复失败项。
-	faultDir := t.TempDir()
-	faultRT := New(faultDir, nil)
-	defer faultRT.Close(context.Background())
-
-	if err := faultRT.WritePluginStoreKey("plume.existing", "settings", json.RawMessage(`{"v":"newer"}`)); err != nil {
-		t.Fatalf("seed plume.existing: %v", err)
-	}
-	blockedStore := filepath.Join(faultDir, "plugin-data", "plume.flaky", "store.json")
-	if err := os.MkdirAll(blockedStore, 0o700); err != nil {
-		t.Fatalf("inject flaky store dir: %v", err)
-	}
-	batch := map[string]json.RawMessage{
-		"plume.existing": json.RawMessage(`{"v":"legacy-existing"}`),
-		"plume.ok":       json.RawMessage(`{"v":"legacy-ok"}`),
-		"plume.flaky":    json.RawMessage(`{"v":"legacy-flaky"}`),
-	}
-	firstImported, firstErr := faultRT.ImportLegacyPluginSettings(batch)
-	if firstErr == nil || firstImported != 1 {
-		t.Fatalf("partial failure import got imported=%d err=%v, want 1 and non-nil error", firstImported, firstErr)
-	}
-	// 用户在重试前手动修改已导入的 plume.ok 设置。
-	if err := faultRT.WritePluginStoreKey("plume.ok", "settings", json.RawMessage(`{"v":"user-edited"}`)); err != nil {
-		t.Fatalf("edit plume.ok settings: %v", err)
-	}
-	if err := os.RemoveAll(blockedStore); err != nil {
-		t.Fatalf("clear flaky store fault: %v", err)
-	}
-	retryImported, retryErr := faultRT.ImportLegacyPluginSettings(batch)
-	if retryErr != nil || retryImported != 1 {
-		t.Fatalf("retry import after clearing fault got imported=%d err=%v, want 1, nil", retryImported, retryErr)
-	}
-	for pid, want := range map[string]string{
-		"plume.existing": `{"v":"newer"}`,
-		"plume.ok":       `{"v":"user-edited"}`,
-		"plume.flaky":    `{"v":"legacy-flaky"}`,
-	} {
-		got, found, rerr := faultRT.ReadPluginStoreKey(pid, "settings")
-		if rerr != nil || !found || compactJSONForTest(t, got) != want {
-			t.Fatalf("after retry plugin %s settings mismatch: got=%s found=%v err=%v want=%s", pid, got, found, rerr, want)
-		}
 	}
 }

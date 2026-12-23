@@ -144,10 +144,10 @@ func TestChoicesParseOutcomeAndCopyText(t *testing.T) {
 	if !block.Items[0].Recommended || block.Items[1].Recommended {
 		t.Fatalf("only first item may be recommended: %+v", block.Items)
 	}
-	// 兼容历史 choices 键名。
+	// 旧版 choices 键名不再兼容，必须拒收。
 	legacyRaw := `{"question":"下一步？","choices":[{"label":"A","send":"a"},{"label":"B","send":"b"}]}`
-	if legacy, ok := ParseChoicesBlock(legacyRaw); !ok || len(legacy.Items) != 2 {
-		t.Fatalf("expected legacy choices key to parse: ok=%v block=%+v", ok, legacy)
+	if _, ok := ParseChoicesBlock(legacyRaw); ok {
+		t.Fatalf("expected legacy choices key to fail")
 	}
 	// 空 question 必须拒收（对齐 Electron readChoices）。
 	if _, ok := ParseChoicesBlock(`{"options":[{"label":"A","send":"a"},{"label":"B","send":"b"}]}`); ok {

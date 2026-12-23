@@ -1,5 +1,5 @@
 // server.go 实现 plume.session-status-cards 的纯 v2 契约插件服务端（NewServer / ContractSpec）：
-// 处理 KV 偏好持久化与一次性旧偏好迁移、native_settings 挂载与开关交互，以及跨会话观察事件到 session_mark 的实时发布与清理。
+// 处理 KV 偏好持久化、native_settings 挂载与开关交互，以及跨会话观察事件到 session_mark 的实时发布与清理。
 package sessioncards
 
 import (
@@ -46,9 +46,8 @@ type statusEventPayload struct {
 }
 
 type cardService struct {
-	legacySeed *Settings
-	tracker    *Tracker
-	now        func() time.Time
+	tracker *Tracker
+	now     func() time.Time
 
 	readyOnce sync.Once
 	readyCh   chan struct{}
@@ -66,21 +65,19 @@ type cardService struct {
 }
 
 // NewServer 构造发行身份参数化的会话状态卡片纯契约插件服务端与对应 v2 清单。
-// 首次激活时若插件 KV 无历史记录且 legacySeed 非空，将一次性迁移 legacySeed 写入 KV 并生效。
-func NewServer(id pluginapi.Identity, legacySeed *Settings) (*pluginsdk.Server, pluginapi.Manifest) {
+func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
 	srv := pluginsdk.New(normID)
 
 	svc := &cardService{
-		legacySeed: cloneSettingsPtr(legacySeed),
-		tracker:    NewTracker(),
-		now:        time.Now,
-		readyCh:    make(chan struct{}),
-		locale:     srv.Locale(),
-		sessions:   make(map[string]*sessionObsState),
-		published:  make(map[string]uischema.SessionMarkSpec),
-		revs:       make(map[string]uint64),
+		tracker:   NewTracker(),
+		now:       time.Now,
+		readyCh:   make(chan struct{}),
+		locale:    srv.Locale(),
+		sessions:  make(map[string]*sessionObsState),
+		published: make(map[string]uischema.SessionMarkSpec),
+		revs:      make(map[string]uint64),
 	}
 
 	// 以下注册仅校验静态非空回调且每项只注册一次，在未启动的新 Server 上恒定成功。
@@ -95,12 +92,11 @@ func NewServer(id pluginapi.Identity, legacySeed *Settings) (*pluginsdk.Server, 
 
 // ContractSpec 返回便于应用壳层零 pluginsdk 导入装配的内置契约插件清单与双向流运行器。
 // 每次调用 RunStream 都会构造独立 Server 实例，确保热停用后重启用时 revision、已发布集合与 KV 重新收敛。
-func ContractSpec(id pluginapi.Identity, legacySeed *Settings) (pluginapi.Manifest, func(context.Context, io.Reader, io.Writer) error) {
+func ContractSpec(id pluginapi.Identity) (pluginapi.Manifest, func(context.Context, io.Reader, io.Writer) error) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
-	seedCopy := cloneSettingsPtr(legacySeed)
 	return manifest, func(ctx context.Context, in io.Reader, out io.Writer) error {
-		srv, _ := NewServer(normID, seedCopy)
+		srv, _ := NewServer(normID)
 		return srv.RunStream(ctx, in, out)
 	}
 }
@@ -109,7 +105,7 @@ func (s *cardService) handleStarted(ctx context.Context, host *pluginsdk.Host) {
 	s.readyOnce.Do(func() {
 		defer close(s.readyCh)
 
-		loaded := s.loadOrMigrateSettings(ctx, host)
+		loaded := s.loadPersistedSettings(ctx, host)
 		s.opMu.Lock()
 		s.host = host
 		if host != nil {
@@ -121,11 +117,8 @@ func (s *cardService) handleStarted(ctx context.Context, host *pluginsdk.Host) {
 	})
 }
 
-func (s *cardService) loadOrMigrateSettings(ctx context.Context, host *pluginsdk.Host) Settings {
+func (s *cardService) loadPersistedSettings(ctx context.Context, host *pluginsdk.Host) Settings {
 	if host == nil {
-		if s.legacySeed != nil {
-			return *cloneSettingsPtr(s.legacySeed)
-		}
 		return Settings{}
 	}
 	raw, found, err := host.Store().Get(ctx, settingsKVKey)
@@ -134,14 +127,6 @@ func (s *cardService) loadOrMigrateSettings(ctx context.Context, host *pluginsdk
 		if json.Unmarshal(raw, &loaded) == nil {
 			return loaded
 		}
-	}
-	if s.legacySeed != nil {
-		seeded := *cloneSettingsPtr(s.legacySeed)
-		if err == nil && !found {
-			// 仅当 KV 尚无持久化记录时执行一次性旧偏好迁移，避免覆盖用户已在新 KV 中修改的配置。
-			_ = host.Store().Set(ctx, settingsKVKey, seeded)
-		}
-		return seeded
 	}
 	return Settings{}
 }

@@ -105,10 +105,9 @@ type ChatMessage struct {
 	// Images 存用户消息附带的图片块；FileRefs 存本地文件附件来源路径。
 	Images   []llm.Content
 	FileRefs []llm.FileAttachment
-	// ToolCalls 存这一步助手调用的工具和配对结果；ToolImages 存工具结果图片；ToolsExpanded 保留向后兼容。
-	ToolCalls     []*ToolCallEntry
-	ToolImages    []llm.Content
-	ToolsExpanded bool
+	// ToolCalls 存这一步助手调用的工具和配对结果；ToolImages 存工具结果图片。
+	ToolCalls  []*ToolCallEntry
+	ToolImages []llm.Content
 	// FileChanges 存本轮外部执行引擎观测到的回合级文件变更快照，独立于 ToolCalls。
 	FileChanges *llm.FileChangeRef
 	// done 为假时回复还在流，用 markdown.Stream 画；Stream 承载单条消息的高频流式信号。

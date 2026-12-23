@@ -137,11 +137,7 @@ func hitItem(it Item, px, py, tol float64, selected bool) bool {
 	case ToolPen:
 		return hitPolyline(it.Points, px, py, max(tol, it.StrokeWidth/2+4))
 	case ToolMosaic:
-		if len(it.Points) > 0 {
-			return hitPolyline(it.Points, px, py, max(tol, it.MosaicBrush/2))
-		}
-		b := it.Bounds()
-		return px >= b.X-tol && px <= b.X+b.W+tol && py >= b.Y-tol && py <= b.Y+b.H+tol
+		return hitPolyline(it.Points, px, py, max(tol, it.MosaicBrush/2))
 	case ToolLine, ToolArrow:
 		r := max(tol, it.StrokeWidth/2+5)
 		return distPointToSegment(px, py, it.Start, it.End) <= r

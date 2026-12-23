@@ -559,10 +559,10 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 		t.Fatalf("思考草稿 Thinking 单轨恢复不符：%+v", recovered[0].Message)
 	}
 
-	// 2. 旧版 Electron "encrypted" 键名持久化消息 -> 读取 -> Fork & SQLite 导出往返不丢且规范化为 encryptedContent。
-	legacyEncJSON := `{"role":"assistant","content":[{"type":"thinking","thinking":"step","signature":"rs_old","encrypted":"enc_legacy_blob","reasoningField":"responses"},{"type":"text","text":"done"}]}`
+	// 2. 标准 "encryptedContent" 持久化消息 -> 读取 -> Fork & SQLite 导出往返不丢。
+	stdEncJSON := `{"role":"assistant","content":[{"type":"thinking","thinking":"step","signature":"rs_std","encryptedContent":"enc_std_blob","reasoningField":"responses"},{"type":"text","text":"done"}]}`
 	if err := st2.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		_, err := rw.Execute(ctx, "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)", sess.ID, 1, legacyEncJSON)
+		_, err := rw.Execute(ctx, "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)", sess.ID, 1, stdEncJSON)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -585,8 +585,8 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 	if err != nil || len(recs) != 3 {
 		t.Fatalf("读取历史消息集合失败：len=%d err=%v", len(recs), err)
 	}
-	if recs[1].Message.Content[0].EncryptedContent != "enc_legacy_blob" {
-		t.Fatalf("旧 encrypted 键名未解码到 EncryptedContent：%+v", recs[1].Message.Content[0])
+	if recs[1].Message.Content[0].EncryptedContent != "enc_std_blob" {
+		t.Fatalf("encryptedContent 键名未解码到 EncryptedContent：%+v", recs[1].Message.Content[0])
 	}
 	if len(recs[2].Message.Attachments) != 1 || recs[2].Message.Attachments[0].Path != "att-spec.pdf" {
 		t.Fatalf("已发送附件未完整往返：%+v", recs[2].Message.Attachments)
@@ -611,8 +611,8 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 		t.Fatalf("读取 Fork 后记录原文失败：%v", err)
 	}
 	rawBodyStr, _ := rawBodyRows.Values[0][0].(string)
-	if !bytes.Contains([]byte(rawBodyStr), []byte(`"encryptedContent":"enc_legacy_blob"`)) {
-		t.Fatalf("Fork 重写后应规范化为 encryptedContent：%s", rawBodyStr)
+	if !bytes.Contains([]byte(rawBodyStr), []byte(`"encryptedContent":"enc_std_blob"`)) {
+		t.Fatalf("Fork 重写后应保留 encryptedContent：%s", rawBodyStr)
 	}
 	exportPath := filepath.Join(tmp, "exported-legacy.db")
 	if err := st2.ExportSessionSQLite(ctx, forked.ID, exportPath); err != nil {
@@ -627,7 +627,7 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 	if err != nil || len(expRecs) != 3 {
 		t.Fatalf("导出重开后记录数异常：len=%d err=%v", len(expRecs), err)
 	}
-	if expRecs[1].Message.Content[0].EncryptedContent != "enc_legacy_blob" {
+	if expRecs[1].Message.Content[0].EncryptedContent != "enc_std_blob" {
 		t.Fatalf("导出重开后 EncryptedContent 丢失：%+v", expRecs[1].Message.Content[0])
 	}
 	if len(expRecs[2].Message.Attachments) != 1 || expRecs[2].Message.Attachments[0].Name != "spec.pdf" {

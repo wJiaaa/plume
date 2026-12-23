@@ -1,18 +1,13 @@
-// preferences_plugins.go 定义内置插件启停持久化、历史插件设置消费访问器以及双会话分屏比例归一化方法。
+// preferences_plugins.go 定义插件启停与授权持久化、插件表规范化以及双会话分屏比例与背景图偏好方法。
 package prefs
 
 import (
-	"bytes"
-	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 )
 
 const (
-	// SplitViewMigratedPluginID 是旧内置分屏插件在 Plugins 持久化表中的历史键名，仅用于一次性无损迁移。
-	SplitViewMigratedPluginID = "plume.split-view"
-	// NativeUIMigratedPluginID 是旧内置原生界面块插件在 Plugins 持久化表中的历史键名，仅用于一次性无损迁移。
-	NativeUIMigratedPluginID = "plume.native-ui"
 	// DefaultChatSplitRatio 是双会话分屏未配置时的默认左右宽度占比。
 	DefaultChatSplitRatio float32 = 0.5
 	// MinChatSplitRatio 是双会话分屏允许的最小左屏占比。
@@ -34,26 +29,6 @@ func (p *Preferences) SetSplitViewEnabled(enabled bool) {
 	p.SplitViewEnabled = BoolPtr(enabled)
 }
 
-// MigrateSplitViewPref 将历史 Plugins["plume.split-view"].Enabled 启停意图幂等一次性迁移至 SplitViewEnabled，
-// 清理旧插件键并完整保留其他插件记录；仅当实际发生迁移或旧键清理时返回 true。
-func (p *Preferences) MigrateSplitViewPref() bool {
-	if p == nil || len(p.Plugins) == 0 {
-		return false
-	}
-	old, ok := p.Plugins[SplitViewMigratedPluginID]
-	if !ok {
-		return false
-	}
-	if p.SplitViewEnabled == nil && old.Enabled != nil {
-		p.SplitViewEnabled = BoolPtr(*old.Enabled)
-	}
-	delete(p.Plugins, SplitViewMigratedPluginID)
-	if len(p.Plugins) == 0 {
-		p.Plugins = nil
-	}
-	return true
-}
-
 // IsNativeUIEnabled 返回是否启用原生界面块（```ui）与 :followup 下一步建议能力（缺省 nil 表示开启）。
 func (p Preferences) IsNativeUIEnabled() bool {
 	return p.NativeUIEnabled == nil || *p.NativeUIEnabled
@@ -65,26 +40,6 @@ func (p *Preferences) SetNativeUIEnabled(enabled bool) {
 		return
 	}
 	p.NativeUIEnabled = BoolPtr(enabled)
-}
-
-// MigrateNativeUIPref 将历史 Plugins["plume.native-ui"].Enabled 启停意图幂等一次性迁移至 NativeUIEnabled，
-// 清理旧插件键并完整保留其他插件记录；仅当实际发生迁移或旧键清理时返回 true。
-func (p *Preferences) MigrateNativeUIPref() bool {
-	if p == nil || len(p.Plugins) == 0 {
-		return false
-	}
-	old, ok := p.Plugins[NativeUIMigratedPluginID]
-	if !ok {
-		return false
-	}
-	if p.NativeUIEnabled == nil && old.Enabled != nil {
-		p.NativeUIEnabled = BoolPtr(*old.Enabled)
-	}
-	delete(p.Plugins, NativeUIMigratedPluginID)
-	if len(p.Plugins) == 0 {
-		p.Plugins = nil
-	}
-	return true
 }
 
 // PluginPref 持久化单个插件的显式启停状态与高危权限显式授权记录。
@@ -167,105 +122,34 @@ func (p *Preferences) SetPluginExternalMCPGranted(id string, granted bool) {
 	p.Plugins[key] = cur
 }
 
-// trimLegacyPluginSetting 去除首尾空白并过滤空切片与 JSON null；返回 nil 表示无有效载荷。
-func trimLegacyPluginSetting(raw json.RawMessage) json.RawMessage {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil
+// normalizePluginPrefs 归整 Plugins 中的空白插件键名并清理 Enabled 与 ExternalMCPGranted 均为空的无效条目。
+func normalizePluginPrefs(p *Preferences) {
+	if p == nil || len(p.Plugins) == 0 {
+		return
 	}
-	return trimmed
-}
-
-// LegacyPluginSettings 返回当前内存中捕获的全部历史插件设置深拷贝。
-func (p Preferences) LegacyPluginSettings() map[string]json.RawMessage {
-	var out map[string]json.RawMessage
-	for id, raw := range p.legacyPluginSettings {
-		key := strings.TrimSpace(id)
-		if key == "" {
-			continue
-		}
-		cleaned := trimLegacyPluginSetting(raw)
-		if len(cleaned) == 0 {
-			continue
-		}
-		if out == nil {
-			out = make(map[string]json.RawMessage)
-		}
-		out[key] = bytes.Clone(cleaned)
-	}
-	return out
-}
-
-// ConsumeLegacyPluginSettings 返回全部历史插件设置的深拷贝并清空内存缓存与 Enabled 为 nil 的空条目，
-// 须在调用方确认历史设置已全部写入插件 KV 后再调用，随后保存偏好即可将旧字段从磁盘彻底剥离。
-func (p *Preferences) ConsumeLegacyPluginSettings() map[string]json.RawMessage {
-	if p == nil {
-		return nil
-	}
-	out := p.LegacyPluginSettings()
-	p.legacyPluginSettings = nil
-	for id, pref := range p.Plugins {
-		if pref.Enabled == nil && pref.ExternalMCPGranted == nil {
+	for id, entry := range p.Plugins {
+		if strings.TrimSpace(id) == "" || (entry.Enabled == nil && entry.ExternalMCPGranted == nil) {
 			delete(p.Plugins, id)
+		}
+	}
+	var padded []string
+	for id := range p.Plugins {
+		if strings.TrimSpace(id) != id {
+			padded = append(padded, id)
+		}
+	}
+	slices.Sort(padded)
+	for _, id := range padded {
+		entry := p.Plugins[id]
+		delete(p.Plugins, id)
+		trimmedID := strings.TrimSpace(id)
+		if _, exists := p.Plugins[trimmedID]; !exists {
+			p.Plugins[trimmedID] = entry
 		}
 	}
 	if len(p.Plugins) == 0 {
 		p.Plugins = nil
 	}
-	return out
-}
-
-type persistedPluginPref struct {
-	Enabled            *bool           `json:"enabled,omitempty"`
-	ExternalMCPGranted *bool           `json:"externalMcpGranted,omitempty"`
-	Settings           json.RawMessage `json:"settings,omitempty"`
-}
-
-// MarshalJSON 统一收敛全部偏好落盘序列化：在待迁入插件 KV 的旧设置尚未消费前，
-// 自动将未迁移的 plugins.<id>.settings 与当前启用开关合并写出，防止加载回写或启动期任意 SavePreferences 提前覆盖原文件；
-// 消费清空后退化为纯单轨 Preferences 序列化。
-func (p Preferences) MarshalJSON() ([]byte, error) {
-	type rawPreferences Preferences
-	pending := p.LegacyPluginSettings()
-	for id, raw := range pending {
-		if !json.Valid(raw) {
-			delete(pending, id)
-		}
-	}
-	if len(pending) == 0 {
-		return json.Marshal(rawPreferences(p))
-	}
-
-	merged := make(map[string]persistedPluginPref, len(p.Plugins)+len(pending))
-	for id, pref := range p.Plugins {
-		key := strings.TrimSpace(id)
-		if key == "" || (pref.Enabled == nil && pref.ExternalMCPGranted == nil) {
-			continue
-		}
-		// 若内存映射同时存在带空白键与规范键，规范键优先，避免落盘写出重复条目。
-		if _, exists := merged[key]; !exists || id == key {
-			merged[key] = persistedPluginPref{
-				Enabled:            pref.Enabled,
-				ExternalMCPGranted: pref.ExternalMCPGranted,
-			}
-		}
-	}
-	for id, raw := range pending {
-		entry := merged[id]
-		entry.Settings = raw
-		merged[id] = entry
-	}
-
-	base := rawPreferences(p)
-	base.Plugins = nil
-	type pendingPreferences struct {
-		rawPreferences
-		Plugins map[string]persistedPluginPref `json:"plugins,omitempty"`
-	}
-	return json.Marshal(pendingPreferences{
-		rawPreferences: base,
-		Plugins:        merged,
-	})
 }
 
 // ResolvedChatSplitRatio 返回归一化后的双会话分屏比例：未配置或非法值回退 0.5，其余钳制到 [0.2, 0.8]。

@@ -527,9 +527,10 @@ func TestPackageImportsAndPureDocGo(t *testing.T) {
 }
 
 func TestManifestValidationAndContractSpec(t *testing.T) {
+	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	mDirect := Manifest(pluginapi.Identity{})
 	srv, m := NewServer(pluginapi.Identity{})
-	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_2Range {
+	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {
 		t.Fatalf("unexpected default server identity: %+v", srv.Identity())
 	}
 	if m.ID != mDirect.ID || m.Version != mDirect.Version || len(m.UISlots) != len(mDirect.UISlots) {
@@ -605,7 +606,7 @@ func TestManifestValidationAndContractSpec(t *testing.T) {
 		t.Fatalf("unexpected start pane slot: %+v", startSlot)
 	}
 
-	extID := pluginapi.Identity{ID: "com.example.web-preview", Version: "1.2.0", API: pluginapi.V2_2Range}
+	extID := pluginapi.Identity{ID: "com.example.web-preview", Version: "1.2.0", API: wantAPI}
 	extManifest, runStream := ContractSpec(extID)
 	if runStream == nil {
 		t.Fatal("ContractSpec returned nil runner")

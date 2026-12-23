@@ -133,7 +133,7 @@ func (l *spyLeaf) disposeCount(tabID int) int {
 	return n
 }
 
-func TestControllerActivateScopeRestoreVisibilityAndLegacyMigration(t *testing.T) {
+func TestControllerActivateScopeRestoreVisibilityAndDeferredQueue(t *testing.T) {
 	dir := t.TempDir()
 	existingFile := filepath.Join(dir, "exists.md")
 	if err := os.WriteFile(existingFile, []byte("# ok\n"), 0o600); err != nil {
@@ -158,12 +158,11 @@ func TestControllerActivateScopeRestoreVisibilityAndLegacyMigration(t *testing.T
 					Width:     440,
 					ActiveKey: "preview:" + existingFile,
 					Tabs: []state.SavedPanelTab{
-						{Kind: "skin-studio", Key: "skin-studio"}, // 已废弃：必须跳过
-						{Kind: "skinstudio", Key: "skinstudio"},   // 已退役：必须跳过
+						{Kind: "unknown-panel", Key: "unknown-panel"},                                                                  // 未注册的非插件标签：跳过
 						{Kind: string(state.PanelPreview), Key: "preview:" + missingFile, RestoreVersion: 1, RestoreBlob: missingBlob}, // 缺文件：Restore 失败跳过不留坏标签
 						{Kind: string(state.PanelFiles), Key: string(state.PanelFiles), RestoreVersion: 1},
 						{Kind: string(state.PanelPreview), Key: "preview:" + existingFile, RestoreVersion: 1, RestoreBlob: validBlob},
-						{Kind: "side-chat", Key: "side-chat"}, // 旧短名：未直接注册时归一化并进入延迟队列
+						{Kind: stateprefs.CanonicalPanelKindSideChat, Key: stateprefs.CanonicalPanelKindSideChat}, // 未加载插件：进入延迟队列
 					},
 				},
 				"sess-2": {
@@ -192,7 +191,7 @@ func TestControllerActivateScopeRestoreVisibilityAndLegacyMigration(t *testing.T
 	ctrl.RegisterLeaf(state.PanelFiles, filesSpy)
 	ctrl.RegisterLeaf(state.PanelPreview, prevSpy)
 
-	// 1. 激活 sess-1：跳过 skin-studio 与缺文件预览，精确命中 ActiveKey，非激活标签置隐藏、激活标签置可见，旧插件进延迟队列。
+	// 1. 激活 sess-1：跳过未知标签与缺文件预览，精确命中 ActiveKey，非激活标签置隐藏、激活标签置可见，未加载插件进延迟队列。
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-1"})
 	if syncGeomCalls != 1 {
 		t.Fatalf("ActivateScope 应调用 SyncStageGeometry，got=%d", syncGeomCalls)
@@ -205,7 +204,7 @@ func TestControllerActivateScopeRestoreVisibilityAndLegacyMigration(t *testing.T
 		t.Fatalf("ActiveKey 应精确匹配有效预览标签，got=%q", snap1.ActiveKey)
 	}
 	if snap1.DeferredCount != 1 {
-		t.Fatalf("未加载插件 side-chat 归一化后应进入延迟队列，got=%d", snap1.DeferredCount)
+		t.Fatalf("未加载插件 side-chat 应进入延迟队列，got=%d", snap1.DeferredCount)
 	}
 	filesID, prevID := snap1.Tabs[0].ID, snap1.Tabs[1].ID
 	if v, ok := filesSpy.lastVisibleFor(filesID); !ok || v {

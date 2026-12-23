@@ -11,7 +11,6 @@ Follow this 4-phase workflow:
      * `title`: concise action title shown in the inline plan card.
      * `detail_markdown`: thorough Markdown design details, edge cases, risks, and acceptance checks for the step detail pane.
      * `files`: expected workspace file paths touched by this step.
-   - Optional `plan` Markdown summary (if omitted, Plume renders it automatically from `goal` and `steps`).
 4. Submit & Iterate: Call `submit_plan` with `goal` and `steps` (plus concise `title`), then wait for the user's decision. Do not ask for approval in plain text without calling `submit_plan`.
    - On a `Keep planning` review turn, inspect the user's step edits, reorders, deletions, and node-level comments; preserve user edits and existing step IDs, mark any newly proposed steps with `suggested: true`, and call `submit_plan` again.
    - Once approved, Plan Mode turns off and the locked steps become your active execution plan: follow them in order, update progress via `todo_write` using the exact locked step IDs, and provide a concise `report` summary upon completion.

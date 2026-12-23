@@ -75,11 +75,6 @@ func ApplyWithheld(messages []llm.Message, withheldIDs []string) []llm.Message {
 	return out
 }
 
-// PickWithholdCandidates 在发生上下文超长或请求被拒时，挑选体积最大的旧工具输出作为临时收起候选（兼容旧调用）。
-func PickWithholdCandidates(messages []llm.Message, already []string) []string {
-	return pickWithholdRange(messages, 0, max(0, len(messages)-2), already, true)
-}
-
 // PickWithholdCandidatesSinceModel 在第 1 级强制压缩后仍超长时，挑选「同一个模型上一次成功接受请求之后进来的大工具结果」；
 // 若用户更换了模型（或此前尚无同一模型成功接受的回复），则整段 history 都纳入候选范围。
 func PickWithholdCandidatesSinceModel(messages []llm.Message, providerID, modelID string, already []string) []string {
@@ -101,7 +96,7 @@ func PickWithholdCandidatesSinceModel(messages []llm.Message, providerID, modelI
 		}
 		break
 	}
-	return pickWithholdRange(messages, startIdx, len(messages), already, false)
+	return pickWithholdRange(messages, startIdx, len(messages), already)
 }
 
 func isSameAcceptedModel(msgProvider, msgModel, curProvider, curModel string) bool {
@@ -116,7 +111,7 @@ func isSameAcceptedModel(msgProvider, msgModel, curProvider, curModel string) bo
 	return true
 }
 
-func pickWithholdRange(messages []llm.Message, startIdx, endIdx int, already []string, halfCap bool) []string {
+func pickWithholdRange(messages []llm.Message, startIdx, endIdx int, already []string) []string {
 	if startIdx < 0 {
 		startIdx = 0
 	}
@@ -149,16 +144,9 @@ func pickWithholdRange(messages []llm.Message, startIdx, endIdx int, already []s
 		return nil
 	}
 	sort.Slice(cands, func(i, j int) bool { return cands[i].size > cands[j].size })
-	take := len(cands)
-	if halfCap {
-		take = max(1, (len(cands)+1)/2)
-		if take > 8 {
-			take = 8
-		}
-	}
-	added := make([]string, 0, take)
-	for i := 0; i < take; i++ {
-		added = append(added, cands[i].id)
+	added := make([]string, 0, len(cands))
+	for _, c := range cands {
+		added = append(added, c.id)
 	}
 	return added
 }

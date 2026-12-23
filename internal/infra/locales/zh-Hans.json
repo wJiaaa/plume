@@ -3445,21 +3445,6 @@
   "modelCapImageOutput": "图像生成",
   "modelCapTools": "工具调用",
   "providerClearKey": "清除已保存密钥",
-  "providerLegacyImport": "从旧版 Plume（~/.plume）导入…",
-  "providerLegacyImportDone": "已从旧版导入 {count} 个供应商（重加密迁移 {keys} 个密钥）",
-  "@providerLegacyImportDone": {
-    "description": "Toast after migrating legacy providers and encrypted keys.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      },
-      "keys": {
-        "type": "int"
-      }
-    }
-  },
-  "providerLegacyImportNone": "未在 ~/.plume 找到可导入的旧版数据",
-  "providerLegacyImportSkipped": "旧版供应商均已存在，未重复导入",
   "providerTransferKeyKeptHostChanged": "端点域名已变更：导入将把本机 API Key 发往新地址，请确认可信后再覆盖",
   "providerNotFound": "未找到该供应商",
   "providerManagedPausedToast": "托管供应商通道已自动暂停，请检查配额或前往插件设置重新授权",
@@ -3470,42 +3455,6 @@
     "placeholders": {
       "reason": {
         "type": "String"
-      }
-    }
-  },
-  "providerLegacyImportTitle": "从旧版 Plume 导入",
-  "providerLegacyImportSummary": "在 {dir} 发现 {providers} 个供应商，其中 {encrypted} 个加密密钥将重新加密导入。",
-  "@providerLegacyImportSummary": {
-    "description": "Summary shown in legacy import preview dialog.",
-    "placeholders": {
-      "dir": {
-        "type": "String"
-      },
-      "providers": {
-        "type": "int"
-      },
-      "encrypted": {
-        "type": "int"
-      }
-    }
-  },
-  "providerLegacyImportPlainWarning": "检测到 {count} 个旧版明文 API Key，按安全策略不会导入，导入后可在对应供应商重新填写。",
-  "@providerLegacyImportPlainWarning": {
-    "description": "Security notice when legacy home contains plaintext keys.",
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "providerLegacyImportOverwrite": "覆盖当前已有同 ID 供应商",
-  "providerLegacyImportAction": "开始导入",
-  "providerLegacyImportPlainToast": "（已按安全策略跳过 {count} 个明文密钥）",
-  "@providerLegacyImportPlainToast": {
-    "description": "Suffix appended to legacy import toast when plaintext keys were ignored.",
-    "placeholders": {
-      "count": {
-        "type": "int"
       }
     }
   },

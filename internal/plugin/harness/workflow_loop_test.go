@@ -102,7 +102,7 @@ func TestWorkflowPlanModeBlocksWriteAndUnlocksAfterApproval(t *testing.T) {
 					Type:  "tool_use",
 					ID:    "c2",
 					Name:  "submit_plan",
-					Input: json.RawMessage(`{"title":"写入计划","plan":"## Goal\n创建 out.txt"}`),
+					Input: json.RawMessage(`{"title":"写入计划","goal":"创建 out.txt","steps":[{"id":"step-1","title":"创建 out.txt"}]}`),
 				}},
 			},
 			// 第 3 步：计划模式关闭后重试写文件 -> 应该成功落盘！
@@ -180,7 +180,7 @@ func TestWorkflowPlanHandoffFailureTerminatesWithoutContinuing(t *testing.T) {
 					Type:  "tool_use",
 					ID:    "c1",
 					Name:  "submit_plan",
-					Input: json.RawMessage(`{"title":"交接计划","plan":"## Goal\n在新会话执行"}`),
+					Input: json.RawMessage(`{"title":"交接计划","goal":"在新会话执行","steps":[{"id":"step-1","title":"在新会话执行"}]}`),
 				}},
 			},
 			// 若错误地在原会话续跑就会执行到这一步并落盘，必须绝对不能触发！

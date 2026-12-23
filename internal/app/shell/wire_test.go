@@ -166,25 +166,22 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	}
 }
 
-func TestNewAppMigratesLegacySplitViewPref(t *testing.T) {
+func TestNewAppRespectsSplitViewDisabledPref(t *testing.T) {
 	pref := state.DefaultPreferences()
-	pref.SetPluginEnabled("plume.split-view", false)
+	pref.SetSplitViewEnabled(false)
 	pref.SetPluginEnabled("plume.side-chat", false)
 
 	a := newApp(t.TempDir(), nil, pref, nil)
 	t.Cleanup(a.close)
 
 	if a.Prefs.IsSplitViewEnabled() {
-		t.Fatal("newApp 应将历史 plugins[\"plume.split-view\"].enabled=false 迁移为内建分屏关闭")
-	}
-	if _, exists := a.Prefs.Plugins["plume.split-view"]; exists {
-		t.Fatal("newApp 迁移后应移除旧 plume.split-view 插件偏好键")
+		t.Fatal("newApp 应保留内建分屏关闭偏好")
 	}
 	if a.Prefs.PluginEnabled("plume.side-chat", true) {
-		t.Fatal("迁移分屏偏好不应破坏其他插件偏好")
+		t.Fatal("关闭内建分屏不应破坏其他插件偏好")
 	}
 	if a.Host.ExtraSessionVisible != nil {
-		t.Fatal("分屏被迁移为关闭态时不应挂载分屏额外可见性钩子")
+		t.Fatal("分屏为关闭态时不应挂载分屏额外可见性钩子")
 	}
 }
 

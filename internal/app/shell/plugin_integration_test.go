@@ -230,7 +230,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "壳层演示插件",
 			Description:     "验证设置页与壳层事件广播集成",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{

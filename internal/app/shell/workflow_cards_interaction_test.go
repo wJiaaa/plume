@@ -36,8 +36,8 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	}
 	h.app.Sessions = []session.Summary{sess}
 
-	userChoiceMD := "```choices\n{\"question\":\"用户气泡不应渲染\",\"choices\":[{\"label\":\"不应出现A\",\"send\":\"xa\"},{\"label\":\"不应出现B\",\"send\":\"xb\"}]}\n```"
-	asstChoicesMD := "卡一：\n```choices\n{\"question\":\"问题一\",\"choices\":[{\"label\":\"选项甲一\",\"send\":\"甲一\"},{\"label\":\"选项甲二\",\"send\":\"甲二\"}]}\n```\n\n卡二：\n```choices\n{\"question\":\"问题二\",\"choices\":[{\"label\":\"选项乙一\",\"send\":\"乙一\"},{\"label\":\"选项乙二\",\"send\":\"乙二\"}]}\n```"
+	userChoiceMD := "```choices\n{\"question\":\"用户气泡不应渲染\",\"options\":[{\"label\":\"不应出现A\",\"send\":\"xa\"},{\"label\":\"不应出现B\",\"send\":\"xb\"}]}\n```"
+	asstChoicesMD := "卡一：\n```choices\n{\"question\":\"问题一\",\"options\":[{\"label\":\"选项甲一\",\"send\":\"甲一\"},{\"label\":\"选项甲二\",\"send\":\"甲二\"}]}\n```\n\n卡二：\n```choices\n{\"question\":\"问题二\",\"options\":[{\"label\":\"选项乙一\",\"send\":\"乙一\"},{\"label\":\"选项乙二\",\"send\":\"乙二\"}]}\n```"
 
 	view := &state.SessionView{
 		Id: sess.ID,
@@ -102,7 +102,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	// 验证会话正在加载等不可发送状态下点击选择卡报错并记录 ChoiceError。
 	view.Loading = true
 	cardKey := sess.ID + ":seq:1:idx:9"
-	turnhost.SendChoiceCardMessage(&h.app.App, &h.app.turnHost, cardKey, "重试发送")
+	turnhost.SendChoiceCardMessageFor(&h.app.App, &h.app.turnHost, sess.ID, cardKey, "重试发送")
 	if h.app.AgentRuntime.Workflow.ChoiceError[cardKey] == "" {
 		t.Fatalf("会话加载中发送选择卡应写入 ChoiceError 提示")
 	}
@@ -111,7 +111,7 @@ func TestChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	// 对齐 Electron：会话运行中点击选择卡可正常排队发送（入队后不写入 ChoiceError）。
 	view.Cancel = func() {}
 	runCardKey := sess.ID + ":seq:1:idx:10"
-	turnhost.SendChoiceCardMessage(&h.app.App, &h.app.turnHost, runCardKey, "排队发送")
+	turnhost.SendChoiceCardMessageFor(&h.app.App, &h.app.turnHost, sess.ID, runCardKey, "排队发送")
 	if h.app.AgentRuntime.Workflow.ChoiceError[runCardKey] != "" {
 		t.Fatalf("会话运行中发送选择卡应允许入队而非报错，err=%q", h.app.AgentRuntime.Workflow.ChoiceError[runCardKey])
 	}
@@ -213,7 +213,9 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	requester := turnhost.BuildHumanRequester(&h.app.App, &h.app.turnHost, sess.ID)
 	payload, _ := json.Marshal(statewf.PlanPayload{
 		Title: "计划草案入队测试",
+		Goal:  "验证草案由对话流承载且不自动弹右侧栏",
 		Plan:  "## Goal\n验证草案由对话流承载且不自动弹右侧栏",
+		Steps: []workflow.PlanStep{{ID: "step-1", Title: "计划草案入队测试"}},
 		File:  "/tmp/auto-open-plan.md",
 	})
 	reqCtx, cancel := context.WithCancel(context.Background())
@@ -354,7 +356,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	h.app.Sessions = []session.Summary{sess}
 
 	// 1. 思考过程块中的 ```choices 不得渲染成可交互选择卡。
-	thinkChoiceMD := "```choices\n{\"question\":\"思考草稿\",\"choices\":[{\"label\":\"思考选项A\",\"send\":\"a\"},{\"label\":\"思考选项B\",\"send\":\"b\"}]}\n```"
+	thinkChoiceMD := "```choices\n{\"question\":\"思考草稿\",\"options\":[{\"label\":\"思考选项A\",\"send\":\"a\"},{\"label\":\"思考选项B\",\"send\":\"b\"}]}\n```"
 	view := &state.SessionView{
 		Id: sess.ID,
 		Messages: []*state.ChatMessage{
@@ -406,8 +408,13 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 			ID: reqID, SessionID: sess.ID, Title: "防误批计划", ToolName: "submit_plan",
 		},
 		HumanRespCh: planRespCh,
-		PlanPayload: &statewf.PlanPayload{Title: "防误批计划", Plan: "## Goal\n测试"},
-		ExpiresAt:   time.Now().Add(30 * time.Minute),
+		PlanPayload: &statewf.PlanPayload{
+			Title: "防误批计划",
+			Goal:  "测试",
+			Plan:  "## Goal\n测试",
+			Steps: []workflow.PlanStep{{ID: "step-1", Title: "防误批计划"}},
+		},
+		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
 	h.app.Signals.Notify()
 	h.settle()

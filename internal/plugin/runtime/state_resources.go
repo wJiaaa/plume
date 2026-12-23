@@ -478,12 +478,3 @@ func (rt *Runtime) WritePluginStoreKey(pluginID, key string, value json.RawMessa
 	}
 	return rt.capRouter.WriteStoreKey(pluginID, key, value)
 }
-
-// ImportLegacyPluginSettings 将历史偏好中的插件配置一次性导入对应插件的 store.json（"settings" 键），
-// 绝不覆盖插件 KV 中已存在的配置，返回实际导入条数。
-func (rt *Runtime) ImportLegacyPluginSettings(legacy map[string]json.RawMessage) (int, error) {
-	if rt == nil || rt.capRouter == nil {
-		return 0, pluginapi.NewError(pluginapi.CodeNotFound, "plugin runtime unavailable")
-	}
-	return rt.capRouter.ImportLegacySettings(legacy)
-}

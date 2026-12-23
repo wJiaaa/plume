@@ -1,4 +1,4 @@
-// unified_plan_test.go 覆盖统一计划模型、历史 JSON 兼容升级、Diff 提示词与完成报告汇聚全链路单测。
+// unified_plan_test.go 覆盖统一计划模型、结构化 JSON 解码、入参校验、Diff 提示词与合并全链路单测。
 package workflow
 
 import (
@@ -9,51 +9,76 @@ import (
 	"plume/internal/core/llm"
 )
 
-func TestUnifiedPlanLegacyJSONCompatibility(t *testing.T) {
-	// 1. 旧版 submit_plan 纯 Markdown PlanDetails 零崩溃解码并自动提取 Goal/Steps/Files。
-	legacyPlanJSON := json.RawMessage(`{
+func TestUnifiedPlanStructuredJSONDecodeAndInputValidation(t *testing.T) {
+	// 1. 结构化 submit_plan PlanDetails 解码为 UnifiedPlan，保留 Phase/Goal/Steps/Files。
+	planJSON := json.RawMessage(`{
+		"planId": "plan-cache-1",
 		"title": "缓存重构方案",
-		"plan": "## Goal\n将旧内存缓存迁移到 LRU\n\n## Approach\n1. 实现 ` + "`internal/cache/lru.go`" + ` 核心结构\n   支持并发安全读写\n2. 补充 ` + "`internal/cache/lru_test.go`" + ` 单元测试\n\n## Files\n- ` + "`internal/cache/lru.go`" + `",
+		"goal": "将旧内存缓存迁移到 LRU",
+		"plan": "## Goal\n将旧内存缓存迁移到 LRU",
 		"file": "/tmp/plans/plan-1.md",
-		"status": "approved"
+		"status": "approved",
+		"phase": "running",
+		"steps": [
+			{"id": "step-1", "title": "实现 LRU 核心结构", "detail_markdown": "支持并发安全读写", "files": ["internal/cache/lru.go"]},
+			{"id": "step-2", "title": "补充单元测试", "files": ["internal/cache/lru_test.go"]}
+		]
 	}`)
-	up, ok := DecodeUnifiedPlanJSON(legacyPlanJSON)
+	up, ok := DecodeUnifiedPlanJSON(planJSON)
 	if !ok || up == nil {
-		t.Fatalf("旧版 PlanDetails 应兼容解码成功")
+		t.Fatalf("结构化 PlanDetails 应解码成功")
 	}
 	if up.Phase != PhaseRunning || !strings.Contains(up.Goal, "LRU") {
-		t.Fatalf("旧版 approved 计划升级结果异常: phase=%s goal=%q", up.Phase, up.Goal)
+		t.Fatalf("结构化 approved 计划转换结果异常: phase=%s goal=%q", up.Phase, up.Goal)
 	}
 	if len(up.Steps) != 2 || up.Steps[0].ID != "step-1" || len(up.Steps[0].Files) != 1 || up.Steps[0].Files[0] != "internal/cache/lru.go" {
-		t.Fatalf("旧版 Markdown 步骤与文件解析异常: %+v", up.Steps)
+		t.Fatalf("结构化步骤与文件解析异常: %+v", up.Steps)
 	}
 	if !strings.Contains(up.Steps[0].DetailMarkdown, "支持并发安全读写") {
-		t.Fatalf("旧版步骤子段落应归入 DetailMarkdown，实际=%q", up.Steps[0].DetailMarkdown)
+		t.Fatalf("步骤 DetailMarkdown 丢失，实际=%q", up.Steps[0].DetailMarkdown)
 	}
 
-	// 2. 旧版三态 todo_write TodoDetails（未完成 -> PhaseRunning；全部完成 -> PhaseDone，并兼容忽略历史 report 字段）。
-	legacyRunningTodo := json.RawMessage(`{"todos":[{"id":"1","content":"设计接口","status":"completed"},{"id":"2","content":"编写实现","status":"in_progress"}]}`)
-	upRun, ok := DecodeUnifiedPlanJSON(legacyRunningTodo)
+	// 未携带 phase 的旧 PlanDetails 不再猜测 Status -> Phase，默认保持 PhaseDraft 且不解析纯文本 plan。
+	noPhasePlan := PlanDetailsToUnifiedPlan(PlanDetails{
+		Title:  "无阶段旧载荷",
+		Plan:   "## Goal\n旧正文\n1. 旧步骤",
+		Status: "approved",
+	}, "", "")
+	if noPhasePlan.Phase != PhaseDraft || len(noPhasePlan.Steps) != 0 {
+		t.Fatalf("缺省 Phase 与 Steps 时不应猜测 Phase 或从 Markdown 拆解步骤: %+v", noPhasePlan)
+	}
+
+	// NormalizePlanInput 统一要求非空 goal 与 steps。
+	if _, _, err := NormalizePlanInput(PlanInput{Title: "仅标题无目标"}, "", ""); err == nil {
+		t.Fatalf("缺少 goal 与 steps 时 NormalizePlanInput 应报错")
+	}
+	if _, _, err := NormalizePlanInput(PlanInput{Goal: "仅目标无步骤"}, "", ""); err == nil {
+		t.Fatalf("缺少 steps 时 NormalizePlanInput 应报错")
+	}
+
+	// 2. 结构化 todo_write TodoDetails（未完成 -> PhaseRunning；全部完成 -> PhaseDone，并安全忽略已退役 report 字段）。
+	runningTodo := json.RawMessage(`{"todos":[{"id":"1","content":"设计接口","status":"completed"},{"id":"2","content":"编写实现","status":"in_progress"}]}`)
+	upRun, ok := DecodeUnifiedPlanJSON(runningTodo)
 	if !ok || upRun.Phase != PhaseRunning || len(upRun.Steps) != 2 || upRun.Steps[1].State != TodoInProgress {
-		t.Fatalf("旧版运行中 TodoDetails 升级异常: ok=%v up=%+v", ok, upRun)
+		t.Fatalf("运行中 TodoDetails 转换异常: ok=%v up=%+v", ok, upRun)
 	}
 
-	legacyDoneTodo := json.RawMessage(`{"todos":[{"id":"1","content":"实现核心","status":"completed","durationSec":15},{"id":"2","content":"运行单测","status":"skipped"}],"report":{"summary":"legacy report"}}`)
-	upDone, ok := DecodeUnifiedPlanJSON(legacyDoneTodo)
+	doneTodo := json.RawMessage(`{"todos":[{"id":"1","content":"实现核心","status":"completed","durationSec":15},{"id":"2","content":"运行单测","status":"skipped"}],"report":{"summary":"legacy report"}}`)
+	upDone, ok := DecodeUnifiedPlanJSON(doneTodo)
 	if !ok || upDone.Phase != PhaseDone || len(upDone.Steps) != 2 || upDone.Steps[0].DurationSec != 15 {
-		t.Fatalf("旧版全完成 TodoDetails 应升级为 PhaseDone: ok=%v up=%+v", ok, upDone)
+		t.Fatalf("全完成 TodoDetails 应转换为 PhaseDone: ok=%v up=%+v", ok, upDone)
 	}
 	if upDone.Steps[0].State != TodoCompleted || upDone.Steps[1].State != TodoSkipped {
-		t.Fatalf("旧版已完成和跳过步骤的状态应完整保留: %+v", upDone.Steps)
+		t.Fatalf("已完成和跳过步骤的状态应完整保留: %+v", upDone.Steps)
 	}
 
 	// 3. 蛇形/驼峰别名反序列化（模型工具入参兼容）。
-	snakeStep := json.RawMessage(`{"id":"s1","content":"旧别名标题","status":"failed","detail_markdown":"详细设计","active_form":"正在处理","added_by_agent":true,"user_edited":true,"duration_sec":9,"files":["a.go","a.go"," "],"comments":["保持兼容"]}`)
+	snakeStep := json.RawMessage(`{"id":"s1","content":"别名标题","status":"failed","detail_markdown":"详细设计","active_form":"正在处理","added_by_agent":true,"user_edited":true,"duration_sec":9,"files":["a.go","a.go"," "],"comments":["保持一致"]}`)
 	var ps PlanStep
 	if err := json.Unmarshal(snakeStep, &ps); err != nil {
 		t.Fatalf("PlanStep 蛇形别名反序列化失败: %v", err)
 	}
-	if ps.Title != "旧别名标题" || ps.State != TodoFailed || ps.DetailMarkdown != "详细设计" ||
+	if ps.Title != "别名标题" || ps.State != TodoFailed || ps.DetailMarkdown != "详细设计" ||
 		ps.ActiveForm != "正在处理" || !ps.AddedByAgent || !ps.UserEdited || ps.DurationSec != 9 ||
 		len(ps.Files) != 1 || ps.Files[0] != "a.go" || len(ps.Comments) != 1 {
 		t.Fatalf("PlanStep 别名字段未完整映射: %+v", ps)
@@ -243,19 +268,5 @@ func TestLatestUnifiedPlanIgnoresOlderTodoAndHandoff(t *testing.T) {
 	got := LatestUnifiedPlan(msgs)
 	if got == nil || got.PlanID != "plan-new" || got.Phase != PhaseRunning {
 		t.Fatalf("新批准计划不应被更早历史 todo_write 覆写或受 handoff 污染: %+v", got)
-	}
-}
-
-func TestParseMarkdownPlanStepsCodeFenceAndSymbolFilter(t *testing.T) {
-	md := "## Goal\n测试代码围栏与符号过滤\n\n## Steps\n\n### 1. 实现核心 (`custom-id-1`)\n调用 `ui.NewMemo` 与 `plan.Steps` 读取 `internal/app/view.go` 及 `config.json`（版本 `v1.0`）。\n```go\n## 围栏内假标题\n1. 围栏内假步骤\n```\n"
-	goal, steps := ParseMarkdownPlanSteps(md)
-	if goal != "测试代码围栏与符号过滤" {
-		t.Fatalf("goal=%q", goal)
-	}
-	if len(steps) != 1 || steps[0].ID != "custom-id-1" {
-		t.Fatalf("代码围栏内标题/列表不应拆成假步骤且应保留自定义 step ID: %+v", steps)
-	}
-	if len(steps[0].Files) != 2 || steps[0].Files[0] != "internal/app/view.go" || steps[0].Files[1] != "config.json" {
-		t.Fatalf("应过滤 ui.NewMemo/plan.Steps/v1.0 等非文件代码符号，实际 files=%v", steps[0].Files)
 	}
 }

@@ -1,4 +1,4 @@
-// manifest.go 定义 plume.side-chat 的保留标识常量、Settings 迁移结构、工具 JSON Schema 与 v2 清单构造入口。
+// manifest.go 定义 plume.side-chat 的保留标识常量、Settings 结构、工具 JSON Schema 与 v2 清单构造入口。
 package sidechat
 
 import (
@@ -109,13 +109,10 @@ const (
 	actionDispatchPrefix  = "dispatch_"
 )
 
-// Settings 描述侧边聊天插件的可持久化设置（默认模型与关闭标签前确认开关），
-// 同时用于在启动阶段承接旧版 PluginPrefs、bindings.json 与 marks.json 一次性迁移写入插件 KV。
+// Settings 描述侧边聊天插件的可持久化设置（默认模型与关闭标签前确认开关）。
 type Settings struct {
-	DefaultModelID   string `json:"defaultModelId,omitempty"`
-	ConfirmCloseTab  *bool  `json:"confirmCloseTab,omitempty"`
-	SeedBindingsJSON []byte `json:"-"`
-	SeedMarksJSON    []byte `json:"-"`
+	DefaultModelID  string `json:"defaultModelId,omitempty"`
+	ConfirmCloseTab *bool  `json:"confirmCloseTab,omitempty"`
 }
 
 // ConfirmCloseEnabled 返回关闭非空侧聊标签前是否需要确认（未显式配置时默认开启）。
@@ -124,27 +121,6 @@ func (s Settings) ConfirmCloseEnabled() bool {
 		return true
 	}
 	return *s.ConfirmCloseTab
-}
-
-// Clone 返回 Settings 的深拷贝，避免外部调用方后续修改污染插件状态。
-func (s *Settings) Clone() *Settings {
-	if s == nil {
-		return nil
-	}
-	cp := Settings{
-		DefaultModelID: strings.TrimSpace(s.DefaultModelID),
-	}
-	if s.ConfirmCloseTab != nil {
-		v := *s.ConfirmCloseTab
-		cp.ConfirmCloseTab = &v
-	}
-	if s.SeedBindingsJSON != nil {
-		cp.SeedBindingsJSON = append([]byte(nil), s.SeedBindingsJSON...)
-	}
-	if s.SeedMarksJSON != nil {
-		cp.SeedMarksJSON = append([]byte(nil), s.SeedMarksJSON...)
-	}
-	return &cp
 }
 
 // IsSideChatTool 报告 toolName 是否属于 plume.side-chat 注册的 4 个专属工具之一。
@@ -250,7 +226,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_2Range
+		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	}
 	return id
 }

@@ -262,13 +262,6 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 	}
 }
 
-// SendChoiceCardMessage 处理当前激活会话的决策选择卡点击发送（兼容旧签名，默认回落 a.CurrentID）。
-func SendChoiceCardMessage(a *state.App, h *Host, cardKey, text string) {
-	if a != nil {
-		SendChoiceCardMessageFor(a, h, a.CurrentID, cardKey, text)
-	}
-}
-
 // SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
 // 严格定位 a.Views[sessionID] 与 ModelForSession(sessionID)，运行中同样支持经 SendMessageToViewWithDelivery 正常排队发送；
 // 发送前校验失败时清除瞬时 picking 状态并写入 ChoiceError，允许用户立即重选。

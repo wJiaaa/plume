@@ -70,12 +70,6 @@ func TestSendChoiceCardMessageForTargetsExplicitSession(t *testing.T) {
 	if a.AgentRuntime.Workflow.ChoiceError["sess-missing:seq:1:idx:0"] == "" {
 		t.Fatal("显式目标会话缺失时应写入 ChoiceError")
 	}
-
-	// 3. 兼容旧签名 SendChoiceCardMessage 默认投递至 a.CurrentID（sess-a）。
-	SendChoiceCardMessage(a, th, "sess-a:seq:1:idx:0", "主屏选项")
-	if sentViewID != "sess-a" || sentText != "主屏选项" {
-		t.Fatalf("旧签名 SendChoiceCardMessage 应回落到 CurrentID=sess-a，got view=%q text=%q", sentViewID, sentText)
-	}
 }
 
 func TestBuildHumanRequesterNeverAutoOpensPlanPanel(t *testing.T) {
@@ -108,7 +102,12 @@ func TestBuildHumanRequesterNeverAutoOpensPlanPanel(t *testing.T) {
 	deskwin.SetExtraSessionVisibilityCheck(a, func(sid string) bool { return sid == "sess-b" })
 	t.Cleanup(func() { deskwin.SetExtraSessionVisibilityCheck(a, nil) })
 
-	payload, _ := json.Marshal(statewf.PlanPayload{Title: "分屏计划", Plan: "## Goal\n测试\n\n1. 步骤一"})
+	payload, _ := json.Marshal(statewf.PlanPayload{
+		Title: "分屏计划",
+		Goal:  "测试",
+		Plan:  "## Goal\n测试\n\n1. 步骤一",
+		Steps: []workflow.PlanStep{{ID: "step-1", Title: "步骤一"}},
+	})
 	for _, tc := range []struct {
 		id  string
 		sid string

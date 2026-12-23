@@ -349,7 +349,7 @@ func (m *UnifiedPlanManager) SyncTodos(sid, goal string, items []corewf.TodoItem
 		Goal:  strings.TrimSpace(goal),
 		Todos: slices.Clone(items),
 	}
-	up := corewf.UpgradeLegacyTodoDetails(det, "", sid)
+	up := corewf.TodoDetailsToUnifiedPlan(det, "", sid)
 	return m.SyncExecutionPlan(sid, up)
 }
 

@@ -29,15 +29,16 @@ func allImageCapabilities() []pluginapi.Capability {
 }
 
 func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
+	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	srv, m := NewServer(pluginapi.Identity{})
-	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_11Range {
+	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {
 		t.Fatalf("unexpected default identity: %+v", srv.Identity())
 	}
 	if m.ManifestVersion != pluginapi.ManifestVersion ||
 		m.ID != PluginID ||
 		m.DisplayName != "AI 生图" ||
 		m.Runtime != pluginapi.RuntimeNativeBin ||
-		m.API != pluginapi.V2_11Range ||
+		m.API != wantAPI ||
 		m.Activation.Mode != pluginapi.ActivationOnDemand {
 		t.Fatalf("unexpected manifest header: %+v", m)
 	}
@@ -106,7 +107,7 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	}
 
 	// 注入外部非保留身份与二进制产物后必须完整通过外部清单严格校验（可零源码改动仓库外独立发行）。
-	extID := pluginapi.Identity{ID: "com.example.image-studio", Version: "2.1.0", API: pluginapi.V2_11Range}
+	extID := pluginapi.Identity{ID: "com.example.image-studio", Version: "2.1.0", API: wantAPI}
 	extManifest, runStream := ContractSpec(extID)
 	if runStream == nil {
 		t.Fatal("ContractSpec returned nil runner")

@@ -118,20 +118,30 @@ func TestThinkTagSplitter_ChunkBoundariesAndMidTextIgnored(t *testing.T) {
 	}
 }
 
-func TestContentUnmarshalJSON_LegacyElectronEncryptedField(t *testing.T) {
-	raw := []byte(`{"type":"thinking","signature":"rs_legacy","encrypted":"enc_from_electron"}`)
+func TestContentUnmarshalJSON_EncryptedContentOnly(t *testing.T) {
+	raw := []byte(`{"type":"thinking","signature":"rs_std","encryptedContent":"enc_standard"}`)
 	var c Content
 	if err := json.Unmarshal(raw, &c); err != nil {
 		t.Fatalf("Unmarshal: %v", err)
 	}
-	if c.EncryptedContent != "enc_from_electron" || c.Signature != "rs_legacy" {
-		t.Fatalf("expected legacy encrypted key mapped to EncryptedContent, got %+v", c)
+	if c.EncryptedContent != "enc_standard" || c.Signature != "rs_std" {
+		t.Fatalf("expected standard encryptedContent mapped to EncryptedContent, got %+v", c)
 	}
 	sanitized := SanitizeHistory([]Message{
 		{Role: RoleUser, Content: []Content{{Type: "text", Text: "hi"}}},
 		{Role: RoleAssistant, Content: []Content{c, {Type: "text", Text: "ok"}}},
 	})
-	if len(sanitized) != 2 || len(sanitized[1].Content) != 2 || sanitized[1].Content[0].EncryptedContent != "enc_from_electron" {
-		t.Fatalf("expected legacy encrypted thinking block to survive SanitizeHistory, got %+v", sanitized)
+	if len(sanitized) != 2 || len(sanitized[1].Content) != 2 || sanitized[1].Content[0].EncryptedContent != "enc_standard" {
+		t.Fatalf("expected encrypted thinking block to survive SanitizeHistory, got %+v", sanitized)
+	}
+
+	// 旧版 Electron 键名 "encrypted" 不再兼容映射。
+	legacyRaw := []byte(`{"type":"thinking","signature":"rs_legacy","encrypted":"enc_from_electron"}`)
+	var legacy Content
+	if err := json.Unmarshal(legacyRaw, &legacy); err != nil {
+		t.Fatalf("Unmarshal legacy: %v", err)
+	}
+	if legacy.EncryptedContent != "" {
+		t.Fatalf("expected legacy encrypted key to be ignored, got %+v", legacy)
 	}
 }

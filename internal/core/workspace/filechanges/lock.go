@@ -90,11 +90,6 @@ func (l *ChangeLock) BeginBackgroundMutation(cwd string) (func(), error) {
 	}, nil
 }
 
-// BeginPrompt 在新一轮对话入口占位（兼容旧签名，等价于 BeginPromptFor("")）。
-func (l *ChangeLock) BeginPrompt() (func(), error) {
-	return l.BeginPromptFor("")
-}
-
 // BeginPromptFor 记录运行中回合的工作区目录；正在撤销时拦截新问返回 ErrUndoBusy。
 func (l *ChangeLock) BeginPromptFor(cwd string) (func(), error) {
 	if l == nil {
@@ -120,11 +115,6 @@ func (l *ChangeLock) BeginPromptFor(cwd string) (func(), error) {
 			l.mu.Unlock()
 		})
 	}, nil
-}
-
-// BeginUndo 在执行文件撤销或连文件撤回前独占上锁（兼容旧签名，等价于 BeginUndoFor("")）。
-func (l *ChangeLock) BeginUndo() (func(), error) {
-	return l.BeginUndoFor("")
 }
 
 // BeginUndoFor 在执行文件撤销前独占上锁：仅拦截正在写盘（mutations > 0）或与目标 cwd 重叠的在途回合，不误锁无关项目。

@@ -167,7 +167,7 @@ func buildAgentPlanSnapshot(
 			reconcileCrossTurnPlanProjection(a, view, tl, &proj)
 		}
 	} else {
-		proj = statewf.ProjectLegacyTodos(tl, st.Running, st.Paused, st.Failed, canActGlobal)
+		proj = statewf.ProjectTodoTimeline(tl, st.Running, st.Paused, st.Failed, canActGlobal)
 	}
 	steps := make([]agentplan.Step, 0, len(proj.Steps))
 	for _, ps := range proj.Steps {

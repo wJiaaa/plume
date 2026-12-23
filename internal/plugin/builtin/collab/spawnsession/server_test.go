@@ -1,4 +1,4 @@
-// server_test.go 验证 plume.spawn-session 清单校验与外部身份移植、旧 Settings 一次性迁入 KV、
+// server_test.go 验证 plume.spawn-session 清单校验与外部身份移植、KV 设置加载与 FIFO 归一化、
 // 顶层与人类触发护栏、单轮 3 条提案上限、7 天过期、200 条 FIFO 已忽略清单、跨会话安全隔离及热重启收敛。
 package spawnsession
 
@@ -20,23 +20,24 @@ import (
 const testLongBackground = "We unified the token layout across light and dark themes and preserved existing exports so downstream modules stay untouched while we isolate this cleanup."
 
 func TestManifestValidationAndExternalIdentityPortability(t *testing.T) {
+	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	extID := pluginapi.Identity{
 		ID:      "com.acme.spawn-session",
 		Version: "2.3.4",
-		API:     pluginapi.V2_2Range,
+		API:     wantAPI,
 	}
 	srv, manifest := NewServer(extID)
 	if srv == nil {
 		t.Fatal("NewServer returned nil server")
 	}
-	if manifest.ID != extID.ID || manifest.Version != extID.Version {
+	if manifest.ID != extID.ID || manifest.Version != extID.Version || manifest.API != wantAPI {
 		t.Fatalf("unexpected manifest identity: %+v", manifest)
 	}
 
 	// 验证默认常量与零参数身份归一化，以及内置可挂载槽位不带旧 Presentation 声明。
 	_, defManifest := NewServer(pluginapi.Identity{})
-	if defManifest.ID != PluginID || defManifest.Version != DefaultVersion {
-		t.Fatalf("default identity mismatch: id=%q ver=%q", defManifest.ID, defManifest.Version)
+	if defManifest.ID != PluginID || defManifest.Version != DefaultVersion || defManifest.API != wantAPI {
+		t.Fatalf("default identity mismatch: id=%q ver=%q api=%+v", defManifest.ID, defManifest.Version, defManifest.API)
 	}
 	for _, sl := range defManifest.UISlots {
 		if sl.Presentation != "" {
@@ -111,20 +112,22 @@ func TestManifestValidationAndExternalIdentityPortability(t *testing.T) {
 	}
 }
 
-func TestLegacySettingsOneTimeMigrationToKV(t *testing.T) {
-	// 1. 首次启动且 KV 为空：种子自动一次性写入 KV 并生效（同时应用 200 条 FIFO 裁剪与去重）。
-	seedDismissed := make([]string, 0, MaxDismissedIDs+5)
+func TestSettingsKVLoadAndFIFONormalization(t *testing.T) {
+	// 1. 启动时直接读取插件 KV 中的设置并应用 200 条 FIFO 裁剪与去重。
+	storedDismissed := make([]string, 0, MaxDismissedIDs+5)
 	for i := 0; i < MaxDismissedIDs+5; i++ {
-		seedDismissed = append(seedDismissed, fmt.Sprintf("old-%03d", i))
+		storedDismissed = append(storedDismissed, fmt.Sprintf("old-%03d", i))
 	}
-	seed := &Settings{
+	stored := Settings{
 		Offers:    BoolPtr(false),
-		Dismissed: seedDismissed,
+		Dismissed: storedDismissed,
 	}
 
-	srv, _ := NewServer(pluginapi.Identity{ID: PluginID}, seed)
+	var svc *spawnService
+	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
+		plugintest.WithStore(map[string]any{kvKeySettings: stored}),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 			raw, _ := json.Marshal(map[string]any{
 				"session": map[string]any{"id": firstNonEmpty(req.SessionID, "sess-mig"), "isTopLevel": true, "canAutoSpawn": true},
@@ -133,7 +136,7 @@ func TestLegacySettingsOneTimeMigrationToKV(t *testing.T) {
 		}),
 	)
 
-	// 经同步 Ping 与挂载确认 OnStarted 已执行完 KV 迁入。
+	// 经挂载确认 OnStarted 已加载完 KV。
 	if err := h.MountUI(pluginapi.UIMountRequest{
 		SurfaceID: SettingsSlotID,
 		SlotID:    SettingsSlotID,
@@ -142,22 +145,15 @@ func TestLegacySettingsOneTimeMigrationToKV(t *testing.T) {
 		t.Fatalf("MountUI settings failed: %v", err)
 	}
 
-	rawKV, found := h.StoreValue(kvKeySettings)
-	if !found {
-		t.Fatal("expected legacy seed migrated into plugin KV")
+	if svc.isOffersEnabled() {
+		t.Fatalf("expected loaded offers=false, got true")
 	}
-	var migrated Settings
-	if err := json.Unmarshal(rawKV, &migrated); err != nil {
-		t.Fatalf("unmarshal migrated settings: %v", err)
+	gotDismissed := svc.dismissed.Snapshot()
+	if len(gotDismissed) != MaxDismissedIDs {
+		t.Fatalf("expected dismissed FIFO trimmed to %d, got %d", MaxDismissedIDs, len(gotDismissed))
 	}
-	if migrated.OffersEnabled() {
-		t.Fatalf("expected migrated offers=false, got true")
-	}
-	if len(migrated.Dismissed) != MaxDismissedIDs {
-		t.Fatalf("expected dismissed FIFO trimmed to %d, got %d", MaxDismissedIDs, len(migrated.Dismissed))
-	}
-	if migrated.Dismissed[0] != "old-005" || migrated.Dismissed[MaxDismissedIDs-1] != "old-204" {
-		t.Fatalf("unexpected FIFO bounds: first=%q last=%q", migrated.Dismissed[0], migrated.Dismissed[MaxDismissedIDs-1])
+	if gotDismissed[0] != "old-005" || gotDismissed[MaxDismissedIDs-1] != "old-204" {
+		t.Fatalf("unexpected FIFO bounds: first=%q last=%q", gotDismissed[0], gotDismissed[MaxDismissedIDs-1])
 	}
 
 	// 验证 offers=false 已生效：发起 initiation="offer" 直接被短路拒绝而不挂起。
@@ -172,33 +168,19 @@ func TestLegacySettingsOneTimeMigrationToKV(t *testing.T) {
 		t.Fatalf("unexpected offer disabled message: %q", out.Result.Content)
 	}
 
-	// 2. 二次启动且 KV 已有用户保存配置：严禁被旧种子覆盖。
-	existingKV := Settings{
-		Offers:    BoolPtr(true),
-		Dismissed: []string{"user-kept"},
-	}
-	srv2, _ := NewServer(pluginapi.Identity{ID: PluginID}, &Settings{
-		Offers:    BoolPtr(false),
-		Dismissed: []string{"stale-legacy"},
-	})
-	h2 := plugintest.New(t, srv2,
-		plugintest.WithAllCapabilities(),
-		plugintest.WithStore(map[string]any{kvKeySettings: existingKV}),
-	)
+	// 2. KV 为空时默认启用 offers=true 且 dismissed 为空。
+	var svc2 *spawnService
+	srv2, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc2 = s })
+	h2 := plugintest.New(t, srv2, plugintest.WithAllCapabilities())
 	if err := h2.MountUI(pluginapi.UIMountRequest{
 		SurfaceID: SettingsSlotID,
 		SlotID:    SettingsSlotID,
 		Kind:      pluginapi.UISlotNativeSettings,
 	}); err != nil {
-		t.Fatalf("MountUI settings on second run failed: %v", err)
+		t.Fatalf("MountUI settings on empty KV failed: %v", err)
 	}
-	rawKV2, _ := h2.StoreValue(kvKeySettings)
-	var persisted2 Settings
-	if err := json.Unmarshal(rawKV2, &persisted2); err != nil {
-		t.Fatalf("unmarshal KV2: %v", err)
-	}
-	if !persisted2.OffersEnabled() || len(persisted2.Dismissed) != 1 || persisted2.Dismissed[0] != "user-kept" {
-		t.Fatalf("legacy seed must not overwrite existing KV, got %+v", persisted2)
+	if !svc2.isOffersEnabled() || len(svc2.dismissed.Snapshot()) != 0 {
+		t.Fatalf("expected default offers=true and empty dismissed on empty KV, got offers=%v dismissed=%v", svc2.isOffersEnabled(), svc2.dismissed.Snapshot())
 	}
 }
 
@@ -214,7 +196,6 @@ func TestTopLevelHumanGuardTurnLimitExpirationAndSecurity(t *testing.T) {
 
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		withClock(func() time.Time {
 			clockMu.Lock()
 			defer clockMu.Unlock()
@@ -436,7 +417,7 @@ func TestStreamedTitleExtractionAndContractSpecRepeatedRestart(t *testing.T) {
 		t.Fatalf("ExtractStreamedTitle full json mismatch: %q", got)
 	}
 
-	manifest, runStream := ContractSpec(pluginapi.Identity{ID: PluginID, Version: DefaultVersion}, &Settings{Offers: BoolPtr(true)})
+	manifest, runStream := ContractSpec(pluginapi.Identity{ID: PluginID, Version: DefaultVersion})
 	if manifest.ID != PluginID || runStream == nil {
 		t.Fatalf("invalid ContractSpec result: %+v", manifest)
 	}

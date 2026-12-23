@@ -55,7 +55,6 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -141,8 +140,6 @@ type app struct {
 func newApp(dataDir string, store *session.Store, pref state.Preferences, update func(fn func())) *app {
 	pref.SidebarWidth = state.NormalizeSidebarWidth(pref.SidebarWidth)
 	pref.PanelWidth = state.NormalizePanelWidth(pref.PanelWidth)
-	migratedSplit := pref.MigrateSplitViewPref()
-	migratedNativeUI := pref.MigrateNativeUIPref()
 
 	var a *app
 	rt := state.NewRuntime(state.RuntimeOptions{
@@ -207,9 +204,6 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		primaryPS.ModelMenu.LastPtr = ui.Point{X: -1, Y: -1}
 	}
 	a.EnsureSplitStage()
-	if migratedSplit || migratedNativeUI {
-		a.SavePreferences()
-	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	a.AgentRuntime.Workflow.FileChanges = rt.Data.FileChanges
 	a.sessions = sessionctl.New(&a.App)
@@ -343,22 +337,15 @@ func (a *app) closeDeviceServices() {
 	}
 }
 
-// bootstrapBuiltinPlugins 在取得设备服务前完成文件读取、设置导入与整批注册；失败时仅撤销本次 UI 绑定。
+// bootstrapBuiltinPlugins 在取得设备服务前完成 UI 绑定初始化与内置插件整批注册；失败时仅撤销本次 UI 绑定。
 func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	if pluginRT == nil || pluginRT.IsClosed() {
 		return errors.New("plugin runtime unavailable")
 	}
-	seeds, err := capabilities.LoadStartupSeeds(dataDir, collabsidechat.PluginID)
-	if err != nil {
-		return err
-	}
-	if _, err := capabilities.ImportStartupPluginSettings(&a.App, pluginRT); err != nil {
-		return err
-	}
 	if err := a.initPluginUIManager(pluginRT, dataDir); err != nil {
 		return err
 	}
-	if err := RegisterBuiltinContractPlugins(pluginRT, a.pluginUIMgr, seeds, dataDir); err != nil {
+	if err := RegisterBuiltinContractPlugins(pluginRT, a.pluginUIMgr, dataDir); err != nil {
 		a.rollbackPluginUIManager(pluginRT)
 		return err
 	}

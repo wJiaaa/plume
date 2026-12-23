@@ -96,7 +96,6 @@ func TestSessionClosedPreservesOfferAndLinksWhileDeletedCleansUp(t *testing.T) {
 	var svc *spawnService
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		func(s *spawnService) { svc = s },
 		withOfferPendingHook(func(o PendingOffer) {
 			offerReady <- o
@@ -215,7 +214,7 @@ func TestSessionClosedPreservesOfferAndLinksWhileDeletedCleansUp(t *testing.T) {
 
 func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
 	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, nil, func(s *spawnService) { svc = s })
+	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
 
 	// 构造历史消息：1 条待恢复 spawn_session、1 条被 dismiss_task 撤回的提案，以及 18 条 ForkedFrom 关联会话。
 	histMsgs := []map[string]any{
@@ -490,7 +489,7 @@ func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
 
 func TestFetchAllHistoryMessagesPaginatesPast25Pages(t *testing.T) {
 	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, nil, func(s *spawnService) { svc = s })
+	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
 
 	const totalPages = 27
 	var (

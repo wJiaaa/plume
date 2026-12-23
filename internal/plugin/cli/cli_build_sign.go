@@ -48,7 +48,7 @@ func initGoProject(absDir, pluginID, displayName, baseSlug, sdkReplace string) e
 		Version:         "0.1.0",
 		DisplayName:     displayName,
 		Description:     "Plume v2 native Go plugin.",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {
@@ -126,7 +126,7 @@ func newPluginServer() (*pluginsdk.Server, error) {
 	srv := pluginsdk.NewV2(pluginapi.Identity{
 		ID:      %q,
 		Version: "0.1.0",
-		API:     pluginapi.V2_0Range,
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 	})
 	pingSchema := json.RawMessage(`+"`"+samplePingSchemaJSON+"`"+`)
 	err := srv.Tool("ping", pingSchema, func(_ context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {

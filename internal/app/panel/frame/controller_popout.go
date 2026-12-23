@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/app/panel/preview"
 	"plume/internal/app/state"
-	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
@@ -226,7 +225,7 @@ func (c *Controller) needsCatalogReconcile() bool {
 			}
 		}
 		for _, def := range layout.DeferredTabs {
-			kindStr := c.normalizePanelKind(def.Kind)
+			kindStr := strings.TrimSpace(def.Kind)
 			if c.hasPluginPanelKind(kindStr) {
 				return true
 			}
@@ -383,10 +382,6 @@ func (c *Controller) reconcileCatalog(notify bool) bool {
 func (c *Controller) rehydrateScopeDeferred(sid string, layout *scopeLayout, m locales.Messages) bool {
 	wasDeferredOpen := layout.DeferredOpen
 	deferredActive := strings.TrimSpace(layout.DeferredActiveKey)
-	if norm, ok := stateprefs.NormalizeLegacyPanelKind(deferredActive); ok {
-		deferredActive = norm
-		layout.DeferredActiveKey = norm
-	}
 
 	prevActive, hadPrev := c.activeTabInLayout(layout)
 	var remaining []state.SavedPanelTab
@@ -408,10 +403,6 @@ func (c *Controller) rehydrateScopeDeferred(sid string, layout *scopeLayout, m l
 	layout.DeferredTabs = nil
 	for _, saved := range pending {
 		kindStr := strings.TrimSpace(saved.Kind)
-		if norm, ok := stateprefs.NormalizeLegacyPanelKind(kindStr); ok {
-			kindStr = norm
-			saved.Kind = norm
-		}
 		spec, specOK := c.findPluginPanelSpec(kindStr, m)
 		if !specOK && !c.hasPluginPanelKind(kindStr) {
 			remaining = append(remaining, saved)
@@ -419,9 +410,6 @@ func (c *Controller) rehydrateScopeDeferred(sid string, layout *scopeLayout, m l
 		}
 
 		savedKey := strings.TrimSpace(saved.Key)
-		if normKey, ok := stateprefs.NormalizeLegacyPanelKind(savedKey); ok {
-			savedKey = normKey
-		}
 
 		if !spec.Multiple {
 			if existing, ok := findRefByKind(layout.Tabs, kindStr); ok {

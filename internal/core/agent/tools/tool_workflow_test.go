@@ -104,10 +104,22 @@ func TestSubmitPlanStructuredKeepPlanningAndApproveLock(t *testing.T) {
 	tool := submitPlanTool{}
 	def := tool.Definition()
 	props := def.InputSchema["properties"].(map[string]any)
-	for _, k := range []string{"planId", "title", "goal", "steps", "plan"} {
+	for _, k := range []string{"planId", "title", "goal", "steps"} {
 		if _, ok := props[k]; !ok {
 			t.Fatalf("submit_plan Schema 缺少字段 %q", k)
 		}
+	}
+	if _, hasLegacyPlan := props["plan"]; hasLegacyPlan {
+		t.Fatalf("submit_plan Schema 不应再包含旧版纯文本 plan 字段")
+	}
+	reqFields, _ := def.InputSchema["required"].([]string)
+	if len(reqFields) != 2 || reqFields[0] != "goal" || reqFields[1] != "steps" {
+		t.Fatalf("submit_plan Schema 必须要求 goal 与 steps，实际=%v", reqFields)
+	}
+	// 旧版纯文本 title+plan 入参必须被拒绝。
+	legacyOut := tool.Execute(context.Background(), nil, json.RawMessage(`{"title":"旧方案","plan":"## Goal\n纯文本计划"}`))
+	if !legacyOut.IsError {
+		t.Fatalf("旧版纯文本 title+plan 入参应被拒绝: %+v", legacyOut)
 	}
 
 	scratch := t.TempDir()

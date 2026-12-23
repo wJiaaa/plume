@@ -220,19 +220,18 @@ func ClonePlanSteps(steps []PlanStep) []PlanStep {
 
 // UnifiedPlan 是计划草案与执行清单的单一事实源结构。
 type UnifiedPlan struct {
-	PlanID           string     `json:"planId"`
-	SessionID        string     `json:"sessionId,omitempty"`
-	Title            string     `json:"title,omitempty"`
-	Goal             string     `json:"goal,omitempty"`
-	ModelName        string     `json:"modelName,omitempty"`
-	ProviderID       string     `json:"providerId,omitempty"`
-	Phase            PlanPhase  `json:"phase"`
-	PlanFile         string     `json:"file,omitempty"`
-	Steps            []PlanStep `json:"steps"`
-	MarkdownFallback string     `json:"markdownFallback,omitempty"`
-	Revision         uint64     `json:"revision,omitempty"`
-	CreatedAt        int64      `json:"createdAt,omitempty"`
-	UpdatedAt        int64      `json:"updatedAt,omitempty"`
+	PlanID     string     `json:"planId"`
+	SessionID  string     `json:"sessionId,omitempty"`
+	Title      string     `json:"title,omitempty"`
+	Goal       string     `json:"goal,omitempty"`
+	ModelName  string     `json:"modelName,omitempty"`
+	ProviderID string     `json:"providerId,omitempty"`
+	Phase      PlanPhase  `json:"phase"`
+	PlanFile   string     `json:"file,omitempty"`
+	Steps      []PlanStep `json:"steps"`
+	Revision   uint64     `json:"revision,omitempty"`
+	CreatedAt  int64      `json:"createdAt,omitempty"`
+	UpdatedAt  int64      `json:"updatedAt,omitempty"`
 }
 
 // PlanDraft 为 UnifiedPlan 的语义别名，供草案阶段调用方直接使用。
@@ -248,7 +247,7 @@ func (p *UnifiedPlan) Clone() *UnifiedPlan {
 	return &cp
 }
 
-// DisplayGoal 返回用于卡片副标题的目标文案（优先 Goal，次选 Title，再回退 Markdown 首个标题）。
+// DisplayGoal 返回用于卡片副标题的目标文案（优先 Goal，次选 Title）。
 func (p *UnifiedPlan) DisplayGoal() string {
 	if p == nil {
 		return ""
@@ -256,10 +255,7 @@ func (p *UnifiedPlan) DisplayGoal() string {
 	if g := strings.TrimSpace(p.Goal); g != "" {
 		return g
 	}
-	if t := strings.TrimSpace(p.Title); t != "" {
-		return t
-	}
-	return firstMarkdownHeading(p.MarkdownFallback)
+	return strings.TrimSpace(p.Title)
 }
 
 func firstNonEmptyStr(vals ...string) string {

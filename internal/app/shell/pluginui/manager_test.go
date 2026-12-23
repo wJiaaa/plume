@@ -393,12 +393,12 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 		}
 	}
 
-	mgr.SetModalOccluded(true)
-	mgr.SetModalOccluded(true)
+	mgr.SetOcclusionState(true, false, true)
+	mgr.SetOcclusionState(true, false, true)
 	if !mgr.IsModalOccluded() || invalidates.Load() != 1 {
 		t.Fatalf("expected single invalidate on occlusion, occluded=%v inv=%d", mgr.IsModalOccluded(), invalidates.Load())
 	}
-	mgr.SetModalOccluded(false)
+	mgr.SetOcclusionState(false, false, false)
 	if mgr.IsModalOccluded() || invalidates.Load() != 2 {
 		t.Fatalf("expected restore invalidate, inv=%d", invalidates.Load())
 	}

@@ -45,8 +45,8 @@ const (
 	ChoiceSuperseded
 )
 
-// ParseChoicesBlock 严格校验 ```choices JSON：非空 question、可选 summary、2–6 项（优先 options，兼容旧 choices）、
-// 每项非空 label/send 且 send 互异、至多首个标记 recommended 的项生效（对齐 Electron readChoices）。
+// ParseChoicesBlock 严格校验 ```choices JSON：非空 question、可选 summary、2–6 项标准 options、
+// 每项非空 label/send 且 send 互异、至多首个标记 recommended 的项生效。
 func ParseChoicesBlock(raw string) (ChoicesBlock, bool) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || !strings.HasPrefix(trimmed, "{") {
@@ -56,7 +56,6 @@ func ParseChoicesBlock(raw string) (ChoicesBlock, bool) {
 		Summary  *string      `json:"summary"`
 		Question string       `json:"question"`
 		Options  []ChoiceItem `json:"options"`
-		Choices  []ChoiceItem `json:"choices"`
 	}
 	if err := json.Unmarshal([]byte(trimmed), &wire); err != nil {
 		return ChoicesBlock{}, false
@@ -70,9 +69,6 @@ func ParseChoicesBlock(raw string) (ChoicesBlock, bool) {
 		summary = strings.TrimSpace(*wire.Summary)
 	}
 	src := wire.Options
-	if len(src) == 0 {
-		src = wire.Choices
-	}
 	if len(src) < 2 || len(src) > 6 {
 		return ChoicesBlock{}, false
 	}

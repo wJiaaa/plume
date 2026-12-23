@@ -11,7 +11,6 @@ import (
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
@@ -22,8 +21,8 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 		return statewf.PanelTabRef{}, false
 	}
 	c.flushClosingGhost()
-	kindStr := c.normalizePanelKind(string(req.Kind))
-	if kindStr == "" || isDeprecatedLegacyPanelKind(kindStr) {
+	kindStr := strings.TrimSpace(string(req.Kind))
+	if kindStr == "" {
 		return statewf.PanelTabRef{}, false
 	}
 	kind := state.PanelTabKind(kindStr)
@@ -32,7 +31,7 @@ func (c *Controller) Open(req OpenRequest) (statewf.PanelTabRef, bool) {
 	sid := scope.SessionID
 	layout := c.ensureHydratedLayout(scope)
 
-	explicitKey := c.normalizePanelKind(req.Key)
+	explicitKey := strings.TrimSpace(req.Key)
 	multiple, spec, specOK := c.resolveKindMultiplicity(kind, req.Multiple)
 	prevActive, hadPrev := c.activeTabInLayout(layout)
 
@@ -588,19 +587,6 @@ func (c *Controller) updateTabShellMeta(tabID int, title string, icon *ui.SVG) {
 	if icon != nil {
 		meta.Icon = icon
 	}
-}
-
-func (c *Controller) normalizePanelKind(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	if norm, ok := stateprefs.NormalizeLegacyPanelKind(trimmed); ok {
-		if c.hasPluginPanelKind(norm) || !c.hasPluginPanelKind(trimmed) {
-			return norm
-		}
-	}
-	return trimmed
 }
 
 func (c *Controller) resolveKindMultiplicity(kind state.PanelTabKind, reqMultiple bool) (bool, statepluginsSpec, bool) {

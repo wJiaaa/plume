@@ -27,28 +27,9 @@ import (
 	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
-func TestSideChatDefaultModelReadsOnlyCurrentKVNeverLegacyPrefs(t *testing.T) {
+func TestSideChatDefaultModelReadsAndWritesCurrentKV(t *testing.T) {
 	store := newCollabTestStore(t)
 	a, rt, _ := newCollabTestState(t, store)
-
-	// 构造包含旧版 Prefs 插件设置的偏好对象（模拟历史数据仍在 Prefs 中未消费或未清除）。
-	p := prefs.DefaultPreferences()
-	rawLegacy := []byte(`{
-		"plugins": {
-			"plume.side-chat": {
-				"enabled": true,
-				"settings": {"defaultModelId": "legacy/old-model"}
-			}
-		}
-	}`)
-	if upgraded, err := prefs.UpgradeRawPreferences(rawLegacy, &p); err != nil || !upgraded {
-		t.Fatalf("UpgradeRawPreferences: upgraded=%v err=%v", upgraded, err)
-	}
-	var checkLegacy collabsidechat.Settings
-	if err := json.Unmarshal(p.LegacyPluginSettings()[collabsidechat.PluginID], &checkLegacy); err != nil || checkLegacy.DefaultModelID != "legacy/old-model" {
-		t.Fatalf("前置条件失败：旧偏好未携带 legacy/old-model: cfg=%+v err=%v", checkLegacy, err)
-	}
-	a.Prefs = p
 
 	pluginRT := pluginruntime.NewWithOptions(a.DataDir, rt.Dispatch, func(string) bool { return true })
 	t.Cleanup(func() {
@@ -59,7 +40,7 @@ func TestSideChatDefaultModelReadsOnlyCurrentKVNeverLegacyPrefs(t *testing.T) {
 	sideM, sideRun := collabsidechat.ContractSpec(pluginapi.Identity{
 		ID:      collabsidechat.PluginID,
 		Version: collabsidechat.DefaultVersion,
-	}, nil)
+	})
 	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
 		Manifest:  sideM,
 		RunStream: sideRun,

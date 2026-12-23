@@ -22,7 +22,6 @@ func TestSpawnSessionAndHandOffModelOverrideFlow(t *testing.T) {
 
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		withOfferPendingHook(func(o PendingOffer) {
 			offerReady <- o
 		}),

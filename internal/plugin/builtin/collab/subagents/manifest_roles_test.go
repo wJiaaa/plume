@@ -56,7 +56,7 @@ func TestManifestAndExternalPortability(t *testing.T) {
 	_, portable := NewServer(pluginapi.Identity{
 		ID:      "com.example.subagents",
 		Version: "2.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 	})
 	portable.Artifacts = map[string]pluginapi.Artifact{
 		"darwin-arm64": {

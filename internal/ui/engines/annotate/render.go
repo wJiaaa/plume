@@ -98,11 +98,7 @@ func renderItem(dst *image.NRGBA, it Item) {
 	case ToolText:
 		drawTextBox(dst, it)
 	case ToolMosaic:
-		if len(it.Points) > 0 {
-			applyMosaicBrush(dst, it.Points, max(2, it.MosaicBlock), max(4.0, it.MosaicBrush))
-		} else {
-			applyMosaicRect(dst, it.Bounds(), max(2, it.MosaicBlock))
-		}
+		applyMosaicBrush(dst, it.Points, max(2, it.MosaicBlock), max(4.0, it.MosaicBrush))
 	}
 }
 
@@ -349,22 +345,5 @@ func applyMosaicBrush(dst *image.NRGBA, pts []Point, block int, brush float64) {
 		y0 := b.Min.Y + cell.gy*block
 		col := averageBlockColor(dst, x0, y0, x0+block, y0+block)
 		fillBlockColor(dst, x0, y0, x0+block, y0+block, col)
-	}
-}
-
-func applyMosaicRect(dst *image.NRGBA, r RectF, block int) {
-	b := dst.Bounds()
-	x0 := max(b.Min.X, int(math.Floor(r.X)))
-	y0 := max(b.Min.Y, int(math.Floor(r.Y)))
-	x1 := min(b.Max.X, int(math.Ceil(r.X+r.W)))
-	y1 := min(b.Max.Y, int(math.Ceil(r.Y+r.H)))
-	if x1 <= x0 || y1 <= y0 {
-		return
-	}
-	for by := y0; by < y1; by += block {
-		for bx := x0; bx < x1; bx += block {
-			col := averageBlockColor(dst, bx, by, min(x1, bx+block), min(y1, by+block))
-			fillBlockColor(dst, bx, by, min(x1, bx+block), min(y1, by+block), col)
-		}
 	}
 }

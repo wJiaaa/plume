@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -74,11 +75,6 @@ func (p Preferences) CodeLetterSpacingValue() float32 {
 	return float32(math.Round(v*100) / 100)
 }
 
-// InlineCodeBorderEnabled 返回行内代码是否显示描边（缺省关闭）。
-func (p Preferences) InlineCodeBorderEnabled() bool {
-	return p.InlineCodeBorder != nil && *p.InlineCodeBorder
-}
-
 func (p Preferences) DiffMarkersMode() string {
 	if p.DiffMarkers == "symbols" {
 		return "symbols"
@@ -107,13 +103,19 @@ func (p Preferences) CodeDarkThemeID() string {
 	return codetheme.DefaultDarkID
 }
 
-func (p Preferences) ResolvedInlineCodeMode() string {
-	switch p.InlineCodeMode {
-	case codetheme.InlineModeSyntax, codetheme.InlineModeCustom:
-		return p.InlineCodeMode
-	default:
-		return codetheme.InlineModeApp
+func (p Preferences) resolvedMarkdownInlineParams() (mode string, border bool) {
+	ms := p.ResolvedMarkdownStyle()
+	params := markdownstyle.Preset(ms.Preset)
+	if ms.Custom != nil && (ms.Source == MarkdownCustom || (ms.Source != MarkdownBuiltin && ms.LocalSource == MarkdownCustom)) {
+		params = ms.Custom.Normalized()
 	}
+	switch string(params.InlineColorMode) {
+	case codetheme.InlineModeSyntax, codetheme.InlineModeCustom:
+		mode = string(params.InlineColorMode)
+	default:
+		mode = codetheme.InlineModeApp
+	}
+	return mode, params.InlineStyle == markdownstyle.InlineOutline
 }
 
 func (p Preferences) ResolvedInlineCodeLightBg() string {
@@ -157,8 +159,9 @@ type CodeStyle struct {
 }
 
 func (p Preferences) InlineCodeSpec() codetheme.InlineSpec {
+	mode, _ := p.resolvedMarkdownInlineParams()
 	return codetheme.InlineSpec{
-		Mode:    p.ResolvedInlineCodeMode(),
+		Mode:    mode,
 		LightBg: p.ResolvedInlineCodeLightBg(),
 		LightFg: p.ResolvedInlineCodeLightFg(),
 		DarkBg:  p.ResolvedInlineCodeDarkBg(),
@@ -166,8 +169,9 @@ func (p Preferences) InlineCodeSpec() codetheme.InlineSpec {
 	}
 }
 
-// CodeStyle 派生完整代码外观配置（含 CodeLetterSpacing 与 InlineCodeBorder），供渲染侧统一消费。
+// CodeStyle 派生完整代码外观配置（含 CodeLetterSpacing 与由 MarkdownStyle 派生的 InlineCode / InlineCodeBorder），供渲染侧统一消费。
 func (p Preferences) CodeStyle() CodeStyle {
+	_, border := p.resolvedMarkdownInlineParams()
 	return CodeStyle{
 		Font:             WithHanFallback(p.CodeFontRaw()),
 		FontSize:         p.CodeFontSizeValue(),
@@ -176,7 +180,7 @@ func (p Preferences) CodeStyle() CodeStyle {
 		LightThemeID:     p.CodeLightThemeID(),
 		DarkThemeID:      p.CodeDarkThemeID(),
 		InlineCode:       p.InlineCodeSpec(),
-		InlineCodeBorder: p.InlineCodeBorderEnabled(),
+		InlineCodeBorder: border,
 	}
 }
 
@@ -385,11 +389,12 @@ func (p Preferences) AppearanceModeSnap() AppearanceModeSnap {
 
 // CodeAppearanceSnap 返回代码外观与行内代码配置快照。
 func (p Preferences) CodeAppearanceSnap(customOpen bool) CodeAppearanceSnap {
+	inlineMode, inlineBorder := p.resolvedMarkdownInlineParams()
 	return CodeAppearanceSnap{
 		LightTheme:     p.CodeLightThemeID(),
 		DarkTheme:      p.CodeDarkThemeID(),
-		InlineMode:     p.ResolvedInlineCodeMode(),
-		InlineBorder:   p.InlineCodeBorderEnabled(),
+		InlineMode:     inlineMode,
+		InlineBorder:   inlineBorder,
 		InlineLightBg:  p.ResolvedInlineCodeLightBg(),
 		InlineLightFg:  p.ResolvedInlineCodeLightFg(),
 		InlineDarkBg:   p.ResolvedInlineCodeDarkBg(),

@@ -331,7 +331,6 @@ func TestComposerOfferEventRPCAndProposalDismissClear(t *testing.T) {
 	offerReady := make(chan PendingOffer, 2)
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		withOfferPendingHook(func(o PendingOffer) {
 			offerReady <- o
 		}),

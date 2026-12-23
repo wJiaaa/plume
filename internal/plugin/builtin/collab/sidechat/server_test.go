@@ -1,5 +1,5 @@
 // server_test.go 使用 plugintest 端到端验证 plume.side-chat 的清单契约（MultiInstance: true）、
-// 旧设置一次性迁入 KV、划选提问、排队条转侧聊、/side 命令、顶层多实例 1:1 面板绑定、
+// KV 设置持久化、划选提问、排队条转侧聊、/side 命令、顶层多实例 1:1 面板绑定、
 // child_session.state RPC、定向 panel.beforeClose 及 HostActionSetTitle/HostActionSetUnread 同步。
 package sidechat
 
@@ -20,9 +20,10 @@ import (
 func TestManifestAndContractSpecValidation(t *testing.T) {
 	t.Parallel()
 
+	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	_, builtinManifest := NewServer(pluginapi.Identity{})
-	if builtinManifest.ID != PluginID || builtinManifest.Version != DefaultVersion {
-		t.Fatalf("unexpected builtin identity: %s@%s", builtinManifest.ID, builtinManifest.Version)
+	if builtinManifest.ID != PluginID || builtinManifest.Version != DefaultVersion || builtinManifest.API != wantAPI {
+		t.Fatalf("unexpected builtin identity: %s@%s api=%+v", builtinManifest.ID, builtinManifest.Version, builtinManifest.API)
 	}
 
 	var foundPanel, foundCard, foundQuote, foundQueue, foundStart, foundSettings bool
@@ -54,7 +55,7 @@ func TestManifestAndContractSpecValidation(t *testing.T) {
 	}
 
 	// 外置发行清单若含空入口的可挂载视图槽位必须被 ParseManifest 拒绝；补齐隔离 HTML 入口与 uiAssets 后通过校验。
-	extID := pluginapi.Identity{ID: "com.acme.sidechat", Version: "1.2.3", API: pluginapi.V2_2Range}
+	extID := pluginapi.Identity{ID: "com.acme.sidechat", Version: "1.2.3", API: wantAPI}
 	extManifest, runStream := ContractSpec(extID)
 	if runStream == nil {
 		t.Fatal("ContractSpec returned nil runStream")
@@ -106,15 +107,17 @@ func TestManifestAndContractSpecValidation(t *testing.T) {
 	<-done
 }
 
-func TestSettingsOneTimeSeedMigrationAndRPCs(t *testing.T) {
+func TestSettingsKVPersistenceAndRPCs(t *testing.T) {
 	t.Parallel()
 
 	env := newSideChatTestEnv()
 
-	// 1. 首次启动且 KV 为空：旧 Settings 种子一次性迁入插件 KV，且不发布旧声明式设置文档。
-	seed := &Settings{DefaultModelID: "claude-sonnet-4", ConfirmCloseTab: boolPtr(false)}
-	srv, _ := NewServer(pluginapi.Identity{}, seed)
-	h := plugintest.New(t, srv, env.harnessOpts()...)
+	// 1. 启动时直接从插件 KV 读取已持久化的 Settings，且不发布旧声明式设置文档。
+	initial := Settings{DefaultModelID: "claude-sonnet-4", ConfirmCloseTab: boolPtr(false)}
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv, env.harnessOpts(plugintest.WithStore(map[string]any{
+		kvKeySettings: initial,
+	}))...)
 
 	// 挂载原生设置视图，校验下发 settings.updated 事件（带 MountSeq，不含旧 Document）。
 	const setSurf = "ext:plume.side-chat:settings"
@@ -133,7 +136,7 @@ func TestSettingsOneTimeSeedMigrationAndRPCs(t *testing.T) {
 		t.Fatalf("settings mount must emit settings.updated with MountSeq=2 and no Document, got %+v", initSetPub)
 	}
 
-	// 通过 sidechat.get_settings RPC 核验读写结果。
+	// 通过 sidechat.get_settings RPC 核验读取结果。
 	getResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
 		SurfaceID: setSurf,
 		Method:    rpcMethodGetSettings,
@@ -149,19 +152,10 @@ func TestSettingsOneTimeSeedMigrationAndRPCs(t *testing.T) {
 		t.Fatalf("decode get_settings failed: %v", err)
 	}
 	if got.DefaultModelID != "claude-sonnet-4" || got.ConfirmCloseTab {
-		t.Fatalf("expected migrated seed settings, got %+v", got)
+		t.Fatalf("expected KV settings, got %+v", got)
 	}
 
-	rawKV, ok := h.StoreValue(kvKeySettings)
-	if !ok {
-		t.Fatal("expected first startup to persist migrated seed into KV store")
-	}
-	var persisted Settings
-	if err := json.Unmarshal(rawKV, &persisted); err != nil || persisted.DefaultModelID != "claude-sonnet-4" || persisted.ConfirmCloseEnabled() {
-		t.Fatalf("unexpected persisted KV settings: %s", string(rawKV))
-	}
-
-	// 2. 通过 sidechat.set_default_model 与 sidechat.set_settings 更新设置、落盘 KV 并推送 settings.updated。
+	// 2. 通过 sidechat.set_default_model 更新设置、落盘 KV 并推送 settings.updated。
 	setArgs, _ := json.Marshal(map[string]any{"defaultModelId": "gpt-5"})
 	if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
 		SurfaceID: setSurf,
@@ -185,8 +179,8 @@ func TestSettingsOneTimeSeedMigrationAndRPCs(t *testing.T) {
 		t.Fatalf("expected updated defaultModelId=gpt-5 in KV, got %s", string(rawKV2))
 	}
 
-	// 3. 第二次启动（KV 已有值 + 传入不同旧 seed）：严禁覆盖已有 KV 设置。
-	srv2, _ := NewServer(pluginapi.Identity{}, &Settings{DefaultModelID: "legacy-old-model", ConfirmCloseTab: boolPtr(true)})
+	// 3. 第二次启动从 KV 完整恢复最新设置。
+	srv2, _ := NewServer(pluginapi.Identity{})
 	h2 := plugintest.New(t, srv2, env.harnessOpts(plugintest.WithStore(map[string]any{
 		kvKeySettings: updated,
 	}))...)
@@ -203,7 +197,7 @@ func TestSettingsOneTimeSeedMigrationAndRPCs(t *testing.T) {
 	}
 	_ = json.Unmarshal(getResp2.Result, &got2)
 	if got2.DefaultModelID != "gpt-5" || got2.ConfirmCloseTab {
-		t.Fatalf("existing KV settings must not be overwritten by legacy seed; got %+v", got2)
+		t.Fatalf("expected persisted KV settings on restart; got %+v", got2)
 	}
 }
 
@@ -219,8 +213,13 @@ func TestQuoteActionCreatesSideChatAndPublishesSingleSessionState(t *testing.T) 
 		Model:     "main-model",
 	}
 
-	srv, _ := NewServer(pluginapi.Identity{}, &Settings{DefaultModelID: "side-fast-model"})
-	h := plugintest.New(t, srv, env.harnessOpts(plugintest.WithSessionID("parent-1"))...)
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv, env.harnessOpts(
+		plugintest.WithSessionID("parent-1"),
+		plugintest.WithStore(map[string]any{
+			kvKeySettings: Settings{DefaultModelID: "side-fast-model"},
+		}),
+	)...)
 
 	// 挂载顶层单实例面板 ext:plume.side-chat:side-chat:1。
 	const surf1 = "ext:plume.side-chat:side-chat:1"

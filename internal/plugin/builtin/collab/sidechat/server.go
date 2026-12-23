@@ -1,5 +1,5 @@
 // server.go 实现 plume.side-chat 纯 v2 契约插件服务端装配（NewServer / ContractSpec）、
-// 启动期旧设置一次性迁入 KV、状态恢复、MultiInstance 单标签面板挂载/卸载与 /side 斜杠命令入口。
+// 启动期 KV 状态恢复、MultiInstance 单标签面板挂载/卸载与 /side 斜杠命令入口。
 package sidechat
 
 import (
@@ -52,7 +52,6 @@ type mountedSettingsSurface struct {
 
 type sideChatService struct {
 	identity pluginapi.Identity
-	seed     *Settings
 
 	readyOnce sync.Once
 	readyCh   chan struct{}
@@ -85,23 +84,13 @@ type sideChatService struct {
 }
 
 // NewServer 构造发行身份参数化的 plume.side-chat 纯契约插件服务端与对应 v2 清单。
-// 可选传入旧版 Settings 种子：首次启动且插件 KV 尚无 settings 键时一次性迁入 KV，不覆盖已有 KV 值。
-func NewServer(id pluginapi.Identity, seed ...*Settings) (*pluginsdk.Server, pluginapi.Manifest) {
+func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
 	srv := pluginsdk.New(normID)
 
-	var clonedSeed *Settings
-	for _, s := range seed {
-		if s != nil {
-			clonedSeed = s.Clone()
-			break
-		}
-	}
-
 	svc := &sideChatService{
 		identity:          normID,
-		seed:              clonedSeed,
 		readyCh:           make(chan struct{}),
 		locale:            srv.Locale(),
 		bindings:          newBindingStore(),
@@ -150,23 +139,11 @@ func NewServer(id pluginapi.Identity, seed ...*Settings) (*pluginsdk.Server, plu
 
 // ContractSpec 返回便于应用壳层零 pluginsdk 导入装配的内置契约插件清单与双向流运行器。
 // 每次调用运行器都会构造独立 Server 实例，确保热停用后重启用时 revision 与缓存干净收敛。
-func ContractSpec(id pluginapi.Identity, seed ...*Settings) (pluginapi.Manifest, func(context.Context, io.Reader, io.Writer) error) {
+func ContractSpec(id pluginapi.Identity) (pluginapi.Manifest, func(context.Context, io.Reader, io.Writer) error) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
-	var clonedSeed *Settings
-	for _, s := range seed {
-		if s != nil {
-			clonedSeed = s.Clone()
-			break
-		}
-	}
 	return manifest, func(ctx context.Context, in io.Reader, out io.Writer) error {
-		var srv *pluginsdk.Server
-		if clonedSeed != nil {
-			srv, _ = NewServer(normID, clonedSeed.Clone())
-		} else {
-			srv, _ = NewServer(normID)
-		}
+		srv, _ := NewServer(normID)
 		return srv.RunStream(ctx, in, out)
 	}
 }
@@ -189,7 +166,7 @@ func (s *sideChatService) handleStarted(ctx context.Context, host *pluginsdk.Hos
 		qCtx, cancel := detachedGlobalContext(ctx, hostQueryTimeout)
 		defer cancel()
 
-		s.loadOrMigrateSettings(qCtx, host)
+		s.loadPersistedSettings(qCtx, host)
 		s.restorePersistedState(qCtx, host)
 	})
 }

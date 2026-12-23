@@ -396,11 +396,11 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		cwd := t.TempDir()
 
-		_, view, absPath, _ := seedSessionWithFileChange(t, h, cwd, "main.go", "package main\n// v1\n", "package main\n// v2\n")
+		sid, view, absPath, _ := seedSessionWithFileChange(t, h, cwd, "main.go", "package main\n// v1\n", "package main\n// v2\n")
 		if err := os.WriteFile(absPath, []byte("package main\n// edited externally\n"), 0o644); err != nil {
 			t.Fatalf("external edit: %v", err)
 		}
-		turnhost.RequestRevertWithFiles(&h.app.App, view.Messages[0], true, nil)
+		turnhost.RequestRevertWithFilesFor(&h.app.App, sid, view.Messages[0], true, nil)
 		h.applyUntil("外部修改预演完成", func() bool {
 			return h.app.AgentRuntime.Workflow.RevertModal != nil && !h.app.AgentRuntime.Workflow.RevertModal.Checking
 		})
@@ -426,7 +426,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 		cwd := t.TempDir()
 
 		sid, view, absPath, userSeq := seedSessionWithFileChange(t, h, cwd, "main.go", "package main\n// v1\n", "package main\n// v2\n")
-		turnhost.RequestRevertWithFiles(&h.app.App, view.Messages[0], true, nil)
+		turnhost.RequestRevertWithFilesFor(&h.app.App, sid, view.Messages[0], true, nil)
 		h.applyUntil("全安全预演完成", func() bool {
 			return h.app.AgentRuntime.Workflow.RevertModal != nil && !h.app.AgentRuntime.Workflow.RevertModal.Checking
 		})

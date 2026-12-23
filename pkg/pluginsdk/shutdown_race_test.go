@@ -21,7 +21,7 @@ func buildHelloFrame(id, version string) []byte {
 		PluginID:       id,
 		PluginVersion:  version,
 		ManifestSHA256: testManifestSHA,
-		API:            pluginapi.V2_2Range,
+		API:            pluginapi.HostAPIRange,
 		Nonce:          testNonce,
 		Concurrency:    4,
 	})

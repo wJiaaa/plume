@@ -119,22 +119,6 @@ func hasActiveBackgroundWorkForUndo(a *state.App, sessionID, targetCWD string) b
 	return false
 }
 
-// RequestRevertWithFiles 处理用户消息撤回（兼容旧签名，自动按消息归属定位目标会话）。
-func RequestRevertWithFiles(
-	a *state.App,
-	msg *state.ChatMessage,
-	isLastUser bool,
-	fallback func(msg *state.ChatMessage, isLastUser bool),
-) {
-	var wrapped func(string, *state.ChatMessage, bool)
-	if fallback != nil {
-		wrapped = func(_ string, m *state.ChatMessage, last bool) {
-			fallback(m, last)
-		}
-	}
-	RequestRevertWithFilesFor(a, "", msg, isLastUser, wrapped)
-}
-
 // RequestRevertWithFilesFor 按目标 sessionID 处理用户消息撤回：若截断区间包含文件变更则异步预演并弹出双按钮确认框，否则回落到原有快捷撤回。
 func RequestRevertWithFilesFor(
 	a *state.App,

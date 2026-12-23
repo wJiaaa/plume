@@ -2,7 +2,6 @@ package background
 
 import (
 	"bytes"
-	"encoding/base64"
 	"errors"
 	"image"
 	"image/color"
@@ -109,10 +108,10 @@ func TestSaveGlobalImageLimitsAndPruneOrphans(t *testing.T) {
 
 func TestSkinBackgroundValidationAndPriority(t *testing.T) {
 	pngBytes := makeTinyPNG(t)
-	validURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+	validRef := "chat-1700000000-1.png"
 
 	// 合法皮肤背景槽应归一化默认强度 0.24 与默认 cover/none
-	bg, err := ValidateSkinBackground(&SkinBackground{DataURL: validURL})
+	bg, err := ValidateSkinBackground(&SkinBackground{ImageRef: validRef})
 	if err != nil {
 		t.Fatalf("validate skin bg failed: %v", err)
 	}
@@ -120,16 +119,16 @@ func TestSkinBackgroundValidationAndPriority(t *testing.T) {
 		t.Fatalf("unexpected defaults: %+v", bg)
 	}
 
-	// 超出 5 MiB DataURL 必须拒绝
-	tooBig := make([]byte, MaxSkinImageBytes+16)
-	copy(tooBig, pngBytes)
-	bigURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(tooBig)
-	if _, err := ValidateSkinBackground(&SkinBackground{DataURL: bigURL}); !errors.Is(err, ErrFileTooLarge) {
-		t.Fatalf("expected ErrFileTooLarge for >5MiB skin dataUrl, got %v", err)
+	// 空 ImageRef 与非法文件名必须拒绝
+	if _, err := ValidateSkinBackground(&SkinBackground{}); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for empty imageRef, got %v", err)
+	}
+	if _, err := ValidateSkinBackground(&SkinBackground{ImageRef: "../evil.png"}); !errors.Is(err, ErrInvalidFileName) {
+		t.Fatalf("expected ErrInvalidFileName for unsafe imageRef, got %v", err)
 	}
 
 	// 非法强度越界必须拒绝
-	if _, err := ValidateSkinBackground(&SkinBackground{DataURL: validURL, Strength: 0.9}); !errors.Is(err, ErrInvalidConfig) {
+	if _, err := ValidateSkinBackground(&SkinBackground{ImageRef: validRef, Strength: 0.9}); !errors.Is(err, ErrInvalidConfig) {
 		t.Fatalf("expected ErrInvalidConfig for strength 0.9, got %v", err)
 	}
 
@@ -138,6 +137,10 @@ func TestSkinBackgroundValidationAndPriority(t *testing.T) {
 	globalName, err := SaveGlobalImage(dir, pngBytes)
 	if err != nil {
 		t.Fatalf("save global: %v", err)
+	}
+	skinName, err := SaveGlobalImage(dir, pngBytes)
+	if err != nil {
+		t.Fatalf("save skin backdrop: %v", err)
 	}
 	globalCfg := &GlobalConfig{
 		File:      globalName,
@@ -149,7 +152,7 @@ func TestSkinBackgroundValidationAndPriority(t *testing.T) {
 	}
 	off := false
 	skinSlot := &SkinBackground{
-		DataURL:   validURL,
+		ImageRef:  skinName,
 		Fit:       FitCover,
 		Strength:  0.16,
 		Effect:    EffectHaze,
@@ -173,8 +176,8 @@ func TestSkinBackgroundValidationAndPriority(t *testing.T) {
 	}
 }
 
-func TestSkinCacheKeyChangesWithDataURLAndSafeReadGuards(t *testing.T) {
-	// L3-11: 同 ID 皮肤更换 DataURL 必须产生不同 CacheKey
+func TestSkinCacheKeyChangesWithImageRefAndSafeReadGuards(t *testing.T) {
+	// L3-11: 同 ID 皮肤更换 ImageRef 必须产生不同 CacheKey
 	png1 := makeTinyPNG(t)
 	img2 := image.NewNRGBA(image.Rect(0, 0, 4, 4))
 	img2.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 10, B: 10, A: 255})
@@ -182,13 +185,19 @@ func TestSkinCacheKeyChangesWithDataURLAndSafeReadGuards(t *testing.T) {
 	if err := png.Encode(&buf2, img2); err != nil {
 		t.Fatalf("encode png2: %v", err)
 	}
-	url1 := "data:image/png;base64," + base64.StdEncoding.EncodeToString(png1)
-	url2 := "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf2.Bytes())
 	dir := t.TempDir()
-	eff1, ok1 := ResolveEffective(dir, "same-skin", &SkinBackground{DataURL: url1}, nil, ScopeNewChat)
-	eff2, ok2 := ResolveEffective(dir, "same-skin", &SkinBackground{DataURL: url2}, nil, ScopeNewChat)
+	ref1, err := SaveGlobalImage(dir, png1)
+	if err != nil {
+		t.Fatalf("save ref1: %v", err)
+	}
+	ref2, err := SaveGlobalImage(dir, buf2.Bytes())
+	if err != nil {
+		t.Fatalf("save ref2: %v", err)
+	}
+	eff1, ok1 := ResolveEffective(dir, "same-skin", &SkinBackground{ImageRef: ref1}, nil, ScopeNewChat)
+	eff2, ok2 := ResolveEffective(dir, "same-skin", &SkinBackground{ImageRef: ref2}, nil, ScopeNewChat)
 	if !ok1 || !ok2 || eff1.CacheKey == eff2.CacheKey {
-		t.Fatalf("same skin ID with changed DataURL must produce distinct CacheKey: %q vs %q", eff1.CacheKey, eff2.CacheKey)
+		t.Fatalf("same skin ID with changed ImageRef must produce distinct CacheKey: %q vs %q", eff1.CacheKey, eff2.CacheKey)
 	}
 
 	// L3-11: ReadGlobalImageFile 校验根目录边界、禁软链并限制文件体积

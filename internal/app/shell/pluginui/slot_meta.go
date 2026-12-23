@@ -94,9 +94,6 @@ func (n *uiNotifier) Clear() {
 	}
 }
 
-// SetModalOccluded 协同主窗模态弹窗状态（向后兼容单参入口）：打开时同时遮挡全部槽位，关闭后恢复。
-func (m *Manager) SetModalOccluded(occluded bool) { m.SetOcclusionState(occluded, false, occluded) }
-
 // SetOcclusionState 分层同步主窗与设置弹窗的遮挡态：
 // SlotSettings 位于设置弹窗内部，仅受上方二级弹窗（secondaryAboveSettings）遮挡，不受 settingsModalOpen 自身遮挡。
 func (m *Manager) SetOcclusionState(mainModalOpen, settingsModalOpen, secondaryAboveSettings bool) {

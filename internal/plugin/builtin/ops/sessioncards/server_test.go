@@ -1,5 +1,5 @@
 // server_test.go 通过 plugintest 真双工管道端到端验证 plume.session-status-cards 纯契约插件的
-// 清单声明、KV 偏好与一次性旧偏好迁移、原生设置表单交互、多语切换以及跨会话 session_mark 发布与清理。
+// 清单声明、KV 偏好持久化、原生设置表单交互、多语切换以及跨会话 session_mark 发布与清理。
 package sessioncards
 
 import (
@@ -53,11 +53,12 @@ func mustMarshalPayload(t *testing.T, v any) json.RawMessage {
 }
 
 func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
-	srv, m := NewServer(pluginapi.Identity{}, nil)
-	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" {
+	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	srv, m := NewServer(pluginapi.Identity{})
+	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {
 		t.Fatalf("unexpected default server identity: %+v", srv.Identity())
 	}
-	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Version != "1.0.0" {
+	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Version != "1.0.0" || m.API != wantAPI {
 		t.Fatalf("unexpected default manifest header: %+v", m)
 	}
 	if m.Runtime != pluginapi.RuntimeNativeBin || m.Activation.Mode != pluginapi.ActivationOnStartup || m.Observe != pluginapi.StewardObserveAll {
@@ -93,7 +94,7 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	}
 
 	// 使用外部非保留发行 ID + 占位产物必须完整通过 pluginapi.Manifest.Validate。
-	_, extM := NewServer(pluginapi.Identity{ID: "market.session-status-cards", Version: "1.2.3"}, nil)
+	_, extM := NewServer(pluginapi.Identity{ID: "market.session-status-cards", Version: "1.2.3"})
 	extM.Artifacts = map[string]pluginapi.Artifact{
 		"linux-amd64": {
 			Path:   "bin/linux-amd64/plugin",
@@ -107,7 +108,7 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 }
 
 func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
-	srv, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, nil)
+	srv, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"})
 	h := plugintest.New(t, srv, plugintest.WithCapabilities(
 		pluginapi.CapStoreRead,
 		pluginapi.CapStoreWrite,
@@ -327,36 +328,29 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 	})
 }
 
-func TestServerKVMigrationSettingsActionsAndLocaleSwitch(t *testing.T) {
-	// 1. KV 为空且 legacySeed 非空：一次性迁移写入 KV 并生效。
-	seed := &Settings{ShowTimer: BoolPtr(false), ClearDoneOnView: BoolPtr(false)}
-	srv1, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, seed)
-	h1 := plugintest.New(t, srv1, plugintest.WithCapabilities(
-		pluginapi.CapStoreRead,
-		pluginapi.CapStoreWrite,
-		pluginapi.CapUIPublish,
-		pluginapi.CapSessionObserveAll,
-	))
+func TestServerKVSettingsActionsAndLocaleSwitch(t *testing.T) {
+	// 1. 启动时直接读取插件 KV 中的已持久化配置并生效。
+	srv1, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"})
+	h1 := plugintest.New(t, srv1,
+		plugintest.WithCapabilities(
+			pluginapi.CapStoreRead,
+			pluginapi.CapStoreWrite,
+			pluginapi.CapUIPublish,
+			pluginapi.CapSessionObserveAll,
+		),
+		plugintest.WithStore(map[string]any{
+			settingsKVKey: Settings{ShowTimer: BoolPtr(false), ClearDoneOnView: BoolPtr(false)},
+		}),
+	)
 
-	_, setDoc1 := waitForPublishedUI(t, h1, "seeded native_settings", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
+	_, setDoc1 := waitForPublishedUI(t, h1, "loaded native_settings", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
 		return doc.Slot == uischema.SlotNativeSettings && doc.ID == settingsDocID
 	})
 	if v0, _ := setDoc1.Nodes[0].BoolValue(); v0 {
-		t.Fatalf("expected seeded show_timer=false, got true")
+		t.Fatalf("expected loaded show_timer=false, got true")
 	}
 	if v1, _ := setDoc1.Nodes[1].BoolValue(); v1 {
-		t.Fatalf("expected seeded clear_done_on_view=false, got true")
-	}
-	rawKV, ok := h1.StoreValue(settingsKVKey)
-	if !ok {
-		t.Fatal("expected legacySeed migrated into plugin KV")
-	}
-	var migrated Settings
-	if err := json.Unmarshal(rawKV, &migrated); err != nil {
-		t.Fatalf("unmarshal migrated KV failed: %v", err)
-	}
-	if migrated.EffectiveShowTimer() || migrated.EffectiveClearDoneOnView() {
-		t.Fatalf("unexpected migrated KV settings: %+v", migrated)
+		t.Fatalf("expected loaded clear_done_on_view=false, got true")
 	}
 
 	// 在 ShowTimer=false 与 ClearDoneOnView=false 下验证待审批无胶囊文字、已完成保留纯 check 图标且打开不清除。
@@ -471,19 +465,19 @@ func TestServerKVMigrationSettingsActionsAndLocaleSwitch(t *testing.T) {
 			doc.SessionMark != nil && doc.SessionMark.TrailingTooltip == "Waiting for approval"
 	})
 
-	// 4. KV 已有记录时，legacySeed 绝不覆盖已有偏好。
-	srv2, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, &Settings{ShowTimer: BoolPtr(false), ClearDoneOnView: BoolPtr(false)})
+	// 4. 重启后从 KV 恢复已有偏好并支持 MountUI 重推设置文档。
+	srv2, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"})
 	h2 := plugintest.New(t, srv2,
 		plugintest.WithCapabilities(pluginapi.CapStoreRead, pluginapi.CapStoreWrite, pluginapi.CapUIPublish),
 		plugintest.WithStore(map[string]any{
 			settingsKVKey: Settings{ShowTimer: BoolPtr(true), ClearDoneOnView: BoolPtr(false)},
 		}),
 	)
-	_, setDoc2 := waitForPublishedUI(t, h2, "existing KV wins over legacySeed", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
+	_, setDoc2 := waitForPublishedUI(t, h2, "existing KV loaded on restart", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
 		return doc.Slot == uischema.SlotNativeSettings && doc.ID == settingsDocID
 	})
 	if v0, _ := setDoc2.Nodes[0].BoolValue(); !v0 {
-		t.Fatalf("expected existing KV show_timer=true to win over legacySeed=false")
+		t.Fatalf("expected existing KV show_timer=true to be preserved")
 	}
 	if v1, _ := setDoc2.Nodes[1].BoolValue(); v1 {
 		t.Fatalf("expected existing KV clear_done_on_view=false to be preserved")
@@ -504,7 +498,7 @@ func TestServerKVMigrationSettingsActionsAndLocaleSwitch(t *testing.T) {
 }
 
 func TestContractSpecSupportsRepeatedRestart(t *testing.T) {
-	manifest, runStream := ContractSpec(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, &Settings{ShowTimer: BoolPtr(false)})
+	manifest, runStream := ContractSpec(pluginapi.Identity{ID: PluginID, Version: "1.0.0"})
 	if manifest.ID != PluginID || runStream == nil {
 		t.Fatalf("unexpected ContractSpec result: manifest=%+v", manifest)
 	}

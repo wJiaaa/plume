@@ -163,8 +163,9 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 		t.Fatalf("init 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
 	parsedManifest := mustParseManifestFile(t, filepath.Join(plugDir, "manifest.json"))
+	wantInitAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	if parsedManifest.ManifestVersion != pluginapi.ManifestVersion ||
-		parsedManifest.API != pluginapi.V2_0Range ||
+		parsedManifest.API != wantInitAPI ||
 		parsedManifest.Runtime != pluginapi.RuntimeNativeBin ||
 		parsedManifest.Activation.Mode != pluginapi.ActivationOnDemand {
 		t.Fatalf("Go init manifest 字段不符合预期：%+v", parsedManifest)
@@ -173,7 +174,7 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"pluginsdk.NewV2", "pluginapi.V2_0Range", `srv.Tool("ping"`, "pluginsdk.ToolRun"} {
+	for _, want := range []string{"pluginsdk.NewV2", "pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}", `srv.Tool("ping"`, "pluginsdk.ToolRun"} {
 		if !strings.Contains(string(mainSrc), want) {
 			t.Fatalf("init 生成的 main.go 缺少符号 %q", want)
 		}

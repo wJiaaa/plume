@@ -3,7 +3,6 @@ package appearancehost
 
 import (
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
@@ -229,10 +228,6 @@ func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.Effe
 
 	dataDir := a.DataDir
 	readRaw := func() ([]byte, error) {
-		if strings.TrimSpace(eff.DataURL) != "" {
-			raw, _, err := background.DecodeSkinDataURL(eff.DataURL)
-			return raw, err
-		}
 		return background.ReadGlobalImageFile(dataDir, eff.FilePath)
 	}
 

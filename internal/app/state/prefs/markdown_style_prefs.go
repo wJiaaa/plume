@@ -1,5 +1,5 @@
 // markdown_style_prefs.go 定义阅读排版偏好的持久化模型（MarkdownStylePref）、可比较快照（MarkdownStyleSnapshot）、
-// 四来源优先级解析、外部皮肤插件排版建议映射、旧字段边界兼容与卸载自动回退对账逻辑。
+// 四来源优先级解析、外部皮肤插件排版建议映射与卸载自动回退对账逻辑。
 package prefs
 
 import (
@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/appearance"
-	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/markdownstyle"
 )
 
@@ -265,35 +264,9 @@ func ResolveMarkdownStyleSnapshot(snap MarkdownStyleSnapshot, skinView appearanc
 	}
 }
 
-func (p Preferences) legacySeededMarkdownStyle() (MarkdownStylePref, bool) {
-	hasBorder := p.InlineCodeBorder != nil && *p.InlineCodeBorder
-	mode := p.ResolvedInlineCodeMode()
-	hasMode := mode == codetheme.InlineModeSyntax || mode == codetheme.InlineModeCustom
-	if !hasBorder && !hasMode {
-		return DefaultMarkdownStyle(), false
-	}
-	params := markdownstyle.Preset(markdownstyle.PresetAiry)
-	if hasBorder {
-		params.InlineStyle = markdownstyle.InlineOutline
-	}
-	if hasMode {
-		params.InlineColorMode = markdownstyle.InlineColorMode(mode)
-	}
-	norm := params.Normalized()
-	return MarkdownStylePref{
-		Source:      MarkdownCustom,
-		Preset:      markdownstyle.PresetAiry,
-		Custom:      &norm,
-		LocalSource: MarkdownCustom,
-	}, true
-}
-
-// ResolvedMarkdownStyle 返回归一化后的阅读排版偏好；当新字段缺失时平滑吸收旧版 InlineCodeBorder/InlineCodeMode。
+// ResolvedMarkdownStyle 返回归一化后的阅读排版偏好，未配置时回落默认「通透」方案。
 func (p Preferences) ResolvedMarkdownStyle() MarkdownStylePref {
 	if p.MarkdownStyle == nil {
-		if seeded, ok := p.legacySeededMarkdownStyle(); ok {
-			return seeded
-		}
 		return DefaultMarkdownStyle()
 	}
 	return p.MarkdownStyle.Normalized()
@@ -304,7 +277,7 @@ func (p Preferences) MarkdownStyleSnapshot() MarkdownStyleSnapshot {
 	return p.ResolvedMarkdownStyle().Snapshot()
 }
 
-// SetMarkdownStyle 写入归一化后的阅读排版偏好，并同步维护底层 InlineCodeMode / InlineCodeBorder 兼容字段。
+// SetMarkdownStyle 写入归一化后的阅读排版偏好（默认通透且无自定义/插件覆盖时落为 nil）。
 func (p *Preferences) SetMarkdownStyle(next MarkdownStylePref) {
 	if p == nil {
 		return
@@ -312,39 +285,17 @@ func (p *Preferences) SetMarkdownStyle(next MarkdownStylePref) {
 	n := next.Normalized()
 	if n.Source == MarkdownBuiltin && n.Preset == markdownstyle.PresetAiry && n.Custom == nil && n.Plugin == nil {
 		p.MarkdownStyle = nil
-		p.InlineCodeBorder = nil
-		p.InlineCodeMode = ""
 		return
 	}
 	p.MarkdownStyle = &n
-	// 同步旧字段避免外部读取 InlineCodeMode/InlineCodeBorder 时出现状态漂移。
-	var activeParams markdownstyle.Parameters
-	if n.Source == MarkdownCustom && n.Custom != nil {
-		activeParams = *n.Custom
-	} else {
-		activeParams = markdownstyle.Preset(n.Preset)
-	}
-	if activeParams.InlineStyle == markdownstyle.InlineOutline {
-		on := true
-		p.InlineCodeBorder = &on
-	} else {
-		p.InlineCodeBorder = nil
-	}
-	if activeParams.InlineColorMode == markdownstyle.ColorApp {
-		p.InlineCodeMode = ""
-	} else {
-		p.InlineCodeMode = string(activeParams.InlineColorMode)
-	}
 }
 
-// ResetMarkdownStyle 恢复阅读排版至默认「通透」，清除自定义覆盖、插件关联与旧行内代码风格覆写。
+// ResetMarkdownStyle 恢复阅读排版至默认「通透」，清除自定义覆盖、插件关联与自定义行内代码色值覆写。
 func (p *Preferences) ResetMarkdownStyle() {
 	if p == nil {
 		return
 	}
 	p.MarkdownStyle = nil
-	p.InlineCodeBorder = nil
-	p.InlineCodeMode = ""
 	p.InlineCodeLightBg = ""
 	p.InlineCodeLightFg = ""
 	p.InlineCodeDarkBg = ""

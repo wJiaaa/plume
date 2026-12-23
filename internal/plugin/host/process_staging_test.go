@@ -1,4 +1,4 @@
-// process_staging_test.go 验证外部插件 staging 二进制短名命名规则、退役 Node 轨道拒载以及升级旧副本安全清理。
+// process_staging_test.go 验证外部插件 staging 二进制短名命名规则与退役 Node 轨道拒载。
 package pluginhost
 
 import (
@@ -69,7 +69,7 @@ func TestStagedNativeBinaryName(t *testing.T) {
 	}
 }
 
-func TestPrepareStagedImageUsesShortNameAndCleansLegacyBinary(t *testing.T) {
+func TestPrepareStagedImageUsesShortNameAndReuse(t *testing.T) {
 	srcRoot := t.TempDir()
 	stagingRoot := t.TempDir()
 
@@ -102,16 +102,6 @@ func TestPrepareStagedImageUsesShortNameAndCleansLegacyBinary(t *testing.T) {
 		},
 	}
 
-	// 预先在同代际 staging 目录放入旧版只读 plugin 副本，验证升级落盘后会自动回收。
-	genDir := filepath.Join(stagingRoot, cand.ID, sanitizePathToken(cand.Generation))
-	if err := os.MkdirAll(genDir, 0o700); err != nil {
-		t.Fatalf("mkdir genDir: %v", err)
-	}
-	legacyBin := filepath.Join(genDir, "plugin")
-	if err := os.WriteFile(legacyBin, payload, 0o500); err != nil {
-		t.Fatalf("seed legacy plugin: %v", err)
-	}
-
 	img, err := prepareStagedImage(stagingRoot, cand)
 	if err != nil {
 		t.Fatalf("prepareStagedImage failed: %v", err)
@@ -121,9 +111,6 @@ func TestPrepareStagedImageUsesShortNameAndCleansLegacyBinary(t *testing.T) {
 	}
 	if !verifyStagedImage(img) {
 		t.Fatalf("verifyStagedImage returned false for %q", img.StagedPath)
-	}
-	if _, err := os.Lstat(legacyBin); !os.IsNotExist(err) {
-		t.Fatalf("expected legacy staged binary to be removed, lstat err=%v", err)
 	}
 
 	// 二次调用应直接复用新文件名产物。

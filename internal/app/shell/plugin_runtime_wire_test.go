@@ -65,7 +65,7 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 			ID:              pid,
 			DisplayName:     "Mount Gen Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots:         []pluginapi.UISlotDecl{{ID: "panel", Kind: pluginapi.UISlotPanel, Title: "Panel"}},
@@ -528,33 +528,9 @@ func TestWirePluginBackendRuntimeUsageScanFullFieldsAndPagination(t *testing.T) 
 	}
 }
 
-func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T) {
+func TestRegisterBuiltinContractPluginsCatalogAndHotToggle(t *testing.T) {
 	h := newHarness(t)
-
-	// 因为 setGateway 会触发后台 PrefsWriter 异步写 preferences.json，
-	// 所以须在 setGateway 之前写入并加载旧版 preferences.json，避免后台写盘覆写夹具导致旧种子丢失。
-	if err := os.WriteFile(filepath.Join(h.app.DataDir, "preferences.json"), []byte(`{
-  "plugins": {
-    "plume.sessions": {
-      "enabled": true,
-      "settings": {"defaultMode": "notify"}
-    }
-  }
-}`), 0o600); err != nil {
-		t.Fatalf("write legacy preferences.json: %v", err)
-	}
-	loadedPrefs, err := state.LoadPreferences(h.app.DataDir)
-	if err != nil {
-		t.Fatalf("LoadPreferences failed: %v", err)
-	}
-	var seedProbe struct {
-		DefaultMode string `json:"defaultMode"`
-	}
-	if decErr := json.Unmarshal(loadedPrefs.LegacyPluginSettings()["plume.sessions"], &seedProbe); decErr != nil || seedProbe.DefaultMode != "notify" {
-		t.Fatalf("legacy preferences seed not loaded: err=%v probe=%+v", decErr, seedProbe)
-	}
-	loadedPrefs.ReduceMotion = "on"
-	h.app.Prefs = loadedPrefs
+	h.app.Prefs.ReduceMotion = "on"
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
@@ -621,12 +597,6 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 		h.applyUntil("persist re-enabled state for "+id, func() bool {
 			return h.app.Prefs.PluginEnabled(id, false)
 		})
-	}
-
-	// 验证旧版 preferences.json 种子已原子导入 plume.sessions 的独立插件 KV 存储。
-	storeRaw, readErr := os.ReadFile(filepath.Join(h.app.DataDir, "plugin-data", "plume.sessions", "store.json"))
-	if readErr != nil || !strings.Contains(string(storeRaw), `"notify"`) {
-		t.Fatalf("legacy plugin settings seed did not migrate to plugin KV: err=%v raw=%s", readErr, string(storeRaw))
 	}
 }
 
@@ -930,7 +900,7 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 			ID:              "plume.turn-finished-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Turn Finished Probe",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Events:          []pluginapi.EventHook{pluginapi.EventTurnFinished},
@@ -1468,7 +1438,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 			ID:              "plume.rail-meter-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Rail Meter Probe",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},

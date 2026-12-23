@@ -1,12 +1,10 @@
-// Package background 提供首页与换肤工坊背景图校验、全局图安全落盘/孤儿清理、
-// 皮肤背景 DataURL 解析以及皮肤优先于全局的生效槽位决策。
+// Package background 提供首页与换肤工坊背景图校验、全局图安全落盘/孤儿清理
+// 以及皮肤优先于全局的生效槽位决策。
 // 本包零 GUI 依赖，严格遵循 Plume L1 核心领域边界。
 package background
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
@@ -24,8 +22,6 @@ import (
 const (
 	// MaxGlobalFileBytes 是全局背景图文件的最大体积限制（20 MiB）。
 	MaxGlobalFileBytes = 20 * 1024 * 1024
-	// MaxSkinImageBytes 是皮肤内嵌背景 DataURL 解码后的最大图片体积限制（5 MiB）。
-	MaxSkinImageBytes = 5 * 1024 * 1024
 	// MaxImageDimension 是背景图单边最大允许像素，防止超大尺寸畸形图片耗尽内存。
 	MaxImageDimension = 16384
 	// MaxImagePixels 是背景图总像素上限（约 64M 像素）。
@@ -87,15 +83,12 @@ var (
 	ErrInvalidFileName   = errors.New("background: invalid filename")
 	ErrFileTooLarge      = errors.New("background: file exceeds size limit")
 	ErrUnsupportedFormat = errors.New("background: unsupported image format")
-	ErrInvalidDataURL    = errors.New("background: invalid image data url")
 	ErrInvalidConfig     = errors.New("background: invalid background configuration")
 )
 
-// SkinBackground 是皮肤附带的独立背景槽配置（优先级高于全局背景，互不覆盖）。
-// 新协议优先使用宿主受控文件名 ImageRef，同时保留 DataURL 兼容旧皮肤 JSON。
+// SkinBackground 是皮肤附带的独立背景槽配置（优先级高于全局背景，互不覆盖），使用宿主受控文件名 ImageRef。
 type SkinBackground struct {
 	ImageRef  string     `json:"imageRef,omitempty"`
-	DataURL   string     `json:"dataUrl,omitempty"`
 	Fit       FitMode    `json:"fit,omitempty"`
 	Strength  float64    `json:"strength,omitempty"`
 	Effect    EffectMode `json:"effect,omitempty"`
@@ -144,8 +137,7 @@ type GlobalConfig struct {
 type EffectiveLayer struct {
 	FromSkin  bool
 	CacheKey  string
-	FilePath  string // 全局背景图磁盘路径（FromSkin=false 时非空）
-	DataURL   string // 皮肤背景 DataURL（FromSkin=true 时非空）
+	FilePath  string // 背景图磁盘路径（位于宿主受控 backgrounds 目录）
 	MediaType string
 	Fit       FitMode
 	Strength  float64
@@ -242,49 +234,6 @@ func SniffImageFormat(raw []byte) (string, string, error) {
 	}
 }
 
-// DecodeSkinDataURL 解析并严格校验皮肤背景 Base64 DataURL（≤ 5 MiB 且魔数合法）。
-func DecodeSkinDataURL(dataURL string) (raw []byte, mediaType string, err error) {
-	s := strings.TrimSpace(dataURL)
-	if !strings.HasPrefix(s, "data:") {
-		return nil, "", ErrInvalidDataURL
-	}
-	comma := strings.IndexByte(s, ',')
-	if comma < 0 {
-		return nil, "", ErrInvalidDataURL
-	}
-	header := strings.ToLower(strings.TrimSpace(s[len("data:"):comma]))
-	if !strings.HasSuffix(header, ";base64") {
-		return nil, "", ErrInvalidDataURL
-	}
-	switch strings.TrimSuffix(header, ";base64") {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-	default:
-		return nil, "", ErrInvalidDataURL
-	}
-	b64 := strings.TrimSpace(s[comma+1:])
-	if b64 == "" {
-		return nil, "", ErrInvalidDataURL
-	}
-	if base64.StdEncoding.DecodedLen(len(b64)) > MaxSkinImageBytes+4 {
-		return nil, "", ErrFileTooLarge
-	}
-	decoded, decErr := base64.StdEncoding.DecodeString(b64)
-	if decErr != nil {
-		return nil, "", fmt.Errorf("%w: %v", ErrInvalidDataURL, decErr)
-	}
-	if len(decoded) == 0 {
-		return nil, "", ErrInvalidDataURL
-	}
-	if len(decoded) > MaxSkinImageBytes {
-		return nil, "", ErrFileTooLarge
-	}
-	sniffed, _, sniffErr := SniffImageFormat(decoded)
-	if sniffErr != nil {
-		return nil, "", ErrInvalidDataURL
-	}
-	return decoded, sniffed, nil
-}
-
 // ValidateImageBytes 在魔数嗅探基础上进一步解码图片头并校验宽高与像素总数上限，防止畸形头与解压炸弹。
 func ValidateImageBytes(raw []byte) (mediaType, ext string, width, height int, err error) {
 	mediaType, ext, err = SniffImageFormat(raw)
@@ -310,17 +259,11 @@ func ValidateSkinBackground(in *SkinBackground) (*SkinBackground, error) {
 		return nil, nil
 	}
 	ref := strings.TrimSpace(in.ImageRef)
-	dataURL := strings.TrimSpace(in.DataURL)
-	if ref != "" {
-		if !IsValidFileName(ref) {
-			return nil, ErrInvalidFileName
-		}
-	} else if dataURL != "" {
-		if _, _, err := DecodeSkinDataURL(dataURL); err != nil {
-			return nil, err
-		}
-	} else {
+	if ref == "" {
 		return nil, ErrInvalidConfig
+	}
+	if !IsValidFileName(ref) {
+		return nil, ErrInvalidFileName
 	}
 	if in.Fit != "" && in.Fit != FitCover && in.Fit != FitTile {
 		return nil, ErrInvalidConfig
@@ -333,63 +276,10 @@ func ValidateSkinBackground(in *SkinBackground) (*SkinBackground, error) {
 	}
 	out := in.Clone()
 	out.ImageRef = ref
-	out.DataURL = dataURL
 	out.Fit = NormalizeFit(in.Fit)
 	out.Effect = NormalizeEffect(in.Effect)
 	out.Strength = NormalizeStrength(in.Strength)
 	return out, nil
-}
-
-// ParseSkinBackgroundMap 从 JSON 解码后的任意 map 解析并校验皮肤背景槽。
-func ParseSkinBackgroundMap(raw any) (*SkinBackground, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	m, ok := raw.(map[string]any)
-	if !ok {
-		return nil, ErrInvalidConfig
-	}
-	dataURL, ok := m["dataUrl"].(string)
-	if !ok {
-		return nil, ErrInvalidDataURL
-	}
-	bg := &SkinBackground{DataURL: dataURL}
-	if v, exists := m["fit"]; exists && v != nil {
-		s, ok := v.(string)
-		if !ok {
-			return nil, ErrInvalidConfig
-		}
-		bg.Fit = FitMode(s)
-	}
-	if v, exists := m["effect"]; exists && v != nil {
-		s, ok := v.(string)
-		if !ok {
-			return nil, ErrInvalidConfig
-		}
-		bg.Effect = EffectMode(s)
-	}
-	if v, exists := m["strength"]; exists && v != nil {
-		f, ok := v.(float64)
-		if !ok {
-			return nil, ErrInvalidConfig
-		}
-		bg.Strength = f
-	}
-	if v, exists := m["onNewChat"]; exists && v != nil {
-		b, ok := v.(bool)
-		if !ok {
-			return nil, ErrInvalidConfig
-		}
-		bg.OnNewChat = &b
-	}
-	if v, exists := m["inChat"]; exists && v != nil {
-		b, ok := v.(bool)
-		if !ok {
-			return nil, ErrInvalidConfig
-		}
-		bg.InChat = &b
-	}
-	return ValidateSkinBackground(bg)
 }
 
 // ActiveBackdropFiles 汇总全局背景与激活皮肤背景当前引用的全部有效文件名，供孤儿清理统一保活。
@@ -405,7 +295,7 @@ func ActiveBackdropFiles(globalFile string, skinBG *SkinBackground) []string {
 }
 
 // ResolveEffective 按「皮肤背景优先于全局背景、独立槽位互不覆盖」决策给定作用域下应绘制的背景层。
-func ResolveEffective(dataDir, skinKey string, skinBG *SkinBackground, global *GlobalConfig, scope Scope) (EffectiveLayer, bool) {
+func ResolveEffective(dataDir, _ string, skinBG *SkinBackground, global *GlobalConfig, scope Scope) (EffectiveLayer, bool) {
 	if skinBG != nil {
 		if ref := strings.TrimSpace(skinBG.ImageRef); IsValidFileName(ref) {
 			if scope == ScopeNewChat && !skinBG.ShowOnNewChat() {
@@ -422,23 +312,6 @@ func ResolveEffective(dataDir, skinKey string, skinBG *SkinBackground, global *G
 				FromSkin: true,
 				CacheKey: "skin-ref:" + ref,
 				FilePath: path,
-				Fit:      NormalizeFit(skinBG.Fit),
-				Strength: NormalizeStrength(skinBG.Strength),
-				Effect:   NormalizeEffect(skinBG.Effect),
-			}, true
-		}
-		if strings.TrimSpace(skinBG.DataURL) != "" {
-			if scope == ScopeNewChat && !skinBG.ShowOnNewChat() {
-				return EffectiveLayer{}, false
-			}
-			if scope == ScopeInChat && !skinBG.ShowInChat() {
-				return EffectiveLayer{}, false
-			}
-			sum := sha256.Sum256([]byte(strings.TrimSpace(skinBG.DataURL)))
-			return EffectiveLayer{
-				FromSkin: true,
-				CacheKey: fmt.Sprintf("skin:%s:%x", skinKey, sum[:8]),
-				DataURL:  skinBG.DataURL,
 				Fit:      NormalizeFit(skinBG.Fit),
 				Strength: NormalizeStrength(skinBG.Strength),
 				Effect:   NormalizeEffect(skinBG.Effect),

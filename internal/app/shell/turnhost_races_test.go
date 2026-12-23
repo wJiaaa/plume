@@ -169,9 +169,10 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	h.app.RT.WaitTurns()
 
 	// 1. 后台会话 B 提交计划，用户选择「接受并开启自动批准」(EnableAuto=true)。
-	planInput, _ := json.Marshal(map[string]string{
+	planInput, _ := json.Marshal(map[string]any{
 		"title": "会话 B 改造计划",
-		"plan":  "## Goal\nG\n## Approach\nA\n## Files\nF\n## Verification\nV\n## Risks\nR",
+		"goal":  "G",
+		"steps": []map[string]string{{"id": "step-1", "title": "改造步骤"}},
 	})
 	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
 		return &scriptedToolModel{toolName: "submit_plan", input: planInput, finalTxt: "计划已批"}

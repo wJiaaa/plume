@@ -19,7 +19,7 @@ func makeStartupProviderSpec(id string, onStart func()) BuiltinContractSpec {
 			ID:              id,
 			DisplayName:     "Startup Provider",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Providers:       true,

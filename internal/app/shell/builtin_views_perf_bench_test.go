@@ -1314,14 +1314,13 @@ func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScena
 			}
 		}
 		cm := &state.ChatMessage{
-			Id:            m + 2,
-			Seq:           m + 2,
-			Mine:          false,
-			Text:          fmt.Sprintf("批次 %d 工具调用完成。", m+1),
-			ToolCalls:     calls,
-			ToolsExpanded: m == msgCount-1,
-			Done:          m != msgCount-1,
-			CreatedAt:     now.Add(-time.Duration(msgCount-m) * time.Second),
+			Id:        m + 2,
+			Seq:       m + 2,
+			Mine:      false,
+			Text:      fmt.Sprintf("批次 %d 工具调用完成。", m+1),
+			ToolCalls: calls,
+			Done:      m != msgCount-1,
+			CreatedAt: now.Add(-time.Duration(msgCount-m) * time.Second),
 		}
 		if m == msgCount-1 {
 			cm.Stream = state.NewStreamSignals(cm.Text, "", false)

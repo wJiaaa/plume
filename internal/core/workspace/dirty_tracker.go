@@ -214,7 +214,7 @@ func (t *WorkspaceDirtyTracker) ConsumeIfAcceptedForSessionKey(canonicalKey, ses
 	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return t.consumeLegacyByPaths(canonicalKey, snap.Paths)
+		return false
 	}
 	st := t.byCanonicalCWD[canonicalKey]
 	if st == nil || st.version == 0 {
@@ -228,51 +228,6 @@ func (t *WorkspaceDirtyTracker) ConsumeIfAcceptedForSessionKey(canonicalKey, ses
 		return false
 	}
 	st.sessionAcked[sid] = ack
-	return true
-}
-
-// ConsumeIfAccepted 按启动前路径快照消除无会话归属的脏路径记录，保留中途新增路径。
-func (t *WorkspaceDirtyTracker) ConsumeIfAccepted(cwd string, snapshot []string) bool {
-	if t == nil || len(t.byCanonicalCWD) == 0 || len(snapshot) == 0 {
-		return false
-	}
-	return t.consumeLegacyByPaths(CanonicalDirtyCWD(cwd), snapshot)
-}
-
-func (t *WorkspaceDirtyTracker) consumeLegacyByPaths(canonicalKey string, snapshot []string) bool {
-	if canonicalKey == "" || len(snapshot) == 0 {
-		return false
-	}
-	st := t.byCanonicalCWD[canonicalKey]
-	if st == nil || len(st.entries) == 0 {
-		return false
-	}
-	acked := make(map[string]struct{}, len(snapshot))
-	for _, raw := range snapshot {
-		if p := normalizeDirtyPath(raw); p != "" {
-			acked[p] = struct{}{}
-		}
-	}
-	if len(acked) == 0 {
-		return false
-	}
-	remaining := make([]dirtyEntry, 0, len(st.entries))
-	removed := false
-	for _, e := range st.entries {
-		if _, ok := acked[e.path]; ok {
-			removed = true
-			continue
-		}
-		remaining = append(remaining, e)
-	}
-	if !removed {
-		return false
-	}
-	if len(remaining) == 0 {
-		delete(t.byCanonicalCWD, canonicalKey)
-	} else {
-		st.entries = remaining
-	}
 	return true
 }
 

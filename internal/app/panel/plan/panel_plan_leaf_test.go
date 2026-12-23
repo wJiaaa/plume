@@ -130,7 +130,7 @@ func TestPlanLeafRestoreSnapshotVisibilityAndDispose(t *testing.T) {
 		t.Fatal("SetVisible(true) 应置 Visible=true")
 	}
 
-	// 5. 全零值计划标签 Snapshot 省略 RestoreBlob（nil），与 preferences_panel_upgrade.go 保持一致。
+	// 5. 全零值计划标签 Snapshot 省略 RestoreBlob（nil），与 panel_restore.go 保持一致。
 	zeroRef := statewf.PanelTabRef{
 		ID:    9,
 		Kind:  "plan",

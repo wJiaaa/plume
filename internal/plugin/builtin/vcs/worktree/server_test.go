@@ -302,7 +302,8 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Version != DefaultVersion {
 		t.Fatalf("unexpected default manifest header: %+v", m)
 	}
-	if m.API != pluginapi.V2_2Range || m.Runtime != pluginapi.RuntimeNativeBin || m.Activation.Mode != pluginapi.ActivationOnDemand {
+	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	if m.API != wantAPI || m.Runtime != pluginapi.RuntimeNativeBin || m.Activation.Mode != pluginapi.ActivationOnDemand {
 		t.Fatalf("unexpected api/runtime/activation: api=%+v rt=%q act=%+v", m.API, m.Runtime, m.Activation)
 	}
 	if m.Observe != pluginapi.StewardObserveAll {

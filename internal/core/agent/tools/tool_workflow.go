@@ -152,7 +152,7 @@ type submitPlanTool struct{}
 func (submitPlanTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        "submit_plan",
-		Description: "Submit a structured implementation plan (prefer goal + steps with detail_markdown and files; legacy title + plan Markdown also supported), save it to disk, and wait for user approval or Keep planning review.",
+		Description: "Submit a structured implementation plan with goal and steps (including detail_markdown and files), save it to disk, and wait for user approval or Keep planning review.",
 		InputSchema: workflow.SubmitPlanInputSchema(),
 	}
 }
@@ -183,14 +183,15 @@ func (submitPlanTool) Execute(ctx context.Context, tc *agent.ToolContext, raw js
 	if tc != nil && len(tc.Scope.ScratchDirs) > 0 {
 		scratchDir = tc.Scope.ScratchDirs[0]
 	}
-	planFile, err := workflow.WritePlanFile(scratchDir, "", norm.Title, norm.Plan, "", time.Now())
+	renderedPlan := baseline.RenderMarkdown()
+	planFile, err := workflow.WritePlanFile(scratchDir, "", norm.Title, renderedPlan, "", time.Now())
 	if err != nil {
 		return agent.ToolOutput{Content: "Failed to save plan file: " + err.Error(), IsError: true, Summary: "保存计划文件失败"}
 	}
 	baseline.PlanFile = planFile
 	reqPayload, _ := json.Marshal(workflow.PlanRequestPayload{
 		Title:  norm.Title,
-		Plan:   norm.Plan,
+		Plan:   renderedPlan,
 		File:   planFile,
 		PlanID: baseline.PlanID,
 		Goal:   baseline.Goal,

@@ -76,7 +76,6 @@ func (a *view) buildUnifiedPlanPane(
 		}
 		tabSt := a.host.tabState(tabID)
 		hasRaw := strings.TrimSpace(up.PlanFile) != "" ||
-			strings.TrimSpace(up.MarkdownFallback) != "" ||
 			len(up.Steps) > 0 ||
 			(tabSt != nil && (strings.TrimSpace(tabSt.FilePath) != "" || strings.TrimSpace(tabSt.Markdown) != ""))
 		title := strings.TrimSpace(up.DisplayGoal())

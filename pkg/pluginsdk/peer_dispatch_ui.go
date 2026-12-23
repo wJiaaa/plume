@@ -584,20 +584,13 @@ func DecodeUIActionEvent(req pluginapi.UIActionRequest) (uischema.ActionEvent, e
 
 func decodeUIActionWireBody(raw json.RawMessage) (pluginapi.UIActionRequest, error) {
 	var req pluginapi.UIActionRequest
-	if err := decodeStrictStruct(raw, &req); err == nil && req.SurfaceID != "" && req.ActionID != "" {
-		return req, nil
-	}
-	// 兼容直接发送原生轻槽位 uischema.ActionEvent 的 ui.action 载荷。
-	ev, err := uischema.DecodeActionEvent(raw)
-	if err != nil {
+	if err := decodeStrictStruct(raw, &req); err != nil {
 		return pluginapi.UIActionRequest{}, err
 	}
-	return pluginapi.UIActionRequest{
-		SurfaceID: ev.DocumentID,
-		SlotID:    string(ev.Slot),
-		ActionID:  ev.ActionID,
-		Payload:   cloneRaw(raw),
-	}, nil
+	if req.SurfaceID == "" || req.ActionID == "" {
+		return pluginapi.UIActionRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "surfaceId and actionId are required")
+	}
+	return req, nil
 }
 
 func decodeStrictStruct(raw json.RawMessage, dst any) error {

@@ -165,7 +165,7 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 	}
 	tester.ClickAt(ui.Point{X: resetRect.X + resetRect.W/2, Y: resetRect.Y + resetRect.H/2})
 	tester.Frame()
-	if a.Prefs.LightAccentColor != "" || a.Prefs.DarkAccentColor != "" || a.Prefs.CodeLetterSpacing != 0 || a.Prefs.InlineCodeBorderEnabled() || a.Prefs.UsePointerCursorEnabled() {
+	if a.Prefs.LightAccentColor != "" || a.Prefs.DarkAccentColor != "" || a.Prefs.CodeLetterSpacing != 0 || a.Prefs.CodeStyle().InlineCodeBorder || a.Prefs.UsePointerCursorEnabled() {
 		t.Fatalf("恢复默认后新增外观偏好未清空：%+v", a.Prefs)
 	}
 	if a.Prefs.GrainEnabled() || a.Prefs.ChatBackground != nil {

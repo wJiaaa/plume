@@ -39,7 +39,7 @@ const (
 	HandleMove
 	HandleStart     // line / arrow 起点手柄
 	HandleEnd       // line / arrow 终点手柄
-	HandleTL        // rect / ellipse / legacy mosaic 左上角手柄
+	HandleTL        // rect / ellipse 左上角手柄
 	HandleTR        // 右上角手柄
 	HandleBL        // 左下角手柄
 	HandleBR        // 右下角手柄
@@ -67,7 +67,7 @@ type Item struct {
 	FontSize    float64
 	StepRadius  float64 // 0 时回退 FontSize * 0.75
 	MosaicBlock int
-	MosaicBrush float64 // >0 且 len(Points)>0 时为涂抹式圆形马赛克笔刷；否则兼容旧矩形选区马赛克
+	MosaicBrush float64 // 涂抹式圆形马赛克笔刷直径（原图像素）
 	Points      []Point
 	Start       Point
 	End         Point
@@ -104,10 +104,7 @@ func (it Item) Bounds() RectF {
 	case ToolPen:
 		return pointsBounds(it.Points, 0)
 	case ToolMosaic:
-		if len(it.Points) > 0 {
-			return pointsBounds(it.Points, max(4.0, it.MosaicBrush/2))
-		}
-		return rectFromTwoPoints(it.Start, it.End)
+		return pointsBounds(it.Points, max(4.0, it.MosaicBrush/2))
 	case ToolStep:
 		r := it.EffectiveStepRadius()
 		return RectF{X: it.Start.X - r, Y: it.Start.Y - r, W: r * 2, H: r * 2}
@@ -166,17 +163,6 @@ func (it Item) Handles() []HandlePoint {
 			{Kind: HandleEnd, Pos: it.End},
 		}
 	case ToolRect, ToolEllipse:
-		b := it.Bounds()
-		return []HandlePoint{
-			{Kind: HandleTL, Pos: Point{X: b.X, Y: b.Y}},
-			{Kind: HandleTR, Pos: Point{X: b.X + b.W, Y: b.Y}},
-			{Kind: HandleBL, Pos: Point{X: b.X, Y: b.Y + b.H}},
-			{Kind: HandleBR, Pos: Point{X: b.X + b.W, Y: b.Y + b.H}},
-		}
-	case ToolMosaic:
-		if len(it.Points) > 0 {
-			return nil
-		}
 		b := it.Bounds()
 		return []HandlePoint{
 			{Kind: HandleTL, Pos: Point{X: b.X, Y: b.Y}},

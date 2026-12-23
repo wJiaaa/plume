@@ -98,7 +98,7 @@ func (h *pipeHarness) handshake(id, version string, reqConc int) pluginapi.Hello
 		PluginID:       id,
 		PluginVersion:  version,
 		ManifestSHA256: testManifestSHA,
-		API:            pluginapi.V2_0Range,
+		API:            pluginapi.HostAPIRange,
 		Nonce:          testNonce,
 		Concurrency:    reqConc,
 	})
@@ -199,7 +199,7 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 
 	h := startServer(t, srv)
 	hr := h.handshake("fixture.all", "2.0.0", 0)
-	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 0}) || hr.Concurrency != pluginapi.DefaultToolConcurrency || hr.Nonce != testNonce {
+	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 11}) || hr.Concurrency != pluginapi.DefaultToolConcurrency || hr.Nonce != testNonce {
 		t.Fatalf("unexpected v2 hello response: %+v", hr)
 	}
 
@@ -333,6 +333,14 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 	if r := h.read(); r.ID != "h:17" || !*r.OK {
 		t.Fatalf("ui.action failed: %+v", r)
 	}
+	// 非标准包装体（旧版平坦 ActionEvent）必须被拒绝。
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:18", Op: pluginapi.OpUIAction, TimeoutMs: 2000,
+		Body: json.RawMessage(`{"documentId":"surf1","slot":"composer_chip","revision":2,"actionId":"ack"}`),
+	})
+	if r := h.read(); r.ID != "h:18" || r.OK == nil || *r.OK || r.Error == nil || r.Error.Code != pluginapi.CodeInvalidArgument {
+		t.Fatalf("flat ActionEvent ui.action must be rejected with invalid_argument, got %+v err=%+v", r, r.Error)
+	}
 
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpHookEvent, Body: json.RawMessage(`{"name":"session.opened","eventId":"e1","sessionId":"s1"}`)})
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpSessionEvent, Body: json.RawMessage(`{"event":"draft","sessionId":"s1","draft":"abc"}`)})
@@ -346,17 +354,17 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 
 	// 5.5 provider.token 动态按需取令牌。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:18", Op: pluginapi.OpProviderToken, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:19", Op: pluginapi.OpProviderToken, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"providerId":"p1","model":"gpt-5.4"}`),
 	})
-	if r := h.read(); r.ID != "h:18" || !*r.OK || !strings.Contains(string(r.Body), `"tok:p1"`) {
+	if r := h.read(); r.ID != "h:19" || !*r.OK || !strings.Contains(string(r.Body), `"tok:p1"`) {
 		t.Fatalf("provider.token failed: %+v", r)
 	}
 
 	// 6. shutdown 优雅退出。
-	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindRequest, ID: "h:19", Op: pluginapi.OpShutdown, TimeoutMs: 1000, Body: json.RawMessage(`{}`)})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindRequest, ID: "h:20", Op: pluginapi.OpShutdown, TimeoutMs: 1000, Body: json.RawMessage(`{}`)})
 	shut := h.read()
-	if shut.ID != "h:19" || !*shut.OK {
+	if shut.ID != "h:20" || !*shut.OK {
 		t.Fatalf("shutdown resp unexpected: %+v", shut)
 	}
 	select {

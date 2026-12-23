@@ -298,12 +298,12 @@ func TestUnifiedPlanKeepPlanningIDCollisionAndNewExecutionClearsStaleReport(t *t
 		t.Fatalf("任务二开始后应切回 PhaseRunning: %+v", st)
 	}
 
-	// 验证 ProjectLegacyTodos 对 TodoFailed 输出 ProjectedPlanFailed 且可操作。
-	proj := ProjectLegacyTodos(TodoTimelineSnap{
+	// 验证 ProjectTodoTimeline 对 TodoFailed 输出 ProjectedPlanFailed 且可操作。
+	proj := ProjectTodoTimeline(TodoTimelineSnap{
 		Items: []corewf.TodoItem{{ID: "1", Content: "执行单测", Status: corewf.TodoFailed}},
 	}, false, false, false, true)
 	if proj.Status != ProjectedPlanFailed || !proj.Steps[0].CanAct {
-		t.Fatalf("ProjectLegacyTodos 应将 TodoFailed 映射为 ProjectedPlanFailed 且 CanAct=true: %+v", proj)
+		t.Fatalf("ProjectTodoTimeline 应将 TodoFailed 映射为 ProjectedPlanFailed 且 CanAct=true: %+v", proj)
 	}
 }
 

@@ -105,7 +105,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_2Range
+		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	}
 	return id
 }

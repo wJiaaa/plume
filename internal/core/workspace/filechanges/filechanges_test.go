@@ -15,15 +15,15 @@ import (
 
 func TestChangeLockConcurrencyAndOverlapRejection(t *testing.T) {
 	lock := NewChangeLock()
-	relUndo, err := lock.BeginUndo()
+	relUndo, err := lock.BeginUndoFor("")
 	if err != nil {
-		t.Fatalf("空闲时 BeginUndo 应成功：%v", err)
+		t.Fatalf("空闲时 BeginUndoFor 应成功：%v", err)
 	}
 	if _, err := lock.BeginMutation(); err != ErrUndoBusy {
 		t.Fatalf("撤销期 BeginMutation 应返回 ErrUndoBusy，got=%v", err)
 	}
-	if _, err := lock.BeginPrompt(); err != ErrUndoBusy {
-		t.Fatalf("撤销期 BeginPrompt 应返回 ErrUndoBusy，got=%v", err)
+	if _, err := lock.BeginPromptFor(""); err != ErrUndoBusy {
+		t.Fatalf("撤销期 BeginPromptFor 应返回 ErrUndoBusy，got=%v", err)
 	}
 	relUndo()
 
@@ -31,8 +31,8 @@ func TestChangeLockConcurrencyAndOverlapRejection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lock.BeginUndo(); err != ErrUndoRunning {
-		t.Fatalf("有在途修改时 BeginUndo 应返回 ErrUndoRunning，got=%v", err)
+	if _, err := lock.BeginUndoFor(""); err != ErrUndoRunning {
+		t.Fatalf("有在途修改时 BeginUndoFor 应返回 ErrUndoRunning，got=%v", err)
 	}
 	relMut()
 
@@ -59,7 +59,7 @@ func TestChangeLockConcurrencyAndOverlapRejection(t *testing.T) {
 			defer wg.Done()
 			for k := 0; k < 20; k++ {
 				if id%3 == 0 {
-					if rel, err := lock.BeginUndo(); err == nil {
+					if rel, err := lock.BeginUndoFor(""); err == nil {
 						rel()
 					}
 				} else if id%3 == 1 {
@@ -67,7 +67,7 @@ func TestChangeLockConcurrencyAndOverlapRejection(t *testing.T) {
 						rel()
 					}
 				} else {
-					if rel, err := lock.BeginPrompt(); err == nil {
+					if rel, err := lock.BeginPromptFor(""); err == nil {
 						rel()
 					}
 				}
@@ -337,7 +337,7 @@ func TestChangeLockBackgroundMutationPerCWDAndUndoBlock(t *testing.T) {
 	if _, err := lock.BeginUndoFor(filepath.Join(projA, "nested")); err != ErrUndoRunning {
 		t.Fatalf("后台写入运行期间子目录撤销应返回 ErrUndoRunning，got=%v", err)
 	}
-	if _, err := lock.BeginUndo(); err != ErrUndoRunning {
+	if _, err := lock.BeginUndoFor(""); err != ErrUndoRunning {
 		t.Fatalf("后台写入运行期间全局撤销应返回 ErrUndoRunning，got=%v", err)
 	}
 	relB, err := lock.BeginUndoFor(projB)

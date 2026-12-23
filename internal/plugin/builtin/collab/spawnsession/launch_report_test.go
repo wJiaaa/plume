@@ -249,7 +249,6 @@ func TestOfferTwoStepFlowAndHandOffLaunch(t *testing.T) {
 	offerReady := make(chan PendingOffer, 2)
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		withOfferPendingHook(func(o PendingOffer) {
 			offerReady <- o
 		}),
@@ -569,7 +568,6 @@ func TestTurnFinishedReportBack400RunesAndAutoArchive(t *testing.T) {
 func TestOfferTimeoutExpiresCleanly(t *testing.T) {
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		withOfferTimeout(15*time.Millisecond),
 	)
 	h := plugintest.New(t, srv,

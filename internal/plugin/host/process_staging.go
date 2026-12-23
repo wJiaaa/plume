@@ -204,7 +204,6 @@ func stageBackendArtifact(genDir string, runtimeKind pluginapi.RuntimeKind, cand
 	if err != nil {
 		return "", 0, "", err
 	}
-	cleanupLegacyStagedBinaries(genDir, stagedName)
 	return finalPath, written, art.SHA256, nil
 }
 
@@ -250,23 +249,6 @@ func stagedNativeBinaryName(pluginID, artifactPath string) string {
 		name += ".exe"
 	}
 	return name
-}
-
-// cleanupLegacyStagedBinaries 在新命名二进制发布成功后清理同代际目录内升级遗留的旧 plugin / plugin.exe 副本。
-func cleanupLegacyStagedBinaries(genDir, activeName string) {
-	for _, legacy := range []string{"plugin", "plugin.exe"} {
-		if legacy == activeName {
-			continue
-		}
-		legacyPath := filepath.Join(genDir, legacy)
-		info, err := os.Lstat(legacyPath)
-		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			continue
-		}
-		// 因为 staging 二进制原为 0500 只读且 Windows 下旧进程可能仍短暂占用句柄，所以降权后尽力清理、失败不影响已发布的新产物。
-		_ = os.Chmod(legacyPath, 0o600)
-		_ = os.Remove(legacyPath)
-	}
 }
 
 func stageUIAssets(genDir string, cand *trust.DiscoveredPlugin) (string, []pluginapi.AssetDigest, string, error) {

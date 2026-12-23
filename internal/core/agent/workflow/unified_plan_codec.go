@@ -1,4 +1,4 @@
-// unified_plan_codec.go 实现消息流 PlanDetails/TodoDetails 无损解码、多格式 JSON 升级与最新 UnifiedPlan 合并。
+// unified_plan_codec.go 实现消息流结构化 PlanDetails/TodoDetails 解码转换与最新 UnifiedPlan 合并。
 package workflow
 
 import (
@@ -79,46 +79,26 @@ func normalizeStepState(st TodoStatus) TodoStatus {
 	}
 }
 
-// UpgradeLegacyPlanDetails 将新/旧版 submit_plan PlanDetails 无损升级为统一 UnifiedPlan。
-func UpgradeLegacyPlanDetails(det PlanDetails, planID, sessionID string) *UnifiedPlan {
-	pid := firstNonEmptyStr(det.PlanID, planID, "plan-legacy")
+// PlanDetailsToUnifiedPlan 将 submit_plan 结构化 PlanDetails 转换为统一 UnifiedPlan。
+func PlanDetailsToUnifiedPlan(det PlanDetails, planID, sessionID string) *UnifiedPlan {
+	pid := firstNonEmptyStr(det.PlanID, planID, "plan-submit")
 	goal := strings.TrimSpace(det.Goal)
-	steps := normalizePlanSteps(det.Steps, false)
-	if len(steps) == 0 && strings.TrimSpace(det.Plan) != "" {
-		parsedGoal, parsedSteps := ParseMarkdownPlanSteps(det.Plan)
-		if goal == "" {
-			goal = parsedGoal
-		}
-		steps = parsedSteps
-	}
 	if goal == "" {
 		goal = strings.TrimSpace(det.Title)
 	}
-	phase := det.Phase
-	if phase == "" {
-		switch det.Status {
-		case "approved":
-			phase = PhaseRunning
-		case "keep_planning", "revise":
-			phase = PhaseReviewing
-		default:
-			phase = PhaseDraft
-		}
-	}
 	return &UnifiedPlan{
-		PlanID:           pid,
-		SessionID:        strings.TrimSpace(sessionID),
-		Title:            strings.TrimSpace(det.Title),
-		Goal:             goal,
-		Phase:            NormalizePlanPhase(phase, PhaseDraft),
-		PlanFile:         strings.TrimSpace(det.File),
-		Steps:            steps,
-		MarkdownFallback: strings.TrimSpace(det.Plan),
+		PlanID:    pid,
+		SessionID: strings.TrimSpace(sessionID),
+		Title:     strings.TrimSpace(det.Title),
+		Goal:      goal,
+		Phase:     NormalizePlanPhase(det.Phase, PhaseDraft),
+		PlanFile:  strings.TrimSpace(det.File),
+		Steps:     normalizePlanSteps(det.Steps, false),
 	}
 }
 
-// UpgradeLegacyTodoDetails 将新/旧版 todo_write TodoDetails 无损升级为统一 UnifiedPlan。
-func UpgradeLegacyTodoDetails(det TodoDetails, planID, sessionID string) *UnifiedPlan {
+// TodoDetailsToUnifiedPlan 将 todo_write 结构化 TodoDetails 转换为统一 UnifiedPlan。
+func TodoDetailsToUnifiedPlan(det TodoDetails, planID, sessionID string) *UnifiedPlan {
 	pid := firstNonEmptyStr(det.PlanID, planID, "plan-todo")
 	steps := TodosToPlanSteps(det.Todos)
 	phase := det.Phase
@@ -138,7 +118,7 @@ func UpgradeLegacyTodoDetails(det TodoDetails, planID, sessionID string) *Unifie
 	}
 }
 
-// DecodeUnifiedPlanJSON 兼容解码新版 UnifiedPlan、PlanDetails（含旧版纯 Markdown）与 TodoDetails（含旧版三态）。
+// DecodeUnifiedPlanJSON 解码 UnifiedPlan、结构化 PlanDetails 与 TodoDetails 为统一计划对象。
 func DecodeUnifiedPlanJSON(raw json.RawMessage) (*UnifiedPlan, bool) {
 	if len(raw) == 0 {
 		return nil, false
@@ -150,14 +130,14 @@ func DecodeUnifiedPlanJSON(raw json.RawMessage) (*UnifiedPlan, bool) {
 	if _, hasTodos := probe["todos"]; hasTodos {
 		var det TodoDetails
 		if json.Unmarshal(raw, &det) == nil && det.Todos != nil {
-			return UpgradeLegacyTodoDetails(det, det.PlanID, ""), true
+			return TodoDetailsToUnifiedPlan(det, det.PlanID, ""), true
 		}
 	}
 	if _, hasPlan := probe["plan"]; hasPlan {
 		if _, hasStatus := probe["status"]; hasStatus {
 			var det PlanDetails
 			if json.Unmarshal(raw, &det) == nil {
-				return UpgradeLegacyPlanDetails(det, det.PlanID, ""), true
+				return PlanDetailsToUnifiedPlan(det, det.PlanID, ""), true
 			}
 		}
 	}
@@ -165,15 +145,8 @@ func DecodeUnifiedPlanJSON(raw json.RawMessage) (*UnifiedPlan, bool) {
 	if err := json.Unmarshal(raw, &up); err != nil {
 		return nil, false
 	}
-	if up.PlanID == "" && up.Goal == "" && up.Title == "" && len(up.Steps) == 0 && up.MarkdownFallback == "" {
+	if up.PlanID == "" && up.Goal == "" && up.Title == "" && len(up.Steps) == 0 {
 		return nil, false
-	}
-	if len(up.Steps) == 0 && strings.TrimSpace(up.MarkdownFallback) != "" {
-		parsedGoal, parsedSteps := ParseMarkdownPlanSteps(up.MarkdownFallback)
-		if up.Goal == "" {
-			up.Goal = parsedGoal
-		}
-		up.Steps = parsedSteps
 	}
 	up.Steps = normalizePlanSteps(up.Steps, false)
 	up.Phase = NormalizePlanPhase(up.Phase, PhaseDraft)
@@ -193,7 +166,7 @@ func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 			case "submit_plan":
 				var det PlanDetails
 				if json.Unmarshal(p.Details, &det) == nil && det.Status == "approved" && !det.Handoff {
-					approved = UpgradeLegacyPlanDetails(det, det.PlanID, "")
+					approved = PlanDetailsToUnifiedPlan(det, det.PlanID, "")
 					// 新批准的计划开启全新执行周期，不得被更早历史回合的 todo_write 覆盖。
 					latestTodo = nil
 					approvedMsgIdx = msgIdx
@@ -201,7 +174,7 @@ func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 			case "todo_write":
 				var det TodoDetails
 				if json.Unmarshal(p.Details, &det) == nil && det.Todos != nil {
-					latestTodo = UpgradeLegacyTodoDetails(det, det.PlanID, "")
+					latestTodo = TodoDetailsToUnifiedPlan(det, det.PlanID, "")
 				}
 			}
 		}
@@ -212,7 +185,7 @@ func LatestUnifiedPlan(messages []llm.Message) *UnifiedPlan {
 			scanMsgs = messages[approvedMsgIdx+1:]
 		}
 		if items := LatestTodoList(scanMsgs); len(items) > 0 {
-			latestTodo = UpgradeLegacyTodoDetails(TodoDetails{Todos: items}, "", "")
+			latestTodo = TodoDetailsToUnifiedPlan(TodoDetails{Todos: items}, "", "")
 		}
 	}
 	if approved == nil {

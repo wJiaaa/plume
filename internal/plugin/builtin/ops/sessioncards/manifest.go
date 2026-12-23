@@ -65,23 +65,9 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_2Range
+		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	}
 	return id
-}
-
-func cloneSettingsPtr(src *Settings) *Settings {
-	if src == nil {
-		return nil
-	}
-	cp := Settings{}
-	if src.ShowTimer != nil {
-		cp.ShowTimer = BoolPtr(*src.ShowTimer)
-	}
-	if src.ClearDoneOnView != nil {
-		cp.ClearDoneOnView = BoolPtr(*src.ClearDoneOnView)
-	}
-	return &cp
 }
 
 func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
@@ -111,7 +97,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			},
 			{
 				Name:   pluginapi.CapStoreWrite,
-				Reason: "Persist session status card preferences and migrate legacy settings",
+				Reason: "Persist session status card preferences",
 			},
 			{
 				Name:   pluginapi.CapSessionObserveAll,

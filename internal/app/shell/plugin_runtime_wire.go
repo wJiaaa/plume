@@ -50,18 +50,17 @@ import (
 
 // RegisterBuiltinContractPlugins 静态登记 11 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
 // dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
-func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, seeds capabilities.StartupSeeds, dataDir string) error {
+func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, dataDir string) error {
 	var specs []pluginruntime.BuiltinContractSpec
 	register := func(manifest pluginapi.Manifest, run func(context.Context, io.Reader, io.Writer) error) {
 		specs = append(specs, pluginruntime.BuiltinContractSpec{Manifest: manifest, RunStream: run})
 	}
-	sideSeed := &collabsidechat.Settings{SeedBindingsJSON: seeds.Bindings, SeedMarksJSON: seeds.Marks}
-	register(opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"}, nil))
+	register(opsessioncards.ContractSpec(pluginapi.Identity{ID: opsessioncards.PluginID, Version: "1.0.0"}))
 	register(opsusage.ContractSpec(pluginapi.Identity{ID: opsusage.PluginID, Version: "1.0.0"}))
 	register(collabsessions.ContractSpec(pluginapi.Identity{ID: collabsessions.PluginID, Version: "1.0.0"}))
 	register(vcsworktree.ContractSpec(pluginapi.Identity{ID: vcsworktree.PluginID, Version: vcsworktree.DefaultVersion}))
 	register(collabspawnsession.ContractSpec(pluginapi.Identity{ID: collabspawnsession.PluginID, Version: collabspawnsession.DefaultVersion}))
-	register(collabsidechat.ContractSpec(pluginapi.Identity{ID: collabsidechat.PluginID, Version: collabsidechat.DefaultVersion}, sideSeed))
+	register(collabsidechat.ContractSpec(pluginapi.Identity{ID: collabsidechat.PluginID, Version: collabsidechat.DefaultVersion}))
 	register(collabsubagents.ContractSpec(pluginapi.Identity{ID: collabsubagents.PluginID, Version: collabsubagents.DefaultVersion}))
 	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}))
 	register(webpreview.ContractSpec(pluginapi.Identity{ID: webpreview.PluginID, Version: "1.0.0"}))

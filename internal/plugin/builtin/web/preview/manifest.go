@@ -164,12 +164,12 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_2Range
+		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
 	}
 	return id
 }
 
-// Manifest 返回发行身份参数化的 plume.preview v2.2 插件清单。
+// Manifest 返回发行身份参数化的 plume.preview v2.11 插件清单。
 func Manifest(id pluginapi.Identity) pluginapi.Manifest {
 	return buildManifest(normalizeIdentity(id))
 }

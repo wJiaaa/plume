@@ -3,7 +3,6 @@
 package llm
 
 import (
-	"encoding/json"
 	"regexp"
 	"strings"
 	"sync"
@@ -43,23 +42,6 @@ const ThinkTagField = "<think>"
 
 // ResponsesReasoningField 标记来自 OpenAI Responses 协议的推理块，防止被误当作 Anthropic 原生签名块回发。
 const ResponsesReasoningField = "responses"
-
-// UnmarshalJSON 在读取历史持久化消息时同时兼容旧版 Electron 键名 "encrypted" 与新版 "encryptedContent"。
-func (c *Content) UnmarshalJSON(data []byte) error {
-	type contentAlias Content
-	var raw struct {
-		contentAlias
-		LegacyEncrypted string `json:"encrypted"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	*c = Content(raw.contentAlias)
-	if c.EncryptedContent == "" && raw.LegacyEncrypted != "" {
-		c.EncryptedContent = raw.LegacyEncrypted
-	}
-	return nil
-}
 
 type paramSignal struct {
 	pattern *regexp.Regexp

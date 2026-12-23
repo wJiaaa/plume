@@ -15,13 +15,12 @@ import (
 	"plume/internal/infra/storage/atomicfile"
 )
 
-// PlanInput 是 submit_plan 工具的入参，优先支持结构化 goal+steps，同时向后兼容旧 title+plan。
+// PlanInput 是 submit_plan 工具的结构化入参，统一要求提供 goal 与 steps（可选附带 planId 与简洁 title）。
 type PlanInput struct {
 	PlanID string     `json:"planId,omitempty"`
 	Title  string     `json:"title,omitempty"`
-	Goal   string     `json:"goal,omitempty"`
-	Plan   string     `json:"plan,omitempty"`
-	Steps  []PlanStep `json:"steps,omitempty"`
+	Goal   string     `json:"goal"`
+	Steps  []PlanStep `json:"steps"`
 }
 
 // PlanReply 表示用户在计划审批卡上的决策结果（支持批准锁定、Keep planning AI Review、修订与拒绝）。
@@ -112,7 +111,6 @@ Follow this 4-phase workflow:
      * ` + "`title`" + `: concise action title shown in the inline plan card.
      * ` + "`detail_markdown`" + `: thorough Markdown design details, edge cases, risks, and acceptance checks for the step detail pane.
      * ` + "`files`" + `: expected workspace file paths touched by this step.
-   - Optional ` + "`plan`" + ` Markdown summary (if omitted, Plume renders it automatically from ` + "`goal`" + ` and ` + "`steps`" + `).
 4. Submit & Iterate: Call ` + "`submit_plan`" + ` with ` + "`goal`" + ` and ` + "`steps`" + ` (plus concise ` + "`title`" + `), then wait for the user's decision. Do not ask for approval in plain text without calling ` + "`submit_plan`" + `.
    - On a ` + "`Keep planning`" + ` review turn, inspect the user's step edits, reorders, deletions, and node-level comments; preserve user edits and existing step IDs, mark any newly proposed steps with ` + "`suggested: true`" + `, and call ` + "`submit_plan`" + ` again.
    - Once approved, Plan Mode turns off and the locked steps become your active execution plan: follow them in order, update progress via ` + "`todo_write`" + ` using the exact locked step IDs, and provide a concise ` + "`report`" + ` summary upon completion.` + dirLine

@@ -81,7 +81,7 @@ func (c *Controller) hydrateLayoutFromSaved(
 	scope statewf.PanelOwnerKey,
 	saved state.SavedPanelState,
 ) {
-	wantActiveKey := c.normalizePanelKind(saved.ActiveKey)
+	wantActiveKey := strings.TrimSpace(saved.ActiveKey)
 
 	type pendingMountEvent struct {
 		tabID    int
@@ -100,8 +100,8 @@ func (c *Controller) hydrateLayoutFromSaved(
 	m := locales.In(currentLocale())
 
 	for _, rawSaved := range saved.Tabs {
-		kindStr := c.normalizePanelKind(rawSaved.Kind)
-		if kindStr == "" || isDeprecatedLegacyPanelKind(kindStr) {
+		kindStr := strings.TrimSpace(rawSaved.Kind)
+		if kindStr == "" {
 			continue
 		}
 		kind := state.PanelTabKind(kindStr)
@@ -109,7 +109,7 @@ func (c *Controller) hydrateLayoutFromSaved(
 			continue
 		}
 
-		explicitKey := c.normalizePanelKind(rawSaved.Key)
+		explicitKey := strings.TrimSpace(rawSaved.Key)
 
 		if leaf := c.leafForKind(kind); leaf != nil {
 			if !isMultiInstanceBuiltinKind(kind) {
@@ -358,7 +358,7 @@ func (c *Controller) PersistScope(sessionID string) {
 	activeKey := ""
 
 	for _, ref := range layout.Tabs {
-		if ref.Kind == "" || ref.Kind == string(state.PanelStart) || isDeprecatedLegacyPanelKind(ref.Kind) {
+		if ref.Kind == "" || ref.Kind == string(state.PanelStart) {
 			continue
 		}
 		kind := state.PanelTabKind(ref.Kind)
@@ -378,7 +378,7 @@ func (c *Controller) PersistScope(sessionID string) {
 			blob := bytes.Clone(snap.RestoreBlob)
 			restoreVer := snap.RestoreVersion
 			if len(blob) == 0 {
-				// 因为空载荷不需要版本号，否则下次启动迁移器会将其归零并触发多余写盘。
+				// 因为空载荷不需要版本号，加载规范化会将其归零。
 				restoreVer = 0
 			}
 			savedTab = state.SavedPanelTab{
@@ -440,9 +440,6 @@ func (c *Controller) PersistScope(sessionID string) {
 	// 冷启动外部插件尚未注册完成前，保留暂存的 ext: 标签，防止中间落盘将其从磁盘抹除。
 	for _, deferred := range layout.DeferredTabs {
 		norm := deferred
-		if k, changed := stateprefs.NormalizeLegacyPanelKind(norm.Kind); changed {
-			norm.Kind = k
-		}
 		if norm.Key != "" {
 			if _, dup := seenKey[norm.Key]; dup {
 				continue

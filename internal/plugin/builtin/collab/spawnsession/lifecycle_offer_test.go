@@ -148,7 +148,6 @@ func TestOneStepOfferValidatesBriefingBeforeAwaiting(t *testing.T) {
 	offerPosted := false
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		withOfferPendingHook(func(_ PendingOffer) {
 			offerPosted = true
 		}),
@@ -396,7 +395,6 @@ func TestTwoStepOfferDedupAndIncompleteStep2Retry(t *testing.T) {
 	offerReady := make(chan PendingOffer, 4)
 	srv, _ := newServerWithOptions(
 		pluginapi.Identity{ID: PluginID},
-		nil,
 		withOfferPendingHook(func(o PendingOffer) {
 			offerReady <- o
 		}),

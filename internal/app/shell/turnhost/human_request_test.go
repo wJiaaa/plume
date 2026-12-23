@@ -222,7 +222,12 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 	t.Run("submit_plan_waits_for_reveal_before_loading_draft_and_enqueueing", func(t *testing.T) {
 		a, _, reply, uiCh := newEnv("sess-plan-reveal", "off", true)
 		requester := BuildHumanRequester(a, nil, "sess-plan-reveal")
-		payload, _ := json.Marshal(statewf.PlanPayload{Title: "重构方案", Plan: "## 步骤\n1. 对齐门控"})
+		payload, _ := json.Marshal(statewf.PlanPayload{
+			Title: "重构方案",
+			Goal:  "对齐门控",
+			Plan:  "## 步骤\n1. 对齐门控",
+			Steps: []workflow.PlanStep{{ID: "step-1", Title: "对齐门控"}},
+		})
 		doneCh := make(chan error, 1)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

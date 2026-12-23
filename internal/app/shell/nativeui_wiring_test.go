@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -48,12 +47,12 @@ func TestNativeUIBusSaveSerialAndSendRejectToast(t *testing.T) {
 	}
 }
 
-// TestNativeUIBuiltinLifecycleDiagnosticsMigrationAndDeleteCleanup 验证 NativeUI 内聚入 core/agent 后的完整宿主链路：
+// TestNativeUIBuiltinLifecycleDiagnosticsAndDeleteCleanup 验证 NativeUI 内聚入 core/agent 后的完整宿主链路：
 // 1) ui_help 仅对顶层会话且 NativeUIEnabled=true 暴露；
 // 2) wire_desktop_chat.RecordNativeUIDiagnostic 直写单一诊断 Owner 并在 BeforeModel 注入；
 // 3) 会话删除同步清理内存块状态、diags.Clear(sid) 与 SQLite ClearNativeUIStates(ctx, sid)；
-// 4) newApp 一次性迁移历史 plugins["plume.native-ui"].enabled 意图至 Prefs 与 RuntimeConfig 快照。
-func TestNativeUIBuiltinLifecycleDiagnosticsMigrationAndDeleteCleanup(t *testing.T) {
+// 4) 关闭偏好开关同步更新 RuntimeConfig 快照、隐藏 ui_help 且忽略新诊断。
+func TestNativeUIBuiltinLifecycleDiagnosticsAndDeleteCleanup(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
@@ -157,17 +156,5 @@ func TestNativeUIBuiltinLifecycleDiagnosticsMigrationAndDeleteCleanup(t *testing
 	h.app.chat.markdown.RecordNativeUIDiagnostic(topSum.ID, "seq:9:idx:0", "ignored")
 	if got := h.app.RT.Data.NativeUIDiags.PeekCount(topSum.ID); got != 0 {
 		t.Fatalf("关闭开关后不应继续记录诊断，got=%d", got)
-	}
-
-	// 5. 历史 plugins["plume.native-ui"].enabled=false 经 newApp 一次性迁移至 Prefs 与 RuntimeConfig。
-	legacyPref := state.DefaultPreferences()
-	legacyPref.SetPluginEnabled(prefs.NativeUIMigratedPluginID, false)
-	migrated := newApp(t.TempDir(), h.store, legacyPref, func(fn func()) { fn() })
-	t.Cleanup(func() { migrated.RT.Close(0, nil, nil) })
-	if migrated.NativeUIEnabled() || migrated.RT.Config().NativeUIEnabled() {
-		t.Fatal("历史禁用 plume.native-ui 必须迁移为 NativeUIEnabled=false 并同步到 RuntimeConfig")
-	}
-	if _, exists := migrated.Prefs.Plugins[prefs.NativeUIMigratedPluginID]; exists {
-		t.Fatal("迁移后旧 plume.native-ui 键应从 Prefs.Plugins 清理")
 	}
 }

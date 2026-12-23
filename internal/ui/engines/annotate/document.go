@@ -331,7 +331,7 @@ func (d *Document) AddItem(it Item) Item {
 	if it.MosaicBlock <= 0 {
 		it.MosaicBlock = d.MosaicBlock
 	}
-	if it.MosaicBrush <= 0 && it.Kind == ToolMosaic && len(it.Points) > 0 {
+	if it.MosaicBrush <= 0 && it.Kind == ToolMosaic {
 		it.MosaicBrush = d.MosaicBrush
 	}
 	if it.Color.A == 0 {

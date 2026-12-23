@@ -8,12 +8,14 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestCodeThemesCatalogAndLegacyMigration(t *testing.T) {
+func TestCodeThemesCatalog(t *testing.T) {
 	if len(codetheme.LightThemes) != 9 || len(codetheme.DarkThemes) != 10 {
 		t.Fatalf("代码主题数量不符：light=%d(want 9) dark=%d(want 10)", len(codetheme.LightThemes), len(codetheme.DarkThemes))
 	}
@@ -38,31 +40,6 @@ func TestCodeThemesCatalogAndLegacyMigration(t *testing.T) {
 			t.Fatalf("非 Inherit 深色主题 %s 应使用自带底色：got=%+v want=%s", spec.ID, ct.Background, spec.Background)
 		}
 	}
-
-	legacyCases := []struct {
-		legacy    string
-		wantLight string
-		wantDark  string
-	}{
-		{"default", "plume-light", "plume-dark"},
-		{"github", "github-light", "github-dark"},
-		{"one", "one-light", "one-dark-pro"},
-		{"catppuccin", "catppuccin-latte", "catppuccin-mocha"},
-		{"tokyo", "plume-light", "plume-dark"},
-	}
-	for _, tc := range legacyCases {
-		pr := state.DefaultPreferences()
-		raw := []byte(`{"codeTheme":"` + tc.legacy + `"}`)
-		if upgraded, err := state.UpgradeRawPreferences(raw, &pr); err != nil || !upgraded {
-			t.Fatalf("旧值 %q 升级失败: upgraded=%v err=%v", tc.legacy, upgraded, err)
-		}
-		if got := pr.CodeLightThemeID(); got != tc.wantLight {
-			t.Errorf("旧值 %q 浅色映射 got=%q want=%q", tc.legacy, got, tc.wantLight)
-		}
-		if got := pr.CodeDarkThemeID(); got != tc.wantDark {
-			t.Errorf("旧值 %q 深色映射 got=%q want=%q", tc.legacy, got, tc.wantDark)
-		}
-	}
 }
 
 func TestReadableInkWCAGAndInlineCodeModes(t *testing.T) {
@@ -79,11 +56,18 @@ func TestReadableInkWCAGAndInlineCodeModes(t *testing.T) {
 	}
 
 	pDark := theme.Compute(true, s.Hex("#339cff"), 0.6)
+	customParams := markdownstyle.Preset(markdownstyle.PresetAiry)
+	customParams.InlineColorMode = markdownstyle.ColorCustom
 	pr := state.Preferences{
-		InlineCodeMode:   codetheme.InlineModeCustom,
 		InlineCodeDarkBg: "#112233",
 		InlineCodeDarkFg: "#AABBCC",
 	}
+	pr.SetMarkdownStyle(stateprefs.MarkdownStylePref{
+		Source:      stateprefs.MarkdownCustom,
+		Preset:      markdownstyle.PresetAiry,
+		Custom:      &customParams,
+		LocalSource: stateprefs.MarkdownCustom,
+	})
 	bg, fg := codetheme.ResolveInlineColors(pDark, pDark.CodeBg, codetheme.FindLight("plume-light"), codetheme.FindDark("dracula"), pr.InlineCodeSpec())
 	if bg != s.Hex("#112233") || fg != s.Hex("#AABBCC") {
 		t.Fatalf("自定义行内代码颜色解析错误：bg=%+v fg=%+v", bg, fg)
@@ -114,7 +98,14 @@ func TestSettingsBatch1HeadlessRenderAndPreferredEditorReveal(t *testing.T) {
 	h := newSettingsHarness(t)
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
-	h.app.Prefs.InlineCodeMode = codetheme.InlineModeCustom
+	customParams := markdownstyle.Preset(markdownstyle.PresetAiry)
+	customParams.InlineColorMode = markdownstyle.ColorCustom
+	h.app.Prefs.SetMarkdownStyle(stateprefs.MarkdownStylePref{
+		Source:      stateprefs.MarkdownCustom,
+		Preset:      markdownstyle.PresetAiry,
+		Custom:      &customParams,
+		LocalSource: stateprefs.MarkdownCustom,
+	})
 	h.app.Prefs.DiffMarkers = "symbols"
 	h.app.Prefs.CodeLightTheme = "solarized-light"
 	h.app.Prefs.CodeDarkTheme = "dracula"

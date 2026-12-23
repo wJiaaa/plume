@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"strings"
 
@@ -57,10 +56,7 @@ type Preferences struct {
 	CodeLineHeight float32 `json:"codeLineHeight,omitempty"`
 	// CodeLetterSpacing 是代码块与编辑器字符间距（单位 em，范围 -0.05 到 0.20，默认 0）。
 	CodeLetterSpacing float32 `json:"codeLetterSpacing,omitempty"`
-	// InlineCodeBorder 控制行内代码是否显示细描边（缺省 nil 表示关闭）。
-	InlineCodeBorder *bool `json:"inlineCodeBorder,omitempty"`
-	// InlineCodeMode 控制行内代码配色来源："app"（默认）、"syntax"、"custom"。
-	InlineCodeMode    string `json:"inlineCodeMode,omitempty"`
+	// InlineCodeLightBg 等字段保存「阅读排版 › 自定义行内代码配色」的浅/深底色与前景色（配色模式与描边统一归口 MarkdownStyle）。
 	InlineCodeLightBg string `json:"inlineCodeLightBg,omitempty"`
 	InlineCodeLightFg string `json:"inlineCodeLightFg,omitempty"`
 	InlineCodeDarkBg  string `json:"inlineCodeDarkBg,omitempty"`
@@ -144,10 +140,8 @@ type Preferences struct {
 	EnvironmentCard *envview.Prefs `json:"environmentCard,omitempty"`
 	// StartPane 记住右侧面板开始页自定义分区的显隐勾选状态。
 	StartPane *StartPanePrefs `json:"startPane,omitempty"`
-	// Plugins 保存内置插件的启停状态（历史 settings 载荷在确认迁入插件 KV 前随写盘保留，消费后彻底剥离）。
+	// Plugins 保存内置与外部插件的显式启停状态与高危权限授权记录。
 	Plugins map[string]PluginPref `json:"plugins,omitempty"`
-	// legacyPluginSettings 携带尚未确认迁入插件 KV 的历史设置；由 MarshalJSON 在消费前合并回写以防中断丢失。
-	legacyPluginSettings map[string]json.RawMessage
 	// MarketAutoUpdate 控制是否开启插件市场空闲自动检查更新（缺省 nil 表示开启，仅提示不静默安装）。
 	MarketAutoUpdate *bool `json:"marketAutoUpdate,omitempty"`
 	// ChatSplitRatio 记住双会话分屏的左右宽度比例（默认 0.5，合法区间 [0.2, 0.8]）。
@@ -403,8 +397,7 @@ func PreferencesPath(dataDir string) string {
 	return storageprefs.Path(dataDir)
 }
 
-// LoadPreferences 读取偏好文件；不存在时返回默认值；发现可即时归一化的历史字段时原子回写新格式，
-// 待迁入插件 KV 的历史 plugins.<id>.settings 会在消费确认前随序列化一并保留，防止启动中断丢配置。
+// LoadPreferences 读取偏好文件；不存在时返回默认值，并在加载边界规范化宽度、插件表、面板恢复状态、动效与排版偏好。
 func LoadPreferences(dataDir string) (Preferences, error) {
 	prefs := DefaultPreferences()
 	raw, err := os.ReadFile(PreferencesPath(dataDir))
@@ -417,21 +410,12 @@ func LoadPreferences(dataDir string) (Preferences, error) {
 	if err := json.Unmarshal(raw, &prefs); err != nil {
 		return DefaultPreferences(), fmt.Errorf("%s", locales.ErrorPrefsInvalidJSON(PreferencesPath(dataDir), err.Error()))
 	}
-	_, rewriteDisk, uerr := upgradeRawPreferences(raw, &prefs)
-	if uerr != nil {
-		return DefaultPreferences(), fmt.Errorf("%s", locales.ErrorPrefsInvalidJSON(PreferencesPath(dataDir), uerr.Error()))
-	}
 	prefs.SidebarWidth = NormalizeSidebarWidth(prefs.SidebarWidth)
 	prefs.PanelWidth = NormalizePanelWidth(prefs.PanelWidth)
+	normalizePluginPrefs(&prefs)
+	normalizePanelSessions(&prefs)
 	normalizeRawInteractionMotion(raw, &prefs)
 	normalizeRawMarkdownStyle(raw, &prefs)
-	if rewriteDisk && strings.TrimSpace(dataDir) != "" {
-		if body, merr := json.MarshalIndent(prefs, "", "  "); merr == nil {
-			if werr := WritePreferences(dataDir, body); werr != nil {
-				log.Printf("plume: write upgraded preferences failed: %v", werr)
-			}
-		}
-	}
 	return prefs, nil
 }
 

@@ -283,8 +283,6 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 				}
 				if rendered := up.RenderMarkdown(); rendered != "" && (strings.TrimSpace(st.Markdown) == "" || st.RequestID == "") {
 					st.Markdown = rendered
-				} else if strings.TrimSpace(st.Markdown) == "" && up.MarkdownFallback != "" {
-					st.Markdown = up.MarkdownFallback
 				}
 				mdTextSig.Set(st.Markdown)
 			}

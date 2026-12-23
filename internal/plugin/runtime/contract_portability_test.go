@@ -464,8 +464,8 @@ func main() {
 	srv, _ := sessioncards.NewServer(pluginapi.Identity{
 		ID:      "official.session-status-cards",
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
-	}, nil)
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
 	}
@@ -497,8 +497,8 @@ func main() {
 	builtinManifest, builtinRunStream := sessioncards.ContractSpec(pluginapi.Identity{
 		ID:      sessioncards.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
-	}, nil)
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
 		RunStream: builtinRunStream,
@@ -520,16 +520,16 @@ func main() {
 	_, extManifest := sessioncards.NewServer(pluginapi.Identity{
 		ID:      portableSessionCardsID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
-	}, nil)
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+	})
 	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, nil, priv)
 
 	// 故意以合法 Ed25519 签名安装伪造 plume.session-status-cards，验证外部发现保留命名空间红线不退让。
 	_, spoofManifest := sessioncards.NewServer(pluginapi.Identity{
 		ID:      sessioncards.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
-	}, nil)
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+	})
 	installForgedBuiltinNamespacePlugin(t, extPluginsDir, spoofManifest, binBytes, binSHA, nil, priv)
 
 	sandboxLauncher := newRealSandboxLauncher(t)

@@ -261,7 +261,6 @@ var (
 	NormalizePanelWidth            = stateprefs.NormalizePanelWidth
 	PreferencesPath                = stateprefs.PreferencesPath
 	LoadPreferences                = stateprefs.LoadPreferences
-	UpgradeRawPreferences          = stateprefs.UpgradeRawPreferences
 	WritePreferences               = stateprefs.WritePreferences
 	SanitizeFontStack              = stateprefs.SanitizeFontStack
 	WithHanFallback                = stateprefs.WithHanFallback

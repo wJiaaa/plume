@@ -230,43 +230,49 @@ func TestUnmountPanelClosedDeletesBackgroundMetaSyncAndForceClose(t *testing.T) 
 	}
 }
 
-func TestCmdKCommandsAndLegacySeedMigration(t *testing.T) {
+func TestCmdKCommandsAndLiveSessionReconcile(t *testing.T) {
 	t.Parallel()
 
 	env := newSideChatTestEnv()
 	env.sessions["parent-1"] = sessionMeta{ID: "parent-1", Title: "Main", IsTopLevel: true}
 	env.sessions["side-live"] = sessionMeta{ID: "side-live", Title: "Alive", ParentID: "parent-1", Owner: PluginID}
-	// side-dead 不在活会话列表中，启动对账必须自动剔除。
-	legacyBindings := `{"tab-live":{"side":"side-live","parent":"parent-1"},"tab-dead":{"side":"side-dead","parent":"parent-1"}}`
-	legacyMarks := `{"side-live":{"parentId":"parent-1","lastSeq":42},"side-dead":{"parentId":"parent-1","lastSeq":7}}`
+	// side-dead 不在活会话列表中，启动对账必须自动剔除并回写 KV。
+	storedBindings := persistedBindings{
+		Order: []string{"tab-live", "tab-dead"},
+		Items: map[string]tabBinding{
+			"tab-live": {TabID: "tab-live", ParentID: "parent-1", SideID: "side-live"},
+			"tab-dead": {TabID: "tab-dead", ParentID: "parent-1", SideID: "side-dead"},
+		},
+		ActiveParent: map[string]string{"parent-1": "tab-live"},
+	}
+	storedMarks := map[string]ReadMark{
+		"side-live": {ParentID: "parent-1", LastSeq: 42},
+		"side-dead": {ParentID: "parent-1", LastSeq: 7},
+	}
 
-	srv, _ := NewServer(pluginapi.Identity{}, &Settings{
-		DefaultModelID:   "claude-sonnet",
-		SeedBindingsJSON: []byte(legacyBindings),
-		SeedMarksJSON:    []byte(legacyMarks),
-	})
-	h := plugintest.New(t, srv, env.harnessOpts()...)
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv, env.harnessOpts(plugintest.WithStore(map[string]any{
+		kvKeySettings: Settings{DefaultModelID: "claude-sonnet"},
+		kvKeyBindings: storedBindings,
+		kvKeyMarks:    storedMarks,
+	}))...)
 
-	// 等待 handleStarted 完成初始化迁移（经 get_settings 的 waitReady 屏障同步）。
+	// 等待 handleStarted 完成启动恢复与存活会话对账（经 get_settings 的 waitReady 屏障同步）。
 	if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{SurfaceID: SettingsSlotID, Method: rpcMethodGetSettings}); err != nil {
 		t.Fatalf("get_settings readiness barrier failed: %v", err)
 	}
 
-	// 1. 验证一次性迁移写入 KV 且仅保留存活的 side-live，且 settings KV 不含 Seed* 字段。
+	// 1. 验证启动对账写回 KV 且仅保留存活的 side-live。
 	rawB, okB := h.StoreValue(kvKeyBindings)
 	rawM, okM := h.StoreValue(kvKeyMarks)
-	rawS, okS := h.StoreValue(kvKeySettings)
-	if !okB || !okM || !okS {
-		t.Fatalf("expected bindings/marks/settings persisted in KV, ok=(%v,%v,%v)", okB, okM, okS)
+	if !okB || !okM {
+		t.Fatalf("expected reconciled bindings/marks in KV, ok=(%v,%v)", okB, okM)
 	}
 	if strings.Contains(string(rawB), "side-dead") || !strings.Contains(string(rawB), "side-live") {
-		t.Fatalf("bindings migration should prune dead session and keep side-live: %s", string(rawB))
+		t.Fatalf("bindings reconcile should prune dead session and keep side-live: %s", string(rawB))
 	}
 	if strings.Contains(string(rawM), "side-dead") || !strings.Contains(string(rawM), "side-live") {
-		t.Fatalf("marks migration should prune dead session and keep side-live: %s", string(rawM))
-	}
-	if strings.Contains(string(rawS), "Seed") || strings.Contains(string(rawS), "tab-live") {
-		t.Fatalf("settings KV must not serialize Seed*JSON fields: %s", string(rawS))
+		t.Fatalf("marks reconcile should prune dead session and keep side-live: %s", string(rawM))
 	}
 
 	// 2. 无活跃会话时 CommandList 隐藏 Cmd+K 侧聊命令；打开会话后立即可见并可执行。

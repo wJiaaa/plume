@@ -51,8 +51,6 @@ func (a *view) resetCodeAppearanceDefaults() {
 	a.app.Prefs.CodeFontSize = 0
 	a.app.Prefs.CodeLineHeight = 0
 	a.app.Prefs.CodeLetterSpacing = 0
-	a.app.Prefs.InlineCodeBorder = nil
-	a.app.Prefs.InlineCodeMode = ""
 	a.app.Prefs.InlineCodeLightBg = ""
 	a.app.Prefs.InlineCodeLightFg = ""
 	a.app.Prefs.InlineCodeDarkBg = ""

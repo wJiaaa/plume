@@ -1,10 +1,9 @@
 // files_status_startup_test.go 脱离完整 *shell.app 验证 ResolveFilePreviewPath 安全路径与软链逃逸防护、
-// StartSessionStatusObserver 状态观察以及旧偏好原子导入、部分失败重试与源文件保护（K012-K017）。
+// StartSessionStatusObserver 状态观察以及应用数据目录解析（ResolveAppDataDir）。
 package capabilities
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -20,7 +19,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -327,115 +325,7 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	}
 }
 
-func TestImportStartupPluginSettingsAtomicAndPartialRetry(t *testing.T) {
-	ctx := context.Background()
-	dataDir := t.TempDir()
-	prefsPath := filepath.Join(dataDir, "preferences.json")
-
-	seedRT := pluginruntime.New(dataDir, nil)
-	if err := seedRT.WritePluginStoreKey("vendor.existing", "settings", json.RawMessage(`{"mode":"newer"}`)); err != nil {
-		t.Fatalf("seed existing KV: %v", err)
-	}
-	_ = seedRT.Close(ctx)
-
-	legacyJSON := `{
-  "theme": "light",
-  "plugins": {
-    "vendor.existing": { "enabled": true, "settings": { "mode": "old" } },
-    "vendor.ok":       { "enabled": true, "settings": { "limit": 7 } },
-    "vendor.fail":     { "enabled": true, "settings": { "flag": "retry-me" } }
-  }
-}`
-	if err := os.WriteFile(prefsPath, []byte(legacyJSON), 0o600); err != nil {
-		t.Fatalf("write preferences.json: %v", err)
-	}
-	failStorePath := filepath.Join(dataDir, "plugin-data", "vendor.fail", "store.json")
-	if err := os.MkdirAll(failStorePath, 0o700); err != nil {
-		t.Fatalf("mkdir fault store.json: %v", err)
-	}
-
-	// 1. 首次启动：LegacyPluginSettings 只读提取，ImportStartupPluginSettings 部分失败时绝不消费源缓存（K012/K013）。
-	loaded1, err := prefs.LoadPreferences(dataDir)
-	if err != nil {
-		t.Fatalf("load prefs1: %v", err)
-	}
-	rt1 := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
-	app1 := &state.App{RT: rt1, DataDir: dataDir, Prefs: loaded1}
-	var decodedOK struct {
-		Limit int `json:"limit"`
-	}
-	if decErr := json.Unmarshal(app1.Prefs.LegacyPluginSettings()["vendor.ok"], &decodedOK); decErr != nil || decodedOK.Limit != 7 {
-		t.Fatalf("LegacyPluginSettings mismatch: limit=%d err=%v", decodedOK.Limit, decErr)
-	}
-	pluginRT1 := pluginruntime.New(dataDir, nil)
-	imported1, impErr := ImportStartupPluginSettings(app1, pluginRT1)
-	if impErr == nil || imported1 != 1 {
-		t.Fatalf("partial failure expected imported=1 err!=nil, got imported=%d err=%v", imported1, impErr)
-	}
-	if rem := app1.Prefs.LegacyPluginSettings(); len(rem) != 3 {
-		t.Fatalf("K012/K013: 部分失败时源缓存必须完整保留以供重试，got=%+v", rem)
-	}
-	if err := pluginRT1.WritePluginStoreKey("vendor.ok", "settings", json.RawMessage(`{"limit":99}`)); err != nil {
-		t.Fatalf("user edit vendor.ok KV: %v", err)
-	}
-	app1.SavePreferences()
-	_ = pluginRT1.Close(ctx)
-	rt1.Close(time.Second, nil, nil)
-
-	// 2. 清除故障并重启重试：vendor.fail 补导成功，existing 与用户修改的 ok 均保持优先，且源缓存彻底消费剥离。
-	if err := os.RemoveAll(failStorePath); err != nil {
-		t.Fatalf("remove fault dir: %v", err)
-	}
-	loaded2, err := prefs.LoadPreferences(dataDir)
-	if err != nil {
-		t.Fatalf("load prefs2: %v", err)
-	}
-	if rem := loaded2.LegacyPluginSettings(); len(rem) != 3 {
-		t.Fatalf("K013: 重启后应仍能读出全部待重试偏好，got=%+v", rem)
-	}
-	rt2 := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
-	app2 := &state.App{RT: rt2, DataDir: dataDir, Prefs: loaded2}
-	pluginRT2 := pluginruntime.New(dataDir, nil)
-	imported2, impErr2 := ImportStartupPluginSettings(app2, pluginRT2)
-	if impErr2 != nil || imported2 != 1 {
-		t.Fatalf("retry expected imported=1 err=nil, got imported=%d err=%v", imported2, impErr2)
-	}
-	if rem := app2.Prefs.LegacyPluginSettings(); len(rem) != 0 {
-		t.Fatalf("K012: 全部确认落库后源缓存必须已消费清空，got=%+v", rem)
-	}
-	assertKV := func(pid, want string) {
-		t.Helper()
-		raw, found, rerr := pluginRT2.ReadPluginStoreKey(pid, "settings")
-		var buf bytes.Buffer
-		_ = json.Compact(&buf, raw)
-		if rerr != nil || !found || buf.String() != want {
-			t.Fatalf("KV %s mismatch: found=%v got=%s want=%s err=%v", pid, found, buf.String(), want, rerr)
-		}
-	}
-	assertKV("vendor.existing", `{"mode":"newer"}`)
-	assertKV("vendor.ok", `{"limit":99}`)
-	assertKV("vendor.fail", `{"flag":"retry-me"}`)
-	_ = pluginRT2.Close(ctx)
-	rt2.Close(time.Second, nil, nil)
-
-	// 3. 验证 K014/K015/K017 只读种子文件读取且不删除用户源文件，以及 ResolveAppDataDir。
-	bindFile := filepath.Join(dataDir, "plugins", "plume.side-chat", "bindings.json")
-	if err := os.MkdirAll(filepath.Dir(bindFile), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bindFile, []byte(`{"b":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	seeds, err := LoadStartupSeeds(dataDir, "plume.side-chat")
-	if err != nil || string(seeds.Bindings) != `{"b":1}` || len(seeds.Marks) != 0 {
-		t.Fatalf("启动种子不完整：%+v err=%v", seeds, err)
-	}
-	if _, err := LoadStartupSeeds(dataDir, "../escape"); err == nil {
-		t.Fatal("必须拒绝越界的种子路径")
-	}
-	if _, err := os.Stat(bindFile); err != nil {
-		t.Fatalf("K017: bindings.json must not be deleted: %v", err)
-	}
+func TestResolveAppDataDir(t *testing.T) {
 	if got := ResolveAppDataDir(&state.App{RT: &state.Runtime{Data: &state.DataHub{DataDir: "/data/rt"}}}); got != "/data/rt" {
 		t.Fatalf("ResolveAppDataDir fallback mismatch: %q", got)
 	}

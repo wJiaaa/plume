@@ -191,9 +191,9 @@ func TestCommandObserverSubdirRepoAndPreExistingDirtyEnv(t *testing.T) {
 func TestChangeLockEmptyCWDMutexAndUndoWithCommit(t *testing.T) {
 	// 1. 空 CWD 自由会话必须与任意项目撤销严格互斥，反之亦然（防止 Canonical("")=="." 漏判）。
 	lock := NewChangeLock()
-	relPrompt, err := lock.BeginPrompt()
+	relPrompt, err := lock.BeginPromptFor("")
 	if err != nil {
-		t.Fatalf("BeginPrompt: %v", err)
+		t.Fatalf("BeginPromptFor: %v", err)
 	}
 	if _, uerr := lock.BeginUndoFor(t.TempDir()); uerr != ErrUndoRunning {
 		t.Fatalf("空 CWD 在途回合存在时任意项目撤销必须被拦截，实际=%v", uerr)
@@ -205,8 +205,8 @@ func TestChangeLockEmptyCWDMutexAndUndoWithCommit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginPromptFor: %v", err)
 	}
-	if _, uerr := lock.BeginUndo(); uerr != ErrUndoRunning {
-		t.Fatalf("项目在途回合存在时全局 BeginUndo 必须被拦截，实际=%v", uerr)
+	if _, uerr := lock.BeginUndoFor(""); uerr != ErrUndoRunning {
+		t.Fatalf("项目在途回合存在时全局 BeginUndoFor 必须被拦截，实际=%v", uerr)
 	}
 	relProj()
 

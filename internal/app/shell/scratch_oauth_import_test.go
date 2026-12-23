@@ -1,4 +1,4 @@
-// scratch_oauth_import_test.go 验证 scratch 孤儿目录清理、ChatGPT 订阅入口、密钥库提示条与旧版导入预览确认。
+// scratch_oauth_import_test.go 验证 scratch 孤儿目录清理、ChatGPT 订阅入口与密钥库提示条。
 package shell
 
 import (
@@ -84,7 +84,7 @@ func TestScratchPruneOrphansAndForgetOnDelete(t *testing.T) {
 	waitPathAbsent(t, aliveDir)
 }
 
-func TestChatGPTOAuthEntryAndVaultBannerAndLegacyImportPreview(t *testing.T) {
+func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 	h := newHarness(t)
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecModels

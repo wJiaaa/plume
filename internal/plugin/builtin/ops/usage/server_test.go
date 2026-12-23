@@ -67,7 +67,7 @@ func TestNewServerManifestAndExternalValidation(t *testing.T) {
 	_, extManifest := NewServer(pluginapi.Identity{
 		ID:      "official.usage",
 		Version: "2.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
 	})
 	extManifest.Artifacts = map[string]pluginapi.Artifact{
 		"darwin-arm64": {
