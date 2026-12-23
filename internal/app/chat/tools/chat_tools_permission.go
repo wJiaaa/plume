@@ -22,6 +22,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// PermissionMenuWidth 定义权限模式弹出菜单的标准宽度，使中文三档说明在常规窗宽下单行完整呈现，窄窗下仍可自动折行不截断。
+const PermissionMenuWidth float32 = 360
+
 func PermissionModeLabelFor(m locales.Messages, mode agent.PermissionMode) string {
 	switch agent.NormalizePermissionMode(mode) {
 	case agent.PermissionAsk:
@@ -202,7 +205,7 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 			Column:    ps.PaneHandle(),
 			Placement: overlay.PlacementTop,
 			Align:     overlay.AlignEnd,
-			Width:     overlay.PopoverWidthWide,
+			Width:     PermissionMenuWidth,
 			Role:      ui.RoleMenu,
 			Label:     locales.PermMenuLabel,
 			OnClose: func() {

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
+	chattools "plume/internal/app/chat/tools"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/core/llm"
@@ -85,7 +86,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	if !ok {
 		t.Fatal("点击权限按钮后未弹出权限菜单")
 	}
-	assertNear(t, "权限菜单宽度", permCard.W, overlay.PopoverWidthWide)
+	assertNear(t, "权限菜单宽度", permCard.W, chattools.PermissionMenuWidth)
 	assertNear(t, "权限菜单右对齐触发器", permCard.X+permCard.W, permBtn.X+permBtn.W)
 	assertNear(t, "权限菜单底边与触发器顶边间距", permCard.Y+permCard.H, permBtn.Y-overlay.PopoverGap)
 
