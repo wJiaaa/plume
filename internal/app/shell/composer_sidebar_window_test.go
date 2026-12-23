@@ -726,11 +726,8 @@ func TestMediaBitmapAsyncLoadAndLRUEviction(t *testing.T) {
 	// 2. 磁盘上已有但未在内存缓存的图片应异步加载，不阻塞主线程，完成后可命中。
 	h := newHarness(t)
 	raw := makeDemoPNG(t, 40, 40, color.RGBA{30, 120, 210, 255}, color.RGBA{10, 60, 140, 255})
-	if err := os.MkdirAll(deskmedia.MediaDir(&h.app.App), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	diskName := "async-disk-img.png"
-	if err := os.WriteFile(filepath.Join(deskmedia.MediaDir(&h.app.App), diskName), raw, 0o600); err != nil {
+	diskName, _, err := llm.WriteMediaBlobAtomic(deskmedia.MediaDir(&h.app.App), ".png", raw)
+	if err != nil {
 		t.Fatal(err)
 	}
 

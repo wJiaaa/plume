@@ -7,8 +7,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -53,12 +51,9 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 		}
 	}
 	mediaDir := deskmedia.MediaDir(&h.app.App)
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	bubbleName := "bubble_shot.png"
 	bubbleRaw := makeWave1TestPNG(t, 360, 260, color.RGBA{R: 30, G: 190, B: 90, A: 255})
-	if err := os.WriteFile(filepath.Join(mediaDir, bubbleName), bubbleRaw, 0o600); err != nil {
+	bubbleName, _, err := llm.WriteMediaBlobAtomic(mediaDir, ".png", bubbleRaw)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,8 +81,8 @@ func TestTranscriptInlineVideoFrameClickOpensLightboxAndBubbleThumbRefreshes(t *
 
 	// 2. 等待后台 4-worker 媒体池把纯内联视频抽帧缩略图和气泡缩略图全部异步解码落进 LRU。
 	h.applyUntil("视频抽帧与气泡缩略图全部解码就绪", func() bool {
-		_, bubbleLoading := deskmedia.MediaThumbBitmapState(&h.app.App, bubbleName, state.MediaThumbLargeMax)
-		return !bubbleLoading
+		bmp, bubbleLoading := deskmedia.MediaThumbBitmapState(&h.app.App, bubbleName, state.MediaThumbLargeMax)
+		return bmp != nil && !bubbleLoading
 	})
 	h.settle()
 

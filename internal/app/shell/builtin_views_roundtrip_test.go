@@ -440,17 +440,17 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 		env.unmountNativeViaManager("ext:plume.usage:usage:w02", seq)
 
-		// 4. 对独立临时 v6 库重复关闭重开，确认 PRAGMA user_version 恒为 6 且无新增迁移。
-		reopenPath := filepath.Join(t.TempDir(), "reopen-v6.db")
+		// 4. 对独立临时会话库重复关闭重开，确认 PRAGMA user_version 恒为 CurrentSchemaVersion 且无重复迁移。
+		reopenPath := filepath.Join(t.TempDir(), "reopen-session.db")
 		for round := 1; round <= 2; round++ {
 			st, oErr := session.Open(ctx, reopenPath)
 			if oErr != nil {
-				t.Fatalf("第 %d 次打开 v6 库失败: %v", round, oErr)
+				t.Fatalf("第 %d 次打开会话库失败: %v", round, oErr)
 			}
 			ver, vErr := st.SchemaVersion(ctx)
 			_ = st.Close()
-			if vErr != nil || ver != 6 {
-				t.Fatalf("第 %d 次重开后 user_version 应保持 6，实际=%d err=%v", round, ver, vErr)
+			if vErr != nil || ver != session.CurrentSchemaVersion {
+				t.Fatalf("第 %d 次重开后 user_version 应保持 %d，实际=%d err=%v", round, session.CurrentSchemaVersion, ver, vErr)
 			}
 		}
 	})

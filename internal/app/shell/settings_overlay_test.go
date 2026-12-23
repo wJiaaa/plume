@@ -565,7 +565,7 @@ func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
 	// 2. 真实悬停到多组代表性设置导航项，验证左侧图标槽位在动画推进期间真实产生帧间部件运动。
 	// 因为新增章节后靠下导航项可能位于左侧滚动视口之外，所以悬停前先按真实滚轮将其滚动至可视区内。
 	winH := float32(h.tester.Image().Bounds().Dy())
-	for _, label := range []string{"外观", "交互动效", "默认模型", "智能体", "网页搜索", "索引库", "项目脚本", "工作树"} {
+	for _, label := range []string{"外观", "交互动效", "默认模型", "智能体", "网页搜索", "插件", "项目脚本", "工作树"} {
 		r, ok := h.tester.Find(label)
 		if !ok {
 			t.Fatalf("设置导航中找不到 %q", label)

@@ -185,13 +185,27 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPlugins)
 	h.settle()
 
-	// 3. 展开右侧面板前先打开 Popover，确认展开面板后 Popover 自动收起；且胶囊跟随主对话区左移至竖直分隔线紧左侧（不再留在右上角）。
+	// 3. 展开右侧面板前先打开 Popover：
+	// (a) SwallowOutside=true 时首次点击外部按钮仅收起浮层、不穿透误触面板展开；
+	// (b) 浮层打开态下展开右侧面板时，watchHeaderUpdatePopoverAnchor 自动收起浮层，且胶囊跟随主对话区左移至分隔线紧左侧。
 	h.app.HostRuntime.Upd.HeaderPopoverOpen = true
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 	if err := h.tester.Click(toggleLabel); err != nil {
-		t.Fatalf("点击面板切换按钮失败：%v", err)
+		t.Fatalf("浮层展开时点击外部面板切换按钮失败：%v", err)
 	}
+	h.settle()
+	if deskupdater.IsHeaderUpdatePopoverOpen(&h.app.App) {
+		t.Fatal("点击浮层外部区域后，已展开的更新浮层应被收起")
+	}
+	if pillSwallowed, okSwallowed := h.tester.Find("更新 v0.4.2"); !okSwallowed || math.Abs(float64(pillSwallowed.X-pillRect.X)) > 1 {
+		t.Fatalf("SwallowOutside 应吞掉收起浮层的外部点击而不误触展开右侧面板：before=%+v after=%+v", pillRect, pillSwallowed)
+	}
+
+	h.app.HostRuntime.Upd.HeaderPopoverOpen = true
+	h.app.Signals.Notify(kit.DomainOverlays)
+	h.settle()
+	panelframe.TogglePanel(&h.app.panels.frame)
 	h.settle()
 	if deskupdater.IsHeaderUpdatePopoverOpen(&h.app.App) {
 		t.Fatal("展开右侧面板导致药丸左移时，已展开的更新浮层应自动收起")
