@@ -132,6 +132,11 @@ func (sess *captureSession) resetSelDrag() {
 }
 
 func (sess *captureSession) beginSelDrag(kind selDragKind, h SelHandle, orig ui.Rect) {
+	// 拖拽选区边带或手柄前先提交正在编辑的文字标注，避免文本输入框失焦残留。
+	if sess.doc != nil && sess.canvas.TextFocused() {
+		sess.canvas.FlushText(sess.doc)
+		sess.canvas.BlurText()
+	}
 	sess.dragKind = kind
 	sess.dragHandle = h
 	sess.dragOrig = orig
@@ -265,10 +270,6 @@ func enterAnnotatePhase(sess *captureSession) {
 	if sess == nil || sess.res == nil || sess.res.Image == nil {
 		return
 	}
-	if cropped := screencap.CropImage(sess.res.Image, sess.selection); cropped != nil {
-		sess.croppedImg = cropped
-		sess.croppedBmp = ui.NewBitmap(cropped)
-	}
 	imgB := sess.res.Image.Bounds()
 	scale := sess.res.Scale
 	if scale <= 0 {
@@ -291,11 +292,6 @@ func exportSessionPNG(sess *captureSession) ([]byte, *image.NRGBA, error) {
 	}
 	crop := sess.selection.Canon().Intersect(sess.res.Image.Bounds())
 	if crop.Empty() {
-		if sess.croppedImg != nil {
-			composed := eng.Composite(sess.croppedImg, sess.doc)
-			raw, err := screencap.EncodePNG(composed)
-			return raw, composed, err
-		}
 		return nil, nil, os.ErrInvalid
 	}
 	if sess.doc != nil && sess.doc.Width == sess.res.Image.Bounds().Dx() && sess.doc.Height == sess.res.Image.Bounds().Dy() {

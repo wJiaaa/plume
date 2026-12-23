@@ -233,8 +233,8 @@ func computeSelectionLogicalBounds(sess *captureSession, fallbackW, fallbackH in
 	}
 	logPerImgX := float64(capB.Dx()) / max(1.0, float64(imgB.Dx()))
 	logPerImgY := float64(capB.Dy()) / max(1.0, float64(imgB.Dy()))
-	x := capB.Min.X + int(math.Round(float64(sel.Min.X)*logPerImgX))
-	y := capB.Min.Y + int(math.Round(float64(sel.Min.Y)*logPerImgY))
+	x := capB.Min.X + int(math.Round(float64(sel.Min.X-imgB.Min.X)*logPerImgX))
+	y := capB.Min.Y + int(math.Round(float64(sel.Min.Y-imgB.Min.Y)*logPerImgY))
 	w := max(1, int(math.Round(float64(sel.Dx())*logPerImgX)))
 	h := max(1, int(math.Round(float64(sel.Dy())*logPerImgY)))
 	return mygo.Rectangle{X: x, Y: y, Width: w, Height: h}

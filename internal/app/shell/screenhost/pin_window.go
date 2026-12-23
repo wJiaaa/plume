@@ -179,6 +179,13 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 		_, exists := s.pinWins.Load(pinID)
 		return exists
 	}, func() {
+		if gb, ok := win.(interface{ Bounds() mygo.Rectangle }); ok {
+			if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {
+				if overlayBoundsOff(gb.Bounds(), at) {
+					sb.SetBounds(at)
+				}
+			}
+		}
 		if si, ok := win.(interface{ ShowInactive() }); ok {
 			si.ShowInactive()
 		} else if sh, ok := win.(interface{ Show() }); ok {

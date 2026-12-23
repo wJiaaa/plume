@@ -125,6 +125,15 @@ func (a *app) bindTSXInteraction(extUI *pluginui.ExternalUIAdapter, addCleanup f
 					deliver(pluginui.TSXPathPickResult{Status: "error", Error: vErr.Error()})
 					return
 				}
+				// 因为 TSX 插件通过系统目录选择器显式取得用户授权，所以同步写入 files.export 白名单以对齐 HostActionPickDirectory。
+				if opts.Directory && a.screenHost != nil {
+					for _, dir := range verified {
+						if err := a.screenHost.AllowExportDir(owner, dir); err != nil {
+							deliver(pluginui.TSXPathPickResult{Status: "error", Error: err.Error()})
+							return
+						}
+					}
+				}
 				deliver(pluginui.TSXPathPickResult{Status: "ok", Paths: verified})
 			})
 		},

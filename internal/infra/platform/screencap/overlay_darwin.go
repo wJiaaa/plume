@@ -2,7 +2,8 @@
 
 // overlay_darwin.go 基于 purego/objc 将 macOS 截屏覆盖窗与钉图窗调整为真正无边框的 NSPanel：
 // 移除 MyGo 默认附加的 styleTitled（避免 AppKit 强加系统圆角并在上屏时被 constrainFrameRect:toScreen:
-// 下推至菜单栏下方），同时将截屏覆盖窗提权至 NSScreenSaverWindowLevel 并保留 firstResponder。
+// 下推至菜单栏下方）、关闭系统默认的 orderFront/orderOut 缩放弹入动画，同时将截屏覆盖窗提权至
+// NSScreenSaverWindowLevel 并保留 firstResponder。
 package screencap
 
 import (
@@ -16,6 +17,7 @@ import (
 
 const (
 	nsWindowStyleMaskNonactivatingPanel uintptr = 1 << 7
+	nsWindowAnimationBehaviorNone       uintptr = 2
 	nsFloatingWindowLevel               int64   = 3
 	nsScreenSaverWindowLevel            int64   = 1000
 	nsUTF8StringEncoding                uintptr = 4
@@ -53,6 +55,7 @@ var (
 	selSetMovable                  objc.SEL
 	selSetHidesOnDeactivate        objc.SEL
 	selSetCollectionBehavior       objc.SEL
+	selSetAnimationBehavior        objc.SEL
 	selInvalidateShadow            objc.SEL
 	selLengthOfBytesUsingEncoding  objc.SEL
 	selGetCStringMaxLengthEncoding objc.SEL
@@ -98,6 +101,7 @@ func initMacOverlay() bool {
 		selSetMovable = objc.RegisterName("setMovable:")
 		selSetHidesOnDeactivate = objc.RegisterName("setHidesOnDeactivate:")
 		selSetCollectionBehavior = objc.RegisterName("setCollectionBehavior:")
+		selSetAnimationBehavior = objc.RegisterName("setAnimationBehavior:")
 		selInvalidateShadow = objc.RegisterName("invalidateShadow")
 		selLengthOfBytesUsingEncoding = objc.RegisterName("lengthOfBytesUsingEncoding:")
 		selGetCStringMaxLengthEncoding = objc.RegisterName("getCString:maxLength:encoding:")
@@ -172,6 +176,8 @@ func configureMacPanelWindow(title string, spec macPanelSpec) bool {
 	win.Send(selSetMovable, boolToUintptr(spec.movable))
 	win.Send(selSetHidesOnDeactivate, uintptr(0))
 	win.Send(selSetCollectionBehavior, spec.behavior)
+	// 因为全屏定格底图与原位钉图需与真桌面 1:1 瞬时重合，所以禁用 AppKit 对 NSPanel 默认施加的缩放弹入/退出动画。
+	win.Send(selSetAnimationBehavior, nsWindowAnimationBehaviorNone)
 	if prevFR != 0 {
 		win.Send(selMakeFirstResponder, prevFR)
 	}

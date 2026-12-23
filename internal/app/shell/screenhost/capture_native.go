@@ -10,6 +10,7 @@ import (
 	"math"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/screencapture"
@@ -66,20 +67,36 @@ func captureScreenWithDeps(ctx context.Context, deps nativeCaptureDeps) (*screen
 			src = screencapture.DisplaySource(target.displayID)
 		}
 	}
-	rawImg, err := deps.capture(ctx, src, screencapture.Options{HideCursor: true})
-	if err != nil {
-		return nil, err
+	// 并发执行抓屏与顶层窗口枚举，避免 macOS 串行等待两轮 SCShareableContent 系统 IPC 放大冻屏延迟；
+	// 抓屏失败时立即取消窗口枚举子上下文，不拖慢错误返回。
+	var (
+		rawImg *image.RGBA
+		capErr error
+		wins   []screencap.WindowRect
+		wg     sync.WaitGroup
+	)
+	listCtx, cancelList := context.WithCancel(ctx)
+	defer cancelList()
+	if deps.listWindows != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if scWins, wErr := deps.listWindows(listCtx); wErr == nil {
+				wins = convertCaptureWindows(scWins)
+			}
+		}()
+	}
+	rawImg, capErr = deps.capture(ctx, src, screencapture.Options{HideCursor: true})
+	if capErr != nil {
+		cancelList()
+	}
+	wg.Wait()
+	if capErr != nil {
+		return nil, capErr
 	}
 	nrgba := rgbaToNRGBA(rawImg)
 	if nrgba == nil {
 		return nil, errors.New("screencapture: empty image")
-	}
-
-	var wins []screencap.WindowRect
-	if deps.listWindows != nil {
-		if scWins, wErr := deps.listWindows(ctx); wErr == nil {
-			wins = convertCaptureWindows(scWins)
-		}
 	}
 	return buildNativeCaptureResult(nrgba, target, hasDisplay, wins), nil
 }
@@ -201,6 +218,11 @@ func rgbaToNRGBA(src *image.RGBA) *image.NRGBA {
 		return nil
 	}
 	b := src.Bounds()
+	// MyGo screencapture 交付的屏幕帧均为全不透明 sRGB（A=0xff）且下游严格只读，
+	// 零起点且不透明时直接零拷贝共享底层字节切片，省去 4K/5K 约 32MB 逐像素重拷贝。
+	if b.Min == (image.Point{}) && src.Opaque() {
+		return &image.NRGBA{Pix: src.Pix, Stride: src.Stride, Rect: b}
+	}
 	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
 	return dst

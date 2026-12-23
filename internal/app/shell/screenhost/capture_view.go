@@ -34,6 +34,12 @@ func (s *Service) buildCaptureOverlayView(sess *captureSession) {
 
 	var host ui.Element
 	host = ui.Box().Key("shot-overlay-host").Ref(&host).Style(st.Width(st.Fill), st.Height(st.Fill))
+	// 静态全屏定格底图挂载在常驻外层宿主节点上，选区与标注阶段切换时不连带底图卸载重建，杜绝切阶段闪帧。
+	host.Draw(func(painter *ui.Painter, r ui.Rect) {
+		if sess.fullBmp != nil {
+			painter.ImageRegion(sess.fullBmp, ui.Rect{}, r, ui.ImageOptions{})
+		}
+	})
 	hostSize := host.Size()
 	host.Children(func() {
 		ui.DynamicOn(sess.phaseSig.Get, func(ph capturePhase) {
@@ -154,7 +160,7 @@ func (s *Service) buildPickPhase(palReader ui.Reader[theme.Palette], locFn func(
 	}
 
 	root.OnPointerMove(func(x, y float32) {
-		if sess.dragging {
+		if sess.pickState != pickIdle {
 			return
 		}
 		sx, sy := scaleFactors()
@@ -170,39 +176,46 @@ func (s *Service) buildPickPhase(palReader ui.Reader[theme.Palette], locFn func(
 			if ev.Button != 0 {
 				return
 			}
+			// 按下左键仅进入待判别态，未达 minSelectionPx 拖动阈值前保持窗口悬停高亮与放大镜，避免单击瞬间闪暗。
 			sess.hoverX, sess.hoverY = clampImagePoint(float64(imgB.Min.X)+float64(ev.X)*sx, float64(imgB.Min.Y)+float64(ev.Y)*sy, imgB)
 			sess.hasHover = true
 			sess.loupeCopied = false
-			sess.dragging = true
+			sess.pickState = pickPressPending
 			sess.dragKind = selDragCreate
 			sess.dragStartX, sess.dragStartY = sess.hoverX, sess.hoverY
 			sess.dragStartWin = ev.Window
 			sess.dragAccumX, sess.dragAccumY = 0, 0
 			sess.selection = image.Rectangle{}
-			sess.bump()
 		case ui.PointerMove:
-			if !sess.dragging {
+			if sess.pickState == pickIdle {
 				return
 			}
 			sess.dragAccumX = ev.Window.X - sess.dragStartWin.X
 			sess.dragAccumY = ev.Window.Y - sess.dragStartWin.Y
+			if sess.pickState == pickPressPending {
+				if math.Hypot(float64(sess.dragAccumX), float64(sess.dragAccumY)) < float64(minSelectionPx) {
+					return
+				}
+				sess.pickState = pickBoxDragging
+			}
 			curX := sess.dragStartX + float32(float64(sess.dragAccumX)*sx)
 			curY := sess.dragStartY + float32(float64(sess.dragAccumY)*sy)
 			sess.selection = image.Rect(int(sess.dragStartX), int(sess.dragStartY), int(curX), int(curY)).Canon().Intersect(imgB)
 			sess.bump()
 		case ui.PointerRelease:
-			if !sess.dragging {
+			if sess.pickState == pickIdle {
 				return
 			}
+			wasClick := sess.pickState == pickPressPending || math.Hypot(float64(sess.dragAccumX), float64(sess.dragAccumY)) < float64(minSelectionPx)
 			minImgPx := int(math.Round(float64(minSelectionPx) * max(sx, sy)))
-			if math.Hypot(float64(sess.dragAccumX), float64(sess.dragAccumY)) < float64(minSelectionPx) {
+			if wasClick {
 				if mapped, ok := pickWindowRectInImage(sess.res, sess.dragStartX, sess.dragStartY); ok {
 					sess.selection = mapped
 				} else {
 					sess.selection = image.Rectangle{}
 				}
 			}
-			sess.dragging = false
+			sess.pickState = pickIdle
 			sess.dragKind = selDragNone
 			sess.dragAccumX, sess.dragAccumY = 0, 0
 			if sess.selection.Dx() >= max(8, minImgPx) && sess.selection.Dy() >= max(8, minImgPx) {
@@ -213,21 +226,17 @@ func (s *Service) buildPickPhase(palReader ui.Reader[theme.Palette], locFn func(
 				enterAnnotatePhase(sess)
 				return
 			}
+			sess.selection = image.Rectangle{}
 			sess.bump()
 		case ui.PointerCancel:
-			sess.dragging = false
+			sess.pickState = pickIdle
 			sess.dragKind = selDragNone
 			sess.dragAccumX, sess.dragAccumY = 0, 0
+			sess.selection = image.Rectangle{}
 			sess.bump()
 		}
 	})
 
-	// 底图：100% 不透明定格快照，与真实桌面 1:1 重合，不参与淡入。
-	root.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if sess.fullBmp != nil {
-			painter.ImageRegion(sess.fullBmp, ui.Rect{}, r, ui.ImageOptions{})
-		}
-	})
 	root.Children(func() {
 		buildPickOverlayLayer(sess, imgB, palReader, locFn, reducedFn)
 	})

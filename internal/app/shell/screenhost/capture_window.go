@@ -35,6 +35,16 @@ const (
 	selDragResize
 )
 
+// pickPointerState 描述选区阶段（phasePick）的闭合指针交互状态，
+// 将「按下待判别（< minSelectionPx）」与「正式拉框」彻底分离，防止单击选窗瞬间掉入全屏压暗空洞。
+type pickPointerState uint8
+
+const (
+	pickIdle pickPointerState = iota
+	pickPressPending
+	pickBoxDragging
+)
+
 type captureOutcome struct {
 	action   string
 	png      []byte
@@ -65,7 +75,7 @@ type captureSession struct {
 	uiRev        *ui.Signal[uint64]
 	revealedSig  *ui.Signal[bool]
 
-	dragging     bool
+	pickState    pickPointerState
 	dragKind     selDragKind
 	dragHandle   SelHandle
 	dragStartX   float32
@@ -76,11 +86,9 @@ type captureSession struct {
 	dragAccumY   float32
 	selection    image.Rectangle
 
-	croppedImg *image.NRGBA
-	croppedBmp *ui.Bitmap
-	doc        *eng.Document
-	canvas     eng.CanvasState
-	toolbar    toolbarPlacementState
+	doc     *eng.Document
+	canvas  eng.CanvasState
+	toolbar toolbarPlacementState
 
 	doneOnce sync.Once
 	doneCh   chan captureOutcome
@@ -312,10 +320,20 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 			sess.revealedSig.Set(true)
 		}
 		sess.bump()
+		// 上屏前先核验并校正隐藏期间可能发生的边界漂移，避免首次显窗闪出 1 帧错位；
+		// Show 本身已聚焦窗口，仅在无 Show 的轻替身句柄上回落 Focus，避免 macOS 重复 makeKeyAndOrderFront:。
+		if gb, ok := win.(interface{ Bounds() mygo.Rectangle }); ok {
+			if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {
+				if overlayBoundsOff(gb.Bounds(), targetBounds) {
+					sb.SetBounds(targetBounds)
+				}
+			}
+		}
 		if sh, ok := win.(interface{ Show() }); ok {
 			sh.Show()
+		} else {
+			win.Focus()
 		}
-		win.Focus()
 		if gb, ok := win.(interface{ Bounds() mygo.Rectangle }); ok {
 			if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {
 				if overlayBoundsOff(gb.Bounds(), targetBounds) {

@@ -54,26 +54,25 @@ func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn f
 	resolveBounds := func() ui.Rect {
 		hsz := hostSize.Get()
 		rsz := rootSize.Get()
-		b := root.Bounds()
+		// 优先读取已布局完成的常驻外层 host.Bounds()，避免标注子树首帧尚未完成测量时产生空边界。
+		b := host.Bounds()
 		if b.W <= 0 || b.H <= 0 {
-			if hb := host.Bounds(); hb.W > 0 && hb.H > 0 {
-				b = hb
-			}
+			b = root.Bounds()
 		}
 		if b.W <= 0 {
-			if rsz.Width > 0 {
-				b.W = rsz.Width
-			} else if hsz.Width > 0 {
+			if hsz.Width > 0 {
 				b.W = hsz.Width
+			} else if rsz.Width > 0 {
+				b.W = rsz.Width
 			} else {
 				b.W = fallbackW
 			}
 		}
 		if b.H <= 0 {
-			if rsz.Height > 0 {
-				b.H = rsz.Height
-			} else if hsz.Height > 0 {
+			if hsz.Height > 0 {
 				b.H = hsz.Height
+			} else if rsz.Height > 0 {
+				b.H = rsz.Height
 			} else {
 				b.H = fallbackH
 			}
@@ -98,11 +97,8 @@ func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn f
 	}
 
 	root.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if sess.fullBmp != nil {
-			painter.ImageRegion(sess.fullBmp, ui.Rect{}, r, ui.ImageOptions{})
-		}
 		curSel := imgRectToOverlay(sess.selection, imgB, r)
-		drawCutoutDim(painter, r, curSel, st.RGBA(0, 0, 0, 0.30))
+		drawCutoutDim(painter, r, curSel, st.RGBA(0, 0, 0, scrimDimAlpha))
 	})
 	ui.Effect(func() {
 		_ = sess.watchUI()

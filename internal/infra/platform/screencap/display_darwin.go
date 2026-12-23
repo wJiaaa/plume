@@ -1,6 +1,7 @@
 //go:build darwin && !ios
 
-// display_darwin.go 根据只读指针位置选择 macOS 活跃显示器，并统一 AppKit 与 CoreGraphics 的坐标方向。
+// display_darwin.go 基于只读指针位置与 CoreGraphics 几何查询选择 macOS 活跃显示器（零 cgo、零抓屏），
+// 并统一 AppKit（主屏左下原点）与 CoreGraphics（主屏左上原点）坐标方向，供官方 screencapture.DisplaySource 定位目标屏。
 package screencap
 
 import (
@@ -8,46 +9,89 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"structs"
 	"sync"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 )
 
+type cgPoint struct {
+	_ structs.HostLayout
+	X float64
+	Y float64
+}
+
+type cgSize struct {
+	_      structs.HostLayout
+	Width  float64
+	Height float64
+}
+
+type cgRect struct {
+	_      structs.HostLayout
+	Origin cgPoint
+	Size   cgSize
+}
+
 type darwinDisplay struct {
-	index  int
+	id     uint32
 	bounds image.Rectangle
 	cursor image.Point
 }
 
 var (
-	macAppKitMouseOnce sync.Once
-	macAppKitMouseErr  error
-	clsNSEvent         objc.Class
-	selMouseLocation   objc.SEL
+	macDisplayOnce sync.Once
+	macDisplayErr  error
+
+	fnCGMainDisplayID        func() uint32
+	fnCGDisplayBounds        func(display uint32) cgRect
+	fnCGGetActiveDisplayList func(maxDisplays uint32, displays *uint32, count *uint32) int32
+
+	clsNSEvent       objc.Class
+	selMouseLocation objc.SEL
 )
 
-func initMacAppKitMouse() error {
-	macAppKitMouseOnce.Do(func() {
-		if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_GLOBAL|purego.RTLD_NOW); err != nil {
-			macAppKitMouseErr = err
+func initMacDisplayQuery() error {
+	macDisplayOnce.Do(func() {
+		cg, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_GLOBAL|purego.RTLD_NOW)
+		if err != nil {
+			macDisplayErr = err
 			return
 		}
+		if _, err := purego.Dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", purego.RTLD_GLOBAL|purego.RTLD_NOW); err != nil {
+			macDisplayErr = err
+			return
+		}
+		purego.RegisterLibFunc(&fnCGMainDisplayID, cg, "CGMainDisplayID")
+		purego.RegisterLibFunc(&fnCGDisplayBounds, cg, "CGDisplayBounds")
+		purego.RegisterLibFunc(&fnCGGetActiveDisplayList, cg, "CGGetActiveDisplayList")
+
 		clsNSEvent = objc.GetClass("NSEvent")
 		if clsNSEvent == 0 {
-			macAppKitMouseErr = errors.New("NSEvent class unavailable")
+			macDisplayErr = errors.New("NSEvent class unavailable")
 			return
 		}
 		selMouseLocation = objc.RegisterName("mouseLocation")
 	})
-	return macAppKitMouseErr
+	return macDisplayErr
+}
+
+func activeDisplay() (DisplayTarget, bool) {
+	display, err := pointerDarwinDisplay()
+	if err != nil || display.bounds.Empty() {
+		return DisplayTarget{}, false
+	}
+	return DisplayTarget{
+		DisplayID: display.id,
+		Bounds:    display.bounds,
+		Cursor:    display.cursor,
+		HasCursor: true,
+	}, true
 }
 
 func pointerDarwinDisplay() (darwinDisplay, error) {
-	if !initMacCoreGraphics() {
-		return darwinDisplay{}, errors.New("CoreGraphics unavailable")
-	}
-	if err := initMacAppKitMouse(); err != nil {
+	if err := initMacDisplayQuery(); err != nil {
 		return darwinDisplay{}, err
 	}
 	var count uint32
@@ -59,7 +103,7 @@ func pointerDarwinDisplay() (darwinDisplay, error) {
 		return darwinDisplay{}, fmt.Errorf("enumerate displays failed: %d", code)
 	}
 	displays := make([]darwinDisplay, 0, count)
-	for i, id := range ids[:count] {
+	for _, id := range ids[:count] {
 		rect := fnCGDisplayBounds(id)
 		bounds := image.Rect(
 			int(math.Round(rect.Origin.X)), int(math.Round(rect.Origin.Y)),
@@ -68,7 +112,7 @@ func pointerDarwinDisplay() (darwinDisplay, error) {
 		if bounds.Empty() {
 			continue
 		}
-		displays = append(displays, darwinDisplay{index: i + 1, bounds: bounds})
+		displays = append(displays, darwinDisplay{id: id, bounds: bounds})
 	}
 	if len(displays) == 0 {
 		return darwinDisplay{}, errors.New("no active display with non-empty bounds")
@@ -125,13 +169,4 @@ func clampPointToBounds(pt image.Point, bounds image.Rectangle) image.Point {
 	x := min(bounds.Max.X-1, max(bounds.Min.X, pt.X))
 	y := min(bounds.Max.Y-1, max(bounds.Min.Y, pt.Y))
 	return image.Pt(x, y)
-}
-
-// captureResult 将已选屏幕的逻辑几何与像素采集结果组合成统一返回值。
-func (display darwinDisplay) captureResult(img *image.NRGBA, windows []WindowRect) *CaptureResult {
-	result := buildDarwinCaptureResult(img, windows, display.bounds)
-	// 初始放大镜必须使用选定显示器时的指针快照，避免采集期间移动后落到另一块屏幕。
-	result.Cursor = display.cursor
-	result.HasCursor = true
-	return result
 }

@@ -23,6 +23,8 @@ const (
 	loupeGlassPx  = float32(132)
 	loupeReadoutH = float32(56)
 	loupeOffsetPx = float32(18)
+	// scrimDimAlpha 统一选区悬停、空白桌面、拉框中与标注阶段全部遮罩压暗度，杜绝跨状态明暗跳变。
+	scrimDimAlpha float32 = 0.30
 )
 
 type overlayToast struct {
@@ -209,11 +211,9 @@ func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, palReader
 	pickLayer := ui.Box().Key("shot-pick-layer").Style(attrs...).IgnoreInput(true)
 	theme.RepaintOn(pickLayer, palReader)
 	pickLayer.Draw(func(painter *ui.Painter, r ui.Rect) {
-		if enterAlpha != nil && enterAlpha.Peek() <= 0.001 {
-			return
-		}
+		boxDragging := sess.pickState == pickBoxDragging
 		var hoverWinImg image.Rectangle
-		if !sess.dragging && sess.hasHover {
+		if !boxDragging && sess.hasHover {
 			if mapped, ok := pickWindowRectInImage(sess.res, sess.hoverX, sess.hoverY); ok {
 				hoverWinImg = mapped
 			}
@@ -224,34 +224,38 @@ func buildPickOverlayLayer(sess *captureSession, imgB image.Rectangle, palReader
 		}
 		drawPickOverlayLayer(painter, r, sess, imgB, hoverWinImg, palReader.Peek(), locales.In(curLoc))
 	})
+	// 淡入透明度完全由 GPU 级 ui.LiveOpacity(enterAlpha) 合成，仅在交互状态或语言变化时触发重绘，避免淡入期间每帧重画放大镜。
 	ui.Effect(func() {
 		_ = sess.watchUI()
 		if locFn != nil {
 			_ = locFn()
-		}
-		if enterAlpha != nil {
-			_ = enterAlpha.Get()
 		}
 		pickLayer.Repaint()
 	})
 }
 
 func drawPickOverlayLayer(painter *ui.Painter, r ui.Rect, sess *captureSession, imgB, hoverWinImg image.Rectangle, pal theme.Palette, m locales.Messages) {
+	dim := s.RGBA(0, 0, 0, scrimDimAlpha)
+	boxDragging := sess.pickState == pickBoxDragging
 	switch {
-	case sess.dragging && !sess.selection.Empty():
-		selR := imgRectToOverlay(sess.selection, imgB, r)
-		drawCutoutDim(painter, r, selR, s.RGBA(0, 0, 0, 0.30))
-		painter.Border(ui.Rect{X: selR.X - 1, Y: selR.Y - 1, W: selR.W + 2, H: selR.H + 2}, s.RGBA(0, 0, 0, 0.35), 1, 0)
-		painter.Border(selR, pal.Accent, 1, 0)
+	case boxDragging:
+		if !sess.selection.Empty() {
+			selR := imgRectToOverlay(sess.selection, imgB, r)
+			drawCutoutDim(painter, r, selR, dim)
+			painter.Border(ui.Rect{X: selR.X - 1, Y: selR.Y - 1, W: selR.W + 2, H: selR.H + 2}, s.RGBA(0, 0, 0, 0.35), 1, 0)
+			painter.Border(selR, pal.Accent, 1, 0)
+		} else {
+			painter.Fill(r, dim, 0)
+		}
 	case !hoverWinImg.Empty():
 		winR := imgRectToOverlay(hoverWinImg, imgB, r)
-		drawCutoutDim(painter, r, winR, s.RGBA(0, 0, 0, 0.30))
+		drawCutoutDim(painter, r, winR, dim)
 		painter.Border(winR, pal.Accent, 2, 0)
 		drawWindowSizePill(painter, r, winR)
 	default:
-		painter.Fill(r, s.RGBA(0, 0, 0, 0.25), 0)
+		painter.Fill(r, dim, 0)
 	}
-	if sess.showLoupe && !sess.dragging && sess.hasHover {
+	if sess.showLoupe && !boxDragging && sess.hasHover {
 		drawColorLoupe(painter, r, sess.res.Image, int(sess.hoverX), int(sess.hoverY), pal, m, sess.loupeCopied)
 	}
 }
