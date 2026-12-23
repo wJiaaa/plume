@@ -177,3 +177,54 @@ func TestLinkIconNil(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+// TestLinkIconUnifiedForCodeLinkAndBacktickLabel 验证反引号 CodeLink 与带图标的 [`file`](path)
+// 均统一前置图标、去灰底、使用正文比例字体，且复制纯文本与 Markdown 时不泄露内部占位符。
+func TestLinkIconUnifiedForCodeLinkAndBacktickLabel(t *testing.T) {
+	th := &Theme{
+		FontSize:       14,
+		CodeFont:       "monospace",
+		CodeBackground: style.RGB(230, 232, 236),
+	}
+	o := linkIcons(nil)
+	o.Theme = func() *Theme { return th }
+	o.CodeLink = func(code string) (string, bool) {
+		if strings.HasSuffix(code, ".go") {
+			return "file:" + code, true
+		}
+		return "", false
+	}
+	src := "Open `app.go` and [`main.go`](main.go) plus `plain`\n"
+	tt, st := rvView(t, ui.NewSignal(src), o)
+	wantVisible := "Open \uFFFC\u2060app.go and \uFFFC\u2060main.go plus plain"
+	if !tt.HasText(wantVisible) {
+		t.Fatalf("CodeLink 与反引号链接应统一前置图标：got=%q want=%q", tt.Texts(), wantVisible)
+	}
+	for _, label := range []string{"app.go", "main.go"} {
+		sp := spanText(st, label)
+		if sp == nil {
+			t.Fatalf("未找到链接 span %q", label)
+		}
+		rs := style.Resolve(sp.Style)
+		if rs.Background().IsSet() {
+			t.Fatalf("%q 不应带行内代码灰底：bg=%+v", label, rs.Background())
+		}
+		if rs.Font() == th.CodeFont {
+			t.Fatalf("%q 不应保留等宽字体：font=%q", label, rs.Font())
+		}
+	}
+	plain := spanText(st, "plain")
+	if plain == nil || !style.Resolve(plain.Style).Background().IsSet() {
+		t.Fatalf("普通行内代码 plain 应保留灰底盒：sp=%+v", plain)
+	}
+
+	k := rvElemOf(t, st, 1)
+	parts := []ui.SelectedText{rvPart(k, wantVisible, 0, len([]rune(wantVisible)))}
+	if got, want := st.copyText(parts), "Open app.go and main.go plus plain"; got != want {
+		t.Fatalf("纯文本复制不符：got=%q want=%q", got, want)
+	}
+	if got, want := st.copyMarkdown(parts), strings.TrimSuffix(src, "\n"); got != want {
+		t.Fatalf("Markdown 复制不符：got=%q want=%q", got, want)
+	}
+	assertCleanTester(t, tt)
+}

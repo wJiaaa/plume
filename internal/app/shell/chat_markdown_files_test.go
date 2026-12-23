@@ -356,7 +356,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 
 	resumeScans()
 	waitFrameUntil("后台重扫完成后新增文件升格为短链", func() bool {
-		return h.tester.HasText("稍后新增 added.go。") && !h.tester.HasText("internal/app/shell/added.go")
+		return h.tester.HasText("稍后新增 \uFFFC\u2060added.go。") && !h.tester.HasText("internal/app/shell/added.go")
 	})
 }
 
@@ -424,7 +424,7 @@ func TestColdSessionOpenPrewarmsFileLinkIconsWithoutReflow(t *testing.T) {
 	const (
 		firstItemText  = "\uFFFC\u2060arc_chat_experience_test.go：删除赞/踩互斥断言"
 		secondItemText = "\uFFFC\u2060chat_turn_anchor_test.go：改为检查复制按钮"
-		verifyItemText = "验证：已检查 action、icons 与 run.go。"
+		verifyItemText = "验证：已检查 \uFFFC\u2060action、\uFFFC\u2060icons 与 \uFFFC\u2060run.go。"
 	)
 	h.tester.Frame()
 	if !h.tester.HasText(firstItemText) {

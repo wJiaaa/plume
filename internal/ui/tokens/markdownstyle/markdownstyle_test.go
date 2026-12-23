@@ -111,3 +111,35 @@ func TestBodyTextColor(t *testing.T) {
 		t.Fatalf("明暗中点正文色应按 DarkMix 连续插值：got=%+v want=%+v", got, want)
 	}
 }
+
+func TestLinkColor(t *testing.T) {
+	light := theme.Compute(false, theme.AccentBlue, 0.5)
+	dark := theme.Compute(true, theme.AccentBlue, 0.5)
+	mid := theme.Mix(light, dark, 0.5)
+
+	lcLight := LinkColor(light)
+	lcDark := LinkColor(dark)
+	lcMid := LinkColor(mid)
+
+	if lcLight == light.Accent {
+		t.Fatalf("浅色正文链接色应收敛为沉稳钢蓝而非直接使用高饱和 Accent：got=%+v", lcLight)
+	}
+	if lcDark == dark.Accent {
+		t.Fatalf("深色正文链接色应向次墨柔化而非直接使用原始 Accent：got=%+v", lcDark)
+	}
+	if lcMid == lcLight || lcMid == lcDark {
+		t.Fatalf("明暗中点链接色应按 DarkMix 连续插值：light=%+v mid=%+v dark=%+v", lcLight, lcMid, lcDark)
+	}
+	for name, tc := range map[string]theme.Palette{
+		"light-blue":   light,
+		"dark-blue":    dark,
+		"light-amber":  theme.Compute(false, theme.AccentAmber, 0.5),
+		"dark-emerald": theme.Compute(true, theme.AccentEmerald, 0.5),
+		"light-violet": theme.Compute(false, theme.AccentViolet, 0.5),
+	} {
+		col := LinkColor(tc)
+		if ratio := ContrastRatio(CompositeOver(tc.Shell, col), tc.Shell); ratio < 4.5 {
+			t.Fatalf("%s 链接色对比度不足 4.5：ratio=%.2f col=%+v shell=%+v", name, ratio, col, tc.Shell)
+		}
+	}
+}

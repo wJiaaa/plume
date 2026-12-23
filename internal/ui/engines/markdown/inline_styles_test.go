@@ -489,7 +489,7 @@ func TestCodeFileLinkLineSharesSinglePill(t *testing.T) {
 	tt.SetLocale("zh-CN")
 	tt.Frame()
 
-	// 1. 第一段：`types.go` 与 `:323` 共享同一个非零 Box。
+	// 1. 第一段：`types.go` 与 `:323` 共享同一个非零 Box，且统一为无灰底、正文比例字的文件签样式。
 	para0 := v.st.root.kids.Peek()[0]
 	var typesBox uint32
 	for _, pc := range para0.pieces.Peek() {
@@ -500,6 +500,15 @@ func TestCodeFileLinkLineSharesSinglePill(t *testing.T) {
 			}
 			if spans[0].Box == 0 || spans[0].Box != spans[1].Box {
 				t.Fatalf("文件名与行号应共享同一非零 Box，got=%d vs %d", spans[0].Box, spans[1].Box)
+			}
+			for _, sp := range spans {
+				rs := style.Resolve(sp.Style)
+				if rs.Background().IsSet() {
+					t.Fatalf("反引号文件签应与普通文件链接统一去掉灰底盒，got bg=%+v", rs.Background())
+				}
+				if rs.Font() == th.CodeFont {
+					t.Fatalf("反引号文件签应使用正文比例字体而非等宽字体，got font=%q", rs.Font())
+				}
 			}
 			typesBox = spans[0].Box
 		}
@@ -524,7 +533,7 @@ func TestCodeFileLinkLineSharesSinglePill(t *testing.T) {
 		t.Fatalf("相邻两个文件签应有不同 Box 编号，got=%v", boxes)
 	}
 
-	// 3. 像素验证：第一段中 `types.go:323` 所在行只能出现 1 个连续灰底胶囊，不得裂成 2 块。
+	// 3. 像素验证：第一段中 `types.go:323` 不得绘制灰底胶囊背景（字隙像素保持纯白底色）。
 	chipInfo, ok := tt.AccessByRole(ui.RoleLink, "types.go:323")
 	if !ok {
 		t.Fatalf("找不到渲染后的 types.go:323 链接节点，texts=%q", tt.Texts())
@@ -532,37 +541,28 @@ func TestCodeFileLinkLineSharesSinglePill(t *testing.T) {
 	chipRect := chipInfo.Bounds
 	img := tt.Image()
 	b := img.Bounds()
-	isWhite := func(x, y int) bool {
+	isCodeBg := func(x, y int) bool {
 		r, g, bl, _ := img.At(x, y).RGBA()
-		return r>>8 >= 248 && g>>8 >= 248 && bl>>8 >= 248
+		dr := int(r>>8) - int(th.CodeBackground.R)
+		dg := int(g>>8) - int(th.CodeBackground.G)
+		db := int(bl>>8) - int(th.CodeBackground.B)
+		return dr >= -6 && dr <= 6 && dg >= -6 && dg <= 6 && db >= -6 && db <= 6
 	}
 	yMid := int(chipRect.Y + chipRect.H/2)
 	yTop := max(b.Min.Y, yMid-3)
 	yBot := min(b.Max.Y-1, yMid+3)
 	x0 := max(b.Min.X, int(chipRect.X))
 	x1 := min(b.Max.X-1, int(chipRect.X+chipRect.W))
-	var segs [][2]int
-	inSeg, segStart := false, 0
+	codeBgHits := 0
 	for x := x0; x <= x1; x++ {
-		colHasFill := true
 		for y := yTop; y <= yBot; y++ {
-			if isWhite(x, y) {
-				colHasFill = false
-				break
+			if isCodeBg(x, y) {
+				codeBgHits++
 			}
 		}
-		if colHasFill && !inSeg {
-			inSeg, segStart = true, x
-		} else if !colHasFill && inSeg {
-			inSeg = false
-			segs = append(segs, [2]int{segStart, x - 1})
-		}
 	}
-	if inSeg {
-		segs = append(segs, [2]int{segStart, x1})
-	}
-	if len(segs) != 1 || segs[0][1]-segs[0][0]+1 < int(chipRect.W)-8 {
-		t.Fatalf("types.go:323 应渲染为 1 个连续灰底胶囊，实际检测到 %d 段 segs=%v（rect=%+v）", len(segs), segs, chipRect)
+	if codeBgHits > 8 {
+		t.Fatalf("反引号文件签不应渲染行内代码灰底胶囊：codeBgHits=%d（rect=%+v）", codeBgHits, chipRect)
 	}
 
 	// 4. 悬停下划线像素验证：悬停在左半边 `types.go` 时，右半边 `:323` 下方也必须同步浮现蓝色下划线；

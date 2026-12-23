@@ -67,10 +67,6 @@ func (sb *Builder) inlines(from, to int, s Style) {
 			}
 		case parser.Code:
 			cs := sb.htmlStyle(s)
-			if !cs.Code {
-				sb.nextCodeBox()
-			}
-			cs.Code = true
 			// The code's text is its source's bytes but for the spaces
 			// stripped at its ends and line endings as spaces.
 			a, z := CodeStart(sb.Doc.Source(), n), n.End-(CodeStart(sb.Doc.Source(), n)-n.Start)
@@ -86,12 +82,20 @@ func (sb *Builder) inlines(from, to int, s Style) {
 				sb.p.Resolved = append(sb.p.Resolved, dest)
 			}
 			if dest == "" || s.InLink {
+				if !cs.Code {
+					sb.nextCodeBox()
+				}
+				cs.Code = true
 				sb.add(n.Text, a, min(a+len(n.Text), z), z-a == len(n.Text), cs, link)
 				continue
 			}
-			// A link of its own that keeps the code's look.
+			// 反引号命中文件签等 CodeLink 时统一走普通文件链接视觉语言（去灰底盒、正文比例字、前置文件图标），
+			// 避免句内与显式 Markdown 文件链接分裂为两套样式。
 			cs.InLink = true
+			cs.Code = false
+			cs.Color = syntax.Color{}
 			prev := sb.cur
+			sb.addLinkIcon(n, dest, cs, k)
 			sb.add(n.Text, a, min(a+len(n.Text), z), z-a == len(n.Text), cs, k)
 			if sb.cur != nil && sb.cur != prev {
 				sb.cur.Dest = dest
@@ -127,8 +131,18 @@ func (sb *Builder) inlines(from, to int, s Style) {
 			cs.Color = syntax.Color{} // the link's
 			save := sb.linkIndex
 			sb.linkIndex = k
-			sb.addLinkIcon(n, cs, k)
-			sb.inlines(k+1, n.Next, cs)
+			hasIcon := sb.addLinkIcon(n, n.Dest, cs, k)
+			// 带文件图标且文案为单一反引号代码（如 [`foo.go`](foo.go)）时与 [foo.go](foo.go) 统一去掉灰底盒。
+			if hasIcon && k+1 < n.Next && in[k+1].Kind == parser.Code && in[k+1].Next == n.Next {
+				cn := &in[k+1]
+				a, z := CodeStart(sb.Doc.Source(), cn), cn.End-(CodeStart(sb.Doc.Source(), cn)-cn.Start)
+				if z-a == len(cn.Text)+2 && sb.Doc.Source()[a] == ' ' {
+					a++
+				}
+				sb.add(cn.Text, a, min(a+len(cn.Text), z), z-a == len(cn.Text), cs, k)
+			} else {
+				sb.inlines(k+1, n.Next, cs)
+			}
 			sb.linkIndex = save
 		case parser.Image:
 			// Block-only image paragraphs are rendered by images. Other images
@@ -201,12 +215,11 @@ func (sb *Builder) inlines(from, to int, s Style) {
 // icon does.
 const LinkIconJoiner = '\u2060'
 
-// addLinkIcon adds the object Options.LinkIcon makes for link n, the
-// inline k of its block, in style s. It comes from no source, so that it
-// copies as nothing.
-func (sb *Builder) addLinkIcon(n *parser.Inline, s Style, k int) {
-	if sb.LinkIcon == nil || n.Pending {
-		return
+// addLinkIcon 为链接 n（或命中 CodeLink 的行内代码）在首个词前插入前置图标对象，返回是否成功插入；
+// 图标本身不对应任何源码字节，复制纯文本与 Markdown 时自动忽略。
+func (sb *Builder) addLinkIcon(n *parser.Inline, dest string, s Style, k int) bool {
+	if sb.LinkIcon == nil || n.Pending || dest == "" {
+		return false
 	}
 	size := sb.Theme.FontSize
 	if s.Size != 0 {
@@ -216,9 +229,9 @@ func (sb *Builder) addLinkIcon(n *parser.Inline, s Style, k int) {
 		size *= 0.75
 	}
 	sb.p.QueriedLinkIcon = true
-	o, ok := sb.LinkIcon(n.Dest, size)
+	o, ok := sb.LinkIcon(dest, size)
 	if !ok || !(o.Width > 0) {
-		return
+		return false
 	}
 	p := sb.p
 	p.Objects = append(p.Objects, MathObject{Rune: p.Runes, Src: n.Start, End: n.Start, Draw: o.Draw})
@@ -230,6 +243,7 @@ func (sb *Builder) addLinkIcon(n *parser.Inline, s Style, k int) {
 	p.Marks = append(p.Marks, RunMark{Rune: p.Runes, Src: n.Start, End: n.Start})
 	p.Runes++
 	sb.addSpan(string(LinkIconJoiner), n.Start, n.Start, false, s, k, 1)
+	return true
 }
 
 // mathObject adds math n, within text of style s, as the object

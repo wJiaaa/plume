@@ -146,7 +146,7 @@ func plumeMarkdownTheme(
 		LetterSpacing:       prof.LetterSpacing,
 		Text:                markdownstyle.BodyTextColor(p),
 		Muted:               p.InkMuted,
-		Link:                p.Accent,
+		Link:                markdownstyle.LinkColor(p),
 		Strong:              strong,
 		StrongWeight:        strongWeight,
 		BlockSpacing:        gap,

@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -311,17 +312,27 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 	samples := make(map[string][]byte, len(files))
 	for _, name := range files {
 		pix := renderIconSample(name)
-		// 确认图标确实绘制了非背景色像素。
+		// 确认图标确实绘制了非背景色像素，且色调跟随 markdownstyle.LinkColor（不再出现绿色测试瓶等跳脱多色）。
 		bg := pix[:4]
+		wantInk := markdownstyle.LinkColor(pal)
 		hasInk := false
+		maxInkB, maxInkG := uint8(0), uint8(0)
 		for i := 0; i+3 < len(pix); i += 4 {
 			if pix[i] != bg[0] || pix[i+1] != bg[1] || pix[i+2] != bg[2] {
 				hasInk = true
-				break
+				if pix[i+2] > maxInkB {
+					maxInkB = pix[i+2]
+				}
+				if pix[i+1] > maxInkG {
+					maxInkG = pix[i+1]
+				}
 			}
 		}
 		if !hasInk {
 			t.Fatalf("%s 的 Markdown 行内图标未绘制出可见像素", name)
+		}
+		if wantInk.B > wantInk.G && maxInkB < maxInkG {
+			t.Fatalf("%s 的正文文件签图标应跟随蓝色链接主色而非独立彩色：maxG=%d maxB=%d want=%+v", name, maxInkG, maxInkB, wantInk)
 		}
 		samples[name] = pix
 	}

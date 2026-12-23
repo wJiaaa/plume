@@ -232,7 +232,7 @@ func previewMarkdownTheme(st *State, r ui.Reader[theme.Palette], prof markdownst
 		LetterSpacing:         prof.LetterSpacing,
 		Text:                  markdownstyle.BodyTextColor(p),
 		Muted:                 p.InkMuted,
-		Link:                  p.Accent,
+		Link:                  markdownstyle.LinkColor(p),
 		Strong:                p.Ink,
 		StrongWeight:          int(theme.WeightSemibold),
 		Code:                  inlineSurf.Foreground,

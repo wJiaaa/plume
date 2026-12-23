@@ -113,7 +113,7 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 	form.TuningSliderRow(form.TuningSliderSpec{
 		Key: "inline-size", RowKey: "reading-row-inline-size", SliderKey: "reading-slider-inline-size",
 		Label: m.SettingsReadingParamInlineSize(), LabelWidth: ctrlLabelW, ValueWidth: ctrlValueW,
-		Min: markdownstyle.MinInlineSizePct, Max: markdownstyle.MaxInlineSizePct, Step: 1, DefaultValue: 86,
+		Min: markdownstyle.MinInlineSizePct, Max: markdownstyle.MaxInlineSizePct, Step: 1, DefaultValue: 85,
 		ReadVal:   func() float64 { return float64(st.paramsSig.Get().InlineSizePct) },
 		ResetGen:  st.resetGenSig,
 		FormatVal: func(v float64) string { return fmt.Sprintf("%d%%", int(math.Round(v))) },

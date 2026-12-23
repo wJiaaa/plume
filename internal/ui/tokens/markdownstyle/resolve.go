@@ -263,6 +263,23 @@ func BodyTextColor(p theme.Palette) s.Color {
 	return p.Shell.Mix(p.Ink, theme.Lerp(0.95, 0.92, p.DarkMix))
 }
 
+// LinkColor 返回随明暗连续过渡且经对比度保护的 Markdown 正文链接与同色文件签主色。
+// 浅色下将高饱和强调色向主墨收敛为沉稳钢蓝（深色向次墨柔化），在保持主题协调的同时避免白底荧光蓝刺眼。
+func LinkColor(p theme.Palette) s.Color {
+	accent := p.Accent
+	if !accent.IsSet() || accent.A == 0 {
+		return p.Ink
+	}
+	lightTone := accent.Mix(p.Ink, 0.34)
+	muted := p.InkMuted
+	if !muted.IsSet() || muted.A == 0 {
+		muted = p.Ink
+	}
+	darkTone := accent.Mix(muted, 0.36)
+	base := lightTone.MixOklab(darkTone, p.DarkMix)
+	return EnsureContrast(base, p.Shell, p.Ink, 4.5)
+}
+
 // RuleColor 返回按强弱档位解析后的分割线颜色；Hidden 返回零值色。
 func RuleColor(p theme.Palette, strength RuleStrength) s.Color {
 	switch strength {

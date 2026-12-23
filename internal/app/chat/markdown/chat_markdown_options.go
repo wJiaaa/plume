@@ -234,7 +234,8 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 			Draw: func(painter *ui.Painter, r ui.Rect) {
 				cur := pal.Peek()
 				box := ui.Rect{X: r.X + leftGap, Y: r.Y + (r.H-iconDim)/2, W: iconDim, H: iconDim}
-				painter.Icon(look.Icon, box, look.Color(cur.DarkMix))
+				// 正文文件签图标与链接文字采用同色系（略降一档透明度），避免多色图标在段落里抢眼。
+				painter.Icon(look.Icon, box, markdownstyle.LinkColor(cur).Alpha(0.88))
 			},
 		}, true
 	}

@@ -111,7 +111,7 @@ func Preset(id PresetID) Parameters {
 			InlineTintPct:       4,
 			CodeStyle:           CodeCard,
 			LineHeightPct:       168,
-			InlineSizePct:       86,
+			InlineSizePct:       85,
 			InlinePaddingX:      4,
 			InlineRadius:        4,
 			InlineMarginBp:      18,
