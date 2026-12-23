@@ -4,7 +4,6 @@ package shell
 
 import (
 	"image"
-	"runtime"
 	"testing"
 	"time"
 
@@ -79,9 +78,6 @@ func captureToggleSlideFrames(t *testing.T, vibrancy, withTabs, closing bool) (t
 }
 
 func TestSidePanelSlideNeverOverlapsPanelToggle(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS 顶部外圈 panel-top-row 滑行回归仅在 darwin 顶行布局下运行")
-	}
 	for _, tc := range []struct {
 		name     string
 		vibrancy bool
@@ -116,9 +112,6 @@ func TestSidePanelSlideNeverOverlapsPanelToggle(t *testing.T) {
 }
 
 func TestSidePanelSlideTopToolbarMonotonicNoBounce(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS 顶行 panel-top-row 滑行单调性回归仅在 darwin 下运行")
-	}
 	h := newHarness(t)
 	h.app.Prefs.ReduceMotion = "off"
 	h.tester.SetLocale("zh-Hans")

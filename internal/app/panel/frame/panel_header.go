@@ -291,9 +291,9 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, maxMovi
 		}
 	})
 
-	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
+	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
 		c.buildScopeProjectSwitcher()
-		wrap := ui.Box().Key("panel-tabs-wrap").Style(s.MinWidth(0), s.Align(s.Center))
+		wrap := ui.Box().Key("panel-tabs-wrap").Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center))
 		wrapSize := wrap.Size()
 		wrap.Children(func() {
 			scroll := ui.ScrollView().Key("panel-tabs-scroll").Scrollbars(false).TrackScroll(scrollSt).

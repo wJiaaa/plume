@@ -262,24 +262,26 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 		t.Fatal("全屏模式下不应触发分栏调宽光标")
 	}
 
-	// 2. macOS 下全屏并收起侧栏时，顶行左侧自动避让左上角红绿灯与导航按钮，不重叠。
-	if runtime.GOOS == "darwin" {
-		h.tester.Key(ui.Cmd, ui.KeyB)
-		h.settle()
-		tabRect, ok := h.tester.Find("fullscreen.go")
-		if !ok {
-			t.Fatal("收起侧栏后找不到全屏标签")
-		}
-		sidebarToggle, ok := h.tester.Find("展开侧边栏 (⌘B)")
-		if !ok {
-			t.Fatal("找不到左上角展开侧边栏按钮")
-		}
-		if tabRect.X < sidebarToggle.X+sidebarToggle.W+6 {
-			t.Fatalf("全屏且侧栏收起时标签应避开左上角导航栏：tab=%v toggle=%v", tabRect, sidebarToggle)
-		}
-		h.tester.Key(ui.Cmd, ui.KeyB)
-		h.settle()
+	// 2. 三端共用顶行：全屏并收起侧栏时，顶行左侧自动避让左上角窗口按钮与导航按钮，不重叠。
+	toggleMod := ui.Cmd
+	if runtime.GOOS != "darwin" {
+		toggleMod = ui.Ctrl
 	}
+	h.tester.Key(toggleMod, ui.KeyB)
+	h.settle()
+	tabRect, ok := h.tester.Find("fullscreen.go")
+	if !ok {
+		t.Fatal("收起侧栏后找不到全屏标签")
+	}
+	sidebarToggle, ok := h.tester.Find("展开侧边栏 (" + kit.ShortcutLabel("B") + ")")
+	if !ok {
+		t.Fatal("找不到左上角展开侧边栏按钮")
+	}
+	if tabRect.X < sidebarToggle.X+sidebarToggle.W+6 {
+		t.Fatalf("全屏且侧栏收起时标签应避开左上角导航栏：tab=%v toggle=%v", tabRect, sidebarToggle)
+	}
+	h.tester.Key(toggleMod, ui.KeyB)
+	h.settle()
 
 	// 3. 切到会话 B 时不串用会话 A 的全屏态，切回会话 A 恢复全屏。
 	h.app.sessions.OpenSession(s2.ID)

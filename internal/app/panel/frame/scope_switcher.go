@@ -158,8 +158,9 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
 		Radius:           primitive.RadiusSM,
 		Height:           24,
 		MaxWidth:         260,
-		// 不跟页签一起被挤：空间不够时先压页签（页签能横向滚），这里始终看得到项目名和分支名。
-		ShrinkZero:  true,
+		// 常规宽度下优先让横向滚页签收缩；极端窄窗连「切换项目 + 加号」都放不下时允许自身收缩裁切，
+		// 严禁向右溢出覆盖右上角弹出与全屏按钮。
+		ExtraStyle:  []s.Attr{s.MinWidth(0), s.Shrink(1), s.Overflow(s.Clip)},
 		Padding:     s.Padding(0, 6),
 		Active:      open.Get,
 		Expanded:    open.Get,
