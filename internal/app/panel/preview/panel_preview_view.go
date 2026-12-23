@@ -30,6 +30,7 @@ const (
 )
 
 // applyPreviewRevealHighlight 在只读编辑器上渲染跳行强调高亮（停留 1.4s 后平滑淡出，减弱动效时到期瞬清）。
+// 因为 MyGo 的非圆点 GutterMark 会动态撑宽行号槽并在清空时收缩，所以跳行提示仅使用 LineBackgrounds，避免淡出后整页代码向左跳动。
 func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Palette]) {
 	if st == nil || st.Ed == nil {
 		return
@@ -39,7 +40,6 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
 		ed.LineBackgrounds = nil
-		ed.GutterMarks = nil
 		return
 	}
 	lineIdx := st.RevealLine - 1
@@ -47,18 +47,7 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
 		ed.LineBackgrounds = nil
-		ed.GutterMarks = nil
 		return
-	}
-	revealLine := st.RevealLine
-	revealMark := func(a float32) []editor.GutterMark {
-		markAlpha := min(float32(1), max(float32(0.28), a/previewRevealMaxAlpha))
-		return []editor.GutterMark{{
-			Line:    lineIdx,
-			Color:   pal.Peek().Accent.Alpha(markAlpha),
-			Icon:    editor.GutterInfo,
-			Tooltip: fmt.Sprintf("L%d", revealLine),
-		}}
 	}
 	cur := ui.Current()
 	now := cur.Now()
@@ -83,11 +72,9 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 		st.RevealLine = 0
 		st.RevealAt = time.Time{}
 		ed.LineBackgrounds = nil
-		ed.GutterMarks = nil
 		return
 	}
 	ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(alpha)}}
-	ed.GutterMarks = revealMark(alpha)
 
 	// 通过定时器异步推进淡出并 Refresh，同时同步所有并发副窗格克隆实例，不在渲染体内写内部信号。
 	var cancel func()
@@ -109,13 +96,11 @@ func (a *view) applyPreviewRevealHighlight(st *TabState, pal ui.Reader[theme.Pal
 				st.RevealLine = 0
 				st.RevealAt = time.Time{}
 				ed.LineBackgrounds = nil
-				ed.GutterMarks = nil
 				ed.Refresh()
 				kit.SyncEditorClones(ed)
 				return
 			}
 			ed.LineBackgrounds = []editor.LineBackground{{First: lineIdx, Last: lineIdx, Color: pal.Peek().Accent.Alpha(a2)}}
-			ed.GutterMarks = revealMark(a2)
 			ed.Refresh()
 			kit.SyncEditorClones(ed)
 			step(nextWait)
