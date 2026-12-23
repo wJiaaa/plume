@@ -3,6 +3,7 @@ package git
 
 import (
 	"context"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -10,6 +11,12 @@ import (
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
+)
+
+const (
+	// maxDiffCacheEntries 与 maxDiffCacheBytes 约束单个 Git 标签页 DiffCache 的条目与内存上限。
+	maxDiffCacheEntries = 64
+	maxDiffCacheBytes   = 16 << 20
 )
 
 // PanelView 表示 Git 面板当前激活的子视图（改动 / 历史 / 分支）。
@@ -49,13 +56,37 @@ type DiffEntry struct {
 	DiffState     *editor.DiffState
 	Fit           bool
 	Gen           int
+	lastUsed      uint64
+}
+
+func (e *DiffEntry) estimatedBytes() int64 {
+	if e == nil {
+		return 0
+	}
+	textBytes := int64(len(e.OldText) + len(e.NewText))
+	if e.DiffState != nil {
+		// DiffState 内部 Old/New 缓冲区会再持有一份文本副本，按双倍计入内存预算。
+		textBytes *= 2
+	}
+	var imgBytes int64
+	if e.OldImage != nil {
+		imgBytes += max(int64(e.OldImgW)*int64(e.OldImgH)*4, e.OldSizeBytes)
+	}
+	if e.NewImage != nil {
+		imgBytes += max(int64(e.NewImgW)*int64(e.NewImgH)*4, e.NewSizeBytes)
+	}
+	return textBytes + imgBytes
 }
 
 // gitChangesCache 缓存单个 Git 标签页改动视图的派生列表/紧凑目录树与历史视图的提交图布局，随 TabState 生命周期创建与释放。
 type gitChangesCache struct {
+	valid           bool
 	rev             int
+	rawLen          int
 	count           int
 	cwd             string
+	stagedChanges   []gitutil.FileChange
+	unstagedChanges []gitutil.FileChange
 	stagedItems     []gitutil.DiffItem
 	stagedAdded     int
 	stagedRemoved   int
@@ -107,6 +138,7 @@ type TabState struct {
 	OpenUnstaged  map[string]bool
 	CollapsedDirs map[string]bool
 	DiffCache     map[string]*DiffEntry
+	diffCacheSeq  uint64
 	ChangesScroll *ui.ScrollState
 
 	// 改动视图修订号（仅在 status 实际写入时递增，驱动 TabState 内置派生缓存重建）。
@@ -217,21 +249,89 @@ func (st *TabState) closeTransientMenus() {
 	st.CompareHeadMenuOpen = false
 }
 
+func releaseDiffEntry(entry *DiffEntry) {
+	if entry == nil {
+		return
+	}
+	// 递增世代号确保仍在后台执行的单文件 Diff 回调忽略写回，并显式释放编辑器、文本与位图引用。
+	entry.Gen++
+	entry.Loading = false
+	entry.LoadingRoot = ""
+	entry.DiffState = nil
+	entry.OldImage = nil
+	entry.NewImage = nil
+	entry.OldText = ""
+	entry.NewText = ""
+}
+
+func (st *TabState) touchDiffEntry(entry *DiffEntry) {
+	if st == nil || entry == nil {
+		return
+	}
+	st.diffCacheSeq++
+	entry.lastUsed = st.diffCacheSeq
+}
+
+func (st *TabState) isDiffKeyProtected(key string, entry *DiffEntry, keepKey string) bool {
+	if key == keepKey || (entry != nil && entry.Loading) {
+		return true
+	}
+	if path, ok := strings.CutPrefix(key, "s:"); ok {
+		return st.OpenStaged[path]
+	}
+	if path, ok := strings.CutPrefix(key, "u:"); ok {
+		return st.OpenUnstaged[path]
+	}
+	if rest, ok := strings.CutPrefix(key, "c:"); ok && st.ExpandedCommit != "" {
+		if path, ok := strings.CutPrefix(rest, st.ExpandedCommit+":"); ok {
+			return st.CommitOpenFiles[path]
+		}
+	}
+	if rest, ok := strings.CutPrefix(key, "r:"); ok && (st.CompareBase != "" || st.CompareHead != "") {
+		prefix := st.CompareBase + ".." + st.CompareHead + ":"
+		if path, ok := strings.CutPrefix(rest, prefix); ok {
+			return st.CompareOpenFiles[path]
+		}
+	}
+	return false
+}
+
+// evictDiffCache 按最近最少使用顺序淘汰超出条目数或字节预算的非展开/非加载 Diff 缓存项。
+func (st *TabState) evictDiffCache(keepKey string) {
+	if st == nil || len(st.DiffCache) == 0 {
+		return
+	}
+	var totalBytes int64
+	for _, entry := range st.DiffCache {
+		totalBytes += entry.estimatedBytes()
+	}
+	for len(st.DiffCache) > maxDiffCacheEntries || totalBytes > maxDiffCacheBytes {
+		victimKey := ""
+		var victim *DiffEntry
+		for k, entry := range st.DiffCache {
+			if st.isDiffKeyProtected(k, entry, keepKey) {
+				continue
+			}
+			if victimKey == "" || (entry != nil && (victim == nil || entry.lastUsed < victim.lastUsed)) {
+				victimKey = k
+				victim = entry
+			}
+		}
+		if victimKey == "" {
+			return
+		}
+		totalBytes -= victim.estimatedBytes()
+		releaseDiffEntry(victim)
+		delete(st.DiffCache, victimKey)
+	}
+}
+
 func (st *TabState) clearDiffCache() {
 	if st == nil {
 		return
 	}
 	for _, entry := range st.DiffCache {
-		if entry == nil {
-			continue
-		}
-		// 递增世代号确保仍在后台执行的单文件 Diff 回调忽略写回，并显式释放编辑器与位图引用。
-		entry.Gen++
-		entry.Loading = false
-		entry.LoadingRoot = ""
-		entry.DiffState = nil
-		entry.OldImage = nil
-		entry.NewImage = nil
+		releaseDiffEntry(entry)
 	}
 	st.DiffCache = nil
 }

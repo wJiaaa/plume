@@ -16,6 +16,7 @@ import (
 
 const (
 	workspaceIndexFileLimit      = 50_000
+	workspaceFallbackWalkLimit   = 100_000
 	workspaceLocateLimit         = 8
 	workspaceIndexTTL            = 30 * time.Second
 	workspaceIndexDirtyDebounce  = 100 * time.Millisecond
@@ -80,8 +81,9 @@ type WorkspaceIndexStore struct {
 const WorkspaceScanConcurrency = 4
 
 var (
-	MarkdownWorkspaceIndexes  WorkspaceIndexStore
-	workspaceLocateLimitError = errors.New("workspace locate limit reached")
+	MarkdownWorkspaceIndexes        WorkspaceIndexStore
+	workspaceLocateLimitError       = errors.New("workspace locate limit reached")
+	workspaceFallbackWalkLimitError = errors.New("workspace fallback walk limit reached")
 )
 
 // Invalidate 将已缓存的工作区根索引、外部探测与单路径查询标记为过期并在后台防抖节流刷新，

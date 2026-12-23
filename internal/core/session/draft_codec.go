@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode/utf8"
+	"unsafe"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/storage/sqlitedb"
@@ -35,6 +36,14 @@ type DraftPiece struct {
 type draftBlock struct {
 	Type string
 	Text string
+	buf  []byte
+}
+
+func (b draftBlock) text() string {
+	if len(b.buf) > 0 {
+		return string(b.buf)
+	}
+	return b.Text
 }
 
 // CheckpointIfNeeded 在 WAL 文件达到阈值（默认 16MiB）时执行 PRAGMA wal_checkpoint(TRUNCATE)，返回是否触发。
@@ -50,17 +59,20 @@ func (s *Store) CheckpointIfNeeded(ctx context.Context) (bool, error) {
 }
 
 func filterDraftBlocks(content []llm.Content) []draftBlock {
-	out := make([]draftBlock, 0, len(content))
+	return filterDraftBlocksInto(make([]draftBlock, 0, len(content)), content)
+}
+
+func filterDraftBlocksInto(dst []draftBlock, content []llm.Content) []draftBlock {
 	for _, c := range content {
 		switch c.Type {
 		case "text":
-			out = append(out, draftBlock{Type: "text", Text: c.Text})
+			dst = append(dst, draftBlock{Type: "text", Text: c.Text})
 		case "thinking":
 			// 思考块正文固定保存在 llm.Content.Thinking，单轨直读不再回退读取 Text。
-			out = append(out, draftBlock{Type: "thinking", Text: c.Thinking})
+			dst = append(dst, draftBlock{Type: "thinking", Text: c.Thinking})
 		}
 	}
-	return out
+	return dst
 }
 
 func cloneDraftBlocks(src []draftBlock) []draftBlock {
@@ -104,6 +116,12 @@ func takeDraftPieces(prev, cur []draftBlock) []DraftPiece {
 
 func matchesPrefixWithTailCheck(prev, cur string) bool {
 	if len(prev) == 0 {
+		return true
+	}
+	if len(cur) < len(prev) {
+		return false
+	}
+	if unsafe.StringData(prev) == unsafe.StringData(cur) {
 		return true
 	}
 	start := len(prev) - DraftGrowthTail

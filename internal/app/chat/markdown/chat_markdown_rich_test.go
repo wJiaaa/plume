@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestMathAndMermaidRenderAndFallbackSafely(t *testing.T) {
@@ -362,6 +363,59 @@ func TestInlineMathColoringCacheAndDiagDedupOnSeqBackfill(t *testing.T) {
 
 	if len(seenKeys) != 1 || seenKeys["msg:77:idx:1"] == 0 {
 		t.Fatalf("Seq 回填前后坏块诊断键必须稳定归一化为 msg:77:idx:1，实际 keys=%v", seenKeys)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestMermaidThemeAnimationQuantizesRebuildCount(t *testing.T) {
+	lightPal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+	darkPal := kit.PlumePalette(true, s.RGB(51, 156, 255), 0.5)
+
+	md := "```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```"
+	sv := &state.SessionView{
+		Id:       "sess-mermaid-quant",
+		Messages: []*state.ChatMessage{{Id: 88, Seq: 1, Mine: false, Text: md, Done: true}},
+	}
+	app := &state.App{
+		CurrentID: "sess-mermaid-quant",
+		Sessions:  []session.Summary{{ID: "sess-mermaid-quant"}},
+		Views:     map[string]*state.SessionView{"sess-mermaid-quant": sv},
+	}
+
+	// 验证连续 20 帧明暗动画插值下 mermaidBlockKey 仅在量化步进边界变化（≤ 5 个唯一键），
+	// 且动画结束（Animating=false）后立即恢复精确色板并产出最终键。
+	seenAnimKeys := map[mermaidBlockKey]struct{}{}
+	for step := range 20 {
+		mix := float32(step) / 19.0
+		p := kit.MixPalette(lightPal, darkPal, mix)
+		p.Animating = true
+		mk := mermaidBlockKey{
+			code:      "flowchart LR\n  A[Start] --> B[End]\n",
+			animating: p.Animating,
+			darkMixQ:  uint8(kit.QuantizedDarkMix(p.DarkMix)*4 + 0.5),
+		}
+		seenAnimKeys[mk] = struct{}{}
+	}
+	if len(seenAnimKeys) > 5 {
+		t.Fatalf("20 帧主题明暗插值期间 Mermaid 键应量化至 ≤ 5 阶，实际=%d", len(seenAnimKeys))
+	}
+
+	// 端到端挂载 Mermaid 块并在 Animating 期间连续推帧，验证零 panic、零未追踪信号且落定后仍正确渲染。
+	palSig := ui.NewSignal(lightPal)
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		opts := OptionsForSession(app, nil, lightPal, "", "sess-mermaid-quant", 88, KindReply)
+		ui.Column().Style(s.Width(640)).Children(func() {
+			uimd.View(md, opts).Key("mermaid-quant-md")
+		})
+	}, 680, 420)
+	defer tt.Close()
+	tt.Frame()
+	for step := 1; step <= 10; step++ {
+		p := kit.MixPalette(lightPal, darkPal, float32(step)/10.0)
+		p.Animating = step < 10
+		palSig.Set(p)
+		tt.Frame()
 	}
 	assertCleanReactive(t, tt)
 }

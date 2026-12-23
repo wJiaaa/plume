@@ -73,9 +73,50 @@ type RevealState struct {
 	frontRunes    float64
 	pacerMore     bool
 	seededBytes   int
+	srcRunes      int
+	srcRunesSrc   string
 	runeOffsets   []int
 	runeOffsetSrc string
+	markCache     []markEffectCache
 	lastEdited    bool
+}
+
+func (rs *RevealState) updateSrcRunes(src, prevSrc string, edited bool) int {
+	if src == rs.srcRunesSrc {
+		return rs.srcRunes
+	}
+	prevLen := len(prevSrc)
+	if !edited && prevLen > 0 && rs.srcRunesSrc == prevSrc && len(src) >= prevLen &&
+		(rs.shown == prevLen || strings.HasPrefix(src, prevSrc)) {
+		// 纯流式追加且前次结尾为完整字符时只统计新增后缀，避免每帧 O(N) 重解全文 UTF-8。
+		if len(src) == prevLen {
+			rs.srcRunesSrc = src
+			return rs.srcRunes
+		}
+		if utf8.RuneStart(src[prevLen]) {
+			rs.srcRunes += utf8.RuneCountInString(src[prevLen:])
+			rs.srcRunesSrc = src
+			return rs.srcRunes
+		}
+	}
+	rs.srcRunes = utf8.RuneCountInString(src)
+	rs.srcRunesSrc = src
+	return rs.srcRunes
+}
+
+func (rs *RevealState) runeCount(src string) int {
+	if src == rs.srcRunesSrc {
+		return rs.srcRunes
+	}
+	prevLen := len(rs.srcRunesSrc)
+	if prevLen > 0 && len(src) > prevLen && utf8.RuneStart(src[prevLen]) && strings.HasPrefix(src, rs.srcRunesSrc) {
+		rs.srcRunes += utf8.RuneCountInString(src[prevLen:])
+		rs.srcRunesSrc = src
+		return rs.srcRunes
+	}
+	rs.srcRunes = utf8.RuneCountInString(src)
+	rs.srcRunesSrc = src
+	return rs.srcRunes
 }
 
 // LastEdited 报告最近一次 Step 是否判定输入文本未延续前次已展示前缀（发生编辑或文档切换）。
@@ -98,11 +139,13 @@ func (rs *RevealState) Step(src string, streaming bool, r *Reveal) (int, bool) {
 	// Text a stream left to reveal still comes in once it is done; other
 	// text a finished view is given shows at once, as does an edit.
 	// 用新传入的 len(src) 判断是否还有未放出的尾字，避免 Stream 切到 View 同帧追加末尾字符时漏打 revealMark。
-	edited := rs.shown > len(src) || !strings.HasPrefix(src, rs.src[:rs.shown])
+	prevSrc := rs.src
+	edited := rs.shown > len(src) || !strings.HasPrefix(src, prevSrc[:rs.shown])
 	rs.lastEdited = edited
+	totalRunes := rs.updateSrcRunes(src, prevSrc, edited)
 	tailPending := false
 	if r.StreamEffect != nil && rs.revealing && !edited {
-		tailPending = rs.frontRunes < float64(utf8.RuneCountInString(src))+r.StreamEffect().Normalized().FrontTailRunes()
+		tailPending = rs.frontRunes < float64(totalRunes)+r.StreamEffect().Normalized().FrontTailRunes()
 	}
 	pending := rs.revealing && (rs.shown < len(src) || rs.pacerMore || tailPending || (r.CompleteTail && rs.visibleShown < len(src))) && !edited
 	rs.src = src
@@ -241,7 +284,7 @@ func (rs *RevealState) SeedShown(src string, n int) {
 	}
 	if n > rs.shown {
 		rs.src, rs.shown = src[:n], n
-		rCount := utf8.RuneCountInString(rs.src)
+		rCount := rs.runeCount(rs.src)
 		rs.frontRunes = float64(rCount)
 		rs.pacer.FrontRunes = float64(rCount)
 		rs.pacer.LastTotalRunes = rCount
@@ -268,7 +311,7 @@ func (rs *RevealState) MarkVisible(now time.Time, visibleEnd int, streaming bool
 	rs.heldBack = streaming && visibleEnd < rs.shown
 	tailPending := false
 	if r.StreamEffect != nil {
-		tailPending = rs.pacerMore || rs.frontRunes < float64(utf8.RuneCountInString(rs.src))+r.StreamEffect().Normalized().FrontTailRunes()
+		tailPending = rs.pacerMore || rs.frontRunes < float64(rs.runeCount(rs.src))+r.StreamEffect().Normalized().FrontTailRunes()
 	}
 	if !streaming && rs.shown >= len(rs.src) && rs.visibleShown >= len(rs.src) && !tailPending {
 		rs.revealing = false
@@ -438,10 +481,12 @@ func (rs *RevealState) SnapTo(src string) {
 	rs.visibleShown = len(src)
 	rs.revealing = false
 	rs.pacerMore = false
-	rCount := utf8.RuneCountInString(src)
+	rCount := rs.runeCount(src)
 	rs.frontRunes = float64(rCount)
 	rs.pacer = StreamBufferPacer{FrontRunes: float64(rCount)}
 	rs.Marks = rs.Marks[:0]
+	rs.runeOffsets = rs.runeOffsets[:0]
+	rs.runeOffsetSrc = ""
 }
 
 // Revealed reports whether all of the source shows, done fading in.

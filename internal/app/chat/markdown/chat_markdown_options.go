@@ -139,11 +139,17 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 	opts.BlockKinds = markdown.BlockKindMask(parser.Table, parser.HTMLBlock)
 
 	a.bindRichMarkdownOptions(opts, pal, cwd, sessionID, paneID, childMode, msgID, kind, true)
-	opts.LinkIconRevision = func() uint64 {
-		return filelink.MarkdownWorkspaceIndexes.RevisionFor(c)
+	// 在视图挂载期仅订阅一次窗口级修订号信号，避免流式每帧重复加锁与堆积 OnCleanup 回调。
+	revSig := filelink.MarkdownWorkspaceIndexes.RevisionSignalFor(c)
+	readIndexRev := func() uint64 {
+		if revSig != nil {
+			return revSig.Get()
+		}
+		return filelink.MarkdownWorkspaceIndexes.PeekRevision()
 	}
+	opts.LinkIconRevision = readIndexRev
 	opts.ResolveRevision = func() uint64 {
-		return filelink.WorkspaceResolveRevisionForCtx(a.app, sessionID, c)
+		return filelink.CombineResolveRevision(a.app, sessionID, readIndexRev())
 	}
 	opts.ResolveScope = func() string {
 		if sessionID != "" {

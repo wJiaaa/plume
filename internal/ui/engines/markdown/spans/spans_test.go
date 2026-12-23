@@ -187,3 +187,46 @@ func TestInlineHTMLImageAndPictureFallback(t *testing.T) {
 		t.Fatalf("行内 HTML img/picture 渲染异常：got=%q", out)
 	}
 }
+
+func TestStreamEffectSettledPrefixAndMultibyteRuneBoundary(t *testing.T) {
+	th := syntax.DefaultTheme(ui.LightTheme())
+	text := "中文前缀稳态段，随后是正在淡入的尾部"
+	doc := parser.Parse(text)
+	cutoff := len("中文前缀稳态段，")
+
+	var visited []int
+	sb := Builder{
+		Doc:           doc,
+		Theme:         th,
+		Block:         1,
+		SettledBefore: cutoff,
+		StreamEffect: func(src int, _ s.Color, _ float32) syntax.StreamSpanEffect {
+			visited = append(visited, src)
+			if src < cutoff {
+				return syntax.StreamSpanEffect{Settled: true, Alpha: 1}
+			}
+			return syntax.StreamSpanEffect{Settled: false, Alpha: 0.5}
+		},
+	}
+	var p Para
+	sb.Build(&p, Style{})
+
+	if !p.Fading {
+		t.Fatal("包含未落定尾部时 Para.Fading 应为真")
+	}
+	for _, off := range visited {
+		if off < cutoff {
+			t.Fatalf("SettledBefore=%d 之前的字节不应再调用 StreamEffect，误访 off=%d", cutoff, off)
+		}
+		if off < len(text) && (text[off]&0xC0) == 0x80 {
+			t.Fatalf("StreamEffect 绝不可访问多字节 UTF-8 续字节偏移：off=%d", off)
+		}
+	}
+	var joined string
+	for _, sp := range p.SpanPool {
+		joined += sp.Text
+	}
+	if joined != text {
+		t.Fatalf("重建文本不完整：got=%q want=%q", joined, text)
+	}
+}

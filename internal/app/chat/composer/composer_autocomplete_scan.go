@@ -337,34 +337,117 @@ func firstNonEmptyLine(s string) string {
 	}
 	return ""
 }
-func acMatchScore(query, target string) (int, bool) {
+
+type acQueryMatcher struct {
+	lower string
+	runes []rune
+}
+
+func prepAcQuery(query string) acQueryMatcher {
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
+		return acQueryMatcher{}
+	}
+	return acQueryMatcher{lower: q, runes: []rune(q)}
+}
+
+func acMatchScorePrepped(m acQueryMatcher, targetLower, baseLower string) (int, bool) {
+	if m.lower == "" {
 		return 1, true
 	}
-	t, base := strings.ToLower(target), strings.ToLower(filepath.Base(target))
 	switch {
-	case base == q || t == q:
+	case baseLower == m.lower || targetLower == m.lower:
 		return 100, true
-	case strings.HasPrefix(base, q):
+	case strings.HasPrefix(baseLower, m.lower):
 		return 80, true
-	case strings.HasPrefix(t, q):
+	case strings.HasPrefix(targetLower, m.lower):
 		return 70, true
-	case strings.Contains(base, q):
+	case strings.Contains(baseLower, m.lower):
 		return 50, true
-	case strings.Contains(t, q):
+	case strings.Contains(targetLower, m.lower):
 		return 30, true
 	default:
-		qi, qRunes := 0, []rune(q)
-		for _, r := range t {
-			if r == qRunes[qi] {
-				if qi++; qi == len(qRunes) {
+		qi := 0
+		for _, r := range targetLower {
+			if r == m.runes[qi] {
+				if qi++; qi == len(m.runes) {
 					return 15, true
 				}
 			}
 		}
 		return 0, false
 	}
+}
+
+func acMatchScoreTarget(m acQueryMatcher, target string) (int, bool) {
+	if m.lower == "" {
+		return 1, true
+	}
+	t := strings.ToLower(target)
+	return acMatchScorePrepped(m, t, filepath.Base(t))
+}
+
+func acMatchScore(query, target string) (int, bool) {
+	return acMatchScoreTarget(prepAcQuery(query), target)
+}
+
+type acLowerFileEntry struct {
+	relLower  string
+	baseLower string
+}
+
+type acLowerFilesKey struct {
+	fileCacheGen int
+	filesLen     int
+	firstRel     string
+	lastRel      string
+}
+
+type acFileItemsKey struct {
+	lowerKey   acLowerFilesKey
+	query      string
+	touchedSig uint64
+	groupLabel string
+}
+
+// acFileScoreCache 挂载在单个窗格闭包中，分离缓存静态工作区文件的小写索引与前 28 条评分结果，
+// 避免存在动态插件或流式 DomainChat 刷新时重复扫描并排序 2500 个工作区文件。
+type acFileScoreCache struct {
+	lowerValid bool
+	lowerKey   acLowerFilesKey
+	lower      []acLowerFileEntry
+	itemsValid bool
+	itemsKey   acFileItemsKey
+	items      []state.AcItem
+}
+
+func makeAcLowerFilesKey(fileCacheGen int, files []state.AcFileEntry) acLowerFilesKey {
+	key := acLowerFilesKey{fileCacheGen: fileCacheGen, filesLen: len(files)}
+	if len(files) > 0 {
+		key.firstRel = files[0].Rel
+		key.lastRel = files[len(files)-1].Rel
+	}
+	return key
+}
+
+func (c *acFileScoreCache) ensureLowerIndex(fileCacheGen int, files []state.AcFileEntry) (acLowerFilesKey, []acLowerFileEntry) {
+	key := makeAcLowerFilesKey(fileCacheGen, files)
+	if c.lowerValid && c.lowerKey == key {
+		return key, c.lower
+	}
+	lower := make([]acLowerFileEntry, len(files))
+	for i, f := range files {
+		rl := strings.ToLower(f.Rel)
+		lower[i] = acLowerFileEntry{
+			relLower:  rl,
+			baseLower: filepath.Base(rl),
+		}
+	}
+	c.lowerValid = true
+	c.lowerKey = key
+	c.lower = lower
+	c.itemsValid = false
+	return key, lower
 }
 
 // HasPluginDollarCommand 检查是否存在由插件注册的 `$name` 命令（用于提交时免模型放行）。

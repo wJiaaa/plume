@@ -114,39 +114,78 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 	addRight(ComposerSendButtonSize)
 	return leftW + composerBarGap + rightW
 }
-func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, pc paneComposer, hasCtx, hasModel bool, extLeftW float32) ComposerFitMetrics {
-	if c == nil {
-		return ComposerFitMetrics{}
-	}
-	measureW := func(str string) float32 { return c.ShapeText(str, s.FontSize(theme.FontControl), 0).Width }
+
+type composerFitInputs struct {
+	permLabel      string
+	modelLabel     string
+	thinkingLabel  string
+	configureLabel string
+	extLeftW       float32
+	hasCtx         bool
+	hasModel       bool
+	hasThinking    bool
+}
+
+func (a *view) resolveComposerFitInputsFor(m locales.Messages, pc paneComposer, hasCtx, hasModel bool, extLeftW float32) composerFitInputs {
 	permLabel := chattools.PermissionModeLabelFor(m, a.app.Prefs.ResolvedPermissionMode())
 	if a.host.EffectivePermissionLabelFor != nil {
 		permLabel = a.host.EffectivePermissionLabelFor(m, pc.cwd())
 	}
+	in := composerFitInputs{
+		permLabel: permLabel,
+		extLeftW:  extLeftW,
+		hasCtx:    hasCtx,
+		hasModel:  hasModel,
+	}
+	if hasModel {
+		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.app, a.host.ModelMenu, pc.cp)
+		in.modelLabel = modelLabel
+		if kit.ModelHasAdjustableThinking(model.SupportsThinking, model.ThinkingOptions) {
+			options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
+			effort := modelmenu.ThinkingEffortForPane(a.app, a.host.ModelMenu, pc.cp)
+			in.hasThinking = true
+			in.thinkingLabel = options[kit.ThinkingOptionIndex(effort, options)].Label(m)
+		}
+	} else {
+		in.configureLabel = m.ChatConfigureModels()
+	}
+	return in
+}
+
+func measureComposerFitMetricsFromInputs(c *ui.Context, in composerFitInputs) ComposerFitMetrics {
+	if c == nil {
+		return ComposerFitMetrics{}
+	}
+	measureW := func(str string) float32 { return c.ShapeText(str, s.FontSize(theme.FontControl), 0).Width }
 	metrics := ComposerFitMetrics{
-		PermFullW:           48 + measureW(permLabel),
+		PermFullW:           48 + measureW(in.permLabel),
 		PermIconW:           ComposerBarButtonSize,
-		ExternalLeftW:       extLeftW,
-		HasMeter:            hasCtx,
-		HasModel:            hasModel,
+		ExternalLeftW:       in.extLeftW,
+		HasMeter:            in.hasCtx,
+		HasModel:            in.hasModel,
 		ModelChromeW:        ComposerModelChromeWidth,
 		ModelCompactChromeW: ComposerModelCompactChromeWidth,
 		ThinkingIconW:       ComposerBarButtonSize,
 	}
-	if hasModel {
-		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.app, a.host.ModelMenu, pc.cp)
-		metrics.ModelNameW = measureW(modelLabel)
-		if kit.ModelHasAdjustableThinking(model.SupportsThinking, model.ThinkingOptions) {
-			options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-			metrics.ThinkingW = 24 + measureW(options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.app, a.host.ModelMenu, pc.cp), options)].Label(m))
+	if in.hasModel {
+		metrics.ModelNameW = measureW(in.modelLabel)
+		if in.hasThinking {
+			metrics.ThinkingW = 24 + measureW(in.thinkingLabel)
 			metrics.ThinkingIconW = 14
 		} else {
 			metrics.ThinkingIconW = 0
 		}
 	} else {
-		metrics.ConfigureModelsW = 34 + measureW(m.ChatConfigureModels())
+		metrics.ConfigureModelsW = 34 + measureW(in.configureLabel)
 	}
 	return metrics
+}
+
+func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, pc paneComposer, hasCtx, hasModel bool, extLeftW float32) ComposerFitMetrics {
+	if c == nil {
+		return ComposerFitMetrics{}
+	}
+	return measureComposerFitMetricsFromInputs(c, a.resolveComposerFitInputsFor(m, pc, hasCtx, hasModel, extLeftW))
 }
 
 type composerBarCtx struct {
@@ -185,10 +224,31 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 		disabled: disabled,
 	}
 	extItemsW := ui.NewSignal(float32(0))
-	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {
+	// 上下文用量在每轮流式与会话切换时仅计算一次，由工具栏退让与右侧圆环共享，避免重复扫描整段消息列表。
+	ctxUsageMemo := ui.NewMemo(func() ctxRingSnap {
+		a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainSettings)
+		info, hasCtx := a.contextUsageForPane(pc)
+		if !hasCtx {
+			return ctxRingSnap{}
+		}
+		r := float32(min(max(info.Ratio, 0), 1))
+		return ctxRingSnap{
+			show:    true,
+			warn:    info.Ratio >= 0.80,
+			ratio:   r,
+			usedTok: info.UsedTokens,
+			winTok:  info.WindowTotal,
+			pct:     int(math.Round(float64(r) * 100)),
+		}
+	})
+	hasCtxMemo := ui.NewMemo(func() bool { return ctxUsageMemo.Get().show })
+	// 先按工具栏文案与布尔槽位等值去重，仅当权限/模型/思考标签或外挂宽实际变化时才触发 3–4 次 ShapeText。
+	fitInputsMemo := ui.NewMemo(func() composerFitInputs {
 		a.watchDomains(kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainPlugins)
-		_, hasCtx := a.contextUsageForPane(pc)
-		return a.measureComposerFitMetricsFor(c, readMsgs(), pc, hasCtx, hasModelFn(), extItemsW.Get())
+		return a.resolveComposerFitInputsFor(readMsgs(), pc, hasCtxMemo.Get(), hasModelFn(), extItemsW.Get())
+	})
+	metricsMemo := ui.NewMemo(func() ComposerFitMetrics {
+		return measureComposerFitMetricsFromInputs(c, fitInputsMemo.Get())
 	})
 	fitMemo := ui.NewMemo(func() int {
 		a.watchDomains(kit.DomainLayout)
@@ -244,12 +304,11 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 			}
 			ctxRingMemo := ui.NewMemo(func() ctxRingSnap {
 				a.watchDomains(kit.DomainChat, kit.DomainComposer)
-				info, hasCtx := a.contextUsageForPane(pc)
-				if !hasCtx || disabled || !(fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
+				snap := ctxUsageMemo.Get()
+				if !snap.show || disabled || !(fitMemo.Get() < ComposerFitNoMeter || (steer && pc.sid() != "")) {
 					return ctxRingSnap{}
 				}
-				r := float32(min(max(info.Ratio, 0), 1))
-				return ctxRingSnap{show: true, warn: info.Ratio >= 0.80, ratio: r, usedTok: info.UsedTokens, winTok: info.WindowTotal, pct: int(math.Round(float64(r) * 100))}
+				return snap
 			})
 			ui.Show(func() bool { return ctxRingMemo.Get().show }, func() { a.buildContextRingTriggerFor(pc, ctxRingMemo, pal, readMsgs) })
 			a.buildComposerSendBtn(barCtx, runningFn, canSendFn, submit)

@@ -338,3 +338,75 @@ func TestTableMeasureAndRenderCellStreaming(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+func TestStreamingTableHookAvoidsRebuildDuringTrailingStream(t *testing.T) {
+	tablePart := "| Key | Val |\n| :--- | ---: |\n| alpha | 10 |\n| beta | 20 |\n\n"
+	trailing := "Trailing paragraph streaming token by token after the table is already complete."
+	srcSig := ui.NewSignal(tablePart + trailing[:12])
+	doneSig := ui.NewSignal(false)
+
+	var tableMounts int
+	var lastStreaming bool
+	cfg := DefaultStreamTextConfig()
+	opts := &Options{
+		BlockKinds: BlockKindMask(parser.Table),
+		Block: func(d *parser.Document, i int) bool {
+			if d.Block(i).Kind != parser.Table {
+				return false
+			}
+			tableMounts++
+			lastStreaming = StreamingActive()
+			tb := d.Block(i)
+			ui.Column().Children(func() {
+				for r := i + 1; r < tb.Next; r = d.Block(r).Next {
+					rb := d.Block(r)
+					ui.Row().Children(func() {
+						for cell := r + 1; cell < rb.Next; cell = d.Block(cell).Next {
+							_ = MeasureCell(cell, rb.Header)
+							RenderCell(cell, rb.Header, style.Start, true)
+						}
+					})
+				}
+			})
+			return true
+		},
+		Reveal: &Reveal{
+			Unit:         ByCharacter,
+			Direct:       true,
+			CompleteTail: true,
+			StreamEffect: func() StreamTextConfig { return cfg },
+		},
+	}
+
+	tt := ui.NewTester(func() {
+		StreamFrom(srcSig, doneSig, len(tablePart), opts)
+	}, 600, 320)
+	defer tt.Close()
+	tt.Frame()
+	if tableMounts != 1 {
+		t.Fatalf("初始挂载应仅构建表格 1 次，实际 %d", tableMounts)
+	}
+
+	// 后续正文持续以 16ms 节拍流式追加时，已完成表格绝不得被反复销毁重建。
+	for n := 20; n <= len(trailing); n += 12 {
+		srcSig.Set(tablePart + trailing[:n])
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if tableMounts != 1 {
+		t.Fatalf("尾部正文流式输出期间不应重建已完成表格，实际 tableMounts=%d", tableMounts)
+	}
+
+	doneSig.Set(true)
+	for range 40 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if lastStreaming {
+		t.Fatal("流式完全落定后表格钩子的 StreamingActive 应收敛为 false")
+	}
+	if tableMounts != 2 {
+		t.Fatalf("流式落定应仅额外触发 1 次收尾构建，实际 tableMounts=%d", tableMounts)
+	}
+	assertCleanTester(t, tt)
+}

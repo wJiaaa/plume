@@ -2,6 +2,8 @@
 package git
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -9,8 +11,10 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -215,4 +219,170 @@ func TestGitGraphCachePerTabReuseInvalidateAndDispose(t *testing.T) {
 	if stBLoaded := h.tabState(42); stBLoaded == nil || len(stBLoaded.changesCache.graphRows) != 2 {
 		t.Fatalf("Dispose(41) 不应影响 tabID=42 的提交图缓存：%+v", stBLoaded)
 	}
+}
+
+func TestGitDiffCacheLRUEvictionProtectsOpenAndLoading(t *testing.T) {
+	st := &TabState{
+		ExpandedCommit: "deadbeef",
+		CompareBase:    "main",
+		CompareHead:    "feat",
+	}
+	st.EnsureMaps()
+	st.OpenStaged["staged_open.go"] = true
+	st.OpenUnstaged["unstaged_open.go"] = true
+	st.CommitOpenFiles["hist_open.go"] = true
+	st.CompareOpenFiles["cmp_open.go"] = true
+
+	put := func(key string, textSize int, loading bool) *DiffEntry {
+		e := &DiffEntry{
+			Loading: loading,
+			OldText: strings.Repeat("a", textSize),
+			NewText: strings.Repeat("b", textSize),
+			Gen:     1,
+		}
+		if textSize > 0 {
+			e.DiffState = &editor.DiffState{}
+		}
+		st.DiffCache[key] = e
+		st.touchDiffEntry(e)
+		return e
+	}
+
+	// 1. 条目数超限时只淘汰最久未使用的非展开非加载项，保留全部展开与加载中条目。
+	protectedKeys := []string{
+		"s:staged_open.go",
+		"u:unstaged_open.go",
+		"c:deadbeef:hist_open.go",
+		"r:main..feat:cmp_open.go",
+		"u:loading_item.go",
+	}
+	put(protectedKeys[0], 16, false)
+	put(protectedKeys[1], 16, false)
+	put(protectedKeys[2], 16, false)
+	put(protectedKeys[3], 16, false)
+	put(protectedKeys[4], 16, true)
+
+	oldestEvictable := put("u:oldest.go", 32, false)
+	for i := range maxDiffCacheEntries + 5 {
+		put(fmt.Sprintf("u:closed_%03d.go", i), 16, false)
+	}
+	st.evictDiffCache("")
+
+	if len(st.DiffCache) > maxDiffCacheEntries {
+		t.Fatalf("条目数超限后应回落至上限以内：got=%d max=%d", len(st.DiffCache), maxDiffCacheEntries)
+	}
+	if _, stillThere := st.DiffCache["u:oldest.go"]; stillThere {
+		t.Fatal("最久未使用的非展开条目应被淘汰")
+	}
+	if oldestEvictable.DiffState != nil || oldestEvictable.OldText != "" || oldestEvictable.NewText != "" || oldestEvictable.Gen != 2 {
+		t.Fatalf("被淘汰条目应释放指针与文本并递增世代号：%+v", oldestEvictable)
+	}
+	for _, k := range protectedKeys {
+		if st.DiffCache[k] == nil {
+			t.Fatalf("受保护条目 %q 不得被淘汰", k)
+		}
+	}
+
+	// 2. 字节预算超限时（条目数未超限）仍应淘汰最旧的大条目。
+	bigOld := put("u:big_old.go", 3<<20, false) // Old+New*2 = 12 MiB
+	put("u:big_new.go", 3<<20, false)           // 再加 12 MiB -> 24 MiB > 16 MiB
+	st.evictDiffCache("u:big_new.go")
+	if _, exists := st.DiffCache["u:big_old.go"]; exists || bigOld.DiffState != nil {
+		t.Fatal("超出字节预算时应淘汰旧的大条目并释放 DiffState")
+	}
+	if st.DiffCache["u:big_new.go"] == nil {
+		t.Fatal("当前 keepKey 对应的大条目应保留")
+	}
+}
+
+func TestGitDiffSyncKeyIsolationAndThemeQuantization(t *testing.T) {
+	repoRoot := t.TempDir()
+	DiffCommentStore().Clear(repoRoot)
+	defer DiffCommentStore().Clear(repoRoot)
+
+	dsA, fitA := buildGitEditorDiff("a.go", gitutil.FileDiffDetail{OldText: "a1\n", NewText: "a2\n"})
+	dsB, fitB := buildGitEditorDiff("b.go", gitutil.FileDiffDetail{OldText: "b1\n", NewText: "b2\n"})
+	st := &TabState{
+		Cwd:       repoRoot,
+		StatusRev: 1,
+		Status: gitutil.Status{
+			IsRepo: true,
+			Root:   repoRoot,
+			Branch: "main",
+			Changes: []gitutil.FileChange{
+				{Path: "a.go", WorkTree: 'M', Unstaged: true},
+				{Path: "b.go", WorkTree: 'M', Unstaged: true},
+			},
+		},
+	}
+	st.EnsureMaps()
+	st.OpenUnstaged["a.go"] = true
+	st.OpenUnstaged["b.go"] = true
+	st.DiffCache[GitChangeDiffKey("a.go", false)] = &DiffEntry{OldText: "a1\n", NewText: "a2\n", DiffState: dsA, Fit: fitA}
+	st.DiffCache[GitChangeDiffKey("b.go", false)] = &DiffEntry{OldText: "b1\n", NewText: "b2\n", DiffState: dsB, Fit: fitB}
+
+	themeCalls := 0
+	a := &state.App{}
+	h := &Host{
+		PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+			themeCalls++
+			return &editor.Theme{Background: bg}
+		},
+	}
+	h.setTabState(51, st)
+	ref := statewf.PanelTabRef{ID: 51, Kind: string(state.PanelGit)}
+	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
+	palSig := ui.NewSignal(lightPal)
+
+	tt := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		BuildGitPane(a, h, ref)
+	}, 720, 560, ui.TesterOptions{ReduceMotion: true})
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	// 1. 无关 DomainPanel 刷新不得唤醒已展开的 DiffView 重跑 applyDS/Relayout。
+	callsAfterMount := themeCalls
+	for range 5 {
+		a.Signals.Notify(kit.DomainPanel)
+		tt.Frame()
+	}
+	if themeCalls != callsAfterMount {
+		t.Fatalf("无关 DomainPanel 刷新不应触发 DiffView 重排：before=%d after=%d", callsAfterMount, themeCalls)
+	}
+
+	// 2. 仅给 a.go 新增评论后，只有 a.go 同步（+1），兄弟文件 b.go 零开销。
+	DiffCommentStore().Add(repoRoot, diffstream.DiffComment{
+		Path:      scopedDiffCommentPath(GitChangeDiffKey("a.go", false), "a.go"),
+		Side:      diffstream.CommentSideNew,
+		StartLine: 1,
+		EndLine:   1,
+		Body:      "只应唤醒 a.go",
+	})
+	a.Signals.Notify(kit.DomainPanel)
+	tt.Frame()
+	if themeCalls != callsAfterMount+1 {
+		t.Fatalf("单文件评论变更应只同步目标文件 1 次：want=%d got=%d", callsAfterMount+1, themeCalls)
+	}
+
+	// 3. 主题过渡动画期间同一量化档多帧插值不得反复触发 DiffView 重排，动画结束后补齐精确主题。
+	callsBeforeAnim := themeCalls
+	for _, mix := range []float32{0.02, 0.05, 0.10} {
+		f := lightPal
+		f.Animating = true
+		f.DarkMix = mix
+		f.CodeBg = lightPal.CodeBg.MixOklab(darkPal.CodeBg, mix)
+		palSig.Set(f)
+		tt.Frame()
+	}
+	if themeCalls != callsBeforeAnim {
+		t.Fatalf("同量化档动画帧不应触发 DiffView 重排：before=%d after=%d", callsBeforeAnim, themeCalls)
+	}
+	palSig.Set(darkPal)
+	tt.Frame()
+	if themeCalls != callsBeforeAnim+2 {
+		t.Fatalf("动画结束后两个展开文件应各精确同步 1 次：want=%d got=%d", callsBeforeAnim+2, themeCalls)
+	}
+	assertReactiveClean(t, tt)
 }

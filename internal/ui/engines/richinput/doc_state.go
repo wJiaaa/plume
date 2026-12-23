@@ -34,6 +34,7 @@ type State struct {
 	preeditSig      *ui.Signal[string]
 	viewGen         uint64
 	imeGen          uint64
+	imeCaret        imeCaretCache
 	onComposeChange func(string)
 	lastAvailW      float32
 	lastFontSize    float32

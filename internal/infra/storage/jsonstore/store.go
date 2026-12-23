@@ -73,6 +73,8 @@ type Store[T any] struct {
 	writeMu        sync.Mutex
 	queueMu        sync.Mutex
 	queue          *actor.SerialQueue
+	pendingData    []byte
+	hasPending     bool
 	closed         bool
 	closingStarted bool
 	closeDone      chan struct{}
@@ -191,7 +193,8 @@ func (s *Store[T]) Save(val T) error {
 	return s.writeBytes(data)
 }
 
-// SubmitSave 在调用线程完成归一化与不可变 JSON 字节快照编码后，提交至 FIFO 后台队列按序异步落盘。
+// SubmitSave 在调用线程完成归一化与不可变 JSON 字节快照编码后，提交至后台串行队列异步落盘。
+// 突发连续提交时自动合并排队中的未执行快照仅落盘最新字节，保留 Flush 屏障与 OnAsyncError 语义。
 // 若 Store 为 nil、路径为空或已关闭则返回 false；序列化或写盘错误通过 Options.OnAsyncError 回调上报。
 func (s *Store[T]) SubmitSave(val T) bool {
 	if s == nil || s.path == "" {
@@ -218,14 +221,36 @@ func (s *Store[T]) SubmitSave(val T) bool {
 	if s.queue == nil {
 		s.queue = actor.NewSerialQueue()
 	}
-	q := s.queue
+	s.pendingData = data
+	if s.hasPending {
+		s.queueMu.Unlock()
+		return true
+	}
+	s.hasPending = true
+	// 因为 Submit 仅入队不阻塞，在 queueMu 内提交可保证突发合并槽与后续 Flush 屏障严格保序。
+	ok := s.queue.Submit(s.drainPendingWrite)
+	if !ok {
+		s.pendingData = nil
+		s.hasPending = false
+	}
+	s.queueMu.Unlock()
+	return ok
+}
+
+func (s *Store[T]) drainPendingWrite() {
+	s.queueMu.Lock()
+	if !s.hasPending {
+		s.queueMu.Unlock()
+		return
+	}
+	snap := s.pendingData
+	s.pendingData = nil
+	s.hasPending = false
 	s.queueMu.Unlock()
 
-	return q.Submit(func() {
-		if werr := s.writeBytes(data); werr != nil {
-			s.reportAsyncError(werr)
-		}
-	})
+	if werr := s.writeBytes(snap); werr != nil {
+		s.reportAsyncError(werr)
+	}
 }
 
 // Flush 阻塞等待在调用前已提交的所有异步落盘任务执行完毕；尊重 ctx 取消或超时。

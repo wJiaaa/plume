@@ -182,3 +182,46 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestCommentStoreFileRevAndFilteredList(t *testing.T) {
+	store := NewCommentStore()
+	repo := "/repo/filter-rev"
+
+	if rev := store.FileRev(repo, "a.go"); rev != 0 {
+		t.Fatalf("empty store FileRev=%d want 0", rev)
+	}
+	c1 := store.Add(repo, DiffComment{Path: "a.go", Side: CommentSideNew, StartLine: 10, EndLine: 10, Excerpt: []string{"+a"}, Body: "note a2"})
+	revA1 := store.FileRev(repo, "a.go")
+	revB0 := store.FileRev(repo, "b.go")
+	if revA1 == 0 || revB0 != 0 {
+		t.Fatalf("adding a.go should only bump a.go rev: revA=%d revB=%d", revA1, revB0)
+	}
+
+	store.Add(repo, DiffComment{Path: "a.go", Side: CommentSideNew, StartLine: 2, EndLine: 2, Body: "note a1"})
+	store.Add(repo, DiffComment{Path: "b.go", Side: CommentSideNew, StartLine: 1, EndLine: 1, Body: "note b"})
+	if store.FileRev(repo, "b.go") == 0 {
+		t.Fatal("expected b.go FileRev incremented")
+	}
+
+	listA := store.ListForFile(repo, "a.go")
+	if len(listA) != 2 || listA[0].StartLine != 2 || listA[1].StartLine != 10 {
+		t.Fatalf("ListForFile(a.go) should return sorted matching comments only: %+v", listA)
+	}
+	if listMissing := store.ListForFile(repo, "missing.go"); listMissing != nil {
+		t.Fatalf("missing file should return nil, got %+v", listMissing)
+	}
+
+	revBeforeUpdate := store.FileRev(repo, "a.go")
+	if !store.Update(repo, c1.ID, "updated") || store.FileRev(repo, "a.go") <= revBeforeUpdate {
+		t.Fatal("Update should bump target file rev")
+	}
+	revBeforeDelete := store.FileRev(repo, "a.go")
+	if !store.Delete(repo, c1.ID) || store.FileRev(repo, "a.go") <= revBeforeDelete {
+		t.Fatal("Delete should bump target file rev")
+	}
+	revBeforeClear := store.FileRev(repo, "b.go")
+	store.Clear(repo)
+	if store.FileRev(repo, "b.go") <= revBeforeClear {
+		t.Fatal("Clear should bump repo clear rev visible to all files")
+	}
+}

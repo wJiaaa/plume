@@ -150,7 +150,7 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 	if !hasDynamicPlugins && ac.CachedItemsValid && ac.CachedItemsKey == cacheKey {
 		items = ac.Items
 	} else {
-		items = a.buildAutocompleteItemsFor(pc, locales.In(loc), trig, c.Now())
+		items = a.buildAutocompleteItemsWithSigFor(pc, locales.In(loc), trig, c.Now(), touchedSig, trig.Kind == state.TriggerAt)
 		ac.CachedItemsKey = cacheKey
 		ac.CachedItemsValid = true
 	}
@@ -180,7 +180,112 @@ func (a *view) syncComposerAutocompleteFor(pc paneComposer) bool {
 }
 
 func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, trig state.ComposerTrigger, now time.Time) []state.AcItem {
+	return a.buildAutocompleteItemsWithSigFor(pc, m, trig, now, 0, false)
+}
+
+func (a *view) atFileAcItemsFor(pc paneComposer, m locales.Messages, q string, qm acQueryMatcher, touchedSig uint64, hasTouchedSig bool) []state.AcItem {
+	ac := pc.ac
+	if len(ac.Files) == 0 {
+		return nil
+	}
+	groupLabel := m.AcGroupFilesDirs()
+	sv := a.app.ViewForPane(pc.cp)
+	if pc.fileCache != nil {
+		if !hasTouchedSig && sv != nil {
+			for p := range sv.TouchedFiles {
+				touchedSig ^= kit.FnvMixString(14695981039346656037, p)
+			}
+		}
+		lowerKey, lowerFiles := pc.fileCache.ensureLowerIndex(ac.FileCacheGen, ac.Files)
+		itemsKey := acFileItemsKey{
+			lowerKey:   lowerKey,
+			query:      q,
+			touchedSig: touchedSig,
+			groupLabel: groupLabel,
+		}
+		if pc.fileCache.itemsValid && pc.fileCache.itemsKey == itemsKey {
+			return pc.fileCache.items
+		}
+		built := scoreAndBuildAtFileItems(ac.Files, lowerFiles, qm, sv, groupLabel)
+		pc.fileCache.itemsValid = true
+		pc.fileCache.itemsKey = itemsKey
+		pc.fileCache.items = built
+		return built
+	}
+	return scoreAndBuildAtFileItems(ac.Files, nil, qm, sv, groupLabel)
+}
+
+func scoreAndBuildAtFileItems(
+	files []state.AcFileEntry,
+	lowerFiles []acLowerFileEntry,
+	qm acQueryMatcher,
+	sv *state.SessionView,
+	groupLabel string,
+) []state.AcItem {
+	type scoredFile struct{ idx, score int }
+	fileHits := make([]scoredFile, 0, min(len(files), 64))
+	for idx, f := range files {
+		var sc int
+		var ok bool
+		if lowerFiles != nil {
+			sc, ok = acMatchScorePrepped(qm, lowerFiles[idx].relLower, lowerFiles[idx].baseLower)
+		} else {
+			sc, ok = acMatchScoreTarget(qm, f.Rel)
+		}
+		if !ok {
+			continue
+		}
+		if sv != nil && sv.TouchedFiles[f.Abs] {
+			sc += 40
+		}
+		if !f.IsDir {
+			sc += 5
+		}
+		fileHits = append(fileHits, scoredFile{idx, sc})
+	}
+	sort.SliceStable(fileHits, func(i, j int) bool {
+		if fileHits[i].score != fileHits[j].score {
+			return fileHits[i].score > fileHits[j].score
+		}
+		return files[fileHits[i].idx].Rel < files[fileHits[j].idx].Rel
+	})
+	limit := min(len(fileHits), 28)
+	items := make([]state.AcItem, 0, limit)
+	for i := 0; i < limit; i++ {
+		f := files[fileHits[i].idx]
+		kind, base := state.AcKindFile, filepath.Base(f.Rel)
+		icon, insert := kit.FileIconForName(base), "@"+f.Rel
+		if f.IsDir {
+			kind, icon, insert = state.AcKindDir, icons.Folder, "@"+f.Rel+"/"
+		}
+		dirPart := filepath.Dir(f.Rel)
+		if dirPart == "." {
+			dirPart = ""
+		}
+		items = append(items, state.AcItem{
+			Id:       "file-" + f.Rel,
+			GroupKey: "files",
+			Group:    groupLabel,
+			Kind:     kind,
+			Title:    base,
+			Subtitle: dirPart,
+			Insert:   insert,
+			Icon:     icon,
+		})
+	}
+	return items
+}
+
+func (a *view) buildAutocompleteItemsWithSigFor(
+	pc paneComposer,
+	m locales.Messages,
+	trig state.ComposerTrigger,
+	now time.Time,
+	touchedSig uint64,
+	hasTouchedSig bool,
+) []state.AcItem {
 	ac, q := pc.ac, trig.Query
+	qm := prepAcQuery(q)
 	isSub, isSide := a.composerSessionRole(pc)
 	switch trig.Kind {
 	case state.TriggerSlash:
@@ -242,8 +347,8 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		var out []state.AcItem
 		for _, sk := range ac.Skills {
 			item := newSkillAcItem("skill-", sk, m)
-			if _, ok := acMatchScore(q, sk.Name); !ok {
-				if _, ok2 := acMatchScore(q, item.Subtitle); !ok2 {
+			if _, ok := acMatchScoreTarget(qm, sk.Name); !ok {
+				if _, ok2 := acMatchScoreTarget(qm, item.Subtitle); !ok2 {
 					continue
 				}
 			}
@@ -252,44 +357,9 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 		return a.appendPluginDollarCommandItems(out, m, q)
 
 	case state.TriggerAt:
-		type scoredFile struct{ idx, score int }
-		fileHits := make([]scoredFile, 0, min(len(ac.Files), 64))
-		view := a.app.ViewForPane(pc.cp)
-		for idx, f := range ac.Files {
-			sc, ok := acMatchScore(q, f.Rel)
-			if !ok {
-				continue
-			}
-			if view != nil && view.TouchedFiles[f.Abs] {
-				sc += 40
-			}
-			if !f.IsDir {
-				sc += 5
-			}
-			fileHits = append(fileHits, scoredFile{idx, sc})
-		}
-		sort.SliceStable(fileHits, func(i, j int) bool {
-			if fileHits[i].score != fileHits[j].score {
-				return fileHits[i].score > fileHits[j].score
-			}
-			return ac.Files[fileHits[i].idx].Rel < ac.Files[fileHits[j].idx].Rel
-		})
-		limit := min(len(fileHits), 28)
-		out := a.appendPluginMentionItems(pc, m, q, make([]state.AcItem, 0, limit+10))
-		groupLabel := m.AcGroupFilesDirs()
-		for i := 0; i < limit; i++ {
-			f := ac.Files[fileHits[i].idx]
-			kind, base := state.AcKindFile, filepath.Base(f.Rel)
-			icon, insert := kit.FileIconForName(base), "@"+f.Rel
-			if f.IsDir {
-				kind, icon, insert = state.AcKindDir, icons.Folder, "@"+f.Rel+"/"
-			}
-			dirPart := filepath.Dir(f.Rel)
-			if dirPart == "." {
-				dirPart = ""
-			}
-			out = append(out, state.AcItem{Id: "file-" + f.Rel, GroupKey: "files", Group: groupLabel, Kind: kind, Title: base, Subtitle: dirPart, Insert: insert, Icon: icon})
-		}
+		fileItems := a.atFileAcItemsFor(pc, m, q, qm, touchedSig, hasTouchedSig)
+		out := a.appendPluginMentionItems(pc, m, q, make([]state.AcItem, 0, len(fileItems)+10))
+		out = append(out, fileItems...)
 		sessCount := 0
 		sid := pc.sid()
 		for _, s := range a.app.Sessions {
@@ -300,9 +370,9 @@ func (a *view) buildAutocompleteItemsFor(pc paneComposer, m locales.Messages, tr
 			if title == "" {
 				title = m.TrayNewSessionFallback()
 			}
-			if q != "" {
-				if _, ok := acMatchScore(q, title); !ok {
-					if _, ok2 := acMatchScore(q, "session:"+s.ID); !ok2 {
+			if qm.lower != "" {
+				if _, ok := acMatchScoreTarget(qm, title); !ok {
+					if _, ok2 := acMatchScoreTarget(qm, "session:"+s.ID); !ok2 {
 						continue
 					}
 				}

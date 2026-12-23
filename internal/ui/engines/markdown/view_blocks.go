@@ -35,6 +35,12 @@ type itemMarker struct {
 
 var seenSeed = maphash.MakeSeed()
 
+const (
+	hookUnknown uint8 = iota
+	hookHandled
+	hookFallback
+)
+
 type tableCellOverlayStyle struct {
 	isCell bool
 	header bool
@@ -76,6 +82,10 @@ type blockRow struct {
 	imgs                                        *ui.Signal[[]imageRef]
 	tableLinkVer                                uint64
 	hookSeen                                    [6]uint64
+	hookState                                   uint8
+	customCells                                 []*blockRow
+	tableCellsFading                            bool
+	tableHasImages                              bool
 }
 
 func newRow(k blockKey) *blockRow {
@@ -197,13 +207,19 @@ func (st *viewState) update(text string, streaming bool) {
 		st.streamOverlayActive = false
 		st.fade = st.reveal.FadeAt(now, st.c.Preferences().ReduceMotion, st.o.Reveal)
 	}
+	if st.streamEffect != nil || st.fade != nil {
+		st.settledBefore = st.reveal.SettledBefore(st.c.Preferences().ReduceMotion, st.o.Reveal)
+	} else {
+		st.settledBefore = 0
+	}
 	st.numberNotes()
+	st.refreshResolverSnapshot()
 	st.pass++
 	st.texts = st.texts[:0]
 	st.syncKids(st.root, 0, false, 0, spanStyle{})
 	st.syncFootnotes()
 	st.snapshotResolvers()
-	if st.synced != nil {
+	if st.needTextResolverWatch() {
 		st.synced.Set(st.pass)
 	}
 	if st.anchor != "" {
@@ -319,17 +335,7 @@ func (st *viewState) hookSignature(r *blockRow, j int, b *parser.Block) [6]uint6
 	nextSlot := uint64(b.Next) << 32
 	switch b.Kind {
 	case parser.Table:
-		if st.fade != nil || st.reveal.Active() {
-			return [6]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), uint64(st.pass), 1, st.imgTick.Peek(), srcHash}
-		}
-		var rev, iconRev uint64
-		var scope string
-		ui.Untrack(func() struct{} {
-			rev, scope, _ = st.o.readResolveMeta()
-			iconRev = st.o.readLinkIconRev()
-			return struct{}{}
-		})
-		return [6]uint64{head, nextSlot | (r.tableLinkVer & 0xffffffff), rev, iconRev ^ maphash.String(seenSeed, scope), st.imgTick.Peek(), srcHash}
+		return st.tableHookSignature(r, j, b)
 	case parser.HTMLBlock:
 		raw := ""
 		if r.text != nil {
@@ -391,11 +397,17 @@ func (st *viewState) syncRow(r *blockRow, j, listDepth int, base spanStyle) {
 	case parser.List:
 		st.syncList(r, j, listDepth, base)
 	case parser.Table:
-		st.syncTable(r, j, base)
+		if !st.matchesBlockHook(parser.Table) || r.hookState == hookFallback {
+			st.syncTable(r, j, base)
+		}
 	case parser.FootnoteDefinition:
 		st.syncKids(r, j, false, 0, base)
 	}
 	if st.matchesBlockHook(b.Kind) {
+		if b.Kind == parser.Table {
+			st.syncHookedTable(r, j, b)
+			return
+		}
 		now := st.hookSignature(r, j, b)
 		if r.ver == nil {
 			r.ver, r.hookSeen = ui.NewSignal(0), now
@@ -449,14 +461,32 @@ func CurrentHTMLBlockSource() string {
 func (st *viewState) blockHook(r *blockRow) {
 	ui.DynamicOn(r.ver.Get, func(int) {
 		st.making(r, func() {
+			r.customCells = r.customCells[:0]
+			r.tableCellsFading = false
+			r.tableHasImages = false
 			made := false
 			ui.Untrack(func() struct{} {
 				made = st.o.Block(st.doc, r.i)
 				return struct{}{}
 			})
-			if !made {
-				st.content(r)
+			if made {
+				r.hookState = hookHandled
+				r.tab = nil
+				r.themeRev = st.themeRev
+				if r.key.kind == parser.Table {
+					for k, row := range r.kidMap {
+						if row.pass != st.pass {
+							delete(r.kidMap, k)
+						}
+					}
+				}
+				return
 			}
+			r.hookState = hookFallback
+			if r.key.kind == parser.Table && r.tab == nil {
+				st.syncTable(r, r.i, spanStyle{})
+			}
+			st.content(r)
 		})
 	})
 }

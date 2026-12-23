@@ -98,14 +98,27 @@ func ExecCard(spec ExecCardSpec) ui.Element {
 			buildSectionBar(r, spec.Key+"-cmd", lb.Shell, "", false,
 				spec.Command, lb.CopyCommand, lb.Copy, lb.Copied, spec.CmdCopied, spec.CodeTheme)
 			renderSectionDivider(r)
-			cmdSpans := TokenizeShell(spec.Command, spec.FontFamily, size, spec.CodeTheme, initP)
-			previewCmd, cmdLines, cmdClipped := ClipSpansForPreview(cmdSpans, previewCommandLines, previewCommandChars, initP.InkFaint)
+			previewCmdText, cmdLines, cmdClipped := clipTextForPreview(spec.Command, previewCommandLines, previewCommandChars)
+			buildCmdPreview := func(cur theme.Palette) []ui.Span {
+				sp := TokenizeShell(previewCmdText, spec.FontFamily, size, spec.CodeTheme, cur)
+				if cmdClipped {
+					return appendPreviewEllipsis(sp, cur.InkFaint)
+				}
+				return sp
+			}
 			ui.Row().Style(s.Width(s.Fill), s.Padding(8, 12, 9, 12), s.Gap(7), s.Align(s.Start)).Children(func() {
 				renderShellPromptMarker(r, spec.FontFamily, size, 1.48)
-				renderLiveSpans(r, cmdSpans, previewCmd, cmdClipped, cmdExpanded, 1.48, true, func(cur theme.Palette) ([]ui.Span, []ui.Span) {
-					full := TokenizeShell(spec.Command, spec.FontFamily, size, spec.CodeTheme, cur)
-					prev, _, _ := ClipSpansForPreview(full, previewCommandLines, previewCommandChars, cur.InkFaint)
-					return full, prev
+				renderLazySpans(lazySpansSpec{
+					reader:       r,
+					initPreview:  buildCmdPreview(initP),
+					clipped:      cmdClipped,
+					expanded:     cmdExpanded,
+					lineHeight:   1.48,
+					grow:         true,
+					buildPreview: buildCmdPreview,
+					buildFull: func(cur theme.Palette) []ui.Span {
+						return TokenizeShell(spec.Command, spec.FontFamily, size, spec.CodeTheme, cur)
+					},
 				})
 			})
 			if cmdClipped {
@@ -207,7 +220,7 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 		size = 12
 	}
 	src := strings.TrimSpace(spec.Raw)
-	if spec.IsJSON {
+	if spec.IsJSON && len(src) <= maxPrettyJSONBytes {
 		if pretty, ok := PrettyJSON([]byte(src)); ok {
 			src = pretty
 		}
@@ -221,42 +234,63 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 			title = lb.JSON
 		}
 	}
-	buildSpans := func(cur theme.Palette) []ui.Span {
+	tokenizeText := func(text string, cur theme.Palette) []ui.Span {
 		switch {
 		case spec.IsShell:
-			return TokenizeShell(src, spec.FontFamily, size, spec.CodeTheme, cur)
+			return TokenizeShell(text, spec.FontFamily, size, spec.CodeTheme, cur)
 		case spec.IsJSON:
-			return TokenizeJSON(src, spec.FontFamily, size, spec.CodeTheme, cur)
+			return TokenizeJSON(text, spec.FontFamily, size, spec.CodeTheme, cur)
 		case spec.Language != "":
-			return tokenizeByLanguage(src, spec.Language, spec.FontFamily, size, spec.CodeTheme, cur)
+			return tokenizeByLanguage(text, spec.Language, spec.FontFamily, size, spec.CodeTheme, cur)
 		default:
-			return []ui.Span{{Text: src, Style: s.Of(s.Font(spec.FontFamily), s.FontSize(size), s.TextColor(codeInkOf(spec.CodeTheme, cur)))}}
+			return []ui.Span{{Text: text, Style: s.Of(s.Font(spec.FontFamily), s.FontSize(size), s.TextColor(codeInkOf(spec.CodeTheme, cur)))}}
 		}
 	}
 
 	card := ui.Column().Key(spec.Key + "-codebox").Style(cardFrameStyle(r, spec.CodeTheme, spec.SoftFill))
 	expanded := ui.NewSignal(false)
-	spans := buildSpans(initP)
-	previewSpans, totalLines, clipped := ClipSpansForPreview(spans, previewCodeBoxLines, previewCodeBoxChars, initP.InkFaint)
-	rebuildSpans := func(cur theme.Palette) ([]ui.Span, []ui.Span) {
-		full := buildSpans(cur)
-		prev, _, _ := ClipSpansForPreview(full, previewCodeBoxLines, previewCodeBoxChars, cur.InkFaint)
-		return full, prev
+	previewText, totalLines, clipped := clipTextForPreview(src, previewCodeBoxLines, previewCodeBoxChars)
+	// 超大未缩进 JSON 跳过全量 PrettyJSON 时，仍只对折叠预览前缀做轻量缩进，保证默认 10 行可读且着色完整。
+	if clipped && spec.IsJSON && len(src) > maxPrettyJSONBytes {
+		if indented, ok := indentJSONPreview(src, previewCodeBoxLines, previewCodeBoxChars); ok {
+			previewText, _, _ = clipTextForPreview(indented, previewCodeBoxLines, previewCodeBoxChars)
+		}
 	}
+	buildPreview := func(cur theme.Palette) []ui.Span {
+		sp := tokenizeText(previewText, cur)
+		if clipped {
+			return appendPreviewEllipsis(sp, cur.InkFaint)
+		}
+		return sp
+	}
+	buildFull := func(cur theme.Palette) []ui.Span {
+		return tokenizeText(src, cur)
+	}
+	initPreview := buildPreview(initP)
 	copyLabel := lb.Copy
 	if spec.IsShell {
 		copyLabel = lb.CopyCommand
 	}
 	renderCodeBody := func(padTop, padRight, padBottom, padLeft, gap, lh float32) {
+		lazySpec := lazySpansSpec{
+			reader:       r,
+			initPreview:  initPreview,
+			clipped:      clipped,
+			expanded:     expanded,
+			lineHeight:   lh,
+			grow:         spec.IsShell,
+			buildPreview: buildPreview,
+			buildFull:    buildFull,
+		}
 		if spec.IsShell {
 			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(padTop, padRight, padBottom, padLeft), s.Gap(gap), s.Align(s.Start)).Children(func() {
 				renderShellPromptMarker(r, spec.FontFamily, size, lh)
-				renderLiveSpans(r, spans, previewSpans, clipped, expanded, lh, true, rebuildSpans)
+				renderLazySpans(lazySpec)
 			})
 			return
 		}
 		ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(padTop, padRight, padBottom, padLeft)).Children(func() {
-			renderLiveSpans(r, spans, previewSpans, clipped, expanded, lh, false, rebuildSpans)
+			renderLazySpans(lazySpec)
 		})
 	}
 	renderToggle := func() {

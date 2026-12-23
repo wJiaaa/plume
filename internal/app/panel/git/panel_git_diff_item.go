@@ -4,6 +4,7 @@ package git
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -228,9 +229,17 @@ type gitDiffBodyKey struct {
 }
 
 type gitDiffSyncKey struct {
-	pal               theme.Palette
-	canSplit, s, w    bool
-	settingsRev, pRev uint64
+	pal         theme.Palette // 仅非动画态保存完整色板；过渡期置零并按量化 DarkMix 步进
+	darkMix     float32
+	animating   bool
+	canSplit    bool
+	split       bool
+	wrap        bool
+	indicators  editor.DiffIndicators
+	settingsRev uint64
+	commentRev  uint64
+	rawComRev   uint64
+	activeDraft *diffCommentDraft
 }
 
 func buildGitDiffBodyKey(e *DiffEntry) gitDiffBodyKey {
@@ -322,13 +331,54 @@ func (a *view) buildGitDiffFileBody(tabID int, st *TabState, item gitutil.DiffIt
 			applyDS(pal.Peek(), ui.Untrack(canSplitFn))
 			firstSync := true
 			ui.Watch(func() gitDiffSyncKey {
-				return gitDiffSyncKey{pal: pal.Get(), canSplit: canSplitFn(), s: a.app.Prefs.DiffSplit, w: a.app.Prefs.DiffWrapEnabled(), settingsRev: settingsRev.Get(), pRev: panelRev.Get()}
-			}, func(cur, _ gitDiffSyncKey) {
+				_ = panelRev.Get()
+				cur := pal.Get()
+				key := gitDiffSyncKey{
+					darkMix:     theme.QuantizedDarkMix(cur.DarkMix),
+					animating:   cur.Animating,
+					canSplit:    canSplitFn(),
+					split:       a.app.Prefs.DiffSplit,
+					wrap:        a.app.Prefs.DiffWrapEnabled(),
+					indicators:  a.app.Prefs.DiffIndicators(),
+					settingsRev: settingsRev.Get(),
+				}
+				// 主题过渡动画期间仅按量化 DarkMix 步进同步，避免每帧对全部展开的 DiffView 触发 Relayout。
+				if !cur.Animating {
+					key.pal = cur
+				}
+				if commentable {
+					root := filepath.Clean(strings.TrimSpace(st.Status.Root))
+					if root != "" && root != "." {
+						scoped := scopedDiffCommentPath(item.Key, item.Path)
+						key.commentRev = gitDiffComments.FileRev(root, scoped)
+						if strings.HasPrefix(item.Key, "u:") && scoped != filepath.ToSlash(strings.TrimSpace(item.Path)) {
+							key.rawComRev = gitDiffComments.FileRev(root, item.Path)
+						}
+						if draft := a.diffDraftFor(root); draft != nil && draft.itemKey == item.Key && draft.repoRoot == root {
+							key.activeDraft = draft
+						}
+					}
+				}
+				return key
+			}, func(curKey, prevKey gitDiffSyncKey) {
 				if firstSync {
 					firstSync = false
 					return
 				}
-				applyDS(cur.pal, cur.canSplit)
+				// 仅刚进入动画态且量化 DarkMix 与其他输入均未变化时，跳过多余的首帧 Relayout。
+				if curKey.animating && !prevKey.animating &&
+					curKey.darkMix == prevKey.darkMix &&
+					curKey.canSplit == prevKey.canSplit &&
+					curKey.split == prevKey.split &&
+					curKey.wrap == prevKey.wrap &&
+					curKey.indicators == prevKey.indicators &&
+					curKey.settingsRev == prevKey.settingsRev &&
+					curKey.commentRev == prevKey.commentRev &&
+					curKey.rawComRev == prevKey.rawComRev &&
+					curKey.activeDraft == prevKey.activeDraft {
+					return
+				}
+				applyDS(pal.Peek(), curKey.canSplit)
 				kit.RefreshDiffState(ds)
 				kit.SyncDiffClones(srcDS)
 			})

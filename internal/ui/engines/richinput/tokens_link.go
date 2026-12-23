@@ -20,6 +20,17 @@ func TryConvertInlineLink(doc *richtext.Document) bool {
 		return false
 	}
 	t := doc.Text()
+	if caret > t.Len() {
+		return false
+	}
+	// 先检查光标紧前单字符是否为 ')'，避免常规击键时每次复制整段 [ps, caret) 文本。
+	endsWithCloseParen := false
+	for _, run := range t.Runs(caret-1, caret) {
+		endsWithCloseParen = run.Text == ")"
+	}
+	if !endsWithCloseParen {
+		return false
+	}
 	if t.ParagraphStyleAt(caret).CodeBlock {
 		return false
 	}

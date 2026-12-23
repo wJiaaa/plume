@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -191,7 +192,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if ss == nil {
 			return h
 		}
-		return kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixString(h, ss.Text.Get()), ss.Done.Get()), ss.Progress.Get())
+		return kit.FnvMixUint64(kit.FnvMixBool(fnvMixStreamText(h, ss.Text.Get()), ss.Done.Get()), ss.Progress.Get())
 	}, func(_, _ uint64) { advancePace(c.Now()) })
 	col.Children(func() {
 		msgOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, pal.Peek(), cwd, m.Id, chatmd.KindReply)
@@ -404,12 +405,16 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 					} {
 						a.watchDomains(kit.DomainChat)
 						raw := m.Thinking
+						totalRunes := -1
 						if ss != nil {
 							if st := ss.Thinking.Get(); len(st) > len(raw) {
 								raw = st
 							}
 						}
-						sh, om := liveThinkingTail(raw, 16000, 4000)
+						if len(raw) == len(m.Thinking) && raw == m.Thinking {
+							totalRunes = m.ThinkingRunes()
+						}
+						sh, om := liveThinkingTailWithCount(raw, totalRunes, 16000, 4000)
 						return struct {
 							shown   string
 							omitted int
@@ -449,19 +454,117 @@ func thoughtDurationLabelFor(m locales.Messages, durationMs int64) string {
 	secs := int(durationMs / 1000)
 	return m.ChatThinkingDurationMinSec(secs/60, secs%60)
 }
+
+// fnvMixStreamText 以 O(1) 常数采样长度与头/中/尾字节窗口混入 FNV，避免流式正文每 token 全文哈希引发 O(N^2)。
+func fnvMixStreamText(h uint64, text string) uint64 {
+	n := len(text)
+	h = kit.FnvMixUint64(h, uint64(n))
+	if n <= 32 {
+		return kit.FnvMixString(h, text)
+	}
+	mid := n / 2
+	h = kit.FnvMixString(h, text[:16])
+	h = kit.FnvMixString(h, text[mid-4:mid+4])
+	return kit.FnvMixString(h, text[n-16:])
+}
+
 func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitted int) {
-	runes := []rune(text)
-	if len(runes) <= keepRunes {
+	return liveThinkingTailWithCount(text, -1, keepRunes, stepRunes)
+}
+
+func liveThinkingTailWithCount(text string, totalRunes, keepRunes, stepRunes int) (tail string, omitted int) {
+	if len(text) <= keepRunes {
 		return text, 0
 	}
-	cut := min(len(runes)-keepRunes, ((len(runes)-keepRunes+stepRunes-1)/stepRunes)*stepRunes)
-	for i := cut; i < min(len(runes), cut+200); i++ {
-		if runes[i] == '\n' {
-			cut = i + 1
+	if totalRunes < 0 {
+		totalRunes = countRunesFast(text)
+	}
+	if totalRunes <= keepRunes {
+		return text, 0
+	}
+	excess := totalRunes - keepRunes
+	cut := excess
+	if stepRunes > 0 {
+		cut = min(excess, ((excess+stepRunes-1)/stepRunes)*stepRunes)
+	}
+	// 当总字数等于字节长度时，每个字节一一对应单个 rune，字节偏移直接等于 rune 下标。
+	if totalRunes == len(text) {
+		cutByte := cut
+		limit := min(len(text), cut+200)
+		if nl := strings.IndexByte(text[cutByte:limit], '\n'); nl >= 0 {
+			cutByte += nl + 1
+			cut = cutByte
+		}
+		return text[cutByte:], cut
+	}
+	cutByte := runeByteOffset(text, cut)
+	limit := min(totalRunes, cut+200)
+	for rIdx, bIdx := cut, cutByte; rIdx < limit && bIdx < len(text); rIdx++ {
+		if text[bIdx] == '\n' {
+			cut = rIdx + 1
+			cutByte = bIdx + 1
 			break
 		}
+		if text[bIdx] < utf8.RuneSelf {
+			bIdx++
+		} else {
+			_, sz := utf8.DecodeRuneInString(text[bIdx:])
+			bIdx += sz
+		}
 	}
-	return string(runes[cut:]), cut
+	return text[cutByte:], cut
+}
+
+func countRunesFast(s string) int {
+	n := 0
+	i := 0
+	for i < len(s) {
+		if s[i] < utf8.RuneSelf {
+			for i+8 <= len(s) {
+				chunk := s[i : i+8]
+				if (chunk[0] | chunk[1] | chunk[2] | chunk[3] | chunk[4] | chunk[5] | chunk[6] | chunk[7]) >= utf8.RuneSelf {
+					break
+				}
+				n += 8
+				i += 8
+			}
+			for i < len(s) && s[i] < utf8.RuneSelf {
+				n++
+				i++
+			}
+			continue
+		}
+		_, sz := utf8.DecodeRuneInString(s[i:])
+		n++
+		i += sz
+	}
+	return n
+}
+
+func runeByteOffset(s string, targetRune int) int {
+	r := 0
+	i := 0
+	for r < targetRune && i < len(s) {
+		if s[i] < utf8.RuneSelf {
+			for r+8 <= targetRune && i+8 <= len(s) {
+				chunk := s[i : i+8]
+				if (chunk[0] | chunk[1] | chunk[2] | chunk[3] | chunk[4] | chunk[5] | chunk[6] | chunk[7]) >= utf8.RuneSelf {
+					break
+				}
+				r += 8
+				i += 8
+			}
+			if r < targetRune && i < len(s) && s[i] < utf8.RuneSelf {
+				r++
+				i++
+			}
+			continue
+		}
+		_, sz := utf8.DecodeRuneInString(s[i:])
+		r++
+		i += sz
+	}
+	return i
 }
 func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) {
 	cards.BuildRetryRowForLive(

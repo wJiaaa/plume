@@ -119,6 +119,11 @@ func WorkspaceResolveRevisionFor(a *state.App, sessionID string) uint64 {
 	return newView(a, nil).workspaceResolveRevisionFor(sessionID)
 }
 
+// CombineResolveRevision 将已读取的索引修订号与会话触达文件数合成为单一解析修订号，供复用信号句柄的路径零锁调用。
+func CombineResolveRevision(a *state.App, sessionID string, indexRev uint64) uint64 {
+	return newView(a, nil).combineResolveRevision(indexRev, sessionID)
+}
+
 // WorkspaceResolveRevisionForCtx 在指定窗口上下文内返回响应式文件解析修订号，后台索引完成时自动唤醒订阅方。
 func WorkspaceResolveRevisionForCtx(a *state.App, sessionID string, ctx *ui.Context) uint64 {
 	return newView(a, nil).workspaceResolveRevisionForCtx(sessionID, ctx)

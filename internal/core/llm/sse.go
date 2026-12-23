@@ -155,6 +155,13 @@ func JoinURL(base, path string) string {
 	return base + path
 }
 
+var (
+	sseColonBytes = []byte{':'}
+	sseSpaceBytes = []byte{' '}
+	sseFieldEvent = []byte("event")
+	sseFieldData  = []byte("data")
+)
+
 // ReadEventsWithTimeout 按字节级空闲超时流式读取 SSE 事件并逐条回调 handle。
 func ReadEventsWithTimeout(ctx context.Context, body io.ReadCloser, idleTimeout time.Duration, handle func(event string, data []byte) error) error {
 	if idleTimeout <= 0 {
@@ -179,19 +186,19 @@ func ReadEventsWithTimeout(ctx context.Context, body io.ReadCloser, idleTimeout 
 		return handle(event, data.Bytes())
 	}
 	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
+		line := scanner.Bytes()
+		if len(line) == 0 {
 			if err := dispatch(); err != nil {
 				return err
 			}
 			continue
 		}
-		field, value, _ := strings.Cut(line, ":")
-		value = strings.TrimPrefix(value, " ")
-		switch field {
-		case "event":
-			event = value
-		case "data":
+		field, value, _ := bytes.Cut(line, sseColonBytes)
+		value = bytes.TrimPrefix(value, sseSpaceBytes)
+		switch {
+		case bytes.Equal(field, sseFieldEvent):
+			event = string(value)
+		case bytes.Equal(field, sseFieldData):
 			if data.Len()+len(value)+1 > maxSSEEventBytes {
 				return Failure{
 					Kind:    FailureUpstream,
@@ -202,7 +209,7 @@ func ReadEventsWithTimeout(ctx context.Context, body io.ReadCloser, idleTimeout 
 			if data.Len() > 0 {
 				data.WriteByte('\n')
 			}
-			data.WriteString(value)
+			data.Write(value)
 		}
 	}
 	if reader.timedOut.Load() && !reader.eofReached.Load() && ctx.Err() == nil {

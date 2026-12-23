@@ -74,6 +74,32 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	}
 	taskID := EngineNativeTaskID(parentID, idKey, parsed.nativeID)
 
+	// 高频非落盘事件（如已存在任务的 tool_output_delta 或未发生状态切换的 start 事件）仅持 mu 更新内存并标脏，
+	// 避免争抢 writeMu 被后台 SQLite 刷盘阻塞；保持锁序 writeMu -> mu 永不逆转。
+	if ev.Kind != "tool_done" {
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return TaskRecord{}, false
+		}
+		if rec, exists := l.tasks[taskID]; exists && !engineEventNeedsFlush(ev.Kind, rec.State, parsed.status) {
+			oldParent := rec.ParentSessionID
+			now := l.nowMsLocked()
+			applyEngineEventToRecord(&rec, ev, parsed, parentID, toolCallID, now)
+			l.tasks[rec.ID] = rec
+			parents := collectDistinctParents(oldParent, rec.ParentSessionID)
+			l.invalidateParentsLocked(parents...)
+			l.markDirtyLocked(rec.ID)
+			subs := l.snapshotSubsLocked()
+			result := rec.Clone()
+			l.mu.Unlock()
+
+			notifySubscribers(subs, parents)
+			return result, true
+		}
+		l.mu.Unlock()
+	}
+
 	l.writeMu.Lock()
 	l.mu.Lock()
 	if l.closed {
@@ -105,6 +131,47 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	}
 
 	oldParent := rec.ParentSessionID
+	shouldFlush := applyEngineEventToRecord(&rec, ev, parsed, parentID, toolCallID, now) || !exists
+	if !exists {
+		l.order = append(l.order, rec.ID)
+	}
+	l.tasks[rec.ID] = rec
+	parents := collectDistinctParents(oldParent, rec.ParentSessionID)
+	l.invalidateParentsLocked(parents...)
+	if !shouldFlush {
+		// 所有修改记录但未同步落盘的事件（同状态补充元数据与高频活动日志）统一标脏，交由 1.5s 周期与 Close 落盘。
+		l.markDirtyLocked(rec.ID)
+	}
+	subs := l.snapshotSubsLocked()
+	result := rec.Clone()
+	l.mu.Unlock()
+
+	if shouldFlush {
+		// persistUpsertsBestEffortWriteLocked 仅同步读取序列化，返回前不暴露给外部调用方，免去二次 Clone。
+		l.persistUpsertsBestEffortWriteLocked("apply_engine_event", result)
+	}
+	l.writeMu.Unlock()
+
+	notifySubscribers(subs, parents)
+	return result, true
+}
+
+func engineEventNeedsFlush(kind string, curState TaskState, status string) bool {
+	switch kind {
+	case "tool_done":
+		return true
+	case "tool_use_start", "tool_start":
+		switch status {
+		case "queued", "pending", "pending_init":
+			return curState != TaskQueued
+		case "running", "working", "in_progress", "inprogress", "":
+			return curState != TaskRunning
+		}
+	}
+	return false
+}
+
+func applyEngineEventToRecord(rec *TaskRecord, ev EngineTaskEvent, parsed parsedEngineTaskInput, parentID, toolCallID string, now int64) bool {
 	rec.ParentSessionID = parentID
 	rec.ChildSessionID = ""
 	rec.Origin = TaskOriginProviderNative
@@ -115,12 +182,12 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	if turnID := strings.TrimSpace(ev.TurnID); turnID != "" {
 		rec.NativeTurnID = turnID
 	}
-	mergeParsedEngineMeta(&rec, parsed)
+	mergeParsedEngineMeta(rec, parsed)
 
-	shouldFlush := !exists
+	shouldFlush := false
 	switch ev.Kind {
 	case "tool_use_start", "tool_start":
-		if applyEngineStartStatus(&rec, parsed.status, now) {
+		if applyEngineStartStatus(rec, parsed.status, now) {
 			shouldFlush = true
 		}
 	case "tool_output_delta":
@@ -133,7 +200,7 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 			rec.State = TaskRunning
 		}
 	case "tool_done":
-		applyEngineDoneOutcome(&rec, ev, parsed, now)
+		applyEngineDoneOutcome(rec, ev, parsed, now)
 		shouldFlush = true
 	}
 
@@ -144,28 +211,7 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 		rec.Description = cmp.Or(parsed.label, firstEngineNonEmptyLine(rec.Prompt, 72), "Subagent")
 	}
 	rec.UpdatedAt = now
-
-	if !exists {
-		l.order = append(l.order, rec.ID)
-	}
-	l.tasks[rec.ID] = rec.Clone()
-	parents := collectDistinctParents(oldParent, rec.ParentSessionID)
-	l.invalidateParentsLocked(parents...)
-	if !shouldFlush {
-		// 所有修改记录但未同步落盘的事件（同状态补充元数据与高频活动日志）统一标脏，交由 1.5s 周期与 Close 落盘。
-		l.markDirtyLocked(rec.ID)
-	}
-	subs := l.snapshotSubsLocked()
-	result := rec.Clone()
-	l.mu.Unlock()
-
-	if shouldFlush {
-		l.persistUpsertsBestEffortWriteLocked("apply_engine_event", result.Clone())
-	}
-	l.writeMu.Unlock()
-
-	notifySubscribers(subs, parents)
-	return result, true
+	return shouldFlush
 }
 
 // FinishEngineTurn 在父会话外部引擎回合正常结束或中止时，将本回合仍处于活跃态的原生子任务收敛为终态。

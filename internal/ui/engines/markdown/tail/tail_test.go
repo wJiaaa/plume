@@ -105,6 +105,36 @@ func TestCompleteStreamTail(t *testing.T) {
 			wantDisplay: "```go\nfmt.Println(1)",
 			wantVisEnd:  len("```go\nfmt.Println(1)"),
 		},
+		{
+			name:        "closed_fence_followed_by_unclosed_bold",
+			in:          "```go\nfmt.Println(1)\n```\n\n结论是**重要",
+			wantDisplay: "```go\nfmt.Println(1)\n```\n\n结论是**重要**",
+			wantVisEnd:  len("```go\nfmt.Println(1)\n```\n\n结论是**重要"),
+		},
+		{
+			name:        "single_line_math_then_unclosed_bold",
+			in:          "$$a + b$$\n\n推导**结论",
+			wantDisplay: "$$a + b$$\n\n推导**结论**",
+			wantVisEnd:  len("$$a + b$$\n\n推导**结论"),
+		},
+		{
+			name:        "unclosed_math_block_left_untouched",
+			in:          "$$\na + b",
+			wantDisplay: "$$\na + b",
+			wantVisEnd:  len("$$\na + b"),
+		},
+		{
+			name:        "indented_opening_fence_held",
+			in:          "前文\n\n  ~~~python",
+			wantDisplay: "前文\n\n",
+			wantVisEnd:  len("前文\n\n"),
+		},
+		{
+			name:        "unicode_blank_line_starts_new_paragraph",
+			in:          "第一段\n\u3000\n第二段**加粗",
+			wantDisplay: "第一段\n\u3000\n第二段**加粗**",
+			wantVisEnd:  len("第一段\n\u3000\n第二段**加粗"),
+		},
 	}
 
 	for _, tc := range cases {

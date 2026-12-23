@@ -34,14 +34,18 @@ type ServingDetector struct {
 	seen      map[string]bool
 	seenPorts map[string]bool
 	urls      []AdvertisedURL
+	standing  bool
 }
 
 // Feed 喂入一块原始输出文本，返回本次是否首次发现本机服务监听地址。
 func (d *ServingDetector) Feed(chunk string) bool {
-	if chunk == "" {
+	if chunk == "" || d.standing {
 		return false
 	}
-	clean := ansiColorRe.ReplaceAllString(chunk, "")
+	clean := chunk
+	if strings.IndexByte(chunk, '\x1b') >= 0 {
+		clean = ansiColorRe.ReplaceAllString(chunk, "")
+	}
 	window := d.carry + clean
 	if len(clean) > servingCarryChars {
 		d.carry = clean[len(clean)-servingCarryChars:]
@@ -76,6 +80,10 @@ func (d *ServingDetector) Feed(chunk string) bool {
 			foundNew = true
 		}
 	}
+	if foundNew {
+		d.standing = true
+		d.carry = ""
+	}
 	return foundNew
 }
 
@@ -85,7 +93,12 @@ func (d *ServingDetector) RecordLocalPort(host string, port int) bool {
 		return false
 	}
 	normHost := normalizeLocalHost(host)
-	return d.recordURL(fmt.Sprintf("http://%s:%d/", normHost, port), normHost, port, false)
+	added := d.recordURL(fmt.Sprintf("http://%s:%d/", normHost, port), normHost, port, false)
+	if added {
+		d.standing = true
+		d.carry = ""
+	}
+	return added
 }
 
 func (d *ServingDetector) scanBareListenLine(line string) bool {

@@ -199,27 +199,34 @@ func plumeMarkdownTheme(
 	return th
 }
 
+// quantizedAnimPalette 在明暗过渡动画期将无自定义皮肤色板量化至 4 阶步进并复用缓存，
+// 避免 60fps 逐帧插值色触发 Markdown 全文与 Mermaid 图表高频重建。
+func (a *view) quantizedAnimPalette(p theme.Palette) theme.Palette {
+	if !p.Animating || p.HasSkin {
+		return p
+	}
+	q := kit.QuantizedDarkMix(p.DarkMix)
+	lightC := a.app.Prefs.ContrastValueFor(false)
+	darkC := a.app.Prefs.ContrastValueFor(true)
+	contrast := lightC + (darkC-lightC)*float64(q)
+	base := a.app.Prefs.CustomBaseColors()
+	animKey := state.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
+	if !a.app.Composer.MdAnimPalValid || a.app.Composer.MdAnimPalKey != animKey {
+		a.app.Composer.MdAnimPal = kit.MixPalette(
+			kit.PlumePaletteWithColors(false, p.Accent, lightC, base),
+			kit.PlumePaletteWithColors(true, p.Accent, darkC, base),
+			q,
+		)
+		a.app.Composer.MdAnimPalKey = animKey
+		a.app.Composer.MdAnimPalValid = true
+	}
+	return a.app.Composer.MdAnimPal
+}
+
 // baseMarkdownTheme 按色板与排版偏好缓存基础主题，所有派生主题随它一起失效。
 // 主题过渡期间将 darkMix 量化到 4 阶步进，大幅削减 Markdown 全文重排与语法高亮重建次数。
 func (a *view) baseMarkdownTheme(p theme.Palette) *markdown.Theme {
-	if p.Animating && !p.HasSkin {
-		q := kit.QuantizedDarkMix(p.DarkMix)
-		lightC := a.app.Prefs.ContrastValueFor(false)
-		darkC := a.app.Prefs.ContrastValueFor(true)
-		contrast := lightC + (darkC-lightC)*float64(q)
-		base := a.app.Prefs.CustomBaseColors()
-		animKey := state.MdAnimPaletteKey{Q: q, Accent: p.Accent, Contrast: contrast, Base: base}
-		if !a.app.Composer.MdAnimPalValid || a.app.Composer.MdAnimPalKey != animKey {
-			a.app.Composer.MdAnimPal = kit.MixPalette(
-				kit.PlumePaletteWithColors(false, p.Accent, lightC, base),
-				kit.PlumePaletteWithColors(true, p.Accent, darkC, base),
-				q,
-			)
-			a.app.Composer.MdAnimPalKey = animKey
-			a.app.Composer.MdAnimPalValid = true
-		}
-		p = a.app.Composer.MdAnimPal
-	}
+	p = a.quantizedAnimPalette(p)
 	cs := a.app.Prefs.CodeStyle()
 	cs.Font = a.app.ResolvedCodeFont()
 	effCodeSize := cs.FontSize

@@ -302,6 +302,37 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 	if rec.ID == "" {
 		return errors.New("task ledger: empty task id")
 	}
+	if !flush {
+		// 纯内存高频更新路径不获取 writeMu，避免与后台 SQLite 刷盘争锁阻塞。
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			return ErrTaskLedgerClosed
+		}
+		now := l.nowMsLocked()
+		old, exists := l.tasks[rec.ID]
+		if rec.CreatedAt == 0 {
+			if exists && old.CreatedAt > 0 {
+				rec.CreatedAt = old.CreatedAt
+			} else {
+				rec.CreatedAt = now
+			}
+		}
+		rec.UpdatedAt = now
+		stored := rec.Clone()
+		if !exists {
+			l.order = append(l.order, stored.ID)
+		}
+		l.tasks[stored.ID] = stored
+		delete(l.pendingDeleteIDs, stored.ID)
+		parents := collectDistinctParents(old.ParentSessionID, stored.ParentSessionID)
+		l.invalidateParentsLocked(parents...)
+		subs := l.snapshotSubsLocked()
+		l.mu.Unlock()
+
+		notifySubscribers(subs, parents)
+		return nil
+	}
 
 	l.writeMu.Lock()
 	l.mu.RLock()
@@ -325,7 +356,7 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 	stored := rec.Clone()
 
 	// 在 writeMu 串行保护下、但在 mu 锁外执行单行 UPSERT，失败时不污染内存与版本号且绝不阻塞主线程读。
-	if flush && l.eng != nil {
+	if l.eng != nil {
 		if err := l.persistUpsertWriteLocked(stored); err != nil {
 			l.writeMu.Unlock()
 			return err
@@ -333,15 +364,17 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 	}
 
 	l.mu.Lock()
-	if !exists {
+	oldNow, existsNow := l.tasks[stored.ID]
+	if !existsNow {
 		l.order = append(l.order, stored.ID)
 	}
 	l.tasks[stored.ID] = stored
-	if flush {
-		delete(l.dirty, stored.ID)
-	}
+	delete(l.dirty, stored.ID)
 	delete(l.pendingDeleteIDs, stored.ID)
 	parents := collectDistinctParents(old.ParentSessionID, stored.ParentSessionID)
+	if oldNow.ParentSessionID != "" && oldNow.ParentSessionID != old.ParentSessionID && oldNow.ParentSessionID != stored.ParentSessionID {
+		parents = append(parents, oldNow.ParentSessionID)
+	}
 	l.invalidateParentsLocked(parents...)
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()

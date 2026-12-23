@@ -78,6 +78,7 @@ type Engine struct {
 	walThresholdBytes atomic.Int64
 	walCheckInterval  uint64
 	writeOps          atomic.Uint64
+	walCheckPending   atomic.Bool
 	closed            bool
 }
 
@@ -208,6 +209,9 @@ func (e *Engine) SetWALCheckpointThresholdBytes(bytes int64) {
 		return
 	}
 	e.walThresholdBytes.Store(bytes)
+	if bytes > 0 {
+		e.walCheckPending.Store(true)
+	}
 }
 
 // ProtectSourcePath 校验导出或热备目标路径是否命中当前数据库或其 -wal/-shm/-journal 伴随文件。
@@ -456,7 +460,8 @@ func (e *Engine) afterWriteLocked(ctx context.Context) {
 		return
 	}
 	n := e.writeOps.Add(1)
-	if e.walCheckInterval > 1 && n%e.walCheckInterval != 0 {
+	forceProbe := e.walCheckPending.Swap(false)
+	if !forceProbe && e.walCheckInterval > 1 && n%e.walCheckInterval != 0 {
 		return
 	}
 	// 自动截断仅作空间回收优化，不覆盖已提交写入结果；即便存在活跃长读连接导致延后，下次写入仍会重试。

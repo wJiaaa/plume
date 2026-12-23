@@ -2,6 +2,7 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -111,10 +112,15 @@ func (s Summary) SessionKind() string {
 	}
 }
 
+var legacySpawnedFromJSONKey = []byte(`"spawnedFrom"`)
+
 // UnmarshalJSON 在反序列化边界自动将旧版顶层字符串 "spawnedFrom" 折算入 SpawnedFromMeta；
 // 若已存在完整 SpawnedFromMeta.SessionID 则保持原元信息不覆盖。
 func (s *Summary) UnmarshalJSON(data []byte) error {
 	type summaryAlias Summary
+	if !bytes.Contains(data, legacySpawnedFromJSONKey) {
+		return json.Unmarshal(data, (*summaryAlias)(s))
+	}
 	var aux struct {
 		summaryAlias
 		SpawnedFromStr string `json:"spawnedFrom,omitempty"`

@@ -77,6 +77,7 @@ func (a *view) bindRichMarkdownOptions(
 type mermaidBlockKey struct {
 	code      string
 	pluginRev uint64
+	animating bool
 	darkMixQ  uint8
 	card      s.Color
 	ink       s.Color
@@ -97,18 +98,26 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 		}
 		keyMemo := ui.NewMemo(func() mermaidBlockKey {
 			cur := pal.Get()
-			return mermaidBlockKey{
+			mk := mermaidBlockKey{
 				code:      cb.Code(),
 				pluginRev: a.app.Signals.Watch(kit.DomainPlugins),
-				darkMixQ:  uint8(cur.DarkMix*4 + 0.5),
-				card:      cur.Card,
-				ink:       cur.Ink,
-				accent:    cur.Accent,
-				line:      cur.Line,
+				animating: cur.Animating,
+				darkMixQ:  uint8(kit.QuantizedDarkMix(cur.DarkMix)*4 + 0.5),
 			}
+			// 主题明暗渐变期省略逐帧插值色，仅按 4 阶 darkMixQ 重建；落定后恢复精确色板，避免 60fps 重复渲染 SVG。
+			if !cur.Animating {
+				mk.card = cur.Card
+				mk.ink = cur.Ink
+				mk.accent = cur.Accent
+				mk.line = cur.Line
+			}
+			return mk
 		})
 		ui.DynamicOn(keyMemo.Get, func(mk mermaidBlockKey) {
 			curP := pal.Peek()
+			if mk.animating {
+				curP = a.quantizedAnimPalette(curP)
+			}
 			if a.renderPluginCodeBlock(cb, msgID, sessionID, paneID, strings.TrimSuffix(mk.code, "\n")) {
 				return
 			}

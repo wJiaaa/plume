@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"hash/fnv"
 	"math"
 	"path/filepath"
 	"strings"
@@ -105,21 +104,16 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 			}
 			c.Post(func() { scrollSt.ScrollTo(0, math.MaxFloat32) })
 		})
-		// 高亮窗口 spans：内容哈希或主题变化才重算，正文按行边界取尾部预算内片段，保证始终高亮。
+		// 高亮窗口 spans：按零拷贝长度+尾部哈希或主题稳定态缓存，跳过主题动画中间帧的重复分词。
 		var cacheHash uint64
 		var cacheTheme theme.Palette
 		var cacheSpans []ui.Span
+		cacheAnimating := false
 		haveCache := false
 		ui.Spans(func() []ui.Span {
 			_ = a.app.Signals.Watch(kit.DomainChat)
-			_ = pal.Get()
-			cur := pal.Peek()
+			cur := pal.Get()
 			raw := tc.LiveOutput
-			h := fnv.New64a()
-			_, _ = h.Write([]byte(raw))
-			if haveCache && h.Sum64() == cacheHash && cur == cacheTheme {
-				return cacheSpans
-			}
 			tail := raw
 			if len(tail) > liveHighlightBudget {
 				tail = tail[len(tail)-liveHighlightBudget:]
@@ -130,8 +124,16 @@ func (a *view) buildLiveOutputScroll(key string, tc *state.ToolCallEntry, codeFo
 					tail = tail[i+1:]
 				}
 			}
+			hash := kit.FnvMixString(kit.FnvMixUint64(14695981039346656037, uint64(len(raw))), tail)
+			if haveCache && hash == cacheHash && (cur.Animating || (!cacheAnimating && cur == cacheTheme)) {
+				return cacheSpans
+			}
 			spans := codeview.FormatOutput(tail, tc.Name, false, 0, "", codeFont, codeSize, chatmd.ReplyMarkdownTheme(a.app, cur).CodeColors, cur).Spans
-			cacheHash, cacheTheme, cacheSpans, haveCache = h.Sum64(), cur, spans, true
+			cacheHash = hash
+			cacheTheme = cur
+			cacheAnimating = cur.Animating
+			cacheSpans = spans
+			haveCache = true
 			return spans
 		}).Style(s.Width(s.Fill), s.Font(codeFont), s.FontSize(codeSize), s.LineHeight(liveTextLineHeight)).Selectable()
 	})

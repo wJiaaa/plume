@@ -126,6 +126,7 @@ func finishCurrentReply(d CallbackDeps, now time.Time) {
 	d.MarkWaitingRetries(cur, "recovered")
 	// 切步或插话真正落入转录流时，兜底刷平尚未播完的残余时间线，杜绝两条助手回复并发打字。
 	cur.FlushReveal()
+	cur.FinishStreamBuffers()
 	cur.SyncStream(false)
 }
 func recordUnread(d CallbackDeps) {
@@ -207,6 +208,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			if cur := *d.CurReply; cur != nil && !cur.Done {
 				state.CloseThinkingTimer(cur)
 				cur.Done, cur.Retry, cur.FinishedAt = true, nil, now
+				cur.FinishStreamBuffers()
 				cur.SyncStream(false)
 			}
 			msg := d.NewMessage(true, text, now)
@@ -219,6 +221,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		d.UpdateAndNotify(func() {
 			cur := *d.CurReply
 			cur.Text, cur.Thinking, cur.ToolCalls = "", "", nil
+			cur.ResetStreamBuffers()
 			cur.FirstWordAt, cur.ThinkingStartedAt, cur.ThinkingDurationMs = time.Time{}, time.Time{}, 0
 			cur.SyncStream(true)
 			notifyDomains(d.App, kit.DomainChat)
@@ -228,41 +231,50 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	if runUpdate == nil {
 		runUpdate = d.UpdateAndNotify
 	}
-	var lastTextNotify, lastThinkNotify time.Time
+	// 将热路径共享依赖收敛为单指针，避免每次 OnText/OnThinking 闭包按值拷贝整个 CallbackDeps 结构体。
+	streamCtx := &struct {
+		deps            CallbackDeps
+		lastTextNotify  time.Time
+		lastThinkNotify time.Time
+	}{deps: d}
 	cb.OnText = func(delta string) {
-		if delta != "" && d.Host != nil && d.Host.OnAssistantDelta != nil && d.SessionID != "" {
-			d.Host.OnAssistantDelta(d.SessionID, delta)
+		if delta != "" && streamCtx.deps.Host != nil && streamCtx.deps.Host.OnAssistantDelta != nil && streamCtx.deps.SessionID != "" {
+			streamCtx.deps.Host.OnAssistantDelta(streamCtx.deps.SessionID, delta)
 		}
 		runUpdate(func() {
-			cur := *d.CurReply
+			deps := &streamCtx.deps
+			cur := *deps.CurReply
 			hadRetry, firstWord := cur.Retry != nil || len(cur.Retries) > 0, cur.FirstWordAt.IsZero()
 			cur.Retry = nil
-			d.MarkWaitingRetries(cur, "recovered")
+			deps.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
 			nowDelta := time.Now()
 			if firstWord {
 				cur.FirstWordAt = nowDelta
 			}
-			cur.ProgressAt, cur.Text = nowDelta, cur.Text+delta
-			beforeUnread := d.View.UnreadWhileAway
-			recordUnread(d)
+			cur.ProgressAt = nowDelta
+			cur.AppendText(delta)
+			beforeUnread := deps.View.UnreadWhileAway
+			recordUnread(*deps)
 			cur.SyncStream(true)
-			notifyStreamDelta(d.App, d.SessionID, cur, firstWord || hadRetry || d.View.UnreadWhileAway != beforeUnread, nowDelta, &lastTextNotify)
+			notifyStreamDelta(deps.App, deps.SessionID, cur, firstWord || hadRetry || deps.View.UnreadWhileAway != beforeUnread, nowDelta, &streamCtx.lastTextNotify)
 		})
 	}
 	cb.OnThinking = func(delta string) {
 		runUpdate(func() {
-			cur := *d.CurReply
+			deps := &streamCtx.deps
+			cur := *deps.CurReply
 			hadRetry, firstThink := cur.Retry != nil || len(cur.Retries) > 0, cur.ThinkingStartedAt.IsZero()
 			cur.Retry = nil
-			d.MarkWaitingRetries(cur, "recovered")
+			deps.MarkWaitingRetries(cur, "recovered")
 			nowDelta := time.Now()
 			if firstThink {
 				cur.ThinkingStartedAt = nowDelta
 			}
-			cur.ProgressAt, cur.Thinking = nowDelta, cur.Thinking+delta
+			cur.ProgressAt = nowDelta
+			cur.AppendThinking(delta)
 			cur.SyncStream(true)
-			notifyStreamDelta(d.App, d.SessionID, cur, firstThink || hadRetry, nowDelta, &lastThinkNotify)
+			notifyStreamDelta(deps.App, deps.SessionID, cur, firstThink || hadRetry, nowDelta, &streamCtx.lastThinkNotify)
 		})
 	}
 }

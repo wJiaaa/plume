@@ -153,14 +153,9 @@ func (a *view) hasRunningSessionOrSubsessions(id string) bool {
 			return true
 		}
 	}
-	for _, s := range a.app.Sessions {
-		if s.ID == "" || s.ID == id || !IsHiddenSubsession(s) {
-			continue
-		}
-		if s.ParentSessionID == id || a.rootTopLevelParent(s) == id {
-			if a.app.IsRunning(s.ID) {
-				return true
-			}
+	for _, childID := range a.app.AllHiddenSubsessionIDs(id) {
+		if a.app.IsRunning(childID) {
+			return true
 		}
 	}
 	return false
@@ -178,18 +173,6 @@ func (a *view) sessionIsActivelyRunningOrWaiting(id string) bool {
 		return false
 	}
 	return a.isSessionRunningOrBackground(id) || a.hasPendingApproval(id)
-}
-
-// rootTopLevelParent 沿 ParentID 向上解析隐藏子会话归属的最近顶层祖先会话 ID（带环保护）。
-func (a *view) rootTopLevelParent(s session.Summary) string {
-	ancestor, _ := s.TopLevelAncestor(func(id string) (session.Summary, bool) {
-		parent, found := a.app.FindSession(id)
-		if !found {
-			return session.Summary{ID: id}, true
-		}
-		return parent, true
-	})
-	return ancestor.ID
 }
 
 // sessionStatusRollup 汇总目标会话及其全部未归档隐藏子会话的状态并按 waiting > running(真实推演) > failed > done 定级。
@@ -220,13 +203,8 @@ func (a *view) sessionStatusRollup(id string) SessionRollupStatus {
 		}
 	}
 	accumulate(id)
-	for _, s := range a.app.Sessions {
-		if s.Archived || s.ID == id || !IsHiddenSubsession(s) {
-			continue
-		}
-		if a.rootTopLevelParent(s) == id {
-			accumulate(s.ID)
-		}
+	for _, childID := range a.app.ActiveHiddenSubsessionIDs(id) {
+		accumulate(childID)
 	}
 	switch {
 	case st.WaitingCount > 0:

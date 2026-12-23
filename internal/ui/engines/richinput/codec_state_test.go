@@ -249,3 +249,40 @@ func TestStateReplaceMarkdownUndoAndStyles(t *testing.T) {
 		t.Fatalf("second Undo should restore Heading=1: style=%+v", st.EnsureDoc().Text().ParagraphStyleAt(0))
 	}
 }
+
+func TestParseInlineUnmatchedDelimitersAndBacktickInURL(t *testing.T) {
+	// 大量未闭合定界符保持无损纯文本解析且不误格式化。
+	unmatched := "*a *b **c **d ~~e ~~f `g [h(i [j](not-a-url [k](https://example.com/bad url"
+	runs := parseInlineMarkdown(unmatched)
+	if len(runs) != 1 || runs[0].Text != unmatched || runs[0].Attributes != (richtext.Attributes{}) {
+		t.Fatalf("未闭合定界符应保持单段普通文本：got=%+v", runs)
+	}
+
+	// 链接 URL 含反引号后，后续合法删除线仍须被正常解析（验证 resetAfterLink 边界）。
+	mixed := "~~a [ok](https://example.com/a`b) ~~strike~~ `"
+	mixedRuns := parseInlineMarkdown(mixed)
+	foundLink, foundStrike := false, false
+	for _, r := range mixedRuns {
+		if r.Text == "ok" && r.Attributes.Link == "https://example.com/a`b" {
+			foundLink = true
+		}
+		if r.Text == "strike" && r.Attributes.Strikethrough {
+			foundStrike = true
+		}
+	}
+	if !foundLink || !foundStrike {
+		t.Fatalf("含反引号链接后的合法删除线应正常解析：link=%v strike=%v runs=%+v", foundLink, foundStrike, mixedRuns)
+	}
+}
+
+func TestParagraphIndexAtBoundaries(t *testing.T) {
+	docText := ParseMarkdown("p0\n\np2\np3\np4\n")
+	wantIdx := 0
+	for start := range docText.Paragraphs() {
+		ps, pe := docText.ParagraphRange(start)
+		if got := paragraphIndexAt(docText, ps, pe); got != wantIdx {
+			t.Fatalf("paragraphIndexAt(ps=%d, pe=%d) = %d, want %d", ps, pe, got, wantIdx)
+		}
+		wantIdx++
+	}
+}

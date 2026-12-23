@@ -180,3 +180,90 @@ func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
 
 	assertNoReactiveIssues(t, tt)
 }
+
+func TestTerminalThemeAnimationQuantizationAndTitleDedup(t *testing.T) {
+	dir := t.TempDir()
+	var capturedOpts terminal.Options
+	a := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { fn() }}),
+	}
+	popoutCalls := 0
+	h := &Host{
+		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+			capturedOpts = opts
+			opts.Command = []string{"/bin/sh"}
+			opts.Dir = dir
+			opts.ShellIntegration = false
+			return terminal.New(opts)
+		},
+		NotifyPopoutWindows: func() { popoutCalls++ },
+	}
+	ref := statewf.PanelTabRef{
+		ID:    2,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID},
+	}
+	StartTab(a, h, ref, dir)
+	st := h.tab(2)
+	if st == nil || st.Term == nil {
+		t.Fatalf("启动测试终端失败：%+v", st)
+	}
+	defer StopTab(a, h, 2)
+
+	// 1. OnTitle 收到相同标题时应直接去重，不重复通知面板与弹出窗。
+	panelBefore := a.Signals.Signal(kit.DomainPanel).Peek()
+	popoutBefore := popoutCalls
+	capturedOpts.OnTitle("zsh")
+	panelAfterFirst := a.Signals.Signal(kit.DomainPanel).Peek()
+	popoutAfterFirst := popoutCalls
+	if panelAfterFirst == panelBefore || popoutAfterFirst != popoutBefore+1 {
+		t.Fatalf("首次标题变更应通知面板与弹出窗：panel=%d->%d popout=%d->%d", panelBefore, panelAfterFirst, popoutBefore, popoutAfterFirst)
+	}
+	capturedOpts.OnTitle("zsh")
+	if a.Signals.Signal(kit.DomainPanel).Peek() != panelAfterFirst || popoutCalls != popoutAfterFirst {
+		t.Fatal("重复相同标题不应重复通知面板或弹出窗")
+	}
+
+	// 2. 主题过渡动画期间仅按量化 DarkMix 步进同步，动画结束后回补精确 Shell/Ink。
+	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
+	var palSig *ui.Signal[theme.Palette]
+	tt := ui.NewTesterWith(func() {
+		palSig = ui.NewSignal(lightPal)
+		theme.Bind(palSig)
+		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
+		BuildTerminalPane(a, h, ref, 0)
+	}, 640, 480, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+	tt.Frame()
+
+	// 同一量化档（DarkMix=0.05 -> 0）的动画帧不应改写静止色缓存。
+	animFrame1 := lightPal
+	animFrame1.Animating = true
+	animFrame1.DarkMix = 0.05
+	animFrame1.Shell = lightPal.Shell.MixOklab(darkPal.Shell, 0.05)
+	palSig.Set(animFrame1)
+	tt.Frame()
+	if st.TermThemeBg != lightPal.Shell || st.TermDarkMix != 0 {
+		t.Fatalf("同量化桶首帧动画不应重复同步主题：mix=%v bg=%v", st.TermDarkMix, st.TermThemeBg)
+	}
+
+	// 跨入 0.5 量化桶后推进 TermDarkMix 并清空静止色标记，等待动画结束补齐精确色。
+	animFrameMid := darkPal
+	animFrameMid.Animating = true
+	animFrameMid.DarkMix = 0.48
+	animFrameMid.Shell = lightPal.Shell.MixOklab(darkPal.Shell, 0.48)
+	palSig.Set(animFrameMid)
+	tt.Frame()
+	if st.TermDarkMix != 0.5 || st.TermThemeBg != (s.Color{}) {
+		t.Fatalf("动画跨量化桶应仅记录量化 DarkMix 并等待终态补色：mix=%v bg=%v", st.TermDarkMix, st.TermThemeBg)
+	}
+
+	// 动画结束（!Animating）后应同步精确深色 Shell/Ink。
+	palSig.Set(darkPal)
+	tt.Frame()
+	if st.TermDarkMix != 1 || st.TermThemeBg != darkPal.Shell || st.TermThemeFg != darkPal.Ink {
+		t.Fatalf("动画结束后应回补精确主题色：mix=%v bg=%v fg=%v", st.TermDarkMix, st.TermThemeBg, st.TermThemeFg)
+	}
+	assertNoReactiveIssues(t, tt)
+}

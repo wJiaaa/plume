@@ -165,17 +165,53 @@ func (h *DefaultHarness) prepareStepContext(
 		return h.prepareSimpleStepContext(modelCtx, req, perm, history, toolDefs, toolMetas, promptAppendCtx, hooks)
 	}
 
-	var stored *prompt.FrozenPrompt
+	var (
+		stored *prompt.FrozenPrompt
+		ctxRec session.ContextRecord
+		hasCtx bool
+	)
+	if store != nil && req.SessionID != "" {
+		if rec, err := store.Context(ctx, req.SessionID); err == nil {
+			ctxRec = rec
+			hasCtx = true
+			if len(rec.Prompt) > 0 {
+				var fp prompt.FrozenPrompt
+				if uErr := json.Unmarshal(rec.Prompt, &fp); uErr == nil && fp.Head > 0 {
+					stored = &fp
+				}
+			}
+		}
+	}
+
+	// 轮次中途（step >= 1，非新用户消息开头）且存在匹配冻结前缀时，prep.Settle 始终复用冻结段与冻结工具表并丢弃 freshSections；
+	// 提前短路可避免每步工具循环重复扫描项目指令文件、Git 仓库状态与重建全部提示词段。
+	if stored != nil && len(history) > 0 && stored.Head == history[0].Timestamp {
+		last := history[len(history)-1]
+		turnStart := last.Role == llm.RoleUser && !last.IsToolResultOnly() && !last.MidTurn
+		if !turnStart {
+			prep, msgs := prompt.Prepare(stored, history)
+			msgs = prompt.WithEnvironmentDate(msgs, now)
+			_, msgs, _ = h.applyStepModelHooks(modelCtx, req, perm, stored.Sections, msgs, promptAppendCtx, hooks)
+			settled := prep.Settle(stored.Sections, msgs, toolDefs)
+			var memFiles []session.MemoryFileToken
+			if hasCtx && ctxRec.Estimate != nil && len(ctxRec.Estimate.MemoryFiles) > 0 {
+				memFiles = ctxRec.Estimate.MemoryFiles
+			}
+			return preparedStepContext{
+				System:      prompt.JoinSections(settled.Sections),
+				Messages:    settled.Messages,
+				Tools:       settled.Tools,
+				ToolMetas:   toolMetas,
+				Sections:    settled.Sections,
+				MemoryFiles: memFiles,
+			}
+		}
+	}
+
 	isolated := false
 	if store != nil && req.SessionID != "" {
 		if sum, sErr := store.Get(ctx, req.SessionID); sErr == nil && sum.IsolatedContext {
 			isolated = true
-		}
-		if rec, err := store.Context(ctx, req.SessionID); err == nil && len(rec.Prompt) > 0 {
-			var fp prompt.FrozenPrompt
-			if uErr := json.Unmarshal(rec.Prompt, &fp); uErr == nil && fp.Head > 0 {
-				stored = &fp
-			}
 		}
 	}
 
@@ -345,6 +381,16 @@ func (h *DefaultHarness) applyStepModelHooks(
 	active := hooks
 	if len(active) == 0 {
 		active = h.kernel.EnabledHooks()
+	}
+	hasTransform := false
+	for _, hk := range active {
+		if hk.TransformModelContext != nil {
+			hasTransform = true
+			break
+		}
+	}
+	if !hasTransform {
+		return sections, msgs, false
 	}
 	curSecs := agent.ClonePromptSections(sections)
 	curMsgs := agent.CloneLLMMessages(msgs)

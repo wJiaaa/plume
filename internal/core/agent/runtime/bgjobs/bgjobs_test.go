@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/core/workspace/scratch"
@@ -355,5 +356,31 @@ func TestLastOutputLine(t *testing.T) {
 	}
 	if _, err := ReadLastLine(filepath.Join(t.TempDir(), "other.log"), dir); err == nil {
 		t.Fatal("临时目录以外的日志不该读")
+	}
+}
+
+func TestOutputBufferUTF8RollingTailBoundariesAndErrorExcerpt(t *testing.T) {
+	buf := NewOutputBuffer(1)
+	// 写入超过 MemoryKeepChars（200K）的多字节中文与错误行，验证冻结切分与滚动淘汰均保持 UTF-8 合法且保留错误摘录。
+	line := strings.Repeat("中", 40) + "\n"
+	for i := range 3000 {
+		if i == 2600 {
+			_, _ = buf.Write([]byte("before context line\nFATAL: database checksum mismatch\nafter context line\n"))
+			continue
+		}
+		_, _ = buf.Write([]byte(line))
+	}
+	for range 3500 {
+		_, _ = buf.Write([]byte(line))
+	}
+	out, truncated := buf.Format(ModelOutputChars)
+	if !truncated {
+		t.Fatal("超长多字节输出必须标记 truncated")
+	}
+	if !utf8.ValidString(out) {
+		t.Fatal("滚动尾窗切分后输出必须保持合法 UTF-8")
+	}
+	if !strings.Contains(out, "FATAL: database checksum mismatch") || !strings.Contains(out, "before context line") {
+		t.Fatalf("中段错误及上下文未保留：%q", out)
 	}
 }

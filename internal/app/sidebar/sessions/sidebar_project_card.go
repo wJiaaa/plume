@@ -394,8 +394,12 @@ func (a *view) buildGroupActivityMark(
 }
 
 func (a *view) buildGroupActivity(sessions []session.Summary, count int, countColor s.Color) {
-	r := theme.Reader()
 	mark, activeCount := a.groupActivityOf(sessions)
+	a.buildGroupActivityResolved(mark, activeCount, count, countColor)
+}
+
+func (a *view) buildGroupActivityResolved(mark GroupActivityMark, activeCount, count int, countColor s.Color) {
+	r := theme.Reader()
 	if a.buildGroupActivityMark(r, mark, activeCount, 14, false, a.app.ReduceMotion()) {
 		return
 	}

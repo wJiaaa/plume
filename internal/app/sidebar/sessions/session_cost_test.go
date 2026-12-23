@@ -2,9 +2,11 @@
 package sessions_test
 
 import (
+	"fmt"
 	"testing"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -151,5 +153,32 @@ func TestFormatCardCacheRateAndTokens(t *testing.T) {
 	}
 	if got := sidebarsess.FormatCardTokens(2_500_000); got != "2.5M" {
 		t.Fatalf("2.5M tokens 应为 2.5M，实际 %q", got)
+	}
+}
+
+func TestHoverCardStatsCacheCapacityLimit(t *testing.T) {
+	a := &state.App{
+		Views:       map[string]*state.SessionView{},
+		SessionList: sidebarsess.NewSessionListState(),
+	}
+	sessions := make([]session.Summary, 0, 300)
+	for i := range 300 {
+		id := fmt.Sprintf("sess-%03d", i)
+		sessions = append(sessions, session.Summary{ID: id, UpdatedAt: int64(1000 + i)})
+		a.Views[id] = &state.SessionView{Id: id, Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "hi"}}}
+	}
+	a.ReplaceSessionList(sessions)
+	a.SessionList.HoverCard.ShownID = "sess-000"
+
+	for _, sum := range sessions {
+		if _, _, _, ok := sidebarsess.EnsureSessionCardStats(a, sum); !ok {
+			t.Fatalf("EnsureSessionCardStats(%s) 应加载成功", sum.ID)
+		}
+	}
+	if got := len(a.SessionList.HoverCard.StatsCache); got > 256 {
+		t.Fatalf("悬停卡统计缓存不得超过 256 上限，got=%d", got)
+	}
+	if _, keepShown := a.SessionList.HoverCard.StatsCache["sess-000"]; !keepShown {
+		t.Fatal("淘汰旧缓存时应保留当前正在展示的 ShownID")
 	}
 }

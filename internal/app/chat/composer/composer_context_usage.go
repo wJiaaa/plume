@@ -321,6 +321,12 @@ func (a *view) activeCommandArgHintFor(m locales.Messages, pc paneComposer) (str
 
 // handleComposerHistoryKeyFor 处理空框 ↑/↓/Esc 翻阅历史用户消息（含附件还原），统一读写目标窗格 ComposerField 并同步到独立窗。
 func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.SessionView, key ui.Key, mods ui.Modifiers) bool {
+	// 非历史浏览态下仅无修饰符的 ↑ 可能触发进入历史；其余普通字符击键直接短路，避免每次击键整篇序列化 Markdown。
+	if *pc.histCursor < 0 {
+		if key != ui.KeyUp || mods != 0 || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
+			return false
+		}
+	}
 	curText := pc.draft.ComposerField.Markdown()
 	if *pc.histCursor >= 0 {
 		hist := a.userInputHistoryFor(targetView)

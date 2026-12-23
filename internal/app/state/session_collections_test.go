@@ -428,3 +428,54 @@ func TestSessionHistoryTransitions(t *testing.T) {
 		t.Fatal("空白页游标异常")
 	}
 }
+
+func TestSessionIndexAndHiddenSubsessionsCache(t *testing.T) {
+	a := &App{}
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "root-1", Title: "根 1"},
+		{ID: "root-2", Title: "根 2"},
+		{ID: "sub-1", Title: "子 1", ParentSessionID: "root-1", Owner: "plume.subagent"},
+		{ID: "sub-2", Title: "孙 2", ParentSessionID: "sub-1", Owner: "plume.subagent"},
+		{ID: "sub-arch", Title: "已归档子", ParentSessionID: "root-1", Owner: "plume.subagent", Archived: true},
+	})
+
+	if got := a.ActiveHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-1", "sub-2"}) {
+		t.Fatalf("ActiveHiddenSubsessionIDs(root-1) = %v, want [sub-1 sub-2]", got)
+	}
+	if got := a.AllHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-1", "sub-2", "sub-arch"}) {
+		t.Fatalf("AllHiddenSubsessionIDs(root-1) = %v, want [sub-1 sub-2 sub-arch]", got)
+	}
+	if got := a.AllHiddenSubsessionIDs("sub-1"); !slices.Equal(got, []string{"sub-2"}) {
+		t.Fatalf("AllHiddenSubsessionIDs(sub-1) = %v, want [sub-2]", got)
+	}
+
+	// PatchSessionSummary 归档 sub-2 后应自动刷新隐藏子会话缓存，且保持 FindSession O(1) 索引有效。
+	if !a.PatchSessionSummary("sub-2", func(s *session.Summary) { s.Archived = true }) {
+		t.Fatal("PatchSessionSummary(sub-2) 应成功")
+	}
+	if got := a.ActiveHiddenSubsessionIDs("root-1"); !slices.Equal(got, []string{"sub-1"}) {
+		t.Fatalf("归档 sub-2 后 ActiveHiddenSubsessionIDs(root-1) = %v, want [sub-1]", got)
+	}
+	if sum, ok := a.FindSession("sub-2"); !ok || !sum.Archived {
+		t.Fatalf("FindSession(sub-2) 应命中已归档副本：ok=%v sum=%+v", ok, sum)
+	}
+
+	// 兼容测试夹具直接覆写 a.Sessions（revision==0）并原地改写 Archived 字段。
+	fixture := &App{
+		Sessions: []session.Summary{
+			{ID: "r1", Title: "R1"},
+			{ID: "c1", Title: "C1", ParentSessionID: "r1", Owner: "plume.subagent"},
+		},
+	}
+	if got := fixture.ActiveHiddenSubsessionIDs("r1"); !slices.Equal(got, []string{"c1"}) {
+		t.Fatalf("夹具初始 ActiveHiddenSubsessionIDs = %v, want [c1]", got)
+	}
+	fixture.Sessions[1].Archived = true
+	if got := fixture.ActiveHiddenSubsessionIDs("r1"); len(got) != 0 {
+		t.Fatalf("夹具原地归档后 ActiveHiddenSubsessionIDs 应清空，got=%v", got)
+	}
+	fixture.Sessions[1].ID = "c1-renamed"
+	if _, ok := fixture.FindSession("c1-renamed"); !ok {
+		t.Fatal("夹具原地改名后 FindSession 仍应重建索引命中")
+	}
+}

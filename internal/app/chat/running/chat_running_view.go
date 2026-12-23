@@ -3,7 +3,6 @@ package running
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"time"
@@ -79,10 +78,12 @@ func (a *view) buildRunningIndicatorReactive(
 	}
 	clockTick := ui.NewSignal(uint64(0))
 	var fallbackRun state.TurnRunMetrics
+	var latestNextWake time.Duration
 	computeSnap := func(now time.Time) runningViewSnap {
 		msgs := locales.In(c.Locale())
 		turnMsgs, m := readTurnMsgs(), readMsg()
 		if m == nil {
+			latestNextWake = 0
 			return runningViewSnap{mode: 1}
 		}
 		turnKey := m.Id
@@ -110,18 +111,21 @@ func (a *view) buildRunningIndicatorReactive(
 			}
 			modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*state.ChatMessage(nil), turnMsgs...), m)...)
 			waitStyle := markdown.NormalizeWaitIndicator(a.app.Prefs.ResolvedStreamText().WaitIndicator)
+			latestNextWake = 0
 			return runningViewSnap{mode: 0, turnKey: turnKey, waitStyle: waitStyle, waitText: waitText, modelID: modelID, modelName: modelName}
 		}
 
 		turnActive := sv != nil && sv.Cancel != nil
+		var draftChars int
 		if !m.Done {
-			observeTurnProgress(run, turnMsgs, m, now)
+			_, _, draftChars = observeTurnProgress(run, turnMsgs, m, now)
+		} else {
+			_, _, draftChars = replyActiveBytesAndChars(m)
 		}
 		run.EndHumanWait(now)
 		activeCalls := TurnRunningCalls(turnMsgs)
 		toolsBusy, retrying := len(activeCalls) > 0, m.Retry != nil
 		answering := RunningRowShouldHide(turnMsgs, m)
-		_, _, draftChars := replyActiveBytesAndChars(m)
 		hasDraft := draftChars > 0
 		proseQuiet := time.Duration(0)
 		if !run.ProseAt.IsZero() {
@@ -133,6 +137,7 @@ func (a *view) buildRunningIndicatorReactive(
 			if !m.Done {
 				wake = max(runningRowStall-proseQuiet, 16*time.Millisecond)
 			}
+			latestNextWake = wake
 			return runningViewSnap{mode: 1, turnKey: turnKey, nextWake: wake}
 		}
 
@@ -157,7 +162,7 @@ func (a *view) buildRunningIndicatorReactive(
 				wake = rem
 			}
 		}
-		writing := !m.Done && len(m.ToolCalls) == 0 && strings.TrimSpace(m.Text) != ""
+		writing := !m.Done && len(m.ToolCalls) == 0 && m.HasNonSpaceText()
 		toolHintName, toolHintSummary := "", ""
 		if freshTool {
 			toolHintName, toolHintSummary = latestCall.name, latestCall.summary
@@ -185,13 +190,19 @@ func (a *view) buildRunningIndicatorReactive(
 		}
 		modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*state.ChatMessage(nil), turnMsgs...), m)...)
 		waitStyle := markdown.NormalizeWaitIndicator(a.app.Prefs.ResolvedStreamText().WaitIndicator)
+		showTrace := streaming && run.SeenProgress && len(run.Arrivals) > 0
+		var arrivals []anim.TextArrival
+		if showTrace {
+			arrivals = slices.Clone(run.Arrivals)
+		}
+		latestNextWake = wake
 		return runningViewSnap{
 			mode: 2, turnKey: turnKey, waitStyle: waitStyle, mood: mood, factKey: factKey, factText: factText,
 			idleText: runningPhraseForMood(mood, elapsed), retrying: retrying,
 			tokens: turnOutputTokens(turnMsgs, m, draftChars), liveRate: run.LiveRate,
 			showRate:  (streaming || inToolStage) && run.LiveRate >= 0.05,
-			showTrace: streaming && run.SeenProgress && len(run.Arrivals) > 0,
-			elapsed:   elapsed, nextWake: wake, arrivals: slices.Clone(run.Arrivals),
+			showTrace: showTrace,
+			elapsed:   elapsed, nextWake: wake, arrivals: arrivals,
 			statusKey: statusKey, statusText: statusText, statusWarn: statusWarn,
 			modelID: modelID, modelName: modelName,
 		}
@@ -206,7 +217,7 @@ func (a *view) buildRunningIndicatorReactive(
 			_ = m.EnsureStream().Progress.Get()
 		}
 		return computeSnap(c.Now())
-	}, nil)
+	}, runningViewSnapEqual)
 
 	// 按需定时唤醒驱动秒表、短语轮换与静默计时；仅在无待触发定时或新到期更早时重设，避免高频流式更新饿死秒表。
 	var cancelTimer func()
@@ -234,7 +245,11 @@ func (a *view) buildRunningIndicatorReactive(
 			clockTick.Set(clockTick.Peek() + 1)
 		})
 	}
-	ui.Effect(func() { arm(snapMemo.Get().nextWake) })
+	ui.Effect(func() {
+		_ = clockTick.Get()
+		_ = snapMemo.Get()
+		arm(latestNextWake)
+	})
 	ui.OnCleanup(clearTimer)
 
 	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -430,6 +445,7 @@ func (a *view) renderRunningActiveRow(
 		})
 	}
 	hasPhrase := func() bool { return strings.TrimSpace(phraseMemo.Get().text) != "" }
+	var widthCache runningRowWidthCache
 	budgetMemo := ui.NewMemo(func() runningRowBudget {
 		sn := snapMemo.Get()
 		st := statusMemo.Get()
@@ -450,14 +466,14 @@ func (a *view) renderRunningActiveRow(
 			rowW:       rowSize.Get().Width,
 			hasPhrase:  hasPhrase(),
 			hasElapsed: true,
-			elapsedW:   measureRunningLabelW(c, elapsedStr),
+			elapsedW:   widthCache.elapsed.measure(c, elapsedStr),
 			hasTokens:  sn.tokens > 0,
-			tokensW:    measureRunningLabelW(c, tokensStr),
+			tokensW:    widthCache.tokens.measure(c, tokensStr),
 			hasRate:    sn.showRate,
-			rateW:      measureRunningLabelW(c, rateStr),
+			rateW:      widthCache.rate.measure(c, rateStr),
 			hasTrace:   sn.showTrace,
 			hasStage:   sn.statusText != "",
-			stageW:     measureRunningLabelW(c, stageStr),
+			stageW:     widthCache.stage.measure(c, stageStr),
 		})
 	})
 	stageBaseCol := func() s.Color {
@@ -529,55 +545,6 @@ func (a *view) renderRunningActiveRow(
 			stageLitCol:  stageLitCol,
 		})
 	})
-}
-
-// latestTurnCall 返回本轮最新开跑的调用，无运行中调用时返回最近完成的调用（对齐 RunningIndicator latestCall）。
-func latestTurnCall(turnMsgs []*state.ChatMessage, sv *state.SessionView) latestCallInfo {
-	var runningTC, doneTC *state.ToolCallEntry
-	hasTurnTool := false
-	for _, tm := range turnMsgs {
-		for _, tc := range tm.ToolCalls {
-			hasTurnTool = true
-			if !tc.Done {
-				if !tc.StartedAt.IsZero() && (runningTC == nil || tc.StartedAt.After(runningTC.StartedAt)) {
-					runningTC = tc
-				}
-				continue
-			}
-			if !tc.FinishedAt.IsZero() && (doneTC == nil || tc.FinishedAt.After(doneTC.FinishedAt)) {
-				doneTC = tc
-			}
-		}
-	}
-	if runningTC != nil {
-		return latestCallInfo{name: runningTC.Name, summary: chattools.SummarizeToolInput(runningTC.Name, runningTC.EffectiveInput()), running: true, ok: true}
-	}
-	if doneTC != nil {
-		return latestCallInfo{name: doneTC.Name, summary: chattools.SummarizeToolInput(doneTC.Name, doneTC.EffectiveInput()), finishedAt: doneTC.FinishedAt, ok: true}
-	}
-	if hasTurnTool && sv != nil && !sv.LastToolFinishedAt.IsZero() {
-		return latestCallInfo{name: sv.LastToolName, summary: sv.LastToolSummary, finishedAt: sv.LastToolFinishedAt, ok: true}
-	}
-	return latestCallInfo{}
-}
-
-// turnOutputTokens 汇总本轮已输出 token（已落定步骤优先用服务商真实用量，当前步按字数估算）。
-func turnOutputTokens(turnMsgs []*state.ChatMessage, m *state.ChatMessage, draftChars int) int {
-	tokens := 0
-	if draftChars > 0 {
-		tokens += int(math.Round(float64(draftChars) / charsPerToken))
-	}
-	for _, tm := range turnMsgs {
-		if tm == m {
-			continue
-		}
-		if tm.OutputTokens > 0 {
-			tokens += tm.OutputTokens
-		} else if _, _, cDraft := replyActiveBytesAndChars(tm); cDraft > 0 {
-			tokens += int(math.Round(float64(cDraft) / charsPerToken))
-		}
-	}
-	return tokens
 }
 
 // renderRunningLeadIcon 在运行态与等待确认态复用同一套 20×20 图标族，避免同回合切态时从品牌标/点阵球突变为粗虚线圆环。

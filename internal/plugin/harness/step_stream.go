@@ -34,16 +34,6 @@ func (h *DefaultHarness) streamStep(
 		thinkingMS        int64
 		discardedOut      int
 	)
-	updateDraft := func() {
-		mu.Lock()
-		blocks := draftContentSnapshot(partialThink.String(), partialText.String())
-		mu.Unlock()
-		if len(blocks) == 0 || store == nil {
-			return
-		}
-		// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
-		_ = store.UpdateDraft(context.WithoutCancel(ctx), sessionID, head, blocks)
-	}
 	closeThink := func() {
 		if !thinkingStartedAt.IsZero() && thinkingMS == 0 {
 			thinkingMS = max(int64(1), time.Since(thinkingStartedAt).Milliseconds())
@@ -61,7 +51,10 @@ func (h *DefaultHarness) streamStep(
 		if cb.OnText != nil {
 			cb.OnText(delta)
 		}
-		updateDraft()
+		if delta != "" && store != nil {
+			// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
+			_ = store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "text", delta)
+		}
 	}
 	onThinking := func(delta string) {
 		mu.Lock()
@@ -73,7 +66,10 @@ func (h *DefaultHarness) streamStep(
 		if cb.OnThinking != nil {
 			cb.OnThinking(delta)
 		}
-		updateDraft()
+		if delta != "" && store != nil {
+			// 草稿为崩溃恢复辅助，单次写入失败由下一次增量重试覆盖。
+			_ = store.AppendDraftDelta(context.WithoutCancel(ctx), sessionID, head, "thinking", delta)
+		}
 	}
 	onReset := func() {
 		mu.Lock()
@@ -277,17 +273,6 @@ func syntheticMidTurnMessage(text string) llm.Message {
 		Synthetic: true,
 		MidTurn:   true,
 	}
-}
-
-func draftContentSnapshot(thinking, text string) []llm.Content {
-	var blocks []llm.Content
-	if thinking != "" {
-		blocks = append(blocks, llm.Content{Type: "thinking", Thinking: thinking})
-	}
-	if text != "" {
-		blocks = append(blocks, llm.Content{Type: "text", Text: text})
-	}
-	return blocks
 }
 
 func hasDeliverableContent(m llm.Message) bool {

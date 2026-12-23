@@ -14,11 +14,6 @@ const (
 	tailURLSpan = 2048
 )
 
-type tailLineSpan struct {
-	start int // 行首在 source 中的字节偏移
-	end   int // 行尾（不含 \n）在 source 中的字节偏移
-}
-
 // CompleteStreamTail 对齐 Electron apps/desktop/src/renderer/markdown/stream-tail.ts：
 // 仅修整流式输出末尾未收口的 Markdown 语法，保证已露出的所有原始字符保持其源字节偏移不变：
 //   - 未闭合代码围栏：隐藏未写完的开头围栏行（如 ```go）、半截反引号/波浪线收口行与尾空行；
@@ -47,105 +42,154 @@ func CompleteStreamTail(source string) (display string, visibleEnd int) {
 		return "", 0
 	}
 
-	var lines []tailLineSpan
-	for pos := 0; ; {
-		nl := strings.IndexByte(source[pos:], '\n')
-		if nl < 0 {
-			lines = append(lines, tailLineSpan{start: pos, end: len(source)})
-			break
-		}
-		lines = append(lines, tailLineSpan{start: pos, end: pos + nl})
-		pos += nl + 1
-	}
-	last := len(lines) - 1
-	lineText := func(i int) string { return source[lines[i].start:lines[i].end] }
-
-	// 1. 扫描顶层块，找到最后一段起点，并识别是否停在未闭合的代码围栏或 $$ 公式块内。
+	// 1. 单遍原地扫描顶层块，仅维护状态机与末行偏移，避免为整篇长回复分配全量行切片。
 	var fenceChar byte
 	fenceLen := 0
-	fenceAt := -1
+	fenceLineIdx := -1
+	fenceStartByte := 0
 	inMath := false
-	start := 0
+	startByte := 0
+	startAfterLast := false
+	lineIdx := 0
+	lastLineStart := 0
+	lastLineEnd := 0
 
-	for i := 0; i <= last; i++ {
-		line := lineText(i)
-		if fenceLen > 0 {
+	for pos := 0; ; {
+		nl := strings.IndexByte(source[pos:], '\n')
+		lineStart := pos
+		isLast := nl < 0
+		lineEnd := len(source)
+		if !isLast {
+			lineEnd = pos + nl
+		}
+		line := source[lineStart:lineEnd]
+		lastLineStart, lastLineEnd = lineStart, lineEnd
+
+		switch {
+		case fenceLen > 0:
 			if isClosingFence(line, fenceChar, fenceLen) {
 				fenceLen = 0
 				fenceChar = 0
-				start = i + 1
+				if isLast {
+					startAfterLast = true
+				} else {
+					startByte = lineEnd + 1
+				}
 			}
-			continue
-		}
-		if inMath {
+		case inMath:
 			if strings.HasSuffix(strings.TrimRight(line, " \t\r"), "$$") {
 				inMath = false
-				start = i + 1
+				if isLast {
+					startAfterLast = true
+				} else {
+					startByte = lineEnd + 1
+				}
 			}
-			continue
-		}
-		if fc, fl := parseOpeningFence(line); fl > 0 {
-			fenceChar, fenceLen, fenceAt = fc, fl, i
-			continue
-		}
-		if trimmed := strings.TrimLeft(line, " \t"); strings.HasPrefix(trimmed, "$$") {
-			rest := strings.TrimRight(trimmed[2:], " \t\r")
-			if strings.HasSuffix(rest, "$$") && len(rest) > 2 {
-				start = i + 1
-			} else {
-				inMath = true
+		default:
+			if len(line) == 0 {
+				if !isLast {
+					startByte = lineEnd + 1
+				}
+				break
 			}
-			continue
+			// 绝大多数正文/表格/列表行首字节为普通可见 ASCII，直接单指令跳过围栏、公式与空行判定。
+			switch line[0] {
+			case '`', '~':
+				if fc, fl := parseOpeningFence(line); fl > 0 {
+					fenceChar, fenceLen, fenceLineIdx, fenceStartByte = fc, fl, lineIdx, lineStart
+				}
+			case '$':
+				if len(line) >= 2 && line[1] == '$' {
+					rest := strings.TrimRight(line[2:], " \t\r")
+					if strings.HasSuffix(rest, "$$") && len(rest) > 2 {
+						if isLast {
+							startAfterLast = true
+						} else {
+							startByte = lineEnd + 1
+						}
+					} else {
+						inMath = true
+					}
+				}
+			case ' ', '\t', '\r', '\v', '\f':
+				if fc, fl := parseOpeningFence(line); fl > 0 {
+					fenceChar, fenceLen, fenceLineIdx, fenceStartByte = fc, fl, lineIdx, lineStart
+				} else if rest, ok := trimDollarBlockPrefix(line); ok {
+					rest = strings.TrimRight(rest, " \t\r")
+					if strings.HasSuffix(rest, "$$") && len(rest) > 2 {
+						if isLast {
+							startAfterLast = true
+						} else {
+							startByte = lineEnd + 1
+						}
+					} else {
+						inMath = true
+					}
+				} else if !isLast && isBlankLine(line) {
+					startByte = lineEnd + 1
+				}
+			default:
+				if line[0] >= utf8.RuneSelf && !isLast && isBlankLine(line) {
+					startByte = lineEnd + 1
+				}
+			}
 		}
-		if strings.TrimSpace(line) == "" && i < last {
-			start = i + 1
+
+		if isLast {
+			break
 		}
+		pos = lineEnd + 1
+		lineIdx++
 	}
+
+	lastLine := source[lastLineStart:lastLineEnd]
 
 	// 2. 停在未闭合的代码围栏内：隐藏未换行的开头围栏行、刚换行尚无代码的空围栏、半截收口围栏行与末尾空行。
 	if fenceLen > 0 {
-		if fenceAt == last {
-			cut := lines[last].start
-			return source[:cut], cut
+		if fenceLineIdx == lineIdx {
+			return source[:lastLineStart], lastLineStart
 		}
-		if isFenceTailNoise(lineText(last)) {
-			if fenceAt == last-1 {
-				cut := lines[fenceAt].start
-				return source[:cut], cut
+		if isFenceTailNoise(lastLine) {
+			if fenceLineIdx == lineIdx-1 {
+				return source[:fenceStartByte], fenceStartByte
 			}
-			cut := max(0, lines[last].start-1)
+			cut := max(0, lastLineStart-1)
 			return source[:cut], cut
 		}
 		return source, len(source)
 	}
-	if inMath || start > last {
+	if inMath || startAfterLast {
 		return source, len(source)
 	}
 
 	// 3. 仅敲出了块标记、尚无正文的最后一行（# / - / * / + / 1. / >）暂缓显示。
-	if isBareBlockMarker(lineText(last)) {
-		cut := lines[last].start
-		return source[:cut], cut
+	if isBareBlockMarker(lastLine) {
+		return source[:lastLineStart], lastLineStart
 	}
 
 	// 4. 表格表头在完整分隔行写完前先暂缓隐藏。
-	if holdAt, held := holdTableHeaderAt(lines[start:], source); held {
+	if holdAt, held := holdTableHeaderAt(source, startByte); held {
 		return source[:holdAt], holdAt
 	}
 
 	// 5. 行内补全只看最后一个行内单元（不跨越列表项、标题或相邻表格行）。
-	unit := last
-	for i := last; i > start; i-- {
-		cur := lineText(i)
-		prev := lineText(i - 1)
-		if isInlineUnitStart(cur) || (strings.ContainsRune(cur, '|') && strings.ContainsRune(prev, '|')) {
-			unit = i
+	unitStart := startByte
+	curStart, curEnd := lastLineStart, lastLineEnd
+	for curStart > startByte {
+		prevEnd := curStart - 1
+		prevStart := startByte
+		if nl := strings.LastIndexByte(source[startByte:prevEnd], '\n'); nl >= 0 {
+			prevStart = startByte + nl + 1
+		}
+		cur := source[curStart:curEnd]
+		prev := source[prevStart:prevEnd]
+		if isInlineUnitStart(cur) || (strings.IndexByte(cur, '|') >= 0 && strings.IndexByte(prev, '|') >= 0) {
+			unitStart = curStart
 			break
 		}
-		unit = i - 1
+		curStart, curEnd = prevStart, prevEnd
 	}
 
-	unitStart := lines[unit].start
 	visLen, closers, trailSpace := closeStreamingInline(source[unitStart:])
 	visibleEnd = unitStart + visLen
 	if closers == "" {
@@ -268,32 +312,76 @@ func isInlineUnitStart(line string) bool {
 	return i > 0 && i+1 < len(t) && (t[i] == '.' || t[i] == ')') && (t[i+1] == ' ' || t[i+1] == '\t')
 }
 
-func holdTableHeaderAt(tail []tailLineSpan, source string) (int, bool) {
-	// 找最后一个非空行。
-	end := len(tail) - 1
-	for end >= 0 && strings.TrimSpace(source[tail[end].start:tail[end].end]) == "" {
-		end--
+func trimDollarBlockPrefix(line string) (string, bool) {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
 	}
-	if end < 0 {
-		return 0, false
+	if i+2 <= len(line) && line[i] == '$' && line[i+1] == '$' {
+		return line[i+2:], true
 	}
-	textOf := func(i int) string { return source[tail[i].start:tail[i].end] }
-	isHeader := func(i int) bool {
-		t := strings.TrimLeft(textOf(i), " \t")
+	return "", false
+}
+
+func isBlankLine(line string) bool {
+	for i := 0; i < len(line); i++ {
+		b := line[i]
+		if b >= utf8.RuneSelf {
+			return strings.TrimSpace(line[i:]) == ""
+		}
+		if b != ' ' && b != '\t' && b != '\r' {
+			return false
+		}
+	}
+	return true
+}
+
+func prevLineInTail(tailSrc string, before int) (start, end int, ok bool) {
+	if before <= 0 {
+		return 0, 0, false
+	}
+	end = before - 1
+	start = strings.LastIndexByte(tailSrc[:end], '\n') + 1
+	return start, end, true
+}
+
+func holdTableHeaderAt(source string, startByte int) (int, bool) {
+	tailSrc := source[startByte:]
+	curEnd := len(tailSrc)
+	curStart := strings.LastIndexByte(tailSrc, '\n') + 1
+	for isBlankLine(tailSrc[curStart:curEnd]) {
+		if curStart == 0 {
+			return 0, false
+		}
+		curEnd = curStart - 1
+		curStart = strings.LastIndexByte(tailSrc[:curEnd], '\n') + 1
+	}
+	hasNewlineAfter := curEnd < len(tailSrc)
+	endLine := tailSrc[curStart:curEnd]
+	p1Start, p1End, hasP1 := prevLineInTail(tailSrc, curStart)
+	var p1Line string
+	if hasP1 {
+		p1Line = tailSrc[p1Start:p1End]
+	}
+	isHeader := func(line string, hasPrev bool, prevLine string) bool {
+		t := strings.TrimLeft(line, " \t")
 		if !strings.HasPrefix(t, "|") {
 			return false
 		}
-		return i == 0 || !strings.ContainsRune(textOf(i-1), '|')
+		return !hasPrev || strings.IndexByte(prevLine, '|') < 0
 	}
-	if isHeader(end) {
-		return tail[end].start, true
+	if isHeader(endLine, hasP1, p1Line) {
+		return startByte + curStart, true
 	}
-	if end > 0 && isHeader(end-1) {
-		sep := textOf(end)
-		if isSeparatorCharsOnly(sep) {
-			hasNewlineAfter := end < len(tail)-1
-			if !isCompleteTableSeparator(textOf(end-1), sep, hasNewlineAfter) {
-				return tail[end-1].start, true
+	if hasP1 {
+		p2Start, p2End, hasP2 := prevLineInTail(tailSrc, p1Start)
+		var p2Line string
+		if hasP2 {
+			p2Line = tailSrc[p2Start:p2End]
+		}
+		if isHeader(p1Line, hasP2, p2Line) && isSeparatorCharsOnly(endLine) {
+			if !isCompleteTableSeparator(p1Line, endLine, hasNewlineAfter) {
+				return startByte + p1Start, true
 			}
 		}
 	}
@@ -339,15 +427,24 @@ func isCompleteTableSeparator(headerLine, sepLine string, hasNewlineAfter bool) 
 		return false
 	}
 	inner := strings.TrimSuffix(strings.TrimPrefix(t, "|"), "|")
-	parts := strings.Split(inner, "|")
-	if len(parts) < headerCols {
-		return false
-	}
-	for _, part := range parts {
+	partCount := 0
+	for pos := 0; ; {
+		sep := strings.IndexByte(inner[pos:], '|')
+		var part string
+		if sep < 0 {
+			part = inner[pos:]
+		} else {
+			part = inner[pos : pos+sep]
+		}
 		cell := strings.TrimSpace(part)
-		if cell == "" || !strings.ContainsRune(cell, '-') {
+		if cell == "" || strings.IndexByte(cell, '-') < 0 {
 			return false
 		}
+		partCount++
+		if sep < 0 {
+			break
+		}
+		pos += sep + 1
 	}
-	return true
+	return partCount >= headerCols
 }

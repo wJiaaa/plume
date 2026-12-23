@@ -395,3 +395,55 @@ func TestPrewarmRootIdempotentAndRespectsContextTimeout(t *testing.T) {
 		t.Fatalf("去重后应仅新增扫描 dirB 一次，总 ScanCount=%d want 2", got)
 	}
 }
+
+func TestLocateWorkspaceQueryWalkLimitAndRevisionSignalReuse(t *testing.T) {
+	dir := t.TempDir()
+	// 创建多个子目录文件，验证 locateWorkspaceQueryWithLimit 在命中遍历上限后立即截断不失控扫盘。
+	for i := range 25 {
+		sub := filepath.Join(dir, fmt.Sprintf("pkg_%02d", i))
+		if err := os.MkdirAll(sub, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		name := "other.go"
+		if i == 24 {
+			name = "target_deep.go"
+		}
+		if err := os.WriteFile(filepath.Join(sub, name), []byte("package p\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := locateWorkspaceQueryWithLimit(dir, "target_deep.go", 10); len(got) != 0 {
+		t.Fatalf("遍历上限为 10 时应提前中止，不应命中位于尾部的 target_deep.go，got=%v", got)
+	}
+	if got := locateWorkspaceQueryWithLimit(dir, "target_deep.go", 100); len(got) != 1 {
+		t.Fatalf("放宽上限后应命中 target_deep.go，got=%v", got)
+	}
+
+	var index WorkspaceIndexStore
+	if got := index.PeekRevision(); got != 0 {
+		t.Fatalf("初始 PeekRevision 应为 0，got=%d", got)
+	}
+	var ctx *ui.Context
+	var sig1, sig2 *ui.Signal[uint64]
+	tt := ui.NewTester(func() {
+		ctx = ui.Current()
+		sig1 = index.RevisionSignalFor(ctx)
+		sig2 = index.RevisionSignalFor(ctx)
+		ui.Text(func() string { return fmt.Sprintf("%d", sig1.Get()) })
+	}, 120, 40)
+	tt.Frame()
+	if sig1 == nil || sig1 != sig2 {
+		t.Fatalf("同一窗口上下文重复调用 RevisionSignalFor 应复用同一信号实例")
+	}
+	nextRev := index.Revision.Add(1)
+	if got := index.PeekRevision(); got != nextRev {
+		t.Fatalf("PeekRevision 应立即反映原子递增：got=%d want=%d", got, nextRev)
+	}
+	tt.Close()
+	index.Mu.Lock()
+	_, kept := index.revSigs[ctx]
+	index.Mu.Unlock()
+	if kept {
+		t.Fatal("窗口销毁后 RevisionSignalFor 注册的引用应全部回收")
+	}
+}

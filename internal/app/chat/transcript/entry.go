@@ -457,15 +457,24 @@ func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *
 	case state.ItemToolGroup:
 		for _, tc := range it.GroupMembers {
 			if tc.Call != nil && tc.Call.Id != "" {
+				if out.CallIDs == nil {
+					out.CallIDs = map[string]struct{}{}
+				}
 				out.CallIDs[tc.Call.Id] = struct{}{}
 			}
 		}
 	case state.ItemUser:
 		if it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) && !isRelayUserBubble(it.Msg) && it.Msg.Seq >= 0 {
+			if out.DeliverySeqs == nil {
+				out.DeliverySeqs = map[int]struct{}{}
+			}
 			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
 		}
 	case state.ItemReply:
 		if it.ReplyChunkIdx == 0 && it.Msg != nil && it.Msg.Delivery != nil && it.Msg.Seq >= 0 {
+			if out.DeliverySeqs == nil {
+				out.DeliverySeqs = map[int]struct{}{}
+			}
 			out.DeliverySeqs[it.Msg.Seq] = struct{}{}
 		}
 	case state.ItemConversationCard:
@@ -474,6 +483,9 @@ func recordVisiblePluginCardItem(it state.TranscriptItem, sessionID string, sv *
 			cardID = sv.UiKey()
 		}
 		if cardID != "" {
+			if out.ConversationCardIDs == nil {
+				out.ConversationCardIDs = map[string]struct{}{}
+			}
 			out.ConversationCardIDs[cardID] = struct{}{}
 		}
 	}
@@ -490,7 +502,7 @@ func (a *view) syncVisiblePluginCardsForSnap(
 	if a.host.SyncVisiblePluginCards == nil {
 		return
 	}
-	vis := VisiblePluginCards{CallIDs: map[string]struct{}{}, DeliverySeqs: map[int]struct{}{}, ConversationCardIDs: map[string]struct{}{}}
+	var vis VisiblePluginCards
 	first, last := listEl.Visible()
 	if last <= first {
 		first, last = 0, len(items)

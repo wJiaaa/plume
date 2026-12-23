@@ -230,6 +230,7 @@ type viewState struct {
 	streamOverlayActive                   bool
 	streamOverlayCfg                      syntax.StreamTextConfig
 	streamOverlayDark                     float32
+	settledBefore                         int
 	notes                                 map[string]int
 	root, footnotes, cur                  *blockRow
 	revealed                              *ui.Signal[bool]
@@ -240,6 +241,11 @@ type viewState struct {
 	elems                                 map[uint64]elemNote
 	nested                                []*nestedView
 	texts                                 []textRow
+	curResolveRev                         uint64
+	curResolveScope                       string
+	curResolveTracked                     bool
+	curResolvers                          uint8
+	curLinkIconRev, curImageRev           uint64
 	lastResolveRev                        uint64
 	lastResolveScope                      string
 	lastResolvers                         uint8
@@ -363,6 +369,8 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	root := ui.Column()
 	st.mountRoot(root)
 	st.mountChildren(root)
+	st.refreshResolverSnapshot()
+	st.snapshotResolvers()
 	st.followResolvers()
 	st.bindThemeUpdates()
 

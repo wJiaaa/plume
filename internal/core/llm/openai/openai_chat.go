@@ -153,7 +153,13 @@ func (o *OpenAIChat) streamOnce(
 		}
 	}
 
+	var cachedTools []llm.Content
+	toolsCollected := false
 	collectTools := func() []llm.Content {
+		if toolsCollected {
+			return cachedTools
+		}
+		toolsCollected = true
 		var out []llm.Content
 		for i, tc := range toolSlots {
 			if tc.name == "" {
@@ -178,7 +184,8 @@ func (o *OpenAIChat) streamOnce(
 				InputMalformed: malformed,
 			})
 		}
-		return out
+		cachedTools = out
+		return cachedTools
 	}
 
 	finish := func(stopReason string, err error) (llm.Message, bool, llm.SentParams, error) {
@@ -219,11 +226,11 @@ func (o *OpenAIChat) streamOnce(
 	finishReason := ""
 	sawDone := false
 	err = llm.ReadEventsWithTimeout(ctx, resp.Body, opts.IdleTimeout, func(_ string, data []byte) error {
-		trimmed := strings.TrimSpace(string(data))
-		if trimmed == "" {
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) == 0 {
 			return nil
 		}
-		if trimmed == "[DONE]" {
+		if bytes.Equal(trimmed, sseDoneMarker) {
 			sawDone = true
 			return nil
 		}

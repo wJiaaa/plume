@@ -363,3 +363,140 @@ func countPixelDiff(a, b *image.RGBA, x0, y0, w, h int) int {
 	}
 	return diff
 }
+
+func TestCodeViewLiveSpansCacheAndLargePayloadFallback(t *testing.T) {
+	// 1. truncateByRunes 对短文本零拷贝短路，对多字节 UTF-8 按 rune 边界准确截断。
+	if out, trunc := truncateByRunes("hello", 10); out != "hello" || trunc {
+		t.Fatalf("短文本不应被截断：out=%q trunc=%v", out, trunc)
+	}
+	if out, trunc := truncateByRunes("你好世界Plume", 4); out != "你好世界" || !trunc {
+		t.Fatalf("多字节 UTF-8 截断异常：out=%q trunc=%v", out, trunc)
+	}
+	if out, trunc := truncateByRunes("你好世界", 4); out != "你好世界" || trunc {
+		t.Fatalf("恰好等于 maxRunes 不应标记截断：out=%q trunc=%v", out, trunc)
+	}
+
+	// 2. 超出 maxCodeBoxHighlightBytes 的大载荷应保留前 64 KB 完整语法着色、仅尾部降级单段纯文本且拼接无损。
+	palLight := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	palDark := theme.Compute(true, s.Hex("#339cff"), 0.5)
+	var hugeGo strings.Builder
+	for i := range 2500 {
+		fmt.Fprintf(&hugeGo, "func item_%04d(n int) int { return n + %d }\n", i, i)
+	}
+	hugeSrc := hugeGo.String()
+	spans := tokenizeByLanguage(hugeSrc, "go", "monospace", 12, nil, palLight)
+	if len(spans) <= 2 {
+		t.Fatalf("超长 Go 源码前 64 KB 应保留多色语法切分，got len=%d", len(spans))
+	}
+	var joined strings.Builder
+	for _, sp := range spans {
+		joined.WriteString(sp.Text)
+	}
+	if joined.String() != hugeSrc {
+		t.Fatalf("前缀高亮 + 尾部降级拼接不应丢失或改写字符：got=%d want=%d", joined.Len(), len(hugeSrc))
+	}
+	lastSpan := spans[len(spans)-1]
+	if !strings.HasPrefix(lastSpan.Text, "\nfunc item_") || len(lastSpan.Text) < len(hugeSrc)-maxCodeBoxHighlightBytes {
+		t.Fatalf("超出 64 KB 的尾部应合并为单个纯文本 Span，got lastSpan len=%d", len(lastSpan.Text))
+	}
+
+	// 2b. 超大单行 JSON（>256 KB）折叠预览前缀应支持轻量缩进，且包含多行可读结构。
+	hugeSingleLineJSON := `{"alpha":1,"beta":["one","two","three"],"payload":"` + strings.Repeat("x", maxPrettyJSONBytes+256) + `"}`
+	indentedPreview, ok := indentJSONPreview(hugeSingleLineJSON, previewCodeBoxLines, previewCodeBoxChars)
+	if !ok || !strings.Contains(indentedPreview, "\n  \"alpha\": 1,") {
+		t.Fatalf("超大单行 JSON 折叠预览应自动缩进前段，got ok=%v preview=%q", ok, indentedPreview)
+	}
+
+	// 2c. renderLazySpans 折叠态与切肤期间永不触发 buildFull，仅首次展开时惰性构建一次并命中缓存。
+	lazyPal := ui.NewSignal(palLight)
+	lazyExp := ui.NewSignal(false)
+	prevBuilds, fullBuilds := 0, 0
+	lazyTT := ui.NewTesterWith(func() {
+		theme.Bind(lazyPal)
+		r := theme.Reader()
+		initPrev := []ui.Span{{Text: "preview"}}
+		renderLazySpans(lazySpansSpec{
+			reader:      r,
+			initPreview: initPrev,
+			clipped:     true,
+			expanded:    lazyExp,
+			lineHeight:  1.4,
+			buildPreview: func(_ theme.Palette) []ui.Span {
+				prevBuilds++
+				return initPrev
+			},
+			buildFull: func(_ theme.Palette) []ui.Span {
+				fullBuilds++
+				return []ui.Span{{Text: "full"}}
+			},
+		})
+	}, 320, 120, ui.TesterOptions{ReduceMotion: true})
+	t.Cleanup(lazyTT.Close)
+	lazyTT.Frame()
+	if prevBuilds != 0 || fullBuilds != 0 {
+		t.Fatalf("初始折叠挂载不应重建预览或全文，got prev=%d full=%d", prevBuilds, fullBuilds)
+	}
+	lazyPal.Set(palDark)
+	lazyTT.Frame()
+	if prevBuilds != 1 || fullBuilds != 0 {
+		t.Fatalf("折叠态切肤只应重建预览、绝不构建全文，got prev=%d full=%d", prevBuilds, fullBuilds)
+	}
+	lazyExp.Set(true)
+	lazyTT.Frame()
+	if fullBuilds != 1 {
+		t.Fatalf("首次展开应惰性构建全文 1 次，got full=%d", fullBuilds)
+	}
+	lazyExp.Set(false)
+	lazyTT.Frame()
+	lazyExp.Set(true)
+	lazyTT.Frame()
+	if prevBuilds != 1 || fullBuilds != 1 {
+		t.Fatalf("同主题下收起与再次展开应双双命中缓存，got prev=%d full=%d", prevBuilds, fullBuilds)
+	}
+	assertNoReactiveIssues(t, lazyTT)
+
+	// 3. renderLiveSpans 切换主题后展开/收起命中缓存零重建，动画期同量化档不重复重建。
+	palSig := ui.NewSignal(palLight)
+	expanded := ui.NewSignal(false)
+	rebuilds := 0
+	tt := ui.NewTesterWith(func() {
+		theme.Bind(palSig)
+		r := theme.Reader()
+		full := []ui.Span{{Text: "full-text"}}
+		prev := []ui.Span{{Text: "preview-text"}}
+		renderLiveSpans(r, full, prev, true, expanded, 1.4, false, func(_ theme.Palette) ([]ui.Span, []ui.Span) {
+			rebuilds++
+			return full, prev
+		})
+	}, 320, 120, ui.TesterOptions{ReduceMotion: true})
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if rebuilds != 0 {
+		t.Fatalf("初始挂载不应调用 rebuild，got=%d", rebuilds)
+	}
+
+	// 动画期处于同一量化档（DarkMix=0.05 -> 0）不应触发重建。
+	anim0 := palLight
+	anim0.Animating = true
+	anim0.DarkMix = 0.05
+	palSig.Set(anim0)
+	tt.Frame()
+	if rebuilds != 0 {
+		t.Fatalf("同量化档动画帧不应重建，got=%d", rebuilds)
+	}
+
+	// 切到静止深色主题仅重建 1 次，之后多次展开/收起完全命中缓存。
+	palSig.Set(palDark)
+	tt.Frame()
+	if rebuilds != 1 {
+		t.Fatalf("切到静止深色主题应恰重建 1 次，got=%d", rebuilds)
+	}
+	expanded.Set(true)
+	tt.Frame()
+	expanded.Set(false)
+	tt.Frame()
+	if rebuilds != 1 {
+		t.Fatalf("展开/收起切换应命中缓存零重建，got=%d", rebuilds)
+	}
+	assertNoReactiveIssues(t, tt)
+}

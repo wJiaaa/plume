@@ -2,6 +2,7 @@
 package thinking
 
 import (
+	"image"
 	"math"
 	"time"
 
@@ -210,21 +211,283 @@ func BuildRoseSegments(elapsedSec float64, reduced bool, dst []RoseSegment) []Ro
 	return out
 }
 
-// RoseScratch 归属单个三叶玫瑰元素复用几何与实例化缓冲，实现 60fps 零每帧堆分配。
-type RoseScratch struct {
-	segs  []RoseSegment
-	quads []ui.Rect
-	data  []float32
-	vals  *shader.Values
+// glyphRasterScratch 归属单个等待指示器元素复用软件光栅缓冲区与位图，避免软件后端逐帧堆分配。
+type glyphRasterScratch struct {
+	rgba     *image.RGBA
+	bmp      *ui.Bitmap
+	alphaBuf []float32
 }
 
-// PaintRoseFrame 使用单 Quad 解析抗锯齿 GPU 着色器将零毛刺三叶玫瑰曲线绘制到 box 中，仅使用指定墨色 ink。
+func (g *glyphRasterScratch) prepare(painter *ui.Painter, box ui.Rect) (pixW, pixH int, offX, offY, uToPx, aaPx float32, dst ui.Rect, ok bool) {
+	scale := painter.Scale()
+	if scale <= 0 {
+		scale = 1
+	}
+	pixW = int(math.Ceil(float64(box.W * scale)))
+	pixH = int(math.Ceil(float64(box.H * scale)))
+	if pixW <= 0 || pixH <= 0 {
+		return 0, 0, 0, 0, 0, 0, ui.Rect{}, false
+	}
+	side := max(min(box.W, box.H), 1.0)
+	ox := (box.W - side) * 0.5
+	oy := (box.H - side) * 0.5
+	uToPx = side * scale / 64.0
+	pxPerUnit := max(uToPx, 0.2)
+	aaUnit := max(float32(1.25)/pxPerUnit, 0.75)
+	aaPx = aaUnit * uToPx
+	offX = ox * scale
+	offY = oy * scale
+	if g.rgba == nil || g.rgba.Rect.Dx() != pixW || g.rgba.Rect.Dy() != pixH {
+		g.rgba = image.NewRGBA(image.Rect(0, 0, pixW, pixH))
+		g.bmp = ui.NewBitmap(g.rgba)
+	}
+	need := pixW * pixH
+	if len(g.alphaBuf) < need {
+		g.alphaBuf = make([]float32, need)
+	} else {
+		clear(g.alphaBuf[:need])
+	}
+	invScale := float32(1.0) / scale
+	dst = ui.Rect{
+		X: box.X,
+		Y: box.Y,
+		W: float32(pixW) * invScale,
+		H: float32(pixH) * invScale,
+	}
+	return pixW, pixH, offX, offY, uToPx, aaPx, dst, true
+}
+
+func (g *glyphRasterScratch) flush(painter *ui.Painter, pixW, pixH int, ink s.Color, dst ui.Rect) {
+	pix := g.rgba.Pix
+	stride := g.rgba.Stride
+	inkA := float32(ink.A) / 255.0
+	inkR := float32(ink.R)
+	inkG := float32(ink.G)
+	inkB := float32(ink.B)
+	for y := 0; y < pixH; y++ {
+		rowA := g.alphaBuf[y*pixW : (y+1)*pixW]
+		rowPix := pix[y*stride : y*stride+pixW*4]
+		for x, cov := range rowA {
+			off := x * 4
+			outA := inkA * cov
+			if outA <= 0.002 {
+				rowPix[off] = 0
+				rowPix[off+1] = 0
+				rowPix[off+2] = 0
+				rowPix[off+3] = 0
+				continue
+			}
+			rowPix[off] = uint8(min(255, int(inkR*outA+0.5)))
+			rowPix[off+1] = uint8(min(255, int(inkG*outA+0.5)))
+			rowPix[off+2] = uint8(min(255, int(inkB*outA+0.5)))
+			rowPix[off+3] = uint8(min(255, int(outA*255.0+0.5)))
+		}
+	}
+	g.bmp.Update(g.rgba)
+	painter.ImageRegion(g.bmp, ui.Rect{}, dst, ui.ImageOptions{})
+}
+
+func splatMaxDot(alphaBuf []float32, w, h int, cx, cy, rad, aa, weight float32) {
+	if weight <= 0.002 || rad <= 0 {
+		return
+	}
+	edge := rad + aa*0.5
+	x0 := max(0, int(math.Floor(float64(cx-edge))))
+	y0 := max(0, int(math.Floor(float64(cy-edge))))
+	x1 := min(w-1, int(math.Ceil(float64(cx+edge))))
+	y1 := min(h-1, int(math.Ceil(float64(cy+edge))))
+	if x0 > x1 || y0 > y1 {
+		return
+	}
+	edgeSq := edge * edge
+	inner := rad - aa*0.5
+	innerSq := float32(-1)
+	if inner > 0 {
+		innerSq = inner * inner
+	}
+	invAA := float32(1.0) / max(aa, 1e-4)
+	for py := y0; py <= y1; py++ {
+		dy := float32(py) + 0.5 - cy
+		dy2 := dy * dy
+		rowOff := py * w
+		for px := x0; px <= x1; px++ {
+			dx := float32(px) + 0.5 - cx
+			d2 := dx*dx + dy2
+			if d2 >= edgeSq {
+				continue
+			}
+			var cov float32
+			if d2 <= innerSq {
+				cov = 1
+			} else {
+				t := (edge - float32(math.Sqrt(float64(d2)))) * invAA
+				if t <= 0 {
+					continue
+				}
+				if t >= 1 {
+					cov = 1
+				} else {
+					cov = t * t * (3.0 - 2.0*t)
+				}
+			}
+			a := weight * cov
+			if a > alphaBuf[rowOff+px] {
+				alphaBuf[rowOff+px] = a
+			}
+		}
+	}
+}
+
+func splatMaxCapsule(alphaBuf []float32, w, h int, ax, ay, bx, by, rad, aa, weight float32) {
+	if weight <= 0.002 || rad <= 0 {
+		return
+	}
+	bax := bx - ax
+	bay := by - ay
+	denom := bax*bax + bay*bay
+	if denom <= 1e-8 {
+		splatMaxDot(alphaBuf, w, h, ax, ay, rad, aa, weight)
+		return
+	}
+	invDenom := float32(1.0) / denom
+	edge := rad + aa*0.5
+	x0 := max(0, int(math.Floor(float64(min(ax, bx)-edge))))
+	y0 := max(0, int(math.Floor(float64(min(ay, by)-edge))))
+	x1 := min(w-1, int(math.Ceil(float64(max(ax, bx)+edge))))
+	y1 := min(h-1, int(math.Ceil(float64(max(ay, by)+edge))))
+	if x0 > x1 || y0 > y1 {
+		return
+	}
+	edgeSq := edge * edge
+	inner := rad - aa*0.5
+	innerSq := float32(-1)
+	if inner > 0 {
+		innerSq = inner * inner
+	}
+	invAA := float32(1.0) / max(aa, 1e-4)
+	for py := y0; py <= y1; py++ {
+		pay := float32(py) + 0.5 - ay
+		rowOff := py * w
+		for px := x0; px <= x1; px++ {
+			pax := float32(px) + 0.5 - ax
+			hh := (pax*bax + pay*bay) * invDenom
+			if hh < 0 {
+				hh = 0
+			} else if hh > 1 {
+				hh = 1
+			}
+			dx := pax - bax*hh
+			dy := pay - bay*hh
+			d2 := dx*dx + dy*dy
+			if d2 >= edgeSq {
+				continue
+			}
+			var cov float32
+			if d2 <= innerSq {
+				cov = 1
+			} else {
+				t := (edge - float32(math.Sqrt(float64(d2)))) * invAA
+				if t <= 0 {
+					continue
+				}
+				if t >= 1 {
+					cov = 1
+				} else {
+					cov = t * t * (3.0 - 2.0*t)
+				}
+			}
+			a := weight * cov
+			if a > alphaBuf[rowOff+px] {
+				alphaBuf[rowOff+px] = a
+			}
+		}
+	}
+}
+
+func roseShaderPt(th float64) (float32, float32) {
+	r := 25.2 * math.Cos(3.0*th)
+	ang := th - math.Pi/2
+	return float32(32.0 + r*math.Cos(ang)), float32(32.0 + r*math.Sin(ang))
+}
+
+func paintRoseRaster(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s.Color, reduced bool, scratch *RoseScratch) {
+	pixW, pixH, offX, offY, uToPx, aaPx, dst, ok := scratch.raster.prepare(painter, box)
+	if !ok {
+		return
+	}
+	alphaBuf := scratch.raster.alphaBuf
+	guideRad := float32(1.60) * uToPx
+	px, py := roseShaderPt(0)
+	px = offX + px*uToPx
+	py = offY + py*uToPx
+	for i := 1; i <= 54; i++ {
+		th := math.Pi * float64(i) / 54.0
+		nx, ny := roseShaderPt(th)
+		nx = offX + nx*uToPx
+		ny = offY + ny*uToPx
+		splatMaxCapsule(alphaBuf, pixW, pixH, px, py, nx, ny, guideRad, aaPx, 0.28)
+		px = nx
+		py = ny
+	}
+	if !reduced {
+		head := 2.0 * elapsedSec
+		tail := head - 1.65
+		px, py = roseShaderPt(tail)
+		px = offX + px*uToPx
+		py = offY + py*uToPx
+		for i := 1; i <= 30; i++ {
+			sMid := (float64(i) - 0.5) / 30.0
+			th := tail + 1.65*float64(i)/30.0
+			nx, ny := roseShaderPt(th)
+			nx = offX + nx*uToPx
+			ny = offY + ny*uToPx
+			rad := float32(0.5*(1.2+6.0*math.Pow(sMid, 0.85))) * uToPx
+			weight := float32(math.Pow(sMid, 1.75))
+			splatMaxCapsule(alphaBuf, pixW, pixH, px, py, nx, ny, rad, aaPx, weight)
+			px = nx
+			py = ny
+		}
+	} else {
+		px, py = roseShaderPt(-0.45)
+		px = offX + px*uToPx
+		py = offY + py*uToPx
+		staticRad := float32(2.2) * uToPx
+		for i := 1; i <= 12; i++ {
+			sMid := (float64(i) - 0.5) / 12.0
+			th := -0.45 + 0.90*float64(i)/12.0
+			nx, ny := roseShaderPt(th)
+			nx = offX + nx*uToPx
+			ny = offY + ny*uToPx
+			weight := float32(0.35 + 0.45*math.Sin(sMid*math.Pi))
+			splatMaxCapsule(alphaBuf, pixW, pixH, px, py, nx, ny, staticRad, aaPx, weight)
+			px = nx
+			py = ny
+		}
+	}
+	scratch.raster.flush(painter, pixW, pixH, ink, dst)
+}
+
+// RoseScratch 归属单个三叶玫瑰元素复用几何、着色器值与软件光栅缓冲，实现 60fps 零每帧堆分配。
+type RoseScratch struct {
+	segs   []RoseSegment
+	quads  []ui.Rect
+	data   []float32
+	vals   *shader.Values
+	raster glyphRasterScratch
+}
+
+// PaintRoseFrame 在 GPU 路径走单 Quad 解析抗锯齿着色器、在软件后端走等价原生 Go 光栅化将三叶玫瑰绘制到 box 中。
 func PaintRoseFrame(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s.Color, reduced bool, scratch *RoseScratch) {
 	if painter == nil || box.W <= 0 || box.H <= 0 {
 		return
 	}
 	if scratch == nil {
 		scratch = &RoseScratch{}
+	}
+	// 非 GPU 加速路径直接走原生 Go 解析 SDF 光栅化，规避 Kage 字节码解释器逐像素三角函数循环开销。
+	if !painter.Accelerated() {
+		paintRoseRaster(painter, box, elapsedSec, ink, reduced, scratch)
+		return
 	}
 	if scratch.vals == nil {
 		scratch.vals = roseSmoothShader.NewValues()
@@ -256,7 +519,6 @@ func DrawRoseWait(
 	c := ui.Current()
 	origin := c.Now()
 	scratch := &RoseScratch{}
-	shimmerVals := roseShimmerShader.NewValues()
 
 	row := ui.Row().Key(key).Style(s.Align(s.Center), s.Gap(6), s.Height(rowH), s.NoShrink(true))
 	row.Children(func() {
@@ -275,48 +537,7 @@ func DrawRoseWait(
 			PaintRoseFrame(painter, rect, elapsed, col, red, scratch)
 		})
 
-		lblBox := ui.Box().Key(key+"-label").Style(s.Height(rowH), s.NoShrink(true)).Style(s.Width(func() s.Length {
-			txt := ""
-			if label != nil {
-				txt = label()
-			}
-			if txt == "" {
-				return s.Px(0)
-			}
-			lay := c.ShapeText(txt, s.Of(s.FontSize(fontSize), s.FontWeight(500)), 0)
-			return s.Px(lay.Width + 2)
-		}))
-		lblBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
-			txt := ""
-			if label != nil {
-				txt = ui.Untrack(label)
-			}
-			if txt == "" || rect.W <= 0 || rect.H <= 0 {
-				return
-			}
-			red := (reduced != nil && ui.Untrack(reduced)) || painter.ReduceMotion()
-			baseCol := s.RGBA(20, 20, 20, 0.55)
-			if muted != nil {
-				baseCol = ui.Untrack(muted)
-			}
-			litCol := s.RGB(20, 20, 20)
-			if ink != nil {
-				litCol = ui.Untrack(ink)
-			}
-			lay := painter.ShapeText(txt, s.Of(s.FontSize(fontSize), s.FontWeight(500)), 0)
-			ty := rect.Y + (rect.H-lay.Height)*0.5
-			if red {
-				painter.Text(lay, rect.X, ty, baseCol)
-				return
-			}
-			painter.AnimationFrameRate(30)
-			phase := float32(math.Mod(float64(painter.Now().Sub(origin).Milliseconds()), RoseShimmerPeriodMs) / RoseShimmerPeriodMs)
-			shimmerVals.Color(roseShimmerBase, baseCol).Color(roseShimmerLit, litCol).Float(roseShimmerPhase, phase)
-			textBox := ui.Rect{X: rect.X, Y: ty, W: max(lay.Width, 1), H: max(lay.Height, 1)}
-			roseShimmerShader.Fill(painter, textBox, shader.Options{Values: shimmerVals}, func() {
-				painter.Text(lay, rect.X, ty, s.RGB(255, 255, 255))
-			})
-		})
+		_ = drawShimmerLabelWithOrigin(key+"-label", origin, label, fontSize, rowH, ink, muted, reduced)
 	})
 	return row
 }

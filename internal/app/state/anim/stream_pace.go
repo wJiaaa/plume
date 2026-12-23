@@ -3,6 +3,7 @@ package anim
 
 import (
 	"math"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -34,7 +35,19 @@ type StreamPace struct {
 	gapMax float64
 	// fastTail 在后续排队或插话消息等待交接时置真，将结束清尾压缩到短窗口顺滑播完。
 	fastTail bool
+	// fenceOpen / fenceScanned / fenceLineState 增量追踪三反引号代码围栏开闭状态，将逐片检测从 O(N^2) 降至 O(Δ)。
+	fenceOpen      bool
+	fenceScanned   int
+	fenceLineState uint8
 }
+
+const (
+	fenceLineIndent uint8 = iota
+	fenceLineTicks1
+	fenceLineTicks2
+	fenceLineMatched
+	fenceLineOther
+)
 
 const (
 	// paceFade：一段字淡入要多久，交给 markdown.Reveal 的 Fade。几段相邻的字叠着淡，读起来是一句一句浮现。
@@ -165,7 +178,7 @@ func (sp *StreamPace) planWithSpeed(text string, now time.Time, done bool, speed
 	}
 	if arriving > paceJump {
 		sp.startedAt, sp.recent, sp.gapMax = t, 0, 0
-		sp.appendRunes(text, func() float64 { return t })
+		sp.appendRunesLinear(text, arriving, t, 0, t)
 		return
 	}
 	from := max(t, last)
@@ -185,7 +198,7 @@ func (sp *StreamPace) planWithSpeed(text string, now time.Time, done bool, speed
 		pending := float64(arriving + max(0, len(sp.births)-sp.cut(now)))
 		comfortChars := max(120.0, spd*1.5)
 		effSpeed := spd
-		if inUnclosedCodeFence(text[:sp.seenBytes]) {
+		if sp.inUnclosedCodeFenceIncremental(text, sp.seenBytes) {
 			effSpeed = max(effSpeed, 420.0)
 		} else if pending > comfortChars {
 			boost := 1.0 + 0.6*(pending-comfortChars)/comfortChars
@@ -193,11 +206,7 @@ func (sp *StreamPace) planWithSpeed(text string, now time.Time, done bool, speed
 			effSpeed = min(capSpeed, spd*boost)
 		}
 		perCharMs := 1000.0 / effSpeed
-		at := last
-		sp.appendRunes(text, func() float64 {
-			at = max(t, at+perCharMs)
-			return at
-		})
+		sp.appendRunesLinear(text, arriving, last, perCharMs, t)
 		if done {
 			sp.compressTailOnDone(t, spd)
 		}
@@ -226,11 +235,7 @@ func (sp *StreamPace) planWithSpeed(text string, now time.Time, done bool, speed
 		slowest = max(paceSlowest, min((t+hold-from)/float64(arriving), 1.5/rate))
 	}
 	pace := min(slowest, max(0, (end-from)/float64(arriving)))
-	at := last
-	sp.appendRunes(text, func() float64 {
-		at = max(t, at+pace)
-		return at
-	})
+	sp.appendRunesLinear(text, arriving, last, pace, t)
 	if done && sp.fastTail {
 		sp.compressTailOnDone(t, 0)
 	}
@@ -244,10 +249,7 @@ func (sp *StreamPace) compressTailOnDone(t, spd float64) {
 	if n == 0 {
 		return
 	}
-	first := 0
-	for first < n && sp.births[first] <= t {
-		first++
-	}
+	first := sp.cutAt(t)
 	rem := n - first
 	if rem <= 0 {
 		return
@@ -272,11 +274,25 @@ func (sp *StreamPace) compressTailOnDone(t, spd float64) {
 	}
 }
 
-// appendRunes 把 text 里 seenBytes 之后的字逐个排上 next 给的时刻。
-func (sp *StreamPace) appendRunes(text string, next func() float64) {
+// appendRunesLinear 把 text 里 seenBytes 之后的字按步长 step 依次排上 max(minT, at+step) 时刻；
+// 对 ASCII 字节走快路径并避免逐字闭包间接调用。
+func (sp *StreamPace) appendRunesLinear(text string, arriving int, at, step, minT float64) {
+	if arriving > 0 && cap(sp.births)-len(sp.births) < arriving {
+		nextCap := max(len(sp.births)+arriving, cap(sp.births)*2)
+		nb := make([]float64, len(sp.births), nextCap)
+		copy(nb, sp.births)
+		sp.births = nb
+		no := make([]int, len(sp.offsets), nextCap)
+		copy(no, sp.offsets)
+		sp.offsets = no
+	}
 	for i := sp.seenBytes; i < len(text); {
-		_, size := utf8.DecodeRuneInString(text[i:])
-		sp.births = append(sp.births, next())
+		size := 1
+		if text[i] >= utf8.RuneSelf {
+			_, size = utf8.DecodeRuneInString(text[i:])
+		}
+		at = max(minT, at+step)
+		sp.births = append(sp.births, at)
 		sp.offsets = append(sp.offsets, i)
 		i += size
 	}
@@ -285,7 +301,10 @@ func (sp *StreamPace) appendRunes(text string, next func() float64) {
 
 // cut 返回到 now 为止可以放出来的字数。放出时刻递增，二分。
 func (sp *StreamPace) cut(now time.Time) int {
-	t := sp.ms(now)
+	return sp.cutAt(sp.ms(now))
+}
+
+func (sp *StreamPace) cutAt(t float64) int {
 	lo, hi := 0, len(sp.births)
 	for lo < hi {
 		mid := (lo + hi) / 2
@@ -433,22 +452,70 @@ func isPaceClosingPunct(r rune) bool {
 	}
 }
 
-// inUnclosedCodeFence 判断已排期前缀是否正处于未闭合的三反引号代码围栏内。
-func inUnclosedCodeFence(prefix string) bool {
-	open := false
-	lineStart := 0
-	for i := 0; i <= len(prefix); i++ {
-		if i == len(prefix) || prefix[i] == '\n' {
-			line := prefix[lineStart:i]
-			j := 0
-			for j < len(line) && (line[j] == ' ' || line[j] == '\t') {
-				j++
+// inUnclosedCodeFenceIncremental 仅增量扫描 text[fenceScanned:limit] 更新三反引号代码围栏状态，
+// 语义与全量扫描 inUnclosedCodeFence(text[:limit]) 严格等价（含半行、跨片拆开反引号等边界）。
+func (sp *StreamPace) inUnclosedCodeFenceIncremental(text string, limit int) bool {
+	if limit > len(text) {
+		limit = len(text)
+	}
+	if sp.fenceScanned > limit {
+		sp.fenceScanned = 0
+		sp.fenceOpen = false
+		sp.fenceLineState = fenceLineIndent
+	}
+	i := sp.fenceScanned
+	open := sp.fenceOpen
+	state := sp.fenceLineState
+	for i < limit {
+		if state == fenceLineOther || state == fenceLineMatched {
+			nl := strings.IndexByte(text[i:limit], '\n')
+			if nl < 0 {
+				i = limit
+				break
 			}
-			if len(line)-j >= 3 && line[j] == '`' && line[j+1] == '`' && line[j+2] == '`' {
+			i += nl + 1
+			state = fenceLineIndent
+			continue
+		}
+		b := text[i]
+		i++
+		if b == '\n' {
+			state = fenceLineIndent
+			continue
+		}
+		switch state {
+		case fenceLineIndent:
+			if b == ' ' || b == '\t' {
+				continue
+			}
+			if b == '`' {
+				state = fenceLineTicks1
+			} else {
+				state = fenceLineOther
+			}
+		case fenceLineTicks1:
+			if b == '`' {
+				state = fenceLineTicks2
+			} else {
+				state = fenceLineOther
+			}
+		case fenceLineTicks2:
+			if b == '`' {
 				open = !open
+				state = fenceLineMatched
+			} else {
+				state = fenceLineOther
 			}
-			lineStart = i + 1
 		}
 	}
+	sp.fenceScanned = limit
+	sp.fenceOpen = open
+	sp.fenceLineState = state
 	return open
+}
+
+// inUnclosedCodeFence 判断已排期前缀是否正处于未闭合的三反引号代码围栏内。
+func inUnclosedCodeFence(prefix string) bool {
+	var probe StreamPace
+	return probe.inUnclosedCodeFenceIncremental(prefix, len(prefix))
 }

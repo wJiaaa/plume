@@ -3,6 +3,7 @@ package terminal
 
 import (
 	"github.com/egoist/mygo/plugins/terminal"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
@@ -46,13 +47,23 @@ func (a *view) syncTerminalAppearance(st *TabState, pal ui.Reader[theme.Palette]
 	} else {
 		cur = theme.Peek()
 	}
-	// 终端配色必须调用 SetTheme(th, th)（UseTheme 仅对无 View 服务端终端生效），
-	// 并按 (darkMix, shell, ink) 缓存同步：兼顾明暗过渡、自定义基底色与换肤工坊皮肤。
+	// 终端配色必须调用 SetTheme(th, th)（UseTheme 仅对无 View 服务端终端生效）：
+	// 过渡动画期间仅按量化 darkMix 步进同步，动画结束后再按精确 Shell/Ink 同步一次，兼顾流畅度与换肤工坊皮肤。
 	targetMix := theme.QuantizedDarkMix(cur.DarkMix)
-	if !st.TermDarkMixSet || st.TermDarkMix != targetMix || st.TermThemeBg != cur.Shell || st.TermThemeFg != cur.Ink {
+	needTheme := !st.TermDarkMixSet || st.TermDarkMix != targetMix
+	if !cur.Animating {
+		needTheme = needTheme || st.TermThemeBg != cur.Shell || st.TermThemeFg != cur.Ink
+	}
+	if needTheme {
 		st.TermDarkMix = targetMix
-		st.TermThemeBg = cur.Shell
-		st.TermThemeFg = cur.Ink
+		if cur.Animating {
+			// 清空静止态精确色记录，保证过渡结束（!Animating）时一定回补最终精确配色。
+			st.TermThemeBg = s.Color{}
+			st.TermThemeFg = s.Color{}
+		} else {
+			st.TermThemeBg = cur.Shell
+			st.TermThemeFg = cur.Ink
+		}
 		st.TermDarkMixSet = true
 		th := terminalThemeFromColors(theme.ResolveTerminalColors(cur))
 		st.Term.SetTheme(th, th)

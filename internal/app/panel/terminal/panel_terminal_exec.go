@@ -38,6 +38,12 @@ type ptyTerm interface {
 	Done() <-chan struct{}
 }
 
+// viewportPTYTerm 抽象真实终端支持的视口行读取能力，热轮询退出码哨兵时只扫可见行而不导出整段 scrollback。
+type viewportPTYTerm interface {
+	Viewport() terminal.Viewport
+	RowText(y int) string
+}
+
 // ExecutorOptions 允许测试自定义哨兵轮询周期、Shell 方言探测与终端实例构造器。
 type ExecutorOptions struct {
 	Host          *Host
@@ -221,6 +227,51 @@ func (e *Executor) runInternal(ctx context.Context, opts bgjobs.TerminalRunOptio
 	}, nil
 }
 
+func checkViewportExitSentinel(vr viewportPTYTerm, token, needle string) (int, bool, terminal.Viewport) {
+	vp := vr.Viewport()
+	if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
+		return 0, false, vp
+	}
+	checkWrap := vp.Cols > 0 && vp.Cols < len(needle)+16
+	nextRow := ""
+	for y := vp.Rows - 1; y >= 0; y-- {
+		row := vr.RowText(y)
+		if strings.Contains(row, needle) {
+			if code, ok := bgjobs.ParseExitSentinel(row, token); ok {
+				return code, true, vp
+			}
+		}
+		// 窄终端下哨兵可能软折行到相邻两行，将当前行与下一行拼接后再匹配。
+		if checkWrap && nextRow != "" {
+			joined := row + nextRow
+			if strings.Contains(joined, needle) {
+				if code, ok := bgjobs.ParseExitSentinel(joined, token); ok {
+					return code, true, vp
+				}
+			}
+		}
+		nextRow = row
+	}
+	return 0, false, vp
+}
+
+func checkFullExitSentinel(term ptyTerm, hasViewport bool, token string) (int, bool) {
+	if term == nil {
+		return 0, false
+	}
+	if code, ok := bgjobs.ParseExitSentinel(term.Text(), token); ok {
+		return code, true
+	}
+	// 真实终端的 Text() 已完整包含 scrollback 与当前屏，严禁重复导出带 VT 序列的 History()。
+	if hasViewport {
+		return 0, false
+	}
+	if hist := term.History(); len(hist) > 0 {
+		return bgjobs.ParseExitSentinel(string(hist), token)
+	}
+	return 0, false
+}
+
 func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, token string, onExit func(tabID string, exitCode int), out chan<- bgjobs.TerminalExitResult) {
 	exitCode := -1
 	defer func() {
@@ -231,15 +282,48 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 		close(out)
 	}()
 
-	check := func() (int, bool) {
+	needle := "__PLUME_EXIT_" + token + "__:"
+	vr, hasViewport := mt.term.(viewportPTYTerm)
+	atBottomFallbackEvery := max(1, int(2*time.Second/e.pollInterval))
+	scrolledFallbackEvery := max(1, int(time.Second/e.pollInterval))
+	prevTotal := 0
+	prevPhase := terminal.ShellUnknown
+	ticksSinceFull := 0
+
+	checkHot := func() (int, bool) {
 		if mt.term == nil {
 			return 0, false
 		}
-		combined := string(mt.term.History()) + "\n" + mt.term.Text()
-		return bgjobs.ParseExitSentinel(combined, token)
+		if !hasViewport {
+			return checkFullExitSentinel(mt.term, false, token)
+		}
+		if code, ok, vp := checkViewportExitSentinel(vr, token, needle); ok {
+			return code, true
+		} else {
+			ticksSinceFull++
+			phase := mt.term.ShellStatus().Phase
+			burstScrolled := prevTotal > 0 && vp.Rows > 0 && vp.Total-prevTotal >= vp.Rows
+			shellJustIdle := prevPhase == terminal.ShellRunning && phase == terminal.ShellIdle
+			prevTotal = vp.Total
+			prevPhase = phase
+
+			needFull := burstScrolled || shellJustIdle
+			if !vp.AtBottom || vp.Alt || vp.Rows <= 0 {
+				if ticksSinceFull >= scrolledFallbackEvery {
+					needFull = true
+				}
+			} else if ticksSinceFull >= atBottomFallbackEvery {
+				needFull = true
+			}
+			if needFull {
+				ticksSinceFull = 0
+				return checkFullExitSentinel(mt.term, true, token)
+			}
+			return 0, false
+		}
 	}
 
-	if code, ok := check(); ok {
+	if code, ok := checkHot(); ok {
 		exitCode = code
 		out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 		return
@@ -262,7 +346,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 			out <- bgjobs.TerminalExitResult{HasCode: false, Err: e.lifeErr()}
 			return
 		case <-doneCh:
-			if code, ok := check(); ok {
+			if code, ok := checkFullExitSentinel(mt.term, hasViewport, token); ok {
 				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 			} else {
@@ -270,7 +354,7 @@ func (e *Executor) watchExitSentinel(ctx context.Context, mt *managedTermTab, to
 			}
 			return
 		case <-ticker.C:
-			if code, ok := check(); ok {
+			if code, ok := checkHot(); ok {
 				exitCode = code
 				out <- bgjobs.TerminalExitResult{ExitCode: code, HasCode: true}
 				return

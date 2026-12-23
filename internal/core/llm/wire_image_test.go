@@ -153,3 +153,48 @@ func TestResolveWireImageBase64BudgetCompressesMultiFrameAndCaches(t *testing.T)
 		t.Fatal("超安全尺寸的像素炸弹图片应明确返回错误而非静默跳过")
 	}
 }
+
+func TestWireImageMemoryLRUInvalidatesOnFileRemovalAndEvicts(t *testing.T) {
+	mediaDir := MediaRoot(t.TempDir())
+	rawPNG := encodePNGWithLevel(t, makeNoisyImage(64, 64, false), png.DefaultCompression)
+	relPath, _, _, err := SaveMediaAsset(mediaDir, "small.png", rawPNG, "image/png")
+	if err != nil {
+		t.Fatalf("SaveMediaAsset 失败: %v", err)
+	}
+	mt1, b641, err := ResolveWireImageBase64Budget(Content{Type: "image", Path: relPath, MediaType: "image/png"}, mediaDir, 1)
+	if err != nil || b641 == "" {
+		t.Fatalf("首次解析失败: mt=%q len=%d err=%v", mt1, len(b641), err)
+	}
+	// 删除磁盘 wire 缓存后仍能命中内存 LRU 返回一致结果。
+	_ = os.RemoveAll(MediaWireDir(mediaDir))
+	mt2, b642, err := ResolveWireImageBase64Budget(Content{Type: "image", Path: relPath, MediaType: "image/png"}, mediaDir, 1)
+	if err != nil || mt2 != mt1 || b642 != b641 {
+		t.Fatalf("内存 LRU 命中结果不一致: err=%v mt=%q/%q same=%v", err, mt2, mt1, b642 == b641)
+	}
+	// 源文件删除后 Stat 先行拦断，不得返回过期的内存缓存。
+	if err := os.Remove(filepath.Join(MediaBlobsDir(mediaDir), relPath)); err != nil {
+		t.Fatal(err)
+	}
+	mt3, b643, err := ResolveWireImageBase64Budget(Content{Type: "image", Path: relPath, MediaType: "image/png"}, mediaDir, 1)
+	if err != nil || mt3 != "" || b643 != "" {
+		t.Fatalf("删除源文件后不应命中过期内存缓存: mt=%q len=%d err=%v", mt3, len(b643), err)
+	}
+
+	// 验证 LRU 条目与字节数双上限淘汰。
+	cache := newWireImageLRU(2, 10)
+	k1 := wireImageCacheKey{imgPath: "a"}
+	k2 := wireImageCacheKey{imgPath: "b"}
+	k3 := wireImageCacheKey{imgPath: "c"}
+	cache.put(k1, "image/png", "1234")
+	cache.put(k2, "image/png", "5678")
+	if _, _, ok := cache.get(k1); !ok {
+		t.Fatal("k1 应存在")
+	}
+	cache.put(k3, "image/png", "9012")
+	if _, _, ok := cache.get(k2); ok {
+		t.Fatal("最久未访问的 k2 应被 LRU 淘汰")
+	}
+	if _, _, ok := cache.get(k1); !ok {
+		t.Fatal("刚访问的 k1 应保留")
+	}
+}

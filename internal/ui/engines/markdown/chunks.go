@@ -276,6 +276,8 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	root := ui.Column()
 	st.mountRoot(root)
 	st.mountChildren(root)
+	st.refreshResolverSnapshot()
+	st.snapshotResolvers()
 	st.followResolvers()
 	st.bindThemeUpdates()
 
@@ -286,6 +288,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		}
 		return chunkInput{tick: st.tick.Get(), imgTick: st.imgTick.Get()}
 	}, func(_, _ chunkInput) {
+		st.refreshResolverSnapshot()
 		st.pass++
 		st.texts = st.texts[:0]
 		st.syncBlockIndices(ch.BlockIndices, spanStyle{})
@@ -293,7 +296,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 			st.syncFootnotes()
 		}
 		st.snapshotResolvers()
-		if st.synced != nil {
+		if st.needTextResolverWatch() {
 			st.synced.Set(st.pass)
 		}
 	})
@@ -424,6 +427,10 @@ func (st *viewState) setKids(r *blockRow, kids *kidList) {
 func publishKids(r *blockRow, kids *kidList) {
 	switch {
 	case kids.changed:
+		if r.kids == nil {
+			r.kids = ui.NewSignalFunc(kids.out, rowSliceEqual)
+			return
+		}
 		kidsSignal(r).Set(kids.out)
 	case kids.n < len(kids.cur):
 		kidsSignal(r).Set(slices.Clone(kids.cur[:kids.n]))

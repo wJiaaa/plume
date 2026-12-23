@@ -157,8 +157,8 @@ func (o *OpenAIResponses) streamOnce(
 
 	status, incompleteReason := "", ""
 	err = llm.ReadEventsWithTimeout(ctx, resp.Body, opts.IdleTimeout, func(event string, data []byte) error {
-		trimmed := strings.TrimSpace(string(data))
-		if trimmed == "" || trimmed == "[DONE]" {
+		trimmed := bytes.TrimSpace(data)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, sseDoneMarker) {
 			return nil
 		}
 		var ev openAIResponsesEvent

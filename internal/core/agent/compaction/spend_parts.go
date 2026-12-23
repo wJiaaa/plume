@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 
@@ -15,7 +16,7 @@ import (
 // CacheMissNoiseFloor 为计入缓存未命中统计的最小 token 落差阈值（低于此值视为抖动不记入）。
 const CacheMissNoiseFloor = 1024
 
-// SpendPrefixSnapshot 保存同一会话上一次主请求的输入前缀指纹，用于跨步判定缓存未命中原因。
+// SpendPrefixSnapshot 保存同一会话上一次主请求的输入前缀指纹，用于跨步判定缓存未命中原因并复用未变更前缀开销。
 type SpendPrefixSnapshot struct {
 	Provider, Model, SystemHash, ToolsHash string
 	MsgHashes                              []string
@@ -23,6 +24,17 @@ type SpendPrefixSnapshot struct {
 	ViewsAt                                int64
 	WithheldCount                          int
 	CacheSeen                              bool
+
+	// 以下缓存字段在放入 SpendPrefixTracker.last 后保持只读不可变，用于多步回合零分配复用前缀估算与哈希。
+	prevSystem   string
+	prevSections []SectionInput
+	sectionRaw   [3]int
+	prevTools    []llm.ToolDefinition
+	toolsTokens  int
+	prevMsgs     []llm.Message
+	msgBuckets   [][4]int
+	msgRawSum    [4]int
+	turns        int
 }
 
 // SpendStepContext 承载单步主请求用于填充 spend 账本扩展列的输入上下文。
@@ -111,56 +123,77 @@ func (t *SpendPrefixTracker) PopulateSpendRecord(rec *session.SpendRecord, step 
 		rec.Prompt = &p
 	}
 	if step != nil {
-		rec.Parts = estimateSpendParts(step, reply, promptTotal, max(0, rec.Output))
-		turns := countConversationTurns(step.Messages)
-		rec.Turns = &turns
-		t.applyCacheMiss(rec, step, promptTotal, pricing)
+		t.populateWithStep(rec, step, reply, promptTotal, pricing)
 		return
 	}
 	rec.Parts = estimateAuxParts(reply, promptTotal, max(0, rec.Output))
 }
 
-func estimateSpendParts(step *SpendStepContext, reply llm.Message, promptTotal, outputTotal int) session.SpendParts {
-	var raw [8]int
-	if len(step.Sections) > 0 {
-		for _, sec := range step.Sections {
-			raw[classifySectionPart(sec.ID)] += EstimateTextTokens(sec.Text)
-		}
-	} else if strings.TrimSpace(step.System) != "" {
-		raw[0] += EstimateTextTokens(step.System)
+func (t *SpendPrefixTracker) populateWithStep(
+	rec *session.SpendRecord,
+	step *SpendStepContext,
+	reply llm.Message,
+	promptTotal int,
+	pricing *llm.ModelPricing,
+) {
+	var prev *SpendPrefixSnapshot
+	if t != nil && rec.SessionID != "" {
+		t.mu.Lock()
+		prev = t.last[rec.SessionID]
+		t.mu.Unlock()
 	}
-	raw[3] = EstimateToolsTokens(step.Tools)
-	for _, msg := range step.Messages {
-		classifyMessageTokens(msg, &raw)
-	}
+
+	needSnapshot := t != nil && rec.SessionID != "" && promptTotal > 0
+	curHasCache := rec.CacheRead > 0 || rec.CacheWrite > 0
+	cur, raw := buildCachedPrefixSnapshot(prev, rec.Provider, rec.Model, step, promptTotal, curHasCache, needSnapshot)
+
 	var parts session.SpendParts
 	if promptTotal > 0 {
-		s := scaleFloatParts(raw[:], float64(promptTotal), 4)
-		setPromptSpendParts(&parts, s)
+		var scaled [8]float64
+		scaleFloatPartsInto(scaled[:], raw[:], float64(promptTotal), 4)
+		setPromptSpendPartsArray(&parts, &scaled)
 	}
-	applyOutputParts(&parts, reply, outputTotal)
-	return parts
+	applyOutputParts(&parts, reply, max(0, rec.Output))
+	rec.Parts = parts
+
+	turns := cur.turns
+	rec.Turns = &turns
+	if !needSnapshot {
+		return
+	}
+
+	t.mu.Lock()
+	// 并发同会话更新时以最新槽位作为 prev，确保归因与 CacheSeen 继承单调准确。
+	latestPrev := t.last[rec.SessionID]
+	if latestPrev != nil && sameModelEndpoint(latestPrev, cur) && latestPrev.CacheSeen {
+		cur.CacheSeen = true
+	}
+	t.last[rec.SessionID] = cur
+	t.mu.Unlock()
+
+	applyCacheMissFromSnapshots(rec, latestPrev, cur, promptTotal, curHasCache, pricing)
 }
 
 func estimateAuxParts(reply llm.Message, promptTotal, outputTotal int) session.SpendParts {
 	var parts session.SpendParts
 	if promptTotal > 0 {
-		vals := []float64{0, 0, 0, 0, float64(promptTotal), 0, 0, 0}
-		setPromptSpendParts(&parts, vals)
+		var vals [8]float64
+		vals[4] = float64(promptTotal)
+		setPromptSpendPartsArray(&parts, &vals)
 	}
 	applyOutputParts(&parts, reply, outputTotal)
 	return parts
 }
 
-func setPromptSpendParts(parts *session.SpendParts, vals []float64) {
-	parts.System = fptr(vals[0])
-	parts.Instructions = fptr(vals[1])
-	parts.Skills = fptr(vals[2])
-	parts.ToolDefs = fptr(vals[3])
-	parts.User = fptr(vals[4])
-	parts.Injected = fptr(vals[5])
-	parts.Assistant = fptr(vals[6])
-	parts.ToolResults = fptr(vals[7])
+func setPromptSpendPartsArray(parts *session.SpendParts, vals *[8]float64) {
+	parts.System = &vals[0]
+	parts.Instructions = &vals[1]
+	parts.Skills = &vals[2]
+	parts.ToolDefs = &vals[3]
+	parts.User = &vals[4]
+	parts.Injected = &vals[5]
+	parts.Assistant = &vals[6]
+	parts.ToolResults = &vals[7]
 }
 
 func applyOutputParts(parts *session.SpendParts, reply llm.Message, outputTotal int) {
@@ -175,8 +208,11 @@ func applyOutputParts(parts *session.SpendParts, reply llm.Message, outputTotal 
 			replyTok += EstimateContentTokens(b)
 		}
 	}
-	s := scaleFloatParts([]int{thinkTok, replyTok}, float64(outputTotal), 1)
-	parts.OutputThinking, parts.OutputReply = fptr(s[0]), fptr(s[1])
+	raw := [2]int{thinkTok, replyTok}
+	var scaled [2]float64
+	scaleFloatPartsInto(scaled[:], raw[:], float64(outputTotal), 1)
+	parts.OutputThinking = &scaled[0]
+	parts.OutputReply = &scaled[1]
 }
 
 func classifySectionPart(id string) int {
@@ -236,10 +272,9 @@ func isInjectedTextBlock(text string) bool {
 	return false
 }
 
-func scaleFloatParts(raw []int, target float64, fallbackIdx int) []float64 {
-	out := make([]float64, len(raw))
+func scaleFloatPartsInto(out []float64, raw []int, target float64, fallbackIdx int) {
 	if target <= 0 {
-		return out
+		return
 	}
 	sum := 0
 	for _, v := range raw {
@@ -251,7 +286,7 @@ func scaleFloatParts(raw []int, target float64, fallbackIdx int) []float64 {
 		if fallbackIdx >= 0 && fallbackIdx < len(out) {
 			out[fallbackIdx] = target
 		}
-		return out
+		return
 	}
 	ratio := target / float64(sum)
 	for i, v := range raw {
@@ -259,32 +294,15 @@ func scaleFloatParts(raw []int, target float64, fallbackIdx int) []float64 {
 			out[i] = float64(v) * ratio
 		}
 	}
-	return out
 }
 
-func countConversationTurns(messages []llm.Message) int {
-	turns := 0
-	for _, m := range messages {
-		if m.Role == llm.RoleUser && !m.Synthetic && !m.IsToolResultOnly() {
-			turns++
-		}
-	}
-	return max(1, turns)
-}
-
-func (t *SpendPrefixTracker) applyCacheMiss(rec *session.SpendRecord, step *SpendStepContext, promptTotal int, pricing *llm.ModelPricing) {
-	if t == nil || rec.SessionID == "" || promptTotal <= 0 {
-		return
-	}
-	curHasCache := rec.CacheRead > 0 || rec.CacheWrite > 0
-	cur := buildPrefixSnapshot(rec.Provider, rec.Model, step, promptTotal, curHasCache)
-	t.mu.Lock()
-	prev := t.last[rec.SessionID]
-	if prev != nil && sameModelEndpoint(prev, cur) && prev.CacheSeen {
-		cur.CacheSeen = true
-	}
-	t.last[rec.SessionID] = cur
-	t.mu.Unlock()
+func applyCacheMissFromSnapshots(
+	rec *session.SpendRecord,
+	prev, cur *SpendPrefixSnapshot,
+	promptTotal int,
+	curHasCache bool,
+	pricing *llm.ModelPricing,
+) {
 	if prev == nil || prev.PromptTokens < CacheMissNoiseFloor {
 		return
 	}
@@ -318,26 +336,154 @@ func sameModelEndpoint(a, b *SpendPrefixSnapshot) bool {
 	return a.Provider == "" || b.Provider == "" || a.Provider == b.Provider
 }
 
-func buildPrefixSnapshot(provider, model string, step *SpendStepContext, promptTotal int, cacheSeen bool) *SpendPrefixSnapshot {
-	msgHashes := make([]string, len(step.Messages))
-	for i, m := range step.Messages {
-		msgHashes[i] = hashJSON(m)
-	}
+func buildCachedPrefixSnapshot(
+	prev *SpendPrefixSnapshot,
+	provider, model string,
+	step *SpendStepContext,
+	promptTotal int,
+	cacheSeen bool,
+	needHashes bool,
+) (*SpendPrefixSnapshot, [8]int) {
+	var raw [8]int
+
+	// 1. 系统提示词与分段 token 缓存复用。
 	sysHash := ""
-	if step.System != "" {
-		sysHash = hashString(step.System)
+	if needHashes && step.System != "" {
+		if prev != nil && prev.prevSystem == step.System && prev.SystemHash != "" {
+			sysHash = prev.SystemHash
+		} else {
+			sysHash = hashString(step.System)
+		}
 	}
+	var sectionRaw [3]int
+	var cachedSections []SectionInput
+	if prev != nil && sectionsEqual(prev.prevSections, step.Sections) && (len(step.Sections) > 0 || prev.prevSystem == step.System) {
+		sectionRaw = prev.sectionRaw
+		cachedSections = prev.prevSections
+	} else {
+		if len(step.Sections) > 0 {
+			for _, sec := range step.Sections {
+				sectionRaw[classifySectionPart(sec.ID)] += EstimateTextTokens(sec.Text)
+			}
+			cachedSections = slices.Clone(step.Sections)
+		} else if strings.TrimSpace(step.System) != "" {
+			sectionRaw[0] = EstimateTextTokens(step.System)
+		}
+	}
+	raw[0], raw[1], raw[2] = sectionRaw[0], sectionRaw[1], sectionRaw[2]
+
+	// 2. 工具定义合并一次 Marshal 同时算出哈希与 token，未变更时零分配复用。
 	toolsHash := ""
-	if len(step.Tools) > 0 {
-		toolsHash = hashJSON(step.Tools)
+	toolsTokens := 0
+	var cachedTools []llm.ToolDefinition
+	if prev != nil && toolsEqual(prev.prevTools, step.Tools) && (!needHashes || len(step.Tools) == 0 || prev.ToolsHash != "") {
+		toolsHash = prev.ToolsHash
+		toolsTokens = prev.toolsTokens
+		cachedTools = prev.prevTools
+	} else if len(step.Tools) > 0 {
+		if rawJSON, err := json.Marshal(step.Tools); err == nil {
+			toolsTokens = EstimateTextTokens(string(rawJSON))
+			if needHashes {
+				toolsHash = hashBytes12(rawJSON)
+			}
+		} else {
+			toolsTokens = len(step.Tools) * 80
+		}
+		if needHashes {
+			cachedTools = cloneToolsSnapshot(step.Tools)
+		}
 	}
-	return &SpendPrefixSnapshot{
-		Provider: strings.TrimSpace(provider), Model: strings.TrimSpace(model),
-		SystemHash: sysHash, ToolsHash: toolsHash,
-		MsgHashes: msgHashes, PromptTokens: promptTotal,
-		CompactionsCount: step.CompactionsCount, ViewsAt: step.ViewsAt, WithheldCount: step.WithheldCount,
-		CacheSeen: cacheSeen,
+	raw[3] = toolsTokens
+
+	// 3. 历史消息按前缀逐条零分配比对，仅对新增或改写消息重新编码哈希与扫描 token。
+	allMsgsMatch := prev != nil && len(step.Messages) == len(prev.prevMsgs) && (!needHashes || len(step.Messages) == len(prev.MsgHashes))
+	if allMsgsMatch {
+		for i := range step.Messages {
+			if !messagesEqual(prev.prevMsgs[i], step.Messages[i]) {
+				allMsgsMatch = false
+				break
+			}
+		}
 	}
+
+	var (
+		msgHashes  []string
+		cachedMsgs []llm.Message
+		msgBuckets [][4]int
+		msgRawSum  [4]int
+		turns      int
+	)
+	if allMsgsMatch {
+		msgHashes = prev.MsgHashes
+		cachedMsgs = prev.prevMsgs
+		msgBuckets = prev.msgBuckets
+		msgRawSum = prev.msgRawSum
+		turns = prev.turns
+	} else {
+		n := len(step.Messages)
+		if needHashes && n > 0 {
+			msgHashes = make([]string, n)
+			cachedMsgs = make([]llm.Message, n)
+			msgBuckets = make([][4]int, n)
+		}
+		rawTurns := 0
+		for i, m := range step.Messages {
+			if m.Role == llm.RoleUser && !m.Synthetic && !m.IsToolResultOnly() {
+				rawTurns++
+			}
+			var bucket [4]int
+			if prev != nil && i < len(prev.prevMsgs) && i < len(prev.msgBuckets) && messagesEqual(prev.prevMsgs[i], m) {
+				bucket = prev.msgBuckets[i]
+				if needHashes {
+					if i < len(prev.MsgHashes) && prev.MsgHashes[i] != "" {
+						msgHashes[i] = prev.MsgHashes[i]
+					} else {
+						msgHashes[i] = hashJSONStream(m)
+					}
+					cachedMsgs[i] = prev.prevMsgs[i]
+					msgBuckets[i] = bucket
+				}
+			} else {
+				var tmp [8]int
+				classifyMessageTokens(m, &tmp)
+				bucket = [4]int{tmp[4], tmp[5], tmp[6], tmp[7]}
+				if needHashes {
+					msgHashes[i] = hashJSONStream(m)
+					cachedMsgs[i] = cloneMessageSnapshot(m)
+					msgBuckets[i] = bucket
+				}
+			}
+			msgRawSum[0] += bucket[0]
+			msgRawSum[1] += bucket[1]
+			msgRawSum[2] += bucket[2]
+			msgRawSum[3] += bucket[3]
+		}
+		turns = max(1, rawTurns)
+	}
+	raw[4], raw[5], raw[6], raw[7] = msgRawSum[0], msgRawSum[1], msgRawSum[2], msgRawSum[3]
+
+	snap := &SpendPrefixSnapshot{
+		Provider:         strings.TrimSpace(provider),
+		Model:            strings.TrimSpace(model),
+		SystemHash:       sysHash,
+		ToolsHash:        toolsHash,
+		MsgHashes:        msgHashes,
+		PromptTokens:     promptTotal,
+		CompactionsCount: step.CompactionsCount,
+		ViewsAt:          step.ViewsAt,
+		WithheldCount:    step.WithheldCount,
+		CacheSeen:        cacheSeen,
+		prevSystem:       step.System,
+		prevSections:     cachedSections,
+		sectionRaw:       sectionRaw,
+		prevTools:        cachedTools,
+		toolsTokens:      toolsTokens,
+		prevMsgs:         cachedMsgs,
+		msgBuckets:       msgBuckets,
+		msgRawSum:        msgRawSum,
+		turns:            turns,
+	}
+	return snap, raw
 }
 
 func classifyCacheMissCause(prev, cur *SpendPrefixSnapshot) session.CacheMissCause {
@@ -374,15 +520,6 @@ func hasPrefixDiff(prev, cur []string) bool {
 
 func hashString(s string) string {
 	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:12])
-}
-
-func hashJSON(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
 }
 

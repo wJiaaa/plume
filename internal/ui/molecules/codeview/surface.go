@@ -4,6 +4,7 @@ package codeview
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -127,6 +128,133 @@ func codeInkOf(ct *editor.Theme, p theme.Palette) s.Color {
 	return p.Ink
 }
 
+type lazySpansSpec struct {
+	reader       ui.Reader[theme.Palette]
+	initPreview  []ui.Span
+	clipped      bool
+	expanded     *ui.Signal[bool]
+	lineHeight   float32
+	grow         bool
+	buildPreview func(cur theme.Palette) []ui.Span
+	buildFull    func(cur theme.Palette) []ui.Span
+}
+
+// renderLazySpans 仅在当前展示态按需构建词法高亮片段：折叠态永不触发全文分词，点击展开时才惰性构建全文并按主题缓存。
+func renderLazySpans(spec lazySpansSpec) {
+	initP := spec.reader.Peek()
+	attrs := []s.Attr{s.LineHeight(spec.lineHeight), s.MinWidth(0)}
+	if spec.grow {
+		attrs = append(attrs, s.Grow(1))
+	} else {
+		attrs = append(attrs, s.Width(s.Fill))
+	}
+	cachedPreview := spec.initPreview
+	previewValid := true
+	var cachedFull []ui.Span
+	fullValid := !spec.clipped
+	if !spec.clipped {
+		cachedFull = spec.initPreview
+	}
+	if !theme.IsBound() {
+		if !spec.clipped {
+			ui.Spans(cachedPreview).Style(attrs...).Selectable()
+			return
+		}
+		ui.Spans(func() []ui.Span {
+			if spec.expanded.Get() {
+				if !fullValid && spec.buildFull != nil {
+					cachedFull = spec.buildFull(initP)
+					fullValid = true
+				}
+				return cachedFull
+			}
+			return cachedPreview
+		}).Style(attrs...).Selectable()
+		return
+	}
+	cachedPal := initP
+	cachedMix := theme.QuantizedDarkMix(initP.DarkMix)
+	cachedAnimating := initP.Animating
+	ui.Spans(func() []ui.Span {
+		cur := spec.reader.Get()
+		wantFull := spec.clipped && spec.expanded.Get()
+		mix := theme.QuantizedDarkMix(cur.DarkMix)
+		themeChanged := cachedAnimating || cur != cachedPal
+		if cur.Animating {
+			// 主题过渡动画期间仅按量化 DarkMix 分桶失效，避免每帧重复分词。
+			themeChanged = mix != cachedMix
+		}
+		if themeChanged {
+			previewValid = false
+			fullValid = false
+			cachedMix = mix
+			cachedAnimating = cur.Animating
+			if !cur.Animating {
+				cachedPal = cur
+			}
+		}
+		if wantFull {
+			if !fullValid && spec.buildFull != nil {
+				cachedFull = spec.buildFull(cur)
+				fullValid = true
+			}
+			return cachedFull
+		}
+		if !previewValid && spec.buildPreview != nil {
+			cachedPreview = spec.buildPreview(cur)
+			previewValid = true
+		}
+		return cachedPreview
+	}).Style(attrs...).Selectable()
+}
+
+func appendPreviewEllipsis(spans []ui.Span, ellipsisColor s.Color) []ui.Span {
+	if !ellipsisColor.IsSet() || ellipsisColor.A == 0 {
+		ellipsisColor = s.RGBA(130, 130, 130, 0.75)
+	}
+	return append(spans, ui.Span{Text: " …", Style: s.Of(s.FontSize(12), s.TextColor(ellipsisColor))})
+}
+
+// clipTextForPreview 直接在原文本上按与 ClipSpansForPreview 一致的折行与字符预算切出预览前缀，
+// 使折叠态无需先对整段长文本做词法分词即可精确获知总行数与预览子串。
+func clipTextForPreview(src string, maxLines, maxChars int) (previewText string, totalLines int, clipped bool) {
+	if src == "" {
+		return "", 0, false
+	}
+	const softWrapCols = 88
+	totalLines = 1
+	visualLines := 1
+	col := 0
+	runeCount := 0
+	for i := 0; i < len(src); {
+		r, size := utf8.DecodeRuneInString(src[i:])
+		if r == '\n' {
+			totalLines++
+			visualLines++
+			col = 0
+			if maxLines > 0 && visualLines > maxLines {
+				totalLines += strings.Count(src[i+size:], "\n")
+				return src[:i], totalLines, true
+			}
+			runeCount++
+			i += size
+			continue
+		}
+		col++
+		if col > softWrapCols {
+			visualLines++
+			col = 1
+		}
+		runeCount++
+		if (maxLines > 0 && visualLines > maxLines) || (maxChars > 0 && runeCount > maxChars) {
+			totalLines += strings.Count(src[i+size:], "\n")
+			return src[:i], totalLines, true
+		}
+		i += size
+	}
+	return src, totalLines, false
+}
+
 func renderLiveSpans(
 	r ui.Reader[theme.Palette], full, preview []ui.Span,
 	clipped bool, expanded *ui.Signal[bool], lineHeight float32, grow bool,
@@ -152,16 +280,33 @@ func renderLiveSpans(
 		}).Style(attrs...).Selectable()
 		return
 	}
+	cachedPal := initP
+	cachedMix := theme.QuantizedDarkMix(initP.DarkMix)
+	cachedAnimating := initP.Animating
+	cachedFull := full
+	cachedPreview := preview
 	ui.Spans(func() []ui.Span {
 		cur := r.Get()
-		f, pv := full, preview
-		if cur != initP && rebuild != nil {
-			f, pv = rebuild(cur)
+		mix := theme.QuantizedDarkMix(cur.DarkMix)
+		needRebuild := false
+		if cur.Animating {
+			// 主题过渡动画期间仅按量化 DarkMix 分桶重建，避免每帧重复分词或格式化 JSON。
+			needRebuild = mix != cachedMix
+		} else {
+			needRebuild = cachedAnimating || cur != cachedPal
+		}
+		if needRebuild && rebuild != nil {
+			cachedFull, cachedPreview = rebuild(cur)
+			cachedMix = mix
+			cachedAnimating = cur.Animating
+			if !cur.Animating {
+				cachedPal = cur
+			}
 		}
 		if clipped && !expanded.Get() {
-			return pv
+			return cachedPreview
 		}
-		return f
+		return cachedFull
 	}).Style(attrs...).Selectable()
 }
 
@@ -271,11 +416,7 @@ func ClipSpansForPreview(spans []ui.Span, maxLines, maxChars int, ellipsisColor 
 	if !clipped {
 		return spans, totalLines, false
 	}
-	if !ellipsisColor.IsSet() || ellipsisColor.A == 0 {
-		ellipsisColor = s.RGBA(130, 130, 130, 0.75)
-	}
-	preview = append(preview, ui.Span{Text: " …", Style: s.Of(s.FontSize(12), s.TextColor(ellipsisColor))})
-	return preview, totalLines, true
+	return appendPreviewEllipsis(preview, ellipsisColor), totalLines, true
 }
 
 var expandChevronMotion = theme.MotionAttr(motion.Spec{

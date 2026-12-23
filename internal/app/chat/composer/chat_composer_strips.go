@@ -25,6 +25,28 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type composerChipsSnap struct {
+	attVer         int
+	quoteVer       int
+	attCount       int
+	quoteCount     int
+	quotePreviewID string
+	locale         string
+	sid            string
+}
+
+func readComposerChipsSnap(draft *pane.ComposerDraftState, loc, sid string) composerChipsSnap {
+	return composerChipsSnap{
+		attVer:         draft.AttachmentChips.Version,
+		quoteVer:       draft.QuoteChips.Version,
+		attCount:       len(draft.Attachments),
+		quoteCount:     len(draft.Quotes),
+		quotePreviewID: draft.QuotePreviewID,
+		locale:         loc,
+		sid:            sid,
+	}
+}
+
 func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m locales.Messages) []richinput.InlineChip {
 	attChips, quoteChips := a.buildInlineAttachmentChipsFor(draft, m), draft.InlineQuoteChips(icons.QuoteOpen)
 	if len(quoteChips) == 0 {

@@ -1,9 +1,11 @@
-// session_turn_anchor.go 定义发送消息后活跃回合单行最小高锚定状态、视口级触发原语与流式回复播尾交接门控状态。
+// session_turn_anchor.go 定义发送消息后活跃回合单行最小高锚定状态、视口级触发原语、流式回复播尾交接门控与主线程零锁流式拼接缓冲。
 package state
 
 import (
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -292,4 +294,179 @@ func (m *ChatMessage) notifyRevealWaiters(post func(func())) {
 		return
 	}
 	run()
+}
+
+const streamBufTrimSlackBytes = 4096
+
+type streamTextBuf struct {
+	builder  strings.Builder
+	cached   string
+	runes    int
+	nonSpace bool
+	valid    bool
+}
+
+type chatMessageStreamBuf struct {
+	text     streamTextBuf
+	thinking streamTextBuf
+}
+
+func (b *streamTextBuf) syncMetrics(s string) (runes int, nonSpace bool) {
+	if s == "" {
+		b.cached = ""
+		b.runes = 0
+		b.nonSpace = false
+		b.valid = true
+		return 0, false
+	}
+	// 当 s 未被外部改写时，b.cached 与 s 共享同一底层指针与长度，Go 字符串 == 在 O(1) 内短路命中。
+	if b.valid && b.cached == s {
+		return b.runes, b.nonSpace
+	}
+	b.cached = s
+	b.runes = utf8.RuneCountInString(s)
+	b.nonSpace = hasNonSpaceBytes(s)
+	b.valid = true
+	return b.runes, b.nonSpace
+}
+
+func (b *streamTextBuf) appendDelta(field *string, delta string) {
+	if delta == "" {
+		return
+	}
+	cur := *field
+	if !b.valid || b.cached != cur || b.builder.Len() != len(cur) {
+		runes, nonSpace := b.syncMetrics(cur)
+		b.builder.Reset()
+		if cur != "" {
+			b.builder.Grow(len(cur) + len(delta))
+			b.builder.WriteString(cur)
+		}
+		b.runes = runes
+		b.nonSpace = nonSpace
+	}
+	b.builder.WriteString(delta)
+	// 因为 strings.Builder.WriteString 仅向 [oldLen:newLen) 追加、绝不改写已返回的 [0:oldLen) 字节，
+	// 所以主线程单写者复用 Builder.String() 零拷贝安全且既有字符串切片保持不可变。
+	next := b.builder.String()
+	*field = next
+	b.cached = next
+	b.runes += utf8.RuneCountInString(delta)
+	if !b.nonSpace {
+		b.nonSpace = hasNonSpaceBytes(delta)
+	}
+	b.valid = true
+}
+
+func (b *streamTextBuf) finish(field *string) {
+	if b.builder.Cap() == 0 {
+		return
+	}
+	cur := *field
+	// 当底层扩容留白超过阈值且当前字段仍指向缓冲时，收尾一次性克隆紧缩内存，同时保留字数/非空缓存。
+	if cur != "" && b.valid && b.cached == cur && b.builder.Cap()-b.builder.Len() > streamBufTrimSlackBytes {
+		trimmed := strings.Clone(cur)
+		*field = trimmed
+		b.cached = trimmed
+	}
+	b.builder.Reset()
+}
+
+func hasNonSpaceBytes(s string) bool {
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if c != ' ' && c != '\t' && c != '\n' && c != '\v' && c != '\f' && c != '\r' {
+				return true
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if !unicode.IsSpace(r) {
+			return true
+		}
+		i += size
+	}
+	return false
+}
+
+func (m *ChatMessage) ensureStreamBuf() *chatMessageStreamBuf {
+	if m.streamBuf == nil {
+		m.streamBuf = &chatMessageStreamBuf{}
+	}
+	return m.streamBuf
+}
+
+// AppendText 以均摊 O(len(delta)) 将正文流式增量追加到 ChatMessage.Text 并同步更新字数与非空缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) AppendText(delta string) {
+	if m == nil || delta == "" {
+		return
+	}
+	m.ensureStreamBuf().text.appendDelta(&m.Text, delta)
+}
+
+// AppendThinking 以均摊 O(len(delta)) 将思考流式增量追加到 ChatMessage.Thinking 并同步更新字数与非空缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) AppendThinking(delta string) {
+	if m == nil || delta == "" {
+		return
+	}
+	m.ensureStreamBuf().thinking.appendDelta(&m.Thinking, delta)
+}
+
+// ResetStreamBuffers 清空消息的增量拼接缓冲与字数缓存，供步骤重置（OnReset）时复用同一消息对象（须在 UI 主线程调用）。
+func (m *ChatMessage) ResetStreamBuffers() {
+	if m == nil {
+		return
+	}
+	m.streamBuf = nil
+}
+
+// FinishStreamBuffers 在本步流式输出收尾时释放拼接缓冲的冗余扩容容量，并保留已缓存的字数与非空统计（须在 UI 主线程调用）。
+func (m *ChatMessage) FinishStreamBuffers() {
+	if m == nil || m.streamBuf == nil {
+		return
+	}
+	m.streamBuf.text.finish(&m.Text)
+	m.streamBuf.thinking.finish(&m.Thinking)
+}
+
+// TextMetrics 返回正文的 Unicode 字符数与是否含非空白字符；未发生外部改写时以 O(1) 命中缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) TextMetrics() (runes int, nonSpace bool) {
+	if m == nil || m.Text == "" {
+		return 0, false
+	}
+	return m.ensureStreamBuf().text.syncMetrics(m.Text)
+}
+
+// ThinkingMetrics 返回思考过程的 Unicode 字符数与是否含非空白字符；未发生外部改写时以 O(1) 命中缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) ThinkingMetrics() (runes int, nonSpace bool) {
+	if m == nil || m.Thinking == "" {
+		return 0, false
+	}
+	return m.ensureStreamBuf().thinking.syncMetrics(m.Thinking)
+}
+
+// TextRunes 返回正文 m.Text 的 Unicode 字符数；未发生外部改写时以 O(1) 命中缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) TextRunes() int {
+	n, _ := m.TextMetrics()
+	return n
+}
+
+// ThinkingRunes 返回思考内容 m.Thinking 的 Unicode 字符数；未发生外部改写时以 O(1) 命中缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) ThinkingRunes() int {
+	n, _ := m.ThinkingMetrics()
+	return n
+}
+
+// HasNonSpaceText 报告正文 m.Text 是否包含至少一个非空白字符；未发生外部改写时以 O(1) 命中缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) HasNonSpaceText() bool {
+	_, nonSpace := m.TextMetrics()
+	return nonSpace
+}
+
+// HasNonSpaceThinking 报告思考内容 m.Thinking 是否包含至少一个非空白字符；未发生外部改写时以 O(1) 命中缓存（须在 UI 主线程调用）。
+func (m *ChatMessage) HasNonSpaceThinking() bool {
+	_, nonSpace := m.ThinkingMetrics()
+	return nonSpace
 }

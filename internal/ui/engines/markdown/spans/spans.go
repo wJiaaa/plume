@@ -99,19 +99,20 @@ type Style struct {
 
 // Builder converts a parsed Markdown block's inline nodes into laid-out Para pieces.
 type Builder struct {
-	Doc          *parser.Document
-	Theme        *syntax.Theme
-	Block        int
-	in           []parser.Inline
-	p            *Para
-	cur          *Piece
-	Fade         func(src int) float32                                                     // the opacity of text at a source offset, while revealing
-	StreamEffect func(src int, base style.Color, fontSize float32) syntax.StreamSpanEffect // 流式 5 选 1 逐字节样式计算器
-	style        Style
-	inCode       bool
-	codeOverhang float32
-	codeBox      uint32
-	codeBoxSeq   uint32
+	Doc           *parser.Document
+	Theme         *syntax.Theme
+	Block         int
+	in            []parser.Inline
+	p             *Para
+	cur           *Piece
+	Fade          func(src int) float32                                                     // the opacity of text at a source offset, while revealing
+	StreamEffect  func(src int, base style.Color, fontSize float32) syntax.StreamSpanEffect // 流式 5 选 1 逐字节样式计算器
+	SettledBefore int                                                                       // 已保证完全落定的源字节上界，前置区间 O(1) 跳过逐字查询
+	style         Style
+	inCode        bool
+	codeOverhang  float32
+	codeBox       uint32
+	codeBoxSeq    uint32
 	// html is the stack of inline HTML tags open, as <b>.
 	html []string
 	// Notes numbers footnotes by their definitions' order.
@@ -252,14 +253,28 @@ func (sb *Builder) add(text string, src, end int, exact bool, s Style, link int)
 		return
 	}
 	if sb.StreamEffect != nil && exact {
+		// 整段或前缀已位于流式落定水位之前时直接 O(1) 输出，免去每字符二分查找。
+		if sb.SettledBefore > 0 && src < sb.SettledBefore {
+			n := min(len(text), sb.SettledBefore-src)
+			for n < len(text) && !utf8.RuneStart(text[n]) {
+				n++
+			}
+			sb.addSpanWithEffect(text[:n], src, src+n, exact, s, link, syntax.StreamSpanEffect{Settled: true, Alpha: 1})
+			text, src = text[n:], src+n
+			if len(text) == 0 {
+				return
+			}
+		}
 		baseCol := sb.resolveSpanBaseColor(s)
 		fontSize := sb.resolveSpanFontSize(s)
 		for len(text) > 0 {
 			fx := sb.StreamEffect(src, baseCol, fontSize)
+			_, firstW := utf8.DecodeRuneInString(text)
+			firstW = max(firstW, 1)
 			n := len(text)
 			if fx.Settled {
-				// 连续已落定前缀直接合并为单个 Span，避免为历史文本生成冗余切片。
-				for k := 1; k < len(text); {
+				// 连续已落定前缀直接合并为单个 Span，从首字符完整宽度后起步避免切进多字节 UTF-8 续字节。
+				for k := firstW; k < len(text); {
 					if !sb.StreamEffect(src+k, baseCol, fontSize).Settled {
 						n = k
 						break
@@ -269,8 +284,7 @@ func (sb *Builder) add(text string, src, end int, exact bool, s Style, link int)
 				}
 			} else {
 				// 仍在流式窗口内的字符合并相同效果区间（Blur in/Rise 同单元共 Span；Soft edge 逐字着色）。
-				_, firstW := utf8.DecodeRuneInString(text)
-				n = max(firstW, 1)
+				n = firstW
 				for k := n; k < len(text); {
 					nextFx := sb.StreamEffect(src+k, baseCol, fontSize)
 					if nextFx != fx {
@@ -291,21 +305,39 @@ func (sb *Builder) add(text string, src, end int, exact bool, s Style, link int)
 		return
 	}
 	if sb.StreamEffect != nil {
+		if sb.SettledBefore > 0 && src < sb.SettledBefore {
+			sb.addSpanWithEffect(text, src, end, exact, s, link, syntax.StreamSpanEffect{Settled: true, Alpha: 1})
+			return
+		}
 		fx := sb.StreamEffect(src, sb.resolveSpanBaseColor(s), sb.resolveSpanFontSize(s))
 		sb.addSpanWithEffect(text, src, end, exact, s, link, fx)
 		return
 	}
 	if sb.Fade != nil && exact {
+		if sb.SettledBefore > 0 && src < sb.SettledBefore {
+			n := min(len(text), sb.SettledBefore-src)
+			for n < len(text) && !utf8.RuneStart(text[n]) {
+				n++
+			}
+			sb.addSpan(text[:n], src, src+n, exact, s, link, 1)
+			text, src = text[n:], src+n
+			if len(text) == 0 {
+				return
+			}
+		}
 		// Text revealed at different times fades in on its own: cut it
 		// where its opacity changes.
 		for len(text) > 0 {
 			a := sb.Fade(src)
+			_, firstW := utf8.DecodeRuneInString(text)
 			n := len(text)
-			for k := 1; k < len(text); k++ {
+			for k := max(firstW, 1); k < len(text); {
 				if sb.Fade(src+k) != a {
 					n = k
 					break
 				}
+				_, w := utf8.DecodeRuneInString(text[k:])
+				k += max(w, 1)
 			}
 			for n < len(text) && !utf8.RuneStart(text[n]) {
 				n++
@@ -316,7 +348,7 @@ func (sb *Builder) add(text string, src, end int, exact bool, s Style, link int)
 		return
 	}
 	a := float32(1)
-	if sb.Fade != nil {
+	if sb.Fade != nil && (sb.SettledBefore == 0 || src >= sb.SettledBefore) {
 		a = sb.Fade(src)
 	}
 	sb.addSpan(text, src, end, exact, s, link, a)

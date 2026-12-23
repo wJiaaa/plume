@@ -56,3 +56,27 @@ func TestDrawRoseWaitHeadlessRender(t *testing.T) {
 		t.Fatalf("存在静态 Effect: %v", tt.StaticEffects())
 	}
 }
+
+func TestRoseSoftwareRasterScratchReuseAndReducedMode(t *testing.T) {
+	scratch := &RoseScratch{}
+	reducedSig := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(24), s.Height(24), s.Background(s.RGB(255, 255, 255))).Draw(func(p *ui.Painter, r ui.Rect) {
+			PaintRoseFrame(p, r, 0.8, s.RGB(20, 20, 20), reducedSig.Peek(), scratch)
+		})
+	}, 40, 40)
+	defer tt.Close()
+
+	tt.Frame()
+	firstRGBA := scratch.raster.rgba
+	firstBmp := scratch.raster.bmp
+	if firstRGBA == nil || firstBmp == nil {
+		t.Fatal("软件后端应通过原生光栅化器分配可复用 RGBA 与 Bitmap 缓冲")
+	}
+
+	reducedSig.Set(true)
+	tt.Frame()
+	if scratch.raster.rgba != firstRGBA || scratch.raster.bmp != firstBmp {
+		t.Fatal("同尺寸连续帧应复用 RGBA 与 Bitmap 缓冲而非反复分配")
+	}
+}

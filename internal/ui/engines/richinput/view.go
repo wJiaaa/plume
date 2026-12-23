@@ -388,8 +388,39 @@ func (v *richInputViewCtx) renderChildren(editorOpts richtext.EditorOptions) {
 
 func (v *richInputViewCtx) bindWatchers() {
 	// 响应式监听主题、外部字符串、文档版本、芯片清单与容器尺寸变化。
+	// 明暗过渡动画期间按 4 阶 QuantizedDarkMix 量化触发 Spans 重绘，避免 16 帧逐帧重算全部段落词元，
+	// 动画结束或非动画切肤时仍以精确色板刷新一次。
+	type themeSpanKey struct {
+		darkMix   float32
+		animating bool
+		accent    s.Color
+		ink       s.Color
+		cardHover s.Color
+	}
+	spanKeyOf := func(p theme.Palette) themeSpanKey {
+		if p.Animating {
+			return themeSpanKey{
+				darkMix:   theme.QuantizedDarkMix(p.DarkMix),
+				animating: true,
+				accent:    p.Accent,
+			}
+		}
+		return themeSpanKey{
+			darkMix:   p.DarkMix,
+			animating: false,
+			accent:    p.Accent,
+			ink:       p.Ink,
+			cardHover: p.CardHover,
+		}
+	}
+	lastThemeKey := spanKeyOf(v.initPal)
 	theme.WatchOn(v.pal, func(next, _ theme.Palette) {
 		v.st.renderPalette = next
+		key := spanKeyOf(next)
+		if key == lastThemeKey {
+			return
+		}
+		lastThemeKey = key
 		v.themeRev.Set(v.themeRev.Peek() + 1)
 	})
 	if v.value != nil {

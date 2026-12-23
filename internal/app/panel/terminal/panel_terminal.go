@@ -214,7 +214,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 				return
 			}
 			update(func() {
-				if st.Gen != gen {
+				if st.Gen != gen || st.Title == title {
 					return
 				}
 				st.Title = title
@@ -317,11 +317,12 @@ type termPaneMode struct {
 }
 
 type termAppearKey struct {
-	settings uint64
-	themeRev uint64
-	darkMix  float32
-	shell    s.Color
-	ink      s.Color
+	settings  uint64
+	themeRev  uint64
+	darkMix   float32
+	animating bool
+	shell     s.Color
+	ink       s.Color
 }
 
 func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32) {
@@ -344,13 +345,18 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 		if theme.IsBound() {
 			cur = pal.Get()
 		}
-		return termAppearKey{
-			settings: sr,
-			themeRev: tr,
-			darkMix:  kit.QuantizedDarkMix(cur.DarkMix),
-			shell:    cur.Shell,
-			ink:      cur.Ink,
+		key := termAppearKey{
+			settings:  sr,
+			themeRev:  tr,
+			darkMix:   kit.QuantizedDarkMix(cur.DarkMix),
+			animating: cur.Animating,
 		}
+		// 主题过渡动画期间仅按量化 DarkMix 步进比较，避免每帧触发终端 SetTheme 重绘；动画结束后恢复精确比对。
+		if !cur.Animating {
+			key.shell = cur.Shell
+			key.ink = cur.Ink
+		}
+		return key
 	}, func(_, _ termAppearKey) {
 		if appearFirst {
 			appearFirst = false

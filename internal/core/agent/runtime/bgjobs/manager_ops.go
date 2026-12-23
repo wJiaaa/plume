@@ -9,6 +9,10 @@ import (
 )
 
 func (m *Manager) onOutputChunk(entry *jobEntry, chunk []byte) {
+	if len(chunk) == 0 {
+		return
+	}
+	var chunkStr string
 	entry.mu.Lock()
 	if entry.logFile != nil {
 		_, _ = entry.logFile.Write(chunk)
@@ -16,15 +20,22 @@ func (m *Manager) onOutputChunk(entry *jobEntry, chunk []byte) {
 	_, _ = entry.allBuf.Write(chunk)
 	_, _ = entry.unreadBuf.Write(chunk)
 	becameStanding := false
-	if entry.serving.Feed(string(chunk)) && !entry.standing {
-		entry.standing = true
-		becameStanding = true
+	// 因为 monitor 天然常驻且已识别 standing 的任务无需重复跑 5 条正则，所以直接短路跳过。
+	if entry.kind != KindMonitor && !entry.standing {
+		chunkStr = string(chunk)
+		if entry.serving.Feed(chunkStr) {
+			entry.standing = true
+			becameStanding = true
+		}
 	}
 	mon := entry.monitor
 	entry.mu.Unlock()
 
 	if mon != nil {
-		mon.Feed(string(chunk))
+		if chunkStr == "" {
+			chunkStr = string(chunk)
+		}
+		mon.Feed(chunkStr)
 	}
 	select {
 	case entry.wakeCh <- struct{}{}:

@@ -12,22 +12,11 @@ const (
 // 仅当该行位于顶层正文（不在未闭合围栏代码块内）、以 :followup[ 开头且以 ] 结尾、内容非空且不含换行控制符时生效；
 // 返回剥离该行后的可见正文 stripped、建议文本 suggestion 以及是否命中 ok。
 func ExtractFollowup(text string) (stripped string, suggestion string, ok bool) {
-	if !strings.Contains(text, followupPrefix) {
+	start, end, found := lastNonEmptyLine(text)
+	if !found {
 		return text, "", false
 	}
-	rawLines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	lastIdx := len(rawLines) - 1
-	for lastIdx >= 0 && strings.TrimSpace(rawLines[lastIdx]) == "" {
-		lastIdx--
-	}
-	if lastIdx < 0 {
-		return text, "", false
-	}
-	// 检查末行前是否处于未闭合围栏代码块内，避免误吞代码示例中的 :followup[...]。
-	if lineInsideFence(rawLines[:lastIdx]) {
-		return text, "", false
-	}
-	lastLine := strings.TrimSpace(rawLines[lastIdx])
+	lastLine := strings.TrimSpace(text[start:end])
 	if !strings.HasPrefix(lastLine, followupPrefix) || !strings.HasSuffix(lastLine, "]") {
 		return text, "", false
 	}
@@ -39,11 +28,11 @@ func ExtractFollowup(text string) (stripped string, suggestion string, ok bool) 
 	if strings.ContainsAny(inner, "\r\n\x00") {
 		return text, "", false
 	}
-	kept := rawLines[:lastIdx]
-	for len(kept) > 0 && strings.TrimSpace(kept[len(kept)-1]) == "" {
-		kept = kept[:len(kept)-1]
+	// 检查末行前是否处于未闭合围栏代码块内，避免误吞代码示例中的 :followup[...]。
+	if prefixInsideFence(text[:start]) {
+		return text, "", false
 	}
-	return strings.Join(kept, "\n"), inner, true
+	return stripPrecedingBlankLines(text, start), inner, true
 }
 
 // StripFollowup 仅返回剥离末尾 :followup[…] 后的正文（供渲染与复制共用）。
@@ -57,33 +46,74 @@ func StripFollowup(text string) string {
 
 // StripStreamingFollowup 在流式输出期间提前隐藏末尾正在写入中的 :followup[ 行，防止最后一行闪现原始语法。
 func StripStreamingFollowup(text string) string {
-	if clean, _, ok := ExtractFollowup(text); ok {
-		return clean
-	}
-	rawLines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
-	lastIdx := len(rawLines) - 1
-	for lastIdx >= 0 && strings.TrimSpace(rawLines[lastIdx]) == "" {
-		lastIdx--
-	}
-	if lastIdx < 0 || lineInsideFence(rawLines[:lastIdx]) {
+	start, end, found := lastNonEmptyLine(text)
+	if !found {
 		return text
 	}
-	last := strings.TrimSpace(rawLines[lastIdx])
-	if strings.HasPrefix(last, ":followup[") || strings.HasPrefix(":followup[", last) && len(last) >= 3 {
-		kept := rawLines[:lastIdx]
-		for len(kept) > 0 && strings.TrimSpace(kept[len(kept)-1]) == "" {
-			kept = kept[:len(kept)-1]
-		}
-		return strings.Join(kept, "\n")
+	trimmed := strings.TrimSpace(text[start:end])
+	// 常规流式末行不以 ':' 开头，直接 O(1) 零分配短路返回，避免 60fps 全文切行扫描。
+	if trimmed == "" || trimmed[0] != ':' {
+		return text
 	}
-	return text
+	isFull := strings.HasPrefix(trimmed, followupPrefix)
+	isPartial := !isFull && len(trimmed) >= 3 && strings.HasPrefix(followupPrefix, trimmed)
+	if !isFull && !isPartial {
+		return text
+	}
+	if prefixInsideFence(text[:start]) {
+		return text
+	}
+	return stripPrecedingBlankLines(text, start)
 }
 
-func lineInsideFence(lines []string) bool {
+func lastNonEmptyLine(text string) (start, end int, ok bool) {
+	pos := len(text)
+	for pos > 0 {
+		nl := strings.LastIndexByte(text[:pos], '\n')
+		lineStart := nl + 1
+		if strings.TrimSpace(text[lineStart:pos]) != "" {
+			return lineStart, pos, true
+		}
+		if nl < 0 {
+			break
+		}
+		pos = nl
+	}
+	return 0, 0, false
+}
+
+func stripPrecedingBlankLines(text string, lineStart int) string {
+	if lineStart <= 0 {
+		return ""
+	}
+	_, cutEnd, found := lastNonEmptyLine(text[:lineStart-1])
+	if !found {
+		return ""
+	}
+	if cutEnd > 0 && text[cutEnd-1] == '\r' {
+		cutEnd--
+	}
+	kept := text[:cutEnd]
+	if strings.Contains(kept, "\r\n") {
+		return strings.ReplaceAll(kept, "\r\n", "\n")
+	}
+	return kept
+}
+
+func prefixInsideFence(prefix string) bool {
 	inFence := false
 	fenceChar := byte(0)
 	fenceLen := 0
-	for _, line := range lines {
+	for pos := 0; pos < len(prefix); {
+		nl := strings.IndexByte(prefix[pos:], '\n')
+		var line string
+		if nl < 0 {
+			line = prefix[pos:]
+			pos = len(prefix)
+		} else {
+			line = prefix[pos : pos+nl]
+			pos += nl + 1
+		}
 		t := strings.TrimSpace(line)
 		if !inFence {
 			if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {

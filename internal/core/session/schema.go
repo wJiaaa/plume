@@ -117,7 +117,13 @@ var sessionBaselineDDL = []string{
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_native_ui_states_session ON native_ui_states(session_id, updated_at DESC)`,
 	`CREATE INDEX IF NOT EXISTS idx_media_refs_scope_time ON media_refs(scope, created_at DESC, object_id ASC)`,
+	// 以下新增辅助索引固定追加在末尾，保持 0..15 历史迁移位置索引不变；
+	// idx_sessions_updated 升序建于 updated_at（隐含 rowid ASC），逆扫即可零临时排序满足 ORDER BY updated_at DESC, rowid DESC。
+	`CREATE INDEX IF NOT EXISTS idx_queue_session_seq ON queue(session_id, seq)`,
+	`CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at)`,
 }
+
+var sessionSecondaryIndexDDL = sessionBaselineDDL[16:]
 
 func sessionSchemaSpec() sqlitedb.SchemaSpec {
 	return sqlitedb.SchemaSpec{
@@ -145,6 +151,7 @@ func openStore(ctx context.Context, path string, runRecovery bool) (*Store, erro
 		Path:                        path,
 		Schema:                      sessionSchemaSpec(),
 		WALCheckpointThresholdBytes: WALCheckpointThresholdBytes,
+		WALCheckInterval:            16,
 		JournalSizeLimitBytes:       WALCheckpointThresholdBytes,
 		AutoVacuumIncremental:       true,
 	})
@@ -153,6 +160,13 @@ func openStore(ctx context.Context, path string, runRecovery bool) (*Store, erro
 			return nil, fmt.Errorf("%s: %w", locales.SessionSchemaTooNew(0, CurrentSchemaVersion), err)
 		}
 		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
+	}
+	// 对存量 v7 或由历史版本升上来的库幂等补齐辅助索引，不改动历史迁移链与 CurrentSchemaVersion。
+	if err := eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		return execMigrationDDL(ctx, rw, sessionSecondaryIndexDDL)
+	}); err != nil {
+		_ = eng.Close()
+		return nil, locales.Wrap(locales.SessionErrInitDB(path, err.Error()), err)
 	}
 	store := &Store{
 		eng:    eng,

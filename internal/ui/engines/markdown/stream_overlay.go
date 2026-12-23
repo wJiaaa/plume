@@ -3,6 +3,7 @@ package markdown
 
 import (
 	"math"
+	"slices"
 	"time"
 	"unicode"
 
@@ -17,6 +18,7 @@ import (
 const (
 	pixelParticleDuration = 240 * time.Millisecond
 	pixelAlphaThreshold   = float32(105.0 / 255.0)
+	maxOverlayGlyphCache  = 256
 )
 
 // pixelTrailShader 对画布上光栅化的真实字形按设备像素块做 2×2 降采样并硬阈值为纯实心硬边像素格，零灰边虚影。
@@ -49,26 +51,38 @@ func Fragment(dst vec4, pos vec2) vec4 {
 
 var pixelTrailInkUniform = pixelTrailShader.Uniform("InkColor")
 
-type streamOverlayState struct {
-	active    bool
-	cfg       syntax.StreamTextConfig
-	darkMix   float32
-	ink       style.Color
-	front     float64
-	fontFam   string
-	fontSize  float32
-	weight    int
-	docSrc    string
-	spans     []ui.Span
-	paraStyle style.Attr
-	align     style.Alignment
-	noWrap    bool
+type overlayLayoutKey struct {
+	spansRev uint64
+	shapeW   float32
+	align    style.Alignment
+}
 
-	canvas      *ui.Canvas
-	canvasW     int
-	canvasH     int
-	shaderVals  *shader.Values
-	decodeCache map[decodeGlyphKey][]ui.Glyph
+type streamOverlayState struct {
+	active       bool
+	cfg          syntax.StreamTextConfig
+	darkMix      float32
+	ink          style.Color
+	front        float64
+	fontFam      string
+	fontSize     float32
+	weight       int
+	docSrc       string
+	spans        []ui.Span
+	scratchSpans []ui.Span
+	spansRev     uint64
+	paraStyle    style.Attr
+	align        style.Alignment
+	noWrap       bool
+
+	cachedLay       *ui.TextLayout
+	cachedLayKey    overlayLayoutKey
+	canvas          *ui.Canvas
+	canvasW         int
+	canvasH         int
+	shaderVals      *shader.Values
+	glyphCacheFam   string
+	decodeCache     map[decodeGlyphKey][]ui.Glyph
+	pixelGlyphCache map[decodeGlyphKey][]ui.Glyph
 }
 
 type decodeGlyphKey struct {
@@ -173,6 +187,7 @@ func (st *viewState) syncParagraphStreamOverlay(r *blockRow, hasOverlay bool, cf
 	if !hasOverlay {
 		if r.overlay != nil && r.overlay.active {
 			r.overlay.active = false
+			r.overlay.cachedLay = nil
 			if r.textEl.Valid() {
 				r.textEl.Repaint()
 			}
@@ -187,13 +202,45 @@ func (st *viewState) syncParagraphStreamOverlay(r *blockRow, hasOverlay bool, cf
 	ov.cfg = cfg
 	ov.darkMix = darkMix
 	ov.front = st.reveal.FrontRunes()
-	ov.fontFam = st.th.Font
 	ov.docSrc = st.doc.Source()
-	ov.spans = flattenParaSpans(&r.para, ov.spans[:0])
-	ov.paraStyle, ov.align, ov.noWrap, ov.ink, ov.fontSize, ov.weight = st.buildStaticOverlayTypography(r)
+	paraStyle, align, noWrap, ink, fontSize, weight := st.buildStaticOverlayTypography(r)
+	ov.ink = ink
+	ov.scratchSpans = flattenParaSpans(&r.para, ov.scratchSpans[:0])
+	layoutChanged := ov.spansRev == 0 ||
+		!slices.EqualFunc(ov.scratchSpans, ov.spans, sameSpan) ||
+		ov.paraStyle != paraStyle || ov.align != align || ov.noWrap != noWrap ||
+		ov.fontFam != st.th.Font || ov.fontSize != fontSize || ov.weight != weight
+	if layoutChanged {
+		ov.spans, ov.scratchSpans = ov.scratchSpans, ov.spans
+		ov.paraStyle, ov.align, ov.noWrap = paraStyle, align, noWrap
+		ov.fontFam, ov.fontSize, ov.weight = st.th.Font, fontSize, weight
+		ov.spansRev++
+		ov.cachedLay = nil
+	}
+	if ov.glyphCacheFam != ov.fontFam {
+		ov.glyphCacheFam = ov.fontFam
+		clear(ov.decodeCache)
+		clear(ov.pixelGlyphCache)
+	}
 	if r.textEl.Valid() {
 		r.textEl.Repaint()
 	}
+}
+
+func (ov *streamOverlayState) cachedGlyphs(cache *map[decodeGlyphKey][]ui.Glyph, ch rune, size float32) []ui.Glyph {
+	if *cache == nil {
+		*cache = make(map[decodeGlyphKey][]ui.Glyph, 64)
+	}
+	key := decodeGlyphKey{ch: ch, sizeQ: int(math.Round(float64(size * 4))), weight: ov.weight}
+	if glyphs, ok := (*cache)[key]; ok {
+		return glyphs
+	}
+	if len(*cache) >= maxOverlayGlyphCache {
+		clear(*cache)
+	}
+	glyphs := ui.Shape(string(ch), ui.Font{Family: ov.fontFam, Size: size, Weight: ov.weight})
+	(*cache)[key] = glyphs
+	return glyphs
 }
 
 func flattenParaSpans(p *para, dst []ui.Span) []ui.Span {
@@ -215,7 +262,7 @@ func paintPixelGlyphBatch(ov *streamOverlayState, painter *ui.Painter, rect ui.R
 	}
 	ov.canvas.Draw(painter, func(cp *ui.Painter) {
 		for _, pg := range pixGlyphs {
-			gs := ui.Shape(string(pg.ch), ui.Font{Family: ov.fontFam, Size: pg.size * scale, Weight: ov.weight})
+			gs := ov.cachedGlyphs(&ov.pixelGlyphCache, pg.ch, pg.size*scale)
 			cp.Glyphs(gs, (pg.x-minX)*scale, (pg.y-minY)*scale, style.RGB(255, 255, 255))
 		}
 	})
@@ -283,7 +330,13 @@ func (st *viewState) attachParagraphStreamOverlay(r *blockRow, el ui.Element) {
 		if ov.noWrap {
 			shapeW = 0
 		}
-		lay := ui.ShapeRichTextWith(ov.spans, ov.paraStyle, ui.TextShape{Width: shapeW, Align: ov.align})
+		wantKey := overlayLayoutKey{spansRev: ov.spansRev, shapeW: shapeW, align: ov.align}
+		lay := ov.cachedLay
+		if lay == nil || ov.cachedLayKey != wantKey {
+			lay = ui.ShapeRichTextWith(ov.spans, ov.paraStyle, ui.TextShape{Width: shapeW, Align: ov.align})
+			ov.cachedLay = lay
+			ov.cachedLayKey = wantKey
+		}
 		if lay == nil || len(lay.Lines) == 0 {
 			return
 		}
@@ -293,9 +346,6 @@ func (st *viewState) attachParagraphStreamOverlay(r *blockRow, el ui.Element) {
 			flickerMs := max(int64(20), int64(ov.cfg.Decode.Flicker))
 			tick := int(now.UnixMilli() / flickerMs)
 			tail := float64(ov.cfg.Decode.Tail)
-			if ov.decodeCache == nil {
-				ov.decodeCache = make(map[decodeGlyphKey][]ui.Glyph, 64)
-			}
 			for li := range lay.Lines {
 				line := &lay.Lines[li]
 				for _, g := range line.Glyphs {
@@ -317,12 +367,7 @@ func (st *viewState) attachParagraphStreamOverlay(r *blockRow, el ui.Element) {
 					if gSize <= 0 {
 						gSize = ov.fontSize
 					}
-					key := decodeGlyphKey{ch: standIn, sizeQ: int(math.Round(float64(gSize * 4))), weight: ov.weight}
-					glyphs, ok := ov.decodeCache[key]
-					if !ok {
-						glyphs = ui.Shape(string(standIn), ui.Font{Family: ov.fontFam, Size: gSize, Weight: ov.weight})
-						ov.decodeCache[key] = glyphs
-					}
+					glyphs := ov.cachedGlyphs(&ov.decodeCache, standIn, gSize)
 					if len(glyphs) == 0 {
 						continue
 					}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unsafe"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -396,9 +397,14 @@ func (s *Store) fireTruncated(sessionID string, removedCallIDs []string) {
 
 // List 经独立只读 WAL 句柄无锁返回全部会话（按最近更新在前，含已归档），并在锁外解码 JSON。
 func (s *Store) List(ctx context.Context) ([]Summary, error) {
+	// Store 全写路径均同步维护 summary.messageCount；仅当旧库摘要缺失该字段或空会话省略字段时回退实时 COUNT(*)，
+	// 避免历史消息量大时对每个会话重复扫描 records 索引。
 	rows, err := s.eng.QueryRowsRO(
 		ctx,
-		`SELECT s.id, s.updated_at, s.summary, (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		`SELECT s.id, s.updated_at, s.summary,
+		        CASE WHEN INSTR(s.summary, '"messageCount":') > 0 THEN -1
+		             ELSE (SELECT COUNT(*) FROM records r WHERE r.session_id = s.id)
+		        END
 		 FROM sessions s
 		 ORDER BY s.updated_at DESC, s.rowid DESC`,
 	)
@@ -438,14 +444,17 @@ func scanSummaryRows(values [][]any) []Summary {
 		updatedAt := row.Int64(1)
 		rawSummary := row.String(2)
 		var summary Summary
-		if err := json.Unmarshal([]byte(rawSummary), &summary); err != nil {
+		rawBytes := unsafe.Slice(unsafe.StringData(rawSummary), len(rawSummary))
+		if err := json.Unmarshal(rawBytes, &summary); err != nil {
 			// 单条损坏摘要降级为只读占位，不拖垮整个会话列表加载。
 			summary = Summary{ID: id, Title: locales.SessionRecordCorrupted(), UpdatedAt: updatedAt, CreatedAt: updatedAt}
 		}
 		if summary.ID == "" {
 			summary.ID = id
 		}
-		summary.MessageCount = row.Int(3)
+		if cnt := row.Int(3); cnt >= 0 {
+			summary.MessageCount = cnt
+		}
 		summaries = append(summaries, summary)
 	}
 	return summaries

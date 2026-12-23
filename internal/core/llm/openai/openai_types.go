@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+var sseDoneMarker = []byte("[DONE]")
+
 type chatToolAccum struct {
 	slotIdx   int
 	id        string
@@ -21,6 +23,8 @@ type respToolAccum struct {
 	name    string
 	args    strings.Builder
 	emitted bool
+	built   bool
+	cached  llm.Content
 }
 
 func (t *respToolAccum) resolvedID() string {
@@ -31,9 +35,12 @@ func (t *respToolAccum) resolvedID() string {
 }
 
 func (t *respToolAccum) toContent() llm.Content {
+	if t.built {
+		return t.cached
+	}
 	raw := t.args.String()
 	normalized, malformed := llm.ParseToolArguments(raw)
-	return llm.Content{
+	t.cached = llm.Content{
 		Type:           "tool_use",
 		ID:             t.resolvedID(),
 		Name:           t.name,
@@ -41,6 +48,8 @@ func (t *respToolAccum) toContent() llm.Content {
 		RawInput:       strings.TrimSpace(raw),
 		InputMalformed: malformed,
 	}
+	t.built = true
+	return t.cached
 }
 
 func applyOpenAIChatUsage(dst *llm.Usage, u *openAIChatUsage) {

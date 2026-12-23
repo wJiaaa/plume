@@ -289,10 +289,27 @@ func (o *Options) readLinkIconRev() uint64 {
 	return 0
 }
 
+func (st *viewState) refreshResolverSnapshot() {
+	ui.Untrack(func() struct{} {
+		rev, scope, tracked := st.o.readResolveMeta()
+		st.curResolveRev = rev
+		st.curResolveScope = scope
+		st.curResolveTracked = tracked
+		st.curResolvers = st.o.resolvers()
+		st.curLinkIconRev = st.o.readLinkIconRev()
+		st.curImageRev = st.o.ImageRevision()
+		return struct{}{}
+	})
+}
+
 func (st *viewState) snapshotResolvers() {
-	rev, scope, _ := st.o.readResolveMeta()
-	st.lastResolveRev, st.lastResolveScope, st.lastResolvers = rev, scope, st.o.resolvers()
-	st.lastLinkIconRev, st.lastImageRev = st.o.readLinkIconRev(), st.o.ImageRevision()
+	st.lastResolveRev, st.lastResolveScope, st.lastResolvers = st.curResolveRev, st.curResolveScope, st.curResolvers
+	st.lastLinkIconRev, st.lastImageRev = st.curLinkIconRev, st.curImageRev
+}
+
+// needTextResolverWatch 报告是否需要按段落追踪解析结果（无修订号门控或启用了动态 LinkColor 时为真）。
+func (st *viewState) needTextResolverWatch() bool {
+	return st.synced != nil && (!st.curResolveTracked || st.o.LinkColor != nil)
 }
 
 // followResolvers 订阅 Resolve/CodeLink/LinkColor/LinkIconRevision 读取到的信号，变更时仅唤醒本视图增量重算。
@@ -303,6 +320,8 @@ func (st *viewState) followResolvers() {
 	}
 	st.synced = ui.NewSignal(st.pass)
 	ui.Effect(func() {
+		// 始终订阅 st.synced 保证存在有效信号依赖（避免静态 Resolver 回调触发 StaticEffects）；
+		// 在有修订号门控且无 LinkColor 时 st.update 不写 st.synced，流式期间本 Effect 保持零唤醒。
 		st.synced.Get()
 		changed := o.LinkIconRevision != nil && o.LinkIconRevision() != st.lastLinkIconRev
 		rev, scope, tracked := o.readResolveMeta()

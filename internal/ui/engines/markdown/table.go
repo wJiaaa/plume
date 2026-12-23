@@ -2,7 +2,9 @@
 package markdown
 
 import (
+	"hash/maphash"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -43,10 +45,10 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 	th := &st.th
 	b := d.Block(j)
 	ts := r.tab
-	if ts == nil {
+	freshTab := ts == nil
+	if freshTab {
 		ts = &tableState{
-			widths: ui.NewSignalFunc[[]float32](nil, slices.Equal),
-			cells:  map[*blockRow]cellWidth{},
+			cells: map[*blockRow]cellWidth{},
 		}
 		r.tab = ts
 	}
@@ -57,7 +59,7 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 	clear(widths)
 	// 文档末尾表格落定后 b.Open 仍可能为真，仅在流式写入期间保持列宽单调扩张。
 	writing := b.Open && d.Streaming()
-	if writing {
+	if writing && ts.widths != nil {
 		copy(widths, ts.widths.Peek())
 	}
 	ts.buf = widths
@@ -71,9 +73,10 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 		}
 		row := st.setLook(r, st.rowOf(r, k, 0), blockLook{alpha: a})
 		if row.number == nil {
-			row.number = ui.NewSignal(0)
+			row.number = ui.NewSignal(rows.n)
+		} else {
+			row.number.Set(rows.n)
 		}
-		row.number.Set(rows.n)
 		s := base
 		if rb.Header {
 			s.Weight = th.StrongWeight
@@ -82,12 +85,15 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 		for cell := k + 1; cell < rb.Next && cells.n < cols; cell = d.Block(cell).Next {
 			cr := st.rowOf(row, cell, 0)
 			if cr.number == nil {
-				cr.number = ui.NewSignal(0)
-				cr.plain = ui.NewSignal("")
+				cr.number = ui.NewSignal(cells.n)
+			} else {
+				cr.number.Set(cells.n)
 			}
-			cr.number.Set(cells.n)
 			wasBuilt, prevThemeRev := cr.built, cr.themeRev
 			built := st.syncPara(cr, cell, s)
+			if cr.plain == nil {
+				cr.plain = ui.NewSignal(paraPlainText(&cr.para))
+			}
 			if built && (!wasBuilt || prevThemeRev == st.themeRev) {
 				contentOrLinkChanged = true
 			}
@@ -110,12 +116,126 @@ func (st *viewState) syncTable(r *blockRow, j int, base spanStyle) {
 			contentOrLinkChanged = true
 		}
 	}
-	if !slices.Equal(widths, ts.widths.Peek()) {
+	if ts.widths == nil {
+		ts.widths = ui.NewSignalFunc(slices.Clone(widths), slices.Equal)
+	} else if !slices.Equal(widths, ts.widths.Peek()) {
 		ts.widths.Set(slices.Clone(widths))
 	}
 	if contentOrLinkChanged {
 		r.tableLinkVer++
 	}
+}
+
+func (st *viewState) tableHookSignature(r *blockRow, j int, b *parser.Block) [6]uint64 {
+	st.doc.Inlines(j)
+	tableSrc := st.doc.Source()[b.Start:b.End]
+	srcHash := maphash.String(seenSeed, tableSrc)
+	head := (uint64(b.End) << 32) | uint64(b.Revision())
+	var streamBit uint64
+	if st.reveal.Active() {
+		streamBit = 1 << 31
+	}
+	nextSlot := (uint64(b.Next) << 32) | streamBit | (r.tableLinkVer & 0x7fffffff)
+	var imgRev uint64
+	if r.tableHasImages || strings.Contains(tableSrc, "![") || strings.Contains(tableSrc, "<img") {
+		imgRev = st.curImageRev
+	}
+	return [6]uint64{
+		head,
+		nextSlot,
+		st.curResolveRev,
+		st.curLinkIconRev ^ maphash.String(seenSeed, st.curResolveScope),
+		imgRev,
+		srcHash,
+	}
+}
+
+func (st *viewState) syncHookedTable(r *blockRow, j int, b *parser.Block) {
+	if r.ver == nil {
+		if st.needTextResolverWatch() {
+			st.preSyncCustomTableCells(r, j)
+		}
+		r.ver, r.hookSeen = ui.NewSignal(0), st.tableHookSignature(r, j, b)
+		return
+	}
+	now := st.tableHookSignature(r, j, b)
+	if now != r.hookSeen {
+		// 表格因结构/流式落定触发重建时，仍需在当前 pass 登记单元格文本行，防止 followResolvers 丢失无修订号 LinkColor/CodeLink 订阅。
+		if r.hookState != hookFallback && st.needTextResolverWatch() {
+			st.preSyncCustomTableCells(r, j)
+		}
+		r.hookSeen = now
+		r.ver.Update(func(n int) int { return n + 1 })
+		return
+	}
+	if r.hookState != hookHandled {
+		return
+	}
+	if st.syncCustomTableCells(r, b) {
+		r.tableLinkVer++
+		r.hookSeen = st.tableHookSignature(r, j, b)
+		r.ver.Update(func(n int) int { return n + 1 })
+	}
+}
+
+func (st *viewState) preSyncCustomTableCells(r *blockRow, j int) {
+	d := st.doc
+	b := d.Block(j)
+	for rowIdx := j + 1; rowIdx < b.Next; rowIdx = d.Block(rowIdx).Next {
+		rb := d.Block(rowIdx)
+		s := cellSpanStyle(st, rb.Header)
+		for cell := rowIdx + 1; cell < rb.Next; cell = d.Block(cell).Next {
+			cr := st.rowOf(r, cell, 0)
+			st.syncPara(cr, cell, s)
+		}
+	}
+}
+
+func (st *viewState) syncCustomTableCells(r *blockRow, b *parser.Block) bool {
+	if len(r.customCells) == 0 {
+		return false
+	}
+	watchText := st.needTextResolverWatch()
+	endOff := max(b.End-1, b.Start)
+	beyondSettled := st.settledBefore == 0 || endOff >= st.settledBefore
+	tableFading := r.tableCellsFading ||
+		(st.fade != nil && beyondSettled && st.fade(endOff) < 1) ||
+		(st.streamEffect != nil && beyondSettled && !st.streamEffect(endOff, st.th.Text, st.th.FontSize).Settled)
+	needSync := tableFading || r.themeRev != st.themeRev
+	stillFading := false
+	linkChanged := false
+	for _, cr := range r.customCells {
+		cr.pass = st.pass
+		if cr.i < 0 || cr.i >= st.doc.Len() {
+			continue
+		}
+		cellLinkChanged := false
+		if watchText {
+			if cr.built && !st.sameResolved(cr.i, cr) {
+				cellLinkChanged = true
+				linkChanged = true
+			}
+			if !needSync && !cellLinkChanged {
+				st.texts = append(st.texts, textRow{cr, cr.i})
+			}
+		}
+		// 链接解析或颜色变更时须立即同步 cr.para，既让同帧 followResolvers 看到最新 Resolved 避免循环唤醒，
+		// 也让随后重建的 RenderCell 直接复用已同步单元格避免二次构段。
+		if needSync || cellLinkChanged {
+			st.syncPara(cr, cr.i, cellSpanStyle(st, cr.cellStyle.header))
+			if cr.para.Fading || (cr.overlay != nil && cr.overlay.active) {
+				stillFading = true
+			}
+			if cr.para.QueriedImage {
+				r.tableHasImages = true
+			}
+		}
+	}
+	if needSync {
+		r.tableCellsFading = stillFading
+		r.themeRev = st.themeRev
+	}
+	return linkChanged
 }
 
 func (st *viewState) measurePara(p *para, s spanStyle) float32 {
@@ -269,6 +389,15 @@ func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Elem
 		row, _ := st.customCellRow(cell, header)
 		return row
 	})
+	if st.cur != nil && st.cur.key.kind == parser.Table {
+		st.cur.customCells = append(st.cur.customCells, cr)
+		if cr.para.Fading || (cr.overlay != nil && cr.overlay.active) {
+			st.cur.tableCellsFading = true
+		}
+		if cr.para.QueriedImage {
+			st.cur.tableHasImages = true
+		}
+	}
 	if st.themeTick != nil {
 		ui.Watch(st.themeTick.Get, func(rev, prev uint64) {
 			if rev != prev && cell >= 0 && cell < st.doc.Len() {
@@ -277,6 +406,9 @@ func RenderCell(cell int, header bool, align style.Alignment, wrap bool) ui.Elem
 		})
 	}
 	cr.cellStyle = tableCellOverlayStyle{isCell: true, header: header, noWrap: !wrap, align: align}
+	if cr.overlay != nil && cr.overlay.active {
+		st.syncParagraphStreamOverlay(cr, true, st.streamOverlayCfg, st.streamOverlayDark)
+	}
 	s := style.Of(style.TextAlign(align), style.FontFeatures("tnum"), optAttr(!wrap, style.NoWrap(true)))
 	return st.text(cr, s)
 }

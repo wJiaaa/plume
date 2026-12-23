@@ -179,10 +179,10 @@ func (a *view) buildGitHeader(tabID int, st *TabState) {
 			ui.DynamicOn(func() gitSyncRowKey {
 				_ = panelRev.Get()
 				w := syncSize.Get().Width
-				sc, uc := splitGitChanges(st.Status.Changes)
+				cache, _, _ := a.ensureGitChangesCache(st)
 				return gitSyncRowKey{
 					view: st.View, roomForWords: w == 0 || w >= 260, syncKind: st.SyncKind, commitAction: st.CommitAction,
-					busy: st.Busy, silent: st.SilentFetching, changeCount: len(sc) + len(uc), statusRev: st.StatusRev, loc: c.Locale(),
+					busy: st.Busy, silent: st.SilentFetching, changeCount: cache.count, statusRev: st.StatusRev, loc: c.Locale(),
 				}
 			}, func(sk gitSyncRowKey) {
 				m := locales.In(sk.loc)
@@ -230,7 +230,7 @@ func (a *view) buildGitHeader(tabID int, st *TabState) {
 								a.cancelGitRemoteSync(st)
 								return
 							}
-							sc, uc := splitGitChanges(st.Status.Changes)
+							_, sc, uc := a.ensureGitChangesCache(st)
 							a.openGitCommitDialog(st, len(sc), len(uc))
 						},
 					})
@@ -278,8 +278,8 @@ func (a *view) buildGitViewNav(tabID int, st *TabState) {
 	navSize := navRow.Size()
 	changeCountMemo := ui.NewMemo(func() int {
 		_ = panelRev.Get()
-		sc, uc := splitGitChanges(st.Status.Changes)
-		return len(sc) + len(uc)
+		cache, _, _ := a.ensureGitChangesCache(st)
+		return cache.count
 	})
 	type navEntry struct {
 		id      PanelView

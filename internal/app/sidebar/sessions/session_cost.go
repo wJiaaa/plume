@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/session"
@@ -216,6 +215,41 @@ func resolveSessionCardPositiveCost(
 	return ""
 }
 
+const maxHoverCardStatsCacheEntries = 256
+
+func putHoverCardStatsCache(a *state.App, hc *state.SidebarHoverCardState, sid string, entry state.CachedSessionStats) {
+	if hc.StatsCache == nil {
+		hc.StatsCache = map[string]state.CachedSessionStats{}
+	}
+	if _, exists := hc.StatsCache[sid]; !exists && len(hc.StatsCache) >= maxHoverCardStatsCacheEntries {
+		// 优先清理已不在当前会话列表中的失效缓存，若仍满再淘汰 UpdatedAt 最旧项，确保缓存严格有界。
+		evictID := ""
+		var oldestAt int64
+		for id, cached := range hc.StatsCache {
+			if id == hc.ShownID || id == hc.HoverID {
+				continue
+			}
+			if a != nil {
+				if _, alive := a.FindSession(id); !alive {
+					delete(hc.StatsCache, id)
+					if len(hc.StatsCache) < maxHoverCardStatsCacheEntries {
+						break
+					}
+					continue
+				}
+			}
+			if evictID == "" || cached.UpdatedAt < oldestAt {
+				evictID = id
+				oldestAt = cached.UpdatedAt
+			}
+		}
+		if len(hc.StatsCache) >= maxHoverCardStatsCacheEntries && evictID != "" {
+			delete(hc.StatsCache, evictID)
+		}
+	}
+	hc.StatsCache[sid] = entry
+}
+
 func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, session.SpendSummary, bool, bool) {
 	hc := &a.app.SessionList.HoverCard
 	if hc.StatsCache == nil {
@@ -235,7 +269,7 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 					st.Steps++
 				}
 			}
-			hc.StatsCache[summary.ID] = state.CachedSessionStats{UpdatedAt: summary.UpdatedAt, Stats: st, Loaded: true}
+			putHoverCardStatsCache(a.app, hc, summary.ID, state.CachedSessionStats{UpdatedAt: summary.UpdatedAt, Stats: st, Loaded: true})
 			return st, session.SpendSummary{}, false, true
 		}
 		return session.Stats{}, session.SpendSummary{}, false, false
@@ -279,18 +313,15 @@ func (a *view) ensureSessionCardStats(summary session.Summary) (session.Stats, s
 			if canceled || err != nil {
 				return
 			}
-			if a.app.SessionList.HoverCard.StatsCache == nil {
-				a.app.SessionList.HoverCard.StatsCache = map[string]state.CachedSessionStats{}
-			}
-			a.app.SessionList.HoverCard.StatsCache[sid] = state.CachedSessionStats{
+			putHoverCardStatsCache(a.app, &a.app.SessionList.HoverCard, sid, state.CachedSessionStats{
 				UpdatedAt: updatedAt,
 				Stats:     st,
 				Spend:     spend,
 				HasSpend:  hasSpend,
 				Loaded:    true,
-			}
+			})
+			// NotifyHoverCardStats 仅唤醒已挂载的悬停卡片内容区，无需广播粗粒度 DomainSidebar 重刷整棵侧栏。
 			a.app.MainWindow().NotifyHoverCardStats()
-			a.app.Signals.Notify(kit.DomainSidebar)
 		})
 	}()
 	if cached, ok := hc.StatsCache[summary.ID]; ok && cached.Loaded {

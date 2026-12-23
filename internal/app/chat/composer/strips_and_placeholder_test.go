@@ -3,13 +3,16 @@
 package composer
 
 import (
+	"fmt"
 	"testing"
+	"time"
 	"unicode"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -244,5 +247,56 @@ func TestComposerPlaceholderShowsApprovalPromptWhenWaiting(t *testing.T) {
 	}}
 	if !v.waitingApprovalForPane(pc) {
 		t.Fatal("存在主窗格挂起计划审批时 waitingApprovalForPane 应为 true")
+	}
+}
+
+func TestAtAutocompleteFileCachePreservedWithDynamicMentionProvider(t *testing.T) {
+	a := newComposerTestApp()
+	cp := a.ActivePane()
+	files := make([]state.AcFileEntry, 0, 120)
+	for i := range 120 {
+		rel := fmt.Sprintf("internal/pkg%02d/file_%03d.go", i%10, i)
+		files = append(files, state.AcFileEntry{Rel: rel, Abs: "/repo/" + rel})
+	}
+	cp.EnsureComposer().Ac.Files = files
+	cp.EnsureComposer().Ac.FileCacheGen = 1
+
+	mentionCalls := 0
+	h := &Host{
+		PluginSlotsHost: PluginSlotsHost{
+			HasMentionProviders: func() bool { return true },
+			MentionItems: func(q stateplugins.MentionQuery, _ locales.Messages) []stateplugins.MentionItem {
+				mentionCalls++
+				return []stateplugins.MentionItem{{
+					ID:         "dyn-1",
+					Title:      "file_005_helper",
+					InsertText: "@helper",
+				}}
+			},
+		},
+	}
+	v := newView(a, h)
+	pc := v.composerBinding(cp)
+	pc.fileCache = &acFileScoreCache{}
+	m := locales.In("zh-Hans")
+	trig := state.ComposerTrigger{Kind: state.TriggerAt, Query: "file_005"}
+	now := time.Now()
+
+	first := v.buildAutocompleteItemsWithSigFor(pc, m, trig, now, 0, true)
+	if !pc.fileCache.lowerValid || !pc.fileCache.itemsValid || len(pc.fileCache.items) == 0 {
+		t.Fatalf("首次构建后应建立小写索引与静态文件评分缓存：lowerValid=%v itemsValid=%v len=%d",
+			pc.fileCache.lowerValid, pc.fileCache.itemsValid, len(pc.fileCache.items))
+	}
+	cachedPtr := &pc.fileCache.items[0]
+
+	second := v.buildAutocompleteItemsWithSigFor(pc, m, trig, now, 0, true)
+	if mentionCalls != 2 {
+		t.Fatalf("动态插件提及仍应实时查询：calls=%d", mentionCalls)
+	}
+	if &pc.fileCache.items[0] != cachedPtr {
+		t.Fatal("文件与查询未变时应直接复用静态文件评分缓存，不得重排 2500 文件")
+	}
+	if len(first) != len(second) {
+		t.Fatalf("两次补全结果长度不一致：first=%d second=%d", len(first), len(second))
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/infra/locales"
@@ -23,9 +24,10 @@ const (
 	runningToolHold        = 2 * time.Second
 	runningAnswerChars     = 150
 
-	charsPerToken  = 3.5
-	liveRateWindow = 4 * time.Second
-	liveRateSettle = 1200 * time.Millisecond
+	charsPerToken    = 3.5
+	liveRateWindow   = 4 * time.Second
+	liveRateSettle   = 1200 * time.Millisecond
+	maxRateSampleCap = 256
 )
 
 var (
@@ -52,14 +54,12 @@ func replyActiveBytesAndChars(m *state.ChatMessage) (totalBytes, producedChars, 
 	if m == nil {
 		return 0, 0, 0
 	}
-	if strings.TrimSpace(m.Text) != "" {
-		n := utf8.RuneCountInString(m.Text)
+	if n, ok := m.TextMetrics(); ok {
 		totalBytes += len(m.Text)
 		producedChars += n
 		draftChars += n
 	}
-	if strings.TrimSpace(m.Thinking) != "" {
-		n := utf8.RuneCountInString(m.Thinking)
+	if n, ok := m.ThinkingMetrics(); ok {
 		totalBytes += len(m.Thinking)
 		producedChars += n
 		draftChars += n
@@ -70,7 +70,7 @@ func replyActiveBytesAndChars(m *state.ChatMessage) (totalBytes, producedChars, 
 			draftChars += utf8.RuneCountInString(tc.PartialInput)
 		} else if len(tc.Input) > 0 {
 			totalBytes += len(tc.Input)
-			draftChars += utf8.RuneCountInString(string(tc.Input))
+			draftChars += utf8.RuneCount(tc.Input)
 		}
 	}
 	return totalBytes, producedChars, draftChars
@@ -113,13 +113,13 @@ func ensureTurnRunIdentity(run *state.TurnRunMetrics, turnMsgs []*state.ChatMess
 	}
 }
 
-func observeTurnProgress(run *state.TurnRunMetrics, turnMsgs []*state.ChatMessage, m *state.ChatMessage, now time.Time) {
+func observeTurnProgress(run *state.TurnRunMetrics, turnMsgs []*state.ChatMessage, m *state.ChatMessage, now time.Time) (totalBytes, producedChars, draftChars int) {
 	if run == nil || m == nil {
-		return
+		return 0, 0, 0
 	}
 	ensureTurnRunIdentity(run, turnMsgs, m, now)
 
-	totalBytes, producedChars, draftChars := replyActiveBytesAndChars(m)
+	totalBytes, producedChars, draftChars = replyActiveBytesAndChars(m)
 	stepCount := len(turnMsgs)
 	// 本轮进展：新增步骤消息或当前步草稿增长均重置静默计时（对齐 RunningIndicator useQuietFor）。
 	if run.ProgressAt.IsZero() {
@@ -143,7 +143,7 @@ func observeTurnProgress(run *state.TurnRunMetrics, turnMsgs []*state.ChatMessag
 		run.TraceChars = draftChars
 	}
 
-	proseChars := utf8.RuneCountInString(m.Text)
+	proseChars := m.TextRunes()
 	if run.ProseAt.IsZero() || run.ProseMsgID != m.Id || proseChars != run.ProseLen {
 		run.ProseMsgID = m.Id
 		run.ProseLen = proseChars
@@ -159,6 +159,7 @@ func observeTurnProgress(run *state.TurnRunMetrics, turnMsgs []*state.ChatMessag
 	} else if len(run.RateSamples) > 0 {
 		run.RateSamples = PushRateSample(run.RateSamples, now, 0)
 	}
+	return totalBytes, producedChars, draftChars
 }
 
 func PushRateSample(samples []state.RateSample, at time.Time, chars int) []state.RateSample {
@@ -194,10 +195,12 @@ func trimRateWindow(next []state.RateSample, at time.Time) []state.RateSample {
 			break
 		}
 	}
-	if len(next)-firstInside >= 2 {
-		next = compactRateSamples(next[firstInside:])
-	} else if len(next) > 2 {
-		next = compactRateSamples(next[len(next)-2:])
+	drop := firstInside
+	if len(next)-firstInside < 2 && len(next) > 2 {
+		drop = len(next) - 2
+	}
+	if drop > 0 {
+		next = compactRateSamplesInPlace(next, drop)
 	}
 	return trimIdleRateHead(next)
 }
@@ -213,13 +216,22 @@ func trimIdleRateHead(samples []state.RateSample) []state.RateSample {
 	if head <= 0 {
 		return samples
 	}
-	return compactRateSamples(samples[head:])
+	return compactRateSamplesInPlace(samples, head)
 }
 
-func compactRateSamples(samples []state.RateSample) []state.RateSample {
-	out := make([]state.RateSample, len(samples))
-	copy(out, samples)
-	return out
+func compactRateSamplesInPlace(samples []state.RateSample, drop int) []state.RateSample {
+	if drop <= 0 {
+		return samples
+	}
+	rem := len(samples) - drop
+	if cap(samples) > maxRateSampleCap && rem <= maxRateSampleCap/2 {
+		out := make([]state.RateSample, rem)
+		copy(out, samples[drop:])
+		return out
+	}
+	copy(samples, samples[drop:])
+	clear(samples[rem:])
+	return samples[:rem]
 }
 
 func rateFrom(samples []state.RateSample) float64 {
@@ -349,14 +361,20 @@ func TurnRunningCalls(turnMsgs []*state.ChatMessage) []*state.ToolCallEntry {
 
 // RunningRowShouldHide 判断当前步正文是否应让运行行隐去（对齐 running-line.ts looksLikeAnswer || leadsTheTurn）。
 func RunningRowShouldHide(turnMsgs []*state.ChatMessage, m *state.ChatMessage) bool {
-	if m == nil || m.Done || len(m.ToolCalls) > 0 {
+	if m == nil || m.Done || len(m.ToolCalls) > 0 || !m.HasNonSpaceText() {
 		return false
 	}
 	trimmed := strings.TrimSpace(m.Text)
 	if trimmed == "" {
 		return false
 	}
-	if strings.Contains(trimmed, "\n") || utf8.RuneCountInString(trimmed) > runningAnswerChars {
+	if strings.IndexByte(trimmed, '\n') >= 0 {
+		return true
+	}
+	if len(trimmed) > runningAnswerChars*utf8.UTFMax {
+		return true
+	}
+	if len(trimmed) > runningAnswerChars && utf8.RuneCountInString(trimmed) > runningAnswerChars {
 		return true
 	}
 	for _, tm := range turnMsgs {
@@ -365,4 +383,53 @@ func RunningRowShouldHide(turnMsgs []*state.ChatMessage, m *state.ChatMessage) b
 		}
 	}
 	return true
+}
+
+// latestTurnCall 返回本轮最新开跑的调用，无运行中调用时返回最近完成的调用（对齐 RunningIndicator latestCall）。
+func latestTurnCall(turnMsgs []*state.ChatMessage, sv *state.SessionView) latestCallInfo {
+	var runningTC, doneTC *state.ToolCallEntry
+	hasTurnTool := false
+	for _, tm := range turnMsgs {
+		for _, tc := range tm.ToolCalls {
+			hasTurnTool = true
+			if !tc.Done {
+				if !tc.StartedAt.IsZero() && (runningTC == nil || tc.StartedAt.After(runningTC.StartedAt)) {
+					runningTC = tc
+				}
+				continue
+			}
+			if !tc.FinishedAt.IsZero() && (doneTC == nil || tc.FinishedAt.After(doneTC.FinishedAt)) {
+				doneTC = tc
+			}
+		}
+	}
+	if runningTC != nil {
+		return latestCallInfo{name: runningTC.Name, summary: chattools.SummarizeToolInput(runningTC.Name, runningTC.EffectiveInput()), running: true, ok: true}
+	}
+	if doneTC != nil {
+		return latestCallInfo{name: doneTC.Name, summary: chattools.SummarizeToolInput(doneTC.Name, doneTC.EffectiveInput()), finishedAt: doneTC.FinishedAt, ok: true}
+	}
+	if hasTurnTool && sv != nil && !sv.LastToolFinishedAt.IsZero() {
+		return latestCallInfo{name: sv.LastToolName, summary: sv.LastToolSummary, finishedAt: sv.LastToolFinishedAt, ok: true}
+	}
+	return latestCallInfo{}
+}
+
+// turnOutputTokens 汇总本轮已输出 token（已落定步骤优先用服务商真实用量，当前步按字数估算）。
+func turnOutputTokens(turnMsgs []*state.ChatMessage, m *state.ChatMessage, draftChars int) int {
+	tokens := 0
+	if draftChars > 0 {
+		tokens += int(math.Round(float64(draftChars) / charsPerToken))
+	}
+	for _, tm := range turnMsgs {
+		if tm == m {
+			continue
+		}
+		if tm.OutputTokens > 0 {
+			tokens += tm.OutputTokens
+		} else if _, _, cDraft := replyActiveBytesAndChars(tm); cDraft > 0 {
+			tokens += int(math.Round(float64(cDraft) / charsPerToken))
+		}
+	}
+	return tokens
 }

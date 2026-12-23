@@ -41,13 +41,13 @@ func IsForeignKeyError(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "foreign key constraint failed")
 }
 
-// ReclaimAfterDelete 在已持写锁的回调中为磁盘库回收空闲页并截断 WAL（内存库安全空操作）。
+// ReclaimAfterDelete 在已持写锁的回调中为磁盘库分批回收空闲页并截断 WAL（内存库安全空操作）。
 func ReclaimAfterDelete(ctx context.Context, rw *sqlite.DB, dbPath string) {
 	if rw == nil || isInMemoryPath(dbPath) {
 		return
 	}
-	// 删除后的空间回收属尽力优化，不覆写已提交的删除结果。
-	_, _ = rw.Query(ctx, "PRAGMA incremental_vacuum")
+	// 限制单次回收 256 页，防止删除大体积会话时长时间占住 writeMu 阻塞并发写者；回收失败不覆写删除结果。
+	_, _ = rw.Query(ctx, "PRAGMA incremental_vacuum(256)")
 	_, _ = rw.Query(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
 }
 

@@ -32,6 +32,7 @@ func (a *view) toggleGitChangeFile(st *TabState, ch gitutil.FileChange, staged b
 	}
 	if target[ch.Path] {
 		delete(target, ch.Path)
+		st.evictDiffCache("")
 		a.app.Signals.Notify(kit.DomainPanel)
 		return
 	}
@@ -60,6 +61,7 @@ func (a *view) toggleAllGitChanges(st *TabState, staged, unstaged []gitutil.File
 	if anyOpen {
 		st.OpenStaged = map[string]bool{}
 		st.OpenUnstaged = map[string]bool{}
+		st.evictDiffCache("")
 		a.app.Signals.Notify(kit.DomainPanel)
 		return
 	}

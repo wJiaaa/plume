@@ -260,32 +260,95 @@ func runeByteOffset(str string, runeIdx int) int {
 	return len(str)
 }
 
-// detectParagraphIMECompose 对比光标所在段已上屏文档文本与展示文本，精准识别任意非空文档（含带选区起拼）中的 IME 预编辑区间。
-func detectParagraphIMECompose(doc *richtext.Document, paraIndex int, text string) (preedit string, compStart, compEnd int, inCaretPara bool) {
-	if doc == nil {
-		return "", 0, 0, false
+type imeCaretCache struct {
+	doc       *richtext.Document
+	ver       uint64
+	anchor    int
+	caret     int
+	selLo     int
+	selHi     int
+	ps        int
+	pe        int
+	caretPara int
+}
+
+type imeDocMeta struct {
+	ver    uint64
+	anchor int
+	caret  int
+}
+
+type imeDocSnap struct {
+	text   richtext.Text
+	anchor int
+	caret  int
+}
+
+// paragraphIndexAt 在零分配前提下定位范围 [ps, pe) 的段落在 t 中的 0-based 序号。
+// 首段、末段及末尾空行前一段直接 O(1) 返回；其余段按距文首/文末较近一端推进 ParagraphRange，避免复制前缀文本。
+func paragraphIndexAt(t richtext.Text, ps, pe int) int {
+	if ps <= 0 {
+		return 0
 	}
-	t := ui.Untrack(doc.Text)
-	sel := ui.Untrack(func() [2]int {
-		a, c := doc.Selection()
-		return [2]int{a, c}
-	})
-	anchor, caret := sel[0], sel[1]
-	anchor = max(0, min(anchor, t.Len()))
-	caret = max(0, min(caret, t.Len()))
-	selLo, selHi := min(anchor, caret), max(anchor, caret)
-	ps, pe := t.ParagraphRange(selLo)
-	caretPara := 0
-	if ps > 0 {
-		caretPara = strings.Count(t.Slice(0, ps).String(), "\n")
+	n := t.Len()
+	total := t.ParagraphCount()
+	if pe >= n {
+		return total - 1
 	}
-	if paraIndex != caretPara {
-		return "", 0, 0, false
+	if pe+1 == n && total >= 2 {
+		return total - 2
 	}
-	docLine := t.Slice(ps, pe).String()
-	if text == docLine {
+	if ps < n/2 {
+		idx := 0
+		for pos := 0; pos < ps; idx++ {
+			_, end := t.ParagraphRange(pos)
+			pos = end + 1
+		}
+		return idx
+	}
+	idx := total - 1
+	for pos := n; idx > 0; idx-- {
+		start, _ := t.ParagraphRange(pos)
+		if start <= ps {
+			return idx
+		}
+		pos = start - 1
+	}
+	return 0
+}
+
+// textEqualsRange 逐 run 对比 t[ps:pe] 与展示文本，常规无 IME 组合态路径零字符串分配。
+func textEqualsRange(t richtext.Text, ps, pe int, text string) bool {
+	if ps >= pe {
+		return text == ""
+	}
+	off := 0
+	for _, run := range t.Runs(ps, pe) {
+		end := off + len(run.Text)
+		if end > len(text) || text[off:end] != run.Text {
+			return false
+		}
+		off = end
+	}
+	return off == len(text)
+}
+
+func paragraphPlainText(t richtext.Text, ps, pe int) string {
+	if ps >= pe {
+		return ""
+	}
+	var sb strings.Builder
+	for _, run := range t.Runs(ps, pe) {
+		sb.WriteString(run.Text)
+	}
+	return sb.String()
+}
+
+func detectParagraphIMEComposeInCaretPara(t richtext.Text, selLo, selHi, caret, ps, pe int, text string) (preedit string, compStart, compEnd int, inCaretPara bool) {
+	if textEqualsRange(t, ps, pe, text) {
 		return "", 0, 0, true
 	}
+	docLine := paragraphPlainText(t, ps, pe)
 	// 带选区起拼时，预编辑串会替换段内 [selLo, min(selHi, pe)) 选区，基准行可能比原 docLine 更短。
 	baseLine := docLine
 	insRune := caret - ps
@@ -327,11 +390,66 @@ func detectParagraphIMECompose(doc *richtext.Document, paraIndex int, text strin
 	return "", 0, 0, true
 }
 
+// detectParagraphIMECompose 对比光标所在段已上屏文档文本与展示文本，精准识别任意非空文档（含带选区起拼）中的 IME 预编辑区间。
+func detectParagraphIMECompose(doc *richtext.Document, paraIndex int, text string) (preedit string, compStart, compEnd int, inCaretPara bool) {
+	if doc == nil {
+		return "", 0, 0, false
+	}
+	snap := ui.Untrack(func() imeDocSnap {
+		a, c := doc.Selection()
+		return imeDocSnap{text: doc.Text(), anchor: a, caret: c}
+	})
+	t := snap.text
+	anchor := max(0, min(snap.anchor, t.Len()))
+	caret := max(0, min(snap.caret, t.Len()))
+	selLo, selHi := min(anchor, caret), max(anchor, caret)
+	ps, pe := t.ParagraphRange(selLo)
+	if paraIndex != paragraphIndexAt(t, ps, pe) {
+		return "", 0, 0, false
+	}
+	return detectParagraphIMEComposeInCaretPara(t, selLo, selHi, caret, ps, pe, text)
+}
+
 func syncIMEComposingFromParagraph(c *ui.Context, st *State, paraIndex int, doc *richtext.Document, text string) (compStart, compEnd int, hasCompose bool) {
-	if st == nil {
+	if st == nil || doc == nil {
 		return 0, 0, false
 	}
-	preedit, start, end, inCaretPara := detectParagraphIMECompose(doc, paraIndex, text)
+	meta := ui.Untrack(func() imeDocMeta {
+		a, car := doc.Selection()
+		return imeDocMeta{ver: doc.Version(), anchor: a, caret: car}
+	})
+	cache := &st.imeCaret
+	var t richtext.Text
+	hasText := false
+	if cache.doc != doc || cache.ver != meta.ver || cache.anchor != meta.anchor || cache.caret != meta.caret {
+		t = ui.Untrack(doc.Text)
+		hasText = true
+		n := t.Len()
+		anchor := max(0, min(meta.anchor, n))
+		caret := max(0, min(meta.caret, n))
+		selLo, selHi := min(anchor, caret), max(anchor, caret)
+		ps, pe := t.ParagraphRange(selLo)
+		*cache = imeCaretCache{
+			doc:       doc,
+			ver:       meta.ver,
+			anchor:    meta.anchor,
+			caret:     meta.caret,
+			selLo:     selLo,
+			selHi:     selHi,
+			ps:        ps,
+			pe:        pe,
+			caretPara: paragraphIndexAt(t, ps, pe),
+		}
+	}
+	if paraIndex != cache.caretPara {
+		return 0, 0, false
+	}
+	if !hasText {
+		t = ui.Untrack(doc.Text)
+	}
+	preedit, start, end, inCaretPara := detectParagraphIMEComposeInCaretPara(
+		t, cache.selLo, cache.selHi, max(0, min(cache.caret, t.Len())), cache.ps, cache.pe, text,
+	)
 	if !inCaretPara {
 		return 0, 0, false
 	}

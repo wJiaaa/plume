@@ -199,7 +199,7 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 	}
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
-		return kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixString(0, stream()), finished()), reduced())
+		return kit.FnvMixBool(kit.FnvMixBool(fnvMixStreamText(0, stream()), finished()), reduced())
 	}, func(_, _ uint64) { advance(c.Now()) })
 	opts.Reveal = replyReveal(a, ui.Untrack(reduced))
 	markdown.StreamFrom(textSig, doneSig, min(len(initText), prevShown), opts).Key(key)

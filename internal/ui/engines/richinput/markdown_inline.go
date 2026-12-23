@@ -29,7 +29,27 @@ func parseInlineMarkdownWithChips(s string, chipCtx *chipParseCtx) []richtext.Ru
 	return out
 }
 
+type inlineScanState struct {
+	noBacktick       uint64
+	noStrike         bool
+	noStar1          bool
+	noStar2          bool
+	noStar3          bool
+	noLink           bool
+	checkedLinkBytes bool
+}
+
+func (st *inlineScanState) resetAfterLink() {
+	// 链接 URL 内部可能消费了单个反引号，成功后重置其他定界符枯竭标记以保持扫描严格等价。
+	st.noBacktick = 0
+	st.noStrike = false
+	st.noStar1 = false
+	st.noStar2 = false
+	st.noStar3 = false
+}
+
 func parseInlineInto(out *[]richtext.Run, s string, attr richtext.Attributes, chipCtx *chipParseCtx) {
+	var scan inlineScanState
 	plainStart := 0
 	flush := func(end int) {
 		if end <= plainStart {
@@ -71,7 +91,7 @@ func parseInlineInto(out *[]richtext.Run, s string, attr richtext.Attributes, ch
 		switch s[i] {
 		case '`':
 			ticks := countByteRun(s, i, '`')
-			if closePos := findMatchingBackticks(s, i+ticks, ticks); closePos >= 0 {
+			if closePos := findMatchingBackticksCached(s, i+ticks, ticks, &scan); closePos >= 0 {
 				flush(i)
 				raw := s[i+ticks : closePos]
 				if len(raw) >= 2 && raw[0] == ' ' && raw[len(raw)-1] == ' ' && strings.Trim(raw, " ") != "" {
@@ -87,22 +107,32 @@ func parseInlineInto(out *[]richtext.Run, s string, attr richtext.Attributes, ch
 			i += ticks
 
 		case '[':
-			if attr.Link == "" {
-				if label, url, next, ok := parseInlineLinkAt(s, i); ok {
-					flush(i)
-					linkAttr := attr
-					linkAttr.Link = url
-					parseInlineInto(out, label, linkAttr, chipCtx)
-					i = next
-					plainStart = i
-					continue
+			if attr.Link == "" && !scan.noLink {
+				if !scan.checkedLinkBytes {
+					scan.checkedLinkBytes = true
+					if strings.IndexByte(s[i+1:], ']') < 0 || strings.IndexByte(s[i+1:], ')') < 0 {
+						scan.noLink = true
+					}
+				}
+				if !scan.noLink {
+					if label, url, next, ok := parseInlineLinkAt(s, i, &scan); ok {
+						flush(i)
+						linkAttr := attr
+						linkAttr.Link = url
+						parseInlineInto(out, label, linkAttr, chipCtx)
+						scan.resetAfterLink()
+						i = next
+						plainStart = i
+						continue
+					}
 				}
 			}
 			i++
 
 		case '~':
-			if !attr.Strikethrough && i+1 < len(s) && s[i+1] == '~' {
-				if closePos, ok := findInlineClose(s, i+2, '~', 2); ok {
+			if !attr.Strikethrough && !scan.noStrike && i+1 < len(s) && s[i+1] == '~' {
+				closePos, ok, exhausted := findInlineClose(s, i+2, '~', 2, &scan)
+				if ok {
 					flush(i)
 					strikeAttr := attr
 					strikeAttr.Strikethrough = true
@@ -111,13 +141,17 @@ func parseInlineInto(out *[]richtext.Run, s string, attr richtext.Attributes, ch
 					plainStart = i
 					continue
 				}
+				if exhausted {
+					scan.noStrike = true
+				}
 			}
 			i++
 
 		case '*':
 			// 优先尝试 ***bold italic***；未闭合则回退到 **bold** 与 *italic*。
-			if !attr.Bold() && !attr.Italic && strings.HasPrefix(s[i:], "***") {
-				if closePos, ok := findInlineClose(s, i+3, '*', 3); ok {
+			if !attr.Bold() && !attr.Italic && !scan.noStar3 && strings.HasPrefix(s[i:], "***") {
+				closePos, ok, exhausted := findInlineClose(s, i+3, '*', 3, &scan)
+				if ok {
 					flush(i)
 					bothAttr := attr
 					bothAttr.Weight = 700
@@ -127,9 +161,13 @@ func parseInlineInto(out *[]richtext.Run, s string, attr richtext.Attributes, ch
 					plainStart = i
 					continue
 				}
+				if exhausted {
+					scan.noStar3 = true
+				}
 			}
-			if !attr.Bold() && i+1 < len(s) && s[i+1] == '*' {
-				if closePos, ok := findInlineClose(s, i+2, '*', 2); ok {
+			if !attr.Bold() && !scan.noStar2 && i+1 < len(s) && s[i+1] == '*' {
+				closePos, ok, exhausted := findInlineClose(s, i+2, '*', 2, &scan)
+				if ok {
 					flush(i)
 					boldAttr := attr
 					boldAttr.Weight = 700
@@ -138,9 +176,13 @@ func parseInlineInto(out *[]richtext.Run, s string, attr richtext.Attributes, ch
 					plainStart = i
 					continue
 				}
+				if exhausted {
+					scan.noStar2 = true
+				}
 			}
-			if !attr.Italic {
-				if closePos, ok := findInlineClose(s, i+1, '*', 1); ok {
+			if !attr.Italic && !scan.noStar1 {
+				closePos, ok, exhausted := findInlineClose(s, i+1, '*', 1, &scan)
+				if ok {
 					flush(i)
 					italicAttr := attr
 					italicAttr.Italic = true
@@ -149,12 +191,19 @@ func parseInlineInto(out *[]richtext.Run, s string, attr richtext.Attributes, ch
 					plainStart = i
 					continue
 				}
+				if exhausted {
+					scan.noStar1 = true
+				}
 			}
 			i++
 
 		default:
-			_, size := utf8.DecodeRuneInString(s[i:])
-			i += size
+			if s[i] < utf8.RuneSelf {
+				i++
+			} else {
+				_, size := utf8.DecodeRuneInString(s[i:])
+				i += size
+			}
 		}
 	}
 	flush(len(s))
@@ -179,38 +228,52 @@ func countByteRun(s string, at int, ch byte) int {
 	return n
 }
 
-func findMatchingBackticks(s string, from, ticks int) int {
+func findMatchingBackticksCached(s string, from, ticks int, scan *inlineScanState) int {
+	if scan != nil && ticks > 0 && ticks < 64 && scan.noBacktick&(uint64(1)<<ticks) != 0 {
+		return -1
+	}
 	for i := from; i < len(s); {
-		if s[i] == '`' {
-			n := countByteRun(s, i, '`')
-			if n == ticks {
-				return i
-			}
-			i += n
-			continue
+		off := strings.IndexByte(s[i:], '`')
+		if off < 0 {
+			break
 		}
-		i++
+		i += off
+		n := countByteRun(s, i, '`')
+		if n == ticks {
+			return i
+		}
+		i += n
+	}
+	if scan != nil && ticks > 0 && ticks < 64 {
+		scan.noBacktick |= uint64(1) << ticks
 	}
 	return -1
 }
 
 // findInlineClose 查找与开定界符对应的闭合定界符起点，跳过行内代码并拒绝空白贴边。
-func findInlineClose(s string, contentStart int, ch byte, delimLen int) (int, bool) {
+// exhausted 仅在扫描直达文末仍无合法闭合符时为 true，供外层记录单调枯竭以避免 O(N^2) 退化。
+func findInlineClose(s string, contentStart int, ch byte, delimLen int, scan *inlineScanState) (pos int, ok, exhausted bool) {
 	if contentStart >= len(s) {
-		return -1, false
+		return -1, false, true
 	}
-	firstRune, _ := utf8.DecodeRuneInString(s[contentStart:])
-	if unicode.IsSpace(firstRune) {
-		return -1, false
+	if b := s[contentStart]; b < utf8.RuneSelf {
+		if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f' {
+			return -1, false, false
+		}
+	} else {
+		firstRune, _ := utf8.DecodeRuneInString(s[contentStart:])
+		if unicode.IsSpace(firstRune) {
+			return -1, false, false
+		}
 	}
 	if delimLen == 1 && s[contentStart] == ch {
-		return -1, false
+		return -1, false, false
 	}
 
 	for i := contentStart; i < len(s); {
 		if s[i] == '`' {
 			ticks := countByteRun(s, i, '`')
-			if closeTick := findMatchingBackticks(s, i+ticks, ticks); closeTick >= 0 {
+			if closeTick := findMatchingBackticksCached(s, i+ticks, ticks, scan); closeTick >= 0 {
 				i = closeTick + ticks
 				continue
 			}
@@ -231,25 +294,44 @@ func findInlineClose(s string, contentStart int, ch byte, delimLen int) (int, bo
 				if cand > contentStart {
 					prevRune, _ := utf8.DecodeLastRuneInString(s[:cand])
 					if !unicode.IsSpace(prevRune) {
-						return cand, true
+						return cand, true, false
 					}
 				}
 			}
 			i += runLen
 			continue
 		}
-		_, size := utf8.DecodeRuneInString(s[i:])
-		i += size
+		if s[i] < utf8.RuneSelf {
+			i++
+		} else {
+			_, size := utf8.DecodeRuneInString(s[i:])
+			i += size
+		}
 	}
-	return -1, false
+	return -1, false, true
 }
 
-func parseInlineLinkAt(s string, start int) (label, url string, next int, ok bool) {
+func hasAllowedLinkScheme(s string) bool {
+	switch {
+	case len(s) > len("http://") && strings.EqualFold(s[:len("http://")], "http://"):
+		return true
+	case len(s) > len("https://") && strings.EqualFold(s[:len("https://")], "https://"):
+		return true
+	case len(s) > len("file://") && strings.EqualFold(s[:len("file://")], "file://"):
+		return true
+	case len(s) > len("mailto:") && strings.EqualFold(s[:len("mailto:")], "mailto:"):
+		return true
+	default:
+		return false
+	}
+}
+
+func parseInlineLinkAt(s string, start int, scan *inlineScanState) (label, url string, next int, ok bool) {
 	closeBracket := -1
 	for i := start + 1; i < len(s); {
 		if s[i] == '`' {
 			ticks := countByteRun(s, i, '`')
-			if closeTick := findMatchingBackticks(s, i+ticks, ticks); closeTick >= 0 {
+			if closeTick := findMatchingBackticksCached(s, i+ticks, ticks, scan); closeTick >= 0 {
 				i = closeTick + ticks
 				continue
 			}
@@ -265,11 +347,20 @@ func parseInlineLinkAt(s string, start int) (label, url string, next int, ok boo
 		}
 		i++
 	}
+	if closeBracket < 0 {
+		if scan != nil {
+			scan.noLink = true
+		}
+		return "", "", 0, false
+	}
 	if closeBracket <= start+1 || closeBracket+2 >= len(s) || s[closeBracket+1] != '(' {
 		return "", "", 0, false
 	}
 	urlStart := closeBracket + 2
 	if s[urlStart] == '<' {
+		if !hasAllowedLinkScheme(s[urlStart+1:]) {
+			return "", "", 0, false
+		}
 		endAngle := strings.IndexByte(s[urlStart+1:], '>')
 		if endAngle <= 0 {
 			return "", "", 0, false
@@ -284,11 +375,18 @@ func parseInlineLinkAt(s string, start int) (label, url string, next int, ok boo
 		}
 		return s[start+1 : closeBracket], url, closeParen + 1, true
 	}
+	if !hasAllowedLinkScheme(s[urlStart:]) {
+		return "", "", 0, false
+	}
 
 	depth := 1
 	closeParen := -1
 	for i := urlStart; i < len(s); i++ {
-		switch s[i] {
+		c := s[i]
+		if c <= ' ' || c == 0x7f || c == '\\' {
+			return "", "", 0, false
+		}
+		switch c {
 		case '(':
 			depth++
 		case ')':

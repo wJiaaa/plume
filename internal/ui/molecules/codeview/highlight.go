@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -36,7 +37,11 @@ type FormattedOutput struct {
 	Truncated bool
 }
 
-const maxHighlightBytes = 16_000
+const (
+	maxHighlightBytes        = 16_000
+	maxCodeBoxHighlightBytes = 64_000
+	maxPrettyJSONBytes       = 256_000
+)
 
 type syntaxPalette struct {
 	text    style.Color
@@ -129,20 +134,43 @@ func tokenSpanStyle(kind syntax.TokenKind, font string, size float32, ct *editor
 			italic = true
 		}
 	}
-	attrs := []style.Attr{style.Font(font), style.FontSize(size), style.TextColor(col)}
-	if weight > 0 {
-		attrs = append(attrs, style.FontWeight(weight))
+	switch {
+	case weight > 0 && italic:
+		return style.Of(style.Font(font), style.FontSize(size), style.TextColor(col), style.FontWeight(weight), style.Italic(true))
+	case weight > 0:
+		return style.Of(style.Font(font), style.FontSize(size), style.TextColor(col), style.FontWeight(weight))
+	case italic:
+		return style.Of(style.Font(font), style.FontSize(size), style.TextColor(col), style.Italic(true))
+	default:
+		return style.Of(style.Font(font), style.FontSize(size), style.TextColor(col))
 	}
-	if italic {
-		attrs = append(attrs, style.Italic(true))
+}
+
+type tokenStyleTable struct {
+	font  string
+	size  float32
+	ct    *editor.Theme
+	sp    syntaxPalette
+	ready [32]bool
+	attrs [32]style.Attr
+}
+
+func (t *tokenStyleTable) get(kind syntax.TokenKind) style.Attr {
+	if int(kind) < len(t.attrs) {
+		if !t.ready[kind] {
+			t.attrs[kind] = tokenSpanStyle(kind, t.font, t.size, t.ct, t.sp)
+			t.ready[kind] = true
+		}
+		return t.attrs[kind]
 	}
-	return style.Of(attrs...)
+	return tokenSpanStyle(kind, t.font, t.size, t.ct, t.sp)
 }
 
 func tokenizeSyntaxLines(lines []string, tok syntax.Tokenizer, font string, size float32, ct *editor.Theme, sp syntaxPalette) []ui.Span {
 	out := make([]ui.Span, 0, len(lines)*4)
 	var state uint64
 	var toks []syntax.Token
+	styles := tokenStyleTable{font: font, size: size, ct: ct, sp: sp}
 	plainStyle := style.Of(style.Font(font), style.FontSize(size), style.TextColor(sp.text))
 	for i, line := range lines {
 		if i > 0 {
@@ -155,7 +183,7 @@ func tokenizeSyntaxLines(lines []string, tok syntax.Tokenizer, font string, size
 			if end > pos {
 				out = append(out, ui.Span{
 					Text:  line[pos:end],
-					Style: tokenSpanStyle(tk.Kind, font, size, ct, sp),
+					Style: styles.get(tk.Kind),
 				})
 			}
 			pos = max(pos, end)
@@ -167,17 +195,44 @@ func tokenizeSyntaxLines(lines []string, tok syntax.Tokenizer, font string, size
 	return out
 }
 
+// splitHighlightPrefix 将超长代码在 limit 内按最近换行（或 UTF-8 字符边界）切分为前缀与尾部，
+// 保证前 64 KB 始终保留完整语法着色、仅超限尾部回退纯文本，且拼接结果与原文逐字节一致。
+func splitHighlightPrefix(src string, limit int) (head, tail string) {
+	if limit <= 0 || len(src) <= limit {
+		return src, ""
+	}
+	if nl := strings.LastIndexByte(src[:limit], '\n'); nl > 0 {
+		return src[:nl], src[nl:]
+	}
+	split := limit
+	for split > 0 && !utf8.RuneStart(src[split]) {
+		split--
+	}
+	if split == 0 {
+		return "", src
+	}
+	return src[:split], src[split:]
+}
+
 func tokenizeByLanguage(src, langName, fontFamily string, size float32, ct *editor.Theme, p theme.Palette) []ui.Span {
 	if src == "" {
 		return nil
 	}
 	sp := resolveSyntaxPalette(ct, p)
+	plainStyle := style.Of(style.Font(fontFamily), style.FontSize(size), style.TextColor(sp.text))
 	if lang := syntax.LanguageNamed(langName); lang != nil && lang.Tokenizer != nil {
-		return tokenizeSyntaxLines(strings.Split(src, "\n"), lang.Tokenizer, fontFamily, size, ct, sp)
+		head, tail := splitHighlightPrefix(src, maxCodeBoxHighlightBytes)
+		if head != "" {
+			out := tokenizeSyntaxLines(strings.Split(head, "\n"), lang.Tokenizer, fontFamily, size, ct, sp)
+			if tail != "" {
+				out = append(out, ui.Span{Text: tail, Style: plainStyle})
+			}
+			return out
+		}
 	}
 	return []ui.Span{{
 		Text:  src,
-		Style: style.Of(style.Font(fontFamily), style.FontSize(size), style.TextColor(sp.text)),
+		Style: plainStyle,
 	}}
 }
 
@@ -203,6 +258,108 @@ func PrettyJSON(raw []byte) (string, bool) {
 		return string(trimmed), true
 	}
 	return buf.String(), true
+}
+
+// indentJSONPreview 为超大单行 JSON 快速缩进前段用于折叠预览，仅扫描到覆盖 maxLines/maxChars 即停止，避免全量解析多 MB 载荷。
+func indentJSONPreview(src string, maxLines, maxChars int) (string, bool) {
+	if len(src) == 0 || (src[0] != '{' && src[0] != '[') {
+		return "", false
+	}
+	if maxLines <= 0 {
+		maxLines = 10
+	}
+	if maxChars <= 0 {
+		maxChars = 640
+	}
+	var out strings.Builder
+	out.Grow(min(maxChars*2, 1536))
+	indent, lines, runes := 0, 1, 0
+	inStr, escaped := false, false
+	writeIndent := func(level int) {
+		for range level {
+			out.WriteString("  ")
+			runes += 2
+		}
+	}
+	for i := 0; i < len(src) && lines <= maxLines+1 && runes < maxChars+128; {
+		b := src[i]
+		if inStr {
+			if b < utf8.RuneSelf {
+				out.WriteByte(b)
+				i++
+				runes++
+				if escaped {
+					escaped = false
+				} else if b == '\\' {
+					escaped = true
+				} else if b == '"' {
+					inStr = false
+				}
+				continue
+			}
+			_, size := utf8.DecodeRuneInString(src[i:])
+			out.WriteString(src[i : i+size])
+			i += size
+			runes++
+			continue
+		}
+		i++
+		switch b {
+		case ' ', '\t', '\r', '\n':
+			continue
+		case '"':
+			inStr = true
+			out.WriteByte(b)
+			runes++
+		case '{', '[':
+			out.WriteByte(b)
+			runes++
+			next := skipJSONSpace(src, i)
+			if next < len(src) && ((b == '{' && src[next] == '}') || (b == '[' && src[next] == ']')) {
+				out.WriteByte(src[next])
+				i = next + 1
+				runes++
+				continue
+			}
+			indent++
+			out.WriteByte('\n')
+			lines++
+			runes++
+			writeIndent(indent)
+		case '}', ']':
+			if indent > 0 {
+				indent--
+			}
+			out.WriteByte('\n')
+			lines++
+			runes++
+			writeIndent(indent)
+			out.WriteByte(b)
+			runes++
+		case ',':
+			out.WriteString(",\n")
+			lines++
+			runes += 2
+			writeIndent(indent)
+		case ':':
+			out.WriteString(": ")
+			runes += 2
+		default:
+			out.WriteByte(b)
+			runes++
+		}
+	}
+	if out.Len() == 0 {
+		return "", false
+	}
+	return out.String(), true
+}
+
+func skipJSONSpace(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r' || s[i] == '\n') {
+		i++
+	}
+	return i
 }
 
 // TokenizeJSON 复用 mygo/ui/syntax 的 json 词法器对 JSON 文本做语法着色。

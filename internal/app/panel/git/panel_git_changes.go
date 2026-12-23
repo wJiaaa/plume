@@ -64,15 +64,22 @@ func (a *view) ensureGitChangesCache(st *TabState) (*gitChangesCache, []gitutil.
 		return &gitChangesCache{}, nil, nil
 	}
 	cache := &st.changesCache
-	staged, unstaged := splitGitChanges(st.Status.Changes)
-	totalRaw := len(staged) + len(unstaged)
-	if cache.rev != st.StatusRev || cache.count != totalRaw || cache.cwd != st.Cwd ||
-		len(cache.stagedItems) != len(staged) || len(cache.unstagedItems) != len(unstaged) {
-		cache.stagedItems, cache.stagedAdded, cache.stagedRemoved = gitChangeDiffItems(staged, true)
-		cache.unstagedItems, cache.unstagedAdded, cache.unstagedRemoved = gitChangeDiffItems(unstaged, false)
-		cache.stagedTree, cache.unstagedTree = nil, nil
-		cache.rev, cache.count, cache.cwd = st.StatusRev, totalRaw, st.Cwd
+	rawLen := len(st.Status.Changes)
+	if cache.valid && cache.rev == st.StatusRev && cache.rawLen == rawLen && cache.cwd == st.Cwd {
+		return cache, cache.stagedChanges, cache.unstagedChanges
 	}
+	staged, unstaged := splitGitChanges(st.Status.Changes)
+	cache.stagedChanges = staged
+	cache.unstagedChanges = unstaged
+	cache.stagedItems, cache.stagedAdded, cache.stagedRemoved = gitChangeDiffItems(staged, true)
+	cache.unstagedItems, cache.unstagedAdded, cache.unstagedRemoved = gitChangeDiffItems(unstaged, false)
+	cache.stagedTree = nil
+	cache.unstagedTree = nil
+	cache.rev = st.StatusRev
+	cache.rawLen = rawLen
+	cache.count = len(staged) + len(unstaged)
+	cache.cwd = st.Cwd
+	cache.valid = true
 	return cache, staged, unstaged
 }
 
@@ -80,8 +87,8 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
 	isCleanMemo := ui.NewMemo(func() bool {
 		_ = panelRev.Get()
-		sc, uc := splitGitChanges(st.Status.Changes)
-		return len(sc) == 0 && len(uc) == 0 && !st.Loading
+		cache, _, _ := a.ensureGitChangesCache(st)
+		return cache.count == 0 && !st.Loading
 	})
 	host := ui.Column().Key(fmt.Sprintf("git-changes-host-%d", tabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	hostSize := host.Size()
@@ -108,7 +115,10 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 			}
 			anyExpandedMemo := ui.NewMemo(func() bool {
 				_ = panelRev.Get()
-				sc, uc := splitGitChanges(st.Status.Changes)
+				if len(st.OpenStaged) == 0 && len(st.OpenUnstaged) == 0 {
+					return false
+				}
+				_, sc, uc := a.ensureGitChangesCache(st)
 				for _, ch := range sc {
 					if st.OpenStaged[ch.Path] {
 						return true
@@ -133,7 +143,7 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 			})
 			ui.DynamicOn(toolbarKeyMemo.Get, func(tk gitChangesToolbarKey) {
 				a.buildGitDiffToolbar(tabID, tk.files, tk.added, tk.removed, tk.anyExpanded, tk.canSplit, tk.reduced, locales.In(tk.loc), func() {
-					sc, uc := splitGitChanges(st.Status.Changes)
+					_, sc, uc := a.ensureGitChangesCache(st)
 					a.toggleAllGitChanges(st, sc, uc)
 				})
 			})
@@ -199,7 +209,7 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 			if st.Status.Root == "" {
 				return gitCommentsKey{}
 			}
-			return gitCommentsKey{root: st.Status.Root, count: len(gitDiffComments.List(st.Status.Root)), loc: c.Locale()}
+			return gitCommentsKey{root: st.Status.Root, count: gitDiffComments.Count(st.Status.Root), loc: c.Locale()}
 		}, func(ck gitCommentsKey) {
 			if ck.root == "" || ck.count == 0 {
 				return

@@ -110,3 +110,48 @@ func TestWaitIndicatorGlyphsVisualAuditSnapshot(t *testing.T) {
 		t.Fatalf("编码 PNG 失败: %v", err)
 	}
 }
+
+func TestWaitGlyphSoftwareRasterScratchReuseAndLabelCache(t *testing.T) {
+	// 1. 验证 Orbit 与 Pulse 在软件后端复用光栅缓冲且渲染有效墨水像素。
+	for _, kind := range []string{"orbit", "pulse"} {
+		scratch := &WaitGlyphScratch{}
+		tt := ui.NewTester(func() {
+			ui.Box().Style(s.Width(24), s.Height(24), s.Background(s.RGB(255, 255, 255))).Draw(func(p *ui.Painter, r ui.Rect) {
+				PaintWaitGlyph(p, r, kind, "breathing", 0.6, s.RGB(24, 24, 27), 0, false, scratch)
+			})
+		}, 40, 40)
+		tt.Frame()
+		rgba1, bmp1 := scratch.raster.rgba, scratch.raster.bmp
+		if rgba1 == nil || bmp1 == nil {
+			tt.Close()
+			t.Fatalf("%s 软件后端未初始化复用光栅缓冲", kind)
+		}
+		tt.Frame()
+		if scratch.raster.rgba != rgba1 || scratch.raster.bmp != bmp1 {
+			tt.Close()
+			t.Fatalf("%s 连续帧应复用光栅缓冲", kind)
+		}
+		tt.Close()
+	}
+
+	// 2. 验证 shimmerLabelCache 在 (txt, fontSize) 未变时复用同一 *ui.TextLayout 指针。
+	var cache shimmerLabelCache
+	shapeCalls := 0
+	fakeShaper := func(_ string, _ s.Attr, _ float32) *ui.TextLayout {
+		shapeCalls++
+		return &ui.TextLayout{Width: 42, Height: 16}
+	}
+	l1 := cache.shape("Thinking", 13, fakeShaper)
+	l2 := cache.shape("Thinking", 13, fakeShaper)
+	if l1 != l2 || shapeCalls != 1 {
+		t.Fatalf("相同 (txt, fontSize) 应命中缓存：same=%v calls=%d", l1 == l2, shapeCalls)
+	}
+	l3 := cache.shape("Working", 13, fakeShaper)
+	if l3 == l1 || shapeCalls != 2 {
+		t.Fatalf("文本变化后应重新排版：same=%v calls=%d", l3 == l1, shapeCalls)
+	}
+	l4 := cache.shape("Working", 15, fakeShaper)
+	if l4 == l3 || shapeCalls != 3 {
+		t.Fatalf("字号变化后应重新排版：same=%v calls=%d", l4 == l3, shapeCalls)
+	}
+}

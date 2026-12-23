@@ -194,13 +194,19 @@ func (snapshot *WorkspacePathSnapshot) find(query string) (matches []state.Works
 	return matches, false
 }
 
+// LocateWorkspaceQuery 在总索引截断时执行有界目录遍历以按后缀定位工作区路径，防止超大仓库失控全盘扫描。
 func LocateWorkspaceQuery(root, query string) []state.WorkspacePathMatch {
+	return locateWorkspaceQueryWithLimit(root, query, workspaceFallbackWalkLimit)
+}
+
+func locateWorkspaceQueryWithLimit(root, query string, maxVisited int) []state.WorkspacePathMatch {
 	if !WorkspacePathHasSymlink(root, query) {
 		if exact := statWorkspacePath(filepath.Join(root, filepath.FromSlash(query)), query); len(exact) > 0 {
 			return exact
 		}
 	}
 	matches := make([]state.WorkspacePathMatch, 0, 2)
+	visited := 0
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if entry != nil && entry.IsDir() {
@@ -219,6 +225,12 @@ func LocateWorkspaceQuery(root, query string) []state.WorkspacePathMatch {
 		}
 		if entry.IsDir() && (workspaceIndexSkipDirs[entry.Name()] || strings.HasPrefix(entry.Name(), ".")) {
 			return filepath.SkipDir
+		}
+		if maxVisited > 0 {
+			visited++
+			if visited > maxVisited {
+				return workspaceFallbackWalkLimitError
+			}
 		}
 		if !entry.IsDir() && (!entry.Type().IsRegular() || workspace.IsSecretPath(path)) {
 			return nil
@@ -242,7 +254,7 @@ func LocateWorkspaceQuery(root, query string) []state.WorkspacePathMatch {
 		}
 		return nil
 	})
-	if walkErr != nil && !errors.Is(walkErr, workspaceLocateLimitError) {
+	if walkErr != nil && !errors.Is(walkErr, workspaceLocateLimitError) && !errors.Is(walkErr, workspaceFallbackWalkLimitError) {
 		return matches
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].RelPath < matches[j].RelPath })
@@ -276,11 +288,16 @@ func addContextWaiter(waiters *map[*ui.Context]struct{}, ctx *ui.Context) {
 	(*waiters)[ctx] = struct{}{}
 }
 
-// RevisionFor 返回指定窗口上下文的响应式索引修订号；无上下文时退回原子快照。
-// 采用活跃引用计数回收冷条目，严禁清表误杀仍在监听的主窗信号。
-func (s *WorkspaceIndexStore) RevisionFor(ctx *ui.Context) uint64 {
+// PeekRevision 无锁读取当前工作区索引修订号原子快照，供非订阅路径复用。
+func (s *WorkspaceIndexStore) PeekRevision() uint64 {
+	return s.Revision.Load()
+}
+
+// RevisionSignalFor 返回绑定到窗口上下文 ctx 的响应式索引修订号信号，并在当前 UI 所有者销毁时自动回收引用；
+// 视图挂载期应调用一次并复用返回的信号句柄，避免高频渲染帧重复加锁与注册 OnCleanup。
+func (s *WorkspaceIndexStore) RevisionSignalFor(ctx *ui.Context) *ui.Signal[uint64] {
 	if ctx == nil {
-		return s.Revision.Load()
+		return nil
 	}
 	s.Mu.Lock()
 	if s.revSigs == nil {
@@ -312,7 +329,16 @@ func (s *WorkspaceIndexStore) RevisionFor(ctx *ui.Context) uint64 {
 		}
 		s.Mu.Unlock()
 	})
-	return sig.Get()
+	return sig
+}
+
+// RevisionFor 返回指定窗口上下文的响应式索引修订号；无上下文时退回原子快照。
+// 采用活跃引用计数回收冷条目，严禁清表误杀仍在监听的主窗信号。
+func (s *WorkspaceIndexStore) RevisionFor(ctx *ui.Context) uint64 {
+	if sig := s.RevisionSignalFor(ctx); sig != nil {
+		return sig.Get()
+	}
+	return s.PeekRevision()
 }
 
 func (s *WorkspaceIndexStore) removeContextWaitersLocked(ctx *ui.Context) {

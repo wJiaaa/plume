@@ -3,6 +3,8 @@ package running
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -14,6 +16,76 @@ import (
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
+
+// runningViewSnapEqual 比较运行行快照的可见展示语义，屏蔽隐藏槽或展示值未变时的逐 token 下游重算与 ShapeText 抖动。
+// 定时器唤醒间隔 nextWake 由外部 Effect 独立跟踪，因此不纳入展示等值判断。
+func runningViewSnapEqual(a, b runningViewSnap) bool {
+	if a.mode != b.mode || a.turnKey != b.turnKey {
+		return false
+	}
+	switch a.mode {
+	case 1:
+		return true
+	case 0:
+		return a.waitStyle == b.waitStyle &&
+			a.waitText == b.waitText &&
+			a.modelID == b.modelID &&
+			a.modelName == b.modelName
+	default:
+		if a.waitStyle != b.waitStyle ||
+			a.mood != b.mood ||
+			a.factKey != b.factKey ||
+			a.factText != b.factText ||
+			a.idleText != b.idleText ||
+			a.retrying != b.retrying ||
+			a.showRate != b.showRate ||
+			a.showTrace != b.showTrace ||
+			a.tokens != b.tokens ||
+			a.statusKey != b.statusKey ||
+			a.statusText != b.statusText ||
+			a.statusWarn != b.statusWarn ||
+			a.modelID != b.modelID ||
+			a.modelName != b.modelName {
+			return false
+		}
+		if max(0, int(a.elapsed/time.Second)) != max(0, int(b.elapsed/time.Second)) {
+			return false
+		}
+		if a.showRate && int(math.Round(a.liveRate*10)) != int(math.Round(b.liveRate*10)) {
+			return false
+		}
+		if a.showTrace && !slices.Equal(a.arrivals, b.arrivals) {
+			return false
+		}
+		return true
+	}
+}
+
+type cachedRunningLabelWidth struct {
+	text  string
+	width float32
+	valid bool
+}
+
+func (w *cachedRunningLabelWidth) measure(c *ui.Context, text string) float32 {
+	if text == "" {
+		w.text, w.width, w.valid = "", 0, true
+		return 0
+	}
+	if w.valid && w.text == text {
+		return w.width
+	}
+	measured := measureRunningLabelW(c, text)
+	w.text, w.width, w.valid = text, measured, true
+	return measured
+}
+
+type runningRowWidthCache struct {
+	elapsed cachedRunningLabelWidth
+	tokens  cachedRunningLabelWidth
+	rate    cachedRunningLabelWidth
+	stage   cachedRunningLabelWidth
+}
 
 const (
 	runningTailNone uint8 = iota

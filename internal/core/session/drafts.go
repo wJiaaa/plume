@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/storage/sqlitedb"
@@ -29,15 +30,140 @@ const (
 	WALCheckpointThresholdBytes int64 = sqlitedb.DefaultWALCheckpointThresholdBytes
 )
 
+type pendingDraftPiece struct {
+	index int
+	typ   string
+	reset bool
+	buf   []byte
+}
+
 type sessionDraft struct {
-	head        DraftHead
-	headWritten bool
-	nextN       int
-	lastSnap    []draftBlock
-	pending     []DraftPiece
-	updatedAt   int64
-	timer       *time.Timer
-	retryCount  int
+	head         DraftHead
+	headWritten  bool
+	nextN        int
+	lastSnap     []draftBlock
+	pending      []pendingDraftPiece
+	pendingRunes int
+	updatedAt    int64
+	timer        *time.Timer
+	retryCount   int
+}
+
+func (m *draftManager) ensureEntryLocked(sessionID string, head DraftHead) *sessionDraft {
+	d, ok := m.entries[sessionID]
+	if !ok {
+		d = &sessionDraft{head: head}
+		m.entries[sessionID] = d
+		return d
+	}
+	if head.Model != "" {
+		d.head.Model = head.Model
+	}
+	if head.Provider != "" {
+		d.head.Provider = head.Provider
+	}
+	if d.head.Timestamp == 0 {
+		d.head.Timestamp = head.Timestamp
+	}
+	return d
+}
+
+func (d *sessionDraft) appendPendingPieceLocked(idx int, typ, text string, reset bool) {
+	if reset {
+		kept := d.pending[:0]
+		for _, existing := range d.pending {
+			if existing.index != idx {
+				kept = append(kept, existing)
+			}
+		}
+		d.pending = append(kept, pendingDraftPiece{
+			index: idx,
+			typ:   typ,
+			reset: true,
+			buf:   append([]byte(nil), text...),
+		})
+		d.pendingRunes = pendingDraftRuneCount(d.pending)
+		return
+	}
+	if n := len(d.pending); n > 0 && d.pending[n-1].index == idx && d.pending[n-1].typ == typ {
+		d.pending[n-1].buf = append(d.pending[n-1].buf, text...)
+		d.pendingRunes += utf8.RuneCountInString(text)
+		return
+	}
+	d.pending = append(d.pending, pendingDraftPiece{
+		index: idx,
+		typ:   typ,
+		buf:   append([]byte(nil), text...),
+	})
+	d.pendingRunes += utf8.RuneCountInString(text)
+}
+
+func (d *sessionDraft) applySnapshotLocked(cur []draftBlock) bool {
+	prev := d.lastSnap
+	hasNew := false
+	for i, c := range cur {
+		if i >= len(prev) {
+			if c.Text != "" {
+				d.appendPendingPieceLocked(i, c.Type, c.Text, false)
+				hasNew = true
+			}
+			continue
+		}
+		p := prev[i]
+		pText := p.text()
+		if p.Type != c.Type {
+			d.appendPendingPieceLocked(i, c.Type, c.Text, true)
+			hasNew = true
+			continue
+		}
+		if c.Text == pText {
+			continue
+		}
+		if len(c.Text) > len(pText) && matchesPrefixWithTailCheck(pText, c.Text) {
+			d.appendPendingPieceLocked(i, c.Type, c.Text[len(pText):], false)
+			hasNew = true
+		} else {
+			d.appendPendingPieceLocked(i, c.Type, c.Text, true)
+			hasNew = true
+		}
+	}
+	// 当块数量缩减（如重试清屏或块被移除）时，显式清空尾部旧块，防止崩溃恢复残留幽灵块。
+	for i := len(cur); i < len(prev); i++ {
+		d.appendPendingPieceLocked(i, prev[i].Type, "", true)
+		hasNew = true
+	}
+	if len(cur) == 0 {
+		d.lastSnap = d.lastSnap[:0]
+	} else {
+		d.lastSnap = append(d.lastSnap[:0], cur...)
+	}
+	return hasNew
+}
+
+func (d *sessionDraft) takePendingLocked() []DraftPiece {
+	if len(d.pending) == 0 {
+		return nil
+	}
+	out := make([]DraftPiece, len(d.pending))
+	for i, p := range d.pending {
+		out[i] = DraftPiece{
+			Index: p.index,
+			Type:  p.typ,
+			Text:  string(p.buf),
+			Reset: p.reset,
+		}
+	}
+	d.pending = nil
+	d.pendingRunes = 0
+	return out
+}
+
+func pendingDraftRuneCount(pieces []pendingDraftPiece) int {
+	total := 0
+	for _, p := range pieces {
+		total += utf8.RuneCount(p.buf)
+	}
+	return total
 }
 
 type draftManager struct {
@@ -86,7 +212,8 @@ func (s *Store) UpdateDraft(ctx context.Context, sessionID string, head DraftHea
 	if s.drafts == nil || sessionID == "" {
 		return nil
 	}
-	filtered := filterDraftBlocks(content)
+	var stackBlocks [4]draftBlock
+	filtered := filterDraftBlocksInto(stackBlocks[:0], content)
 	now := time.Now().UnixMilli()
 	if head.Timestamp == 0 {
 		head.Timestamp = now
@@ -97,31 +224,61 @@ func (s *Store) UpdateDraft(ctx context.Context, sessionID string, head DraftHea
 		s.drafts.mu.Unlock()
 		return nil
 	}
-	d, ok := s.drafts.entries[sessionID]
-	if !ok {
-		d = &sessionDraft{head: head}
-		s.drafts.entries[sessionID] = d
-	} else {
-		if head.Model != "" {
-			d.head.Model = head.Model
-		}
-		if head.Provider != "" {
-			d.head.Provider = head.Provider
-		}
-		if d.head.Timestamp == 0 {
-			d.head.Timestamp = head.Timestamp
-		}
-	}
-
-	pieces := takeDraftPieces(d.lastSnap, filtered)
-	d.lastSnap = cloneDraftBlocks(filtered)
+	d := s.drafts.ensureEntryLocked(sessionID, head)
 	d.updatedAt = now
-	if len(pieces) > 0 {
-		d.pending = mergeDraftPieces(d.pending, pieces)
+	if d.applySnapshotLocked(filtered) {
 		d.retryCount = 0
 	}
 
-	needFlushNow := !d.headWritten || pendingRuneCount(d.pending) >= DraftBatchChars
+	return s.scheduleOrFlushDraftLocked(ctx, sessionID, d)
+}
+
+// AppendDraftDelta 直接追加单块流式增量（仅接受 "text" 或 "thinking"），
+// 跳过整段快照构造与前缀比对，保持首包立即、后续 80ms 或 8KB 批量落盘语义。
+func (s *Store) AppendDraftDelta(ctx context.Context, sessionID string, head DraftHead, blockType, delta string) error {
+	if s == nil || s.drafts == nil || sessionID == "" || delta == "" {
+		return nil
+	}
+	if blockType != "text" && blockType != "thinking" {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	if head.Timestamp == 0 {
+		head.Timestamp = now
+	}
+
+	s.drafts.mu.Lock()
+	if s.drafts.closed {
+		s.drafts.mu.Unlock()
+		return nil
+	}
+	d := s.drafts.ensureEntryLocked(sessionID, head)
+	idx := -1
+	for i := range d.lastSnap {
+		if d.lastSnap[i].Type == blockType {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		idx = len(d.lastSnap)
+		d.lastSnap = append(d.lastSnap, draftBlock{Type: blockType})
+	}
+	if d.lastSnap[idx].Text != "" && len(d.lastSnap[idx].buf) == 0 {
+		d.lastSnap[idx].buf = append(d.lastSnap[idx].buf, d.lastSnap[idx].Text...)
+		d.lastSnap[idx].Text = ""
+	}
+	d.lastSnap[idx].buf = append(d.lastSnap[idx].buf, delta...)
+	d.updatedAt = now
+	d.appendPendingPieceLocked(idx, blockType, delta, false)
+	d.retryCount = 0
+
+	return s.scheduleOrFlushDraftLocked(ctx, sessionID, d)
+}
+
+// scheduleOrFlushDraftLocked 须在持有 s.drafts.mu 时调用，并负责在返回前释放 s.drafts.mu。
+func (s *Store) scheduleOrFlushDraftLocked(ctx context.Context, sessionID string, d *sessionDraft) error {
+	needFlushNow := !d.headWritten || d.pendingRunes >= DraftBatchChars
 	if needFlushNow {
 		if d.timer != nil {
 			d.timer.Stop()
@@ -240,8 +397,7 @@ func (s *Store) flushDraftLocked(ctx context.Context, rw *sqlitedb.DB, sessionID
 	if updatedAt == 0 {
 		updatedAt = time.Now().UnixMilli()
 	}
-	inflight := d.pending
-	d.pending = nil
+	inflight := d.takePendingLocked()
 	s.drafts.mu.Unlock()
 
 	headJSON, err := json.Marshal(head)
@@ -300,7 +456,18 @@ func (s *Store) restorePending(sessionID string, target *sessionDraft, inflight 
 	}
 	s.drafts.mu.Lock()
 	if cur, ok := s.drafts.entries[sessionID]; ok && cur == target {
-		cur.pending = mergeDraftPieces(inflight, cur.pending)
+		existing := cur.takePendingLocked()
+		merged := mergeDraftPieces(inflight, existing)
+		cur.pending = make([]pendingDraftPiece, len(merged))
+		for i, p := range merged {
+			cur.pending[i] = pendingDraftPiece{
+				index: p.Index,
+				typ:   p.Type,
+				reset: p.Reset,
+				buf:   append([]byte(nil), p.Text...),
+			}
+		}
+		cur.pendingRunes = pendingDraftRuneCount(cur.pending)
 		cur.retryCount++
 		// 因为持久磁盘故障（如磁盘满/只读）下反复 80ms 刷盘会造成写锁风暴，超过重试上限后停止自动重排，
 		// 保留内存 pending 供后续显式 UpdateDraft / FlushDraft 恢复。

@@ -97,3 +97,35 @@ func TestReplyTransformOversizedInputPassthroughAndInvalidRuleSkipped(t *testing
 		t.Fatal("oversized input exceeding MaxReplyTransformInputBytes must pass through unchanged")
 	}
 }
+
+func TestReplyTransformLargeFencedBlockAndMultiRuleReuse(t *testing.T) {
+	var st Store
+	st.SetReplyTransformRules("vendor.multi", []uischema.ReplyTransformRule{
+		{ID: "noop-1", Match: `NEVER_MATCH_ALPHA`, Replace: "X", Scope: uischema.ReplyScopeProse},
+		{ID: "noop-2", Match: `NEVER_MATCH_BETA`, Replace: "Y", Scope: uischema.ReplyScopeCode},
+		{ID: "prose-ticket", Match: `TICKET-(\d+)`, Replace: `[TICKET-$1](https://example.com/$1)`, Scope: uischema.ReplyScopeProse},
+		{ID: "code-tag", Match: `OLD_CONST`, Replace: `NEW_CONST`, Scope: uischema.ReplyScopeCode},
+	})
+
+	var b strings.Builder
+	b.WriteString("Header TICKET-7 and inline `OLD_CONST`.\n```go\n")
+	for range 2000 {
+		b.WriteString("const item = OLD_CONST // TICKET-7 must remain untouched\n")
+	}
+	b.WriteString("```\nFooter TICKET-9.\n")
+	src := b.String()
+
+	got := st.ApplyReplyTransforms(src)
+	if !strings.Contains(got, "Header [TICKET-7](https://example.com/7) and inline `NEW_CONST`.") {
+		t.Fatalf("expected header prose and inline code rewritten, got prefix=%q", got[:120])
+	}
+	if !strings.Contains(got, "Footer [TICKET-9](https://example.com/9).") {
+		t.Fatalf("expected footer prose rewritten, got suffix=%q", got[len(got)-80:])
+	}
+	if strings.Contains(got, "OLD_CONST") {
+		t.Fatal("expected all code-scope OLD_CONST occurrences rewritten")
+	}
+	if strings.Count(got, "// TICKET-7 must remain untouched") != 2000 {
+		t.Fatalf("expected fenced code block TICKET-7 untouched across all 2000 lines, count=%d", strings.Count(got, "// TICKET-7 must remain untouched"))
+	}
+}

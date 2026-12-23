@@ -408,9 +408,8 @@ func (a *view) sectionHeader(
 								list, cnt := summaryFn()
 								mark, active := sidebarsess.GroupActivityOf(a.app, a.host.Sessions, list)
 								return summaryKey{mark: mark, active: active, count: cnt}
-							}, func(_ summaryKey) {
-								list, cnt := summaryFn()
-								sidebarsess.BuildGroupActivity(a.app, a.host.Sessions, list, cnt, s.Color{})
+							}, func(sk summaryKey) {
+								sidebarsess.BuildGroupActivityResolved(a.app, sk.mark, sk.active, sk.count, s.Color{})
 							})
 						})
 					})

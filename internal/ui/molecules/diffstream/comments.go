@@ -60,18 +60,36 @@ func (c DiffComment) LineRangeLabel() string {
 	return fmt.Sprintf("L%d-%d", c.StartLine, c.EndLine)
 }
 
-// CommentStore 按仓库根目录隔离管理内存态 Diff 评论，支持确定性排序与刷新后防漂移重定位。
+// CommentStore 按仓库根目录隔离管理内存态 Diff 评论，支持确定性排序、文件级修订计数与刷新后防漂移重定位。
 type CommentStore struct {
-	mu      sync.RWMutex
-	nextSeq int64
-	byRepo  map[string][]DiffComment
+	mu           sync.RWMutex
+	nextSeq      int64
+	seqRev       uint64
+	byRepo       map[string][]DiffComment
+	repoClearRev map[string]uint64
+	fileRev      map[string]map[string]uint64
 }
 
 // NewCommentStore 构造一个新的内存 Diff 评论仓库。
 func NewCommentStore() *CommentStore {
 	return &CommentStore{
-		byRepo: map[string][]DiffComment{},
+		byRepo:       map[string][]DiffComment{},
+		repoClearRev: map[string]uint64{},
+		fileRev:      map[string]map[string]uint64{},
 	}
+}
+
+func (s *CommentStore) bumpFileRevLocked(repoKey, cleanPath string) {
+	s.seqRev++
+	if s.fileRev == nil {
+		s.fileRev = map[string]map[string]uint64{}
+	}
+	perFile := s.fileRev[repoKey]
+	if perFile == nil {
+		perFile = map[string]uint64{}
+		s.fileRev[repoKey] = perFile
+	}
+	perFile[cleanPath] = s.seqRev
 }
 
 func normalizeRepoKey(repoRoot string) string {
@@ -114,6 +132,7 @@ func (s *CommentStore) Add(repoRoot string, c DiffComment) DiffComment {
 		c.ID = fmt.Sprintf("dc-%d", s.nextSeq)
 	}
 	s.byRepo[key] = append(s.byRepo[key], c)
+	s.bumpFileRevLocked(key, c.Path)
 	return c
 }
 
@@ -130,6 +149,7 @@ func (s *CommentStore) Update(repoRoot, id, body string) bool {
 	for i := range list {
 		if list[i].ID == id {
 			list[i].Body = trimmed
+			s.bumpFileRevLocked(key, list[i].Path)
 			return true
 		}
 	}
@@ -147,12 +167,14 @@ func (s *CommentStore) Delete(repoRoot, id string) bool {
 	list := s.byRepo[key]
 	for i := range list {
 		if list[i].ID == id {
+			delPath := list[i].Path
 			list = append(list[:i], list[i+1:]...)
 			if len(list) == 0 {
 				delete(s.byRepo, key)
 			} else {
 				s.byRepo[key] = list
 			}
+			s.bumpFileRevLocked(key, delPath)
 			return true
 		}
 	}
@@ -167,7 +189,33 @@ func (s *CommentStore) Clear(repoRoot string) {
 	}
 	s.mu.Lock()
 	delete(s.byRepo, key)
+	if s.fileRev != nil {
+		delete(s.fileRev, key)
+	}
+	s.seqRev++
+	if s.repoClearRev == nil {
+		s.repoClearRev = map[string]uint64{}
+	}
+	s.repoClearRev[key] = s.seqRev
 	s.mu.Unlock()
+}
+
+// FileRev 返回指定仓库内单个文件的评论修订号（O(1)、零分配），供视图按文件精准感知评论变更。
+func (s *CommentStore) FileRev(repoRoot, path string) uint64 {
+	key := normalizeRepoKey(repoRoot)
+	cleanPath := filepath.ToSlash(strings.TrimSpace(path))
+	if key == "" || cleanPath == "" {
+		return 0
+	}
+	s.mu.RLock()
+	rev := s.repoClearRev[key]
+	if perFile := s.fileRev[key]; perFile != nil {
+		if fr := perFile[cleanPath]; fr > rev {
+			rev = fr
+		}
+	}
+	s.mu.RUnlock()
+	return rev
 }
 
 // Count 返回指定仓库当前的评论总数。
@@ -205,16 +253,43 @@ func (s *CommentStore) List(repoRoot string) []DiffComment {
 
 // ListForFile 返回指定仓库下单个文件的已排序评论列表。
 func (s *CommentStore) ListForFile(repoRoot, path string) []DiffComment {
+	key := normalizeRepoKey(repoRoot)
 	cleanPath := filepath.ToSlash(strings.TrimSpace(path))
-	if cleanPath == "" {
+	if key == "" || cleanPath == "" {
 		return nil
 	}
-	all := s.List(repoRoot)
-	var out []DiffComment
-	for _, item := range all {
-		if item.Path == cleanPath {
-			out = append(out, item)
+	s.mu.RLock()
+	raw := s.byRepo[key]
+	if len(raw) == 0 {
+		s.mu.RUnlock()
+		return nil
+	}
+	matched := 0
+	for i := range raw {
+		if raw[i].Path == cleanPath {
+			matched++
 		}
+	}
+	if matched == 0 {
+		s.mu.RUnlock()
+		return nil
+	}
+	out := make([]DiffComment, 0, matched)
+	for i := range raw {
+		if raw[i].Path != cleanPath {
+			continue
+		}
+		cp := raw[i]
+		if len(raw[i].Excerpt) > 0 {
+			cp.Excerpt = append([]string(nil), raw[i].Excerpt...)
+		} else {
+			cp.Excerpt = nil
+		}
+		out = append(out, cp)
+	}
+	s.mu.RUnlock()
+	if len(out) > 1 {
+		sortDiffComments(out)
 	}
 	return out
 }
@@ -229,6 +304,7 @@ func (s *CommentStore) ReconcileFile(repoRoot, path string, oldLines, newLines [
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	list := s.byRepo[key]
+	changed := false
 	for i := range list {
 		c := &list[i]
 		if c.Path != cleanPath {
@@ -238,7 +314,17 @@ func (s *CommentStore) ReconcileFile(repoRoot, path string, oldLines, newLines [
 		if c.Side == CommentSideOld {
 			lines = oldLines
 		}
+		prevStart := c.StartLine
+		prevEnd := c.EndLine
+		prevKey := c.AnchorKey
+		prevStale := c.Stale
 		reconcileSingleComment(c, lines)
+		if c.StartLine != prevStart || c.EndLine != prevEnd || c.AnchorKey != prevKey || c.Stale != prevStale {
+			changed = true
+		}
+	}
+	if changed {
+		s.bumpFileRevLocked(key, cleanPath)
 	}
 }
 

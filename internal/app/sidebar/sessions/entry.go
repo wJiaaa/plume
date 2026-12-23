@@ -109,6 +109,11 @@ func BuildGroupActivity(a *state.App, h *Host, sessions []session.Summary, count
 	newView(a, h).buildGroupActivity(sessions, count, countColor)
 }
 
+// BuildGroupActivityResolved 直接按已解析的分组活动状态渲染徽章或计数，避免在 DynamicOn 内二次扫描分组。
+func BuildGroupActivityResolved(a *state.App, mark GroupActivityMark, activeCount, count int, countColor s.Color) {
+	newView(a, nil).buildGroupActivityResolved(mark, activeCount, count, countColor)
+}
+
 func BuildProjectSortMenu(a *state.App, h *Host) {
 	newView(a, h).buildProjectSortMenu()
 }

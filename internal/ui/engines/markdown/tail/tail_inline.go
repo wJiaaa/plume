@@ -13,7 +13,8 @@ type openInlineDelim struct {
 }
 
 func closeStreamingInline(text string) (visibleLen int, closers string, trailSpace string) {
-	var open []openInlineDelim
+	var openBuf [8]openInlineDelim
+	open := openBuf[:0]
 	end := len(text)
 	i := 0
 
@@ -146,6 +147,8 @@ scan:
 	trailSpace = body[len(bodyTrim):]
 
 	var b strings.Builder
+	singleCloser := ""
+	closerCount := 0
 	for k := len(open) - 1; k >= 0; k-- {
 		o := open[k]
 		if o.at >= len(bodyTrim) {
@@ -155,8 +158,19 @@ scan:
 			bodyTrim = bodyTrim[:o.at]
 			trailSpace = ""
 		} else {
-			b.WriteString(o.fence)
+			if closerCount == 0 {
+				singleCloser = o.fence
+			} else {
+				if closerCount == 1 {
+					b.WriteString(singleCloser)
+				}
+				b.WriteString(o.fence)
+			}
+			closerCount++
 		}
+	}
+	if closerCount == 1 {
+		return len(bodyTrim), singleCloser, trailSpace
 	}
 	return len(bodyTrim), b.String(), trailSpace
 }

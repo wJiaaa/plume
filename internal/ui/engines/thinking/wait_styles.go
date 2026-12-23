@@ -3,6 +3,7 @@ package thinking
 
 import (
 	"math"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -170,9 +171,10 @@ var (
 	pulseReducedUniform = pulseGridShader.Uniform("Reduced")
 )
 
-// WaitGlyphScratch 归属单个等待指示器元素复用着色器值与 3D 思考球缓冲，实现零每帧堆分配。
+// WaitGlyphScratch 归属单个等待指示器元素复用着色器值、软件光栅位图与 3D 思考球缓冲，实现零每帧堆分配。
 type WaitGlyphScratch struct {
 	rose      RoseScratch
+	raster    glyphRasterScratch
 	orbitVals *shader.Values
 	pulseVals *shader.Values
 	orb       RenderScratch
@@ -182,13 +184,114 @@ type WaitGlyphScratch struct {
 	hasOrbRes bool
 }
 
-// PaintOrbitFrame 将双轨星环绘制到 box 中。
+func orbitShaderPt(th, cosA, sinA float64) (float32, float32) {
+	lx := 23.5 * math.Cos(th)
+	ly := 11.2 * math.Sin(th)
+	return float32(32.0 + lx*cosA - ly*sinA), float32(32.0 + lx*sinA + ly*cosA)
+}
+
+func paintOrbitRaster(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s.Color, reduced bool, scratch *WaitGlyphScratch) {
+	pixW, pixH, offX, offY, uToPx, aaPx, dst, ok := scratch.raster.prepare(painter, box)
+	if !ok {
+		return
+	}
+	alphaBuf := scratch.raster.alphaBuf
+	const (
+		c1 = 0.80901699
+		s1 = 0.58778525
+		c2 = 0.80901699
+		s2 = -0.58778525
+	)
+	guideRad := float32(1.45) * uToPx
+	p1x, p1y := orbitShaderPt(0, c1, s1)
+	p1x, p1y = offX+p1x*uToPx, offY+p1y*uToPx
+	p2x, p2y := orbitShaderPt(0, c2, s2)
+	p2x, p2y = offX+p2x*uToPx, offY+p2y*uToPx
+	for i := 1; i <= 36; i++ {
+		th := 2.0 * math.Pi * float64(i) / 36.0
+		n1x, n1y := orbitShaderPt(th, c1, s1)
+		n1x, n1y = offX+n1x*uToPx, offY+n1y*uToPx
+		n2x, n2y := orbitShaderPt(th, c2, s2)
+		n2x, n2y = offX+n2x*uToPx, offY+n2y*uToPx
+		splatMaxCapsule(alphaBuf, pixW, pixH, p1x, p1y, n1x, n1y, guideRad, aaPx, 0.26)
+		splatMaxCapsule(alphaBuf, pixW, pixH, p2x, p2y, n2x, n2y, guideRad, aaPx, 0.26)
+		p1x, p1y = n1x, n1y
+		p2x, p2y = n2x, n2y
+	}
+
+	breath := float32(0.55)
+	if !reduced {
+		breath = float32(0.42 + 0.30*(0.5+0.5*math.Sin(elapsedSec*3.0)))
+	}
+	splatMaxDot(alphaBuf, pixW, pixH, offX+32.0*uToPx, offY+32.0*uToPx, float32(2.35)*uToPx, aaPx, breath)
+
+	t := elapsedSec
+	if reduced {
+		t = 0.45
+	}
+	h1 := 2.35 * t
+	h2 := -2.35*t + 2.4
+	ax, ay := orbitShaderPt(h1-1.35, c1, s1)
+	ax, ay = offX+ax*uToPx, offY+ay*uToPx
+	bx, by := orbitShaderPt(h2+1.35, c2, s2)
+	bx, by = offX+bx*uToPx, offY+by*uToPx
+	for i := 1; i <= 18; i++ {
+		sMid := (float64(i) - 0.5) / 18.0
+		th1 := (h1 - 1.35) + 1.35*float64(i)/18.0
+		th2 := (h2 + 1.35) - 1.35*float64(i)/18.0
+		nAx, nAy := orbitShaderPt(th1, c1, s1)
+		nAx, nAy = offX+nAx*uToPx, offY+nAy*uToPx
+		nBx, nBy := orbitShaderPt(th2, c2, s2)
+		nBx, nBy = offX+nBx*uToPx, offY+nBy*uToPx
+		rad := float32(0.5*(1.2+4.8*math.Pow(sMid, 0.9))) * uToPx
+		w := float32(math.Pow(sMid, 1.7))
+		splatMaxCapsule(alphaBuf, pixW, pixH, ax, ay, nAx, nAy, rad, aaPx, w)
+		splatMaxCapsule(alphaBuf, pixW, pixH, bx, by, nBx, nBy, rad, aaPx, w)
+		ax, ay = nAx, nAy
+		bx, by = nBx, nBy
+	}
+	headRad := float32(3.5) * uToPx
+	splatMaxDot(alphaBuf, pixW, pixH, ax, ay, headRad, aaPx, 0.96)
+	splatMaxDot(alphaBuf, pixW, pixH, bx, by, headRad, aaPx, 0.96)
+	scratch.raster.flush(painter, pixW, pixH, ink, dst)
+}
+
+func paintPulseRaster(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s.Color, reduced bool, scratch *WaitGlyphScratch) {
+	pixW, pixH, offX, offY, uToPx, aaPx, dst, ok := scratch.raster.prepare(painter, box)
+	if !ok {
+		return
+	}
+	alphaBuf := scratch.raster.alphaBuf
+	t := elapsedSec * 3.6
+	if reduced {
+		t = 0.85
+	}
+	for row := 0; row < 3; row++ {
+		cy := offY + (16.5+float32(row)*15.5)*uToPx
+		for col := 0; col < 3; col++ {
+			cx := offX + (16.5+float32(col)*15.5)*uToPx
+			phase := t - float64(row+col)*0.68
+			wave := 0.5 + 0.5*math.Sin(phase)
+			eased := wave * wave * (3.0 - 2.0*wave)
+			rad := float32(3.45+1.50*eased) * uToPx
+			alpha := float32(0.28 + 0.68*eased)
+			splatMaxDot(alphaBuf, pixW, pixH, cx, cy, rad, aaPx, alpha)
+		}
+	}
+	scratch.raster.flush(painter, pixW, pixH, ink, dst)
+}
+
+// PaintOrbitFrame 将双轨星环绘制到 box 中（非 GPU 加速路径自动走原生 Go 光栅化）。
 func PaintOrbitFrame(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s.Color, reduced bool, scratch *WaitGlyphScratch) {
 	if painter == nil || box.W <= 0 || box.H <= 0 {
 		return
 	}
 	if scratch == nil {
 		scratch = &WaitGlyphScratch{}
+	}
+	if !painter.Accelerated() {
+		paintOrbitRaster(painter, box, elapsedSec, ink, reduced, scratch)
+		return
 	}
 	if scratch.orbitVals == nil {
 		scratch.orbitVals = orbitSmoothShader.NewValues()
@@ -203,13 +306,17 @@ func PaintOrbitFrame(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s
 	orbitSmoothShader.Draw(painter, box, shader.Options{Values: scratch.orbitVals})
 }
 
-// PaintPulseFrame 将 3×3 韵律矩阵绘制到 box 中。
+// PaintPulseFrame 将 3×3 韵律矩阵绘制到 box 中（非 GPU 加速路径自动走原生 Go 光栅化）。
 func PaintPulseFrame(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s.Color, reduced bool, scratch *WaitGlyphScratch) {
 	if painter == nil || box.W <= 0 || box.H <= 0 {
 		return
 	}
 	if scratch == nil {
 		scratch = &WaitGlyphScratch{}
+	}
+	if !painter.Accelerated() {
+		paintPulseRaster(painter, box, elapsedSec, ink, reduced, scratch)
+		return
 	}
 	if scratch.pulseVals == nil {
 		scratch.pulseVals = pulseGridShader.NewValues()
@@ -320,9 +427,40 @@ func DrawWaitIndicator(
 	return row
 }
 
+type shimmerLabelCache struct {
+	styleAttr s.Attr
+	txt       string
+	fontSize  float32
+	layout    *ui.TextLayout
+}
+
+func (lc *shimmerLabelCache) shape(txt string, fontSize float32, shaper func(string, s.Attr, float32) *ui.TextLayout) *ui.TextLayout {
+	if lc.layout != nil && lc.txt == txt && lc.fontSize == fontSize {
+		return lc.layout
+	}
+	if lc.layout == nil || lc.fontSize != fontSize {
+		lc.styleAttr = s.Of(s.FontSize(fontSize), s.FontWeight(500))
+	}
+	lc.txt = txt
+	lc.fontSize = fontSize
+	lc.layout = shaper(txt, lc.styleAttr, 0)
+	return lc.layout
+}
+
 // DrawShimmerLabel 渲染带 1.6s 连续光泽扫描动效的单行提示文案（供三叶玫瑰、模型 Logo 等各类等待行复用）。
 func DrawShimmerLabel(
 	key string,
+	label func() string,
+	fontSize, rowH float32,
+	ink, muted func() s.Color,
+	reduced func() bool,
+) ui.Element {
+	return drawShimmerLabelWithOrigin(key, ui.Current().Now(), label, fontSize, rowH, ink, muted, reduced)
+}
+
+func drawShimmerLabelWithOrigin(
+	key string,
+	origin time.Time,
 	label func() string,
 	fontSize, rowH float32,
 	ink, muted func() s.Color,
@@ -335,8 +473,8 @@ func DrawShimmerLabel(
 		rowH = fontSize * 1.5
 	}
 	c := ui.Current()
-	origin := c.Now()
 	shimmerVals := roseShimmerShader.NewValues()
+	var labelCache shimmerLabelCache
 	lblBox := ui.Box().Key(key).Style(s.Height(rowH), s.NoShrink(true)).Style(s.Width(func() s.Length {
 		txt := ""
 		if label != nil {
@@ -345,7 +483,7 @@ func DrawShimmerLabel(
 		if txt == "" {
 			return s.Px(0)
 		}
-		lay := c.ShapeText(txt, s.Of(s.FontSize(fontSize), s.FontWeight(500)), 0)
+		lay := labelCache.shape(txt, fontSize, c.ShapeText)
 		return s.Px(lay.Width + 2)
 	}))
 	lblBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
@@ -365,7 +503,8 @@ func DrawShimmerLabel(
 		if ink != nil {
 			litCol = ui.Untrack(ink)
 		}
-		lay := painter.ShapeText(txt, s.Of(s.FontSize(fontSize), s.FontWeight(500)), 0)
+		// 复用按 (txt, fontSize) 缓存的 TextLayout，避免 30fps 扫光绘制期间反复构样式与排版。
+		lay := labelCache.shape(txt, fontSize, painter.ShapeText)
 		ty := rect.Y + (rect.H-lay.Height)*0.5
 		if red {
 			painter.Text(lay, rect.X, ty, baseCol)

@@ -67,12 +67,14 @@ func (a *view) loadGitDiffCacheEntry(
 	root := st.Status.Root
 	entry := st.DiffCache[key]
 	if entry != nil && entry.Loading && entry.LoadingRoot == root {
+		st.touchDiffEntry(entry)
 		return
 	}
 	if entry == nil {
 		entry = &DiffEntry{}
 		st.DiffCache[key] = entry
 	}
+	st.touchDiffEntry(entry)
 	entry.ErrText = ""
 	entry.Gen++
 	gen := entry.Gen
@@ -85,6 +87,7 @@ func (a *view) loadGitDiffCacheEntry(
 	tabCtx := a.tabLifeCtx(st)
 	entry.Loading = true
 	entry.LoadingRoot = root
+	st.evictDiffCache(key)
 	clearLoading := func() {
 		update(func() {
 			if st.disposed || entry.Gen != gen {
@@ -153,6 +156,8 @@ func (a *view) loadGitDiffCacheEntry(
 			entry.OldText, entry.NewText = detail.OldText, detail.NewText
 			entry.OldEmpty, entry.NewEmpty = detail.OldText == "", detail.NewText == ""
 			entry.DiffState, entry.Fit = ds, fit
+			st.touchDiffEntry(entry)
+			st.evictDiffCache(key)
 			if !detail.IsImage && !detail.Binary && (strings.HasPrefix(key, "s:") || strings.HasPrefix(key, "u:")) {
 				oldLines, newLines := splitDiffTextLines(detail.OldText), splitDiffTextLines(detail.NewText)
 				scopedPath := scopedDiffCommentPath(key, displayPath)

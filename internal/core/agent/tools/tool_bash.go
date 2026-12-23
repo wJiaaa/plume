@@ -104,9 +104,12 @@ func (bashTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		return toolsruntime.RunBashBackground(tc, spec)
 	}
 
-	liveW := &liveToolWriter{emit: tc.EmitOutput}
-	spec.LiveWriter = liveW
-	spec.FlushLive = liveW.Flush
+	if tc != nil && tc.OnOutput != nil {
+		// 生产前台执行只向界面推实时增量，不读取 liveW.String()，跳过 256 KiB 二次副本分配。
+		liveW := &liveToolWriter{emit: tc.EmitOutput, skipCapture: true}
+		spec.LiveWriter = liveW
+		spec.FlushLive = liveW.Flush
+	}
 	return toolsruntime.RunBashForeground(ctx, tc, spec)
 }
 
@@ -155,23 +158,31 @@ func tryBashReroute(ctx context.Context, tc *agent.ToolContext, args bashArgs) (
 }
 
 type liveToolWriter struct {
-	mu           sync.Mutex
-	buf          bytes.Buffer
-	pending      bytes.Buffer
-	last         time.Time
-	emit         func(string)
-	droppedBytes int
+	mu            sync.Mutex
+	buf           bytes.Buffer
+	pending       bytes.Buffer
+	last          time.Time
+	emit          func(string)
+	skipCapture   bool
+	capturedBytes int
+	droppedBytes  int
 }
 
 // Write 实现 io.Writer，线程安全地累积输出并在节流窗口到达时推送实时增量回调。
 func (w *liveToolWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
-	if remain := maxBashCaptureBytes - w.buf.Len(); remain > 0 {
+	if remain := maxBashCaptureBytes - w.capturedBytes; remain > 0 {
 		if len(p) > remain {
-			w.buf.Write(p[:remain])
+			if !w.skipCapture {
+				w.buf.Write(p[:remain])
+			}
+			w.capturedBytes += remain
 			w.droppedBytes += len(p) - remain
 		} else {
-			w.buf.Write(p)
+			if !w.skipCapture {
+				w.buf.Write(p)
+			}
+			w.capturedBytes += len(p)
 		}
 	} else {
 		w.droppedBytes += len(p)

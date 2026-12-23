@@ -67,12 +67,17 @@ type streamBlock struct {
 	signature   strings.Builder
 	inputJSON   strings.Builder
 	toolEmitted bool
+	toolBuilt   bool
+	toolCached  llm.Content
 }
 
 func (b *streamBlock) toToolUseContent() llm.Content {
+	if b.toolBuilt {
+		return b.toolCached
+	}
 	raw := b.inputJSON.String()
 	normalized, malformed := llm.ParseToolArguments(raw)
-	return llm.Content{
+	b.toolCached = llm.Content{
 		Type:           "tool_use",
 		ID:             b.id,
 		Name:           b.name,
@@ -80,6 +85,8 @@ func (b *streamBlock) toToolUseContent() llm.Content {
 		RawInput:       strings.TrimSpace(raw),
 		InputMalformed: malformed,
 	}
+	b.toolBuilt = true
+	return b.toolCached
 }
 
 func (a *Anthropic) streamOnce(

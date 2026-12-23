@@ -6,8 +6,33 @@ package state
 import (
 	"strings"
 
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
+
+type sessionIndexCache struct {
+	rev     uint64
+	count   int
+	firstID string
+	lastID  string
+	byID    map[string]int
+
+	hiddenValid  bool
+	hiddenRev    uint64
+	hiddenLen    int
+	hiddenFirst  string
+	hiddenLast   string
+	hiddenSig    uint64
+	hiddenByRoot map[string][]string
+
+	allHiddenValid bool
+	allHiddenRev   uint64
+	allHiddenLen   int
+	allHiddenFirst string
+	allHiddenLast  string
+	allHiddenSig   uint64
+	allHiddenByKey map[string][]string
+}
 
 func cloneSummary(s session.Summary) session.Summary {
 	if s.Stop != nil {
@@ -21,17 +46,192 @@ func cloneSummary(s session.Summary) session.Summary {
 	return s
 }
 
+func (a *App) rebuildSessionIDIndex() {
+	n := len(a.Sessions)
+	cache := &a.SessionList.sessionIdx
+	if n == 0 {
+		cache.byID = nil
+		cache.rev = a.sessionListRevision
+		cache.count = 0
+		cache.firstID = ""
+		cache.lastID = ""
+		return
+	}
+	if cache.byID == nil {
+		cache.byID = make(map[string]int, n)
+	} else {
+		clear(cache.byID)
+	}
+	for i := range a.Sessions {
+		id := a.Sessions[i].ID
+		if id == "" {
+			continue
+		}
+		// 同 ID 重复时保留最先出现的下标，与原顺序扫描语义严格一致。
+		if _, exists := cache.byID[id]; !exists {
+			cache.byID[id] = i
+		}
+	}
+	cache.rev = a.sessionListRevision
+	cache.count = n
+	cache.firstID = a.Sessions[0].ID
+	cache.lastID = a.Sessions[n-1].ID
+}
+
 // sessionIndexByID 按真实会话 ID 返回主线程摘要列表中的下标；空白 ID 或未命中返回 -1。
 func (a *App) sessionIndexByID(id string) int {
 	if a == nil || strings.TrimSpace(id) == "" {
 		return -1
 	}
-	for i := range a.Sessions {
-		if a.Sessions[i].ID == id {
-			return i
+	n := len(a.Sessions)
+	if n == 0 {
+		return -1
+	}
+	cache := &a.SessionList.sessionIdx
+	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
+	if cache.byID != nil && cache.rev == a.sessionListRevision && cache.count == n && cache.firstID == firstID && cache.lastID == lastID {
+		if idx, ok := cache.byID[id]; ok {
+			if idx >= 0 && idx < n && a.Sessions[idx].ID == id {
+				return idx
+			}
+		} else if a.sessionListRevision > 0 {
+			// 生产路径的 a.Sessions 变更全部经授权方法推进 revision，未命中可直接 O(1) 返回。
+			return -1
 		}
 	}
+	a.rebuildSessionIDIndex()
+	if idx, ok := cache.byID[id]; ok && idx >= 0 && idx < n && a.Sessions[idx].ID == id {
+		return idx
+	}
 	return -1
+}
+
+func (a *App) hiddenSubsessionStructuralSig() uint64 {
+	h := uint64(14695981039346656037)
+	for i := range a.Sessions {
+		s := a.Sessions[i]
+		h = kit.FnvMixString(h, s.ID)
+		h = kit.FnvMixBool(h, s.Archived)
+		h = kit.FnvMixString(h, s.ParentSessionID)
+		h = kit.FnvMixString(h, s.Owner)
+		h = kit.FnvMixString(h, s.ForkedFrom)
+		h = kit.FnvMixString(h, s.SpawnOriginID())
+	}
+	return h
+}
+
+func (a *App) topLevelAncestorID(s session.Summary) string {
+	ancestor, _ := s.TopLevelAncestor(func(id string) (session.Summary, bool) {
+		parent, found := a.FindSession(id)
+		if !found {
+			return session.Summary{ID: id}, true
+		}
+		return parent, true
+	})
+	return ancestor.ID
+}
+
+// ActiveHiddenSubsessionIDs 返回归属指定顶层根会话的全部未归档隐藏子会话 ID 列表。
+// 内部按 sessionListRevision 懒构建倒排索引，消除侧栏逐行全表扫描的 O(R×S) 开销。
+func (a *App) ActiveHiddenSubsessionIDs(rootID string) []string {
+	if a == nil || rootID == "" || len(a.Sessions) == 0 {
+		return nil
+	}
+	n := len(a.Sessions)
+	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
+	cache := &a.SessionList.sessionIdx
+	if a.sessionListRevision > 0 {
+		if cache.hiddenValid && cache.hiddenRev == a.sessionListRevision && cache.hiddenLen == n && cache.hiddenFirst == firstID && cache.hiddenLast == lastID {
+			return cache.hiddenByRoot[rootID]
+		}
+	}
+	var sig uint64
+	if a.sessionListRevision == 0 {
+		// 测试夹具可能绕过 ReplaceSessionList 直接原地修改 Sessions 字段，revision==0 时按结构签名保鲜。
+		sig = a.hiddenSubsessionStructuralSig()
+		if cache.hiddenValid && cache.hiddenRev == 0 && cache.hiddenLen == n && cache.hiddenFirst == firstID && cache.hiddenLast == lastID && cache.hiddenSig == sig {
+			return cache.hiddenByRoot[rootID]
+		}
+	}
+	if cache.byID == nil || cache.rev != a.sessionListRevision || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
+		a.rebuildSessionIDIndex()
+	}
+	var byRoot map[string][]string
+	for i := range a.Sessions {
+		s := a.Sessions[i]
+		if s.Archived || s.ID == "" || s.SessionKind() == session.SessionKindTop {
+			continue
+		}
+		root := a.topLevelAncestorID(s)
+		if root == "" || root == s.ID {
+			continue
+		}
+		if byRoot == nil {
+			byRoot = make(map[string][]string)
+		}
+		byRoot[root] = append(byRoot[root], s.ID)
+	}
+	cache.hiddenValid = true
+	cache.hiddenRev = a.sessionListRevision
+	cache.hiddenLen = n
+	cache.hiddenFirst = firstID
+	cache.hiddenLast = lastID
+	cache.hiddenSig = sig
+	cache.hiddenByRoot = byRoot
+	return byRoot[rootID]
+}
+
+// AllHiddenSubsessionIDs 返回归属指定父会话或顶层根会话的全部隐藏子会话 ID（含已归档），供运行态检测复用。
+func (a *App) AllHiddenSubsessionIDs(parentOrRootID string) []string {
+	if a == nil || parentOrRootID == "" || len(a.Sessions) == 0 {
+		return nil
+	}
+	n := len(a.Sessions)
+	firstID, lastID := a.Sessions[0].ID, a.Sessions[n-1].ID
+	cache := &a.SessionList.sessionIdx
+	if a.sessionListRevision > 0 {
+		if cache.allHiddenValid && cache.allHiddenRev == a.sessionListRevision && cache.allHiddenLen == n && cache.allHiddenFirst == firstID && cache.allHiddenLast == lastID {
+			return cache.allHiddenByKey[parentOrRootID]
+		}
+	}
+	var sig uint64
+	if a.sessionListRevision == 0 {
+		sig = a.hiddenSubsessionStructuralSig()
+		if cache.allHiddenValid && cache.allHiddenRev == 0 && cache.allHiddenLen == n && cache.allHiddenFirst == firstID && cache.allHiddenLast == lastID && cache.allHiddenSig == sig {
+			return cache.allHiddenByKey[parentOrRootID]
+		}
+	}
+	if cache.byID == nil || cache.rev != a.sessionListRevision || cache.count != n || cache.firstID != firstID || cache.lastID != lastID {
+		a.rebuildSessionIDIndex()
+	}
+	var byKey map[string][]string
+	for i := range a.Sessions {
+		s := a.Sessions[i]
+		if s.ID == "" || s.SessionKind() == session.SessionKindTop {
+			continue
+		}
+		root := a.topLevelAncestorID(s)
+		if root != "" && root != s.ID {
+			if byKey == nil {
+				byKey = make(map[string][]string)
+			}
+			byKey[root] = append(byKey[root], s.ID)
+		}
+		if s.ParentSessionID != "" && s.ParentSessionID != s.ID && s.ParentSessionID != root {
+			if byKey == nil {
+				byKey = make(map[string][]string)
+			}
+			byKey[s.ParentSessionID] = append(byKey[s.ParentSessionID], s.ID)
+		}
+	}
+	cache.allHiddenValid = true
+	cache.allHiddenRev = a.sessionListRevision
+	cache.allHiddenLen = n
+	cache.allHiddenFirst = firstID
+	cache.allHiddenLast = lastID
+	cache.allHiddenSig = sig
+	cache.allHiddenByKey = byKey
+	return byKey[parentOrRootID]
 }
 
 // ReplaceSessionList 在主线程接管权威查询返回的完整会话摘要列表并递增列表修订号。
@@ -85,7 +285,13 @@ func (a *App) PatchSessionSummary(id string, change func(*session.Summary)) bool
 	}
 	// 因为回调可能保留副本内的 Stop/SpawnedFromMeta 指针或写入外部指针，所以提交时再次深拷贝以彻底隔离内部状态。
 	a.Sessions[idx] = cloneSummary(draft)
+	prevRev := a.sessionListRevision
 	a.sessionListRevision++
+	// PatchSessionSummary 不改变会话 ID 与下标，原位续期 byID 索引避免重建；隐藏子会话索引随 revision 自然失效。
+	cache := &a.SessionList.sessionIdx
+	if cache.byID != nil && cache.rev == prevRev && cache.count == len(a.Sessions) {
+		cache.rev = a.sessionListRevision
+	}
 	return true
 }
 

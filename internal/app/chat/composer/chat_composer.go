@@ -31,6 +31,7 @@ type paneComposer struct {
 	cp                      *pane.ChatPane
 	draft                   *pane.ComposerDraftState
 	ac                      *pane.ComposerAutocompleteState
+	fileCache               *acFileScoreCache
 	histCursor              *int
 	paneEl, compEl, inputEl *ui.Element
 }
@@ -86,6 +87,7 @@ func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
 // 保证输入文字、切换模型/权限/思考档位、增删附件/引用芯片、排队条拖拽排序期间 richinput 零重建、零失焦。
 func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	c, pc := ui.Current(), a.composerBinding(cp)
+	pc.fileCache = &acFileScoreCache{}
 	isChild, isPopout := pc.cp.Mode == pane.ModeChild, pc.cp.IsPopout()
 	if isChild || isPopout {
 		centered = false
@@ -159,12 +161,15 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		return struct{}{}
 	})
 	inputSig, chipsRevSig := ui.NewSignal(pc.draft.Input), ui.NewSignal(pc.draft.AttachmentChips.Version^(pc.draft.QuoteChips.Version<<10))
-	bumpChipsRev := func() {
-		next := pc.draft.AttachmentChips.Version ^ (pc.draft.QuoteChips.Version << 10)
-		if next == chipsRevSig.Peek() {
-			next++
+	lastChipsSnap := readComposerChipsSnap(pc.draft, initLoc, pc.sid())
+	syncChipsRev := func(loc, sid string) bool {
+		cur := readComposerChipsSnap(pc.draft, loc, sid)
+		if cur == lastChipsSnap {
+			return false
 		}
-		chipsRevSig.Set(next)
+		lastChipsSnap = cur
+		chipsRevSig.Set(chipsRevSig.Peek() + 1)
+		return true
 	}
 	syncInputSig := func() {
 		if inputSig.Peek() != pc.draft.Input {
@@ -366,7 +371,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		})
 	})
 
-	a.watchComposerSync(c, pc, isPopout, inputSig, inputFocusedSig, peekCardW, bumpChipsRev)
+	a.watchComposerSync(c, pc, isPopout, inputSig, inputFocusedSig, peekCardW, syncChipsRev)
 }
 
 type composerRichInputParams struct {
@@ -520,22 +525,35 @@ func (a *view) watchComposerSync(
 	inputSig *ui.Signal[string],
 	inputFocusedSig *ui.Signal[bool],
 	peekCardW func() float32,
-	bumpChipsRev func(),
+	syncChipsRev func(loc, sid string) bool,
 ) {
 	ui.Watch(inputSig.Get, func(next, _ string) {
 		if next == pc.draft.Input {
 			return
 		}
+		prev := pc.draft.Input
 		pc.draft.Input = next
 		cw, loc := peekCardW(), ui.Untrack(c.Locale)
+		attVerBefore := pc.draft.AttachmentChips.Version
+		quoteVerBefore := pc.draft.QuoteChips.Version
 		a.reconcileAttachmentsFromEditorFor(loc, pc, cw)
 		a.reconcileQuotesFromEditorFor(pc)
 		if pc.draft.Input != next {
 			inputSig.Set(pc.draft.Input)
 		}
-		bumpChipsRev()
+		chipsChanged := syncChipsRev(loc, pc.sid())
 		a.syncDraftCrossWindow(pc)
-		a.app.Signals.Notify(kit.DomainComposer)
+		if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") {
+			a.ensureLocalExtensionsLoadedFor(pc)
+		}
+		// 纯文本连续输入时发送按钮、幽灵建议与补全已分别经 inputSig / doc.Version 就地响应；
+		// 仅在空/非空切换、芯片变化或历史浏览态才广播全局 DomainComposer，避免每键唤醒全部侧栏行与工具栏排版。
+		prevNonEmpty := strings.TrimSpace(prev) != ""
+		nextNonEmpty := strings.TrimSpace(pc.draft.Input) != ""
+		attNotified := attVerBefore != pc.draft.AttachmentChips.Version
+		if !attNotified && (chipsChanged || quoteVerBefore != pc.draft.QuoteChips.Version || prevNonEmpty != nextNonEmpty || *pc.histCursor >= 0) {
+			a.app.Signals.Notify(kit.DomainComposer)
+		}
 	})
 	sidMemo := ui.NewMemo(func() string {
 		a.watchDomains(kit.DomainChat, kit.DomainComposer, kit.DomainLayout)
@@ -579,7 +597,7 @@ func (a *view) watchComposerSync(
 				}
 			})
 		}
-		bumpChipsRev()
+		syncChipsRev(loc, curSID)
 	})
 	if !pc.cp.Child.ComposerDisabled {
 		doc := pc.draft.ComposerField.EnsureDoc()

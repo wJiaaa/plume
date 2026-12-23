@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"plume/internal/ui/engines/markdown/syntax"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -62,16 +63,18 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	d := st.doc
 	b := d.Block(j)
 	d.Inlines(j)
-	if st.synced != nil {
+	if st.needTextResolverWatch() {
 		st.texts = append(st.texts, textRow{r, j})
 	}
-	fading := (st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1) ||
-		(st.streamEffect != nil && !st.streamEffect(max(b.End-1, b.Start), st.th.Text, st.th.FontSize).Settled) ||
+	endOff := max(b.End-1, b.Start)
+	beyondSettled := st.settledBefore == 0 || endOff >= st.settledBefore
+	fading := (st.fade != nil && beyondSettled && st.fade(endOff) < 1) ||
+		(st.streamEffect != nil && beyondSettled && !st.streamEffect(endOff, st.th.Text, st.th.FontSize).Settled) ||
 		(r.overlay != nil && r.overlay.active)
-	imgRev := st.o.ImageRevision()
-	iconRev := st.o.readLinkIconRev()
-	resRev, resScope, resTracked := st.o.readResolveMeta()
-	resolveFresh := resTracked && r.resolveRev == resRev && r.resolveScope == resScope && st.o.resolvers() == r.para.Resolvers
+	imgRev := st.curImageRev
+	iconRev := st.curLinkIconRev
+	resRev, resScope, resTracked := st.curResolveRev, st.curResolveScope, st.curResolveTracked
+	resolveFresh := resTracked && r.resolveRev == resRev && r.resolveScope == resScope && st.curResolvers == r.para.Resolvers
 	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == st.themeRev &&
 		(!r.para.QueriedImage || r.imageRev == imgRev) &&
 		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
@@ -88,7 +91,10 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	r.resolveRev, r.resolveScope, r.base, r.built = resRev, resScope, base, true
 	sb := &st.sb
 	sb.Doc, sb.Theme, sb.Block = d, &st.th, j
-	sb.Fade, sb.StreamEffect, sb.Notes = st.fade, st.streamEffect, st.noteNumber
+	sb.Fade = st.fade
+	sb.StreamEffect = st.streamEffect
+	sb.SettledBefore = st.settledBefore
+	sb.Notes = st.noteNumber
 	sb.Math, sb.LinkIcon, sb.Image = st.o.InlineMath, st.o.LinkIcon, st.inlineImage
 	if st.th.KbdBorder.IsSet() {
 		sb.Kbd = st.kbdObject
@@ -97,13 +103,16 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	}
 	sb.StripEmoji = st.o.StripEmoji
 	sb.HardBreaks = st.o.HardBreaks
-	sb.Resolve, sb.Resolvers = nil, st.o.resolvers()
+	sb.Resolve, sb.Resolvers = nil, st.curResolvers
 	if sb.Resolvers != 0 {
 		sb.Resolve = st.o.resolveInline
 	}
 	sb.Build(&r.para, base)
 	st.syncPieces(r, j)
-	needOverlay := st.streamOverlayActive && (r.para.Fading || st.reveal.Fading())
+	needOverlay := st.streamOverlayActive && (r.para.Fading ||
+		(st.streamOverlayCfg.Effect == syntax.StreamEffectPixelTrail &&
+			st.streamOverlayCfg.PixelTrail.Particles > 0 &&
+			st.reveal.HasMarkInRange(b.Start, b.End)))
 	st.syncParagraphStreamOverlay(r, needOverlay, st.streamOverlayCfg, st.streamOverlayDark)
 	if r.plain != nil {
 		r.plain.Set(paraPlainText(&r.para))

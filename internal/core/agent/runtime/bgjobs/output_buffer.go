@@ -3,6 +3,7 @@
 package bgjobs
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +29,10 @@ const (
 	FullOutputViewBytes = 2 * 1024 * 1024
 )
 
-var errorLineRe = regexp.MustCompile(`(?i)\b(error|fatal|panic|exception|traceback|failed|fail:|segmentation fault|assert(?:ion)? failed|cannot find|undefined reference)\b`)
+var (
+	errorLineRe  = regexp.MustCompile(`(?i)\b(error|fatal|panic|exception|traceback|failed|fail:|segmentation fault|assert(?:ion)? failed|cannot find|undefined reference)\b`)
+	newlineBytes = []byte{'\n'}
+)
 
 // OutputBuffer 按有界内存捕获命令输出（超 200K 时冻结前 100K + 滚动后 100K），并保留中段错误上下文。
 type OutputBuffer struct {
@@ -37,14 +41,20 @@ type OutputBuffer struct {
 	totalLines   int // 本段累计看到的换行数
 	totalChars   int
 	head         string
+	headBuf      strings.Builder
+	headRunes    int
 	headFrozen   bool
-	tail         string
+	tailBuf      []byte
+	tailOff      int
+	tailRunes    int
 	droppedChars int
 	droppedLines int
 	errLines     []string
 	errBudget    int
-	pendingLine  string
-	ringPrev     []string
+	pendingLine  []byte
+	ringPrev     [ErrorContextLines][]byte
+	ringHead     int
+	ringLen      int
 	afterErr     int
 }
 
@@ -64,74 +74,224 @@ func (b *OutputBuffer) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	s := string(p)
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.appendLocked(s)
+	b.appendBytesLocked(p)
+	b.mu.Unlock()
 	return len(p), nil
 }
 
-func (b *OutputBuffer) appendLocked(s string) {
-	rc := utf8.RuneCountInString(s)
+func (b *OutputBuffer) appendBytesLocked(p []byte) {
+	rc := utf8.RuneCount(p)
 	b.totalChars += rc
-	b.totalLines += strings.Count(s, "\n")
+	b.totalLines += bytes.Count(p, newlineBytes)
 
 	if !b.headFrozen {
-		b.head += s
-		if utf8.RuneCountInString(b.head) > MemoryKeepChars {
-			runes := []rune(b.head)
-			frozen := string(runes[:HeadFreezeChars])
-			rest := string(runes[HeadFreezeChars:])
-			b.head = frozen
+		_, _ = b.headBuf.Write(p)
+		b.headRunes += rc
+		if b.headRunes > MemoryKeepChars {
+			raw := b.headBuf.String()
+			splitByte := runeByteOffsetString(raw, HeadFreezeChars)
+			b.head = strings.Clone(raw[:splitByte])
+			restRunes := b.headRunes - HeadFreezeChars
 			b.headFrozen = true
-			b.pushTailLocked(rest)
+			b.headRunes = 0
+			b.pushTailBytesLocked([]byte(raw[splitByte:]), restRunes)
+			b.headBuf.Reset()
 		}
 		return
 	}
-	b.pushTailLocked(s)
+	b.pushTailBytesLocked(p, rc)
 }
 
-func (b *OutputBuffer) pushTailLocked(chunk string) {
-	b.tail += chunk
-	runes := []rune(b.tail)
-	if len(runes) <= HeadFreezeChars {
+func (b *OutputBuffer) pushTailBytesLocked(chunk []byte, chunkRunes int) {
+	if len(chunk) == 0 {
 		return
 	}
-	cut := len(runes) - HeadFreezeChars
-	evicted := string(runes[:cut])
-	b.tail = string(runes[cut:])
+	liveLen := len(b.tailBuf) - b.tailOff
+	if len(b.tailBuf)+len(chunk) > cap(b.tailBuf) {
+		// 因为滚动尾窗只保留末尾 HeadFreezeChars，仅当已淘汰前缀不少于存活长度时原地搬移，
+		// 保证均摊 O(1) 拷贝；否则按双倍存活空间扩容并丢弃死前缀，稳态后不再重分配。
+		if b.tailOff >= liveLen && liveLen+len(chunk) <= cap(b.tailBuf) {
+			n := copy(b.tailBuf, b.tailBuf[b.tailOff:])
+			b.tailBuf = b.tailBuf[:n]
+			b.tailOff = 0
+		} else {
+			newCap := max(2*(liveLen+len(chunk)), cap(b.tailBuf)*2)
+			next := make([]byte, liveLen, newCap)
+			copy(next, b.tailBuf[b.tailOff:])
+			b.tailBuf = next
+			b.tailOff = 0
+		}
+	}
+	b.tailBuf = append(b.tailBuf, chunk...)
+	b.tailRunes += chunkRunes
+	if b.tailRunes <= HeadFreezeChars {
+		return
+	}
+	cut := b.tailRunes - HeadFreezeChars
+	active := b.tailBuf[b.tailOff:]
+	cutByte := runeByteOffsetBytes(active, cut)
+	evicted := active[:cutByte]
+	b.tailOff += cutByte
+	b.tailRunes -= cut
 	b.droppedChars += cut
-	b.droppedLines += strings.Count(evicted, "\n")
+	b.droppedLines += bytes.Count(evicted, newlineBytes)
 	b.scanEvictedErrorsLocked(evicted)
+	if remainLen := len(b.tailBuf) - b.tailOff; b.tailOff >= remainLen && b.tailOff >= 64*1024 {
+		n := copy(b.tailBuf, b.tailBuf[b.tailOff:])
+		b.tailBuf = b.tailBuf[:n]
+		b.tailOff = 0
+	}
 }
 
-func (b *OutputBuffer) scanEvictedErrorsLocked(evicted string) {
+func runeByteOffsetString(s string, n int) int {
+	off := 0
+	for range n {
+		if off >= len(s) {
+			return len(s)
+		}
+		if s[off] < utf8.RuneSelf {
+			off++
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[off:])
+		off += size
+	}
+	return off
+}
+
+func runeByteOffsetBytes(p []byte, n int) int {
+	off := 0
+	for range n {
+		if off >= len(p) {
+			return len(p)
+		}
+		if p[off] < utf8.RuneSelf {
+			off++
+			continue
+		}
+		_, size := utf8.DecodeRune(p[off:])
+		off += size
+	}
+	return off
+}
+
+func (b *OutputBuffer) scanEvictedErrorsLocked(evicted []byte) {
+	if b.errBudget <= 0 || len(evicted) == 0 {
+		return
+	}
+	rem := evicted
+	if len(b.pendingLine) > 0 {
+		nl := bytes.IndexByte(rem, '\n')
+		if nl < 0 {
+			b.pendingLine = append(b.pendingLine, rem...)
+			return
+		}
+		b.pendingLine = append(b.pendingLine, rem[:nl]...)
+		b.processEvictedLineLocked(b.pendingLine)
+		if cap(b.pendingLine) > 4096 {
+			b.pendingLine = nil
+		} else {
+			b.pendingLine = b.pendingLine[:0]
+		}
+		rem = rem[nl+1:]
+	}
+	for len(rem) > 0 {
+		nl := bytes.IndexByte(rem, '\n')
+		if nl < 0 {
+			b.pendingLine = append(b.pendingLine[:0], rem...)
+			return
+		}
+		b.processEvictedLineLocked(rem[:nl])
+		rem = rem[nl+1:]
+	}
+}
+
+func (b *OutputBuffer) processEvictedLineLocked(line []byte) {
 	if b.errBudget <= 0 {
 		return
 	}
-	combined := b.pendingLine + evicted
-	lines := strings.Split(combined, "\n")
-	b.pendingLine = lines[len(lines)-1]
-	for _, line := range lines[:len(lines)-1] {
-		if errorLineRe.MatchString(line) {
-			for _, prev := range b.ringPrev {
-				b.appendErrLineLocked(prev)
-			}
-			b.ringPrev = b.ringPrev[:0]
-			b.appendErrLineLocked(line)
-			b.afterErr = ErrorContextLines
-			continue
+	if hasErrorKeywordCandidate(line) && errorLineRe.Match(line) {
+		for i := 0; i < b.ringLen; i++ {
+			slot := b.ringPrev[(b.ringHead+i)%ErrorContextLines]
+			b.appendErrLineLocked(string(slot))
 		}
-		if b.afterErr > 0 {
-			b.appendErrLineLocked(line)
-			b.afterErr--
-			continue
-		}
-		b.ringPrev = append(b.ringPrev, line)
-		if len(b.ringPrev) > ErrorContextLines {
-			b.ringPrev = b.ringPrev[len(b.ringPrev)-ErrorContextLines:]
-		}
+		b.ringHead = 0
+		b.ringLen = 0
+		b.appendErrLineLocked(string(line))
+		b.afterErr = ErrorContextLines
+		return
 	}
+	if b.afterErr > 0 {
+		b.appendErrLineLocked(string(line))
+		b.afterErr--
+		return
+	}
+	var idx int
+	if b.ringLen < ErrorContextLines {
+		idx = (b.ringHead + b.ringLen) % ErrorContextLines
+		b.ringLen++
+	} else {
+		idx = b.ringHead
+		b.ringHead = (b.ringHead + 1) % ErrorContextLines
+	}
+	if cap(b.ringPrev[idx]) > 4096 && len(line) <= 1024 {
+		b.ringPrev[idx] = append([]byte(nil), line...)
+	} else {
+		b.ringPrev[idx] = append(b.ringPrev[idx][:0], line...)
+	}
+}
+
+// hasErrorKeywordCandidate 按 RE2 ASCII 词边界预筛 errorLineRe 全部 10 组词首三字节，
+// 零假阴性跳过无候选词行，避免常规滚动输出对每行执行 NFA 正则匹配。
+func hasErrorKeywordCandidate(line []byte) bool {
+	prevWord := false
+	n := len(line)
+	for i := 0; i < n; i++ {
+		b := line[i]
+		isWord := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+		if isWord && !prevWord && i+2 < n {
+			c0 := b | 0x20
+			c1 := line[i+1] | 0x20
+			c2 := line[i+2] | 0x20
+			switch c0 {
+			case 'e':
+				if (c1 == 'r' && c2 == 'r') || (c1 == 'x' && c2 == 'c') {
+					return true
+				}
+			case 'f':
+				if c1 == 'a' && (c2 == 't' || c2 == 'i') {
+					return true
+				}
+			case 'p':
+				if c1 == 'a' && c2 == 'n' {
+					return true
+				}
+			case 't':
+				if c1 == 'r' && c2 == 'a' {
+					return true
+				}
+			case 's':
+				if c1 == 'e' && c2 == 'g' {
+					return true
+				}
+			case 'a':
+				if c1 == 's' && c2 == 's' {
+					return true
+				}
+			case 'c':
+				if c1 == 'a' && c2 == 'n' {
+					return true
+				}
+			case 'u':
+				if c1 == 'n' && c2 == 'd' {
+					return true
+				}
+			}
+		}
+		prevWord = isWord
+	}
+	return false
 }
 
 func (b *OutputBuffer) appendErrLineLocked(line string) {
@@ -168,9 +328,14 @@ func (b *OutputBuffer) Format(maxChars int) (string, bool) {
 		maxChars = ModelOutputChars
 	}
 	b.mu.Lock()
-	head := b.head
-	tail := b.tail
 	headFrozen := b.headFrozen
+	var head, tail string
+	if !headFrozen {
+		head = b.headBuf.String()
+	} else {
+		head = b.head
+		tail = string(b.tailBuf[b.tailOff:])
+	}
 	droppedChars := b.droppedChars
 	origin := b.originLine
 	totalLines := b.totalLines

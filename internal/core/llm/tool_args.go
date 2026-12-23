@@ -2,6 +2,7 @@
 package llm
 
 import (
+	"container/list"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -11,10 +12,100 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/atomicfile"
 )
+
+const (
+	wireImageMemCacheMaxEntries = 32
+	wireImageMemCacheMaxBytes   = 24 << 20
+)
+
+type wireImageCacheKey struct {
+	mediaDir    string
+	imgPath     string
+	rawMT       string
+	modTimeNano int64
+	size        int64
+	maxSide     int
+	targetKB    int
+}
+
+type wireImageCacheEntry struct {
+	key       wireImageCacheKey
+	mediaType string
+	data      string
+}
+
+type wireImageLRU struct {
+	mu         sync.Mutex
+	maxEntries int
+	maxBytes   int
+	totalBytes int
+	order      *list.List
+	items      map[wireImageCacheKey]*list.Element
+}
+
+var defaultWireImageCache = newWireImageLRU(wireImageMemCacheMaxEntries, wireImageMemCacheMaxBytes)
+
+func newWireImageLRU(maxEntries, maxBytes int) *wireImageLRU {
+	return &wireImageLRU{
+		maxEntries: maxEntries,
+		maxBytes:   maxBytes,
+		order:      list.New(),
+		items:      make(map[wireImageCacheKey]*list.Element, maxEntries),
+	}
+}
+
+func (c *wireImageLRU) get(key wireImageCacheKey) (mediaType, data string, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	elem, hit := c.items[key]
+	if !hit {
+		return "", "", false
+	}
+	c.order.MoveToFront(elem)
+	ent := elem.Value.(*wireImageCacheEntry)
+	return ent.mediaType, ent.data, true
+}
+
+func (c *wireImageLRU) put(key wireImageCacheKey, mediaType, data string) {
+	if len(data) == 0 || len(data) > c.maxBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if elem, hit := c.items[key]; hit {
+		ent := elem.Value.(*wireImageCacheEntry)
+		c.totalBytes -= len(ent.data)
+		ent.mediaType = mediaType
+		ent.data = data
+		c.totalBytes += len(data)
+		c.order.MoveToFront(elem)
+		c.evictLocked()
+		return
+	}
+	ent := &wireImageCacheEntry{key: key, mediaType: mediaType, data: data}
+	elem := c.order.PushFront(ent)
+	c.items[key] = elem
+	c.totalBytes += len(data)
+	c.evictLocked()
+}
+
+func (c *wireImageLRU) evictLocked() {
+	for len(c.items) > c.maxEntries || c.totalBytes > c.maxBytes {
+		tail := c.order.Back()
+		if tail == nil {
+			break
+		}
+		ent := tail.Value.(*wireImageCacheEntry)
+		c.order.Remove(tail)
+		delete(c.items, ent.key)
+		c.totalBytes -= len(ent.data)
+	}
+}
 
 // VisionOmittedPlaceholder 与 ResponsesVisionOmittedPlaceholder 是在目标模型不支持视觉输入时写入请求体的图片降级占位文本。
 const (
@@ -131,10 +222,14 @@ func ResolveWireImageBase64(part Content, mediaDir string) (mediaType string, da
 	return ResolveWireImageBase64Budget(part, mediaDir, 1)
 }
 
-// ResolveWireImageBase64Budget 读取图片源（磁盘或内联 base64），按批次预算动态优化并缓存到 <mediaDir>/wire/，严禁超限静默吞图。
+// ResolveWireImageBase64Budget 读取图片源（磁盘或内联 base64），按批次预算动态优化并缓存到内存 LRU 与 <mediaDir>/wire/，严禁超限静默吞图。
 func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int) (mediaType string, data string, err error) {
 	prof := DefaultWireImageProfile(batchCount)
-	var raw []byte
+	var (
+		raw         []byte
+		memKey      wireImageCacheKey
+		canMemCache bool
+	)
 	rawMT := strings.ToLower(strings.TrimSpace(part.MediaType))
 	if part.Data != "" {
 		decoded, decErr := base64.StdEncoding.DecodeString(part.Data)
@@ -173,6 +268,19 @@ func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int)
 		if info.Size() > WireImageMaxSourceBytes {
 			return "", "", locales.Wrap(locales.LlmReadImageFailed(fmt.Sprintf("image file too large (%d bytes)", info.Size())), errors.New("image exceeds source limit"))
 		}
+		memKey = wireImageCacheKey{
+			mediaDir:    mediaDir,
+			imgPath:     imgPath,
+			rawMT:       rawMT,
+			modTimeNano: info.ModTime().UnixNano(),
+			size:        info.Size(),
+			maxSide:     prof.MaxSide,
+			targetKB:    prof.TargetBytes / 1024,
+		}
+		canMemCache = true
+		if cachedMT, cachedB64, ok := defaultWireImageCache.get(memKey); ok {
+			return cachedMT, cachedB64, nil
+		}
 		b, rerr := os.ReadFile(imgPath)
 		if rerr != nil {
 			if errors.Is(rerr, os.ErrNotExist) {
@@ -193,7 +301,11 @@ func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int)
 			{".png", "image/png"}, {".jpg", "image/jpeg"}, {".webp", "image/webp"}, {".gif", "image/gif"},
 		} {
 			if cached, rerr := os.ReadFile(cachePrefix + cand.ext); rerr == nil && len(cached) > 0 {
-				return cand.mt, base64.StdEncoding.EncodeToString(cached), nil
+				b64 := base64.StdEncoding.EncodeToString(cached)
+				if canMemCache {
+					defaultWireImageCache.put(memKey, cand.mt, b64)
+				}
+				return cand.mt, b64, nil
 			}
 		}
 	}
@@ -207,7 +319,11 @@ func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int)
 			_ = writeWireCacheAtomic(cachePrefix+ext, optBytes)
 		}
 	}
-	return optMT, base64.StdEncoding.EncodeToString(optBytes), nil
+	b64 := base64.StdEncoding.EncodeToString(optBytes)
+	if canMemCache {
+		defaultWireImageCache.put(memKey, optMT, b64)
+	}
+	return optMT, b64, nil
 }
 
 // SaveMediaAsset 将图片字节做本地无损优化后按内容哈希原子落盘进 <mediaDir>/blobs/，返回单段对象 ID 与归一化 MIME。

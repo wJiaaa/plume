@@ -44,9 +44,11 @@ var (
 		"idx_media_refs_object",
 		"idx_media_refs_scope_time",
 		"idx_native_ui_states_session",
+		"idx_queue_session_seq",
 		"idx_sessions_list",
 		"idx_sessions_parent",
 		"idx_sessions_project",
+		"idx_sessions_updated",
 		"idx_spend_session_id",
 		"idx_spend_ts",
 	}

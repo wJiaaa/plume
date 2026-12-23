@@ -110,97 +110,134 @@ func (st *Store) ApplyReplyTransforms(text string) string {
 	}
 	const maxOutBytes = MaxReplyTransformInputBytes * 2
 	cur := text
+	var spans []mdSpan
+	spansValid := false
 	for _, rule := range st.replyRules {
 		var next string
+		changed := false
 		switch rule.scope {
 		case uischema.ReplyScopeAll:
-			next = rule.re.ReplaceAllString(cur, rule.replace)
+			if rule.re.MatchString(cur) {
+				next = rule.re.ReplaceAllString(cur, rule.replace)
+				changed = next != cur
+			}
 		case uischema.ReplyScopeCode:
-			next = transformMarkdownSegments(cur, true, rule)
+			if !spansValid {
+				spans = splitMarkdownCodeSpans(cur)
+				spansValid = true
+			}
+			next, changed = transformMarkdownSpans(cur, spans, true, rule)
 		default: // ReplyScopeProse
-			next = transformMarkdownSegments(cur, false, rule)
+			if !spansValid {
+				spans = splitMarkdownCodeSpans(cur)
+				spansValid = true
+			}
+			next, changed = transformMarkdownSpans(cur, spans, false, rule)
 		}
-		if len(next) <= maxOutBytes {
+		if changed && len(next) <= maxOutBytes {
 			cur = next
+			spansValid = false
 		}
 	}
 	return cur
 }
 
-type mdSegment struct {
-	text   string
-	isCode bool
+type mdSpan struct {
+	start, end int
+	isCode     bool
 }
 
-func transformMarkdownSegments(src string, targetCode bool, rule compiledReplyRule) string {
-	segs := splitMarkdownCodeSegments(src)
+func transformMarkdownSpans(src string, spans []mdSpan, targetCode bool, rule compiledReplyRule) (string, bool) {
 	var b strings.Builder
-	b.Grow(len(src))
-	for _, seg := range segs {
-		if seg.isCode == targetCode {
-			b.WriteString(rule.re.ReplaceAllString(seg.text, rule.replace))
-		} else {
-			b.WriteString(seg.text)
+	changed := false
+	for _, sp := range spans {
+		seg := src[sp.start:sp.end]
+		if sp.isCode != targetCode {
+			if changed {
+				b.WriteString(seg)
+			}
+			continue
 		}
+		if !rule.re.MatchString(seg) {
+			if changed {
+				b.WriteString(seg)
+			}
+			continue
+		}
+		replaced := rule.re.ReplaceAllString(seg, rule.replace)
+		if !changed {
+			if replaced == seg {
+				continue
+			}
+			b.Grow(len(src))
+			b.WriteString(src[:sp.start])
+			changed = true
+		}
+		b.WriteString(replaced)
 	}
-	return b.String()
+	if !changed {
+		return src, false
+	}
+	return b.String(), true
 }
 
-// splitMarkdownCodeSegments 将 Markdown 文本切分为散文段与代码段（围栏代码块 ```/~~~ 与行内反引号跨度），完整保留所有原始字符。
-func splitMarkdownCodeSegments(src string) []mdSegment {
-	var out []mdSegment
-	appendSeg := func(s string, isCode bool) {
-		if s == "" {
+// splitMarkdownCodeSpans 将 Markdown 文本切分为零拷贝字节区间（散文段与代码段：围栏代码块 ```/~~~ 与行内反引号跨度），
+// 完整保留所有原始字符并彻底消除多行围栏块的 O(L^2) 字符串拼接。
+func splitMarkdownCodeSpans(src string) []mdSpan {
+	var out []mdSpan
+	appendSpan := func(start, end int, isCode bool) {
+		if end <= start {
 			return
 		}
-		if n := len(out); n > 0 && out[n-1].isCode == isCode {
-			out[n-1].text += s
+		if n := len(out); n > 0 && out[n-1].isCode == isCode && out[n-1].end == start {
+			out[n-1].end = end
 			return
 		}
-		out = append(out, mdSegment{text: s, isCode: isCode})
+		out = append(out, mdSpan{start: start, end: end, isCode: isCode})
 	}
 
-	var proseBuf strings.Builder
-	flushProse := func() {
-		if proseBuf.Len() == 0 {
+	flushProse := func(proseStart, proseEnd int) {
+		if proseEnd <= proseStart {
 			return
 		}
-		for _, seg := range splitInlineCodeSpans(proseBuf.String()) {
-			appendSeg(seg.text, seg.isCode)
-		}
-		proseBuf.Reset()
+		appendInlineCodeSpans(src, proseStart, proseEnd, appendSpan)
 	}
 
 	inFence := false
 	var fenceChar byte
 	fenceLen := 0
+	proseStart := 0
+	fenceStart := 0
 
 	pos := 0
 	for pos < len(src) {
+		lineStart := pos
 		nl := strings.IndexByte(src[pos:], '\n')
 		end := len(src)
 		if nl >= 0 {
 			end = pos + nl + 1
 		}
-		line := src[pos:end]
+		line := src[lineStart:end]
 		pos = end
 
 		if !inFence {
 			if ch, n, ok := parseFenceOpen(line); ok {
-				flushProse()
+				flushProse(proseStart, lineStart)
 				inFence, fenceChar, fenceLen = true, ch, n
-				appendSeg(line, true)
+				fenceStart = lineStart
 				continue
 			}
-			proseBuf.WriteString(line)
-		} else {
-			appendSeg(line, true)
-			if isFenceClose(line, fenceChar, fenceLen) {
-				inFence, fenceChar, fenceLen = false, 0, 0
-			}
+		} else if isFenceClose(line, fenceChar, fenceLen) {
+			appendSpan(fenceStart, end, true)
+			inFence, fenceChar, fenceLen = false, 0, 0
+			proseStart = end
 		}
 	}
-	flushProse()
+	if inFence {
+		appendSpan(fenceStart, len(src), true)
+	} else {
+		flushProse(proseStart, len(src))
+	}
 	return out
 }
 
@@ -249,46 +286,46 @@ func isFenceClose(line string, fenceChar byte, minLen int) bool {
 	return true
 }
 
-func splitInlineCodeSpans(src string) []mdSegment {
-	var out []mdSegment
-	pos := 0
-	last := 0
-	for pos < len(src) {
-		if src[pos] != '`' {
-			pos++
-			continue
+func appendInlineCodeSpans(src string, base, limit int, emit func(start, end int, isCode bool)) {
+	pos := base
+	last := base
+	for pos < limit {
+		rel := strings.IndexByte(src[pos:limit], '`')
+		if rel < 0 {
+			break
 		}
-		tickStart := pos
-		for pos < len(src) && src[pos] == '`' {
+		tickStart := pos + rel
+		pos = tickStart
+		for pos < limit && src[pos] == '`' {
 			pos++
 		}
 		tickLen := pos - tickStart
-		closeIdx := findMatchingBackticks(src, pos, tickLen)
+		closeIdx := findMatchingBackticks(src, pos, limit, tickLen)
 		if closeIdx < 0 {
 			continue
 		}
 		if tickStart > last {
-			out = append(out, mdSegment{text: src[last:tickStart], isCode: false})
+			emit(last, tickStart, false)
 		}
 		end := closeIdx + tickLen
-		out = append(out, mdSegment{text: src[tickStart:end], isCode: true})
+		emit(tickStart, end, true)
 		pos, last = end, end
 	}
-	if last < len(src) {
-		out = append(out, mdSegment{text: src[last:], isCode: false})
+	if last < limit {
+		emit(last, limit, false)
 	}
-	return out
 }
 
-func findMatchingBackticks(src string, start, wantLen int) int {
+func findMatchingBackticks(src string, start, limit, wantLen int) int {
 	i := start
-	for i < len(src) {
-		if src[i] != '`' {
-			i++
-			continue
+	for i < limit {
+		rel := strings.IndexByte(src[i:limit], '`')
+		if rel < 0 {
+			return -1
 		}
+		i += rel
 		j := i
-		for j < len(src) && src[j] == '`' {
+		for j < limit && src[j] == '`' {
 			j++
 		}
 		if j-i == wantLen {
