@@ -3587,6 +3587,7 @@
   "browserStartBgBlurHeavy": "Deep",
   "browserStartBgReset": "Reset default",
   "browserStartImagePickFailed": "Failed to read image: {reason}",
+  "browserStartImageTooLarge": "Image exceeds the {mb} MiB limit. Please choose a smaller image.",
   "updaterHeaderAvailable": "Update v{version}",
   "updaterHeaderDownloading": "Updating {percent}%",
   "updaterHeaderPaused": "Paused {percent}%",

@@ -4,8 +4,10 @@ package browserdata
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"image"
 	"image/color"
+	_ "image/jpeg"
 	"image/png"
 	"net/url"
 	"os"
@@ -113,5 +115,92 @@ func TestNormalizeStartPageURLLocalAndIPHosts(t *testing.T) {
 	}
 	if _, ok := ParseBareURLHost("bad_host:3000"); ok {
 		t.Fatal("ParseBareURLHost must reject invalid single-label hostname chars")
+	}
+}
+
+func TestPrepareStartPageAssetDownscalesOversizedBgAndIcons(t *testing.T) {
+	// 1. 超出 MaxStartPageBgBytes（如 18 MiB）或超长边的壁纸原图，落盘前必须自动缩放重编码至合规体积且可正常解码落盘。
+	bigBg := image.NewNRGBA(image.Rect(0, 0, 3200, 1800))
+	for y := 0; y < 1800; y++ {
+		for x := 0; x < 3200; x++ {
+			bigBg.SetNRGBA(x, y, color.NRGBA{R: uint8(x % 256), G: uint8(y % 256), B: 180, A: 255})
+		}
+	}
+	fakeHugeRaw := make([]byte, 19_006_037)
+	outExt, outBytes, err := PrepareStartPageAssetForSave("bg", ".png", fakeHugeRaw, bigBg)
+	if err != nil {
+		t.Fatalf("PrepareStartPageAssetForSave(bg oversized): %v", err)
+	}
+	if outExt != "jpg" || len(outBytes) == 0 || len(outBytes) > MaxStartPageBgBytes {
+		t.Fatalf("不透明超大壁纸应压缩为 <=10MiB 的 jpg：ext=%q size=%d", outExt, len(outBytes))
+	}
+	decoded, _, err := image.Decode(bytes.NewReader(outBytes))
+	if err != nil {
+		t.Fatalf("压缩后的壁纸必须可重新解码：%v", err)
+	}
+	if b := decoded.Bounds(); b.Dx() > MaxStartPageBgDimension || b.Dy() > MaxStartPageBgDimension {
+		t.Fatalf("压缩后的壁纸尺寸应不超过 %dpx，实际=%dx%d", MaxStartPageBgDimension, b.Dx(), b.Dy())
+	}
+	dir := t.TempDir()
+	savedName, err := SaveStartPageAssetToDir(dir, "bg", outExt, outBytes)
+	if err != nil || savedName == "" {
+		t.Fatalf("压缩后的壁纸落盘失败：name=%q err=%v", savedName, err)
+	}
+
+	// 2. 小图且不超限时原样透传，不做多余重编码。
+	small := image.NewNRGBA(image.Rect(0, 0, 120, 80))
+	small.SetNRGBA(10, 10, color.NRGBA{R: 20, G: 180, B: 90, A: 255})
+	var smallBuf bytes.Buffer
+	_ = png.Encode(&smallBuf, small)
+	sameExt, sameBytes, err := PrepareStartPageAssetForSave("bg", ".png", smallBuf.Bytes(), small)
+	if err != nil || sameExt != "png" || !bytes.Equal(sameBytes, smallBuf.Bytes()) {
+		t.Fatalf("尺寸和体积均合规的小图应原样透传：ext=%q same=%v err=%v", sameExt, bytes.Equal(sameBytes, smallBuf.Bytes()), err)
+	}
+
+	// 3. 含透明通道的大图优先保留 PNG 透明通道。
+	alphaBg := image.NewNRGBA(image.Rect(0, 0, 3000, 1000))
+	alphaBg.SetNRGBA(0, 0, color.NRGBA{R: 10, G: 20, B: 30, A: 128})
+	alphaExt, alphaBytes, err := PrepareStartPageAssetForSave("bg", ".png", fakeHugeRaw, alphaBg)
+	if err != nil || alphaExt != "png" || len(alphaBytes) > MaxStartPageBgBytes {
+		t.Fatalf("含透明通道大图应保留 png 且满足体积上限：ext=%q size=%d err=%v", alphaExt, len(alphaBytes), err)
+	}
+
+	// 4. 大图用作快捷方式图标时自动缩放到 <=256px PNG，满足 2 MiB 上限。
+	iconExt, iconBytes, err := PrepareStartPageAssetForSave("icons", ".png", fakeHugeRaw, bigBg)
+	if err != nil || iconExt != "png" || len(iconBytes) > MaxStartPageIconBytes {
+		t.Fatalf("超大图标应缩放为 <=2MiB png：ext=%q size=%d err=%v", iconExt, len(iconBytes), err)
+	}
+	iconDecoded, _, err := image.Decode(bytes.NewReader(iconBytes))
+	if err != nil || iconDecoded.Bounds().Dx() > MaxStartPageIconDimension || iconDecoded.Bounds().Dy() > MaxStartPageIconDimension {
+		t.Fatalf("缩放后图标尺寸应 <=%dpx，err=%v bounds=%v", MaxStartPageIconDimension, err, iconDecoded.Bounds())
+	}
+
+	// 5. ReadStartPageUploadFile：拒绝软链与超 50 MiB 文件（返回 ErrStartPageAssetTooLarge），允许合法常规文件。
+	validFile := filepath.Join(dir, "valid.png")
+	if err := os.WriteFile(validFile, smallBuf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadStartPageUploadFile(validFile); err != nil || !bytes.Equal(got, smallBuf.Bytes()) {
+		t.Fatalf("ReadStartPageUploadFile 应读取合法图片：err=%v len=%d", err, len(got))
+	}
+	symFile := filepath.Join(dir, "link.png")
+	if err := os.Symlink(validFile, symFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadStartPageUploadFile(symFile); err == nil {
+		t.Fatal("ReadStartPageUploadFile 必须拒绝软链")
+	}
+	hugeFile := filepath.Join(dir, "huge.png")
+	f, err := os.Create(hugeFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(MaxStartPageUploadBytes + 1); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if _, err := ReadStartPageUploadFile(hugeFile); !errors.Is(err, ErrStartPageAssetTooLarge) {
+		t.Fatalf("超 50 MiB 上传文件应返回 ErrStartPageAssetTooLarge，实际=%v", err)
 	}
 }

@@ -41875,6 +41875,18 @@ func (msgs Messages) BrowserStartImagePickFailed(reason string) string {
 	return Catalog.Format(msgs.locale, "browserStartImagePickFailed", map[string]any{"reason": reason})
 }
 
+// BrowserStartImageTooLarge says "图片超过 {mb} MiB 上限，请选择更小的图片"
+// in the language the app shows.
+func BrowserStartImageTooLarge(mb int) string {
+	return Catalog.Say("browserStartImageTooLarge", map[string]any{"mb": mb})
+}
+
+// BrowserStartImageTooLarge says "图片超过 {mb} MiB 上限，请选择更小的图片"
+// in the language of msgs.
+func (msgs Messages) BrowserStartImageTooLarge(mb int) string {
+	return Catalog.Format(msgs.locale, "browserStartImageTooLarge", map[string]any{"mb": mb})
+}
+
 // UpdaterHeaderAvailable says "更新 v{version}"
 // in the language the app shows.
 func UpdaterHeaderAvailable(version string) string {

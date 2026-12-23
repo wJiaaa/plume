@@ -8656,6 +8656,14 @@
       }
     }
   },
+  "browserStartImageTooLarge": "图片超过 {mb} MiB 上限，请选择更小的图片",
+  "@browserStartImageTooLarge": {
+    "placeholders": {
+      "mb": {
+        "type": "int"
+      }
+    }
+  },
   "updaterHeaderAvailable": "更新 v{version}",
   "@updaterHeaderAvailable": {
     "placeholders": {

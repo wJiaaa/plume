@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,8 +21,12 @@ import (
 const (
 	MaxStartPageApps          = 64
 	MaxCustomSearchEngines    = 20
-	MaxStartPageBgBytes       = 10 << 20 // 10 MiB
-	MaxStartPageIconBytes     = 2 << 20  // 2 MiB
+	MaxStartPageBgBytes       = 10 << 20 // 10 MiB（落盘背景图上限）
+	MaxStartPageIconBytes     = 2 << 20  // 2 MiB（落盘图标上限）
+	MaxStartPageUploadBytes   = 50 << 20 // 50 MiB（上传前读取原图上限，防超大文件 OOM）
+	MaxStartPageBgDimension   = 2560     // 背景图落盘长边上限（覆盖 Retina 下 1440px 烘焙）
+	MaxStartPageIconDimension = 256      // 快捷方式图标落盘长边上限
+	MaxStartPagePixels        = 64_000_000
 	StartPageIconModeAuto     = "auto"
 	StartPageIconModeText     = "text"
 	StartPageIconModeImage    = "image"
@@ -392,6 +397,46 @@ func DeriveIconText(name, rawURL string) string {
 	return strings.ToUpper(string(runes[:1]))
 }
 
+// ErrStartPageAssetTooLarge 表示上传或保存的起始页图片超出允许的体积或像素上限。
+var ErrStartPageAssetTooLarge = errors.New("browser: startpage asset too large")
+
+// ReadStartPageUploadFile 安全读取用户选中的本地图片文件：拒绝软链与非常规文件，并按 MaxStartPageUploadBytes 截断防 OOM。
+func ReadStartPageUploadFile(srcPath string) ([]byte, error) {
+	clean := filepath.Clean(strings.TrimSpace(srcPath))
+	if clean == "" || clean == "." {
+		return nil, os.ErrNotExist
+	}
+	linfo, err := os.Lstat(clean)
+	if err != nil {
+		return nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
+		return nil, errors.New("browser: unsupported asset file type")
+	}
+	if linfo.Size() <= 0 {
+		return nil, errors.New("browser: empty image file")
+	}
+	if linfo.Size() > MaxStartPageUploadBytes {
+		return nil, fmt.Errorf("%w: %d bytes", ErrStartPageAssetTooLarge, linfo.Size())
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }() // 只读文件句柄关闭错误无需覆盖读取结果
+	raw, err := io.ReadAll(io.LimitReader(f, MaxStartPageUploadBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("browser: empty image file")
+	}
+	if len(raw) > MaxStartPageUploadBytes {
+		return nil, fmt.Errorf("%w: %d bytes", ErrStartPageAssetTooLarge, len(raw))
+	}
+	return raw, nil
+}
+
 // SaveStartPageAssetToDir 将用户上传或抓取的图片字节安全原子写入起始页资产目录并返回安全文件名。
 func SaveStartPageAssetToDir(dir, kind, ext string, data []byte) (string, error) {
 	if strings.TrimSpace(dir) == "" {
@@ -401,8 +446,11 @@ func SaveStartPageAssetToDir(dir, kind, ext string, data []byte) (string, error)
 	if kind == "bg" {
 		maxBytes = MaxStartPageBgBytes
 	}
-	if len(data) == 0 || len(data) > maxBytes {
+	if len(data) == 0 {
 		return "", fmt.Errorf("browser: asset size %d out of range", len(data))
+	}
+	if len(data) > maxBytes {
+		return "", fmt.Errorf("%w: %d bytes", ErrStartPageAssetTooLarge, len(data))
 	}
 	cleanExt := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
 	switch cleanExt {
@@ -443,7 +491,7 @@ func ReadStartPageAssetFromDir(dir, kind, fileName string) ([]byte, error) {
 		maxBytes = int64(MaxStartPageBgBytes)
 	}
 	if info.Size() <= 0 || info.Size() > maxBytes {
-		return nil, errors.New("browser: asset file too large")
+		return nil, fmt.Errorf("%w: %d bytes", ErrStartPageAssetTooLarge, info.Size())
 	}
 	return os.ReadFile(full)
 }

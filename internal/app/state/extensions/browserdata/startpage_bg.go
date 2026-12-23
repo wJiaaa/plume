@@ -3,8 +3,13 @@
 package browserdata
 
 import (
+	"bytes"
+	"fmt"
 	"image"
+	"image/jpeg"
+	"image/png"
 	"math"
+	"strings"
 
 	"golang.org/x/image/draw"
 )
@@ -309,6 +314,89 @@ func BakeStartPageCustomBackground(src image.Image, blur bool, level int) *image
 	}
 	norm := ScaleStartPageNRGBA(src, 720)
 	return BoxBlurNRGBA(norm, radius, 2)
+}
+
+// PrepareStartPageAssetForSave 在落盘前将超出目标分辨率或体积上限的起始页图片按需等比缩放并重编码，
+// 避免原样保存十余 MB 原始大图触发存盘上限或拖慢每次打开起始页的解码耗时；
+// 若原图已同时满足尺寸与体积上限，则原样返回以保持零有损重编码。
+func PrepareStartPageAssetForSave(kind, ext string, raw []byte, decoded image.Image) (string, []byte, error) {
+	maxBytes := MaxStartPageIconBytes
+	maxSide := MaxStartPageIconDimension
+	if kind == "bg" {
+		maxBytes = MaxStartPageBgBytes
+		maxSide = MaxStartPageBgDimension
+	}
+	cleanExt := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(ext), "."))
+	switch cleanExt {
+	case "png", "jpg", "jpeg", "webp", "gif":
+	default:
+		cleanExt = "png"
+	}
+	if decoded == nil {
+		if len(raw) == 0 {
+			return "", nil, fmt.Errorf("browser: asset size 0 out of range")
+		}
+		if len(raw) > maxBytes {
+			return "", nil, fmt.Errorf("%w: %d bytes", ErrStartPageAssetTooLarge, len(raw))
+		}
+		return cleanExt, raw, nil
+	}
+	b := decoded.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= maxSide && h <= maxSide && len(raw) > 0 && len(raw) <= maxBytes {
+		return cleanExt, raw, nil
+	}
+	scaled := ScaleStartPageNRGBA(decoded, maxSide)
+	if kind != "bg" {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, scaled); err != nil {
+			return "", nil, err
+		}
+		if buf.Len() <= maxBytes {
+			return "png", buf.Bytes(), nil
+		}
+		return "", nil, fmt.Errorf("%w: %d bytes", ErrStartPageAssetTooLarge, buf.Len())
+	}
+	// 背景图仅在存在非不透明像素时优先保留 PNG，常规不透明壁纸直接编为高质量 JPEG 控制磁盘与解码开销。
+	if nrgbaHasTransparency(scaled) {
+		var pngBuf bytes.Buffer
+		if err := png.Encode(&pngBuf, scaled); err == nil && pngBuf.Len() <= maxBytes {
+			return "png", pngBuf.Bytes(), nil
+		}
+	}
+	for _, attempt := range []struct {
+		side    int
+		quality int
+	}{
+		{side: maxSide, quality: 88},
+		{side: 1920, quality: 82},
+		{side: 1440, quality: 75},
+	} {
+		cand := scaled
+		if attempt.side < maxSide {
+			cand = ScaleStartPageNRGBA(scaled, attempt.side)
+		}
+		var jpgBuf bytes.Buffer
+		if err := jpeg.Encode(&jpgBuf, cand, &jpeg.Options{Quality: attempt.quality}); err != nil {
+			return "", nil, err
+		}
+		if jpgBuf.Len() <= maxBytes {
+			return "jpg", jpgBuf.Bytes(), nil
+		}
+	}
+	return "", nil, fmt.Errorf("%w: background exceeds %d bytes after compression", ErrStartPageAssetTooLarge, maxBytes)
+}
+
+func nrgbaHasTransparency(img *image.NRGBA) bool {
+	if img == nil {
+		return false
+	}
+	for i := 3; i < len(img.Pix); i += 4 {
+		if img.Pix[i] < 255 {
+			return true
+		}
+	}
+	return false
 }
 
 // ScaleStartPageNRGBA 将任意图像按长边上限等比双线性缩放到 NRGBA 画布。

@@ -6,11 +6,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -348,6 +348,16 @@ func NewBrowserStartPageDeps(
 			return err
 		},
 		PickAndSaveImage: func(kind, title string, onSaved func(string), onErr func(string)) {
+			reportErr := func(err error) {
+				if onErr == nil || err == nil {
+					return
+				}
+				if errors.Is(err, browserdata.ErrStartPageAssetTooLarge) {
+					onErr(locales.BrowserStartImageTooLarge(browserdata.MaxStartPageUploadBytes >> 20))
+					return
+				}
+				onErr(locales.BrowserStartImagePickFailed(err.Error()))
+			}
 			go func() {
 				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 					Title:   title,
@@ -357,24 +367,34 @@ func NewBrowserStartPageDeps(
 					return
 				}
 				chosen := paths[0]
-				raw, rErr := os.ReadFile(chosen)
+				raw, rErr := browserdata.ReadStartPageUploadFile(chosen)
 				if rErr != nil {
-					if onErr != nil {
-						onErr(locales.BrowserStartImagePickFailed(rErr.Error()))
-					}
+					reportErr(rErr)
 					return
 				}
-				if _, _, dErr := image.Decode(bytes.NewReader(raw)); dErr != nil {
-					if onErr != nil {
-						onErr(locales.BrowserStartImagePickFailed(dErr.Error()))
-					}
+				// 解码前先通过 DecodeConfig 校验总像素上限，防止小体积图片解压炸弹耗尽内存。
+				cfg, _, cErr := image.DecodeConfig(bytes.NewReader(raw))
+				if cErr != nil {
+					reportErr(cErr)
 					return
 				}
-				saved, sErr := store.SaveStartPageAsset(kind, filepath.Ext(chosen), raw)
+				if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > browserdata.MaxStartPagePixels {
+					reportErr(browserdata.ErrStartPageAssetTooLarge)
+					return
+				}
+				decoded, _, dErr := image.Decode(bytes.NewReader(raw))
+				if dErr != nil {
+					reportErr(dErr)
+					return
+				}
+				outExt, outBytes, pErr := browserdata.PrepareStartPageAssetForSave(kind, filepath.Ext(chosen), raw, decoded)
+				if pErr != nil {
+					reportErr(pErr)
+					return
+				}
+				saved, sErr := store.SaveStartPageAsset(kind, outExt, outBytes)
 				if sErr != nil {
-					if onErr != nil {
-						onErr(locales.BrowserStartImagePickFailed(sErr.Error()))
-					}
+					reportErr(sErr)
 					return
 				}
 				if onSaved != nil {
