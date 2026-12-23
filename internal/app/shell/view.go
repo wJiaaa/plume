@@ -59,6 +59,7 @@ type shellViewState struct {
 	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
 	pillWidthAnim, pillPresenceAnim  *ui.Animated
 	pillTargetW                      ui.Reader[float32]
+	navStartXAnim                    *ui.Animated
 	swipeNav                         *anim.SwipeNavController
 }
 
@@ -189,6 +190,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	})
 
 	reducedFn := func() bool { return a.ReduceMotion() || palRes.Get().Reduced }
+	navStartXAnim := anim.NewNavStartXAnimated(func() float32 { return layoutMemo.Get().chrome.NavStartX }, reducedFn)
 	// 临界阻尼弹簧（Bounce=0）确保面板开合滑行全程单调零过冲，与右侧停靠栏交接严格平滑无回弹。
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0}}
 	sidebarOpenAnim := theme.AnimateToOrJump(func() float32 { return boolToFloat32(layoutMemo.Get().inlineSidebarOpen) }, slideAnim, reducedFn)
@@ -301,7 +303,9 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		titlePadLeft, panelTopLeftPad := float32(10), float32(10)
 		// 因为侧栏宽 curSidebarW 已吸附到整像素，若直接叠加未取整左边距会产生 1px 颤动，
 		// 所以先用同一进度算出标题绝对 X 并取整，再减去已取整起点得到左边距。
-		titleAbsX := float32(math.Round(float64(ls.sidebarW*inlineOpen + 10 + (1-inlineOpen)*(ls.collapsedPad-10))))
+		curNavStartX := navStartXAnim.Get()
+		curCollapsedPad := max(float32(10), curNavStartX+sidebarrail.TopToolbarWidth+10)
+		titleAbsX := float32(math.Round(float64(ls.sidebarW*inlineOpen + 10 + (1-inlineOpen)*(curCollapsedPad-10))))
 		if inlineOpen < 1 {
 			titlePadLeft = max(float32(0), titleAbsX-curSidebarW)
 		} else {
@@ -435,6 +439,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			return boolToFloat32(panelEdge.Get() && !g.slide.WantMax && g.slide.MaxProgress <= 0.01 && !g.slide.SingleStacked)
 		}, anim.HoverFadeAnimation(), reducedFn),
 		pillWidthAnim: pillWidthAnim, pillPresenceAnim: pillPresenceAnim, pillTargetW: pillTargetW,
+		navStartXAnim: navStartXAnim,
 	}
 }
 
@@ -489,12 +494,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 			a.buildMainTopRow(palRes, vs)
 			ui.Column().Key("frame-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), framePad).Children(func() { a.buildMainFrame(palRes, vs) })
 		})
-		ui.DynamicOn(func() [2]float32 {
-			ls := vs.layoutMemo.Get()
-			return [2]float32{ls.chrome.NavStartX, ls.topInsetH}
-		}, func(pos [2]float32) {
-			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, pos[0], pos[1], true, nil)
-		})
+		sidebarrail.BuildTopToolbarForPageLive(&a.App, &a.sidebar.rail, vs.navStartXAnim.Get, func() float32 { return vs.layoutMemo.Get().topInsetH }, true, nil)
 		buildPanelToggle()
 		ui.Show(func() bool { return vs.layoutMemo.Get().chrome.CustomButtons }, func() {
 			ui.DynamicOn(func() float32 { return vs.layoutMemo.Get().topInsetH }, func(topH float32) {

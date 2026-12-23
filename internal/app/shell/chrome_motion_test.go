@@ -596,3 +596,95 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	run("maximize", true)
 	run("restore", false)
 }
+
+func TestMacFullscreenNavButtonsSmooth(t *testing.T) {
+	m := locales.In("zh-Hans")
+	// 1. 启动第一帧即直接到位（全屏下 NavStartX = 12，不做从 82 滑入的动画）。
+	hFS := newHarness(t)
+	hFS.app.platformOS = "darwin"
+	hFS.app.Prefs.ReduceMotion = "off"
+	hFS.tester.SetLocale("zh-Hans")
+	hFS.tester.SetTitleBar(ui.TitleBar{})
+	hFS.tester.Resize(1240, 760)
+	hFS.tester.Frame()
+	if btn, ok := hFS.tester.AccessByRole(ui.RoleButton, m.ToolbarCollapseSidebar(kit.ShortcutLabel("B"))); !ok || math.Abs(float64(btn.UnclippedBounds.X-12)) > 0.5 {
+		t.Fatalf("全屏启动首帧侧栏开关应直达 x=12: ok=%v bounds=%+v", ok, btn.UnclippedBounds)
+	}
+
+	// 2. 侧栏收起状态下进出全屏：左上四按钮与标题同步在 200ms 内平滑移动、无重叠、不反转。
+	h := newHarness(t)
+	h.app.platformOS = "darwin"
+	h.app.Prefs.ReduceMotion = "off"
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
+	h.tester.Resize(1240, 760)
+	titleText := "全屏过渡测试会话"
+	now := time.Now().UnixMilli()
+	s1 := seedTestSession(t, h, titleText, []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "测全屏"}}, Timestamp: now - 1000},
+	})
+	h.app.sessions.OpenSession(s1.ID)
+	h.notifyAll()
+	h.applyUntil("会话加载", func() bool { v := h.app.Views[s1.ID]; return v != nil && !v.Loading })
+	h.app.SidebarOpen = false
+	h.setPanelOpen(false)
+	h.settle()
+
+	navName := func() string {
+		if _, ok := h.tester.AccessByRole(ui.RoleButton, m.ToolbarExpandSidebar(kit.ShortcutLabel("B"))); ok {
+			return m.ToolbarExpandSidebar(kit.ShortcutLabel("B"))
+		}
+		return m.ToolbarCollapseSidebar(kit.ShortcutLabel("B"))
+	}
+	runFS := func(phase string, targetBar ui.TitleBar, wantX float32) {
+		var sideXs, titleXs []float32
+		var shots []image.Image
+		record := func(i int) {
+			sideBtn, okS := h.tester.AccessByRole(ui.RoleButton, navName())
+			searchBtn, okQ := h.tester.AccessByRole(ui.RoleButton, m.RailSearch())
+			titleRect, okT := findUnclippedTextInArea(h.tester, titleText, 0, kit.MainToolbarHeight)
+			if !okS || !okQ || !okT {
+				t.Errorf("%s 第 %d 帧缺少顶栏元素: side=%v search=%v title=%v", phase, i, okS, okQ, okT)
+				return
+			}
+			sideXs = append(sideXs, sideBtn.UnclippedBounds.X)
+			titleXs = append(titleXs, titleRect.X)
+			if titleRect.X < searchBtn.Bounds.X+searchBtn.Bounds.W-0.5 {
+				t.Errorf("%s 第 %d 帧标题与搜索按钮重叠: search=%+v title=%+v", phase, i, searchBtn.Bounds, titleRect)
+			}
+			if i == 0 || i == 2 || i == 4 || i == 6 || i == 9 || i == 14 {
+				shots = append(shots, cropTopStrip(h.tester.Image(), 52))
+			}
+		}
+		record(0)
+		h.tester.SetTitleBar(targetBar)
+		for i := 1; i <= 20; i++ {
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			record(i)
+		}
+		pumpHarnessUpdates(h)
+		h.settle()
+		if len(sideXs) > 13 && math.Abs(float64(sideXs[13]-wantX)) > 0.5 {
+			t.Errorf("%s 超过 200ms（第 13 帧≈208ms）尚未落位 %.1f: got=%.2f", phase, wantX, sideXs[13])
+		}
+		assertMaxStepRatio(t, phase+"-侧栏按钮", sideXs, 0.24, 10)
+		assertMonotonicSeries(t, phase+"-侧栏按钮", sideXs, 0.5)
+		assertMaxStepRatio(t, phase+"-标题", titleXs, 0.24, 10)
+		assertMonotonicSeries(t, phase+"-标题", titleXs, 0.5)
+		saveMotionStrip(t, "1.6-mac-fs-"+phase+".png", shots)
+	}
+
+	runFS("enter", ui.TitleBar{}, 12)
+	runFS("exit", mainChromeProfiles[0].bar, 82)
+
+	// 3. 关掉动效时直接到位。
+	h.app.Prefs.ReduceMotion = "on"
+	h.app.Signals.Notify(kit.DomainSettings, kit.DomainLayout)
+	h.settle()
+	h.tester.SetTitleBar(ui.TitleBar{})
+	h.tester.Frame()
+	if btn, ok := h.tester.AccessByRole(ui.RoleButton, navName()); !ok || math.Abs(float64(btn.UnclippedBounds.X-12)) > 0.5 {
+		t.Fatalf("减弱动效进全屏应直达 x=12: ok=%v bounds=%+v", ok, btn.UnclippedBounds)
+	}
+}
