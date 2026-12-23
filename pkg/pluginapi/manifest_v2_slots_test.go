@@ -180,21 +180,13 @@ func TestParseManifestPageNavPlacementAndDefaultNavSlot(t *testing.T) {
 }
 
 func TestParseManifestPageSidebarSlot(t *testing.T) {
-	m := baseManifestForSlotTest([]UISlotDecl{
-		{Kind: UISlotPage, ID: "ops", Title: "Ops", Entry: "ui/ops.html"},
+	// 内置清单复用 Manifest.Validate() 时允许省略 page_sidebar 的 presentation/entry 走静态原生绑定。
+	builtinCompat := baseManifestForSlotTest([]UISlotDecl{
+		{Kind: UISlotPage, ID: "ops", Title: "Ops"},
 		{Kind: UISlotPageSidebar, ID: "ops-sidebar", Title: "Hosts", Icon: "server", PageID: "ops"},
 	})
-	m.UIAssets = []AssetDigest{{Path: "ui/ops.html", SHA256: strings.Repeat("b", 64)}}
-	raw, err := json.Marshal(m)
-	if err != nil {
-		t.Fatalf("marshal manifest: %v", err)
-	}
-	parsed, err := ParseManifest(raw)
-	if err != nil {
-		t.Fatalf("ParseManifest valid page_sidebar failed: %v", err)
-	}
-	if len(parsed.UISlots) != 2 || parsed.UISlots[1].Kind != UISlotPageSidebar || parsed.UISlots[1].PageID != "ops" {
-		t.Fatalf("unexpected parsed page_sidebar slot: %+v", parsed.UISlots)
+	if err := builtinCompat.Validate(); err != nil {
+		t.Fatalf("Manifest.Validate builtin page_sidebar failed: %v", err)
 	}
 
 	badCases := []struct {
@@ -202,12 +194,16 @@ func TestParseManifestPageSidebarSlot(t *testing.T) {
 		slots []UISlotDecl
 	}{
 		{
+			name:  "external page_sidebar without tsx presentation",
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb", PageID: "ops"}},
+		},
+		{
 			name:  "missing pageId",
-			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb"}},
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb", Presentation: PresentationTSX, Entry: "ui/Sidebar.tsx"}},
 		},
 		{
 			name:  "unknown pageId",
-			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb", PageID: "missing"}},
+			slots: []UISlotDecl{{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"}, {Kind: UISlotPageSidebar, ID: "ops-sb", PageID: "missing", Presentation: PresentationTSX, Entry: "ui/Sidebar.tsx"}},
 		},
 		{
 			name:  "declares html entry",
@@ -237,15 +233,18 @@ func TestParseManifestPageSidebarSlot(t *testing.T) {
 			name: "duplicate page_sidebar bound to same pageId",
 			slots: []UISlotDecl{
 				{Kind: UISlotPage, ID: "ops", Entry: "ui/ops.html"},
-				{Kind: UISlotPageSidebar, ID: "sb-1", PageID: "ops"},
-				{Kind: UISlotPageSidebar, ID: "sb-2", PageID: "ops"},
+				{Kind: UISlotPageSidebar, ID: "sb-1", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/Sidebar.tsx"},
+				{Kind: UISlotPageSidebar, ID: "sb-2", PageID: "ops", Presentation: PresentationTSX, Entry: "ui/Sidebar.tsx"},
 			},
 		},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
 			bm := baseManifestForSlotTest(tc.slots)
-			bm.UIAssets = []AssetDigest{{Path: "ui/ops.html", SHA256: strings.Repeat("b", 64)}}
+			bm.UIAssets = []AssetDigest{
+				{Path: "ui/ops.html", SHA256: strings.Repeat("b", 64)},
+				{Path: "ui/Sidebar.tsx", SHA256: strings.Repeat("d", 64)},
+			}
 			braw, err := json.Marshal(bm)
 			if err != nil {
 				t.Fatalf("marshal: %v", err)

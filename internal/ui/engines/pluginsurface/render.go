@@ -103,10 +103,6 @@ func (st *State) BuildSlotForSessionFiltered(slot uischema.SlotKind, sessionID s
 		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
 			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(children)
 		}, func(ms *mountedSurface) { st.buildBannerSurfaceReactive(ms) })
-	case slot == uischema.SlotPageSidebar:
-		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
-			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(children)
-		}, func(ms *mountedSurface) { st.buildPageSidebarReactive("", ms) })
 	case slot == uischema.SlotGeneralSettings:
 		st.mountScopedSurfaceList(scopeKey, fetch, func(children func()) {
 			ui.Column().Key("pslot-"+string(slot)).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(children)

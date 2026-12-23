@@ -4,7 +4,6 @@ package pluginui
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -158,11 +157,6 @@ func (m *Manager) bumpMountSeqLocked(seq uint64) {
 // EnsureNativeSlotMounted 按 (surfaceID, generation) 去重异步触发一次 MountUI，唤醒 onDemand 原生轻槽位插件。
 // 失败时记录指数退避冷却（2s → 30s），避免与宿主目录刷新形成零退避重试循环；换代或清理挂载时立即清零冷却。
 func (m *Manager) EnsureNativeSlotMounted(pluginID, generation, slotID, surfaceID string, kind pluginapi.UISlotKind) {
-	m.EnsureDeclarativeSurfaceMounted(pluginID, generation, slotID, surfaceID, kind, "", nil)
-}
-
-// EnsureDeclarativeSurfaceMounted 按 (surfaceID, generation) 去重异步触发一次带上下文的 MountUI，供轻槽位与声明式大表面复用。
-func (m *Manager) EnsureDeclarativeSurfaceMounted(pluginID, generation, slotID, surfaceID string, kind pluginapi.UISlotKind, sessionID string, initCtx json.RawMessage) {
 	if m == nil || m.st == nil || m.cfg.Runtime == nil || pluginID == "" || surfaceID == "" {
 		return
 	}
@@ -186,7 +180,7 @@ func (m *Manager) EnsureDeclarativeSurfaceMounted(pluginID, generation, slotID, 
 		ctx, cancel := context.WithTimeout(m.lifeCtx, mountRPCTimeout)
 		defer cancel()
 		_, instGen, err := m.cfg.Runtime.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
-			SurfaceID: surfaceID, SlotID: slotID, Kind: kind, SessionID: sessionID, Context: initCtx, MountSeq: mountSeq,
+			SurfaceID: surfaceID, SlotID: slotID, Kind: kind, MountSeq: mountSeq,
 		})
 		if err != nil {
 			now := m.now()
@@ -225,7 +219,7 @@ func (m *Manager) EnsureDeclarativeSurfaceMounted(pluginID, generation, slotID, 
 				cur.pending = false
 				cur.graceExpired = false
 				m.st.nativeMounts[surfaceID] = cur
-				scheduleGrace = kind == pluginapi.UISlotNativeSettings || pluginapi.IsMountableViewSlot(kind)
+				scheduleGrace = kind == pluginapi.UISlotNativeSettings
 			}
 			m.clearMountBackoffLocked(surfaceID)
 			shouldInvalidate = true

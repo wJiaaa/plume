@@ -144,10 +144,10 @@ func main() {
 				return pluginapi.ToolResult{}, err
 			}
 			return pluginapi.ToolResult{Content: "published"}, nil
-		case "clear_modal":
+		case "clear_footer":
 			doc := uischema.Document{
 				SchemaVersion: uischema.SchemaVersion,
-				Slot:          uischema.SlotModal,
+				Slot:          uischema.SlotSidebarFooter,
 				ID:            "doc-size",
 				Title:         "S",
 				Disabled:      true,
@@ -245,6 +245,12 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 	if err := os.WriteFile(assetDst, pngBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	modalTSXBytes := []byte("export default function StudioModal() { return null; }\n")
+	modalTSXSum := sha256.Sum256(modalTSXBytes)
+	modalTSXSHA := hex.EncodeToString(modalTSXSum[:])
+	if err := os.WriteFile(filepath.Join(pluginDir, "ui", "StudioModal.tsx"), modalTSXBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -263,6 +269,7 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 		},
 		UIAssets: []pluginapi.AssetDigest{
 			{Path: "ui/wall.png", SHA256: pngSHA, Size: int64(len(pngBytes))},
+			{Path: "ui/StudioModal.tsx", SHA256: modalTSXSHA, Size: int64(len(modalTSXBytes))},
 		},
 		Tools: []pluginapi.ToolDef{
 			{
@@ -278,7 +285,7 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{Kind: pluginapi.UISlotSidebarFooter, ID: "footer-slot", Title: "Skin", Icon: "palette", ModalSlotID: "modal-slot"},
-			{Kind: pluginapi.UISlotModal, ID: "modal-slot", Title: "Skin Studio"},
+			{Kind: pluginapi.UISlotModal, ID: "modal-slot", Title: "Skin Studio", Presentation: pluginapi.PresentationTSX, Entry: "ui/StudioModal.tsx"},
 		},
 	}
 	manifestRaw, err := json.Marshal(manifest)
@@ -433,7 +440,7 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 		t.Fatal("replayed gesture must fail")
 	}
 
-	// 4) 64 KiB 与 128 KiB 四个边界发布 + SlotID 透传 + 清空墓碑验证。
+	// 4) 64 KiB 单一预算边界 + 声明式 modal 拒载 + SlotID 透传 + 清空墓碑验证。
 	if _, err := callProbe(map[string]any{
 		"op": "publish_size", "slot": "sidebar_footer_item", "targetLen": uischema.MaxDocumentBytes + 1,
 		"surfaceId": "footer-slot", "slotId": "footer-slot", "rev": 1,
@@ -441,44 +448,44 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 		t.Fatal("64 KiB + 1 sidebar_footer_item must fail in SDK/host")
 	}
 	if _, err := callProbe(map[string]any{
-		"op": "publish_size", "slot": "modal", "targetLen": uischema.MaxModalDocumentBytes + 1,
+		"op": "publish_size", "slot": "modal", "targetLen": 512,
 		"surfaceId": "modal-slot", "slotId": "modal-slot", "rev": 1,
 	}); err == nil {
-		t.Fatal("128 KiB + 1 modal must fail in SDK/host")
+		t.Fatal("retired declarative modal document must be rejected in SDK/host")
 	}
 	if _, err := callProbe(map[string]any{
-		"op": "publish_size", "slot": "modal", "targetLen": uischema.MaxDocumentBytes + 1024,
-		"surfaceId": "modal-slot", "slotId": "modal-slot", "rev": 1,
+		"op": "publish_size", "slot": "sidebar_footer_item", "targetLen": uischema.MaxDocumentBytes - 2048,
+		"surfaceId": "footer-slot", "slotId": "footer-slot", "rev": 1,
 	}); err != nil {
-		t.Fatalf("65 KiB modal PublishDocumentForSurface failed: %v", err)
+		t.Fatalf("62 KiB sidebar_footer_item PublishDocumentForSurface failed: %v", err)
 	}
 
 	// 推进时钟驱动 uibatch 刷新，确认 SlotID 透传至 pluginsurface.Surface。
 	deadline := time.Now().Add(2 * time.Second)
-	foundModal := false
+	foundFooter := false
 	for time.Now().Before(deadline) {
 		clk.Advance(50 * time.Millisecond)
 		surfMu.Lock()
 		for _, sf := range latestSurfaces {
-			if sf.SurfaceID == "modal-slot" && sf.SlotID == "modal-slot" && sf.Document.Slot == uischema.SlotModal {
-				foundModal = true
+			if sf.SurfaceID == "footer-slot" && sf.SlotID == "footer-slot" && sf.Document.Slot == uischema.SlotSidebarFooter {
+				foundFooter = true
 			}
 		}
 		surfMu.Unlock()
-		if foundModal {
+		if foundFooter {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !foundModal {
-		t.Fatal("expected 65 KiB modal surface with SlotID=modal-slot delivered to pluginsurface")
+	if !foundFooter {
+		t.Fatal("expected 62 KiB sidebar_footer_item surface with SlotID=footer-slot delivered to pluginsurface")
 	}
 
-	// 墓碑清空 modal 文档后，surface 从活跃列表消失。
+	// 墓碑清空 sidebar_footer_item 文档后，surface 从活跃列表消失。
 	if _, err := callProbe(map[string]any{
-		"op": "clear_modal", "surfaceId": "modal-slot", "slotId": "modal-slot", "rev": 2,
+		"op": "clear_footer", "surfaceId": "footer-slot", "slotId": "footer-slot", "rev": 2,
 	}); err != nil {
-		t.Fatalf("clear_modal failed: %v", err)
+		t.Fatalf("clear_footer failed: %v", err)
 	}
 	deadline = time.Now().Add(2 * time.Second)
 	cleared := false
@@ -487,7 +494,7 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 		surfMu.Lock()
 		stillPresent := false
 		for _, sf := range latestSurfaces {
-			if sf.SurfaceID == "modal-slot" {
+			if sf.SurfaceID == "footer-slot" {
 				stillPresent = true
 			}
 		}
@@ -499,7 +506,7 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if !cleared {
-		t.Fatal("expected modal tombstone to clear modal surface from active list")
+		t.Fatal("expected sidebar_footer_item tombstone to clear footer surface from active list")
 	}
 
 	// 5) 重新提交运行期覆写 -> 模拟 60s 空闲回收（进程退出但插件仍启用）保留外观 -> 停用插件后对账撤销外观！
@@ -596,18 +603,6 @@ func TestRealSkinStudioNativeBinIntegration(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(plugDir, "manifest.sig"), sigDoc, 0o600); err != nil {
 		t.Fatalf("write manifest.sig: %v", err)
-	}
-
-	// 预先在 <DataDir>/backgrounds/ 落盘一张合法壁纸文件，模拟宿主异步选图后颁发的不透明 ImageRef。
-	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
-	img.Set(0, 0, color.RGBA{R: 40, G: 80, B: 140, A: 255})
-	var pngBuf bytes.Buffer
-	if err := png.Encode(&pngBuf, img); err != nil {
-		t.Fatalf("encode png: %v", err)
-	}
-	savedBGName, err := background.SaveGlobalImage(dataDir, pngBuf.Bytes())
-	if err != nil {
-		t.Fatalf("SaveGlobalImage: %v", err)
 	}
 
 	clk := newDesktopFakeClock(time.Unix(1700000000, 0))
@@ -723,7 +718,6 @@ func TestRealSkinStudioNativeBinIntegration(t *testing.T) {
 	const (
 		pid        = "com.plumeai.skin-studio"
 		footerSurf = "ext:com.plumeai.skin-studio:footer"
-		modalSurf  = "ext:com.plumeai.skin-studio:studio"
 	)
 
 	// 1. 挂载侧栏底槽并接收 12 套预设文档。
@@ -765,46 +759,8 @@ func TestRealSkinStudioNativeBinIntegration(t *testing.T) {
 		t.Fatalf("expected host theme=dark and skin cleared, got theme=%q active=%+v", curTheme, svc.View().Active)
 	}
 
-	// 4. 挂载居中模态窗 -> 壁纸 FileDrop 不透明 ImageRef 导入 + 磨砂开关。
-	if _, _, err := rt.MountUI(context.Background(), pid, pluginapi.UIMountRequest{
-		SurfaceID: modalSurf, SlotID: "studio", Kind: pluginapi.UISlotModal,
-	}); err != nil {
-		t.Fatalf("MountUI modal: %v", err)
-	}
-	mSurf := waitSurface(uischema.SlotModal, 1)
-	if mSurf.Document.Modal == nil || mSurf.Document.Modal.BackdropStyle != "translucent" {
-		t.Fatalf("expected translucent modal backdrop, got %+v", mSurf.Document.Modal)
-	}
-	trigger(mSurf, uischema.ActionEvent{
-		DocumentID: mSurf.Document.ID, Slot: uischema.SlotModal, Revision: mSurf.Revision,
-		ActionID: "backdrop_upload", GestureToken: "gt:ss-bg-3",
-		Values: map[string]json.RawMessage{
-			uischema.FileDropFieldStatus:   json.RawMessage(`"ok"`),
-			uischema.FileDropFieldImageRef: json.RawMessage(fmt.Sprintf("%q", savedBGName)),
-			uischema.FileDropFieldFileName: json.RawMessage(`"wall.png"`),
-		},
-	})
-	mSurf = waitSurface(uischema.SlotModal, mSurf.Revision+1)
-	if curBG == nil || curBG.File != savedBGName {
-		t.Fatalf("expected global backdrop %q applied, got %+v", savedBGName, curBG)
-	}
-	trigger(mSurf, uischema.ActionEvent{
-		DocumentID: mSurf.Document.ID, Slot: uischema.SlotModal, Revision: mSurf.Revision,
-		ActionID: "grain_toggle", GestureToken: "gt:ss-grain-4",
-		Values: map[string]json.RawMessage{
-			"sys_theme": json.RawMessage(`"dark"`), "backdrop_fit": json.RawMessage(`"cover"`),
-			"backdrop_strength": json.RawMessage(`"str_24"`), "backdrop_effect": json.RawMessage(`"none"`),
-			"backdrop_on_new": json.RawMessage(`true`), "backdrop_in_chat": json.RawMessage(`true`),
-			"grain_toggle": json.RawMessage(`true`),
-		},
-	})
-	mSurf = waitSurface(uischema.SlotModal, mSurf.Revision+1)
-	if curGrain != "grain" {
-		t.Fatalf("expected host grain=\"grain\", got %q", curGrain)
-	}
-
-	// 5. AI 工具 skin_studio_theme 创作自定义皮肤并立即应用 + 跨表面刷新。
-	mPrevRev := mSurf.Revision
+	// 4. AI 工具 skin_studio_theme 创作自定义皮肤并立即应用 + 跨表面刷新。
+	fPrevRev := fSurf.Revision
 	rawToolArgs, _ := json.Marshal(map[string]any{
 		"action": "apply",
 		"name":   "E2E Aurora",
@@ -823,10 +779,10 @@ func TestRealSkinStudioNativeBinIntegration(t *testing.T) {
 	if !svc.View().Active.HasSkin() || svc.View().Active.Skin.Name != "E2E Aurora" {
 		t.Fatalf("expected E2E Aurora active after AI tool call, got %+v", svc.View().Active)
 	}
-	_ = waitSurface(uischema.SlotModal, mPrevRev+1)
+	fSurf = waitSurface(uischema.SlotSidebarFooter, fPrevRev+1)
 
-	// 6. /skin reset 斜杠命令恢复默认。
-	fPrevRev := fSurf.Revision
+	// 5. /skin reset 斜杠命令恢复默认。
+	fPrevRev = fSurf.Revision
 	cmdOut, err := rt.Host().ExecCommand(context.Background(), pid, pluginapi.CommandExecRequest{
 		Command: "skin", Prefix: "/", Args: "reset",
 	})

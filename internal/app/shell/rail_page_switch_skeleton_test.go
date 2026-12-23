@@ -13,10 +13,11 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 func hasShellStatusRole(tt *ui.Tester) bool {
@@ -66,29 +67,27 @@ func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 				{Name: pluginapi.CapUIPublish},
 			},
 			UISlots: []pluginapi.UISlotDecl{{
-				Kind:         pluginapi.UISlotPage,
-				ID:           "gallery",
-				Title:        "画廊",
-				Icon:         "images",
-				Presentation: pluginapi.PresentationDeclarative,
-				Order:        20,
+				Kind:  pluginapi.UISlotPage,
+				ID:    "gallery",
+				Title: "画廊",
+				Icon:  "images",
+				Order: 20,
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: testGalleryPluginID, Version: "1.0.0", API: pluginapi.V2_11Range})
-			_ = srv.OnStarted(func(sCtx context.Context, host *pluginsdk.Host) {
-				_ = host.PublishDocument(sCtx, 1, uischema.Document{
-					SchemaVersion: uischema.SchemaVersion,
-					Slot:          uischema.SlotPage,
-					ID:            "gallery",
-					Title:         "画廊",
-					Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "外置画廊测试页"}},
-				})
-			})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
 		t.Fatalf("注册测试画廊独立页失败: %v", err)
+	}
+	if err := h.app.pluginUIMgr.RegisterNativeView(
+		pluginui.NativeViewKey{PluginID: testGalleryPluginID, Slot: pluginapi.UISlotPage, SlotID: "gallery"},
+		func(pluginsurface.View) {
+			ui.Text("外置画廊测试页")
+		},
+	); err != nil {
+		t.Fatalf("注册测试画廊原生视图失败: %v", err)
 	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新插件目录失败: %v", err)

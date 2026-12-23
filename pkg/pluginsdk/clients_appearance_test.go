@@ -45,28 +45,38 @@ func TestAppearanceClientAndPublishDocumentForSurface(t *testing.T) {
 			return pluginapi.ToolResult{}, err
 		}
 
-		// 验证 PublishDocumentForSurface 可定向发布 > 64 KiB 但 <= 128 KiB 的 SlotModal 文档。
+		// 验证 PublishDocumentForSurface 可定向发布 <= 64 KiB 的 SlotSidebarFooter 文档，且拒绝超限与 SlotModal 文档。
+		footerDoc := uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotSidebarFooter,
+			ID:            "skin-quick",
+			Title:         "Skin Studio",
+			Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "ok"}},
+		}
+		if err := run.Host.PublishDocumentForSurface(ctx, "skin-quick", "skin-quick", 1, footerDoc); err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+
+		oversizedDoc := footerDoc
+		for range 40 {
+			oversizedDoc.Nodes = append(oversizedDoc.Nodes, uischema.Node{
+				Kind: uischema.NodeText,
+				Text: strings.Repeat("m", 1800),
+			})
+		}
+		if err := run.Host.PublishDocumentForSurface(ctx, "skin-quick", "skin-quick", 2, oversizedDoc); err == nil {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "oversized footer doc should fail")
+		}
+
 		modalDoc := uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotModal,
 			ID:            "skin-modal",
 			Title:         "Skin Studio",
+			Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "x"}},
 		}
-		for range 40 {
-			modalDoc.Nodes = append(modalDoc.Nodes, uischema.Node{
-				Kind: uischema.NodeText,
-				Text: strings.Repeat("m", 1800),
-			})
-		}
-		if err := run.Host.PublishDocumentForSurface(ctx, "skin-modal", "skin-modal", 1, modalDoc); err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-
-		// 同体积的 SlotSidebarFooter（超过 64 KiB）必须被拒载。
-		footerDoc := modalDoc
-		footerDoc.Slot = uischema.SlotSidebarFooter
-		if err := run.Host.PublishDocumentForSurface(ctx, "skin-quick", "skin-quick", 1, footerDoc); err == nil {
-			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "oversized footer doc should fail")
+		if err := run.Host.PublishDocumentForSurface(ctx, "skin-modal", "skin-modal", 1, modalDoc); err == nil {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "declarative modal doc should fail")
 		}
 		return pluginapi.ToolResult{Content: "ok"}, nil
 	}); err != nil {
@@ -86,7 +96,7 @@ func TestAppearanceClientAndPublishDocumentForSurface(t *testing.T) {
 		t.Fatalf("unexpected tool content: %q", res.Result.Content)
 	}
 	pubs := h.PublishedUIs()
-	if len(pubs) != 1 || pubs[0].SurfaceID != "skin-modal" || pubs[0].SlotID != "skin-modal" || len(pubs[0].Document) <= uischema.MaxDocumentBytes {
-		t.Fatalf("unexpected published modal snapshot: %+v", pubs)
+	if len(pubs) != 1 || pubs[0].SurfaceID != "skin-quick" || pubs[0].SlotID != "skin-quick" || len(pubs[0].Document) > uischema.MaxDocumentBytes {
+		t.Fatalf("unexpected published footer snapshot: %+v", pubs)
 	}
 }

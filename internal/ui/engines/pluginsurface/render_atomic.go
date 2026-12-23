@@ -1,4 +1,4 @@
-// render_atomic.go 实现 v2.5 card_grid 的行虚拟化容器、紧凑双栏色块芯片、虚线新增卡片与 file_drop 拖拽上传节点（画廊卡片与中性分组卡见 render_card_gallery.go）。
+// render_atomic.go 实现原生轻槽位紧凑色块卡片网格（card_grid）的行虚拟化容器与双栏色块芯片渲染。
 package pluginsurface
 
 import (
@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -16,27 +15,16 @@ import (
 )
 
 const (
-	cardGridCompactChipH     float32 = 34
-	cardGridCompactGap       float32 = 6
-	cardGridCompactMaxH      float32 = 268
-	cardGridCardDefaultThumb float32 = 84
-	cardGridCardNameH        float32 = 36
-	cardGridCardGap          float32 = 12
-	cardGridCardMinWidth     float32 = 120
-	cardGridVirtualThreshold int     = 24
-	cardGridCardMaxVirtualH  float32 = 460
+	cardGridCompactChipH float32 = 34
+	cardGridCompactGap   float32 = 6
+	cardGridCompactMaxH  float32 = 268
 )
-
-type cardGridCell struct {
-	id    string
-	isAdd bool
-}
 
 type cardGridRow struct {
 	key    string
 	cols   int
 	isLast bool
-	cells  []cardGridCell
+	ids    []string
 }
 
 func cardGridRowsEqual(a, b []cardGridRow) bool {
@@ -47,7 +35,7 @@ func cardGridRowsEqual(a, b []cardGridRow) bool {
 		if a[i].key != b[i].key || a[i].cols != b[i].cols || a[i].isLast != b[i].isLast {
 			return false
 		}
-		if !slices.Equal(a[i].cells, b[i].cells) {
+		if !slices.Equal(a[i].ids, b[i].ids) {
 			return false
 		}
 	}
@@ -55,38 +43,23 @@ func cardGridRowsEqual(a, b []cardGridRow) bool {
 }
 
 func buildCardGridRows(g *uischema.CardGridSpec, cols int) []cardGridRow {
-	if g == nil || cols < 1 {
+	if g == nil || cols < 1 || len(g.Items) == 0 {
 		return nil
 	}
 	total := len(g.Items)
-	hasAdd := g.AddCard != nil
-	if hasAdd {
-		total++
-	}
-	if total == 0 {
-		return nil
-	}
 	rowCount := (total + cols - 1) / cols
 	rows := make([]cardGridRow, 0, rowCount)
 	for start := 0; start < total; start += cols {
 		end := min(start+cols, total)
-		cells := make([]cardGridCell, 0, end-start)
+		ids := make([]string, 0, end-start)
 		for idx := start; idx < end; idx++ {
-			if idx < len(g.Items) {
-				cells = append(cells, cardGridCell{id: g.Items[idx].ID})
-			} else {
-				cells = append(cells, cardGridCell{id: g.AddCard.ID, isAdd: true})
-			}
-		}
-		key := "add:" + cells[0].id
-		if !cells[0].isAdd {
-			key = "item:" + cells[0].id
+			ids = append(ids, g.Items[idx].ID)
 		}
 		rows = append(rows, cardGridRow{
-			key:    key,
+			key:    "item:" + ids[0],
 			cols:   cols,
 			isLast: end >= total,
-			cells:  cells,
+			ids:    ids,
 		})
 	}
 	return rows
@@ -104,103 +77,47 @@ func findCardGridItem(node uischema.Node, itemID string) (uischema.CardGridItem,
 	return uischema.CardGridItem{}, false
 }
 
-func cardGridEffectiveGap(g *uischema.CardGridSpec, compact bool) float32 {
+func cardGridEffectiveGap(g *uischema.CardGridSpec) float32 {
 	if g != nil && g.Gap > 0 {
 		return float32(g.Gap)
 	}
-	if compact {
-		return cardGridCompactGap
-	}
-	return cardGridCardGap
+	return cardGridCompactGap
 }
 
-func cardGridEffectiveThumbH(g *uischema.CardGridSpec) float32 {
-	if g != nil && g.ThumbHeight > 0 {
-		return float32(g.ThumbHeight)
-	}
-	return cardGridCardDefaultThumb
-}
-
-func cardGridResolveCols(g *uischema.CardGridSpec, availW float32, compact bool) int {
+func cardGridResolveCols(g *uischema.CardGridSpec) int {
 	if g != nil && g.Columns > 0 {
 		return min(8, max(1, g.Columns))
 	}
-	if compact {
-		return 2
-	}
-	minW := cardGridCardMinWidth
-	if g != nil && g.MinCardWidth > 0 {
-		minW = float32(g.MinCardWidth)
-	}
-	gap := cardGridEffectiveGap(g, false)
-	if availW <= 0 {
-		return 4
-	}
-	if availW < minW {
-		return 1
-	}
-	cols := int((availW + gap) / (minW + gap))
-	return min(8, max(1, cols))
+	return 2
 }
 
-func cardGridViewportHeight(g *uischema.CardGridSpec, rowCount int, compact bool, winH float32) float32 {
+func cardGridViewportHeight(g *uischema.CardGridSpec, rowCount int, winH float32) float32 {
 	if rowCount <= 0 {
 		return 0
 	}
-	gap := cardGridEffectiveGap(g, compact)
-	if compact {
-		est := float32(rowCount)*(cardGridCompactChipH+gap) - gap + 4
-		maxH := cardGridCompactMaxH
-		if winH > 0 {
-			maxH = min(maxH, max(float32(120), winH-180))
-		}
-		return min(est, maxH)
+	gap := cardGridEffectiveGap(g)
+	est := float32(rowCount)*(cardGridCompactChipH+gap) - gap + 4
+	maxH := cardGridCompactMaxH
+	if winH > 0 {
+		maxH = min(maxH, max(float32(120), winH-180))
 	}
-	rowH := cardGridEffectiveThumbH(g) + cardGridCardNameH + 4
-	if g != nil {
-		for i := range g.Items {
-			if g.Items[i].Subtitle != "" {
-				rowH += 16
-				break
-			}
-		}
-	}
-	est := float32(rowCount)*(rowH+gap) - gap + 4
-	itemCount := 0
-	if g != nil {
-		itemCount = len(g.Items)
-	}
-	if itemCount > cardGridVirtualThreshold {
-		maxH := cardGridCardMaxVirtualH
-		if winH > 0 {
-			maxH = min(maxH, max(float32(220), winH-220))
-		}
-		return min(est, maxH)
-	}
-	return est
+	return min(est, maxH)
 }
 
-// renderCardGridNodeReactive 渲染紧凑双栏色块网格（compact）或 84px 预览卡片画廊（card），
-// 底层统一通过 ui.List 按行虚拟化并严格以业务 Item.ID 为稳定键，避免增删或选中变更时重建与滚动态跳变。
+// renderCardGridNodeReactive 渲染紧凑多栏色块网格（compact），
+// 底层通过 ui.List 按行虚拟化并严格以业务 Item.ID 为稳定键，避免增删或选中变更时重建与滚动态跳变。
 func (st *State) renderCardGridNodeReactive(
 	nKey string,
 	ms *mountedSurface,
-	initNode uischema.Node,
+	_ uischema.Node,
 	nodeFn func() uischema.Node,
 	_ nodeRenderMode,
 ) {
-	compact := initNode.CardGrid != nil && initNode.CardGrid.EffectiveLayout() == "compact"
 	scrollSt := ui.NewScrollState()
 	winSize := ui.Current().Size()
-	var wrapSize ui.Reader[ui.Size]
 
 	colsMemo := ui.NewMemo(func() int {
-		g := nodeFn().CardGrid
-		var availW float32
-		if wrapSize != nil {
-			availW = wrapSize.Get().Width
-		}
-		return cardGridResolveCols(g, availW, compact)
+		return cardGridResolveCols(nodeFn().CardGrid)
 	})
 	rowsMemo := ui.NewMemoFunc(func() []cardGridRow {
 		return buildCardGridRows(nodeFn().CardGrid, colsMemo.Get())
@@ -209,8 +126,7 @@ func (st *State) renderCardGridNodeReactive(
 	heightFn := func() s.Length {
 		g := nodeFn().CardGrid
 		rows := rowsMemo.Get()
-		h := cardGridViewportHeight(g, len(rows), compact, winSize.Get().Height)
-		return s.Px(h)
+		return s.Px(cardGridViewportHeight(g, len(rows), winSize.Get().Height))
 	}
 
 	wrap := ui.Box().Key(nKey+"-grid-wrap").Style(
@@ -218,11 +134,10 @@ func (st *State) renderCardGridNodeReactive(
 		s.Height(heightFn),
 		s.Overflow(s.Clip),
 	)
-	wrapSize = wrap.Size()
 
 	wrap.Children(func() {
 		listEl := ui.List(rowsMemo, func(row cardGridRow) string { return row.key }, func(row cardGridRow, _ ui.ListRow) {
-			st.renderCardGridRow(nKey, ms, nodeFn, row, compact)
+			st.renderCardGridRow(nKey, ms, nodeFn, row)
 		}).Overscan(2)
 		listEl.Key(nKey+"-grid-list").Style(
 			s.Width(s.Fill),
@@ -243,10 +158,9 @@ func (st *State) renderCardGridRow(
 	ms *mountedSurface,
 	nodeFn func() uischema.Node,
 	row cardGridRow,
-	compact bool,
 ) {
 	gapFn := func() s.Attr {
-		gap := cardGridEffectiveGap(nodeFn().CardGrid, compact)
+		gap := cardGridEffectiveGap(nodeFn().CardGrid)
 		padBot := gap
 		if row.isLast {
 			padBot = 0
@@ -258,18 +172,10 @@ func (st *State) renderCardGridRow(
 		s.Align(s.Stretch),
 		s.Dynamic(gapFn),
 	).Children(func() {
-		for _, cell := range row.cells {
-			if cell.isAdd {
-				st.renderCardGridAddCard(nKey, ms, nodeFn, compact)
-				continue
-			}
-			if compact {
-				st.renderCardGridCompactItem(nKey, ms, nodeFn, cell.id)
-			} else {
-				st.renderCardGridCardItem(nKey, ms, nodeFn, cell.id)
-			}
+		for _, itemID := range row.ids {
+			st.renderCardGridCompactItem(nKey, ms, nodeFn, itemID)
 		}
-		for pad := len(row.cells); pad < row.cols; pad++ {
+		for pad := len(row.ids); pad < row.cols; pad++ {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0))
 		}
 	})
@@ -402,72 +308,6 @@ func renderCompactSwatch(key string, pal ui.Reader[theme.Palette], itemMemo *ui.
 	})
 }
 
-func (st *State) renderCardGridAddCard(
-	nKey string,
-	ms *mountedSurface,
-	nodeFn func() uischema.Node,
-	compact bool,
-) {
-	pal := theme.Reader()
-	disabledFn := func() bool { return ms.surf().Document.Disabled }
-	addFn := func() uischema.CardAddSpec {
-		if g := nodeFn().CardGrid; g != nil && g.AddCard != nil {
-			return *g.AddCard
-		}
-		return uischema.CardAddSpec{}
-	}
-	initAdd := ui.Untrack(addFn)
-	icon := icons.Plus
-	if initAdd.Icon != "" {
-		icon = icons.ByName(initAdd.Icon)
-	}
-	minH := cardGridEffectiveThumbH(ui.Untrack(nodeFn).CardGrid) + cardGridCardNameH + 2
-	if compact {
-		minH = cardGridCompactChipH
-	}
-	guard := newActionPressGuard()
-	actIDFn := func() string { return addFn().ID }
-
-	el := action.CardSurface(primitive.ClickableBoxSpec{
-		Key:       nKey + "-add-" + initAdd.ID,
-		Label:     func() string { return addFn().Label },
-		Tone:      primitive.ToneBare,
-		Radius:    primitive.RadiusCard,
-		MinHeight: minH,
-		Padding:   s.Padding(8),
-		Align:     s.Center,
-		Justify:   s.Center,
-		Disabled:  disabledFn,
-		ExtraStyle: []s.Attr{
-			s.Grow(1), s.MinWidth(0), s.BorderWidth(1), s.BorderStyle(s.Dashed),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				if disabledFn() {
-					return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.Line), s.Opacity(0.45))
-				}
-				return s.Of(
-					s.Radius(cur.RCard), s.BorderColor(cur.Line),
-					s.Hover(s.BorderColor(cur.Accent), s.Background(cur.CardHover)),
-					theme.HoverAttr(cur.Animating),
-				)
-			}),
-		},
-		OnClick: func() { guard.submitClick(ms, actIDFn) },
-		Children: func(primitive.InteractiveState) {
-			fgDyn := theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				if !disabledFn() {
-					return s.Of(s.TextColor(cur.InkFaint), s.GroupHover(s.TextColor(cur.Accent)))
-				}
-				return s.TextColor(cur.InkFaint)
-			})
-			ui.Column().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Icon(icon).Style(s.Width(20), s.Height(20), fgDyn)
-				ui.Text(func() string { return addFn().Label }).Style(s.FontSize(theme.FontControl), s.SingleLine(true), fgDyn)
-			})
-		},
-	})
-	guard.attachPress(el, ms, actIDFn)
-}
-
 func cardGridItemEqual(a, b uischema.CardGridItem) bool {
 	if a.ID != b.ID || a.Title != b.Title || a.Subtitle != b.Subtitle ||
 		a.Selected != b.Selected || a.BadgeIcon != b.BadgeIcon ||
@@ -478,137 +318,5 @@ func cardGridItemEqual(a, b uischema.CardGridItem) bool {
 	if (a.Preview == nil) != (b.Preview == nil) {
 		return false
 	}
-	if a.Preview != nil && *a.Preview != *b.Preview {
-		return false
-	}
-	return slices.Equal(a.CornerActions, b.CornerActions)
-}
-
-func (st *State) renderFileDropNodeReactive(nKey string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
-	pal := theme.Reader()
-	dragOverSig := ui.NewSignal(false)
-	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
-
-	trigger := func(paths []string) {
-		if st == nil || st.fileImportTrigger == nil || ui.Untrack(disabledFn) {
-			return
-		}
-		fd := ui.Untrack(nodeFn).FileDrop
-		if fd == nil {
-			return
-		}
-		st.fileImportTrigger(ms.displayed, ms.mountID, fd.ID, fd.ActionID, paths)
-	}
-
-	dropKey := nKey + "-drop"
-	if initNode.FileDrop != nil {
-		dropKey = nKey + "-drop-" + initNode.FileDrop.ID
-	}
-
-	if mode.inRow {
-		size := action.SizeMD
-		if mode.compact {
-			size = action.SizeSM
-		}
-		btn := action.Button(action.ButtonSpec{
-			Key: dropKey + "-upload",
-			Label: func() string {
-				if fd := nodeFn().FileDrop; fd != nil {
-					return fd.UploadLabel
-				}
-				return ""
-			},
-			Tooltip: func() string {
-				n := nodeFn()
-				if n.Tooltip != "" {
-					return n.Tooltip
-				}
-				if n.FileDrop != nil {
-					return n.FileDrop.DropHint
-				}
-				return ""
-			},
-			Tone:     action.ToneCard,
-			Size:     size,
-			Disabled: disabledFn,
-			OnClick:  func() { trigger(nil) },
-		})
-		btn.OnFileDrop(func(files []string) {
-			if len(files) > 0 {
-				trigger(files)
-			}
-		})
-		return
-	}
-
-	zone := ui.Column().Key(dropKey).Style(
-		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6),
-		s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			if dragOverSig.Get() {
-				return s.Of(s.Radius(cur.RCard), s.BorderStyle(s.Dashed), s.Background(cur.AccentDim), s.BorderColor(cur.Accent))
-			}
-			attrs := []s.Attr{s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line)}
-			if disabledFn() {
-				attrs = append(attrs, s.Opacity(0.50))
-			}
-			return s.Of(attrs...)
-		}),
-	).OnFileDragOver(func(over bool) {
-		if ui.Untrack(disabledFn) {
-			dragOverSig.Set(false)
-			return
-		}
-		dragOverSig.Set(over)
-	}).OnFileDrop(func(files []string) {
-		dragOverSig.Set(false)
-		if len(files) == 0 {
-			return
-		}
-		trigger(files)
-	})
-	zone.Tooltip(func() string { return nodeFn().Tooltip })
-
-	zone.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Grow(1), s.MinWidth(0)).Children(func() {
-				ui.Icon(icons.FileImage).Style(
-					s.Width(14), s.Height(14), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						if dragOverSig.Get() {
-							return cur.Accent
-						}
-						return cur.InkMuted
-					})),
-				)
-				ui.Text(func() string {
-					if fd := nodeFn().FileDrop; fd != nil && fd.DropHint != "" {
-						return fd.DropHint
-					}
-					return ""
-				}).Style(
-					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						if dragOverSig.Get() {
-							return cur.Accent
-						}
-						return cur.InkMuted
-					})),
-				)
-			})
-			action.Button(action.ButtonSpec{
-				Key: dropKey + "-upload",
-				Label: func() string {
-					if fd := nodeFn().FileDrop; fd != nil {
-						return fd.UploadLabel
-					}
-					return ""
-				},
-				Tone:     action.ToneCard,
-				Size:     action.SizeSM,
-				Disabled: disabledFn,
-				OnClick:  func() { trigger(nil) },
-			})
-		})
-	})
+	return a.Preview == nil || *a.Preview == *b.Preview
 }

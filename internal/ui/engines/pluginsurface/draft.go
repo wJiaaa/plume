@@ -2,8 +2,6 @@
 package pluginsurface
 
 import (
-	"math"
-
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -67,18 +65,15 @@ type draftField struct {
 	secret        bool
 	textSig       *ui.Signal[string]
 	boolSig       *ui.Signal[bool]
-	numSig        *ui.Signal[float64]
 	errSig        *ui.Signal[string]
 	errKey        *ui.Signal[TextKey]
 	publishedText string
 	publishedBool bool
-	publishedNum  float64
 	editSeq       uint64
 	submittedRev  uint64
 	submittedSeq  uint64
 	submittedText string
 	submittedBool bool
-	submittedNum  float64
 	hasSubmitted  bool
 	dirty         bool
 	composingFn   func() bool
@@ -89,13 +84,11 @@ type submittedFieldSnapshot struct {
 	editSeq uint64
 	textVal string
 	boolVal bool
-	numVal  float64
 }
 
 type draftState struct {
 	id                 draftIdentity
 	revision           uint64
-	subDialogID        string
 	fields             map[draftFieldKey]*draftField
 	dirtyRev           *ui.Signal[uint64]
 	validationError    *ui.Signal[string]
@@ -103,23 +96,15 @@ type draftState struct {
 }
 
 func newDraftState(id draftIdentity, surf Surface) *draftState {
-	subID := ""
-	if surf.Document.SubDialog != nil {
-		subID = surf.Document.SubDialog.ID
-	}
 	d := &draftState{
 		id:                 id,
 		revision:           surf.Revision,
-		subDialogID:        subID,
 		fields:             make(map[draftFieldKey]*draftField),
 		dirtyRev:           ui.NewSignal(uint64(0)),
 		validationError:    ui.NewSignal(""),
 		validationErrorKey: ui.NewSignal(TextKey(0)),
 	}
 	initDraftNodes(d, surf.Document.Nodes)
-	if surf.Document.SubDialog != nil {
-		initDraftNodes(d, surf.Document.SubDialog.Nodes)
-	}
 	return d
 }
 
@@ -136,12 +121,6 @@ func newDraftField(n uischema.Node) *draftField {
 		f.boolSig = ui.NewSignal(v)
 		return f
 	}
-	if n.Kind == uischema.NodeNumber {
-		v, _ := n.NumberValue()
-		f.publishedNum = v
-		f.numSig = ui.NewSignal(v)
-		return f
-	}
 	v, _ := n.StringValue()
 	f.publishedText = v
 	f.textSig = ui.NewSignal(v)
@@ -154,11 +133,6 @@ func initDraftNodes(d *draftState, nodes []uischema.Node) {
 			k := draftFieldKey{id: n.ID, kind: n.Kind}
 			d.fields[k] = newDraftField(n)
 		}
-		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
-			for _, tab := range n.Tabs.Items {
-				initDraftNodes(d, tab.Children)
-			}
-		}
 		if len(n.Children) > 0 {
 			initDraftNodes(d, n.Children)
 		}
@@ -167,7 +141,7 @@ func initDraftNodes(d *draftState, nodes []uischema.Node) {
 
 func isDraftFieldKind(k uischema.NodeKind) bool {
 	switch k {
-	case uischema.NodeInput, uischema.NodeNumber, uischema.NodeShortcut, uischema.NodeToggle, uischema.NodeSelect:
+	case uischema.NodeInput, uischema.NodeToggle, uischema.NodeSelect:
 		return true
 	default:
 		return false
@@ -227,7 +201,6 @@ func (f *draftField) clearPendingSubmission() {
 	f.submittedSeq = 0
 	f.submittedText = ""
 	f.submittedBool = false
-	f.submittedNum = 0
 }
 
 func (st *State) ensureDraft(surf Surface, mountID string) *draftState {
@@ -293,10 +266,6 @@ func (d *draftState) textSignal(n uischema.Node) *ui.Signal[string] {
 
 func (d *draftState) boolSignal(n uischema.Node) *ui.Signal[bool] {
 	return d.fieldFor(n).boolSig
-}
-
-func (d *draftState) numberSignal(n uischema.Node) *ui.Signal[float64] {
-	return d.fieldFor(n).numSig
 }
 
 func (d *draftState) selectSignal(n uischema.Node) *ui.Signal[string] {
@@ -419,22 +388,11 @@ func (d *draftState) syncFromSurface(surf Surface) {
 		return
 	}
 	d.revision = surf.Revision
-	nextSubID := ""
-	if surf.Document.SubDialog != nil {
-		nextSubID = surf.Document.SubDialog.ID
-	}
-	if nextSubID != d.subDialogID {
-		d.subDialogID = nextSubID
-		d.clearAllErrors()
-	}
 	if d.fields == nil {
 		d.fields = make(map[draftFieldKey]*draftField)
 	}
 	seen := make(map[draftFieldKey]uischema.Node)
 	collectFieldNodes(surf.Document.Nodes, seen)
-	if surf.Document.SubDialog != nil {
-		collectFieldNodes(surf.Document.SubDialog.Nodes, seen)
-	}
 
 	dirtyChanged := false
 	for k, n := range seen {
@@ -456,20 +414,6 @@ func (d *draftState) syncFromSurface(surf Surface) {
 			}
 			if !f.dirty && f.boolSig != nil && f.boolSig.Peek() != pub {
 				f.boolSig.Set(pub)
-			}
-			continue
-		}
-		if k.kind == uischema.NodeNumber {
-			pub, _ := n.NumberValue()
-			f.publishedNum = pub
-			if f.hasSubmitted && f.editSeq == f.submittedSeq && math.Abs(pub-f.submittedNum) <= 1e-9 {
-				f.dirty = false
-				f.clearPendingSubmission()
-				f.clearError()
-				dirtyChanged = true
-			}
-			if !f.dirty && f.numSig != nil && math.Abs(f.numSig.Peek()-pub) > 1e-9 {
-				f.numSig.Set(pub)
 			}
 			continue
 		}
@@ -516,7 +460,6 @@ func (d *draftState) recordSubmission(revision uint64, captured map[draftFieldKe
 		f.submittedSeq = snap.editSeq
 		f.submittedText = snap.textVal
 		f.submittedBool = snap.boolVal
-		f.submittedNum = snap.numVal
 		f.hasSubmitted = true
 	}
 }
@@ -568,7 +511,6 @@ func (d *draftState) ackRevision(revision uint64, success bool) {
 		subSeq := f.submittedSeq
 		subText := f.submittedText
 		subBool := f.submittedBool
-		subNum := f.submittedNum
 		// 无论成功、失败或期间继续编辑，先清空待确认态与 submittedText 明文副本，杜绝安全凭据滞留。
 		f.clearPendingSubmission()
 		if !success {
@@ -591,8 +533,6 @@ func (d *draftState) ackRevision(revision uint64, success bool) {
 			f.publishedText = ""
 		} else if k.kind == uischema.NodeToggle {
 			f.publishedBool = subBool
-		} else if k.kind == uischema.NodeNumber {
-			f.publishedNum = subNum
 		} else {
 			f.publishedText = subText
 		}
@@ -606,11 +546,6 @@ func collectFieldNodes(nodes []uischema.Node, out map[draftFieldKey]uischema.Nod
 	for _, n := range nodes {
 		if isDraftFieldKind(n.Kind) {
 			out[draftFieldKey{id: n.ID, kind: n.Kind}] = n
-		}
-		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
-			for _, tab := range n.Tabs.Items {
-				collectFieldNodes(tab.Children, out)
-			}
 		}
 		if len(n.Children) > 0 {
 			collectFieldNodes(n.Children, out)

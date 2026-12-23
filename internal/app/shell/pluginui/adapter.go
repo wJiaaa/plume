@@ -220,14 +220,14 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 	if !ok {
 		return false
 	}
-	if e.Slot.Presentation == pluginapi.PresentationDeclarative || e.Slot.Presentation == pluginapi.PresentationTSX {
+	if e.Slot.Presentation == pluginapi.PresentationTSX {
 		return true
 	}
 	_, hasNative := a.cfg.Manager.LookupNativeView(e)
 	return hasNative
 }
 
-// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
+// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图。
 func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, width, height float32) {
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
 		winID := a.resolveWindowID("", false)
@@ -235,9 +235,6 @@ func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, wid
 		nvCtx.WindowID = winID
 		nvCtx.Shown = true
 		if a.mountNativeView(e, nvCtx) {
-			return
-		}
-		if a.mountDeclarativeLargeSlot(e, pageID, uischema.SlotPage, "", json.RawMessage(`{"shown":true}`), nil) {
 			return
 		}
 		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), json.RawMessage(`{"shown":true}`), true) {
@@ -362,9 +359,6 @@ func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.
 		nvCtx.Popout = req.Popout
 		nvCtx.WindowID = winID
 		if a.mountNativeView(e, nvCtx) {
-			return
-		}
-		if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotPanel, sessID, initCtx, nil) {
 			return
 		}
 		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, initCtx, true) {
@@ -622,7 +616,7 @@ func (a *ExternalUIAdapter) ModalSlotEntries() []ExternalSlotEntry {
 	return a.slotsByKind(pluginapi.UISlotModal, "")
 }
 
-// EnsureDeclarativeSlotMounted 按需触发声明式轻槽位（如 sidebar_footer_item / modal）的异步 MountUI。
+// EnsureDeclarativeSlotMounted 按需触发声明式轻槽位（如 sidebar_footer_item）的异步 MountUI。
 func (a *ExternalUIAdapter) EnsureDeclarativeSlotMounted(pluginID, generation, slotID, surfaceID string, kind pluginapi.UISlotKind) {
 	if a == nil || a.cfg.Manager == nil {
 		return

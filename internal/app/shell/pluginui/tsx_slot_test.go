@@ -514,6 +514,7 @@ func TestSkinStudioInstalledTSXEndToEnd(t *testing.T) {
 	}
 	thumbBmp := ui.NewBitmap(thumbImg)
 	surfaces := pluginsurface.NewState(nil)
+	imageReadyRev := ui.NewSignal(uint64(0))
 	var savedImageRef atomic.Value
 
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -533,7 +534,7 @@ func TestSkinStudioInstalledTSXEndToEnd(t *testing.T) {
 			}
 			return nil, false
 		},
-		ImageReadyRev: surfaces.ImageReadyRev,
+		ImageReadyRev: imageReadyRev.Get,
 		ImportImage: func(_, _, _ string, _ []string, deliver func(status, imageRef, fileName, errMsg string)) {
 			savedRef, err := background.SaveGlobalImageFromFile(dataDir, srcPNG)
 			if err != nil {
@@ -541,7 +542,7 @@ func TestSkinStudioInstalledTSXEndToEnd(t *testing.T) {
 				return
 			}
 			savedImageRef.Store(savedRef)
-			surfaces.NotifyImageReady()
+			imageReadyRev.Set(imageReadyRev.Peek() + 1)
 			deliver("ok", savedRef, "horizon.png", "")
 		},
 	})

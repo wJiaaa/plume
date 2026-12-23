@@ -1,10 +1,9 @@
-// slots.go 定义 Plume 插件体系 v2 双层 UI 槽位枚举、HTML 视图规格、主题皮肤清单与回复文本改写规则。
+// slots.go 定义 Plume 插件体系 v2 双层 UI 槽位枚举、HTML 视图规格与主题皮肤清单。
 package uischema
 
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
@@ -26,11 +25,6 @@ const (
 	MaxSkinTokenKeyLen = 48
 	// MaxDescriptionRunes 是皮肤描述文案的最大 Unicode 字符数。
 	MaxDescriptionRunes = 512
-
-	// MaxMatchPatternRunes 是 ReplyTransformRule 匹配模式的最大 Unicode 字符数。
-	MaxMatchPatternRunes = 256
-	// MaxReplaceRunes 是 ReplyTransformRule 替换模板的最大 Unicode 字符数。
-	MaxReplaceRunes = 512
 )
 
 // SlotKind 表示 Plume 插件体系 v2 双层 UI 的槽位类型，分为隔离 HTML 大页槽位与原生轻槽位两类。
@@ -49,7 +43,7 @@ const (
 	SlotConversationCard SlotKind = "conversation_card"
 )
 
-// 原生轻槽位（由 MyGo 主渲染树零 WebView 绘制）。
+// 原生轻槽位（由 MyGo 主渲染树零 WebView 声明式绘制）。
 const (
 	SlotComposerItem    SlotKind = "composer_item"
 	SlotComposerChip    SlotKind = "composer_chip"
@@ -65,13 +59,17 @@ const (
 	SlotNativeSettings  SlotKind = "native_settings"
 	SlotGeneralSettings SlotKind = "general_settings"
 	SlotRailMeter       SlotKind = "rail_meter"
-	SlotPageSidebar     SlotKind = "page_sidebar"
 	SlotStartPaneItem   SlotKind = "start_pane_item"
 	SlotSidebarFooter   SlotKind = "sidebar_footer_item"
-	SlotModal           SlotKind = "modal"
 )
 
-// IsHTMLSurface 报告该槽位是否属于第一层隔离 HTML 大页槽位。
+// TSX / 内置原生专属槽位（保留槽位枚举供宿主 TSX 路由与内置原生视图使用，不接受声明式 Document 发布）。
+const (
+	SlotPageSidebar SlotKind = "page_sidebar"
+	SlotModal       SlotKind = "modal"
+)
+
+// IsHTMLSurface 报告该槽位是否属于第一层隔离 HTML/TSX 可挂载大视图槽位。
 func (s SlotKind) IsHTMLSurface() bool {
 	switch s {
 	case SlotPage, SlotPanel, SlotSettings, SlotToolCard, SlotRequestCard,
@@ -82,22 +80,22 @@ func (s SlotKind) IsHTMLSurface() bool {
 	}
 }
 
-// IsNativeSlot 报告该槽位是否属于第二层原生轻槽位。
+// IsNativeSlot 报告该槽位是否属于第二层声明式原生轻槽位（允许经 uischema.Document 发布）。
 func (s SlotKind) IsNativeSlot() bool {
 	switch s {
 	case SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
 		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings, SlotGeneralSettings,
-		SlotRailMeter, SlotPageSidebar, SlotStartPaneItem, SlotSidebarFooter, SlotModal:
+		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter:
 		return true
 	default:
 		return false
 	}
 }
 
-// Valid 报告该槽位是否为受支持的 HTML 大页槽位或原生轻槽位。
+// Valid 报告该槽位是否为受支持的大视图槽位、TSX/原生专属槽位或声明式原生轻槽位。
 func (s SlotKind) Valid() bool {
-	return s.IsHTMLSurface() || s.IsNativeSlot()
+	return s.IsHTMLSurface() || s.IsNativeSlot() || s == SlotPageSidebar || s == SlotModal
 }
 
 // EnvPosition 表示 environment_section 原生轻槽位在会话环境卡片中的插入位置。
@@ -583,66 +581,6 @@ func validateSkinTokens(skinID, mode string, tokens map[string]string) error {
 		if !isValidHexColor(v) {
 			return fmt.Errorf("skin %q: %s token %q has invalid hex color %q", skinID, mode, k, v)
 		}
-	}
-	return nil
-}
-
-// ReplyTransformScope 表示零 IPC 回复文本改写规则的作用域。
-type ReplyTransformScope string
-
-// ReplyScopeAll、ReplyScopeProse 与 ReplyScopeCode 定义回复渲染变换的作用范围。
-const (
-	ReplyScopeAll   ReplyTransformScope = "all"
-	ReplyScopeProse ReplyTransformScope = "prose"
-	ReplyScopeCode  ReplyTransformScope = "code"
-)
-
-// Valid 报告回复文本改写作用域是否合法。
-func (s ReplyTransformScope) Valid() bool {
-	switch s {
-	case ReplyScopeAll, ReplyScopeProse, ReplyScopeCode:
-		return true
-	default:
-		return false
-	}
-}
-
-// ReplyTransformRule 描述插件清单中声明的零 IPC 本地安全回复文本改写规则。
-type ReplyTransformRule struct {
-	ID      string              `json:"id"`
-	Match   string              `json:"match"`
-	Replace string              `json:"replace"`
-	Scope   ReplyTransformScope `json:"scope,omitempty"`
-}
-
-// EffectiveScope 返回规则的生效作用域（缺省为 prose，避免误改围栏代码块）。
-func (r ReplyTransformRule) EffectiveScope() ReplyTransformScope {
-	if r.Scope == "" {
-		return ReplyScopeProse
-	}
-	return r.Scope
-}
-
-// Validate 校验回复改写规则的 ID、线性时间 RE2 模式、替换文案与作用域。
-func (r ReplyTransformRule) Validate() error {
-	if !isValidID(r.ID) {
-		return fmt.Errorf("invalid reply transform id %q", r.ID)
-	}
-	if r.Match == "" || !isValidBoundedText(r.Match, MaxMatchPatternRunes, false) {
-		return fmt.Errorf("reply transform %q: invalid match pattern", r.ID)
-	}
-	re, err := regexp.Compile(r.Match)
-	if err != nil {
-		return fmt.Errorf("reply transform %q: invalid regex: %w", r.ID, err)
-	}
-	if re.MatchString("") {
-		return fmt.Errorf("reply transform %q: match pattern must not match empty string", r.ID)
-	}
-	if !isValidBoundedText(r.Replace, MaxReplaceRunes, true) {
-		return fmt.Errorf("reply transform %q: invalid replace template", r.ID)
-	}
-	if r.Scope != "" && !r.Scope.Valid() {
-		return fmt.Errorf("reply transform %q: unsupported scope %q", r.ID, r.Scope)
 	}
 	return nil
 }

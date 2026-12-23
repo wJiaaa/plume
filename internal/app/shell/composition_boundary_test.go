@@ -9,9 +9,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"image"
-	"image/color"
-	"image/png"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,24 +19,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"github.com/wJiaaa/plume/pkg/uischema"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/appearance/background"
 	"plume/internal/core/session"
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/extproviders"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
@@ -1278,138 +1269,12 @@ func writePluginSessionKV(t *testing.T, dataDir, sid string) string {
 	return kvPath
 }
 
-func seedAndWarmBackdropImage(t *testing.T, a *app, disp *boundaryDispatcher, fileName string) {
-	t.Helper()
-	bgDir := background.Dir(a.DataDir)
-	if err := os.MkdirAll(bgDir, 0o755); err != nil {
-		t.Fatalf("mkdir backdrop dir: %v", err)
-	}
-	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
-	for y := range 16 {
-		for x := range 16 {
-			img.SetRGBA(x, y, color.RGBA{R: 255, G: 0, B: 220, A: 255})
-		}
-	}
-	f, err := os.Create(filepath.Join(bgDir, fileName))
-	if err != nil {
-		t.Fatalf("create backdrop png: %v", err)
-	}
-	if err := png.Encode(f, img); err != nil {
-		_ = f.Close()
-		t.Fatalf("encode backdrop png: %v", err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatalf("close backdrop png: %v", err)
-	}
-	disp.drain()
-	disp.clearNotify()
-	if bmp, _ := appearancehost.ThumbnailBitmap(&a.App, &a.appearanceHost, fileName); bmp != nil {
-		return
-	}
-	timer := time.NewTimer(2 * time.Second)
-	defer timer.Stop()
-	for {
-		select {
-		case <-disp.notify:
-			disp.drain()
-			if bmp, _ := appearancehost.ThumbnailBitmap(&a.App, &a.appearanceHost, fileName); bmp != nil {
-				return
-			}
-		case <-timer.C:
-			disp.drain()
-			if bmp, _ := appearancehost.ThumbnailBitmap(&a.App, &a.appearanceHost, fileName); bmp != nil {
-				return
-			}
-			t.Fatalf("等待壁纸缩略图 %q 预热超时", fileName)
-		}
-	}
-}
-
-func probePluginSurfaceMedia(t *testing.T, a *app, disp *boundaryDispatcher, imgFile string, expectDialog bool) (hasImage, firedDialog bool) {
-	t.Helper()
-	disp.drain()
-	disp.clearNotify()
-	prevOpen := a.Host.OpenFileDialog
-	dialogCh := make(chan struct{}, 1)
-	a.Host.OpenFileDialog = func(mygo.OpenDialogOptions) ([]string, error) {
-		select {
-		case dialogCh <- struct{}{}:
-		default:
-		}
-		return nil, nil
-	}
-	defer func() { a.Host.OpenFileDialog = prevOpen }()
-
-	surf := pluginsurface.Surface{
-		Owner:     "com.example.boundary",
-		SurfaceID: "media-probe",
-		Document: uischema.Document{
-			Nodes: []uischema.Node{
-				{
-					Kind: uischema.NodeImage,
-					Image: &uischema.ImageSpec{
-						ImageRef:     imgFile,
-						Width:        32,
-						Height:       32,
-						Fit:          "cover",
-						FallbackIcon: "file-image",
-					},
-				},
-				{
-					Kind: uischema.NodeFileDrop,
-					FileDrop: &uischema.FileDropSpec{
-						ID:          "probe-drop",
-						Accept:      "image",
-						UploadLabel: "PickBackdrop",
-						ActionID:    "probe-upload",
-					},
-				},
-			},
-		},
-	}
-	tt := ui.NewTester(func() {
-		a.PluginSurfaces.BuildSurfaceCard(surf)
-	}, 480, 320)
-	defer tt.Close()
-	tt.Frame()
-	shot := tt.Image()
-	b := shot.Bounds()
-	for y := b.Min.Y; y < b.Max.Y && !hasImage; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			c := shot.RGBAAt(x, y)
-			if c.R >= 220 && c.G <= 40 && c.B >= 180 {
-				hasImage = true
-				break
-			}
-		}
-	}
-	if err := tt.Click("PickBackdrop"); err != nil {
-		t.Fatalf("点击媒体探针 PickBackdrop 失败: %v", err)
-	}
-	waitDur := 25 * time.Millisecond
-	if expectDialog {
-		waitDur = 2 * time.Second
-	}
-	select {
-	case <-dialogCh:
-		firedDialog = true
-		if !disp.waitAndDrain(2 * time.Second) {
-			t.Fatalf("等待媒体探针 PickBackdrop 异步导入收口回调超时")
-		}
-	case <-time.After(waitDur):
-		disp.drain()
-	}
-	return hasImage, firedDialog
-}
-
 // TestCompositionRootDoubleWireAndCloseIdempotent 验证 A019：
 // 重复调用 wirePluginRuntimeV2 后，同一会话删除事件只能保留一个处理者（旧接线被自动摘除、不泄漏也不误伤新接线），
 // 重复调用 unreg 与 a.close() 均幂等无 panic，且每份资源只释放一次。
 func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	ctx := context.Background()
 	a, store, pluginRT, dataDir, disp := newBoundaryCompositionApp(t)
-	const probeImg = "chat-19.png"
-	seedAndWarmBackdropImage(t, a, disp, probeImg)
 
 	var onCloseHits atomic.Int32
 	a.RT.OnClose(func() {
@@ -1423,9 +1288,6 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	src1 := a.settings.providers.ExternalEngines
 	if src1 == nil {
 		t.Fatal("A019: 首次 wirePluginRuntimeV2 后应绑定 ExternalEngines")
-	}
-	if hasImg, fired := probePluginSurfaceMedia(t, a, disp, probeImg, true); !hasImg || !fired {
-		t.Fatalf("A019: 首次装配后 PluginSurfaces 媒体回调应生效: hasImg=%v fired=%v", hasImg, fired)
 	}
 	unreg2, err := a.wirePluginRuntimeV2(pluginRT, store)
 	if err != nil {
@@ -1456,9 +1318,6 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	if a.settings.providers.ExternalEngines != src2 {
 		t.Fatal("A019: 调用旧接线 unreg1 不得清空第二次装配的 ExternalEngines")
 	}
-	if hasImg, fired := probePluginSurfaceMedia(t, a, disp, probeImg, true); !hasImg || !fired {
-		t.Fatalf("A019: 调用旧接线 unreg1 不得清空第二次装配的媒体回调: hasImg=%v fired=%v", hasImg, fired)
-	}
 
 	// 活跃期验证单个删除事件能正确触发会话 KV 清理。
 	sActive, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "a019-active"})
@@ -1486,9 +1345,6 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	}
 	if a.settings.providers.ExternalEngines != nil {
 		t.Fatal("A019: unreg2 摘除后必须清空 ExternalEngines")
-	}
-	if hasImg, fired := probePluginSurfaceMedia(t, a, disp, probeImg, false); hasImg || fired {
-		t.Fatalf("A019: unreg2 摘除后 PluginSurfaces 媒体回调必须复位为 nil: hasImg=%v fired=%v", hasImg, fired)
 	}
 	sAfterUnreg, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "a019-after-unreg"})
 	if err != nil {
@@ -1721,8 +1577,6 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 	t.Run("wire_plugin_runtime_v2_closed_runtime_fails_and_rolls_back", func(t *testing.T) {
 		ctx := context.Background()
 		a, store, pluginRT, dataDir, disp := newBoundaryCompositionApp(t)
-		const probeImg = "chat-20.png"
-		seedAndWarmBackdropImage(t, a, disp, probeImg)
 		prevEngines := a.settings.providers.ExternalEngines
 		if err := pluginRT.Close(ctx); err != nil {
 			t.Fatalf("close pluginRT: %v", err)
@@ -1739,9 +1593,6 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		}
 		if a.settings.providers.ExternalEngines != prevEngines {
 			t.Fatal("A020: wirePluginRuntimeV2 在 Bind 前失败回滚不得残留或篡改 ExternalEngines")
-		}
-		if hasImg, fired := probePluginSurfaceMedia(t, a, disp, probeImg, false); hasImg || fired {
-			t.Fatalf("A020: wirePluginRuntimeV2 失败回滚后 PluginSurfaces 媒体回调必须复位为 nil: hasImg=%v fired=%v", hasImg, fired)
 		}
 		if a.RT.Ext.DynamicMCPServers != nil || a.RT.Ext.PluginMCPDirs != nil {
 			t.Fatal("A020: wirePluginRuntimeV2 失败回滚后 rt.Ext MCP 钩子必须恢复为空")

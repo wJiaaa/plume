@@ -52,7 +52,6 @@ SDK_PKGS = frozenset({
     f"{P}/uischema",
     f"{P}/pluginsdk",
     f"{P}/pluginsdk/plugintest",
-    f"{P}/pluginsdk/uibuild",
 })
 
 ALLOWED_HOST_NONSTD = frozenset({
@@ -117,11 +116,6 @@ ALLOWED_MATRIX = {
         f"{P}/uischema",
     },
     f"{P}/pluginsdk/plugintest": {
-        f"{P}/pluginapi",
-        f"{P}/pluginsdk",
-        f"{P}/uischema",
-    },
-    f"{P}/pluginsdk/uibuild": {
         f"{P}/pluginapi",
         f"{P}/pluginsdk",
         f"{P}/uischema",
@@ -317,26 +311,11 @@ ALLOWED_MATRIX = {
         f"{P}/uischema",
         "plume/internal/ui/atoms/action",
         "plume/internal/ui/atoms/display",
-        "plume/internal/ui/atoms/edgefade",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/atoms/primitive",
-        "plume/internal/ui/engines/pluginsurface/widgets",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/motion",
-        "plume/internal/ui/tokens/theme",
-    },
-    "plume/internal/ui/engines/pluginsurface/widgets": {
-        f"{P}/uischema",
-        "plume/internal/ui/atoms/action",
-        "plume/internal/ui/atoms/display",
-        "plume/internal/ui/engines/richinput/composer",
-        "plume/internal/ui/molecules/codeview",
-        "plume/internal/ui/molecules/diffstream",
-        "plume/internal/ui/molecules/form",
-        "plume/internal/ui/molecules/table",
-        "plume/internal/ui/tokens/codetheme",
-        "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/richinput": {
@@ -929,7 +908,7 @@ def is_approved_builtin_contract_dep(imp_path: str, dep: str) -> bool:
     return (
         imp_path.startswith("plume/internal/plugin/builtin/")
         and imp_path in APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS
-        and dep in (f"{P}/pluginsdk", f"{P}/pluginsdk/uibuild", f"{P}/pluginapi", f"{P}/uischema")
+        and dep in (f"{P}/pluginsdk", f"{P}/pluginapi", f"{P}/uischema")
     )
 
 

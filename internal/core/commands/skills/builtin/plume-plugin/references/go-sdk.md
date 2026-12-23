@@ -7,7 +7,7 @@
   - `pkg/pluginapi`：Manifest v2 严格解析、JSON Schema 校验、29 个 `Op`、18 个 `Code`、42 个 `Capability` 与单行 LF-JSON 帧编解码；
   - `pkg/pluginsdk`：四通道并发 `Server`（`pluginsdk.NewV2`）、双向取消与类型化 `ToolRun` / `Host` 客户端；
   - `pkg/pluginsdk/plugintest`：基于 `io.Pipe` 直连真实线协议的纯内存假宿主 `Harness`；
-  - `pkg/uischema`：原生轻槽位声明式文档树（22 类组件）、`ToolLineRule` 与 `HostAction` 校验。
+  - `pkg/uischema`：原生轻槽位声明式文档树（16 个轻槽位、13 种轻量节点、64 KiB 单一预算）、`ToolLineRule` 与 `HostAction` 校验。
 
 ## 2. 最小 Go 插件入口（`main.go`）
 

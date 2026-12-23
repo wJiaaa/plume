@@ -32,9 +32,12 @@ func TestV25AppearanceCapabilitiesAndNativeSlots(t *testing.T) {
 			{"name": "ui.publish"},
 			{"name": "ui.host_action"}
 		],
+		"uiAssets": [
+			{"path": "ui/StudioModal.tsx", "sha256": "` + validSHA + `"}
+		],
 		"uiSlots": [
 			{"kind": "sidebar_footer_item", "id": "skin-quick", "title": "Skin Studio", "icon": "palette", "modalSlotId": "skin-modal", "order": 10},
-			{"kind": "modal", "id": "skin-modal", "title": "Skin Studio", "icon": "palette"}
+			{"kind": "modal", "id": "skin-modal", "title": "Skin Studio", "icon": "palette", "presentation": "tsx", "entry": "ui/StudioModal.tsx"}
 		]
 	}`
 	m, err := ParseManifest([]byte(validJSON))
@@ -45,7 +48,7 @@ func TestV25AppearanceCapabilitiesAndNativeSlots(t *testing.T) {
 		t.Fatalf("unexpected parsed uiSlots: %+v", m.UISlots)
 	}
 
-	// 拒绝为 sidebar_footer_item 或 modal 声明 HTML entry。
+	// 拒绝为 sidebar_footer_item 声明 HTML entry，拒绝外置 modal 省略 tsx 或声明 HTML entry。
 	badEntryCases := []string{
 		`{
 			"manifestVersion": 2, "id": "com.example.badfooter", "version": "1.0.0", "displayName": "Bad",
@@ -62,6 +65,12 @@ func TestV25AppearanceCapabilitiesAndNativeSlots(t *testing.T) {
 			"uiSlots": [{"kind": "modal", "id": "m", "entry": "ui/index.html"}]
 		}`,
 		`{
+			"manifestVersion": 2, "id": "com.example.declmodal", "version": "1.0.0", "displayName": "Bad",
+			"api": {"major": 2, "minMinor": 5, "maxMinor": 5}, "runtime": "native-bin",
+			"artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + validSHA + `"}},
+			"uiSlots": [{"kind": "modal", "id": "m", "title": "Modal"}]
+		}`,
+		`{
 			"manifestVersion": 2, "id": "com.example.missingmodal", "version": "1.0.0", "displayName": "Bad",
 			"api": {"major": 2, "minMinor": 5, "maxMinor": 5}, "runtime": "native-bin",
 			"artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + validSHA + `"}},
@@ -71,7 +80,8 @@ func TestV25AppearanceCapabilitiesAndNativeSlots(t *testing.T) {
 			"manifestVersion": 2, "id": "com.example.wrongslotmodalid", "version": "1.0.0", "displayName": "Bad",
 			"api": {"major": 2, "minMinor": 5, "maxMinor": 5}, "runtime": "native-bin",
 			"artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + validSHA + `"}},
-			"uiSlots": [{"kind": "modal", "id": "m", "modalSlotId": "m"}]
+			"uiAssets": [{"path": "ui/StudioModal.tsx", "sha256": "` + validSHA + `"}],
+			"uiSlots": [{"kind": "modal", "id": "m", "modalSlotId": "m", "presentation": "tsx", "entry": "ui/StudioModal.tsx"}]
 		}`,
 	}
 	for i, raw := range badEntryCases {

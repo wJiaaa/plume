@@ -1007,14 +1007,9 @@ def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, in
 
         seen_pairs: set[tuple[str, str]] = set()
         for idx, blk in enumerate(slot_blocks, 1):
-            for forbidden_field in ("Entry", "NativeView", "UIAssets"):
+            for forbidden_field in ("Entry", "NativeView", "UIAssets", "Presentation"):
                 if re.search(rf"\b{forbidden_field}\s*:", blk):
                     errors.append(f"[Manifest] 内置清单槽位 #{idx} 严禁声明 {forbidden_field}: {rel_m}")
-            mp = re.search(r"\bPresentation\s*:\s*([^,\n]+)", blk)
-            if mp:
-                pres_val = mp.group(1).strip()
-                if pres_val not in ("pluginapi.PresentationDeclarative", "PresentationDeclarative", '"declarative"'):
-                    errors.append(f"[Manifest] 内置清单槽位 #{idx} 仅允许声明 PresentationDeclarative，禁止 {pres_val}: {rel_m}")
             mk = re.search(r"\bKind\s*:\s*([^,\n]+)", blk)
             mi = re.search(r"\bID\s*:\s*([^,\n]+)", blk)
             if not mk or not mi:
@@ -1481,7 +1476,7 @@ def run_self_test() -> int:
 
     run_case("duplicate_manifest_slot", _dup_manifest_slot, expect_ok=False, want_substr="重复槽位")
 
-    # 反例 10：内置清单残留 Entry 或非声明式 Presentation。
+    # 反例 10：内置清单残留 Entry 或 Presentation。
     def _manifest_entry(r: Path) -> None:
         p = r / "internal/plugin/builtin/ops/usage/manifest.go"
         txt = p.read_text(encoding="utf-8")
@@ -1496,7 +1491,7 @@ def run_self_test() -> int:
         txt = txt.replace('ID: "usage"', 'ID: "usage", Presentation: pluginapi.PresentationHTML')
         p.write_text(txt, encoding="utf-8")
 
-    run_case("manifest_forbidden_html_presentation", _manifest_html_presentation, expect_ok=False, want_substr="PresentationDeclarative")
+    run_case("manifest_forbidden_html_presentation", _manifest_html_presentation, expect_ok=False, want_substr="严禁声明 Presentation")
 
     # 反例 11：越界直接导入 internal/core/session。
     run_case(

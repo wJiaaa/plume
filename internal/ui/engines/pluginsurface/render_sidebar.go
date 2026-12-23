@@ -1,19 +1,11 @@
-// render_sidebar.go 实现作用域订阅、挂载级表面实例跟踪、按压修订守卫与 page_sidebar 原生侧栏容器渲染。
+// render_sidebar.go 实现作用域订阅、挂载级表面实例跟踪与按压修订守卫。
 package pluginsurface
 
 import (
 	"fmt"
 	"reflect"
-	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-
-	"github.com/wJiaaa/plume/pkg/uischema"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/edgefade"
-	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/tokens/theme"
 )
 
 type scopeWatch struct {
@@ -272,121 +264,4 @@ func (st *State) syncScopeRevs() {
 			w.sig.Set(w.sig.Peek() + 1)
 		}
 	}
-}
-
-// BuildPageSidebarPane 在宿主左侧主侧栏主体区内提供原生滚动容器并响应式渲染目标插件的 page_sidebar 文档；
-// 当插件尚未推送文档时调用 fallback 展示极简占位，快照抵达后自动原地切换且保持滚动态与输入焦点稳定。
-func (st *State) BuildPageSidebarPane(scrollKey, keyPrefix, owner, slotID string, fallback func()) {
-	host := ui.Column().Key(scrollKey+"-host").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-	scroll := ui.NewScrollState()
-	host.Children(func() {
-		layout.NativeScroll(scrollKey, scroll, layout.NativeScrollOptions{
-			TopInset:        4,
-			BottomInset:     func() float32 { return 4 },
-			OnScrollElement: func(sc ui.Element) { edgefade.AttachVerticalScroll(sc, scroll, 14, 22) },
-		}, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8, 10, 8, 10), s.Gap(theme.Space8)).Children(func() {
-				if st == nil || st.rev == nil {
-					if fallback != nil {
-						fallback()
-					}
-					return
-				}
-				scopeKey := "sidebar:" + owner + "\x00" + slotID
-				fetch := func() []Surface {
-					if surf, found := st.PageSidebarSurface(owner, slotID); found {
-						return []Surface{surf}
-					}
-					return nil
-				}
-				sideRev := st.watchScope(scopeKey, fetch)
-				activeKey := ui.NewMemo(func() string {
-					_ = sideRev.Get()
-					if cur := fetch(); len(cur) > 0 {
-						return surfaceDocKey(cur[0])
-					}
-					return ""
-				})
-				ui.DynamicOn(activeKey.Get, func(dk string) {
-					if dk == "" {
-						if fallback != nil {
-							fallback()
-						}
-						return
-					}
-					initial, ok := findSurfaceByDocKey(fetch(), dk)
-					if !ok {
-						if fallback != nil {
-							fallback()
-						}
-						return
-					}
-					ms := st.mountSurface(scopeKey, initial, func() (Surface, bool) {
-						return findSurfaceByDocKey(fetch(), dk)
-					})
-					st.buildPageSidebarReactive(keyPrefix, ms)
-				})
-			})
-		})
-	})
-}
-
-// BuildPageSidebar 以与 Plume 左侧主侧栏一致的极简无框通透风格渲染独立页插件自定义的 page_sidebar 文档。
-func (st *State) BuildPageSidebar(keyPrefix string, surf Surface) {
-	ms := st.mountDirectSurface("sidebar-direct", surf)
-	st.buildPageSidebarReactive(keyPrefix, ms)
-}
-
-func (st *State) buildPageSidebarReactive(keyPrefix string, ms *mountedSurface) {
-	r := theme.Reader()
-	initSurf := ms.surfPeek()
-	kp := keyPrefix + surfaceKeyPrefix(initSurf)
-
-	col := ui.Column().Key(kp+"-sidebar").Style(
-		s.Width(s.Fill),
-		s.Gap(theme.Space8),
-		s.Dynamic(func() s.Attr {
-			if ms.surf().Document.Disabled {
-				return s.Opacity(0.55)
-			}
-			return s.Of()
-		}),
-	).Tooltip(func() string {
-		return strings.TrimSpace(ms.surf().Document.Tooltip)
-	})
-
-	col.Children(func() {
-		ui.Show(func() bool {
-			doc := ms.surf().Document
-			return strings.TrimSpace(doc.Title) != "" || strings.TrimSpace(doc.Badge) != ""
-		}, func() {
-			ui.Row().Key(kp+"-hd").Style(
-				s.Width(s.Fill), s.Height(24), s.Padding(0, 4), s.Align(s.Center), s.Gap(theme.Space6),
-			).Children(func() {
-				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
-					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
-						s.FontSize(13), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, colorInkMuted)), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-					)
-				})
-				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
-					display.Badge(display.BadgeSpec{
-						Key:      kp + "-badge",
-						Text:     func() string { return strings.TrimSpace(ms.surf().Document.Badge) },
-						Tone:     display.BadgeNeutral,
-						FontSize: theme.FontMicro,
-					})
-				})
-			})
-		})
-		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
-			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.45),
-				s.TextColor(theme.ColorOf(r, colorInkFaint)), s.Padding(0, 4),
-			)
-		})
-		st.buildNodesReactive(kp, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
-		st.buildValidationSummary(ms)
-	})
-	bindDisplayedSurface(col, ms)
 }

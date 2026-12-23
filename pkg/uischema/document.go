@@ -1,7 +1,7 @@
 // Package uischema 定义 Plume 插件体系 v2 双层 UI 与原生轻槽位声明式契约。
 // 本包严格保持纯 Go 标准库、零第三方依赖、零 cgo，且不引用 pkg/pluginapi。
 //
-// document.go 定义 v2 原生轻槽位文档、12 类声明式节点、语义枚举、安全上限常量与动作事件结构。
+// document.go 定义 v2 原生轻槽位文档、13 类声明式节点、语义枚举、安全上限常量与动作事件结构。
 package uischema
 
 import (
@@ -13,42 +13,12 @@ import (
 const (
 	// SchemaVersion 是 Plume UI Schema v2 的固定版本号。
 	SchemaVersion = 2
-	// MaxDocumentBytes 是常规轻槽位 UI 文档或事件载荷的最大 UTF-8 JSON 字节数（64 KiB）。
+	// MaxDocumentBytes 是原生轻槽位 UI 文档或事件载荷的最大 UTF-8 JSON 字节数（64 KiB）。
 	MaxDocumentBytes = 64 * 1024
-	// MaxModalDocumentBytes 是原生模态窗（modal）UI 文档允许的最大 UTF-8 JSON 字节数（128 KiB）。
-	MaxModalDocumentBytes = 128 * 1024
-	// MaxLargeSurfaceDocumentBytes 是声明式大表面（page/panel/settings 等）UI 文档允许的最大 UTF-8 JSON 字节数（256 KiB）。
-	MaxLargeSurfaceDocumentBytes = 256 * 1024
-	// MaxLargeSurfaceJSONDepth 是声明式大表面严格 JSON 解析的最大嵌套深度（覆盖 12 层节点树及内嵌数组对象）。
-	MaxLargeSurfaceJSONDepth = 36
-	// MaxLargeSurfaceNodes 是声明式大表面单份文档允许的最大节点总数。
-	MaxLargeSurfaceNodes = 2048
-	// MaxLargeSurfaceDepth 是声明式大表面节点树允许的最大嵌套深度。
-	MaxLargeSurfaceDepth = 12
-	// MaxLargeSurfaceControls 是声明式大表面单份文档允许的最大交互控件总数。
-	MaxLargeSurfaceControls = 512
-	// MaxTableColumns 是单个 table 节点允许的最大列数。
-	MaxTableColumns = 16
-	// MaxTableRows 是单个 table 节点允许的最大行数。
-	MaxTableRows = 200
-	// MaxTabs 是单个 tabs 节点允许的最大页签数。
-	MaxTabs = 12
-	// MaxCodeRunes 是单个 code_view 节点允许的最大代码字符数。
-	MaxCodeRunes = 64 * 1024
-	// MaxDiffFiles 是单个 diff_view 节点允许的最大文件数。
-	MaxDiffFiles = 32
-	// MaxDiffTextRunes 是 diff_view 单个文件补丁或新旧文本的最大字符数。
-	MaxDiffTextRunes = 64 * 1024
-	// MaxDiffAnnotations 是单份文档中 diff_view 累计允许的最大行级批注数。
-	MaxDiffAnnotations = 128
 	// MaxCardGridItemsTotal 是单份文档中全部 card_grid 节点累计允许的最大卡片条目数。
 	MaxCardGridItemsTotal = 256
-	// MaxCardCornerActions 是单张卡片右上角允许声明的最大角标动作数。
-	MaxCardCornerActions = 3
-	// MaxInteractiveTargets 是单份文档中全部交互目标（普通控件、卡片点击、角标、新增卡、弹窗头/子表单动作）的累计上限。
+	// MaxInteractiveTargets 是单份文档中全部交互目标（普通控件、卡片点击与底槽头部动作）的累计上限。
 	MaxInteractiveTargets = 1024
-	// MaxImageRefLen 是受控图片不透明引用的最大长度。
-	MaxImageRefLen = 128
 	// MaxJSONDepth 是严格 JSON 解析的最大嵌套深度（覆盖 8 层原生节点树及其内嵌选项数组）。
 	MaxJSONDepth = 24
 	// MaxNodeDepth 是原生声明式节点树允许的最大嵌套深度。
@@ -130,83 +100,31 @@ func (s ActionStyle) Valid() bool {
 	}
 }
 
-// NodeKind 表示原生轻槽位声明式节点树支持的 12 类受控组件。
+// NodeKind 表示原生轻槽位声明式节点树支持的 13 类受控组件。
 type NodeKind string
 
 // NodeText 等常量定义声明式 UI Schema 支持的全部原生渲染节点类型。
 const (
-	NodeText      NodeKind = "text"
-	NodeBadge     NodeKind = "badge"
-	NodeButton    NodeKind = "button"
-	NodeToggle    NodeKind = "toggle"
-	NodeInput     NodeKind = "input"
-	NodeNumber    NodeKind = "number"
-	NodeSelect    NodeKind = "select"
-	NodeRow       NodeKind = "row"
-	NodeStack     NodeKind = "stack"
-	NodeProgress  NodeKind = "progress"
-	NodeCallout   NodeKind = "callout"
-	NodeDivider   NodeKind = "divider"
-	NodeKV        NodeKind = "kv"
-	NodeShortcut  NodeKind = "shortcut"
-	NodeCardGrid  NodeKind = "card_grid"
-	NodeImage     NodeKind = "image"
-	NodeFileDrop  NodeKind = "file_drop"
-	NodeHeading   NodeKind = "heading"
-	NodeStat      NodeKind = "stat"
-	NodeTabs      NodeKind = "tabs"
-	NodeTable     NodeKind = "table"
-	NodeCodeView  NodeKind = "code_view"
-	NodeDiffView  NodeKind = "diff_view"
-	NodeRichInput NodeKind = "rich_input"
+	NodeText     NodeKind = "text"
+	NodeBadge    NodeKind = "badge"
+	NodeButton   NodeKind = "button"
+	NodeToggle   NodeKind = "toggle"
+	NodeInput    NodeKind = "input"
+	NodeSelect   NodeKind = "select"
+	NodeRow      NodeKind = "row"
+	NodeStack    NodeKind = "stack"
+	NodeProgress NodeKind = "progress"
+	NodeCallout  NodeKind = "callout"
+	NodeDivider  NodeKind = "divider"
+	NodeKV       NodeKind = "kv"
+	NodeCardGrid NodeKind = "card_grid"
 )
 
-// IsDeclarativeSurface 报告该槽位是否允许由声明式原生 UI 文档（ui.publish）驱动渲染。
-// 覆盖全部第二层原生轻槽位，以及显式声明 presentation="declarative" 的第一层大表面槽位。
-func (s SlotKind) IsDeclarativeSurface() bool {
-	return s.Valid()
-}
-
-// MaxDocumentBytesForSlot 返回指定槽位允许的单份 UI 文档最大 UTF-8 JSON 字节数。
-// 第一层大表面槽位放宽至 256 KiB，SlotModal 为 128 KiB，其余原生轻槽位维持 64 KiB。
-func MaxDocumentBytesForSlot(slot SlotKind) int {
-	if slot.IsHTMLSurface() {
-		return MaxLargeSurfaceDocumentBytes
-	}
-	if slot == SlotModal {
-		return MaxModalDocumentBytes
-	}
-	return MaxDocumentBytes
-}
-
-func maxNodesForSlot(slot SlotKind) int {
-	if slot.IsHTMLSurface() {
-		return MaxLargeSurfaceNodes
-	}
-	return MaxNodes
-}
-
-func maxNodeDepthForSlot(slot SlotKind) int {
-	if slot.IsHTMLSurface() {
-		return MaxLargeSurfaceDepth
-	}
-	return MaxNodeDepth
-}
-
-func maxControlsForSlot(slot SlotKind) int {
-	if slot.IsHTMLSurface() {
-		return MaxLargeSurfaceControls
-	}
-	return MaxControls
-}
-
-// Valid 报告节点类型是否属于 v2 支持的全部原生组件。
+// Valid 报告节点类型是否属于 v2 支持的全部原生轻槽位组件。
 func (k NodeKind) Valid() bool {
 	switch k {
-	case NodeText, NodeBadge, NodeButton, NodeToggle, NodeInput, NodeNumber, NodeSelect,
-		NodeRow, NodeStack, NodeProgress, NodeCallout, NodeDivider, NodeKV, NodeShortcut,
-		NodeCardGrid, NodeImage, NodeFileDrop,
-		NodeHeading, NodeStat, NodeTabs, NodeTable, NodeCodeView, NodeDiffView, NodeRichInput:
+	case NodeText, NodeBadge, NodeButton, NodeToggle, NodeInput, NodeSelect,
+		NodeRow, NodeStack, NodeProgress, NodeCallout, NodeDivider, NodeKV, NodeCardGrid:
 		return true
 	default:
 		return false
@@ -216,7 +134,7 @@ func (k NodeKind) Valid() bool {
 // IsControl 报告节点是否为带全局唯一 ID 的交互控件。
 func (k NodeKind) IsControl() bool {
 	switch k {
-	case NodeButton, NodeToggle, NodeInput, NodeNumber, NodeSelect, NodeShortcut:
+	case NodeButton, NodeToggle, NodeInput, NodeSelect:
 		return true
 	default:
 		return false
@@ -261,13 +179,10 @@ type Document struct {
 	Icon          string           `json:"icon,omitempty"`
 	Tooltip       string           `json:"tooltip,omitempty"`
 	Disabled      bool             `json:"disabled,omitempty"`
-	FocusKey      string           `json:"focusKey,omitempty"`
 	Nodes         []Node           `json:"nodes,omitempty"`
 	SessionMark   *SessionMarkSpec `json:"sessionMark,omitempty"`
 	StartPaneItem *StartPaneItem   `json:"startPaneItem,omitempty"`
 	Footer        *FooterSpec      `json:"footer,omitempty"`
-	Modal         *ModalSpec       `json:"modal,omitempty"`
-	SubDialog     *SubDialogSpec   `json:"subDialog,omitempty"`
 }
 
 // EffectivePosition 返回 environment_section 文档的生效位置（缺省为 after_tools）。
@@ -284,77 +199,40 @@ type Option struct {
 	Label string `json:"label"`
 }
 
-// NumberSpec 描述 number 数值步进输入控件的上下界、步长、单位与展示宽度。
-type NumberSpec struct {
-	Min          float64 `json:"min"`
-	Max          float64 `json:"max"`
-	Step         float64 `json:"step,omitempty"`
-	Unit         string  `json:"unit,omitempty"`
-	Width        int     `json:"width,omitempty"`
-	HideSteppers bool    `json:"hideSteppers,omitempty"`
-}
-
-// Clone 返回 NumberSpec 的值拷贝副本。
-func (n *NumberSpec) Clone() *NumberSpec {
-	if n == nil {
-		return nil
-	}
-	cp := *n
-	return &cp
-}
-
 // Node 表示原生轻槽位声明式树中的单个节点。
-// Value 按节点类型承载强类型标量：input/select/kv 为 string，toggle 为 bool，number/progress 为有限数值。
+// Value 按节点类型承载强类型标量：input/select/kv 为 string，toggle 为 bool，progress 为有限数值。
 type Node struct {
-	Kind            NodeKind       `json:"kind"`
-	ID              string         `json:"id,omitempty"`
-	Label           string         `json:"label,omitempty"`
-	Key             string         `json:"key,omitempty"`
-	Title           string         `json:"title,omitempty"`
-	Text            string         `json:"text,omitempty"`
-	Placeholder     string         `json:"placeholder,omitempty"`
-	Tooltip         string         `json:"tooltip,omitempty"`
-	Icon            string         `json:"icon,omitempty"`
-	Href            string         `json:"href,omitempty"`
-	Tone            Tone           `json:"tone,omitempty"`
-	Style           ActionStyle    `json:"style,omitempty"`
-	Value           any            `json:"value,omitempty"`
-	Max             float64        `json:"max,omitempty"`
-	Indeterminate   bool           `json:"indeterminate,omitempty"`
-	Required        bool           `json:"required,omitempty"`
-	Disabled        bool           `json:"disabled,omitempty"`
-	Muted           bool           `json:"muted,omitempty"`
-	Mono            bool           `json:"mono,omitempty"`
-	Multiline       bool           `json:"multiline,omitempty"`
-	Secret          bool           `json:"secret,omitempty"`
-	RequiresGesture bool           `json:"requiresGesture,omitempty"`
-	SubmitOnChange  bool           `json:"submitOnChange,omitempty"`
-	Gap             int            `json:"gap,omitempty"`
-	Align           string         `json:"align,omitempty"`
-	Wrap            bool           `json:"wrap,omitempty"`
-	Presentation    string         `json:"presentation,omitempty"`
-	BindState       string         `json:"bindState,omitempty"`
-	Level           int            `json:"level,omitempty"`
-	Options         []Option       `json:"options,omitempty"`
-	Children        []Node         `json:"children,omitempty"`
-	Number          *NumberSpec    `json:"number,omitempty"`
-	CardGrid        *CardGridSpec  `json:"cardGrid,omitempty"`
-	Image           *ImageSpec     `json:"image,omitempty"`
-	FileDrop        *FileDropSpec  `json:"fileDrop,omitempty"`
-	Stat            *StatSpec      `json:"stat,omitempty"`
-	Tabs            *TabsSpec      `json:"tabs,omitempty"`
-	Table           *TableSpec     `json:"table,omitempty"`
-	CodeView        *CodeViewSpec  `json:"codeView,omitempty"`
-	DiffView        *DiffViewSpec  `json:"diffView,omitempty"`
-	RichInput       *RichInputSpec `json:"richInput,omitempty"`
-}
-
-// EffectiveLevel 返回 heading 节点的生效标题层级（缺省为 2）。
-func (n Node) EffectiveLevel() int {
-	if n.Level < 1 || n.Level > 3 {
-		return 2
-	}
-	return n.Level
+	Kind            NodeKind      `json:"kind"`
+	ID              string        `json:"id,omitempty"`
+	Label           string        `json:"label,omitempty"`
+	Key             string        `json:"key,omitempty"`
+	Title           string        `json:"title,omitempty"`
+	Text            string        `json:"text,omitempty"`
+	Placeholder     string        `json:"placeholder,omitempty"`
+	Tooltip         string        `json:"tooltip,omitempty"`
+	Icon            string        `json:"icon,omitempty"`
+	Href            string        `json:"href,omitempty"`
+	Tone            Tone          `json:"tone,omitempty"`
+	Style           ActionStyle   `json:"style,omitempty"`
+	Value           any           `json:"value,omitempty"`
+	Max             float64       `json:"max,omitempty"`
+	Indeterminate   bool          `json:"indeterminate,omitempty"`
+	Required        bool          `json:"required,omitempty"`
+	Disabled        bool          `json:"disabled,omitempty"`
+	Muted           bool          `json:"muted,omitempty"`
+	Mono            bool          `json:"mono,omitempty"`
+	Multiline       bool          `json:"multiline,omitempty"`
+	Secret          bool          `json:"secret,omitempty"`
+	RequiresGesture bool          `json:"requiresGesture,omitempty"`
+	SubmitOnChange  bool          `json:"submitOnChange,omitempty"`
+	Gap             int           `json:"gap,omitempty"`
+	Align           string        `json:"align,omitempty"`
+	Wrap            bool          `json:"wrap,omitempty"`
+	Presentation    string        `json:"presentation,omitempty"`
+	BindState       string        `json:"bindState,omitempty"`
+	Options         []Option      `json:"options,omitempty"`
+	Children        []Node        `json:"children,omitempty"`
+	CardGrid        *CardGridSpec `json:"cardGrid,omitempty"`
 }
 
 // EffectiveTone 返回节点的生效语义等级（缺省为 neutral）。
@@ -437,35 +315,8 @@ func (n Node) Clone() Node {
 			out.Children[i] = n.Children[i].Clone()
 		}
 	}
-	if n.Number != nil {
-		out.Number = n.Number.Clone()
-	}
 	if n.CardGrid != nil {
 		out.CardGrid = n.CardGrid.Clone()
-	}
-	if n.Image != nil {
-		out.Image = n.Image.Clone()
-	}
-	if n.FileDrop != nil {
-		out.FileDrop = n.FileDrop.Clone()
-	}
-	if n.Stat != nil {
-		out.Stat = n.Stat.Clone()
-	}
-	if n.Tabs != nil {
-		out.Tabs = n.Tabs.Clone()
-	}
-	if n.Table != nil {
-		out.Table = n.Table.Clone()
-	}
-	if n.CodeView != nil {
-		out.CodeView = n.CodeView.Clone()
-	}
-	if n.DiffView != nil {
-		out.DiffView = n.DiffView.Clone()
-	}
-	if n.RichInput != nil {
-		out.RichInput = n.RichInput.Clone()
 	}
 	return out
 }
@@ -487,12 +338,6 @@ func (d Document) Clone() Document {
 	}
 	if d.Footer != nil {
 		out.Footer = d.Footer.Clone()
-	}
-	if d.Modal != nil {
-		out.Modal = d.Modal.Clone()
-	}
-	if d.SubDialog != nil {
-		out.SubDialog = d.SubDialog.Clone()
 	}
 	return out
 }

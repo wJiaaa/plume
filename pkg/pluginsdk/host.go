@@ -197,9 +197,8 @@ func (h *Host) PublishDocumentForSurface(ctx context.Context, surfaceID, slotID 
 	if err != nil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to marshal ui document")
 	}
-	maxBytes := uischema.MaxDocumentBytesForSlot(doc.Slot)
-	if len(rawDoc) > maxBytes {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "ui document exceeds slot size limit")
+	if len(rawDoc) > uischema.MaxDocumentBytes {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "ui document exceeds 64 KiB limit")
 	}
 	if surfaceID == "" {
 		surfaceID = doc.ID

@@ -235,7 +235,7 @@ func (m *Manager) ValidateBuiltinViewBindings(catalog []ExternalSlotEntry) error
 		if strings.TrimSpace(e.Slot.Entry) != "" {
 			errs = append(errs, fmt.Errorf("builtin slot %s/%s/%s must not declare HTML entry %q", pid, kind, sid, e.Slot.Entry))
 		}
-		if pres := strings.TrimSpace(string(e.Slot.Presentation)); pres != "" && e.Slot.Presentation != pluginapi.PresentationDeclarative {
+		if pres := strings.TrimSpace(string(e.Slot.Presentation)); pres != "" {
 			errs = append(errs, fmt.Errorf("builtin slot %s/%s/%s must omit presentation %q", pid, kind, sid, e.Slot.Presentation))
 		}
 		pair := pluginSlotPair{pluginID: pid, slotID: sid}
@@ -266,7 +266,7 @@ func (m *Manager) ValidateBuiltinViewBindings(catalog []ExternalSlotEntry) error
 		)
 	})
 	for _, e := range builtinEntries {
-		if e.Slot.Presentation == pluginapi.PresentationDeclarative || !isMandatoryBuiltinNativeSlot(e.Slot.Kind) {
+		if !isMandatoryBuiltinNativeSlot(e.Slot.Kind) {
 			continue
 		}
 		key := NativeViewKey{

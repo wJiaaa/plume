@@ -110,9 +110,6 @@ func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 			if a.mountNativeView(e, nvCtx) {
 				continue
 			}
-			if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotSettings, sessionID, nil, nil) {
-				continue
-			}
 			if a.mountTSXSlot(e, sid, uischema.SlotSettings, sessionID, nil, false) {
 				continue
 			}

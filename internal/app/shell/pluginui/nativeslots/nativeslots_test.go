@@ -1,5 +1,5 @@
-// nativeslots_test.go 验证 PR-4 声明式侧栏底槽与居中原生模态窗的零进程启动、120ms 悬停防抖与早退取消、
-// 200ms 跨隙保活、冷启动直开与 5s 超时反馈、两层 Esc/子弹窗隔离及插件停用即时释放。
+// nativeslots_test.go 验证侧栏底槽与 TSX 原生模态窗的零进程启动、120ms 悬停防抖与早退取消、
+// 200ms 跨隙保活、冷启动直开、退场动画防闪烁、子浮层 Esc/遮罩隔离及插件停用即时释放。
 package nativeslots
 
 import (
@@ -41,6 +41,8 @@ type testHarness struct {
 	closePopCnt     int
 	popoverBlocked  bool
 	generationAlive bool
+	tsxRenderCnt    int
+	tsxUnmounts     []unmountCall
 	footerItems     []FooterSlotItem
 	modalItems      []ModalSlotItem
 	overlayVer      *ui.Signal[uint64]
@@ -78,11 +80,20 @@ func newTestHarness(t *testing.T, footerItems []FooterSlotItem, modalItems []Mod
 				PluginID: pluginID, SurfaceID: surfaceID, Reason: reason,
 			})
 		},
-		IsGenerationAlive: func(_, _ string) bool { return h.generationAlive },
-		IsPopoverBlocked:  func() bool { return h.popoverBlocked },
-		WatchOverlayVersion: func() uint64 {
-			return h.overlayVer.Get()
+		RenderTSXModal: func(item ModalSlotItem) {
+			h.tsxRenderCnt++
+			ui.Column().Key("tsx-harness-modal-" + item.SurfaceID()).Children(func() {
+				ui.Text("主题与背景工坊主体")
+			})
 		},
+		UnmountTSXModal: func(surfaceID, reason string) {
+			h.tsxUnmounts = append(h.tsxUnmounts, unmountCall{
+				SurfaceID: surfaceID, Reason: reason,
+			})
+		},
+		IsGenerationAlive:      func(_, _ string) bool { return h.generationAlive },
+		IsPopoverBlocked:       func() bool { return h.popoverBlocked },
+		WatchOverlayVersion:    func() uint64 { return h.overlayVer.Get() },
 		CloseTransientPopovers: func() { h.closePopCnt++ },
 		PrepareOpenModal:       func() { h.prepareOpenCnt++ },
 		ReduceMotion:           func() bool { return true },
@@ -158,9 +169,9 @@ func makeFooterSurface(pluginID, gen, slotID string, rev uint64) pluginsurface.S
 				{
 					Kind: uischema.NodeCardGrid,
 					CardGrid: &uischema.CardGridSpec{
-						Layout:       "compact",
-						MinCardWidth: 140,
-						Gap:          6,
+						Layout:  "compact",
+						Columns: 2,
+						Gap:     6,
 						Items: []uischema.CardGridItem{
 							{
 								ID:              "clawd_dark",
@@ -174,37 +185,6 @@ func makeFooterSurface(pluginID, gen, slotID string, rev uint64) pluginsurface.S
 							},
 						},
 					},
-				},
-			},
-		},
-	}
-}
-
-func makeModalSurface(pluginID, gen, slotID string, rev uint64, sub *uischema.SubDialogSpec) pluginsurface.Surface {
-	return pluginsurface.Surface{
-		Owner:      pluginID,
-		OwnerName:  "换肤工坊",
-		Generation: gen,
-		SurfaceID:  SurfaceKey(pluginID, slotID),
-		SlotID:     slotID,
-		Revision:   rev,
-		Document: uischema.Document{
-			SchemaVersion: uischema.SchemaVersion,
-			Slot:          uischema.SlotModal,
-			ID:            "studio_modal",
-			Title:         "换肤工坊",
-			Icon:          "palette",
-			Modal: &uischema.ModalSpec{
-				MaxWidth:        660,
-				MaxHeight:       760,
-				BackdropStyle:   "translucent",
-				DismissActionID: "close_studio",
-			},
-			SubDialog: sub,
-			Nodes: []uischema.Node{
-				{
-					Kind: uischema.NodeText,
-					Text: "主题与背景工坊主体",
 				},
 			},
 		},
@@ -324,7 +304,7 @@ func TestFooterSlotHover120msWarmupEarlyLeaveAndCrossGapGrace(t *testing.T) {
 	}
 }
 
-func TestFooterSlotColdStartClickAndModalTimeout(t *testing.T) {
+func TestFooterSlotColdStartClickOpensTSXModalAndPluginDisableReleases(t *testing.T) {
 	const (
 		pid = "com.plumeai.skin-studio"
 		gen = "g1"
@@ -335,19 +315,18 @@ func TestFooterSlotColdStartClickAndModalTimeout(t *testing.T) {
 	}}, []ModalSlotItem{{
 		PluginID: pid, DisplayName: "换肤工坊", Generation: gen,
 		SlotID: "studio", Title: "换肤工坊", Icon: "palette",
+		Presentation: pluginapi.PresentationTSX, Entry: "ui/StudioModal.tsx",
 	}})
 
-	btnRect, ok := h.tester.Find("换肤工坊")
-	if !ok {
+	if _, ok := h.tester.Find("换肤工坊"); !ok {
 		t.Fatal("未找到底槽图标按钮")
 	}
-	// 冷启动直击：悬停浮层从未发布文档，点击按钮仍须直接拉起 modal 槽位。
+	// 冷启动直击：悬停浮层从未发布文档，点击按钮仍须直接拉起关联 TSX modal 槽位。
 	if err := h.tester.Click("换肤工坊"); err != nil {
 		t.Fatalf("点击底槽图标按钮失败: %v", err)
 	}
-	_ = btnRect
 	if !h.ctrl.HasModalOpen() {
-		t.Fatal("冷启动直击底槽按钮应立即打开关联模态窗")
+		t.Fatal("冷启动直击底槽按钮应立即打开关联 TSX 模态窗")
 	}
 	if h.ctrl.HasPopoverOpen() {
 		t.Fatal("点击直开模态窗时不应残留悬停浮层")
@@ -355,148 +334,27 @@ func TestFooterSlotColdStartClickAndModalTimeout(t *testing.T) {
 	if h.prepareOpenCnt != 1 {
 		t.Fatalf("打开模态窗应调用 PrepareOpenModal 清理冲突弹层，got=%d", h.prepareOpenCnt)
 	}
-	foundModalMount := false
-	for _, mc := range h.mounts {
-		if mc.Kind == pluginapi.UISlotModal && mc.SlotID == "studio" {
-			foundModalMount = true
-		}
+	if h.tsxRenderCnt != 1 {
+		t.Fatalf("应通过 RenderTSXModal 渲染一次 TSX 模态窗，got=%d", h.tsxRenderCnt)
 	}
-	if !foundModalMount {
-		t.Fatalf("应触发 UISlotModal 挂载请求，got mounts=%+v", h.mounts)
-	}
-	if _, ok := h.tester.Find("加载中…"); !ok {
-		t.Fatal("模态窗首帧文档未抵达前应展示加载中骨架反馈")
-	}
-
-	// 等待 5s 仍无首帧：进入超时态并显示「重试」按钮。
-	h.tester.Advance(ModalSkeletonTimeout + 100*time.Millisecond)
-	if _, ok := h.tester.Find("重试"); !ok {
-		t.Fatal("超过 5s 未收到首帧文档时应显示超时重试按钮")
-	}
-
-	// 首帧抵达后无缝切入真实模态正文。
-	h.surfaces.SetSurfaces([]pluginsurface.Surface{makeModalSurface(pid, gen, "studio", 1, nil)})
-	h.tester.Frame()
 	if _, ok := h.tester.Find("主题与背景工坊主体"); !ok {
-		t.Fatal("模态首帧抵达后应立即渲染真实模态正文")
+		t.Fatal("TSX 模态窗应立即渲染内容体")
 	}
-}
-
-func TestModalTranslucentBackdropSubDialogEscapeAndPluginDisable(t *testing.T) {
-	const (
-		pid = "com.plumeai.skin-studio"
-		gen = "g1"
-	)
-	h := newTestHarness(t, nil, []ModalSlotItem{{
-		PluginID: pid, DisplayName: "换肤工坊", Generation: gen,
-		SlotID: "studio", Title: "换肤工坊", Icon: "palette",
-	}})
-
-	sub := &uischema.SubDialogSpec{
-		ID:              "save_skin",
-		Title:           "保存当前外观",
-		ConfirmLabel:    "保存",
-		CancelLabel:     "取消",
-		SubmitActionID:  "confirm_save",
-		DismissActionID: "cancel_save",
-		Nodes: []uischema.Node{
-			{
-				Kind:        uischema.NodeInput,
-				ID:          "skin_name",
-				Label:       "皮肤名称",
-				Required:    true,
-				Placeholder: "输入名称",
-			},
-		},
-	}
-	modalSurf := makeModalSurface(pid, gen, "studio", 1, sub)
-	h.surfaces.SetSurfaces([]pluginsurface.Surface{modalSurf})
-
-	if !h.ctrl.OpenModal(pid, "studio") {
-		t.Fatal("OpenModal 应成功打开已声明的模态窗")
-	}
-	h.tester.Frame()
-
-	if _, ok := h.tester.Find("保存当前外观"); !ok {
-		t.Fatal("内嵌子弹窗应渲染在主模态窗之上")
-	}
-	if !h.ctrl.IsSurfaceAlive(pid, gen, modalSurf.SurfaceID) {
-		t.Fatal("打开中的模态窗表面应被识别为存活")
-	}
-	// 在子弹窗输入框写入草稿，后续验证插件停用关闭时草稿被彻底清空。
-	if err := h.tester.Click("皮肤名称"); err != nil {
-		t.Fatalf("聚焦子弹窗输入框失败: %v", err)
-	}
-	h.tester.Type("我的草稿主题")
-	h.tester.Frame()
-
-	// 1. 按 Esc：仅关闭上层子弹窗并触发取消动作，主模态窗保持打开。
-	h.tester.Key(0, ui.KeyEscape)
-	if !h.ctrl.HasModalOpen() {
-		t.Fatal("子弹窗打开时按 Esc 只应关闭子弹窗，主模态窗必须保持打开")
-	}
-	if _, ok := h.tester.Find("保存当前外观"); ok {
-		t.Fatal("按 Esc 后子弹窗应立即收起")
-	}
-	foundCancel := false
-	for _, ev := range h.actions {
-		if ev.ActionID == "cancel_save" {
-			foundCancel = true
-		}
-	}
-	if !foundCancel {
-		t.Fatalf("关闭子弹窗应经独立取消通道派发 cancel_save，got=%+v", h.actions)
+	if !h.ctrl.IsSurfaceAlive(pid, gen, SurfaceKey(pid, "studio")) {
+		t.Fatal("打开中的 TSX 模态窗表面应被识别为存活")
 	}
 
-	// 2. 重新打开新 ID 子弹窗，验证按下主遮罩不会穿透关闭主模态窗。
-	sub2 := &uischema.SubDialogSpec{
-		ID:              "import_skin",
-		Title:           "导入皮肤",
-		DismissActionID: "cancel_import",
-		Nodes:           []uischema.Node{{Kind: uischema.NodeText, Text: "导入说明"}},
-	}
-	h.surfaces.SetSurfaces([]pluginsurface.Surface{makeModalSurface(pid, gen, "studio", 2, sub2)})
-	h.tester.Frame()
-	if _, ok := h.tester.Find("导入皮肤"); !ok {
-		t.Fatal("新 ID 子弹窗应重新展示")
-	}
-	// 点击左上角空白遮罩位置，只应关闭子弹窗并置位防穿透，不关闭主模态窗。
-	h.tester.ClickAt(ui.Point{X: 12, Y: 12})
-	if !h.ctrl.HasModalOpen() {
-		t.Fatal("点击子弹窗遮罩不应穿透关闭下层主模态窗")
-	}
-
-	// 3. 插件停用：立即撤下主模态窗、清空残留草稿并下发 plugin_disabled 卸载通知。
+	// 插件停用：立即撤下 TSX 模态窗并触发 plugin_disabled 卸载回调。
 	h.ctrl.OnPluginDisabled(pid)
 	h.tester.Frame()
 	if h.ctrl.HasModalOpen() {
 		t.Fatal("插件停用后应立即释放主模态窗，禁止残留暗幕锁死界面")
 	}
-	if h.ctrl.IsSurfaceAlive(pid, gen, modalSurf.SurfaceID) {
+	if h.ctrl.IsSurfaceAlive(pid, gen, SurfaceKey(pid, "studio")) {
 		t.Fatal("模态窗释放后 IsSurfaceAlive 应返回 false")
 	}
-	foundDisabledUnmount := false
-	for _, u := range h.unmounts {
-		if u.PluginID == pid && u.Reason == "plugin_disabled" {
-			foundDisabledUnmount = true
-		}
-	}
-	if !foundDisabledUnmount {
-		t.Fatalf("插件停用应触发 reason=plugin_disabled 卸载通知，got=%+v", h.unmounts)
-	}
-	// 重新打开同代际同 ID 子弹窗时，之前输入的草稿必须已彻底清空（空提交应被必填校验拦截，不会带着旧草稿触发 confirm_save）。
-	h.surfaces.SetSurfaces([]pluginsurface.Surface{makeModalSurface(pid, gen, "studio", 3, sub)})
-	if !h.ctrl.OpenModal(pid, "studio") {
-		t.Fatal("重新打开模态窗失败")
-	}
-	h.tester.Frame()
-	beforeActs := len(h.actions)
-	if err := h.tester.Click("保存"); err != nil {
-		t.Fatalf("点击重开后的保存按钮失败: %v", err)
-	}
-	h.tester.Frame()
-	if len(h.actions) != beforeActs {
-		t.Fatalf("插件停用清理草稿后重开同 ID 子弹窗不应残留旧草稿并提交 confirm_save，got=%+v", h.actions[beforeActs:])
+	if len(h.tsxUnmounts) != 1 || h.tsxUnmounts[0].Reason != "plugin_disabled" {
+		t.Fatalf("插件停用应触发 UnmountTSXModal(plugin_disabled)，got=%+v", h.tsxUnmounts)
 	}
 }
 
@@ -607,8 +465,8 @@ func TestTSXModalOpensWithoutSkeletonTimeoutAndUnmountsOnClose(t *testing.T) {
 		t.Fatalf("missing TSX modal body; texts=%q", tt.Texts())
 	}
 
-	// 超过 5s 后也不应触发声明式加载超时骨架，且 RefreshModalStyle 不应重建 TSX 表面。
-	tt.Advance(ModalSkeletonTimeout + 200*time.Millisecond)
+	// 超过 5s 后也不应触发任何超时回退，且 RefreshModalStyle 不应重建 TSX 表面。
+	tt.Advance(5*time.Second + 200*time.Millisecond)
 	ctrl.RefreshModalStyle()
 	tt.Frame()
 	if renderCalls != 1 {

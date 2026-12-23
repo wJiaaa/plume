@@ -115,10 +115,7 @@ func (a *app) bindTSXMedia(extUI *pluginui.ExternalUIAdapter, store *session.Sto
 			return bmp, bmp != nil
 		},
 		ImageReadyRev: func() uint64 {
-			var rev uint64
-			if a.PluginSurfaces != nil {
-				rev += a.PluginSurfaces.ImageReadyRev()
-			}
+			rev := a.appearanceHost.ThumbReadyRev()
 			// 合并 MediaBitmaps 版本号信号，使 deskmedia 后台解码完成后无需轮询即可实时驱动 PlumeImageRef / PlumeImageFlight 重绘。
 			rev += a.Composer.MediaBitmaps.EnsureVersion().Get()
 			return rev

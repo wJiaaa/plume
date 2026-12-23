@@ -32,37 +32,27 @@ type ActionCallback func(owner, generation, surfaceID, sessionID string, ev uisc
 // 参数依次对应点击快照的插件 ID、实例代际、表面标识、动作 ID 与目标文档 ID；未注入或返回错误时拒绝提交。
 type HostGestureIssuer func(owner, generation, surfaceID, actionID, targetID string) (string, error)
 
-// ImageResolver 是宿主注入的非阻塞受控图片位图查询回调（零磁盘 IO，返回已解码位图与是否就绪）。
-type ImageResolver func(owner, ref string) (*ui.Bitmap, bool)
-
-// FileImportTrigger 是宿主注入的异步本地选图/拖放导入回调（点击上传按钮时 droppedPaths 为 nil）。
-type FileImportTrigger func(surf Surface, mountID, nodeID, actionID string, droppedPaths []string)
-
 // State 持有主窗口上的原生轻槽位快照索引与本地表单草稿态。
 // 仅在主 UI 线程读写，草稿态绝不写入全局 preferences.json。
 type State struct {
-	rev               *ui.Signal[uint64]
-	scopeRevs         map[string]*scopeWatch
-	mounted           []*mountedSurface
-	mountSeq          uint64
-	surfaces          []Surface
-	bySlot            map[uischema.SlotKind][]Surface
-	drafts            map[draftIdentity]*draftState
-	localStates       map[localStateKey]*ui.Signal[string]
-	settingsUI        map[surfaceIdentity]*nativeSettingsUIState
-	onAction          ActionCallback
-	gestureIssuer     HostGestureIssuer
-	imageResolver     ImageResolver
-	imageRev          *ui.Signal[uint64]
-	fileImportTrigger FileImportTrigger
-	textResolver      TextResolver
+	rev           *ui.Signal[uint64]
+	scopeRevs     map[string]*scopeWatch
+	mounted       []*mountedSurface
+	mountSeq      uint64
+	surfaces      []Surface
+	bySlot        map[uischema.SlotKind][]Surface
+	drafts        map[draftIdentity]*draftState
+	localStates   map[localStateKey]*ui.Signal[string]
+	settingsUI    map[surfaceIdentity]*nativeSettingsUIState
+	onAction      ActionCallback
+	gestureIssuer HostGestureIssuer
+	textResolver  TextResolver
 }
 
 // NewState 创建原生轻槽位插件渲染状态。
 func NewState(onAction ActionCallback) *State {
 	return &State{
 		rev:      ui.NewSignal(uint64(0)),
-		imageRev: ui.NewSignal(uint64(0)),
 		onAction: onAction,
 	}
 }
@@ -105,38 +95,6 @@ func (st *State) SetGestureIssuer(fn HostGestureIssuer) {
 	st.gestureIssuer = fn
 }
 
-// SetImageResolver 注入非阻塞受控图片位图查询回调（供 NodeImage 零同步 IO 展示宿主缩略图）。
-func (st *State) SetImageResolver(fn ImageResolver) {
-	if st == nil {
-		return
-	}
-	st.imageResolver = fn
-}
-
-// NotifyImageReady 通知挂载中的 NodeImage 重新查询宿主异步解码完成的缩略图位图，不触发无关槽位重算。
-func (st *State) NotifyImageReady() {
-	if st == nil || st.imageRev == nil {
-		return
-	}
-	st.imageRev.Set(st.imageRev.Peek() + 1)
-}
-
-// ImageReadyRev 返回当前宿主受控缩略图异步就绪版本号（响应式读取，供声明式与 TSX 媒体组件共同订阅）。
-func (st *State) ImageReadyRev() uint64 {
-	if st == nil || st.imageRev == nil {
-		return 0
-	}
-	return st.imageRev.Get()
-}
-
-// SetFileImportTrigger 注入异步选图/拖放导入回调（供 NodeFileDrop 由 L3 宿主安全执行选图并回传 ActionEvent）。
-func (st *State) SetFileImportTrigger(fn FileImportTrigger) {
-	if st == nil {
-		return
-	}
-	st.fileImportTrigger = fn
-}
-
 type localStateKey struct {
 	surface surfaceIdentity
 	name    string
@@ -156,27 +114,6 @@ func (st *State) localStateSignal(ms *mountedSurface, name, initial string) *ui.
 	sig := ui.NewSignal(initial)
 	st.localStates[k] = sig
 	return sig
-}
-
-// ClearDraftsForSurface 清理指定表面已缓存的全部挂载草稿、本地状态与安全凭据，防止模态窗关闭重开后残留旧草稿与旧校验错误。
-func (st *State) ClearDraftsForSurface(owner, generation, surfaceID string) {
-	if st == nil {
-		return
-	}
-	for id, d := range st.drafts {
-		if id.owner == owner && id.surfaceID == surfaceID && (generation == "" || id.generation == generation) {
-			if d != nil {
-				d.wipeSecrets()
-				d.clearAllErrors()
-			}
-			delete(st.drafts, id)
-		}
-	}
-	for lk := range st.localStates {
-		if lk.surface.owner == owner && lk.surface.surfaceID == surfaceID && (generation == "" || lk.surface.generation == generation) {
-			delete(st.localStates, lk)
-		}
-	}
 }
 
 func cloneSurface(s Surface) Surface {
@@ -332,42 +269,9 @@ func (st *State) NativeSettingsFor(owner string) []Surface {
 	return cloneSurfaces(st.nativeSettingsSurfaces(owner))
 }
 
-// PageSidebarSurface 查找指定插件已发布的 page_sidebar 原生侧栏快照；
-// 优先精确匹配 SurfaceID 或 Document.ID（对应清单 uiSlot.id），未命中且该插件仅发布一份 page_sidebar 文档时回落命中该文档。
-func (st *State) PageSidebarSurface(owner, docID string) (Surface, bool) {
-	return st.findOwnedSlotSurface(uischema.SlotPageSidebar, owner, docID)
-}
-
 // FooterSurface 查找指定插件已发布的 sidebar_footer_item 悬停浮层快照。
 func (st *State) FooterSurface(owner, slotID string) (Surface, bool) {
 	return st.findOwnedSlotSurface(uischema.SlotSidebarFooter, owner, slotID)
-}
-
-// ModalSurface 查找指定插件已发布的 modal 原生模态窗快照。
-// ModalSurface 返回目标插件指定 modal 槽位的当前已发布表面文档。
-func (st *State) ModalSurface(owner, slotID string) (Surface, bool) {
-	return st.findOwnedSlotSurface(uischema.SlotModal, owner, slotID)
-}
-
-// DeclarativeSurface 返回指定槽位、插件与表面标识的当前声明式已发布表面文档（兼容轻槽位与大表面）。
-func (st *State) DeclarativeSurface(owner, slotID, surfaceID string, slot uischema.SlotKind, sessionID string) (Surface, bool) {
-	if st == nil || !slot.IsDeclarativeSurface() {
-		return Surface{}, false
-	}
-	src := st.slotSurfacesForSession(slot, sessionID)
-	for i := range src {
-		surf := src[i]
-		if owner != "" && surf.Owner != owner {
-			continue
-		}
-		if surfaceID != "" && surf.SurfaceID == surfaceID {
-			return surf, true
-		}
-		if slotID != "" && (surf.SlotID == slotID || surf.Document.ID == slotID) {
-			return surf, true
-		}
-	}
-	return Surface{}, false
 }
 
 func (st *State) findOwnedSlotSurface(slot uischema.SlotKind, owner, targetID string) (Surface, bool) {

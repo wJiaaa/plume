@@ -21,8 +21,6 @@ const (
 	FooterHoverCloseDelay = 200 * time.Millisecond
 	// FooterUnmountGraceDelay 是浮层关闭后延后通知 UnmountUI 的空闲缓冲，避免高频重悬停反复启停。
 	FooterUnmountGraceDelay = 2 * time.Second
-	// ModalSkeletonTimeout 是模态窗首次打开后等待插件首帧文档的超时阈值，超时后展示重试与关闭反馈。
-	ModalSkeletonTimeout = 5 * time.Second
 )
 
 // FooterSlotItem 描述已启用插件清单静态声明的 sidebar_footer_item 槽位元信息（启动零进程渲染）。
@@ -108,7 +106,6 @@ type activeModalState struct {
 	Presentation pluginapi.UISlotPresentation
 	Entry        string
 	SessionID    string
-	TimedOut     bool
 }
 
 func (m *activeModalState) toSlotItem() ModalSlotItem {
@@ -138,16 +135,13 @@ type closingModalSnapshot struct {
 
 type modalContentKey struct {
 	surfaceID string
-	docID     string
 	gen       string
 	entry     string
 	sessionID string
-	hasDoc    bool
-	isTSX     bool
-	timedOut  bool
+	open      bool
 }
 
-// Controller 仅在主 UI 线程读写，零互斥锁地协调底栏插件悬停浮层与两层原生模态窗的完整生命周期。
+// Controller 仅在主 UI 线程读写，零互斥锁地协调底栏插件悬停浮层与原生 TSX 模态窗的完整生命周期。
 type Controller struct {
 	host Host
 	rev  *ui.Signal[uint64]
@@ -168,16 +162,13 @@ type Controller struct {
 	closeCancel          func()
 	popoverCtx           *ui.Context
 
-	// 原生模态窗与嵌入式子弹窗状态
+	// 原生 TSX 模态窗状态
 	activeModal           *activeModalState
 	closingModal          *closingModalSnapshot
 	modalMounted          bool
 	lastModalContentKey   modalContentKey
 	modalTrack            theme.DialogMotionTrack
-	subDialogTrack        theme.DialogMotionTrack
 	suppressBackdropPress bool
-	dismissedSubDialogKey string
-	skeletonCancel        func()
 }
 
 // New 构造零锁声明式原生轻槽位编排器。
@@ -268,10 +259,6 @@ func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) boo
 	surfID := item.SurfaceID()
 	if c.activeModal != nil {
 		if c.activeModal.PluginID == item.PluginID && c.activeModal.SurfaceID == surfID && c.activeModal.SessionID == sid {
-			c.activeModal.TimedOut = false
-			if c.activeModal.Presentation != pluginapi.PresentationTSX {
-				c.mountModalSlot(c.activeModal)
-			}
 			c.bump()
 			return true
 		}
@@ -280,8 +267,7 @@ func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) boo
 	if cm := c.closingModal; cm != nil {
 		sameLiveTSX := cm.pendingTSXEnd && cm.state != nil &&
 			cm.state.SurfaceID == surfID && cm.state.Generation == item.Generation &&
-			cm.state.SessionID == sid &&
-			item.Presentation == pluginapi.PresentationTSX
+			cm.state.SessionID == sid
 		if sameLiveTSX {
 			// 退场动画中途重新打开同一 TSX 表面：直接取消待卸载状态并无缝逆转回打开态。
 			c.closingModal = nil
@@ -289,8 +275,6 @@ func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) boo
 			c.flushClosingModal()
 		}
 	}
-	c.stopSkeletonTimer()
-	c.dismissedSubDialogKey = ""
 	c.suppressBackdropPress = false
 	c.activeModal = &activeModalState{
 		PluginID:     item.PluginID,
@@ -304,9 +288,6 @@ func (c *Controller) OpenModalForSession(pluginID, slotID, sessionID string) boo
 		Presentation: item.Presentation,
 		Entry:        item.Entry,
 		SessionID:    sid,
-	}
-	if c.activeModal.Presentation != pluginapi.PresentationTSX {
-		c.mountModalSlot(c.activeModal)
 	}
 	c.bump()
 	return true
@@ -387,9 +368,6 @@ func (c *Controller) ReconcileCatalog() {
 			m.Origin = cur.Origin
 			m.Presentation = cur.Presentation
 			m.Entry = cur.Entry
-			if m.Presentation != pluginapi.PresentationTSX {
-				c.mountModalSlot(m)
-			}
 			changed = true
 		}
 	}
@@ -455,13 +433,6 @@ func (c *Controller) isPopoverBlocked() bool {
 		return true
 	}
 	return c.host.IsPopoverBlocked != nil && c.host.IsPopoverBlocked()
-}
-
-func (c *Controller) stopSkeletonTimer() {
-	if c != nil && c.skeletonCancel != nil {
-		c.skeletonCancel()
-		c.skeletonCancel = nil
-	}
 }
 
 func firstNonEmpty(vals ...string) string {

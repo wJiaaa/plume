@@ -211,7 +211,7 @@ func isGroupHeaderRow(n uischema.Node) bool {
 				return false
 			}
 			hasBtn = true
-		case uischema.NodeInput, uischema.NodeToggle, uischema.NodeSelect, uischema.NodeShortcut:
+		case uischema.NodeInput, uischema.NodeToggle, uischema.NodeSelect:
 			return false
 		}
 	}
@@ -421,14 +421,6 @@ func draftNodesDirty(nodes []uischema.Node, draft *draftState) bool {
 					if f.dirty || cur != f.publishedBool {
 						return true
 					}
-				case uischema.NodeNumber:
-					cur := f.publishedNum
-					if f.numSig != nil {
-						cur = f.numSig.Get()
-					}
-					if f.dirty || math.Abs(cur-f.publishedNum) > 1e-9 {
-						return true
-					}
 				default:
 					cur := f.publishedText
 					if f.textSig != nil {
@@ -437,13 +429,6 @@ func draftNodesDirty(nodes []uischema.Node, draft *draftState) bool {
 					if f.dirty || cur != f.publishedText {
 						return true
 					}
-				}
-			}
-		}
-		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
-			for _, tab := range n.Tabs.Items {
-				if draftNodesDirty(tab.Children, draft) {
-					return true
 				}
 			}
 		}
@@ -487,14 +472,6 @@ func resetDraftNodes(nodes []uischema.Node, draft *draftState) {
 					} else {
 						f.boolSig = ui.NewSignal(orig)
 					}
-				case uischema.NodeNumber:
-					orig, _ := n.NumberValue()
-					f.publishedNum = orig
-					if f.numSig != nil {
-						f.numSig.Set(orig)
-					} else {
-						f.numSig = ui.NewSignal(orig)
-					}
 				default:
 					orig, _ := n.StringValue()
 					if n.Secret {
@@ -507,11 +484,6 @@ func resetDraftNodes(nodes []uischema.Node, draft *draftState) {
 						f.textSig = ui.NewSignal(orig)
 					}
 				}
-			}
-		}
-		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
-			for _, tab := range n.Tabs.Items {
-				resetDraftNodes(tab.Children, draft)
 			}
 		}
 		if len(n.Children) > 0 {

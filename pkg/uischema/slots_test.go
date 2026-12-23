@@ -21,12 +21,20 @@ func TestSlotKindClassification(t *testing.T) {
 	nativeSlots := []SlotKind{
 		SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
-		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings, SlotGeneralSettings, SlotRailMeter,
+		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings, SlotGeneralSettings,
+		SlotRailMeter, SlotStartPaneItem, SlotSidebarFooter,
 	}
 	for _, s := range nativeSlots {
 		if s.IsHTMLSurface() || !s.IsNativeSlot() || !s.Valid() {
 			t.Fatalf("native slot %q classification broken: html=%v native=%v valid=%v",
 				s, s.IsHTMLSurface(), s.IsNativeSlot(), s.Valid())
+		}
+	}
+
+	for _, tsxOnly := range []SlotKind{SlotPageSidebar, SlotModal} {
+		if tsxOnly.IsHTMLSurface() || tsxOnly.IsNativeSlot() || !tsxOnly.Valid() {
+			t.Fatalf("tsx/native-only slot %q classification broken: html=%v native=%v valid=%v",
+				tsxOnly, tsxOnly.IsHTMLSurface(), tsxOnly.IsNativeSlot(), tsxOnly.Valid())
 		}
 	}
 
@@ -354,35 +362,19 @@ func TestRailMeterDocumentDecodeAndRefreshAction(t *testing.T) {
 	}
 }
 
-func TestPageSidebarDocumentDecodeAndAction(t *testing.T) {
-	if !SlotPageSidebar.IsNativeSlot() || SlotPageSidebar.IsHTMLSurface() || !SlotPageSidebar.Valid() {
-		t.Fatalf("SlotPageSidebar classification mismatch: native=%v html=%v valid=%v",
-			SlotPageSidebar.IsNativeSlot(), SlotPageSidebar.IsHTMLSurface(), SlotPageSidebar.Valid())
-	}
-	raw := `{
-		"schemaVersion": 2,
-		"slot": "page_sidebar",
-		"id": "ops-sidebar",
-		"title": "集群节点",
-		"subtitle": "2 台在线",
-		"nodes": [
-			{"kind": "button", "id": "new-node", "label": "新建节点", "style": "primary"},
-			{"kind": "kv", "key": "prod-01", "value": "online"}
-		]
-	}`
-	doc, err := DecodeDocument([]byte(raw))
-	if err != nil {
-		t.Fatalf("DecodeDocument page_sidebar failed: %v", err)
-	}
-	if doc.Slot != SlotPageSidebar || doc.ID != "ops-sidebar" || len(doc.Nodes) != 2 {
-		t.Fatalf("unexpected page_sidebar doc: %+v", doc)
-	}
-	if err := ValidateAction(doc, ActionEvent{
-		DocumentID: "ops-sidebar",
-		Slot:       SlotPageSidebar,
-		Revision:   1,
-		ActionID:   "new-node",
-	}); err != nil {
-		t.Fatalf("ValidateAction on page_sidebar failed: %v", err)
+func TestPageSidebarAndModalRejectedAsDeclarativeDocuments(t *testing.T) {
+	for _, slot := range []SlotKind{SlotPageSidebar, SlotModal} {
+		if slot.IsNativeSlot() || slot.IsHTMLSurface() || !slot.Valid() {
+			t.Fatalf("slot %q classification mismatch: native=%v html=%v valid=%v",
+				slot, slot.IsNativeSlot(), slot.IsHTMLSurface(), slot.Valid())
+		}
+		raw := `{"schemaVersion":2,"slot":"` + string(slot) + `","id":"disallowed","title":"Disallowed","nodes":[{"kind":"text","text":"x"}]}`
+		if _, err := DecodeDocument([]byte(raw)); err == nil {
+			t.Fatalf("DecodeDocument must reject %s", slot)
+		}
+		actRaw := `{"documentId":"disallowed","slot":"` + string(slot) + `","revision":1,"actionId":"ok","values":{}}`
+		if _, err := DecodeActionEvent([]byte(actRaw)); err == nil {
+			t.Fatalf("DecodeActionEvent must reject %s", slot)
+		}
 	}
 }

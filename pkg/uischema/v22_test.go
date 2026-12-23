@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestV22ShortcutSubmitOnChangeAndIconOnlyComposerItem(t *testing.T) {
+func TestV22SubmitOnChangeAndIconOnlyComposerItem(t *testing.T) {
 	iconDoc := Document{
 		SchemaVersion: SchemaVersion,
 		Slot:          SlotComposerItem,
@@ -46,12 +46,10 @@ func TestV22ShortcutSubmitOnChangeAndIconOnlyComposerItem(t *testing.T) {
 				SubmitOnChange: true,
 			},
 			{
-				Kind:           NodeShortcut,
-				ID:             "hotkey",
-				Label:          "Shortcut",
-				Value:          "Alt+A",
-				Placeholder:    "Click to record",
-				Tone:           ToneNeutral,
+				Kind:           NodeInput,
+				ID:             "prefix",
+				Label:          "File prefix",
+				Value:          "shot",
 				SubmitOnChange: true,
 			},
 			{
@@ -76,27 +74,13 @@ func TestV22ShortcutSubmitOnChangeAndIconOnlyComposerItem(t *testing.T) {
 		DocumentID: "settings",
 		Slot:       SlotNativeSettings,
 		Revision:   2,
-		ActionID:   "hotkey",
-		Values: map[string]json.RawMessage{
-			"enabled": json.RawMessage(`true`),
-			"hotkey":  json.RawMessage(`"Ctrl+Shift+A"`),
-		},
-	}); err != nil {
-		t.Fatalf("ValidateAction shortcut submitOnChange failed: %v", err)
-	}
-
-	// 清空快捷键（空字符串）也合法。
-	if err := ValidateAction(decodedSettings, ActionEvent{
-		DocumentID: "settings",
-		Slot:       SlotNativeSettings,
-		Revision:   2,
-		ActionID:   "hotkey",
+		ActionID:   "enabled",
 		Values: map[string]json.RawMessage{
 			"enabled": json.RawMessage(`false`),
-			"hotkey":  json.RawMessage(`""`),
+			"prefix":  json.RawMessage(`"cap"`),
 		},
 	}); err != nil {
-		t.Fatalf("ValidateAction empty shortcut failed: %v", err)
+		t.Fatalf("ValidateAction toggle submitOnChange failed: %v", err)
 	}
 
 	// HostAction 载荷允许直接携带 []string（如 attachMediaRefs）。

@@ -238,18 +238,10 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		}
 	})
 	extUI.BindNativeSlotsForApp(&a.App, pluginRT, a.hasModalBackdropOpen)
-	appearancehost.BindPluginSurfaceMedia(&a.App, &a.appearanceHost, extUI.IsNativeSlotSurfaceAlive)
 	a.bindTSXMedia(extUI, store, addCleanup)
 	a.bindTSXInteraction(extUI, addCleanup)
 	a.bindTSXChatPane(extUI, addCleanup)
 	a.bindTSXTerminal(extUI, pluginRT, addCleanup)
-	if a.PluginSurfaces != nil {
-		// 因为媒体导入回调捕获了本次 extUI 实例，所以登记配对复位，避免失败回滚或解绑后残留悬空闭包。
-		addCleanup(func() {
-			a.PluginSurfaces.SetImageResolver(nil)
-			a.PluginSurfaces.SetFileImportTrigger(nil)
-		})
-	}
 	if a.PluginSurfaces != nil {
 		pluginRT.SetActionResultCallback(func(owner, generation, surfaceID, sessionID, docID string, revision uint64, success bool) {
 			ack := func() {

@@ -12,10 +12,10 @@ import (
 )
 
 func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
-	if !ValidUISlotPresentation(PresentationHTML) || !ValidUISlotPresentation(PresentationDeclarative) || !ValidUISlotPresentation(PresentationTSX) {
-		t.Fatal("expected html, declarative and tsx presentation valid")
+	if !ValidUISlotPresentation(PresentationHTML) || !ValidUISlotPresentation(PresentationTSX) {
+		t.Fatal("expected html and tsx presentation valid")
 	}
-	for _, bad := range []UISlotPresentation{"", "host_native", "native", "webview"} {
+	for _, bad := range []UISlotPresentation{"", "declarative", "host_native", "native", "webview"} {
 		if ValidUISlotPresentation(bad) {
 			t.Fatalf("expected presentation %q invalid", bad)
 		}
@@ -28,7 +28,7 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 		t.Fatal("light slots must not be treated as mountable view slots")
 	}
 
-	// 1. 合法隔离 HTML 槽位 + 合法轻槽位（start_pane_item / native_settings）+ CapSessionPeer 往返解析。
+	// 1. 合法隔离 HTML 槽位 + 合法 TSX 槽位（含 modal）+ 合法轻槽位 + CapSessionPeer 往返解析。
 	m := baseManifestForSlotTest([]UISlotDecl{
 		{
 			Kind:         UISlotPanel,
@@ -55,30 +55,6 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			Title: "Preferences",
 		},
 		{
-			Kind:         UISlotPage,
-			ID:           "decl-page",
-			Title:        "Declarative Page",
-			Presentation: PresentationDeclarative,
-		},
-		{
-			Kind:         UISlotPanel,
-			ID:           "decl-panel",
-			Title:        "Declarative Panel",
-			Presentation: PresentationDeclarative,
-		},
-		{
-			Kind:         UISlotSettings,
-			ID:           "decl-settings",
-			Title:        "Declarative Settings",
-			Presentation: PresentationDeclarative,
-		},
-		{
-			Kind:         UISlotToolCard,
-			ID:           "decl-card",
-			Presentation: PresentationDeclarative,
-			Tools:        []string{"demo_tool"},
-		},
-		{
 			Kind:         UISlotPanel,
 			ID:           "tsx-panel",
 			Title:        "TSX Panel",
@@ -99,11 +75,6 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			Presentation: PresentationTSX,
 			Entry:        "ui/StudioModal.tsx",
 		},
-		{
-			Kind:  UISlotModal,
-			ID:    "decl-modal",
-			Title: "Declarative Modal",
-		},
 	})
 	m.UIAssets = []AssetDigest{
 		{Path: "ui/panel.html", SHA256: strings.Repeat("b", 64)},
@@ -119,31 +90,25 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 	}
 	parsed, err := ParseManifest(raw)
 	if err != nil {
-		t.Fatalf("ParseManifest valid html + declarative + tsx + start_pane_item failed: %v", err)
+		t.Fatalf("ParseManifest valid html + tsx + start_pane_item failed: %v", err)
 	}
-	if len(parsed.UISlots) != 12 {
-		t.Fatalf("expected 12 slots, got %d", len(parsed.UISlots))
+	if len(parsed.UISlots) != 7 {
+		t.Fatalf("expected 7 slots, got %d", len(parsed.UISlots))
 	}
-	if parsed.UISlots[8].Presentation != PresentationTSX || parsed.UISlots[8].Entry != "ui/Panel.tsx" {
-		t.Fatalf("unexpected parsed tsx slot: %+v", parsed.UISlots[8])
+	if parsed.UISlots[4].Presentation != PresentationTSX || parsed.UISlots[4].Entry != "ui/Panel.tsx" {
+		t.Fatalf("unexpected parsed tsx slot: %+v", parsed.UISlots[4])
 	}
-	if parsed.UISlots[10].Kind != UISlotModal || parsed.UISlots[10].Presentation != PresentationTSX || parsed.UISlots[10].Entry != "ui/StudioModal.tsx" {
-		t.Fatalf("unexpected parsed tsx modal slot: %+v", parsed.UISlots[10])
-	}
-	if parsed.UISlots[11].Kind != UISlotModal || parsed.UISlots[11].Presentation != "" || parsed.UISlots[11].Entry != "" {
-		t.Fatalf("unexpected parsed declarative modal slot: %+v", parsed.UISlots[11])
+	if parsed.UISlots[6].Kind != UISlotModal || parsed.UISlots[6].Presentation != PresentationTSX || parsed.UISlots[6].Entry != "ui/StudioModal.tsx" {
+		t.Fatalf("unexpected parsed tsx modal slot: %+v", parsed.UISlots[6])
 	}
 	if parsed.UISlots[0].Presentation != PresentationHTML || parsed.UISlots[0].Entry != "ui/panel.html" {
 		t.Fatalf("unexpected parsed html slot: %+v", parsed.UISlots[0])
-	}
-	if parsed.UISlots[4].Presentation != PresentationDeclarative || parsed.UISlots[4].Entry != "" {
-		t.Fatalf("unexpected parsed declarative slot: %+v", parsed.UISlots[4])
 	}
 	if parsed.UISlots[2].Kind != UISlotStartPaneItem {
 		t.Fatalf("unexpected start_pane_item slot: %+v", parsed.UISlots[2])
 	}
 
-	// 2. 外置反例矩阵：拒绝废弃 presentation、无 Entry 的第一层可挂载槽位及轻槽位非法组合。
+	// 2. 外置反例矩阵：拒绝废弃 presentation（含 declarative）、无 Entry 的第一层可挂载槽位、非 TSX 外置 modal 及轻槽位非法组合。
 	badSlotCases := []struct {
 		name string
 		slot UISlotDecl
@@ -151,6 +116,14 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 		{
 			name: "retired host_native presentation",
 			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: UISlotPresentation("host_native")},
+		},
+		{
+			name: "retired declarative presentation on panel",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: UISlotPresentation("declarative")},
+		},
+		{
+			name: "retired declarative presentation with html entry",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: UISlotPresentation("declarative"), Entry: "ui/panel.html"},
 		},
 		{
 			name: "invalid presentation value",
@@ -165,12 +138,8 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationHTML},
 		},
 		{
-			name: "declarative presentation with html entry",
-			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: PresentationDeclarative, Entry: "ui/panel.html"},
-		},
-		{
-			name: "declarative presentation on non-mountable slot",
-			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationDeclarative},
+			name: "external modal without tsx presentation",
+			slot: UISlotDecl{Kind: UISlotModal, ID: "m1", Title: "Modal"},
 		},
 		{
 			name: "tsx presentation without entry",
@@ -465,12 +434,12 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 		t.Fatalf("manifest-v2.schema.json invalid strict JSON: %v", err)
 	}
 	schemaText := string(schemaBytes)
-	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"presentation"`, `"html"`, `"declarative"`, `"tsx"`} {
+	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"presentation"`, `"html"`, `"tsx"`} {
 		if !strings.Contains(schemaText, token) {
 			t.Fatalf("manifest-v2.schema.json missing %s", token)
 		}
 	}
-	for _, retired := range []string{`"host_native"`, `"nativeView"`, `"summary_card"`, `"diff_workspace"`, `"media_gallery"`, `"terminal_session"`, `"web_surface"`} {
+	for _, retired := range []string{`"declarative"`, `"host_native"`, `"nativeView"`, `"summary_card"`, `"diff_workspace"`, `"media_gallery"`, `"terminal_session"`, `"web_surface"`} {
 		if strings.Contains(schemaText, retired) {
 			t.Fatalf("manifest-v2.schema.json must not contain retired token %s", retired)
 		}
@@ -498,12 +467,12 @@ func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 			t.Fatalf("expected SupportsUISlotPresentation(%s, tsx) == true", kind)
 		}
 		if kind == UISlotModal || kind == UISlotPageSidebar {
-			if SupportsUISlotPresentation(kind, PresentationHTML) || SupportsUISlotPresentation(kind, PresentationDeclarative) {
-				t.Fatalf("%s must not support explicit html or declarative presentation", kind)
+			if SupportsUISlotPresentation(kind, PresentationHTML) {
+				t.Fatalf("%s must not support explicit html presentation", kind)
 			}
 		} else {
-			if !SupportsUISlotPresentation(kind, PresentationHTML) || !SupportsUISlotPresentation(kind, PresentationDeclarative) {
-				t.Fatalf("mountable slot %s must support html and declarative presentation", kind)
+			if !SupportsUISlotPresentation(kind, PresentationHTML) {
+				t.Fatalf("mountable slot %s must support html presentation", kind)
 			}
 		}
 
@@ -536,21 +505,21 @@ func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 		}
 	}
 
-	// document_viewer 仅支持 html/declarative，不支持 tsx；轻槽位一律不支持三种呈现形态。
+	// document_viewer 仅支持 html，不支持 tsx；轻槽位一律不支持任何呈现形态；废弃 declarative 始终返回 false。
 	if SupportsUISlotPresentation(UISlotDocumentViewer, PresentationTSX) {
 		t.Fatal("document_viewer must not support tsx presentation")
 	}
-	if !SupportsUISlotPresentation(UISlotDocumentViewer, PresentationHTML) || !SupportsUISlotPresentation(UISlotDocumentViewer, PresentationDeclarative) {
-		t.Fatal("document_viewer must continue to support html and declarative presentation")
+	if !SupportsUISlotPresentation(UISlotDocumentViewer, PresentationHTML) {
+		t.Fatal("document_viewer must continue to support html presentation")
 	}
 	for _, light := range []UISlotKind{UISlotStartPaneItem, UISlotSidebarFooter, UISlotComposerItem, UISlotNativeSettings} {
-		for _, pres := range []UISlotPresentation{PresentationHTML, PresentationDeclarative, PresentationTSX} {
+		for _, pres := range []UISlotPresentation{PresentationHTML, PresentationTSX} {
 			if SupportsUISlotPresentation(light, pres) {
 				t.Fatalf("light slot %s must not support %s presentation", light, pres)
 			}
 		}
 	}
-	if SupportsUISlotPresentation(UISlotPanel, UISlotPresentation("")) || SupportsUISlotPresentation(UISlotPanel, UISlotPresentation("unknown")) {
+	if SupportsUISlotPresentation(UISlotPanel, UISlotPresentation("")) || SupportsUISlotPresentation(UISlotPanel, UISlotPresentation("declarative")) || SupportsUISlotPresentation(UISlotPanel, UISlotPresentation("unknown")) {
 		t.Fatal("invalid presentation must return false")
 	}
 }

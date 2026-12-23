@@ -392,7 +392,7 @@
           }
         },
         "entry": { "type": "string", "pattern": "^ui/.+\\.(html|tsx|ts)$" },
-        "presentation": { "enum": ["html", "declarative", "tsx"] },
+        "presentation": { "enum": ["html", "tsx"] },
         "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
         "shortcut": { "type": "string", "minLength": 5, "maxLength": 32 },
         "pageId": { "$ref": "#/$defs/tagName" },

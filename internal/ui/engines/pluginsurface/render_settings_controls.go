@@ -30,8 +30,6 @@ func (st *State) renderSettingsNodeRowReactive(
 		st.renderSettingsSelectRowReactive(key, stableKey, ms, initNode, nodeFn)
 	case uischema.NodeInput:
 		renderSettingsInputRowReactive(key, ms, initNode, nodeFn)
-	case uischema.NodeShortcut:
-		st.renderSettingsShortcutRowReactive(key, stableKey, ms, initNode, nodeFn)
 	case uischema.NodeRow:
 		if initNode.Align == "between" {
 			st.renderSettingsActionRowReactive(key, ms, nodeFn)

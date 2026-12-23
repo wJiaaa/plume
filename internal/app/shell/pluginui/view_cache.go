@@ -489,12 +489,9 @@ type externalSlotMountReq struct {
 	fallback  func()
 }
 
-// mountExternalCardSlot 按统一呈现契约分发卡片/查看器槽位（declarative -> tsx -> html），
+// mountExternalCardSlot 按统一呈现契约分发卡片/查看器槽位（tsx -> html），
 // 对不支持 TSX 的槽位（如 document_viewer）与未注册原生视图的 builtin 槽位直接走安全回退，绝不误落至 WebView HTML。
 func (a *ExternalUIAdapter) mountExternalCardSlot(req externalSlotMountReq) bool {
-	if a.mountDeclarativeLargeSlot(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.initCtx, req.fallback) {
-		return true
-	}
 	if a.mountTSXSlot(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.initCtx, false) {
 		return true
 	}

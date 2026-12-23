@@ -2,22 +2,11 @@ package uischema
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 )
 
-func TestV25SlotSizeBudgets(t *testing.T) {
-	if got := MaxDocumentBytesForSlot(SlotModal); got != MaxModalDocumentBytes {
-		t.Fatalf("expected modal limit %d, got %d", MaxModalDocumentBytes, got)
-	}
-	if got := MaxDocumentBytesForSlot(SlotSidebarFooter); got != MaxDocumentBytes {
-		t.Fatalf("expected sidebar_footer_item limit %d, got %d", MaxDocumentBytes, got)
-	}
-	if got := MaxDocumentBytesForSlot(SlotWelcomeLine); got != MaxDocumentBytes {
-		t.Fatalf("expected welcome_line limit %d, got %d", MaxDocumentBytes, got)
-	}
-
+func TestLightSlotSizeBudgetAndRetiredSlotsRejected(t *testing.T) {
 	buildPaddedDoc := func(slot SlotKind, targetLen int) []byte {
 		base := Document{
 			SchemaVersion: SchemaVersion,
@@ -25,7 +14,6 @@ func TestV25SlotSizeBudgets(t *testing.T) {
 			ID:            "size-test",
 			Title:         "T",
 		}
-		// 用多个 text 节点填充精确字节长度，同时不突破 MaxTextRunes (2048) 与 MaxNodes (128)。
 		for {
 			raw, err := json.Marshal(base)
 			if err != nil {
@@ -35,9 +23,7 @@ func TestV25SlotSizeBudgets(t *testing.T) {
 			if rem <= 0 {
 				return raw
 			}
-			// 每次追加一个 text 节点：最小开销 `{"kind":"text","text":""}` + `,` 约 26 字节。
 			if rem < 40 {
-				// 调整最后一个 text 节点的字符数精确命中 targetLen。
 				last := &base.Nodes[len(base.Nodes)-1]
 				last.Text += strings.Repeat("a", rem)
 				raw2, err := json.Marshal(base)
@@ -54,7 +40,7 @@ func TestV25SlotSizeBudgets(t *testing.T) {
 		}
 	}
 
-	// 1) 64 KiB 精确边界：普通轻槽位（sidebar_footer_item）放行；64 KiB + 1 拒载。
+	// 64 KiB 精确边界放行，64 KiB + 1 拒载。
 	exact64 := buildPaddedDoc(SlotSidebarFooter, MaxDocumentBytes)
 	if len(exact64) != MaxDocumentBytes {
 		t.Fatalf("helper produced len=%d, want %d", len(exact64), MaxDocumentBytes)
@@ -70,47 +56,66 @@ func TestV25SlotSizeBudgets(t *testing.T) {
 		t.Fatal("64 KiB + 1 sidebar_footer_item must be rejected")
 	}
 
-	// 2) 64 KiB + 1 对 SlotModal 放行，128 KiB 精确放行，128 KiB + 1 拒载。
-	modalOver64 := buildPaddedDoc(SlotModal, MaxDocumentBytes+1)
-	if _, err := DecodeDocument(modalOver64); err != nil {
-		t.Fatalf("64 KiB + 1 modal should pass, got %v", err)
+	// 声明式文档禁止投递大表面槽位、modal 与 page_sidebar。
+	for _, disallowed := range []SlotKind{SlotPage, SlotPanel, SlotSettings, SlotToolCard, SlotModal, SlotPageSidebar} {
+		raw, err := json.Marshal(Document{
+			SchemaVersion: SchemaVersion,
+			Slot:          disallowed,
+			ID:            "not-light",
+			Title:         "Disallowed",
+			Nodes:         []Node{{Kind: NodeText, Text: "x"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := DecodeDocument(raw); err == nil {
+			t.Fatalf("DecodeDocument must reject non-light slot %q", disallowed)
+		}
 	}
-	modal128 := buildPaddedDoc(SlotModal, MaxModalDocumentBytes)
-	if len(modal128) != MaxModalDocumentBytes {
-		t.Fatalf("helper produced len=%d, want %d", len(modal128), MaxModalDocumentBytes)
+
+	// 退役节点与退役容器字段一律拒载。
+	retiredPayloads := []string{
+		`{"schemaVersion":2,"slot":"native_settings","id":"r1","title":"T","nodes":[{"kind":"heading","text":"H"}]}`,
+		`{"schemaVersion":2,"slot":"native_settings","id":"r2","title":"T","nodes":[{"kind":"table","table":{"columns":[{"id":"c1","title":"C"}],"rows":[]}}]}`,
+		`{"schemaVersion":2,"slot":"native_settings","id":"r3","title":"T","nodes":[{"kind":"number","id":"n1","label":"N","value":1,"number":{"min":0,"max":10}}]}`,
+		`{"schemaVersion":2,"slot":"native_settings","id":"r4","title":"T","nodes":[{"kind":"shortcut","id":"s1","label":"S","value":"Alt+A"}]}`,
+		`{"schemaVersion":2,"slot":"native_settings","id":"r5","title":"T","nodes":[{"kind":"image","image":{"imageRef":"bg_1"}}]}`,
+		`{"schemaVersion":2,"slot":"native_settings","id":"r6","title":"T","nodes":[{"kind":"file_drop","fileDrop":{"id":"fd","accept":"image","uploadLabel":"Up","actionId":"act"}}]}`,
+		`{"schemaVersion":2,"slot":"sidebar_footer_item","id":"r7","title":"T","focusKey":"k1","nodes":[{"kind":"text","text":"x"}]}`,
+		`{"schemaVersion":2,"slot":"sidebar_footer_item","id":"r8","title":"T","nodes":[{"kind":"card_grid","cardGrid":{"layout":"card","items":[]}}]}`,
 	}
-	if _, err := DecodeDocument(modal128); err != nil {
-		t.Fatalf("exact 128 KiB modal should pass, got %v", err)
-	}
-	modalOver128 := buildPaddedDoc(SlotModal, MaxModalDocumentBytes+1)
-	if _, err := DecodeDocument(modalOver128); err == nil {
-		t.Fatal("128 KiB + 1 modal must be rejected")
+	for i, raw := range retiredPayloads {
+		if _, err := DecodeDocument([]byte(raw)); err == nil {
+			t.Fatalf("retiredPayloads[%d] must be rejected: %s", i, raw)
+		}
 	}
 }
 
-func TestV25AtomicNodesModalSubDialogAndActions(t *testing.T) {
+func TestFooterCompactCardGridAndHostActions(t *testing.T) {
 	doc := Document{
 		SchemaVersion: SchemaVersion,
-		Slot:          SlotModal,
-		ID:            "skin-modal",
+		Slot:          SlotSidebarFooter,
+		ID:            "skin-footer",
 		Title:         "Skin Studio",
-		Modal: &ModalSpec{
-			MaxWidth:        820,
-			MaxHeight:       680,
-			BackdropStyle:   "translucent",
-			DismissActionID: "close-modal",
-			HeaderActions: []Node{
-				{Kind: NodeButton, ID: "btn-import", Label: "Import", Style: StyleGhost},
-			},
+		Icon:          "palette",
+		Footer: &FooterSpec{
+			Icon:                        "palette",
+			Label:                       "Skin Studio",
+			PopoverTitle:                "Appearance",
+			PopoverWidth:                300,
+			PopoverMaxHeight:            420,
+			HeaderActionLabel:           "More",
+			HeaderActionID:              "open-studio",
+			HeaderActionRequiresGesture: true,
 		},
 		Nodes: []Node{
 			{
-				Kind:           NodeSelect,
-				ID:             "theme-source",
-				Label:          "Appearance",
-				Value:          "system",
-				Presentation:   "segmented",
-				SubmitOnChange: true,
+				Kind:            NodeSelect,
+				ID:              "theme-source",
+				Value:           "system",
+				Presentation:    "segmented",
+				SubmitOnChange:  true,
+				RequiresGesture: true,
 				Options: []Option{
 					{ID: "system", Label: "System"},
 					{ID: "light", Label: "Light"},
@@ -118,61 +123,28 @@ func TestV25AtomicNodesModalSubDialogAndActions(t *testing.T) {
 				},
 			},
 			{
-				Kind: NodeFileDrop,
-				FileDrop: &FileDropSpec{
-					ID:          "bg-upload",
-					Accept:      "image",
-					DropHint:    "Drop wallpaper image",
-					UploadLabel: "Choose Image",
-					ActionID:    "bg-upload-done",
-				},
-			},
-			{
-				Kind: NodeImage,
-				Image: &ImageSpec{
-					ImageRef:     "bg:sha256-abc123",
-					Width:        160,
-					Height:       90,
-					Fit:          "cover",
-					FallbackIcon: "image",
-				},
-			},
-			{
 				Kind: NodeCardGrid,
 				CardGrid: &CardGridSpec{
-					Layout:       "card",
-					MinCardWidth: 168,
-					Gap:          10,
-					ThumbHeight:  84,
+					Layout:  "compact",
+					Columns: 2,
+					Gap:     6,
 					Items: []CardGridItem{
 						{
-							ID:       "skin-clawd-dark",
-							Title:    "Clawd Dark",
-							Selected: true,
-							ActionID: "apply-clawd-dark",
+							ID:              "skin-clawd-dark",
+							Title:           "Clawd Dark",
+							Selected:        true,
+							BadgeIcon:       "layers",
+							BadgeTooltip:    "External",
+							ActionID:        "apply-clawd-dark",
+							RequiresGesture: true,
 							Preview: &SwatchPreview{
 								Bg:      "#1C1917",
 								Sidebar: "#171412",
 								Accent:  "#D97757",
 							},
-							CornerActions: []CardCornerAction{
-								{ID: "del-clawd-dark", Icon: "trash", Tooltip: "Delete", Danger: true, RequiresGesture: true},
-							},
 						},
 					},
-					AddCard: &CardAddSpec{ID: "add-skin", Label: "Create Skin", Icon: "plus"},
 				},
-			},
-		},
-		SubDialog: &SubDialogSpec{
-			ID:              "save-skin",
-			Title:           "Save Skin",
-			ConfirmLabel:    "Save",
-			CancelLabel:     "Cancel",
-			SubmitActionID:  "confirm-save-skin",
-			DismissActionID: "cancel-save-skin",
-			Nodes: []Node{
-				{Kind: NodeInput, ID: "skin-name", Label: "Name", Required: true, Value: ""},
 			},
 		},
 	}
@@ -183,103 +155,50 @@ func TestV25AtomicNodesModalSubDialogAndActions(t *testing.T) {
 	}
 	decoded, err := DecodeDocument(raw)
 	if err != nil {
-		t.Fatalf("DecodeDocument valid modal failed: %v", err)
+		t.Fatalf("DecodeDocument valid footer compact card_grid failed: %v", err)
 	}
 	cloned := decoded.Clone()
-	if cloned.Modal == nil || cloned.SubDialog == nil || len(cloned.Nodes) != 4 {
-		t.Fatalf("unexpected cloned modal doc: %+v", cloned)
+	if cloned.Footer == nil || len(cloned.Nodes) != 2 || cloned.Nodes[1].CardGrid == nil {
+		t.Fatalf("unexpected cloned footer doc: %+v", cloned)
+	}
+	if cloned.Nodes[1].CardGrid.EffectiveLayout() != "compact" {
+		t.Fatalf("expected compact layout, got %q", cloned.Nodes[1].CardGrid.EffectiveLayout())
 	}
 
-	// 1) 子表单有必填空字段时，取消动作绕过必填校验立即通过。
+	// 1) 卡片点击动作受手势门控，且携带主文档表单控件当前值。
 	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID: "skin-modal",
-		Slot:       SlotModal,
+		DocumentID: "skin-footer",
+		Slot:       SlotSidebarFooter,
 		Revision:   1,
-		ActionID:   "cancel-save-skin",
-		Values:     map[string]json.RawMessage{},
-	}); err != nil {
-		t.Fatalf("subDialog dismiss should bypass required validation, got %v", err)
-	}
-
-	// 2) 子表单提交时校验子表单内必填字段（空串应拒载，填值应放行）。
-	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID: "skin-modal",
-		Slot:       SlotModal,
-		Revision:   1,
-		ActionID:   "confirm-save-skin",
-		Values:     map[string]json.RawMessage{"skin-name": json.RawMessage(`""`)},
-	}); err == nil {
-		t.Fatal("blank required subDialog input must fail")
-	}
-	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID: "skin-modal",
-		Slot:       SlotModal,
-		Revision:   1,
-		ActionID:   "confirm-save-skin",
-		Values:     map[string]json.RawMessage{"skin-name": json.RawMessage(`"My Skin"`)},
-	}); err != nil {
-		t.Fatalf("valid subDialog submit failed: %v", err)
-	}
-
-	// 3) 角标删除动作要求 gestureToken；主文档点击校验主文档表单控件。
-	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID: "skin-modal",
-		Slot:       SlotModal,
-		Revision:   1,
-		ActionID:   "del-clawd-dark",
+		ActionID:   "apply-clawd-dark",
 		Values:     map[string]json.RawMessage{"theme-source": json.RawMessage(`"system"`)},
 	}); err == nil {
-		t.Fatal("corner action with requiresGesture=true must require gestureToken")
+		t.Fatal("card action with requiresGesture=true must require gestureToken")
 	}
 	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID:   "skin-modal",
-		Slot:         SlotModal,
+		DocumentID:   "skin-footer",
+		Slot:         SlotSidebarFooter,
 		Revision:     1,
-		ActionID:     "del-clawd-dark",
+		ActionID:     "apply-clawd-dark",
 		GestureToken: "gt:valid-1",
 		Values:       map[string]json.RawMessage{"theme-source": json.RawMessage(`"system"`)},
 	}); err != nil {
-		t.Fatalf("valid corner action failed: %v", err)
+		t.Fatalf("valid card action failed: %v", err)
 	}
 
-	// 4) NodeFileDrop 异步回调动作载荷校验（ok / canceled / error）。
+	// 2) Footer 标题栏动作同样受手势门控。
 	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID: "skin-modal",
-		Slot:       SlotModal,
-		Revision:   1,
-		ActionID:   "bg-upload-done",
-		Values: map[string]json.RawMessage{
-			FileDropFieldStatus:   json.RawMessage(`"ok"`),
-			FileDropFieldImageRef: json.RawMessage(`"bg-deadbeef"`),
-			FileDropFieldFileName: json.RawMessage(`"wall.png"`),
-		},
+		DocumentID:   "skin-footer",
+		Slot:         SlotSidebarFooter,
+		Revision:     1,
+		ActionID:     "open-studio",
+		GestureToken: "gt:valid-2",
+		Values:       map[string]json.RawMessage{"theme-source": json.RawMessage(`"system"`)},
 	}); err != nil {
-		t.Fatalf("valid file drop ok result failed: %v", err)
-	}
-	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID: "skin-modal",
-		Slot:       SlotModal,
-		Revision:   1,
-		ActionID:   "bg-upload-done",
-		Values: map[string]json.RawMessage{
-			FileDropFieldStatus: json.RawMessage(`"canceled"`),
-		},
-	}); err != nil {
-		t.Fatalf("valid file drop canceled result failed: %v", err)
-	}
-	if err := ValidateAction(decoded, ActionEvent{
-		DocumentID: "skin-modal",
-		Slot:       SlotModal,
-		Revision:   1,
-		ActionID:   "bg-upload-done",
-		Values: map[string]json.RawMessage{
-			FileDropFieldStatus: json.RawMessage(`"ok"`),
-		},
-	}); err == nil {
-		t.Fatal("file drop ok without image_ref must fail")
+		t.Fatalf("valid footer header action failed: %v", err)
 	}
 
-	// 5) HostAction openModal (requires gesture) & closeModal (no gesture required).
+	// 3) HostAction openModal (requires gesture) & closeModal (no gesture required) 仍服务 TSX 弹窗。
 	if err := (HostAction{Kind: HostActionOpenModal, Target: "skin-modal"}).Validate(); err == nil {
 		t.Fatal("openModal without gestureToken must fail")
 	}
@@ -295,7 +214,7 @@ func TestCardGridGlobalUniqueIDsAndSelectPresentation(t *testing.T) {
 	// 重复 ID（卡片动作与普通按钮撞车）必须被全局去重拦下。
 	dupDoc := Document{
 		SchemaVersion: SchemaVersion,
-		Slot:          SlotModal,
+		Slot:          SlotSidebarFooter,
 		ID:            "dup-test",
 		Title:         "Dup",
 		Nodes: []Node{
@@ -333,71 +252,5 @@ func TestCardGridGlobalUniqueIDsAndSelectPresentation(t *testing.T) {
 	}
 	if err := badSeg.Validate(); err == nil {
 		t.Fatal("segmented select with 1 option must fail")
-	}
-}
-
-func buildModal212WorstCaseDoc() Document {
-	items := make([]CardGridItem, 212)
-	longTitle := strings.Repeat("Skin", 20) // 80 chars
-	for i := range items {
-		items[i] = CardGridItem{
-			ID:       fmt.Sprintf("skin-%03d", i),
-			Title:    longTitle,
-			Selected: i == 0,
-			ActionID: fmt.Sprintf("act-%03d", i),
-			Preview: &SwatchPreview{
-				Bg:           "#181B22",
-				Sidebar:      "#12151B",
-				Accent:       "#4C8DFF",
-				InkMuted:     "#9AA4B8",
-				InkFaint:     "#717C90",
-				BackdropFrom: "#12151B",
-				BackdropTo:   "#181B22",
-			},
-			CornerActions: []CardCornerAction{
-				{ID: fmt.Sprintf("cp-%03d", i), Icon: "copy", Tooltip: "Copy"},
-				{ID: fmt.Sprintf("rm-%03d", i), Icon: "trash", Tooltip: "Remove", Danger: true, RequiresGesture: true},
-			},
-		}
-	}
-	return Document{
-		SchemaVersion: SchemaVersion,
-		Slot:          SlotModal,
-		ID:            "skin-modal",
-		Title:         "Skin Studio",
-		Modal:         &ModalSpec{MaxWidth: 820, MaxHeight: 680, BackdropStyle: "translucent", DismissActionID: "dismiss"},
-		Nodes: []Node{
-			{Kind: NodeCardGrid, CardGrid: &CardGridSpec{Layout: "card", MinCardWidth: 168, Gap: 10, ThumbHeight: 84, Items: items}},
-		},
-	}
-}
-
-func TestModal212WorstCaseFitsWithin128KiB(t *testing.T) {
-	doc := buildModal212WorstCaseDoc()
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("212 worst-case cards serialized size = %d bytes (limit = %d bytes)", len(raw), MaxModalDocumentBytes)
-	if len(raw) > MaxModalDocumentBytes {
-		t.Fatalf("212 worst-case modal size %d exceeds 128 KiB limit %d", len(raw), MaxModalDocumentBytes)
-	}
-	if _, err := DecodeDocument(raw); err != nil {
-		t.Fatalf("DecodeDocument 212 worst-case failed: %v", err)
-	}
-}
-
-func BenchmarkDecodeModal212WorstCase(b *testing.B) {
-	raw, err := json.Marshal(buildModal212WorstCaseDoc())
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.ReportAllocs()
-	b.SetBytes(int64(len(raw)))
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, err := DecodeDocument(raw); err != nil {
-			b.Fatal(err)
-		}
 	}
 }

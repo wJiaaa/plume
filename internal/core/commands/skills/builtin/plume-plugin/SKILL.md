@@ -142,16 +142,15 @@ Go 原生插件同样支持通过隔离 WebView（`plume-plugin-ui://`）渲染�
 
 ## 4. 双层 UI 选型原则
 
-1. **第一层：隔离 HTML / 受控 TSX / 声明式视图槽位**
+1. **第一层：受控 TSX / 隔离 HTML 视图槽位**
    - 适用槽位与 `presentation` 矩阵（以 `pkg/pluginapi.SupportsUISlotPresentation` 为唯一事实源）：
-     - `presentation: "html"`（可挂载视图槽位默认）：覆盖全部 **9** 个 `IsMountableViewSlot`（`page`、`panel`、`settings`、`tool_card`、`request_card`、`code_block`、`document_viewer`、`agent_delivery`、`conversation_card`，**不含 `modal`**），经隔离 WebView（`plume-plugin-ui://`）渲染；
-     - `presentation: "declarative"`：显式声明同样覆盖上述 **9** 个槽位（含 `document_viewer`，不含 `modal`），通过 `pkg/uischema` 原生声明式文档渲染，零 WebView 开销；
-     - `presentation: "tsx"`：覆盖 **9** 个槽位（`page`、`panel`、`settings`、`modal`、`tool_card`、`request_card`、`code_block`、`agent_delivery`、`conversation_card`，**含 `modal`，显式排除 `document_viewer`**，`document_viewer` 支持 `"html"` 与 `"declarative"`），需提供非空 `entry` 与受验 `uiAssets`；
-     - `modal` 仅支持省略 `presentation` 的默认声明式或显式 `"tsx"`。
+     - `presentation: "tsx"`（**推荐用于原生体验**）：覆盖 **10** 个槽位（`page`、`page_sidebar`、`panel`、`settings`、`modal`、`tool_card`、`request_card`、`code_block`、`agent_delivery`、`conversation_card`，**含 `modal` 与 `page_sidebar`，显式排除 `document_viewer`**），需提供非空 `entry` 与受验 `uiAssets`，经宿主 `tsxhost` 零 WebView 原生渲染；
+     - `presentation: "html"`（可挂载视图槽位默认）：覆盖全部 **9** 个 `IsMountableViewSlot`（`page`、`panel`、`settings`、`tool_card`、`request_card`、`code_block`、`document_viewer`、`agent_delivery`、`conversation_card`，**不含 `modal` 与 `page_sidebar`**），需提供非空 `entry` 与受验 `uiAssets`，经隔离 WebView（`plume-plugin-ui://`）渲染；
+     - 外置 `modal` 与 `page_sidebar` 仅支持显式 `"tsx"`（已退役大页/弹窗/侧栏的 `presentation: "declarative"`）。
    - HTML 视图必须使用 `:root` 实时主题 CSS 变量（`--plume-bg`、`--plume-card`、`--plume-ink`、`--plume-ink-muted`、`--plume-accent`、`--plume-line`、`--plume-dark`），禁止硬编码浅/暗固定背景色。
    - 所有跨边界交互通过 `window.plume` Bridge（`remote.call`、`settings`、`store`、`sessionStore`、`session`、`notify`、`openPanel`/`closePanel`、`openSession`、`openExternal`、`draftInSession`、`send`、`mediaUrl`、`resize`、`request.*`）；严禁引入外域 CDN 脚本（CSP 仅放行 `'self'`）。
 2. **第二层：原生轻槽位（零 WebView 开销）**
-   - 高频微控件一律使用零 WebView 原生轻槽位：`tool_line`（零 IPC 工具行摘要）、`skin`、`reply_transform`、`composer_item`、`composer_chip`、`composer_above`、`session_toolbar`、`turn_footer`、`reply_action`、`environment_section`、`session_mark`、`welcome_line`、`composer_hint`、`delete_note`、`session_menu_item`、`queue_action`、`quote_action`、`mentions`，以及可选的 `pkg/uischema` 声明式原生表单。
+   - 高频微控件一律使用零 WebView 原生轻槽位：零 IPC 声明（`tool_line`、`skin`、`reply_transform`）、菜单与接管者（`session_menu_item`、`queue_action`、`quote_action`、`mentions`、`link_opener`、`terminal_opener`、`terminal_runner`），以及 16 个声明式轻槽位（`composer_item`、`composer_chip`、`composer_above`、`session_toolbar`、`turn_footer`、`reply_action`、`environment_section`、`session_mark`、`welcome_line`、`composer_hint`、`delete_note`、`native_settings`、`rail_meter`、`sidebar_footer_item`、`sidebar_shortcut`、`start_pane_card`），统一走精简版 `pkg/uischema`（13 种轻量节点、64 KiB 预算）。
 
 ---
 

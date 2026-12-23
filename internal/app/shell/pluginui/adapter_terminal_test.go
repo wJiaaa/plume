@@ -14,7 +14,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -323,124 +322,26 @@ func TestExternalUIAdapterRailMetersMappingHiddenAndCap(t *testing.T) {
 	}
 }
 
-func TestExternalUIAdapterPageSidebarContributor(t *testing.T) {
-	var gotOwner, gotGen, gotDocID, gotAction string
-	var gotRev uint64
-	surfaces := pluginsurface.NewState(func(owner, gen, _, _ string, ev uischema.ActionEvent) error {
-		gotOwner, gotGen, gotDocID, gotRev, gotAction = owner, gen, ev.DocumentID, ev.Revision, ev.ActionID
-		return nil
-	})
+func TestExternalUIAdapterHasRailPageSidebarMatchesTSXSlot(t *testing.T) {
 	catalog := []ExternalSlotEntry{
 		{
 			PluginID: "com.acme.ops", DisplayName: "Ops Console", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "console", Title: "Ops", Entry: "ui/index.html"},
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "console", Title: "Ops", Presentation: pluginapi.PresentationHTML, Entry: "ui/index.html"},
 		},
 		{
 			PluginID: "com.acme.ops", DisplayName: "Ops Console", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "ops-sidebar", Title: "集群列表", Icon: "server", PageID: "console"},
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "ops-sidebar", Title: "集群列表", Icon: "server", PageID: "console", Presentation: pluginapi.PresentationTSX, Entry: "ui/sidebar.tsx"},
 		},
 	}
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
-		Surfaces:  surfaces,
 		CatalogFn: func() []ExternalSlotEntry { return catalog },
 	})
 
-	pageID := "ext:com.acme.ops:console"
-	if !adapter.HasRailPageSidebar(pageID) {
-		t.Fatalf("expected HasRailPageSidebar(%q) to be true", pageID)
+	if !adapter.HasRailPageSidebar("ext:com.acme.ops:console") {
+		t.Fatal("expected HasRailPageSidebar to return true for matching TSX page_sidebar slot")
 	}
 	if adapter.HasRailPageSidebar("ext:com.acme.ops:other") {
 		t.Fatal("expected unrelated pageID to return false")
-	}
-
-	pal := theme.Compute(false, theme.AccentBlue, 0.5)
-	pal.Reduced = true
-	testerEmpty := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildRailPageSidebar(locales.In("zh-Hans"), stateplugins.PageSidebarReq{
-				PageID: pageID, Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
-			})
-		})
-	}, 248, 520)
-	testerEmpty.SetLocale("zh-Hans")
-	testerEmpty.Frame()
-	if !testerEmpty.HasText("集群列表") || !testerEmpty.HasText("等待插件推送侧栏内容…") {
-		t.Fatalf("未发布快照时应展示占位标题与提示，got=%v", testerEmpty.Texts())
-	}
-
-	// 发布 page_sidebar 后，已挂载的 Retained 视图无需重建即可响应式原地切换至自定义节点。
-	surfaces.SetSurfaces([]pluginsurface.Surface{{
-		Owner: "com.acme.ops", OwnerName: "Ops Console", Generation: "g1", Revision: 4,
-		Document: uischema.Document{
-			SchemaVersion: uischema.SchemaVersion,
-			Slot:          uischema.SlotPageSidebar,
-			ID:            "ops-sidebar",
-			Title:         "生产节点",
-			Subtitle:      "2 台在线",
-			Nodes: []uischema.Node{
-				{Kind: uischema.NodeButton, ID: "connect-prod", Label: "连接 prod-01", Style: uischema.StylePrimary},
-				{Kind: uischema.NodeKV, Key: "region", Value: "ap-east-1"},
-			},
-		},
-	}})
-	testerEmpty.Frame()
-	if !testerEmpty.HasText("生产节点") || !testerEmpty.HasText("连接 prod-01") || !testerEmpty.HasText("ap-east-1") {
-		t.Fatalf("发布 page_sidebar 后已挂载视图应响应式渲染自定义节点，got=%v", testerEmpty.Texts())
-	}
-	if err := testerEmpty.Click("连接 prod-01"); err != nil {
-		t.Fatalf("点击 page_sidebar 按钮失败: %v", err)
-	}
-	testerEmpty.Frame()
-	if gotOwner != "com.acme.ops" || gotGen != "g1" || gotDocID != "ops-sidebar" || gotRev != 4 || gotAction != "connect-prod" {
-		t.Fatalf("unexpected page_sidebar action dispatch: owner=%q gen=%q doc=%q rev=%d act=%q",
-			gotOwner, gotGen, gotDocID, gotRev, gotAction)
-	}
-	assertNoReactiveIssues(t, testerEmpty)
-}
-
-func TestRailPageSidebarDeclarativeAutoMount(t *testing.T) {
-	mgr, rt, _ := newTestHarness(t)
-	surfaces := pluginsurface.NewState(nil)
-	catalog := []ExternalSlotEntry{
-		{
-			PluginID: "dev.example.bots", Origin: "local", DisplayName: "Bots", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots-main", Title: "Bots", Entry: "ui/index.html"},
-		},
-		{
-			PluginID: "dev.example.bots", Origin: "local", DisplayName: "Bots", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "bots-sidebar", Title: "Bots", PageID: "bots-main"},
-		},
-	}
-	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
-		Manager:   mgr,
-		Surfaces:  surfaces,
-		CatalogFn: func() []ExternalSlotEntry { return catalog },
-	})
-	pal := theme.Compute(false, theme.AccentBlue, 0.5)
-	pal.Reduced = true
-	tt := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildRailPageSidebar(locales.In("zh-Hans"), stateplugins.PageSidebarReq{
-				PageID: "ext:dev.example.bots:bots-main", Width: 248, StickyBg: pal.WindowBg, ReducedMotion: true,
-			})
-		})
-	}, 248, 400)
-	defer tt.Close()
-	tt.Frame()
-	tt.Frame()
-
-	select {
-	case req := <-rt.mountCh:
-		if req.Kind != pluginapi.UISlotPageSidebar || req.SlotID != "bots-sidebar" || req.SurfaceID != "ext:dev.example.bots:bots-sidebar" {
-			t.Fatalf("unexpected page_sidebar MountUI: %+v", req)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for declarative page_sidebar MountUI")
-	}
-	select {
-	case extra := <-rt.mountCh:
-		t.Fatalf("expected deduplicated page_sidebar MountUI, got extra %+v", extra)
-	case <-time.After(60 * time.Millisecond):
 	}
 }
 

@@ -309,7 +309,7 @@ func assertExternalEmptyEntryMountableSlotRejected(
 
 	rawBytes, err := os.ReadFile(filepath.Join(pluginDir, "manifest.json"))
 	e2eMust(t, err, "read rejected manifest.json "+rawManifest.ID)
-	if _, parseErr := pluginapi.ParseManifest(rawBytes); parseErr == nil || !strings.Contains(parseErr.Error(), "requires html entry") {
+	if _, parseErr := pluginapi.ParseManifest(rawBytes); parseErr == nil || !strings.Contains(parseErr.Error(), "requires html or tsx entry") {
 		t.Fatalf("ParseManifest must reject external empty-entry mountable slot for %s, got err=%v", rawManifest.ID, parseErr)
 	}
 

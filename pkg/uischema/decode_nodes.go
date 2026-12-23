@@ -1,4 +1,4 @@
-// decode_nodes.go 实现 12 类原生轻槽位声明式节点的严格递归 JSON 解码器与深度/数量上限保护。
+// decode_nodes.go 实现 13 类原生轻槽位声明式节点的严格递归 JSON 解码器与深度/数量上限保护。
 package uischema
 
 import (
@@ -8,23 +8,7 @@ import (
 )
 
 type nodeDecodeState struct {
-	count    int
-	maxNodes int
-	maxDepth int
-}
-
-func (st *nodeDecodeState) nodeLimit() int {
-	if st.maxNodes > 0 {
-		return st.maxNodes
-	}
-	return MaxNodes
-}
-
-func (st *nodeDecodeState) depthLimit() int {
-	if st.maxDepth > 0 {
-		return st.maxDepth
-	}
-	return MaxNodeDepth
+	count int
 }
 
 var nodeAllowedFields = map[NodeKind]map[string]bool{
@@ -43,42 +27,28 @@ var nodeAllowedFields = map[NodeKind]map[string]bool{
 		"placeholder": true, "required": true, "disabled": true,
 		"multiline": true, "secret": true, "tooltip": true, "bindState": true, "submitOnChange": true, "requiresGesture": true,
 	},
-	NodeNumber: {
-		"kind": true, "id": true, "label": true, "value": true, "number": true,
-		"required": true, "disabled": true, "tooltip": true, "submitOnChange": true, "requiresGesture": true,
-	},
 	NodeSelect: {
 		"kind": true, "id": true, "label": true, "value": true, "options": true, "mono": true,
 		"presentation": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true, "requiresGesture": true,
 	},
-	NodeShortcut:  {"kind": true, "id": true, "label": true, "value": true, "placeholder": true, "tone": true, "disabled": true, "tooltip": true, "submitOnChange": true},
-	NodeRow:       {"kind": true, "key": true, "gap": true, "align": true, "wrap": true, "children": true},
-	NodeStack:     {"kind": true, "key": true, "gap": true, "align": true, "children": true},
-	NodeProgress:  {"kind": true, "label": true, "value": true, "max": true, "tone": true, "indeterminate": true, "tooltip": true},
-	NodeCallout:   {"kind": true, "key": true, "title": true, "text": true, "tone": true, "icon": true, "children": true},
-	NodeDivider:   {"kind": true, "label": true},
-	NodeKV:        {"kind": true, "key": true, "value": true, "tone": true, "mono": true, "icon": true, "href": true, "tooltip": true},
-	NodeCardGrid:  {"kind": true, "cardGrid": true},
-	NodeImage:     {"kind": true, "image": true, "tooltip": true},
-	NodeFileDrop:  {"kind": true, "fileDrop": true, "disabled": true, "tooltip": true},
-	NodeHeading:   {"kind": true, "text": true, "level": true, "tone": true, "icon": true, "tooltip": true},
-	NodeStat:      {"kind": true, "stat": true, "tooltip": true},
-	NodeTabs:      {"kind": true, "tabs": true},
-	NodeTable:     {"kind": true, "table": true},
-	NodeCodeView:  {"kind": true, "codeView": true, "tooltip": true},
-	NodeDiffView:  {"kind": true, "diffView": true},
-	NodeRichInput: {"kind": true, "richInput": true},
+	NodeRow:      {"kind": true, "key": true, "gap": true, "align": true, "wrap": true, "children": true},
+	NodeStack:    {"kind": true, "key": true, "gap": true, "align": true, "children": true},
+	NodeProgress: {"kind": true, "label": true, "value": true, "max": true, "tone": true, "indeterminate": true, "tooltip": true},
+	NodeCallout:  {"kind": true, "key": true, "title": true, "text": true, "tone": true, "icon": true, "children": true},
+	NodeDivider:  {"kind": true, "label": true},
+	NodeKV:       {"kind": true, "key": true, "value": true, "tone": true, "mono": true, "icon": true, "href": true, "tooltip": true},
+	NodeCardGrid: {"kind": true, "cardGrid": true},
 }
 
 func decodeNodeList(arr *strictjson.Node, depth int, st *nodeDecodeState) ([]Node, error) {
 	if arr.Kind != strictjson.KindArray {
 		return nil, fmt.Errorf("nodes must be an array")
 	}
-	if depth > st.depthLimit() {
-		return nil, fmt.Errorf("node nesting depth exceeds %d", st.depthLimit())
+	if depth > MaxNodeDepth {
+		return nil, fmt.Errorf("node nesting depth exceeds %d", MaxNodeDepth)
 	}
-	if st.count+len(arr.Elems) > st.nodeLimit() {
-		return nil, fmt.Errorf("total node count exceeds %d", st.nodeLimit())
+	if st.count+len(arr.Elems) > MaxNodes {
+		return nil, fmt.Errorf("total node count exceeds %d", MaxNodes)
 	}
 	out := make([]Node, len(arr.Elems))
 	for i, elem := range arr.Elems {
@@ -92,11 +62,11 @@ func decodeNodeList(arr *strictjson.Node, depth int, st *nodeDecodeState) ([]Nod
 }
 
 func decodeNode(n *strictjson.Node, depth int, st *nodeDecodeState) (Node, error) {
-	if depth > st.depthLimit() {
-		return Node{}, fmt.Errorf("node nesting depth exceeds %d", st.depthLimit())
+	if depth > MaxNodeDepth {
+		return Node{}, fmt.Errorf("node nesting depth exceeds %d", MaxNodeDepth)
 	}
-	if st.count >= st.nodeLimit() {
-		return Node{}, fmt.Errorf("total node count exceeds %d", st.nodeLimit())
+	if st.count >= MaxNodes {
+		return Node{}, fmt.Errorf("total node count exceeds %d", MaxNodes)
 	}
 	st.count++
 
@@ -129,58 +99,27 @@ func decodeNode(n *strictjson.Node, depth int, st *nodeDecodeState) (Node, error
 	switch kind {
 	case NodeText, NodeBadge, NodeDivider, NodeKV, NodeProgress:
 		return decodeDisplayNode(n, nd)
-	case NodeButton, NodeToggle, NodeInput, NodeNumber, NodeSelect, NodeShortcut:
+	case NodeButton, NodeToggle, NodeInput, NodeSelect:
 		return decodeControlNode(n, nd)
 	case NodeRow, NodeStack, NodeCallout:
 		return decodeContainerNode(n, nd, depth, st)
-	case NodeCardGrid, NodeImage, NodeFileDrop:
-		return decodeAtomicNode(n, nd)
-	case NodeHeading, NodeStat, NodeTabs, NodeTable, NodeCodeView, NodeDiffView, NodeRichInput:
-		return decodeRichNode(n, nd, depth, st)
+	case NodeCardGrid:
+		return decodeCardGridNode(n, nd)
 	default:
 		return Node{}, fmt.Errorf("unsupported node kind %q", kind)
 	}
 }
 
-func decodeAtomicNode(n *strictjson.Node, nd Node) (Node, error) {
-	if err := decodeCommonStringProps(n, &nd); err != nil {
-		return Node{}, err
+func decodeCardGridNode(n *strictjson.Node, nd Node) (Node, error) {
+	cgNode := n.Get("cardGrid")
+	if cgNode == nil {
+		return Node{}, fmt.Errorf("card_grid node requires \"cardGrid\"")
 	}
-	if err := decodeCommonBoolProps(n, &nd); err != nil {
-		return Node{}, err
+	spec, err := decodeCardGridSpec(cgNode)
+	if err != nil {
+		return Node{}, fmt.Errorf("cardGrid: %w", err)
 	}
-	switch nd.Kind {
-	case NodeCardGrid:
-		cgNode := n.Get("cardGrid")
-		if cgNode == nil {
-			return Node{}, fmt.Errorf("card_grid node requires \"cardGrid\"")
-		}
-		spec, err := decodeCardGridSpec(cgNode)
-		if err != nil {
-			return Node{}, fmt.Errorf("cardGrid: %w", err)
-		}
-		nd.CardGrid = spec
-	case NodeImage:
-		imNode := n.Get("image")
-		if imNode == nil {
-			return Node{}, fmt.Errorf("image node requires \"image\"")
-		}
-		spec, err := decodeImageSpec(imNode)
-		if err != nil {
-			return Node{}, fmt.Errorf("image: %w", err)
-		}
-		nd.Image = spec
-	case NodeFileDrop:
-		fdNode := n.Get("fileDrop")
-		if fdNode == nil {
-			return Node{}, fmt.Errorf("file_drop node requires \"fileDrop\"")
-		}
-		spec, err := decodeFileDropSpec(fdNode)
-		if err != nil {
-			return Node{}, fmt.Errorf("fileDrop: %w", err)
-		}
-		nd.FileDrop = spec
-	}
+	nd.CardGrid = spec
 	return nd, nil
 }
 
@@ -248,7 +187,7 @@ func decodeControlNode(n *strictjson.Node, nd Node) (Node, error) {
 			return Node{}, fmt.Errorf("toggle value must be boolean")
 		}
 		nd.Value = bv
-	case NodeInput, NodeShortcut:
+	case NodeInput:
 		if vn := n.Get("value"); vn != nil {
 			sv, err := vn.AsString()
 			if err != nil {
@@ -258,25 +197,6 @@ func decodeControlNode(n *strictjson.Node, nd Node) (Node, error) {
 		} else {
 			nd.Value = ""
 		}
-	case NodeNumber:
-		vn := n.Get("value")
-		if vn == nil {
-			return Node{}, fmt.Errorf("number node requires numeric \"value\"")
-		}
-		fv, err := vn.AsFloat64()
-		if err != nil {
-			return Node{}, fmt.Errorf("number value must be number")
-		}
-		nd.Value = fv
-		nn := n.Get("number")
-		if nn == nil {
-			return Node{}, fmt.Errorf("number node requires \"number\" spec")
-		}
-		spec, err := decodeNumberSpec(nn)
-		if err != nil {
-			return Node{}, fmt.Errorf("number: %w", err)
-		}
-		nd.Number = spec
 	case NodeSelect:
 		vn := n.Get("value")
 		if vn == nil {
@@ -375,70 +295,6 @@ func decodeOptionNode(n *strictjson.Node) (Option, error) {
 		return Option{}, fmt.Errorf("option label must be string")
 	}
 	return Option{ID: idStr, Label: labelStr}, nil
-}
-
-func decodeNumberSpec(n *strictjson.Node) (*NumberSpec, error) {
-	if n.Kind != strictjson.KindObject {
-		return nil, fmt.Errorf("must be an object")
-	}
-	allowed := map[string]bool{
-		"min":          false,
-		"max":          false,
-		"step":         false,
-		"unit":         false,
-		"width":        false,
-		"hideSteppers": false,
-	}
-	for _, f := range n.Fields {
-		if _, ok := allowed[f.Key]; !ok {
-			return nil, fmt.Errorf("unknown field %q", f.Key)
-		}
-		if f.Value.Kind == strictjson.KindNull {
-			return nil, fmt.Errorf("field %q must not be null", f.Key)
-		}
-		allowed[f.Key] = true
-	}
-	if !allowed["min"] || !allowed["max"] {
-		return nil, fmt.Errorf("requires \"min\" and \"max\"")
-	}
-	minV, err := n.Get("min").AsFloat64()
-	if err != nil {
-		return nil, fmt.Errorf("min must be number")
-	}
-	maxV, err := n.Get("max").AsFloat64()
-	if err != nil {
-		return nil, fmt.Errorf("max must be number")
-	}
-	spec := &NumberSpec{Min: minV, Max: maxV}
-	if sn := n.Get("step"); sn != nil {
-		sv, err := sn.AsFloat64()
-		if err != nil {
-			return nil, fmt.Errorf("step must be number")
-		}
-		spec.Step = sv
-	}
-	if un := n.Get("unit"); un != nil {
-		uv, err := un.AsString()
-		if err != nil {
-			return nil, fmt.Errorf("unit must be string")
-		}
-		spec.Unit = uv
-	}
-	if wn := n.Get("width"); wn != nil {
-		wv, err := wn.AsInt64()
-		if err != nil {
-			return nil, fmt.Errorf("width must be integer")
-		}
-		spec.Width = int(wv)
-	}
-	if hn := n.Get("hideSteppers"); hn != nil {
-		hv, err := hn.AsBool()
-		if err != nil {
-			return nil, fmt.Errorf("hideSteppers must be boolean")
-		}
-		spec.HideSteppers = hv
-	}
-	return spec, nil
 }
 
 func decodeCommonStringProps(n *strictjson.Node, nd *Node) error {

@@ -13,7 +13,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/engines/pluginsurface/widgets"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -85,31 +84,8 @@ func nodeStructuralKey(n uischema.Node, pos int) string {
 		return "button:" + n.Presentation + ":" + n.ID
 	case uischema.NodeToggle:
 		return "toggle:" + n.Presentation + ":" + n.ID
-	case uischema.NodeNumber, uischema.NodeShortcut:
-		return string(n.Kind) + ":" + n.ID
 	case uischema.NodeCardGrid:
-		layout := "card"
-		if n.CardGrid != nil {
-			layout = n.CardGrid.EffectiveLayout()
-		}
-		return fmt.Sprintf("card_grid:%s:p%d", layout, pos)
-	case uischema.NodeFileDrop:
-		if n.FileDrop != nil {
-			return "file_drop:" + n.FileDrop.ID
-		}
-		return fmt.Sprintf("file_drop:p%d", pos)
-	case uischema.NodeImage:
-		return fmt.Sprintf("image:p%d", pos)
-	case uischema.NodeTabs:
-		if n.Tabs != nil && n.Tabs.ID != "" {
-			return "tabs:" + n.Tabs.ID
-		}
-		return fmt.Sprintf("tabs:p%d", pos)
-	case uischema.NodeRichInput:
-		if n.RichInput != nil {
-			return "rich_input:" + n.RichInput.ID
-		}
-		return fmt.Sprintf("rich_input:p%d", pos)
+		return fmt.Sprintf("card_grid:compact:p%d", pos)
 	default:
 		if n.ID != "" {
 			return string(n.Kind) + ":id:" + n.ID
@@ -205,12 +181,8 @@ func (st *State) renderKeyedNode(nKey string, ms *mountedSurface, initNode uisch
 		st.renderToggleNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	case uischema.NodeInput:
 		renderInputNodeReactive(nKey, ms, initNode, nodeFn, mode)
-	case uischema.NodeNumber:
-		st.renderNumberNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	case uischema.NodeSelect:
 		st.renderSelectNodeReactive(nKey, ms, initNode, nodeFn, mode)
-	case uischema.NodeShortcut:
-		st.renderShortcutNodeReactive(nKey, ms, initNode, nodeFn)
 	case uischema.NodeRow:
 		st.renderRowNodeReactive(nKey, ms, nodeFn, mode)
 	case uischema.NodeStack:
@@ -225,42 +197,7 @@ func (st *State) renderKeyedNode(nKey string, ms *mountedSurface, initNode uisch
 		renderKVNodeReactive(nKey, nodeFn)
 	case uischema.NodeCardGrid:
 		st.renderCardGridNodeReactive(nKey, ms, initNode, nodeFn, mode)
-	case uischema.NodeImage:
-		st.renderImageNodeReactive(nKey, ms, nodeFn)
-	case uischema.NodeFileDrop:
-		st.renderFileDropNodeReactive(nKey, ms, initNode, nodeFn, mode)
-	case uischema.NodeHeading, uischema.NodeStat, uischema.NodeTabs,
-		uischema.NodeTable, uischema.NodeCodeView, uischema.NodeDiffView, uischema.NodeRichInput:
-		st.renderRichNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	}
-}
-
-func (st *State) renderRichNodeReactive(nKey string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
-	childMode := mode
-	childMode.inRow = false
-	host := widgets.RenderHost{
-		LocalState: func(key, initial string) *ui.Signal[string] {
-			return st.localStateSignal(ms, key, initial)
-		},
-		RenderChildren: func(keyPrefix string, nodesFn func() []uischema.Node) {
-			st.buildNodesReactive(keyPrefix, ms, nodesFn, childMode)
-		},
-		DispatchAction: func(actionID string) {
-			if ms != nil && ms.st != nil {
-				_ = ms.st.SubmitActionForRevision(ms.displayed, ms.mountID, actionID)
-			}
-		},
-		DispatchPayloadAction: func(actionID string, payload map[string]string) {
-			if ms != nil && ms.st != nil {
-				_ = ms.st.SubmitStructuredAction(ms.displayed, actionID, payload)
-			}
-		},
-		Disabled: func() bool {
-			return ms != nil && ms.surf().Document.Disabled
-		},
-		Text: st.text,
-	}
-	widgets.Render(nKey, initNode, nodeFn, host)
 }
 
 func renderTextNodeReactive(key string, nodeFn func() uischema.Node, compact bool) {
@@ -435,20 +372,6 @@ func progressRatioClamped(n uischema.Node) float32 {
 }
 
 func (st *State) renderCalloutNodeReactive(key string, ms *mountedSurface, nodeFn func() uischema.Node, mode nodeRenderMode) {
-	isCardMemo := ui.NewMemo(func() bool {
-		n := nodeFn()
-		return n.EffectiveTone() == uischema.ToneNeutral && strings.TrimSpace(n.Text) == "" && len(n.Children) > 0
-	})
-	ui.DynamicOn(isCardMemo.Get, func(isCard bool) {
-		if isCard {
-			st.renderNeutralSectionCardReactive(key, ms, nodeFn, mode)
-			return
-		}
-		st.renderAlertCalloutNodeReactive(key, ms, nodeFn, mode)
-	})
-}
-
-func (st *State) renderAlertCalloutNodeReactive(key string, ms *mountedSurface, nodeFn func() uischema.Node, mode nodeRenderMode) {
 	r := theme.Reader()
 	iconMemo := ui.NewMemo(func() string { return strings.TrimSpace(nodeFn().Icon) })
 	ui.Row().Key(key).Style(

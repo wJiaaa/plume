@@ -1,4 +1,4 @@
-// bridge_capext.go 提供 appearance.read/write 能力网关依赖构造以及 pluginsurface 受控缩略图与异步选图/拖放导入桥接。
+// bridge_capext.go 提供 appearance.read/write 能力网关依赖构造以及受控壁纸缩略图与异步选图/拖放导入桥接。
 package appearancehost
 
 import (
@@ -9,15 +9,13 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance/background"
 	"plume/internal/infra/locales"
 	capextappearance "plume/internal/plugin/runtime/capext/appearancehost"
-	"plume/internal/ui/engines/pluginsurface"
-
-	"github.com/egoist/mygo/ui"
 )
 
 const capextUICallTimeout = 4 * time.Second
@@ -75,9 +73,7 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				ClearBackdropCache(h)
 				a.SavePreferences()
 				notifyPopout(h)
-				if a.PluginSurfaces != nil {
-					a.PluginSurfaces.NotifyImageReady()
-				}
+				h.NotifyThumbReady()
 				a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
 				PruneOrphanBackdrops(a)
 				return nil
@@ -100,7 +96,7 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 	}
 }
 
-// ResolvePluginImageRef 零同步 IO 查询插件壁纸缩略图位图（未就绪时由后台异步解码并在完成后通知 ImageReadyRev）。
+// ResolvePluginImageRef 零同步 IO 查询插件壁纸缩略图位图（未就绪时由后台异步解码并在完成后通知 ThumbReadyRev）。
 func ResolvePluginImageRef(a *state.App, h *Host, ref string) (*ui.Bitmap, bool) {
 	if a == nil || h == nil || !background.IsValidFileName(ref) {
 		return nil, false
@@ -109,29 +105,8 @@ func ResolvePluginImageRef(a *state.App, h *Host, ref string) (*ui.Bitmap, bool)
 	return bmp, bmp != nil
 }
 
-// BindPluginSurfaceMedia 为 pluginsurface 注入受控壁纸缩略图查询器（零同步 IO）与异步本地选图/拖放导入回调。
-// 选图过程与文件落盘校验全程在后台异步执行（不受 5s RPC 超时限制），回到主线程前先核验表面/代际仍存活，
-// 再经 SubmitFileDropResult 回传不透明 ImageRef（绝不向插件暴露任何本地绝对路径）。
-func BindPluginSurfaceMedia(
-	a *state.App,
-	h *Host,
-	isSurfaceAlive func(owner, generation, surfaceID string) bool,
-) {
-	if a == nil || a.PluginSurfaces == nil {
-		return
-	}
-	a.PluginSurfaces.SetImageResolver(func(_ string, ref string) (*ui.Bitmap, bool) {
-		return ResolvePluginImageRef(a, h, ref)
-	})
-	a.PluginSurfaces.SetFileImportTrigger(func(surf pluginsurface.Surface, _, _, actionID string, droppedPaths []string) {
-		StartAsyncPluginImageImport(a, surf.Owner, surf.Generation, surf.SurfaceID, droppedPaths, isSurfaceAlive, func(status, imageRef, fileName, errMsg string) {
-			_ = a.PluginSurfaces.SubmitFileDropResult(surf, actionID, status, imageRef, fileName, errMsg)
-		})
-	})
-}
-
 // StartAsyncPluginImageImport 在后台协程执行系统选图或拖放落盘校验，回到主线程前先核验目标插件表面/代际仍存活，
-// 仅向回调回传不透明 ImageRef 与基本文件名（绝不向任何声明式或 TSX 插件暴露本地绝对路径）。
+// 仅向回调回传不透明 ImageRef 与基本文件名（绝不向任何 TSX 插件暴露本地绝对路径）。
 func StartAsyncPluginImageImport(
 	a *state.App,
 	owner, generation, surfaceID string,

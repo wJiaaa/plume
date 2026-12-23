@@ -10,22 +10,21 @@ import (
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-// UISlotPresentation 表示可挂载视图槽位显式声明的宿主呈现形态（隔离 HTML、零 HTML 声明式原生渲染或原生 TSX 视图）。
+// UISlotPresentation 表示可挂载视图槽位显式声明的宿主呈现形态（隔离 HTML 或原生 TSX 视图）。
 type UISlotPresentation string
 
-// PresentationHTML、PresentationDeclarative 与 PresentationTSX 定义视图槽位允许显式声明的呈现形态。
+// PresentationHTML 与 PresentationTSX 定义视图槽位允许显式声明的呈现形态。
 const (
-	PresentationHTML        UISlotPresentation = "html"
-	PresentationDeclarative UISlotPresentation = "declarative"
-	PresentationTSX         UISlotPresentation = "tsx"
+	PresentationHTML UISlotPresentation = "html"
+	PresentationTSX  UISlotPresentation = "tsx"
 )
 
 // ValidUISlotPresentation 报告 p 是否为合法的视图槽位显式呈现形态枚举值。
 func ValidUISlotPresentation(p UISlotPresentation) bool {
-	return p == PresentationHTML || p == PresentationDeclarative || p == PresentationTSX
+	return p == PresentationHTML || p == PresentationTSX
 }
 
-// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口、声明 declarative 形态或受支持的 tsx 形态，内置可信插件由宿主静态绑定或声明式承载）。
+// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口或受支持的 TSX 入口，内置可信插件由宿主静态绑定承载）。
 func IsMountableViewSlot(k UISlotKind) bool {
 	switch k {
 	case UISlotPage, UISlotPanel, UISlotSettings, UISlotToolCard, UISlotRequestCard,
@@ -37,11 +36,11 @@ func IsMountableViewSlot(k UISlotKind) bool {
 }
 
 // SupportsUISlotPresentation 报告槽位类型 kind 是否支持显式声明的呈现形态 pres。
-// 这是清单校验与宿主挂载分发的唯一权威能力矩阵：document_viewer 依赖只读文件流预览，仅支持 html/declarative，不支持 tsx；
-// modal 与 page_sidebar 支持省略 presentation 的默认声明式或显式 tsx 呈现（page_sidebar 仍禁 HTML）。
+// 这是清单校验与宿主挂载分发的唯一权威能力矩阵：document_viewer 依赖只读文件流预览，仅支持 html，不支持 tsx；
+// modal 与 page_sidebar 仅支持 tsx（内置可信 page_sidebar 可省略 presentation 走宿主静态绑定）。
 func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
 	switch pres {
-	case PresentationHTML, PresentationDeclarative:
+	case PresentationHTML:
 		return IsMountableViewSlot(kind)
 	case PresentationTSX:
 		switch kind {
@@ -97,14 +96,6 @@ func validateUISlotPresentation(s UISlotDecl) error {
 	if s.Presentation == "" && s.Entry != "" && !strings.HasSuffix(s.Entry, ".html") {
 		return fmt.Errorf("uiSlot %q non-html entry %q requires explicit presentation", s.ID, s.Entry)
 	}
-	if s.Presentation == PresentationDeclarative {
-		if !SupportsUISlotPresentation(s.Kind, PresentationDeclarative) {
-			return fmt.Errorf("uiSlot %q (%s) does not support declarative presentation", s.ID, s.Kind)
-		}
-		if s.Entry != "" {
-			return fmt.Errorf("uiSlot %q (declarative) must not declare html entry", s.ID)
-		}
-	}
 	switch s.Kind {
 	case UISlotStartPaneItem, UISlotSidebarFooter:
 		if s.Entry != "" {
@@ -118,11 +109,15 @@ func validateUISlotPresentation(s UISlotDecl) error {
 	return nil
 }
 
-// validateExternalUISlots 校验外置插件的第一层可挂载视图槽位必须提供隔离 HTML 入口，或显式声明零 HTML 的 declarative 形态。
+// validateExternalUISlots 校验外置插件的第一层可挂载视图槽位必须提供隔离 HTML 或受支持的 TSX 入口，
+// 且外置 modal 与 page_sidebar 槽位必须显式声明 tsx 呈现形态。
 func validateExternalUISlots(slots []UISlotDecl) error {
 	for _, s := range slots {
-		if IsMountableViewSlot(s.Kind) && s.Entry == "" && s.Presentation != PresentationDeclarative {
-			return fmt.Errorf("external uiSlot %q (%s) requires html entry or declarative presentation", s.ID, s.Kind)
+		if IsMountableViewSlot(s.Kind) && s.Entry == "" {
+			return fmt.Errorf("external uiSlot %q (%s) requires html or tsx entry", s.ID, s.Kind)
+		}
+		if (s.Kind == UISlotModal || s.Kind == UISlotPageSidebar) && s.Presentation != PresentationTSX {
+			return fmt.Errorf("external uiSlot %q (%s) requires tsx presentation", s.ID, s.Kind)
 		}
 	}
 	return nil

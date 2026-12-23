@@ -674,38 +674,6 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
-func TestPageSidebarPaneReactiveMount(t *testing.T) {
-	st := NewState(nil)
-	tester := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			st.BuildPageSidebarPane("sb-test", "pre-", "fixture.page", "nav", func() {
-				ui.Text("等待插件侧栏")
-			})
-		})
-	}, 320, 480)
-	tester.Frame()
-	if !tester.HasText("等待插件侧栏") {
-		t.Fatalf("expected fallback text before surface arrives, got %q", tester.Texts())
-	}
-
-	st.SetSurfaces([]Surface{{
-		Owner: "fixture.page", OwnerName: "独立页", Generation: "g1", Revision: 1,
-		Document: uischema.Document{
-			SchemaVersion: uischema.SchemaVersion,
-			Slot:          uischema.SlotPageSidebar,
-			ID:            "nav",
-			Title:         "导航面板",
-			Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "侧栏导航项"}},
-		},
-	}})
-	tester.Frame()
-	if tester.HasText("等待插件侧栏") || !tester.HasText("导航面板") || !tester.HasText("侧栏导航项") {
-		t.Fatalf("expected sidebar to reactively switch to plugin surface, got %q", tester.Texts())
-	}
-
-	assertCleanReactive(t, tester)
-}
-
 func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 	st := NewState(nil)
 	st.SetSurfaces([]Surface{{

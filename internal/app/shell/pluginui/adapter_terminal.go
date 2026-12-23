@@ -23,7 +23,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -367,23 +366,10 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(_ locales.Messages, req statepl
 	if a.mountNativeView(entry, nvCtx) {
 		return
 	}
-	if strings.TrimSpace(entry.Origin) == "builtin" || a.buildRailPageSidebarTSX(entry, sid, initCtx) || a.cfg.Surfaces == nil {
+	if strings.TrimSpace(entry.Origin) == "builtin" {
 		return
 	}
-	// 外部声明式 page_sidebar 不走原生 Go 视图挂载路径，须在此按代际去重触发异步 MountUI，否则插件无法推送侧栏文档。
-	a.EnsureDeclarativeSlotMounted(entry.PluginID, entry.Generation, entry.Slot.ID, sid, pluginapi.UISlotPageSidebar)
-	r := theme.Reader()
-	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	scrollKey := req.KeyPrefix + "ext-page-sidebar-scroll-" + sanitizeSurfaceSegment(req.PageID)
-	title := firstNonEmptyStr(entry.Slot.Title, entry.DisplayName, entry.PluginID)
-	a.cfg.Surfaces.BuildPageSidebarPane(scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-			ui.Icon(icons.ByName(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(inkMutedCol), s.NoShrink(true))
-			ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(inkMutedCol), s.SingleLine(true), s.MinWidth(0))
-		})
-		ui.Text("等待插件推送侧栏内容…").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkFaintCol), s.Padding(4, 4))
-	})
+	a.buildRailPageSidebarTSX(entry, sid, initCtx)
 }
 
 func boxHeightAttr(height float32) s.Attr {

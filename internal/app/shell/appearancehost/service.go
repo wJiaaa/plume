@@ -27,6 +27,22 @@ type Host struct {
 	backdrop *backdropRuntime
 }
 
+// NotifyThumbReady 在主 UI 线程递增壁纸缩略图异步解码就绪版本号，通知 TSX 媒体组件重绘。
+func (h *Host) NotifyThumbReady() {
+	if h == nil {
+		return
+	}
+	h.ensureBackdropRuntime().notifyThumbReady()
+}
+
+// ThumbReadyRev 响应式返回当前壁纸缩略图异步就绪版本号，供 TSX 媒体组件订阅。
+func (h *Host) ThumbReadyRev() uint64 {
+	if h == nil {
+		return 0
+	}
+	return h.ensureBackdropRuntime().thumbReadyRev.Get()
+}
+
 func (h *Host) orEmpty() *Host {
 	if h == nil {
 		return &Host{}

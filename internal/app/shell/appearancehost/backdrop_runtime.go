@@ -15,18 +15,26 @@ import (
 )
 
 type backdropRuntime struct {
-	gen     atomic.Uint64
-	cache   *backdrop.Cache
-	loading map[string]bool
-	failed  map[string]bool
+	gen           atomic.Uint64
+	cache         *backdrop.Cache
+	loading       map[string]bool
+	failed        map[string]bool
+	thumbReadyRev *ui.Signal[uint64]
+}
+
+func (rt *backdropRuntime) notifyThumbReady() {
+	if rt != nil && rt.thumbReadyRev != nil {
+		rt.thumbReadyRev.Set(rt.thumbReadyRev.Peek() + 1)
+	}
 }
 
 func (h *Host) ensureBackdropRuntime() *backdropRuntime {
 	if h.backdrop == nil {
 		h.backdrop = &backdropRuntime{
-			cache:   backdrop.NewCache(12),
-			loading: map[string]bool{},
-			failed:  map[string]bool{},
+			cache:         backdrop.NewCache(12),
+			loading:       map[string]bool{},
+			failed:        map[string]bool{},
+			thumbReadyRev: ui.NewSignal(uint64(0)),
 		}
 	}
 	return h.backdrop
@@ -273,9 +281,7 @@ func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.Effe
 			if err != nil {
 				rt.failed[entryKey] = true
 			}
-			if a.PluginSurfaces != nil {
-				a.PluginSurfaces.NotifyImageReady()
-			}
+			rt.notifyThumbReady()
 			a.Signals.Notify(kit.DomainTheme)
 		})
 	}()
