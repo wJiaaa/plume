@@ -241,3 +241,168 @@ func TestAsyncLargeImageAttachmentBlocksPrematureSendAndSendsOnceReady(t *testin
 		}
 	}
 }
+
+func countTintedPixelsInRect(img *image.RGBA, r ui.Rect, match func(color.RGBA) bool) int {
+	if img == nil || r.W <= 0 || r.H <= 0 {
+		return 0
+	}
+	b := img.Bounds()
+	x0 := max(b.Min.X, int(r.X)+2)
+	y0 := max(b.Min.Y, int(r.Y)+2)
+	x1 := min(b.Max.X, int(r.X+r.W)-2)
+	y1 := min(b.Max.Y, int(r.Y+r.H)-2)
+	n := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			if match(img.RGBAAt(x, y)) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestTranscriptThumbnailsRemainVisibleBehindLightboxBackdrop(t *testing.T) {
+	h := newHarness(t)
+	h.app.Prefs.ReduceMotion = "off"
+	h.tester.Resize(1600, 860)
+
+	toolAtt, err := deskmedia.SaveImageAttachment(
+		&h.app.App,
+		"mdn-turns-20.png",
+		makeWave1TestPNG(t, 160, 340, color.RGBA{R: 20, G: 235, B: 50, A: 255}),
+		"image/png",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userAtt, err := deskmedia.SaveImageAttachment(
+		&h.app.App,
+		"user-upload.png",
+		makeWave1TestPNG(t, 200, 260, color.RGBA{R: 30, G: 75, B: 245, A: 255}),
+		"image/png",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sess := seedTestSession(t, h, "灯箱投影不隐藏底层对话缩略图", []llm.Message{
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{
+				{Type: "text", Text: "截个图我看看"},
+				{Type: "image", Name: "user-upload.png", Path: userAtt.MediaPath, MediaType: "image/png"},
+			},
+			Timestamp: time.Now().UnixMilli() - 2000,
+		},
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{
+				{Type: "text", Text: "截图已保存到 mdn-turns-20.png，上方就是当前页面截图。"},
+			},
+			StopReason: llm.StopDone,
+			Timestamp:  time.Now().UnixMilli() - 1000,
+		},
+	})
+	h.app.sessions.OpenSession(sess.ID)
+	h.applyUntil("会话加载完成", func() bool {
+		v := h.app.Views[sess.ID]
+		return v != nil && !v.Loading && len(v.Messages) == 2
+	})
+	sv := h.app.Views[sess.ID]
+	sv.Messages[1].ToolImages = []llm.Content{
+		{Type: "image", Name: "mdn-turns-20.png", Path: toolAtt.MediaPath, MediaType: "image/png"},
+	}
+	sv.Messages[1].ToolCalls = []*state.ToolCallEntry{
+		{Id: "tc-browser-shot", Name: "browser_screenshot", Done: true},
+	}
+	h.notifyAll()
+	h.applyUntil("工具截图与用户气泡缩略图解码就绪", func() bool {
+		_, l1 := deskmedia.MediaThumbBitmapState(&h.app.App, toolAtt.MediaPath, state.MediaThumbCardMax)
+		_, l2 := deskmedia.MediaThumbBitmapState(&h.app.App, toolAtt.MediaPath, state.MediaThumbLargeMax)
+		_, l3 := deskmedia.MediaThumbBitmapState(&h.app.App, userAtt.MediaPath, state.MediaThumbCardMax)
+		_, l4 := deskmedia.MediaThumbBitmapState(&h.app.App, userAtt.MediaPath, state.MediaThumbLargeMax)
+		return !l1 && !l2 && !l3 && !l4
+	})
+	h.settle()
+
+	isDimmedOrBrightGreen := func(px color.RGBA) bool {
+		return int(px.G) > int(px.R)+25 && int(px.G) > int(px.B)+20
+	}
+	isDimmedOrBrightBlue := func(px color.RGBA) bool {
+		return int(px.B) > int(px.R)+25 && int(px.B) > int(px.G)+18
+	}
+
+	toolRect, ok := h.tester.Find("mdn-turns-20.png")
+	if !ok || toolRect.W <= 0 {
+		t.Fatalf("未找到工具结果截图缩略图 mdn-turns-20.png，texts=%q", h.tester.Texts())
+	}
+	if toolRect.X+toolRect.W >= 620 {
+		t.Fatalf("宽视口下左侧工具缩略图不应与居中窄图舞台重叠：toolRect=%+v", toolRect)
+	}
+	if before := countTintedPixelsInRect(h.tester.Image(), toolRect, isDimmedOrBrightGreen); before < 1500 {
+		t.Fatalf("点击前工具缩略图应完整可见，greenPixels=%d rect=%+v", before, toolRect)
+	}
+
+	// 1. 点击工具截图打开灯箱：首帧、稳态 1×、放大 2× 与回飞期，底层原位置缩略图在半透明暗幕后必须全程保留可见。
+	if err := h.tester.Click("mdn-turns-20.png"); err != nil {
+		t.Fatalf("点击工具截图缩略图失败：%v", err)
+	}
+	h.tester.Frame()
+	if f0 := countTintedPixelsInRect(h.tester.Image(), toolRect, isDimmedOrBrightGreen); f0 < 1500 {
+		t.Fatalf("打开灯箱首帧原位置缩略图区域不得闪烁消失，f0GreenPixels=%d", f0)
+	}
+
+	h.tester.Advance(360 * time.Millisecond)
+	h.tester.Frame()
+	centerStage := ui.Rect{X: 720, Y: 260, W: 160, H: 340}
+	if stageGreen := countTintedPixelsInRect(h.tester.Image(), centerStage, isDimmedOrBrightGreen); stageGreen < 10000 {
+		t.Fatalf("居中灯箱应渲染放大后的绿色截图，stageGreen=%d", stageGreen)
+	}
+	if settled := countTintedPixelsInRect(h.tester.Image(), toolRect, isDimmedOrBrightGreen); settled < 1500 {
+		t.Fatalf("灯箱展开落定后，半透明暗幕后的底层原缩略图不得消失留出空白洞，settledGreenPixels=%d", settled)
+	}
+
+	// 单击图片本体放大到 2×（宽度 320 -> X: 640..960，仍与左侧 toolRect 不重叠），底层缩略图依旧保留。
+	h.tester.ClickAt(ui.Point{X: 800, Y: 430})
+	h.tester.Frame()
+	h.tester.Advance(200 * time.Millisecond)
+	h.tester.Frame()
+	if h.app.MainWindow().Lightbox.Active == nil || h.app.MainWindow().Lightbox.Active.Scale < 1.8 {
+		t.Fatalf("单击灯箱图片应进入 2× 放大态，got=%+v", h.app.MainWindow().Lightbox.Active)
+	}
+	if zoomed := countTintedPixelsInRect(h.tester.Image(), toolRect, isDimmedOrBrightGreen); zoomed < 1500 {
+		t.Fatalf("灯箱 2× 放大查看时底层原位置缩略图仍须保留在暗幕后，zoomedGreenPixels=%d", zoomed)
+	}
+
+	// 在原缩略图上方点击暗幕关闭，回飞与收口后恢复高亮。
+	h.tester.ClickAt(toolRect.Center())
+	h.tester.Frame()
+	h.tester.Advance(300 * time.Millisecond)
+	h.tester.Frame()
+	if h.app.MainWindow().Lightbox.Active != nil {
+		t.Fatal("点击暗幕后灯箱应关闭")
+	}
+
+	// 2. 用户消息气泡附图同样遵循图层正交：点击放大后暗幕下的气泡附图不消失。
+	var userRect ui.Rect
+	for _, label := range []string{"查看图片：user-upload.png", "user-upload.png"} {
+		if r, found := h.tester.Find(label); found && r.W > 0 {
+			userRect = r
+			break
+		}
+	}
+	if userRect.W <= 0 {
+		t.Fatalf("未找到用户消息气泡附图 user-upload.png，texts=%q", h.tester.Texts())
+	}
+	h.tester.ClickAt(userRect.Center())
+	h.tester.Frame()
+	h.tester.Advance(360 * time.Millisecond)
+	h.tester.Frame()
+	if h.app.MainWindow().Lightbox.Active == nil {
+		t.Fatal("点击用户气泡图片后应打开灯箱")
+	}
+	if settledBlue := countTintedPixelsInRect(h.tester.Image(), userRect, isDimmedOrBrightBlue); settledBlue < 1500 {
+		t.Fatalf("用户气泡图片放大后底层原位置缩略图不得消失，settledBluePixels=%d rect=%+v", settledBlue, userRect)
+	}
+}

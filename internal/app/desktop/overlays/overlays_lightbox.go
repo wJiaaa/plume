@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay/lightbox"
@@ -102,9 +101,6 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 	}
 	ui.OnCleanup(func() {
 		cancelTimer(&ctrl.cancelCopied)
-		if !st.wasOpen {
-			anim.SetLightboxOwnedSource(c, "")
-		}
 	})
 	if initCopied && initLB != nil {
 		ctrl.scheduleCopiedReset(initLB.CopiedUntil.Sub(c.Now()))
@@ -173,8 +169,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 		OnResetTransform: ctrl.resetTransform,
 		OnStepIndex:      ctrl.stepIndex,
 		OnCloseComplete: func() {
-			// 同帧先恢复源缩略图可见性，避免回飞落地瞬间出现 1 帧白闪。
-			st.syncOwnedSource(c, false)
+			st.releaseClosedSource(openSig.Peek())
 		},
 		AnimatingSig: animSig,
 		SlidingSig:   slidingSig,

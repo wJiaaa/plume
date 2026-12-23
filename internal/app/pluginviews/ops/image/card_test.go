@@ -887,7 +887,7 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 	assertCleanCardSignals(t, tester)
 }
 
-func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxOwnership(t *testing.T) {
+func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxBackdrop(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bmp1 := makeTestCardBitmap(160, 120, color.NRGBA{R: 90, G: 150, B: 230, A: 255})
 	bmp2 := makeTestCardBitmap(160, 120, color.NRGBA{R: 230, G: 110, B: 80, A: 255})
@@ -914,7 +914,7 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxOwnership(t *testi
 	}
 	assertCleanCardSignals(t, brokenTester)
 
-	// 2. 延迟挂载消费 5s TTL 待定位目标（未过期命中、已过期忽略），且灯箱生命周期驱动 SetLightboxOwned。
+	// 2. 延迟挂载消费 5s TTL 待定位目标（未过期命中、已过期忽略），且打开灯箱/切图期间底层卡片缩略图保留在暗幕后不消失。
 	pendingCardLocates = map[string]pendingCardLocate{}
 	now := time.Now()
 	SetPendingCardLocate("s-loc", "c-delayed", "media://s-loc/a.png", now)
@@ -929,10 +929,6 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxOwnership(t *testi
 	})
 	ctxDelayed, _ := json.Marshal(map[string]any{"sessionId": "s-loc", "callId": "c-delayed", "done": true, "details": json.RawMessage(detTwo)})
 
-	var ownedLog []string
-	var cardStateSeen cardState
-	cardStateSeen.sessionID = "s-loc"
-	cardStateSeen.callID = "c-delayed"
 	// 先验证超过 5s TTL 的待定位条目不会被消费。
 	SetPendingCardLocate("s-expired", "c-expired", "", now.Add(-pendingCardLocateTTL-time.Second))
 	if consumePendingCardLocate(cardState{sessionID: "s-expired", callID: "c-expired"}, now) {
@@ -940,7 +936,7 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxOwnership(t *testi
 	}
 
 	locTester := ui.NewTester(func() {
-		ui.Column().Key("loc-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+		ui.Column().Key("loc-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(s.RGB(255, 255, 255))).Children(func() {
 			BuildCard(pluginsurface.View{SessionID: "s-loc", WindowID: "win-loc", InitialContext: ctxDelayed}, Deps{
 				Bitmap: func(ref string, _ int) (*ui.Bitmap, bool) {
 					switch ref {
@@ -952,24 +948,52 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxOwnership(t *testi
 						return nil, false
 					}
 				},
-				SetLightboxOwned: func(ref string) {
-					ownedLog = append(ownedLog, ref)
-				},
 			})
 		})
-	}, 960, 560)
+	}, 1100, 680)
 	t.Cleanup(locTester.Close)
 	locTester.SetLocale("zh-Hans")
 	locTester.Frame()
 	if _, stillPending := pendingCardLocates["s-loc"]; stillPending {
 		t.Fatal("expected delayed mounted card to consume pending card locate entry")
 	}
+	locTester.Advance(300 * time.Millisecond)
+	locTester.Frame()
 
-	// 点击首图打开灯箱 -> SetLightboxOwned(a.png) -> 切下一张 -> SetLightboxOwned(b.png) -> 批注关闭 -> SetLightboxOwned("")。
+	firstTile, ok := locTester.Find(m.ImgGenMenuView())
+	if !ok || firstTile.W <= 0 {
+		t.Fatalf("expected card image tile visible before lightbox open, texts=%q", locTester.Texts())
+	}
+	countBlueInFirstTile := func() int {
+		img := locTester.Image()
+		n := 0
+		// 仅采样首张卡片图左上角区域（避开居中 160×120 灯箱舞台 X:470..630, Y:280..400）。
+		x1 := min(img.Bounds().Max.X, int(firstTile.X)+min(80, int(firstTile.W)-4))
+		y1 := min(img.Bounds().Max.Y, int(firstTile.Y)+min(80, int(firstTile.H)-4))
+		for y := int(firstTile.Y) + 4; y < y1; y++ {
+			for x := int(firstTile.X) + 4; x < x1; x++ {
+				px := img.RGBAAt(x, y)
+				if int(px.B) > int(px.R)+20 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if before := countBlueInFirstTile(); before < 1000 {
+		t.Fatalf("expected blue card thumbnail rendered before opening lightbox, bluePixels=%d rect=%+v", before, firstTile)
+	}
+
+	// 点击首图打开灯箱 -> 落定后底层首张卡片缩略图仍保留在半透明暗幕后 -> 切下一张 -> Esc 关闭后卡片无闪烁空白。
 	if err := locTester.Click(m.ImgGenMenuView()); err != nil {
 		t.Fatalf("open card lightbox: %v", err)
 	}
 	locTester.Frame()
+	locTester.Advance(360 * time.Millisecond)
+	locTester.Frame()
+	if settled := countBlueInFirstTile(); settled < 1000 {
+		t.Fatalf("expected underlying card thumbnail to remain visible behind lightbox scrim, bluePixels=%d", settled)
+	}
 	if err := locTester.Click(m.LightboxNext()); err != nil {
 		t.Fatalf("step card lightbox next: %v", err)
 	}
@@ -977,12 +1001,8 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxOwnership(t *testi
 	locTester.Key(0, ui.KeyEscape)
 	locTester.Advance(400 * time.Millisecond)
 	locTester.Frame()
-
-	joinedOwned := strings.Join(ownedLog, ",")
-	if !strings.Contains(joinedOwned, "media://s-loc/a.png") ||
-		!strings.Contains(joinedOwned, "media://s-loc/b.png") ||
-		ownedLog[len(ownedLog)-1] != "" {
-		t.Fatalf("expected SetLightboxOwned lifecycle a.png -> b.png -> '', got %v", ownedLog)
+	if afterClose := countBlueInFirstTile(); afterClose < 1000 {
+		t.Fatalf("expected card thumbnail intact immediately after lightbox close without remount blank flash, bluePixels=%d", afterClose)
 	}
 	assertCleanCardSignals(t, locTester)
 }

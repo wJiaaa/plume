@@ -1,8 +1,7 @@
-// image_flight.go 提供画廊详情与全屏灯箱共用的图片 FLIP 飞行状态机、几何插值及跨层隐藏源图协调原语。
+// image_flight.go 提供画廊详情与全屏灯箱共用的图片 FLIP 飞行状态机与几何插值原语。
 package anim
 
 import (
-	"sync"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -300,57 +299,4 @@ func LightboxChromeTransition(reduced bool) motion.Spec {
 		},
 		Enter: s.Opacity(0), Exit: s.Opacity(0), HasEnter: true, HasExit: true,
 	}
-}
-
-var lightboxOwnedByCtx sync.Map // *ui.Context -> *ui.Signal[string]
-
-// BindWindowLightboxOwnership 在窗口根作用域登记当前窗口的灯箱来源归属信号，并在窗口根卸载时释放。
-// 子树内的读写函数仅查找或按需创建，绝不在列表行或 Show 分支注册窗口级清理。
-func BindWindowLightboxOwnership(c *ui.Context) {
-	if c == nil {
-		c = ui.Current()
-	}
-	if c == nil {
-		return
-	}
-	sig := lightboxOwnedSignal(c)
-	ui.OnCleanup(func() {
-		lightboxOwnedByCtx.CompareAndDelete(c, sig)
-	})
-}
-
-func lightboxOwnedSignal(c *ui.Context) *ui.Signal[string] {
-	if c == nil {
-		return nil
-	}
-	if v, ok := lightboxOwnedByCtx.Load(c); ok {
-		return v.(*ui.Signal[string])
-	}
-	sig := ui.NewSignal("")
-	actual, _ := lightboxOwnedByCtx.LoadOrStore(c, sig)
-	return actual.(*ui.Signal[string])
-}
-
-// SetLightboxOwnedSource 记录当前窗口由灯箱视觉接管（飞行中或展示中）的来源媒体路径。
-func SetLightboxOwnedSource(c *ui.Context, media string) {
-	if c == nil {
-		c = ui.Current()
-	}
-	if sig := lightboxOwnedSignal(c); sig != nil && sig.Peek() != media {
-		sig.Set(media)
-	}
-}
-
-// LightboxOwnsSource 响应式查询当前窗口灯箱是否正在视觉接管指定来源媒体路径。
-func LightboxOwnsSource(c *ui.Context, media string) bool {
-	if media == "" {
-		return false
-	}
-	if c == nil {
-		c = ui.Current()
-	}
-	if sig := lightboxOwnedSignal(c); sig != nil {
-		return sig.Get() == media
-	}
-	return false
 }

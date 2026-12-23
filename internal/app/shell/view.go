@@ -88,7 +88,6 @@ func (a *app) view() {
 	mainWin := a.MainWindow()
 	mainWin.BindOverlaysDomainBridge()
 	anim.BindWindowScrollClaim(c)
-	anim.BindWindowLightboxOwnership(c)
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
 	a.BindWindowAppearance(palRes)
 	theme.BindPointerCursor(ui.NewMemo(func() bool {

@@ -1,4 +1,4 @@
-// image_actions.go 承载 plume.image 画廊与生图工具卡动作回写、定位投递、运行态订阅、灯箱源归属与受控媒体复制/另存为/揭示。
+// image_actions.go 承载 plume.image 画廊与生图工具卡动作回写、定位投递、运行态订阅与受控媒体复制/另存为/揭示。
 package actions
 
 import (
@@ -21,7 +21,6 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
@@ -32,32 +31,6 @@ import (
 )
 
 const clipboardLookupTimeout = 3 * time.Second
-
-// newImageLightboxOwnerSync 将全局灯箱源图归属严格绑定到 L2 lightbox.View 真实生命周期，
-// 画廊详情层不占用全局灯箱归属，消除脱离真实动画的伪计时器重影与立即关闭泄漏。
-func newImageLightboxOwnerSync(c *ui.Context, resolveMedia func(string) string) func(string) {
-	var ownedPath string
-	clearOwned := func() {
-		if ownedPath != "" && c != nil && ui.Untrack(func() bool { return anim.LightboxOwnsSource(c, ownedPath) }) {
-			anim.SetLightboxOwnedSource(c, "")
-		}
-		ownedPath = ""
-	}
-	if c != nil {
-		ui.OnCleanup(clearOwned)
-	}
-	return func(mediaRef string) {
-		if c == nil {
-			return
-		}
-		if absPath := resolveMedia(strings.TrimSpace(mediaRef)); absPath != "" {
-			ownedPath = absPath
-			anim.SetLightboxOwnedSource(c, absPath)
-			return
-		}
-		clearOwned()
-	}
-}
 
 // DispatchImageCardLocate 向目标会话已挂载的生图工具卡定向投递 image.locate 滚动与闪烁事件；
 // 卡片尚未挂载时登记待消费定位信息，待挂载后自动触发（须在 UI 主线程调用）。

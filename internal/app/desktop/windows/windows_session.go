@@ -203,7 +203,6 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	swScope.BindOverlaysDomainBridge()
 	c := ui.Current()
 	anim.BindWindowScrollClaim(c)
-	anim.BindWindowLightboxOwnership(c)
 
 	palReader := a.windowPaletteReader()
 	a.app.BindPopoutWindowAppearance(palReader)

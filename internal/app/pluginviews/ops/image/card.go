@@ -462,21 +462,19 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 					if bmp == nil {
 						return
 					}
-					ui.Show(func() bool { return ctrl.lbHiddenRef.Get() != shot.MediaRef }, func() {
-						imgEl := ui.Image(bmp).Fit(ui.Cover)
-						attrs := []s.Attr{s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0)}
-						if !ui.Untrack(ctrl.reducedOf) {
-							reveal := ui.NewAnimated(0, ui.Animation{
-								Duration:  time.Duration(cardFadeDurMs) * time.Millisecond,
-								Ease:      theme.EasePlumeOut,
-								NonMotion: true,
-							})
-							cancelReveal := ui.Current().After(0, func() { reveal.Set(1) })
-							ui.OnCleanup(cancelReveal)
-							attrs = append(attrs, ui.LiveOpacity(reveal))
-						}
-						imgEl.Style(attrs...)
-					})
+					imgEl := ui.Image(bmp).Fit(ui.Cover)
+					attrs := []s.Attr{s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0)}
+					if !ui.Untrack(ctrl.reducedOf) {
+						reveal := ui.NewAnimated(0, ui.Animation{
+							Duration:  time.Duration(cardFadeDurMs) * time.Millisecond,
+							Ease:      theme.EasePlumeOut,
+							NonMotion: true,
+						})
+						cancelReveal := ui.Current().After(0, func() { reveal.Set(1) })
+						ui.OnCleanup(cancelReveal)
+						attrs = append(attrs, ui.LiveOpacity(reveal))
+					}
+					imgEl.Style(attrs...)
 				},
 			})
 

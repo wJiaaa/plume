@@ -356,6 +356,9 @@ func (fc *FlightController) Sample(now time.Time) (
 	switch fc.Phase {
 	case PhaseOpening:
 		if !fc.toPose.Rect.Valid() {
+			if !fc.fadeOnly && fc.fromPose.Rect.Valid() {
+				return fc.fromPose, bgAlpha, true, false, true
+			}
 			return motion.FlightPose{}, bgAlpha, true, false, false
 		}
 		if el >= fc.duration {

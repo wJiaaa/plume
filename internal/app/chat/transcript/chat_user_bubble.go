@@ -204,7 +204,6 @@ func (a *view) buildUserBubbleImagesFor(
 	if len(m.Images) == 0 {
 		return
 	}
-	c := ui.Current()
 	ui.Row().Style(s.Wrap(true), s.GapX(8), s.GapY(12), s.Justify(s.End), s.Padding(0, 0, 8, 0), s.MaxWidth(s.Percent(85))).Children(func() {
 		for idx, item := range m.Images {
 			img, imgIdx := item, idx
@@ -236,9 +235,6 @@ func (a *view) buildUserBubbleImagesFor(
 				ExtraStyle: []s.Attr{
 					s.BorderWidth(1), s.Overflow(s.Clip),
 					s.Opacity(func() float32 {
-						if anim.LightboxOwnsSource(c, img.Path) {
-							return 0
-						}
 						if hovered.Get() {
 							return 0.92
 						}

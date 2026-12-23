@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/core/llm"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
@@ -237,7 +236,6 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 	for i, img := range images {
 		lbImages[i] = state.LightboxImage{Title: img.Title, Path: img.Path, Data: img.Data, FromBubble: true}
 	}
-	c := ui.Current()
 	ui.Row().Key(keyPrefix+"-imgs").Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 		for idx, item := range images {
 			img, imgIdx := item, idx
@@ -254,12 +252,6 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 				Ref:     &tileEl,
 				ExtraStyle: []s.Attr{
 					s.BorderWidth(1), s.Overflow(s.Clip), theme.HoverOf(pal),
-					s.Opacity(func() float32 {
-						if anim.LightboxOwnsSource(c, img.Path) {
-							return 0
-						}
-						return 1
-					}),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.BorderColor(cur.Line), s.Background(cur.Card), s.Hover(s.BorderColor(cur.LineFloat), s.Opacity(0.92)))
 					}),

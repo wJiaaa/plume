@@ -18,7 +18,6 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -241,28 +240,17 @@ func TestMultiWindowRootScopeAndToastHandoffIntegration(t *testing.T) {
 	if sw == nil {
 		t.Fatal("独立会话窗应已创建")
 	}
-	var swCtx *ui.Context
 	swTester := ui.NewTester(func() {
-		swCtx = ui.Current()
 		deskwin.BuildSessionWindowView(&h.app.App, &h.app.desktop.windows, sw)
 	}, 780, 640)
 	swTester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	swTester.Frame()
-
-	// 设置副窗灯箱归属并关闭副窗，验证关闭后清理副窗表项且不影响主窗。
-	anim.SetLightboxOwnedSource(swCtx, "/tmp/popout-img.png")
-	if !ui.Untrack(func() bool { return anim.LightboxOwnsSource(swCtx, "/tmp/popout-img.png") }) {
-		t.Fatal("独立会话窗灯箱归属应可读")
-	}
 
 	// 聚焦副窗投递一条 Toast 后在下一帧消费前立即关闭副窗：须唯一回投至主窗展示一次。
 	lastPopout.isFocused = true
 	h.app.PushToast(ui.Toast{Title: "副窗关前提示"})
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
 	swTester.Close()
-	if ui.Untrack(func() bool { return anim.LightboxOwnsSource(swCtx, "/tmp/popout-img.png") }) {
-		t.Fatal("销毁独立会话窗后其灯箱归属表项必须被释放")
-	}
 
 	h.tester.Frame()
 	h.tester.Frame()

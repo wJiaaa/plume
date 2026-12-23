@@ -11,7 +11,6 @@ import (
 	"plume/internal/app/desktop/media"
 	envreg "plume/internal/app/desktop/overlays/environment"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	envview "plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/llm"
@@ -317,20 +316,12 @@ type lightboxMotionState struct {
 	lastScale, lastOffX, lastOffY float32
 	origin                        lightbox.Origin
 	originIdx                     int
-	sourcePath                    string
 }
 
-func (st *lightboxMotionState) syncOwnedSource(c *ui.Context, open bool) {
+func (st *lightboxMotionState) releaseClosedSource(open bool) {
 	if !open && !st.flight.Animating() {
-		st.lastSource, st.sourcePath = nil, ""
-		anim.SetLightboxOwnedSource(c, "")
-		return
+		st.lastSource = nil
 	}
-	if st.origin.Valid() && st.sourcePath != "" {
-		anim.SetLightboxOwnedSource(c, st.sourcePath)
-		return
-	}
-	anim.SetLightboxOwnedSource(c, "")
 }
 
 func (st *lightboxMotionState) syncFromApp(
@@ -378,7 +369,7 @@ func (st *lightboxMotionState) syncFromApp(
 			st.flight.Reset()
 		}
 	}
-	st.syncOwnedSource(c, open)
+	st.releaseClosedSource(open)
 	return open, st.flight.Animating(), open && st.slide.Active
 }
 
@@ -403,11 +394,9 @@ func (st *lightboxMotionState) startSlideStep(
 	src, _ := resolve(cur)
 	st.lastSource = src
 	st.lastRest = ui.Rect{}
-	st.syncOwnedSource(c, true)
 }
 
 func (st *lightboxMotionState) setOrigin(idx int, cur state.LightboxImage) {
 	st.originIdx = idx
 	st.origin = lightbox.OriginFromRect(cur.OriginRect, ui.Rect{}, cur.OriginRadius)
-	st.sourcePath = cur.Path
 }

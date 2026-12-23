@@ -54,7 +54,6 @@ type cardController struct {
 	lbLastRest       ui.Rect
 	lbOpenRect       ui.Rect
 	lbOpenSent       bool
-	lbHiddenRef      *ui.Signal[string]
 	cancelLBCopy     func()
 	tileEls          map[int]ui.Element
 	ctxMenu          *overlay.PointMenuController[cardShotMenuPayload]
@@ -89,7 +88,6 @@ func newCardController(
 		lbSlideSig:       ui.NewSignal(false),
 		lbCopiedSig:      ui.NewSignal(false),
 		lbRevSig:         ui.NewSignal[uint64](0),
-		lbHiddenRef:      ui.NewSignal(""),
 		tileEls:          make(map[int]ui.Element),
 		ctxMenu:          overlay.NewPointMenuController[cardShotMenuPayload](),
 	}
@@ -98,13 +96,6 @@ func newCardController(
 func (ctrl *cardController) dispose() {
 	ctrl.disposed = true
 	ctrl.cancelCopyTimer()
-	ctrl.syncLightboxOwner("")
-}
-
-func (ctrl *cardController) syncLightboxOwner(mediaRef string) {
-	if ctrl != nil && ctrl.deps.SetLightboxOwned != nil {
-		ctrl.deps.SetLightboxOwned(strings.TrimSpace(mediaRef))
-	}
 }
 
 func (ctrl *cardController) cancelCopyTimer() {
@@ -445,8 +436,6 @@ func (ctrl *cardController) openLightboxAt(idx int, originRect ui.Rect, originRa
 	ctrl.lbLastRest = ui.Rect{}
 	ctrl.lbOpenRect = originRect
 	ctrl.lbOpenSent = false
-	ctrl.lbHiddenRef.Set(sh.MediaRef)
-	ctrl.syncLightboxOwner(sh.MediaRef)
 	origin := lightbox.OriginFromRect(originRect, ui.Rect{}, originRadius)
 	ctrl.lbFlight.StartOpen(ctrl.c.Now(), origin, ui.Untrack(ctrl.reducedOf))
 	ctrl.lbAnimSig.Set(ctrl.lbFlight.Animating())
@@ -483,10 +472,6 @@ func (ctrl *cardController) closeLightbox() {
 		targetOrigin, ui.Untrack(ctrl.reducedOf),
 	)
 	ctrl.lbAnimSig.Set(ctrl.lbFlight.Animating())
-	if !ctrl.lbFlight.Animating() {
-		ctrl.lbHiddenRef.Set("")
-		ctrl.syncLightboxOwner("")
-	}
 }
 
 func (ctrl *cardController) stepLightbox(delta int) {
@@ -508,8 +493,6 @@ func (ctrl *cardController) stepLightbox(delta int) {
 	ctrl.lbSlideSig.Set(ctrl.lbSlide.Active)
 	ctrl.lbIdxSig.Set(next)
 	ctrl.resetLightboxTransform()
-	ctrl.lbHiddenRef.Set(st.shots[next].MediaRef)
-	ctrl.syncLightboxOwner(st.shots[next].MediaRef)
 }
 
 func (ctrl *cardController) setLightboxScale(next float32) {
@@ -612,16 +595,10 @@ func (ctrl *cardController) buildCardLightbox() {
 		},
 		OnResetTransform: ctrl.resetLightboxTransform,
 		OnStepIndex:      ctrl.stepLightbox,
-		OnCloseComplete: func() {
-			if !ctrl.disposed {
-				ctrl.lbHiddenRef.Set("")
-			}
-			ctrl.syncLightboxOwner("")
-		},
-		AnimatingSig: ctrl.lbAnimSig,
-		SlidingSig:   ctrl.lbSlideSig,
-		LastSource:   &ctrl.lbLastSrc,
-		LastRest:     &ctrl.lbLastRest,
+		AnimatingSig:     ctrl.lbAnimSig,
+		SlidingSig:       ctrl.lbSlideSig,
+		LastSource:       &ctrl.lbLastSrc,
+		LastRest:         &ctrl.lbLastRest,
 		Labels: lightbox.Labels{
 			DialogLabel: func() string {
 				st := ctrl.stateSig.Get()

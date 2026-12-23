@@ -517,14 +517,7 @@ func TestGalleryDraftProtectionLightboxOwnershipAndLocateInSession(t *testing.T)
 	tester.Frame()
 	tester.Frame()
 
-	// 1. 画廊详情层绝不占用全局灯箱所有权（SetLightboxOwned 不应出现非空引用）。
-	for _, ref := range h.lightboxOwned {
-		if ref != "" {
-			t.Fatalf("gallery detail overlay must not claim lightbox ownership, got %v", h.lightboxOwned)
-		}
-	}
-
-	// 打开灯箱 -> 归属 b1.png -> 方向键切图 -> 归属 b2.png -> ESC 关闭 -> 释放 ""。
+	// 1. 打开全屏灯箱并按方向键切到 r2，ESC 关闭后详情层同步停在 r2。
 	if err := tester.Click(m.GalleryZoom()); err != nil {
 		t.Fatalf("click zoom: %v", err)
 	}
@@ -536,13 +529,6 @@ func TestGalleryDraftProtectionLightboxOwnershipAndLocateInSession(t *testing.T)
 	tester.Key(0, ui.KeyEscape)
 	tester.Advance(360 * time.Millisecond)
 	tester.Frame()
-
-	joinedOwned := strings.Join(h.lightboxOwned, ",")
-	if !strings.Contains(joinedOwned, "media://s1/b1.png") ||
-		!strings.Contains(joinedOwned, "media://s1/b2.png") ||
-		h.lightboxOwned[len(h.lightboxOwned)-1] != "" {
-		t.Fatalf("expected lightbox ownership sync b1 -> b2 -> '', got %v", h.lightboxOwned)
-	}
 
 	// 2. 灯箱已切到 r2 并同步详情，点击「在对话中查看」后经 deps.LocateInSession 透传 r2 的 sessionId/callId/mediaRef。
 	if err := tester.Click(m.GalleryLocateChat()); err != nil {

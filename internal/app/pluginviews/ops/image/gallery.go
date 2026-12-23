@@ -414,7 +414,6 @@ func (st *galleryState) buildGalleryLightbox(shownMemo *ui.Memo[*[]pluginapi.Med
 		st.lb.itemID = nextItem.ID
 		st.lb.indexSig.Set(nextIdx)
 		st.lb.ownedIDSig.Set(nextItem.ID)
-		st.syncLightboxOwner(nextItem.MediaRef)
 		resetTransform()
 		if st.openItemID != "" {
 			st.openDetailSettled(nextItem.ID)
@@ -498,7 +497,6 @@ func (st *galleryState) buildGalleryLightbox(shownMemo *ui.Memo[*[]pluginapi.Med
 		OnStepIndex:      stepIndex,
 		OnCloseComplete: func() {
 			st.lb.ownedIDSig.Set("")
-			st.syncLightboxOwner("")
 		},
 		AnimatingSig: st.lb.animSig,
 		SlidingSig:   st.lb.slidingSig,

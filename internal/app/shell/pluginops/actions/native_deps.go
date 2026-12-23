@@ -136,7 +136,6 @@ func (h *Host) ImageDeps(v pluginsurface.View, isGallery bool) viewsimage.Deps {
 		ApplyResult: func(resp pluginapi.MediaGalleryActionResponse) (viewsimage.ActionOutcome, error) {
 			return h.ApplyImageNativeActionOutcome(v, isGallery, resp)
 		},
-		SetLightboxOwned: newImageLightboxOwnerSync(c, resolveObject),
 		LocateInSession: func(sessionID, callID, mediaRef string) {
 			h.DispatchImageCardLocate(c, sessionID, callID, mediaRef)
 		},

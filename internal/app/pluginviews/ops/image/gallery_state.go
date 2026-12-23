@@ -197,13 +197,6 @@ func (st *galleryState) dispose() {
 	st.detailMotion.reset()
 	st.lb.flight.Reset()
 	st.lb.slide.Reset()
-	st.syncLightboxOwner("")
-}
-
-func (st *galleryState) syncLightboxOwner(mediaRef string) {
-	if st != nil && st.deps.SetLightboxOwned != nil {
-		st.deps.SetLightboxOwned(strings.TrimSpace(mediaRef))
-	}
 }
 
 func (st *galleryState) now() time.Time {

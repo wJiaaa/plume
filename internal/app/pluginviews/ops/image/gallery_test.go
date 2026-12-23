@@ -55,7 +55,6 @@ type galleryTestHarness struct {
 	actionCalls       []recordedActionCall
 	appliedResults    []pluginapi.MediaGalleryActionResponse
 	flights           []recordedFlight
-	lightboxOwned     []string
 	locateCalls       []recordedLocateCall
 	forceOutcome      *ActionOutcome
 	delayAction       bool
@@ -154,9 +153,6 @@ func (h *galleryTestHarness) deps() Deps {
 			h.flights = append(h.flights, recordedFlight{
 				Key: key, MediaRef: mediaRef, From: from, To: to, Opening: opening,
 			})
-		},
-		SetLightboxOwned: func(mediaRef string) {
-			h.lightboxOwned = append(h.lightboxOwned, mediaRef)
 		},
 		LocateInSession: func(sessionID, callID, mediaRef string) {
 			h.locateCalls = append(h.locateCalls, recordedLocateCall{

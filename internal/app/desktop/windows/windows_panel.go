@@ -330,7 +330,6 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	winScope := pw.EnsureScope(a.app)
 	winScope.BindOverlaysDomainBridge()
 	anim.BindWindowScrollClaim(c)
-	anim.BindWindowLightboxOwnership(c)
 	paneID := panelPopoutPaneID(pw)
 	overlays.BindPanelPopoutPaneID(paneID)
 

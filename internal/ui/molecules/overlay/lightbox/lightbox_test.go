@@ -507,3 +507,67 @@ func TestSlideTrackExitEnterInvariantsAndAsyncNilClearsLastSource(t *testing.T) 
 		t.Fatalf("切向未解码图片时必须清空 LastSource 与 LastRest 避免复绘旧图，got src=%v rest=%+v", lastSrc, lastRest)
 	}
 }
+
+func TestLightboxViewPaintsOpeningPoseOnFirstFrame(t *testing.T) {
+	redBmp := makeSolidTestBitmap(t, 420, 300, color.RGBA{R: 230, G: 45, B: 45, A: 255})
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	origin := Origin{Rect: ui.Rect{X: 40, Y: 360, W: 80, H: 80}, Radius: 8}
+
+	var fc FlightController
+	var slide SlideTrack
+	var lastSrc ui.ImageSource
+	var lastRest ui.Rect
+	openSig := ui.NewSignal(false)
+	animSig := ui.NewSignal(false)
+	scaleSig := ui.NewSignal[float32](1)
+	var ctx *ui.Context
+
+	tt := ui.NewTester(func() {
+		ctx = ui.Current()
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				View(ViewSpec{
+					Key:          "first-frame-lb",
+					Flight:       &fc,
+					Slide:        &slide,
+					Open:         openSig.Get,
+					Scale:        scaleSig.Get,
+					AnimatingSig: animSig,
+					LastSource:   &lastSrc,
+					LastRest:     &lastRest,
+					ResolveSource: func(int) (ui.ImageSource, bool, string) {
+						return redBmp, false, "hero.png"
+					},
+				})
+			})
+		})
+	}, 900, 620)
+	defer tt.Close()
+
+	tt.Frame()
+	fc.StartOpen(ctx.Now(), origin, false)
+	animSig.Set(fc.Animating())
+	openSig.Set(true)
+	// 打开后的首帧（仅单次 Frame）：虽然连续飞行画布 Overlay 先于舞台 Overlay 绘制，但首帧必须在源矩形立即绘制出飞行图像，零空白帧。
+	tt.Frame()
+
+	img := tt.Image()
+	redPixels := 0
+	for y := int(origin.Rect.Y) + 4; y < int(origin.Rect.Y+origin.Rect.H)-4; y++ {
+		for x := int(origin.Rect.X) + 4; x < int(origin.Rect.X+origin.Rect.W)-4; x++ {
+			px := img.RGBAAt(x, y)
+			if int(px.R) > int(px.G)+80 && int(px.R) > int(px.B)+80 {
+				redPixels++
+			}
+		}
+	}
+	if redPixels < 2000 {
+		t.Fatalf("打开灯箱首帧必须在 OriginRect 立即绘出飞行图像（不得因画布先于舞台 Draw 而空帧 1 帧），redPixels=%d", redPixels)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked: %v", u)
+	}
+	if s := tt.StaticEffects(); len(s) > 0 {
+		t.Fatalf("StaticEffects: %v", s)
+	}
+}

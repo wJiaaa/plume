@@ -482,8 +482,12 @@ func buildLightboxStageMedia(
 			maxW, maxH := max(float32(200), k.winW-120), max(float32(200), k.winH-140)
 			pxW, pxH, isVec := SourceIntrinsicSize(source)
 			dispW, dispH, fit := ComputeDisplaySize(pxW, pxH, isVec, k.dpr, maxW, maxH)
-			// 因为画布 Overlay 先于舞台绘制，构建期先写入新图居中矩形，避免切图首帧沿用旧图 LastRest 裁切新图。
-			syncResolvedMediaCache(spec, source, centeredRestRect(k.winW, k.winH, dispW, dispH))
+			rest := centeredRestRect(k.winW, k.winH, dispW, dispH)
+			// 因为画布 Overlay 先于舞台绘制，构建期先写入新图居中矩形与展开目标姿态，避免首帧空窗或切图沿用旧图 LastRest。
+			syncResolvedMediaCache(spec, source, rest)
+			if spec.Flight.Phase == PhaseOpening && rest.W > 0 && rest.H > 0 {
+				spec.Flight.SetTarget(rest, r.Peek().RCard)
+			}
 			if spec.OnFitScaleChanged != nil {
 				f := fit
 				c.Post(func() { spec.OnFitScaleChanged(f) })
