@@ -202,14 +202,18 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 	}
 }
 
-// RevealOrFocusTab 展开并选中指定停靠标签，若已弹出独立副窗则直接聚焦该副窗；不存在时返回 false。
+// RevealOrFocusTab 展开并选中指定停靠标签，若已弹出独立副窗则直接聚焦该副窗并同步通知面板域刷新；不存在时返回 false。
 func (c *Controller) RevealOrFocusTab(tabID int) bool {
 	if c == nil || tabID <= 0 {
 		return false
 	}
 	if c.detached[tabID] != nil {
 		if c.host != nil && c.host.FocusPopoutWindowByTabID != nil {
-			return c.host.FocusPopoutWindowByTabID(tabID)
+			if c.host.FocusPopoutWindowByTabID(tabID) {
+				// 因为 FocusPopoutWindowByTabID 仅聚焦 OS 窗口而不触发面板域重绘，所以补发 DomainPanel 驱动副窗标题栏原地刷新。
+				c.notifyPanelOverlay()
+				return true
+			}
 		}
 		return false
 	}
@@ -266,7 +270,7 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 				for _, id := range c.sortedDetachedIDs() {
 					dt := c.detached[id]
 					if dt != nil && dt.Ref.Kind == string(kind) && dt.OriginOwner.SessionID == c.activeScope.SessionID {
-						if c.host != nil && c.host.FocusPopoutWindowByTabID != nil && c.host.FocusPopoutWindowByTabID(id) {
+						if c.RevealOrFocusTab(id) {
 							return
 						}
 					}

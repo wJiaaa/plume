@@ -21,6 +21,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
@@ -267,7 +268,7 @@ func attachBrowserPluginForTitleParity(t *testing.T, h *harness) *pluginruntime.
 }
 
 // waitBrowserMountAndTitleSettled 同步等待浏览器原生挂载提交、commitPendingNativeMount 锁外 OnInvalidate 派发落稳及目标标题同步完成。
-func waitBrowserMountAndTitleSettled(h *harness, browserKind, wantTitle string, pluginsBeforeMount uint64) {
+func waitBrowserMountAndTitleSettled(h *harness, tabID int, browserKind, wantTitle string, pluginsBeforeMount uint64) {
 	h.t.Helper()
 	h.applyUntil("等待原生挂载、挂载域失效通知和初始面板标题同步完成", func() bool {
 		h.tester.Frame()
@@ -283,7 +284,7 @@ func waitBrowserMountAndTitleSettled(h *harness, browserKind, wantTitle string, 
 		if h.app.Signals.Signal(kit.DomainPlugins).Peek() <= pluginsBeforeMount {
 			return false
 		}
-		meta, ok := h.app.pluginUIMgr.PanelMeta(0, browserKind)
+		meta, ok := h.app.pluginUIMgr.PanelMetaFor(tabID, browserKind, true)
 		return ok && meta.HasTitle && strings.TrimSpace(meta.Title) == wantTitle
 	})
 	drainTestUpdates(h)
@@ -305,14 +306,20 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	}
 	sid := sess.ID
 	h.app.CommitActiveSession(sid)
+	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 	drainTestUpdates(h)
 	pluginsBeforeMount := h.app.Signals.Signal(kit.DomainPlugins).Peek()
 	h.app.web.OpenBrowserPanel(sid)
 	h.settle()
+	activeTab, ok := h.activePanelTab()
+	if !ok {
+		t.Fatal("打开浏览器面板后应存在激活标签")
+	}
 
 	lease := deskweb.Lease{PluginID: webbrowser.PluginID, InstanceGen: pluginRT.InstanceGen(webbrowser.PluginID)}
 	svc.RegisterLease(lease)
-	surfID := h.app.web.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	browserKind := h.app.web.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	surfID := h.app.web.BrowserPanelSurfaceID(activeTab.ID)
 
 	t1Target, err := deskweb.ResolveTarget("https://example.com/one", deskweb.PolicyOptions{})
 	if err != nil {
@@ -330,9 +337,8 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenTab tab2: %v", err)
 	}
-	browserKind := h.app.web.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
 	// 首帧挂载完成会通过锁外 OnInvalidate 通知面板和插件域，采样前先确认挂载提交、失效通知与 tab2 标题同步全部落稳。
-	waitBrowserMountAndTitleSettled(h, browserKind, tab2.URL, pluginsBeforeMount)
+	waitBrowserMountAndTitleSettled(h, activeTab.ID, browserKind, tab2.URL, pluginsBeforeMount)
 
 	panelSig := h.app.Signals.Signal(kit.DomainPanel)
 	pluginsSig := h.app.Signals.Signal(kit.DomainPlugins)
@@ -376,7 +382,7 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	// 等待步骤 3 SwitchTab 触发的异步插件标题回写（tab1）落稳后再测手动 SetSlotTitle 去重，避免异步回调覆盖测试标题。
 	h.applyUntil("等待 tab1 切换后插件标题同步落稳", func() bool {
 		h.tester.Frame()
-		meta, ok := h.app.pluginUIMgr.PanelMeta(0, browserKind)
+		meta, ok := h.app.pluginUIMgr.PanelMetaFor(activeTab.ID, browserKind, true)
 		return ok && meta.HasTitle && strings.TrimSpace(meta.Title) == tab1.URL
 	})
 	drainTestUpdates(h)
@@ -385,7 +391,7 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	// 相同标题（含空白变体）与空标题严格去重、零通知。
 	beforeSetPanel := panelSig.Peek()
 	beforeSetPlugins := pluginsSig.Peek()
-	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, webbrowser.PanelSlotID, "Docs Home")
+	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, "Docs Home")
 	drainTestUpdates(h)
 	if panelSig.Peek() <= beforeSetPanel {
 		t.Fatalf("SetSlotTitle 变更标题应通知 kit.DomainPanel：%d -> %d", beforeSetPanel, panelSig.Peek())
@@ -397,7 +403,7 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	dupPanel := panelSig.Peek()
 	dupPlugins := pluginsSig.Peek()
 	for _, dup := range []string{"Docs Home", "  Docs Home  "} {
-		h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, webbrowser.PanelSlotID, dup)
+		h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, dup)
 	}
 	drainTestUpdates(h)
 	if panelSig.Peek() != dupPanel || pluginsSig.Peek() != dupPlugins {
@@ -406,12 +412,12 @@ func TestOnPageTitleUpdatedNarrowsSignalsAndDeduplicates(t *testing.T) {
 	}
 
 	// 清除标题后再次传入空/纯空白标题亦必须零通知。
-	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, webbrowser.PanelSlotID, "")
+	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, "")
 	drainTestUpdates(h)
 	emptyPanel := panelSig.Peek()
 	emptyPlugins := pluginsSig.Peek()
 	for _, empty := range []string{"", "   "} {
-		h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, webbrowser.PanelSlotID, empty)
+		h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, surfID, empty)
 	}
 	drainTestUpdates(h)
 	if panelSig.Peek() != emptyPanel || pluginsSig.Peek() != emptyPlugins {
@@ -439,21 +445,22 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	}
 	sid := sess.ID
 	h.app.CommitActiveSession(sid)
+	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 
 	lease := deskweb.Lease{PluginID: webbrowser.PluginID, InstanceGen: pluginRT.InstanceGen(webbrowser.PluginID)}
 	svc.RegisterLease(lease)
-	surfID := h.app.web.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
+	browserKind := h.app.web.PanelSurfaceID(webbrowser.PluginID, webbrowser.PanelSlotID)
 
 	target, err := deskweb.ResolveTarget("https://example.com/popout", deskweb.PolicyOptions{})
 	if err != nil {
 		t.Fatalf("ResolveTarget: %v", err)
 	}
-	tab1, _, err := svc.BrowserManager().OpenTabWithLease(context.Background(), lease, sid, surfID, target, true, false)
+	tab1, _, err := svc.BrowserManager().OpenTabWithLease(context.Background(), lease, sid, browserKind, target, true, false)
 	if err != nil {
 		t.Fatalf("OpenTab: %v", err)
 	}
 	target2, _ := deskweb.ResolveTarget("https://example.com/popout-2", deskweb.PolicyOptions{})
-	_, _, err = svc.BrowserManager().OpenTabWithLease(context.Background(), lease, sid, surfID, target2, true, false)
+	_, _, err = svc.BrowserManager().OpenTabWithLease(context.Background(), lease, sid, browserKind, target2, true, false)
 	if err != nil {
 		t.Fatalf("OpenTab 2: %v", err)
 	}
@@ -482,13 +489,13 @@ func TestOnPageTitleUpdatedRefreshesPopoutWindowWithoutDomainPlugins(t *testing.
 	// 2. 弹出独立浏览器窗后（主面板关闭）：标签变更必须通知 DomainPanel 刷新弹出窗，且不广播 DomainPlugins。
 	pluginsBeforeMount := pluginsSig.Peek()
 	h.app.web.OpenBrowserPanel(sid)
-	// 因为首次打开浏览器面板触发的原生挂载与初始标题同步也会通知 DomainPlugins，
-	// 所以先等待主窗首帧挂载、锁外 OnInvalidate 与初始标题全部落稳并排空事件队列，再弹出副窗采样，避免异步挂载迟落污染断言窗口。
-	waitBrowserMountAndTitleSettled(h, surfID, tab1.URL, pluginsBeforeMount)
 	activeTab, ok := h.activePanelTab()
 	if !ok {
 		t.Fatal("expected active browser panel tab before popout")
 	}
+	// 因为首次打开浏览器面板触发的原生挂载与初始标题同步也会通知 DomainPlugins，
+	// 所以先等待主窗首帧挂载、锁外 OnInvalidate 与初始标题全部落稳并排空事件队列，再弹出副窗采样，避免异步挂载迟落污染断言窗口。
+	waitBrowserMountAndTitleSettled(h, activeTab.ID, browserKind, tab1.URL, pluginsBeforeMount)
 	deskwin.PopoutPanelTab(&h.app.App, &h.app.desktop.windows, activeTab.ID)
 	drainTestUpdates(h)
 	if len(deskwin.PopoutPanelWindows(&h.app.desktop.windows)) != 1 || h.app.panelCtrl.IsPanelOpen() {
@@ -522,7 +529,11 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 		return fw
 	}
 
-	attachBrowserPluginForTitleParity(t, h)
+	drv := newE2EFakeWebDriver(t)
+	const pageURL = "https://example.com/guide"
+	drv.setPage(pageURL, "Stale Popout Title", "GUIDE_BODY")
+	svc := h.app.web.EnsureServiceWithDriver(drv)
+	pluginRT := attachBrowserPluginForTitleParity(t, h)
 	h.settle()
 
 	sess, err := h.store.Create(context.Background())
@@ -531,6 +542,7 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 	}
 	sid := sess.ID
 	h.app.CommitActiveSession(sid)
+	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 
 	h.app.web.OpenBrowserPanel(sid)
 	h.settle()
@@ -538,7 +550,17 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 	if !ok {
 		t.Fatal("打开浏览器面板后应存在激活标签")
 	}
-	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, webbrowser.PanelSlotID, "Stale Popout Title")
+	lease := deskweb.Lease{PluginID: webbrowser.PluginID, InstanceGen: pluginRT.InstanceGen(webbrowser.PluginID)}
+	svc.RegisterLease(lease)
+	surfID := h.app.web.BrowserPanelSurfaceID(activeTab.ID)
+	target, err := deskweb.ResolveTarget(pageURL, deskweb.PolicyOptions{})
+	if err != nil {
+		t.Fatalf("ResolveTarget: %v", err)
+	}
+	tab, _, err := svc.BrowserManager().OpenTabWithLease(context.Background(), lease, sid, surfID, target, true, false)
+	if err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
 	h.settle()
 	deskwin.PopoutPanelTab(&h.app.App, &h.app.desktop.windows, activeTab.ID)
 	h.settle()
@@ -547,6 +569,11 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 		t.Fatalf("期望弹出 1 个独立浏览器窗口，实际=%d", len(pws))
 	}
 	pw := pws[0]
+	_, rawHandle, err := svc.BrowserManager().ResolveHandle(context.Background(), sid, tab.ID, false)
+	if err != nil || rawHandle == nil {
+		t.Fatalf("弹出后解析浏览器句柄失败：err=%v", err)
+	}
+	fakePage := rawHandle.(*e2eFakeBrowserPage)
 	mZH := locales.In("zh-Hans")
 
 	panelWatches := 0
@@ -565,9 +592,11 @@ func TestEnsureBrowserPopoutNotifiesPanelDomain(t *testing.T) {
 	}
 	beforeWatches := panelWatches
 
-	// 更新浏览器标签标题并再次调用 openBrowserPanel：应聚焦现有副窗、不克隆主面板标签，并发出 DomainPanel 驱动标题原地刷新。
+	// 更新浏览器网页标题（不先发域通知）并再次调用 openBrowserPanel：应聚焦现有副窗、不克隆主面板标签，并发出 DomainPanel 驱动标题原地刷新。
 	const wantTitle = "Example Guide"
-	h.app.pluginUIMgr.SetSlotTitle(webbrowser.PluginID, webbrowser.PanelSlotID, wantTitle)
+	fakePage.mu.Lock()
+	fakePage.title = wantTitle
+	fakePage.mu.Unlock()
 	h.app.web.OpenBrowserPanel(sid)
 	h.settle()
 	tt.Frame()
