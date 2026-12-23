@@ -6,7 +6,7 @@ import re
 import sys
 
 MAX_LINES = 650
-SKIP_DIRS = {".git", ".mygo", "build", "node_modules", "vendor", ".agents", "testdata"}
+SKIP_DIRS = {".git", ".mygo", "build", "node_modules", "vendor", ".agents", ".claude", "testdata"}
 RE_GENERATED = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
 
 
