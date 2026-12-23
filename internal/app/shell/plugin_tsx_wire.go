@@ -351,6 +351,7 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 				ReadOnly:       opts.ReadOnly,
 				HidePermission: opts.HidePermission,
 				ClaimApprovals: opts.ClaimApprovals,
+				Visible:        opts.Visible,
 			})
 		},
 		SendPrompt: func(pluginID, surfaceID, scopeKey, text string) bool {

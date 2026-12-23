@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
@@ -535,4 +536,94 @@ func (m *Manager) runPTYRelay(key termRelayKey, r *ptyRelay, src TerminalConn) {
 			return
 		}
 	}
+}
+
+// IsTSXRailPage 报告目标独立主舞台页是否由外置 presentation="tsx" 视图承载（可纳入有限保活池）。
+func (a *ExternalUIAdapter) IsTSXRailPage(pageID string) bool {
+	if a == nil {
+		return false
+	}
+	e, ok := a.findSlot(pluginapi.UISlotPage, strings.TrimSpace(pageID))
+	return ok && e.Slot.Presentation == pluginapi.PresentationTSX && e.Origin != "builtin"
+}
+
+// SyncActiveTSXRailPage 同步主窗口当前活跃的外部 TSX 独立页（空串或非 TSX 页表示切离）：
+// 切离页转入隐藏保活并启动空闲回收计时，目标页恢复可见态并刷新 LRU 序；同时清理目录中已移除的过期保活槽位。
+func (a *ExternalUIAdapter) SyncActiveTSXRailPage(pageID string) {
+	if a == nil || a.tsxKeepAlive == nil {
+		return
+	}
+	a.tsxKeepAlive.Prune(a.IsTSXRailPage)
+	pid := strings.TrimSpace(pageID)
+	if pid == "" || !a.IsTSXRailPage(pid) {
+		a.tsxKeepAlive.SyncActive("", "", nil)
+		return
+	}
+	entry, ok := a.findSlot(pluginapi.UISlotPage, pid)
+	if !ok {
+		a.tsxKeepAlive.SyncActive("", "", nil)
+		return
+	}
+	surfs := []string{pid}
+	if sb, hasSB := a.findPageSidebarSlot(pid); hasSB && sb.Slot.Presentation == pluginapi.PresentationTSX {
+		surfs = append(surfs, externalSlotKey(sb.PluginID, sb.Slot.ID))
+	}
+	a.tsxKeepAlive.SyncActive(pid, entry.PluginID, surfs)
+}
+
+// KeptTSXRailPages 返回当前主舞台保活池中按插入顺序稳定的外部 TSX 独立页 ID 列表（供 ui.For 零重建复用）。
+func (a *ExternalUIAdapter) KeptTSXRailPages() []string {
+	if a == nil || a.tsxKeepAlive == nil {
+		return nil
+	}
+	return a.tsxKeepAlive.KeptPages()
+}
+
+// KeptTSXRailPageSidebars 返回当前保活池中声明了自定义侧栏槽位的外部 TSX 独立页 ID 列表，
+// 保证常驻侧栏与主舞台对同一页面的保活与淘汰严格同生共死。
+func (a *ExternalUIAdapter) KeptTSXRailPageSidebars() []string {
+	kept := a.KeptTSXRailPages()
+	if len(kept) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(kept))
+	for _, id := range kept {
+		if a.HasRailPageSidebar(id) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// SetTSXPageKeepAliveLimits 调整外部 TSX 独立页保活上限与离页空闲淘汰时长（主要供单测确定性验证使用）。
+func (a *ExternalUIAdapter) SetTSXPageKeepAliveLimits(maxPages int, idleTTL time.Duration) {
+	if a != nil && a.tsxKeepAlive != nil {
+		a.tsxKeepAlive.SetLimits(maxPages, idleTTL)
+	}
+}
+
+func (a *ExternalUIAdapter) cleanupTSXPlugin(pluginID, reason string) {
+	if a == nil {
+		return
+	}
+	if a.tsxHost != nil {
+		a.tsxHost.UnmountPlugin(pluginID, reason)
+		return
+	}
+	if a.tsxKeepAlive != nil {
+		a.tsxKeepAlive.DropPlugin(pluginID)
+	}
+}
+
+func (a *ExternalUIAdapter) cleanupTSXPluginBefore(pluginID string, maxMountSeq uint64, reason string) bool {
+	if a == nil {
+		return true
+	}
+	if a.tsxHost == nil {
+		if a.tsxKeepAlive != nil {
+			a.tsxKeepAlive.DropPlugin(pluginID)
+		}
+		return true
+	}
+	return a.tsxHost.UnmountPluginBefore(pluginID, maxMountSeq, reason)
 }

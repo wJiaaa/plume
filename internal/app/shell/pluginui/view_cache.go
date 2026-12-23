@@ -213,6 +213,8 @@ func (a *ExternalUIAdapter) CloseTSXHost() {
 	if a.tsxHost != nil {
 		a.tsxHost.Close()
 		a.tsxHost = nil
+	} else if a.tsxKeepAlive != nil {
+		a.tsxKeepAlive.Close()
 	}
 }
 
@@ -538,19 +540,6 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 		InitialContext: initCtx,
 	}, fillHeight)
 	return true
-}
-
-func (a *ExternalUIAdapter) cleanupTSXPlugin(pluginID, reason string) {
-	if a != nil && a.tsxHost != nil {
-		a.tsxHost.UnmountPlugin(pluginID, reason)
-	}
-}
-
-func (a *ExternalUIAdapter) cleanupTSXPluginBefore(pluginID string, maxMountSeq uint64, reason string) bool {
-	if a == nil || a.tsxHost == nil {
-		return true
-	}
-	return a.tsxHost.UnmountPluginBefore(pluginID, maxMountSeq, reason)
 }
 
 func (a *ExternalUIAdapter) cleanupTSXSurface(surfaceID, reason string) {

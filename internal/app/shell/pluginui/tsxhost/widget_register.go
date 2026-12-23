@@ -122,6 +122,12 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 		IsClosed: func() bool {
 			return rec == nil || rec.closed.Load()
 		},
+		SurfaceVisible: func() bool {
+			if rec == nil || rec.surfaceVisible == nil {
+				return true
+			}
+			return rec.surfaceVisible.Get()
+		},
 	}
 	if host != nil {
 		embHooks.BuildChatPane = host.BuildChatPane

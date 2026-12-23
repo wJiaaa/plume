@@ -1,0 +1,404 @@
+// tsx_page_keepalive_test.go 验证外部 TSX 独立页（含配套 page_sidebar）的有限保活池、surfaceVisible 信号、
+// LRU 淘汰、离页空闲卸载以及插件停用清理。
+package pluginui
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestTSXRailPageKeepAlivePreservesStateAndSurfaceVisible(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	var mountPageCount atomic.Int32
+	var mountSidebarCount atomic.Int32
+	var unmountCount atomic.Int32
+	var visRPCMu sync.Mutex
+	var visHistory []bool
+
+	rt.mountFn = func(_ context.Context, _ string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+		if req.Kind == pluginapi.UISlotPageSidebar {
+			mountSidebarCount.Add(1)
+		} else {
+			mountPageCount.Add(1)
+		}
+		return nil, "inst-ka-1", nil
+	}
+	rt.unmountFn = func(_, _ string, _ pluginapi.UIUnmountBody) error {
+		unmountCount.Add(1)
+		return nil
+	}
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		if req.Method == "ka.vis" {
+			var in struct {
+				Visible bool `json:"visible"`
+			}
+			_ = json.Unmarshal(req.Args, &in)
+			visRPCMu.Lock()
+			visHistory = append(visHistory, in.Visible)
+			visRPCMu.Unlock()
+		}
+		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+	}
+
+	const pluginID = "com.acme.ka"
+	pageSrc := `
+import { Column, Text, createSignal, createEffect } from "mygo/ui"
+import { PlumeButton, PlumeHost, useSignal } from "mygo/go"
+
+export default function KeepAlivePage() {
+  const [surfaceVisible] = useSignal<boolean>("surfaceVisible")
+  const [draftCount, setDraftCount] = createSignal(0)
+  createEffect(() => {
+    const vis = surfaceVisible()
+    void PlumeHost.rpc("ka.vis", { visible: vis }).catch(() => {})
+  })
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 6 }}>
+      <Text>{() => "page-draft:" + String(draftCount()) + ":vis:" + String(surfaceVisible())}</Text>
+      <PlumeButton text="IncDraft" onClick={() => setDraftCount(draftCount() + 1)} />
+    </Column>
+  )
+}
+`
+	sidebarSrc := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeButton } from "mygo/go"
+
+export default function KeepAliveSidebar() {
+  const [filter, setFilter] = createSignal("all")
+  return (
+    <Column style={{ width: "fill", gap: 6 }}>
+      <Text>{() => "sb-filter:" + filter()}</Text>
+      <PlumeButton text="PinFilter" onClick={() => setFilter("pinned")} />
+    </Column>
+  )
+}
+`
+	stageMultiTSXFixture(t, rt, pluginID, "gen-1", map[string]string{
+		"Page.tsx":    pageSrc,
+		"Sidebar.tsx": sidebarSrc,
+	})
+
+	pageID := externalSlotKey(pluginID, "main")
+	catalog := []ExternalSlotEntry{
+		{
+			PluginID: pluginID, DisplayName: "KA", Generation: "gen-1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{
+				Kind: pluginapi.UISlotPage, ID: "main", Title: "KA",
+				Presentation: pluginapi.PresentationTSX, Entry: "ui/Page.tsx",
+			},
+		},
+		{
+			PluginID: pluginID, DisplayName: "KA", Generation: "gen-1", Origin: "local",
+			Slot: pluginapi.UISlotDecl{
+				Kind: pluginapi.UISlotPageSidebar, ID: "hosts", PageID: "main", Title: "Hosts",
+				Presentation: pluginapi.PresentationTSX, Entry: "ui/Sidebar.tsx",
+			},
+		},
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		Surfaces:  pluginsurface.NewState(nil),
+		CatalogFn: func() []ExternalSlotEntry { return catalog },
+	})
+	defer adapter.CloseTSXHost()
+
+	activePage := ui.NewSignal(pageID)
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.ApplyContext(pal.Peek())
+
+		c := ui.Current()
+		first := true
+		ui.Watch(activePage.Get, func(next, _ string) {
+			if first {
+				first = false
+				if next != "" && c != nil {
+					c.Post(func() { adapter.SyncActiveTSXRailPage(next) })
+				}
+				return
+			}
+			adapter.SyncActiveTSXRailPage(next)
+		})
+
+		keptPages := ui.NewMemoFunc(adapter.KeptTSXRailPages, slices.Equal)
+		keptSidebars := ui.NewMemoFunc(adapter.KeptTSXRailPageSidebars, slices.Equal)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Key("sb-host").Style(s.Width(220), s.Height(s.Fill)).Children(func() {
+				ui.For(keptSidebars, func(id string) string { return id }, func(pid string) {
+					ui.Box().Key("sb-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
+						return activePage.Get() != pid
+					}).Children(func() {
+						adapter.BuildRailPageSidebar(locales.In("en"), stateplugins.PageSidebarReq{
+							PageID: pid, Width: 220,
+						})
+					})
+				})
+			})
+			ui.Box().Key("page-host").Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+				ui.For(keptPages, func(id string) string { return id }, func(pid string) {
+					ui.Box().Key("pg-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
+						return activePage.Get() != pid
+					}).Children(func() {
+						adapter.BuildRailPage(locales.In("en"), pid, 0, 0)
+					})
+				})
+			})
+		})
+	}, 800, 500)
+	defer tt.Close()
+
+	waitForTestText(t, tt, "page-draft:0:vis:true")
+	waitForTestText(t, tt, "sb-filter:all")
+
+	// 在页面与侧栏内各自修改本地状态。
+	if err := tt.Click("IncDraft"); err != nil {
+		t.Fatalf("click IncDraft: %v", err)
+	}
+	if err := tt.Click("PinFilter"); err != nil {
+		t.Fatalf("click PinFilter: %v", err)
+	}
+	waitForTestText(t, tt, "page-draft:1:vis:true")
+	waitForTestText(t, tt, "sb-filter:pinned")
+
+	// 切离独立页：页面与侧栏应转入隐藏态，surfaceVisible 切为 false，且不触发 UnmountUI。
+	activePage.Set("")
+	tt.Frame()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		visRPCMu.Lock()
+		gotFalse := len(visHistory) > 0 && !visHistory[len(visHistory)-1]
+		visRPCMu.Unlock()
+		if gotFalse {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	visRPCMu.Lock()
+	lastHiddenVis := len(visHistory) > 0 && !visHistory[len(visHistory)-1]
+	visRPCMu.Unlock()
+	if !lastHiddenVis {
+		t.Fatalf("expected surfaceVisible=false reported on page hide, history=%v", visHistory)
+	}
+	if unmountCount.Load() != 0 {
+		t.Fatalf("expected kept-alive page not unmounted while hidden, unmountCount=%d", unmountCount.Load())
+	}
+
+	// 切回独立页：页面与侧栏原活体直接恢复，本地状态与挂载计数均保持不变，surfaceVisible 恢复 true。
+	activePage.Set(pageID)
+	tt.Frame()
+	waitForTestText(t, tt, "page-draft:1:vis:true")
+	waitForTestText(t, tt, "sb-filter:pinned")
+	if mountPageCount.Load() != 1 || mountSidebarCount.Load() != 1 {
+		t.Fatalf("expected single mount across hide/show, got page=%d sidebar=%d", mountPageCount.Load(), mountSidebarCount.Load())
+	}
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) != 0 {
+		t.Fatalf("unexpected static effects: %v", got)
+	}
+}
+
+func TestTSXRailPageKeepAliveLRUEvictionAndIdleUnmountBothPageAndSidebar(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	var unmountedMu sync.Mutex
+	unmounted := map[string]int{}
+	rt.mountFn = func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+		return nil, "inst-evict-1", nil
+	}
+	rt.unmountFn = func(_, _ string, body pluginapi.UIUnmountBody) error {
+		unmountedMu.Lock()
+		unmounted[body.SurfaceID]++
+		unmountedMu.Unlock()
+		return nil
+	}
+
+	src := `
+import { Column, Text } from "mygo/ui"
+export default function SimpleView() {
+  return <Column><Text>alive</Text></Column>
+}
+`
+	plugins := []string{"com.acme.p1", "com.acme.p2", "com.acme.p3"}
+	var catalog []ExternalSlotEntry
+	pageIDs := make([]string, 0, len(plugins))
+	for _, pid := range plugins {
+		stageTSXSourceFixture(t, rt, pid, "gen-1", "View.tsx", src)
+		pageIDs = append(pageIDs, externalSlotKey(pid, "main"))
+		catalog = append(catalog,
+			ExternalSlotEntry{
+				PluginID: pid, DisplayName: pid, Generation: "gen-1", Origin: "local",
+				Slot: pluginapi.UISlotDecl{
+					Kind: pluginapi.UISlotPage, ID: "main", Title: pid,
+					Presentation: pluginapi.PresentationTSX, Entry: "ui/View.tsx",
+				},
+			},
+			ExternalSlotEntry{
+				PluginID: pid, DisplayName: pid, Generation: "gen-1", Origin: "local",
+				Slot: pluginapi.UISlotDecl{
+					Kind: pluginapi.UISlotPageSidebar, ID: "sb", PageID: "main", Title: "SB",
+					Presentation: pluginapi.PresentationTSX, Entry: "ui/View.tsx",
+				},
+			},
+		)
+	}
+
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		Surfaces:  pluginsurface.NewState(nil),
+		CatalogFn: func() []ExternalSlotEntry { return catalog },
+	})
+	defer adapter.CloseTSXHost()
+	adapter.SetTSXPageKeepAliveLimits(2, 80*time.Millisecond)
+
+	activePage := ui.NewSignal(pageIDs[0])
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+
+		c := ui.Current()
+		first := true
+		ui.Watch(activePage.Get, func(next, _ string) {
+			if first {
+				first = false
+				if next != "" && c != nil {
+					c.Post(func() { adapter.SyncActiveTSXRailPage(next) })
+				}
+				return
+			}
+			adapter.SyncActiveTSXRailPage(next)
+		})
+
+		keptPages := ui.NewMemoFunc(adapter.KeptTSXRailPages, slices.Equal)
+		keptSidebars := ui.NewMemoFunc(adapter.KeptTSXRailPageSidebars, slices.Equal)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Width(180), s.Height(s.Fill)).Children(func() {
+				ui.For(keptSidebars, func(id string) string { return id }, func(pid string) {
+					ui.Box().Key("sb-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
+						return activePage.Get() != pid
+					}).Children(func() {
+						adapter.BuildRailPageSidebar(locales.In("en"), stateplugins.PageSidebarReq{PageID: pid, Width: 180})
+					})
+				})
+			})
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+				ui.For(keptPages, func(id string) string { return id }, func(pid string) {
+					ui.Box().Key("pg-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
+						return activePage.Get() != pid
+					}).Children(func() {
+						adapter.BuildRailPage(locales.In("en"), pid, 0, 0)
+					})
+				})
+			})
+		})
+	}, 720, 400)
+	defer tt.Close()
+
+	waitMounted := func(surfaceID string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tt.Frame()
+			if _, gen, _, _, ok := mgr.ActiveSurfaceIdentity(surfaceID); ok && gen == "inst-evict-1" {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for mount of %q", surfaceID)
+	}
+	waitUnmounted := func(surfaceID string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tt.Frame()
+			unmountedMu.Lock()
+			cnt := unmounted[surfaceID]
+			unmountedMu.Unlock()
+			if cnt > 0 {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for UnmountUI of %q", surfaceID)
+	}
+
+	p1SidebarID := externalSlotKey("com.acme.p1", "sb")
+	p2SidebarID := externalSlotKey("com.acme.p2", "sb")
+	p3SidebarID := externalSlotKey("com.acme.p3", "sb")
+
+	waitMounted(pageIDs[0])
+	waitMounted(p1SidebarID)
+
+	// 打开第 2 页与第 3 页：保活上限为 2，第 1 页及其配套侧栏必须被 LRU 淘汰并双双发送 UnmountUI。
+	activePage.Set(pageIDs[1])
+	waitMounted(pageIDs[1])
+	waitMounted(p2SidebarID)
+
+	activePage.Set(pageIDs[2])
+	waitMounted(pageIDs[2])
+	waitMounted(p3SidebarID)
+
+	waitUnmounted(pageIDs[0])
+	waitUnmounted(p1SidebarID)
+	if kept := adapter.tsxKeepAlive.KeptPagesPeek(); !slices.Equal(kept, []string{pageIDs[1], pageIDs[2]}) {
+		t.Fatalf("expected LRU kept pages [p2, p3], got %v", kept)
+	}
+
+	// 切离全部独立页：等待空闲超时（80ms）后，剩余隐藏页及其配套侧栏均应自动卸载并发送 UnmountUI。
+	activePage.Set("")
+	tt.Frame()
+	waitUnmounted(pageIDs[1])
+	waitUnmounted(p2SidebarID)
+	waitUnmounted(pageIDs[2])
+	waitUnmounted(p3SidebarID)
+	if kept := adapter.tsxKeepAlive.KeptPagesPeek(); len(kept) != 0 {
+		t.Fatalf("expected empty keep-alive pool after idle eviction, got %v", kept)
+	}
+}
+
+func stageMultiTSXFixture(t *testing.T, rt *fakeRuntime, pluginID, gen string, files map[string]string) {
+	t.Helper()
+	uiDir := filepath.Join(t.TempDir(), "ui")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatalf("mkdir ui: %v", err)
+	}
+	assets := make([]pluginapi.AssetDigest, 0, len(files))
+	for name, src := range files {
+		raw := []byte(src)
+		if err := os.WriteFile(filepath.Join(uiDir, name), raw, 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		sum := sha256.Sum256(raw)
+		assets = append(assets, pluginapi.AssetDigest{
+			Path:   "ui/" + name,
+			SHA256: hex.EncodeToString(sum[:]),
+			Size:   int64(len(raw)),
+		})
+	}
+	rt.mu.Lock()
+	rt.staged[pluginID] = stagedFixture{dir: uiDir, gen: gen, assets: assets}
+	rt.mu.Unlock()
+}

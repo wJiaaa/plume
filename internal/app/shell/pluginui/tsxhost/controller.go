@@ -17,8 +17,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/ui/atoms/feedback"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -47,6 +45,7 @@ type surfaceRecord struct {
 	themeTokens          *ui.Signal[ThemeTokens]
 	windowActive         *ui.Signal[bool]
 	windowHidden         *ui.Signal[bool]
+	surfaceVisible       *ui.Signal[bool]
 	surfaceWidth         *ui.Signal[float64]
 	surfaceHeight        *ui.Signal[float64]
 	bridge               *pluginHostBridge
@@ -174,6 +173,7 @@ type Controller struct {
 	surfaces     map[string]*surfaceRecord
 	liveSurfaces atomic.Pointer[map[string]*surfaceRecord]
 	viewCache    atomic.Pointer[map[tsxViewCacheKey][]byte]
+	keepAlive    *PageKeepAlive
 }
 
 // New 构造主线程独占的 TSX 视图宿主控制器。
@@ -208,7 +208,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 		return
 	}
 
-	if spec.UISlot == uischema.SlotPage || spec.UISlot == uischema.SlotSettings {
+	if spec.UISlot == uischema.SlotPage || spec.UISlot == uischema.SlotPageSidebar || spec.UISlot == uischema.SlotSettings {
 		token := rec.renderToken.Add(1)
 		sid := rec.key.surfaceID
 		ui.OnCleanup(func() {
@@ -292,6 +292,9 @@ func (c *Controller) UnmountMatching(match func(MountSpec) bool, reason string) 
 // UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例，并清空其跨重挂载视图快照缓存。
 func (c *Controller) UnmountPlugin(pluginID, reason string) {
 	pid := strings.TrimSpace(pluginID)
+	if c != nil && c.keepAlive != nil {
+		c.keepAlive.DropPlugin(pid)
+	}
 	c.clearViewCachePlugin(pid)
 	c.UnmountMatching(func(spec MountSpec) bool {
 		return spec.PluginID == pid
@@ -328,6 +331,9 @@ func (c *Controller) UnmountPluginBefore(pluginID string, maxMountSeq uint64, re
 		}
 	}
 	if clearedAll {
+		if c.keepAlive != nil {
+			c.keepAlive.DropPlugin(pid)
+		}
 		c.clearViewCachePlugin(pid)
 	}
 	return clearedAll
@@ -390,6 +396,9 @@ func (c *Controller) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceI
 func (c *Controller) Close() {
 	if c == nil {
 		return
+	}
+	if c.keepAlive != nil {
+		c.keepAlive.Close()
 	}
 	c.viewCache.Store(nil)
 	removed := make([]*surfaceRecord, 0, len(c.surfaces))
@@ -474,6 +483,8 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	}
 	winActiveSig := ui.NewSignal(winActiveInitial)
 	winHiddenSig := ui.NewSignal(winHiddenInitial)
+	surfVisibleInitial := c.keepAlive == nil || c.keepAlive.IsSurfaceVisible(key.surfaceID)
+	surfVisibleSig := ui.NewSignal(surfVisibleInitial)
 	surfWidthSig := ui.NewSignal(0.0)
 	surfHeightSig := ui.NewSignal(0.0)
 
@@ -497,22 +508,23 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		},
 	})
 	rec := &surfaceRecord{
-		key:           key,
-		spec:          spec,
-		app:           app,
-		darkMode:      darkSig,
-		locale:        localeSig,
-		pointerCursor: pointerSig,
-		reducedMotion: reducedSig,
-		sessionID:     sessionSig,
-		themeTokens:   themeSig,
-		windowActive:  winActiveSig,
-		windowHidden:  winHiddenSig,
-		surfaceWidth:  surfWidthSig,
-		surfaceHeight: surfHeightSig,
-		createdSeq:    createdSeq,
-		lifeCtx:       lifeCtx,
-		lifeCancel:    lifeCancel,
+		key:            key,
+		spec:           spec,
+		app:            app,
+		darkMode:       darkSig,
+		locale:         localeSig,
+		pointerCursor:  pointerSig,
+		reducedMotion:  reducedSig,
+		sessionID:      sessionSig,
+		themeTokens:    themeSig,
+		windowActive:   winActiveSig,
+		windowHidden:   winHiddenSig,
+		surfaceVisible: surfVisibleSig,
+		surfaceWidth:   surfWidthSig,
+		surfaceHeight:  surfHeightSig,
+		createdSeq:     createdSeq,
+		lifeCtx:        lifeCtx,
+		lifeCancel:     lifeCancel,
 	}
 	rec.latestMountSeq.Store(createdSeq)
 	rec.storeSessionID(cleanSID)
@@ -531,6 +543,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	tsx.BindSignal(app, "theme", themeSig)
 	tsx.BindSignal(app, "windowActive", winActiveSig)
 	tsx.BindSignal(app, "windowHidden", winHiddenSig)
+	tsx.BindSignal(app, "surfaceVisible", surfVisibleSig)
 	tsx.BindSignal(app, "surfaceWidth", surfWidthSig)
 	tsx.BindSignal(app, "surfaceHeight", surfHeightSig)
 	registerPlumeWidgets(app, &c.host, rec)
@@ -604,32 +617,4 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 		defer cancel()
 		_ = unmountFn(ctx, pluginID, instGen, body) // 清理路径尽力通知后端，进程已退出时可安全忽略
 	}()
-}
-
-func renderFallbackCard(spec MountSpec, detail string, fillHeight bool) {
-	r := theme.Reader()
-	title := strings.TrimSpace(spec.Title)
-	if title == "" {
-		title = strings.TrimSpace(spec.DisplayName)
-	}
-	if title == "" {
-		title = strings.TrimSpace(spec.PluginID)
-	}
-	heightAttr := s.MinHeight(180)
-	if fillHeight {
-		heightAttr = s.Grow(1)
-	}
-	ui.Column().Key("ext-tsx-fb-"+spec.SurfaceID).Style(
-		s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
-		}),
-	).Children(func() {
-		feedback.EmptyState(feedback.EmptySpec{
-			Key:      "ext-tsx-empty-" + spec.SurfaceID,
-			Icon:     icons.ByName(spec.Icon),
-			Title:    func() string { return title },
-			Subtitle: func() string { return detail },
-		})
-	})
 }

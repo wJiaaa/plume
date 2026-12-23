@@ -128,12 +128,78 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 		s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
 	).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
+	a.buildRailBorrowedPanel(vs)
+}
+
+func (a *app) buildRailBorrowedPanel(vs *shellViewState) {
 	ui.Show(func() bool { return vs.layoutMemo.Get().railPanel }, func() {
 		panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
-			InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
-			PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
-			InCardHeader: vs.hasHeaderBar, Compact: vs.narrowDrawer,
+			InnerPanelW:    func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
+			PanelProgress:  vs.panelProgress,
+			MaxProgress:    vs.maxProgress,
+			InCardHeader:   vs.hasHeaderBar,
+			Compact:        vs.narrowDrawer,
 			ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
+		})
+	})
+}
+
+type mainPageKey struct{ mode, railID string }
+
+func (a *app) buildTSXRailStageMemos(pageMemo *ui.Memo[mainPageKey]) (*ui.Memo[string], *ui.Memo[mainPageKey]) {
+	activeTSX := ui.NewMemo(func() string {
+		pk := pageMemo.Get()
+		if pk.mode == "rail" && a.extUI != nil && a.extUI.IsTSXRailPage(pk.railID) {
+			return pk.railID
+		}
+		return ""
+	})
+	stageMemo := ui.NewMemo(func() mainPageKey {
+		pk := pageMemo.Get()
+		if pk.mode == "rail" && a.extUI != nil && a.extUI.IsTSXRailPage(pk.railID) {
+			return mainPageKey{mode: "tsx-rail"}
+		}
+		return pk
+	})
+	return activeTSX, stageMemo
+}
+
+// buildTSXRailKeepAliveHost 以 MyGo Element.Hidden 有限保活外部 TSX 独立页：
+// 切离时隐藏不销毁以保留草稿、筛选、开关与滚动现场，并由 PageKeepAlive 负责 LRU 上限与离页空闲卸载。
+func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], activeTSXPage *ui.Memo[string]) {
+	if a.extUI == nil {
+		return
+	}
+	c := ui.Current()
+	first := true
+	ui.Watch(activeTSXPage.Get, func(next, _ string) {
+		if first {
+			first = false
+			if next != "" && c != nil {
+				c.Post(func() { a.extUI.SyncActiveTSXRailPage(next) })
+			}
+			return
+		}
+		a.extUI.SyncActiveTSXRailPage(next)
+	})
+	keptMemo := ui.NewMemoFunc(func() []string {
+		return a.extUI.KeptTSXRailPages()
+	}, slices.Equal)
+	ui.Box().Key("tsx-rail-keepalive-host").Style(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+	).Hidden(func() bool {
+		return activeTSXPage.Get() == ""
+	}).Children(func() {
+		ui.For(keptMemo, func(id string) string { return id }, func(railID string) {
+			ui.Box().Key("plugin-rail-page-"+railID).Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+				s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+			).Hidden(func() bool {
+				return activeTSXPage.Get() != railID
+			}).Children(func() {
+				m := locales.In(ui.Untrack(ui.Current().Locale))
+				a.extUI.BuildRailPage(m, railID, 0, 0)
+			})
 		})
 	})
 }

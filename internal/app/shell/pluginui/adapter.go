@@ -66,6 +66,7 @@ type ExternalUIAdapter struct {
 	pendingCloseCheck map[closeCheckKey]uint64
 	nativeSlots       *nativeslots.Controller
 	tsxHost           *tsxhost.Controller
+	tsxKeepAlive      *tsxhost.PageKeepAlive
 	tsxMedia          TSXMediaHooks
 	tsxInteraction    TSXInteractionHooks
 	tsxChatPane       TSXChatPaneHooks
@@ -75,6 +76,11 @@ type ExternalUIAdapter struct {
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。
 func NewExternalUIAdapter(cfg ExternalUIAdapterConfig) *ExternalUIAdapter {
 	a := &ExternalUIAdapter{cfg: cfg}
+	a.tsxKeepAlive = tsxhost.NewPageKeepAlive(func(surfaceID string, visible bool) {
+		if a.tsxHost != nil {
+			a.tsxHost.SetSurfaceVisible(surfaceID, visible)
+		}
+	})
 	if a.cfg.OpenModalFn == nil {
 		a.cfg.OpenModalFn = func(pluginID, slotID string) { a.OpenNativeModal(pluginID, slotID) }
 	}

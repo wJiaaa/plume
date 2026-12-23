@@ -546,20 +546,19 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 		return [4]float32{sA, pA, g.curSidebarW * boolToFloat32(sA > 0.005), g.geom.CurPanelW * boolToFloat32(pA > 0.005)}
 	}, func(_, _ [4]float32) { mainFrame.Repaint() })
 
-	type pageKey struct{ mode, railID string }
-	pageMemo := ui.NewMemo(func() pageKey {
+	pageMemo := ui.NewMemo(func() mainPageKey {
 		ls := vs.layoutMemo.Get()
 		if ls.inExtensions {
-			return pageKey{mode: "ext"}
+			return mainPageKey{mode: "ext"}
 		}
 		if ls.railPageID != "" {
-			return pageKey{mode: "rail", railID: ls.railPageID}
+			return mainPageKey{mode: "rail", railID: ls.railPageID}
 		}
-		return pageKey{mode: "chat"}
+		return mainPageKey{mode: "chat"}
 	})
 	pageReveal := motion.NewContentReveal(motion.RevealContent)
 	firstPage := true
-	ui.Watch(pageMemo.Get, func(next, prev pageKey) {
+	ui.Watch(pageMemo.Get, func(next, prev mainPageKey) {
 		if firstPage || next == prev {
 			firstPage = false
 			return
@@ -572,10 +571,14 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 		}
 		pageReveal.Trigger(1, a.ReduceMotion())
 	})
+	activeTSXPageMemo, stageMemo := a.buildTSXRailStageMemos(pageMemo)
 	mainFrame.Children(func() {
 		ui.Row().Key("main-stage-reveal-host").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Justify(s.End), pageReveal.Attr()).Children(func() {
-			ui.DynamicOn(pageMemo.Get, func(pk pageKey) {
+			a.buildTSXRailKeepAliveHost(palRes, activeTSXPageMemo)
+			ui.DynamicOn(stageMemo.Get, func(pk mainPageKey) {
 				switch pk.mode {
+				case "tsx-rail":
+					a.buildRailBorrowedPanel(vs)
 				case "ext":
 					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost)
 				case "rail":
