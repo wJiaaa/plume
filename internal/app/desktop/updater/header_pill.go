@@ -31,7 +31,7 @@ func measurePillTextWidth(label string, c *ui.Context) float32 {
 		fam = c.Theme().Font
 		lang = c.Locale()
 	}
-	font := ui.Font{Family: fam, Size: theme.FontCaption, Weight: int(theme.WeightMedium), Lang: lang}
+	font := ui.Font{Family: fam, Size: theme.FontCaption, Weight: int(theme.WeightMedium), Features: "tnum", Lang: lang}
 	var width float32
 	for _, glyph := range ui.Shape(label, font) {
 		width = max(width, glyph.X+glyph.Advance)
@@ -68,8 +68,8 @@ func headerUpdatePillMetrics(a *state.App, c *ui.Context) (pillW, textW float32)
 	default:
 		rawW = measurePillTextWidth(m.UpdaterHeaderAvailable(strings.TrimPrefix(strings.TrimSpace(u.Version), "v")), c)
 	}
-	// 上取整并留 2px 整形余量，确保 tnum/子像素取整下文案永不换行或被右缘裁切。
-	textW = float32(math.Ceil(float64(rawW))) + 2
+	// 上取整并留 6px 整形余量，确保 tnum/子像素取整下版本号等文案永不出现省略号截断。
+	textW = float32(math.Ceil(float64(rawW))) + 6
 	pillW = min(headerPillMaxWidth, headerPillChromeW+textW)
 	return pillW, max(float32(0), pillW-headerPillChromeW)
 }
