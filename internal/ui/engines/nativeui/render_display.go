@@ -153,6 +153,11 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 	})
 }
 
+type badgeStyleKey struct {
+	tone string
+	dot  bool
+}
+
 func (r *renderCtx) renderBadge(n *ResolvedNode) {
 	readNode := r.nodeReader(n)
 	txtFn := func() string {
@@ -165,19 +170,46 @@ func (r *renderCtx) renderBadge(n *ResolvedNode) {
 	if r.live == nil && txtFn() == "" {
 		return
 	}
-	el := display.Badge(display.BadgeSpec{
-		Key:  r.nodeKey(n, "badge"),
-		Text: txtFn,
-		Tone: parseBadgeTone(propString(n.Props, "tone", "variant")),
-		Dot:  propBool(n.Props, "dot"),
+	key := r.nodeKey(n, "badge")
+	keyFn := func() badgeStyleKey {
+		cur := readNode()
+		return badgeStyleKey{
+			tone: strings.ToLower(propString(cur.Props, "tone", "variant")),
+			dot:  propBool(cur.Props, "dot"),
+		}
+	}
+	wrap := ui.Box().Key(key + "-wrap")
+	r.applyEnter(wrap, n)
+	wrap.Children(func() {
+		ui.DynamicOn(keyFn, func(bk badgeStyleKey) {
+			recordNodeBuild("badge", n.Path)
+			display.Badge(display.BadgeSpec{
+				Key:  key,
+				Text: txtFn,
+				Tone: parseBadgeTone(bk.tone),
+				Dot:  bk.dot,
+			})
+		})
 	})
-	r.applyEnter(el, n)
+}
+
+func calloutIcon(tone string) *ui.SVG {
+	switch tone {
+	case "success", "ok":
+		return icons.CheckCircle
+	case "warning", "warn":
+		return icons.TriangleAlert
+	case "danger", "error":
+		return icons.CircleAlert
+	default:
+		return icons.Info
+	}
 }
 
 func (r *renderCtx) renderCallout(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
-	tone := strings.ToLower(propString(n.Props, "tone", "variant"))
+	toneFn := func() string { return strings.ToLower(propString(readNode().Props, "tone", "variant")) }
 	titleFn := func() string { return propString(readNode().Props, "title") }
 	bodyFn := func() string {
 		cur := readNode()
@@ -186,20 +218,11 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 		}
 		return cur.Text
 	}
-	ic := icons.Info
-	switch tone {
-	case "success", "ok":
-		ic = icons.CheckCircle
-	case "warning", "warn":
-		ic = icons.TriangleAlert
-	case "danger", "error":
-		ic = icons.CircleAlert
-	}
 	box := ui.Row().Key(r.nodeKey(n, "callout")).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10),
 		s.Align(s.Start), s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			accent := toneAccentColor(cur, tone)
+			accent := toneAccentColor(cur, toneFn())
 			return s.Of(
 				s.Radius(cur.RBtn),
 				s.Background(accent.Alpha(theme.Lerp(0.08, 0.12, cur.DarkMix))),
@@ -209,13 +232,16 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 	)
 	r.applyEnter(box, n)
 	box.Children(func() {
-		ui.Icon(ic).Style(
-			s.Width(15),
-			s.Height(15),
-			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })),
-			s.Margin(2, 0, 0, 0),
-			s.NoShrink(true),
-		)
+		ui.DynamicOn(toneFn, func(tone string) {
+			recordNodeBuild("callout-icon", n.Path)
+			ui.Icon(calloutIcon(tone)).Style(
+				s.Width(15),
+				s.Height(15),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })),
+				s.Margin(2, 0, 0, 0),
+				s.NoShrink(true),
+			)
+		})
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Show(func() bool { return titleFn() != "" }, func() {
 				ui.Text(titleFn).Style(

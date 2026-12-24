@@ -23,6 +23,11 @@ type sliderStructKey struct {
 	disabled bool
 }
 
+type btnStyleKey struct {
+	sent    bool
+	primary bool
+}
+
 // renderSlider 基于 MyGo 1.0 原生 ui.SliderBase 实现步进连续滑杆；
 // 仅在 name/范围/步进/禁用变化时重建，标签与单位通过 nodeSig 绑定，拖拽 60 帧零重建。
 func (r *renderCtx) renderSlider(n *ResolvedNode) {
@@ -199,23 +204,29 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 		return true
 	}
 
+	btnKeyFn := func() btnStyleKey {
+		return btnStyleKey{
+			sent:    sentMemo.Get(),
+			primary: propBool(readNode().Props, "primary"),
+		}
+	}
 	wrap := ui.Box().Key(key + "-wrap")
 	r.applyEnter(wrap, n)
 	wrap.Children(func() {
-		ui.DynamicOn(sentMemo.Get, func(sent bool) {
+		ui.DynamicOn(btnKeyFn, func(bk btnStyleKey) {
 			initCur := ui.Untrack(readNode)
 			recordNodeBuild("button", initCur.Path)
 			tone := action.ToneOutline
-			if propBool(initCur.Props, "primary") {
+			if bk.primary {
 				tone = action.TonePrimary
 			}
 			var ic *ui.SVG
-			if sent {
+			if bk.sent {
 				tone = action.ToneSoft
 				ic = icons.Check
 			}
 			displayLabel := func() string {
-				if sent {
+				if bk.sent {
 					return r.labels.Sent
 				}
 				return lblFn()

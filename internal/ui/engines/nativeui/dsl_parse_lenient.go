@@ -145,6 +145,11 @@ func (p *lenientParser) run() error {
 			continue
 		}
 		if p.src[p.pos] == '<' {
+			// 流式末尾仅收到 <、</ 或 <!-- 前缀时暂停等待后续字符，避免误当正文闪出。
+			if p.open && isOpenTagPrefix(p.src[p.pos:]) {
+				p.pos = len(p.src)
+				break
+			}
 			if strings.HasPrefix(p.src[p.pos:], "</") && p.pos+2 < len(p.src) && isASCIIAlpha(p.src[p.pos+2]) {
 				p.flushTopText()
 				p.handleCloseTag()
@@ -402,8 +407,8 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 					}
 					return true, nil
 				}
-				// 开始标签未写完且无可用部分数组，先不画此节点。
-				return true, nil
+				// 开始标签未写完且无可用部分数组，退出循环统一交由 !openDone 保留已有部分数据节点。
+				break
 			}
 			if isKnown && isAllowedAttr(tag, key) {
 				recordProp(node, key, pv)
@@ -637,4 +642,8 @@ func (p *lenientParser) readIdent() string {
 
 func isASCIIAlpha(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isOpenTagPrefix(rest string) bool {
+	return rest == "<" || rest == "</" || rest == "<!" || rest == "<!-"
 }

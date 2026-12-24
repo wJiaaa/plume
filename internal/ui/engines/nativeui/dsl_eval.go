@@ -14,6 +14,7 @@ type evalContext struct {
 	diags     []Diagnostic
 	defaults  map[string]any
 	values    map[string]any
+	stateVars map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
 	addedDef  bool
 	calcCount int
 }
@@ -66,15 +67,17 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 		return nil, map[string]any{}, nil, nil
 	}
 	defaults := map[string]any{}
+	stateVars := map[string]bool{}
 	var roots []*ResolvedNode
 	var diags []Diagnostic
 	for pass := 0; pass < 2; pass++ {
 		ec := &evalContext{
-			budget:   newEvalBudget(MaxEvalSteps),
-			lenient:  true,
-			open:     open,
-			defaults: defaults,
-			values:   values,
+			budget:    newEvalBudget(MaxEvalSteps),
+			lenient:   true,
+			open:      open,
+			defaults:  defaults,
+			values:    values,
+			stateVars: stateVars,
 		}
 		scope := make(map[string]any, len(blk.Data)+len(defaults)+len(values))
 		for k, v := range blk.Data {
@@ -153,12 +156,13 @@ func (ec *evalContext) recordDefault(name string, val any) {
 	if name == "" || val == nil {
 		return
 	}
-	if _, exists := ec.values[name]; exists {
-		return
-	}
-	if prev, ok := ec.defaults[name]; !ok || formatAny(prev) != formatAny(val) {
+	// 始终收集默认值，避免用户改值后 defaults 丢失导致 reset() 回不到初始值；
+	// 仅当用户未覆盖该变量时才触发第二遍求值。
+	if prev, ok := ec.defaults[name]; !ok || !equalAny(prev, val) {
 		ec.defaults[name] = val
-		ec.addedDef = true
+		if _, userSet := ec.values[name]; !userSet {
+			ec.addedDef = true
+		}
 	}
 }
 
@@ -268,7 +272,7 @@ func (ec *evalContext) expandNodes(
 }
 
 func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, calcScope map[string]any, nodePath, eachPath string) (*ResolvedNode, error) {
-	txt, err := interpolateWithBudget(n.Text, scope, ec.budget)
+	txt, err := interpolateWithBudget(n.Text, scope, ec.budget, ec.lenient && ec.open)
 	nodeErr := ""
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
@@ -301,7 +305,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 			rn.Props[k] = propRawString(pv)
 			continue
 		}
-		val, err := evalPropValueWithBudget(pv, scope, ec.budget)
+		val, err := evalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
 		if err != nil {
 			if !ec.lenient || isFatalEvalError(err) {
 				return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
@@ -320,13 +324,16 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 		if isForbiddenPropName(k) {
 			return fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
-		val, err := evalPropValueWithBudget(n.Props[k], scope, ec.budget)
+		val, err := evalPropValueWithBudget(n.Props[k], scope, ec.budget, ec.lenient && ec.open)
 		if err != nil {
 			if !ec.lenient || isFatalEvalError(err) {
 				return fmt.Errorf("eval_error on <State %s>: %w", k, err)
 			}
 			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <State %s>: %v", k, err))
 			continue
+		}
+		if ec.stateVars != nil {
+			ec.stateVars[k] = true
 		}
 		ec.recordDefault(k, val)
 		if _, userSet := ec.values[k]; !userSet {
@@ -344,7 +351,7 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 		if isForbiddenPropName(k) {
 			return calcScope, fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
-		val, err := evalPropValueWithBudget(n.Props[k], scope, ec.budget)
+		val, err := evalPropValueWithBudget(n.Props[k], scope, ec.budget, ec.lenient && ec.open)
 		if err != nil {
 			if !ec.lenient || isFatalEvalError(err) {
 				return calcScope, fmt.Errorf("eval_error on <Calc %s>: %w", k, err)
@@ -366,7 +373,7 @@ func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
 		return
 	}
 	name := propString(rn.Props, "name", "id")
-	if name == "" {
+	if name == "" || ec.stateVars[name] {
 		return
 	}
 	switch rn.Type {
@@ -414,7 +421,7 @@ func (ec *evalContext) expandIfNode(n *Node, scope, dataScope, localScope, calcS
 	if !ok {
 		return nil, nil
 	}
-	condVal, err := evalPropValueWithBudget(whenProp, scope, ec.budget)
+	condVal, err := evalPropValueWithBudget(whenProp, scope, ec.budget, ec.lenient && ec.open)
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
 			return nil, fmt.Errorf("eval_error on <If when>: %w", err)
@@ -440,7 +447,7 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 		}
 		return nil, fmt.Errorf("each_missing_items: <Each> requires items attribute")
 	}
-	val, err := evalPropValueWithBudget(itemsProp, scope, ec.budget)
+	val, err := evalPropValueWithBudget(itemsProp, scope, ec.budget, ec.lenient && ec.open)
 	if err != nil {
 		if !ec.lenient || isFatalEvalError(err) {
 			return nil, fmt.Errorf("each_eval: %w", err)
@@ -542,7 +549,7 @@ func propRawString(pv PropValue) string {
 	return formatAny(pv.Raw)
 }
 
-func evalPropValueWithBudget(pv PropValue, scope map[string]any, budget *evalBudget) (any, error) {
+func evalPropValueWithBudget(pv PropValue, scope map[string]any, budget *evalBudget, truncOpen bool) (any, error) {
 	if !pv.IsEx {
 		if s, ok := pv.Raw.(string); ok {
 			t := strings.TrimSpace(s)
@@ -552,7 +559,7 @@ func evalPropValueWithBudget(pv PropValue, scope map[string]any, budget *evalBud
 					return decoded, nil
 				}
 			}
-			return interpolateWithBudget(s, scope, budget)
+			return interpolateWithBudget(s, scope, budget, truncOpen)
 		}
 		return pv.Raw, nil
 	}
@@ -561,14 +568,14 @@ func evalPropValueWithBudget(pv PropValue, scope map[string]any, budget *evalBud
 
 // Interpolate 将字符串中的 {expr} 占位符替换为白名单安全求值结果。
 func Interpolate(tpl string, scope map[string]any) string {
-	res, err := interpolateWithBudget(tpl, scope, newEvalBudget(MaxEvalSteps))
+	res, err := interpolateWithBudget(tpl, scope, newEvalBudget(MaxEvalSteps), false)
 	if err != nil {
 		return tpl
 	}
 	return res
 }
 
-func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget) (string, error) {
+func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget, truncOpen bool) (string, error) {
 	if !strings.Contains(tpl, "{") {
 		return tpl, nil
 	}
@@ -580,10 +587,12 @@ func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget)
 			i++
 			continue
 		}
-		// 使用 scanBalanced 跳过字符串内引号及嵌套花括号；未闭合时直接原样输出余串以保持 O(n)。
+		// 使用 scanBalanced 跳过字符串内引号及嵌套花括号；流式未闭合时截断余串避免露出半截公式。
 		inner, next, err := scanBalanced(tpl, i, '{', '}')
 		if err != nil {
-			out.WriteString(tpl[i:])
+			if !truncOpen {
+				out.WriteString(tpl[i:])
+			}
 			break
 		}
 		expr := strings.TrimSpace(inner)

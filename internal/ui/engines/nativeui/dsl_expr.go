@@ -13,7 +13,53 @@ const (
 	maxExprDepth       = 64
 	maxExprStringBytes = 64 * 1024
 	maxLiteralEntries  = 1000
+	maxValueSizeBytes  = 256 * 1024
 )
+
+func checkValueSize(v any, budget *evalBudget) error {
+	size := 0
+	return measureValueSize(v, budget, &size)
+}
+
+// measureValueSize 按展开口径累计体积（不做引用去重），防止共享数组/对象 DAG 绕过步数上限炸内存。
+func measureValueSize(v any, budget *evalBudget, size *int) error {
+	if err := budget.tick(); err != nil {
+		return err
+	}
+	switch x := v.(type) {
+	case string:
+		*size += max(1, len(x))
+	case []any:
+		*size += 1
+		if *size > maxValueSizeBytes {
+			return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
+		}
+		for _, it := range x {
+			if err := measureValueSize(it, budget, size); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		*size += 1
+		if *size > maxValueSizeBytes {
+			return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
+		}
+		for k, it := range x {
+			*size += max(1, len(k))
+			if err := measureValueSize(it, budget, size); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		*size += 1
+	}
+	if *size > maxValueSizeBytes {
+		return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
+	}
+	return nil
+}
 
 // EvalExpr 仅支持白名单安全表达式：字面量、路径索引、算术/比较/逻辑/三元、map/range 与纯聚合/格式化函数。
 func EvalExpr(expr string, scope map[string]any) (any, error) {
@@ -366,15 +412,19 @@ func (e *exprParser) parseArrayLiteral() (any, error) {
 		out = append(out, v)
 		if e.match(",") {
 			if e.match("]") {
-				return out, nil
+				break
 			}
 			continue
 		}
 		if !e.match("]") {
 			return nil, fmt.Errorf("unclosed '['")
 		}
-		return out, nil
+		break
 	}
+	if err := checkValueSize(out, e.budget); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (e *exprParser) parseObjectLiteral() (any, error) {
@@ -419,15 +469,19 @@ func (e *exprParser) parseObjectLiteral() (any, error) {
 		out[key] = val
 		if e.match(",") {
 			if e.match("}") {
-				return out, nil
+				break
 			}
 			continue
 		}
 		if !e.match("}") {
 			return nil, fmt.Errorf("unclosed '{'")
 		}
-		return out, nil
+		break
 	}
+	if err := checkValueSize(out, e.budget); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (e *exprParser) resolvePath(cur any) (any, error) {
@@ -565,6 +619,9 @@ func (e *exprParser) evalMapCall() (any, error) {
 			return nil, err
 		}
 		out = append(out, v)
+	}
+	if err := checkValueSize(out, e.budget); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
