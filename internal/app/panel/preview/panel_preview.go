@@ -75,7 +75,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			st.TargetLine = line
 			st.RevealLine = line
 			st.RevealAt = time.Time{}
-			if st.Mode == ModeMarkdown || st.Mode == ModeLoading {
+			if st.Mode == ModeMarkdown || st.Mode == ModeHTML || st.Mode == ModeLoading {
 				st.ShowSource = true
 			}
 		} else {
@@ -145,7 +145,7 @@ func capturePreviewScroll(st *TabState) {
 	if st == nil || st.TargetLine > 0 {
 		return
 	}
-	if st.Ed != nil && (st.Mode == ModeCode || (st.Mode == ModeMarkdown && st.ShowSource)) {
+	if st.Ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
 		st.PendingScrollY = float32(ui.Untrack(st.Ed.ScrollY))
 	} else if st.Mode == ModeMarkdown {
 		st.PendingScrollY = kit.ScrollY(st.ScrollState)
@@ -158,7 +158,10 @@ func (a *view) clearPreviewPayload(st *TabState) {
 	}
 	st.ClearMediaResources()
 	st.Doc = nil
-	st.ErrText, st.PdfWebViewFailed, st.PdfFallbackTried = "", false, false
+	st.ErrText = ""
+	st.PdfWebViewFailed = false
+	st.PdfFallbackTried = false
+	st.HTMLWebViewFailed = false
 	st.SizeBytes, st.ModTime, st.Text = 0, time.Time{}, ""
 	st.Ed = nil
 	st.ImgW, st.ImgH, st.ImgScaled = 0, 0, false
@@ -376,6 +379,7 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 		}
 
 		buf := buildPreviewEditorBuffer(filePath, res.Text)
+		isHTML := isPreviewHTMLExt(ext)
 		isMD := !res.Truncated && res.ActualSize <= MaxPreviewFileBytes && (ext == ".md" || ext == ".markdown" || ext == ".mdx")
 		var preparedMD *markdown.PreparedDocument
 		if isMD {
@@ -408,11 +412,18 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 				kit.EnsureScroll(&st.ScrollState).ScrollTo(0, st.PendingScrollY)
 				st.PendingScrollY = 0
 			}
-			if isMD {
+			switch {
+			case isHTML:
+				st.Mode = ModeHTML
+			case isMD:
 				st.Mode = ModeMarkdown
-			} else {
+			default:
 				st.Mode = ModeCode
 			}
 		})
 	}()
+}
+
+func isPreviewHTMLExt(ext string) bool {
+	return ext == ".html" || ext == ".htm"
 }

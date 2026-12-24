@@ -6233,6 +6233,66 @@ func (msgs Messages) PreviewMarkdownToggleTooltip(mode string) string {
 	return Catalog.Format(msgs.locale, "previewMarkdownToggleTooltip", map[string]any{"mode": mode})
 }
 
+// PreviewHtmlModeGroupLabel says "HTML 预览视图模式"
+// in the language the app shows.
+func PreviewHtmlModeGroupLabel() string {
+	return Catalog.Say("previewHtmlModeGroupLabel", nil)
+}
+
+// PreviewHtmlModeGroupLabel says "HTML 预览视图模式"
+// in the language of msgs.
+func (msgs Messages) PreviewHtmlModeGroupLabel() string {
+	return Catalog.Format(msgs.locale, "previewHtmlModeGroupLabel", nil)
+}
+
+// PreviewHtmlRendered says "预览"
+// in the language the app shows.
+func PreviewHtmlRendered() string {
+	return Catalog.Say("previewHtmlRendered", nil)
+}
+
+// PreviewHtmlRendered says "预览"
+// in the language of msgs.
+func (msgs Messages) PreviewHtmlRendered() string {
+	return Catalog.Format(msgs.locale, "previewHtmlRendered", nil)
+}
+
+// PreviewHtmlSource says "源码"
+// in the language the app shows.
+func PreviewHtmlSource() string {
+	return Catalog.Say("previewHtmlSource", nil)
+}
+
+// PreviewHtmlSource says "源码"
+// in the language of msgs.
+func (msgs Messages) PreviewHtmlSource() string {
+	return Catalog.Format(msgs.locale, "previewHtmlSource", nil)
+}
+
+// PreviewHtmlWebViewFallback says "当前环境无法加载内嵌 HTML 预览，可切换源码或使用默认应用查看。"
+// in the language the app shows.
+func PreviewHtmlWebViewFallback() string {
+	return Catalog.Say("previewHtmlWebViewFallback", nil)
+}
+
+// PreviewHtmlWebViewFallback says "当前环境无法加载内嵌 HTML 预览，可切换源码或使用默认应用查看。"
+// in the language of msgs.
+func (msgs Messages) PreviewHtmlWebViewFallback() string {
+	return Catalog.Format(msgs.locale, "previewHtmlWebViewFallback", nil)
+}
+
+// PreviewHtmlViewSource says "查看源码"
+// in the language the app shows.
+func PreviewHtmlViewSource() string {
+	return Catalog.Say("previewHtmlViewSource", nil)
+}
+
+// PreviewHtmlViewSource says "查看源码"
+// in the language of msgs.
+func (msgs Messages) PreviewHtmlViewSource() string {
+	return Catalog.Format(msgs.locale, "previewHtmlViewSource", nil)
+}
+
 // PreviewWrapLabel says "切换自动换行"
 // in the language the app shows.
 func PreviewWrapLabel() string {

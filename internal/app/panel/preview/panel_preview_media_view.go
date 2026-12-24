@@ -1,4 +1,4 @@
-// panel_preview_media_view.go 渲染纯音频播放控制条与全平台多页 PDF（WebView / 首帧降级）预览界面。
+// panel_preview_media_view.go 渲染纯音频播放控制条、本地 HTML 网页 WebView 预览与全平台多页 PDF（WebView / 首帧降级）预览界面。
 package preview
 
 import (
@@ -361,6 +361,39 @@ func (a *view) buildMediaFallbackPane(tabID int, st *TabState, ic *ui.SVG) {
 			Subtitle: func() string { return locales.In(loc).PreviewMediaUnsupported() },
 			Actions:  func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tabID), st.Path, false, nil) },
 		})
+	})
+}
+
+func (a *view) buildHTMLPreviewPane(tabID int, st *TabState) {
+	a.ensureHTMLWebView(st)
+	if st.HTMLWebView != nil && !st.HTMLWebView.IsDestroyed() {
+		ui.WebView(st.HTMLWebView).Key(fmt.Sprintf("prev-html-wv-%d-%d", tabID, st.ContentGen)).
+			Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+		return
+	}
+	kit.PanelPlaceholder(kit.PlaceholderSpec{
+		Key:      fmt.Sprintf("prev-html-fb-%d", tabID),
+		Icon:     icons.Globe,
+		Title:    func() string { return filepath.Base(st.Path) },
+		Subtitle: locales.PreviewHtmlWebViewFallback,
+		Actions: func() {
+			ui.Column().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				if st.Ed != nil {
+					action.Button(action.ButtonSpec{
+						Key:   fmt.Sprintf("prev-html-fb-src-%d", tabID),
+						Label: locales.PreviewHtmlViewSource,
+						Tone:  action.TonePrimary,
+						Size:  action.SizeMD,
+						OnClick: func() {
+							st.ShowSource = true
+							a.notifyPersistNeeded(tabID)
+							a.app.Signals.Notify(kit.DomainPanel)
+						},
+					})
+				}
+				a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-html-%d", tabID), st.Path, false, nil)
+			})
+		},
 	})
 }
 

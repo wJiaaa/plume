@@ -1322,6 +1322,11 @@
       }
     }
   },
+  "previewHtmlModeGroupLabel": "HTML 预览视图模式",
+  "previewHtmlRendered": "预览",
+  "previewHtmlSource": "源码",
+  "previewHtmlWebViewFallback": "当前环境无法加载内嵌 HTML 预览，可切换源码或使用默认应用查看。",
+  "previewHtmlViewSource": "查看源码",
   "previewWrapLabel": "切换自动换行",
   "previewWrapTooltip": "自动换行",
   "previewOpenDefault": "用默认应用打开",

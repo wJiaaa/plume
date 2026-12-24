@@ -154,7 +154,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 				scrollY = y
 			}
 		}
-		if st.Ed != nil && (st.Mode == ModeCode || (st.Mode == ModeMarkdown && st.ShowSource)) {
+		if st.Ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
 			scrollY = float32(ui.Untrack(st.Ed.ScrollY))
 		}
 		data, err := json.Marshal(previewRestoreBlobV1{
@@ -277,6 +277,11 @@ func ResetPopoutState(h *Host, tabID int, newWebView func(mygo.WebViewOptions) (
 	}
 	st.PdfWebView = nil
 	st.PdfWebViewFailed = false
+	if st.HTMLWebView != nil && !st.HTMLWebView.IsDestroyed() {
+		st.HTMLWebView.Destroy()
+	}
+	st.HTMLWebView = nil
+	st.HTMLWebViewFailed = false
 	if st.DocWebView != nil && !st.DocWebView.IsDestroyed() {
 		st.DocWebView.Destroy()
 	}
@@ -412,14 +417,27 @@ func RepathTabs(a *state.App, h *Host, oldPath, newPath string) {
 			continue
 		}
 		cur := filepath.Clean(st.Path)
+		changed := false
 		if cur == cleanOld {
 			st.Path = cleanNew
 			st.RelPath = v.previewRelPathForOwner(cleanNew, st.Owner)
-			v.notifyPersistNeeded(tabID)
+			changed = true
 		} else if rel, err := filepath.Rel(cleanOld, cur); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			next := filepath.Join(cleanNew, rel)
 			st.Path = next
 			st.RelPath = v.previewRelPathForOwner(next, st.Owner)
+			changed = true
+		}
+		if changed {
+			// 重命名或移动 HTML 文件后销毁旧路径对应的 WebView，避免导航守卫仍绑定旧路径。
+			if st.HTMLWebView != nil {
+				if !st.HTMLWebView.IsDestroyed() {
+					st.HTMLWebView.Destroy()
+				}
+				st.HTMLWebView = nil
+				st.HTMLWebViewFailed = false
+				st.ContentGen++
+			}
 			v.notifyPersistNeeded(tabID)
 		}
 	}

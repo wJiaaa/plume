@@ -123,7 +123,7 @@ func (a *view) refreshPreviewIfChangedAt(tabID int, st *TabState, targetLine int
 	}
 	prevMode := st.Mode
 	switch prevMode {
-	case ModeCode, ModeMarkdown, ModeImage, ModeBinary, ModeError:
+	case ModeCode, ModeMarkdown, ModeHTML, ModeImage, ModeBinary, ModeError:
 	default:
 		// 加载中、音视频播放与多页 PDF WebView 不自动打断当前状态。
 		return
@@ -174,6 +174,7 @@ type previewBodyKey struct {
 	hasBitmap     bool
 	revealLine    int
 	pdfFailed     bool
+	htmlFailed    bool
 	docFailed     bool
 	pluginViewer  bool
 	textLen       int
@@ -213,7 +214,8 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 			return previewBodyKey{
 				mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource, wrap: st.Wrap,
 				textTruncated: st.TextTruncated, textSlice: st.TextSlice, hasEd: st.Ed != nil, hasBitmap: st.Bitmap != nil,
-				revealLine: st.RevealLine, pdfFailed: st.PdfWebViewFailed, docFailed: st.DocWebViewFailed,
+				revealLine: st.RevealLine, pdfFailed: st.PdfWebViewFailed, htmlFailed: st.HTMLWebViewFailed,
+				docFailed:    st.DocWebViewFailed,
 				pluginViewer: st.Mode != ModeLoading && st.Mode != ModeError && a.hasPluginDocumentViewer(st),
 				textLen:      len(st.Text),
 			}
@@ -257,6 +259,17 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 					a.renderPreviewEditor(tabID, st, fmt.Sprintf("prev-md-ed-%d-%d", tabID, st.ContentGen))
 				} else {
 					a.renderPreviewMarkdown(tabID, st)
+				}
+			case ModeHTML:
+				if st.ShowSource {
+					if st.TextTruncated {
+						a.buildLargeTextBanner(tabID, st)
+					}
+					if st.Ed != nil {
+						a.renderPreviewEditor(tabID, st, fmt.Sprintf("prev-html-ed-%d-%d", tabID, st.ContentGen))
+					}
+				} else {
+					a.buildHTMLPreviewPane(tabID, st)
 				}
 			case ModeImage:
 				a.buildImagePreviewPane(tabID, st)
