@@ -20,8 +20,11 @@ import (
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	coremarket "plume/internal/core/commands/market"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -208,15 +211,17 @@ func dragPanelResizerByStep(t *testing.T, h *harness, m locales.Messages, ctx, n
 
 	var st tabResizeFrameStats
 	var lastTabX, lastScrollX float32
+	var lagCount int
 	// 从 startW 向右拖（面板变窄）到 minW，每帧 stepPx 像素，中间不许 settle。
 	// ui.Tester.MoveTo 内部已触发一帧渲染，紧接着直接量该帧，避免多跑一帧掩盖晚一帧错位。
 	for d := stepPx; d <= totalDrag+stepPx; d += stepPx {
 		dx := min(d, totalDrag)
 		h.tester.MoveTo(ui.Point{X: startPt.X + dx, Y: startPt.Y})
-		pumpHarnessUpdates(h)
-		if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/shrink/%.0f", ctx, dx), name, &st, true); ok {
+		stepCtx := fmt.Sprintf("%s/shrink/%.0f", ctx, dx)
+		if tx, sx, ok := checkActiveTabFrame(t, h, m, stepCtx, name, &st, true); ok {
 			lastTabX, lastScrollX = tx, sx
 		}
+		checkActionFrameMatchesNext(t, h, m, stepCtx, name, &lagCount)
 		if dx >= totalDrag {
 			break
 		}
@@ -225,21 +230,121 @@ func dragPanelResizerByStep(t *testing.T, h *harness, m locales.Messages, ctx, n
 	for d := totalDrag - stepPx; d >= -stepPx; d -= stepPx {
 		dx := max(float32(0), d)
 		h.tester.MoveTo(ui.Point{X: startPt.X + dx, Y: startPt.Y})
-		pumpHarnessUpdates(h)
-		if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/grow/%.0f", ctx, dx), name, &st, true); ok {
+		stepCtx := fmt.Sprintf("%s/grow/%.0f", ctx, dx)
+		if tx, sx, ok := checkActiveTabFrame(t, h, m, stepCtx, name, &st, true); ok {
 			lastTabX, lastScrollX = tx, sx
 		}
+		checkActionFrameMatchesNext(t, h, m, stepCtx, name, &lagCount)
 		if dx <= 0 {
 			break
 		}
 	}
 	h.tester.ReleaseButton(startPt, 0)
-	pumpHarnessUpdates(h)
-	h.tester.Frame()
 	if tx, sx, ok := checkActiveTabFrame(t, h, m, ctx+"/release", name, &st, true); ok {
 		lastTabX, lastScrollX = tx, sx
 	}
+	checkActionFrameMatchesNext(t, h, m, ctx+"/release", name, &lagCount)
 	checkSettledNoDrift(t, h, m, ctx, name, lastTabX, lastScrollX)
+}
+
+type dragFrameSnap struct {
+	hasTL, hasTab, hasClose, hasAdd, hasComp bool
+	tl, tab, closeB, addB, comp              ui.Rect
+	tabScrolling                             bool
+}
+
+func captureDragFrameSnap(h *harness, m locales.Messages, activeTabName string) dragFrameSnap {
+	var sn dragFrameSnap
+	rectOf := func(info ui.AccessInfo) ui.Rect {
+		if info.UnclippedBounds.W > 0 && info.UnclippedBounds.H > 0 {
+			return info.UnclippedBounds
+		}
+		return info.Bounds
+	}
+	if tl, ok := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel()); ok {
+		sn.hasTL, sn.tl = true, tl.Bounds
+	}
+	if activeTabName != "" {
+		if tab, ok := h.tester.AccessByRole(ui.RoleTab, activeTabName); ok {
+			sn.hasTab, sn.tab = true, rectOf(tab)
+		}
+		if cb, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelCloseTabLabel(activeTabName)); ok {
+			sn.hasClose, sn.closeB = true, rectOf(cb)
+		}
+	}
+	if ab, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelAddLabel()); ok {
+		sn.hasAdd, sn.addB = true, rectOf(ab)
+	}
+	if cp := h.app.ActivePane(); cp != nil && cp.EnsureComposer().ComposerHandle.Valid() {
+		sn.hasComp, sn.comp = true, cp.EnsureComposer().ComposerHandle.Bounds()
+	}
+	if ts := h.app.panelCtrl.TabScroll(); ts != nil {
+		sn.tabScrolling = ts.Scrolling()
+	}
+	return sn
+}
+
+func diffDragFrameSnap(a, b dragFrameSnap) string {
+	const tol = float64(0.5)
+	rectDiff := func(name string, ra, rb ui.Rect) string {
+		if math.Abs(float64(ra.X-rb.X)) > tol || math.Abs(float64(ra.Y-rb.Y)) > tol ||
+			math.Abs(float64(ra.W-rb.W)) > tol || math.Abs(float64(ra.H-rb.H)) > tol {
+			return fmt.Sprintf("%s[%.1f,%.1f %.1fx%.1f -> %.1f,%.1f %.1fx%.1f]",
+				name, ra.X, ra.Y, ra.W, ra.H, rb.X, rb.Y, rb.W, rb.H)
+		}
+		return ""
+	}
+	var diffs []string
+	if !a.tabScrolling && !b.tabScrolling {
+		if a.hasTL != b.hasTL {
+			diffs = append(diffs, fmt.Sprintf("tabList(%v->%v)", a.hasTL, b.hasTL))
+		} else if a.hasTL {
+			if d := rectDiff("tabList", a.tl, b.tl); d != "" {
+				diffs = append(diffs, d)
+			}
+		}
+		if a.hasTab != b.hasTab {
+			diffs = append(diffs, fmt.Sprintf("tab(%v->%v)", a.hasTab, b.hasTab))
+		} else if a.hasTab {
+			if d := rectDiff("tab", a.tab, b.tab); d != "" {
+				diffs = append(diffs, d)
+			}
+		}
+		if a.hasClose != b.hasClose {
+			diffs = append(diffs, fmt.Sprintf("×(%v->%v)", a.hasClose, b.hasClose))
+		} else if a.hasClose {
+			if d := rectDiff("×", a.closeB, b.closeB); d != "" {
+				diffs = append(diffs, d)
+			}
+		}
+		if a.hasAdd != b.hasAdd {
+			diffs = append(diffs, fmt.Sprintf("＋(%v->%v)", a.hasAdd, b.hasAdd))
+		} else if a.hasAdd {
+			if d := rectDiff("＋", a.addB, b.addB); d != "" {
+				diffs = append(diffs, d)
+			}
+		}
+	}
+	if a.hasComp != b.hasComp {
+		diffs = append(diffs, fmt.Sprintf("composer(%v->%v)", a.hasComp, b.hasComp))
+	} else if a.hasComp {
+		if d := rectDiff("composer", a.comp, b.comp); d != "" {
+			diffs = append(diffs, d)
+		}
+	}
+	return strings.Join(diffs, " ")
+}
+
+func checkActionFrameMatchesNext(t *testing.T, h *harness, m locales.Messages, ctx, activeTabName string, reported *int) {
+	t.Helper()
+	a := captureDragFrameSnap(h, m, activeTabName)
+	pumpHarnessUpdates(h)
+	h.tester.Frame()
+	b := captureDragFrameSnap(h, m, activeTabName)
+	if d := diffDragFrameSnap(a, b); d != "" && *reported < 4 {
+		*reported++
+		t.Errorf("%s: 动作自带帧与下一帧不一致: %s", ctx, d)
+	}
 }
 
 func TestActiveTabPinnedWhileResizing(t *testing.T) {
@@ -279,10 +384,9 @@ func TestActiveTabPinnedWhileResizing(t *testing.T) {
 						var st tabResizeFrameStats
 						var lastTabX, lastScrollX float32
 						var prevStacked bool
+						var lagCount int
 						for w := float32(1240); w >= 1000; w -= step {
 							h.tester.Resize(w, 760)
-							pumpHarnessUpdates(h)
-							h.tester.Frame()
 							stacked := panelframe.ShouldStackSinglePanel(&h.app.App, w-kit.SidebarDefaultWidth-kit.CardInset, 760-kit.MainToolbarHeight, false, prof.rightZone)
 							if stacked != prevStacked {
 								st = tabResizeFrameStats{}
@@ -293,10 +397,9 @@ func TestActiveTabPinnedWhileResizing(t *testing.T) {
 									lastTabX, lastScrollX = tx, sx
 								}
 							}
+							checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/tab%d/win-step%.0f/w%.0f", prof.name, idx+1, step, w), name, &lagCount)
 						}
 						h.tester.Resize(1000, 760)
-						pumpHarnessUpdates(h)
-						h.tester.Frame()
 						curStacked := panelframe.ShouldStackSinglePanel(&h.app.App, 1000-kit.SidebarDefaultWidth-kit.CardInset, 760-kit.MainToolbarHeight, false, prof.rightZone)
 						if curStacked != prevStacked {
 							st = tabResizeFrameStats{}
@@ -328,41 +431,40 @@ func TestActiveTabPinnedWhileResizing(t *testing.T) {
 					h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 					h.settle()
 					sp, ok := findVerticalSplitter(h, false)
-					if ok && sp.X < 400 {
-						startPt := ui.Point{X: sp.X + sp.W/2, Y: 420}
-						for _, step := range []float32{1, 7} {
-							h.tester.MoveTo(startPt)
-							h.tester.Frame()
-							h.tester.PressButton(startPt, 0, 1)
-							var st tabResizeFrameStats
-							var lastTabX, lastScrollX float32
-							for d := step; d <= 120; d += step {
-								h.tester.MoveTo(ui.Point{X: startPt.X + d, Y: startPt.Y})
-								pumpHarnessUpdates(h)
-								if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/d%.0f", prof.name, idx+1, step, d), name, &st, true); ok {
-									lastTabX, lastScrollX = tx, sx
-								}
-							}
-							for d := float32(120) - step; d >= 0; d -= step {
-								h.tester.MoveTo(ui.Point{X: startPt.X + d, Y: startPt.Y})
-								pumpHarnessUpdates(h)
-								if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/back%.0f", prof.name, idx+1, step, d), name, &st, true); ok {
-									lastTabX, lastScrollX = tx, sx
-								}
-							}
-							h.tester.MoveTo(startPt)
-							pumpHarnessUpdates(h)
-							if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/back0", prof.name, idx+1, step), name, &st, true); ok {
+					if !ok || sp.X >= 400 {
+						t.Fatalf("%s/tab%d: 找不到侧栏分隔条 ok=%v sp=%+v", prof.name, idx+1, ok, sp)
+					}
+					startPt := ui.Point{X: sp.X + sp.W/2, Y: 420}
+					for _, step := range []float32{1, 7} {
+						h.tester.MoveTo(startPt)
+						h.tester.PressButton(startPt, 0, 1)
+						var st tabResizeFrameStats
+						var lastTabX, lastScrollX float32
+						var lagCount int
+						for d := step; d <= 120; d += step {
+							h.tester.MoveTo(ui.Point{X: startPt.X + d, Y: startPt.Y})
+							if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/d%.0f", prof.name, idx+1, step, d), name, &st, true); ok {
 								lastTabX, lastScrollX = tx, sx
 							}
-							h.tester.ReleaseButton(startPt, 0)
-							pumpHarnessUpdates(h)
-							h.tester.Frame()
-							if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/release", prof.name, idx+1, step), name, &st, true); ok {
-								lastTabX, lastScrollX = tx, sx
-							}
-							checkSettledNoDrift(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f", prof.name, idx+1, step), name, lastTabX, lastScrollX)
+							checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/d%.0f", prof.name, idx+1, step, d), name, &lagCount)
 						}
+						for d := float32(120) - step; d >= 0; d -= step {
+							h.tester.MoveTo(ui.Point{X: startPt.X + d, Y: startPt.Y})
+							if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/back%.0f", prof.name, idx+1, step, d), name, &st, true); ok {
+								lastTabX, lastScrollX = tx, sx
+							}
+							checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/back%.0f", prof.name, idx+1, step, d), name, &lagCount)
+						}
+						h.tester.MoveTo(startPt)
+						if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/back0", prof.name, idx+1, step), name, &st, true); ok {
+							lastTabX, lastScrollX = tx, sx
+						}
+						h.tester.ReleaseButton(startPt, 0)
+						pumpHarnessUpdates(h)
+						if tx, sx, ok := checkActiveTabFrame(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f/release", prof.name, idx+1, step), name, &st, true); ok {
+							lastTabX, lastScrollX = tx, sx
+						}
+						checkSettledNoDrift(t, h, m, fmt.Sprintf("%s/tab%d/side-step%.0f", prof.name, idx+1, step), name, lastTabX, lastScrollX)
 					}
 				})
 			}
@@ -841,4 +943,340 @@ func TestTabWidthStableAcrossPanelSlide(t *testing.T) {
 			})
 		}
 	}
+}
+
+func findHorizontalSplitter(h *harness) (ui.Rect, bool) {
+	for _, info := range h.tester.AccessAll() {
+		if info.Role == ui.RoleSplitter && info.Bounds.W > info.Bounds.H && info.Bounds.H > 0 {
+			return info.Bounds, true
+		}
+	}
+	return ui.Rect{}, false
+}
+
+func TestDragFramesNoLateFrameAllPlatforms(t *testing.T) {
+	m := locales.In("zh-Hans")
+	profiles := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+		mainChromeProfiles[4], // linux-left
+	}
+	findFirstTab := func(h *harness) string {
+		for _, info := range h.tester.AccessAll() {
+			if info.Role == ui.RoleTab && info.Name != "" {
+				return info.Name
+			}
+		}
+		return ""
+	}
+	for _, prof := range profiles {
+		for _, page := range []string{"chat", "new-chat", "group"} {
+			for _, pState := range []string{"open", "closed", "max"} {
+				name := prof.name + "/" + page + "/" + pState
+				t.Run(name, func(t *testing.T) {
+					h, chat1, _, groupName := setupChromeHarness(t, prof)
+					h.app.Prefs.ReduceMotion = "off"
+					h.app.SidebarOpen = true
+					h.tester.Resize(1240, 760)
+					h.notifyAll()
+					h.settle()
+
+					switch page {
+					case "group":
+						h.app.actions.OpenRailPage(botsPageSurface)
+						h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+						h.applyUntil("群出现在侧栏", func() bool {
+							h.tester.Frame()
+							return h.tester.HasText(groupName)
+						})
+						if err := h.tester.Click(groupName); err != nil {
+							t.Fatalf("%s: 进入群聊页失败: %v", name, err)
+						}
+						h.applyUntil("群聊页面板开关就绪", func() bool {
+							h.tester.Frame()
+							_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+							return ok
+						})
+					case "new-chat":
+						h.app.AgentRuntime.LeaveExtensions()
+						h.app.LeavePluginRailPage()
+						h.app.sessions.OpenSession("")
+						h.settle()
+					default:
+						h.app.sessions.OpenSession(chat1)
+						h.applyUntil("对话加载完成", func() bool {
+							v := h.app.Views[chat1]
+							return v != nil && !v.Loading
+						})
+					}
+					switch pState {
+					case "closed":
+						h.setPanelOpen(false)
+					case "max":
+						h.setPanelOpen(true)
+						panelframe.SetPanelMaximized(&h.app.panels.frame, true)
+						h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+					default:
+						h.setPanelOpen(true)
+					}
+					h.settle()
+
+					activeTab := findFirstTab(h)
+					var reported int
+					// 拖窗口：1240 -> 764 -> 1240（步长 14），来回经过并排↔堆叠切换点。
+					for w := float32(1240); w >= 764; w -= 14 {
+						h.tester.Resize(w, 760)
+						var scrollInfoA string
+						if page == "chat" && pState == "open" && w >= 900 && w <= 980 {
+							if cp := h.app.ActivePane(); cp != nil {
+								if vp := h.app.TranscriptViewportFor(cp, h.app.CurrentView()); vp != nil && vp.ScrollState != nil && vp.ListEl != nil {
+									lr := vp.ListEl.Bounds()
+									scrollInfoA = fmt.Sprintf("y=%.1f maxY=%.1f listH=%.1f", vp.ScrollState.Y(), vp.ScrollState.MaxY(), lr.H)
+								}
+							}
+						}
+						a := captureDragFrameSnap(h, m, activeTab)
+						pumpHarnessUpdates(h)
+						h.tester.Frame()
+						b := captureDragFrameSnap(h, m, activeTab)
+						if scrollInfoA != "" {
+							if cp := h.app.ActivePane(); cp != nil {
+								if vp := h.app.TranscriptViewportFor(cp, h.app.CurrentView()); vp != nil && vp.ScrollState != nil && vp.ListEl != nil {
+									lr := vp.ListEl.Bounds()
+									scrollInfoB := fmt.Sprintf("y=%.1f maxY=%.1f listH=%.1f", vp.ScrollState.Y(), vp.ScrollState.MaxY(), lr.H)
+									if scrollInfoA != scrollInfoB {
+										t.Logf("%s/win-shrink-%.0f 滚动状态变化: A[%s] -> B[%s]", name, w, scrollInfoA, scrollInfoB)
+									}
+								}
+							}
+						}
+						if d := diffDragFrameSnap(a, b); d != "" && reported < 4 {
+							reported++
+							t.Errorf("%s/win-shrink-%.0f: 动作自带帧与下一帧不一致: %s", name, w, d)
+						}
+					}
+					for w := float32(764); w <= 1240; w += 14 {
+						h.tester.Resize(w, 760)
+						checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/win-grow-%.0f", name, w), activeTab, &reported)
+					}
+
+					// 新对话页追加三组垂直/对角测试。
+					if page == "new-chat" && pState == "open" {
+						// 1. 上下堆叠时拖面板高度（窗口宽 930）。
+						h.tester.Resize(930, 760)
+						h.settle()
+						if sp, ok := findHorizontalSplitter(h); !ok {
+							t.Fatalf("%s: 930 宽未找到堆叠水平分隔条", name)
+						} else {
+							startPt := ui.Point{X: sp.X + sp.W/2, Y: sp.Y + sp.H/2}
+							h.tester.MoveTo(startPt)
+							h.tester.PressButton(startPt, 0, 1)
+							var vRep int
+							for d := float32(7); d <= 140; d += 7 {
+								h.tester.MoveTo(ui.Point{X: startPt.X, Y: startPt.Y - d})
+								checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/stack-drag-up-%.0f", name, d), activeTab, &vRep)
+							}
+							for d := float32(140) - 7; d >= 0; d -= 7 {
+								h.tester.MoveTo(ui.Point{X: startPt.X, Y: startPt.Y - d})
+								checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/stack-drag-down-%.0f", name, d), activeTab, &vRep)
+							}
+							h.tester.ReleaseButton(startPt, 0)
+							h.settle()
+						}
+						// 2. 改窗口高度（760 -> 520 -> 760，每步 12）。
+						h.tester.Resize(1240, 760)
+						h.settle()
+						var hRep int
+						for wh := float32(760); wh >= 520; wh -= 12 {
+							h.tester.Resize(1240, wh)
+							checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/win-h-shrink-%.0f", name, wh), activeTab, &hRep)
+						}
+						for wh := float32(520); wh <= 760; wh += 12 {
+							h.tester.Resize(1240, wh)
+							checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/win-h-grow-%.0f", name, wh), activeTab, &hRep)
+						}
+						// 3. 拖窗口角（每步宽 13、高 9）。
+						h.tester.Resize(1240, 760)
+						h.settle()
+						var cRep int
+						for step := 1; step <= 26; step++ {
+							w := 1240 - float32(step)*13
+							wh := 760 - float32(step)*9
+							h.tester.Resize(w, wh)
+							checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/corner-shrink-%.0fx%.0f", name, w, wh), activeTab, &cRep)
+						}
+						for step := 25; step >= 0; step-- {
+							w := 1240 - float32(step)*13
+							wh := 760 - float32(step)*9
+							h.tester.Resize(w, wh)
+							checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/corner-grow-%.0fx%.0f", name, w, wh), activeTab, &cRep)
+						}
+					}
+				})
+			}
+		}
+	}
+
+	// 市场页筛选条：「已安装」「全部分类」跨折叠宽度（760 / 960）检查。
+	t.Run("market-filters", func(t *testing.T) {
+		h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
+		h.app.Prefs.ReduceMotion = "off"
+		h.app.SidebarOpen = true
+		hub := &h.app.AgentRuntime.ExtensionsHub
+		hub.EnsureInit()
+		cats := []string{"开发", "效率", "设计", "数据", "协作", "运维"}
+		var entries []coremarket.Entry
+		for i, cat := range cats {
+			entries = append(entries, coremarket.Entry{
+				ID: fmt.Sprintf("mkt-%d", i), Kind: coremarket.KindPlugin,
+				Name: fmt.Sprintf("Plugin %d", i+1), Description: "测试筛选折叠", Author: "Plume", Category: cat, Version: "1.0.0",
+			})
+		}
+		hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
+		hub.Market.SetFilter(stateext.TabPlugins, stateext.FilterAll)
+		h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabPlugins)
+		h.tester.Resize(1240, 760)
+		h.notifyAll()
+		h.settle()
+
+		snapFilter := func() string {
+			var parts []string
+			for _, label := range []string{m.ExtFilterInstalled(), m.ExtFilterAll(), "开发", "效率", "设计", "数据", "协作", "运维"} {
+				if info, ok := h.tester.AccessByRole(ui.RoleTab, label); ok {
+					parts = append(parts, fmt.Sprintf("%s:%.0f", label, info.Bounds.X))
+				} else if info, ok := h.tester.AccessByRole(ui.RoleButton, label); ok {
+					parts = append(parts, fmt.Sprintf("%s(b):%.0f", label, info.Bounds.X))
+				}
+			}
+			return strings.Join(parts, "|")
+		}
+		var rep int
+		for w := float32(1240); w >= 720; w -= 14 {
+			h.tester.Resize(w, 760)
+			a := snapFilter()
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			b := snapFilter()
+			if a != b && rep < 6 {
+				rep++
+				t.Errorf("market/win-%.0f: 筛选条晚一帧变化\n  A=%s\n  B=%s", w, a, b)
+			}
+		}
+		h.tester.Resize(1240, 760)
+		// 窗口缩到 720 时 view.go 会自动收起独立页窄抽屉侧栏，测拖侧栏前显式重新展开。
+		h.app.SidebarOpen = true
+		h.notifyAll()
+		h.settle()
+		if sp, ok := findVerticalSplitter(h, false); !ok {
+			t.Fatalf("market-filters: 未找到侧栏分隔条")
+		} else {
+			startPt := ui.Point{X: sp.X + sp.W/2, Y: 420}
+			h.tester.MoveTo(startPt)
+			h.tester.PressButton(startPt, 0, 1)
+			for d := float32(0); d <= 180; d += 12 {
+				h.tester.MoveTo(ui.Point{X: startPt.X + d, Y: startPt.Y})
+				a := snapFilter()
+				pumpHarnessUpdates(h)
+				h.tester.Frame()
+				b := snapFilter()
+				if a != b && rep < 12 {
+					rep++
+					t.Errorf("market/side-%.0f: 筛选条晚一帧变化\n  A=%s\n  B=%s", d, a, b)
+				}
+			}
+			h.tester.ReleaseButton(startPt, 0)
+		}
+	})
+
+	// 诊断对话页在宽 932 附近（并排↔堆叠切换）是否出现滚动条闪现一帧。
+	t.Run("chat-long-scrollbar-932", func(t *testing.T) {
+		for _, prof := range profiles {
+			t.Run(prof.name, func(t *testing.T) {
+				h := newHarness(t)
+				h.app.platformOS = prof.goos
+				h.app.Prefs.ReduceMotion = "off"
+				h.tester.SetLocale("zh-Hans")
+				h.tester.SetTitleBar(prof.bar)
+				h.tester.Resize(1240, 760)
+				h.app.SidebarOpen = true
+				h.settle()
+				msgs := make([]llm.Message, 0, 36)
+				now := time.Now().UnixMilli()
+				for i := range 18 {
+					msgs = append(msgs,
+						llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: fmt.Sprintf("第 %d 轮问题：请详细说明窗口缩放时滚动条的显示时机。", i+1)}}, Timestamp: now - int64((40-2*i)*1000)},
+						llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: fmt.Sprintf("第 %d 轮回复：这是一段较长的说明内容，用于撑满对话视口并触发真实滚动溢出，便于核查并排与上下堆叠切换时右侧滚动条是否误闪现一帧。\n\n- 要点一：视口高度变化\n- 要点二：滚动位置保持", i+1)}}, StopReason: llm.StopDone, Timestamp: now - int64((39-2*i)*1000)},
+					)
+				}
+				sess := seedTestSession(t, h, "宽932滚动条诊断长会话", msgs)
+				h.app.sessions.OpenSession(sess.ID)
+				h.applyUntil("长对话加载完成", func() bool {
+					v := h.app.Views[sess.ID]
+					return v != nil && !v.Loading
+				})
+				h.setPanelOpen(true)
+				h.settle()
+				// 等滚动条唤醒（若有）自然淡出，再开始拖动窗口观察视口/内容高度是否晚一帧或滚动条闪现。
+				h.tester.Advance(1500 * time.Millisecond)
+				pumpHarnessUpdates(h)
+				h.tester.Frame()
+
+				hasRightBar := func() bool {
+					img := h.tester.Image()
+					cp := h.app.ActivePane()
+					if cp == nil {
+						return false
+					}
+					vp := h.app.TranscriptViewportFor(cp, h.app.CurrentView())
+					if vp == nil || vp.ListEl == nil {
+						return false
+					}
+					r := vp.ListEl.Bounds()
+					if r.W < 24 || r.H < 40 {
+						return false
+					}
+					// 跳过最外侧 3px 容器边框，仅检查列表右缘 Overlay 滚动条滑块所在列。
+					bg := img.RGBAAt(int(r.X+r.W)-24, int(r.Y+r.H/2))
+					hits := 0
+					for y := int(r.Y) + 12; y < int(r.Y+r.H)-20; y += 4 {
+						for x := int(r.X+r.W) - 10; x < int(r.X+r.W)-3; x++ {
+							if img.RGBAAt(x, y) != bg {
+								hits++
+								break
+							}
+						}
+					}
+					return hits >= 4
+				}
+				trace := func(dir string, w float32) {
+					cp := h.app.ActivePane()
+					vp := h.app.TranscriptViewportFor(cp, h.app.CurrentView())
+					if vp == nil || vp.ScrollState == nil || vp.ListEl == nil {
+						return
+					}
+					yA, maxA, hA := vp.ScrollState.Y(), vp.ScrollState.MaxY(), vp.ListEl.Bounds().H
+					barA := hasRightBar()
+					pumpHarnessUpdates(h)
+					h.tester.Frame()
+					yB, maxB, hB := vp.ScrollState.Y(), vp.ScrollState.MaxY(), vp.ListEl.Bounds().H
+					barB := hasRightBar()
+					if w >= 900 && w <= 980 {
+						if math.Abs(float64(yA-yB)) > 0.5 || math.Abs(float64(maxA-maxB)) > 0.5 || math.Abs(float64(hA-hB)) > 0.5 || barA != barB {
+							t.Errorf("%s/%s/w%.0f: 滚动状态或滚动条晚一帧变化: bar=%v->%v y=%.1f->%.1f maxY=%.1f->%.1f listH=%.1f->%.1f",
+								prof.name, dir, w, barA, barB, yA, yB, maxA, maxB, hA, hB)
+						}
+					}
+				}
+				for w := float32(1240); w >= 764; w -= 7 {
+					h.tester.Resize(w, 760)
+					trace("shrink", w)
+				}
+				for w := float32(764); w <= 1240; w += 7 {
+					h.tester.Resize(w, 760)
+					trace("grow", w)
+				}
+			})
+		}
+	})
 }

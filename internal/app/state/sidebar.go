@@ -23,6 +23,10 @@ type ChatSplitState struct {
 	// 让消息流、欢迎页与输入框首帧即拿到准确尺寸，不必滞后一帧读 Bounds()。
 	StageW float32
 	StageH float32
+	// LiveStageH 返回当前帧响应式的对话舞台净高（由 BuildMainStageLayout 绑定并配合 LiveStageHGen 清理），
+	// 供欢迎页在拖面板、调窗高、拖窗角与并排↔堆叠切换首帧即读到精确高度。
+	LiveStageH    func() float32
+	LiveStageHGen uint64
 	// Share 记录当前内存态分屏左屏占比（仅用于同帧布局签名检测，不持久化落盘）。
 	Share float32
 	// LastStageW 记录最近一次分屏舞台布局测得的净宽，供跨子域在窄屏退化时判定双屏是否实际可见。

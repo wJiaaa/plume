@@ -140,13 +140,14 @@ type PluginDetailInfo struct {
 	HasSettings, HasInlineSettings                            bool
 }
 
-// WorkspaceContextHost 描述插件市场中心的窗口环境、项目切换与通用外部动作上下文（11 字段）。
+// WorkspaceContextHost 描述插件市场中心的窗口环境、项目切换与通用外部动作上下文（12 字段）。
 type WorkspaceContextHost struct {
 	Revision           *ui.Signal[uint64]
 	WorkspaceDir       string
 	HasTopWindowHeader bool
 	Reduced            bool
 	Icons              Icons
+	LiveWidth          func() float32
 	Projects           func() []stateext.ProjectOption
 	OnRefresh          func()
 	OnSelectProject    func(string)
@@ -255,6 +256,7 @@ func BuildHubPage(st *stateext.HubState, host HubHost) {
 	themeReduced := theme.ReducedOf(r)
 	reducedFn := func() bool { return host.Reduced || themeReduced() }
 	sig, _ := extmarket.AcquireHubSignals(st)
+	sig.BindLiveWidth(host.LiveWidth)
 	extmarket.WatchExternalRevision(host.Revision, sig.SyncFromState)
 	ic := host.Icons.Resolve()
 	if host.OnEnsureMarketCatalog != nil && !st.Market.CatalogLoading {
@@ -287,11 +289,7 @@ func BuildHubPage(st *stateext.HubState, host HubHost) {
 		}
 	})
 	colsFn := func() int {
-		w := sig.ViewWidth.Get()
-		if w <= 0 {
-			w = st.Market.LastWidth
-		}
-		return extmarket.GridColsForWidth(w - 48)
+		return extmarket.GridColsForWidth(sig.ReadViewWidth() - 48)
 	}
 
 	page.Children(func() {
@@ -364,12 +362,7 @@ func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, hos
 	headerSpec := buildMarketKindHeaderSpec(st, sig, host)
 	extmarket.BuildTabSlideLayout(
 		sig.ActiveTab,
-		func() float32 {
-			if w := sig.ViewWidth.Peek(); w > 0 {
-				return w
-			}
-			return st.Market.LastWidth
-		},
+		sig.PeekViewWidth,
 		func() float32 {
 			if h := sig.ScrollViewH.Get(); h > 0 {
 				return h

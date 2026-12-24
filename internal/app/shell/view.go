@@ -585,13 +585,14 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 				case "tsx-rail":
 					a.buildRailBorrowedPanel(vs)
 				case "ext":
-					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost)
+					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost, func() float32 { return vs.geomMemo.Get().frameInnerW })
 				case "rail":
 					a.buildRailPage(palRes, vs, pk.railID)
 				default:
 					a.buildStageBodySlot(palRes, vs.stageW, vs.stageFrozen, vs.stageVeilProgress, func() {
 						panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, panelframe.MainStageLayout{
-							StageH: vs.stageH, PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
+							StageH: vs.stageH, PanelW: func() float32 { return vs.geomMemo.Get().frameInnerW },
+							PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
 							Stacked: vs.singleStacked, Compact: vs.narrowDrawer,
 						}, func() {
 							a.buildChatStageContent(palRes, vs.geomMemo)

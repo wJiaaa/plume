@@ -205,13 +205,14 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var scSize ui.Reader[ui.Size]
 	viewportHMemo := ui.NewMemo(func() float32 {
+		// 优先读取同帧计算的舞台净高，避免拖面板高度、调窗高与并排↔堆叠切换首帧读到滞后一帧的 sc.Size()。
+		if h := a.resolveWelcomeViewportHeight(cp, winSize); h > 0 {
+			return h
+		}
 		if scSize != nil {
 			if h := scSize.Get().Height; h > 0 {
 				return h
 			}
-		}
-		if h := a.resolveWelcomeViewportHeight(cp, winSize); h > 0 {
-			return h
 		}
 		return draft.WelcomeLastH
 	})
@@ -303,8 +304,15 @@ func (a *view) resolveWelcomeViewportHeight(cp *state.ChatPane, winSize ui.Reade
 	if cp != nil && cp.StageH > 0 {
 		return cp.StageH
 	}
-	if (cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit())) && a.app.ChatSplit.StageH > 0 {
-		return a.app.ChatSplit.StageH
+	if cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
+		if a.app.ChatSplit.LiveStageH != nil {
+			if h := a.app.ChatSplit.LiveStageH(); h > 0 {
+				return h
+			}
+		}
+		if a.app.ChatSplit.StageH > 0 {
+			return a.app.ChatSplit.StageH
+		}
 	}
 	if cp != nil && cp.PaneRect.H > 0 {
 		return cp.PaneRect.H
