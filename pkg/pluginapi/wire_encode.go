@@ -362,6 +362,9 @@ func validateOutgoingEnvelope(env Envelope) error {
 		if _, _, ok := ParseRequestID(env.ID); !ok || !isValidOpName(string(env.Op)) {
 			return NewError(CodeProtocolError, "invalid request id or op")
 		}
+		if env.Op == OpHookEvent || env.Op == OpSessionLive {
+			return NewError(CodeProtocolError, fmt.Sprintf("%s is notify-only and cannot be sent as request", env.Op))
+		}
 		if env.TimeoutMs < MinTimeoutMs || env.TimeoutMs > MaxTimeoutMs {
 			return NewError(CodeProtocolError, fmt.Sprintf("request timeoutMs out of range %d..%d", MinTimeoutMs, MaxTimeoutMs))
 		}
@@ -470,15 +473,15 @@ func (p TurnRecoveredPayload) Validate() error {
 	return nil
 }
 
-// DecodeTurnRecoveredPayload 从 turn.recovered 事件中解码并校验 TurnRecoveredPayload。
-func DecodeTurnRecoveredPayload(ev HookEvent) (TurnRecoveredPayload, error) {
-	if ev.Name != EventTurnRecovered {
-		return TurnRecoveredPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventTurnRecovered, ev.Name))
+// DecodeTurnRecoveredPayload 从 turn.recovered 宿主回调请求中解码并校验 TurnRecoveredPayload。
+func DecodeTurnRecoveredPayload(req HostCallbackRequest) (TurnRecoveredPayload, error) {
+	if req.Name != CallbackTurnRecovered {
+		return TurnRecoveredPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q callback, got %q", CallbackTurnRecovered, req.Name))
 	}
-	if len(ev.Payload) == 0 || len(ev.Payload) > MaxPayloadBytes {
+	if len(req.Payload) == 0 || len(req.Payload) > MaxPayloadBytes {
 		return TurnRecoveredPayload{}, NewError(CodeInvalidArgument, "turn.recovered requires non-empty payload within 256 KiB")
 	}
-	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "turn.recovered payload", []string{"stopReason"}, []string{"cwd", "permissionMode"})
+	root, err := parseWireObject(req.Payload, CodeInvalidArgument, "turn.recovered payload", []string{"stopReason"}, []string{"cwd", "permissionMode"})
 	if err != nil {
 		return TurnRecoveredPayload{}, err
 	}
@@ -540,8 +543,8 @@ func DecodeSessionWorkspaceChangedPayload(ev HookEvent) (SessionWorkspaceChanged
 	return out, nil
 }
 
-// SessionPathPayload 描述 session.opened / session.archived / session.deleted 事件在删除或清理前捕获的受控工作目录快照。
-// 宿主仅向已声明 sessions.read 能力的订阅者透传该载荷，无权限订阅者收到空载荷。
+// SessionPathPayload 描述 session.opened / session.deleted 事件在打开或删除前捕获的受控工作目录快照。
+// 宿主仅向具备当前会话路径读取权的订阅者透传该载荷，无权限订阅者收到空载荷（session.archived 统一改用 SessionArchivedPayload）。
 type SessionPathPayload struct {
 	CWD string `json:"cwd,omitempty"`
 }
@@ -554,10 +557,10 @@ func (p SessionPathPayload) Validate() error {
 	return nil
 }
 
-// DecodeSessionPathPayload 从会话生命周期事件中解码可选 SessionPathPayload；载荷为空时返回零值且无错。
+// DecodeSessionPathPayload 从 session.opened 或 session.deleted 生命周期事件中解码可选 SessionPathPayload；载荷为空时返回零值且无错。
 func DecodeSessionPathPayload(ev HookEvent) (SessionPathPayload, error) {
 	switch ev.Name {
-	case EventSessionOpened, EventSessionArchived, EventSessionDeleted:
+	case EventSessionOpened, EventSessionDeleted:
 	default:
 		return SessionPathPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("unexpected event %q for session path payload", ev.Name))
 	}

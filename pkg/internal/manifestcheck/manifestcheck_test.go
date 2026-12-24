@@ -283,4 +283,100 @@ func TestParsePanelShortcutAndEventCapabilityChecks(t *testing.T) {
 	); err != nil {
 		t.Fatalf("telemetry.event with telemetry.observe failed: %v", err)
 	}
+	if err := ValidateEventCapabilities(map[string]struct{}{"session.workspace_changed": {}}, map[string]struct{}{}); err == nil {
+		t.Fatal("session.workspace_changed without sessions.read must fail")
+	}
+
+	// host.callback 去重与能力配套校验。
+	seenCb := map[string]struct{}{}
+	if err := CheckHostCallback("alarm.fired", true, seenCb); err != nil {
+		t.Fatalf("CheckHostCallback valid failed: %v", err)
+	}
+	if err := CheckHostCallback("alarm.fired", true, seenCb); err == nil {
+		t.Fatal("CheckHostCallback must reject duplicate")
+	}
+	if err := CheckHostCallback("unknown.cb", false, seenCb); err == nil {
+		t.Fatal("CheckHostCallback must reject invalid callback")
+	}
+	for _, tc := range []struct {
+		cb, cap string
+	}{
+		{"alarm.fired", "alarms.manage"},
+		{"notification.clicked", "ui.notifications"},
+		{"shortcut.triggered", "global.shortcut"},
+		{"turn.recovered", "sessions.read"},
+	} {
+		if err := ValidateCallbackCapabilities(map[string]struct{}{tc.cb: {}}, map[string]struct{}{}); err == nil {
+			t.Fatalf("callback %q without capability %q must fail", tc.cb, tc.cap)
+		}
+		if err := ValidateCallbackCapabilities(map[string]struct{}{tc.cb: {}}, map[string]struct{}{tc.cap: {}}); err != nil {
+			t.Fatalf("callback %q with capability %q failed: %v", tc.cb, tc.cap, err)
+		}
+	}
+	if err := ValidateCallbackCapabilities(map[string]struct{}{"app.quitting": {}}, map[string]struct{}{}); err != nil {
+		t.Fatalf("app.quitting should not require any capability: %v", err)
+	}
+
+	// observe 与 observeDrafts 能力作用域联合校验。
+	if err := ValidateObserveCapabilities("all", false, map[string]string{}); err == nil {
+		t.Fatal("observe=all without session.observe.all must fail")
+	}
+	if err := ValidateObserveCapabilities("all", false, map[string]string{"session.observe.all": ""}); err != nil {
+		t.Fatalf("observe=all with session.observe.all failed: %v", err)
+	}
+	if err := ValidateObserveCapabilities("", true, map[string]string{"sessions.read": ""}); err == nil {
+		t.Fatal("observeDrafts without observe must fail")
+	}
+	if err := ValidateObserveCapabilities("all", true, map[string]string{"session.observe.all": "", "sessions.read": "owned"}); err == nil {
+		t.Fatal("observe=all + observeDrafts with owned-only sessions.read must fail")
+	}
+	if err := ValidateObserveCapabilities("all", true, map[string]string{"session.observe.all": "", "sessions.read": ""}); err != nil {
+		t.Fatalf("observe=all + observeDrafts with global sessions.read failed: %v", err)
+	}
+	if err := ValidateObserveCapabilities("owned", true, map[string]string{"sessions.read": "owned"}); err != nil {
+		t.Fatalf("observe=owned + observeDrafts with owned sessions.read failed: %v", err)
+	}
+	if err := ValidateObserveCapabilities("owned", true, map[string]string{}); err == nil {
+		t.Fatal("observe=owned + observeDrafts without read/manage must fail")
+	}
+}
+
+func TestCheckInterceptorExpandedPhaseDedup(t *testing.T) {
+	seen := map[string]struct{}{}
+	// tool.approve 允许同一插件同时声明 before 与 prompt，但不允许重复同一阶段。
+	if err := CheckInterceptor("tool.approve", "before", true, 0, 0, seen); err != nil {
+		t.Fatalf("tool.approve(before) failed: %v", err)
+	}
+	if err := CheckInterceptor("tool.approve", "prompt", true, 0, 0, seen); err != nil {
+		t.Fatalf("tool.approve(prompt) failed: %v", err)
+	}
+	if err := CheckInterceptor("tool.approve", "before", true, 0, 0, seen); err == nil {
+		t.Fatal("duplicate tool.approve(before) must fail")
+	}
+	if err := CheckInterceptor("tool.approve", "after", false, 0, 0, seen); err == nil {
+		t.Fatal("invalid pair tool.approve(after) must fail")
+	}
+
+	// 原子性：已有 tool.execute(after) 时，tool.execute(both) 必须失败且不得提前污染 tool.execute:before。
+	if err := CheckInterceptor("tool.execute", "after", true, 0, 0, seen); err != nil {
+		t.Fatalf("tool.execute(after) failed: %v", err)
+	}
+	if err := CheckInterceptor("tool.execute", "both", true, 0, 0, seen); err == nil {
+		t.Fatal("tool.execute(both) overlapping existing after must fail")
+	}
+	if err := CheckInterceptor("tool.execute", "before", true, 0, 0, seen); err != nil {
+		t.Fatalf("failed tool.execute(both) must not pollute seen for before: %v", err)
+	}
+
+	// 反向重叠：已有 tool.execute(both) 时，再注册 before 或 after 均应失败。
+	seenBoth := map[string]struct{}{}
+	if err := CheckInterceptor("tool.execute", "both", true, 0, 0, seenBoth); err != nil {
+		t.Fatalf("tool.execute(both) failed: %v", err)
+	}
+	if err := CheckInterceptor("tool.execute", "before", true, 0, 0, seenBoth); err == nil {
+		t.Fatal("tool.execute(before) overlapping both must fail")
+	}
+	if err := CheckInterceptor("tool.execute", "after", true, 0, 0, seenBoth); err == nil {
+		t.Fatal("tool.execute(after) overlapping both must fail")
+	}
 }

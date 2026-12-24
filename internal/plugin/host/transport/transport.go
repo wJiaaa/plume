@@ -41,7 +41,8 @@ type cancelGraceEntry struct {
 type activeToolCall struct {
 	reqID      string
 	onProgress func(pluginapi.ToolProgress)
-	renewCh    chan struct{}
+	callCtx    context.Context
+	callCancel context.CancelFunc
 }
 
 type activeEngineTurn struct {
@@ -77,11 +78,10 @@ type Callbacks struct {
 
 // HostTransport 实现宿主侧 v2 四通道并发 stdio 线协议的多路复用、能力网关派发、进度流与精准取消。
 type HostTransport struct {
-	cb              Callbacks
-	writer          *hostBoundedWriter
-	stdout          io.ReadCloser
-	stderr          io.ReadCloser
-	toolIdleTimeout time.Duration // 缺省为 DefaultToolTimeoutMs，单测可覆写以确定性验证 tool.progress 续期
+	cb     Callbacks
+	writer *hostBoundedWriter
+	stdout io.ReadCloser
+	stderr io.ReadCloser
 
 	// sendReqMu 串行化请求 ID 分配、pending 登记与单 FIFO 入队，确保线上 h:<seq> 严格单调递增。
 	sendReqMu sync.Mutex
@@ -114,19 +114,18 @@ func NewHostTransport(child Child, cb Callbacks) *HostTransport {
 		cb.CancelGrace = 250 * time.Millisecond
 	}
 	t := &HostTransport{
-		cb:              cb,
-		stdout:          child.Stdout(),
-		stderr:          child.Stderr(),
-		toolIdleTimeout: time.Duration(pluginapi.DefaultToolTimeoutMs) * time.Millisecond,
-		closedCh:        make(chan struct{}),
-		pending:         make(map[string]chan hostCallResult),
-		toolCalls:       make(map[string]*activeToolCall),
-		engineTurns:     make(map[string]*activeEngineTurn),
-		tombstones:      newHostTombstones(),
-		cancelGraces:    make(map[string]*cancelGraceEntry),
-		inboundCaps:     make(map[string]context.CancelFunc),
-		readDone:        make(chan struct{}),
-		stderrDone:      make(chan struct{}),
+		cb:           cb,
+		stdout:       child.Stdout(),
+		stderr:       child.Stderr(),
+		closedCh:     make(chan struct{}),
+		pending:      make(map[string]chan hostCallResult),
+		toolCalls:    make(map[string]*activeToolCall),
+		engineTurns:  make(map[string]*activeEngineTurn),
+		tombstones:   newHostTombstones(),
+		cancelGraces: make(map[string]*cancelGraceEntry),
+		inboundCaps:  make(map[string]context.CancelFunc),
+		readDone:     make(chan struct{}),
+		stderrDone:   make(chan struct{}),
 	}
 	t.writer = newHostBoundedWriter(child.Stdin(), func(err error) {
 		// 子进程写完坏帧后立刻退出时 stdin 写端可能先遇到 EPIPE；
@@ -245,6 +244,11 @@ func (t *HostTransport) closeInternal(err error, protocolFault bool, notifyFatal
 		delete(t.inboundCaps, id)
 		cancel()
 	}
+	for _, entry := range t.toolCalls {
+		if entry.callCancel != nil {
+			entry.callCancel()
+		}
+	}
 	for _, entry := range t.engineTurns {
 		if entry.turnCancel != nil {
 			entry.turnCancel()
@@ -320,11 +324,4 @@ func (t *HostTransport) callerIdentity() capgate.CallerIdentity {
 		Generation:  t.cb.Generation,
 		InstanceGen: t.cb.InstanceGen,
 	}
-}
-
-func (t *HostTransport) toolIdleBudget() time.Duration {
-	if t.toolIdleTimeout > 0 {
-		return t.toolIdleTimeout
-	}
-	return time.Duration(pluginapi.DefaultToolTimeoutMs) * time.Millisecond
 }

@@ -140,6 +140,7 @@ type externalPlugin struct {
 	dynamicTools    []pluginapi.ToolDef
 	hasDynamicTools bool
 	events          map[pluginapi.EventHook]struct{}
+	callbacks       map[pluginapi.HostCallback]struct{}
 
 	activeInst          *runningInstance
 	retired             []*runningInstance
@@ -217,6 +218,8 @@ type Host struct {
 	capGate    *capgate.Gate
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
+	wakeCtx    context.Context
+	wakeCancel context.CancelFunc
 
 	cbMu                       sync.RWMutex
 	capRouter                  capgate.Router
@@ -233,8 +236,12 @@ type Host struct {
 	onDiagnostic               func(op, pluginID string, err error)
 	sessionOwnerLookup         func(ctx context.Context, sessionID string) string
 
-	closed atomic.Bool
-	locale atomic.Value
+	closed   atomic.Bool
+	draining atomic.Bool
+	locale   atomic.Value
+
+	hookWakeOnce sync.Once
+	hookWakeCh   chan hookWakeTask
 
 	mu                    sync.RWMutex
 	snapshotSeq           uint64
@@ -255,6 +262,8 @@ type Host struct {
 	nextStartID           uint64
 	pendingStarts         map[uint64]*pendingStart
 	startWG               sync.WaitGroup
+	autoStartActive       int
+	autoStartDone         chan struct{}
 
 	nextInstanceGen   atomic.Uint64
 	snapshotSeqAtomic atomic.Uint64
@@ -344,6 +353,7 @@ func New(cfg Config) *Host {
 	}
 
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
+	wakeCtx, wakeCancel := context.WithCancel(lifeCtx)
 	h := &Host{
 		cfg:                        cfg,
 		verifier:                   NewVerifier(),
@@ -353,6 +363,8 @@ func New(cfg Config) *Host {
 		steward:                    steward.New(),
 		lifeCtx:                    lifeCtx,
 		lifeCancel:                 lifeCancel,
+		wakeCtx:                    wakeCtx,
+		wakeCancel:                 wakeCancel,
 		capRouter:                  cfg.CapabilityRouter,
 		onToolsSync:                cfg.OnToolsSync,
 		onHostAction:               cfg.OnHostAction,

@@ -30,11 +30,8 @@ const (
 	maxDirtyNoticePaths   = 64
 )
 
-// ResolveEffectiveTurnReadOnly 汇总计划模式继承态与全部插件钩子声明的会话级只读约束。
-func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, sessionID string, baseReadOnly bool) bool {
-	if workflow.EffectiveReadOnly(ctx, store, sessionID, baseReadOnly) {
-		return true
-	}
+// IsSessionHookReadOnly 报告是否存在声明目标会话永久只读的插件钩子（SessionReadOnly）。
+func IsSessionHookReadOnly(turnAgent *agent.Kernel, sessionID string) bool {
 	if turnAgent == nil || turnAgent.Registry() == nil || strings.TrimSpace(sessionID) == "" {
 		return false
 	}
@@ -46,10 +43,30 @@ func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, tur
 	return false
 }
 
+// ResolveEffectiveTurnReadOnly 汇总计划模式继承态与全部插件钩子声明的会话级只读约束。
+func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, turnAgent *agent.Kernel, sessionID string, baseReadOnly bool) bool {
+	if workflow.EffectiveReadOnly(ctx, store, sessionID, baseReadOnly) {
+		return true
+	}
+	return IsSessionHookReadOnly(turnAgent, sessionID)
+}
+
 // BuildSystemPromptAppend 按固定顺序收集外部引擎应遵循的宿主上下文增量：
 // 用户自建/覆写预设 + 自定义指令 + 非默认语气 -> 活跃 SessionPromptHook -> 顶层 Plan 规划指引 -> 顶层非代管决策选择卡指引。
 // 绝不将 Plume 未修改的内置默认预设系统提示词灌给外部执行引擎。
 func BuildSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly bool) string {
+	sysAppend, _, _ := PrepareExternalModelContext(turnAgent, req, effReadOnly, nil)
+	return sysAppend
+}
+
+// PrepareExternalModelContext 在绑定外部引擎 MCP 工具桥之前统一执行宿主上下文收集与 model.context 拦截器，
+// 返回系统提示词增量及单向收紧后的回合级宿主 MCP allowTools 集合（绝不放宽宿主/Plan/子会话/原生差集已排除的工具）。
+func PrepareExternalModelContext(
+	turnAgent *agent.Kernel,
+	req agent.TurnRequest,
+	effReadOnly bool,
+	hostToolNames []string,
+) (sysAppend string, allowedTools map[string]struct{}, hasToolLimit bool) {
 	var parts []string
 	var presets *prompt.PresetStore
 	if turnAgent != nil {
@@ -100,22 +117,38 @@ func BuildSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, eff
 				}
 			}
 		}
-		// 通用透传插件注册的 InterceptModelContext（TransformModelContext）新增系统提示段给外部引擎，
-		// 仅读取 AddSections 并限制单钩子 800ms 超时与 panic 隔离，确保外部引擎也能获知插件专属会话上下文。
+		// 通用透传插件注册的 InterceptModelContext（TransformModelContext）新增系统提示段与回合级 allowTools 收紧，
+		// 限制单钩子 800ms 超时与 panic 隔离，且多个插件按单向收紧交集叠加。
 		var transformed []prompt.Section
+		hostToolSet := agent.NormalizeToolNameSet(hostToolNames)
+		currentToolNames := slices.Clone(hostToolNames)
 		for _, h := range hooks {
 			if h.TransformModelContext == nil {
 				continue
 			}
-			next, ok := invokeModelContextHookSafe(h.TransformModelContext, agent.ModelContextInput{
+			res, ok := invokeModelContextHookSafe(h.TransformModelContext, agent.ModelContextInput{
 				SessionID:      req.SessionID,
+				TurnID:         req.TurnID,
 				CWD:            req.Scope.CWD,
 				PermissionMode: req.Permission,
 				ReadOnly:       effReadOnly,
 				Sections:       slices.Clone(transformed),
+				ToolNames:      slices.Clone(currentToolNames),
 			})
-			if ok {
-				transformed = next
+			if !ok {
+				continue
+			}
+			if res.ReplacedSections {
+				transformed = res.Sections
+			}
+			if res.HasAllowTools {
+				if !hasToolLimit {
+					allowedTools = agent.IntersectAllowedTools(hostToolSet, res.AllowTools)
+					hasToolLimit = true
+				} else {
+					allowedTools = agent.IntersectAllowedTools(allowedTools, res.AllowTools)
+				}
+				currentToolNames = filterToolNamesBySet(currentToolNames, allowedTools)
 			}
 		}
 		for _, sec := range transformed {
@@ -142,27 +175,40 @@ func BuildSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, eff
 		}
 	}
 	if len(parts) == 0 {
-		return ""
+		return "", allowedTools, hasToolLimit
 	}
-	return TruncateUTF8ByBytes(strings.Join(parts, "\n\n"), MaxSystemPromptAppendBytes, "\n...[truncated]")
+	return TruncateUTF8ByBytes(strings.Join(parts, "\n\n"), MaxSystemPromptAppendBytes, "\n...[truncated]"), allowedTools, hasToolLimit
+}
+
+func filterToolNamesBySet(names []string, allowed map[string]struct{}) []string {
+	if len(names) == 0 || len(allowed) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(names), len(allowed)))
+	for _, raw := range names {
+		if _, ok := allowed[strings.TrimSpace(raw)]; ok {
+			out = append(out, raw)
+		}
+	}
+	return out
 }
 
 func invokeModelContextHookSafe(
 	fn func(context.Context, agent.ModelContextInput) (agent.ModelContextResult, error),
 	in agent.ModelContextInput,
-) (sections []prompt.Section, replaced bool) {
+) (res agent.ModelContextResult, ok bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
 	defer cancel()
 	defer func() {
 		if recover() != nil {
-			sections, replaced = nil, false
+			res, ok = agent.ModelContextResult{}, false
 		}
 	}()
-	res, err := fn(ctx, in)
-	if err != nil || !res.ReplacedSections {
-		return nil, false
+	out, err := fn(ctx, in)
+	if err != nil {
+		return agent.ModelContextResult{}, false
 	}
-	return res.Sections, true
+	return out, true
 }
 
 // AppendSystemPromptBlock 将非空附加段拼入外部引擎系统提示词增量并执行 UTF-8 字节上限裁切。

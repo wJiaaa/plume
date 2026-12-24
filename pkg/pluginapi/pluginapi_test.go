@@ -64,7 +64,8 @@ func goldenFullNativeManifestJSON() string {
       }
     }
   ],
-  "events": ["session.opened", "turn.finished", "context.reset"],
+  "events": ["session.opened", "turn.started", "turn.finished"],
+  "callbacks": ["app.quitting"],
   "interceptors": [
     {"hook": "prompt.submit", "phase": "before", "order": 10},
     {"hook": "tool.execute", "phase": "both", "order": 100}
@@ -79,6 +80,7 @@ func goldenFullNativeManifestJSON() string {
   "capabilities": [
     {"name": "net.fetch", "scope": "api", "domains": ["api.example.com", "*.atlassian.net"], "reason": "Fetch Jira REST API"},
     {"name": "secrets.unseal", "reason": "Decrypt stored API token"},
+    {"name": "session.observe.all", "reason": "Observe active sessions"},
     {"name": "ui.publish"}
   ],
   "uiSlots": [
@@ -151,20 +153,12 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 	if ManifestVersion != 2 || ProtocolVersion != 2 {
 		t.Fatalf("expected v2 versions, got manifest=%d protocol=%d", ManifestVersion, ProtocolVersion)
 	}
-	if V2_0Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}) ||
-		V2_1Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}) ||
-		V2_2Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 2}) ||
-		V2_3Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 3}) ||
-		V2_4Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 4}) ||
-		V2_5Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 5}) ||
-		V2_6Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 6}) ||
-		V2_7Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}) ||
-		V2_8Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 8}) ||
-		V2_9Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 9}) ||
-		V2_10Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 10}) ||
-		V2_11Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 11}) ||
-		HostAPIRange != V2_11Range {
-		t.Fatalf("unexpected v2 ranges: V2_10Range=%+v V2_11Range=%+v HostAPIRange=%+v", V2_10Range, V2_11Range, HostAPIRange)
+	if V2_12Range != (VersionRange{Major: 2, MinMinor: 12, MaxMinor: 12}) ||
+		HostAPIRange != V2_12Range {
+		t.Fatalf("unexpected v2.12 range: V2_12Range=%+v HostAPIRange=%+v", V2_12Range, HostAPIRange)
+	}
+	if MaxCallbacksPerManifest != 16 {
+		t.Fatalf("unexpected MaxCallbacksPerManifest: %d", MaxCallbacksPerManifest)
 	}
 	if ManifestSignatureDomainV2 != "plume.plugin.manifest.v2\x00" {
 		t.Fatalf("unexpected signature domain: %q", ManifestSignatureDomainV2)
@@ -279,7 +273,11 @@ func TestParseManifestRejectsV1AndInvalidCases(t *testing.T) {
         "targetExpr": "args.project"
       }`, `"toolLine": "bad"`, 1))},
 		{"self_provide_inject", []byte(strings.Replace(baseFull, `"com.example.auth"`, `"com.example.jira.service"`, 1))},
-		{"duplicate_event", []byte(strings.Replace(baseFull, `"context.reset"`, `"session.opened"`, 1))},
+		{"duplicate_event", []byte(strings.Replace(baseFull, `"turn.started"`, `"session.opened"`, 1))},
+		{"retired_event_context_reset", []byte(strings.Replace(baseFull, `"turn.started"`, `"context.reset"`, 1))},
+		{"retired_event_session_stopped", []byte(strings.Replace(baseFull, `"turn.started"`, `"session.stopped"`, 1))},
+		{"duplicate_callback", []byte(strings.Replace(baseFull, `"callbacks": ["app.quitting"]`, `"callbacks": ["app.quitting", "app.quitting"]`, 1))},
+		{"unknown_callback", []byte(strings.Replace(baseFull, `"callbacks": ["app.quitting"]`, `"callbacks": ["unknown.cb"]`, 1))},
 		{"invalid_interceptor_phase", []byte(strings.Replace(baseFull, `"phase": "both"`, `"phase": "around"`, 1))},
 		{"net_fetch_missing_domains", []byte(strings.Replace(baseFull, `"domains": ["api.example.com", "*.atlassian.net"], `, ``, 1))},
 		{"net_fetch_bad_domain", []byte(strings.Replace(baseFull, `"api.example.com"`, `"https://api.example.com"`, 1))},
@@ -310,7 +308,7 @@ func TestManifestReservedNamespaceAndDuplicateTools(t *testing.T) {
 		ID:              "com.example.echo",
 		Version:         "2.0.0",
 		DisplayName:     "Echo Tool",
-		API:             V2_0Range,
+		API:             V2_12Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts: map[string]Artifact{
 			"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA, Size: 128},
@@ -340,16 +338,19 @@ func TestNegotiateV2(t *testing.T) {
 	if err != nil || got != (Version{Major: 2, Minor: 3}) {
 		t.Fatalf("expected 2.3, got %v err=%v", got, err)
 	}
-	if v, err := Negotiate(HostAPIRange, V2_0Range); err != nil || v.String() != "2.0" {
-		t.Fatalf("expected 2.0, got %v err=%v", v, err)
+	if v, err := Negotiate(HostAPIRange, V2_12Range); err != nil || v.String() != "2.12" {
+		t.Fatalf("expected 2.12, got %v err=%v", v, err)
 	}
 	for _, tc := range []struct {
 		name       string
 		host, peer VersionRange
 	}{
-		{"v1_peer_rejected", V2_0Range, VersionRange{1, 0, 0}},
-		{"v1_host_rejected", VersionRange{1, 0, 1}, V2_0Range},
-		{"major_3_rejected", V2_0Range, VersionRange{3, 0, 0}},
+		{"v1_peer_rejected", V2_12Range, VersionRange{1, 0, 0}},
+		{"v1_host_rejected", VersionRange{1, 0, 1}, V2_12Range},
+		{"major_3_rejected", V2_12Range, VersionRange{3, 0, 0}},
+		{"legacy_v2_0_to_2_11_rejected", HostAPIRange, VersionRange{2, 0, 11}},
+		{"legacy_v2_11_only_rejected", HostAPIRange, VersionRange{2, 11, 11}},
+		{"future_v2_13_only_rejected", HostAPIRange, VersionRange{2, 13, 13}},
 		{"disjoint_minor", VersionRange{2, 0, 1}, VersionRange{2, 2, 3}},
 		{"invalid_host_range", VersionRange{2, 3, 2}, VersionRange{2, 0, 5}},
 		{"zero_major", VersionRange{0, 0, 0}, VersionRange{0, 0, 0}},
@@ -424,10 +425,10 @@ func TestWireV2ReadWriteAndBodyDecoders(t *testing.T) {
 	allOps := []Op{
 		OpHello, OpPing, OpShutdown, OpCancel, OpStateSync,
 		OpToolCall, OpToolProgress, OpToolsSync,
-		OpHookEvent, OpHookIntercept, OpCapabilityRequest,
+		OpHookEvent, OpHostCallback, OpHookIntercept, OpCapabilityRequest,
 		OpCommandList, OpCommandExec, OpMentionQuery,
 		OpProviderList, OpProviderSave, OpProviderRemove, OpProviderFailed, OpProviderChanged, OpProviderToken,
-		OpResourceList, OpResourceRead, OpServiceCall, OpSessionEvent,
+		OpResourceList, OpResourceRead, OpServiceCall, OpSessionLive,
 		OpUIMount, OpUIUnmount, OpUIRPC, OpUIPublish, OpUIAction, OpUIHostAction,
 	}
 	for _, op := range allOps {
@@ -538,6 +539,9 @@ func TestWireV2NegativeFrames(t *testing.T) {
 		{"ok_false_with_body", `{"v":2,"kind":"response","id":"h:1","ok":false,"body":{},"error":{"code":"busy","message":"x","retryable":true}}` + "\n"},
 		{"bad_retryable_flag", `{"v":2,"kind":"response","id":"h:1","ok":false,"error":{"code":"dependency_missing","message":"x","retryable":true}}` + "\n"},
 		{"request_op_in_notify", `{"v":2,"kind":"notify","op":"ping","body":{}}` + "\n"},
+		{"host_callback_in_notify", `{"v":2,"kind":"notify","op":"host.callback","body":{"name":"app.quitting","eventId":"e1"}}` + "\n"},
+		{"hook_event_in_request", `{"v":2,"kind":"request","id":"h:1","op":"hook.event","timeoutMs":1000,"body":{"name":"session.opened","eventId":"e1","sessionId":"s1"}}` + "\n"},
+		{"session_live_in_request", `{"v":2,"kind":"request","id":"h:1","op":"session.live","timeoutMs":1000,"body":{"sessionId":"s1","phase":"idle"}}` + "\n"},
 		{"null_system_field", `{"v":2,"kind":"request","id":"h:1","op":"ping","timeoutMs":100,"body":{},"error":null}` + "\n"},
 		{"duplicate_key", `{"v":2,"v":2,"kind":"notify","op":"cancel","body":{"requestId":"h:1"}}` + "\n"},
 	}

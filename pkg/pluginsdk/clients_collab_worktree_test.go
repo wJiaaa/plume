@@ -203,7 +203,7 @@ func TestAlarmsAndNotificationsClientsEndToEnd(t *testing.T) {
 	var seenAlarmActions []string
 	var seenNotifActions []string
 
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.alarms", Version: "1.0.0", API: pluginapi.V2_8Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.alarms", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := srv.Tool("probe_v28", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		// 1. 客户端参数前置校验与 nil 防御（不得触达宿主）。
 		_, err := run.Alarms().Get(ctx, " ")

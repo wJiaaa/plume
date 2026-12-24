@@ -24,18 +24,39 @@ import (
 
 func (rt *Runtime) initSubsystems(_ *pluginhost.Config) {
 	rt.svcReg = services.NewRegistry()
-	rt.obsHub = capext.NewObservationHub(func(pluginID string, body pluginapi.SessionEventBody) {
+	rt.liveHub = capext.NewSessionLiveHub(rt.readyLiveObservers, func(pluginID string, instGen uint64, frame pluginapi.SessionLiveFrame, trustedOwner string) {
 		if rt.host == nil {
 			return
 		}
-		if err := rt.host.EmitSessionEventTo(pluginID, body); err != nil {
+		if err := rt.host.EmitSessionLiveTo(pluginID, instGen, frame, trustedOwner); err != nil {
 			var perr *pluginapi.Error
 			if !errors.As(err, &perr) || (perr.Code != pluginapi.CodeNotFound && perr.Code != pluginapi.CodeProcessExited && perr.Code != pluginapi.CodePermissionDenied) {
-				rt.reportError("observation:"+pluginID, err)
+				rt.reportError("session.live:"+pluginID, err)
 			}
 		}
 	})
+	rt.liveHub.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 	rt.initEngineAndProcSubsystems()
+}
+
+func (rt *Runtime) readyLiveObservers() []capext.ReadyLiveObserver {
+	if rt == nil || rt.host == nil {
+		return nil
+	}
+	raw := rt.host.ReadyLiveObservers()
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]capext.ReadyLiveObserver, len(raw))
+	for i, item := range raw {
+		out[i] = capext.ReadyLiveObserver{
+			PluginID:    item.PluginID,
+			InstGen:     item.InstGen,
+			Observe:     item.Observe,
+			AllowDrafts: item.AllowDrafts,
+		}
+	}
+	return out
 }
 
 func (rt *Runtime) wireHostCallbacks() {
@@ -73,6 +94,7 @@ func (rt *Runtime) wireHostCallbacks() {
 	rt.host.SetStateSyncCallback(rt.handlePluginStateSync)
 	rt.host.SetCatalogChangedCallback(rt.handleHostCatalogChanged)
 	rt.host.SetExternalMCPGrantCallback(rt.handleExternalMCPGrantChanged)
+	rt.host.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 	rt.host.SetDiagnosticCallback(func(op, pluginID string, err error) {
 		if op == "service_conflict" {
 			return // reconcileServices 已统一经 reportError("service-conflict", ...) 上报，避免重复触发。
@@ -126,6 +148,7 @@ func (rt *Runtime) BindProviderRegistry(reg *providers.Registry) {
 		return
 	}
 	ph := extproviders.NewProviderHub(reg, rt.host)
+	ph.SetBaseContext(rt.baseCtx)
 	rt.mu.Lock()
 	rt.providerHub = ph
 	rt.mu.Unlock()
@@ -159,14 +182,18 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 	origOnSessionWrite := deps.OnSessionWrite
 	deps.OnSessionWrite = func(change capext.SessionWrite) {
 		if change.Created != nil {
-			if creator := strings.TrimSpace(change.CreatorPluginID); creator != "" && strings.TrimSpace(change.Created.ID) != "" {
-				rt.ownedSessCache.Store(strings.TrimSpace(change.Created.ID), creator)
+			if sid := strings.TrimSpace(change.Created.ID); sid != "" {
+				// ownedSessCache 严格仅存持久化 Summary.Owner，绝不把普通 CreatorPluginID 写入归属授权缓存。
+				if owner := strings.TrimSpace(change.Created.Owner); owner != "" {
+					rt.ownedSessCache.Store(sid, owner)
+					rt.creatorWakeTargets.Delete(sid)
+				} else if creator := strings.TrimSpace(change.CreatorPluginID); creator != "" {
+					rt.creatorWakeTargets.Store(sid, creator)
+				}
 			}
 		}
-		for _, delID := range change.DeletedIDs {
-			if sid := strings.TrimSpace(delID); sid != "" {
-				rt.ownedSessCache.Delete(sid)
-			}
+		if len(change.DeletedSnapshots) > 0 || len(change.DeletedIDs) > 0 {
+			rt.recordDeletedSessionSnapshots(change.DeletedSnapshots, change.DeletedIDs)
 		}
 		if origOnSessionWrite != nil {
 			origOnSessionWrite(change)
@@ -211,22 +238,22 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			}
 		}
 		rt.capGate.SetSessionSteward(lookup)
-		if rt.obsHub != nil {
-			rt.obsHub.SetSessionOwnerLookup(ownerLookup)
+		if rt.liveHub != nil {
+			rt.liveHub.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 		if rt.host != nil {
 			rt.host.SetSessionStewardLookup(lookup)
-			rt.host.SetSessionOwnerLookup(ownerLookup)
+			rt.host.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 	} else {
 		rt.mu.Lock()
 		rt.sessionOwnerFn = nil
 		rt.mu.Unlock()
-		if rt.obsHub != nil {
-			rt.obsHub.SetSessionOwnerLookup(nil)
+		if rt.liveHub != nil {
+			rt.liveHub.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 		if rt.host != nil {
-			rt.host.SetSessionOwnerLookup(nil)
+			rt.host.SetSessionOwnerLookup(rt.lookupTrustedSessionOwner)
 		}
 	}
 	rt.manifestResMu.Lock()
@@ -407,12 +434,12 @@ func (rt *Runtime) ProviderHub() *extproviders.ProviderHub {
 	return rt.providerHub
 }
 
-// ObservationHub 返回带 50ms 草稿节流的跨会话观察推送中心。
-func (rt *Runtime) ObservationHub() *capext.ObservationHub {
+// LiveHub 返回强类型、带 50ms 文本增量合批的会话实时运行态中心。
+func (rt *Runtime) LiveHub() *SessionLiveHub {
 	if rt == nil {
 		return nil
 	}
-	return rt.obsHub
+	return rt.liveHub
 }
 
 // HookAdapter 返回外部插件六大洋葱拦截钩子适配器。
@@ -426,8 +453,8 @@ func (rt *Runtime) HookAdapter() *agentbridge.HookAdapter {
 }
 
 func (rt *Runtime) closeSubsystems() {
-	if rt.obsHub != nil {
-		rt.obsHub.Close()
+	if rt.liveHub != nil {
+		rt.liveHub.Close()
 	}
 	rt.closeEngineAndProcSubsystems()
 	rt.clearServiceLifecycleQueue()

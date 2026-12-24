@@ -166,14 +166,19 @@ func (t *HostTransport) execCapabilityRequest(ctx context.Context, raw json.RawM
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "capability router not configured")
 	}
 	capCtx := ctx
-	if turnCtx := t.engineTurnCtx(req.CallID); turnCtx != nil {
+	// 当工具调用或外部引擎回合在宿主侧被取消时，立即级联取消其关联的在途入站能力请求，无需等待插件侧往返 cancel 帧。
+	parentCtx := t.engineTurnCtx(req.CallID)
+	if parentCtx == nil {
+		parentCtx = t.toolCallCtx(req.CallID)
+	}
+	if parentCtx != nil {
 		var capCancel context.CancelFunc
 		capCtx, capCancel = context.WithCancel(ctx)
 		defer capCancel()
-		if turnCtx.Err() != nil {
+		if parentCtx.Err() != nil {
 			capCancel()
 		} else {
-			stop := context.AfterFunc(turnCtx, capCancel)
+			stop := context.AfterFunc(parentCtx, capCancel)
 			defer stop()
 		}
 	}

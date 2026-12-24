@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -128,12 +129,22 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	}
 
 	effectiveReadOnly := b.ReadOnly || (b.ToolCtx != nil && b.ToolCtx.EffectiveReadOnly)
+	hasAllowedTools := b.HasAllowedTools
+	var allowedTools map[string]struct{}
+	if hasAllowedTools {
+		allowedTools = maps.Clone(b.AllowedTools)
+	} else if b.ToolCtx != nil && b.ToolCtx.HasStepToolLimit {
+		hasAllowedTools = true
+		allowedTools = maps.Clone(b.ToolCtx.StepAllowedTools)
+	}
 	defs := CollectAllowedToolsWithOptions(reg, sessionID, ToolFilterOptions{
-		Base:        resolveBaseFilter(filterFn),
-		IsTopLevel:  b.IsTopLevel,
-		ReadOnly:    effectiveReadOnly,
-		PlanMode:    b.PlanMode,
-		NativeTools: nativeTools,
+		Base:            resolveBaseFilter(filterFn),
+		IsTopLevel:      b.IsTopLevel,
+		ReadOnly:        effectiveReadOnly,
+		PlanMode:        b.PlanMode,
+		NativeTools:     nativeTools,
+		AllowedTools:    allowedTools,
+		HasAllowedTools: hasAllowedTools,
 	})
 	if len(defs) == 0 && !hasResources {
 		return Endpoint{}, false, nil
@@ -169,6 +180,8 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		initialEffReadOnly: effectiveReadOnly,
 		planMode:           b.PlanMode,
 		nativeTools:        nativeTools,
+		allowedTools:       allowedTools,
+		hasAllowedTools:    hasAllowedTools,
 		toolSession:        NewToolSession(s.serverName, defs),
 		turnCtx:            turnCtx,
 		turnCancel:         turnCancel,

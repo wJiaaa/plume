@@ -25,10 +25,12 @@ func decodeManifestBody(root *strictjson.Node, m *Manifest) error {
 	}
 	r := strictjson.FieldReader{Node: root}
 	m.Observe = StewardObserveScope(r.OptStr("observe"))
+	m.ObserveDrafts = r.OptBool("observeDrafts")
 	m.Manage = StewardManageScope(r.OptStr("manage"))
 	m.Inject = r.OptStrs("inject")
 	m.Providers = r.OptBool("providers")
 	evs := r.OptStrs("events")
+	cbs := r.OptStrs("callbacks")
 	if r.Err != nil {
 		return r.Err
 	}
@@ -36,6 +38,12 @@ func decodeManifestBody(root *strictjson.Node, m *Manifest) error {
 		m.Events = make([]EventHook, len(evs))
 		for i, s := range evs {
 			m.Events[i] = EventHook(s)
+		}
+	}
+	if cbs != nil {
+		m.Callbacks = make([]HostCallback, len(cbs))
+		for i, s := range cbs {
+			m.Callbacks[i] = HostCallback(s)
 		}
 	}
 	var err error
@@ -464,7 +472,11 @@ func (m Manifest) validateInner() error {
 	v.Header(m.ManifestVersion, m.ID, m.Version, m.DisplayName, m.Description, m.API.Major, m.API.MinMinor, m.API.MaxMinor)
 	v.Check(validateManifestPresentation(m.Category, m.Icon))
 	v.Check(validateManifestArtifacts(m.Runtime, m.Artifacts))
-	v.SectionCounts(len(m.UIAssets), len(m.Provides), len(m.Events), len(m.Interceptors), len(m.Commands), len(m.Resources), len(m.Engines), len(m.Capabilities), len(m.UISlots))
+	v.SectionCounts(
+		len(m.UIAssets), len(m.Provides), len(m.Events), len(m.Callbacks),
+		len(m.Interceptors), len(m.Commands), len(m.Resources),
+		len(m.Engines), len(m.Capabilities), len(m.UISlots),
+	)
 	v.ActivationAndScopes(string(m.Activation.Mode), m.Activation.Reason, string(m.Observe), string(m.Manage))
 	for i, a := range m.UIAssets {
 		v.UIAsset(i, a.Path, a.SHA256, a.Size)
@@ -476,8 +488,11 @@ func (m Manifest) validateInner() error {
 	for _, ev := range m.Events {
 		v.EventHook(string(ev), ValidEventHook(ev))
 	}
+	for _, cb := range m.Callbacks {
+		v.HostCallback(string(cb), ValidHostCallback(cb))
+	}
 	for _, ic := range m.Interceptors {
-		v.Interceptor(string(ic.Hook), string(ic.Phase), ValidInterceptorHook(ic.Hook), ValidInterceptorPhase(ic.Phase), ic.Order, ic.TimeoutMs)
+		v.Interceptor(string(ic.Hook), string(ic.Phase), ValidInterceptorDeclPhase(ic.Hook, ic.Phase), ic.Order, ic.TimeoutMs)
 	}
 	v.Check(validateManifestTools(m.Tools))
 	for _, c := range m.Commands {
@@ -503,6 +518,8 @@ func (m Manifest) validateInner() error {
 		}
 	}
 	v.CheckEventCapabilities()
+	v.CheckCallbackCapabilities()
+	v.CheckObserveCapabilities(string(m.Observe), m.ObserveDrafts)
 	for _, s := range m.UISlots {
 		v.UISlot(
 			string(s.Kind), ValidUISlotKind(s.Kind),

@@ -3,8 +3,6 @@ package pluginhost
 
 import (
 	"context"
-	"sort"
-	"sync"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -431,191 +429,102 @@ func (inst *runningInstance) hookDispatchLoop() {
 	}
 }
 
-func (inst *runningInstance) enqueueSessionEvent(ev pluginapi.SessionEventBody) bool {
+func (inst *runningInstance) enqueueSessionLive(frame pluginapi.SessionLiveFrame) bool {
 	select {
 	case <-inst.stopSupervisor:
 		return false
 	default:
 	}
-	select {
-	case inst.sessionEventQueue <- ev:
-		return true
-	default:
-		select {
-		case <-inst.sessionEventQueue:
-		default:
-		}
-		select {
-		case inst.sessionEventQueue <- ev:
-		default:
-		}
-		return false
+
+	overflowed := false
+	inst.liveMu.Lock()
+	if inst.liveGapPending[frame.SessionID] {
+		frame.Gap = true
+		delete(inst.liveGapPending, frame.SessionID)
 	}
+	if len(inst.liveQueue) >= defaultLiveQueueCapacity {
+		overflowed = true
+		evictIdx := 0
+		for i, queued := range inst.liveQueue {
+			if queued.TextDelta == "" && !queued.Reset {
+				evictIdx = i
+				break
+			}
+		}
+		droppedSID := inst.liveQueue[evictIdx].SessionID
+		copy(inst.liveQueue[evictIdx:], inst.liveQueue[evictIdx+1:])
+		inst.liveQueue = inst.liveQueue[:len(inst.liveQueue)-1]
+		if droppedSID != "" {
+			// 无论同会话还是跨会话溢出，均优先把被淘汰帧之后该会话的首条存活帧置 Gap=true，
+			// 避免订阅者在中间帧静默拼合残缺正文。
+			marked := false
+			for i := evictIdx; i < len(inst.liveQueue); i++ {
+				if inst.liveQueue[i].SessionID == droppedSID {
+					inst.liveQueue[i].Gap = true
+					marked = true
+					break
+				}
+			}
+			if !marked {
+				if droppedSID == frame.SessionID {
+					frame.Gap = true
+				} else {
+					inst.liveGapPending[droppedSID] = true
+				}
+			}
+		}
+	}
+	inst.liveQueue = append(inst.liveQueue, frame)
+	inst.liveMu.Unlock()
+
+	select {
+	case inst.liveSignal <- struct{}{}:
+	default:
+	}
+	return !overflowed
 }
 
-func (inst *runningInstance) sessionEventDispatchLoop() {
-	defer close(inst.sessionLoopDone)
+func (inst *runningInstance) popSessionLive() (pluginapi.SessionLiveFrame, bool) {
+	inst.liveMu.Lock()
+	defer inst.liveMu.Unlock()
+	if len(inst.liveQueue) == 0 {
+		return pluginapi.SessionLiveFrame{}, false
+	}
+	frame := inst.liveQueue[0]
+	copy(inst.liveQueue, inst.liveQueue[1:])
+	inst.liveQueue = inst.liveQueue[:len(inst.liveQueue)-1]
+	return frame, true
+}
+
+func (inst *runningInstance) sessionLiveDispatchLoop() {
+	defer close(inst.liveLoopDone)
 	for {
 		select {
 		case <-inst.stopSupervisor:
 			return
 		case <-inst.waitDone:
 			return
-		case ev := <-inst.sessionEventQueue:
-			// SendSessionEvent 同样是单向非阻塞通知，独立于 uiEventSem 以防止与 UI RPC 相互阻塞。
-			sctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
-			err := inst.transport.SendSessionEvent(sctx, ev)
-			cancel()
-			if err != nil {
-				inst.host.droppedHooks.Add(1)
+		case <-inst.liveSignal:
+			for {
+				select {
+				case <-inst.stopSupervisor:
+					return
+				case <-inst.waitDone:
+					return
+				default:
+				}
+				frame, ok := inst.popSessionLive()
+				if !ok {
+					break
+				}
+				// SendSessionLive 同样是单向非阻塞通知，独立于 uiEventSem 以防止与 UI RPC 相互阻塞。
+				sctx, cancel := context.WithTimeout(context.Background(), time.Duration(defaultHookTimeoutMs)*time.Millisecond)
+				err := inst.transport.SendSessionLive(sctx, frame)
+				cancel()
+				if err != nil {
+					inst.host.droppedHooks.Add(1)
+				}
 			}
-		}
-	}
-}
-
-// WaitAutoPlugins 等待已排队的常驻插件自动启动批次收敛（或 ctx 先取消），供启动期可靠恢复投递做就绪屏障。
-func (h *Host) WaitAutoPlugins(ctx context.Context) bool {
-	if h == nil {
-		return true
-	}
-	done := make(chan struct{})
-	go func() {
-		h.startWG.Wait()
-		close(done)
-	}()
-	if ctx == nil {
-		<-done
-		return true
-	}
-	select {
-	case <-done:
-		return true
-	case <-ctx.Done():
-		return false
-	}
-}
-
-// EnabledEventSubscribers 返回所有已启用、未隔离且通过事件能力门控的订阅插件 ID（按字典序稳定返回）。
-func (h *Host) EnabledEventSubscribers(ev pluginapi.EventHook) []string {
-	if h == nil || h.closed.Load() || !pluginapi.ValidEventHook(ev) {
-		return nil
-	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if h.closed.Load() {
-		return nil
-	}
-	var ids []string
-	for _, ep := range h.externals {
-		ep.mu.Lock()
-		ok := canReceiveHookEventLocked(ep, ev) && ep.state != StateQuarantined
-		id := ep.id
-		ep.mu.Unlock()
-		if ok {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	return ids
-}
-
-// DeliverEventToReadySubscribers 并发向当前已 Ready 且通过能力门控的订阅者定向投递有应答事件（如 app.quitting），
-// 绝不冷启动休眠插件，返回成功收到确认的订阅者数量。
-func (h *Host) DeliverEventToReadySubscribers(ctx context.Context, ev pluginapi.HookEvent) int {
-	if h == nil || h.closed.Load() || ev.Validate() != nil {
-		return 0
-	}
-	h.mu.RLock()
-	if h.closed.Load() {
-		h.mu.RUnlock()
-		return 0
-	}
-	var ids []string
-	for _, ep := range h.externals {
-		ep.mu.Lock()
-		if canReceiveHookEventLocked(ep, ev.Name) && ep.state == StateReady && ep.activeInst != nil {
-			ids = append(ids, ep.id)
-		}
-		ep.mu.Unlock()
-	}
-	h.mu.RUnlock()
-	if len(ids) == 0 {
-		return 0
-	}
-	var (
-		wg        sync.WaitGroup
-		mu        sync.Mutex
-		delivered int
-	)
-	for _, pid := range ids {
-		wg.Add(1)
-		go func(id string) {
-			defer wg.Done()
-			if err := h.DeliverHookEvent(ctx, id, ev); err == nil {
-				mu.Lock()
-				delivered++
-				mu.Unlock()
-			}
-		}(pid)
-	}
-	wg.Wait()
-	return delivered
-}
-
-// StartAutoPlugins 按插件 ID 确定性顺序预热拉起所有处于启用态、未等待依赖且声明 ActivationOnStartup 的未运行常驻插件，
-// 外部插件严格受 ProcessLauncher 与 MaxRunning 约束，内置契约插件不受外部进程配额限制；单插件失败仅记录诊断而不阻塞宿主刷新。
-func (h *Host) StartAutoPlugins(ctx context.Context) {
-	if h == nil || h.closed.Load() {
-		return
-	}
-	if ctx == nil {
-		ctx = h.lifeCtx
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	type autoTarget struct {
-		ep        *externalPlugin
-		isBuiltin bool
-	}
-
-	h.mu.RLock()
-	if h.closed.Load() {
-		h.mu.RUnlock()
-		return
-	}
-	ids := make([]string, 0, len(h.externals))
-	builtinByID := make(map[string]bool)
-	for id, ep := range h.externals {
-		ep.mu.Lock()
-		isBuiltin := ep.current != nil && ep.current.Origin == OriginBuiltin
-		eligible := ep.isAutoStartCandidateLocked() && h.launcherAvailableFor(ep.current)
-		ep.mu.Unlock()
-		if eligible {
-			ids = append(ids, id)
-			builtinByID[id] = isBuiltin
-		}
-	}
-	sort.Strings(ids)
-	targets := make([]autoTarget, 0, len(ids))
-	for _, id := range ids {
-		if ep := h.externals[id]; ep != nil {
-			targets = append(targets, autoTarget{ep: ep, isBuiltin: builtinByID[id]})
-		}
-	}
-	h.mu.RUnlock()
-
-	for _, target := range targets {
-		if ctx.Err() != nil || h.closed.Load() {
-			return
-		}
-		if !target.isBuiltin && h.countRunningProcesses() >= h.cfg.MaxRunning {
-			h.reportDiagnostic("auto_start", target.ep.id, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached"))
-			continue
-		}
-		if err := h.startAutoPlugin(ctx, target.ep); err != nil {
-			h.reportDiagnostic("auto_start", target.ep.id, err)
 		}
 	}
 }

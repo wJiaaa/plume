@@ -44,7 +44,7 @@ func TestJSONSchemaValidationAndRedaction(t *testing.T) {
 			ID:              "fixture.manifest",
 			Version:         "1.0.0",
 			DisplayName:     "Manifest Fixture",
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Artifacts: map[string]pluginapi.Artifact{
 				"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: testManifestSHA},

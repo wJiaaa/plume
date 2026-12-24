@@ -11,6 +11,88 @@ import (
 	"plume/internal/plugin/runtime/capext"
 )
 
+type deletedSessionMeta struct {
+	owner string
+	cwd   string
+}
+
+func (s *Controller) stashDeletedSnapshots(snaps []capext.DeletedSessionSnapshot) {
+	if s == nil || len(snaps) == 0 {
+		return
+	}
+	if s.pendingDeletedSnapshots == nil {
+		s.pendingDeletedSnapshots = make(map[string]deletedSessionMeta, len(snaps))
+	}
+	for _, snap := range snaps {
+		sid := strings.TrimSpace(snap.SessionID)
+		if sid == "" {
+			continue
+		}
+		cur := s.pendingDeletedSnapshots[sid]
+		if owner := strings.TrimSpace(snap.Owner); owner != "" {
+			cur.owner = owner
+		}
+		if cwd := strings.TrimSpace(snap.CWD); cwd != "" {
+			cur.cwd = cwd
+		}
+		s.pendingDeletedSnapshots[sid] = cur
+	}
+}
+
+func (s *Controller) capturePreDeleteMeta(ids []string) {
+	if s == nil || s.App == nil || len(ids) == 0 {
+		return
+	}
+	if s.pendingDeletedSnapshots == nil {
+		s.pendingDeletedSnapshots = make(map[string]deletedSessionMeta, len(ids))
+	}
+	for _, rawID := range ids {
+		id := strings.TrimSpace(rawID)
+		if id == "" || s.deletedSessionIDs[id] {
+			continue
+		}
+		cur := s.pendingDeletedSnapshots[id]
+		if sum, ok := s.App.FindSession(id); ok {
+			if cur.owner == "" {
+				cur.owner = strings.TrimSpace(sum.Owner)
+			}
+			if cur.cwd == "" {
+				cur.cwd = strings.TrimSpace(sum.CWD)
+			}
+		}
+		if cur.cwd == "" {
+			cur.cwd = strings.TrimSpace(s.App.SessionCWD(id))
+		}
+		s.pendingDeletedSnapshots[id] = cur
+	}
+}
+
+func (s *Controller) takeDeletedSnapshot(sessionID string) deletedSessionMeta {
+	sid := strings.TrimSpace(sessionID)
+	if s == nil || sid == "" {
+		return deletedSessionMeta{}
+	}
+	var snap deletedSessionMeta
+	if s.pendingDeletedSnapshots != nil {
+		snap = s.pendingDeletedSnapshots[sid]
+		delete(s.pendingDeletedSnapshots, sid)
+	}
+	if s.App != nil {
+		if sum, ok := s.App.FindSession(sid); ok {
+			if snap.owner == "" {
+				snap.owner = strings.TrimSpace(sum.Owner)
+			}
+			if snap.cwd == "" {
+				snap.cwd = strings.TrimSpace(sum.CWD)
+			}
+		}
+		if snap.cwd == "" {
+			snap.cwd = strings.TrimSpace(s.App.SessionCWD(sid))
+		}
+	}
+	return snap
+}
+
 // CleanupDeletedSessions 仅在删库成功后释放资源。settled 标记已结清协作运行态的磁盘子会话。
 func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]bool) {
 	if s == nil || s.App == nil {
@@ -20,6 +102,8 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 	if s.deletedSessionIDs == nil {
 		s.deletedSessionIDs = make(map[string]bool)
 	}
+	// 在销毁视图与移除内存会话摘要前捕获删前可信归属与工作目录快照，避免异步消费时回查已删记录。
+	s.capturePreDeleteMeta(ids)
 	removed := make(map[string]bool, len(ids))
 	deduped := make([]string, 0, len(ids))
 	for _, id := range ids {
@@ -46,6 +130,9 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 		}
 		app.ClearNativeUIDiagnostics(id)
 		sidebarsess.NotifySessionDeleted(app, s.SidebarSess, id)
+		if s.pendingDeletedSnapshots != nil {
+			delete(s.pendingDeletedSnapshots, strings.TrimSpace(id))
+		}
 	}
 	if len(removed) == 0 {
 		return
@@ -76,6 +163,7 @@ func (s *Controller) ApplyPluginSessionWrite(change capext.SessionWrite) {
 		sidebarsess.ApplyCommittedArchive(s.App, s.SidebarSess, *change.Archive)
 	}
 	if ids := change.DeletedIDs; len(ids) > 0 {
+		s.stashDeletedSnapshots(change.DeletedSnapshots)
 		s.CleanupDeletedSessions(ids, nil)
 		if h := s.SidebarSess; h != nil {
 			if h.ForgetSessionScratchAsync != nil {

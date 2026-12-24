@@ -63,7 +63,7 @@ func serveUIRPCPluginStream(
 					PluginID:       pluginID,
 					PluginVersion:  version,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 2},
+					Selected:       pluginapi.Version{Major: 2, Minor: 12},
 					Nonce:          req.Nonce,
 					Concurrency:    8,
 				}, nil)
@@ -107,7 +107,7 @@ func TestOpenURLDoesNotDeadlockWhenLinkOpenerCallsMainThread(t *testing.T) {
 		ID:              "plume.browser-link-probe",
 		DisplayName:     "Browser Link Probe",
 		Version:         "1.0.0",
-		API:             pluginapi.V2_2Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		UISlots: []pluginapi.UISlotDecl{{

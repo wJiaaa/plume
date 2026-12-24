@@ -141,8 +141,11 @@ func TestKernelRunBeforePromptSubmitAndExecuteExternalTool(t *testing.T) {
 		Name:  "submit-inner",
 		Order: 20,
 		BeforePromptSubmit: func(_ context.Context, in PromptSubmitInput) (PromptSubmitResult, error) {
-			if in.CWD != "/tmp/override" {
+			if !in.Continue && in.CWD != "/tmp/override" {
 				t.Errorf("inner hook should observe overridden CWD, got %q", in.CWD)
+			}
+			if in.Continue && in.CWD != "/tmp/orig-cont" {
+				t.Errorf("continue inner hook must keep original CWD, got %q", in.CWD)
 			}
 			return PromptSubmitResult{AppendContext: "inner-note"}, nil
 		},
@@ -159,10 +162,10 @@ func TestKernelRunBeforePromptSubmitAndExecuteExternalTool(t *testing.T) {
 		t.Fatalf("unexpected RunBeforePromptSubmit result: append=%q reason=%q blocked=%v cwd=%q", appendCtx, blockReason, blocked, req.Scope.CWD)
 	}
 
-	// Continue 模式直接跳过 prompt.submit 钩子。
-	contReq := TurnRequest{SessionID: sum.ID, Continue: true, Text: "cont"}
-	if a, _, b := k.RunBeforePromptSubmit(ctx, &contReq, PermissionAuto); b || a != "" {
-		t.Fatalf("Continue turn must bypass prompt.submit hooks, got append=%q blocked=%v", a, b)
+	// v2.12 统一续跑语义：Continue 仍回调 BeforePromptSubmit 允许追加上下文，但硬禁止改写 CWD 或阻断。
+	contReq := TurnRequest{SessionID: sum.ID, Continue: true, Text: "cont", Scope: workspace.Scope{CWD: "/tmp/orig-cont"}}
+	if a, _, b := k.RunBeforePromptSubmit(ctx, &contReq, PermissionAuto); b || a != "outer-note\n\ninner-note" || contReq.Scope.CWD != "/tmp/orig-cont" {
+		t.Fatalf("Continue turn must append context without overriding CWD or blocking, got append=%q blocked=%v cwd=%q", a, b, contReq.Scope.CWD)
 	}
 
 	// ExecuteExternalTool 在只读上下文下必须拦截写工具，在读写上下文下放行执行。

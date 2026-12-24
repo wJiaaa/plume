@@ -15,7 +15,7 @@ import (
 )
 
 func TestApprovalRequestDefaultBudgetAndShorterDeadline(t *testing.T) {
-	srv := NewV2(pluginapi.Identity{ID: "fixture.appbudget", Version: "2.0.0"})
+	srv := New(pluginapi.Identity{ID: "fixture.appbudget", Version: "2.0.0"})
 	mustNoErr(t, srv.Engine("eng", EngineHandler{
 		ListModels: noopEngineHandler().ListModels,
 		RunTurn: func(_ context.Context, run EngineTurnRun) (pluginapi.EngineTurnResult, error) {
@@ -315,7 +315,7 @@ func TestPeerShutdownUnblocksPendingDeliveryCallbackWithoutLeak(t *testing.T) {
 }
 
 func TestApproveAndAskHumanExtendedSDKFieldsRoundtrip(t *testing.T) {
-	srv := NewV2(pluginapi.Identity{ID: "fixture.fields", Version: "2.0.0"})
+	srv := New(pluginapi.Identity{ID: "fixture.fields", Version: "2.0.0"})
 	mustNoErr(t, srv.Engine("eng", EngineHandler{
 		ListModels: noopEngineHandler().ListModels,
 		RunTurn: func(ctx context.Context, run EngineTurnRun) (pluginapi.EngineTurnResult, error) {

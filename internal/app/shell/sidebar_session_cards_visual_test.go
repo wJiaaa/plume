@@ -2,11 +2,14 @@ package shell
 
 import (
 	"context"
+	"encoding/json"
 	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -56,18 +59,51 @@ func TestSidebarSessionStatusCardsVisualAndToggle(t *testing.T) {
 		{ID: "sc-idle-1", Title: "常规历史会话", MessageCount: 3, UpdatedAt: now.Add(-20 * time.Minute).UnixMilli()},
 	}
 	h.app.CurrentID = "sc-idle-1"
-	h.app.Views["sc-wait-1"] = &state.SessionView{Id: "sc-wait-1", Cancel: func() {}}
+	waitStart := now.Add(-(time.Minute + 43*time.Second))
+	doneStart := now.Add(-3 * time.Minute)
+	doneEnd := now.Add(-33 * time.Second)
+	h.app.Views["sc-wait-1"] = &state.SessionView{
+		Id:      "sc-wait-1",
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: waitStart},
+	}
 	h.app.Views["sc-run-1"] = &state.SessionView{Id: "sc-run-1", Cancel: func() {}}
-	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}},
+	h.app.Views["sc-done-1"] = &state.SessionView{
+		Id: "sc-done-1",
+		Messages: []*state.ChatMessage{{
+			Done:         true,
+			RunStartedAt: doneStart,
+			FinishedAt:   doneEnd,
+		}},
 	}
 	h.app.SessionList.Activity["sc-done-1"] = state.ActivityDone
 
-	pluginRT.PublishObservationPayload("turn.started", "sc-wait-1", pluginruntime.SessionLifecyclePayload{}.WithTimestamp(now.Add(-(time.Minute + 43*time.Second))))
-	pluginRT.PublishObservationPayload("turn.started", "sc-run-1", pluginruntime.SessionLifecyclePayload{}.WithTimestamp(now.Add(-45*time.Second)))
-	pluginRT.PublishObservationPayload("turn.started", "sc-done-1", pluginruntime.SessionLifecyclePayload{}.WithTimestamp(now.Add(-3*time.Minute)))
-	pluginRT.PublishObservationPayload("turn.finished", "sc-done-1", pluginruntime.SessionLifecyclePayload{Outcome: "completed"}.WithTimestamp(now.Add(-33*time.Second)))
+	ctx := context.Background()
+	marshalTurnStarted := func(tid string, ts time.Time) json.RawMessage {
+		raw, _ := json.Marshal(pluginapi.TurnStartedPayload{TurnID: tid, TimestampMs: ts.UnixMilli()})
+		return raw
+	}
+	pluginRT.PublishLifecycle(ctx, pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		SessionID: "sc-wait-1",
+		TurnID:    "turn-wait-1",
+		Payload:   marshalTurnStarted("turn-wait-1", waitStart),
+	})
+	pluginRT.PublishLifecycle(ctx, pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		SessionID: "sc-run-1",
+		TurnID:    "turn-run-1",
+		Payload:   marshalTurnStarted("turn-run-1", now.Add(-45*time.Second)),
+	})
 
+	h.notifyAll()
+	// 先等待已完成会话经 session.live 渲染出 02:27 胶囊，再注入待审批请求。
+	h.applyUntil("已完成 02:27 胶囊渲染就绪", func() bool {
+		return h.tester.HasText("02:27")
+	})
+	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
+		{Req: agent.ApprovalRequest{ID: "ap-1", SessionID: "sc-wait-1", ToolName: "bash"}},
+	}
 	h.notifyAll()
 	// 等待纯契约插件经 InMemoryTransport + uibatch 投递两张卡片快照并完成渲染。
 	h.applyUntil("待审批 01:43 与已完成 02:27 胶囊渲染就绪", func() bool {

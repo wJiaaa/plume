@@ -27,9 +27,18 @@ const (
 	alarmFileName                   = "plugin-alarms.json"
 )
 
+type pendingAlarmDelivery struct {
+	ScheduledForUnixMs int64           `json:"scheduledForUnixMs"`
+	FiredAtUnixMs      int64           `json:"firedAtUnixMs"`
+	CatchUp            bool            `json:"catchUp,omitempty"`
+	Payload            json.RawMessage `json:"payload,omitempty"`
+	Attempts           int             `json:"attempts,omitempty"`
+}
+
 type persistedAlarmEntry struct {
 	PluginID string                `json:"pluginId"`
 	Record   pluginapi.AlarmRecord `json:"record"`
+	Pending  *pendingAlarmDelivery `json:"pending,omitempty"`
 }
 
 type persistedAlarmsFile struct {
@@ -44,7 +53,7 @@ type AlarmManagerOptions struct {
 	TickInterval        time.Duration
 	StartupCatchupDelay time.Duration
 	IsPluginEnabled     func(pluginID string) bool
-	OnFire              func(ctx context.Context, pluginID string, payload pluginapi.AlarmFiredPayload)
+	OnFire              func(ctx context.Context, pluginID string, payload pluginapi.AlarmFiredPayload) error
 }
 
 type alarmKey struct {
@@ -59,16 +68,19 @@ type AlarmManager struct {
 	tickInterval time.Duration
 	catchupDelay time.Duration
 	isEnabled    func(string) bool
-	onFire       func(context.Context, string, pluginapi.AlarmFiredPayload)
+	onFire       func(context.Context, string, pluginapi.AlarmFiredPayload) error
 
-	mu       sync.Mutex
-	alarms   map[alarmKey]pluginapi.AlarmRecord
-	inFlight map[alarmKey]struct{}
-	started  bool
-	closed   bool
-	stopCh   chan struct{}
-	doneCh   chan struct{}
-	wg       sync.WaitGroup
+	mu               sync.Mutex
+	alarms           map[alarmKey]pluginapi.AlarmRecord
+	pending          map[alarmKey]pendingAlarmDelivery
+	inFlight         map[alarmKey]struct{}
+	started          bool
+	stoppingTriggers bool
+	closed           bool
+	stopLoopOnce     sync.Once
+	stopCh           chan struct{}
+	doneCh           chan struct{}
+	wg               sync.WaitGroup
 }
 
 // NewAlarmManager 初始化通用闹钟管理器，若存在 <DataDir>/plugin-alarms.json 则自动恢复合法条目。
@@ -97,6 +109,7 @@ func NewAlarmManager(opts AlarmManagerOptions) *AlarmManager {
 		isEnabled:    opts.IsPluginEnabled,
 		onFire:       opts.OnFire,
 		alarms:       make(map[alarmKey]pluginapi.AlarmRecord),
+		pending:      make(map[alarmKey]pendingAlarmDelivery),
 		inFlight:     make(map[alarmKey]struct{}),
 		stopCh:       make(chan struct{}),
 		doneCh:       make(chan struct{}),
@@ -127,7 +140,13 @@ func (m *AlarmManager) loadFromDisk() {
 			continue
 		}
 		entry.Record.AlarmSpec = spec
-		m.alarms[alarmKey{pluginID: pid, alarmID: spec.ID}] = entry.Record
+		key := alarmKey{pluginID: pid, alarmID: spec.ID}
+		m.alarms[key] = entry.Record
+		if entry.Pending != nil && entry.Pending.ScheduledForUnixMs > 0 {
+			pend := *entry.Pending
+			pend.Payload = append(json.RawMessage(nil), pend.Payload...)
+			m.pending[key] = pend
+		}
 	}
 }
 
@@ -137,7 +156,13 @@ func (m *AlarmManager) saveLocked() error {
 	}
 	entries := make([]persistedAlarmEntry, 0, len(m.alarms))
 	for k, rec := range m.alarms {
-		entries = append(entries, persistedAlarmEntry{PluginID: k.pluginID, Record: rec})
+		item := persistedAlarmEntry{PluginID: k.pluginID, Record: rec}
+		if pend, ok := m.pending[k]; ok {
+			cp := pend
+			cp.Payload = append(json.RawMessage(nil), pend.Payload...)
+			item.Pending = &cp
+		}
+		entries = append(entries, item)
 	}
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].PluginID != entries[j].PluginID {
@@ -161,7 +186,7 @@ func (m *AlarmManager) Start(ctx context.Context) {
 		return
 	}
 	m.mu.Lock()
-	if m.started || m.closed {
+	if m.started || m.closed || m.stoppingTriggers {
 		m.mu.Unlock()
 		return
 	}
@@ -170,6 +195,22 @@ func (m *AlarmManager) Start(ctx context.Context) {
 
 	runCtx := cmp.Or(ctx, context.Background())
 	go m.loop(runCtx)
+}
+
+// StopTriggering 停止后续闹钟定时扫描与新触发（不等待在途回调），供退出排空首阶段阻断新闹钟唤起。
+func (m *AlarmManager) StopTriggering() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.stoppingTriggers = true
+	started := m.started
+	m.stopLoopOnce.Do(func() { close(m.stopCh) })
+	m.mu.Unlock()
+
+	if started {
+		<-m.doneCh
+	}
 }
 
 // Close 幂等停止后台时钟协程并等待在途唤醒收敛退出。
@@ -183,8 +224,9 @@ func (m *AlarmManager) Close() {
 		return
 	}
 	m.closed = true
+	m.stoppingTriggers = true
 	started := m.started
-	close(m.stopCh)
+	m.stopLoopOnce.Do(func() { close(m.stopCh) })
 	m.mu.Unlock()
 
 	if started {
@@ -239,6 +281,7 @@ func (m *AlarmManager) SetAlarm(pluginID string, spec pluginapi.AlarmSpec) (plug
 		return pluginapi.AlarmSetResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin alarm limit exceeded")
 	}
 	prev := m.alarms[key]
+	prevPend, hadPend := m.pending[key]
 	rec := pluginapi.AlarmRecord{
 		AlarmSpec:       spec,
 		NextRunAtUnixMs: computeNextAlarmRunMs(spec, now),
@@ -246,12 +289,16 @@ func (m *AlarmManager) SetAlarm(pluginID string, spec pluginapi.AlarmSpec) (plug
 		UpdatedAtUnixMs: nowMs,
 	}
 	m.alarms[key] = rec
+	delete(m.pending, key)
 	err := m.saveLocked()
 	if err != nil {
 		if exists {
 			m.alarms[key] = prev
 		} else {
 			delete(m.alarms, key)
+		}
+		if hadPend {
+			m.pending[key] = prevPend
 		}
 	}
 	m.mu.Unlock()
@@ -304,12 +351,18 @@ func (m *AlarmManager) ClearAlarms(pluginID, alarmID string, all bool) (pluginap
 	m.mu.Lock()
 	removed := 0
 	var backup map[alarmKey]pluginapi.AlarmRecord
+	var pendBackup map[alarmKey]pendingAlarmDelivery
 	if all {
 		backup = make(map[alarmKey]pluginapi.AlarmRecord)
+		pendBackup = make(map[alarmKey]pendingAlarmDelivery)
 		for k, rec := range m.alarms {
 			if k.pluginID == pid {
 				backup[k] = rec
 				delete(m.alarms, k)
+				if pend, ok := m.pending[k]; ok {
+					pendBackup[k] = pend
+					delete(m.pending, k)
+				}
 				removed++
 			}
 		}
@@ -323,6 +376,10 @@ func (m *AlarmManager) ClearAlarms(pluginID, alarmID string, all bool) (pluginap
 		if rec, ok := m.alarms[k]; ok {
 			backup = map[alarmKey]pluginapi.AlarmRecord{k: rec}
 			delete(m.alarms, k)
+			if pend, okPend := m.pending[k]; okPend {
+				pendBackup = map[alarmKey]pendingAlarmDelivery{k: pend}
+				delete(m.pending, k)
+			}
 			removed = 1
 		}
 	}
@@ -332,6 +389,9 @@ func (m *AlarmManager) ClearAlarms(pluginID, alarmID string, all bool) (pluginap
 		if err != nil {
 			for k, rec := range backup {
 				m.alarms[k] = rec
+			}
+			for k, pend := range pendBackup {
+				m.pending[k] = pend
 			}
 		}
 	}
@@ -352,6 +412,7 @@ func (m *AlarmManager) PrunePlugins(known map[string]struct{}) {
 	for k := range m.alarms {
 		if _, ok := known[k.pluginID]; !ok {
 			delete(m.alarms, k)
+			delete(m.pending, k)
 			changed = true
 		}
 	}
@@ -366,7 +427,8 @@ type dueAlarmFire struct {
 	payload pluginapi.AlarmFiredPayload
 }
 
-// CheckDueNow 扫描全部到期闹钟，推进下次触发时刻并异步按需唤醒对应插件。返回本次触发个数。
+// CheckDueNow 扫描全部待确认或到期闹钟，落盘待确认状态并以稳定幂等键（pluginID+alarmID+scheduledFor）异步投递至插件；
+// 仅在收到插件确认或不可重试契约错误后才推进周期闹钟或删除一次性闹钟。返回本次触发个数。
 func (m *AlarmManager) CheckDueNow(ctx context.Context, isStartupCatchup bool) int {
 	if m == nil {
 		return 0
@@ -375,20 +437,37 @@ func (m *AlarmManager) CheckDueNow(ctx context.Context, isStartupCatchup bool) i
 	nowMs := now.UnixMilli()
 
 	m.mu.Lock()
-	if m.closed {
+	if m.closed || m.stoppingTriggers {
 		m.mu.Unlock()
 		return 0
 	}
 	var toFire []dueAlarmFire
 	dirty := false
 	for k, rec := range m.alarms {
-		if rec.NextRunAtUnixMs <= 0 || rec.NextRunAtUnixMs > nowMs {
-			continue
-		}
 		if m.isEnabled != nil && !m.isEnabled(k.pluginID) {
 			continue
 		}
 		if _, busy := m.inFlight[k]; busy {
+			continue
+		}
+		if pend, hasPending := m.pending[k]; hasPending {
+			pend.Attempts++
+			m.pending[k] = pend
+			dirty = true
+			m.inFlight[k] = struct{}{}
+			toFire = append(toFire, dueAlarmFire{
+				key: k,
+				payload: pluginapi.AlarmFiredPayload{
+					AlarmID:            k.alarmID,
+					ScheduledForUnixMs: pend.ScheduledForUnixMs,
+					FiredAtUnixMs:      pend.FiredAtUnixMs,
+					CatchUp:            pend.CatchUp || isStartupCatchup,
+					Payload:            append(json.RawMessage(nil), pend.Payload...),
+				},
+			})
+			continue
+		}
+		if rec.NextRunAtUnixMs <= 0 || rec.NextRunAtUnixMs > nowMs {
 			continue
 		}
 		scheduledFor := rec.NextRunAtUnixMs
@@ -396,21 +475,28 @@ func (m *AlarmManager) CheckDueNow(ctx context.Context, isStartupCatchup bool) i
 		misfired := isStartupCatchup || lag > max(m.tickInterval*4, 2*time.Minute)
 		shouldFire := !misfired || rec.MisfirePolicy == pluginapi.AlarmMisfireFireOnce
 
-		if rec.Kind == pluginapi.AlarmKindOnce {
-			delete(m.alarms, k)
-		} else {
-			rec.NextRunAtUnixMs = computeNextAlarmRunMs(rec.AlarmSpec, now)
-			if shouldFire {
-				rec.LastFiredAtMs = nowMs
-			}
-			rec.UpdatedAtUnixMs = nowMs
-			m.alarms[k] = rec
-		}
-		dirty = true
-
 		if !shouldFire {
+			if rec.Kind == pluginapi.AlarmKindOnce {
+				delete(m.alarms, k)
+			} else {
+				rec.NextRunAtUnixMs = computeNextAlarmRunMs(rec.AlarmSpec, now)
+				rec.UpdatedAtUnixMs = nowMs
+				m.alarms[k] = rec
+			}
+			dirty = true
 			continue
 		}
+
+		// 先落盘待确认状态，待插件经 host.callback 确认后再推进下次时间或删除一次性闹钟。
+		pend := pendingAlarmDelivery{
+			ScheduledForUnixMs: scheduledFor,
+			FiredAtUnixMs:      nowMs,
+			CatchUp:            misfired,
+			Payload:            append(json.RawMessage(nil), rec.Payload...),
+			Attempts:           1,
+		}
+		m.pending[k] = pend
+		dirty = true
 		m.inFlight[k] = struct{}{}
 		toFire = append(toFire, dueAlarmFire{
 			key: k,
@@ -428,13 +514,12 @@ func (m *AlarmManager) CheckDueNow(ctx context.Context, isStartupCatchup bool) i
 	}
 	m.mu.Unlock()
 
-	if len(toFire) == 0 || m.onFire == nil {
-		if len(toFire) > 0 {
-			m.mu.Lock()
-			for _, item := range toFire {
-				delete(m.inFlight, item.key)
-			}
-			m.mu.Unlock()
+	if len(toFire) == 0 {
+		return 0
+	}
+	if m.onFire == nil {
+		for _, item := range toFire {
+			m.finishAlarmDelivery(item.key, item.payload, nil)
 		}
 		return len(toFire)
 	}
@@ -445,17 +530,54 @@ func (m *AlarmManager) CheckDueNow(ctx context.Context, isStartupCatchup bool) i
 		m.wg.Add(1)
 		go func() {
 			defer m.wg.Done()
-			defer func() {
-				m.mu.Lock()
-				delete(m.inFlight, fireItem.key)
-				m.mu.Unlock()
-			}()
 			callCtx, cancel := context.WithTimeout(runCtx, 30*time.Second)
-			defer cancel()
-			m.onFire(callCtx, fireItem.key.pluginID, fireItem.payload)
+			err := m.onFire(callCtx, fireItem.key.pluginID, fireItem.payload)
+			cancel()
+			m.finishAlarmDelivery(fireItem.key, fireItem.payload, err)
 		}()
 	}
 	return len(toFire)
+}
+
+func isPermanentAlarmDeliveryErr(err error) bool {
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) {
+		return false
+	}
+	switch perr.Code {
+	case pluginapi.CodeNotFound, pluginapi.CodePermissionDenied, pluginapi.CodeInvalidArgument:
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *AlarmManager) finishAlarmDelivery(key alarmKey, payload pluginapi.AlarmFiredPayload, deliveryErr error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.inFlight, key)
+	pend, ok := m.pending[key]
+	if !ok || pend.ScheduledForUnixMs != payload.ScheduledForUnixMs {
+		return
+	}
+	if deliveryErr != nil && !isPermanentAlarmDeliveryErr(deliveryErr) {
+		return
+	}
+	delete(m.pending, key)
+	if rec, exists := m.alarms[key]; exists {
+		if rec.Kind == pluginapi.AlarmKindOnce {
+			delete(m.alarms, key)
+		} else {
+			now := m.nowFn()
+			rec.NextRunAtUnixMs = computeNextAlarmRunMs(rec.AlarmSpec, now)
+			if deliveryErr == nil {
+				rec.LastFiredAtMs = payload.FiredAtUnixMs
+			}
+			rec.UpdatedAtUnixMs = now.UnixMilli()
+			m.alarms[key] = rec
+		}
+	}
+	_ = m.saveLocked()
 }
 
 func (m *AlarmManager) countForPluginLocked(pluginID string) int {
@@ -500,42 +622,4 @@ func parseDailyAlarmHM(raw string) (int, int, error) {
 		return 0, 0, fmt.Errorf("invalid dailyTime %q", raw)
 	}
 	return h, m, nil
-}
-
-// Alarms 返回宿主级通用持久化闹钟管理器，供能力网关与单测触发时钟核验。
-func (rt *Runtime) Alarms() *AlarmManager {
-	if rt == nil {
-		return nil
-	}
-	return rt.alarms
-}
-
-// DeliverHookEvent 向指定插件定向投递生命周期或回调事件（休眠态按需唤醒）。
-func (rt *Runtime) DeliverHookEvent(ctx context.Context, pluginID string, ev pluginapi.HookEvent) error {
-	if rt == nil || rt.host == nil {
-		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin runtime unavailable")
-	}
-	return rt.host.DeliverHookEvent(ctx, pluginID, ev)
-}
-
-func (rt *Runtime) isPluginEnabledForAlarm(pluginID string) bool {
-	return rt != nil && rt.IsPluginEnabled(pluginID)
-}
-
-func (rt *Runtime) firePluginAlarm(ctx context.Context, pluginID string, payload pluginapi.AlarmFiredPayload) {
-	if rt == nil || rt.host == nil {
-		return
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	ev := pluginapi.HookEvent{
-		Name:    pluginapi.EventAlarmFired,
-		EventID: fmt.Sprintf("alarm-%d", rt.hookSeq.Add(1)),
-		Payload: raw,
-	}
-	if err := rt.host.DeliverHookEvent(ctx, pluginID, ev); err != nil {
-		rt.reportError("alarm:"+pluginID+":"+payload.AlarmID, err)
-	}
 }

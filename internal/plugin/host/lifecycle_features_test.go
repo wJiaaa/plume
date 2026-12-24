@@ -47,7 +47,7 @@ func TestInitialEnabledFnReplaysDisabledStateOnColdStart(t *testing.T) {
 
 	host := New(Config{
 		DataDir:  dataDir,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_0Range},
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		InitialEnabledFn: func(pluginID string) bool {
 			return pluginID != "vendor.off"
 		},
@@ -142,7 +142,7 @@ func TestActivationOnStartupPrewarmMaxRunningDepsAndServiceConflict(t *testing.T
 	host := New(Config{
 		DataDir:      dataDir,
 		MaxRunning:   2,
-		Launcher:     &inProcMockLauncher{apiRange: pluginapi.V2_0Range},
+		Launcher:     &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		OnDiagnostic: recordDiag,
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
@@ -219,30 +219,39 @@ func TestActivationOnStartupPrewarmMaxRunningDepsAndServiceConflict(t *testing.T
 	}
 }
 
-func TestEmitSessionEventToTargetedDeliveryOnly(t *testing.T) {
+func TestEmitSessionLiveToTargetedDeliveryAuthAndDraftStrip(t *testing.T) {
 	pub, priv := generateTestKeypair(t)
 	dataDir := t.TempDir()
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
-	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-a"),
-		manifestWithLifecycle("vendor.obs-a", "Obs A", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll), "k1", priv)
-	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-b"),
-		manifestWithLifecycle("vendor.obs-b", "Obs B", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll), "k1", priv)
+	obsDrafts := manifestWithLifecycle("vendor.obs-drafts", "Obs Drafts", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll)
+	obsDrafts.ObserveDrafts = true
+	obsDrafts.Capabilities = append(obsDrafts.Capabilities, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionsRead})
+	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-drafts"), obsDrafts, "k1", priv)
+
+	obsHeaderOnly := manifestWithLifecycle("vendor.obs-header", "Obs Header", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll)
+	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-header"), obsHeaderOnly, "k1", priv)
+
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.obs-idle"),
 		manifestWithLifecycle("vendor.obs-idle", "Obs Idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll), "k1", priv)
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.no-obs"),
 		manifestWithLifecycle("vendor.no-obs", "No Obs", pluginapi.ActivationOnDemand, pluginapi.StewardObserveNone), "k1", priv)
 
-	gotA := make(chan pluginapi.SessionEventBody, 4)
-	gotB := make(chan pluginapi.SessionEventBody, 4)
+	// 缺少 session.observe.all 能力声明的 observe="all" 插件必须被清单校验直接禁用。
+	badObs := versionedEchoManifest("vendor.bad-obs", "1.0.0", "Bad Obs")
+	badObs.Observe = pluginapi.StewardObserveAll
+	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.bad-obs"), badObs, "k1", priv)
+
+	gotDrafts := make(chan pluginapi.SessionLiveFrame, 4)
+	gotHeader := make(chan pluginapi.SessionLiveFrame, 4)
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_0Range,
-		onSessionEvent: func(_ <-chan struct{}, img VerifiedImage, ev pluginapi.SessionEventBody) {
+		apiRange: pluginapi.V2_12Range,
+		onSessionLive: func(_ <-chan struct{}, img VerifiedImage, frame pluginapi.SessionLiveFrame) {
 			switch img.PluginID {
-			case "vendor.obs-a":
-				gotA <- ev
-			case "vendor.obs-b":
-				gotB <- ev
+			case "vendor.obs-drafts":
+				gotDrafts <- frame
+			case "vendor.obs-header":
+				gotHeader <- frame
 			}
 		},
 	}
@@ -256,52 +265,78 @@ func TestEmitSessionEventToTargetedDeliveryOnly(t *testing.T) {
 	})
 	t.Cleanup(func() { _ = host.Close(context.Background()) })
 
-	if _, err := host.Refresh(context.Background()); err != nil {
+	cat, err := host.Refresh(context.Background())
+	if err != nil {
 		t.Fatalf("Refresh failed: %v", err)
 	}
-	for _, id := range []string{"vendor.obs-a", "vendor.obs-b", "vendor.no-obs"} {
+	foundBadDisabled := false
+	for _, p := range cat.Plugins {
+		if p.ID == "vendor.bad-obs" {
+			foundBadDisabled = p.Status == StatusDisabled && p.DisabledCode == pluginapi.CodeInvalidManifest
+		}
+	}
+	if !foundBadDisabled {
+		t.Fatalf("observe=all without session.observe.all must be disabled as invalid_manifest, cat=%+v", cat.Plugins)
+	}
+	if host.HasReadyLiveObservers() {
+		t.Fatal("HasReadyLiveObservers must be false before any observer is Ready")
+	}
+
+	for _, id := range []string{"vendor.obs-drafts", "vendor.obs-header", "vendor.no-obs"} {
 		if _, err := host.Call(context.Background(), id+"/echo", json.RawMessage(`{}`)); err != nil {
 			t.Fatalf("boot %s failed: %v", id, err)
 		}
 	}
-
-	// 定向发往 obs-a，随后定向发往 obs-b：验证 obs-b 收到的第一条即专属事件，零交叉广播。
-	evA := pluginapi.SessionEventBody{Event: "draft.updated", SessionID: "s-only-a", Draft: "hello-a"}
-	if err := host.EmitSessionEventTo("vendor.obs-a", evA); err != nil {
-		t.Fatalf("EmitSessionEventTo(obs-a) failed: %v", err)
+	if !host.HasReadyLiveObservers() {
+		t.Fatal("HasReadyLiveObservers must be true once observers are Ready")
 	}
-	evB := pluginapi.SessionEventBody{Event: "draft.updated", SessionID: "s-only-b", Draft: "hello-b"}
-	if err := host.EmitSessionEventTo("vendor.obs-b", evB); err != nil {
-		t.Fatalf("EmitSessionEventTo(obs-b) failed: %v", err)
+
+	// 定向投递给 obs-drafts（保留 TextDelta）和 obs-header（强制剥离 TextDelta）：零交叉广播。
+	frameA := pluginapi.SessionLiveFrame{SessionID: "s-only-a", Seq: 1, Phase: pluginapi.LivePhaseStreaming, Running: true, TextDelta: "hello-a"}
+	if err := host.EmitSessionLiveTo("vendor.obs-drafts", 0, frameA, ""); err != nil {
+		t.Fatalf("EmitSessionLiveTo(obs-drafts) failed: %v", err)
+	}
+	frameB := pluginapi.SessionLiveFrame{SessionID: "s-only-b", Seq: 1, Phase: pluginapi.LivePhaseStreaming, Running: true, TextDelta: "secret-b"}
+	if err := host.EmitSessionLiveTo("vendor.obs-header", 0, frameB, ""); err != nil {
+		t.Fatalf("EmitSessionLiveTo(obs-header) failed: %v", err)
+	}
+	// 实例代际不匹配时必须静默忽略、绝不跨代际投递。
+	if err := host.EmitSessionLiveTo("vendor.obs-drafts", 999999, pluginapi.SessionLiveFrame{SessionID: "s-stale", Seq: 2, Phase: pluginapi.LivePhaseIdle}, ""); err != nil {
+		t.Fatalf("stale instGen emit expected nil, got %v", err)
 	}
 
 	select {
-	case got := <-gotA:
-		if got.SessionID != "s-only-a" || got.Draft != "hello-a" {
-			t.Fatalf("obs-a received unexpected event: %+v", got)
+	case got := <-gotDrafts:
+		if got.SessionID != "s-only-a" || got.TextDelta != "hello-a" {
+			t.Fatalf("obs-drafts received unexpected frame: %+v", got)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for obs-a session event")
+		t.Fatal("timed out waiting for obs-drafts session live frame")
 	}
 	select {
-	case got := <-gotB:
-		if got.SessionID != "s-only-b" || got.Draft != "hello-b" {
-			t.Fatalf("obs-b received unexpected event (possible cross-broadcast): %+v", got)
+	case got := <-gotHeader:
+		if got.SessionID != "s-only-b" || got.TextDelta != "" {
+			t.Fatalf("obs-header must strip TextDelta and receive only s-only-b, got: %+v", got)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for obs-b session event")
+		t.Fatal("timed out waiting for obs-header session live frame")
+	}
+	select {
+	case extra := <-gotDrafts:
+		t.Fatalf("stale instGen frame must not be delivered, got %+v", extra)
+	case <-time.After(50 * time.Millisecond):
 	}
 
 	// 未运行的观察者不冷启动、直接返回 nil。
-	if err := host.EmitSessionEventTo("vendor.obs-idle", evA); err != nil {
-		t.Fatalf("EmitSessionEventTo on idle plugin expected nil, got %v", err)
+	if err := host.EmitSessionLiveTo("vendor.obs-idle", 0, frameA, ""); err != nil {
+		t.Fatalf("EmitSessionLiveTo on idle plugin expected nil, got %v", err)
 	}
 	if _, alive := host.RunningPID("vendor.obs-idle"); alive {
-		t.Fatal("EmitSessionEventTo must not cold-start idle plugin")
+		t.Fatal("EmitSessionLiveTo must not cold-start idle plugin")
 	}
 
-	// 未声明 observe=all 或未知插件必须返回明确错误码。
-	if err := host.EmitSessionEventTo("vendor.no-obs", evA); err == nil {
+	// 未声明 observe 或未知插件必须返回明确错误码。
+	if err := host.EmitSessionLiveTo("vendor.no-obs", 0, frameA, ""); err == nil {
 		t.Fatal("expected permission_denied for non-observer plugin")
 	} else {
 		var perr *pluginapi.Error
@@ -309,7 +344,7 @@ func TestEmitSessionEventToTargetedDeliveryOnly(t *testing.T) {
 			t.Fatalf("expected CodePermissionDenied, got %v", err)
 		}
 	}
-	if err := host.EmitSessionEventTo("vendor.missing", evA); err == nil {
+	if err := host.EmitSessionLiveTo("vendor.missing", 0, frameA, ""); err == nil {
 		t.Fatal("expected not_found for unknown plugin")
 	} else {
 		var perr *pluginapi.Error
@@ -331,7 +366,7 @@ func TestRestartPluginOnDemandAndOnStartup(t *testing.T) {
 
 	host := New(Config{
 		DataDir:  dataDir,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_0Range},
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
 		},
@@ -407,7 +442,7 @@ func TestMaxRunningRepeatedCodeBusyDoesNotSpamCatalogChanged(t *testing.T) {
 	host := New(Config{
 		DataDir:          dataDir,
 		MaxRunning:       1,
-		Launcher:         &inProcMockLauncher{apiRange: pluginapi.V2_0Range},
+		Launcher:         &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		OnCatalogChanged: func() { catalogChanges.Add(1) },
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
@@ -448,7 +483,7 @@ func TestQuarantinedOnStartupPluginBlockedFromAutoStartAndCalls(t *testing.T) {
 	installSignedManifestPlugin(t, plugDir, m, "k1", roguePriv)
 
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_0Range,
+		apiRange: pluginapi.V2_12Range,
 	}
 	host := New(Config{
 		DataDir:  dataDir,

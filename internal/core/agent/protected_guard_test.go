@@ -387,31 +387,52 @@ func TestReadOnlyBatchScheduledRejectsMutatingRewrite(t *testing.T) {
 	}
 }
 
-func TestBeforePromptSubmitOnContinueOptIn(t *testing.T) {
+func TestBeforePromptSubmitContinueUnifiedV212(t *testing.T) {
 	reg := NewRegistry()
-	legacyCalls, v210Calls := 0, 0
-	reg.RegisterPluginHook("p.legacy", Hook{
-		Name: "legacy",
-		BeforePromptSubmit: func(_ context.Context, _ PromptSubmitInput) (PromptSubmitResult, error) {
-			legacyCalls++
-			return PromptSubmitResult{}, nil
+	callsA, callsB := 0, 0
+	reg.RegisterPluginHook("p.alpha", Hook{
+		Name:  "alpha",
+		Order: 10,
+		BeforePromptSubmit: func(_ context.Context, in PromptSubmitInput) (PromptSubmitResult, error) {
+			callsA++
+			if !in.Continue {
+				t.Errorf("expected Continue=true in alpha")
+			}
+			// 续跑时尝试改写 CWD 与阻断，宿主必须硬禁止这两项操作而保留 AppendContext。
+			return PromptSubmitResult{
+				AppendContext: "resumed-alpha",
+				OverrideCWD:   "/tmp/forbidden-continue-cwd",
+				Block:         true,
+				Reason:        "must-not-block-continue",
+			}, nil
 		},
 	})
-	reg.RegisterPluginHook("p.v210", Hook{
-		Name:                         "v210",
-		BeforePromptSubmitOnContinue: true,
+	reg.RegisterPluginHook("p.beta", Hook{
+		Name:  "beta",
+		Order: 20,
 		BeforePromptSubmit: func(_ context.Context, in PromptSubmitInput) (PromptSubmitResult, error) {
-			v210Calls++
+			callsB++
 			if !in.Continue {
-				t.Errorf("expected Continue=true")
+				t.Errorf("expected Continue=true in beta")
 			}
-			return PromptSubmitResult{AppendContext: "resumed"}, nil
+			return PromptSubmitResult{AppendContext: "resumed-beta"}, nil
 		},
 	})
 	k := NewKernel(nil, reg)
-	req := TurnRequest{SessionID: "s1", Continue: true}
-	appendCtx, _, blocked := k.RunBeforePromptSubmit(context.Background(), &req, PermissionAsk)
-	if blocked || legacyCalls != 0 || v210Calls != 1 || appendCtx != "resumed" {
-		t.Fatalf("Continue opt-in mismatch: blocked=%v legacy=%d v210=%d ctx=%q", blocked, legacyCalls, v210Calls, appendCtx)
+	origCWD := t.TempDir()
+	req := TurnRequest{
+		SessionID: "s1",
+		Continue:  true,
+		Scope:     workspace.Scope{CWD: origCWD},
+	}
+	appendCtx, blockReason, blocked := k.RunBeforePromptSubmit(context.Background(), &req, PermissionAsk)
+	if blocked || blockReason != "" {
+		t.Fatalf("continue turn must never be blocked: blocked=%v reason=%q", blocked, blockReason)
+	}
+	if req.Scope.CWD != origCWD {
+		t.Fatalf("continue turn must never override CWD: got=%q want=%q", req.Scope.CWD, origCWD)
+	}
+	if callsA != 1 || callsB != 1 || appendCtx != "resumed-alpha\n\nresumed-beta" {
+		t.Fatalf("unified continue BeforePromptSubmit mismatch: calls=(%d,%d) ctx=%q", callsA, callsB, appendCtx)
 	}
 }

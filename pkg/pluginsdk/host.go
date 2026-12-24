@@ -70,8 +70,19 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 		if action == "save_as" {
 			budgetMs = defaultHumanRequestBudget
 		}
-	case pluginapi.CapApprovalRequest:
+	case pluginapi.CapApprovalRequest, pluginapi.CapApprovalAskLayer:
 		budgetMs = defaultApprovalRequestBudget
+	case pluginapi.CapModelImage,
+		pluginapi.CapModelComplete,
+		pluginapi.CapProcessExec,
+		pluginapi.CapProcessEscalate,
+		pluginapi.CapNetFetch,
+		pluginapi.CapSessionsSubsession,
+		pluginapi.CapWorktree,
+		pluginapi.CapWorkspaceGit:
+		// 因为模型生成、受控命令执行、外部抓包、子会话等待与仓库 Git 操作均可能合法阻塞超过 10 秒，
+		// 且业务超时由宿主底层客户端自行控制，所以无外层 deadline 时分配长预算避免被 SDK 提前掐断。
+		budgetMs = defaultLongCapabilityBudget
 	case pluginapi.CapWebPreview:
 		// 因为 create 离屏预检与 capture 整页拼接截图需等待真实 WebView 渲染与闸门，所以分配 60 秒请求超时预算。
 		switch action {
@@ -94,7 +105,7 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 	return pluginapi.DecodeCapabilityResult(respBody)
 }
 
-// ToolProgress 向宿主发送 tool.progress 流式进度通知并续期活跃工具超时计时器。
+// ToolProgress 向宿主发送 tool.progress 流式进度通知，供宿主向前端展示实时阶段与进度。
 func (h *Host) ToolProgress(ctx context.Context, progress pluginapi.ToolProgress) error {
 	if h == nil || h.peer == nil {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")

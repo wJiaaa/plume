@@ -358,3 +358,63 @@ func TestTraceEventsTruncateForkAndCascadeDelete(t *testing.T) {
 		t.Fatalf("session Delete must cascade trace_events, remain=%d", remain)
 	}
 }
+
+func TestTraceProjectPreservesSyntheticContextAtBoundaries(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []llm.Message{
+		{Role: llm.RoleUser, Synthetic: true, Content: []llm.Content{{Type: "text", Text: "first synthetic context"}}, Timestamp: 1700001000100},
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "real user"}}, Timestamp: 1700001000200},
+		{Role: llm.RoleUser, Synthetic: true, Content: []llm.Content{{Type: "text", Text: "mid synthetic 1"}}, Timestamp: 1700001000300},
+		{Role: llm.RoleUser, Synthetic: true, Content: []llm.Content{{Type: "text", Text: "mid synthetic 2"}}, Timestamp: 1700001000400},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "reply"}}, Timestamp: 1700001000500},
+		{Role: llm.RoleUser, Synthetic: true, Content: []llm.Content{{Type: "text", Text: "trailing synthetic context"}}, Timestamp: 1700001000600},
+	}
+	for _, m := range msgs {
+		if _, err := store.AppendReturningSeq(ctx, sess.ID, m); err != nil {
+			t.Fatalf("append msg: %v", err)
+		}
+	}
+
+	entries, _, err := store.ProjectSessionTrace(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("ProjectSessionTrace: %v", err)
+	}
+	type wantEntry struct {
+		source    string
+		recordSeq int
+		summary   string
+	}
+	wantEntries := []wantEntry{
+		{source: "context", recordSeq: 0, summary: "first synthetic context"},
+		{source: "user", recordSeq: 1, summary: "real user"},
+		{source: "context", recordSeq: 2, summary: "mid synthetic 1"},
+		{source: "context", recordSeq: 3, summary: "mid synthetic 2"},
+		{source: "request", recordSeq: 4},
+		{source: "assistant", recordSeq: 4},
+		{source: "context", recordSeq: 5, summary: "trailing synthetic context"},
+	}
+	if len(entries) != len(wantEntries) {
+		t.Fatalf("projected count mismatch: got=%d want=%d entries=%+v", len(entries), len(wantEntries), entries)
+	}
+	for i, want := range wantEntries {
+		if entries[i].Source != want.source {
+			t.Fatalf("entry[%d].Source = %q, want %q", i, entries[i].Source, want.source)
+		}
+		if entries[i].RecordSeq == nil || *entries[i].RecordSeq != want.recordSeq {
+			t.Fatalf("entry[%d].RecordSeq = %v, want %d", i, entries[i].RecordSeq, want.recordSeq)
+		}
+		if want.summary != "" && entries[i].Summary != want.summary {
+			t.Fatalf("entry[%d].Summary = %q, want %q", i, entries[i].Summary, want.summary)
+		}
+	}
+}

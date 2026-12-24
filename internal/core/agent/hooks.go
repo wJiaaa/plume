@@ -39,7 +39,7 @@ type PromptSubmitResult struct {
 	OverrideCWD   string
 }
 
-// ModelContextInput 承载单次模型请求前可变换的系统段与消息副本（仅用于当次请求，绝不修改 SQLite 原文）。
+// ModelContextInput 承载单次模型请求前可变换的系统段、消息副本与规范化工具名列表（仅用于当次请求，绝不修改 SQLite 原文）。
 type ModelContextInput struct {
 	SessionID      string           `json:"sessionId,omitempty"`
 	TurnID         string           `json:"turnId,omitempty"`
@@ -48,14 +48,18 @@ type ModelContextInput struct {
 	ReadOnly       bool             `json:"readOnly,omitempty"`
 	Sections       []prompt.Section `json:"sections,omitempty"`
 	Messages       []llm.Message    `json:"messages,omitempty"`
+	ToolNames      []string         `json:"toolNames,omitempty"`
 }
 
-// ModelContextResult 描述 model.context 钩子对当次模型请求系统段与消息副本的替换结果。
+// ModelContextResult 描述 model.context 钩子对当次模型请求系统段、消息副本与单步工具白名单的变换结果。
+// HasAllowTools 区分“未声明 allowTools（不裁剪）”与“显式声明空数组 []（本步禁用全部工具）”。
 type ModelContextResult struct {
 	Sections         []prompt.Section
 	ReplacedSections bool
 	Messages         []llm.Message
 	ReplacedMessages bool
+	AllowTools       []string
+	HasAllowTools    bool
 }
 
 // StepEndAction 表示 step.end 钩子对单步收尾的控制指令。
@@ -93,24 +97,51 @@ type StepEndResult struct {
 // Hook 是内置包与外部插件挂载到循环各阶段的统一钩子接口。
 // Order 决定洋葱层级（默认 0，小值在外层）：before 阶段按 Order 稳定正序执行，after 阶段按逆序执行。
 type Hook struct {
-	Name                         string
-	Order                        int
-	SystemPrompt                 func(cwd string, extraRoots []string) string
-	PromptHook                   SessionPromptHook
-	SessionMaxSteps              func(sessionID string) int
-	SessionReadOnly              func(sessionID string) bool
-	BeforePromptSubmit           func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
-	BeforePromptSubmitOnContinue bool // 为 true 时在 req.Continue 续跑场景也回调 BeforePromptSubmit（v2.10+ 显式按需启用，不改变旧插件行为）
-	TransformModelContext        func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
-	BeforeToolApprove            func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)
-	BeforeHumanApprove           func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error) // 确定性人审前阶段：仅在宿主即将调用 tc.approver 弹出审批卡前触发
-	AfterToolApprove             func(ctx context.Context, in ToolApproveOutcome) error
-	BeforeModel                  func(ctx context.Context, history []llm.Message) []llm.Message
-	BeforeTool                   func(ctx context.Context, tc *ToolContext, call llm.Content) *ToolOutput
-	AfterTool                    func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
-	AfterStepEnd                 func(ctx context.Context, in StepEndInput) (StepEndResult, error)
-	BeforeCompact                func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
-	AfterCompact                 func(ctx context.Context, in CompactOutcome) error
+	Name                  string
+	Order                 int
+	SystemPrompt          func(cwd string, extraRoots []string) string
+	PromptHook            SessionPromptHook
+	SessionMaxSteps       func(sessionID string) int
+	SessionReadOnly       func(sessionID string) bool
+	BeforePromptSubmit    func(ctx context.Context, in PromptSubmitInput) (PromptSubmitResult, error)
+	TransformModelContext func(ctx context.Context, in ModelContextInput) (ModelContextResult, error)
+	BeforeToolApprove     func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error)
+	BeforeHumanApprove    func(ctx context.Context, in ToolApproveInput) (ToolApproveResult, error) // 确定性人审前阶段：仅在宿主即将调用 tc.approver 弹出审批卡前触发
+	BeforeModel           func(ctx context.Context, history []llm.Message) []llm.Message
+	BeforeTool            func(ctx context.Context, tc *ToolContext, call llm.Content) *ToolOutput
+	AfterTool             func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
+	AfterStepEnd          func(ctx context.Context, in StepEndInput) (StepEndResult, error)
+	BeforeCompact         func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
+}
+
+// NormalizeToolNameSet 从规范化工具名切片构造去重白名单集合（忽略空白项）。
+func NormalizeToolNameSet(names []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(names))
+	for _, raw := range names {
+		if name := strings.TrimSpace(raw); name != "" {
+			out[name] = struct{}{}
+		}
+	}
+	return out
+}
+
+// IntersectAllowedTools 在既有允许集合上应用单向收紧交集：仅保留同时存在于 base 与 allow 中的规范化工具名，
+// 绝不放宽宿主、Plan、角色策略、侧聊隔离或外层插件已排除的工具。
+func IntersectAllowedTools(base map[string]struct{}, allow []string) map[string]struct{} {
+	out := make(map[string]struct{}, min(len(base), len(allow)))
+	if len(base) == 0 || len(allow) == 0 {
+		return out
+	}
+	for _, raw := range allow {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if _, ok := base[name]; ok {
+			out[name] = struct{}{}
+		}
+	}
+	return out
 }
 
 // CloneFileChangeRef 返回 FileChangeRef 的深拷贝，防止外层 AfterTool 钩子通过切片别名篡改本体文件变更记录。
@@ -229,7 +260,7 @@ func (k *Kernel) ResolveTurnTools(req TurnRequest, isTopLevel bool) ([]llm.ToolD
 		k.registry.Hooks()
 }
 
-// DefinitionsFor 返回指定 ToolContext 可见的工具定义列表。
+// DefinitionsFor 返回指定 ToolContext 可见的工具定义列表（同步应用单步 allowTools 裁剪约束）。
 func (k *Kernel) DefinitionsFor(tc *ToolContext) []llm.ToolDefinition {
 	if k == nil || k.registry == nil {
 		return nil
@@ -237,7 +268,17 @@ func (k *Kernel) DefinitionsFor(tc *ToolContext) []llm.ToolDefinition {
 	if tc == nil {
 		return k.registry.Definitions()
 	}
-	return k.registry.DefinitionsForSession(tc.SessionID, tc.IsTopLevel, tc.toolFilter)
+	defs := k.registry.DefinitionsForSession(tc.SessionID, tc.IsTopLevel, tc.toolFilter)
+	if !tc.HasStepToolLimit {
+		return defs
+	}
+	filtered := make([]llm.ToolDefinition, 0, min(len(defs), len(tc.StepAllowedTools)))
+	for _, def := range defs {
+		if _, ok := tc.StepAllowedTools[def.Name]; ok {
+			filtered = append(filtered, def)
+		}
+	}
+	return filtered
 }
 
 // IsTopLevelSession 判定目标会话是否为顶层会话（排除子会话与侧聊独立会话）。
@@ -256,7 +297,7 @@ func (k *Kernel) IsTopLevelSession(ctx context.Context, req TurnRequest) bool {
 }
 
 // RunBeforePromptSubmit 按洋葱正序执行所有 prompt.submit 插件钩子，返回附加指令或阻断原因。
-// 在 req.Continue 续跑场景下跳过未显式开启续跑支持的插件，避免改变既有插件契约。
+// 在 req.Continue 续跑场景下统一回调所有 BeforePromptSubmit（允许追加上下文），但硬禁止改写 CWD 或阻断续跑。
 func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, perm PermissionMode) (appendCtx, blockReason string, blocked bool) {
 	if k == nil || req == nil {
 		return "", "", false
@@ -264,9 +305,6 @@ func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, pe
 	var appends []string
 	for _, h := range k.EnabledHooks() {
 		if h.BeforePromptSubmit == nil {
-			continue
-		}
-		if req.Continue && !h.BeforePromptSubmitOnContinue {
 			continue
 		}
 		res, err := h.BeforePromptSubmit(ctx, PromptSubmitInput{
@@ -289,7 +327,7 @@ func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, pe
 	return strings.Join(appends, "\n\n"), "", false
 }
 
-// RunSingleTool 执行单个工具调用：依次完成取消检查、TopLevelOnly 硬拦截、BeforeTool、参数校验、只读门控、工具执行与 AfterTool 逆序洋葱。
+// RunSingleTool 执行单个工具调用：依次完成取消检查、单步 allowTools 硬拦截、TopLevelOnly 硬拦截、BeforeTool、参数校验、只读门控、工具执行与 AfterTool 逆序洋葱。
 func (k *Kernel) RunSingleTool(ctx context.Context, tc *ToolContext, call llm.Content, hooks []Hook) ToolOutput {
 	if tc != nil {
 		if call.ID != "" {
@@ -300,6 +338,15 @@ func (k *Kernel) RunSingleTool(ctx context.Context, tc *ToolContext, call llm.Co
 	}
 	if ctx.Err() != nil {
 		return ToolOutput{Content: "已停止执行。", IsError: true, Status: "stopped", Summary: locales.ToolStatusStopped()}
+	}
+	if tc != nil && tc.HasStepToolLimit {
+		if _, allowed := tc.StepAllowedTools[call.Name]; !allowed {
+			// 在进入 RunBeforeToolHooks 之前硬阻断被本步裁剪的工具，防止模型幻觉调用或前置钩子短路绕过。
+			return ToolOutput{
+				Content: fmt.Sprintf("tool %q is not allowed in this step", call.Name),
+				IsError: true, Status: "denied", Summary: fmt.Sprintf("%s: not allowed in this step", call.Name),
+			}
+		}
 	}
 	if out, blocked := k.RejectTopLevelOnlyCall(tc, call.Name); blocked {
 		return out

@@ -299,8 +299,10 @@ type ToolContext struct {
 	LaunchPlanSession      workflow.PlanSessionLauncher
 	OnPlanApproved         func(enableAuto bool)
 	SoloToolCall           bool
-	CurrentToolInput       json.RawMessage // 当前正在执行的工具入参（含应用 UpdatedToolInput 后的最新值）
-	UpdatedToolInput       json.RawMessage // PreToolUse 钩子改写后的工具入参（可选）
+	CurrentToolInput       json.RawMessage     // 当前正在执行的工具入参（含应用 UpdatedToolInput 后的最新值）
+	UpdatedToolInput       json.RawMessage     // PreToolUse 钩子改写后的工具入参（可选）
+	StepAllowedTools       map[string]struct{} // 本步 model.context 单向收紧后的工具白名单（仅 HasStepToolLimit=true 时生效）
+	HasStepToolLimit       bool                // 区分“本步未裁剪”与“本步显式裁剪（含空集禁止全部工具）”
 	approver               Approver
 	livePermission         func(cwd string) (PermissionMode, uint64)
 	permissionRev          uint64 // Permission 对应的切档次数，实时来源的次数比它新才换档
@@ -519,21 +521,6 @@ type CompactSuggestion struct {
 	Head    []llm.Message
 	Via     string
 	Views   map[string][]string
-}
-
-// CompactOutcome 承载 context.compact after 阶段可观察的最终压缩结论。
-type CompactOutcome struct {
-	SessionID string `json:"sessionId,omitempty"`
-	Manual    bool   `json:"manual,omitempty"`
-	IdleOnly  bool   `json:"idleOnly,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Compacted bool   `json:"compacted"`
-	Via       string `json:"via,omitempty"`
-	KeptFrom  int    `json:"keptFrom,omitempty"`
-	Before    int    `json:"before,omitempty"`
-	After     int    `json:"after,omitempty"`
-	FromHook  bool   `json:"fromHook,omitempty"`
-	Error     string `json:"error,omitempty"`
 }
 
 func newApprovalID() string {

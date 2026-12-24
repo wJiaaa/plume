@@ -1,5 +1,5 @@
 // server_test.go 通过 plugintest 端到端验证 plume.image 纯契约插件的：
-// v2.11 按需激活清单声明与外部独立发行校验、ContractSpec 热重启收敛、
+// v2.12 按需激活清单声明与外部独立发行校验、ContractSpec 热重启收敛、
 // 语言切换对生图摘要与卡片标题的影响、以及 media.rw/upsert_asset 元数据与衍生血缘落库保真性。
 package image
 
@@ -29,7 +29,7 @@ func allImageCapabilities() []pluginapi.Capability {
 }
 
 func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
-	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	wantAPI := pluginapi.V2_12Range
 	srv, m := NewServer(pluginapi.Identity{})
 	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {
 		t.Fatalf("unexpected default identity: %+v", srv.Identity())

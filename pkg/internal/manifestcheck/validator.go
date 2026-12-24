@@ -1,22 +1,26 @@
 // validator.go 提供单次清单校验会话的锁存式去重包装，消除调用方重复错误分支样板。
 package manifestcheck
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Validator 在单次 Manifest 校验期间持有多段去重集合并锁存首个错误（非并发安全，单次校验即用即弃）。
 type Validator struct {
 	err           error
-	apiMaxMinor   uint16
 	uiAssets      map[string]struct{}
 	uiAssetsBytes int64
 	injSet        map[string]struct{}
 	provSet       map[string]struct{}
 	events        map[string]struct{}
+	callbacks     map[string]struct{}
 	interceptors  map[string]struct{}
 	commands      map[string]struct{}
 	resources     map[string]struct{}
 	engines       map[string]struct{}
 	capabilities  map[string]struct{}
+	capScopes     map[string]string
 	slots         map[string]struct{}
 	pages         map[string]struct{}
 	modals        map[string]struct{}
@@ -30,11 +34,13 @@ func NewValidator() *Validator {
 		uiAssets:      make(map[string]struct{}),
 		provSet:       make(map[string]struct{}),
 		events:        make(map[string]struct{}),
+		callbacks:     make(map[string]struct{}),
 		interceptors:  make(map[string]struct{}),
 		commands:      make(map[string]struct{}),
 		resources:     make(map[string]struct{}),
 		engines:       make(map[string]struct{}),
 		capabilities:  make(map[string]struct{}),
+		capScopes:     make(map[string]string),
 		slots:         make(map[string]struct{}),
 		pages:         make(map[string]struct{}),
 		modals:        make(map[string]struct{}),
@@ -55,18 +61,17 @@ func (v *Validator) check(err error) {
 // Check 锁存外部校验函数返回的错误。
 func (v *Validator) Check(err error) { v.check(err) }
 
-// Header 校验清单头部字段并记录协商上限次版本供后续特性门控复用。
+// Header 校验清单头部字段与协议版本范围格式。
 func (v *Validator) Header(manifestVersion int, id, version, displayName, description string, apiMajor, apiMinMinor, apiMaxMinor uint16) {
-	v.apiMaxMinor = apiMaxMinor
 	if v.err == nil {
 		v.check(ValidateHeader(manifestVersion, id, version, displayName, description, apiMajor, apiMinMinor, apiMaxMinor))
 	}
 }
 
 // SectionCounts 校验各顶层数组条数上限。
-func (v *Validator) SectionCounts(uiAssets, provides, events, interceptors, commands, resources, engines, caps, uiSlots int) {
+func (v *Validator) SectionCounts(uiAssets, provides, events, callbacks, interceptors, commands, resources, engines, caps, uiSlots int) {
 	if v.err == nil {
-		v.check(ValidateSectionCounts(uiAssets, provides, events, interceptors, commands, resources, engines, caps, uiSlots))
+		v.check(ValidateSectionCounts(uiAssets, provides, events, callbacks, interceptors, commands, resources, engines, caps, uiSlots))
 	}
 }
 
@@ -101,10 +106,17 @@ func (v *Validator) ProvidedService(name, version, desc string) {
 	}
 }
 
-// EventHook 校验单条异步事件钩子名、版本门控与去重。
+// EventHook 校验单条异步事件钩子名合法性与去重。
 func (v *Validator) EventHook(name string, valid bool) {
 	if v.err == nil {
-		v.check(CheckEventHook(name, valid, v.apiMaxMinor, v.events))
+		v.check(CheckEventHook(name, valid, v.events))
+	}
+}
+
+// HostCallback 校验单条宿主定向回调名称合法性与去重。
+func (v *Validator) HostCallback(name string, valid bool) {
+	if v.err == nil {
+		v.check(CheckHostCallback(name, valid, v.callbacks))
 	}
 }
 
@@ -115,10 +127,24 @@ func (v *Validator) CheckEventCapabilities() {
 	}
 }
 
-// Interceptor 校验单条同步拦截器声明及可选超时预算。
-func (v *Validator) Interceptor(hook, phase string, validHook, validPhase bool, order, timeoutMs int) {
+// CheckCallbackCapabilities 校验宿主定向回调与能力声明的配套约束。
+func (v *Validator) CheckCallbackCapabilities() {
 	if v.err == nil {
-		v.check(CheckInterceptor(hook, phase, validHook, validPhase, order, timeoutMs, v.apiMaxMinor, v.interceptors))
+		v.check(ValidateCallbackCapabilities(v.callbacks, v.capabilities))
+	}
+}
+
+// CheckObserveCapabilities 校验 observe 与 observeDrafts 所需的配套能力及作用域约束。
+func (v *Validator) CheckObserveCapabilities(observe string, observeDrafts bool) {
+	if v.err == nil {
+		v.check(ValidateObserveCapabilities(observe, observeDrafts, v.capScopes))
+	}
+}
+
+// Interceptor 校验单条同步拦截器声明、展开阶段去重及可选超时预算。
+func (v *Validator) Interceptor(hook, phase string, validPair bool, order, timeoutMs int) {
+	if v.err == nil {
+		v.check(CheckInterceptor(hook, phase, validPair, order, timeoutMs, v.interceptors))
 	}
 }
 
@@ -143,10 +169,14 @@ func (v *Validator) Engine(id, displayName, desc, icon, modelMode, approvalGranu
 	}
 }
 
-// CapabilityGrant 校验单条能力声明。
+// CapabilityGrant 校验单条能力声明并记录规范化 scope 供后续观察能力互检。
 func (v *Validator) CapabilityGrant(name string, validCap bool, scope, reason string, domains, binaries []string, hasSearchHints bool, hintCount int) {
+	if v.err != nil {
+		return
+	}
+	v.check(CheckCapabilityGrant(name, validCap, scope, reason, domains, binaries, hasSearchHints, hintCount, v.capabilities))
 	if v.err == nil {
-		v.check(CheckCapabilityGrant(name, validCap, scope, reason, domains, binaries, hasSearchHints, hintCount, v.capabilities))
+		v.capScopes[name] = strings.ToLower(strings.TrimSpace(scope))
 	}
 }
 

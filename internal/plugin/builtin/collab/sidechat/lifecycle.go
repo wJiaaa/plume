@@ -3,9 +3,7 @@
 package sidechat
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 
@@ -31,16 +29,12 @@ func (s *sideChatService) handleLifecycleHook(ctx context.Context, ev pluginapi.
 	case pluginapi.EventSessionDeleted:
 		return s.onSessionDeleted(ctx, h, sid)
 	case pluginapi.EventSessionArchived:
-		var payload struct {
-			Archived *bool `json:"archived"`
+		payload, err := pluginapi.DecodeSessionArchivedPayload(ev)
+		if err != nil || !payload.Archived {
+			// 取消归档（archived=false）必须保留侧聊绑定与历史状态，仅 archived=true 时执行清理。
+			return nil
 		}
-		if len(bytes.TrimSpace(ev.Payload)) > 0 {
-			_ = json.Unmarshal(ev.Payload, &payload)
-		}
-		if payload.Archived == nil || *payload.Archived {
-			return s.onSessionDeleted(ctx, h, sid)
-		}
-		return nil
+		return s.onSessionDeleted(ctx, h, sid)
 	case pluginapi.EventTurnFinished:
 		return s.onTurnFinished(ctx, h, ev)
 	default:

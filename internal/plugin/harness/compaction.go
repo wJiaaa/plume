@@ -80,26 +80,21 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 		})
 	}
 	if err != nil {
-		h.notifyAfterCompact(ctx, opt, res, fromHook, err, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return res, err
 	}
 	if !res.Compacted {
-		h.notifyAfterCompact(ctx, opt, res, fromHook, nil, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressDone, Reason: "nothing_to_compact"})
 		return res, nil
 	}
 	if ctx.Err() != nil {
-		h.notifyAfterCompact(ctx, opt, compaction.CompactResult{}, fromHook, ctx.Err(), hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressCanceled, Error: ctx.Err().Error()})
 		return compaction.CompactResult{}, ctx.Err()
 	}
 	if err := h.persistCompactionResult(ctx, opt.SessionID, history, baseCompactions, baseLastAt, &res); err != nil {
-		h.notifyAfterCompact(ctx, opt, res, fromHook, err, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return compaction.CompactResult{}, err
 	}
-	h.notifyAfterCompact(ctx, opt, res, fromHook, nil, hooks)
 	if lc := h.kernel.TurnLifecycle(); lc.OnCompacted != nil {
 		lc.OnCompacted(opt.SessionID)
 	}
@@ -394,24 +389,4 @@ func buildHookCompactResult(
 		nextRec.Views, nextRec.ViewsAt, viewsChanged = merged, now.UnixMilli(), true
 	}
 	return compaction.CompactResult{Compacted: true, ViewsChanged: viewsChanged, Entry: entry, Run: run, Record: nextRec}, true
-}
-
-func (h *DefaultHarness) notifyAfterCompact(ctx context.Context, opt CompactOptions, res compaction.CompactResult, fromHook bool, err error, hooks []agent.Hook) {
-	if len(hooks) == 0 {
-		return
-	}
-	out := agent.CompactOutcome{
-		SessionID: opt.SessionID, Manual: opt.Manual, IdleOnly: opt.IdleOnly, Reason: opt.Reason,
-		Compacted: res.Compacted && err == nil, Via: res.Entry.Via, KeptFrom: res.Entry.KeptFrom,
-		Before: res.Run.BeforeMsgs, After: res.Run.AfterMsgs, FromHook: fromHook,
-	}
-	if err != nil {
-		out.Error = err.Error()
-	}
-	ordered := agent.SortHooksStable(hooks)
-	for i := len(ordered) - 1; i >= 0; i-- {
-		if ordered[i].AfterCompact != nil {
-			_ = ordered[i].AfterCompact(ctx, out)
-		}
-	}
 }

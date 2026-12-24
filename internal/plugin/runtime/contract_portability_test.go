@@ -327,7 +327,6 @@ func runSessionCardsPortabilityFlow(
 	tWaitRepeat := tWait.Add(50 * time.Second)
 	tResume := tWait.Add(60 * time.Second)
 	tDone := t0.Add(2*time.Minute + 27*time.Second)
-	tOpen := tDone.Add(5 * time.Second)
 
 	readDec := func() (pluginsurface.SessionRowDecoration, bool) {
 		surfaceMu.Lock()
@@ -336,8 +335,15 @@ func runSessionCardsPortabilityFlow(
 	}
 
 	// 1. 投递 turn.started，并经同步 MountUI 屏障确保该事件在后续 session.status 前落定。
-	rt.PublishObservationPayload("turn.started", sid, SessionLifecyclePayload{
+	turnStartRaw, _ := json.Marshal(pluginapi.TurnStartedPayload{
+		TurnID:      "turn-cards-1",
 		TimestampMs: t0.UnixMilli(),
+	})
+	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		SessionID: sid,
+		TurnID:    "turn-cards-1",
+		Payload:   turnStartRaw,
 	})
 	_, _, err := rt.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
 		Kind:      pluginapi.UISlotNativeSettings,
@@ -346,13 +352,16 @@ func runSessionCardsPortabilityFlow(
 	})
 	e2eMust(t, err, pluginID+" mount sync after turn.started")
 
-	// 2. 投递 session.status(waitingCount=1)：核验琥珀色 ToneWarning + 冻结耗时胶囊 01:43 + circle-help 尾部图标。
-	rt.PublishObservationPayload("session.status", sid, SessionStatusSnapshot{
+	// 2. 投递 session.live(waiting_approval, waitingCount=1)：核验琥珀色 ToneWarning + 冻结耗时胶囊 01:43 + circle-help 尾部图标。
+	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
+		SessionID:    sid,
+		Seq:          1,
+		Phase:        pluginapi.LivePhaseWaitingApproval,
 		Running:      true,
 		WaitingCount: 1,
 		StartedAtMs:  t0.UnixMilli(),
 		ObservedAtMs: tWait.UnixMilli(),
-	})
+	}), pluginID+" emit waiting_approval live frame")
 	var approvalDec pluginsurface.SessionRowDecoration
 	e2eWaitUntil(t, 5*time.Second, pluginID+" waiting approval decoration", func() bool {
 		dec, ok := readDec()
@@ -375,12 +384,15 @@ func runSessionCardsPortabilityFlow(
 	}
 
 	// 再次推送推进 50 秒的 waitingCount=1 状态，核验耗时胶囊仍冻结在 01:43。
-	rt.PublishObservationPayload("session.status", sid, SessionStatusSnapshot{
+	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
+		SessionID:    sid,
+		Seq:          2,
+		Phase:        pluginapi.LivePhaseWaitingApproval,
 		Running:      true,
 		WaitingCount: 1,
 		StartedAtMs:  t0.UnixMilli(),
 		ObservedAtMs: tWaitRepeat.UnixMilli(),
-	})
+	}), pluginID+" emit repeat waiting_approval live frame")
 	_, _, err = rt.MountUI(ctx, pluginID, pluginapi.UIMountRequest{
 		Kind:      pluginapi.UISlotNativeSettings,
 		SurfaceID: "settings",
@@ -391,23 +403,33 @@ func runSessionCardsPortabilityFlow(
 		t.Fatalf("%s frozen approval decoration changed: ok=%v got=%+v want=%+v", pluginID, ok, frozenDec, approvalDec)
 	}
 
-	// 3. 投递 session.status(waitingCount=0) 解除待审批并确认旧琥珀框清除，随后投递 turn.finished(completed)。
-	rt.PublishObservationPayload("session.status", sid, SessionStatusSnapshot{
+	// 3. 投递 session.live(waitingCount=0) 解除待审批并确认旧琥珀框清除，随后投递带精确起止时间的完成态 session.live 帧。
+	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
+		SessionID:    sid,
+		TurnID:       "turn-cards-1",
+		Seq:          3,
+		Phase:        pluginapi.LivePhaseThinking,
 		Running:      true,
 		WaitingCount: 0,
 		StartedAtMs:  t0.UnixMilli(),
 		ObservedAtMs: tResume.UnixMilli(),
-	})
+	}), pluginID+" emit resumed live frame")
 	e2eWaitUntil(t, 5*time.Second, pluginID+" clear approval decoration on resume", func() bool {
 		_, ok := readDec()
 		return !ok
 	})
 
-	rt.PublishObservationPayload("turn.finished", sid, SessionLifecyclePayload{
-		Outcome:     string(pluginapi.OutcomeCompleted),
-		Text:        string(pluginapi.OutcomeCompleted),
-		TimestampMs: tDone.UnixMilli(),
-	})
+	e2eMust(t, rt.EmitSessionLiveTo(pluginID, pluginapi.SessionLiveFrame{
+		SessionID:    sid,
+		TurnID:       "turn-cards-1",
+		Seq:          4,
+		Phase:        pluginapi.LivePhaseIdle,
+		Running:      false,
+		Done:         true,
+		StartedAtMs:  t0.UnixMilli(),
+		FinishedAtMs: tDone.UnixMilli(),
+		ObservedAtMs: tDone.UnixMilli(),
+	}), pluginID+" emit completed live frame")
 	var completedDec pluginsurface.SessionRowDecoration
 	e2eWaitUntil(t, 5*time.Second, pluginID+" completed green decoration", func() bool {
 		dec, ok := readDec()
@@ -430,10 +452,45 @@ func runSessionCardsPortabilityFlow(
 	}
 
 	// 4. 投递 session.opened，核验完成态绿色装饰立即清除。
-	rt.PublishObservationPayload("session.opened", sid, SessionLifecyclePayload{
-		TimestampMs: tOpen.UnixMilli(),
+	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		SessionID: sid,
 	})
 	e2eWaitUntil(t, 5*time.Second, pluginID+" clear decoration on session.opened", func() bool {
+		_, ok := readDec()
+		return !ok
+	})
+
+	// 5. 额外验证标准强类型 turn.started + turn.finished（无遗留 timestampMs 载荷）同样可经 hook.event 驱动完成态绿卡。
+	turn2StartRaw, _ := json.Marshal(pluginapi.TurnStartedPayload{
+		TurnID:      "turn-cards-2",
+		TimestampMs: time.Now().Add(-3 * time.Second).UnixMilli(),
+	})
+	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		SessionID: sid,
+		TurnID:    "turn-cards-2",
+		Payload:   turn2StartRaw,
+	})
+	turn2DoneRaw, _ := json.Marshal(pluginapi.TurnFinishedPayload{
+		StopReason: "done",
+	})
+	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		SessionID: sid,
+		TurnID:    "turn-cards-2",
+		Outcome:   pluginapi.OutcomeCompleted,
+		Payload:   turn2DoneRaw,
+	})
+	e2eWaitUntil(t, 5*time.Second, pluginID+" completed green decoration via turn.finished", func() bool {
+		dec, ok := readDec()
+		return ok && dec.Active && dec.Tone == pluginsurface.ToneSuccess && dec.HasPill && dec.PillIcon == "check"
+	})
+	rt.PublishLifecycle(ctx, pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		SessionID: sid,
+	})
+	e2eWaitUntil(t, 5*time.Second, pluginID+" clear turn.finished decoration on session.opened", func() bool {
 		_, ok := readDec()
 		return !ok
 	})
@@ -464,7 +521,7 @@ func main() {
 	srv, _ := sessioncards.NewServer(pluginapi.Identity{
 		ID:      "official.session-status-cards",
 		Version: "1.0.0",
-		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+		API:     pluginapi.V2_12Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -497,7 +554,7 @@ func main() {
 	builtinManifest, builtinRunStream := sessioncards.ContractSpec(pluginapi.Identity{
 		ID:      sessioncards.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+		API:     pluginapi.V2_12Range,
 	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
@@ -520,7 +577,7 @@ func main() {
 	_, extManifest := sessioncards.NewServer(pluginapi.Identity{
 		ID:      portableSessionCardsID,
 		Version: "1.0.0",
-		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+		API:     pluginapi.V2_12Range,
 	})
 	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, nil, priv)
 
@@ -528,7 +585,7 @@ func main() {
 	_, spoofManifest := sessioncards.NewServer(pluginapi.Identity{
 		ID:      sessioncards.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+		API:     pluginapi.V2_12Range,
 	})
 	installForgedBuiltinNamespacePlugin(t, extPluginsDir, spoofManifest, binBytes, binSHA, nil, priv)
 
@@ -1063,7 +1120,7 @@ func main() {
 	srv, _ := usage.NewServer(pluginapi.Identity{
 		ID:      "official.usage",
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -1110,7 +1167,7 @@ func main() {
 	builtinManifest, builtinRunStream := usage.ContractSpec(pluginapi.Identity{
 		ID:      usage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
@@ -1156,7 +1213,7 @@ func main() {
 	extManifest, err := usage.BuildManifest(pluginapi.Identity{
 		ID:      portableUsageID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	e2eMust(t, err, "build external usage manifest")
 	installSignedExternalPlugin(t, extPluginsDir, attachExtUsageHTML(extManifest), binBytes, binSHA, extUIFS, priv)
@@ -1165,7 +1222,7 @@ func main() {
 	noEntryManifest, err := usage.BuildManifest(pluginapi.Identity{
 		ID:      portableUsageNoEntryID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	e2eMust(t, err, "build no-entry external usage manifest")
 	installSignedExternalPlugin(t, extPluginsDir, noEntryManifest, binBytes, binSHA, nil, priv)
@@ -1188,7 +1245,7 @@ func main() {
 	spoofManifest, err := usage.BuildManifest(pluginapi.Identity{
 		ID:      usage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	e2eMust(t, err, "build spoof usage manifest")
 	installForgedBuiltinNamespacePlugin(t, extPluginsDir, attachExtUsageHTML(spoofManifest), binBytes, binSHA, extUIFS, priv)

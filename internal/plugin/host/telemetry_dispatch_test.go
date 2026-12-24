@@ -35,7 +35,7 @@ func makeInProcTelemetryStream(gotCh chan<- pluginapi.HookEvent, started *atomic
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 9},
+					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 12},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -101,7 +101,7 @@ func TestHasEventSubscribersAndTelemetryCapabilityAndNoColdWake(t *testing.T) {
 			ID:              "plume.trace-test",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Test",
-			API:             pluginapi.V2_9Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry, pluginapi.EventSessionTruncated},
@@ -120,19 +120,19 @@ func TestHasEventSubscribersAndTelemetryCapabilityAndNoColdWake(t *testing.T) {
 		t.Fatalf("Refresh: %v", err)
 	}
 
-	// 插件处于休眠态（未 Ready）：HasEventSubscribers 必须为 false，且 EmitWithOwnerWake 绝不能冷启动它。
+	// 插件处于休眠态（未 Ready）：HasEventSubscribers 必须为 false，且 EmitHook 绝不能冷启动它。
 	if h.HasEventSubscribers(pluginapi.EventTelemetry) {
 		t.Fatal("dormant subscriber must not make HasEventSubscribers(telemetry.event)=true")
 	}
 	telPayload, _ := json.Marshal(pluginapi.TelemetryEvent{
 		Seq: 1, SessionID: "s1", At: time.Now().UnixMilli(), Source: pluginapi.TelemetrySourceUser, Summary: "hi",
 	})
-	h.EmitWithOwnerWake(ctx, pluginapi.HookEvent{
+	h.EmitHook(pluginapi.HookEvent{
 		Name: pluginapi.EventTelemetry, EventID: "e-dormant-tel", SessionID: "s1", Payload: telPayload,
-	}, "plume.trace-test")
-	h.EmitWithOwnerWake(ctx, pluginapi.HookEvent{
+	}, "plume.trace-test", []string{"plume.trace-test"})
+	h.EmitHook(pluginapi.HookEvent{
 		Name: pluginapi.EventSessionTruncated, EventID: "e-dormant-trunc", SessionID: "s1", Payload: json.RawMessage(`{"cutoffMs":100}`),
-	}, "plume.trace-test")
+	}, "plume.trace-test", []string{"plume.trace-test"})
 	if starts.Load() != 0 {
 		t.Fatalf("telemetry.event and session.truncated must never cold-wake dormant plugin, starts=%d", starts.Load())
 	}
@@ -184,9 +184,12 @@ func TestHasEventSubscribersAndTelemetryCapabilityAndNoColdWake(t *testing.T) {
 		t.Fatalf("event without CapTelemetryObserve must not be delivered, got %+v", ev)
 	case <-time.After(80 * time.Millisecond):
 	}
-	if err := h.DeliverHookEvent(ctx, "plume.trace-test", pluginapi.HookEvent{
-		Name: pluginapi.EventTelemetry, EventID: "e-deliver-blocked", SessionID: "s1", Payload: telPayload,
-	}); err == nil {
-		t.Fatal("DeliverHookEvent must reject telemetry.event when capability is missing")
+	h.EmitHook(pluginapi.HookEvent{
+		Name: pluginapi.EventTelemetry, EventID: "e-blocked-wake", SessionID: "s1", Payload: telPayload,
+	}, "plume.trace-test", []string{"plume.trace-test"})
+	select {
+	case ev := <-gotCh:
+		t.Fatalf("EmitHook must reject telemetry.event when capability is missing, got %+v", ev)
+	case <-time.After(80 * time.Millisecond):
 	}
 }

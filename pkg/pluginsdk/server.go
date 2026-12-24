@@ -21,14 +21,23 @@ import (
 // ToolHandler 处理来自宿主的单次 v2 工具调用。
 type ToolHandler func(context.Context, ToolRun) (pluginapi.ToolResult, error)
 
-// HookHandler 处理来自宿主的生命周期或回调事件（hook.event）。
+// HookHandler 处理来自宿主的纯异步只读会话事件（hook.event，仅 notify）。
 type HookHandler func(context.Context, pluginapi.HookEvent) error
 
-// AlarmHandler 处理宿主在闹钟到点时按需派发的 alarm.fired 回调（可直接经 Host 读写存储与会话）。
+// AlarmHandler 处理宿主在闹钟到点时经 host.callback("alarm.fired") 按需派发的回调（可直接经 Host 读写存储与会话）。
 type AlarmHandler func(context.Context, pluginapi.AlarmFiredPayload, *Host) error
 
-// NotificationClickHandler 处理用户点击顶栏持久通知时宿主派发的 notification.clicked 回调。
+// NotificationClickHandler 处理用户点击顶栏持久通知时经 host.callback("notification.clicked") 派发的回调。
 type NotificationClickHandler func(context.Context, pluginapi.NotificationClickedPayload, *Host) error
+
+// ShortcutHandler 处理用户触发全局快捷键时经 host.callback("shortcut.triggered") 派发的回调。
+type ShortcutHandler func(context.Context, pluginapi.ShortcutTriggeredEvent, *Host) error
+
+// TurnRecoveredHandler 处理宿主启动后经 host.callback("turn.recovered") 投递的崩溃中断回合恢复回调。
+type TurnRecoveredHandler func(context.Context, pluginapi.HostCallbackRequest, pluginapi.TurnRecoveredPayload, *Host) error
+
+// AppQuittingHandler 处理宿主退出前经 host.callback("app.quitting") 发起的有界收尾回调（期间可写 KV）。
+type AppQuittingHandler func(context.Context, *Host) error
 
 // InterceptHandler 处理同步分阶段洋葱拦截请求（hook.intercept）。
 type InterceptHandler func(context.Context, pluginapi.HookInterceptRequest, *Host) (pluginapi.HookInterceptResponse, error)
@@ -60,8 +69,8 @@ type ResourceHandlers struct {
 // ServiceHandler 处理跨插件命名服务调用（service.call）。
 type ServiceHandler func(context.Context, pluginapi.ServiceCallRequest, *Host) (pluginapi.ServiceCallResponse, error)
 
-// SessionEventHandler 处理宿主推送的会话观察事件（session.event）。
-type SessionEventHandler func(context.Context, pluginapi.SessionEventBody) error
+// SessionLiveHandler 处理宿主推送的会话实时运行态与节流增量帧（session.live，仅 notify）。
+type SessionLiveHandler func(context.Context, pluginapi.SessionLiveFrame) error
 
 // StateSyncHandler 处理宿主推送的 settings/store/sessionStore 状态同步通知（state.sync）。
 type StateSyncHandler func(context.Context, pluginapi.StateSyncBody) error
@@ -114,13 +123,15 @@ type Server struct {
 	resources           map[string]ResourceHandlers
 	services            map[string]ServiceHandler
 	engines             map[string]EngineHandler
-	onSessionEvent      SessionEventHandler
+	onSessionLive       SessionLiveHandler
 	onStateSync         StateSyncHandler
 	onLocaleChanged     LocaleChangeHandler
 	onStarted           StartedHandler
 	onShortcut          ShortcutHandler
 	onAlarm             AlarmHandler
 	onNotificationClick NotificationClickHandler
+	onTurnRecovered     TurnRecoveredHandler
+	onAppQuitting       AppQuittingHandler
 	onUIMount           UIMountHandler
 	onUIUnmount         UIUnmountHandler
 	onUIRPC             UIRPCHandler
@@ -132,10 +143,10 @@ type Server struct {
 }
 
 // New 构造绑定编译期插件身份与 v2 协议版本范围的 Server。
-// 当 identity.API 为零值时默认补齐为纯 v2.11 区间（2.11..2.11）。
+// 当 identity.API 为零值时默认补齐为纯 v2.12 区间（V2_12Range）。
 func New(identity pluginapi.Identity) *Server {
 	if identity.API == (pluginapi.VersionRange{}) {
-		identity.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		identity.API = pluginapi.V2_12Range
 	}
 	srv := &Server{
 		identity:            identity,
@@ -155,11 +166,6 @@ func New(identity pluginapi.Identity) *Server {
 	}
 	srv.locale.Store(pluginapi.NormalizeLocale(os.Getenv(pluginapi.EnvPluginLocale)))
 	return srv
-}
-
-// NewV2 是 New 的显式 v2 语义别名，便于按 v2 文档示例构造服务端。
-func NewV2(identity pluginapi.Identity) *Server {
-	return New(identity)
 }
 
 // Identity 返回服务端固化的插件身份与协议版本范围。

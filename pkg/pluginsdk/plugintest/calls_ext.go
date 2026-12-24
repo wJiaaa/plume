@@ -2,6 +2,7 @@
 package plugintest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -171,9 +172,9 @@ func (h *Harness) TriggerUIAction(req pluginapi.UIActionRequest) error {
 	return err
 }
 
-// EmitHook 向插件推送异步只读生命周期事件通知（hook.event）。
+// EmitHook 向插件推送纯异步只读会话事件通知（hook.event，仅 notify）。
 func (h *Harness) EmitHook(ev pluginapi.HookEvent) error {
-	if ev.SessionID == "" && ev.Name != pluginapi.EventAlarmFired && ev.Name != pluginapi.EventNotificationClicked {
+	if ev.SessionID == "" {
 		ev.SessionID = h.sessionID
 	}
 	if ev.EventID == "" {
@@ -186,34 +187,46 @@ func (h *Harness) EmitHook(ev pluginapi.HookEvent) error {
 	return h.sendNotify(pluginapi.OpHookEvent, body)
 }
 
-// DeliverHookEvent 以同步请求模式投递 hook.event（如 alarm.fired / notification.clicked），等待处理器返回确认或错误。
-func (h *Harness) DeliverHookEvent(ev pluginapi.HookEvent) error {
-	if ev.SessionID == "" && ev.Name != pluginapi.EventAlarmFired && ev.Name != pluginapi.EventNotificationClicked {
-		ev.SessionID = h.sessionID
+// InvokeHostCallback 以同步请求模式向插件发起宿主定向回调（host.callback），等待处理器返回确认或错误。
+func (h *Harness) InvokeHostCallback(ctx context.Context, req pluginapi.HostCallbackRequest) error {
+	if req.EventID == "" {
+		req.EventID = "cb:1"
 	}
-	if ev.EventID == "" {
-		ev.EventID = "ev:req:1"
+	if req.Name == pluginapi.CallbackTurnRecovered && req.SessionID == "" {
+		req.SessionID = h.sessionID
 	}
-	body, err := json.Marshal(ev)
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	body, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := h.defaultTimeoutCtx()
-	defer cancel()
-	_, err = h.sendRequest(ctx, pluginapi.OpHookEvent, body)
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = h.defaultTimeoutCtx()
+		defer cancel()
+	}
+	_, err = h.sendRequest(ctx, pluginapi.OpHostCallback, body)
 	return err
 }
 
-// EmitSessionEvent 向插件推送会话观察通知（session.event）。
-func (h *Harness) EmitSessionEvent(ev pluginapi.SessionEventBody) error {
-	if ev.SessionID == "" {
-		ev.SessionID = h.sessionID
+// EmitSessionLive 向插件推送会话实时运行态与节流增量帧通知（session.live，仅 notify）。
+func (h *Harness) EmitSessionLive(frame pluginapi.SessionLiveFrame) error {
+	if frame.SessionID == "" {
+		frame.SessionID = h.sessionID
 	}
-	body, err := json.Marshal(ev)
+	if frame.Phase == "" {
+		frame.Phase = pluginapi.LivePhaseIdle
+	}
+	if err := frame.Validate(); err != nil {
+		return err
+	}
+	body, err := json.Marshal(frame)
 	if err != nil {
 		return err
 	}
-	return h.sendNotify(pluginapi.OpSessionEvent, body)
+	return h.sendNotify(pluginapi.OpSessionLive, body)
 }
 
 // EmitStateSync 向插件推送控制通道状态同步通知（state.sync）。
@@ -319,16 +332,4 @@ func (h *Harness) EmitProcessStdioEvent(ev pluginapi.ProcessStdioEvent) error {
 		return err
 	}
 	return h.sendNotify(pluginapi.OpProcessStdioEvent, raw)
-}
-
-// EmitShortcutTriggered 向插件推送全局快捷键触发通知（state.sync scope="shortcut"）。
-func (h *Harness) EmitShortcutTriggered(ev pluginapi.ShortcutTriggeredEvent) error {
-	raw, err := json.Marshal(ev)
-	if err != nil {
-		return err
-	}
-	return h.EmitStateSync(pluginapi.StateSyncBody{
-		Scope: pluginapi.StateScopeShortcut,
-		Data:  raw,
-	})
 }

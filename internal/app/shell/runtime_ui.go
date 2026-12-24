@@ -24,6 +24,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/infra/redact"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -278,34 +279,27 @@ func (a *app) publishLifecycle(ev pluginapi.HookEvent) {
 	}
 }
 
-func (a *app) publishObservation(topic, sessionID string, payload any) {
+func (a *app) publishSessionDeleted(sessionID, owner, cwd string) {
 	if a == nil {
 		return
 	}
 	if rt := a.pluginRT.Load(); rt != nil {
-		rt.PublishObservationPayload(topic, sessionID, payload)
+		rt.PublishSessionDeleted(a.lifecycleCtx(), pluginruntime.DeletedSessionSnapshot{
+			SessionID: strings.TrimSpace(sessionID),
+			Owner:     strings.TrimSpace(owner),
+			CWD:       strings.TrimSpace(cwd),
+		})
 	}
 }
 
-func (a *app) publishAssistantDelta(sessionID, delta string) {
-	sid := strings.TrimSpace(sessionID)
-	if a == nil || sid == "" || delta == "" {
-		return
+func (a *app) liveHub() *pluginruntime.SessionLiveHub {
+	if a == nil {
+		return nil
 	}
-	rt := a.pluginRT.Load()
-	if rt == nil {
-		return
+	if rt := a.pluginRT.Load(); rt != nil {
+		return rt.LiveHub()
 	}
-	hub := rt.ObservationHub()
-	if hub == nil {
-		rt.PublishObservationEvent("assistant.delta", sid, delta, true)
-		return
-	}
-	var payload json.RawMessage
-	if tid := a.activeTurnID(sid); tid != "" {
-		payload, _ = json.Marshal(map[string]string{"turnId": tid})
-	}
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft.assistant.delta", SessionID: sid, Draft: delta, Payload: payload})
+	return nil
 }
 
 func (a *app) activeTurnID(sessionID string) string {
@@ -315,23 +309,41 @@ func (a *app) activeTurnID(sessionID string) string {
 	return a.turns.ActiveTurnID(sessionID)
 }
 
-// publishTurnStarted 在后台安全广播回合开始观察载荷并通知浏览器宿主（严禁访问非线程安全 UI 状态）。
+// publishTurnStarted 在后台安全广播回合开始生命周期事件并通知浏览器宿主（严禁访问非线程安全 UI 状态）。
 func (a *app) publishTurnStarted(sessionID, parentID, _ string) {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" {
 		return
 	}
 	a.web.OnTurnStarted(sid)
-	a.publishObservation("turn.started", sid, pluginruntime.SessionLifecyclePayload{
-		TurnID:   a.activeTurnID(sid),
-		ParentID: strings.TrimSpace(parentID),
-	}.WithTimestamp(time.Now()))
+	tid := strings.TrimSpace(a.activeTurnID(sid))
+	if hub := a.liveHub(); hub != nil {
+		hub.RecordStepStart(sid, tid, 0)
+	}
+	var payload json.RawMessage
+	if raw, err := json.Marshal(pluginapi.TurnStartedPayload{
+		TurnID:      tid,
+		ParentID:    strings.TrimSpace(parentID),
+		TimestampMs: time.Now().UnixMilli(),
+	}); err == nil {
+		payload = raw
+	}
+	a.publishLifecycle(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		SessionID: sid,
+		TurnID:    tid,
+		Payload:   payload,
+	})
 }
 
 func (a *app) publishTurnFinished(sessionID, outcome string) {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" {
 		return
+	}
+	// 先刷出并结清实时流末段增量与 50ms 定时器，再发布终态 turn.finished 生命周期事件。
+	if hub := a.liveHub(); hub != nil {
+		hub.FinishSession(sid)
 	}
 	normOutcome := capabilities.NormalizeHookOutcome(outcome)
 	errMsg := ""
@@ -383,7 +395,8 @@ func (a *app) lastSessionFailureMessage(sid string) string {
 	}
 	for i := len(v.Messages) - 1; i >= 0; i-- {
 		if msg := v.Messages[i]; msg != nil && strings.TrimSpace(msg.Failed) != "" {
-			runes := []rune(strings.TrimSpace(msg.Failed))
+			// 先经 redact.Text 脱敏再按 1024 runes 截断，防止模型报错中的凭据或令牌透出到插件事件。
+			runes := []rune(redact.Text(strings.TrimSpace(msg.Failed)))
 			if len(runes) > 1024 {
 				runes = runes[:1024]
 			}

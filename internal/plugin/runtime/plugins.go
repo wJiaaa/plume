@@ -4,7 +4,6 @@ package pluginruntime
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -55,7 +54,7 @@ type Runtime struct {
 	termStreams        *capext.TerminalStreamManager
 	onTermStreamClosed atomic.Pointer[func(pluginID, streamID string)]
 	mcpBridge          *mcpbridge.Server
-	obsHub             *capext.ObservationHub
+	liveHub            *capext.SessionLiveHub
 	alarms             *AlarmManager
 	notifs             *NotificationManager
 	slotCache          *slotDocCache
@@ -97,6 +96,7 @@ type Runtime struct {
 	restartQueue              []string
 	restartRunning            bool
 	needAutoStart             bool
+	autoStartBarrier          func()
 	serviceLifecycleWG        sync.WaitGroup
 	providerOpsQueue          []deferredProviderOpsBatch
 	providerOpsRunning        bool
@@ -104,7 +104,10 @@ type Runtime struct {
 	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 	sessionOwnerFn            func(ctx context.Context, sessionID string) string
 	mediaRefResolver          agentbridge.MediaRefResolver
-	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
+	ownedSessCache            sync.Map // sessionID(string) -> persisted Summary.Owner (pluginID)
+	creatorWakeTargets        sync.Map // sessionID(string) -> non-owned creator pluginID (wake only, never grants owned read)
+	deletedSnapCache          sync.Map // sessionID(string) -> deletedSessionCacheEntry
+	recoveredTurnAcks         sync.Map // "sid\x00tid\x00pid" -> struct{}
 	telemetrySeq              sync.Map // sessionID(string) -> *sessionTelemetrySeq
 	sessionStore              atomic.Pointer[session.Store]
 	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
@@ -129,7 +132,14 @@ type Runtime struct {
 	stateSyncSeq       atomic.Uint64
 	hookSeq            atomic.Uint64
 	hookOnce           sync.Once
-	hookCh             chan pluginapi.HookEvent
+	hookCh             chan queuedHookEvent
+	hookWG             sync.WaitGroup
+	stateSyncWG        sync.WaitGroup
+	closing            atomic.Bool
+	closeMu            sync.Mutex
+	closeStarted       bool
+	closeDone          chan struct{}
+	closeErr           error
 	initialRefreshDone atomic.Bool
 }
 
@@ -516,7 +526,7 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 		return
 	}
 	rt.mu.Lock()
-	if rt.IsClosed() {
+	if rt.IsClosed() || rt.closing.Load() {
 		rt.mu.Unlock()
 		return
 	}
@@ -611,39 +621,11 @@ func (rt *Runtime) IsClosed() bool {
 	return rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil)
 }
 
-// Close 在应用退出前先以有界预算广播 app.quitting，再按「取消调度 → 停闹钟 → 停宿主并撤销租约 → 等后台协程 → 清残余租约 → 关内部子系统」顺序幂等回收。
+// Close 按严格排空顺序幂等回收运行时：
+// 1) 停止新闹钟触发、普通事件入队、归属唤醒与重启队列；
+// 2) 以 2s 预算向当前已 Ready 实例发送 app.quitting（允许回调内写 KV）；
+// 3) 取消 baseCtx、停闹钟与缓冲并等待全部后台工作协程收敛；
+// 4) 关闭宿主子进程、回收全部租约与内部子系统。
 func (rt *Runtime) Close(ctx context.Context) error {
-	if rt == nil || rt.host == nil {
-		return nil
-	}
-	if rt.host.HasEventSubscribers(pluginapi.EventAppQuitting) {
-		quitParent := ctx
-		if quitParent == nil {
-			quitParent = context.Background()
-		}
-		quitCtx, quitCancel := context.WithTimeout(quitParent, 2*time.Second)
-		rt.host.DeliverEventToReadySubscribers(quitCtx, pluginapi.HookEvent{
-			Name:    pluginapi.EventAppQuitting,
-			EventID: fmt.Sprintf("quit-%d", rt.hookSeq.Add(1)),
-		})
-		quitCancel()
-	}
-	rt.mu.Lock()
-	if rt.baseCancel != nil {
-		rt.baseCancel()
-	}
-	rt.restartQueue = nil
-	clear(rt.restartPending)
-	rt.needAutoStart = false
-	rt.providerOpsQueue = nil
-	rt.mu.Unlock()
-	if rt.alarms != nil {
-		rt.alarms.Close()
-	}
-	err := rt.host.Close(ctx)
-	rt.providerOpsWG.Wait()
-	rt.serviceLifecycleWG.Wait()
-	rt.closeAllLeases()
-	rt.closeSubsystems()
-	return err
+	return rt.runClose(ctx)
 }

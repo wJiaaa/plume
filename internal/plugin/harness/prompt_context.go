@@ -18,12 +18,14 @@ import (
 )
 
 type preparedStepContext struct {
-	System      string
-	Messages    []llm.Message
-	Tools       []llm.ToolDefinition
-	ToolMetas   []prompt.ToolMeta
-	Sections    []prompt.Section
-	MemoryFiles []session.MemoryFileToken
+	System           string
+	Messages         []llm.Message
+	Tools            []llm.ToolDefinition
+	ToolMetas        []prompt.ToolMeta
+	Sections         []prompt.Section
+	MemoryFiles      []session.MemoryFileToken
+	StepAllowedTools map[string]struct{}
+	HasStepToolLimit bool
 }
 
 // projectRequestMessages 按 sessions.context 投影有效窗口、清理空块并只读应用已持久化的剪枝视图与临时收起列表，
@@ -185,25 +187,35 @@ func (h *DefaultHarness) prepareStepContext(
 
 	// 轮次中途（step >= 1，非新用户消息开头）且存在匹配冻结前缀时，prep.Settle 始终复用冻结段与冻结工具表并丢弃 freshSections；
 	// 提前短路可避免每步工具循环重复扫描项目指令文件、Git 仓库状态与重建全部提示词段。
+	// 本步 model.context 的 allowTools 在 prep.Settle 之后生成独立过滤副本，绝不写回持久化 FrozenPrompt。
 	if stored != nil && len(history) > 0 && stored.Head == history[0].Timestamp {
 		last := history[len(history)-1]
 		turnStart := last.Role == llm.RoleUser && !last.IsToolResultOnly() && !last.MidTurn
 		if !turnStart {
 			prep, msgs := prompt.Prepare(stored, history)
 			msgs = prompt.WithEnvironmentDate(msgs, now)
-			_, msgs, _ = h.applyStepModelHooks(modelCtx, req, perm, stored.Sections, msgs, promptAppendCtx, hooks)
 			settled := prep.Settle(stored.Sections, msgs, toolDefs)
+			baseTools := settled.Tools
+			if req.DisableTools {
+				baseTools = nil
+			} else if len(toolDefs) > 0 || k.Registry() != nil {
+				baseTools = intersectToolsByName(settled.Tools, toolDefs)
+			}
+			_, msgs, _, stepAllowed, hasStepLimit := h.applyStepModelHooks(modelCtx, req, perm, settled.Sections, settled.Messages, baseTools, promptAppendCtx, hooks)
+			effTools, effMetas := filterStepTools(baseTools, toolMetas, stepAllowed, hasStepLimit)
 			var memFiles []session.MemoryFileToken
 			if hasCtx && ctxRec.Estimate != nil && len(ctxRec.Estimate.MemoryFiles) > 0 {
 				memFiles = ctxRec.Estimate.MemoryFiles
 			}
 			return preparedStepContext{
-				System:      prompt.JoinSections(settled.Sections),
-				Messages:    settled.Messages,
-				Tools:       settled.Tools,
-				ToolMetas:   toolMetas,
-				Sections:    settled.Sections,
-				MemoryFiles: memFiles,
+				System:           prompt.JoinSections(settled.Sections),
+				Messages:         msgs,
+				Tools:            effTools,
+				ToolMetas:        effMetas,
+				Sections:         settled.Sections,
+				MemoryFiles:      memFiles,
+				StepAllowedTools: stepAllowed,
+				HasStepToolLimit: hasStepLimit,
 			}
 		}
 	}
@@ -290,10 +302,17 @@ func (h *DefaultHarness) prepareStepContext(
 	}
 	freshSections = appendSessionPromptSections(freshSections, pctx, hooks, true)
 
-	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel/model.context 钩子 -> 最后结算首冻或新轮增量。
+	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel/model.context 钩子 ->
+	// 结算首冻或新轮增量落盘（仅写宿主工具基线，绝不写回单步 allowTools）-> 最后在 Settle 之后生成本步独立裁剪工具集。
 	prep, msgs := prompt.Prepare(stored, history)
 	msgs = prompt.WithEnvironmentDate(msgs, now)
-	freshSections, msgs, _ = h.applyStepModelHooks(modelCtx, req, perm, freshSections, msgs, promptAppendCtx, hooks)
+	baseTools := toolDefs
+	if req.DisableTools {
+		baseTools = nil
+	} else if stored != nil && len(history) > 0 && stored.Head == history[0].Timestamp {
+		baseTools = prompt.MergeTools(stored.Tools, toolDefs)
+	}
+	freshSections, msgs, _, stepAllowed, hasStepLimit := h.applyStepModelHooks(modelCtx, req, perm, freshSections, msgs, baseTools, promptAppendCtx, hooks)
 	settled := prep.Settle(freshSections, msgs, toolDefs)
 
 	if settled.Changed && settled.Next != nil && store != nil && req.SessionID != "" {
@@ -305,13 +324,20 @@ func (h *DefaultHarness) prepareStepContext(
 		}
 	}
 
+	settledTools := settled.Tools
+	if req.DisableTools {
+		settledTools = nil
+	}
+	effTools, effMetas := filterStepTools(settledTools, toolMetas, stepAllowed, hasStepLimit)
 	return preparedStepContext{
-		System:      prompt.JoinSections(settled.Sections),
-		Messages:    settled.Messages,
-		Tools:       settled.Tools,
-		ToolMetas:   toolMetas,
-		Sections:    settled.Sections,
-		MemoryFiles: memFiles,
+		System:           prompt.JoinSections(settled.Sections),
+		Messages:         settled.Messages,
+		Tools:            effTools,
+		ToolMetas:        effMetas,
+		Sections:         settled.Sections,
+		MemoryFiles:      memFiles,
+		StepAllowedTools: stepAllowed,
+		HasStepToolLimit: hasStepLimit,
 	}
 }
 
@@ -324,12 +350,25 @@ func (h *DefaultHarness) prepareSimpleStepContext(
 	if strings.TrimSpace(req.Options.System) != "" {
 		baseSecs = []prompt.Section{{ID: "system", Text: req.Options.System}}
 	}
-	secs, msgs, secsChanged := h.applyStepModelHooks(ctx, req, perm, baseSecs, history, promptAppendCtx, hooks)
+	baseTools := toolDefs
+	if req.DisableTools {
+		baseTools = nil
+	}
+	secs, msgs, secsChanged, stepAllowed, hasStepLimit := h.applyStepModelHooks(ctx, req, perm, baseSecs, history, baseTools, promptAppendCtx, hooks)
+	effTools, effMetas := filterStepTools(baseTools, toolMetas, stepAllowed, hasStepLimit)
 	sys := req.Options.System
 	if secsChanged {
 		sys = prompt.JoinSections(secs)
 	}
-	return preparedStepContext{System: sys, Messages: msgs, Tools: toolDefs, ToolMetas: toolMetas, Sections: secs}
+	return preparedStepContext{
+		System:           sys,
+		Messages:         msgs,
+		Tools:            effTools,
+		ToolMetas:        effMetas,
+		Sections:         secs,
+		StepAllowedTools: stepAllowed,
+		HasStepToolLimit: hasStepLimit,
+	}
 }
 
 // appendPanelContextToLastUserMsg 将主线程拍齐的 <workspace_panel_state> 仅附加到发往模型的
@@ -369,8 +408,9 @@ func appendPanelContextToLastUserMsg(msgs []llm.Message, panelCtx string) []llm.
 
 func (h *DefaultHarness) applyStepModelHooks(
 	ctx context.Context, req agent.TurnRequest, perm agent.PermissionMode,
-	sections []prompt.Section, msgs []llm.Message, promptAppendCtx string, hooks []agent.Hook,
-) ([]prompt.Section, []llm.Message, bool) {
+	sections []prompt.Section, msgs []llm.Message, baseTools []llm.ToolDefinition,
+	promptAppendCtx string, hooks []agent.Hook,
+) ([]prompt.Section, []llm.Message, bool, map[string]struct{}, bool) {
 	if strings.TrimSpace(req.PanelContext) != "" {
 		msgs = appendPanelContextToLastUserMsg(msgs, req.PanelContext)
 	}
@@ -390,10 +430,13 @@ func (h *DefaultHarness) applyStepModelHooks(
 		}
 	}
 	if !hasTransform {
-		return sections, msgs, false
+		return sections, msgs, false, nil, false
 	}
 	curSecs := agent.ClonePromptSections(sections)
 	curMsgs := agent.CloneLLMMessages(msgs)
+	curToolNames := extractToolNames(baseTools)
+	curAllowed := agent.NormalizeToolNameSet(curToolNames)
+	hasStepLimit := false
 	secsChanged := false
 	for _, hk := range agent.SortHooksStable(active) {
 		if hk.TransformModelContext == nil {
@@ -403,6 +446,7 @@ func (h *DefaultHarness) applyStepModelHooks(
 			SessionID: req.SessionID, TurnID: req.TurnID, CWD: req.Scope.CWD,
 			PermissionMode: perm, ReadOnly: req.Prompt.ReadOnly,
 			Sections: agent.ClonePromptSections(curSecs), Messages: agent.CloneLLMMessages(curMsgs),
+			ToolNames: slices.Clone(curToolNames),
 		})
 		if err != nil {
 			continue
@@ -414,8 +458,95 @@ func (h *DefaultHarness) applyStepModelHooks(
 		if res.ReplacedMessages {
 			curMsgs = agent.CloneLLMMessages(res.Messages)
 		}
+		if res.HasAllowTools {
+			curAllowed = agent.IntersectAllowedTools(curAllowed, res.AllowTools)
+			hasStepLimit = true
+			curToolNames = filterToolNameSlice(curToolNames, curAllowed)
+		}
 	}
-	return curSecs, curMsgs, secsChanged
+	if !hasStepLimit {
+		return curSecs, curMsgs, secsChanged, nil, false
+	}
+	return curSecs, curMsgs, secsChanged, curAllowed, true
+}
+
+func extractToolNames(defs []llm.ToolDefinition) []string {
+	if len(defs) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(defs))
+	seen := make(map[string]struct{}, len(defs))
+	for _, def := range defs {
+		name := strings.TrimSpace(def.Name)
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	return names
+}
+
+func filterToolNameSlice(names []string, allowed map[string]struct{}) []string {
+	if len(names) == 0 || len(allowed) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(names), len(allowed)))
+	for _, name := range names {
+		if _, ok := allowed[name]; ok {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func intersectToolsByName(frozen, current []llm.ToolDefinition) []llm.ToolDefinition {
+	if len(frozen) == 0 || len(current) == 0 {
+		return nil
+	}
+	allow := make(map[string]struct{}, len(current))
+	for _, td := range current {
+		if td.Name != "" {
+			allow[td.Name] = struct{}{}
+		}
+	}
+	out := make([]llm.ToolDefinition, 0, min(len(frozen), len(allow)))
+	for _, td := range frozen {
+		if _, ok := allow[td.Name]; ok {
+			out = append(out, td)
+		}
+	}
+	return out
+}
+
+func filterStepTools(
+	defs []llm.ToolDefinition,
+	metas []prompt.ToolMeta,
+	allowed map[string]struct{},
+	hasLimit bool,
+) ([]llm.ToolDefinition, []prompt.ToolMeta) {
+	if !hasLimit {
+		return defs, metas
+	}
+	if len(allowed) == 0 {
+		return nil, nil
+	}
+	effDefs := make([]llm.ToolDefinition, 0, min(len(defs), len(allowed)))
+	for _, def := range defs {
+		if _, ok := allowed[def.Name]; ok {
+			effDefs = append(effDefs, def)
+		}
+	}
+	effMetas := make([]prompt.ToolMeta, 0, min(len(metas), len(allowed)))
+	for _, m := range metas {
+		if _, ok := allowed[m.Name]; ok {
+			effMetas = append(effMetas, m)
+		}
+	}
+	return effDefs, effMetas
 }
 
 func applyBeforeModelHooks(ctx context.Context, history []llm.Message, hooks []agent.Hook) []llm.Message {

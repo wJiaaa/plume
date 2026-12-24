@@ -2799,7 +2799,7 @@ func main() {
 	srv, _ := preview.NewServer(pluginapi.Identity{
 		ID:      "plume.preview",
 		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -2820,7 +2820,7 @@ func main() {
 	srv, _ := browser.NewServer(pluginapi.Identity{
 		ID:      "plume.browser",
 		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -2875,7 +2875,7 @@ func main() {
 	spoofStandaloneManifest, spoofStandaloneUI := withExternalWebHTMLSlotEntries(webpreview.Manifest(pluginapi.Identity{
 		ID:      portableSpoofWebID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	}))
 	installOfficialSignedPlumePlugin(t, pluginsDir, spoofStandaloneManifest, previewBin, previewSHA, spoofStandaloneUI, portableWebThirdPartyKeyID, thirdPartyPriv)
 
@@ -2932,7 +2932,7 @@ func main() {
 	builtinPreviewManifest, builtinPreviewRun := webpreview.ContractSpec(pluginapi.Identity{
 		ID:      webpreview.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	assertWebManifestZeroNetZeroSubproc(t, "builtin preview v1.0.0", builtinPreviewManifest, pluginapi.CapWebPreview)
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
@@ -2943,7 +2943,7 @@ func main() {
 	builtinBrowserManifest, builtinBrowserRun := webbrowser.ContractSpec(pluginapi.Identity{
 		ID:      webbrowser.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	assertWebManifestZeroNetZeroSubproc(t, "builtin browser v1.0.0", builtinBrowserManifest, pluginapi.CapBrowser)
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
@@ -3022,14 +3022,14 @@ func main() {
 	officialPreviewV11, officialPreviewUI := withExternalWebHTMLSlotEntries(webpreview.Manifest(pluginapi.Identity{
 		ID:      webpreview.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	}))
 	assertWebManifestZeroNetZeroSubproc(t, "official preview v1.1.0", officialPreviewV11, pluginapi.CapWebPreview)
 
 	officialBrowserV11, officialBrowserUI := withExternalWebHTMLSlotEntries(webbrowser.Manifest(pluginapi.Identity{
 		ID:      webbrowser.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	}))
 	assertWebManifestZeroNetZeroSubproc(t, "official browser v1.1.0", officialBrowserV11, pluginapi.CapBrowser)
 
@@ -3211,12 +3211,12 @@ func main() {
 		spoofPreviewV2, spoofPreviewUI := withExternalWebHTMLSlotEntries(webpreview.Manifest(pluginapi.Identity{
 			ID:      webpreview.PluginID,
 			Version: "2.0.0",
-			API:     pluginapi.V2_2Range,
+			API:     pluginapi.V2_12Range,
 		}))
 		spoofBrowserV2, spoofBrowserUI := withExternalWebHTMLSlotEntries(webbrowser.Manifest(pluginapi.Identity{
 			ID:      webbrowser.PluginID,
 			Version: "2.0.0",
-			API:     pluginapi.V2_2Range,
+			API:     pluginapi.V2_12Range,
 		}))
 
 		// 3A. 第三方未授权密钥（AllowReservedPlume=false）签名 v2.0.0 必须拒载并回落内置 v1.0.0。

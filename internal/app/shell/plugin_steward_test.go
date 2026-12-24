@@ -221,7 +221,7 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 			ID:              "plume.plan-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Plan Probe",
-			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -599,5 +599,186 @@ func TestMemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 	}
 	if strings.Contains(resList.Content, hiddenStandalone.ID) {
 		t.Fatalf("session:// 资源列表不应暴露隐藏独立子会话：%s", resList.Content)
+	}
+}
+
+// TestStewardLiveObservationPreservesApprovalGuardrails 验证在 session.live 观察流下，
+// Steward 的三项后端硬红线保持完整：禁止 always_allow、禁止放行 MustAskHuman/提权、且 observe="all" 绝不放大管理权限。
+func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+
+	pluginRT := pluginruntime.New(h.app.DataDir, h.app.RT.Dispatch)
+	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
+	h.app.pluginRT.Store(pluginRT)
+
+	unwire, err := h.app.wirePluginRuntimeV2(pluginRT, h.store)
+	if err != nil {
+		t.Fatalf("wirePluginRuntimeV2 failed: %v", err)
+	}
+	t.Cleanup(unwire)
+
+	managed, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
+		Title:   "steward-live-managed",
+		Steward: "plume.steward-live",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmanaged, err := h.store.CreateWithOptions(ctx, session.CreateOptions{
+		Title: "steward-live-unmanaged",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.Sessions, err = h.store.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	liveCh := make(chan pluginapi.SessionLiveFrame, 64)
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.steward-live",
+			Version:         "1.0.0",
+			DisplayName:     "Steward Live Probe",
+			API:             pluginapi.V2_12Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
+			Observe:         pluginapi.StewardObserveAll,
+			Manage:          pluginapi.StewardManageSessions,
+			Capabilities: []pluginapi.CapabilityGrant{
+				{Name: pluginapi.CapSessionObserveAll},
+				{Name: pluginapi.CapSessionManage},
+			},
+		},
+		RunStream: makeShellObserverStream(liveCh, nil, nil),
+	}); err != nil {
+		t.Fatalf("register steward live plugin: %v", err)
+	}
+
+	h.applyUntil("steward live observer ready", func() bool {
+		return pluginRT.HasReadyLiveObservers()
+	})
+
+	normalCh := make(chan agent.ApprovalDecision, 1)
+	mustAskCh := make(chan agent.ApprovalDecision, 1)
+	escCh := make(chan agent.ApprovalDecision, 1)
+	otherCh := make(chan agent.ApprovalDecision, 1)
+	h.app.Views[managed.ID] = &state.SessionView{Id: managed.ID, Cancel: func() {}}
+	h.app.AgentRuntime.Approvals = []*state.PendingApproval{
+		{
+			Kind:   statewf.RequestKindApproval,
+			Req:    agent.ApprovalRequest{ID: "ap-normal", SessionID: managed.ID, ToolName: "bash", AllowAlways: true},
+			RespCh: normalCh,
+		},
+		{
+			Kind:   statewf.RequestKindApproval,
+			Req:    agent.ApprovalRequest{ID: "ap-must-ask", SessionID: managed.ID, ToolName: "acp.permission", MustAskHuman: true, AllowAlways: true},
+			RespCh: mustAskCh,
+		},
+		{
+			Kind:   statewf.RequestKindApproval,
+			Req:    agent.ApprovalRequest{ID: "ap-esc", SessionID: managed.ID, ToolName: "bash", IsEscalation: true, AllowAlways: true},
+			RespCh: escCh,
+		},
+		{
+			Kind:   statewf.RequestKindApproval,
+			Req:    agent.ApprovalRequest{ID: "ap-unmanaged", SessionID: unmanaged.ID, ToolName: "bash", AllowAlways: true},
+			RespCh: otherCh,
+		},
+	}
+	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+
+	// 1. 确认 Steward 通过 session.live 收到待审批信号。
+	var gotManagedWaiting bool
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !gotManagedWaiting {
+		h.settle()
+		select {
+		case f := <-liveCh:
+			if f.SessionID == managed.ID && f.WaitingCount == 3 && f.Phase == pluginapi.LivePhaseWaitingApproval {
+				gotManagedWaiting = true
+			}
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if !gotManagedWaiting {
+		t.Fatal("steward did not receive session.live waiting_approval frame")
+	}
+
+	// 2. 即使收到 session.live，硬红线仍全面生效：
+	//    (a) always_allow 被阻断；(b) MustAskHuman 与 IsEscalation 被阻断；(c) observe="all" 不能审批非代管会话。
+	gate := capgate.NewGate(pluginRT.CapRouter(), capgate.QuotaConfig{})
+	gate.SetSessionSteward(func(gctx context.Context, pid, sid string) bool {
+		sum, gerr := h.store.Get(gctx, sid)
+		return gerr == nil && sum.Steward == pid
+	})
+	invoke := func(req capgate.Request) error {
+		done := make(chan error, 1)
+		go func() {
+			_, gerr := gate.Invoke(ctx, req)
+			done <- gerr
+		}()
+		var gerr error
+		h.applyUntil("steward capability completed", func() bool {
+			select {
+			case gerr = <-done:
+				return true
+			default:
+				return false
+			}
+		})
+		return gerr
+	}
+	caller := capgate.CallerIdentity{
+		PluginID: "plume.steward-live",
+		Observe:  pluginapi.StewardObserveAll,
+		Manage:   pluginapi.StewardManageSessions,
+		Capabilities: []pluginapi.CapabilityGrant{
+			{Name: pluginapi.CapSessionObserveAll},
+			{Name: pluginapi.CapSessionManage},
+		},
+	}
+	if err := invoke(capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapSessionManage,
+		Action:     "respond",
+		SessionID:  managed.ID,
+		Payload:    json.RawMessage(`{"approvalId":"ap-normal","decision":"always_allow"}`),
+	}); err == nil {
+		t.Fatal("Steward always_allow must be rejected under session.live")
+	}
+	if err := invoke(capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapSessionManage,
+		Action:     "respond",
+		SessionID:  managed.ID,
+		Payload:    json.RawMessage(`{"approvalId":"ap-must-ask","decision":"allow_once"}`),
+	}); err == nil {
+		t.Fatal("Steward MustAskHuman approval must be rejected under session.live")
+	}
+	if err := invoke(capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapSessionManage,
+		Action:     "respond",
+		SessionID:  managed.ID,
+		Payload:    json.RawMessage(`{"approvalId":"ap-esc","decision":"allow_once"}`),
+	}); err == nil {
+		t.Fatal("Steward IsEscalation approval must be rejected under session.live")
+	}
+	if err := invoke(capgate.Request{
+		Caller:     caller,
+		Capability: pluginapi.CapSessionManage,
+		Action:     "respond",
+		SessionID:  unmanaged.ID,
+		Payload:    json.RawMessage(`{"approvalId":"ap-unmanaged","decision":"allow_once"}`),
+	}); err == nil {
+		t.Fatal("observe=all steward must not manage or approve unmanaged sessions")
+	}
+	if len(normalCh) != 0 || len(mustAskCh) != 0 || len(escCh) != 0 || len(otherCh) != 0 {
+		t.Fatalf("blocked approvals must remain unsettled: normal=%d mustAsk=%d esc=%d other=%d",
+			len(normalCh), len(mustAskCh), len(escCh), len(otherCh))
 	}
 }

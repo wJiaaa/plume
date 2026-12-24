@@ -65,7 +65,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_12Range
 	}
 	return id
 }
@@ -86,6 +86,13 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			Reason: "Observe session status changes and publish sidebar status cards at startup",
 		},
 		Observe: pluginapi.StewardObserveAll,
+		Events: []pluginapi.EventHook{
+			pluginapi.EventSessionOpened,
+			pluginapi.EventSessionDeleted,
+			pluginapi.EventSessionArchived,
+			pluginapi.EventTurnStarted,
+			pluginapi.EventTurnFinished,
+		},
 		Capabilities: []pluginapi.CapabilityGrant{
 			{
 				Name:   pluginapi.CapUIPublish,

@@ -224,13 +224,25 @@ func (acc *TurnAcc) stepTelemetryPostFn(
 			StopReason: stopReason,
 		})
 		if strings.TrimSpace(thinking) != "" {
-			telemetry.RecordThinking(obs, engineID, sid, turnNo, startedAt, finishedAt, reqID, provider, modelID, thinking)
+			telemetry.RecordThinking(obs, telemetry.ThinkingInput{
+				EngineID:   engineID,
+				SessionID:  sid,
+				Turn:       turnNo,
+				RecordSeq:  recSeqPtr,
+				StartedAt:  startedAt,
+				FinishedAt: finishedAt,
+				RequestID:  reqID,
+				Provider:   provider,
+				Model:      modelID,
+				Thinking:   thinking,
+			})
 		}
 		if strings.TrimSpace(text) != "" || strings.TrimSpace(errDetail) != "" {
 			telemetry.RecordAssistant(obs, telemetry.AssistantInput{
 				EngineID:   engineID,
 				SessionID:  sid,
 				Turn:       turnNo,
+				RecordSeq:  recSeqPtr,
 				StartedAt:  startedAt,
 				FinishedAt: finishedAt,
 				RequestID:  reqID,

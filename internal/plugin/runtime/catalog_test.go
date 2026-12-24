@@ -106,7 +106,7 @@ func (l *hookCaptureLauncher) Launch(_ context.Context, _ pluginhost.VerifiedIma
 				if derr != nil {
 					return
 				}
-				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_0Range)
+				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_12Range)
 				if nerr != nil {
 					return
 				}
@@ -215,7 +215,7 @@ func writeSignedExternalPluginAt(t *testing.T, dir, id, version, displayName str
 		ID:              id,
 		Version:         version,
 		DisplayName:     displayName,
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
@@ -349,19 +349,20 @@ func TestPublishLifecycleValidationDefaultsCancelAndObservation(t *testing.T) {
 	}, nil)
 	defer rt.Close(context.Background())
 
-	obsCh := make(chan pluginapi.SessionEventBody, 8)
+	obsCh := make(chan pluginapi.SessionLiveFrame, 8)
 	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.lifecycle-obs",
 			Version:         "1.0.0",
 			DisplayName:     "Lifecycle Observer",
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}},
 		},
-		RunStream: makeInProcObsStream(obsCh, nil),
+		RunStream: makeInProcLiveStream(obsCh, nil),
 	}); err != nil {
 		t.Fatalf("register observer failed: %v", err)
 	}
@@ -377,8 +378,10 @@ func TestPublishLifecycleValidationDefaultsCancelAndObservation(t *testing.T) {
 		timeout := time.NewTimer(3 * time.Second)
 		defer timeout.Stop()
 		for {
-			if next, _ := rt.DiffReadyObservers(nil); next["plume.lifecycle-obs"] > 0 {
-				return
+			for _, obs := range rt.Host().ReadyLiveObservers() {
+				if obs.PluginID == "plume.lifecycle-obs" {
+					return
+				}
 			}
 			select {
 			case <-ticker.C:
@@ -432,28 +435,10 @@ func TestPublishLifecycleValidationDefaultsCancelAndObservation(t *testing.T) {
 			return pluginapi.HookEvent{}
 		}
 	}
-	waitObs := func() pluginapi.SessionEventBody {
-		t.Helper()
-		select {
-		case ev := <-obsCh:
-			return ev
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for lifecycle observation event")
-			return pluginapi.SessionEventBody{}
-		}
-	}
 
 	ev1 := waitHook()
 	if ev1.Name != pluginapi.EventSessionOpened || ev1.SessionID != "sess-1" || ev1.EventID != "ev-open-1" {
 		t.Fatalf("unexpected first hook event: %+v", ev1)
-	}
-	obs1 := waitObs()
-	var obs1Map map[string]string
-	if obs1.Event != string(pluginapi.EventSessionOpened) || obs1.SessionID != "sess-1" || json.Unmarshal(obs1.Payload, &obs1Map) != nil {
-		t.Fatalf("unexpected first observation event: %+v", obs1)
-	}
-	if obs1Map["sessionId"] != "sess-1" || obs1Map["eventId"] != "ev-open-1" || obs1Map["turnId"] != "" || obs1Map["outcome"] != "" {
-		t.Fatalf("unexpected first observation payload: %+v", obs1Map)
 	}
 
 	ev2 := waitHook()
@@ -461,26 +446,17 @@ func TestPublishLifecycleValidationDefaultsCancelAndObservation(t *testing.T) {
 		!strings.HasPrefix(ev2.EventID, "rt-") || ev2.TurnID != "turn-"+ev2.EventID || ev2.Outcome != pluginapi.OutcomeCompleted {
 		t.Fatalf("unexpected defaulted turn.finished hook event: %+v", ev2)
 	}
-	obs2 := waitObs()
-	var obs2Map map[string]string
-	if obs2.Event != string(pluginapi.EventTurnFinished) || obs2.SessionID != "sess-1" || json.Unmarshal(obs2.Payload, &obs2Map) != nil {
-		t.Fatalf("unexpected second observation event: %+v", obs2)
-	}
-	if obs2Map["sessionId"] != "sess-1" || obs2Map["eventId"] != ev2.EventID || obs2Map["turnId"] != ev2.TurnID || obs2Map["outcome"] != string(pluginapi.OutcomeCompleted) {
-		t.Fatalf("unexpected second observation payload: %+v", obs2Map)
-	}
 
 	ev3 := waitHook()
 	if ev3.Name != pluginapi.EventTurnFinished || ev3.SessionID != "sess-1" || ev3.TurnID != "turn-42" || ev3.Outcome != pluginapi.OutcomeCancelled {
 		t.Fatalf("unexpected explicit turn.finished hook event: %+v", ev3)
 	}
-	obs3 := waitObs()
-	var obs3Map map[string]string
-	if obs3.Event != string(pluginapi.EventTurnFinished) || obs3.SessionID != "sess-1" || json.Unmarshal(obs3.Payload, &obs3Map) != nil {
-		t.Fatalf("unexpected third observation event: %+v", obs3)
-	}
-	if obs3Map["turnId"] != "turn-42" || obs3Map["outcome"] != string(pluginapi.OutcomeCancelled) || obs3Map["eventId"] != ev3.EventID {
-		t.Fatalf("unexpected third observation payload: %+v", obs3Map)
+
+	// 生命周期事件与 session.live 通道彻底分离：实时观察通道绝不得收到生命周期镜像事件。
+	select {
+	case mirrored := <-obsCh:
+		t.Fatalf("PublishLifecycle must NOT mirror lifecycle events to session.live, got %+v", mirrored)
+	case <-time.After(80 * time.Millisecond):
 	}
 }
 
@@ -505,7 +481,7 @@ func TestPublishLifecycleBoundedNonBlockingAndSyncFallback(t *testing.T) {
 	rt := NewWithConfig(pluginhost.Config{DataDir: dataDir, Launcher: noopAvailableLauncher{}}, nil)
 	defer rt.Close(context.Background())
 	rt.hookOnce.Do(func() {
-		rt.hookCh = make(chan pluginapi.HookEvent, 1)
+		rt.hookCh = make(chan queuedHookEvent, 1)
 	})
 	rt.PublishLifecycle(context.Background(), pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, EventID: "ev-1", SessionID: "s1"})
 	rt.PublishLifecycle(context.Background(), pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, EventID: "ev-2", SessionID: "s1"})
@@ -513,7 +489,7 @@ func TestPublishLifecycleBoundedNonBlockingAndSyncFallback(t *testing.T) {
 		t.Fatalf("expected bounded hook queue len=1, got %d", len(rt.hookCh))
 	}
 	gotQueued := <-rt.hookCh
-	if gotQueued.EventID != "ev-1" {
+	if gotQueued.ev.EventID != "ev-1" {
 		t.Fatalf("expected first event retained in bounded queue, got %+v", gotQueued)
 	}
 	rt.baseCancel()

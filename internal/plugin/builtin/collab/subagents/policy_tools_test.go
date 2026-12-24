@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
@@ -191,22 +192,56 @@ func TestConcurrencyQueueFIFOPumpAndEpochGuard(t *testing.T) {
 		State:           pluginapi.CollabTaskStateRunning,
 	})
 
-	// 触发父会话停止事件，验证按本插件自有任务 ID 逐条取消（不使用无范围 CancelAll）且绝不误杀 sidechat 任务。
-	if err := h.EmitHook(pluginapi.HookEvent{
-		Name:      pluginapi.EventSessionStopped,
-		EventID:   "ev-parent-stop",
+	// 挂载父会话面板，验证取消归档（archived=false 且剥离 cwd=""）绝不取消子任务、绝不清空视图。
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "panel-unarchive-guard",
+		SlotID:    PanelSlotID,
+		Kind:      pluginapi.UISlotPanel,
 		SessionID: "parent-1",
 	}); err != nil {
-		t.Fatalf("emit parent stopped: %v", err)
+		t.Fatalf("mount panel before unarchive failed: %v", err)
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-parent-unarchive",
+		SessionID: "parent-1",
+		Payload:   json.RawMessage(`{"archived":false}`),
+	}); err != nil {
+		t.Fatalf("emit parent unarchived: %v", err)
+	}
+	select {
+	case unexpected := <-fake.cancelCh:
+		t.Fatalf("unarchiving (archived=false) must NOT cancel any subagent task, got %+v", unexpected)
+	case <-time.After(80 * time.Millisecond):
+	}
+	for _, wantID := range []string{taskIDs[1], taskIDs[2], taskIDs[3], taskIDs[4]} {
+		snap, ok := fake.getTask(wantID)
+		if !ok || snap.State != pluginapi.CollabTaskStateRunning {
+			t.Fatalf("task %q must remain running after archived=false, got %+v", wantID, snap)
+		}
+	}
+	panelView := latestChildSessionView(t, h.PublishedUIs(), "panel-unarchive-guard")
+	if len(panelView.Tabs) < 4 {
+		t.Fatalf("panel view must not be wiped on archived=false, got %+v", panelView.Tabs)
+	}
+
+	// 触发父会话归档（archived=true 且剥离 cwd=""），验证按本插件自有任务 ID 逐条取消（不使用无范围 CancelAll）且绝不误杀 sidechat 任务。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-parent-archive",
+		SessionID: "parent-1",
+		Payload:   json.RawMessage(`{"archived":true}`),
+	}); err != nil {
+		t.Fatalf("emit parent archived: %v", err)
 	}
 	cancelledIDs := make(map[string]bool, 4)
 	for range 4 {
 		c := waitChan(t, fake.cancelCh, "subagent own task cancel")
 		if c.CancelAll {
-			t.Fatalf("parent stop must cancel own task IDs instead of unscoped CancelAll: %+v", c)
+			t.Fatalf("parent archive must cancel own task IDs instead of unscoped CancelAll: %+v", c)
 		}
 		if !c.StopSession || c.TaskID == "" || c.TaskID == "sidechat-task-1" {
-			t.Fatalf("unexpected cancel request on parent stop: %+v", c)
+			t.Fatalf("unexpected cancel request on parent archive: %+v", c)
 		}
 		cancelledIDs[c.TaskID] = true
 	}
@@ -217,7 +252,7 @@ func TestConcurrencyQueueFIFOPumpAndEpochGuard(t *testing.T) {
 	}
 	sideSnap, ok := fake.getTask("sidechat-task-1")
 	if !ok || sideSnap.State != pluginapi.CollabTaskStateRunning {
-		t.Fatalf("sidechat task must remain untouched when subagents handles parent stop, got %+v", sideSnap)
+		t.Fatalf("sidechat task must remain untouched when subagents handles parent archive, got %+v", sideSnap)
 	}
 }
 
@@ -300,14 +335,16 @@ func TestTurnFinishedReportBackAndResume(t *testing.T) {
 	var det TaskToolDetails
 	_ = json.Unmarshal(out.Result.Details, &det)
 
-	// 模拟子会话完成回合：应更新任务终态为 done 且将 <subagent_result> 推入父会话队列。
+	// 模拟子会话完成回合：应通过受权 sessions.subsession/report 拉取结果，更新终态为 done 并将 <subagent_result> 推入父会话队列。
+	fake.mu.Lock()
+	fake.reportByTask[det.TaskID] = "Pipeline looks clean."
+	fake.mu.Unlock()
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-child-done",
 		SessionID: det.SessionID,
 		TurnID:    "turn-1",
 		Outcome:   pluginapi.OutcomeCompleted,
-		Payload:   json.RawMessage(`{"text":"Pipeline looks clean."}`),
 	}); err != nil {
 		t.Fatalf("emit child turn.finished: %v", err)
 	}
@@ -691,5 +728,51 @@ Inspect symbols safely.`
 	}
 	if ic := evaluateToolExecuteIntercept(writableAllowRole, false, toolLSPRename); !ic.Block {
 		t.Fatalf("writable allowlist [read, write, lsp] must block %q", toolLSPRename)
+	}
+}
+
+func TestSubagentTurnFinishedPreservesTopLevelErrorAndIgnoresLegacyPayload(t *testing.T) {
+	fake := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fake)
+
+	out, err := h.CallTool(ToolTask, map[string]any{
+		"agent":       "explore",
+		"description": "Fail diagnostics",
+		"prompt":      "Inspect error handling",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch task failed: out=%+v err=%v", out, err)
+	}
+	var det TaskToolDetails
+	_ = json.Unmarshal(out.Result.Details, &det)
+
+	// 顶层 ev.Error 为权威脱敏错误信息；载荷中若塞入旧弱类型 error/text 字段必须被忽略。
+	const wantErr = "provider rate limit exceeded (429)"
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-child-failed",
+		SessionID: det.ChildSessionID,
+		TurnID:    "turn-fail-1",
+		Outcome:   pluginapi.OutcomeFailed,
+		Error:     wantErr,
+		Payload:   json.RawMessage(`{"error":"forged-legacy-error","text":"forged-legacy-text","resultText":"forged-result"}`),
+	}); err != nil {
+		t.Fatalf("emit failed turn.finished: %v", err)
+	}
+
+	enq := waitChan(t, fake.parentEnqCh, "failed parent enqueue")
+	if !strings.Contains(enq.Text, wantErr) {
+		t.Fatalf("parent enqueue must preserve top-level ev.Error %q, got %q", wantErr, enq.Text)
+	}
+	if strings.Contains(enq.Text, "forged-legacy") || strings.Contains(enq.Text, "subagent turn failed") {
+		t.Fatalf("parent enqueue must ignore legacy payload fields and not degrade to generic error: %q", enq.Text)
+	}
+
+	up := waitChan(t, fake.updateCh, "failed update")
+	if up.State != pluginapi.CollabTaskStateFailed || up.Error == nil || *up.Error != wantErr {
+		t.Fatalf("expected failed task update with exact ev.Error %q, got %+v", wantErr, up)
+	}
+	if up.ResultText != nil && *up.ResultText != "" {
+		t.Fatalf("forged legacy payload text must not populate ResultText: %+v", up)
 	}
 }

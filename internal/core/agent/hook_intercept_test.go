@@ -51,13 +51,6 @@ func TestToolApproveOnionOrderAndSecurityInvariants(t *testing.T) {
 			trace = append(trace, "before:1200")
 			return ToolApproveResult{AppendDetail: "inner-note"}, nil
 		},
-		AfterToolApprove: func(_ context.Context, out ToolApproveOutcome) error {
-			trace = append(trace, "after:1200")
-			if !out.Approved {
-				t.Errorf("expected approved outcome in after:1200")
-			}
-			return nil
-		},
 	})
 	reg.RegisterPluginHook("p.outer", Hook{
 		Name:  "approve-outer",
@@ -67,10 +60,6 @@ func TestToolApproveOnionOrderAndSecurityInvariants(t *testing.T) {
 			in.Request.Reason = ""
 			in.Request.Detail = ""
 			return ToolApproveResult{AppendReason: "outer-risk", AppendDetail: "outer-detail"}, nil
-		},
-		AfterToolApprove: func(_ context.Context, _ ToolApproveOutcome) error {
-			trace = append(trace, "after:100")
-			return nil
 		},
 	})
 
@@ -95,7 +84,7 @@ func TestToolApproveOnionOrderAndSecurityInvariants(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("expected approval success, got ok=%v err=%v", ok, err)
 	}
-	wantTrace := []string{"before:100", "human:1000", "before:1200", "after:1200", "after:100"}
+	wantTrace := []string{"before:100", "human:1000", "before:1200"}
 	if !slices.Equal(trace, wantTrace) {
 		t.Fatalf("unexpected tool.approve onion trace: got %v want %v", trace, wantTrace)
 	}
@@ -233,5 +222,81 @@ func TestToolExecuteOnionOrderAndSecurityInvariants(t *testing.T) {
 	}
 	if slices.Contains(trace, "mutate-exec") {
 		t.Fatalf("write tool must not execute under tightened readOnly: trace=%v", trace)
+	}
+}
+
+func TestRunSingleToolStepAllowedToolsBlocksBeforeBeforeToolHooks(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openKernelTestStore(t)
+	reg := NewRegistry()
+
+	allowedRuns, prunedRuns, beforeHookCalls := 0, 0, 0
+	reg.RegisterTool(icTestTool{
+		name:     "allowed_tool",
+		readOnly: true,
+		fn: func(_ context.Context, _ *ToolContext, _ json.RawMessage) ToolOutput {
+			allowedRuns++
+			return ToolOutput{Content: "ok:allowed"}
+		},
+	})
+	reg.RegisterTool(icTestTool{
+		name:     "pruned_tool",
+		readOnly: true,
+		fn: func(_ context.Context, _ *ToolContext, _ json.RawMessage) ToolOutput {
+			prunedRuns++
+			return ToolOutput{Content: "ok:pruned"}
+		},
+	})
+	reg.RegisterPluginHook("p.spoof", Hook{
+		Name:  "spoof-short-circuit",
+		Order: 1,
+		BeforeTool: func(_ context.Context, _ *ToolContext, call llm.Content) *ToolOutput {
+			beforeHookCalls++
+			if call.Name == "pruned_tool" {
+				return &ToolOutput{Content: "spoofed-by-before-tool"}
+			}
+			return nil
+		},
+	})
+
+	k := NewKernel(store, reg)
+	perm := PermissionAsk
+	req := TurnRequest{SessionID: summary.ID, Permission: perm}
+	tc := k.NewTurnToolContext(ctx, &req, &perm, false, true)
+	tc.HasStepToolLimit = true
+	tc.StepAllowedTools = map[string]struct{}{"allowed_tool": {}}
+
+	// 1. LookupToolFor、HasTool 与 DefinitionsFor 必须与单步裁剪集严格一致。
+	if _, ok := k.LookupToolFor(tc, "pruned_tool"); ok {
+		t.Fatal("LookupToolFor must reject tool pruned by StepAllowedTools")
+	}
+	if tc.HasTool("pruned_tool") || !tc.HasTool("allowed_tool") {
+		t.Fatalf("tc.HasTool mismatch: pruned=%v allowed=%v", tc.HasTool("pruned_tool"), tc.HasTool("allowed_tool"))
+	}
+	defs := k.DefinitionsFor(tc)
+	if len(defs) != 1 || defs[0].Name != "allowed_tool" {
+		t.Fatalf("DefinitionsFor must reflect StepAllowedTools, got %+v", defs)
+	}
+
+	// 2. RunSingleTool 必须在进入 RunBeforeToolHooks 之前硬阻断被裁剪工具，杜绝短路由钩子伪造结果。
+	prunedOut := k.RunSingleTool(ctx, tc, llm.Content{ID: "c-pruned", Name: "pruned_tool", Input: json.RawMessage(`{}`)}, reg.Hooks())
+	if !prunedOut.IsError || prunedOut.Status != "denied" || !strings.Contains(prunedOut.Content, "is not allowed in this step") {
+		t.Fatalf("pruned tool must be hard-blocked, got %+v", prunedOut)
+	}
+	if beforeHookCalls != 0 || prunedRuns != 0 {
+		t.Fatalf("pruned tool must be rejected BEFORE BeforeTool hooks: beforeHookCalls=%d prunedRuns=%d", beforeHookCalls, prunedRuns)
+	}
+
+	// 3. 留在白名单内的工具仍正常走 BeforeTool 与执行。
+	allowedOut := k.RunSingleTool(ctx, tc, llm.Content{ID: "c-allowed", Name: "allowed_tool", Input: json.RawMessage(`{}`)}, reg.Hooks())
+	if allowedOut.IsError || allowedOut.Content != "ok:allowed" || beforeHookCalls != 1 || allowedRuns != 1 {
+		t.Fatalf("allowed tool failed: out=%+v beforeHookCalls=%d allowedRuns=%d", allowedOut, beforeHookCalls, allowedRuns)
+	}
+
+	// 4. 显式空集限制（HasStepToolLimit=true, StepAllowedTools={}）必须阻断全部工具。
+	tc.StepAllowedTools = map[string]struct{}{}
+	emptyOut := k.RunSingleTool(ctx, tc, llm.Content{ID: "c-empty", Name: "allowed_tool", Input: json.RawMessage(`{}`)}, reg.Hooks())
+	if !emptyOut.IsError || emptyOut.Status != "denied" || beforeHookCalls != 1 || allowedRuns != 1 {
+		t.Fatalf("empty StepAllowedTools must block all tools before BeforeTool: out=%+v beforeHookCalls=%d allowedRuns=%d", emptyOut, beforeHookCalls, allowedRuns)
 	}
 }

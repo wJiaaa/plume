@@ -3,12 +3,10 @@
 package pluginruntime
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -17,8 +15,6 @@ import (
 	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/extproviders"
 )
-
-const serviceRestartTimeout = 15 * time.Second
 
 // isUntrustedBuiltinNamespaceSpoof 拦截未经官方保留域授权的外部来源伪造的 plume.* 命名空间，
 // 同时放行经 RegisterBuiltinContractPlugin 注册的 OriginBuiltin 契约插件，
@@ -260,7 +256,7 @@ func (rt *Runtime) syncPluginSubsystems(
 	rt.syncPluginBridgeTools(p, active, br)
 	if ha != nil {
 		if active && len(p.Interceptors) > 0 {
-			ha.SyncPluginInterceptorsForAPI(p.ID, p.Interceptors, p.API)
+			ha.SyncPluginInterceptors(p.ID, p.Interceptors)
 		} else {
 			ha.RemovePluginInterceptors(p.ID)
 		}
@@ -284,13 +280,6 @@ func (rt *Runtime) syncPluginSubsystems(
 			deferred.providerOps = append(deferred.providerOps, syncProviderOp{pluginID: p.ID, register: true})
 		} else if src, registered := ph.Source(p.ID); registered {
 			deferred.providerOps = append(deferred.providerOps, syncProviderOp{pluginID: p.ID, register: false, expectedSrc: src})
-		}
-	}
-	if rt.obsHub != nil {
-		if active && (p.Observe == pluginapi.StewardObserveAll || p.Observe == pluginapi.StewardObserveOwned) {
-			rt.obsHub.Subscribe(p.ID, p.Observe, true)
-		} else {
-			rt.obsHub.Unsubscribe(p.ID)
 		}
 	}
 	meta := extproviders.EnginePluginMeta{Version: p.Version, ManifestSHA256: p.Generation}
@@ -339,9 +328,6 @@ func (rt *Runtime) pruneRemovedSubsystems(
 			if src, registered := ph.Source(id); registered {
 				deferred.providerOps = append(deferred.providerOps, syncProviderOp{pluginID: id, register: false, expectedSrc: src})
 			}
-		}
-		if rt.obsHub != nil {
-			rt.obsHub.Unsubscribe(id)
 		}
 		if changed, err := rt.prunePluginEngine(id); err != nil {
 			deferred.errors = append(deferred.errors, syncDeferredError{op: "engine unregister", err: err})
@@ -538,103 +524,6 @@ func (rt *Runtime) reconcileServices(cat pluginhost.Catalog, deferred *syncDefer
 	}
 
 	return plan
-}
-
-func (rt *Runtime) scheduleServiceLifecycle(restartOrder []string, triggerAutoStart bool) {
-	if rt == nil || rt.host == nil || (len(restartOrder) == 0 && !triggerAutoStart) {
-		return
-	}
-	rt.mu.Lock()
-	if rt.IsClosed() {
-		rt.mu.Unlock()
-		return
-	}
-	if len(restartOrder) > 0 {
-		if rt.restartPending == nil {
-			rt.restartPending = make(map[string]struct{}, len(restartOrder))
-		}
-		for _, raw := range restartOrder {
-			pid := strings.TrimSpace(raw)
-			if pid == "" {
-				continue
-			}
-			if _, dup := rt.restartPending[pid]; dup {
-				continue
-			}
-			rt.restartPending[pid] = struct{}{}
-			rt.restartQueue = append(rt.restartQueue, pid)
-		}
-	}
-	if triggerAutoStart {
-		rt.needAutoStart = true
-	}
-	shouldStartWorker := !rt.restartRunning && (len(rt.restartQueue) > 0 || rt.needAutoStart)
-	if shouldStartWorker {
-		rt.restartRunning = true
-		rt.serviceLifecycleWG.Add(1)
-	}
-	rt.mu.Unlock()
-
-	if shouldStartWorker {
-		go rt.runServiceLifecycleWorker()
-	}
-}
-
-func (rt *Runtime) runServiceLifecycleWorker() {
-	defer rt.serviceLifecycleWG.Done()
-	for {
-		rt.mu.Lock()
-		if rt.IsClosed() {
-			rt.restartQueue = nil
-			clear(rt.restartPending)
-			rt.needAutoStart = false
-			rt.restartRunning = false
-			rt.mu.Unlock()
-			return
-		}
-		if len(rt.restartQueue) > 0 {
-			pid := rt.restartQueue[0]
-			rt.restartQueue = rt.restartQueue[1:]
-			delete(rt.restartPending, pid)
-			rt.mu.Unlock()
-
-			parent := rt.workerBaseCtx()
-			rctx, cancel := context.WithTimeout(parent, serviceRestartTimeout)
-			err := rt.host.RestartPlugin(rctx, pid)
-			cancel()
-			if err != nil && !rt.IsClosed() {
-				var perr *pluginapi.Error
-				if !errors.As(err, &perr) || (perr.Code != pluginapi.CodeNotFound && perr.Code != pluginapi.CodeProcessExited) {
-					rt.reportError("service-restart:"+pid, err)
-				}
-			}
-			continue
-		}
-		if rt.needAutoStart {
-			rt.needAutoStart = false
-			rt.mu.Unlock()
-			rt.host.StartAutoPlugins(rt.workerBaseCtx())
-			continue
-		}
-		rt.restartRunning = false
-		rt.mu.Unlock()
-		return
-	}
-}
-
-func (rt *Runtime) workerBaseCtx() context.Context {
-	if rt != nil && rt.baseCtx != nil {
-		return rt.baseCtx
-	}
-	return context.Background()
-}
-
-func (rt *Runtime) clearServiceLifecycleQueue() {
-	rt.mu.Lock()
-	rt.restartQueue = nil
-	clear(rt.restartPending)
-	rt.needAutoStart = false
-	rt.mu.Unlock()
 }
 
 func externalServiceDecls(decls []pluginapi.ServiceDecl) []pluginapi.ServiceDecl {

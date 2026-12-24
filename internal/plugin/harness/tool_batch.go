@@ -221,13 +221,20 @@ func (h *DefaultHarness) executeToolBatch(
 }
 
 // runAndRecordToolStep 执行整批工具、更新重复检测与防空转观察器，并持久化 tool_result 与 spend 账本。
+// 单步 allowTools 约束仅在本次工具批期间绑定于 tc，函数返回时立即还原，绝不跨步泄漏。
 func (h *DefaultHarness) runAndRecordToolStep(
-	ctx context.Context, req agent.TurnRequest, tc *agent.ToolContext, reply llm.Message,
-	calls []llm.Content, hooks []agent.Hook, cb agent.TurnCallbacks,
+	ctx context.Context, req agent.TurnRequest, tc *agent.ToolContext,
+	stepAllowed map[string]struct{}, hasStepLimit bool,
+	reply llm.Message, calls []llm.Content, hooks []agent.Hook, cb agent.TurnCallbacks,
 	thinkingMS int64, stepSpend *compaction.SpendStepContext,
 	repWatch *guard.RepetitionWatch, awaitWatch *guard.AwaitWatch,
 	recovery *guard.RecoveryTracker, wfTrack *workflow.TurnTracker,
 ) (stalledReason, nextNote, terminate string, err error) {
+	prevAllowed, prevHasLimit := tc.StepAllowedTools, tc.HasStepToolLimit
+	tc.StepAllowedTools, tc.HasStepToolLimit = stepAllowed, hasStepLimit
+	defer func() {
+		tc.StepAllowedTools, tc.HasStepToolLimit = prevAllowed, prevHasLimit
+	}()
 	toolStart := time.Now()
 	results, effectiveInputs, skipRep, allReadOnly, term := h.executeToolBatch(ctx, tc, calls, hooks, cb)
 	toolMS := time.Since(toolStart).Milliseconds()

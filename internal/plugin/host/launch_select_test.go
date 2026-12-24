@@ -33,7 +33,7 @@ func newLabeledMockLauncher(label string, available bool) *labeledMockLauncher {
 		available: available,
 	}
 	l.inner = &inProcMockLauncher{
-		apiRange: pluginapi.V2_3Range,
+		apiRange: pluginapi.V2_12Range,
 		onTool: func(_ <-chan struct{}, img VerifiedImage, _ pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error) {
 			raw, _ := json.Marshal(map[string]string{
 				"launcher": l.label,
@@ -104,7 +104,7 @@ func writeMockNativePlugin(
 		ID:              id,
 		Version:         version,
 		DisplayName:     "Mock " + id,
-		API:             pluginapi.V2_3Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {Path: artPath, SHA256: artifactSHA, Size: int64(len(binBody))},

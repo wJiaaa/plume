@@ -256,10 +256,12 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		API:                     m.API,
 		ToolDefs:                cloneToolDefs(m.Tools),
 		Hooks:                   slices.Clone(m.Events),
+		Callbacks:               slices.Clone(m.Callbacks),
 		Capabilities:            cloneCapabilityGrants(m.Capabilities),
 		UISlots:                 cloneUISlots(m.UISlots),
 		AssistantPolicy:         cloneAssistantPolicy(m.AssistantPolicy),
 		Observe:                 m.Observe,
+		ObserveDrafts:           m.ObserveDrafts,
 		Manage:                  m.Manage,
 		Interceptors:            slices.Clone(m.Interceptors),
 		Commands:                slices.Clone(m.Commands),
@@ -282,13 +284,69 @@ func hasSettingsSlot(slots []pluginapi.UISlotDecl) bool {
 	return false
 }
 
-func hasCapabilityGrant(grants []pluginapi.CapabilityGrant, target pluginapi.Capability) bool {
+func findCapabilityGrant(grants []pluginapi.CapabilityGrant, target pluginapi.Capability) (pluginapi.CapabilityGrant, bool) {
 	for _, g := range grants {
 		if g.Name == target {
-			return true
+			return g, true
 		}
 	}
-	return false
+	return pluginapi.CapabilityGrant{}, false
+}
+
+func hasCapabilityGrant(grants []pluginapi.CapabilityGrant, target pluginapi.Capability) bool {
+	_, ok := findCapabilityGrant(grants, target)
+	return ok
+}
+
+// sessionReadScopeFromGrants 解析给定能力授权表对 sessions.read 的作用域（"" 表示无权限，"all" 表示全局读，"owned" 表示仅归属会话读）。
+func sessionReadScopeFromGrants(grants []pluginapi.CapabilityGrant) string {
+	g, ok := findCapabilityGrant(grants, pluginapi.CapSessionsRead)
+	if !ok {
+		return ""
+	}
+	scope := strings.ToLower(strings.TrimSpace(g.Scope))
+	switch scope {
+	case "":
+		return "all"
+	case "owned":
+		return "owned"
+	default:
+		return ""
+	}
+}
+
+// sessionReadScopeLocked 联合核验当前清单与活跃实例的 sessions.read 作用域，取两者更窄的交集（fail-closed）。
+func sessionReadScopeLocked(ep *externalPlugin, inst *runningInstance) string {
+	if ep == nil || ep.current == nil {
+		return ""
+	}
+	curScope := sessionReadScopeFromGrants(ep.current.Manifest.Capabilities)
+	if curScope == "" {
+		return ""
+	}
+	if inst == nil {
+		return curScope
+	}
+	instScope := sessionReadScopeFromGrants(inst.manifest.Capabilities)
+	if instScope == "" {
+		return ""
+	}
+	if curScope == "owned" || instScope == "owned" {
+		return "owned"
+	}
+	return "all"
+}
+
+func hasSessionPathReadAccessLocked(ep *externalPlugin, inst *runningInstance, trustedOwner string) bool {
+	switch sessionReadScopeLocked(ep, inst) {
+	case "all":
+		return true
+	case "owned":
+		owner := strings.TrimSpace(trustedOwner)
+		return owner != "" && strings.EqualFold(owner, ep.id)
+	default:
+		return false
+	}
 }
 
 func (h *Host) isIdentityStillTrustedLocked(
@@ -373,6 +431,17 @@ func eventMap(cand *trust.DiscoveredPlugin) map[pluginapi.EventHook]struct{} {
 	m := make(map[pluginapi.EventHook]struct{}, len(cand.Manifest.Events))
 	for _, ev := range cand.Manifest.Events {
 		m[ev] = struct{}{}
+	}
+	return m
+}
+
+func callbackMap(cand *trust.DiscoveredPlugin) map[pluginapi.HostCallback]struct{} {
+	if cand == nil || cand.Disabled() {
+		return nil
+	}
+	m := make(map[pluginapi.HostCallback]struct{}, len(cand.Manifest.Callbacks))
+	for _, cb := range cand.Manifest.Callbacks {
+		m[cb] = struct{}{}
 	}
 	return m
 }
@@ -469,6 +538,7 @@ func cloneCatalog(c Catalog) Catalog {
 		}
 		cp.ToolDefs = cloneToolDefs(p.ToolDefs)
 		cp.Hooks = slices.Clone(p.Hooks)
+		cp.Callbacks = slices.Clone(p.Callbacks)
 		cp.Capabilities = cloneCapabilityGrants(p.Capabilities)
 		cp.UISlots = cloneUISlots(p.UISlots)
 		cp.AssistantPolicy = cloneAssistantPolicy(p.AssistantPolicy)

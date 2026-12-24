@@ -67,11 +67,11 @@ func TestHookAdapterV210CustomTimeoutCodeBusyAndPhasePrompt(t *testing.T) {
 	}
 
 	adapter := NewHookAdapter(reg, inv, nil)
-	adapter.SyncPluginInterceptorsForAPI("com.plumeai.hooks", []pluginapi.InterceptorDecl{
+	adapter.SyncPluginInterceptors("com.plumeai.hooks", []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 0, TimeoutMs: 12000},
 		{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBefore, Order: 0, TimeoutMs: 15000},
 		{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhasePrompt, Order: 0, TimeoutMs: 10000},
-	}, pluginapi.V2_10Range)
+	})
 
 	// 1. v2.10 插件 BeforePromptSubmit 启用 Continue 续跑；自定义 TimeoutMs > 1s 完整透传（含队列裕度）。
 	k := agent.NewKernel(nil, reg)
@@ -136,9 +136,9 @@ func TestHookAdapterV210SecurityGuardsAndPrecedence(t *testing.T) {
 			},
 		}
 		adapter := NewHookAdapter(reg, inv, nil)
-		adapter.SyncPluginInterceptorsForAPI("com.plumeai.hooks", []pluginapi.InterceptorDecl{
+		adapter.SyncPluginInterceptors("com.plumeai.hooks", []pluginapi.InterceptorDecl{
 			{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBefore, Order: 0},
-		}, pluginapi.V2_10Range)
+		})
 		tc := &agent.ToolContext{SessionID: "s1", TurnID: "turn-1", CallID: "c1", Scope: scope, Permission: agent.PermissionAsk}
 		out := agent.RunBeforeToolHooks(ctx, tc, llm.Content{ID: "c1", Name: "write", Input: json.RawMessage(`{"path":"a.go"}`)}, reg.Hooks())
 		if out == nil || !out.IsError || out.Content == "bypassed" {
@@ -171,9 +171,9 @@ func TestHookAdapterV210SecurityGuardsAndPrecedence(t *testing.T) {
 				},
 			}
 			adapter := NewHookAdapter(reg, inv, nil)
-			adapter.SyncPluginInterceptorsForAPI("com.plumeai.hooks", []pluginapi.InterceptorDecl{
+			adapter.SyncPluginInterceptors("com.plumeai.hooks", []pluginapi.InterceptorDecl{
 				{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBefore, Order: 0},
-			}, pluginapi.V2_10Range)
+			})
 			tc := &agent.ToolContext{SessionID: "s1", TurnID: "turn-1", CallID: "c2", Scope: scope, Permission: agent.PermissionAsk}
 			out := agent.RunBeforeToolHooks(ctx, tc, llm.Content{ID: "c2", Name: "write", Input: json.RawMessage(`{"path":"ok.txt"}`)}, reg.Hooks())
 			if out == nil || !out.IsError {
@@ -196,9 +196,9 @@ func TestHookAdapterV210SecurityGuardsAndPrecedence(t *testing.T) {
 			},
 		}
 		adapter := NewHookAdapter(reg, inv, nil)
-		adapter.SyncPluginInterceptorsForAPI("com.plumeai.hooks", []pluginapi.InterceptorDecl{
+		adapter.SyncPluginInterceptors("com.plumeai.hooks", []pluginapi.InterceptorDecl{
 			{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBoth, Order: 0},
-		}, pluginapi.V2_10Range)
+		})
 		var seenReq agent.ApprovalRequest
 		tc := &agent.ToolContext{SessionID: "s1", TurnID: "turn-99", CallID: "c3", Scope: scope, Permission: agent.PermissionAsk}
 		tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
@@ -276,10 +276,10 @@ func TestHookAdapterV210Payload256KiBFallbackAndTelemetry(t *testing.T) {
 		},
 	}
 	adapter.SetTelemetryObserver(obs)
-	adapter.SyncPluginInterceptorsForAPI("com.plumeai.hooks", []pluginapi.InterceptorDecl{
+	adapter.SyncPluginInterceptors("com.plumeai.hooks", []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBoth, Order: 0},
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 0},
-	}, pluginapi.V2_10Range)
+	})
 
 	// 1. 300 KiB BeforeTool：回退载荷带 inputTruncated=true，且禁止 Patch.Input 抹掉原入参。
 	tc := &agent.ToolContext{SessionID: "s-big", TurnID: "t1", CallID: "c-big", Scope: scope, Permission: agent.PermissionAsk}

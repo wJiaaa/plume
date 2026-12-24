@@ -26,7 +26,7 @@ const (
 	KindNotify   FrameKind = "notify"
 )
 
-// Op 表示 Plume v2 线协议定义的全部 36 个操作名（含 v2.1 引擎、受控子进程流与 v2.4 供应商取令牌操作）。
+// Op 表示 Plume v2 线协议定义的全部 38 个操作名（含 v2.1 引擎、受控子进程流、v2.4 供应商取令牌与 v2.12 宿主定向回调）。
 type Op string
 
 // OpHello 等常量定义宿主与插件进程间全部双向线协议操作码（Op）。
@@ -40,6 +40,7 @@ const (
 	OpToolProgress        Op = "tool.progress"
 	OpToolsSync           Op = "tools.sync"
 	OpHookEvent           Op = "hook.event"
+	OpHostCallback        Op = "host.callback"
 	OpHookIntercept       Op = "hook.intercept"
 	OpCapabilityRequest   Op = "capability.request"
 	OpCommandList         Op = "command.list"
@@ -54,7 +55,7 @@ const (
 	OpResourceList        Op = "resource.list"
 	OpResourceRead        Op = "resource.read"
 	OpServiceCall         Op = "service.call"
-	OpSessionEvent        Op = "session.event"
+	OpSessionLive         Op = "session.live"
 	OpUIMount             Op = "ui.mount"
 	OpUIUnmount           Op = "ui.unmount"
 	OpUIRPC               Op = "ui.rpc"
@@ -74,7 +75,7 @@ const (
 func IsNotifyOp(op Op) bool {
 	switch op {
 	case OpCancel, OpStateSync, OpToolProgress, OpToolsSync, OpHookEvent,
-		OpProviderChanged, OpSessionEvent, OpUIMount, OpUIUnmount, OpUIPublish,
+		OpProviderChanged, OpSessionLive, OpUIMount, OpUIUnmount, OpUIPublish,
 		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent:
 		return true
 	default:
@@ -82,15 +83,15 @@ func IsNotifyOp(op Op) bool {
 	}
 }
 
-// ValidOp 报告 op 是否属于 v2 线协议冻结的 37 个操作之一。
+// ValidOp 报告 op 是否属于 v2 线协议冻结的 38 个操作之一。
 func ValidOp(op Op) bool {
 	switch op {
 	case OpHello, OpPing, OpShutdown, OpCancel, OpStateSync,
 		OpToolCall, OpToolProgress, OpToolsSync,
-		OpHookEvent, OpHookIntercept, OpCapabilityRequest,
+		OpHookEvent, OpHostCallback, OpHookIntercept, OpCapabilityRequest,
 		OpCommandList, OpCommandExec, OpMentionQuery,
 		OpProviderList, OpProviderSave, OpProviderRemove, OpProviderFailed, OpProviderChanged, OpProviderToken,
-		OpResourceList, OpResourceRead, OpServiceCall, OpSessionEvent,
+		OpResourceList, OpResourceRead, OpServiceCall, OpSessionLive,
 		OpUIMount, OpUIUnmount, OpUIRPC, OpUIPublish, OpUIAction, OpUIHostAction,
 		OpEngineModels, OpEngineTurnStart, OpEngineTurnSteer,
 		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent:
@@ -281,6 +282,9 @@ func decodeEnvelopeNode(root *strictjson.Node) (Envelope, error) {
 		opStr, err := root.ReqString("op")
 		if err != nil || !isValidOpName(opStr) {
 			return Envelope{}, NewError(CodeProtocolError, "request envelope requires valid op")
+		}
+		if op := Op(opStr); op == OpHookEvent || op == OpSessionLive {
+			return Envelope{}, NewError(CodeProtocolError, fmt.Sprintf("%s is notify-only and cannot be sent as request", op))
 		}
 		tm, ok, err := root.OptInt64("timeoutMs")
 		if err != nil || !ok || tm < MinTimeoutMs || tm > MaxTimeoutMs {

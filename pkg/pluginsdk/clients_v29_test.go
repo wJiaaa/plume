@@ -21,7 +21,7 @@ func TestFilesExportSaveAsClient(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.traceclient",
 		Version: "1.0.0",
-		API:     pluginapi.V2_9Range,
+		API:     pluginapi.V2_12Range,
 	})
 
 	if err := srv.Tool("probe_v29", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
@@ -145,7 +145,7 @@ func TestFilesExportSaveAsClient(t *testing.T) {
 }
 
 func TestV29SaveAsRequiresCapability(t *testing.T) {
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.v29deny", Version: "1.0.0", API: pluginapi.V2_9Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.v29deny", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := srv.Tool("try_save_as", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		_, err := run.Host.FilesExport().SaveAs(ctx, pluginsdk.FileSaveAsRequest{ContentBase64: "YQ=="})
 		return pluginapi.ToolResult{}, err
@@ -161,7 +161,7 @@ func TestV29SaveAsUsesHumanDialogTimeoutBudget(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.v29budget",
 		Version: "1.0.0",
-		API:     pluginapi.V2_9Range,
+		API:     pluginapi.V2_12Range,
 	})
 	if err := srv.Tool("probe_budgets", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		// 使用无截止时间的上下文发起调用，核对 SDK 为 save_as 与 save 注入的默认线上超时预算。

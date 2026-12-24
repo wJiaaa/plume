@@ -104,6 +104,7 @@ func (c *changedHub) emit(pluginID string) {
 type PluginProviderSource struct {
 	pluginID string
 	invoker  ProviderInvoker
+	baseCtx  context.Context
 	changedHub
 }
 
@@ -269,6 +270,10 @@ func (s *PluginProviderSource) withCallTimeout(ctx context.Context, timeout time
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	if s.baseCtx != nil {
+		stop := context.AfterFunc(s.baseCtx, cancel)
+		defer stop()
+	}
 	return fn(callCtx)
 }
 
@@ -277,6 +282,7 @@ type ProviderHub struct {
 	registry *providers.Registry
 	invoker  ProviderInvoker
 	mu       sync.RWMutex
+	baseCtx  context.Context
 	sources  map[string]*PluginProviderSource
 	order    []string
 	changedHub
@@ -285,6 +291,21 @@ type ProviderHub struct {
 // NewProviderHub 创建外部插件模型供应商中心；registry 可为 nil（解耦使用或延迟接入）。
 func NewProviderHub(registry *providers.Registry, invoker ProviderInvoker) *ProviderHub {
 	return &ProviderHub{registry: registry, invoker: invoker, sources: make(map[string]*PluginProviderSource)}
+}
+
+// SetBaseContext 绑定宿主运行期生命周期上下文，使关闭取消时在途供应商 RPC 立即收敛不阻塞退出排空。
+func (h *ProviderHub) SetBaseContext(ctx context.Context) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.baseCtx = ctx
+	for _, src := range h.sources {
+		if src != nil {
+			src.baseCtx = ctx
+		}
+	}
+	h.mu.Unlock()
 }
 
 // RegisterPlugin 注册（或热替换）声明了 providers:true 的外部插件并同步接入本体 providers.Registry。
@@ -300,6 +321,7 @@ func (h *ProviderHub) RegisterPlugin(pluginID string) (*PluginProviderSource, er
 	src := h.sources[pid]
 	if src == nil {
 		src = NewPluginProviderSource(pid, h.invoker)
+		src.baseCtx = h.baseCtx
 		h.sources[pid], h.order = src, append(h.order, pid)
 	}
 	h.mu.Unlock()

@@ -327,10 +327,10 @@ func (p *peer) handleInboundRequest(env pluginapi.Envelope) error {
 	p.inFlight[ch]++
 	var reqCtx context.Context
 	var reqCancel context.CancelFunc
-	if env.Op == pluginapi.OpEngineTurnStart {
-		// 外部引擎流式回合属于长生命周期交互会话，不按单次 RPC 的 env.TimeoutMs 墙钟硬杀；
-		// 插件侧绑定会话级可取消上下文，由宿主经 OpEngineTurnCancel / OpCancel 或断连驱动取消，
-		// 业务级静默停滞检测由引擎插件自身负责。
+	if env.Op == pluginapi.OpEngineTurnStart || env.Op == pluginapi.OpToolCall {
+		// 工具调用与外部引擎流式回合均可能长耗时阻塞（如生图、等待人工审批、模型推理或长命令），
+		// 不按单次 RPC 帧头 env.TimeoutMs 在插件侧强加墙钟硬杀；插件侧绑定会话级可取消上下文，
+		// 由宿主经 OpCancel / OpEngineTurnCancel 或断连驱动取消，具体业务超时由调用方 ctx 或底层 I/O 负责。
 		reqCtx, reqCancel = context.WithCancel(p.sessionCtx)
 	} else {
 		reqCtx, reqCancel = context.WithTimeout(p.sessionCtx, time.Duration(env.TimeoutMs)*time.Millisecond)

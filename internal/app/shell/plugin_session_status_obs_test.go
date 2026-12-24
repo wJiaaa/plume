@@ -1,5 +1,5 @@
-// plugin_session_status_obs_test.go 验证待审批与会话状态观察事件推送、结构化回合生命周期载荷、
-// observe="all" 插件进入 PhaseReady 的定向初态补发，以及 session_mark 快照更新对侧栏信号的即时驱动。
+// plugin_session_status_obs_test.go 验证强类型 session.live 实时帧推送（审批计数、工具与 callId 校正、
+// observeDrafts 权限隔离、observe="all" 新就绪插件定向初态补发与 session_mark 侧栏信号驱动）。
 package shell
 
 import (
@@ -23,7 +23,7 @@ import (
 )
 
 func makeShellObserverStream(
-	events chan<- pluginapi.SessionEventBody,
+	frames chan<- pluginapi.SessionLiveFrame,
 	publishCh <-chan uischema.Document,
 	starts *atomic.Int32,
 ) func(context.Context, io.Reader, io.Writer) error {
@@ -48,7 +48,7 @@ func makeShellObserverStream(
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 0},
+					Selected:       pluginapi.Version{Major: 2, Minor: 12},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -84,10 +84,9 @@ func makeShellObserverStream(
 					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: json.RawMessage(`{}`),
 				})
 				return nil
-			case pluginapi.OpSessionEvent:
-				var body pluginapi.SessionEventBody
-				if json.Unmarshal(env.Body, &body) == nil && events != nil {
-					events <- body
+			case pluginapi.OpSessionLive:
+				if frame, derr := pluginapi.DecodeSessionLiveFrame(env.Body); derr == nil && frames != nil {
+					frames <- frame
 				}
 			}
 		}
@@ -100,7 +99,8 @@ func registerShellObserverPlugin(
 	id string,
 	mode pluginapi.ActivationMode,
 	obs pluginapi.StewardObserveScope,
-	ch chan pluginapi.SessionEventBody,
+	observeDrafts bool,
+	ch chan pluginapi.SessionLiveFrame,
 	publishCh chan uischema.Document,
 	starts *atomic.Int32,
 ) {
@@ -108,6 +108,9 @@ func registerShellObserverPlugin(
 	var caps []pluginapi.CapabilityGrant
 	if obs == pluginapi.StewardObserveAll {
 		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserveAll})
+	}
+	if observeDrafts {
+		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionsRead})
 	}
 	if publishCh != nil {
 		caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapUIPublish})
@@ -118,10 +121,11 @@ func registerShellObserverPlugin(
 			ID:              id,
 			Version:         "1.0.0",
 			DisplayName:     id,
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
 			Observe:         obs,
+			ObserveDrafts:   observeDrafts,
 			Capabilities:    caps,
 		},
 		RunStream: makeShellObserverStream(ch, publishCh, starts),
@@ -143,21 +147,21 @@ func drainDispatches(updates <-chan func()) {
 	}
 }
 
-func waitForObserverEvent(
+func waitForObserverFrame(
 	t *testing.T,
-	ch <-chan pluginapi.SessionEventBody,
+	ch <-chan pluginapi.SessionLiveFrame,
 	updates <-chan func(),
-	match func(pluginapi.SessionEventBody) bool,
+	match func(pluginapi.SessionLiveFrame) bool,
 	desc string,
-) pluginapi.SessionEventBody {
+) pluginapi.SessionLiveFrame {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		drainDispatches(updates)
 		select {
-		case ev := <-ch:
-			if match(ev) {
-				return ev
+		case frame := <-ch:
+			if match(frame) {
+				return frame
 			}
 		case fn := <-updates:
 			if fn != nil {
@@ -167,7 +171,23 @@ func waitForObserverEvent(
 		}
 	}
 	t.Fatalf("timed out waiting for %s", desc)
-	return pluginapi.SessionEventBody{}
+	return pluginapi.SessionLiveFrame{}
+}
+
+func waitPluginPhaseReady(t *testing.T, rt *pluginruntime.Runtime, updates <-chan func(), pluginID string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		drainDispatches(updates)
+		for _, entry := range rt.CatalogSnapshot() {
+			if entry.ID == pluginID && entry.Phase == "ready" {
+				drainDispatches(updates)
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for plugin %s ready", pluginID)
 }
 
 func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T) {
@@ -193,26 +213,22 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	}
 	t.Cleanup(unwire)
 
-	// 注册常驻观察插件 A 与按需未启动的观察插件 idle（验证绝不冷启）。
-	evA := make(chan pluginapi.SessionEventBody, 64)
-	evIdle := make(chan pluginapi.SessionEventBody, 16)
+	// 注册常驻观察插件 alpha（无草稿权限）、草稿观察插件 draft（observeDrafts=true）与按需未启动插件 idle（验证绝不冷启）。
+	evA := make(chan pluginapi.SessionLiveFrame, 128)
+	evDraft := make(chan pluginapi.SessionLiveFrame, 128)
+	evIdle := make(chan pluginapi.SessionLiveFrame, 16)
 	var idleStarts atomic.Int32
-	registerShellObserverPlugin(t, pluginRT, "plume.obs-alpha", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, evA, nil, nil)
-	registerShellObserverPlugin(t, pluginRT, "plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll, evIdle, nil, &idleStarts)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-alpha", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evA, nil, nil)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-draft", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, true, evDraft, nil, nil)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll, false, evIdle, nil, &idleStarts)
 
-	// 等待 alpha 进入 PhaseReady。
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		drainDispatches(updates)
-		ready, _ := pluginRT.DiffReadyObservers(nil)
-		if ready["plume.obs-alpha"] > 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	waitPluginPhaseReady(t, pluginRT, updates, "plume.obs-alpha")
+	waitPluginPhaseReady(t, pluginRT, updates, "plume.obs-draft")
+	if !pluginRT.HasReadyLiveObservers() {
+		t.Fatal("HasReadyLiveObservers must be true once startup observers are ready")
 	}
-	drainDispatches(updates)
 
-	// 1. 待审批 WaitingCount 0 -> 1 -> 0 变化时准确推送 "session.status" 观察事件并携带起止时间戳。
+	// 1. 待审批 WaitingCount 0 -> 1 -> 0 变化时准确推送强类型 session.live 帧并携带主阶段与起止时间戳。
 	runStart := time.UnixMilli(1700001000000)
 	a.Views["s-wait"] = &state.SessionView{
 		Id:      "s-wait",
@@ -224,19 +240,11 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	}
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 
-	ev1 := waitForObserverEvent(t, evA, updates, func(ev pluginapi.SessionEventBody) bool {
-		if ev.Event != "session.status" || ev.SessionID != "s-wait" {
-			return false
-		}
-		var snap pluginruntime.SessionStatusSnapshot
-		return json.Unmarshal(ev.Payload, &snap) == nil && snap.WaitingCount == 1
+	f1 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
+		return f.SessionID == "s-wait" && f.WaitingCount == 1
 	}, "waitingCount 0 -> 1")
-	var snap1 pluginruntime.SessionStatusSnapshot
-	if err := json.Unmarshal(ev1.Payload, &snap1); err != nil {
-		t.Fatalf("decode snap1: %v", err)
-	}
-	if !snap1.Running || snap1.WaitingCount != 1 || snap1.StartedAtMs != runStart.UnixMilli() || snap1.ObservedAtMs <= 0 {
-		t.Fatalf("unexpected waiting=1 snapshot: %+v", snap1)
+	if !f1.Running || f1.Phase != pluginapi.LivePhaseWaitingApproval || f1.StartedAtMs != runStart.UnixMilli() || f1.ObservedAtMs <= 0 || f1.Seq == 0 {
+		t.Fatalf("unexpected waiting=1 live frame: %+v", f1)
 	}
 
 	// 审批解除（WaitingCount 1 -> 0）且回合完成转入 Done。
@@ -251,57 +259,59 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	a.SessionList.Activity["s-wait"] = state.ActivityDone
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 
-	ev0 := waitForObserverEvent(t, evA, updates, func(ev pluginapi.SessionEventBody) bool {
-		if ev.Event != "session.status" || ev.SessionID != "s-wait" {
+	f0 := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
+		return f.SessionID == "s-wait" && f.WaitingCount == 0 && f.Done
+	}, "waitingCount 1 -> 0 and done")
+	if f0.Running || f0.WaitingCount != 0 || !f0.Done || f0.FinishedAtMs != finishAt.UnixMilli() || f0.Seq <= f1.Seq {
+		t.Fatalf("unexpected waiting=0/done live frame: %+v (prev seq=%d)", f0, f1.Seq)
+	}
+
+	// 2. LiveHub 实时流式推送与权限隔离：observeDrafts=false 的 alpha 严禁收到 TextDelta，
+	//    observeDrafts=true 的 draft 收到 TextDelta，且 ReconcileToolID 准确更新活跃工具槽位。
+	hub := pluginRT.LiveHub()
+	hub.RecordStepStart("s-turn", "turn-42", 0)
+	hub.AppendTextDelta("s-turn", "turn-42", 0, "hello draft")
+	hub.UpsertTool("s-turn", pluginapi.LiveToolSlot{CallID: "eng-tmp-1", Name: "bash", Status: "running", Summary: "ls"})
+	hub.ReconcileToolID("s-turn", "eng-tmp-1", "mcp-call-7")
+	hub.FinishSession("s-turn")
+
+	draftFrame := waitForObserverFrame(t, evDraft, updates, func(f pluginapi.SessionLiveFrame) bool {
+		return f.SessionID == "s-turn" && f.TextDelta != ""
+	}, "draft observer receives TextDelta")
+	if draftFrame.TurnID != "turn-42" || draftFrame.TextDelta != "hello draft" {
+		t.Fatalf("unexpected draft textDelta frame: %+v", draftFrame)
+	}
+
+	reconciledFrame := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
+		if f.SessionID != "s-turn" {
 			return false
 		}
-		var snap pluginruntime.SessionStatusSnapshot
-		return json.Unmarshal(ev.Payload, &snap) == nil && snap.WaitingCount == 0 && snap.Done
-	}, "waitingCount 1 -> 0 and done")
-	var snap0 pluginruntime.SessionStatusSnapshot
-	if err := json.Unmarshal(ev0.Payload, &snap0); err != nil {
-		t.Fatalf("decode snap0: %v", err)
-	}
-	if snap0.Running || snap0.WaitingCount != 0 || !snap0.Done || snap0.FinishedAtMs != finishAt.UnixMilli() {
-		t.Fatalf("unexpected waiting=0/done snapshot: %+v", snap0)
-	}
-
-	// 2. turn.started 与 turn.finished 携带精确 timestampMs、outcome、turnId 及兼容 text 字段。
-	turnStartTS := time.UnixMilli(1700002000123)
-	turnEndTS := time.UnixMilli(1700002012456)
-	pluginRT.PublishObservationPayload("turn.started", "s-turn", pluginruntime.SessionLifecyclePayload{
-		TurnID: "turn-42",
-	}.WithTimestamp(turnStartTS))
-	pluginRT.PublishObservationPayload("turn.finished", "s-turn", pluginruntime.SessionLifecyclePayload{
-		TurnID:  "turn-42",
-		Outcome: "completed",
-	}.WithTimestamp(turnEndTS))
-
-	startEv := waitForObserverEvent(t, evA, updates, func(ev pluginapi.SessionEventBody) bool {
-		return ev.Event == "turn.started" && ev.SessionID == "s-turn"
-	}, "turn.started event")
-	var startPayload map[string]any
-	if err := json.Unmarshal(startEv.Payload, &startPayload); err != nil {
-		t.Fatalf("decode turn.started payload: %v", err)
-	}
-	if int64(startPayload["timestampMs"].(float64)) != turnStartTS.UnixMilli() || startPayload["turnId"] != "turn-42" {
-		t.Fatalf("unexpected turn.started payload: %+v", startPayload)
+		if f.TextDelta != "" {
+			t.Errorf("observeDrafts=false plugin must never receive TextDelta: %+v", f)
+		}
+		for _, slot := range f.ActiveTools {
+			if slot.CallID == "mcp-call-7" {
+				return true
+			}
+		}
+		return false
+	}, "alpha receives reconciled tool callId without TextDelta")
+	if reconciledFrame.TextDelta != "" {
+		t.Fatalf("alpha without observeDrafts received TextDelta: %+v", reconciledFrame)
 	}
 
-	endEv := waitForObserverEvent(t, evA, updates, func(ev pluginapi.SessionEventBody) bool {
-		return ev.Event == "turn.finished" && ev.SessionID == "s-turn"
-	}, "turn.finished event")
-	var endPayload map[string]any
-	if err := json.Unmarshal(endEv.Payload, &endPayload); err != nil {
-		t.Fatalf("decode turn.finished payload: %v", err)
-	}
-	if int64(endPayload["timestampMs"].(float64)) != turnEndTS.UnixMilli() ||
-		endPayload["outcome"] != "completed" || endPayload["text"] != "completed" || endPayload["turnId"] != "turn-42" {
-		t.Fatalf("unexpected turn.finished payload: %+v", endPayload)
+	endFrame := waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
+		if f.SessionID == "s-turn" && f.TextDelta != "" {
+			t.Errorf("observeDrafts=false plugin received TextDelta on s-turn: %+v", f)
+		}
+		return f.SessionID == "s-turn" && f.Phase == pluginapi.LivePhaseIdle && !f.Running && f.Seq > reconciledFrame.Seq
+	}, "s-turn finished idle live frame")
+	if endFrame.Seq <= reconciledFrame.Seq {
+		t.Fatalf("expected strictly monotonic seq: prev=%d finish=%d", reconciledFrame.Seq, endFrame.Seq)
 	}
 
-	// 3. 预设待审批、运行中与已完成会话后，新注册的 observe="all" 插件 B 进入 PhaseReady 时立即收到定向初始快照；
-	//    同时不得向已就绪的插件 A 重复广播，且不得冷启 idle 插件。
+	// 3. 预设待审批、运行中与已完成会话后，新注册的 observe="all" 插件 beta 进入 PhaseReady 时立即收到定向初始快照；
+	//    同时不得向已就绪的插件 alpha 重复广播，且不得冷启 idle 插件。
 	a.Views["s-run-init"] = &state.SessionView{
 		Id:      "s-run-init",
 		Cancel:  func() {},
@@ -312,24 +322,21 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	}
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 	// 先消费掉 alpha 对 s-run-init 的正常增量通知。
-	_ = waitForObserverEvent(t, evA, updates, func(ev pluginapi.SessionEventBody) bool {
-		return ev.Event == "session.status" && ev.SessionID == "s-run-init"
+	_ = waitForObserverFrame(t, evA, updates, func(f pluginapi.SessionLiveFrame) bool {
+		return f.SessionID == "s-run-init" && f.WaitingCount == 1
 	}, "alpha delta for s-run-init")
 
-	evB := make(chan pluginapi.SessionEventBody, 64)
-	registerShellObserverPlugin(t, pluginRT, "plume.obs-beta", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, evB, nil, nil)
+	evB := make(chan pluginapi.SessionLiveFrame, 64)
+	registerShellObserverPlugin(t, pluginRT, "plume.obs-beta", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evB, nil, nil)
 
-	gotInit := map[string]pluginruntime.SessionStatusSnapshot{}
+	gotInit := map[string]pluginapi.SessionLiveFrame{}
 	initDeadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(initDeadline) && (len(gotInit) < 2) {
+	for time.Now().Before(initDeadline) && (gotInit["s-run-init"].SessionID == "" || gotInit["s-wait"].SessionID == "") {
 		drainDispatches(updates)
 		select {
-		case ev := <-evB:
-			if ev.Event == "session.status" {
-				var snap pluginruntime.SessionStatusSnapshot
-				if json.Unmarshal(ev.Payload, &snap) == nil {
-					gotInit[ev.SessionID] = snap
-				}
+		case f := <-evB:
+			if f.SessionID == "s-run-init" || f.SessionID == "s-wait" {
+				gotInit[f.SessionID] = f
 			}
 		case fn := <-updates:
 			if fn != nil {
@@ -363,12 +370,11 @@ func TestSessionStatusObservationWaitingLifecycleAndInitialSnapshot(t *testing.T
 	if err := pluginRT.SetPluginEnabled(ctx, "plume.obs-beta", true); err != nil {
 		t.Fatalf("re-enable beta: %v", err)
 	}
-	reEv := waitForObserverEvent(t, evB, updates, func(ev pluginapi.SessionEventBody) bool {
-		return ev.Event == "session.status" && ev.SessionID == "s-run-init"
+	reFrame := waitForObserverFrame(t, evB, updates, func(f pluginapi.SessionLiveFrame) bool {
+		return f.SessionID == "s-run-init" && f.WaitingCount == 1
 	}, "beta re-enabled initial snapshot")
-	var reSnap pluginruntime.SessionStatusSnapshot
-	if err := json.Unmarshal(reEv.Payload, &reSnap); err != nil || reSnap.WaitingCount != 1 {
-		t.Fatalf("unexpected re-enabled initial snapshot: %+v err=%v", reSnap, err)
+	if !reFrame.Running || reFrame.WaitingCount != 1 {
+		t.Fatalf("unexpected re-enabled initial snapshot: %+v", reFrame)
 	}
 }
 
@@ -411,8 +417,8 @@ func TestObsSessionMarkSurfacePublishNotifiesSidebarSignal(t *testing.T) {
 		},
 	}
 
-	evCh := make(chan pluginapi.SessionEventBody, 8)
-	registerShellObserverPlugin(t, pluginRT, "plume.mark-pub", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, evCh, pubCh, nil)
+	evCh := make(chan pluginapi.SessionLiveFrame, 8)
+	registerShellObserverPlugin(t, pluginRT, "plume.mark-pub", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evCh, pubCh, nil)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

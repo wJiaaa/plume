@@ -77,7 +77,7 @@ func (d *dividerDragState) reset() {
 // Host 定义主舞台双会话分屏控制器对主壳层的显式回调依赖。
 type Host struct {
 	IsPanelOpen                  func() bool
-	OnPaneFocusChanged           func(sessionID, paneID, cwd string)
+	OnPaneFocusChanged           func(sessionID, paneID string)
 	OnWorkspaceChanged           func()
 	PreserveSplitPanelOpenState  func(prevOpen, enteredSplit bool)
 	RestoreSessionPanelState     func(sessionID string)
@@ -246,7 +246,7 @@ func (c *Controller) emitPaneFocusChanged(sessionID, paneID string) {
 	if c == nil || c.app == nil || c.host.OnPaneFocusChanged == nil {
 		return
 	}
-	c.host.OnPaneFocusChanged(sessionID, paneID, c.app.SessionCWD(sessionID))
+	c.host.OnPaneFocusChanged(sessionID, paneID)
 }
 
 func tryCurrentUI() (ctx *ui.Context) {

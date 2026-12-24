@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +73,7 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 		return doneCh
 	}
 	h.closed.Store(true)
+	h.draining.Store(true)
 	h.closeStarted = true
 	doneCh := make(chan struct{})
 	h.closeDone = doneCh
@@ -107,9 +109,13 @@ func (h *Host) startCloseOnce() <-chan struct{} {
 	for inst := range instSet {
 		insts = append(insts, inst)
 	}
+	wakeCancel := h.wakeCancel
 	lifeCancel := h.lifeCancel
 	h.mu.Unlock()
 
+	if wakeCancel != nil {
+		wakeCancel()
+	}
 	if lifeCancel != nil {
 		lifeCancel()
 	}
@@ -434,4 +440,168 @@ func (h *Host) RestartPlugin(ctx context.Context, pluginID string) error {
 		return nil
 	}
 	return h.startAutoPlugin(ctx, ep)
+}
+
+func (h *Host) beginAutoStartLocked() bool {
+	if h.closed.Load() {
+		return false
+	}
+	h.startWG.Add(1)
+	if h.autoStartActive == 0 {
+		h.autoStartDone = make(chan struct{})
+	}
+	h.autoStartActive++
+	return true
+}
+
+func (h *Host) enterAutoStart() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.beginAutoStartLocked()
+}
+
+func (h *Host) leaveAutoStart() {
+	h.mu.Lock()
+	h.autoStartActive--
+	if h.autoStartActive == 0 && h.autoStartDone != nil {
+		close(h.autoStartDone)
+		h.autoStartDone = nil
+	}
+	h.mu.Unlock()
+	h.startWG.Done()
+}
+
+// BeginAutoStartBarrier 在异步调度常驻自启协程前原子登记屏障计数（宿主持关闭时返回 nil），
+// 确保 WaitAutoPlugins 不会在后台自启协程尚未进入 StartAutoPlugins 时提前放行。
+// 返回的释放函数幂等且必须被调用一次。
+func (h *Host) BeginAutoStartBarrier() func() {
+	if h == nil || !h.enterAutoStart() {
+		return nil
+	}
+	var once sync.Once
+	return func() {
+		once.Do(h.leaveAutoStart)
+	}
+}
+
+// WaitAutoPlugins 等待全部已排队/在途的常驻插件自动启动批次及正在启动中的 ActivationOnStartup 实例收敛
+// （或 ctx 先取消），通过 autoStartDone 与 ep.startDone 通道等待，绝不与并发 startWG.Add 产生 WaitGroup 竞态。
+func (h *Host) WaitAutoPlugins(ctx context.Context) bool {
+	if h == nil {
+		return true
+	}
+	for {
+		h.mu.RLock()
+		if h.closed.Load() {
+			h.mu.RUnlock()
+			return true
+		}
+		autoDone := h.autoStartDone
+		var startingCh chan struct{}
+		if autoDone == nil {
+			for _, ep := range h.externals {
+				ep.mu.Lock()
+				if ep.isAutoStartInFlightLocked() {
+					startingCh = ep.startDone
+				}
+				ep.mu.Unlock()
+				if startingCh != nil {
+					break
+				}
+			}
+		}
+		h.mu.RUnlock()
+
+		waitCh := autoDone
+		if waitCh == nil {
+			waitCh = startingCh
+		}
+		if waitCh == nil {
+			return true
+		}
+		if ctx == nil {
+			<-waitCh
+			continue
+		}
+		select {
+		case <-waitCh:
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// StartAutoPlugins 按插件 ID 确定性顺序预热拉起（或单飞汇合等待正在启动的）全部启用态常驻插件，
+// 外部插件严格受 ProcessLauncher 与 MaxRunning 约束（已 StateStarting 实例不重复触发 MaxRunning 拒载），
+// 内置契约插件不受外部进程配额限制；单插件失败仅记录诊断而不阻塞宿主刷新。
+func (h *Host) StartAutoPlugins(ctx context.Context) {
+	if h == nil || !h.enterAutoStart() {
+		return
+	}
+	defer h.leaveAutoStart()
+	h.runAutoPlugins(ctx)
+}
+
+func (h *Host) runAutoPlugins(ctx context.Context) {
+	if h == nil || h.closed.Load() {
+		return
+	}
+	if ctx == nil {
+		ctx = h.lifeCtx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	type autoTarget struct {
+		ep        *externalPlugin
+		isBuiltin bool
+		starting  bool
+	}
+
+	h.mu.RLock()
+	if h.closed.Load() {
+		h.mu.RUnlock()
+		return
+	}
+	ids := make([]string, 0, len(h.externals))
+	targetMeta := make(map[string]autoTarget)
+	for id, ep := range h.externals {
+		ep.mu.Lock()
+		isBuiltin := ep.current != nil && ep.current.Origin == OriginBuiltin
+		inFlight := ep.isAutoStartInFlightLocked()
+		eligible := (ep.isAutoStartCandidateLocked() || inFlight) && h.launcherAvailableFor(ep.current)
+		ep.mu.Unlock()
+		if eligible {
+			ids = append(ids, id)
+			targetMeta[id] = autoTarget{ep: ep, isBuiltin: isBuiltin, starting: inFlight}
+		}
+	}
+	sort.Strings(ids)
+	targets := make([]autoTarget, 0, len(ids))
+	for _, id := range ids {
+		if t, ok := targetMeta[id]; ok && t.ep != nil {
+			targets = append(targets, t)
+		}
+	}
+	h.mu.RUnlock()
+
+	for _, target := range targets {
+		if ctx.Err() != nil || h.closed.Load() {
+			return
+		}
+		starting := target.starting
+		if !starting {
+			target.ep.mu.Lock()
+			starting = target.ep.isAutoStartInFlightLocked()
+			target.ep.mu.Unlock()
+		}
+		if !target.isBuiltin && !starting && h.countRunningProcesses() >= h.cfg.MaxRunning {
+			h.reportDiagnostic("auto_start", target.ep.id, pluginapi.NewError(pluginapi.CodeBusy, "maximum running plugin processes reached"))
+			continue
+		}
+		if err := h.startAutoPlugin(ctx, target.ep); err != nil {
+			h.reportDiagnostic("auto_start", target.ep.id, err)
+		}
+	}
 }

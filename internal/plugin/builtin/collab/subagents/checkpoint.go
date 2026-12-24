@@ -255,15 +255,7 @@ func (s *subagentsService) extractChildTodoProgress(
 	ctx context.Context,
 	host *pluginsdk.Host,
 	childSID string,
-	payloadTodos *todoProgress,
 ) todoProgress {
-	if payloadTodos != nil && (payloadTodos.HasList || payloadTodos.Total > 0 || payloadTodos.Completed > 0) {
-		p := *payloadTodos
-		if p.Total > 0 {
-			p.HasList = true
-		}
-		return p
-	}
 	if host == nil || strings.TrimSpace(childSID) == "" {
 		return todoProgress{}
 	}
@@ -334,14 +326,13 @@ func computeTaskRoleSlot(tasks []pluginapi.CollabTaskSnapshot, taskID, agent str
 	return slot
 }
 
-func isCheckpointStopReason(stopReason, payloadOutcome string) bool {
-	for _, raw := range []string{stopReason, payloadOutcome} {
-		switch strings.ToLower(strings.TrimSpace(raw)) {
-		case "max_turns", "max_steps":
-			return true
-		}
+func isCheckpointStopReason(stopReason string) bool {
+	switch strings.ToLower(strings.TrimSpace(stopReason)) {
+	case "max_turns", "max_steps":
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 // tryHandleCheckpointTurn 在子智能体触发 max_turns/max_steps 时评估 todo 进展，
@@ -351,13 +342,12 @@ func (s *subagentsService) tryHandleCheckpointTurn(
 	host *pluginsdk.Host,
 	childSID string,
 	outcome pluginapi.HookOutcome,
-	stopReason, payloadOutcome string,
-	payloadTodos *todoProgress,
+	stopReason string,
 ) (handled bool, forcedStopReason string) {
 	if host == nil || outcome == pluginapi.OutcomeCancelled || outcome == pluginapi.OutcomeFailed {
 		return false, ""
 	}
-	if !isCheckpointStopReason(stopReason, payloadOutcome) {
+	if !isCheckpointStopReason(stopReason) {
 		return false, ""
 	}
 
@@ -380,7 +370,7 @@ func (s *subagentsService) tryHandleCheckpointTurn(
 		return false, ""
 	}
 
-	todos := s.extractChildTodoProgress(ctx, host, childSID, payloadTodos)
+	todos := s.extractChildTodoProgress(ctx, host, childSID)
 	dec := guard.evaluateCheckpoint(todos)
 	if dec.Action == checkpointStop {
 		return false, firstNonEmpty(dec.Reason, "salvage_exhausted")

@@ -86,11 +86,18 @@ func TestTrustVersionIsolationAndPermissionNegatives(t *testing.T) {
 	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
 		DirName: "fixture.wrongdir", ID: "fixture.realname", KeyID: "k-good", PrivateKey: priv,
 	})
-	// 10. 版本不交。
+	// 10. 版本区间非法（minMinor > maxMinor）与旧版本不交（2.0..2.11）。
 	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
 		ID: "fixture.incompat", KeyID: "k-good", PrivateKey: priv,
 		MutateJSON: func(s string) string {
-			return strings.Replace(s, `"minMinor": 0`, `"minMinor": 2`, 1)
+			return strings.Replace(s, `"minMinor": 12`, `"minMinor": 13`, 1)
+		},
+	})
+	installTestPlugin(t, pluginsDir, binBytes, binSHA, tpl, fixtureInstallOpts{
+		ID: "fixture.legacyapi", KeyID: "k-good", PrivateKey: priv,
+		MutateJSON: func(s string) string {
+			s = strings.Replace(s, `"minMinor": 12`, `"minMinor": 0`, 1)
+			return strings.Replace(s, `"maxMinor": 12`, `"maxMinor": 11`, 1)
 		},
 	})
 	// 11. 符号链接插件目录。
@@ -159,7 +166,8 @@ func TestTrustVersionIsolationAndPermissionNegatives(t *testing.T) {
 		{"fixture.revokedkey/echo", pluginapi.CodeUntrusted},
 		{"fixture.wrongtarget/echo", pluginapi.CodeIncompatible},
 		{"fixture.wrongdir/echo", pluginapi.CodeInvalidManifest},
-		{"fixture.incompat/echo", pluginapi.CodeInvalidManifest}, // minMinor=2 > maxMinor=0
+		{"fixture.incompat/echo", pluginapi.CodeInvalidManifest}, // minMinor=13 > maxMinor=12
+		{"fixture.legacyapi/echo", pluginapi.CodeIncompatible},   // 2.0..2.11 与宿主 2.12 不相交
 		{"fixture.symlink/echo", pluginapi.CodeUntrusted},
 	}
 	for _, tc := range rejectedTools {

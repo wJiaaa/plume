@@ -57,7 +57,7 @@ type previewPlugin struct {
 	revs  map[string]uint64
 }
 
-// NewServer 构造发行身份参数化的交互网页预览纯契约插件服务端与对应 v2.2 清单。
+// NewServer 构造发行身份参数化的交互网页预览纯契约插件服务端与对应 v2.12 清单。
 func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
@@ -85,7 +85,6 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, p.handleModelContextIntercept)
 	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), p.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventSessionOpened), p.handleHookEvent)
-	_ = srv.OnSessionEvent(p.handleSessionEvent)
 	_ = srv.OnUIMount(p.handleUIMount)
 	_ = srv.OnUIUnmount(p.handleUIUnmount)
 	_ = srv.OnUIRPC(p.handleUIRPC)
@@ -371,25 +370,14 @@ func (p *previewPlugin) handleHookEvent(ctx context.Context, ev pluginapi.HookEv
 	if err := p.waitReady(ctx); err != nil {
 		return err
 	}
-	return p.handleLifecycleEvent(ctx, string(ev.Name), ev.SessionID)
-}
-
-func (p *previewPlugin) handleSessionEvent(ctx context.Context, ev pluginapi.SessionEventBody) error {
-	if err := p.waitReady(ctx); err != nil {
-		return err
-	}
-	return p.handleLifecycleEvent(ctx, ev.Event, ev.SessionID)
-}
-
-func (p *previewPlugin) handleLifecycleEvent(ctx context.Context, eventName, sessionID string) error {
-	sid := strings.TrimSpace(sessionID)
+	sid := strings.TrimSpace(ev.SessionID)
 	if sid == "" {
 		return nil
 	}
 	targetHost := p.resolveHost(nil)
 
-	switch eventName {
-	case string(pluginapi.EventSessionDeleted):
+	switch ev.Name {
+	case pluginapi.EventSessionDeleted:
 		if targetHost != nil {
 			_ = targetHost.WebPreview().WithSession(sid).DeleteSession(ctx, pluginapi.WebPreviewDeleteSessionRequest{
 				SessionID: sid,
@@ -397,7 +385,7 @@ func (p *previewPlugin) handleLifecycleEvent(ctx context.Context, eventName, ses
 		}
 		p.clearSessionState(ctx, targetHost, sid)
 
-	case string(pluginapi.EventSessionOpened):
+	case pluginapi.EventSessionOpened:
 		if targetHost == nil {
 			return nil
 		}

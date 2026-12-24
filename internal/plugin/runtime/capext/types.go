@@ -32,6 +32,13 @@ type EngineLister interface {
 
 var _ EngineLister = (*extproviders.AgentRegistry)(nil)
 
+// DeletedSessionSnapshot 记录会话删库提交前捕获的可信归属与工作目录快照，供删后异步事件授权与唤醒使用。
+type DeletedSessionSnapshot struct {
+	SessionID string
+	Owner     string
+	CWD       string
+}
+
 // EngineModelSummary 描述 engine.list 返回的单条只读脱敏模型摘要（绝不含密钥、BaseURL 或本地私有路径）。
 type EngineModelSummary struct {
 	ModelID          string `json:"modelId"`

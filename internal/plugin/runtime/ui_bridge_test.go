@@ -47,7 +47,7 @@ func writeSignedPluginWithSlots(t *testing.T, dir, id string, slots []pluginapi.
 		ID:              id,
 		Version:         "1.0.0",
 		DisplayName:     "ToolLine Ext",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {Path: artPath, SHA256: hex.EncodeToString(sum[:])},
@@ -182,7 +182,7 @@ func TestDecodeHostActionRequestAndBridgeCallbacks(t *testing.T) {
 		t.Fatalf("expected invalid_argument for invalid JSON, got %v", err)
 	}
 
-	// 5. SetProvidersChangedCallback 与 PublishObservationEvent 零 panic 安全行为。
+	// 5. SetProvidersChangedCallback 与 LiveHub 零 panic 安全行为。
 	rt := NewWithConfig(pluginhost.Config{DataDir: t.TempDir(), Launcher: noopAvailableLauncher{}}, nil)
 	defer rt.Close(context.Background())
 
@@ -195,13 +195,15 @@ func TestDecodeHostActionRequestAndBridgeCallbacks(t *testing.T) {
 		t.Fatalf("expected provider changed callback fired, got %v", changed)
 	}
 
-	rt.PublishObservationEvent("", "s1", "ignored", false)
-	rt.PublishObservationEvent("message.appended", "", "ignored", false)
-	rt.PublishObservationEvent("message.appended", "s1", "hello", false)
-	rt.PublishObservationEvent("typing", "s1", "draft-text", true)
+	if rt.HasReadyLiveObservers() {
+		t.Fatal("HasReadyLiveObservers must be false when no observers are registered")
+	}
+	rt.LiveHub().UpdateStatus("", LiveStatusInput{Running: true})
+	rt.LiveHub().UpdateStatus("s1", LiveStatusInput{Running: true})
+	rt.LiveHub().AppendTextDelta("s1", "t1", 0, "draft-text")
 }
 
-func makeInProcObsStream(events chan<- pluginapi.SessionEventBody, started *atomic.Int32) func(context.Context, io.Reader, io.Writer) error {
+func makeInProcLiveStream(frames chan<- pluginapi.SessionLiveFrame, started *atomic.Int32) func(context.Context, io.Reader, io.Writer) error {
 	return func(_ context.Context, in io.Reader, out io.Writer) error {
 		if started != nil {
 			started.Add(1)
@@ -223,7 +225,7 @@ func makeInProcObsStream(events chan<- pluginapi.SessionEventBody, started *atom
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 0},
+					Selected:       pluginapi.Version{Major: 2, Minor: 12},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -243,115 +245,136 @@ func makeInProcObsStream(events chan<- pluginapi.SessionEventBody, started *atom
 					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: json.RawMessage(`{}`),
 				})
 				return nil
-			case pluginapi.OpSessionEvent:
-				var body pluginapi.SessionEventBody
-				if err := json.Unmarshal(env.Body, &body); err == nil && events != nil {
-					events <- body
+			case pluginapi.OpSessionLive:
+				frame, derr := pluginapi.DecodeSessionLiveFrame(env.Body)
+				if derr == nil && frames != nil {
+					frames <- frame
 				}
 			}
 		}
 	}
 }
 
-func TestPublishAndEmitObservationPayloadIsolationAndNoColdStart(t *testing.T) {
+func TestSessionLiveHubBroadcastDirectedAndNoColdStart(t *testing.T) {
 	rt := NewWithConfig(pluginhost.Config{DataDir: t.TempDir(), Launcher: noopAvailableLauncher{}}, nil)
 	defer rt.Close(context.Background())
 
-	evA := make(chan pluginapi.SessionEventBody, 8)
-	evB := make(chan pluginapi.SessionEventBody, 8)
-	evIdle := make(chan pluginapi.SessionEventBody, 8)
-	evNoObs := make(chan pluginapi.SessionEventBody, 8)
+	evA := make(chan pluginapi.SessionLiveFrame, 8)
+	evB := make(chan pluginapi.SessionLiveFrame, 8)
+	evIdle := make(chan pluginapi.SessionLiveFrame, 8)
+	evNoObs := make(chan pluginapi.SessionLiveFrame, 8)
 	var idleStarts atomic.Int32
 
-	register := func(id string, mode pluginapi.ActivationMode, obs pluginapi.StewardObserveScope, ch chan pluginapi.SessionEventBody, starts *atomic.Int32) {
+	register := func(id string, mode pluginapi.ActivationMode, obs pluginapi.StewardObserveScope, allowDrafts bool, ch chan pluginapi.SessionLiveFrame, starts *atomic.Int32) {
 		t.Helper()
+		var caps []pluginapi.CapabilityGrant
+		if obs == pluginapi.StewardObserveAll {
+			caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionObserveAll})
+		}
+		if allowDrafts {
+			caps = append(caps, pluginapi.CapabilityGrant{Name: pluginapi.CapSessionsRead})
+		}
 		m := pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              id,
 			Version:         "1.0.0",
 			DisplayName:     id,
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
 			Observe:         obs,
+			ObserveDrafts:   allowDrafts,
+			Capabilities:    caps,
 		}
 		if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 			Manifest:  m,
-			RunStream: makeInProcObsStream(ch, starts),
+			RunStream: makeInProcLiveStream(ch, starts),
 		}); err != nil {
 			t.Fatalf("register %s: %v", id, err)
 		}
 	}
 
-	register("plume.obs-a", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, evA, nil)
-	register("plume.obs-b", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, evB, nil)
-	register("plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll, evIdle, &idleStarts)
-	register("plume.no-obs", pluginapi.ActivationOnStartup, "", evNoObs, nil)
+	register("plume.obs-a", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, true, evA, nil)
+	register("plume.obs-b", pluginapi.ActivationOnStartup, pluginapi.StewardObserveAll, false, evB, nil)
+	register("plume.obs-idle", pluginapi.ActivationOnDemand, pluginapi.StewardObserveAll, false, evIdle, &idleStarts)
+	register("plume.no-obs", pluginapi.ActivationOnStartup, "", false, evNoObs, nil)
 
-	// 等待常驻观察插件进入 PhaseReady。
 	deadline := time.Now().Add(3 * time.Second)
-	var readyGen map[string]uint64
 	for time.Now().Before(deadline) {
-		next, _ := rt.DiffReadyObservers(nil)
-		if next["plume.obs-a"] > 0 && next["plume.obs-b"] > 0 {
-			readyGen = next
+		if len(rt.Host().ReadyLiveObservers()) == 2 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(readyGen) != 2 || readyGen["plume.obs-a"] == 0 || readyGen["plume.obs-b"] == 0 {
-		t.Fatalf("expected only ready observe=all plugins in DiffReadyObservers, got %+v", readyGen)
-	}
-	// 再次调用 DiffReadyObservers 不得重复报告已就绪插件。
-	if _, newly := rt.DiffReadyObservers(readyGen); len(newly) != 0 {
-		t.Fatalf("expected no newly ready observers when unchanged, got %v", newly)
+	if !rt.HasReadyLiveObservers() || len(rt.Host().ReadyLiveObservers()) != 2 {
+		t.Fatalf("expected 2 ready live observers, got %+v", rt.Host().ReadyLiveObservers())
 	}
 
-	// 1. PublishObservationPayload 广播结构化 JSON 给全部就绪 observe="all" 插件，绝不冷启 idle，也不发给 no-obs。
-	rt.PublishObservationPayload("session.status", "s-1", SessionStatusSnapshot{
+	// 1. LiveHub.UpdateStatus 广播强类型状态帧给全部就绪 observe="all" 插件，绝不冷启 idle，也不发给 no-obs。
+	rt.LiveHub().UpdateStatus("s-1", LiveStatusInput{
 		Running:      true,
 		WaitingCount: 2,
 		Active:       true,
 		StartedAtMs:  1700000001000,
-		ObservedAtMs: 1700000002000,
 	})
-	for name, ch := range map[string]chan pluginapi.SessionEventBody{"obs-a": evA, "obs-b": evB} {
+	for name, ch := range map[string]chan pluginapi.SessionLiveFrame{"obs-a": evA, "obs-b": evB} {
 		select {
 		case got := <-ch:
-			var snap SessionStatusSnapshot
-			if got.Event != "session.status" || got.SessionID != "s-1" || json.Unmarshal(got.Payload, &snap) != nil {
-				t.Fatalf("%s received malformed event: %+v", name, got)
-			}
-			if !snap.Running || snap.WaitingCount != 2 || !snap.Active || snap.StartedAtMs != 1700000001000 {
-				t.Fatalf("%s unexpected snapshot: %+v", name, snap)
+			if got.SessionID != "s-1" || got.Phase != pluginapi.LivePhaseWaitingApproval || !got.Running || got.WaitingCount != 2 || !got.Active || got.StartedAtMs != 1700000001000 {
+				t.Fatalf("%s unexpected live frame: %+v", name, got)
 			}
 		case <-time.After(2 * time.Second):
-			t.Fatalf("timed out waiting for PublishObservationPayload on %s", name)
+			t.Fatalf("timed out waiting for LiveHub.UpdateStatus on %s", name)
 		}
 	}
 
-	// 2. EmitObservationPayloadTo 仅定向发给 plume.obs-a，不得广播给 plume.obs-b 或冷启 plume.obs-idle。
-	rt.EmitObservationPayloadTo("plume.obs-a", "session.status", "s-init", SessionStatusSnapshot{
+	// 2. AppendTextDelta 仅向 ObserveDrafts=true 的 obs-a 发送非空 TextDelta，obs-b 绝不收到非空 TextDelta。
+	rt.LiveHub().UpdateStatus("s-1", LiveStatusInput{Running: true, Active: true, StartedAtMs: 1700000001000})
+	<-evA
+	<-evB
+	rt.LiveHub().AppendTextDelta("s-1", "turn-1", 0, "hello world")
+	select {
+	case got := <-evA:
+		if got.TextDelta != "hello world" || got.Phase != pluginapi.LivePhaseStreaming {
+			t.Fatalf("obs-a expected streaming delta, got %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for streaming delta on obs-a")
+	}
+	select {
+	case got := <-evB:
+		if got.TextDelta != "" {
+			t.Fatalf("obs-b (observeDrafts=false) must never receive TextDelta, got %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for streaming phase header on obs-b")
+	}
+
+	// 3. EmitSessionLiveTo 仅定向发给 plume.obs-a，不得广播给 plume.obs-b 或冷启 plume.obs-idle。
+	if err := rt.EmitSessionLiveTo("plume.obs-a", pluginapi.SessionLiveFrame{
+		SessionID:    "s-init",
+		Seq:          1,
+		Phase:        pluginapi.LivePhaseIdle,
 		Done:         true,
 		FinishedAtMs: 1700000005000,
-		ObservedAtMs: 1700000006000,
-	})
-	rt.EmitObservationPayloadTo("plume.obs-idle", "session.status", "s-init", SessionStatusSnapshot{Done: true})
-	rt.EmitObservationPayloadTo("plume.no-obs", "session.status", "s-init", SessionStatusSnapshot{Done: true})
+	}); err != nil {
+		t.Fatalf("EmitSessionLiveTo(obs-a) failed: %v", err)
+	}
+	_ = rt.EmitSessionLiveTo("plume.obs-idle", pluginapi.SessionLiveFrame{SessionID: "s-init", Seq: 1, Phase: pluginapi.LivePhaseIdle, Done: true})
+	_ = rt.EmitSessionLiveTo("plume.no-obs", pluginapi.SessionLiveFrame{SessionID: "s-init", Seq: 1, Phase: pluginapi.LivePhaseIdle, Done: true})
 
 	select {
 	case got := <-evA:
-		var snap SessionStatusSnapshot
-		if got.Event != "session.status" || got.SessionID != "s-init" || json.Unmarshal(got.Payload, &snap) != nil || !snap.Done {
-			t.Fatalf("obs-a received unexpected directed snapshot: %+v", got)
+		if got.SessionID != "s-init" || !got.Done {
+			t.Fatalf("obs-a received unexpected directed live frame: %+v", got)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for directed EmitObservationPayloadTo on obs-a")
+		t.Fatal("timed out waiting for directed EmitSessionLiveTo on obs-a")
 	}
 
 	select {
 	case leak := <-evB:
-		t.Fatalf("EmitObservationPayloadTo(obs-a) must not broadcast to obs-b, got %+v", leak)
+		t.Fatalf("EmitSessionLiveTo(obs-a) must not broadcast to obs-b, got %+v", leak)
 	case leak := <-evIdle:
 		t.Fatalf("idle plugin must not receive event, got %+v", leak)
 	case leak := <-evNoObs:
@@ -359,7 +382,7 @@ func TestPublishAndEmitObservationPayloadIsolationAndNoColdStart(t *testing.T) {
 	case <-time.After(80 * time.Millisecond):
 	}
 	if idleStarts.Load() != 0 {
-		t.Fatalf("observation delivery must never cold-start idle plugin, starts=%d", idleStarts.Load())
+		t.Fatalf("session.live delivery must never cold-start idle plugin, starts=%d", idleStarts.Load())
 	}
 }
 
@@ -431,7 +454,7 @@ func makeInProcHostActionStream(sendReqs <-chan pluginapi.UIHostActionRequest, r
 					}
 					resp, _ := json.Marshal(pluginapi.HelloResponse{
 						PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
-						Selected: pluginapi.Version{Major: 2, Minor: 0}, Nonce: req.Nonce, Concurrency: req.Concurrency,
+						Selected: pluginapi.Version{Major: 2, Minor: 12}, Nonce: req.Nonce, Concurrency: req.Concurrency,
 					})
 					if err := writeEnv(pluginapi.Envelope{V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: resp}); err != nil {
 						return err
@@ -462,7 +485,7 @@ func TestHostActionSendGestureGuardAndInstanceGeneration(t *testing.T) {
 			ID:              pid,
 			Version:         "1.0.0",
 			DisplayName:     "Send Guard",
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIHostAction}},

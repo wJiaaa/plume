@@ -57,8 +57,8 @@ func TestServeConcurrentShutdownWithInboundTraffic(t *testing.T) {
 		_ = pluginapi.WriteFrame(&burst, pluginapi.Envelope{
 			V:    pluginapi.ProtocolVersion,
 			Kind: pluginapi.KindNotify,
-			Op:   pluginapi.OpSessionEvent,
-			Body: json.RawMessage(`{"event":"turn.started","sessionId":"sess-race"}`),
+			Op:   pluginapi.OpSessionLive,
+			Body: json.RawMessage(`{"sessionId":"sess-race","seq":1,"phase":"streaming","running":true,"done":false,"active":true}`),
 		})
 		_ = pluginapi.WriteFrame(&burst, pluginapi.Envelope{
 			V:    pluginapi.ProtocolVersion,
@@ -77,7 +77,7 @@ func TestServeConcurrentShutdownWithInboundTraffic(t *testing.T) {
 	burstBytes := burst.Bytes()
 
 	for round := 0; round < rounds; round++ {
-		srv := NewV2(pluginapi.Identity{ID: "fixture.shutdown.race", Version: "2.0.0"})
+		srv := New(pluginapi.Identity{ID: "fixture.shutdown.race", Version: "2.0.0"})
 		var triggered atomic.Bool
 		firstHit := make(chan struct{})
 		signalHit := func() {
@@ -91,7 +91,7 @@ func TestServeConcurrentShutdownWithInboundTraffic(t *testing.T) {
 			signalHit()
 			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
 		}))
-		mustNoErr(t, srv.OnSessionEvent(func(_ context.Context, _ pluginapi.SessionEventBody) error {
+		mustNoErr(t, srv.OnSessionLive(func(_ context.Context, _ pluginapi.SessionLiveFrame) error {
 			signalHit()
 			return nil
 		}))
@@ -181,7 +181,7 @@ func TestServeConcurrentShutdownDuringOnStarted(t *testing.T) {
 	helloBytes := buildHelloFrame("fixture.started.race", "2.0.0")
 
 	for round := 0; round < rounds; round++ {
-		srv := NewV2(pluginapi.Identity{ID: "fixture.started.race", Version: "2.0.0"})
+		srv := New(pluginapi.Identity{ID: "fixture.started.race", Version: "2.0.0"})
 		mustNoErr(t, srv.OnStarted(func(_ context.Context, _ *Host) {}))
 
 		inR, inW := io.Pipe()

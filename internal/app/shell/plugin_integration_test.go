@@ -28,6 +28,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capimpl"
@@ -230,7 +231,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "壳层演示插件",
 			Description:     "验证设置页与壳层事件广播集成",
-			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -361,8 +362,12 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		t.Fatal("插件列表页按 Esc 应关闭设置弹窗")
 	}
 
-	// 2. 验证主壳会话打开/关闭/归档事件经 PublishLifecycle 广播到纯契约插件 OnHook。
-	s1, err := h.store.Create(context.Background())
+	// 2. 验证主壳会话打开/关闭/归档/取消归档事件经 PublishLifecycle 广播到纯契约插件 OnHook，
+	//    且无 sessions.read 权限的插件收到 session.archived(true/false) 时仅剥离 cwd、完整保留 archived 布尔值。
+	s1, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{
+		Title: "lifecycle-probe",
+		CWD:   h.app.DataDir,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,12 +375,28 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 	h.app.sessions.OpenSession(s1.ID)
 	h.app.sessions.OpenSession("")
 	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, s1.ID, true)
+	h.applyUntil("等待归档落盘并收到打开/关闭/归档事件", func() bool {
+		evMu.Lock()
+		defer evMu.Unlock()
+		var got []pluginapi.EventHook
+		for _, ev := range events {
+			if ev.SessionID == s1.ID {
+				got = append(got, ev.Name)
+			}
+		}
+		return len(got) >= 3 &&
+			got[0] == pluginapi.EventSessionOpened &&
+			got[1] == pluginapi.EventSessionClosed &&
+			got[2] == pluginapi.EventSessionArchived
+	})
+	sidebarsess.SetSessionArchived(&h.app.App, &h.app.sidebar.sessions, s1.ID, false)
 	wantKinds := []pluginapi.EventHook{
 		pluginapi.EventSessionOpened,
 		pluginapi.EventSessionClosed,
 		pluginapi.EventSessionArchived,
+		pluginapi.EventSessionArchived,
 	}
-	h.applyUntil("等待纯契约插件收到打开/关闭/归档三类生命周期事件", func() bool {
+	h.applyUntil("等待纯契约插件收到打开/关闭/归档/取消归档四次生命周期事件", func() bool {
 		evMu.Lock()
 		defer evMu.Unlock()
 		var got []pluginapi.EventHook
@@ -394,6 +415,25 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 		}
 		return true
 	})
+	evMu.Lock()
+	var archEvents []pluginapi.HookEvent
+	for _, ev := range events {
+		if ev.SessionID == s1.ID && ev.Name == pluginapi.EventSessionArchived {
+			archEvents = append(archEvents, ev)
+		}
+	}
+	evMu.Unlock()
+	if len(archEvents) < 2 {
+		t.Fatalf("应收到归档与取消归档 2 次 session.archived 事件，got=%d", len(archEvents))
+	}
+	archTrue, err := pluginapi.DecodeSessionArchivedPayload(archEvents[0])
+	if err != nil || !archTrue.Archived || archTrue.CWD != "" {
+		t.Fatalf("无 sessions.read 插件收到的归档载荷应保留 archived=true 且剥离 cwd，got=%+v err=%v", archTrue, err)
+	}
+	archFalse, err := pluginapi.DecodeSessionArchivedPayload(archEvents[1])
+	if err != nil || archFalse.Archived || archFalse.CWD != "" {
+		t.Fatalf("无 sessions.read 插件收到的取消归档载荷应保留 archived=false 且剥离 cwd，got=%+v err=%v", archFalse, err)
+	}
 }
 
 func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
@@ -419,7 +459,7 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 		Version:         "1.0.0",
 		DisplayName:     "Persist Demo",
 		Description:     "验证停用状态经 InitialEnabledFn 跨重启持久化",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{

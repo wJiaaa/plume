@@ -538,6 +538,7 @@ func (t *Controller) buildTurnExecutionRequest(
 		ModelID:            snap.modelSnap.ModelID,
 		ScopeCWD:           snap.scopeSnap.CWD,
 		SessionID:          sessionID,
+		TurnID:             snap.turnID,
 		ApprovalTimeout:    snap.timeout,
 		Update:             snap.rt.Dispatch,
 		UpdateAndNotify:    snap.UpdateAndNotify,

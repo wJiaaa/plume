@@ -23,6 +23,14 @@ func (s *spawnService) handleHookEvent(ctx context.Context, ev pluginapi.HookEve
 	}
 
 	switch ev.Name {
+	case pluginapi.EventTurnStarted:
+		turnID := strings.TrimSpace(ev.TurnID)
+		if p, err := pluginapi.DecodeTurnStartedPayload(ev); err == nil && p.TurnID != "" {
+			turnID = p.TurnID
+		}
+		s.recordTurnStart(sid, turnID)
+		s.markLinkRunningOnTurnStarted(ctx, host, sid)
+		return nil
 	case pluginapi.EventTurnFinished:
 		return s.handleTurnFinished(ctx, host, ev)
 	case pluginapi.EventSessionOpened:
@@ -33,62 +41,70 @@ func (s *spawnService) handleHookEvent(ctx context.Context, ev pluginapi.HookEve
 	case pluginapi.EventSessionDeleted:
 		return s.handleSessionRemoved(ctx, host, sid)
 	case pluginapi.EventSessionArchived:
-		return s.handleSessionArchived(ctx, host, sid, ev.Payload)
-	case pluginapi.EventSessionStopped:
-		s.updateLinkStatusAndRefresh(ctx, host, sid, "stopped")
-		return nil
+		return s.handleSessionArchived(ctx, host, sid, ev)
 	default:
 		return nil
 	}
 }
 
-// handleSessionEvent 单轨消费仅经观察流派发的实时状态事件（turn.started / session.status）。
-// 生命周期事件（turn.finished / session.{closed,deleted,archived,stopped}）唯一归口 handleHookEvent，
-// 避免宿主 PublishLifecycle 同时写观察流与 Hook 队列时触发重复回传或重复清理。
-func (s *spawnService) handleSessionEvent(ctx context.Context, ev pluginapi.SessionEventBody) error {
+// handleSessionLive 消费强类型 session.live 实时运行态头（状态字段与权威 turnId），
+// 经单调 Seq 屏障防乱序覆盖，忽略正文增量；全部生命周期事件唯一归口 handleHookEvent。
+func (s *spawnService) handleSessionLive(ctx context.Context, frame pluginapi.SessionLiveFrame) error {
 	if err := s.waitReady(ctx); err != nil {
 		return err
 	}
 	host := s.resolveHost(nil)
-	sid := strings.TrimSpace(ev.SessionID)
+	sid := strings.TrimSpace(frame.SessionID)
 	if sid == "" {
 		return nil
 	}
 
-	switch strings.ToLower(strings.TrimSpace(ev.Event)) {
-	case "turn.started":
-		s.recordTurnStartFromPayload(sid, ev.Payload)
-		s.updateLinkStatusAndRefresh(ctx, host, sid, "running")
-	case "session.status":
-		s.handleSessionStatusObservation(ctx, host, sid, ev.Payload)
+	tid := strings.TrimSpace(frame.TurnID)
+	s.mu.Lock()
+	if frame.Seq > 0 {
+		if prev := s.lastLiveSeq[sid]; prev > 0 && frame.Seq <= prev {
+			s.mu.Unlock()
+			return nil
+		}
+		s.lastLiveSeq[sid] = frame.Seq
+	}
+	lastFin := s.lastFinishedTurnID[sid]
+	// 跨通道乱序防护：turn.finished 先于在途 live 帧到达时，忽略同一已结束回合的迟到帧，
+	// 防止重新写入 activeTurnID、将已终结状态复活为 running/waiting，或将 failed/archived 覆写回 done。
+	if tid != "" && lastFin != "" && tid == lastFin {
+		s.mu.Unlock()
+		return nil
+	}
+	curTurn := s.activeTurnID[sid]
+	// 迟到的旧回合非运行态帧不得覆写更新回合的活跃状态；
+	// 仅在尚未记录活跃 turnId（如中途热启用补发）时采纳实时帧中的 turnId，绝不让旧帧回退已确立的权威 turnId。
+	if tid != "" && curTurn != "" && curTurn != tid && !frame.Running && frame.WaitingCount == 0 {
+		s.mu.Unlock()
+		return nil
+	}
+	if tid != "" && (frame.Running || frame.WaitingCount > 0) {
+		if lastFin != "" && tid != lastFin {
+			delete(s.lastFinishedTurnID, sid)
+		}
+		if curTurn == "" {
+			s.activeTurnID[sid] = tid
+		}
+	}
+	s.mu.Unlock()
+
+	switch {
+	case frame.WaitingCount > 0:
+		s.updateLinkStatusWaitingAndRefresh(ctx, host, sid, "waiting", true)
+	case frame.Running:
+		s.updateLinkStatusWaitingAndRefresh(ctx, host, sid, "running", false)
+	case frame.Done:
+		s.updateLinkStatusWaitingAndRefresh(ctx, host, sid, "done", false)
+	default:
+		// FinishSession 帧在激活窗格、失败或自动归档路径下可能携带 Running=false/Done=false，
+		// 仅在链路仍滞留 running/waiting 时主动收敛为 done 并清除 WaitingApproval，不覆写已确立的终态。
+		s.convergeStaleRunningLinkAndRefresh(ctx, host, sid)
 	}
 	return nil
-}
-
-func (s *spawnService) handleSessionStatusObservation(ctx context.Context, host *pluginsdk.Host, sid string, payload json.RawMessage) {
-	if len(bytes.TrimSpace(payload)) == 0 {
-		return
-	}
-	var st struct {
-		Running      bool `json:"running"`
-		WaitingCount int  `json:"waitingCount"`
-		Done         bool `json:"done"`
-	}
-	if json.Unmarshal(payload, &st) != nil {
-		return
-	}
-	nextStatus := ""
-	switch {
-	case st.WaitingCount > 0:
-		nextStatus = "waiting"
-	case st.Running:
-		nextStatus = "running"
-	case st.Done:
-		nextStatus = "done"
-	}
-	if nextStatus != "" {
-		s.updateLinkStatusWaitingAndRefresh(ctx, host, sid, nextStatus, st.WaitingCount > 0)
-	}
 }
 
 // handleSessionClosed 仅在切换会话/关闭视图时释放本会话的已挂载视图态，
@@ -122,8 +138,9 @@ func (s *spawnService) handleSessionRemoved(ctx context.Context, host *pluginsdk
 	delete(s.pendingArchive, sid)
 	delete(s.turnProposals, sid)
 	delete(s.activeTurnID, sid)
+	delete(s.lastFinishedTurnID, sid)
+	delete(s.lastLiveSeq, sid)
 	delete(s.turnCauses, sid)
-	delete(s.peerReadOrigin, sid)
 	delete(s.worktreeSupport, sid)
 	delete(s.sessionElig, sid)
 	for surfID, mc := range s.mountedComposer {
@@ -152,14 +169,12 @@ func (s *spawnService) handleSessionRemoved(ctx context.Context, host *pluginsdk
 	return nil
 }
 
-func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsdk.Host, sid string, payload json.RawMessage) error {
-	var p struct {
-		Archived *bool `json:"archived,omitempty"`
+func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsdk.Host, sid string, ev pluginapi.HookEvent) error {
+	p, err := pluginapi.DecodeSessionArchivedPayload(ev)
+	if err != nil {
+		return err
 	}
-	if len(bytes.TrimSpace(payload)) > 0 {
-		_ = json.Unmarshal(payload, &p)
-	}
-	if p.Archived != nil && !*p.Archived {
+	if !p.Archived {
 		s.mu.Lock()
 		delete(s.sessionElig, sid)
 		s.mu.Unlock()
@@ -174,8 +189,8 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 	delete(s.pendingArchive, sid)
 	delete(s.turnProposals, sid)
 	delete(s.activeTurnID, sid)
+	delete(s.lastLiveSeq, sid)
 	delete(s.turnCauses, sid)
-	delete(s.peerReadOrigin, sid)
 	if link, ok := s.links[sid]; ok {
 		link.Status = "archived"
 		link.WaitingApproval = false
@@ -191,6 +206,53 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 	s.refreshSessionSurfaces(ctx, host, sid)
 	s.refreshLinkMountedCards(ctx, host, sid)
 	return nil
+}
+
+// markLinkRunningOnTurnStarted 将关联会话切换为 running，但不覆盖已先到达的 waiting 审批态：
+// 因为 turn.started（hook.event）与实时状态快照（session.live）经由不同通道并发派发，
+// 迟到的 turn.started 不得将已进入待审批态的会话误回退为 running。
+func (s *spawnService) markLinkRunningOnTurnStarted(ctx context.Context, host *pluginsdk.Host, sid string) {
+	var originID string
+	changed := false
+	s.mu.Lock()
+	if link, ok := s.links[sid]; ok && !(link.Status == "waiting" && link.WaitingApproval) {
+		if link.Status != "running" || link.WaitingApproval {
+			link.Status = "running"
+			link.WaitingApproval = false
+			s.links[sid] = link
+			originID = link.OriginSessionID
+			changed = true
+		}
+	}
+	s.mu.Unlock()
+
+	if changed {
+		if originID != "" {
+			s.refreshSessionSurfaces(ctx, host, originID)
+		}
+		s.refreshLinkMountedCards(ctx, host, sid)
+	}
+}
+
+func (s *spawnService) convergeStaleRunningLinkAndRefresh(ctx context.Context, host *pluginsdk.Host, sid string) {
+	var originID string
+	changed := false
+	s.mu.Lock()
+	if link, ok := s.links[sid]; ok && (link.Status == "running" || link.Status == "waiting" || link.WaitingApproval) {
+		link.Status = "done"
+		link.WaitingApproval = false
+		s.links[sid] = link
+		originID = link.OriginSessionID
+		changed = true
+	}
+	s.mu.Unlock()
+
+	if changed {
+		if originID != "" {
+			s.refreshSessionSurfaces(ctx, host, originID)
+		}
+		s.refreshLinkMountedCards(ctx, host, sid)
+	}
 }
 
 func (s *spawnService) updateLinkStatusAndRefresh(ctx context.Context, host *pluginsdk.Host, sid, status string) {
@@ -259,30 +321,22 @@ func (s *spawnService) handleLocaleChanged(ctx context.Context, locale string, h
 	return nil
 }
 
-func (s *spawnService) recordTurnStartFromPayload(sid string, raw json.RawMessage) {
-	cause := parseTurnCauseFromPayload(raw)
-	var p struct {
-		TurnID         string `json:"turnId,omitempty"`
-		PeerReadOrigin bool   `json:"peerReadOrigin,omitempty"`
-	}
-	if len(bytes.TrimSpace(raw)) > 0 {
-		_ = json.Unmarshal(raw, &p)
-	}
-	turnID := strings.TrimSpace(p.TurnID)
+func (s *spawnService) recordTurnStart(sid, turnID string) {
+	turnID = strings.TrimSpace(turnID)
 	s.mu.Lock()
-	if cause != turnCauseUnknown {
-		s.turnCauses[sid] = cause
-	}
-	if turnID != "" && s.activeTurnID[sid] != turnID {
-		s.activeTurnID[sid] = turnID
-		delete(s.turnProposals, sid)
-	}
-	if p.PeerReadOrigin {
-		s.peerReadOrigin[sid] = true
+	if turnID != "" {
+		if s.lastFinishedTurnID[sid] != "" && s.lastFinishedTurnID[sid] != turnID {
+			delete(s.lastFinishedTurnID, sid)
+		}
+		if s.activeTurnID[sid] != turnID {
+			s.activeTurnID[sid] = turnID
+			delete(s.turnProposals, sid)
+		}
 	}
 	s.mu.Unlock()
 }
 
+// parseTurnCauseFromPayload 仅用于解码 prompt.submit 拦截器载荷中的回合来源提示。
 func parseTurnCauseFromPayload(raw json.RawMessage) turnCauseKind {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
@@ -312,8 +366,11 @@ func parseTurnCauseFromPayload(raw json.RawMessage) turnCauseKind {
 		}
 		return turnCauseNonHuman
 	}
-	tag := strings.ToLower(firstNonEmpty(p.Cause, p.TurnCause, p.By, p.Source, p.Origin))
-	switch tag {
+	return parseTurnCauseTag(firstNonEmpty(p.Cause, p.TurnCause, p.By, p.Source, p.Origin))
+}
+
+func parseTurnCauseTag(raw string) turnCauseKind {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
 		return turnCauseUnknown
 	case "human", "user", "manual", "composer":

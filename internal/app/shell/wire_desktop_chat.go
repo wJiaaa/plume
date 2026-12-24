@@ -247,10 +247,6 @@ func (a *app) buildComposerHost(
 	}
 }
 
-func (a *app) onAssistantDelta(sessionID, delta string) {
-	a.publishAssistantDelta(sessionID, delta)
-}
-
 func (a *app) onActiveSessionChanged(sessionID string) {
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)

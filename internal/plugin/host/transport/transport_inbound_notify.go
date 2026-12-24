@@ -74,22 +74,12 @@ func (t *HostTransport) handleToolProgress(raw json.RawMessage) {
 	}
 	t.mu.Lock()
 	entry := t.toolCalls[prog.CallID]
-	var (
-		onProgress func(pluginapi.ToolProgress)
-		renewCh    chan struct{}
-	)
+	var onProgress func(pluginapi.ToolProgress)
 	if entry != nil {
 		onProgress = entry.onProgress
-		renewCh = entry.renewCh
 	}
 	t.mu.Unlock()
 
-	if renewCh != nil {
-		select {
-		case renewCh <- struct{}{}:
-		default:
-		}
-	}
 	if onProgress != nil {
 		onProgress(prog)
 	}

@@ -216,8 +216,12 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		if opts.SessionID == "" {
 			opts.SessionID = req.SessionID
 		}
-		if len(prepared.Tools) > 0 {
+		// 无论 prepared.Tools 是否为空（例如 model.context 显式裁剪为空集 []），均无条件覆盖 opts.Tools，
+		// 杜绝非空 req.Options.Tools 绕过空集裁剪泄漏给模型。
+		if !req.DisableTools {
 			opts.Tools = prepared.Tools
+		} else {
+			opts.Tools = nil
 		}
 		if prepared.System != "" {
 			opts.System = prepared.System
@@ -353,7 +357,10 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			continue
 		}
 		recovery.ResetNormalProgress()
-		stalledReason, stepNote, term, err := h.runAndRecordToolStep(ctx, req, tc, reply, calls, hooks, cb, thinkingMS, stepSpend, repWatch, awaitWatch, recovery, wfTrack)
+		stalledReason, stepNote, term, err := h.runAndRecordToolStep(
+			ctx, req, tc, prepared.StepAllowedTools, prepared.HasStepToolLimit,
+			reply, calls, hooks, cb, thinkingMS, stepSpend, repWatch, awaitWatch, recovery, wfTrack,
+		)
 		if err != nil {
 			result.Stop = finishStop(session.StopReasonError, err.Error())
 			return result, err

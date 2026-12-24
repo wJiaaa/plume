@@ -28,7 +28,7 @@ type inProcMockLauncher struct {
 	toolConcurrency int
 	onTool          func(stopCh <-chan struct{}, img VerifiedImage, call pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error)
 	onHook          func(stopCh <-chan struct{}, img VerifiedImage, ev pluginapi.HookEvent)
-	onSessionEvent  func(stopCh <-chan struct{}, img VerifiedImage, ev pluginapi.SessionEventBody)
+	onSessionLive   func(stopCh <-chan struct{}, img VerifiedImage, frame pluginapi.SessionLiveFrame)
 	onUIRPC         func(stopCh <-chan struct{}, img VerifiedImage, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, *pluginapi.Error)
 	nextPID         atomic.Int32
 }
@@ -84,7 +84,7 @@ func (l *inProcMockLauncher) Launch(_ context.Context, img VerifiedImage, _ Laun
 	}
 	peerAPI := l.apiRange
 	if peerAPI.Major == 0 {
-		peerAPI = pluginapi.V2_0Range
+		peerAPI = pluginapi.V2_12Range
 	}
 	go func() {
 		var (
@@ -120,14 +120,14 @@ func (l *inProcMockLauncher) Launch(_ context.Context, img VerifiedImage, _ Laun
 							l.onHook(child.stopCh, img, e)
 						}(ev)
 					}
-				case pluginapi.OpSessionEvent:
-					ev, derr := pluginapi.DecodeSessionEventBody(env.Body)
-					if derr == nil && l.onSessionEvent != nil {
+				case pluginapi.OpSessionLive:
+					frame, derr := pluginapi.DecodeSessionLiveFrame(env.Body)
+					if derr == nil && l.onSessionLive != nil {
 						wg.Add(1)
-						go func(e pluginapi.SessionEventBody) {
+						go func(f pluginapi.SessionLiveFrame) {
 							defer wg.Done()
-							l.onSessionEvent(child.stopCh, img, e)
-						}(ev)
+							l.onSessionLive(child.stopCh, img, f)
+						}(frame)
 					}
 				}
 				continue
@@ -321,7 +321,7 @@ func installSignedManifestPlugin(t *testing.T, pluginDir string, manifest plugin
 		manifest.ManifestVersion = pluginapi.ManifestVersion
 	}
 	if manifest.API.Major == 0 {
-		manifest.API = pluginapi.V2_0Range
+		manifest.API = pluginapi.V2_12Range
 	}
 	if manifest.Runtime == "" {
 		manifest.Runtime = pluginapi.RuntimeNativeBin
@@ -360,7 +360,7 @@ func versionedEchoManifest(id, version, displayName string) pluginapi.Manifest {
 		ID:              id,
 		Version:         version,
 		DisplayName:     displayName,
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Tools: []pluginapi.ToolDef{{
 			Name:        "echo",
@@ -383,7 +383,7 @@ func TestHostMultiRootPriorityOverrideAndRestoreHotReload(t *testing.T) {
 	installSignedManifestPlugin(t, filepath.Join(marketDir, "vendor.layered"), versionedEchoManifest("vendor.layered", "1.0.0", "Layered Market"), "k1", priv)
 
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_0Range,
+		apiRange: pluginapi.V2_12Range,
 		onTool: func(_ <-chan struct{}, img VerifiedImage, _ pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error) {
 			out, _ := json.Marshal(map[string]string{"version": img.Version})
 			return out, nil
@@ -506,7 +506,7 @@ func TestHostDefaultRootsFromDataDirAndLegacyPluginsDir(t *testing.T) {
 	}
 	host := New(Config{
 		DataDir:     dataDir,
-		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_0Range},
+		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		TrustPolicy: policy,
 	})
 	t.Cleanup(func() { _ = host.Close(context.Background()) })
@@ -537,7 +537,7 @@ func TestHostDefaultRootsFromDataDirAndLegacyPluginsDir(t *testing.T) {
 	singleHost := New(Config{
 		DataDir:     dataDir,
 		PluginsDir:  customDir,
-		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_0Range},
+		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		TrustPolicy: policy,
 	})
 	t.Cleanup(func() { _ = singleHost.Close(context.Background()) })

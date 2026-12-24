@@ -1,5 +1,5 @@
 // server.go 实现 plume.session-status-cards 的纯 v2 契约插件服务端（NewServer / ContractSpec）：
-// 处理 KV 偏好持久化、native_settings 挂载与开关交互，以及跨会话观察事件到 session_mark 的实时发布与清理。
+// 处理 KV 偏好持久化、native_settings 挂载与开关交互，以及会话生命周期 Hook 与 session.live 状态头到 session_mark 的实时发布与清理。
 package sessioncards
 
 import (
@@ -18,31 +18,17 @@ import (
 )
 
 type sessionObsState struct {
-	hasStatus    bool
-	running      bool
-	waitingCount int
-	done         bool
-	active       bool
-	startedAtMs  int64
-	finishedAtMs int64
-	observedAtMs int64
-}
-
-type lifecycleEventPayload struct {
-	Outcome     string `json:"outcome,omitempty"`
-	Text        string `json:"text,omitempty"`
-	TimestampMs int64  `json:"timestampMs,omitempty"`
-	Archived    *bool  `json:"archived,omitempty"`
-}
-
-type statusEventPayload struct {
-	Running      bool  `json:"running"`
-	WaitingCount int   `json:"waitingCount"`
-	Done         bool  `json:"done"`
-	Active       bool  `json:"active"`
-	StartedAtMs  int64 `json:"startedAtMs"`
-	FinishedAtMs int64 `json:"finishedAtMs"`
-	ObservedAtMs int64 `json:"observedAtMs"`
+	hasStatus          bool
+	archived           bool
+	lastLiveSeq        uint64
+	lastFinishedTurnID string
+	running            bool
+	waitingCount       int
+	done               bool
+	active             bool
+	startedAtMs        int64
+	finishedAtMs       int64
+	observedAtMs       int64
 }
 
 type cardService struct {
@@ -66,13 +52,20 @@ type cardService struct {
 
 // NewServer 构造发行身份参数化的会话状态卡片纯契约插件服务端与对应 v2 清单。
 func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
+	return newServerWithClock(id, time.Now)
+}
+
+func newServerWithClock(id pluginapi.Identity, clock func() time.Time) (*pluginsdk.Server, pluginapi.Manifest) {
+	if clock == nil {
+		clock = time.Now
+	}
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
 	srv := pluginsdk.New(normID)
 
 	svc := &cardService{
 		tracker:   NewTracker(),
-		now:       time.Now,
+		now:       clock,
 		readyCh:   make(chan struct{}),
 		locale:    srv.Locale(),
 		sessions:  make(map[string]*sessionObsState),
@@ -82,7 +75,12 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 
 	// 以下注册仅校验静态非空回调且每项只注册一次，在未启动的新 Server 上恒定成功。
 	_ = srv.OnStarted(svc.handleStarted)
-	_ = srv.OnSessionEvent(svc.handleSessionEvent)
+	_ = srv.OnHook(string(pluginapi.EventSessionOpened), svc.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), svc.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventSessionArchived), svc.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventTurnStarted), svc.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventTurnFinished), svc.handleHookEvent)
+	_ = srv.OnSessionLive(svc.handleSessionLive)
 	_ = srv.OnUIMount(svc.handleUIMount)
 	_ = srv.OnUIAction(svc.handleUIAction)
 	_ = srv.OnLocaleChanged(svc.handleLocaleChanged)
@@ -218,7 +216,7 @@ func (s *cardService) handleUIAction(ctx context.Context, req pluginapi.UIAction
 	return nil
 }
 
-func (s *cardService) handleSessionEvent(ctx context.Context, ev pluginapi.SessionEventBody) error {
+func (s *cardService) handleHookEvent(ctx context.Context, ev pluginapi.HookEvent) error {
 	if err := s.waitReady(ctx); err != nil {
 		return err
 	}
@@ -231,13 +229,29 @@ func (s *cardService) handleSessionEvent(ctx context.Context, ev pluginapi.Sessi
 	defer s.opMu.Unlock()
 
 	now := s.now()
-	switch ev.Event {
-	case "turn.started":
-		var p lifecycleEventPayload
-		decodeOptionalPayload(ev.Payload, &p)
-		ts := timeFromMsOrNow(p.TimestampMs, now)
-		s.tracker.MarkTurnStarted(sid, ts)
+	switch ev.Name {
+	case pluginapi.EventTurnStarted:
+		var tsMs int64
+		turnID := strings.TrimSpace(ev.TurnID)
+		if p, err := pluginapi.DecodeTurnStartedPayload(ev); err == nil {
+			tsMs = p.TimestampMs
+			if p.TurnID != "" {
+				turnID = p.TurnID
+			}
+		}
+		ts := timeFromMsOrNow(tsMs, now)
 		st := s.ensureSessionLocked(sid)
+		st.archived = false
+		if turnID == "" || turnID != st.lastFinishedTurnID {
+			st.lastFinishedTurnID = ""
+		}
+		// 因为 turn.started（hook.event）与状态快照（session.live）走独立通道并发派发，
+		// 若同回合或更新回合已先进入待审批冻结态，迟到的 turn.started 不得清零 waitingCount 或抹掉冻结计时。
+		if st.waitingCount > 0 && st.startedAtMs > 0 && ts.UnixMilli() <= st.startedAtMs {
+			s.reconcileSessionLocked(ctx, sid, now)
+			return nil
+		}
+		s.tracker.MarkTurnStarted(sid, ts)
 		st.running = true
 		st.done = false
 		st.waitingCount = 0
@@ -245,76 +259,120 @@ func (s *cardService) handleSessionEvent(ctx context.Context, ev pluginapi.Sessi
 		st.finishedAtMs = 0
 		s.reconcileSessionLocked(ctx, sid, ts)
 
-	case "turn.finished":
-		var p lifecycleEventPayload
-		decodeOptionalPayload(ev.Payload, &p)
-		ts := timeFromMsOrNow(p.TimestampMs, now)
-		outcome := strings.TrimSpace(p.Outcome)
-		if outcome == "" {
-			outcome = strings.TrimSpace(p.Text)
-		}
-		s.tracker.MarkTurnFinished(sid, outcome, ts)
+	case pluginapi.EventTurnFinished:
+		_, _ = pluginapi.DecodeTurnFinishedPayload(ev)
+		outcome := strings.TrimSpace(string(ev.Outcome))
+		s.tracker.MarkTurnFinished(sid, outcome, now)
 		st := s.ensureSessionLocked(sid)
+		if tid := strings.TrimSpace(ev.TurnID); tid != "" {
+			st.lastFinishedTurnID = tid
+		}
 		st.running = false
 		st.waitingCount = 0
-		st.finishedAtMs = ts.UnixMilli()
-		st.done = outcome == string(pluginapi.OutcomeCompleted) && !st.active
-		s.reconcileSessionLocked(ctx, sid, ts)
+		st.finishedAtMs = now.UnixMilli()
+		st.done = ev.Outcome == pluginapi.OutcomeCompleted && !st.active
+		s.reconcileSessionLocked(ctx, sid, now)
 
-	case "session.opened":
+	case pluginapi.EventSessionOpened:
 		s.tracker.MarkOpened(sid)
 		if st := s.sessions[sid]; st != nil {
 			st.done = false
 		}
 		s.reconcileSessionLocked(ctx, sid, now)
 
-	case "session.deleted":
+	case pluginapi.EventSessionDeleted:
 		s.tracker.Delete(sid)
 		delete(s.sessions, sid)
 		s.reconcileSessionLocked(ctx, sid, now)
 
-	case "session.archived":
-		var p lifecycleEventPayload
-		decodeOptionalPayload(ev.Payload, &p)
-		if p.Archived == nil || *p.Archived {
-			s.tracker.Delete(sid)
-			delete(s.sessions, sid)
+	case pluginapi.EventSessionArchived:
+		p, err := pluginapi.DecodeSessionArchivedPayload(ev)
+		if err != nil {
+			return err
+		}
+		if p.Archived {
+			_, hasSnap := s.tracker.Snapshot(sid)
+			if s.sessions[sid] != nil || hasSnap {
+				// 仅标记归档隐藏而不丢弃计时快照，以便取消归档（archived=false）时无缝恢复卡片状态。
+				s.ensureSessionLocked(sid).archived = true
+			}
+			s.reconcileSessionLocked(ctx, sid, now)
+		} else {
+			if st := s.sessions[sid]; st != nil {
+				st.archived = false
+			}
 			s.reconcileSessionLocked(ctx, sid, now)
 		}
-
-	case "session.status":
-		var p statusEventPayload
-		if len(bytes.TrimSpace(ev.Payload)) == 0 || json.Unmarshal(ev.Payload, &p) != nil {
-			return nil
-		}
-		s.applySessionStatusLocked(ctx, sid, p, now)
 	}
 	return nil
 }
 
-func (s *cardService) applySessionStatusLocked(ctx context.Context, sid string, p statusEventPayload, now time.Time) {
-	st := s.ensureSessionLocked(sid)
-	st.hasStatus = true
-	st.running = p.Running
-	st.waitingCount = p.WaitingCount
-	st.done = p.Done
-	st.active = p.Active
-	if p.StartedAtMs > 0 {
-		st.startedAtMs = p.StartedAtMs
+func (s *cardService) handleSessionLive(ctx context.Context, frame pluginapi.SessionLiveFrame) error {
+	if err := s.waitReady(ctx); err != nil {
+		return err
 	}
-	if p.FinishedAtMs > 0 {
-		st.finishedAtMs = p.FinishedAtMs
-	}
-	if p.ObservedAtMs > 0 {
-		st.observedAtMs = p.ObservedAtMs
+	sid := strings.TrimSpace(frame.SessionID)
+	if sid == "" {
+		return nil
 	}
 
-	obsNow := timeFromMsOrNow(p.ObservedAtMs, now)
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	s.applySessionLiveLocked(ctx, sid, frame, s.now())
+	return nil
+}
+
+func (s *cardService) applySessionLiveLocked(ctx context.Context, sid string, frame pluginapi.SessionLiveFrame, now time.Time) {
+	st := s.ensureSessionLocked(sid)
+	// 单调 Seq 屏障：忽略序号落后或重复的初始补发/旧状态帧，防止旧快照覆盖更新状态。
+	if frame.Seq > 0 && st.lastLiveSeq > 0 && frame.Seq <= st.lastLiveSeq {
+		return
+	}
+	if frame.Seq > st.lastLiveSeq {
+		st.lastLiveSeq = frame.Seq
+	}
+	tid := strings.TrimSpace(frame.TurnID)
+	// 跨通道乱序防护：turn.finished 先到达后，同一已结束回合迟到的 running/waiting 实时帧不得复活运行或待审批态。
+	if tid != "" && st.lastFinishedTurnID != "" && tid == st.lastFinishedTurnID && (frame.Running || frame.WaitingCount > 0) {
+		return
+	}
+	if (frame.Running || frame.WaitingCount > 0) && tid != "" && tid != st.lastFinishedTurnID {
+		st.lastFinishedTurnID = ""
+	}
+	// 状态卡片仅消费强类型状态头字段，显式忽略 TextDelta 正文增量。
+	st.hasStatus = true
+	st.running = frame.Running
+	st.waitingCount = frame.WaitingCount
+	st.active = frame.Active
+	switch {
+	case frame.Running || frame.WaitingCount > 0:
+		st.done = frame.Done
+	case frame.Done:
+		st.done = true
+	case frame.Active:
+		st.done = false
+	default:
+		// 拖尾 FinishSession 空闲帧（!Running && WaitingCount == 0 && !Done && !Active）可能早于 ActivityDone 同步到达，
+		// 保留由 EventTurnFinished 已确立的 st.done=true，避免完成绿卡被误清空。
+	}
+	if frame.StartedAtMs > 0 {
+		st.startedAtMs = frame.StartedAtMs
+	}
+	if frame.FinishedAtMs > 0 {
+		st.finishedAtMs = frame.FinishedAtMs
+	}
+	if frame.ObservedAtMs > 0 {
+		st.observedAtMs = frame.ObservedAtMs
+	}
+
+	obsNow := timeFromMsOrNow(frame.ObservedAtMs, now)
 	switch {
 	case st.waitingCount > 0:
 		var fallbackStart time.Time
 		if st.startedAtMs > 0 {
 			fallbackStart = time.UnixMilli(st.startedAtMs)
+			// 上一轮已结束后若新回合的 waiting 帧先于 EventTurnStarted 到达，先刷新起点避免沿用上一轮旧 StartedAt。
+			s.tracker.EnsureRunningStart(sid, fallbackStart)
 		}
 		s.tracker.FreezeElapsed(sid, obsNow, fallbackStart)
 	default:
@@ -394,6 +452,9 @@ func (s *cardService) reconcileSessionLocked(ctx context.Context, sid string, no
 
 func (s *cardService) computeSessionMarkLocked(sid string, now time.Time) (uischema.SessionMarkSpec, bool) {
 	st := s.sessions[sid]
+	if st != nil && st.archived {
+		return uischema.SessionMarkSpec{}, false
+	}
 	snap, hasSnap := s.tracker.Snapshot(sid)
 	txt := textsForLocale(s.locale)
 	cfg := s.settings
@@ -534,13 +595,6 @@ func rowSurfaceID(sessionID string) string {
 		return scoped
 	}
 	return rowDocumentID(sessionID)
-}
-
-func decodeOptionalPayload(raw json.RawMessage, dst any) {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return
-	}
-	_ = json.Unmarshal(raw, dst)
 }
 
 func timeFromMsOrNow(ms int64, fallback time.Time) time.Time {

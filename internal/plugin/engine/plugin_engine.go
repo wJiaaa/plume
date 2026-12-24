@@ -267,10 +267,15 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		return result, false, false, err
 	}
 
-	turnID := req.TurnID
+	turnID := strings.TrimSpace(req.TurnID)
+	if turnID == "" {
+		turnID = NextTurnID("eng", req.SessionID)
+		req.TurnID = turnID
+	}
 	effPerm := agent.NormalizePermissionMode(req.Permission)
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
-	planMode := isTopLevel && ResolveSessionPlanMode(ctx, store, req.SessionID, req.Prompt.ReadOnly)
+	sessionHookReadOnly := IsSessionHookReadOnly(k, req.SessionID)
+	planMode := isTopLevel && !sessionHookReadOnly && ResolveSessionPlanMode(ctx, store, req.SessionID, req.Prompt.ReadOnly)
 	effReadOnly := ResolveEffectiveTurnReadOnly(ctx, store, k, req.SessionID, req.Prompt.ReadOnly)
 	fcMgr := e.resolveFileChanges(k)
 	dataDir := cmp.Or(strings.TrimSpace(req.Scope.DataDir), strings.TrimSpace(e.cfg.Deps.DataDir))
@@ -332,6 +337,31 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 			}
 		}
 	}
+	// 先在绑定 MCP 工具桥之前运行 model.context（PrepareExternalModelContext），使回合级 allowTools 交集收紧
+	// 在 tools/list、tools/call、工具名称编解码与系统提示词中严格保持单一事实源。
+	// 对于可同回合通过 submit_plan 动态解锁的 Plan 模式（非永久 SessionReadOnly），交集基线取解锁后宿主候选集合，
+	// 解锁前的只读拦截至终由 mcpbridge.effectiveReadOnly() 动态兜底，避免插件显式放行的写工具在 Plan 获批后仍被误锁死。
+	var hostToolNames []string
+	if e.Capabilities().MCPBridge && k != nil && k.Registry() != nil {
+		allowToolsBaselineReadOnly := effReadOnly && (!planMode || sessionHookReadOnly)
+		hostDefs := mcpbridge.CollectAllowedToolsWithOptions(k.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
+			Base:        k.SessionToolFilter(),
+			IsTopLevel:  isTopLevel,
+			ReadOnly:    allowToolsBaselineReadOnly,
+			PlanMode:    planMode,
+			NativeTools: e.cfg.NativeTools,
+		})
+		hostToolNames = make([]string, 0, len(hostDefs))
+		for _, def := range hostDefs {
+			hostToolNames = append(hostToolNames, def.Name)
+		}
+	}
+	sysAppend, allowedTools, hasToolLimit := PrepareExternalModelContext(k, req, effReadOnly, hostToolNames)
+	if hasToolLimit {
+		tc.HasStepToolLimit = true
+		tc.StepAllowedTools = allowedTools
+	}
+
 	var instGen uint64
 	if gp, ok := runner.(InstanceGenProvider); ok && gp != nil {
 		instGen = gp.InstanceGen(pluginID)
@@ -352,14 +382,13 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	if e.cfg.Barrier != nil && finalCWD != "" {
 		dirtySnap = e.cfg.Barrier.PeekDirtyForSession(finalCWD, req.SessionID)
 	}
-	sysAppend := BuildSystemPromptAppend(k, req, effReadOnly)
 	sysAppend = AppendSystemPromptBlock(sysAppend, req.PanelContext)
 	sysAppend = AppendSystemPromptBlock(sysAppend, promptAppendCtx)
 	if req.InterruptedPrev {
 		sysAppend = AppendSystemPromptBlock(sysAppend, agent.InterruptedTurnNotice)
 	}
 	sysAppend = AppendSystemPromptBlock(sysAppend, BuildWorkspaceRevertedNotice(dirtySnap.Paths))
-	sysAppend = AppendMCPToolsPrompt(sysAppend, k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools)
+	sysAppend = AppendMCPToolsPromptWithLimit(sysAppend, k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools, allowedTools, hasToolLimit)
 	effectiveText := req.Text
 	effectiveDisplayText := req.DisplayText
 	effectiveAttachments := req.Attachments

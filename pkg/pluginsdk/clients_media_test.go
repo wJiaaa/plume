@@ -18,7 +18,7 @@ func TestMediaClientListAndListMeta(t *testing.T) {
 	var seenActions []string
 	var badMetaMode bool
 
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.mediameta", Version: "1.0.0", API: pluginapi.V2_11Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.mediameta", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := srv.Tool("probe_media", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var nilMedia *pluginsdk.MediaClient
 		if _, err := nilMedia.List(ctx); err == nil {
@@ -123,7 +123,7 @@ func TestMediaClientListAndListMeta(t *testing.T) {
 }
 
 func TestMediaClientAssetsLineageAndValidation(t *testing.T) {
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.gallery", Version: "1.0.0", API: pluginapi.V2_11Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.gallery", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := srv.Tool("asset_flow", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var nilMedia *pluginsdk.MediaClient
 		assertPluginErrCode(t, nilMedia.UpsertAsset(ctx, pluginapi.MediaAssetUpsertRequest{MediaRef: "media://_imagegen/a.png"}), pluginapi.CodeProcessExited)
@@ -249,7 +249,7 @@ func TestMediaClientAssetsLineageAndValidation(t *testing.T) {
 }
 
 func TestMediaClientRejectsMalformedAssetResponses(t *testing.T) {
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.badresp", Version: "1.0.0", API: pluginapi.V2_11Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.badresp", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := srv.Tool("probe_bad", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		_, qErr := run.Media().QueryAssets(ctx, pluginapi.MediaAssetQueryRequest{})
 		assertPluginErrCode(t, qErr, pluginapi.CodeInvalidResult)
@@ -287,7 +287,7 @@ func TestMediaClientRejectsMalformedAssetResponses(t *testing.T) {
 }
 
 func TestFilesExportRevealClient(t *testing.T) {
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.reveal", Version: "1.0.0", API: pluginapi.V2_11Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.reveal", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := srv.Tool("reveal_media", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		var nilExport *pluginsdk.FilesExportClient
 		assertPluginErrCode(t, nilExport.Reveal(ctx, "media://_imagegen/a.png", "gt-1"), pluginapi.CodeProcessExited)
@@ -312,7 +312,7 @@ func TestFilesExportRevealClient(t *testing.T) {
 	}
 
 	// 未授予 CapFilesExport 时必须返回 CodePermissionDenied。
-	denySrv := pluginsdk.New(pluginapi.Identity{ID: "com.example.reveal.deny", Version: "1.0.0", API: pluginapi.V2_11Range})
+	denySrv := pluginsdk.New(pluginapi.Identity{ID: "com.example.reveal.deny", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := denySrv.Tool("try_reveal", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		return pluginapi.ToolResult{}, run.Host.FilesExport().Reveal(ctx, "media://_imagegen/a.png", "gt-1")
 	}); err != nil {
@@ -375,7 +375,7 @@ func TestNewAttachMediaDraftAndSendMediaActions(t *testing.T) {
 	}
 
 	// 验证经 Host.HostAction / Host.HostActionWithResult 线协议往返（plugintest fake host 严格解码校验）。
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.actions", Version: "1.0.0", API: pluginapi.V2_11Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.actions", Version: "1.0.0", API: pluginapi.V2_12Range})
 	if err := srv.Tool("dispatch_media_actions", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		a := pluginsdk.NewAttachMediaDraftAction(pluginsdk.AttachMediaDraftOptions{
 			SessionID:   "sess-9",

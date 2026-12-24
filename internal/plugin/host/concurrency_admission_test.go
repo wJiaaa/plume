@@ -103,7 +103,7 @@ func TestFourChannelConcurrencyAndZeroBlocking(t *testing.T) {
 		ID:              "fixture.conc",
 		Version:         "2.0.0",
 		DisplayName:     "Concurrent External",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Tools: []pluginapi.ToolDef{{
 			Name:        "echo",
@@ -130,7 +130,7 @@ func TestFourChannelConcurrencyAndZeroBlocking(t *testing.T) {
 	})
 
 	launcher := &inProcMockLauncher{
-		apiRange:        pluginapi.V2_0Range,
+		apiRange:        pluginapi.V2_12Range,
 		toolConcurrency: 2,
 		onTool: func(stopCh <-chan struct{}, _ VerifiedImage, call pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error) {
 			toolEntered <- string(call.Input)
@@ -402,5 +402,96 @@ func TestPreCancelledAndHandshakeCancelAreNeutral(t *testing.T) {
 	base.setPluginEnv("fixture.cancel") // 恢复正常模式
 	if _, err := host2.Call(context.Background(), "fixture.cancel/echo", json.RawMessage(`{"text":"after_hs_cancel"}`)); err != nil {
 		t.Fatalf("ordinary call after 3 handshake caller cancels must succeed (not circuit_open): %v", err)
+	}
+}
+
+// 验证 CallToolWithContext 对未声明 TimeoutMs 的工具不施加默认超时，仅对显式声明的 ToolDef.TimeoutMs 施加墙钟上限。
+func TestCallToolManifestTimeoutAndUnboundedDefault(t *testing.T) {
+	dataDir := t.TempDir()
+	host := New(Config{
+		DataDir:     dataDir,
+		StagingDir:  filepath.Join(dataDir, ".plugin-staging"),
+		CancelGrace: 40 * time.Millisecond,
+	})
+	t.Cleanup(func() { _ = host.Close(context.Background()) })
+
+	manifest := makeBuiltinEchoManifest("plume.tooltimeout", "Tool Timeout", pluginapi.ActivationOnDemand)
+	manifest.Tools = []pluginapi.ToolDef{
+		{
+			Name:        "unbounded_tool",
+			Description: "no manifest timeout",
+			ReadOnly:    true,
+			InputSchema: json.RawMessage(`{"type":"object"}`),
+		},
+		{
+			Name:        "bounded_tool",
+			Description: "explicit 60ms manifest timeout",
+			ReadOnly:    true,
+			TimeoutMs:   60,
+			InputSchema: json.RawMessage(`{"type":"object"}`),
+		},
+	}
+
+	unboundedEntered := make(chan struct{}, 1)
+	releaseUnbounded := make(chan struct{})
+	if err := host.RegisterInProcessPlugin(InProcessPluginSpec{
+		Manifest: manifest,
+		RunStream: makeInProcRunStream(testInProcServerOpts{
+			onToolCall: func(ctx context.Context, call pluginapi.ToolCall, _ func(pluginapi.Op, any) error) (pluginapi.ToolResult, error) {
+				switch call.Tool {
+				case "unbounded_tool":
+					unboundedEntered <- struct{}{}
+					select {
+					case <-releaseUnbounded:
+						return pluginapi.ToolResult{Content: "unbounded-ok"}, nil
+					case <-ctx.Done():
+						return pluginapi.ToolResult{}, ctx.Err()
+					}
+				case "bounded_tool":
+					<-ctx.Done()
+					return pluginapi.ToolResult{}, ctx.Err()
+				default:
+					return pluginapi.ToolResult{Content: "ok"}, nil
+				}
+			},
+		}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 未声明 TimeoutMs 的工具无默认传输超时（即使不传 onProgress），直到业务自行完成返回。
+	type callOut struct {
+		res pluginapi.ToolResult
+		err error
+	}
+	unboundedOut := make(chan callOut, 1)
+	go func() {
+		r, e := host.CallToolWithContext(context.Background(), "plume.tooltimeout/unbounded_tool", pluginapi.ToolCall{
+			Input: json.RawMessage(`{}`),
+		}, nil)
+		unboundedOut <- callOut{res: r, err: e}
+	}()
+	select {
+	case <-unboundedEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for unbounded_tool to enter")
+	}
+	close(releaseUnbounded)
+	select {
+	case out := <-unboundedOut:
+		if out.err != nil || out.res.Content != "unbounded-ok" {
+			t.Fatalf("unbounded_tool failed: res=%+v err=%v", out.res, out.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for unbounded_tool completion")
+	}
+
+	// 2. 清单显式声明 TimeoutMs=60 时，按声明执行墙钟截止并返回 deadline_exceeded。
+	_, err := host.CallToolWithContext(context.Background(), "plume.tooltimeout/bounded_tool", pluginapi.ToolCall{
+		Input: json.RawMessage(`{}`),
+	}, nil)
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) || perr.Code != pluginapi.CodeDeadlineExceeded {
+		t.Fatalf("bounded_tool expected deadline_exceeded, got %v", err)
 	}
 }

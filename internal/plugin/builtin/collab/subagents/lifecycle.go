@@ -4,7 +4,6 @@ package subagents
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -235,18 +234,21 @@ func (s *subagentsService) handleLifecycleHook(ctx context.Context, ev pluginapi
 	switch ev.Name {
 	case pluginapi.EventTurnFinished:
 		s.handleTurnFinished(ctx, host, ev)
-	case pluginapi.EventSessionStopped:
-		s.handleChildOrParentStopped(ctx, host, sid)
-	case pluginapi.EventSessionDeleted, pluginapi.EventSessionArchived:
+	case pluginapi.EventSessionDeleted:
 		s.cancelParentTasks(ctx, host, sid, string(ev.Name))
 		s.clearSessionStartPaneItems(ctx, host, sid)
 		s.evictSessionSnapshots(sid)
 		s.refreshAllPanels(ctx, host)
-	case pluginapi.EventContextReset:
-		s.cancelParentTasks(ctx, host, sid, "context_reset")
-		s.mu.Lock()
-		delete(s.awaitWatches, sid)
-		s.mu.Unlock()
+	case pluginapi.EventSessionArchived:
+		payload, err := pluginapi.DecodeSessionArchivedPayload(ev)
+		if err != nil || !payload.Archived {
+			// 仅归档（archived=true）触发子任务取消与视图清理；取消归档（archived=false）严禁误杀任务。
+			return nil
+		}
+		s.cancelParentTasks(ctx, host, sid, string(ev.Name))
+		s.clearSessionStartPaneItems(ctx, host, sid)
+		s.evictSessionSnapshots(sid)
+		s.refreshAllPanels(ctx, host)
 	case pluginapi.EventSessionOpened:
 		// 仅在切换到主会话时重绑单实例右侧面板的归属会话，排除子智能体与侧聊等子会话。
 		if !s.isChildSession(ctx, host, sid) {
@@ -260,19 +262,9 @@ func (s *subagentsService) handleLifecycleHook(ctx context.Context, ev pluginapi
 func (s *subagentsService) handleTurnFinished(ctx context.Context, host *pluginsdk.Host, ev pluginapi.HookEvent) {
 	sid := strings.TrimSpace(ev.SessionID)
 
-	var payload struct {
-		Text       string        `json:"text"`
-		ResultText string        `json:"resultText"`
-		Error      string        `json:"error"`
-		StopReason string        `json:"stopReason"`
-		Outcome    string        `json:"outcome"`
-		Todos      *todoProgress `json:"todos"`
-	}
-	if len(bytes.TrimSpace(ev.Payload)) > 0 {
-		_ = json.Unmarshal(ev.Payload, &payload)
-	}
+	finishedPayload, _ := pluginapi.DecodeTurnFinishedPayload(ev)
 
-	handled, forcedStopReason := s.tryHandleCheckpointTurn(ctx, host, sid, ev.Outcome, payload.StopReason, payload.Outcome, payload.Todos)
+	handled, forcedStopReason := s.tryHandleCheckpointTurn(ctx, host, sid, ev.Outcome, finishedPayload.StopReason)
 	if handled {
 		return
 	}
@@ -288,7 +280,7 @@ func (s *subagentsService) handleTurnFinished(ctx context.Context, host *plugins
 		return
 	}
 
-	resultText := firstNonEmpty(payload.ResultText, payload.Text, snap.ResultText)
+	resultText := strings.TrimSpace(snap.ResultText)
 	if resultText == "" && len(bytes.TrimSpace(snap.Yielded)) == 0 && host != nil {
 		if rep, err := host.Subsessions().Report(ctx, pluginapi.SubsessionReportRequest{
 			SessionID: sid,
@@ -307,8 +299,8 @@ func (s *subagentsService) handleTurnFinished(ctx context.Context, host *plugins
 	}
 
 	state := pluginapi.CollabTaskStateDone
-	errText := strings.TrimSpace(payload.Error)
-	stopReason := firstNonEmpty(forcedStopReason, payload.StopReason)
+	errText := strings.TrimSpace(ev.Error)
+	stopReason := firstNonEmpty(forcedStopReason, finishedPayload.StopReason)
 	switch ev.Outcome {
 	case pluginapi.OutcomeCancelled:
 		state = pluginapi.CollabTaskStateStopped
@@ -386,32 +378,6 @@ func (s *subagentsService) handleTurnFinished(ctx context.Context, host *plugins
 
 	s.pumpParentQueue(ctx, host, snap.ParentSessionID)
 	s.refreshSessionSurfaces(ctx, host, snap.ParentSessionID)
-}
-
-func (s *subagentsService) handleChildOrParentStopped(ctx context.Context, host *pluginsdk.Host, sid string) {
-	if run, snap, isChild := s.detachRunForSession(ctx, host, sid); isChild {
-		snap.State = pluginapi.CollabTaskStateStopped
-		snap.StopReason = "stopped"
-		snap.UpdatedAt = s.nowMs()
-		if host != nil {
-			if up, err := host.Subsessions().UpdateTask(ctx, pluginapi.SubsessionUpdateTaskRequest{
-				TaskID:          snap.ID,
-				ParentSessionID: snap.ParentSessionID,
-				State:           pluginapi.CollabTaskStateStopped,
-				StopReason:      "stopped",
-			}); err == nil && up.Task.ID != "" {
-				snap = up.Task
-			}
-		}
-		s.cacheTaskSnapshot(snap)
-		parentID := snap.ParentSessionID
-		if parentID == "" && run != nil {
-			parentID = run.ParentSessionID
-		}
-		s.pumpParentQueue(ctx, host, parentID)
-		s.refreshSessionSurfaces(ctx, host, parentID)
-	}
-	s.cancelParentTasks(ctx, host, sid, "parent_stopped")
 }
 
 func (s *subagentsService) cancelParentTasks(ctx context.Context, host *pluginsdk.Host, parentID, reason string) {

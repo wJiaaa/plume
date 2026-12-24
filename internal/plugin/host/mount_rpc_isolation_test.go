@@ -153,7 +153,7 @@ func TestHostHTMLPublishGenerationAndActionRealSlotIDSessionID(t *testing.T) {
 		ID:              pid,
 		Version:         "1.0.0",
 		DisplayName:     "Stage1 Action Probe",
-		API:             pluginapi.V2_2Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapUIPublish, Reason: "publish declarative docs and view events"},
@@ -204,7 +204,7 @@ func TestHostHTMLPublishGenerationAndActionRealSlotIDSessionID(t *testing.T) {
 					if derr != nil {
 						return derr
 					}
-					sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_2Range)
+					sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_12Range)
 					if nerr != nil {
 						return nerr
 					}

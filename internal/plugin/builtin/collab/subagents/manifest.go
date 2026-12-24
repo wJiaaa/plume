@@ -260,7 +260,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_12Range
 	}
 	return id
 }
@@ -351,11 +351,9 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		Events: []pluginapi.EventHook{
 			pluginapi.EventSessionOpened,
-			pluginapi.EventSessionStopped,
 			pluginapi.EventSessionDeleted,
 			pluginapi.EventSessionArchived,
 			pluginapi.EventTurnFinished,
-			pluginapi.EventContextReset,
 		},
 		Commands: buildSubagentCommands(pluginapi.LocaleZhHans),
 		Resources: []pluginapi.ResourceSchemeDecl{

@@ -34,7 +34,7 @@ func TestInspectLocalDirValidationAndFingerprints(t *testing.T) {
 		Version:         "1.3.0",
 		DisplayName:     "Local Inspect Demo",
 		Description:     "Inspects local plugin directory",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Observe:         pluginapi.StewardObserveAll,
 		Manage:          pluginapi.StewardManageSessions,
@@ -42,6 +42,7 @@ func TestInspectLocalDirValidationAndFingerprints(t *testing.T) {
 		UIAssets:        []pluginapi.AssetDigest{{Path: "ui/settings.html", SHA256: htmlSHA, Size: int64(len(htmlBytes))}},
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapNetFetch, Domains: []string{"b.example.com", "a.example.com"}},
+			{Name: pluginapi.CapSessionObserveAll},
 			{Name: pluginapi.CapSettingsRead},
 		},
 		UISlots: []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotSettings, ID: "prefs", Title: "Prefs", Entry: "ui/settings.html"}},
@@ -57,7 +58,7 @@ func TestInspectLocalDirValidationAndFingerprints(t *testing.T) {
 		got.Observe != "all" || got.Manage != "sessions" || !got.HasSettings ||
 		got.ArtifactPath != artPath || got.ArtifactSHA256 != binSHA ||
 		got.ManifestSHA256 != e2eSHA256Hex(rawMan) || got.UIAssetsDigest == "" ||
-		!slices.Equal(got.Capabilities, []string{"net.fetch", "settings.read"}) ||
+		!slices.Equal(got.Capabilities, []string{"net.fetch", "session.observe.all", "settings.read"}) ||
 		!slices.Equal(got.Domains, []string{"a.example.com", "b.example.com"}) {
 		t.Fatalf("unexpected LocalInspectResult: %+v", got)
 	}
@@ -115,7 +116,7 @@ func TestInspectLocalDirV21EnginesAndProcessStdio(t *testing.T) {
 		Version:         "2.1.0",
 		DisplayName:     "External Engine Plugin",
 		Description:     "Declares v2.3 engines and process.stdio allowlist",
-		API:             pluginapi.V2_3Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts:       map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		Engines: []pluginapi.EngineDecl{
@@ -173,7 +174,7 @@ func TestInspectLocalDirRejectsRetiredAndEmptyEntryMountableSlots(t *testing.T) 
 		ID:              "vendor.lightslots",
 		Version:         "1.0.0",
 		DisplayName:     "Light Slots",
-		API:             pluginapi.V2_2Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts:       map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		UISlots: []pluginapi.UISlotDecl{

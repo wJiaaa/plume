@@ -43,14 +43,8 @@ func goldenV21EngineManifestJSON() string {
 }
 
 func TestV21VersionRangesAndNegotiation(t *testing.T) {
-	if V2_0Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}) {
-		t.Fatalf("unexpected V2_0Range: %+v", V2_0Range)
-	}
-	if V2_1Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}) {
-		t.Fatalf("unexpected V2_1Range: %+v", V2_1Range)
-	}
-	if HostAPIRange != V2_11Range {
-		t.Fatalf("expected HostAPIRange == V2_11Range, got %+v", HostAPIRange)
+	if HostAPIRange != V2_12Range {
+		t.Fatalf("expected HostAPIRange == V2_12Range, got %+v", HostAPIRange)
 	}
 	if MaxEnginesPerManifest != 8 || MaxBinariesPerCap != 16 || MaxStdioChunkBytes != 180*1024 {
 		t.Fatalf("unexpected v2.1 constants: engines=%d binaries=%d chunk=%d", MaxEnginesPerManifest, MaxBinariesPerCap, MaxStdioChunkBytes)
@@ -59,16 +53,17 @@ func TestV21VersionRangesAndNegotiation(t *testing.T) {
 		t.Fatal("CapProcessStdio must be valid")
 	}
 
-	// v2.1 宿主与 v2.0 插件协商降级到 2.0，与 v2.1 插件协商到 2.1，与纯 2.1 插件也协商到 2.1。
+	r20 := VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}
+	r21 := VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}
 	cases := []struct {
 		name       string
 		host, peer VersionRange
 		want       Version
 	}{
-		{"host_v21_peer_v20", V2_1Range, V2_0Range, Version{Major: 2, Minor: 0}},
-		{"host_v20_peer_v21", V2_0Range, V2_1Range, Version{Major: 2, Minor: 0}},
-		{"host_v21_peer_v21", V2_1Range, V2_1Range, Version{Major: 2, Minor: 1}},
-		{"host_v21_peer_only_21", V2_1Range, VersionRange{Major: 2, MinMinor: 1, MaxMinor: 1}, Version{Major: 2, Minor: 1}},
+		{"host_v21_peer_v20", r21, r20, Version{Major: 2, Minor: 0}},
+		{"host_v20_peer_v21", r20, r21, Version{Major: 2, Minor: 0}},
+		{"host_v21_peer_v21", r21, r21, Version{Major: 2, Minor: 1}},
+		{"host_v21_peer_only_21", r21, VersionRange{Major: 2, MinMinor: 1, MaxMinor: 1}, Version{Major: 2, Minor: 1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,8 +73,7 @@ func TestV21VersionRangesAndNegotiation(t *testing.T) {
 			}
 		})
 	}
-	// v2.0 宿主必须拒绝要求最低 2.1 的插件。
-	if _, err := Negotiate(V2_0Range, VersionRange{Major: 2, MinMinor: 1, MaxMinor: 1}); err == nil {
+	if _, err := Negotiate(r20, VersionRange{Major: 2, MinMinor: 1, MaxMinor: 1}); err == nil {
 		t.Fatal("v2.0 host must reject peer requiring minMinor=1")
 	}
 }

@@ -10,21 +10,30 @@ import (
 
 // ToolFilterOptions 描述单次 MCP 回合工具过滤的全部声明式边界。
 type ToolFilterOptions struct {
-	Base        agent.SessionToolFilter
-	IsTopLevel  bool
-	ReadOnly    bool
-	PlanMode    bool
-	NativeTools []string
+	Base            agent.SessionToolFilter
+	IsTopLevel      bool
+	ReadOnly        bool
+	PlanMode        bool
+	NativeTools     []string
+	AllowedTools    map[string]struct{}
+	HasAllowedTools bool
 }
 
-// BuildToolFilterWithOptions 构造完整的 8 组声明式差集、顶层/子会话作用域、PlanMode 放行与只读门控过滤器。
+// BuildToolFilterWithOptions 构造完整的 8 组声明式差集、顶层/子会话作用域、PlanMode 放行、
+// 回合级 model.context allowTools 交集收紧与只读门控过滤器。
 func BuildToolFilterWithOptions(opts ToolFilterOptions) agent.SessionToolFilter {
 	excluded := ExcludedGroupsSet(opts.NativeTools)
 	return func(sessionID string, t agent.Tool) bool {
 		if t == nil {
 			return false
 		}
-		name := strings.ToLower(strings.TrimSpace(t.Definition().Name))
+		rawName := strings.TrimSpace(t.Definition().Name)
+		name := strings.ToLower(rawName)
+		if opts.HasAllowedTools {
+			if _, ok := opts.AllowedTools[rawName]; !ok {
+				return false
+			}
+		}
 		if grp, ok := ToolGroup(name); ok && excluded[grp] {
 			return false
 		}

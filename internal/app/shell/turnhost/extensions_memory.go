@@ -23,6 +23,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 // LocalInspectInfo 转发 marketops.LocalInspectInfo，供 shell 装配 InspectLocalDir 而不越界直引 marketops。
@@ -71,10 +72,10 @@ type TurnOps struct {
 		deliver commands.Delivery,
 		later bool,
 	) bool
-	OnAssistantDelta func(sessionID, delta string)
-	ClaimSteward     func(pluginID string) error
-	StopSteward      func()
-	CancelApproval   func(id string)
+	LiveHub        func() *pluginruntime.SessionLiveHub
+	ClaimSteward   func(pluginID string) error
+	StopSteward    func()
+	CancelApproval func(id string)
 }
 
 // WorkspaceOps 封装 turnhost 刷新工作区面板、交付审核面板、外链预览与广播文件变更回调（7 字段）。

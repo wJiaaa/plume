@@ -169,3 +169,121 @@ func TestCapextTelemetryObserveListProjectionRedactionAndPagination(t *testing.T
 		t.Fatalf("expected CodeNotFound for missing session, got %v", err)
 	}
 }
+
+func TestCapextTelemetryPaginationCursorWithSkippedAndContextEntriesAndZeroRecordSeq(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 真实 sessions.db 投影：在 RecordSeq=0 写入合成 context 消息，后接正常请求与收尾合成 context 消息。
+	seq0, err := store.AppendReturningSeq(ctx, sess.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Synthetic: true,
+		Timestamp: 1700000001000,
+		Content:   []llm.Content{{Type: "text", Text: "synthetic context record 0"}},
+	})
+	if err != nil || seq0 != 0 {
+		t.Fatalf("expected synthetic record seq=0, got seq=%d err=%v", seq0, err)
+	}
+	if _, _, err := store.AppendTraceEvent(ctx, session.TraceEvent{
+		SessionID: sess.ID, At: 1700000001100, Turn: 1, RecordSeq: &seq0,
+		Source: "request", Status: "done", Summary: "valid request 1",
+	}); err != nil {
+		t.Fatalf("AppendTraceEvent request: %v", err)
+	}
+	if _, err := store.AppendReturningSeq(ctx, sess.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Synthetic: true,
+		Timestamp: 1700000001200,
+		Content:   []llm.Content{{Type: "text", Text: "synthetic context tail"}},
+	}); err != nil {
+		t.Fatalf("AppendReturningSeq tail context: %v", err)
+	}
+
+	router := capimpl.New(capimpl.Config{})
+	RegisterAll(router, Deps{Store: store})
+	caller := capgate.CallerIdentity{
+		PluginID:     "com.plumeai.trace",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapTelemetryObserve, Reason: "inspect"}},
+	}
+
+	var dbEntries []pluginapi.TelemetryEvent
+	offset := 0
+	for pages := 0; pages < 16; pages++ {
+		payload, _ := json.Marshal(pluginapi.TelemetryListRequest{SessionID: sess.ID, Offset: offset, Limit: 1})
+		raw, err := router.Invoke(ctx, capgate.Request{
+			Caller:     caller,
+			Capability: pluginapi.CapTelemetryObserve,
+			Action:     pluginapi.TelemetryObserveActionList,
+			Payload:    payload,
+		})
+		if err != nil {
+			t.Fatalf("db page %d (offset=%d) failed: %v", pages, offset, err)
+		}
+		var resp pluginapi.TelemetryListResponse
+		if err := json.Unmarshal(raw, &resp); err != nil {
+			t.Fatalf("unmarshal db page %d: %v", pages, err)
+		}
+		dbEntries = append(dbEntries, resp.Entries...)
+		offset = resp.NextOffset
+		if !resp.HasMore {
+			break
+		}
+	}
+	if len(dbEntries) != 3 {
+		t.Fatalf("expected 3 projected entries (context@0 + request@0 + context@1), got %d: %+v", len(dbEntries), dbEntries)
+	}
+	if dbEntries[0].Source != pluginapi.TelemetrySourceContext || dbEntries[0].RecordSeq == nil || *dbEntries[0].RecordSeq != 0 {
+		t.Fatalf("first projected entry must be context with RecordSeq=0 intact, got %+v", dbEntries[0])
+	}
+	if dbEntries[2].Source != pluginapi.TelemetrySourceContext {
+		t.Fatalf("tail projected entry must retain context source, got %+v", dbEntries[2])
+	}
+
+	// 2. 首页、中页、连续页与末页夹杂退役/非法 source（如旧库遗留 "subagent"）时，游标严格按 scanned 推进且永不死循环。
+	zero := 0
+	rawWithSkipped := []session.TraceEvent{
+		{Seq: 1, SessionID: sess.ID, At: 1001, Source: "subagent", Summary: "legacy invalid first"},
+		{Seq: 2, SessionID: sess.ID, At: 1002, Turn: 1, RecordSeq: &zero, Source: "context", Status: "done", Summary: "ctx synthetic 0"},
+		{Seq: 3, SessionID: sess.ID, At: 1003, Source: "subagent", Summary: "legacy invalid mid 1"},
+		{Seq: 4, SessionID: sess.ID, At: 1004, Source: "subagent", Summary: "legacy invalid mid 2"},
+		{Seq: 5, SessionID: sess.ID, At: 1005, Turn: 1, Source: "request", Status: "done", Summary: "valid request 1"},
+		{Seq: 6, SessionID: sess.ID, At: 1006, Turn: 1, Source: "lifecycle", Status: "done", Summary: "valid lifecycle 2"},
+		{Seq: 7, SessionID: sess.ID, At: 1007, Source: "subagent", Summary: "legacy invalid tail 1"},
+		{Seq: 8, SessionID: sess.ID, At: 1008, Source: "subagent", Summary: "legacy invalid tail 2"},
+	}
+
+	for _, limit := range []int{1, 2, 10} {
+		var got []pluginapi.TelemetryEvent
+		cur := 0
+		for pages := 0; pages < 16; pages++ {
+			page, _, nextOff, hasMore := paginateProjectedTraceEvents(rawWithSkipped, sess.ID, cur, limit)
+			if nextOff <= cur && hasMore {
+				t.Fatalf("limit=%d page=%d stalled: offset=%d nextOffset=%d hasMore=%v", limit, pages, cur, nextOff, hasMore)
+			}
+			got = append(got, page...)
+			cur = nextOff
+			if !hasMore {
+				break
+			}
+			if pages == 15 {
+				t.Fatalf("limit=%d pagination did not terminate (infinite HasMore loop)", limit)
+			}
+		}
+		if len(got) != 3 {
+			t.Fatalf("limit=%d expected 3 valid entries without duplicates, got %d: %+v", limit, len(got), got)
+		}
+		if got[0].Source != pluginapi.TelemetrySourceContext || got[0].RecordSeq == nil || *got[0].RecordSeq != 0 ||
+			got[1].Summary != "valid request 1" || got[2].Summary != "valid lifecycle 2" {
+			t.Fatalf("limit=%d unexpected paginated items: %+v", limit, got)
+		}
+	}
+}

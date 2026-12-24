@@ -92,8 +92,8 @@ func readFile(t *testing.T, path string) string {
 
 func TestManifestDeclaresPageSidebarAndScopedCapabilities(t *testing.T) {
 	m := buildManifest(normalizeIdentity(pluginapi.Identity{}))
-	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin {
-		t.Fatalf("清单身份异常: id=%q runtime=%q", m.ID, m.Runtime)
+	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_12Range {
+		t.Fatalf("清单身份异常: id=%q runtime=%q api=%+v", m.ID, m.Runtime, m.API)
 	}
 	if len(m.UISlots) != 2 ||
 		m.UISlots[0].Kind != pluginapi.UISlotPage || m.UISlots[0].ID != RailPageID ||

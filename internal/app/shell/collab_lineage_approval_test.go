@@ -305,7 +305,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 			ID:              "plume.m2-lifecycle-probe",
 			Version:         "1.0.0",
 			DisplayName:     "M2 Probe",
-			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Events:          []pluginapi.EventHook{pluginapi.EventSessionArchived, pluginapi.EventSessionDeleted},

@@ -187,8 +187,11 @@ func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 	}
 }
 
-func makeObserverTestStream(events chan<- pluginapi.SessionEventBody) func(context.Context, io.Reader, io.Writer) error {
+func makeObserverTestStream(frames chan<- pluginapi.SessionLiveFrame, starts *atomic.Int32) func(context.Context, io.Reader, io.Writer) error {
 	return func(_ context.Context, in io.Reader, out io.Writer) error {
+		if starts != nil {
+			starts.Add(1)
+		}
 		okTrue := true
 		br := bufio.NewReader(in)
 		for {
@@ -204,7 +207,7 @@ func makeObserverTestStream(events chan<- pluginapi.SessionEventBody) func(conte
 				}
 				resp, _ := json.Marshal(pluginapi.HelloResponse{
 					PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
-					Selected: pluginapi.Version{Major: 2, Minor: 0}, Nonce: req.Nonce, Concurrency: req.Concurrency,
+					Selected: pluginapi.Version{Major: 2, Minor: 12}, Nonce: req.Nonce, Concurrency: req.Concurrency,
 				})
 				if werr := pluginapi.WriteFrame(out, pluginapi.Envelope{
 					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: resp,
@@ -220,10 +223,9 @@ func makeObserverTestStream(events chan<- pluginapi.SessionEventBody) func(conte
 					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: json.RawMessage(`{}`),
 				})
 				return nil
-			case pluginapi.OpSessionEvent:
-				var body pluginapi.SessionEventBody
-				if json.Unmarshal(env.Body, &body) == nil && events != nil {
-					events <- body
+			case pluginapi.OpSessionLive:
+				if frame, derr := pluginapi.DecodeSessionLiveFrame(env.Body); derr == nil && frames != nil {
+					frames <- frame
 				}
 			}
 		}
@@ -247,31 +249,33 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	pluginRT := pluginruntime.New(dataDir, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
 
-	evCh := make(chan pluginapi.SessionEventBody, 32)
+	frameCh := make(chan pluginapi.SessionLiveFrame, 32)
 	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
 		Manifest: pluginapi.Manifest{
 			ManifestVersion: pluginapi.ManifestVersion,
 			ID:              "plume.cap-obs-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Cap Obs Probe",
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}},
 		},
-		RunStream: makeObserverTestStream(evCh),
+		RunStream: makeObserverTestStream(frameCh, nil),
 	}); err != nil {
 		t.Fatalf("register observer plugin: %v", err)
 	}
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		ready, _ := pluginRT.DiffReadyObservers(nil)
-		if ready["plume.cap-obs-probe"] > 0 {
+		if pluginRT.HasReadyLiveObservers() {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	if !pluginRT.HasReadyLiveObservers() {
+		t.Fatal("timed out waiting for ready live observer")
 	}
 
 	var (
@@ -304,14 +308,14 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	tt.Frame()
 
 	select {
-	case ev := <-evCh:
-		var snap pluginruntime.SessionStatusSnapshot
-		if ev.Event != "session.status" || ev.SessionID != "s-obs" || json.Unmarshal(ev.Payload, &snap) != nil ||
-			!snap.Running || snap.WaitingCount != 1 || snap.StartedAtMs != startAt.UnixMilli() {
-			t.Fatalf("unexpected session.status event: ev=%+v snap=%+v", ev, snap)
+	case frame := <-frameCh:
+		if frame.SessionID != "s-obs" || !frame.Running || frame.WaitingCount != 1 ||
+			frame.Phase != pluginapi.LivePhaseWaitingApproval || frame.StartedAtMs != startAt.UnixMilli() ||
+			frame.Seq == 0 || frame.TextDelta != "" {
+			t.Fatalf("unexpected session.live frame: %+v", frame)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for session.status diff event")
+		t.Fatal("timed out waiting for session.live frame")
 	}
 
 	stopObs()
@@ -319,8 +323,84 @@ func TestStartSessionStatusObserverAndNormalizeHookOutcome(t *testing.T) {
 	app.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	select {
-	case extra := <-evCh:
-		t.Fatalf("stopped observer must not emit events, got %+v", extra)
+	case extra := <-frameCh:
+		t.Fatalf("stopped observer must not emit frames, got %+v", extra)
+	case <-time.After(60 * time.Millisecond):
+	}
+}
+
+func TestStartSessionStatusObserverZeroScanShortCircuitWithoutReadyObservers(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	app := &state.App{
+		DataDir:     dataDir,
+		Views:       map[string]*state.SessionView{},
+		SessionList: state.SessionListState{Activity: map[string]state.SessionActivity{}},
+	}
+	pluginRT := pluginruntime.New(dataDir, func(fn func()) { fn() })
+	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
+
+	frameCh := make(chan pluginapi.SessionLiveFrame, 16)
+	var starts atomic.Int32
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.cap-obs-ondemand",
+			Version:         "1.0.0",
+			DisplayName:     "Cap Obs OnDemand",
+			API:             pluginapi.V2_12Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Observe:         pluginapi.StewardObserveAll,
+			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}},
+		},
+		RunStream: makeObserverTestStream(frameCh, &starts),
+	}); err != nil {
+		t.Fatalf("register onDemand observer plugin: %v", err)
+	}
+
+	if pluginRT.HasReadyLiveObservers() {
+		t.Fatal("onDemand observer must not report ready before activation")
+	}
+
+	var (
+		syncReady func()
+		stopObs   func()
+		mounted   atomic.Bool
+	)
+	tt := ui.NewTester(func() {
+		if mounted.CompareAndSwap(false, true) {
+			syncReady, stopObs = StartSessionStatusObserver(app, pluginRT)
+		}
+	}, 400, 300)
+	defer tt.Close()
+	tt.Frame()
+	if stopObs == nil || syncReady == nil {
+		t.Fatal("StartSessionStatusObserver did not initialize")
+	}
+	t.Cleanup(stopObs)
+
+	app.Views["s-short"] = &state.SessionView{
+		Id:      "s-short",
+		Cancel:  func() {},
+		TurnRun: state.TurnRunMetrics{StartedAt: time.UnixMilli(1700006000000)},
+	}
+	app.AgentRuntime.Approvals = []*state.PendingApproval{
+		{Req: agent.ApprovalRequest{ID: "a-short", SessionID: "s-short"}},
+	}
+	app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar, kit.DomainChat, kit.DomainLayout)
+	tt.Frame()
+	syncReady()
+
+	if pluginRT.HasReadyLiveObservers() {
+		t.Fatal("HasReadyLiveObservers must remain false when no live observer is ready")
+	}
+	if starts.Load() != 0 {
+		t.Fatalf("onDemand observer must never be cold-started by status observer, starts=%d", starts.Load())
+	}
+	select {
+	case extra := <-frameCh:
+		t.Fatalf("short-circuited observer must emit zero frames, got %+v", extra)
 	case <-time.After(60 * time.Millisecond):
 	}
 }

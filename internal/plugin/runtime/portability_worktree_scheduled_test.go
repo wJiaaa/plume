@@ -165,7 +165,7 @@ func main() {
 	srv, _ := worktree.NewServer(pluginapi.Identity{
 		ID:      "plume.worktree",
 		Version: "2.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -214,7 +214,7 @@ func main() {
 	_, spoofManifest := worktree.NewServer(pluginapi.Identity{
 		ID:      portableSpoofWorktreeID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	installOfficialSignedPlumePlugin(t, pluginsDir, spoofManifest, wtBin, wtSHA, nil, portableWorktreeThirdPartyKeyID, thirdPartyPriv)
 
@@ -256,7 +256,7 @@ func main() {
 	builtinManifest, builtinRun := worktree.ContractSpec(pluginapi.Identity{
 		ID:      worktree.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
@@ -382,7 +382,7 @@ func main() {
 	_, thirdPartyV3 := worktree.NewServer(pluginapi.Identity{
 		ID:      worktree.PluginID,
 		Version: "3.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	installOfficialSignedPlumePlugin(t, pluginsDir, thirdPartyV3, wtBin, wtSHA, nil, portableWorktreeThirdPartyKeyID, thirdPartyPriv)
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync after third-party plume.worktree@3.0.0")
@@ -395,7 +395,7 @@ func main() {
 	_, officialV2 := worktree.NewServer(pluginapi.Identity{
 		ID:      worktree.PluginID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_12Range,
 	})
 	installOfficialSignedPlumePlugin(t, pluginsDir, officialV2, wtBin, wtSHA, nil, portableWorktreeOfficialKeyID, officialPriv)
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync for official plume.worktree@2.0.0")

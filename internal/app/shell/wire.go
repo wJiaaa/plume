@@ -208,8 +208,8 @@ func (a *app) wireControllerDeps() {
 				a.stage.OnSessionArchived(sid, archived)
 			}
 		},
-		PublishLifecycleHook: a.publishLifecycle,
-		PublishObservation:   a.publishObservation,
+		PublishLifecycleHook:      a.publishLifecycle,
+		PublishSessionDeletedHook: a.publishSessionDeleted,
 		OnSessionDeletedNotify: func(sid string) {
 			a.web.OnSessionDeleted(sid)
 		},
@@ -284,7 +284,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			RunOneshotText:                a.turns.RunOneshotText,
 			ResolveComposerModelPricing:   bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing),
 			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
-			OnAssistantDelta:              a.onAssistantDelta,
+			LiveHub:                       a.liveHub,
 			CancelApproval:                func(id string) { chattools.CancelApprovalWithHost(s, &a.chat.tools, id) },
 			ClaimSteward:                  a.steward.Claim,
 			StopSteward:                   a.steward.Stop,

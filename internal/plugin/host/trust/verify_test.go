@@ -280,7 +280,7 @@ func TestVerifyArtifactFileNativeBinAndRejectsRetiredNode(t *testing.T) {
 		ID:              "vendor.native",
 		Version:         "1.0.0",
 		DisplayName:     "Native",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))},
@@ -335,7 +335,7 @@ func mustMarshalNativeManifest(t *testing.T, id, version string, binBytes []byte
 		ID:              id,
 		Version:         version,
 		DisplayName:     "Test " + id,
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {

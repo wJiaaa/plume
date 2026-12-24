@@ -181,8 +181,7 @@ func (s *spawnService) checkCanAutoSpawn(sessionID string, meta sessionMeta) boo
 		return *meta.CanAutoSpawn
 	}
 	if meta.TurnCause != "" {
-		raw, _ := json.Marshal(map[string]string{"cause": meta.TurnCause})
-		return parseTurnCauseFromPayload(raw) == turnCauseHuman
+		return parseTurnCauseTag(meta.TurnCause) == turnCauseHuman
 	}
 	s.mu.Lock()
 	cause := s.turnCauses[strings.TrimSpace(sessionID)]

@@ -8,9 +8,10 @@ import (
 )
 
 // ValidateSectionCounts 校验清单各顶层声明数组的静态条数上限。
-func ValidateSectionCounts(uiAssets, provides, events, interceptors, commands, resources, engines, caps, uiSlots int) error {
+func ValidateSectionCounts(uiAssets, provides, events, callbacks, interceptors, commands, resources, engines, caps, uiSlots int) error {
 	if uiAssets > MaxUIAssetsPerManifest || provides > MaxServicesPerManifest ||
-		events > MaxEventsPerManifest || interceptors > MaxInterceptorsPerManifest ||
+		events > MaxEventsPerManifest || callbacks > MaxCallbacksPerManifest ||
+		interceptors > MaxInterceptorsPerManifest ||
 		commands > MaxCommandsPerManifest || resources > MaxResourcesPerManifest ||
 		engines > MaxEnginesPerManifest || caps > MaxCapabilitiesPerManifest ||
 		uiSlots > MaxUISlotsPerManifest {
@@ -332,16 +333,10 @@ const (
 	MaxInterceptorTimeoutMs = 65000
 )
 
-// CheckEventHook 校验单条异步事件钩子名合法性、v2.10 版本门控与去重。
-func CheckEventHook(name string, valid bool, apiMaxMinor uint16, seen map[string]struct{}) error {
+// CheckEventHook 校验单条异步事件钩子名合法性与去重。
+func CheckEventHook(name string, valid bool, seen map[string]struct{}) error {
 	if !valid {
 		return fmt.Errorf("unsupported event hook %q", name)
-	}
-	switch name {
-	case "session.workspace_changed", "turn.recovered", "app.quitting":
-		if apiMaxMinor < 10 {
-			return fmt.Errorf("event %q requires api version >= 2.10", name)
-		}
 	}
 	if _, dup := seen[name]; dup {
 		return fmt.Errorf("duplicate event hook %q", name)
@@ -350,51 +345,120 @@ func CheckEventHook(name string, valid bool, apiMaxMinor uint16, seen map[string
 	return nil
 }
 
-// ValidateEventCapabilities 校验需要配套能力授权的事件订阅（如 telemetry.event 须声明 telemetry.observe，
-// 携带工作目录快照的 session.workspace_changed 与 turn.recovered 须声明 sessions.read）。
+// CheckHostCallback 校验单条宿主定向回调名称合法性与去重。
+func CheckHostCallback(name string, valid bool, seen map[string]struct{}) error {
+	if !valid {
+		return fmt.Errorf("unsupported host callback %q", name)
+	}
+	if _, dup := seen[name]; dup {
+		return fmt.Errorf("duplicate host callback %q", name)
+	}
+	seen[name] = struct{}{}
+	return nil
+}
+
+// ValidateEventCapabilities 校验需要配套能力授权的事件订阅：
+// telemetry.event 须声明 telemetry.observe，session.workspace_changed 须声明 sessions.read。
 func ValidateEventCapabilities(events, capabilities map[string]struct{}) error {
 	if _, sub := events["telemetry.event"]; sub {
 		if _, ok := capabilities["telemetry.observe"]; !ok {
 			return fmt.Errorf("event %q requires capability %q", "telemetry.event", "telemetry.observe")
 		}
 	}
-	for _, ev := range []string{"session.workspace_changed", "turn.recovered"} {
-		if _, sub := events[ev]; sub {
-			if _, ok := capabilities["sessions.read"]; !ok {
-				return fmt.Errorf("event %q requires capability %q", ev, "sessions.read")
+	if _, sub := events["session.workspace_changed"]; sub {
+		if _, ok := capabilities["sessions.read"]; !ok {
+			return fmt.Errorf("event %q requires capability %q", "session.workspace_changed", "sessions.read")
+		}
+	}
+	return nil
+}
+
+// ValidateCallbackCapabilities 校验需要配套能力授权的宿主定向回调订阅：
+// alarm.fired -> alarms.manage，notification.clicked -> ui.notifications，
+// shortcut.triggered -> global.shortcut，turn.recovered -> sessions.read。
+func ValidateCallbackCapabilities(callbacks, capabilities map[string]struct{}) error {
+	required := []struct {
+		cb  string
+		cap string
+	}{
+		{"alarm.fired", "alarms.manage"},
+		{"notification.clicked", "ui.notifications"},
+		{"shortcut.triggered", "global.shortcut"},
+		{"turn.recovered", "sessions.read"},
+	}
+	for _, req := range required {
+		if _, sub := callbacks[req.cb]; sub {
+			if _, ok := capabilities[req.cap]; !ok {
+				return fmt.Errorf("callback %q requires capability %q", req.cb, req.cap)
 			}
 		}
 	}
 	return nil
 }
 
-// CheckInterceptor 校验单条同步拦截器钩子、阶段、排序范围、v2.10 超时/阶段门控与去重。
-func CheckInterceptor(hook, phase string, validHook, validPhase bool, order, timeoutMs int, apiMaxMinor uint16, seen map[string]struct{}) error {
-	if !validHook || !validPhase {
+// ValidateObserveCapabilities 校验 observe 与 observeDrafts 声明所需的配套能力及作用域：
+// observe="all" 必须显式声明 session.observe.all；observeDrafts=true 必须声明非空 observe，
+// 且具备与观察范围匹配的 sessions.read 或 session.manage 能力授权。
+func ValidateObserveCapabilities(observe string, observeDrafts bool, capScopes map[string]string) error {
+	if observe == "all" {
+		if _, ok := capScopes["session.observe.all"]; !ok {
+			return fmt.Errorf("observe %q requires capability %q", observe, "session.observe.all")
+		}
+	}
+	if !observeDrafts {
+		return nil
+	}
+	if observe == "" {
+		return fmt.Errorf("observeDrafts requires non-empty observe scope")
+	}
+	readScope, hasRead := capScopes["sessions.read"]
+	manageScope, hasManage := capScopes["session.manage"]
+	switch observe {
+	case "all":
+		if !(hasRead && readScope == "") && !(hasManage && manageScope == "") {
+			return fmt.Errorf("observeDrafts with observe %q requires global sessions.read or session.manage capability", observe)
+		}
+	case "owned":
+		okRead := hasRead && (readScope == "" || readScope == "owned")
+		okManage := hasManage && (manageScope == "" || manageScope == "owned")
+		if !okRead && !okManage {
+			return fmt.Errorf("observeDrafts with observe %q requires matching sessions.read or session.manage capability", observe)
+		}
+	default:
+		return fmt.Errorf("invalid observe scope %q for observeDrafts", observe)
+	}
+	return nil
+}
+
+func expandInterceptorPhases(phase string) []string {
+	if phase == "both" {
+		return []string{"before", "after"}
+	}
+	return []string{phase}
+}
+
+// CheckInterceptor 校验单条同步拦截器声明（由调用方按单一白名单矩阵提供 validPair）、排序范围、
+// 可选超时预算与展开后的具体 (hook, phase) 覆盖集合判重：允许同一插件分别声明 tool.approve(before) 与 tool.approve(prompt)，
+// 禁止任何实际阶段重叠（如重复同阶段或 tool.execute(both) 与 before/after 冲突）。
+func CheckInterceptor(hook, phase string, validPair bool, order, timeoutMs int, seen map[string]struct{}) error {
+	if !validPair {
 		return fmt.Errorf("invalid interceptor hook %q or phase %q", hook, phase)
 	}
-	if phase == "prompt" {
-		if hook != "tool.approve" {
-			return fmt.Errorf("interceptor phase %q is only valid for tool.approve", phase)
-		}
-		if apiMaxMinor < 10 {
-			return fmt.Errorf("interceptor phase %q requires api version >= 2.10", phase)
-		}
-	}
-	if timeoutMs != 0 {
-		if apiMaxMinor < 10 {
-			return fmt.Errorf("interceptor %q timeoutMs requires api version >= 2.10", hook)
-		}
-		if timeoutMs < MinInterceptorTimeoutMs || timeoutMs > MaxInterceptorTimeoutMs {
-			return fmt.Errorf("interceptor %q timeoutMs must be in %d..%d", hook, MinInterceptorTimeoutMs, MaxInterceptorTimeoutMs)
-		}
+	if timeoutMs != 0 && (timeoutMs < MinInterceptorTimeoutMs || timeoutMs > MaxInterceptorTimeoutMs) {
+		return fmt.Errorf("interceptor %q timeoutMs must be in %d..%d", hook, MinInterceptorTimeoutMs, MaxInterceptorTimeoutMs)
 	}
 	if order < -10000 || order > 10000 {
 		return fmt.Errorf("interceptor %q order out of range", hook)
 	}
-	if _, dup := seen[hook]; dup {
-		return fmt.Errorf("duplicate interceptor hook %q", hook)
+	expanded := expandInterceptorPhases(phase)
+	for _, concrete := range expanded {
+		key := hook + ":" + concrete
+		if _, dup := seen[key]; dup {
+			return fmt.Errorf("duplicate interceptor coverage %q (%s)", hook, concrete)
+		}
 	}
-	seen[hook] = struct{}{}
+	for _, concrete := range expanded {
+		seen[hook+":"+concrete] = struct{}{}
+	}
 	return nil
 }

@@ -20,7 +20,7 @@ import (
 const testLongBackground = "We unified the token layout across light and dark themes and preserved existing exports so downstream modules stay untouched while we isolate this cleanup."
 
 func TestManifestValidationAndExternalIdentityPortability(t *testing.T) {
-	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	wantAPI := pluginapi.V2_12Range
 	extID := pluginapi.Identity{
 		ID:      "com.acme.spawn-session",
 		Version: "2.3.4",

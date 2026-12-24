@@ -1,10 +1,11 @@
-// Plume v2 受控「插件代管会话（Steward）」作用域、状态快照、未核实转话校验与会话观察事件。
+// Plume v2 受控「插件代管会话（Steward）」作用域、强类型实时运行态帧（session.live）与生命周期载荷定义。
 package pluginapi
 
 import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
@@ -94,34 +95,154 @@ func (n StewardTurnNotice) Validate() error {
 	return nil
 }
 
-// SessionEventBody 是宿主发往观察者的 session.event 通知载荷。
-type SessionEventBody struct {
-	Event     string          `json:"event"`
-	SessionID string          `json:"sessionId"`
-	Draft     string          `json:"draft,omitempty"`
-	Payload   json.RawMessage `json:"payload,omitempty"`
+const (
+	// MaxLiveActiveTools 限制单帧 SessionLiveFrame 携带的活跃工具槽位最大数量（超出时由 ActiveToolsTotal 体现总数）。
+	MaxLiveActiveTools = 16
+	// MaxLiveToolSummaryRunes 限制单个 LiveToolSlot.Summary 的最大 Unicode 码点数。
+	MaxLiveToolSummaryRunes = 256
+	// MaxLiveRetryReasonRunes 限制 LiveRetryState.Reason 的最大 Unicode 码点数。
+	MaxLiveRetryReasonRunes = 256
+)
+
+// SessionLivePhase 表示 session.live 实时运行态帧的主展示阶段。
+// 主阶段冲突裁决优先级固定为：waiting_approval > compacting > tools > streaming > thinking > idle。
+type SessionLivePhase string
+
+// LivePhaseIdle 等常量定义 session.live 支持的 6 种主阶段枚举。
+const (
+	LivePhaseIdle            SessionLivePhase = "idle"
+	LivePhaseThinking        SessionLivePhase = "thinking"
+	LivePhaseStreaming       SessionLivePhase = "streaming"
+	LivePhaseTools           SessionLivePhase = "tools"
+	LivePhaseWaitingApproval SessionLivePhase = "waiting_approval"
+	LivePhaseCompacting      SessionLivePhase = "compacting"
+)
+
+// ValidSessionLivePhase 报告 p 是否为合法的 session.live 主阶段枚举。
+func ValidSessionLivePhase(p SessionLivePhase) bool {
+	return SessionLivePhasePriority(p) >= 0
 }
 
-// DecodeSessionEventBody 严格解码 session.event 通知载荷。
-func DecodeSessionEventBody(raw json.RawMessage) (SessionEventBody, error) {
-	root, err := parseWireObject(raw, CodeInvalidArgument, "session.event", []string{"event", "sessionId"}, []string{"draft", "payload"})
-	if err != nil {
-		return SessionEventBody{}, err
+// SessionLivePhasePriority 返回主阶段冲突裁决优先级（值越大优先级越高，非法阶段返回 -1）。
+// 固定顺序：waiting_approval(5) > compacting(4) > tools(3) > streaming(2) > thinking(1) > idle(0)。
+func SessionLivePhasePriority(p SessionLivePhase) int {
+	switch p {
+	case LivePhaseWaitingApproval:
+		return 5
+	case LivePhaseCompacting:
+		return 4
+	case LivePhaseTools:
+		return 3
+	case LivePhaseStreaming:
+		return 2
+	case LivePhaseThinking:
+		return 1
+	case LivePhaseIdle:
+		return 0
+	default:
+		return -1
 	}
-	r := strictjson.FieldReader{Node: root}
-	ev := SessionEventBody{
-		Event:     r.ReqStr("event"),
-		SessionID: r.ReqStr("sessionId"),
-		Draft:     r.OptStr("draft"),
-		Payload:   r.RawMax("payload", false, false, MaxPayloadBytes),
+}
+
+// LiveToolSlot 描述 session.live 帧中单个正在执行或刚结束的工具槽位状态。
+type LiveToolSlot struct {
+	CallID  string `json:"callId"`
+	Name    string `json:"name"`
+	Status  string `json:"status"` // "pending" | "running" | "done" | "error"
+	Summary string `json:"summary,omitempty"`
+}
+
+// ValidLiveToolStatus 报告 s 是否为合法的实时工具槽位状态（pending / running / done / error）。
+func ValidLiveToolStatus(s string) bool {
+	return s == "pending" || s == "running" || s == "done" || s == "error"
+}
+
+// LiveRetryState 描述 session.live 帧中的重试退避状态。
+type LiveRetryState struct {
+	Attempt     int    `json:"attempt"`
+	MaxAttempts int    `json:"maxAttempts,omitempty"`
+	DelayMs     int64  `json:"delayMs,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+// SessionLiveFrame 是宿主经 session.live（仅 notify）向观察者推送的强类型会话实时运行态与节流增量帧。
+type SessionLiveFrame struct {
+	SessionID        string           `json:"sessionId"`
+	Seq              uint64           `json:"seq"`
+	TurnID           string           `json:"turnId,omitempty"`
+	StepIndex        int              `json:"stepIndex,omitempty"`
+	StreamGen        uint64           `json:"streamGen,omitempty"`
+	Reset            bool             `json:"reset,omitempty"`
+	Gap              bool             `json:"gap,omitempty"`
+	Phase            SessionLivePhase `json:"phase"`
+	Running          bool             `json:"running"`
+	Done             bool             `json:"done"`
+	Active           bool             `json:"active"`
+	WaitingCount     int              `json:"waitingCount,omitempty"`
+	ActiveTools      []LiveToolSlot   `json:"activeTools,omitempty"`
+	ActiveToolsTotal int              `json:"activeToolsTotal,omitempty"`
+	Retry            *LiveRetryState  `json:"retry,omitempty"`
+	StartedAtMs      int64            `json:"startedAtMs,omitempty"`
+	FinishedAtMs     int64            `json:"finishedAtMs,omitempty"`
+	ObservedAtMs     int64            `json:"observedAtMs,omitempty"`
+	TextDelta        string           `json:"textDelta,omitempty"`
+}
+
+// Validate 校验 SessionLiveFrame 的会话标识、主阶段、槽位上限、UTF-8 文本与 256 KiB 整帧预算。
+func (f SessionLiveFrame) Validate() error {
+	if !manifestcheck.IsValidOpaqueRef(f.SessionID) {
+		return NewError(CodeInvalidArgument, "session.live requires valid sessionId")
 	}
-	if r.Err != nil {
-		return SessionEventBody{}, NewError(CodeInvalidArgument, "session.event: "+r.Err.Error())
+	if f.Seq > uint64(MaxSafeInt) || f.StreamGen > uint64(MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "session.live seq or streamGen out of safe range")
 	}
-	if !manifestcheck.IsValidOpaqueRef(ev.Event) || !manifestcheck.IsValidOpaqueRef(ev.SessionID) {
-		return SessionEventBody{}, NewError(CodeInvalidArgument, "invalid session.event event or sessionId")
+	if f.TurnID != "" && !manifestcheck.IsValidOpaqueRef(f.TurnID) {
+		return NewError(CodeInvalidArgument, "session.live has invalid turnId")
 	}
-	return ev, nil
+	if f.StepIndex < 0 || f.WaitingCount < 0 {
+		return NewError(CodeInvalidArgument, "session.live stepIndex and waitingCount must be non-negative")
+	}
+	if !ValidSessionLivePhase(f.Phase) {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported session.live phase %q", f.Phase))
+	}
+	if len(f.ActiveTools) > MaxLiveActiveTools {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("session.live activeTools exceeds %d items", MaxLiveActiveTools))
+	}
+	if f.ActiveToolsTotal < 0 || (f.ActiveToolsTotal > 0 && f.ActiveToolsTotal < len(f.ActiveTools)) {
+		return NewError(CodeInvalidArgument, "session.live activeToolsTotal invalid")
+	}
+	for _, slot := range f.ActiveTools {
+		if !manifestcheck.IsValidOpaqueRef(slot.CallID) || !manifestcheck.IsValidDisplayText(slot.Name, 1, 128) || !ValidLiveToolStatus(slot.Status) {
+			return NewError(CodeInvalidArgument, "session.live activeTool has invalid callId, name, or status")
+		}
+		if !utf8.ValidString(slot.Summary) || strings.ContainsRune(slot.Summary, '\x00') || utf8.RuneCountInString(slot.Summary) > MaxLiveToolSummaryRunes {
+			return NewError(CodeInvalidArgument, "session.live activeTool summary invalid or exceeds 256 runes")
+		}
+	}
+	if f.Retry != nil {
+		if f.Retry.Attempt < 0 || f.Retry.MaxAttempts < 0 || !manifestcheck.IsSafeNonNegInt64(f.Retry.DelayMs, MaxSafeInt) {
+			return NewError(CodeInvalidArgument, "session.live retry counters or delayMs invalid")
+		}
+		if !utf8.ValidString(f.Retry.Reason) || strings.ContainsRune(f.Retry.Reason, '\x00') || utf8.RuneCountInString(f.Retry.Reason) > MaxLiveRetryReasonRunes {
+			return NewError(CodeInvalidArgument, "session.live retry reason invalid or exceeds 256 runes")
+		}
+	}
+	if !manifestcheck.IsSafeNonNegInt64(f.StartedAtMs, MaxSafeInt) ||
+		!manifestcheck.IsSafeNonNegInt64(f.FinishedAtMs, MaxSafeInt) ||
+		!manifestcheck.IsSafeNonNegInt64(f.ObservedAtMs, MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "session.live timestamps out of safe range")
+	}
+	if !utf8.ValidString(f.TextDelta) || len(f.TextDelta) > MaxPayloadBytes {
+		return NewError(CodeInvalidArgument, "session.live textDelta invalid or exceeds 256 KiB limit")
+	}
+	// 因为 encoding/json 会将 '<'/'>'/'&' 与控制字符 6 倍转义为 \u00XX，且 16 个工具槽位可额外占用数十 KiB，
+	// 所以 TextDelta 超过 32 KiB 或同时携带工具槽位时执行精确序列化体积校验，避免 256 KiB 线帧上限被转义膨胀绕过。
+	if len(f.TextDelta) > 32*1024 || (len(f.ActiveTools) > 0 && len(f.TextDelta) > 0) {
+		if encoded, err := json.Marshal(f); err != nil || len(encoded) > MaxPayloadBytes {
+			return NewError(CodeInvalidArgument, "session.live frame exceeds 256 KiB limit")
+		}
+	}
+	return nil
 }
 
 // NavSlot 表示侧栏两大自定义导航入口槽位：顶部横向胶囊栏与新对话下方快捷列表。
@@ -151,10 +272,7 @@ func ValidNavPlacement(p NavPlacement) bool {
 	return p == NavPlacementAny || p == NavPlacementTopBar || p == NavPlacementShortcutList
 }
 
-// V2_2Range 是 Plume v2.2 协议版本区间 [2.0, 2.2]（向后兼容 v2.0/v2.1 插件）。
-var V2_2Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 2}
-
-// v2.2 通用桌面交互、全局快捷键、屏幕采集/贴图、剪贴板与受控导出能力枚举。
+// 通用桌面交互、全局快捷键、屏幕采集/贴图、剪贴板与受控导出能力枚举。
 const (
 	CapGlobalShortcut Capability = "global.shortcut"
 	CapScreenCapture  Capability = "screen.capture"
@@ -163,14 +281,156 @@ const (
 	CapFilesExport    Capability = "files.export"
 )
 
-// StateScopeShortcut 是 state.sync 用于向注册插件投递全局快捷键触发通知的作用域标识。
-const StateScopeShortcut = "shortcut"
-
-// ShortcutTriggeredEvent 是宿主在用户按下全局快捷键后经 state.sync(scope="shortcut") 下发的载荷。
+// ShortcutTriggeredEvent 是宿主在用户按下全局快捷键后经 host.callback("shortcut.triggered") 下发的载荷。
 type ShortcutTriggeredEvent struct {
 	ID           string `json:"id"`
 	Accelerator  string `json:"accelerator,omitempty"`
 	GestureToken string `json:"gestureToken,omitempty"`
+}
+
+// TurnStartedPayload 描述 turn.started 事件的结构化载荷（回合标识、可选父会话标识与毫秒时间戳）。
+type TurnStartedPayload struct {
+	TurnID      string `json:"turnId,omitempty"`
+	ParentID    string `json:"parentId,omitempty"`
+	TimestampMs int64  `json:"timestampMs,omitempty"`
+}
+
+// Validate 校验 turn.started 载荷的标识与时间戳安全区间。
+func (p TurnStartedPayload) Validate() error {
+	if p.TurnID != "" && !manifestcheck.IsValidOpaqueRef(p.TurnID) {
+		return NewError(CodeInvalidArgument, "turn.started payload turnId invalid")
+	}
+	if p.ParentID != "" && !manifestcheck.IsValidOpaqueRef(p.ParentID) {
+		return NewError(CodeInvalidArgument, "turn.started payload parentId invalid")
+	}
+	if !manifestcheck.IsSafeNonNegInt64(p.TimestampMs, MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "turn.started payload timestampMs out of safe range")
+	}
+	return nil
+}
+
+// DecodeTurnStartedPayload 从 turn.started 事件中解码并校验 TurnStartedPayload；载荷省略 turnId 时自动回填 ev.TurnID。
+func DecodeTurnStartedPayload(ev HookEvent) (TurnStartedPayload, error) {
+	if ev.Name != EventTurnStarted {
+		return TurnStartedPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventTurnStarted, ev.Name))
+	}
+	if len(ev.Payload) == 0 {
+		out := TurnStartedPayload{TurnID: ev.TurnID}
+		return out, out.Validate()
+	}
+	if len(ev.Payload) > MaxPayloadBytes {
+		return TurnStartedPayload{}, NewError(CodeInvalidArgument, "turn.started payload exceeds 256 KiB limit")
+	}
+	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "turn.started payload", nil, []string{"turnId", "parentId", "timestampMs"})
+	if err != nil {
+		return TurnStartedPayload{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := TurnStartedPayload{
+		TurnID:   strings.TrimSpace(r.OptStr("turnId")),
+		ParentID: strings.TrimSpace(r.OptStr("parentId")),
+	}
+	if r.Err != nil {
+		return TurnStartedPayload{}, NewError(CodeInvalidArgument, "turn.started payload: "+r.Err.Error())
+	}
+	if ts, ok, err := root.OptInt64("timestampMs"); err != nil {
+		return TurnStartedPayload{}, NewError(CodeInvalidArgument, "turn.started payload: "+err.Error())
+	} else if ok {
+		out.TimestampMs = ts
+	}
+	if out.TurnID == "" {
+		out.TurnID = ev.TurnID
+	} else if ev.TurnID != "" && out.TurnID != ev.TurnID {
+		return TurnStartedPayload{}, NewError(CodeInvalidArgument, "turn.started payload turnId mismatches hook event turnId")
+	}
+	if err := out.Validate(); err != nil {
+		return TurnStartedPayload{}, err
+	}
+	return out, nil
+}
+
+// SessionFocusChangedPayload 描述 session.focus_changed 事件的结构化载荷（仅携带窗格标识，不披露工作目录路径）。
+type SessionFocusChangedPayload struct {
+	PaneID string `json:"paneId,omitempty"`
+}
+
+// Validate 校验窗格焦点变更载荷中的窗格标识合法性。
+func (p SessionFocusChangedPayload) Validate() error {
+	if p.PaneID != "" && !manifestcheck.IsValidOpaqueRef(p.PaneID) {
+		return NewError(CodeInvalidArgument, "session.focus_changed paneId invalid")
+	}
+	return nil
+}
+
+// DecodeSessionFocusChangedPayload 从 session.focus_changed 事件中解码并校验 SessionFocusChangedPayload；载荷为空时返回零值且无错。
+func DecodeSessionFocusChangedPayload(ev HookEvent) (SessionFocusChangedPayload, error) {
+	if ev.Name != EventSessionFocusChanged {
+		return SessionFocusChangedPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventSessionFocusChanged, ev.Name))
+	}
+	if len(ev.Payload) == 0 {
+		return SessionFocusChangedPayload{}, nil
+	}
+	if len(ev.Payload) > MaxPayloadBytes {
+		return SessionFocusChangedPayload{}, NewError(CodeInvalidArgument, "session.focus_changed payload exceeds 256 KiB limit")
+	}
+	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "session.focus_changed payload", nil, []string{"paneId"})
+	if err != nil {
+		return SessionFocusChangedPayload{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := SessionFocusChangedPayload{PaneID: strings.TrimSpace(r.OptStr("paneId"))}
+	if r.Err != nil {
+		return SessionFocusChangedPayload{}, NewError(CodeInvalidArgument, "session.focus_changed payload: "+r.Err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return SessionFocusChangedPayload{}, err
+	}
+	return out, nil
+}
+
+// SessionArchivedPayload 描述 session.archived 事件的结构化载荷，显式区分归档（archived=true）与取消归档（archived=false）。
+// 宿主向无当前会话路径读取权的订阅者投递时仅清零 CWD、完整保留 Archived 布尔值。
+type SessionArchivedPayload struct {
+	Archived bool   `json:"archived"`
+	CWD      string `json:"cwd,omitempty"`
+}
+
+// Validate 校验归档事件载荷的可选受控目录快照合法性。
+func (p SessionArchivedPayload) Validate() error {
+	if len(p.CWD) > maxLifecyclePathBytes || strings.ContainsRune(p.CWD, '\x00') {
+		return NewError(CodeInvalidArgument, "session.archived payload cwd invalid")
+	}
+	return nil
+}
+
+// DecodeSessionArchivedPayload 从 session.archived 事件中严格解码并校验 SessionArchivedPayload（要求显式包含布尔 archived 字段）。
+func DecodeSessionArchivedPayload(ev HookEvent) (SessionArchivedPayload, error) {
+	if ev.Name != EventSessionArchived {
+		return SessionArchivedPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventSessionArchived, ev.Name))
+	}
+	if len(ev.Payload) == 0 || len(ev.Payload) > MaxPayloadBytes {
+		return SessionArchivedPayload{}, NewError(CodeInvalidArgument, "session.archived requires non-empty payload within 256 KiB")
+	}
+	root, err := parseWireObject(ev.Payload, CodeInvalidArgument, "session.archived payload", []string{"archived"}, []string{"cwd"})
+	if err != nil {
+		return SessionArchivedPayload{}, err
+	}
+	archived, err := root.Get("archived").AsBool()
+	if err != nil {
+		return SessionArchivedPayload{}, NewError(CodeInvalidArgument, "session.archived payload: archived must be a boolean")
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := SessionArchivedPayload{
+		Archived: archived,
+		CWD:      strings.TrimSpace(r.OptStr("cwd")),
+	}
+	if r.Err != nil {
+		return SessionArchivedPayload{}, NewError(CodeInvalidArgument, "session.archived payload: "+r.Err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return SessionArchivedPayload{}, err
+	}
+	return out, nil
 }
 
 // SettingsNavGroup 表示插件设置页在宿主设置弹窗左侧导航栏中的分组位置。
@@ -247,7 +507,7 @@ func DecodeStateSyncBody(raw json.RawMessage) (StateSyncBody, error) {
 
 func isValidStateSyncScope(scope string) bool {
 	switch scope {
-	case "settings", "store", "sessionStore", StateScopeLocale, StateScopeShortcut:
+	case "settings", "store", "sessionStore", StateScopeLocale:
 		return true
 	default:
 		return false

@@ -65,7 +65,7 @@ func TestShouldClearPluginNativeMountsOnInstanceStopped(t *testing.T) {
 			ID:              pid,
 			DisplayName:     "Mount Gen Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots:         []pluginapi.UISlotDecl{{ID: "panel", Kind: pluginapi.UISlotPanel, Title: "Panel"}},
@@ -784,7 +784,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "StartPane FingerPrint Probe",
 			Description:     "Test StartPaneFingerprint domain notification",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},
@@ -795,7 +795,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, in io.Reader, out io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: startItemPluginID, Version: "1.0.0", API: pluginapi.V2_2Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: startItemPluginID, Version: "1.0.0", API: pluginapi.V2_12Range})
 			_ = srv.OnStarted(func(startedCtx context.Context, host *pluginsdk.Host) {
 				go func() {
 					select {
@@ -900,19 +900,21 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 			ID:              "plume.turn-finished-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Turn Finished Probe",
-			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
-			Events:          []pluginapi.EventHook{pluginapi.EventTurnFinished},
+			Events:          []pluginapi.EventHook{pluginapi.EventTurnStarted, pluginapi.EventTurnFinished},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
 			srv := pluginsdk.New(pluginapi.Identity{ID: "plume.turn-finished-probe", Version: "1.0.0"})
-			_ = srv.OnHook(string(pluginapi.EventTurnFinished), func(_ context.Context, ev pluginapi.HookEvent) error {
+			record := func(_ context.Context, ev pluginapi.HookEvent) error {
 				evMu.Lock()
 				gotEvents = append(gotEvents, ev)
 				evMu.Unlock()
 				return nil
-			})
+			}
+			_ = srv.OnHook(string(pluginapi.EventTurnStarted), record)
+			_ = srv.OnHook(string(pluginapi.EventTurnFinished), record)
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
@@ -933,21 +935,60 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 	})
 
 	before := h.app.Signals.Signal(kit.DomainSidebar).Peek()
+	h.app.publishTurnStarted("s-1", "parent-0", "/tmp/unused")
 	h.app.publishTurnFinished("s-1", "completed")
 	after := h.app.Signals.Signal(kit.DomainSidebar).Peek()
 	if after <= before {
 		t.Fatalf("publishTurnFinished 必须同步通知 kit.DomainSidebar：before=%d after=%d", before, after)
 	}
-	h.applyUntil("收到 turn.finished 生命周期事件", func() bool {
+	h.applyUntil("收到 turn.started 与 turn.finished 生命周期事件", func() bool {
 		evMu.Lock()
 		defer evMu.Unlock()
-		return len(gotEvents) > 0
+		return len(gotEvents) >= 2
 	})
 	evMu.Lock()
-	ev := gotEvents[0]
+	evStart := gotEvents[0]
+	evEnd := gotEvents[1]
 	evMu.Unlock()
-	if ev.Name != pluginapi.EventTurnFinished || ev.SessionID != "s-1" || ev.Outcome != pluginapi.OutcomeCompleted {
-		t.Fatalf("publishTurnFinished 应广播 turn.finished(completed)，got=%+v", ev)
+	if evStart.Name != pluginapi.EventTurnStarted || evStart.SessionID != "s-1" || evStart.TurnID == "" {
+		t.Fatalf("publishTurnStarted 应广播 turn.started 生命周期事件，got=%+v", evStart)
+	}
+	startPayload, err := pluginapi.DecodeTurnStartedPayload(evStart)
+	if err != nil || startPayload.ParentID != "parent-0" || startPayload.TimestampMs <= 0 {
+		t.Fatalf("turn.started 载荷异常: payload=%+v err=%v", startPayload, err)
+	}
+	if evEnd.Name != pluginapi.EventTurnFinished || evEnd.SessionID != "s-1" || evEnd.Outcome != pluginapi.OutcomeCompleted {
+		t.Fatalf("publishTurnFinished 应广播 turn.finished(completed)，got=%+v", evEnd)
+	}
+
+	// 验证 turn.finished 失败摘要先经 redact.Text 脱敏再按 1024 runes 截断，绝不向插件透出明文凭据。
+	const rawSecret = "sk-proj-1234567890abcdef1234567890"
+	h.app.Views["s-err"] = &state.SessionView{
+		Id: "s-err",
+		Messages: []*state.ChatMessage{{
+			Failed: "Authorization: Bearer " + rawSecret + " " + strings.Repeat("x", 1200),
+		}},
+	}
+	h.app.publishTurnFinished("s-err", "failed")
+	h.applyUntil("收到脱敏后的 turn.finished(failed) 生命周期事件", func() bool {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return len(gotEvents) >= 3
+	})
+	evMu.Lock()
+	evFail := gotEvents[2]
+	evMu.Unlock()
+	if evFail.Name != pluginapi.EventTurnFinished || evFail.SessionID != "s-err" || evFail.Outcome != pluginapi.OutcomeFailed {
+		t.Fatalf("失败回合应广播 turn.finished(failed)，got=%+v", evFail)
+	}
+	if strings.Contains(evFail.Error, rawSecret) {
+		t.Fatalf("turn.finished Error 未经 redact.Text 脱敏，泄露明文凭据: %q", evFail.Error)
+	}
+	if !strings.Contains(evFail.Error, "[secret]") {
+		t.Fatalf("turn.finished Error 应包含脱敏占位符 [secret]，got=%q", evFail.Error)
+	}
+	if len([]rune(evFail.Error)) > 1024 {
+		t.Fatalf("turn.finished Error 超过 1024 runes 上限: len=%d", len([]rune(evFail.Error)))
 	}
 }
 
@@ -974,7 +1015,7 @@ func TestMapPluginOverviewPreservesDesiredEnabledAndPhase(t *testing.T) {
 		Version:         "1.0.0",
 		DisplayName:     "Faulty Worker",
 		Description:     "验证隔离受阻外部插件的目录投影字段透传",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
@@ -1438,7 +1479,7 @@ func TestRailMeterPublishNotifiesDomainPluginsAndUpdatesMeters(t *testing.T) {
 			ID:              "plume.rail-meter-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Rail Meter Probe",
-			API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapUIPublish}},

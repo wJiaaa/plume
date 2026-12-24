@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/plugin/host/capgate"
 )
 
 type blockingHostWriteCloser struct {
@@ -457,13 +459,36 @@ func TestConcurrentFourChannelRPCAndPreciseCancel(t *testing.T) {
 	}
 }
 
-// 验证 CallTool 接收 tool.progress 流式回调并续期活动计时器，以及静默超时触发 cancel。
-func TestCallToolProgressStreamingAndTimerRenewal(t *testing.T) {
-	h := newMockPipeHarness(t, Callbacks{PluginID: "com.example.prog", Generation: "inst:1"})
-	h.tr.toolIdleTimeout = 100 * time.Millisecond
+// 验证 CallTool 接收 tool.progress 流式回调、无默认空闲超时误杀，以及调用方 deadline/取消能立即级联取消在途能力请求。
+func TestCallToolProgressStreamingSilentWaitAndCallerCancellation(t *testing.T) {
+	capStarted := make(chan struct{}, 1)
+	capCancelled := make(chan struct{}, 1)
+	gate := capgate.NewGate(nil, capgate.QuotaConfig{MaxRequests: 60, Window: time.Second})
+	gate.Register(pluginapi.CapModelImage, func(ctx context.Context, _ capgate.Request) (json.RawMessage, error) {
+		capStarted <- struct{}{}
+		<-ctx.Done()
+		capCancelled <- struct{}{}
+		return nil, ctx.Err()
+	})
+	h := newMockPipeHarness(t, Callbacks{
+		PluginID:         "com.example.prog",
+		Generation:       "inst:1",
+		CapabilityRouter: gate,
+		Caller: func() capgate.CallerIdentity {
+			return capgate.CallerIdentity{
+				PluginID: "com.example.prog",
+				Capabilities: []pluginapi.CapabilityGrant{
+					{Name: pluginapi.CapModelImage},
+				},
+			}
+		},
+	})
 
-	cancelCh := make(chan string, 1)
+	cancelCh := make(chan string, 4)
+	silentStarted := make(chan struct{}, 1)
+	releaseSilent := make(chan struct{})
 	go func() {
+		var seq uint64
 		for {
 			env, err := pluginapi.ReadFrame(h.inR)
 			if err != nil {
@@ -482,12 +507,10 @@ func TestCallToolProgressStreamingAndTimerRenewal(t *testing.T) {
 			if err != nil {
 				continue
 			}
-			if tc.Tool == "stream_ok" {
+			switch tc.Tool {
+			case "stream_ok":
 				go func(id, callID string) {
-					ticker := time.NewTicker(35 * time.Millisecond)
-					defer ticker.Stop()
 					for step := 1; step <= 5; step++ {
-						<-ticker.C
 						pb, _ := json.Marshal(pluginapi.ToolProgress{
 							CallID:  callID,
 							Stage:   fmt.Sprintf("step-%d", step),
@@ -502,10 +525,36 @@ func TestCallToolProgressStreamingAndTimerRenewal(t *testing.T) {
 						Body: json.RawMessage(`{"content":"streamed-complete"}`),
 					})
 				}(env.ID, tc.CallID)
+			case "silent_wait_ok":
+				go func(id string) {
+					silentStarted <- struct{}{}
+					<-releaseSilent
+					_ = h.writePluginFrame(pluginapi.Envelope{
+						V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: id, OK: pluginapi.BoolPtr(true),
+						Body: json.RawMessage(`{"content":"silent-complete"}`),
+					})
+				}(env.ID)
+			case "cap_cancel_wait":
+				seq++
+				pID := pluginapi.FormatRequestID('p', seq)
+				go func(callID, pReqID string) {
+					rawCap, _ := json.Marshal(pluginapi.CapabilityRequest{
+						Capability: pluginapi.CapModelImage,
+						Action:     "generate",
+						CallID:     callID,
+						SessionID:  "sess-img",
+						Payload:    json.RawMessage(`{"prompt":"snow map"}`),
+					})
+					_ = h.writePluginFrame(pluginapi.Envelope{
+						V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: pReqID,
+						Op: pluginapi.OpCapabilityRequest, TimeoutMs: pluginapi.MaxTimeoutMs, Body: rawCap,
+					})
+				}(tc.CallID, pID)
 			}
 		}
 	}()
 
+	// 1. 流式 tool.progress 正常按序送达并完成。
 	var (
 		progMu sync.Mutex
 		stages []string
@@ -520,7 +569,7 @@ func TestCallToolProgressStreamingAndTimerRenewal(t *testing.T) {
 		progMu.Unlock()
 	})
 	if err != nil {
-		t.Fatalf("streamed CallTool should succeed via progress renewal, got %v", err)
+		t.Fatalf("streamed CallTool should succeed, got %v", err)
 	}
 	if res.Content != "streamed-complete" {
 		t.Fatalf("unexpected content %q", res.Content)
@@ -532,8 +581,72 @@ func TestCallToolProgressStreamingAndTimerRenewal(t *testing.T) {
 		t.Fatalf("progress stages = %q, want step-1..step-5", gotStages)
 	}
 
-	_, err = h.tr.CallTool(context.Background(), pluginapi.ToolCall{
-		CallID: "call-hang-1",
+	// 2. 静默阻塞期间（零 tool.progress）不得触发传输层空闲误杀，直至插件完成返回。
+	type callOut struct {
+		res pluginapi.ToolResult
+		err error
+	}
+	silentOut := make(chan callOut, 1)
+	go func() {
+		r, e := h.tr.CallTool(context.Background(), pluginapi.ToolCall{
+			CallID: "call-silent-1",
+			Tool:   "silent_wait_ok",
+			Input:  json.RawMessage(`{}`),
+		}, nil)
+		silentOut <- callOut{res: r, err: e}
+	}()
+	select {
+	case <-silentStarted:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for silent_wait_ok to start")
+	}
+	close(releaseSilent)
+	select {
+	case out := <-silentOut:
+		if out.err != nil || out.res.Content != "silent-complete" {
+			t.Fatalf("silent CallTool failed: res=%+v err=%v", out.res, out.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for silent_wait_ok completion")
+	}
+
+	// 3. 调用方显式取消时，宿主侧同 CallID 的在途 capability.request 必须立即级联取消，同时向插件发送 cancel。
+	cancelCtx, cancelTool := context.WithCancel(context.Background())
+	capToolOut := make(chan error, 1)
+	go func() {
+		_, e := h.tr.CallTool(cancelCtx, pluginapi.ToolCall{
+			CallID: "call-cap-cancel-1",
+			Tool:   "cap_cancel_wait",
+			Input:  json.RawMessage(`{}`),
+		}, nil)
+		capToolOut <- e
+	}()
+	select {
+	case <-capStarted:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for model.image capability to start")
+	}
+	cancelTool()
+	select {
+	case <-capCancelled:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for host capability cascade cancellation")
+	}
+	assertCode(t, <-capToolOut, pluginapi.CodeCancelled)
+	select {
+	case cid := <-cancelCh:
+		if !strings.HasPrefix(cid, "h:") {
+			t.Fatalf("expected h: cancel id, got %q", cid)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for cancel notify after caller cancel")
+	}
+
+	// 4. 调用方显式设置 deadline 时，超时后返回 deadline_exceeded 并通知插件取消。
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer dlCancel()
+	_, err = h.tr.CallTool(dlCtx, pluginapi.ToolCall{
+		CallID: "call-deadline-1",
 		Tool:   "silent_hang",
 		Input:  json.RawMessage(`{}`),
 	}, nil)
@@ -544,6 +657,6 @@ func TestCallToolProgressStreamingAndTimerRenewal(t *testing.T) {
 			t.Fatalf("expected h: cancel id, got %q", cid)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for cancel after idle timeout")
+		t.Fatal("timed out waiting for cancel after caller deadline")
 	}
 }

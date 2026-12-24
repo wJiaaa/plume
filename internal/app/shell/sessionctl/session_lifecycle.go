@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -17,7 +16,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
-	pluginruntime "plume/internal/plugin/runtime"
 )
 
 // SyncPopoutPanelsForCWD 同步工作目录与 cleanScope 重叠的非当前会话独立面板弹出窗（文件、Git 与预览）。
@@ -145,8 +143,8 @@ func (s *Controller) PublishSessionLifecycle(kind, sessionID, paneID string) {
 		s.PublishSessionOpened(sid)
 	case string(pluginapi.EventSessionClosed):
 		s.PublishSessionClosed(sid)
-	case "pane.focus_changed":
-		s.PublishPaneFocusChanged(sid, paneID, s.App.SessionCWD(sid))
+	case string(pluginapi.EventSessionFocusChanged):
+		s.PublishPaneFocusChanged(sid, paneID)
 	}
 }
 
@@ -176,7 +174,7 @@ func (s *Controller) PublishSidebarSessionLifecycle(kind, sessionID, _, projectI
 }
 
 // PublishSessionArchiveOrDelete 将单次归档或删除转换映射为唯一一次事件发布；
-// 已处于归档态的非删除调用不重复广播，取消归档由 PublishSidebarSessionLifecycle 单独发送 archived=false 观察载荷。
+// 已处于归档态的非删除调用不重复广播，取消归档由 PublishSidebarSessionLifecycle 单独发布 archived=false 的 session.archived 事件。
 func (s *Controller) PublishSessionArchiveOrDelete(sessionID string, deleted, wasArchived bool) {
 	if s == nil || s.App == nil {
 		return
@@ -273,7 +271,8 @@ func (s *Controller) PublishSessionClosed(sessionID string) {
 }
 
 // PublishSessionArchived 处理会话归档与取消归档事件：
-// 归档发布一次 session.archived 钩子；取消归档仅发布 archived=false 观察载荷而不触发清理钩子，随后统一交由工作树归档编排器。
+// 无论 archived 为 true 或 false，统一经 PublishLifecycleHook 发布携带显式 Archived 与 CWD 的 session.archived 事件，
+// 随后交由工作树归档编排器处理。
 func (s *Controller) PublishSessionArchived(sessionID, projectID, cwd string, archived bool) {
 	if s == nil || s.App == nil {
 		return
@@ -282,30 +281,28 @@ func (s *Controller) PublishSessionArchived(sessionID, projectID, cwd string, ar
 	if sid == "" {
 		return
 	}
-	if archived {
-		if s.PublishLifecycleHook != nil {
-			snapCWD := strings.TrimSpace(cwd)
-			if snapCWD == "" {
-				snapCWD = s.App.SessionCWD(sid)
-			}
+	if s.PublishLifecycleHook != nil {
+		snapCWD := strings.TrimSpace(cwd)
+		if snapCWD == "" {
+			snapCWD = s.App.SessionCWD(sid)
+		}
+		if raw, err := json.Marshal(pluginapi.SessionArchivedPayload{
+			Archived: archived,
+			CWD:      snapCWD,
+		}); err == nil {
 			s.PublishLifecycleHook(pluginapi.HookEvent{
 				Name:      pluginapi.EventSessionArchived,
 				SessionID: sid,
-				Payload:   marshalSessionPathPayload(snapCWD),
+				Payload:   raw,
 			})
 		}
-	} else if s.PublishObservation != nil {
-		// 恢复归档不触发 session.archived 清理钩子，仅以 archived=false 通知观察流与工作树恢复器。
-		f := false
-		s.PublishObservation(string(pluginapi.EventSessionArchived), sid, pluginruntime.SessionLifecyclePayload{
-			Archived: &f,
-		}.WithTimestamp(time.Now()))
 	}
 	s.HandleWorktreeArchive(sid, projectID, cwd, archived)
 	s.App.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
 }
 
-// PublishSessionDeleted 发布会话删除事件、串行取消在途归档并清理工作树，随后通知外部订阅方（须在 UI 主线程调用）。
+// PublishSessionDeleted 发布会话删除事件（携带删前捕获的可信归属与工作目录快照）、
+// 串行取消在途归档并清理工作树，随后通知外部订阅方（须在 UI 主线程调用）。
 func (s *Controller) PublishSessionDeleted(sessionID string) {
 	if s == nil || s.App == nil {
 		return
@@ -314,14 +311,10 @@ func (s *Controller) PublishSessionDeleted(sessionID string) {
 	if sid == "" {
 		return
 	}
-	// 在工作树清理与会话内存快照移除前捕获目录快照，供具备 sessions.read 能力的订阅者完成 SessionEnd 收尾。
-	snapCWD := s.App.SessionCWD(sid)
-	if s.PublishLifecycleHook != nil {
-		s.PublishLifecycleHook(pluginapi.HookEvent{
-			Name:      pluginapi.EventSessionDeleted,
-			SessionID: sid,
-			Payload:   marshalSessionPathPayload(snapCWD),
-		})
+	// 在工作树清理与会话内存快照移除前消费预捕获的归属与目录快照，供宿主按权限路由与收尾。
+	snap := s.takeDeletedSnapshot(sid)
+	if s.PublishSessionDeletedHook != nil {
+		s.PublishSessionDeletedHook(sid, snap.owner, snap.cwd)
 	}
 	s.OnWorktreeSessionDeleted(sid)
 	if s.OnSessionDeletedNotify != nil {
@@ -330,18 +323,24 @@ func (s *Controller) PublishSessionDeleted(sessionID string) {
 	s.App.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
 }
 
-// PublishPaneFocusChanged 发布双分屏窗格焦点切换观察载荷。
-func (s *Controller) PublishPaneFocusChanged(sessionID, paneID, cwd string) {
+// PublishPaneFocusChanged 发布双分屏窗格焦点切换生命周期事件（仅携带 paneId，严禁暴露 cwd）。
+func (s *Controller) PublishPaneFocusChanged(sessionID, paneID string) {
 	if s == nil {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
-	if sid == "" || s.PublishObservation == nil {
+	if sid == "" || s.PublishLifecycleHook == nil {
 		return
 	}
-	s.PublishObservation("pane.focus_changed", sid, map[string]any{
-		"sessionId": sid,
-		"paneId":    strings.TrimSpace(paneID),
-		"cwd":       strings.TrimSpace(cwd),
+	raw, err := json.Marshal(pluginapi.SessionFocusChangedPayload{
+		PaneID: strings.TrimSpace(paneID),
+	})
+	if err != nil {
+		return
+	}
+	s.PublishLifecycleHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionFocusChanged,
+		SessionID: sid,
+		Payload:   raw,
 	})
 }

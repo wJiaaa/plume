@@ -117,10 +117,10 @@ func (h *pipeHarness) handshake(id, version string, reqConc int) pluginapi.Hello
 }
 
 func TestServerAllV2HandlersAndShutdown(t *testing.T) {
-	srv := NewV2(pluginapi.Identity{ID: "fixture.all", Version: "2.0.0"})
+	srv := New(pluginapi.Identity{ID: "fixture.all", Version: "2.0.0"})
 
 	hookGot := make(chan pluginapi.HookEvent, 1)
-	sessGot := make(chan pluginapi.SessionEventBody, 1)
+	liveGot := make(chan pluginapi.SessionLiveFrame, 1)
 	syncGot := make(chan pluginapi.StateSyncBody, 1)
 	unmountGot := make(chan pluginapi.UIUnmountBody, 1)
 
@@ -171,8 +171,8 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 	mustNoErr(t, srv.OnService("idx.search", func(_ context.Context, req pluginapi.ServiceCallRequest, _ *Host) (pluginapi.ServiceCallResponse, error) {
 		return pluginapi.ServiceCallResponse{Data: json.RawMessage(`{"method":"` + req.Method + `"}`)}, nil
 	}))
-	mustNoErr(t, srv.OnSessionEvent(func(_ context.Context, ev pluginapi.SessionEventBody) error {
-		sessGot <- ev
+	mustNoErr(t, srv.OnSessionLive(func(_ context.Context, frame pluginapi.SessionLiveFrame) error {
+		liveGot <- frame
 		return nil
 	}))
 	mustNoErr(t, srv.OnStateSync(func(_ context.Context, body pluginapi.StateSyncBody) error {
@@ -199,7 +199,7 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 
 	h := startServer(t, srv)
 	hr := h.handshake("fixture.all", "2.0.0", 0)
-	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 11}) || hr.Concurrency != pluginapi.DefaultToolConcurrency || hr.Nonce != testNonce {
+	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 12}) || hr.Concurrency != pluginapi.DefaultToolConcurrency || hr.Nonce != testNonce {
 		t.Fatalf("unexpected v2 hello response: %+v", hr)
 	}
 
@@ -343,12 +343,12 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 	}
 
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpHookEvent, Body: json.RawMessage(`{"name":"session.opened","eventId":"e1","sessionId":"s1"}`)})
-	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpSessionEvent, Body: json.RawMessage(`{"event":"draft","sessionId":"s1","draft":"abc"}`)})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpSessionLive, Body: json.RawMessage(`{"sessionId":"s1","seq":1,"phase":"streaming","running":true,"done":false,"active":true,"textDelta":"abc"}`)})
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpStateSync, Body: json.RawMessage(`{"scope":"settings","revision":1,"data":{"k":"v"}}`)})
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindNotify, Op: pluginapi.OpUIUnmount, Body: json.RawMessage(`{"surfaceId":"surf1","reason":"closed"}`)})
 
 	waitChan(t, hookGot, "hook.event")
-	waitChan(t, sessGot, "session.event")
+	waitChan(t, liveGot, "session.live")
 	waitChan(t, syncGot, "state.sync")
 	waitChan(t, unmountGot, "ui.unmount")
 
@@ -378,7 +378,7 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 }
 
 func TestServerCapabilityCancelTombstoneAndMonotoneIDs(t *testing.T) {
-	srv := New(pluginapi.Identity{ID: "fixture.cap", Version: "1.0.0", API: pluginapi.V2_0Range})
+	srv := New(pluginapi.Identity{ID: "fixture.cap", Version: "1.0.0", API: pluginapi.V2_12Range})
 	mustNoErr(t, srv.Tool("req_cap", testEmptySchema, func(ctx context.Context, run ToolRun) (pluginapi.ToolResult, error) {
 		cctx, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
 		defer cancel()
@@ -464,7 +464,7 @@ func TestServerCapabilityCancelTombstoneAndMonotoneIDs(t *testing.T) {
 }
 
 func TestAskHuman30mTimeoutAndUnifiedCapabilityContracts(t *testing.T) {
-	srv := NewV2(pluginapi.Identity{ID: "fixture.wire", Version: "2.0.0"})
+	srv := New(pluginapi.Identity{ID: "fixture.wire", Version: "2.0.0"})
 	mustNoErr(t, srv.Tool("check_wire", testEmptySchema, func(ctx context.Context, run ToolRun) (pluginapi.ToolResult, error) {
 		// 使用无 deadline 的 Background context 验证默认预算：human.request 30m，其余能力保持 10s。
 		ans, err := run.AskHuman(context.Background(), AskHumanRequest{Question: "confirm?"})
@@ -524,11 +524,11 @@ func TestAskHuman30mTimeoutAndUnifiedCapabilityContracts(t *testing.T) {
 	}
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: readEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"path":"a.txt","content":"ok","stamp":{"mtimeUnixNano":1,"size":2,"sha256":"` + testManifestSHA + `"}}}`)})
 
-	// 3. model.image 线协议核对。
+	// 3. model.image 线协议与长超时预算核对（tool.call 无默认 deadline 时不得退回 10s）。
 	imgEnv := h.read()
 	imgCap, err := pluginapi.DecodeCapabilityRequest(imgEnv.Body)
-	if err != nil || imgCap.Capability != pluginapi.CapModelImage || !strings.Contains(string(imgCap.Payload), `"quality":"high"`) || !strings.Contains(string(imgCap.Payload), `"count":1`) {
-		t.Fatalf("unexpected model.image request: %+v err=%v", imgCap, err)
+	if err != nil || imgCap.Capability != pluginapi.CapModelImage || imgEnv.TimeoutMs != pluginapi.MaxTimeoutMs || !strings.Contains(string(imgCap.Payload), `"quality":"high"`) || !strings.Contains(string(imgCap.Payload), `"count":1`) {
+		t.Fatalf("unexpected model.image request: env=%+v cap=%+v err=%v", imgEnv, imgCap, err)
 	}
 	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: imgEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"images":[{"ref":"media://s1/out.png","mime":"image/png","width":1024,"height":1024,"caption":"a cat"}]}}`)})
 
@@ -571,7 +571,7 @@ func TestAskHuman30mTimeoutAndUnifiedCapabilityContracts(t *testing.T) {
 
 func TestLocaleInitialAndDynamicSync(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "en-US")
-	srv := NewV2(pluginapi.Identity{ID: "fixture.locale", Version: "2.0.0"})
+	srv := New(pluginapi.Identity{ID: "fixture.locale", Version: "2.0.0"})
 	if got := srv.Locale(); got != pluginapi.LocaleEn {
 		t.Fatalf("expected initial PLUME_LOCALE=en-US -> %q, got %q", pluginapi.LocaleEn, got)
 	}
@@ -685,6 +685,78 @@ func TestUsageSpendRecordJSONRoundTripAll34Columns(t *testing.T) {
 		got.Parts.OutputThinking == nil || *got.Parts.OutputThinking != 99.0 ||
 		got.Parts.OutputReply == nil || *got.Parts.OutputReply != 0.0 {
 		t.Fatalf("parts mismatch: got=%+v", got.Parts)
+	}
+}
+
+func TestToolCallNoSelfCancelAndLongCapabilityBudgets(t *testing.T) {
+	srv := New(pluginapi.Identity{ID: "fixture.toolbudget", Version: "2.0.0"})
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	mustNoErr(t, srv.Tool("long_wait", testEmptySchema, func(ctx context.Context, run ToolRun) (pluginapi.ToolResult, error) {
+		if _, hasDeadline := ctx.Deadline(); hasDeadline {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "tool.call ctx must not carry wire wall-clock deadline")
+		}
+		entered <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return pluginapi.ToolResult{}, ctx.Err()
+		}
+		if _, err := run.Model().GenerateImage(ctx, ImageGenRequest{Prompt: "snow map", Count: 1}); err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		if _, err := run.Model().Complete(ctx, ModelCompleteRequest{System: "sys", Messages: []ModelMessage{{Role: "user", Content: "hi"}}}); err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		if _, err := run.Workspace().Read(ctx, "a.txt"); err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		return pluginapi.ToolResult{Content: "tool-budget-ok"}, nil
+	}))
+
+	h := startServer(t, srv)
+	h.handshake("fixture.toolbudget", "2.0.0", 4)
+
+	// 发送极短帧头 TimeoutMs=30；工具处理器不得在 30ms 到达时自杀，且无 deadline 上下文下长能力仍须拿到长预算。
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpToolCall, TimeoutMs: 30,
+		Body: json.RawMessage(`{"callId":"c-long","tool":"long_wait","sessionId":"s1","input":{}}`),
+	})
+	waitChan(t, entered, "long_wait enter")
+	guard := time.NewTimer(60 * time.Millisecond)
+	<-guard.C
+	close(release)
+
+	imgEnv := h.read()
+	if imgEnv.Op != pluginapi.OpCapabilityRequest || imgEnv.TimeoutMs != pluginapi.MaxTimeoutMs {
+		t.Fatalf("expected model.image timeoutMs=%d, got %+v", pluginapi.MaxTimeoutMs, imgEnv)
+	}
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindResponse, ID: imgEnv.ID, OK: pluginapi.BoolPtr(true),
+		Body: json.RawMessage(`{"data":{"images":[{"ref":"media://s1/out.png","mime":"image/png"}]}}`),
+	})
+
+	compEnv := h.read()
+	if compEnv.Op != pluginapi.OpCapabilityRequest || compEnv.TimeoutMs != pluginapi.MaxTimeoutMs {
+		t.Fatalf("expected model.complete timeoutMs=%d, got %+v", pluginapi.MaxTimeoutMs, compEnv)
+	}
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindResponse, ID: compEnv.ID, OK: pluginapi.BoolPtr(true),
+		Body: json.RawMessage(`{"data":{"text":"hello","model":"demo"}}`),
+	})
+
+	readEnv := h.read()
+	if readEnv.Op != pluginapi.OpCapabilityRequest || readEnv.TimeoutMs != defaultCapabilityBudget {
+		t.Fatalf("expected workspace.read default timeoutMs=%d, got %+v", defaultCapabilityBudget, readEnv)
+	}
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindResponse, ID: readEnv.ID, OK: pluginapi.BoolPtr(true),
+		Body: json.RawMessage(`{"data":{"path":"a.txt","content":"ok","stamp":{"mtimeUnixNano":1,"size":2,"sha256":"` + testManifestSHA + `"}}}`),
+	})
+
+	final := h.read()
+	if final.ID != "h:2" || final.OK == nil || !*final.OK {
+		t.Fatalf("expected tool ok response, got %+v", final)
 	}
 }
 

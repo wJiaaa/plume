@@ -354,7 +354,7 @@ func serveScreenshotProbeStream(pluginID string, onInvoke func(pluginapi.ToolCal
 					PluginID:       pluginID,
 					PluginVersion:  "1.0.0",
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 2},
+					Selected:       pluginapi.Version{Major: 2, Minor: 12},
 					Nonce:          req.Nonce,
 					Concurrency:    4,
 				})
@@ -425,7 +425,7 @@ func TestPluginScreenshotUnifiedMediaPipeline(t *testing.T) {
 			ID:              probeID,
 			DisplayName:     "Shot Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_2Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapMediaRW}},

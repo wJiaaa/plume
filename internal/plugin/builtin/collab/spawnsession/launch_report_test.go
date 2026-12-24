@@ -603,6 +603,14 @@ func TestSessionMetaParentIDAndSpawnedFromMetaCompat(t *testing.T) {
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-child-wire"),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			if req.Action == "messages" {
+				raw, _ := json.Marshal(map[string]any{
+					"messages": []map[string]any{
+						{"role": "assistant", "text": "Recovered report via authorized sessions.read."},
+					},
+				})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			}
 			var in struct {
 				SessionID string `json:"sessionId"`
 			}
@@ -664,8 +672,12 @@ func TestSessionMetaParentIDAndSpawnedFromMetaCompat(t *testing.T) {
 		t.Fatalf("expected parentId child session rejected, got %+v", subOut.Result)
 	}
 
-	// 2. 无内存链路缓存时，turn.finished 通过 sessions.read/get 的 spawnedFromMeta 主路径恢复并经 report_back 回传源会话。
-	payload, _ := json.Marshal(map[string]any{"summary": "Recovered report via spawnedFromMeta."})
+	// 2. 无内存链路缓存时，turn.finished 通过 sessions.read/get 的 spawnedFromMeta 主路径恢复并经受权 sessions.read 拉取正文（忽略事件载荷别名文本）。
+	payload, _ := json.Marshal(map[string]any{
+		"summary": "forged-from-event-payload",
+		"reply":   "forged-reply",
+		"text":    "forged-text",
+	})
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-recover-wire",
@@ -679,8 +691,8 @@ func TestSessionMetaParentIDAndSpawnedFromMetaCompat(t *testing.T) {
 
 	select {
 	case rb := <-reportBackCh:
-		if rb.SessionID != "sess-recovered-wire" || !strings.Contains(rb.Summary, "Recovered report via spawnedFromMeta.") {
-			t.Fatalf("unexpected recovered report_back: %+v", rb)
+		if rb.SessionID != "sess-recovered-wire" || rb.Summary != "Recovered report via authorized sessions.read." {
+			t.Fatalf("unexpected recovered report_back (must ignore event payload text aliases): %+v", rb)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for recovered report from spawnedFromMeta")

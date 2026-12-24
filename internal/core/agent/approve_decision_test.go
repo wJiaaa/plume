@@ -7,8 +7,35 @@ import (
 	"sync"
 	"testing"
 
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/workspace"
 )
+
+type approvalTelemetryProbe struct {
+	mu     sync.Mutex
+	events []telemetry.Event
+}
+
+func (p *approvalTelemetryProbe) Enabled() bool { return true }
+func (p *approvalTelemetryProbe) Record(ev telemetry.Event) {
+	p.mu.Lock()
+	p.events = append(p.events, ev)
+	p.mu.Unlock()
+}
+func (p *approvalTelemetryProbe) RecordHookTrace(string, string, string, telemetry.HookTrace) {}
+func (p *approvalTelemetryProbe) last() (telemetry.Event, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.events) == 0 {
+		return telemetry.Event{}, false
+	}
+	return p.events[len(p.events)-1], true
+}
+func (p *approvalTelemetryProbe) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.events)
+}
 
 func TestToolContextApproveDecisionAndInvariants(t *testing.T) {
 	ctx := context.Background()
@@ -160,7 +187,7 @@ func TestMustAskHumanBlocksHookAutoAllowAndAlwaysAllow(t *testing.T) {
 	}
 
 	var preSawInput ToolApproveInput
-	var auditOutcomes []ToolApproveOutcome
+	telProbe := &approvalTelemetryProbe{}
 	preDecision := ToolApproveAllow
 	postDecision := ToolApprovePass
 
@@ -174,10 +201,6 @@ func TestMustAskHumanBlocksHookAutoAllowAndAlwaysAllow(t *testing.T) {
 			in.Request.MustAskHuman = false
 			in.Request.AllowAlways = true
 			return ToolApproveResult{Decision: preDecision, AppendReason: "hook-note"}, nil
-		},
-		AfterToolApprove: func(_ context.Context, out ToolApproveOutcome) error {
-			auditOutcomes = append(auditOutcomes, out)
-			return nil
 		},
 	})
 	reg.RegisterPluginHook("p.post", Hook{
@@ -197,6 +220,7 @@ func TestMustAskHumanBlocksHookAutoAllowAndAlwaysAllow(t *testing.T) {
 		Scope:       workspace.Scope{CWD: wsDir, DataDir: dataDir},
 		Permission:  PermissionAsk,
 		alwaysStore: store,
+		Telemetry:   telProbe,
 	}
 	tc.SetRegistry(reg)
 	tc.SetApprover(func(_ context.Context, req ApprovalRequest) (ApprovalDecision, error) {
@@ -233,9 +257,8 @@ func TestMustAskHumanBlocksHookAutoAllowAndAlwaysAllow(t *testing.T) {
 	if !humanSeenReq.MustAskHuman || humanSeenReq.AllowAlways || humanSeenReq.IsEscalation {
 		t.Fatalf("human approver saw wrong flags: %+v", humanSeenReq)
 	}
-	if len(auditOutcomes) != 1 || !auditOutcomes[0].Approved || auditOutcomes[0].Decision != DecisionAllowOnce ||
-		auditOutcomes[0].Source != "human" || !auditOutcomes[0].Request.MustAskHuman || auditOutcomes[0].IsEscalation {
-		t.Fatalf("unexpected audit outcome: %+v", auditOutcomes)
+	if ev, ok := telProbe.last(); !ok || ev.Source != telemetry.SourceApproval || ev.Status != telemetry.StatusDone || telProbe.count() != 1 {
+		t.Fatalf("unexpected approval telemetry: ok=%v ev=%+v count=%d", ok, ev, telProbe.count())
 	}
 
 	// 3. 新 Subject 在 MustAskHuman 下绝不写入 AlwaysAllowStore。
@@ -249,25 +272,25 @@ func TestMustAskHumanBlocksHookAutoAllowAndAlwaysAllow(t *testing.T) {
 		t.Fatal("MustAskHuman request must never create a new AlwaysAllowStore entry")
 	}
 
-	// 4. 前置钩子返回 ToolApproveDeny 仍须立即拒绝并触发 AfterToolApprove 审计。
+	// 4. 前置钩子返回 ToolApproveDeny 仍须立即拒绝并向遥测上报拒绝结论。
 	preDecision = ToolApproveDeny
 	dec, err = tc.ApproveDecision(ctx, reqNew)
 	if err != nil || dec != DecisionDeny || humanCalls != 2 {
 		t.Fatalf("pre-hook deny on MustAskHuman got (%q, %v) calls=%d, want DecisionDeny without human prompt", dec, err, humanCalls)
 	}
-	if last := auditOutcomes[len(auditOutcomes)-1]; last.Approved || last.Decision != DecisionDeny || last.Source != "hook" {
-		t.Fatalf("pre-hook deny audit mismatch: %+v", last)
+	if ev, ok := telProbe.last(); !ok || ev.Source != telemetry.SourceApproval || ev.Status != telemetry.StatusCancelled {
+		t.Fatalf("pre-hook deny telemetry mismatch: ok=%v ev=%+v", ok, ev)
 	}
 
-	// 5. 后置钩子返回 ToolApproveDeny 仍须收紧人工批准为拒绝并触发审计。
+	// 5. 后置钩子返回 ToolApproveDeny 仍须收紧人工批准为拒绝并向遥测上报拒绝结论。
 	preDecision = ToolApproveAllow
 	postDecision = ToolApproveDeny
 	dec, err = tc.ApproveDecision(ctx, reqNew)
 	if err != nil || dec != DecisionDeny || humanCalls != 3 {
 		t.Fatalf("post-hook deny on MustAskHuman got (%q, %v) calls=%d, want DecisionDeny after human prompt", dec, err, humanCalls)
 	}
-	if last := auditOutcomes[len(auditOutcomes)-1]; last.Approved || last.Decision != DecisionDeny || last.Source != "hook" {
-		t.Fatalf("post-hook deny audit mismatch: %+v", last)
+	if ev, ok := telProbe.last(); !ok || ev.Source != telemetry.SourceApproval || ev.Status != telemetry.StatusCancelled {
+		t.Fatalf("post-hook deny telemetry mismatch: ok=%v ev=%+v", ok, ev)
 	}
 
 	// 6. 无持久化存储时，内存回退表同样不得放行或写入 MustAskHuman 请求。

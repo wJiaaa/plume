@@ -1185,13 +1185,18 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.app.sessions.OpenSession(sCard.ID)
 		env.h.settle()
 
-		nowMs := time.Now().UnixMilli()
-		env.pluginRT.EmitObservationPayloadTo("plume.session-status-cards", "session.status", sCard.ID, pluginruntime.SessionStatusSnapshot{
-			Running:      true,
-			WaitingCount: 1,
-			StartedAtMs:  nowMs - 5000,
-			ObservedAtMs: nowMs,
-		})
+		waitStart := time.Now().Add(-5 * time.Second)
+		vCard := env.h.app.Views[sCard.ID]
+		if vCard == nil {
+			vCard = &state.SessionView{Id: sCard.ID}
+			env.h.app.Views[sCard.ID] = vCard
+		}
+		vCard.Cancel = func() {}
+		vCard.TurnRun.StartedAt = waitStart
+		env.h.app.AgentRuntime.Approvals = []*state.PendingApproval{
+			{Req: agent.ApprovalRequest{ID: "w32-ap-1", SessionID: sCard.ID, ToolName: "bash"}},
+		}
+		env.h.notifyAll()
 		env.h.applyUntil("等待 session-status-cards session_mark 待审批文档抵达", func() bool {
 			for _, surf := range env.h.app.PluginSurfaces.Surfaces() {
 				if surf.Owner == "plume.session-status-cards" && surf.Document.Slot == uischema.SlotSessionMark &&
@@ -1245,6 +1250,9 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 			return settingsUpdated && markUpdated
 		})
+		vCard.Cancel = nil
+		env.h.app.AgentRuntime.Approvals = nil
+		env.h.notifyAll()
 
 		// 3. 真实经 CommandHub 执行代表性内置斜杠命令（/btw、/side）。
 		env.h.applyUntil("等待 /btw 与 /side 插件斜杠命令加载完成", func() bool {

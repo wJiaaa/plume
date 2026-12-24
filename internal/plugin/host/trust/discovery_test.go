@@ -38,7 +38,7 @@ func writeSignedPluginFixture(t *testing.T, pluginDir, id, version, displayName 
 		ID:              id,
 		Version:         version,
 		DisplayName:     displayName,
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_12Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
 			target: {
@@ -113,7 +113,7 @@ func TestDiscoverPluginRootsPriorityShadowsAndDirectEnvDir(t *testing.T) {
 		{Origin: OriginLocal, Dir: filepath.Join(base, "does-not-exist")},
 	}
 
-	got, err := DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
+	got, err := DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_12Range, CurrentPlatform())
 	if err != nil {
 		t.Fatalf("DiscoverPluginRoots failed: %v", err)
 	}
@@ -186,7 +186,7 @@ func TestDiscoverPluginRootsLocalAndEnvDefaultTrustAndNativeRuntime(t *testing.T
 	policy := TrustPolicy{}
 
 	// 1) OriginLocal 默认信任，清单与资产 SHA-256 核验通过后直接启用。
-	gotLocal, err := DiscoverPluginRoots([]PluginRoot{{Origin: OriginLocal, Dir: localRoot}}, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
+	gotLocal, err := DiscoverPluginRoots([]PluginRoot{{Origin: OriginLocal, Dir: localRoot}}, NewVerifier(), policy, pluginapi.V2_12Range, CurrentPlatform())
 	if err != nil || len(gotLocal) != 1 {
 		t.Fatalf("DiscoverPluginRoots(OriginLocal) failed: len=%d err=%v", len(gotLocal), err)
 	}
@@ -199,7 +199,7 @@ func TestDiscoverPluginRootsLocalAndEnvDefaultTrustAndNativeRuntime(t *testing.T
 
 	// 2) OriginEnvPath 与 OriginLocal 一致默认信任，完成完整性校验后直接启用。
 	roots := []PluginRoot{{Origin: OriginEnvPath, Dir: envRoot}}
-	got, err := DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_0Range, CurrentPlatform())
+	got, err := DiscoverPluginRoots(roots, NewVerifier(), policy, pluginapi.V2_12Range, CurrentPlatform())
 	if err != nil {
 		t.Fatalf("DiscoverPluginRoots failed: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestDiscoverPluginRootsRejectsSymlinkRoot(t *testing.T) {
 		[]PluginRoot{{Origin: OriginLocal, Dir: linkDir}},
 		NewVerifier(),
 		TrustPolicy{},
-		pluginapi.V2_0Range,
+		pluginapi.V2_12Range,
 		CurrentPlatform(),
 	)
 	var perr *pluginapi.Error
@@ -287,7 +287,7 @@ func TestDiscoverPluginRootsSkipsBuiltinDataDirsInMarketRoot(t *testing.T) {
 		},
 		NewVerifier(),
 		TrustPolicy{},
-		pluginapi.V2_0Range,
+		pluginapi.V2_12Range,
 		CurrentPlatform(),
 	)
 	if err != nil {
@@ -377,7 +377,7 @@ func TestDiscoverPluginRootsReservedPlumeNamespace(t *testing.T) {
 		},
 		NewVerifier(),
 		policy,
-		pluginapi.V2_0Range,
+		pluginapi.V2_12Range,
 		CurrentPlatform(),
 	)
 	if err != nil {
@@ -469,7 +469,7 @@ func TestDiscoverPluginRootsRejectsExternalEmptyEntryAndRetiredFields(t *testing
 		},
 		NewVerifier(),
 		policy,
-		pluginapi.V2_2Range,
+		pluginapi.V2_12Range,
 		CurrentPlatform(),
 	)
 	if err != nil {

@@ -42,11 +42,29 @@ func (s *spawnService) handlePromptSubmitIntercept(
 			// 默认来自输入框提交的 prompt.submit 属人类触发回合。
 			cause = turnCauseHuman
 		}
+		var meta struct {
+			TurnID string `json:"turnId,omitempty"`
+		}
+		if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			_ = json.Unmarshal(raw, &meta)
+		}
+		turnID := strings.TrimSpace(meta.TurnID)
 		s.mu.Lock()
 		s.turnCauses[sid] = cause
-		s.activeTurnID[sid] = newShortID("turn")
-		delete(s.turnProposals, sid)
-		delete(s.peerReadOrigin, sid)
+		if turnID != "" {
+			if s.lastFinishedTurnID[sid] != "" && s.lastFinishedTurnID[sid] != turnID {
+				delete(s.lastFinishedTurnID, sid)
+			}
+			// 统一沿用宿主权威 turnId，仅在切换到新回合时清空提案计数，避免后续异步 turn.started 重复清零。
+			if s.activeTurnID[sid] != turnID {
+				s.activeTurnID[sid] = turnID
+				delete(s.turnProposals, sid)
+			}
+		} else {
+			delete(s.lastFinishedTurnID, sid)
+			delete(s.activeTurnID, sid)
+			delete(s.turnProposals, sid)
+		}
 		s.mu.Unlock()
 	}
 	return pluginapi.HookInterceptResponse{}, nil

@@ -18,13 +18,23 @@ import (
 )
 
 // StartSessionStatusObserver 须在 UI 主线程调用：基于 state.App.Signals 变化（零轮询、零锁）
-// 追踪全部活跃/待审批/已完成/运行中会话状态摘要并推送 "session.status" 观察事件。
-// 返回 syncReady（目录变更后向新就绪 observe="all" 插件定向补发初态）与幂等 stop 函数。
+// 追踪全部活跃/待审批/已完成/运行中会话状态摘要并推送至 SessionLiveHub；
+// 当无任何已就绪 live 观察者时在扫描 state.App 前 O(1) 短路，实现零遍历开销。
+// 返回 syncReady（目录变更后向新就绪 observe="all"/"owned" 插件定向补发初态）与幂等 stop 函数。
 func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (syncReady func(), stop func()) {
 	if a == nil || pluginRT == nil {
 		return func() {}, func() {}
 	}
-	emitter := pluginruntime.NewSessionStatusEmitter(pluginRT, CollectSessionStatusSnaps(a))
+	hub := pluginRT.LiveHub()
+	if hub == nil {
+		return func() {}, func() {}
+	}
+	fallbackTimes := func(sid string) (int64, int64) {
+		return turnhost.SessionViewTimestamps(a.Views[sid], false)
+	}
+	if pluginRT.HasReadyLiveObservers() {
+		hub.SyncStatusBatch(CollectSessionStatusSnaps(a), fallbackTimes)
+	}
 	var disposed atomic.Bool
 	firstSync := true
 	ui.Watch(func() [4]uint64 {
@@ -38,28 +48,31 @@ func StartSessionStatusObserver(a *state.App, pluginRT *pluginruntime.Runtime) (
 			a.Signals.Watch(kit.DomainLayout),
 		}
 	}, func(_, _ [4]uint64) {
-		// 因为 ui.Watch 挂载时会同步跑一次 apply，初态已播种给 emitter，所以跳过首帧避免重复广播。
+		// 因为 ui.Watch 挂载时会同步跑一次 apply，初态已按需同步给 LiveHub，所以跳过首帧避免重复广播。
 		if disposed.Load() || firstSync {
 			firstSync = false
 			return
 		}
-		emitter.SyncDiff(CollectSessionStatusSnaps(a), func(sid string) (int64, int64) {
-			return turnhost.SessionViewTimestamps(a.Views[sid], false)
-		})
+		// 无已就绪观察者时直接 O(1) 短路，严禁在热路径空扫 state.App 视图与审批集合。
+		if !pluginRT.HasReadyLiveObservers() {
+			return
+		}
+		hub.SyncStatusBatch(CollectSessionStatusSnaps(a), fallbackTimes)
 	})
 	syncReady = func() {
-		if !disposed.Load() {
-			emitter.SyncReady(func() map[string]pluginruntime.SessionStatusSnapshot {
-				return CollectSessionStatusSnaps(a)
-			})
+		if disposed.Load() || !pluginRT.HasReadyLiveObservers() {
+			return
 		}
+		hub.SyncReadyObservers(func() map[string]pluginruntime.LiveStatusInput {
+			return CollectSessionStatusSnaps(a)
+		})
 	}
 	return syncReady, func() { disposed.Store(true) }
 }
 
 // CollectSessionStatusSnaps 须在 UI 主线程调用：汇总当前活动/可见窗格/分屏、待审批、已完成与运行中会话的状态快照。
-func CollectSessionStatusSnaps(a *state.App) map[string]pluginruntime.SessionStatusSnapshot {
-	out := map[string]pluginruntime.SessionStatusSnapshot{}
+func CollectSessionStatusSnaps(a *state.App) map[string]pluginruntime.LiveStatusInput {
+	out := map[string]pluginruntime.LiveStatusInput{}
 	if a == nil {
 		return out
 	}

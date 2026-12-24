@@ -20,33 +20,36 @@ func (t *HostTransport) SendHookEvent(ctx context.Context, ev pluginapi.HookEven
 	return t.sendNotify(ctx, pluginapi.OpHookEvent, raw, false)
 }
 
-// InvokeHookEvent 在界面与事件通道以请求/应答模式投递生命周期或宿主回调事件（如 alarm.fired / notification.clicked）。
-func (t *HostTransport) InvokeHookEvent(ctx context.Context, ev pluginapi.HookEvent) error {
-	if err := ev.Validate(); err != nil {
+// InvokeHostCallback 在界面与事件通道以请求/应答模式投递宿主定向回调（host.callback）。
+func (t *HostTransport) InvokeHostCallback(ctx context.Context, cb pluginapi.HostCallbackRequest) error {
+	if err := cb.Validate(); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(ev)
+	raw, err := json.Marshal(cb)
 	if err != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode hook.event")
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode host.callback")
 	}
 	budget := EffectiveBudgetMs(ctx, 30000)
 	if budget <= 0 {
-		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "hook.event deadline exceeded")
+		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "host.callback deadline exceeded")
 	}
-	_, _, err = t.Request(ctx, pluginapi.OpHookEvent, raw, budget, false, nil, nil)
+	_, _, err = t.Request(ctx, pluginapi.OpHostCallback, raw, budget, false, nil, nil)
 	return err
 }
 
-// SendSessionEvent 在界面与事件通道向观察者插件推送会话观察事件（含节流草稿）。
-func (t *HostTransport) SendSessionEvent(ctx context.Context, body pluginapi.SessionEventBody) error {
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode session.event")
-	}
-	if _, err := pluginapi.DecodeSessionEventBody(raw); err != nil {
+// SendSessionLive 在界面与事件通道向观察者插件推送强类型会话实时运行态帧（session.live）。
+func (t *HostTransport) SendSessionLive(ctx context.Context, frame pluginapi.SessionLiveFrame) error {
+	if err := frame.Validate(); err != nil {
 		return err
 	}
-	return t.sendNotify(ctx, pluginapi.OpSessionEvent, raw, false)
+	raw, err := json.Marshal(frame)
+	if err != nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode session.live")
+	}
+	if _, err := pluginapi.DecodeSessionLiveFrame(raw); err != nil {
+		return err
+	}
+	return t.sendNotify(ctx, pluginapi.OpSessionLive, raw, false)
 }
 
 // SendStateSync 在控制通道向插件推送 settings / store / sessionStore 状态同步通知。

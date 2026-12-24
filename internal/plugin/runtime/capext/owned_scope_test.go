@@ -20,18 +20,25 @@ import (
 	"plume/internal/plugin/runtime/capimpl"
 )
 
-func TestObservationHubOwnedAndDeltaCoalesceAndFlush(t *testing.T) {
+func TestSessionLiveHubOwnedScopeDeltaCoalesceAndUTF8Chunking(t *testing.T) {
 	var (
-		mu   sync.Mutex
-		got  map[string][]pluginapi.SessionEventBody = map[string][]pluginapi.SessionEventBody{}
-		seqs []string
+		mu  sync.Mutex
+		got = map[string][]pluginapi.SessionLiveFrame{}
 	)
-	hub := NewObservationHub(func(pid string, body pluginapi.SessionEventBody) {
-		mu.Lock()
-		defer mu.Unlock()
-		got[pid] = append(got[pid], body)
-		seqs = append(seqs, pid+":"+body.Event+":"+body.Draft)
-	})
+	observers := []ReadyLiveObserver{
+		{PluginID: "dev.example.bots", InstGen: 1, Observe: pluginapi.StewardObserveOwned, AllowDrafts: true},
+		{PluginID: "dev.example.other", InstGen: 1, Observe: pluginapi.StewardObserveOwned, AllowDrafts: true},
+		{PluginID: "plume.all", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true},
+		{PluginID: "plume.headers-only", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
+	}
+	hub := NewSessionLiveHub(
+		func() []ReadyLiveObserver { return observers },
+		func(pid string, _ uint64, frame pluginapi.SessionLiveFrame, _ string) {
+			mu.Lock()
+			defer mu.Unlock()
+			got[pid] = append(got[pid], frame)
+		},
+	)
 	defer hub.Close()
 	hub.SetSessionOwnerLookup(func(_ context.Context, sid string) string {
 		if sid == "s-bots" {
@@ -42,47 +49,48 @@ func TestObservationHubOwnedAndDeltaCoalesceAndFlush(t *testing.T) {
 		}
 		return ""
 	})
-	hub.Subscribe("dev.example.bots", pluginapi.StewardObserveOwned, true)
-	hub.Subscribe("dev.example.other", pluginapi.StewardObserveOwned, true)
-	hub.Subscribe("plume.all", pluginapi.StewardObserveAll, true)
 
-	// 1. 跨插件隐私隔离：s-other 与顶层会话事件绝不能推给 dev.example.bots。
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft.assistant.delta", SessionID: "s-other", Draft: "机密", Payload: json.RawMessage(`{"turnId":"t1"}`)})
-	hub.Publish(pluginapi.SessionEventBody{Event: "turn.finished", SessionID: "s-other"})
-	hub.Publish(pluginapi.SessionEventBody{Event: "turn.finished", SessionID: "s-top"})
+	// 1. 跨插件隐私隔离：s-other 与顶层会话帧绝不能推给 dev.example.bots。
+	hub.AppendTextDelta("s-other", "t1", 0, "机密")
+	hub.FinishSession("s-other")
+	hub.FinishSession("s-top")
 
-	// 2. 50ms 窗口内多个中文 delta 拼合，且在 turn.finished 终态前自动冲刷。
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft.assistant.delta", SessionID: "s-bots", Draft: "你好，", Payload: json.RawMessage(`{"turnId":"t2"}`)})
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft.assistant.delta", SessionID: "s-bots", Draft: "世界！", Payload: json.RawMessage(`{"turnId":"t2"}`)})
-	hub.Publish(pluginapi.SessionEventBody{Event: "turn.finished", SessionID: "s-bots", Payload: json.RawMessage(`{"turnId":"t2"}`)})
+	// 2. 50ms 窗口内多个中文 delta 拼合，且在 FinishSession 终态前自动冲刷。
+	hub.AppendTextDelta("s-bots", "t2", 0, "你好，")
+	hub.AppendTextDelta("s-bots", "t2", 0, "世界！")
+	hub.FinishSession("s-bots")
 
 	mu.Lock()
 	defer mu.Unlock()
 	if len(got["dev.example.bots"]) != 2 {
-		t.Fatalf("bots should receive exactly 2 events (merged delta + turn.finished), got %+v", got["dev.example.bots"])
+		t.Fatalf("bots should receive exactly 2 frames (merged delta + finish), got %+v", got["dev.example.bots"])
 	}
-	if got["dev.example.bots"][0].Event != "draft.assistant.delta" || got["dev.example.bots"][0].Draft != "你好，世界！" {
+	if got["dev.example.bots"][0].Phase != pluginapi.LivePhaseStreaming || got["dev.example.bots"][0].TextDelta != "你好，世界！" {
 		t.Fatalf("delta not merged before terminal flush: %+v", got["dev.example.bots"][0])
 	}
-	if got["dev.example.bots"][1].Event != "turn.finished" {
-		t.Fatalf("expected turn.finished after flushed delta, got %+v", got["dev.example.bots"][1])
+	if got["dev.example.bots"][1].Phase != pluginapi.LivePhaseIdle || got["dev.example.bots"][1].Running || got["dev.example.bots"][1].Seq <= got["dev.example.bots"][0].Seq {
+		t.Fatalf("expected ordered idle frame after flushed delta, got %+v", got["dev.example.bots"][1])
 	}
 	if len(got["dev.example.other"]) != 2 || got["dev.example.other"][0].SessionID != "s-other" {
-		t.Fatalf("other plugin got unexpected events: %+v", got["dev.example.other"])
+		t.Fatalf("other plugin got unexpected frames: %+v", got["dev.example.other"])
 	}
-	if len(got["plume.all"]) < 5 {
-		t.Fatalf("observe=all should still receive all events, got %d", len(got["plume.all"]))
+	if len(got["plume.all"]) != 5 {
+		t.Fatalf("observe=all should receive all 5 frames, got %d", len(got["plume.all"]))
+	}
+	for _, f := range got["plume.headers-only"] {
+		if f.TextDelta != "" {
+			t.Fatalf("headers-only observer must never receive non-empty TextDelta: %+v", f)
+		}
 	}
 
 	// 3. 超长中文 delta 按 UTF-8 安全边界切分，绝不截断多字节字符。
 	big := strings.Repeat("汉", 25000) // 75,000 bytes
-	var chunks []string
-	emitDraftChunked(func(_ string, ev pluginapi.SessionEventBody) {
-		if !utf8.ValidString(ev.Draft) || len(ev.Draft) > maxDraftChunkBytes {
-			t.Fatalf("invalid utf8 or oversized chunk: len=%d valid=%v", len(ev.Draft), utf8.ValidString(ev.Draft))
+	chunks := splitLiveUTF8Chunks(big, maxLiveTextDeltaBytes)
+	for _, c := range chunks {
+		if !utf8.ValidString(c) || len(c) > maxLiveTextDeltaBytes {
+			t.Fatalf("invalid utf8 or oversized chunk: len=%d valid=%v", len(c), utf8.ValidString(c))
 		}
-		chunks = append(chunks, ev.Draft)
-	}, "p", pluginapi.SessionEventBody{Event: "draft.assistant.delta", SessionID: "s", Draft: big})
+	}
 	if strings.Join(chunks, "") != big || len(chunks) < 2 {
 		t.Fatalf("utf8 chunk join mismatch: chunks=%d len=%d", len(chunks), len(strings.Join(chunks, "")))
 	}

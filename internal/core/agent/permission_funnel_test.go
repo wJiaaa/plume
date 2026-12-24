@@ -9,36 +9,30 @@ import (
 	"sync"
 	"testing"
 
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
 )
 
-// funnelFixture 搭一个带审计钩子与计数审批器的 ToolContext，审批器一旦被调用就代表弹出了审批卡。
-func funnelFixture(t *testing.T, perm PermissionMode) (*ToolContext, *int, *[]ToolApproveOutcome) {
+// funnelFixture 搭一个带审批遥测探针与计数审批器的 ToolContext，审批器一旦被调用就代表弹出了审批卡。
+func funnelFixture(t *testing.T, perm PermissionMode) (*ToolContext, *int, *approvalTelemetryProbe) {
 	t.Helper()
 	reg := NewRegistry()
-	outcomes := &[]ToolApproveOutcome{}
-	reg.RegisterPluginHook("p.audit", Hook{
-		Name:  "audit",
-		Order: 50,
-		AfterToolApprove: func(_ context.Context, out ToolApproveOutcome) error {
-			*outcomes = append(*outcomes, out)
-			return nil
-		},
-	})
+	telProbe := &approvalTelemetryProbe{}
 	cards := new(int)
 	tc := &ToolContext{
 		SessionID:  "s-" + string(perm),
 		Scope:      workspace.Scope{CWD: t.TempDir(), DataDir: t.TempDir()},
 		Permission: perm,
+		Telemetry:  telProbe,
 	}
 	tc.SetRegistry(reg)
 	tc.SetApprover(func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
 		*cards++
 		return DecisionDeny, nil
 	})
-	return tc, cards, outcomes
+	return tc, cards, telProbe
 }
 
 func mustJSONInput(t *testing.T, v any) json.RawMessage {
@@ -53,7 +47,7 @@ func mustJSONInput(t *testing.T, v any) json.RawMessage {
 // 到漏斗的各类请求（含强制人审、插件提权、写数据目录、会删数据的 MCP 工具）在完全访问下都直接放行，不出审批卡。
 func TestFullAccessFunnelApprovesWithoutCard(t *testing.T) {
 	ctx := context.Background()
-	tc, cards, outcomes := funnelFixture(t, PermissionFull)
+	tc, cards, telProbe := funnelFixture(t, PermissionFull)
 	reqs := []ApprovalRequest{
 		{ToolName: "acp.permission", Reason: "凭据红线", Subject: "cred:codex", MustAskHuman: true},
 		{ToolName: "process.escalate", Detail: "echo hi", Plugin: "com.example.runner"},
@@ -71,12 +65,12 @@ func TestFullAccessFunnelApprovesWithoutCard(t *testing.T) {
 	if *cards != 0 {
 		t.Fatalf("完全访问不应弹审批卡，审批器被调用 %d 次", *cards)
 	}
-	if len(*outcomes) != len(reqs) {
-		t.Fatalf("每次放行都要留审计记录，got %d", len(*outcomes))
+	if telProbe.count() != len(reqs) {
+		t.Fatalf("每次放行都要留审批遥测记录，got %d", telProbe.count())
 	}
-	for _, out := range *outcomes {
-		if !out.Approved || out.Source != "full_access" {
-			t.Fatalf("完全访问放行的审计来源应为 full_access，got %+v", out)
+	for _, ev := range telProbe.events {
+		if ev.Source != telemetry.SourceApproval || ev.Status != telemetry.StatusDone {
+			t.Fatalf("完全访问放行的审批遥测状态应为 done，got %+v", ev)
 		}
 	}
 	if _, blocked := tc.takeAutoBlocked(); blocked {
@@ -107,7 +101,7 @@ func TestFullAccessFunnelKeepsHookDeny(t *testing.T) {
 // 帮我批准下到漏斗的请求（各入口判为风险或要人确认的）自动拦下：不出审批卡，记下原因回给模型。
 func TestAutoFunnelBlocksWithoutCardAndRecordsReason(t *testing.T) {
 	ctx := context.Background()
-	tc, cards, outcomes := funnelFixture(t, PermissionAuto)
+	tc, cards, telProbe := funnelFixture(t, PermissionAuto)
 	tc.autoBlocked = &autoBlockNote{}
 
 	dec, err := tc.ApproveDecision(ctx, ApprovalRequest{ToolName: "mcp.github.delete_repo", Reason: "会删除远端仓库"})
@@ -117,8 +111,8 @@ func TestAutoFunnelBlocksWithoutCardAndRecordsReason(t *testing.T) {
 	if reason, blocked := tc.takeAutoBlocked(); !blocked || reason != "会删除远端仓库" {
 		t.Fatalf("应记下拦截原因，got reason=%q blocked=%v", reason, blocked)
 	}
-	if last := (*outcomes)[len(*outcomes)-1]; last.Approved || last.Source != "auto_blocked" {
-		t.Fatalf("拦截的审计来源应为 auto_blocked，got %+v", last)
+	if last, ok := telProbe.last(); !ok || last.Source != telemetry.SourceApproval || last.Status != telemetry.StatusCancelled {
+		t.Fatalf("拦截的审批遥测状态应为 cancelled，got ok=%v ev=%+v", ok, last)
 	}
 
 	// 插件提权：外层钩子放行也打不开，照样拦下。
@@ -145,7 +139,7 @@ func TestAutoFunnelBlocksWithoutCardAndRecordsReason(t *testing.T) {
 // 用户以前亲手勾过「以后不再问」的授权，在帮我批准下照样直接放行，不算拦截。
 func TestAutoFunnelHonorsExistingAlwaysAllow(t *testing.T) {
 	ctx := context.Background()
-	tc, cards, _ := funnelFixture(t, PermissionAuto)
+	tc, cards, telProbe := funnelFixture(t, PermissionAuto)
 	tc.autoBlocked = &autoBlockNote{}
 	tc.alwaysMu = &sync.Mutex{}
 	tc.alwaysAllow = map[string]bool{"com.example.p\x00op:deploy": true}
@@ -155,6 +149,9 @@ func TestAutoFunnelHonorsExistingAlwaysAllow(t *testing.T) {
 	}
 	if _, blocked := tc.takeAutoBlocked(); blocked {
 		t.Fatal("命中永久授权不应记下拦截")
+	}
+	if telProbe.count() != 0 {
+		t.Fatalf("命中 always_allow 缓存不应额外产生审批遥测，got %d", telProbe.count())
 	}
 }
 

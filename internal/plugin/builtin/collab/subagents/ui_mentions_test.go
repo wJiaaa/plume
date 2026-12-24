@@ -693,13 +693,15 @@ func TestSingleInstancePanelRebindsOnSessionSwitchAndSelectTask(t *testing.T) {
 	}
 
 	// 5. 确认后续来自 B 子会话的 turn.finished 仍能命中重绑后的面板并刷新状态，且全程从未向任何子会话推送面板绑定。
+	fake.mu.Lock()
+	fake.reportByTask["task-b1"] = "Review complete"
+	fake.mu.Unlock()
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-finish-child-b1",
 		SessionID: "child-b1",
 		TurnID:    "turn-b1",
 		Outcome:   pluginapi.OutcomeCompleted,
-		Payload:   json.RawMessage(`{"text":"Review complete"}`),
 	}); err != nil {
 		t.Fatalf("emit turn.finished for child-b1 failed: %v", err)
 	}

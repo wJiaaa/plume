@@ -238,12 +238,24 @@ func (h *DefaultHarness) observeModelStep(
 		StopReason:   string(reply.StopReason),
 	})
 	if thinking := replyThinkingText(reply); thinking != "" {
-		telemetry.RecordThinking(obs, DefaultHarnessID, turn.sessionID, turn.turnNo, startedAt, finishedAt, reqID, provider, modelID, thinking)
+		telemetry.RecordThinking(obs, telemetry.ThinkingInput{
+			EngineID:   DefaultHarnessID,
+			SessionID:  turn.sessionID,
+			Turn:       turn.turnNo,
+			RecordSeq:  recordSeq,
+			StartedAt:  startedAt,
+			FinishedAt: finishedAt,
+			RequestID:  reqID,
+			Provider:   provider,
+			Model:      modelID,
+			Thinking:   thinking,
+		})
 	}
 	telemetry.RecordAssistant(obs, telemetry.AssistantInput{
 		EngineID:   DefaultHarnessID,
 		SessionID:  turn.sessionID,
 		Turn:       turn.turnNo,
+		RecordSeq:  recordSeq,
 		StartedAt:  startedAt,
 		FinishedAt: finishedAt,
 		RequestID:  reqID,

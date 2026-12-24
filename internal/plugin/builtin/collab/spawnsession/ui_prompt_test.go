@@ -40,6 +40,8 @@ func waitForComposerEvent(
 			if match(pubs[i], payload) {
 				return pubs[i], payload
 			}
+			// 仅评估该 surface 最新一帧 composer.updated，避免命中状态切换前的陈旧历史快照。
+			break
 		}
 		select {
 		case <-deadline.C:

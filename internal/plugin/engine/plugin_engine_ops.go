@@ -345,24 +345,29 @@ func BindTurnMCP(
 		toolSession = prov.TurnToolSession(req.SessionID, turnID)
 	}
 	if toolSession == nil {
-		// 轻量测试桩未内置真实 mcpbridge.Server 时，按同一份回合工具清单构造本地编解码会话。
+		// 轻量测试桩未内置真实 mcpbridge.Server 时，按同一份回合工具清单（含 model.context allowTools 收紧）构造本地编解码会话。
 		var defs []llm.ToolDefinition
 		if turnAgent != nil && turnAgent.Registry() != nil {
-			defs = mcpbridge.CollectAllowedToolsWithOptions(turnAgent.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
+			opts := mcpbridge.ToolFilterOptions{
 				Base:        turnAgent.SessionToolFilter(),
 				IsTopLevel:  isTopLevel,
 				ReadOnly:    effReadOnly,
 				PlanMode:    planMode,
 				NativeTools: nativeTools,
-			})
+			}
+			if tc != nil && tc.HasStepToolLimit {
+				opts.HasAllowedTools = true
+				opts.AllowedTools = tc.StepAllowedTools
+			}
+			defs = mcpbridge.CollectAllowedToolsWithOptions(turnAgent.Registry(), req.SessionID, opts)
 		}
 		toolSession = mcpbridge.NewToolSession(srv.Name, defs)
 	}
 	return []pluginapi.EngineMCPServer{srv}, toolSession, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
 }
 
-// AppendMCPToolsPrompt 严格按 mcpbridge 8 组 NativeTools 差集、顶层/子会话作用域、只读与 PlanMode 门控
-// 收集本轮实际通过 MCP 暴露给外部引擎的宿主工具列表，动态追加零硬编码假定的路由指引。
+// AppendMCPToolsPrompt 严格按 mcpbridge 8 组 NativeTools 差集、顶层/子会话作用域、只读、PlanMode 门控
+// 及可选回合级 model.context allowTools 集合收集本轮实际通过 MCP 暴露给外部引擎的宿主工具列表。
 func AppendMCPToolsPrompt(
 	base string,
 	turnAgent *agent.Kernel,
@@ -370,16 +375,32 @@ func AppendMCPToolsPrompt(
 	effReadOnly, planMode, hasMCPBridge bool,
 	nativeTools []string,
 ) string {
+	return AppendMCPToolsPromptWithLimit(base, turnAgent, req, effReadOnly, planMode, hasMCPBridge, nativeTools, nil, false)
+}
+
+// AppendMCPToolsPromptWithLimit 与 AppendMCPToolsPrompt 相同，额外施加回合级 allowTools 交集收紧，
+// 确保系统提示词、tools/list、tools/call 与编解码使用同一套工具限制。
+func AppendMCPToolsPromptWithLimit(
+	base string,
+	turnAgent *agent.Kernel,
+	req agent.TurnRequest,
+	effReadOnly, planMode, hasMCPBridge bool,
+	nativeTools []string,
+	allowedTools map[string]struct{},
+	hasToolLimit bool,
+) string {
 	if !hasMCPBridge || turnAgent == nil || turnAgent.Registry() == nil {
 		return base
 	}
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
 	defs := mcpbridge.CollectAllowedToolsWithOptions(turnAgent.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
-		Base:        turnAgent.SessionToolFilter(),
-		IsTopLevel:  isTopLevel,
-		ReadOnly:    effReadOnly,
-		PlanMode:    planMode,
-		NativeTools: nativeTools,
+		Base:            turnAgent.SessionToolFilter(),
+		IsTopLevel:      isTopLevel,
+		ReadOnly:        effReadOnly,
+		PlanMode:        planMode,
+		NativeTools:     nativeTools,
+		AllowedTools:    allowedTools,
+		HasAllowedTools: hasToolLimit,
 	})
 	note := externalEngineToolsPrompt(defs)
 	if note == "" {

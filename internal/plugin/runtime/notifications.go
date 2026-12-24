@@ -293,31 +293,60 @@ func (m *NotificationManager) ReplacePluginNotifications(pluginID string, specs 
 	m.notifyChanged(cb)
 }
 
-// FindPluginBySession 按关联会话 ID 查找发布过通知的插件 ID（跨重启供 session.opened/session.deleted 精准唤醒）。
-func (m *NotificationManager) FindPluginBySession(sessionID string) string {
+// FindPluginsBySession 按关联会话 ID 查找全部发布过通知的插件 ID（按优先级升序、插件 ID 字典序去重）。
+// 仅用于业务唤醒，绝不授予 sessions.read(scope=owned) 数据读取权限。
+func (m *NotificationManager) FindPluginsBySession(sessionID string) []string {
 	if m == nil {
-		return ""
+		return nil
 	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		return ""
+		return nil
+	}
+	type rankedPlugin struct {
+		pid string
+		pri int
 	}
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	bestPID := ""
-	bestPri := 1 << 30
+	bestByPID := make(map[string]int)
 	for pid, bucket := range m.byPlugin {
 		for _, spec := range bucket {
 			if spec.SessionID != sid {
 				continue
 			}
-			if bestPID == "" || spec.Priority < bestPri || (spec.Priority == bestPri && pid < bestPID) {
-				bestPID = pid
-				bestPri = spec.Priority
+			if cur, ok := bestByPID[pid]; !ok || spec.Priority < cur {
+				bestByPID[pid] = spec.Priority
 			}
 		}
 	}
-	return bestPID
+	m.mu.RUnlock()
+	if len(bestByPID) == 0 {
+		return nil
+	}
+	ranked := make([]rankedPlugin, 0, len(bestByPID))
+	for pid, pri := range bestByPID {
+		ranked = append(ranked, rankedPlugin{pid: pid, pri: pri})
+	}
+	sort.Slice(ranked, func(i, j int) bool {
+		if ranked[i].pri != ranked[j].pri {
+			return ranked[i].pri < ranked[j].pri
+		}
+		return ranked[i].pid < ranked[j].pid
+	})
+	out := make([]string, len(ranked))
+	for i, item := range ranked {
+		out[i] = item.pid
+	}
+	return out
+}
+
+// FindPluginBySession 按关联会话 ID 查找最高优先级发布过通知的插件 ID。
+func (m *NotificationManager) FindPluginBySession(sessionID string) string {
+	ids := m.FindPluginsBySession(sessionID)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
 }
 
 // SnapshotEnabled 返回全部已启用插件的通知快照，按 Priority 升序、PluginID 与 ID 字典序稳定排列。
@@ -375,9 +404,9 @@ func (rt *Runtime) Notifications() *NotificationManager {
 	return rt.notifs
 }
 
-// DispatchNotificationClick 异步按需唤醒目标插件处理用户对顶栏持久通知的点击事件（notification.clicked）。
+// DispatchNotificationClick 异步按需唤醒目标插件处理用户对顶栏持久通知的点击回调（host.callback: notification.clicked）。
 func (rt *Runtime) DispatchNotificationClick(pluginID string, payload pluginapi.NotificationClickedPayload) {
-	if rt == nil || rt.host == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil) {
+	if rt == nil || rt.host == nil {
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
@@ -388,16 +417,25 @@ func (rt *Runtime) DispatchNotificationClick(pluginID string, payload pluginapi.
 	if err != nil {
 		return
 	}
-	ev := pluginapi.HookEvent{
-		Name:      pluginapi.EventNotificationClicked,
+	cb := pluginapi.HostCallbackRequest{
+		Name:      pluginapi.CallbackNotificationClicked,
 		EventID:   fmt.Sprintf("notif-%d", rt.hookSeq.Add(1)),
 		SessionID: strings.TrimSpace(payload.SessionID),
 		Payload:   raw,
 	}
+	rt.mu.Lock()
+	if rt.closing.Load() || rt.IsClosed() {
+		rt.mu.Unlock()
+		return
+	}
+	rt.serviceLifecycleWG.Add(1)
+	rt.mu.Unlock()
+
 	go func() {
-		ctx, cancel := context.WithTimeout(rt.baseCtx, 15*time.Second)
+		defer rt.serviceLifecycleWG.Done()
+		ctx, cancel := context.WithTimeout(rt.workerBaseCtx(), 15*time.Second)
 		defer cancel()
-		if err := rt.host.DeliverHookEvent(ctx, pid, ev); err != nil {
+		if err := rt.host.DeliverCallback(ctx, pid, cb); err != nil {
 			var perr *pluginapi.Error
 			if !errors.As(err, &perr) || perr.Code != pluginapi.CodeNotFound {
 				rt.reportError("notification-click:"+pid, err)

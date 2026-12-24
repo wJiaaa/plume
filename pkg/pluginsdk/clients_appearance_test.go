@@ -13,9 +13,9 @@ import (
 )
 
 func TestAppearanceClientAndPublishDocumentForSurface(t *testing.T) {
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.skin", Version: "1.0.0", API: pluginapi.V2_5Range})
-	if srv.Identity().API != pluginapi.V2_5Range {
-		t.Fatalf("expected explicit SDK API range V2_5Range, got %+v", srv.Identity().API)
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.skin", Version: "1.0.0", API: pluginapi.V2_12Range})
+	if srv.Identity().API != pluginapi.V2_12Range {
+		t.Fatalf("expected explicit SDK API range V2_12Range, got %+v", srv.Identity().API)
 	}
 
 	if err := srv.Tool("apply_demo", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {

@@ -30,12 +30,13 @@ const (
 	sessMaxApprovedPlanBody = 4000
 )
 
-// SessionWrite 通知宿主对账已提交的会话变更。新建、归档和删除额外携带生命周期收尾所需的目标。
+// SessionWrite 通知宿主对账已提交的会话变更。新建、归档和删除额外携带生命周期收尾所需的目标与删前快照。
 type SessionWrite struct {
-	Created         *session.Summary
-	CreatorPluginID string
-	Archive         *session.ArchiveChange
-	DeletedIDs      []string
+	Created          *session.Summary
+	CreatorPluginID  string
+	Archive          *session.ArchiveChange
+	DeletedIDs       []string
+	DeletedSnapshots []DeletedSessionSnapshot
 }
 
 func (h *sessionHandler) committed(change SessionWrite) {
@@ -578,21 +579,24 @@ func (h *sessionHandler) writeDelete(ctx context.Context, req capgate.Request) (
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.Get(ctx, sid); err != nil {
+	rootSum, err := store.Get(ctx, sid)
+	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
 	if in.Tree {
+		snapByID := captureTreeDeleteSnapshots(ctx, store, rootSum)
 		deletedIDs, dErr := store.DeleteTree(ctx, sid)
 		if dErr != nil {
 			return nil, capimpl.MapErr(ctx, dErr)
 		}
-		h.committed(SessionWrite{DeletedIDs: deletedIDs})
+		h.committed(SessionWrite{DeletedIDs: deletedIDs, DeletedSnapshots: alignDeletedSnapshots(deletedIDs, snapByID)})
 		return capimpl.MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid, "deletedIds": deletedIDs})
 	}
 	if err := store.Delete(ctx, sid); err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
-	h.committed(SessionWrite{DeletedIDs: []string{sid}})
+	snap := DeletedSessionSnapshot{SessionID: rootSum.ID, Owner: strings.TrimSpace(rootSum.Owner), CWD: strings.TrimSpace(rootSum.CWD)}
+	h.committed(SessionWrite{DeletedIDs: []string{sid}, DeletedSnapshots: []DeletedSessionSnapshot{snap}})
 	return capimpl.MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid})
 }
 

@@ -32,7 +32,7 @@ func TestExternalMCPGrantLifecycleReplayAndRevocation(t *testing.T) {
 
 	host := New(Config{
 		DataDir:  dataDir,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_7Range},
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		InitialExternalMCPGrantsFn: func(pluginID string) bool {
 			return persisted[pluginID]
 		},
@@ -106,7 +106,7 @@ func TestExternalMCPGrantLifecycleReplayAndRevocation(t *testing.T) {
 	persisted["vendor.extmcp"] = true
 	host2 := New(Config{
 		DataDir:  dataDir,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_7Range},
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
 		InitialExternalMCPGrantsFn: func(pluginID string) bool {
 			return persisted[pluginID]
 		},

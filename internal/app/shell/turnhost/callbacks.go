@@ -27,6 +27,7 @@ type CallbackDeps struct {
 	CurReply                **state.ChatMessage
 	ModelID, ScopeCWD       string
 	SessionID               string
+	TurnID                  string
 	ApprovalTimeout         time.Duration
 	Update, UpdateAndNotify func(func())
 	NewMessage              func(mine bool, text string, at time.Time) *state.ChatMessage
@@ -114,9 +115,14 @@ func BuildApprover(d CallbackDeps) agent.Approver {
 // BuildTurnCallbacks 构造单轮推演的流式增量、多步切换、工具起止与重试回调。
 func BuildTurnCallbacks(d CallbackDeps) agent.TurnCallbacks {
 	var cb agent.TurnCallbacks
-	attachStreamCallbacks(&cb, d)
-	attachToolCallbacks(&cb, d)
-	attachStatusCallbacks(&cb, d)
+	live := &liveTurnBridge{
+		host:      d.Host,
+		sessionID: strings.TrimSpace(d.SessionID),
+		turnID:    strings.TrimSpace(d.TurnID),
+	}
+	attachStreamCallbacks(&cb, d, live)
+	attachToolCallbacks(&cb, d, live)
+	attachStatusCallbacks(&cb, d, live)
 	return cb
 }
 func finishCurrentReply(d CallbackDeps, now time.Time) {
@@ -137,8 +143,9 @@ func recordUnread(d CallbackDeps) {
 	d.View.RecordUnreadIfAway()
 }
 
-func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
-	cb.OnStepStart = func(_ int, replySeq int) {
+func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge) {
+	cb.OnStepStart = func(step int, replySeq int) {
+		live.stepStart(step)
 		d.UpdateAndNotify(func() {
 			now := time.Now()
 			finishCurrentReply(d, now)
@@ -218,6 +225,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnReset = func() {
+		live.stepReset()
 		d.UpdateAndNotify(func() {
 			cur := *d.CurReply
 			cur.Text, cur.Thinking, cur.ToolCalls = "", "", nil
@@ -238,13 +246,14 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		lastThinkNotify time.Time
 	}{deps: d}
 	cb.OnText = func(delta string) {
-		if delta != "" && streamCtx.deps.Host != nil && streamCtx.deps.Host.OnAssistantDelta != nil && streamCtx.deps.SessionID != "" {
-			streamCtx.deps.Host.OnAssistantDelta(streamCtx.deps.SessionID, delta)
-		}
+		live.appendTextDelta(delta)
 		runUpdate(func() {
 			deps := &streamCtx.deps
 			cur := *deps.CurReply
 			hadRetry, firstWord := cur.Retry != nil || len(cur.Retries) > 0, cur.FirstWordAt.IsZero()
+			if cur.Retry != nil {
+				live.updateRetry(nil)
+			}
 			cur.Retry = nil
 			deps.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
@@ -261,10 +270,14 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		})
 	}
 	cb.OnThinking = func(delta string) {
+		live.recordThinking(delta)
 		runUpdate(func() {
 			deps := &streamCtx.deps
 			cur := *deps.CurReply
 			hadRetry, firstThink := cur.Retry != nil || len(cur.Retries) > 0, cur.ThinkingStartedAt.IsZero()
+			if cur.Retry != nil {
+				live.updateRetry(nil)
+			}
 			cur.Retry = nil
 			deps.MarkWaitingRetries(cur, "recovered")
 			nowDelta := time.Now()
@@ -279,10 +292,13 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	}
 }
 
-func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
+func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge) {
 	cb.OnToolUseStart = func(id, name string) {
 		d.UpdateAndNotify(func() {
 			cur := *d.CurReply
+			if cur.Retry != nil {
+				live.updateRetry(nil)
+			}
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
@@ -292,6 +308,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 				}
 			}
 			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: id, Name: name, Pending: true})
+			live.syncTools(cur.ToolCalls)
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}
@@ -314,11 +331,13 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {
 					tc.SetFinalInput(cCopy.Input)
+					live.syncTools(cur.ToolCalls)
 					notifyDomains(d.App, kit.DomainChat)
 					return
 				}
 			}
 			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, Pending: true})
+			live.syncTools(cur.ToolCalls)
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}
@@ -326,6 +345,9 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		cCopy := call
 		d.Update(func() {
 			cur := *d.CurReply
+			if cur.Retry != nil {
+				live.updateRetry(nil)
+			}
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
@@ -340,11 +362,13 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 					if tc.StartedAt.IsZero() {
 						tc.StartedAt = started
 					}
+					live.syncTools(cur.ToolCalls)
 					notifyDomains(d.App, kit.DomainChat)
 					return
 				}
 			}
 			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started})
+			live.syncTools(cur.ToolCalls)
 			recordUnread(d)
 			notifyDomains(d.App, kit.DomainChat)
 		})
@@ -370,15 +394,20 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 		if runUpdate == nil {
 			runUpdate = d.UpdateAndNotify
 		}
+		// 留在主线程 FIFO 队列中与 OnToolUseStart/OnToolStart/OnToolDone 严格保序，防止先于入槽调用 ReconcileToolID。
 		runUpdate(func() {
 			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, oldID); tc != nil {
 				tc.Id = newID
 			}
+			live.reconcileToolID(oldID, newID)
 		})
 	}
 	cb.OnToolDone = func(call, tr llm.Content) {
 		cCopy, rCopy := call, tr
-		d.UpdateAndNotify(func() { applyToolDone(d, cCopy, rCopy) })
+		d.UpdateAndNotify(func() {
+			applyToolDone(d, cCopy, rCopy)
+			live.syncTools((*d.CurReply).ToolCalls)
+		})
 	}
 }
 
@@ -438,12 +467,13 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	notifyDomains(d.App, kit.DomainChat)
 }
 
-func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
+func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurnBridge) {
 	cb.OnRetry = func(notice llm.RetryNotice) {
 		n := notice
 		d.UpdateAndNotify(func() {
 			cur := *d.CurReply
 			cur.Retry = &n
+			live.updateRetry(&n)
 			d.RecordRetryWaiting(cur, n, time.Now())
 			notifyDomains(d.App, kit.DomainChat)
 		})
@@ -457,6 +487,7 @@ func attachStatusCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 	}
 	cb.OnCompactionProgress = func(ev agent.CompactionProgress) {
 		e := ev
+		live.setCompacting(e.Stage)
 		d.UpdateAndNotify(func() {
 			if d.Host != nil && d.Host.ApplyCompactionProgress != nil {
 				d.Host.ApplyCompactionProgress(d.View, string(e.Stage), e.Manual, e.Via, e.Reason, e.Attempt, e.Error, e.BeforeMsgs, e.AfterMsgs, e.Run)

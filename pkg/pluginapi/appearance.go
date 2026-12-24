@@ -281,7 +281,7 @@ type NotificationClearResponse struct {
 	Removed int  `json:"removed"`
 }
 
-// NotificationClickedPayload 是用户点击带 actionId 的插件通知时经 notification.clicked 回传给插件的载荷。
+// NotificationClickedPayload 是用户点击带 actionId 的插件通知时经 host.callback("notification.clicked") 回传给插件的载荷。
 type NotificationClickedPayload struct {
 	NotificationID string          `json:"notificationId"`
 	ActionID       string          `json:"actionId,omitempty"`
@@ -311,7 +311,7 @@ const (
 // TelemetrySource 标识一条运行遥测事件的来源类别（兼容默认引擎与外置引擎）。
 type TelemetrySource string
 
-// TelemetrySourceSystem 等常量枚举受控遥测流支持的全部 15 类事件来源。
+// TelemetrySourceSystem 等常量枚举受控遥测流支持的全部 14 类事件来源（保留 context 历史投影来源，移除零引用 subagent）。
 const (
 	TelemetrySourceSystem     TelemetrySource = "system"
 	TelemetrySourceContext    TelemetrySource = "context"
@@ -320,7 +320,6 @@ const (
 	TelemetrySourceAssistant  TelemetrySource = "assistant"
 	TelemetrySourceToolCall   TelemetrySource = "tool-call"
 	TelemetrySourceToolResult TelemetrySource = "tool-result"
-	TelemetrySourceSubagent   TelemetrySource = "subagent"
 	TelemetrySourceCompaction TelemetrySource = "compaction"
 	TelemetrySourceRequest    TelemetrySource = "request"
 	TelemetrySourceRetry      TelemetrySource = "retry"
@@ -336,7 +335,7 @@ func ValidTelemetrySource(s TelemetrySource) bool {
 	case TelemetrySourceSystem, TelemetrySourceContext, TelemetrySourceUser,
 		TelemetrySourceThinking, TelemetrySourceAssistant,
 		TelemetrySourceToolCall, TelemetrySourceToolResult,
-		TelemetrySourceSubagent, TelemetrySourceCompaction,
+		TelemetrySourceCompaction,
 		TelemetrySourceRequest, TelemetrySourceRetry, TelemetrySourceLifecycle,
 		TelemetrySourceNotice, TelemetrySourceApproval, TelemetrySourceHook:
 		return true
@@ -404,6 +403,7 @@ type TelemetryRequestMeta struct {
 // TelemetryEvent 描述宿主经 telemetry.event 广播的单条统一扁平脱敏遥测事件。
 type TelemetryEvent struct {
 	Seq        int64                 `json:"seq,omitempty"`
+	RecordSeq  *int                  `json:"recordSeq,omitempty"`
 	SessionID  string                `json:"sessionId"`
 	EngineID   string                `json:"engineId,omitempty"`
 	At         int64                 `json:"at"`
@@ -431,6 +431,9 @@ type TelemetryEvent struct {
 func (e TelemetryEvent) Validate() error {
 	if !manifestcheck.IsSafeNonNegInt64(e.Seq, MaxSafeInt) {
 		return NewError(CodeInvalidArgument, "telemetry event seq out of safe range")
+	}
+	if e.RecordSeq != nil && (*e.RecordSeq < 0 || int64(*e.RecordSeq) > MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "telemetry event recordSeq out of safe range")
 	}
 	if !manifestcheck.IsValidOpaqueRef(e.SessionID) {
 		return NewError(CodeInvalidArgument, "telemetry event requires valid sessionId")

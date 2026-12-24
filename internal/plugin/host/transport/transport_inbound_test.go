@@ -389,7 +389,7 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 				req, _ := pluginapi.DecodeHelloRequest(env.Body)
 				body, _ = json.Marshal(pluginapi.HelloResponse{
 					PluginID: req.PluginID, PluginVersion: req.PluginVersion,
-					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 0},
+					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 12},
 					Nonce: req.Nonce, Concurrency: 4,
 				})
 			case pluginapi.OpCommandList:
@@ -422,7 +422,7 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 	ctx := context.Background()
 	sha := strings.Repeat("a", 64)
 	if hr, err := h.tr.Hello(ctx, pluginapi.HelloRequest{
-		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_0Range,
+		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_12Range,
 	}); err != nil || hr.Concurrency != 4 {
 		t.Fatalf("Hello failed: hr=%+v err=%v", hr, err)
 	}
@@ -468,8 +468,8 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 	if err := h.tr.SendHookEvent(ctx, pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, EventID: "ev1", SessionID: "sess1"}); err != nil {
 		t.Fatalf("SendHookEvent failed: %v", err)
 	}
-	if err := h.tr.SendSessionEvent(ctx, pluginapi.SessionEventBody{Event: "draft", SessionID: "sess1", Draft: "abc"}); err != nil {
-		t.Fatalf("SendSessionEvent failed: %v", err)
+	if err := h.tr.SendSessionLive(ctx, pluginapi.SessionLiveFrame{SessionID: "sess1", Seq: 1, Phase: pluginapi.LivePhaseStreaming, Running: true, TextDelta: "abc"}); err != nil {
+		t.Fatalf("SendSessionLive failed: %v", err)
 	}
 	if err := h.tr.SendStateSync(ctx, pluginapi.StateSyncBody{Scope: "settings", Data: json.RawMessage(`{"x":1}`)}); err != nil {
 		t.Fatalf("SendStateSync failed: %v", err)
@@ -487,7 +487,7 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 			t.Fatalf("timed out waiting for outbound notifies, got %v", gotOps)
 		}
 	}
-	for _, wantOp := range []pluginapi.Op{pluginapi.OpUIUnmount, pluginapi.OpHookEvent, pluginapi.OpSessionEvent, pluginapi.OpStateSync} {
+	for _, wantOp := range []pluginapi.Op{pluginapi.OpUIUnmount, pluginapi.OpHookEvent, pluginapi.OpSessionLive, pluginapi.OpStateSync} {
 		if !gotOps[wantOp] {
 			t.Fatalf("missing outbound notify %q in %v", wantOp, gotOps)
 		}

@@ -222,13 +222,13 @@ func TestHostActionAttachMediaRefsCapabilityGate(t *testing.T) {
 				ID:              id,
 				Version:         "1.0.0",
 				DisplayName:     id,
-				API:             pluginapi.V2_11Range,
+				API:             pluginapi.V2_12Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 				Capabilities:    grants,
 			},
 			RunStream: func(rCtx context.Context, r io.Reader, w io.Writer) error {
-				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_11Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_12Range})
 				return srv.RunStream(rCtx, r, w)
 			},
 		}); rerr != nil {

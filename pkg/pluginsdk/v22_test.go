@@ -28,7 +28,7 @@ func TestV22OnStartedShortcutAndDesktopClients(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("OnStarted register: %v", err)
 	}
-	if err := srv.OnShortcutTriggered(func(ctx context.Context, ev pluginapi.ShortcutTriggeredEvent, host *pluginsdk.Host) error {
+	if err := srv.OnShortcut(func(ctx context.Context, ev pluginapi.ShortcutTriggeredEvent, host *pluginsdk.Host) error {
 		capRes, err := host.Screen().CaptureInteractive(ctx, pluginsdk.ScreenCaptureRequest{})
 		if err != nil {
 			return err
@@ -60,7 +60,7 @@ func TestV22OnStartedShortcutAndDesktopClients(t *testing.T) {
 		shortcutCh <- ev
 		return nil
 	}); err != nil {
-		t.Fatalf("OnShortcutTriggered register: %v", err)
+		t.Fatalf("OnShortcut register: %v", err)
 	}
 
 	h := plugintest.New(t, srv,
@@ -94,10 +94,18 @@ func TestV22OnStartedShortcutAndDesktopClients(t *testing.T) {
 		t.Fatal("timed out waiting for OnStarted shortcut registration")
 	}
 
-	if err := h.EmitShortcutTriggered(pluginapi.ShortcutTriggeredEvent{
+	shortcutPayload, err := json.Marshal(pluginapi.ShortcutTriggeredEvent{
 		ID: "capture", Accelerator: "Alt+A", GestureToken: "tok-key",
+	})
+	if err != nil {
+		t.Fatalf("marshal shortcut payload: %v", err)
+	}
+	if err := h.InvokeHostCallback(context.Background(), pluginapi.HostCallbackRequest{
+		Name:    pluginapi.CallbackShortcutTriggered,
+		EventID: "cb-shortcut-1",
+		Payload: shortcutPayload,
 	}); err != nil {
-		t.Fatalf("EmitShortcutTriggered: %v", err)
+		t.Fatalf("InvokeHostCallback(shortcut.triggered): %v", err)
 	}
 
 	select {
@@ -106,6 +114,6 @@ func TestV22OnStartedShortcutAndDesktopClients(t *testing.T) {
 			t.Fatalf("unexpected shortcut event: %+v", ev)
 		}
 	case <-time.After(3 * time.Second):
-		t.Fatal("timed out waiting for OnShortcutTriggered flow")
+		t.Fatal("timed out waiting for OnShortcut flow")
 	}
 }

@@ -340,8 +340,8 @@ func (h *Host) ClaimSteward(pluginID string) (pluginapi.StewardControlState, err
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare session.manage capability")
 		}
 		observe := entry.Observe
-		if observe == pluginapi.StewardObserveNone && hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionObserveAll) {
-			observe = pluginapi.StewardObserveAll
+		if observe == pluginapi.StewardObserveAll && !hasCapabilityGrant(entry.Capabilities, pluginapi.CapSessionObserveAll) {
+			observe = pluginapi.StewardObserveNone
 		}
 		commit(steward.NewActiveState(entry.ID, entry.DisplayName, observe, h.clock.Now().Unix()))
 		return nil
@@ -381,15 +381,18 @@ func (h *Host) reconcileStewardAfterRefresh() {
 	}
 }
 
-// EmitSessionEventTo 仅向目标已 Ready 且声明 observe="all" 的单个外部插件异步推送会话观察事件（session.event）。
-// 绝不冷启动未运行的外部子进程，绝不阻塞调用者。
-func (h *Host) EmitSessionEventTo(pluginID string, body pluginapi.SessionEventBody) error {
+// EmitSessionLiveTo 仅向目标已 Ready 且通过观察权限与实例代际校验的单个插件异步推送强类型会话实时帧（session.live）。
+// 绝不冷启动未运行的外部子进程，绝不阻塞调用者；当目标不具备正文草稿观察权限时在宿主侧强制剥离 TextDelta。
+func (h *Host) EmitSessionLiveTo(pluginID string, instGen uint64, frame pluginapi.SessionLiveFrame, trustedOwner string) error {
 	if h == nil || h.closed.Load() {
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "host is closed")
 	}
 	id := strings.TrimSpace(pluginID)
-	if id == "" || strings.TrimSpace(body.Event) == "" || strings.TrimSpace(body.SessionID) == "" {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId, event and sessionId are required")
+	if id == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId is required")
+	}
+	if err := frame.Validate(); err != nil {
+		return err
 	}
 
 	h.mu.RLock()
@@ -409,31 +412,53 @@ func (h *Host) EmitSessionEventTo(pluginID string, body pluginapi.SessionEventBo
 		h.mu.RUnlock()
 		return cerr
 	}
-	obs := cand.Manifest.Observe
-	if obs != pluginapi.StewardObserveAll && obs != pluginapi.StewardObserveOwned {
+	declObs := cand.Manifest.Observe
+	if declObs == pluginapi.StewardObserveAll {
+		if !hasCapabilityGrant(cand.Manifest.Capabilities, pluginapi.CapSessionObserveAll) {
+			ep.mu.Unlock()
+			h.mu.RUnlock()
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, "observe=all requires session.observe.all capability")
+		}
+	} else if declObs != pluginapi.StewardObserveOwned {
 		ep.mu.Unlock()
 		h.mu.RUnlock()
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare observe=all or observe=owned")
 	}
-	var inst *runningInstance
-	if ep.state == StateReady && ep.activeInst != nil {
-		inst = ep.activeInst
+	if ep.state != StateReady || ep.activeInst == nil {
+		ep.mu.Unlock()
+		h.mu.RUnlock()
+		return nil
 	}
+	inst := ep.activeInst
+	if instGen != 0 && inst.instanceGen != instGen {
+		ep.mu.Unlock()
+		h.mu.RUnlock()
+		return nil
+	}
+	obs, allowDrafts, ok := effectiveLiveObserverLocked(ep, inst)
 	ep.mu.Unlock()
 	h.mu.RUnlock()
+	if !ok {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin instance is not authorized for session.live")
+	}
 
 	if obs == pluginapi.StewardObserveOwned {
-		lookup := loadCallback(&h.cbMu, &h.sessionOwnerLookup)
-		if lookup == nil || !strings.EqualFold(strings.TrimSpace(lookup(context.Background(), body.SessionID)), id) {
+		owner := strings.TrimSpace(trustedOwner)
+		if owner == "" {
+			if lookup := loadCallback(&h.cbMu, &h.sessionOwnerLookup); lookup != nil {
+				owner = strings.TrimSpace(lookup(context.Background(), frame.SessionID))
+			}
+		}
+		if owner == "" || !strings.EqualFold(owner, id) {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "session is not owned by plugin")
 		}
 	}
-	if inst == nil {
-		return nil
+	if !allowDrafts && frame.TextDelta != "" {
+		frame.TextDelta = ""
 	}
-	if !inst.enqueueSessionEvent(body) {
+	if !inst.enqueueSessionLive(frame) {
 		h.droppedHooks.Add(1)
-		return pluginapi.NewError(pluginapi.CodeBusy, "session event queue full")
+		return pluginapi.NewError(pluginapi.CodeBusy, "session live queue full")
 	}
 	return nil
 }

@@ -158,12 +158,12 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 	plugDir := filepath.Join(t.TempDir(), "hello-go")
 	keyPrefix := filepath.Join(t.TempDir(), "gokey")
 
-	// 1. init 生成 Go 原生 v2 清单、pluginsdk.NewV2 main.go 与 plugintest main_test.go。
+	// 1. init 生成 Go 原生 v2 清单、pluginsdk.New main.go 与 plugintest main_test.go。
 	if out, errOut, code := runCLI("init", "--id", "com.example.hello", "--name", "Hello Go", "--sdk-replace", pkgDir, plugDir); code != 0 {
 		t.Fatalf("init 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
 	parsedManifest := mustParseManifestFile(t, filepath.Join(plugDir, "manifest.json"))
-	wantInitAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	wantInitAPI := pluginapi.V2_12Range
 	if parsedManifest.ManifestVersion != pluginapi.ManifestVersion ||
 		parsedManifest.API != wantInitAPI ||
 		parsedManifest.Runtime != pluginapi.RuntimeNativeBin ||
@@ -174,7 +174,7 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"pluginsdk.NewV2", "pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}", `srv.Tool("ping"`, "pluginsdk.ToolRun"} {
+	for _, want := range []string{"pluginsdk.New", "pluginapi.V2_12Range", `srv.Tool("ping"`, "pluginsdk.ToolRun"} {
 		if !strings.Contains(string(mainSrc), want) {
 			t.Fatalf("init 生成的 main.go 缺少符号 %q", want)
 		}
@@ -419,7 +419,7 @@ func TestCheckTSXStaticSecurityPrecheck(t *testing.T) {
 			ID:              "com.example.tsxcheck",
 			Version:         "1.0.0",
 			DisplayName:     "TSX Check",
-			API:             pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 2},
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Artifacts: map[string]pluginapi.Artifact{
 				trust.CurrentPlatform(): {Path: binRel, SHA256: bytesSHA256(binBytes), Size: int64(len(binBytes))},
@@ -508,7 +508,7 @@ func TestCheckSignedMarketSinglePlatformInstallDir(t *testing.T) {
 			ID:              "com.example.marketpkg",
 			Version:         "1.0.0",
 			DisplayName:     "Market Pkg",
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_12Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Artifacts:       arts,
 		}

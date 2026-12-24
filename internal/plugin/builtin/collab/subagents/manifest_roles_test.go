@@ -51,12 +51,21 @@ func TestManifestAndExternalPortability(t *testing.T) {
 	if len(builtinManifest.Commands) != 2 {
 		t.Fatalf("expected 2 commands, got %+v", builtinManifest.Commands)
 	}
+	wantEvents := []pluginapi.EventHook{
+		pluginapi.EventSessionOpened,
+		pluginapi.EventSessionDeleted,
+		pluginapi.EventSessionArchived,
+		pluginapi.EventTurnFinished,
+	}
+	if !slices.Equal(builtinManifest.Events, wantEvents) {
+		t.Fatalf("unexpected subagents events: got %+v, want %+v", builtinManifest.Events, wantEvents)
+	}
 
 	// 验证外部可移植性：外部插件空 Entry 的可挂载槽位必须被 ParseManifest 拒绝，补齐 HTML Entry 与 UIAssets 后通过。
 	_, portable := NewServer(pluginapi.Identity{
 		ID:      "com.example.subagents",
 		Version: "2.1.0",
-		API:     pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+		API:     pluginapi.V2_12Range,
 	})
 	portable.Artifacts = map[string]pluginapi.Artifact{
 		"darwin-arm64": {

@@ -494,15 +494,15 @@ func TestStewardManageSecurityAndOps(t *testing.T) {
 	}
 }
 
-type fakeObsTimer struct {
-	clock    *fakeObsClock
+type fakeLiveTimer struct {
+	clock    *fakeLiveClock
 	deadline time.Time
 	fn       func()
 	stopped  bool
 	fired    bool
 }
 
-func (ft *fakeObsTimer) Stop() bool {
+func (ft *fakeLiveTimer) Stop() bool {
 	ft.clock.mu.Lock()
 	defer ft.clock.mu.Unlock()
 	if ft.stopped || ft.fired {
@@ -512,28 +512,34 @@ func (ft *fakeObsTimer) Stop() bool {
 	return true
 }
 
-type fakeObsClock struct {
+type fakeLiveClock struct {
 	mu     sync.Mutex
 	now    time.Time
-	timers []*fakeObsTimer
+	timers []*fakeLiveTimer
 }
 
-func newFakeObsClock() *fakeObsClock {
-	return &fakeObsClock{now: time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)}
+func newFakeLiveClock() *fakeLiveClock {
+	return &fakeLiveClock{now: time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)}
 }
 
-func (c *fakeObsClock) AfterFunc(d time.Duration, fn func()) obsTimer {
+func (c *fakeLiveClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t := &fakeObsTimer{clock: c, deadline: c.now.Add(d), fn: fn}
+	return c.now
+}
+
+func (c *fakeLiveClock) AfterFunc(d time.Duration, fn func()) liveTimer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t := &fakeLiveTimer{clock: c, deadline: c.now.Add(d), fn: fn}
 	c.timers = append(c.timers, t)
 	return t
 }
 
-func (c *fakeObsClock) Advance(d time.Duration) {
+func (c *fakeLiveClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	c.now = c.now.Add(d)
-	var due, remain []*fakeObsTimer
+	var due, remain []*fakeLiveTimer
 	for _, t := range c.timers {
 		if t.stopped {
 			continue
@@ -552,7 +558,7 @@ func (c *fakeObsClock) Advance(d time.Duration) {
 	}
 }
 
-func (c *fakeObsClock) ActiveTimers() int {
+func (c *fakeLiveClock) ActiveTimers() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	n := 0
@@ -564,116 +570,127 @@ func (c *fakeObsClock) ActiveTimers() int {
 	return n
 }
 
-func TestObservationHubThrottleAndCleanup(t *testing.T) {
-	clk := newFakeObsClock()
+func TestSessionLiveHubThrottleResetDeleteAndClose(t *testing.T) {
+	clk := newFakeLiveClock()
 	type emitted struct {
 		pluginID string
-		ev       pluginapi.SessionEventBody
+		instGen  uint64
+		frame    pluginapi.SessionLiveFrame
 	}
 	var mu sync.Mutex
 	var got []emitted
-	hub := newObservationHubWithClock(func(pluginID string, body pluginapi.SessionEventBody) {
-		mu.Lock()
-		got = append(got, emitted{pluginID: pluginID, ev: body})
-		mu.Unlock()
-	}, DefaultDraftThrottleInterval, clk)
+	observers := []ReadyLiveObserver{
+		{PluginID: "p.drafts1", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true},
+		{PluginID: "p.drafts2", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true},
+		{PluginID: "p.plain", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: false},
+	}
+	hub := newSessionLiveHubWithClock(
+		func() []ReadyLiveObserver { return observers },
+		func(pluginID string, instGen uint64, frame pluginapi.SessionLiveFrame, _ string) {
+			mu.Lock()
+			got = append(got, emitted{pluginID: pluginID, instGen: instGen, frame: frame})
+			mu.Unlock()
+		},
+		DefaultLiveDeltaInterval,
+		clk,
+	)
 
-	hub.Subscribe("p.drafts1", pluginapi.StewardObserveAll, true)
-	hub.Subscribe("p.drafts2", pluginapi.StewardObserveAll, true)
-	hub.Subscribe("p.plain", pluginapi.StewardObserveAll, false)
-	hub.Subscribe("p.none", pluginapi.StewardObserveNone, true)
-
-	// Normal event emits immediately to observe=all subscribers only — each subscriber gets exactly 1 copy.
-	hub.Publish(pluginapi.SessionEventBody{Event: "message.appended", SessionID: "s1", Payload: json.RawMessage(`{"seq":1}`)})
+	// 1. 状态头更新立即投递给全部 3 个观察者，每个恰好 1 帧。
+	hub.UpdateStatus("s1", LiveStatusInput{Running: true, Active: true})
 	if len(got) != 3 || got[0].pluginID != "p.drafts1" || got[1].pluginID != "p.drafts2" || got[2].pluginID != "p.plain" {
-		t.Fatalf("unexpected normal deliveries (must be 1 per matching subscriber): %+v", got)
+		t.Fatalf("unexpected header deliveries: %+v", got)
 	}
 	got = nil
 
-	// Burst drafts within 50ms coalesce to latest snapshot per (pluginID, sessionID) with zero duplicate broadcast.
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s1", Draft: "h"})
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft.assistant.delta", SessionID: "s1", Draft: "he"})
-	hub.Publish(pluginapi.SessionEventBody{Event: "assistant.delta", SessionID: "s1", Draft: "hello"})
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s2", Draft: "x"})
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s2", Draft: "xy"})
+	// 2. 50ms 窗口内增量使用 strings.Builder 拼合，到期统一刷出；纯头观察者不收到 TextDelta。
+	hub.AppendTextDelta("s1", "t1", 0, "he")
+	hub.AppendTextDelta("s1", "t1", 0, "llo")
+	hub.AppendTextDelta("s2", "t2", 0, "x")
+	hub.AppendTextDelta("s2", "t2", 0, "y")
 
 	clk.Advance(49 * time.Millisecond)
-	if len(got) != 0 || clk.ActiveTimers() != 4 {
-		t.Fatalf("expected 0 emits and 4 timers (2 subscribers x 2 sessions) before 50ms, got emits=%d timers=%d", len(got), clk.ActiveTimers())
+	if len(got) != 0 || clk.ActiveTimers() != 2 {
+		t.Fatalf("expected 0 emits and 2 per-session timers before 50ms, got emits=%d timers=%d", len(got), clk.ActiveTimers())
 	}
 	clk.Advance(1 * time.Millisecond)
-	if len(got) != 4 || clk.ActiveTimers() != 0 {
-		t.Fatalf("expected 4 coalesced emits and 0 timers at 50ms, got emits=%d timers=%d", len(got), clk.ActiveTimers())
+	if clk.ActiveTimers() != 0 {
+		t.Fatalf("expected 0 timers after 50ms flush, got %d", clk.ActiveTimers())
 	}
-	seen := map[string]map[string]string{}
+	seenDelta := map[string]map[string]string{}
 	for _, item := range got {
-		if item.pluginID != "p.drafts1" && item.pluginID != "p.drafts2" {
-			t.Fatalf("non-draft subscriber received draft: %+v", item)
+		if item.pluginID == "p.plain" {
+			if item.frame.TextDelta != "" {
+				t.Fatalf("non-draft observer must not receive TextDelta: %+v", item.frame)
+			}
+			continue
 		}
-		if seen[item.pluginID] == nil {
-			seen[item.pluginID] = map[string]string{}
+		if seenDelta[item.pluginID] == nil {
+			seenDelta[item.pluginID] = map[string]string{}
 		}
-		if _, dup := seen[item.pluginID][item.ev.SessionID]; dup {
-			t.Fatalf("duplicate draft delivery for (%s, %s)", item.pluginID, item.ev.SessionID)
-		}
-		seen[item.pluginID][item.ev.SessionID] = item.ev.Draft
+		seenDelta[item.pluginID][item.frame.SessionID] = item.frame.TextDelta
 	}
 	for _, pid := range []string{"p.drafts1", "p.drafts2"} {
-		if seen[pid]["s1"] != "hello" || seen[pid]["s2"] != "xy" {
-			t.Fatalf("unexpected coalesced drafts for %s: %+v", pid, seen[pid])
+		if seenDelta[pid]["s1"] != "hello" || seenDelta[pid]["s2"] != "xy" {
+			t.Fatalf("unexpected coalesced deltas for %s: %+v", pid, seenDelta[pid])
 		}
 	}
 
-	// Unsubscribe & Close stop timers with zero leaks
+	// 3. DeleteSession 立即作废未到期 50ms 定时器，推进时钟后绝不复活已删除会话。
 	got = nil
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s1", Draft: "cancelled"})
-	hub.Unsubscribe("p.drafts1")
-	hub.Unsubscribe("p.drafts2")
-	if clk.ActiveTimers() != 0 {
-		t.Fatalf("unsubscribe left %d active timers", clk.ActiveTimers())
+	hub.AppendTextDelta("s1", "t1", 0, "stale-after-delete")
+	if clk.ActiveTimers() != 1 {
+		t.Fatalf("expected 1 active timer before delete, got %d", clk.ActiveTimers())
 	}
-	clk.Advance(DefaultDraftThrottleInterval)
+	hub.DeleteSession("s1")
+	if clk.ActiveTimers() != 0 {
+		t.Fatalf("DeleteSession left %d active timers", clk.ActiveTimers())
+	}
+	clk.Advance(DefaultLiveDeltaInterval)
 	if len(got) != 0 {
-		t.Fatalf("expected no emits after unsubscribe, got %+v", got)
+		t.Fatalf("stale timer must not revive deleted session, got %+v", got)
 	}
 
-	hub.Subscribe("p.drafts1", pluginapi.StewardObserveAll, true)
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s1", Draft: "before-close"})
+	// 4. Close 停止全部定时器且后续操作全为安全 no-op。
+	hub.AppendTextDelta("s2", "t2", 0, "before-close")
 	hub.Close()
 	if clk.ActiveTimers() != 0 {
 		t.Fatalf("Close left %d active timers", clk.ActiveTimers())
 	}
-	clk.Advance(DefaultDraftThrottleInterval)
-	hub.Publish(pluginapi.SessionEventBody{Event: "message.appended", SessionID: "s1"})
+	clk.Advance(DefaultLiveDeltaInterval)
+	hub.UpdateStatus("s2", LiveStatusInput{Done: true})
 	if len(got) != 0 {
 		t.Fatalf("expected no emits after Close, got %+v", got)
 	}
 }
 
-func TestObservationHubRealTimerChannelSync(t *testing.T) {
-	ch := make(chan pluginapi.SessionEventBody, 4)
-	hub := NewObservationHub(func(_ string, body pluginapi.SessionEventBody) { ch <- body })
+func TestSessionLiveHubRealTimerChannelSync(t *testing.T) {
+	ch := make(chan pluginapi.SessionLiveFrame, 8)
+	hub := NewSessionLiveHub(
+		func() []ReadyLiveObserver {
+			return []ReadyLiveObserver{{PluginID: "p.live", InstGen: 1, Observe: pluginapi.StewardObserveAll, AllowDrafts: true}}
+		},
+		func(_ string, _ uint64, frame pluginapi.SessionLiveFrame, _ string) { ch <- frame },
+	)
 	defer hub.Close()
 
-	hub.Subscribe("p.live", pluginapi.StewardObserveAll, true)
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s-live", Draft: "v1"})
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s-live", Draft: "v2"})
-	hub.Publish(pluginapi.SessionEventBody{Event: "draft", SessionID: "s-live", Draft: "v3"})
+	hub.AppendTextDelta("s-live", "t1", 0, "v1")
+	hub.AppendTextDelta("s-live", "t1", 0, "v2")
+	hub.AppendTextDelta("s-live", "t1", 0, "v3")
 
 	deadline := time.After(2 * time.Second)
-	var received []pluginapi.SessionEventBody
+	var received []pluginapi.SessionLiveFrame
 	for {
 		select {
-		case ev := <-ch:
-			if ev.SessionID != "s-live" {
-				t.Fatalf("unexpected sessionId: %+v", ev)
+		case frame := <-ch:
+			if frame.SessionID != "s-live" {
+				t.Fatalf("unexpected sessionId: %+v", frame)
 			}
-			received = append(received, ev)
-			if ev.Draft == "v3" {
+			received = append(received, frame)
+			if frame.TextDelta == "v1v2v3" {
 				return
 			}
 		case <-deadline:
-			t.Fatalf("timed out waiting for coalesced latest draft v3, got %+v", received)
+			t.Fatalf("timed out waiting for coalesced delta v1v2v3, got %+v", received)
 		}
 	}
 }

@@ -327,7 +327,14 @@ func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
 	)
 
 	// 1. 按 TurnID 限 3 次：turn-A 连续 3 次成功、第 4 次拒；切到 turn-B 后恢复额度。
-	svc.recordTurnStartFromPayload("sess-origin", json.RawMessage(`{"turnId":"turn-A","canAutoSpawn":true,"turnCause":"human"}`))
+	if _, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptPromptSubmit,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-origin",
+		Payload:   json.RawMessage(`{"turnId":"turn-A","canAutoSpawn":true,"turnCause":"human"}`),
+	}); err != nil {
+		t.Fatalf("prompt.submit turn-A failed: %v", err)
+	}
 	var firstPropID string
 	for i := 1; i <= 3; i++ {
 		out, err := h.CallTool(ToolSpawnSession, map[string]any{
@@ -356,7 +363,14 @@ func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
 	if err != nil || !overOut.Result.IsError {
 		t.Fatalf("4th own_initiative in same turn must fail, got %+v err=%v", overOut.Result, err)
 	}
-	svc.recordTurnStartFromPayload("sess-origin", json.RawMessage(`{"turnId":"turn-B","canAutoSpawn":true,"turnCause":"human"}`))
+	if _, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptPromptSubmit,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-origin",
+		Payload:   json.RawMessage(`{"turnId":"turn-B","canAutoSpawn":true,"turnCause":"human"}`),
+	}); err != nil {
+		t.Fatalf("prompt.submit turn-B failed: %v", err)
+	}
 	turnBOut, err := h.CallTool(ToolSpawnSession, map[string]any{
 		"initiation": "own_initiative",
 		"title":      "Proposal B1 New Turn",

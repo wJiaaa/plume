@@ -1,4 +1,4 @@
-// manifest.go 定义 plume.bots 导出契约常量、宿主装配参数与 v2.2 清单声明。
+// manifest.go 定义 plume.bots 导出契约常量、宿主装配参数与 v2.12 清单声明。
 package bots
 
 import (
@@ -105,7 +105,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_12Range
 	}
 	return id
 }

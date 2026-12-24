@@ -26,6 +26,7 @@ const (
 	maxOutboundInflight           = 64
 	tombstoneCapacity             = 128
 	defaultCapabilityBudget       = 10000
+	defaultLongCapabilityBudget   = pluginapi.MaxTimeoutMs
 	defaultHumanRequestBudget     = pluginapi.MaxTimeoutMs
 	defaultApprovalRequestBudget  = pluginapi.MaxTimeoutMs
 
@@ -65,7 +66,7 @@ func requestChannel(op pluginapi.Op) (channelKind, bool) {
 		pluginapi.OpEngineModels, pluginapi.OpEngineTurnSteer:
 		return channelSyncHook, true
 	case pluginapi.OpUIMount, pluginapi.OpUIUnmount, pluginapi.OpUIRPC, pluginapi.OpUIAction,
-		pluginapi.OpServiceCall, pluginapi.OpResourceList, pluginapi.OpResourceRead, pluginapi.OpHookEvent:
+		pluginapi.OpServiceCall, pluginapi.OpResourceList, pluginapi.OpResourceRead, pluginapi.OpHostCallback:
 		return channelUIEvent, true
 	default:
 		return 0, false
@@ -76,7 +77,7 @@ func inboundNotifyChannel(op pluginapi.Op) (channelKind, bool) {
 	switch op {
 	case pluginapi.OpStateSync:
 		return channelControl, true
-	case pluginapi.OpHookEvent, pluginapi.OpSessionEvent, pluginapi.OpUIMount, pluginapi.OpUIUnmount:
+	case pluginapi.OpHookEvent, pluginapi.OpSessionLive, pluginapi.OpUIMount, pluginapi.OpUIUnmount:
 		return channelUIEvent, true
 	default:
 		return 0, false

@@ -19,12 +19,21 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 		return nil
 	}
 
+	_, _ = pluginapi.DecodeTurnFinishedPayload(ev)
+
+	evTurnID := strings.TrimSpace(ev.TurnID)
 	s.mu.Lock()
+	// 迟到的旧回合 turn.finished 绝不清空已启动新回合的提案配额、活跃 turnId、归档标记或运行状态。
+	if evTurnID != "" && s.activeTurnID[sid] != "" && s.activeTurnID[sid] != evTurnID {
+		s.mu.Unlock()
+		return nil
+	}
+	if evTurnID != "" {
+		s.lastFinishedTurnID[sid] = evTurnID
+	}
 	delete(s.turnProposals, sid)
 	delete(s.activeTurnID, sid)
 	delete(s.turnCauses, sid)
-	readOrigin := s.peerReadOrigin[sid]
-	delete(s.peerReadOrigin, sid)
 	wantArchive := s.pendingArchive[sid]
 	delete(s.pendingArchive, sid)
 	link, hasLink := s.links[sid]
@@ -49,11 +58,8 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 	if hasLink && link.ReportBack && ev.Outcome != pluginapi.OutcomeCancelled {
 		destID := firstNonEmpty(link.CallIn, link.OriginSessionID)
 		if destID != "" && destID != sid && host != nil {
-			summary := s.extractTurnReportSummary(ctx, host, sid, ev)
-			if !readOrigin {
-				readOrigin = extractPeerReadOriginFromPayload(ev.Payload)
-			}
-			sent, err := s.dispatchReportBack(ctx, host, sid, ev.Outcome, summary, readOrigin)
+			summary := s.extractTurnReportSummary(ctx, host, sid)
+			sent, err := s.dispatchReportBack(ctx, host, sid, ev.Outcome, summary)
 			if err != nil {
 				reportErr = err
 			} else {
@@ -154,13 +160,11 @@ func (s *spawnService) dispatchReportBack(
 	sid string,
 	outcome pluginapi.HookOutcome,
 	summary string,
-	peerReadOrigin bool,
 ) (bool, error) {
 	rawReq, err := json.Marshal(map[string]any{
-		"sessionId":      sid,
-		"outcome":        string(outcome),
-		"summary":        summary,
-		"peerReadOrigin": peerReadOrigin,
+		"sessionId": sid,
+		"outcome":   string(outcome),
+		"summary":   summary,
 	})
 	if err != nil {
 		return false, err
@@ -183,17 +187,6 @@ func (s *spawnService) dispatchReportBack(
 		}
 	}
 	return true, nil
-}
-
-func extractPeerReadOriginFromPayload(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return false
-	}
-	var p struct {
-		PeerReadOrigin bool `json:"peerReadOrigin,omitempty"`
-	}
-	return json.Unmarshal(trimmed, &p) == nil && p.PeerReadOrigin
 }
 
 func (s *spawnService) recoverSpawnLink(ctx context.Context, host *pluginsdk.Host, sid string) (SpawnLink, bool) {
@@ -228,10 +221,7 @@ func (s *spawnService) recoverSpawnLink(ctx context.Context, host *pluginsdk.Hos
 	return SpawnLink{}, false
 }
 
-func (s *spawnService) extractTurnReportSummary(ctx context.Context, host *pluginsdk.Host, sid string, ev pluginapi.HookEvent) string {
-	if text := extractSummaryFromEventPayload(ev.Payload); text != "" {
-		return ExcerptRunes(text, ReportMaxRunes)
-	}
+func (s *spawnService) extractTurnReportSummary(ctx context.Context, host *pluginsdk.Host, sid string) string {
 	if host != nil {
 		if rep, err := scopedRun(host, sid).Subsessions().Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sid}); err == nil {
 			if text := firstNonEmpty(rep.Summary, rep.ResultText, extractTextFromRawReport(rep.Report)); text != "" {
@@ -258,24 +248,6 @@ func (s *spawnService) extractTurnReportSummary(ctx context.Context, host *plugi
 		}
 	}
 	return ""
-}
-
-func extractSummaryFromEventPayload(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
-	}
-	var p struct {
-		Summary            string `json:"summary,omitempty"`
-		Reply              string `json:"reply,omitempty"`
-		LastAssistantReply string `json:"lastAssistantReply,omitempty"`
-		ResultText         string `json:"resultText,omitempty"`
-		Text               string `json:"text,omitempty"`
-	}
-	if json.Unmarshal(trimmed, &p) != nil {
-		return ""
-	}
-	return firstNonEmpty(p.Summary, p.LastAssistantReply, p.Reply, p.ResultText, p.Text)
 }
 
 func extractTextFromRawReport(raw json.RawMessage) string {

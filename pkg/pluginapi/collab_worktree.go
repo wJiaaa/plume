@@ -370,7 +370,7 @@ type AlarmClearResponse struct {
 	Removed int  `json:"removed"`
 }
 
-// AlarmFiredPayload 是宿主通过 alarm.fired 事件唤醒插件时携带在 HookEvent.Payload 中的触发上下文。
+// AlarmFiredPayload 是宿主通过 host.callback("alarm.fired") 唤醒插件时携带在 HostCallbackRequest.Payload 中的触发上下文。
 type AlarmFiredPayload struct {
 	AlarmID            string          `json:"alarmId"`
 	ScheduledForUnixMs int64           `json:"scheduledForUnixMs"`

@@ -376,11 +376,13 @@ type Manifest struct {
 	UIAssets        []AssetDigest        `json:"uiAssets,omitempty"`
 	Activation      ActivationSpec       `json:"activation,omitempty"`
 	Observe         StewardObserveScope  `json:"observe,omitempty"`
+	ObserveDrafts   bool                 `json:"observeDrafts,omitempty"`
 	Manage          StewardManageScope   `json:"manage,omitempty"`
 	Inject          []string             `json:"inject,omitempty"`
 	Provides        []ServiceDecl        `json:"provides,omitempty"`
 	Tools           []ToolDef            `json:"tools,omitempty"`
 	Events          []EventHook          `json:"events,omitempty"`
+	Callbacks       []HostCallback       `json:"callbacks,omitempty"`
 	Interceptors    []InterceptorDecl    `json:"interceptors,omitempty"`
 	Commands        []CommandDecl        `json:"commands,omitempty"`
 	Resources       []ResourceSchemeDecl `json:"resources,omitempty"`
@@ -414,8 +416,8 @@ var (
 		"manifestVersion", "id", "version", "displayName", "api", "runtime", "artifacts",
 	}
 	manifestOptionalFields = []string{
-		"description", "category", "icon", "uiAssets", "activation", "observe", "manage",
-		"inject", "provides", "tools", "events", "interceptors",
+		"description", "category", "icon", "uiAssets", "activation", "observe", "observeDrafts", "manage",
+		"inject", "provides", "tools", "events", "callbacks", "interceptors",
 		"commands", "resources", "engines", "providers", "capabilities", "uiSlots", "assistantPolicy", "limits",
 	}
 )

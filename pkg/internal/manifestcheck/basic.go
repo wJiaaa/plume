@@ -31,6 +31,7 @@ const (
 	MaxUISlotsPerManifest      = 32
 	MaxCapabilitiesPerManifest = 32
 	MaxEventsPerManifest       = 16
+	MaxCallbacksPerManifest    = 16
 	MaxInterceptorsPerManifest = 16
 	MaxCommandsPerManifest     = 32
 	MaxResourcesPerManifest    = 16

@@ -21,9 +21,11 @@ type activeTurn struct {
 	initialEffReadOnly bool
 	planMode           bool
 	// planUnlocked 与 planAutoPerm 由 OnPlanApproved 原子置位，避免多协程并发改写共享 *agent.ToolContext。
-	planUnlocked atomic.Bool
-	planAutoPerm atomic.Bool
-	nativeTools  []string
+	planUnlocked    atomic.Bool
+	planAutoPerm    atomic.Bool
+	nativeTools     []string
+	allowedTools    map[string]struct{}
+	hasAllowedTools bool
 	// toolCtx 是 BindTurn 时冻结的只读模板副本，发布后绝不原地改写其字段。
 	toolCtx     *agent.ToolContext
 	toolSession *ToolSession
@@ -63,11 +65,13 @@ func (t *activeTurn) filterOptions(base agent.SessionToolFilter, readOnly bool) 
 		return ToolFilterOptions{Base: base, ReadOnly: readOnly}
 	}
 	return ToolFilterOptions{
-		Base:        base,
-		IsTopLevel:  t.isTopLevel,
-		ReadOnly:    readOnly,
-		PlanMode:    t.planMode,
-		NativeTools: t.nativeTools,
+		Base:            base,
+		IsTopLevel:      t.isTopLevel,
+		ReadOnly:        readOnly,
+		PlanMode:        t.planMode,
+		NativeTools:     t.nativeTools,
+		AllowedTools:    t.allowedTools,
+		HasAllowedTools: t.hasAllowedTools,
 	}
 }
 
@@ -104,6 +108,11 @@ func executeDirectWithHooks(
 	}
 	if ctx.Err() != nil {
 		return agent.ToolOutput{Content: "tool execution cancelled", IsError: true, Status: "stopped"}
+	}
+	if tc != nil && tc.HasStepToolLimit {
+		if _, ok := tc.StepAllowedTools[strings.TrimSpace(name)]; !ok {
+			return agent.ToolOutput{Content: fmt.Sprintf("tool %q is not allowed in this step", name), IsError: true, Status: "denied"}
+		}
 	}
 	var hooks []agent.Hook
 	if reg != nil {

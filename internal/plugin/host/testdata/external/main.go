@@ -43,10 +43,10 @@ func main() {
 		pluginVersion = "2.0.0"
 	}
 
-	srv := pluginsdk.NewV2(pluginapi.Identity{
+	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      pluginID,
 		Version: pluginVersion,
-		API:     pluginapi.V2_0Range,
+		API:     pluginapi.V2_12Range,
 	})
 	if rawConc := os.Getenv("FIXTURE_CONCURRENCY"); rawConc != "" {
 		if n, err := strconv.Atoi(rawConc); err == nil {

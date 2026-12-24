@@ -1,11 +1,13 @@
 package shell
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
@@ -67,17 +69,26 @@ func attachHostSlotTestHooks(a *app, h *hostSlotTestHarness) {
 		})
 		return false
 	}
-	origPublishObs := a.sessions.PublishObservation
-	a.sessions.PublishObservation = func(topic, sessionID string, payload any) {
-		paneID := ""
-		if m, ok := payload.(map[string]any); ok {
-			paneID, _ = m["paneId"].(string)
+	origPublishLifecycle := a.sessions.PublishLifecycleHook
+	a.sessions.PublishLifecycleHook = func(ev pluginapi.HookEvent) {
+		if ev.Name == pluginapi.EventSessionFocusChanged {
+			if strings.Contains(string(ev.Payload), `"cwd"`) {
+				panic("session.focus_changed payload must not expose cwd: " + string(ev.Payload))
+			}
+			p, err := pluginapi.DecodeSessionFocusChangedPayload(ev)
+			if err != nil {
+				panic("decode session.focus_changed payload: " + err.Error())
+			}
+			h.mu.Lock()
+			h.focusEvents = append(h.focusEvents, struct{ kind, sid, paneID string }{
+				kind:   string(ev.Name),
+				sid:    ev.SessionID,
+				paneID: p.PaneID,
+			})
+			h.mu.Unlock()
 		}
-		h.mu.Lock()
-		h.focusEvents = append(h.focusEvents, struct{ kind, sid, paneID string }{kind: topic, sid: sessionID, paneID: paneID})
-		h.mu.Unlock()
-		if origPublishObs != nil {
-			origPublishObs(topic, sessionID, payload)
+		if origPublishLifecycle != nil {
+			origPublishLifecycle(ev)
 		}
 	}
 	a.Signals.Notify()
@@ -246,7 +257,7 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	h.app.Composer.Panes.OpenSecondary(s2.ID)
 	h.app.Composer.Panes.SetActive(pane.PrimaryID)
 
-	// 1. openSession(s2) 命中另一分屏：原地切焦而不破坏分屏、不重复打开 s2、同步面板并广播 pane.focus_changed。
+	// 1. openSession(s2) 命中另一分屏：原地切焦而不破坏分屏、不重复打开 s2、同步面板并广播 session.focus_changed（不含 cwd）。
 	h.app.sessions.OpenSession(s2.ID)
 	if !h.app.Composer.Panes.IsSplit() {
 		t.Fatal("命中另一分屏时不应破坏双分屏状态")
@@ -269,14 +280,14 @@ func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	slots.mu.Lock()
 	var focusEv *struct{ kind, sid, paneID string }
 	for i := range slots.focusEvents {
-		if slots.focusEvents[i].kind == "pane.focus_changed" {
+		if slots.focusEvents[i].kind == string(pluginapi.EventSessionFocusChanged) {
 			ev := slots.focusEvents[i]
 			focusEv = &ev
 		}
 	}
 	slots.mu.Unlock()
 	if focusEv == nil || focusEv.sid != s2.ID || focusEv.paneID != pane.SecondaryID {
-		t.Fatalf("原地切焦应发布 pane.focus_changed 事件，实际 %+v", focusEv)
+		t.Fatalf("原地切焦应发布 session.focus_changed 事件，实际 %+v", focusEv)
 	}
 
 	// 2. 在非空白激活窗格（当前 Secondary = s2）切往两屏之外的 s3：仅替换当前激活窗格，Primary(s1) 保持不动。
