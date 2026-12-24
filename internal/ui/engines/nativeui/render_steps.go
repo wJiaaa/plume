@@ -221,7 +221,7 @@ func (r *renderCtx) renderCheck(n *ResolvedNode) {
 
 func (r *renderCtx) collectStepNodes(n *ResolvedNode) []*ResolvedNode {
 	if r.live != nil && n.Path != "" {
-		slots := r.live.kidsSig(n.Path).Get()
+		slots := r.live.kidsSig(n.Path).Peek()
 		out := make([]*ResolvedNode, 0, len(slots))
 		for _, sl := range slots {
 			if sl.typ != CompStep {
@@ -246,153 +246,177 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "steps")
+	stepsSigKeyFn := func() string {
+		var b strings.Builder
+		if r.live != nil && n.Path != "" {
+			slots := r.live.kidsSig(n.Path).Get()
+			for _, sl := range slots {
+				if sl.typ != CompStep {
+					continue
+				}
+				b.WriteString(sl.path)
+				if rn := ui.Untrack(r.live.nodeSig(sl.path).Get); rn != nil && propString(rn.Props, "time") != "" {
+					b.WriteString(":t")
+				}
+				b.WriteByte(',')
+			}
+		} else {
+			b.WriteString(strconv.Itoa(len(n.Children)))
+		}
+		if _, hasCur := readNode().Props["current"]; hasCur {
+			b.WriteString("|c")
+		}
+		return b.String()
+	}
 	wrap := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(0))
 	r.applyEnter(wrap, n)
 	wrap.Children(func() {
-		steps := r.collectStepNodes(n)
-		if len(steps) == 0 {
-			return
-		}
-		_, hasCurrent := readNode().Props["current"]
-		hasAnyTime := false
-		for _, st := range steps {
-			if propString(st.Props, "time") != "" {
-				hasAnyTime = true
-				break
+		ui.DynamicOn(stepsSigKeyFn, func(_ string) {
+			steps := r.collectStepNodes(n)
+			if len(steps) == 0 {
+				return
 			}
-		}
-		for i, step := range steps {
-			idx := i
-			isLast := i == len(steps)-1
-			stepReader := r.nodeReader(step)
-			titleFn := func() string { return propString(stepReader().Props, "title", "label") }
-			timeFn := func() string { return propString(stepReader().Props, "time") }
-			bodyFn := func() string {
-				cur := stepReader()
-				if txt := propString(cur.Props, "text"); txt != "" {
-					return txt
+			_, hasCurrent := ui.Untrack(readNode).Props["current"]
+			hasAnyTime := false
+			for _, st := range steps {
+				if propString(st.Props, "time") != "" {
+					hasAnyTime = true
+					break
 				}
-				return cur.Text
 			}
-			toneFn := func() string { return strings.ToLower(propString(stepReader().Props, "tone")) }
-			stepState := func() int {
-				// 0=待办, 1=当前, 2=已完成（1-based current）
-				if !hasCurrent {
+			for i, step := range steps {
+				idx := i
+				isLast := i == len(steps)-1
+				stepReader := r.nodeReader(step)
+				titleFn := func() string { return propString(stepReader().Props, "title", "label") }
+				timeFn := func() string { return propString(stepReader().Props, "time") }
+				bodyFn := func() string {
+					cur := stepReader()
+					if txt := propString(cur.Props, "text"); txt != "" {
+						return txt
+					}
+					return cur.Text
+				}
+				toneFn := func() string { return strings.ToLower(propString(stepReader().Props, "tone")) }
+				stepState := func() int {
+					// 0=待办, 1=当前, 2=已完成（1-based current）
+					if !hasCurrent {
+						return 0
+					}
+					curIdx := int(propFloat(readNode().Props, 1, "current"))
+					if idx+1 < curIdx {
+						return 2
+					}
+					if idx+1 == curIdx {
+						return 1
+					}
 					return 0
 				}
-				curIdx := int(propFloat(readNode().Props, 1, "current"))
-				if idx+1 < curIdx {
-					return 2
+				bottomPad := theme.Space12
+				if isLast {
+					bottomPad = 0
 				}
-				if idx+1 == curIdx {
-					return 1
-				}
-				return 0
-			}
-			bottomPad := theme.Space12
-			if isLast {
-				bottomPad = 0
-			}
-			ui.Row().Key(fmt.Sprintf("%s-s-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Stretch)).Children(func() {
-				if !hasCurrent && hasAnyTime {
-					ui.Text(timeFn).Style(
-						s.Width(52), s.NoShrink(true),
-						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-						s.Padding(2, 0, 0, 0),
-					)
-				}
-				railW := float32(14)
-				if hasCurrent {
-					railW = 22
-				}
-				ui.Column().Style(s.Width(railW), s.NoShrink(true), s.Align(s.Center)).Children(func() {
-					dot := ui.Box().Style(s.Width(railW), s.Height(railW), s.NoShrink(true))
-					theme.RepaintOn(dot, pal)
-					if hasCurrent {
-						firstStepSt := true
-						ui.Watch(stepState, func(_, _ int) {
-							if firstStepSt {
-								firstStepSt = false
-								return
-							}
-							dot.Repaint()
-						})
-					}
-					dot.Draw(func(painter *ui.Painter, rect ui.Rect) {
-						curPal := pal.Peek()
-						if hasCurrent {
-							stCode := ui.Untrack(stepState)
-							if stCode == 2 {
-								painter.Fill(rect, curPal.Accent, rect.W/2)
-								ck := (&ui.Path{}).
-									MoveTo(rect.X+rect.W*0.28, rect.Y+rect.H*0.52).
-									LineTo(rect.X+rect.W*0.45, rect.Y+rect.H*0.69).
-									LineTo(rect.X+rect.W*0.74, rect.Y+rect.H*0.33)
-								ck.Cap(ui.RoundCap).Join(ui.RoundJoin)
-								painter.StrokePath(ck, 2.0, s.RGB(255, 255, 255))
-								return
-							}
-							if stCode == 1 {
-								cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
-								painter.Fill(rect, curPal.Accent.Alpha(0.14), rect.W/2)
-								painter.StrokePath((&ui.Path{}).Circle(cx, cy, rect.W/2-0.75), 1.5, curPal.Accent)
-								lay := painter.ShapeText(strconv.Itoa(idx+1), s.Of(s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum")), 0)
-								painter.Text(lay, rect.X+(rect.W-lay.Width)/2, rect.Y+(rect.H-lay.Height)/2, curPal.Accent)
-								return
-							}
-							cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
-							painter.Fill(rect, curPal.SettingsCard, rect.W/2)
-							pendingBorder := curPal.Line.MixOklab(curPal.InkFaint, 0.45)
-							painter.StrokePath((&ui.Path{}).Circle(cx, cy, rect.W/2-0.65), 1.25, pendingBorder)
-							lay := painter.ShapeText(strconv.Itoa(idx+1), s.Of(s.FontSize(theme.FontMicro), s.FontFeatures("tnum")), 0)
-							painter.Text(lay, rect.X+(rect.W-lay.Width)/2, rect.Y+(rect.H-lay.Height)/2, curPal.InkMuted)
-							return
-						}
-						col := toneAccentColor(curPal, ui.Untrack(toneFn))
-						cx, cy := rect.X+rect.W/2, rect.Y+7
-						painter.Fill(ui.Rect{X: cx - 4.5, Y: cy - 4.5, W: 9, H: 9}, col, 4.5)
-					})
-					if !isLast {
-						ui.Box().Style(
-							s.Width(1.5), s.Grow(1), s.MinHeight(12), s.Margin(2, 0),
-							s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-								if hasCurrent && stepState() == 2 {
-									return cur.Accent.Alpha(0.55)
-								}
-								return cur.Line
-							})),
-						)
-					}
-				})
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2), s.Padding(0, 0, bottomPad, 0)).Children(func() {
-					ui.Show(func() bool { return titleFn() != "" }, func() {
-						ui.Text(titleFn).Style(
-							s.FontSize(theme.FontControl),
-							s.FontWeight(func() s.Weight {
-								if hasCurrent && stepState() == 1 {
-									return theme.WeightSemibold
-								}
-								return theme.WeightMedium
-							}),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-								if hasCurrent && stepState() == 0 {
-									return cur.InkMuted
-								}
-								return cur.Ink
-							})),
-						)
-					})
-					ui.Show(func() bool { return bodyFn() != "" }, func() {
-						ui.Text(bodyFn).Style(
-							s.FontSize(theme.FontSmall), s.LineHeight(1.45),
+				ui.Row().Key(fmt.Sprintf("%s-s-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Stretch)).Children(func() {
+					if !hasCurrent && hasAnyTime {
+						ui.Text(timeFn).Style(
+							s.Width(52), s.NoShrink(true),
+							s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
 							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-						).Selectable()
+							s.Padding(2, 0, 0, 0),
+						)
+					}
+					railW := float32(14)
+					if hasCurrent {
+						railW = 22
+					}
+					ui.Column().Style(s.Width(railW), s.NoShrink(true), s.Align(s.Center)).Children(func() {
+						dot := ui.Box().Style(s.Width(railW), s.Height(railW), s.NoShrink(true))
+						theme.RepaintOn(dot, pal)
+						if hasCurrent {
+							firstStepSt := true
+							ui.Watch(stepState, func(_, _ int) {
+								if firstStepSt {
+									firstStepSt = false
+									return
+								}
+								dot.Repaint()
+							})
+						}
+						dot.Draw(func(painter *ui.Painter, rect ui.Rect) {
+							curPal := pal.Peek()
+							if hasCurrent {
+								stCode := ui.Untrack(stepState)
+								if stCode == 2 {
+									painter.Fill(rect, curPal.Accent, rect.W/2)
+									ck := (&ui.Path{}).
+										MoveTo(rect.X+rect.W*0.28, rect.Y+rect.H*0.52).
+										LineTo(rect.X+rect.W*0.45, rect.Y+rect.H*0.69).
+										LineTo(rect.X+rect.W*0.74, rect.Y+rect.H*0.33)
+									ck.Cap(ui.RoundCap).Join(ui.RoundJoin)
+									painter.StrokePath(ck, 2.0, s.RGB(255, 255, 255))
+									return
+								}
+								if stCode == 1 {
+									cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
+									painter.Fill(rect, curPal.Accent.Alpha(0.14), rect.W/2)
+									painter.StrokePath((&ui.Path{}).Circle(cx, cy, rect.W/2-0.75), 1.5, curPal.Accent)
+									lay := painter.ShapeText(strconv.Itoa(idx+1), s.Of(s.FontSize(theme.FontMicro), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum")), 0)
+									painter.Text(lay, rect.X+(rect.W-lay.Width)/2, rect.Y+(rect.H-lay.Height)/2, curPal.Accent)
+									return
+								}
+								cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
+								painter.Fill(rect, curPal.SettingsCard, rect.W/2)
+								pendingBorder := curPal.Line.MixOklab(curPal.InkFaint, 0.45)
+								painter.StrokePath((&ui.Path{}).Circle(cx, cy, rect.W/2-0.65), 1.25, pendingBorder)
+								lay := painter.ShapeText(strconv.Itoa(idx+1), s.Of(s.FontSize(theme.FontMicro), s.FontFeatures("tnum")), 0)
+								painter.Text(lay, rect.X+(rect.W-lay.Width)/2, rect.Y+(rect.H-lay.Height)/2, curPal.InkMuted)
+								return
+							}
+							col := toneAccentColor(curPal, ui.Untrack(toneFn))
+							cx, cy := rect.X+rect.W/2, rect.Y+7
+							painter.Fill(ui.Rect{X: cx - 4.5, Y: cy - 4.5, W: 9, H: 9}, col, 4.5)
+						})
+						if !isLast {
+							ui.Box().Style(
+								s.Width(1.5), s.Grow(1), s.MinHeight(12), s.Margin(2, 0),
+								s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+									if hasCurrent && stepState() == 2 {
+										return cur.Accent.Alpha(0.55)
+									}
+									return cur.Line
+								})),
+							)
+						}
 					})
-					r.renderChildren(step)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2), s.Padding(0, 0, bottomPad, 0)).Children(func() {
+						ui.Show(func() bool { return titleFn() != "" }, func() {
+							ui.Text(titleFn).Style(
+								s.FontSize(theme.FontControl),
+								s.FontWeight(func() s.Weight {
+									if hasCurrent && stepState() == 1 {
+										return theme.WeightSemibold
+									}
+									return theme.WeightMedium
+								}),
+								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+									if hasCurrent && stepState() == 0 {
+										return cur.InkMuted
+									}
+									return cur.Ink
+								})),
+							)
+						})
+						ui.Show(func() bool { return bodyFn() != "" }, func() {
+							ui.Text(bodyFn).Style(
+								s.FontSize(theme.FontSmall), s.LineHeight(1.45),
+								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							).Selectable()
+						})
+						r.renderChildren(step)
+					})
 				})
-			})
-		}
+			}
+		})
 	})
 }
 
