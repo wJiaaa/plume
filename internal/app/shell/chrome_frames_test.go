@@ -20,24 +20,28 @@ import (
 )
 
 type frameElem struct {
-	id     string
-	name   string
-	region string // top, side, body
-	role   int    // 1=按钮 2=顶行文字 4=分隔条
-	b      ui.Rect
-	u      ui.Rect
+	id                 string
+	name               string
+	region             string // top, side, body
+	role               int    // 1=按钮 2=顶行文字 4=分隔条
+	followPanelTopLeft bool   // 面板顶栏左段跟随左缘的元素：项目切换器、标签、标签关闭按钮、「＋」
+	b                  ui.Rect
+	u                  ui.Rect
 }
 
 type frameSnap struct {
-	elems         map[string]frameElem
-	winW          float32
-	sideEdgeX     float32
-	panelEdgeX    float32
-	panelTopEdgeX float32
-	stageW        float32
-	drawerEdgeX   float32
-	panelOpen     bool
-	panelClipW    float32
+	elems             map[string]frameElem
+	winW              float32
+	sideEdgeX         float32
+	panelEdgeX        float32
+	panelPickerEdgeX  float32
+	hasPanelPicker    bool
+	panelTabListEdgeX float32
+	hasPanelTabList   bool
+	stageW            float32
+	drawerEdgeX       float32
+	panelOpen         bool
+	panelClipW        float32
 }
 
 type frameScene struct {
@@ -131,14 +135,21 @@ func (r *frameRig) panelEdgeX() float32 {
 	return 0
 }
 
-func (r *frameRig) panelTopEdgeX() float32 {
-	if info, ok := r.h.tester.AccessByRole(ui.RoleButton, r.m.ProjectPickerLabel()); ok && info.Bounds.W > 0.5 {
-		return info.Bounds.X
+func isPanelTopLeftFollower(role ui.AccessRole, rawName string, m locales.Messages) bool {
+	switch role {
+	case ui.RoleTab:
+		return true
+	case ui.RoleButton:
+		if rawName == m.ProjectPickerLabel() || rawName == m.PanelAddLabel() {
+			return true
+		}
+		if before, after, ok := strings.Cut(m.PanelCloseTabLabel("\x00"), "\x00"); ok && (before != "" || after != "") {
+			return len(rawName) > len(before)+len(after) &&
+				strings.HasPrefix(rawName, before) &&
+				strings.HasSuffix(rawName, after)
+		}
 	}
-	if info, ok := r.h.tester.AccessByRole(ui.RoleTabList, r.m.PanelTabListLabel()); ok && info.Bounds.W > 0.5 {
-		return info.Bounds.X
-	}
-	return 0
+	return false
 }
 
 func (r *frameRig) snap() frameSnap {
@@ -146,10 +157,20 @@ func (r *frameRig) snap() frameSnap {
 	elems := map[string]frameElem{}
 	sideEdge := r.sideEdgeX()
 	var drawerEdge float32
+	var pickerEdgeX, tabListEdgeX float32
+	var hasPicker, hasTabList bool
 	if info, ok := r.h.tester.AccessByRole(ui.RoleNavigation, r.m.SidebarNavLabel()); ok && info.Bounds.W > 0.5 {
 		drawerEdge = info.Bounds.X + info.Bounds.W
 	}
 	for _, in := range r.h.tester.AccessAll() {
+		if in.UnclippedBounds.Y < kit.MainToolbarHeight-0.5 && in.UnclippedBounds.W > 0.5 && in.UnclippedBounds.H > 0.5 {
+			if !hasPicker && in.Role == ui.RoleButton && in.Name == r.m.ProjectPickerLabel() {
+				pickerEdgeX, hasPicker = in.UnclippedBounds.X, true
+			}
+			if !hasTabList && in.Role == ui.RoleTabList && in.Name == r.m.PanelTabListLabel() {
+				tabListEdgeX, hasTabList = in.UnclippedBounds.X, true
+			}
+		}
 		if in.Name == "" || in.Bounds.W <= 0.5 || in.Bounds.H <= 0.5 {
 			continue
 		}
@@ -183,18 +204,29 @@ func (r *frameRig) snap() frameSnap {
 		if seen[id] > 1 {
 			id = fmt.Sprintf("%s#%d", id, seen[id])
 		}
-		elems[id] = frameElem{id: id, name: k, region: region, role: role, b: in.Bounds, u: in.UnclippedBounds}
+		elems[id] = frameElem{
+			id:                 id,
+			name:               k,
+			region:             region,
+			role:               role,
+			followPanelTopLeft: region == "top" && isPanelTopLeftFollower(in.Role, in.Name, r.m),
+			b:                  in.Bounds,
+			u:                  in.UnclippedBounds,
+		}
 	}
 	return frameSnap{
-		elems:         elems,
-		winW:          r.winW,
-		sideEdgeX:     sideEdge,
-		panelEdgeX:    r.panelEdgeX(),
-		panelTopEdgeX: r.panelTopEdgeX(),
-		stageW:        r.h.app.ChatSplit.StageW,
-		drawerEdgeX:   drawerEdge,
-		panelOpen:     r.panelOpen,
-		panelClipW:    r.panelClipW(),
+		elems:             elems,
+		winW:              r.winW,
+		sideEdgeX:         sideEdge,
+		panelEdgeX:        r.panelEdgeX(),
+		panelPickerEdgeX:  pickerEdgeX,
+		hasPanelPicker:    hasPicker,
+		panelTabListEdgeX: tabListEdgeX,
+		hasPanelTabList:   hasTabList,
+		stageW:            r.h.app.ChatSplit.StageW,
+		drawerEdgeX:       drawerEdge,
+		panelOpen:         r.panelOpen,
+		panelClipW:        r.panelClipW(),
 	}
 }
 
@@ -440,6 +472,69 @@ func (r *frameRig) assertScene(sc *frameScene) {
 	// 2–5. 跨帧轨迹：方向不反转、单帧位移 <= max(24% 行程, 容器边缘位移)、顶行不纵移、停稳 3s 无尾跳、悬停稳固。
 	isMid := strings.Contains(sc.name, "中途")
 	isMaxRestore := sc.kind == "panel" && (strings.Contains(sc.name, "最大化") || strings.Contains(sc.name, "还原"))
+	// 整个最大化/还原场景固定选用同一个左缘来源（均取 UnclippedBounds.X），避免帧间切换来源掩盖跳变。
+	var panelTopSource string
+	readPanelTopEdge := func(fs frameSnap) (float32, bool) {
+		switch panelTopSource {
+		case "picker":
+			return fs.panelPickerEdgeX, fs.hasPanelPicker
+		case "tablist":
+			return fs.panelTabListEdgeX, fs.hasPanelTabList
+		default:
+			return 0, false
+		}
+	}
+	if isMaxRestore {
+		switch {
+		case sc.frames[0].hasPanelPicker:
+			panelTopSource = "picker"
+		case sc.frames[0].hasPanelTabList:
+			panelTopSource = "tablist"
+		}
+		if panelTopSource == "" {
+			t.Errorf("%s: 帧 0 缺少面板顶栏左缘参照（切换器或标签列表）", sc.name)
+		} else {
+			type edgePt struct {
+				fi int
+				x  float32
+			}
+			var edgePts []edgePt
+			for fi, fs := range sc.frames {
+				if x, ok := readPanelTopEdge(fs); ok {
+					edgePts = append(edgePts, edgePt{fi: fi, x: x})
+				}
+			}
+			if len(edgePts) >= 2 {
+				if edgePts[len(edgePts)-1].fi == n-1 && edgePts[len(edgePts)-2].fi == n-2 {
+					if diff := math.Abs(float64(edgePts[len(edgePts)-1].x - edgePts[len(edgePts)-2].x)); diff > float64(tol) {
+						t.Errorf("%s: 面板顶栏左缘(%s)停下 3 秒后位置变化 prev=%.2f cur=%.2f", sc.name, panelTopSource, edgePts[len(edgePts)-2].x, edgePts[len(edgePts)-1].x)
+					}
+				}
+				loX, hiX := edgePts[0].x, edgePts[0].x
+				for _, p := range edgePts[1:] {
+					loX, hiX = min(loX, p.x), max(hiX, p.x)
+				}
+				edgeSpan := hiX - loX
+				edgeNet := edgePts[len(edgePts)-1].x - edgePts[0].x
+				edgeDir := float32(1)
+				if edgeNet < 0 {
+					edgeDir = -1
+				}
+				for i := 1; i < len(edgePts); i++ {
+					if edgePts[i].fi != edgePts[i-1].fi+1 {
+						continue
+					}
+					dx := edgePts[i].x - edgePts[i-1].x
+					if !isMid && math.Abs(float64(edgeNet)) > float64(tol) && dx*edgeDir < -tol {
+						t.Errorf("%s 第 %d 帧: 面板顶栏左缘(%s)横向反转 prev=%.2f cur=%.2f net=%.2f", sc.name, edgePts[i].fi, panelTopSource, edgePts[i-1].x, edgePts[i].x, edgeNet)
+					}
+					if edgeSpan >= 8 && float32(math.Abs(float64(dx))) > edgeSpan*0.24+tol {
+						t.Errorf("%s 第 %d 帧: 面板顶栏左缘(%s)横向单帧跳变 %.2fpx (span=%.2f limit=%.2f)", sc.name, edgePts[i].fi, panelTopSource, dx, edgeSpan, edgeSpan*0.24+tol)
+					}
+				}
+			}
+		}
+	}
 	if sc.kind == "panel" && (strings.Contains(sc.name, "对话页 面板最大化") || strings.Contains(sc.name, "对话页 面板还原") ||
 		strings.Contains(sc.name, "新对话页 面板最大化") || strings.Contains(sc.name, "新对话页 面板还原")) {
 		envLabel := r.m.EnvToggleLabel()
@@ -583,14 +678,20 @@ func (r *frameRig) assertScene(sc *frameScene) {
 				prevF, curF := sc.frames[pts[i-1].fi], sc.frames[pts[i].fi]
 				sideStep := float32(math.Abs(float64(curF.sideEdgeX - prevF.sideEdgeX)))
 				panelStep := float32(math.Abs(float64(curF.panelEdgeX - prevF.panelEdgeX)))
-				if isMaxRestore && curF.panelTopEdgeX > 0 && prevF.panelTopEdgeX > 0 {
-					// 最大化/还原期间 StageW 不变，面板顶栏左缘随 topRow 滑动，以顶栏左缘位移为准。
-					panelStep = max(panelStep, float32(math.Abs(float64(curF.panelTopEdgeX-prevF.panelTopEdgeX))))
-				}
 				panelLimit := panelStep
 				if panelStep > 0 {
 					// 顶行 topW = round(panelW*p) 与主框 BasePanelW = round((panelW-2)*p) 滑行帧至多差 1px 舍入。
 					panelLimit = panelStep + 1
+				}
+				if isMaxRestore && pts[0].el.followPanelTopLeft {
+					if prevTop, okP := readPanelTopEdge(prevF); okP {
+						if curTop, okC := readPanelTopEdge(curF); okC {
+							// 仅切换器、标签、关闭按钮与「＋」真正跟随面板顶栏左缘，其余按钮不享受左缘放宽。
+							topStep := float32(math.Abs(float64(curTop - prevTop)))
+							panelStep = max(panelStep, topStep)
+							panelLimit = max(panelLimit, topStep)
+						}
+					}
 				}
 				drawerStep := float32(0)
 				if sc.kind == "drawer" {
