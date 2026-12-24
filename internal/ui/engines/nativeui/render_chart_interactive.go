@@ -31,6 +31,7 @@ const (
 	chartBarEnterDuration  = 320 * time.Millisecond
 	chartLineEnterDuration = 380 * time.Millisecond
 	chartPieEnterDuration  = 380 * time.Millisecond
+	chartSelMoveDuration   = 140 * time.Millisecond
 )
 
 type barHoverSlot struct {
@@ -75,6 +76,16 @@ func chartHighlightColor(col s.Color, darkMix float32) s.Color {
 	return col.MixOklab(s.RGB(255, 255, 255), theme.Lerp(0.05, 0.10, darkMix))
 }
 
+func formatChartSelectedReadout(xLabel string, yKeys []string, seriesVals [][]float64, idx int, unit string) string {
+	if idx < 0 || len(seriesVals) == 0 || idx >= len(seriesVals[0]) {
+		return ""
+	}
+	if len(yKeys) == 1 {
+		return fmt.Sprintf("%s %s%s", xLabel, formatAny(seriesVals[0][idx]), unit)
+	}
+	return formatChartPointSummary(xLabel, yKeys, seriesVals, idx, unit)
+}
+
 func formatChartPointSummary(xLabel string, yKeys []string, seriesVals [][]float64, idx int, unit string) string {
 	if idx < 0 {
 		return ""
@@ -107,34 +118,20 @@ func drawVerticalDashedGuide(painter *ui.Painter, x, y0, y1 float32, col s.Color
 
 func renderCartesianChartNative(
 	pal ui.Reader[theme.Palette],
-	key, kind, title string,
-	xLabels, yKeys []string,
-	seriesVals [][]float64,
-	minVal, maxVal float64,
-	unit string,
-	height float32,
-	isReduced func() bool,
+	key string,
+	initModel *chartRenderModel,
+	readModel func() *chartRenderModel,
+	isEnterReduced func() bool,
+	isUserReduced func() bool,
 	hoverReadout *ui.Signal[string],
+	hoverSelIdx *ui.Signal[int],
+	selDisplayIdx func() int,
+	commitSel func(int),
 ) {
-	xScale := chart.NewBand(xLabels...).Padding(0.25, 0.1)
-	yScale := chart.NewLinear(min(minVal, 0), maxVal).Nice(4)
-	if unit != "" {
-		yScale.Format = func(v float64) string { return formatAny(math.Round(v*100)/100) + unit }
-	}
-	xTicks := xScale.Ticks()
-	if len(xTicks) > 8 {
-		step := (len(xTicks) + 6) / 7
-		filtered := make([]chart.Tick, 0, 8)
-		for i := 0; i < len(xTicks); i += step {
-			filtered = append(filtered, xTicks[i])
-		}
-		xTicks = filtered
-	}
-	yTicks := yScale.Ticks(4)
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	axes := chart.Axes{
-		Left:   yTicks,
-		Bottom: xTicks,
+		Left:   initModel.yTicks,
+		Bottom: initModel.xTicks,
 		Gap:    theme.Space8,
 		Label: func(_ chart.Side, t chart.Tick) {
 			ui.Text(t.Label).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(faintCol), s.NoWrap(true))
@@ -143,100 +140,221 @@ func renderCartesianChartNative(
 
 	chart.Plot(axes, func(area ui.Element) {
 		theme.RepaintOn(area, pal)
-		if kind == "line" || kind == "area" {
-			renderLineAreaPlot(area, pal, title, kind, xScale, yScale, yTicks, xLabels, yKeys, seriesVals, unit, isReduced, hoverReadout)
+		if initModel.kind == "line" || initModel.kind == "area" {
+			renderLineAreaPlot(area, pal, initModel, readModel, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel)
 			return
 		}
-		renderBarPlot(area, pal, xScale, yScale, yTicks, xLabels, yKeys, seriesVals, unit, isReduced, hoverReadout)
-	}).Key(key+"-plot").Style(s.Width(s.Fill), s.Height(height))
+		renderBarPlot(area, pal, initModel, readModel, isEnterReduced, hoverReadout)
+	}).Key(key+"-plot").Style(s.Width(s.Fill), s.Height(initModel.height))
+}
+
+func computePlotCoords(m *chartRenderModel) ([]float32, [][]float32) {
+	xs := make([]float32, len(m.data.xLabels))
+	for i := range m.data.xLabels {
+		xs[i] = m.xScale.At(i)
+	}
+	ysBySeries := make([][]float32, len(m.data.seriesVals))
+	for si, vals := range m.data.seriesVals {
+		ys := make([]float32, len(vals))
+		for i, v := range vals {
+			ys[i] = m.yScale.At(v)
+		}
+		ysBySeries[si] = ys
+	}
+	return xs, ysBySeries
 }
 
 func renderLineAreaPlot(
 	area ui.Element,
 	pal ui.Reader[theme.Palette],
-	title, kind string,
-	xScale chart.Band,
-	yScale chart.Linear,
-	yTicks []chart.Tick,
-	xLabels, yKeys []string,
-	seriesVals [][]float64,
-	unit string,
-	isReduced func() bool,
-	hoverReadout *ui.Signal[string],
+	initModel *chartRenderModel,
+	readModel func() *chartRenderModel,
+	isEnterReduced func() bool,
+	isUserReduced func() bool,
+	hoverSelIdx *ui.Signal[int],
+	selDisplayIdx func() int,
+	commitSel func(int),
 ) {
-	xs := make([]float32, len(xLabels))
-	for i := range xLabels {
-		xs[i] = xScale.At(i)
-	}
-	ysBySeries := make([][]float32, len(seriesVals))
-	for si, vals := range seriesVals {
-		ys := make([]float32, len(vals))
-		for i, v := range vals {
-			ys[i] = yScale.At(v)
+	curModel := initModel
+	xs, ysBySeries := computePlotCoords(curModel)
+
+	firstModel := true
+	ui.Watch(readModel, func(next, _ *chartRenderModel) {
+		if firstModel {
+			firstModel = false
+			return
 		}
-		ysBySeries[si] = ys
+		if next == nil || next.scaleKey != initModel.scaleKey {
+			return
+		}
+		curModel = next
+		xs, ysBySeries = computePlotCoords(next)
+		area.Repaint()
+	})
+
+	// 选中圆点位置采用 ≤140ms 柔和过渡；仅当索引切换且未减弱动效时启动 OnFrame，数据变化不启帧循环。
+	initIdx := ui.Untrack(selDisplayIdx)
+	lastIdx := initIdx
+	prevIdx := initIdx
+	dotT := float32(1)
+	selAnimGen := 0
+	moveDotTo := func(idx int) {
+		if idx < 0 || idx >= len(xs) {
+			return
+		}
+		selAnimGen++
+		gen := selAnimGen
+		if prevIdx < 0 || prevIdx >= len(xs) || ui.Untrack(isUserReduced) {
+			prevIdx = idx
+			dotT = 1
+			area.Repaint()
+			return
+		}
+		var elapsed time.Duration
+		dotT = 0
+		ui.OnFrame(func(f ui.Frame) bool {
+			if gen != selAnimGen || ui.Untrack(isUserReduced) {
+				if gen == selAnimGen {
+					prevIdx = idx
+					dotT = 1
+					area.Repaint()
+				}
+				return false
+			}
+			if f.Delta > 0 {
+				elapsed += f.Delta
+			}
+			u := float32(elapsed.Seconds() / chartSelMoveDuration.Seconds())
+			if u >= 1 {
+				prevIdx = idx
+				dotT = 1
+				area.Repaint()
+				return false
+			}
+			dotT = chartEaseOut(u)
+			area.Repaint()
+			return true
+		})
 	}
 
-	selIdx := ui.NewSignal(-1)
-	chart.Select(area, chart.Selection{
-		Index: selIdx,
-		Xs:    func() []float32 { return xs },
-		Label: title,
-		Describe: func(i int) string {
-			if i < 0 || i >= len(xLabels) {
-				return ""
-			}
-			return formatChartPointSummary(xLabels[i], yKeys, seriesVals, i, unit)
-		},
-	})
 	firstSel := true
-	ui.Watch(selIdx.Get, func(curIdx, _ int) {
+	ui.Watch(selDisplayIdx, func(curIdx, _ int) {
 		if firstSel {
 			firstSel = false
 			return
 		}
-		if curIdx >= 0 && curIdx < len(xLabels) {
-			hoverReadout.Set(formatChartPointSummary(xLabels[curIdx], yKeys, seriesVals, curIdx, unit))
-		} else {
-			hoverReadout.Set("")
+		if curIdx == lastIdx {
+			return
 		}
-		area.Repaint()
+		prevIdx = lastIdx
+		lastIdx = curIdx
+		moveDotTo(curIdx)
 	})
 
-	readProg := newChartEntranceLoop(area, chartLineEnterDuration, isReduced)
+	hitAt := func(x float32) int {
+		b := area.Bounds()
+		if b.W <= 0 || len(xs) == 0 {
+			return -1
+		}
+		return chart.Nearest(xs, max(float32(0), min(float32(1), x/b.W)))
+	}
+	area.Focusable().OnPointer(func(e ui.PointerEvent) {
+		idx := hitAt(e.X)
+		if idx < 0 {
+			return
+		}
+		switch e.Kind {
+		case ui.PointerMove:
+			if e.Pointer != ui.PointerTouch && hoverSelIdx.Peek() != idx {
+				hoverSelIdx.Set(idx)
+			}
+		case ui.PointerPress:
+			if e.Button == 0 {
+				hoverSelIdx.Set(-1)
+				commitSel(idx)
+			}
+		case ui.PointerRelease:
+			if e.Pointer == ui.PointerTouch {
+				hoverSelIdx.Set(-1)
+				commitSel(idx)
+			}
+		}
+	}).OnHover(func(in bool) {
+		if !in && hoverSelIdx.Peek() != -1 {
+			hoverSelIdx.Set(-1)
+		}
+	}).OnKey(func(k ui.KeyEvent) bool {
+		if len(xs) == 0 {
+			return false
+		}
+		cur := ui.Untrack(selDisplayIdx)
+		if cur < 0 {
+			cur = len(xs) - 1
+		}
+		next := cur
+		switch k.Key {
+		case ui.KeyLeft:
+			next = max(0, cur-1)
+		case ui.KeyRight:
+			next = min(len(xs)-1, cur+1)
+		case ui.KeyHome:
+			next = 0
+		case ui.KeyEnd:
+			next = len(xs) - 1
+		default:
+			return false
+		}
+		hoverSelIdx.Set(-1)
+		commitSel(next)
+		return true
+	})
+
+	readProg := newChartEntranceLoop(area, chartLineEnterDuration, isEnterReduced)
 	area.Draw(func(painter *ui.Painter, rect ui.Rect) {
 		cur := pal.Peek()
 		colors := chartSeriesColors(cur)
-		for _, tk := range yTicks {
+		for _, tk := range curModel.yTicks {
 			yy := chart.Y(rect, tk.At)
 			painter.Line(rect.X, yy, rect.X+rect.W, yy, 1, cur.LineSoft)
 		}
 		prog := readProg()
-		// 仅使用纯 GPU 矩形 scissor Clip 从左到右平滑揭示曲线与面积（零 ClipMask），曲率全程零抖动。
 		revealW := rect.W * prog
 		if revealW > 0.5 {
 			clipRect := ui.Rect{X: rect.X - 4, Y: rect.Y - 8, W: revealW + 8, H: rect.H + 16}
 			painter.Clip(clipRect, 0, func() {
 				for si, ys := range ysBySeries {
 					col := colors[si%len(colors)]
-					if kind == "area" {
-						painter.FillPath(chart.Area(rect, xs, nil, ys, chart.CurveMonotone), col.Alpha(theme.Lerp(0.16, 0.24, cur.DarkMix)))
+					if curModel.kind == "area" {
+						grad := ui.LinearGradient{
+							From:  col.Alpha(theme.Lerp(0.20, 0.28, cur.DarkMix)),
+							To:    col.Alpha(0),
+							Angle: 180,
+						}
+						painter.FillPathGradient(chart.Area(rect, xs, nil, ys, chart.CurveMonotone), grad)
 					}
-					painter.StrokePath(chart.Line(rect, xs, ys, chart.CurveMonotone), 2.2, col)
+					lp := chart.Line(rect, xs, ys, chart.CurveMonotone)
+					lp.Cap(ui.RoundCap).Join(ui.RoundJoin)
+					painter.StrokePath(lp, 2.2, col)
 				}
 			})
 		}
 
-		if idx := selIdx.Peek(); idx >= 0 && idx < len(xs) && prog > 0.05 {
-			gx := chart.X(rect, xs[idx])
+		idx := lastIdx
+		if idx >= 0 && idx < len(xs) && prog > 0.05 {
+			pIdx := prevIdx
+			if pIdx < 0 || pIdx >= len(xs) {
+				pIdx = idx
+			}
+			gxFrac := xs[pIdx] + (xs[idx]-xs[pIdx])*dotT
+			gx := chart.X(rect, gxFrac)
 			drawVerticalDashedGuide(painter, gx, rect.Y, rect.Y+rect.H, cur.InkFaint.Alpha(0.55))
 			for si, ys := range ysBySeries {
-				if idx >= len(ys) {
+				if idx >= len(ys) || pIdx >= len(ys) {
 					continue
 				}
 				col := colors[si%len(colors)]
-				py := chart.Y(rect, ys[idx])
-				// 三层圆润节点：外圈柔光晕 + 卡片底色净边 + 饱和中心圆点。
+				pyFrac := ys[pIdx] + (ys[idx]-ys[pIdx])*dotT
+				py := chart.Y(rect, pyFrac)
 				painter.Fill(ui.Rect{X: gx - 8, Y: py - 8, W: 16, H: 16}, col.Alpha(0.22), 8)
 				painter.Fill(ui.Rect{X: gx - 5, Y: py - 5, W: 10, H: 10}, cur.Card, 5)
 				painter.Fill(ui.Rect{X: gx - 3.5, Y: py - 3.5, W: 7, H: 7}, col, 3.5)
@@ -245,134 +363,18 @@ func renderLineAreaPlot(
 	})
 }
 
-func renderBarPlot(
-	area ui.Element,
-	pal ui.Reader[theme.Palette],
-	xScale chart.Band,
-	yScale chart.Linear,
-	yTicks []chart.Tick,
-	xLabels, yKeys []string,
-	seriesVals [][]float64,
-	unit string,
-	isReduced func() bool,
-	hoverReadout *ui.Signal[string],
-) {
-	hoveredSig := ui.NewSignal(barHoverSlot{bucket: -1, series: -1})
-	firstHover := true
-	ui.Watch(hoveredSig.Get, func(curSlot, _ barHoverSlot) {
-		if firstHover {
-			firstHover = false
-			return
-		}
-		if curSlot.bucket >= 0 && curSlot.bucket < len(xLabels) && curSlot.series >= 0 && curSlot.series < len(yKeys) {
-			tip := fmt.Sprintf("%s · %s: %s%s", xLabels[curSlot.bucket], yKeys[curSlot.series], formatAny(seriesVals[curSlot.series][curSlot.bucket]), unit)
-			hoverReadout.Set(tip)
-		} else {
-			hoverReadout.Set("")
-		}
-		area.Repaint()
-	})
-
-	readProg := newChartEntranceLoop(area, chartBarEnterDuration, isReduced)
-	nSeries := float32(max(1, len(seriesVals)))
-	nBuckets := len(xLabels)
-
-	area.Draw(func(painter *ui.Painter, rect ui.Rect) {
-		cur := pal.Peek()
-		colors := chartSeriesColors(cur)
-		for _, tk := range yTicks {
-			yy := chart.Y(rect, tk.At)
-			painter.Line(rect.X, yy, rect.X+rect.W, yy, 1, cur.LineSoft)
-		}
-		prog := readProg()
-		hov := hoveredSig.Peek()
-		hasHover := hov.bucket >= 0
-		baseY := chart.Y(rect, yScale.At(0))
-
-		if hasHover && hov.bucket < nBuckets {
-			band := xScale.Band(hov.bucket)
-			rx0 := chart.X(rect, band.Lo) - 4
-			rx1 := chart.X(rect, band.Hi) + 4
-			railCol := colors[0].Alpha(theme.Lerp(0.07, 0.13, cur.DarkMix))
-			painter.Fill(ui.Rect{X: rx0, Y: rect.Y, W: max(4, rx1-rx0), H: rect.H}, railCol, 6)
-		}
-
-		for i := range nBuckets {
-			band := xScale.Band(i)
-			subW := (band.Hi - band.Lo) / nSeries
-			// 列间轻量错峰（总错峰封顶在进度 0.35 内），到达 1.0 时全列同步收敛落定。
-			colProg := prog
-			if prog < 1 && nBuckets > 1 {
-				delay := float32(i) / float32(nBuckets-1) * 0.32
-				colProg = min(float32(1), max(float32(0), (prog-delay)/(1-delay)))
-			}
-			for si, vals := range seriesVals {
-				sp := chart.Span{Lo: band.Lo + float32(si)*subW, Hi: band.Lo + float32(si+1)*subW - 0.004}
-				if sp.Hi <= sp.Lo {
-					sp.Hi = sp.Lo + subW
-				}
-				x0 := chart.X(rect, sp.Lo)
-				x1 := chart.X(rect, sp.Hi)
-				w := max(float32(2), x1-x0)
-				targetY := chart.Y(rect, yScale.At(vals[i]))
-				curY := baseY + (targetY-baseY)*colProg
-				top := min(baseY, curY)
-				h := float32(math.Abs(float64(curY - baseY)))
-				if h < 0.5 {
-					continue
-				}
-				col := colors[si%len(colors)]
-				isSelf := hasHover && hov.bucket == i && hov.series == si
-				if isSelf {
-					col = chartHighlightColor(col, cur.DarkMix)
-					x0 -= 1
-					w += 2
-				} else if hasHover {
-					col = col.Alpha(0.32)
-				}
-				rad := min(float32(3.5), min(w*0.45, h*0.5))
-				radii := [4]float32{rad, rad, 0, 0}
-				if vals[i] < 0 {
-					radii = [4]float32{0, 0, rad, rad}
-				}
-				painter.FillRadii(ui.Rect{X: x0, Y: top, W: w, H: h}, radii, col)
-			}
-		}
-	})
-
-	// 为每根柱子挂载透明命中槽：零绘制开销，既承接精准 OnHover 交互高亮，又完整保留原生 Tooltip。
-	fullY := chart.Span{Lo: 0, Hi: 1}
-	for i := range nBuckets {
-		band := xScale.Band(i)
-		subW := (band.Hi - band.Lo) / nSeries
-		for si, vals := range seriesVals {
-			bIdx, sIdx := i, si
-			sp := chart.Span{Lo: band.Lo + float32(si)*subW, Hi: band.Lo + float32(si+1)*subW - 0.004}
-			if sp.Hi <= sp.Lo {
-				sp.Hi = sp.Lo + subW
-			}
-			tip := fmt.Sprintf("%s · %s: %s%s", xLabels[i], yKeys[si], formatAny(vals[i]), unit)
-			chart.Rect(sp, fullY).Tooltip(tip).OnHover(func(in bool) {
-				if in {
-					hoveredSig.Set(barHoverSlot{bucket: bIdx, series: sIdx})
-				} else if cur := hoveredSig.Peek(); cur.bucket == bIdx && cur.series == sIdx {
-					hoveredSig.Set(barHoverSlot{bucket: -1, series: -1})
-				}
-			})
-		}
-	}
-}
-
 func renderPieChartNative(
 	pal ui.Reader[theme.Palette],
 	key string,
-	labels []string,
-	values []float64,
-	unit string,
-	height float32,
-	isReduced func() bool,
+	readModel func() *chartRenderModel,
+	isEnterReduced func() bool,
 	hoverReadout *ui.Signal[string],
 ) {
+	initModel := ui.Untrack(readModel)
+	labels := initModel.data.xLabels
+	values := initModel.data.seriesVals[0]
+	unit := initModel.unit
+	height := initModel.height
 	safeVals := make([]float64, len(values))
 	total := 0.0
 	for i, v := range values {
@@ -395,6 +397,34 @@ func renderPieChartNative(
 	ui.Row().Key(key+"-pie").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space20), s.Wrap(true)).Children(func() {
 		pie := ui.Box().Style(s.Width(ringDim), s.Height(ringDim), s.NoShrink(true))
 		theme.RepaintOn(pie, pal)
+		firstModel := true
+		ui.Watch(readModel, func(next, _ *chartRenderModel) {
+			if firstModel {
+				firstModel = false
+				return
+			}
+			if next == nil || next.scaleKey != initModel.scaleKey || len(next.data.seriesVals) == 0 {
+				return
+			}
+			total = 0
+			for i, v := range next.data.seriesVals[0] {
+				if i < len(safeVals) {
+					if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+						safeVals[i] = v
+						total += v
+					} else {
+						safeVals[i] = 0
+					}
+				}
+			}
+			slices = chart.Pie(safeVals, 0.022)
+			displayTotal = total
+			if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
+				total = 1
+				displayTotal = 0
+			}
+			pie.Repaint()
+		})
 		firstPieHover := true
 		ui.Watch(hoveredIdx.Get, func(idx, _ int) {
 			if firstPieHover {
@@ -432,7 +462,7 @@ func renderPieChartNative(
 			}
 		})
 
-		readProg := newChartEntranceLoop(pie, chartPieEnterDuration, isReduced)
+		readProg := newChartEntranceLoop(pie, chartPieEnterDuration, isEnterReduced)
 		pie.Draw(func(painter *ui.Painter, rect ui.Rect) {
 			cur := pal.Peek()
 			colors := chartSeriesColors(cur)

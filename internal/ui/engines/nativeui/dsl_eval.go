@@ -8,15 +8,16 @@ import (
 )
 
 type evalContext struct {
-	budget    *evalBudget
-	lenient   bool
-	open      bool
-	diags     []Diagnostic
-	defaults  map[string]any
-	values    map[string]any
-	stateVars map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
-	addedDef  bool
-	calcNames map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
+	budget         *evalBudget
+	lenient        bool
+	open           bool
+	diags          []Diagnostic
+	defaults       map[string]any
+	values         map[string]any
+	stateVars      map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
+	addedDef       bool
+	calcNames      map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
+	selectedPoints map[string]int
 }
 
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
@@ -70,6 +71,11 @@ func ResolveLenient(src string, values map[string]any, open bool) ([]*ResolvedNo
 
 // ResolveBlockLenient 复用已解析 AST 执行宽容求值与两遍默认值收集；返回展开节点树与收集到的默认值映射。
 func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*ResolvedNode, map[string]any, []Diagnostic, error) {
+	return ResolveBlockLenientSelected(blk, values, nil, open)
+}
+
+// ResolveBlockLenientSelected 与 ResolveBlockLenient 相同，并向命名图表表达式注入已选点位置。
+func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map[string]int, open bool) ([]*ResolvedNode, map[string]any, []Diagnostic, error) {
 	if blk == nil {
 		return nil, map[string]any{}, nil, nil
 	}
@@ -79,13 +85,14 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 	var diags []Diagnostic
 	for pass := 0; pass < 2; pass++ {
 		ec := &evalContext{
-			budget:    newEvalBudget(MaxEvalSteps),
-			lenient:   true,
-			open:      open,
-			defaults:  defaults,
-			values:    values,
-			stateVars: stateVars,
-			calcNames: map[string]bool{},
+			budget:         newEvalBudget(MaxEvalSteps),
+			lenient:        true,
+			open:           open,
+			defaults:       defaults,
+			values:         values,
+			stateVars:      stateVars,
+			calcNames:      map[string]bool{},
+			selectedPoints: selected,
 		}
 		scope := mergeScopes(blk.Data, defaults, values)
 		nodeCount := 0
@@ -253,6 +260,11 @@ func (ec *evalContext) expandNodes(
 			return nil, err
 		}
 		ec.collectControlDefault(rn)
+		if rn.Type == CompChart {
+			if name := propString(rn.Props, "name"); name != "" && !isForbiddenPropName(name) {
+				scope[name] = buildChartRef(rn.Props, rn.Path, ec.selectedPoints)
+			}
+		}
 		if len(n.Children) > 0 {
 			kids, err := ec.expandNodes(n.Children, scope, dataScope, localScope, calcScope, count, depth+1, nodePath, eachPath)
 			if err != nil {

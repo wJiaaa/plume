@@ -84,14 +84,15 @@ func (t *PaneTransient) SetOpenSelect(key string) {
 // 组件与 <State> 声明的默认值仅保存在内存 defaults 中，防止流式后续内容覆盖用户操作；
 // 内部响应式版本号信号驱动 Retained 控件、Tab 面板、活节点树与按钮锁定状态增量更新。
 type BlockState struct {
-	Values   map[string]any    `json:"values,omitempty"`
-	Tabs     map[string]string `json:"tabs,omitempty"`
-	Sent     map[string]string `json:"sent,omitempty"` // btnKey -> 发送时的 ValuesFingerprint
-	Dirty    bool              `json:"-"`              // 是否已发生用户真实交互（区分默认值填充）
-	defaults map[string]any    // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
-	mu       sync.Mutex
-	panes    map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
-	rev      *ui.Signal[uint64]
+	Values         map[string]any    `json:"values,omitempty"`
+	Tabs           map[string]string `json:"tabs,omitempty"`
+	Sent           map[string]string `json:"sent,omitempty"`           // btnKey -> 发送时的 ValuesFingerprint
+	SelectedPoints map[string]int    `json:"selectedPoints,omitempty"` // chartKey -> 选中点索引，不进发送内容和指纹
+	Dirty          bool              `json:"-"`                        // 是否已发生用户真实交互（区分默认值填充）
+	defaults       map[string]any    // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	mu             sync.Mutex
+	panes          map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
+	rev            *ui.Signal[uint64]
 }
 
 // Transient 返回指定窗格（paneKey）对应的隔离瞬态状态，避免主窗与分屏/独立窗互串。
@@ -115,11 +116,12 @@ func (s *BlockState) Transient(paneKey string) *PaneTransient {
 // NewBlockState 创建初始化完毕的块级状态。
 func NewBlockState() *BlockState {
 	return &BlockState{
-		Values:   map[string]any{},
-		Tabs:     map[string]string{},
-		Sent:     map[string]string{},
-		defaults: map[string]any{},
-		rev:      ui.NewSignal(uint64(0)),
+		Values:         map[string]any{},
+		Tabs:           map[string]string{},
+		Sent:           map[string]string{},
+		SelectedPoints: map[string]int{},
+		defaults:       map[string]any{},
+		rev:            ui.NewSignal(uint64(0)),
 	}
 }
 
@@ -132,6 +134,9 @@ func (s *BlockState) ensureMaps() {
 	}
 	if s.Sent == nil {
 		s.Sent = map[string]string{}
+	}
+	if s.SelectedPoints == nil {
+		s.SelectedPoints = map[string]int{}
 	}
 	if s.defaults == nil {
 		s.defaults = map[string]any{}
@@ -188,6 +193,32 @@ func (s *BlockState) SetTab(tabsID, tabID string, interactive bool) bool {
 		return false
 	}
 	s.Tabs[tabsID] = tabID
+	if interactive {
+		s.Dirty = true
+	}
+	s.bumpRev()
+	return true
+}
+
+// SelectedPoint 查询指定图表已确定的选中点索引，不参与表单指纹与发送载荷。
+func (s *BlockState) SelectedPoint(chartKey string) (int, bool) {
+	if s == nil || chartKey == "" || len(s.SelectedPoints) == 0 {
+		return 0, false
+	}
+	idx, ok := s.SelectedPoints[chartKey]
+	return idx, ok
+}
+
+// SetSelectedPoint 记录指定图表的选中点索引并通知订阅者；仅在 interactive 为 true 时标记 Dirty。
+func (s *BlockState) SetSelectedPoint(chartKey string, idx int, interactive bool) bool {
+	if s == nil || chartKey == "" || idx < 0 {
+		return false
+	}
+	s.ensureMaps()
+	if prev, ok := s.SelectedPoints[chartKey]; ok && prev == idx {
+		return false
+	}
+	s.SelectedPoints[chartKey] = idx
 	if interactive {
 		s.Dirty = true
 	}
@@ -348,9 +379,10 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 		return nil
 	}
 	var snap struct {
-		Values map[string]any    `json:"values,omitempty"`
-		Tabs   map[string]string `json:"tabs,omitempty"`
-		Sent   map[string]string `json:"sent,omitempty"`
+		Values         map[string]any    `json:"values,omitempty"`
+		Tabs           map[string]string `json:"tabs,omitempty"`
+		Sent           map[string]string `json:"sent,omitempty"`
+		SelectedPoints map[string]int    `json:"selectedPoints,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return err
@@ -364,9 +396,13 @@ func (s *BlockState) Restore(raw json.RawMessage) error {
 	if snap.Sent == nil {
 		snap.Sent = map[string]string{}
 	}
+	if snap.SelectedPoints == nil {
+		snap.SelectedPoints = map[string]int{}
+	}
 	s.Values = snap.Values
 	s.Tabs = snap.Tabs
 	s.Sent = snap.Sent
+	s.SelectedPoints = snap.SelectedPoints
 	s.bumpRev()
 	return nil
 }

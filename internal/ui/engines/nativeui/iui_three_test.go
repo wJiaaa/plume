@@ -2,6 +2,7 @@
 package nativeui
 
 import (
+	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -114,5 +115,96 @@ func TestIUIDoBraceSyntaxExecutes(t *testing.T) {
 	tt.Frame()
 	if got := formatAny(st.Value("count")); got != "3" || !tt.HasText("计数：3") {
 		t.Fatalf("multi-statement do={...} failed: count=%s texts=%q", got, tt.Texts())
+	}
+}
+
+func TestIUIChartSelectionStateAndRefIsolation(t *testing.T) {
+	st := NewBlockState()
+	st.SetValue("note", "ok")
+	fpBefore := st.ValuesFingerprint()
+	_, modelBefore := BuildSendPayload("发送", "提交", st.MergedValues())
+
+	if !st.SetSelectedPoint("p", 2, true) {
+		t.Fatal("expected SetSelectedPoint to report change")
+	}
+	if fpAfter := st.ValuesFingerprint(); fpAfter != fpBefore {
+		t.Fatalf("SelectedPoints must not alter ValuesFingerprint: before=%s after=%s", fpBefore, fpAfter)
+	}
+	_, modelAfter := BuildSendPayload("发送", "提交", st.MergedValues())
+	if modelAfter != modelBefore {
+		t.Fatalf("SelectedPoints must not enter send payload: before=%q after=%q", modelBefore, modelAfter)
+	}
+	raw := st.MarshalState()
+	restored := NewBlockState()
+	if err := restored.Restore(raw); err != nil {
+		t.Fatalf("Restore failed: %v", err)
+	}
+	if idx, ok := restored.SelectedPoint("p"); !ok || idx != 2 {
+		t.Fatalf("expected restored SelectedPoint(p)=2, got %d (ok=%v)", idx, ok)
+	}
+}
+
+func TestIUIChartRefOrderAndKeyboardAndZeroPlotRebuild(t *testing.T) {
+	src := `<Card title="图表联动">
+  <State scale={1} />
+  <Chart name="p" title="销量" kind="area" x="day" y="n" height="180" data={[{day:"12/14",n:42*scale},{day:"12/15",n:61*scale},{day:"12/16",n:68*scale},{day:"12/17",n:96*scale},{day:"12/18",n:110*scale},{day:"12/19",n:132*scale},{day:"12/20",n:148*scale}]} />
+  <Calc total={sum(p.values)} avgV={round(avg(p.values), 1)} peak={max(p.values)} />
+  <Text>汇总:{total}|{avgV}|{peak}</Text>
+  <Text>选中:{p.index}|{p.label}|{p.value}</Text>
+  <Button label="微调" do={scale = 0.9} />
+  <Button label="翻倍" do={scale = 2} />
+</Card>`
+	counts := map[string]int{}
+	nodeBuildHook = func(kind, path string) { counts[kind+":"+path]++ }
+	defer func() { nodeBuildHook = nil }()
+
+	st := NewBlockState()
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "chart-sel",
+				PaneKey:       "pane-chart-sel",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
+			})
+		})
+	}, 600, 460)
+	defer tt.Close()
+
+	tt.Frame()
+	if !tt.HasText("汇总:657|93.9|148") || !tt.HasText("12/20 148") || !tt.HasText("选中:6|12/20|148") {
+		t.Fatalf("default last-point readout/ref mismatch: %q", tt.Texts())
+	}
+
+	// 同 nice 刻度下数据变化（148 -> 133.2，仍处于 [0, 150] 域），绘图区不应重建。
+	clear(counts)
+	tt.Click("微调")
+	tt.Frame()
+	for k, n := range counts {
+		if strings.HasPrefix(k, "chart-plot:") && n > 0 {
+			t.Fatalf("expected zero chart-plot rebuild on same-scale data update, got %d (%s)", n, k)
+		}
+	}
+
+	// 选中点切换：验证状态更新与读数/引用同步。
+	if !st.SetSelectedPoint("p", 2, true) {
+		t.Fatal("failed to select point 2")
+	}
+	tt.Frame()
+	if !tt.HasText("12/16 61.2") || !tt.HasText("选中:2|12/16|61.2") {
+		t.Fatalf("selected point 2 did not sync readout/ref: %q", tt.Texts())
+	}
+
+	// 跨 nice 刻度变化（133.2 -> 296）时重建绘图区，但不重播入场动画。
+	clear(counts)
+	tt.Click("翻倍")
+	tt.Frame()
+	if counts["chart-plot:0.1"] != 1 {
+		t.Fatalf("expected chart-plot rebuild when scale ticks change, got %d", counts["chart-plot:0.1"])
+	}
+	if tt.FrameRequested() {
+		t.Fatal("chart-plot rebuild on scale change must not replay entrance animation")
 	}
 }

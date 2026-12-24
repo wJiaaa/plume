@@ -118,7 +118,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 	if lt.lastBlk == nil {
 		return
 	}
-	roots, defs, evalDiags, err := ResolveBlockLenient(lt.lastBlk, lt.state.Values, isOpen)
+	roots, defs, evalDiags, err := ResolveBlockLenientSelected(lt.lastBlk, lt.state.Values, lt.state.SelectedPoints, isOpen)
 	if len(evalDiags) > 0 {
 		lt.diags = append(lt.diags, evalDiags...)
 	}
