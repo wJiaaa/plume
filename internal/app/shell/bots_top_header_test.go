@@ -316,9 +316,9 @@ func TestBotsSwitchFrameByFrameNoBlankOrTitleMismatch(t *testing.T) {
 	h.app.actions.OpenRailPage(botsPageSurface)
 	h.app.SidebarOpen = true
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
-	h.applyUntil("群 A 出现", func() bool {
+	h.applyUntil("群 A 与群 B 出现", func() bool {
 		h.tester.Frame()
-		return h.tester.HasText(groupAName)
+		return h.tester.HasText(groupAName) && h.tester.HasText(groupBName)
 	})
 	if err := h.tester.Click(groupAName); err != nil {
 		t.Fatal(err)

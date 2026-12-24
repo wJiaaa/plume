@@ -485,7 +485,7 @@ func waitGroupJobsIdle(t *testing.T, h *harness, call func(string, any, any), gi
 		var st struct {
 			Rounds []struct {
 				Jobs []struct {
-					Status string `json:"status"`
+					State string `json:"state"`
 				} `json:"jobs"`
 			} `json:"rounds"`
 		}
@@ -493,7 +493,7 @@ func waitGroupJobsIdle(t *testing.T, h *harness, call func(string, any, any), gi
 		busy := false
 		for _, r := range st.Rounds {
 			for _, j := range r.Jobs {
-				if j.Status == "queued" || j.Status == "running" {
+				if j.State == "queued" || j.State == "running" {
 					busy = true
 				}
 			}
@@ -591,9 +591,14 @@ func TestBotsGroupBottomGapAfterReopen(t *testing.T) {
 		if err := h.tester.Click(groupName); err != nil {
 			t.Fatal(err)
 		}
-		h.applyUntil("说完后切回目标群", func() bool {
+		h.applyUntil("说完后切回目标群且操作行就绪", func() bool {
 			h.tester.Frame()
-			return h.tester.HasText(reply)
+			replyRect, ok := h.tester.Find(reply)
+			if !ok {
+				return false
+			}
+			copyBtn, ok := findMainLastCopy(h.tester, m.CommonCopy())
+			return ok && copyBtn.Y > replyRect.Y
 		})
 		for range 20 {
 			h.tester.Advance(16 * time.Millisecond)
