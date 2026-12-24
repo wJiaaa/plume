@@ -47,6 +47,7 @@ func (b *evalBudget) spend(n int) error {
 const (
 	maxDiagnostics     = 200
 	maxIdentBytes      = 128
+	maxAttrIdentBytes  = 64
 	maxErrSnippetBytes = 40
 )
 

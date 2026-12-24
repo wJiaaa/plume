@@ -80,11 +80,12 @@ func Interpolate(tpl string, scope map[string]any) string {
 }
 
 func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget, truncOpen bool) (string, error) {
-	if err := budget.spendBytes(len(tpl)); err != nil {
-		return "", err
-	}
+	err := budget.spendBytes(len(tpl))
 	if !strings.Contains(tpl, "{") {
 		return tpl, nil
+	}
+	if err != nil {
+		return "", err
 	}
 	var out strings.Builder
 	out.Grow(len(tpl))

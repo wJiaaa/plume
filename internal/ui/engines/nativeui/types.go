@@ -159,14 +159,17 @@ type Diagnostic struct {
 
 // Labels 承载全部可本地化文案（由调用方注入 locales.Messages，零业务层耦合）。
 type Labels struct {
-	Streaming   string
-	Sent        string
-	Send        string
-	EmptyTable  string
-	SelectEmpty string
-	On          string
-	Off         string
-	DisabledTip string
+	Streaming         string
+	Sent              string
+	Send              string
+	EmptyTable        string
+	SelectEmpty       string
+	On                string
+	Off               string
+	DisabledTip       string
+	NodeError         string
+	ViewSource        string
+	FallbackTruncated string
 }
 
 func (l Labels) withDefaults() Labels {
@@ -190,6 +193,15 @@ func (l Labels) withDefaults() Labels {
 	}
 	if l.Off == "" {
 		l.Off = "关闭"
+	}
+	if l.NodeError == "" {
+		l.NodeError = "此部分未能正常显示"
+	}
+	if l.ViewSource == "" {
+		l.ViewSource = "查看源码"
+	}
+	if l.FallbackTruncated == "" {
+		l.FallbackTruncated = "（已显示前 {limit} 行，其余内容请展开下方源码查看）"
 	}
 	return l
 }

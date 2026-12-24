@@ -381,7 +381,27 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 			openDone = true
 			break
 		}
-		key := p.readIdent()
+		key := p.readIdentMax(maxAttrIdentBytes + 1)
+		if len(key) > maxAttrIdentBytes {
+			p.skipIdentRest()
+			if p.open && p.pos >= len(p.src) {
+				break
+			}
+			p.diag("invalid_attr", fmt.Sprintf("ignored attribute name exceeding %d chars on <%s>", maxAttrIdentBytes, tag))
+			p.skipWSAndComments()
+			if p.pos < len(p.src) && p.src[p.pos] == '=' {
+				p.pos++
+				p.skipWSAndComments()
+				_, _, closed, perr := p.parseLenientPropValue(tag, "")
+				if perr != nil {
+					return false, perr
+				}
+				if !closed {
+					break
+				}
+			}
+			continue
+		}
 		if key == "" {
 			if p.open && p.pos >= len(p.src) {
 				break
@@ -549,6 +569,17 @@ func (p *lenientParser) readIdentMax(maxBytes int) string {
 		break
 	}
 	return p.src[start:p.pos]
+}
+
+func (p *lenientParser) skipIdentRest() {
+	for p.pos < len(p.src) {
+		ch := p.src[p.pos]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+			p.pos++
+			continue
+		}
+		break
+	}
 }
 
 func isASCIIAlpha(b byte) bool {

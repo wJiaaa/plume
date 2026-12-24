@@ -24,7 +24,7 @@ func (r *renderCtx) renderText(n *ResolvedNode) {
 			txt = cur.Text
 		}
 		if txt == "" && cur.Error != "" {
-			return cur.Error
+			return r.labels.NodeError
 		}
 		return txt
 	}

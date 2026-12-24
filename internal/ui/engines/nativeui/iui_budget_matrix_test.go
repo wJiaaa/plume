@@ -161,6 +161,8 @@ func measureBothPaths(t *testing.T, label, src string) {
 	t.Helper()
 	var best time.Duration
 	var bestAlloc uint64
+	// 正常情况首轮即远低于预算，避免 160+ 子用例每轮反复执行 6 次 ReadMemStats STW；
+	// 仅在首次触及阈值时追加 2 轮取最小值以排除瞬时抖动。
 	for run := 0; run < 3; run++ {
 		var m0, m1 runtime.MemStats
 		runtime.ReadMemStats(&m0)
@@ -181,6 +183,9 @@ func measureBothPaths(t *testing.T, label, src string) {
 		}
 		if dCost := retainedMapCost(defs); dCost > maxRetainedDefsCost {
 			t.Fatalf("%s: retained defaults cost %d > %d", label, dCost, maxRetainedDefsCost)
+		}
+		if best <= budgetMatrixMaxDuration && bestAlloc <= budgetMatrixMaxAlloc {
+			break
 		}
 	}
 	if best > budgetMatrixMaxDuration {

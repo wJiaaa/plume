@@ -6,16 +6,49 @@ import (
 	"strings"
 )
 
+type tabDefaultFrame struct {
+	cur    int
+	active int
+}
+
 type evalContext struct {
-	budget    *evalBudget
-	lenient   bool
-	open      bool
-	diags     []Diagnostic
-	defaults  map[string]any
-	values    map[string]any
-	stateVars map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
-	addedDef  bool
-	calcCount int
+	budget           *evalBudget
+	lenient          bool
+	open             bool
+	diags            []Diagnostic
+	defaults         map[string]any
+	values           map[string]any
+	stateVars        map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
+	addedDef         bool
+	calcCount        int
+	inactiveTabDepth int
+	pendingTabFrame  *tabDefaultFrame
+}
+
+func newTabDefaultFrame(tabsRN *ResolvedNode, children []*Node) *tabDefaultFrame {
+	defaultID := propString(tabsRN.Props, "default", "value")
+	active := 0
+	if defaultID != "" {
+		tabIdx := 0
+		for _, ch := range children {
+			if ch == nil || ch.Type != CompTab {
+				continue
+			}
+			id := strings.TrimSpace(propRawString(ch.Props["id"]))
+			if id == "" {
+				id = strings.TrimSpace(propRawString(ch.Props["name"]))
+			}
+			if id == "" {
+				id = fmt.Sprintf("tab-%d", tabIdx)
+			}
+			if id == defaultID {
+				active = tabIdx
+				break
+			}
+			tabIdx++
+		}
+	}
+	return &tabDefaultFrame{active: active}
 }
 
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
@@ -214,6 +247,11 @@ func (ec *evalContext) expandNodes(
 	if depth > MaxNestDepth {
 		return nil, fmt.Errorf("max_depth: nesting exceeds %d", MaxNestDepth)
 	}
+	var tabFrame *tabDefaultFrame
+	if ec.pendingTabFrame != nil {
+		tabFrame = ec.pendingTabFrame
+		ec.pendingTabFrame = nil
+	}
 	out := make([]*ResolvedNode, 0, len(nodes))
 	seqIdx, synthIdx := 0, 0
 	for _, n := range nodes {
@@ -274,9 +312,24 @@ func (ec *evalContext) expandNodes(
 		if err := validateComponentLimits(rn); err != nil {
 			return nil, err
 		}
+		inactiveTab := false
+		if tabFrame != nil && n.Type == CompTab {
+			inactiveTab = tabFrame.cur != tabFrame.active
+			tabFrame.cur++
+		}
 		ec.collectControlDefault(rn)
 		if len(n.Children) > 0 {
+			if inactiveTab {
+				ec.inactiveTabDepth++
+			}
+			if ec.lenient && n.Type == CompTabs {
+				ec.pendingTabFrame = newTabDefaultFrame(rn, n.Children)
+			}
 			kids, err := ec.expandNodes(n.Children, scope, dataScope, localScope, calcScope, count, depth+1, nodePath, eachPath)
+			ec.pendingTabFrame = nil
+			if inactiveTab {
+				ec.inactiveTabDepth--
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -403,7 +456,7 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 }
 
 func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
-	if !ec.lenient {
+	if !ec.lenient || ec.inactiveTabDepth > 0 {
 		return
 	}
 	name := propString(rn.Props, "name", "id")

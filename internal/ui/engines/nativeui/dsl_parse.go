@@ -259,7 +259,10 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 			node.OpenComplete = true
 			break
 		}
-		key := p.readIdent()
+		key := p.readIdentMax(maxAttrIdentBytes + 1)
+		if len(key) > maxAttrIdentBytes {
+			return nil, fmt.Errorf("invalid_attr: attribute name exceeds %d characters in <%s>", maxAttrIdentBytes, tag)
+		}
 		if key == "" {
 			return nil, fmt.Errorf("invalid_attr: unexpected char %q in <%s>", p.src[p.pos], tag)
 		}
@@ -325,8 +328,13 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 }
 
 func (p *tagParser) readIdent() string {
+	return p.readIdentMax(len(p.src) - p.pos)
+}
+
+func (p *tagParser) readIdentMax(maxBytes int) string {
 	start := p.pos
-	for p.pos < len(p.src) {
+	limit := min(len(p.src), start+maxBytes)
+	for p.pos < limit {
 		ch := p.src[p.pos]
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
 			p.pos++

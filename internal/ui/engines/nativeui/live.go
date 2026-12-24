@@ -100,8 +100,8 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 		lt.lastOpen = isOpen
 		if err != nil {
 			lt.lastBlk = nil
-			lt.parseDiags = pDiags
-			lt.diags = pDiags
+			lt.parseDiags = appendErrDiag(pDiags, "parse_error", err.Error())
+			lt.diags = lt.parseDiags
 			if isOpen {
 				return
 			}
@@ -132,6 +132,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 		lt.diags = combined
 	}
 	if err != nil {
+		lt.diags = appendErrDiag(lt.diags, "eval_error", err.Error())
 		if isOpen {
 			return
 		}
@@ -150,6 +151,21 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 		lt.errorSig.Set("")
 	}
 	lt.syncTree(roots, inWatch)
+}
+
+func appendErrDiag(diags []Diagnostic, code, msg string) []Diagnostic {
+	if msg == "" {
+		return diags
+	}
+	for _, d := range diags {
+		if d.Message == msg {
+			return diags
+		}
+	}
+	out := make([]Diagnostic, len(diags)+1)
+	copy(out, diags)
+	out[len(diags)] = Diagnostic{Code: code, Message: msg}
+	return out
 }
 
 func (lt *liveTree) clearTree() {
@@ -290,7 +306,7 @@ func RenderLive(
 	}
 	wrap.Children(func() {
 		ui.Show(func() bool { return lt.errorSig.Get() != "" }, func() {
-			ui.Text(lt.errorSig.Get).Style(
+			ui.Text(func() string { return labels.NodeError }).Style(
 				s.FontSize(theme.FontSmall),
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
 			)

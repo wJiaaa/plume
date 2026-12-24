@@ -343,13 +343,16 @@ func (a *view) resolveNativeUIPaneKey(paneID string) string {
 
 func nativeUILabelsFor(m locales.Messages) nativeui.Labels {
 	return nativeui.Labels{
-		Streaming:   m.RichUiStreaming(),
-		Sent:        m.RichUiSent(),
-		Send:        m.RichUiSend(),
-		EmptyTable:  m.RichUiEmptyTable(),
-		SelectEmpty: m.RichUiSelectPlaceholder(),
-		On:          m.RichUiOn(),
-		Off:         m.RichUiOff(),
+		Streaming:         m.RichUiStreaming(),
+		Sent:              m.RichUiSent(),
+		Send:              m.RichUiSend(),
+		EmptyTable:        m.RichUiEmptyTable(),
+		SelectEmpty:       m.RichUiSelectPlaceholder(),
+		On:                m.RichUiOn(),
+		Off:               m.RichUiOff(),
+		NodeError:         m.RichUiNodeError(),
+		ViewSource:        m.RichUiViewSource(),
+		FallbackTruncated: m.RichUiFallbackTruncated("{limit}"),
 	}
 }
 
