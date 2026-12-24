@@ -33,7 +33,7 @@ func TestFollowupVisibilityAndCopyFormatting(t *testing.T) {
 		Id: "top-1",
 		NativeUI: state.SessionNativeUIStates{
 			Live: map[string]*nativeui.BlockState{
-				"seq:3:idx:0": st,
+				"seq:3:idx:3": st,
 			},
 		},
 	}
@@ -202,5 +202,37 @@ func TestFollowupSuppressedWhenChoicesBlockPresent(t *testing.T) {
 	copied := v.formatMessageForCopy(sv, cp, msg)
 	if strings.Contains(copied, ":followup[") {
 		t.Fatalf("复制含 ```choices 的回复时必须剥离 :followup 行，got=%q", copied)
+	}
+}
+
+func TestFormatMessageForCopyUsesSourceLineState(t *testing.T) {
+	md := strings.Join([]string{
+		"说明",         // 1
+		"",           // 2
+		"```go",      // 3
+		"println(1)", // 4
+		"```",        // 5
+		"",           // 6
+		"```ui",      // 7
+		`<Slider name="ratio" label="比例" min="0" max="100" default="10" />`,
+		"```",
+	}, "\n")
+	st := nativeui.NewBlockState()
+	st.SetValue("ratio", float64(82))
+	sv := &state.SessionView{Id: "top-copy"}
+	sv.NativeUI.Live = map[string]*nativeui.BlockState{"seq:7:idx:7": st}
+	app := &state.App{
+		CurrentID: "top-copy",
+		Sessions:  []session.Summary{{ID: "top-copy"}},
+		Views:     map[string]*state.SessionView{"top-copy": sv},
+	}
+	v := newView(app, nil)
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "top-copy"
+
+	msg := &state.ChatMessage{Id: 50, Seq: 7, Mine: false, Text: md, Done: true}
+	copied := v.formatMessageForCopy(sv, cp, msg)
+	if !strings.Contains(copied, "比例: 82") {
+		t.Fatalf("formatMessageForCopy did not align SourceLine state key: %q", copied)
 	}
 }

@@ -1,5 +1,5 @@
-// copy.go 实现 RenderBlockForCopy 与 RenderMarkdownForCopy：将 ```ui 完整块转为可读文字，
-// 将 Table 与 Chart 转为标准 Markdown 表格，坏块或超限块原样保留源码。
+// copy.go 实现 RenderBlockForCopy、RenderMarkdownForCopy 与 RenderMarkdownForCopyAtLine：
+// 走宽容模式将 ```ui 块转为可读文字与标准 Markdown 表格，无法恢复的坏块原样保留源码。
 package nativeui
 
 import (
@@ -7,27 +7,51 @@ import (
 	"strings"
 )
 
-// RenderBlockForCopy 将单个 ```ui 块源码转为可读文本（Table/Chart 转为标准 Markdown 表格）；
-// 若块解析或校验失败，原样保留原始源码。
+// RenderBlockForCopy 走宽容模式将单个 ```ui 块源码转为可读文本（Table/Chart 转为标准 Markdown 表格）；
+// 若块解析失败或无任何可用节点，原样保留原始源码。
 func RenderBlockForCopy(src string, state *BlockState) string {
 	var vals map[string]any
 	if state != nil {
-		vals = state.Values
+		vals = state.MergedValues()
 	}
-	roots, _, err := ResolveAndValidate(src, vals)
-	if err != nil {
+	roots, _, _, err := ResolveLenient(src, vals, false)
+	if err != nil || len(roots) == 0 {
 		return "```ui\n" + strings.TrimRight(src, "\n") + "\n```"
 	}
 	var lines []string
 	for _, r := range roots {
 		appendCopyNode(&lines, r, state)
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n\n"))
+	out := strings.TrimSpace(strings.Join(lines, "\n\n"))
+	if out == "" {
+		return "```ui\n" + strings.TrimRight(src, "\n") + "\n```"
+	}
+	return out
 }
 
-// RenderMarkdownForCopy 扫描整段回复 Markdown，将其中每个闭合的 ```ui 围栏块替换为可读文字与标准 Markdown 表格；
-// 未闭合或解析失败的块原样保留源码，非 ui 围栏块不受影响。
+// RenderMarkdownForCopy 扫描整段回复 Markdown，按全局 0-based 代码块序号取状态并将闭合的 ```ui 围栏块替换为可读文字与表格；
+// 未闭合或无法恢复的块原样保留源码，非 ui 围栏块不受影响。
 func RenderMarkdownForCopy(md string, stateForBlock func(blockIdx int) *BlockState) string {
+	return renderMarkdownForCopyWith(md, func(blockIdx, _ int) *BlockState {
+		if stateForBlock == nil {
+			return nil
+		}
+		return stateForBlock(blockIdx)
+	})
+}
+
+// RenderMarkdownForCopyAtLine 扫描整段回复 Markdown，按 1-based 围栏起始行号取状态（与 markdown.CodeBlockView.SourceLine 对齐），
+// 将闭合的 ```ui 围栏块替换为可读文字与表格。
+func RenderMarkdownForCopyAtLine(md string, stateForLine func(line int) *BlockState) string {
+	return renderMarkdownForCopyWith(md, func(_, startLine int) *BlockState {
+		if stateForLine == nil {
+			return nil
+		}
+		return stateForLine(startLine)
+	})
+}
+
+func renderMarkdownForCopyWith(md string, stateFor func(blockIdx, startLine int) *BlockState) string {
 	if !strings.Contains(md, "```") && !strings.Contains(md, "~~~") {
 		return md
 	}
@@ -73,12 +97,13 @@ func RenderMarkdownForCopy(md string, stateForBlock func(blockIdx int) *BlockSta
 			break
 		}
 		curIdx := blockIdx
+		startLine := i + 1
 		blockIdx++
 		if lang == "ui" {
 			body := strings.Join(rawLines[i+1:closeIdx], "\n")
 			var st *BlockState
-			if stateForBlock != nil {
-				st = stateForBlock(curIdx)
+			if stateFor != nil {
+				st = stateFor(curIdx, startLine)
 			}
 			out = append(out, RenderBlockForCopy(body, st))
 			i = closeIdx + 1
@@ -201,7 +226,7 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 		lbl := propString(n.Props, "label", "title", "name")
 		val := propString(n.Props, "value", "default")
 		if state != nil && name != "" {
-			if cur, ok := state.Values[name]; ok {
+			if cur := state.Value(name); cur != nil {
 				val = formatAny(cur)
 			}
 		}
