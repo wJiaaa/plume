@@ -99,6 +99,10 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 		return panelShellMode{collapsed: m.collapsed, compact: m.compact}
 	})
 	animatingFn := func() bool { return metricsMemo.Get().animating }
+	animProgressFn := func() float32 {
+		m := metricsMemo.Get()
+		return m.panelProgress*2 + m.maxProgress
+	}
 
 	ui.DynamicOn(modeMemo.Get, func(mode panelShellMode) {
 		if mode.collapsed {
@@ -140,6 +144,10 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 					return panelTopClipAlpha(m.clipW, m.panelProgress, m.panelOpen)
 				}),
 			)
+			clipWFn := func() float32 {
+				// 使用同帧几何宽扣除更新胶囊宽，避免 clip.Size() 滞后一帧引起还原/滑动期间页签区反转或跳宽。
+				return max(float32(0), metricsMemo.Get().clipW-readF(live.TrailingWidth))
+			}
 			clip.Children(func() {
 				// 始终自适应 panel-top-clip 实宽（Grow(1)+MinWidth(0)），使右端 [↗□]/[⤢] 完整贴靠永不被右缘硬竖切，
 				// 左侧标签条由自身真 Alpha EdgeFade 顺滑羽化露出。
@@ -153,7 +161,8 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 					c.buildPanelHeaderControls(
 						mode.compact,
 						animatingFn,
-						func() float32 { return metricsMemo.Get().clipW },
+						animProgressFn,
+						clipWFn,
 						func() float32 { return metricsMemo.Get().leftPad },
 					)
 				})
@@ -169,11 +178,11 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
-	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, clipWFn, leftPadFn)
+func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, animProgress func() float32, clipWFn, leftPadFn func() float32) {
+	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, animProgress, clipWFn, leftPadFn)
 }
 
-func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
+func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, animProgress func() float32, clipWFn, leftPadFn func() float32) {
 	pal := theme.Reader()
 	reducedFn := theme.ReducedOf(pal)
 	isReduced := func() bool { return reducedFn() || c.app.ReduceMotion() }
@@ -297,10 +306,36 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 
 	// 72 是「＋」(22)、切换器与页签/加号间距(最多 4)、中间拖动留白最小宽(4)与右端弹出/全屏操作区(42)之和。
 	const panelHeaderControlsReserve = float32(72)
-	minTabsW := ui.NewMemo(func() float32 {
-		if len(slotsMemo.Get()) == 0 {
+	switcherNaturalWMemo := ui.NewMemo(func() float32 {
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainComposer), locales.ActiveLocale()
+		sn := c.scopeSwitcherSnapshot()
+		if len(sn.items) == 0 {
 			return 0
 		}
+		return scopeSwitcherNaturalWidth(sn.current(), uiCtx)
+	})
+	tabsReservedWMemo := ui.NewMemo(func() float32 {
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins), inlineVer.Get()
+		loc := locales.ActiveLocale()
+		return c.panelTabsReservedWidth(slotsMemo.Get(), locales.In(loc), uiCtx)
+	})
+	showPopout := ui.NewMemo(func() bool {
+		_ = c.app.Signals.Watch(kit.DomainPanel)
+		active, ok := c.ActiveTab()
+		if !ok {
+			if g := c.activeClosingGhost(); g != nil {
+				return g.showPopout
+			}
+			return false
+		}
+		return active.Kind != string(state.PanelStart)
+	})
+	showFullScreen := ui.NewMemo(func() bool {
+		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = c.app.Signals.Watch(kit.DomainLayout)
+		return (compactFn == nil || !compactFn()) || c.header.Maximized
+	})
+	headingAvail := func() float32 {
 		var clipW, leftPad float32
 		if clipWFn != nil {
 			clipW = clipWFn()
@@ -308,11 +343,46 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		if leftPadFn != nil {
 			leftPad = leftPadFn()
 		}
-		return min(float32(28), max(float32(0), clipW-leftPad-panelHeaderControlsReserve))
+		return max(float32(0), clipW-leftPad-panelHeaderControlsReserve)
+	}
+	minSwitcherW := ui.NewMemo(func() float32 {
+		avail := headingAvail()
+		if len(slotsMemo.Get()) == 0 {
+			return min(scopeSwitcherMinWidth, avail)
+		}
+		minTabsFloor := min(float32(28), avail)
+		return min(scopeSwitcherMinWidth, max(float32(0), avail-minTabsFloor))
 	})
+	minTabsW := ui.NewMemo(func() float32 {
+		if len(slotsMemo.Get()) == 0 {
+			return 0
+		}
+		avail := headingAvail()
+		minTabsFloor := min(float32(28), avail)
+		// 三端统一优先保住标签区预留宽（所有标签完整宽之和，封顶单个最宽标签 193px）；
+		// 空间不足时先连续收缩切换器至仅留图标与箭头，仍不够再压标签；切换标签时不牵动切换器跳宽。
+		if switcherNaturalWMemo.Get() > 0 {
+			reservedW := tabsReservedWMemo.Get()
+			return min(reservedW, max(minTabsFloor, avail-scopeSwitcherMinWidth))
+		}
+		return minTabsFloor
+	})
+	animTabViewW := func() float32 {
+		avail := headingAvail()
+		if !showPopout.Get() && !showFullScreen.Get() {
+			avail += 42
+		} else if !showPopout.Get() || !showFullScreen.Get() {
+			avail += 22
+		}
+		if natSW := switcherNaturalWMemo.Get(); natSW > 0 {
+			swW := max(minSwitcherW.Get(), min(natSW, max(float32(0), avail-minTabsW.Get())))
+			return max(float32(0), avail-swW)
+		}
+		return avail
+	}
 
 	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-		c.buildScopeProjectSwitcher()
+		c.buildScopeProjectSwitcher(minSwitcherW.Get)
 		wrap := ui.Box().Key("panel-tabs-wrap").Style(
 			s.MinWidth(func() s.Length { return s.Px(minTabsW.Get()) }),
 			s.Shrink(1000),
@@ -351,10 +421,17 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 							return len(ts) > 0 && ts[0].key == slotKey, len(ts) > 0 && ts[len(ts)-1].key == slotKey
 						}
 						if slotKey.inlineID != "" {
-							c.buildPanelInlineTabChip(ent.ref, slotKey.inlineID, inlineVer, isCurrent, animatingMemo.Get, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize, inlineCtxMenu)
+							c.buildPanelInlineTabChip(
+								ent.ref, slotKey.inlineID, inlineVer, isCurrent, animatingMemo.Get,
+								animProgress, animTabViewW, initNeedReveal, revealSeq, edgePos,
+								inner, scroll, scrollSt, wrapSize, inlineCtxMenu,
+							)
 							return
 						}
-						c.buildPanelTabChip(ent.ref, isCurrent, animatingMemo.Get, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize, tabCtxMenu)
+						c.buildPanelTabChip(
+							ent.ref, isCurrent, animatingMemo.Get, animProgress, animTabViewW,
+							initNeedReveal, revealSeq, edgePos, inner, scroll, scrollSt, wrapSize, tabCtxMenu,
+						)
 					})
 				})
 			})
@@ -424,22 +501,6 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 
 	ui.Spacer().Style(s.MinWidth(4), s.Height(s.Fill)).DragWindow()
 
-	showPopout := ui.NewMemo(func() bool {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		active, ok := c.ActiveTab()
-		if !ok {
-			if g := c.activeClosingGhost(); g != nil {
-				return g.showPopout
-			}
-			return false
-		}
-		return active.Kind != string(state.PanelStart)
-	})
-	showFullScreen := ui.NewMemo(func() bool {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainLayout)
-		return (compactFn == nil || !compactFn()) || c.header.Maximized
-	})
 	maximizedMemo := ui.NewMemo(func() bool {
 		_ = c.app.Signals.Watch(kit.DomainPanel)
 		return c.header.Maximized

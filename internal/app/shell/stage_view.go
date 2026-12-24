@@ -255,6 +255,19 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 			})
 		})
 	}
+	cornerPillWidth := func() float32 {
+		if !vs.cornerPillEligible() || !hasPillOrAnim() {
+			return 0
+		}
+		mp := max(float32(0), min(float32(1), vs.maxProgress()))
+		if mp <= 0 {
+			return 0
+		}
+		ls := vs.layoutMemo.Get()
+		p := max(float32(0), min(float32(1), vs.pillPresenceAnim.Get()))
+		rightDiff := max(float32(0), ls.togglePillPad-ls.panelTogglePad)
+		return vs.pillWidthAnim.Get()*mp + (8+rightDiff)*p*mp
+	}
 	cornerPillSlot := func() {
 		ui.Show(func() bool {
 			return vs.cornerPillEligible() && vs.maxProgress() > 0 && hasPillOrAnim()
@@ -365,7 +378,7 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 					renderFrozenTopRow("ext-top-pill", func() {
 						standaloneHeader(func() float32 { return 0 })
 					})
-					a.buildPanelTopRow(vs, cornerPillSlot)
+					a.buildPanelTopRow(vs, cornerPillSlot, cornerPillWidth)
 					return
 				}
 				standaloneHeader(func() float32 { return topRowRightPad(vs, false) })
@@ -393,7 +406,7 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 				}
 			})
 			if !tk.singleStacked {
-				a.buildPanelTopRow(vs, cornerPillSlot)
+				a.buildPanelTopRow(vs, cornerPillSlot, cornerPillWidth)
 			}
 		})
 	})
@@ -492,11 +505,11 @@ func topRowRightPad(vs *shellViewState, hasToggle bool) float32 {
 }
 
 // buildPanelTopRow 在顶栏右段画右侧面板的标签行，宽度随面板开合滑动；对话页与借用面板的插件页共用。
-func (a *app) buildPanelTopRow(vs *shellViewState, cornerPillSlot func()) {
+func (a *app) buildPanelTopRow(vs *shellViewState, cornerPillSlot func(), cornerPillWidth func() float32) {
 	panelframe.BuildPanelTopRowLive(&a.panels.frame, panelframe.PanelTopRowLiveLayout{
 		PanelW: func() float32 { return vs.geomMemo.Get().geom.TopRowTargetW }, PanelProgress: vs.panelProgress,
 		MaxProgress: vs.maxProgress, LeftPad: func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
-		RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad }, Compact: vs.narrowDrawer,
-		Trailing: cornerPillSlot,
+		RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
+		Compact:  vs.narrowDrawer, Trailing: cornerPillSlot, TrailingWidth: cornerPillWidth,
 	})
 }

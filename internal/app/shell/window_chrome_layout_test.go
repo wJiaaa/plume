@@ -26,6 +26,7 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
@@ -632,7 +633,6 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 	)
 	groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "long-project-workspace"))
 	scopeKey := state.PanelScopeKey(botsPageSurface, groupID)
-	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: 420}}
 	h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: branch})
 	h.applyUntil("群出现在侧栏", func() bool {
 		h.tester.Frame()
@@ -646,6 +646,8 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
 		return ok
 	})
+	// 进入群聊后再写入 PanelSessions，避免 c.layouts[scopeKey].Width 缓存锁定导致后续切换 600 宽不生效。
+	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: 420}}
 
 	measure := func(label string) (switcherW, tabListW float32) {
 		h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
@@ -666,8 +668,12 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		t.Fatalf("Mac 1240 宽设定面板应为 420，实际 %.1f", gotPanelW)
 	}
 
-	// 1 个页签：先在面板最大化（充足宽度）下读取切换器自然宽，再在 420 宽下量一次。
+	// 1 个页签：先在面板最大化（充足宽度）下读取切换器自然宽，再在 420 宽（空间不足）下量一次。
 	openPreviewTabs(t, h, "first-preview-file.go")
+	firstTab, ok := h.app.panelCtrl.ActiveTab()
+	if !ok {
+		t.Fatal("打开首个预览标签后找不到 ActiveTab")
+	}
 	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
 		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
 		h.app.Signals.Notify(kit.DomainPanel, kit.DomainComposer)
@@ -677,30 +683,70 @@ func TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow(t *testing.T) {
 		t.Fatalf("项目切换器未渲染预期长分支名 %q", branch)
 	}
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
-	naturalW, _ := measure("max-1tab")
+	naturalW, tabsNaturalW1 := measure("max-1tab")
 	panelframe.SetPanelMaximized(&h.app.panels.frame, false)
 	w1, tabsW1 := measure("open-1tab")
 
-	// 3 个页签：确认 420 宽下确实触发页签收缩，但切换器宽度仍等于自然宽且与 1 个页签相差 ≤ 0.5px。
-	openPreviewTabs(t, h, "second-preview-file.go", "third-preview-file.go")
+	// 3 个页签（总宽达到上限 193）：确认切换到任意标签时切换器与标签区宽度均不变，且再加第 4 个标签也不再变化。
+	moreTabs := openPreviewTabs(t, h, "second-preview-file.go", "third-preview-file.go")
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
-	naturalW3, tabsNaturalW3 := measure("max-3tabs")
+	naturalW3, _ := measure("max-3tabs")
 	panelframe.SetPanelMaximized(&h.app.panels.frame, false)
-	w3, tabsW3 := measure("open-3tabs")
+	panelframe.SelectPanelTab(&h.app.panels.frame, firstTab.ID)
+	w3First, tabsW3First := measure("open-3tabs-first")
+	panelframe.SelectPanelTab(&h.app.panels.frame, moreTabs[0].ID)
+	w3Second, tabsW3Second := measure("open-3tabs-second")
+	panelframe.SelectPanelTab(&h.app.panels.frame, moreTabs[1].ID)
+	w3Third, tabsW3Third := measure("open-3tabs-third")
+	openPreviewTabs(t, h, "fourth-preview-file.go")
+	w4, tabsW4 := measure("open-4tabs")
 
-	if tabsW3 >= tabsNaturalW3-1 {
-		t.Fatalf("3 个页签在 420 宽面板下应触发收缩: tabsW3=%.2f tabsNaturalW3=%.2f (tabsW1=%.2f)", tabsW3, tabsNaturalW3, tabsW1)
-	}
 	if math.Abs(float64(naturalW-naturalW3)) > 0.5 {
 		t.Fatalf("切换器自然宽不应随页签数量变化: naturalW=%.2f naturalW3=%.2f", naturalW, naturalW3)
 	}
-	if math.Abs(float64(w1-w3)) > 0.5 {
-		t.Fatalf("1 个与 3 个页签下项目切换器宽度相差超过 0.5px: w1=%.2f w3=%.2f natural=%.2f", w1, w3, naturalW)
+	if w1 >= naturalW-1 || w1 < 37 {
+		t.Fatalf("420 宽不足同时容纳切换器与完整标签时，切换器应先收缩并保留图标箭头: w1=%.2f natural=%.2f", w1, naturalW)
 	}
-	if math.Abs(float64(w1-naturalW)) > 0.5 || math.Abs(float64(w3-naturalW)) > 0.5 {
-		t.Fatalf("项目切换器被压窄: natural=%.2f w1=%.2f w3=%.2f", naturalW, w1, w3)
+	if math.Abs(float64(tabsW1-tabsNaturalW1)) > 1 {
+		t.Fatalf("420 宽下单个标签未完整保留: tabsW1=%.2f want=%.2f (naturalW=%.2f w1=%.2f)", tabsW1, tabsNaturalW1, naturalW, w1)
 	}
-	t.Logf("natural=%.2f w1=%.2f w3=%.2f tabsW1=%.2f tabsW3=%.2f tabsNaturalW3=%.2f", naturalW, w1, w3, tabsW1, tabsW3, tabsNaturalW3)
+	// first-preview-file.go 总宽约 169px 小于上限 193px，因此 1 个标签比封顶 3 个标签预留更少，未白白压缩切换器。
+	if w3First > w1+0.5 || tabsW3First < tabsW1-0.5 {
+		t.Fatalf("3 个标签总宽封顶应不小于 1 个标签预留宽且切换器不反增: w1=%.2f w3=%.2f tabsW1=%.2f tabsW3=%.2f", w1, w3First, tabsW1, tabsW3First)
+	}
+	for _, tc := range []struct {
+		name string
+		w    float32
+		tw   float32
+	}{
+		{"second", w3Second, tabsW3Second},
+		{"third", w3Third, tabsW3Third},
+		{"fourth", w4, tabsW4},
+	} {
+		if math.Abs(float64(w3First-tc.w)) > 0.5 {
+			t.Fatalf("3/4 个页签（已达上限）切换至 %s 时切换器宽度相差超过 0.5px: first=%.2f %s=%.2f", tc.name, w3First, tc.name, tc.w)
+		}
+		if math.Abs(float64(tabsW3First-tc.tw)) > 0.5 {
+			t.Fatalf("3/4 个页签（已达上限）切换至 %s 时标签区宽度相差超过 0.5px: first=%.2f %s=%.2f", tc.name, tabsW3First, tc.name, tc.tw)
+		}
+	}
+
+	// 宽度足够同时容纳切换器自然宽与当前标签时（收起侧栏、面板 600 宽），切换器应保持自然宽且当前标签完整。
+	h.app.SidebarOpen = false
+	h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: 600}}
+	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+	h.settle()
+	if gotWideW, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, 0, prof.rightZone); math.Abs(float64(gotWideW-600)) > 0.5 {
+		t.Fatalf("宽裕态面板宽度应为 600，实际 %.1f", gotWideW)
+	}
+	wWide, tabsWide := measure("wide-600")
+	if math.Abs(float64(wWide-naturalW)) > 0.5 {
+		t.Fatalf("宽度充足时项目切换器未保持自然宽: wWide=%.2f natural=%.2f", wWide, naturalW)
+	}
+	if tabsWide < tabsNaturalW1-1 {
+		t.Fatalf("宽度充足时当前标签未完整保留: tabsWide=%.2f want>=%.2f", tabsWide, tabsNaturalW1)
+	}
+	t.Logf("natural=%.2f w1=%.2f w3=%.2f w4=%.2f tabsW1=%.2f tabsW3=%.2f tabsNaturalW1=%.2f wWide=%.2f tabsWide=%.2f", naturalW, w1, w3First, w4, tabsW1, tabsW3First, tabsNaturalW1, wWide, tabsWide)
 }
 
 func saveChromeShot(t *testing.T, h *harness, dir, name string) {
@@ -1193,5 +1239,804 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 		th.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 		th.settle()
 		saveChromeShot(t, th, dir, prof.name+"_tsx_rail_panel_open")
+	}
+}
+
+func waitPreviewFileLoaded(t *testing.T, h *harness, marker string) {
+	t.Helper()
+	m := locales.In("zh-Hans")
+	h.applyUntil("等待预览文件读取完成", func() bool {
+		h.tester.Frame()
+		return !h.tester.HasText(m.PreviewLoading()) && h.tester.HasText(marker)
+	})
+}
+
+func setupGroupWithLongProjectAnd3Tabs(t *testing.T, prof chromeTestProfile, reduceMotion string) (h *harness, resolvedDir, projName, branch string) {
+	t.Helper()
+	m := locales.In("zh-Hans")
+	projName = "plume-long-project-workspace"
+	branch = "feature/scope-switcher-shrink"
+
+	h = newHarness(t)
+	h.app.platformOS = prof.goos
+	h.app.Prefs.ReduceMotion = reduceMotion
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(prof.bar)
+	h.tester.Resize(1240, 760)
+	h.app.SidebarOpen = true
+	h.settle()
+
+	const groupName = "窄窗切换器测试群"
+	_, resolvedDir = seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), projName))
+	h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: branch})
+	h.applyUntil("群出现在侧栏", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText(groupName)
+	})
+	if err := h.tester.Click(groupName); err != nil {
+		t.Fatalf("%s: 进入群聊页失败: %v", prof.name, err)
+	}
+	h.applyUntil("群聊页面板开关就绪", func() bool {
+		h.tester.Frame()
+		_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+		return ok
+	})
+	openPreviewTabs(t, h,
+		"alpha-very-long-preview-tab-one.go",
+		"beta-very-long-preview-tab-two.go",
+		"gamma-very-long-preview-tab-three.go",
+	)
+	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
+		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
+	}
+	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+	h.settle()
+	waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+	return h, resolvedDir, projName, branch
+}
+
+func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
+	m := locales.In("zh-Hans")
+	const (
+		switcherMinW float32 = 38
+		activeTabEst float32 = 193 // pad 12 + icon 13 + gap 6 + maxText 144 + close 16 + chipPadR 2
+	)
+	// 三端统一按「先连续收缩切换器至仅留图标与箭头，仍不够再压标签」校验，不再按右侧窗口按钮让位区分。
+	profiles := []chromeTestProfile{
+		mainChromeProfiles[0], // mac (rc=0)
+		mainChromeProfiles[2], // windows (rc=138)
+		mainChromeProfiles[3], // linux-right (rc=110)
+	}
+
+	for _, prof := range profiles {
+		t.Run(prof.name+"/group", func(t *testing.T) {
+			h, _, projName, branch := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
+			defer func() { h.app.Prefs.ReduceMotion = "on" }()
+
+			// 1. 1240 宽默认 420 面板：先缩切换器至最小（或仅剩够放下完整当前标签的宽度），让当前标签拿到应有宽度。
+			sw, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+			if !ok {
+				t.Fatalf("%s: 找不到项目切换器", prof.name)
+			}
+			tl, ok := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+			if !ok {
+				t.Fatalf("%s: 找不到页签区 RoleTabList", prof.name)
+			}
+			togglePad := max(kit.PanelToggleRoom, max(kit.CardInset+8, prof.rightZone+8)-kit.CardInset+34)
+			panelW1240, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, kit.SidebarDefaultWidth, prof.rightZone)
+			avail1240 := panelW1240 - togglePad - 10 - 72
+			wantMinTabs1240 := min(activeTabEst, max(float32(28), avail1240-switcherMinW))
+			if tl.Bounds.W < wantMinTabs1240-4 {
+				t.Errorf("%s/1240: 页签区未优先于切换器保留宽度: tabListW=%.2f want>=%.2f switcherW=%.2f avail=%.2f",
+					prof.name, tl.Bounds.W, wantMinTabs1240-4, sw.Bounds.W, avail1240)
+			}
+			if sw.Bounds.W < switcherMinW-1 || sw.UnclippedBounds.W > sw.Bounds.W+0.5 {
+				t.Errorf("%s/1240: 切换器最窄态异常或外框被裁切: bounds=%+v unclipped=%+v",
+					prof.name, sw.Bounds, sw.UnclippedBounds)
+			}
+			if !strings.Contains(sw.Description, projName) {
+				t.Errorf("%s/1240: 切换器读屏描述未包含完整项目名 %q: desc=%q name=%q",
+					prof.name, projName, sw.Description, sw.Name)
+			}
+			// 校验悬停提示包含完整项目名（落于顶行下方，避开顶行内被裁掉的文本节点）。
+			h.tester.MoveTo(sw.Bounds.Center())
+			h.tester.Advance(1200 * time.Millisecond)
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			tipHit := false
+			for _, in := range h.tester.AccessAll() {
+				if in.Bounds.Y >= kit.MainToolbarHeight && strings.Contains(in.Name, projName) {
+					tipHit = true
+					break
+				}
+			}
+			if !tipHit {
+				t.Errorf("%s/1240: 切换器悬停提示未包含完整项目名 %q (branch=%q)", prof.name, projName, branch)
+			}
+			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+			h.settle()
+
+			// 2. 三端拖分隔条连续校验：收起侧栏后从最窄宽拖宽到 760 再拖回，切换器与页签区宽度须连续单调变化，不突跳、不反转；宽裕态保持切换器自然宽。
+			h.app.SidebarOpen = false
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.settle()
+			sc := h.app.PanelScope()
+			if sc == nil {
+				t.Fatalf("%s: 缺少 PanelScope", prof.name)
+			}
+			scopeKey := sc.Key
+			_, minDragW, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, 0, prof.rightZone)
+			var swWidths, tlWidths []float32
+			var steps []float32
+			for w := minDragW; w < 760; w += 16 {
+				steps = append(steps, w)
+			}
+			steps = append(steps, 760)
+			for _, w := range steps {
+				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: w}}
+				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.settle()
+				sCur, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+				tCur, okT := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+				if !okS || !okT {
+					t.Fatalf("%s/drag w=%.0f: 找不到切换器或页签区: okS=%v okT=%v", prof.name, w, okS, okT)
+				}
+				swWidths = append(swWidths, sCur.Bounds.W)
+				tlWidths = append(tlWidths, tCur.Bounds.W)
+			}
+			for i := 1; i < len(steps); i++ {
+				if swWidths[i] < swWidths[i-1]-0.5 {
+					t.Errorf("%s/drag w=%.0f->%.0f: 切换器宽度反转 %.2f -> %.2f", prof.name, steps[i-1], steps[i], swWidths[i-1], swWidths[i])
+				}
+				if tlWidths[i] < tlWidths[i-1]-0.5 {
+					t.Errorf("%s/drag w=%.0f->%.0f: 页签区宽度反转 %.2f -> %.2f", prof.name, steps[i-1], steps[i], tlWidths[i-1], tlWidths[i])
+				}
+				dW := steps[i] - steps[i-1]
+				if swWidths[i]-swWidths[i-1] > dW+2 {
+					t.Errorf("%s/drag w=%.0f->%.0f: 切换器单步跳变 %.2f -> %.2f", prof.name, steps[i-1], steps[i], swWidths[i-1], swWidths[i])
+				}
+				if tlWidths[i]-tlWidths[i-1] > dW+2 {
+					t.Errorf("%s/drag w=%.0f->%.0f: 页签区单步跳变 %.2f -> %.2f", prof.name, steps[i-1], steps[i], tlWidths[i-1], tlWidths[i])
+				}
+			}
+			// 面板 760 宽足够同时容纳切换器自然宽 260 + 完整当前标签 (~193)，切换器应恢复自然宽。
+			panelframe.SetPanelMaximized(&h.app.panels.frame, true)
+			h.settle()
+			maxSW, _ := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+			panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+			h.settle()
+			lastSW := swWidths[len(swWidths)-1]
+			lastTL := tlWidths[len(tlWidths)-1]
+			if math.Abs(float64(lastSW-maxSW.Bounds.W)) > 1 {
+				t.Errorf("%s/drag w=760: 宽裕态切换器未保持自然宽: cur=%.2f natural=%.2f tabListW=%.2f", prof.name, lastSW, maxSW.Bounds.W, lastTL)
+			}
+			if lastTL < activeTabEst-4 {
+				t.Errorf("%s/drag w=760: 宽裕态当前标签未完整保留: tabListW=%.2f want>=%.2f", prof.name, lastTL, activeTabEst-4)
+			}
+			// 再从 760 拖回 minDragW，验证反向收缩也连续单调无反转。
+			var backSW, backTL []float32
+			for i := len(steps) - 1; i >= 0; i-- {
+				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}}
+				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.settle()
+				sCur, _ := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+				tCur, _ := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+				backSW = append(backSW, sCur.Bounds.W)
+				backTL = append(backTL, tCur.Bounds.W)
+			}
+			for i := 1; i < len(backSW); i++ {
+				if backSW[i] > backSW[i-1]+0.5 {
+					t.Errorf("%s/drag-back: 切换器宽度反转 %.2f -> %.2f", prof.name, backSW[i-1], backSW[i])
+				}
+				if backTL[i] > backTL[i-1]+0.5 {
+					t.Errorf("%s/drag-back: 页签区宽度反转 %.2f -> %.2f", prof.name, backTL[i-1], backTL[i])
+				}
+			}
+			// 复位默认宽与侧栏开。
+			h.app.Prefs.PanelSessions = nil
+			h.app.SidebarOpen = true
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.settle()
+
+			// 3. Windows 900 宽（侧栏开）：切换器仍保留图标+箭头且页签区 >= 24，控件零重叠不越界。
+			if prof.name == "windows" {
+				h.tester.Resize(900, 760)
+				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+				h.settle()
+				assertTopChromeInvariants(t, h, prof, 900, "windows/group/w=900")
+				sw900, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+				tl900, okT := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+				if !okS || !okT || sw900.Bounds.W < switcherMinW-1 || tl900.Bounds.W < 24 {
+					t.Errorf("windows/900: 切换器或页签区异常: okS=%v sw=%+v okT=%v tl=%+v", okS, sw900.Bounds, okT, tl900.Bounds)
+				}
+				assertPanelHeaderRequiredControls(t, h, "windows/group/w=900", true)
+			}
+
+			// 4. 开合与最大化逐帧检查（windows）：宽度单调连续无反转无突跳。
+			if prof.name == "windows" {
+				h.tester.Resize(1240, 760)
+				h.app.Prefs.ReduceMotion = "off"
+				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.settle()
+				checkMotion := func(name string, trigger func()) {
+					trigger()
+					var sws, tls []float32
+					for range 45 {
+						pumpHarnessUpdates(h)
+						h.tester.Frame()
+						if sCur, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel()); ok && sCur.Bounds.W > 0.5 {
+							sws = append(sws, sCur.Bounds.W)
+						}
+						if tCur, ok := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel()); ok && tCur.Bounds.W > 0.5 {
+							tls = append(tls, tCur.Bounds.W)
+						}
+					}
+					checkMonotonicWidth := func(label string, vals []float32) {
+						if len(vals) < 2 {
+							return
+						}
+						lo, hi := vals[0], vals[0]
+						for _, v := range vals[1:] {
+							lo, hi = min(lo, v), max(hi, v)
+						}
+						span := hi - lo
+						if span < 1 {
+							return
+						}
+						dir := float32(1)
+						if vals[len(vals)-1]-vals[0] < 0 {
+							dir = -1
+						}
+						for i := 1; i < len(vals); i++ {
+							dv := vals[i] - vals[i-1]
+							if dv*dir < -0.75 {
+								t.Errorf("%s: %s 宽度反转 prev=%.2f cur=%.2f (span=%.2f)", name, label, vals[i-1], vals[i], span)
+							}
+							if float32(math.Abs(float64(dv))) > span*0.24+1.5 {
+								t.Errorf("%s: %s 宽度单帧跳变 %.2f -> %.2f (span=%.2f)", name, label, vals[i-1], vals[i], span)
+							}
+						}
+					}
+					checkMonotonicWidth("switcher", sws)
+					checkMonotonicWidth("tabList", tls)
+				}
+				checkMotion("windows/maximize", func() { panelframe.SetPanelMaximized(&h.app.panels.frame, true) })
+				checkMotion("windows/restore", func() { panelframe.SetPanelMaximized(&h.app.panels.frame, false) })
+				checkMotion("windows/close", func() { h.setPanelOpen(false) })
+				checkMotion("windows/open", func() { h.setPanelOpen(true) })
+			}
+		})
+	}
+
+	// 插件独立页（tsx-rail）Windows 1240 宽验证。
+	t.Run("windows/tsx-rail", func(t *testing.T) {
+		prof := mainChromeProfiles[2]
+		h, _, pageKey, _ := setupChromeTSXRailHarness(t, prof, "on")
+		h.app.actions.OpenRailPage(pageKey)
+		waitChromeTSXText(t, h, chromeTSXMarker)
+		openPreviewTabs(t, h,
+			"alpha-very-long-preview-tab-one.go",
+			"beta-very-long-preview-tab-two.go",
+			"gamma-very-long-preview-tab-three.go",
+		)
+		h.setPanelOpen(true)
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+		h.settle()
+		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+		sw, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+		tl, okT := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+		if !okS || !okT {
+			t.Fatalf("windows/tsx-rail: 找不到切换器或页签区: okS=%v okT=%v", okS, okT)
+		}
+		if tl.Bounds.W < 124 {
+			t.Errorf("windows/tsx-rail: 页签区未优先于切换器保留宽度: tabListW=%.2f switcherW=%.2f", tl.Bounds.W, sw.Bounds.W)
+		}
+		if sw.Bounds.W < switcherMinW-1 {
+			t.Errorf("windows/tsx-rail: 切换器过窄裁切图标/箭头: switcherW=%.2f", sw.Bounds.W)
+		}
+	})
+
+	// 三端（动画开着）验证：短标签+长标签来回切换时切换器与标签区左缘/宽度不变；单短标签放得下时切换器保持自然宽且不白白压缩；当前标签完整显示。
+	for _, prof := range profiles {
+		t.Run(prof.name+"/tab-switch-stable", func(t *testing.T) {
+			// A. 只有一个短名标签、空间放得下时，切换器保持自然宽。
+			hs := newHarness(t)
+			hs.app.platformOS = prof.goos
+			hs.app.Prefs.ReduceMotion = "off"
+			hs.tester.SetLocale("zh-Hans")
+			hs.tester.SetTitleBar(prof.bar)
+			hs.tester.Resize(1240, 760)
+			hs.app.SidebarOpen = true
+			hs.settle()
+			const shortGroup = "短标签自然宽群"
+			seedChromeGroup(t, hs, shortGroup, filepath.Join(t.TempDir(), "app"))
+			hs.applyUntil("群出现在侧栏", func() bool {
+				hs.tester.Frame()
+				return hs.tester.HasText(shortGroup)
+			})
+			if err := hs.tester.Click(shortGroup); err != nil {
+				t.Fatalf("%s: 进入短标签群失败: %v", prof.name, err)
+			}
+			hs.applyUntil("短标签群面板开关就绪", func() bool {
+				hs.tester.Frame()
+				_, ok := hs.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+				return ok
+			})
+			openPreviewTabs(t, hs, "a.go")
+			hs.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+			hs.settle()
+			waitPreviewFileLoaded(t, hs, "a.go")
+			swShortFit, okS := hs.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+			tabShortFit, okTab := hs.tester.AccessByRole(ui.RoleTab, "a.go")
+			tlShortFit, okTL := hs.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+			if !okS || !okTab || !okTL {
+				t.Fatalf("%s/short-fit: 缺少切换器/标签/页签区: okS=%v okTab=%v okTL=%v", prof.name, okS, okTab, okTL)
+			}
+			panelframe.SetPanelMaximized(&hs.app.panels.frame, true)
+			hs.settle()
+			swShortNat, _ := hs.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+			panelframe.SetPanelMaximized(&hs.app.panels.frame, false)
+			hs.settle()
+			if math.Abs(float64(swShortFit.Bounds.W-swShortNat.Bounds.W)) > 0.5 {
+				t.Errorf("%s/short-fit: 单个短标签放得下时切换器未保持自然宽: cur=%.2f natural=%.2f", prof.name, swShortFit.Bounds.W, swShortNat.Bounds.W)
+			}
+			if tabShortFit.UnclippedBounds.W > tabShortFit.Bounds.W+0.5 || tabShortFit.Bounds.X+tabShortFit.Bounds.W > tlShortFit.Bounds.X+tlShortFit.Bounds.W+1 {
+				t.Errorf("%s/short-fit: 短标签未完整显示: tab=%+v unclipped=%+v list=%+v", prof.name, tabShortFit.Bounds, tabShortFit.UnclippedBounds, tlShortFit.Bounds)
+			}
+
+			// B. 长项目名 + 长分支名 + 默认 420 宽（Windows 按 minW=438），对比「只有 1 个短标签」与「1 短 + 2 长来回切换」。
+			h, tabs, _, _, _ := setupGroupWithShortAndLongTabs(t, prof, "off")
+			if len(tabs) != 3 {
+				t.Fatalf("%s/tab-switch-stable: 预期 3 个标签，实际 %d", prof.name, len(tabs))
+			}
+			// 先记下 3 标签态基准，切换顺序：a.go -> alpha -> beta -> a.go。
+			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[0].ID)
+			h.settle()
+			swBase, okS := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+			tlBase, okT := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+			if !okS || !okT {
+				t.Fatalf("%s/tab-switch-stable: 找不到切换器或页签区: okS=%v okT=%v", prof.name, okS, okT)
+			}
+			panelW, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, kit.SidebarDefaultWidth, prof.rightZone)
+			togglePad := max(kit.PanelToggleRoom, max(kit.CardInset+8, prof.rightZone+8)-kit.CardInset+34)
+			avail := panelW - togglePad - 10 - 72
+			wantMinTL := min(activeTabEst, max(float32(28), avail-switcherMinW))
+			if tlBase.Bounds.W < wantMinTL-4 {
+				t.Errorf("%s/tab-switch-stable: 3 标签态页签区宽度不足: got=%.2f want>=%.2f avail=%.2f", prof.name, tlBase.Bounds.W, wantMinTL-4, avail)
+			}
+
+			seq := []struct {
+				name string
+				id   int
+			}{
+				{"alpha", tabs[1].ID},
+				{"beta", tabs[2].ID},
+				{"a.go", tabs[0].ID},
+				{"alpha-again", tabs[1].ID},
+				{"a.go-again", tabs[0].ID},
+			}
+			for _, step := range seq {
+				panelframe.SelectPanelTab(&h.app.panels.frame, step.id)
+				for frameIdx := range 20 {
+					pumpHarnessUpdates(h)
+					h.tester.Frame()
+					swCur, okSC := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+					tlCur, okTC := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+					if !okSC || !okTC {
+						t.Fatalf("%s/tab-switch-stable/%s/f%d: 找不到切换器或页签区", prof.name, step.name, frameIdx)
+					}
+					if math.Abs(float64(swCur.Bounds.X-swBase.Bounds.X)) > 0.5 || math.Abs(float64(swCur.Bounds.W-swBase.Bounds.W)) > 0.5 {
+						t.Errorf("%s/tab-switch-stable/%s/f%d: 切换器位置或宽度跳变: base=(x=%.2f w=%.2f) cur=(x=%.2f w=%.2f)",
+							prof.name, step.name, frameIdx, swBase.Bounds.X, swBase.Bounds.W, swCur.Bounds.X, swCur.Bounds.W)
+					}
+					if math.Abs(float64(tlCur.Bounds.X-tlBase.Bounds.X)) > 0.5 || math.Abs(float64(tlCur.Bounds.W-tlBase.Bounds.W)) > 0.5 {
+						t.Errorf("%s/tab-switch-stable/%s/f%d: 标签区位置或宽度跳变: base=(x=%.2f w=%.2f) cur=(x=%.2f w=%.2f)",
+							prof.name, step.name, frameIdx, tlBase.Bounds.X, tlBase.Bounds.W, tlCur.Bounds.X, tlCur.Bounds.W)
+					}
+				}
+				if strings.HasPrefix(step.name, "a.go") {
+					shortTab, okST := h.tester.AccessByRole(ui.RoleTab, "a.go")
+					if !okST || shortTab.UnclippedBounds.W > shortTab.Bounds.W+0.5 || shortTab.Bounds.X < tlBase.Bounds.X-1 || shortTab.Bounds.X+shortTab.Bounds.W > tlBase.Bounds.X+tlBase.Bounds.W+1 {
+						t.Errorf("%s/tab-switch-stable/%s: 短名标签未完整显示: ok=%v bounds=%+v unclipped=%+v list=%+v",
+							prof.name, step.name, okST, shortTab.Bounds, shortTab.UnclippedBounds, tlBase.Bounds)
+					}
+				}
+			}
+
+			// 关掉两个长名标签，仅保留 1 个短名标签 a.go：证明切换器比 3 标签态明显更宽，未白白被封顶宽 193 压缩。
+			h.app.panelCtrl.Close(tabs[2].ID, false)
+			h.app.panelCtrl.Close(tabs[1].ID, false)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+			h.settle()
+			swOnlyShort, okSO := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+			if !okSO || swOnlyShort.Bounds.W <= swBase.Bounds.W+50 {
+				t.Errorf("%s/only-short: 只有一个短标签时不应白白按上限 193 压缩切换器: onlyShort=%.2f threeTabs=%.2f",
+					prof.name, swOnlyShort.Bounds.W, swBase.Bounds.W)
+			}
+			t.Logf("%s/tab-switch-stable: shortFit=%.2f/%.2f baseSW=%.2f baseTL=%.2f onlyShortSW=%.2f",
+				prof.name, swShortFit.Bounds.W, swShortNat.Bounds.W, swBase.Bounds.W, tlBase.Bounds.W, swOnlyShort.Bounds.W)
+		})
+	}
+}
+
+func setupGroupWithShortAndLongTabs(t *testing.T, prof chromeTestProfile, reduceMotion string) (h *harness, tabs []statewf.PanelTabRef, resolvedDir, projName, branch string) {
+	t.Helper()
+	m := locales.In("zh-Hans")
+	projName = "plume-long-project-workspace"
+	branch = "feature/scope-switcher-shrink"
+
+	h = newHarness(t)
+	h.app.platformOS = prof.goos
+	h.app.Prefs.ReduceMotion = reduceMotion
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(prof.bar)
+	h.tester.Resize(1240, 760)
+	h.app.SidebarOpen = true
+	h.settle()
+
+	const groupName = "切换标签稳宽群"
+	_, resolvedDir = seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), projName))
+	h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: branch})
+	h.applyUntil("群出现在侧栏", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText(groupName)
+	})
+	if err := h.tester.Click(groupName); err != nil {
+		t.Fatalf("%s: 进入群聊页失败: %v", prof.name, err)
+	}
+	h.applyUntil("群聊页面板开关就绪", func() bool {
+		h.tester.Frame()
+		_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+		return ok
+	})
+	tabs = openPreviewTabs(t, h,
+		"a.go",
+		"alpha-very-long-preview-tab-one.go",
+		"beta-very-long-preview-tab-two.go",
+	)
+	if sc := h.app.PanelScope(); sc != nil && sc.Dir != "" {
+		h.app.SetGitStatusSnapshot(sc.Dir, gitutil.Status{IsRepo: true, Branch: branch})
+	}
+	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+	h.settle()
+	waitPreviewFileLoaded(t, h, "beta-very-long-preview-tab-two.go")
+	return h, tabs, resolvedDir, projName, branch
+}
+
+func TestDumpChrome4Fix1Screenshots(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_CHROME4_FIX1_SHOTS"))
+	if dir == "" {
+		t.Skip("未设置 PLUME_DUMP_CHROME4_FIX1_SHOTS，跳过截图导出")
+	}
+	targets := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	for _, prof := range targets {
+		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
+		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.tester.Resize(1240, 760)
+		h.tester.SetDark(false)
+		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.settle()
+		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+		saveChromeShot(t, h, dir, prof.name+"_group_3tabs_1240")
+
+		if prof.name == "mac" {
+			h.tester.SetDark(true)
+			h.settle()
+			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+			saveChromeShot(t, h, dir, "mac_group_3tabs_1240_dark")
+		}
+		if prof.name == "windows" {
+			h.tester.SetDark(true)
+			h.settle()
+			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+			saveChromeShot(t, h, dir, "windows_group_3tabs_1240_dark")
+
+			h.tester.SetDark(false)
+			h.tester.Resize(900, 760)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.settle()
+			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+			saveChromeShot(t, h, dir, "windows_group_3tabs_900")
+		}
+	}
+
+	// 补拍 Mac 当前标签为短名标签（1 短 + 2 长，当前选中 a.go）的 1240 浅色截图，对照切换器宽度不变且短标签完整。
+	hs, tabs, _, _, _ := setupGroupWithShortAndLongTabs(t, mainChromeProfiles[0], "on")
+	hs.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+	if len(tabs) > 0 {
+		panelframe.SelectPanelTab(&hs.app.panels.frame, tabs[0].ID)
+	}
+	hs.tester.Resize(1240, 760)
+	hs.tester.SetDark(false)
+	hs.tester.MoveTo(ui.Point{X: 600, Y: 300})
+	hs.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+	hs.settle()
+	waitPreviewFileLoaded(t, hs, "a.go")
+	saveChromeShot(t, hs, dir, "mac_group_short_tab_1240")
+}
+
+func TestActiveTabStaysVisibleAcrossPanelAnimations(t *testing.T) {
+	m := locales.In("zh-Hans")
+	profiles := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	tabNames := []string{
+		"alpha-very-long-preview-tab-one.go",
+		"beta-very-long-preview-tab-two.go",
+		"gamma-very-long-preview-tab-three.go",
+	}
+	for _, prof := range profiles {
+		t.Run(prof.name, func(t *testing.T) {
+			h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "off")
+			tabs := h.panelTabs()
+			if len(tabs) != 3 {
+				t.Fatalf("%s: 预期 3 个标签，实际 %d", prof.name, len(tabs))
+			}
+			roles := []struct {
+				pos  string
+				id   int
+				name string
+			}{
+				{"first", tabs[0].ID, tabNames[0]},
+				{"middle", tabs[1].ID, tabNames[1]},
+				{"last", tabs[2].ID, tabNames[2]},
+			}
+			for _, role := range roles {
+				t.Run(role.pos, func(t *testing.T) {
+					panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+					h.setPanelOpen(true)
+					panelframe.SelectPanelTab(&h.app.panels.frame, role.id)
+					h.settle()
+
+					runSeq := func(action string, checkNoReverse bool, isSlide bool, trigger func()) {
+						trigger()
+						var xs []float32
+						var lastScrollX, lastTabX float32
+						hasLast := false
+						for f := range 45 {
+							pumpHarnessUpdates(h)
+							h.tester.Frame()
+							tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+							tab, okTab := h.tester.AccessByRole(ui.RoleTab, role.name)
+							if isSlide && (!okTL || tl.Bounds.W < 80) {
+								continue
+							}
+							if !okTL || !okTab {
+								t.Errorf("%s/%s/%s/f%d: 当前标签消失: okTL=%v okTab=%v tl=%+v tab=%+v",
+									prof.name, role.pos, action, f, okTL, okTab, tl.Bounds, tab.Bounds)
+								continue
+							}
+							// 须一直露着图标与名称开头（左端未滚出视口，右端留出至少 24px 露出图标+开头）。
+							if tab.Bounds.W < 24 || tab.Bounds.X < tl.Bounds.X-1 || tab.Bounds.X > tl.Bounds.X+tl.Bounds.W-24 {
+								t.Errorf("%s/%s/%s/f%d: 当前标签未露出图标和名称开头: tab=%+v list=%+v scrollX=%.2f maxX=%.2f",
+									prof.name, role.pos, action, f, tab.Bounds, tl.Bounds, h.app.panelCtrl.TabScroll().X(), h.app.panelCtrl.TabScroll().MaxX())
+							}
+							xs = append(xs, tab.Bounds.X)
+							lastScrollX = h.app.panelCtrl.TabScroll().X()
+							lastTabX = tab.Bounds.X
+							hasLast = true
+						}
+						if checkNoReverse && len(xs) >= 2 {
+							dir := xs[len(xs)-1] - xs[0]
+							if math.Abs(float64(dir)) > 1 {
+								sign := float32(1)
+								if dir < 0 {
+									sign = -1
+								}
+								for i := 1; i < len(xs); i++ {
+									if (xs[i]-xs[i-1])*sign < -0.75 {
+										t.Errorf("%s/%s/%s: 当前标签左缘反转 f%d=%.2f -> f%d=%.2f (start=%.2f end=%.2f)",
+											prof.name, role.pos, action, i-1, xs[i-1], i, xs[i], xs[0], xs[len(xs)-1])
+									}
+								}
+							}
+						}
+						if hasLast {
+							for f := range 10 {
+								pumpHarnessUpdates(h)
+								h.tester.Frame()
+								tab, okTab := h.tester.AccessByRole(ui.RoleTab, role.name)
+								if isSlide && !okTab {
+									continue
+								}
+								if !okTab {
+									t.Errorf("%s/%s/%s/post-f%d: 停稳后找不到当前标签", prof.name, role.pos, action, f)
+									break
+								}
+								curScrollX := h.app.panelCtrl.TabScroll().X()
+								if math.Abs(float64(tab.Bounds.X-lastTabX)) > 0.5 || math.Abs(float64(curScrollX-lastScrollX)) > 0.5 {
+									t.Errorf("%s/%s/%s/post-f%d: 动画停后标签仍移动: tabX %.2f->%.2f scrollX %.2f->%.2f",
+										prof.name, role.pos, action, f, lastTabX, tab.Bounds.X, lastScrollX, curScrollX)
+									break
+								}
+							}
+						}
+					}
+
+					runSeq("maximize", true, false, func() { panelframe.SetPanelMaximized(&h.app.panels.frame, true) })
+					runSeq("restore", true, false, func() { panelframe.SetPanelMaximized(&h.app.panels.frame, false) })
+					// 最大化第 6 帧中途还原。
+					runSeq("mid-restore", false, false, func() {
+						panelframe.SetPanelMaximized(&h.app.panels.frame, true)
+						for range 6 {
+							pumpHarnessUpdates(h)
+							h.tester.Frame()
+						}
+						panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+					})
+					runSeq("close", false, true, func() { h.setPanelOpen(false) })
+					runSeq("open", false, true, func() { h.setPanelOpen(true) })
+				})
+			}
+		})
+	}
+}
+
+func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
+	m := locales.In("zh-Hans")
+	// mac / mac-fullscreen / linux-left (rc == 0) 与 chrome-1-fix2 的 panel_layout_isolation_test.go:131-132 断言存在冲突，
+	// 详见 chrome-4-fix1.ask.md；待拍板后再决定是否移除 rc > 0 分支并把 rc == 0 三个平台加入本测试。
+	profiles := []chromeTestProfile{
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	for _, prof := range profiles {
+		t.Run(prof.name, func(t *testing.T) {
+			h, _, _, groupName := setupChromeHarness(t, prof)
+			h.app.actions.OpenRailPage(botsPageSurface)
+			h.app.SidebarOpen = true
+			h.tester.Resize(1240, 760)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+			h.applyUntil("群出现在侧栏", func() bool {
+				h.tester.Frame()
+				return h.tester.HasText(groupName)
+			})
+			if err := h.tester.Click(groupName); err != nil {
+				t.Fatalf("%s: 进入群聊页失败: %v", prof.name, err)
+			}
+			h.applyUntil("群聊页面板开关就绪", func() bool {
+				h.tester.Frame()
+				_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+				return ok
+			})
+			h.setPanelOpen(true)
+			h.app.Prefs.PanelSessions = nil
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.settle()
+
+			var prevDivX float32
+			hasPrev := false
+			for w := float32(1240); w >= 760; w -= 1 {
+				panelW, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, w, kit.SidebarDefaultWidth, prof.rightZone)
+				divX := w - panelW
+				if hasPrev && divX > prevDivX+0.5 {
+					t.Errorf("%s w=%.0f->%.0f: 分界线左缘往右回头 %.2f -> %.2f (panelW=%.2f)", prof.name, w+1, w, prevDivX, divX, panelW)
+				}
+				prevDivX, hasPrev = divX, true
+			}
+
+			// 真实 UI 走一遍 1240 -> 760（步长 1px），核对真实渲染出的面板左缘（项目切换器左缘）单调向左不回头。
+			var prevUIPanelX float32
+			hasPrevUI := false
+			for w := float32(1240); w >= 760; w -= 1 {
+				h.tester.Resize(w, 760)
+				h.tester.Frame()
+				sw, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+				if !ok {
+					t.Fatalf("%s/ui w=%.0f: 找不到项目切换器", prof.name, w)
+				}
+				curLeft := sw.Bounds.X
+				if hasPrevUI && curLeft > prevUIPanelX+0.5 {
+					t.Errorf("%s/ui w=%.0f->%.0f: 渲染分界线（切换器左缘）回头 %.2f -> %.2f", prof.name, w+1, w, prevUIPanelX, curLeft)
+				}
+				prevUIPanelX, hasPrevUI = curLeft, true
+			}
+		})
+	}
+}
+
+func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
+	m := locales.In("zh-Hans")
+	profiles := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	names := []string{
+		"alpha-very-long-preview-tab-one.go",
+		"beta-very-long-preview-tab-two.go",
+		"gamma-very-long-preview-tab-three.go",
+		"delta-very-long-preview-tab-four.go",
+	}
+	for _, prof := range profiles {
+		t.Run(prof.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.app.platformOS = prof.goos
+			h.app.Prefs.ReduceMotion = "off"
+			h.tester.SetLocale("zh-Hans")
+			h.tester.SetTitleBar(prof.bar)
+			h.tester.Resize(1240, 760)
+			h.app.SidebarOpen = true
+			h.settle()
+
+			const groupName = "最小滚动群"
+			groupID, resolvedDir := seedChromeGroup(t, h, groupName, filepath.Join(t.TempDir(), "plume-short"))
+			if h.app.Prefs.PanelSessions == nil {
+				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{}
+			}
+			h.app.Prefs.PanelSessions[state.PanelScopeKey(botsPageSurface, groupID)] = state.SavedPanelState{Width: 700}
+			h.app.SetGitStatusSnapshot(resolvedDir, gitutil.Status{IsRepo: true, Branch: "main"})
+			h.applyUntil("群出现在侧栏", func() bool {
+				h.tester.Frame()
+				return h.tester.HasText(groupName)
+			})
+			if err := h.tester.Click(groupName); err != nil {
+				t.Fatalf("%s: 进入群聊页失败: %v", prof.name, err)
+			}
+			h.applyUntil("群聊页面板开关就绪", func() bool {
+				h.tester.Frame()
+				_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+				return ok
+			})
+			// 收起侧栏使可用宽大于 700+420，确保三端面板真实达到 700px。
+			h.app.SidebarOpen = false
+			tabs := openPreviewTabs(t, h, names...)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+			h.settle()
+			waitPreviewFileLoaded(t, h, names[3])
+
+			// 先切到第一个再切到第二个，确保从第二个切到第三个时第三个右缘超出（或接近）可视区。
+			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[0].ID)
+			h.settle()
+			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[1].ID)
+			h.settle()
+
+			scrollSt := h.app.panelCtrl.TabScroll()
+			tlBefore, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+			tab3Before, okT3 := h.tester.AccessByRole(ui.RoleTab, names[2])
+			if !okTL || !okT3 {
+				t.Fatalf("%s: 切换前找不到标签区或第 3 个标签: okTL=%v okT3=%v", prof.name, okTL, okT3)
+			}
+			prevScrollX := scrollSt.X()
+			// ui.RoleTab 位于标签芯片内层选择按钮上，外侧还有关闭按钮 16px 与右内边距 2px；按完整芯片宽计算最小滚动距离。
+			cr := tab3Before.UnclippedBounds
+			if cr.W <= 1 {
+				cr = tab3Before.Bounds
+			}
+			const tabCloseAndPad = float32(18)
+			chipW := cr.W + tabCloseAndPad
+			sr := tlBefore.Bounds
+			leftPad := min(float32(30), max(float32(0), sr.W-chipW-2))
+			rightPad := min(float32(30), max(float32(0), sr.W-chipW-leftPad))
+			minDelta := max(float32(0), (cr.X+chipW)-(sr.X+sr.W-rightPad))
+
+			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[2].ID)
+			h.settle()
+
+			curScrollX := scrollSt.X()
+			moved := curScrollX - prevScrollX
+			tlAfter, okTLA := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+			tab3After, okT3A := h.tester.AccessByRole(ui.RoleTab, names[2])
+			if !okTLA || !okT3A {
+				t.Fatalf("%s: 切换后找不到标签区或第 3 个标签", prof.name)
+			}
+			if moved > minDelta+1 {
+				t.Errorf("%s: 点击第 3 个标签滚动过度: prev=%.2f cur=%.2f moved=%.2f minDelta=%.2f listW=%.2f chipW=%.2f",
+					prof.name, prevScrollX, curScrollX, moved, minDelta, sr.W, chipW)
+			}
+			if sr.W > chipW+leftPad+40 && tab3After.Bounds.X <= tlAfter.Bounds.X+leftPad+20 {
+				t.Errorf("%s: 第 3 个标签被贴到最左边: tabX=%.2f listX=%.2f leftPad=%.2f listW=%.2f chipW=%.2f",
+					prof.name, tab3After.Bounds.X, tlAfter.Bounds.X, leftPad, tlAfter.Bounds.W, chipW)
+			}
+			t.Logf("%s: listW=%.2f chipW=%.2f prevX=%.2f curX=%.2f moved=%.2f minDelta=%.2f tab3AfterX=%.2f listX=%.2f",
+				prof.name, sr.W, chipW, prevScrollX, curScrollX, moved, minDelta, tab3After.Bounds.X, tlAfter.Bounds.X)
+		})
 	}
 }

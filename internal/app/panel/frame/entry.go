@@ -109,6 +109,7 @@ type PanelTopRowLiveLayout struct {
 	RightPad      func() float32
 	Compact       func() bool
 	Trailing      func()
+	TrailingWidth func() float32
 }
 
 // BuildPanel 渲染右侧并排面板外壳与当前激活标签页正文。

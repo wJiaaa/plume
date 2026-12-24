@@ -229,7 +229,7 @@ func (c *Controller) panelWidthFor(windowWidth, sidebarWidth, rightChrome float3
 		minWidth = panelMin
 		return min(max(preferred, minWidth), maxWidth), minWidth, maxWidth
 	}
-	maxWidth = min(panelMin, available*0.5)
+	maxWidth = min(panelMin, max(available*0.5, available-contentMin))
 	minWidth = maxWidth
 	// 仅在右侧存在窗口按钮让位（rc > 0，Windows/Linux 按钮在右）时顶到 minWidth，避免默认 preferred 压破最小宽挤没顶行控件；
 	// 无右侧让位（Mac、Mac 全屏、Linux 按钮在左）时保持原有 min(preferred, maxWidth)，确保窄窗宽度与控件坐标不变。
