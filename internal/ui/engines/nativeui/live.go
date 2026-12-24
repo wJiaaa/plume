@@ -128,7 +128,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 	if lt.lastBlk == nil {
 		return
 	}
-	roots, defs, evalDiags, err := ResolveBlockLenient(lt.lastBlk, lt.state.Values, isOpen)
+	roots, defs, inactiveOnly, evalDiags, err := resolveBlockLenientWithMeta(lt.lastBlk, lt.state.Values, isOpen)
 	if len(evalDiags) == 0 {
 		lt.diags = lt.parseDiags
 	} else {
@@ -153,7 +153,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 		return
 	}
 	lt.hasValid = true
-	lt.state.SetDefaults(defs)
+	lt.state.setDefaultsWithInactive(defs, inactiveOnly)
 	if inWatch {
 		lt.errorSig.Set("")
 	}

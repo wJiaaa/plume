@@ -138,3 +138,90 @@ func TestIUILegacyArchiveInactiveTabSentPreserved(t *testing.T) {
 			reloaded.defaults, reloaded.Values, reloaded.Sent, reloaded.ValuesFingerprint())
 	}
 }
+
+func TestIUIInactiveTabDefaultsComputeAndSend(t *testing.T) {
+	src := `<Stack>
+  <Tabs id="t1" default="a">
+    <Tab id="a" label="基础"><Text>基础页</Text></Tab>
+    <Tab id="b" label="高级">
+      <Slider name="amt" label="金额" min="0" max="200" step="10" default={100} />
+      <Slider name="extra" label="附加" min="0" max="100" step="10" default={10} />
+      <Text>两倍={amt*2}</Text>
+      <Button id="inc" label="加十" do="amt = amt + 10" />
+      <Button id="send-btn" label="发送" send="提交金额" />
+    </Tab>
+  </Tabs>
+</Stack>`
+	st := NewBlockState()
+	var gotModel string
+	tt := ui.NewTester(func() {
+		RenderLive(func() string { return src }, func() bool { return false }, st, RenderOptions{
+			Key:         "inactive-calc",
+			Interactive: func() bool { return true },
+			Labels:      Labels{Sent: "已发送"},
+			OnSend: func(_, modelText string) bool {
+				gotModel = modelText
+				return true
+			},
+		})
+	}, 720, 600)
+	defer tt.Close()
+	tt.Frame()
+
+	// 1. 切到第二个页签后，{amt*2} 必须算出 200。
+	tabRect, ok := tt.Find("高级")
+	if !ok {
+		t.Fatalf("tab 高级 not found in %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: tabRect.X + tabRect.W/2, Y: tabRect.Y + tabRect.H/2})
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "两倍=200") {
+		t.Fatalf("expected 两倍=200 after switching tab, got %q", tt.Texts())
+	}
+
+	// 2. 拖动同页签里的另一个滑杆 extra，两倍=200 仍应保持不变，且发送载荷包含 amt=100。
+	extraLbl, ok := tt.Find("附加")
+	if !ok {
+		t.Fatalf("slider 附加 not found in %q", tt.Texts())
+	}
+	trackY := extraLbl.Y + extraLbl.H + 16
+	tt.Press(ui.Point{X: extraLbl.X + 40, Y: trackY}, 0)
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: extraLbl.X + 240, Y: trackY})
+	tt.Frame()
+	tt.Release(ui.Point{X: extraLbl.X + 240, Y: trackY})
+	tt.Frame()
+	if gotExtra := st.Value("extra"); gotExtra == float64(10) || gotExtra == nil {
+		t.Fatalf("expected sibling slider extra to change after drag, got=%v", gotExtra)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "两倍=200") {
+		t.Fatalf("expected 两倍=200 after dragging sibling slider, got %q", tt.Texts())
+	}
+
+	sendRect, ok := tt.Find("发送")
+	if !ok {
+		t.Fatalf("send button not found in %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: sendRect.X + sendRect.W/2, Y: sendRect.Y + sendRect.H/2})
+	tt.Frame()
+	if !strings.Contains(gotModel, `"amt":100`) {
+		t.Fatalf("expected send payload to include amt=100, got %q", gotModel)
+	}
+
+	// 3. 复制内容也包含非默认页签默认值与计算结果。
+	copied := RenderBlockForCopy(src, st)
+	if !strings.Contains(copied, "金额: 100") || !strings.Contains(copied, "两倍=200") {
+		t.Fatalf("expected copy output to include amt=100 and 两倍=200, got %q", copied)
+	}
+
+	// 4. do 动作目标校验与求值作用域也包含非默认页签默认值。
+	incRect, ok := tt.Find("加十")
+	if !ok {
+		t.Fatalf("do button 加十 not found in %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: incRect.X + incRect.W/2, Y: incRect.Y + incRect.H/2})
+	tt.Frame()
+	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "两倍=220") {
+		t.Fatalf("expected 两倍=220 after do='amt = amt + 10', got %q", tt.Texts())
+	}
+}

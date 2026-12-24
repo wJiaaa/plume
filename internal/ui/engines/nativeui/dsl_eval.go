@@ -19,6 +19,8 @@ type evalContext struct {
 	defaults         map[string]any
 	values           map[string]any
 	stateVars        map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
+	activeDefs       map[string]bool // 在激活页签或页签外出现过默认值的变量名（含 <State>）
+	inactiveDefs     map[string]bool // 在非默认页签控件上出现过默认值的变量名
 	addedDef         bool
 	calcCount        int
 	inactiveTabDepth int
@@ -95,21 +97,30 @@ func ResolveLenient(src string, values map[string]any, open bool) ([]*ResolvedNo
 
 // ResolveBlockLenient 复用已解析 AST 执行宽容求值与两遍默认值收集；返回展开节点树与收集到的默认值映射。
 func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*ResolvedNode, map[string]any, []Diagnostic, error) {
+	roots, defs, _, diags, err := resolveBlockLenientWithMeta(blk, values, open)
+	return roots, defs, diags, err
+}
+
+func resolveBlockLenientWithMeta(blk *Block, values map[string]any, open bool) ([]*ResolvedNode, map[string]any, map[string]bool, []Diagnostic, error) {
 	if blk == nil {
-		return nil, map[string]any{}, nil, nil
+		return nil, map[string]any{}, nil, nil, nil
 	}
 	defaults := map[string]any{}
 	stateVars := map[string]bool{}
+	activeDefs := map[string]bool{}
+	inactiveDefs := map[string]bool{}
 	var roots []*ResolvedNode
 	var diags []Diagnostic
 	for pass := 0; pass < 2; pass++ {
 		ec := &evalContext{
-			budget:    newEvalBudget(MaxEvalSteps),
-			lenient:   true,
-			open:      open,
-			defaults:  defaults,
-			values:    values,
-			stateVars: stateVars,
+			budget:       newEvalBudget(MaxEvalSteps),
+			lenient:      true,
+			open:         open,
+			defaults:     defaults,
+			values:       values,
+			stateVars:    stateVars,
+			activeDefs:   activeDefs,
+			inactiveDefs: inactiveDefs,
 		}
 		scope := make(map[string]any, len(blk.Data)+len(defaults)+len(values))
 		for k, v := range blk.Data {
@@ -124,10 +135,10 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 		nodeCount := 0
 		r, err := ec.expandNodes(blk.Roots, scope, blk.Data, nil, nil, &nodeCount, 0, "", "")
 		if err != nil {
-			return nil, defaults, ec.diags, err
+			return nil, defaults, nil, ec.diags, err
 		}
 		if err := checkStateVarLimit(defaults, values, ec.calcCount); err != nil {
-			return nil, defaults, ec.diags, err
+			return nil, defaults, nil, ec.diags, err
 		}
 		roots = r
 		diags = ec.diags
@@ -135,7 +146,16 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 			break
 		}
 	}
-	return roots, defaults, diags, nil
+	var inactiveOnly map[string]bool
+	for k := range inactiveDefs {
+		if !activeDefs[k] {
+			if inactiveOnly == nil {
+				inactiveOnly = map[string]bool{}
+			}
+			inactiveOnly[k] = true
+		}
+	}
+	return roots, defaults, inactiveOnly, diags, nil
 }
 
 func checkStateVarLimit(defaults, values map[string]any, calcCount int) error {
@@ -194,6 +214,13 @@ func (ec *evalContext) recordDefault(name string, val any) {
 	// 因为第一遍开始时 defaults 必为空，且第二遍结束后不再读取 addedDef，
 	// 直接写入并在用户未覆盖时置位即可，避免每次用 equalAny 整棵遍历大值。
 	ec.defaults[name] = val
+	if ec.inactiveTabDepth > 0 {
+		if ec.inactiveDefs != nil {
+			ec.inactiveDefs[name] = true
+		}
+	} else if ec.activeDefs != nil {
+		ec.activeDefs[name] = true
+	}
 	if _, userSet := ec.values[name]; !userSet {
 		ec.addedDef = true
 	}
@@ -421,6 +448,10 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 			ec.stateVars[k] = true
 		}
 		ec.recordDefault(k, val)
+		// <State> 在旧版中无论处于哪个页签都会参与收集与指纹，始终视为常规默认值。
+		if ec.activeDefs != nil {
+			ec.activeDefs[k] = true
+		}
 		if _, userSet := ec.values[k]; !userSet {
 			scope[k] = val
 		}
@@ -456,7 +487,7 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 }
 
 func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
-	if !ec.lenient || ec.inactiveTabDepth > 0 {
+	if !ec.lenient {
 		return
 	}
 	name := propString(rn.Props, "name", "id")
