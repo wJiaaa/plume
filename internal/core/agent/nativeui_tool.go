@@ -27,7 +27,7 @@ var (
 	_ TopLevelOnlyTool     = (*NativeUIHelpTool)(nil)
 )
 
-// NativeUIHelpTool 按需返回 Plume ```ui 22 类原生组件语法、硬门限与 :followup 规范文档（仅顶层会话可见、只读）。
+// NativeUIHelpTool 按需返回 Plume ```ui 原生组件语法、硬门限与 :followup 规范文档（仅顶层会话可见、只读）。
 type NativeUIHelpTool struct{}
 
 // NewNativeUIHelpTool 构造 ui_help 原生只读工具实例。
@@ -51,7 +51,7 @@ func (*NativeUIHelpTool) Meta() prompt.ToolMeta {
 func (*NativeUIHelpTool) Definition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        NativeUIHelpToolName,
-		Description: "Return the syntax reference, 22 native component schemas, safety limits, and :followup[...] rules for Plume ```ui interactive blocks.",
+		Description: "Return the syntax reference, native component schemas, safety limits, and :followup[...] rules for Plume ```ui interactive blocks.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
