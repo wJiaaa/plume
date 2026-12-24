@@ -1543,48 +1543,55 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 	for _, prof := range profiles {
 		t.Run(prof.name+"/tab-switch-stable", func(t *testing.T) {
 			// A. 只有一个短名标签、空间放得下时，切换器保持自然宽。
-			hs := newHarness(t)
-			hs.app.platformOS = prof.goos
-			hs.app.Prefs.ReduceMotion = "off"
-			hs.tester.SetLocale("zh-Hans")
-			hs.tester.SetTitleBar(prof.bar)
-			hs.tester.Resize(1240, 760)
-			hs.app.SidebarOpen = true
-			hs.settle()
-			const shortGroup = "短标签自然宽群"
-			seedChromeGroup(t, hs, shortGroup, filepath.Join(t.TempDir(), "app"))
-			hs.applyUntil("群出现在侧栏", func() bool {
-				hs.tester.Frame()
-				return hs.tester.HasText(shortGroup)
-			})
-			if err := hs.tester.Click(shortGroup); err != nil {
-				t.Fatalf("%s: 进入短标签群失败: %v", prof.name, err)
-			}
-			hs.applyUntil("短标签群面板开关就绪", func() bool {
-				hs.tester.Frame()
-				_, ok := hs.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
-				return ok
-			})
-			openPreviewTabs(t, hs, "a.go")
-			hs.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
-			hs.settle()
-			waitPreviewFileLoaded(t, hs, "a.go")
-			swShortFit, okS := hs.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
-			tabShortFit, okTab := hs.tester.AccessByRole(ui.RoleTab, "a.go")
-			tlShortFit, okTL := hs.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
-			if !okS || !okTab || !okTL {
-				t.Fatalf("%s/short-fit: 缺少切换器/标签/页签区: okS=%v okTab=%v okTL=%v", prof.name, okS, okTab, okTL)
-			}
-			panelframe.SetPanelMaximized(&hs.app.panels.frame, true)
-			hs.settle()
-			swShortNat, _ := hs.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
-			panelframe.SetPanelMaximized(&hs.app.panels.frame, false)
-			hs.settle()
-			if math.Abs(float64(swShortFit.Bounds.W-swShortNat.Bounds.W)) > 0.5 {
-				t.Errorf("%s/short-fit: 单个短标签放得下时切换器未保持自然宽: cur=%.2f natural=%.2f", prof.name, swShortFit.Bounds.W, swShortNat.Bounds.W)
-			}
-			if tabShortFit.UnclippedBounds.W > tabShortFit.Bounds.W+0.5 || tabShortFit.Bounds.X+tabShortFit.Bounds.W > tlShortFit.Bounds.X+tlShortFit.Bounds.W+1 {
-				t.Errorf("%s/short-fit: 短标签未完整显示: tab=%+v unclipped=%+v list=%+v", prof.name, tabShortFit.Bounds, tabShortFit.UnclippedBounds, tlShortFit.Bounds)
+			// 放进独立子测试，避免 hs 与下文 h 并存并共用包级 botsWorkspaces["win:main"]。
+			var swShortFit, swShortNat ui.AccessInfo
+			if !t.Run("short-fit", func(t *testing.T) {
+				hs := newHarness(t)
+				hs.app.platformOS = prof.goos
+				hs.app.Prefs.ReduceMotion = "off"
+				hs.tester.SetLocale("zh-Hans")
+				hs.tester.SetTitleBar(prof.bar)
+				hs.tester.Resize(1240, 760)
+				hs.app.SidebarOpen = true
+				hs.settle()
+				const shortGroup = "短标签自然宽群"
+				seedChromeGroup(t, hs, shortGroup, filepath.Join(t.TempDir(), "app"))
+				hs.applyUntil("群出现在侧栏", func() bool {
+					hs.tester.Frame()
+					return hs.tester.HasText(shortGroup)
+				})
+				if err := hs.tester.Click(shortGroup); err != nil {
+					t.Fatalf("%s: 进入短标签群失败: %v", prof.name, err)
+				}
+				hs.applyUntil("短标签群面板开关就绪", func() bool {
+					hs.tester.Frame()
+					_, ok := hs.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+					return ok
+				})
+				openPreviewTabs(t, hs, "a.go")
+				hs.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainComposer)
+				hs.settle()
+				waitPreviewFileLoaded(t, hs, "a.go")
+				var okS, okTab, okTL bool
+				swShortFit, okS = hs.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+				tabShortFit, okTab := hs.tester.AccessByRole(ui.RoleTab, "a.go")
+				tlShortFit, okTL := hs.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+				if !okS || !okTab || !okTL {
+					t.Fatalf("%s/short-fit: 缺少切换器/标签/页签区: okS=%v okTab=%v okTL=%v", prof.name, okS, okTab, okTL)
+				}
+				panelframe.SetPanelMaximized(&hs.app.panels.frame, true)
+				hs.settle()
+				swShortNat, _ = hs.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+				panelframe.SetPanelMaximized(&hs.app.panels.frame, false)
+				hs.settle()
+				if math.Abs(float64(swShortFit.Bounds.W-swShortNat.Bounds.W)) > 0.5 {
+					t.Errorf("%s/short-fit: 单个短标签放得下时切换器未保持自然宽: cur=%.2f natural=%.2f", prof.name, swShortFit.Bounds.W, swShortNat.Bounds.W)
+				}
+				if tabShortFit.UnclippedBounds.W > tabShortFit.Bounds.W+0.5 || tabShortFit.Bounds.X+tabShortFit.Bounds.W > tlShortFit.Bounds.X+tlShortFit.Bounds.W+1 {
+					t.Errorf("%s/short-fit: 短标签未完整显示: tab=%+v unclipped=%+v list=%+v", prof.name, tabShortFit.Bounds, tabShortFit.UnclippedBounds, tlShortFit.Bounds)
+				}
+			}) {
+				return
 			}
 
 			// B. 长项目名 + 长分支名 + 默认 420 宽（Windows 按 minW=438），对比「只有 1 个短标签」与「1 短 + 2 长来回切换」。
