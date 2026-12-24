@@ -21,6 +21,8 @@ var embeddedReleaseNotes = map[string]string{
 - **窄面板里看得清当前标签**：右侧面板变窄时，先收起项目切换器的文字，再缩短标签，当前标签的名字尽量显示完整。
 - **动画逐帧打磨**：收放侧栏、打开和最大化面板、切换页面、进出全屏、展开项目和分组都平滑过渡，不再抖动、重影或闪一下；下载更新时，更新按钮的宽度保持不变。
 - **群聊记录不再丢前文**：切到别的页面再回到群聊，较早的消息不会再消失。
+- **预览和导出更方便**：右侧文件预览可以直接看本地 HTML 的网页效果，也能切回源码；导出会话会带上全部子会话，还能导出去掉隐私信息的诊断包。
+- **对话细节修复**：切换会话时图片不再停在占位图，拖动面板时不再闪白；划选文字到边缘会自动滚动；环境区的关联会话不再串到别的会话。
 
 <!-- lang:en -->
 ### One Consistent Top Bar, Smoother Motion
@@ -28,7 +30,9 @@ var embeddedReleaseNotes = map[string]string{
 - **Clear of the window buttons**: On Windows and Linux, tabs and buttons now leave room for minimize, maximize, and close when you collapse the sidebar or narrow the panel; on Windows, the maximize button switches to a restore icon when the window is maximized.
 - **Current tab stays readable in a narrow panel**: As the right panel gets narrower, the project switcher drops its text before tabs shrink, so the current tab keeps its full name whenever there is room.
 - **Motion polished frame by frame**: Collapsing the sidebar, opening and maximizing the panel, switching pages, entering full screen, and expanding projects and groups all move smoothly, without jitter, ghosting, or flashes; the update button keeps its width while downloading.
-- **Group chats keep earlier messages**: Leaving a group chat for another page and coming back no longer drops its earlier messages.`,
+- **Group chats keep earlier messages**: Leaving a group chat for another page and coming back no longer drops its earlier messages.
+- **Easier preview and export**: The file preview panel can show local HTML files as web pages or as source; exporting a session now includes all of its child sessions, and you can export a diagnostics bundle with private details removed.
+- **Chat fixes**: Images no longer stay on a placeholder when you switch sessions, or flash white while you drag the panel; selecting text to the edge scrolls automatically; linked sessions in the environment card no longer mix between sessions.`,
 	"0.3.15": `<!-- lang:zh-Hans -->
 ### 对话体验、模型控制与侧栏分组
 - **支持 GPT 快速模式（Priority）**：模型弹层底部新增「速度：标准 / 快速」切换行，按会话持久化并在新建空白会话时继承，开启后在触发器与子代理徽标显示琥珀色闪电图标；官方 OpenAI 与 ChatGPT 订阅 GPT 模型默认支持，第三方中转默认关闭且可在模型设置页按需开关，不支持时自动降级回退。
