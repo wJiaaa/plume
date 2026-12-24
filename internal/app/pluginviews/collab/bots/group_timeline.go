@@ -427,7 +427,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 				}
 				continue
 			}
-			if deps.live(c.rowSessionID(id)).Text != "" || e.lastText != "" {
+			if e.liveText(deps.live(c.rowSessionID(id))) != "" || e.lastText != "" {
 				return true
 			}
 		}

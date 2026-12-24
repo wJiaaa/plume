@@ -376,7 +376,7 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				if cur.hasMsg {
 					return cur.msg.Text
 				}
-				if txt := live().Text; txt != "" {
+				if txt := cur.liveText(live()); txt != "" {
 					cur.seenStream = true
 					cur.lastText = txt
 					return txt
@@ -426,7 +426,7 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 					if cur.hasMsg {
 						return cur.primed == nil || cur.primed.Get()
 					}
-					return live().Text != "" || cur.lastText != ""
+					return cur.liveText(live()) != "" || cur.lastText != ""
 				}
 				ui.Show(func() bool { return !entryFinalized() && !isWaiting.Get() && !shownAny.Get() && hasSourceText() }, func() {
 					ui.AfterFrame(func() {
