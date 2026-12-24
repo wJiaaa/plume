@@ -1,8 +1,8 @@
-// Package nativeui 实现 Plume 原生界面块（```ui）的 L2 声明式 DSL 解析、安全求值、
-// 4 大硬门限校验、22 类原生 MyGo 1.0 Retained 组件渲染、信号化状态序列化、复制转 Markdown 表格与 :followup 解析。
+// Package nativeui 实现 Plume 原生界面块（```ui）的 L2 声明式 DSL 解析（严格/宽容双模式）、安全求值、
+// 硬门限校验、本地动作执行、原生 MyGo 1.0 Retained 活节点树渲染、信号化状态序列化、复制转 Markdown 表格与 :followup 解析。
 // 本包零 *app / 业务领域包依赖，严格遵循主题平滑过渡与 MyGo 1.0 信号驱动交互契约。
 //
-// types.go 定义 22 类白名单组件、4 大硬门限常量、AST 节点、渲染配置与通用值转换辅助。
+// types.go 定义白名单组件、硬门限常量、AST 节点、渲染配置与通用值转换辅助。
 package nativeui
 
 import (
@@ -13,20 +13,28 @@ import (
 	"strings"
 )
 
-// 四大硬门限常量：任一越界一律整块退回源码并产出诊断，绝不静默截断。
+// 硬门限常量：任一越界一律整块退回或报致命错误，绝不静默截断。
 const (
-	MaxEachItems   = 200
-	MaxTotalNodes  = 4000
-	MaxTableRows   = 500
-	MaxTableCols   = 30
-	MaxChartPoints = 500
-	MaxChartSeries = 6
-	MaxNestDepth   = 32
-	MaxSourceBytes = 256 * 1024
+	MaxEachItems      = 200
+	MaxTotalNodes     = 4000
+	MaxTableRows      = 500
+	MaxTableCols      = 30
+	MaxChartPoints    = 500
+	MaxChartSeries    = 6
+	MaxNestDepth      = 32
+	MaxSourceBytes    = 256 * 1024
+	MaxRangeItems     = 500
+	MaxEvalSteps      = 200_000
+	MaxStateVars      = 200
+	MaxActionStmts    = 16
+	LiveParseMaxBytes = 64 * 1024
 )
 
-// 22 类原生组件名称常量。
+// 原生组件与控制标签名称常量。
 const (
+	CompState    = "State"
+	CompCalc     = "Calc"
+	CompIf       = "If"
 	CompCard     = "Card"
 	CompStack    = "Stack"
 	CompRow      = "Row"
@@ -51,8 +59,11 @@ const (
 	CompButton   = "Button"
 )
 
-// AllowedComponents 为完整 22 类原生组件白名单。
+// AllowedComponents 为原生组件与控制标签白名单。
 var AllowedComponents = map[string]bool{
+	CompState:    true,
+	CompCalc:     true,
+	CompIf:       true,
 	CompCard:     true,
 	CompStack:    true,
 	CompRow:      true,
@@ -103,22 +114,33 @@ type PropValue struct {
 
 // Node 表示 DSL 解析后的原生界面 AST 节点。
 type Node struct {
-	Type     string
-	Props    map[string]PropValue
-	Text     string
-	Children []*Node
+	Type         string
+	Props        map[string]PropValue
+	PropOrder    []string // 属性书写顺序，供 <Calc> 按顺序求值
+	Text         string
+	Children     []*Node
+	Complete     bool // 是否已完成闭合（或自闭合）
+	OpenComplete bool // 开始标签是否已写完
+	PartialData  bool // Chart.data / Table.rows 是否来自未闭合数组的部分已完成元素
+	Synthetic    bool // 容器裸文字合成的 Text 节点，不占用原有序号
 }
 
-// ResolvedNode 表示完成安全表达式求值、Each 展开与 4 大硬门限校验后的静态可渲染节点树。
+// ResolvedNode 表示完成安全表达式求值、Each/If 展开与门限校验后的可渲染节点树。
 type ResolvedNode struct {
-	Type       string
-	Props      map[string]any
-	Text       string
-	Children   []*ResolvedNode
-	Path       string         // 确定性展开路径，消除无 id 按钮碰撞
-	EachPath   string         // 位于 <Each> 内部时的循环索引路径
-	DataScope  map[string]any // Button 保留的块级 data 作用域
-	LocalScope map[string]any // Button 保留的 <Each> 循环局部变量作用域
+	Type         string
+	Props        map[string]any
+	Text         string
+	Children     []*ResolvedNode
+	Path         string         // 确定性展开路径，消除无 id 按钮碰撞
+	EachPath     string         // 位于 <Each> 内部时的循环索引路径
+	DataScope    map[string]any // Button 保留的块级 data 作用域
+	LocalScope   map[string]any // Button 保留的 <Each> 循环局部变量作用域
+	CalcScope    map[string]any // Button 保留的当前 <Calc> 派生作用域
+	Complete     bool
+	OpenComplete bool
+	PartialData  bool
+	Synthetic    bool
+	Error        string // 非致命节点级错误说明
 }
 
 // Block 表示校验通过的完整 ```ui 原生界面块。
@@ -176,11 +198,20 @@ func (l Labels) withDefaults() Labels {
 type RenderOptions struct {
 	Key           string
 	PaneKey       string
-	Interactive   func() bool // 交互权限读取器（nil 默认 false；仅顶层助手完整回复返回 true）
+	Interactive   func() bool // 本地交互权限读取器（nil 默认 false）
+	CanSend       func() bool // 发送类按钮权限读取器（nil 时等于 Interactive）
 	ReducedMotion bool
 	Labels        Labels
 	OnStateChange func(raw json.RawMessage)
 	OnSend        func(displayText, modelText string) bool
+}
+
+// canSendReader 返回带 send 按钮的权限读取器，未配置时回退到 Interactive。
+func (o RenderOptions) canSendReader() func() bool {
+	if o.CanSend != nil {
+		return o.CanSend
+	}
+	return o.Interactive
 }
 
 // --- 类型转换与通用值辅助 ---

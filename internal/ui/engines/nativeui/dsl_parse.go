@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -87,18 +88,29 @@ func jsonToNode(raw any, depth int) (*Node, error) {
 	if !AllowedComponents[typ] {
 		return nil, fmt.Errorf("unknown_component: %q is not in the 22 allowed components", typ)
 	}
-	n := &Node{Type: typ, Props: map[string]PropValue{}}
+	n := &Node{Type: typ, Props: map[string]PropValue{}, Complete: true, OpenComplete: true}
 	if txt, ok := m["text"].(string); ok {
 		n.Text = txt
 	}
 	if props, ok := m["props"].(map[string]any); ok {
-		for k, v := range props {
-			if err := setJSONProp(n, k, v); err != nil {
+		pKeys := make([]string, 0, len(props))
+		for k := range props {
+			pKeys = append(pKeys, k)
+		}
+		sort.Strings(pKeys)
+		for _, k := range pKeys {
+			if err := setJSONProp(n, k, props[k]); err != nil {
 				return nil, err
 			}
 		}
 	}
-	for k, v := range m {
+	topKeys := make([]string, 0, len(m))
+	for k := range m {
+		topKeys = append(topKeys, k)
+	}
+	sort.Strings(topKeys)
+	for _, k := range topKeys {
+		v := m[k]
 		if k == "type" || k == "component" || k == "props" || k == "children" || k == "data" {
 			continue
 		}
@@ -121,7 +133,7 @@ func jsonToNode(raw any, depth int) (*Node, error) {
 		case []any:
 			for _, item := range kids {
 				if s, ok := item.(string); ok {
-					n.Children = append(n.Children, &Node{Type: CompText, Props: map[string]PropValue{}, Text: s})
+					n.Children = append(n.Children, &Node{Type: CompText, Props: map[string]PropValue{}, Text: s, Complete: true, OpenComplete: true})
 					continue
 				}
 				child, err := jsonToNode(item, depth+1)
@@ -143,12 +155,19 @@ func setJSONProp(n *Node, k string, v any) error {
 	}
 	if s, ok := v.(string); ok && len(s) >= 2 && s[0] == '{' && s[len(s)-1] == '}' && !strings.Contains(s[1:len(s)-1], ":") {
 		if expr := strings.TrimSpace(s[1 : len(s)-1]); expr != "" && !strings.ContainsAny(expr, "\n\r") {
-			n.Props[k] = PropValue{Expr: expr, IsEx: true}
+			recordProp(n, k, PropValue{Expr: expr, IsEx: true})
 			return nil
 		}
 	}
-	n.Props[k] = PropValue{Raw: v}
+	recordProp(n, k, PropValue{Raw: v})
 	return nil
+}
+
+func recordProp(n *Node, k string, pv PropValue) {
+	if _, exists := n.Props[k]; !exists {
+		n.PropOrder = append(n.PropOrder, k)
+	}
+	n.Props[k] = pv
 }
 
 func isForbiddenPropName(k string) bool {
@@ -231,10 +250,13 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 		}
 		if strings.HasPrefix(p.src[p.pos:], "/>") {
 			p.pos += 2
+			node.OpenComplete = true
+			node.Complete = true
 			return node, nil
 		}
 		if p.src[p.pos] == '>' {
 			p.pos++
+			node.OpenComplete = true
 			break
 		}
 		key := p.readIdent()
@@ -252,9 +274,9 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 			if err != nil {
 				return nil, fmt.Errorf("invalid_attr %s on <%s>: %w", key, tag, err)
 			}
-			node.Props[key] = pv
+			recordProp(node, key, pv)
 		} else {
-			node.Props[key] = PropValue{Raw: true}
+			recordProp(node, key, PropValue{Raw: true})
 		}
 	}
 
@@ -271,6 +293,7 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 				return nil, fmt.Errorf("mismatched_tag: expected </%s>, got </%s>", tag, closeTag)
 			}
 			p.pos++
+			node.Complete = true
 			break
 		}
 		if strings.HasPrefix(p.src[p.pos:], "<!--") {
