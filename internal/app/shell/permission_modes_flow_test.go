@@ -39,6 +39,11 @@ func openModeChat(t *testing.T, mode agent.PermissionMode) *modeChat {
 		t.Fatal("待设目录的会话缺失")
 	}
 	h.app.sessions.OpenSession(s.ID)
+	// 等待后台 SQLite 读盘回调落到主线程，避免 applyLoadedSession 在 StartTurn 后把半途记录追加到 view.Messages。
+	h.applyUntil("会话加载完成", func() bool {
+		v := h.app.Views[s.ID]
+		return v != nil && !v.Loading
+	})
 	h.settle()
 	return &modeChat{t: t, h: h, sid: s.ID, dir: dir}
 }
