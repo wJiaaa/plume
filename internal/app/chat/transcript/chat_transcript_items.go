@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
 
@@ -45,6 +46,7 @@ func transcriptItemsEqual(left, right []state.TranscriptItem) bool {
 type transcriptBuildOpts struct {
 	Running, ShowThinking, HasStopTail, BlockingBg, HasIncompleteTodos, HideIncompleteTodos, StripFollowup bool
 	ReplyTransform                                                                                         func(string) string
+	Providers, PluginProviders                                                                             []llm.ProviderConfig
 	WinStart, WinEnd                                                                                       int
 	RoundWeights                                                                                           []int
 }
@@ -293,7 +295,7 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn, 
 			roundAssts = append(roundAssts, b.messages[k])
 		}
 	}
-	roundStats := computeTurnStats(roundAssts)
+	roundStats := cards.ComputeTurnStats(roundAssts, b.opts.Providers, b.opts.PluginProviders)
 	isLastRound := roundEnd == len(b.messages)
 	footerTarget := planRoundFooter(roundAssts, b.opts.Running, isLastRound)
 	var deliverySettledMsg *state.ChatMessage

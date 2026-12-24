@@ -132,6 +132,7 @@ type ChatMessage struct {
 	Steered      bool
 	PersistError string
 	ClientID     string
+	ProviderID   string
 	ModelID      string
 	// retry 在请求重试等待期间非空，retries 保留本步完整重试留痕（对齐旧 Plume HiccupRow）。
 	Retry         *llm.RetryNotice
@@ -495,15 +496,6 @@ const (
 	ItemShowEarlier
 	ItemShowLater
 )
-
-// turnFooterStats 汇总一轮对话的墙钟耗时、纯出字耗时、请求数与输出 token（对齐旧 Plume turns.ts TurnStats）。
-type TurnFooterStats struct {
-	TotalDuration  time.Duration
-	ModelDuration  time.Duration
-	DecodeDuration time.Duration
-	OutputTokens   int
-	RequestCount   int
-}
 
 type TranscriptItem struct {
 	Kind              TranscriptItemKind

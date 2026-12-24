@@ -25,6 +25,7 @@ type CallbackDeps struct {
 	Host                    *Host
 	View                    *state.SessionView
 	CurReply                **state.ChatMessage
+	ProviderID              string
 	ModelID, ScopeCWD       string
 	SessionID               string
 	TurnID                  string
@@ -150,20 +151,40 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			now := time.Now()
 			finishCurrentReply(d, now)
 			next := d.NewMessage(false, "", now)
-			next.Seq, next.ModelID, next.StartedAt = replySeq, d.ModelID, now
+			next.Seq = replySeq
+			next.ProviderID = d.ProviderID
+			next.ModelID = d.ModelID
+			next.StartedAt = now
 			next.ThinkingOpen, next.ThinkingPinned = false, true
 			d.View.Messages = append(d.View.Messages, next)
 			*d.CurReply = next
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}
-	cb.OnStepSaved = func(_ int, replySeq int) {
-		if replySeq >= 0 {
-			d.UpdateAndNotify(func() {
-				(*d.CurReply).Seq = replySeq
-				notifyDomains(d.App, kit.DomainChat)
-			})
+	cb.OnStepSaved = func(_ int, replySeq int, usage *llm.Usage) {
+		if replySeq < 0 && usage == nil {
+			return
 		}
+		var usageCopy *llm.Usage
+		if usage != nil {
+			u := *usage
+			usageCopy = &u
+		}
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			if cur == nil {
+				return
+			}
+			if replySeq >= 0 {
+				cur.Seq = replySeq
+			}
+			if usageCopy != nil {
+				u := *usageCopy
+				cur.Usage = &u
+				cur.OutputTokens = u.Output
+			}
+			notifyDomains(d.App, kit.DomainChat)
+		})
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
 		// 仅人类主动插话（Origin 与 FromPlugin 均为空）才升格为 CauseHuman；父会话 AI 对子会话插话严禁提权。

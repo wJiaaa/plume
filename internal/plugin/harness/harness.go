@@ -402,7 +402,12 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		tc.AssistantRecordSeq = &seqCopy
 		h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), &seqCopy)
 		if cb.OnStepSaved != nil {
-			cb.OnStepSaved(step, replySeq)
+			var stepUsage *llm.Usage
+			if reply.Usage != nil {
+				u := *reply.Usage
+				stepUsage = &u
+			}
+			cb.OnStepSaved(step, replySeq, stepUsage)
 		}
 		if modelErr != nil || ctx.Err() != nil {
 			errText := ""

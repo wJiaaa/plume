@@ -366,6 +366,12 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	} else {
 		sessionops.MarkWaitingRetries(reply, "recovered")
 	}
+	if strings.TrimSpace(stored.Provider) != "" {
+		reply.ProviderID = stored.Provider
+	}
+	if strings.TrimSpace(stored.Model) != "" {
+		reply.ModelID = stored.Model
+	}
 	if stored.Usage != nil {
 		u := *stored.Usage
 		reply.Usage = &u

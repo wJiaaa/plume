@@ -253,6 +253,7 @@ func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
 		CreatedAt:      createdAt,
 		ThinkingPinned: true,
 		Steered:        msg.Steered,
+		ProviderID:     msg.Provider,
 		ModelID:        msg.Model,
 		Thinking:       msg.ThinkingText(),
 		Images:         msg.Images(),

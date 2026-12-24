@@ -470,3 +470,18 @@ func (m *ChatMessage) HasNonSpaceThinking() bool {
 	_, nonSpace := m.ThinkingMetrics()
 	return nonSpace
 }
+
+// TurnFooterStats 汇总一轮对话的墙钟耗时、模型耗时、纯出字耗时、Token 分布、缓存命中、请求数与估算费用。
+type TurnFooterStats struct {
+	TotalDuration    time.Duration
+	ModelDuration    time.Duration
+	DecodeDuration   time.Duration
+	InputTokens      int
+	OutputTokens     int
+	CacheReadTokens  int
+	CacheWriteTokens int
+	TotalTokens      int
+	RequestCount     int
+	CostUSD          float64
+	HasCost          bool
+}

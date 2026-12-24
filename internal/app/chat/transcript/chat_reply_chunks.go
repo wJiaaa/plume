@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
+	"plume/internal/core/llm"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/theme"
@@ -25,6 +27,7 @@ type transcriptAppFlags struct {
 	blockingBg, stripFollowup, hideIncompleteTodos bool
 	replyTransformVer                              uint64
 	replyTransform                                 func(string) string
+	providers, pluginProviders                     []llm.ProviderConfig
 }
 
 func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, f transcriptAppFlags) uint64 {
@@ -34,6 +37,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 		h = kit.FnvMixBool(h, bv)
 	}
 	h = kit.FnvMixUint64(h, f.replyTransformVer)
+	h = mixProviderPricingSig(h, f.providers, f.pluginProviders)
 	if !running && !f.hideIncompleteTodos {
 		h = kit.FnvMixUint64(h, uint64(cards.CountIncompleteTodos(v)))
 	}
@@ -47,7 +51,7 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 	}
 	h = kit.FnvMixUint64(h, uint64(len(messages)))
 	for _, m := range messages {
-		h = kit.FnvMixString(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(m.Id)), uint64(m.Seq)), m.ModelID)
+		h = kit.FnvMixString(kit.FnvMixString(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(m.Id)), uint64(m.Seq)), m.ProviderID), m.ModelID)
 		for _, bv := range [11]bool{
 			m.Mine, m.Steered, m.Delivery != nil, m.Done, m.ReplyChunkReady(),
 			m.Stopped, m.Failed != "", m.PersistError != "", strings.TrimSpace(m.Text) != "", m.Thinking != "", hasVisibleRetryRows(m),
@@ -63,6 +67,14 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 			int64(m.OutputTokens),
 		} {
 			h = kit.FnvMixUint64(h, uint64(nv))
+		}
+		if m.Usage != nil {
+			for _, uv := range [5]int64{
+				int64(m.Usage.Input), int64(m.Usage.Output),
+				int64(m.Usage.CacheRead), int64(m.Usage.CacheWrite), int64(m.Usage.Total),
+			} {
+				h = kit.FnvMixUint64(h, uint64(uv))
+			}
 		}
 		if m.FileChanges != nil {
 			h = kit.FnvMixString(kit.FnvMixUint64(h, uint64(len(m.FileChanges.IDs))), m.FileChanges.Warning)
@@ -83,11 +95,50 @@ func transcriptItemsSignature(v *state.SessionView, running, showThinking bool, 
 	return h
 }
 
+func mixProviderPricingSig(h uint64, providerSets ...[]llm.ProviderConfig) uint64 {
+	for _, providers := range providerSets {
+		h = kit.FnvMixUint64(h, uint64(len(providers)))
+		for _, p := range providers {
+			h = kit.FnvMixString(kit.FnvMixString(h, p.ID), p.BaseURL)
+			for _, m := range p.Models {
+				h = kit.FnvMixString(h, m.ModelID)
+				if m.Pricing == nil {
+					h = kit.FnvMixBool(h, false)
+					continue
+				}
+				h = kit.FnvMixBool(h, true)
+				h = kit.FnvMixUint64(h, math.Float64bits(m.Pricing.Input))
+				h = kit.FnvMixUint64(h, math.Float64bits(m.Pricing.Output))
+				if m.Pricing.CacheRead != nil {
+					h = kit.FnvMixUint64(kit.FnvMixBool(h, true), math.Float64bits(*m.Pricing.CacheRead))
+				}
+				if m.Pricing.CacheWrite != nil {
+					h = kit.FnvMixUint64(kit.FnvMixBool(h, true), math.Float64bits(*m.Pricing.CacheWrite))
+				}
+				h = kit.FnvMixUint64(h, uint64(len(m.Pricing.Tiers)))
+				for _, tier := range m.Pricing.Tiers {
+					h = kit.FnvMixUint64(h, math.Float64bits(tier.AboveTokens))
+					h = kit.FnvMixUint64(h, math.Float64bits(tier.Input))
+					h = kit.FnvMixUint64(h, math.Float64bits(tier.Output))
+					if tier.CacheRead != nil {
+						h = kit.FnvMixUint64(kit.FnvMixBool(h, true), math.Float64bits(*tier.CacheRead))
+					}
+					if tier.CacheWrite != nil {
+						h = kit.FnvMixUint64(kit.FnvMixBool(h, true), math.Float64bits(*tier.CacheWrite))
+					}
+				}
+			}
+		}
+	}
+	return h
+}
+
 func (f transcriptAppFlags) buildOpts(running, showThinking bool, winStart, winEnd int, weights []int) transcriptBuildOpts {
 	return transcriptBuildOpts{
 		Running: running, ShowThinking: showThinking, BlockingBg: f.blockingBg,
 		HideIncompleteTodos: f.hideIncompleteTodos, StripFollowup: f.stripFollowup,
-		ReplyTransform: f.replyTransform, WinStart: winStart, WinEnd: winEnd, RoundWeights: weights,
+		ReplyTransform: f.replyTransform, Providers: f.providers, PluginProviders: f.pluginProviders,
+		WinStart: winStart, WinEnd: winEnd, RoundWeights: weights,
 	}
 }
 
@@ -99,6 +150,8 @@ func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) t
 		blockingBg:          cards.HasBlockingBackgroundWork(a, v.Id),
 		stripFollowup:       !isChild && a.NativeUIEnabled(),
 		hideIncompleteTodos: !isChild && cards.HasVisiblePlanCard(a, v, v.Id),
+		providers:           a.Providers,
+		pluginProviders:     a.PluginProviders,
 	}
 	if f.stripFollowup && v.Id != "" {
 		if sum, ok := a.FindSession(v.Id); ok && sum.IsChild() {

@@ -110,7 +110,7 @@ func ShouldScheduleIdleCompaction(windowTokens, usedTokens int, pricing *llm.Mod
 // TurnCallbacks 接收一轮多步对话中的流式增量、工具起止、插话与上下文压缩通知。
 type TurnCallbacks struct {
 	OnStepStart           func(step int, replySeq int)
-	OnStepSaved           func(step int, replySeq int)
+	OnStepSaved           func(step int, replySeq int, usage *llm.Usage)
 	OnSteered             func(item session.QueueItem, seq int)
 	OnDelivery            func(rec session.Record, seq int)
 	OnCompaction          func(run session.CompactionRun)

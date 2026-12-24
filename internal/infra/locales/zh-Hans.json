@@ -1881,6 +1881,86 @@
       }
     }
   },
+  "chatTurnMetaCacheHit": "缓存 {rate}",
+  "@chatTurnMetaCacheHit": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaInput": "输入 {tokens}",
+  "@chatTurnMetaInput": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaCacheRead": "缓存读取 {tokens}",
+  "@chatTurnMetaCacheRead": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaCacheWrite": "缓存写入 {tokens}",
+  "@chatTurnMetaCacheWrite": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaOutput": "输出 {tokens}",
+  "@chatTurnMetaOutput": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRelMinutesAgo": "{count} 分钟前",
+  "@chatRelMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelHoursAgo": "{count} 小时前",
+  "@chatRelHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelDaysAgo": "{count} 天前",
+  "@chatRelDaysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelMonthsAgo": "{count} 个月前",
+  "@chatRelMonthsAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelYearsAgo": "{count} 年前",
+  "@chatRelYearsAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "chatRunningIdleInitial": "静候回音",
   "chatRunningIdleQuiet": "静候下文 {seconds} 秒",
   "@chatRunningIdleQuiet": {

@@ -219,7 +219,7 @@ func (t *Controller) appendTurnMessagesOnUI(
 	}
 	reply = t.NewMessage(false, "", now)
 	reply.StartedAt = now
-	reply.ModelID, reply.ThinkingOpen = model.ModelID, false
+	reply.ProviderID, reply.ModelID, reply.ThinkingOpen = model.ProviderID, model.ModelID, false
 	view.LastStop = nil
 	view.Messages = append(view.Messages, reply)
 	a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
@@ -534,6 +534,7 @@ func (t *Controller) buildTurnExecutionRequest(
 		Host:               t.TurnHost,
 		View:               snap.view,
 		CurReply:           curReply,
+		ProviderID:         snap.modelSnap.ProviderID,
 		ModelID:            snap.modelSnap.ModelID,
 		ScopeCWD:           snap.scopeSnap.CWD,
 		SessionID:          sessionID,

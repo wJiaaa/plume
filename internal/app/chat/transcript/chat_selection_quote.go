@@ -431,7 +431,7 @@ func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
 	return n, err == nil
 }
 
-// buildArcReplyCoreControlsFor 渲染对齐 Arc 参考图的极简回复操作栏（< 1 / 2 > 版本切换、复制、重试、分叉）。
+// buildArcReplyCoreControlsFor 渲染回复核心操作图标（< 1 / 2 > 版本切换、复制、重试、分叉）。
 func (a *view) buildArcReplyCoreControlsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
@@ -439,7 +439,6 @@ func (a *view) buildArcReplyCoreControlsFor(
 	sid string,
 	userSeq int,
 	isLastRound, sessionRunning bool,
-	metaTipFn func() string,
 	copiedSig *ui.Signal[bool],
 ) {
 	c, pal := ui.Current(), theme.Reader()
@@ -474,7 +473,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, func() string { return readMsgs().ChatVersionNext() }, sessionRunning || verActive >= verTotal-1, +1)
 		})
 	}
-	a.copyMiniButtonWithTipFor(view, cp, m, metaTipFn, copiedSig)
+	a.copyMiniButtonFor(view, cp, m, copiedSig)
 	hasTailStopRow := m.Stopped || m.Failed != "" ||
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
 	// 只读窗格只供查看，不放重试。

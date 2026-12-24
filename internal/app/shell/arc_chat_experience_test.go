@@ -146,9 +146,9 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	if chromatic < 60 {
 		t.Fatalf("聚合工具胶囊彩色官方图标应渲染真实彩色像素，实际 chromatic=%d (rect=%+v)", chromatic, pillRect)
 	}
-	// 底栏保持极简纯净，不常驻渲染 tok/s 噪点灰字。
+	// 单版本底栏未悬停时默认隐藏，未配置耗时统计时不渲染多余 tok/s 文本。
 	if h.tester.HasText("tok/s") {
-		t.Fatalf("极简底栏不应常驻渲染 tok/s 灰字，texts=%q", h.tester.Texts())
+		t.Fatalf("无轮次耗时数据时底栏不应渲染 tok/s 文本，texts=%q", h.tester.Texts())
 	}
 
 	if err := h.tester.Click(aggregatedPill); err != nil {

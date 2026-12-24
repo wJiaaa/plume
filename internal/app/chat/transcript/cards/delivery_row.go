@@ -3,7 +3,6 @@ package cards
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -306,30 +305,6 @@ func CollectTurnChangeRefs(turnMsgs []*state.ChatMessage) []*llm.FileChangeRef {
 		}
 	}
 	return refs
-}
-
-// FormatTurnStatsBadgeFor 按指定语言格式化轮次耗时、吞吐与悬停明细。
-func FormatTurnStatsBadgeFor(m locales.Messages, stats *state.TurnFooterStats) (badge, tip string) {
-	if stats == nil || stats.TotalDuration <= 0 {
-		return "", ""
-	}
-	decode := stats.DecodeDuration
-	if decode <= 0 {
-		decode = stats.TotalDuration
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		badge = fmt.Sprintf("%s · %.1f tok/s", kit.FormatSpan(stats.TotalDuration), float64(stats.OutputTokens)/decode.Seconds())
-	} else {
-		badge = kit.FormatSpan(stats.TotalDuration)
-	}
-	var lines []string
-	if stats.ModelDuration > 0 && stats.RequestCount > 0 {
-		lines = append(lines, m.ChatTurnMetaSummary(kit.FormatSpan(stats.TotalDuration), kit.FormatSpan(stats.ModelDuration), stats.RequestCount))
-	}
-	if stats.OutputTokens > 0 && decode > 0 {
-		lines = append(lines, m.ChatTurnMetaDecode(stats.OutputTokens, kit.FormatSpan(decode)))
-	}
-	return badge, strings.Join(lines, "\n")
 }
 
 func palInk(r ui.Reader[theme.Palette]) func() s.Color {

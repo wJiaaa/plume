@@ -668,3 +668,49 @@ func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
 			sawDraft, sawReconciled, sawRetry, sawCompacting, sawReset, sawFinish)
 	}
 }
+
+func TestOnStepSavedPopulatesUsageAndProviderAcrossSteps(t *testing.T) {
+	step0 := &state.ChatMessage{Id: 1, ProviderID: "anthropic", ModelID: "claude-sonnet-4-6"}
+	view := &state.SessionView{Id: "s-usage", Messages: []*state.ChatMessage{step0}}
+	curReply := step0
+	app := &state.App{
+		CurrentID: "s-usage",
+		Views:     map[string]*state.SessionView{"s-usage": view},
+	}
+	nextID := 1
+	cb := BuildTurnCallbacks(CallbackDeps{
+		App:             app,
+		View:            view,
+		CurReply:        &curReply,
+		ProviderID:      "anthropic",
+		ModelID:         "claude-sonnet-4-6",
+		SessionID:       "s-usage",
+		Update:          func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) { fn() },
+		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+			nextID++
+			return &state.ChatMessage{Id: nextID, Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnStepSaved(0, 10, &llm.Usage{Input: 1000, Output: 200, CacheRead: 5000, Total: 6200})
+	if step0.Seq != 10 || step0.OutputTokens != 200 || step0.Usage == nil || step0.Usage.CacheRead != 5000 {
+		t.Fatalf("第 0 步落盘回调未实时回写 Usage：seq=%d out=%d usage=%+v", step0.Seq, step0.OutputTokens, step0.Usage)
+	}
+
+	cb.OnStepStart(1, -1)
+	step1 := curReply
+	if step1 == step0 || step1.ProviderID != "anthropic" || step1.ModelID != "claude-sonnet-4-6" {
+		t.Fatalf("第 1 步应继承 ProviderID 与 ModelID：%+v", step1)
+	}
+	cb.OnStepSaved(1, 12, &llm.Usage{Input: 500, Output: 350, CacheRead: 9000, Total: 9850})
+	if step1.Seq != 12 || step1.OutputTokens != 350 || step1.Usage == nil || step1.Usage.Total != 9850 {
+		t.Fatalf("第 1 步落盘回调未实时回写 Usage：seq=%d out=%d usage=%+v", step1.Seq, step1.OutputTokens, step1.Usage)
+	}
+	if step0.Usage.Total != 6200 {
+		t.Fatalf("第 1 步回写不应覆盖第 0 步 Usage：%+v", step0.Usage)
+	}
+}

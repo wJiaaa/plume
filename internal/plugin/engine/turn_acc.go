@@ -478,8 +478,13 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 	if pendingPost != nil {
 		pendingPost()
 	}
-	if savedSeq >= 0 {
-		callIf2(acc.cb.OnStepSaved, stepIdx, savedSeq)
+	if savedSeq >= 0 && acc.cb.OnStepSaved != nil {
+		var usageCopy *llm.Usage
+		if usage != nil {
+			u := *usage
+			usageCopy = &u
+		}
+		acc.cb.OnStepSaved(stepIdx, savedSeq, usageCopy)
 	}
 	if lastEst != nil && acc.store != nil && acc.sessionID != "" {
 		// 上下文估算落盘为辅助遥测，失败不覆盖本轮主结果。

@@ -8189,6 +8189,126 @@ func (msgs Messages) ChatTurnMetaDecode(tokens int, duration string) string {
 	return Catalog.Format(msgs.locale, "chatTurnMetaDecode", map[string]any{"tokens": tokens, "duration": duration})
 }
 
+// ChatTurnMetaCacheHit says "缓存 {rate}"
+// in the language the app shows.
+func ChatTurnMetaCacheHit(rate string) string {
+	return Catalog.Say("chatTurnMetaCacheHit", map[string]any{"rate": rate})
+}
+
+// ChatTurnMetaCacheHit says "缓存 {rate}"
+// in the language of msgs.
+func (msgs Messages) ChatTurnMetaCacheHit(rate string) string {
+	return Catalog.Format(msgs.locale, "chatTurnMetaCacheHit", map[string]any{"rate": rate})
+}
+
+// ChatTurnMetaInput says "输入 {tokens}"
+// in the language the app shows.
+func ChatTurnMetaInput(tokens string) string {
+	return Catalog.Say("chatTurnMetaInput", map[string]any{"tokens": tokens})
+}
+
+// ChatTurnMetaInput says "输入 {tokens}"
+// in the language of msgs.
+func (msgs Messages) ChatTurnMetaInput(tokens string) string {
+	return Catalog.Format(msgs.locale, "chatTurnMetaInput", map[string]any{"tokens": tokens})
+}
+
+// ChatTurnMetaCacheRead says "缓存读取 {tokens}"
+// in the language the app shows.
+func ChatTurnMetaCacheRead(tokens string) string {
+	return Catalog.Say("chatTurnMetaCacheRead", map[string]any{"tokens": tokens})
+}
+
+// ChatTurnMetaCacheRead says "缓存读取 {tokens}"
+// in the language of msgs.
+func (msgs Messages) ChatTurnMetaCacheRead(tokens string) string {
+	return Catalog.Format(msgs.locale, "chatTurnMetaCacheRead", map[string]any{"tokens": tokens})
+}
+
+// ChatTurnMetaCacheWrite says "缓存写入 {tokens}"
+// in the language the app shows.
+func ChatTurnMetaCacheWrite(tokens string) string {
+	return Catalog.Say("chatTurnMetaCacheWrite", map[string]any{"tokens": tokens})
+}
+
+// ChatTurnMetaCacheWrite says "缓存写入 {tokens}"
+// in the language of msgs.
+func (msgs Messages) ChatTurnMetaCacheWrite(tokens string) string {
+	return Catalog.Format(msgs.locale, "chatTurnMetaCacheWrite", map[string]any{"tokens": tokens})
+}
+
+// ChatTurnMetaOutput says "输出 {tokens}"
+// in the language the app shows.
+func ChatTurnMetaOutput(tokens string) string {
+	return Catalog.Say("chatTurnMetaOutput", map[string]any{"tokens": tokens})
+}
+
+// ChatTurnMetaOutput says "输出 {tokens}"
+// in the language of msgs.
+func (msgs Messages) ChatTurnMetaOutput(tokens string) string {
+	return Catalog.Format(msgs.locale, "chatTurnMetaOutput", map[string]any{"tokens": tokens})
+}
+
+// ChatRelMinutesAgo says "{count} 分钟前"
+// in the language the app shows.
+func ChatRelMinutesAgo(count int) string {
+	return Catalog.Say("chatRelMinutesAgo", map[string]any{"count": count})
+}
+
+// ChatRelMinutesAgo says "{count} 分钟前"
+// in the language of msgs.
+func (msgs Messages) ChatRelMinutesAgo(count int) string {
+	return Catalog.Format(msgs.locale, "chatRelMinutesAgo", map[string]any{"count": count})
+}
+
+// ChatRelHoursAgo says "{count} 小时前"
+// in the language the app shows.
+func ChatRelHoursAgo(count int) string {
+	return Catalog.Say("chatRelHoursAgo", map[string]any{"count": count})
+}
+
+// ChatRelHoursAgo says "{count} 小时前"
+// in the language of msgs.
+func (msgs Messages) ChatRelHoursAgo(count int) string {
+	return Catalog.Format(msgs.locale, "chatRelHoursAgo", map[string]any{"count": count})
+}
+
+// ChatRelDaysAgo says "{count} 天前"
+// in the language the app shows.
+func ChatRelDaysAgo(count int) string {
+	return Catalog.Say("chatRelDaysAgo", map[string]any{"count": count})
+}
+
+// ChatRelDaysAgo says "{count} 天前"
+// in the language of msgs.
+func (msgs Messages) ChatRelDaysAgo(count int) string {
+	return Catalog.Format(msgs.locale, "chatRelDaysAgo", map[string]any{"count": count})
+}
+
+// ChatRelMonthsAgo says "{count} 个月前"
+// in the language the app shows.
+func ChatRelMonthsAgo(count int) string {
+	return Catalog.Say("chatRelMonthsAgo", map[string]any{"count": count})
+}
+
+// ChatRelMonthsAgo says "{count} 个月前"
+// in the language of msgs.
+func (msgs Messages) ChatRelMonthsAgo(count int) string {
+	return Catalog.Format(msgs.locale, "chatRelMonthsAgo", map[string]any{"count": count})
+}
+
+// ChatRelYearsAgo says "{count} 年前"
+// in the language the app shows.
+func ChatRelYearsAgo(count int) string {
+	return Catalog.Say("chatRelYearsAgo", map[string]any{"count": count})
+}
+
+// ChatRelYearsAgo says "{count} 年前"
+// in the language of msgs.
+func (msgs Messages) ChatRelYearsAgo(count int) string {
+	return Catalog.Format(msgs.locale, "chatRelYearsAgo", map[string]any{"count": count})
+}
+
 // ChatRunningIdleInitial says "静候回音"
 // in the language the app shows.
 func ChatRunningIdleInitial() string {

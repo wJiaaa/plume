@@ -298,7 +298,7 @@ func TestPluginEngineFlushPendingStepsInvokesOnStepSaved(t *testing.T) {
 		SessionID: sum.ID,
 		Text:      "并发工具落盘回调测试",
 	}, engModel, agent.TurnCallbacks{
-		OnStepSaved: func(stepIdx, replySeq int) {
+		OnStepSaved: func(stepIdx, replySeq int, _ *llm.Usage) {
 			mu.Lock()
 			saved = append(saved, savedStep{stepIdx: stepIdx, seq: replySeq})
 			mu.Unlock()

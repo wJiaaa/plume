@@ -432,10 +432,12 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 	if !ok {
 		t.Fatalf("回合结束后状态胶囊丢失，texts=%q", tt.Texts())
 	}
+	var copyBounds ui.Rect
 	foundCopy := false
 	for _, acc := range tt.AccessAll() {
 		if acc.Role == ui.RoleButton && acc.Name == "复制" && acc.Bounds.H > 0 &&
 			acc.Bounds.Y > statusIdle.Bounds.Y+statusIdle.Bounds.H-1 {
+			copyBounds = acc.Bounds
 			foundCopy = true
 			break
 		}
@@ -444,8 +446,17 @@ func TestAgentStatusRenderedGeometryAboveRunningTailAndIdleFooter(t *testing.T) 
 		t.Fatalf("回合结束后未找到位于状态胶囊下方的快捷操作栏按钮，texts=%q", tt.Texts())
 	}
 	for _, acc := range tt.AccessAll() {
-		if acc.Role == ui.RoleText && strings.Contains(acc.Name, "tok/s") {
-			t.Fatalf("非 busy 结算回合后不应继续显示运行状态行，acc=%+v", acc)
+		if acc.Role != ui.RoleText {
+			continue
+		}
+		if strings.Contains(acc.Name, "tokens") {
+			t.Fatalf("非 busy 结算回合后不应继续显示运行状态行 tokens 读数，acc=%+v", acc)
+		}
+		// 结算后的回复操作栏右侧会内联展示本轮统计摘要（同排且位于复制按钮右侧），仅排除独立运行态行。
+		sameFooterRow := acc.Bounds.X > copyBounds.X+copyBounds.W &&
+			math.Abs(float64(acc.Bounds.Center().Y-copyBounds.Center().Y)) <= float64(copyBounds.H/2)
+		if strings.Contains(acc.Name, "tok/s") && !sameFooterRow {
+			t.Fatalf("非 busy 结算回合后不应继续显示独立运行状态行，copy=%+v acc=%+v", copyBounds, acc)
 		}
 	}
 	if statusMounts.Load() != mountsBefore {
