@@ -225,3 +225,27 @@ func TestSelectionTransitionsSyncPanelScopeImmediately(t *testing.T) {
 	e.settle()
 	e.assertClean()
 }
+
+func TestEmptyLoadDoesNotRedeclarePanelScope(t *testing.T) {
+	bridge, host := newFakeBridge(), newFakeHost()
+	bridge.groups = newGroupFake()
+	bridge.hold = rpcList
+	e := newBotsEnv(t, bridge, host)
+	n := len(host.panelScopes)
+	// 模拟外部已为页面登记作用域后，首屏空列表异步载入才返回。
+	bridge.release()
+	e.settle()
+	if got := host.panelScopes[n:]; len(got) != 0 {
+		t.Fatalf("空列表异步载入结束时选中未变，不应重复声明面板作用域: scopes=%+v", got)
+	}
+	// 再模拟群列表异步刷新返回空列表，同样不应重复声明。
+	bridge.hold = rpcGroupList
+	e.workspace().requestGroups()
+	n = len(host.panelScopes)
+	bridge.release()
+	e.settle()
+	if got := host.panelScopes[n:]; len(got) != 0 {
+		t.Fatalf("空群列表异步刷新结束时选中未变，不应重复声明面板作用域: scopes=%+v", got)
+	}
+	e.assertClean()
+}

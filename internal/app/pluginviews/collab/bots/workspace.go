@@ -342,8 +342,13 @@ func (ws *botsWorkspace) ensureSelection() {
 	ws.setSelected(ws.fallbackSelection(), tabChat)
 }
 
-// setSelected 统一更新选中项与页签，并立即向宿主同步右侧面板作用域，避免切换首帧错位。
+// setSelected 统一更新选中项与页签；仅在值真正变化时向宿主同步右侧面板作用域。
+// 因为空列表异步载入结束时会再次调用 ensureSelection() -> setSelected("", tabChat)，
+// 若无条件调用 panelScopeSync 会绕过 WatchFunc 的 samePanelScope 去重、覆盖宿主已登记的作用域。
 func (ws *botsWorkspace) setSelected(id string, tab int) {
+	if ws.selected.Peek() == id && ws.tab.Peek() == tab {
+		return
+	}
 	ws.selected.Set(id)
 	ws.tab.Set(tab)
 	if ws.panelScopeSync != nil {
