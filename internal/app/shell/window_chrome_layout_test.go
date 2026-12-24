@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1881,13 +1884,7 @@ func TestActiveTabStaysVisibleAcrossPanelAnimations(t *testing.T) {
 
 func TestWindowResizeDividerMonotonicAllPlatforms(t *testing.T) {
 	m := locales.In("zh-Hans")
-	// mac / mac-fullscreen / linux-left (rc == 0) 与 chrome-1-fix2 的 panel_layout_isolation_test.go:131-132 断言存在冲突，
-	// 详见 chrome-4-fix1.ask.md；待拍板后再决定是否移除 rc > 0 分支并把 rc == 0 三个平台加入本测试。
-	profiles := []chromeTestProfile{
-		mainChromeProfiles[2], // windows
-		mainChromeProfiles[3], // linux-right
-	}
-	for _, prof := range profiles {
+	for _, prof := range mainChromeProfiles {
 		t.Run(prof.name, func(t *testing.T) {
 			h, _, _, groupName := setupChromeHarness(t, prof)
 			h.app.actions.OpenRailPage(botsPageSurface)
@@ -2039,4 +2036,318 @@ func TestPanelTabClickMinimalScrollAllPlatforms(t *testing.T) {
 				prof.name, sr.W, chipW, prevScrollX, curScrollX, moved, minDelta, tab3After.Bounds.X, tlAfter.Bounds.X)
 		})
 	}
+}
+
+func tabChipFadeDiff(refImg image.Image, refRect ui.Rect, curImg image.Image, curRect ui.Rect, winW float32) float64 {
+	scale := float32(refImg.Bounds().Dx()) / winW
+	if scale <= 0 {
+		scale = 1
+	}
+	luma := func(c color.Color) float64 {
+		r, g, b, _ := c.RGBA()
+		return (float64(r) + float64(g) + float64(b)) / (3 * 257)
+	}
+	// 采样图标区与名称开头（相对标签左缘 8..34px、垂直 6..20px），检查是否被左羽化压灰。
+	var sum float64
+	var refLumas, curLumas []float64
+	for dy := float32(6); dy <= 20; dy += 1 {
+		for dx := float32(8); dx <= 34; dx += 1 {
+			rx := int(math.Round(float64((refRect.X + dx) * scale)))
+			ry := int(math.Round(float64((refRect.Y + dy) * scale)))
+			cx := int(math.Round(float64((curRect.X + dx) * scale)))
+			cy := int(math.Round(float64((curRect.Y + dy) * scale)))
+			if !image.Pt(rx, ry).In(refImg.Bounds()) || !image.Pt(cx, cy).In(curImg.Bounds()) {
+				continue
+			}
+			rc, cc := refImg.At(rx, ry), curImg.At(cx, cy)
+			rr, rg, rb, _ := rc.RGBA()
+			cr, cg, cb, _ := cc.RGBA()
+			sum += (math.Abs(float64(rr)-float64(cr)) + math.Abs(float64(rg)-float64(cg)) + math.Abs(float64(rb)-float64(cb))) / (3 * 257)
+			refLumas = append(refLumas, luma(rc))
+			curLumas = append(curLumas, luma(cc))
+		}
+	}
+	n := len(refLumas)
+	if n == 0 {
+		return 0
+	}
+	refFrac := refRect.X*scale - float32(math.Round(float64(refRect.X*scale)))
+	curFrac := curRect.X*scale - float32(math.Round(float64(curRect.X*scale)))
+	if math.Abs(float64(refFrac-curFrac)) < 0.05 {
+		return sum / float64(n)
+	}
+	// 当参考图与当前图存在半像素栅格相位差（如 refRect.X=772.5 对 tab.X=848）时，
+	// 1px 笔画边缘会产生纯抗锯齿错位；改为对比整块区域均值与最暗 15% 笔画核心亮度升高量（真羽化压灰会冲淡 >80）。
+	var refSum, curSum float64
+	for i := range n {
+		refSum += refLumas[i]
+		curSum += curLumas[i]
+	}
+	slices.Sort(refLumas)
+	slices.Sort(curLumas)
+	k := max(1, n*15/100)
+	var refDark, curDark float64
+	for i := range k {
+		refDark += refLumas[i]
+		curDark += curLumas[i]
+	}
+	meanDiff := math.Abs(curSum-refSum) / float64(n)
+	darkRise := (curDark - refDark) / float64(k)
+	// 将 darkRise 阈值 15 折算至调用方 6 的尺度，保持整块未压灰时通过、暗笔画被冲淡时必报。
+	return max(meanDiff, darkRise*6/15)
+}
+
+func TestAdaptiveTabLabelAndNoFadeOverlapAllPlatforms(t *testing.T) {
+	m := locales.In("zh-Hans")
+	profiles := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	names := []string{
+		"alpha-very-long-preview-tab-one.go",
+		"beta-very-long-preview-tab-two.go",
+		"gamma-very-long-preview-tab-three.go",
+	}
+	for _, prof := range profiles {
+		t.Run(prof.name, func(t *testing.T) {
+			h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "off")
+			tabs := h.panelTabs()
+			if len(tabs) != 3 {
+				t.Fatalf("%s: 预期 3 个标签，实际 %d", prof.name, len(tabs))
+			}
+			sc := h.app.PanelScope()
+			if sc == nil {
+				t.Fatalf("%s: 缺少 PanelScope", prof.name)
+			}
+			scopeKey := sc.Key
+
+			// 先在 760 宽裕态下（侧栏收起）为每个标签采一张无羽化覆盖参考图，并验证宽度上限仍为 144。
+			// SelectPanelTab 会调用 PersistScope 把内存里未拖过的 Width=0 落盘覆写 Prefs.PanelSessions，
+			// 故每次切标签后重新写入目标宽度并刷新结算，确保真正采到指定宽度下的布局。
+			h.app.SidebarOpen = false
+			refImgs := make([]image.Image, 3)
+			refRects := make([]ui.Rect, 3)
+			refWidths := make([]float32, 3)
+			for i, name := range names {
+				panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
+				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: 760}}
+				h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+				h.settle()
+				tab, ok := h.tester.AccessByRole(ui.RoleTab, name)
+				if !ok {
+					t.Fatalf("%s/ref/%s: 找不到标签", prof.name, name)
+				}
+				if tab.Bounds.W < 170 {
+					t.Fatalf("%s/ref/%s: 宽裕态未按 144 文字上限展开: tabW=%.2f", prof.name, name, tab.Bounds.W)
+				}
+				refImgs[i] = cloneImage(h.tester.Image())
+				refRects[i] = tab.Bounds
+				refWidths[i] = tab.Bounds.W
+				if i > 0 && math.Abs(float64(refWidths[i]-refWidths[0])) > 1.5 {
+					t.Errorf("%s/wide: 切换长标签宽度跳变 %s=%.2f vs %s=%.2f", prof.name, names[0], refWidths[0], name, refWidths[i])
+				}
+			}
+
+			// 1. 默认面板宽和最窄面板宽（1240 宽，侧栏开）：first/middle/last 图标、名称开头、关闭按钮均完整且无羽化压灰。
+			h.app.SidebarOpen = true
+			_, minDragW, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, kit.SidebarDefaultWidth, prof.rightZone)
+			widths := []struct {
+				label string
+				width float32
+			}{
+				{"default", 0},
+				{"min", minDragW},
+			}
+			roles := []string{"first", "middle", "last"}
+			for _, wc := range widths {
+				for i, name := range names {
+					panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
+					if wc.width > 0 {
+						h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: wc.width}}
+					} else {
+						h.app.Prefs.PanelSessions = nil
+					}
+					h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+					h.settle()
+					tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+					tab, okTab := h.tester.AccessByRole(ui.RoleTab, name)
+					closeBtn, okClose := h.tester.AccessByRole(ui.RoleButton, m.PanelCloseTabLabel(name))
+					if !okTL || !okTab || !okClose {
+						t.Fatalf("%s/%s/%s: 找不到标签控件: okTL=%v okTab=%v okClose=%v",
+							prof.name, wc.label, roles[i], okTL, okTab, okClose)
+					}
+					if tab.Bounds.X < tl.Bounds.X-0.5 || tab.Bounds.X+tab.Bounds.W > tl.Bounds.X+tl.Bounds.W+0.5 {
+						t.Errorf("%s/%s/%s: 当前标签超出标签区: tab=%+v list=%+v",
+							prof.name, wc.label, roles[i], tab.Bounds, tl.Bounds)
+					}
+					if tab.UnclippedBounds.W > tab.Bounds.W+0.5 {
+						t.Errorf("%s/%s/%s: 当前标签图标或文字被裁切: bounds=%+v unclipped=%+v",
+							prof.name, wc.label, roles[i], tab.Bounds, tab.UnclippedBounds)
+					}
+					if closeBtn.Bounds.W < 15 || closeBtn.Bounds.X < tl.Bounds.X-0.5 || closeBtn.Bounds.X+closeBtn.Bounds.W > tl.Bounds.X+tl.Bounds.W+0.5 {
+						t.Errorf("%s/%s/%s: 关闭按钮不完整或超出标签区: close=%+v list=%+v",
+							prof.name, wc.label, roles[i], closeBtn.Bounds, tl.Bounds)
+					}
+					if diff := tabChipFadeDiff(refImgs[i], refRects[i], h.tester.Image(), tab.Bounds, 1240); diff > 6 {
+						t.Errorf("%s/%s/%s: 图标与名称开头疑似被羽化压灰: diff=%.2f tab=%+v list=%+v scrollX=%.2f maxX=%.2f",
+							prof.name, wc.label, roles[i], diff, tab.Bounds, tl.Bounds, h.app.panelCtrl.TabScroll().X(), h.app.panelCtrl.TabScroll().MaxX())
+					}
+					t.Logf("%s/%s/%s: listW=%.2f tabW=%.2f closeX=%.2f..%.2f",
+						prof.name, wc.label, roles[i], tl.Bounds.W, tab.Bounds.W, closeBtn.Bounds.X, closeBtn.Bounds.X+closeBtn.Bounds.W)
+				}
+			}
+
+			// 2. 拖分隔条从最宽(760)到最窄(minDragW)再拖回最宽：标签宽度单调连续变化，不来回。
+			h.app.SidebarOpen = false
+			_, minNoSideW, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 1240, 0, prof.rightZone)
+			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[2].ID)
+			var steps []float32
+			for w := float32(760); w > minNoSideW; w -= 12 {
+				steps = append(steps, w)
+			}
+			steps = append(steps, minNoSideW)
+			var shrinkWs []float32
+			for _, w := range steps {
+				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: w}}
+				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.settle()
+				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])
+				if !ok {
+					t.Fatalf("%s/drag-shrink w=%.0f: 找不到当前标签", prof.name, w)
+				}
+				shrinkWs = append(shrinkWs, tab.Bounds.W)
+			}
+			for i := 1; i < len(shrinkWs); i++ {
+				if shrinkWs[i] > shrinkWs[i-1]+0.5 {
+					t.Errorf("%s/drag-shrink w=%.0f->%.0f: 标签宽度反转 %.2f -> %.2f",
+						prof.name, steps[i-1], steps[i], shrinkWs[i-1], shrinkWs[i])
+				}
+			}
+			if shrinkWs[len(shrinkWs)-1] >= shrinkWs[0]-0.5 {
+				t.Errorf("%s/drag-shrink: 拖到最窄标签未缩短: wide=%.2f narrow=%.2f",
+					prof.name, shrinkWs[0], shrinkWs[len(shrinkWs)-1])
+			}
+			var growWs []float32
+			for i := len(steps) - 1; i >= 0; i-- {
+				h.app.Prefs.PanelSessions = map[string]state.SavedPanelState{scopeKey: {Width: steps[i]}}
+				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+				h.settle()
+				tab, ok := h.tester.AccessByRole(ui.RoleTab, names[2])
+				if !ok {
+					t.Fatalf("%s/drag-grow w=%.0f: 找不到当前标签", prof.name, steps[i])
+				}
+				growWs = append(growWs, tab.Bounds.W)
+			}
+			for i := 1; i < len(growWs); i++ {
+				if growWs[i] < growWs[i-1]-0.5 {
+					t.Errorf("%s/drag-grow: 标签宽度反转 %.2f -> %.2f", prof.name, growWs[i-1], growWs[i])
+				}
+			}
+			if math.Abs(float64(growWs[len(growWs)-1]-refWidths[2])) > 1.5 {
+				t.Errorf("%s/drag-grow: 拖回最宽后标签未恢复 144 上限宽: cur=%.2f ref=%.2f",
+					prof.name, growWs[len(growWs)-1], refWidths[2])
+			}
+		})
+	}
+
+	// Windows 900 宽（标签区窄于单个标签最小宽）：first/middle/last 均以左缘贴齐标签区左边，露出图标而非关闭按钮，且停后不再动。
+	t.Run("windows-narrow-900-left-align-icon", func(t *testing.T) {
+		winProf := mainChromeProfiles[2]
+		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, winProf, "on")
+		h.tester.Resize(900, 760)
+		h.app.SidebarOpen = true
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+		h.settle()
+		tabs := h.panelTabs()
+		if len(tabs) != 3 {
+			t.Fatalf("预期 3 个标签，实际 %d", len(tabs))
+		}
+		roles := []string{"first", "middle", "last"}
+		for i, name := range names {
+			panelframe.SelectPanelTab(&h.app.panels.frame, tabs[i].ID)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+			h.settle()
+			tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+			tab, okTab := h.tester.AccessByRole(ui.RoleTab, name)
+			closeBtn, okClose := h.tester.AccessByRole(ui.RoleButton, m.PanelCloseTabLabel(name))
+			if !okTL || !okTab || !okClose {
+				t.Fatalf("windows-900/%s: 找不到标签控件: okTL=%v okTab=%v okClose=%v",
+					roles[i], okTL, okTab, okClose)
+			}
+			if math.Abs(float64(tab.Bounds.X-tl.Bounds.X)) > 0.5 {
+				t.Errorf("windows-900/%s: 标签左缘未贴齐标签区左边: tab=%+v list=%+v",
+					roles[i], tab.Bounds, tl.Bounds)
+			}
+			if closeBtn.Bounds.X < tl.Bounds.X+tl.Bounds.W-0.5 {
+				t.Errorf("windows-900/%s: 关闭按钮挤进了窄标签区（应优先露出左侧图标）: close=%+v list=%+v",
+					roles[i], closeBtn.Bounds, tl.Bounds)
+			}
+			sx0 := h.app.panelCtrl.TabScroll().X()
+			tx0 := tab.Bounds.X
+			h.tester.Advance(3 * time.Second)
+			h.drainUpdates()
+			h.tester.Frame()
+			sx1 := h.app.panelCtrl.TabScroll().X()
+			tab1, okTab1 := h.tester.AccessByRole(ui.RoleTab, name)
+			if !okTab1 || math.Abs(float64(sx1-sx0)) > 0.5 || math.Abs(float64(tab1.Bounds.X-tx0)) > 0.5 {
+				t.Errorf("windows-900/%s: 动画停后仍在移动: scrollX %.2f->%.2f tabX %.2f->%.2f",
+					roles[i], sx0, sx1, tx0, tab1.Bounds.X)
+			}
+			t.Logf("windows-900/%s: listX=%.2f listW=%.2f tabX=%.2f tabW=%.2f closeX=%.2f scrollX=%.2f",
+				roles[i], tl.Bounds.X, tl.Bounds.W, tab.Bounds.X, tab.Bounds.W, closeBtn.Bounds.X, sx0)
+		}
+	})
+}
+
+func TestDumpChrome4Fix2Screenshots(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_CHROME4_FIX2_SHOTS"))
+	if dir == "" {
+		t.Skip("未设置 PLUME_DUMP_CHROME4_FIX2_SHOTS，跳过截图导出")
+	}
+	targets := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	for _, prof := range targets {
+		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
+		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.tester.Resize(1240, 760)
+		h.tester.SetDark(false)
+		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.settle()
+		waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+		saveChromeShot(t, h, dir, prof.name+"_group_default_1240")
+
+		if prof.name == "windows" {
+			h.tester.Resize(900, 760)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.settle()
+			waitPreviewFileLoaded(t, h, "gamma-very-long-preview-tab-three.go")
+			saveChromeShot(t, h, dir, "windows_group_narrow_900")
+		}
+	}
+
+	// Windows 1240 宽插件独立页（tsx-rail）开着面板和 3 个长名标签。
+	winProf := mainChromeProfiles[2]
+	th, _, pageKey, _ := setupChromeTSXRailHarness(t, winProf, "on")
+	th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+	th.tester.Resize(1240, 760)
+	th.tester.SetDark(false)
+	th.app.actions.OpenRailPage(pageKey)
+	waitChromeTSXText(t, th, chromeTSXMarker)
+	openPreviewTabs(t, th,
+		"alpha-very-long-preview-tab-one.go",
+		"beta-very-long-preview-tab-two.go",
+		"gamma-very-long-preview-tab-three.go",
+	)
+	th.app.SidebarOpen = true
+	th.setPanelOpen(true)
+	th.tester.MoveTo(ui.Point{X: 600, Y: 300})
+	th.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+	th.settle()
+	waitPreviewFileLoaded(t, th, "gamma-very-long-preview-tab-three.go")
+	saveChromeShot(t, th, dir, "windows_tsx_rail_panel_1240")
 }

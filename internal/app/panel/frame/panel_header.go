@@ -353,20 +353,36 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		minTabsFloor := min(float32(28), avail)
 		return min(scopeSwitcherMinWidth, max(float32(0), avail-minTabsFloor))
 	})
-	minTabsW := ui.NewMemo(func() float32 {
+	tabsAvailWMemo := ui.NewMemo(func() float32 {
 		if len(slotsMemo.Get()) == 0 {
 			return 0
 		}
 		avail := headingAvail()
-		minTabsFloor := min(float32(28), avail)
+		if switcherNaturalWMemo.Get() > 0 {
+			return max(float32(0), avail-scopeSwitcherMinWidth)
+		}
+		return avail
+	})
+	minTabsW := ui.NewMemo(func() float32 {
+		if len(slotsMemo.Get()) == 0 {
+			return 0
+		}
+		minTabsFloor := min(float32(28), headingAvail())
 		// 三端统一优先保住标签区预留宽（所有标签完整宽之和，封顶单个最宽标签 193px）；
 		// 空间不足时先连续收缩切换器至仅留图标与箭头，仍不够再压标签；切换标签时不牵动切换器跳宽。
 		if switcherNaturalWMemo.Get() > 0 {
-			reservedW := tabsReservedWMemo.Get()
-			return min(reservedW, max(minTabsFloor, avail-scopeSwitcherMinWidth))
+			return min(tabsReservedWMemo.Get(), max(minTabsFloor, tabsAvailWMemo.Get()))
 		}
 		return minTabsFloor
 	})
+	activeTabMetricsFn := func() (contentLeft, chipW float32) {
+		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins), inlineVer.Get()
+		return c.activePanelTabMetrics(slotsMemo.Get(), activeKeyMemo.Get(), tabsAvailWMemo.Get(), locales.In(locales.ActiveLocale()), uiCtx)
+	}
+	activeTabWFn := func() float32 {
+		_, w := activeTabMetricsFn()
+		return w
+	}
 	animTabViewW := func() float32 {
 		avail := headingAvail()
 		if !showPopout.Get() && !showFullScreen.Get() {
@@ -423,19 +439,19 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 						if slotKey.inlineID != "" {
 							c.buildPanelInlineTabChip(
 								ent.ref, slotKey.inlineID, inlineVer, isCurrent, animatingMemo.Get,
-								animProgress, animTabViewW, initNeedReveal, revealSeq, edgePos,
-								inner, scroll, scrollSt, wrapSize, inlineCtxMenu,
+								animProgress, animTabViewW, activeTabMetricsFn, tabsAvailWMemo.Get, initNeedReveal,
+								revealSeq, edgePos, inner, scroll, scrollSt, wrapSize, inlineCtxMenu,
 							)
 							return
 						}
 						c.buildPanelTabChip(
-							ent.ref, isCurrent, animatingMemo.Get, animProgress, animTabViewW,
-							initNeedReveal, revealSeq, edgePos, inner, scroll, scrollSt, wrapSize, tabCtxMenu,
+							ent.ref, isCurrent, animatingMemo.Get, animProgress, animTabViewW, activeTabMetricsFn,
+							tabsAvailWMemo.Get, initNeedReveal, revealSeq, edgePos, inner, scroll, scrollSt, wrapSize, tabCtxMenu,
 						)
 					})
 				})
 			})
-			c.attachPanelTabEdgeFades(scroll, scrollSt, wrapSize)
+			c.attachPanelTabEdgeFades(scroll, scrollSt, wrapSize, animTabViewW, activeTabWFn)
 			tabCtxMenu.Host("panel-tab-ctx", overlay.PopoverWidthCompact, func(termTabID int, closeMenu func()) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuItem(overlay.MenuItemSpec{

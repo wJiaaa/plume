@@ -87,43 +87,70 @@ func (c *Controller) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool) 
 }
 
 // attachPanelTabEdgeFades 为右侧面板顶栏横向滚动标签条挂载纯 GPU 真 Alpha 左右边缘渐隐（ColorEffect），
-// 零 Element.Mask（杜绝 CPU ClipMask 与 Metal waitLast() 停顿）、不阻断点击/悬停。
-func (c *Controller) attachPanelTabEdgeFades(scroll ui.Element, scrollSt *ui.ScrollState, wrapSize ui.Reader[ui.Size]) {
+// 羽化宽度受当前标签两侧余量 room 限制，标签占满可视区时自动收零避免图标或文字开头被羽化压灰。
+func (c *Controller) attachPanelTabEdgeFades(
+	scroll ui.Element,
+	scrollSt *ui.ScrollState,
+	wrapSize ui.Reader[ui.Size],
+	tabViewW func() float32,
+	activeTabW func() float32,
+) {
 	edgefade.Attach(scroll, func() edgefade.Spec {
 		viewW := wrapSize.Get().Width
+		if tabViewW != nil {
+			viewW = tabViewW()
+		}
 		maxX := scrollSt.MaxX()
 		curX := scrollSt.X()
 		if viewW <= 1 || maxX <= 1 {
 			return edgefade.Spec{}
 		}
+		var chipW float32
+		if activeTabW != nil {
+			chipW = activeTabW()
+		}
+		fadeW := min(panelTabFadeWidth, panelTabRoom(viewW, chipW))
+		if fadeW <= 0.5 {
+			return edgefade.Spec{}
+		}
 		var leftPx, rightPx float32
 		if curX > 0.5 {
-			leftPx = min(panelTabFadeWidth, min(viewW/2, curX))
+			leftPx = min(fadeW, min(viewW/2, curX))
 		}
 		if rem := maxX - curX; maxX > 2 && rem > 2 {
-			rightPx = min(panelTabFadeWidth, min(viewW/2, rem))
+			rightPx = min(fadeW, min(viewW/2, rem))
 		}
 		return edgefade.Spec{LeftFade: leftPx, RightFade: rightPx}
 	})
 }
 
-// panelTabRevealTargetX 计算动画期间（及单标签宽于可视区时）将激活标签滚入可视区的目标偏移：
-// 首标签滚回 0；末标签滚至 math.MaxFloat32 交由框架按当帧 maxX 钳制；中间标签按可视区余量平滑收放左羽化留白，
-// 既避开左羽化区又在紧凑宽度下保住右侧关闭按钮。点击切换和动画停后由 revealPanelTabInScroll 执行最小滚动。
+// panelTabRoom 返回当前标签与可视区两侧的对等余量（限制在 0..30），供羽化宽、动画居中留白与点击最小滚动共用。
+func panelTabRoom(viewW, chipW float32) float32 {
+	return min(panelTabFadeWidth+4, max(float32(0), (viewW-chipW)/2))
+}
+
+// panelTabLabelLimit 按标签区同帧可用宽扣减标签固定占位，返回自适应文字上限（限制在 0..144）。
+func panelTabLabelLimit(tabsAvailW, chromeW float32) float32 {
+	return min(panelTabLabelMaxWidth, max(float32(0), tabsAvailW-chromeW))
+}
+
+// panelTabRevealTargetX 计算动画期间将激活标签滚入可视区的目标偏移：
+// 首标签滚回 0；放得下的末标签滚至 math.MaxFloat32 交由框架按当帧 maxX 钳制；
+// 中间标签及比标签区更宽的标签按左缘减两侧余量 room（后者为 0，即左缘贴齐）并交给框架钳制。
+// 点击切换和动画停后由 revealPanelTabInScroll 执行最小滚动。
 func panelTabRevealTargetX(contentLeft, chipW, viewW float32, isFirst, isLast bool) float32 {
 	if isFirst {
 		return 0
 	}
-	if isLast {
+	if isLast && chipW <= viewW {
 		return math.MaxFloat32
 	}
-	leftPad := panelTabFadeWidth + 4
-	pad := min(leftPad, max(float32(0), viewW-chipW-2))
-	return max(float32(0), contentLeft-pad)
+	return max(float32(0), contentLeft-panelTabRoom(viewW, chipW))
 }
 
-// revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并避开左右缘渐隐羽化区避免切成半截残影。
-// 中间标签采用最小滚动并按可视区余量收窄留白，避免点击时标签被甩到最左端，也与动画末帧位置无缝衔接。
+// revealPanelTabInScroll 确保激活标签页在横向滚动容器内完整可见，并按两侧余量 room 避开边缘羽化区。
+// 标签比标签区更宽时以左缘贴齐为准，优先露出左侧图标与名称开头，避免右滚把图标挤出视野。
+// 中间标签采用最小滚动，避免点击时标签被甩到最左端，也与动画末帧位置无缝衔接。
 // 返回 false 表示当前尚未完成有效布局测量，调用方可回落到原生 ScrollIntoView。
 func revealPanelTabInScroll(chip, inner, scroll ui.Element, scrollSt *ui.ScrollState, isFirst, isLast bool) bool {
 	if !chip.Valid() || !scroll.Valid() || scrollSt == nil {
@@ -139,43 +166,40 @@ func revealPanelTabInScroll(chip, inner, scroll ui.Element, scrollSt *ui.ScrollS
 	if maxX <= 1 {
 		return true
 	}
-	contentLeft := max(float32(0), cr.X-sr.X+curX)
-	if inner.Valid() {
-		contentLeft = max(float32(0), cr.X-inner.Bounds().X)
-	}
-	// 单个标签宽于可视区时优先对齐左端，确保露出图标与名称开头，而非仅露关闭按钮。
-	if cr.W >= sr.W-2 {
-		scrollSt.ScrollTo(panelTabRevealTargetX(contentLeft, cr.W, sr.W, isFirst, isLast), 0)
-		return true
-	}
 	if isFirst {
 		if curX > 0.5 {
 			scrollSt.ScrollTo(0, 0)
 		}
 		return true
 	}
-	if isLast {
-		if maxX-curX > 0.5 {
-			scrollSt.ScrollTo(math.MaxFloat32, 0)
+	if isLast && cr.W <= sr.W {
+		// 面板停稳或标签刚拓宽当帧 scrollSt.MaxX 仍停留在上一帧旧值，不能凭 maxX-curX<=0.5 跳过，
+		// 直接交由框架在当帧布局后按最新 maxX 钳制贴右，杜绝停稳帧左空 2px 与关闭按钮反转。
+		scrollSt.ScrollTo(math.MaxFloat32, 0)
+		return true
+	}
+	if cr.W > sr.W {
+		delta := cr.X - sr.X
+		if math.Abs(float64(delta)) > 0.5 {
+			scrollSt.ScrollTo(max(float32(0), curX+delta), 0)
 		}
 		return true
 	}
-	leftPad := min(panelTabFadeWidth+4, max(float32(0), sr.W-cr.W-2))
-	rightPad := min(panelTabFadeWidth+4, max(float32(0), sr.W-cr.W-leftPad))
-	if cr.X+cr.W > sr.X+sr.W-rightPad {
-		delta := (cr.X + cr.W) - (sr.X + sr.W - rightPad)
+	room := panelTabRoom(sr.W, cr.W)
+	if cr.X+cr.W > sr.X+sr.W-room {
+		delta := min((cr.X+cr.W)-(sr.X+sr.W-room), cr.X-sr.X)
 		scrollSt.ScrollTo(min(maxX, curX+delta), 0)
 		return true
 	}
-	if curX > 0.5 && cr.X < sr.X+leftPad {
-		delta := (sr.X + leftPad) - cr.X
+	if curX > 0.5 && cr.X < sr.X+room {
+		delta := (sr.X + room) - cr.X
 		scrollSt.ScrollTo(max(float32(0), curX-delta), 0)
 	}
 	return true
 }
 
 // attachTabRevealEffect 在激活标签挂载、切换、面板动画或顶栏缩宽时自动将其滚入可视区，避开边缘渐隐区。
-// 动画期间不依赖滞后一帧的 wrapSize/MaxX 信号，改由面板动画进度与同帧可视宽估算驱动并在布局前直接调用 ScrollTo，
+// 动画期间不依赖滞后一帧的 wrapSize/MaxX/chip.Bounds，改由面板动画进度与同帧标签几何驱动并在布局前直接调用 ScrollTo，
 // 交由框架当帧 layout 之后、绘制之前按最新 maxX 钳制生效，杜绝动画途中标签消失、左缘反转与停下后跳变。
 func attachTabRevealEffect(
 	uiCtx *ui.Context,
@@ -184,6 +208,7 @@ func attachTabRevealEffect(
 	animating func() bool,
 	animProgress func() float32,
 	animTabViewW func() float32,
+	activeTabMetrics func() (contentLeft, chipW float32),
 	initNeedReveal bool,
 	revealSeq ui.Reader[uint64],
 	edgePos func() (isFirst, isLast bool),
@@ -215,28 +240,30 @@ func attachTabRevealEffect(
 			if scrollSt == nil || !chip.Valid() || !scroll.Valid() {
 				return
 			}
-			cr := chip.Bounds()
-			if cr.W <= 1 {
-				return
-			}
 			isFirst, isLast := edgePos()
 			if isFirst {
 				scrollSt.ScrollTo(0, 0)
 				return
 			}
-			if isLast {
-				scrollSt.ScrollTo(math.MaxFloat32, 0)
+			var contentLeft, chipW float32
+			if activeTabMetrics != nil {
+				contentLeft, chipW = activeTabMetrics()
+			} else {
+				cr := chip.Bounds()
+				if cr.W <= 1 || !inner.Valid() {
+					return
+				}
+				contentLeft = max(float32(0), cr.X-inner.Bounds().X)
+				chipW = cr.W
+			}
+			if chipW <= 1 {
 				return
 			}
-			if !inner.Valid() {
-				return
-			}
-			contentLeft := max(float32(0), cr.X-inner.Bounds().X)
 			viewW := scroll.Bounds().W
 			if animTabViewW != nil {
 				viewW = animTabViewW()
 			}
-			scrollSt.ScrollTo(panelTabRevealTargetX(contentLeft, cr.W, viewW, false, false), 0)
+			scrollSt.ScrollTo(panelTabRevealTargetX(contentLeft, chipW, viewW, false, isLast), 0)
 			return
 		}
 		var ww, maxX float32
@@ -252,7 +279,8 @@ func attachTabRevealEffect(
 		seqBumped := seq != lastRevealSeq
 		lastRevealSeq = seq
 		resized := ww > 0 && lastWrapW > 0 && (ww < lastWrapW-1 || ww > lastWrapW+1)
-		maxXGrew := maxX > 1 && lastMaxX <= 1
+		isFirst, isLast := edgePos()
+		maxXGrew := maxX > 1 && (lastMaxX <= 1 || (isLast && maxX > lastMaxX+0.5))
 		if ww > 0 {
 			lastWrapW = ww
 		}
@@ -265,7 +293,6 @@ func attachTabRevealEffect(
 		if maxX > 1 {
 			didReveal = true
 		}
-		isFirst, isLast := edgePos()
 		if chip.Valid() && !revealPanelTabInScroll(chip, inner, scroll, scrollSt, isFirst, isLast) {
 			if uiCtx != nil {
 				uiCtx.Post(func() {
@@ -336,6 +363,8 @@ func (c *Controller) buildPanelTabChip(
 	animating func() bool,
 	animProgress func() float32,
 	animTabViewW func() float32,
+	activeTabMetrics func() (contentLeft, chipW float32),
+	tabsAvailW func() float32,
 	initNeedReveal bool,
 	revealSeq ui.Reader[uint64],
 	edgePos func() (isFirst, isLast bool),
@@ -383,7 +412,10 @@ func (c *Controller) buildPanelTabChip(
 		}),
 	)
 	chip.OnHover(func(in bool) { chipHoverSig.Set(in) })
-	attachTabRevealEffect(uiCtx, chip, isCurrent, animating, animProgress, animTabViewW, initNeedReveal, revealSeq, edgePos, inner, scroll, scrollSt, wrapSize)
+	attachTabRevealEffect(
+		uiCtx, chip, isCurrent, animating, animProgress, animTabViewW, activeTabMetrics,
+		initNeedReveal, revealSeq, edgePos, inner, scroll, scrollSt, wrapSize,
+	)
 
 	attachMiddleClose := func(el ui.Element) {
 		el.OnPointer(func(ev ui.PointerEvent) {
@@ -438,7 +470,7 @@ func (c *Controller) buildPanelTabChip(
 				c.buildPanelTabIconWithBadge(ref, s.Color{}, unreadFn, chipHoverSig)
 				ui.Text(labelFn).Style(
 					s.FontSize(13),
-					s.MaxWidth(panelTabLabelMaxWidth),
+					s.MaxWidth(func() s.Length { return s.Px(panelTabLabelLimit(tabsAvailW(), panelTabBaseChromeW)) }),
 					s.SingleLine(true), s.Ellipsis("…"),
 				)
 			})
@@ -457,7 +489,69 @@ func (c *Controller) buildPanelTabChip(
 	})
 }
 
-const panelTabFullWidthLimit = float32(49) + panelTabLabelMaxWidth
+const (
+	panelTabBaseChromeW       float32 = 49
+	panelTabInlineBaseChromeW float32 = 34
+	panelTabFullWidthLimit            = panelTabBaseChromeW + panelTabLabelMaxWidth
+)
+
+func (c *Controller) panelTabChromeAndLabel(ent panelHeaderSlot, m locales.Messages, includeAudio bool) (chromeW float32, label string) {
+	// 普通标签固定占位：左内边距 8 + 图标 13 + 图文间距 6 + 右内边距 4 + 关闭 16 + 外右内边距 2 = 49。
+	chromeW = panelTabBaseChromeW
+	if ent.key.inlineID != "" {
+		if it, ok := c.lookupInlinePanelTab(ent.ref, ent.key.inlineID, m); ok {
+			label = it.Title
+			// 内联标签固定占位：左内边距 8 + 前导图标/Favicon 14 + 图文间距 6 + 右内边距 4 + 外右内边距 2 = 34。
+			chromeW = panelTabInlineBaseChromeW
+			if it.Closable {
+				chromeW += 16
+			}
+			if includeAudio && (it.Audible || it.AudioMuted) {
+				chromeW += 16
+			}
+		}
+	}
+	if label == "" {
+		label = c.TabLabelFor(ent.ref, m)
+	}
+	return chromeW, label
+}
+
+func panelTabTextWidth(label string, uiCtx *ui.Context) float32 {
+	var fam, lang string
+	if uiCtx != nil {
+		fam = uiCtx.Theme().Font
+		lang = uiCtx.Locale()
+	}
+	var rawW float32
+	for _, glyph := range ui.Shape(label, ui.Font{Family: fam, Size: 13, Lang: lang}) {
+		rawW = max(rawW, glyph.X+glyph.Advance)
+	}
+	return float32(math.Ceil(float64(rawW)))
+}
+
+// activePanelTabMetrics 按同帧可用宽算出当前标签在内容里的左缘与自身渲染宽度，供羽化与动画居中复用。
+func (c *Controller) activePanelTabMetrics(
+	slots []panelHeaderSlot,
+	ak panelHeaderSlotKey,
+	tabsAvailW float32,
+	m locales.Messages,
+	uiCtx *ui.Context,
+) (contentLeft, chipW float32) {
+	var left float32
+	for i, ent := range slots {
+		if i > 0 {
+			left += 2
+		}
+		chromeW, label := c.panelTabChromeAndLabel(ent, m, true)
+		w := chromeW + min(panelTabLabelLimit(tabsAvailW, chromeW), panelTabTextWidth(label, uiCtx))
+		if ent.key == ak {
+			return left, w
+		}
+		left += w
+	}
+	return 0, 0
+}
 
 // panelTabsReservedWidth 按所有标签完整宽之和累加，封顶单个最宽标签宽度（文字上限 144 + 固定占位 49 = 193），
 // 不依赖当前选中标签，也不计入内联标签声音图标显隐，确保切换标签或声音图标出现时项目切换器宽度不变。
@@ -465,39 +559,13 @@ func (c *Controller) panelTabsReservedWidth(slots []panelHeaderSlot, m locales.M
 	if len(slots) == 0 {
 		return 0
 	}
-	var fam, lang string
-	if uiCtx != nil {
-		fam = uiCtx.Theme().Font
-		lang = uiCtx.Locale()
-	}
-	font := ui.Font{Family: fam, Size: 13, Lang: lang}
 	var total float32
 	for i, ent := range slots {
 		if i > 0 {
 			total += 2
 		}
-		// 普通标签固定占位：左内边距 8 + 图标 13 + 图文间距 6 + 右内边距 4 + 关闭 16 + 外右内边距 2 = 49。
-		var label string
-		chromeW := float32(49)
-		if ent.key.inlineID != "" {
-			if it, ok := c.lookupInlinePanelTab(ent.ref, ent.key.inlineID, m); ok {
-				label = it.Title
-				// 内联标签固定占位：左内边距 8 + 前导图标/Favicon 14 + 图文间距 6 + 右内边距 4 + 外右内边距 2 = 34。
-				// 不计入声音图标宽度，避免音频状态变化牵动项目切换器跳宽。
-				chromeW = 34
-				if it.Closable {
-					chromeW += 16
-				}
-			}
-		}
-		if label == "" {
-			label = c.TabLabelFor(ent.ref, m)
-		}
-		var rawW float32
-		for _, glyph := range ui.Shape(label, font) {
-			rawW = max(rawW, glyph.X+glyph.Advance)
-		}
-		total += chromeW + min(panelTabLabelMaxWidth, float32(math.Ceil(float64(rawW))))
+		chromeW, label := c.panelTabChromeAndLabel(ent, m, false)
+		total += chromeW + min(panelTabLabelMaxWidth, panelTabTextWidth(label, uiCtx))
 		if total >= panelTabFullWidthLimit {
 			return panelTabFullWidthLimit
 		}
