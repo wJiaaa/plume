@@ -112,6 +112,13 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0315 := CurrentVersionAboutNotes("0.3.15", "zh-Hans")
+	en0315 := CurrentVersionAboutNotes("0.3.15", "en")
+	if !strings.Contains(zh0315, "支持 GPT 快速模式") || !strings.Contains(zh0315, "侧栏会话逻辑分组") ||
+		strings.Contains(zh0315, "GPT Fast Mode (Priority)") || !strings.Contains(en0315, "GPT Fast Mode (Priority)") ||
+		!strings.Contains(en0315, "Logical sidebar session groups") || strings.Contains(en0315, "支持 GPT 快速模式") {
+		t.Fatalf("v0.3.15 关于页双语更新日志切分异常：zh=%q en=%q", zh0315, en0315)
+	}
 	zh0314 := CurrentVersionAboutNotes("0.3.14", "zh-Hans")
 	en0314 := CurrentVersionAboutNotes("0.3.14", "en")
 	if !strings.Contains(zh0314, "恢复菜单中性浅灰高亮") || !strings.Contains(zh0314, "合并模型选择与推理强度入口") ||
