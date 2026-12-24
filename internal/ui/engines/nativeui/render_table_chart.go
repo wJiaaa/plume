@@ -138,6 +138,10 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 		}
 		specCols[i] = table.TableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: 1}
 	}
+	if r.inCard {
+		r.renderBorderlessTable(n, key, cols, specCols, rows)
+		return
+	}
 	table.Table(table.TableSpec{
 		Key:       key,
 		Label:     propString(n.Props, "title", "label"),
@@ -405,13 +409,17 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		return hoverReadout.Get()
 	}
 
-	card := ui.Column().Key(key).Style(
-		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space12),
-		s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
-	)
+	cardAttrs := []s.Attr{s.Width(s.Fill), s.Gap(theme.Space12)}
+	if !r.inCard {
+		cardAttrs = append(cardAttrs,
+			s.Padding(theme.Space12, theme.Space16),
+			s.BorderWidth(1),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
+		)
+	}
+	card := ui.Column().Key(key).Style(cardAttrs...)
 	r.applyEnter(card, n)
 	card.Children(func() {
 		mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })

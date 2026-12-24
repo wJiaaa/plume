@@ -3,7 +3,9 @@ package nativeui
 
 import (
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -110,10 +112,16 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 	deltaFn := func() string { return propString(readNode().Props, "delta", "change") }
 
 	box := ui.Column().Key(r.nodeKey(n, "stat")).Style(
-		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space12), s.Gap(theme.Space4),
+		s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space4),
 		s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			bg := cur.SettingsCard
+			border := cur.SettingsCardBorder
+			if r.inCard {
+				bg = cur.Ink.Alpha(theme.Lerp(0.025, 0.045, cur.DarkMix))
+				border = cur.LineSoft
+			}
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border))
 		}),
 	)
 	r.applyEnter(box, n)
@@ -122,13 +130,14 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 			ui.Text(lblFn).Style(
 				s.FontSize(theme.FontCaption),
 				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-				s.SingleLine(true),
+				s.MinWidth(0),
 			)
 		})
-		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true), s.MinWidth(0)).Children(func() {
 			ui.Text(valFn).Style(
-				s.FontSize(theme.FontH1), s.FontWeight(theme.WeightSemibold),
-				s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.FontSize(theme.FontDisplay), s.FontWeight(theme.WeightSemibold),
+				s.FontFeatures("tnum"), s.MinWidth(0),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 			).Selectable()
 			ui.Show(func() bool { return deltaFn() != "" }, func() {
 				colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
@@ -262,47 +271,175 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 	})
 }
 
+const progressAnimDuration = 200 * time.Millisecond
+
+type progressState struct {
+	hasFrom bool
+	from    float64
+	val     float64
+	maxV    float64
+}
+
+func readProgressState(props map[string]any) progressState {
+	_, hasFrom := props["from"]
+	maxV := propFloat(props, 100, "max")
+	if maxV <= 0 || math.IsNaN(maxV) || math.IsInf(maxV, 0) {
+		maxV = 100
+	}
+	return progressState{
+		hasFrom: hasFrom,
+		from:    propFloat(props, 0, "from"),
+		val:     propFloat(props, 0, "value"),
+		maxV:    maxV,
+	}
+}
+
+func progressSegments(ps progressState) [][2]float32 {
+	if ps.maxV <= 0 {
+		return nil
+	}
+	if !ps.hasFrom {
+		r := float32(max(0.0, min(1.0, ps.val/ps.maxV)))
+		if r <= 0 {
+			return nil
+		}
+		return [][2]float32{{0, r}}
+	}
+	span := ps.val - ps.from
+	if span <= 0 {
+		return nil
+	}
+	if span >= ps.maxV {
+		return [][2]float32{{0, 1}}
+	}
+	start := math.Mod(ps.from, ps.maxV)
+	if start < 0 {
+		start += ps.maxV
+	}
+	s0 := float32(start / ps.maxV)
+	l := float32(span / ps.maxV)
+	if s0+l <= 1.0001 {
+		return [][2]float32{{s0, min(float32(1), s0+l)}}
+	}
+	return [][2]float32{{s0, 1}, {0, min(float32(1), s0+l-1)}}
+}
+
+func progressPercent(ps progressState) int {
+	if ps.maxV <= 0 {
+		return 0
+	}
+	span := ps.val
+	if ps.hasFrom {
+		span = ps.val - ps.from
+	}
+	return int(max(0.0, min(1.0, span/ps.maxV))*100 + 0.5)
+}
+
 func (r *renderCtx) renderProgress(n *ResolvedNode) {
 	pal := r.reader()
 	readNode := r.nodeReader(n)
 	lblFn := func() string { return propString(readNode().Props, "label", "title") }
-	ratioFn := func() float32 {
-		cur := readNode()
-		val := propFloat(cur.Props, 0, "value")
-		maxV := propFloat(cur.Props, 100, "max")
-		if maxV <= 0 {
-			maxV = 100
-		}
-		return float32(max(0.0, min(1.0, val/maxV)))
-	}
 	toneFn := func() string { return strings.ToLower(propString(readNode().Props, "tone")) }
+	targetFn := func() progressState { return readProgressState(readNode().Props) }
+	palReduced := theme.ReducedOf(pal)
+	isReduced := func() bool { return r.opts.ReducedMotion || palReduced() }
+
+	curPS := ui.Untrack(targetFn)
+	curTone := ui.Untrack(toneFn)
+	animGen := 0
+	var bar ui.Element
+
+	firstPS := true
+	ui.Watch(targetFn, func(next, _ progressState) {
+		if firstPS {
+			firstPS = false
+			return
+		}
+		animGen++
+		gen := animGen
+		if ui.Untrack(isReduced) || next == curPS {
+			curPS = next
+			if bar.Valid() {
+				bar.Repaint()
+			}
+			return
+		}
+		start := curPS
+		var elapsed time.Duration
+		ui.OnFrame(func(f ui.Frame) bool {
+			if gen != animGen || ui.Untrack(isReduced) {
+				if gen == animGen {
+					curPS = next
+					if bar.Valid() {
+						bar.Repaint()
+					}
+				}
+				return false
+			}
+			if f.Delta > 0 {
+				elapsed += f.Delta
+			}
+			u := float32(elapsed.Seconds() / progressAnimDuration.Seconds())
+			if u >= 1 {
+				curPS = next
+				if bar.Valid() {
+					bar.Repaint()
+				}
+				return false
+			}
+			t := float64(chartEaseOut(u))
+			curPS = progressState{
+				hasFrom: next.hasFrom,
+				from:    start.from + (next.from-start.from)*t,
+				val:     start.val + (next.val-start.val)*t,
+				maxV:    next.maxV,
+			}
+			if bar.Valid() {
+				bar.Repaint()
+			}
+			return true
+		})
+	})
+
+	firstTone := true
+	ui.Watch(toneFn, func(next, _ string) {
+		if firstTone {
+			firstTone = false
+			return
+		}
+		curTone = next
+		if bar.Valid() {
+			bar.Repaint()
+		}
+	})
+
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	box := ui.Column().Key(r.nodeKey(n, "progress")).Style(s.Width(s.Fill), s.Gap(theme.Space4))
 	r.applyEnter(box, n)
 	box.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
 			ui.Show(func() bool { return lblFn() != "" }, func() {
-				ui.Text(lblFn).Style(s.FontSize(theme.FontSmall), s.TextColor(mutedCol))
+				ui.Text(lblFn).Style(s.FontSize(theme.FontSmall), s.TextColor(mutedCol), s.MinWidth(0))
 			})
-			ui.Text(func() string { return fmt.Sprintf("%d%%", int(ratioFn()*100+0.5)) }).Style(
-				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol),
+			ui.Text(func() string { return fmt.Sprintf("%d%%", progressPercent(targetFn())) }).Style(
+				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol), s.NoShrink(true),
 			)
 		})
-		ui.Box().Style(
-			s.Width(s.Fill),
-			s.Height(6),
-			s.Radius(3),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
-			s.Overflow(s.Clip),
-		).Children(func() {
-			ui.Box().Style(
-				s.Height(6),
-				s.Radius(3),
-				s.Dynamic(func() s.Attr {
-					return s.Width(s.Percent(ratioFn() * 100))
-				}),
-				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, toneFn()) })),
-			)
+		bar = ui.Box().Style(s.Width(s.Fill), s.Height(8))
+		theme.RepaintOn(bar, pal)
+		bar.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			curPal := pal.Peek()
+			rad := rect.H / 2
+			painter.Fill(rect, curPal.Line, rad)
+			col := toneAccentColor(curPal, curTone)
+			for _, seg := range progressSegments(curPS) {
+				x0 := rect.X + rect.W*seg[0]
+				x1 := rect.X + rect.W*seg[1]
+				if x1-x0 < 0.5 {
+					continue
+				}
+				painter.Fill(ui.Rect{X: x0, Y: rect.Y, W: max(float32(3), x1-x0), H: rect.H}, col, rad)
+			}
 		})
 	})
 }

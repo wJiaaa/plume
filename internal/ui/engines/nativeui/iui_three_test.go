@@ -208,3 +208,85 @@ func TestIUIChartRefOrderAndKeyboardAndZeroPlotRebuild(t *testing.T) {
 		t.Fatal("chart-plot rebuild on scale change must not replay entrance animation")
 	}
 }
+
+func TestIUICheckStepsProgressAndGridCollapse(t *testing.T) {
+	// 1. Progress from 折回两段数学验证。
+	segs := progressSegments(progressState{hasFrom: true, from: 17, val: 25, maxV: 24})
+	if len(segs) != 2 || segs[0][0] < 0.70 || segs[0][1] != 1 || segs[1][0] != 0 || segs[1][1] < 0.04 {
+		t.Fatalf("expected wrapped 2 segments for 17..25/24, got %v", segs)
+	}
+	noWrap := progressSegments(progressState{hasFrom: true, from: 9, val: 18, maxV: 24})
+	if len(noWrap) != 1 || noWrap[0][0] < 0.37 || noWrap[0][1] > 0.76 {
+		t.Fatalf("expected 1 segment for 9..18/24, got %v", noWrap)
+	}
+
+	// 2. Check 数组/布尔、高度 >= 36；Steps 步骤与时间线；窄宽 Grid 单列。
+	src := `<Card title="组件核验">
+  <State done={[]} agreed={false} step={2} />
+  <Check name="done" value="a">检查项甲</Check>
+  <Check name="done" value="b">检查项乙</Check>
+  <Check name="agreed">同意协议</Check>
+  <Grid cols={2}>
+    <Stat label="左列" value="10" />
+    <Stat label="右列" value="20" />
+  </Grid>
+  <Steps current={step}>
+    <Step title="第一步">说明一</Step>
+    <Step title="第二步">说明二</Step>
+  </Steps>
+  <Steps>
+    <Step title="早会" time="09:30">对齐排期</Step>
+  </Steps>
+  <Button label="推进" do={step = 3} />
+</Card>`
+	st := NewBlockState()
+	pal := theme.Compute(false, s.RGB(51, 156, 255), 0.6)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "comp-c3",
+				PaneKey:       "pane-comp-c3",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
+			})
+		})
+	}, 320, 900)
+	defer tt.Close()
+
+	tt.Frame()
+	if r, ok := tt.Find("检查项甲"); !ok || r.H < 12 {
+		t.Fatalf("check item not rendered: ok=%v rect=%+v", ok, r)
+	}
+	tt.Click("检查项甲")
+	tt.Frame()
+	tt.Click("检查项乙")
+	tt.Frame()
+	tt.Click("同意协议")
+	tt.Frame()
+	if arr := toSlice(st.Value("done")); len(arr) != 2 {
+		t.Fatalf("expected done=[a,b], got %v", arr)
+	}
+	if !toBool(st.Value("agreed")) {
+		t.Fatalf("expected agreed=true, got %v", st.Value("agreed"))
+	}
+	tt.Click("检查项甲")
+	tt.Frame()
+	if arr := toSlice(st.Value("done")); len(arr) != 1 || formatAny(arr[0]) != "b" {
+		t.Fatalf("expected done=[b] after uncheck, got %v", arr)
+	}
+	// 320 宽下 Grid 应折叠成一列，右列 Y 严格大于左列 Y。
+	leftR, okL := tt.Find("左列")
+	rightR, okR := tt.Find("右列")
+	if !okL || !okR || rightR.Y <= leftR.Y+leftR.H {
+		t.Fatalf("expected 320px grid to collapse to 1 column: left=%+v right=%+v", leftR, rightR)
+	}
+	if !tt.HasText("09:30") || !tt.HasText("第一步") || !tt.HasText("第二步") {
+		t.Fatalf("steps/timeline missing text: %q", tt.Texts())
+	}
+	tt.Click("推进")
+	tt.Frame()
+	if formatAny(st.Value("step")) != "3" {
+		t.Fatalf("expected step=3, got %v", st.Value("step"))
+	}
+}

@@ -297,6 +297,7 @@ func mountLiveChildren(
 		opts:   rc.opts,
 		labels: rc.labels,
 		live:   lt,
+		inCard: rc.inCard,
 	}
 	ui.For(sig.Get, nodeSlot.key, func(slot nodeSlot) {
 		nodeSig := lt.nodeSig(slot.path)

@@ -202,19 +202,15 @@ func (ec *evalContext) expandNodes(
 	out := make([]*ResolvedNode, 0, len(nodes))
 	seqIdx, synthIdx := 0, 0
 	for _, n := range nodes {
-		var nodePath string
+		nodePath := fmt.Sprintf("%d", seqIdx)
 		if n.Synthetic {
 			nodePath = fmt.Sprintf("t%d", synthIdx)
-			if pathPrefix != "" {
-				nodePath = fmt.Sprintf("%s.t%d", pathPrefix, synthIdx)
-			}
 			synthIdx++
 		} else {
-			nodePath = fmt.Sprintf("%d", seqIdx)
-			if pathPrefix != "" {
-				nodePath = fmt.Sprintf("%s.%d", pathPrefix, seqIdx)
-			}
 			seqIdx++
+		}
+		if pathPrefix != "" {
+			nodePath = pathPrefix + "." + nodePath
 		}
 		*count++
 		if *count > MaxTotalNodes {
@@ -430,6 +426,12 @@ func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
 		}
 	case CompToggle:
 		ec.recordDefault(name, propBool(rn.Props, "default", "value", "checked"))
+	case CompCheck:
+		if _, hasVal := rn.Props["value"]; hasVal {
+			ec.recordDefault(name, []any{})
+		} else {
+			ec.recordDefault(name, propBool(rn.Props, "default", "checked"))
+		}
 	}
 }
 

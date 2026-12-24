@@ -20,6 +20,7 @@ type renderCtx struct {
 	interactive bool
 	labels      Labels
 	live        *liveTree
+	inCard      bool
 	seq         int
 }
 
@@ -230,6 +231,8 @@ func (r *renderCtx) renderNode(n *ResolvedNode) {
 		r.renderTable(n)
 	case CompChart:
 		r.renderChart(n)
+	case CompSteps:
+		r.renderSteps(n)
 	case CompInput:
 		r.renderInput(n)
 	case CompSelect:
@@ -238,6 +241,8 @@ func (r *renderCtx) renderNode(n *ResolvedNode) {
 		r.renderChoice(n)
 	case CompToggle:
 		r.renderToggle(n)
+	case CompCheck:
+		r.renderCheck(n)
 	case CompSlider:
 		r.renderSlider(n)
 	case CompButton:
@@ -255,13 +260,13 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 	hasSub := func() bool { return subFn() != "" }
 
 	card := ui.Column().Key(r.nodeKey(n, "card")).Style(
-		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16), s.Gap(theme.Space12),
+		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space20), s.Gap(theme.Space12),
 		s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(
 				s.Radius(cur.RCard),
-				s.Background(cur.Card.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))),
-				s.BorderColor(cur.LineSoft),
+				s.Background(cur.SettingsCard),
+				s.BorderColor(cur.SettingsCardBorder),
 			)
 		}),
 	)
@@ -273,6 +278,7 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 					ui.Text(titleFn).Style(
 						s.FontSize(theme.FontH3),
 						s.FontWeight(theme.WeightSemibold),
+						s.MinWidth(0),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 					)
 				})
@@ -280,12 +286,15 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 					ui.Text(subFn).Style(
 						s.FontSize(theme.FontSmall),
 						s.LineHeight(1.45),
+						s.MinWidth(0),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					)
 				})
 			})
 		})
-		r.renderChildren(n)
+		cardRC := *r
+		cardRC.inCard = true
+		cardRC.renderChildren(n)
 	})
 }
 
@@ -322,9 +331,15 @@ func (r *renderCtx) renderRow(n *ResolvedNode) {
 func (r *renderCtx) renderGrid(n *ResolvedNode) {
 	cols := max(1, min(6, int(propFloat(n.Props, 2, "cols", "columns"))))
 	gap := clampGap(propFloat(n.Props, float64(theme.Space10), "gap"))
-	grid := ui.Box().Key(r.nodeKey(n, "grid")).Style(
-		s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(gap),
-	)
+	grid := ui.Box().Key(r.nodeKey(n, "grid")).Style(s.Width(s.Fill), s.Gap(gap))
+	sz := grid.Size()
+	grid.Style(s.Dynamic(func() s.Attr {
+		eff := cols
+		if w := sz.Get().Width; w > 0 && w < 420 {
+			eff = 1
+		}
+		return s.Columns(s.Repeat(eff, s.Fr(1)))
+	}))
 	r.applyEnter(grid, n)
 	grid.Children(func() {
 		if r.live != nil && n.Path != "" {
@@ -500,7 +515,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 			}
 			panelRC := &renderCtx{
 				pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
-				labels: r.labels, live: r.live, seq: r.seq + 1000,
+				labels: r.labels, live: r.live, inCard: r.inCard, seq: r.seq + 1000,
 			}
 			ui.Column().Key(key+"-panel-"+curPath).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 				panelRC.renderChildren(target)

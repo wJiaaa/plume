@@ -51,10 +51,13 @@ const (
 	CompProgress = "Progress"
 	CompTable    = "Table"
 	CompChart    = "Chart"
+	CompSteps    = "Steps"
+	CompStep     = "Step"
 	CompInput    = "Input"
 	CompSelect   = "Select"
 	CompChoice   = "Choice"
 	CompToggle   = "Toggle"
+	CompCheck    = "Check"
 	CompSlider   = "Slider"
 	CompButton   = "Button"
 )
@@ -80,10 +83,13 @@ var AllowedComponents = map[string]bool{
 	CompProgress: true,
 	CompTable:    true,
 	CompChart:    true,
+	CompSteps:    true,
+	CompStep:     true,
 	CompInput:    true,
 	CompSelect:   true,
 	CompChoice:   true,
 	CompToggle:   true,
+	CompCheck:    true,
 	CompSlider:   true,
 	CompButton:   true,
 }
