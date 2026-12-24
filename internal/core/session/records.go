@@ -430,6 +430,10 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 				Args: []any{sessionID},
 			}
 		}
+		nativeUIDeleteStmts, err := deleteNativeUIStatesFromSeqStmts(ctx, rw, sessionID, fromSeq)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
+		}
 		statements := []sqlitedb.Statement{
 			{SQL: "DELETE FROM records WHERE session_id = ? AND seq >= ?", Args: []any{sessionID, fromSeq}},
 			traceDeleteStmt,
@@ -437,6 +441,7 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 			update,
 			{SQL: "UPDATE sessions SET context = ? WHERE id = ?", Args: []any{ctxArg, sessionID}},
 		}
+		statements = append(statements, nativeUIDeleteStmts...)
 		statements = appendMediaRefRebuild(statements, sessionID, kept)
 		if _, err := rw.Transaction(ctx, statements); err != nil {
 			return locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)

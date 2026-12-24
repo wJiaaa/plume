@@ -16,6 +16,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/nativeui"
@@ -549,26 +550,106 @@ func TestNativeUIBranchRegenerateStopAndLegacyBlock(t *testing.T) {
 	})
 
 	t.Run("regenerate_fresh_state", func(t *testing.T) {
-		sv := &state.SessionView{Id: "regen", Messages: []*state.ChatMessage{{Id: 1, Seq: 1, Text: uiMD, Done: true}}, NativeUI: state.SessionNativeUIStates{Loaded: true}}
-		app := &state.App{Prefs: state.DefaultPreferences(), Sessions: []session.Summary{{ID: "regen"}}, Views: map[string]*state.SessionView{"regen": sv}}
+		ctx := context.Background()
+		dbPath := filepath.Join(t.TempDir(), "regen.db")
+		store, err := session.Open(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum, err := store.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Append(ctx, sum.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "问"}}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Append(ctx, sum.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: uiMD}}}); err != nil {
+			t.Fatal(err)
+		}
+		recs, err := store.Records(ctx, sum.ID)
+		if err != nil || len(recs) != 2 || recs[1].Seq != 1 {
+			t.Fatalf("初始记录异常：recs=%+v err=%v", recs, err)
+		}
+
+		sv := &state.SessionView{
+			Id:       sum.ID,
+			Messages: []*state.ChatMessage{{Id: 1, Seq: recs[1].Seq, Text: uiMD, Done: true}},
+			NativeUI: state.SessionNativeUIStates{Loaded: true, Raw: map[string]json.RawMessage{}},
+		}
+		app := &state.App{Prefs: state.DefaultPreferences(), Sessions: []session.Summary{sum}, Views: map[string]*state.SessionView{sum.ID: sv}}
 		msgID := ui.NewSignal(1)
 		tt := ui.NewTester(func() {
 			theme.With(pal, func() {
 				ui.DynamicOn(msgID.Get, func(id int) {
-					uimd.View(uiMD, OptionsForSession(app, nil, pal, "", "regen", id, KindReply)).Key(fmt.Sprintf("rg-%d", id))
+					uimd.View(uiMD, OptionsForSession(app, nil, pal, "", sum.ID, id, KindReply)).Key(fmt.Sprintf("rg-%d", id))
 				})
 			})
 		}, 800, 500)
 		defer tt.Close()
 		tt.Frame()
-		sv.NativeUI.Live["seq:1:idx:1"].SetValue("n", 8)
+		oldSt := sv.NativeUI.Live["seq:1:idx:1"]
+		if oldSt == nil {
+			t.Fatalf("旧回答应创建 seq:1:idx:1 状态，keys=%v", sv.NativeUI.Live)
+		}
+		oldSt.SetValue("n", float64(8))
+		oldRaw := oldSt.MarshalState()
+		sv.NativeUI.Raw["seq:1:idx:1"] = oldRaw
+		if err := store.SaveNativeUIState(ctx, sum.ID, "seq:1:idx:1", oldRaw); err != nil {
+			t.Fatal(err)
+		}
 		tt.Frame()
-		// 重新生成：新 msgID=2, 新 Seq=2。
-		sv.Messages = append(sv.Messages, &state.ChatMessage{Id: 2, Seq: 2, Text: uiMD, Done: true})
+
+		// 截断并重新生成：新回答将真实复用 Seq=1。
+		if _, err := store.TruncateFrom(ctx, sum.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+		sv.NativeUI.PruneFromSeq(1)
+		if err := store.Append(ctx, sum.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: uiMD}}}); err != nil {
+			t.Fatal(err)
+		}
+		recs2, err := store.Records(ctx, sum.ID)
+		if err != nil || len(recs2) != 2 || recs2[1].Seq != 1 {
+			t.Fatalf("重新生成后新回答应复用 Seq=1：recs=%+v err=%v", recs2, err)
+		}
+		sv.Messages = []*state.ChatMessage{{Id: 2, Seq: recs2[1].Seq, Text: uiMD, Done: true}}
 		msgID.Set(2)
 		tt.Frame()
-		if got := sv.NativeUI.Live["seq:2:idx:1"].Value("n"); got == 8 {
-			t.Fatalf("重新生成后的新消息应使用独立初始状态，不应串用旧值 8")
+
+		newSt := sv.NativeUI.Live["seq:1:idx:1"]
+		if newSt == nil {
+			t.Fatalf("新回答应创建 seq:1:idx:1 状态，keys=%v", sv.NativeUI.Live)
+		}
+		if got := newSt.Value("n"); got != float64(2) {
+			t.Fatalf("重新生成复用同一序号后应使用默认值 2，不应串用旧值 8，got=%v", got)
+		}
+
+		// 改新回答值并验证复制、导出及重开会话均得到新值 6。
+		newSt.SetValue("n", float64(6))
+		newRaw := newSt.MarshalState()
+		sv.NativeUI.Raw["seq:1:idx:1"] = newRaw
+		if err := store.SaveNativeUIState(ctx, sum.ID, "seq:1:idx:1", newRaw); err != nil {
+			t.Fatal(err)
+		}
+		copied := nativeui.RenderMarkdownForCopyAtLine(uiMD, func(line int) *nativeui.BlockState {
+			return sv.NativeUI.Live[fmt.Sprintf("seq:1:idx:%d", line)]
+		})
+		if !strings.Contains(copied, "数量: 6") {
+			t.Fatalf("复制结果应包含新值 6，got=%q", copied)
+		}
+		_ = store.Close()
+
+		reopened, err := session.Open(ctx, dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = reopened.Close() }()
+		saved, err := reopened.LoadNativeUIStates(ctx, sum.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reloaded := nativeui.UnmarshalState(saved["seq:1:idx:1"])
+		if got := reloaded.Value("n"); got != float64(6) {
+			t.Fatalf("重开会话后应恢复新值 6，got=%v raw=%q", got, string(saved["seq:1:idx:1"]))
 		}
 		assertCleanReactive(t, tt)
 	})

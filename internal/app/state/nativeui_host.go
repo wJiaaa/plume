@@ -368,3 +368,21 @@ func (a *App) ContextManifestForSession(sessionID string) (ContextManifestInfo, 
 	}
 	return ContextManifestFromAgent(snap), true
 }
+
+// PruneFromSeq 清理内存缓存中所有以 seq: 开头且序号大于等于 fromSeq 的原生界面块状态，
+// 防止撤回或重新生成复用同一序号时串用旧状态。
+func (n *SessionNativeUIStates) PruneFromSeq(fromSeq int) {
+	if n == nil {
+		return
+	}
+	for k := range n.Raw {
+		if seq, ok := session.ParseNativeUIStateSeq(k); ok && seq >= fromSeq {
+			delete(n.Raw, k)
+		}
+	}
+	for k := range n.Live {
+		if seq, ok := session.ParseNativeUIStateSeq(k); ok && seq >= fromSeq {
+			delete(n.Live, k)
+		}
+	}
+}
