@@ -187,6 +187,7 @@ func (c *Controller) buildPanelInlineTabChip(
 	inlineID string,
 	inlineVer ui.Reader[uint64],
 	isCurrent func() bool,
+	animating func() bool,
 	initNeedReveal bool,
 	revealSeq ui.Reader[uint64],
 	edgePos func() (isFirst, isLast bool),
@@ -241,7 +242,7 @@ func (c *Controller) buildPanelInlineTabChip(
 		}),
 	)
 	chip.OnHover(func(in bool) { chipHoverSig.Set(in) })
-	attachTabRevealEffect(uiCtx, chip, isCurrent, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize)
+	attachTabRevealEffect(uiCtx, chip, isCurrent, animating, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize)
 
 	middleDown := false
 	attachMiddleClose := func(el ui.Element) {

@@ -58,7 +58,6 @@ type shellViewState struct {
 	sidebarEdge, panelEdge           *ui.Signal[bool]
 	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
 	pillWidthAnim, pillPresenceAnim  *ui.Animated
-	pillTargetW                      ui.Reader[float32]
 	navStartXAnim                    *ui.Animated
 	swipeNav                         *anim.SwipeNavController
 }
@@ -404,8 +403,8 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		status  state.UpdateStatus
 		targetW float32
 	}
-	// cubic EaseInOut 峰值斜率偏陡（180ms 下中段单帧约 24.5%），改用平滑 smoothstep（峰值斜率 1.5）确保单帧位移 <= 24%。
-	pillAnim := ui.Animation{Duration: 180 * time.Millisecond, Ease: func(t float32) float32 { return t * t * (3 - 2*t) }}
+	// 与 NavStartXAnimation 共用 180ms smoothstep 曲线（峰值斜率 1.5），确保单帧位移 <= 24% 且零过冲。
+	pillAnim := anim.NavStartXAnimation()
 	pillKeyMemo := ui.NewMemo(func() pillWatchKey {
 		a.watchDomains(kit.DomainOverlays)
 		_ = c.Locale()
@@ -429,7 +428,6 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		anim.JumpOrAnimate(pillWidthAnim, cur.targetW, pillAnim, instant)
 		anim.JumpOrAnimate(pillPresenceAnim, boolToFloat32(cur.has), pillAnim, instant)
 	})
-	pillTargetW := ui.NewMemo(func() float32 { return pillKeyMemo.Get().targetW })
 
 	return &shellViewState{
 		vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,
@@ -439,7 +437,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			g := geomMemo.Get()
 			return boolToFloat32(panelEdge.Get() && !g.slide.WantMax && g.slide.MaxProgress <= 0.01 && !g.slide.SingleStacked)
 		}, anim.HoverFadeAnimation(), reducedFn),
-		pillWidthAnim: pillWidthAnim, pillPresenceAnim: pillPresenceAnim, pillTargetW: pillTargetW,
+		pillWidthAnim: pillWidthAnim, pillPresenceAnim: pillPresenceAnim,
 		navStartXAnim: navStartXAnim,
 	}
 }

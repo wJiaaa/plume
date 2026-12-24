@@ -3,22 +3,31 @@
 package shell
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 )
@@ -258,6 +267,7 @@ func setupChromeHarness(t *testing.T, prof chromeTestProfile) (h *harness, chat1
 	s2 := seedTestSession(t, h, "分屏副会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "分屏右侧内容"}}, Timestamp: time.Now().UnixMilli() - 1000},
 	})
+	seedChromeSessionGroups(t, h, "分组顶栏会话")
 
 	groupName = "顶栏验收群"
 	seedChromeGroup(t, h, groupName, t.TempDir())
@@ -791,5 +801,397 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_chat_dark")
 		}
+	}
+}
+
+func seedChromeSessionGroups(t *testing.T, h *harness, groupedTitle string) {
+	t.Helper()
+	h.app.Prefs.SetSessionGroupsEnabled(true)
+	h.app.SessionList.Groups.Items = []session.Group{
+		{ID: "g1", Name: "冲刺组"},
+		{ID: "g2", Name: "调研组"},
+	}
+	seedNamedGroupSession(t, h, "g1", groupedTitle)
+	refreshHarnessSessions(t, h)
+}
+
+type chromeTSXStaged struct {
+	dir    string
+	gen    string
+	assets []pluginapi.AssetDigest
+}
+
+type chromeTSXFakeRuntime struct {
+	mu     sync.Mutex
+	staged map[string]chromeTSXStaged
+	mounts atomic.Int32
+}
+
+func newChromeTSXFakeRuntime() *chromeTSXFakeRuntime {
+	return &chromeTSXFakeRuntime{staged: map[string]chromeTSXStaged{}}
+}
+
+func (r *chromeTSXFakeRuntime) stage(t *testing.T, pluginID, gen string, files map[string]string) {
+	t.Helper()
+	uiDir := filepath.Join(t.TempDir(), "ui")
+	if err := os.MkdirAll(uiDir, 0o755); err != nil {
+		t.Fatalf("创建 TSX 目录失败: %v", err)
+	}
+	assets := make([]pluginapi.AssetDigest, 0, len(files))
+	for name, src := range files {
+		raw := []byte(src)
+		if err := os.WriteFile(filepath.Join(uiDir, name), raw, 0o600); err != nil {
+			t.Fatalf("写入 %s 失败: %v", name, err)
+		}
+		sum := sha256.Sum256(raw)
+		assets = append(assets, pluginapi.AssetDigest{
+			Path:   "ui/" + name,
+			SHA256: hex.EncodeToString(sum[:]),
+			Size:   int64(len(raw)),
+		})
+	}
+	r.mu.Lock()
+	r.staged[pluginID] = chromeTSXStaged{dir: uiDir, gen: gen, assets: assets}
+	r.mu.Unlock()
+}
+
+func (r *chromeTSXFakeRuntime) StagedUIAssets(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f, ok := r.staged[pluginID]
+	return f.dir, f.gen, append([]pluginapi.AssetDigest(nil), f.assets...), ok
+}
+
+func (r *chromeTSXFakeRuntime) MountUI(context.Context, string, pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+	r.mounts.Add(1)
+	return json.RawMessage(`{"mounted":true}`), "inst-chrome-tsx-1", nil
+}
+
+func (r *chromeTSXFakeRuntime) UnmountUI(context.Context, string, string, pluginapi.UIUnmountBody) error {
+	return nil
+}
+
+func (r *chromeTSXFakeRuntime) InvokeUIRPC(context.Context, string, string, uint64, pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+	return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+}
+
+func (r *chromeTSXFakeRuntime) InvokeCapability(context.Context, string, pluginapi.Capability, string, string, json.RawMessage) (json.RawMessage, error) {
+	return json.RawMessage(`{"ok":true}`), nil
+}
+
+const chromeTSXMarker = "TSX-KEEPALIVE-BODY"
+const chromeTSXBtnText = "TSX-INC"
+
+func setupChromeTSXRailHarness(t *testing.T, prof chromeTestProfile, reduceMotion string) (h *harness, chatID, pageKey string, rt *chromeTSXFakeRuntime) {
+	t.Helper()
+	h = newHarness(t)
+	h.app.platformOS = prof.goos
+	h.app.Prefs.ReduceMotion = reduceMotion
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(prof.bar)
+	h.tester.Resize(1240, 760)
+	h.app.SidebarOpen = true
+	h.settle()
+
+	s1 := seedTestSession(t, h, "插件页对照会话", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查常驻 TSX 插件独立页"}}, Timestamp: time.Now().UnixMilli() - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "已挂载常驻视图。"}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli() - 1000},
+	})
+	seedChromeSessionGroups(t, h, "分组里的会话")
+
+	const (
+		pluginID = "com.acme.chrome-tsx"
+		slotID   = "workspace"
+	)
+	pageKey = "ext:" + pluginID + ":" + slotID
+	rt = newChromeTSXFakeRuntime()
+	pageSrc := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeButton } from "mygo/go"
+
+export default function ChromeTSXPage() {
+  const [count, setCount] = createSignal(0)
+  return (
+    <Column style={{ width: "fill", height: "fill", padding: 20, gap: 10 }}>
+      <Text>` + chromeTSXMarker + `</Text>
+      <Text>{() => "tsx-count:" + String(count())}</Text>
+      <PlumeButton text="` + chromeTSXBtnText + `" onClick={() => setCount(count() + 1)} />
+    </Column>
+  )
+}
+`
+	rt.stage(t, pluginID, "gen-1", map[string]string{"Page.tsx": pageSrc})
+	mgr := pluginui.NewManager(pluginui.ManagerConfig{
+		Runtime:     rt,
+		SessionIDFn: func() string { return s1.ID },
+	})
+	t.Cleanup(mgr.Close)
+	adapter := pluginui.NewExternalUIAdapter(pluginui.ExternalUIAdapterConfig{
+		Manager:  mgr,
+		Surfaces: h.app.PluginSurfaces,
+		CatalogFn: func() []pluginui.ExternalSlotEntry {
+			return []pluginui.ExternalSlotEntry{{
+				PluginID:     pluginID,
+				Origin:       "market",
+				DisplayName:  "常驻插件",
+				Generation:   "gen-1",
+				EnabledOrder: 1,
+				Slot: pluginapi.UISlotDecl{
+					Kind:         pluginapi.UISlotPage,
+					ID:           slotID,
+					Title:        "常驻插件",
+					Icon:         "layers",
+					Presentation: pluginapi.PresentationTSX,
+					Entry:        "ui/Page.tsx",
+				},
+			}}
+		},
+	})
+	h.app.pluginUIMgr = mgr
+	h.app.extUI = adapter
+	// buildTSXRailKeepAliveHost 在首次建树时读取 a.extUI，需在挂载完 extUI 后重建 Tester 以贴合真实启动顺序。
+	h.replaceTester(func() *ui.Tester {
+		return ui.NewTester(func() {
+			h.viewRuns++
+			h.ctx = ui.Current()
+			h.app.view()
+		}, 1240, 760)
+	})
+	h.app.platformOS = prof.goos
+	h.tester.SetLocale("zh-Hans")
+	h.tester.SetTitleBar(prof.bar)
+	h.tester.Resize(1240, 760)
+	t.Cleanup(func() {
+		adapter.CloseTSXHost()
+		h.app.extUI = nil
+	})
+	projDir := t.TempDir()
+	h.app.declareRailPanelScope(pageKey, state.PanelScope{
+		Key:      "tsx-scope-1",
+		Default:  projDir,
+		Projects: []state.PanelScopeProject{{ID: "p1", Name: "常驻插件项目", Dir: projDir}},
+	})
+	h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+	h.settle()
+	return h, s1.ID, pageKey, rt
+}
+
+func waitChromeTSXText(t *testing.T, h *harness, want string) {
+	t.Helper()
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		pumpHarnessUpdates(h)
+		h.tester.Frame()
+		if h.tester.HasText(want) {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("等待 TSX 文本 %q 超时", want)
+}
+
+func assertTSXHiddenUnreachable(t *testing.T, h *harness, ctx string) {
+	t.Helper()
+	if h.tester.HasText(chromeTSXMarker) {
+		t.Errorf("%s: 切走后仍看得见 %q", ctx, chromeTSXMarker)
+	}
+	for _, info := range h.tester.AccessAll() {
+		if info.Bounds.W <= 0.5 || info.Bounds.H <= 0.5 {
+			continue
+		}
+		if info.Name == chromeTSXMarker || info.Name == chromeTSXBtnText || strings.HasPrefix(info.Name, "tsx-count:") {
+			t.Errorf("%s: 切走后读屏仍能读到隐藏 TSX 元素 %q (%+v)", ctx, info.Name, info.Bounds)
+		}
+	}
+}
+
+func assertPanelTabsWithinList(t *testing.T, h *harness, ctx string, checkMaxWidth bool) {
+	t.Helper()
+	m := locales.In("zh-Hans")
+	tl, ok := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+	if !ok || tl.Bounds.W < 24 {
+		return
+	}
+	for _, info := range h.tester.AccessAll() {
+		if info.Role != ui.RoleTab || info.Bounds.W <= 0.5 || info.Bounds.H <= 0.5 || info.Bounds.Y >= kit.MainToolbarHeight-0.5 {
+			continue
+		}
+		if info.Bounds.X < tl.Bounds.X-1 || info.Bounds.X+info.Bounds.W > tl.Bounds.X+tl.Bounds.W+1 {
+			t.Errorf("%s: 标签 %q (%+v) 溢出页签容器 %+v", ctx, info.Name, info.Bounds, tl.Bounds)
+		}
+		if checkMaxWidth && info.Bounds.W > 144+64 {
+			t.Errorf("%s: 标签 %q 宽度 %.1f 超出文字上限 144+图标留白", ctx, info.Name, info.Bounds.W)
+		}
+	}
+}
+
+func TestTSXRailKeepAliveChromeLayoutMatrix(t *testing.T) {
+	sideStates := []bool{true, false}
+	panelStates := []string{"closed", "open", "max"}
+	updStates := []string{"none", "available", "downloading"}
+	widths := []float32{1240, 900, 760}
+
+	for _, prof := range mainChromeProfiles {
+		t.Run(prof.name, func(t *testing.T) {
+			h, chatID, pageKey, rt := setupChromeTSXRailHarness(t, prof, "on")
+			h.app.actions.OpenRailPage(pageKey)
+			waitChromeTSXText(t, h, chromeTSXMarker)
+			waitChromeTSXText(t, h, "tsx-count:0")
+			openPreviewTabs(t, h,
+				"alpha-very-long-preview-tab-one.go",
+				"beta-very-long-preview-tab-two.go",
+				"gamma-very-long-preview-tab-three.go",
+			)
+			h.setPanelOpen(false)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+			h.settle()
+
+			checked := 0
+			for _, sideOpen := range sideStates {
+				for _, panelSt := range panelStates {
+					for _, upd := range updStates {
+						for _, winW := range widths {
+							ctx := fmt.Sprintf("%s/tsx-rail/side=%v/panel=%s/upd=%s/w=%.0f", prof.name, sideOpen, panelSt, upd, winW)
+							h.app.SidebarOpen = sideOpen
+							h.tester.Resize(winW, 760)
+							applyChromeUpdateState(h, upd)
+							switch panelSt {
+							case "closed":
+								panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+								h.setPanelOpen(false)
+							case "open":
+								panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+								h.setPanelOpen(true)
+							case "max":
+								h.setPanelOpen(true)
+								panelframe.SetPanelMaximized(&h.app.panels.frame, true)
+							}
+							h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+							h.settle()
+
+							assertTopChromeInvariants(t, h, prof, winW, ctx)
+							if panelSt != "max" {
+								bodyRect, ok := h.tester.Find(chromeTSXMarker)
+								if !ok || bodyRect.Y < kit.MainToolbarHeight-0.5 {
+									t.Errorf("%s: 常驻 TSX 页正文应从 y=%.0f 以下开始: ok=%v rect=%+v", ctx, kit.MainToolbarHeight, ok, bodyRect)
+								}
+							} else {
+								assertTSXHiddenUnreachable(t, h, ctx+"/maximized")
+							}
+							if panelSt == "open" || panelSt == "max" {
+								physicallyImpossible760 := panelSt == "open" && winW == 760 && sideOpen && prof.rightZone > 0
+								if !physicallyImpossible760 {
+									assertPanelHeaderRequiredControls(t, h, ctx, winW >= kit.CompactWindowWidth || panelSt == "max")
+								}
+								assertPanelTabsWithinList(t, h, ctx, panelSt == "open" && winW == 1240)
+							}
+							checked++
+						}
+					}
+				}
+			}
+
+			// 切走再切回：校验切走后不可见/不可点/读屏不可读，切回首帧不闪不移位且保留状态。
+			panelframe.SetPanelMaximized(&h.app.panels.frame, false)
+			h.app.SidebarOpen = true
+			h.tester.Resize(1240, 760)
+			h.setPanelOpen(true)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel)
+			h.settle()
+			if err := h.tester.Click(chromeTSXBtnText); err != nil {
+				t.Fatalf("%s: 点击 TSX 按钮失败: %v", prof.name, err)
+			}
+			waitChromeTSXText(t, h, "tsx-count:1")
+			origBody, ok := h.tester.Find(chromeTSXMarker)
+			if !ok {
+				t.Fatalf("%s: 找不到 TSX 正文标记", prof.name)
+			}
+			origBtn, ok := h.tester.AccessByRole(ui.RoleButton, chromeTSXBtnText)
+			if !ok {
+				t.Fatalf("%s: 找不到 TSX 按钮", prof.name)
+			}
+
+			h.app.sessions.OpenSession(chatID)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+			h.settle()
+			assertTSXHiddenUnreachable(t, h, prof.name+"/tsx-left")
+			h.tester.ClickAt(origBtn.Bounds.Center())
+			h.settle()
+
+			// 切回后第 1 帧直接校验位置、内容与计数（不等待 settle）。
+			h.app.actions.OpenRailPage(pageKey)
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			if !h.tester.HasText(chromeTSXMarker) || !h.tester.HasText("tsx-count:1") {
+				t.Fatalf("%s: 切回 TSX 页首帧闪烁丢失内容或被隐藏点击误改计数", prof.name)
+			}
+			backBody, ok := h.tester.Find(chromeTSXMarker)
+			if !ok || math.Abs(float64(backBody.X-origBody.X)) > 0.5 || math.Abs(float64(backBody.Y-origBody.Y)) > 0.5 {
+				t.Fatalf("%s: 切回 TSX 页首帧正文位移: orig=%+v back=%+v", prof.name, origBody, backBody)
+			}
+			backBtn, ok := h.tester.AccessByRole(ui.RoleButton, chromeTSXBtnText)
+			if !ok || math.Abs(float64(backBtn.Bounds.X-origBtn.Bounds.X)) > 0.5 || math.Abs(float64(backBtn.Bounds.Y-origBtn.Bounds.Y)) > 0.5 {
+				t.Fatalf("%s: 切回 TSX 页首帧按钮位移: orig=%+v back=%+v", prof.name, origBtn.Bounds, backBtn.Bounds)
+			}
+			if rt.mounts.Load() != 1 {
+				t.Fatalf("%s: 保活 TSX 页切走切回不应重建挂载，mounts=%d", prof.name, rt.mounts.Load())
+			}
+			t.Logf("%s: tsx-rail 核验 %d 个组合 + 保活切走切回全部通过", prof.name, checked)
+		})
+	}
+}
+
+func TestDumpChrome4Screenshots(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_CHROME4_SHOTS"))
+	if dir == "" {
+		t.Skip("未设置 PLUME_DUMP_CHROME4_SHOTS，跳过截图导出")
+	}
+	targets := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+	}
+	for _, prof := range targets {
+		// 1. 侧栏有分组、面板开着三个标签（+ Windows 760 最窄窗口）。
+		h, s1, _, _ := setupChromeHarness(t, prof)
+		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.tester.Resize(1240, 760)
+		h.tester.SetDark(false)
+		h.app.LeavePluginRailPage()
+		h.app.sessions.OpenSession(s1)
+		h.applyUntil("加载会话完成", func() bool { v := h.app.Views[s1]; return v != nil && !v.Loading })
+		openPreviewTabs(t, h, "second-preview-tab.go", "third-very-long-preview-tab.go")
+		h.app.SidebarOpen = true
+		h.setPanelOpen(true)
+		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
+		h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		h.settle()
+		saveChromeShot(t, h, dir, prof.name+"_grouped_panel_3tabs")
+
+		if prof.name == "windows" {
+			h.tester.Resize(760, 760)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+			h.settle()
+			saveChromeShot(t, h, dir, "windows_narrow_760")
+		}
+
+		// 2. 插件独立页（tsx-rail）、面板开着三个标签。
+		th, _, pageKey, _ := setupChromeTSXRailHarness(t, prof, "on")
+		th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		th.tester.Resize(1240, 760)
+		th.tester.SetDark(false)
+		th.app.actions.OpenRailPage(pageKey)
+		waitChromeTSXText(t, th, chromeTSXMarker)
+		openPreviewTabs(t, th,
+			"alpha-very-long-preview-tab-one.go",
+			"beta-very-long-preview-tab-two.go",
+			"gamma-very-long-preview-tab-three.go",
+		)
+		th.app.SidebarOpen = true
+		th.setPanelOpen(true)
+		th.tester.MoveTo(ui.Point{X: 600, Y: 300})
+		th.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
+		th.settle()
+		saveChromeShot(t, th, dir, prof.name+"_tsx_rail_panel_open")
 	}
 }

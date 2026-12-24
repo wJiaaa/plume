@@ -103,7 +103,6 @@ func (a *view) buildHeaderUpdatePillInline(rightMargin float32) {
 	}, func() {
 		var spec HeaderUpdatePillLayoutSpec
 		if rightMargin > 0 {
-			spec.OnHandle = nil
 			a.buildHeaderUpdatePillCore(spec, s.Margin(0, rightMargin, 0, 0))
 			return
 		}

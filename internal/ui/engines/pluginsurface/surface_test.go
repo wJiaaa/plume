@@ -629,8 +629,10 @@ func TestPluginSurfaceActionUsesDisplayedRevision(t *testing.T) {
 		}}
 	}
 
-	// 1. 屏幕绘制第 1 版并按下按钮，但不松手。
+	// 1. 屏幕绘制第 1 版并等待展开测量完成后按下按钮，但不松手。
 	st.SetSurfaces(makeCard(1, "第 1 版内容"))
+	tester.Frame()
+	tester.Advance(260 * time.Millisecond)
 	tester.Frame()
 	btnRect, ok := tester.Find("确认操作")
 	if !ok {
@@ -722,6 +724,9 @@ func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 	if tester.HasText("Plugin · 定时任务") || tester.HasText("插件 · 定时任务") {
 		t.Fatalf("composer_above banner must not render heavy plugin card meta header, got %q", tester.Texts())
 	}
+	// 等待展开测量与动画完成，确保收起前 grow 已大于 0。
+	tester.Advance(260 * time.Millisecond)
+	tester.Frame()
 
 	// 再次清空回 Disabled + 空 Nodes：非减动效下先保留最近快照平稳折叠，260ms 收起完成后完全卸载。
 	st.SetSurfaces([]Surface{{

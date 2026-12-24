@@ -153,6 +153,7 @@ func attachTabRevealEffect(
 	uiCtx *ui.Context,
 	chip ui.Element,
 	isCurrent func() bool,
+	animating func() bool,
 	initNeedReveal bool,
 	revealSeq ui.Reader[uint64],
 	edgePos func() (isFirst, isLast bool),
@@ -166,6 +167,7 @@ func attachTabRevealEffect(
 	didReveal := !initNeedReveal
 	ui.Effect(func() {
 		active := isCurrent()
+		anim := animating != nil && animating()
 		seq := revealSeq.Get()
 		cw := chipSize.Get().Width
 		var ww, maxX float32
@@ -191,6 +193,11 @@ func attachTabRevealEffect(
 		}
 		if maxX > 0 {
 			lastMaxX = maxX
+		}
+		// 因为面板开合或最大化/还原动画中 wrap 宽度每帧都在变化，异步 ScrollTo 会与容器位移叠加导致标签反转与锯齿抖动，
+		// 所以动画期间只同步基线尺寸、跳过滚动，等 animating 归 false 后由 revealSeq 统一对齐一次。
+		if anim {
+			return
 		}
 		if didReveal && !seqBumped && !resized && !maxXGrew {
 			return
@@ -265,6 +272,7 @@ func buildTabCloseButton(
 func (c *Controller) buildPanelTabChip(
 	ref statewf.PanelTabRef,
 	isCurrent func() bool,
+	animating func() bool,
 	initNeedReveal bool,
 	revealSeq ui.Reader[uint64],
 	edgePos func() (isFirst, isLast bool),
@@ -311,7 +319,7 @@ func (c *Controller) buildPanelTabChip(
 		}),
 	)
 	chip.OnHover(func(in bool) { chipHoverSig.Set(in) })
-	attachTabRevealEffect(uiCtx, chip, isCurrent, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize)
+	attachTabRevealEffect(uiCtx, chip, isCurrent, animating, initNeedReveal, revealSeq, edgePos, scroll, scrollSt, wrapSize)
 
 	attachMiddleClose := func(el ui.Element) {
 		el.OnPointer(func(ev ui.PointerEvent) {

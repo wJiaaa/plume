@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
@@ -28,14 +29,15 @@ type frameElem struct {
 }
 
 type frameSnap struct {
-	elems       map[string]frameElem
-	winW        float32
-	sideEdgeX   float32
-	panelEdgeX  float32
-	stageW      float32
-	drawerEdgeX float32
-	panelOpen   bool
-	panelClipW  float32
+	elems         map[string]frameElem
+	winW          float32
+	sideEdgeX     float32
+	panelEdgeX    float32
+	panelTopEdgeX float32
+	stageW        float32
+	drawerEdgeX   float32
+	panelOpen     bool
+	panelClipW    float32
 }
 
 type frameScene struct {
@@ -129,6 +131,16 @@ func (r *frameRig) panelEdgeX() float32 {
 	return 0
 }
 
+func (r *frameRig) panelTopEdgeX() float32 {
+	if info, ok := r.h.tester.AccessByRole(ui.RoleButton, r.m.ProjectPickerLabel()); ok && info.Bounds.W > 0.5 {
+		return info.Bounds.X
+	}
+	if info, ok := r.h.tester.AccessByRole(ui.RoleTabList, r.m.PanelTabListLabel()); ok && info.Bounds.W > 0.5 {
+		return info.Bounds.X
+	}
+	return 0
+}
+
 func (r *frameRig) snap() frameSnap {
 	seen := map[string]int{}
 	elems := map[string]frameElem{}
@@ -174,14 +186,15 @@ func (r *frameRig) snap() frameSnap {
 		elems[id] = frameElem{id: id, name: k, region: region, role: role, b: in.Bounds, u: in.UnclippedBounds}
 	}
 	return frameSnap{
-		elems:       elems,
-		winW:        r.winW,
-		sideEdgeX:   sideEdge,
-		panelEdgeX:  r.panelEdgeX(),
-		stageW:      r.h.app.ChatSplit.StageW,
-		drawerEdgeX: drawerEdge,
-		panelOpen:   r.panelOpen,
-		panelClipW:  r.panelClipW(),
+		elems:         elems,
+		winW:          r.winW,
+		sideEdgeX:     sideEdge,
+		panelEdgeX:    r.panelEdgeX(),
+		panelTopEdgeX: r.panelTopEdgeX(),
+		stageW:        r.h.app.ChatSplit.StageW,
+		drawerEdgeX:   drawerEdge,
+		panelOpen:     r.panelOpen,
+		panelClipW:    r.panelClipW(),
 	}
 }
 
@@ -426,6 +439,64 @@ func (r *frameRig) assertScene(sc *frameScene) {
 
 	// 2–5. 跨帧轨迹：方向不反转、单帧位移 <= max(24% 行程, 容器边缘位移)、顶行不纵移、停稳 3s 无尾跳、悬停稳固。
 	isMid := strings.Contains(sc.name, "中途")
+	isMaxRestore := sc.kind == "panel" && (strings.Contains(sc.name, "最大化") || strings.Contains(sc.name, "还原"))
+	if sc.kind == "panel" && (strings.Contains(sc.name, "对话页 面板最大化") || strings.Contains(sc.name, "对话页 面板还原") ||
+		strings.Contains(sc.name, "新对话页 面板最大化") || strings.Contains(sc.name, "新对话页 面板还原")) {
+		envLabel := r.m.EnvToggleLabel()
+		hasEnv := func(fs frameSnap) bool {
+			for _, el := range fs.elems {
+				if el.role == 1 && el.name == envLabel {
+					return true
+				}
+			}
+			return false
+		}
+		prev := hasEnv(sc.frames[0])
+		appears, disappears := 0, 0
+		for fi := 1; fi < n; fi++ {
+			cur := hasEnv(sc.frames[fi])
+			if !prev && cur {
+				appears++
+			} else if prev && !cur {
+				disappears++
+			}
+			prev = cur
+		}
+		switch {
+		case isMid:
+			if appears > 1 || disappears > 1 {
+				t.Errorf("%s: 「%s」出现/消失次数异常: appears=%d disappears=%d", sc.name, envLabel, appears, disappears)
+			}
+		case strings.Contains(sc.name, "面板最大化"):
+			if appears > 0 || disappears > 1 {
+				t.Errorf("%s: 最大化时「%s」只允许消失一次: appears=%d disappears=%d", sc.name, envLabel, appears, disappears)
+			}
+		case strings.Contains(sc.name, "面板还原"):
+			if appears > 1 || disappears > 0 {
+				t.Errorf("%s: 还原时「%s」只允许出现一次: appears=%d disappears=%d", sc.name, envLabel, appears, disappears)
+			}
+		}
+	}
+	if sc.kind == "panel" && strings.Contains(sc.name, "tsx-rail") && (strings.Contains(sc.name, "最大化") || strings.Contains(sc.name, "还原")) {
+		var minX, maxX, minW, maxW float32
+		seen := false
+		for _, fs := range sc.frames {
+			for _, el := range fs.elems {
+				if el.role == 1 && el.name == chromeTSXBtnText {
+					if !seen {
+						minX, maxX, minW, maxW = el.u.X, el.u.X, el.u.W, el.u.W
+						seen = true
+					} else {
+						minX, maxX = min(minX, el.u.X), max(maxX, el.u.X)
+						minW, maxW = min(minW, el.u.W), max(maxW, el.u.W)
+					}
+				}
+			}
+		}
+		if seen && (maxX-minX > tol || maxW-minW > tol) {
+			t.Errorf("%s: 常驻 TSX 页在面板最大化/还原期间未被冻结: x=[%.2f,%.2f] w=[%.2f,%.2f]", sc.name, minX, maxX, minW, maxW)
+		}
+	}
 	ids := map[string]bool{}
 	for _, fs := range sc.frames {
 		for id, el := range fs.elems {
@@ -512,6 +583,10 @@ func (r *frameRig) assertScene(sc *frameScene) {
 				prevF, curF := sc.frames[pts[i-1].fi], sc.frames[pts[i].fi]
 				sideStep := float32(math.Abs(float64(curF.sideEdgeX - prevF.sideEdgeX)))
 				panelStep := float32(math.Abs(float64(curF.panelEdgeX - prevF.panelEdgeX)))
+				if isMaxRestore && curF.panelTopEdgeX > 0 && prevF.panelTopEdgeX > 0 {
+					// 最大化/还原期间 StageW 不变，面板顶栏左缘随 topRow 滑动，以顶栏左缘位移为准。
+					panelStep = max(panelStep, float32(math.Abs(float64(curF.panelTopEdgeX-prevF.panelTopEdgeX))))
+				}
 				panelLimit := panelStep
 				if panelStep > 0 {
 					// 顶行 topW = round(panelW*p) 与主框 BasePanelW = round((panelW-2)*p) 滑行帧至多差 1px 舍入。
@@ -578,6 +653,13 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 			}
 			s1 := seedTestSession(t, h, "整理季度报告的数据口径", mkMsg("帮我对齐三张表", "已经对齐。"))
 			s2 := seedTestSession(t, h, "修复登录页的按钮对齐", mkMsg("按钮没对齐", "改好了。"))
+			h.app.Prefs.SetSessionGroupsEnabled(true)
+			h.app.SessionList.Groups.Items = []session.Group{
+				{ID: "g1", Name: "冲刺组"},
+				{ID: "g2", Name: "调研组"},
+			}
+			seedNamedGroupSession(t, h, "g1", "分组里的会话")
+			refreshHarnessSessions(t, h)
 			open := func(id string) func() {
 				return func() {
 					h.app.LeavePluginRailPage()
@@ -639,35 +721,38 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 			toBots := r.click("拍档")
 			market := r.click("插件市场")
 
+			runUpdatePillLifecycle := func(page string) {
+				setUpd(state.UpdateState{})()
+				h.settle()
+				r.run("pill", page+" 更新出现", 18, setUpd(avail), nil)
+				dl := avail
+				dl.Status, dl.Total, dl.Downloaded = state.UpdateDownloading, 100<<20, 1<<20
+				r.run("pill", page+" 更新变下载中", 18, setUpd(dl), nil)
+				if basePill, ok := findUpdatePillBounds(h.tester); !ok {
+					t.Errorf("[%s] %s 下载中找不到更新胶囊", prof.name, page)
+				} else {
+					for _, pct := range []int{1, 5, 9, 10, 15, 42, 99, 100} {
+						d := dl
+						d.Downloaded = int64(pct) << 20
+						setUpd(d)()
+						pumpHarnessUpdates(h)
+						if cur, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(cur.X-basePill.X)) > 0.5 || math.Abs(float64((cur.X+cur.W)-(basePill.X+basePill.W))) > 0.5 {
+							t.Errorf("[%s] %s 进度 %d%% 更新按钮左右边移动: base=%+v cur=%+v", prof.name, page, pct, basePill, cur)
+						}
+					}
+				}
+				rd := avail
+				rd.Status = state.UpdateReady
+				r.run("pill", page+" 更新变重启", 18, setUpd(rd), nil)
+				r.run("pill", page+" 更新消失", 18, setUpd(state.UpdateState{}), nil)
+				setUpd(avail)()
+				h.settle()
+			}
+
 			runPage("对话页", true)
 			r.drag("对话页 拖宽侧栏", false, 80, 12)
 			r.drag("对话页 拖窄侧栏", false, -80, 12)
-			// 更新按钮完整生命周期（出现 → 下载中 → 1%→100% 固定宽度 → 重启 → 消失）。
-			setUpd(state.UpdateState{})()
-			h.settle()
-			r.run("pill", "更新出现", 18, setUpd(avail), nil)
-			dl := avail
-			dl.Status, dl.Total, dl.Downloaded = state.UpdateDownloading, 100<<20, 1<<20
-			r.run("pill", "更新变下载中", 18, setUpd(dl), nil)
-			if basePill, ok := findUpdatePillBounds(h.tester); !ok {
-				t.Errorf("[%s] 下载中找不到更新胶囊", prof.name)
-			} else {
-				for _, pct := range []int{1, 5, 9, 10, 15, 42, 99, 100} {
-					d := dl
-					d.Downloaded = int64(pct) << 20
-					setUpd(d)()
-					pumpHarnessUpdates(h)
-					if cur, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(cur.X-basePill.X)) > 0.5 || math.Abs(float64((cur.X+cur.W)-(basePill.X+basePill.W))) > 0.5 {
-						t.Errorf("[%s] 进度 %d%% 更新按钮左右边移动: base=%+v cur=%+v", prof.name, pct, basePill, cur)
-					}
-				}
-			}
-			rd := avail
-			rd.Status = state.UpdateReady
-			r.run("pill", "更新变重启", 18, setUpd(rd), nil)
-			r.run("pill", "更新消失", 18, setUpd(state.UpdateState{}), nil)
-			setUpd(avail)()
-			h.settle()
+			runUpdatePillLifecycle("对话页")
 			r.resize("对话页 拖窄窗口", 1240, 760, -40)
 			r.resize("对话页 拖宽窗口", 760, 1240, 40)
 
@@ -675,6 +760,7 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 			r.run("page", "另一对话→对话", 24, open(s2.ID), nil)
 			r.run("page", "对话→群聊", 24, toBots, nil)
 			runPage("群聊页", true)
+			runUpdatePillLifecycle("群聊页")
 			r.run("page", "群→另一群", 24, r.click("另一群"), nil)
 			r.run("page", "另一群→群", 24, r.click("测试群"), nil)
 			r.run("page", "群聊→拍档私聊", 24, r.click("拍档甲"), nil)
@@ -696,21 +782,19 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 
 			// 四种稳态下的悬停/按下验证：顶行每个按钮都按下，侧栏仅跳过明确名单内的可拖动条目。
 			isSideDraggable := func(name string) bool {
-				// 1. 会话行（测试种子）与项目行
-				if strings.HasPrefix(name, "整理季度报告的数据口径") || strings.HasPrefix(name, "修复登录页的按钮对齐") {
+				// 1. 会话行（含分组内会话）与项目行
+				if strings.HasPrefix(name, "整理季度报告的数据口径") || strings.HasPrefix(name, "修复登录页的按钮对齐") || name == "分组里的会话" {
 					return true
 				}
-				// 2. 拍档行和群行
+				// 2. 拍档行、群行与可拖拽排序的分组标题（sidebar_groups_flow_test.go:201-215）
 				switch name {
-				case "拍档甲", "拍档乙", "测试群", "另一群":
+				case "拍档甲", "拍档乙", "测试群", "另一群", "分组 冲刺组", "分组 调研组":
 					return true
-				// 3. isShortcutDraggable（sidebar_shortcuts.go:139）为真的固定快捷入口（默认「插件市场」）
-				case "插件市场":
-					return true
-				// 4. 顶部导航胶囊（sidebar_topnav.go:293，默认「主页」）
-				case "主页":
+				// 3. isShortcutDraggable（sidebar_shortcuts.go:139）为真的固定快捷入口（「拍档」「插件市场」）
+				case "拍档", "插件市场":
 					return true
 				}
+				// 「主页」在 sidebar_topnav.go:293 为 Locked: true（不可拖动），正常参与按下校验。
 				return false
 			}
 			runHover := func(tag string, required []string) {
@@ -759,12 +843,12 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 					r.cur.hover = el.name
 					r.rec()
 					h.tester.MoveTo(c)
-					for range 4 {
+					for range 5 {
 						r.frame()
 					}
 					if press {
 						h.tester.PressButton(c, 0, 1)
-						for range 3 {
+						for range 4 {
 							r.frame()
 						}
 						away := ui.Point{X: 640, Y: 560}
@@ -773,7 +857,7 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 					} else {
 						h.tester.MoveTo(ui.Point{X: 640, Y: 560})
 					}
-					for range 4 {
+					for range 5 {
 						r.frame()
 					}
 					r.end()
@@ -820,6 +904,95 @@ func TestMainWindowFramesAllPlatforms(t *testing.T) {
 			r.run("drawer", "窄窗打开抽屉", 28, r.click("侧栏开关"), nil)
 			r.run("drawer", "窄窗收起抽屉", 28, r.click("侧栏开关"), nil)
 			t.Logf("%s: 逐帧验证完成，共 %d 个场景", prof.name, r.scenes)
+		})
+
+		t.Run(prof.name+"/tsx-rail", func(t *testing.T) {
+			th, chatID, pageKey, rt := setupChromeTSXRailHarness(t, prof, "off")
+			tr := &frameRig{t: t, h: th, prof: prof, m: m, winW: 1240}
+			th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+			th.app.Signals.Notify(kit.DomainOverlays)
+			th.settle()
+
+			toTSX := func() {
+				th.app.LeavePluginRailPage()
+				th.app.AgentRuntime.LeaveExtensions()
+				th.app.actions.OpenRailPage(pageKey)
+				th.notifyAll()
+				th.tester.Frame()
+			}
+			toChat := func() {
+				th.app.LeavePluginRailPage()
+				th.app.AgentRuntime.LeaveExtensions()
+				th.app.sessions.OpenSession(chatID)
+				th.notifyAll()
+				th.tester.Frame()
+			}
+			maxi := func(v bool) func() {
+				return func() {
+					panelframe.SetPanelMaximized(&th.app.panels.frame, v)
+					th.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
+					th.tester.Frame()
+				}
+			}
+
+			toTSX()
+			waitChromeTSXText(t, th, chromeTSXMarker)
+			openPreviewTabs(t, th,
+				"alpha-very-long-preview-tab-one.go",
+				"beta-very-long-preview-tab-two.go",
+				"gamma-very-long-preview-tab-three.go",
+			)
+			// 等预览文件异步读取完成（换行按钮与文件大小落位），避免加载中途变更工具栏宽误判为动画反转。
+			th.applyUntil("预览文件加载完成", func() bool {
+				pumpHarnessUpdates(th)
+				th.tester.Frame()
+				_, ok := th.tester.AccessByRole(ui.RoleButton, m.PreviewWrapLabel())
+				return ok
+			})
+			th.settle()
+			tr.run("panel", "tsx-rail 收起面板", 28, tr.click("面板开关"), nil)
+			tr.run("panel", "tsx-rail 打开面板", 28, tr.click("面板开关"), nil)
+			tr.run("panel", "tsx-rail 面板最大化", 28, maxi(true), nil)
+			tr.run("panel", "tsx-rail 面板还原", 28, maxi(false), nil)
+			tr.run("panel", "tsx-rail 面板最大化中途还原", 32, maxi(true), maxi(false))
+
+			// 切走再切回：确认切走期间不可见不可点，切回首帧不闪不移位且保活。
+			if err := th.tester.Click(chromeTSXBtnText); err != nil {
+				t.Fatalf("[%s] 点击 TSX 按钮失败: %v", prof.name, err)
+			}
+			waitChromeTSXText(t, th, "tsx-count:1")
+			origBtn, ok := th.tester.AccessByRole(ui.RoleButton, chromeTSXBtnText)
+			if !ok {
+				t.Fatalf("[%s] 找不到 TSX 按钮", prof.name)
+			}
+			tr.run("page", "tsx-rail→对话", 24, toChat, nil)
+			assertTSXHiddenUnreachable(t, th, prof.name+"/tsx-frames-left")
+			th.tester.ClickAt(origBtn.Bounds.Center())
+			th.settle()
+			tr.run("page", "对话→tsx-rail", 24, toTSX, nil)
+			if len(tr.cur.frames) > 1 {
+				var back frameElem
+				found := false
+				prefix := "body|1|" + chromeTSXBtnText + "@"
+				for id, el := range tr.cur.frames[1].elems {
+					if id == "body|1|"+chromeTSXBtnText || strings.HasPrefix(id, prefix) {
+						back, found = el, true
+						break
+					}
+				}
+				if !found {
+					t.Errorf("[%s] 切回 tsx-rail 首帧缺少 %q", prof.name, chromeTSXBtnText)
+				} else if math.Abs(float64(back.b.X-origBtn.Bounds.X)) > 0.5 || math.Abs(float64(back.b.Y-origBtn.Bounds.Y)) > 0.5 {
+					t.Errorf("[%s] 切回 tsx-rail 首帧按钮位移: orig=%+v back=%+v", prof.name, origBtn.Bounds, back.b)
+				}
+			}
+			if !th.tester.HasText("tsx-count:1") {
+				t.Errorf("[%s] 切回 tsx-rail 状态丢失或被隐藏点击误改", prof.name)
+			}
+			if rt.mounts.Load() != 1 {
+				t.Errorf("[%s] tsx-rail 切走切回不应重挂载，mounts=%d", prof.name, rt.mounts.Load())
+			}
+			t.Logf("%s/tsx-rail: 逐帧验证完成，共 %d 个场景", prof.name, tr.scenes)
 		})
 	}
 }
