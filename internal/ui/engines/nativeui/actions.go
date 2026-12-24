@@ -50,7 +50,7 @@ func ExecuteAction(
 		if err != nil {
 			return false, err
 		}
-		if err := validateActionTarget(target, st.defaults, nextValues); err != nil {
+		if err := validateActionTarget(target, st.defaults, nextValues, calcScope); err != nil {
 			return false, err
 		}
 		val, err := evalExprWithBudget(rhs, evalScope, budget, 0)
@@ -58,7 +58,7 @@ func ExecuteAction(
 			return false, fmt.Errorf("action_eval on %q: %w", target, err)
 		}
 		prev, existed := nextValues[target]
-		if !existed || formatAny(prev) != formatAny(val) {
+		if !existed || !equalAny(prev, val) {
 			changed = true
 		}
 		nextValues[target] = val
@@ -223,7 +223,7 @@ func splitAssignment(stmt string) (target, rhs string, err error) {
 	return target, rhs, nil
 }
 
-func validateActionTarget(target string, defaults, values map[string]any) error {
+func validateActionTarget(target string, defaults, values, calcScope map[string]any) error {
 	if !isSimpleActionIdent(target) {
 		return fmt.Errorf("action_syntax: invalid variable name %q", target)
 	}
@@ -244,6 +244,15 @@ func validateActionTarget(target string, defaults, values map[string]any) error 
 		if _, ok := defaults[k]; !ok {
 			total++
 		}
+	}
+	for k := range calcScope {
+		if _, ok := defaults[k]; ok {
+			continue
+		}
+		if _, ok := values[k]; ok {
+			continue
+		}
+		total++
 	}
 	if total+1 > MaxStateVars {
 		return fmt.Errorf("limit_state_vars: state variables exceed hard limit of %d", MaxStateVars)

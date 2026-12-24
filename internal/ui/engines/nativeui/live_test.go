@@ -130,6 +130,16 @@ func TestExecuteActionScriptLimitsAndAtomicity(t *testing.T) {
 	if _, err := ExecuteAction("overflowVar = 1", bigSt, nil, nil, nil); err == nil || !strings.Contains(err.Error(), "limit_state_vars") {
 		t.Fatalf("expected limit_state_vars, got %v", err)
 	}
+	// CalcScope 变量同样计入 200 状态变量上限。
+	calcSt := NewBlockState()
+	calcDefs := make(map[string]any, MaxStateVars-1)
+	for i := 0; i < MaxStateVars-1; i++ {
+		calcDefs["v"+jsonNumber(i)] = float64(i)
+	}
+	calcSt.SetDefaults(calcDefs)
+	if _, err := ExecuteAction("overflowVar = 1", calcSt, nil, nil, map[string]any{"derived": 1}); err == nil || !strings.Contains(err.Error(), "limit_state_vars") {
+		t.Fatalf("expected limit_state_vars counting calcScope, got %v", err)
+	}
 }
 
 func jsonNumber(i int) string {

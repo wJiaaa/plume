@@ -235,9 +235,17 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 					doScript := strings.TrimSpace(propString(cur.Props, "do"))
 					sendTpl := strings.TrimSpace(propString(cur.Props, "send"))
 					if doScript != "" {
-						changed, _ := ExecuteAction(doScript, r.state, cur.DataScope, cur.LocalScope, cur.CalcScope)
+						changed, err := ExecuteAction(doScript, r.state, cur.DataScope, cur.LocalScope, cur.CalcScope)
+						if err != nil {
+							return
+						}
 						if changed {
 							r.persist()
+							if sendTpl != "" && r.live != nil {
+								// 先复用缓存 AST 刷新节点 CalcScope，确保随后 send 读取到最新派生值。
+								r.live.apply(r.live.lastSrc, r.live.lastOpen, true)
+								cur = ui.Untrack(readNode)
+							}
 						}
 					}
 					if sendTpl == "" || r.opts.OnSend == nil {

@@ -169,7 +169,7 @@ func (s *BlockState) SetValue(name string, val any) bool {
 		return false
 	}
 	s.ensureMaps()
-	if prev, ok := s.Values[name]; ok && formatAny(prev) == formatAny(val) {
+	if prev, ok := s.Values[name]; ok && equalAny(prev, val) {
 		return false
 	}
 	s.Values[name] = val

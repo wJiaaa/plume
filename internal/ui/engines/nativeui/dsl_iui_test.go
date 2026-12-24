@@ -188,4 +188,13 @@ func TestLenientParseStreamingAndRecovery(t *testing.T) {
 	if got := sRoots[0].Children[3].Text; got != "四人档" {
 		t.Fatalf("expected If branch rendered, got %q", got)
 	}
+
+	// 7. 畸形闭合标签跳过至 '>'，不得把残留属性漏进正文，且不吞后续合法标签。
+	malRoots, _, malDiags, err := ResolveLenient(`<Card><Text>前</Text foo><Text>后</Text></Card>`, nil, false)
+	if err != nil || len(malRoots) != 1 || len(malRoots[0].Children) != 2 {
+		t.Fatalf("malformed close tag broke tree: err=%v roots=%+v", err, malRoots)
+	}
+	if malRoots[0].Children[0].Text != "前" || malRoots[0].Children[1].Text != "后" || len(malDiags) == 0 {
+		t.Fatalf("malformed close tag leaked text or missed diag: kids=%+v diags=%+v", malRoots[0].Children, malDiags)
+	}
 }

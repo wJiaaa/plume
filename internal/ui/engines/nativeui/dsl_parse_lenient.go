@@ -296,10 +296,12 @@ func (p *lenientParser) handleCloseTag() {
 			return
 		}
 		p.diag("malformed_close_tag", fmt.Sprintf("ignored malformed closing tag at %d", start))
-		if p.pos < len(p.src) && p.src[p.pos] == '>' {
+		for p.pos < len(p.src) && p.src[p.pos] != '>' && p.src[p.pos] != '<' {
 			p.pos++
 		}
-		return
+		if p.pos >= len(p.src) || p.src[p.pos] != '>' {
+			return
+		}
 	}
 	p.pos++
 	matchIdx := -1

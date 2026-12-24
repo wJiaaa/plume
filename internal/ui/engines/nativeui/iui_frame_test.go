@@ -494,8 +494,8 @@ func TestIUIButtonCanSendAndDoOrder(t *testing.T) {
 	if st.Value("count") != float64(7) {
 		t.Fatalf("expected count=7 after do, got %v", st.Value("count"))
 	}
-	if len(sentModels) != 1 || !strings.Contains(sentModels[0], "count=7") {
-		t.Fatalf("expected send payload to include updated count=7, got %v", sentModels)
+	if len(sentModels) != 1 || !strings.Contains(sentModels[0], "count=7") || !strings.Contains(sentModels[0], "doubled=14") {
+		t.Fatalf("expected send payload to include updated count=7 and doubled=14, got %v", sentModels)
 	}
 }
 
