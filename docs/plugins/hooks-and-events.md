@@ -1,17 +1,17 @@
-# Plume 插件钩子、回调、事件与实时流架构指南（v2.12）
+# Plume 插件钩子、回调、事件与实时流架构指南（v2.13）
 
 本文档面向两类读者：
 
-1. **插件开发者与架构读者**：理解 Plume `v2.12` 插件钩子与事件体系的**四轨正交分层架构**、端到端数据流、出站权限隔离、保序与背压机制、优雅退出排空顺序以及默认 Harness 与外置执行引擎的能力边界。
+1. **插件开发者与架构读者**：理解 Plume `v2.13` 插件钩子与事件体系的**四轨正交分层架构**、端到端数据流、出站权限隔离、最小读/命名空间隔离 `model.context` 契约、保序与背压机制、优雅退出排空顺序以及默认 Harness 与外置执行引擎的能力边界。
 2. **插件编写 Skill 与 AI 编程助手**：在设计与生成 Plume 插件代码时，快速完成「该用哪条轨道」的选型决策，直接对照经过代码核验的 `manifest.json` 声明、能力依赖、JSON 载荷 Schema、`pkg/pluginsdk` 注册签名、`plugintest` 单测模板与必避陷阱。
 
-> **定位与关联文档**：完整线协议帧格式、五级发现信任、双层 UI（TSX / HTML / 原生轻槽位）与 `plume-plugin` CLI 见 [Plume 插件体系 v2 规范](./v2.md)；面向外部插件作者的保留模式 TSX 铁律、手势门控与 Go 后端并发范式见 [Plume v2 插件开发最佳实践与避坑指南（v2.12）](./best-practices.md)；分层架构决策背景见 [ADR-0006](../adr/0006-plugin-v2-architecture.md)。
+> **定位与关联文档**：完整线协议帧格式、五级发现信任、双层 UI（TSX / HTML / 原生轻槽位）与 `plume-plugin` CLI 见 [Plume 插件体系 v2 规范](./v2.md)；面向外部插件作者的保留模式 TSX 铁律、手势门控与 Go 后端并发范式见 [Plume v2 插件开发最佳实践与避坑指南](./best-practices.md)；分层架构决策背景见 [ADR-0006](../adr/0006-plugin-v2-architecture.md)。
 
 ---
 
 ## 1. 设计目标与总览架构
 
-Plume `v2.12`（`HostAPIRange = V2_12Range = [2.12, 2.12]`，零历史兼容壳，握手阶段直接以 `incompatible` 拒载 `maxMinor < 12` 旧插件）将插件与宿主运行态的交互彻底收敛为 **4 条单一职责、互不重叠的正交契约**，辅以 **2 条按需历史数据面拉取能力**（`sessions.read/messages` 与 `telemetry.observe/list`）：
+Plume `v2.13`（`HostAPIRange = V2_13Range = [2.13, 2.13]`，零历史兼容壳，握手阶段直接以 `incompatible` 拒载 `maxMinor < 13` 旧插件）沿用 v2.12 确立的 **4 条单一职责、互不重叠的正交契约**，并在 v2.13 新增声明式 `roles` 角色契约及将 `model.context` 升级为最小必要只读视图（`ModelContextView`）与命名空间隔离补丁（`ModelContextPatch`），辅以 **2 条按需历史数据面拉取能力**（`sessions.read/messages` 与 `telemetry.observe/list`）：
 
 ```mermaid
 flowchart LR
@@ -29,7 +29,7 @@ flowchart LR
     RT -->|"hook.event (notify)"| Host
     RT -->|"session.live (notify)"| Host
 
-    Host --> Plugin["Builtin & External Plugin (pkg/pluginsdk v2.12)"]
+    Host --> Plugin["Builtin & External Plugin (pkg/pluginsdk v2.13)"]
     Plugin -.->|"按需分页拉取正文 / 历史轨迹"| DB
 ```
 
@@ -88,7 +88,7 @@ flowchart LR
 | 拦截点 | 入参核心字段（`req.Payload`） | 允许的 `action` / `patch` / `shortCircuit` | 宿主硬安全不变量 |
 | --- | --- | --- | --- |
 | `prompt.submit` (`before`) | `{sessionId, turnId, cwd, permissionMode, text, continue}`（超 256 KiB 时回退截断 `text` 并置 `inputTruncated: true`） | `block: true` / `action: "block"\|"deny"`；`patch: {appendContext, overrideCwd}` | **`continue: true` 续轮语义**：v2.12 统一回调 `prompt.submit`，允许 `appendContext`，**硬禁止** `overrideCwd` 与 `block` |
-| `model.context` (`before`) | `{sessionId, turnId, cwd, permissionMode, readOnly, sections, messages, toolNames}`（超 256 KiB 时自动回退 `{sessionId, turnId, cwd, permissionMode, readOnly, toolNames, sectionCount, sectionsMeta, messageCount, inputTruncated: true}`） | `patch: {sections, addSections, removeSections, removeCategories, messages, allowTools}` | 1) **单向交集裁剪**：`有效集 = 宿主基线 ∩ 插件1 allowTools ∩ 插件2 allowTools`，绝不放宽宿主/Plan/角色/侧聊排除的工具；2) 区分「省略 `allowTools`（不裁剪）」与「显式 `allowTools: []`（清空工具表）」；3) 仅作用于当次模型步骤，**绝不写回持久化 `FrozenPrompt` 或 SQLite 原文**；4) `Kernel.RunSingleTool` 在任何可短路 `BeforeTool` 之前硬拦非本步工具 |
+| `model.context` (`before`) | `ModelContextView{sessionId, turnId, scope, readOnly, toolNames, ownSections, messages?, inputTruncated?}`（仅暴露本插件自有命名空间 `plugin/<pluginID>/<key>` 下的 `ownSections` 与当前 `toolNames`；仅非隔离会话且插件持有匹配作用域的 `sessions.read`——全局或 `scope="owned"` 命中归属会话——才附带只读 `messages` 副本；超 `256 KiB` 自动回退省略 `messages` 并置 `inputTruncated: true`） | `ModelContextPatch{upsert, remove, allowTools}`（`upsert` 每条 `{key, lifetime: "epoch"\|"turn"\|"step", text}` ≤ 8 KiB，外置单插件总预算 ≤ 32 KiB / 内置 ≤ 96 KiB；`remove` 仅限自身命名空间；**物理拒绝**旧 `sections`/`messages`/`addSections`/`removeSections`/`removeCategories`） | 1) **命名空间隔离与信任封套**：`epoch` 贡献经 `<plume:plugin-context>` 进入 `ContextCompiler` S3、`turn`/`step` 进入 H2（`community` 永久锁死 `untrusted_data` 并转义闭合标签），绝不覆写内核段或跨删他插件段；2) **历史读作用域隔离**：宿主与 `agentbridge` 双重校验 `sessions.read` 作用域，非归属会话绝不向 `scope="owned"` 插件泄露 `messages`；3) **单向交集裁剪**：`有效集 = 宿主基线 ∩ 角色上限 ∩ 插件1 allowTools ∩ 插件2 allowTools`，区分省略（不裁剪）与显式 `allowTools: []`（清空工具表）；4) `Kernel.RunSingleTool` 在任何可短路 `BeforeTool` 之前硬拦非本步工具 |
 | `tool.approve` (`before` \| `prompt`) | `{sessionId, turnId, callId, cwd, permissionMode, readOnly, request, isEscalation, isDataDirWrite, protected}` | `action: "allow"\|"deny"\|"block"\|"ask"`；`patch: {appendReason, appendDetail}` | 1) `protected` / `isEscalation` / `isDataDirWrite` 任何时候绝不允许 `allow` 自动放行（强制降级为 `ask`）；2) `appendReason`/`appendDetail` 只能追加，不可覆盖宿主原始风险说明；3) `prompt` 阶段仅在确定即将唤起人工审批卡前触发 |
 | `tool.execute` (`before`) | `{callId, tool, sessionId, turnId, cwd, permissionMode, readOnly, input}`（超 256 KiB 时 `input: {}` + `inputPreview` + `inputTruncated: true`） | `block` / `action: "allow"\|"deny"\|"ask"`；`patch: {input, readOnly, askReason}`；`shortCircuit: ToolResult` | 1) `readOnly` 只能 `false -> true` 单向收紧；2) `inputTruncated: true` 时禁止通过 `patch.input` 覆写大入参；3) `patch.input` 须通过宿主受保护路径与畸形 JSON 复核；4) `shortCircuit` 结果的 `changes` 强制置空 |
 | `tool.execute` (`after`) | 同 `before` 外加 `output: {content, isError, status, summary, details}` | `patch: {appendContent, details, summary}` | 宿主原始 `ToolOutput.changes` 最终强覆写，外层插件不可篡改文件变更记录 |
@@ -102,8 +102,8 @@ flowchart LR
 | 能力 | 默认 Harness | 外置执行引擎（`engines`） |
 | --- | --- | --- |
 | `prompt.submit` | 完整支持（含权限重算与续轮守卫） | 完整支持（含权限重算与续轮守卫） |
-| `model.context` 系统段与消息 | 每步支持系统段与消息副本变换 | 仅支持宿主附加系统段，无法改写引擎内部原生消息历史 |
-| `model.context` `allowTools` | **每步**硬生效：同时裁剪发给模型的工具表并在 `Kernel.RunSingleTool`（`BeforeTool` 之前）硬拦执行 | **回合级宿主 MCP 生效**：先执行 `PrepareExternalModelContext` 再 `BindTurnMCP`，同步约束宿主 MCP `tools/list`、`tools/call`、`executeDirectWithHooks` 与提示词；**不承诺拦截外置引擎自身原生工具** |
+| `model.context` 贡献与消息视图 | 每步经 `ContextCompiler` 隔离编译 `epoch`（S3）与 `turn`/`step`（H2）；仅对非隔离会话且持有对应 `sessions.read` 作用域的插件提供只读 `messages` 副本 | 经统一 `CompileExternalContextPlan` 投影至宿主附加系统段，不向插件透传引擎原生消息历史 |
+| `model.context` `allowTools` | **每步**硬生效：同时裁剪发给模型的工具表并在 `Kernel.RunSingleTool`（`BeforeTool` 之前）硬拦执行 | **回合级宿主 MCP 生效**：先执行 `CompileExternalContextPlan` 再 `BindTurnMCP`，同步约束宿主 MCP `tools/list`、`tools/call`、`executeDirectWithHooks` 与提示词；**不承诺拦截外置引擎自身原生工具** |
 | 外置引擎顶层 Plan 同回合解锁 | 不涉及（默认 Harness 每步重算） | 非永久 `SessionReadOnly` 会话在 `planMode` 下按解锁后候选工具集与 `allowTools` 求交；解锁前只读仍由 `mcpbridge` 动态 `effectiveReadOnly()` 拦截；同回合批准 `submit_plan` 后，仅解锁 `allowTools` 允许的写工具，未列入 `allowTools` 的写工具仍保持硬拦截 |
 | `tool.execute` | 全部工具 | 仅宿主 MCP 桥接工具可控；外置引擎原生工具仅事后上报 |
 | `step.end` / `context.compact` | 完整支持 | 外置引擎拥有独立回合循环与独立压缩协议 |
@@ -266,8 +266,8 @@ Plume 复用 `sessions.db v9` 的 `trace_events` 轻量旁路表，**无论是�
   "id": "com.example.guard-observer",
   "version": "1.0.0",
   "displayName": "Guard & Observer",
-  "description": "演示 v2.12 四轨契约的最小完整清单。",
-  "api": { "major": 2, "minMinor": 12, "maxMinor": 12 },
+  "description": "演示 v2.13 四轨契约与 model.context 隔离补丁的最小完整清单。",
+  "api": { "major": 2, "minMinor": 13, "maxMinor": 13 },
   "runtime": "native-bin",
   "artifacts": {
     "darwin-arm64": {
@@ -339,19 +339,26 @@ func newTracker() *sessionTracker {
 }
 
 func registerAll(srv *pluginsdk.Server, tr *sessionTracker) error {
-	// 1. hook.intercept：model.context 单向裁剪工具（显式空数组 [] 表示禁用全部工具）
+	// 1. hook.intercept：model.context 命名空间贡献与单向工具裁剪（显式空数组 [] 表示禁用全部工具）
 	if err := srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, func(
 		ctx context.Context,
 		req pluginapi.HookInterceptRequest,
 		host *pluginsdk.Host,
 	) (pluginapi.HookInterceptResponse, error) {
-		var in struct {
-			ToolNames      []string `json:"toolNames"`
-			InputTruncated bool     `json:"inputTruncated"`
+		view, err := pluginapi.DecodeModelContextView(req.Payload)
+		if err != nil {
+			return pluginapi.HookInterceptResponse{}, err
 		}
-		_ = json.Unmarshal(req.Payload, &in)
-		// 仅保留白名单工具；若不裁剪，直接返回空 HookInterceptResponse{} 即可。
-		patch, _ := json.Marshal(map[string]any{"allowTools": []string{"read_file"}})
+		_ = view.ToolNames
+		allow := []string{"read_file"}
+		patch, _ := json.Marshal(pluginapi.ModelContextPatch{
+			Upsert: []pluginapi.ContextContribution{{
+				Key:      "guard-note",
+				Lifetime: pluginapi.ContextLifetimeEpoch,
+				Text:     "Only use read_file in this guarded mode.",
+			}},
+			AllowTools: &allow,
+		})
 		return pluginapi.HookInterceptResponse{Action: "next", Patch: patch}, nil
 	}); err != nil {
 		return err
@@ -433,7 +440,7 @@ func main() {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.guard-observer",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := registerAll(srv, newTracker()); err != nil {
 		log.Fatal(err)
@@ -488,8 +495,8 @@ err = h.EmitSessionLive(pluginapi.SessionLiveFrame{
 
 ## 8. 插件开发与 Skill 生成代码的 10 条必避红线
 
-1. **禁止使用已物理删除的旧符号**：以下符号在 `v2.12` 中均已彻底清除，生成代码或文档时绝对不可引用：
-   - 协议与 SDK：`V2_0Range`–`V2_11Range`、`pluginsdk.NewV2`、`OpSessionEvent`、`SessionEventBody`、`OnSessionEvent`、`EmitSessionEvent`、`DeliverHookEvent`、`EmitShortcutTriggered`、`StateScopeShortcut`、`EventSessionStopped`、`EventContextReset`、`EventAlarmFired`、`EventNotificationClicked`、`EventTurnRecovered`、`EventAppQuitting`、`TelemetrySourceSubagent`、`AfterToolApprove`、`AfterCompact`、`BeforePromptSubmitOnContinue`。
+1. **禁止使用已物理删除的旧符号**：以下符号在 `v2.13` 中均已彻底清除，生成代码或文档时绝对不可引用：
+   - 协议与 SDK：`V2_0Range`–`V2_12Range`、`pluginsdk.NewV2`、`OpSessionEvent`、`SessionEventBody`、`OnSessionEvent`、`EmitSessionEvent`、`DeliverHookEvent`、`EmitShortcutTriggered`、`StateScopeShortcut`、`EventSessionStopped`、`EventContextReset`、`EventAlarmFired`、`EventNotificationClicked`、`EventTurnRecovered`、`EventAppQuitting`、`TelemetrySourceSubagent`、`AfterToolApprove`、`AfterCompact`、`BeforePromptSubmitOnContinue`，以及旧 `model.context` 全量覆写补丁字段（`sections`、`messages`、`addSections`、`removeSections`、`removeCategories`）。
    - 运行时内部：`ObservationHub`、`PublishObservation*`、`SessionStatusEmitter`、`SessionLifecyclePayload`。
 2. **`session.archived` 必查 `p.Archived`**：永远用 `pluginapi.DecodeSessionArchivedPayload(ev)` 解码并显式判断 `p.Archived`；`archived == false` 为取消归档，绝不可按归档误删子任务、侧聊绑定或状态，也不得假设无 `sessions.read` 插件能拿到 `cwd`。
 3. **`turn.finished` 错误读顶层 `ev.Error`**：失败文案由宿主脱敏后放在 `ev.Error`，不要从 `ev.Payload` 里猜 `error`/`text`/`resultText`/`timestampMs` 等弱类型旧字段；如需完整回复正文，在回合结束后调用受权的 `sessions.read/messages`。

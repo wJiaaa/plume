@@ -329,3 +329,56 @@ func TestContextLifetimeStepPersistsOnAcceptedStepWithoutGhostCacheBust(t *testi
 		t.Fatalf("expected step-lifetime event preserved in step 2 prefix:\n%s", step2Prefix)
 	}
 }
+
+func TestModelContextHistoryOwnedScopeIsolation(t *testing.T) {
+	ctx := context.Background()
+	store, userSum := openStore(t)
+	ownedSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Title: "plugin-owned-session",
+		Owner: "vendor.owned",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := agent.NewRegistry()
+	sawBySession := make(map[string]int)
+	reg.RegisterPluginHook("vendor.owned", agent.Hook{
+		Name:             "owned-reader",
+		Origin:           "market",
+		CanReadHistory:   true,
+		HistoryReadScope: "owned",
+		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
+			sawBySession[in.SessionID] = len(in.Messages)
+			return agent.ModelContextResult{}, nil
+		},
+	})
+
+	k := agent.NewKernel(store, reg)
+	k.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
+	h := NewDefaultHarness(k)
+
+	// 1. 普通用户会话（Owner=""）：scope=owned 钩子绝不可收到历史消息。
+	if _, err := h.RunTurn(ctx, &multiStepCaptureModel{}, agent.TurnRequest{
+		SessionID: userSum.ID,
+		Text:      "private user turn",
+		Scope:     workspace.Scope{CWD: t.TempDir()},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn user session failed: %v", err)
+	}
+	if sawBySession[userSum.ID] != 0 {
+		t.Fatalf("scope=owned hook must receive 0 messages on user session, got %d", sawBySession[userSum.ID])
+	}
+
+	// 2. 归属该插件的会话（Owner="vendor.owned"）：非隔离态允许收到历史消息副本。
+	if _, err := h.RunTurn(ctx, &multiStepCaptureModel{}, agent.TurnRequest{
+		SessionID: ownedSum.ID,
+		Text:      "owned plugin turn",
+		Scope:     workspace.Scope{CWD: t.TempDir()},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn owned session failed: %v", err)
+	}
+	if sawBySession[ownedSum.ID] == 0 {
+		t.Fatal("scope=owned hook should receive history copy on its own non-isolated session")
+	}
+}

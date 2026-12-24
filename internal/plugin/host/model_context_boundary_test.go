@@ -132,6 +132,13 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 
 	registerContextPlugin("com.test.no-history", nil)
 	registerContextPlugin("com.test.with-history", []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead}})
+	registerContextPlugin("com.test.owned-history", []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead, Scope: "owned"}})
+	host.SetSessionOwnerLookup(func(_ context.Context, sessionID string) string {
+		if sessionID == "sess-owned-by-plugin" {
+			return "com.test.owned-history"
+		}
+		return ""
+	})
 
 	rawView, err := json.Marshal(pluginapi.ModelContextView{
 		SessionID: "sess-ctx-1",
@@ -220,5 +227,46 @@ func TestHostModelContextCapabilityGatingAndPatchEnforcement(t *testing.T) {
 		}); err == nil {
 			t.Fatalf("expected host.Intercept to reject invalid model.context patch: %s", string(bad)[:min(len(bad), 64)])
 		}
+	}
+
+	// 5. 仅持 sessions.read(scope="owned") 的插件：非归属会话必须剥离 Messages，归属自身会话允许收到 Messages。
+	if _, err := host.Intercept(ctx, "com.test.owned-history", pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-ctx-1",
+		Payload:   rawView,
+	}); err != nil {
+		t.Fatalf("Intercept owned-history on user session failed: %v", err)
+	}
+	mu.Lock()
+	ownedUserView := seenViews["com.test.owned-history"]
+	mu.Unlock()
+	if len(ownedUserView.Messages) != 0 {
+		t.Fatalf("sessions.read(scope=owned) plugin must not receive non-owned user session messages, got %+v", ownedUserView.Messages)
+	}
+
+	ownedRawView, err := json.Marshal(pluginapi.ModelContextView{
+		SessionID: "sess-owned-by-plugin",
+		TurnID:    "turn-2",
+		Scope:     "top_level",
+		ToolNames: []string{"read"},
+		Messages:  []pluginapi.ModelContextMessageView{{Role: "user", Text: "plugin owned conversation"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal owned view: %v", err)
+	}
+	if _, err := host.Intercept(ctx, "com.test.owned-history", pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-owned-by-plugin",
+		Payload:   ownedRawView,
+	}); err != nil {
+		t.Fatalf("Intercept owned-history on owned session failed: %v", err)
+	}
+	mu.Lock()
+	ownedSelfView := seenViews["com.test.owned-history"]
+	mu.Unlock()
+	if len(ownedSelfView.Messages) != 1 || ownedSelfView.Messages[0].Text != "plugin owned conversation" {
+		t.Fatalf("sessions.read(scope=owned) plugin should receive messages for its own session, got %+v", ownedSelfView.Messages)
 	}
 }

@@ -274,11 +274,12 @@ func (a *HookAdapter) invoke(
 
 func (a *HookAdapter) buildHook(pid, name string, decl pluginapi.InterceptorDecl, access pluginAccessPolicy, active *atomic.Bool) agent.Hook {
 	h := agent.Hook{
-		Name:           name,
-		PluginID:       pid,
-		Origin:         access.origin,
-		CanReadHistory: access.canReadHistory,
-		Order:          decl.Order,
+		Name:             name,
+		PluginID:         pid,
+		Origin:           access.origin,
+		CanReadHistory:   access.canReadHistory,
+		HistoryReadScope: access.historyScope,
+		Order:            decl.Order,
 	}
 	timeout := resolveDeclTimeout(decl)
 	customTimeout := decl.TimeoutMs > 0

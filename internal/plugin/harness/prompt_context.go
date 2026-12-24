@@ -579,11 +579,12 @@ func (h *DefaultHarness) applyStepModelContextPatches(
 			continue
 		}
 		var hookMsgs []llm.Message
-		if hk.CanReadHistory && !execState.Scope.IsolatedContext {
+		if !execState.Scope.IsolatedContext && hk.AllowsHistoryForSession(execState.Control.Owner) {
 			hookMsgs = agent.CloneLLMMessages(msgs)
 		}
 		res, err := hk.TransformModelContext(ctx, agent.ModelContextInput{
 			SessionID:       req.SessionID,
+			SessionOwner:    execState.Control.Owner,
 			TurnID:          execState.TurnID,
 			Scope:           req.Scope.CWD,
 			CWD:             req.Scope.CWD,

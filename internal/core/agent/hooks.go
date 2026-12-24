@@ -80,9 +80,10 @@ type PromptSubmitResult struct {
 
 // ModelContextInput 承载单次模型请求前提供给 model.context 钩子的最小必要只读视图：
 // 仅暴露该钩子自身命名空间下的 OwnSections 与当前可见 ToolNames；
-// 仅当钩子显式声明 CanReadHistory=true 且会话非隔离态（!IsolatedContext）时才填充只读 Messages 副本。
+// 仅当钩子具备目标会话的读取资格（AllowsHistoryForSession）且会话非隔离态（!IsolatedContext）时才填充只读 Messages 副本。
 type ModelContextInput struct {
 	SessionID       string           `json:"sessionId,omitempty"`
+	SessionOwner    string           `json:"-"`
 	TurnID          string           `json:"turnId,omitempty"`
 	Scope           string           `json:"scope,omitempty"`
 	CWD             string           `json:"cwd,omitempty"`
@@ -141,6 +142,7 @@ type Hook struct {
 	PluginID              string // 由 RegisterPluginHook 自动填充；空表示内核钩子
 	Origin                string // "kernel" | "builtin" | "market" | "community" | "local"
 	CanReadHistory        bool   // 仅拥有 sessions.read 能力的钩子置 true；隔离会话仍不传历史
+	HistoryReadScope      string // ""/"all" 表示全局读，"owned" 表示仅允许读取 Owner == PluginID 的归属会话历史
 	Order                 int
 	PromptHook            SessionPromptHook
 	SessionMaxSteps       func(sessionID string) int
@@ -154,6 +156,23 @@ type Hook struct {
 	AfterTool             func(ctx context.Context, tc *ToolContext, call llm.Content, out ToolOutput) ToolOutput
 	AfterStepEnd          func(ctx context.Context, in StepEndInput) (StepEndResult, error)
 	BeforeCompact         func(ctx context.Context, in CompactInput) (CompactSuggestion, error)
+}
+
+// AllowsHistoryForSession 判定该钩子是否具备读取目标会话历史消息的权限（严格遵守 sessions.read 的 scope="owned" 隔离）。
+func (h Hook) AllowsHistoryForSession(sessionOwner string) bool {
+	if !h.CanReadHistory {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(h.HistoryReadScope)) {
+	case "", "all":
+		return true
+	case "owned":
+		owner := strings.TrimSpace(sessionOwner)
+		pid := strings.TrimSpace(h.PluginID)
+		return pid != "" && owner != "" && strings.EqualFold(owner, pid)
+	default:
+		return false
+	}
 }
 
 // NormalizeToolNameSet 从规范化工具名切片构造去重白名单集合（忽略空白项）。

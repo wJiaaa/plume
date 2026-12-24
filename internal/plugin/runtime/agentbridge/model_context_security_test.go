@@ -90,6 +90,56 @@ func TestModelContextMinimalReadAndIsolatedContextGate(t *testing.T) {
 	if len(seenView.Messages) != 0 {
 		t.Fatalf("IsolatedContext must block history even with sessions.read, got %+v", seenView.Messages)
 	}
+
+	// 4. 仅持 sessions.read(scope="owned")：仅允许读取 Owner == PluginID 且非隔离的归属会话历史。
+	adapter.SetPluginMeta("vendor.unprivileged", PluginMeta{
+		Origin:       "market",
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead, Scope: "owned"}},
+	})
+	hk = reg.Hooks()[0]
+	if !hk.CanReadHistory || hk.HistoryReadScope != "owned" {
+		t.Fatalf("expected CanReadHistory=true with HistoryReadScope=owned, got read=%v scope=%q", hk.CanReadHistory, hk.HistoryReadScope)
+	}
+	if hk.AllowsHistoryForSession("") || hk.AllowsHistoryForSession("vendor.other") {
+		t.Fatal("owned scope hook must deny non-owned session owners")
+	}
+	if !hk.AllowsHistoryForSession("vendor.unprivileged") {
+		t.Fatal("owned scope hook must allow its own session owner")
+	}
+
+	if _, err := hk.TransformModelContext(ctx, sampleIn); err != nil {
+		t.Fatalf("owned TransformModelContext on user session failed: %v", err)
+	}
+	if len(seenView.Messages) != 0 {
+		t.Fatalf("sessions.read(scope=owned) must strip Messages on non-owned session, got %+v", seenView.Messages)
+	}
+
+	otherOwnedIn := sampleIn
+	otherOwnedIn.SessionOwner = "vendor.other"
+	if _, err := hk.TransformModelContext(ctx, otherOwnedIn); err != nil {
+		t.Fatalf("owned TransformModelContext on other-owned session failed: %v", err)
+	}
+	if len(seenView.Messages) != 0 {
+		t.Fatalf("sessions.read(scope=owned) must strip Messages on another plugin's session, got %+v", seenView.Messages)
+	}
+
+	selfOwnedIn := sampleIn
+	selfOwnedIn.SessionOwner = "vendor.unprivileged"
+	if _, err := hk.TransformModelContext(ctx, selfOwnedIn); err != nil {
+		t.Fatalf("owned TransformModelContext on own session failed: %v", err)
+	}
+	if len(seenView.Messages) != 1 || seenView.Messages[0].Text != "TOP SECRET USER HISTORY" {
+		t.Fatalf("sessions.read(scope=owned) should allow Messages on its own non-isolated session, got %+v", seenView.Messages)
+	}
+
+	selfOwnedIsoIn := selfOwnedIn
+	selfOwnedIsoIn.IsolatedContext = true
+	if _, err := hk.TransformModelContext(ctx, selfOwnedIsoIn); err != nil {
+		t.Fatalf("owned TransformModelContext on isolated own session failed: %v", err)
+	}
+	if len(seenView.Messages) != 0 {
+		t.Fatalf("IsolatedContext must still block Messages on own session, got %+v", seenView.Messages)
+	}
 }
 
 func TestModelContextRejectsHostOverwriteCrossPluginDeleteAndLocksCommunityTrust(t *testing.T) {

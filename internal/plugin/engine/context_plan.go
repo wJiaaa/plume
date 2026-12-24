@@ -142,6 +142,7 @@ func CompileExternalContextPlan(
 			}
 			res, ok := invokeModelContextHookSafe(h.TransformModelContext, agent.ModelContextInput{
 				SessionID:       state.SessionID,
+				SessionOwner:    state.Control.Owner,
 				TurnID:          state.TurnID,
 				Scope:           state.Scope.CWD,
 				CWD:             state.Scope.CWD,

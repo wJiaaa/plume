@@ -26,6 +26,7 @@ type PluginMeta struct {
 type pluginAccessPolicy struct {
 	origin         string
 	canReadHistory bool
+	historyScope   string // "" 无权限 | "all" 全局读 | "owned" 仅归属会话读
 }
 
 func normalizePluginOrigin(raw string) string {
@@ -43,16 +44,40 @@ func normalizePluginOrigin(raw string) string {
 }
 
 func accessPolicyFromMeta(meta PluginMeta) pluginAccessPolicy {
-	canRead := false
+	historyScope := ""
 	for _, capGrant := range meta.Capabilities {
-		if capGrant.Name == pluginapi.CapSessionsRead {
-			canRead = true
-			break
+		if capGrant.Name != pluginapi.CapSessionsRead {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(capGrant.Scope)) {
+		case "":
+			historyScope = "all"
+		case "owned":
+			if historyScope == "" {
+				historyScope = "owned"
+			}
 		}
 	}
 	return pluginAccessPolicy{
 		origin:         normalizePluginOrigin(meta.Origin),
-		canReadHistory: canRead,
+		canReadHistory: historyScope != "",
+		historyScope:   historyScope,
+	}
+}
+
+func (p pluginAccessPolicy) allowsHistoryFor(pluginID, sessionOwner string) bool {
+	if !p.canReadHistory {
+		return false
+	}
+	switch p.historyScope {
+	case "all":
+		return true
+	case "owned":
+		owner := strings.TrimSpace(sessionOwner)
+		pid := strings.TrimSpace(pluginID)
+		return pid != "" && owner != "" && strings.EqualFold(owner, pid)
+	default:
+		return false
 	}
 }
 
@@ -101,7 +126,7 @@ func buildModelContextView(
 		OwnSections:    projectOwnSections(pid, in.OwnSections),
 		InputTruncated: !includeMessages,
 	}
-	if includeMessages && access.canReadHistory && !in.IsolatedContext && len(in.Messages) > 0 {
+	if includeMessages && !in.IsolatedContext && access.allowsHistoryFor(pid, in.SessionOwner) && len(in.Messages) > 0 {
 		msgs := make([]pluginapi.ModelContextMessageView, 0, len(in.Messages))
 		for _, m := range in.Messages {
 			role := strings.TrimSpace(string(m.Role))
