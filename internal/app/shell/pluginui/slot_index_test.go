@@ -749,3 +749,94 @@ func TestInvalidateCatalogCacheDuringInFlightReadNotSwallowed(t *testing.T) {
 		t.Fatalf("steady query after fresh build must hit cache, calls=%d", calls.Load())
 	}
 }
+
+func TestEnvironmentSectionsSessionIsolationAndBackingArrayReuse(t *testing.T) {
+	mgr, _, _ := newTestHarness(t)
+	surfaces := pluginsurface.NewState(nil)
+	surfaces.SetSurfaces([]pluginsurface.Surface{
+		{
+			Owner: "com.acme.global", OwnerName: "Global", Generation: "g1",
+			SurfaceID: "global-env", Revision: 1,
+			Document: uischema.Document{
+				SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotEnvSection, ID: "global-env",
+				Title: "全局环境", Subtitle: "always visible", Position: uischema.EnvPositionTop, Priority: 5,
+			},
+		},
+		{
+			Owner: "plume.spawn-session", OwnerName: "开新会话与移交", Generation: "g1",
+			SurfaceID: "session:sess-parent:started-sessions", SessionID: "sess-parent", Revision: 1,
+			Document: uischema.Document{
+				SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotEnvSection, ID: "started-sessions",
+				Title: "关联会话", Badge: "1", Position: uischema.EnvPositionAfterTools, Priority: 40,
+				Icon: "message-square-plus",
+				Nodes: []uischema.Node{{
+					Kind: uischema.NodeStack, Gap: 2,
+					Children: []uischema.Node{{
+						Kind: uischema.NodeRow, Gap: 6, Align: "center",
+						Children: []uischema.Node{
+							{Kind: uischema.NodeText, Text: "子会话一"},
+							{Kind: uischema.NodeBadge, Text: "进行中", Tone: uischema.ToneInfo},
+							{Kind: uischema.NodeButton, ID: "open_session_0", Label: "打开会话", Style: uischema.StyleGhost, RequiresGesture: true},
+						},
+					}},
+				}},
+			},
+		},
+		{
+			Owner: "plume.spawn-session", OwnerName: "开新会话与移交", Generation: "g1",
+			SurfaceID: "session:sess-other:started-sessions", SessionID: "sess-other", Revision: 1,
+			Document: uischema.Document{
+				SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotEnvSection, ID: "started-sessions",
+				Title: "关联会话", Badge: "1", Position: uischema.EnvPositionAfterTools, Priority: 40,
+				Icon: "message-square-plus",
+				Nodes: []uischema.Node{{
+					Kind: uischema.NodeStack, Gap: 2,
+					Children: []uischema.Node{{
+						Kind: uischema.NodeRow, Gap: 6, Align: "center",
+						Children: []uischema.Node{
+							{Kind: uischema.NodeText, Text: "另一主会话的子会话"},
+							{Kind: uischema.NodeBadge, Text: "已完成", Tone: uischema.ToneSuccess},
+							{Kind: uischema.NodeButton, ID: "open_session_0", Label: "打开会话", Style: uischema.StyleGhost, RequiresGesture: true},
+						},
+					}},
+				}},
+			},
+		},
+	})
+
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:  mgr,
+		Surfaces: surfaces,
+	})
+	m := locales.Messages{}
+
+	// 1. 子会话与空会话仅看到全局环境分区，绝不串出父会话的关联会话。
+	childSecs := adapter.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: "sess-child"}, m)
+	emptySecs := adapter.EnvironmentSections(stateplugins.EnvironmentSectionReq{}, m)
+	if len(childSecs) != 1 || childSecs[0].ID != "ext:com.acme.global:global-env" {
+		t.Fatalf("child session must only receive global env sections, got %+v", childSecs)
+	}
+	if len(emptySecs) != 1 || &childSecs[0] != &emptySecs[0] || cap(childSecs) != len(childSecs) {
+		t.Fatalf("child and empty session must share clipped global env backing array: child=%+v empty=%+v", childSecs, emptySecs)
+	}
+
+	// 2. 父会话同时看到全局与本会话私有分区，并提取条数与运行态元数据。
+	parentSecs1 := adapter.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: "sess-parent"}, m)
+	parentSecs2 := adapter.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: "sess-parent"}, m)
+	if len(parentSecs1) != 2 || parentSecs1[1].ID != "ext:plume.spawn-session:started-sessions" {
+		t.Fatalf("parent session expected global + scoped env section, got %+v", parentSecs1)
+	}
+	if parentSecs1[1].ItemCount != 1 || !parentSecs1[1].Running || !parentSecs1[1].HasContent {
+		t.Fatalf("parent env section meta mismatch: count=%d running=%v hasContent=%v",
+			parentSecs1[1].ItemCount, parentSecs1[1].Running, parentSecs1[1].HasContent)
+	}
+	if &parentSecs1[0] != &parentSecs2[0] || cap(parentSecs1) != len(parentSecs1) {
+		t.Fatal("session-scoped EnvironmentSections must reuse clipped precompiled backing array")
+	}
+
+	// 3. 另一主会话的同名 Document.ID 分区互不污染，状态独立为非运行态。
+	otherSecs := adapter.EnvironmentSections(stateplugins.EnvironmentSectionReq{SessionID: "sess-other"}, m)
+	if len(otherSecs) != 2 || otherSecs[1].Running || otherSecs[1].ItemCount != 1 {
+		t.Fatalf("other session expected independent non-running section, got %+v", otherSecs)
+	}
+}

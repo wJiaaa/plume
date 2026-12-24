@@ -19,6 +19,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
@@ -619,4 +620,30 @@ func mixSlotSnapshotVersion(catKey, metaVer, surfRev, invSeq uint64) uint64 {
 	h ^= invSeq + c1 + (h << 6) + (h >> 2)
 	h = (h ^ (h >> 27)) * m2
 	return h ^ (h >> 31)
+}
+
+func (a *ExternalUIAdapter) buildEnvSectionSnapshots(items []pluginsurface.Surface) []environment.SectionSnapshot {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]environment.SectionSnapshot, 0, len(items))
+	for _, item := range items {
+		surf := item
+		count, running, hasContent := pluginsurface.EnvSectionMeta(surf.Document)
+		out = append(out, environment.SectionSnapshot{
+			ID:         environment.SectionID(externalSlotKey(surf.Owner, surf.Document.ID)),
+			Place:      cmp.Or(envPositionMap[surf.Document.EffectivePosition()], environment.PlaceBackground),
+			Order:      surf.Document.Priority,
+			Label:      firstNonEmptyStr(surf.Document.Title, surf.OwnerName, surf.Owner),
+			ItemCount:  count,
+			HasContent: hasContent,
+			Running:    running,
+			Render: func() {
+				if a.cfg.Surfaces != nil {
+					a.cfg.Surfaces.BuildEnvSectionBody(surf)
+				}
+			},
+		})
+	}
+	return slices.Clip(out)
 }

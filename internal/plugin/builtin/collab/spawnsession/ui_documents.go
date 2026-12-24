@@ -100,7 +100,7 @@ func buildEnvironmentSectionDocument(locale string, children []SpawnLink) (uisch
 			Title:         txt.envSectionTitle,
 			Position:      uischema.EnvPositionAfterTools,
 			Priority:      envSectionOrder,
-			Icon:          "git-fork",
+			Icon:          "message-square-plus",
 			Disabled:      true,
 		}, nil
 	}
@@ -110,47 +110,34 @@ func buildEnvironmentSectionDocument(locale string, children []SpawnLink) (uisch
 	for i, ch := range children {
 		actID := fmt.Sprintf("%s%d", actionOpenPrefix, i)
 		bindings[actID] = ch.ChildSessionID
-		title := sanitizeSingleLine(firstNonEmpty(ch.Title, ch.Name, ch.ChildSessionID), 64)
+		rawTitle := firstNonEmpty(ch.Title, ch.Name, ch.ChildSessionID)
+		title := sanitizeSingleLine(rawTitle, 64)
+		tooltip := sanitizeSingleLine(rawTitle, uischema.MaxTooltipRunes)
+		if br := strings.TrimSpace(ch.WorktreeBranch); br != "" {
+			tooltip = sanitizeSingleLine(rawTitle+" · "+br, uischema.MaxTooltipRunes)
+		}
 		effectiveStatus := ch.Status
 		if ch.WaitingApproval {
 			effectiveStatus = "waiting"
 		}
 		statusText := txt.linkStatusLabel(effectiveStatus)
 
-		childrenNodes := []uischema.Node{
-			{Kind: uischema.NodeText, Text: title},
-			{Kind: uischema.NodeBadge, Text: statusText, Tone: linkStatusTone(effectiveStatus)},
-		}
-		if ch.WaitingApproval {
-			childrenNodes = append(childrenNodes, uischema.Node{
-				Kind: uischema.NodeBadge,
-				Text: txt.waitingApprovalBadge,
-				Tone: uischema.ToneWarning,
-				Icon: "alert-circle",
-			})
-		}
-		if br := strings.TrimSpace(ch.WorktreeBranch); br != "" {
-			childrenNodes = append(childrenNodes, uischema.Node{
-				Kind: uischema.NodeBadge,
-				Text: sanitizeSingleLine(br, 32),
-				Tone: uischema.ToneNeutral,
-				Icon: "git",
-			})
-		}
-		childrenNodes = append(childrenNodes, uischema.Node{
-			Kind:            uischema.NodeButton,
-			ID:              actID,
-			Label:           txt.btnOpenSession,
-			Icon:            "arrow-up-right",
-			Style:           uischema.StyleGhost,
-			RequiresGesture: true,
-		})
 		rows = append(rows, uischema.Node{
-			Kind:     uischema.NodeRow,
-			Gap:      6,
-			Align:    "center",
-			Wrap:     true,
-			Children: childrenNodes,
+			Kind:  uischema.NodeRow,
+			Gap:   6,
+			Align: "center",
+			Children: []uischema.Node{
+				{Kind: uischema.NodeText, Text: title, Tooltip: tooltip},
+				{Kind: uischema.NodeBadge, Text: statusText, Tone: linkStatusTone(effectiveStatus)},
+				{
+					Kind:            uischema.NodeButton,
+					ID:              actID,
+					Label:           txt.btnOpenSession,
+					Icon:            "arrow-up-right",
+					Style:           uischema.StyleGhost,
+					RequiresGesture: true,
+				},
+			},
 		})
 	}
 
@@ -162,11 +149,11 @@ func buildEnvironmentSectionDocument(locale string, children []SpawnLink) (uisch
 		Badge:         fmt.Sprintf("%d", len(children)),
 		Position:      uischema.EnvPositionAfterTools,
 		Priority:      envSectionOrder,
-		Icon:          "git-fork",
+		Icon:          "message-square-plus",
 		Nodes: []uischema.Node{
 			{
 				Kind:     uischema.NodeStack,
-				Gap:      6,
+				Gap:      2,
 				Children: rows,
 			},
 		},
