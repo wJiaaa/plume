@@ -87,6 +87,10 @@ type Summary struct {
 	MessageCount    int                `json:"messageCount,omitempty"`
 	// PermissionMode 是插件启动这个会话时给它定的权限档位（如拍档自己设的权限）：每轮与全局权限取更严的，只收紧不放宽。
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// PeerInbound 是会话级跨会话来信入站策略收紧（"" 默认 mode_parity | "mode_parity" | "hold" | "refuse"）。
+	PeerInbound string `json:"peerInbound,omitempty"`
+	// PeerGrants 记录用户经 @session:<id> 显式授权的单跳可见对端会话 ID（上限 32，FIFO 淘汰）。
+	PeerGrants []string `json:"peerGrants,omitempty"`
 	// ApprovalScope 是插件开会话或开轮时给的批准共享域（已加上发起插件的 ID），会话里每次工具调用都带着它，
 	// 同一域里的会话可以共用批准过的东西（如同一个拍档群共用批准过的网站）。
 	ApprovalScope string `json:"approvalScope,omitempty"`

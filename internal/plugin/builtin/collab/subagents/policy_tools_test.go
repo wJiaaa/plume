@@ -5,6 +5,7 @@ package subagents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -978,5 +979,151 @@ func TestSubagentOversizeCustomRolePromptClipsTo8KiBAndPreservesAllowTools(t *te
 		if len(c.Text) > pluginapi.MaxContextContributionBytes {
 			t.Fatalf("contribution %q exceeded 8 KiB limit: %d", c.Key, len(c.Text))
 		}
+	}
+}
+
+func TestSubagentResumeSteersRunningAndAppendsQueued(t *testing.T) {
+	fh := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fh, plugintest.WithSessionID("parent-duplex"))
+
+	// 1. 占满 4 个运行槽，并让第 5 个任务进入排队态。
+	var runningIDs []string
+	var runningChildIDs []string
+	for i := 0; i < MaxRunning; i++ {
+		out, err := h.CallTool(ToolTask, map[string]any{
+			"agent":  "explore",
+			"prompt": fmt.Sprintf("initial running %d", i),
+		})
+		if err != nil || out.Result.IsError {
+			t.Fatalf("dispatch running %d failed: out=%+v err=%v", i, out, err)
+		}
+		var det struct {
+			TaskID    string `json:"taskId"`
+			SessionID string `json:"sessionId"`
+		}
+		if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+			t.Fatalf("unmarshal running %d details: %v", i, err)
+		}
+		runningIDs = append(runningIDs, det.TaskID)
+		runningChildIDs = append(runningChildIDs, det.SessionID)
+	}
+	queuedOut, err := h.CallTool(ToolTask, map[string]any{
+		"agent":  "explore",
+		"prompt": "initial queued prompt",
+	})
+	if err != nil || queuedOut.Result.IsError {
+		t.Fatalf("dispatch queued failed: out=%+v err=%v", queuedOut, err)
+	}
+	var queuedDet struct {
+		TaskID string `json:"taskId"`
+	}
+	if err := json.Unmarshal(queuedOut.Result.Details, &queuedDet); err != nil {
+		t.Fatalf("unmarshal queued details: %v", err)
+	}
+
+	// 2. 对运行中子智能体调 task(resume=...)：走非占槽 Start(Steer=true)，不新增第 5 个槽位。
+	steerOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": runningIDs[0],
+		"prompt": "steer extra constraint",
+	})
+	if err != nil || steerOut.Result.IsError || !strings.Contains(steerOut.Result.Content, "Steered running subagent") {
+		t.Fatalf("expected running resume to steer, got out=%+v err=%v", steerOut, err)
+	}
+	fh.mu.Lock()
+	if len(fh.startReqs) != 1 || !fh.startReqs[0].Steer || fh.startReqs[0].SessionID != runningChildIDs[0] || len(fh.launchReqs) != MaxRunning {
+		gotStart, gotLaunch := fh.startReqs, len(fh.launchReqs)
+		fh.mu.Unlock()
+		t.Fatalf("expected 1 Start(Steer=true) for %s and 4 launches, got start=%+v launches=%d", runningChildIDs[0], gotStart, gotLaunch)
+	}
+	fh.mu.Unlock()
+
+	// 3. 对排队态子智能体调 task(resume=...)：原地追加 Prompt 至内存队列与宿主账本，不拆出第 2 条排队任务。
+	appendOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": queuedDet.TaskID,
+		"prompt": "extra queued guidance",
+	})
+	if err != nil || appendOut.Result.IsError || !strings.Contains(appendOut.Result.Content, "Appended instructions to queued") {
+		t.Fatalf("expected queued resume to append prompt, got out=%+v err=%v", appendOut, err)
+	}
+	if qSnap, ok := fh.getTask(queuedDet.TaskID); !ok || !strings.Contains(qSnap.Prompt, "initial queued prompt") || !strings.Contains(qSnap.Prompt, "extra queued guidance") {
+		t.Fatalf("expected merged queued prompt in ledger, got ok=%v snap=%+v", ok, qSnap)
+	}
+
+	// 4. 第 1 个运行中任务完成后推泵第 5 个排队任务，验证 Launch 收到合并后的完整 Prompt 且没有拆出第 6 条任务。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-done-0",
+		SessionID: runningChildIDs[0],
+		TurnID:    "turn-done-0",
+		Outcome:   pluginapi.OutcomeCompleted,
+	}); err != nil {
+		t.Fatalf("EmitHook(EventTurnFinished): %v", err)
+	}
+	launched := waitChan(t, fh.launchCh, "pumped queued task launch")
+	for launched.TaskID != queuedDet.TaskID {
+		launched = waitChan(t, fh.launchCh, "pumped queued task launch")
+	}
+	if !strings.Contains(launched.Prompt, "initial queued prompt") || !strings.Contains(launched.Prompt, "extra queued guidance") {
+		t.Fatalf("pumped queued task launch missing merged prompt: %q", launched.Prompt)
+	}
+
+	// 5. 竞态收敛：运行态 Steer 送达瞬间目标已空闲（Steered=false）时无缝转为续跑并清零旧产物。
+	fh.mu.Lock()
+	fh.steerIdleSessions[runningChildIDs[1]] = true
+	stale := fh.tasks[runningIDs[1]]
+	stale.ResultText = "stale-previous-output"
+	fh.tasks[runningIDs[1]] = stale
+	fh.mu.Unlock()
+	fallbackOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": runningIDs[1],
+		"prompt": "follow-up right after finish",
+	})
+	if err != nil || fallbackOut.Result.IsError || !strings.Contains(fallbackOut.Result.Content, "Resumed subagent") {
+		t.Fatalf("expected idle-race steer fallback to resume cleanly, got out=%+v err=%v", fallbackOut, err)
+	}
+	if afterSnap, ok := fh.getTask(runningIDs[1]); !ok || afterSnap.ResultText != "" {
+		t.Fatalf("resume fallback must clear stale ResultText, got ok=%v snap=%+v", ok, afterSnap)
+	}
+}
+
+func TestSubagentWaitingApprovalBlocksParentSteerAndStop(t *testing.T) {
+	fh := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fh, plugintest.WithSessionID("parent-approval"))
+
+	out, err := h.CallTool(ToolTask, map[string]any{
+		"agent":  "general",
+		"prompt": "run command needing human approval",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch failed: out=%+v err=%v", out, err)
+	}
+	var det struct {
+		TaskID    string `json:"taskId"`
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+		t.Fatalf("unmarshal details: %v", err)
+	}
+
+	fh.mu.Lock()
+	fh.waitingApproval[det.SessionID] = true
+	fh.mu.Unlock()
+
+	// 1. 卡人工审批态：父 AI task(resume=...) 插话必须被拒绝并返回引导文案。
+	steerOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": det.TaskID,
+		"prompt": "keep going",
+	})
+	if err != nil || !steerOut.Result.IsError || !strings.Contains(steerOut.Result.Content, "waiting for human approval") {
+		t.Fatalf("expected waiting-approval steer refusal, got out=%+v err=%v", steerOut, err)
+	}
+
+	// 2. 卡人工审批态：父 AI stop_subagent 必须被拒绝，且不得覆写任务运行态。
+	stopOut, err := h.CallTool(ToolStopSubagent, map[string]any{"id": det.TaskID})
+	if err != nil || !stopOut.Result.IsError || !strings.Contains(stopOut.Result.Content, "waiting for human approval") {
+		t.Fatalf("expected waiting-approval stop_subagent refusal, got out=%+v err=%v", stopOut, err)
+	}
+	if snap, ok := fh.getTask(det.TaskID); !ok || snap.State != pluginapi.CollabTaskStateRunning {
+		t.Fatalf("rejected stop_subagent must preserve running state, got ok=%v snap=%+v", ok, snap)
 	}
 }

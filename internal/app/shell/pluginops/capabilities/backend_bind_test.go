@@ -403,7 +403,8 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	)
 	backend := NewBackend(BackendDeps{RT: rt, Store: store, DataDir: dataDir})
 	desktop := NewDesktop(backend, DesktopDeps{
-		App: app,
+		App:          app,
+		ActiveTurnID: func(sid string) string { return "turn-active-" + sid },
 		SendToSession: func(sid, text string, deliver commands.Delivery) (string, error) {
 			if deliver == commands.DeliverySteer {
 				steeredText = sid + ":" + text
@@ -464,7 +465,8 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		t.Fatalf("Complete failed: %+v err=%v", comp, err)
 	}
 	live := desktop.LiveStatuses(ctx, []string{"s1"})
-	if !live["s1"].Running || !live["s1"].WaitingApproval || live["s1"].WaitingReason != "Run tests" {
+	if !live["s1"].Running || live["s1"].ActiveTurnID != "turn-active-s1" || !live["s1"].WaitingApproval || live["s1"].WaitingReason != "Run tests" ||
+		live["s1"].Permission != string(agent.PermissionAuto) || live["s1"].InboundPolicy != delivery.InboundPolicyModeParity {
 		t.Fatalf("LiveStatuses mismatch: %+v", live)
 	}
 

@@ -34,6 +34,7 @@ const (
 // SessionWrite 通知宿主对账已提交的会话变更。新建、归档和删除额外携带生命周期收尾所需的目标与删前快照。
 type SessionWrite struct {
 	Created          *session.Summary
+	Updated          *session.Summary
 	CreatorPluginID  string
 	Archive          *session.ArchiveChange
 	DeletedIDs       []string
@@ -451,6 +452,8 @@ func (h *sessionHandler) handleWrite(ctx context.Context, req capgate.Request) (
 		return h.writeCreate(ctx, req)
 	case "settitle", "set_title":
 		return h.writeSetTitle(ctx, req)
+	case "setpeerinbound", "set_peer_inbound":
+		return h.writeSetPeerInbound(ctx, req)
 	case "archive":
 		return h.writeArchive(ctx, req)
 	case "delete":

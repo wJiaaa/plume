@@ -32,21 +32,23 @@ type Deps struct {
 	SyncStageGeometry           func()
 	OnSplitPaneFocusChanged     func(sessionID string)
 	OnSplitSessionOpened        func(sessionID string)
+	OpenHiddenSession           func(sessionID string) bool
 
 	// 跨包与外部域协同窄回调（由组合根单向注入，禁止经组合根绕回 sessionctl）。
-	OnWorkspaceMutated        func(cwd string, paths ...string)
-	OnSessionDeletedUI        func(sessionID string)
-	ForgetTurnSyncSession     func(sessionID string)
-	ClearSubagentTabs         func(sessionID string)
-	OnSessionArchivedRuntime  func(sessionID string)
-	OnStageSessionDeleted     func(sessionID string)
-	OnStageSessionArchived    func(sessionID string, archived bool)
-	PublishLifecycleHook      func(ev pluginapi.HookEvent)
-	PublishSessionDeletedHook func(sessionID, owner, cwd string)
-	OnSessionDeletedNotify    func(sessionID string)
-	RunWorktreeInit           func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
-	AppVersionString          func() string
-	PluginCatalogSnapshot     func() []DiagnosticPluginInfo
+	OnWorkspaceMutated          func(cwd string, paths ...string)
+	OnSessionDeletedUI          func(sessionID string)
+	ForgetTurnSyncSession       func(sessionID string)
+	ClearSubagentTabs           func(sessionID string)
+	OnSessionArchivedRuntime    func(sessionID string)
+	OnStageSessionDeleted       func(sessionID string)
+	OnStageSessionArchived      func(sessionID string, archived bool)
+	OnSessionPeerInboundChanged func(sessionID string)
+	PublishLifecycleHook        func(ev pluginapi.HookEvent)
+	PublishSessionDeletedHook   func(sessionID, owner, cwd string)
+	OnSessionDeletedNotify      func(sessionID string)
+	RunWorktreeInit             func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	AppVersionString            func() string
+	PluginCatalogSnapshot       func() []DiagnosticPluginInfo
 
 	SidebarProj  *sidebarproj.Host
 	SidebarSess  *sidebarsess.Host

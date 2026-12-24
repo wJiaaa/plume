@@ -420,8 +420,8 @@ func TestSubsessionAndTaskDTOJSONRoundtrip(t *testing.T) {
 
 	pairs := map[string][2]any{
 		"LaunchResp":   {launchResp, &SubsessionLaunchResponse{}},
-		"StartReq":     {SubsessionStartRequest{SessionID: "child-1", Prompt: "go", Model: "m1", TaskID: "task-1"}, &SubsessionStartRequest{}},
-		"StartResp":    {SubsessionStartResponse{OK: true, SessionID: "child-1", TurnID: "turn-1", Result: json.RawMessage(`{"accepted":true}`)}, &SubsessionStartResponse{}},
+		"StartReq":     {SubsessionStartRequest{SessionID: "child-1", Prompt: "go", Model: "m1", TaskID: "task-1", PeerInbound: "mode_parity", Steer: true}, &SubsessionStartRequest{}},
+		"StartResp":    {SubsessionStartResponse{OK: true, SessionID: "child-1", TurnID: "turn-1", Steered: true, Result: json.RawMessage(`{"accepted":true}`)}, &SubsessionStartResponse{}},
 		"WaitReq":      {SubsessionWaitRequest{SessionID: "child-1", TaskID: "task-1", TimeoutMs: 5000}, &SubsessionWaitRequest{}},
 		"WaitResp":     {waitResp, &SubsessionWaitResponse{}},
 		"ReportReq":    {SubsessionReportRequest{SessionID: "child-1", TaskID: "task-1"}, &SubsessionReportRequest{}},

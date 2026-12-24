@@ -166,7 +166,9 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 		}
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
-		if d.App != nil && d.App.RT != nil && d.App.RT.Collab != nil {
+		// 仅人类主动插话（Origin 与 FromPlugin 均为空）才升格为 CauseHuman；父会话 AI 对子会话插话严禁提权。
+		if d.App != nil && d.App.RT != nil && d.App.RT.Collab != nil &&
+			strings.TrimSpace(item.Origin) == "" && strings.TrimSpace(item.FromPlugin) == "" {
 			d.App.RT.Collab.PromoteHumanSteer(d.SessionID)
 		}
 		copied := item

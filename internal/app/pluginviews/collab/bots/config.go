@@ -14,7 +14,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
@@ -33,25 +32,13 @@ const (
 	autoSaveDelay = 600 * time.Millisecond
 )
 
-// formValues 是配置页里自动保存写回插件的字段。
-type formValues struct {
-	Name         string
-	Avatar       string
-	Description  string
-	Instructions string
-	Permission   string
-}
-
-func valuesOf(b botRecord) formValues {
-	return formValues{Name: b.Name, Avatar: b.Avatar, Description: b.Description, Instructions: b.Instructions, Permission: b.Permission}
-}
-
 type configForm struct {
 	p     *pageCtrl
 	botID string
 
 	name, desc, instr, avatar *ui.Signal[string]
 	perm                      *ui.Signal[int]
+	peerContact               *ui.Signal[bool]
 	saved                     *ui.Signal[formValues]
 	ready, busy, avatarOpen   *ui.Signal[bool]
 	// saveErr 是上一次自动保存失败的原因，空表示没问题。
@@ -72,28 +59,43 @@ func newConfigForm(p *pageCtrl, botID string) *configForm {
 	b, _ := p.ws.botByID(botID)
 	init := valuesOf(b)
 	return &configForm{
-		p:          p,
-		botID:      botID,
-		name:       ui.NewSignal(init.Name),
-		desc:       ui.NewSignal(init.Description),
-		instr:      ui.NewSignal(init.Instructions),
-		avatar:     ui.NewSignal(init.Avatar),
-		perm:       ui.NewSignal(permIndex(init.Permission)),
-		saved:      ui.NewSignal(init),
-		ready:      ui.NewSignal(false),
-		busy:       ui.NewSignal(false),
-		saveErr:    ui.NewSignal(""),
-		avatarOpen: ui.NewSignal(false),
-		lastPerm:   permIndex(init.Permission),
+		p:           p,
+		botID:       botID,
+		name:        ui.NewSignal(init.Name),
+		desc:        ui.NewSignal(init.Description),
+		instr:       ui.NewSignal(init.Instructions),
+		avatar:      ui.NewSignal(init.Avatar),
+		perm:        ui.NewSignal(permIndex(init.Permission)),
+		peerContact: ui.NewSignal(init.AllowPeerContact),
+		saved:       ui.NewSignal(init),
+		ready:       ui.NewSignal(false),
+		busy:        ui.NewSignal(false),
+		saveErr:     ui.NewSignal(""),
+		avatarOpen:  ui.NewSignal(false),
+		lastPerm:    permIndex(init.Permission),
 	}
 }
 
 func (f *configForm) current() formValues {
-	return formValues{Name: f.name.Get(), Avatar: f.avatar.Get(), Description: f.desc.Get(), Instructions: f.instr.Get(), Permission: permValue(f.perm.Get())}
+	return formValues{
+		Name:             f.name.Get(),
+		Avatar:           f.avatar.Get(),
+		Description:      f.desc.Get(),
+		Instructions:     f.instr.Get(),
+		Permission:       permValue(f.perm.Get()),
+		AllowPeerContact: f.peerContact.Get(),
+	}
 }
 
 func (f *configForm) peek() formValues {
-	return formValues{Name: f.name.Peek(), Avatar: f.avatar.Peek(), Description: f.desc.Peek(), Instructions: f.instr.Peek(), Permission: permValue(f.perm.Peek())}
+	return formValues{
+		Name:             f.name.Peek(),
+		Avatar:           f.avatar.Peek(),
+		Description:      f.desc.Peek(),
+		Instructions:     f.instr.Peek(),
+		Permission:       permValue(f.perm.Peek()),
+		AllowPeerContact: f.peerContact.Peek(),
+	}
 }
 
 // normalized 是插件保存后会得到的样子，规则与插件 records.go 一致：名称和描述压成一行，指令去掉首尾空白。
@@ -168,6 +170,7 @@ func (f *configForm) build() {
 					table.ReactiveSectionBlock(nil, nil, func() {
 						f.buildModelRow()
 						f.buildPermission()
+						f.buildPeerContact()
 					})
 					buildInstructionsField("bots-cfg-instr-"+id, f.instr, 200, 420, true)
 					newMemorySection(f.p, id).build()
@@ -222,28 +225,6 @@ func (f *configForm) buildIdentity() {
 					Ref(&f.descEl)
 			})
 		})
-	})
-}
-
-// buildAvatarButton 渲染可点的圆形头像，点开小动物选择浮层；配置页和新建弹窗共用。
-func buildAvatarButton(key string, deps hostKit, avatarKey func() string, size float32, open *ui.Signal[bool], anchor *ui.Element) {
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:         key,
-		Label:       locales.BotsChooseAvatar,
-		Tooltip:     locales.BotsChooseAvatar,
-		Tone:        primitive.ToneGhost,
-		Radius:      primitive.RadiusPill,
-		Width:       size + 8,
-		Height:      size + 8,
-		Align:       s.Center,
-		Justify:     s.Center,
-		HasExpanded: true,
-		Expanded:    open.Get,
-		Ref:         anchor,
-		OnClick:     func() { open.Set(!open.Peek()) },
-		Children: func(primitive.InteractiveState) {
-			buildAvatar(key+"-av", deps, avatarKey, size)
-		},
 	})
 }
 
@@ -491,6 +472,18 @@ func (f *configForm) buildPermission() {
 	})
 }
 
+// buildPeerContact 渲染「允许工作区会话联络」开关（默认关闭，开启后允许同工作区会话发现并与拍档互通）。
+func (f *configForm) buildPeerContact() {
+	id := f.botID
+	table.ReactiveSettingRowWithIcon(icons.Mail, locales.BotsFieldPeerContact, locales.BotsPeerContactDetail, func() {
+		ui.DynamicOn(func() bool { return f.busy.Get() || !f.ready.Get() }, func(disabled bool) {
+			form.SwitchDisabled("bots-cfg-peer-"+id, locales.BotsFieldPeerContact, f.peerContact, disabled, func(on bool) {
+				f.peerContact.Set(on)
+			})
+		})
+	})
+}
+
 // buildSaveError 在自动保存失败时于底部说明原因并给出「重试」；改动一直留在表单里，再改也会重试。
 func (f *configForm) buildSaveError() {
 	r := theme.Reader()
@@ -587,6 +580,9 @@ func (f *configForm) applyRecord(b botRecord, baseline formValues) {
 		f.perm.Set(permIndex(next.Permission))
 		f.lastPerm = permIndex(next.Permission)
 	}
+	if f.peerContact.Peek() == baseline.AllowPeerContact && next.AllowPeerContact != prev.AllowPeerContact {
+		f.peerContact.Set(next.AllowPeerContact)
+	}
 	f.saved.Set(next)
 	f.ready.Set(true)
 }
@@ -611,6 +607,10 @@ func (f *configForm) save() {
 	pick(&patch.Description, cur.Description, saved.Description)
 	pick(&patch.Instructions, cur.Instructions, saved.Instructions)
 	pick(&patch.Permission, cur.Permission, saved.Permission)
+	if cur.AllowPeerContact != saved.AllowPeerContact {
+		v := cur.AllowPeerContact
+		patch.AllowPeerContact = &v
+	}
 	f.busy.Set(true)
 	sent := f.peek()
 	callRPC(f.p.view, rpcUpdate, patch, func(raw json.RawMessage, err error) {

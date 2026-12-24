@@ -21,6 +21,12 @@ const (
 	ToolReadSession = "read_session"
 	// ToolSendMessage 向目标可见会话投递单向互通来信。
 	ToolSendMessage = "send_message"
+	// ToolDetachSession 将独立工作树派生会话从直属源会话解绑（保留 forkedFrom）。
+	ToolDetachSession = "detach_session"
+	// ToolSearchSessions 在当前可见同伴会话集合内按关键词搜索历史消息摘要。
+	ToolSearchSessions = "search_sessions"
+	// ToolStopSession 由直属源会话请求停止运行中且未卡人工审批的派生会话。
+	ToolStopSession = "stop_session"
 
 	// OriginSectionID 标识派生会话的静态来源指引贡献键，参与 S3 稳定前缀缓存。
 	OriginSectionID = "sessions.origin"
@@ -40,8 +46,8 @@ const (
 	DefaultMaxChars = 12000
 	// MaxReadChars 限制 read_session 单页可读字符预算上限。
 	MaxReadChars = 100000
-	// FatesKept 是宿主回执账本与插件内存缓存保留的最新回执上限。
-	FatesKept = 500
+	// FatesKept 复用 pluginapi.PeerFatesKept 权威保留上限常量。
+	FatesKept = pluginapi.PeerFatesKept
 	// PeerPairLRULimit 是宿主令牌桶限流器维护的定向会话对上限。
 	PeerPairLRULimit = 256
 
@@ -88,42 +94,50 @@ func NormalizeSessionStatus(raw string) SessionStatus {
 	}
 }
 
-// SentStatus 表示发信回执卡片面向用户的五档实时状态。
+// SentStatus 表示发信回执卡片面向用户的实时状态。
 type SentStatus string
 
 const (
 	// SentQueued 表示来信已受理入队，等待目标会话消费。
 	SentQueued SentStatus = "queued"
-	// SentHeld 表示来信因对方已停下或达自动唤醒上限而暂存，待用户下次开口读取。
+	// SentAwaiting 表示来信因权限对等（Mode Parity）升权或 hold 策略暂扣，等待人工审批放行。
+	SentAwaiting SentStatus = "awaiting"
+	// SentHeld 表示来信因对方已停下、重启保信或达自动唤醒上限而暂存，待用户下次开口读取。
 	SentHeld SentStatus = "held"
 	// SentDelivered 表示来信已被目标会话读取送达。
 	SentDelivered SentStatus = "delivered"
 	// SentReplied 表示目标会话已回信或通过自动汇报结清该来信。
 	SentReplied SentStatus = "replied"
+	// SentRefused 表示来信被策略拒收、用户拒收或因对方收件箱满而被拒。
+	SentRefused SentStatus = "refused"
 	// SentUndelivered 表示来信未能送达（目标关闭/归档/删除或投递失败）。
 	SentUndelivered SentStatus = "undelivered"
 )
 
-// MapFateToSentStatus 将底层信件命运枚举归一为面向用户的五档发信状态。
+// MapFateToSentStatus 将底层信件命运枚举归一为面向用户的发信状态。
 func MapFateToSentStatus(fate string) SentStatus {
 	switch strings.ToLower(strings.TrimSpace(fate)) {
-	case "replied":
+	case pluginapi.PeerFateReplied:
 		return SentReplied
-	case "read", "delivered":
+	case pluginapi.PeerFateRead, "delivered":
 		return SentDelivered
-	case "held":
+	case pluginapi.PeerFateAwaiting:
+		return SentAwaiting
+	case pluginapi.PeerFateHeld:
 		return SentHeld
-	case "dropped", "closed", "undelivered", "failed":
+	case pluginapi.PeerFateRefused:
+		return SentRefused
+	case pluginapi.PeerFateClosed, "undelivered", "failed":
 		return SentUndelivered
 	default:
 		return SentQueued
 	}
 }
 
-// IsSessionTool 报告 toolName 是否属于 plume.sessions 注册的三个工具之一。
+// IsSessionTool 报告 toolName 是否属于 plume.sessions 注册的会话互通与治理工具之一。
 func IsSessionTool(toolName string) bool {
 	switch toolName {
-	case ToolListSessions, ToolReadSession, ToolSendMessage:
+	case ToolListSessions, ToolReadSession, ToolSendMessage, ToolDetachSession, ToolSearchSessions, ToolStopSession:
 		return true
 	default:
 		return false
@@ -143,13 +157,15 @@ type ListedSession struct {
 	CurrentTodo   string        `json:"currentTodo,omitempty"`
 }
 
-// ReceiptStats 汇总当前回执账本中的五态回执计数与活跃限流定向会话对计数。
+// ReceiptStats 汇总当前回执账本中的脱敏聚合回执计数与活跃限流定向会话对计数。
 type ReceiptStats struct {
 	Total       int `json:"total"`
 	Queued      int `json:"queued"`
+	Awaiting    int `json:"awaiting"`
 	Held        int `json:"held"`
 	Delivered   int `json:"delivered"`
 	Replied     int `json:"replied"`
+	Refused     int `json:"refused"`
 	Undelivered int `json:"undelivered"`
 	ActivePairs int `json:"activePairs"`
 	MaxPairs    int `json:"maxPairs"`
@@ -218,16 +234,38 @@ var (
 	sendMessageSchema = json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"to": {
-				"type": "string",
-				"description": "Target session ID, short name, or unique title prefix."
-			},
-			"message": {
-				"type": "string",
-				"description": "Message body (max 20000 Unicode chars)."
-			}
+			"to": {"type": "string", "description": "Target session ID, short name, or unique title prefix."},
+			"message": {"type": "string", "description": "Message body (max 20000 Unicode chars)."}
 		},
 		"required": ["to", "message"]
+	}`)
+
+	detachSessionSchema = json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"to": {"type": "string", "description": "Spawned session reference (or \"self\") to detach from its direct origin. Only isolated worktree AI-spawned sessions may be detached."}
+		},
+		"required": ["to"]
+	}`)
+
+	searchSessionsSchema = json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"query": {"type": "string", "description": "Case-insensitive space-separated AND keywords to search across visible peer sessions."},
+			"limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Maximum number of hits to return (default 20, max 20)."},
+			"linked": {"type": "boolean", "description": "When true, search only sessions in the same linked spawn group."}
+		},
+		"required": ["query"]
+	}`)
+
+	stopSessionSchema = json.RawMessage(`{
+		"type": "object",
+		"properties": {
+			"to": {"type": "string", "description": "Direct spawned session reference to stop."},
+			"turnId": {"type": "string", "description": "Optional active turnId guard to avoid stopping a newer turn."},
+			"reason": {"type": "string", "description": "Optional brief reason for stopping the spawned session."}
+		},
+		"required": ["to"]
 	}`)
 )
 
@@ -236,9 +274,11 @@ type uiTexts struct {
 	pluginDesc string
 
 	stateQueued      string
+	stateAwaiting    string
 	stateHeld        string
 	stateDelivered   string
 	stateReplied     string
+	stateRefused     string
 	stateUndelivered string
 
 	settingsStatsTitle      string
@@ -257,9 +297,11 @@ var zhTexts = uiTexts{
 	pluginDesc: "允许同项目、同 Git 仓库或同源派生链的未归档顶层会话互相查阅、无打扰只读与单向发信。",
 
 	stateQueued:      "排队中",
+	stateAwaiting:    "等待批准",
 	stateHeld:        "等对方开口",
 	stateDelivered:   "已送达",
 	stateReplied:     "已回复",
+	stateRefused:     "已拒收",
 	stateUndelivered: "未送达",
 
 	settingsStatsTitle:      "活跃回执统计",
@@ -288,9 +330,11 @@ var enTexts = uiTexts{
 	pluginDesc: "Allow unarchived top-level sessions in the same project, Git repository, or linked spawn group to list, read, and message each other.",
 
 	stateQueued:      "Queued",
+	stateAwaiting:    "Awaiting approval",
 	stateHeld:        "Waiting for user",
 	stateDelivered:   "Delivered",
 	stateReplied:     "Replied",
+	stateRefused:     "Refused",
 	stateUndelivered: "Undelivered",
 
 	settingsStatsTitle:      "Active Receipt Statistics",
@@ -396,6 +440,28 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				ReadOnly:     false,
 				TopLevelOnly: true,
 				InputSchema:  sendMessageSchema,
+			},
+			{
+				Name:         ToolDetachSession,
+				Description:  "Detach an isolated-worktree AI-spawned session from its direct origin (clearing spawnedFrom while preserving forkedFrom).",
+				ReadOnly:     false,
+				TopLevelOnly: true,
+				InputSchema:  detachSessionSchema,
+			},
+			{
+				Name:         ToolSearchSessions,
+				Description:  "Search recent history across visible peer sessions (up to 30 sessions, 20 sanitized hits) without interrupting them.",
+				Kind:         "search",
+				ReadOnly:     true,
+				TopLevelOnly: true,
+				InputSchema:  searchSessionsSchema,
+			},
+			{
+				Name:         ToolStopSession,
+				Description:  "Stop a running direct spawned session (refused if waiting for human approval or if the active turnId changed).",
+				ReadOnly:     false,
+				TopLevelOnly: true,
+				InputSchema:  stopSessionSchema,
 			},
 		},
 		Commands: buildCommandDecls(pluginapi.LocaleZhHans),
@@ -507,9 +573,11 @@ func buildSettingsDocument(locale string, stats ReceiptStats) uischema.Document 
 						Wrap:  true,
 						Children: []uischema.Node{
 							{Kind: uischema.NodeBadge, Text: fmt.Sprintf("%s %d", txt.stateQueued, stats.Queued), Tone: uischema.ToneInfo},
+							{Kind: uischema.NodeBadge, Text: fmt.Sprintf("%s %d", txt.stateAwaiting, stats.Awaiting), Tone: uischema.ToneWarning},
 							{Kind: uischema.NodeBadge, Text: fmt.Sprintf("%s %d", txt.stateHeld, stats.Held), Tone: uischema.ToneWarning},
 							{Kind: uischema.NodeBadge, Text: fmt.Sprintf("%s %d", txt.stateDelivered, stats.Delivered), Tone: uischema.ToneSuccess},
 							{Kind: uischema.NodeBadge, Text: fmt.Sprintf("%s %d", txt.stateReplied, stats.Replied), Tone: uischema.ToneSuccess},
+							{Kind: uischema.NodeBadge, Text: fmt.Sprintf("%s %d", txt.stateRefused, stats.Refused), Tone: uischema.ToneDanger},
 							{Kind: uischema.NodeBadge, Text: fmt.Sprintf("%s %d", txt.stateUndelivered, stats.Undelivered), Tone: uischema.ToneDanger},
 						},
 					},

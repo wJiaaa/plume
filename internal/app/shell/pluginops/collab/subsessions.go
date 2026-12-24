@@ -32,17 +32,21 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 		return
 	}
 	cfg := subsessions.CollabSubsessionConfig{
-		Store:           store,
-		WorktreeCoord:   h.deps.WorktreeCoord,
-		SessionOps:      deps.SessionOps,
-		ApplyRolePolicy: h.roles.ApplyForStore(store),
-		ClearRolePolicy: h.roles.Clear,
-		HasRolePolicy:   h.roles.Has,
-		StartTurn:       h.StartSubsessionTurn,
-		StopSession:     h.StopSessionSync,
-		OnOfferPending:  h.OnSpawnOfferPending,
-		OnOfferResolved: h.OnSpawnOfferResolved,
+		Store:             store,
+		WorktreeCoord:     h.deps.WorktreeCoord,
+		SessionOps:        deps.SessionOps,
+		ApplyRolePolicy:   h.roles.ApplyForStore(store),
+		ClearRolePolicy:   h.roles.Clear,
+		HasRolePolicy:     h.roles.Has,
+		StartTurn:         h.StartSubsessionTurn,
+		SteerTurn:         h.SteerSubsessionTurn,
+		IsWaitingApproval: h.IsSessionWaitingApprovalSync,
+		StopSession:       h.StopSessionSync,
+		OnOfferPending:    h.OnSpawnOfferPending,
+		OnOfferResolved:   h.OnSpawnOfferResolved,
 	}
+	deps.WorktreeCoord = h.deps.WorktreeCoord
+	deps.StopSessionSync = h.StopSessionExpectedTurnSync
 	if h.rt != nil && h.rt.Collab != nil {
 		c := h.rt.Collab
 		cfg.TaskLedger = c.Tasks()

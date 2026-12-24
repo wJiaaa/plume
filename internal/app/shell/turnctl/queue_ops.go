@@ -424,7 +424,9 @@ func (t *Controller) trySteerActiveEngineTurn(view *state.SessionView, item sess
 
 func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *state.SessionView, run turnengine.ActiveRun, item session.QueueItem) {
 	rt := t.App.RT
-	promoteHumanSteer(rt, run.SessionID)
+	if strings.TrimSpace(item.Origin) == "" && strings.TrimSpace(item.FromPlugin) == "" {
+		promoteHumanSteer(rt, run.SessionID)
+	}
 	if run.Acc != nil {
 		res := run.Acc.AcceptSteer(parentCtx, rt.Data.Store, run.SessionID, item)
 		if res.Handled {
@@ -539,6 +541,8 @@ func (t *Controller) dispatchSteeredBubbleWithResult(view *state.SessionView, it
 		user := t.NewMessage(true, item.Text, now)
 		user.ClientID = item.ID
 		user.DisplayText = item.DisplayText
+		user.Origin = item.Origin
+		user.FromPlugin = item.FromPlugin
 		user.Seq = seq
 		user.Steered = true
 		user.Done = true

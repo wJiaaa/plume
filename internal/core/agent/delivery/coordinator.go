@@ -260,7 +260,7 @@ func (c *Coordinator) SetHubCallbacks(cb CollabHubCallbacks) {
 
 // BeginTurn 在单轮通过启动守卫后绑定唯一 (sessionID, turnID) 与必填触发来源；
 // 传入空 By 时强制归一化为 CauseRuntime，绝不默认提权为 CauseHuman。
-// 当来源为 CauseHuman 时，同步解除会话停止态并清零连续自动唤醒计数。
+// 当来源为 CauseHuman 时，自动签发全新因果链令牌并解除会话停止态。
 func (c *Coordinator) BeginTurn(sessionID, turnID string, cause TurnCause) TurnCause {
 	if cause.By == "" {
 		cause.By = CauseRuntime
@@ -275,12 +275,11 @@ func (c *Coordinator) BeginTurn(sessionID, turnID string, cause TurnCause) TurnC
 	}
 	if cause.By == CauseHuman && c.hub != nil {
 		c.hub.SetStopped(sid, false)
-		c.hub.RecordHumanTurn(sid)
 	}
 	return cause
 }
 
-// PromoteHumanSteer 在人类于运行中发出插话或提升排队项为 Steer 时，将当前活跃轮次升格为 CauseHuman 并复位自动唤醒计数。
+// PromoteHumanSteer 在人类于运行中发出插话或提升排队项为 Steer 时，将当前活跃轮次升格为 CauseHuman、签发新链令牌并解除停止态。
 func (c *Coordinator) PromoteHumanSteer(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if c == nil || sid == "" || c.closed.Load() {
@@ -291,8 +290,44 @@ func (c *Coordinator) PromoteHumanSteer(sessionID string) {
 	}
 	if c.hub != nil {
 		c.hub.SetStopped(sid, false)
-		c.hub.RecordHumanTurn(sid)
 	}
+}
+
+// ApproveLetter 人工放行一封处于 LetterAwaiting 状态的跨会话来信（Trusted=true）并送入 CollabHub 调度。
+func (c *Coordinator) ApproveLetter(letterID string) (PeerLetter, bool) {
+	if c == nil || c.closed.Load() || c.ledger == nil {
+		return PeerLetter{}, false
+	}
+	letter, ok := c.ledger.ApproveLetter(letterID)
+	if !ok {
+		return PeerLetter{}, false
+	}
+	if c.hub != nil {
+		c.hub.EnqueueLetter(letter)
+	}
+	return letter, true
+}
+
+// RefuseLetter 人工拒收一封处于 LetterAwaiting 状态的跨会话来信。
+func (c *Coordinator) RefuseLetter(letterID, reason string) bool {
+	if c == nil || c.closed.Load() || c.ledger == nil {
+		return false
+	}
+	return c.ledger.RefuseLetter(letterID, reason)
+}
+
+// RejudgeAwaiting 在会话切换权限档位或来信策略后，重判全部 awaiting 来信并将新放行项送入 CollabHub。
+func (c *Coordinator) RejudgeAwaiting(sessionID string, policy InboundPolicy, toMode string) []PeerLetter {
+	if c == nil || c.closed.Load() || c.ledger == nil {
+		return nil
+	}
+	promoted := c.ledger.RejudgeAwaiting(sessionID, policy, toMode)
+	if c.hub != nil {
+		for _, letter := range promoted {
+			c.hub.EnqueueLetter(letter)
+		}
+	}
+	return promoted
 }
 
 // OnSessionTruncated 在父会话撤回或编辑截断时，级联取消 TaskLedger 与 ChildTaskTracker 下全部活跃任务。
@@ -393,6 +428,11 @@ func (c *Coordinator) Close() {
 		}
 		if c.hub != nil {
 			c.hub.Close()
+		}
+		if c.ledger != nil {
+			if err := c.ledger.Close(); err != nil {
+				log.Printf("plume: close letter ledger failed: %v", err)
+			}
 		}
 		if c.tasks != nil {
 			if err := c.tasks.Close(); err != nil {

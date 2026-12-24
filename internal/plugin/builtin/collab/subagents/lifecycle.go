@@ -115,6 +115,17 @@ func (s *subagentsService) executeResumeTask(
 		return pluginapi.CollabTaskSnapshot{}, pluginapi.NewError(pluginapi.CodeCancelled, "parent session epoch advanced before resume")
 	}
 
+	// 开轮前先清零本地旧产物快照，防止极快结束的新一轮误拾上一轮残留 ResultText/Yielded。
+	cleanPrev := prev
+	cleanPrev.State = pluginapi.CollabTaskStateRunning
+	cleanPrev.StopReason = ""
+	cleanPrev.Error = ""
+	cleanPrev.ResultText = ""
+	cleanPrev.Yielded = nil
+	cleanPrev.YieldWarnings = nil
+	cleanPrev.FinishedAt = 0
+	s.cacheTaskSnapshot(cleanPrev)
+
 	_, err := host.Subsessions().Start(ctx, pluginapi.SubsessionStartRequest{
 		SessionID:      item.ResumeSessionID,
 		Prompt:         item.Prompt,
@@ -124,22 +135,42 @@ func (s *subagentsService) executeResumeTask(
 		TaskID:         item.TaskID,
 	})
 	if err != nil {
+		s.cacheTaskSnapshot(prev)
 		return pluginapi.CollabTaskSnapshot{}, err
 	}
 
+	return s.finalizeResumedSnapshot(ctx, host, item, prev), nil
+}
+
+func (s *subagentsService) finalizeResumedSnapshot(
+	ctx context.Context,
+	host *pluginsdk.Host,
+	item *queuedTask,
+	prev pluginapi.CollabTaskSnapshot,
+) pluginapi.CollabTaskSnapshot {
 	nowMs := s.nowMs()
 	reported := false
 	resumedCount := prev.ResumedCount + 1
 	snap := prev
 	snap.State = pluginapi.CollabTaskStateRunning
+	snap.StopReason = ""
+	snap.Error = ""
+	snap.ResultText = ""
+	snap.Yielded = nil
+	snap.YieldWarnings = nil
+	snap.FinishedAt = 0
+	snap.Prompt = item.Prompt
 	snap.ResumedCount = resumedCount
 	snap.Reported = &reported
 	snap.UpdatedAt = nowMs
+	empty := ""
 	if up, uerr := host.Subsessions().UpdateTask(ctx, pluginapi.SubsessionUpdateTaskRequest{
 		TaskID:          item.TaskID,
 		ParentSessionID: item.ParentSessionID,
 		ChildSessionID:  item.ResumeSessionID,
 		State:           pluginapi.CollabTaskStateRunning,
+		Error:           &empty,
+		ResultText:      &empty,
 		Reported:        &reported,
 		ResumedCount:    &resumedCount,
 	}); uerr == nil && up.Task.ID != "" {
@@ -147,7 +178,23 @@ func (s *subagentsService) executeResumeTask(
 	}
 
 	s.registerActiveRun(item, snap)
-	return snap, nil
+	return snap
+}
+
+func (s *subagentsService) appendQueuedPrompt(parentID, taskID, extra string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, item := range s.queueByPar[parentID] {
+		if item.TaskID == taskID {
+			if strings.TrimSpace(item.Prompt) == "" {
+				item.Prompt = extra
+			} else {
+				item.Prompt = item.Prompt + "\n\n" + extra
+			}
+			return item.Prompt, true
+		}
+	}
+	return "", false
 }
 
 func (s *subagentsService) registerActiveRun(item *queuedTask, snap pluginapi.CollabTaskSnapshot) {
@@ -187,11 +234,6 @@ func (s *subagentsService) stopTask(
 	task pluginapi.CollabTaskSnapshot,
 	reason string,
 ) (pluginapi.CollabTaskSnapshot, error) {
-	wasQueued := s.removeQueuedTask(parentID, task.ID)
-	if !wasQueued {
-		s.releaseRunningSlot(parentID, task.ID)
-	}
-
 	if host != nil {
 		resp, err := host.Subsessions().CancelTask(ctx, pluginapi.SubsessionCancelTaskRequest{
 			TaskID:          task.ID,
@@ -206,6 +248,11 @@ func (s *subagentsService) stopTask(
 		if resp.Task != nil && resp.Task.ID != "" {
 			task = *resp.Task
 		}
+	}
+
+	wasQueued := s.removeQueuedTask(parentID, task.ID)
+	if !wasQueued {
+		s.releaseRunningSlot(parentID, task.ID)
 	}
 
 	task.State = pluginapi.CollabTaskStateStopped

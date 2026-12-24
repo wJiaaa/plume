@@ -12,8 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -438,7 +440,7 @@ func (h *sessionHandler) enforceOwnedWrite(ctx context.Context, req capgate.Requ
 	if capgate.CapabilityScope(req.Caller, pluginapi.CapSessionsWrite) != "owned-lifecycle" {
 		return nil
 	}
-	if action != "stop" && action != "archive" {
+	if action != "stop" && action != "archive" && action != "setpeerinbound" && action != "set_peer_inbound" {
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("sessions.write action %q denied under owned-lifecycle scope", action))
 	}
 	sid, err := resolvePayloadSessionID(req.Payload, req.SessionID)
@@ -446,6 +448,49 @@ func (h *sessionHandler) enforceOwnedWrite(ctx context.Context, req capgate.Requ
 		return err
 	}
 	return requireOwnedSessionByStore(ctx, h.deps.Store, req.Caller, sid)
+}
+
+func (h *sessionHandler) writeSetPeerInbound(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	store, err := h.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		SessionID   *string `json:"sessionId,omitempty"`
+		PeerInbound string  `json:"peerInbound"`
+	}
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	sid, err := resolveSessionID(in.SessionID, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := subsessions.NormalizePluginPeerInbound(in.PeerInbound)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := store.SetPeerInbound(ctx, sid, policy)
+	if err != nil {
+		return nil, capimpl.MapErr(ctx, err)
+	}
+	if h.deps.LetterLedger != nil {
+		effPolicy := delivery.NormalizeInboundPolicy(updated.PeerInbound)
+		toMode := ""
+		if h.deps.PeerOps != nil {
+			live := h.deps.PeerOps.LiveStatuses(ctx, []string{sid})[sid]
+			toMode = strings.TrimSpace(live.Permission)
+		}
+		promoted := h.deps.LetterLedger.RejudgeAwaiting(sid, effPolicy, toMode)
+		if h.deps.CollabHub != nil {
+			for _, lt := range promoted {
+				h.deps.CollabHub.EnqueueLetter(lt)
+			}
+		}
+	}
+	cp := updated
+	h.committed(SessionWrite{Updated: &cp})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "session": updated})
 }
 
 func captureTreeDeleteSnapshots(ctx context.Context, store *session.Store, rootSum session.Summary) map[string]DeletedSessionSnapshot {

@@ -203,6 +203,7 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 		Title:        b.Name,
 		Model:        b.Model,
 		ToolDenylist: []string{learnToolName},
+		PeerInbound:  seatLaunchPeerInbound(b),
 	})
 	if err == nil && strings.TrimSpace(res.SessionID) == "" {
 		err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")
@@ -244,6 +245,7 @@ func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw js
 		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "bot not found")
 	}
 	b := bots[i]
+	prevAllow := b.AllowPeerContact
 	if err := in.apply(&b); err != nil {
 		return nil, err
 	}
@@ -255,7 +257,51 @@ func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw js
 	if err := p.saveRecords(ctx, host, bots); err != nil {
 		return nil, err
 	}
+	var syncTargets []string
+	if in.AllowPeerContact != nil || prevAllow != b.AllowPeerContact {
+		syncTargets = p.collectBotSessionIDsLocked(ctx, host, b)
+	}
+	p.syncBotSessionsPeerInbound(ctx, host, syncTargets, seatStartPeerInbound(b))
 	return map[string]Bot{"bot": b}, nil
+}
+
+func (p *botsPlugin) collectBotSessionIDsLocked(ctx context.Context, host *pluginsdk.Host, b Bot) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(raw string) {
+		if sid := strings.TrimSpace(raw); sid != "" && !seen[sid] {
+			seen[sid] = true
+			out = append(out, sid)
+		}
+	}
+	add(b.SessionID)
+	if groups, err := p.loadGroups(ctx, host); err == nil {
+		for _, g := range groups {
+			if m, ok := g.member(b.ID); ok {
+				for _, sid := range m.sessionIDs() {
+					add(sid)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func (p *botsPlugin) syncBotSessionsPeerInbound(ctx context.Context, host *pluginsdk.Host, sessionIDs []string, policy string) {
+	if host == nil || len(sessionIDs) == 0 {
+		return
+	}
+	for _, sid := range sessionIDs {
+		payload, err := json.Marshal(map[string]string{
+			"sessionId":   sid,
+			"peerInbound": policy,
+		})
+		if err != nil {
+			continue
+		}
+		// 尽力将最新入网策略立即写回拍档既有私聊与群席位会话；单个已删会话失败不回滚已保存的拍档记录。
+		_, _ = host.Capability(ctx, pluginapi.CapSessionsWrite, "set_peer_inbound", "", sid, payload)
+	}
 }
 
 // rpcDelete 先删记录再停止并归档私聊会话；目录留在磁盘上，不做硬删。

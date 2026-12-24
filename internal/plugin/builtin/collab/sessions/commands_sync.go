@@ -1,5 +1,5 @@
 // commands_sync.go 实现 plume.sessions 的 Cmd+K 状态检查命令、LetterLedger 实时回执变更推送、
-// 回合结束自动已回复结算、限流对计数查询与关联名册完整翻页汇聚。
+// 脱敏聚合统计查询与关联名册完整翻页汇聚。
 package sessions
 
 import (
@@ -17,8 +17,6 @@ import (
 const (
 	linkedRosterPageLimit = 200
 	linkedRosterMaxPages  = 50
-	peerActionMarkReplied = "mark_replied"
-	peerActionStats       = "stats"
 )
 
 type receiptChangedArgs struct {
@@ -55,16 +53,7 @@ func (s *sessionsService) handleInspectStatusCommand(
 	qCtx, cancel := detachedGlobalQueryContext(ctx, settingsQueryTimeout)
 	defer cancel()
 
-	var stats ReceiptStats
-	if targetHost != nil {
-		if res, err := targetHost.PeerSessions().Receipts(qCtx, pluginapi.PeerReceiptsRequest{Limit: FatesKept}); err == nil {
-			stats = computeReceiptStats(res.Receipts)
-		}
-		stats.ActivePairs, stats.MaxPairs = fetchPeerPairStats(qCtx, targetHost)
-	}
-	if stats.MaxPairs <= 0 {
-		stats.MaxPairs = PeerPairLRULimit
-	}
+	stats := fetchPeerStats(qCtx, targetHost)
 
 	visibleTotal := 0
 	linkedTotal := 0
@@ -80,16 +69,16 @@ func (s *sessionsService) handleInspectStatusCommand(
 	var output string
 	if english {
 		output = fmt.Sprintf(
-			"Session Messaging: %d visible peers (%d linked) · receipts %d/%d (queued %d, held %d, delivered %d, replied %d, failed %d) · rate-limit pairs %d/%d",
+			"Session Messaging: %d visible peers (%d linked) · receipts %d/%d (queued %d, awaiting %d, held %d, delivered %d, replied %d, refused %d, failed %d) · rate-limit pairs %d/%d",
 			visibleTotal, linkedTotal, stats.Total, FatesKept,
-			stats.Queued, stats.Held, stats.Delivered, stats.Replied, stats.Undelivered,
+			stats.Queued, stats.Awaiting, stats.Held, stats.Delivered, stats.Replied, stats.Refused, stats.Undelivered,
 			stats.ActivePairs, stats.MaxPairs,
 		)
 	} else {
 		output = fmt.Sprintf(
-			"会话互通：可见同伴 %d 个（同组关联 %d 个）· 回执 %d/%d（排队 %d / 暂存 %d / 送达 %d / 已回复 %d / 未送达 %d）· 限流对 %d/%d",
+			"会话互通：可见同伴 %d 个（同组关联 %d 个）· 回执 %d/%d（排队 %d / 待批 %d / 暂存 %d / 送达 %d / 已回复 %d / 已拒收 %d / 未送达 %d）· 限流对 %d/%d",
 			visibleTotal, linkedTotal, stats.Total, FatesKept,
-			stats.Queued, stats.Held, stats.Delivered, stats.Replied, stats.Undelivered,
+			stats.Queued, stats.Awaiting, stats.Held, stats.Delivered, stats.Replied, stats.Refused, stats.Undelivered,
 			stats.ActivePairs, stats.MaxPairs,
 		)
 	}
@@ -192,62 +181,31 @@ func (s *sessionsService) refreshCardsForLetter(ctx context.Context, host *plugi
 	}
 }
 
-func (s *sessionsService) markRepliedOnTurnFinished(ctx context.Context, host *pluginsdk.Host, ev pluginapi.HookEvent) {
-	sid := strings.TrimSpace(ev.SessionID)
-	if host == nil || sid == "" {
-		return
-	}
-	var payload struct {
-		Outcome  string            `json:"outcome,omitempty"`
-		TurnID   string            `json:"turnId,omitempty"`
-		PeerTo   string            `json:"peerTo,omitempty"`
-		ReportTo string            `json:"reportTo,omitempty"`
-		LetterID string            `json:"letterId,omitempty"`
-		Metadata map[string]string `json:"metadata,omitempty"`
-	}
-	if raw := bytes.TrimSpace(ev.Payload); len(raw) > 0 && raw[0] == '{' {
-		_ = json.Unmarshal(raw, &payload)
-	}
-	outcome := strings.ToLower(strings.TrimSpace(firstNonEmpty(string(ev.Outcome), payload.Outcome)))
-	if outcome != "" && outcome != "completed" && outcome != "done" {
-		return
-	}
-	reqBody := map[string]any{
-		"sessionId": sid,
-		"outcome":   outcome,
-		"replyRef":  firstNonEmpty(ev.TurnID, payload.TurnID),
-		"peerTo":    firstNonEmpty(payload.PeerTo, payload.Metadata["peerTo"]),
-		"reportTo":  firstNonEmpty(payload.ReportTo, payload.Metadata["reportTo"]),
-		"letterId":  firstNonEmpty(payload.LetterID, payload.Metadata["letterId"]),
-	}
-	rawReq, err := json.Marshal(reqBody)
-	if err != nil {
-		return
-	}
-	// 回合收尾自动结清来信已回复属尽力而为，若宿主不支持 mark_replied 动作则静默跳过。
-	_, _ = host.Capability(ctx, pluginapi.CapSessionPeer, peerActionMarkReplied, "", sid, rawReq)
-}
-
-func fetchPeerPairStats(ctx context.Context, host *pluginsdk.Host) (activePairs, maxPairs int) {
-	maxPairs = PeerPairLRULimit
+func fetchPeerStats(ctx context.Context, host *pluginsdk.Host) ReceiptStats {
+	stats := ReceiptStats{MaxPairs: PeerPairLRULimit}
 	if host == nil {
-		return 0, maxPairs
+		return stats
 	}
-	res, err := host.Capability(ctx, pluginapi.CapSessionPeer, peerActionStats, "", "", json.RawMessage(`{}`))
-	if err != nil || len(bytes.TrimSpace(res.Data)) == 0 {
-		return 0, maxPairs
+	out, err := host.PeerSessions().Stats(ctx)
+	if err != nil {
+		return stats
 	}
-	var out struct {
-		ActivePairs int `json:"activePairs"`
-		MaxPairs    int `json:"maxPairs"`
+	stats = ReceiptStats{
+		Total:       max(0, out.Total),
+		Queued:      max(0, out.Queued),
+		Awaiting:    max(0, out.Awaiting),
+		Held:        max(0, out.Held),
+		Delivered:   max(0, out.Delivered),
+		Replied:     max(0, out.Replied),
+		Refused:     max(0, out.Refused),
+		Undelivered: max(0, out.Undelivered),
+		ActivePairs: max(0, out.ActivePairs),
+		MaxPairs:    out.MaxPairs,
 	}
-	if json.Unmarshal(res.Data, &out) != nil {
-		return 0, maxPairs
+	if stats.MaxPairs <= 0 {
+		stats.MaxPairs = PeerPairLRULimit
 	}
-	if out.MaxPairs > 0 {
-		maxPairs = out.MaxPairs
-	}
-	return max(0, out.ActivePairs), maxPairs
+	return stats
 }
 
 func fetchAllLinkedPeers(ctx context.Context, host *pluginsdk.Host) (pluginapi.PeerListResponse, error) {

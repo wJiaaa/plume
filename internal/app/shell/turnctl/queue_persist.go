@@ -364,7 +364,8 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 		return false
 	}
 	effPerm, _, _ := t.EffectivePermissionForSession(view.Id)
-	batch, ok := hub.Claim(view.Id, delivery.ClaimStep, string(effPerm))
+	effPolicy := t.EffectiveInboundPolicyForSession(view.Id)
+	batch, ok := hub.Claim(view.Id, delivery.ClaimStep, effPolicy, string(effPerm))
 	if !ok || batch.Empty() {
 		return false
 	}

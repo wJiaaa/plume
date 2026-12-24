@@ -288,6 +288,9 @@ type SubsessionLaunchRequest struct {
 	// 都带着它（见 ToolCall.ApprovalScope），同一域里一个会话批准过的东西，其他会话可以不再问；空值表示不和别的会话共享。
 	// 使用方：拍档插件按群填（同一个群的拍档共用），浏览器插件据此共享批准过的网站。
 	ApprovalScope string `json:"approvalScope,omitempty"`
+	// PeerInbound 声明会话的跨会话来信入站策略（"" / mode_parity / hold / refuse），可选且仅允许单向收紧；
+	// 严禁插件自报 accept（宿主能力网关硬拒绝）。使用方：拍档插件按席位开关传入 mode_parity。
+	PeerInbound string `json:"peerInbound,omitempty"`
 }
 
 // SubsessionLaunchResponse 描述原子派生子会话或关联会话成功后的会话标识、工作树元信息与可选任务快照（sessions.subsession/launch）。
@@ -321,13 +324,19 @@ type SubsessionStartRequest struct {
 	// ApprovalScope 与 SubsessionLaunchRequest.ApprovalScope 同义，可选：带了就先更新会话上记的批准共享域再开这一轮，
 	// 开会话时还没有这个字段的老会话也能补上；不带时保持原值。使用方：拍档插件。
 	ApprovalScope string `json:"approvalScope,omitempty"`
+	// PeerInbound 与 SubsessionLaunchRequest.PeerInbound 同义，可选：仅允许单向收紧（严禁自报 accept）。使用方：拍档插件。
+	PeerInbound string `json:"peerInbound,omitempty"`
+	// Steer 为 true 时尝试向正在运行的子会话注入受控非人类步间/实时插话（不触发人类因果升格）；
+	// 若送达瞬间目标已回到空闲，宿主无缝退化为普通续跑开轮并返回 Steered=false。使用方：子智能体、拍档与侧聊插件。
+	Steer bool `json:"steer,omitempty"`
 }
 
-// SubsessionStartResponse 描述启动或续跑子会话回合后的确认响应（sessions.subsession/start）。
+// SubsessionStartResponse 描述启动、续跑或实时插话子会话回合后的确认响应（sessions.subsession/start）。
 type SubsessionStartResponse struct {
 	OK        bool            `json:"ok"`
 	SessionID string          `json:"sessionId"`
 	TurnID    string          `json:"turnId,omitempty"`
+	Steered   bool            `json:"steered,omitempty"`
 	Result    json.RawMessage `json:"result,omitempty"`
 }
 
@@ -397,6 +406,7 @@ type SubsessionUpdateTaskRequest struct {
 	ToolCallCount   *int            `json:"toolCallCount,omitempty"`
 	AppendActivity  []string        `json:"appendActivity,omitempty"`
 	ActivityLog     []string        `json:"activityLog,omitempty"`
+	AppendPrompt    string          `json:"appendPrompt,omitempty"`
 	MemoryOnly      bool            `json:"memoryOnly,omitempty"`
 }
 

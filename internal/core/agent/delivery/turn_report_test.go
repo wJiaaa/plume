@@ -125,15 +125,18 @@ func TestClaimAckOnlyMarksReadAfterPersist(t *testing.T) {
 		ID:            "let-ack-1",
 		FromSessionID: "sender-1",
 		FromLabel:     "架构会话",
+		FromMode:      "auto",
 		ToSessionID:   target.ID,
 		Text:          "请先落盘再确认已读",
 	}
-	coord.Ledger().Record(ltr, LetterQueued)
+	if _, err := coord.Ledger().Record(ltr, LetterQueued, ""); err != nil {
+		t.Fatal(err)
+	}
 	coord.Hub().EnqueueLetter(ltr)
 	clk.Advance(BackgroundCoalesceWindow)
 
 	// 1. Claim 后、落盘前：账本必须保持 LetterQueued，CauseTracker 不得提前记入 ReadLetters。
-	claimed, ok := coord.Hub().Claim(target.ID, ClaimStep, "auto")
+	claimed, ok := coord.Hub().Claim(target.ID, ClaimStep, InboundPolicyModeParity, "auto")
 	if !ok || len(claimed.Items) != 1 {
 		t.Fatalf("ClaimStep 应领出 1 条来信：ok=%v len=%d", ok, len(claimed.Items))
 	}
@@ -161,7 +164,7 @@ func TestClaimAckOnlyMarksReadAfterPersist(t *testing.T) {
 	}
 
 	// 3. 下次轮首 ClaimTurnStart 领回并成功落盘后，才标为 LetterRead 并记入 CauseTracker.NoteRead。
-	reclaimed, ok := coord.Hub().Claim(target.ID, ClaimTurnStart, "auto")
+	reclaimed, ok := coord.Hub().Claim(target.ID, ClaimTurnStart, InboundPolicyModeParity, "auto")
 	if !ok || len(reclaimed.Items) != 1 {
 		t.Fatalf("ClaimTurnStart 应完整取回暂存来信：ok=%v len=%d", ok, len(reclaimed.Items))
 	}
@@ -242,6 +245,7 @@ func TestHostTurnEndReportBackWakesOriginOnPeerReply(t *testing.T) {
 		ID:            "let-origin-read",
 		FromSessionID: origin.ID,
 		FromLabel:     "主会话",
+		FromMode:      "auto",
 		ToSessionID:   spawned.ID,
 		Text:          "请复核一下边界条件",
 		Chain:         "chain-origin",
@@ -250,15 +254,20 @@ func TestHostTurnEndReportBackWakesOriginOnPeerReply(t *testing.T) {
 		ID:            "let-origin-unread",
 		FromSessionID: origin.ID,
 		FromLabel:     "主会话",
+		FromMode:      "auto",
 		ToSessionID:   spawned.ID,
 		Text:          "下一批未读补充",
 	}
-	coord.Ledger().Record(lRead, LetterQueued)
-	coord.Ledger().Record(lQueued, LetterQueued)
+	if _, err := coord.Ledger().Record(lRead, LetterQueued, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := coord.Ledger().Record(lQueued, LetterQueued, ""); err != nil {
+		t.Fatal(err)
+	}
 	coord.Hub().EnqueueLetter(lRead)
 	clk.Advance(BackgroundCoalesceWindow)
 
-	claimed, ok := coord.Hub().Claim(spawned.ID, ClaimWake, "auto")
+	claimed, ok := coord.Hub().Claim(spawned.ID, ClaimWake, InboundPolicyModeParity, "auto")
 	if !ok {
 		t.Fatal("应领出 origin 发来的来信")
 	}
@@ -296,7 +305,7 @@ func TestHostTurnEndReportBackWakesOriginOnPeerReply(t *testing.T) {
 	if len(gotWakes) == 0 || gotWakes[len(gotWakes)-1] != origin.ID {
 		t.Fatalf("回传落入聚批窗口后应唤醒 origin(%s)，got=%v", origin.ID, gotWakes)
 	}
-	originBatch, ok := coord.Hub().Claim(origin.ID, ClaimWake, "auto")
+	originBatch, ok := coord.Hub().Claim(origin.ID, ClaimWake, InboundPolicyModeParity, "auto")
 	if !ok || !originBatch.HasSpawned || !strings.Contains(originBatch.Text, "已完成边界复核") {
 		t.Fatalf("origin 领取的回传批次内容异常：ok=%v batch=%+v", ok, originBatch)
 	}
@@ -408,7 +417,7 @@ func TestSiblingBatchDeferTimeoutAndImmediateReleaseOnApproval(t *testing.T) {
 		t.Fatal("剩余唯一活跃兄弟进入审批等待态时，OnApprovalChanged 必须立即释放暂存汇报")
 	}
 	clk.Advance(BackgroundCoalesceWindow)
-	batchA, ok := coord.Hub().Claim(origin.ID, ClaimWake, "auto")
+	batchA, ok := coord.Hub().Claim(origin.ID, ClaimWake, InboundPolicyModeParity, "auto")
 	if !ok || !strings.Contains(batchA.Text, "前端构建产物已生成") {
 		t.Fatalf("立即释放后 origin 应收到 A 的汇报：ok=%v text=%q", ok, batchA.Text)
 	}
@@ -444,7 +453,7 @@ func TestSiblingBatchDeferTimeoutAndImmediateReleaseOnApproval(t *testing.T) {
 
 	clk.Advance(time.Second)
 	clk.Advance(BackgroundCoalesceWindow)
-	batchC, ok := coord.Hub().Claim(origin.ID, ClaimWake, "auto")
+	batchC, ok := coord.Hub().Claim(origin.ID, ClaimWake, InboundPolicyModeParity, "auto")
 	if !ok || !strings.Contains(batchC.Text, "单测全绿") {
 		t.Fatalf("满 60s 后超时定时器应自动释放 C 的汇报：ok=%v text=%q", ok, batchC.Text)
 	}
@@ -540,7 +549,7 @@ func TestCarryWakeDefersReportUntilChildTasksFinish(t *testing.T) {
 	if len(wakes) != 1 || wakes[0] != origin.ID {
 		t.Fatalf("最终收尾回传应唤醒 origin(%s)，got=%v", origin.ID, wakes)
 	}
-	batch, ok := coord.Hub().Claim(origin.ID, ClaimWake, "auto")
+	batch, ok := coord.Hub().Claim(origin.ID, ClaimWake, InboundPolicyModeParity, "auto")
 	if !ok || !strings.Contains(batch.Text, "最终调研结论：无循环依赖") {
 		t.Fatalf("origin 应收到收尾轮的完整汇报：ok=%v text=%q", ok, batch.Text)
 	}

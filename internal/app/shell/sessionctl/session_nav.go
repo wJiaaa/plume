@@ -207,6 +207,13 @@ func (s *Controller) OpenLooseNewChat() {
 // OpenSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。
 func (s *Controller) OpenSession(sessionID string) {
 	a := s.App
+	if sessionID != "" {
+		if sum, ok := a.FindSession(sessionID); ok && sessionops.IsHiddenSubsession(sum) &&
+			sum.SessionKind() == session.SessionKindStandalone && s.OpenHiddenSession != nil &&
+			s.OpenHiddenSession(sessionID) {
+			return
+		}
+	}
 	sessionID, ok := sessionops.ResolveMainStageSessionID(a, sessionID)
 	if !ok || a.SessionList.PendingDeletes[sessionID] {
 		return

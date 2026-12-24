@@ -832,3 +832,112 @@ func TestTaskLedgerApplyEngineEventEmptyStartUpgradeAndStatusCoalesce(t *testing
 		t.Fatalf("expected clean CurrentActivity without [completed] prefix, got log=%q cur=%q", rec.ActivityLog, rec.CurrentActivity)
 	}
 }
+
+func TestTaskLedgerAppendQueuedPromptAndBeginResume(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.db")
+	ledger, err := OpenTaskLedger(path)
+	if err != nil {
+		t.Fatalf("OpenTaskLedger failed: %v", err)
+	}
+	t.Cleanup(func() { _ = ledger.Close() })
+
+	now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	ledger.SetClock(func() time.Time { return now })
+
+	var notified []string
+	unsub := ledger.Subscribe(func(parentID string) {
+		notified = append(notified, parentID)
+	})
+	defer unsub()
+
+	// 1. AppendQueuedPrompt 仅对 TaskQueued 生效并持久化。
+	if err := ledger.Upsert(TaskRecord{
+		ID: "task-q", ParentSessionID: "parent-1", ChildSessionID: "child-q",
+		Origin: TaskOriginLocal, Agent: "explore", State: TaskQueued, Prompt: "inspect auth",
+	}); err != nil {
+		t.Fatalf("Upsert queued failed: %v", err)
+	}
+	notified = nil
+	now = now.Add(time.Second)
+	appended, ok := ledger.AppendQueuedPrompt("task-q", "also check token refresh")
+	if !ok || appended.Prompt != "inspect auth\n\nalso check token refresh" || appended.State != TaskQueued {
+		t.Fatalf("AppendQueuedPrompt failed: ok=%v rec=%+v", ok, appended)
+	}
+	if len(notified) != 1 || notified[0] != "parent-1" {
+		t.Fatalf("AppendQueuedPrompt must notify subscriber: %v", notified)
+	}
+	if _, ok := ledger.AppendQueuedPrompt("task-q", "   "); ok {
+		t.Fatal("AppendQueuedPrompt must reject blank extra")
+	}
+
+	// 验证磁盘已同步更新 Prompt。
+	rawRows, err := ledger.eng.QueryRowsRO(context.Background(), `SELECT payload FROM tasks WHERE id = ?`, "task-q")
+	if err != nil || len(rawRows.Values) != 1 {
+		t.Fatalf("query persisted queued task failed: err=%v rows=%d", err, len(rawRows.Values))
+	}
+	var diskQueued TaskRecord
+	if err := json.Unmarshal([]byte(sqlitedb.RowOf(rawRows.Values[0]).String(0)), &diskQueued); err != nil {
+		t.Fatal(err)
+	}
+	if diskQueued.Prompt != "inspect auth\n\nalso check token refresh" {
+		t.Fatalf("AppendQueuedPrompt did not persist prompt: %+v", diskQueued)
+	}
+
+	// 2. BeginResume 拒绝活跃态（queued/running），仅对终态生效并清空旧产物。
+	if _, ok := ledger.BeginResume("task-q", "should fail"); ok {
+		t.Fatal("BeginResume must reject TaskQueued")
+	}
+	reportedTrue := true
+	if err := ledger.Upsert(TaskRecord{
+		ID: "task-done", ParentSessionID: "parent-1", ChildSessionID: "child-1",
+		Origin: TaskOriginLocal, Agent: "review", State: TaskDone,
+		StopReason: TaskStopDone, Error: "old err", ResultText: "old result",
+		Yielded: json.RawMessage(`{"old":1}`), YieldWarnings: []string{"old-warn"},
+		CurrentActivity: "old step", Reported: &reportedTrue, ResumedCount: 1,
+		StartedAt: now.UnixMilli(), FinishedAt: now.UnixMilli(),
+	}); err != nil {
+		t.Fatalf("Upsert done task failed: %v", err)
+	}
+	if _, ok := ledger.AppendQueuedPrompt("task-done", "nope"); ok {
+		t.Fatal("AppendQueuedPrompt must reject terminal task")
+	}
+
+	notified = nil
+	now = now.Add(2 * time.Second)
+	resumed, ok := ledger.BeginResume("task-done", "follow-up question")
+	if !ok {
+		t.Fatalf("BeginResume must succeed for terminal task")
+	}
+	if resumed.State != TaskRunning || resumed.Prompt != "follow-up question" ||
+		resumed.StopReason != "" || resumed.Error != "" || resumed.ResultText != "" ||
+		len(resumed.Yielded) != 0 || len(resumed.YieldWarnings) != 0 ||
+		resumed.CurrentActivity != "" || resumed.FinishedAt != 0 ||
+		resumed.IsReported() || resumed.ResumedCount != 1 {
+		t.Fatalf("BeginResume did not atomically reset terminal fields: %+v", resumed)
+	}
+	if len(notified) != 1 || notified[0] != "parent-1" {
+		t.Fatalf("BeginResume must notify subscriber: %v", notified)
+	}
+	if _, ok := ledger.BeginResume("task-done", "already running"); ok {
+		t.Fatal("BeginResume must reject already-running task")
+	}
+	if _, ok := ledger.AppendQueuedPrompt("task-done", "nope running"); ok {
+		t.Fatal("AppendQueuedPrompt must reject TaskRunning")
+	}
+
+	rawDone, err := ledger.eng.QueryRowsRO(context.Background(), `SELECT state, payload FROM tasks WHERE id = ?`, "task-done")
+	if err != nil || len(rawDone.Values) != 1 {
+		t.Fatalf("query persisted resumed task failed: err=%v rows=%d", err, len(rawDone.Values))
+	}
+	row := sqlitedb.RowOf(rawDone.Values[0])
+	if row.String(0) != string(TaskRunning) {
+		t.Fatalf("persisted state must be running, got %q", row.String(0))
+	}
+	var diskResumed TaskRecord
+	if err := json.Unmarshal([]byte(row.String(1)), &diskResumed); err != nil {
+		t.Fatal(err)
+	}
+	if diskResumed.ResultText != "" || len(diskResumed.Yielded) != 0 || diskResumed.Error != "" || diskResumed.FinishedAt != 0 || diskResumed.IsReported() {
+		t.Fatalf("persisted resumed record still contains stale fields: %+v", diskResumed)
+	}
+}

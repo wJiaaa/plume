@@ -216,7 +216,12 @@ func TestPeerSessionsMarkRepliedStatsAndSideChatLabel(t *testing.T) {
 
 	ledger := delivery.NewLetterLedger()
 	pacer := guard.NewPeerPacer()
-	peerOps := &fakePeerOps{}
+	peerOps := &fakePeerOps{
+		liveByID: map[string]PeerLiveInfo{
+			sA.ID: {Permission: "auto"},
+			sB.ID: {Permission: "auto"},
+		},
+	}
 	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
 		AfterFunc: func(_ time.Duration, _ func()) delivery.Timer { return noopDeliveryTimer{} },
 		Ledger:    ledger,
@@ -250,7 +255,7 @@ func TestPeerSessionsMarkRepliedStatsAndSideChatLabel(t *testing.T) {
 	letterID := peerOps.sentNotified[0].Letter.ID
 	peerOps.mu.Unlock()
 
-	// 2. stats 返回 activePairs=1 与 maxPairs=256。
+	// 2. stats 返回脱敏聚合回执计数与 activePairs=1 / maxPairs=256。
 	sessCaller := testPeerCaller("plume.sessions")
 	statsRaw, err := invokeSess(t, router, sessCaller, pluginapi.CapSessionPeer, PeerActionStats, sA.ID, map[string]any{})
 	if err != nil {
@@ -260,32 +265,33 @@ func TestPeerSessionsMarkRepliedStatsAndSideChatLabel(t *testing.T) {
 	if err := json.Unmarshal(statsRaw, &statsResp); err != nil {
 		t.Fatalf("unmarshal stats: %v", err)
 	}
-	if statsResp.ActivePairs != 1 || statsResp.MaxPairs != guard.PeerPairLRULimit {
+	if statsResp.ActivePairs != 1 || statsResp.MaxPairs != guard.PeerPairLRULimit || statsResp.Total != 1 || statsResp.Queued != 1 {
 		t.Fatalf("unexpected statsResp: %+v", statsResp)
 	}
 
-	// 3. 非完成态 mark_replied 不结清来信；完成态结清为 replied。
-	ledger.SetFate(letterID, delivery.LetterRead, "")
-	if _, err := invokeSess(t, router, sessCaller, pluginapi.CapSessionPeer, PeerActionMarkReplied, sB.ID, map[string]any{
-		"sessionId": sB.ID,
-		"outcome":   "failed",
-	}); err != nil {
-		t.Fatalf("mark_replied failed outcome: %v", err)
+	// 3. mark_replied 动作已移除；仅当 sB 将来信读入（LetterRead）并实际回信后才精准结清为 replied。
+	if _, ok := ledger.Transition(letterID, delivery.LetterRead, ""); !ok {
+		t.Fatalf("expected Transition(queued->read) to succeed")
 	}
-	if rec, ok := ledger.Get(letterID); !ok || rec.Fate != delivery.LetterRead {
-		t.Fatalf("failed outcome must keep read fate, got %+v ok=%v", rec, ok)
-	}
-
-	if _, err := invokeSess(t, router, sessCaller, pluginapi.CapSessionPeer, PeerActionMarkReplied, sB.ID, map[string]any{
+	_, err = invokeSess(t, router, sessCaller, pluginapi.CapSessionPeer, "mark_replied", sB.ID, map[string]any{
 		"sessionId": sB.ID,
 		"outcome":   "completed",
-		"replyRef":  "turn-done-1",
+	})
+	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
+	if rec, ok := ledger.Get(letterID); !ok || rec.Fate != delivery.LetterRead {
+		t.Fatalf("rejected mark_replied must keep read fate, got %+v ok=%v", rec, ok)
+	}
+
+	if _, err := invokeSess(t, router, sessCaller, pluginapi.CapSessionPeer, "send", sB.ID, map[string]any{
+		"sessionId": sB.ID,
+		"to":        sA.ID,
+		"message":   "tests checked ok",
 	}); err != nil {
-		t.Fatalf("mark_replied completed: %v", err)
+		t.Fatalf("reply send failed: %v", err)
 	}
 	rec, ok := ledger.Get(letterID)
 	if !ok || rec.Fate != delivery.LetterReplied {
-		t.Fatalf("expected letter fate=replied, got %+v ok=%v", rec, ok)
+		t.Fatalf("expected letter fate=replied after actual reply send, got %+v ok=%v", rec, ok)
 	}
 	payload := BuildPeerLetterChangedPayload(ctx, store, rec)
 	if payload.LetterID != letterID || payload.Fate != string(delivery.LetterReplied) || payload.ToLabel != "Beta" {

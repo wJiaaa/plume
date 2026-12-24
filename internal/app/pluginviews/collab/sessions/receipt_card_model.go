@@ -27,6 +27,7 @@ type sentStatus uint8
 
 const (
 	sentQueued sentStatus = iota
+	sentAwaiting
 	sentHeld
 	sentDelivered
 	sentReplied
@@ -306,9 +307,11 @@ func mapFateToStatus(fate string) sentStatus {
 		return sentReplied
 	case "read", "delivered":
 		return sentDelivered
+	case "awaiting":
+		return sentAwaiting
 	case "held":
 		return sentHeld
-	case "dropped", "closed", "undelivered", "failed":
+	case "refused", "dropped", "closed", "undelivered", "failed":
 		return sentUndelivered
 	default:
 		return sentQueued
@@ -319,7 +322,7 @@ func statusBadgeTone(st sentStatus) display.BadgeTone {
 	switch st {
 	case sentQueued:
 		return display.BadgeInfo
-	case sentHeld:
+	case sentAwaiting, sentHeld:
 		return display.BadgeWarning
 	case sentDelivered, sentReplied:
 		return display.BadgeSuccess
@@ -332,6 +335,8 @@ func statusLabel(en bool, st sentStatus) string {
 	switch st {
 	case sentQueued:
 		return receiptText(en, "排队中", "Queued")
+	case sentAwaiting:
+		return receiptText(en, "待人工放行", "Awaiting approval")
 	case sentHeld:
 		return receiptText(en, "等对方开口", "Waiting for user")
 	case sentDelivered:
@@ -345,15 +350,50 @@ func statusLabel(en bool, st sentStatus) string {
 
 func formatReason(en bool, code string) string {
 	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "mode_parity":
+		return receiptText(en,
+			"对方为完全访问会话，低权限来信已扣留待人工放行。",
+			"Target is in Full Access mode; message held for human approval.",
+		)
+	case "mode_upgraded":
+		return receiptText(en,
+			"对方已切换至更高权限档位，暂存来信已转为待人工放行。",
+			"Target upgraded permissions; pending message moved to human approval.",
+		)
+	case "policy_hold":
+		return receiptText(en,
+			"对方会话设为所有跨会话来信均需人工放行。",
+			"Target session requires human approval for all peer messages.",
+		)
+	case "policy_refuse":
+		return receiptText(en,
+			"对方会话已拒收所有跨会话来信。",
+			"Target session refuses incoming peer messages.",
+		)
+	case "refused_by_user":
+		return receiptText(en,
+			"对方用户已拒绝放行该来信。",
+			"Recipient declined to approve this message.",
+		)
+	case "inbox_full":
+		return receiptText(en,
+			"对方会话待处理来信已达上限（200 封），来信已拒收。",
+			"Target session reached the 200-letter pending inbox limit.",
+		)
+	case "restarted":
+		return receiptText(en,
+			"应用重启后未读来信已转存待对方下次开口时读取。",
+			"App restarted; unread letter is held until the recipient speaks next.",
+		)
+	case "chain_quota", "auto_wake_limit":
+		return receiptText(en,
+			"当前协作链已达连续自动唤醒上限（10 轮），来信已暂存待人工介入。",
+			"Collaboration chain reached the 10-turn auto-wake limit; letter is held for human input.",
+		)
 	case "session_stopped":
 		return receiptText(en,
 			"对方会话已停止，消息已暂存待对方下次开口时读取。",
 			"Target session is stopped; letter is held until the user speaks next.",
-		)
-	case "auto_wake_limit":
-		return receiptText(en,
-			"对方已达连续自动唤醒上限（10 轮），消息已暂存待人工介入。",
-			"Target reached the 10-turn auto-wake limit; letter is held for human input.",
 		)
 	case "session_archived":
 		return receiptText(en,

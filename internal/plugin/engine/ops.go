@@ -365,7 +365,18 @@ func initWakeCollab(k *agent.Kernel, store *session.Store, req agent.TurnRequest
 	return &pendingTurnCollab{hub: hub, store: store, batch: *req.Collab, isWake: true, cb: cb, seq: -1}
 }
 
-func claimTurnStartCollab(k *agent.Kernel, store *session.Store, sessionID string, perm agent.PermissionMode, cb agent.TurnCallbacks) *pendingTurnCollab {
+func resolveEngineInboundPolicy(ctx context.Context, store *session.Store, sessionID string) delivery.InboundPolicy {
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return delivery.InboundPolicyModeParity
+	}
+	sum, err := store.Get(ctx, sessionID)
+	if err != nil {
+		return delivery.InboundPolicyModeParity
+	}
+	return delivery.NormalizeInboundPolicy(sum.PeerInbound)
+}
+
+func claimTurnStartCollab(ctx context.Context, k *agent.Kernel, store *session.Store, sessionID string, perm agent.PermissionMode, cb agent.TurnCallbacks) *pendingTurnCollab {
 	if k == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
 	}
@@ -373,7 +384,8 @@ func claimTurnStartCollab(k *agent.Kernel, store *session.Store, sessionID strin
 	if hub == nil {
 		return nil
 	}
-	batch, ok := hub.Claim(sessionID, delivery.ClaimTurnStart, string(perm))
+	policy := resolveEngineInboundPolicy(ctx, store, sessionID)
+	batch, ok := hub.Claim(sessionID, delivery.ClaimTurnStart, policy, string(perm))
 	if !ok || batch.Empty() {
 		return nil
 	}

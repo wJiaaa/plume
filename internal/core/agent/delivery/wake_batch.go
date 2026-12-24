@@ -144,6 +144,7 @@ type Batch struct {
 	HasLetter   bool
 	HasSpawned  bool
 	wakeCounted bool
+	wakeChain   string
 }
 
 // Empty 报告批次中是否不含任何有效项。

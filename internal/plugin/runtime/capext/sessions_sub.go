@@ -108,13 +108,14 @@ func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Reque
 		if h.deps.CollabSubsessionOps != nil {
 			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionStartRequest) (pluginapi.SubsessionStartResponse, error) {
 				in.SessionID = pickFirst(in.SessionID, req.SessionID)
-				pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope)
+				pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope, in.PeerInbound)
 				if err != nil {
 					return pluginapi.SubsessionStartResponse{}, err
 				}
 				in.PermissionMode = pol.PermissionMode
 				in.ApprovalScope = pol.ApprovalScope
-				return h.deps.CollabSubsessionOps.Start(c, in)
+				in.PeerInbound = pol.PeerInbound
+				return h.deps.CollabSubsessionOps.Start(subsessions.WithCollabCallerPlugin(c, req.Caller.PluginID), in)
 			})
 		}
 		if _, err := h.requireOps(); err != nil {
@@ -177,12 +178,13 @@ func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops subsessions.Co
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
-	pol, polErr := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope)
+	pol, polErr := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope, in.PeerInbound)
 	if polErr != nil {
 		return nil, polErr
 	}
 	in.PermissionMode = pol.PermissionMode
 	in.ApprovalScope = pol.ApprovalScope
+	in.PeerInbound = pol.PeerInbound
 	if strings.TrimSpace(in.Steward) != "" {
 		if req.Caller.Manage != pluginapi.StewardManageSessions || !hasCapability(req.Caller, pluginapi.CapSessionManage) {
 			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "session stewardship requires session.manage and manage=sessions")
@@ -273,11 +275,12 @@ func (h *sessionHandler) subLaunch(ctx context.Context, req capgate.Request) (js
 		Steward        string `json:"steward"`
 		PermissionMode string `json:"permissionMode"`
 		ApprovalScope  string `json:"approvalScope"`
+		PeerInbound    string `json:"peerInbound"`
 	}
 	if err := json.Unmarshal(cp, &launch); err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid launch params")
 	}
-	pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, launch.PermissionMode, launch.ApprovalScope)
+	pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, launch.PermissionMode, launch.ApprovalScope, launch.PeerInbound)
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +305,7 @@ func rewriteLaunchPolicyFields(raw json.RawMessage, obj map[string]json.RawMessa
 	changed := false
 	hasPerm := false
 	hasScope := false
+	hasInbound := false
 	// Go json.Unmarshal 大小写不敏感，必须清除全部大小写变体键后再回写规范小写字段，防止绕过策略清洗与命名空间隔离。
 	for k := range obj {
 		if strings.EqualFold(k, "permissionMode") {
@@ -314,6 +318,12 @@ func rewriteLaunchPolicyFields(raw json.RawMessage, obj map[string]json.RawMessa
 			delete(obj, k)
 			hasScope = true
 			changed = true
+			continue
+		}
+		if strings.EqualFold(k, "peerInbound") {
+			delete(obj, k)
+			hasInbound = true
+			changed = true
 		}
 	}
 	if hasPerm && pol.PermissionMode != "" {
@@ -324,6 +334,11 @@ func rewriteLaunchPolicyFields(raw json.RawMessage, obj map[string]json.RawMessa
 	if hasScope && pol.ApprovalScope != "" {
 		if encoded, err := json.Marshal(pol.ApprovalScope); err == nil {
 			obj["approvalScope"] = encoded
+		}
+	}
+	if hasInbound && pol.PeerInbound != "" {
+		if encoded, err := json.Marshal(pol.PeerInbound); err == nil {
+			obj["peerInbound"] = encoded
 		}
 	}
 	if !changed {
@@ -343,6 +358,7 @@ func (h *sessionHandler) subStart(ctx context.Context, req capgate.Request) (jso
 		Text           string  `json:"text,omitempty"`
 		PermissionMode string  `json:"permissionMode,omitempty"`
 		ApprovalScope  string  `json:"approvalScope,omitempty"`
+		PeerInbound    string  `json:"peerInbound,omitempty"`
 	}
 	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
@@ -355,7 +371,7 @@ func (h *sessionHandler) subStart(ctx context.Context, req capgate.Request) (jso
 	if err != nil {
 		return nil, err
 	}
-	pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope)
+	pol, err := subsessions.NormalizeLaunchPolicy(req.Caller.PluginID, in.PermissionMode, in.ApprovalScope, in.PeerInbound)
 	if err != nil {
 		return nil, err
 	}

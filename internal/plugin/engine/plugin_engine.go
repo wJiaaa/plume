@@ -541,7 +541,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 
 	pendingCollab := wakeCollab
 	if pendingCollab == nil && !req.Continue {
-		pendingCollab = claimTurnStartCollab(k, store, req.SessionID, effPerm, cb)
+		pendingCollab = claimTurnStartCollab(ctx, k, store, req.SessionID, effPerm, cb)
 		if pendingCollab != nil {
 			defer pendingCollab.restore("turn_aborted")
 			effectiveText = foldCollabPromptText(pendingCollab.batch.Text, effectiveText)

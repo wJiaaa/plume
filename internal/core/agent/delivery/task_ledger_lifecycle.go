@@ -1,4 +1,5 @@
-// task_ledger_lifecycle.go 实现 TaskLedger 的任务取消、会话级联清理（截断/停止/删除）与纯值三层轮次归属函数 GroupTasksByRound。
+// task_ledger_lifecycle.go 实现 TaskLedger 的任务取消、排队追问追加、终态续跑原子复位、
+// 会话级联清理（截断/停止/删除）与纯值三层轮次归属函数 GroupTasksByRound。
 package delivery
 
 import (
@@ -48,6 +49,106 @@ func (l *TaskLedger) Cancel(taskID, reason string) (TaskRecord, bool) {
 	if onCancel != nil {
 		onCancel(result.Clone())
 	}
+	notifySubscribers(subs, []string{result.ParentSessionID})
+	return result, true
+}
+
+// AppendQueuedPrompt 仅在任务仍处于 TaskQueued 排队态时，原子将补充指引追加至 Prompt 并落盘；
+// 若任务不存在、已离队运行/终结、账本已关闭或 extra 为空白则返回 false（存在时附带当前只读快照）。
+func (l *TaskLedger) AppendQueuedPrompt(taskID, extra string) (TaskRecord, bool) {
+	id := strings.TrimSpace(taskID)
+	extra = strings.TrimSpace(extra)
+	if l == nil || id == "" || extra == "" {
+		return TaskRecord{}, false
+	}
+
+	l.writeMu.Lock()
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return TaskRecord{}, false
+	}
+	rec, ok := l.tasks[id]
+	if !ok || rec.State != TaskQueued {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		if ok {
+			return rec.Clone(), false
+		}
+		return TaskRecord{}, false
+	}
+	if strings.TrimSpace(rec.Prompt) == "" {
+		rec.Prompt = extra
+	} else {
+		rec.Prompt = strings.TrimRight(rec.Prompt, "\n") + "\n\n" + extra
+	}
+	rec.UpdatedAt = l.nowMsLocked()
+	l.tasks[id] = rec.Clone()
+	l.invalidateParentsLocked(rec.ParentSessionID)
+	subs := l.snapshotSubsLocked()
+	result := rec.Clone()
+	l.mu.Unlock()
+
+	l.persistUpsertsBestEffortWriteLocked("append_queued_prompt", result.Clone())
+	l.writeMu.Unlock()
+
+	notifySubscribers(subs, []string{result.ParentSessionID})
+	return result, true
+}
+
+// BeginResume 仅在任务处于终态（done/failed/stopped）时，在开启新一轮续跑前原子切换至 TaskRunning，
+// 清空上一轮残留的 ResultText/Yielded/YieldWarnings/Error/StopReason/CurrentActivity/FinishedAt 并重置 Reported=false；
+// 同步持久化后在锁外通知订阅者，防止极快结束的新轮回传旧产物。
+func (l *TaskLedger) BeginResume(taskID, prompt string) (TaskRecord, bool) {
+	id := strings.TrimSpace(taskID)
+	if l == nil || id == "" {
+		return TaskRecord{}, false
+	}
+
+	l.writeMu.Lock()
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return TaskRecord{}, false
+	}
+	rec, ok := l.tasks[id]
+	if !ok || !rec.State.IsTerminal() {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		if ok {
+			return rec.Clone(), false
+		}
+		return TaskRecord{}, false
+	}
+	now := l.nowMsLocked()
+	reported := false
+	rec.State = TaskRunning
+	if p := strings.TrimSpace(prompt); p != "" {
+		rec.Prompt = p
+	}
+	rec.StopReason = ""
+	rec.Error = ""
+	rec.ResultText = ""
+	rec.Yielded = nil
+	rec.YieldWarnings = nil
+	rec.CurrentActivity = ""
+	rec.Reported = &reported
+	rec.FinishedAt = 0
+	if rec.StartedAt == 0 {
+		rec.StartedAt = now
+	}
+	rec.UpdatedAt = now
+	l.tasks[id] = rec.Clone()
+	l.invalidateParentsLocked(rec.ParentSessionID)
+	subs := l.snapshotSubsLocked()
+	result := rec.Clone()
+	l.mu.Unlock()
+
+	l.persistUpsertsBestEffortWriteLocked("begin_resume", result.Clone())
+	l.writeMu.Unlock()
+
 	notifySubscribers(subs, []string{result.ParentSessionID})
 	return result, true
 }

@@ -344,7 +344,7 @@ func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, gr
 			var res pluginapi.SubsessionLaunchResponse
 			res, err = host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 				CWD: home, Owner: SessionOwnerID, Role: RoleGroupMemberID, Title: b.Name + " · " + group, Model: b.Model, ToolDenylist: []string{learnToolName},
-				ApprovalScope: groupApprovalScope(groupID),
+				ApprovalScope: groupApprovalScope(groupID), PeerInbound: seatLaunchPeerInbound(b),
 			})
 			if err == nil && strings.TrimSpace(res.SessionID) == "" {
 				err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")

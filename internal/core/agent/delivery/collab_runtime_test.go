@@ -147,9 +147,11 @@ func TestLetterLedgerLifecycleAndEvictionCap(t *testing.T) {
 		mu.Unlock()
 	})
 
-	ledger.Record(PeerLetter{ID: "L1", FromSessionID: "a", FromLabel: "Alpha", ToSessionID: "b", Text: "hi"}, LetterQueued)
-	if _, ok := ledger.SetFate("L1", LetterRead, ""); !ok {
-		t.Fatal("SetFate(LetterRead) 应成功")
+	if _, err := ledger.Record(PeerLetter{ID: "L1", FromSessionID: "a", FromLabel: "Alpha", ToSessionID: "b", Text: "hi"}, LetterQueued, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := ledger.Transition("L1", LetterRead, ""); !ok {
+		t.Fatal("Transition(LetterRead) 应成功")
 	}
 	rec, ok := ledger.MarkReplied("L1", "L2")
 	if !ok || rec.Fate != LetterReplied || rec.ReplyLetterID != "L2" {
@@ -159,14 +161,16 @@ func TestLetterLedgerLifecycleAndEvictionCap(t *testing.T) {
 		t.Fatalf("ListForSession 异常：%+v", list)
 	}
 
-	// 写入超过 FatesKept(500) 条记录，验证严格保留最新 500 条并淘汰最早条目。
+	// 写入超过 FatesKept(500) 条终态记录，验证严格保留最新 500 条并淘汰最早条目。
 	for i := 1; i <= FatesKept+20; i++ {
-		ledger.Record(PeerLetter{
+		if _, err := ledger.Record(PeerLetter{
 			ID:            fmt.Sprintf("cap-%04d", i),
 			FromSessionID: "a",
 			ToSessionID:   "c",
 			Text:          "msg",
-		}, LetterQueued)
+		}, LetterRefused, "refused_by_policy"); err != nil {
+			t.Fatalf("Record #%d 失败：%v", i, err)
+		}
 	}
 	if ledger.Len() != FatesKept {
 		t.Fatalf("账本条数应严格截断在 %d，got=%d", FatesKept, ledger.Len())
@@ -354,8 +358,10 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 	// Claim 绝不提前标 LetterRead，仅 Ack 后标 LetterRead 并记入 CauseTracker.NoteRead。
 	causes.Begin("s1", "turn-1", TurnCause{By: CauseHuman})
 	hub.EnqueueSpawnedReport(SpawnedReportItem{ID: "sp1", OriginID: "s1", SpawnedID: "child-sp", Title: "研究", Body: "结论", Wake: true})
-	l0 := PeerLetter{ID: "L0", FromSessionID: "peer1", FromLabel: "Peer1", ToSessionID: "s1", Text: "请同步"}
-	ledger.Record(l0, LetterQueued)
+	l0 := PeerLetter{ID: "L0", FromSessionID: "peer1", FromLabel: "Peer1", FromMode: "auto", ToSessionID: "s1", Text: "请同步"}
+	if _, err := ledger.Record(l0, LetterQueued, ""); err != nil {
+		t.Fatal(err)
+	}
 	hub.EnqueueLetter(l0)
 	hub.EnqueueReport(ReportItem{ID: "r1", SessionID: "s1", ChildID: "sub1", Title: "构建", Summary: "成功"})
 
@@ -364,7 +370,7 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 		t.Fatal("400ms 窗口未到前不应刷出聚批")
 	}
 	clk.Advance(1 * time.Millisecond)
-	batch, ok := hub.Claim("s1", ClaimStep, "auto")
+	batch, ok := hub.Claim("s1", ClaimStep, InboundPolicyModeParity, "auto")
 	if !ok || len(batch.Items) != 3 {
 		t.Fatalf("应一次性聚批 3 条项：ok=%v len=%d", ok, len(batch.Items))
 	}
@@ -385,23 +391,28 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 		t.Fatalf("Ack 后 CauseTracker 应记录已读 peer1：%+v", snap)
 	}
 
-	// 2. 10 -> 11 自动唤醒熔断，且仅触发一次 OnAutoWakeLimitHit；ReadyOther 无视上限；人类介入后清零。
+	// 2. 10 -> 11 因果链自动唤醒熔断，且仅触发一次 OnAutoWakeLimitHit；ReadyOther 无视上限；人类新链恢复。
+	chain1 := NewChainID()
 	for i := 1; i <= AutoWakeLimit; i++ {
-		ltr := PeerLetter{ID: fmt.Sprintf("auto-%d", i), FromSessionID: "peer1", ToSessionID: "s1", Text: fmt.Sprintf("ping %d", i)}
-		ledger.Record(ltr, LetterQueued)
+		ltr := PeerLetter{ID: fmt.Sprintf("auto-%d", i), FromSessionID: "peer1", FromMode: "auto", ToSessionID: "s1", Text: fmt.Sprintf("ping %d", i), Chain: chain1}
+		if _, err := ledger.Record(ltr, LetterQueued, ""); err != nil {
+			t.Fatal(err)
+		}
 		hub.EnqueueLetter(ltr)
 		clk.Advance(BackgroundCoalesceWindow)
-		claimed, consumed := hub.Claim("s1", ClaimWake, "auto")
+		claimed, consumed := hub.Claim("s1", ClaimWake, InboundPolicyModeParity, "auto")
 		if !consumed {
 			t.Fatalf("第 %d 轮自动唤醒应成功", i)
 		}
 		hub.Ack(claimed)
 	}
 
-	// 第 11、12 轮强行进 held，且 OnAutoWakeLimitHit 只触发 1 次。
+	// 第 11、12 轮强行进 held(chain_quota)，且 OnAutoWakeLimitHit 只触发 1 次。
 	for i := 11; i <= 12; i++ {
-		ltr := PeerLetter{ID: fmt.Sprintf("auto-%d", i), FromSessionID: "peer1", ToSessionID: "s1", Text: fmt.Sprintf("ping %d", i)}
-		ledger.Record(ltr, LetterQueued)
+		ltr := PeerLetter{ID: fmt.Sprintf("auto-%d", i), FromSessionID: "peer1", FromMode: "auto", ToSessionID: "s1", Text: fmt.Sprintf("ping %d", i), Chain: chain1}
+		if _, err := ledger.Record(ltr, LetterQueued, ""); err != nil {
+			t.Fatal(err)
+		}
 		hub.EnqueueLetter(ltr)
 		clk.Advance(BackgroundCoalesceWindow)
 	}
@@ -414,34 +425,39 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 	if hits != 1 {
 		t.Fatalf("触达自动唤醒上限后应仅发 1 次通知，got=%d", hits)
 	}
-	if rec, _ := ledger.Get("auto-11"); rec.Fate != LetterHeld || rec.Reason != "auto_wake_limit" {
-		t.Fatalf("被限流暂存的来信状态应为 LetterHeld(auto_wake_limit)，got=%+v", rec)
+	if rec, _ := ledger.Get("auto-11"); rec.Fate != LetterHeld || rec.Reason != "chain_quota" {
+		t.Fatalf("被链限流暂存的来信状态应为 LetterHeld(chain_quota)，got=%+v", rec)
 	}
 
-	// ReadyOther 无视自动唤醒上限，照常唤醒并消费。
+	// ReadyOther 无视因果链自动唤醒上限，照常唤醒并消费。
 	hub.EnqueueReport(ReportItem{ID: "r-own", SessionID: "s1", ChildID: "sub2", Summary: "自有子任务完成"})
 	clk.Advance(BackgroundCoalesceWindow)
-	ownBatch, ok := hub.Claim("s1", ClaimTurnEnd, "auto")
+	ownBatch, ok := hub.Claim("s1", ClaimTurnEnd, InboundPolicyModeParity, "auto")
 	if !ok || !ownBatch.HasOther || ownBatch.HasLetter {
 		t.Fatalf("ReadyOther 应绕过自动唤醒上限正常消费：ok=%v batch=%+v", ok, ownBatch)
 	}
 
-	// 人类发消息清零计数后，轮首 ClaimTurnStart 取出 held，后续自动唤醒恢复。
-	hub.RecordHumanTurn("s1")
-	heldBatch, ok := hub.Claim("s1", ClaimTurnStart, "auto")
+	// 人类发言签发新因果链后，轮首 ClaimTurnStart 取出 held，新链自动唤醒恢复。
+	humanCause := causes.Begin("s1", "turn-human-new", TurnCause{By: CauseHuman})
+	if humanCause.Chain == "" || humanCause.Chain == chain1 {
+		t.Fatalf("人类轮必须签发新的因果链令牌：got=%q old=%q", humanCause.Chain, chain1)
+	}
+	heldBatch, ok := hub.Claim("s1", ClaimTurnStart, InboundPolicyModeParity, "auto")
 	if !ok || len(heldBatch.Items) != 2 {
 		t.Fatalf("ClaimTurnStart 应取出全部 2 条 held 来信：ok=%v len=%d", ok, len(heldBatch.Items))
 	}
 	hub.Ack(heldBatch)
-	hub.EnqueueLetter(PeerLetter{ID: "after-human", FromSessionID: "peer1", ToSessionID: "s1", Text: "resume"})
+	hub.EnqueueLetter(PeerLetter{ID: "after-human", FromSessionID: "peer1", FromMode: "auto", ToSessionID: "s1", Text: "resume", Chain: humanCause.Chain})
 	clk.Advance(BackgroundCoalesceWindow)
-	if _, ok := hub.Claim("s1", ClaimWake, "auto"); !ok {
-		t.Fatal("人类清零后自动唤醒应恢复")
+	if _, ok := hub.Claim("s1", ClaimWake, InboundPolicyModeParity, "auto"); !ok {
+		t.Fatal("新因果链下自动唤醒应恢复")
 	}
 
 	// 3. CancelStopped 丢弃 ReadyOther 但保留 ReadyLetter/ReadySpawned 至 held；CancelClosed 全清并结清为 LetterClosed。
-	lStop := PeerLetter{ID: "L-stop", FromSessionID: "peer1", ToSessionID: "s2", Text: "keep me"}
-	ledger.Record(lStop, LetterQueued)
+	lStop := PeerLetter{ID: "L-stop", FromSessionID: "peer1", FromMode: "auto", ToSessionID: "s2", Text: "keep me"}
+	if _, err := ledger.Record(lStop, LetterQueued, ""); err != nil {
+		t.Fatal(err)
+	}
 	hub.EnqueueReport(ReportItem{ID: "r-drop", SessionID: "s2", ChildID: "c-drop", Summary: "drop me"})
 	hub.EnqueueLetter(lStop)
 	hub.EnqueueSpawnedReport(SpawnedReportItem{ID: "sp-keep", OriginID: "s2", SpawnedID: "c-sp", Title: "保留", Body: "不丢", Wake: true})
@@ -455,7 +471,7 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 	}
 
 	hub.CancelSession("s2", CancelClosed)
-	if _, stillHas := hub.Claim("s2", ClaimTurnStart, "auto"); stillHas {
+	if _, stillHas := hub.Claim("s2", ClaimTurnStart, InboundPolicyModeParity, "auto"); stillHas {
 		t.Fatal("CancelClosed 后不应残留任何 held 项")
 	}
 	if rec, _ := ledger.Get("L-stop"); rec.Fate != LetterClosed {
@@ -499,16 +515,16 @@ func TestCollabRuntimeConcurrentSafety(t *testing.T) {
 				tasks.Complete(tid)
 
 				lid := fmt.Sprintf("ltr-%d-%d", id, i)
-				ltr := PeerLetter{ID: lid, FromSessionID: "other", ToSessionID: sid, Text: "hello"}
-				ledger.Record(ltr, LetterQueued)
+				ltr := PeerLetter{ID: lid, FromSessionID: "other", FromMode: "auto", ToSessionID: sid, Text: "hello"}
+				_, _ = ledger.Record(ltr, LetterQueued, "")
 				hub.EnqueueLetter(ltr)
 				reports.RegisterSibling(sid, tid, tid)
 				_ = reports.MarkSiblingFinished(context.Background(), tid)
 				clk.Advance(BackgroundCoalesceWindow)
-				if b, ok := hub.Claim(sid, ClaimStep, "auto"); ok {
+				if b, ok := hub.Claim(sid, ClaimStep, InboundPolicyModeParity, "auto"); ok {
 					hub.Restore(b, true, "turn_aborted")
 				}
-				if b, ok := hub.Claim(sid, ClaimTurnStart, "auto"); ok {
+				if b, ok := hub.Claim(sid, ClaimTurnStart, InboundPolicyModeParity, "auto"); ok {
 					hub.Ack(b)
 				}
 				_, _ = causes.Finish(sid, turnID)

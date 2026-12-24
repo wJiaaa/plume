@@ -9003,6 +9003,8 @@
   "botsPermissionFollow": "跟随全局",
   "botsPermissionNoLooser": "全局设置是「请求批准」，这里不能更宽松",
   "botsPermissionEffective": "实际按「{mode}」执行",
+  "botsFieldPeerContact": "允许工作区会话联络",
+  "botsPeerContactDetail": "开启后，工作区里的其他会话可以发现这位拍档并与它互相发信（遵循跨会话来信权限策略）",
   "botsSaveFailed": "保存失败",
   "botsSaveFailedDetail": "保存失败：{error}",
   "botsCreating": "创建中…",
@@ -9864,5 +9866,27 @@
     }
   },
   "nativeActionNeedsApproval": "该动作需要权限确认，未直接执行",
-  "nativeActionDuplicate": "该动作已提交处理，已忽略重复点击"
+  "nativeActionDuplicate": "该动作已提交处理，已忽略重复点击",
+  "peerInboxApprovalTitle": "来自「{from}」的跨会话来信",
+  "@peerInboxApprovalTitle": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      }
+    }
+  },
+  "peerInboxApprovalReasonParity": "发件会话权限档位低于当前完全访问会话，需人工确认后方可送入",
+  "peerInboxApprovalReasonHold": "当前会话已设为跨会话来信均需人工放行",
+  "peerInboxApprovalReasonUpgraded": "会话权限已提升，暂存来信需人工复核放行",
+  "collabChainQuotaHitToast": "{title}：跨会话自动唤醒已达 {limit} 轮上限，来信已暂存",
+  "@collabChainQuotaHitToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  }
 }

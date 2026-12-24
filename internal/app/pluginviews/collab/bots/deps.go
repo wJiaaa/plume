@@ -90,13 +90,14 @@ type (
 
 // botRecord 对应插件 bots.* RPC 返回的单条拍档记录；列表接口不带指令全文。
 type botRecord struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Avatar       string `json:"avatar"`
-	Description  string `json:"description,omitempty"`
-	Instructions string `json:"instructions,omitempty"`
-	Permission   string `json:"permission,omitempty"`
-	MemoryOff    bool   `json:"memoryOff,omitempty"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Avatar           string `json:"avatar"`
+	Description      string `json:"description,omitempty"`
+	Instructions     string `json:"instructions,omitempty"`
+	Permission       string `json:"permission,omitempty"`
+	AllowPeerContact bool   `json:"allowPeerContact,omitempty"`
+	MemoryOff        bool   `json:"memoryOff,omitempty"`
 	// Model 是它用的文本模型，私聊和群聊都用它。
 	Model string `json:"model,omitempty"`
 	// Pinned 在左栏置顶；Muted 有新回复也不加粗。
@@ -125,16 +126,17 @@ type idArgs struct {
 
 // botPatch 是 bots.create / bots.update 的请求体；指针字段为 nil 表示不改。
 type botPatch struct {
-	ID           string  `json:"id,omitempty"`
-	Name         *string `json:"name,omitempty"`
-	Avatar       *string `json:"avatar,omitempty"`
-	Description  *string `json:"description,omitempty"`
-	Instructions *string `json:"instructions,omitempty"`
-	Permission   *string `json:"permission,omitempty"`
-	MemoryOff    *bool   `json:"memoryOff,omitempty"`
-	Model        *string `json:"model,omitempty"`
-	Pinned       *bool   `json:"pinned,omitempty"`
-	Muted        *bool   `json:"muted,omitempty"`
+	ID               string  `json:"id,omitempty"`
+	Name             *string `json:"name,omitempty"`
+	Avatar           *string `json:"avatar,omitempty"`
+	Description      *string `json:"description,omitempty"`
+	Instructions     *string `json:"instructions,omitempty"`
+	Permission       *string `json:"permission,omitempty"`
+	AllowPeerContact *bool   `json:"allowPeerContact,omitempty"`
+	MemoryOff        *bool   `json:"memoryOff,omitempty"`
+	Model            *string `json:"model,omitempty"`
+	Pinned           *bool   `json:"pinned,omitempty"`
+	Muted            *bool   `json:"muted,omitempty"`
 }
 
 // groupRecord 对应插件 bots.groups.* 返回的群组记录。
@@ -496,4 +498,25 @@ func (d hostKit) avatarName(key string) string {
 		return ""
 	}
 	return d.Avatar.Name(key)
+}
+
+// formValues 是配置页里自动保存写回插件的字段。
+type formValues struct {
+	Name             string
+	Avatar           string
+	Description      string
+	Instructions     string
+	Permission       string
+	AllowPeerContact bool
+}
+
+func valuesOf(b botRecord) formValues {
+	return formValues{
+		Name:             b.Name,
+		Avatar:           b.Avatar,
+		Description:      b.Description,
+		Instructions:     b.Instructions,
+		Permission:       b.Permission,
+		AllowPeerContact: b.AllowPeerContact,
+	}
 }

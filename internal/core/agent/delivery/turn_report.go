@@ -226,19 +226,12 @@ func collectReadLetterIDsForTargets(snap TurnSnapshot, originID, destID string) 
 }
 
 func settleReportRepliedLetters(ledger *LetterLedger, sid, originID, destID string, letterIDs []string, reportID string) {
-	for _, lid := range letterIDs {
-		rec, ok := ledger.Get(lid)
-		if !ok || rec.Fate != LetterRead {
-			continue
-		}
-		if strings.TrimSpace(rec.Letter.ToSessionID) != sid {
-			continue
-		}
-		from := strings.TrimSpace(rec.Letter.FromSessionID)
-		if from != originID && from != destID {
-			continue
-		}
-		ledger.MarkReplied(lid, reportID)
+	if ledger == nil || len(letterIDs) == 0 {
+		return
+	}
+	ledger.MarkRepliedForReadLetters(sid, originID, letterIDs, reportID)
+	if destID != originID {
+		ledger.MarkRepliedForReadLetters(sid, destID, letterIDs, reportID)
 	}
 }
 

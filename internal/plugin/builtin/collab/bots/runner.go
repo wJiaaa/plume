@@ -380,7 +380,13 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	p.writePlan(groupID, planEntry{Round: job.Round, At: job.StartedAt, Job: started})
 	// 超限时宿主在执行前就拒绝了，重发不会让成员收到两次。
 	// 每轮都带上群的批准共享域，开会话时还没有这一项的老会话也能补上。
-	start := pluginapi.SubsessionStartRequest{SessionID: seat.SessionID, Prompt: in.render(), Model: job.model, ApprovalScope: groupApprovalScope(groupID)}
+	start := pluginapi.SubsessionStartRequest{
+		SessionID:     seat.SessionID,
+		Prompt:        in.render(),
+		Model:         job.model,
+		ApprovalScope: groupApprovalScope(groupID),
+		PeerInbound:   seatStartPeerInbound(bots[self]),
+	}
 	if seat.Dir != "" {
 		// 项目会话每轮带上拍档当前设的档位，拍档改了下一轮就按新的走；自己目录里的会话由那里的配置管。
 		start.PermissionMode = seatPermission(bots[self])

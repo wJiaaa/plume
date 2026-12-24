@@ -1,13 +1,18 @@
-// wake_hub.go 实现多会话协作的 400ms 三档聚批唤醒中枢、10 轮自动唤醒熔断以及停止保信/关闭结清生命周期控制。
-// 核心入口：CollabHub（NewCollabHub、EnqueueReport/Letter/SpawnedReport、RecordHumanTurn、SetStopped、CancelSession、Close）。
+// wake_hub.go 实现多会话协作的 400ms 三档聚批唤醒中枢、因果链级（Chain）10 轮自动唤醒熔断、
+// 策略分流写穿提交（Submit）、重启保信恢复（Rehydrate）与停止保信/关闭结清生命周期控制。
+// 核心入口：CollabHub（NewCollabHub、Submit、Rehydrate、EnqueueReport/Letter/SpawnedReport、SetStopped、CancelSession、Close）。
 package delivery
 
 import (
+	"cmp"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 )
+
+const maxTrackedWakeChains = 512
 
 // CollabHubOptions 配置协作唤醒中枢的聚批窗口、可注入时钟/定时器、账本/因果联动与唤醒回调。
 type CollabHubOptions struct {
@@ -21,23 +26,28 @@ type CollabHubOptions struct {
 }
 
 type hubSlot struct {
-	coalesce      []ReadyItem
-	timer         Timer
-	timerGen      uint64
-	ready         []ReadyItem
-	held          []ReadyItem
-	stopped       bool
-	closed        bool
-	autoWakeCount int
-	limitNotified bool
+	coalesce []ReadyItem
+	timer    Timer
+	timerGen uint64
+	ready    []ReadyItem
+	held     []ReadyItem
+	stopped  bool
+	closed   bool
 }
 
-// CollabHub 统一汇聚子任务回报、同级来信与派生汇报的 400ms 聚批唤醒、自动唤醒限流与三段式边界消费。
+type chainQuotaState struct {
+	count    int
+	notified map[string]bool
+}
+
+// CollabHub 统一汇聚子任务回报、同级来信与派生汇报的 400ms 聚批唤醒、因果链级自动唤醒限流与三段式边界消费。
 type CollabHub struct {
-	mu     sync.Mutex
-	closed bool
-	opts   CollabHubOptions
-	slots  map[string]*hubSlot
+	mu         sync.Mutex
+	closed     bool
+	opts       CollabHubOptions
+	slots      map[string]*hubSlot
+	chainWakes map[string]*chainQuotaState
+	chainOrder []string
 }
 
 // NewCollabHub 创建协作唤醒中枢；未指定的窗口、时钟与定时器默认使用 400ms 与标准库 time。
@@ -51,7 +61,11 @@ func NewCollabHub(opts CollabHubOptions) *CollabHub {
 	if opts.AfterFunc == nil {
 		opts.AfterFunc = func(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
 	}
-	return &CollabHub{opts: opts, slots: map[string]*hubSlot{}}
+	return &CollabHub{
+		opts:       opts,
+		slots:      map[string]*hubSlot{},
+		chainWakes: map[string]*chainQuotaState{},
+	}
 }
 
 func (h *CollabHub) now() time.Time {
@@ -87,7 +101,159 @@ func (h *CollabHub) stopTimerLocked(s *hubSlot) {
 	}
 }
 
-// EnqueueReport 投递本会话派出的子任务/子智能体回报（ReadyOther），进入 400ms 聚批窗口且无视自动唤醒上限。
+func (h *CollabHub) chainStateLocked(chainKey string) *chainQuotaState {
+	st := h.chainWakes[chainKey]
+	if st != nil {
+		return st
+	}
+	st = &chainQuotaState{notified: map[string]bool{}}
+	h.chainWakes[chainKey] = st
+	h.chainOrder = append(h.chainOrder, chainKey)
+	for len(h.chainOrder) > maxTrackedWakeChains {
+		oldest := h.chainOrder[0]
+		h.chainOrder = h.chainOrder[1:]
+		delete(h.chainWakes, oldest)
+	}
+	return st
+}
+
+func (h *CollabHub) chainCountLocked(chainKey string) int {
+	if st := h.chainWakes[chainKey]; st != nil {
+		return st.count
+	}
+	return 0
+}
+
+func (h *CollabHub) incChainCountLocked(chainKey string) {
+	h.chainStateLocked(chainKey).count++
+}
+
+func (h *CollabHub) decChainCountLocked(chainKey string) {
+	if st := h.chainWakes[chainKey]; st != nil && st.count > 0 {
+		st.count--
+	}
+}
+
+func (h *CollabHub) markChainNotifiedLocked(chainKey, sessionID string) bool {
+	st := h.chainStateLocked(chainKey)
+	if st.notified[sessionID] {
+		return false
+	}
+	st.notified[sessionID] = true
+	return true
+}
+
+func batchWakeChain(sessionID string, items []ReadyItem) string {
+	for _, it := range items {
+		if it.Kind == ReadyLetter && it.Letter != nil {
+			if ch := strings.TrimSpace(it.Letter.Chain); ch != "" {
+				return ch
+			}
+		}
+	}
+	for _, it := range items {
+		if it.Kind == ReadySpawned && it.Spawned != nil {
+			if ch := strings.TrimSpace(it.Spawned.Chain); ch != "" {
+				return ch
+			}
+		}
+	}
+	return "session:" + strings.TrimSpace(sessionID)
+}
+
+// Submit 按入站裁决结果执行「先写穿账本、后入调度」的跨会话来信提交：
+//   - VerdictRefuse：仅写穿记录为 LetterRefused，绝不入 Hub 队列；
+//   - VerdictAwait：仅写穿记录为 LetterAwaiting，物理不进 Hub ready/held 队列；
+//   - VerdictQueue：写穿记录为 LetterQueued 成功后才进入 Hub 400ms 聚批队列；
+//   - 当收件会话未决来信达到 200 封上限时，记录为 LetterRefused("inbox_full") 并返回 ErrRecipientInboxFull。
+func (h *CollabHub) Submit(letter PeerLetter, verdict InboundVerdict, reason string) (LetterReceipt, error) {
+	if h == nil {
+		return LetterReceipt{}, errors.New("delivery: collab hub unavailable")
+	}
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return LetterReceipt{}, ErrLedgerClosed
+	}
+	ledger := h.opts.Ledger
+	if letter.SentAt.IsZero() {
+		letter.SentAt = h.opts.Clock()
+	}
+	h.mu.Unlock()
+
+	if ledger == nil {
+		if verdict == VerdictQueue {
+			h.EnqueueLetter(letter)
+			return LetterReceipt{Letter: letter, Fate: LetterQueued, UpdatedAt: letter.SentAt}, nil
+		}
+		if verdict == VerdictAwait {
+			return LetterReceipt{Letter: letter, Fate: LetterAwaiting, Reason: strings.TrimSpace(reason), UpdatedAt: letter.SentAt}, nil
+		}
+		return LetterReceipt{Letter: letter, Fate: LetterRefused, Reason: cmp.Or(strings.TrimSpace(reason), "refused_by_policy"), UpdatedAt: letter.SentAt}, nil
+	}
+
+	switch verdict {
+	case VerdictRefuse:
+		return ledger.Record(letter, LetterRefused, cmp.Or(strings.TrimSpace(reason), "refused_by_policy"))
+	case VerdictAwait:
+		rec, err := ledger.Record(letter, LetterAwaiting, cmp.Or(strings.TrimSpace(reason), "mode_parity"))
+		if errors.Is(err, ErrRecipientInboxFull) {
+			refRec, _ := ledger.Record(letter, LetterRefused, "inbox_full")
+			return refRec, ErrRecipientInboxFull
+		}
+		return rec, err
+	default:
+		rec, err := ledger.Record(letter, LetterQueued, "")
+		if errors.Is(err, ErrRecipientInboxFull) {
+			refRec, _ := ledger.Record(letter, LetterRefused, "inbox_full")
+			return refRec, ErrRecipientInboxFull
+		}
+		if err != nil {
+			return LetterReceipt{}, err
+		}
+		h.EnqueueLetter(rec.Letter)
+		return rec, nil
+	}
+}
+
+// Rehydrate 在进程启动加载 letters.db 后，将收敛得到的 held 来信幂等装入各收件会话的 held 队列；
+// 绝不进入 ready/coalesce 且绝不触发自动唤醒，待目标会话下次人类轮首 ClaimTurnStart 时注入。
+func (h *CollabHub) Rehydrate(letters []PeerLetter) {
+	if h == nil || len(letters) == 0 {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
+	for _, letter := range letters {
+		sid := strings.TrimSpace(letter.ToSessionID)
+		if sid == "" || strings.TrimSpace(letter.Text) == "" {
+			continue
+		}
+		s := h.slotLocked(sid)
+		if s.closed {
+			continue
+		}
+		dup := false
+		if letter.ID != "" {
+			for _, existing := range s.held {
+				if existing.Kind == ReadyLetter && existing.Letter != nil && existing.Letter.ID == letter.ID {
+					dup = true
+					break
+				}
+			}
+		}
+		if dup {
+			continue
+		}
+		cp := letter
+		s.held = append(s.held, ReadyItem{Kind: ReadyLetter, Letter: &cp})
+	}
+}
+
+// EnqueueReport 投递本会话派出的子任务/子智能体回报（ReadyOther），进入 400ms 聚批窗口且无视链级自动唤醒上限。
 func (h *CollabHub) EnqueueReport(item ReportItem) {
 	if h == nil || strings.TrimSpace(item.SessionID) == "" || (strings.TrimSpace(item.Summary) == "" && strings.TrimSpace(item.Title) == "") {
 		return
@@ -223,14 +389,12 @@ func (h *CollabHub) flushCoalesce(sessionID string, gen uint64) {
 		wakeKind = ReadyOther
 	}
 	if len(autoItems) > 0 {
-		if s.autoWakeCount >= AutoWakeLimit {
+		chainKey := batchWakeChain(sessionID, autoItems)
+		if h.chainCountLocked(chainKey) >= AutoWakeLimit {
 			s.held = append(s.held, autoItems...)
 			heldLetters = collectLetters(autoItems)
-			heldReason = "auto_wake_limit"
-			if !s.limitNotified {
-				s.limitNotified = true
-				limitHit = true
-			}
+			heldReason = "chain_quota"
+			limitHit = h.markChainNotifiedLocked(chainKey, sessionID)
 		} else {
 			s.ready = append(s.ready, autoItems...)
 			if !shouldWake {
@@ -251,18 +415,6 @@ func (h *CollabHub) flushCoalesce(sessionID string, gen uint64) {
 	}
 }
 
-// RecordHumanTurn 在人类发送非 synthetic 消息后清零连续自动唤醒计数并重置熔断通知标记。
-func (h *CollabHub) RecordHumanTurn(sessionID string) {
-	if h == nil || sessionID == "" {
-		return
-	}
-	h.mu.Lock()
-	s := h.slotLocked(sessionID)
-	s.autoWakeCount = 0
-	s.limitNotified = false
-	h.mu.Unlock()
-}
-
 // SetStopped 切换会话停止标记；置为 true 时按 CancelStopped 取消 ReadyOther 并保留来信/派生汇报至 held。
 func (h *CollabHub) SetStopped(sessionID string, stopped bool) {
 	if h == nil || sessionID == "" {
@@ -281,7 +433,7 @@ func (h *CollabHub) SetStopped(sessionID string, stopped bool) {
 
 // CancelSession 按指定模式取消会话在途投递：
 // CancelStopped 丢弃 ReadyOther 但保留 ReadyLetter/ReadySpawned 至 held；
-// CancelClosed 清空全部队列并将未读信结清为 LetterClosed。
+// CancelClosed 清空全部队列并将未决信结清为 LetterClosed。
 func (h *CollabHub) CancelSession(sessionID string, mode CancelMode) {
 	if h == nil || sessionID == "" {
 		return
@@ -329,6 +481,8 @@ func (h *CollabHub) Close() {
 		h.stopTimerLocked(s)
 		delete(h.slots, sid)
 	}
+	clear(h.chainWakes)
+	h.chainOrder = nil
 	h.mu.Unlock()
 }
 
@@ -341,7 +495,7 @@ func (h *CollabHub) markLettersHeld(letters []PeerLetter, reason string) {
 	h.mu.Unlock()
 	if ledger != nil {
 		for _, l := range letters {
-			ledger.SetFate(l.ID, LetterHeld, reason)
+			ledger.Transition(l.ID, LetterHeld, reason)
 		}
 	}
 }
@@ -355,7 +509,7 @@ func (h *CollabHub) markLettersClosed(letters []PeerLetter, reason string) {
 	h.mu.Unlock()
 	if ledger != nil {
 		for _, l := range letters {
-			ledger.SetFate(l.ID, LetterClosed, reason)
+			ledger.Transition(l.ID, LetterClosed, reason)
 		}
 	}
 }

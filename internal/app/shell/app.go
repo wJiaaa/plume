@@ -279,6 +279,7 @@ func (a *app) wireCollabHub() func() {
 				if !isActive() {
 					return
 				}
+				collabHost.SyncAwaitingForSession(sid)
 				if hub.ReadyCount(sid) > 0 {
 					collabHost.WakeCollabSessionOnUI(sid)
 				}

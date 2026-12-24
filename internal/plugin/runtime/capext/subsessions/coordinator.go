@@ -91,6 +91,15 @@ type SubsessionTurnRequest struct {
 	PermissionMode string
 }
 
+// SubsessionSteerRequest 描述父会话 AI 经 sessions.subsession/start(steer=true) 向运行中子会话注入的非人类插话请求。
+type SubsessionSteerRequest struct {
+	SessionID       string
+	ParentSessionID string
+	CallerPluginID  string
+	Prompt          string
+	TaskID          string
+}
+
 // CollabSubsessionConfig 配置 DefaultCollabSubsessionCoordinator 所需的会话库、任务账本、工作树与执行回调。
 type CollabSubsessionConfig struct {
 	Store              *session.Store
@@ -109,6 +118,8 @@ type CollabSubsessionConfig struct {
 	ClearRolePolicy    func(ctx context.Context, sessionID string) error
 	HasRolePolicy      func(sessionID string) bool
 	StartTurn          func(ctx context.Context, req SubsessionTurnRequest) (turnID string, err error)
+	SteerTurn          func(ctx context.Context, req SubsessionSteerRequest) (steered bool, turnID string, err error)
+	IsWaitingApproval  func(ctx context.Context, sessionID string) bool
 	StopSession        func(ctx context.Context, sessionID string) error
 	OnSessionCreated   func(ctx context.Context, sum session.Summary)
 	OnSessionDeleted   func(ctx context.Context, sessionID string)
@@ -143,6 +154,11 @@ func (c *DefaultCollabSubsessionCoordinator) Launch(
 	if err != nil {
 		return pluginapi.SubsessionLaunchResponse{}, err
 	}
+	inbound, err := NormalizePluginPeerInbound(req.PeerInbound)
+	if err != nil {
+		return pluginapi.SubsessionLaunchResponse{}, err
+	}
+	req.PeerInbound = inbound
 	createOpts := c.buildCreateOptions(ctx, req)
 
 	var rollbacks []func(context.Context) error
@@ -179,6 +195,13 @@ func (c *DefaultCollabSubsessionCoordinator) Launch(
 		}
 		return nil
 	})
+	if req.PeerInbound != "" {
+		updated, pErr := c.cfg.Store.SetPeerInbound(ctx, created.ID, req.PeerInbound)
+		if pErr != nil {
+			return fail(pErr)
+		}
+		created = updated
+	}
 
 	// 2. 可选从来源会话复制截至 ForkUpToSeq（或 ToolCallID 之前）的历史记录与上下文快照，并剥离末尾未配对 tool_use。
 	if req.ForkFromSessionID != "" {
@@ -286,7 +309,8 @@ func (c *DefaultCollabSubsessionCoordinator) Launch(
 	}, nil
 }
 
-// Start 向已创建的子会话发送首轮或续跑提示词，并在提供 TaskID 时同步将排队任务推进为运行中。
+// Start 向已创建的子会话发送首轮、续跑或受控非人类实时插话（Steer=true），
+// 并在开轮前对终态任务原子执行 BeginResume 清空上一轮旧产物，消除极快结束轮回传旧结果的竞态。
 func (c *DefaultCollabSubsessionCoordinator) Start(
 	ctx context.Context,
 	req pluginapi.SubsessionStartRequest,
@@ -299,17 +323,74 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	if !req.IsContinue && prompt == "" {
 		return pluginapi.SubsessionStartResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.subsession start requires non-empty prompt")
 	}
+	inbound, err := NormalizePluginPeerInbound(req.PeerInbound)
+	if err != nil {
+		return pluginapi.SubsessionStartResponse{}, err
+	}
 	if err := c.ensureRestrictedPolicyReady(ctx, sid); err != nil {
 		return pluginapi.SubsessionStartResponse{}, err
 	}
-	// 与 Launch 共享唯一权威启动策略规整与持久化语义：先落库再开轮，落库失败则阻断开轮。
+	// 与 Launch 共享唯一权威启动策略规整与持久化语义：先落库再开轮/插话，落库失败则阻断执行。
 	pol := LaunchPolicy{
 		PermissionMode: NormalizePermissionMode(req.PermissionMode),
 		ApprovalScope:  strings.TrimSpace(req.ApprovalScope),
+		PeerInbound:    inbound,
 	}
 	if err := ApplyLaunchPolicy(ctx, c.cfg.Store, sid, pol); err != nil {
 		return pluginapi.SubsessionStartResponse{}, err
 	}
+	tid := strings.TrimSpace(req.TaskID)
+	if req.Steer {
+		if prompt == "" {
+			return pluginapi.SubsessionStartResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.subsession start with steer=true requires non-empty prompt")
+		}
+		if c.cfg.IsWaitingApproval != nil && c.cfg.IsWaitingApproval(ctx, sid) {
+			return pluginapi.SubsessionStartResponse{}, pluginapi.NewError(
+				pluginapi.CodePermissionDenied,
+				"subagent is waiting for human approval; ask the user to respond in the approval panel instead of steering it",
+			)
+		}
+		callerPlugin := CollabCallerPluginFromContext(ctx)
+		parentSID := ""
+		if c.cfg.Store != nil {
+			if sum, sErr := c.cfg.Store.Get(ctx, sid); sErr == nil {
+				parentSID = strings.TrimSpace(sum.ParentID())
+				if callerPlugin != "" && strings.TrimSpace(sum.Owner) != "" && !strings.EqualFold(strings.TrimSpace(sum.Owner), callerPlugin) {
+					return pluginapi.SubsessionStartResponse{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "cannot steer a session owned by another plugin")
+				}
+			}
+		}
+		if c.cfg.SteerTurn != nil {
+			steered, turnID, sErr := c.cfg.SteerTurn(ctx, SubsessionSteerRequest{
+				SessionID:       sid,
+				ParentSessionID: parentSID,
+				CallerPluginID:  callerPlugin,
+				Prompt:          prompt,
+				TaskID:          tid,
+			})
+			if sErr != nil {
+				return pluginapi.SubsessionStartResponse{}, capimpl.MapErr(ctx, sErr)
+			}
+			if steered {
+				return pluginapi.SubsessionStartResponse{OK: true, SessionID: sid, TurnID: turnID, Steered: true}, nil
+			}
+			// 送达瞬间目标恰好刚跑完回到空闲：无缝退化为普通续跑开轮并返回 Steered=false。
+		}
+	}
+
+	var (
+		resumedFromTerminal bool
+		prevTaskRec         delivery.TaskRecord
+	)
+	if tid != "" && c.cfg.TaskLedger != nil {
+		if rec, ok := c.cfg.TaskLedger.Get(tid); ok && rec.State.IsTerminal() {
+			prevTaskRec = rec
+			if _, began := c.cfg.TaskLedger.BeginResume(tid, prompt); began {
+				resumedFromTerminal = true
+			}
+		}
+	}
+
 	turnID, rawRes, err := c.startTurnWithRaw(ctx, SubsessionTurnRequest{
 		SessionID:      sid,
 		Prompt:         prompt,
@@ -317,12 +398,15 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 		PermissionMode: pol.PermissionMode,
 		ThinkingEffort: strings.TrimSpace(req.ThinkingEffort),
 		IsContinue:     req.IsContinue,
-		TaskID:         strings.TrimSpace(req.TaskID),
+		TaskID:         tid,
 	})
 	if err != nil {
+		if resumedFromTerminal && c.cfg.TaskLedger != nil {
+			_ = c.cfg.TaskLedger.Upsert(prevTaskRec)
+		}
 		return pluginapi.SubsessionStartResponse{}, capimpl.MapErr(ctx, err)
 	}
-	if tid := strings.TrimSpace(req.TaskID); tid != "" && c.cfg.TaskLedger != nil {
+	if tid != "" && c.cfg.TaskLedger != nil {
 		if rec, ok := c.cfg.TaskLedger.Get(tid); ok && rec.State == delivery.TaskQueued {
 			rec.State = delivery.TaskRunning
 			if rec.StartedAt == 0 {
@@ -331,7 +415,7 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 			_ = c.cfg.TaskLedger.Upsert(rec) // 启动成功后最佳努力同步任务运行态
 		}
 	}
-	return pluginapi.SubsessionStartResponse{OK: true, SessionID: sid, TurnID: turnID, Result: rawRes}, nil
+	return pluginapi.SubsessionStartResponse{OK: true, SessionID: sid, TurnID: turnID, Steered: false, Result: rawRes}, nil
 }
 
 func (c *DefaultCollabSubsessionCoordinator) now() time.Time {

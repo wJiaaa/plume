@@ -212,6 +212,22 @@ func seatPermission(b Bot) string {
 	return b.Permission
 }
 
+// seatLaunchPeerInbound 在拍档显式开启 AllowPeerContact 时返回 mode_parity，默认关闭返回空串避免存量拍档意外入网。
+func seatLaunchPeerInbound(b Bot) string {
+	if b.AllowPeerContact {
+		return "mode_parity"
+	}
+	return ""
+}
+
+// seatStartPeerInbound 在每轮开轮时同步拍档当前入网开关：开启时置 mode_parity，关闭时收紧为 refuse 立即退出跨会话联络。
+func seatStartPeerInbound(b Bot) string {
+	if b.AllowPeerContact {
+		return "mode_parity"
+	}
+	return "refuse"
+}
+
 // openSeat 在项目里给成员开会话：工作目录是项目目录，绑定声明式 RoleGroupMemberID 角色，开好后记进群记录；
 // 拍档身份、私人记忆与技能清单统一由 model.context 按会话注入，不在启动时塞入 SystemPromptAppend；
 // 成员这时已被移出群时归档刚开的会话。
@@ -222,7 +238,7 @@ func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group
 	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 		CWD: pr.Dir, ProjectID: pr.ID, Owner: SessionOwnerID, Role: RoleGroupMemberID, Title: b.Name + " · " + g.Name + " · " + pr.Name,
 		Model: b.Model, ToolDenylist: []string{learnToolName},
-		UseWorktree: isolate, RunWorktreeInit: isolate, PermissionMode: seatPermission(b), ApprovalScope: groupApprovalScope(g.ID),
+		UseWorktree: isolate, RunWorktreeInit: isolate, PermissionMode: seatPermission(b), ApprovalScope: groupApprovalScope(g.ID), PeerInbound: seatLaunchPeerInbound(b),
 	})
 	sid := strings.TrimSpace(res.SessionID)
 	if err == nil && sid == "" {

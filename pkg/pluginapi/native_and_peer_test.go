@@ -425,6 +425,33 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 		t.Fatalf("PeerReceiptsResponse roundtrip mismatch: got=%+v", gotRecResp)
 	}
 
+	// 验证新增治理与聚合统计 DTO 及权威常量往返。
+	if PeerActionDetach != "detach" || PeerActionSearch != "search" || PeerActionStop != "stop" || PeerFatesKept != 500 {
+		t.Fatalf("unexpected peer action/fate constants")
+	}
+	var gotStats PeerStatsResponse
+	assertRoundtrip("PeerStatsResponse", PeerStatsResponse{
+		Total: 7, Queued: 1, Awaiting: 1, Held: 1, Delivered: 1, Replied: 1, Refused: 1, Undelivered: 1, ActivePairs: 2, MaxPairs: 256,
+	}, &gotStats, "total", "awaiting", "refused", "activePairs", "maxPairs")
+	var gotDetachReq PeerDetachRequest
+	assertRoundtrip("PeerDetachRequest", PeerDetachRequest{To: "self"}, &gotDetachReq, "to")
+	var gotDetachResp PeerDetachResponse
+	assertRoundtrip("PeerDetachResponse", PeerDetachResponse{
+		OK: true, SessionID: "s-1", DetachedFrom: "s-0", ForkedFromPreserved: true,
+	}, &gotDetachResp, "ok", "sessionId", "detachedFrom", "forkedFromPreserved")
+	var gotSearchReq PeerSearchRequest
+	assertRoundtrip("PeerSearchRequest", PeerSearchRequest{Query: "auth", Limit: 10, Linked: true}, &gotSearchReq, "query", "limit", "linked")
+	var gotSearchResp PeerSearchResponse
+	assertRoundtrip("PeerSearchResponse", PeerSearchResponse{
+		Query: "auth", ScannedSessions: 3, Hits: []PeerSearchHit{{SessionID: "s-1", Seq: 5, Role: "assistant", Snippet: "ok", Linked: true}}, Truncated: true,
+	}, &gotSearchResp, "query", "scannedSessions", "hits", "snippet", "truncated")
+	var gotStopReq PeerStopRequest
+	assertRoundtrip("PeerStopRequest", PeerStopRequest{To: "worker-1", TurnID: "turn-9", Reason: "done"}, &gotStopReq, "to", "turnId", "reason")
+	var gotStopResp PeerStopResponse
+	assertRoundtrip("PeerStopResponse", PeerStopResponse{
+		OK: true, SessionID: "s-1", Stopped: true, TurnID: "turn-9",
+	}, &gotStopResp, "ok", "sessionId", "stopped", "turnId")
+
 	// 验证 manifest-v2.schema.json 同步清除了 host_native 与 nativeView，保留 sessions.peer 与 presentation=html。
 	schemaBytes, err := os.ReadFile("manifest-v2.schema.json")
 	if err != nil {

@@ -140,10 +140,13 @@ func TestPluginTurnEngineDrainsHeldAndRestoresOnPreStartErr(t *testing.T) {
 		ID:            "let-ext-held-1",
 		FromSessionID: "sess-peer-origin",
 		FromLabel:     "Origin Peer",
+		FromMode:      "auto",
 		ToSessionID:   sum.ID,
 		Text:          "peer-held-payload",
 	}
-	ledger.Record(held, delivery.LetterQueued)
+	if _, err := ledger.Record(held, delivery.LetterQueued, ""); err != nil {
+		t.Fatalf("record held: %v", err)
+	}
 	hub.EnqueueLetter(held)
 	hub.SetStopped(sum.ID, false)
 
@@ -254,6 +257,73 @@ func TestPluginTurnEngineDrainsHeldAndRestoresOnPreStartErr(t *testing.T) {
 	}
 	if peerCount != 1 || peerIdx < 0 || assistantIdx < 0 || peerIdx >= assistantIdx {
 		t.Fatalf("expected single Peer record strictly before assistant reply, peerCount=%d peerIdx=%d assistantIdx=%d", peerCount, peerIdx, assistantIdx)
+	}
+
+	// 3. 升档至 full 时，held 中来自 ask 的未受信来信必须被 ClaimTurnStart 剥离至 awaiting(mode_upgraded)，绝不折入外部引擎提示词。
+	hub.SetStopped(sum.ID, true)
+	askHeld := delivery.PeerLetter{
+		ID:            "let-ext-ask-held",
+		FromSessionID: "sess-ask-peer",
+		FromLabel:     "Ask Peer",
+		FromMode:      "ask",
+		ToSessionID:   sum.ID,
+		Text:          "blocked-ask-payload",
+	}
+	if _, err := ledger.Record(askHeld, delivery.LetterQueued, ""); err != nil {
+		t.Fatalf("record askHeld: %v", err)
+	}
+	hub.EnqueueLetter(askHeld)
+	hub.SetStopped(sum.ID, false)
+
+	res3, err3 := eng.RunTurn(ctx, k, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "third human prompt in full",
+		Scope:      workspace.Scope{CWD: t.TempDir()},
+		Permission: agent.PermissionFull,
+	}, cb)
+	if err3 != nil || res3.Stop.Reason != session.StopReasonDone {
+		t.Fatalf("attempt 3 should succeed, got res=%+v err=%v", res3, err3)
+	}
+	if len(receivedText) != 3 || strings.Contains(receivedText[2], "blocked-ask-payload") {
+		t.Fatalf("full session must not fold untrusted ask letter into external engine prompt, got %q", receivedText[2])
+	}
+	if rec, ok := ledger.Get(askHeld.ID); !ok || rec.Fate != delivery.LetterAwaiting || rec.Reason != "mode_upgraded" {
+		t.Fatalf("expected untrusted ask letter stripped to awaiting(mode_upgraded), got ok=%v rec=%+v", ok, rec)
+	}
+
+	// 4. 会话入站策略收紧为 hold 时，即使 full -> auto 来信也必须被剥离至 awaiting。
+	if _, err := store.SetPeerInbound(ctx, sum.ID, string(delivery.InboundPolicyHold)); err != nil {
+		t.Fatalf("set session peerInbound hold: %v", err)
+	}
+	hub.SetStopped(sum.ID, true)
+	sessionHoldHeld := delivery.PeerLetter{
+		ID:            "let-ext-session-hold",
+		FromSessionID: "sess-full-peer",
+		FromLabel:     "Full Peer",
+		FromMode:      "full",
+		ToSessionID:   sum.ID,
+		Text:          "blocked-by-session-hold-ext",
+	}
+	if _, err := ledger.Record(sessionHoldHeld, delivery.LetterQueued, ""); err != nil {
+		t.Fatalf("record sessionHoldHeld: %v", err)
+	}
+	hub.EnqueueLetter(sessionHoldHeld)
+	hub.SetStopped(sum.ID, false)
+
+	res4, err4 := eng.RunTurn(ctx, k, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "fourth human prompt in auto under session hold",
+		Scope:      workspace.Scope{CWD: t.TempDir()},
+		Permission: agent.PermissionAuto,
+	}, cb)
+	if err4 != nil || res4.Stop.Reason != session.StopReasonDone {
+		t.Fatalf("attempt 4 should succeed, got res=%+v err=%v", res4, err4)
+	}
+	if len(receivedText) != 4 || strings.Contains(receivedText[3], "blocked-by-session-hold-ext") {
+		t.Fatalf("external engine must honor session hold policy on ClaimTurnStart, got %q", receivedText[3])
+	}
+	if rec, ok := ledger.Get(sessionHoldHeld.ID); !ok || rec.Fate != delivery.LetterAwaiting {
+		t.Fatalf("expected held letter moved to awaiting under session hold policy, got ok=%v rec=%+v", ok, rec)
 	}
 }
 

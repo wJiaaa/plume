@@ -132,9 +132,12 @@ func (a *app) wireChatHosts() {
 		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
-		PermissionModeChanged:   a.turns.ApplyPermissionChange,
-		ResolveAskUser:          bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
-		ResolvePlanApproval:     resolvePlanApproval, SessionActions: a.sessions,
+		PermissionModeChanged: func() {
+			a.turns.ApplyPermissionChange()
+			a.collab.RejudgeAllAwaitingOnUI()
+		},
+		ResolveAskUser:      bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
+		ResolvePlanApproval: resolvePlanApproval, SessionActions: a.sessions,
 		MatchRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.MatchRequestCard(req) },
 		BuildRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.BuildRequestCard(req) },
 		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
@@ -258,6 +261,9 @@ func (a *app) buildComposerHost(
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {
+	if a.collab != nil {
+		a.collab.SyncAwaitingForSession(sessionID)
+	}
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)
 	}

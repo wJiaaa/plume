@@ -512,7 +512,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		}
 
 		host.WakeCollabSessionOnUI("parent-wake")
-		if restored, ok := hub.Claim("parent-wake", delivery.ClaimTurnStart, ""); !ok || restored.Empty() {
+		if restored, ok := hub.Claim("parent-wake", delivery.ClaimTurnStart, delivery.InboundPolicyModeParity, "auto"); !ok || restored.Empty() {
 			t.Fatal("StartCollabTurn 拒收时必须经 Restore 归还批次至 held 队列")
 		}
 		if a.Views["parent-wake"] != nil {
@@ -698,20 +698,22 @@ func TestCollabHubWiringGenerationAndCloseSuppression(t *testing.T) {
 	detach3 := host.WireCollabHub(func(_ func() bool, _ *delivery.CollabHub) func() {
 		return func() { rel3.Add(1) }
 	})
-	// 消费掉此前 report 并凑齐 AutoWakeLimit 轮连续自动唤醒，使下一封信触发 OnAutoWakeLimitHit。
-	if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, ""); ok {
+	// 消费掉此前 report 并凑齐 AutoWakeLimit 轮连续自动唤醒（同因果链），使下一封信触发 OnAutoWakeLimitHit。
+	if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto"); ok {
 		hub.Ack(b)
 	}
+	const testChain = "chain-limit-test"
 	for i := range delivery.AutoWakeLimit {
 		hub.EnqueueLetter(delivery.PeerLetter{
 			ID:            "let-warmup-" + string(rune('a'+i)),
 			FromSessionID: "peer-1",
 			ToSessionID:   "parent-gen",
 			Text:          "ping",
+			Chain:         testChain,
 		})
 		fireTimers()
 		queuedDispatches = nil
-		if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, ""); ok {
+		if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto"); ok {
 			hub.Ack(b)
 		}
 	}
@@ -720,6 +722,7 @@ func TestCollabHubWiringGenerationAndCloseSuppression(t *testing.T) {
 		FromSessionID: "peer-1",
 		ToSessionID:   "parent-gen",
 		Text:          "over limit",
+		Chain:         testChain,
 	})
 	fireTimers()
 	if len(queuedDispatches) == 0 {
@@ -1085,5 +1088,351 @@ func TestApprovalChangeReleasesReadySiblingReportImmediately(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("剩余唯一活跃兄弟进入审批态后，已就绪兄弟汇报未立即释放")
+	}
+}
+
+func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestState(t, store)
+
+	// 启动真实单线程 UI 泵，覆盖主线程与后台协程并发交互。
+	uiCh := make(chan func(), 128)
+	stopUI := make(chan struct{})
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for {
+			select {
+			case fn := <-uiCh:
+				fn()
+			case <-stopUI:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopUI)
+		<-uiDone
+	})
+	rt.BindDispatch(func(fn func()) {
+		select {
+		case uiCh <- fn:
+		case <-stopUI:
+		}
+	})
+
+	targetSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Title:          "Full Access Session",
+		PermissionMode: string(agent.PermissionFull),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Prefs.PermissionMode = string(agent.PermissionFull)
+	a.Sessions = []session.Summary{targetSum}
+
+	sessCtl := sessionctl.New(a)
+	turnCtl := turnctl.New(a, sessCtl)
+	host := New(Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl})
+	t.Cleanup(host.Close)
+	detachHub := host.WireCollabHub(nil)
+	t.Cleanup(detachHub)
+
+	waitCond := func(desc string, fn func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			var ok bool
+			done := make(chan struct{})
+			rt.Dispatch(func() {
+				ok = fn()
+				close(done)
+			})
+			<-done
+			if ok {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timeout waiting for: %s", desc)
+	}
+
+	findApproval := func(letterID string) *state.PendingApproval {
+		wantID := peerLetterApprovalID(letterID)
+		for _, pa := range a.AgentRuntime.Approvals {
+			if pa != nil && pa.Req.ID == wantID {
+				return pa
+			}
+		}
+		return nil
+	}
+
+	hub := rt.Collab.Hub()
+	ledger := rt.Collab.Ledger()
+
+	// 1. Awaiting 来信必须浮现为 MustAskHuman=true、AllowAlways=false 的受保护审批卡，且被驱逐后保持 awaiting 并在会话重开时重挂。
+	if _, err := hub.Submit(delivery.PeerLetter{
+		ID:            "let-approve",
+		FromSessionID: "sess-low",
+		FromLabel:     "Low Perm",
+		ToSessionID:   targetSum.ID,
+		FromMode:      string(agent.PermissionAuto),
+		Text:          "please check deployment",
+		SentAt:        time.Now(),
+	}, delivery.VerdictAwait, "mode_parity"); err != nil {
+		t.Fatalf("submit awaiting letter: %v", err)
+	}
+
+	var paApprove *state.PendingApproval
+	waitCond("let-approve 审批卡入队", func() bool {
+		paApprove = findApproval("let-approve")
+		return paApprove != nil
+	})
+	if paApprove.Kind != statewf.RequestKindApproval || !paApprove.Req.MustAskHuman || paApprove.Req.AllowAlways || paApprove.Req.ToolName != delivery.PeerLetterApprovalTool {
+		t.Fatalf("待审来信卡必须是 MustAskHuman=true 受保护审批卡: %+v", paApprove.Req)
+	}
+
+	// 模拟视图驱逐（DismissApprovalsForSession）：不得误判为用户拒收，必须维持 awaiting，且重开会话时可重挂。
+	evictDone := make(chan struct{})
+	rt.Dispatch(func() {
+		a.DismissApprovalsForSession(targetSum.ID)
+		close(evictDone)
+	})
+	<-evictDone
+	waitCond("驱逐后清理活跃卡句柄", func() bool {
+		_, still := host.peerCards.Load("let-approve")
+		return !still
+	})
+	if rec, ok := ledger.Get("let-approve"); !ok || rec.Fate != delivery.LetterAwaiting {
+		t.Fatalf("视图驱逐后必须保持 LetterAwaiting，不得误拒: ok=%v rec=%+v", ok, rec)
+	}
+	host.SyncAwaitingForSession(targetSum.ID)
+	waitCond("重开会话后重新浮现 let-approve 审批卡", func() bool {
+		paApprove = findApproval("let-approve")
+		return paApprove != nil
+	})
+
+	// 2. 用户放行（DecisionAllowOnce）后迁为 queued + Trusted=true 并进入 Hub。
+	paApprove.RespCh <- agent.DecisionAllowOnce
+	waitCond("放行后 let-approve 迁为 queued 并撤卡", func() bool {
+		rec, ok := ledger.Get("let-approve")
+		return ok && rec.Fate == delivery.LetterQueued && rec.Letter.Trusted && findApproval("let-approve") == nil
+	})
+
+	// 3. 用户拒收（DecisionDeny 且未驱逐）后迁为 refused("refused_by_user")。
+	if _, err := hub.Submit(delivery.PeerLetter{
+		ID:            "let-refuse",
+		FromSessionID: "sess-low",
+		FromLabel:     "Low Perm",
+		ToSessionID:   targetSum.ID,
+		FromMode:      string(agent.PermissionAsk),
+		Text:          "untrusted request",
+		SentAt:        time.Now(),
+	}, delivery.VerdictAwait, "mode_parity"); err != nil {
+		t.Fatalf("submit refuse letter: %v", err)
+	}
+	var paRefuse *state.PendingApproval
+	waitCond("let-refuse 审批卡入队", func() bool {
+		paRefuse = findApproval("let-refuse")
+		return paRefuse != nil
+	})
+	paRefuse.RespCh <- agent.DecisionDeny
+	waitCond("拒收后 let-refuse 迁为 refused_by_user", func() bool {
+		rec, ok := ledger.Get("let-refuse")
+		return ok && rec.Fate == delivery.LetterRefused && rec.Reason == "refused_by_user" && findApproval("let-refuse") == nil
+	})
+
+	// 4. 将会话权限档位从 full 降为 auto 触发 RejudgeAllAwaitingOnUI -> 自动放行并撤卡。
+	if _, err := hub.Submit(delivery.PeerLetter{
+		ID:            "let-rejudge",
+		FromSessionID: "sess-low",
+		FromLabel:     "Low Perm",
+		ToSessionID:   targetSum.ID,
+		FromMode:      string(agent.PermissionAuto),
+		Text:          "rejudge on permission mode downgrade",
+		SentAt:        time.Now(),
+	}, delivery.VerdictAwait, "mode_parity"); err != nil {
+		t.Fatalf("submit rejudge letter: %v", err)
+	}
+	waitCond("let-rejudge 审批卡入队", func() bool { return findApproval("let-rejudge") != nil })
+	rejudgeDone := make(chan struct{})
+	rt.Dispatch(func() {
+		a.Prefs.PermissionMode = string(agent.PermissionAuto)
+		host.RejudgeAllAwaitingOnUI()
+		close(rejudgeDone)
+	})
+	<-rejudgeDone
+	waitCond("权限降档为 auto 后 Rejudge 自动放行并撤下审批卡", func() bool {
+		rec, ok := ledger.Get("let-rejudge")
+		return ok && rec.Fate == delivery.LetterQueued && findApproval("let-rejudge") == nil
+	})
+}
+
+func TestSubsessionAISteerNeverPromotesCauseHumanAndStopGuard(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestState(t, store)
+
+	uiCh := make(chan func(), 128)
+	stopUI := make(chan struct{})
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for {
+			select {
+			case fn := <-uiCh:
+				fn()
+			case <-stopUI:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopUI)
+		<-uiDone
+	})
+	rt.BindDispatch(func(fn func()) {
+		select {
+		case uiCh <- fn:
+		case <-stopUI:
+		}
+	})
+
+	parentSum, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parentSum.ID,
+		Owner:    "plume.subagents",
+		Title:    "Child Worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Sessions = []session.Summary{parentSum, childSum}
+	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5", Name: "GPT-5"}}
+
+	sessCtl := sessionctl.New(a)
+	turnCtl := turnctl.New(a, sessCtl)
+	host := New(Deps{App: a, Runtime: rt, Sessions: sessCtl, Turns: turnCtl, StartTurn: turnCtl.StartTurnAs})
+	t.Cleanup(host.Close)
+
+	// 1. 模拟正在运行的 CauseLaunch 子智能体会话，验证非人类插话走 DeliveryBus 且绝不升格 CauseHuman、不污染人类队列。
+	canceled := atomic.Bool{}
+	childView := &state.SessionView{
+		Id:            childSum.ID,
+		GroupExpanded: map[string]bool{},
+		Cancel:        func() { canceled.Store(true) },
+	}
+	a.Views[childSum.ID] = childView
+	endTurn := rt.Agent.DeliveryBus().BeginTurn(childSum.ID)
+	rt.Collab.Causes().Begin(childSum.ID, "turn-launch-1", delivery.TurnCause{
+		By:       delivery.CauseLaunch,
+		SourceID: parentSum.ID,
+		PluginID: "plume.subagents",
+	})
+
+	steered, _, err := host.SteerSubsessionTurn(ctx, subsessions.SubsessionSteerRequest{
+		SessionID:       childSum.ID,
+		ParentSessionID: parentSum.ID,
+		CallerPluginID:  "plume.subagents",
+		Prompt:          "focus on edge cases only",
+		TaskID:          "task-1",
+	})
+	if err != nil || !steered {
+		t.Fatalf("运行中子会话非人类插话应成功受理: steered=%v err=%v", steered, err)
+	}
+	if len(childView.Queue) != 0 {
+		t.Fatalf("非人类插话绝不能写入人类可编辑 view.Queue: %+v", childView.Queue)
+	}
+	if rt.Collab.Causes().CanAutoSpawn(childSum.ID) {
+		t.Fatal("非人类插话后子会话绝不能被提权为 CauseHuman")
+	}
+	peeked, confirm, ok := rt.Agent.DeliveryBus().PeekSteered(childSum.ID)
+	if !ok || peeked.Origin != turnctl.SubsessionSteerOrigin || peeked.FromPlugin != "plume.subagents" || peeked.Text != "focus on edge cases only" {
+		t.Fatalf("DeliveryBus 插话项元数据不符合预期: ok=%v item=%+v", ok, peeked)
+	}
+	confirm()
+
+	// 验证 turnhost.OnSteered 消费非人类插话项时同样不升格 CauseHuman，但消费人类项（Origin/FromPlugin 为空）仍正常升格。
+	curReply := &state.ChatMessage{Id: 1}
+	cb := turnhost.BuildTurnCallbacks(turnhost.CallbackDeps{
+		App:                a,
+		View:               childView,
+		CurReply:           &curReply,
+		SessionID:          childSum.ID,
+		Update:             func(fn func()) { rt.Dispatch(fn) },
+		UpdateAndNotify:    func(fn func()) { rt.Dispatch(fn) },
+		NewMessage:         turnCtl.NewMessage,
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+	})
+	cb.OnSteered(peeked, 2)
+	if rt.Collab.Causes().CanAutoSpawn(childSum.ID) {
+		t.Fatal("cb.OnSteered 消费非人类子会话插话时绝不能调用 PromoteHumanSteer")
+	}
+	cb.OnSteered(session.QueueItem{ID: "q-human-1", Text: "human override", Steered: true}, 3)
+	if !rt.Collab.Causes().CanAutoSpawn(childSum.ID) {
+		t.Fatal("cb.OnSteered 消费人类插话时必须正常升格为 CauseHuman")
+	}
+
+	// 2. 卡人工审批态同时阻断 SteerSubsessionTurn 与 StopSessionExpectedTurnSync。
+	addApprovalDone := make(chan struct{})
+	rt.Dispatch(func() {
+		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+			Req: agent.ApprovalRequest{ID: "ap-child-1", SessionID: childSum.ID, ToolName: "bash"},
+		})
+		close(addApprovalDone)
+	})
+	<-addApprovalDone
+
+	if !host.IsSessionWaitingApprovalSync(ctx, childSum.ID) {
+		t.Fatal("IsSessionWaitingApprovalSync 必须返回 true")
+	}
+	if s2, _, sErr := host.SteerSubsessionTurn(ctx, subsessions.SubsessionSteerRequest{
+		SessionID:       childSum.ID,
+		ParentSessionID: parentSum.ID,
+		CallerPluginID:  "plume.subagents",
+		Prompt:          "should be blocked",
+	}); sErr == nil || s2 {
+		t.Fatalf("卡人工审批时必须拒绝非人类插话: steered=%v err=%v", s2, sErr)
+	}
+	if stopped, sErr := host.StopSessionExpectedTurnSync(ctx, childSum.ID, ""); sErr == nil || stopped {
+		t.Fatalf("卡人工审批时必须拒绝 StopSessionExpectedTurnSync: stopped=%v err=%v", stopped, sErr)
+	}
+
+	// 3. 清除审批后：校验过期 expectedTurnID 拒绝停轮、不匹配停轮被阻断、匹配/空 expectedTurnID 成功停轮。
+	clearApprovalDone := make(chan struct{})
+	rt.Dispatch(func() {
+		a.AgentRuntime.Approvals = nil
+		close(clearApprovalDone)
+	})
+	<-clearApprovalDone
+
+	if stopped, sErr := host.StopSessionExpectedTurnSync(ctx, childSum.ID, "turn-stale-999"); sErr == nil || stopped || canceled.Load() {
+		t.Fatalf("expectedTurnID 不匹配时必须拒绝停轮: stopped=%v err=%v canceled=%v", stopped, sErr, canceled.Load())
+	}
+	if stopped, sErr := host.StopSessionExpectedTurnSync(ctx, childSum.ID, ""); sErr != nil || !stopped || !canceled.Load() {
+		t.Fatalf("非卡审且合法停轮必须取消运行: stopped=%v err=%v canceled=%v", stopped, sErr, canceled.Load())
+	}
+
+	// 4. 目标落回空闲后：SteerSubsessionTurn 返回 steered=false, err=nil 供上层无缝回落普通 resume。
+	idleDone := make(chan struct{})
+	rt.Dispatch(func() {
+		childView.Cancel = nil
+		close(idleDone)
+	})
+	<-idleDone
+	endTurn()
+
+	steeredIdle, turnIdle, errIdle := host.SteerSubsessionTurn(ctx, subsessions.SubsessionSteerRequest{
+		SessionID:       childSum.ID,
+		ParentSessionID: parentSum.ID,
+		CallerPluginID:  "plume.subagents",
+		Prompt:          "fallback to resume",
+	})
+	if errIdle != nil || steeredIdle || turnIdle != "" {
+		t.Fatalf("空闲态插话必须返回 steered=false, err=nil 触发无缝 resume 回落: steered=%v turn=%q err=%v", steeredIdle, turnIdle, errIdle)
 	}
 }

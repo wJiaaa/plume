@@ -378,3 +378,77 @@ type AlarmFiredPayload struct {
 	CatchUp            bool            `json:"catchUp,omitempty"`
 	Payload            json.RawMessage `json:"payload,omitempty"`
 }
+
+// PeerStatsResponse 描述 sessions.peer/stats 返回的脱敏聚合回执计数与定向限流对统计（绝不暴露第三方会话或预览）。
+type PeerStatsResponse struct {
+	Total       int `json:"total"`
+	Queued      int `json:"queued"`
+	Awaiting    int `json:"awaiting"`
+	Held        int `json:"held"`
+	Delivered   int `json:"delivered"`
+	Replied     int `json:"replied"`
+	Refused     int `json:"refused"`
+	Undelivered int `json:"undelivered"`
+	ActivePairs int `json:"activePairs"`
+	MaxPairs    int `json:"maxPairs"`
+}
+
+// PeerDetachRequest 描述将独立工作树派生会话从直属源会话解绑的请求载荷（sessions.peer/detach）。
+// To 可传目标会话引用或 "self"（由派生会话自行解绑）。
+type PeerDetachRequest struct {
+	To string `json:"to"`
+}
+
+// PeerDetachResponse 描述解绑派生会话后的确认响应（sessions.peer/detach）；解绑仅清除 spawnedFrom 并严格保留 forkedFrom。
+type PeerDetachResponse struct {
+	OK                  bool   `json:"ok"`
+	SessionID           string `json:"sessionId"`
+	Address             string `json:"address,omitempty"`
+	DetachedFrom        string `json:"detachedFrom,omitempty"`
+	ForkedFromPreserved bool   `json:"forkedFromPreserved,omitempty"`
+}
+
+// PeerSearchRequest 描述在调用方当前可见同伴会话集合内搜索历史消息的请求载荷（sessions.peer/search）。
+type PeerSearchRequest struct {
+	Query  string `json:"query"`
+	Limit  int    `json:"limit,omitempty"`
+	Linked bool   `json:"linked,omitempty"`
+}
+
+// PeerSearchHit 描述 sessions.peer/search 命中的单条脱敏与反注入清洗后的会话消息摘录。
+type PeerSearchHit struct {
+	SessionID     string `json:"sessionId"`
+	Address       string `json:"address,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Seq           int    `json:"seq"`
+	Role          string `json:"role"`
+	Snippet       string `json:"snippet"`
+	CreatedAtUnix int64  `json:"createdAtUnix,omitempty"`
+	Linked        bool   `json:"linked,omitempty"`
+}
+
+// PeerSearchResponse 描述跨可见同伴会话关键词搜索的汇总响应（sessions.peer/search）。
+type PeerSearchResponse struct {
+	Query           string          `json:"query"`
+	ScannedSessions int             `json:"scannedSessions"`
+	Hits            []PeerSearchHit `json:"hits"`
+	Truncated       bool            `json:"truncated,omitempty"`
+}
+
+// PeerStopRequest 描述直属源会话请求停止正在运行的派生会话当前轮次的请求载荷（sessions.peer/stop）。
+type PeerStopRequest struct {
+	To     string `json:"to"`
+	TurnID string `json:"turnId,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// PeerStopResponse 描述请求停止派生会话后的结果快照（sessions.peer/stop）。
+type PeerStopResponse struct {
+	OK          bool   `json:"ok"`
+	SessionID   string `json:"sessionId"`
+	Address     string `json:"address,omitempty"`
+	Stopped     bool   `json:"stopped"`
+	AlreadyIdle bool   `json:"alreadyIdle,omitempty"`
+	TurnID      string `json:"turnId,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}

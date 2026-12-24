@@ -124,8 +124,32 @@ func validateExternalUISlots(slots []UISlotDecl) error {
 	return nil
 }
 
-// CapSessionPeer 授权插件遵循统一谱系可见性规则列举、只读、发信及查询同伴会话回执（sessions.peer）。
+// CapSessionPeer 授权插件遵循统一谱系可见性规则列举、只读、发信、治理及查询同伴会话回执（sessions.peer）。
 const CapSessionPeer Capability = "sessions.peer"
+
+// PeerActionList 等常量定义 sessions.peer 能力路由支持的全部权威动作名。
+const (
+	PeerActionList     = "list"
+	PeerActionRead     = "read"
+	PeerActionSend     = "send"
+	PeerActionReceipts = "receipts"
+	PeerActionStats    = "stats"
+	PeerActionDetach   = "detach"
+	PeerActionSearch   = "search"
+	PeerActionStop     = "stop"
+)
+
+// PeerFateQueued 等常量定义跨会话来信回执的权威状态字符串与默认保留上限。
+const (
+	PeerFateQueued   = "queued"
+	PeerFateAwaiting = "awaiting"
+	PeerFateHeld     = "held"
+	PeerFateRead     = "read"
+	PeerFateReplied  = "replied"
+	PeerFateRefused  = "refused"
+	PeerFateClosed   = "closed"
+	PeerFatesKept    = 500
+)
 
 // PeerSelfContext 描述发起同伴会话操作的当前调用会话身份与派生来源上下文。
 type PeerSelfContext struct {

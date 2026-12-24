@@ -607,7 +607,7 @@ func verifySpawnSessionFlow(
 			t.Fatalf("[%s] timed out waiting for CollabHub OnWake for %s", phaseTag, parentSID)
 		}
 	}
-	batch, hasBatch := h.deliveryCoord.Hub().Claim(parentSID, delivery.ClaimWake, "auto")
+	batch, hasBatch := h.deliveryCoord.Hub().Claim(parentSID, delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto")
 	if !hasBatch || len(batch.Items) == 0 || batch.Items[0].Spawned == nil {
 		t.Fatalf("[%s] expected spawned report item in CollabHub, got ok=%v batch=%+v", phaseTag, hasBatch, batch)
 	}

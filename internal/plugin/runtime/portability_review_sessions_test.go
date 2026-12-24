@@ -389,7 +389,7 @@ func assertSessionsReadSendAndIntercept(
 	if hub.ReadyCount(fix.workerSess.ID) != 1 {
 		t.Fatalf("expected 1 ready letter in CollabHub for %s, got %d", fix.workerSess.ID, hub.ReadyCount(fix.workerSess.ID))
 	}
-	batch, hasBatch := hub.Claim(fix.workerSess.ID, delivery.ClaimWake, "auto")
+	batch, hasBatch := hub.Claim(fix.workerSess.ID, delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto")
 	if !hasBatch || len(batch.Items) != 1 || batch.Items[0].Letter == nil || batch.Items[0].Letter.ID != sendDet.LetterID {
 		t.Fatalf("unexpected CollabHub claimed batch: ok=%v batch=%+v", hasBatch, batch)
 	}
@@ -504,15 +504,20 @@ func main() {
 
 	peerOps := &portabilityPeerOps{
 		live: map[string]capext.PeerLiveInfo{
+			fix.originSess.ID: {
+				Permission: "auto",
+			},
 			fix.workerSess.ID: {
 				Running:     true,
 				CurrentTodo: "verify-sandbox-portability",
+				Permission:  "auto",
 			},
 			fix.reviewerSess.ID: {
 				Running:         true,
 				WaitingApproval: true,
 				WaitingReason:   "approval:bash",
 				CurrentTodo:     "secret-dynamic-todo-step-99",
+				Permission:      "auto",
 			},
 		},
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
@@ -101,6 +102,99 @@ func (h *Host) StartSubsessionTurn(ctx context.Context, req subsessions.Subsessi
 		return "", cmp.Or(err, runErr)
 	}
 	return turnID, nil
+}
+
+// SteerSubsessionTurn 经受控非人类插话通道向运行中子会话注入补充指令：
+// 校验插件归属与父会话血缘、拒绝对卡人工审批子会话插话、严禁触发 PromoteHumanSteer；
+// 若送达瞬间目标已回到空闲，返回 steered=false, err=nil 供 Coordinator 无缝回落为普通续跑轮。
+func (h *Host) SteerSubsessionTurn(ctx context.Context, req subsessions.SubsessionSteerRequest) (bool, string, error) {
+	sid := strings.TrimSpace(req.SessionID)
+	promptText := strings.TrimSpace(req.Prompt)
+	if h == nil || h.rt == nil || h.turns == nil || sid == "" || promptText == "" {
+		return false, "", errors.New("collab subsession steer requires active host, sessionId and prompt")
+	}
+	callerPlugin := strings.TrimSpace(req.CallerPluginID)
+	wantParent := strings.TrimSpace(req.ParentSessionID)
+	if h.rt.Data != nil && h.rt.Data.Store != nil {
+		if sum, err := h.rt.Data.Store.Get(ctx, sid); err == nil {
+			if callerPlugin != "" && strings.TrimSpace(sum.Owner) != "" && !strings.EqualFold(strings.TrimSpace(sum.Owner), callerPlugin) {
+				return false, "", errors.New("collab: cannot steer a subsession owned by another plugin")
+			}
+			if wantParent != "" {
+				actualParent := cmp.Or(strings.TrimSpace(sum.ParentID()), strings.TrimSpace(sum.SpawnOriginID()))
+				if actualParent != "" && actualParent != wantParent {
+					return false, "", errors.New("collab: subsession does not belong to caller parent session")
+				}
+			}
+		}
+	}
+	var (
+		plan    turnctl.SubsessionSteerPlan
+		prepErr error
+	)
+	if err := h.callUISync(ctx, func() {
+		plan, prepErr = h.turns.PrepareNonHumanSubsessionSteerOnUI(sid, callerPlugin, promptText)
+	}); err != nil || prepErr != nil {
+		return false, "", cmp.Or(err, prepErr)
+	}
+	if plan.Idle {
+		return false, "", nil
+	}
+	if plan.Steered {
+		return true, plan.TurnID, nil
+	}
+	if plan.ExtActive {
+		steered, steerErr := h.turns.SteerExternalSubsessionNonHuman(ctx, plan, callerPlugin, promptText)
+		if steered {
+			return true, plan.TurnID, nil
+		}
+		// 外部引擎拒收插话时复核一次是否恰在途中落回空闲，若是则交由上层无缝回落普通 resume。
+		nowIdle := false
+		if h.callUISync(ctx, func() {
+			if h.app == nil {
+				nowIdle = true
+				return
+			}
+			v := h.app.Views[sid]
+			nowIdle = v == nil || v.Disposed || v.Cancel == nil
+		}) == nil && nowIdle {
+			return false, "", nil
+		}
+		return false, "", cmp.Or(steerErr, errors.New("collab: external engine rejected subsession steer"))
+	}
+	return false, "", nil
+}
+
+// IsSessionWaitingApprovalSync 在主线程同步查询目标会话是否存在待处理人工审批（主线程不可达时按 fail-closed 返回 true）。
+func (h *Host) IsSessionWaitingApprovalSync(ctx context.Context, sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || h == nil || h.app == nil {
+		return false
+	}
+	waiting := true
+	if err := h.callUISync(ctx, func() {
+		waiting = state.HasPendingApproval(h.app.AgentRuntime.Approvals, sid)
+	}); err != nil {
+		return true
+	}
+	return waiting
+}
+
+// StopSessionExpectedTurnSync 在主线程原子校验目标会话未卡审批且活跃轮次匹配 expectedTurnID 后中止运行。
+func (h *Host) StopSessionExpectedTurnSync(ctx context.Context, sessionID, expectedTurnID string) (bool, error) {
+	if h == nil || h.turns == nil {
+		return false, errors.New("collab: turn controller unavailable")
+	}
+	var (
+		stopped bool
+		stopErr error
+	)
+	if err := h.callUISync(ctx, func() {
+		stopped, stopErr = h.turns.StopSessionExpectedTurnOnUI(sessionID, expectedTurnID)
+	}); err != nil {
+		return false, err
+	}
+	return stopped, stopErr
 }
 
 // FindModelByIDOrModelID 须在 UI 主线程调用：按完整模型 ID 或 ModelID 查找可用模型。

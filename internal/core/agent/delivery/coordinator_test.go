@@ -30,7 +30,10 @@ func TestCoordinatorInitSharedLedgerAndClock(t *testing.T) {
 		ToSessionID:   "sess-b",
 		Text:          "请协助核对接口契约",
 	}
-	rec := coord.Ledger().Record(letter, LetterQueued)
+	rec, err := coord.Ledger().Record(letter, LetterQueued, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !rec.UpdatedAt.Equal(now) {
 		t.Fatalf("统一时钟应注入 Ledger，got=%v want=%v", rec.UpdatedAt, now)
 	}
@@ -105,12 +108,12 @@ func TestCoordinatorSessionLifecycleAndPendingSummary(t *testing.T) {
 	coord.SpawnedReports().RegisterSibling("parent-1", "child-1", "worker-1")
 	coord.SpawnedReports().CarryWake("child-1")
 	coord.BeginTurn("parent-1", "t-1", TurnCause{By: CauseHuman})
-	coord.Ledger().Record(PeerLetter{
+	_, _ = coord.Ledger().Record(PeerLetter{
 		ID:            "let-del-1",
 		FromSessionID: "peer-1",
 		ToSessionID:   "parent-1",
 		Text:          "待结清来信",
-	}, LetterQueued)
+	}, LetterQueued, "")
 
 	// 验证 PendingSummary 直接满足 guard.PendingWaiters 签名。
 	cnt, summary := coord.PendingSummary("parent-1")
@@ -147,12 +150,12 @@ func TestCoordinatorOnSessionArchived(t *testing.T) {
 	coord := NewCoordinator(CoordinatorOptions{})
 	defer coord.Close()
 
-	coord.Ledger().Record(PeerLetter{
+	_, _ = coord.Ledger().Record(PeerLetter{
 		ID:            "let-arch-1",
 		FromSessionID: "peer-1",
 		ToSessionID:   "sess-arch",
 		Text:          "归档前未读来信",
-	}, LetterQueued)
+	}, LetterQueued, "")
 
 	closed := coord.OnSessionArchived("sess-arch")
 	if len(closed) != 1 || closed[0].Fate != LetterClosed || closed[0].Reason != "session_archived" {
@@ -179,12 +182,12 @@ func TestCoordinatorConcurrentAccessAndIdempotentClose(t *testing.T) {
 				Title:     "并发回报",
 				Summary:   "ok",
 			})
-			coord.Ledger().Record(PeerLetter{
+			_, _ = coord.Ledger().Record(PeerLetter{
 				ID:            fmt.Sprintf("let-%d", idx),
 				FromSessionID: "sender",
 				ToSessionID:   sid,
 				Text:          "hi",
-			}, LetterQueued)
+			}, LetterQueued, "")
 			coord.ChildTasks().Enqueue(ChildTask{
 				ID:       fmt.Sprintf("ct-%d", idx),
 				ParentID: sid,

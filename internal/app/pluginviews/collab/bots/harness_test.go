@@ -219,6 +219,9 @@ func applyPatch(rec *botRecord, p botPatch) {
 	if p.MemoryOff != nil {
 		rec.MemoryOff = *p.MemoryOff
 	}
+	if p.AllowPeerContact != nil {
+		rec.AllowPeerContact = *p.AllowPeerContact
+	}
 }
 
 // fakeHost 是假宿主：会话状态、全局权限、私聊与模型菜单都只留痕不落地。

@@ -282,6 +282,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	desktop := capabilities.NewDesktop(backend, capabilities.DesktopDeps{
 		App:                 &a.App,
 		Steward:             a.steward,
+		EffectivePermission: a.turns.EffectivePermissionForSession,
+		ActiveTurnID:        a.turns.ActiveTurnID,
 		EnsureSessionLoaded: a.sessions.EnsureSessionLoaded,
 		SendToSession:       a.turns.SendToSession,
 		ApplyComposerDraft:  a.sessions.ApplyComposerDraft,

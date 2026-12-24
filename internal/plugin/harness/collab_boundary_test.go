@@ -119,8 +119,8 @@ func TestSendTurn_CollabHubBoundaryAndDrainHeld(t *testing.T) {
 	// 1) 停止态来信进入 held，人下次开口时应先于新消息落库、通过 OnDelivery 携带 Peer.Letters，
 	// 并把信件状态置为 LetterRead 且登记到 CauseTracker.NoteRead。
 	hub.SetStopped(sum.ID, true)
-	heldLetter := delivery.PeerLetter{ID: "let-held", FromSessionID: "peer-1", FromLabel: "Peer One", ToSessionID: sum.ID, Text: "held-msg"}
-	ledger.Record(heldLetter, delivery.LetterQueued)
+	heldLetter := delivery.PeerLetter{ID: "let-held", FromSessionID: "peer-1", FromLabel: "Peer One", FromMode: "auto", ToSessionID: sum.ID, Text: "held-msg"}
+	_, _ = ledger.Record(heldLetter, delivery.LetterQueued, "")
 	hub.EnqueueLetter(heldLetter)
 	if rec, ok := ledger.Get("let-held"); !ok || rec.Fate != delivery.LetterHeld {
 		t.Fatalf("expected held letter fate LetterHeld, got ok=%v fate=%q", ok, rec.Fate)
@@ -313,14 +313,15 @@ func TestHarnessWakeCollabBatchPersistsAcksAndRestoresOnBlock(t *testing.T) {
 		ID:            "let-wake-1",
 		FromSessionID: "peer-a",
 		FromLabel:     "Peer A",
+		FromMode:      "auto",
 		ToSessionID:   sum.ID,
 		Text:          "wake payload",
 	}
-	ledger.Record(letter, delivery.LetterQueued)
+	_, _ = ledger.Record(letter, delivery.LetterQueued, "")
 	hub.EnqueueLetter(letter)
 	<-woke
 
-	batch, ok := hub.Claim(sum.ID, delivery.ClaimWake, "auto")
+	batch, ok := hub.Claim(sum.ID, delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto")
 	if !ok || batch.Empty() {
 		t.Fatalf("expected ClaimWake to return letter batch")
 	}
@@ -355,7 +356,7 @@ func TestHarnessWakeCollabBatchPersistsAcksAndRestoresOnBlock(t *testing.T) {
 	}
 
 	// 2. 正常执行 wake turn：写入带 Peer.Letters 的记录、Ack 为 LetterRead 并登记 NoteRead。
-	claimedAgain, ok := hub.Claim(sum.ID, delivery.ClaimTurnStart, "auto")
+	claimedAgain, ok := hub.Claim(sum.ID, delivery.ClaimTurnStart, delivery.InboundPolicyModeParity, "auto")
 	if !ok || claimedAgain.Empty() {
 		t.Fatalf("expected restored letter claimable via ClaimTurnStart")
 	}
@@ -378,5 +379,165 @@ func TestHarnessWakeCollabBatchPersistsAcksAndRestoresOnBlock(t *testing.T) {
 	recs, err := store.Records(ctx, sum.ID)
 	if err != nil || len(recs) < 2 || recs[0].Peer == nil || len(recs[0].Peer.Letters) != 1 || recs[0].Peer.Letters[0].LetterID != letter.ID {
 		t.Fatalf("expected persisted Peer.Letters on wake record, got recs=%+v err=%v", recs, err)
+	}
+}
+
+func TestHarnessClaimParityRecheckBlocksFullUpgrade(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions-parity.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	ledger := delivery.NewLetterLedger()
+	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
+		Window: 5 * time.Millisecond,
+		Ledger: ledger,
+	})
+	defer hub.Close()
+
+	// 停止态中收到一封来自 ask 会话的未受信来信并进入 held；随后用户将本会话升档至 full 并发送新消息，
+	// 轮首 ClaimTurnStart 必须当场剥离该信件迁至 awaiting(mode_upgraded)，严禁顺带注入 full 会话。
+	hub.SetStopped(sum.ID, true)
+	heldLetter := delivery.PeerLetter{
+		ID:            "let-ask-to-upgraded-full",
+		FromSessionID: "peer-ask",
+		FromLabel:     "Peer Ask",
+		FromMode:      "ask",
+		ToSessionID:   sum.ID,
+		Text:          "must not enter full session",
+	}
+	if _, err := ledger.Record(heldLetter, delivery.LetterQueued, ""); err != nil {
+		t.Fatalf("record heldLetter: %v", err)
+	}
+	hub.EnqueueLetter(heldLetter)
+	hub.SetStopped(sum.ID, false)
+
+	ag := agent.NewKernel(store, agent.NewRegistry())
+	ag.SetCollabHub(hub)
+	var seenHistory []llm.Message
+	mdl := &scriptModel{
+		fn: func(_ int, history []llm.Message) llm.Message {
+			seenHistory = append([]llm.Message(nil), history...)
+			return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "ok"}}}
+		},
+	}
+	if _, err := NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "human prompt in full",
+		Permission: agent.PermissionAuto,
+		LivePermission: func(string) (agent.PermissionMode, uint64) {
+			return agent.PermissionFull, 1
+		},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if rec, ok := ledger.Get(heldLetter.ID); !ok || rec.Fate != delivery.LetterAwaiting || rec.Reason != "mode_upgraded" {
+		t.Fatalf("expected held ask letter stripped to awaiting(mode_upgraded), got ok=%v rec=%+v", ok, rec)
+	}
+	for _, m := range seenHistory {
+		if strings.Contains(m.Text(), "must not enter full session") {
+			t.Fatalf("untrusted ask letter bypassed parity recheck into full session history: %+v", seenHistory)
+		}
+	}
+}
+
+func TestHarnessClaimHonorsSessionHoldAndRefusePolicy(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions-inbound-policy.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	ledger := delivery.NewLetterLedger()
+	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
+		Window: 5 * time.Millisecond,
+		Ledger: ledger,
+	})
+	defer hub.Close()
+
+	// 即使来信来自 full 会话且收件方为 auto（在 mode_parity 下本会放行），
+	// 当会话入站策略收紧为 hold / refuse 时，轮首 ClaimTurnStart 仍须严格扣留或拒收。
+	if _, err := store.SetPeerInbound(ctx, sum.ID, string(delivery.InboundPolicyHold)); err != nil {
+		t.Fatalf("set session peerInbound hold: %v", err)
+	}
+	hub.SetStopped(sum.ID, true)
+	holdLetter := delivery.PeerLetter{
+		ID:            "let-session-hold",
+		FromSessionID: "peer-full",
+		FromLabel:     "Peer Full",
+		FromMode:      "full",
+		ToSessionID:   sum.ID,
+		Text:          "blocked-by-session-hold",
+	}
+	_, _ = ledger.Record(holdLetter, delivery.LetterQueued, "")
+	hub.EnqueueLetter(holdLetter)
+	hub.SetStopped(sum.ID, false)
+
+	ag := agent.NewKernel(store, agent.NewRegistry())
+	ag.SetCollabHub(hub)
+	var seenHistory []llm.Message
+	mdl := &scriptModel{
+		fn: func(_ int, history []llm.Message) llm.Message {
+			seenHistory = append([]llm.Message(nil), history...)
+			return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "ok"}}}
+		},
+	}
+	if _, err := NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "human turn under session hold",
+		Permission: agent.PermissionAuto,
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn under session hold failed: %v", err)
+	}
+	if rec, ok := ledger.Get(holdLetter.ID); !ok || rec.Fate != delivery.LetterAwaiting {
+		t.Fatalf("expected session hold policy to move held letter to awaiting, got ok=%v rec=%+v", ok, rec)
+	}
+	for _, m := range seenHistory {
+		if strings.Contains(m.Text(), "blocked-by-session-hold") {
+			t.Fatalf("letter bypassed session hold policy into model history: %+v", seenHistory)
+		}
+	}
+
+	if _, err := store.SetPeerInbound(ctx, sum.ID, string(delivery.InboundPolicyRefuse)); err != nil {
+		t.Fatalf("set session peerInbound refuse: %v", err)
+	}
+	hub.SetStopped(sum.ID, true)
+	refuseLetter := delivery.PeerLetter{
+		ID:            "let-session-refuse",
+		FromSessionID: "peer-full",
+		FromLabel:     "Peer Full",
+		FromMode:      "full",
+		ToSessionID:   sum.ID,
+		Text:          "blocked-by-session-refuse",
+	}
+	_, _ = ledger.Record(refuseLetter, delivery.LetterQueued, "")
+	hub.EnqueueLetter(refuseLetter)
+	hub.SetStopped(sum.ID, false)
+
+	if _, err := NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "human turn under session refuse",
+		Permission: agent.PermissionAuto,
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn under session refuse failed: %v", err)
+	}
+	if rec, ok := ledger.Get(refuseLetter.ID); !ok || rec.Fate != delivery.LetterRefused {
+		t.Fatalf("expected session refuse policy to mark held letter refused, got ok=%v rec=%+v", ok, rec)
+	}
+	for _, m := range seenHistory {
+		if strings.Contains(m.Text(), "blocked-by-session-refuse") {
+			t.Fatalf("letter bypassed session refuse policy into model history: %+v", seenHistory)
+		}
 	}
 }

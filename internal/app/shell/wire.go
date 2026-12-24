@@ -184,6 +184,7 @@ func (a *app) wireControllerDeps() {
 		SyncStageGeometry:           a.syncStageGeometryForCurrentSession,
 		OnSplitPaneFocusChanged:     a.stage.OnPaneFocusChanged,
 		OnSplitSessionOpened:        a.stage.OnSessionOpened,
+		OpenHiddenSession:           a.openHiddenStandaloneSession,
 		OnWorkspaceMutated: func(cwd string, paths ...string) {
 			a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
 		},
@@ -208,8 +209,9 @@ func (a *app) wireControllerDeps() {
 				a.stage.OnSessionArchived(sid, archived)
 			}
 		},
-		PublishLifecycleHook:      a.publishLifecycle,
-		PublishSessionDeletedHook: a.publishSessionDeleted,
+		OnSessionPeerInboundChanged: a.collab.RejudgeSessionOnUI,
+		PublishLifecycleHook:        a.publishLifecycle,
+		PublishSessionDeletedHook:   a.publishSessionDeleted,
 		OnSessionDeletedNotify: func(sid string) {
 			a.web.OnSessionDeleted(sid)
 		},
@@ -586,6 +588,7 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 			ModelForSession:               s.ModelForSession,
 			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
 			ExecuteSlashPlanFor:           bind4(s, turnhost.ExecuteSlashPlanFor),
+			OnHumanComposerAccepted:       a.turns.GrantPeerSessionsFromRaw,
 		},
 		PanelPopoutMetaHost: deskwin.PanelPopoutMetaHost{
 			DetachPanelTab:      func(id int, winID string) (statewf.PanelTabRef, bool) { return a.panelCtrl.Detach(id, winID) },

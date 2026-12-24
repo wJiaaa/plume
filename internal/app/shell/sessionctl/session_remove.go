@@ -8,6 +8,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/capext"
 )
 
@@ -158,6 +159,15 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 func (s *Controller) ApplyPluginSessionWrite(change capext.SessionWrite) {
 	if change.Created != nil && !s.deletedSessionIDs[change.Created.ID] {
 		s.App.InsertSessionSummary(*change.Created, 0)
+	}
+	if u := change.Updated; u != nil && !s.deletedSessionIDs[u.ID] {
+		s.App.PatchSessionSummary(u.ID, func(cur *session.Summary) {
+			cur.Title = u.Title
+			cur.PeerInbound = u.PeerInbound
+		})
+		if s.OnSessionPeerInboundChanged != nil {
+			s.OnSessionPeerInboundChanged(u.ID)
+		}
 	}
 	if change.Archive != nil && !s.deletedSessionIDs[change.Archive.ID] {
 		sidebarsess.ApplyCommittedArchive(s.App, s.SidebarSess, *change.Archive)

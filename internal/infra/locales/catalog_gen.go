@@ -44227,6 +44227,30 @@ func (msgs Messages) BotsPermissionEffective(mode string) string {
 	return Catalog.Format(msgs.locale, "botsPermissionEffective", map[string]any{"mode": mode})
 }
 
+// BotsFieldPeerContact says "允许工作区会话联络"
+// in the language the app shows.
+func BotsFieldPeerContact() string {
+	return Catalog.Say("botsFieldPeerContact", nil)
+}
+
+// BotsFieldPeerContact says "允许工作区会话联络"
+// in the language of msgs.
+func (msgs Messages) BotsFieldPeerContact() string {
+	return Catalog.Format(msgs.locale, "botsFieldPeerContact", nil)
+}
+
+// BotsPeerContactDetail says "…"
+// in the language the app shows.
+func BotsPeerContactDetail() string {
+	return Catalog.Say("botsPeerContactDetail", nil)
+}
+
+// BotsPeerContactDetail says "…"
+// in the language of msgs.
+func (msgs Messages) BotsPeerContactDetail() string {
+	return Catalog.Format(msgs.locale, "botsPeerContactDetail", nil)
+}
+
 // BotsSaveFailed says "保存失败"
 // in the language the app shows.
 func BotsSaveFailed() string {
@@ -47877,4 +47901,64 @@ func NativeActionDuplicate() string {
 // in the language of msgs.
 func (msgs Messages) NativeActionDuplicate() string {
 	return Catalog.Format(msgs.locale, "nativeActionDuplicate", nil)
+}
+
+// PeerInboxApprovalTitle says "来自「{from}」的跨会话来信"
+// in the language the app shows.
+func PeerInboxApprovalTitle(from string) string {
+	return Catalog.Say("peerInboxApprovalTitle", map[string]any{"from": from})
+}
+
+// PeerInboxApprovalTitle says "来自「{from}」的跨会话来信"
+// in the language of msgs.
+func (msgs Messages) PeerInboxApprovalTitle(from string) string {
+	return Catalog.Format(msgs.locale, "peerInboxApprovalTitle", map[string]any{"from": from})
+}
+
+// PeerInboxApprovalReasonParity says "发件会话权限档位低于当前完全访问会话，需人工确认后方可送入"
+// in the language the app shows.
+func PeerInboxApprovalReasonParity() string {
+	return Catalog.Say("peerInboxApprovalReasonParity", nil)
+}
+
+// PeerInboxApprovalReasonParity says "发件会话权限档位低于当前完全访问会话，需人工确认后方可送入"
+// in the language of msgs.
+func (msgs Messages) PeerInboxApprovalReasonParity() string {
+	return Catalog.Format(msgs.locale, "peerInboxApprovalReasonParity", nil)
+}
+
+// PeerInboxApprovalReasonHold says "当前会话已设为跨会话来信均需人工放行"
+// in the language the app shows.
+func PeerInboxApprovalReasonHold() string {
+	return Catalog.Say("peerInboxApprovalReasonHold", nil)
+}
+
+// PeerInboxApprovalReasonHold says "当前会话已设为跨会话来信均需人工放行"
+// in the language of msgs.
+func (msgs Messages) PeerInboxApprovalReasonHold() string {
+	return Catalog.Format(msgs.locale, "peerInboxApprovalReasonHold", nil)
+}
+
+// PeerInboxApprovalReasonUpgraded says "会话权限已提升，暂存来信需人工复核放行"
+// in the language the app shows.
+func PeerInboxApprovalReasonUpgraded() string {
+	return Catalog.Say("peerInboxApprovalReasonUpgraded", nil)
+}
+
+// PeerInboxApprovalReasonUpgraded says "会话权限已提升，暂存来信需人工复核放行"
+// in the language of msgs.
+func (msgs Messages) PeerInboxApprovalReasonUpgraded() string {
+	return Catalog.Format(msgs.locale, "peerInboxApprovalReasonUpgraded", nil)
+}
+
+// CollabChainQuotaHitToast says "{title}：跨会话自动唤醒已达 {limit} 轮上限，来信已暂存"
+// in the language the app shows.
+func CollabChainQuotaHitToast(title string, limit int) string {
+	return Catalog.Say("collabChainQuotaHitToast", map[string]any{"title": title, "limit": limit})
+}
+
+// CollabChainQuotaHitToast says "{title}：跨会话自动唤醒已达 {limit} 轮上限，来信已暂存"
+// in the language of msgs.
+func (msgs Messages) CollabChainQuotaHitToast(title string, limit int) string {
+	return Catalog.Format(msgs.locale, "collabChainQuotaHitToast", map[string]any{"title": title, "limit": limit})
 }

@@ -39,6 +39,7 @@ type turnLaunchMeta struct {
 	outcomeReply    *session.RecordOutcomeReply
 	peerMeta        *session.RecordPeerMeta
 	collabBatch     *delivery.Batch
+	peerGrants      []string
 }
 
 // StartTurn 拍齐主线程不可变快照并在 Runtime.Spawn 中启动单轮 Agent 执行，结果仅经 rt.Dispatch 回流主线程。
@@ -392,6 +393,11 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 			return "", false
 		}
 		sessionID = summary.ID
+		if len(snap.launchMeta.peerGrants) > 0 {
+			if updated, gErr := store.AddPeerGrants(context.WithoutCancel(ctx), sessionID, snap.launchMeta.peerGrants); gErr == nil {
+				summary = updated
+			}
+		}
 		if snap.planModeSnap {
 			_ = store.UpdateContext(context.WithoutCancel(ctx), sessionID, func(cur *session.ContextRecord) {
 				cur.PlanMode = true

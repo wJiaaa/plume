@@ -129,6 +129,11 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			}
 			result.UserSeq = seq
 		} else {
+			if req.LivePermission != nil {
+				if lp, _ := req.LivePermission(req.Scope.CWD); lp != "" {
+					perm = agent.NormalizePermissionMode(lp)
+				}
+			}
 			h.drainHeldCollabIntoSession(ctx, req.SessionID, perm, cb)
 			content := append([]llm.Content(nil), req.Attachments...)
 			if req.Text != "" || len(content) == 0 {
@@ -215,17 +220,21 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	var overflow compaction.OverflowState
 	var lastReqAt time.Time
 
-	for step := 0; step < maxSteps; step++ {
-		tc.AssistantRecordSeq = nil
-		var stepEvents []prompt.EventInput
-		// 用户在这一轮里切了档或计划模式状态变化：投递轻量 H2 PolicyChanged 事件，零改动 S0–S3 前缀字节；
-		// 同时严格按角色 PermissionCeiling 收紧，防止动态切档越权。
+	syncLivePerm := func() {
 		if tc.SyncPermission() {
 			if initState.Role != nil && initState.Role.PermissionCeiling != "" {
 				tc.Permission = agent.ClampPermission(tc.Permission, initState.Role.PermissionCeiling)
 			}
 			perm = tc.Permission
 		}
+	}
+
+	for step := 0; step < maxSteps; step++ {
+		tc.AssistantRecordSeq = nil
+		var stepEvents []prompt.EventInput
+		// 用户在这一轮里切了档或计划模式状态变化：投递轻量 H2 PolicyChanged 事件，零改动 S0–S3 前缀字节；
+		// 同时严格按角色 PermissionCeiling 收紧，防止动态切档越权。
+		syncLivePerm()
 		if step > 0 && (perm != lastPerm || tc.EffectiveReadOnly != lastReadOnly) {
 			ev := prompt.PolicyChangedEvent(string(lastPerm), string(perm), tc.EffectiveReadOnly, time.Now().UnixMilli())
 			stepEvents = append(stepEvents, ev)
@@ -421,6 +430,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			}
 			if cont {
 				if step+1 < maxSteps {
+					syncLivePerm()
 					h.consumeStepBoundary(ctx, req, perm, cb, false, repWatch, nil, nil, &pendingSteering, &nextSyntheticNote)
 				}
 				continue
@@ -432,6 +442,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 
 		if reply.StopReason != llm.StopToolUse || len(calls) == 0 || k.Registry() == nil {
 			h.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
+			syncLivePerm()
 			if step+1 < maxSteps && h.consumeStepBoundary(ctx, req, perm, cb, true, repWatch, recovery, wfTrack, &pendingSteering, &nextSyntheticNote) {
 				continue
 			}
@@ -505,6 +516,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		} else if cont && note != "" {
 			stepNote = joinStepNote(stepNote, note)
 		}
+		syncLivePerm()
 		if step+1 >= maxSteps || !h.consumeStepBoundary(ctx, req, perm, cb, false, repWatch, nil, wfTrack, &pendingSteering, &nextSyntheticNote) {
 			nextSyntheticNote = stepNote
 		}

@@ -466,6 +466,9 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 			return
 		}
 	}
+	if !reply.Stopped && err == nil && len(view.Queue) == 0 && t.pumpPendingNonHumanSubsessionSteer(view) {
+		return
+	}
 	t.UnsteerSessionQueue(view, !reply.Stopped && err == nil)
 	if !reply.Stopped && err == nil && len(view.Queue) == 0 {
 		if t.hasPendingPostTurnWake(view) && t.deferRevealPumpIfNeeded(view, reply) {

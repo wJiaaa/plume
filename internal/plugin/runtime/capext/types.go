@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/plugin/runtime/capext/appearancehost"
 	"plume/internal/plugin/runtime/capext/media"
@@ -346,7 +347,7 @@ type ToolMetaSummary struct {
 	Builtin  bool   `json:"builtin,omitempty"`
 }
 
-// PeerLiveInfo 描述同伴会话在宿主侧的实时运行态、待审批摘要、当前任务步与工作树分支。
+// PeerLiveInfo 描述同伴会话在宿主侧的实时运行态、活跃轮次、权限档位、入站来信策略、待审批摘要、当前任务步与工作树分支。
 type PeerLiveInfo struct {
 	Running         bool
 	WaitingApproval bool
@@ -354,6 +355,9 @@ type PeerLiveInfo struct {
 	WaitingReason   string
 	CurrentTodo     string
 	WorktreeBranch  string
+	Permission      string
+	InboundPolicy   delivery.InboundPolicy
+	ActiveTurnID    string
 }
 
 // PeerOps 抽象宿主侧为 sessions.peer 提供的批量实时状态查询与来信已发通知回调。
@@ -391,6 +395,8 @@ type Deps struct {
 	RegisterInstanceCleanup func(pluginID string, instanceGen uint64, key string, cleanup func()) bool
 	DataDir                 string
 	WorktreeOps             worktree.WorktreeOps
+	WorktreeCoord           *wt.Coordinator
+	StopSessionSync         func(ctx context.Context, sessionID, expectedTurnID string) (stopped bool, err error)
 	AlarmOps                AlarmOps
 	NotificationOps         NotificationOps
 	TaskLedger              *delivery.TaskLedger

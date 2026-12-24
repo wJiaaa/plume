@@ -96,7 +96,7 @@ func TestCheckpointGuardBranchesAndYieldRetries(t *testing.T) {
 	}
 }
 
-func TestPeerPacerLimitsDedupTokenBucketLRUAndCommitOnlyCharge(t *testing.T) {
+func TestPeerPacerLimitsDedupTokenBucketLRUAndReserveRollback(t *testing.T) {
 	now := time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex
 	clock := func() time.Time {
@@ -113,111 +113,187 @@ func TestPeerPacerLimitsDedupTokenBucketLRUAndCommitOnlyCharge(t *testing.T) {
 	pacer := NewPeerPacerWithClock(clock)
 
 	// 基础输入校验：空消息、自发自收、超 20000 Unicode 字符。
-	if err := pacer.Check("a", "a", "hi"); !errors.Is(err, ErrPeerInvalidTarget) {
+	if _, err := pacer.Reserve("a", "a", "hi"); !errors.Is(err, ErrPeerInvalidTarget) {
 		t.Fatalf("自发自收应返回 ErrPeerInvalidTarget，got=%v", err)
 	}
-	if err := pacer.Check("a", "b", "   "); !errors.Is(err, ErrPeerEmptyMessage) {
+	if _, err := pacer.Reserve("a", "b", "   "); !errors.Is(err, ErrPeerEmptyMessage) {
 		t.Fatalf("空白正文应返回 ErrPeerEmptyMessage，got=%v", err)
 	}
-	if err := pacer.Check("a", "b", strings.Repeat("字", PeerMaxChars)); err != nil {
+	if res, err := pacer.Reserve("a", "b", strings.Repeat("字", PeerMaxChars)); err != nil {
 		t.Fatalf("恰好 20000 Unicode 字符应允许，got=%v", err)
+	} else {
+		pacer.Finish(res, false)
 	}
-	if err := pacer.Check("a", "b", strings.Repeat("字", PeerMaxChars+1)); !errors.Is(err, ErrPeerMessageTooLong) {
+	if _, err := pacer.Reserve("a", "b", strings.Repeat("字", PeerMaxChars+1)); !errors.Is(err, ErrPeerMessageTooLong) {
 		t.Fatalf("超过 20000 字符应返回 ErrPeerMessageTooLong，got=%v", err)
 	}
 
-	// 核心不变式：仅在宿主投递成功调用 Commit 后才扣令牌与记去重窗口；多次 Check 不扣费。
+	// 核心不变式：Reserve 后若 Finish(false) 回滚，归还令牌且不记入去重窗口，空壳不占 LRU。
 	for i := 0; i < 40; i++ {
-		if err := pacer.Check("a", "b", "same-uncommitted"); err != nil {
-			t.Fatalf("未 Commit 的第 %d 次 Check 不得扣令牌或触发去重：err=%v", i+1, err)
+		res, err := pacer.Reserve("a", "b", "same-rolled-back")
+		if err != nil {
+			t.Fatalf("回滚后的第 %d 次 Reserve 不得扣令牌或触发去重：err=%v", i+1, err)
 		}
+		pacer.Finish(res, false)
+		// 重复 Finish 必须幂等安全。
+		pacer.Finish(res, false)
 	}
 	if pacer.PairCount() != 0 {
-		t.Fatalf("只读 Check 不得分配配对状态，got=%d", pacer.PairCount())
+		t.Fatalf("全部回滚后不应残留空壳配对状态，got=%d", pacer.PairCount())
 	}
 
 	// 30s 原文去重窗口：29s 内拦截，满 30s 放行。
-	pacer.Commit("a", "b", "hello-peer")
-	if err := pacer.Check("a", "b", "hello-peer"); !errors.Is(err, ErrPeerDuplicate) {
-		t.Fatalf("Commit 后立即重发相同原文应触发 ErrPeerDuplicate，got=%v", err)
+	rHello, err := pacer.Reserve("a", "b", "hello-peer")
+	if err != nil {
+		t.Fatalf("首次 Reserve 应成功：err=%v", err)
+	}
+	pacer.Finish(rHello, true)
+	if _, err := pacer.Reserve("a", "b", "hello-peer"); !errors.Is(err, ErrPeerDuplicate) {
+		t.Fatalf("Finish(true) 后立即重发相同原文应触发 ErrPeerDuplicate，got=%v", err)
 	}
 	advance(29 * time.Second)
-	if err := pacer.Check("a", "b", "hello-peer"); !errors.Is(err, ErrPeerDuplicate) {
+	if _, err := pacer.Reserve("a", "b", "hello-peer"); !errors.Is(err, ErrPeerDuplicate) {
 		t.Fatalf("29s 内重发相同原文仍应拦截，got=%v", err)
 	}
 	advance(1 * time.Second)
-	if err := pacer.Check("a", "b", "hello-peer"); err != nil {
+	if rAgain, err := pacer.Reserve("a", "b", "hello-peer"); err != nil {
 		t.Fatalf("满 30s 去重窗口后应放行，got=%v", err)
+	} else {
+		pacer.Finish(rAgain, false)
 	}
 
 	// 令牌桶容量 30.0，补充速率 0.5/s（每 2 秒恢复 1 枚）。
 	advance(120 * time.Second) // 确保回到满桶 30.0
 	for i := 0; i < int(PeerBucketCapacity); i++ {
 		msg := fmt.Sprintf("burst-%d", i)
-		if err := pacer.Check("a", "b", msg); err != nil {
+		res, err := pacer.Reserve("a", "b", msg)
+		if err != nil {
 			t.Fatalf("满桶内第 %d 条应通过：err=%v", i+1, err)
 		}
-		pacer.Commit("a", "b", msg)
+		pacer.Finish(res, true)
 	}
-	if err := pacer.Check("a", "b", "burst-overflow"); !errors.Is(err, ErrPeerRateLimited) {
+	if _, err := pacer.Reserve("a", "b", "burst-overflow"); !errors.Is(err, ErrPeerRateLimited) {
 		t.Fatalf("第 31 条应触发 ErrPeerRateLimited，got=%v", err)
 	}
 	advance(1 * time.Second) // 仅补回 0.5 枚
-	if err := pacer.Check("a", "b", "burst-overflow"); !errors.Is(err, ErrPeerRateLimited) {
+	if _, err := pacer.Reserve("a", "b", "burst-overflow"); !errors.Is(err, ErrPeerRateLimited) {
 		t.Fatalf("1s 后仅 0.5 枚令牌仍应限流，got=%v", err)
 	}
 	advance(1 * time.Second) // 满 2s 补回 1.0 枚
-	if err := pacer.Check("a", "b", "burst-overflow"); err != nil {
+	if res, err := pacer.Reserve("a", "b", "burst-overflow"); err != nil {
 		t.Fatalf("2s 后恢复 1 枚令牌应放行，got=%v", err)
+	} else {
+		pacer.Finish(res, true)
 	}
 
 	// ForgetSession 同时清理发件与收件配对。
-	pacer.Commit("x", "a", "incoming")
+	if res, err := pacer.Reserve("x", "a", "incoming"); err == nil {
+		pacer.Finish(res, true)
+	}
 	pacer.ForgetSession("a")
 	if pacer.PairCount() != 0 {
 		t.Fatalf("ForgetSession(a) 应清空与 a 相关的双向配对，got=%d", pacer.PairCount())
 	}
 
-	// 256 对 LRU 淘汰：写入 256 对后刷新首对，再写入第 257 对时淘汰最久未用的第 2 对。
-	for i := 0; i < PeerPairLRULimit; i++ {
-		pacer.Commit("src", fmt.Sprintf("dst-%03d", i), "init")
+	// 256 对 LRU 淘汰与在途预留锁定：在途预留的 dst-000 即使位于队尾也不得被淘汰。
+	heldRes, err := pacer.Reserve("src", "dst-000", "inflight-locked")
+	if err != nil {
+		t.Fatalf("预留 dst-000 失败：%v", err)
 	}
-	if pacer.PairCount() != PeerPairLRULimit {
-		t.Fatalf("应保留 %d 对配对，got=%d", PeerPairLRULimit, pacer.PairCount())
+	for i := 1; i < PeerPairLRULimit; i++ {
+		res, err := pacer.Reserve("src", fmt.Sprintf("dst-%03d", i), "init")
+		if err != nil {
+			t.Fatalf("预留 dst-%03d 失败：%v", i, err)
+		}
+		pacer.Finish(res, true)
 	}
-	// 刷新 dst-000 使其成为最新使用项，dst-001 成为最久未用项。
-	pacer.Commit("src", "dst-000", "touch")
-	pacer.Commit("src", "dst-256", "evict-oldest")
+	// 再插入第 257 对，此时 dst-000 仍在途锁定，应跳过 dst-000 转而淘汰最久未用的 dst-001。
+	if res, err := pacer.Reserve("src", "dst-256", "evict-oldest"); err != nil {
+		t.Fatalf("预留 dst-256 失败：%v", err)
+	} else {
+		pacer.Finish(res, true)
+	}
 	if pacer.PairCount() != PeerPairLRULimit {
 		t.Fatalf("超出 256 对后应严格保持 LRU 上限 %d，got=%d", PeerPairLRULimit, pacer.PairCount())
 	}
-	if err := pacer.Check("src", "dst-000", "touch"); !errors.Is(err, ErrPeerDuplicate) {
-		t.Fatalf("刚刷新的 dst-000 不应被淘汰，got=%v", err)
+	if _, err := pacer.Reserve("src", "dst-000", "inflight-locked"); !errors.Is(err, ErrPeerDuplicate) {
+		t.Fatalf("在途锁定的 dst-000 不得被淘汰且应拦截重复预留，got=%v", err)
 	}
-	if err := pacer.Check("src", "dst-001", "init"); err != nil {
+	pacer.Finish(heldRes, true)
+	if res, err := pacer.Reserve("src", "dst-001", "init"); err != nil {
 		t.Fatalf("最久未用的 dst-001 应已被淘汰（不再命中旧去重记录），got=%v", err)
+	} else {
+		pacer.Finish(res, false)
 	}
 }
 
-func TestPeerPacerConcurrentSafety(t *testing.T) {
-	pacer := NewPeerPacer()
-	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
-		wg.Add(1)
-		go func(id int) {
-			defer wg.Done()
-			from := fmt.Sprintf("from-%d", id)
-			to := fmt.Sprintf("to-%d", (id+1)%4)
-			for i := 0; i < 25; i++ {
-				text := fmt.Sprintf("msg-%d-%d", id, i)
-				if err := pacer.Check(from, to, text); err == nil {
-					pacer.Commit(from, to, text)
-				}
+func TestPeerPacerConcurrentReserveNoBypass(t *testing.T) {
+	now := time.Date(2026, 12, 24, 15, 0, 0, 0, time.UTC)
+	pacer := NewPeerPacerWithClock(func() time.Time { return now })
+
+	// 1. 并发相同原文风暴：20 协程同时 Reserve 相同正文，必须恰好只有 1 个成功，其余全部返回 ErrPeerDuplicate。
+	const dupWorkers = 20
+	startDup := make(chan struct{})
+	var dupOK, dupRejected int
+	var dupMu sync.Mutex
+	var dupWG sync.WaitGroup
+	dupReservations := make([]*PeerReservation, 0, 1)
+	for range dupWorkers {
+		dupWG.Add(1)
+		go func() {
+			defer dupWG.Done()
+			<-startDup
+			res, err := pacer.Reserve("sess-a", "sess-b", "identical-concurrent-payload")
+			dupMu.Lock()
+			defer dupMu.Unlock()
+			if err == nil {
+				dupOK++
+				dupReservations = append(dupReservations, res)
+			} else if errors.Is(err, ErrPeerDuplicate) {
+				dupRejected++
 			}
-			pacer.ForgetSession(from)
-		}(g)
+		}()
 	}
-	wg.Wait()
+	close(startDup)
+	dupWG.Wait()
+	for _, r := range dupReservations {
+		pacer.Finish(r, true)
+	}
+	if dupOK != 1 || dupRejected != dupWorkers-1 {
+		t.Fatalf("并发同文 Reserve 必须恰好 1 成功、%d 去重拦截，got ok=%d dup=%d", dupWorkers-1, dupOK, dupRejected)
+	}
+
+	// 2. 并发令牌桶风暴：40 协程同时发送不同原文，桶容量 30 必须恰好 30 成功、10 限流（零 TOCTOU 穿透）。
+	const burstWorkers = 40
+	startBurst := make(chan struct{})
+	var burstOK, burstLimited int
+	var burstMu sync.Mutex
+	var burstWG sync.WaitGroup
+	for i := range burstWorkers {
+		burstWG.Add(1)
+		go func(idx int) {
+			defer burstWG.Done()
+			<-startBurst
+			res, err := pacer.Reserve("sess-c", "sess-d", fmt.Sprintf("unique-msg-%d", idx))
+			if err == nil {
+				pacer.Finish(res, true)
+				burstMu.Lock()
+				burstOK++
+				burstMu.Unlock()
+				return
+			}
+			if errors.Is(err, ErrPeerRateLimited) {
+				burstMu.Lock()
+				burstLimited++
+				burstMu.Unlock()
+			}
+		}(i)
+	}
+	close(startBurst)
+	burstWG.Wait()
+	if burstOK != int(PeerBucketCapacity) || burstLimited != burstWorkers-int(PeerBucketCapacity) {
+		t.Fatalf("并发令牌桶必须严格封顶 %d 成功，got ok=%d limited=%d", int(PeerBucketCapacity), burstOK, burstLimited)
+	}
 }
 
 type dynamicWaiters struct {

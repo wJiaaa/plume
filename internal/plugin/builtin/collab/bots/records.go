@@ -45,6 +45,8 @@ type Bot struct {
 	Model string `json:"model,omitempty"`
 	// MemoryOff 为 true 表示用户关掉了它的记忆：不再记新的事，也不把记得的事写进指令。
 	MemoryOff bool `json:"memoryOff,omitempty"`
+	// AllowPeerContact 为 true 时显式允许同工作区顶层会话发现并联络该拍档（默认关闭，以 mode_parity 入网）。
+	AllowPeerContact bool `json:"allowPeerContact,omitempty"`
 	// Pinned 在左栏置顶；Muted 有新回复也不加粗提醒。两者只影响「拍档」左栏。
 	Pinned bool `json:"pinned,omitempty"`
 	Muted  bool `json:"muted,omitempty"`
@@ -61,15 +63,16 @@ type recordsDoc struct {
 
 // botFields 汇总可由界面修改的字段；指针为 nil 表示本次不修改该字段。
 type botFields struct {
-	Name         *string `json:"name,omitempty"`
-	Avatar       *string `json:"avatar,omitempty"`
-	Description  *string `json:"description,omitempty"`
-	Instructions *string `json:"instructions,omitempty"`
-	Permission   *string `json:"permission,omitempty"`
-	Model        *string `json:"model,omitempty"`
-	MemoryOff    *bool   `json:"memoryOff,omitempty"`
-	Pinned       *bool   `json:"pinned,omitempty"`
-	Muted        *bool   `json:"muted,omitempty"`
+	Name             *string `json:"name,omitempty"`
+	Avatar           *string `json:"avatar,omitempty"`
+	Description      *string `json:"description,omitempty"`
+	Instructions     *string `json:"instructions,omitempty"`
+	Permission       *string `json:"permission,omitempty"`
+	Model            *string `json:"model,omitempty"`
+	MemoryOff        *bool   `json:"memoryOff,omitempty"`
+	AllowPeerContact *bool   `json:"allowPeerContact,omitempty"`
+	Pinned           *bool   `json:"pinned,omitempty"`
+	Muted            *bool   `json:"muted,omitempty"`
 }
 
 // apply 校验并把非空字段写入 b；任一字段非法时返回参数错误且不修改 b。
@@ -125,6 +128,9 @@ func (f botFields) apply(b *Bot) error {
 	}
 	if f.MemoryOff != nil {
 		next.MemoryOff = *f.MemoryOff
+	}
+	if f.AllowPeerContact != nil {
+		next.AllowPeerContact = *f.AllowPeerContact
 	}
 	if f.Pinned != nil {
 		next.Pinned = *f.Pinned

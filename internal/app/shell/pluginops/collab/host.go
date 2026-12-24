@@ -10,6 +10,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -87,6 +88,7 @@ type Host struct {
 	sideChatModelGen     atomic.Uint64
 	sideChatModelLatest  atomic.Pointer[string]
 	sideChatModelSyncing atomic.Bool
+	peerCards            sync.Map
 	// avatars 缓存解码后的内置动物头像位图，只在 UI 主线程读写。
 	avatars map[string]*ui.Bitmap
 }
@@ -215,7 +217,7 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 						ID:     "collab-autowake-limit-" + sessionID,
 						Type:   "warning",
 						Action: locales.AppToastJump(),
-						Title:  fmt.Sprintf("%s · %d", title, delivery.AutoWakeLimit),
+						Title:  locales.CollabChainQuotaHitToast(title, delivery.AutoWakeLimit),
 						OnAction: func() {
 							if isActive() && h.sessions != nil {
 								h.sessions.OpenSession(sessionID)
@@ -235,7 +237,11 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 			if !isActive() {
 				return
 			}
-			capext.HandleLetterLedgerChange(ledger, rec)
+			if rec.Fate == delivery.LetterAwaiting {
+				h.surfaceAwaitingLetter(rec)
+			} else {
+				h.dismissResolvedPeerCard(rec.Letter.ID)
+			}
 			rt.Dispatch(func() {
 				if isActive() && h.app != nil {
 					h.app.Signals.Notify(kit.DomainChat)
@@ -257,6 +263,7 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 				)
 			})
 		})
+		h.SyncAwaitingLetters()
 	}
 
 	unsubTrunc := func() {}
@@ -367,7 +374,8 @@ func (h *Host) WakeCollabSessionOnUI(sessionID string) {
 		}
 	}
 	effPerm, _, _ := h.turns.EffectivePermissionForSession(sid)
-	batch, ok := hub.Claim(sid, delivery.ClaimWake, string(effPerm))
+	effPolicy := h.turns.EffectiveInboundPolicyForSession(sid)
+	batch, ok := hub.Claim(sid, delivery.ClaimWake, effPolicy, string(effPerm))
 	if !ok || batch.Empty() {
 		if created {
 			h.app.DiscardNewSessionView(sid, v)
@@ -543,6 +551,7 @@ func (h *Host) Close() {
 		(*detach)()
 	}
 	h.releaseHubWiring()
+	h.closePeerInboxCards()
 	if h.rt != nil && h.rt.Collab != nil {
 		h.rt.Collab.SetApprovalProbe(nil)
 	}

@@ -37,6 +37,15 @@ func TestPeerSessionsClientSessionSummaryAndPublishStartPaneItem(t *testing.T) {
 		if _, err := run.PeerSessions().Send(ctx, pluginapi.PeerSendRequest{To: "p1", Message: "  "}); err == nil {
 			t.Errorf("expected empty send message rejected")
 		}
+		if _, err := run.PeerSessions().Detach(ctx, pluginapi.PeerDetachRequest{To: "  "}); err == nil {
+			t.Errorf("expected empty detach target rejected")
+		}
+		if _, err := run.PeerSessions().Search(ctx, pluginapi.PeerSearchRequest{Query: "  "}); err == nil {
+			t.Errorf("expected empty search query rejected")
+		}
+		if _, err := run.PeerSessions().Stop(ctx, pluginapi.PeerStopRequest{To: "  "}); err == nil {
+			t.Errorf("expected empty stop target rejected")
+		}
 		var nilPeer *pluginsdk.PeerSessionsClient
 		if _, err := nilPeer.List(ctx, pluginapi.PeerListRequest{}); err == nil {
 			t.Errorf("expected nil PeerSessionsClient rejected")
@@ -55,6 +64,22 @@ func TestPeerSessionsClientSessionSummaryAndPublishStartPaneItem(t *testing.T) {
 			return pluginapi.ToolResult{}, err
 		}
 		recs, err := run.Host.PeerSessions().Receipts(ctx, pluginapi.PeerReceiptsRequest{LetterIDs: []string{sent.LetterID}})
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		stats, err := run.Host.PeerSessions().Stats(ctx)
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		detached, err := run.PeerSessions().Detach(ctx, pluginapi.PeerDetachRequest{To: "reviewer"})
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		searched, err := run.PeerSessions().Search(ctx, pluginapi.PeerSearchRequest{Query: "review", Limit: 5})
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		stopped, err := run.PeerSessions().Stop(ctx, pluginapi.PeerStopRequest{To: "reviewer", TurnID: "t-1"})
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
@@ -98,6 +123,10 @@ func TestPeerSessionsClientSessionSummaryAndPublishStartPaneItem(t *testing.T) {
 			"read":     readRes,
 			"sent":     sent,
 			"receipts": recs,
+			"stats":    stats,
+			"detached": detached,
+			"searched": searched,
+			"stopped":  stopped,
 		})
 		return pluginapi.ToolResult{Output: out}, nil
 	}); err != nil {
@@ -150,7 +179,7 @@ func TestPeerSessionsClientSessionSummaryAndPublishStartPaneItem(t *testing.T) {
 					Fate:        "queued",
 				})
 				return pluginapi.CapabilityResult{Data: b}, nil
-			case "receipts":
+			case pluginapi.PeerActionReceipts:
 				b, _ := json.Marshal(pluginapi.PeerReceiptsResponse{
 					Receipts: []pluginapi.PeerReceipt{{
 						LetterID:    "let-42",
@@ -159,6 +188,18 @@ func TestPeerSessionsClientSessionSummaryAndPublishStartPaneItem(t *testing.T) {
 						Fate:        "delivered",
 					}},
 				})
+				return pluginapi.CapabilityResult{Data: b}, nil
+			case pluginapi.PeerActionStats:
+				b, _ := json.Marshal(pluginapi.PeerStatsResponse{Total: 1, Queued: 1, ActivePairs: 1, MaxPairs: 256})
+				return pluginapi.CapabilityResult{Data: b}, nil
+			case pluginapi.PeerActionDetach:
+				b, _ := json.Marshal(pluginapi.PeerDetachResponse{OK: true, SessionID: "sess-rev", DetachedFrom: req.SessionID, ForkedFromPreserved: true})
+				return pluginapi.CapabilityResult{Data: b}, nil
+			case pluginapi.PeerActionSearch:
+				b, _ := json.Marshal(pluginapi.PeerSearchResponse{Query: "review", ScannedSessions: 1, Hits: []pluginapi.PeerSearchHit{{SessionID: "sess-rev", Seq: 1, Role: "assistant", Snippet: "ok"}}})
+				return pluginapi.CapabilityResult{Data: b}, nil
+			case pluginapi.PeerActionStop:
+				b, _ := json.Marshal(pluginapi.PeerStopResponse{OK: true, SessionID: "sess-rev", Stopped: true, TurnID: "t-1"})
 				return pluginapi.CapabilityResult{Data: b}, nil
 			default:
 				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected action")
@@ -170,8 +211,18 @@ func TestPeerSessionsClientSessionSummaryAndPublishStartPaneItem(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CallTool peer_probe failed: %v", err)
 	}
-	if len(seenActions) != 4 || seenActions[0] != "list" || seenActions[1] != "read" || seenActions[2] != "send" || seenActions[3] != "receipts" {
-		t.Fatalf("unexpected sessions.peer actions: %v", seenActions)
+	wantActions := []string{
+		pluginapi.PeerActionList, pluginapi.PeerActionRead, pluginapi.PeerActionSend,
+		pluginapi.PeerActionReceipts, pluginapi.PeerActionStats, pluginapi.PeerActionDetach,
+		pluginapi.PeerActionSearch, pluginapi.PeerActionStop,
+	}
+	if len(seenActions) != len(wantActions) {
+		t.Fatalf("unexpected sessions.peer actions: got %v want %v", seenActions, wantActions)
+	}
+	for i, want := range wantActions {
+		if seenActions[i] != want {
+			t.Fatalf("seenActions[%d] = %q, want %q", i, seenActions[i], want)
+		}
 	}
 	for i, sid := range seenSessionIDs {
 		if sid != "sess-1" {

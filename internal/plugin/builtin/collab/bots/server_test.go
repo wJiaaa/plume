@@ -19,10 +19,11 @@ import (
 )
 
 type fakeSessions struct {
-	mu        sync.Mutex
-	launches  []pluginapi.SubsessionLaunchRequest
-	writes    []string
-	launchErr error
+	mu           sync.Mutex
+	launches     []pluginapi.SubsessionLaunchRequest
+	writes       []string
+	peerInbounds map[string]string
+	launchErr    error
 }
 
 func (f *fakeSessions) launch(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
@@ -36,7 +37,8 @@ func (f *fakeSessions) launch(_ context.Context, req pluginapi.CapabilityRequest
 		return pluginapi.CapabilityResult{}, err
 	}
 	f.launches = append(f.launches, in)
-	raw, _ := json.Marshal(pluginapi.SubsessionLaunchResponse{OK: true, SessionID: "sess-bot-1", CWD: in.CWD})
+	sid := fmt.Sprintf("sess-bot-%d", len(f.launches))
+	raw, _ := json.Marshal(pluginapi.SubsessionLaunchResponse{OK: true, SessionID: sid, CWD: in.CWD})
 	return pluginapi.CapabilityResult{Data: raw}, nil
 }
 
@@ -44,6 +46,22 @@ func (f *fakeSessions) write(_ context.Context, req pluginapi.CapabilityRequest)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.writes = append(f.writes, req.Action+":"+req.SessionID)
+	if req.Action == "set_peer_inbound" {
+		var in struct {
+			SessionID   string `json:"sessionId"`
+			PeerInbound string `json:"peerInbound"`
+		}
+		if json.Unmarshal(req.Payload, &in) == nil {
+			if f.peerInbounds == nil {
+				f.peerInbounds = map[string]string{}
+			}
+			sid := in.SessionID
+			if sid == "" {
+				sid = req.SessionID
+			}
+			f.peerInbounds[sid] = in.PeerInbound
+		}
+	}
 	return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
 }
 
@@ -514,5 +532,74 @@ func TestBotLongInstructionsAndLargeMemoryUseMultiChunkAndThinIndex(t *testing.T
 	clipped := splitContributionChunksUTF8(ContextKeyMemory, strings.Repeat("超长测试记忆段落。", 5000), pluginapi.MaxContextContributionBytes, 2, false)
 	if len(clipped) != 2 || !strings.Contains(clipped[1].Text, "[已截断：超出上下文分段上限") {
 		t.Fatalf("超出分段上限必须输出显式截断提示，got chunks=%d tail=%q", len(clipped), clipped[len(clipped)-1].Text)
+	}
+}
+
+func TestBotAllowPeerContactDefaultsOffAndSetsModeParity(t *testing.T) {
+	env := &fakeSessions{}
+	h := newHarness(t, t.TempDir(), env)
+
+	var createdOff struct{ Bot Bot }
+	if err := callRPC(t, h, "page", RPCCreate, map[string]any{
+		"name": "Silent", "avatar": "bot", "model": "anthropic/claude",
+	}, &createdOff); err != nil {
+		t.Fatalf("create default bot: %v", err)
+	}
+	if createdOff.Bot.AllowPeerContact {
+		t.Fatal("AllowPeerContact must default to false")
+	}
+	if got := env.launches[len(env.launches)-1].PeerInbound; got != "" {
+		t.Fatalf("default bot launch must omit PeerInbound, got %q", got)
+	}
+	if seatStartPeerInbound(createdOff.Bot) != "refuse" {
+		t.Fatalf("default bot start PeerInbound must be refuse, got %q", seatStartPeerInbound(createdOff.Bot))
+	}
+
+	var createdOn struct{ Bot Bot }
+	if err := callRPC(t, h, "page", RPCCreate, map[string]any{
+		"name": "Reachable", "avatar": "bot", "model": "anthropic/claude", "allowPeerContact": true,
+	}, &createdOn); err != nil {
+		t.Fatalf("create opted-in bot: %v", err)
+	}
+	if !createdOn.Bot.AllowPeerContact {
+		t.Fatal("expected AllowPeerContact=true after create")
+	}
+	if got := env.launches[len(env.launches)-1].PeerInbound; got != "mode_parity" {
+		t.Fatalf("opted-in bot launch must set PeerInbound=mode_parity, got %q", got)
+	}
+	if seatStartPeerInbound(createdOn.Bot) != "mode_parity" {
+		t.Fatalf("opted-in bot start PeerInbound must be mode_parity, got %q", seatStartPeerInbound(createdOn.Bot))
+	}
+
+	// 存量默认关闭拍档拉进群组后，在设置页开启 AllowPeerContact 须立即把私聊会话与群席位会话同步为 mode_parity；
+	// 再次关闭须立即把两处存量会话收紧为 refuse。
+	var grpOut struct{ Group Group }
+	if err := callRPC(t, h, "page", RPCGroupCreate, map[string]any{
+		"name": "Dev Squad", "members": []string{createdOff.Bot.ID, createdOn.Bot.ID},
+	}, &grpOut); err != nil {
+		t.Fatalf("create group for default bot: %v", err)
+	}
+	groupSeatSID := grpOut.Group.Members[0].SessionID
+	var enabledOff struct{ Bot Bot }
+	if err := callRPC(t, h, "page", RPCUpdate, map[string]any{
+		"id": createdOff.Bot.ID, "allowPeerContact": true,
+	}, &enabledOff); err != nil {
+		t.Fatalf("enable AllowPeerContact on existing bot: %v", err)
+	}
+	if env.peerInbounds[createdOff.Bot.SessionID] != "mode_parity" || env.peerInbounds[groupSeatSID] != "mode_parity" {
+		t.Fatalf("expected existing DM & group sessions synced to mode_parity, got %+v", env.peerInbounds)
+	}
+
+	var updated struct{ Bot Bot }
+	if err := callRPC(t, h, "page", RPCUpdate, map[string]any{
+		"id": createdOff.Bot.ID, "allowPeerContact": false,
+	}, &updated); err != nil {
+		t.Fatalf("update bot AllowPeerContact=false: %v", err)
+	}
+	if updated.Bot.AllowPeerContact || seatStartPeerInbound(updated.Bot) != "refuse" {
+		t.Fatalf("expected AllowPeerContact=false after update, got %+v", updated.Bot)
+	}
+	if env.peerInbounds[createdOff.Bot.SessionID] != "refuse" || env.peerInbounds[groupSeatSID] != "refuse" {
+		t.Fatalf("expected existing DM & group sessions immediately revoked to refuse, got %+v", env.peerInbounds)
 	}
 }

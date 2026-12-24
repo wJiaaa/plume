@@ -4,6 +4,7 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,25 @@ func (s *Store) Records(ctx context.Context, sessionID string) ([]Record, error)
 		return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
 	}
 	return decodeRecordRows(rows.Values), nil
+}
+
+// RecordsTail 经独立只读 WAL 句柄无锁读取会话尾部最新 limit 条消息记录，并按 seq 升序返回。
+func (s *Store) RecordsTail(ctx context.Context, sessionID string, limit int) ([]Record, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.eng.QueryRowsRO(
+		ctx,
+		"SELECT seq, body FROM records WHERE session_id = ? ORDER BY seq DESC LIMIT ?",
+		sessionID,
+		limit,
+	)
+	if err != nil {
+		return nil, locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
+	}
+	recs := decodeRecordRows(rows.Values)
+	slices.Reverse(recs)
+	return recs, nil
 }
 
 func recordsOn(ctx context.Context, db *sqlitedb.DB, sessionID string) ([]Record, error) {

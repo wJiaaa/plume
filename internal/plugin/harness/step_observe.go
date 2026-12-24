@@ -401,12 +401,25 @@ func replyThinkingText(reply llm.Message) string {
 	return strings.Join(parts, "\n")
 }
 
+func (h *DefaultHarness) resolveSessionInboundPolicy(ctx context.Context, sessionID string) delivery.InboundPolicy {
+	store := h.kernel.Store()
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return delivery.InboundPolicyModeParity
+	}
+	sum, err := store.Get(ctx, sessionID)
+	if err != nil {
+		return delivery.InboundPolicyModeParity
+	}
+	return delivery.NormalizeInboundPolicy(sum.PeerInbound)
+}
+
 func (h *DefaultHarness) drainHeldCollabIntoSession(ctx context.Context, sessionID string, perm agent.PermissionMode, cb agent.TurnCallbacks) {
 	hub, store := h.kernel.CollabHub(), h.kernel.Store()
 	if hub == nil || store == nil || sessionID == "" {
 		return
 	}
-	batch, ok := hub.Claim(sessionID, delivery.ClaimTurnStart, string(perm))
+	policy := h.resolveSessionInboundPolicy(ctx, sessionID)
+	batch, ok := hub.Claim(sessionID, delivery.ClaimTurnStart, policy, string(perm))
 	if !ok || batch.Empty() {
 		return
 	}
@@ -432,7 +445,8 @@ func (h *DefaultHarness) consumeCollabBoundary(ctx context.Context, sessionID st
 	if ending {
 		mode = delivery.ClaimTurnEnd
 	}
-	batch, ok := hub.Claim(sessionID, mode, string(perm))
+	policy := h.resolveSessionInboundPolicy(ctx, sessionID)
+	batch, ok := hub.Claim(sessionID, mode, policy, string(perm))
 	if !ok || batch.Empty() {
 		return false
 	}

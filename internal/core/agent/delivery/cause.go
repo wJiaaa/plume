@@ -4,6 +4,8 @@
 package delivery
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"slices"
 	"strings"
 	"sync"
@@ -48,6 +50,13 @@ func (c TurnCause) IsHuman() bool {
 // CauseRuntimeTurn 返回默认的运行时触发来源。
 func CauseRuntimeTurn() TurnCause {
 	return TurnCause{By: CauseRuntime}
+}
+
+// NewChainID 签发一个全局唯一的因果链令牌（人类发消息或插话时生成，供跨会话 10 次唤醒配额传播）。
+func NewChainID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "ch-" + hex.EncodeToString(b[:])
 }
 
 // TurnSnapshot 描述单轮执行期间的不可变因果快照与本轮经 Ack 实际送入上下文的跨会话来信明细。
@@ -122,10 +131,14 @@ func NewCauseTracker() *CauseTracker {
 }
 
 // Begin 在单轮通过启动守卫后绑定唯一 (sessionID, turnID) 与触发来源；
-// 传入零值 By 时强制归一化为 CauseRuntime，绝不默认放行 CauseHuman。
+// 传入零值 By 时强制归一化为 CauseRuntime，绝不默认放行 CauseHuman；
+// 当来源为 CauseHuman 且未显式指定 Chain 时，自动签发全新因果链令牌以重置跨会话唤醒配额。
 func (t *CauseTracker) Begin(sessionID, turnID string, cause TurnCause) TurnCause {
 	if cause.By == "" {
 		cause.By = CauseRuntime
+	}
+	if cause.By == CauseHuman && strings.TrimSpace(cause.Chain) == "" {
+		cause.Chain = NewChainID()
 	}
 	sid := strings.TrimSpace(sessionID)
 	if t == nil || sid == "" {
@@ -179,7 +192,7 @@ func (t *CauseTracker) NoteRead(sessionID string, letters ...session.RecordPeerL
 	}
 }
 
-// PromoteHuman 在步骤边界收到人类直接插话时，将当前活跃轮次升格为 CauseHuman（保留 turnID 与已读来信集合）。
+// PromoteHuman 在步骤边界收到人类直接插话时，将当前活跃轮次升格为 CauseHuman 并签发全新因果链令牌（保留 turnID 与已读来信集合）。
 func (t *CauseTracker) PromoteHuman(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if t == nil || sid == "" {
@@ -187,7 +200,7 @@ func (t *CauseTracker) PromoteHuman(sessionID string) {
 	}
 	t.mu.Lock()
 	if entry := t.active[sid]; entry != nil {
-		entry.cause = TurnCause{By: CauseHuman}
+		entry.cause = TurnCause{By: CauseHuman, Chain: NewChainID()}
 	}
 	t.mu.Unlock()
 }

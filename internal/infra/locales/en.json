@@ -3783,6 +3783,8 @@
   "botsPermissionFollow": "Follow global",
   "botsPermissionNoLooser": "The global setting is “Ask for approval”, so this can't be looser",
   "botsPermissionEffective": "Actually runs as “{mode}”",
+  "botsFieldPeerContact": "Allow workspace session contact",
+  "botsPeerContactDetail": "When enabled, other sessions in your workspace can discover and message this partner (subject to inbound peer policy)",
   "botsSaveFailed": "Save failed",
   "botsSaveFailedDetail": "Couldn't save: {error}",
   "botsCreating": "Creating…",
@@ -4368,5 +4370,10 @@
   "contextManifestRebuildUnknown": "Cache metrics unavailable",
   "nativeActionBlocked": "Action blocked by security check: {reason}",
   "nativeActionNeedsApproval": "Action requires approval and was not auto-executed",
-  "nativeActionDuplicate": "Action already submitted; duplicate click ignored"
+  "nativeActionDuplicate": "Action already submitted; duplicate click ignored",
+  "peerInboxApprovalTitle": "Peer message from \"{from}\"",
+  "peerInboxApprovalReasonParity": "Sender session has lower permissions than this Full Access session; human approval required",
+  "peerInboxApprovalReasonHold": "This session requires human approval for all incoming peer messages",
+  "peerInboxApprovalReasonUpgraded": "Session permissions were raised; pending peer message requires human approval",
+  "collabChainQuotaHitToast": "{title}: reached {limit}-turn chain auto-wake limit; message held"
 }

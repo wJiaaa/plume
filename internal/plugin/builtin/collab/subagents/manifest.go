@@ -99,7 +99,7 @@ var (
 			},
 			"resume": {
 				"type": "string",
-				"description": "Existing task ID to resume in the same child session."
+				"description": "Existing task ID to continue in the same child session: steers a running subagent mid-turn, appends instructions to a queued task, or resumes a finished task (refused while waiting for human approval)."
 			},
 			"model": {
 				"type": "string",

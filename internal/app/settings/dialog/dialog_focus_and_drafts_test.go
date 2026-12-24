@@ -49,7 +49,7 @@ func TestRetryNumberFieldContinuousStepKeepsFocus(t *testing.T) {
 	h.app.Prefs.RetryPolicy = &pol
 	h.settle()
 
-	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 620)
+	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 700)
 	h.settle()
 
 	// 找到「重试次数」数字框（RoleTextField / Label = "重试次数"）并点击聚焦。

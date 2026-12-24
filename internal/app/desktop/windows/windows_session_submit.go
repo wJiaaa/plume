@@ -166,6 +166,9 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			return
 		}
 		if a.host.SendMessageToViewWithDelivery(v, false, text, atts, qs, deliver, later) {
+			if a.host.OnHumanComposerAccepted != nil {
+				a.host.OnHumanComposerAccepted(sw.SessionID, raw)
+			}
 			a.clearSessionWindowInput(sw, nil)
 		}
 		if sw.Win != nil {
@@ -181,6 +184,9 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 		return
 	}
 	if a.host.SendMessageToViewWithDelivery(view, false, syncText, atts, qs, syncDeliver, later) {
+		if a.host.OnHumanComposerAccepted != nil {
+			a.host.OnHumanComposerAccepted(sw.SessionID, raw)
+		}
 		a.clearSessionWindowInput(sw, setText)
 	}
 	if sw.Win != nil {
