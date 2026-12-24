@@ -32,6 +32,25 @@ func (b *evalBudget) tick() error {
 	return nil
 }
 
+func (b *evalBudget) spend(n int) error {
+	if b == nil || n <= 0 {
+		return nil
+	}
+	if n > b.limit-b.steps {
+		b.steps = b.limit + 1
+		return fmt.Errorf("eval_steps: expression evaluation exceeds %d steps", b.limit)
+	}
+	b.steps += n
+	return nil
+}
+
+func (b *evalBudget) spendBytes(n int) error {
+	if n <= 0 {
+		return nil
+	}
+	return b.spend((n + 31) / 32)
+}
+
 func scanQuoted(src string, pos int, quote byte) (string, int, error) {
 	pos++
 	var b strings.Builder
@@ -154,6 +173,9 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 		case []any:
 			return float64(len(v)), nil
 		case string:
+			if err := budget.spendBytes(len(v)); err != nil {
+				return nil, err
+			}
 			return float64(len([]rune(v))), nil
 		case map[string]any:
 			return float64(len(v)), nil
@@ -168,10 +190,18 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 					if err := budget.tick(); err != nil {
 						return nil, err
 					}
-					total += toFloat(x)
+					v, err := toFloatWithBudget(x, budget)
+					if err != nil {
+						return nil, err
+					}
+					total += v
 				}
 			} else {
-				total += toFloat(a)
+				v, err := toFloatWithBudget(a, budget)
+				if err != nil {
+					return nil, err
+				}
+				total += v
 			}
 		}
 		return total, nil
@@ -183,11 +213,19 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 					if err := budget.tick(); err != nil {
 						return nil, err
 					}
-					total += toFloat(x)
+					v, err := toFloatWithBudget(x, budget)
+					if err != nil {
+						return nil, err
+					}
+					total += v
 					count++
 				}
 			} else {
-				total += toFloat(a)
+				v, err := toFloatWithBudget(a, budget)
+				if err != nil {
+					return nil, err
+				}
+				total += v
 				count++
 			}
 		}
@@ -203,14 +241,20 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 					if err := budget.tick(); err != nil {
 						return nil, err
 					}
-					v := toFloat(x)
+					v, err := toFloatWithBudget(x, budget)
+					if err != nil {
+						return nil, err
+					}
 					if !found || (fn == "min" && v < best) || (fn == "max" && v > best) {
 						best, found = v, true
 					}
 				}
 				continue
 			}
-			v := toFloat(a)
+			v, err := toFloatWithBudget(a, budget)
+			if err != nil {
+				return nil, err
+			}
 			if !found || (fn == "min" && v < best) || (fn == "max" && v > best) {
 				best, found = v, true
 			}
@@ -222,40 +266,80 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 	case "range":
 		return evalRangeFunc(args, budget)
 	case "round":
-		v := toFloat(a0)
+		v, err := toFloatWithBudget(a0, budget)
+		if err != nil {
+			return nil, err
+		}
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return 0.0, nil
 		}
 		if len(args) < 2 {
 			return math.Round(v), nil
 		}
-		d := clampDigits(toFloat(args[1]))
+		arg1, err := toFloatWithBudget(args[1], budget)
+		if err != nil {
+			return nil, err
+		}
+		d := clampDigits(arg1)
 		pow := math.Pow(10, float64(d))
 		return math.Round(v*pow) / pow, nil
 	case "floor":
-		return math.Floor(toFloat(a0)), nil
+		v, err := toFloatWithBudget(a0, budget)
+		return math.Floor(v), err
 	case "ceil":
-		return math.Ceil(toFloat(a0)), nil
+		v, err := toFloatWithBudget(a0, budget)
+		return math.Ceil(v), err
 	case "pow":
 		if len(args) < 2 {
 			return 0.0, nil
 		}
-		res := math.Pow(toFloat(args[0]), toFloat(args[1]))
+		x, err := toFloatWithBudget(args[0], budget)
+		if err != nil {
+			return nil, err
+		}
+		y, err := toFloatWithBudget(args[1], budget)
+		if err != nil {
+			return nil, err
+		}
+		res := math.Pow(x, y)
 		if math.IsNaN(res) || math.IsInf(res, 0) {
 			return 0.0, nil
 		}
 		return res, nil
 	case "num":
-		if len(args) >= 2 {
-			return formatGroupedNumber(toFloat(a0), clampDigits(toFloat(args[1])), true), nil
+		v, err := toFloatWithBudget(a0, budget)
+		if err != nil {
+			return nil, err
 		}
-		return formatGroupedNumber(toFloat(a0), 0, false), nil
+		if len(args) >= 2 {
+			arg1, err := toFloatWithBudget(args[1], budget)
+			if err != nil {
+				return nil, err
+			}
+			return formatGroupedNumber(v, clampDigits(arg1), true), nil
+		}
+		return formatGroupedNumber(v, 0, false), nil
 	case "abs":
-		return math.Abs(toFloat(a0)), nil
+		v, err := toFloatWithBudget(a0, budget)
+		return math.Abs(v), err
 	case "upper":
-		return strings.ToUpper(formatAny(a0)), nil
+		s, err := formatAnyWithBudget(a0, budget)
+		if err != nil {
+			return nil, err
+		}
+		if err := budget.spendBytes(len(s)); err != nil {
+			return nil, err
+		}
+		return strings.ToUpper(s), nil
 	case "lower":
-		return strings.ToLower(formatAny(a0)), nil
+		s, err := formatAnyWithBudget(a0, budget)
+		if err != nil {
+			return nil, err
+		}
+		if err := budget.spendBytes(len(s)); err != nil {
+			return nil, err
+		}
+		return strings.ToLower(s), nil
 	default:
 		return nil, fmt.Errorf("forbidden_call: function %q is not allowed", fn)
 	}
@@ -275,8 +359,16 @@ func evalRangeFunc(args []any, budget *evalBudget) (any, error) {
 	if len(args) < 2 {
 		return []any{}, nil
 	}
-	af := math.Trunc(toFloat(args[0]))
-	bf := math.Trunc(toFloat(args[1]))
+	r0, err := toFloatWithBudget(args[0], budget)
+	if err != nil {
+		return nil, err
+	}
+	r1, err := toFloatWithBudget(args[1], budget)
+	if err != nil {
+		return nil, err
+	}
+	af := math.Trunc(r0)
+	bf := math.Trunc(r1)
 	if math.IsNaN(af) || math.IsInf(af, 0) || math.IsNaN(bf) || math.IsInf(bf, 0) {
 		return nil, fmt.Errorf("limit_range: range endpoints must be finite")
 	}
@@ -353,4 +445,112 @@ func formatGroupedNumber(v float64, digits int, hasDigits bool) string {
 		b.WriteString(fracPart)
 	}
 	return b.String()
+}
+
+func evalBinaryAdd(left, right any, budget *evalBudget) (any, error) {
+	_, s1 := left.(string)
+	_, s2 := right.(string)
+	if s1 || s2 {
+		a, err := formatAnyWithBudget(left, budget)
+		if err != nil {
+			return nil, err
+		}
+		b, err := formatAnyWithBudget(right, budget)
+		if err != nil {
+			return nil, err
+		}
+		if len(a)+len(b) > maxExprStringBytes {
+			return nil, fmt.Errorf("expr_string_limit: concatenated string exceeds %d bytes", maxExprStringBytes)
+		}
+		return a + b, nil
+	}
+	a, err := toFloatWithBudget(left, budget)
+	if err != nil {
+		return nil, err
+	}
+	b, err := toFloatWithBudget(right, budget)
+	if err != nil {
+		return nil, err
+	}
+	return a + b, nil
+}
+
+func evalBinaryNum(left, right any, op byte, budget *evalBudget) (float64, error) {
+	a, err := toFloatWithBudget(left, budget)
+	if err != nil {
+		return 0, err
+	}
+	b, err := toFloatWithBudget(right, budget)
+	if err != nil {
+		return 0, err
+	}
+	switch op {
+	case '-':
+		return a - b, nil
+	case '*':
+		return a * b, nil
+	case '/':
+		if b == 0 {
+			return 0, nil
+		}
+		return a / b, nil
+	case '%':
+		if b == 0 {
+			return 0, nil
+		}
+		return math.Mod(a, b), nil
+	default:
+		return 0, nil
+	}
+}
+
+func checkValueSize(v any, budget *evalBudget) error {
+	size := 0
+	return measureValueSize(v, budget, &size)
+}
+
+// measureValueSize 按展开口径累计体积（不做引用去重），防止共享数组/对象 DAG 绕过步数上限炸内存。
+func measureValueSize(v any, budget *evalBudget, size *int) error {
+	if err := budget.tick(); err != nil {
+		return err
+	}
+	switch x := v.(type) {
+	case string:
+		if err := budget.spendBytes(len(x)); err != nil {
+			return err
+		}
+		*size += max(1, len(x))
+	case []any:
+		*size += 1
+		if *size > maxValueSizeBytes {
+			return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
+		}
+		for _, it := range x {
+			if err := measureValueSize(it, budget, size); err != nil {
+				return err
+			}
+		}
+		return nil
+	case map[string]any:
+		*size += 1
+		if *size > maxValueSizeBytes {
+			return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
+		}
+		for k, it := range x {
+			if err := budget.spendBytes(len(k)); err != nil {
+				return err
+			}
+			*size += max(1, len(k))
+			if err := measureValueSize(it, budget, size); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		*size += 1
+	}
+	if *size > maxValueSizeBytes {
+		return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
+	}
+	return nil
 }

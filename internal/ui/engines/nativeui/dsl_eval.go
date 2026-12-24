@@ -314,6 +314,14 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <%s %s>: %v", n.Type, k, err))
 			continue
 		}
+		if err := checkValueSize(val, ec.budget); err != nil {
+			if !ec.lenient || isFatalEvalError(err) {
+				return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
+			}
+			rn.Error = err.Error()
+			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <%s %s>: %v", n.Type, k, err))
+			continue
+		}
 		rn.Props[k] = val
 	}
 	return rn, nil
@@ -429,7 +437,15 @@ func (ec *evalContext) expandIfNode(n *Node, scope, dataScope, localScope, calcS
 		ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <If when>: %v", err))
 		return nil, nil
 	}
-	if !isTruthy(condVal) {
+	cond, err := isTruthyWithBudget(condVal, ec.budget)
+	if err != nil {
+		if !ec.lenient || isFatalEvalError(err) {
+			return nil, fmt.Errorf("eval_error on <If when>: %w", err)
+		}
+		ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <If when>: %v", err))
+		return nil, nil
+	}
+	if !cond {
 		return nil, nil
 	}
 	return ec.expandNodes(n.Children, scope, dataScope, localScope, calcScope, count, depth+1, nodePath, eachPath)
@@ -606,7 +622,10 @@ func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget,
 			return "", err
 		}
 		if val != nil {
-			s := formatAny(val)
+			s, err := formatAnyWithBudget(val, budget)
+			if err != nil {
+				return "", err
+			}
 			if out.Len()+len(s) > maxExprStringBytes {
 				return "", fmt.Errorf("expr_string_limit: interpolated text exceeds %d bytes", maxExprStringBytes)
 			}

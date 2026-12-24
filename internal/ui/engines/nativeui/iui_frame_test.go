@@ -554,11 +554,9 @@ func FuzzParseLenient(f *testing.F) {
 	f.Add(sampleTrendDSL, true)
 	f.Add(sampleCompoundDSL, false)
 	f.Add(sampleQuizDSL, true)
-	f.Add(`<Chart data=[{day:"12/14",n:42},{day:"12/15"`, true)
-	f.Add(`<Card title={a + b}><Text>a < b</Text>`, true)
-	f.Add(strings.Repeat("{", 128), false)
-	f.Add(strings.Repeat("<Stack>", 50), false)
-
+	for _, seed := range extraFuzzSeeds() {
+		f.Add(seed.src, seed.open)
+	}
 	f.Fuzz(func(_ *testing.T, src string, open bool) {
 		if len(src) > MaxSourceBytes+64 || !utf8.ValidString(src) {
 			return

@@ -3,7 +3,6 @@ package nativeui
 
 import (
 	"fmt"
-	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -15,51 +14,6 @@ const (
 	maxLiteralEntries  = 1000
 	maxValueSizeBytes  = 256 * 1024
 )
-
-func checkValueSize(v any, budget *evalBudget) error {
-	size := 0
-	return measureValueSize(v, budget, &size)
-}
-
-// measureValueSize 按展开口径累计体积（不做引用去重），防止共享数组/对象 DAG 绕过步数上限炸内存。
-func measureValueSize(v any, budget *evalBudget, size *int) error {
-	if err := budget.tick(); err != nil {
-		return err
-	}
-	switch x := v.(type) {
-	case string:
-		*size += max(1, len(x))
-	case []any:
-		*size += 1
-		if *size > maxValueSizeBytes {
-			return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
-		}
-		for _, it := range x {
-			if err := measureValueSize(it, budget, size); err != nil {
-				return err
-			}
-		}
-		return nil
-	case map[string]any:
-		*size += 1
-		if *size > maxValueSizeBytes {
-			return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
-		}
-		for k, it := range x {
-			*size += max(1, len(k))
-			if err := measureValueSize(it, budget, size); err != nil {
-				return err
-			}
-		}
-		return nil
-	default:
-		*size += 1
-	}
-	if *size > maxValueSizeBytes {
-		return fmt.Errorf("expr_size_limit: value expansion exceeds %d bytes", maxValueSizeBytes)
-	}
-	return nil
-}
 
 // EvalExpr 仅支持白名单安全表达式：字面量、路径索引、算术/比较/逻辑/三元、map/range 与纯聚合/格式化函数。
 func EvalExpr(expr string, scope map[string]any) (any, error) {
@@ -137,7 +91,11 @@ func (e *exprParser) parseTernary() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if isTruthy(cond) {
+	ok, err := isTruthyWithBudget(cond, e.budget)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
 		return thenV, nil
 	}
 	return elseV, nil
@@ -156,7 +114,15 @@ func (e *exprParser) parseOr() (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = isTruthy(left) || isTruthy(right)
+		l, err := isTruthyWithBudget(left, e.budget)
+		if err != nil {
+			return nil, err
+		}
+		r, err := isTruthyWithBudget(right, e.budget)
+		if err != nil {
+			return nil, err
+		}
+		left = l || r
 	}
 	return left, nil
 }
@@ -174,7 +140,15 @@ func (e *exprParser) parseAnd() (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = isTruthy(left) && isTruthy(right)
+		l, err := isTruthyWithBudget(left, e.budget)
+		if err != nil {
+			return nil, err
+		}
+		r, err := isTruthyWithBudget(right, e.budget)
+		if err != nil {
+			return nil, err
+		}
+		left = l && r
 	}
 	return left, nil
 }
@@ -202,7 +176,11 @@ func (e *exprParser) parseCompare() (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = compareValues(left, right, op)
+		cmp, err := compareValuesWithBudget(left, right, op, e.budget)
+		if err != nil {
+			return nil, err
+		}
+		left = cmp
 	}
 }
 
@@ -220,16 +198,8 @@ func (e *exprParser) parseAdd() (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			_, s1 := left.(string)
-			_, s2 := right.(string)
-			if s1 || s2 {
-				a, b := formatAny(left), formatAny(right)
-				if len(a)+len(b) > maxExprStringBytes {
-					return nil, fmt.Errorf("expr_string_limit: concatenated string exceeds %d bytes", maxExprStringBytes)
-				}
-				left = a + b
-			} else {
-				left = toFloat(left) + toFloat(right)
+			if left, err = evalBinaryAdd(left, right, e.budget); err != nil {
+				return nil, err
 			}
 			continue
 		}
@@ -241,7 +211,9 @@ func (e *exprParser) parseAdd() (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			left = toFloat(left) - toFloat(right)
+			if left, err = evalBinaryNum(left, right, '-', e.budget); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		return left, nil
@@ -254,48 +226,27 @@ func (e *exprParser) parseMul() (any, error) {
 		return nil, err
 	}
 	for {
-		if e.match("*") {
-			if err := e.budget.tick(); err != nil {
-				return nil, err
-			}
-			right, err := e.parseUnary()
-			if err != nil {
-				return nil, err
-			}
-			left = toFloat(left) * toFloat(right)
-			continue
+		var op byte
+		switch {
+		case e.match("*"):
+			op = '*'
+		case e.match("/"):
+			op = '/'
+		case e.match("%"):
+			op = '%'
+		default:
+			return left, nil
 		}
-		if e.match("/") {
-			if err := e.budget.tick(); err != nil {
-				return nil, err
-			}
-			right, err := e.parseUnary()
-			if err != nil {
-				return nil, err
-			}
-			if d := toFloat(right); d == 0 {
-				left = 0.0
-			} else {
-				left = toFloat(left) / d
-			}
-			continue
+		if err := e.budget.tick(); err != nil {
+			return nil, err
 		}
-		if e.match("%") {
-			if err := e.budget.tick(); err != nil {
-				return nil, err
-			}
-			right, err := e.parseUnary()
-			if err != nil {
-				return nil, err
-			}
-			if d := toFloat(right); d == 0 {
-				left = 0.0
-			} else {
-				left = math.Mod(toFloat(left), d)
-			}
-			continue
+		right, err := e.parseUnary()
+		if err != nil {
+			return nil, err
 		}
-		return left, nil
+		if left, err = evalBinaryNum(left, right, op, e.budget); err != nil {
+			return nil, err
+		}
 	}
 }
 
@@ -306,11 +257,19 @@ func (e *exprParser) parseUnary() (any, error) {
 	defer func() { e.depth-- }()
 	if e.match("!") {
 		v, err := e.parseUnary()
-		return !isTruthy(v), err
+		if err != nil {
+			return nil, err
+		}
+		ok, err := isTruthyWithBudget(v, e.budget)
+		return !ok, err
 	}
 	if e.match("-") {
 		v, err := e.parseUnary()
-		return -toFloat(v), err
+		if err != nil {
+			return nil, err
+		}
+		n, err := toFloatWithBudget(v, e.budget)
+		return -n, err
 	}
 	return e.parsePrimary()
 }
@@ -523,14 +482,22 @@ func (e *exprParser) resolvePath(cur any) (any, error) {
 				return nil, fmt.Errorf("unclosed '['")
 			}
 			if arr, ok := cur.([]any); ok {
-				idx := int(toFloat(idxVal))
+				idxF, err := toFloatWithBudget(idxVal, e.budget)
+				if err != nil {
+					return nil, err
+				}
+				idx := int(idxF)
 				if idx >= 0 && idx < len(arr) {
 					cur = arr[idx]
 				} else {
 					cur = nil
 				}
 			} else if m, ok := cur.(map[string]any); ok {
-				cur = m[formatAny(idxVal)]
+				mk, err := formatAnyWithBudget(idxVal, e.budget)
+				if err != nil {
+					return nil, err
+				}
+				cur = m[mk]
 			} else {
 				cur = nil
 			}

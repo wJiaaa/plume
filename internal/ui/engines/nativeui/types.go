@@ -249,26 +249,118 @@ func formatAny(v any) string {
 	}
 }
 
-func toFloat(v any) float64 {
+// formatAnyWithBudget 按实际展开大小扣步数（每元素 1 步、每 32 字节 1 步），防止反复消费大值/长串绕过预算。
+func formatAnyWithBudget(v any, budget *evalBudget) (string, error) {
 	switch x := v.(type) {
-	case float64:
-		return x
-	case float32:
-		return float64(x)
-	case int:
-		return float64(x)
-	case int64:
-		return float64(x)
+	case nil:
+		return "", nil
 	case string:
-		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		return f
+		if err := budget.spendBytes(len(x)); err != nil {
+			return "", err
+		}
+		return x, nil
 	case bool:
 		if x {
-			return 1
+			return "true", nil
 		}
-		return 0
+		return "false", nil
+	case float64:
+		if math.Trunc(x) == x && math.Abs(x) < 1e15 {
+			return strconv.FormatInt(int64(x), 10), nil
+		}
+		return strconv.FormatFloat(x, 'f', -1, 64), nil
+	case int:
+		return strconv.Itoa(x), nil
+	case []any:
+		var b strings.Builder
+		for i, it := range x {
+			if err := budget.tick(); err != nil {
+				return "", err
+			}
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			s, err := formatAnyWithBudget(it, budget)
+			if err != nil {
+				return "", err
+			}
+			b.WriteString(s)
+		}
+		return b.String(), nil
 	default:
-		return 0
+		if err := chargeValueWalk(x, budget); err != nil {
+			return "", err
+		}
+		b, err := json.Marshal(x)
+		if err != nil {
+			return fmt.Sprint(x), nil
+		}
+		if err := budget.spendBytes(len(b)); err != nil {
+			return "", err
+		}
+		return string(b), nil
+	}
+}
+
+func chargeValueWalk(v any, budget *evalBudget) error {
+	switch x := v.(type) {
+	case string:
+		return budget.spendBytes(len(x))
+	case []any:
+		for _, it := range x {
+			if err := budget.tick(); err != nil {
+				return err
+			}
+			if err := chargeValueWalk(it, budget); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for k, it := range x {
+			if err := budget.tick(); err != nil {
+				return err
+			}
+			if err := budget.spendBytes(len(k)); err != nil {
+				return err
+			}
+			if err := chargeValueWalk(it, budget); err != nil {
+				return err
+			}
+		}
+	default:
+		return budget.tick()
+	}
+	return nil
+}
+
+func toFloat(v any) float64 {
+	f, _ := toFloatWithBudget(v, nil)
+	return f
+}
+
+func toFloatWithBudget(v any, budget *evalBudget) (float64, error) {
+	switch x := v.(type) {
+	case float64:
+		return x, nil
+	case float32:
+		return float64(x), nil
+	case int:
+		return float64(x), nil
+	case int64:
+		return float64(x), nil
+	case string:
+		if err := budget.spendBytes(len(x)); err != nil {
+			return 0, err
+		}
+		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		return f, nil
+	case bool:
+		if x {
+			return 1, nil
+		}
+		return 0, nil
+	default:
+		return 0, nil
 	}
 }
 
@@ -277,24 +369,32 @@ func toBool(v any) bool {
 }
 
 func isTruthy(v any) bool {
+	ok, _ := isTruthyWithBudget(v, nil)
+	return ok
+}
+
+func isTruthyWithBudget(v any, budget *evalBudget) (bool, error) {
 	switch x := v.(type) {
 	case nil:
-		return false
+		return false, nil
 	case bool:
-		return x
+		return x, nil
 	case float64:
-		return x != 0 && !math.IsNaN(x)
+		return x != 0 && !math.IsNaN(x), nil
 	case int:
-		return x != 0
+		return x != 0, nil
 	case string:
+		if err := budget.spendBytes(len(x)); err != nil {
+			return false, err
+		}
 		s := strings.TrimSpace(strings.ToLower(x))
-		return s != "" && s != "false" && s != "0"
+		return s != "" && s != "false" && s != "0", nil
 	case []any:
-		return len(x) > 0
+		return len(x) > 0, nil
 	case map[string]any:
-		return len(x) > 0
+		return len(x) > 0, nil
 	default:
-		return true
+		return true, nil
 	}
 }
 
@@ -327,42 +427,56 @@ func toSlice(v any) []any {
 	return nil
 }
 
-func compareValues(a, b any, op string) bool {
+func compareValuesWithBudget(a, b any, op string, budget *evalBudget) (bool, error) {
 	_, sa := a.(string)
 	_, sb := b.(string)
 	if sa || sb {
-		fa, fb := formatAny(a), formatAny(b)
+		fa, err := formatAnyWithBudget(a, budget)
+		if err != nil {
+			return false, err
+		}
+		fb, err := formatAnyWithBudget(b, budget)
+		if err != nil {
+			return false, err
+		}
 		switch op {
 		case "==":
-			return fa == fb
+			return fa == fb, nil
 		case "!=":
-			return fa != fb
+			return fa != fb, nil
 		case "<":
-			return fa < fb
+			return fa < fb, nil
 		case "<=":
-			return fa <= fb
+			return fa <= fb, nil
 		case ">":
-			return fa > fb
+			return fa > fb, nil
 		case ">=":
-			return fa >= fb
+			return fa >= fb, nil
 		}
 	}
-	na, nb := toFloat(a), toFloat(b)
+	na, err := toFloatWithBudget(a, budget)
+	if err != nil {
+		return false, err
+	}
+	nb, err := toFloatWithBudget(b, budget)
+	if err != nil {
+		return false, err
+	}
 	switch op {
 	case "==":
-		return na == nb
+		return na == nb, nil
 	case "!=":
-		return na != nb
+		return na != nb, nil
 	case "<":
-		return na < nb
+		return na < nb, nil
 	case "<=":
-		return na <= nb
+		return na <= nb, nil
 	case ">":
-		return na > nb
+		return na > nb, nil
 	case ">=":
-		return na >= nb
+		return na >= nb, nil
 	}
-	return false
+	return false, nil
 }
 
 func propString(props map[string]any, keys ...string) string {

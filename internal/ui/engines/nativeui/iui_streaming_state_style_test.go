@@ -288,12 +288,16 @@ func TestIUIExponentialLiteralBombs(t *testing.T) {
 		{name: "state_trailing_comma_30", src: buildChain(CompState, "[0,0,]", "[a%d,a%d,]", "")},
 		{name: "state_obj_trailing_comma_30", src: buildChain(CompState, `{x:0,y:0,}`, `{x:a%d,y:a%d,}`, "")},
 	}
+	for _, sc := range amplificationCases() {
+		cases = append(cases, sc)
+	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			start := time.Now()
 			_, _, diags, err := ResolveLenient(tc.src, nil, false)
 			dur := time.Since(start)
+			t.Logf("%s: %v (len=%d)", tc.name, dur, len(tc.src))
 			if dur > 250*time.Millisecond {
 				t.Fatalf("%s took %v > 250ms", tc.name, dur)
 			}
@@ -308,6 +312,57 @@ func TestIUIExponentialLiteralBombs(t *testing.T) {
 			}
 		})
 	}
+}
+
+func buildNestedArr13() string {
+	var b strings.Builder
+	b.WriteString(`<State a0={[0,0]}`)
+	for i := 1; i <= 13; i++ {
+		fmt.Fprintf(&b, " a%d={[a%d,a%d]}", i, i-1, i-1)
+	}
+	b.WriteString(" />")
+	return b.String()
+}
+
+func buildDoubledStr13() string {
+	var b strings.Builder
+	b.WriteString(`<State s0="abcdefgh"`)
+	for i := 1; i <= 13; i++ {
+		fmt.Fprintf(&b, " s%d={s%d+s%d}", i, i-1, i-1)
+	}
+	b.WriteString(" />")
+	return b.String()
+}
+
+func amplificationCases() []struct{ name, src string } {
+	arr13 := buildNestedArr13()
+	str13 := buildDoubledStr13()
+	return []struct{ name, src string }{
+		{name: "state_a13_cmp_map", src: arr13 + `<Calc z={map(range(0,499),i,map(range(0,499),j,""==a13))} />`},
+		{name: "state_a13_upper_map", src: arr13 + `<Calc z={map(range(0,499),i,map(range(0,499),j,upper(a13)))} />`},
+		{name: "state_s13_len_map", src: str13 + `<Calc z={map(range(0,499),i,map(range(0,499),j,len(s13)))} />`},
+		{name: "each_200_text_s13", src: str13 + `<Each items={range(0,199)}>` + strings.Repeat(`<Text>{s13}</Text>`, 6) + `</Each>`},
+		{name: "each_200_prop_s13", src: str13 + `<Each items={range(0,199)}>` + strings.Repeat(`<Text text={s13} />`, 6) + `</Each>`},
+	}
+}
+
+type fuzzSeed struct {
+	src  string
+	open bool
+}
+
+func extraFuzzSeeds() []fuzzSeed {
+	out := []fuzzSeed{
+		{src: `<Chart data=[{day:"12/14",n:42},{day:"12/15"`, open: true},
+		{src: `<Card title={a + b}><Text>a < b</Text>`, open: true},
+		{src: strings.Repeat("{", 128), open: false},
+		{src: strings.Repeat("<Stack>", 50), open: false},
+	}
+	cases := amplificationCases()
+	for i := 0; i < 4 && i < len(cases); i++ {
+		out = append(out, fuzzSeed{src: cases[i].src, open: false})
+	}
+	return out
 }
 
 func TestIUIResetKeepsEvaluatedDefaults(t *testing.T) {
