@@ -419,6 +419,7 @@ type groupTurnAnchor struct {
 	liveInserts      map[int64]bool
 	editRowSeq       int64
 	editRowEl        ui.Element
+	userRows         map[int64]ui.Element
 
 	listEl    *ui.ListElement[string, string]
 	contentEl ui.Element
@@ -534,6 +535,9 @@ func (a *groupTurnAnchor) startForMessage(seq int64, bubbleTopY float32, hasPrev
 	farAway := viewH > 0 && oldDist > viewH*layout.TurnAnchorFarAwayMultiplier
 	instant := reduced || farAway
 
+	if top, ok := a.userRowTopInContent(seq); ok {
+		bubbleTopY = top
+	}
 	a.seq = seq
 	a.bubbleTopY = bubbleTopY
 	a.fromEdit = fromEdit

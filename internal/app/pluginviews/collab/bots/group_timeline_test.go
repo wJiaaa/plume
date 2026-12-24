@@ -5,6 +5,7 @@ package bots
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -1192,5 +1194,47 @@ func TestGroupAnchorSecondSendDuringGlideKeepsAnchorAndRevealsFirst(t *testing.T
 	}
 	if anc.waitingForGlide(testNow, testNow) {
 		t.Fatal("滑行期连发第 2 条后，第 1 条气泡不应继续处于 alpha=0 等待态（避免显隐倒挂）")
+	}
+}
+
+// TestGroupAnchorCalibratesStaleBubbleTopY 验证 startForMessage 传入的 realContentH 偏大（如异步刷新已含新增高度）时，
+// 后续 syncGlide 会以已布局用户行的真实顶边校准 bubbleTopY 与 minHeight。
+func TestGroupAnchorCalibratesStaleBubbleTopY(t *testing.T) {
+	ws := &botsWorkspace{convs: map[string]*groupConv{}}
+	c := ws.conv("g-calib")
+	scroll := ui.NewScrollState()
+	follow := ui.NewSignal(true)
+	testNow := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	var listEl *ui.ListElement[string, string]
+	var contentEl ui.Element
+	anc := c.ensureAnchor()
+
+	tt := ui.NewTester(func() {
+		listEl = ui.List(timelineSingleItem, func(s string) string { return s }, func(_ string, _ ui.ListRow) {
+			contentEl = ui.Column().Style(s.Width(400)).Children(func() {
+				ui.Box().Style(s.Width(400), s.Height(700))
+				row := ui.Box().Style(s.Width(400), s.Height(42))
+				anc.bindUserRow(5, row)
+			})
+			anc.bindContent(contentEl)
+		})
+		listEl.TrackScroll(scroll).Style(s.Width(400), s.Height(610))
+		anc.bind(ui.Current(), listEl, scroll, follow)
+	}, 400, 610)
+	tt.Frame()
+
+	targetSpace := layout.ComputeTurnAnchorTargetSpace(610, composerGap)
+	// 模拟发消息那瞬间 realContentH 偏大 31px（真实用户行顶边应为 700）。
+	anc.seq = 5
+	anc.bubbleTopY = 731
+	anc.minHeight.Set(731 + targetSpace)
+	anc.syncGlide(testNow)
+
+	if math.Abs(float64(anc.bubbleTopY-700)) > 0.5 {
+		t.Fatalf("bubbleTopY 应校准为已布局用户行顶边 700：got %.2f", anc.bubbleTopY)
+	}
+	wantMin := 700 + targetSpace
+	if math.Abs(float64(anc.minHeight.Peek()-wantMin)) > 0.5 {
+		t.Fatalf("minHeight 应随校准后的 bubbleTopY 更新为 %.2f：got %.2f", wantMin, anc.minHeight.Peek())
 	}
 }
