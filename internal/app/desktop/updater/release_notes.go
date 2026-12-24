@@ -14,6 +14,37 @@ const (
 
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
+	"0.3.15": `<!-- lang:zh-Hans -->
+### 对话体验、模型控制与侧栏分组
+- **支持 GPT 快速模式（Priority）**：模型弹层底部新增「速度：标准 / 快速」切换行，按会话持久化并在新建空白会话时继承，开启后在触发器与子代理徽标显示琥珀色闪电图标；官方 OpenAI 与 ChatGPT 订阅 GPT 模型默认支持，第三方中转默认关闭且可在模型设置页按需开关，不支持时自动降级回退。
+- **侧栏会话逻辑分组**：支持与项目目录解耦的纯逻辑分组，按「置顶 → 分组 → 项目 → 聊天」排布，支持新建/重命名/安全删除、组内与跨区拖拽排序及右键快速归类；可在「设置 › 常规 › 行为」中随时开关「启用会话分组」（关闭时无损还原至原列表）。
+- **预览区划词引用与只读编辑器打磨**：右侧文件预览支持划选代码或文本直接引用至主会话输入框，统一只读代码编辑器的右键菜单与视觉样式；右侧面板顶栏页签统一固定截断宽度，消除切换跳宽。
+- **推理强度滑杆优化与持久档位**：新增 Codex CLI 的「持久（Persistent）」思考档位并移除模型名与推理强度间的中点分隔符；推理强度点阵滑杆升级为三级响应式防重叠排版，并加宽权限模式弹出菜单避免中文说明换行。
+
+### 内置浏览器多实例与本地服务体验
+- **多实例独立浏览器窗口并排**：支持同时打开多个独立浏览器窗口并排使用，修复窗口标题隔离、开始页直达聚焦、副窗聚焦通知及切页黑闪问题。
+- **本地服务访问、自签证书与网页权限**：放开 macOS 明文 HTTP 与本地服务访问限制，自动识别裸 IP、本地主机与 .local/.localhost 地址；新增会话级自签证书指纹信任、HTTP Basic/Digest 页内登录条及设备权限按需授权提示，并补齐 macOS 浏览器与弹窗的 Safari User-Agent 后缀。
+- **起始页图片防护与编辑态修复**：为起始页上传图片增加读取上限、像素防护与自动缩放压缩，修复编辑态抖动时删除角标未随图标同步位移的问题。
+
+### 插件保活、遥测底座与稳定性修复
+- **外置 TSX 独立页保活与宿主轻量遥测**：为外置插件独立页新增有限保活池（切页免重复加载，离页空闲自动回收）并注入页面可见性信号，隐藏时自动让出全局审批认领；新增全窗口看图灯箱与图标着色原语并收敛声明式 UI 轻槽位体系；宿主默认在本地会话库持久化轻量遥测并保证高并发事件按会话有序投递。
+- **macOS 更新重启与渲染细节修复**：修复 macOS 应用内更新重启后程序坞出现第二个图标的问题（改为退出旧进程后再原子替换并拉起新版）；修复扫光文字顶部 1px 图集渗色，以及非满宽分段选择器在纵列中被拉伸留白的问题。
+
+<!-- lang:en -->
+### Chat Controls, Model Speed & Sidebar Groups
+- **GPT Fast Mode (Priority)**: Added a Speed (Standard / Fast) toggle row in the model picker footer that persists per session and carries into new blank chats, displaying an amber lightning icon on triggers and subagent badges; enabled by default for official OpenAI and ChatGPT-subscribed GPT models, opt-in per model for third-party relays, with automatic fallback on HTTP 400.
+- **Logical sidebar session groups**: Added directory-independent session groups arranged as Pinned -> Groups -> Projects -> Chats, supporting create/rename/safe delete, drag reordering within or across sections, and right-click grouping, plus an **Enable session groups** toggle under **Settings › General › Behavior** that cleanly restores sessions when turned off.
+- **Preview selection quotes & read-only editor polish**: Selecting text in the right-hand file preview now quotes directly into the main chat composer, with unified read-only code editor context menus and styling; locked panel header tab truncation widths to stop width jumps when switching tabs.
+- **Reasoning slider layout & Persistent tier**: Added the Codex CLI Persistent reasoning tier and removed the middle dot between model name and reasoning effort; upgraded the dot-matrix slider to three-tier collision-free responsive labels and widened the permission-mode menu to prevent CJK wrapping.
+
+### Multi-Instance Browser & Local Services
+- **Side-by-side independent browser windows**: Supported multiple independent browser windows with isolated titles, direct start-page focus, popout focus notifications, and flash-free tab switching.
+- **Local HTTP services, self-signed certs & web permissions**: Enabled macOS cleartext HTTP and local-network WebView access with unified bare-IP, host:port, and .local/.localhost handling; added session-scoped self-signed certificate fingerprint trust, inline HTTP Basic/Digest auth bars, on-demand device permission prompts, and Safari User-Agent suffixes on macOS.
+- **Start-page image guards & edit-mode fix**: Added size caps, pixel guards, and automatic compression for uploaded start-page images, and kept delete badges aligned with jiggling icons in edit mode.
+
+### Plugin Keep-Alive, Telemetry & Stability Fixes
+- **External TSX keep-alive & host telemetry store**: Added a bounded keep-alive pool with idle eviction and surface-visibility signals for external TSX pages (releasing global approval claims while hidden), added full-window lightbox and tinted icon primitives while streamlining declarative slots, and persisted lightweight telemetry in the host session database with ordered per-session event delivery.
+- **macOS relaunch & rendering fixes**: Fixed a duplicate Dock icon after macOS in-app updates by deferring atomic replacement and relaunch until the previous process exits; fixed 1px atlas bleed above masked shimmer text and unwanted stretching of non-full-width segmented controls inside columns.`,
 	"0.3.14": `<!-- lang:zh-Hans -->
 ### MyGo v1.0.0-beta.15 与界面交互升级
 - **升级底层运行环境并恢复菜单中性浅灰高亮**：升级至 MyGo v1.0.0-beta.15（含菜单高亮定制分支），接入终端可见区复制、堆栈与续行路径链接识别、选区预填终端查找、前景 WebView 高刷支持、原生截屏与看图灯箱原生分享；输入框与可选文字的右键菜单恢复与全站自绘菜单一致的中性浅灰悬停。

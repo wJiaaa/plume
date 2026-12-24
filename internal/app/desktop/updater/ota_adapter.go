@@ -150,7 +150,7 @@ func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string)
 		if v := strings.TrimSpace(mygo.App.Version()); v != "" {
 			curVer = v
 		} else {
-			curVer = "0.3.14"
+			curVer = "0.3.15"
 		}
 	}
 	appPath := strings.TrimSpace(a.cfg.CurrentAppPath)
