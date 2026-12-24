@@ -20,6 +20,7 @@ type renderCtx struct {
 	interactive bool
 	labels      Labels
 	live        *liveTree
+	inCard      bool
 	seq         int
 }
 
@@ -230,6 +231,8 @@ func (r *renderCtx) renderNode(n *ResolvedNode) {
 		r.renderTable(n)
 	case CompChart:
 		r.renderChart(n)
+	case CompSteps:
+		r.renderSteps(n)
 	case CompInput:
 		r.renderInput(n)
 	case CompSelect:
@@ -238,6 +241,8 @@ func (r *renderCtx) renderNode(n *ResolvedNode) {
 		r.renderChoice(n)
 	case CompToggle:
 		r.renderToggle(n)
+	case CompCheck:
+		r.renderCheck(n)
 	case CompSlider:
 		r.renderSlider(n)
 	case CompButton:
@@ -255,13 +260,13 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 	hasSub := func() bool { return subFn() != "" }
 
 	card := ui.Column().Key(r.nodeKey(n, "card")).Style(
-		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16), s.Gap(theme.Space12),
+		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space20), s.Gap(theme.Space12),
 		s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(
 				s.Radius(cur.RCard),
-				s.Background(cur.Card.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))),
-				s.BorderColor(cur.LineSoft),
+				s.Background(cur.SettingsCard),
+				s.BorderColor(cur.SettingsCardBorder),
 			)
 		}),
 	)
@@ -273,6 +278,7 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 					ui.Text(titleFn).Style(
 						s.FontSize(theme.FontH3),
 						s.FontWeight(theme.WeightSemibold),
+						s.MinWidth(0),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 					)
 				})
@@ -280,12 +286,15 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 					ui.Text(subFn).Style(
 						s.FontSize(theme.FontSmall),
 						s.LineHeight(1.45),
+						s.MinWidth(0),
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					)
 				})
 			})
 		})
-		r.renderChildren(n)
+		cardRC := *r
+		cardRC.inCard = true
+		cardRC.renderChildren(n)
 	})
 }
 
@@ -322,9 +331,15 @@ func (r *renderCtx) renderRow(n *ResolvedNode) {
 func (r *renderCtx) renderGrid(n *ResolvedNode) {
 	cols := max(1, min(6, int(propFloat(n.Props, 2, "cols", "columns"))))
 	gap := clampGap(propFloat(n.Props, float64(theme.Space10), "gap"))
-	grid := ui.Box().Key(r.nodeKey(n, "grid")).Style(
-		s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(gap),
-	)
+	grid := ui.Box().Key(r.nodeKey(n, "grid")).Style(s.Width(s.Fill), s.Gap(gap))
+	sz := grid.Size()
+	grid.Style(s.Dynamic(func() s.Attr {
+		eff := cols
+		if w := sz.Get().Width; w > 0 && w < 420 {
+			eff = 1
+		}
+		return s.Columns(s.Repeat(eff, s.Fr(1)))
+	}))
 	r.applyEnter(grid, n)
 	grid.Children(func() {
 		if r.live != nil && n.Path != "" {
@@ -386,34 +401,41 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "tabs-box")
+	initCur := ui.Untrack(readNode)
+	tabsID := propString(initCur.Props, "id", "name")
+	if tabsID == "" {
+		tabsID = tabsKey
+	}
+	// 页签栏与内容面板分离订阅：流式新增 <Tab> 仅更新页签栏，只要激活页签路径未变，内容面板零重建。
+	activePath := ui.NewMemo(func() string {
+		_ = tabsSigFn()
+		cur := readNode()
+		defaultID := propString(cur.Props, "default", "value")
+		_ = r.state.Rev()
+		activeID := r.state.Tabs[tabsID]
+		if activeID == "" {
+			activeID = defaultID
+		}
+		tabs := collectTabs()
+		if len(tabs) == 0 {
+			return ""
+		}
+		for i, tb := range tabs {
+			if tabIDFor(tb, i) == activeID {
+				return tb.Path
+			}
+		}
+		return tabs[0].Path
+	})
+
 	box := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10))
 	r.applyEnter(box, n)
 	box.Children(func() {
 		ui.DynamicOn(tabsSigFn, func(_ string) {
 			tabs := collectTabs()
 			if len(tabs) == 0 {
-				r.renderChildren(n)
 				return
 			}
-			initCur := ui.Untrack(readNode)
-			tabsID := propString(initCur.Props, "id", "name")
-			if tabsID == "" {
-				tabsID = tabsKey
-			}
-			defaultID := propString(initCur.Props, "default", "value")
-			activeIdx := ui.NewMemo(func() int {
-				_ = r.state.Rev()
-				activeID := r.state.Tabs[tabsID]
-				if activeID == "" {
-					activeID = defaultID
-				}
-				for i, tb := range tabs {
-					if tabIDFor(tb, i) == activeID {
-						return i
-					}
-				}
-				return 0
-			})
 			ui.Row().Key(key+"-bar").Style(
 				s.Width(s.Fill), s.Gap(theme.Space4), s.Wrap(true),
 				s.BorderWidth(0, 0, 1, 0),
@@ -421,7 +443,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 				s.Padding(0, 0, theme.Space6, 0),
 			).Children(func() {
 				for i, tb := range tabs {
-					idx := i
+					tbPath := tb.Path
 					tbReader := r.nodeReader(tb)
 					id := tabIDFor(tb, i)
 					lblFn := func() string {
@@ -430,7 +452,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 						}
 						return id
 					}
-					isSel := func() bool { return activeIdx.Get() == idx }
+					isSel := func() bool { return activePath.Get() == tbPath }
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:      fmt.Sprintf("%s-tab-%d", key, i),
 						Label:    lblFn,
@@ -474,14 +496,29 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 					})
 				}
 			})
-			ui.DynamicOn(activeIdx.Get, func(idx int) {
-				panelRC := &renderCtx{
-					pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
-					labels: r.labels, live: r.live, seq: r.seq + (idx+1)*1000,
+		})
+		ui.DynamicOn(activePath.Get, func(curPath string) {
+			if curPath == "" {
+				r.renderChildren(n)
+				return
+			}
+			tabs := collectTabs()
+			var target *ResolvedNode
+			for _, tb := range tabs {
+				if tb.Path == curPath {
+					target = tb
+					break
 				}
-				ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-					panelRC.renderChildren(tabs[idx])
-				})
+			}
+			if target == nil {
+				return
+			}
+			panelRC := &renderCtx{
+				pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
+				labels: r.labels, live: r.live, inCard: r.inCard, seq: r.seq + 1000,
+			}
+			ui.Column().Key(key+"-panel-"+curPath).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+				panelRC.renderChildren(target)
 			})
 		})
 	})

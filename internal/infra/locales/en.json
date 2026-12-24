@@ -2333,7 +2333,7 @@
   "richUiPluginDesc": "Show interactive charts, checklists, and calculators right in replies, with next-step suggestions.",
   "richUiSettingsSummary": "When enabled, models can render interactive native UI blocks and suggest Tab-to-fill next steps; disabling falls back all blocks to source code and shows follow-up directives verbatim.",
   "richUiSettingsLimits": "Safety limits: zero script/HTML execution; Each <= 200 items, <= 4000 total nodes, Table <= 500x30, Chart <= 500 points x 6 series. Any overflow falls back to source without truncation.",
-  "richUiStreaming": "Building native interface…",
+  "richUiStreaming": "Building interface…",
   "richUiSent": "Sent",
   "richUiSend": "Send",
   "richUiEmptyTable": "No data",

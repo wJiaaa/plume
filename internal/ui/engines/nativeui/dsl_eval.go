@@ -6,11 +6,6 @@ import (
 	"strings"
 )
 
-type tabDefaultFrame struct {
-	cur    int
-	active int
-}
-
 type evalContext struct {
 	budget           *evalBudget
 	lenient          bool
@@ -22,35 +17,11 @@ type evalContext struct {
 	activeDefs       map[string]bool // 在激活页签或页签外出现过默认值的变量名（含 <State>）
 	inactiveDefs     map[string]bool // 在非默认页签控件上出现过默认值的变量名
 	addedDef         bool
-	calcCount        int
+	calcNames        map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
+	chartNames       map[string]bool // 记录已求值的命名图表，仅补进按钮 CalcScope，不写入表单值
+	selectedPoints   map[string]int
 	inactiveTabDepth int
 	pendingTabFrame  *tabDefaultFrame
-}
-
-func newTabDefaultFrame(tabsRN *ResolvedNode, children []*Node) *tabDefaultFrame {
-	defaultID := propString(tabsRN.Props, "default", "value")
-	active := 0
-	if defaultID != "" {
-		tabIdx := 0
-		for _, ch := range children {
-			if ch == nil || ch.Type != CompTab {
-				continue
-			}
-			id := strings.TrimSpace(propRawString(ch.Props["id"]))
-			if id == "" {
-				id = strings.TrimSpace(propRawString(ch.Props["name"]))
-			}
-			if id == "" {
-				id = fmt.Sprintf("tab-%d", tabIdx)
-			}
-			if id == defaultID {
-				active = tabIdx
-				break
-			}
-			tabIdx++
-		}
-	}
-	return &tabDefaultFrame{active: active}
 }
 
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
@@ -67,21 +38,29 @@ func ResolveAndValidate(src string, values map[string]any) ([]*ResolvedNode, *Di
 	return roots, nil, nil
 }
 
+func mergeScopes(maps ...map[string]any) map[string]any {
+	total := 0
+	for _, m := range maps {
+		total += len(m)
+	}
+	out := make(map[string]any, total)
+	for _, m := range maps {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func resolveStrictBlock(blk *Block, values map[string]any) ([]*ResolvedNode, error) {
 	ec := &evalContext{
-		budget:   newEvalBudget(MaxEvalSteps),
-		values:   values,
-		defaults: map[string]any{},
-	}
-	scope := make(map[string]any, len(blk.Data)+len(values))
-	for k, v := range blk.Data {
-		scope[k] = v
-	}
-	for k, v := range values {
-		scope[k] = v
+		budget:     newEvalBudget(MaxEvalSteps),
+		values:     values,
+		defaults:   map[string]any{},
+		chartNames: map[string]bool{},
 	}
 	nodeCount := 0
-	return ec.expandNodes(blk.Roots, scope, blk.Data, nil, nil, &nodeCount, 0, "", "")
+	return ec.expandNodes(blk.Roots, mergeScopes(blk.Data, values), blk.Data, nil, nil, &nodeCount, 0, "", "")
 }
 
 // ResolveLenient 使用宽容模式解析并求值源码；收集默认值（不写 values），有新增默认值时最多再求一遍。
@@ -97,11 +76,16 @@ func ResolveLenient(src string, values map[string]any, open bool) ([]*ResolvedNo
 
 // ResolveBlockLenient 复用已解析 AST 执行宽容求值与两遍默认值收集；返回展开节点树与收集到的默认值映射。
 func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*ResolvedNode, map[string]any, []Diagnostic, error) {
-	roots, defs, _, diags, err := resolveBlockLenientWithMeta(blk, values, open)
+	return ResolveBlockLenientSelected(blk, values, nil, open)
+}
+
+// ResolveBlockLenientSelected 与 ResolveBlockLenient 相同，并向命名图表表达式注入已选点位置。
+func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map[string]int, open bool) ([]*ResolvedNode, map[string]any, []Diagnostic, error) {
+	roots, defs, _, diags, err := resolveBlockLenientWithMeta(blk, values, selected, open)
 	return roots, defs, diags, err
 }
 
-func resolveBlockLenientWithMeta(blk *Block, values map[string]any, open bool) ([]*ResolvedNode, map[string]any, map[string]bool, []Diagnostic, error) {
+func resolveBlockLenientWithMeta(blk *Block, values map[string]any, selected map[string]int, open bool) ([]*ResolvedNode, map[string]any, map[string]bool, []Diagnostic, error) {
 	if blk == nil {
 		return nil, map[string]any{}, nil, nil, nil
 	}
@@ -113,31 +97,25 @@ func resolveBlockLenientWithMeta(blk *Block, values map[string]any, open bool) (
 	var diags []Diagnostic
 	for pass := 0; pass < 2; pass++ {
 		ec := &evalContext{
-			budget:       newEvalBudget(MaxEvalSteps),
-			lenient:      true,
-			open:         open,
-			defaults:     defaults,
-			values:       values,
-			stateVars:    stateVars,
-			activeDefs:   activeDefs,
-			inactiveDefs: inactiveDefs,
+			budget:         newEvalBudget(MaxEvalSteps),
+			lenient:        true,
+			open:           open,
+			defaults:       defaults,
+			values:         values,
+			stateVars:      stateVars,
+			activeDefs:     activeDefs,
+			inactiveDefs:   inactiveDefs,
+			calcNames:      map[string]bool{},
+			chartNames:     map[string]bool{},
+			selectedPoints: selected,
 		}
-		scope := make(map[string]any, len(blk.Data)+len(defaults)+len(values))
-		for k, v := range blk.Data {
-			scope[k] = v
-		}
-		for k, v := range defaults {
-			scope[k] = v
-		}
-		for k, v := range values {
-			scope[k] = v
-		}
+		scope := mergeScopes(blk.Data, defaults, values)
 		nodeCount := 0
 		r, err := ec.expandNodes(blk.Roots, scope, blk.Data, nil, nil, &nodeCount, 0, "", "")
 		if err != nil {
 			return nil, defaults, nil, ec.diags, err
 		}
-		if err := checkStateVarLimit(defaults, values, ec.calcCount); err != nil {
+		if err := checkStateVarLimit(defaults, values, ec.calcNames); err != nil {
 			return nil, defaults, nil, ec.diags, err
 		}
 		roots = r
@@ -158,11 +136,18 @@ func resolveBlockLenientWithMeta(blk *Block, values map[string]any, open bool) (
 	return roots, defaults, inactiveOnly, diags, nil
 }
 
-func checkStateVarLimit(defaults, values map[string]any, calcCount int) error {
-	total := len(defaults) + calcCount
+func checkStateVarLimit(defaults, values map[string]any, calcNames map[string]bool) error {
+	total := len(defaults)
 	for k := range values {
 		if _, ok := defaults[k]; !ok {
 			total++
+		}
+	}
+	for k := range calcNames {
+		if _, ok := defaults[k]; !ok {
+			if _, ok := values[k]; !ok {
+				total++
+			}
 		}
 	}
 	if total > MaxStateVars {
@@ -177,21 +162,9 @@ func isFatalEvalError(err error) bool {
 	}
 	msg := err.Error()
 	for _, prefix := range []string{
-		"source_too_large:",
-		"empty_block:",
-		"unsafe_payload:",
-		"unsafe_prop:",
-		"forbidden_call:",
-		"max_depth:",
-		"limit_each:",
-		"limit_nodes:",
-		"limit_table_cols:",
-		"limit_table_rows:",
-		"limit_chart_points:",
-		"limit_chart_series:",
-		"limit_options:",
-		"limit_range:",
-		"limit_state_vars:",
+		"source_too_large:", "empty_block:", "unsafe_payload:", "unsafe_prop:", "forbidden_call:",
+		"max_depth:", "limit_each:", "limit_nodes:", "limit_table_cols:", "limit_table_rows:",
+		"limit_chart_points:", "limit_chart_series:", "limit_options:", "limit_range:", "limit_state_vars:",
 	} {
 		if strings.HasPrefix(msg, prefix) {
 			return true
@@ -242,17 +215,6 @@ func (ec *evalContext) evalBound(tag, key string, pv PropValue, scope map[string
 	return nil, err, nil
 }
 
-func cloneScopeMap(src map[string]any) map[string]any {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make(map[string]any, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
-}
-
 func propKeysInOrder(n *Node) []string {
 	if len(n.PropOrder) > 0 {
 		return n.PropOrder
@@ -282,19 +244,15 @@ func (ec *evalContext) expandNodes(
 	out := make([]*ResolvedNode, 0, len(nodes))
 	seqIdx, synthIdx := 0, 0
 	for _, n := range nodes {
-		var nodePath string
+		nodePath := fmt.Sprintf("%d", seqIdx)
 		if n.Synthetic {
 			nodePath = fmt.Sprintf("t%d", synthIdx)
-			if pathPrefix != "" {
-				nodePath = fmt.Sprintf("%s.t%d", pathPrefix, synthIdx)
-			}
 			synthIdx++
 		} else {
-			nodePath = fmt.Sprintf("%d", seqIdx)
-			if pathPrefix != "" {
-				nodePath = fmt.Sprintf("%s.%d", pathPrefix, seqIdx)
-			}
 			seqIdx++
+		}
+		if pathPrefix != "" {
+			nodePath = pathPrefix + "." + nodePath
 		}
 		*count++
 		if *count > MaxTotalNodes {
@@ -345,6 +303,15 @@ func (ec *evalContext) expandNodes(
 			tabFrame.cur++
 		}
 		ec.collectControlDefault(rn)
+		if rn.Type == CompChart {
+			if name := propString(rn.Props, "name"); name != "" && !isForbiddenPropName(name) {
+				if ec.chartNames == nil {
+					ec.chartNames = map[string]bool{}
+				}
+				ec.chartNames[name] = true
+				scope[name] = buildChartRef(rn.Props, rn.Path, ec.selectedPoints)
+			}
+		}
 		if len(n.Children) > 0 {
 			if inactiveTab {
 				ec.inactiveTabDepth++
@@ -393,7 +360,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 	if n.Type == CompButton {
 		rn.DataScope = dataScope
 		rn.LocalScope = cloneScopeMap(localScope)
-		rn.CalcScope = cloneScopeMap(calcScope)
+		rn.CalcScope = mergeChartRefs(calcScope, scope, ec.chartNames)
 	}
 	if nodeErr != "" && ec.budget.exhausted() {
 		return rn, nil
@@ -402,6 +369,13 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 		pv := n.Props[k]
 		if k == "send" || k == "do" {
 			raw := propRawString(pv)
+			if k == "do" {
+				// do 允许写成 do={a = a + 1}，外层花括号不属于动作语句。
+				raw = formatAny(pv.Raw)
+				if pv.IsEx {
+					raw = strings.TrimSpace(pv.Expr)
+				}
+			}
 			if err := ec.budget.spendBytes(len(raw)); err != nil {
 				if !ec.lenient || isFatalEvalError(err) {
 					return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
@@ -456,12 +430,15 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 			scope[k] = val
 		}
 	}
-	return checkStateVarLimit(ec.defaults, ec.values, ec.calcCount)
+	return checkStateVarLimit(ec.defaults, ec.values, ec.calcNames)
 }
 
 func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (map[string]any, error) {
 	if calcScope == nil {
 		calcScope = map[string]any{}
+	}
+	if ec.calcNames == nil {
+		ec.calcNames = map[string]bool{}
 	}
 	for _, k := range propKeysInOrder(n) {
 		if isForbiddenPropName(k) {
@@ -477,13 +454,11 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 			}
 			continue
 		}
-		if _, exists := calcScope[k]; !exists {
-			ec.calcCount++
-		}
+		ec.calcNames[k] = true
 		calcScope[k] = val
 		scope[k] = val
 	}
-	return calcScope, checkStateVarLimit(ec.defaults, ec.values, ec.calcCount)
+	return calcScope, checkStateVarLimit(ec.defaults, ec.values, ec.calcNames)
 }
 
 func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
@@ -531,6 +506,12 @@ func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
 		}
 	case CompToggle:
 		ec.recordDefault(name, propBool(rn.Props, "default", "value", "checked"))
+	case CompCheck:
+		if _, hasVal := rn.Props["value"]; hasVal {
+			ec.recordDefault(name, []any{})
+		} else {
+			ec.recordDefault(name, propBool(rn.Props, "default", "checked"))
+		}
 	}
 }
 

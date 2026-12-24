@@ -66,16 +66,69 @@ const sampleQuizDSL = `<Card title="快速测验">
   </If>
 </Card>`
 
+type frameSampleCase struct {
+	name      string
+	src       string
+	anchors   []string
+	mutateAt  int
+	mutateKey string
+	mutateVal any
+	checkVal  string
+}
+
+func runFrameByFrameCase(t *testing.T, tc frameSampleCase) {
+	t.Helper()
+	runes := []rune(tc.src)
+	srcSig := ui.NewSignal("")
+	openSig := ui.NewSignal(true)
+	st := NewBlockState()
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
+	pal.Reduced = true
+
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+				RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
+					Key:           "frame-" + tc.name,
+					PaneKey:       "pane-frame-" + tc.name,
+					Interactive:   func() bool { return true },
+					ReducedMotion: true,
+				})
+			})
+		})
+	}, 720, 960)
+	defer tt.Close()
+
+	rng := rand.New(rand.NewSource(42))
+	seenRect := map[string]ui.Rect{}
+	mutated := false
+	pos := 0
+	for pos < len(runes) {
+		step := 1 + rng.Intn(4)
+		pos = min(len(runes), pos+step)
+		srcSig.Set(string(runes[:pos]))
+		if !mutated && tc.mutateKey != "" && pos*100/len(runes) >= tc.mutateAt {
+			st.SetValue(tc.mutateKey, tc.mutateVal)
+			mutated = true
+		}
+		tt.Frame()
+		if mutated && formatAny(st.Value(tc.mutateKey)) != tc.checkVal {
+			t.Fatalf("pos %d: user value %s overwritten, got %v want %s",
+				pos, tc.mutateKey, st.Value(tc.mutateKey), tc.checkVal)
+		}
+		verifyAnchorGeometry(t, tt, tc.anchors, seenRect, pos)
+	}
+	openSig.Set(false)
+	tt.Frame()
+	if tc.mutateKey != "" && formatAny(st.Value(tc.mutateKey)) != tc.checkVal {
+		t.Fatalf("close frame: user value %s lost, got %v want %s",
+			tc.mutateKey, st.Value(tc.mutateKey), tc.checkVal)
+	}
+	verifyAnchorGeometry(t, tt, tc.anchors, seenRect, len(runes))
+}
+
 func TestIUIFrameByFrameSamples(t *testing.T) {
-	cases := []struct {
-		name      string
-		src       string
-		anchors   []string
-		mutateAt  int
-		mutateKey string
-		mutateVal any
-		checkVal  string
-	}{
+	cases := []frameSampleCase{
 		{
 			name:      "trend",
 			src:       sampleTrendDSL,
@@ -106,55 +159,7 @@ func TestIUIFrameByFrameSamples(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			runes := []rune(tc.src)
-			srcSig := ui.NewSignal("")
-			openSig := ui.NewSignal(true)
-			st := NewBlockState()
-			pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
-			pal.Reduced = true
-
-			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-						RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
-							Key:           "frame-" + tc.name,
-							PaneKey:       "pane-frame",
-							Interactive:   func() bool { return true },
-							ReducedMotion: true,
-						})
-					})
-				})
-			}, 720, 960)
-			defer tt.Close()
-
-			rng := rand.New(rand.NewSource(42))
-			seenRect := map[string]ui.Rect{}
-			mutated := false
-			pos := 0
-			for pos < len(runes) {
-				step := 1 + rng.Intn(4)
-				pos = min(len(runes), pos+step)
-				srcSig.Set(string(runes[:pos]))
-				if !mutated && pos*100/len(runes) >= tc.mutateAt {
-					st.SetValue(tc.mutateKey, tc.mutateVal)
-					mutated = true
-				}
-				tt.Frame()
-				if mutated && formatAny(st.Value(tc.mutateKey)) != tc.checkVal {
-					t.Fatalf("pos %d: user value %s overwritten, got %v want %s",
-						pos, tc.mutateKey, st.Value(tc.mutateKey), tc.checkVal)
-				}
-				verifyAnchorGeometry(t, tt, tc.anchors, seenRect, pos)
-			}
-			openSig.Set(false)
-			tt.Frame()
-			if formatAny(st.Value(tc.mutateKey)) != tc.checkVal {
-				t.Fatalf("close frame: user value %s lost, got %v want %s",
-					tc.mutateKey, st.Value(tc.mutateKey), tc.checkVal)
-			}
-			verifyAnchorGeometry(t, tt, tc.anchors, seenRect, len(runes))
-		})
+		t.Run(tc.name, func(t *testing.T) { runFrameByFrameCase(t, tc) })
 	}
 }
 

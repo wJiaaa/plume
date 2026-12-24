@@ -1,0 +1,23 @@
+<Card title="版本发布标准流程" subtitle="按步骤推进发布，并参考标准执行时间线">
+  <State step={2} />
+  <Row justify="between">
+    <Badge tone="info" text={"当前第 " + step + " / 4 步"} />
+    <Row gap="6" nowrap={true}>
+      <Button label="上一步" do={step = max(1, step - 1)} />
+      <Button label="下一步" primary={true} do={step = min(5, step + 1)} />
+    </Row>
+  </Row>
+  <Steps current={step}>
+    <Step title="冻结代码与分支校验">确认所有待发变更已合入发布分支，本地门禁全绿。</Step>
+    <Step title="打包签名与预发冒烟">生成安装包并完成签名校验，验证关键对话与设置流程。</Step>
+    <Step title="灰度放量与指标观察">按 10% → 50% 逐步放量，观察崩溃率与反馈。</Step>
+    <Step title="全量发布与归档说明">更新发布日志，通知用户并归档版本产物。</Step>
+  </Steps>
+  <Divider label="参考时间线" />
+  <Steps>
+    <Step title="发布前评审" time="09:30">确认变更清单与回滚联系人。</Step>
+    <Step title="启动构建打包" time="10:15" tone="success">输出 macOS / Windows 安装包。</Step>
+    <Step title="灰度观察窗口" time="11:00" tone="warning">重点关注启动耗时与登录状态。</Step>
+    <Step title="全量上线" time="14:00">开放自动更新并发布说明。</Step>
+  </Steps>
+</Card>

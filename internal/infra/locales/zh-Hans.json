@@ -6501,7 +6501,7 @@
   "richUiPluginDesc": "回答里直接出现可以操作的图表、清单和计算器，并给出下一步建议",
   "richUiSettingsSummary": "启用后模型可按需输出原生交互界面块，并在轮末附带 Tab 一键填入的下一步建议；停用后所有智能界面块退回源码展示，下一步建议指令原样显示。",
   "richUiSettingsLimits": "安全红线：零脚本/HTML 执行；Each ≤ 200 项、总节点 ≤ 4000、表格 ≤ 500×30、图表 ≤ 500 点×6 系列，超限整块退源码不截断。",
-  "richUiStreaming": "正在构建原生界面…",
+  "richUiStreaming": "正在生成界面…",
   "richUiSent": "已发送",
   "richUiSend": "发送",
   "richUiEmptyTable": "暂无数据",

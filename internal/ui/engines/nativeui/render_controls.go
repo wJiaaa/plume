@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -90,7 +91,7 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					)
 				})
-				ui.Text(func() string { return formatAny(valSig.Get()) + unitFn() }).Style(
+				ui.Text(func() string { return formatUnitValue(formatGroupedNumber(valSig.Get(), 0, false), unitFn()) }).Style(
 					s.FontSize(theme.FontSmall), s.FontFeatures("tnum"),
 					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
@@ -158,6 +159,7 @@ func clampStep(val, minV, maxV, step float64) float64 {
 }
 
 func (r *renderCtx) renderButton(n *ResolvedNode) {
+	pal := r.reader()
 	readNode := r.nodeReader(n)
 	lblFn := func() string {
 		cur := readNode()
@@ -231,6 +233,88 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 				}
 				return lblFn()
 			}
+			onClick := func() {
+				if ui.Untrack(disabledFn) {
+					return
+				}
+				cur := ui.Untrack(readNode)
+				doScript := strings.TrimSpace(propString(cur.Props, "do"))
+				sendTpl := strings.TrimSpace(propString(cur.Props, "send"))
+				if doScript != "" {
+					changed, err := ExecuteAction(doScript, r.state, cur.DataScope, cur.LocalScope, cur.CalcScope)
+					if err != nil {
+						return
+					}
+					if changed {
+						r.persist()
+						if sendTpl != "" && r.live != nil {
+							// 先复用缓存 AST 刷新节点 CalcScope，确保随后 send 读取到最新派生值。
+							r.live.apply(r.live.lastSrc, r.live.lastOpen, true)
+							cur = ui.Untrack(readNode)
+						}
+					}
+				}
+				if sendTpl == "" || r.opts.OnSend == nil {
+					return
+				}
+				merged := r.state.MergedValues()
+				evalScope := make(map[string]any, len(cur.DataScope)+len(merged)+len(cur.LocalScope)+len(cur.CalcScope))
+				for k, v := range cur.DataScope {
+					evalScope[k] = v
+				}
+				for k, v := range merged {
+					evalScope[k] = v
+				}
+				for k, v := range cur.CalcScope {
+					evalScope[k] = v
+				}
+				for k, v := range cur.LocalScope {
+					evalScope[k] = v
+				}
+				disp, model := buildSendPayloadWithScope(sendTpl, ui.Untrack(lblFn), evalScope, merged)
+				if disp == "" {
+					return
+				}
+				if !r.opts.OnSend(disp, model) {
+					return
+				}
+				r.state.MarkButtonSent(btnID)
+				r.persist()
+			}
+			// 深色下 ToneOutline 默认 p.Line 对比度过低，仅非禁用深色态增强边框；浅色与其它色调保持原样。
+			if tone == action.ToneOutline {
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:      key,
+					Label:    displayLabel,
+					Tone:     primitive.ToneOutline,
+					Radius:   primitive.RadiusBtn,
+					Height:   theme.HeightMD,
+					Padding:  s.Padding(0, theme.Space10),
+					Align:    s.Center,
+					Justify:  s.Center,
+					Disabled: disabledFn,
+					ExtraStyle: []s.Attr{
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							if cur.DarkMix <= 0 {
+								return s.Of()
+							}
+							return s.When(func() bool { return !disabledFn() },
+								s.BorderColor(cur.Ink.Alpha(0.22)),
+								s.Hover(s.BorderColor(cur.Ink.Alpha(0.32))),
+							)
+						}),
+					},
+					OnClick: onClick,
+					Children: func(primitive.InteractiveState) {
+						ui.Text(displayLabel).Style(
+							s.FontSize(theme.FontSmall),
+							s.FontWeight(theme.WeightRegular),
+							s.SingleLine(true),
+						)
+					},
+				})
+				return
+			}
 			action.Button(action.ButtonSpec{
 				Key:      key,
 				Label:    displayLabel,
@@ -238,54 +322,7 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 				Tone:     tone,
 				Size:     action.SizeMD,
 				Disabled: disabledFn,
-				OnClick: func() {
-					if ui.Untrack(disabledFn) {
-						return
-					}
-					cur := ui.Untrack(readNode)
-					doScript := strings.TrimSpace(propString(cur.Props, "do"))
-					sendTpl := strings.TrimSpace(propString(cur.Props, "send"))
-					if doScript != "" {
-						changed, err := ExecuteAction(doScript, r.state, cur.DataScope, cur.LocalScope, cur.CalcScope)
-						if err != nil {
-							return
-						}
-						if changed {
-							r.persist()
-							if sendTpl != "" && r.live != nil {
-								// 先复用缓存 AST 刷新节点 CalcScope，确保随后 send 读取到最新派生值。
-								r.live.apply(r.live.lastSrc, r.live.lastOpen, true)
-								cur = ui.Untrack(readNode)
-							}
-						}
-					}
-					if sendTpl == "" || r.opts.OnSend == nil {
-						return
-					}
-					merged := r.state.MergedValues()
-					evalScope := make(map[string]any, len(cur.DataScope)+len(merged)+len(cur.LocalScope)+len(cur.CalcScope))
-					for k, v := range cur.DataScope {
-						evalScope[k] = v
-					}
-					for k, v := range merged {
-						evalScope[k] = v
-					}
-					for k, v := range cur.CalcScope {
-						evalScope[k] = v
-					}
-					for k, v := range cur.LocalScope {
-						evalScope[k] = v
-					}
-					disp, model := buildSendPayloadWithScope(sendTpl, ui.Untrack(lblFn), evalScope, merged)
-					if disp == "" {
-						return
-					}
-					if !r.opts.OnSend(disp, model) {
-						return
-					}
-					r.state.MarkButtonSent(btnID)
-					r.persist()
-				},
+				OnClick:  onClick,
 			})
 		})
 	})

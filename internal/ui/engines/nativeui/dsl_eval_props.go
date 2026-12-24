@@ -127,3 +127,34 @@ func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget,
 	}
 	return out.String(), nil
 }
+
+type tabDefaultFrame struct {
+	cur    int
+	active int
+}
+
+func newTabDefaultFrame(tabsRN *ResolvedNode, children []*Node) *tabDefaultFrame {
+	defaultID := propString(tabsRN.Props, "default", "value")
+	active := 0
+	if defaultID != "" {
+		tabIdx := 0
+		for _, ch := range children {
+			if ch == nil || ch.Type != CompTab {
+				continue
+			}
+			id := strings.TrimSpace(propRawString(ch.Props["id"]))
+			if id == "" {
+				id = strings.TrimSpace(propRawString(ch.Props["name"]))
+			}
+			if id == "" {
+				id = fmt.Sprintf("tab-%d", tabIdx)
+			}
+			if id == defaultID {
+				active = tabIdx
+				break
+			}
+			tabIdx++
+		}
+	}
+	return &tabDefaultFrame{active: active}
+}

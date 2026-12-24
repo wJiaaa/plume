@@ -165,7 +165,7 @@ func TestNativeUIStreamFromSliderPersistAcrossDoneSeqAndReload(t *testing.T) {
 	tt.Frame()
 
 	// 标签写法首节点出现前应显示占位。
-	if !tt.HasText("正在构建原生界面…") {
+	if !tt.HasText("正在生成界面…") {
 		t.Fatalf("首节点出现前应显示占位，texts=%q", tt.Texts())
 	}
 
@@ -400,7 +400,7 @@ func TestNativeUIJSONPlaceholderAndClosedDiagnosticsMerged(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 	tt.Frame()
-	if !tt.HasText("正在构建原生界面…") {
+	if !tt.HasText("正在生成界面…") {
 		t.Fatalf("JSON 写法闭合前应显示占位，texts=%q", tt.Texts())
 	}
 	if len(diags) != 0 {

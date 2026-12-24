@@ -17,7 +17,7 @@ const maxJSONPrecheckDepth = 128
 var errStreamingJSON = errors.New("streaming_json_pending")
 
 var textConsumingComponents = map[string]bool{
-	CompText: true, CompHeading: true, CompBadge: true, CompCallout: true, CompButton: true,
+	CompText: true, CompHeading: true, CompBadge: true, CompCallout: true, CompButton: true, CompCheck: true, CompStep: true,
 }
 
 var knownComponentProps = map[string]bool{

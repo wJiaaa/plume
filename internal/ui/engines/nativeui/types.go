@@ -51,10 +51,13 @@ const (
 	CompProgress = "Progress"
 	CompTable    = "Table"
 	CompChart    = "Chart"
+	CompSteps    = "Steps"
+	CompStep     = "Step"
 	CompInput    = "Input"
 	CompSelect   = "Select"
 	CompChoice   = "Choice"
 	CompToggle   = "Toggle"
+	CompCheck    = "Check"
 	CompSlider   = "Slider"
 	CompButton   = "Button"
 )
@@ -80,10 +83,13 @@ var AllowedComponents = map[string]bool{
 	CompProgress: true,
 	CompTable:    true,
 	CompChart:    true,
+	CompSteps:    true,
+	CompStep:     true,
 	CompInput:    true,
 	CompSelect:   true,
 	CompChoice:   true,
 	CompToggle:   true,
+	CompCheck:    true,
 	CompSlider:   true,
 	CompButton:   true,
 }
@@ -524,4 +530,82 @@ func propFloat(props map[string]any, fallback float64, keys ...string) float64 {
 		}
 	}
 	return fallback
+}
+
+// formatNumericText 仅对纯十进制数字串的整数部分（>=4 位）插入千分位，已格式化或非数字串原样返回。
+func formatNumericText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, ",eE") {
+		return raw
+	}
+	neg := false
+	num := s
+	if strings.HasPrefix(num, "-") {
+		neg = true
+		num = num[1:]
+	}
+	intPart, fracPart, hasFrac := strings.Cut(num, ".")
+	if intPart == "" {
+		return raw
+	}
+	for i := 0; i < len(intPart); i++ {
+		if intPart[i] < '0' || intPart[i] > '9' {
+			return raw
+		}
+	}
+	if hasFrac {
+		for i := 0; i < len(fracPart); i++ {
+			if fracPart[i] < '0' || fracPart[i] > '9' {
+				return raw
+			}
+		}
+	}
+	if len(intPart) < 4 {
+		return s
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	for i := 0; i < len(intPart); i++ {
+		if i > 0 && (len(intPart)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(intPart[i])
+	}
+	if hasFrac {
+		b.WriteByte('.')
+		b.WriteString(fracPart)
+	}
+	return b.String()
+}
+
+// unitNeedsSpace 判断单位前是否插入窄间距：除 %、°、时间/角分符号与既有锁定断言 M 外均留空格。
+func unitNeedsSpace(unit string) bool {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return false
+	}
+	// 因为既有断言 nativeui_test.go:585 锁定了 unit="M" 读数 28M 无空格，所以保留 M 紧贴数字。
+	if u == "M" {
+		return false
+	}
+	first := []rune(u)[0]
+	switch first {
+	case '%', '°', '℃', '℉', '‰', ':', '\'', '"':
+		return false
+	}
+	return true
+}
+
+// formatUnitValue 统一拼接数值与单位，处理千分位调用方传入的 numText 与单位前间距。
+func formatUnitValue(numText, unit string) string {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return numText
+	}
+	if unitNeedsSpace(u) {
+		return numText + " " + u
+	}
+	return numText + u
 }

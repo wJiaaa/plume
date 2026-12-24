@@ -1,0 +1,19 @@
+<Card title="家常红烧肉（可调人数）" subtitle="调整用餐人数后，食材用量会按比例自动换算">
+  <State servings={4} />
+  <Calc factor={servings / 4} />
+  <Row justify="between">
+    <Text size="sm" tone="muted">按 {servings} 人份配比（基准 4 人份）</Text>
+    <Row gap="6" nowrap={true}>
+      <Button label="减一人" do={servings = max(1, servings - 1)} />
+      <Button label="加一人" do={servings = min(12, servings + 1)} />
+    </Row>
+  </Row>
+  <Slider name="servings" label="用餐人数" min={1} max={12} step={1} unit="人" />
+  <Table compact={true} columns={[{key:"name",label:"食材"},{key:"amt",label:"用量",numeric:true},{key:"note",label:"说明"}]} rows={[{name:"五花肉",amt:round(500*factor,0) + " g",note:"切 2.5 cm 方块"},{name:"冰糖",amt:round(25*factor,0) + " g",note:"炒糖色用"},{name:"生抽",amt:round(30*factor,0) + " ml",note:"提鲜上色"},{name:"老抽",amt:round(10*factor,0) + " ml",note:"适量调色"},{name:"黄酒",amt:round(40*factor,0) + " ml",note:"去腥增香"},{name:"温水",amt:round(600*factor,0) + " ml",note:"没过肉块"}]} />
+  <Divider label="烹调步骤" />
+  <Steps>
+    <Step title="焯水去腥" time="10 分钟">冷水下锅加姜片煮沸，撇去浮沫后捞出沥干。</Step>
+    <Step title="炒糖上色" time="5 分钟">小火把冰糖炒至枣红色冒泡，倒入五花肉翻匀。</Step>
+    <Step title="慢炖收汁" time={round(45 + max(0, servings - 4) * 3, 0) + " 分钟"}>加温水与调料小火焖煮至软烂，最后大火收浓汤汁。</Step>
+  </Steps>
+</Card>

@@ -11,10 +11,15 @@ import (
 // 若块解析失败或无任何可用节点，原样保留原始源码。
 func RenderBlockForCopy(src string, state *BlockState) string {
 	var vals map[string]any
+	var selected map[string]int
 	if state != nil {
-		vals = state.MergedValues()
+		vals, selected = state.MergedValues(), state.SelectedPoints
 	}
-	roots, _, _, err := ResolveLenient(src, vals, false)
+	blk, _, err := ParseLenient(src, false)
+	var roots []*ResolvedNode
+	if err == nil {
+		roots, _, _, err = ResolveBlockLenientSelected(blk, vals, selected, false)
+	}
 	if err != nil || len(roots) == 0 {
 		return "```ui\n" + strings.TrimRight(src, "\n") + "\n```"
 	}
@@ -143,6 +148,10 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 		for _, ch := range n.Children {
 			appendCopyNode(out, ch, state)
 		}
+	case CompCheck:
+		appendCopyCheck(out, n, state)
+	case CompSteps:
+		appendCopySteps(out, n, state)
 	case CompTab:
 		if lbl := propString(n.Props, "label", "title", "id"); lbl != "" {
 			*out = append(*out, "#### "+lbl)
@@ -170,7 +179,7 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 		}
 	case CompStat:
 		lbl := propString(n.Props, "label", "title")
-		val := propString(n.Props, "value")
+		val := formatUnitValue(propString(n.Props, "value"), propString(n.Props, "unit"))
 		delta := propString(n.Props, "delta", "change")
 		line := strings.TrimSpace(fmt.Sprintf("%s: %s %s", lbl, val, delta))
 		if line != ":" {
@@ -207,6 +216,11 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 		if maxV <= 0 {
 			maxV = 100
 		}
+		if from, ok := n.Props["from"]; ok && from != nil {
+			// 区间条表达的是起止位置，百分比没有意义。
+			*out = append(*out, strings.TrimPrefix(fmt.Sprintf("%s: %s – %s", lbl, formatAny(from), formatAny(val)), ": "))
+			return
+		}
 		pct := int(max(0, min(100, val/maxV*100)))
 		if lbl != "" {
 			*out = append(*out, fmt.Sprintf("%s: %d%%", lbl, pct))
@@ -241,6 +255,65 @@ func appendCopyNode(out *[]string, n *ResolvedNode, state *BlockState) {
 		if lbl != "" {
 			*out = append(*out, "["+lbl+"]")
 		}
+	}
+}
+
+// appendCopyCheck 把勾选项转成任务列表，相邻的勾选项并进同一段，粘贴后是一份连续清单。
+func appendCopyCheck(out *[]string, n *ResolvedNode, state *BlockState) {
+	lbl := propString(n.Props, "label", "text")
+	if lbl == "" {
+		lbl = n.Text
+	}
+	if lbl == "" {
+		return
+	}
+	mark := "- [ ] "
+	if state != nil && checkIsChecked(state, propString(n.Props, "name", "id"), checkHasValue(n.Props), formatAny(n.Props["value"])) {
+		mark = "- [x] "
+	}
+	if last := len(*out) - 1; last >= 0 && isCopyTaskList((*out)[last]) {
+		(*out)[last] += "\n" + mark + lbl
+		return
+	}
+	*out = append(*out, mark+lbl)
+}
+
+func isCopyTaskList(text string) bool {
+	return strings.HasPrefix(text, "- [ ] ") || strings.HasPrefix(text, "- [x] ")
+}
+
+// appendCopySteps 把步骤或时间线转成编号列表，正文与子内容缩进到所属步骤下。
+func appendCopySteps(out *[]string, n *ResolvedNode, state *BlockState) {
+	var lines []string
+	idx := 0
+	for _, ch := range n.Children {
+		if ch == nil || ch.Type != CompStep {
+			continue
+		}
+		idx++
+		head := propString(ch.Props, "title", "label")
+		if at := propString(ch.Props, "time"); at != "" {
+			head = strings.TrimSpace(at + " " + head)
+		}
+		var body []string
+		if txt := propString(ch.Props, "text"); txt != "" {
+			body = append(body, txt)
+		} else if ch.Text != "" {
+			body = append(body, ch.Text)
+		}
+		for _, sub := range ch.Children {
+			appendCopyNode(&body, sub, state)
+		}
+		if head == "" && len(body) > 0 {
+			head, body = body[0], body[1:]
+		}
+		lines = append(lines, fmt.Sprintf("%d. %s", idx, head))
+		for _, b := range body {
+			lines = append(lines, "   "+strings.ReplaceAll(b, "\n", "\n   "))
+		}
+	}
+	if len(lines) > 0 {
+		*out = append(*out, strings.Join(lines, "\n"))
 	}
 }
 

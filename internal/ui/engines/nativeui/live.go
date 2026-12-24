@@ -128,7 +128,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 	if lt.lastBlk == nil {
 		return
 	}
-	roots, defs, inactiveOnly, evalDiags, err := resolveBlockLenientWithMeta(lt.lastBlk, lt.state.Values, isOpen)
+	roots, defs, inactiveOnly, evalDiags, err := resolveBlockLenientWithMeta(lt.lastBlk, lt.state.Values, lt.state.SelectedPoints, isOpen)
 	if len(evalDiags) == 0 {
 		lt.diags = lt.parseDiags
 	} else {
@@ -354,6 +354,7 @@ func mountLiveChildren(
 		opts:   rc.opts,
 		labels: rc.labels,
 		live:   lt,
+		inCard: rc.inCard,
 	}
 	ui.For(sig.Get, nodeSlot.key, func(slot nodeSlot) {
 		nodeSig := lt.nodeSig(slot.path)

@@ -1,0 +1,25 @@
+<Card title="产品上线前检查清单" subtitle="逐项勾选确认，全部完成后即可发布">
+  <State done={[]} />
+  <Calc count={len(done)} total={6} ready={count == total} />
+  <Progress label="完成进度" value={count} max={total} tone={ready ? "success" : "accent"} />
+  <Text size="sm" tone="muted">技术与稳定性</Text>
+  <Stack gap="2">
+    <Check name="done" value="tests">核心链路单元测试与回归验证全部通过</Check>
+    <Check name="done" value="rollback">已准备回滚方案与数据库备份快照</Check>
+    <Check name="done" value="monitor">告警阈值、错误追踪与性能看板已启用</Check>
+  </Stack>
+  <Divider />
+  <Text size="sm" tone="muted">体验与发布准备</Text>
+  <Stack gap="2">
+    <Check name="done" value="dark">浅色、深色主题与窄屏布局核验完成</Check>
+    <Check name="done" value="copy">界面文案、空态提示与更新日志校对完成</Check>
+    <Check name="done" value="announce">发布公告与客服常见问题已同步就位</Check>
+  </Stack>
+  <If when={ready}>
+    <Callout tone="success" title="已满足上线条件">全部 6 项检查均已确认，可以按计划推进发布。</Callout>
+  </If>
+  <Row justify="between">
+    <Badge tone={ready ? "success" : "neutral"} text={count + " / " + total + " 项"} />
+    <Button label="重置清单" do={reset()} />
+  </Row>
+</Card>
