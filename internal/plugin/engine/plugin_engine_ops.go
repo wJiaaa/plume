@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/mcpbridge"
 )
@@ -313,20 +314,22 @@ func ResolveSessionPlanMode(ctx context.Context, store *session.Store, sessionID
 	return err == nil && rec.PlanMode
 }
 
-// BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，透传插件代际、PlanMode 与原生工具组声明。
+// BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，返回下发的 MCP 端点、
+// 本回合权威 ToolSession（供 TurnAcc 共享编解码与执行结果）以及回合结束解绑函数。
 func BindTurnMCP(
 	runner Runner,
+	turnAgent *agent.Kernel,
 	pluginID string,
 	nativeTools []string,
 	req agent.TurnRequest,
 	turnID string,
 	effReadOnly, planMode bool,
 	tc *agent.ToolContext,
-) ([]pluginapi.EngineMCPServer, func()) {
+) ([]pluginapi.EngineMCPServer, *mcpbridge.ToolSession, func()) {
 	noop := func() {}
 	bridge, ok := runner.(MCPBridge)
 	if !ok || strings.TrimSpace(req.SessionID) == "" {
-		return nil, noop
+		return nil, nil, noop
 	}
 	var instGen uint64
 	if gp, ok := runner.(InstanceGenProvider); ok && gp != nil {
@@ -335,9 +338,27 @@ func BindTurnMCP(
 	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
 	srv, hasTools, err := bridge.BindTurnMCPBridge(req.SessionID, turnID, pluginID, instGen, isTopLevel, effReadOnly, planMode, nativeTools, tc)
 	if err != nil || !hasTools || strings.TrimSpace(srv.URL) == "" {
-		return nil, noop
+		return nil, nil, noop
 	}
-	return []pluginapi.EngineMCPServer{srv}, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
+	var toolSession *mcpbridge.ToolSession
+	if prov, ok := runner.(MCPToolSessionProvider); ok && prov != nil {
+		toolSession = prov.TurnToolSession(req.SessionID, turnID)
+	}
+	if toolSession == nil {
+		// 轻量测试桩未内置真实 mcpbridge.Server 时，按同一份回合工具清单构造本地编解码会话。
+		var defs []llm.ToolDefinition
+		if turnAgent != nil && turnAgent.Registry() != nil {
+			defs = mcpbridge.CollectAllowedToolsWithOptions(turnAgent.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
+				Base:        turnAgent.SessionToolFilter(),
+				IsTopLevel:  isTopLevel,
+				ReadOnly:    effReadOnly,
+				PlanMode:    planMode,
+				NativeTools: nativeTools,
+			})
+		}
+		toolSession = mcpbridge.NewToolSession(srv.Name, defs)
+	}
+	return []pluginapi.EngineMCPServer{srv}, toolSession, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
 }
 
 // AppendMCPToolsPrompt 严格按 mcpbridge 8 组 NativeTools 差集、顶层/子会话作用域、只读与 PlanMode 门控

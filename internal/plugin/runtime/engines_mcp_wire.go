@@ -116,6 +116,14 @@ func (rt *Runtime) UnbindTurnMCPBridge(sessionID, turnID string) {
 	rt.mcpBridge.UnbindTurn(sessionID, turnID)
 }
 
+// TurnToolSession 返回活跃外部引擎回合在 mcpbridge 中绑定的权威 ToolSession。
+func (rt *Runtime) TurnToolSession(sessionID, turnID string) *mcpbridge.ToolSession {
+	if rt == nil || rt.mcpBridge == nil {
+		return nil
+	}
+	return rt.mcpBridge.TurnToolSession(sessionID, turnID)
+}
+
 // DeleteSessionMCPBridge 在 Plume 会话删除时立即移除该会话路由并使旧 Bearer 令牌失效。
 func (rt *Runtime) DeleteSessionMCPBridge(sessionID string) {
 	if rt == nil || rt.mcpBridge == nil {

@@ -626,7 +626,7 @@ func (a *view) buildNonChatApprovalBanner() {
 
 func isSubagentDispatchTool(name string) bool {
 	canon := canonicalBuiltinToolName(name)
-	return canon == "task" || canon == "subagent" || canon == "mcp__plume__task" || canon == "mcp__plume_direct__task" || canon == "mcp__plume-direct__task"
+	return canon == "task" || canon == "subagent"
 }
 
 // approvalShownSummary 返回批准卡正文要单写一行的摘要。和标题、原因重复，或者已经整段

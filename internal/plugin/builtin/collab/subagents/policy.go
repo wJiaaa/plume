@@ -91,7 +91,6 @@ var mutatingOrExecTools = map[string]bool{
 // nestedDelegationTools 是所有子智能体会话一律禁止嵌套调用的派发与停止工具。
 var nestedDelegationTools = []string{
 	ToolTask, "subagent", ToolStopSubagent,
-	"mcp__plume__task", "mcp__plume_direct__task", "mcp__plume-direct__task",
 }
 
 // resolvedToolPolicy 描述传给宿主 Launch 与运行时拦截器的最终角色权限边界。
@@ -172,7 +171,7 @@ func toolMatchesSet(name string, set map[string]bool) bool {
 func isNestedDelegationTool(name string) bool {
 	n := normalizeToolName(name)
 	switch n {
-	case ToolTask, "subagent", ToolStopSubagent, "mcp__plume__task", "mcp__plume_direct__task", "mcp__plume-direct__task":
+	case ToolTask, "subagent", ToolStopSubagent:
 		return true
 	}
 	loc := localToolName(n)

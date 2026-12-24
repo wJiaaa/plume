@@ -357,9 +357,9 @@ func TestV21EngineDecodersValidAndInvalid(t *testing.T) {
 		"retry", "context_estimate", "step_start",
 	}
 	for _, kind := range validKinds {
-		raw := json.RawMessage(fmt.Sprintf(`{"turnId":"t-1","sessionId":"s-1","kind":%q,"text":"chunk","toolCallId":"tc-1","toolName":"read_file","toolInput":{"path":"a.go"},"toolOutput":"done","isError":false,"attempt":1,"maxAttempts":3,"retryAfterMs":500,"usedTokens":1000,"windowTokens":128000}`, kind))
+		raw := json.RawMessage(fmt.Sprintf(`{"turnId":"t-1","sessionId":"s-1","kind":%q,"text":"chunk","toolCallId":"tc-1","mcpServer":"plume","toolName":"read_file","toolInput":{"path":"a.go"},"toolOutput":"done","isError":false,"attempt":1,"maxAttempts":3,"retryAfterMs":500,"usedTokens":1000,"windowTokens":128000}`, kind))
 		ev, err := DecodeEngineTurnEvent(raw)
-		if err != nil || ev.Kind != kind || ev.WindowTokens != 128000 {
+		if err != nil || ev.Kind != kind || ev.MCPServer != "plume" || ev.WindowTokens != 128000 {
 			t.Fatalf("DecodeEngineTurnEvent(%q) failed: %+v err=%v", kind, ev, err)
 		}
 	}
@@ -367,6 +367,7 @@ func TestV21EngineDecodersValidAndInvalid(t *testing.T) {
 		`{"turnId":"t-1","sessionId":"s-1","kind":"invalid_kind"}`,
 		`{"turnId":"t-1","sessionId":"s-1","kind":"text","attempt":-1}`,
 		`{"turnId":"t-1","sessionId":"s-1","kind":"text","extra":1}`,
+		`{"turnId":"t-1","sessionId":"s-1","kind":"tool_start","mcpServer":"bad server/name"}`,
 		`{"turnId":"t-1","sessionId":"s-1","kind":"text","text":"` + strings.Repeat("z", MaxPayloadBytes+1) + `"}`,
 	} {
 		if _, err := DecodeEngineTurnEvent(json.RawMessage(bad)); err == nil {

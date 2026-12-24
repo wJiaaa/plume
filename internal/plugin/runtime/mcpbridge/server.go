@@ -169,6 +169,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		initialEffReadOnly: effectiveReadOnly,
 		planMode:           b.PlanMode,
 		nativeTools:        nativeTools,
+		toolSession:        NewToolSession(s.serverName, defs),
 		turnCtx:            turnCtx,
 		turnCancel:         turnCancel,
 	}
@@ -218,6 +219,27 @@ func (s *Server) UnbindTurn(sessionID, turnID string) {
 	}
 	s.mu.Unlock()
 	prev.cancel()
+}
+
+// TurnToolSession 返回指定活跃回合绑定的权威 ToolSession，供外部引擎 TurnAcc 共享编解码与执行结果。
+func (s *Server) TurnToolSession(sessionID, turnID string) *ToolSession {
+	if s == nil {
+		return nil
+	}
+	sid, tid := strings.TrimSpace(sessionID), strings.TrimSpace(turnID)
+	if sid == "" || tid == "" {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return nil
+	}
+	route := s.bySession[sid]
+	if route == nil || route.active == nil || route.active.turnID != tid {
+		return nil
+	}
+	return route.active.toolSession
 }
 
 // HasActiveTurnRoute 并发安全地核验目标 (pluginID, instanceGen, sessionID, turnID)

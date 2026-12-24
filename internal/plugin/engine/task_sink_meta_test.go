@@ -14,7 +14,9 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/llm"
 	"plume/internal/plugin/runtime/extproviders"
+	"plume/internal/plugin/runtime/mcpbridge"
 )
 
 func TestTurnAccDirectWriteTaskSinkAndLegacyCompat(t *testing.T) {
@@ -39,14 +41,18 @@ func TestTurnAccDirectWriteTaskSinkAndLegacyCompat(t *testing.T) {
 		SessionID:    "sess-main-1",
 		AgentID:      "eng-vendor-codex",
 		HasMCPBridge: true,
-		Model:        ModelSpec{ProviderID: "codex", ModelID: "gpt-5.4"},
+		ToolSession: mcpbridge.NewToolSession("plume", []llm.ToolDefinition{
+			{Name: "plume.subagents/task"},
+		}),
+		Model: ModelSpec{ProviderID: "codex", ModelID: "gpt-5.4"},
 	})
 
 	// 1. 普通工具与 MCP 归一化工具不应误写入原生子任务账本。
 	acc.HandleEvent(context.Background(), pluginapi.EngineTurnEvent{
 		Kind:       "tool_start",
 		ToolCallID: "call-mcp-1",
-		ToolName:   "mcp__plume__task",
+		MCPServer:  "plume",
+		ToolName:   llm.NewToolNameCodecFromNames([]string{"plume.subagents/task"}).Encode("plume.subagents/task"),
 		ToolInput:  json.RawMessage(`{"agent":"explore","prompt":"hello"}`),
 	})
 	if len(ledger.ListForParent("sess-main-1")) != 0 {
@@ -178,24 +184,36 @@ func TestTurnAccNativeSubagentMergesToolUseDeltaInput(t *testing.T) {
 	}
 }
 
-func TestNormalizePlumeMCPToolNameAndExternalEngineToolsPrompt(t *testing.T) {
+func TestToolSessionNameResolutionAndExternalEngineToolsPrompt(t *testing.T) {
+	defs := []llm.ToolDefinition{
+		{Name: "plume.subagents/task"},
+		{Name: "plume.side-chat/dispatch_task"},
+		{Name: "submit_plan"},
+	}
+	codec := llm.NewToolNameCodec(defs, nil)
+	taskWire := codec.Encode("plume.subagents/task")
+	dispatchWire := codec.Encode("plume.side-chat/dispatch_task")
+	ts := mcpbridge.NewToolSession("plume", defs)
+
 	cases := []struct {
+		server string
 		in     string
 		want   string
-		normed bool
+		plume  bool
 	}{
-		{"mcp__plume__task", "task", true},
-		{"mcp__plume_direct__stop_subagent", "stop_subagent", true},
-		{"mcp__plume-direct__yield", "yield", true},
-		{"  mcp__plume__submit_plan  ", "submit_plan", true},
-		{"mcp__plume__   ", "mcp__plume__", false},
-		{"mcp__github__list_issues", "mcp__github__list_issues", false},
-		{"task", "task", false},
+		{"plume", dispatchWire, "plume.side-chat/dispatch_task", true},
+		{"", "mcp__plume__" + taskWire, "plume.subagents/task", true},
+		{"", "mcp_plume_" + dispatchWire, "plume.side-chat/dispatch_task", true},
+		{"", "plume:" + dispatchWire, "plume.side-chat/dispatch_task", true},
+		{"", "mcp__plume__submit_plan", "submit_plan", true},
+		{"github", dispatchWire, dispatchWire, false},
+		{"", "mcp__github__submit_plan", "mcp__github__submit_plan", false},
+		{"", "read", "read", false},
 	}
 	for _, tc := range cases {
-		got, ok := NormalizePlumeMCPToolName(tc.in)
-		if got != tc.want || ok != tc.normed {
-			t.Fatalf("NormalizePlumeMCPToolName(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.normed)
+		got, ok := ts.ResolveExternalToolName(tc.server, tc.in)
+		if got != tc.want || ok != tc.plume {
+			t.Fatalf("ResolveExternalToolName(%q, %q) = (%q, %v), want (%q, %v)", tc.server, tc.in, got, ok, tc.want, tc.plume)
 		}
 	}
 
@@ -206,13 +224,14 @@ func TestNormalizePlumeMCPToolNameAndExternalEngineToolsPrompt(t *testing.T) {
 		t.Fatalf("expected empty prompt for blank tools, got %q", got)
 	}
 
-	full := ExternalEngineToolsPrompt([]string{"spawn_session", "task", "stop_subagent", "submit_plan", "task"})
+	full := ExternalEngineToolsPrompt([]string{"spawn_session", "task", "stop_subagent", "submit_plan", "plume.side-chat/dispatch_task"})
 	for _, want := range []string{
 		"<plume_orchestration_routing>",
 		"`task`",
 		"`stop_subagent`",
 		"`spawn_session`",
 		"`submit_plan`",
+		"`dispatch_task` -> `" + dispatchWire + "`",
 		"</plume_orchestration_routing>",
 	} {
 		if !strings.Contains(full, want) {

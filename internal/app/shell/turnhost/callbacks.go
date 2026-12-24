@@ -362,6 +362,20 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps) {
 			}
 		})
 	}
+	cb.OnToolCallIDReconcile = func(oldID, newID string) {
+		if oldID == "" || newID == "" || oldID == newID {
+			return
+		}
+		runUpdate := d.Update
+		if runUpdate == nil {
+			runUpdate = d.UpdateAndNotify
+		}
+		runUpdate(func() {
+			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, oldID); tc != nil {
+				tc.Id = newID
+			}
+		})
+	}
 	cb.OnToolDone = func(call, tr llm.Content) {
 		cCopy, rCopy := call, tr
 		d.UpdateAndNotify(func() { applyToolDone(d, cCopy, rCopy) })

@@ -187,18 +187,18 @@ func TestRoundEngineMetaFallbackAndTaskAvatars(t *testing.T) {
 		t.Fatalf("same-role siblings should use distinct colors: %+v %+v %+v", av0, av1, av2)
 	}
 
-	// 工具匹配与 MCP sa-* 反查。
-	for _, accepted := range []string{"task", "plume.subagents/task", "subagent", "mcp__plume__task", "mcp__plume_direct__task", "Agent"} {
+	// 工具匹配与历史文本 sa-* 反查（仅消费规范名，拒绝未解码的 MCP 传输前缀）。
+	for _, accepted := range []string{"task", "plume.subagents/task", "subagent", "Agent"} {
 		if !MatchesTaskCardTool(accepted) {
 			t.Fatalf("expected MatchesTaskCardTool(%q) = true", accepted)
 		}
 	}
-	for _, rejected := range []string{"stop_subagent", "yield", "read_file", ""} {
+	for _, rejected := range []string{"stop_subagent", "yield", "read_file", "mcp__plume__task", ""} {
 		if MatchesTaskCardTool(rejected) {
 			t.Fatalf("expected MatchesTaskCardTool(%q) = false", rejected)
 		}
 	}
-	if !IsNativeSubagentTool("Agent") || IsNativeSubagentTool("mcp__plume__task") {
+	if !IsNativeSubagentTool("Agent") || IsNativeSubagentTool("plume.subagents/task") {
 		t.Fatalf("IsNativeSubagentTool classification mismatch")
 	}
 	if id := ExtractTaskIDFromResult("Subagent started (taskId: sa-a1b2c3d4)"); id != "sa-a1b2c3d4" {

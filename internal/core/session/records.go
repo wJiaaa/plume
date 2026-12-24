@@ -62,6 +62,8 @@ func decodeRecordRows(values [][]any) []Record {
 				Role:    llm.RoleAssistant,
 				Content: []llm.Content{{Type: "text", Text: locales.SessionRecordCorrupted()}},
 			}
+		} else {
+			normalizeHistoricalRecordToolNames(&stored.Message)
 		}
 		records = append(records, Record{
 			Seq:        row.Int(0),
@@ -75,6 +77,88 @@ func decodeRecordRows(values [][]any) []Record {
 		})
 	}
 	return records
+}
+
+var (
+	historicalBuiltinLocalToCanonical = map[string]string{
+		"task":                "plume.subagents/task",
+		"stop_subagent":       "plume.subagents/stop_subagent",
+		"yield":               "plume.subagents/yield",
+		"spawn_session":       "plume.spawn-session/spawn_session",
+		"hand_off_to_session": "plume.spawn-session/hand_off_to_session",
+		"dispatch_task":       "plume.side-chat/dispatch_task",
+		"read_main_chat":      "plume.side-chat/read_main_chat",
+		"control_main":        "plume.side-chat/control_main",
+		"send_to_session":     "plume.side-chat/send_to_session",
+		"send_message":        "plume.sessions/send_message",
+		"generate_image":      "plume.image/generate_image",
+		"preview":             "plume.preview/preview",
+	}
+	historicalBuiltinWireToCanonical = buildHistoricalBuiltinWireMap()
+)
+
+func buildHistoricalBuiltinWireMap() map[string]string {
+	canonicals := make([]string, 0, len(historicalBuiltinLocalToCanonical))
+	for _, c := range historicalBuiltinLocalToCanonical {
+		canonicals = append(canonicals, c)
+	}
+	codec := llm.NewToolNameCodecFromNames(canonicals)
+	out := make(map[string]string, len(canonicals))
+	for _, c := range canonicals {
+		if wire := codec.Encode(c); wire != "" && wire != c {
+			out[wire] = c
+		}
+	}
+	return out
+}
+
+// normalizeHistoricalRecordToolNames 在 SQLite 历史读入唯一边界将早期版本落盘的 Plume MCP 传输名
+// （mcp__plume__* / mcp_plume_* 与未解码的官方内置插件哈希 wire 名）归一为规范工具名，
+// 确保上层业务与 UI 永远只消费规范名而不残留跨包传输前缀补丁。
+func normalizeHistoricalRecordToolNames(msg *llm.Message) {
+	if msg == nil {
+		return
+	}
+	for i := range msg.Content {
+		blk := &msg.Content[i]
+		if (blk.Type == "tool_use" || blk.Type == "tool_result") && blk.Name != "" {
+			blk.Name = normalizeHistoricalPlumeToolName(blk.Name)
+		}
+	}
+}
+
+func normalizeHistoricalPlumeToolName(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return raw
+	}
+	if canonical, ok := historicalBuiltinWireToCanonical[trimmed]; ok {
+		return canonical
+	}
+	for _, prefix := range []string{
+		"mcp__plume_direct__",
+		"mcp__plume-direct__",
+		"mcp__plume__",
+		"mcp_plume_direct_",
+		"mcp_plume-direct_",
+		"mcp_plume_",
+	} {
+		if !strings.HasPrefix(trimmed, prefix) {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+		if rest == "" {
+			return trimmed
+		}
+		if canonical, ok := historicalBuiltinWireToCanonical[rest]; ok {
+			return canonical
+		}
+		if canonical, ok := historicalBuiltinLocalToCanonical[rest]; ok {
+			return canonical
+		}
+		return rest
+	}
+	return trimmed
 }
 
 // Messages 按顺序返回会话的全部消息。

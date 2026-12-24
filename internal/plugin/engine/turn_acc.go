@@ -15,6 +15,7 @@ import (
 	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/plugin/runtime/mcpbridge"
 )
 
 // TurnAccConfig 描述构造外部执行引擎回合聚合器所需的纯后端依赖、模型规格与回调。
@@ -29,6 +30,7 @@ type TurnAccConfig struct {
 	TurnNo            int
 	Telemetry         telemetry.Observer
 	HasMCPBridge      bool
+	ToolSession       *mcpbridge.ToolSession
 	Model             ModelSpec
 	Pricing           *llm.ModelPricing
 	Callbacks         agent.TurnCallbacks
@@ -43,6 +45,8 @@ type TurnAccConfig struct {
 type TurnAcc struct {
 	sem                                     chan struct{}
 	finished, hasMCPBridge                  bool
+	toolSession                             *mcpbridge.ToolSession
+	toolCallIDAliases                       map[string]string
 	deps                                    Deps
 	kernel                                  *agent.Kernel
 	store                                   *session.Store
@@ -92,7 +96,7 @@ func NewTurnAcc(cfg TurnAccConfig) *TurnAcc {
 	if turnNo <= 0 {
 		turnNo = 1
 	}
-	return &TurnAcc{
+	acc := &TurnAcc{
 		sem:              make(chan struct{}, 1),
 		deps:             cfg.Deps,
 		kernel:           cfg.Kernel,
@@ -103,7 +107,8 @@ func NewTurnAcc(cfg TurnAccConfig) *TurnAcc {
 		agentID:          agentID,
 		engineID:         engineID,
 		turnNo:           turnNo,
-		hasMCPBridge:     cfg.HasMCPBridge,
+		hasMCPBridge:     cfg.HasMCPBridge || cfg.ToolSession != nil,
+		toolSession:      cfg.ToolSession,
 		model:            cfg.Model,
 		pricing:          cfg.Pricing,
 		cb:               cfg.Callbacks,
@@ -114,6 +119,33 @@ func NewTurnAcc(cfg TurnAccConfig) *TurnAcc {
 		startedAt:        nowMs,
 		lastReplySeq:     -1,
 		lastCommittedSeq: initialCommitted,
+	}
+	if acc.toolSession != nil {
+		// 锁序约定：ToolSession.EmitHostOutputDelta 释放自身锁后再调用本回调，此处再获取 acc.sem，绝不反转锁序。
+		acc.toolSession.SetOutputDeltaHandler(acc.HandleHostOutputDelta)
+	}
+	return acc
+}
+
+// HandleHostOutputDelta 接收宿主 mcpbridge 执行插件工具期间推送的实时 tool.progress 增量并同步给界面。
+func (acc *TurnAcc) HandleHostOutputDelta(callID, chunk string) {
+	if acc == nil || callID == "" || chunk == "" {
+		return
+	}
+	acc.sem <- struct{}{}
+	if acc.finished {
+		<-acc.sem
+		return
+	}
+	var postFn func()
+	if tc := acc.findToolAnyStepLocked(callID); tc != nil {
+		tc.liveOutput.WriteString(chunk)
+		id := tc.id
+		postFn = func() { callIf2(acc.cb.OnToolOutputDelta, id, chunk) }
+	}
+	<-acc.sem
+	if postFn != nil {
+		postFn()
 	}
 }
 
@@ -240,16 +272,24 @@ func (acc *TurnAcc) applyEventLocked(ctx context.Context, ev pluginapi.EngineTur
 }
 
 func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.EngineTurnEvent) func() {
-	if acc.hasMCPBridge && ev.ToolName != "" {
-		ev.ToolName, _ = NormalizePlumeMCPToolName(ev.ToolName)
+	isPlumeMCP := false
+	if acc.toolSession != nil && ev.ToolName != "" {
+		ev.ToolName, isPlumeMCP = acc.toolSession.ResolveExternalToolName(ev.MCPServer, ev.ToolName)
+	}
+	rawCallID := ev.ToolCallID
+	if mapped, ok := acc.toolCallIDAliases[rawCallID]; ok && mapped != "" {
+		rawCallID = mapped
 	}
 	var tc *engineToolAcc
 	inPending := false
-	if pending := acc.findPendingToolLocked(ev.ToolCallID); pending != nil {
+	if pending := acc.findPendingToolLocked(rawCallID); pending != nil {
 		tc, inPending = pending, true
 		tc.name = cmp.Or(ev.ToolName, tc.name)
 	} else {
-		tc = acc.ensureToolLocked(ev.ToolCallID, ev.ToolName)
+		tc = acc.ensureToolLocked(rawCallID, ev.ToolName)
+	}
+	if isPlumeMCP {
+		tc.isPlumeMCP = true
 	}
 	if len(ev.ToolInput) > 0 {
 		tc.input = append(json.RawMessage(nil), ev.ToolInput...)
@@ -258,6 +298,9 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 	switch ev.Kind {
 	case "tool_use_start":
 		name := tc.name
+		if tc.isPlumeMCP && acc.toolSession != nil {
+			acc.toolSession.AnnounceEngineCall(id, name, tc.callBlock().Input)
+		}
 		subPost := acc.subagentPostFn(ev.Kind, id, name, tc.input, "", false)
 		return combinePostFns(subPost, func() {
 			callIf2(acc.cb.OnToolUseStart, id, name)
@@ -272,6 +315,9 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 			tc.startedAt = time.Now()
 		}
 		call := tc.callBlock()
+		if tc.isPlumeMCP && acc.toolSession != nil {
+			acc.toolSession.AnnounceEngineCall(id, tc.name, call.Input)
+		}
 		acc.fileObs.RecordToolStartIfNeeded(call)
 		// 使用 callBlock 规整后的入参，确保仅通过 tool_use_delta 增量传递参数的外部引擎也能完整入账。
 		subPost := acc.subagentPostFn(ev.Kind, id, tc.name, call.Input, "", false)
@@ -295,17 +341,54 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 			startedMs = tc.startedAt.UnixMilli()
 			durMs = max(int64(0), time.Since(tc.startedAt).Milliseconds())
 		}
-		acc.totalTools++
-		acc.toolMS += durMs
-		if ev.IsError {
-			acc.toolErrors++
-		}
+		var reconcilePost func()
 		tr := llm.Content{
 			Type: "tool_result", ToolUseID: id, Name: tc.name, Result: out,
 			DiffPath: ev.DiffPath, DiffOld: ev.DiffOld, DiffNew: ev.DiffNew,
 			IsError: ev.IsError, StartedAt: startedMs, DurationMs: durMs,
 		}
-		if !ev.IsError && out == "" {
+		if tc.isPlumeMCP && acc.toolSession != nil {
+			if hostExec, ok := acc.toolSession.ClaimHostExec(id, tc.name, tc.callBlock().Input); ok {
+				if hostExec.CanonicalName != "" {
+					tc.name = hostExec.CanonicalName
+					tr.Name = hostExec.CanonicalName
+				}
+				if oldID, changed := acc.reconcileToolCallIDLocked(tc, inPending, hostExec.HostCallID); changed {
+					id = hostExec.HostCallID
+					tr.ToolUseID = id
+					reconcilePost = func() { callIf2(acc.cb.OnToolCallIDReconcile, oldID, id) }
+				}
+				// 用宿主 mcpbridge 实际产出的无损 ToolOutput 水合结果，取代外部 CLI 有损文本回声。
+				tr.Result = cmp.Or(hostExec.Output.Content, out)
+				tr.Summary = hostExec.Output.Summary
+				tr.Details = hostExec.Output.Details
+				tr.Images = hostExec.Output.Images
+				tr.Status = hostExec.Output.Status
+				tr.IsError = hostExec.Output.IsError || ev.IsError
+				tr.Changes = hostExec.Output.Changes
+				tr.AnsweredBy = hostExec.AnsweredBy
+				if hostExec.Output.DiffPath != "" && tr.DiffPath == "" {
+					tr.DiffPath = hostExec.Output.DiffPath
+					tr.DiffOld = hostExec.Output.DiffOld
+					tr.DiffNew = hostExec.Output.DiffNew
+				}
+				if startedMs == 0 && hostExec.StartedAtMs > 0 {
+					startedMs = hostExec.StartedAtMs
+					tr.StartedAt = startedMs
+				}
+				if durMs == 0 && hostExec.DurationMs > 0 {
+					durMs = hostExec.DurationMs
+					tr.DurationMs = durMs
+				}
+				out = tr.Result
+			}
+		}
+		acc.totalTools++
+		acc.toolMS += durMs
+		if tr.IsError {
+			acc.toolErrors++
+		}
+		if !tr.IsError && tr.Summary == "" && tr.Result == "" {
 			tr.Summary = "ok"
 		}
 		tc.result = &tr
@@ -315,9 +398,10 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 			flushPost = acc.flushCompletedPendingStepsLocked(ctx)
 		}
 		call := tc.callBlock()
-		subPost := acc.subagentPostFn("tool_done", id, tc.name, call.Input, out, ev.IsError)
-		telPost := acc.toolDoneTelemetryPostFn(tc.name, id, tr.Status, ev.IsError, tr.Summary, string(call.Input), out, startedMs, durMs)
-		return combinePostFns(telPost, combinePostFns(subPost, combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) })))
+		subPost := acc.subagentPostFn("tool_done", id, tc.name, call.Input, out, tr.IsError)
+		telPost := acc.toolDoneTelemetryPostFn(tc.name, id, tr.Status, tr.IsError, tr.Summary, string(call.Input), out, startedMs, durMs)
+		donePost := combinePostFns(reconcilePost, func() { callIf2(acc.cb.OnToolDone, call, tr) })
+		return combinePostFns(telPost, combinePostFns(subPost, combinePostFns(flushPost, donePost)))
 	}
 	return nil
 }
@@ -325,6 +409,9 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 // Finalize 收口本轮全部未落盘步（含中断未完成工具自动补齐合成 interrupted tool_result）、落盘上下文估算，
 // 并严格按外部引擎终态真实 Usage 调用 Kernel.RecordSpend 记账一次（绝不拿 context_estimate 冒充 InputTokens）。
 func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRes pluginapi.EngineTurnResult, runErr error) (agent.TurnResult, error) {
+	if acc.toolSession != nil {
+		acc.toolSession.SetOutputDeltaHandler(nil)
+	}
 	acc.sem <- struct{}{}
 	acc.finished = true
 	var fbThink, fbText string

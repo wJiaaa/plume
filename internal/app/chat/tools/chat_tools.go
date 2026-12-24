@@ -72,7 +72,7 @@ var toolSemanticIcons = map[string]*ui.SVG{
 	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText, "read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders,
 	"send_to_session": icons.Send, "spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward, "dismiss_task": icons.Undo2,
 	"archive_session": icons.Archive, "stop_subagent": icons.UserX, "yield": icons.CornerLeftUp,
-	"task": icons.Bot, "subagent": icons.Bot, "mcp__plume__task": icons.Bot, "mcp__plume_direct__task": icons.Bot, "mcp__plume-direct__task": icons.Bot,
+	"task": icons.Bot, "subagent": icons.Bot,
 }
 
 // canonicalBuiltinToolName 剥离官方内置插件命名空间前缀（plume.<id>/<tool> -> <tool>）；

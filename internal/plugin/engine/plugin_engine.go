@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/scratch"
+	"plume/internal/plugin/runtime/mcpbridge"
 )
 
 // ActiveRun 描述正在运行中的外部引擎回合句柄，供插话与协作投递定位。
@@ -337,10 +338,13 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	}
 	runner.BindTurnToolContext(turnID, pluginID, engineID, instGen, tc)
 	defer runner.UnbindTurnToolContext(turnID)
-	var mcpServers []pluginapi.EngineMCPServer
+	var (
+		mcpServers  []pluginapi.EngineMCPServer
+		toolSession *mcpbridge.ToolSession
+	)
 	unbindMCP := func() {}
 	if e.Capabilities().MCPBridge {
-		mcpServers, unbindMCP = BindTurnMCP(runner, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, planMode, tc)
+		mcpServers, toolSession, unbindMCP = BindTurnMCP(runner, k, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, planMode, tc)
 	}
 	defer unbindMCP()
 
@@ -401,6 +405,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		TurnNo:            turnNo,
 		Telemetry:         telObs,
 		HasMCPBridge:      len(mcpServers) > 0,
+		ToolSession:       toolSession,
 		Model:             e.cfg.Model,
 		Pricing:           req.Pricing,
 		Callbacks:         cb,

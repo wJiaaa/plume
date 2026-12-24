@@ -653,8 +653,8 @@ Inspect symbols safely.`
 		if ic := evaluateToolExecuteIntercept(role, false, toolLSPRename); !ic.Block {
 			t.Fatalf("role %s must block %q", role.Name, toolLSPRename)
 		}
-		if ic := evaluateToolExecuteIntercept(role, false, "mcp__plume__task"); !ic.Block {
-			t.Fatalf("role %s must still block nested delegation mcp__plume__task", role.Name)
+		if ic := evaluateToolExecuteIntercept(role, false, PluginID+"/"+ToolTask); !ic.Block {
+			t.Fatalf("role %s must still block nested delegation %s/%s", role.Name, PluginID, ToolTask)
 		}
 	}
 

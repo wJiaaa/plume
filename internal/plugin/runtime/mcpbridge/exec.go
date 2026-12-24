@@ -25,9 +25,17 @@ type activeTurn struct {
 	planAutoPerm atomic.Bool
 	nativeTools  []string
 	// toolCtx 是 BindTurn 时冻结的只读模板副本，发布后绝不原地改写其字段。
-	toolCtx    *agent.ToolContext
-	turnCtx    context.Context
-	turnCancel context.CancelFunc
+	toolCtx     *agent.ToolContext
+	toolSession *ToolSession
+	turnCtx     context.Context
+	turnCancel  context.CancelFunc
+}
+
+func (t *activeTurn) syncToolCodec(defs []llm.ToolDefinition) *llm.ToolNameCodec {
+	if t != nil && t.toolSession != nil {
+		return t.toolSession.SyncTools(defs)
+	}
+	return llm.NewToolNameCodec(defs, nil)
 }
 
 func (t *activeTurn) effectiveReadOnly() bool {

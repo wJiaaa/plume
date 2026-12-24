@@ -232,7 +232,7 @@ func (s *sideChatService) handleToolExecuteBefore(
 	if !parentRO {
 		return pluginapi.HookInterceptResponse{}, nil
 	}
-	if isAllowedSideChatReadOnlyTool(toolName, payload.Input) {
+	if s.isAllowedSideChatReadOnlyTool(toolName, payload.Input) {
 		return pluginapi.HookInterceptResponse{
 			Patch: json.RawMessage(`{"readOnly":true}`),
 		}, nil
@@ -243,6 +243,18 @@ func (s *sideChatService) handleToolExecuteBefore(
 		Reason: "Parent main session is in Plan Mode (read-only); side-chat is automatically synced to read-only and blocked mutating tool " + toolName + ".",
 		Patch:  json.RawMessage(`{"readOnly":true}`),
 	}, nil
+}
+
+func (s *sideChatService) isAllowedSideChatReadOnlyTool(name string, input json.RawMessage) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return false
+	}
+	// InterceptToolExecute 下发本插件工具的规范名 <owner>/<tool>，仅剥离本插件命名空间前缀后再按短名白名单放行。
+	if pid, local, hasSlash := strings.Cut(trimmed, "/"); hasSlash && local != "" && pid == s.ownerID() {
+		trimmed = local
+	}
+	return isAllowedSideChatReadOnlyTool(trimmed, input)
 }
 
 func isAllowedSideChatReadOnlyTool(name string, input json.RawMessage) bool {

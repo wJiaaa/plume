@@ -20,6 +20,7 @@ import (
 
 type engineToolAcc struct {
 	id, name            string
+	isPlumeMCP          bool
 	input               json.RawMessage
 	partial, liveOutput strings.Builder
 	startedAt           time.Time
@@ -126,6 +127,57 @@ func (acc *TurnAcc) findPendingToolLocked(id string) *engineToolAcc {
 		}
 	}
 	return nil
+}
+
+func (acc *TurnAcc) findToolAnyStepLocked(id string) *engineToolAcc {
+	if id == "" {
+		return nil
+	}
+	if tc, ok := acc.tools[id]; ok {
+		return tc
+	}
+	return acc.findPendingToolLocked(id)
+}
+
+// reconcileToolCallIDLocked 在 mcpbridge HTTP 抢先于外部引擎 tool_start 到达时，
+// 将外部引擎侧临时 CallID 原子对齐至宿主执行时实际传给插件的 HostCallID，保证落盘与卡片挂载单身份一致。
+func (acc *TurnAcc) reconcileToolCallIDLocked(tc *engineToolAcc, inPending bool, newID string) (oldID string, changed bool) {
+	if tc == nil || newID == "" || tc.id == newID {
+		return "", false
+	}
+	oldID = tc.id
+	if acc.toolCallIDAliases == nil {
+		acc.toolCallIDAliases = map[string]string{}
+	}
+	acc.toolCallIDAliases[oldID] = newID
+	tc.id = newID
+	if !inPending {
+		if cur, ok := acc.tools[oldID]; ok && cur == tc {
+			delete(acc.tools, oldID)
+			acc.tools[newID] = tc
+		}
+		for i, id := range acc.toolOrder {
+			if id == oldID {
+				acc.toolOrder[i] = newID
+				break
+			}
+		}
+		return oldID, true
+	}
+	for _, snap := range acc.pendingSteps {
+		if cur, ok := snap.tools[oldID]; ok && cur == tc {
+			delete(snap.tools, oldID)
+			snap.tools[newID] = tc
+			for i, id := range snap.toolOrder {
+				if id == oldID {
+					snap.toolOrder[i] = newID
+					break
+				}
+			}
+			break
+		}
+	}
+	return oldID, true
 }
 
 type savedStepSeq struct {

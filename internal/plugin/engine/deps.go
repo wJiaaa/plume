@@ -80,20 +80,6 @@ type Deps struct {
 	OnFinishSubagents func(sessionID, turnID string, aborted bool)
 }
 
-// NormalizePlumeMCPToolName 将 Plume 本地 MCP 桥接暴露的工具名前缀（mcp__plume__ / mcp__plume_direct__）
-// 归一化为宿主原始工具名，以便对话流工具卡片与摘要格式化器无缝匹配。
-func NormalizePlumeMCPToolName(name string) (string, bool) {
-	trimmed := strings.TrimSpace(name)
-	for _, prefix := range []string{"mcp__plume_direct__", "mcp__plume-direct__", "mcp__plume__"} {
-		if strings.HasPrefix(trimmed, prefix) {
-			if bare := strings.TrimSpace(strings.TrimPrefix(trimmed, prefix)); bare != "" {
-				return bare, true
-			}
-		}
-	}
-	return trimmed, false
-}
-
 // ExternalEngineToolsPrompt 将差集过滤后的宿主工具规范名转换为使用 MCP 实际 wire 名的路由指引。
 func ExternalEngineToolsPrompt(exposedTools []string) string {
 	defs := make([]llm.ToolDefinition, len(exposedTools))
@@ -105,6 +91,7 @@ func ExternalEngineToolsPrompt(exposedTools []string) string {
 
 func externalEngineToolsPrompt(defs []llm.ToolDefinition) string {
 	routes, others := mcpbridge.ToolRoutingNames(defs)
+	aliases := mcpbridge.ToolShortNameAliases(defs)
 	if len(routes) == 0 && len(others) == 0 {
 		return ""
 	}
@@ -134,6 +121,9 @@ func externalEngineToolsPrompt(defs []llm.ToolDefinition) string {
 	}
 	if len(others) > 0 {
 		lines = append(lines, "- Additional host tools: "+strings.Join(others, ", ")+".")
+	}
+	if len(aliases) > 0 {
+		lines = append(lines, "- Plugin tool short-name map (invoke the right-hand MCP tool name): "+strings.Join(aliases, ", ")+".")
 	}
 	lines = append(lines, "</plume_orchestration_routing>")
 	return strings.Join(lines, "\n")

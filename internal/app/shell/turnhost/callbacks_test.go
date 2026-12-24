@@ -461,3 +461,44 @@ func TestBuildApproverStewardFailClosedAndNoUIRace(t *testing.T) {
 	close(stopUI)
 	<-uiDone
 }
+
+func TestToolCallIDReconcileUpdatesEntryInPlaceBeforeToolDone(t *testing.T) {
+	app := &state.App{}
+	view := &state.SessionView{Id: "sess-side"}
+	reply := &state.ChatMessage{}
+	view.Messages = []*state.ChatMessage{reply}
+	cur := reply
+
+	cb := BuildTurnCallbacks(CallbackDeps{
+		App:       app,
+		SessionID: view.Id,
+		View:      view,
+		CurReply:  &cur,
+		Update:    func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) {
+			fn()
+		},
+		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+			return &state.ChatMessage{Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnToolUseStart("eng-tmp-1", "plume.side-chat/dispatch_task")
+	cb.OnToolCallIDReconcile("eng-tmp-1", "mcp-call-7")
+	det := json.RawMessage(`{"taskId":"sctask-7","callId":"mcp-call-7","title":"交接主会话"}`)
+	cb.OnToolDone(
+		llm.Content{Type: "tool_use", ID: "mcp-call-7", Name: "plume.side-chat/dispatch_task"},
+		llm.Content{Type: "tool_result", ToolUseID: "mcp-call-7", Name: "plume.side-chat/dispatch_task", Summary: "交接主会话", Details: det},
+	)
+
+	if len(reply.ToolCalls) != 1 {
+		t.Fatalf("expected 1 reconciled ToolCallEntry, got %d", len(reply.ToolCalls))
+	}
+	tc := reply.ToolCalls[0]
+	if tc.Id != "mcp-call-7" || !tc.Done || tc.Summary != "交接主会话" || string(tc.Details) != string(det) {
+		t.Fatalf("reconciled ToolCallEntry mismatch: %+v", tc)
+	}
+}

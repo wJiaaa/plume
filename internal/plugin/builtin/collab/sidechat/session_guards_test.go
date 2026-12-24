@@ -387,10 +387,16 @@ func TestPlanModeReadOnlyInterceptAndToolGuard(t *testing.T) {
 	checkTool("bash", map[string]any{"command": "git status && ls -la"}, false)
 	checkTool("read_file", map[string]any{"path": "a.go"}, false)
 	checkTool(ToolReadMainChat, map[string]any{"start": "latest"}, false)
+	checkTool(PluginID+"/"+ToolReadMainChat, map[string]any{"start": "latest"}, false)
 	checkTool(ToolControlMain, map[string]any{"action": "status"}, false)
+	checkTool(PluginID+"/"+ToolControlMain, map[string]any{"action": "status"}, false)
 	checkTool(ToolControlMain, map[string]any{"action": "pause"}, true)
+	checkTool(PluginID+"/"+ToolControlMain, map[string]any{"action": "pause"}, true)
 	checkTool(ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": false}, false)
+	checkTool(PluginID+"/"+ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": false}, false)
 	checkTool(ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": true}, true)
+	checkTool(PluginID+"/"+ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": true}, true)
+	checkTool("other.plugin/"+ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": false}, true)
 
 	// 3. 父会话退出 Plan Mode 后，sidechat:readonly_sync 仅在 RemoveSections 中不再重新 Add。
 	env.mu.Lock()

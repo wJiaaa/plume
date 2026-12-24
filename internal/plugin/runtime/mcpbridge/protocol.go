@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/llm"
 )
 
 const (
@@ -172,7 +171,7 @@ func (s *Server) handleToolsList(w http.ResponseWriter, rc requestContext, req r
 	}
 	opts := rc.active.filterOptions(resolveBaseFilter(rc.filterFn), rc.active.effectiveReadOnly())
 	defs := CollectAllowedToolsWithOptions(rc.reg, rc.sessionID, opts)
-	codec := llm.NewToolNameCodec(defs, nil)
+	codec := rc.active.syncToolCodec(defs)
 	tools := make([]mcpTool, 0, len(defs))
 	for _, def := range defs {
 		schema := def.InputSchema
@@ -240,7 +239,7 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	effectiveReadOnly := rc.active.effectiveReadOnly()
 	callOpts := rc.active.filterOptions(resolveBaseFilter(rc.filterFn), effectiveReadOnly)
 	defs := CollectAllowedToolsWithOptions(rc.reg, rc.sessionID, callOpts)
-	codec := llm.NewToolNameCodec(defs, nil)
+	codec := rc.active.syncToolCodec(defs)
 	canonicalName := codec.Decode(name)
 
 	// 编码与 tools/list 共用实际可见范围：仅在启动只读且当前仍未解锁时过滤写工具；
@@ -283,7 +282,18 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	if tcCopy.TurnID == "" {
 		tcCopy.TurnID = rc.active.turnID
 	}
-	tcCopy.CallID = s.nextCallID()
+	fallbackCallID := s.nextCallID()
+	var hostExec *HostToolExec
+	if rc.active.toolSession != nil {
+		hostExec, tcCopy.CallID = rc.active.toolSession.BeginHostExec(canonicalName, name, argsRaw, fallbackCallID)
+		ts := rc.active.toolSession
+		boundCallID := tcCopy.CallID
+		tcCopy.OnOutput = func(chunk string) {
+			ts.EmitHostOutputDelta(boundCallID, chunk)
+		}
+	} else {
+		tcCopy.CallID = fallbackCallID
+	}
 	tcCopy.CurrentToolInput = argsRaw
 	tcCopy.UpdatedToolInput = nil
 	tcCopy.EffectiveReadOnly = effectiveReadOnly
@@ -303,6 +313,10 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	}
 	if wasPlanReadOnly && !out.IsError && out.Terminate == "" && !rc.active.effectiveReadOnly() {
 		out.Content = appendExternalPlanApprovedNote(out.Content)
+	}
+	if rc.active.toolSession != nil && hostExec != nil {
+		// 必须在写回 HTTP MCP 响应前提交权威结果，保证外部 CLI 收到响应再发 tool_done 时结果已可见。
+		rc.active.toolSession.FinishHostExec(hostExec, out, tcCopy.AnsweredBy)
 	}
 	writeRPCResult(w, rc.routeID, req.ID, toolOutputToMCPResult(out))
 }
