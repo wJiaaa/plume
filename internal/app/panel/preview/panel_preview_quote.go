@@ -45,6 +45,7 @@ type previewSelQuoteSource struct {
 	hasFocus              func() bool
 	readQuote             func() (text string, startLine, endLine int)
 	resolveKeyboardAnchor func(vpRect ui.Rect, scrollY, lineH float32) (anchorLocalX, topDocY, spanH float32, ok bool)
+	onCardScroll          func(ui.ScrollEvent) bool
 }
 
 func (a *view) buildPreviewDraftQuote(st *TabState, rawText string, startLine, endLine int) (state.DraftQuote, bool) {
@@ -157,6 +158,28 @@ func (a *view) mountPreviewMarkdownSelectionQuote(
 				return 0, 0, 0, false
 			}
 			return vpRect.W / 2, max(float32(0), scrollY+12), lineH * 1.1, true
+		},
+		onCardScroll: func(ev ui.ScrollEvent) bool {
+			if scrollSt == nil || !viewportEl.Valid() || ev.DY == 0 || ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || (ev.Mods&ui.Shift != 0 && ev.DX == 0) {
+				return false
+			}
+			dx, dy := ev.DX, ev.DY
+			if dx < 0 {
+				dx = -dx
+			}
+			if dy < 0 {
+				dy = -dy
+			}
+			if dx > dy {
+				return false
+			}
+			curY, maxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
+			nextY := min(maxY, max(float32(0), curY+ev.DY))
+			if nextY == curY {
+				return false
+			}
+			viewportEl.ScrollTo(ui.Untrack(scrollSt.X), nextY)
+			return true
 		},
 	})
 }
@@ -414,6 +437,10 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 						}),
 					).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
 					card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
+					if src.onCardScroll != nil {
+						// 因为预览划词浮条挂在独立 Overlay 层，不在滚动容器父子链中，所以透传竖向滚轮以免卡死双指滚动。
+						card.OnScroll(src.onCardScroll)
+					}
 					card.OverlayShortcut(0, ui.KeyEscape, dismiss)
 					ui.AfterFrame(func() {
 						if card.Valid() {

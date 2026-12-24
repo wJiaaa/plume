@@ -442,3 +442,76 @@ func TestPreviewMarkdownSourceModeQuotesWithLineRange(t *testing.T) {
 	}
 	assertPreviewSignalHygiene(t, tester)
 }
+
+func TestPreviewMarkdownDragSelectionAutoScrollsAndQuoteBarScrolls(t *testing.T) {
+	dir := t.TempDir()
+	mdPath := filepath.Join(dir, "long_drag.md")
+	var b strings.Builder
+	b.WriteString("# 长文档拖选滚动\n\n首段拖选测试句，验证预览区向下拖选与浮条双指滚动。\n\n")
+	for i := 1; i <= 36; i++ {
+		b.WriteString("## 预览章节 ")
+		b.WriteString(strings.Repeat("正文内容用于超过分块阈值并撑开多屏高度。", 12))
+		b.WriteString("\n\n")
+	}
+	if err := os.WriteFile(mdPath, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &state.App{}
+	h := &Host{AddFileQuote: func(state.DraftQuote, string, bool) {}}
+	tabID, st := openAndWaitPreview(t, a, h, mdPath, 0)
+	if st.MdPrepared == nil || st.MdPrepared.ChunkCount() <= 1 {
+		t.Fatalf("样本应命中分块 Markdown 虚拟列表，prep=%v", st.MdPrepared)
+	}
+	ref := statewf.PanelTabRef{ID: tabID, Kind: string(state.PanelPreview), Owner: st.Owner}
+	tester := mountPreviewQuoteTester(t, a, h, ref, 640, 420)
+
+	textRect, ok := tester.Find("首段拖选测试句，验证预览区向下拖选与浮条双指滚动。")
+	if !ok {
+		t.Fatalf("未找到首段文本，texts=%q", tester.Texts())
+	}
+	start := ui.Point{X: textRect.X + 4, Y: textRect.Y + textRect.H/2}
+	pastBottom := ui.Point{X: textRect.X + 80, Y: 436}
+	tester.PressButton(start, 0, 1)
+	tester.MoveTo(pastBottom)
+	for range 25 {
+		tester.Advance(16 * time.Millisecond)
+	}
+	scrolledY := st.ScrollState.Y()
+	tester.ReleaseButton(pastBottom, 0)
+	if scrolledY < 100 {
+		t.Fatalf("预览分块 Markdown 向下拖选超出底边应自动下滚：Y=%.1f", scrolledY)
+	}
+
+	// 回到顶部划选弹出浮条后，光标停在浮条上双指下滚应透传滚动。
+	st.ScrollState.ScrollTo(0, 0)
+	for range 4 {
+		tester.Advance(16 * time.Millisecond)
+	}
+	textRect, ok = tester.Find("首段拖选测试句，验证预览区向下拖选与浮条双指滚动。")
+	if !ok {
+		t.Fatalf("回顶后未找到首段文本")
+	}
+	p1 := ui.Point{X: textRect.X + 4, Y: textRect.Y + textRect.H/2}
+	p2 := ui.Point{X: textRect.X + 140, Y: textRect.Y + textRect.H/2}
+	tester.Drag(p1, p2)
+	tester.Frame()
+	tester.Frame()
+	quoteRect, ok := tester.Find("引用到输入框")
+	if !ok {
+		t.Fatalf("划选松手后应弹出预览引用浮条，texts=%q", tester.Texts())
+	}
+	midQuote := ui.Point{X: quoteRect.X + quoteRect.W/2, Y: quoteRect.Y + quoteRect.H/2}
+	tester.SendScroll(midQuote, ui.ScrollEvent{DY: 24, Precise: true, Phase: ui.ScrollBegan})
+	for range 5 {
+		tester.Advance(16 * time.Millisecond)
+		tester.SendScroll(midQuote, ui.ScrollEvent{DY: 24, Precise: true, Phase: ui.ScrollMoved})
+	}
+	tester.Advance(16 * time.Millisecond)
+	tester.SendScroll(midQuote, ui.ScrollEvent{Precise: true, Phase: ui.ScrollEnded})
+	tester.Advance(16 * time.Millisecond)
+	if st.ScrollState.Y() < 40 {
+		t.Fatalf("预览区光标停在引用浮条上双指下滚应透传滚动：Y=%.1f", st.ScrollState.Y())
+	}
+	assertPreviewSignalHygiene(t, tester)
+}
