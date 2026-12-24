@@ -386,34 +386,41 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "tabs-box")
+	initCur := ui.Untrack(readNode)
+	tabsID := propString(initCur.Props, "id", "name")
+	if tabsID == "" {
+		tabsID = tabsKey
+	}
+	// 页签栏与内容面板分离订阅：流式新增 <Tab> 仅更新页签栏，只要激活页签路径未变，内容面板零重建。
+	activePath := ui.NewMemo(func() string {
+		_ = tabsSigFn()
+		cur := readNode()
+		defaultID := propString(cur.Props, "default", "value")
+		_ = r.state.Rev()
+		activeID := r.state.Tabs[tabsID]
+		if activeID == "" {
+			activeID = defaultID
+		}
+		tabs := collectTabs()
+		if len(tabs) == 0 {
+			return ""
+		}
+		for i, tb := range tabs {
+			if tabIDFor(tb, i) == activeID {
+				return tb.Path
+			}
+		}
+		return tabs[0].Path
+	})
+
 	box := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10))
 	r.applyEnter(box, n)
 	box.Children(func() {
 		ui.DynamicOn(tabsSigFn, func(_ string) {
 			tabs := collectTabs()
 			if len(tabs) == 0 {
-				r.renderChildren(n)
 				return
 			}
-			initCur := ui.Untrack(readNode)
-			tabsID := propString(initCur.Props, "id", "name")
-			if tabsID == "" {
-				tabsID = tabsKey
-			}
-			defaultID := propString(initCur.Props, "default", "value")
-			activeIdx := ui.NewMemo(func() int {
-				_ = r.state.Rev()
-				activeID := r.state.Tabs[tabsID]
-				if activeID == "" {
-					activeID = defaultID
-				}
-				for i, tb := range tabs {
-					if tabIDFor(tb, i) == activeID {
-						return i
-					}
-				}
-				return 0
-			})
 			ui.Row().Key(key+"-bar").Style(
 				s.Width(s.Fill), s.Gap(theme.Space4), s.Wrap(true),
 				s.BorderWidth(0, 0, 1, 0),
@@ -421,7 +428,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 				s.Padding(0, 0, theme.Space6, 0),
 			).Children(func() {
 				for i, tb := range tabs {
-					idx := i
+					tbPath := tb.Path
 					tbReader := r.nodeReader(tb)
 					id := tabIDFor(tb, i)
 					lblFn := func() string {
@@ -430,7 +437,7 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 						}
 						return id
 					}
-					isSel := func() bool { return activeIdx.Get() == idx }
+					isSel := func() bool { return activePath.Get() == tbPath }
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:      fmt.Sprintf("%s-tab-%d", key, i),
 						Label:    lblFn,
@@ -474,14 +481,29 @@ func (r *renderCtx) renderTabs(n *ResolvedNode) {
 					})
 				}
 			})
-			ui.DynamicOn(activeIdx.Get, func(idx int) {
-				panelRC := &renderCtx{
-					pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
-					labels: r.labels, live: r.live, seq: r.seq + (idx+1)*1000,
+		})
+		ui.DynamicOn(activePath.Get, func(curPath string) {
+			if curPath == "" {
+				r.renderChildren(n)
+				return
+			}
+			tabs := collectTabs()
+			var target *ResolvedNode
+			for _, tb := range tabs {
+				if tb.Path == curPath {
+					target = tb
+					break
 				}
-				ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-					panelRC.renderChildren(tabs[idx])
-				})
+			}
+			if target == nil {
+				return
+			}
+			panelRC := &renderCtx{
+				pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
+				labels: r.labels, live: r.live, seq: r.seq + 1000,
+			}
+			ui.Column().Key(key+"-panel-"+curPath).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+				panelRC.renderChildren(target)
 			})
 		})
 	})

@@ -16,7 +16,7 @@ type evalContext struct {
 	values    map[string]any
 	stateVars map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
 	addedDef  bool
-	calcCount int
+	calcNames map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
 }
 
 // ResolveAndValidate 解析源码并基于当前表单值完成严格安全求值、Each/If 展开与门限全量校验；
@@ -33,21 +33,28 @@ func ResolveAndValidate(src string, values map[string]any) ([]*ResolvedNode, *Di
 	return roots, nil, nil
 }
 
+func mergeScopes(maps ...map[string]any) map[string]any {
+	total := 0
+	for _, m := range maps {
+		total += len(m)
+	}
+	out := make(map[string]any, total)
+	for _, m := range maps {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func resolveStrictBlock(blk *Block, values map[string]any) ([]*ResolvedNode, error) {
 	ec := &evalContext{
 		budget:   newEvalBudget(MaxEvalSteps),
 		values:   values,
 		defaults: map[string]any{},
 	}
-	scope := make(map[string]any, len(blk.Data)+len(values))
-	for k, v := range blk.Data {
-		scope[k] = v
-	}
-	for k, v := range values {
-		scope[k] = v
-	}
 	nodeCount := 0
-	return ec.expandNodes(blk.Roots, scope, blk.Data, nil, nil, &nodeCount, 0, "", "")
+	return ec.expandNodes(blk.Roots, mergeScopes(blk.Data, values), blk.Data, nil, nil, &nodeCount, 0, "", "")
 }
 
 // ResolveLenient 使用宽容模式解析并求值源码；收集默认值（不写 values），有新增默认值时最多再求一遍。
@@ -78,23 +85,15 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 			defaults:  defaults,
 			values:    values,
 			stateVars: stateVars,
+			calcNames: map[string]bool{},
 		}
-		scope := make(map[string]any, len(blk.Data)+len(defaults)+len(values))
-		for k, v := range blk.Data {
-			scope[k] = v
-		}
-		for k, v := range defaults {
-			scope[k] = v
-		}
-		for k, v := range values {
-			scope[k] = v
-		}
+		scope := mergeScopes(blk.Data, defaults, values)
 		nodeCount := 0
 		r, err := ec.expandNodes(blk.Roots, scope, blk.Data, nil, nil, &nodeCount, 0, "", "")
 		if err != nil {
 			return nil, defaults, ec.diags, err
 		}
-		if err := checkStateVarLimit(defaults, values, ec.calcCount); err != nil {
+		if err := checkStateVarLimit(defaults, values, ec.calcNames); err != nil {
 			return nil, defaults, ec.diags, err
 		}
 		roots = r
@@ -106,11 +105,18 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 	return roots, defaults, diags, nil
 }
 
-func checkStateVarLimit(defaults, values map[string]any, calcCount int) error {
-	total := len(defaults) + calcCount
+func checkStateVarLimit(defaults, values map[string]any, calcNames map[string]bool) error {
+	total := len(defaults)
 	for k := range values {
 		if _, ok := defaults[k]; !ok {
 			total++
+		}
+	}
+	for k := range calcNames {
+		if _, ok := defaults[k]; !ok {
+			if _, ok := values[k]; !ok {
+				total++
+			}
 		}
 	}
 	if total > MaxStateVars {
@@ -125,21 +131,9 @@ func isFatalEvalError(err error) bool {
 	}
 	msg := err.Error()
 	for _, prefix := range []string{
-		"source_too_large:",
-		"empty_block:",
-		"unsafe_payload:",
-		"unsafe_prop:",
-		"forbidden_call:",
-		"max_depth:",
-		"limit_each:",
-		"limit_nodes:",
-		"limit_table_cols:",
-		"limit_table_rows:",
-		"limit_chart_points:",
-		"limit_chart_series:",
-		"limit_options:",
-		"limit_range:",
-		"limit_state_vars:",
+		"source_too_large:", "empty_block:", "unsafe_payload:", "unsafe_prop:", "forbidden_call:",
+		"max_depth:", "limit_each:", "limit_nodes:", "limit_table_cols:", "limit_table_rows:",
+		"limit_chart_points:", "limit_chart_series:", "limit_options:", "limit_range:", "limit_state_vars:",
 	} {
 		if strings.HasPrefix(msg, prefix) {
 			return true
@@ -301,20 +295,22 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 	}
 	for _, k := range propKeysInOrder(n) {
 		pv := n.Props[k]
-		if k == "send" || k == "do" {
+		if k == "do" {
+			rn.Props[k] = strings.TrimSpace(pv.Expr)
+			if !pv.IsEx {
+				rn.Props[k] = formatAny(pv.Raw)
+			}
+			continue
+		}
+		if k == "send" {
 			rn.Props[k] = propRawString(pv)
 			continue
 		}
 		val, err := evalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
-		if err != nil {
-			if !ec.lenient || isFatalEvalError(err) {
-				return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
-			}
-			rn.Error = err.Error()
-			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <%s %s>: %v", n.Type, k, err))
-			continue
+		if err == nil {
+			err = checkValueSize(val, ec.budget)
 		}
-		if err := checkValueSize(val, ec.budget); err != nil {
+		if err != nil {
 			if !ec.lenient || isFatalEvalError(err) {
 				return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
 			}
@@ -348,12 +344,15 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 			scope[k] = val
 		}
 	}
-	return checkStateVarLimit(ec.defaults, ec.values, ec.calcCount)
+	return checkStateVarLimit(ec.defaults, ec.values, ec.calcNames)
 }
 
 func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (map[string]any, error) {
 	if calcScope == nil {
 		calcScope = map[string]any{}
+	}
+	if ec.calcNames == nil {
+		ec.calcNames = map[string]bool{}
 	}
 	for _, k := range propKeysInOrder(n) {
 		if isForbiddenPropName(k) {
@@ -367,13 +366,11 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <Calc %s>: %v", k, err))
 			continue
 		}
-		if _, exists := calcScope[k]; !exists {
-			ec.calcCount++
-		}
+		ec.calcNames[k] = true
 		calcScope[k] = val
 		scope[k] = val
 	}
-	return calcScope, checkStateVarLimit(ec.defaults, ec.values, ec.calcCount)
+	return calcScope, checkStateVarLimit(ec.defaults, ec.values, ec.calcNames)
 }
 
 func (ec *evalContext) collectControlDefault(rn *ResolvedNode) {
