@@ -271,7 +271,8 @@ export default function SimpleView() {
 		CatalogFn: func() []ExternalSlotEntry { return catalog },
 	})
 	defer adapter.CloseTSXHost()
-	adapter.SetTSXPageKeepAliveLimits(2, 80*time.Millisecond)
+	// 先关闭空闲回收，只验证上限淘汰；否则机器繁忙时隐藏页会先因空闲被卸载。
+	adapter.SetTSXPageKeepAliveLimits(2, 0)
 
 	activePage := ui.NewSignal(pageIDs[0])
 	tt := ui.NewTester(func() {
@@ -368,6 +369,9 @@ export default function SimpleView() {
 	}
 
 	// 切离全部独立页：等待空闲超时（80ms）后，剩余隐藏页及其配套侧栏均应自动卸载并发送 UnmountUI。
+	adapter.SetTSXPageKeepAliveLimits(2, 80*time.Millisecond)
+	activePage.Set(pageIDs[1])
+	tt.Frame()
 	activePage.Set("")
 	tt.Frame()
 	waitUnmounted(pageIDs[1])
