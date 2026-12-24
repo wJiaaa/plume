@@ -4,7 +4,6 @@ package nativeui
 import (
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -21,84 +20,6 @@ type tableColDef struct {
 	Title   string
 	Align   table.ColumnAlign
 	Numeric bool
-}
-
-func extractTableColumns(raw any) []tableColDef {
-	items := toSlice(raw)
-	if len(items) == 0 {
-		return nil
-	}
-	cols := make([]tableColDef, 0, len(items))
-	for _, it := range items {
-		switch v := it.(type) {
-		case string:
-			cols = append(cols, tableColDef{Key: v, Title: v})
-		case map[string]any:
-			key := propString(v, "key", "field", "name", "label", "title")
-			title := propString(v, "label", "title", "header", "key", "field")
-			if key == "" && title == "" {
-				continue
-			}
-			if key == "" {
-				key = title
-			}
-			if title == "" {
-				title = key
-			}
-			align := table.AlignLeft
-			switch strings.ToLower(propString(v, "align")) {
-			case "center":
-				align = table.AlignCenter
-			case "right":
-				align = table.AlignRight
-			}
-			num := propBool(v, "numeric", "number")
-			if num && propString(v, "align") == "" {
-				align = table.AlignRight
-			}
-			cols = append(cols, tableColDef{Key: key, Title: title, Align: align, Numeric: num})
-		}
-	}
-	return cols
-}
-
-func inferColumnsFromRows(rows []any) []tableColDef {
-	if len(rows) == 0 {
-		return nil
-	}
-	if m, ok := rows[0].(map[string]any); ok {
-		keys := make([]string, 0, len(m))
-		for k := range m {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		out := make([]tableColDef, 0, len(keys))
-		for _, k := range keys {
-			out = append(out, tableColDef{Key: k, Title: k})
-		}
-		return out
-	}
-	if arr, ok := rows[0].([]any); ok {
-		out := make([]tableColDef, 0, len(arr))
-		for i := range arr {
-			k := fmt.Sprintf("Col %d", i+1)
-			out = append(out, tableColDef{Key: k, Title: k})
-		}
-		return out
-	}
-	return nil
-}
-
-func extractCellText(row any, key string, colIdx int) string {
-	switch r := row.(type) {
-	case map[string]any:
-		return formatAny(r[key])
-	case []any:
-		if colIdx >= 0 && colIdx < len(r) {
-			return formatAny(r[colIdx])
-		}
-	}
-	return ""
 }
 
 func (r *renderCtx) renderTable(n *ResolvedNode) {
@@ -152,6 +73,9 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 		Reduced:   r.opts.ReducedMotion,
 		RenderCell: func(rowIdx, colIdx int) {
 			txt := extractCellText(rows[rowIdx], cols[colIdx].Key, colIdx)
+			if specCols[colIdx].Numeric {
+				txt = formatNumericText(txt)
+			}
 			ui.Text(txt).Style(s.FontSize(theme.FontSmall), s.TextColor(inkCol), s.SingleLine(true)).Selectable()
 		},
 	})
@@ -260,6 +184,17 @@ func resolveChartSelectedIndex(n int, stateKey string, selected map[string]int) 
 	return n - 1
 }
 
+func resolvePieSelectedIndex(n int, stateKey string, selected map[string]int) int {
+	if n <= 0 || selected == nil {
+		return -1
+	}
+	idx, ok := selected[stateKey]
+	if !ok || idx < 0 || idx >= n {
+		return -1
+	}
+	return idx
+}
+
 // buildChartRef 为命名图表构造只读表达式对象（index/label/value/values），默认指向最后一点。
 func buildChartRef(props map[string]any, path string, selected map[string]int) map[string]any {
 	cd := normalizeChartData(props)
@@ -330,8 +265,8 @@ func buildChartRenderModel(n *ResolvedNode) *chartRenderModel {
 	}
 	xScale := chart.NewBand(cd.xLabels...).Padding(0.25, 0.1)
 	yScale := chart.NewLinear(min(cd.minVal, 0), cd.maxVal).Nice(4)
-	if unit != "" {
-		yScale.Format = func(v float64) string { return formatAny(math.Round(v*100)/100) + unit }
+	yScale.Format = func(v float64) string {
+		return formatUnitValue(formatGroupedNumber(math.Round(v*100)/100, 0, false), unit)
 	}
 	xTicks := xScale.Ticks()
 	if len(xTicks) > 8 {
@@ -384,7 +319,6 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		return r.opts.ReducedMotion || palReduced()
 	}
 
-	hoverReadout := ui.NewSignal("")
 	hoverSelIdx := ui.NewSignal(-1)
 	selDisplayIdx := func() int {
 		_ = r.state.Rev()
@@ -395,18 +329,36 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 		if h := hoverSelIdx.Get(); h >= 0 && h < len(m.data.xLabels) {
 			return h
 		}
+		if m.kind == "pie" {
+			return resolvePieSelectedIndex(len(m.data.xLabels), m.stateKey, r.state.SelectedPoints)
+		}
 		return resolveChartSelectedIndex(len(m.data.xLabels), m.stateKey, r.state.SelectedPoints)
 	}
 	readoutFn := func() string {
 		m := modelMemo.Get()
-		if m.kind == "line" || m.kind == "area" {
-			idx := selDisplayIdx()
-			if idx < 0 || idx >= len(m.data.xLabels) {
-				return ""
-			}
-			return formatChartSelectedReadout(m.data.xLabels[idx], m.data.yKeys, m.data.seriesVals, idx, m.unit)
+		idx := selDisplayIdx()
+		if idx < 0 || idx >= len(m.data.xLabels) {
+			return ""
 		}
-		return hoverReadout.Get()
+		if m.kind == "pie" {
+			return formatPieReadout(m, idx)
+		}
+		return formatChartSelectedReadout(m.data.xLabels[idx], m.data.yKeys, m.data.seriesVals, idx, m.unit)
+	}
+	readoutSpansFn := func() []ui.Span {
+		curPal := pal.Get()
+		m := modelMemo.Get()
+		idx := selDisplayIdx()
+		if idx < 0 || idx >= len(m.data.xLabels) {
+			return nil
+		}
+		if m.kind == "pie" {
+			return formatPieReadoutSpans(curPal, m, idx)
+		}
+		return formatChartReadoutSpans(curPal, m, idx)
+	}
+	ariaLabelFn := func() string {
+		return chartAriaLabel(modelMemo.Get().title, readoutFn())
 	}
 
 	cardAttrs := []s.Attr{s.Width(s.Fill), s.Gap(theme.Space12)}
@@ -444,14 +396,14 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 						})
 					}
 				})
-				ui.Text(readoutFn).Style(
+				ui.Spans(readoutSpansFn).Style(
 					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
 					s.TextColor(mutedCol), s.MinWidth(0),
 				)
 			})
 		})
 
-		// 仅当坐标刻度键变化时重建绘图区；数据数值变化由内部 Watch 触发重画，入场不重播。
+		// 仅当坐标刻度键变化时重建绘图区；数据变化由内部 Watch 重画，入场不重播。
 		ui.DynamicOn(scaleKeyFn, func(sk string) {
 			curModel := ui.Untrack(modelMemo.Get)
 			if sk == "" || len(curModel.data.xLabels) == 0 {
@@ -465,21 +417,19 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 				}
 				skipEntrance = r.transient().MarkSeen(seenKey)
 			}
-			isEnterReduced := func() bool {
-				return skipEntrance || r.opts.ReducedMotion || palReduced()
-			}
+			isEnterReduced := func() bool { return skipEntrance || r.opts.ReducedMotion || palReduced() }
 			recordNodeBuild("chart-plot", n.Path)
 			commitSel := func(idx int) {
 				inter := ui.Untrack(r.isInteractive)
-				if r.state.SetSelectedPoint(curModel.stateKey, idx, inter) && inter {
+				if r.state.SetSelectedPoint(ui.Untrack(modelMemo.Get).stateKey, idx, inter) && inter {
 					r.persist()
 				}
 			}
 			if curModel.kind == "pie" {
-				renderPieChartNative(pal, key, modelMemo.Get, isEnterReduced, hoverReadout)
+				renderPieChartNative(pal, key, modelMemo.Get, isEnterReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn)
 				return
 			}
-			renderCartesianChartNative(pal, key, curModel, modelMemo.Get, isEnterReduced, isUserReduced, hoverReadout, hoverSelIdx, selDisplayIdx, commitSel)
+			renderCartesianChartNative(pal, key, curModel, modelMemo.Get, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel, ariaLabelFn)
 		})
 	})
 }
@@ -500,12 +450,7 @@ func formatBarTip(m *chartRenderModel, bIdx, sIdx int) string {
 	if bIdx < 0 || bIdx >= len(m.data.xLabels) || sIdx < 0 || sIdx >= len(m.data.yKeys) {
 		return ""
 	}
-	return fmt.Sprintf("%s · %s: %s%s",
-		m.data.xLabels[bIdx],
-		m.data.yKeys[sIdx],
-		formatAny(m.data.seriesVals[sIdx][bIdx]),
-		m.unit,
-	)
+	return fmt.Sprintf("%s · %s: %s", m.data.xLabels[bIdx], m.data.yKeys[sIdx], formatUnitValue(formatGroupedNumber(m.data.seriesVals[sIdx][bIdx], 0, false), m.unit))
 }
 
 func renderBarPlot(
@@ -514,9 +459,15 @@ func renderBarPlot(
 	initModel *chartRenderModel,
 	readModel func() *chartRenderModel,
 	isEnterReduced func() bool,
-	hoverReadout *ui.Signal[string],
+	hoverSelIdx *ui.Signal[int],
+	selDisplayIdx func() int,
+	commitSel func(int),
 ) {
 	curModel := initModel
+	xs := make([]float32, len(curModel.data.xLabels))
+	for i := range curModel.data.xLabels {
+		xs[i] = curModel.xScale.At(i)
+	}
 	firstModel := true
 	ui.Watch(readModel, func(next, _ *chartRenderModel) {
 		if firstModel {
@@ -537,13 +488,22 @@ func renderBarPlot(
 			firstHover = false
 			return
 		}
-		if tip := formatBarTip(curModel, curSlot.bucket, curSlot.series); tip != "" {
-			hoverReadout.Set(tip)
-		} else {
-			hoverReadout.Set("")
+		if hoverSelIdx.Peek() != curSlot.bucket {
+			hoverSelIdx.Set(curSlot.bucket)
 		}
 		area.Repaint()
 	})
+	activeBucket := ui.Untrack(selDisplayIdx)
+	firstSel := true
+	ui.Watch(selDisplayIdx, func(curIdx, _ int) {
+		if firstSel {
+			firstSel = false
+			return
+		}
+		activeBucket = curIdx
+		area.Repaint()
+	})
+	attachCartesianSelection(area, func() []float32 { return xs }, hoverSelIdx, selDisplayIdx, commitSel)
 
 	readProg := newChartEntranceLoop(area, chartBarEnterDuration, isEnterReduced)
 	nSeries := float32(max(1, len(initModel.data.seriesVals)))
@@ -561,8 +521,12 @@ func renderBarPlot(
 		hasHover := hov.bucket >= 0
 		baseY := chart.Y(rect, curModel.yScale.At(0))
 
-		if hasHover && hov.bucket < nBuckets {
-			band := curModel.xScale.Band(hov.bucket)
+		railBucket := activeBucket
+		if hasHover {
+			railBucket = hov.bucket
+		}
+		if railBucket >= 0 && railBucket < nBuckets {
+			band := curModel.xScale.Band(railBucket)
 			rx0 := chart.X(rect, band.Lo) - 4
 			rx1 := chart.X(rect, band.Hi) + 4
 			railCol := colors[0].Alpha(theme.Lerp(0.07, 0.13, cur.DarkMix))

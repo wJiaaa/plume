@@ -209,10 +209,21 @@ func (s *BlockState) SelectedPoint(chartKey string) (int, bool) {
 	return idx, ok
 }
 
-// SetSelectedPoint 记录指定图表的选中点索引并通知订阅者；仅在 interactive 为 true 时标记 Dirty。
+// SetSelectedPoint 记录指定图表的选中点索引并通知订阅者；idx < 0 表示清除选中；仅在 interactive 为 true 时标记 Dirty。
 func (s *BlockState) SetSelectedPoint(chartKey string, idx int, interactive bool) bool {
-	if s == nil || chartKey == "" || idx < 0 {
+	if s == nil || chartKey == "" {
 		return false
+	}
+	if idx < 0 {
+		if _, ok := s.SelectedPoints[chartKey]; !ok {
+			return false
+		}
+		delete(s.SelectedPoints, chartKey)
+		if interactive {
+			s.Dirty = true
+		}
+		s.bumpRev()
+		return true
 	}
 	s.ensureMaps()
 	if prev, ok := s.SelectedPoints[chartKey]; ok && prev == idx {

@@ -353,11 +353,21 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 					extra := []s.Attr{
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 							selBg := cur.Accent.Alpha(theme.Lerp(0.14, 0.22, cur.DarkMix))
-							return s.When(isSel,
+							selAttr := s.When(isSel,
 								s.Background(selBg),
 								s.BorderColor(cur.Accent.Alpha(0.55)),
 								s.TextColor(cur.Accent),
 								s.Hover(s.Background(selBg)),
+							)
+							if disabled || cur.DarkMix <= 0 {
+								return selAttr
+							}
+							return s.Of(
+								selAttr,
+								s.When(func() bool { return !isSel() },
+									s.BorderColor(cur.Ink.Alpha(0.22)),
+									s.Hover(s.BorderColor(cur.Ink.Alpha(0.32))),
+								),
 							)
 						}),
 					}

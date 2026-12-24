@@ -46,95 +46,85 @@ func testPalette(dark bool) theme.Palette {
 }
 
 func TestIUISamplesZeroDiagsFrameAndFuzz(t *testing.T) {
+	cases := map[string]frameSampleCase{
+		"compare": {
+			anchors:  []string{"三款旗舰手机对比", "关注维度", "iPhone 16 Pro", "起售价"},
+			mutateAt: 55, mutateKey: "focus", mutateVal: "续航", checkVal: "续航",
+		},
+		"checklist": {
+			anchors:  []string{"产品上线前检查清单", "完成进度", "技术与稳定性", "体验与发布准备", "重置清单"},
+			mutateAt: 55, mutateKey: "done", mutateVal: []any{"tests", "rollback"}, checkVal: "tests, rollback",
+		},
+		"recipe": {
+			anchors:  []string{"家常红烧肉（可调人数）", "用餐人数", "五花肉", "焯水去腥"},
+			mutateAt: 55, mutateKey: "servings", mutateVal: float64(6), checkVal: "6",
+		},
+		"timezone": {
+			anchors:  []string{"跨时区会议时间对比", "北京工作时段（09:00–18:00）", "模拟北京开会时间"},
+			mutateAt: 55, mutateKey: "meetingHour", mutateVal: float64(22), checkVal: "22",
+		},
+		"trend": {
+			anchors: []string{"最近七天报名人数趋势", "七天累计报名"},
+		},
+		"flow": {
+			anchors:  []string{"版本发布标准流程", "冻结代码与分支校验", "参考时间线", "发布前评审"},
+			mutateAt: 55, mutateKey: "step", mutateVal: float64(3), checkVal: "3",
+		},
+		"simulator": {
+			anchors:  []string{"复利增长模拟器", "期末总额", "累计收益", "初始本金", "年化利率", "投资年限"},
+			mutateAt: 55, mutateKey: "years", mutateVal: float64(15), checkVal: "15",
+		},
+		"quiz": {
+			anchors:  []string{"地理知识小测验", "1. 澳大利亚的首都是？", "交卷计分", "重置测验"},
+			mutateAt: 55, mutateKey: "q1", mutateVal: "堪培拉", checkVal: "堪培拉",
+		},
+	}
 	rng := rand.New(rand.NewSource(202612))
 	for _, name := range intelligentSampleNames {
-		src := loadIntelligentSample(t, name)
-
-		// 1. 完整态零错误、零诊断。
-		blk, pDiags, err := ParseLenient(src, false)
-		if err != nil {
-			t.Fatalf("sample %s parse failed: %v", name, err)
-		}
-		if len(pDiags) != 0 {
-			t.Fatalf("sample %s has %d parse diags: %+v", name, len(pDiags), pDiags)
-		}
-		_, _, eDiags, err := ResolveBlockLenientSelected(blk, nil, nil, false)
-		if err != nil {
-			t.Fatalf("sample %s eval failed: %v", name, err)
-		}
-		if len(eDiags) != 0 {
-			t.Fatalf("sample %s has %d eval diags: %+v", name, len(eDiags), eDiags)
-		}
-
-		// 2. 逐帧流式输入：不整块消失，写完前后文本一致。
-		runes := []rune(src)
-		step := max(4, len(runes)/20)
-		srcSig := ui.NewSignal("")
-		openSig := ui.NewSignal(true)
-		st := NewBlockState()
-		pal := testPalette(false)
-		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-					RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
-						Key:           "sample-frame-" + name,
-						PaneKey:       "pane-frame-" + name,
-						Interactive:   func() bool { return true },
-						ReducedMotion: true,
-					})
-				})
-			})
-		}, 760, 1000)
-		seenNonEmpty := false
-		for i := step; i < len(runes); i += step {
-			srcSig.Set(string(runes[:i]))
-			tt.Frame()
-			if len(tt.Texts()) > 0 {
-				seenNonEmpty = true
-			} else if seenNonEmpty {
-				tt.Close()
-				t.Fatalf("sample %s vanished during streaming at rune %d/%d", name, i, len(runes))
+		t.Run(name, func(t *testing.T) {
+			src := loadIntelligentSample(t, name)
+			blk, pDiags, err := ParseLenient(src, false)
+			if err != nil {
+				t.Fatalf("sample %s parse failed: %v", name, err)
 			}
-		}
-		srcSig.Set(src)
-		tt.Frame()
-		openTexts := append([]string(nil), tt.Texts()...)
-		openSig.Set(false)
-		tt.Frame()
-		closedTexts := tt.Texts()
-		tt.Close()
-		if len(closedTexts) == 0 {
-			t.Fatalf("sample %s rendered empty after close", name)
-		}
-		if len(openTexts) != len(closedTexts) {
-			t.Fatalf("sample %s text count jumped on close: open=%d closed=%d\nopen=%q\nclosed=%q",
-				name, len(openTexts), len(closedTexts), openTexts, closedTexts)
-		}
-
-		// 3. 模糊测试：逐字节截断 + 乱序变异，单次 < 250ms。
-		checkFuzz := func(label, s string, open bool) {
-			start := time.Now()
-			b, _, perr := ParseLenient(s, open)
-			if perr == nil && b != nil {
-				_, _, _, _ = ResolveBlockLenientSelected(b, nil, nil, open)
+			if len(pDiags) != 0 {
+				t.Fatalf("sample %s has %d parse diags: %+v", name, len(pDiags), pDiags)
 			}
-			if d := time.Since(start); d > 250*time.Millisecond {
-				t.Fatalf("%s (%s) took %v > 250ms", name, label, d)
+			_, _, eDiags, err := ResolveBlockLenientSelected(blk, nil, nil, false)
+			if err != nil {
+				t.Fatalf("sample %s eval failed: %v", name, err)
 			}
-		}
-		for i := 0; i <= len(src); i++ {
-			checkFuzz(fmt.Sprintf("trunc-%d-open", i), src[:i], true)
-			checkFuzz(fmt.Sprintf("trunc-%d-close", i), src[:i], false)
-		}
-		for i := 0; i < 80; i++ {
-			buf := []byte(src)
-			for j := 0; j < 1+rng.Intn(6) && len(buf) > 0; j++ {
-				a, b := rng.Intn(len(buf)), rng.Intn(len(buf))
-				buf[a], buf[b] = buf[b], buf[a]
+			if len(eDiags) != 0 {
+				t.Fatalf("sample %s has %d eval diags: %+v", name, len(eDiags), eDiags)
 			}
-			cut := rng.Intn(len(buf) + 1)
-			checkFuzz(fmt.Sprintf("shuffle-%d", i), string(buf[:cut]), i%2 == 0)
-		}
+			fc := cases[name]
+			fc.name = "sample-" + name
+			fc.src = src
+			runFrameByFrameCase(t, fc)
+			checkFuzz := func(label, s string, open bool) {
+				start := time.Now()
+				b, _, perr := ParseLenient(s, open)
+				if perr == nil && b != nil {
+					_, _, _, _ = ResolveBlockLenientSelected(b, nil, nil, open)
+				}
+				if d := time.Since(start); d > 250*time.Millisecond {
+					t.Fatalf("%s (%s) took %v > 250ms", name, label, d)
+				}
+			}
+			for i := 0; i <= len(src); i++ {
+				checkFuzz(fmt.Sprintf("trunc-%d-open", i), src[:i], true)
+				checkFuzz(fmt.Sprintf("trunc-%d-close", i), src[:i], false)
+			}
+			for i := 0; i < 80; i++ {
+				buf := []byte(src)
+				for j := 0; j < 1+rng.Intn(6) && len(buf) > 0; j++ {
+					a, b := rng.Intn(len(buf)), rng.Intn(len(buf))
+					buf[a], buf[b] = buf[b], buf[a]
+				}
+				cut := rng.Intn(len(buf) + 1)
+				checkFuzz(fmt.Sprintf("shuffle-%d", i), string(buf[:cut]), i%2 == 0)
+			}
+		})
 	}
 }
 
@@ -310,6 +300,23 @@ func TestIUISimulatorSlider60Frames(t *testing.T) {
 			t.Fatalf("chart-plot rebuilt %d times, exceeds scaleChanges=%d (%s)", n, scaleChanges, k)
 		}
 	}
+	// 验证 years < 10 时横轴标签不重复且滑杆格式统一（千分位 + 单位间距）。
+	st.SetValue("principal", float64(10000))
+	st.SetValue("rate", float64(6))
+	st.SetValue("years", float64(5))
+	tt.Frame()
+	if !tt.HasText("10,000 元") || !tt.HasText("6%") || !tt.HasText("5 年") {
+		t.Fatalf("simulator formatted slider values missing: texts=%q", tt.Texts())
+	}
+	seenY := map[string]bool{}
+	for _, txt := range tt.Texts() {
+		if strings.HasPrefix(txt, "第") && strings.HasSuffix(txt, "年") {
+			if seenY[txt] {
+				t.Fatalf("duplicate x-axis year label %q when years=5: texts=%q", txt, tt.Texts())
+			}
+			seenY[txt] = true
+		}
+	}
 }
 
 func formatNum(v float64, prec int) string {
@@ -462,13 +469,17 @@ func TestIUITimezoneWrapSegmentsAndOverlap(t *testing.T) {
 		t.Fatalf("new york right segment not highlighted (diff=%d)", d)
 	}
 
-	// 推荐重叠窗口 22..23/24
-	oLabel := "三地推荐会议（北京 22:00–23:00）"
-	if d := colorDiff(sampleTrack(oLabel, 22.5/24.0), trackColor); d < 30 {
-		t.Fatalf("overlap 22:00-23:00 segment not highlighted (diff=%d)", d)
+	// 伦敦与纽约重叠窗口 22:00–次日 01:00（跨零点折回 [22/24, 1] 与 [0, 1/24]）。
+	oLabel := "伦敦与纽约重叠（北京 22:00–次日 01:00）"
+	for _, frac := range []float32{22.5 / 24.0, 23.5 / 24.0, 0.5 / 24.0} {
+		if d := colorDiff(sampleTrack(oLabel, frac), trackColor); d < 30 {
+			t.Fatalf("overlap segment at %.3f not highlighted (diff=%d)", frac, d)
+		}
 	}
-	if d := colorDiff(sampleTrack(oLabel, 0.80), trackColor); d > 20 {
-		t.Fatalf("overlap outside 0.80 should match track (diff=%d)", d)
+	for _, frac := range []float32{0.10, 0.80} {
+		if d := colorDiff(sampleTrack(oLabel, frac), trackColor); d > 20 {
+			t.Fatalf("overlap outside %.2f should match track (diff=%d)", frac, d)
+		}
 	}
 }
 
@@ -657,6 +668,53 @@ func TestIUIDump48Screenshots(t *testing.T) {
 				count++
 			}
 		}
+	}
+	// 额外导出 3 张交互状态截图：清单勾选一半（浅、深）与交卷后的测验（浅）。
+	for _, th := range themes {
+		pal := testPalette(th.dark)
+		st := NewBlockState()
+		src := loadIntelligentSample(t, "checklist")
+		tt := ui.NewTester(func() {
+			theme.With(pal, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+					RenderLive(func() string { return src }, nil, st, RenderOptions{
+						Key: "shot-cl-half-" + th.name, PaneKey: "pane-cl-half-" + th.name,
+						Interactive: func() bool { return true }, ReducedMotion: true,
+					})
+				})
+			})
+		}, 760, 1020)
+		tt.Frame()
+		st.SetValue("done", []any{"tests", "rollback", "monitor"})
+		tt.Frame()
+		savePNG(t, filepath.Join(outDir, fmt.Sprintf("checklist_half_760_%s.png", th.name)), tt.Image())
+		tt.Close()
+		count++
+	}
+	{
+		pal := testPalette(false)
+		st := NewBlockState()
+		src := loadIntelligentSample(t, "quiz")
+		tt := ui.NewTester(func() {
+			theme.With(pal, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+					RenderLive(func() string { return src }, nil, st, RenderOptions{
+						Key: "shot-quiz-sub", PaneKey: "pane-quiz-sub",
+						Interactive: func() bool { return true }, ReducedMotion: true,
+					})
+				})
+			})
+		}, 760, 1080)
+		tt.Frame()
+		for _, ans := range []string{"堪培拉", "尼罗河", "马里亚纳海沟", "秘鲁", "冰岛"} {
+			_ = tt.Click(ans)
+			tt.Frame()
+		}
+		_ = tt.Click("交卷计分")
+		tt.Frame()
+		savePNG(t, filepath.Join(outDir, "quiz_submitted_760_light.png"), tt.Image())
+		tt.Close()
+		count++
 	}
 	t.Logf("dumped %d screenshots to %s", count, outDir)
 }

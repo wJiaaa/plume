@@ -1,7 +1,7 @@
 <Card title="复利增长模拟器" subtitle="拖动滑杆实时重算期末总额与增长曲线">
   <State principal={10000} rate={6} years={10} />
   <Calc total={round(principal * pow(1 + rate / 100, years), 0)} gain={total - principal} multiple={round(total / max(1, principal), 2)} />
-  <Calc points={map(range(1, 10), i, {y:"第" + round(i * years / 10, 0) + "年", v:round(principal * pow(1 + rate / 100, i * years / 10), 0)})} />
+  <Calc points={map(range(0, years), i, {y:"第" + i + "年", v:round(principal * pow(1 + rate / 100, i), 0)})} />
   <Text size="sm" tone="muted">说明：按年度复利估算，不含通胀与税费。</Text>
   <Grid cols={2}>
     <Stat label="期末总额" value={num(total, 0)} unit="元" />

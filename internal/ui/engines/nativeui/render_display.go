@@ -103,9 +103,9 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 	lblFn := func() string { return propString(readNode().Props, "label", "title") }
 	valFn := func() string {
 		cur := readNode()
-		val := propString(cur.Props, "value")
+		val := formatNumericText(propString(cur.Props, "value"))
 		if unit := propString(cur.Props, "unit"); unit != "" {
-			return val + " " + unit
+			return formatUnitValue(val, unit)
 		}
 		return val
 	}
@@ -421,9 +421,11 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 			ui.Show(func() bool { return lblFn() != "" }, func() {
 				ui.Text(lblFn).Style(s.FontSize(theme.FontSmall), s.TextColor(mutedCol), s.MinWidth(0))
 			})
-			ui.Text(func() string { return fmt.Sprintf("%d%%", progressPercent(targetFn())) }).Style(
-				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol), s.NoShrink(true),
-			)
+			ui.Show(func() bool { return !targetFn().hasFrom }, func() {
+				ui.Text(func() string { return fmt.Sprintf("%d%%", progressPercent(targetFn())) }).Style(
+					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol), s.NoShrink(true),
+				)
+			})
 		})
 		bar = ui.Box().Style(s.Width(s.Fill), s.Height(8))
 		theme.RepaintOn(bar, pal)

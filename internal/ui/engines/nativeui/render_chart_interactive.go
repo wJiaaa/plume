@@ -81,7 +81,7 @@ func formatChartSelectedReadout(xLabel string, yKeys []string, seriesVals [][]fl
 		return ""
 	}
 	if len(yKeys) == 1 {
-		return fmt.Sprintf("%s %s%s", xLabel, formatAny(seriesVals[0][idx]), unit)
+		return fmt.Sprintf("%s %s", xLabel, formatUnitValue(formatGroupedNumber(seriesVals[0][idx], 0, false), unit))
 	}
 	return formatChartPointSummary(xLabel, yKeys, seriesVals, idx, unit)
 }
@@ -101,10 +101,151 @@ func formatChartPointSummary(xLabel string, yKeys []string, seriesVals [][]float
 			b.WriteString(yk)
 			b.WriteString(": ")
 		}
-		b.WriteString(formatAny(seriesVals[si][idx]))
-		b.WriteString(unit)
+		b.WriteString(formatUnitValue(formatGroupedNumber(seriesVals[si][idx], 0, false), unit))
 	}
 	return b.String()
+}
+
+func pieTotals(values []float64) (safe []float64, total, displayTotal float64) {
+	safe = make([]float64, len(values))
+	for i, v := range values {
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+			safe[i] = v
+			total += v
+		}
+	}
+	displayTotal = total
+	if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
+		total = 1
+		displayTotal = 0
+	}
+	return safe, total, displayTotal
+}
+
+func formatPieReadout(m *chartRenderModel, idx int) string {
+	if m == nil || len(m.data.seriesVals) == 0 || idx < 0 || idx >= len(m.data.xLabels) {
+		return ""
+	}
+	safe, total, _ := pieTotals(m.data.seriesVals[0])
+	pct := int(math.Round(safe[idx] / total * 100))
+	return fmt.Sprintf("%s · %s (%d%%)", m.data.xLabels[idx], formatUnitValue(formatGroupedNumber(safe[idx], 0, false), m.unit), pct)
+}
+
+func formatPieReadoutSpans(pal theme.Palette, m *chartRenderModel, idx int) []ui.Span {
+	if m == nil || len(m.data.seriesVals) == 0 || idx < 0 || idx >= len(m.data.xLabels) {
+		return nil
+	}
+	safe, total, _ := pieTotals(m.data.seriesVals[0])
+	pct := int(math.Round(safe[idx] / total * 100))
+	val := s.Of(s.TextColor(pal.Ink), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"))
+	return []ui.Span{
+		{Text: m.data.xLabels[idx] + " · ", Style: s.Of(s.TextColor(pal.InkMuted))},
+		{Text: formatUnitValue(formatGroupedNumber(safe[idx], 0, false), m.unit), Style: val},
+		{Text: fmt.Sprintf(" (%d%%)", pct), Style: s.Of(s.TextColor(pal.InkMuted), s.FontFeatures("tnum"))},
+	}
+}
+
+func formatChartReadoutSpans(pal theme.Palette, m *chartRenderModel, idx int) []ui.Span {
+	if m == nil || idx < 0 || len(m.data.seriesVals) == 0 || idx >= len(m.data.seriesVals[0]) {
+		return nil
+	}
+	muted := s.Of(s.TextColor(pal.InkMuted))
+	val := s.Of(s.TextColor(pal.Ink), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"))
+	if len(m.data.yKeys) == 1 {
+		return []ui.Span{{Text: m.data.xLabels[idx] + " ", Style: muted}, {Text: formatUnitValue(formatGroupedNumber(m.data.seriesVals[0][idx], 0, false), m.unit), Style: val}}
+	}
+	spans := []ui.Span{{Text: m.data.xLabels[idx], Style: muted}}
+	for si, yk := range m.data.yKeys {
+		if idx >= len(m.data.seriesVals[si]) {
+			continue
+		}
+		spans = append(spans,
+			ui.Span{Text: " · " + yk + ": ", Style: muted},
+			ui.Span{Text: formatUnitValue(formatGroupedNumber(m.data.seriesVals[si][idx], 0, false), m.unit), Style: val},
+		)
+	}
+	return spans
+}
+
+func chartAriaLabel(title, readout string) string {
+	switch {
+	case title != "" && readout != "":
+		return title + "，" + readout
+	case title != "":
+		return title
+	case readout != "":
+		return readout
+	default:
+		return "图表"
+	}
+}
+
+func attachCartesianSelection(
+	area ui.Element,
+	getXs func() []float32,
+	hoverSelIdx *ui.Signal[int],
+	selDisplayIdx func() int,
+	commitSel func(int),
+) {
+	hitAt := func(x float32) int {
+		b := area.Bounds()
+		xs := getXs()
+		if b.W <= 0 || len(xs) == 0 {
+			return -1
+		}
+		return chart.Nearest(xs, max(float32(0), min(float32(1), x/b.W)))
+	}
+	area.Focusable().OnPointer(func(e ui.PointerEvent) {
+		idx := hitAt(e.X)
+		if idx < 0 {
+			return
+		}
+		switch e.Kind {
+		case ui.PointerMove:
+			if e.Pointer != ui.PointerTouch && hoverSelIdx.Peek() != idx {
+				hoverSelIdx.Set(idx)
+			}
+		case ui.PointerPress:
+			if e.Button == 0 {
+				hoverSelIdx.Set(-1)
+				commitSel(idx)
+			}
+		case ui.PointerRelease:
+			if e.Pointer == ui.PointerTouch {
+				hoverSelIdx.Set(-1)
+				commitSel(idx)
+			}
+		}
+	}).OnHover(func(in bool) {
+		if !in && hoverSelIdx.Peek() != -1 {
+			hoverSelIdx.Set(-1)
+		}
+	}).OnKey(func(k ui.KeyEvent) bool {
+		xs := getXs()
+		if len(xs) == 0 {
+			return false
+		}
+		cur := ui.Untrack(selDisplayIdx)
+		if cur < 0 {
+			cur = len(xs) - 1
+		}
+		next := cur
+		switch k.Key {
+		case ui.KeyLeft:
+			next = max(0, cur-1)
+		case ui.KeyRight:
+			next = min(len(xs)-1, cur+1)
+		case ui.KeyHome:
+			next = 0
+		case ui.KeyEnd:
+			next = len(xs) - 1
+		default:
+			return false
+		}
+		hoverSelIdx.Set(-1)
+		commitSel(next)
+		return true
+	})
 }
 
 func drawVerticalDashedGuide(painter *ui.Painter, x, y0, y1 float32, col s.Color) {
@@ -123,10 +264,10 @@ func renderCartesianChartNative(
 	readModel func() *chartRenderModel,
 	isEnterReduced func() bool,
 	isUserReduced func() bool,
-	hoverReadout *ui.Signal[string],
 	hoverSelIdx *ui.Signal[int],
 	selDisplayIdx func() int,
 	commitSel func(int),
+	ariaLabelFn func() string,
 ) {
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	axes := chart.Axes{
@@ -139,12 +280,13 @@ func renderCartesianChartNative(
 	}
 
 	chart.Plot(axes, func(area ui.Element) {
+		area.Label(ariaLabelFn)
 		theme.RepaintOn(area, pal)
 		if initModel.kind == "line" || initModel.kind == "area" {
 			renderLineAreaPlot(area, pal, initModel, readModel, isEnterReduced, isUserReduced, hoverSelIdx, selDisplayIdx, commitSel)
 			return
 		}
-		renderBarPlot(area, pal, initModel, readModel, isEnterReduced, hoverReadout)
+		renderBarPlot(area, pal, initModel, readModel, isEnterReduced, hoverSelIdx, selDisplayIdx, commitSel)
 	}).Key(key+"-plot").Style(s.Width(s.Fill), s.Height(initModel.height))
 }
 
@@ -251,63 +393,7 @@ func renderLineAreaPlot(
 		moveDotTo(curIdx)
 	})
 
-	hitAt := func(x float32) int {
-		b := area.Bounds()
-		if b.W <= 0 || len(xs) == 0 {
-			return -1
-		}
-		return chart.Nearest(xs, max(float32(0), min(float32(1), x/b.W)))
-	}
-	area.Focusable().OnPointer(func(e ui.PointerEvent) {
-		idx := hitAt(e.X)
-		if idx < 0 {
-			return
-		}
-		switch e.Kind {
-		case ui.PointerMove:
-			if e.Pointer != ui.PointerTouch && hoverSelIdx.Peek() != idx {
-				hoverSelIdx.Set(idx)
-			}
-		case ui.PointerPress:
-			if e.Button == 0 {
-				hoverSelIdx.Set(-1)
-				commitSel(idx)
-			}
-		case ui.PointerRelease:
-			if e.Pointer == ui.PointerTouch {
-				hoverSelIdx.Set(-1)
-				commitSel(idx)
-			}
-		}
-	}).OnHover(func(in bool) {
-		if !in && hoverSelIdx.Peek() != -1 {
-			hoverSelIdx.Set(-1)
-		}
-	}).OnKey(func(k ui.KeyEvent) bool {
-		if len(xs) == 0 {
-			return false
-		}
-		cur := ui.Untrack(selDisplayIdx)
-		if cur < 0 {
-			cur = len(xs) - 1
-		}
-		next := cur
-		switch k.Key {
-		case ui.KeyLeft:
-			next = max(0, cur-1)
-		case ui.KeyRight:
-			next = min(len(xs)-1, cur+1)
-		case ui.KeyHome:
-			next = 0
-		case ui.KeyEnd:
-			next = len(xs) - 1
-		default:
-			return false
-		}
-		hoverSelIdx.Set(-1)
-		commitSel(next)
-		return true
-	})
+	attachCartesianSelection(area, func() []float32 { return xs }, hoverSelIdx, selDisplayIdx, commitSel)
 
 	readProg := newChartEntranceLoop(area, chartLineEnterDuration, isEnterReduced)
 	area.Draw(func(painter *ui.Painter, rect ui.Rect) {
@@ -368,34 +454,33 @@ func renderPieChartNative(
 	key string,
 	readModel func() *chartRenderModel,
 	isEnterReduced func() bool,
-	hoverReadout *ui.Signal[string],
+	hoverSelIdx *ui.Signal[int],
+	selDisplayIdx func() int,
+	commitSel func(int),
+	ariaLabelFn func() string,
 ) {
 	initModel := ui.Untrack(readModel)
 	labels := initModel.data.xLabels
-	values := initModel.data.seriesVals[0]
 	unit := initModel.unit
 	height := initModel.height
-	safeVals := make([]float64, len(values))
-	total := 0.0
-	for i, v := range values {
-		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
-			safeVals[i] = v
-			total += v
-		}
-	}
+	safeVals, total, displayTotal := pieTotals(initModel.data.seriesVals[0])
 	slices := chart.Pie(safeVals, 0.022)
-	displayTotal := total
-	if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
-		total = 1
-		displayTotal = 0
-	}
 	ringDim := min(height, 184)
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	hoveredIdx := ui.NewSignal(-1)
+	activeIdx := ui.Untrack(selDisplayIdx)
+	toggleCommit := func(idx int) {
+		hoverSelIdx.Set(-1)
+		curSel := ui.Untrack(selDisplayIdx)
+		if curSel == idx {
+			commitSel(-1)
+			return
+		}
+		commitSel(idx)
+	}
 
 	ui.Row().Key(key+"-pie").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space20), s.Wrap(true)).Children(func() {
-		pie := ui.Box().Style(s.Width(ringDim), s.Height(ringDim), s.NoShrink(true))
+		pie := ui.Box().Style(s.Width(ringDim), s.Height(ringDim), s.NoShrink(true)).Label(ariaLabelFn)
 		theme.RepaintOn(pie, pal)
 		firstModel := true
 		ui.Watch(readModel, func(next, _ *chartRenderModel) {
@@ -406,37 +491,17 @@ func renderPieChartNative(
 			if next == nil || next.scaleKey != initModel.scaleKey || len(next.data.seriesVals) == 0 {
 				return
 			}
-			total = 0
-			for i, v := range next.data.seriesVals[0] {
-				if i < len(safeVals) {
-					if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
-						safeVals[i] = v
-						total += v
-					} else {
-						safeVals[i] = 0
-					}
-				}
-			}
+			safeVals, total, displayTotal = pieTotals(next.data.seriesVals[0])
 			slices = chart.Pie(safeVals, 0.022)
-			displayTotal = total
-			if total <= 0 || math.IsNaN(total) || math.IsInf(total, 0) {
-				total = 1
-				displayTotal = 0
-			}
 			pie.Repaint()
 		})
-		firstPieHover := true
-		ui.Watch(hoveredIdx.Get, func(idx, _ int) {
-			if firstPieHover {
-				firstPieHover = false
+		firstPieAct := true
+		ui.Watch(selDisplayIdx, func(idx, _ int) {
+			if firstPieAct {
+				firstPieAct = false
 				return
 			}
-			if idx >= 0 && idx < len(labels) {
-				pct := int(math.Round(max(0.0, safeVals[idx]) / total * 100))
-				hoverReadout.Set(fmt.Sprintf("%s · %s%s (%d%%)", labels[idx], formatAny(safeVals[idx]), unit, pct))
-			} else {
-				hoverReadout.Set("")
-			}
+			activeIdx = idx
 			pie.Repaint()
 		})
 
@@ -449,16 +514,31 @@ func renderPieChartNative(
 			inner := outer * 0.64
 			dx := e.X - b.W/2
 			dy := e.Y - b.H/2
-			if idx, ok := chart.SliceAt(slices, dx, dy, inner*0.85, outer*1.12); ok {
-				if hoveredIdx.Peek() != idx {
-					hoveredIdx.Set(idx)
+			idx, ok := chart.SliceAt(slices, dx, dy, inner*0.85, outer*1.12)
+			switch e.Kind {
+			case ui.PointerMove:
+				if e.Pointer == ui.PointerTouch {
+					return
 				}
-			} else if hoveredIdx.Peek() != -1 {
-				hoveredIdx.Set(-1)
+				if ok {
+					if hoverSelIdx.Peek() != idx {
+						hoverSelIdx.Set(idx)
+					}
+				} else if hoverSelIdx.Peek() != -1 {
+					hoverSelIdx.Set(-1)
+				}
+			case ui.PointerPress:
+				if e.Button == 0 && ok {
+					toggleCommit(idx)
+				}
+			case ui.PointerRelease:
+				if e.Pointer == ui.PointerTouch && ok {
+					toggleCommit(idx)
+				}
 			}
 		}).OnHover(func(in bool) {
-			if !in && hoveredIdx.Peek() != -1 {
-				hoveredIdx.Set(-1)
+			if !in && hoverSelIdx.Peek() != -1 {
+				hoverSelIdx.Set(-1)
 			}
 		})
 
@@ -471,7 +551,7 @@ func renderPieChartNative(
 			inner := outer * 0.64
 			prog := readProg()
 			sweepEnd := float64(prog) * 2 * math.Pi
-			hov := hoveredIdx.Peek()
+			hov := activeIdx
 
 			// 用闭合圆环描边绘制柔和底层轨道（避开 chart.Sector 2π 整圆退化），使扇区间隙自然透出柔灰底轨而非深暗硬缝。
 			midR := (inner + outer) * 0.5
@@ -497,7 +577,6 @@ func renderPieChartNative(
 				if hov >= 0 {
 					if hov == i {
 						col = chartHighlightColor(col, cur.DarkMix)
-						// 固定内径、同心平滑外扩 4.5px，聚焦醒目且消除内壁月牙裂缝。
 						sOuter = outer + 4.5
 					} else {
 						col = col.Alpha(0.28)
@@ -506,8 +585,7 @@ func renderPieChartNative(
 				painter.FillPath(chart.Sector(cx, cy, inner, sOuter, vis), col)
 			}
 
-			// 环心动态文字：悬停时显示当前项数值与占比，静息态显示合计值。
-			valStr := formatAny(displayTotal) + unit
+			valStr := formatUnitValue(formatGroupedNumber(displayTotal, 0, false), unit)
 			subStr := ""
 			if hov >= 0 && hov < len(labels) {
 				pct := int(math.Round(max(0.0, safeVals[hov]) / total * 100))
@@ -536,9 +614,8 @@ func renderPieChartNative(
 					s.Align(s.Center), s.Gap(theme.Space8), s.Padding(3, 6), s.Radius(6),
 					s.Dynamic(func() s.Attr {
 						cur := pal.Get()
-						hov := hoveredIdx.Get()
-						// 必须显式传入 set=true 的零透明度色（而非零值 s.Color{}），
-						// 否则 MyGo Transition(Colors:true) 在移出时不会把背景色归零导致悬停底色残留。
+						hov := selDisplayIdx()
+						// 显式传入 set=true 的零透明度色，避免 MyGo Transition 移出时残留悬停底色。
 						bg := cur.Accent.Alpha(0)
 						op := float32(1)
 						if hov >= 0 {
@@ -552,15 +629,15 @@ func renderPieChartNative(
 					}),
 				).OnHover(func(in bool) {
 					if in {
-						hoveredIdx.Set(idx)
-					} else if hoveredIdx.Peek() == idx {
-						hoveredIdx.Set(-1)
+						hoverSelIdx.Set(idx)
+					} else if hoverSelIdx.Peek() == idx {
+						hoverSelIdx.Set(-1)
 					}
-				})
+				}).OnClick(func() { toggleCommit(idx) })
 				row.Children(func() {
 					ui.Box().Style(s.Width(9), s.Height(9), s.Radius(4.5), s.Background(chartSeriesColorOf(pal, idx)), s.NoShrink(true))
 					ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.TextColor(inkCol), s.Grow(1), s.MinWidth(0), s.SingleLine(true))
-					ui.Text(fmt.Sprintf("%s%s (%d%%)", formatAny(safeVals[idx]), unit, pct)).Style(
+					ui.Text(fmt.Sprintf("%s (%d%%)", formatUnitValue(formatGroupedNumber(safeVals[idx], 0, false), unit), pct)).Style(
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol), s.SingleLine(true),
 					)
 				})

@@ -17,6 +17,7 @@ type evalContext struct {
 	stateVars      map[string]bool // 记录由 <State> 声明的变量名，防止未写 default 的同名控件覆盖初始值
 	addedDef       bool
 	calcNames      map[string]bool // 按变量名去重统计 <Calc> 声明，避免 <Each> 循环行重复计数
+	chartNames     map[string]bool // 记录已求值的命名图表，仅补进按钮 CalcScope，不写入表单值
 	selectedPoints map[string]int
 }
 
@@ -50,9 +51,10 @@ func mergeScopes(maps ...map[string]any) map[string]any {
 
 func resolveStrictBlock(blk *Block, values map[string]any) ([]*ResolvedNode, error) {
 	ec := &evalContext{
-		budget:   newEvalBudget(MaxEvalSteps),
-		values:   values,
-		defaults: map[string]any{},
+		budget:     newEvalBudget(MaxEvalSteps),
+		values:     values,
+		defaults:   map[string]any{},
+		chartNames: map[string]bool{},
 	}
 	nodeCount := 0
 	return ec.expandNodes(blk.Roots, mergeScopes(blk.Data, values), blk.Data, nil, nil, &nodeCount, 0, "", "")
@@ -92,6 +94,7 @@ func ResolveBlockLenientSelected(blk *Block, values map[string]any, selected map
 			values:         values,
 			stateVars:      stateVars,
 			calcNames:      map[string]bool{},
+			chartNames:     map[string]bool{},
 			selectedPoints: selected,
 		}
 		scope := mergeScopes(blk.Data, defaults, values)
@@ -165,17 +168,6 @@ func (ec *evalContext) recordDefault(name string, val any) {
 			ec.addedDef = true
 		}
 	}
-}
-
-func cloneScopeMap(src map[string]any) map[string]any {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make(map[string]any, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
 }
 
 func propKeysInOrder(n *Node) []string {
@@ -258,6 +250,10 @@ func (ec *evalContext) expandNodes(
 		ec.collectControlDefault(rn)
 		if rn.Type == CompChart {
 			if name := propString(rn.Props, "name"); name != "" && !isForbiddenPropName(name) {
+				if ec.chartNames == nil {
+					ec.chartNames = map[string]bool{}
+				}
+				ec.chartNames[name] = true
 				scope[name] = buildChartRef(rn.Props, rn.Path, ec.selectedPoints)
 			}
 		}
@@ -299,7 +295,7 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 	if n.Type == CompButton {
 		rn.DataScope = dataScope
 		rn.LocalScope = cloneScopeMap(localScope)
-		rn.CalcScope = cloneScopeMap(calcScope)
+		rn.CalcScope = mergeChartRefs(calcScope, scope, ec.chartNames)
 	}
 	for _, k := range propKeysInOrder(n) {
 		pv := n.Props[k]

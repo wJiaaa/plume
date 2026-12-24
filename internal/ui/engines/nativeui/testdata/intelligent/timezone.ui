@@ -1,13 +1,13 @@
 <Card title="跨时区会议时间对比" subtitle="统一换算到北京时间 00:00–24:00 轴，跨零点自动折回两段">
   <State meetingHour={21} />
-  <Calc endHour={meetingHour + 2} overlapStart={21} overlapEnd={23} />
+  <Calc endHour={meetingHour + 2} overlapStart={max(17, 22)} overlapEnd={min(25, 30)} />
   <Text size="sm" tone="muted">北京（UTC+8）、伦敦（UTC+0）、纽约（UTC-5）可参会时段：</Text>
   <Progress label="北京工作时段（09:00–18:00）" from={9} value={18} max={24} tone="accent" />
   <Progress label="伦敦工作时段（北京 17:00–次日 01:00）" from={17} value={25} max={24} tone="success" />
   <Progress label="纽约工作时段（北京 22:00–次日 06:00）" from={22} value={30} max={24} tone="warning" />
   <Divider label="推荐重叠窗口" />
-  <Progress label="三地推荐会议（北京 22:00–23:00）" from={22} value={23} max={24} tone="accent" />
+  <Progress label="伦敦与纽约重叠（北京 22:00–次日 01:00）" from={overlapStart} value={overlapEnd} max={24} tone="accent" />
   <Slider name="meetingHour" label="模拟北京开会时间" min={16} max={23} step={1} unit=":00" />
   <Progress label={"模拟 2 小时会议（" + meetingHour + ":00–" + (endHour >= 24 ? "次日 " + (endHour - 24) : endHour) + ":00）"} from={meetingHour} value={endHour} max={24} tone={endHour > 24 ? "danger" : "success"} />
-  <Text size="sm" tone="muted">建议优先选择北京 21:00–23:00（伦敦 13:00–15:00，纽约 08:00–10:00），兼顾三地作息。</Text>
+  <Text size="sm" tone="muted">建议选择北京 22:00–23:00（伦敦 14:00–15:00，纽约 09:00–10:00）；北京与纽约无工作时段交集，北京需晚间参会。</Text>
 </Card>

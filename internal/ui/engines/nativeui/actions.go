@@ -6,6 +6,32 @@ import (
 	"strings"
 )
 
+func cloneScopeMap(src map[string]any) map[string]any {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+// mergeChartRefs 将当前作用域内已登记的命名图表引用补进按钮私有 CalcScope，
+// 避免污染共享 calcScope 或写入持久化表单值 merged。
+func mergeChartRefs(calcScope, scope map[string]any, chartNames map[string]bool) map[string]any {
+	out := cloneScopeMap(calcScope)
+	for name := range chartNames {
+		if val, ok := scope[name]; ok {
+			if out == nil {
+				out = make(map[string]any, len(chartNames))
+			}
+			out[name] = val
+		}
+	}
+	return out
+}
+
 // ExecuteAction 解析并原子执行 <Button do="..."> 本地动作脚本，返回是否产生实际状态变更。
 // 单次最多执行 MaxActionStmts 条语句、共享 MaxEvalSteps 步数预算、总状态变量不超过 MaxStateVars；
 // 任意语句校验或求值失败时直接返回错误，不写入半截脏状态。

@@ -11,6 +11,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // 硬门限常量：任一越界一律整块退回或报致命错误，绝不静默截断。
@@ -512,4 +513,87 @@ func propFloat(props map[string]any, fallback float64, keys ...string) float64 {
 		}
 	}
 	return fallback
+}
+
+// formatNumericText 仅对纯十进制数字串的整数部分（>=4 位）插入千分位，已格式化或非数字串原样返回。
+func formatNumericText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, ",eE") {
+		return raw
+	}
+	neg := false
+	num := s
+	if strings.HasPrefix(num, "-") {
+		neg = true
+		num = num[1:]
+	}
+	intPart, fracPart, hasFrac := strings.Cut(num, ".")
+	if intPart == "" {
+		return raw
+	}
+	for i := 0; i < len(intPart); i++ {
+		if intPart[i] < '0' || intPart[i] > '9' {
+			return raw
+		}
+	}
+	if hasFrac {
+		for i := 0; i < len(fracPart); i++ {
+			if fracPart[i] < '0' || fracPart[i] > '9' {
+				return raw
+			}
+		}
+	}
+	if len(intPart) < 4 {
+		return s
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	for i := 0; i < len(intPart); i++ {
+		if i > 0 && (len(intPart)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(intPart[i])
+	}
+	if hasFrac {
+		b.WriteByte('.')
+		b.WriteString(fracPart)
+	}
+	return b.String()
+}
+
+// unitNeedsSpace 判断单位前是否插入窄间距：中文或英文单词单位留空格，%、° 及单字母缩写不留。
+func unitNeedsSpace(unit string) bool {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return false
+	}
+	first := []rune(u)[0]
+	switch first {
+	case '%', '°', '℃', '℉', '‰', ':', '\'', '"', '/':
+		return false
+	}
+	asciiLetters := 0
+	for _, r := range u {
+		if unicode.Is(unicode.Han, r) {
+			return true
+		}
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			asciiLetters++
+		}
+	}
+	return asciiLetters >= 2
+}
+
+// formatUnitValue 统一拼接数值与单位，处理千分位调用方传入的 numText 与单位前间距。
+func formatUnitValue(numText, unit string) string {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return numText
+	}
+	if unitNeedsSpace(u) {
+		return numText + " " + u
+	}
+	return numText + u
 }

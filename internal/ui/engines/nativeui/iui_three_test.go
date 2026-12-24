@@ -11,6 +11,331 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func TestIUIChartButtonInStackReadsPointRef(t *testing.T) {
+	src := `<Card title="栈外按钮引用图表">
+  <State picked="" />
+  <Stack>
+    <Chart name="p" title="销量" kind="area" x="day" y="n" height="180" data={[{day:"12/14",n:42},{day:"12/15",n:61},{day:"12/16",n:68},{day:"12/17",n:96}]} />
+  </Stack>
+  <Button label="解释节点" send="解释 {p.label}：{p.value}" />
+  <Button label="记录节点" do={picked = p.label} />
+</Card>`
+	st := NewBlockState()
+	pal := testPalette(false)
+	var sentDisplay, sentModel string
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key: "stack-chart-btn", PaneKey: "pane-stack-chart-btn",
+				Interactive: func() bool { return true }, CanSend: func() bool { return true }, ReducedMotion: true,
+				OnSend: func(display, model string) bool {
+					sentDisplay, sentModel = display, model
+					return true
+				},
+			})
+		})
+	}, 600, 420)
+	defer tt.Close()
+
+	tt.Frame()
+	rFirst, ok1 := tt.Find("12/14")
+	rLast, ok2 := tt.Find("12/17")
+	if !ok1 || !ok2 {
+		t.Fatalf("axis labels missing: %q", tt.Texts())
+	}
+	cx0 := rFirst.X + rFirst.W/2
+	cx3 := rLast.X + rLast.W/2
+	tt.ClickAt(ui.Point{X: cx0 + (cx3-cx0)*(2.0/3.0), Y: rFirst.Y - 60})
+	tt.Frame()
+
+	if err := tt.Click("记录节点"); err != nil {
+		t.Fatalf("click do button failed: %v", err)
+	}
+	tt.Frame()
+	if got := formatAny(st.Value("picked")); got != "12/16" {
+		t.Fatalf("do={picked = p.label} expected 12/16, got %q", got)
+	}
+	if err := tt.Click("解释节点"); err != nil {
+		t.Fatalf("click send button failed: %v", err)
+	}
+	tt.Frame()
+	if !strings.Contains(sentDisplay, "12/16") || !strings.Contains(sentDisplay, "68") {
+		t.Fatalf("send display missing chart ref: display=%q model=%q", sentDisplay, sentModel)
+	}
+	if !strings.Contains(sentModel, "12/16") || !strings.Contains(sentModel, "68") {
+		t.Fatalf("send model missing chart ref: display=%q model=%q", sentDisplay, sentModel)
+	}
+}
+
+func TestIUICheckDynamicPropsAndCommitSelKey(t *testing.T) {
+	src := `<Card title="动态属性">
+  <State cat="a" picked={[]} dis={false} />
+  <Button label="切到B" do={cat = "b"} />
+  <Button label="禁用勾选" do={dis = true} />
+  <Each items={cat == "a" ? [{v:"a1",l:"旧组甲"}] : [{v:"b1",l:"新组乙"}]} as="it">
+    <Check name="picked" value={it.v} disabled={dis}>{it.l}</Check>
+  </Each>
+</Card>`
+	st := NewBlockState()
+	interSig := ui.NewSignal(false)
+	pal := testPalette(false)
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key: "dyn-check", PaneKey: "pane-dyn-check",
+				Interactive: interSig.Get, ReducedMotion: true,
+			})
+		})
+	}, 480, 320)
+	defer tt.Close()
+
+	tt.Frame()
+	// 初始 Interactive=false 时点击无效。
+	_ = tt.Click("旧组甲")
+	tt.Frame()
+	if arr := toSlice(st.Value("picked")); len(arr) != 0 {
+		t.Fatalf("non-interactive check should ignore click, got %v", arr)
+	}
+	// Interactive=true 后可点。
+	interSig.Set(true)
+	tt.Frame()
+	_ = tt.Click("旧组甲")
+	tt.Frame()
+	if arr := toSlice(st.Value("picked")); len(arr) != 1 || formatAny(arr[0]) != "a1" {
+		t.Fatalf("expected [a1] after enabling interactive, got %v", arr)
+	}
+	// 切换 Each 数据后，第一行应写入新组 value=b1，而非旧组 a1。
+	_ = tt.Click("切到B")
+	tt.Frame()
+	_ = tt.Click("新组乙")
+	tt.Frame()
+	arr := toSlice(st.Value("picked"))
+	foundB1 := false
+	for _, it := range arr {
+		if formatAny(it) == "b1" {
+			foundB1 = true
+		}
+	}
+	if !foundB1 {
+		t.Fatalf("expected new group value b1 in picked, got %v", arr)
+	}
+	// disabled false -> true 后点击不再修改数组。
+	_ = tt.Click("禁用勾选")
+	tt.Frame()
+	before := len(toSlice(st.Value("picked")))
+	_ = tt.Click("新组乙")
+	tt.Frame()
+	if after := len(toSlice(st.Value("picked"))); after != before {
+		t.Fatalf("disabled check should not mutate value: before=%d after=%d", before, after)
+	}
+
+	// 同因校验：图表名变化但刻度不变时，commitSel 应写入新图表名。
+	chartSrc := func(name string) string {
+		return `<Card><Chart name="` + name + `" title="同名校验" kind="line" x="d" y="n" height="160" data={[{d:"A",n:10},{d:"B",n:20},{d:"C",n:30}]} /></Card>`
+	}
+	src2Sig := ui.NewSignal(chartSrc("c1"))
+	st2 := NewBlockState()
+	tt2 := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(src2Sig.Get, nil, st2, RenderOptions{
+				Key: "chart-rename", PaneKey: "pane-chart-rename",
+				Interactive: func() bool { return true }, ReducedMotion: true,
+			})
+		})
+	}, 480, 260)
+	defer tt2.Close()
+	tt2.Frame()
+	src2Sig.Set(chartSrc("c2"))
+	tt2.Frame()
+	ra, okA := tt2.Find("A")
+	if !okA {
+		t.Fatalf("chart label A not found: %q", tt2.Texts())
+	}
+	tt2.ClickAt(ui.Point{X: ra.X + ra.W/2, Y: ra.Y - 60})
+	tt2.Frame()
+	if idx, ok := st2.SelectedPoint("c2"); !ok || idx != 0 {
+		t.Fatalf("expected SelectedPoint(c2)=0, got %d (ok=%v, all=%v)", idx, ok, st2.SelectedPoints)
+	}
+	if _, ok := st2.SelectedPoint("c1"); ok {
+		t.Fatal("stale chart key c1 must not receive selection after rename")
+	}
+}
+
+func TestIUIProgressFromAndBorderlessTableGap(t *testing.T) {
+	src := `<Card title="进度与表格">
+  <Progress label="普通进度" value={50} max={100} />
+  <Progress label="区间进度" from={20} value={70} max={100} />
+  <Table columns={[{key:"item",label:"项"},{key:"amt",label:"金额",numeric:true},{key:"note",label:"备注"}]} rows={[{item:"预算",amt:17908,note:"含税"}]} />
+</Card>`
+	st := NewBlockState()
+	pal := testPalette(false)
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key: "prog-tbl", PaneKey: "pane-prog-tbl",
+				Interactive: func() bool { return true }, ReducedMotion: true,
+			})
+		})
+	}, 640, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	// 普通进度显示 50%，区间进度不显示第二个百分比。
+	pctCount := 0
+	for _, txt := range tt.Texts() {
+		if txt == "50%" {
+			pctCount++
+		}
+	}
+	if pctCount != 1 {
+		t.Fatalf("expected exactly one 50%% (only non-from progress), got %d in %q", pctCount, tt.Texts())
+	}
+	if !tt.HasText("17,908") {
+		t.Fatalf("numeric table cell should be grouped as 17,908: %q", tt.Texts())
+	}
+	// 表头与数据行右对齐列到下一左对齐列间距 >= 16px。
+	hAmt, ok1 := tt.Find("金额")
+	hNote, ok2 := tt.Find("备注")
+	dAmt, ok3 := tt.Find("17,908")
+	dNote, ok4 := tt.Find("含税")
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		t.Fatalf("table texts missing: %q", tt.Texts())
+	}
+	if gap := hNote.X - (hAmt.X + hAmt.W); gap < 15.5 {
+		t.Fatalf("table header right->left gap %.1f < 16", gap)
+	}
+	if gap := dNote.X - (dAmt.X + dAmt.W); gap < 15.5 {
+		t.Fatalf("table cell right->left gap %.1f < 16", gap)
+	}
+}
+
+func TestIUIStreamingStepsKeepExisting(t *testing.T) {
+	counts := map[string]int{}
+	nodeBuildHook = func(kind, path string) {
+		if kind == "step" {
+			counts[path]++
+		}
+	}
+	defer func() { nodeBuildHook = nil }()
+
+	srcSig := ui.NewSignal(`<Card title="流式步骤"><Steps current={1}><Step title="步骤一">说明一</Step></Steps></Card>`)
+	openSig := ui.NewSignal(true)
+	st := NewBlockState()
+	pal := testPalette(false)
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
+				Key: "stream-steps", PaneKey: "pane-stream-steps",
+				Interactive: func() bool { return true }, ReducedMotion: true,
+			})
+		})
+	}, 520, 320)
+	defer tt.Close()
+
+	tt.Frame()
+	if !tt.HasText("步骤一") {
+		t.Fatalf("initial step missing: %q", tt.Texts())
+	}
+	clear(counts)
+	srcSig.Set(`<Card title="流式步骤"><Steps current={1}><Step title="步骤一">说明一</Step><Step title="步骤二">说明二</Step></Steps></Card>`)
+	tt.Frame()
+	srcSig.Set(`<Card title="流式步骤"><Steps current={1}><Step title="步骤一">说明一</Step><Step title="步骤二">说明二</Step><Step title="步骤三">说明三</Step></Steps></Card>`)
+	tt.Frame()
+
+	if !tt.HasText("步骤二") || !tt.HasText("步骤三") {
+		t.Fatalf("appended steps missing: %q", tt.Texts())
+	}
+	for path, n := range counts {
+		if path == "0.0.0" && n > 0 {
+			t.Fatalf("existing step %s rebuilt %d times on append", path, n)
+		}
+		if n > 1 {
+			t.Fatalf("step %s rebuilt %d times on append", path, n)
+		}
+	}
+}
+
+func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
+	src := `<Card title="柱饼选点">
+  <Chart name="b" title="月度柱图" kind="bar" x="m" y="v" height="160" unit="元" data={[{m:"1月",v:1200},{m:"2月",v:2400},{m:"3月",v:3600}]} />
+  <Chart name="q" title="占比饼图" kind="pie" x="k" y="v" height="160" unit="M" data={[{k:"甲类",v:30},{k:"乙类",v:70}]} />
+</Card>`
+	st := NewBlockState()
+	pal := testPalette(false)
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key: "bar-pie", PaneKey: "pane-bar-pie",
+				Interactive: func() bool { return true }, ReducedMotion: true,
+			})
+		})
+	}, 640, 560)
+	defer tt.Close()
+	tt.Frame()
+
+	// 柱状图默认选中最后一点并带千分位与单位间距。
+	if !tt.HasText("3月 3,600 元") {
+		t.Fatalf("bar default last-point readout missing: %q", tt.Texts())
+	}
+	r1, ok1 := tt.Find("1月")
+	if !ok1 {
+		t.Fatalf("bar label 1月 missing: %q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: r1.X + r1.W/2, Y: r1.Y - 60})
+	tt.Frame()
+	if !tt.HasText("1月 1,200 元") {
+		t.Fatalf("bar click 1月 failed: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if !tt.HasText("2月 2,400 元") {
+		t.Fatalf("bar KeyRight failed: %q", tt.Texts())
+	}
+
+	// 饼图默认无选中，点击图例选中，再点取消。
+	if tt.HasText("甲类 · 30M (30%)") {
+		t.Fatalf("pie should have no readout by default: %q", tt.Texts())
+	}
+	if err := tt.Click("甲类"); err != nil {
+		t.Fatalf("click pie legend failed: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("甲类 · 30M (30%)") {
+		t.Fatalf("pie click legend should select 甲类: %q", tt.Texts())
+	}
+	if err := tt.Click("甲类"); err != nil {
+		t.Fatalf("re-click pie legend failed: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("甲类 · 30M (30%)") {
+		t.Fatalf("re-click pie legend should clear selection: %q", tt.Texts())
+	}
+
+	// 无障碍名称校验：绘图区保留图表标题。
+	hasBarAria, hasPieAria := false, false
+	for _, n := range tt.AccessAll() {
+		if strings.Contains(n.Name, "月度柱图") {
+			hasBarAria = true
+		}
+		if strings.Contains(n.Name, "占比饼图") {
+			hasPieAria = true
+		}
+	}
+	if !hasBarAria || !hasPieAria {
+		t.Fatalf("missing chart aria label: bar=%v pie=%v", hasBarAria, hasPieAria)
+	}
+
+	// 读数 spans 样式与单位间距核验。
+	m := &chartRenderModel{unit: "元", data: chartSeriesData{xLabels: []string{"12/20"}, yKeys: []string{"v"}, seriesVals: [][]float64{{17908}}}}
+	spans := formatChartReadoutSpans(pal, m, 0)
+	if len(spans) != 2 || spans[0].Text != "12/20 " || spans[1].Text != "17,908 元" {
+		t.Fatalf("unexpected readout spans: %+v", spans)
+	}
+	if unitNeedsSpace("%") || unitNeedsSpace("°") || unitNeedsSpace("M") || !unitNeedsSpace("人") || !unitNeedsSpace("元") || !unitNeedsSpace("t/s") {
+		t.Fatal("unitNeedsSpace rules violated")
+	}
+}
+
 func TestIUIEachCalcCountsByName(t *testing.T) {
 	src := `<Card title="循环派生值">
   <Each items={range(1, 70)} as="it">
