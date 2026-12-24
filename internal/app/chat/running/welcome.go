@@ -205,14 +205,18 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 	screenKey := fmt.Sprintf("welcome-screen-%d", welcomeShown)
 	var scSize ui.Reader[ui.Size]
 	viewportHMemo := ui.NewMemo(func() float32 {
-		// 优先读取同帧计算的舞台净高，避免拖面板高度、调窗高与并排↔堆叠切换首帧读到滞后一帧的 sc.Size()。
-		if h := a.resolveWelcomeViewportHeight(cp, winSize); h > 0 {
+		// 非分屏主窗格优先读取同帧响应式的舞台净高，避免拖面板高度、调窗高与并排↔堆叠切换晚一帧，
+		// 也避免非响应式的 cp.StageH 静态字段短路响应式依赖导致 Resize 后欢迎页卡在旧高度。
+		if h := a.liveWelcomeViewportHeight(cp); h > 0 {
 			return h
 		}
 		if scSize != nil {
 			if h := scSize.Get().Height; h > 0 {
 				return h
 			}
+		}
+		if h := a.resolveWelcomeViewportHeight(cp, winSize); h > 0 {
+			return h
 		}
 		return draft.WelcomeLastH
 	})
@@ -298,21 +302,25 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 	})
 }
 
-// resolveWelcomeViewportHeight 在新挂载首帧 sc.Size().Height 尚未提交（为 0）时，
-// 按「当前帧舞台净高 → 同窗格历史高度 → 窗口净高」优先级提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
-func (a *view) resolveWelcomeViewportHeight(cp *state.ChatPane, winSize ui.Reader[ui.Size]) float32 {
-	if cp != nil && cp.StageH > 0 {
-		return cp.StageH
-	}
+func (a *view) liveWelcomeViewportHeight(cp *state.ChatPane) float32 {
 	if cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
 		if a.app.ChatSplit.LiveStageH != nil {
 			if h := a.app.ChatSplit.LiveStageH(); h > 0 {
 				return h
 			}
 		}
-		if a.app.ChatSplit.StageH > 0 {
-			return a.app.ChatSplit.StageH
-		}
+	}
+	return 0
+}
+
+// resolveWelcomeViewportHeight 在新挂载首帧 sc.Size().Height 尚未提交（为 0）且无 LiveStageH 时，
+// 按「同窗格历史高度 → 主舞台静态高度 → 窗口净高」优先级提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
+func (a *view) resolveWelcomeViewportHeight(cp *state.ChatPane, winSize ui.Reader[ui.Size]) float32 {
+	if cp != nil && cp.StageH > 0 {
+		return cp.StageH
+	}
+	if (cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit())) && a.app.ChatSplit.StageH > 0 {
+		return a.app.ChatSplit.StageH
 	}
 	if cp != nil && cp.PaneRect.H > 0 {
 		return cp.PaneRect.H
