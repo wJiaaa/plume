@@ -28283,13 +28283,13 @@ func (msgs Messages) RichUiSettingsLimits() string {
 	return Catalog.Format(msgs.locale, "richUiSettingsLimits", nil)
 }
 
-// RichUiStreaming says "正在构建原生界面…"
+// RichUiStreaming says "正在生成界面…"
 // in the language the app shows.
 func RichUiStreaming() string {
 	return Catalog.Say("richUiStreaming", nil)
 }
 
-// RichUiStreaming says "正在构建原生界面…"
+// RichUiStreaming says "正在生成界面…"
 // in the language of msgs.
 func (msgs Messages) RichUiStreaming() string {
 	return Catalog.Format(msgs.locale, "richUiStreaming", nil)
