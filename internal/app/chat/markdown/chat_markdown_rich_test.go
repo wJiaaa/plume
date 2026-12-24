@@ -287,10 +287,13 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 	tt.Frame()
 
 	if len(diags) == 0 {
-		t.Fatalf("坏 ```ui 块应退源码并上报诊断条目")
+		t.Fatalf("修补后的坏 ```ui 块应上报诊断条目")
 	}
-	if !tt.HasText(`<Card><Button send="ok">确定</Button>`) {
-		t.Fatalf("坏块应退回原始源码显示，texts=%q", tt.Texts())
+	if !tt.HasText("确定") {
+		t.Fatalf("可修补坏块应渲染出「确定」按钮，texts=%q", tt.Texts())
+	}
+	if tt.HasText(`<Card><Button send="ok">确定</Button>`) {
+		t.Fatalf("可修补坏块不应退回原始源码显示，texts=%q", tt.Texts())
 	}
 	// 点击已中断回复中的按钮不应触发发送。
 	if r, ok := tt.Find("触发"); ok {
@@ -299,6 +302,63 @@ func TestNativeUIBlockDisabledForAbortedAndUserAndReportsBadBlockDiagnostic(t *t
 	}
 	if sentCount != 0 {
 		t.Fatalf("中断回复与用户气泡中的按钮严禁触发发送，sentCount=%d", sentCount)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestNativeUIBlockUnrecoverableRendersFallbackAndReportsDiag(t *testing.T) {
+	unrecoverableMD := "```ui\n<Card title=\"不可恢复卡片\"><Text>重要说明文本</Text><Button onclick=\"alert(1)\">点我</Button></Card>\n```"
+
+	var diags []string
+	view := &state.SessionView{
+		Id: "sess-fallback",
+		Messages: []*state.ChatMessage{
+			{Id: 20, Seq: 1, Mine: false, Text: unrecoverableMD, Done: true},
+		},
+	}
+	app := &state.App{
+		CurrentID: "sess-fallback",
+		Sessions:  []session.Summary{{ID: "sess-fallback"}},
+		Views:     map[string]*state.SessionView{"sess-fallback": view},
+	}
+	host := &Host{
+		RecordNativeUIDiagnostic: func(_, _, msg string) {
+			diags = append(diags, msg)
+		},
+	}
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.5)
+
+	tt := ui.NewTester(func() {
+		opts := OptionsForSession(app, host, pal, "", "sess-fallback", 20, KindReply)
+		ui.Column().Style(s.Width(760), s.Padding(16)).Children(func() {
+			uimd.View(unrecoverableMD, opts).Key("unrec-md")
+		})
+	}, 840, 700)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	if len(diags) == 0 {
+		t.Fatal("救不回来的 ```ui 块应上报诊断")
+	}
+	if !tt.HasText("重要说明文本") {
+		t.Fatalf("降级视图应展示提取出的文字内容，texts=%q", tt.Texts())
+	}
+	if tt.HasText("unsafe_prop") || tt.HasText("forbidden") {
+		t.Fatalf("降级视图不应向用户暴露内部英文错误，texts=%q", tt.Texts())
+	}
+	if tt.HasText(`onclick="alert(1)"`) {
+		t.Fatalf("降级视图默认应收起源码，texts=%q", tt.Texts())
+	}
+	// 点击「▸ 查看源码」展开后应能看到原始源码。
+	btn, ok := tt.Find("▸ 查看源码")
+	if !ok {
+		t.Fatalf("降级视图应提供默认收起的「▸ 查看源码」按钮，texts=%q", tt.Texts())
+	}
+	tt.ClickAt(ui.Point{X: btn.X + btn.W/2, Y: btn.Y + btn.H/2})
+	tt.Frame()
+	if !tt.HasText(`onclick="alert(1)"`) {
+		t.Fatalf("展开「查看源码」后应显示源码，texts=%q", tt.Texts())
 	}
 	assertCleanReactive(t, tt)
 }

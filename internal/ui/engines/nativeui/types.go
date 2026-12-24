@@ -216,6 +216,7 @@ type RenderOptions struct {
 	Labels        Labels
 	OnStateChange func(raw json.RawMessage)
 	OnSend        func(displayText, modelText string) bool
+	OnDiagnostics func(diags []Diagnostic, failed bool) // 仅在围栏闭合后回调诊断（含修补问题与致命错误）
 }
 
 // canSendReader 返回带 send 按钮的权限读取器，未配置时回退到 Interactive。

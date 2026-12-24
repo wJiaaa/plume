@@ -73,7 +73,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if onReveal != nil {
 			c.Post(func() { onReveal(true) })
 		}
-		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
+		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes && !containsUIFence(m.Text) {
 			if vp := a.app.TranscriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
 				m.ReplyRevealedOnce = true
 				c.Post(func() { a.app.Signals.Notify(kit.DomainChat) })
@@ -250,9 +250,9 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			}
 			readPromote := func() promoteKey { return promoteKey{revealedMemo.Get(), transcriptAtEnd(vp)} }
 			maybePromote := func(pk promoteKey) {
-				if pk.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
+				if pk.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes && !containsUIFence(m.Text) {
 					c.Post(func() {
-						if !m.ReplyRevealedOnce && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
+						if !m.ReplyRevealedOnce && !containsUIFence(m.Text) && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
 							m.ReplyRevealedOnce = true
 							a.app.Signals.Notify(kit.DomainChat)
 						}
@@ -575,6 +575,34 @@ func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *s
 		m,
 		func(now time.Time, shrinking float32) { a.app.HoldTranscriptFor(cp, view, now, shrinking) },
 	)
+}
+
+// containsUIFence 判断回复正文是否含 ```ui 或 ~~~ui 围栏；含此类围栏的回复在本次会话内不拆块重挂，防止活节点重建丢状态。
+func containsUIFence(text string) bool {
+	if !strings.Contains(text, "```") && !strings.Contains(text, "~~~") {
+		return false
+	}
+	for _, line := range strings.Split(text, "\n") {
+		t := strings.TrimSpace(line)
+		var rest string
+		switch {
+		case strings.HasPrefix(t, "```"):
+			rest = strings.TrimLeft(t, "`")
+		case strings.HasPrefix(t, "~~~"):
+			rest = strings.TrimLeft(t, "~")
+		default:
+			continue
+		}
+		info := strings.TrimSpace(rest)
+		if info == "" {
+			continue
+		}
+		lang := strings.ToLower(strings.Fields(info)[0])
+		if lang == "ui" {
+			return true
+		}
+	}
+	return false
 }
 
 // specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，

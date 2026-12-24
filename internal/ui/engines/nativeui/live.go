@@ -20,6 +20,13 @@ const (
 // nodeBuildHook 仅用于包内单测统计控件与节点构建/重建次数，生产态恒为 nil。
 var nodeBuildHook func(kind, path string)
 
+// SetNodeBuildObserverForTest 注册节点构建计数观察器并返回还原函数，仅用于跨包单测。
+func SetNodeBuildObserverForTest(fn func(kind, path string)) func() {
+	prev := nodeBuildHook
+	nodeBuildHook = fn
+	return func() { nodeBuildHook = prev }
+}
+
 func recordNodeBuild(kind, path string) {
 	if nodeBuildHook != nil {
 		nodeBuildHook(kind, path)
@@ -272,6 +279,12 @@ func RenderLive(
 	initSrc := ui.Untrack(readSrc)
 	initOpen := ui.Untrack(readOpen)
 	lt := newLiveTree(initSrc, initOpen, state)
+	notifyDiags := func(isOpen bool) {
+		if opts.OnDiagnostics != nil && !isOpen {
+			opts.OnDiagnostics(lt.diags, lt.errorSig.Peek() != "")
+		}
+	}
+	notifyDiags(initOpen)
 
 	// 因为 ui.Watch 在挂载期会以 (init, zero) 同步触发一次，所以用 first 守卫跳过首帧写入。
 	first := true
@@ -287,14 +300,10 @@ func RenderLive(
 			return
 		}
 		lt.apply(cur.src, cur.open, true)
+		notifyDiags(cur.open)
 	})
 
-	wrap := ui.Column().Key(opts.Key+"-root").Style(
-		s.Width(s.Fill),
-		s.MaxWidth(680),
-		s.Margin(8, 0),
-		s.Gap(theme.Space10),
-	)
+	outer := ui.Column().Key(opts.Key+"-outer").Style(s.Width(s.Fill), s.MaxWidth(680))
 	rc := &renderCtx{
 		pal:    pal,
 		state:  state,
@@ -304,16 +313,32 @@ func RenderLive(
 	if opts.Interactive != nil {
 		rc.interactive = ui.Untrack(opts.Interactive)
 	}
-	wrap.Children(func() {
-		ui.Show(func() bool { return lt.errorSig.Get() != "" }, func() {
-			ui.Text(func() string { return labels.NodeError }).Style(
-				s.FontSize(theme.FontSmall),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
-			)
+	outer.Children(func() {
+		ui.Show(func() bool {
+			return readOpen() && len(lt.rootSlotsSig().Get()) == 0 && lt.errorSig.Get() == ""
+		}, func() {
+			RenderStreamingPlaceholder(opts.Key, labels, opts.ReducedMotion)
 		})
-		mountLiveChildren(rc, lt, "", nil)
+		ui.Show(func() bool {
+			return len(lt.rootSlotsSig().Get()) > 0 || lt.errorSig.Get() != ""
+		}, func() {
+			wrap := ui.Column().Key(opts.Key+"-root").Style(
+				s.Width(s.Fill),
+				s.MaxWidth(680),
+				s.Margin(8, 0),
+				s.Gap(theme.Space10),
+			)
+			wrap.Children(func() {
+				ui.DynamicOn(lt.errorSig.Get, func(errStr string) {
+					if errStr != "" {
+						RenderFallback(opts.Key, lt.lastSrc, labels, opts.ReducedMotion)
+					}
+				})
+				mountLiveChildren(rc, lt, "", nil)
+			})
+		})
 	})
-	return wrap
+	return outer
 }
 
 func mountLiveChildren(
