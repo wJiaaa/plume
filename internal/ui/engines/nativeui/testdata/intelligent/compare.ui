@@ -1,0 +1,13 @@
+<Card title="三款旗舰手机对比" subtitle="切换关注维度，快速筛选更适合你的机型">
+  <State focus="均衡" />
+  <Choice name="focus" label="关注维度" options={["均衡","影像","续航"]} />
+  <Grid cols={3}>
+    <Stat label="iPhone 16 Pro" value="6.3" unit="英寸" delta="199g" />
+    <Stat label="Galaxy S25" value="6.2" unit="英寸" delta="162g" />
+    <Stat label="Pixel 9 Pro" value="6.3" unit="英寸" delta="199g" />
+  </Grid>
+  <Table columns={[{key:"item",label:"参数"},{key:"a",label:"iPhone 16 Pro"},{key:"b",label:"Galaxy S25"},{key:"c",label:"Pixel 9 Pro"}]} rows={[{item:"起售价",a:"7999 元",b:"5999 元",c:"7299 元"},{item:"主摄",a:"48MP 三摄",b:"50MP 三摄",c:"50MP 三摄"},{item:"长焦",a:"5x 潜望",b:"3x 直立",c:"5x 潜望"},{item:"电池",a:"3582 mAh",b:"4000 mAh",c:"4700 mAh"},{item:"特色",a:"视频录制",b:"轻薄手感",c:"计算摄影"}]} />
+  <Callout tone="info" title={"当前建议（" + focus + "）"}>
+    {focus == "影像" ? "看重视频与稳定成片选 iPhone 16 Pro，偏好长焦与夜景色彩选 Pixel 9 Pro。" : (focus == "续航" ? "三款中 Pixel 9 Pro 电池容量更大，Galaxy S25 机身最轻便。" : "追求生态与视频选 iPhone 16 Pro，注重轻薄和性价比选 Galaxy S25。")}
+  </Callout>
+</Card>

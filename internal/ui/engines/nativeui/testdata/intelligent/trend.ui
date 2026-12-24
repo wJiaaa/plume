@@ -1,0 +1,7 @@
+<Card>
+  <Chart name="p" title="最近七天报名人数趋势" kind="area" x="day" y="n" height="200" data={[{day:"12/14",n:42},{day:"12/15",n:61},{day:"12/16",n:68},{day:"12/17",n:96},{day:"12/18",n:110},{day:"12/19",n:132},{day:"12/20",n:148}]} />
+  <Stat label="七天累计报名" value={num(sum(p.values), 0)} unit="人" />
+  <Text tone="muted">日均报名 {round(avg(p.values), 1)} 人 · 单日最高 {max(p.values)} 人 · 连续 6 天增长</Text>
+  <Divider />
+  <Text size="sm" tone="muted">已选节点：{p.label}（{p.value} 人，第 {p.index + 1} 天）</Text>
+</Card>

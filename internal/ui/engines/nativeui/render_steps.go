@@ -189,7 +189,8 @@ func (r *renderCtx) renderCheck(n *ResolvedNode) {
 				curPal := pal.Peek()
 				p := checkProg
 				bg := curPal.SettingsCard.MixOklab(curPal.Accent, p)
-				border := curPal.Line.MixOklab(curPal.Accent, p)
+				uncheckedBorder := curPal.Line.MixOklab(curPal.InkFaint, 0.45)
+				border := uncheckedBorder.MixOklab(curPal.Accent, p)
 				painter.Fill(rect, border, 5)
 				painter.Fill(ui.Rect{X: rect.X + 1.25, Y: rect.Y + 1.25, W: rect.W - 2.5, H: rect.H - 2.5}, bg, 3.75)
 				if p > 0.05 {
@@ -342,7 +343,8 @@ func (r *renderCtx) renderSteps(n *ResolvedNode) {
 							}
 							cx, cy := rect.X+rect.W/2, rect.Y+rect.H/2
 							painter.Fill(rect, curPal.SettingsCard, rect.W/2)
-							painter.StrokePath((&ui.Path{}).Circle(cx, cy, rect.W/2-0.65), 1.25, curPal.Line)
+							pendingBorder := curPal.Line.MixOklab(curPal.InkFaint, 0.45)
+							painter.StrokePath((&ui.Path{}).Circle(cx, cy, rect.W/2-0.65), 1.25, pendingBorder)
 							lay := painter.ShapeText(strconv.Itoa(idx+1), s.Of(s.FontSize(theme.FontMicro), s.FontFeatures("tnum")), 0)
 							painter.Text(lay, rect.X+(rect.W-lay.Width)/2, rect.Y+(rect.H-lay.Height)/2, curPal.InkMuted)
 							return

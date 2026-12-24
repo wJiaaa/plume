@@ -1,0 +1,22 @@
+<Card title="地理知识小测验" subtitle="共 5 题，每题 20 分，作答后点击交卷查看成绩">
+  <State q1="" q2="" q3="" q4="" q5="" submitted={false} />
+  <Calc answered={(q1 != "" ? 1 : 0) + (q2 != "" ? 1 : 0) + (q3 != "" ? 1 : 0) + (q4 != "" ? 1 : 0) + (q5 != "" ? 1 : 0)} />
+  <Calc correct={(q1 == "堪培拉" ? 1 : 0) + (q2 == "尼罗河" ? 1 : 0) + (q3 == "马里亚纳海沟" ? 1 : 0) + (q4 == "秘鲁" ? 1 : 0) + (q5 == "冰岛" ? 1 : 0)} score={correct * 20} />
+  <Progress label={"作答进度（" + answered + "/5）"} value={answered} max={5} tone={answered == 5 ? "success" : "accent"} />
+  <Stack gap="10">
+    <Choice name="q1" label="1. 澳大利亚的首都是？" options={["悉尼","墨尔本","堪培拉","布里斯班"]} />
+    <Choice name="q2" label="2. 非洲最长的河流是？" options={["刚果河","尼罗河","赞比西河","尼日尔河"]} />
+    <Choice name="q3" label="3. 地球上最深的海沟是？" options={["汤加海沟","波多黎各海沟","马里亚纳海沟","爪哇海沟"]} />
+    <Choice name="q4" label="4. 马丘比丘遗址位于哪个国家？" options={["秘鲁","墨西哥","智利","巴西"]} />
+    <Choice name="q5" label="5. 被称为冰与火之岛的国家是？" options={["挪威","格陵兰","新西兰","冰岛"]} />
+  </Stack>
+  <Row justify="between">
+    <Button label="交卷计分" primary={true} do={submitted = true} />
+    <Button label="重置测验" do={reset()} />
+  </Row>
+  <If when={submitted}>
+    <Callout tone={score >= 60 ? "success" : "warning"} title={"本次得分：" + score + " 分"}>
+      答对 {correct} / 5 题。参考答案：堪培拉、尼罗河、马里亚纳海沟、秘鲁、冰岛。
+    </Callout>
+  </If>
+</Card>
