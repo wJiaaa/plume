@@ -45,6 +45,8 @@ type Deps struct {
 	PublishObservation       func(topic, sessionID string, payload any)
 	OnSessionDeletedNotify   func(sessionID string)
 	RunWorktreeInit          func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	AppVersionString         func() string
+	PluginCatalogSnapshot    func() []DiagnosticPluginInfo
 
 	SidebarProj  *sidebarproj.Host
 	SidebarSess  *sidebarsess.Host

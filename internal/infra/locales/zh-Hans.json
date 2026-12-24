@@ -776,6 +776,7 @@
   "sessionMenuOpenInNewWindow": "在新窗口中打开",
   "sessionMenuExportMarkdown": "导出为 Markdown",
   "sessionMenuExportSQLite": "导出为 SQLite",
+  "sessionMenuExportDiagnostic": "导出诊断包 (.zip)",
   "sessionMenuCopyID": "复制会话 ID",
   "sessionMenuCopiedIDToast": "已复制会话 ID",
   "sessionMoveTargetLabel": "选择目标项目",
@@ -1539,6 +1540,28 @@
     }
   },
   "appExportSQLiteDoneToast": "已导出为 SQLite",
+  "appExportDiagnosticTitle": "导出会话诊断包",
+  "appFileFilterZip": "诊断压缩包 (.zip)",
+  "appExportDiagnosticFailedToast": "导出诊断包失败：{reason}",
+  "@appExportDiagnosticFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appExportDiagnosticDoneToast": "已导出脱敏诊断包（含 {subagents} 个子智能体、{sideChats} 个侧边聊天）",
+  "@appExportDiagnosticDoneToast": {
+    "placeholders": {
+      "subagents": {
+        "type": "int"
+      },
+      "sideChats": {
+        "type": "int"
+      }
+    }
+  },
+  "appExportDiagnosticDoneSimpleToast": "已导出脱敏诊断包",
   "appExportAllTitle": "导出全部会话",
   "appExportAllFailedToast": "导出全部会话失败：{reason}",
   "@appExportAllFailedToast": {
@@ -1819,6 +1842,8 @@
   "chatContinue": "继续",
   "chatContinueTooltip": "接着做完没做完的部分",
   "chatRegenerateTooltip": "丢掉这次的回答，重新生成",
+  "chatExportDiagnostic": "导出诊断包",
+  "chatExportDiagnosticTooltip": "导出当前会话（含子智能体、侧边聊天、轨迹与日志）的脱敏诊断包",
   "chatPaused": "已暂停",
   "chatRevertEditLabel": "撤回并重新编辑",
   "chatRevertDisabledRunning": "回合进行中，无法撤销",

@@ -213,14 +213,35 @@ func (a *app) wireControllerDeps() {
 		OnSessionDeletedNotify: func(sid string) {
 			a.web.OnSessionDeleted(sid)
 		},
-		RunWorktreeInit: bind2R2(s, turnhost.RunWorktreeInitForSession),
-		SidebarProj:     &a.sidebar.projects,
-		SidebarSess:     &a.sidebar.sessions,
-		DeskWin:         &a.desktop.windows,
-		ChatComposer:    &a.chat.composer,
-		PanelFiles:      &a.panels.files,
-		PanelGit:        &a.panels.git,
-		PanelPreview:    &a.panels.preview,
+		RunWorktreeInit:  bind2R2(s, turnhost.RunWorktreeInitForSession),
+		AppVersionString: bind0R(s, deskupdater.AppVersionString),
+		PluginCatalogSnapshot: func() []sessionctl.DiagnosticPluginInfo {
+			rt := a.pluginRT.Load()
+			if rt == nil {
+				return nil
+			}
+			entries := rt.CatalogSnapshot()
+			out := make([]sessionctl.DiagnosticPluginInfo, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, sessionctl.DiagnosticPluginInfo{
+					ID:             e.ID,
+					Version:        e.Version,
+					Origin:         e.Origin,
+					DesiredEnabled: e.DesiredEnabled,
+					Phase:          e.Phase,
+					Status:         e.Status,
+					Reason:         e.Reason,
+				})
+			}
+			return out
+		},
+		SidebarProj:  &a.sidebar.projects,
+		SidebarSess:  &a.sidebar.sessions,
+		DeskWin:      &a.desktop.windows,
+		ChatComposer: &a.chat.composer,
+		PanelFiles:   &a.panels.files,
+		PanelGit:     &a.panels.git,
+		PanelPreview: &a.panels.preview,
 	}
 	a.turns.Deps = turnctl.Deps{
 		SidebarSess:                 &a.sidebar.sessions,

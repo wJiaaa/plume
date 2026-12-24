@@ -3845,6 +3845,18 @@ func (msgs Messages) SessionMenuExportSQLite() string {
 	return Catalog.Format(msgs.locale, "sessionMenuExportSQLite", nil)
 }
 
+// SessionMenuExportDiagnostic says "导出诊断包 (.zip)"
+// in the language the app shows.
+func SessionMenuExportDiagnostic() string {
+	return Catalog.Say("sessionMenuExportDiagnostic", nil)
+}
+
+// SessionMenuExportDiagnostic says "导出诊断包 (.zip)"
+// in the language of msgs.
+func (msgs Messages) SessionMenuExportDiagnostic() string {
+	return Catalog.Format(msgs.locale, "sessionMenuExportDiagnostic", nil)
+}
+
 // SessionMenuCopyID says "复制会话 ID"
 // in the language the app shows.
 func SessionMenuCopyID() string {
@@ -7013,6 +7025,66 @@ func (msgs Messages) AppExportSQLiteDoneToast() string {
 	return Catalog.Format(msgs.locale, "appExportSQLiteDoneToast", nil)
 }
 
+// AppExportDiagnosticTitle says "导出会话诊断包"
+// in the language the app shows.
+func AppExportDiagnosticTitle() string {
+	return Catalog.Say("appExportDiagnosticTitle", nil)
+}
+
+// AppExportDiagnosticTitle says "导出会话诊断包"
+// in the language of msgs.
+func (msgs Messages) AppExportDiagnosticTitle() string {
+	return Catalog.Format(msgs.locale, "appExportDiagnosticTitle", nil)
+}
+
+// AppFileFilterZip says "诊断压缩包 (.zip)"
+// in the language the app shows.
+func AppFileFilterZip() string {
+	return Catalog.Say("appFileFilterZip", nil)
+}
+
+// AppFileFilterZip says "诊断压缩包 (.zip)"
+// in the language of msgs.
+func (msgs Messages) AppFileFilterZip() string {
+	return Catalog.Format(msgs.locale, "appFileFilterZip", nil)
+}
+
+// AppExportDiagnosticFailedToast says "导出诊断包失败：{reason}"
+// in the language the app shows.
+func AppExportDiagnosticFailedToast(reason string) string {
+	return Catalog.Say("appExportDiagnosticFailedToast", map[string]any{"reason": reason})
+}
+
+// AppExportDiagnosticFailedToast says "导出诊断包失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) AppExportDiagnosticFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "appExportDiagnosticFailedToast", map[string]any{"reason": reason})
+}
+
+// AppExportDiagnosticDoneToast says "已导出脱敏诊断包（含 {subagents} 个子智能体、{sideChats} 个侧边聊天）"
+// in the language the app shows.
+func AppExportDiagnosticDoneToast(subagents int, sideChats int) string {
+	return Catalog.Say("appExportDiagnosticDoneToast", map[string]any{"subagents": subagents, "sideChats": sideChats})
+}
+
+// AppExportDiagnosticDoneToast says "已导出脱敏诊断包（含 {subagents} 个子智能体、{sideChats} 个侧边聊天）"
+// in the language of msgs.
+func (msgs Messages) AppExportDiagnosticDoneToast(subagents int, sideChats int) string {
+	return Catalog.Format(msgs.locale, "appExportDiagnosticDoneToast", map[string]any{"subagents": subagents, "sideChats": sideChats})
+}
+
+// AppExportDiagnosticDoneSimpleToast says "已导出脱敏诊断包"
+// in the language the app shows.
+func AppExportDiagnosticDoneSimpleToast() string {
+	return Catalog.Say("appExportDiagnosticDoneSimpleToast", nil)
+}
+
+// AppExportDiagnosticDoneSimpleToast says "已导出脱敏诊断包"
+// in the language of msgs.
+func (msgs Messages) AppExportDiagnosticDoneSimpleToast() string {
+	return Catalog.Format(msgs.locale, "appExportDiagnosticDoneSimpleToast", nil)
+}
+
 // AppExportAllTitle says "导出全部会话"
 // in the language the app shows.
 func AppExportAllTitle() string {
@@ -7923,6 +7995,30 @@ func ChatRegenerateTooltip() string {
 // in the language of msgs.
 func (msgs Messages) ChatRegenerateTooltip() string {
 	return Catalog.Format(msgs.locale, "chatRegenerateTooltip", nil)
+}
+
+// ChatExportDiagnostic says "导出诊断包"
+// in the language the app shows.
+func ChatExportDiagnostic() string {
+	return Catalog.Say("chatExportDiagnostic", nil)
+}
+
+// ChatExportDiagnostic says "导出诊断包"
+// in the language of msgs.
+func (msgs Messages) ChatExportDiagnostic() string {
+	return Catalog.Format(msgs.locale, "chatExportDiagnostic", nil)
+}
+
+// ChatExportDiagnosticTooltip says "导出当前会话（含子智能体、侧边聊天、轨迹与日志）的脱敏诊断包"
+// in the language the app shows.
+func ChatExportDiagnosticTooltip() string {
+	return Catalog.Say("chatExportDiagnosticTooltip", nil)
+}
+
+// ChatExportDiagnosticTooltip says "导出当前会话（含子智能体、侧边聊天、轨迹与日志）的脱敏诊断包"
+// in the language of msgs.
+func (msgs Messages) ChatExportDiagnosticTooltip() string {
+	return Catalog.Format(msgs.locale, "chatExportDiagnosticTooltip", nil)
 }
 
 // ChatPaused says "已暂停"
