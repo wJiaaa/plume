@@ -170,17 +170,85 @@ func TestRunningHandoffOverlayStaysSingleLine28pxInNarrowPane(t *testing.T) {
 			}
 		}
 	}
-	// 触发首段正文到达并推进交接动画，确认过渡平滑结束且零信号异常。
+	// 触发首段正文到达并推进交接动画，确认旧浮层卸载、透明度先就位且零信号异常。
 	visibleSig.Set(true)
 	for range 10 {
 		tt.Advance(24 * time.Millisecond)
 		tt.Frame()
 	}
 	if motion.OverlayAlive.Peek() || motion.ReplyAlpha.Peek() < 0.99 {
-		t.Fatalf("交接过渡 240ms 后应已完整收口：alive=%v replyAlpha=%.2f", motion.OverlayAlive.Peek(), motion.ReplyAlpha.Peek())
+		t.Fatalf("交接过渡 240ms 后应已卸载浮层且正文满亮：alive=%v replyAlpha=%.2f", motion.OverlayAlive.Peek(), motion.ReplyAlpha.Peek())
 	}
 	if len(tt.Untracked()) > 0 || len(tt.StaticEffects()) > 0 {
 		t.Fatalf("交接浮层信号异常 untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestHandoffOverlayReplySpringAndReducedMotion(t *testing.T) {
+	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	p.Reduced = false
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeChild)
+	cp.SessionID = "sess-handoff-spring"
+	snap := HandoffSnapshot{
+		TurnKey: 11,
+		ModelID: "claude-sonnet-4-5",
+		Phrase:  "正在组织回复",
+	}
+
+	visibleSig := ui.NewSignal(false)
+	reducedSig := ui.NewSignal(false)
+	var hm HandoffMotion
+	tt := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(420), s.Height(80)).Children(func() {
+				hm = BuildHandoffOverlay(cp, 101, snap, visibleSig.Get, reducedSig.Get)
+			})
+		})
+	}, 420, 80)
+	tt.Frame()
+
+	if pose := hm.ReplyPose.Peek(); pose.Y != 10 {
+		t.Fatalf("初始正文偏移应为 10px，got=%+v", pose)
+	}
+
+	visibleSig.Set(true)
+	// Advance(d) 末尾会额外推进 1 帧(16ms)，单次 Advance(384ms) 精确抵达 400ms（40ms 错峰延迟 + 360ms 弹簧过冲峰附近）。
+	tt.Advance(384 * time.Millisecond)
+	if hm.OverlayAlive.Peek() || hm.ReplyAlpha.Peek() < 0.99 {
+		t.Fatalf("400ms 时浮层应已退出且正文透明度拉满：alive=%v alpha=%.2f", hm.OverlayAlive.Peek(), hm.ReplyAlpha.Peek())
+	}
+	if y := hm.ReplyPose.Peek().Y; y >= -1.0 {
+		t.Fatalf("400ms 时正文应处于弹簧向上过冲区间(y<-1.0)，got=%.2f", y)
+	}
+
+	// 再推进 800ms（累计 > 1140ms），弹簧精确归零停帧。
+	tt.Advance(800 * time.Millisecond)
+	if pose := hm.ReplyPose.Peek(); pose != (s.Transform{}) {
+		t.Fatalf("1200ms 后弹簧应精确归零停帧，got=%+v", pose)
+	}
+
+	// 验证运行中途热切开启减弱动效立即归零。
+	visibleSig2 := ui.NewSignal(false)
+	reducedSig2 := ui.NewSignal(false)
+	var hm2 HandoffMotion
+	tt2 := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Box().Style(s.Width(420), s.Height(80)).Children(func() {
+				hm2 = BuildHandoffOverlay(cp, 102, snap, visibleSig2.Get, reducedSig2.Get)
+			})
+		})
+	}, 420, 80)
+	tt2.Frame()
+	visibleSig2.Set(true)
+	tt2.Frame()
+	tt2.Advance(100 * time.Millisecond)
+	reducedSig2.Set(true)
+	tt2.Advance(20 * time.Millisecond)
+	if hm2.OverlayAlive.Peek() || hm2.ReplyAlpha.Peek() != 1 || hm2.ReplyPose.Peek() != (s.Transform{}) {
+		t.Fatalf("热切减弱动效后应立即归零：alive=%v alpha=%.2f pose=%+v", hm2.OverlayAlive.Peek(), hm2.ReplyAlpha.Peek(), hm2.ReplyPose.Peek())
+	}
+	if len(tt.Untracked()) > 0 || len(tt.StaticEffects()) > 0 || len(tt2.Untracked()) > 0 || len(tt2.StaticEffects()) > 0 {
+		t.Fatalf("交接弹簧测试存在信号异常")
 	}
 }
 

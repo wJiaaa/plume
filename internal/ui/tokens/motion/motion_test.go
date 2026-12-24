@@ -19,6 +19,7 @@ func TestEasingEndpointsAndMonotonicity(t *testing.T) {
 		{"EaseOvershoot", EaseOvershoot},
 		{"EaseOpen", EaseOpen},
 		{"EaseSpring", EaseSpring},
+		{"EaseReplySpring", EaseReplySpring},
 		{"EaseLinear", EaseLinear},
 	}
 	for _, tc := range curves {
@@ -35,6 +36,25 @@ func TestEasingEndpointsAndMonotonicity(t *testing.T) {
 	}
 	if mid := EaseOvershoot(0.6); mid <= 1 {
 		t.Fatalf("EaseOvershoot(0.6) = %v, want overshoot > 1", mid)
+	}
+}
+
+func TestReplyEntranceOffsetSpringTrajectory(t *testing.T) {
+	y0, done0 := ReplyEntranceOffset(0)
+	if done0 || y0 != ReplyEntranceOffsetY {
+		t.Fatalf("t=0: got (%v, %v), want (%v, false)", y0, done0, ReplyEntranceOffsetY)
+	}
+	yPeak, donePeak := ReplyEntranceOffset(360 * time.Millisecond)
+	if donePeak || yPeak >= -1.0 {
+		t.Fatalf("t=360ms 应处于向上过冲段(y<-1.0): got (%v, %v)", yPeak, donePeak)
+	}
+	yRebound, doneRebound := ReplyEntranceOffset(730 * time.Millisecond)
+	if doneRebound || yRebound <= 0.1 {
+		t.Fatalf("t=730ms 应处于轻微回摆段(y>0.1): got (%v, %v)", yRebound, doneRebound)
+	}
+	yEnd, doneEnd := ReplyEntranceOffset(ReplyEntranceDuration)
+	if !doneEnd || yEnd != 0 {
+		t.Fatalf("t=Duration 应精确归零收口: got (%v, %v), want (0, true)", yEnd, doneEnd)
 	}
 }
 

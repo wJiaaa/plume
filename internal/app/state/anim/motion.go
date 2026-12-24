@@ -363,3 +363,116 @@ func AnimateArrivalFade(el ui.Element, dur time.Duration, ease ui.Easing, reduce
 	}, ui.KeyframeOptions{NonMotion: true})
 	el.Style(ui.LiveOpacity(alpha))
 }
+
+// ReplyEntranceTracker 按对话视口维度追踪已播放首帧弹簧上浮的助手消息 ID，防止虚拟列表重挂重播。
+type ReplyEntranceTracker struct {
+	items map[int]bool
+}
+
+// NewReplyEntranceTracker 创建一个助手首帧入场动效追踪器。
+func NewReplyEntranceTracker() *ReplyEntranceTracker {
+	return &ReplyEntranceTracker{items: map[int]bool{}}
+}
+
+// ReplyEntranceSpec 描述无等待指示行交接时，首段实时助手正文纯位移弹簧上浮的触发参数。
+type ReplyEntranceSpec struct {
+	Tracker    *ReplyEntranceTracker
+	MsgID      int
+	HasVisible func() bool
+	Skip       bool
+	Reduced    func() bool
+}
+
+// ApplyReplyEntrance 为无等待行交接的实时助手首段正文施加纯 GPU 阻尼弹簧上浮（Y: 10px -> 0），
+// 不叠加额外透明淡入以免与流式逐字淡入双重发虚；结束后精确归零停帧回 0fps。
+func ApplyReplyEntrance(el ui.Element, spec ReplyEntranceSpec) {
+	if spec.Tracker == nil || spec.MsgID <= 0 {
+		return
+	}
+	if spec.Tracker.items == nil {
+		spec.Tracker.items = map[int]bool{}
+	}
+	if spec.Tracker.items[spec.MsgID] {
+		return
+	}
+	isReduced := func() bool {
+		return (spec.Reduced != nil && ui.Untrack(spec.Reduced)) || theme.Peek().Reduced
+	}
+	if spec.Skip || isReduced() {
+		spec.Tracker.items[spec.MsgID] = true
+		return
+	}
+	spec.Tracker.items[spec.MsgID] = true
+
+	c := ui.Current()
+	poseSig := ui.NewSignal(s.Transform{Y: motion.ReplyEntranceOffsetY})
+	el.Style(ui.LivePose(poseSig))
+
+	var startAt time.Time
+	running := false
+	finished := false
+	snapFinish := func() {
+		finished = true
+		poseSig.Set(s.Transform{})
+	}
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if finished {
+			return false
+		}
+		if isReduced() {
+			snapFinish()
+			return false
+		}
+		if !running {
+			if spec.HasVisible != nil && !ui.Untrack(spec.HasVisible) {
+				return false
+			}
+			running = true
+			startAt = f.Now
+			return true
+		}
+		y, done := motion.ReplyEntranceOffset(max(time.Duration(0), f.Now.Sub(startAt)))
+		if done {
+			snapFinish()
+			return false
+		}
+		poseSig.Set(s.Transform{Y: y})
+		return true
+	})
+	loop.Stop()
+	ui.OnCleanup(func() {
+		loop.Stop()
+		// 因为首帧若在裸 Markdown 暂缓隐藏期内被提前卸载，尚未真正起播，所以释放标记留待下次挂载补播。
+		if !running {
+			delete(spec.Tracker.items, spec.MsgID)
+		}
+	})
+
+	beginEntrance := func() {
+		if finished {
+			return
+		}
+		if isReduced() {
+			loop.Stop()
+			c.Post(snapFinish)
+			return
+		}
+		if !running {
+			running = true
+			startAt = c.Now()
+		}
+		if !loop.Running() {
+			loop.Start()
+		}
+	}
+
+	if spec.HasVisible != nil {
+		ui.Watch(spec.HasVisible, func(visible, _ bool) {
+			if visible {
+				beginEntrance()
+			}
+		})
+	} else {
+		beginEntrance()
+	}
+}

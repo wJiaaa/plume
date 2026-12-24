@@ -281,3 +281,45 @@ func TestWaitingHandoffReduceMotionAndSplicedTailTopGap(t *testing.T) {
 	}
 	assertTranscriptCleanReactive(t, tt)
 }
+
+// TestReplyEntranceSpringAfterThinkingWithoutHandoff 验证先展示思考块（清空 tailHandoff）后
+// 首段流式正文到达时，经无等待行路径完成阻尼弹簧上浮并保持信号洁净。
+func TestReplyEntranceSpringAfterThinkingWithoutHandoff(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	a := &state.App{CurrentID: "sess-reply-spring-no-handoff"}
+	a.Prefs.ShowThinking = true
+	user := &state.ChatMessage{Id: 21, Seq: 0, Mine: true, Text: "分析下架构", Done: true, CreatedAt: now}
+	reply := &state.ChatMessage{
+		Id: 22, Seq: 1, Mine: false, Done: false,
+		CreatedAt: now, StartedAt: now, Thinking: "先整理核心模块边界。",
+	}
+	sv := &state.SessionView{Id: "sess-reply-spring-no-handoff", Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+	a.Views = map[string]*state.SessionView{sv.Id: sv}
+	p := theme.Compute(true, s.Hex("#339cff"), 0)
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		theme.With(p, func() {
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildTranscript(a, &Host{}, sv)
+			})
+		})
+	}, 680, 320)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+
+	// 思考结束后吐出首段正文（因前置存在 ItemThinking，tailHandoff 已清空，走无等待行弹簧入场分支）。
+	reply.Text = "结论很清晰，直接按分层边界接入即可。"
+	reply.SyncStream(true)
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame()
+	for range 30 {
+		tt.Advance(45 * time.Millisecond)
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), ""), "结论很清晰") {
+		t.Fatalf("无等待行弹簧入场后应稳定渲染正文，实际 texts=%q", tt.Texts())
+	}
+	assertTranscriptCleanReactive(t, tt)
+}

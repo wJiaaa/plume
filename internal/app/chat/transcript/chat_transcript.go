@@ -37,8 +37,10 @@ type transcriptRowCtx struct {
 	lastReplyRevealed *ui.Signal[bool]
 	initialMsgIDs     map[int]bool
 	arriveTracker     *anim.UserBubbleArriveTracker
+	replyTracker      *anim.ReplyEntranceTracker
 	turnTracker       *turnAnchorTracker
 	tailHandoff       *chatrun.HandoffState
+	mountedAtInit     bool
 	chips             *transcriptChipRegistry
 	bumpWindow        func()
 }
@@ -320,9 +322,8 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	for gk := range ui.Untrack(snapMemo.Get).groups {
 		seenToolGroups[gk] = true
 	}
-	mountedAtInit := true
-	c.Post(func() { mountedAtInit = false })
 	arriveTracker := anim.NewUserBubbleArriveTracker()
+	replyTracker := anim.NewReplyEntranceTracker()
 	tailHandoff := chatrun.NewHandoffState()
 	chips := newTranscriptChipRegistry()
 	for _, msg := range view.Messages {
@@ -344,8 +345,10 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			rowCtx := &transcriptRowCtx{
 				view: view, cp: cp, vp: vp, mdOpts: mdOpts, readSnap: snapMemo.Get, readCols: colMetrics.Get,
 				readHoveredTurn: hoveredTurn.Get, readFollow: followMemo.Get, lastReplyRevealed: lastReplyRevealed,
-				initialMsgIDs: initialMsgIDs, arriveTracker: arriveTracker, turnTracker: turnTracker, tailHandoff: tailHandoff, chips: chips, bumpWindow: bumpWindow,
+				initialMsgIDs: initialMsgIDs, arriveTracker: arriveTracker, replyTracker: replyTracker,
+				turnTracker: turnTracker, tailHandoff: tailHandoff, mountedAtInit: true, chips: chips, bumpWindow: bumpWindow,
 			}
+			c.Post(func() { rowCtx.mountedAtInit = false })
 			contentTracker := newTranscriptContentBottomTracker()
 			readBottomPad := func() float32 {
 				return transcriptBottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), wrapSize.Get().Height)
@@ -367,7 +370,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					seenToolGroups[it.GroupKey] = true
 					// 因为 ui.List 虚拟化在滚动离开 overscan 后会卸载再重建行，
 					// 所以仅对首次在流式跟底期间出现的新活跃工具组播放一次入场缓释，避免滚回底端重播触发 FollowEnd 慢滑。
-					if firstSeen && !mountedAtInit && !ui.Untrack(readRed) && view.Cancel != nil &&
+					if firstSeen && !rowCtx.mountedAtInit && !ui.Untrack(readRed) && view.Cancel != nil &&
 						ui.Untrack(followMemo.Get) && ui.Untrack(snapMemo.Get).groups[it.GroupKey].tailLive {
 						enterToolGroup, rowTopGap = true, 0
 					}
@@ -585,7 +588,7 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 		} else {
 			handoff := rc.consumeReplyHandoff(it.Msg, rowKey)
 			onReveal := makeReplyRevealCallback(readSnap, rowKey, it.Msg, lastReplyRevealed)
-			a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, it.Msg, readFollow, onReveal, handoff)
+			a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, it.Msg, readFollow, onReveal, handoff, rc.replyTracker, rc.mountedAtInit)
 		}
 	case state.ItemFooter:
 		if !isChildSuppressedReply(view, cp, it.Msg) {

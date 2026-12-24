@@ -52,7 +52,7 @@ func (a *view) buildReplySegmentFor(
 	readFollow func() bool,
 	onReveal func(bool),
 ) {
-	a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, m, readFollow, onReveal, nil)
+	a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, m, readFollow, onReveal, nil, nil, false)
 }
 
 func (a *view) buildReplySegmentWithHandoffFor(
@@ -63,6 +63,8 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	readFollow func() bool,
 	onReveal func(bool),
 	handoff *chatrun.HandoffSnapshot,
+	replyTracker *anim.ReplyEntranceTracker,
+	mountedAtInit bool,
 ) {
 	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill))
 	cwd, hideFollowup := a.paneCWD(cp, view), a.shouldHideFollowupFor(view, cp, m)
@@ -238,6 +240,19 @@ func (a *view) buildReplySegmentWithHandoffFor(
 					}
 					return s.Attr{}
 				}))
+			} else if replyTracker != nil && !m.Done && prevShown == 0 {
+				hasVisibleReply := ui.NewMemo(func() bool {
+					return streamDoneSig.Get() || markdown.HasVisibleStreamText(renderedSig.Get())
+				})
+				replyWrap := ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("reply-enter-body-%d", m.Id))).Style(s.Width(s.Fill))
+				anim.ApplyReplyEntrance(replyWrap, anim.ReplyEntranceSpec{
+					Tracker:    replyTracker,
+					MsgID:      m.Id,
+					HasVisible: hasVisibleReply.Get,
+					Skip:       mountedAtInit,
+					Reduced:    isReduced,
+				})
+				replyWrap.Children(renderReply)
 			} else {
 				renderReply()
 			}

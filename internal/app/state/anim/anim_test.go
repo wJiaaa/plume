@@ -156,3 +156,50 @@ func TestScrollTextClearResetsImmediatelyOnHoverExit(t *testing.T) {
 		t.Fatalf("UI-10 退出悬停当帧右侧标题必须立即恢复完整宽度，实测仅检测到 %d 个墨迹像素", ink)
 	}
 }
+
+func TestApplyReplyEntranceLifecycleAndDedupe(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = false
+	tracker := NewReplyEntranceTracker()
+
+	// 1. 首帧不可见（裸前缀暂缓）时提前卸载应释放标记，留待下次挂载补播。
+	mounted := ui.NewSignal(true)
+	visible := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Show(mounted.Get, func() {
+				box := ui.Box().Style(s.Width(160), s.Height(30))
+				ApplyReplyEntrance(box, ReplyEntranceSpec{
+					Tracker:    tracker,
+					MsgID:      42,
+					HasVisible: visible.Get,
+					Reduced:    func() bool { return false },
+				})
+				box.Children(func() { ui.Text("hello") })
+			})
+		})
+	}, 200, 60)
+	tt.Frame()
+	mounted.Set(false)
+	tt.Frame()
+	if tracker.items[42] {
+		t.Fatalf("未起播前提前卸载应释放去重标记，避免后续错过首帧入场")
+	}
+
+	// 2. 再次挂载并变为可见后起播并完成收敛，卸载后保留标记防虚拟列表重挂重播。
+	mounted.Set(true)
+	tt.Frame()
+	visible.Set(true)
+	tt.Frame()
+	for range 30 {
+		tt.Advance(40 * time.Millisecond)
+	}
+	mounted.Set(false)
+	tt.Frame()
+	if !tracker.items[42] {
+		t.Fatalf("已播放完成的助手消息应保留去重标记，防止虚拟列表重挂重播")
+	}
+	if len(tt.Untracked()) > 0 || len(tt.StaticEffects()) > 0 {
+		t.Fatalf("ApplyReplyEntrance 存在信号异常：untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
+	}
+}
