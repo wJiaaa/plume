@@ -217,88 +217,84 @@ func (o RenderOptions) canSendReader() func() bool {
 // --- 类型转换与通用值辅助 ---
 
 func formatAny(v any) string {
-	switch x := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return x
-	case bool:
-		if x {
-			return "true"
-		}
-		return "false"
-	case float64:
-		if math.Trunc(x) == x && math.Abs(x) < 1e15 {
-			return strconv.FormatInt(int64(x), 10)
-		}
-		return strconv.FormatFloat(x, 'f', -1, 64)
-	case int:
-		return strconv.Itoa(x)
-	case []any:
-		parts := make([]string, 0, len(x))
-		for _, it := range x {
-			parts = append(parts, formatAny(it))
-		}
-		return strings.Join(parts, ", ")
-	default:
-		b, err := json.Marshal(x)
-		if err != nil {
-			return fmt.Sprint(x)
-		}
-		return string(b)
-	}
+	s, _ := formatAnyWithBudget(v, nil)
+	return s
 }
 
-// formatAnyWithBudget 按实际展开大小扣步数（每元素 1 步、每 32 字节 1 步），防止反复消费大值/长串绕过预算。
+// formatAnyWithBudget 按实际展开大小扣步数（每元素 1 步、每 32 字节 1 步），
+// 并复用单一 strings.Builder 避免嵌套数组逐层拼接复制。
 func formatAnyWithBudget(v any, budget *evalBudget) (string, error) {
-	switch x := v.(type) {
-	case nil:
-		return "", nil
-	case string:
-		if err := budget.spendBytes(len(x)); err != nil {
+	if s, ok := v.(string); ok {
+		if err := budget.spendBytes(len(s)); err != nil {
 			return "", err
 		}
-		return x, nil
+		return s, nil
+	}
+	var b strings.Builder
+	if err := writeFormattedAny(&b, v, budget); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+func writeFormattedAny(b *strings.Builder, v any, budget *evalBudget) error {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case string:
+		if err := budget.spendBytes(len(x)); err != nil {
+			return err
+		}
+		b.WriteString(x)
+		return nil
 	case bool:
 		if x {
-			return "true", nil
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
 		}
-		return "false", nil
+		return nil
 	case float64:
 		if math.Trunc(x) == x && math.Abs(x) < 1e15 {
-			return strconv.FormatInt(int64(x), 10), nil
+			b.WriteString(strconv.FormatInt(int64(x), 10))
+		} else {
+			b.WriteString(strconv.FormatFloat(x, 'f', -1, 64))
 		}
-		return strconv.FormatFloat(x, 'f', -1, 64), nil
+		return nil
 	case int:
-		return strconv.Itoa(x), nil
+		b.WriteString(strconv.Itoa(x))
+		return nil
 	case []any:
-		var b strings.Builder
 		for i, it := range x {
 			if err := budget.tick(); err != nil {
-				return "", err
+				return err
 			}
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			s, err := formatAnyWithBudget(it, budget)
-			if err != nil {
-				return "", err
+			if err := writeFormattedAny(b, it, budget); err != nil {
+				return err
 			}
-			b.WriteString(s)
 		}
-		return b.String(), nil
+		return nil
 	default:
 		if err := chargeValueWalk(x, budget); err != nil {
-			return "", err
+			return err
 		}
-		b, err := json.Marshal(x)
+		raw, err := json.Marshal(x)
 		if err != nil {
-			return fmt.Sprint(x), nil
+			s := fmt.Sprint(x)
+			if err := budget.spendBytes(len(s)); err != nil {
+				return err
+			}
+			b.WriteString(s)
+			return nil
 		}
-		if err := budget.spendBytes(len(b)); err != nil {
-			return "", err
+		if err := budget.spendBytes(len(raw)); err != nil {
+			return err
 		}
-		return string(b), nil
+		b.Write(raw)
+		return nil
 	}
 }
 
@@ -396,6 +392,15 @@ func isTruthyWithBudget(v any, budget *evalBudget) (bool, error) {
 	default:
 		return true, nil
 	}
+}
+
+func itemsOf(v any, budget *evalBudget) ([]any, error) {
+	if s, ok := v.(string); ok {
+		if err := budget.spend((len(s) + 7) / 8); err != nil {
+			return nil, err
+		}
+	}
+	return toSlice(v), nil
 }
 
 func toSlice(v any) []any {

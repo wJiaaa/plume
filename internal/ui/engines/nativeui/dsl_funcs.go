@@ -44,11 +44,32 @@ func (b *evalBudget) spend(n int) error {
 	return nil
 }
 
+const (
+	maxDiagnostics     = 200
+	maxIdentBytes      = 128
+	maxErrSnippetBytes = 40
+)
+
+func (b *evalBudget) exhausted() bool {
+	return b != nil && b.steps > b.limit
+}
+
 func (b *evalBudget) spendBytes(n int) error {
 	if n <= 0 {
 		return nil
 	}
 	return b.spend((n + 31) / 32)
+}
+
+func truncateErrSnippet(s string) string {
+	if len(s) <= maxErrSnippetBytes {
+		return s
+	}
+	cut := maxErrSnippetBytes
+	for cut > 0 && s[cut]&0xC0 == 0x80 {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 func scanQuoted(src string, pos int, quote byte) (string, int, error) {

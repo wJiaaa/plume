@@ -122,6 +122,9 @@ func precheckJSONDepth(src string) error {
 }
 
 func (p *lenientParser) diag(code, msg string) {
+	if len(p.diags) >= maxDiagnostics {
+		return
+	}
 	p.diags = append(p.diags, Diagnostic{Code: code, Message: msg})
 }
 
@@ -259,10 +262,16 @@ func (p *lenientParser) flushFrameText(f *lenientFrame) {
 	}
 	parent := p.effectiveParent()
 	if f.lastSynth != nil {
-		f.lastSynth.Text += " " + seg
+		if f.textBuf.Len() > 0 {
+			f.textBuf.WriteByte(' ')
+		}
+		f.textBuf.WriteString(seg)
+		f.lastSynth.Text = f.textBuf.String()
 		return
 	}
-	synth := &Node{Type: CompText, Props: map[string]PropValue{}, Text: seg, Complete: true, OpenComplete: true, Synthetic: true}
+	f.textBuf.Reset()
+	f.textBuf.WriteString(seg)
+	synth := &Node{Type: CompText, Props: map[string]PropValue{}, Text: f.textBuf.String(), Complete: true, OpenComplete: true, Synthetic: true}
 	f.lastSynth = synth
 	if parent == nil {
 		p.blk.Roots = append(p.blk.Roots, synth)
@@ -317,7 +326,7 @@ func (p *lenientParser) handleCloseTag() {
 		}
 	}
 	if matchIdx < 0 {
-		p.diag("stray_close_tag", fmt.Sprintf("ignored unmatched </%s>", closeTag))
+		p.diag("stray_close_tag", fmt.Sprintf("ignored unmatched </%s>", truncateErrSnippet(closeTag)))
 		return
 	}
 	for i := len(p.frames) - 1; i > matchIdx; i-- {
@@ -337,8 +346,8 @@ func (p *lenientParser) handleCloseTag() {
 func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 	tagStart := p.pos
 	p.pos++ // skip '<'
-	tag := p.readIdent()
-	if tag == "" {
+	tag := p.readIdentMax(maxIdentBytes + 1)
+	if tag == "" || len(tag) > maxIdentBytes {
 		p.pos = tagStart + 1
 		p.appendTextByte('<')
 		return false, nil
@@ -413,7 +422,7 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 			if isKnown && isAllowedAttr(tag, key) {
 				recordProp(node, key, pv)
 			} else if isKnown {
-				p.diag("unknown_attr", fmt.Sprintf("ignored unknown attribute %q on <%s>", key, tag))
+				p.diag("unknown_attr", fmt.Sprintf("ignored unknown attribute %q on <%s>", truncateErrSnippet(key), tag))
 			}
 			continue
 		}
@@ -423,7 +432,7 @@ func (p *lenientParser) handleOpenTag() (stop bool, err error) {
 		if isKnown && isAllowedAttr(tag, key) {
 			recordProp(node, key, PropValue{Raw: true})
 		} else if isKnown {
-			p.diag("unknown_attr", fmt.Sprintf("ignored unknown attribute %q on <%s>", key, tag))
+			p.diag("unknown_attr", fmt.Sprintf("ignored unknown attribute %q on <%s>", truncateErrSnippet(key), tag))
 		}
 	}
 
@@ -524,112 +533,14 @@ func (p *lenientParser) parseLenientPropValue(tag, key string) (pv PropValue, pa
 	return PropValue{Raw: tok}, false, true, nil
 }
 
-func tryPartialArray(slice string, allowPartial bool, maxElems int, limitCode string) (PropValue, bool, error) {
-	if !allowPartial || !strings.HasPrefix(strings.TrimSpace(slice), "[") {
-		return PropValue{}, false, nil
-	}
-	arrStart := strings.IndexByte(slice, '[')
-	elems, err := extractCompletedArrayElements(slice[arrStart:], maxElems, limitCode)
-	if err != nil || len(elems) == 0 {
-		return PropValue{}, false, err
-	}
-	return PropValue{Raw: elems}, true, nil
-}
-
-func hasPartialStreamData(node *Node) bool {
-	if node == nil {
-		return false
-	}
-	switch node.Type {
-	case CompChart:
-		pv, ok := node.Props["data"]
-		if !ok {
-			return false
-		}
-		return pv.IsEx || len(toSlice(pv.Raw)) > 0
-	case CompTable:
-		pv, ok := node.Props["rows"]
-		if !ok {
-			return false
-		}
-		return pv.IsEx || len(toSlice(pv.Raw)) > 0
-	default:
-		return false
-	}
-}
-
-// extractCompletedArrayElements 从未闭合的 JSON/字面量数组前缀中按 O(n) 提取已写完的顶级元素。
-func extractCompletedArrayElements(raw string, maxElems int, limitCode string) ([]any, error) {
-	if len(raw) == 0 || raw[0] != '[' {
-		return nil, nil
-	}
-	var out []any
-	depth := 0
-	inQuote := byte(0)
-	elemStart := 1
-	for i := 1; i < len(raw); i++ {
-		ch := raw[i]
-		if inQuote != 0 {
-			if ch == '\\' && i+1 < len(raw) {
-				i++
-				continue
-			}
-			if ch == inQuote {
-				inQuote = 0
-			}
-			continue
-		}
-		switch ch {
-		case '"', '\'':
-			inQuote = ch
-		case '{', '[', '(':
-			depth++
-		case '}', ')', ']':
-			if ch == ']' && depth == 0 {
-				if v, ok := decodeCompletedElem(raw[elemStart:i]); ok {
-					out = append(out, v)
-					if len(out) > maxElems {
-						return nil, fmt.Errorf("%s: exceeds %d elements", limitCode, maxElems)
-					}
-				}
-				return out, nil
-			}
-			if depth > 0 {
-				depth--
-			}
-		case ',':
-			if depth == 0 {
-				if v, ok := decodeCompletedElem(raw[elemStart:i]); ok {
-					out = append(out, v)
-					if len(out) > maxElems {
-						return nil, fmt.Errorf("%s: exceeds %d elements", limitCode, maxElems)
-					}
-				}
-				elemStart = i + 1
-			}
-		}
-	}
-	return out, nil
-}
-
-func decodeCompletedElem(seg string) (any, bool) {
-	s := strings.TrimSpace(seg)
-	if s == "" {
-		return nil, false
-	}
-	var v any
-	if json.Unmarshal([]byte(s), &v) == nil {
-		return v, true
-	}
-	if val, err := evalExprWithBudget(s, nil, newEvalBudget(2000), 0); err == nil {
-		return val, true
-	}
-	return nil, false
-}
-
 func (p *lenientParser) readIdent() string {
+	return p.readIdentMax(len(p.src) - p.pos)
+}
+
+func (p *lenientParser) readIdentMax(maxBytes int) string {
 	start := p.pos
-	for p.pos < len(p.src) {
+	limit := min(len(p.src), start+maxBytes)
+	for p.pos < limit {
 		ch := p.src[p.pos]
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
 			p.pos++

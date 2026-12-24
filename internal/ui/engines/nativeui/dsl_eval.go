@@ -2,7 +2,6 @@
 package nativeui
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -99,7 +98,7 @@ func ResolveBlockLenient(blk *Block, values map[string]any, open bool) ([]*Resol
 		}
 		roots = r
 		diags = ec.diags
-		if !ec.addedDef {
+		if !ec.addedDef || ec.budget.exhausted() {
 			break
 		}
 	}
@@ -149,6 +148,9 @@ func isFatalEvalError(err error) bool {
 }
 
 func (ec *evalContext) recordDiag(code, msg string) {
+	if len(ec.diags) >= maxDiagnostics {
+		return
+	}
 	ec.diags = append(ec.diags, Diagnostic{Code: code, Message: msg})
 }
 
@@ -156,14 +158,28 @@ func (ec *evalContext) recordDefault(name string, val any) {
 	if name == "" || val == nil {
 		return
 	}
-	// 始终收集默认值，避免用户改值后 defaults 丢失导致 reset() 回不到初始值；
-	// 仅当用户未覆盖该变量时才触发第二遍求值。
-	if prev, ok := ec.defaults[name]; !ok || !equalAny(prev, val) {
-		ec.defaults[name] = val
-		if _, userSet := ec.values[name]; !userSet {
-			ec.addedDef = true
-		}
+	// 因为第一遍开始时 defaults 必为空，且第二遍结束后不再读取 addedDef，
+	// 直接写入并在用户未覆盖时置位即可，避免每次用 equalAny 整棵遍历大值。
+	ec.defaults[name] = val
+	if _, userSet := ec.values[name]; !userSet {
+		ec.addedDef = true
 	}
+}
+
+func (ec *evalContext) evalBound(tag, key string, pv PropValue, scope map[string]any) (val any, soft, fatal error) {
+	val, err := evalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
+	if err == nil {
+		err = checkValueSize(val, ec.budget)
+	}
+	if err == nil {
+		return val, nil, nil
+	}
+	safeKey := truncateErrSnippet(key)
+	if !ec.lenient || isFatalEvalError(err) {
+		return nil, nil, fmt.Errorf("eval_error on <%s %s>: %w", tag, safeKey, err)
+	}
+	ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <%s %s>: %v", tag, safeKey, err))
+	return nil, err, nil
 }
 
 func cloneScopeMap(src map[string]any) map[string]any {
@@ -299,27 +315,33 @@ func (ec *evalContext) evalSingleNode(n *Node, scope, dataScope, localScope, cal
 		rn.LocalScope = cloneScopeMap(localScope)
 		rn.CalcScope = cloneScopeMap(calcScope)
 	}
+	if nodeErr != "" && ec.budget.exhausted() {
+		return rn, nil
+	}
 	for _, k := range propKeysInOrder(n) {
 		pv := n.Props[k]
 		if k == "send" || k == "do" {
-			rn.Props[k] = propRawString(pv)
+			raw := propRawString(pv)
+			if err := ec.budget.spendBytes(len(raw)); err != nil {
+				if !ec.lenient || isFatalEvalError(err) {
+					return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
+				}
+				rn.Error = err.Error()
+				ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <%s %s>: %v", n.Type, k, err))
+				break
+			}
+			rn.Props[k] = raw
 			continue
 		}
-		val, err := evalPropValueWithBudget(pv, scope, ec.budget, ec.lenient && ec.open)
-		if err != nil {
-			if !ec.lenient || isFatalEvalError(err) {
-				return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
-			}
-			rn.Error = err.Error()
-			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <%s %s>: %v", n.Type, k, err))
-			continue
+		val, soft, fatal := ec.evalBound(n.Type, k, pv, scope)
+		if fatal != nil {
+			return nil, fatal
 		}
-		if err := checkValueSize(val, ec.budget); err != nil {
-			if !ec.lenient || isFatalEvalError(err) {
-				return nil, fmt.Errorf("eval_error on <%s %s>: %w", n.Type, k, err)
+		if soft != nil {
+			rn.Error = soft.Error()
+			if ec.budget.exhausted() {
+				break
 			}
-			rn.Error = err.Error()
-			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <%s %s>: %v", n.Type, k, err))
 			continue
 		}
 		rn.Props[k] = val
@@ -332,12 +354,14 @@ func (ec *evalContext) evalStateDecl(n *Node, scope map[string]any) error {
 		if isForbiddenPropName(k) {
 			return fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
-		val, err := evalPropValueWithBudget(n.Props[k], scope, ec.budget, ec.lenient && ec.open)
-		if err != nil {
-			if !ec.lenient || isFatalEvalError(err) {
-				return fmt.Errorf("eval_error on <State %s>: %w", k, err)
+		val, soft, fatal := ec.evalBound(CompState, k, n.Props[k], scope)
+		if fatal != nil {
+			return fatal
+		}
+		if soft != nil {
+			if ec.budget.exhausted() {
+				break
 			}
-			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <State %s>: %v", k, err))
 			continue
 		}
 		if ec.stateVars != nil {
@@ -359,12 +383,14 @@ func (ec *evalContext) evalCalcDecl(n *Node, scope, calcScope map[string]any) (m
 		if isForbiddenPropName(k) {
 			return calcScope, fmt.Errorf("unsafe_prop: attribute %q is forbidden", k)
 		}
-		val, err := evalPropValueWithBudget(n.Props[k], scope, ec.budget, ec.lenient && ec.open)
-		if err != nil {
-			if !ec.lenient || isFatalEvalError(err) {
-				return calcScope, fmt.Errorf("eval_error on <Calc %s>: %w", k, err)
+		val, soft, fatal := ec.evalBound(CompCalc, k, n.Props[k], scope)
+		if fatal != nil {
+			return calcScope, fatal
+		}
+		if soft != nil {
+			if ec.budget.exhausted() {
+				break
 			}
-			ec.recordDiag("eval_error", fmt.Sprintf("eval_error on <Calc %s>: %v", k, err))
 			continue
 		}
 		if _, exists := calcScope[k]; !exists {
@@ -471,7 +497,14 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 		ec.recordDiag("each_eval", err.Error())
 		return nil, nil
 	}
-	items := toSlice(val)
+	items, err := itemsOf(val, ec.budget)
+	if err != nil {
+		if !ec.lenient || isFatalEvalError(err) {
+			return nil, fmt.Errorf("each_eval: %w", err)
+		}
+		ec.recordDiag("each_eval", err.Error())
+		return nil, nil
+	}
 	if len(items) > MaxEachItems {
 		return nil, fmt.Errorf("limit_each: <Each> has %d items, exceeds hard limit of %d", len(items), MaxEachItems)
 	}
@@ -489,10 +522,17 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 	}
 	var out []*ResolvedNode
 	for i, it := range items {
-		// 每次循环迭代扣减总预算，封堵多层空体 <Each> 指数级循环卡死。
+		// 每次循环迭代扣减总预算与作用域复制成本，封堵宽 data 作用域或空体 <Each> 卡死。
 		*count++
 		if *count > MaxTotalNodes {
 			return nil, fmt.Errorf("limit_nodes: expanded block exceeds hard limit of %d nodes", MaxTotalNodes)
+		}
+		if err := ec.budget.spend(1 + len(scope) + len(localScope)); err != nil {
+			if !ec.lenient || isFatalEvalError(err) {
+				return nil, fmt.Errorf("each_eval: %w", err)
+			}
+			ec.recordDiag("each_eval", err.Error())
+			break
 		}
 		childScope := cloneScopeMap(scope)
 		if childScope == nil {
@@ -520,118 +560,4 @@ func (ec *evalContext) expandEachNode(n *Node, scope, dataScope, localScope, cal
 		out = append(out, kids...)
 	}
 	return out, nil
-}
-
-func validateComponentLimits(n *ResolvedNode) error {
-	switch n.Type {
-	case CompTable:
-		cols := extractTableColumns(n.Props["columns"])
-		rows := toSlice(n.Props["rows"])
-		if len(cols) > MaxTableCols {
-			return fmt.Errorf("limit_table_cols: table has %d columns, exceeds hard limit of %d", len(cols), MaxTableCols)
-		}
-		if len(rows) > MaxTableRows {
-			return fmt.Errorf("limit_table_rows: table has %d rows, exceeds hard limit of %d", len(rows), MaxTableRows)
-		}
-		for _, r := range rows {
-			if m, ok := r.(map[string]any); ok && len(m) > MaxTableCols {
-				return fmt.Errorf("limit_table_cols: table row has %d fields, exceeds hard limit of %d", len(m), MaxTableCols)
-			}
-			if arr, ok := r.([]any); ok && len(arr) > MaxTableCols {
-				return fmt.Errorf("limit_table_cols: table row has %d cells, exceeds hard limit of %d", len(arr), MaxTableCols)
-			}
-		}
-	case CompChart:
-		data := toSlice(n.Props["data"])
-		if len(data) > MaxChartPoints {
-			return fmt.Errorf("limit_chart_points: chart has %d points, exceeds hard limit of %d", len(data), MaxChartPoints)
-		}
-		series := extractSeriesKeys(n.Props["y"])
-		if len(series) > MaxChartSeries {
-			return fmt.Errorf("limit_chart_series: chart has %d series, exceeds hard limit of %d", len(series), MaxChartSeries)
-		}
-	case CompSelect, CompChoice:
-		if opts := toSlice(n.Props["options"]); len(opts) > MaxEachItems {
-			return fmt.Errorf("limit_options: <%s> has %d options, exceeds hard limit of %d", n.Type, len(opts), MaxEachItems)
-		}
-	}
-	return nil
-}
-
-func propRawString(pv PropValue) string {
-	if pv.IsEx {
-		return "{" + pv.Expr + "}"
-	}
-	return formatAny(pv.Raw)
-}
-
-func evalPropValueWithBudget(pv PropValue, scope map[string]any, budget *evalBudget, truncOpen bool) (any, error) {
-	if !pv.IsEx {
-		if s, ok := pv.Raw.(string); ok {
-			t := strings.TrimSpace(s)
-			if strings.HasPrefix(t, "[") || strings.HasPrefix(t, "{") {
-				var decoded any
-				if json.Unmarshal([]byte(t), &decoded) == nil {
-					return decoded, nil
-				}
-			}
-			return interpolateWithBudget(s, scope, budget, truncOpen)
-		}
-		return pv.Raw, nil
-	}
-	return evalExprWithBudget(pv.Expr, scope, budget, 0)
-}
-
-// Interpolate 将字符串中的 {expr} 占位符替换为白名单安全求值结果。
-func Interpolate(tpl string, scope map[string]any) string {
-	res, err := interpolateWithBudget(tpl, scope, newEvalBudget(MaxEvalSteps), false)
-	if err != nil {
-		return tpl
-	}
-	return res
-}
-
-func interpolateWithBudget(tpl string, scope map[string]any, budget *evalBudget, truncOpen bool) (string, error) {
-	if !strings.Contains(tpl, "{") {
-		return tpl, nil
-	}
-	var out strings.Builder
-	out.Grow(len(tpl))
-	for i := 0; i < len(tpl); {
-		if tpl[i] != '{' {
-			out.WriteByte(tpl[i])
-			i++
-			continue
-		}
-		// 使用 scanBalanced 跳过字符串内引号及嵌套花括号；流式未闭合时截断余串避免露出半截公式。
-		inner, next, err := scanBalanced(tpl, i, '{', '}')
-		if err != nil {
-			if !truncOpen {
-				out.WriteString(tpl[i:])
-			}
-			break
-		}
-		expr := strings.TrimSpace(inner)
-		if expr == "" {
-			out.WriteString("{}")
-			i = next
-			continue
-		}
-		val, err := evalExprWithBudget(expr, scope, budget, 0)
-		if err != nil {
-			return "", err
-		}
-		if val != nil {
-			s, err := formatAnyWithBudget(val, budget)
-			if err != nil {
-				return "", err
-			}
-			if out.Len()+len(s) > maxExprStringBytes {
-				return "", fmt.Errorf("expr_string_limit: interpolated text exceeds %d bytes", maxExprStringBytes)
-			}
-			out.WriteString(s)
-		}
-		i = next
-	}
-	return out.String(), nil
 }

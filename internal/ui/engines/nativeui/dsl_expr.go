@@ -21,6 +21,9 @@ func EvalExpr(expr string, scope map[string]any) (any, error) {
 }
 
 func evalExprWithBudget(expr string, scope map[string]any, budget *evalBudget, baseDepth int) (any, error) {
+	if err := budget.spendBytes(len(expr)); err != nil {
+		return nil, err
+	}
 	expr = strings.TrimSpace(expr)
 	if expr == "" {
 		return "", nil
@@ -32,7 +35,7 @@ func evalExprWithBudget(expr string, scope map[string]any, budget *evalBudget, b
 	}
 	p.skipWS()
 	if p.pos < len(p.src) {
-		return nil, fmt.Errorf("unexpected token %q in expression", p.src[p.pos:])
+		return nil, fmt.Errorf("unexpected token %q in expression", truncateErrSnippet(p.src[p.pos:]))
 	}
 	return val, nil
 }
@@ -380,9 +383,6 @@ func (e *exprParser) parseArrayLiteral() (any, error) {
 		}
 		break
 	}
-	if err := checkValueSize(out, e.budget); err != nil {
-		return nil, err
-	}
 	return out, nil
 }
 
@@ -416,10 +416,10 @@ func (e *exprParser) parseObjectLiteral() (any, error) {
 			key = e.readIdent()
 		}
 		if key == "" {
-			return nil, fmt.Errorf("invalid object key at %q", e.src[e.pos:])
+			return nil, fmt.Errorf("invalid object key at %q", truncateErrSnippet(e.src[e.pos:]))
 		}
 		if !e.match(":") {
-			return nil, fmt.Errorf("expected ':' after object key %q", key)
+			return nil, fmt.Errorf("expected ':' after object key %q", truncateErrSnippet(key))
 		}
 		val, err := e.parseTernary()
 		if err != nil {
@@ -436,9 +436,6 @@ func (e *exprParser) parseObjectLiteral() (any, error) {
 			return nil, fmt.Errorf("unclosed '{'")
 		}
 		break
-	}
-	if err := checkValueSize(out, e.budget); err != nil {
-		return nil, err
 	}
 	return out, nil
 }
@@ -509,7 +506,8 @@ func (e *exprParser) resolvePath(cur any) (any, error) {
 
 func (e *exprParser) readIdent() string {
 	start := e.pos
-	for e.pos < len(e.src) {
+	limit := min(len(e.src), start+maxIdentBytes)
+	for e.pos < limit {
 		ch := e.src[e.pos]
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
 			e.pos++
@@ -567,28 +565,37 @@ func (e *exprParser) evalMapCall() (any, error) {
 	}
 	bodyExpr := strings.TrimSpace(e.src[bodyStart:bodyEnd])
 	e.pos = bodyEnd + 1
-	items := toSlice(listVal)
+	items, err := itemsOf(listVal, e.budget)
+	if err != nil {
+		return nil, err
+	}
 	if len(items) > MaxRangeItems {
 		return nil, fmt.Errorf("limit_range: map() input has %d items, exceeds %d", len(items), MaxRangeItems)
 	}
-	out := make([]any, 0, len(items))
-	subScope := make(map[string]any, len(e.scope)+1)
-	for k, v := range e.scope {
-		subScope[k] = v
+	// 原地借用作用域写入循环变量并在返回时恢复，避免宽 data 作用域下每轮 map 全量复制。
+	scope := e.scope
+	if scope == nil {
+		scope = make(map[string]any, 1)
 	}
+	prev, hadPrev := scope[varName]
+	defer func() {
+		if hadPrev {
+			scope[varName] = prev
+		} else {
+			delete(scope, varName)
+		}
+	}()
+	out := make([]any, 0, len(items))
 	for _, it := range items {
 		if err := e.budget.tick(); err != nil {
 			return nil, err
 		}
-		subScope[varName] = it
-		v, err := evalExprWithBudget(bodyExpr, subScope, e.budget, e.depth)
+		scope[varName] = it
+		v, err := evalExprWithBudget(bodyExpr, scope, e.budget, e.depth)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, v)
-	}
-	if err := checkValueSize(out, e.budget); err != nil {
-		return nil, err
 	}
 	return out, nil
 }

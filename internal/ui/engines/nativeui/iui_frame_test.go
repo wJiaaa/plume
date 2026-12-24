@@ -557,13 +557,19 @@ func FuzzParseLenient(f *testing.F) {
 	for _, seed := range extraFuzzSeeds() {
 		f.Add(seed.src, seed.open)
 	}
-	f.Fuzz(func(_ *testing.T, src string, open bool) {
+	f.Fuzz(func(t *testing.T, src string, open bool) {
 		if len(src) > MaxSourceBytes+64 || !utf8.ValidString(src) {
 			return
 		}
 		blk, _, err := ParseLenient(src, open)
 		if err == nil && blk != nil {
-			_, _, _, _ = ResolveBlockLenient(blk, nil, open)
+			roots, defs, _, _ := ResolveBlockLenient(blk, nil, open)
+			if pCost := retainedTreePropsCost(roots); pCost > maxRetainedPropsCost {
+				t.Fatalf("retained props cost %d > %d", pCost, maxRetainedPropsCost)
+			}
+			if dCost := retainedMapCost(defs); dCost > maxRetainedDefsCost {
+				t.Fatalf("retained defaults cost %d > %d", dCost, maxRetainedDefsCost)
+			}
 		}
 	})
 }

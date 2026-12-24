@@ -57,6 +57,9 @@ func ExecuteAction(
 		if err != nil {
 			return false, fmt.Errorf("action_eval on %q: %w", target, err)
 		}
+		if err := checkValueSize(val, budget); err != nil {
+			return false, fmt.Errorf("action_eval on %q: %w", target, err)
+		}
 		prev, existed := nextValues[target]
 		if !existed || !equalAny(prev, val) {
 			changed = true

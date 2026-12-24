@@ -343,7 +343,21 @@ func amplificationCases() []struct{ name, src string } {
 		{name: "state_s13_len_map", src: str13 + `<Calc z={map(range(0,499),i,map(range(0,499),j,len(s13)))} />`},
 		{name: "each_200_text_s13", src: str13 + `<Each items={range(0,199)}>` + strings.Repeat(`<Text>{s13}</Text>`, 6) + `</Each>`},
 		{name: "each_200_prop_s13", src: str13 + `<Each items={range(0,199)}>` + strings.Repeat(`<Text text={s13} />`, 6) + `</Each>`},
+		{name: "each_200_state_40_a13", src: arr13 + `<Each items={range(0,199)}><State ` + buildStateCopies("b", 40, "a13") + ` /></Each>`},
+		{name: "map2_ternary_60k_str", src: `<Calc z={map(range(0,499),i,map(range(0,499),j,true?1:"` + strings.Repeat("x", 60000) + `"))} />`},
+		{name: "minus_chain_250k", src: `<Text>{` + strings.TrimSuffix(strings.Repeat("a-", 125000), "-") + `}</Text>`},
 	}
+}
+
+func buildStateCopies(prefix string, count int, valExpr string) string {
+	var b strings.Builder
+	for i := 0; i < count; i++ {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		fmt.Fprintf(&b, "%s%d={%s}", prefix, i, valExpr)
+	}
+	return b.String()
 }
 
 type fuzzSeed struct {
@@ -358,9 +372,8 @@ func extraFuzzSeeds() []fuzzSeed {
 		{src: strings.Repeat("{", 128), open: false},
 		{src: strings.Repeat("<Stack>", 50), open: false},
 	}
-	cases := amplificationCases()
-	for i := 0; i < 4 && i < len(cases); i++ {
-		out = append(out, fuzzSeed{src: cases[i].src, open: false})
+	for _, sc := range amplificationCases() {
+		out = append(out, fuzzSeed{src: sc.src, open: false})
 	}
 	return out
 }
