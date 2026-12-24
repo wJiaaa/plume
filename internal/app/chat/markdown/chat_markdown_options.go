@@ -205,6 +205,8 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		var isDir bool
 		if _, _, cands, ok := filelink.DecodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
 			iconPath = cands[0]
+		} else if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") && !strings.Contains(clean, "..") && a.host.OpenMediaRef != nil {
+			iconPath = strings.TrimPrefix(clean, "media://")
 		} else {
 			ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, c)
 			if !ref.Ok {

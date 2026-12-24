@@ -370,7 +370,7 @@ func (a *ExternalUIAdapter) BuildToolCard(_ locales.Messages, req stateplugins.T
 	a.mountExternalCardSlot(externalSlotMountReq{
 		entry: e, surfaceID: sid, uiSlot: uischema.SlotToolCard, sessionID: req.SessionID,
 		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: initCtx,
-		width: req.Width, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+		width: 0, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
 	})
 }
 

@@ -1,6 +1,6 @@
 // card.go 实现 V18 生图工具卡原生视图入口 BuildCard：
-// 1:1 还原 c9e681b7 对话流生图卡片（240px 定高多画布流动点阵、指数进度百分比与重试切换、
-// 顶部模型/尺寸说明、异步位图显影、悬停毛玻璃工具栏、右键菜单、窗口隔离多图灯箱与中性分类错误卡）。
+// 承载对话流生图卡片（240px 定高多画布流动点阵、指数进度百分比与重试切换、
+// 生成阶段/部分失败说明、异步位图显影、悬停毛玻璃工具栏、右键菜单、窗口隔离多图灯箱与中性分类错误卡）。
 package image
 
 import (
@@ -56,7 +56,7 @@ func BuildCard(v pluginsurface.View, deps Deps) {
 	}
 
 	ui.Column().Key(ctrl.cardKey).Style(
-		s.Width(s.Fill), s.Gap(8), s.Align(s.Start),
+		s.Width(s.Fill), s.Padding(2, 0), s.Gap(8), s.Align(s.Start),
 	).Children(func() {
 		ui.DynamicOn(func() cardPhase {
 			return ctrl.stateSig.Get().phase()
@@ -180,29 +180,24 @@ func (ctrl *cardController) buildGeneratingCard() {
 	}
 	buildCardCaption(r, ctrl.cardKey+"-cap", captionFn, ctrl.reducedOf)
 
-	type canvasKey struct {
-		count int
-		w     int
-		h     int
-	}
-	ui.DynamicOn(func() canvasKey {
-		info := infoMemo.Get()
-		tileW, tileH := cardCanvasDims(info.Ratio, ctrl.readMaxWidth())
-		return canvasKey{
-			count: info.Count,
-			w:     int(math.Round(float64(tileW))),
-			h:     int(math.Round(float64(tileH))),
-		}
-	}, func(ck canvasKey) {
-		tileW, tileH := float32(ck.w), float32(ck.h)
+	dimsMemo := ui.NewMemo(func() [2]float32 {
+		w, h := cardCanvasDims(infoMemo.Get().Ratio, ctrl.readMaxWidth())
+		return [2]float32{w, h}
+	})
+	// 仅在画布数量变化时重建占位格；宽高经响应式样式原地缩放，避免拖拽时销毁重建点阵画布。
+	ui.DynamicOn(func() int {
+		return infoMemo.Get().Count
+	}, func(count int) {
 		ui.Row().Key(ctrl.cardKey+"-row-gen").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Start),
 		).Children(func() {
-			for idx := 0; idx < ck.count; idx++ {
+			for idx := 0; idx < count; idx++ {
 				box := ui.Box().Key(ctrl.cardKey+"-canvas-"+strconv.Itoa(idx)).
 					Label(func() string { return cardLiveMessages(c).ImgGenGenerating() }).
 					Style(
-						s.Width(tileW), s.Height(tileH), s.Overflow(s.Clip),
+						s.Width(func() s.Length { return s.Px(dimsMemo.Get()[0]) }),
+						s.Height(func() s.Length { return s.Px(dimsMemo.Get()[1]) }),
+						s.Overflow(s.Clip),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RCard) }),
 					)
 				theme.RepaintOn(box, r)
@@ -215,7 +210,7 @@ func (ctrl *cardController) buildGeneratingCard() {
 					cur := r.Peek()
 					drawCardDotMatrixCanvas(painter, rect, cur.RCard, cur, curReduced)
 				})
-				if idx == ck.count-1 {
+				if idx == count-1 {
 					box.Children(func() {
 						ui.Box().Key(ctrl.cardKey+"-pct").Style(
 							s.Position(s.Absolute), s.Right(10), s.Bottom(10), s.Padding(2, 10),
@@ -253,18 +248,11 @@ func (ctrl *cardController) buildCompletedCard() {
 		buildCardCaption(r, ctrl.cardKey+"-cap", captionFn, ctrl.reducedOf)
 	})
 
-	type rowKey struct {
-		rev  uint64
-		maxW int
-	}
-	ui.DynamicOn(func() rowKey {
-		return rowKey{
-			rev:  ctrl.stateSig.Get().rev,
-			maxW: int(math.Round(float64(ctrl.readMaxWidth()))),
-		}
-	}, func(rk rowKey) {
+	// 仅在图集修订号变化时重建卡片行；容器宽度变化由每个图格的响应式尺寸原地缩放，绝不销毁重建图片子树。
+	ui.DynamicOn(func() uint64 {
+		return ctrl.stateSig.Get().rev
+	}, func(uint64) {
 		st := *ctrl.stateSig.Peek()
-		maxW := float32(rk.maxW)
 		fallbackRatio := cardParseRunningProgress(st).Ratio
 		ctrl.tileEls = make(map[int]ui.Element, len(st.shots))
 
@@ -272,17 +260,20 @@ func (ctrl *cardController) buildCompletedCard() {
 			s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Start),
 		).Children(func() {
 			for i, sh := range st.shots {
-				ctrl.tileEls[i] = ctrl.buildCompletedShot(i, sh, fallbackRatio, maxW)
+				ctrl.tileEls[i] = ctrl.buildCompletedShot(i, sh, fallbackRatio)
 			}
 		})
 	})
 }
 
-func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackRatio, maxW float32) ui.Element {
+func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackRatio float32) ui.Element {
 	c := ctrl.c
 	r := ctrl.r
 	ratio := cardShotAspectRatio(shot, fallbackRatio)
-	targetW, targetH := cardCanvasDims(ratio, maxW)
+	dimsMemo := ui.NewMemo(func() [2]float32 {
+		w, h := cardCanvasDims(ratio, ctrl.readMaxWidth())
+		return [2]float32{w, h}
+	})
 
 	type shotBitmapState struct {
 		bmp     *ui.Bitmap
@@ -303,7 +294,9 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 			cancelTimeout = nil
 		}
 	}
-	if initBmp := ui.Untrack(bmpMemo.Get); shot.ValidMedia && ctrl.deps.Bitmap != nil && initBmp.bmp == nil && initBmp.loading {
+	initBmp := ui.Untrack(bmpMemo.Get)
+	startedLoading := shot.ValidMedia && ctrl.deps.Bitmap != nil && initBmp.bmp == nil && initBmp.loading
+	if startedLoading {
 		// 位图仍在异步解码时启动兜底超时；若宿主明确回报 loading=false 且位图为空，立即收敛至失败态而不空转 8 秒。
 		cancelTimeout = c.After(cardBitmapLoadTimeout, func() {
 			cancelTimeout = nil
@@ -340,7 +333,9 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 	curReduced := ui.Untrack(ctrl.reducedOf)
 	var tile ui.Element
 	tile = ui.Box().Key(ctrl.cardKey+"-canvas-"+strconv.Itoa(idx)).Ref(&tile).Style(
-		s.Width(targetW), s.Height(targetH), s.Overflow(s.Clip),
+		s.Width(func() s.Length { return s.Px(dimsMemo.Get()[0]) }),
+		s.Height(func() s.Length { return s.Px(dimsMemo.Get()[1]) }),
+		s.Overflow(s.Clip),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Radius(cur.RCard) }),
 	).OnHover(hoveredSig.Set)
 
@@ -370,6 +365,10 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 
 	tile.Children(func() {
 		ui.DynamicOn(shotStateMemo.Get, func(state uint8) {
+			if state == 0 {
+				// 异步解码期间仅绘制底层点阵画布，不挂载空点击按钮，避免误导交互与无头测试假绿。
+				return
+			}
 			if state == 2 {
 				ui.Row().Key("imggen-load-err-"+shot.ID).Style(
 					s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
@@ -385,6 +384,9 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 			}
 
 			bmp := bmpMemo.Peek().bmp
+			// 仅从异步加载占位过渡到就绪态时播放显影淡入；暖缓存同步命中时直接满不透明度绘制，避免滚动回入或切回会话闪灰。
+			playReveal := startedLoading && !ui.Untrack(ctrl.reducedOf)
+			startedLoading = false
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:   "imggen-open-" + shot.ID,
 				Label: func() string { return cardLiveMessages(c).ImgGenMenuView() },
@@ -404,7 +406,7 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 					}
 					imgEl := ui.Image(bmp).Fit(ui.Cover)
 					attrs := []s.Attr{s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0)}
-					if !ui.Untrack(ctrl.reducedOf) {
+					if playReveal {
 						reveal := ui.NewAnimated(0, ui.Animation{
 							Duration:  time.Duration(cardFadeDurMs) * time.Millisecond,
 							Ease:      theme.EasePlumeOut,

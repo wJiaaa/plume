@@ -53,7 +53,7 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 			verb = m.ToolVerbReading()
 		}
 		var note string
-		if (args.HasOffset && args.Offset > 0) || (args.HasLimit && args.Limit > 0) {
+		if !isRasterImagePath(fp) && ((args.HasOffset && args.Offset > 0) || (args.HasLimit && args.Limit > 0)) {
 			from := 1
 			if args.HasOffset && args.Offset > 0 {
 				from = args.Offset
@@ -495,4 +495,13 @@ func formatSubagentGroupPhrase(zh bool, count int, running bool) string {
 		return "Dispatched 1 subagent"
 	}
 	return fmt.Sprintf("Dispatched %d subagents", count)
+}
+
+func isRasterImagePath(p string) bool {
+	switch strings.ToLower(filepath.Ext(strings.TrimSpace(p))) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp":
+		return true
+	default:
+		return false
+	}
 }

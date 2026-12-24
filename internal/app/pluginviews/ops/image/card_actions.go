@@ -367,7 +367,30 @@ func (ctrl *cardController) buildCardLightbox() {
 		OffsetX: ctrl.lbOffXSig.Get,
 		OffsetY: ctrl.lbOffYSig.Get,
 		RenderRevision: func() [2]uint64 {
-			return [2]uint64{ctrl.stateSig.Get().rev, ctrl.lbRevSig.Get()}
+			st := ctrl.stateSig.Get()
+			rev1 := ctrl.lbRevSig.Get()
+			idx := ctrl.lbIdxSig.Get()
+			var bmpStage uint64
+			// 因为 lightbox.View 在 ui.Untrack 中调用 ResolveSource，
+			// 所以仅在灯箱展开时于此响应式查询当前图原图/缩略图阶段，后台解码完成后自动刷新。
+			if ctrl.lbOpenSig.Get() && idx >= 0 && idx < len(st.shots) {
+				sh := st.shots[idx]
+				if sh.ValidMedia && ctrl.deps.Bitmap != nil {
+					fullBmp, fullLoading := ctrl.deps.Bitmap(sh.MediaRef, 0)
+					if fullBmp != nil {
+						bmpStage = 3
+					} else {
+						thumbBmp, thumbLoading := ctrl.deps.Bitmap(sh.MediaRef, 800)
+						switch {
+						case thumbBmp != nil:
+							bmpStage = 2
+						case fullLoading || thumbLoading:
+							bmpStage = 1
+						}
+					}
+				}
+			}
+			return [2]uint64{st.rev, (rev1 << 2) | bmpStage}
 		},
 		ResolveSource: func(idx int) (ui.ImageSource, bool, string) {
 			st := ctrl.stateSig.Peek()

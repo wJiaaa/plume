@@ -177,13 +177,13 @@ func TestCardGeneratingMultiCanvasProgressRetryAndLiveCompletion(t *testing.T) {
 		t.Fatalf("retrying state should switch caption to %q, texts=%q", m.ImgGenRetrying(), tester.Texts())
 	}
 
-	// 收到精简 Shots 完成事件后无缝从生成占位过渡到完成图片与模型/尺寸说明。
+	// 收到精简 Items 完成事件后无缝从生成占位过渡到完成图片与模型/尺寸说明。
 	doneDet, _ := json.Marshal(cardDetailsWire{
 		Model:          "gpt-image-1",
 		ModelName:      "GPT Image 1",
 		RequestedCount: 1,
 		Count:          1,
-		Shots: []cardShotWire{{
+		Items: []cardShotWire{{
 			ID:        "shot-done-1",
 			SessionID: "s1",
 			Prompt:    "sunrise bay",
@@ -200,8 +200,8 @@ func TestCardGeneratingMultiCanvasProgressRetryAndLiveCompletion(t *testing.T) {
 	})
 	emit("card.updated", doneUpdate)
 	tester.Frame()
-	if !tester.HasText("GPT Image 1 · 1536×1024") {
-		t.Fatalf("expected completed caption after live transition, texts=%q", tester.Texts())
+	if tester.HasText("GPT Image 1") || tester.HasText("1536×1024") {
+		t.Fatalf("completed image card must not render top model/dimension caption, texts=%q", tester.Texts())
 	}
 	if _, ok := tester.Find(m.ImgGenMenuView()); !ok {
 		t.Fatalf("expected clickable completed image tile, texts=%q", tester.Texts())
@@ -221,14 +221,14 @@ func TestCardCompletedHoverActionsNarrowDepsAndClassifiedErrors(t *testing.T) {
 		ModelName: "GPT Image 1",
 		Width:     1536,
 		Height:    1024,
-		MediaPath: "media://s1/harbor.png",
+		MediaRef:  "media://s1/harbor.png",
 	}
 	detSingleBytes, _ := json.Marshal(cardDetailsWire{
 		Model:          "gpt-image-1",
 		ModelName:      "GPT Image 1",
 		RequestedCount: 2,
 		Count:          1,
-		Records:        []cardShotWire{rec1},
+		Items:          []cardShotWire{rec1},
 	})
 	detQuotaBytes, _ := json.Marshal(cardDetailsWire{
 		Model:     "gpt-image-1",
@@ -321,9 +321,12 @@ func TestCardCompletedHoverActionsNarrowDepsAndClassifiedErrors(t *testing.T) {
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	wantCaption := "GPT Image 1 · 1536×1024 · " + m.ImgGenPartial(1)
+	wantCaption := m.ImgGenPartial(1)
 	if !tester.HasText(wantCaption) {
-		t.Fatalf("expected completed caption %q, texts=%q", wantCaption, tester.Texts())
+		t.Fatalf("expected partial failure caption %q, texts=%q", wantCaption, tester.Texts())
+	}
+	if tester.HasText("GPT Image 1 · 1536×1024") {
+		t.Fatalf("completed partial card must not prepend model/dimension title, texts=%q", tester.Texts())
 	}
 	if !tester.HasText(m.ImgGenQuotaSpent("GPT Image 1")) || !tester.HasText(m.ImgGenResetsIn("12m")) {
 		t.Fatalf("expected quota card title & reset time, texts=%q", tester.Texts())
@@ -441,7 +444,7 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndOpenInTabFallback(t *tes
 		ModelName:      "GPT Image 1",
 		RequestedCount: 2,
 		Count:          2,
-		Shots: []cardShotWire{
+		Items: []cardShotWire{
 			{ID: "r1", SessionID: "s1", ToolCallID: "c-multi", Prompt: "harbor", Width: 1536, Height: 1024, MediaRef: "media://s1/a.png"},
 			{ID: "r2", SessionID: "s1", ToolCallID: "c-multi", Prompt: "harbor 2", Width: 1024, Height: 1536, MediaRef: "media://s1/b.png"},
 		},
@@ -631,7 +634,7 @@ func TestCardDisposedGuardsLateAnnotateAndSubscribe(t *testing.T) {
 	det, _ := json.Marshal(cardDetailsWire{
 		ModelName: "GPT Image 1",
 		Count:     1,
-		Shots:     []cardShotWire{{ID: "r1", SessionID: "s1", MediaRef: "media://s1/late.png", Width: 512, Height: 512}},
+		Items:     []cardShotWire{{ID: "r1", SessionID: "s1", MediaRef: "media://s1/late.png", Width: 512, Height: 512}},
 	})
 	initCtx, _ := json.Marshal(map[string]any{"sessionId": "s1", "callId": "c-dispose", "done": true, "details": json.RawMessage(det)})
 
@@ -713,10 +716,10 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 		ModelName:      "GPT Image 1",
 		RequestedCount: 3,
 		Count:          3,
-		Records: []cardShotWire{
-			{ID: "ok-async", SessionID: "s1", MediaPath: "media://s1/async.png", Width: 512, Height: 512},
-			{ID: "missing-timeout", SessionID: "s1", MediaPath: "media://s1/missing.png", Width: 512, Height: 512},
-			{ID: "bad-unsafe", SessionID: "s1", MediaPath: "../etc/passwd", Width: 512, Height: 512},
+		Items: []cardShotWire{
+			{ID: "ok-async", SessionID: "s1", MediaRef: "media://s1/async.png", Width: 512, Height: 512},
+			{ID: "missing-timeout", SessionID: "s1", MediaRef: "media://s1/missing.png", Width: 512, Height: 512},
+			{ID: "bad-unsafe", SessionID: "s1", MediaRef: "../etc/passwd", Width: 512, Height: 512},
 		},
 	})
 	initCtx, _ := json.Marshal(map[string]any{
@@ -769,9 +772,15 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 	if failCount != 1 {
 		t.Fatalf("expected exactly 1 immediate load failure (unsafe ref), got %d texts=%q", failCount, tester.Texts())
 	}
+	if _, ok := tester.Find(mZH.ImgGenMenuView()); ok {
+		t.Fatalf("loading image tiles must not expose clickable view button before bitmap arrives, texts=%q", tester.Texts())
+	}
 
 	loadedSig.Set(true)
 	tester.Frame()
+	if _, ok := tester.Find(mZH.ImgGenMenuView()); !ok {
+		t.Fatalf("loaded async image tile should expose clickable view button once bitmap arrives, texts=%q", tester.Texts())
+	}
 	tester.Advance(cardBitmapLoadTimeout + time.Second)
 	tester.Frame()
 
@@ -812,7 +821,7 @@ func TestCardImmediateBitmapFailureAndLightboxBackdropPersistence(t *testing.T) 
 	detBroken, _ := json.Marshal(cardDetailsWire{
 		ModelName: "GPT Image 1",
 		Count:     1,
-		Shots:     []cardShotWire{{ID: "r-broken", SessionID: "s-imm", MediaRef: "media://s-imm/broken.png", Width: 512, Height: 512}},
+		Items:     []cardShotWire{{ID: "r-broken", SessionID: "s-imm", MediaRef: "media://s-imm/broken.png", Width: 512, Height: 512}},
 	})
 	ctxBroken, _ := json.Marshal(map[string]any{"sessionId": "s-imm", "callId": "c-broken", "done": true, "details": json.RawMessage(detBroken)})
 	brokenTester := ui.NewTester(func() {
@@ -834,7 +843,7 @@ func TestCardImmediateBitmapFailureAndLightboxBackdropPersistence(t *testing.T) 
 	detTwo, _ := json.Marshal(cardDetailsWire{
 		ModelName: "GPT Image 1",
 		Count:     2,
-		Shots: []cardShotWire{
+		Items: []cardShotWire{
 			{ID: "r1", SessionID: "s-lb", MediaRef: "media://s-lb/a.png", Width: 512, Height: 512},
 			{ID: "r2", SessionID: "s-lb", MediaRef: "media://s-lb/b.png", Width: 512, Height: 512},
 		},
@@ -906,4 +915,217 @@ func TestCardImmediateBitmapFailureAndLightboxBackdropPersistence(t *testing.T) 
 		t.Fatalf("expected card thumbnail intact immediately after lightbox close without remount blank flash, bluePixels=%d", afterClose)
 	}
 	assertCleanCardSignals(t, lbTester)
+}
+
+func TestCardLightboxAsyncFullBitmapUpgrade(t *testing.T) {
+	m := locales.In("zh-Hans")
+	thumbBlue := makeTestCardBitmap(120, 120, color.NRGBA{R: 50, G: 110, B: 230, A: 255})
+	fullGreen := makeTestCardBitmap(240, 240, color.NRGBA{R: 40, G: 210, B: 90, A: 255})
+	fullReadySig := ui.NewSignal(false)
+
+	det, _ := json.Marshal(cardDetailsWire{
+		ModelName: "GPT Image 2",
+		Count:     1,
+		Items:     []cardShotWire{{ID: "shot-upgrade", SessionID: "s-up", MediaRef: "media://s-up/hero.png", Width: 512, Height: 512}},
+	})
+	initCtx, _ := json.Marshal(map[string]any{
+		"sessionId": "s-up",
+		"callId":    "c-up",
+		"done":      true,
+		"details":   json.RawMessage(det),
+	})
+
+	tester := ui.NewTester(func() {
+		ui.Column().Key("up-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			BuildCard(pluginsurface.View{SessionID: "s-up", WindowID: "win-up", InitialContext: initCtx}, Deps{
+				Bitmap: func(ref string, maxSide int) (*ui.Bitmap, bool) {
+					if ref != "media://s-up/hero.png" {
+						return nil, false
+					}
+					if maxSide == 0 {
+						if fullReadySig.Get() {
+							return fullGreen, false
+						}
+						return nil, true
+					}
+					return thumbBlue, false
+				},
+			})
+		})
+	}, 960, 620)
+	t.Cleanup(tester.Close)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Advance(320 * time.Millisecond)
+	tester.Frame()
+
+	if err := tester.Click(m.ImgGenMenuView()); err != nil {
+		t.Fatalf("open lightbox: %v", err)
+	}
+	tester.Frame()
+	tester.Advance(360 * time.Millisecond)
+	tester.Frame()
+
+	sampleCenter := func() color.RGBA {
+		img := tester.Image()
+		return img.RGBAAt(img.Bounds().Dx()/2, img.Bounds().Dy()/2)
+	}
+	before := sampleCenter()
+	if int(before.B) <= int(before.G)+30 {
+		t.Fatalf("expected lightbox to show blue 800px thumb while full-res is loading, center=%+v", before)
+	}
+
+	fullReadySig.Set(true)
+	tester.Frame()
+	after := sampleCenter()
+	if int(after.G) <= int(after.B)+30 {
+		t.Fatalf("expected lightbox to upgrade to green full-res bitmap once async decode completes, center=%+v", after)
+	}
+	assertCleanCardSignals(t, tester)
+}
+
+func TestCardResizePreservesRenderedImageWithoutBlankFlash(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bmpPortrait := makeTestCardBitmap(120, 180, color.NRGBA{R: 40, G: 110, B: 235, A: 255})
+	bmpWide := makeTestCardBitmap(240, 135, color.NRGBA{R: 40, G: 120, B: 240, A: 255})
+
+	countBlueInRect := func(tester *ui.Tester, r ui.Rect) int {
+		img := tester.Image()
+		x0, y0 := max(0, int(r.X)+6), max(0, int(r.Y)+6)
+		x1, y1 := min(img.Bounds().Max.X, int(r.X+r.W)-6), min(img.Bounds().Max.Y, int(r.Y+r.H)-6)
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				px := img.RGBAAt(x, y)
+				if int(px.B) > int(px.R)+60 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	t.Run("portrait", func(t *testing.T) {
+		detPortrait, _ := json.Marshal(cardDetailsWire{
+			ModelName: "gpt-image-2",
+			Count:     1,
+			Items: []cardShotWire{{
+				ID: "shot-p", SessionID: "s-rz", MediaRef: "media://s-rz/p.png", Width: 1024, Height: 1536,
+			}},
+		})
+		ctxPortrait, _ := json.Marshal(map[string]any{"sessionId": "s-rz", "callId": "c-rz-p", "done": true, "details": json.RawMessage(detPortrait)})
+		widthSig := ui.NewSignal[float32](720)
+		bitmapCalls := 0
+		tester := ui.NewTester(func() {
+			ui.Column().Key("rz-p-root").Style(
+				s.Width(func() s.Length { return s.Px(widthSig.Get()) }),
+				s.Height(s.Fill), s.Padding(12, 0), s.Background(s.RGB(255, 255, 255)),
+			).Children(func() {
+				BuildCard(pluginsurface.View{SessionID: "s-rz", Width: widthSig, InitialContext: ctxPortrait}, Deps{
+					Bitmap: func(ref string, _ int) (*ui.Bitmap, bool) {
+						bitmapCalls++
+						if ref == "media://s-rz/p.png" {
+							return bmpPortrait, false
+						}
+						return nil, false
+					},
+				})
+			})
+		}, 900, 420)
+		t.Cleanup(tester.Close)
+		tester.SetLocale("zh-Hans")
+
+		// 暖缓存竖图首帧即满不透明度绘制，拖拽连续改变容器宽度时每帧零闪白、零重建，尺寸保持 160×240。
+		for _, w := range []float32{720, 640, 520, 400, 300, 220, 360, 600} {
+			widthSig.Set(w)
+			tester.Frame()
+			rect, ok := tester.Find(m.ImgGenMenuView())
+			if !ok {
+				t.Fatalf("width=%.0f expected completed portrait tile", w)
+			}
+			if px := countBlueInRect(tester, rect); px < 1000 {
+				t.Fatalf("width=%.0f portrait tile flickered blank during resize: bluePixels=%d rect=%+v", w, px, rect)
+			}
+			wantW, wantH := cardCanvasDims(1024.0/1536.0, cardRowMaxWidth(w))
+			if diff := rect.W - wantW; diff < -2 || diff > 2 {
+				t.Fatalf("width=%.0f portrait tile width=%.1f, want %.1f", w, rect.W, wantW)
+			}
+			if diff := rect.H - wantH; diff < -2 || diff > 2 {
+				t.Fatalf("width=%.0f portrait tile height=%.1f, want %.1f", w, rect.H, wantH)
+			}
+		}
+		if bitmapCalls != 1 {
+			t.Fatalf("resize must not rebuild portrait shot or re-query Bitmap: calls=%d", bitmapCalls)
+		}
+		assertCleanCardSignals(t, tester)
+	})
+
+	t.Run("wide_and_generating", func(t *testing.T) {
+		detWide, _ := json.Marshal(cardDetailsWire{
+			ModelName: "gpt-image-2",
+			Count:     1,
+			Items: []cardShotWire{{
+				ID: "shot-w", SessionID: "s-rz", MediaRef: "media://s-rz/w.png", Width: 1600, Height: 900,
+			}},
+		})
+		progBytes, _ := json.Marshal(cardProgressPayload{
+			Stage:       "generating",
+			Model:       "gpt-image-2",
+			AspectRatio: "16:9",
+			Count:       1,
+			StartedAt:   time.Now().Add(-5 * time.Second).UnixMilli(),
+		})
+		ctxWide, _ := json.Marshal(map[string]any{"sessionId": "s-rz", "callId": "c-rz-w", "done": true, "details": json.RawMessage(detWide)})
+		ctxGen, _ := json.Marshal(map[string]any{"sessionId": "s-rz", "callId": "c-rz-g", "done": false, "liveOutput": string(progBytes) + "\n"})
+
+		widthSig := ui.NewSignal[float32](720)
+		bitmapCalls := 0
+		deps := Deps{
+			Bitmap: func(ref string, _ int) (*ui.Bitmap, bool) {
+				bitmapCalls++
+				if ref == "media://s-rz/w.png" {
+					return bmpWide, false
+				}
+				return nil, false
+			},
+		}
+		tester := ui.NewTester(func() {
+			ui.Column().Key("rz-w-root").Style(
+				s.Width(func() s.Length { return s.Px(widthSig.Get()) }),
+				s.Height(s.Fill), s.Padding(12, 0), s.Gap(12), s.Background(s.RGB(255, 255, 255)),
+			).Children(func() {
+				BuildCard(pluginsurface.View{SessionID: "s-rz", Width: widthSig, InitialContext: ctxWide}, deps)
+				BuildCard(pluginsurface.View{SessionID: "s-rz", Width: widthSig, InitialContext: ctxGen}, deps)
+			})
+		}, 900, 700)
+		t.Cleanup(tester.Close)
+		tester.SetLocale("zh-Hans")
+
+		// 跨宽图等比收缩/展开阈值拖拽时，每帧就地缩放且图像像素始终不闪白、零重建，同时生成态画布与进度角标保持完整。
+		for _, w := range []float32{720, 520, 360, 240, 200, 340, 560, 700} {
+			widthSig.Set(w)
+			tester.Frame()
+			rect, ok := tester.Find(m.ImgGenMenuView())
+			if !ok {
+				t.Fatalf("width=%.0f expected completed wide tile", w)
+			}
+			if px := countBlueInRect(tester, rect); px < 1000 {
+				t.Fatalf("width=%.0f wide tile flickered blank during resize: bluePixels=%d rect=%+v", w, px, rect)
+			}
+			wantW, wantH := cardCanvasDims(16.0/9.0, cardRowMaxWidth(w))
+			if diff := rect.W - wantW; diff < -2 || diff > 2 {
+				t.Fatalf("width=%.0f wide tile width=%.1f, want %.1f", w, rect.W, wantW)
+			}
+			if diff := rect.H - wantH; diff < -2 || diff > 2 {
+				t.Fatalf("width=%.0f wide tile height=%.1f, want %.1f", w, rect.H, wantH)
+			}
+			if !strings.Contains(strings.Join(tester.Texts(), " "), "%") {
+				t.Fatalf("width=%.0f generating card lost percent badge during resize, texts=%q", w, tester.Texts())
+			}
+		}
+		if bitmapCalls != 1 {
+			t.Fatalf("resize must not rebuild wide shot or re-query Bitmap: calls=%d", bitmapCalls)
+		}
+		assertCleanCardSignals(t, tester)
+	})
 }

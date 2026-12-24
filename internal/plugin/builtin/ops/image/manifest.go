@@ -183,7 +183,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Name:        ToolName,
 				Title:       "Generate Image",
-				Description: "Generate new images or edit existing images using the configured image generation model. Reference earlier images in the conversation using #1, #2 (newest first), media:// refs, or workspace file paths.",
+				Description: "Generate or edit images via the configured image model. Results render directly in an interactive card with preview, edit, and download buttons—do not upscale, save workspace copies, or emit download links unless explicitly requested. Reference earlier images with #1, #2 (newest first), media:// refs, or workspace paths; media:// refs are managed handles for image_generate or Markdown links (never ls/read/glob/grep).",
 				ReadOnly:    false,
 				InputSchema: append(json.RawMessage(nil), imageGenerateInputSchema...),
 			},

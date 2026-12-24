@@ -576,9 +576,10 @@ func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *s
 	)
 }
 
-// specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，避免后台子代理广播导致插件卡片重建。
-func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool, width float32) uint64 {
-	h := kit.FnvMixBool(kit.FnvMixUint64(14695981039346656037, uint64(len(members))<<32|uint64(uint32(int32(width)))), tailLive)
+// specialToolGroupSig 计算含插件工具卡/AnsweredBy 成员组的无分配结构签名，
+// 排除易变的容器宽度，避免后台广播或拖拽缩放导致插件卡片卸载重建。
+func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.SessionView, members []state.ToolGroupMember, tailLive bool) uint64 {
+	h := kit.FnvMixBool(kit.FnvMixUint64(14695981039346656037, uint64(len(members))), tailLive)
 	for _, mb := range members {
 		if mb.ThinkingMsg != nil {
 			h = kit.FnvMixBool(kit.FnvMixUint64(h, uint64(mb.ThinkingMsg.Id)<<32|uint64(len(mb.ThinkingMsg.Thinking))), mb.ThinkingLive)
@@ -590,7 +591,7 @@ func (a *view) specialToolGroupSig(cp *pane.ChatPane, sid string, view *state.Se
 		for _, sv := range [5]string{tc.Id, tc.Name, tc.Status, tc.Summary, tc.AnsweredBy} {
 			h = kit.FnvMixString(h, sv)
 		}
-		hasPluginCard := a.matchToolCard(a.buildToolCardReqFor(cp, sid, tc, width))
+		hasPluginCard := a.matchToolCard(a.buildToolCardReqFor(cp, sid, tc, 0))
 		h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, tc.Pending), tc.Done), tc.IsError), hasPluginCard)
 		h = kit.FnvMixUint64(h, uint64(len(tc.Input))<<32|uint64(len(tc.PartialInput)))
 		h = kit.FnvMixUint64(h, uint64(len(tc.Result))<<32|uint64(len(tc.LiveOutput)))

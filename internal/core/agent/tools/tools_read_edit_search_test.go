@@ -210,3 +210,32 @@ func jsonQuote(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestFileToolsRejectVirtualMediaURI(t *testing.T) {
+	ws := t.TempDir()
+	tc := &agent.ToolContext{
+		SessionID:  "s-media-uri",
+		Scope:      workspace.Scope{CWD: ws, DataDir: t.TempDir()},
+		Permission: agent.PermissionAuto,
+	}
+	checks := []struct {
+		name string
+		out  agent.ToolOutput
+	}{
+		{name: "ls", out: (lsTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"media://_imagegen/"}`))},
+		{name: "read", out: (readTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"media://_imagegen/sample.png"}`))},
+		{name: "glob", out: (globTool{}).Execute(context.Background(), tc, json.RawMessage(`{"pattern":"*.png","path":"media://_imagegen/"}`))},
+		{name: "grep", out: (grepTool{}).Execute(context.Background(), tc, json.RawMessage(`{"pattern":"foo","path":"media://_imagegen/"}`))},
+	}
+	for _, chk := range checks {
+		if !chk.out.IsError {
+			t.Fatalf("%s 应拒绝虚拟 media:// 路径，却成功返回：%+v", chk.name, chk.out)
+		}
+		if !strings.Contains(chk.out.Content, "image_generate") {
+			t.Fatalf("%s 拒绝 media:// 时应明确提示仅供 image_generate 使用，实际：%q", chk.name, chk.out.Content)
+		}
+		if strings.Contains(chk.out.Content, "media:/_") {
+			t.Fatalf("%s 不得把 media:// 折叠为残缺本地路径 media:/_：%q", chk.name, chk.out.Content)
+		}
+	}
+}

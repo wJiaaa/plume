@@ -273,7 +273,7 @@ func TestImageGenerateToolCardLineageAndAttachAuth(t *testing.T) {
 		t.Fatalf("v8 Lineage 应包含 2 节点 1 条 edit 血缘边: resp=%+v err=%v", linResp, err)
 	}
 
-	// 2. 渲染对话流原生 V18 生图工具卡并验证浅/暗色主题切换零违例。
+	// 2. 渲染对话流原生 V18 生图工具卡并验证冷缓存异步解码自动显影、防 8 秒超时误报及浅/暗色主题切换零违例。
 	palSig := ui.NewSignal(theme.Compute(false, s.Color{}, 0))
 	tt := ui.NewTester(func() {
 		theme.Bind(palSig)
@@ -295,11 +295,40 @@ func TestImageGenerateToolCardLineageAndAttachAuth(t *testing.T) {
 		tt.Close()
 	})
 	tt.SetLocale("zh-Hans")
-	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-
-	if !tt.HasText("12×12") || !tt.HasText(locales.ImgGenMenuView()) {
-		t.Fatalf("V18 生图工具卡缺少预期尺寸或查看大图入口，实际文本=%q", tt.Texts())
+	if tt.HasText("12×12") {
+		t.Fatalf("V18 生图工具卡完成态不应在顶部渲染冗余尺寸标题，实际文本=%q", tt.Texts())
+	}
+	if tt.HasText(locales.ImgGenMenuView()) {
+		t.Fatalf("冷缓存位图尚在后台解码时不应提前暴露空查看大图按钮，实际文本=%q", tt.Texts())
+	}
+	h.applyUntil("冷缓存生图缩略图后台解码完成后自动唤醒卡片显影", func() bool {
+		tt.Frame()
+		return tt.HasText(locales.ImgGenMenuView())
+	})
+	tt.Advance(9 * time.Second)
+	tt.Frame()
+	if tt.HasText(locales.ImgGenLoadFailed()) {
+		t.Fatalf("已异步解码完成的生图卡片在超过 8s 超时阈值后不得翻为加载失败，实际文本=%q", tt.Texts())
+	}
+	tileRect, ok := tt.Find(locales.ImgGenMenuView())
+	if !ok || tileRect.W <= 0 || tileRect.H <= 0 {
+		t.Fatalf("V18 生图工具卡显影后应具备有效点击区域，rect=%+v texts=%q", tileRect, tt.Texts())
+	}
+	frameImg := tt.Image()
+	bluePixels := 0
+	xEnd := min(frameImg.Bounds().Max.X, int(tileRect.X+tileRect.W)-4)
+	yEnd := min(frameImg.Bounds().Max.Y, int(tileRect.Y+tileRect.H)-4)
+	for y := int(tileRect.Y) + 4; y < yEnd; y++ {
+		for x := int(tileRect.X) + 4; x < xEnd; x++ {
+			px := frameImg.RGBAAt(x, y)
+			if int(px.B) > int(px.R)+40 {
+				bluePixels++
+			}
+		}
+	}
+	if bluePixels < 500 {
+		t.Fatalf("V18 生图工具卡异步解码完成后应实际绘制蓝色图像像素，bluePixels=%d rect=%+v", bluePixels, tileRect)
 	}
 
 	palSig.Set(theme.Compute(true, s.Color{}, 0))
@@ -360,6 +389,26 @@ func TestImageGenerateToolCardLineageAndAttachAuth(t *testing.T) {
 	if len(copiedPNG) == 0 {
 		t.Fatal("同会话已授权图片剪贴板复制未写入 PNG 字节")
 	}
+
+	// 5. Markdown media:// 正式协议：跨会话越权与穿越路径拦截，同会话/_imagegen 授权引用直开当前窗格看图灯箱。
+	h.app.CloseImageLightbox()
+	if h.app.chat.markdown.OpenMediaRef(s1.ID, "", otherRef) {
+		t.Fatal("跨会话未授权 media:// Markdown 链接必须被拦截")
+	}
+	if h.app.chat.markdown.OpenMediaRef(s1.ID, "", "media://../escape.png") {
+		t.Fatal("路径穿越 media:// Markdown 链接必须被拦截")
+	}
+	if h.app.MainWindow().Lightbox.Active != nil {
+		t.Fatalf("越权或非法 media:// 链接被拦截后不得打开灯箱，实际=%+v", h.app.MainWindow().Lightbox.Active)
+	}
+	if !h.app.chat.markdown.OpenMediaRef(s1.ID, "", ref2) {
+		t.Fatalf("同会话已授权 media:// Markdown 链接应打开看图灯箱，ref=%q", ref2)
+	}
+	lb := h.app.MainWindow().Lightbox.Active
+	if lb == nil || len(lb.Images) != 1 || lb.Images[0].Path != filepath.Base(expectedAbsPath) {
+		t.Fatalf("Markdown media:// 打开的灯箱状态异常：lb=%+v wantPath=%q", lb, filepath.Base(expectedAbsPath))
+	}
+	h.app.CloseImageLightbox()
 
 	assertTesterDiagnosticsClean(t, tt)
 	assertTesterDiagnosticsClean(t, h.tester)
