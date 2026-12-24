@@ -60,9 +60,11 @@ func (r *renderCtx) renderInput(n *ResolvedNode) {
 	if name != "" {
 		ui.Watch(func() string {
 			_ = r.state.Rev()
-			return formatAny(r.state.Values[name])
+			return formatAny(r.state.Value(name))
 		}, func(next, _ string) {
-			valSig.Set(next)
+			if valSig.Peek() != next {
+				valSig.Set(next)
+			}
 		})
 	}
 
@@ -116,6 +118,9 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 	curVal := func() string {
 		_ = r.state.Rev()
 		if v, ok := r.state.Values[name]; ok {
+			return formatAny(v)
+		}
+		if v := r.state.Value(name); v != nil {
 			return formatAny(v)
 		}
 		return def
@@ -210,7 +215,10 @@ func choiceIsSelected(state *BlockState, name string, multi bool, val string) bo
 	}
 	raw, ok := state.Values[name]
 	if !ok {
-		return false
+		raw = state.Value(name)
+		if raw == nil {
+			return false
+		}
 	}
 	if !multi {
 		return formatAny(raw) == val
@@ -281,7 +289,7 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 							return
 						}
 						curSet := map[string]bool{}
-						for _, v := range toSlice(r.state.Values[name]) {
+						for _, v := range toSlice(r.state.Value(name)) {
 							curSet[formatAny(v)] = true
 						}
 						if curSet[item.Value] {
@@ -336,9 +344,11 @@ func (r *renderCtx) renderToggle(n *ResolvedNode) {
 	if name != "" {
 		ui.Watch(func() bool {
 			_ = r.state.Rev()
-			return toBool(r.state.Values[name])
+			return toBool(r.state.Value(name))
 		}, func(next, _ bool) {
-			valSig.Set(next)
+			if valSig.Peek() != next {
+				valSig.Set(next)
+			}
 		})
 	}
 

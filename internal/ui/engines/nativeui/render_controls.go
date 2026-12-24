@@ -41,9 +41,11 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 	if name != "" {
 		ui.Watch(func() float64 {
 			_ = r.state.Rev()
-			return clampStep(toFloat(r.state.Values[name]), minV, maxV, step)
+			return clampStep(toFloat(r.state.Value(name)), minV, maxV, step)
 		}, func(next, _ float64) {
-			valSig.Set(next)
+			if valSig.Peek() != next {
+				valSig.Set(next)
+			}
 		})
 	}
 
@@ -170,17 +172,21 @@ func (r *renderCtx) renderButton(n *ResolvedNode) {
 				if disabled || r.opts.OnSend == nil {
 					return
 				}
-				evalScope := make(map[string]any, len(n.DataScope)+len(r.state.Values)+len(n.LocalScope))
+				merged := r.state.MergedValues()
+				evalScope := make(map[string]any, len(n.DataScope)+len(merged)+len(n.LocalScope)+len(n.CalcScope))
 				for k, v := range n.DataScope {
 					evalScope[k] = v
 				}
-				for k, v := range r.state.Values {
+				for k, v := range merged {
+					evalScope[k] = v
+				}
+				for k, v := range n.CalcScope {
 					evalScope[k] = v
 				}
 				for k, v := range n.LocalScope {
 					evalScope[k] = v
 				}
-				disp, model := buildSendPayloadWithScope(sendTpl, lbl, evalScope, r.state.Values)
+				disp, model := buildSendPayloadWithScope(sendTpl, lbl, evalScope, merged)
 				if disp == "" {
 					return
 				}

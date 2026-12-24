@@ -20,10 +20,40 @@ const (
 // PaneTransient 保存单个窗格内不落盘的信号化瞬态交互状态，避免多窗格共用 BlockState 时互相串扰。
 type PaneTransient struct {
 	openSelect *ui.Signal[string]
+	mu         sync.Mutex
+	seenPaths  map[string]bool
 }
 
 func newPaneTransient() *PaneTransient {
-	return &PaneTransient{openSelect: ui.NewSignal("")}
+	return &PaneTransient{
+		openSelect: ui.NewSignal(""),
+		seenPaths:  map[string]bool{},
+	}
+}
+
+// HasSeen 查询指定路径节点在当前窗格是否已播放过出现动效。
+func (t *PaneTransient) HasSeen(path string) bool {
+	if t == nil || path == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.seenPaths[path]
+}
+
+// MarkSeen 记录指定路径节点已在当前窗格出现，并返回调用前是否已存在（用于重挂不重播淡入与图表入场）。
+func (t *PaneTransient) MarkSeen(path string) (alreadySeen bool) {
+	if t == nil || path == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.seenPaths == nil {
+		t.seenPaths = map[string]bool{}
+	}
+	alreadySeen = t.seenPaths[path]
+	t.seenPaths[path] = true
+	return alreadySeen
 }
 
 // OpenSelectKey 响应式读取当前窗格展开的下拉框标识，供 ui.Watch 订阅。
@@ -50,16 +80,18 @@ func (t *PaneTransient) SetOpenSelect(key string) {
 	t.openSelect.Set(key)
 }
 
-// BlockState 持久化单个 ```ui 块的表单值、激活 Tab 与按钮已发送状态快照（值指纹变化自动解锁），
-// 并以内部响应式版本号信号驱动 Retained 控件、Tab 面板与按钮锁定状态增量更新。
+// BlockState 持久化单个 ```ui 块的用户写入表单值、激活 Tab 与按钮已发送状态快照（值指纹变化自动解锁）。
+// 组件与 <State> 声明的默认值仅保存在内存 defaults 中，防止流式后续内容覆盖用户操作；
+// 内部响应式版本号信号驱动 Retained 控件、Tab 面板、活节点树与按钮锁定状态增量更新。
 type BlockState struct {
-	Values map[string]any    `json:"values,omitempty"`
-	Tabs   map[string]string `json:"tabs,omitempty"`
-	Sent   map[string]string `json:"sent,omitempty"` // btnKey -> 发送时的 ValuesFingerprint
-	Dirty  bool              `json:"-"`              // 是否已发生用户真实交互（区分 EnsureDefault 默认填充）
-	mu     sync.Mutex
-	panes  map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
-	rev    *ui.Signal[uint64]
+	Values   map[string]any    `json:"values,omitempty"`
+	Tabs     map[string]string `json:"tabs,omitempty"`
+	Sent     map[string]string `json:"sent,omitempty"` // btnKey -> 发送时的 ValuesFingerprint
+	Dirty    bool              `json:"-"`              // 是否已发生用户真实交互（区分默认值填充）
+	defaults map[string]any    // 仅驻留内存，不写入 SQLite；与 Values 合并后用于求值、指纹和发送
+	mu       sync.Mutex
+	panes    map[string]*PaneTransient // 按 RenderOptions.PaneKey 隔离的瞬态状态，不落盘
+	rev      *ui.Signal[uint64]
 }
 
 // Transient 返回指定窗格（paneKey）对应的隔离瞬态状态，避免主窗与分屏/独立窗互串。
@@ -83,10 +115,11 @@ func (s *BlockState) Transient(paneKey string) *PaneTransient {
 // NewBlockState 创建初始化完毕的块级状态。
 func NewBlockState() *BlockState {
 	return &BlockState{
-		Values: map[string]any{},
-		Tabs:   map[string]string{},
-		Sent:   map[string]string{},
-		rev:    ui.NewSignal(uint64(0)),
+		Values:   map[string]any{},
+		Tabs:     map[string]string{},
+		Sent:     map[string]string{},
+		defaults: map[string]any{},
+		rev:      ui.NewSignal(uint64(0)),
 	}
 }
 
@@ -99,6 +132,9 @@ func (s *BlockState) ensureMaps() {
 	}
 	if s.Sent == nil {
 		s.Sent = map[string]string{}
+	}
+	if s.defaults == nil {
+		s.defaults = map[string]any{}
 	}
 	if s.rev == nil {
 		s.rev = ui.NewSignal(uint64(0))
@@ -159,7 +195,66 @@ func (s *BlockState) SetTab(tabsID, tabID string, interactive bool) bool {
 	return true
 }
 
-// EnsureDefault 在字段尚无值时写入组件声明的默认值，不触发持久化脏标记与信号写入。
+// SetDefaults 将求值阶段收集到的内存默认值同步至状态（不写入 Values，也不触发持久化或版本号递增）。
+func (s *BlockState) SetDefaults(defs map[string]any) {
+	if s == nil {
+		return
+	}
+	s.ensureMaps()
+	next := make(map[string]any, len(defs))
+	for k, v := range defs {
+		if v != nil {
+			next[k] = v
+		}
+	}
+	s.defaults = next
+}
+
+// Value 按「用户写入 Values 优先、内存默认值 defaults 兜底」读取当前字段值。
+func (s *BlockState) Value(name string) any {
+	if s == nil || name == "" {
+		return nil
+	}
+	if v, ok := s.Values[name]; ok {
+		return v
+	}
+	return s.defaults[name]
+}
+
+// MergedValues 返回合并后的值副本（defaults 为底，用户写入 Values 覆盖），供求值、指纹与发送载荷共用。
+func (s *BlockState) MergedValues() map[string]any {
+	if s == nil {
+		return nil
+	}
+	if len(s.defaults) == 0 && len(s.Values) == 0 {
+		return map[string]any{}
+	}
+	out := make(map[string]any, len(s.defaults)+len(s.Values))
+	for k, v := range s.defaults {
+		out[k] = v
+	}
+	for k, v := range s.Values {
+		out[k] = v
+	}
+	return out
+}
+
+// ResetValues 清空用户写入的 Values 并保留内存 defaults，标记脏状态并触发一次版本号递增。
+func (s *BlockState) ResetValues() bool {
+	if s == nil {
+		return false
+	}
+	s.ensureMaps()
+	if len(s.Values) == 0 {
+		return false
+	}
+	s.Values = map[string]any{}
+	s.Dirty = true
+	s.bumpRev()
+	return true
+}
+
+// EnsureDefault 在字段尚无用户写入值与默认值时写入内存 defaults，不写 Values、不触发脏标记与信号递增。
 func (s *BlockState) EnsureDefault(name string, def any) any {
 	if s == nil || strings.TrimSpace(name) == "" {
 		return def
@@ -168,19 +263,23 @@ func (s *BlockState) EnsureDefault(name string, def any) any {
 	if cur, ok := s.Values[name]; ok {
 		return cur
 	}
+	if cur, ok := s.defaults[name]; ok {
+		return cur
+	}
 	if def != nil {
-		s.Values[name] = def
+		s.defaults[name] = def
 	}
 	return def
 }
 
-// ValuesFingerprint 计算当前全部表单值的稳定确定性指纹；用户修改任意字段后指纹立刻改变，使已发送按钮解锁。
+// ValuesFingerprint 计算当前合并值的稳定确定性指纹；用户修改任意字段后指纹立刻改变，使已发送按钮解锁。
 func (s *BlockState) ValuesFingerprint() string {
-	if s == nil || len(s.Values) == 0 {
+	merged := s.MergedValues()
+	if len(merged) == 0 {
 		return "empty"
 	}
-	keys := make([]string, 0, len(s.Values))
-	for k := range s.Values {
+	keys := make([]string, 0, len(merged))
+	for k := range merged {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -188,7 +287,7 @@ func (s *BlockState) ValuesFingerprint() string {
 	for _, k := range keys {
 		_, _ = h.Write([]byte(k))
 		_, _ = h.Write([]byte{0})
-		raw, _ := json.Marshal(s.Values[k])
+		raw, _ := json.Marshal(merged[k])
 		_, _ = h.Write(raw)
 		_, _ = h.Write([]byte{'\n'})
 	}
@@ -236,6 +335,40 @@ func UnmarshalState(raw json.RawMessage) *BlockState {
 	_ = json.Unmarshal(raw, st)
 	st.ensureMaps()
 	return st
+}
+
+// Restore 将持久化 JSON 原地恢复到当前 BlockState（不更换指针，保留 defaults、panes 与 rev 订阅）。
+// 因为失败时不得破坏已有内存状态，所以先反序列化到临时结构体成功后再整体替换字段。
+func (s *BlockState) Restore(raw json.RawMessage) error {
+	if s == nil {
+		return nil
+	}
+	s.ensureMaps()
+	if len(raw) == 0 {
+		return nil
+	}
+	var snap struct {
+		Values map[string]any    `json:"values,omitempty"`
+		Tabs   map[string]string `json:"tabs,omitempty"`
+		Sent   map[string]string `json:"sent,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return err
+	}
+	if snap.Values == nil {
+		snap.Values = map[string]any{}
+	}
+	if snap.Tabs == nil {
+		snap.Tabs = map[string]string{}
+	}
+	if snap.Sent == nil {
+		snap.Sent = map[string]string{}
+	}
+	s.Values = snap.Values
+	s.Tabs = snap.Tabs
+	s.Sent = snap.Sent
+	s.bumpRev()
+	return nil
 }
 
 // BuildSendPayload 构造 Button send 点击后的双载荷：

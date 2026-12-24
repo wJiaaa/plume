@@ -1,0 +1,415 @@
+// live.go 实现原生界面块的活节点树（RenderLive）：按 Path 保存节点信号与子槽列表、
+// 64KB 流式延后解析、致命错误保旧帧、AST 缓存复用以及 160ms 不动高度的节点出现淡入。
+package nativeui
+
+import (
+	"math"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	nodeEnterDuration = 160 * time.Millisecond
+	nodeEnterOffsetY  = float32(6)
+)
+
+// nodeSlot 是传给 ui.For 的可比较纯值槽位，确保路径与类型不变时节点行元素永不重建。
+type nodeSlot struct {
+	path string
+	typ  string
+}
+
+func (n nodeSlot) key() string {
+	return n.path + "\x00" + n.typ
+}
+
+type liveWatchKey struct {
+	src  string
+	open bool
+	rev  uint64
+}
+
+type liveTree struct {
+	nodes    map[string]*ui.Signal[*ResolvedNode]
+	kids     map[string]*ui.Signal[[]nodeSlot]
+	errorSig *ui.Signal[string]
+	diags    []Diagnostic
+	lastSrc  string
+	lastOpen bool
+	lastBlk  *Block
+	hasValid bool
+	state    *BlockState
+}
+
+func newLiveTree(initialSrc string, initialOpen bool, state *BlockState) *liveTree {
+	lt := &liveTree{
+		nodes:    map[string]*ui.Signal[*ResolvedNode]{},
+		kids:     map[string]*ui.Signal[[]nodeSlot]{},
+		errorSig: ui.NewSignal(""),
+		state:    state,
+	}
+	lt.apply(initialSrc, initialOpen, false)
+	return lt
+}
+
+func (lt *liveTree) rootSlotsSig() *ui.Signal[[]nodeSlot] {
+	return lt.kidsSig("")
+}
+
+func (lt *liveTree) nodeSig(path string) *ui.Signal[*ResolvedNode] {
+	sig, ok := lt.nodes[path]
+	if !ok {
+		sig = ui.NewSignalFunc[*ResolvedNode](nil, equalResolvedNode)
+		lt.nodes[path] = sig
+	}
+	return sig
+}
+
+func (lt *liveTree) kidsSig(path string) *ui.Signal[[]nodeSlot] {
+	sig, ok := lt.kids[path]
+	if !ok {
+		sig = ui.NewSignalFunc([]nodeSlot(nil), equalNodeSlots)
+		lt.kids[path] = sig
+	}
+	return sig
+}
+
+func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
+	needParse := !lt.hasValid && lt.lastBlk == nil || src != lt.lastSrc || isOpen != lt.lastOpen
+	if needParse {
+		// 源码超过 64KB 时流式阶段延后解析，保留上一版已渲染画面直至闭合。
+		if isOpen && len(src) > LiveParseMaxBytes {
+			return
+		}
+		blk, pDiags, err := ParseLenient(src, isOpen)
+		lt.lastSrc = src
+		lt.lastOpen = isOpen
+		if err != nil {
+			lt.lastBlk = nil
+			lt.diags = pDiags
+			if isOpen {
+				return
+			}
+			if inWatch {
+				lt.errorSig.Set(err.Error())
+				lt.clearTree()
+			} else {
+				lt.errorSig = ui.NewSignal(err.Error())
+				lt.syncTree(nil, false)
+			}
+			return
+		}
+		lt.lastBlk = blk
+		lt.diags = pDiags
+	}
+	if lt.lastBlk == nil {
+		return
+	}
+	roots, defs, evalDiags, err := ResolveBlockLenient(lt.lastBlk, lt.state.Values, isOpen)
+	if len(evalDiags) > 0 {
+		lt.diags = append(lt.diags, evalDiags...)
+	}
+	if err != nil {
+		if isOpen {
+			return
+		}
+		if inWatch {
+			lt.errorSig.Set(err.Error())
+			lt.clearTree()
+		} else {
+			lt.errorSig = ui.NewSignal(err.Error())
+			lt.syncTree(nil, false)
+		}
+		return
+	}
+	lt.hasValid = true
+	lt.state.SetDefaults(defs)
+	if inWatch {
+		lt.errorSig.Set("")
+	}
+	lt.syncTree(roots, inWatch)
+}
+
+func (lt *liveTree) clearTree() {
+	lt.hasValid = false
+	if sig, ok := lt.kids[""]; ok {
+		sig.Set(nil)
+	}
+	clear(lt.nodes)
+	for k := range lt.kids {
+		if k != "" {
+			delete(lt.kids, k)
+		}
+	}
+}
+
+func (lt *liveTree) syncTree(roots []*ResolvedNode, inWatch bool) {
+	present := make(map[string]bool, len(lt.nodes)+len(roots))
+	present[""] = true
+
+	var walk func(parentPath string, list []*ResolvedNode)
+	walk = func(parentPath string, list []*ResolvedNode) {
+		var slots []nodeSlot
+		if len(list) > 0 {
+			slots = make([]nodeSlot, 0, len(list))
+		}
+		for _, rn := range list {
+			if rn == nil {
+				continue
+			}
+			present[rn.Path] = true
+			slots = append(slots, nodeSlot{path: rn.Path, typ: rn.Type})
+			if sig, ok := lt.nodes[rn.Path]; ok {
+				if inWatch {
+					sig.Set(rn)
+				} else {
+					lt.nodes[rn.Path] = ui.NewSignalFunc(rn, equalResolvedNode)
+				}
+			} else {
+				lt.nodes[rn.Path] = ui.NewSignalFunc(rn, equalResolvedNode)
+			}
+			walk(rn.Path, rn.Children)
+		}
+		if sig, ok := lt.kids[parentPath]; ok {
+			if inWatch {
+				sig.Set(slots)
+			} else {
+				lt.kids[parentPath] = ui.NewSignalFunc(slots, equalNodeSlots)
+			}
+		} else {
+			lt.kids[parentPath] = ui.NewSignalFunc(slots, equalNodeSlots)
+		}
+	}
+	walk("", roots)
+
+	for p := range lt.nodes {
+		if !present[p] {
+			delete(lt.nodes, p)
+		}
+	}
+	for p := range lt.kids {
+		if !present[p] {
+			delete(lt.kids, p)
+		}
+	}
+}
+
+// RenderLive 以活节点树渲染可变源码的 ```ui 块：按 Path 保存节点信号，
+// 用 ui.For 按路径与类型保活子节点，并支持 64KB 延迟解析与流式报错保留上一版画面。
+func RenderLive(
+	source func() string,
+	open func() bool,
+	state *BlockState,
+	opts RenderOptions,
+) ui.Element {
+	if state == nil {
+		state = NewBlockState()
+	}
+	state.ensureMaps()
+	if opts.Key == "" {
+		opts.Key = "nativeui"
+	}
+	readSrc := func() string {
+		if source == nil {
+			return ""
+		}
+		return source()
+	}
+	readOpen := func() bool {
+		if open == nil {
+			return false
+		}
+		return open()
+	}
+
+	pal := theme.Reader()
+	labels := opts.Labels.withDefaults()
+	initSrc := ui.Untrack(readSrc)
+	initOpen := ui.Untrack(readOpen)
+	lt := newLiveTree(initSrc, initOpen, state)
+
+	// 因为 ui.Watch 在挂载期会以 (init, zero) 同步触发一次，所以用 first 守卫跳过首帧写入。
+	first := true
+	ui.Watch(func() liveWatchKey {
+		return liveWatchKey{
+			src:  readSrc(),
+			open: readOpen(),
+			rev:  state.Rev(),
+		}
+	}, func(cur, _ liveWatchKey) {
+		if first {
+			first = false
+			return
+		}
+		lt.apply(cur.src, cur.open, true)
+	})
+
+	wrap := ui.Column().Key(opts.Key+"-root").Style(
+		s.Width(s.Fill),
+		s.MaxWidth(680),
+		s.Margin(8, 0),
+		s.Gap(theme.Space10),
+	)
+	rc := &renderCtx{
+		pal:    pal,
+		state:  state,
+		opts:   opts,
+		labels: labels,
+	}
+	if opts.Interactive != nil {
+		rc.interactive = ui.Untrack(opts.Interactive)
+	}
+	wrap.Children(func() {
+		mountLiveChildren(rc, lt, "")
+	})
+	return wrap
+}
+
+func mountLiveChildren(rc *renderCtx, lt *liveTree, parentPath string) {
+	sig := lt.kidsSig(parentPath)
+	ui.For(sig.Get, nodeSlot.key, func(slot nodeSlot) {
+		nodeSig := lt.nodeSig(slot.path)
+		ui.DynamicOn(func() *ResolvedNode { return nodeSig.Get() }, func(rn *ResolvedNode) {
+			if rn == nil {
+				return
+			}
+			rc.renderNode(rn)
+		})
+	})
+}
+
+// attachNodeEnterMotion 为新出现的节点附加 160ms 淡入与位移（只动透明度和 Y 位移，不动高度）；
+// 已在当前窗格出现过的节点直接静止，开启减少动效时零 OnFrame 瞬切。
+func attachNodeEnterMotion(
+	el ui.Element,
+	path string,
+	tr *PaneTransient,
+	pal ui.Reader[theme.Palette],
+	reducedOpt bool,
+) {
+	if !el.Valid() {
+		return
+	}
+	if tr.MarkSeen(path) {
+		return
+	}
+	if reducedOpt || (!theme.IsBound() && pal.Peek().Reduced) {
+		return
+	}
+	themeReduced := theme.ReducedOf(pal)
+	if ui.Untrack(themeReduced) {
+		return
+	}
+	progress := float32(0)
+	var elapsed time.Duration
+	el.Style(
+		ui.LiveOpacity(func() float32 { return progress }),
+		ui.LivePose(func() s.Transform {
+			return s.Transform{Y: (1 - progress) * nodeEnterOffsetY}
+		}),
+	)
+	// MyGo 1.0 OnFrame 返回 false 后永久停钟，避免稳态持续出帧。
+	ui.OnFrame(func(f ui.Frame) bool {
+		if ui.Untrack(themeReduced) {
+			progress = 1
+			el.Repaint()
+			return false
+		}
+		if f.Delta > 0 {
+			elapsed += f.Delta
+		}
+		u := float32(elapsed.Seconds() / nodeEnterDuration.Seconds())
+		if u >= 1 {
+			progress = 1
+			el.Repaint()
+			return false
+		}
+		progress = chartEaseOut(u)
+		el.Repaint()
+		return true
+	})
+}
+
+func equalNodeSlots(a, b []nodeSlot) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func equalResolvedNode(a, b *ResolvedNode) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Type != b.Type || a.Text != b.Text || a.Path != b.Path || a.EachPath != b.EachPath {
+		return false
+	}
+	if a.Complete != b.Complete || a.OpenComplete != b.OpenComplete ||
+		a.PartialData != b.PartialData || a.Synthetic != b.Synthetic || a.Error != b.Error {
+		return false
+	}
+	return equalAnyMap(a.Props, b.Props)
+}
+
+func equalAnyMap(a, b map[string]any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || !equalAny(va, vb) {
+			return false
+		}
+	}
+	return true
+}
+
+func equalAny(a, b any) bool {
+	switch x := a.(type) {
+	case nil:
+		return b == nil
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	case float64:
+		y, ok := b.(float64)
+		if !ok {
+			return false
+		}
+		if math.IsNaN(x) && math.IsNaN(y) {
+			return true
+		}
+		return x == y
+	case int:
+		y, ok := b.(int)
+		return ok && x == y
+	case []any:
+		y, ok := b.([]any)
+		if !ok || len(x) != len(y) {
+			return false
+		}
+		for i := range x {
+			if !equalAny(x[i], y[i]) {
+				return false
+			}
+		}
+		return true
+	case map[string]any:
+		y, ok := b.(map[string]any)
+		return ok && equalAnyMap(x, y)
+	default:
+		return formatAny(a) == formatAny(b)
+	}
+}
