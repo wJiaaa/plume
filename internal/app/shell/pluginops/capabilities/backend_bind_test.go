@@ -403,7 +403,8 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	)
 	backend := NewBackend(BackendDeps{RT: rt, Store: store, DataDir: dataDir})
 	desktop := NewDesktop(backend, DesktopDeps{
-		App: app,
+		App:          app,
+		ActiveTurnID: func(sid string) string { return "turn-active-" + sid },
 		SendToSession: func(sid, text string, deliver commands.Delivery) (string, error) {
 			if deliver == commands.DeliverySteer {
 				steeredText = sid + ":" + text
@@ -432,9 +433,6 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	// 1. 验证直接提升的纯后端方法（零转发）正常工作。
 	if dir, err := desktop.ScratchDir(ctx, "s1"); err != nil || !strings.Contains(dir, "s1") {
 		t.Fatalf("promoted ScratchDir failed: %q err=%v", dir, err)
-	}
-	if handled, err := desktop.DeliverLetter(ctx, delivery.PeerLetter{}); err != nil || handled {
-		t.Fatalf("promoted DeliverLetter got (%v, %v), want (false, nil)", handled, err)
 	}
 
 	// 2. 验证桌面覆盖操作。
@@ -467,7 +465,8 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 		t.Fatalf("Complete failed: %+v err=%v", comp, err)
 	}
 	live := desktop.LiveStatuses(ctx, []string{"s1"})
-	if !live["s1"].Running || !live["s1"].WaitingApproval || live["s1"].WaitingReason != "Run tests" {
+	if !live["s1"].Running || live["s1"].ActiveTurnID != "turn-active-s1" || !live["s1"].WaitingApproval || live["s1"].WaitingReason != "Run tests" ||
+		live["s1"].Permission != string(agent.PermissionAuto) || live["s1"].InboundPolicy != delivery.InboundPolicyModeParity {
 		t.Fatalf("LiveStatuses mismatch: %+v", live)
 	}
 

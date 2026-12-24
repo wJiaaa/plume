@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 )
@@ -70,8 +71,10 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		key       string
 	}
 
+	type mediaEvent struct{ sessionID, paneID, ref string }
 	var previews []previewEvent
 	var lightboxes []lightboxEvent
+	var mediaOpens []mediaEvent
 	var sentChoicesFor []choiceEvent
 	var sentChoicesFallback []choiceEvent
 	var dismissed []dismissEvent
@@ -104,7 +107,11 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		OpenMarkdownImageLightbox: func(_, _, cwd string, msgID int, url, title string) {
 			lightboxes = append(lightboxes, lightboxEvent{cwd: cwd, msgID: msgID, url: url, title: title})
 		},
-		SendChoiceCardMessage: func(sessionID, cardKey, text string) {
+		OpenMediaRef: func(sessionID, paneID, mediaRef string) bool {
+			mediaOpens = append(mediaOpens, mediaEvent{sessionID: sessionID, paneID: paneID, ref: mediaRef})
+			return true
+		},
+		SendChoiceCardMessage: func(sessionID, cardKey, text string, _ workflow.OutcomeReply) {
 			sentChoicesFor = append(sentChoicesFor, choiceEvent{sessionID: sessionID, cardKey: cardKey, text: text})
 		},
 		DismissChoiceCard: func(sessionID, cardKey string) {
@@ -210,6 +217,23 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 		pair.b.OnLink("readme.go:9")
 		if len(previews) != 2 || previews[0] != (previewEvent{path: fileA, line: 7}) || previews[1] != (previewEvent{path: fileB, line: 9}) {
 			t.Fatalf("%s OnLink 串位：got=%+v want=[{%s 7} {%s 9}]", pair.name, previews, fileA, fileB)
+		}
+
+		mediaOpens = nil
+		pair.a.OnLink("media://_imagegen/a.png")
+		pair.b.OnLink("media://sess-B/b.png")
+		if len(mediaOpens) != 2 || mediaOpens[0].sessionID != "sess-A" || mediaOpens[0].ref != "media://_imagegen/a.png" ||
+			mediaOpens[1].sessionID != "sess-B" || mediaOpens[1].ref != "media://sess-B/b.png" {
+			t.Fatalf("%s media:// OnLink 串位：got=%+v", pair.name, mediaOpens)
+		}
+		if pair.name == "OptionsForPane" && (mediaOpens[0].paneID != pane.PrimaryID || mediaOpens[1].paneID != pane.SecondaryID) {
+			t.Fatalf("%s media:// paneID 串位：got=%+v", pair.name, mediaOpens)
+		}
+		if _, ok := pair.a.LinkIcon("media://_imagegen/a.png", 14); !ok {
+			t.Fatalf("%s 应为合法 media:// 链接提供媒体文件图标", pair.name)
+		}
+		if _, ok := pair.a.LinkIcon("media://../escape.png", 14); ok {
+			t.Fatalf("%s 不应为含路径穿越的 media:// 链接提供图标", pair.name)
 		}
 
 		pair.a.OpenImage(uimd.ImageInfo{URL: "a.png", Alt: "imgA"})

@@ -1,9 +1,8 @@
-// lifecycle.go 处理会话生命周期事件（打开/关闭/归档/删除/停止/回合结束）、
+// lifecycle.go 处理会话生命周期事件（打开/关闭/归档/删除/回合开始/回合结束）、
 // SlotDeleteNote 提示文档发布与清空、Toast 通知及定向 worktree.changed 事件推送。
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,25 +33,14 @@ func (s *worktreeService) handleHookEvent(ctx context.Context, ev pluginapi.Hook
 	if err := s.waitReady(ctx); err != nil {
 		return err
 	}
-	return s.handleLifecycleEvent(ctx, string(ev.Name), ev.SessionID, ev.Payload)
-}
-
-func (s *worktreeService) handleSessionEvent(ctx context.Context, ev pluginapi.SessionEventBody) error {
-	if err := s.waitReady(ctx); err != nil {
-		return err
-	}
-	return s.handleLifecycleEvent(ctx, ev.Event, ev.SessionID, ev.Payload)
-}
-
-func (s *worktreeService) handleLifecycleEvent(ctx context.Context, eventName, sessionID string, payload json.RawMessage) error {
-	sid := strings.TrimSpace(sessionID)
+	sid := strings.TrimSpace(ev.SessionID)
 	if sid == "" {
 		return nil
 	}
 	h := s.resolveHost(nil)
 
-	switch eventName {
-	case string(pluginapi.EventSessionOpened):
+	switch ev.Name {
+	case pluginapi.EventSessionOpened:
 		s.mu.Lock()
 		noteMounted := s.deleteNoteMounted[sid]
 		s.mu.Unlock()
@@ -62,13 +50,13 @@ func (s *worktreeService) handleLifecycleEvent(ctx context.Context, eventName, s
 		s.emitWorktreeChanged(ctx, h, worktreeChangedOpts{sessionID: sid})
 		return nil
 
-	case "turn.started":
+	case pluginapi.EventTurnStarted:
 		s.updateCachedSessionFlags(sid, ptrBool(true), nil)
 		running := true
 		s.emitWorktreeChanged(ctx, h, worktreeChangedOpts{sessionID: sid, running: &running})
 		return nil
 
-	case string(pluginapi.EventTurnFinished):
+	case pluginapi.EventTurnFinished:
 		s.mu.Lock()
 		noteMounted := s.deleteNoteMounted[sid]
 		s.mu.Unlock()
@@ -80,19 +68,13 @@ func (s *worktreeService) handleLifecycleEvent(ctx context.Context, eventName, s
 		s.emitWorktreeChanged(ctx, h, worktreeChangedOpts{notifySettings: true, sessionID: sid, running: &running})
 		return nil
 
-	case string(pluginapi.EventSessionStopped):
-		s.updateCachedSessionFlags(sid, ptrBool(false), nil)
-		running := false
-		s.emitWorktreeChanged(ctx, h, worktreeChangedOpts{sessionID: sid, running: &running})
-		return nil
+	case pluginapi.EventSessionArchived:
+		return s.handleArchivedEvent(ctx, h, sid, ev)
 
-	case string(pluginapi.EventSessionArchived):
-		return s.handleArchivedEvent(ctx, h, sid, payload)
-
-	case string(pluginapi.EventSessionClosed):
+	case pluginapi.EventSessionClosed:
 		return s.handleClosedEvent(ctx, h, sid)
 
-	case string(pluginapi.EventSessionDeleted):
+	case pluginapi.EventSessionDeleted:
 		return s.handleDeletedEvent(ctx, h, sid)
 
 	default:
@@ -100,18 +82,12 @@ func (s *worktreeService) handleLifecycleEvent(ctx context.Context, eventName, s
 	}
 }
 
-func (s *worktreeService) handleArchivedEvent(ctx context.Context, h *pluginsdk.Host, sid string, payload json.RawMessage) error {
-	archived := true
-	var p struct {
-		Archived *bool `json:"archived,omitempty"`
+func (s *worktreeService) handleArchivedEvent(ctx context.Context, h *pluginsdk.Host, sid string, ev pluginapi.HookEvent) error {
+	p, err := pluginapi.DecodeSessionArchivedPayload(ev)
+	if err != nil {
+		return err
 	}
-	if len(bytes.TrimSpace(payload)) > 0 {
-		// 载荷不可解析时保守按归档处理，避免残留过期状态。
-		_ = json.Unmarshal(payload, &p)
-	}
-	if p.Archived != nil {
-		archived = *p.Archived
-	}
+	archived := p.Archived
 	s.mu.Lock()
 	noteMounted := s.deleteNoteMounted[sid]
 	s.mu.Unlock()

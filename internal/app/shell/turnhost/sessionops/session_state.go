@@ -265,6 +265,15 @@ func StoredMessage(a *state.App, rec session.Record) *state.ChatMessage {
 		Delivery:       rec.Delivery,
 		Peer:           rec.Peer,
 	}
+	if rec.InteractionCard != nil {
+		cp := *rec.InteractionCard
+		cp.Options = append([]session.RecordChoiceOption(nil), rec.InteractionCard.Options...)
+		m.InteractionCard = &cp
+	}
+	if rec.OutcomeReply != nil {
+		cp := *rec.OutcomeReply
+		m.OutcomeReply = &cp
+	}
 	if len(msg.Attachments) > 0 {
 		m.FileRefs = append([]llm.FileAttachment(nil), msg.Attachments...)
 	}

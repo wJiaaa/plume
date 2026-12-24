@@ -1,4 +1,4 @@
-// tool_mcp.go 实现 mcp_search、mcp_call 代理工具、动态直曝 MCP 工具包装器、审批/永久授权桥接与多模态/文档预览卡结果转换。
+// tool_mcp.go 实现动态直曝 MCP 工具包装器、审批/永久授权桥接与多模态/文档预览卡结果转换。
 package ext
 
 import (
@@ -23,129 +23,6 @@ type MCPToolResultDetails struct {
 	Documents   []mcp.DocumentRef `json:"documents,omitempty"`
 	Spill       *mcp.SpillRef     `json:"spill,omitempty"`
 	Denied      bool              `json:"denied,omitempty"`
-}
-
-// --- mcp_search ---
-
-type mcpSearchTool struct {
-	bundle *Bundle
-}
-
-// ReadOnly 返回 true，检索已连接 MCP 工具目录为纯只读操作。
-func (*mcpSearchTool) ReadOnly() bool { return true }
-
-// Meta 返回 mcp_search 工具的系统提示词元信息。
-func (*mcpSearchTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{
-		Name:     mcp.MCPToolSearch,
-		Kind:     prompt.ToolKindSearch,
-		Plugin:   PluginMCP,
-		Builtin:  true,
-		Category: "mcp",
-	}
-}
-
-// Definition 返回 mcp_search 工具的 JSON Schema 定义。
-func (*mcpSearchTool) Definition() llm.ToolDefinition {
-	return mcp.SearchToolDefinition()
-}
-
-// Execute 按关键词过滤并列举当前已注册的 MCP 工具及其入参摘要。
-func (t *mcpSearchTool) Execute(_ context.Context, _ *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if t.bundle == nil || t.bundle.MCP == nil {
-		return agent.ToolOutput{Content: "MCP 运行时未初始化。", IsError: true, Summary: "搜索 MCP 工具失败"}
-	}
-	argsMap, err := decodeJSONObject(input)
-	if err != nil {
-		return agent.ToolOutput{
-			Content:        fmt.Sprintf("mcp_search 参数 JSON 无效：%v", err),
-			IsError:        true,
-			Summary:        "mcp_search: 参数无效",
-			SkipRepetition: true,
-		}
-	}
-	res := t.bundle.MCP.ExecuteSearchTool(argsMap)
-	query, _ := argsMap["query"].(string)
-	summary := "搜索 MCP 工具"
-	if q := strings.TrimSpace(query); q != "" {
-		summary = "搜索 MCP 工具 " + q
-	}
-	return mcpResultToToolOutput(context.Background(), res, summary)
-}
-
-// --- mcp_call ---
-
-type mcpCallTool struct {
-	bundle *Bundle
-}
-
-// ReadOnly 返回 false，远端 MCP 工具调用可能产生外部副作用。
-func (*mcpCallTool) ReadOnly() bool { return false }
-
-// ReadOnlyForInput 仅当目标 MCP 工具存在且显式标注为只读且非破坏性（EffectiveReadOnly）时返回 true；
-// 非只读、破坏性、未知工具或畸形参数一律保守返回 false。
-func (t *mcpCallTool) ReadOnlyForInput(input json.RawMessage) bool {
-	if t == nil || t.bundle == nil || t.bundle.MCP == nil {
-		return false
-	}
-	argsMap, err := decodeJSONObject(input)
-	if err != nil {
-		return false
-	}
-	toolName := extractStringArg(argsMap, "tool")
-	if toolName == "" {
-		return false
-	}
-	entry, ok := mcp.FindTool(t.bundle.MCP.Tools(), toolName)
-	return ok && entry.Approval.EffectiveReadOnly
-}
-
-// Meta 返回 mcp_call 工具的系统提示词元信息。
-func (*mcpCallTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{
-		Name:     mcp.MCPToolCall,
-		Plugin:   PluginMCP,
-		Builtin:  true,
-		Category: "mcp",
-	}
-}
-
-// Definition 返回 mcp_call 通用调用入口的 JSON Schema 定义。
-func (*mcpCallTool) Definition() llm.ToolDefinition {
-	return mcp.CallToolDefinition()
-}
-
-// Execute 按服务器名与工具名路由调用远端 MCP 工具并返回结构化输出。
-func (t *mcpCallTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if t.bundle == nil || t.bundle.MCP == nil {
-		return agent.ToolOutput{Content: "MCP 运行时未初始化。", IsError: true, Summary: "调用 MCP 工具失败"}
-	}
-	argsMap, err := decodeJSONObject(input)
-	if err != nil {
-		return agent.ToolOutput{
-			Content:        fmt.Sprintf("mcp_call 参数 JSON 无效：%v", err),
-			IsError:        true,
-			Summary:        "mcp_call: 参数无效",
-			SkipRepetition: true,
-		}
-	}
-
-	// 计划只读模式下，仅允许代理转发显式标注为只读且非破坏性的 MCP 工具。
-	if tc != nil && tc.EffectiveReadOnly {
-		toolName, _ := argsMap["tool"].(string)
-		if entry, ok := mcp.FindTool(t.bundle.MCP.Tools(), strings.TrimSpace(toolName)); ok && !entry.Approval.EffectiveReadOnly {
-			return agent.ToolOutput{
-				Content: fmt.Sprintf("计划模式（只读）下禁止调用非只读 MCP 工具：%s → %s。", entry.ServerName, entry.RawName),
-				IsError: true,
-				Status:  "denied",
-				Summary: fmt.Sprintf("已拒绝 %s → %s", entry.ServerName, entry.RawName),
-			}
-		}
-	}
-
-	runCtx := buildMCPRunContext(t.bundle, tc)
-	res := t.bundle.MCP.ExecuteCallTool(ctx, argsMap, runCtx)
-	return mcpResultToToolOutput(ctx, res, formatMCPSummary(res, strings.TrimSpace(fmt.Sprint(argsMap["tool"]))))
 }
 
 // --- 动态直曝 MCP 工具包装器 ---
@@ -230,11 +107,15 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 	var grantAlways func(string) error
 	if bundle != nil && bundle.AlwaysAllow != nil {
 		store := bundle.AlwaysAllow
+		scopePrefix := ""
+		if tc != nil && strings.TrimSpace(tc.ScopeState.ApprovalScope) != "" {
+			scopePrefix = strings.TrimSpace(tc.ScopeState.ApprovalScope) + "::"
+		}
 		isAlways = func(subject string) bool {
-			return store.Has(agent.AlwaysAllowGrant{Subject: subject, Plugin: PluginMCP})
+			return store.Has(agent.AlwaysAllowGrant{Subject: scopePrefix + subject, Plugin: PluginMCP})
 		}
 		grantAlways = func(subject string) error {
-			return store.Grant(agent.AlwaysAllowGrant{Subject: subject, Plugin: PluginMCP})
+			return store.Grant(agent.AlwaysAllowGrant{Subject: scopePrefix + subject, Plugin: PluginMCP})
 		}
 	}
 

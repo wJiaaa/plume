@@ -127,12 +127,17 @@ func (t *Controller) TurnEngineFor(
 	recomputePerm func(cwd string) (agent.PermissionMode, bool),
 ) turnengine.TurnEngine {
 	if model.EngineMeta().IsExternalEngine() {
+		var gate agent.RequestGate
+		if turnAgent != nil && (store == nil || turnAgent.Store() == store) {
+			gate = turnAgent.RequestGate()
+		}
 		return turnengine.NewPluginTurnEngine(turnengine.PluginEngineConfig{
-			Runner:  t.EngineRunner,
-			Model:   composerModelSpec(model),
-			Deps:    t.buildEngineDeps(store),
-			Resets:  t.resetTracker(),
-			Barrier: t.SyncBarrier(),
+			Runner:      t.EngineRunner,
+			Model:       composerModelSpec(model),
+			Deps:        t.buildEngineDeps(store),
+			Resets:      t.resetTracker(),
+			Barrier:     t.SyncBarrier(),
+			RequestGate: gate,
 			ActiveHooks: turnengine.ActiveRunHooks{
 				Register:   t.registerActiveEngine,
 				Unregister: t.unregisterActiveEngine,
@@ -170,15 +175,21 @@ func (t *Controller) runPluginEngineTurn(
 	return eng.RunTurn(ctx, turnAgent, req, cb)
 }
 
-// MarkEngineSessionReset 标记指定会话下一次外部引擎回合须重置远端会话，并立刻清理插件持久化的会话绑定记录。
+// MarkEngineSessionReset 标记指定会话下一次外部引擎回合须重置远端会话，并持久化 PendingReset 与清理插件会话绑定记录。
 func (t *Controller) MarkEngineSessionReset(ctx context.Context, sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if t == nil || sid == "" {
 		return
 	}
+	baseCtx := cmp.Or(ctx, context.Background())
 	t.resetTracker().Mark(sid)
+	if t.App != nil && t.App.RT != nil && t.App.RT.Data != nil && t.App.RT.Data.Store != nil {
+		if _, err := t.App.RT.Data.Store.MarkEnginePendingReset(baseCtx, sid, "", ""); err != nil {
+			log.Printf("plume: mark persistent engine pending reset for %q failed: %v", sid, err)
+		}
+	}
 	if resetter, ok := t.EngineRunner.(turnengine.SessionResetter); ok && resetter != nil {
-		if err := resetter.ClearPluginSessionStore(cmp.Or(ctx, context.Background()), sid); err != nil {
+		if err := resetter.ClearPluginSessionStore(baseCtx, sid); err != nil {
 			log.Printf("plume: clear plugin session store for %q failed: %v", sid, err)
 		}
 	}
@@ -294,7 +305,7 @@ func (t *Controller) shouldStartEngineAutoTitle(sessionID, text string, mainMode
 	if strings.TrimSpace(a.Prefs.TitleModel) != "" || !a.Prefs.AutoTitleEnabled() || !workflow.ShouldGenerateTitle(trimmed) {
 		return false
 	}
-	if strings.HasPrefix(trimmed, delivery.DeliveredHeader) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<system-update>") {
+	if delivery.IsAutomatedText(trimmed) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<plume:event") {
 		return false
 	}
 	if sessionID != "" {

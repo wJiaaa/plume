@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/commands/memory"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/resources"
 )
 
@@ -186,5 +189,224 @@ func TestMCPBridgeResourcesProtocol(t *testing.T) {
 	})
 	if env = decodeRPCReply(t, body); env.Error == nil || env.Error.Code != rpcCodeNoActiveTurn {
 		t.Fatalf("expected -32000 after UnbindTurn, got %+v", env.Error)
+	}
+}
+
+func TestMCPBridgeResourcesEnforcesIsolatedSessionAuth(t *testing.T) {
+	ctx := context.Background()
+	st, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open session store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	privateSum, err := st.CreateWithOptions(ctx, session.CreateOptions{Title: "Private Session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	isoSum, err := st.CreateWithOptions(ctx, session.CreateOptions{
+		Title:           "Isolated Bot",
+		Owner:           "com.acme.bot",
+		Restricted:      true,
+		IsolatedContext: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	router := resources.NewRouter()
+	if err := router.Register(resources.NewSessionHandler(&resources.SessionProviderFunc{
+		ListSessionsFn: func(context.Context) ([]resources.SessionSummary, error) {
+			return []resources.SessionSummary{{ID: privateSum.ID, Title: privateSum.Title, UpdatedAt: 100}}, nil
+		},
+		LoadTranscriptFn: func(_ context.Context, sid string) ([]resources.TranscriptMessage, error) {
+			if sid == privateSum.ID {
+				return []resources.TranscriptMessage{{Role: resources.RoleUser, Text: "TOP_SECRET_USER_DATA"}}, nil
+			}
+			return nil, resources.ErrNotFound
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(ServerConfig{})
+	t.Cleanup(func() { _ = srv.Close(ctx) })
+
+	ep, ok, err := srv.BindTurn(TurnBinding{
+		SessionID:  isoSum.ID,
+		TurnID:     "turn-iso-1",
+		IsTopLevel: true,
+		ToolCtx:    &agent.ToolContext{SessionID: isoSum.ID, Store: st, Resources: router},
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn failed: ok=%v err=%v", ok, err)
+	}
+	client := newLoopbackHTTPClient()
+
+	// 1. resources/list 不得泄露 session:// 条目。
+	_, body := postJSONRPC(t, client, ep, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "resources/list"})
+	env := decodeRPCReply(t, body)
+	if env.Error != nil {
+		t.Fatalf("resources/list error: %+v", env.Error)
+	}
+	var listRes mcpResourcesListResult
+	if err := json.Unmarshal(env.Result, &listRes); err != nil {
+		t.Fatalf("decode resources/list: %v", err)
+	}
+	if len(listRes.Resources) != 0 {
+		t.Fatalf("isolated session must not list session:// entries, got %+v", listRes.Resources)
+	}
+
+	// 2. resources/templates/list 隐藏被隔离态禁止的 session:// 模板。
+	_, body = postJSONRPC(t, client, ep, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "resources/templates/list"})
+	env = decodeRPCReply(t, body)
+	if env.Error != nil {
+		t.Fatalf("resources/templates/list error: %+v", env.Error)
+	}
+	if strings.Contains(string(env.Result), "session://") {
+		t.Fatalf("isolated session must not expose session:// templates, got %s", string(env.Result))
+	}
+
+	// 3. resources/read 直接请求 session://<private> 必须被路由层以权限拒绝错误拦截。
+	_, body = postJSONRPC(t, client, ep, map[string]any{
+		"jsonrpc": "2.0", "id": 3, "method": "resources/read",
+		"params": map[string]any{"uri": "session://" + privateSum.ID},
+	})
+	env = decodeRPCReply(t, body)
+	if env.Error == nil || env.Error.Code != rpcCodePermissionDenied || strings.Contains(string(body), "TOP_SECRET_USER_DATA") {
+		t.Fatalf("isolated session resources/read must be denied with %d, got %s", rpcCodePermissionDenied, string(body))
+	}
+}
+
+func TestMCPBridgeMemoryResourceAuthAndReadResourceOnly(t *testing.T) {
+	ctx := context.Background()
+	st, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open session store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	projectDir := t.TempDir()
+	memStore := memory.NewStore(t.TempDir(), nil)
+	ent, err := memStore.UpsertEntry(ctx, projectDir, memory.WritePolicy{MemoryAccess: "readwrite"}, memory.Entry{
+		Scope: memory.ScopeProject, Kind: memory.KindLesson, Ownership: memory.OwnershipUserExplicit,
+		Content: "Line A: use GOWORK=off\nLine B: keep prod files <= 650 lines",
+	})
+	if err != nil {
+		t.Fatalf("upsert project memory: %v", err)
+	}
+
+	normalSum, err := st.CreateWithOptions(ctx, session.CreateOptions{Title: "Normal", CWD: projectDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noMemSum, err := st.CreateWithOptions(ctx, session.CreateOptions{Title: "NoMemRole", CWD: projectDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	router := resources.NewRouter()
+	if err := memStore.RegisterMemoryResources(router, func(string) string { return projectDir }); err != nil {
+		t.Fatalf("RegisterMemoryResources: %v", err)
+	}
+	router.SetSessionAuthResolver(func(ctx context.Context, sid string) (resources.SessionAuth, error) {
+		sum, err := st.Get(ctx, sid)
+		if err != nil {
+			return resources.SessionAuth{}, err
+		}
+		return resources.SessionAuth{
+			SessionID:       sum.ID,
+			Owner:           sum.Owner,
+			ProjectCWD:      sum.CWD,
+			IsolatedContext: sum.IsolatedContext,
+			MemoryEnabled:   resources.BoolPtr(true),
+		}, nil
+	})
+
+	srv := NewServer(ServerConfig{})
+	t.Cleanup(func() { _ = srv.Close(ctx) })
+	client := newLoopbackHTTPClient()
+
+	// 1. 普通会话经 MCP resources/templates/list 与 resources/read 按行区间读取 memory://project/<id>:2-3。
+	epOK, ok, err := srv.BindTurn(TurnBinding{
+		SessionID:  normalSum.ID,
+		TurnID:     "turn-ok",
+		IsTopLevel: true,
+		ToolCtx:    &agent.ToolContext{SessionID: normalSum.ID, Store: st, Resources: router},
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn normal failed: ok=%v err=%v", ok, err)
+	}
+	_, body := postJSONRPC(t, client, epOK, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "resources/templates/list"})
+	if !strings.Contains(string(body), "memory://{scope}/{id}") {
+		t.Fatalf("expected memory:// templates exposed for authorized session, got %s", string(body))
+	}
+	_, body = postJSONRPC(t, client, epOK, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "resources/read",
+		"params": map[string]any{"uri": "memory://project/" + ent.ID + ":2-3"},
+	})
+	env := decodeRPCReply(t, body)
+	var memReadRes mcpReadResourceResult
+	if env.Error != nil || json.Unmarshal(env.Result, &memReadRes) != nil || len(memReadRes.Contents) != 1 ||
+		!strings.Contains(memReadRes.Contents[0].Text, "use GOWORK=off") ||
+		!strings.Contains(memReadRes.Contents[0].Text, `<resource url="memory://project/`+ent.ID+`:2-3"`) {
+		t.Fatalf("expected sliced memory:// read with resource origin wrapper, got %s", string(body))
+	}
+
+	// 2. Role.MemoryAccess="none" 经同一 MCP 桥必须隐藏模板并拒绝 resources/read。
+	epDenied, ok, err := srv.BindTurn(TurnBinding{
+		SessionID:  noMemSum.ID,
+		TurnID:     "turn-deny",
+		IsTopLevel: true,
+		ToolCtx: &agent.ToolContext{
+			SessionID: noMemSum.ID,
+			Store:     st,
+			Resources: router,
+			Role:      &agent.RoleBinding{ID: "sealed", MemoryAccess: "none"},
+		},
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn denied failed: ok=%v err=%v", ok, err)
+	}
+	_, body = postJSONRPC(t, client, epDenied, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "resources/templates/list"})
+	if strings.Contains(string(body), "memory://") {
+		t.Fatalf("Role.MemoryAccess=none must hide memory:// templates, got %s", string(body))
+	}
+	_, body = postJSONRPC(t, client, epDenied, map[string]any{
+		"jsonrpc": "2.0", "id": 4, "method": "resources/read",
+		"params": map[string]any{"uri": "memory://project/" + ent.ID},
+	})
+	if env = decodeRPCReply(t, body); env.Error == nil || env.Error.Code != rpcCodePermissionDenied {
+		t.Fatalf("Role.MemoryAccess=none must fail resources/read with %d, got %s", rpcCodePermissionDenied, string(body))
+	}
+
+	// 3. 当外部 CLI 声明原生 read（隐藏宿主 read 工具）时，仍仅经 MCP resources/read 只读放行已注册 scheme:// 资源，
+	// 严格拒绝本地宿主机磁盘路径（/etc/hosts 等）。
+	epResourceOnly, ok, err := srv.BindTurn(TurnBinding{
+		SessionID:   normalSum.ID,
+		TurnID:      "turn-res-only",
+		IsTopLevel:  true,
+		NativeTools: []string{"read"},
+		ToolCtx:     &agent.ToolContext{SessionID: normalSum.ID, Store: st, Resources: router},
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn resource-only failed: ok=%v err=%v", ok, err)
+	}
+	_, body = postJSONRPC(t, client, epResourceOnly, map[string]any{
+		"jsonrpc": "2.0", "id": 5, "method": "resources/read",
+		"params": map[string]any{"uri": "/etc/hosts"},
+	})
+	if env = decodeRPCReply(t, body); env.Error == nil || env.Error.Code != rpcCodeInvalidParams {
+		t.Fatalf("resources/read must reject host filesystem paths with %d, got %s", rpcCodeInvalidParams, string(body))
+	}
+	_, body = postJSONRPC(t, client, epResourceOnly, map[string]any{
+		"jsonrpc": "2.0", "id": 6, "method": "resources/read",
+		"params": map[string]any{"uri": "memory://project/" + ent.ID + ":2-2"},
+	})
+	env = decodeRPCReply(t, body)
+	var roReadRes mcpReadResourceResult
+	if env.Error != nil || json.Unmarshal(env.Result, &roReadRes) != nil || len(roReadRes.Contents) != 1 ||
+		!strings.Contains(roReadRes.Contents[0].Text, "use GOWORK=off") {
+		t.Fatalf("resource-only external CLI should read authorized memory:// URI via resources/read, got %s", string(body))
 	}
 }

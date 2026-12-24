@@ -14,7 +14,7 @@ func TestHostV27DefaultModelAndExternalMCPSync(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.v27",
 		Version: "1.0.0",
-		API:     pluginapi.V2_7Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Tool("sync_v27", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		prev, err := run.Host.DefaultModel(ctx)

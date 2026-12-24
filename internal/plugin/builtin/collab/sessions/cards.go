@@ -1,5 +1,5 @@
 // cards.go 定义 send_message 回执业务详情（SendMessageDetails）构建、
-// ui.mount 上下文解析、回执五态统计聚合与工具输出纯文本格式化辅助函数。
+// ui.mount 上下文解析与工具输出纯文本格式化辅助函数。
 package sessions
 
 import (
@@ -184,34 +184,6 @@ func parseMountCardContext(raw json.RawMessage) mountCardContext {
 	}
 
 	return out
-}
-
-func computeReceiptStats(receipts []pluginapi.PeerReceipt) ReceiptStats {
-	var stats ReceiptStats
-	seen := make(map[string]struct{}, len(receipts))
-	for _, r := range receipts {
-		id := strings.TrimSpace(r.LetterID)
-		if id != "" {
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-		}
-		stats.Total++
-		switch MapFateToSentStatus(r.Fate) {
-		case SentQueued:
-			stats.Queued++
-		case SentHeld:
-			stats.Held++
-		case SentDelivered:
-			stats.Delivered++
-		case SentReplied:
-			stats.Replied++
-		default:
-			stats.Undelivered++
-		}
-	}
-	return stats
 }
 
 func formatPeerListOutput(req pluginapi.PeerListRequest, resp pluginapi.PeerListResponse) (content, summary string, items []ListedSession) {

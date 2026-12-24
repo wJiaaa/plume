@@ -58,11 +58,15 @@ func (a *Anthropic) newRequestWithCodec(
 		thinkingCfg = &anthropicThinkingConfig{Type: "disabled"}
 	}
 
+	curProvider := strings.TrimSpace(a.config.Provider)
+	if curProvider == "" {
+		curProvider = "anthropic"
+	}
 	supportsImages := llm.SupportsImagesFlag(opts.SupportsImages)
 	sanitized := llm.SanitizeHistory(history)
 	messages := make([]anthropicMessage, 0, len(sanitized))
 	for _, message := range sanitized {
-		blocks, err := encodeAnthropicBlocks(message, opts.MediaDir, supportsImages, codec)
+		blocks, err := encodeAnthropicBlocks(message, opts.MediaDir, supportsImages, curProvider, codec)
 		if err != nil {
 			return nil, err
 		}
@@ -83,29 +87,30 @@ func (a *Anthropic) newRequestWithCodec(
 		})
 	}
 
-	// 按旧版契约：system、tools 末项与末尾至多 2 条对话消息各挂 1 处 ephemeral cache_control（上限 4 处）。
-	applyAnthropicMessageCacheBreakpoints(messages, 2)
-
-	var systemBlocks []anthropicSystemBlock
-	if strings.TrimSpace(opts.System) != "" {
-		systemBlocks = []anthropicSystemBlock{{
-			Type:         "text",
-			Text:         opts.System,
-			CacheControl: ephemeralCacheControl,
-		}}
-	}
 	var tools []anthropicTool
+	toolsBreak := 0
 	if len(opts.Tools) > 0 {
 		tools = make([]anthropicTool, len(opts.Tools))
 		for i, t := range opts.Tools {
 			tools[i] = anthropicTool{
 				Name:        codec.Encode(t.Name),
 				Description: t.Description,
-				InputSchema: t.InputSchema,
+				InputSchema: llm.CanonicalizeSchema(t.InputSchema),
 			}
 		}
 		tools[len(tools)-1].CacheControl = ephemeralCacheControl
+		toolsBreak = 1
 	}
+
+	// Anthropic 全请求最多允许 4 处 cache_control 断点：优先满足 tools 末项与 system 分段断点，剩余配额留给末尾消息。
+	const maxTotalAnthropicCacheBreaks = 4
+	maxSysBreaks := maxTotalAnthropicCacheBreaks - toolsBreak
+	if len(messages) > 0 && maxSysBreaks > 2 {
+		maxSysBreaks = maxTotalAnthropicCacheBreaks - toolsBreak - 1
+	}
+	systemBlocks, sysBreaks := buildAnthropicSystemBlocks(opts.System, maxSysBreaks)
+	msgBreaks := min(2, max(0, maxTotalAnthropicCacheBreaks-toolsBreak-sysBreaks))
+	applyAnthropicMessageCacheBreakpoints(messages, msgBreaks)
 	var meta *anthropicMetadata
 	if strings.TrimSpace(opts.SessionID) != "" {
 		meta = &anthropicMetadata{UserID: strings.TrimSpace(opts.SessionID)}
@@ -135,6 +140,45 @@ func (a *Anthropic) newRequestWithCodec(
 	request.Header.Set("user-agent", "Plume")
 	request.Header.Set("x-api-key", a.config.APIKey)
 	return request, nil
+}
+
+func buildAnthropicSystemBlocks(segs []llm.SystemSegment, maxBreaks int) ([]anthropicSystemBlock, int) {
+	if len(segs) == 0 {
+		return nil, 0
+	}
+	blocks := make([]anthropicSystemBlock, 0, len(segs))
+	wantBreaks := make([]bool, 0, len(segs))
+	explicitBreaks := 0
+	for _, seg := range segs {
+		if strings.TrimSpace(seg.Text) == "" {
+			continue
+		}
+		blocks = append(blocks, anthropicSystemBlock{
+			Type: "text",
+			Text: seg.Text,
+		})
+		wantBreaks = append(wantBreaks, seg.CacheBreak)
+		if seg.CacheBreak {
+			explicitBreaks++
+		}
+	}
+	if len(blocks) == 0 || maxBreaks <= 0 {
+		return blocks, 0
+	}
+	// 调用方未显式标注任何 CacheBreak 时，默认在最后一段末尾挂 1 处断点以保护前缀缓存。
+	if explicitBreaks == 0 {
+		blocks[len(blocks)-1].CacheControl = ephemeralCacheControl
+		return blocks, 1
+	}
+	placed := 0
+	for i := range blocks {
+		if !wantBreaks[i] || placed >= maxBreaks {
+			continue
+		}
+		blocks[i].CacheControl = ephemeralCacheControl
+		placed++
+	}
+	return blocks, placed
 }
 
 func applyAnthropicMessageCacheBreakpoints(messages []anthropicMessage, maxBreakpoints int) {
@@ -171,16 +215,20 @@ func isEmptyAnthropicBlock(b anthropicContentBlock) bool {
 }
 
 func encodeAnthropicBlocks(
-	message llm.Message, mediaDir string, supportsImages bool, codec *llm.ToolNameCodec,
+	message llm.Message, mediaDir string, supportsImages bool, curProvider string, codec *llm.ToolNameCodec,
 ) ([]anthropicContentBlock, error) {
 	blocks := make([]anthropicContentBlock, 0, len(message.Content))
 	var hoistedImages []anthropicContentBlock
 	msgImageCount := countMessageImages(message.Content)
 
+	sameProvider := message.Provider == "" || curProvider == "" ||
+		strings.EqualFold(strings.TrimSpace(message.Provider), strings.TrimSpace(curProvider))
+
 	for _, part := range message.Content {
 		switch part.Type {
 		case "thinking":
-			if message.Role == llm.RoleAssistant && part.Thinking != "" && part.Signature != "" &&
+			// 仅回放同源 Anthropic Messages 签名思考块；切换供应商或协议时严格剥离，绝不泄露或转普通文本。
+			if message.Role == llm.RoleAssistant && sameProvider && part.Thinking != "" && part.Signature != "" &&
 				part.EncryptedContent == "" && part.ReasoningField == "" &&
 				(message.API == "" || message.API == string(llm.APIAnthropicMessages)) &&
 				!strings.HasPrefix(part.Signature, "rs_") {

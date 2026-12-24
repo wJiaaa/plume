@@ -98,11 +98,11 @@ func mountTaskCardTester(
 }
 
 func TestTaskCardMCPParsingAndCardUpdatedTaskIDFilter(t *testing.T) {
-	// 1. 无 Details 时从 MCP result 文本提取 sa-* ID，并且 summary 中的原始 sa-* 绝不泄露为标题。
+	// 1. 历史无 Details 记录可从 result 文本回退提取 sa-* ID，并且 summary 中的原始 sa-* 绝不泄露为标题。
 	mcpRaw := marshalJSON(map[string]any{
 		"sessionId": "sess-1",
 		"callId":    "call-mcp-1",
-		"toolName":  "mcp__plume__task",
+		"toolName":  "plume.subagents/task",
 		"summary":   "sa-abc12345",
 		"result":    "Started subagent task sa-abc12345",
 		"input":     map[string]any{"agent": "explore", "description": "梳理路由挂载"},

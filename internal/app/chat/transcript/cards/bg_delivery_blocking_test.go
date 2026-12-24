@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/sandbox"
@@ -45,7 +46,7 @@ func TestBackgroundDeliveryMidTurnSyntheticCollapsesToSummaryWithoutRawXML(t *te
 		Id:   11,
 		Mine: true,
 		Done: true,
-		Text: bgDeliveredHeader + "\n" +
+		Text: delivery.DeliveredHeader + "\n" +
 			`<background_job id="job-1" command="make test" status="exited">ok</background_job>` + "\n" +
 			`<background_job id="job-2" command="make vet" status="exited">ok</background_job>` + "\n" +
 			`<background_job id="job-3" command="make build" status="exited">ok</background_job>` + "\n" +

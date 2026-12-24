@@ -17,6 +17,7 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	setdialog "plume/internal/app/settings/dialog"
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -72,6 +73,74 @@ func TestContextPopoverNoFileExpansion(t *testing.T) {
 	}
 	if h.tester.HasText("AGENTS.md") || h.tester.HasText(m.ContextMemoryFileCount(1)) {
 		t.Fatalf("上下文弹层不应渲染记忆文件展开行或裸文件路径，画面文本：%v", h.tester.Texts())
+	}
+}
+
+func TestContextPopoverRendersRecordedKernelManifest(t *testing.T) {
+	h := newHarness(t)
+	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	ctx := context.Background()
+	s, err := h.store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.app.RT.Agent.RecordContextManifest(agent.ContextManifestSnapshot{
+		SessionID:         s.ID,
+		TurnID:            "turn-e2e-1",
+		StepIndex:         1,
+		Epoch:             2,
+		PersonaPresetID:   "coding",
+		RoleID:            "architect",
+		PersonaPolicy:     "replace",
+		EffectiveReadOnly: true,
+		ReadOnlyReasons:   []string{"plan", "policy"},
+		DirectToolCount:   5,
+		DeferredToolCount: 11,
+		Segments: []agent.ContextManifestSegment{
+			{ID: "s0.charter", Layer: "S0_charter", Tokens: 800},
+			{ID: "s3.knowledge", Layer: "S3_knowledge_index", Tokens: 600},
+		},
+		TrimmedSegmentIDs:     []string{"plugin.extra"},
+		LastRebuildCause:      session.AttrCauseToolCatalogChanged,
+		LastCacheMetricsAvail: true,
+	})
+	view := &state.SessionView{
+		Id:            s.ID,
+		GroupExpanded: map[string]bool{},
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: "检查清单", Done: true, CreatedAt: time.Now()},
+			{
+				Id: 2, Seq: 1, Mine: false, Text: "已完成。", Done: true,
+				CreatedAt: time.Now(), FinishedAt: time.Now(),
+				Usage: &llm.Usage{Input: 3000, Output: 400, Total: 3400},
+			},
+		},
+	}
+	h.app.Views[s.ID] = view
+	h.app.CurrentID = s.ID
+	h.app.ModelIdx = 0
+	h.notifyAll()
+	h.tester.Frame()
+	h.app.ActivePaneScope().ContextOpen = true
+	h.notifyAll()
+	h.tester.Frame()
+
+	m := locales.In("zh")
+	for _, want := range []string{
+		m.ContextManifestTitle(),
+		m.PromptPresetCoding() + " · architect (" + m.ContextManifestRolePolicyReplace() + ")",
+		m.ContextManifestReadOnlyPlan(),
+		m.ContextManifestReadOnlyPolicy(),
+		m.ContextManifestToolsSummary(5, 11),
+		m.ContextManifestLayerCharter(),
+		m.ContextManifestLayerKnowledge(),
+		m.ContextManifestTrimmedWarn(1, "plugin.extra"),
+		m.ContextManifestRebuildTools(),
+	} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("端到端上下文弹层缺少清单项 %q，画面文本：%v", want, h.tester.Texts())
+		}
 	}
 }
 

@@ -133,6 +133,14 @@ func (s *Store) SetPinned(ctx context.Context, sessionID string, pinned bool) (S
 	})
 }
 
+// SetPeerInbound 更新会话级跨会话来信入站策略（空值表示恢复默认 mode_parity）；不改变 updatedAt。
+func (s *Store) SetPeerInbound(ctx context.Context, sessionID, policy string) (Summary, error) {
+	trimmed := strings.TrimSpace(policy)
+	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
+		summary.PeerInbound = trimmed
+	})
+}
+
 // ArchiveChange 记录提交时的归档变化及应一起结清的直接子会话，供桌面与插件共用。
 type ArchiveChange struct {
 	Summary

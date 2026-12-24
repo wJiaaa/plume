@@ -84,8 +84,8 @@ func TestExternalEnginePluginRequiresAPI23(t *testing.T) {
 		name string
 		api  pluginapi.VersionRange
 	}{
-		{"v21-engine", pluginapi.V2_1Range},
-		{"v22-engine", pluginapi.V2_2Range},
+		{"v21-engine", pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}},
+		{"v22-engine", pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 2}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(marketRoot, "com.plumeai."+tc.name)
@@ -107,9 +107,9 @@ func TestExternalEnginePluginRequiresAPI23(t *testing.T) {
 		})
 	}
 
-	// 2. 升级至 api.maxMinor >= 3（2.3）的外部引擎插件放行；非引擎插件（Engines 为空）保持 2.0/2.1/2.2 兼容。
-	okEngDir := filepath.Join(marketRoot, "com.plumeai.v23eng")
-	okEngRaw := writeEngineManifestPluginDir(t, okEngDir, "com.plumeai.v23eng", pluginapi.V2_3Range, engines)
+	// 2. 升级至 v2.12 的外部引擎插件放行；非引擎插件在 VerifyForOrigin 阶段仍按清单语义校验。
+	okEngDir := filepath.Join(marketRoot, "com.plumeai.v212eng")
+	okEngRaw := writeEngineManifestPluginDir(t, okEngDir, "com.plumeai.v212eng", pluginapi.V2_13Range, engines)
 	okEngSig, err := SignManifest(okEngRaw, "k-official", officialPriv)
 	if err != nil {
 		t.Fatal(err)
@@ -119,18 +119,18 @@ func TestExternalEnginePluginRequiresAPI23(t *testing.T) {
 	}
 	vmEng, err := VerifyForOrigin(OriginMarket, okEngDir, okEngRaw, okEngSig, policy)
 	if err != nil || vmEng.KeyID != "k-official" {
-		t.Fatalf("v2.3 official engine should pass: vm=%+v err=%v", vmEng, err)
+		t.Fatalf("v2.12 official engine should pass: vm=%+v err=%v", vmEng, err)
 	}
 
-	plainDir := filepath.Join(localRoot, "vendor.v22tool")
-	plainRaw := writeEngineManifestPluginDir(t, plainDir, "vendor.v22tool", pluginapi.V2_2Range, nil)
+	plainDir := filepath.Join(localRoot, "vendor.v211tool")
+	plainRaw := writeEngineManifestPluginDir(t, plainDir, "vendor.v211tool", pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 12}, nil)
 	if _, err := VerifyForOrigin(OriginLocal, plainDir, plainRaw, nil, policy); err != nil {
-		t.Fatalf("non-engine v2.2 plugin must remain compatible: %v", err)
+		t.Fatalf("VerifyForOrigin should validate manifest independently of HostAPIRange: %v", err)
 	}
 
-	// 3. DiscoverPluginRoots 端到端对旧 2.2 引擎标 CodeIncompatible。
+	// 3. DiscoverPluginRoots 端到端对旧 2.2 引擎与旧 2.11 工具均标 CodeIncompatible，仅 v2.12 引擎放行。
 	oldDiscDir := filepath.Join(localRoot, "vendor.oldeng")
-	writeEngineManifestPluginDir(t, oldDiscDir, "vendor.oldeng", pluginapi.V2_2Range, engines)
+	writeEngineManifestPluginDir(t, oldDiscDir, "vendor.oldeng", pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 2}, engines)
 	got, err := DiscoverPluginRoots(
 		[]PluginRoot{{Origin: OriginLocal, Dir: localRoot}, {Origin: OriginMarket, Dir: marketRoot}},
 		NewVerifier(),
@@ -148,7 +148,10 @@ func TestExternalEnginePluginRequiresAPI23(t *testing.T) {
 	if p := byID["vendor.oldeng"]; p == nil || !p.Disabled() || p.DisabledCode != pluginapi.CodeIncompatible || !strings.Contains(p.DisabledReason, "2.3") {
 		t.Fatalf("expected vendor.oldeng disabled with CodeIncompatible mentioning 2.3, got %+v", p)
 	}
-	if p := byID["com.plumeai.v23eng"]; p == nil || p.Disabled() {
-		t.Fatalf("expected com.plumeai.v23eng enabled, got %+v", p)
+	if p := byID["vendor.v211tool"]; p == nil || !p.Disabled() || p.DisabledCode != pluginapi.CodeIncompatible {
+		t.Fatalf("expected legacy v2.11 plugin disabled with CodeIncompatible under HostAPIRange v2.12, got %+v", p)
+	}
+	if p := byID["com.plumeai.v212eng"]; p == nil || p.Disabled() {
+		t.Fatalf("expected com.plumeai.v212eng enabled, got %+v", p)
 	}
 }

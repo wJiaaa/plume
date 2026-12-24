@@ -192,18 +192,13 @@ func cardRevealEaseOut(elapsedMs, durMs float64, reduced bool) (progress float32
 	return float32(1.0 - inv*inv*inv), true
 }
 
+// cardFormatCompletedCaption 仅在多图请求部分失败时返回缺失提示；
+// 完成态不再于图片顶部堆叠模型名与像素尺寸文字，保持对话流画面干净。
 func cardFormatCompletedCaption(m locales.Messages, st cardState) string {
-	var parts []string
-	if model := st.displayModel(); model != "" {
-		parts = append(parts, model)
-	}
-	if len(st.shots) == 1 && st.shots[0].Width > 0 && st.shots[0].Height > 0 {
-		parts = append(parts, fmt.Sprintf("%d×%d", st.shots[0].Width, st.shots[0].Height))
-	}
 	if missing := st.requestedCount - len(st.shots); missing > 0 {
-		parts = append(parts, m.ImgGenPartial(missing))
+		return m.ImgGenPartial(missing)
 	}
-	return strings.Join(parts, " · ")
+	return ""
 }
 
 func cardResolveErrorText(lm locales.Messages, st cardState) (title, note, detail string) {

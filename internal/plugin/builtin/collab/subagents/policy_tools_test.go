@@ -5,10 +5,12 @@ package subagents
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
@@ -81,8 +83,8 @@ Search files only.`
 				t.Fatalf("role %s Launch must enforce ReadOnly=true", roleName)
 			}
 			for _, bad := range forbidden {
-				if slices.Contains(launchReq.ToolAllowlist, bad) {
-					t.Fatalf("role %s Launch ToolAllowlist leaked forbidden tool %q: %v", roleName, bad, launchReq.ToolAllowlist)
+				if launchReq.ToolAllowlist != nil && slices.Contains(*launchReq.ToolAllowlist, bad) {
+					t.Fatalf("role %s Launch ToolAllowlist leaked forbidden tool %q: %v", roleName, bad, *launchReq.ToolAllowlist)
 				}
 				if !slices.Contains(launchReq.ToolDenylist, bad) {
 					t.Fatalf("role %s Launch ToolDenylist missing forbidden tool %q: %v", roleName, bad, launchReq.ToolDenylist)
@@ -191,22 +193,56 @@ func TestConcurrencyQueueFIFOPumpAndEpochGuard(t *testing.T) {
 		State:           pluginapi.CollabTaskStateRunning,
 	})
 
-	// 触发父会话停止事件，验证按本插件自有任务 ID 逐条取消（不使用无范围 CancelAll）且绝不误杀 sidechat 任务。
-	if err := h.EmitHook(pluginapi.HookEvent{
-		Name:      pluginapi.EventSessionStopped,
-		EventID:   "ev-parent-stop",
+	// 挂载父会话面板，验证取消归档（archived=false 且剥离 cwd=""）绝不取消子任务、绝不清空视图。
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "panel-unarchive-guard",
+		SlotID:    PanelSlotID,
+		Kind:      pluginapi.UISlotPanel,
 		SessionID: "parent-1",
 	}); err != nil {
-		t.Fatalf("emit parent stopped: %v", err)
+		t.Fatalf("mount panel before unarchive failed: %v", err)
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-parent-unarchive",
+		SessionID: "parent-1",
+		Payload:   json.RawMessage(`{"archived":false}`),
+	}); err != nil {
+		t.Fatalf("emit parent unarchived: %v", err)
+	}
+	select {
+	case unexpected := <-fake.cancelCh:
+		t.Fatalf("unarchiving (archived=false) must NOT cancel any subagent task, got %+v", unexpected)
+	case <-time.After(80 * time.Millisecond):
+	}
+	for _, wantID := range []string{taskIDs[1], taskIDs[2], taskIDs[3], taskIDs[4]} {
+		snap, ok := fake.getTask(wantID)
+		if !ok || snap.State != pluginapi.CollabTaskStateRunning {
+			t.Fatalf("task %q must remain running after archived=false, got %+v", wantID, snap)
+		}
+	}
+	panelView := latestChildSessionView(t, h.PublishedUIs(), "panel-unarchive-guard")
+	if len(panelView.Tabs) < 4 {
+		t.Fatalf("panel view must not be wiped on archived=false, got %+v", panelView.Tabs)
+	}
+
+	// 触发父会话归档（archived=true 且剥离 cwd=""），验证按本插件自有任务 ID 逐条取消（不使用无范围 CancelAll）且绝不误杀 sidechat 任务。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-parent-archive",
+		SessionID: "parent-1",
+		Payload:   json.RawMessage(`{"archived":true}`),
+	}); err != nil {
+		t.Fatalf("emit parent archived: %v", err)
 	}
 	cancelledIDs := make(map[string]bool, 4)
 	for range 4 {
 		c := waitChan(t, fake.cancelCh, "subagent own task cancel")
 		if c.CancelAll {
-			t.Fatalf("parent stop must cancel own task IDs instead of unscoped CancelAll: %+v", c)
+			t.Fatalf("parent archive must cancel own task IDs instead of unscoped CancelAll: %+v", c)
 		}
 		if !c.StopSession || c.TaskID == "" || c.TaskID == "sidechat-task-1" {
-			t.Fatalf("unexpected cancel request on parent stop: %+v", c)
+			t.Fatalf("unexpected cancel request on parent archive: %+v", c)
 		}
 		cancelledIDs[c.TaskID] = true
 	}
@@ -217,7 +253,7 @@ func TestConcurrencyQueueFIFOPumpAndEpochGuard(t *testing.T) {
 	}
 	sideSnap, ok := fake.getTask("sidechat-task-1")
 	if !ok || sideSnap.State != pluginapi.CollabTaskStateRunning {
-		t.Fatalf("sidechat task must remain untouched when subagents handles parent stop, got %+v", sideSnap)
+		t.Fatalf("sidechat task must remain untouched when subagents handles parent archive, got %+v", sideSnap)
 	}
 }
 
@@ -300,14 +336,16 @@ func TestTurnFinishedReportBackAndResume(t *testing.T) {
 	var det TaskToolDetails
 	_ = json.Unmarshal(out.Result.Details, &det)
 
-	// 模拟子会话完成回合：应更新任务终态为 done 且将 <subagent_result> 推入父会话队列。
+	// 模拟子会话完成回合：应通过受权 sessions.subsession/report 拉取结果，更新终态为 done 并将 <subagent_result> 推入父会话队列。
+	fake.mu.Lock()
+	fake.reportByTask[det.TaskID] = "Pipeline looks clean."
+	fake.mu.Unlock()
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-child-done",
 		SessionID: det.SessionID,
 		TurnID:    "turn-1",
 		Outcome:   pluginapi.OutcomeCompleted,
-		Payload:   json.RawMessage(`{"text":"Pipeline looks clean."}`),
 	}); err != nil {
 		t.Fatalf("emit child turn.finished: %v", err)
 	}
@@ -629,11 +667,11 @@ Inspect symbols safely.`
 	if !launchReq.ReadOnly {
 		t.Fatal("code-index-ro must resolve to ReadOnly=true")
 	}
-	if !slices.Contains(launchReq.ToolAllowlist, toolLSP) || !slices.Contains(launchReq.ToolAllowlist, toolSymbol) {
+	if launchReq.ToolAllowlist == nil || !slices.Contains(*launchReq.ToolAllowlist, toolLSP) || !slices.Contains(*launchReq.ToolAllowlist, toolSymbol) {
 		t.Fatalf("expected qualified lsp and symbol preserved in allowlist, got %v", launchReq.ToolAllowlist)
 	}
-	if slices.Contains(launchReq.ToolAllowlist, toolLSPRename) {
-		t.Fatalf("qualified lsp_rename must be stripped from read-only allowlist, got %v", launchReq.ToolAllowlist)
+	if slices.Contains(*launchReq.ToolAllowlist, toolLSPRename) {
+		t.Fatalf("qualified lsp_rename must be stripped from read-only allowlist, got %v", *launchReq.ToolAllowlist)
 	}
 	if !slices.Contains(launchReq.ToolDenylist, "lsp_rename") {
 		t.Fatalf("read-only denylist must include lsp_rename, got %v", launchReq.ToolDenylist)
@@ -653,8 +691,8 @@ Inspect symbols safely.`
 		if ic := evaluateToolExecuteIntercept(role, false, toolLSPRename); !ic.Block {
 			t.Fatalf("role %s must block %q", role.Name, toolLSPRename)
 		}
-		if ic := evaluateToolExecuteIntercept(role, false, "mcp__plume__task"); !ic.Block {
-			t.Fatalf("role %s must still block nested delegation mcp__plume__task", role.Name)
+		if ic := evaluateToolExecuteIntercept(role, false, PluginID+"/"+ToolTask); !ic.Block {
+			t.Fatalf("role %s must still block nested delegation %s/%s", role.Name, PluginID, ToolTask)
 		}
 	}
 
@@ -691,5 +729,401 @@ Inspect symbols safely.`
 	}
 	if ic := evaluateToolExecuteIntercept(writableAllowRole, false, toolLSPRename); !ic.Block {
 		t.Fatalf("writable allowlist [read, write, lsp] must block %q", toolLSPRename)
+	}
+}
+
+func TestSubagentTurnFinishedPreservesTopLevelErrorAndIgnoresLegacyPayload(t *testing.T) {
+	fake := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fake)
+
+	out, err := h.CallTool(ToolTask, map[string]any{
+		"agent":       "explore",
+		"description": "Fail diagnostics",
+		"prompt":      "Inspect error handling",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch task failed: out=%+v err=%v", out, err)
+	}
+	var det TaskToolDetails
+	_ = json.Unmarshal(out.Result.Details, &det)
+
+	// 顶层 ev.Error 为权威脱敏错误信息；载荷中若塞入旧弱类型 error/text 字段必须被忽略。
+	const wantErr = "provider rate limit exceeded (429)"
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-child-failed",
+		SessionID: det.ChildSessionID,
+		TurnID:    "turn-fail-1",
+		Outcome:   pluginapi.OutcomeFailed,
+		Error:     wantErr,
+		Payload:   json.RawMessage(`{"error":"forged-legacy-error","text":"forged-legacy-text","resultText":"forged-result"}`),
+	}); err != nil {
+		t.Fatalf("emit failed turn.finished: %v", err)
+	}
+
+	enq := waitChan(t, fake.parentEnqCh, "failed parent enqueue")
+	if !strings.Contains(enq.Text, wantErr) {
+		t.Fatalf("parent enqueue must preserve top-level ev.Error %q, got %q", wantErr, enq.Text)
+	}
+	if strings.Contains(enq.Text, "forged-legacy") || strings.Contains(enq.Text, "subagent turn failed") {
+		t.Fatalf("parent enqueue must ignore legacy payload fields and not degrade to generic error: %q", enq.Text)
+	}
+
+	up := waitChan(t, fake.updateCh, "failed update")
+	if up.State != pluginapi.CollabTaskStateFailed || up.Error == nil || *up.Error != wantErr {
+		t.Fatalf("expected failed task update with exact ev.Error %q, got %+v", wantErr, up)
+	}
+	if up.ResultText != nil && *up.ResultText != "" {
+		t.Fatalf("forged legacy payload text must not populate ResultText: %+v", up)
+	}
+}
+
+func TestSubagentSalvageAllowsYieldTool(t *testing.T) {
+	fake := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fake)
+
+	// general 为无 OutputSchema 的内置角色：启动后若触发检查点耗尽进入 salvage 阶段，
+	// 提示词会要求调用 yield 交卷，因此宿主启动期策略不得把 yield 永久锁死在 ToolDenylist 中。
+	out, err := h.CallTool(ToolTask, map[string]any{
+		"agent":       "general",
+		"description": "Long investigation",
+		"prompt":      "Investigate codebase and hand off findings",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch general task failed: out=%+v err=%v", out, err)
+	}
+	var det TaskToolDetails
+	if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+		t.Fatalf("decode task details: %v", err)
+	}
+	launchReq := waitChan(t, fake.launchCh, "initial launch")
+
+	// 连续两次 max_turns（无 todo_write 清单）：第一次触发 nudge_todos，第二次进入 salvage 阶段并催调 yield。
+	for i := range 2 {
+		if err := h.EmitHook(pluginapi.HookEvent{
+			Name:      pluginapi.EventTurnFinished,
+			EventID:   "ev-ckpt-" + string(rune('1'+i)),
+			SessionID: det.SessionID,
+			TurnID:    "turn-ckpt-" + string(rune('1'+i)),
+			Outcome:   pluginapi.OutcomeCompleted,
+			Payload:   json.RawMessage(`{"stopReason":"max_turns"}`),
+		}); err != nil {
+			t.Fatalf("emit checkpoint turn.finished #%d failed: %v", i+1, err)
+		}
+		startReq := waitChan(t, fake.startCh, "checkpoint continuation start")
+		if i == 1 && !strings.Contains(startReq.Prompt, "yield") {
+			t.Fatalf("second checkpoint continuation expected salvage prompt requesting yield, got %q", startReq.Prompt)
+		}
+	}
+
+	// 核实 salvage 阶段 model.context 确实注入了催调 yield 的抢救指引，且插件侧拦截器已放行 yield。
+	mcResp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: det.SessionID,
+		Payload:   json.RawMessage(`{}`),
+	})
+	if err != nil || !strings.Contains(string(mcResp.Patch), "Checkpoint salvage phase active") {
+		t.Fatalf("expected salvage guidance in model.context patch, got patch=%s err=%v", string(mcResp.Patch), err)
+	}
+	toolIC, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptToolExecute,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: det.SessionID,
+		Payload:   json.RawMessage(`{"tool":"yield"}`),
+	})
+	if err != nil || toolIC.Block {
+		t.Fatalf("plugin tool.execute intercept should allow yield during salvage, got block=%v reason=%q err=%v",
+			toolIC.Block, toolIC.Reason, err)
+	}
+
+	// 关键断言：宿主在启动期持久化的不可变 ToolDenylist 不得永久封锁 yield（否则 salvage 阶段无法执行 yield 交卷）。
+	if slices.Contains(launchReq.ToolDenylist, ToolYield) {
+		t.Fatalf("no-OutputSchema subagent startup ToolDenylist permanently blocks %q during salvage phase: denylist=%v",
+			ToolYield, launchReq.ToolDenylist)
+	}
+}
+
+func TestSubagentDynamicYieldGateBeforeAndDuringSalvage(t *testing.T) {
+	for _, roleName := range []string{"general", "ro-freeform"} {
+		t.Run(roleName, func(t *testing.T) {
+			fake := newFakeSubsessionHost()
+			fake.workspace[".plume/agents/ro-freeform.md"] = "---\nname: ro-freeform\ndescription: Read-only without output schema\nreadOnly: true\ntools: [read, grep]\n---\nInvestigate safely."
+			h, _ := newTestHarness(t, fake)
+
+			out, err := h.CallTool(ToolTask, map[string]any{
+				"agent":       roleName,
+				"description": "Audit " + roleName,
+				"prompt":      "Inspect files",
+			})
+			if err != nil || out.Result.IsError {
+				t.Fatalf("dispatch %s failed: out=%+v err=%v", roleName, out, err)
+			}
+			var det TaskToolDetails
+			if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+				t.Fatalf("decode task details: %v", err)
+			}
+			launchReq := waitChan(t, fake.launchCh, "launch "+roleName)
+			if slices.Contains(launchReq.ToolDenylist, ToolYield) {
+				t.Fatalf("role %s startup ToolDenylist must not permanently block yield: %v", roleName, launchReq.ToolDenylist)
+			}
+			if launchReq.ToolAllowlist != nil && !slices.Contains(*launchReq.ToolAllowlist, ToolYield) {
+				t.Fatalf("role %s startup ToolAllowlist must keep yield eligible for salvage: %v", roleName, *launchReq.ToolAllowlist)
+			}
+
+			// 1. salvage 激活前：model.context 动态收紧 allowTools 隐藏 yield，tool.execute 与直接调用均拦截 yield。
+			beforeMC, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptModelContext,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"toolNames":["read","plume.subagents/yield","todo_write"]}`),
+			})
+			if err != nil {
+				t.Fatalf("pre-salvage model.context failed: %v", err)
+			}
+			beforePatch, err := pluginapi.DecodeModelContextPatch(beforeMC.Patch)
+			if err != nil {
+				t.Fatalf("decode pre-salvage patch: %v", err)
+			}
+			if beforePatch.AllowTools == nil || slices.Contains(*beforePatch.AllowTools, "plume.subagents/yield") || !slices.Contains(*beforePatch.AllowTools, "read") {
+				t.Fatalf("pre-salvage model.context must hide yield via allowTools, got %+v", beforePatch.AllowTools)
+			}
+			if ic, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptToolExecute,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"tool":"yield"}`),
+			}); err != nil || !ic.Block {
+				t.Fatalf("pre-salvage tool.execute must block yield, got block=%v err=%v", ic.Block, err)
+			}
+			if yOut, err := h.CallToolContext(t.Context(), pluginapi.ToolCall{
+				Tool:      ToolYield,
+				SessionID: det.SessionID,
+				Input:     json.RawMessage(`{"summary":"too early","status":"partial"}`),
+			}); err != nil || !yOut.Result.IsError {
+				t.Fatalf("pre-salvage direct yield must fail, got out=%+v err=%v", yOut.Result, err)
+			}
+
+			// 2. 进入 salvage 阶段后：model.context 不再隐藏 yield，tool.execute 放行，且合法交接载荷成功提交。
+			for i := range 2 {
+				if err := h.EmitHook(pluginapi.HookEvent{
+					Name:      pluginapi.EventTurnFinished,
+					EventID:   "ev-dyn-" + roleName + "-" + string(rune('1'+i)),
+					SessionID: det.SessionID,
+					TurnID:    "turn-dyn-" + string(rune('1'+i)),
+					Outcome:   pluginapi.OutcomeCompleted,
+					Payload:   json.RawMessage(`{"stopReason":"max_turns"}`),
+				}); err != nil {
+					t.Fatalf("emit turn.finished #%d failed: %v", i+1, err)
+				}
+				_ = waitChan(t, fake.startCh, "checkpoint continuation")
+			}
+
+			salvageMC, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptModelContext,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"toolNames":["read","plume.subagents/yield","todo_write"]}`),
+			})
+			if err != nil {
+				t.Fatalf("salvage model.context failed: %v", err)
+			}
+			salvagePatch, err := pluginapi.DecodeModelContextPatch(salvageMC.Patch)
+			if err != nil {
+				t.Fatalf("decode salvage patch: %v", err)
+			}
+			if salvagePatch.AllowTools != nil {
+				t.Fatalf("salvage model.context must not strip yield from allowTools, got %v", *salvagePatch.AllowTools)
+			}
+			if ic, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptToolExecute,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"tool":"yield"}`),
+			}); err != nil || ic.Block {
+				t.Fatalf("salvage tool.execute must allow yield, got block=%v err=%v", ic.Block, err)
+			}
+			yOK, err := h.CallToolContext(t.Context(), pluginapi.ToolCall{
+				Tool:      ToolYield,
+				SessionID: det.SessionID,
+				Input:     json.RawMessage(`{"summary":"Salvage handoff complete","status":"partial","completed":["checked files"],"remaining":["apply fix"],"blockers":[]}`),
+			})
+			if err != nil || yOK.Result.IsError || yOK.Result.Terminate != "done" {
+				t.Fatalf("salvage yield must succeed with terminate=done, got out=%+v err=%v", yOK.Result, err)
+			}
+		})
+	}
+}
+
+func TestSubagentOversizeCustomRolePromptClipsTo8KiBAndPreservesAllowTools(t *testing.T) {
+	longPrompt := strings.Repeat("深入代码审查规范与安全约束说明。", 400) // > 18 KiB UTF-8
+	role := RoleSpec{
+		Name:     "huge-auditor",
+		ReadOnly: true,
+		Tools:    []string{"read", "grep"},
+		Prompt:   longPrompt,
+	}
+	patch := buildChildModelContextPatch(role, false, []string{"read", "plume.subagents/yield", "todo_write"})
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		t.Fatalf("marshal patch: %v", err)
+	}
+	decoded, err := pluginapi.DecodeModelContextPatch(raw)
+	if err != nil {
+		t.Fatalf("oversize custom role prompt must clip to pass DecodeModelContextPatch: %v", err)
+	}
+	if decoded.AllowTools == nil || slices.Contains(*decoded.AllowTools, "plume.subagents/yield") {
+		t.Fatalf("AllowTools hiding yield must survive clipping, got %+v", decoded.AllowTools)
+	}
+	for _, c := range decoded.Upsert {
+		if len(c.Text) > pluginapi.MaxContextContributionBytes {
+			t.Fatalf("contribution %q exceeded 8 KiB limit: %d", c.Key, len(c.Text))
+		}
+	}
+}
+
+func TestSubagentResumeSteersRunningAndAppendsQueued(t *testing.T) {
+	fh := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fh, plugintest.WithSessionID("parent-duplex"))
+
+	// 1. 占满 4 个运行槽，并让第 5 个任务进入排队态。
+	var runningIDs []string
+	var runningChildIDs []string
+	for i := 0; i < MaxRunning; i++ {
+		out, err := h.CallTool(ToolTask, map[string]any{
+			"agent":  "explore",
+			"prompt": fmt.Sprintf("initial running %d", i),
+		})
+		if err != nil || out.Result.IsError {
+			t.Fatalf("dispatch running %d failed: out=%+v err=%v", i, out, err)
+		}
+		var det struct {
+			TaskID    string `json:"taskId"`
+			SessionID string `json:"sessionId"`
+		}
+		if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+			t.Fatalf("unmarshal running %d details: %v", i, err)
+		}
+		runningIDs = append(runningIDs, det.TaskID)
+		runningChildIDs = append(runningChildIDs, det.SessionID)
+	}
+	queuedOut, err := h.CallTool(ToolTask, map[string]any{
+		"agent":  "explore",
+		"prompt": "initial queued prompt",
+	})
+	if err != nil || queuedOut.Result.IsError {
+		t.Fatalf("dispatch queued failed: out=%+v err=%v", queuedOut, err)
+	}
+	var queuedDet struct {
+		TaskID string `json:"taskId"`
+	}
+	if err := json.Unmarshal(queuedOut.Result.Details, &queuedDet); err != nil {
+		t.Fatalf("unmarshal queued details: %v", err)
+	}
+
+	// 2. 对运行中子智能体调 task(resume=...)：走非占槽 Start(Steer=true)，不新增第 5 个槽位。
+	steerOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": runningIDs[0],
+		"prompt": "steer extra constraint",
+	})
+	if err != nil || steerOut.Result.IsError || !strings.Contains(steerOut.Result.Content, "Steered running subagent") {
+		t.Fatalf("expected running resume to steer, got out=%+v err=%v", steerOut, err)
+	}
+	fh.mu.Lock()
+	if len(fh.startReqs) != 1 || !fh.startReqs[0].Steer || fh.startReqs[0].SessionID != runningChildIDs[0] || len(fh.launchReqs) != MaxRunning {
+		gotStart, gotLaunch := fh.startReqs, len(fh.launchReqs)
+		fh.mu.Unlock()
+		t.Fatalf("expected 1 Start(Steer=true) for %s and 4 launches, got start=%+v launches=%d", runningChildIDs[0], gotStart, gotLaunch)
+	}
+	fh.mu.Unlock()
+
+	// 3. 对排队态子智能体调 task(resume=...)：原地追加 Prompt 至内存队列与宿主账本，不拆出第 2 条排队任务。
+	appendOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": queuedDet.TaskID,
+		"prompt": "extra queued guidance",
+	})
+	if err != nil || appendOut.Result.IsError || !strings.Contains(appendOut.Result.Content, "Appended instructions to queued") {
+		t.Fatalf("expected queued resume to append prompt, got out=%+v err=%v", appendOut, err)
+	}
+	if qSnap, ok := fh.getTask(queuedDet.TaskID); !ok || !strings.Contains(qSnap.Prompt, "initial queued prompt") || !strings.Contains(qSnap.Prompt, "extra queued guidance") {
+		t.Fatalf("expected merged queued prompt in ledger, got ok=%v snap=%+v", ok, qSnap)
+	}
+
+	// 4. 第 1 个运行中任务完成后推泵第 5 个排队任务，验证 Launch 收到合并后的完整 Prompt 且没有拆出第 6 条任务。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-done-0",
+		SessionID: runningChildIDs[0],
+		TurnID:    "turn-done-0",
+		Outcome:   pluginapi.OutcomeCompleted,
+	}); err != nil {
+		t.Fatalf("EmitHook(EventTurnFinished): %v", err)
+	}
+	launched := waitChan(t, fh.launchCh, "pumped queued task launch")
+	for launched.TaskID != queuedDet.TaskID {
+		launched = waitChan(t, fh.launchCh, "pumped queued task launch")
+	}
+	if !strings.Contains(launched.Prompt, "initial queued prompt") || !strings.Contains(launched.Prompt, "extra queued guidance") {
+		t.Fatalf("pumped queued task launch missing merged prompt: %q", launched.Prompt)
+	}
+
+	// 5. 竞态收敛：运行态 Steer 送达瞬间目标已空闲（Steered=false）时无缝转为续跑并清零旧产物。
+	fh.mu.Lock()
+	fh.steerIdleSessions[runningChildIDs[1]] = true
+	stale := fh.tasks[runningIDs[1]]
+	stale.ResultText = "stale-previous-output"
+	fh.tasks[runningIDs[1]] = stale
+	fh.mu.Unlock()
+	fallbackOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": runningIDs[1],
+		"prompt": "follow-up right after finish",
+	})
+	if err != nil || fallbackOut.Result.IsError || !strings.Contains(fallbackOut.Result.Content, "Resumed subagent") {
+		t.Fatalf("expected idle-race steer fallback to resume cleanly, got out=%+v err=%v", fallbackOut, err)
+	}
+	if afterSnap, ok := fh.getTask(runningIDs[1]); !ok || afterSnap.ResultText != "" {
+		t.Fatalf("resume fallback must clear stale ResultText, got ok=%v snap=%+v", ok, afterSnap)
+	}
+}
+
+func TestSubagentWaitingApprovalBlocksParentSteerAndStop(t *testing.T) {
+	fh := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fh, plugintest.WithSessionID("parent-approval"))
+
+	out, err := h.CallTool(ToolTask, map[string]any{
+		"agent":  "general",
+		"prompt": "run command needing human approval",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch failed: out=%+v err=%v", out, err)
+	}
+	var det struct {
+		TaskID    string `json:"taskId"`
+		SessionID string `json:"sessionId"`
+	}
+	if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+		t.Fatalf("unmarshal details: %v", err)
+	}
+
+	fh.mu.Lock()
+	fh.waitingApproval[det.SessionID] = true
+	fh.mu.Unlock()
+
+	// 1. 卡人工审批态：父 AI task(resume=...) 插话必须被拒绝并返回引导文案。
+	steerOut, err := h.CallTool(ToolTask, map[string]any{
+		"resume": det.TaskID,
+		"prompt": "keep going",
+	})
+	if err != nil || !steerOut.Result.IsError || !strings.Contains(steerOut.Result.Content, "waiting for human approval") {
+		t.Fatalf("expected waiting-approval steer refusal, got out=%+v err=%v", steerOut, err)
+	}
+
+	// 2. 卡人工审批态：父 AI stop_subagent 必须被拒绝，且不得覆写任务运行态。
+	stopOut, err := h.CallTool(ToolStopSubagent, map[string]any{"id": det.TaskID})
+	if err != nil || !stopOut.Result.IsError || !strings.Contains(stopOut.Result.Content, "waiting for human approval") {
+		t.Fatalf("expected waiting-approval stop_subagent refusal, got out=%+v err=%v", stopOut, err)
+	}
+	if snap, ok := fh.getTask(det.TaskID); !ok || snap.State != pluginapi.CollabTaskStateRunning {
+		t.Fatalf("rejected stop_subagent must preserve running state, got ok=%v snap=%+v", ok, snap)
 	}
 }

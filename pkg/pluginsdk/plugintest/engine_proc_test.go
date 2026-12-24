@@ -16,7 +16,7 @@ import (
 )
 
 func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.engine", Version: "1.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.engine", Version: "1.0.0"})
 	if err := srv.WithToolConcurrency(1); err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +103,8 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 		}),
 	)
 
-	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 11}) {
-		t.Fatalf("expected v2.11 negotiation, got %+v", h.Hello().Selected)
+	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 13}) {
+		t.Fatalf("expected v2.13 negotiation, got %+v", h.Hello().Selected)
 	}
 
 	modelsResp, err := h.ListEngineModels("")
@@ -190,7 +190,7 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 }
 
 func TestHarnessProcessStdioDefaultAndCustomHandler(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.proc", Version: "1.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.proc", Version: "1.0.0"})
 	gotExit := make(chan pluginapi.ProcessStdioEvent, 1)
 	spawnedCh := make(chan string, 1)
 
@@ -283,7 +283,7 @@ func TestHarnessProcessStdioDefaultAndCustomHandler(t *testing.T) {
 	}
 
 	// 3. 验证 WithProcessStdioHandler 自定义 stub。
-	srvCustom := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.customproc", Version: "1.0.0"})
+	srvCustom := pluginsdk.New(pluginapi.Identity{ID: "com.example.customproc", Version: "1.0.0"})
 	if err := srvCustom.Engine("custom", pluginsdk.EngineHandler{
 		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *pluginsdk.Host) (pluginapi.EngineModelsResponse, error) {
 			return pluginapi.EngineModelsResponse{}, nil
@@ -312,20 +312,20 @@ func TestHarnessProcessStdioDefaultAndCustomHandler(t *testing.T) {
 	}
 }
 
-func TestHarnessNegotiatesV20PluginCleanly(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{
-		ID:      "com.example.legacy20",
+func TestHarnessNegotiatesV212PluginCleanly(t *testing.T) {
+	srv := pluginsdk.New(pluginapi.Identity{
+		ID:      "com.example.v212",
 		Version: "1.0.0",
-		API:     pluginapi.V2_0Range,
+		API:     pluginapi.V2_13Range,
 	})
 	h := plugintest.New(t, srv)
-	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 0}) {
-		t.Fatalf("expected v2.0 plugin to negotiate 2.0 against HostAPIRange, got %+v", h.Hello().Selected)
+	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 13}) {
+		t.Fatalf("expected v2.13 plugin to negotiate 2.13 against HostAPIRange, got %+v", h.Hello().Selected)
 	}
 }
 
 func TestHarnessV21ExperienceRoundtrip(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.exp", Version: "1.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.exp", Version: "1.0.0"})
 	var seenReq pluginapi.EngineTurnRequest
 	if err := srv.Engine("demo", pluginsdk.EngineHandler{
 		ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *pluginsdk.Host) (pluginapi.EngineModelsResponse, error) {

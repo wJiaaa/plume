@@ -38,6 +38,8 @@ const (
 	ModeCode
 	// ModeMarkdown 表示 Markdown 渲染与源码双态预览模式。
 	ModeMarkdown
+	// ModeHTML 表示本地 HTML 网页 WebView 预览与源码双态模式。
+	ModeHTML
 	// ModeImage 表示可缩放平移的位图/SVG 图片预览模式。
 	ModeImage
 	// ModeVideo 表示原生硬件解码视频预览模式。
@@ -107,7 +109,7 @@ type TabState struct {
 	Path                   string
 	RelPath                string
 	Mode                   Mode
-	ShowSource             bool // Markdown 预览模式下切换渲染/源码
+	ShowSource             bool // Markdown / HTML / 插件文档预览模式下切换渲染与源码
 	Wrap                   bool
 	SizeBytes              int64
 	Text                   string
@@ -130,6 +132,8 @@ type TabState struct {
 	PdfWebView             *mygo.WebView
 	PdfWebViewFailed       bool
 	PdfFallbackTried       bool
+	HTMLWebView            *mygo.WebView
+	HTMLWebViewFailed      bool
 	DocWebView             *mygo.WebView
 	DocWebViewFailed       bool
 	Doc                    *docPreviewRuntimeState
@@ -182,7 +186,7 @@ func (st *TabState) StopLoad() {
 	st.LoadCtx = nil
 }
 
-// ClearMediaResources 仅释放当前预览占用的位图、音视频播放器与 PDF/Doc WebView，不触碰顶栏下拉文件树开关。
+// ClearMediaResources 仅释放当前预览占用的位图、音视频播放器与 PDF/HTML/Doc WebView，不触碰顶栏下拉文件树开关。
 func (st *TabState) ClearMediaResources() {
 	if st == nil {
 		return
@@ -207,6 +211,12 @@ func (st *TabState) ClearMediaResources() {
 			st.PdfWebView.Destroy()
 		}
 		st.PdfWebView = nil
+	}
+	if st.HTMLWebView != nil {
+		if !st.HTMLWebView.IsDestroyed() {
+			st.HTMLWebView.Destroy()
+		}
+		st.HTMLWebView = nil
 	}
 	if st.DocWebView != nil {
 		if !st.DocWebView.IsDestroyed() {
@@ -323,6 +333,8 @@ type TabInspectSnapshot struct {
 	HasVideoPlayer     bool
 	HasAudioPlayer     bool
 	HasAudioFile       bool
+	HasHTMLWebView     bool
+	HTMLWebViewFailed  bool
 	HasCodeLink        bool
 	HasLinkIcon        bool
 }
@@ -339,7 +351,7 @@ func InspectTab(h *Host, tabID int) (TabInspectSnapshot, bool) {
 			scrollY = y
 		}
 	}
-	if st.Ed != nil && (st.Mode == ModeCode || (st.Mode == ModeMarkdown && st.ShowSource)) {
+	if st.Ed != nil && (st.Mode == ModeCode || ((st.Mode == ModeMarkdown || st.Mode == ModeHTML) && st.ShowSource)) {
 		scrollY = float32(ui.Untrack(st.Ed.ScrollY))
 	}
 	var highlights []LineHighlightSnapshot
@@ -388,6 +400,8 @@ func InspectTab(h *Host, tabID int) (TabInspectSnapshot, bool) {
 		HasVideoPlayer:     st.VideoPlayer != nil,
 		HasAudioPlayer:     st.AudioPlayer != nil,
 		HasAudioFile:       st.AudioFile != nil,
+		HasHTMLWebView:     st.HTMLWebView != nil && !st.HTMLWebView.IsDestroyed(),
+		HTMLWebViewFailed:  st.HTMLWebViewFailed,
 		HasCodeLink:        st.Md.CodeLink != nil,
 		HasLinkIcon:        st.Md.LinkIcon != nil,
 	}, true
@@ -406,6 +420,8 @@ func previewModeName(mode Mode) string {
 	switch mode {
 	case ModeMarkdown:
 		return "markdown"
+	case ModeHTML:
+		return "html"
 	case ModeCode:
 		return "code"
 	case ModeImage:

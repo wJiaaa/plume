@@ -1,9 +1,11 @@
-// memory_test.go 验证拍档自己的记忆：remember 只认拍档的会话、按拍档隔离并重写各自的 PLUME.md，
-// 配置页的增删改与并发保护、开关关掉后不记也不写进指令，以及会话不再拿到核心的 learn 工具。
+// memory_test.go 验证拍档自己的记忆：remember 只认拍档的会话、按拍档隔离并经 model.context 贡献生效（不污染 PLUME.md），
+// 配置页的增删改与并发保护、开关关掉后不记也不注入记忆，以及会话不再拿到核心的 learn 工具。
 package bots
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -39,7 +41,10 @@ func (e *groupEnv) memory(id string) MemoryState {
 
 func (e *groupEnv) instructions(b Bot) string {
 	e.t.Helper()
-	return readFile(e.t, filepath.Join(e.root, b.ID, instructionsFileName))
+	if _, err := os.Stat(filepath.Join(e.root, b.ID, "PLUME.md")); !errors.Is(err, os.ErrNotExist) {
+		e.t.Fatalf("拍档记忆与角色职责不得写入 PLUME.md: err=%v", err)
+	}
+	return interceptBotContext(e.t, e.h, b.SessionID)
 }
 
 func TestRememberKeepsMemoryPerAgentAndRewritesItsInstructions(t *testing.T) {
@@ -62,10 +67,10 @@ func TestRememberKeepsMemoryPerAgentAndRewritesItsInstructions(t *testing.T) {
 		t.Fatalf("记忆不应串到 Bob: %+v", got)
 	}
 	if md := e.instructions(fox); !strings.Contains(md, "- The user likes short answers.") || !strings.Contains(md, "remember") {
-		t.Fatalf("Fox 的 PLUME.md 应列出记得的事:\n%s", md)
+		t.Fatalf("Fox 的 model.context 记忆贡献应列出记得的事:\n%s", md)
 	}
 	if md := e.instructions(bob); strings.Contains(md, "short answers") {
-		t.Fatalf("Bob 的 PLUME.md 不应出现 Fox 的记忆:\n%s", md)
+		t.Fatalf("Bob 的 model.context 记忆贡献不应出现 Fox 的记忆:\n%s", md)
 	}
 
 	g := e.createGroup("Team", "Fox", "Bob")
@@ -125,7 +130,7 @@ func TestMemoryEditsFromSettingsAndToggle(t *testing.T) {
 		t.Fatalf("关掉后应保留已记的内容但标为关闭: %+v", got)
 	}
 	if md := e.instructions(fox); strings.Contains(md, "Works in the morning.") || !strings.Contains(md, "关掉了你的记忆") {
-		t.Fatalf("关掉后 PLUME.md 不应再列出记忆:\n%s", md)
+		t.Fatalf("关掉后 model.context 贡献不应再列出记忆:\n%s", md)
 	}
 	if res := e.remember(fox.SessionID, "New fact.", ""); !res.IsError {
 		t.Fatalf("关掉后 remember 应拒绝: %+v", res)
@@ -134,7 +139,7 @@ func TestMemoryEditsFromSettingsAndToggle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if md := e.instructions(fox); !strings.Contains(md, "- Works in the morning.") {
-		t.Fatalf("重新打开后应把记得的事写回 PLUME.md:\n%s", md)
+		t.Fatalf("重新打开后 model.context 贡献应恢复列出记得的事:\n%s", md)
 	}
 
 	if err := callRPC(t, e.h, "s1", RPCDelete, map[string]any{"id": fox.ID}, nil); err != nil {

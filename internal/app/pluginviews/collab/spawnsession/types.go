@@ -169,7 +169,6 @@ type spawnLinkPayload struct {
 	ThinkingEffort  string `json:"thinkingEffort,omitempty"`
 	CreatedAt       int64  `json:"createdAt,omitempty"`
 	Status          string `json:"status,omitempty"`
-	LastReportAt    int64  `json:"lastReportAt,omitempty"`
 }
 
 type composerStatePayload struct {

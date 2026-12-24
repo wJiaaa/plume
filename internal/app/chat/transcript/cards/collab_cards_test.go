@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -11,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -422,4 +424,47 @@ func TestExtractSpawnedReportSpecsMultiAndFailedStatus(t *testing.T) {
 		}
 	}
 	assertCleanReactive(t, tester)
+}
+
+func TestExtractPeerLetterSpecsSplitsMultiLetterBatch(t *testing.T) {
+	now := time.Now()
+	batch := delivery.Batch{
+		SessionID: "sess-dst",
+		Items: []delivery.ReadyItem{
+			{
+				Kind: delivery.ReadyLetter,
+				Letter: &delivery.PeerLetter{
+					ID:            "l1",
+					FromSessionID: "s-one",
+					FromLabel:     "会话甲",
+					ToSessionID:   "sess-dst",
+					Text:          "第一封正文\n第二行",
+					CWD:           "/repo/a",
+					SentAt:        now,
+				},
+			},
+			{
+				Kind: delivery.ReadyLetter,
+				Letter: &delivery.PeerLetter{
+					ID:            "l2",
+					FromSessionID: "s-two",
+					FromLabel:     "会话乙",
+					ToSessionID:   "sess-dst",
+					Text:          "第二封正文",
+					SentAt:        now,
+				},
+			},
+		},
+	}
+	rec := batch.Record(false, now)
+	specs := ExtractPeerLetterSpecs("peer-msg-9", rec.Peer, rec.Message.Text(), now, true, nil)
+	if len(specs) != 2 {
+		t.Fatalf("expected 2 split peer letter specs, got %d: %+v", len(specs), specs)
+	}
+	if specs[0].FromSessionID != "s-one" || specs[0].FromLabel != "会话甲" || specs[0].Body != "第一封正文\n第二行" {
+		t.Fatalf("unexpected first peer spec: %+v", specs[0])
+	}
+	if specs[1].FromSessionID != "s-two" || specs[1].FromLabel != "会话乙" || specs[1].Body != "第二封正文" {
+		t.Fatalf("unexpected second peer spec: %+v", specs[1])
+	}
 }

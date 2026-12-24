@@ -1,4 +1,4 @@
-// panel_preview_media.go 定义文件预览状态及视频（mygo/ui/video）、纯音频（mygo/audio）、多页 PDF WebView 的打开与生命周期清理。
+// panel_preview_media.go 定义文件预览状态及视频（mygo/ui/video）、纯音频（mygo/audio）、多页 PDF 与受限 HTML WebView 的打开与生命周期清理。
 package preview
 
 import (
@@ -125,6 +125,26 @@ func (a *view) ensurePDFWebView(st *TabState) {
 // 仅放行 about:blank 与当前目标本地 PDF 文件自身加载/页内锚点跳转；
 // 拦截一切其他导航，并仅在用户主动点击合法 http/https 外链时经 Host.OpenURL 路由打开。
 func handlePDFWebViewNavigate(e *mygo.NavigateEvent, targetPDFPath string, openURL func(string) error) {
+	handleLocalFileWebViewNavigate(e, targetPDFPath, openURL)
+}
+
+// handleHTMLWebViewNavigate 对齐受限只读本地文件 WebView 安全策略：
+// 仅放行 about:blank 与当前目标本地 HTML 文件自身及页内 #anchor 跳转；
+// 拦截一切跨文件与非用户触发导航，并仅在用户主动点击合法 http/https 外链时经 Host.OpenURL 路由打开。
+func handleHTMLWebViewNavigate(e *mygo.NavigateEvent, targetHTMLPath string, openURL func(string) error) {
+	handleLocalFileWebViewNavigate(e, targetHTMLPath, openURL)
+}
+
+// handleHTMLWebViewWindowOpen 禁止 HTML 预览页弹出新 WebView 窗口；
+// 用户主动点击 target="_blank" 指向合法 http/https 外链时交由 Host.OpenURL 路由打开。
+func handleHTMLWebViewWindowOpen(req mygo.WindowOpenRequest, openURL func(string) error) *mygo.WindowOptions {
+	if req.UserInitiated {
+		openAllowedExternalHTTPURL(req.URL, openURL)
+	}
+	return nil
+}
+
+func handleLocalFileWebViewNavigate(e *mygo.NavigateEvent, targetPath string, openURL func(string) error) {
 	if e == nil {
 		return
 	}
@@ -135,18 +155,85 @@ func handlePDFWebViewNavigate(e *mygo.NavigateEvent, targetPDFPath string, openU
 	u, err := url.Parse(raw)
 	if err == nil && strings.EqualFold(u.Scheme, "file") && u.Opaque == "" &&
 		(u.Host == "" || strings.EqualFold(u.Host, "localhost")) &&
-		sameLocalPDFPath(fileURLToLocalPath(u), targetPDFPath) {
+		sameLocalPDFPath(fileURLToLocalPath(u), targetPath) {
 		return
 	}
 	e.PreventDefault()
-	if !e.UserInitiated || openURL == nil || err != nil || u.Opaque != "" {
+	if !e.UserInitiated {
+		return
+	}
+	openAllowedExternalHTTPURL(raw, openURL)
+}
+
+func openAllowedExternalHTTPURL(raw string, openURL func(string) error) {
+	if openURL == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Opaque != "" {
 		return
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if (scheme != "http" && scheme != "https") || strings.TrimSpace(u.Host) == "" {
 		return
 	}
-	_ = openURL(raw) // 外链打开失败由 Host.OpenURL 或系统处理，不影响只读 PDF 预览态
+	_ = openURL(trimmed) // 外链打开失败由 Host.OpenURL 或系统处理，不影响只读文件预览态
+}
+
+func (a *view) ensureHTMLWebView(st *TabState) {
+	if st == nil || st.HTMLWebView != nil || st.HTMLWebViewFailed || st.Path == "" {
+		return
+	}
+	factory := st.NewWebView
+	if factory == nil {
+		factory = a.app.Host.NewWebView
+	}
+	if factory == nil {
+		st.HTMLWebViewFailed = true
+		return
+	}
+	// 使用零落盘临时隔离会话与 Untrusted 沙箱，避免本地 HTML 污染内置浏览器 Cookie 或触达 Go 绑定。
+	wv, err := factory(mygo.WebViewOptions{
+		Page: mygo.PageOptions{
+			Session:         mygo.NewEphemeralSession(),
+			Untrusted:       true,
+			DevTools:        mygo.DevToolsDisabled,
+			HighRefreshRate: true,
+		},
+	})
+	if err != nil || wv == nil {
+		st.HTMLWebViewFailed = true
+		return
+	}
+	page := wv.Page()
+	if page == nil {
+		wv.Destroy()
+		st.HTMLWebViewFailed = true
+		return
+	}
+	sid := a.ownerSessionForPreviewState(st)
+	htmlPath := st.Path
+	openExternal := func(rawURL string) error {
+		if a.host != nil && a.host.OpenURL != nil {
+			win := a.app.CurrentWindow()
+			return a.host.OpenURL(rawURL, sid, win != nil && win.ShiftHeld)
+		}
+		return mygo.Shell.OpenExternal(rawURL)
+	}
+	page.SetWindowOpenHandler(func(req mygo.WindowOpenRequest) *mygo.WindowOptions {
+		return handleHTMLWebViewWindowOpen(req, openExternal)
+	})
+	page.OnFileChooser(func(fc *mygo.FileChooser) { fc.Cancel() })
+	page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+		handleHTMLWebViewNavigate(e, htmlPath, openExternal)
+	})
+	if err := page.LoadFile(htmlPath); err != nil {
+		wv.Destroy()
+		st.HTMLWebViewFailed = true
+		return
+	}
+	st.HTMLWebView = wv
 }
 
 func fileURLToLocalPath(u *url.URL) string {

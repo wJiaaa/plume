@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
+	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	llmops "plume/internal/core/llm/ops"
@@ -444,4 +447,341 @@ func (c *callbackTool) Definition() llm.ToolDefinition {
 func (c *callbackTool) ReadOnly() bool { return false }
 func (c *callbackTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	return c.exec(ctx, tc, input)
+}
+
+type storeTraceObserver struct {
+	store *session.Store
+}
+
+func (o *storeTraceObserver) Enabled() bool { return o != nil && o.store != nil }
+
+func (o *storeTraceObserver) Record(ev telemetry.Event) {
+	if !o.Enabled() {
+		return
+	}
+	var usage *session.TraceUsage
+	if ev.Usage != nil {
+		usage = &session.TraceUsage{
+			Input:      ev.Usage.Input,
+			Output:     ev.Usage.Output,
+			CacheRead:  ev.Usage.CacheRead,
+			CacheWrite: ev.Usage.CacheWrite,
+			CostUSD:    ev.Usage.CostUSD,
+		}
+	}
+	var reqMeta *session.TraceRequestMeta
+	if ev.Request != nil {
+		reqMeta = &session.TraceRequestMeta{
+			MessageCount: ev.Request.MessageCount,
+			ToolCount:    ev.Request.ToolCount,
+			ToolNames:    append([]string(nil), ev.Request.ToolNames...),
+			StopReason:   ev.Request.StopReason,
+		}
+	}
+	_, _, _ = o.store.AppendTraceEvent(context.Background(), session.TraceEvent{
+		SessionID:  ev.SessionID,
+		EngineID:   ev.EngineID,
+		At:         ev.At,
+		Turn:       ev.Turn,
+		RecordSeq:  ev.RecordSeq,
+		Source:     string(ev.Source),
+		Status:     string(ev.Status),
+		Summary:    ev.Summary,
+		Detail:     ev.Detail,
+		Input:      ev.Input,
+		ToolName:   ev.ToolName,
+		CallID:     ev.CallID,
+		RequestID:  ev.RequestID,
+		Provider:   ev.Provider,
+		Model:      ev.Model,
+		StartedAt:  ev.StartedAt,
+		FinishedAt: ev.FinishedAt,
+		DurationMs: ev.DurationMs,
+		Usage:      usage,
+		Request:    reqMeta,
+	})
+}
+
+func (o *storeTraceObserver) RecordHookTrace(string, string, string, telemetry.HookTrace) {}
+
+type dynamicMemoryPromptHook struct {
+	includeMemory *bool
+	secretBody    string
+}
+
+func (h *dynamicMemoryPromptHook) StaticPromptSections(agent.PromptHookContext) []prompt.Section {
+	return nil
+}
+
+func (h *dynamicMemoryPromptHook) DynamicPromptSections(agent.PromptHookContext) []prompt.Section {
+	out := []prompt.Section{{ID: "skills", Category: "skills", Text: "skill-demo"}}
+	if h.includeMemory != nil && *h.includeMemory {
+		out = append(out, prompt.Section{ID: "memory", Category: "memory", Text: h.secretBody})
+	}
+	return out
+}
+
+func TestHarnessStepObserveAttributionAndZeroPlaintextLeakage(t *testing.T) {
+	ctx := context.Background()
+	store, sum := openStore(t)
+	reg := agent.NewRegistry()
+	reg.RegisterTool(&probeTool{name: "echo_tool"})
+
+	const (
+		secretCustomRule = "PRIVATE_CUSTOM_INSTRUCTION_SENTINEL_401"
+		secretMemoryBody = "PRIVATE_LONG_TERM_MEMORY_SENTINEL_502"
+	)
+
+	includeMemory := true
+	reg.RegisterHook(agent.Hook{
+		Name:       "knowledge-memory-hook",
+		PromptHook: &dynamicMemoryPromptHook{includeMemory: &includeMemory, secretBody: secretMemoryBody},
+	})
+
+	ag := agent.NewKernel(store, reg)
+	ag.SetObserver(&storeTraceObserver{store: store})
+
+	callNo := 0
+	model := &richFakeModel{
+		fn: func(_ context.Context, _ []llm.Message, _ llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+			callNo++
+			switch callNo {
+			case 1:
+				return llm.Message{
+					Role:       llm.RoleAssistant,
+					Provider:   "anthropic",
+					Model:      "claude-sonnet-4",
+					StopReason: llm.StopDone,
+					Content:    []llm.Content{{Type: "text", Text: "first done"}},
+					Usage:      &llm.Usage{Input: 2000, CacheWrite: 1500, Output: 60},
+				}, nil
+			case 2:
+				return llm.Message{
+					Role:       llm.RoleAssistant,
+					Provider:   "anthropic",
+					Model:      "claude-sonnet-4",
+					StopReason: llm.StopDone,
+					Content:    []llm.Content{{Type: "text", Text: "second done"}},
+					Usage:      &llm.Usage{Input: 3200, CacheRead: 100, CacheWrite: 500, Output: 60},
+				}, nil
+			default:
+				return llm.Message{
+					Role:       llm.RoleAssistant,
+					Provider:   "ollama",
+					Model:      "qwen2.5",
+					StopReason: llm.StopDone,
+					Content:    []llm.Content{{Type: "text", Text: "no cache done"}},
+					Usage:      &llm.Usage{Input: 3000, Output: 60},
+				}, nil
+			}
+		},
+	}
+
+	h := NewDefaultHarness(ag)
+	if _, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "turn one",
+		ProviderID: "anthropic",
+		ModelID:    "claude-sonnet-4",
+		Prompt:     agent.PromptConfig{CustomInstructions: secretCustomRule},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("turn 1 failed: %v", err)
+	}
+
+	// 第 2 轮前撤销记忆并推进会话隐私撤销代际，验证系统前缀净空记忆后重编译。
+	includeMemory = false
+	if err := ag.RevokeSessionPrivacy(ctx, sum.ID, nil, ""); err != nil {
+		t.Fatalf("RevokeSessionPrivacy: %v", err)
+	}
+	if _, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "turn two",
+		ProviderID: "anthropic",
+		ModelID:    "claude-sonnet-4",
+		Prompt:     agent.PromptConfig{CustomInstructions: secretCustomRule},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("turn 2 failed: %v", err)
+	}
+
+	rawTrace, err := store.ListRawTraceEvents(ctx, sum.ID)
+	if err != nil {
+		t.Fatalf("ListRawTraceEvents: %v", err)
+	}
+	var sysEvents, reqEvents []session.TraceEvent
+	for _, ev := range rawTrace {
+		if ev.Source == "system" {
+			sysEvents = append(sysEvents, ev)
+		}
+		if ev.Source == "request" {
+			reqEvents = append(reqEvents, ev)
+		}
+		rawBytes, _ := json.Marshal(ev)
+		blob := string(rawBytes)
+		for _, leak := range []string{secretCustomRule, secretMemoryBody, "Boundaries:", "Guidelines:"} {
+			if strings.Contains(blob, leak) {
+				t.Fatalf("trace_events 泄漏原始系统提示词或隐私明文 %q：%s", leak, blob)
+			}
+		}
+	}
+	if len(sysEvents) != 2 || len(reqEvents) != 2 {
+		t.Fatalf("期望 2 条 system 与 2 条 request 轨迹，got sys=%d req=%d", len(sysEvents), len(reqEvents))
+	}
+	if sysEvents[0].Input != "" || sysEvents[0].Attribution == nil || sysEvents[0].Attribution.SystemHash == "" || len(sysEvents[0].Attribution.Segments) == 0 {
+		t.Fatalf("turn 1 system 轨迹应仅落盘结构化指纹且清空 Input：%+v", sysEvents[0])
+	}
+	t2Attr := reqEvents[1].Attribution
+	if t2Attr == nil || t2Attr.Cause != session.AttrCausePrivacyRevoked || t2Attr.FirstDivergedID != "memory" || t2Attr.FirstDivergedCategory != session.SegmentCategoryMemory {
+		t.Fatalf("turn 2 request 应归因为 privacy_revoked + memory，got=%+v", t2Attr)
+	}
+	if t2Attr.ToolsHash == "" || t2Attr.MissTokens < compaction.CacheMissNoiseFloor {
+		t.Fatalf("turn 2 request 缺少 ToolsHash 或 MissTokens：%+v", t2Attr)
+	}
+
+	// 另开无缓存指标会话，验证 trace_events 诚实上报 provider_unknown 且不写 spend.miss_cause。
+	noCacheSess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID:  noCacheSess.ID,
+		Text:       "local model turn",
+		ProviderID: "ollama",
+		ModelID:    "qwen2.5",
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("no-cache turn failed: %v", err)
+	}
+	ncTrace, err := store.ListRawTraceEvents(ctx, noCacheSess.ID)
+	if err != nil {
+		t.Fatalf("ListRawTraceEvents no-cache: %v", err)
+	}
+	var ncReq *session.TraceEvent
+	for i := range ncTrace {
+		if ncTrace[i].Source == "request" {
+			ncReq = &ncTrace[i]
+		}
+	}
+	if ncReq == nil || ncReq.Attribution == nil || ncReq.Attribution.Cause != session.AttrCauseProviderUnknown || ncReq.Attribution.CacheMetricsAvailable {
+		t.Fatalf("无缓存指标模型在 trace_events 中应诚实标为 provider_unknown，got=%+v", ncReq)
+	}
+	ncSpends, err := store.ListSpend(ctx, noCacheSess.ID)
+	if err != nil || len(ncSpends) != 1 || ncSpends[0].MissCause != nil {
+		t.Fatalf("无缓存指标模型 spend.miss_cause 应保持 nil，got=%+v err=%v", ncSpends, err)
+	}
+}
+
+func TestHarnessCategoryClassifiedSectionAttributionParity(t *testing.T) {
+	ctx := context.Background()
+	store, sum := openStore(t)
+	reg := agent.NewRegistry()
+	reg.RegisterTool(&probeTool{name: "echo_tool"})
+
+	const secretMem = "PRIVATE_CATEGORY_SLOT_MEM_7788"
+	roleText := "reviewer guidelines alpha"
+	includeMem := true
+	reg.RegisterHook(agent.Hook{
+		Name: "custom-category-sections",
+		TransformModelContext: func(_ context.Context, _ agent.ModelContextInput) (agent.ModelContextResult, error) {
+			upsert := []agent.ContextContribution{
+				{Key: "opaque-role-slot", Lifetime: agent.ContextLifetimeEpoch, Category: "role", Text: roleText},
+			}
+			var remove []string
+			if includeMem {
+				upsert = append(upsert, agent.ContextContribution{
+					Key:      "opaque-vault-slot",
+					Lifetime: agent.ContextLifetimeEpoch,
+					Category: "memory",
+					Text:     secretMem,
+				})
+			} else {
+				remove = []string{"opaque-vault-slot"}
+			}
+			return agent.ModelContextResult{Upsert: upsert, Remove: remove}, nil
+		},
+	})
+
+	ag := agent.NewKernel(store, reg)
+	ag.SetObserver(&storeTraceObserver{store: store})
+
+	callNo := 0
+	model := &richFakeModel{
+		fn: func(_ context.Context, _ []llm.Message, _ llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
+			callNo++
+			if callNo == 1 {
+				return llm.Message{
+					Role:       llm.RoleAssistant,
+					Provider:   "anthropic",
+					Model:      "claude-sonnet-4",
+					StopReason: llm.StopDone,
+					Content:    []llm.Content{{Type: "text", Text: "turn 1 ok"}},
+					Usage:      &llm.Usage{Input: 2000, CacheWrite: 1500, Output: 50},
+				}, nil
+			}
+			return llm.Message{
+				Role:       llm.RoleAssistant,
+				Provider:   "anthropic",
+				Model:      "claude-sonnet-4",
+				StopReason: llm.StopDone,
+				Content:    []llm.Content{{Type: "text", Text: "next ok"}},
+				Usage:      &llm.Usage{Input: 3200, CacheRead: 100, CacheWrite: 500, Output: 50},
+			}, nil
+		},
+	}
+
+	h := NewDefaultHarness(ag)
+	runRound := func(msg string) session.TraceCacheAttribution {
+		t.Helper()
+		if _, err := h.RunTurn(ctx, model, agent.TurnRequest{
+			SessionID:  sum.ID,
+			Text:       msg,
+			ProviderID: "anthropic",
+			ModelID:    "claude-sonnet-4",
+		}, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("RunTurn(%q) failed: %v", msg, err)
+		}
+		lastAttr, ok := ag.SpendTracker().LastAttribution(sum.ID)
+		if !ok {
+			t.Fatalf("SpendTracker missing LastAttribution after %q", msg)
+		}
+		return lastAttr
+	}
+
+	_ = runRound("round 1")
+
+	// 第 2 轮修改仅按 Category="role" 分类的自定义段：验证 trace_events 与 LastAttribution 均准确归因为 role_changed。
+	roleText = "architect guidelines beta"
+	t2Last := runRound("round 2")
+	if t2Last.Cause != session.AttrCauseRoleChanged || t2Last.FirstDivergedID != "plugin/custom-category-sections/opaque-role-slot" || t2Last.FirstDivergedCategory != session.SegmentCategoryRole {
+		t.Fatalf("turn 2 LastAttribution mismatch: %+v", t2Last)
+	}
+
+	// 第 3 轮移除仅按 Category="memory" 分类的自定义段：验证 prev.Segments 保留了 Category，且两端均准确归因为 privacy_revoked。
+	includeMem = false
+	t3Last := runRound("round 3")
+	if t3Last.Cause != session.AttrCausePrivacyRevoked || t3Last.FirstDivergedID != "plugin/custom-category-sections/opaque-vault-slot" || t3Last.FirstDivergedCategory != session.SegmentCategoryMemory {
+		t.Fatalf("turn 3 LastAttribution mismatch: %+v", t3Last)
+	}
+
+	rawTrace, err := store.ListRawTraceEvents(ctx, sum.ID)
+	if err != nil {
+		t.Fatalf("ListRawTraceEvents: %v", err)
+	}
+	var reqAttrs []*session.TraceCacheAttribution
+	for _, ev := range rawTrace {
+		blob, _ := json.Marshal(ev)
+		if strings.Contains(string(blob), secretMem) {
+			t.Fatalf("trace_events leaked custom-category memory plaintext: %s", string(blob))
+		}
+		if ev.Source == "request" && ev.Attribution != nil {
+			reqAttrs = append(reqAttrs, ev.Attribution)
+		}
+	}
+	if len(reqAttrs) != 3 {
+		t.Fatalf("expected 3 request trace attributions, got %d", len(reqAttrs))
+	}
+	if reqAttrs[1].Cause != t2Last.Cause || reqAttrs[1].FirstDivergedID != t2Last.FirstDivergedID || reqAttrs[1].FirstDivergedCategory != t2Last.FirstDivergedCategory {
+		t.Fatalf("turn 2 trace_events vs LastAttribution diverged: trace=%+v last=%+v", reqAttrs[1], t2Last)
+	}
+	if reqAttrs[2].Cause != t3Last.Cause || reqAttrs[2].FirstDivergedID != t3Last.FirstDivergedID || reqAttrs[2].FirstDivergedCategory != t3Last.FirstDivergedCategory {
+		t.Fatalf("turn 3 trace_events vs LastAttribution diverged: trace=%+v last=%+v", reqAttrs[2], t3Last)
+	}
 }

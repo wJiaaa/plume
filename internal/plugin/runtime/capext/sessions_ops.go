@@ -12,8 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -416,69 +418,6 @@ func newCollabQueueID() string {
 	return "pq-" + hex.EncodeToString(b[:])
 }
 
-func obsCanReceive(pluginID string, sub obsSubscriber, owner string) bool {
-	if sub.scope == pluginapi.StewardObserveAll {
-		return true
-	}
-	return sub.scope == pluginapi.StewardObserveOwned && owner != "" && strings.EqualFold(owner, pluginID)
-}
-
-func extractEventTurnID(payload json.RawMessage) string {
-	if len(payload) == 0 {
-		return ""
-	}
-	var m struct {
-		TurnID string `json:"turnId"`
-	}
-	if json.Unmarshal(payload, &m) != nil {
-		return ""
-	}
-	return strings.TrimSpace(m.TurnID)
-}
-
-func emitDraftChunked(emit func(string, pluginapi.SessionEventBody), pluginID string, ev pluginapi.SessionEventBody) {
-	if emit == nil {
-		return
-	}
-	if len(ev.Draft) <= maxDraftChunkBytes {
-		emit(pluginID, ev)
-		return
-	}
-	rem := ev.Draft
-	for len(rem) > maxDraftChunkBytes {
-		cut := maxDraftChunkBytes
-		for cut > 0 && !utf8.RuneStart(rem[cut]) {
-			cut--
-		}
-		if cut == 0 {
-			_, cut = utf8.DecodeRuneInString(rem)
-		}
-		part := obsCloneEvent(ev)
-		part.Draft = rem[:cut]
-		emit(pluginID, part)
-		rem = rem[cut:]
-	}
-	if len(rem) > 0 {
-		part := obsCloneEvent(ev)
-		part.Draft = rem
-		emit(pluginID, part)
-	}
-}
-
-func obsIsDraftEvent(ev pluginapi.SessionEventBody) bool {
-	kind := strings.ToLower(strings.TrimSpace(ev.Event))
-	return kind == "draft" || strings.HasPrefix(kind, "draft.") || ev.Draft != ""
-}
-
-func obsCloneEvent(ev pluginapi.SessionEventBody) pluginapi.SessionEventBody {
-	if len(ev.Payload) > 0 {
-		cp := make(json.RawMessage, len(ev.Payload))
-		copy(cp, ev.Payload)
-		ev.Payload = cp
-	}
-	return ev
-}
-
 func (h *sessionHandler) enforceOwnedRead(ctx context.Context, req capgate.Request, action string) error {
 	if capgate.CapabilityScope(req.Caller, pluginapi.CapSessionsRead) != "owned" {
 		return nil
@@ -501,7 +440,7 @@ func (h *sessionHandler) enforceOwnedWrite(ctx context.Context, req capgate.Requ
 	if capgate.CapabilityScope(req.Caller, pluginapi.CapSessionsWrite) != "owned-lifecycle" {
 		return nil
 	}
-	if action != "stop" && action != "archive" {
+	if action != "stop" && action != "archive" && action != "setpeerinbound" && action != "set_peer_inbound" {
 		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("sessions.write action %q denied under owned-lifecycle scope", action))
 	}
 	sid, err := resolvePayloadSessionID(req.Payload, req.SessionID)
@@ -509,4 +448,82 @@ func (h *sessionHandler) enforceOwnedWrite(ctx context.Context, req capgate.Requ
 		return err
 	}
 	return requireOwnedSessionByStore(ctx, h.deps.Store, req.Caller, sid)
+}
+
+func (h *sessionHandler) writeSetPeerInbound(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	store, err := h.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	var in struct {
+		SessionID   *string `json:"sessionId,omitempty"`
+		PeerInbound string  `json:"peerInbound"`
+	}
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	sid, err := resolveSessionID(in.SessionID, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	policy, err := subsessions.NormalizePluginPeerInbound(in.PeerInbound)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := store.SetPeerInbound(ctx, sid, policy)
+	if err != nil {
+		return nil, capimpl.MapErr(ctx, err)
+	}
+	if h.deps.LetterLedger != nil {
+		effPolicy := delivery.NormalizeInboundPolicy(updated.PeerInbound)
+		toMode := ""
+		if h.deps.PeerOps != nil {
+			live := h.deps.PeerOps.LiveStatuses(ctx, []string{sid})[sid]
+			toMode = strings.TrimSpace(live.Permission)
+		}
+		promoted := h.deps.LetterLedger.RejudgeAwaiting(sid, effPolicy, toMode)
+		if h.deps.CollabHub != nil {
+			for _, lt := range promoted {
+				h.deps.CollabHub.EnqueueLetter(lt)
+			}
+		}
+	}
+	cp := updated
+	h.committed(SessionWrite{Updated: &cp})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "session": updated})
+}
+
+func captureTreeDeleteSnapshots(ctx context.Context, store *session.Store, rootSum session.Summary) map[string]DeletedSessionSnapshot {
+	snapByID := map[string]DeletedSessionSnapshot{
+		rootSum.ID: {
+			SessionID: rootSum.ID,
+			Owner:     strings.TrimSpace(rootSum.Owner),
+			CWD:       strings.TrimSpace(rootSum.CWD),
+		},
+	}
+	if store == nil {
+		return snapByID
+	}
+	if children, err := store.ListChildren(ctx, rootSum.ID); err == nil {
+		for _, ch := range children {
+			snapByID[ch.ID] = DeletedSessionSnapshot{
+				SessionID: ch.ID,
+				Owner:     strings.TrimSpace(ch.Owner),
+				CWD:       strings.TrimSpace(ch.CWD),
+			}
+		}
+	}
+	return snapByID
+}
+
+func alignDeletedSnapshots(deletedIDs []string, snapByID map[string]DeletedSessionSnapshot) []DeletedSessionSnapshot {
+	snaps := make([]DeletedSessionSnapshot, 0, len(deletedIDs))
+	for _, id := range deletedIDs {
+		if snap, ok := snapByID[id]; ok {
+			snaps = append(snaps, snap)
+		} else {
+			snaps = append(snaps, DeletedSessionSnapshot{SessionID: id})
+		}
+	}
+	return snaps
 }

@@ -159,11 +159,11 @@ func uiLifecycleSurfaceID(op pluginapi.Op, body json.RawMessage) string {
 		if u, err := pluginapi.DecodeUIUnmountBody(body); err == nil {
 			return "ui:" + u.SurfaceID
 		}
-	case pluginapi.OpSessionEvent:
-		// 因为同一会话的连续观察事件（如 turn.started -> turn.finished -> session.opened）
-		// 在并发派发下可能乱序覆写状态，所以按 sessionId 复用单键 FIFO 保序通道，同时保持跨会话并行。
-		if ev, err := pluginapi.DecodeSessionEventBody(body); err == nil && ev.SessionID != "" {
-			return "session:" + ev.SessionID
+	case pluginapi.OpSessionLive:
+		// 因为同一会话的连续实时运行态与节流增量帧必须严格按线序执行，防止乱序覆盖状态或错拼增量，
+		// 所以按 sessionId 复用单键 FIFO 保序通道，同时保持跨会话并行。
+		if frame, err := pluginapi.DecodeSessionLiveFrame(body); err == nil && frame.SessionID != "" {
+			return "session:" + frame.SessionID
 		}
 	}
 	return ""
@@ -425,64 +425,13 @@ func (p *peer) execUIAction(reqCtx context.Context, env pluginapi.Envelope) (jso
 	return json.RawMessage(`{}`), nil
 }
 
-func (p *peer) dispatchHookEvent(ctx context.Context, ev pluginapi.HookEvent) (bool, *pluginapi.Error) {
-	if ev.Name == pluginapi.EventAlarmFired {
-		p.server.mu.RLock()
-		fn := p.server.onAlarm
-		p.server.mu.RUnlock()
-		if fn != nil {
-			var payload pluginapi.AlarmFiredPayload
-			if len(ev.Payload) > 0 {
-				if err := json.Unmarshal(ev.Payload, &payload); err != nil {
-					return true, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid alarm.fired payload")
-				}
-			}
-			if err := fn(ctx, payload, p.host); err != nil {
-				return true, mapHandlerError(ctx, err)
-			}
-			return true, nil
-		}
-	}
-	if ev.Name == pluginapi.EventNotificationClicked {
-		p.server.mu.RLock()
-		fn := p.server.onNotificationClick
-		p.server.mu.RUnlock()
-		if fn != nil {
-			var payload pluginapi.NotificationClickedPayload
-			if len(ev.Payload) > 0 {
-				if err := json.Unmarshal(ev.Payload, &payload); err != nil {
-					return true, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid notification.clicked payload")
-				}
-			}
-			if err := fn(ctx, payload, p.host); err != nil {
-				return true, mapHandlerError(ctx, err)
-			}
-			return true, nil
-		}
-	}
+func (p *peer) dispatchHookEvent(ctx context.Context, ev pluginapi.HookEvent) {
 	fn := p.server.lookupHook(ev.Name)
 	if fn == nil {
-		return false, nil
+		return
 	}
-	if err := fn(ctx, ev); err != nil {
-		return true, mapHandlerError(ctx, err)
-	}
-	return true, nil
-}
-
-func (p *peer) execHookEventRequest(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
-	ev, err := pluginapi.DecodeHookEvent(env.Body)
-	if err != nil {
-		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
-	}
-	handled, perr := p.dispatchHookEvent(reqCtx, ev)
-	if !handled {
-		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "hook handler not registered")
-	}
-	if perr != nil {
-		return nil, perr
-	}
-	return json.RawMessage(`{}`), nil
+	// 纯 notify 生命周期事件无响应通道，回调返回值仅用于统一签名，此处刻意忽略。
+	_ = fn(ctx, ev)
 }
 
 func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind) {
@@ -501,17 +450,18 @@ func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind) {
 		if err != nil {
 			return
 		}
-		_, _ = p.dispatchHookEvent(p.sessionCtx, ev)
-	case pluginapi.OpSessionEvent:
-		ev, err := pluginapi.DecodeSessionEventBody(env.Body)
+		p.dispatchHookEvent(p.sessionCtx, ev)
+	case pluginapi.OpSessionLive:
+		frame, err := pluginapi.DecodeSessionLiveFrame(env.Body)
 		if err != nil {
 			return
 		}
 		p.server.mu.RLock()
-		fn := p.server.onSessionEvent
+		fn := p.server.onSessionLive
 		p.server.mu.RUnlock()
 		if fn != nil {
-			_ = fn(p.sessionCtx, ev)
+			// 纯 notify 实时观察帧无响应通道，回调返回值此处刻意忽略。
+			_ = fn(p.sessionCtx, frame)
 		}
 	case pluginapi.OpStateSync:
 		body, err := pluginapi.DecodeStateSyncBody(env.Body)

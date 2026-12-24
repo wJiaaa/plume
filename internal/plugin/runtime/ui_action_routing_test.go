@@ -196,7 +196,7 @@ func TestRuntimeGestureVerifierStateSyncDecouplingAndActionRouting(t *testing.T)
 		ID:              pid,
 		Version:         "1.0.0",
 		DisplayName:     "Stage1 RT Probe",
-		API:             pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11},
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapUIPublish, Reason: "publish docs and events"},

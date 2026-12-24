@@ -1,4 +1,4 @@
-// resize_perf_test.go 验证五万字 Markdown 块级虚拟化、20000 行软换行代码拖拽冻结宽、右侧面板与顶行拖拽 0 重建及窄顶栏末尾标签滚入可视区。
+// resize_perf_test.go 验证五万字 Markdown 块级虚拟化、20000 行软换行代码拖拽实时跟宽、右侧面板与顶行拖拽 0 重建及窄顶栏末尾标签滚入可视区。
 package frame
 
 import (
@@ -186,7 +186,7 @@ func TestLargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 	}
 }
 
-func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
+func TestLargeSoftWrapCodePreviewReflowsLiveDuring60Resizes(t *testing.T) {
 	code := buildLargeGoSource(20000)
 	dir := t.TempDir()
 	codePath := filepath.Join(dir, "huge_20k.go")
@@ -244,6 +244,8 @@ func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 			resizerEl = BuildPanelResizer(h, 1280, 0, 500, kit.PanelMinWidth, 860, 1, 0, 0, 0, panelWSig, edgeSig)
 		})
 	}, 1280, 760)
+	defer tester.Close()
+	defer assertNoReactiveIssues(t, tester)
 	tester.SetLocale("zh-Hans")
 	drainPerfUIQueueUntil(t, uiQueue, tester, "20000 行代码预览加载完成", func() bool {
 		if tester.HasText("正在读取文件...") {
@@ -264,7 +266,8 @@ func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 		t.Fatalf("初始编辑器宽度应接近 499px，实际=%.1f", beforeW)
 	}
 
-	// 真实按下 panel-resizer 并连续 60 次横向拖拽：验证编辑器宽度冻结、0 重建、不触发每像素全缓冲重折行。
+	// 真实按下 panel-resizer 并连续 60 次双向拖拽（前 30 帧拉宽、后 30 帧缩窄）：
+	// 验证 20,000 行软换行编辑器每帧实时跟随面板宽度更新且零重建。
 	rb := resizerEl.Bounds()
 	startX, startY := rb.X+rb.W/2, rb.Y+rb.H/2
 	tester.MoveTo(ui.Point{X: startX, Y: startY})
@@ -274,11 +277,20 @@ func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 		t.Fatalf("按下 panel-resizer 后应进入 Dragging 态")
 	}
 	baseRemakes := len(tester.Remakes())
+	prevEdW := beforeW
+	lastX := startX
 
 	start := time.Now()
 	for i := 1; i <= 60; i++ {
-		dx := float32(-i * 3) // 向左拉宽 180px
-		tester.MoveTo(ui.Point{X: startX + dx, Y: startY})
+		var dx float32
+		widening := i <= 30
+		if widening {
+			dx = float32(-i * 6) // 向左拉宽 180px
+		} else {
+			dx = float32(-180 + (i-30)*8) // 再向右缩窄 240px（比初始窄 60px）
+		}
+		lastX = startX + dx
+		tester.MoveTo(ui.Point{X: lastX, Y: startY})
 		tester.Frame()
 		if ctrl.PanelHandle() != initialShell {
 			t.Fatalf("第 %d 次横向拖拽改宽不应销毁重建 panel-shell", i)
@@ -286,24 +298,34 @@ func TestLargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 		if curRemakes := tester.Remakes(); len(curRemakes) != baseRemakes {
 			t.Fatalf("第 %d 次横向拖拽改宽不应销毁重建 20,000 行代码编辑器，新增 remakes=%v", i, curRemakes[baseRemakes:])
 		}
+		shellW := ctrl.PanelHandle().Bounds().W
+		wantEdW := shellW - kit.MainFrameBorder
 		curEdW := findCodeEditorRect(t, tester).W
-		if curEdW > beforeW+2 || curEdW < beforeW-2 {
-			t.Fatalf("第 %d 次拖拽期间 20,000 行软换行编辑器宽度应保持冻结 %.1f，实际=%.1f", i, beforeW, curEdW)
+		if curEdW < wantEdW-2 || curEdW > wantEdW+2 {
+			t.Fatalf("第 %d 次拖拽期间 20,000 行软换行编辑器应实时贴合面板宽 %.1f，实际=%.1f（shellW=%.1f）", i, wantEdW, curEdW, shellW)
 		}
+		if widening && curEdW <= prevEdW {
+			t.Fatalf("第 %d 次拉宽期间编辑器宽度应单调增大：prev=%.1f cur=%.1f", i, prevEdW, curEdW)
+		}
+		if !widening && curEdW >= prevEdW {
+			t.Fatalf("第 %d 次缩窄期间编辑器宽度应单调减小：prev=%.1f cur=%.1f", i, prevEdW, curEdW)
+		}
+		prevEdW = curEdW
 	}
 	elapsed := time.Since(start)
-	t.Logf("UI-11 20000行 SoftWrap 代码 60次真实拖拽总耗时=%v (均值=%.2fms/帧)", elapsed, float64(elapsed.Milliseconds())/60.0)
+	t.Logf("20000行 SoftWrap 代码 60次真实实时跟宽拖拽总耗时=%v (均值=%.2fms/帧)", elapsed, float64(elapsed.Milliseconds())/60.0)
 
-	// 松手提交：解除冻结并一次性重排贴合最终宽。
-	tester.Release(ui.Point{X: startX - 180, Y: startY})
+	// 松手提交：状态归零且编辑器宽度保持与面板一致，不发生二次跳变。
+	tester.Release(ui.Point{X: lastX, Y: startY})
 	tester.Frame()
 	tester.Frame()
 	if ctrl.IsDraggingResizer() {
 		t.Fatalf("松手后 IsDraggingResizer 应归零")
 	}
+	wantFinalW := ctrl.PanelHandle().Bounds().W - kit.MainFrameBorder
 	afterW := findCodeEditorRect(t, tester).W
-	if afterW < beforeW+150 {
-		t.Fatalf("松手后编辑器应重排贴合拉宽后的最终宽度（>=%.1f），实际=%.1f", beforeW+150, afterW)
+	if afterW < wantFinalW-2 || afterW > wantFinalW+2 {
+		t.Fatalf("松手后编辑器应保持贴合最终面板宽 %.1f，实际=%.1f", wantFinalW, afterW)
 	}
 }
 

@@ -4,12 +4,9 @@
 package bots
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
-
-	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
 const (
@@ -253,31 +250,15 @@ func handoffAsk(en bool) string {
 		"决定：这一轮定下的结论或约定；没有写「无」\n" + handoffClose
 }
 
-// turnExtras 是这一轮输入除群聊记录外带上的东西：补发的身份说明的指纹，送达后记到会话上。
-type turnExtras struct {
-	briefSum string
-}
-
-// prepareExtras 填好团队上下文与这次干活的位置；在项目会话里且它手里的身份说明已过时时，一并补上最新的。
-func (p *botsPlugin) prepareExtras(ctx context.Context, host *pluginsdk.Host, g Group, seat MemberSession, job *ReplyJob, in *turnInput) (turnExtras, error) {
-	var ex turnExtras
+// prepareExtras 填好团队上下文与这次干活的位置；拍档身份、记忆与技能统一由 model.context 注入，不再拼入群消息正文。
+func (p *botsPlugin) prepareExtras(g Group, seat MemberSession, job *ReplyJob, in *turnInput) error {
 	tv, err := p.loadTeam(g, job.Round)
 	if err != nil {
-		return ex, err
+		return err
 	}
 	in.team, in.place = tv, jobPlace{dir: job.Project, candidates: job.candidates}
 	in.worktree, in.merge = seat.Worktree, job.Merge
-	if job.Project == "" {
-		return ex, nil
-	}
-	brief, err := p.currentBrief(ctx, host, in.self)
-	if err != nil {
-		return ex, err
-	}
-	if sum := briefSum(brief); sum != seat.Brief {
-		in.brief, ex.briefSum = brief, sum
-	}
-	return ex, nil
+	return nil
 }
 
 // pick 按界面语言挑一句。

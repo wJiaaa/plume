@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/core/workspace/scratch"
@@ -189,5 +190,97 @@ func TestGrepGitIgnoredExplicitDirAndGitLsFilesFallback(t *testing.T) {
 	outIgnoredDirGo := (grepTool{}).Execute(context.Background(), tc, json.RawMessage(`{"pattern":"IGNORED_ONLY_TOKEN","path":"ignored_custom","context":1}`))
 	if outIgnoredDirGo.IsError || !strings.Contains(outIgnoredDirGo.Content, "ignored_custom/hidden.txt:2:") {
 		t.Fatalf("显式指定被 .gitignore 忽略目录时 Go 回退 grep 必须命中：%+v", outIgnoredDirGo)
+	}
+}
+
+func TestReadToolPropagatesSessionAuthAndBlocksIsolatedSessionResources(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	ws := t.TempDir()
+
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	callerSum, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: ws, Owner: "owner-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameOwnerPeer, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: ws, Owner: "owner-alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherOwnerPeer, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: ws, Owner: "owner-beta"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	isolatedSum, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: ws, Owner: "owner-alpha", IsolatedContext: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k := agent.NewKernel(store, agent.NewRegistry())
+	k.SetScratchManager(scratch.NewManager(dataDir))
+	router := k.ResourceRouter()
+	if err := resources.RegisterSessionProvider(router, &resources.SessionProviderFunc{
+		ListSessionsFn: func(context.Context) ([]resources.SessionSummary, error) {
+			return []resources.SessionSummary{
+				{ID: callerSum.ID, Title: "Alpha Caller", Owner: "owner-alpha", UpdatedAt: 100},
+				{ID: sameOwnerPeer.ID, Title: "Alpha Peer", Owner: "owner-alpha", UpdatedAt: 150},
+				{ID: otherOwnerPeer.ID, Title: "Beta Secret", Owner: "owner-beta", UpdatedAt: 180},
+				{ID: isolatedSum.ID, Title: "Isolated", Owner: "owner-alpha", UpdatedAt: 200},
+			}, nil
+		},
+		LoadTranscriptFn: func(_ context.Context, sid string) ([]resources.TranscriptMessage, error) {
+			switch sid {
+			case sameOwnerPeer.ID:
+				return []resources.TranscriptMessage{{Role: resources.RoleUser, Text: "SAME_OWNER_PEER_CONTENT"}}, nil
+			case otherOwnerPeer.ID:
+				return []resources.TranscriptMessage{{Role: resources.RoleUser, Text: "OTHER_OWNER_SECRET"}}, nil
+			default:
+				return nil, resources.ErrNotFound
+			}
+		},
+	}); err != nil {
+		t.Fatalf("RegisterSessionProvider failed: %v", err)
+	}
+
+	// 1. 隔离会话通过 read 工具读取 session:// 必须被 Router 拒绝。
+	isoTC := &agent.ToolContext{
+		SessionID: isolatedSum.ID,
+		Store:     store,
+		Resources: router,
+		Scope:     workspace.Scope{CWD: ws, DataDir: dataDir},
+	}
+	isoOut := (readTool{}).Execute(ctx, isoTC, json.RawMessage(`{"path":"session://`+sameOwnerPeer.ID+`"}`))
+	if !isoOut.IsError || strings.Contains(isoOut.Content, "SAME_OWNER_PEER_CONTENT") {
+		t.Fatalf("isolated session must be denied reading session:// resource, got %+v", isoOut)
+	}
+
+	// 2. 外层 ctx 携带与 ToolContext.SessionID 冲突的 SessionAuth 时，read 不得覆盖伪造凭据而必须被拒绝。
+	mismatchCtx := resources.WithSessionAuth(ctx, resources.SessionAuth{SessionID: "other-session-id"})
+	normalTC := &agent.ToolContext{
+		SessionID: callerSum.ID,
+		Store:     store,
+		Resources: router,
+		Scope:     workspace.Scope{CWD: ws, DataDir: dataDir},
+	}
+	mismatchOut := (readTool{}).Execute(mismatchCtx, normalTC, json.RawMessage(`{"path":"session://`+sameOwnerPeer.ID+`"}`))
+	if !mismatchOut.IsError || strings.Contains(mismatchOut.Content, "SAME_OWNER_PEER_CONTENT") {
+		t.Fatalf("mismatched SessionAuth context must be rejected by Router, got %+v", mismatchOut)
+	}
+
+	// 3. 跨属主会话读取必须被隔离拒绝。
+	crossOwnerOut := (readTool{}).Execute(ctx, normalTC, json.RawMessage(`{"path":"session://`+otherOwnerPeer.ID+`"}`))
+	if !crossOwnerOut.IsError || strings.Contains(crossOwnerOut.Content, "OTHER_OWNER_SECRET") {
+		t.Fatalf("cross-owner session:// read must be denied, got %+v", crossOwnerOut)
+	}
+
+	// 4. 合法同属主会话读取同属主对端 session:// 正常放行。
+	okOut := (readTool{}).Execute(ctx, normalTC, json.RawMessage(`{"path":"session://`+sameOwnerPeer.ID+`"}`))
+	if okOut.IsError || !strings.Contains(okOut.Content, "SAME_OWNER_PEER_CONTENT") {
+		t.Fatalf("authenticated normal session should read same-owner peer session:// resource, got %+v", okOut)
 	}
 }

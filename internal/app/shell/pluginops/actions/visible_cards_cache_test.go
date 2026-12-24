@@ -22,7 +22,7 @@ func TestVisibleCardsSyncCacheAndCatalogInvalidation(t *testing.T) {
 		ID:              "plume.card-cache-probe",
 		DisplayName:     "Card Cache Probe",
 		Version:         "1.0.0",
-		API:             pluginapi.V2_2Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		UISlots: []pluginapi.UISlotDecl{

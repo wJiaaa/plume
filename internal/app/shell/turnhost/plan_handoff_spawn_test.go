@@ -89,7 +89,7 @@ func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T
 	if got1.Model != "p/m2" || got1.ThinkingEffort != "high" || got1.Title != "执行计划 A" {
 		t.Fatalf("unexpected model/effort/title: %+v", got1)
 	}
-	sibState := a.RT.Collab.SpawnedReports().SiblingWaitState(origin.ID)
+	sibState := a.RT.Collab.SpawnedReports().SiblingWaitState(ctx, origin.ID)
 	if len(sibState.Active) != 1 || sibState.Active[0].SessionID != id1 {
 		t.Fatalf("plan handoff session must register in SpawnedReports: %+v", sibState)
 	}
@@ -532,7 +532,7 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 		if len(a.Sessions) != 2 || a.Sessions[0].ID != "head-newer" || a.Sessions[1].ID != origin.ID {
 			t.Fatalf("rollback must remove rejected ID by ID while keeping newer head row: %+v", a.Sessions)
 		}
-		if sib := rt.Collab.SpawnedReports().SiblingWaitState(origin.ID); len(sib.Active) != 0 {
+		if sib := rt.Collab.SpawnedReports().SiblingWaitState(ctx, origin.ID); len(sib.Active) != 0 {
 			t.Fatalf("rejected handoff must forget SpawnedReports entry: %+v", sib)
 		}
 		if all, _ := store.List(ctx); len(all) != 1 || all[0].ID != origin.ID {

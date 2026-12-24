@@ -101,7 +101,7 @@ func TestOpenAIChat_CompatDowngradePaddingAndThinkTagRoundtrip(t *testing.T) {
 	}
 
 	// 验证编码下一轮历史时把 <think> 块原样包回 content 前。
-	nextMsgs, err := encodeOpenAIChatMessagesCompat("", append(history, reply), "", false, llm.ReasoningReplayAll, true, nil)
+	nextMsgs, err := encodeOpenAIChatMessagesCompat("", append(history, reply), "", false, "ds-test", llm.ReasoningReplayAll, true, nil)
 	if err != nil {
 		t.Fatalf("encode next turn: %v", err)
 	}
@@ -212,7 +212,8 @@ func TestOpenAIResponses_CompatSummaryDowngradeAndEncryptedRoundtrip(t *testing.
 	}
 
 	// 验证 chatgpt-plan 路由默认也携带 include: ["reasoning.encrypted_content"]（遇拒再降级）。
-	planPayload, _, err := buildResponsesPayload("chatgpt-plan", "gpt-5", llm.ProviderRouteChatGPTPlan, 4096, history, llm.StreamOptions{
+	planEP := llm.CompatEndpoint{ProviderID: "chatgpt-plan", BaseURL: "https://chatgpt.com/backend-api/codex", WireProtocol: llm.APIOpenAIResponses, ModelID: "gpt-5"}
+	planPayload, _, err := buildResponsesPayload(planEP, llm.ProviderRouteChatGPTPlan, 4096, history, llm.StreamOptions{
 		Thinking: llm.ThinkingMedium, SupportsThinking: &supports,
 	}, nil)
 	if err != nil {
@@ -272,7 +273,7 @@ func TestOpenAIChat_ReasoningFieldPreservationAndPlainTextPadding(t *testing.T) 
 			{Type: "text", Text: "compacted plain ack"},
 		}},
 	}
-	msgs, err := encodeOpenAIChatMessagesCompat("", hist, "", false, llm.ReasoningReplayAll, true, nil)
+	msgs, err := encodeOpenAIChatMessagesCompat("", hist, "", false, "", llm.ReasoningReplayAll, true, nil)
 	if err != nil {
 		t.Fatalf("encodeOpenAIChatMessagesCompat: %v", err)
 	}

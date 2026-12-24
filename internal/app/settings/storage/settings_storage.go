@@ -164,7 +164,7 @@ func (a *view) deleteAllArchivedSessions() {
 		}
 	}
 	for _, item := range a.app.Sessions {
-		if archivedSet[item.ID] || archivedSet[item.ParentSessionID] || (item.IsSubsession() && archivedSet[item.ParentID()]) {
+		if archivedSet[item.ID] || archivedSet[item.ParentSessionID] || (item.IsChild() && archivedSet[item.ParentID()]) {
 			if v := a.app.Views[item.ID]; v != nil && v.Cancel != nil {
 				v.Cancel()
 			}

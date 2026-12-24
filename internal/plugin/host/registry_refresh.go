@@ -164,6 +164,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 				tools:        tools,
 				toolAliases:  aliases,
 				events:       eventMap(cand),
+				callbacks:    callbackMap(cand),
 				breaker:      newCircuitBreaker(h.cfg.CircuitWindow, h.cfg.CircuitOpenDuration, h.cfg.CircuitThreshold),
 			}
 			ep.state = ep.idleFallbackStateLocked()
@@ -196,10 +197,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 		h.uiBatch.InvalidatePlugin(id, "")
 	}
 
-	scheduleAutoStart := !h.closed.Load() && h.hasAutoStartCandidatesLocked()
-	if scheduleAutoStart {
-		h.startWG.Add(1)
-	}
+	scheduleAutoStart := !h.closed.Load() && h.hasAutoStartCandidatesLocked() && h.beginAutoStartLocked()
 	h.rebuildCatalogLocked()
 	cat := h.catalog
 	h.mu.Unlock()
@@ -210,8 +208,8 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	h.notifyCatalogChanged()
 	if scheduleAutoStart {
 		go func() {
-			defer h.startWG.Done()
-			h.StartAutoPlugins(h.lifeCtx)
+			defer h.leaveAutoStart()
+			h.runAutoPlugins(h.lifeCtx)
 		}()
 	}
 	return cloneCatalog(cat), nil
@@ -466,6 +464,7 @@ func (h *Host) reconcileExistingPluginLocked(
 		existing.dynamicTools = nil
 		existing.tools, existing.toolAliases = toolMapsFromCand(cand)
 		existing.events = eventMap(cand)
+		existing.callbacks = callbackMap(cand)
 		if existing.state == StateQuarantined || existing.state == StateReady {
 			existing.state = existing.idleFallbackStateLocked()
 		}
@@ -515,6 +514,7 @@ func quarantineExistingLocked(
 	existing.tools = nil
 	existing.toolAliases = nil
 	existing.events = nil
+	existing.callbacks = nil
 	existing.state = StateQuarantined
 }
 

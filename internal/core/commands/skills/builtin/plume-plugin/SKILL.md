@@ -5,7 +5,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 
 # Plume 插件 v2 开发技能（`$plume-plugin`）
 
-你正在协助用户在 **Plume 原生桌面端插件体系 v2** 下从零设计、编写、测试、构建并本地安装一个插件。所有插件均严格遵循 **纯 v2 协议**（`manifestVersion: 2`、`runtime: "native-bin"`、`api: { major: 2, minMinor: 0, maxMinor: 0 }`，使用外部引擎/受控子进程时可协商至 `maxMinor: 1`），严禁使用任何旧版协议或已移除的 Node 插件轨道。
+你正在协助用户在 **Plume 原生桌面端插件体系 v2.13** 下从零设计、编写、测试、构建并本地安装一个插件。所有插件均严格遵循 **纯 v2.13 协议**（`manifestVersion: 2`、`runtime: "native-bin"`、`api: { major: 2, minMinor: 13, maxMinor: 13 }`，支持声明式 `roles` 角色契约、最小读取/命名空间隔离写入 `model.context` 契约，以及四轨正交契约 `hook.intercept` / `host.callback` / `hook.event` / `session.live`），宿主直接拒载 `maxMinor < 13` 旧插件，严禁使用任何旧版协议或已移除的 Node 插件轨道。
 
 ## 1. 技术栈与契约约束
 
@@ -30,7 +30,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 ├── main.go                  # Go 后端入口（pkg/pluginsdk）
 ├── main_test.go             # 内存假宿主单测（pkg/pluginsdk/plugintest）
 ├── bin/<os>-<arch>/plugin   # runtime="native-bin" 必需（Windows 为 plugin.exe），<= 256 MiB
-├── dist/build.json          # {"sdkVersion":"2.0.0", ...} 构建元信息
+├── dist/build.json          # {"sdkVersion":"2.13.0", ...} 构建元信息
 ├── ui/                      # 可选：隔离 HTML 视图静态资产（须全部登记到 uiAssets 白名单）
 │   ├── index.html
 │   └── app.js / app.css
@@ -49,7 +49,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
   "version": "0.1.0",
   "displayName": "Hello Plume",
   "description": "演示 Go 原生后端工具与隔离 HTML 面板的 Plume v2 插件。",
-  "api": { "major": 2, "minMinor": 0, "maxMinor": 0 },
+  "api": { "major": 2, "minMinor": 13, "maxMinor": 13 },
   "runtime": "native-bin",
   "artifacts": {
     "darwin-arm64": {
@@ -61,6 +61,8 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
     { "path": "ui/index.html", "sha256": "<64位小写hex>" }
   ],
   "activation": { "mode": "onDemand" },
+  "callbacks": ["app.quitting"],
+  "events": ["turn.started", "turn.finished", "session.archived"],
   "tools": [
     {
       "name": "hello_fetch",
@@ -88,6 +90,12 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 ```
 
 > 多平台分发时在 `artifacts` 中按平台键（`"darwin-arm64"`、`"darwin-amd64"`、`"linux-amd64"`、`"linux-arm64"`、`"windows-amd64"`、`"windows-arm64"`）分别登记 `bin/<os>-<arch>/plugin`（Windows 为 `.exe`）与对应 SHA-256。
+>
+> **v2.13 事件/回调/实时流与 `model.context` 声明要点**：
+> - `callbacks`（`host.callback`，仅 `request`）：`alarm.fired`（`alarms.manage`）、`notification.clicked`（`ui.notifications`）、`shortcut.triggered`（`global.shortcut`）、`turn.recovered`（`sessions.read`）、`app.quitting`；
+> - `events`（`hook.event`，仅 `notify`，均必带 `sessionId`）：`session.{opened,closed,deleted,archived,truncated,workspace_changed,focus_changed}`、`turn.{started,finished}`、`telemetry.event`；
+> - `observe` / `observeDrafts`（`session.live`，仅 `notify`）：`observe: "all"` 须配套 `session.observe.all`；如需接收正文预览增量 `textDelta`，须额外声明 `observeDrafts: true` 与对应作用域 `sessions.read` / `session.manage`；
+> - `interceptors`（`hook.intercept`，仅 `request`）：`prompt.submit` / `model.context` / `context.compact` 仅 `before`；`tool.approve` 仅 `before` / `prompt`（可同插件分别声明）；`tool.execute` 允许 `before` / `after` / `both`；`step.end` 仅 `after`。
 
 ---
 
@@ -156,7 +164,7 @@ Go 原生插件同样支持通过隔离 WebView（`plume-plugin-ui://`）渲染�
 
 ## 5. 必须遵守的协议与安全红线
 
-1. **绝不向 `stdout` 写日志**：`stdout` 专用于单行紧凑 LF JSON-RPC v2 帧（单帧 ≤ 1 MiB、JSON 深度 ≤ 16），所有调试输出必须写到 `os.Stderr`。
+1. **绝不向 `stdout` 写日志**：`stdout` 专用于单行紧凑 LF JSON-RPC v2 帧（单帧 ≤ 32 MiB、控制面/工具/钩子/UI 载荷 ≤ 256 KiB、JSON 深度 ≤ 16），所有调试输出必须写到 `os.Stderr`。
 2. **优先走宿主受控能力网关**：外部插件由宿主经不可变 staging 与环境净化受控启动；对外 HTTP(S) 请求建议优先声明 `net.fetch` 及精确域名白名单并经 `run.Fetch(...)` 发起，自动复用宿主抗 SSRF、脱敏与统一代理策略。
 3. **工作区文件乐观 CAS**：写工作区文件必须走 `run.Workspace().FileReadLock(ctx, path)` 获取 `stamp` 后再 `run.Workspace().FileCommit(...)`，避免跨进程竞态覆盖。
 4. **敏感凭据加密存储**：API Token 等密钥必须经 `run.Secrets().Seal` 加密后存入 `settings`，使用时经 `run.Secrets().Unseal` 解密，严禁明文落盘。

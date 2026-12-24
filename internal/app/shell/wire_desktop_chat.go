@@ -33,6 +33,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -77,14 +78,24 @@ func (a *app) wireChatHosts() {
 		},
 		OpenDocumentMarkdownImageLightbox: bind4(s, deskoverlays.OpenDocumentMarkdownImageLightbox),
 		OpenSingleMarkdownImageLightbox:   bind3(s, deskoverlays.OpenSingleMarkdownImageLightbox),
+		OpenMediaRef:                      a.actions.OpenAuthorizedMediaLightbox,
 		OpenURL:                           a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
 		RunCommandInTerminal: bind1H(s, &a.panels.terminal, panelterminal.RunCommandInTerminal),
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
-		SendChoiceCardMessage: func(sid, cardKey, text string) {
-			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, cmp.Or(sid, s.ActiveSessionID()), cardKey, text)
+		SendChoiceCardMessage: func(sid, cardKey, text string, reply workflow.OutcomeReply) {
+			targetSID := cmp.Or(sid, s.ActiveSessionID())
+			s.AgentRuntime.Workflow.SetPendingOutcomeReply(targetSID, &reply)
+			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, targetSID, cardKey, text)
+			if pick, ok := s.AgentRuntime.Workflow.ChoicePicking[cardKey]; !ok || pick.StartedAt == 0 {
+				s.AgentRuntime.Workflow.ClearPendingOutcomeReply(targetSID)
+			}
 		},
-		SendNativeUIMessage: func(sid, key, disp, model string) bool {
-			return turnhost.SendNativeUIMessage(s, &a.turnHost, sid, key, disp, model)
+		SendNativeUIMessage: func(sid, key, disp, model string, proposalEpoch uint64) bool {
+			targetSID := cmp.Or(sid, s.ActiveSessionID())
+			permMode, _, _ := a.turns.EffectivePermissionForSession(targetSID)
+			return s.AuthorizeNativeUISend(targetSID, key, disp, model, string(permMode), proposalEpoch, func() bool {
+				return turnhost.SendNativeUIMessage(s, &a.turnHost, targetSID, key, disp, model)
+			})
 		},
 	}
 	a.chat.cards = chattranscript.CardsHost{
@@ -121,9 +132,12 @@ func (a *app) wireChatHosts() {
 		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
-		PermissionModeChanged:   a.turns.ApplyPermissionChange,
-		ResolveAskUser:          bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
-		ResolvePlanApproval:     resolvePlanApproval, SessionActions: a.sessions,
+		PermissionModeChanged: func() {
+			a.turns.ApplyPermissionChange()
+			a.collab.RejudgeAllAwaitingOnUI()
+		},
+		ResolveAskUser:      bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
+		ResolvePlanApproval: resolvePlanApproval, SessionActions: a.sessions,
 		MatchRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.MatchRequestCard(req) },
 		BuildRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.BuildRequestCard(req) },
 		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
@@ -138,9 +152,11 @@ func (a *app) wireChatHosts() {
 	a.chat.transcript = chattranscript.Host{
 		FocusPane: a.sessions.FocusPane, Composer: &a.chat.composer, Markdown: &a.chat.markdown,
 		Running: &a.chat.running, Tools: &a.chat.tools, Cards: &a.chat.cards,
-		AddQuote: a.sessions.AddQuote, BuildBackdropLayer: bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
-		SyncSessionWindowDraft: bind1(s, deskwin.SyncSessionWindowDraftByID),
-		HasModalBackdropOpen:   a.hasModalBackdropOpen, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
+		AddQuote:                a.sessions.AddQuote,
+		ExportSessionDiagnostic: a.sessions.ExportSessionDiagnostic,
+		BuildBackdropLayer:      bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
+		SyncSessionWindowDraft:  bind1(s, deskwin.SyncSessionWindowDraftByID),
+		HasModalBackdropOpen:    a.hasModalBackdropOpen, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
 		AttachFilePaths:      a.sessions.AttachFilePathsFor,
 		BuildEnvironmentCard: bind2H(s, &a.desktop.overlays, deskoverlays.BuildEnvironmentCard),
 		OpenSession:          a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,
@@ -244,11 +260,10 @@ func (a *app) buildComposerHost(
 	}
 }
 
-func (a *app) onAssistantDelta(sessionID, delta string) {
-	a.publishAssistantDelta(sessionID, delta)
-}
-
 func (a *app) onActiveSessionChanged(sessionID string) {
+	if a.collab != nil {
+		a.collab.SyncAwaitingForSession(sessionID)
+	}
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)
 	}

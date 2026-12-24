@@ -86,10 +86,13 @@ type PluginEntry struct {
 	Tools                   []QualifiedTool
 	ToolDefs                []pluginapi.ToolDef
 	Hooks                   []pluginapi.EventHook
+	Callbacks               []pluginapi.HostCallback
 	Capabilities            []pluginapi.CapabilityGrant
+	Roles                   []pluginapi.RoleDecl
 	UISlots                 []pluginapi.UISlotDecl
 	AssistantPolicy         *pluginapi.AssistantPolicy
 	Observe                 pluginapi.StewardObserveScope
+	ObserveDrafts           bool
 	Manage                  pluginapi.StewardManageScope
 	Interceptors            []pluginapi.InterceptorDecl
 	Commands                []pluginapi.CommandDecl

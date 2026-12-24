@@ -17,14 +17,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
-type turnCauseKind string
-
-const (
-	turnCauseUnknown  turnCauseKind = ""
-	turnCauseHuman    turnCauseKind = "human"
-	turnCauseNonHuman turnCauseKind = "non_human"
-)
-
 type offerWaiter struct {
 	offer  PendingOffer
 	respCh chan OfferDecision
@@ -107,14 +99,14 @@ type spawnService struct {
 	pendingOffers  map[string]*offerWaiter
 	sessionOfferID map[string]string
 
-	turnProposals   map[string]map[string]int // sessionID -> turnKey -> count
-	activeTurnID    map[string]string
-	turnCauses      map[string]turnCauseKind
-	peerReadOrigin  map[string]bool
-	pendingArchive  map[string]bool
-	worktreeSupport map[string]*bool
-	sessionElig     map[string]sessionEligibility
-	cmdChildTargets map[string]string // dynamic Cmd+K command name -> childSessionID
+	turnProposals      map[string]map[string]int // sessionID -> turnKey -> count
+	activeTurnID       map[string]string
+	lastFinishedTurnID map[string]string
+	lastLiveSeq        map[string]uint64
+	pendingArchive     map[string]bool
+	worktreeSupport    map[string]*bool
+	sessionElig        map[string]sessionEligibility
+	cmdChildTargets    map[string]string // dynamic Cmd+K command name -> childSessionID
 
 	mountedCards     map[string]mountedCard
 	mountedComposer  map[string]mountedComposerSurface
@@ -146,34 +138,34 @@ func newServerWithOptions(id pluginapi.Identity, opts ...serviceOption) (*plugin
 	srv := pluginsdk.New(normID)
 
 	svc := &spawnService{
-		identity:          normID,
-		clock:             time.Now,
-		offerTimeout:      DefaultOfferTimeout,
-		readyCh:           make(chan struct{}),
-		locale:            srv.Locale(),
-		offersEnabled:     true,
-		dismissed:         NewDismissedStore(nil),
-		proposals:         make(map[string]Proposal),
-		links:             make(map[string]SpawnLink),
-		startedByProposal: make(map[string]string),
-		startingProposals: make(map[string]bool),
-		withdrawnIDs:      make(map[string]bool),
-		pendingOffers:     make(map[string]*offerWaiter),
-		sessionOfferID:    make(map[string]string),
-		turnProposals:     make(map[string]map[string]int),
-		activeTurnID:      make(map[string]string),
-		turnCauses:        make(map[string]turnCauseKind),
-		peerReadOrigin:    make(map[string]bool),
-		pendingArchive:    make(map[string]bool),
-		worktreeSupport:   make(map[string]*bool),
-		sessionElig:       make(map[string]sessionEligibility),
-		cmdChildTargets:   make(map[string]string),
-		mountedCards:      make(map[string]mountedCard),
-		mountedComposer:   make(map[string]mountedComposerSurface),
-		mountedEnv:        make(map[string]bool),
-		slotBindings:      make(map[string]map[string]string),
-		publishedWorktre:  make(map[string]pluginapi.WorktreeStatusResponse),
-		revs:              make(map[string]uint64),
+		identity:           normID,
+		clock:              time.Now,
+		offerTimeout:       DefaultOfferTimeout,
+		readyCh:            make(chan struct{}),
+		locale:             srv.Locale(),
+		offersEnabled:      true,
+		dismissed:          NewDismissedStore(nil),
+		proposals:          make(map[string]Proposal),
+		links:              make(map[string]SpawnLink),
+		startedByProposal:  make(map[string]string),
+		startingProposals:  make(map[string]bool),
+		withdrawnIDs:       make(map[string]bool),
+		pendingOffers:      make(map[string]*offerWaiter),
+		sessionOfferID:     make(map[string]string),
+		turnProposals:      make(map[string]map[string]int),
+		activeTurnID:       make(map[string]string),
+		lastFinishedTurnID: make(map[string]string),
+		lastLiveSeq:        make(map[string]uint64),
+		pendingArchive:     make(map[string]bool),
+		worktreeSupport:    make(map[string]*bool),
+		sessionElig:        make(map[string]sessionEligibility),
+		cmdChildTargets:    make(map[string]string),
+		mountedCards:       make(map[string]mountedCard),
+		mountedComposer:    make(map[string]mountedComposerSurface),
+		mountedEnv:         make(map[string]bool),
+		slotBindings:       make(map[string]map[string]string),
+		publishedWorktre:   make(map[string]pluginapi.WorktreeStatusResponse),
+		revs:               make(map[string]uint64),
 	}
 	for _, opt := range opts {
 		if opt != nil {
@@ -200,9 +192,9 @@ func newServerWithOptions(id pluginapi.Identity, opts ...serviceOption) (*plugin
 	_ = srv.OnHook(string(pluginapi.EventSessionClosed), svc.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventSessionArchived), svc.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), svc.handleHookEvent)
-	_ = srv.OnHook(string(pluginapi.EventSessionStopped), svc.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventTurnStarted), svc.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventTurnFinished), svc.handleHookEvent)
-	_ = srv.OnSessionEvent(svc.handleSessionEvent)
+	_ = srv.OnSessionLive(svc.handleSessionLive)
 	_ = srv.OnUIMount(svc.handleUIMount)
 	_ = srv.OnUIUnmount(svc.handleUIUnmount)
 	_ = srv.OnUIAction(svc.handleUIAction)

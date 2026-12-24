@@ -81,8 +81,6 @@ func TestEngineModelsListAndValidation(t *testing.T) {
 
 func TestStartEngineTurnStreamingSilentWaitAndCallerDeadline(t *testing.T) {
 	h := newMockPipeHarness(t, Callbacks{PluginID: "com.example.eng", Generation: "inst:1"})
-	// 设置极短的 toolIdleTimeout，验证外部引擎回合完全独立于短工具空闲预算，长静默等待不会被宿主误杀。
-	h.tr.toolIdleTimeout = 25 * time.Millisecond
 
 	turnCancelCh := make(chan pluginapi.EngineTurnCancelBody, 4)
 	genericCancelCh := make(chan string, 4)
@@ -200,7 +198,7 @@ func TestStartEngineTurnStreamingSilentWaitAndCallerDeadline(t *testing.T) {
 		t.Fatalf("received events = %q, want %q", gotEvents, wantEvents)
 	}
 
-	// 零事件静默等待超过 4 倍 toolIdleTimeout：宿主传输层绝不得主动误杀。
+	// 零事件静默等待期间，宿主传输层绝不得主动误杀。
 	type turnOut struct {
 		res pluginapi.EngineTurnResult
 		err error
@@ -499,7 +497,6 @@ func TestStartEngineTurnInboundCapabilitySurvivesLongWaitAndCancelsWithTurn(t *t
 			}
 		},
 	})
-	h.tr.toolIdleTimeout = 25 * time.Millisecond
 
 	capRespCh := make(chan pluginapi.Envelope, 4)
 	go func() {
@@ -564,7 +561,7 @@ func TestStartEngineTurnInboundCapabilitySurvivesLongWaitAndCancelsWithTurn(t *t
 		}
 	}()
 
-	// 1. 长等待 human.request 超过 toolIdleTimeout 后正常返回并完成回合。
+	// 1. 长等待 human.request 期间正常返回并完成回合。
 	type turnOut struct {
 		res pluginapi.EngineTurnResult
 		err error

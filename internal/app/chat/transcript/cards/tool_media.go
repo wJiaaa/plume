@@ -132,28 +132,37 @@ func collectHandledPluginImagePaths(members []state.ToolGroupMember) map[string]
 		return nil
 	}
 	skip := map[string]bool{}
+	addRef := func(raw string) {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			return
+		}
+		skip[clean] = true
+		if strings.HasPrefix(clean, "media://") {
+			rest := strings.TrimPrefix(clean, "media://")
+			if _, objID, ok := strings.Cut(rest, "/"); ok && objID != "" {
+				skip[objID] = true
+			}
+		}
+	}
 	for _, mb := range members {
 		if mb.Call == nil || len(mb.Call.Details) == 0 {
 			continue
 		}
 		var det struct {
-			Records []struct {
-				MediaPath string `json:"mediaPath"`
-			} `json:"records"`
-			Paths []string `json:"paths"`
+			Items []struct {
+				MediaRef string `json:"mediaRef"`
+			} `json:"items"`
+			MediaRefs []string `json:"mediaRefs"`
 		}
 		if json.Unmarshal(mb.Call.Details, &det) != nil {
 			continue
 		}
-		for _, rec := range det.Records {
-			if p := strings.TrimSpace(rec.MediaPath); p != "" {
-				skip[p], skip[filepath.Base(p)] = true, true
-			}
+		for _, item := range det.Items {
+			addRef(item.MediaRef)
 		}
-		for _, p := range det.Paths {
-			if clean := strings.TrimSpace(p); clean != "" {
-				skip[clean], skip[filepath.Base(clean)] = true, true
-			}
+		for _, ref := range det.MediaRefs {
+			addRef(ref)
 		}
 	}
 	return skip
@@ -173,7 +182,7 @@ func BuildToolMediaStrip(a *state.App, h *Host, cp *state.ChatPane, sid, groupKe
 	if cp != nil {
 		paneID, keyPrefix = cp.ID, cp.ScopedKey(keyPrefix)
 	}
-	ui.Column().Key(keyPrefix).Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0), s.Gap(6)).Children(func() {
+	ui.Column().Key(keyPrefix).Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0), s.Gap(6)).Children(func() {
 		if len(images) > 0 {
 			buildToolImageThumbRow(a, host, paneID, keyPrefix, images)
 		}

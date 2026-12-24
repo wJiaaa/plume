@@ -1,4 +1,4 @@
-// turn_telemetry.go 封装外部执行引擎在回合起止、步进汇总、工具执行、重试与压缩节点的统一脱敏遥测发射逻辑。
+// turn_telemetry.go 封装外部执行引擎在回合起止、步进汇总、缓存归因标注、工具执行、重试与压缩节点的统一脱敏遥测发射逻辑。
 package engine
 
 import (
@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -203,8 +204,9 @@ func (acc *TurnAcc) stepTelemetryPostFn(
 	if stopReason != "" {
 		summary += " -> " + stopReason
 	}
+	attr := buildExternalEngineCacheAttribution(turnNo, usage)
 	return func() {
-		telemetry.RecordRequestMeta(obs, telemetry.RequestEventInput{
+		emitEngineRequestTelemetry(obs, telemetry.RequestEventInput{
 			EngineID:   engineID,
 			SessionID:  sid,
 			Turn:       turnNo,
@@ -222,15 +224,27 @@ func (acc *TurnAcc) stepTelemetryPostFn(
 			ToolCount:  len(toolNames),
 			ToolNames:  toolNames,
 			StopReason: stopReason,
-		})
+		}, attr)
 		if strings.TrimSpace(thinking) != "" {
-			telemetry.RecordThinking(obs, engineID, sid, turnNo, startedAt, finishedAt, reqID, provider, modelID, thinking)
+			telemetry.RecordThinking(obs, telemetry.ThinkingInput{
+				EngineID:   engineID,
+				SessionID:  sid,
+				Turn:       turnNo,
+				RecordSeq:  recSeqPtr,
+				StartedAt:  startedAt,
+				FinishedAt: finishedAt,
+				RequestID:  reqID,
+				Provider:   provider,
+				Model:      modelID,
+				Thinking:   thinking,
+			})
 		}
 		if strings.TrimSpace(text) != "" || strings.TrimSpace(errDetail) != "" {
 			telemetry.RecordAssistant(obs, telemetry.AssistantInput{
 				EngineID:   engineID,
 				SessionID:  sid,
 				Turn:       turnNo,
+				RecordSeq:  recSeqPtr,
 				StartedAt:  startedAt,
 				FinishedAt: finishedAt,
 				RequestID:  reqID,
@@ -293,7 +307,7 @@ func (acc *TurnAcc) emitFinalizeTelemetry(
 			v := savedSeq
 			recSeqPtr = &v
 		}
-		telemetry.RecordRequestMeta(obs, telemetry.RequestEventInput{
+		emitEngineRequestTelemetry(obs, telemetry.RequestEventInput{
 			EngineID:   acc.engineID,
 			SessionID:  acc.sessionID,
 			Turn:       acc.turnNo,
@@ -308,7 +322,7 @@ func (acc *TurnAcc) emitFinalizeTelemetry(
 			Detail:     stopErr,
 			Usage:      usageSnap,
 			StopReason: llmStop,
-		})
+		}, buildExternalEngineCacheAttribution(acc.turnNo, usageSnap))
 	}
 	obs.Record(telemetry.Event{
 		SessionID:  acc.sessionID,
@@ -322,5 +336,89 @@ func (acc *TurnAcc) emitFinalizeTelemetry(
 		StartedAt:  turnStartedAt,
 		FinishedAt: nowMs,
 		DurationMs: max(int64(0), nowMs-turnStartedAt),
+	})
+}
+
+func buildExternalEngineCacheAttribution(turnNo int, usage *telemetry.UsageSnapshot) session.TraceCacheAttribution {
+	hasCacheMetrics := usage != nil && (usage.CacheRead > 0 || usage.CacheWrite > 0)
+	if !hasCacheMetrics {
+		// 外部 CLI 未提供缓存读写指标时，诚实标为 provider_unknown，绝不猜测或伪造前缀失效归因。
+		return session.TraceCacheAttribution{
+			Cause:                 session.AttrCauseProviderUnknown,
+			CacheMetricsAvailable: false,
+		}
+	}
+	attr := session.TraceCacheAttribution{
+		CacheMetricsAvailable: true,
+	}
+	// 外部 CLI 自行组装内部提示词前缀；非首轮若未读中缓存且输入超噪声下限，诚实标为 provider_unknown。
+	if turnNo > 1 && usage.CacheRead == 0 && usage.Input >= compaction.CacheMissNoiseFloor {
+		attr.Cause = session.AttrCauseProviderUnknown
+		attr.MissTokens = usage.Input
+	}
+	return attr
+}
+
+func emitEngineRequestTelemetry(obs telemetry.Observer, in telemetry.RequestEventInput, attr session.TraceCacheAttribution) {
+	if obs == nil || !obs.Enabled() {
+		return
+	}
+	sid := strings.TrimSpace(in.SessionID)
+	if sid == "" {
+		return
+	}
+	finishedAt := in.FinishedAt
+	if finishedAt <= 0 {
+		finishedAt = time.Now().UnixMilli()
+	}
+	startedAt := max(int64(0), in.StartedAt)
+	durMs := in.DurationMs
+	if durMs <= 0 && startedAt > 0 && finishedAt >= startedAt {
+		durMs = finishedAt - startedAt
+	}
+	status := in.Status
+	if status == "" {
+		status = telemetry.StatusDone
+	}
+	stopReason := strings.TrimSpace(in.StopReason)
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		summary = fmt.Sprintf("request (%d msgs, %d tools)", max(0, in.MessageCount), max(0, in.ToolCount))
+		if stopReason != "" {
+			summary += " -> " + stopReason
+		}
+	}
+	if attr.Cause != "" {
+		summary += " [cache:" + string(attr.Cause) + "]"
+	}
+	var recCopy *int
+	if in.RecordSeq != nil {
+		v := *in.RecordSeq
+		recCopy = &v
+	}
+	obs.Record(telemetry.Event{
+		SessionID:  sid,
+		EngineID:   strings.TrimSpace(in.EngineID),
+		At:         finishedAt,
+		Turn:       max(0, in.Turn),
+		RecordSeq:  recCopy,
+		Source:     telemetry.SourceRequest,
+		Status:     status,
+		Summary:    telemetry.SanitizeText(summary, 240),
+		Detail:     telemetry.SanitizeText(in.Detail, telemetry.MaxSnippetRunes),
+		Input:      session.MarshalTraceCacheAttribution(attr),
+		RequestID:  strings.TrimSpace(in.RequestID),
+		Provider:   strings.TrimSpace(in.Provider),
+		Model:      strings.TrimSpace(in.Model),
+		StartedAt:  startedAt,
+		FinishedAt: finishedAt,
+		DurationMs: max(int64(0), durMs),
+		Usage:      in.Usage,
+		Request: &telemetry.RequestMeta{
+			MessageCount: max(0, in.MessageCount),
+			ToolCount:    max(0, in.ToolCount),
+			ToolNames:    in.ToolNames,
+			StopReason:   stopReason,
+		},
 	})
 }

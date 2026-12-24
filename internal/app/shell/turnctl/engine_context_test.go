@@ -45,7 +45,7 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 	reg.RegisterHook(agent.Hook{Name: "test.prompt", PromptHook: subHook})
 	ag := agent.NewKernel(nil, reg)
 
-	// 1. 顶层 Plan 模式：包含自定义指令、非默认语气、静态/动态钩子段与 Plan 规划指引。
+	// 1. 顶层 Plan 模式：包含自定义指令、非默认语气、静态/动态钩子段与 Plan 规划指引，按统一 InteractionPolicy 关闭 ```choices。
 	topOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
 		SessionID: "sess-top",
 		Scope:     workspace.Scope{CWD: "/ws/app", ExtraRoots: []string{"/ws/shared"}},
@@ -63,14 +63,26 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 		"Report back concisely",
 		"In-flight subagents (1 active)",
 		"/tmp/scratch/sess-top/plans",
-		"```choices",
 	} {
 		if !strings.Contains(topOut, want) {
 			t.Fatalf("SystemPromptAppend missing %q in:\n%s", want, topOut)
 		}
 	}
+	if strings.Contains(topOut, "```choices") {
+		t.Fatalf("Plan mode must disable ```choices to avoid colliding with submit_plan:\n%s", topOut)
+	}
 	if subHook.seenCtx.SessionID != "sess-top" || subHook.seenCtx.CWD != "/ws/app" || subHook.seenCtx.IsChild {
 		t.Fatalf("PromptHookContext mismatch: %+v", subHook.seenCtx)
+	}
+
+	// 1b. 普通顶层非 Plan 模式：按统一 InteractionPolicy 注入 ```choices 选择卡协议。
+	topNormalOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
+		SessionID: "sess-top-normal",
+		Scope:     workspace.Scope{CWD: "/ws/app"},
+		Prompt:    agent.PromptConfig{Tone: prompt.ToneFriendly},
+	}, false)
+	if !strings.Contains(topNormalOut, "```choices") {
+		t.Fatalf("normal top-level session must include ```choices:\n%s", topNormalOut)
 	}
 
 	// 2. 子会话 + 默认语气：不重复拼接默认 friendly 语气，也不注入顶层 Plan 规划段与 ```choices 选择卡协议。
@@ -78,10 +90,10 @@ func TestBuildEngineSystemPromptAppendOrderingAndPlanMode(t *testing.T) {
 		SessionID: "sess-child",
 		Scope:     workspace.Scope{CWD: "/ws/app"},
 		Prompt: agent.PromptConfig{
-			Tone:         prompt.ToneFriendly,
-			ParentID:     "sess-top",
-			IsSubsession: true,
-			ScratchDir:   "/tmp/scratch/sess-child",
+			Tone:       prompt.ToneFriendly,
+			ParentID:   "sess-top",
+			Control:    agent.ControlChild,
+			ScratchDir: "/tmp/scratch/sess-child",
 		},
 	}, true)
 	if strings.Contains(childOut, "warm, helpful") {
@@ -264,9 +276,10 @@ func TestEngineContextHooksReadOnlyApprovalAndBriefing(t *testing.T) {
 	reg := agent.NewRegistry()
 	var beforeApproveCalled bool
 	reg.RegisterHook(agent.Hook{
-		Name: "test.sysprompt",
-		SystemPrompt: func(cwd string, _ []string) string {
-			return "<skills>skill-from-hook:" + cwd + "</skills>"
+		Name:  "test.static",
+		Order: 1,
+		PromptHook: &stubEnginePromptHook{
+			staticSections: []prompt.Section{{ID: "role", Text: "Role: static-section"}},
 		},
 		SessionReadOnly: func(sid string) bool {
 			return sid == "sess-ro-sub"
@@ -277,22 +290,23 @@ func TestEngineContextHooksReadOnlyApprovalAndBriefing(t *testing.T) {
 		},
 	})
 	reg.RegisterHook(agent.Hook{
-		Name: "test.static",
+		Name:  "test.dynamic",
+		Order: 2,
 		PromptHook: &stubEnginePromptHook{
-			staticSections: []prompt.Section{{ID: "role", Text: "Role: static-section"}},
+			dynamicSections: []prompt.Section{{ID: "skills", Text: "<skills>skill-from-hook</skills>"}},
 		},
 	})
 	ag := agent.NewKernel(nil, reg)
 
-	// 1. Hook.SystemPrompt 必须收集且排在 PromptHook.StaticPromptSections 之前（修复 B4）。
+	// 1. PromptHook.StaticPromptSections 必须排在 DynamicPromptSections 之前。
 	sysOut := turnengine.BuildSystemPromptAppend(ag, agent.TurnRequest{
 		SessionID: "sess-1",
 		Scope:     workspace.Scope{CWD: "/ws/demo"},
 	}, false)
-	idxSys := strings.Index(sysOut, "<skills>skill-from-hook:/ws/demo</skills>")
 	idxStatic := strings.Index(sysOut, "Role: static-section")
-	if idxSys < 0 || idxStatic < 0 || idxSys > idxStatic {
-		t.Fatalf("SystemPrompt must appear before StaticPromptSections, got:\n%s", sysOut)
+	idxDyn := strings.Index(sysOut, "<skills>skill-from-hook</skills>")
+	if idxStatic < 0 || idxDyn < 0 || idxStatic > idxDyn {
+		t.Fatalf("StaticPromptSections must appear before DynamicPromptSections, got:\n%s", sysOut)
 	}
 
 	// 2. resolveEffectiveTurnReadOnly 必须识别只读子智能体钩子（修复 B3a）。

@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	promptSectionSkillID = "browser:skill"
+	promptSectionSkillID = "browser.skill"
 	actionOpenPanel      = "open_browser_panel"
 	maxOpaqueSurfaceLen  = 128
 
@@ -393,17 +393,6 @@ func (p *browserPlugin) handleHookEvent(ctx context.Context, ev pluginapi.HookEv
 	}
 }
 
-type promptSection struct {
-	ID       string `json:"id"`
-	Category string `json:"category,omitempty"`
-	Text     string `json:"text"`
-}
-
-type modelContextPatch struct {
-	RemoveSections []string        `json:"removeSections,omitempty"`
-	AddSections    []promptSection `json:"addSections,omitempty"`
-}
-
 func (p *browserPlugin) handleModelContextIntercept(
 	ctx context.Context,
 	req pluginapi.HookInterceptRequest,
@@ -426,12 +415,11 @@ func (p *browserPlugin) handleModelContextIntercept(
 	if skill == "" {
 		return pluginapi.HookInterceptResponse{}, nil
 	}
-	patch := modelContextPatch{
-		RemoveSections: []string{promptSectionSkillID},
-		AddSections: []promptSection{
+	patch := pluginapi.ModelContextPatch{
+		Upsert: []pluginapi.ContextContribution{
 			{
-				ID:       promptSectionSkillID,
-				Category: "browser",
+				Key:      promptSectionSkillID,
+				Lifetime: pluginapi.ContextLifetimeEpoch,
 				Text:     skill,
 			},
 		},

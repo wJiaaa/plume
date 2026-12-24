@@ -16,7 +16,7 @@ func TestServerOnShutdownCancelsInFlightAndRunsCleanupBeforeOK(t *testing.T) {
 	srv := New(pluginapi.Identity{
 		ID:      "com.example.shutdown",
 		Version: "1.0.0",
-		API:     pluginapi.V2_10Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhasePrompt, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *Host) (pluginapi.HookInterceptResponse, error) {
 		return pluginapi.HookInterceptResponse{}, nil
@@ -30,8 +30,13 @@ func TestServerOnShutdownCancelsInFlightAndRunsCleanupBeforeOK(t *testing.T) {
 	}
 	if err := srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhaseBefore, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *Host) (pluginapi.HookInterceptResponse, error) {
 		return pluginapi.HookInterceptResponse{}, nil
+	}); err != nil {
+		t.Fatalf("registering both PhasePrompt and PhaseBefore on tool.approve must succeed: %v", err)
+	}
+	if err := srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhaseAfter, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{}, nil
 	}); err == nil {
-		t.Fatal("mixing PhasePrompt and PhaseBefore on tool.approve must be rejected to match manifest dedupe")
+		t.Fatal("PhaseAfter on tool.approve must be rejected")
 	}
 
 	inFlightStarted := make(chan struct{})
@@ -158,7 +163,7 @@ func TestServerOnShutdownRecoversPanicAndBoundsStall(t *testing.T) {
 	srv := New(pluginapi.Identity{
 		ID:      "com.example.shutdownpanic",
 		Version: "1.0.0",
-		API:     pluginapi.V2_10Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.OnShutdown(func(_ context.Context) {
 		panic("boom during cleanup")
@@ -214,7 +219,7 @@ func TestServerOnShutdownSurvivesImmediateStdinEOF(t *testing.T) {
 	srv := New(pluginapi.Identity{
 		ID:      "com.example.shutdowneof",
 		Version: "1.0.0",
-		API:     pluginapi.V2_10Range,
+		API:     pluginapi.V2_13Range,
 	})
 	var cleanupCompleted atomic.Bool
 	var ctxCancelledEarly atomic.Bool

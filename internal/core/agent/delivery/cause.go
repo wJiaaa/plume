@@ -1,8 +1,17 @@
-// cause.go 追踪每个会话当前轮次的触发来源（TurnCause），实现防提权控制与等待自有后台任务返回时的来源继承。
-// 核心入口：CauseTracker（SetCause、PromoteHuman、MarkWaitingOwnWork、ConsumeForWake、Clear、CanAutoSpawn）。
+// cause.go 追踪每个会话当前活跃轮次的触发来源（TurnCause）与已读跨会话来信集合（TurnSnapshot），
+// 按 (sessionID, turnID) 精确绑定起止生命周期，严防非人类轮次提权自动派生。
+// 核心入口：CauseTracker（Begin、NoteRead、PromoteHuman、Current、CurrentSnapshot、Finish、Clear、CanAutoSpawn）。
 package delivery
 
-import "sync"
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"slices"
+	"strings"
+	"sync"
+
+	"plume/internal/core/session"
+)
 
 // TurnCauseKind 标识触发一次会话推演轮次的根来源类型。
 type TurnCauseKind string
@@ -10,23 +19,22 @@ type TurnCauseKind string
 const (
 	// CauseHuman 表示由人类用户直接发送消息或步间插话触发的轮次，唯一具备自动派生权限。
 	CauseHuman TurnCauseKind = "human"
-	// CauseSteward 表示由后台守护/定时调度插件触发的轮次。
-	CauseSteward TurnCauseKind = "steward"
 	// CauseLaunch 表示派生顶层会话或子智能体启动时的首轮执行。
 	CauseLaunch TurnCauseKind = "launch"
 	// CausePeer 表示由同级会话互通来信唤醒的轮次。
 	CausePeer TurnCauseKind = "peer"
 	// CauseReport 表示由后台子任务或关联会话汇报唤醒的轮次。
 	CauseReport TurnCauseKind = "report"
-	// CauseRuntime 表示由宿主运行时内部机制或未知重启后恢复触发的轮次（绝不视为 human）。
+	// CauseRuntime 表示由宿主运行时内部机制触发的轮次（绝不视为 human）。
 	CauseRuntime TurnCauseKind = "runtime"
 )
 
-// TurnCause 描述单轮执行的触发来源与可选来源会话/插件标识。
+// TurnCause 描述单轮执行的触发来源、关联来源会话/插件标识与因果链令牌。
 type TurnCause struct {
 	By       TurnCauseKind `json:"by"`
 	SourceID string        `json:"sourceId,omitempty"`
 	PluginID string        `json:"pluginId,omitempty"`
+	Chain    string        `json:"chain,omitempty"`
 }
 
 // IsZero 报告来源是否尚未赋值。
@@ -39,178 +47,235 @@ func (c TurnCause) IsHuman() bool {
 	return c.By == CauseHuman
 }
 
-type causeSlot struct {
-	current        TurnCause
-	waitingOwnWork bool
-	preserved      TurnCause
+// CauseRuntimeTurn 返回默认的运行时触发来源。
+func CauseRuntimeTurn() TurnCause {
+	return TurnCause{By: CauseRuntime}
 }
 
-// CauseTracker 线程安全地维护每个会话的轮次触发来源及自有后台任务等待态。
-// 进程重启或调用 Clear 后缺失记录绝不视为 CauseHuman，防止意外提权自动派生。
+// NewChainID 签发一个全局唯一的因果链令牌（人类发消息或插话时生成，供跨会话 10 次唤醒配额传播）。
+func NewChainID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return "ch-" + hex.EncodeToString(b[:])
+}
+
+// TurnSnapshot 描述单轮执行期间的不可变因果快照与本轮经 Ack 实际送入上下文的跨会话来信明细。
+type TurnSnapshot struct {
+	SessionID   string
+	TurnID      string
+	Cause       TurnCause
+	ReadLetters []session.RecordPeerLetter
+}
+
+// HasReadFrom 报告本轮是否实际读过来自指定发送方会话的跨会话来信。
+func (s TurnSnapshot) HasReadFrom(senderSessionID string) bool {
+	want := strings.TrimSpace(senderSessionID)
+	if want == "" {
+		return false
+	}
+	for _, l := range s.ReadLetters {
+		if strings.TrimSpace(l.FromSessionID) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadLetterIDsFrom 提取本轮已读来信中由指定发送方发出的信件 ID 列表（去重且保序）。
+func (s TurnSnapshot) ReadLetterIDsFrom(senderSessionID string) []string {
+	want := strings.TrimSpace(senderSessionID)
+	if want == "" || len(s.ReadLetters) == 0 {
+		return nil
+	}
+	var ids []string
+	seen := make(map[string]bool, len(s.ReadLetters))
+	for _, l := range s.ReadLetters {
+		lid := strings.TrimSpace(l.LetterID)
+		if lid == "" || strings.TrimSpace(l.FromSessionID) != want || seen[lid] {
+			continue
+		}
+		seen[lid] = true
+		ids = append(ids, lid)
+	}
+	return ids
+}
+
+type activeTurnCause struct {
+	sessionID   string
+	turnID      string
+	cause       TurnCause
+	readLetters []session.RecordPeerLetter
+}
+
+func (e *activeTurnCause) snapshot() TurnSnapshot {
+	return TurnSnapshot{
+		SessionID:   e.sessionID,
+		TurnID:      e.turnID,
+		Cause:       e.cause,
+		ReadLetters: slices.Clone(e.readLetters),
+	}
+}
+
+// CauseTracker 线程安全地维护每个会话当前活跃轮次的 (sessionID, turnID) 因果绑定与已读来信集合。
+// 缺失记录或 Finish/Clear 之后绝不视为 CauseHuman，杜绝缺省提权自动派生。
 type CauseTracker struct {
-	mu    sync.RWMutex
-	slots map[string]*causeSlot
+	mu     sync.RWMutex
+	active map[string]*activeTurnCause
 }
 
 // NewCauseTracker 创建新的轮次来源追踪器。
 func NewCauseTracker() *CauseTracker {
 	return &CauseTracker{
-		slots: map[string]*causeSlot{},
+		active: map[string]*activeTurnCause{},
 	}
 }
 
-func (t *CauseTracker) slotLocked(sessionID string) *causeSlot {
-	s := t.slots[sessionID]
-	if s == nil {
-		s = &causeSlot{}
-		t.slots[sessionID] = s
-	}
-	return s
-}
-
-// SetCause 记录指定会话当前轮次的触发来源。
-// 传入零值 By 时会归一化为 CauseRuntime，确保未标明来源不会被误判为人类触发。
-func (t *CauseTracker) SetCause(sessionID string, cause TurnCause) {
-	if t == nil || sessionID == "" {
-		return
-	}
+// Begin 在单轮通过启动守卫后绑定唯一 (sessionID, turnID) 与触发来源；
+// 传入零值 By 时强制归一化为 CauseRuntime，绝不默认放行 CauseHuman；
+// 当来源为 CauseHuman 且未显式指定 Chain 时，自动签发全新因果链令牌以重置跨会话唤醒配额。
+func (t *CauseTracker) Begin(sessionID, turnID string, cause TurnCause) TurnCause {
 	if cause.By == "" {
 		cause.By = CauseRuntime
 	}
+	if cause.By == CauseHuman && strings.TrimSpace(cause.Chain) == "" {
+		cause.Chain = NewChainID()
+	}
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" {
+		return cause
+	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.slotLocked(sessionID)
-	s.current = cause
-	s.waitingOwnWork = false
-	s.preserved = TurnCause{}
+	t.active[sid] = &activeTurnCause{
+		sessionID: sid,
+		turnID:    strings.TrimSpace(turnID),
+		cause:     cause,
+	}
+	t.mu.Unlock()
+	return cause
 }
 
-// Current 返回指定会话当前记录的轮次触发来源。
+// NoteRead 记录本轮经 sessions.db 落盘并 Ack 确认后实际送入上下文的跨会话来信溯源（按 LetterID 去重）。
+func (t *CauseTracker) NoteRead(sessionID string, letters ...session.RecordPeerLetter) {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" || len(letters) == 0 {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	entry := t.active[sid]
+	if entry == nil {
+		return
+	}
+	for _, l := range letters {
+		lid := strings.TrimSpace(l.LetterID)
+		fromID := strings.TrimSpace(l.FromSessionID)
+		if lid == "" && fromID == "" {
+			continue
+		}
+		dup := false
+		if lid != "" {
+			for _, existing := range entry.readLetters {
+				if existing.LetterID == lid {
+					dup = true
+					break
+				}
+			}
+		}
+		if dup {
+			continue
+		}
+		entry.readLetters = append(entry.readLetters, session.RecordPeerLetter{
+			LetterID:      lid,
+			FromSessionID: fromID,
+			FromLabel:     strings.TrimSpace(l.FromLabel),
+		})
+	}
+}
+
+// PromoteHuman 在步骤边界收到人类直接插话时，将当前活跃轮次升格为 CauseHuman 并签发全新因果链令牌（保留 turnID 与已读来信集合）。
+func (t *CauseTracker) PromoteHuman(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" {
+		return
+	}
+	t.mu.Lock()
+	if entry := t.active[sid]; entry != nil {
+		entry.cause = TurnCause{By: CauseHuman, Chain: NewChainID()}
+	}
+	t.mu.Unlock()
+}
+
+// Current 返回指定会话当前活跃轮次的触发来源。
 func (t *CauseTracker) Current(sessionID string) (TurnCause, bool) {
-	if t == nil || sessionID == "" {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" {
 		return TurnCause{}, false
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	s := t.slots[sessionID]
-	if s == nil || s.current.IsZero() {
+	entry := t.active[sid]
+	if entry == nil || entry.cause.IsZero() {
 		return TurnCause{}, false
 	}
-	return s.current, true
+	return entry.cause, true
 }
 
-// PromoteHuman 在步骤边界收到人类插话时，将当前轮次升格为 CauseHuman。
-// 若该会话同时已标记等待自有后台任务返回，则一并将继承来源升格为 CauseHuman。
-func (t *CauseTracker) PromoteHuman(sessionID string) {
-	if t == nil || sessionID == "" {
-		return
+// CurrentSnapshot 返回指定会话当前活跃轮次的不可变因果与已读来信快照。
+func (t *CauseTracker) CurrentSnapshot(sessionID string) (TurnSnapshot, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" {
+		return TurnSnapshot{}, false
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	entry := t.active[sid]
+	if entry == nil || entry.cause.IsZero() {
+		return TurnSnapshot{}, false
+	}
+	return entry.snapshot(), true
+}
+
+// Finish 在宿主轮末原子摘除与 (sessionID, turnID) 匹配的活跃轮次并返回不可变快照。
+// 当传入非空 turnID 与当前活跃 turnID 不一致时拒绝摘除并返回 false，防止滞后收尾误清后续新轮。
+func (t *CauseTracker) Finish(sessionID, turnID string) (TurnSnapshot, bool) {
+	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(turnID)
+	if t == nil || sid == "" {
+		return TurnSnapshot{}, false
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	s := t.slotLocked(sessionID)
-	human := TurnCause{By: CauseHuman}
-	s.current = human
-	if s.waitingOwnWork {
-		s.preserved = human
+	entry := t.active[sid]
+	if entry == nil {
+		return TurnSnapshot{}, false
 	}
+	if tid != "" && entry.turnID != "" && entry.turnID != tid {
+		return TurnSnapshot{}, false
+	}
+	snap := entry.snapshot()
+	delete(t.active, sid)
+	return snap, true
 }
 
-// MarkWaitingOwnWork 标记该会话正在等待自己派出的后台任务返回，快照保留当前轮次来源供唤醒时沿用。
-// 若当前没有有效来源（例如重启丢失），保留 CauseRuntime 而绝不伪造 CauseHuman。
-func (t *CauseTracker) MarkWaitingOwnWork(sessionID string) {
-	if t == nil || sessionID == "" {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.slotLocked(sessionID)
-	s.waitingOwnWork = true
-	if !s.current.IsZero() {
-		s.preserved = s.current
-	} else if s.preserved.IsZero() {
-		s.preserved = TurnCause{By: CauseRuntime}
-	}
-}
-
-// FinishTurn 在一轮结束时清除当前活动来源，但保留尚未消费的自有后台任务等待态。
-func (t *CauseTracker) FinishTurn(sessionID string) {
-	if t == nil || sessionID == "" {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.slots[sessionID]
-	if s == nil {
-		return
-	}
-	s.current = TurnCause{}
-	if !s.waitingOwnWork {
-		delete(t.slots, sessionID)
-	}
-}
-
-// ConsumeForWake 在会话被唤醒开启新一轮时解析并设置生效来源：
-// 当 fallback 为空、CauseReport 或 CauseRuntime（代表自有后台任务返回）且存在等待态时，沿用原 Cause 并消费等待标记；
-// 对于 CausePeer/CauseSteward/CauseLaunch 等外部来源，严禁借用原 CauseHuman 提权；
-// 若等待态不存在（含重启/Clear 后丢失），一律按 fallback（空则归一化为 CauseRuntime）落定，绝不视为 human。
-func (t *CauseTracker) ConsumeForWake(sessionID string, fallback TurnCause) TurnCause {
-	if fallback.By == "" {
-		fallback.By = CauseRuntime
-	}
-	if t == nil || sessionID == "" {
-		return fallback
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	s := t.slotLocked(sessionID)
-
-	if fallback.By == CauseHuman {
-		s.current = fallback
-		if s.waitingOwnWork {
-			s.preserved = fallback
-		}
-		return s.current
-	}
-
-	// 仅自有后台回报或通用运行时唤醒可继承 MarkWaitingOwnWork 保存的原来源。
-	if (fallback.By == CauseReport || fallback.By == CauseRuntime) && s.waitingOwnWork {
-		inherited := s.preserved
-		if inherited.IsZero() {
-			inherited = CauseRuntimeTurn()
-		}
-		s.waitingOwnWork = false
-		s.preserved = TurnCause{}
-		s.current = inherited
-		return s.current
-	}
-
-	s.current = fallback
-	return s.current
-}
-
-// Clear 清除指定会话的全部来源与等待态（用于会话关闭、重置或模拟重启丢失）；清除后不视为 CauseHuman。
+// Clear 清除指定会话的活跃轮次来源记录（用于会话关闭、删除或模拟重启）；清除后绝不视为 CauseHuman。
 func (t *CauseTracker) Clear(sessionID string) {
-	if t == nil || sessionID == "" {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" {
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	delete(t.slots, sessionID)
+	delete(t.active, sid)
+	t.mu.Unlock()
 }
 
-// CanAutoSpawn 报告指定会话当前是否允许触发自动派生（offer / user_asked / hand_off_to_session）。
-// 仅当当前轮次明确为 CauseHuman 时返回 true，缺失或其它来源一律返回 false。
+// CanAutoSpawn 报告指定会话当前是否允许触发自动派生；仅当活跃轮次明确为 CauseHuman 时返回 true。
 func (t *CauseTracker) CanAutoSpawn(sessionID string) bool {
-	if t == nil || sessionID == "" {
+	sid := strings.TrimSpace(sessionID)
+	if t == nil || sid == "" {
 		return false
 	}
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	s := t.slots[sessionID]
-	return s != nil && s.current.By == CauseHuman
-}
-
-// CauseRuntimeTurn 返回默认的运行时触发来源。
-func CauseRuntimeTurn() TurnCause {
-	return TurnCause{By: CauseRuntime}
+	entry := t.active[sid]
+	return entry != nil && entry.cause.By == CauseHuman
 }

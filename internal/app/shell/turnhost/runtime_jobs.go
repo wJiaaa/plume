@@ -187,24 +187,34 @@ func PruneStartupOrphansAsync(rt *state.Runtime) {
 	})
 }
 
-// PruneStartupPresetsAsync 在启动期后台异步按存活会话集裁剪提示词预设存储。
+// PruneStartupPresetsAsync 在启动期后台异步按存活会话集裁剪提示词预设、任务账本与跨会话来信账本。
 func PruneStartupPresetsAsync(rt *state.Runtime, sessions []session.Summary) {
 	if rt == nil {
 		return
 	}
 	alive := make(map[string]bool, len(sessions))
+	liveLetters := make(map[string]bool, len(sessions))
 	for _, s := range sessions {
 		alive[s.ID] = true
+		if !s.Archived {
+			liveLetters[s.ID] = true
+		}
 	}
 	var presets interface{ KeepOnly(map[string]bool) }
 	if rt.Data != nil && rt.Data.PromptPresets != nil {
 		presets = rt.Data.PromptPresets
 	}
 	var tasks interface{ PruneOrphans(map[string]bool) int }
-	if rt.Collab != nil && rt.Collab.Tasks() != nil {
-		tasks = rt.Collab.Tasks()
+	var letters interface{ PruneOrphans(map[string]bool) int }
+	if rt.Collab != nil {
+		if rt.Collab.Tasks() != nil {
+			tasks = rt.Collab.Tasks()
+		}
+		if rt.Collab.Ledger() != nil {
+			letters = rt.Collab.Ledger()
+		}
 	}
-	if presets == nil && tasks == nil {
+	if presets == nil && tasks == nil && letters == nil {
 		return
 	}
 	rt.Spawn(func() {
@@ -213,6 +223,9 @@ func PruneStartupPresetsAsync(rt *state.Runtime, sessions []session.Summary) {
 		}
 		if tasks != nil {
 			tasks.PruneOrphans(alive)
+		}
+		if letters != nil {
+			letters.PruneOrphans(liveLetters)
 		}
 	})
 }

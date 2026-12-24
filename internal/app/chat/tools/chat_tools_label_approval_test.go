@@ -681,3 +681,25 @@ func TestToolWordsNarrowKeepsBlockedMark(t *testing.T) {
 		t.Fatalf("前面的命令应缩短但至少留三个字宽：%+v ok=%v", cmd, ok)
 	}
 }
+
+func TestReadImageToolLabelOmitsTextLineRange(t *testing.T) {
+	m := locales.In("zh-Hans")
+	imgLabel := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+		Name:  "read",
+		Input: json.RawMessage(`{"path":"宫廷人像-9x16.jpg","offset":1,"limit":10}`),
+	}, false, "")
+	if imgLabel.Note != "" {
+		t.Fatalf("读取图片文件不应附加文本行区间注脚，got=%+v", imgLabel)
+	}
+	if imgLabel.Subject != "宫廷人像-9x16.jpg" {
+		t.Fatalf("图片文件名异常，got=%+v", imgLabel)
+	}
+
+	txtLabel := FormatToolCallLabelFor(m, &state.ToolCallEntry{
+		Name:  "read",
+		Input: json.RawMessage(`{"path":"notes.txt","offset":1,"limit":10}`),
+	}, false, "")
+	if txtLabel.Note != "(1–10)" {
+		t.Fatalf("读取文本文件应保留行区间注脚，got=%+v", txtLabel)
+	}
+}

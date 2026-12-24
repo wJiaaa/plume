@@ -84,7 +84,8 @@ func (globTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		if len(tc.Scope.ScratchDirs) > 0 {
 			scratchDir = tc.Scope.ScratchDirs[0]
 		}
-		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(ctx, rawPath, resources.Scope{SessionID: tc.SessionID, ScratchDir: scratchDir}, false)
+		resCtx, resScope := resourceAuthScope(ctx, tc, scratchDir)
+		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(resCtx, rawPath, resScope, false)
 		if rerr != nil {
 			return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGlob()}
 		}

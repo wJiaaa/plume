@@ -92,8 +92,12 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 	if !ok {
 		return SearchTarget{}, false, nil
 	}
+	effCtx, effScope, _, err := r.authorize(ctx, parsed.Scheme, scope)
+	if err != nil {
+		return SearchTarget{}, true, err
+	}
 	if parsed.Range != nil {
-		res, err := r.Resolve(ctx, raw, scope)
+		res, err := r.Resolve(effCtx, raw, effScope)
 		if err != nil {
 			return SearchTarget{}, true, err
 		}
@@ -111,7 +115,7 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 
 	if len(parsed.Segments) == 0 {
 		if rl, ok := unwrapRootLocator(h); ok {
-			dir, err := rl.LocateRoot(scope)
+			dir, err := rl.LocateRoot(effScope)
 			if err != nil {
 				return SearchTarget{}, true, err
 			}
@@ -134,11 +138,11 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 				return SearchTarget{}, true, serr
 			}
 		}
-		entries, err := h.List(ctx, scope)
+		entries, err := h.List(effCtx, effScope)
 		if err != nil {
 			return SearchTarget{}, true, err
 		}
-		files := r.collectVirtualFiles(ctx, parsed.Scheme, parsed.Scheme+"://", entries, scope, includeContent)
+		files := r.collectVirtualFiles(effCtx, parsed.Scheme, parsed.Scheme+"://", entries, effScope, includeContent)
 		return SearchTarget{
 			Scheme:  parsed.Scheme,
 			URLBase: parsed.Scheme + "://",
@@ -148,7 +152,7 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 	}
 
 	// 有路径段：优先尝试 Locate 映射真实磁盘目录（如 scratch://sub、skill://<name>）。
-	loc, locErr := h.Locate(ctx, parsed, scope)
+	loc, locErr := h.Locate(effCtx, parsed, effScope)
 	if locErr != nil {
 		return SearchTarget{}, true, locErr
 	}
@@ -171,7 +175,7 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 			// 非 scratch 单文件（如 artifact://<id>、skill://<name>/ref.md）：保留规范 URI 以供模型直接回传 read。
 			file := SearchFile{URL: baseURL, RelPath: cleanPath}
 			if includeContent {
-				res, rerr := r.Resolve(ctx, raw, scope)
+				res, rerr := r.Resolve(effCtx, raw, effScope)
 				if rerr != nil {
 					return SearchTarget{}, true, rerr
 				}
@@ -193,7 +197,7 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 	}
 
 	// 虚拟协议带前缀（如 mcp://github）：优先检查 List 中是否存在该前缀下的子资源。
-	if entries, lerr := h.List(ctx, scope); lerr == nil && len(entries) > 0 {
+	if entries, lerr := h.List(effCtx, effScope); lerr == nil && len(entries) > 0 {
 		prefix := baseURL + "/"
 		var matched []Entry
 		for _, e := range entries {
@@ -202,7 +206,7 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 			}
 		}
 		if len(matched) > 0 {
-			files := r.collectVirtualFiles(ctx, parsed.Scheme, prefix, matched, scope, includeContent)
+			files := r.collectVirtualFiles(effCtx, parsed.Scheme, prefix, matched, effScope, includeContent)
 			return SearchTarget{
 				Scheme:  parsed.Scheme,
 				URLBase: prefix,
@@ -213,7 +217,7 @@ func (r *Router) ResolveSearchTarget(ctx context.Context, raw string, scope Scop
 	}
 
 	// 单虚拟资源直解（如 session://<id>、mcp://<server>/<uri>）。
-	res, err := r.Resolve(ctx, raw, scope)
+	res, err := r.Resolve(effCtx, raw, effScope)
 	if err != nil {
 		return SearchTarget{}, true, err
 	}

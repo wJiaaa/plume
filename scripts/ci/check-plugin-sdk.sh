@@ -74,10 +74,10 @@ import (
 )
 
 func main() {
-	srv := pluginsdk.NewV2(pluginapi.Identity{
+	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.private.sample",
 		Version: "1.0.0",
-		API:     pluginapi.V2_0Range,
+		API:     pluginapi.V2_13Range,
 	})
 	_ = srv.Tool("ping_echo", json.RawMessage(`{"type":"object","properties":{"msg":{"type":"string"}}}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		doc := uischema.Document{
@@ -93,6 +93,27 @@ func main() {
 		_ = run.Host.PublishDocument(ctx, 1, doc)
 		return pluginapi.ToolResult{Content: "ok", Output: json.RawMessage(`{"ok":true}`)}, nil
 	})
+	_ = srv.OnIntercept(pluginapi.InterceptPromptSubmit, pluginapi.PhaseBefore, func(context.Context, pluginapi.HookInterceptRequest, *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{}, nil
+	})
+	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, func(context.Context, pluginapi.HookInterceptRequest, *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{Action: "patch", Patch: json.RawMessage(`{"allowTools":[]}`)}, nil
+	})
+	_ = srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhaseBefore, func(context.Context, pluginapi.HookInterceptRequest, *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{}, nil
+	})
+	_ = srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhasePrompt, func(context.Context, pluginapi.HookInterceptRequest, *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{}, nil
+	})
+	_ = srv.OnAlarm(func(context.Context, pluginapi.AlarmFiredPayload, *pluginsdk.Host) error { return nil })
+	_ = srv.OnNotificationClicked(func(context.Context, pluginapi.NotificationClickedPayload, *pluginsdk.Host) error { return nil })
+	_ = srv.OnShortcut(func(context.Context, pluginapi.ShortcutTriggeredEvent, *pluginsdk.Host) error { return nil })
+	_ = srv.OnTurnRecovered(func(context.Context, pluginapi.HostCallbackRequest, pluginapi.TurnRecoveredPayload, *pluginsdk.Host) error {
+		return nil
+	})
+	_ = srv.OnAppQuitting(func(context.Context, *pluginsdk.Host) error { return nil })
+	_ = srv.OnHook(string(pluginapi.EventTurnStarted), func(context.Context, pluginapi.HookEvent) error { return nil })
+	_ = srv.OnSessionLive(func(context.Context, pluginapi.SessionLiveFrame) error { return nil })
 	if len(os.Args) > 99 {
 		_ = srv.Run(context.Background())
 	}

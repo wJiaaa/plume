@@ -232,6 +232,12 @@ func (s *sideChatService) rewindMarksForParent(parentID string, remaining []chat
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 父会话发生截断时先丢弃该父会话关联的在途未确认水位，避免旧快照提交覆盖回退水位。
+	for sideID, mk := range s.pendingMarks {
+		if mk.ParentID == parentID {
+			delete(s.pendingMarks, sideID)
+		}
+	}
 	changed := false
 	for sideID, mark := range s.marks {
 		if mark.ParentID != parentID || mark.LastSeq < 0 {

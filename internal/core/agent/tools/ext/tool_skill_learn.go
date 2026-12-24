@@ -195,14 +195,30 @@ func (t *learnTool) Execute(_ context.Context, tc *agent.ToolContext, input json
 		}
 	}
 
-	cwd := ""
+	var (
+		cwd          string
+		isolated     bool
+		readOnly     bool
+		memoryAccess string
+	)
 	if tc != nil {
 		cwd = tc.Scope.CWD
+		isolated = tc.ScopeState.IsolatedContext
+		readOnly = tc.EffectiveReadOnly
+		if tc.Role != nil {
+			memoryAccess = tc.Role.MemoryAccess
+		}
+		if !isolated && tc.SessionID != "" && t.bundle.IsSessionIsolated != nil && t.bundle.IsSessionIsolated(tc.SessionID) {
+			isolated = true
+		}
 	}
 	res, err := t.bundle.Memory.Learn(memory.LearnInput{
-		ProjectCWD: cwd,
-		Entry:      args.Entry,
-		Replace:    args.Replace,
+		ProjectCWD:      cwd,
+		Entry:           args.Entry,
+		Replace:         args.Replace,
+		IsolatedContext: isolated,
+		ReadOnly:        readOnly,
+		MemoryAccess:    memoryAccess,
 	})
 	if err != nil {
 		return agent.ToolOutput{

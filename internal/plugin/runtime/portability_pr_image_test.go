@@ -477,7 +477,7 @@ func main() {
 	srv, _ := image.NewServer(pluginapi.Identity{
 		ID:      "plume.image",
 		Version: "1.1.0",
-		API:     pluginapi.V2_11Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -532,7 +532,7 @@ func main() {
 	_, spoofManifest := opsimage.NewServer(pluginapi.Identity{
 		ID:      portableSpoofImageID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_11Range,
+		API:     pluginapi.V2_13Range,
 	})
 	spoofManifest = stripExternalEmptyMountableSlots(spoofManifest)
 	installOfficialSignedPlumePlugin(t, pluginsDir, spoofManifest, imageBin, imageSHA, nil, portableImageThirdPartyKeyID, thirdPartyPriv)
@@ -565,7 +565,7 @@ func main() {
 	builtinImgManifest, builtinImgRun := opsimage.ContractSpec(pluginapi.Identity{
 		ID:      opsimage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_11Range,
+		API:     pluginapi.V2_13Range,
 	})
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinImgManifest,
@@ -635,7 +635,7 @@ func main() {
 	_, rawOfficialImgV11 := opsimage.NewServer(pluginapi.Identity{
 		ID:      opsimage.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_11Range,
+		API:     pluginapi.V2_13Range,
 	})
 	officialImgV11 := stripExternalEmptyMountableSlots(rawOfficialImgV11)
 
@@ -644,7 +644,7 @@ func main() {
 		_, rejectImg := opsimage.NewServer(pluginapi.Identity{
 			ID:      "com.plumeai.reject-empty-image",
 			Version: "1.1.0",
-			API:     pluginapi.V2_11Range,
+			API:     pluginapi.V2_13Range,
 		})
 		assertExternalEmptyEntryMountableSlotRejected(t, ctx, rt, pluginsDir, rejectImg, imageBin, imageSHA, portableImageOfficialKeyID, officialPriv)
 	}) {
@@ -697,7 +697,7 @@ func main() {
 		_, spoofImgV2 := opsimage.NewServer(pluginapi.Identity{
 			ID:      opsimage.PluginID,
 			Version: "2.0.0",
-			API:     pluginapi.V2_11Range,
+			API:     pluginapi.V2_13Range,
 		})
 		spoofImgV2 = stripExternalEmptyMountableSlots(spoofImgV2)
 		installOfficialSignedPlumePlugin(t, pluginsDir, spoofImgV2, imageBin, imageSHA, nil, portableImageThirdPartyKeyID, thirdPartyPriv)

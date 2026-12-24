@@ -393,8 +393,7 @@ func (h *Host) handleCallError(
 ) {
 	perr := transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
 	userCancelled := errors.Is(callerCtx.Err(), context.Canceled) && perr.Code == pluginapi.CodeCancelled
-	localDeadline := errors.Is(callCtx.Err(), context.DeadlineExceeded) ||
-		(perr.Code == pluginapi.CodeDeadlineExceeded && (strings.Contains(perr.Message, "idle timeout") || strings.Contains(perr.Message, "maximum duration")))
+	localDeadline := errors.Is(callCtx.Err(), context.DeadlineExceeded)
 	localAborted := userCancelled || localDeadline
 
 	ep.recordCallOutcome(inst, isProbe, callErr, userCancelled, localAborted, callToken)
@@ -444,6 +443,16 @@ func (p *externalPlugin) isAutoStartCandidateLocked() bool {
 		p.state != StateQuarantined &&
 		p.state != StateOpenCircuit &&
 		!open &&
+		p.current.Manifest.Activation.EffectiveMode() == pluginapi.ActivationOnStartup
+}
+
+func (p *externalPlugin) isAutoStartInFlightLocked() bool {
+	return p.current != nil &&
+		!p.current.Disabled() &&
+		!p.userDisabled &&
+		!p.waitingDeps &&
+		p.state == StateStarting &&
+		p.startDone != nil &&
 		p.current.Manifest.Activation.EffectiveMode() == pluginapi.ActivationOnStartup
 }
 

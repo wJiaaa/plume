@@ -3,6 +3,9 @@ package agent
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"slices"
 	"strings"
 	"sync"
@@ -16,16 +19,27 @@ type SessionToolFilter func(sessionID string, t Tool) bool
 
 // PromptHookContext 承载会话级提示词扩展钩子所需的只读会话与工作区上下文。
 type PromptHookContext struct {
-	SessionID  string
-	CWD        string
-	ParentID   string
-	IsChild    bool
-	ExtraRoots []string
+	SessionID       string
+	CWD             string
+	ParentID        string
+	IsChild         bool
+	IsolatedContext bool
+	ExtraRoots      []string
+	RoleID          string
+	MemoryAccess    string
+}
+
+// ToolRegistration 记录单个已注册工具的插件归属、实例代际与规范 Schema 摘要，供延迟工具池与跨边界核验共享。
+type ToolRegistration struct {
+	Name        string
+	PluginID    string
+	InstanceGen uint64
+	SchemaRev   string
+	Tool        Tool
 }
 
 // SessionPromptHook 是 Hook 可按需实现的会话级系统提示词扩展接口。
-// StaticPromptSections 排在稳定静态区，DynamicPromptSections 排在末尾动态区；
-// 两者均经 prompt/freeze.go 按 Section.ID 参与首轮冻结与跨轮 <system-update> 增量更新，绝不破坏前缀缓存。
+// StaticPromptSections 排在稳定静态区，DynamicPromptSections 排在知识索引区，由 ContextCompiler 确定性编译分层。
 type SessionPromptHook interface {
 	StaticPromptSections(ctx PromptHookContext) []prompt.Section
 	DynamicPromptSections(ctx PromptHookContext) []prompt.Section
@@ -41,7 +55,7 @@ type toolSnapshot struct {
 	pluginID string
 }
 
-// Registry 保存已注册的工具与钩子，线程安全，支持按插件启停与按会话过滤。
+// Registry 保存已注册的工具与钩子，线程安全，支持按插件启停、实例代际追踪与按会话过滤。
 type Registry struct {
 	mu            sync.RWMutex
 	order         []string
@@ -49,6 +63,7 @@ type Registry struct {
 	toolPlugin    map[string]string
 	hooks         []hookEntry
 	pluginEnabled map[string]bool
+	pluginGen     map[string]uint64
 }
 
 // NewRegistry 创建空的工具与钩子注册表。
@@ -57,6 +72,7 @@ func NewRegistry() *Registry {
 		tools:         map[string]Tool{},
 		toolPlugin:    map[string]string{},
 		pluginEnabled: map[string]bool{},
+		pluginGen:     map[string]uint64{},
 	}
 }
 
@@ -134,6 +150,113 @@ func (r *Registry) RegisterPluginTool(pluginID string, t Tool) {
 	}
 	r.tools[name] = t
 	r.toolPlugin[name] = pid
+	if pid != "" {
+		if r.pluginGen == nil {
+			r.pluginGen = map[string]uint64{}
+		}
+		if r.pluginGen[pid] == 0 {
+			r.pluginGen[pid] = 1
+		}
+	}
+}
+
+// RemovePluginTools 移除指定插件命名空间下注册的全部工具并递增其 InstanceGen，使在途延迟引用立即失效。
+func (r *Registry) RemovePluginTools(pluginID string) {
+	pid := strings.TrimSpace(pluginID)
+	if r == nil || pid == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept := make([]string, 0, len(r.order))
+	for _, name := range r.order {
+		if r.toolPlugin[name] == pid {
+			delete(r.tools, name)
+			delete(r.toolPlugin, name)
+			continue
+		}
+		kept = append(kept, name)
+	}
+	r.order = kept
+	if r.pluginGen == nil {
+		r.pluginGen = map[string]uint64{}
+	}
+	r.pluginGen[pid]++
+}
+
+// PluginInstanceGen 返回指定插件当前绑定的实例代际（核心内置空插件返回 0）。
+func (r *Registry) PluginInstanceGen(pluginID string) uint64 {
+	pid := strings.TrimSpace(pluginID)
+	if r == nil || pid == "" {
+		return 0
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.pluginGen[pid]
+}
+
+// SetPluginInstanceGen 同步外部运行时分配的插件实例代际；设置新代际后，旧代际延迟工具引用将被立即拒绝。
+func (r *Registry) SetPluginInstanceGen(pluginID string, gen uint64) {
+	pid := strings.TrimSpace(pluginID)
+	if r == nil || pid == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pluginGen == nil {
+		r.pluginGen = map[string]uint64{}
+	}
+	r.pluginGen[pid] = gen
+}
+
+// BumpPluginInstanceGen 原子递增指定插件的实例代际并返回新代际号。
+func (r *Registry) BumpPluginInstanceGen(pluginID string) uint64 {
+	pid := strings.TrimSpace(pluginID)
+	if r == nil || pid == "" {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pluginGen == nil {
+		r.pluginGen = map[string]uint64{}
+	}
+	r.pluginGen[pid]++
+	return r.pluginGen[pid]
+}
+
+// ToolRegistrationMeta 返回指定工具的实时注册快照（含插件归属、InstanceGen 与规范 SchemaRev）；
+// 若工具未注册或所属插件已停用则返回 false。
+func (r *Registry) ToolRegistrationMeta(name string) (ToolRegistration, bool) {
+	if r == nil {
+		return ToolRegistration{}, false
+	}
+	r.mu.RLock()
+	t, ok := r.tools[name]
+	pid := r.toolPlugin[name]
+	enabled := r.isPluginEnabledLocked(pid)
+	gen := r.pluginGen[pid]
+	r.mu.RUnlock()
+	if !ok || t == nil || !enabled {
+		return ToolRegistration{}, false
+	}
+	return ToolRegistration{
+		Name:        t.Definition().Name,
+		PluginID:    pid,
+		InstanceGen: gen,
+		SchemaRev:   ComputeToolSchemaRev(t.Definition()),
+		Tool:        t,
+	}, true
+}
+
+// ComputeToolSchemaRev 计算工具定义的稳定短 SHA-256 摘要，用于延迟工具引用防漂移校验。
+func ComputeToolSchemaRev(def llm.ToolDefinition) string {
+	raw, err := json.Marshal(def)
+	if err != nil {
+		sum := sha256.Sum256([]byte(def.Name + "\n" + def.Description))
+		return hex.EncodeToString(sum[:8])
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 // RegisterPluginHook 以插件命名空间 pluginID 注册循环钩子；pluginID 为空表示核心钩子。
@@ -143,6 +266,12 @@ func (r *Registry) RegisterPluginHook(pluginID string, h Hook) {
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
+	if h.PluginID == "" {
+		h.PluginID = pid
+	}
+	if strings.TrimSpace(h.Origin) == "" && pid != "" {
+		h.Origin = prompt.NormalizePluginOrigin("", pid)
+	}
 	name := strings.TrimSpace(h.Name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -177,7 +306,7 @@ func (r *Registry) RemovePluginHook(pluginID, hookName string) {
 	r.hooks = kept
 }
 
-// SetPluginEnabled 在运行期热启用或热停用指定插件注册的全部工具与钩子；空 pluginID（核心）忽略。
+// SetPluginEnabled 在运行期热启用或热停用指定插件注册的全部工具与钩子，并递增实例代际使旧引用失效；空 pluginID 忽略。
 func (r *Registry) SetPluginEnabled(pluginID string, enabled bool) {
 	if r == nil {
 		return
@@ -191,7 +320,14 @@ func (r *Registry) SetPluginEnabled(pluginID string, enabled bool) {
 	if r.pluginEnabled == nil {
 		r.pluginEnabled = map[string]bool{}
 	}
+	prev, had := r.pluginEnabled[pid]
 	r.pluginEnabled[pid] = enabled
+	if !had || prev != enabled {
+		if r.pluginGen == nil {
+			r.pluginGen = map[string]uint64{}
+		}
+		r.pluginGen[pid]++
+	}
 }
 
 // IsPluginEnabled 报告指定插件当前是否处于启用态；未显式设置或空 pluginID 默认返回 true。

@@ -208,6 +208,11 @@ func ResolveTurnProjectConfigWithTightened(
 		ModelName:          modelName,
 		ParentID:           parentID,
 	}
+	if rt != nil && rt.Agent != nil && strings.TrimSpace(sessionID) != "" {
+		if resolveRole := rt.Agent.RoleResolver(); resolveRole != nil {
+			promptCfg.Role = resolveRole(sessionID)
+		}
+	}
 	retrySource := rt.RetryPolicy
 	if retryOverride != nil {
 		baseFn := rt.RetryPolicy
@@ -237,7 +242,7 @@ func (t *Controller) ResolveAutoTitleTarget(sessionID, text string, mainModel st
 	if !a.Prefs.AutoTitleEnabled() || !workflow.ShouldGenerateTitle(trimmed) {
 		return nil, "", "", nil, false
 	}
-	if strings.HasPrefix(trimmed, delivery.DeliveredHeader) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<system-update>") {
+	if delivery.IsAutomatedText(trimmed) || strings.HasPrefix(trimmed, "<env>") || strings.HasPrefix(trimmed, "<plume:event") {
 		return nil, "", "", nil, false
 	}
 	if sessionID != "" {

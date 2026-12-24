@@ -252,7 +252,7 @@ func buildHandedOffStripRow(pal ui.Reader[theme.Palette], readMsgs func() locale
 func collectHandedOffItems(a *state.App, oid string, paletteReduced bool) []HandedOffItem {
 	var children []session.Summary
 	for _, sum := range a.Sessions {
-		if sum.Archived || sum.IsChild() || sum.IsSubsession() {
+		if sum.Archived || sum.IsChild() {
 			continue
 		}
 		if sum.SpawnOriginID() == oid {

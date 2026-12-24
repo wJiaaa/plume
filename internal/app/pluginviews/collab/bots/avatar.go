@@ -34,6 +34,28 @@ func buildAvatar(key string, deps hostKit, avatarKey func() string, size float32
 		Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
 
+// buildAvatarButton 渲染可点的圆形头像，点开小动物选择浮层；配置页和新建弹窗共用。
+func buildAvatarButton(key string, deps hostKit, avatarKey func() string, size float32, open *ui.Signal[bool], anchor *ui.Element) {
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:         key,
+		Label:       locales.BotsChooseAvatar,
+		Tooltip:     locales.BotsChooseAvatar,
+		Tone:        primitive.ToneGhost,
+		Radius:      primitive.RadiusPill,
+		Width:       size + 8,
+		Height:      size + 8,
+		Align:       s.Center,
+		Justify:     s.Center,
+		HasExpanded: true,
+		Expanded:    open.Get,
+		Ref:         anchor,
+		OnClick:     func() { open.Set(!open.Peek()) },
+		Children: func(primitive.InteractiveState) {
+			buildAvatar(key+"-av", deps, avatarKey, size)
+		},
+	})
+}
+
 // avatarPickerSpec 描述一次头像选择浮层。
 type avatarPickerSpec struct {
 	key      string

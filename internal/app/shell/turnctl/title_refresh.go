@@ -282,12 +282,12 @@ func collectTitleRefreshSamples(msgs []*state.ChatMessage) ([]workflow.TitleTurn
 	samples := make([]workflow.TitleTurnSample, 0, len(msgs))
 	completedTurns := 0
 	for _, msg := range msgs {
-		if msg == nil || strings.TrimSpace(msg.FromPlugin) != "" || strings.TrimSpace(msg.Origin) != "" {
+		if msg == nil || msg.Delivery != nil || msg.Peer != nil || strings.TrimSpace(msg.FromPlugin) != "" || strings.TrimSpace(msg.Origin) != "" {
 			continue
 		}
 		if msg.Mine {
 			text := strings.TrimSpace(msg.SpokenText())
-			if text == "" || strings.HasPrefix(text, delivery.DeliveredHeader) {
+			if text == "" || delivery.IsAutomatedText(text) {
 				continue
 			}
 			samples = append(samples, workflow.TitleTurnSample{Mine: true, Text: text})

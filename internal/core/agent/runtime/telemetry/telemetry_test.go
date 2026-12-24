@@ -52,7 +52,11 @@ func TestRecordHelpersShortCircuitWhenDisabledOrNil(t *testing.T) {
 			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1, RequestID: "r1",
 			MessageCount: 3, ToolCount: 1, ToolNames: []string{"bash"}, StopReason: "end_turn",
 		})
-		RecordThinking(obs, "plume.default-harness", "s1", 1, 1000, 1100, "r1", "anthropic", "claude", "think")
+		RecordThinking(obs, ThinkingInput{
+			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1,
+			StartedAt: 1000, FinishedAt: 1100, RequestID: "r1",
+			Provider: "anthropic", Model: "claude", Thinking: "think",
+		})
 		RecordAssistant(obs, AssistantInput{
 			EngineID: "plume.default-harness", SessionID: "s1", Turn: 1, Text: "hi",
 		})
@@ -95,9 +99,15 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 		StopReason:   "tool_use",
 		Usage:        &UsageSnapshot{Input: 100, Output: 25, CacheRead: 50, CostUSD: 0.012},
 	})
-	RecordThinking(obs, eng, "s1", 2, 1000, 1200, "req-1", "anthropic", "claude-sonnet", "Bearer think_secret_12345678")
+	seqZero := 0
+	seqTwo := 2
+	RecordThinking(obs, ThinkingInput{
+		EngineID: eng, SessionID: "s1", Turn: 2, RecordSeq: &seqZero,
+		StartedAt: 1000, FinishedAt: 1200, RequestID: "req-1",
+		Provider: "anthropic", Model: "claude-sonnet", Thinking: "Bearer think_secret_12345678",
+	})
 	RecordAssistant(obs, AssistantInput{
-		EngineID: eng, SessionID: "s1", Turn: 2, StartedAt: 1000, FinishedAt: 1450,
+		EngineID: eng, SessionID: "s1", Turn: 2, RecordSeq: &seqTwo, StartedAt: 1000, FinishedAt: 1450,
 		RequestID: "req-1", Provider: "anthropic", Model: "claude-sonnet",
 		StopReason: "end_turn", Text: "reply with sk-ant-api03-replysecret1234567890",
 	})
@@ -158,6 +168,30 @@ func TestRecordHelpersEmitRedactedEventsWithEngineID(t *testing.T) {
 	if reqEv.Usage == nil || reqEv.Usage.Input != 100 || reqEv.Usage.CostUSD != 0.012 {
 		t.Fatalf("unexpected Usage snapshot: %+v", reqEv.Usage)
 	}
+	thinkEv := obs.events[2]
+	if thinkEv.RecordSeq == nil || *thinkEv.RecordSeq != 0 {
+		t.Fatalf("expected thinking RecordSeq=0 preserved, got %v", thinkEv.RecordSeq)
+	}
+	asstEv := obs.events[3]
+	if asstEv.RecordSeq == nil || *asstEv.RecordSeq != 2 {
+		t.Fatalf("expected assistant RecordSeq=2 preserved, got %v", asstEv.RecordSeq)
+	}
+	if len(AllSources) != 14 {
+		t.Fatalf("expected 14 telemetry sources (subagent retired, context kept), got %d: %v", len(AllSources), AllSources)
+	}
+	hasContext := false
+	for _, src := range AllSources {
+		if src == SourceContext {
+			hasContext = true
+		}
+		if string(src) == "subagent" {
+			t.Fatal("retired source subagent must not appear in AllSources")
+		}
+	}
+	if !hasContext {
+		t.Fatal("SourceContext must remain in AllSources for history projection")
+	}
+
 	toolRes := obs.events[8]
 	if toolRes.Status != StatusCancelled || toolRes.DurationMs != 150 {
 		t.Fatalf("unexpected ToolResult event: %+v", toolRes)

@@ -27,7 +27,7 @@ import (
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
-	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/worktree"
 )
 
@@ -393,7 +393,7 @@ func TestOnWorktreeCWDChangedIgnoresInvalidTargetsAndScopesWorkspaceSwitch(t *te
 }
 
 // TestOnSessionArchivedOrDeletedUniqueExecutionChain 验证归档、取消归档与删除的唯一收尾链（S068-S070）：
-// 归档保留活动轮次并只发一次归档钩子；取消归档只发 archived=false 观察载荷；删除完整清理且 settled 会话去重。
+// 归档保留活动轮次并只发一次归档钩子；取消归档统一经 PublishLifecycleHook 发送 archived=false；删除保留删前快照、完整清理且 settled 会话去重。
 func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { fn() }})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
@@ -403,8 +403,8 @@ func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 		RT: rt,
 		Sessions: []session.Summary{
 			{ID: "s-live", ProjectID: "p1", CWD: "/tmp/s-live"},
-			{ID: "s-del", ProjectID: "p1", CWD: "/tmp/s-del"},
-			{ID: "s-settled", ProjectID: "p1", CWD: "/tmp/s-settled"},
+			{ID: "s-del", ProjectID: "p1", Owner: "com.test.owner-a", CWD: "/tmp/s-del"},
+			{ID: "s-settled", ProjectID: "p1", Owner: "com.test.owner-b", CWD: "/tmp/s-settled"},
 		},
 		Views: map[string]*state.SessionView{
 			"s-live": {Id: "s-live", Cancel: func() { turnCanceled++ }},
@@ -420,11 +420,7 @@ func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 	var (
 		steps        []string
 		hooks        []pluginapi.HookEvent
-		observations []struct {
-			topic   string
-			sid     string
-			payload any
-		}
+		deletedHooks []capext.DeletedSessionSnapshot
 	)
 	ctrl := New(app)
 	ctrl.DeskWin = &deskwin.Host{}
@@ -443,15 +439,16 @@ func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 		hooks = append(hooks, ev)
 		steps = append(steps, "hook:"+string(ev.Name)+":"+ev.SessionID)
 	}
-	ctrl.PublishObservation = func(topic, sid string, payload any) {
-		observations = append(observations, struct {
-			topic   string
-			sid     string
-			payload any
-		}{topic: topic, sid: sid, payload: payload})
+	ctrl.PublishSessionDeletedHook = func(sid, owner, cwd string) {
+		deletedHooks = append(deletedHooks, capext.DeletedSessionSnapshot{
+			SessionID: sid,
+			Owner:     owner,
+			CWD:       cwd,
+		})
+		steps = append(steps, "hook:session.deleted:"+sid)
 	}
 
-	// 1. 首次归档：保留运行中轮次、执行归档清理、关闭独立窗、通知分屏、仅发布一次 session.archived。
+	// 1. 首次归档：保留运行中轮次、执行归档清理、关闭独立窗、通知分屏、仅发布一次 archived=true 的 session.archived。
 	ctrl.OnSessionArchivedOrDeleted("s-live", false, false)
 	if turnCanceled != 0 {
 		t.Fatalf("archiving must keep active turn running, got cancel count=%d", turnCanceled)
@@ -467,6 +464,13 @@ func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 	if !slices.Equal(steps, wantArchiveSteps) {
 		t.Fatalf("unexpected archive step order: got=%v want=%v", steps, wantArchiveSteps)
 	}
+	if len(hooks) != 1 {
+		t.Fatalf("expected 1 archive hook, got=%v", hooks)
+	}
+	archPayload, err := pluginapi.DecodeSessionArchivedPayload(hooks[0])
+	if err != nil || !archPayload.Archived {
+		t.Fatalf("archive hook must carry archived=true payload: got=%+v err=%v", archPayload, err)
+	}
 
 	// 2. 重复归档（wasArchived=true）：不得重复清理或重复广播。
 	ctrl.OnSessionArchivedOrDeleted("s-live", false, true)
@@ -474,20 +478,30 @@ func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 		t.Fatalf("already-archived call must not double emit: steps=%v hooks=%v", steps, hooks)
 	}
 
-	// 3. 取消归档：仅发送 archived=false 观察载荷，绝不触发 session.archived 清理钩子。
+	// 3. 取消归档：统一经 PublishLifecycleHook 发布 archived=false 的 session.archived（不再分裂到观察流）。
 	ctrl.PublishSidebarSessionLifecycle(string(pluginapi.EventSessionArchived), "s-live", "", "p1", "/tmp/s-live", false, false)
-	if len(hooks) != 1 {
-		t.Fatalf("unarchive must not emit session.archived cleanup hook, hooks=%v", hooks)
+	if len(hooks) != 2 || hooks[1].Name != pluginapi.EventSessionArchived || hooks[1].SessionID != "s-live" {
+		t.Fatalf("unarchive must emit EventSessionArchived hook, got=%+v", hooks)
 	}
-	if len(observations) != 1 || observations[0].topic != string(pluginapi.EventSessionArchived) || observations[0].sid != "s-live" {
-		t.Fatalf("unarchive must emit single observation payload, got=%+v", observations)
-	}
-	lp, ok := observations[0].payload.(pluginruntime.SessionLifecyclePayload)
-	if !ok || lp.Archived == nil || *lp.Archived {
-		t.Fatalf("unarchive observation payload must carry archived=false, got=%#v", observations[0].payload)
+	unarchPayload, err := pluginapi.DecodeSessionArchivedPayload(hooks[1])
+	if err != nil || unarchPayload.Archived || unarchPayload.CWD != "/tmp/s-live" {
+		t.Fatalf("unarchive hook must carry archived=false and cwd=/tmp/s-live, got=%+v err=%v", unarchPayload, err)
 	}
 
-	// 4. 删除（含 CleanupDeletedSessions 重复 ID 去重与 settled 跳过 RT 清理）：按既定顺序唯一执行。
+	// 3b. 分屏切焦：统一经 PublishLifecycleHook 发布 session.focus_changed 且严禁携带 cwd。
+	ctrl.PublishSessionLifecycle(string(pluginapi.EventSessionFocusChanged), "s-live", "secondary")
+	if len(hooks) != 3 || hooks[2].Name != pluginapi.EventSessionFocusChanged || hooks[2].SessionID != "s-live" {
+		t.Fatalf("focus change must emit EventSessionFocusChanged hook, got=%+v", hooks)
+	}
+	if strings.Contains(string(hooks[2].Payload), "cwd") {
+		t.Fatalf("session.focus_changed payload must not contain cwd: %s", string(hooks[2].Payload))
+	}
+	focusPayload, err := pluginapi.DecodeSessionFocusChangedPayload(hooks[2])
+	if err != nil || focusPayload.PaneID != "secondary" {
+		t.Fatalf("focus change payload mismatch: got=%+v err=%v", focusPayload, err)
+	}
+
+	// 4. 删除（含 CleanupDeletedSessions 重复 ID 去重、删前快照保留与 settled 跳过 RT 清理）：按既定顺序唯一执行。
 	steps = nil
 	ctrl.SidebarSess = &sidebarsess.Host{
 		OnSessionArchivedOrDeleted: ctrl.OnSessionArchivedOrDeleted,
@@ -509,6 +523,29 @@ func TestOnSessionArchivedOrDeletedUniqueExecutionChain(t *testing.T) {
 	}
 	if !slices.Equal(steps, wantDelPrefix) {
 		t.Fatalf("unexpected delete execution chain: got=%v want=%v", steps, wantDelPrefix)
+	}
+	if len(deletedHooks) != 2 ||
+		deletedHooks[0] != (capext.DeletedSessionSnapshot{SessionID: "s-del", Owner: "com.test.owner-a", CWD: "/tmp/s-del"}) ||
+		deletedHooks[1] != (capext.DeletedSessionSnapshot{SessionID: "s-settled", Owner: "com.test.owner-b", CWD: "/tmp/s-settled"}) {
+		t.Fatalf("pre-delete owner/cwd snapshots not preserved: got=%+v", deletedHooks)
+	}
+
+	// 5. 插件删除提交（ApplyPluginSessionWrite）携带的删前快照即使该会话不在内存 app.Sessions 中也须完整保留并透传。
+	deletedHooks = nil
+	ctrl.ApplyPluginSessionWrite(capext.SessionWrite{
+		DeletedIDs: []string{"s-disk-only"},
+		DeletedSnapshots: []capext.DeletedSessionSnapshot{{
+			SessionID: "s-disk-only",
+			Owner:     "com.test.plugin-owner",
+			CWD:       "/tmp/disk-only",
+		}},
+	})
+	if len(deletedHooks) != 1 || deletedHooks[0] != (capext.DeletedSessionSnapshot{
+		SessionID: "s-disk-only",
+		Owner:     "com.test.plugin-owner",
+		CWD:       "/tmp/disk-only",
+	}) {
+		t.Fatalf("ApplyPluginSessionWrite pre-delete snapshot mismatch: got=%+v", deletedHooks)
 	}
 }
 

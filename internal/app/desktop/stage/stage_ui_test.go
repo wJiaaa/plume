@@ -24,7 +24,6 @@ import (
 type stageFocusEvent struct {
 	sessionID string
 	paneID    string
-	cwd       string
 }
 
 type stagePanelStateStub struct {
@@ -84,11 +83,10 @@ func newStageTestHarness(t *testing.T) *stageTestHarness {
 
 	ctrl := New(a, &Host{
 		IsPanelOpen: func() bool { return h.panel.open },
-		OnPaneFocusChanged: func(sessionID, paneID, cwd string) {
+		OnPaneFocusChanged: func(sessionID, paneID string) {
 			h.focusEvents = append(h.focusEvents, stageFocusEvent{
 				sessionID: sessionID,
 				paneID:    paneID,
-				cwd:       cwd,
 			})
 		},
 		RestoreSessionPanelState: func(sid string) {

@@ -122,3 +122,64 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 		assertCleanReactive(t, ttAbort)
 	}
 }
+
+func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		p := kit.PlumePalette(dark, s.Hex("#3b82f6"), 0.5)
+		m := locales.In("")
+
+		// 1. 停滞/错误停机 NoticeBar 展示「导出诊断包」按钮并正确回调会话 ID。
+		stalledMsg := &state.ChatMessage{Id: 21, Seq: 1, Mine: false, Done: true, Text: "部分回复"}
+		sv := &state.SessionView{
+			Id:       "s-err",
+			LastStop: &session.TurnStop{Reason: session.StopReasonError, Error: "upstream 502"},
+			Messages: []*state.ChatMessage{
+				{Id: 20, Seq: 0, Mine: true, Done: true, Text: "执行任务"},
+				stalledMsg,
+			},
+		}
+		a := &state.App{CurrentID: "s-err", Views: map[string]*state.SessionView{"s-err": sv}}
+		cp := a.EnsurePanes().Primary
+		cp.SessionID = "s-err"
+
+		exportedSID := ""
+		v := newView(a, &Host{
+			ContinueSession:         func(string) {},
+			ExportSessionDiagnostic: func(sid string) { exportedSID = sid },
+		})
+		tt := ui.NewTester(func() {
+			theme.With(p, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
+				})
+			})
+		}, 760, 140)
+		tt.Frame()
+		tt.Frame()
+		if !tt.HasText(m.ChatExportDiagnostic()) {
+			t.Fatalf("[dark=%v] 错误提示条缺少「导出诊断包」按钮，画面=%q", dark, tt.Texts())
+		}
+		if err := tt.Click(m.ChatExportDiagnostic()); err != nil {
+			t.Fatalf("[dark=%v] 点击「导出诊断包」按钮失败: %v", dark, err)
+		}
+		if exportedSID != "s-err" {
+			t.Fatalf("[dark=%v] 期望回调 ExportSessionDiagnostic(%q)，got=%q", dark, "s-err", exportedSID)
+		}
+		assertCleanReactive(t, tt)
+
+		// 2. 用户主动暂停（StopReasonAborted）不附加故障诊断按钮，保持轻量。
+		sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
+		ttAbort := ui.NewTester(func() {
+			theme.With(p, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
+				})
+			})
+		}, 760, 140)
+		ttAbort.Frame()
+		if ttAbort.HasText(m.ChatExportDiagnostic()) {
+			t.Fatalf("[dark=%v] 用户主动暂停提示条不应显示诊断包按钮，画面=%q", dark, ttAbort.Texts())
+		}
+		assertCleanReactive(t, ttAbort)
+	}
+}

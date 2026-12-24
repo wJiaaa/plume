@@ -3,6 +3,7 @@ package turnctl
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -73,7 +74,7 @@ func TestLateAutoTitlePreservesNewerSessionFields(t *testing.T) {
 				}
 
 				lateTitle()
-				if got := a.Sessions[0]; got != want {
+				if got := a.Sessions[0]; !reflect.DeepEqual(got, want) {
 					t.Fatalf("晚到标题覆盖了较新会话字段: got=%+v want=%+v", got, want)
 				}
 				if a.ModelIdx != 1 || a.ThinkingEffortForSession(original.ID) != llm.ThinkingHigh {

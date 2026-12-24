@@ -1,12 +1,49 @@
 // compat.go 实现进程内 LLM 运行期 400 参数自适应降级、推理回放梯子/补空串学习与流式 <think> 拆分器。
-// 所有学习结论仅驻留内存不落盘，严格按 (provider, model) 隔离，对齐旧版 request-params-compat / reasoning-compat / think-tag。
+// 所有学习结论仅驻留内存不落盘，严格按端点四元组 (providerID, normalizedBaseURL, wireProtocol, modelID) 隔离，
+// 防止第三方兼容网关的参数降级污染官方直连端点。
 package llm
 
 import (
+	"net/url"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
 )
+
+// CompatEndpoint 唯一标识运行期参数与推理兼容学习的隔离端点，确保同一模型名在不同网关或协议下互不污染。
+type CompatEndpoint struct {
+	ProviderID   string
+	BaseURL      string
+	WireProtocol APIFormat
+	ModelID      string
+}
+
+// NormalizeCompatBaseURL 规范化端点 BaseURL（小写 scheme/host、剥离默认端口与尾斜杠、去除 query/fragment），
+// 使等价端点写法共享同一学习键、不同代理网关严格隔离。
+func NormalizeCompatBaseURL(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return strings.TrimRight(strings.ToLower(trimmed), "/")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Host)
+	if (scheme == "https" && strings.HasSuffix(host, ":443")) || (scheme == "http" && strings.HasSuffix(host, ":80")) {
+		host = strings.TrimSuffix(strings.TrimSuffix(host, ":443"), ":80")
+	}
+	cleanPath := ""
+	if p := strings.TrimSpace(u.Path); p != "" && p != "/" {
+		cleanPath = strings.TrimRight(path.Clean("/"+p), "/")
+		if cleanPath == "/" {
+			cleanPath = ""
+		}
+	}
+	return scheme + "://" + host + cleanPath
+}
 
 // DroppedParam 表示端点拒绝后可在后续请求中安全撤回的非必需请求参数。
 type DroppedParam string
@@ -114,20 +151,23 @@ var globalCompat = &compatRegistry{
 	padded:  map[string]bool{},
 }
 
-func compatKey(providerID, modelID string) string {
-	return strings.ToLower(strings.TrimSpace(providerID)) + "\x00" + strings.ToLower(strings.TrimSpace(modelID))
+func compatKey(ep CompatEndpoint) string {
+	return strings.ToLower(strings.TrimSpace(ep.ProviderID)) +
+		"\x00" + NormalizeCompatBaseURL(ep.BaseURL) +
+		"\x00" + strings.ToLower(strings.TrimSpace(string(ep.WireProtocol))) +
+		"\x00" + strings.ToLower(strings.TrimSpace(ep.ModelID))
 }
 
-// IsParamDropped 报告该 (provider, model) 是否已学到应撤回指定请求参数。
-func IsParamDropped(providerID, modelID string, param DroppedParam) bool {
-	k := compatKey(providerID, modelID)
+// IsParamDropped 报告该端点是否已学到应撤回指定请求参数。
+func IsParamDropped(ep CompatEndpoint, param DroppedParam) bool {
+	k := compatKey(ep)
 	globalCompat.mu.RLock()
 	defer globalCompat.mu.RUnlock()
 	return globalCompat.dropped[k][param]
 }
 
 // LearnDroppedParam 根据 400 错误文本识别并记住被端点拒绝的参数；仅在学到新降级时返回 true。
-func LearnDroppedParam(providerID, modelID, errText string, sent *SentParams) bool {
+func LearnDroppedParam(ep CompatEndpoint, errText string, sent *SentParams) bool {
 	if strings.TrimSpace(errText) == "" {
 		return false
 	}
@@ -148,7 +188,7 @@ func LearnDroppedParam(providerID, modelID, errText string, sent *SentParams) bo
 	if hit == "" {
 		return false
 	}
-	k := compatKey(providerID, modelID)
+	k := compatKey(ep)
 	globalCompat.mu.Lock()
 	defer globalCompat.mu.Unlock()
 	set := globalCompat.dropped[k]
@@ -163,9 +203,9 @@ func LearnDroppedParam(providerID, modelID, errText string, sent *SentParams) bo
 	return true
 }
 
-// GetReasoningReplay 返回指定模型当前应采用的推理回放档位（缺省为 ReasoningReplayAll）。
-func GetReasoningReplay(providerID, modelID string) ReasoningReplay {
-	k := compatKey(providerID, modelID)
+// GetReasoningReplay 返回指定端点当前应采用的推理回放档位（缺省为 ReasoningReplayAll）。
+func GetReasoningReplay(ep CompatEndpoint) ReasoningReplay {
+	k := compatKey(ep)
 	globalCompat.mu.RLock()
 	defer globalCompat.mu.RUnlock()
 	if v, ok := globalCompat.replay[k]; ok {
@@ -175,19 +215,19 @@ func GetReasoningReplay(providerID, modelID string) ReasoningReplay {
 }
 
 // PadsMissingReasoning 返回 Chat Completions 历史工具助手轮缺推理时是否应补空串 reasoning_content。
-func PadsMissingReasoning(providerID, modelID string) bool {
-	k := compatKey(providerID, modelID)
+func PadsMissingReasoning(ep CompatEndpoint) bool {
+	k := compatKey(ep)
 	globalCompat.mu.RLock()
 	defer globalCompat.mu.RUnlock()
 	return globalCompat.padded[k]
 }
 
 // LearnReasoningPadding 当端点报 reasoning_content must be passed back 且已在顶格档位时学会补空串。
-func LearnReasoningPadding(providerID, modelID, errText string) bool {
+func LearnReasoningPadding(ep CompatEndpoint, errText string) bool {
 	if !reasoningRequiresRe.MatchString(errText) {
 		return false
 	}
-	k := compatKey(providerID, modelID)
+	k := compatKey(ep)
 	globalCompat.mu.Lock()
 	defer globalCompat.mu.Unlock()
 	cur := globalCompat.replay[k]
@@ -202,11 +242,11 @@ func LearnReasoningPadding(providerID, modelID, errText string) bool {
 }
 
 // LearnReasoningCompat 根据端点错误文本调整推理回放梯子（all -> handled -> omit 或一步直退 omit）。
-func LearnReasoningCompat(providerID, modelID, errText string) bool {
+func LearnReasoningCompat(ep CompatEndpoint, errText string) bool {
 	if strings.TrimSpace(errText) == "" {
 		return false
 	}
-	k := compatKey(providerID, modelID)
+	k := compatKey(ep)
 	globalCompat.mu.Lock()
 	defer globalCompat.mu.Unlock()
 	cur := globalCompat.replay[k]

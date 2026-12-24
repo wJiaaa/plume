@@ -51,24 +51,32 @@ const (
 	MaxMemoryMB             = 512
 
 	// 清单各声明数组的静态条数上限。
-	MaxToolsPerManifest        = 64
-	MaxUIAssetsPerManifest     = 256
-	MaxUISlotsPerManifest      = 32
-	MaxCapabilitiesPerManifest = 32
-	MaxEventsPerManifest       = 16
-	MaxInterceptorsPerManifest = 16
-	MaxCommandsPerManifest     = 32
-	MaxResourcesPerManifest    = 16
-	MaxServicesPerManifest     = 16
-	MaxInjectPerManifest       = 16
-	MaxEnginesPerManifest      = manifestcheck.MaxEnginesPerManifest
-	MaxEngineNativeTools       = manifestcheck.MaxEngineNativeTools
-	MaxBinariesPerCap          = manifestcheck.MaxBinariesPerCap
-	MaxSearchHintsPerCap       = manifestcheck.MaxSearchHintsPerCap
-	MaxEngineSystemPromptBytes = 64 * 1024
-	MaxEngineBriefingBytes     = 128 * 1024
-	MaxEngineMCPServers        = 16
-	MaxEngineMCPHeaders        = 16
+	MaxToolsPerManifest             = 64
+	MaxUIAssetsPerManifest          = 256
+	MaxUISlotsPerManifest           = 32
+	MaxCapabilitiesPerManifest      = 32
+	MaxEventsPerManifest            = 16
+	MaxCallbacksPerManifest         = 16
+	MaxInterceptorsPerManifest      = 16
+	MaxCommandsPerManifest          = 32
+	MaxResourcesPerManifest         = 16
+	MaxServicesPerManifest          = 16
+	MaxInjectPerManifest            = 16
+	MaxRolesPerManifest             = manifestcheck.MaxRolesPerManifest
+	MaxRoleDutyBytes                = manifestcheck.MaxRoleDutyBytes
+	MaxContextContributionBytes     = manifestcheck.MaxContextContributionBytes
+	MaxContextContributionsPerPatch = manifestcheck.MaxContextContributionsPerPatch
+	MaxContextRemoveKeysPerPatch    = manifestcheck.MaxContextRemoveKeysPerPatch
+	MaxModelContextScopeRunes       = 4096
+	MaxModelContextAllowTools       = 512
+	MaxEnginesPerManifest           = manifestcheck.MaxEnginesPerManifest
+	MaxEngineNativeTools            = manifestcheck.MaxEngineNativeTools
+	MaxBinariesPerCap               = manifestcheck.MaxBinariesPerCap
+	MaxSearchHintsPerCap            = manifestcheck.MaxSearchHintsPerCap
+	MaxEngineSystemPromptBytes      = 64 * 1024
+	MaxEngineBriefingBytes          = 128 * 1024
+	MaxEngineMCPServers             = 16
+	MaxEngineMCPHeaders             = 16
 )
 
 // SessionMessagesStartHead 等常量定义 sessions.read/messages 分页起点（head/tail）与视图模式（full/compact）枚举。
@@ -83,41 +91,28 @@ const (
 	SessionMessagesViewCompact = "compact"
 )
 
-// V2_0Range 是 Plume v2.0 协议版本区间 [2.0, 2.0]。
-var V2_0Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 0}
-
-// V2_1Range 是 Plume v2.1 协议版本区间 [2.0, 2.1]（向后兼容 v2.0 插件）。
-var V2_1Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 1}
-
-// V2_3Range 是 Plume v2.3 协议版本区间 [2.0, 2.3]（向后兼容 v2.0/v2.1/v2.2 插件）。
-var V2_3Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 3}
-
-// V2_4Range 是 Plume v2.4 协议版本区间 [2.0, 2.4]（向后兼容 v2.0 至 v2.3 插件，新增 provider.token 按需取令牌）。
-var V2_4Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 4}
-
-// V2_5Range 是 Plume v2.5 协议版本区间 [2.0, 2.5]（向后兼容 v2.0 至 v2.4 插件，新增外观读写能力与侧栏底槽/原生模态窗）。
-var V2_5Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 5}
-
-// V2_6Range 是 Plume v2.6 协议版本区间 [2.0, 2.6]（向后兼容 v2.0 至 v2.5 插件，新增 observe="owned" 归属观察与 owned 会话作用域）。
-var V2_6Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 6}
-
-// V2_7Range 是 Plume v2.7 协议版本区间 [2.0, 2.7]（向后兼容 v2.0 至 v2.6 插件，新增全局默认模型读写与受控外部 MCP 托管）。
-var V2_7Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}
-
-// V2_8Range 是 Plume v2.8 协议版本区间 [2.0, 2.8]（向后兼容 v2.0 至 v2.7 插件，新增通用闹钟 alarms.manage、通用通知中心 ui.notifications 与活动会话上下文查询）。
-var V2_8Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 8}
-
-// V2_9Range 是 Plume v2.9 协议版本区间 [2.0, 2.9]（向后兼容 v2.0 至 v2.8 插件，新增受控遥测观察 telemetry.observe、session.truncated 截断事件与 panel 槽位快捷键声明）。
-var V2_9Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 9}
-
-// V2_10Range 是 Plume v2.10 协议版本区间 [2.0, 2.10]（向后兼容 v2.0 至 v2.9 插件，新增同步拦截器可配超时、tool.approve 人审前确定性阶段 prompt，以及 session.workspace_changed、turn.recovered 与 app.quitting 生命周期事件）。
-var V2_10Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 10}
-
-// V2_11Range 是 Plume v2.11 协议版本区间 [2.0, 2.11]（向后兼容 v2.0 至 v2.10 插件，扩展通用媒体资产与血缘原语 media.rw/{upsert_asset,query_assets,lineage,delete_asset}、files.export/reveal 及 HostActionSend 媒体附件投递，彻底移除单插件私有 media_gallery.* 视图契约）。
-var V2_11Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 11}
+// V2_13Range 是 Plume v2.13 协议版本区间 [2.13, 2.13]（零兼容壳清旧：引入声明式 RoleDecl 与最小读取/命名空间写入 model.context 契约，不再兼容 v2.0–v2.12）。
+var V2_13Range = VersionRange{Major: 2, MinMinor: 13, MaxMinor: 13}
 
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_11Range
+var HostAPIRange = V2_13Range
+
+// ContextLifetimeEpoch 等常量定义插件上下文贡献允许声明的生命周期枚举（epoch 进 S3 基线，turn/step 进 H2 事件流）。
+const (
+	ContextLifetimeEpoch = "epoch"
+	ContextLifetimeTurn  = "turn"
+	ContextLifetimeStep  = "step"
+)
+
+// ValidContextLifetime 报告 lt 是否为合法的插件上下文贡献生命周期枚举。
+func ValidContextLifetime(lt string) bool {
+	return lt == ContextLifetimeEpoch || lt == ContextLifetimeTurn || lt == ContextLifetimeStep
+}
+
+// FormatPluginContextKey 将插件局部键规范化为宿主命名空间隔离键 plugin/<pluginID>/<key>。
+func FormatPluginContextKey(pluginID, key string) string {
+	return "plugin/" + pluginID + "/" + key
+}
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -190,34 +185,88 @@ func (id Identity) Validate() error {
 	return id.API.Validate()
 }
 
-// EventHook 是 v2 异步只读生命周期事件名称枚举。
+// HostCallback 是 v2.12 宿主定向回调（host.callback，仅 request）名称枚举。
+type HostCallback string
+
+// CallbackAlarmFired 等常量定义宿主通过 host.callback 发起的 5 类定向回调名。
+const (
+	CallbackAlarmFired          HostCallback = "alarm.fired"
+	CallbackNotificationClicked HostCallback = "notification.clicked"
+	CallbackShortcutTriggered   HostCallback = "shortcut.triggered"
+	CallbackTurnRecovered       HostCallback = "turn.recovered"
+	CallbackAppQuitting         HostCallback = "app.quitting"
+)
+
+// ValidHostCallback 报告 c 是否为 v2.12 支持的宿主定向回调名称。
+func ValidHostCallback(c HostCallback) bool {
+	switch c {
+	case CallbackAlarmFired, CallbackNotificationClicked, CallbackShortcutTriggered,
+		CallbackTurnRecovered, CallbackAppQuitting:
+		return true
+	default:
+		return false
+	}
+}
+
+// HostCallbackRequest 是宿主发往插件的定向回调请求载荷（host.callback，仅 request）。
+type HostCallbackRequest struct {
+	Name      HostCallback    `json:"name"`
+	EventID   string          `json:"eventId"`
+	SessionID string          `json:"sessionId,omitempty"`
+	TurnID    string          `json:"turnId,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+}
+
+// Validate 校验宿主定向回调请求结构及各回调专属字段约束。
+func (r HostCallbackRequest) Validate() error {
+	if !ValidHostCallback(r.Name) {
+		return NewError(CodeInvalidArgument, "unsupported host callback name")
+	}
+	if !manifestcheck.IsValidOpaqueRef(r.EventID) {
+		return NewError(CodeInvalidArgument, "invalid eventId")
+	}
+	switch r.Name {
+	case CallbackTurnRecovered:
+		if !manifestcheck.IsValidOpaqueRef(r.SessionID) || !manifestcheck.IsValidOpaqueRef(r.TurnID) {
+			return NewError(CodeInvalidArgument, "turn.recovered requires valid sessionId and turnId")
+		}
+	default:
+		if r.SessionID != "" && !manifestcheck.IsValidOpaqueRef(r.SessionID) {
+			return NewError(CodeInvalidArgument, "invalid sessionId")
+		}
+		if r.TurnID != "" {
+			return NewError(CodeInvalidArgument, "turnId is only valid for turn.recovered")
+		}
+	}
+	if len(r.Payload) > MaxPayloadBytes {
+		return NewError(CodeInvalidArgument, "host.callback payload exceeds 256 KiB limit")
+	}
+	return nil
+}
+
+// EventHook 是 v2.12 纯异步通知型会话生命周期与遥测事件名称枚举（仅 notify，全部必填 sessionId）。
 type EventHook string
 
-// EventSessionOpened 等常量定义宿主广播给插件的只读生命周期事件名。
+// EventSessionOpened 等常量定义宿主经 hook.event 广播的全部 10 类纯会话只读事件名。
 const (
 	EventSessionOpened           EventHook = "session.opened"
 	EventSessionClosed           EventHook = "session.closed"
 	EventSessionDeleted          EventHook = "session.deleted"
 	EventSessionArchived         EventHook = "session.archived"
-	EventSessionStopped          EventHook = "session.stopped"
-	EventContextReset            EventHook = "context.reset"
-	EventTurnFinished            EventHook = "turn.finished"
-	EventAlarmFired              EventHook = "alarm.fired"
-	EventNotificationClicked     EventHook = "notification.clicked"
-	EventTelemetry               EventHook = "telemetry.event"
 	EventSessionTruncated        EventHook = "session.truncated"
 	EventSessionWorkspaceChanged EventHook = "session.workspace_changed"
-	EventTurnRecovered           EventHook = "turn.recovered"
-	EventAppQuitting             EventHook = "app.quitting"
+	EventSessionFocusChanged     EventHook = "session.focus_changed"
+	EventTurnStarted             EventHook = "turn.started"
+	EventTurnFinished            EventHook = "turn.finished"
+	EventTelemetry               EventHook = "telemetry.event"
 )
 
-// ValidEventHook 报告 h 是否为 v2 支持的生命周期或宿主回调事件名称。
+// ValidEventHook 报告 h 是否为 v2.12 支持的纯会话异步通知事件名称。
 func ValidEventHook(h EventHook) bool {
 	switch h {
 	case EventSessionOpened, EventSessionClosed, EventSessionDeleted,
-		EventSessionArchived, EventSessionStopped, EventContextReset, EventTurnFinished,
-		EventAlarmFired, EventNotificationClicked, EventTelemetry, EventSessionTruncated,
-		EventSessionWorkspaceChanged, EventTurnRecovered, EventAppQuitting:
+		EventSessionArchived, EventSessionTruncated, EventSessionWorkspaceChanged,
+		EventSessionFocusChanged, EventTurnStarted, EventTurnFinished, EventTelemetry:
 		return true
 	default:
 		return false
@@ -278,6 +327,34 @@ const (
 // ValidInterceptorPhase 报告 p 是否为合法的拦截阶段声明。
 func ValidInterceptorPhase(p InterceptorPhase) bool {
 	return p == PhaseBefore || p == PhaseAfter || p == PhaseBoth || p == PhasePrompt
+}
+
+// ValidInterceptorDeclPhase 报告 (hook, phase) 是否属于 v2.12 清单与 SDK 同步拦截器声明白名单矩阵：
+//   - prompt.submit / model.context / context.compact：仅 before
+//   - tool.approve：before 或 prompt（不含 after / both）
+//   - tool.execute：before、after 或 both
+//   - step.end：仅 after
+func ValidInterceptorDeclPhase(hook InterceptorHook, phase InterceptorPhase) bool {
+	switch hook {
+	case InterceptPromptSubmit, InterceptModelContext, InterceptContextCompact:
+		return phase == PhaseBefore
+	case InterceptToolApprove:
+		return phase == PhaseBefore || phase == PhasePrompt
+	case InterceptToolExecute:
+		return phase == PhaseBefore || phase == PhaseAfter || phase == PhaseBoth
+	case InterceptStepEnd:
+		return phase == PhaseAfter
+	default:
+		return false
+	}
+}
+
+// ValidInterceptorWirePhase 报告 (hook, phase) 是否属于 v2.12 hook.intercept 线协议请求白名单矩阵（不含声明期简写 both）。
+func ValidInterceptorWirePhase(hook InterceptorHook, phase InterceptorPhase) bool {
+	if phase == PhaseBoth {
+		return false
+	}
+	return ValidInterceptorDeclPhase(hook, phase)
 }
 
 // Capability 是 v2 受控宿主能力声明枚举（覆盖 12 类能力域）。
@@ -362,18 +439,18 @@ func ValidCapability(c Capability) bool {
 	}
 }
 
-// HookEvent 是宿主发往插件的生命周期或回调事件载荷（支持 notify 广播与按需 request 唤醒）。
+// HookEvent 是宿主发往插件的纯异步只读会话事件载荷（hook.event，仅 notify，强制必填 SessionID）。
 type HookEvent struct {
 	Name      EventHook       `json:"name"`
 	EventID   string          `json:"eventId"`
-	SessionID string          `json:"sessionId,omitempty"`
+	SessionID string          `json:"sessionId"`
 	TurnID    string          `json:"turnId,omitempty"`
 	Outcome   HookOutcome     `json:"outcome,omitempty"`
 	Error     string          `json:"error,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
-// Validate 校验钩子事件结构及各事件专属字段约束。
+// Validate 校验钩子事件结构及各事件专属字段约束（v2.12 全部 hook.event 强制要求合法非空 SessionID）。
 func (e HookEvent) Validate() error {
 	if !ValidEventHook(e.Name) {
 		return NewError(CodeInvalidArgument, "unsupported hook event name")
@@ -381,13 +458,14 @@ func (e HookEvent) Validate() error {
 	if !manifestcheck.IsValidOpaqueRef(e.EventID) {
 		return NewError(CodeInvalidArgument, "invalid eventId")
 	}
-	globalEvent := e.Name == EventAlarmFired || e.Name == EventNotificationClicked || e.Name == EventAppQuitting
-	if !globalEvent || e.SessionID != "" {
-		if !manifestcheck.IsValidOpaqueRef(e.SessionID) {
-			return NewError(CodeInvalidArgument, "invalid sessionId")
-		}
+	if !manifestcheck.IsValidOpaqueRef(e.SessionID) {
+		return NewError(CodeInvalidArgument, "invalid sessionId")
 	}
 	switch e.Name {
+	case EventTurnStarted:
+		if !manifestcheck.IsValidOpaqueRef(e.TurnID) || e.Outcome != "" || e.Error != "" {
+			return NewError(CodeInvalidArgument, "turn.started requires valid turnId without outcome or error")
+		}
 	case EventTurnFinished:
 		if !manifestcheck.IsValidOpaqueRef(e.TurnID) || !ValidHookOutcome(e.Outcome) {
 			return NewError(CodeInvalidArgument, "turn.finished requires valid turnId and outcome")
@@ -395,13 +473,9 @@ func (e HookEvent) Validate() error {
 		if len([]rune(e.Error)) > 1024 {
 			return NewError(CodeInvalidArgument, "turn.finished error exceeds 1024 runes")
 		}
-	case EventTurnRecovered:
-		if !manifestcheck.IsValidOpaqueRef(e.TurnID) || e.Outcome != "" || e.Error != "" {
-			return NewError(CodeInvalidArgument, "turn.recovered requires valid turnId without outcome or error")
-		}
 	default:
 		if e.TurnID != "" || e.Outcome != "" || e.Error != "" {
-			return NewError(CodeInvalidArgument, "turnId, outcome and error are only valid for turn.finished")
+			return NewError(CodeInvalidArgument, "turnId, outcome and error are only valid for turn events")
 		}
 	}
 	if len(e.Payload) > MaxPayloadBytes {

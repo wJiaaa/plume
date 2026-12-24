@@ -8,7 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/state"
+	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
 )
 
@@ -92,5 +95,44 @@ func TestBindSessionSyncHasRuntimeLifetime(t *testing.T) {
 				t.Errorf("独立 Store 订阅通知次数=%d，期望=1", otherNotifications)
 			}
 		})
+	}
+}
+
+func TestMarkEngineSessionResetPersistsPendingResetAcrossControllerRestart(t *testing.T) {
+	ctx := context.Background()
+	runner := newMockActionResetEngineRunner()
+	var seenReset bool
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		seenReset = req.ResetSession
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "restarted cleanly"})
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "restarted cleanly"}, nil
+	}
+
+	tc1, _, app, store, _, engModel := newEngineTestHarness(t, runner)
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc1.MarkEngineSessionReset(ctx, sum.ID)
+
+	rec, err := store.Context(ctx, sum.ID)
+	if err != nil || rec.EngineBinding == nil || !rec.EngineBinding.PendingReset {
+		t.Fatalf("MarkEngineSessionReset 必须持久化 EngineBinding.PendingReset=true，got=%+v err=%v", rec.EngineBinding, err)
+	}
+
+	// 新建全新 Controller（丢弃内存 ResetTracker），模拟应用重启后发起下一轮。
+	tc2 := &Controller{App: app, EngineRunner: runner}
+	if _, err := tc2.runPluginEngineTurn(ctx, store, app.RT.Agent, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      "after restart",
+	}, engModel, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("重启后发轮失败: %v", err)
+	}
+	if !seenReset {
+		t.Fatal("重建 Controller 后应继续读取持久化 PendingReset 并携带 ResetSession=true")
+	}
+	after, err := store.Context(ctx, sum.ID)
+	if err != nil || after.EngineBinding == nil || after.EngineBinding.PendingReset {
+		t.Fatalf("远端受理后应清除持久化 PendingReset，got=%+v err=%v", after.EngineBinding, err)
 	}
 }

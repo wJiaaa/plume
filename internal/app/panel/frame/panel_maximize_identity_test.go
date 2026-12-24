@@ -179,9 +179,9 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 	}
 }
 
-// TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly 验证两万行软换行代码预览在全屏展开与折叠过渡中
-// 仅局部冻结内层编辑器宽度以维持高帧率，同时预览顶栏实时跟随面板边界不被裁切，落停后一次性重排到位。
-func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
+// TestPanelMaximizeReflowsLargeSoftWrapCodeEditorLive 验证两万行软换行代码预览在全屏展开与折叠过渡中
+// 依赖 MyGo 编辑器分片折行实时跟随面板宽度重排，同时保持零重建且顶栏按钮始终贴紧面板右缘。
+func TestPanelMaximizeReflowsLargeSoftWrapCodeEditorLive(t *testing.T) {
 	code := buildLargeGoSource(20000)
 	dir := t.TempDir()
 	codePath := filepath.Join(dir, "huge_20k_max.go")
@@ -242,6 +242,7 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 	}
 
 	SetPanelMaximized(h, true)
+	prevW := beforeW
 	startExpand := time.Now()
 	for i := 1; i < 10; i++ {
 		maxP.Set(float32(i) / 10)
@@ -251,10 +252,15 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 			t.Fatalf("展开中段 p=%.1f 重建了 panel-shell", float32(i)/10)
 		}
 		assertHeaderPinned("展开中段", float32(i)/10)
+		wantW := ctrl.PanelHandle().Bounds().W - kit.MainFrameBorder
 		curW := findCodeEditorRect(t, tester).W
-		if curW < beforeW-2 || curW > beforeW+2 {
-			t.Fatalf("展开中段 p=%.1f 两万行软换行编辑器应保持局部冻结 %.1f，实际=%.1f", float32(i)/10, beforeW, curW)
+		if curW < wantW-2 || curW > wantW+2 {
+			t.Fatalf("展开中段 p=%.1f 两万行软换行编辑器应实时贴合面板宽 %.1f，实际=%.1f", float32(i)/10, wantW, curW)
 		}
+		if curW <= prevW {
+			t.Fatalf("展开中段 p=%.1f 编辑器宽度应单调增大：prev=%.1f cur=%.1f", float32(i)/10, prevW, curW)
+		}
+		prevW = curW
 	}
 	expandDur := time.Since(startExpand)
 
@@ -264,10 +270,11 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 	tester.Frame()
 	fullW := findCodeEditorRect(t, tester).W
 	if fullW < beforeW+600 {
-		t.Fatalf("全屏落停后编辑器应解除冻结并重排至全宽，before=%.1f full=%.1f", beforeW, fullW)
+		t.Fatalf("全屏落停后编辑器应重排至全宽，before=%.1f full=%.1f", beforeW, fullW)
 	}
 
 	SetPanelMaximized(h, false)
+	prevW = fullW
 	startRestore := time.Now()
 	for i := 9; i >= 1; i-- {
 		maxP.Set(float32(i) / 10)
@@ -277,11 +284,15 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 			t.Fatalf("折叠中段 p=%.1f 重建了 panel-shell", float32(i)/10)
 		}
 		assertHeaderPinned("折叠中段", float32(i)/10)
-		// 缩窄途中外层 clip (Overflow(Clip)) 会裁切无障碍可见宽，此处确认可见宽不超过面板宽且不重建。
-		shellW := ctrl.PanelHandle().Bounds().W
-		if curW := findCodeEditorRect(t, tester).W; curW > shellW+1 {
-			t.Fatalf("折叠中段 p=%.1f 编辑器可见宽越出面板：cur=%.1f shell=%.1f", float32(i)/10, curW, shellW)
+		wantW := ctrl.PanelHandle().Bounds().W - kit.MainFrameBorder
+		curW := findCodeEditorRect(t, tester).W
+		if curW < wantW-2 || curW > wantW+2 {
+			t.Fatalf("折叠中段 p=%.1f 编辑器应实时贴合面板宽 %.1f，实际=%.1f", float32(i)/10, wantW, curW)
 		}
+		if curW >= prevW {
+			t.Fatalf("折叠中段 p=%.1f 编辑器宽度应单调收缩：prev=%.1f cur=%.1f", float32(i)/10, prevW, curW)
+		}
+		prevW = curW
 	}
 	restoreDur := time.Since(startRestore)
 
@@ -293,7 +304,7 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 	if restoredW < beforeW-2 || restoredW > beforeW+2 {
 		t.Fatalf("折叠落停后编辑器应恢复初始宽 %.1f，实际=%.1f", beforeW, restoredW)
 	}
-	t.Logf("20k SoftWrap maximize expand(9f)=%v (%.2fms/f), restore(9f)=%v (%.2fms/f)",
+	t.Logf("20k SoftWrap live maximize expand(9f)=%v (%.2fms/f), restore(9f)=%v (%.2fms/f)",
 		expandDur, float64(expandDur.Microseconds())/9000.0,
 		restoreDur, float64(restoreDur.Microseconds())/9000.0)
 }

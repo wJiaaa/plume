@@ -59,7 +59,8 @@ type SessionTurnHost struct {
 		deliver commands.Delivery,
 		later bool,
 	) bool
-	ExecuteSlashPlanFor func(sessionID, rest string, clearDraft func(), sendRest func(string))
+	ExecuteSlashPlanFor     func(sessionID, rest string, clearDraft func(), sendRest func(string))
+	OnHumanComposerAccepted func(sessionID, raw string)
 }
 
 // PanelPopoutMetaHost 封装独立面板弹出窗与面板控制器协同所需的纯身份窄回调契约（13 字段）。

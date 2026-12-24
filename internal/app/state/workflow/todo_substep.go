@@ -32,12 +32,13 @@ type TodoToolInputSnapshot struct {
 	DurationSec  int
 }
 
-// NormalizePlumeToolName 剥离 Plume 本地 MCP 桥接前缀（mcp__plume__ / mcp__plume_direct__ / mcp__plume-direct__）。
+// NormalizePlumeToolName 剥离官方内置插件命名空间前缀（plume.<id>/<tool> -> <tool>），
+// 保持第三方外部插件与外部 MCP 工具名原样不变。
 func NormalizePlumeToolName(name string) string {
 	trimmed := strings.TrimSpace(name)
-	for _, prefix := range []string{"mcp__plume_direct__", "mcp__plume-direct__", "mcp__plume__"} {
-		if strings.HasPrefix(trimmed, prefix) {
-			return strings.TrimPrefix(trimmed, prefix)
+	if strings.HasPrefix(trimmed, "plume.") {
+		if _, local, ok := strings.Cut(trimmed, "/"); ok && local != "" {
+			return local
 		}
 	}
 	return trimmed

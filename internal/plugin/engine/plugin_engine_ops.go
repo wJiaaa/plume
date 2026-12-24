@@ -12,7 +12,9 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/scratch"
 	"plume/internal/plugin/runtime/mcpbridge"
 )
 
@@ -313,35 +315,60 @@ func ResolveSessionPlanMode(ctx context.Context, store *session.Store, sessionID
 	return err == nil && rec.PlanMode
 }
 
-// BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，透传插件代际、PlanMode 与原生工具组声明。
+// BindTurnMCP 为活跃外部引擎回合绑定宿主本地 HTTP MCP 工具桥，返回下发的 MCP 端点、
+// 本回合权威 ToolSession（供 TurnAcc 共享编解码与执行结果）以及回合结束解绑函数。
 func BindTurnMCP(
 	runner Runner,
+	turnAgent *agent.Kernel,
 	pluginID string,
 	nativeTools []string,
 	req agent.TurnRequest,
 	turnID string,
 	effReadOnly, planMode bool,
 	tc *agent.ToolContext,
-) ([]pluginapi.EngineMCPServer, func()) {
+) ([]pluginapi.EngineMCPServer, *mcpbridge.ToolSession, func()) {
 	noop := func() {}
 	bridge, ok := runner.(MCPBridge)
 	if !ok || strings.TrimSpace(req.SessionID) == "" {
-		return nil, noop
+		return nil, nil, noop
 	}
 	var instGen uint64
 	if gp, ok := runner.(InstanceGenProvider); ok && gp != nil {
 		instGen = gp.InstanceGen(pluginID)
 	}
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
+	isTopLevel := isTopLevelTurnRequest(turnAgent, req)
 	srv, hasTools, err := bridge.BindTurnMCPBridge(req.SessionID, turnID, pluginID, instGen, isTopLevel, effReadOnly, planMode, nativeTools, tc)
 	if err != nil || !hasTools || strings.TrimSpace(srv.URL) == "" {
-		return nil, noop
+		return nil, nil, noop
 	}
-	return []pluginapi.EngineMCPServer{srv}, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
+	var toolSession *mcpbridge.ToolSession
+	if prov, ok := runner.(MCPToolSessionProvider); ok && prov != nil {
+		toolSession = prov.TurnToolSession(req.SessionID, turnID)
+	}
+	if toolSession == nil {
+		// 轻量测试桩未内置真实 mcpbridge.Server 时，按同一份回合工具清单（含 model.context allowTools 收紧）构造本地编解码会话。
+		var defs []llm.ToolDefinition
+		if turnAgent != nil && turnAgent.Registry() != nil {
+			opts := mcpbridge.ToolFilterOptions{
+				Base:        turnAgent.SessionToolFilter(),
+				IsTopLevel:  isTopLevel,
+				ReadOnly:    effReadOnly,
+				PlanMode:    planMode,
+				NativeTools: nativeTools,
+			}
+			if tc != nil && tc.HasStepToolLimit {
+				opts.HasAllowedTools = true
+				opts.AllowedTools = tc.StepAllowedTools
+			}
+			defs = mcpbridge.CollectAllowedToolsWithOptions(turnAgent.Registry(), req.SessionID, opts)
+		}
+		toolSession = mcpbridge.NewToolSession(srv.Name, defs)
+	}
+	return []pluginapi.EngineMCPServer{srv}, toolSession, func() { bridge.UnbindTurnMCPBridge(req.SessionID, turnID) }
 }
 
-// AppendMCPToolsPrompt 严格按 mcpbridge 8 组 NativeTools 差集、顶层/子会话作用域、只读与 PlanMode 门控
-// 收集本轮实际通过 MCP 暴露给外部引擎的宿主工具列表，动态追加零硬编码假定的路由指引。
+// AppendMCPToolsPrompt 严格按 mcpbridge 8 组 NativeTools 差集、顶层/子会话作用域、只读、PlanMode 门控
+// 及可选回合级 model.context allowTools 集合收集本轮实际通过 MCP 暴露给外部引擎的宿主工具列表。
 func AppendMCPToolsPrompt(
 	base string,
 	turnAgent *agent.Kernel,
@@ -349,20 +376,116 @@ func AppendMCPToolsPrompt(
 	effReadOnly, planMode, hasMCPBridge bool,
 	nativeTools []string,
 ) string {
+	return AppendMCPToolsPromptWithLimit(base, turnAgent, req, effReadOnly, planMode, hasMCPBridge, nativeTools, nil, false)
+}
+
+func buildMCPToolsPrompt(
+	turnAgent *agent.Kernel,
+	req agent.TurnRequest,
+	effReadOnly, planMode, hasMCPBridge bool,
+	nativeTools []string,
+	allowedTools map[string]struct{},
+	hasToolLimit bool,
+) string {
 	if !hasMCPBridge || turnAgent == nil || turnAgent.Registry() == nil {
-		return base
+		return ""
 	}
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
+	isTopLevel := isTopLevelTurnRequest(turnAgent, req)
 	defs := mcpbridge.CollectAllowedToolsWithOptions(turnAgent.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
-		Base:        turnAgent.SessionToolFilter(),
-		IsTopLevel:  isTopLevel,
-		ReadOnly:    effReadOnly,
-		PlanMode:    planMode,
-		NativeTools: nativeTools,
+		Base:            turnAgent.SessionToolFilter(),
+		IsTopLevel:      isTopLevel,
+		ReadOnly:        effReadOnly,
+		PlanMode:        planMode,
+		NativeTools:     nativeTools,
+		AllowedTools:    allowedTools,
+		HasAllowedTools: hasToolLimit,
 	})
-	note := externalEngineToolsPrompt(defs)
+	return externalEngineToolsPrompt(defs)
+}
+
+// AppendMCPToolsPromptWithLimit 与 AppendMCPToolsPrompt 相同，额外施加回合级 allowTools 交集收紧，
+// 确保系统提示词、tools/list、tools/call 与编解码使用同一套工具限制。
+func AppendMCPToolsPromptWithLimit(
+	base string,
+	turnAgent *agent.Kernel,
+	req agent.TurnRequest,
+	effReadOnly, planMode, hasMCPBridge bool,
+	nativeTools []string,
+	allowedTools map[string]struct{},
+	hasToolLimit bool,
+) string {
+	note := buildMCPToolsPrompt(turnAgent, req, effReadOnly, planMode, hasMCPBridge, nativeTools, allowedTools, hasToolLimit)
 	if note == "" {
 		return base
 	}
 	return AppendSystemPromptBlock(base, note)
+}
+
+func appendEngineUserMessage(ctx context.Context, store *session.Store, req agent.TurnRequest) (int, error) {
+	content := append([]llm.Content(nil), req.Attachments...)
+	if req.Text != "" || len(content) == 0 {
+		content = append(content, llm.Content{Type: "text", Text: req.Text})
+	}
+	user := llm.Message{
+		Role: llm.RoleUser, Content: content, DisplayText: req.DisplayText,
+		Synthetic: req.Delivery != nil || req.Peer != nil, Timestamp: time.Now().UnixMilli(),
+		Attachments: append([]llm.FileAttachment(nil), req.FileRefs...),
+	}
+	record := session.Record{
+		Message:      user,
+		Delivery:     req.Delivery,
+		Peer:         req.Peer,
+		OutcomeReply: req.OutcomeReply,
+		Origin:       req.Origin,
+		FromPlugin:   req.FromPlugin,
+	}
+	if record.FromPlugin == "" && req.Delivery != nil {
+		record.FromPlugin = req.Delivery.FromPlugin
+	}
+	return store.AppendRecord(ctx, req.SessionID, record)
+}
+
+func isTopLevelTurnRequest(turnAgent *agent.Kernel, req agent.TurnRequest) bool {
+	if turnAgent != nil {
+		return turnAgent.IsTopLevelSession(context.Background(), req)
+	}
+	if req.Prompt.Control == agent.ControlChild || req.Prompt.Control == agent.ControlSidechat {
+		return false
+	}
+	return strings.TrimSpace(req.Prompt.ParentID) == ""
+}
+
+// BuildToolContext 为外部执行引擎回合构造工具执行上下文。
+func BuildToolContext(
+	ctx context.Context,
+	turnID string,
+	store *session.Store,
+	turnAgent *agent.Kernel,
+	scratchMgr *scratch.Manager,
+	req agent.TurnRequest,
+	effReadOnly bool,
+) *agent.ToolContext {
+	isTopLevel := isTopLevelTurnRequest(turnAgent, req)
+	req.TurnID = turnID
+	if turnAgent != nil {
+		tc := turnAgent.NewExternalToolContext(ctx, req, effReadOnly, isTopLevel)
+		tc.CallID = turnID
+		tc.Role = req.Prompt.Role
+		if tc.Store == nil {
+			tc.Store = store
+		}
+		if tc.Scratch == nil && scratchMgr != nil {
+			tc.Scratch = scratchMgr
+		}
+		return tc
+	}
+	tc := &agent.ToolContext{
+		SessionID: req.SessionID, TurnID: turnID, CallID: turnID, IsTopLevel: isTopLevel,
+		Scope: req.Scope, Permission: agent.NormalizePermissionMode(req.Permission),
+		PermissionTightened: req.PermissionTightened, EffectiveReadOnly: effReadOnly,
+		Role: req.Prompt.Role, Store: store, Scratch: scratchMgr, HumanRequester: req.HumanRequester,
+		LaunchPlanSession: req.LaunchPlanSession, OnPlanApproved: req.OnPlanApproved,
+	}
+	tc.SetApprover(req.Approver)
+	return tc
 }

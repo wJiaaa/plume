@@ -17,8 +17,9 @@ import (
 
 func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 	srv, manifest := NewServer(pluginapi.Identity{ID: PluginID})
-	if manifest.Observe != pluginapi.StewardObserveAll {
-		t.Fatalf("manifest.Observe must be %q, got %q", pluginapi.StewardObserveAll, manifest.Observe)
+	if manifest.Observe != pluginapi.StewardObserveAll || manifest.ObserveDrafts {
+		t.Fatalf("manifest.Observe must be %q with ObserveDrafts=false, got observe=%q drafts=%v",
+			pluginapi.StewardObserveAll, manifest.Observe, manifest.ObserveDrafts)
 	}
 	hasObserveCap := slices.ContainsFunc(manifest.Capabilities, func(g pluginapi.CapabilityGrant) bool {
 		return g.Name == pluginapi.CapSessionObserveAll
@@ -27,8 +28,6 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 		t.Fatalf("manifest must declare capability %q", pluginapi.CapSessionObserveAll)
 	}
 
-	var reportCount int
-	var mu sync.Mutex
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-main"),
@@ -58,10 +57,8 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 				})
 				return pluginapi.CapabilityResult{Data: raw}, nil
 			case "report_back":
-				mu.Lock()
-				reportCount++
-				mu.Unlock()
-				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true,"reported":true}`)}, nil
+				t.Errorf("spawnsession plugin must not invoke removed report_back action")
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "removed")
 			default:
 				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
 			}
@@ -89,58 +86,199 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 		t.Fatalf("MountUI failed: %v", err)
 	}
 
-	// 1. session.event 的 turn.finished 必须被忽略（避免与 Hook EventTurnFinished 双发汇报）。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.finished",
-		SessionID: "sess-child-obs",
-		Payload:   json.RawMessage(`{"outcome":"completed","summary":"done"}`),
-	}); err != nil {
-		t.Fatalf("EmitSessionEvent turn.finished failed: %v", err)
-	}
-
-	// 2. 只有 Hook EventTurnFinished 触发唯一一次 report_back，并将状态切到 done。
-	if err := h.DeliverHookEvent(pluginapi.HookEvent{
+	// 1. Hook EventTurnFinished 将状态切到 done，且不发起插件侧 report_back。
+	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-fin-1",
 		SessionID: "sess-child-obs",
 		TurnID:    "turn-child-1",
 		Outcome:   pluginapi.OutcomeCompleted,
-		Payload:   json.RawMessage(`{"summary":"first turn complete"}`),
 	}); err != nil {
-		t.Fatalf("DeliverHookEvent turn.finished failed: %v", err)
+		t.Fatalf("EmitHook turn.finished failed: %v", err)
 	}
 	waitForComposerEvent(t, h, compSurf, "child marked done", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
 		return len(p.Children) == 1 && p.Children[0].Status == "done"
 	})
 
-	mu.Lock()
-	gotReports := reportCount
-	mu.Unlock()
-	if gotReports != 1 {
-		t.Fatalf("expected exactly 1 report_back (single-track hook only), got %d", gotReports)
-	}
-
-	// 3. 观察事件 turn.started 与 session.status（等待审批）须实时推进关联会话状态。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.started",
+	// 2. Hook turn.started 与强类型 session.live（等待审批）须实时推进关联会话状态。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-start-2",
 		SessionID: "sess-child-obs",
+		TurnID:    "turn-2",
 		Payload:   json.RawMessage(`{"turnId":"turn-2"}`),
 	}); err != nil {
-		t.Fatalf("EmitSessionEvent turn.started failed: %v", err)
+		t.Fatalf("EmitHook turn.started failed: %v", err)
 	}
 	waitForComposerEvent(t, h, compSurf, "child back to running", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
 		return len(p.Children) == 1 && p.Children[0].Status == "running"
 	})
 
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "sess-child-obs",
-		Payload:   json.RawMessage(`{"running":true,"waitingCount":1}`),
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "sess-child-obs",
+		Seq:          4,
+		TurnID:       "turn-2",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+		TextDelta:    "must-be-ignored",
 	}); err != nil {
-		t.Fatalf("EmitSessionEvent session.status failed: %v", err)
+		t.Fatalf("EmitSessionLive waiting failed: %v", err)
 	}
 	waitForComposerEvent(t, h, compSurf, "child waiting approval", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
 		return len(p.Children) == 1 && p.Children[0].Status == "waiting" && p.Children[0].WaitingApproval
+	})
+
+	childSurf := "ext:plume.spawn-session:spawn-composer-above:pane-2:sess-child-obs"
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: childSurf,
+		SlotID:    ComposerAboveSlotID,
+		Kind:      pluginapi.UISlotComposerAbove,
+		SessionID: "sess-child-obs",
+		MountSeq:  2,
+	}); err != nil {
+		t.Fatalf("MountUI childSurf failed: %v", err)
+	}
+	var childRevBefore uint64
+	for _, pub := range h.PublishedUIs() {
+		if pub.SurfaceID == childSurf && pub.Revision > childRevBefore {
+			childRevBefore = pub.Revision
+		}
+	}
+
+	// 3. 单调 Seq 屏障 + 权威 turnId 保护：陈旧 Seq 帧与迟到的旧回合 turn.finished 均不得覆写当前 turn-2 状态或重复回传。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID: "sess-child-obs",
+		Seq:       2,
+		TurnID:    "turn-child-1",
+		Phase:     pluginapi.LivePhaseIdle,
+		Done:      true,
+	}); err != nil {
+		t.Fatalf("EmitSessionLive stale seq failed: %v", err)
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-fin-stale",
+		SessionID: "sess-child-obs",
+		TurnID:    "turn-child-1",
+		Outcome:   pluginapi.OutcomeCompleted,
+	}); err != nil {
+		t.Fatalf("EmitHook stale turn.finished failed: %v", err)
+	}
+	// 同会话 orderedHookQueue 严格 FIFO：等待随后的 EventSessionOpened 刷新 childSurf，确保 ev-fin-stale 已完整执行。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-child-open-barrier",
+		SessionID: "sess-child-obs",
+	}); err != nil {
+		t.Fatalf("EmitHook child open barrier failed: %v", err)
+	}
+	waitForComposerEvent(t, h, childSurf, "child open barrier after stale turn.finished", func(pub pluginapi.UIPublishBody, _ composerStatePayload) bool {
+		return pub.Revision > childRevBefore
+	})
+	waitForComposerEvent(t, h, compSurf, "child remains waiting after stale live & stale turn.finished", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return len(p.Children) == 1 && p.Children[0].Status == "waiting" && p.Children[0].WaitingApproval
+	})
+
+	// 4. 权威 turnId 一致性：prompt.submit 与异步 turn.started 共享同一宿主 turnId 时不重清提案计数；
+	// 迟到的旧回合 turn.finished 也不得清空新回合提案配额。
+	if _, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptPromptSubmit,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-main",
+		Payload:   json.RawMessage(`{"cause":"human","turnId":"turn-auth-2"}`),
+	}); err != nil {
+		t.Fatalf("InterceptPromptSubmit failed: %v", err)
+	}
+	for i := 1; i <= 2; i++ {
+		propOut, pErr := h.CallTool(ToolSpawnSession, map[string]any{
+			"initiation": "own_initiative",
+			"title":      "Auth Turn Proposal",
+			"summary":    "Shared turnId quota check",
+			"context":    "fork",
+			"prompt":     "Do work",
+		})
+		if pErr != nil || propOut.Result.IsError {
+			t.Fatalf("proposal %d in turn-auth-2 failed: %+v err=%v", i, propOut.Result, pErr)
+		}
+	}
+	var mainRevBefore uint64
+	for _, pub := range h.PublishedUIs() {
+		if pub.SurfaceID == compSurf && pub.Revision > mainRevBefore {
+			mainRevBefore = pub.Revision
+		}
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-main-start-auth-2",
+		SessionID: "sess-main",
+		TurnID:    "turn-auth-2",
+		Payload:   json.RawMessage(`{"turnId":"turn-auth-2"}`),
+	}); err != nil {
+		t.Fatalf("EmitHook same-turn start failed: %v", err)
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-main-fin-stale-1",
+		SessionID: "sess-main",
+		TurnID:    "turn-auth-1",
+		Outcome:   pluginapi.OutcomeCompleted,
+	}); err != nil {
+		t.Fatalf("EmitHook stale main turn.finished failed: %v", err)
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-main-open-barrier",
+		SessionID: "sess-main",
+	}); err != nil {
+		t.Fatalf("EmitHook main open barrier failed: %v", err)
+	}
+	waitForComposerEvent(t, h, compSurf, "main open barrier after same turn.started & stale turn.finished", func(pub pluginapi.UIPublishBody, _ composerStatePayload) bool {
+		return pub.Revision > mainRevBefore
+	})
+	thirdOut, err := h.CallTool(ToolSpawnSession, map[string]any{
+		"initiation": "own_initiative",
+		"title":      "Auth Turn Proposal 3",
+		"summary":    "Third proposal still allowed",
+		"context":    "fork",
+		"prompt":     "Do work",
+	})
+	if err != nil || thirdOut.Result.IsError {
+		t.Fatalf("3rd proposal in turn-auth-2 failed: %+v err=%v", thirdOut.Result, err)
+	}
+	fourthOut, err := h.CallTool(ToolSpawnSession, map[string]any{
+		"initiation": "own_initiative",
+		"title":      "Auth Turn Proposal 4",
+		"summary":    "Fourth must still hit 3/turn cap",
+		"context":    "fork",
+		"prompt":     "Do work",
+	})
+	if err != nil || !fourthOut.Result.IsError || !strings.Contains(fourthOut.Result.Content, "already suggested 3") {
+		t.Fatalf("same turn.started and stale turn.finished must not reset turn-auth-2 proposal cap, got %+v err=%v", fourthOut.Result, err)
+	}
+
+	// 5. 归档标记为 archived，取消归档（archived=false 且剥离 cwd=""）恢复为 started 而不丢弃链接。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-arch-child-true",
+		SessionID: "sess-child-obs",
+		Payload:   json.RawMessage(`{"archived":true}`),
+	}); err != nil {
+		t.Fatalf("EmitHook session.archived(true) failed: %v", err)
+	}
+	waitForComposerEvent(t, h, compSurf, "child marked archived", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return len(p.Children) == 1 && p.Children[0].Status == "archived"
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-arch-child-false",
+		SessionID: "sess-child-obs",
+		Payload:   json.RawMessage(`{"archived":false}`),
+	}); err != nil {
+		t.Fatalf("EmitHook session.archived(false) failed: %v", err)
+	}
+	waitForComposerEvent(t, h, compSurf, "child restored on unarchive", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return len(p.Children) == 1 && p.Children[0].Status == "started"
 	})
 }
 
@@ -357,16 +495,16 @@ func TestGuidePromptSectionEligibility(t *testing.T) {
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "sess-top",
-		Payload:   json.RawMessage(`{"sections":[]}`),
+		Payload:   json.RawMessage(`{"sessionId":"sess-top"}`),
 	})
 	if err != nil {
 		t.Fatalf("intercept top session failed: %v", err)
 	}
-	var topPatch ModelContextPatch
-	if err := json.Unmarshal(topResp.Patch, &topPatch); err != nil {
-		t.Fatalf("unmarshal top patch: %v", err)
+	topPatch, err := pluginapi.DecodeModelContextPatch(topResp.Patch)
+	if err != nil {
+		t.Fatalf("decode top patch: %v", err)
 	}
-	if len(topPatch.AddSections) != 1 || topPatch.AddSections[0].ID != GuidePromptSectionID {
+	if len(topPatch.Upsert) != 1 || topPatch.Upsert[0].Key != GuidePromptSectionID {
 		t.Fatalf("expected GuidePromptSectionID on fresh top-level session, got %+v", topPatch)
 	}
 
@@ -376,16 +514,16 @@ func TestGuidePromptSectionEligibility(t *testing.T) {
 			Hook:      pluginapi.InterceptModelContext,
 			Phase:     pluginapi.PhaseBefore,
 			SessionID: sid,
-			Payload:   json.RawMessage(`{"sections":[{"id":"plugin:plume.spawn-session:guide","text":"stale"}]}`),
+			Payload:   json.RawMessage(`{"sessionId":"` + sid + `","ownSections":[{"key":"` + GuidePromptSectionID + `","lifetime":"epoch","bytes":16}]}`),
 		})
 		if err != nil {
 			t.Fatalf("intercept %s failed: %v", sid, err)
 		}
-		var patch ModelContextPatch
-		if err := json.Unmarshal(resp.Patch, &patch); err != nil {
-			t.Fatalf("unmarshal %s patch: %v", sid, err)
+		patch, err := pluginapi.DecodeModelContextPatch(resp.Patch)
+		if err != nil {
+			t.Fatalf("decode %s patch: %v", sid, err)
 		}
-		if len(patch.AddSections) != 0 || !slices.Contains(patch.RemoveSections, GuidePromptSectionID) {
+		if len(patch.Upsert) != 0 || !slices.Contains(patch.Remove, GuidePromptSectionID) {
 			t.Fatalf("session %s must remove stale guide and add none, got %+v", sid, patch)
 		}
 	}
@@ -563,25 +701,35 @@ func TestTwoStepOfferDedupAndIncompleteStep2Retry(t *testing.T) {
 	}
 
 	// 源会话未调 Step 2 即结束本轮。
-	if err := h.DeliverHookEvent(pluginapi.HookEvent{
+	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-main-fin",
 		SessionID: "sess-main",
 		TurnID:    "turn-main-1",
 		Outcome:   pluginapi.OutcomeCompleted,
 	}); err != nil {
-		t.Fatalf("DeliverHookEvent origin turn.finished failed: %v", err)
+		t.Fatalf("EmitHook origin turn.finished failed: %v", err)
 	}
 
-	pubs = h.PublishedUIs()
 	var recovered SpawnToolDetails
 	foundRecovered := false
-	for i := len(pubs) - 1; i >= 0; i-- {
-		if pubs[i].SurfaceID == abortSurf && pubs[i].Event == cardEventUpdated {
-			_ = json.Unmarshal(pubs[i].Payload, &recovered)
-			foundRecovered = true
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		pubs = h.PublishedUIs()
+		for i := len(pubs) - 1; i >= 0; i-- {
+			if pubs[i].SurfaceID == abortSurf && pubs[i].Event == cardEventUpdated {
+				var cand SpawnToolDetails
+				if json.Unmarshal(pubs[i].Payload, &cand) == nil && cand.Status == string(ProposalPending) {
+					recovered = cand
+					foundRecovered = true
+					break
+				}
+			}
+		}
+		if foundRecovered {
 			break
 		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	if !foundRecovered || recovered.Status != string(ProposalPending) || recovered.ErrorText == "" || recovered.Context != ContextFork {
 		t.Fatalf("incomplete step2 must recover step1 to retryable fork pending card, got found=%v det=%+v", foundRecovered, recovered)
@@ -606,4 +754,149 @@ func TestTwoStepOfferDedupAndIncompleteStep2Retry(t *testing.T) {
 	if gotLast.ForkFromSessionID != "sess-main" || !gotLast.UseWorktree || gotLast.Model != "claude-sonnet" || gotLast.ThinkingEffort != "medium" {
 		t.Fatalf("retry launch mismatch: %+v", gotLast)
 	}
+}
+
+func TestCrossChannelTurnFinishedVsLateLiveFrameAndIdleConvergence(t *testing.T) {
+	srv, _ := NewServer(pluginapi.Identity{ID: PluginID})
+	h := plugintest.New(t, srv,
+		plugintest.WithAllCapabilities(),
+		plugintest.WithSessionID("sess-main"),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			raw, _ := json.Marshal(map[string]any{
+				"session": map[string]any{
+					"id": "sess-main", "title": "Main", "cwd": "/repo/main",
+					"isTopLevel": true, "canAutoSpawn": true,
+				},
+			})
+			return pluginapi.CapabilityResult{Data: raw}, nil
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			switch req.Action {
+			case pluginapi.SubsessionActionLaunch:
+				raw, _ := json.Marshal(pluginapi.SubsessionLaunchResponse{
+					OK: true, SessionID: "sess-child-race", ParentSessionID: "sess-main", Title: "Race Child",
+				})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			case "report_back":
+				t.Errorf("spawnsession plugin must not invoke removed report_back action")
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "removed")
+			default:
+				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
+			}
+		}),
+	)
+
+	// 创建关联子会话并挂载源会话 composer_above 以便观察精确链路状态。
+	out, err := h.CallTool(ToolSpawnSession, map[string]any{
+		"initiation": "user_asked",
+		"title":      "Race Child",
+		"context":    "fork",
+		"prompt":     "Investigate race",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("launch failed: %+v err=%v", out.Result, err)
+	}
+	compSurf := "ext:plume.spawn-session:spawn-composer-above:pane-race:sess-main"
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: compSurf,
+		SlotID:    ComposerAboveSlotID,
+		Kind:      pluginapi.UISlotComposerAbove,
+		SessionID: "sess-main",
+		MountSeq:  1,
+	}); err != nil {
+		t.Fatalf("MountUI failed: %v", err)
+	}
+
+	// 1. 回合 turn-race-1 启动并先经 hook.event 收到 failed 终态（含伪造 peerReadOrigin 载荷应被忽略）。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-race-start-1",
+		SessionID: "sess-child-race",
+		TurnID:    "turn-race-1",
+		Payload:   json.RawMessage(`{"turnId":"turn-race-1"}`),
+	}); err != nil {
+		t.Fatalf("EmitHook turn.started failed: %v", err)
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-race-fin-1",
+		SessionID: "sess-child-race",
+		TurnID:    "turn-race-1",
+		Outcome:   pluginapi.OutcomeFailed,
+		Payload:   json.RawMessage(`{"peerReadOrigin":true}`),
+	}); err != nil {
+		t.Fatalf("EmitHook turn.finished failed: %v", err)
+	}
+	waitForComposerEvent(t, h, compSurf, "child marked failed", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return len(p.Children) == 1 && p.Children[0].Status == "failed" && !p.Children[0].WaitingApproval
+	})
+
+	// 2. 跨通道迟到的同一已结束回合（turn-race-1）running / waiting / done 实时帧全部不得复活状态或覆写 failed。
+	for _, frame := range []pluginapi.SessionLiveFrame{
+		{SessionID: "sess-child-race", Seq: 10, TurnID: "turn-race-1", Phase: pluginapi.LivePhaseStreaming, Running: true},
+		{SessionID: "sess-child-race", Seq: 11, TurnID: "turn-race-1", Phase: pluginapi.LivePhaseWaitingApproval, Running: true, WaitingCount: 1},
+		{SessionID: "sess-child-race", Seq: 12, TurnID: "turn-race-1", Phase: pluginapi.LivePhaseIdle, Done: true},
+	} {
+		if err := h.EmitSessionLive(frame); err != nil {
+			t.Fatalf("EmitSessionLive late frame seq=%d failed: %v", frame.Seq, err)
+		}
+	}
+	// 用 EventSessionOpened 作为同会话屏障，再验证链路仍为 failed 且未复活 running/waiting。
+	var revBefore uint64
+	for _, pub := range h.PublishedUIs() {
+		if pub.SurfaceID == compSurf && pub.Revision > revBefore {
+			revBefore = pub.Revision
+		}
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-main-open-race-barrier",
+		SessionID: "sess-main",
+	}); err != nil {
+		t.Fatalf("EmitHook barrier failed: %v", err)
+	}
+	waitForComposerEvent(t, h, compSurf, "failed preserved after late live frames", func(pub pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return pub.Revision > revBefore && len(p.Children) == 1 && p.Children[0].Status == "failed" && !p.Children[0].WaitingApproval
+	})
+
+	// 3. 新回合 turn-race-2 正常进入 waiting 后，收到 FinishSession 空闲帧（Running=false, WaitingCount=0, Done=false）
+	// 必须主动收敛离 waiting/running 并清除 WaitingApproval，绝不永久卡死。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-race-start-2",
+		SessionID: "sess-child-race",
+		TurnID:    "turn-race-2",
+		Payload:   json.RawMessage(`{"turnId":"turn-race-2"}`),
+	}); err != nil {
+		t.Fatalf("EmitHook turn-race-2 started failed: %v", err)
+	}
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "sess-child-race",
+		Seq:          13,
+		TurnID:       "turn-race-2",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+	}); err != nil {
+		t.Fatalf("EmitSessionLive turn-race-2 waiting failed: %v", err)
+	}
+	waitForComposerEvent(t, h, compSurf, "turn-race-2 waiting", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return len(p.Children) == 1 && p.Children[0].Status == "waiting" && p.Children[0].WaitingApproval
+	})
+
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "sess-child-race",
+		Seq:          14,
+		TurnID:       "turn-race-2",
+		Phase:        pluginapi.LivePhaseIdle,
+		Running:      false,
+		WaitingCount: 0,
+		Done:         false,
+		Active:       true,
+	}); err != nil {
+		t.Fatalf("EmitSessionLive idle convergence failed: %v", err)
+	}
+	waitForComposerEvent(t, h, compSurf, "idle FinishSession converges stale waiting", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
+		return len(p.Children) == 1 && p.Children[0].Status == "done" && !p.Children[0].WaitingApproval
+	})
 }

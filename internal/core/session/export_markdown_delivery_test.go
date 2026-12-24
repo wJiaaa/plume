@@ -64,9 +64,13 @@ func TestExportMarkdownIncludesDeliveryPeerSubagentAndFiltersInternalSynthetic(t
 	// 2. 携带 Peer（会话互通来信）的 Synthetic 记录
 	if _, err := store.AppendRecord(ctx, s.ID, Record{
 		Peer: &RecordPeerMeta{
-			LetterID:      "let-1",
-			FromSessionID: "sess-arch",
-			FromLabel:     "架构会话",
+			Letters: []RecordPeerLetter{
+				{
+					LetterID:      "let-1",
+					FromSessionID: "sess-arch",
+					FromLabel:     "架构会话",
+				},
+			},
 		},
 		Message: llm.Message{
 			Role:      llm.RoleUser,

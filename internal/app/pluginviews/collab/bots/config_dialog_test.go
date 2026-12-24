@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -175,4 +176,37 @@ func stepUntilIdle(t *testing.T, e *botsEnv, what string) {
 		animated++
 	}
 	t.Fatalf("%s的动效 60 帧内没停下", what)
+}
+
+func TestBotPeerContactToggleAndJumpBackFocus(t *testing.T) {
+	m := locales.In("zh-Hans")
+	b1, b2 := twoBots()[0], twoBots()[1]
+	bridge, host := newFakeBridge(b1, b2), newFakeHost()
+	e := newBotsEnv(t, bridge, host)
+	e.click(b1.Name)
+	e.clickAccess(ui.RoleButton, m.BotsTabConfig())
+	if !e.tt.HasText(m.BotsFieldPeerContact()) {
+		t.Fatalf("拍档配置弹窗必须渲染「允许工作区会话联络」开关，texts=%q", e.tt.Texts())
+	}
+	sw, ok := e.tt.AccessByRole(ui.RoleSwitch, m.BotsFieldPeerContact())
+	if !ok {
+		t.Fatalf("未找到「允许工作区会话联络」开关控件，texts=%q", e.tt.Texts())
+	}
+	e.tt.ClickAt(sw.Bounds.Center())
+	e.tt.Advance(autoSaveDelay + 100*time.Millisecond)
+	e.settle()
+	if !bridge.bots[0].AllowPeerContact {
+		t.Fatalf("开启开关后必须通过 bots.update 持久化 allowPeerContact=true，got=%+v", bridge.bots[0])
+	}
+
+	// 验证 FocusSession 可将已挂载工作区立即切到目标拍档并回到对话页。
+	if !FocusSession("w-test", b2.SessionID) {
+		t.Fatalf("FocusSession 应受理目标拍档会话 %q", b2.SessionID)
+	}
+	e.settle()
+	ws := e.workspace()
+	if ws.selected.Peek() != b2.ID || ws.tab.Peek() != tabChat {
+		t.Fatalf("FocusSession 应聚焦 %q 并切回对话标签，got selected=%q tab=%d", b2.ID, ws.selected.Peek(), ws.tab.Peek())
+	}
+	e.assertClean()
 }

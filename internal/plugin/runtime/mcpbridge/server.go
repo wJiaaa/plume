@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -128,12 +129,22 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	}
 
 	effectiveReadOnly := b.ReadOnly || (b.ToolCtx != nil && b.ToolCtx.EffectiveReadOnly)
+	hasAllowedTools := b.HasAllowedTools
+	var allowedTools map[string]struct{}
+	if hasAllowedTools {
+		allowedTools = maps.Clone(b.AllowedTools)
+	} else if b.ToolCtx != nil && b.ToolCtx.HasStepToolLimit {
+		hasAllowedTools = true
+		allowedTools = maps.Clone(b.ToolCtx.StepAllowedTools)
+	}
 	defs := CollectAllowedToolsWithOptions(reg, sessionID, ToolFilterOptions{
-		Base:        resolveBaseFilter(filterFn),
-		IsTopLevel:  b.IsTopLevel,
-		ReadOnly:    effectiveReadOnly,
-		PlanMode:    b.PlanMode,
-		NativeTools: nativeTools,
+		Base:            resolveBaseFilter(filterFn),
+		IsTopLevel:      b.IsTopLevel,
+		ReadOnly:        effectiveReadOnly,
+		PlanMode:        b.PlanMode,
+		NativeTools:     nativeTools,
+		AllowedTools:    allowedTools,
+		HasAllowedTools: hasAllowedTools,
 	})
 	if len(defs) == 0 && !hasResources {
 		return Endpoint{}, false, nil
@@ -161,6 +172,14 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	prev := route.active
 	// 冻结只读 activeTurn 与内部 ToolContext 模板副本；同会话批准 Plan 时仅通过 atomic.Bool 切换解锁态，
 	// 彻底消除并发 HTTP 请求及 capimpl 共享 *agent.ToolContext 的数据竞态。
+	toolGens := make(map[string]uint64, len(defs))
+	if reg != nil {
+		for _, d := range defs {
+			if meta, ok := reg.ToolRegistrationMeta(d.Name); ok && meta.InstanceGen > 0 {
+				toolGens[d.Name] = meta.InstanceGen
+			}
+		}
+	}
 	nextActive := &activeTurn{
 		turnID:             turnID,
 		pluginID:           pluginID,
@@ -169,6 +188,10 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		initialEffReadOnly: effectiveReadOnly,
 		planMode:           b.PlanMode,
 		nativeTools:        nativeTools,
+		allowedTools:       allowedTools,
+		hasAllowedTools:    hasAllowedTools,
+		toolGens:           toolGens,
+		toolSession:        NewToolSession(s.serverName, defs),
 		turnCtx:            turnCtx,
 		turnCancel:         turnCancel,
 	}
@@ -218,6 +241,27 @@ func (s *Server) UnbindTurn(sessionID, turnID string) {
 	}
 	s.mu.Unlock()
 	prev.cancel()
+}
+
+// TurnToolSession 返回指定活跃回合绑定的权威 ToolSession，供外部引擎 TurnAcc 共享编解码与执行结果。
+func (s *Server) TurnToolSession(sessionID, turnID string) *ToolSession {
+	if s == nil {
+		return nil
+	}
+	sid, tid := strings.TrimSpace(sessionID), strings.TrimSpace(turnID)
+	if sid == "" || tid == "" {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.closed {
+		return nil
+	}
+	route := s.bySession[sid]
+	if route == nil || route.active == nil || route.active.turnID != tid {
+		return nil
+	}
+	return route.active.toolSession
 }
 
 // HasActiveTurnRoute 并发安全地核验目标 (pluginID, instanceGen, sessionID, turnID)

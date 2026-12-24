@@ -91,7 +91,7 @@ type ReadResult struct {
 	Killed    bool
 }
 
-// DeliverFunc 接收后台任务完成或 monitor 分批送达文本（通常接线到 delivery.BackgroundCoalescer）。
+// DeliverFunc 接收后台任务完成或 monitor 分批送达文本（通常接线到 delivery.Bus.PushBackgroundNotice）。
 type DeliverFunc func(sessionID, jobID, payload string)
 
 // Manager 统一管理所有会话的后台命令与监视器。

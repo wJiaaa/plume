@@ -63,7 +63,7 @@ func (m *haTestModel) Stream(ctx context.Context, history []llm.Message, onText 
 }
 
 func (m *haTestModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
-	m.systems = append(m.systems, opts.System)
+	m.systems = append(m.systems, llm.JoinSystemSegments(opts.System))
 	m.messages = append(m.messages, slices.Clone(history))
 	idx := m.calls
 	m.calls++
@@ -176,9 +176,9 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 				return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"appendContext":"inner-ctx"}`)}, nil
 			case pluginapi.InterceptModelContext:
 				if pid == "com.acme.outer" {
-					return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"addSections":[{"id":"s-outer","category":"ext","text":"OUTER_SEC"}]}`)}, nil
+					return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"upsert":[{"key":"s-outer","lifetime":"epoch","text":"OUTER_SEC"}]}`)}, nil
 				}
-				return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"addSections":[{"id":"s-inner","category":"ext","text":"INNER_SEC"}]}`)}, nil
+				return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"upsert":[{"key":"s-inner","lifetime":"epoch","text":"INNER_SEC"}]}`)}, nil
 			case pluginapi.InterceptToolApprove:
 				if req.Phase == pluginapi.PhaseBefore {
 					return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"appendReason":"risk-` + pid + `"}`)}, nil
@@ -213,18 +213,18 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 	adapter.SyncPluginInterceptors("com.acme.inner", []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 20},
 		{Hook: pluginapi.InterceptModelContext, Phase: pluginapi.PhaseBefore, Order: 20},
-		{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 1200},
+		{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBefore, Order: 1200},
 		{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBoth, Order: 20},
 		{Hook: pluginapi.InterceptStepEnd, Phase: pluginapi.PhaseAfter, Order: 20},
-		{Hook: pluginapi.InterceptContextCompact, Phase: pluginapi.PhaseBoth, Order: 20},
+		{Hook: pluginapi.InterceptContextCompact, Phase: pluginapi.PhaseBefore, Order: 20},
 	})
 	adapter.SyncPluginInterceptors("com.acme.outer", []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 10},
 		{Hook: pluginapi.InterceptModelContext, Phase: pluginapi.PhaseBefore, Order: 10},
-		{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 100},
+		{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBefore, Order: 100},
 		{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBoth, Order: 10},
 		{Hook: pluginapi.InterceptStepEnd, Phase: pluginapi.PhaseAfter, Order: 10},
-		{Hook: pluginapi.InterceptContextCompact, Phase: pluginapi.PhaseBoth, Order: 10},
+		{Hook: pluginapi.InterceptContextCompact, Phase: pluginapi.PhaseBefore, Order: 10},
 	})
 
 	// 1. 跑一轮含工具调用的完整对话，验证 prompt.submit / model.context / tool.execute / step.end 洋葱顺序。
@@ -291,9 +291,9 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 	}
 	approveReg := agent.NewRegistry()
 	approveAdapter := NewHookAdapter(approveReg, approveInv, nil)
-	approveAdapter.SyncPluginInterceptors("p.after1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 1200}})
-	approveAdapter.SyncPluginInterceptors("p.before1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 100}})
-	// 只有「请求批准」出审批卡，审批洋葱顺序要经过本体审批这一层。
+	approveAdapter.SyncPluginInterceptors("p.after1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBefore, Order: 1200}})
+	approveAdapter.SyncPluginInterceptors("p.before1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBefore, Order: 100}})
+	// 只有「请求批准」出审批卡，审批顺序要经过本体审批这一层（tool.approve 无 after 阶段）。
 	tc := &agent.ToolContext{SessionID: summary.ID, Scope: workspace.Scope{CWD: wsDir}, Permission: agent.PermissionAsk}
 	tc.SetRegistry(approveReg)
 	tc.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
@@ -303,12 +303,12 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 	if ok, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "demo", Reason: "confirm"}); err != nil || !ok {
 		t.Fatalf("Approve failed: ok=%v err=%v", ok, err)
 	}
-	wantApprove := []string{"p.before1000:before", "plume.approval:1000", "p.after1000:before", "p.after1000:after", "p.before1000:after"}
+	wantApprove := []string{"p.before1000:before", "plume.approval:1000", "p.after1000:before"}
 	if !slices.Equal(approveTrace, wantApprove) {
 		t.Fatalf("unexpected tool.approve onion trace: got %v want %v", approveTrace, wantApprove)
 	}
 
-	// 3. 验证 context.compact 正序 before + 逆序 after。
+	// 3. 验证 context.compact 仅触发正序 before（无 after 阶段）。
 	for i := 0; i < 8; i++ {
 		role := llm.RoleUser
 		if i%2 == 1 {
@@ -328,8 +328,6 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 	wantCompact := []string{
 		"com.acme.outer:context.compact:before",
 		"com.acme.inner:context.compact:before",
-		"com.acme.inner:context.compact:after",
-		"com.acme.outer:context.compact:after",
 	}
 	if !slices.Equal(compactTrace, wantCompact) {
 		t.Fatalf("unexpected context.compact onion trace: got %v want %v", compactTrace, wantCompact)

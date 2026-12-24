@@ -28,19 +28,22 @@ func TestV29TelemetryEnumsConstantsAndSchema(t *testing.T) {
 		TelemetrySourceSystem, TelemetrySourceContext, TelemetrySourceUser,
 		TelemetrySourceThinking, TelemetrySourceAssistant,
 		TelemetrySourceToolCall, TelemetrySourceToolResult,
-		TelemetrySourceSubagent, TelemetrySourceCompaction,
+		TelemetrySourceCompaction,
 		TelemetrySourceRequest, TelemetrySourceRetry, TelemetrySourceLifecycle,
 		TelemetrySourceNotice, TelemetrySourceApproval, TelemetrySourceHook,
 	}
-	if len(allSources) != 15 {
-		t.Fatalf("expected 15 telemetry sources, got %d", len(allSources))
+	if len(allSources) != 14 {
+		t.Fatalf("expected 14 telemetry sources, got %d", len(allSources))
 	}
 	for _, src := range allSources {
 		if !ValidTelemetrySource(src) {
 			t.Fatalf("expected TelemetrySource %q to be valid", src)
 		}
 	}
-	for _, bad := range []TelemetrySource{"", "unknown", "TOOL-CALL", "tool_call"} {
+	if !ValidTelemetrySource(TelemetrySourceContext) {
+		t.Fatal("TelemetrySourceContext must remain valid for synthetic history projection")
+	}
+	for _, bad := range []TelemetrySource{"", "subagent", "unknown", "TOOL-CALL", "tool_call"} {
 		if ValidTelemetrySource(bad) {
 			t.Fatalf("expected TelemetrySource %q to be invalid", bad)
 		}
@@ -77,8 +80,10 @@ func TestV29TelemetryEnumsConstantsAndSchema(t *testing.T) {
 }
 
 func TestTelemetryEventValidateAndDecodeRoundtrip(t *testing.T) {
+	zeroRecSeq := 0
 	full := TelemetryEvent{
 		Seq:        42,
+		RecordSeq:  &zeroRecSeq,
 		SessionID:  "sess-1",
 		EngineID:   "plume",
 		At:         1700000001234,
@@ -151,6 +156,13 @@ func TestTelemetryEventValidateAndDecodeRoundtrip(t *testing.T) {
 	if !reflect.DeepEqual(got, full) {
 		t.Fatalf("TelemetryEvent roundtrip mismatch:\ngot:  %+v\nwant: %+v", got, full)
 	}
+	if got.RecordSeq == nil || *got.RecordSeq != 0 || !strings.Contains(string(payload), `"recordSeq":0`) {
+		t.Fatalf("RecordSeq pointer zero value must survive JSON roundtrip: payload=%s got=%+v", string(payload), got.RecordSeq)
+	}
+	negRecSeq := -1
+	badRecEv := full
+	badRecEv.RecordSeq = &negRecSeq
+	assertCodeInvalidArg(t, badRecEv.Validate, "negative recordSeq")
 
 	// 载荷省略 sessionId 时应从 HookEvent.SessionID 回填。
 	backfillEv := HookEvent{
@@ -175,7 +187,7 @@ func TestTelemetryEventValidateAndDecodeRoundtrip(t *testing.T) {
 
 	// 错误事件名与空载荷必须拒绝。
 	assertCodeInvalidArg(t, func() error {
-		_, err := DecodeTelemetryEvent(HookEvent{Name: EventContextReset, EventID: "e1", SessionID: "s1", Payload: payload})
+		_, err := DecodeTelemetryEvent(HookEvent{Name: EventSessionOpened, EventID: "e1", SessionID: "s1", Payload: payload})
 		return err
 	}, "wrong event name")
 	assertCodeInvalidArg(t, func() error {
@@ -275,7 +287,7 @@ func TestSessionTruncatedPayloadDecode(t *testing.T) {
 func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 	// 1. 订阅 telemetry.event 但缺少 telemetry.observe 必须被 ParseManifest 与 Validate 拒绝。
 	missingCap := baseManifestForSlotTest(nil)
-	missingCap.API = V2_9Range
+	missingCap.API = V2_13Range
 	missingCap.Events = []EventHook{EventTelemetry, EventSessionTruncated}
 	assertCodeInvalidManifest(t, missingCap.Validate(), "Validate missing telemetry.observe")
 
@@ -297,7 +309,7 @@ func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 			Shortcut:     "Mod+L",
 		},
 	})
-	validManifest.API = V2_9Range
+	validManifest.API = V2_13Range
 	validManifest.UIAssets = []AssetDigest{{Path: "ui/Trace.tsx", SHA256: validSHA}}
 	validManifest.Events = []EventHook{EventTelemetry, EventSessionTruncated}
 	validManifest.Capabilities = []CapabilityGrant{{Name: CapTelemetryObserve, Reason: "observe trace timeline"}}
@@ -316,7 +328,7 @@ func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 
 	// 3. 单独订阅 session.truncated 不强制要求 telemetry.observe。
 	truncOnly := baseManifestForSlotTest(nil)
-	truncOnly.API = V2_9Range
+	truncOnly.API = V2_13Range
 	truncOnly.Events = []EventHook{EventSessionTruncated}
 	if err := truncOnly.Validate(); err != nil {
 		t.Fatalf("session.truncated alone should be valid: %v", err)
@@ -368,7 +380,7 @@ func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 	for _, tc := range badSlotCases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := baseManifestForSlotTest(tc.slots)
-			m.API = V2_9Range
+			m.API = V2_13Range
 			m.UIAssets = []AssetDigest{{Path: "ui/Trace.tsx", SHA256: validSHA}}
 			raw, err := json.Marshal(m)
 			if err != nil {

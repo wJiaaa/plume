@@ -1,4 +1,4 @@
-// manifest.go 定义 plume.image 的 v2.11 按需激活清单、image_generate 工具 Schema、
+// manifest.go 定义 plume.image 的 v2.13 按需激活清单、image_generate 工具 Schema、
 // 双语进度/摘要文案以及单行/多行/不透明标识符文本清洗辅助。
 package image
 
@@ -137,7 +137,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }
@@ -183,7 +183,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Name:        ToolName,
 				Title:       "Generate Image",
-				Description: "Generate new images or edit existing images using the configured image generation model. Reference earlier images in the conversation using #1, #2 (newest first), media:// refs, or workspace file paths.",
+				Description: "Generate or edit images via the configured image model. Results render directly in an interactive card with preview, edit, and download buttons—do not upscale, save workspace copies, or emit download links unless explicitly requested. Reference earlier images with #1, #2 (newest first), media:// refs, or workspace paths; media:// refs are managed handles for image_generate or Markdown links (never ls/read/glob/grep).",
 				ReadOnly:    false,
 				InputSchema: append(json.RawMessage(nil), imageGenerateInputSchema...),
 			},

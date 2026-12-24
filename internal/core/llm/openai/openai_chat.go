@@ -42,19 +42,33 @@ func (o *OpenAIChat) Stream(ctx context.Context, history []llm.Message, onText f
 	return o.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
+func (o *OpenAIChat) compatEndpoint(providerID string) llm.CompatEndpoint {
+	pid := strings.TrimSpace(providerID)
+	if pid == "" {
+		pid = "openai"
+	}
+	return llm.CompatEndpoint{
+		ProviderID:   pid,
+		BaseURL:      o.config.BaseURL,
+		WireProtocol: llm.APIOpenAIChat,
+		ModelID:      o.config.Model,
+	}
+}
+
 // StreamWithOptions 发起带思考档位、工具声明、运行期 400 降级自愈与双轨热生效重试的 Chat Completions 流式请求。
 func (o *OpenAIChat) StreamWithOptions(ctx context.Context, history []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
 	providerID := o.config.Provider
 	if providerID == "" {
 		providerID = "openai"
 	}
-	return runWithCompatRetry(ctx, providerID, o.config.Model, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
+	ep := o.compatEndpoint(providerID)
+	return runWithCompatRetry(ctx, ep, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
 		func(startedAt time.Time) (llm.Message, bool, llm.SentParams, error) {
 			return o.streamOnce(ctx, history, opts, cb, startedAt)
 		},
 		func(errText string, sent *llm.SentParams) bool {
-			return llm.LearnDroppedParam(providerID, o.config.Model, errText, sent) ||
-				llm.LearnReasoningPadding(providerID, o.config.Model, errText)
+			return llm.LearnDroppedParam(ep, errText, sent) ||
+				llm.LearnReasoningPadding(ep, errText)
 		},
 	)
 }
@@ -362,10 +376,11 @@ func (o *OpenAIChat) newRequestCompat(
 ) (*http.Request, llm.SentParams, error) {
 	maxTokens := resolveOpenAIMaxTokens(o.config.MaxTokens, opts)
 
-	replay := llm.GetReasoningReplay(providerID, o.config.Model)
-	padMissing := llm.PadsMissingReasoning(providerID, o.config.Model)
+	ep := o.compatEndpoint(providerID)
+	replay := llm.GetReasoningReplay(ep)
+	padMissing := llm.PadsMissingReasoning(ep)
 	msgs, err := encodeOpenAIChatMessagesCompat(
-		opts.System, history, opts.MediaDir, llm.SupportsImagesFlag(opts.SupportsImages), replay, padMissing, codec,
+		llm.JoinSystemSegments(opts.System), history, opts.MediaDir, llm.SupportsImagesFlag(opts.SupportsImages), ep.ProviderID, replay, padMissing, codec,
 	)
 	if err != nil {
 		return nil, llm.SentParams{}, err
@@ -377,7 +392,7 @@ func (o *OpenAIChat) newRequestCompat(
 		"stream_options": map[string]any{"include_usage": true},
 		"max_tokens":     maxTokens,
 	}
-	sent := applyChatCompatParams(payload, providerID, o.config.Model, opts)
+	sent := applyChatCompatParams(payload, ep, opts)
 	if len(opts.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(opts.Tools))
 		for _, t := range opts.Tools {
@@ -386,7 +401,7 @@ func (o *OpenAIChat) newRequestCompat(
 				"function": map[string]any{
 					"name":        codec.Encode(t.Name),
 					"description": t.Description,
-					"parameters":  t.InputSchema,
+					"parameters":  llm.CanonicalizeSchema(t.InputSchema),
 				},
 			})
 		}

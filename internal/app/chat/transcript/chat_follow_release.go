@@ -465,3 +465,46 @@ func bindTranscriptHoldGuard(
 	}
 	ui.OnCleanup(holdLoop.Stop)
 }
+
+// releaseTranscriptFollow 在用户主动滚离、拖拽滑块或向上划选触发滚动时，统一解除跟底、停掉回底滑行并冻结回合锚定。
+func releaseTranscriptFollow(
+	vp *state.TranscriptViewport,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	followReleasedSig *ui.Signal[bool],
+	followReleaseGen *uint64,
+	clearResizeLock, bumpWindow func(),
+) {
+	if clearResizeLock != nil {
+		clearResizeLock()
+	}
+	if followReleaseGen != nil {
+		*followReleaseGen++
+	}
+	vp.PendingScrollToEnd = false
+	kit.SetSignalIfChanged(followReleasedSig, true)
+	listEl.ScrollTo(-1, 0)
+	listEl.HoldPlace()
+	needBump := freezeTurnAnchorOnUserScroll(vp)
+	if vp.Returning {
+		vp.Returning = false
+		needBump = true
+	}
+	if needBump && bumpWindow != nil {
+		bumpWindow()
+	}
+}
+
+// syncDragSelectScroll 在划选边缘自动滚绕过 wrap.OnScroll 直接推进列表时，解锁宽度锚点并在向上拖选时同步释放流式跟底。
+func syncDragSelectScroll(selectHost ui.Element, curY, prevY float32, clearResizeLock, releaseFollow func()) bool {
+	if curY == prevY || !ui.Untrack(selectHost.Selecting) {
+		return false
+	}
+	if clearResizeLock != nil {
+		clearResizeLock()
+	}
+	if curY < prevY-0.5 && releaseFollow != nil {
+		releaseFollow()
+		return true
+	}
+	return false
+}

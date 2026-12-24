@@ -156,11 +156,27 @@ func (s *subagentsService) handleTaskResume(
 	if task.ParentSessionID != "" && task.ParentSessionID != parentID {
 		return errorToolResult("cannot resume a subagent task belonging to another parent session"), nil
 	}
-	if task.IsProviderNative() || strings.TrimSpace(task.ChildSessionID) == "" {
+	if task.IsProviderNative() {
 		return errorToolResult(fmt.Sprintf("subagent task %q has no resumable local child session", task.ID)), nil
 	}
-	if task.State.IsActive() {
-		return errorToolResult(fmt.Sprintf("subagent task %q is still %s", task.ID, task.State)), nil
+	extraPrompt := strings.TrimSpace(in.Prompt)
+	// 四态路由 1（排队态）：原地追加指令至待跑队列与 TaskLedger，不拆出第 2 条任务也不额外占槽。
+	if task.State == pluginapi.CollabTaskStateQueued {
+		if res, handled := s.tryAppendQueuedResume(ctx, host, parentID, task, extraPrompt); handled {
+			return res, nil
+		}
+		// 若排队项在并发瞬间恰好出队进入 running，重查最新快照无缝落入运行态插话分支。
+		if latest, ok := s.lookupTaskByRef(ctx, host, parentID, task.ID); ok {
+			task = latest
+		}
+	}
+	if strings.TrimSpace(task.ChildSessionID) == "" {
+		return errorToolResult(fmt.Sprintf("subagent task %q has no resumable local child session", task.ID)), nil
+	}
+	// 四态路由 2（运行态）：经非人类 Steer 通道实时注入补充指令，不重复占用第 2 个 MaxRunning 槽位；
+	// 卡审批态由宿主拒绝返回明确提示；若抵达瞬间子会话已空闲，宿主自动无缝退化为续跑开轮（Steered=false）。
+	if task.State == pluginapi.CollabTaskStateRunning {
+		return s.steerRunningTask(ctx, host, run, parentID, cwd, task, in, extraPrompt)
 	}
 
 	role, ok := s.resolveRole(ctx, host, run.Call.CallID, parentID, firstNonEmpty(cwd, task.CWD), task.Agent)
@@ -224,6 +240,101 @@ func (s *subagentsService) handleTaskResume(
 	return s.buildTaskToolResult(host, snap, fmt.Sprintf("Resumed subagent @%s (%s, session %s).", role.Name, snap.ID, snap.ChildSessionID)), nil
 }
 
+func (s *subagentsService) tryAppendQueuedResume(
+	ctx context.Context,
+	host *pluginsdk.Host,
+	parentID string,
+	task pluginapi.CollabTaskSnapshot,
+	extraPrompt string,
+) (pluginapi.ToolResult, bool) {
+	updatedPrompt, inQueue := s.appendQueuedPrompt(parentID, task.ID, extraPrompt)
+	if host != nil {
+		up, err := host.Subsessions().UpdateTask(ctx, pluginapi.SubsessionUpdateTaskRequest{
+			TaskID:          task.ID,
+			ParentSessionID: parentID,
+			AppendPrompt:    extraPrompt,
+		})
+		if err != nil {
+			if !inQueue {
+				return pluginapi.ToolResult{}, false
+			}
+			// 内存队列尚未启动但宿主账本已变更时回退同步内存项。
+		} else if up.Task.ID != "" {
+			task = up.Task
+		}
+	} else if !inQueue {
+		return pluginapi.ToolResult{}, false
+	}
+	if updatedPrompt != "" && strings.TrimSpace(task.Prompt) == "" {
+		task.Prompt = updatedPrompt
+	}
+	task.UpdatedAt = s.nowMs()
+	s.cacheTaskSnapshot(task)
+	s.refreshSessionSurfaces(ctx, host, parentID)
+	return s.buildTaskToolResult(host, task, fmt.Sprintf("Appended instructions to queued subagent @%s (%s).", firstNonEmpty(task.Agent, "agent"), task.ID)), true
+}
+
+func (s *subagentsService) steerRunningTask(
+	ctx context.Context,
+	host *pluginsdk.Host,
+	run pluginsdk.ToolRun,
+	parentID, cwd string,
+	task pluginapi.CollabTaskSnapshot,
+	in taskToolInput,
+	extraPrompt string,
+) (pluginapi.ToolResult, error) {
+	if host == nil {
+		return errorToolResult("failed to steer subagent: host transport is not initialized"), nil
+	}
+	resp, err := host.Subsessions().Start(ctx, pluginapi.SubsessionStartRequest{
+		SessionID:      task.ChildSessionID,
+		Prompt:         extraPrompt,
+		Model:          firstNonEmpty(in.Model, task.Model),
+		ThinkingEffort: firstNonEmpty(in.Thinking, task.Thinking),
+		IsContinue:     true,
+		TaskID:         task.ID,
+		Steer:          true,
+	})
+	if err != nil {
+		return errorToolResult("failed to steer subagent: " + err.Error()), nil
+	}
+	if resp.Steered {
+		task.UpdatedAt = s.nowMs()
+		s.cacheTaskSnapshot(task)
+		s.refreshSessionSurfaces(ctx, host, parentID)
+		return s.buildTaskToolResult(host, task, fmt.Sprintf("Steered running subagent @%s (%s, session %s).", firstNonEmpty(task.Agent, "agent"), task.ID, task.ChildSessionID)), nil
+	}
+	// 竞态无缝收敛：送达瞬间子会话刚结束并已由宿主按续跑重开新轮，清零本地旧产物并登记活跃运行。
+	role, ok := s.resolveRole(ctx, host, run.Call.CallID, parentID, firstNonEmpty(cwd, task.CWD), task.Agent)
+	if !ok {
+		role = fallbackReadOnlyRole(task.Agent)
+	}
+	model, thinking := s.effectiveModelAndThinking(role, firstNonEmpty(in.Model, task.Model), firstNonEmpty(in.Thinking, task.Thinking))
+	s.mu.Lock()
+	epoch := s.parentEpoch[parentID]
+	if !slices.Contains(s.runningByPar[parentID], task.ID) {
+		s.runningByPar[parentID] = append(s.runningByPar[parentID], task.ID)
+	}
+	s.mu.Unlock()
+	item := &queuedTask{
+		TaskID:          task.ID,
+		ParentSessionID: parentID,
+		ToolCallID:      strings.TrimSpace(run.Call.CallID),
+		ResumeSessionID: task.ChildSessionID,
+		Role:            role.Clone(),
+		Description:     firstNonEmpty(in.Description, task.Description, "@"+role.Name),
+		Prompt:          extraPrompt,
+		CWD:             firstNonEmpty(cwd, task.CWD),
+		Model:           model,
+		Thinking:        thinking,
+		Epoch:           epoch,
+		CreatedAt:       s.nowMs(),
+	}
+	snap := s.finalizeResumedSnapshot(ctx, host, item, task)
+	s.refreshSessionSurfaces(ctx, host, parentID)
+	return s.buildTaskToolResult(host, snap, fmt.Sprintf("Resumed subagent @%s (%s, session %s).", role.Name, snap.ID, snap.ChildSessionID)), nil
+}
+
 func (s *subagentsService) handleStopSubagentTool(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 	if err := s.waitReady(ctx); err != nil {
 		return pluginapi.ToolResult{}, err
@@ -270,6 +381,9 @@ func (s *subagentsService) handleYieldTool(ctx context.Context, run pluginsdk.To
 	}
 
 	role := active.Role
+	if !role.HasOutputSchema() && !active.Salvage {
+		return errorToolResult(fmt.Sprintf("tool %q is only enabled for structured-output or checkpoint-salvage subagents", ToolYield)), nil
+	}
 	schema := role.OutputSchema
 	if active.Salvage && !role.HasOutputSchema() {
 		schema = HandoffSchemaJSON

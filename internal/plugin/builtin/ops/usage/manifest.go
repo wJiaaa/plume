@@ -7,7 +7,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// normalizeIdentity 对缺省的发行身份字段补齐默认内置 ID、版本与 v2.11 协议范围。
+// normalizeIdentity 对缺省的发行身份字段补齐默认内置 ID、版本与 v2.13 协议范围。
 func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 	if strings.TrimSpace(id.ID) == "" {
 		id.ID = PluginID
@@ -16,7 +16,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }

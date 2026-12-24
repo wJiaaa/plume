@@ -1,4 +1,4 @@
-// export_sqlite.go 实现单会话/整库原子 SQLite 导出及可读 Markdown 文档导出。
+// export_sqlite.go 实现单会话/会话树脱敏/整库原子 SQLite 导出及可读 Markdown 文档导出。
 package session
 
 import (
@@ -14,47 +14,70 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/redact"
 	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
-// ExportSessionSQLite 将单个会话及其消息、排队、活跃草稿（drafts/draft_chunks）、媒体引用、原生界面块状态与 spend 账本原子导出到独立 SQLite 文件。
+// TreeExportOptions 控制会话树导出时的脱敏与家目录匿名化策略。
+type TreeExportOptions struct {
+	Redact  bool
+	HomeDir string
+}
+
+// RelatedSessionRef 描述与当前根会话通过派生或分叉关联的独立顶层会话索引信息。
+type RelatedSessionRef struct {
+	ID        string `json:"id"`
+	Relation  string `json:"relation"`
+	Title     string `json:"title,omitempty"`
+	Owner     string `json:"owner,omitempty"`
+	UpdatedAt int64  `json:"updatedAt,omitempty"`
+}
+
+// ExportedSessionSnapshot 汇总单条已导出会话（主会话、子智能体或侧边聊天）的统计与合并调用轨迹。
+type ExportedSessionSnapshot struct {
+	Summary       Summary       `json:"summary"`
+	Context       ContextRecord `json:"context"`
+	RecordsCount  int           `json:"recordsCount"`
+	TraceCount    int           `json:"traceCount"`
+	QueueCount    int           `json:"queueCount"`
+	HasDraft      bool          `json:"hasDraft"`
+	SpendCount    int           `json:"spendCount"`
+	SpendTotalUSD float64       `json:"spendTotalUsd"`
+	Timeline      []TraceEvent  `json:"-"`
+}
+
+// TreeExportResult 返回一次原子会话树导出产出的根会话、全量成员快照、关联顶层引用及媒体元数据计数。
+type TreeExportResult struct {
+	RequestedSessionID string
+	RootSessionID      string
+	Sessions           []ExportedSessionSnapshot
+	RelatedSessions    []RelatedSessionRef
+	MediaAssetsCount   int
+	MediaLineageCount  int
+}
+
+// ExportSessionSQLite 将目标会话及其全部 parent_id 真子会话树（侧聊、子智能体等）连同各自的上下文、
+// 消息、遥测轨迹、排队、活跃草稿、媒体元数据、原生界面块状态与 spend 账本原子导出到独立 SQLite 文件；
+// 无父子归属的同级及独立派生会话严格隔离不导出。
 func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath string) error {
 	if err := s.eng.ProtectSourcePath(dstPath); err != nil {
 		return err
 	}
-
 	var (
-		summary  Summary
-		records  []Record
-		queue    []QueueItem
-		draftRow *rawDraftRow
-		spends   []SpendRecord
-		uiStates []rawNativeUIStateRow
+		payloads []sessionExportPayload
+		assets   []rawMediaAssetRow
+		lineage  []MediaLineageEdge
 	)
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		if s.drafts != nil {
-			if ferr := s.flushDraftLocked(ctx, rw, sessionID); ferr != nil {
-				return fmt.Errorf("session: flush draft before export: %w", ferr)
-			}
-		}
-		var rerr error
-		if summary, _, rerr = readSummaryOn(ctx, rw, sessionID); rerr != nil {
+		treeIDs, rerr := listTreeSessionIDsOn(ctx, rw, sessionID)
+		if rerr != nil {
 			return rerr
 		}
-		if records, rerr = recordsOn(ctx, rw, sessionID); rerr != nil {
-			return rerr
+		if len(treeIDs) == 0 {
+			return ErrSessionNotFound
 		}
-		if queue, rerr = listQueueOn(ctx, rw, sessionID); rerr != nil {
-			return rerr
-		}
-		if draftRow, rerr = readRawDraftOn(ctx, rw, sessionID); rerr != nil {
-			return rerr
-		}
-		if uiStates, rerr = readRawNativeUIStatesOn(ctx, rw, sessionID); rerr != nil {
-			return rerr
-		}
-		spends, rerr = listSpendOn(ctx, rw, sessionID)
+		payloads, assets, lineage, rerr = s.readExportPayloadsLocked(ctx, rw, treeIDs)
 		return rerr
 	})
 	if err != nil {
@@ -63,8 +86,112 @@ func (s *Store) ExportSessionSQLite(ctx context.Context, sessionID, dstPath stri
 		}
 		return err
 	}
+	return writeSessionPayloadsSQLite(ctx, dstPath, payloads, assets, lineage)
+}
 
-	return writeSingleSessionSQLite(ctx, dstPath, summary, records, queue, draftRow, spends, uiStates)
+// ExportSessionTreeSQLite 自动归一到根会话，将主会话及全部直接子会话（含子智能体、侧边聊天等）
+// 与其上下文、消息、遥测轨迹、排队、草稿、媒体元数据及 spend 账本原子导出到独立 SQLite 文件。
+// 当 opts.Redact 为 true 时，所有导出文本与 JSON 字段均在落盘前执行密钥脱敏与家目录路径匿名化，
+// 并返回已同步脱敏的快照与合并轨迹供诊断包复用。
+func (s *Store) ExportSessionTreeSQLite(
+	ctx context.Context,
+	sessionID, dstPath string,
+	opts TreeExportOptions,
+) (TreeExportResult, error) {
+	if err := s.eng.ProtectSourcePath(dstPath); err != nil {
+		return TreeExportResult{}, err
+	}
+	var (
+		rootID   string
+		payloads []sessionExportPayload
+		assets   []rawMediaAssetRow
+		lineage  []MediaLineageEdge
+		related  []RelatedSessionRef
+	)
+	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		var rerr error
+		rootID, rerr = readRootSessionIDOn(ctx, rw, sessionID)
+		if rerr != nil {
+			return rerr
+		}
+		treeIDs, rerr := listTreeSessionIDsOn(ctx, rw, rootID)
+		if rerr != nil {
+			return rerr
+		}
+		if len(treeIDs) == 0 {
+			return ErrSessionNotFound
+		}
+		payloads, assets, lineage, rerr = s.readExportPayloadsLocked(ctx, rw, treeIDs)
+		if rerr != nil {
+			return rerr
+		}
+		related, rerr = listRelatedSessionRefsOn(ctx, rw, rootID)
+		return rerr
+	})
+	if err != nil {
+		if errors.Is(err, sqlitedb.ErrClosed) {
+			return TreeExportResult{}, errors.New("session: store is closed")
+		}
+		return TreeExportResult{}, err
+	}
+
+	// 脱敏、轨迹投影与目标库写盘均在写锁外执行，避免导出阻塞在线轮次写库。
+	if opts.Redact {
+		for i := range payloads {
+			if err := redactSessionPayload(&payloads[i], opts.HomeDir); err != nil {
+				return TreeExportResult{}, err
+			}
+		}
+		for i := range assets {
+			assets[i] = redactMediaAssetRow(assets[i], opts.HomeDir)
+		}
+		for i := range related {
+			related[i].Title = redact.TextWithHome(related[i].Title, opts.HomeDir)
+		}
+	}
+
+	if err := writeSessionPayloadsSQLite(ctx, dstPath, payloads, assets, lineage); err != nil {
+		return TreeExportResult{}, err
+	}
+
+	result := TreeExportResult{
+		RequestedSessionID: sessionID,
+		RootSessionID:      rootID,
+		Sessions:           make([]ExportedSessionSnapshot, 0, len(payloads)),
+		RelatedSessions:    related,
+		MediaAssetsCount:   len(assets),
+		MediaLineageCount:  len(lineage),
+	}
+	for _, p := range payloads {
+		var ctxRec ContextRecord
+		if strings.TrimSpace(p.rawContext) != "" {
+			_ = json.Unmarshal([]byte(p.rawContext), &ctxRec)
+		}
+		var spendUSD float64
+		for _, sp := range p.spends {
+			spendUSD += sp.Cost
+		}
+		rawTrace := decodeRawTraceRows(p.summary.ID, p.traceRows)
+		timeline, _ := projectRecordsAndTrace(
+			p.summary.ID,
+			strings.TrimSpace(p.summary.HarnessID),
+			p.summary.UpdatedAt,
+			p.records,
+			rawTrace,
+		)
+		result.Sessions = append(result.Sessions, ExportedSessionSnapshot{
+			Summary:       p.summary,
+			Context:       ctxRec,
+			RecordsCount:  len(p.records),
+			TraceCount:    len(p.traceRows),
+			QueueCount:    len(p.queue),
+			HasDraft:      p.draft != nil,
+			SpendCount:    len(p.spends),
+			SpendTotalUSD: spendUSD,
+			Timeline:      timeline,
+		})
+	}
+	return result, nil
 }
 
 // ExportAllSQLite 将整个会话库（含 sessions/records/queue/media_refs/drafts/draft_chunks/spend 及已删会话账本）
@@ -85,15 +212,86 @@ func (s *Store) ExportAllSQLite(ctx context.Context, dstPath string) error {
 	return err
 }
 
-func writeSingleSessionSQLite(
+func (s *Store) readExportPayloadsLocked(
+	ctx context.Context,
+	rw *sqlitedb.DB,
+	sessionIDs []string,
+) ([]sessionExportPayload, []rawMediaAssetRow, []MediaLineageEdge, error) {
+	payloads := make([]sessionExportPayload, 0, len(sessionIDs))
+	objIDSet := make(map[string]bool)
+	for _, sid := range sessionIDs {
+		if s.drafts != nil {
+			if ferr := s.flushDraftLocked(ctx, rw, sid); ferr != nil {
+				return nil, nil, nil, fmt.Errorf("session: flush draft before export: %w", ferr)
+			}
+		}
+		var p sessionExportPayload
+		var err error
+		if p.summary, _, err = readSummaryOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.rawContext, err = readRawContextOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.records, err = recordsOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.queue, err = listQueueOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.draft, err = readRawDraftOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.uiStates, err = readRawNativeUIStatesOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.spends, err = listSpendOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.traceRows, err = readRawTraceEventRowsOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		if p.mediaRefs, err = readRawMediaRefsOn(ctx, rw, sid); err != nil {
+			return nil, nil, nil, err
+		}
+		for _, ref := range p.mediaRefs {
+			objIDSet[ref.ObjectID] = true
+		}
+		for _, rec := range p.records {
+			for _, item := range extractMediaRefs(rec.Message) {
+				objIDSet[item.objectID] = true
+			}
+		}
+		payloads = append(payloads, p)
+	}
+	objIDs := make([]string, 0, len(objIDSet))
+	for oid := range objIDSet {
+		objIDs = append(objIDs, oid)
+	}
+	assets, err := readRawMediaAssetsForExportOn(ctx, rw, sessionIDs, objIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, a := range assets {
+		objIDSet[a.objectID] = true
+	}
+	allAssetIDs := make([]string, 0, len(objIDSet))
+	for oid := range objIDSet {
+		allAssetIDs = append(allAssetIDs, oid)
+	}
+	lineage, err := readRawMediaLineageForExportOn(ctx, rw, allAssetIDs)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return payloads, assets, lineage, nil
+}
+
+func writeSessionPayloadsSQLite(
 	ctx context.Context,
 	dstPath string,
-	summary Summary,
-	records []Record,
-	queue []QueueItem,
-	draft *rawDraftRow,
-	spends []SpendRecord,
-	uiStates []rawNativeUIStateRow,
+	payloads []sessionExportPayload,
+	assets []rawMediaAssetRow,
+	lineage []MediaLineageEdge,
 ) error {
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
 		return err
@@ -115,55 +313,111 @@ func writeSingleSessionSQLite(
 		return e
 	}
 
-	insert, err := insertSummaryStatement(summary, nil)
-	if err != nil {
-		return failOut(err)
-	}
-	stmts := make([]sqlitedb.Statement, 0, 1+len(records)+len(queue)+len(spends)+len(uiStates)+4)
-	stmts = append(stmts, insert)
-	for _, r := range records {
-		msgBody, merr := marshalRecordBody(r)
-		if merr != nil {
-			return failOut(merr)
+	var stmts []sqlitedb.Statement
+	for _, p := range payloads {
+		var ctxArg any
+		if strings.TrimSpace(p.rawContext) != "" {
+			ctxArg = p.rawContext
 		}
-		stmts = append(stmts, sqlitedb.Statement{
-			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
-			Args: []any{summary.ID, r.Seq, string(msgBody)},
-		})
-		stmts = appendMediaRefInserts(stmts, summary.ID, r.Message, summary.UpdatedAt)
-	}
-	for i, q := range queue {
-		qBody, qerr := json.Marshal(q)
-		if qerr != nil {
-			return failOut(qerr)
+		insert, ierr := insertSummaryStatement(p.summary, ctxArg)
+		if ierr != nil {
+			return failOut(ierr)
 		}
-		stmts = append(stmts, sqlitedb.Statement{
-			SQL:  "INSERT INTO queue (id, session_id, seq, body, created_at) VALUES (?, ?, ?, ?, ?)",
-			Args: []any{q.ID, summary.ID, i, string(qBody), q.CreatedAt},
-		})
-	}
-	if draft != nil {
-		stmts = append(stmts, sqlitedb.Statement{
-			SQL:  "INSERT INTO drafts (session_id, head, updated_at) VALUES (?, ?, ?)",
-			Args: []any{summary.ID, draft.head, draft.updatedAt},
-		})
-		for _, c := range draft.chunks {
+		stmts = append(stmts, insert)
+		for i, r := range p.records {
+			var bodyStr string
+			if i < len(p.recordJSONs) && p.recordJSONs[i] != "" {
+				bodyStr = p.recordJSONs[i]
+			} else {
+				msgBody, merr := marshalRecordBody(r)
+				if merr != nil {
+					return failOut(merr)
+				}
+				bodyStr = string(msgBody)
+			}
 			stmts = append(stmts, sqlitedb.Statement{
-				SQL:  "INSERT INTO draft_chunks (session_id, n, body) VALUES (?, ?, ?)",
-				Args: []any{summary.ID, c.n, c.body},
+				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
+				Args: []any{p.summary.ID, r.Seq, bodyStr},
+			})
+			stmts = appendMediaRefInserts(stmts, p.summary.ID, r.Message, p.summary.UpdatedAt)
+		}
+		for _, ref := range p.mediaRefs {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL: `INSERT INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, ?, ?)
+					ON CONFLICT(scope, object_id) DO UPDATE SET
+						mime = CASE WHEN excluded.mime != '' THEN excluded.mime ELSE media_refs.mime END`,
+				Args: []any{p.summary.ID, ref.ObjectID, ref.MIME, ref.CreatedAt},
+			})
+		}
+		for i, q := range p.queue {
+			var qStr string
+			if i < len(p.queueJSONs) && p.queueJSONs[i] != "" {
+				qStr = p.queueJSONs[i]
+			} else {
+				qBody, qerr := json.Marshal(q)
+				if qerr != nil {
+					return failOut(qerr)
+				}
+				qStr = string(qBody)
+			}
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  "INSERT INTO queue (id, session_id, seq, body, created_at) VALUES (?, ?, ?, ?, ?)",
+				Args: []any{q.ID, p.summary.ID, i, qStr, q.CreatedAt},
+			})
+		}
+		if p.draft != nil {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  "INSERT INTO drafts (session_id, head, updated_at) VALUES (?, ?, ?)",
+				Args: []any{p.summary.ID, p.draft.head, p.draft.updatedAt},
+			})
+			for _, c := range p.draft.chunks {
+				stmts = append(stmts, sqlitedb.Statement{
+					SQL:  "INSERT INTO draft_chunks (session_id, n, body) VALUES (?, ?, ?)",
+					Args: []any{p.summary.ID, c.n, c.body},
+				})
+			}
+		}
+		for _, sp := range p.spends {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  insertSpendSQL,
+				Args: spendArgs(sp),
+			})
+		}
+		for _, st := range p.uiStates {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?)",
+				Args: []any{p.summary.ID, st.blockKey, st.stateJSON, st.updatedAt},
+			})
+		}
+		for _, tr := range p.traceRows {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL: `INSERT INTO trace_events
+					(session_id, seq, turn, record_seq, at, engine_id, source, status, call_id, request_id, body)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				Args: []any{
+					p.summary.ID, tr.seq, tr.turn, tr.recordSeq, tr.at,
+					tr.engineID, tr.source, tr.status, tr.callID, tr.requestID, tr.body,
+				},
 			})
 		}
 	}
-	for _, sp := range spends {
+	for _, a := range assets {
 		stmts = append(stmts, sqlitedb.Statement{
-			SQL:  insertSpendSQL,
-			Args: spendArgs(sp),
+			SQL: `INSERT OR REPLACE INTO media_assets
+				(object_id, scope, kind, source, mime, width, height, size,
+				 session_id, call_id, title, prompt, model, aspect_ratio, batch_index, extra_json, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			Args: []any{
+				a.objectID, a.scope, a.kind, a.source, a.mime, a.width, a.height, a.size,
+				a.sessionID, a.callID, a.title, a.prompt, a.model, a.aspectRatio, a.batchIndex, a.extraJSON,
+				a.createdAt, a.updatedAt,
+			},
 		})
 	}
-	for _, st := range uiStates {
+	for _, edge := range lineage {
 		stmts = append(stmts, sqlitedb.Statement{
-			SQL:  "INSERT INTO native_ui_states (session_id, block_key, state_json, updated_at) VALUES (?, ?, ?, ?)",
-			Args: []any{summary.ID, st.blockKey, st.stateJSON, st.updatedAt},
+			SQL:  "INSERT OR IGNORE INTO media_lineage (parent_id, child_id, relation, created_at) VALUES (?, ?, ?, ?)",
+			Args: []any{edge.ParentID, edge.ChildID, edge.Relation, edge.CreatedAt},
 		})
 	}
 
@@ -345,8 +599,17 @@ func writeExportDeliveryBlock(b *strings.Builder, rec Record) {
 
 func formatDeliveryExportHeading(rec Record) string {
 	if rec.Peer != nil {
-		if from := cmp.Or(strings.TrimSpace(rec.Peer.FromLabel), strings.TrimSpace(rec.Peer.FromSessionID)); from != "" {
-			return "后台送达 · 来自 " + from
+		var senders []string
+		seen := make(map[string]bool, len(rec.Peer.Letters))
+		for _, l := range rec.Peer.Letters {
+			from := cmp.Or(strings.TrimSpace(l.FromLabel), strings.TrimSpace(l.FromSessionID))
+			if from != "" && !seen[from] {
+				seen[from] = true
+				senders = append(senders, from)
+			}
+		}
+		if len(senders) > 0 {
+			return "后台送达 · 来自 " + strings.Join(senders, "、")
 		}
 		return "后台送达 · 会话来信"
 	}

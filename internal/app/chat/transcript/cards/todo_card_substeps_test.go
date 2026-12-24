@@ -53,11 +53,11 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	// 构造真实并发场景：第 1 步执行 3 个探索工具后完结；第 2 步并发派发 7 个多智能体工具 + 3 个混排工具 = 10 条。
 	agentCalls := []*state.ToolCallEntry{
 		{Id: "ag-1", Name: "task", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "router", "description": "实现路由限流中间件"})},
-		{Id: "ag-2", Name: "mcp__plume__task", Done: true, DurationMs: 4200, Input: mustJSON(map[string]any{"subagent_type": "storage", "description": "实现令牌桶存储层"})},
-		{Id: "ag-3", Name: "mcp__plume_direct__task", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "metrics", "description": "接入指标与监控上报"})},
-		{Id: "ag-4", Name: "mcp__plume-direct__task", Done: false, Summary: "", PartialInput: `{"subagent_type":"config","description":"解析动态配额配置`},
+		{Id: "ag-2", Name: "plume.subagents/task", Done: true, DurationMs: 4200, Input: mustJSON(map[string]any{"subagent_type": "storage", "description": "实现令牌桶存储层"})},
+		{Id: "ag-3", Name: "plume.subagents/task", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "metrics", "description": "接入指标与监控上报"})},
+		{Id: "ag-4", Name: "plume.subagents/task", Done: false, Summary: "", PartialInput: `{"subagent_type":"config","description":"解析动态配额配置`},
 		{Id: "ag-5", Name: "subagent", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "docs", "description": "补充 OpenAPI 限流文档"})},
-		{Id: "ag-6", Name: "spawn_session", Done: true, DurationMs: 2100, Input: mustJSON(map[string]any{"title": "独立压测基准脚本"})},
+		{Id: "ag-6", Name: "plume.spawn-session/spawn_session", Done: true, DurationMs: 2100, Input: mustJSON(map[string]any{"title": "独立压测基准脚本"})},
 		{Id: "ag-7", Name: "task", Done: false, Summary: "", Input: mustJSON(map[string]any{"subagent_type": "audit", "description": "审查并发锁与边界条件"})},
 	}
 	step2Tools := append([]*state.ToolCallEntry{

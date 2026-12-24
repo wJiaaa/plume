@@ -77,6 +77,15 @@ func TestToolProgressStreamAndClassifiedErrors(t *testing.T) {
 	if det.RevisedPrompt != "detailed misty harbor" || det.Items[0].Width != 1536 || det.Items[0].Height != 1024 {
 		t.Fatalf("expected revisedPrompt and shot dimensions propagated, got %+v", det)
 	}
+	if len(outcome.Result.ShownImages) != 0 {
+		t.Fatalf("expected empty ShownImages to avoid duplicate prompt/URI notes when Images is populated, got %+v", outcome.Result.ShownImages)
+	}
+	if !strings.Contains(outcome.Result.Content, "1536×1024") {
+		t.Fatalf("expected generated pixel dimensions in Content, got %q", outcome.Result.Content)
+	}
+	if !strings.Contains(outcome.Result.Instructions, "media://") || !strings.Contains(outcome.Result.Instructions, "ls/read/glob/grep") {
+		t.Fatalf("expected contract guidance in Instructions, got %q", outcome.Result.Instructions)
+	}
 
 	// 验证三类结构化错误分类端到端通过 image_generate 返回 ErrorInfo。
 	errCases := []struct {

@@ -222,10 +222,10 @@ func DecodeToolResult(raw json.RawMessage) (ToolResult, error) {
 	return tr, nil
 }
 
-// DecodeHookEvent 严格解码并校验 v2 hook.event 通知或请求载荷。
+// DecodeHookEvent 严格解码并校验 v2.12 hook.event 异步通知载荷（强制要求非空 sessionId）。
 func DecodeHookEvent(raw json.RawMessage) (HookEvent, error) {
-	optKeys := []string{"sessionId", "turnId", "outcome", "error", "payload"}
-	root, err := parseWireObject(raw, CodeInvalidArgument, "hook.event", []string{"name", "eventId"}, optKeys)
+	optKeys := []string{"turnId", "outcome", "error", "payload"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "hook.event", []string{"name", "eventId", "sessionId"}, optKeys)
 	if err != nil {
 		return HookEvent{}, err
 	}
@@ -233,7 +233,7 @@ func DecodeHookEvent(raw json.RawMessage) (HookEvent, error) {
 	ev := HookEvent{
 		Name:      EventHook(r.ReqStr("name")),
 		EventID:   r.ReqStr("eventId"),
-		SessionID: r.OptStr("sessionId"),
+		SessionID: r.ReqStr("sessionId"),
 		TurnID:    r.OptStr("turnId"),
 		Outcome:   HookOutcome(r.OptStr("outcome")),
 		Error:     r.OptStr("error"),
@@ -246,6 +246,70 @@ func DecodeHookEvent(raw json.RawMessage) (HookEvent, error) {
 		return HookEvent{}, err
 	}
 	return ev, nil
+}
+
+// DecodeHostCallbackRequest 严格解码并校验 v2.12 host.callback 定向回调请求载荷。
+func DecodeHostCallbackRequest(raw json.RawMessage) (HostCallbackRequest, error) {
+	optKeys := []string{"sessionId", "turnId", "payload"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "host.callback", []string{"name", "eventId"}, optKeys)
+	if err != nil {
+		return HostCallbackRequest{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	req := HostCallbackRequest{
+		Name:      HostCallback(r.ReqStr("name")),
+		EventID:   r.ReqStr("eventId"),
+		SessionID: r.OptStr("sessionId"),
+		TurnID:    r.OptStr("turnId"),
+		Payload:   r.RawMax("payload", false, false, MaxPayloadBytes),
+	}
+	if r.Err != nil {
+		return HostCallbackRequest{}, NewError(CodeInvalidArgument, "host.callback: "+r.Err.Error())
+	}
+	if err := req.Validate(); err != nil {
+		return HostCallbackRequest{}, err
+	}
+	return req, nil
+}
+
+var liveFrameOptKeys = []string{
+	"seq", "turnId", "stepIndex", "streamGen", "reset", "gap",
+	"running", "done", "active", "waitingCount", "activeTools", "activeToolsTotal",
+	"retry", "startedAtMs", "finishedAtMs", "observedAtMs", "textDelta",
+}
+
+// DecodeSessionLiveFrame 严格解码并校验 v2.12 session.live 实时运行态帧（整帧限制 <= 256 KiB）。
+func DecodeSessionLiveFrame(raw json.RawMessage) (SessionLiveFrame, error) {
+	if len(raw) == 0 || len(raw) > MaxPayloadBytes {
+		return SessionLiveFrame{}, NewError(CodeInvalidArgument, "session.live frame must be non-empty and within 256 KiB")
+	}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "session.live", []string{"sessionId", "phase"}, liveFrameOptKeys)
+	if err != nil {
+		return SessionLiveFrame{}, err
+	}
+	if tn := root.Get("activeTools"); tn != nil {
+		if tn.Kind != strictjson.KindArray {
+			return SessionLiveFrame{}, NewError(CodeInvalidArgument, "session.live activeTools must be an array")
+		}
+		for _, elem := range tn.Elems {
+			if err := elem.CheckObjectFields([]string{"callId", "name", "status"}, []string{"summary"}); err != nil {
+				return SessionLiveFrame{}, NewError(CodeInvalidArgument, "session.live activeTools: "+err.Error())
+			}
+		}
+	}
+	if rn := root.Get("retry"); rn != nil {
+		if err := rn.CheckObjectFields([]string{"attempt"}, []string{"maxAttempts", "delayMs", "reason"}); err != nil {
+			return SessionLiveFrame{}, NewError(CodeInvalidArgument, "session.live retry: "+err.Error())
+		}
+	}
+	var out SessionLiveFrame
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return SessionLiveFrame{}, NewError(CodeInvalidArgument, "session.live: "+err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return SessionLiveFrame{}, err
+	}
+	return out, nil
 }
 
 // DecodeHookInterceptRequest 严格解码 hook.intercept 请求载荷。
@@ -262,9 +326,13 @@ func DecodeHookInterceptRequest(raw json.RawMessage) (HookInterceptRequest, erro
 	if r.Err != nil {
 		return HookInterceptRequest{}, NewError(CodeInvalidArgument, "hook.intercept: "+r.Err.Error())
 	}
-	validPhase := out.Phase == PhaseBefore || out.Phase == PhaseAfter || (out.Phase == PhasePrompt && out.Hook == InterceptToolApprove)
-	if !ValidInterceptorHook(out.Hook) || !validPhase {
+	if !ValidInterceptorWirePhase(out.Hook, out.Phase) {
 		return HookInterceptRequest{}, NewError(CodeInvalidArgument, "invalid hook.intercept hook or phase")
+	}
+	if out.Hook == InterceptModelContext {
+		if _, err := DecodeModelContextView(out.Payload); err != nil {
+			return HookInterceptRequest{}, err
+		}
 	}
 	return out, nil
 }

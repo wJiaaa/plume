@@ -71,7 +71,7 @@ func (a *app) wirePluginOpsHosts() {
 		SubagentTabs:  a.panels.subagentTabs,
 		WorktreeCoord: a.worktreeCoord,
 		PluginRuntime: a.pluginRT.Load,
-		StartTurn:     a.turns.StartTurn,
+		StartTurn:     a.turns.StartTurnAs,
 		Panels: collab.PanelBridge{
 			CurrentScope: func() statewf.PanelOwnerKey { return a.panelCtrl.CurrentScope() },
 			LayoutSnapshot: func(sid string) collab.PanelLayoutSnapshot {

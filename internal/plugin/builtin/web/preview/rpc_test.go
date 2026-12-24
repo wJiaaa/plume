@@ -155,66 +155,89 @@ func TestModelContextDirtyStateInjection(t *testing.T) {
 		plugintest.WithCapabilityHandler(pluginapi.CapWebPreview, fake.handleCapability),
 	)
 
-	// 同轮纯 tool_result 续步不消费脏状态，避免破坏前缀缓存。
-	toolStepPayload := json.RawMessage(`{"messages":[{"role":"user","content":[{"type":"tool_result"}]}]}`)
-	toolStepResp, err := h.Intercept(pluginapi.HookInterceptRequest{
-		Hook:      pluginapi.InterceptModelContext,
-		Phase:     pluginapi.PhaseBefore,
-		SessionID: "sess-ctx",
-		Payload:   toolStepPayload,
-	})
-	if err != nil {
-		t.Fatalf("Intercept (tool_result step) failed: %v", err)
-	}
-	var toolStepPatch ModelContextPatch
-	if err := json.Unmarshal(toolStepResp.Patch, &toolStepPatch); err != nil {
-		t.Fatalf("unmarshal patch: %v", err)
-	}
-	if len(toolStepPatch.AddSections) != 1 || toolStepPatch.AddSections[0].ID != promptSectionGuideID {
-		t.Fatalf("expected only guide section on tool_result step, got %+v", toolStepPatch.AddSections)
-	}
-
-	// 新一轮用户消息入口原子取出脏状态并注入 <preview-state-changes>。
-	userPayload := json.RawMessage(`{"messages":[{"role":"user","content":[{"type":"text"}]}]}`)
+	// 新一轮用户消息入口原子取出脏状态并注入 <preview-state-changes>（lifetime=turn）。
+	turn1Payload := json.RawMessage(`{"sessionId":"sess-ctx","turnId":"turn-1"}`)
 	userResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "sess-ctx",
-		Payload:   userPayload,
+		Payload:   turn1Payload,
 	})
 	if err != nil {
-		t.Fatalf("Intercept (user turn) failed: %v", err)
+		t.Fatalf("Intercept (turn 1) failed: %v", err)
 	}
-	var userPatch ModelContextPatch
-	if err := json.Unmarshal(userResp.Patch, &userPatch); err != nil {
-		t.Fatalf("unmarshal user patch: %v", err)
+	userPatch, err := pluginapi.DecodeModelContextPatch(userResp.Patch)
+	if err != nil {
+		t.Fatalf("decode user patch: %v", err)
 	}
-	if len(userPatch.AddSections) != 2 || userPatch.AddSections[1].ID != promptSectionStateChangesID {
-		t.Fatalf("expected guide + state-changes sections, got %+v", userPatch.AddSections)
+	if len(userPatch.Upsert) != 2 || userPatch.Upsert[0].Key != promptSectionGuideID || userPatch.Upsert[1].Key != promptSectionStateChangesID || userPatch.Upsert[1].Lifetime != pluginapi.ContextLifetimeTurn {
+		t.Fatalf("expected guide + turn-scoped state-changes contributions, got %+v", userPatch.Upsert)
 	}
-	injected := userPatch.AddSections[1].Text
+	injected := userPatch.Upsert[1].Text
 	if !strings.Contains(injected, "<preview-state-changes>") ||
 		!strings.Contains(injected, "demo-chart (Live Chart) v3 state:") ||
 		!strings.Contains(injected, `"selected":"Q4"`) {
 		t.Fatalf("unexpected injected state block: %s", injected)
 	}
 
-	// 原子消费后再次调用不再重复注入。
-	secondResp, err := h.Intercept(pluginapi.HookInterceptRequest{
+	// 同轮续步即使有新脏状态也不在同一 TurnID 内重复消费。
+	fake.seedDirty("sess-ctx", pluginapi.PreviewStateChangeView{
+		SnapshotID: "demo-chart",
+		Title:      "Live Chart",
+		State:      json.RawMessage(`{"selected":"Q1"}`),
+		Version:    4,
+	})
+	sameTurnResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "sess-ctx",
-		Payload:   userPayload,
+		Payload:   turn1Payload,
 	})
 	if err != nil {
-		t.Fatalf("second Intercept failed: %v", err)
+		t.Fatalf("Intercept (same turn step 2) failed: %v", err)
 	}
-	var secondPatch ModelContextPatch
-	if err := json.Unmarshal(secondResp.Patch, &secondPatch); err != nil {
-		t.Fatalf("unmarshal second patch: %v", err)
+	sameTurnPatch, err := pluginapi.DecodeModelContextPatch(sameTurnResp.Patch)
+	if err != nil {
+		t.Fatalf("decode same-turn patch: %v", err)
 	}
-	if len(secondPatch.AddSections) != 1 {
-		t.Fatalf("expected drained dirty state not re-injected, got %+v", secondPatch.AddSections)
+	if len(sameTurnPatch.Upsert) != 1 || sameTurnPatch.Upsert[0].Key != promptSectionGuideID {
+		t.Fatalf("expected only guide contribution on same-turn step 2, got %+v", sameTurnPatch.Upsert)
+	}
+
+	// 切到下一轮 TurnID 后再次消费刚产生的脏状态；消费后下一轮无新变更不再重复注入。
+	turn2Payload := json.RawMessage(`{"sessionId":"sess-ctx","turnId":"turn-2"}`)
+	turn2Resp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-ctx",
+		Payload:   turn2Payload,
+	})
+	if err != nil {
+		t.Fatalf("Intercept (turn 2) failed: %v", err)
+	}
+	turn2Patch, err := pluginapi.DecodeModelContextPatch(turn2Resp.Patch)
+	if err != nil {
+		t.Fatalf("decode turn 2 patch: %v", err)
+	}
+	if len(turn2Patch.Upsert) != 2 || !strings.Contains(turn2Patch.Upsert[1].Text, `"selected":"Q1"`) {
+		t.Fatalf("expected turn 2 to drain newly queued dirty change, got %+v", turn2Patch.Upsert)
+	}
+
+	turn3Resp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: "sess-ctx",
+		Payload:   json.RawMessage(`{"sessionId":"sess-ctx","turnId":"turn-3"}`),
+	})
+	if err != nil {
+		t.Fatalf("Intercept (turn 3) failed: %v", err)
+	}
+	turn3Patch, err := pluginapi.DecodeModelContextPatch(turn3Resp.Patch)
+	if err != nil {
+		t.Fatalf("decode turn 3 patch: %v", err)
+	}
+	if len(turn3Patch.Upsert) != 1 {
+		t.Fatalf("expected drained dirty state not re-injected, got %+v", turn3Patch.Upsert)
 	}
 }
 

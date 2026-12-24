@@ -2,19 +2,25 @@
 package turnhost
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 func TestApplyToolDoneRefreshesWorkspaceForExternalDiffAndChanges(t *testing.T) {
@@ -460,4 +466,205 @@ func TestBuildApproverStewardFailClosedAndNoUIRace(t *testing.T) {
 	}
 	close(stopUI)
 	<-uiDone
+}
+
+func TestToolCallIDReconcileUpdatesEntryInPlaceBeforeToolDone(t *testing.T) {
+	app := &state.App{}
+	view := &state.SessionView{Id: "sess-side"}
+	reply := &state.ChatMessage{}
+	view.Messages = []*state.ChatMessage{reply}
+	cur := reply
+
+	cb := BuildTurnCallbacks(CallbackDeps{
+		App:       app,
+		SessionID: view.Id,
+		View:      view,
+		CurReply:  &cur,
+		Update:    func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) {
+			fn()
+		},
+		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+			return &state.ChatMessage{Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnToolUseStart("eng-tmp-1", "plume.side-chat/dispatch_task")
+	cb.OnToolCallIDReconcile("eng-tmp-1", "mcp-call-7")
+	det := json.RawMessage(`{"taskId":"sctask-7","callId":"mcp-call-7","title":"交接主会话"}`)
+	cb.OnToolDone(
+		llm.Content{Type: "tool_use", ID: "mcp-call-7", Name: "plume.side-chat/dispatch_task"},
+		llm.Content{Type: "tool_result", ToolUseID: "mcp-call-7", Name: "plume.side-chat/dispatch_task", Summary: "交接主会话", Details: det},
+	)
+
+	if len(reply.ToolCalls) != 1 {
+		t.Fatalf("expected 1 reconciled ToolCallEntry, got %d", len(reply.ToolCalls))
+	}
+	tc := reply.ToolCalls[0]
+	if tc.Id != "mcp-call-7" || !tc.Done || tc.Summary != "交接主会话" || string(tc.Details) != string(det) {
+		t.Fatalf("reconciled ToolCallEntry mismatch: %+v", tc)
+	}
+}
+
+func TestTurnCallbacksForwardLiveHubAndReconcileToolID(t *testing.T) {
+	ctx := context.Background()
+	pluginRT := pluginruntime.New(t.TempDir(), nil)
+	t.Cleanup(func() { _ = pluginRT.Close(ctx) })
+
+	frameCh := make(chan pluginapi.SessionLiveFrame, 128)
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.turnhost-live-probe",
+			Version:         "1.0.0",
+			DisplayName:     "Turnhost Live Probe",
+			API:             pluginapi.V2_13Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
+			Observe:         pluginapi.StewardObserveAll,
+			ObserveDrafts:   true,
+			Capabilities: []pluginapi.CapabilityGrant{
+				{Name: pluginapi.CapSessionObserveAll},
+				{Name: pluginapi.CapSessionsRead},
+			},
+		},
+		RunStream: func(_ context.Context, in io.Reader, out io.Writer) error {
+			okTrue := true
+			br := bufio.NewReader(in)
+			for {
+				env, err := pluginapi.ReadFrame(br)
+				if err != nil {
+					return err
+				}
+				switch env.Op {
+				case pluginapi.OpHello:
+					req, derr := pluginapi.DecodeHelloRequest(env.Body)
+					if derr != nil {
+						return derr
+					}
+					resp, _ := json.Marshal(pluginapi.HelloResponse{
+						PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
+						Selected: pluginapi.Version{Major: 2, Minor: 13}, Nonce: req.Nonce, Concurrency: req.Concurrency,
+					})
+					if werr := pluginapi.WriteFrame(out, pluginapi.Envelope{
+						V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: resp,
+					}); werr != nil {
+						return werr
+					}
+				case pluginapi.OpPing, pluginapi.OpShutdown:
+					_ = pluginapi.WriteFrame(out, pluginapi.Envelope{
+						V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: json.RawMessage(`{}`),
+					})
+					if env.Op == pluginapi.OpShutdown {
+						return nil
+					}
+				case pluginapi.OpSessionLive:
+					if frame, derr := pluginapi.DecodeSessionLiveFrame(env.Body); derr == nil {
+						frameCh <- frame
+					}
+				}
+			}
+		},
+	}); err != nil {
+		t.Fatalf("register live probe plugin: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && !pluginRT.HasReadyLiveObservers() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !pluginRT.HasReadyLiveObservers() {
+		t.Fatal("timed out waiting for ready live observer")
+	}
+
+	app := &state.App{}
+	view := &state.SessionView{Id: "sess-live-cb"}
+	reply := &state.ChatMessage{}
+	view.Messages = []*state.ChatMessage{reply}
+	cur := reply
+	cb := BuildTurnCallbacks(CallbackDeps{
+		App:       app,
+		Host:      &Host{TurnOps: TurnOps{LiveHub: pluginRT.LiveHub}},
+		SessionID: view.Id,
+		TurnID:    "turn-live-1",
+		View:      view,
+		CurReply:  &cur,
+		Update:    func(fn func()) { fn() },
+		UpdateAndNotify: func(fn func()) {
+			fn()
+		},
+		NewMessage: func(mine bool, text string, _ time.Time) *state.ChatMessage {
+			return &state.ChatMessage{Mine: mine, Text: text}
+		},
+		MarkWaitingRetries: func(*state.ChatMessage, string) {},
+		RecordRetryWaiting: func(*state.ChatMessage, llm.RetryNotice, time.Time) {},
+		RecordTouchedFile:  func(*state.SessionView, string, string, json.RawMessage, string) {},
+	})
+
+	cb.OnStepStart(1, 2)
+	cb.OnThinking("plan step")
+	cb.OnText("draft output")
+	cb.OnToolUseStart("eng-tmp-1", "plume.side-chat/dispatch_task")
+	cb.OnToolStart(llm.Content{ID: "eng-tmp-1", Name: "plume.side-chat/dispatch_task", Input: json.RawMessage(`{"title":"交接"}`)})
+	cb.OnToolCallIDReconcile("eng-tmp-1", "mcp-call-7")
+	cb.OnToolDone(
+		llm.Content{ID: "mcp-call-7", Name: "plume.side-chat/dispatch_task"},
+		llm.Content{ToolUseID: "mcp-call-7", Name: "plume.side-chat/dispatch_task", Summary: "交接主会话"},
+	)
+	cb.OnRetry(llm.RetryNotice{Attempt: 2, MaxAttempts: 3, Delay: 500 * time.Millisecond, Reason: "rate limited"})
+	cb.OnCompactionProgress(agent.CompactionProgress{Stage: compaction.ProgressRunning})
+	cb.OnCompactionProgress(agent.CompactionProgress{Stage: compaction.ProgressDone})
+	cb.OnReset()
+	pluginRT.LiveHub().FinishSession(view.Id)
+
+	var (
+		sawDraft      bool
+		sawReconciled bool
+		sawRetry      bool
+		sawCompacting bool
+		sawReset      bool
+		sawFinish     bool
+		lastSeq       uint64
+	)
+	waitUntil := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitUntil) && !sawFinish {
+		select {
+		case f := <-frameCh:
+			if f.SessionID != view.Id {
+				continue
+			}
+			if f.Seq <= lastSeq {
+				t.Fatalf("live frame seq must strictly increase: prev=%d cur=%d frame=%+v", lastSeq, f.Seq, f)
+			}
+			lastSeq = f.Seq
+			if f.TextDelta == "draft output" {
+				sawDraft = true
+			}
+			for _, slot := range f.ActiveTools {
+				if slot.CallID == "mcp-call-7" {
+					sawReconciled = true
+				}
+			}
+			if f.Retry != nil && f.Retry.Attempt == 2 && f.Retry.Reason == "rate limited" {
+				sawRetry = true
+			}
+			if f.Phase == pluginapi.LivePhaseCompacting {
+				sawCompacting = true
+			}
+			if f.Reset && f.StreamGen > 0 {
+				sawReset = true
+			}
+			if f.Phase == pluginapi.LivePhaseIdle && !f.Running && sawReset {
+				sawFinish = true
+			}
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if !sawDraft || !sawReconciled || !sawRetry || !sawCompacting || !sawReset || !sawFinish {
+		t.Fatalf("missing expected live frames: draft=%v reconciled=%v retry=%v compacting=%v reset=%v finish=%v",
+			sawDraft, sawReconciled, sawRetry, sawCompacting, sawReset, sawFinish)
+	}
 }

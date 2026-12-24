@@ -2,6 +2,7 @@
 package pluginsdk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"sync"
@@ -12,21 +13,26 @@ import (
 const (
 	maxPendingOrderedHooksPerSession = 256
 	maxPendingOrderedHooksTotal      = 2048
+	// 为高频 telemetry.event 设立 75% 独立子预算，确保遥测洪峰绝不挤掉剩余 25% 预留给关键生命周期终态事件的容量。
+	maxPendingTelemetryHooksPerSession = maxPendingOrderedHooksPerSession * 3 / 4
+	maxPendingTelemetryHooksTotal      = maxPendingOrderedHooksTotal * 3 / 4
 )
 
 type orderedHookBucket struct {
-	pending  []pluginapi.HookEvent
-	draining bool
+	pending          []pluginapi.HookEvent
+	telemetryPending int
+	draining         bool
 }
 
-// orderedHookQueue 为高突发且强保序的会话级异步事件（telemetry.event / session.truncated / session.deleted）
-// 提供按 sessionId 隔离的有界 FIFO 串行派发，避免与 ui.rpc 争抢 channelUIEvent 并发槽位或乱序到达。
+// orderedHookQueue 为存在因果顺序关系的会话与回合异步事件提供按 sessionId 隔离的有界 FIFO 串行派发，
+// 避免与 ui.rpc 争抢 channelUIEvent 并发槽位、避免乱序到达，并通过遥测子预算防止遥测洪峰挤掉关键终态。
 type orderedHookQueue struct {
-	mu           sync.Mutex
-	closed       bool
-	totalPending int
-	buckets      map[string]*orderedHookBucket
-	peer         *peer
+	mu               sync.Mutex
+	closed           bool
+	totalPending     int
+	telemetryPending int
+	buckets          map[string]*orderedHookBucket
+	peer             *peer
 }
 
 func newOrderedHookQueue(p *peer) *orderedHookQueue {
@@ -41,7 +47,14 @@ func isOrderedSessionHook(ev pluginapi.HookEvent) bool {
 		return false
 	}
 	switch ev.Name {
-	case pluginapi.EventTelemetry, pluginapi.EventSessionTruncated, pluginapi.EventSessionDeleted:
+	case pluginapi.EventSessionOpened,
+		pluginapi.EventSessionClosed,
+		pluginapi.EventSessionArchived,
+		pluginapi.EventSessionDeleted,
+		pluginapi.EventSessionTruncated,
+		pluginapi.EventTurnStarted,
+		pluginapi.EventTurnFinished,
+		pluginapi.EventTelemetry:
 		return true
 	default:
 		return false
@@ -52,43 +65,56 @@ func (q *orderedHookQueue) close() {
 	q.mu.Lock()
 	q.closed = true
 	q.totalPending = 0
+	q.telemetryPending = 0
 	clear(q.buckets)
 	q.mu.Unlock()
 }
 
 func (q *orderedHookQueue) enqueue(ev pluginapi.HookEvent) {
 	sid := ev.SessionID
+	isTelemetry := ev.Name == pluginapi.EventTelemetry
 	q.mu.Lock()
 	if q.closed {
 		q.mu.Unlock()
 		return
 	}
+	// 先在创建 bucket 前校验总容量与遥测子预算，避免高压拒收时按新 sessionId 残留空 bucket。
 	b := q.buckets[sid]
-	if b == nil {
-		b = &orderedHookBucket{}
-		q.buckets[sid] = b
+	bucketPending := 0
+	bucketTelemetry := 0
+	if b != nil {
+		bucketPending = len(b.pending)
+		bucketTelemetry = b.telemetryPending
 	}
-	if len(b.pending) >= maxPendingOrderedHooksPerSession || q.totalPending >= maxPendingOrderedHooksTotal {
+	if bucketPending >= maxPendingOrderedHooksPerSession || q.totalPending >= maxPendingOrderedHooksTotal {
 		q.mu.Unlock()
 		q.peer.server.droppedEvents.Add(1)
 		return
 	}
+	if isTelemetry && (bucketTelemetry >= maxPendingTelemetryHooksPerSession || q.telemetryPending >= maxPendingTelemetryHooksTotal) {
+		q.mu.Unlock()
+		q.peer.server.droppedEvents.Add(1)
+		return
+	}
+
+	startWorker := false
+	if b == nil || !b.draining {
+		if !q.peer.tryAddBusiness() {
+			q.mu.Unlock()
+			return
+		}
+		if b == nil {
+			b = &orderedHookBucket{}
+			q.buckets[sid] = b
+		}
+		b.draining = true
+		startWorker = true
+	}
 	b.pending = append(b.pending, ev)
 	q.totalPending++
-	startWorker := false
-	if !b.draining {
-		if q.peer.tryAddBusiness() {
-			b.draining = true
-			startWorker = true
-		} else {
-			// 会话已进入停机封口，回退刚入队的待处理项避免残留。
-			b.pending[len(b.pending)-1] = pluginapi.HookEvent{}
-			b.pending = b.pending[:len(b.pending)-1]
-			q.totalPending--
-			if len(b.pending) == 0 {
-				delete(q.buckets, sid)
-			}
-		}
+	if isTelemetry {
+		b.telemetryPending++
+		q.telemetryPending++
 	}
 	q.mu.Unlock()
 	if startWorker {
@@ -101,6 +127,13 @@ func (q *orderedHookQueue) drain(sid string, b *orderedHookBucket) {
 	for {
 		q.mu.Lock()
 		if q.closed || q.peer.sessionCtx.Err() != nil || len(b.pending) == 0 {
+			if !q.closed && len(b.pending) > 0 {
+				q.totalPending -= len(b.pending)
+				q.telemetryPending -= b.telemetryPending
+				clear(b.pending)
+				b.pending = nil
+				b.telemetryPending = 0
+			}
 			b.draining = false
 			if len(b.pending) == 0 {
 				delete(q.buckets, sid)
@@ -112,6 +145,10 @@ func (q *orderedHookQueue) drain(sid string, b *orderedHookBucket) {
 		b.pending[0] = pluginapi.HookEvent{}
 		b.pending = b.pending[1:]
 		q.totalPending--
+		if ev.Name == pluginapi.EventTelemetry {
+			b.telemetryPending--
+			q.telemetryPending--
+		}
 		if len(b.pending) == 0 && cap(b.pending) > 64 {
 			b.pending = nil
 		}
@@ -123,7 +160,7 @@ func (q *orderedHookQueue) drain(sid string, b *orderedHookBucket) {
 
 func (q *orderedHookQueue) runHookSafely(ev pluginapi.HookEvent) {
 	defer func() { _ = recover() }()
-	_, _ = q.peer.dispatchHookEvent(q.peer.sessionCtx, ev)
+	q.peer.dispatchHookEvent(q.peer.sessionCtx, ev)
 }
 
 func (p *peer) dispatchRequest(reqCtx context.Context, env pluginapi.Envelope, ch channelKind, reqCancel context.CancelFunc) {
@@ -200,8 +237,8 @@ func (p *peer) executeRequestOp(reqCtx context.Context, env pluginapi.Envelope) 
 		return p.execUIRPC(reqCtx, env)
 	case pluginapi.OpUIAction:
 		return p.execUIAction(reqCtx, env)
-	case pluginapi.OpHookEvent:
-		return p.execHookEventRequest(reqCtx, env)
+	case pluginapi.OpHostCallback:
+		return p.execHostCallbackRequest(reqCtx, env)
 	case pluginapi.OpEngineModels, pluginapi.OpEngineTurnStart, pluginapi.OpEngineTurnSteer:
 		return p.execEngineOp(reqCtx, env)
 	default:
@@ -329,12 +366,22 @@ func (p *peer) execHookIntercept(reqCtx context.Context, env pluginapi.Envelope)
 	if err != nil {
 		return nil, mapHandlerError(reqCtx, err)
 	}
+	if trimmed := bytes.TrimSpace(res.Patch); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		res.Patch = nil
+	} else {
+		res.Patch = trimmed
+	}
 	encoded, err := json.Marshal(res)
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode hook.intercept response")
 	}
 	if _, err := pluginapi.DecodeHookInterceptResponse(encoded); err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "hook.intercept response violates v2 schema")
+	}
+	if req.Hook == pluginapi.InterceptModelContext && len(res.Patch) > 0 {
+		if _, err := pluginapi.DecodeModelContextPatch(res.Patch); err != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "model.context patch violates v2.13 schema: "+err.Error())
+		}
 	}
 	return encoded, nil
 }
@@ -465,5 +512,101 @@ func (p *peer) execProviderOp(reqCtx context.Context, env pluginapi.Envelope) (j
 
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported provider operation")
+	}
+}
+
+func (p *peer) execHostCallbackRequest(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	req, err := pluginapi.DecodeHostCallbackRequest(env.Body)
+	if err != nil {
+		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
+	}
+	scope := &callScope{requestID: env.ID, sessionID: req.SessionID}
+	scope.active.Store(true)
+	defer scope.active.Store(false)
+	ctx := withCallScope(reqCtx, scope)
+
+	switch req.Name {
+	case pluginapi.CallbackAlarmFired:
+		p.server.mu.RLock()
+		fn := p.server.onAlarm
+		p.server.mu.RUnlock()
+		if fn == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeNotFound, "alarm callback handler not registered")
+		}
+		var payload pluginapi.AlarmFiredPayload
+		if len(req.Payload) > 0 {
+			if err := json.Unmarshal(req.Payload, &payload); err != nil {
+				return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid alarm.fired payload")
+			}
+		}
+		if err := fn(ctx, payload, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	case pluginapi.CallbackNotificationClicked:
+		p.server.mu.RLock()
+		fn := p.server.onNotificationClick
+		p.server.mu.RUnlock()
+		if fn == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeNotFound, "notification click callback handler not registered")
+		}
+		var payload pluginapi.NotificationClickedPayload
+		if len(req.Payload) > 0 {
+			if err := json.Unmarshal(req.Payload, &payload); err != nil {
+				return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid notification.clicked payload")
+			}
+		}
+		if err := fn(ctx, payload, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	case pluginapi.CallbackShortcutTriggered:
+		p.server.mu.RLock()
+		fn := p.server.onShortcut
+		p.server.mu.RUnlock()
+		if fn == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeNotFound, "shortcut callback handler not registered")
+		}
+		var payload pluginapi.ShortcutTriggeredEvent
+		if len(req.Payload) == 0 || json.Unmarshal(req.Payload, &payload) != nil || payload.ID == "" {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid shortcut.triggered payload")
+		}
+		if err := fn(ctx, payload, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	case pluginapi.CallbackTurnRecovered:
+		p.server.mu.RLock()
+		fn := p.server.onTurnRecovered
+		p.server.mu.RUnlock()
+		if fn == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeNotFound, "turn recovered callback handler not registered")
+		}
+		payload, err := pluginapi.DecodeTurnRecoveredPayload(req)
+		if err != nil {
+			return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
+		}
+		if err := fn(ctx, req, payload, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	case pluginapi.CallbackAppQuitting:
+		p.server.mu.RLock()
+		fn := p.server.onAppQuitting
+		p.server.mu.RUnlock()
+		if fn == nil {
+			return nil, pluginapi.NewError(pluginapi.CodeNotFound, "app quitting callback handler not registered")
+		}
+		if err := fn(ctx, p.host); err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+		return json.RawMessage(`{}`), nil
+
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported host callback")
 	}
 }

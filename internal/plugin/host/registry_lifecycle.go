@@ -138,7 +138,7 @@ func (h *Host) SetExternalMCPGranted(pluginID string, granted bool) error {
 				}
 				ep.mu.Unlock()
 				if scheduleAutoStart {
-					h.startWG.Add(1)
+					scheduleAutoStart = h.beginAutoStartLocked()
 				}
 			}
 		}
@@ -158,8 +158,8 @@ func (h *Host) SetExternalMCPGranted(pluginID string, granted bool) error {
 	h.notifyCatalogChanged()
 	if scheduleAutoStart {
 		go func() {
-			defer h.startWG.Done()
-			h.StartAutoPlugins(h.lifeCtx)
+			defer h.leaveAutoStart()
+			h.runAutoPlugins(h.lifeCtx)
 		}()
 	}
 	return nil

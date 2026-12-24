@@ -3,6 +3,7 @@ package compaction
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -137,9 +138,17 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 			files.TodoBlock = workflow.FormatTodoBlock(todos)
 		}
 	}
+	var approvedPlanRaw json.RawMessage
 	if !workflow.HasTailApprovedPlan(req.Messages[keptFrom:]) {
-		if plan, ok := workflow.ExtractLastApprovedPlan(retired); ok {
+		plan, ok := workflow.ExtractLastApprovedPlan(retired)
+		if !ok && prevEntry != nil {
+			plan, ok = workflow.ParseApprovedPlanMetadata(prevEntry.ApprovedPlan)
+		}
+		if ok {
 			files.ApprovedPlanBlock = workflow.FormatApprovedPlanBlock(plan)
+			if raw, mErr := json.Marshal(plan); mErr == nil {
+				approvedPlanRaw = raw
+			}
 		}
 	}
 	beforeCount := len(effective)
@@ -150,14 +159,22 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 	}
 
 	nextRole := req.Messages[keptFrom].Role
-	summaryText := summary
+	summaryText := workflow.EscapePlanAndCompactionTags(summary)
 	if via == "dropped" {
 		// L4 极端降级：不附加长摘要，仅放一条极简边界声明。
 		summaryText = "## Goal\n- Earlier messages dropped to fit model context window."
 	} else {
-		files.LatestUserRequest, files.EarlierRequests = ExtractUserRequests(retired)
+		latestReq, earlierReqs := ExtractUserRequests(retired)
+		files.LatestUserRequest = workflow.EscapePlanAndCompactionTags(latestReq)
+		if len(earlierReqs) > 0 {
+			escapedReqs := make([]string, len(earlierReqs))
+			for i, r := range earlierReqs {
+				escapedReqs[i] = workflow.EscapePlanAndCompactionTags(r)
+			}
+			files.EarlierRequests = escapedReqs
+		}
 	}
-	head := BuildCompactedHeadForNext(summaryText, req.Note, files, now, nextRole)
+	head := BuildCompactedHeadForNext(summaryText, workflow.EscapePlanAndCompactionTags(req.Note), files, now, nextRole)
 	afterSeq := keptFrom - 1
 	if keptFrom-1 < len(req.RecordSeqs) {
 		afterSeq = req.RecordSeqs[keptFrom-1]
@@ -174,6 +191,7 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 		ReadFiles:       files.ReadFiles,
 		WrittenFiles:    files.WrittenFiles,
 		PreviousHeadLen: prevHeadLen,
+		ApprovedPlan:    approvedPlanRaw,
 	}
 	afterCount := len(head) + (len(req.Messages) - keptFrom)
 	run := session.CompactionRun{

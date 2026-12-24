@@ -1,5 +1,5 @@
 // prompt.go 实现 InterceptModelContext 与 InterceptPromptSubmit 拦截器：
-// 为派生会话与源会话注入精简、静态、缓存安全的协作提示词引导，并观测本轮触发来源。
+// 为派生会话与源会话注入精简、静态、缓存安全的 v2.13 命名空间协作贡献，并同步本轮权威 turnId。
 package spawnsession
 
 import (
@@ -9,22 +9,22 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
-// PromptSection 是面向宿主 InterceptModelContext Patch 的纯标准库系统提示段镜像。
-type PromptSection struct {
-	ID       string `json:"id"`
-	Category string `json:"category,omitempty"`
-	Text     string `json:"text"`
-}
-
-// ModelContextPatch 对应宿主 model.context 拦截补丁载荷；先移除旧段再追加新段以保证跨轮幂等。
-type ModelContextPatch struct {
-	RemoveSections []string        `json:"removeSections,omitempty"`
-	AddSections    []PromptSection `json:"addSections,omitempty"`
+func clipContributionUTF8(s string, maxBytes int) string {
+	trimmed := strings.TrimSpace(s)
+	if maxBytes <= 0 || len(trimmed) <= maxBytes {
+		return trimmed
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(trimmed[:cut])
 }
 
 func (s *spawnService) handlePromptSubmitIntercept(
@@ -37,16 +37,28 @@ func (s *spawnService) handlePromptSubmitIntercept(
 	}
 	sid := strings.TrimSpace(req.SessionID)
 	if sid != "" {
-		cause := parseTurnCauseFromPayload(req.Payload)
-		if cause == turnCauseUnknown {
-			// 默认来自输入框提交的 prompt.submit 属人类触发回合。
-			cause = turnCauseHuman
+		var meta struct {
+			TurnID string `json:"turnId,omitempty"`
 		}
+		if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+			_ = json.Unmarshal(raw, &meta)
+		}
+		turnID := strings.TrimSpace(meta.TurnID)
 		s.mu.Lock()
-		s.turnCauses[sid] = cause
-		s.activeTurnID[sid] = newShortID("turn")
-		delete(s.turnProposals, sid)
-		delete(s.peerReadOrigin, sid)
+		if turnID != "" {
+			if s.lastFinishedTurnID[sid] != "" && s.lastFinishedTurnID[sid] != turnID {
+				delete(s.lastFinishedTurnID, sid)
+			}
+			// 统一沿用宿主权威 turnId，仅在切换到新回合时清空提案计数，避免后续异步 turn.started 重复清零。
+			if s.activeTurnID[sid] != turnID {
+				s.activeTurnID[sid] = turnID
+				delete(s.turnProposals, sid)
+			}
+		} else {
+			delete(s.lastFinishedTurnID, sid)
+			delete(s.activeTurnID, sid)
+			delete(s.turnProposals, sid)
+		}
 		s.mu.Unlock()
 	}
 	return pluginapi.HookInterceptResponse{}, nil
@@ -65,12 +77,10 @@ func (s *spawnService) handleModelContextIntercept(
 		return pluginapi.HookInterceptResponse{}, nil
 	}
 
-	var input struct {
-		Sections []PromptSection `json:"sections"`
-	}
+	var view pluginapi.ModelContextView
 	if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
-		if err := json.Unmarshal(raw, &input); err != nil {
-			input.Sections = nil
+		if decoded, err := pluginapi.DecodeModelContextView(raw); err == nil {
+			view = decoded
 		}
 	}
 
@@ -78,31 +88,38 @@ func (s *spawnService) handleModelContextIntercept(
 	link, isSpawned, children := s.collectPromptLineage(ctx, targetHost, sid)
 	guideEligible := s.isGuideEligibleSession(ctx, targetHost, sid)
 
-	var add []PromptSection
+	var upsert []pluginapi.ContextContribution
+	var remove []string
 	if guideEligible {
-		add = append(add, buildGuidePromptSection())
+		upsert = append(upsert, buildGuidePromptContribution())
+	} else {
+		remove = append(remove, GuidePromptSectionID)
 	}
 	if isSpawned && link.ReportBack && strings.TrimSpace(link.OriginSessionID) != "" {
-		add = append(add, buildSpawnedPromptSection(link))
+		upsert = append(upsert, buildSpawnedPromptContribution(link))
+	} else {
+		remove = append(remove, SpawnedPromptSectionID)
 	}
 	if len(children) > 0 {
-		add = append(add, buildOriginPromptSection(children))
+		upsert = append(upsert, buildOriginPromptContribution(children))
+	} else {
+		remove = append(remove, OriginPromptSectionID)
 	}
 
 	hasManaged := false
-	for _, sec := range input.Sections {
-		if sec.ID == GuidePromptSectionID || sec.ID == SpawnedPromptSectionID || sec.ID == OriginPromptSectionID {
+	for _, sec := range view.OwnSections {
+		if sec.Key == GuidePromptSectionID || sec.Key == SpawnedPromptSectionID || sec.Key == OriginPromptSectionID {
 			hasManaged = true
 			break
 		}
 	}
-	if len(add) == 0 && !hasManaged {
+	if len(upsert) == 0 && !hasManaged {
 		return pluginapi.HookInterceptResponse{}, nil
 	}
 
-	patch := ModelContextPatch{
-		RemoveSections: []string{GuidePromptSectionID, SpawnedPromptSectionID, OriginPromptSectionID},
-		AddSections:    add,
+	patch := pluginapi.ModelContextPatch{
+		Upsert: upsert,
+		Remove: remove,
 	}
 	rawPatch, err := json.Marshal(patch)
 	if err != nil {
@@ -158,8 +175,8 @@ func (s *spawnService) isGuideEligibleSession(ctx context.Context, host *plugins
 	return meta.isTopLevelAllowed() && !meta.Archived
 }
 
-// buildGuidePromptSection 构造顶层主会话的静态新会话发起策略引导（零动态运行态，保障首轮前缀缓存稳定）。
-func buildGuidePromptSection() PromptSection {
+// buildGuidePromptContribution 构造顶层主会话的静态新会话发起策略引导（零动态运行态，保障首轮前缀缓存稳定）。
+func buildGuidePromptContribution() pluginapi.ContextContribution {
 	lines := []string{
 		"Separate Sessions & Task Handoff Guidelines:",
 		"- Use `spawn_session` to open a linked top-level session instead of cramming unrelated work into one thread:",
@@ -178,15 +195,15 @@ func buildGuidePromptSection() PromptSection {
 			"is self-contained or this thread is long; use `context: \"fork\"` only when full prior history is needed. " +
 			"Set `use_worktree: true` when concurrent file edits could collide.",
 	}
-	return PromptSection{
-		ID:       GuidePromptSectionID,
-		Category: "plugin",
-		Text:     strings.Join(lines, "\n"),
+	return pluginapi.ContextContribution{
+		Key:      GuidePromptSectionID,
+		Lifetime: pluginapi.ContextLifetimeEpoch,
+		Text:     clipContributionUTF8(strings.Join(lines, "\n"), pluginapi.MaxContextContributionBytes),
 	}
 }
 
-// buildSpawnedPromptSection 构造派生会话的静态协作与汇报指引（零动态状态，确保 KV Prompt Cache 稳定）。
-func buildSpawnedPromptSection(link SpawnLink) PromptSection {
+// buildSpawnedPromptContribution 构造派生会话的静态协作与汇报指引（零动态状态，确保 KV Prompt Cache 稳定）。
+func buildSpawnedPromptContribution(link SpawnLink) pluginapi.ContextContribution {
 	selfHandle := firstNonEmpty(link.Name, link.Title, link.ChildSessionID)
 	var b strings.Builder
 	b.WriteString("Spawned Session Reporting Guidelines:\n")
@@ -202,15 +219,15 @@ func buildSpawnedPromptSection(link SpawnLink) PromptSection {
 	b.WriteString("- Automatic report-back is enabled: a concise summary (up to 400 characters) of your final reply each turn is sent back to the origin session. Put your conclusion, outcome, and key artifacts right at the beginning of your reply.\n")
 	b.WriteString("- If you are blocked or need a decision, end your reply with one concrete question so it surfaces clearly in the report.\n")
 	b.WriteString("- If sharing a working directory without an isolated worktree, only stage and commit your own changes — never revert or overwrite unrelated work.")
-	return PromptSection{
-		ID:       SpawnedPromptSectionID,
-		Category: "plugin",
-		Text:     b.String(),
+	return pluginapi.ContextContribution{
+		Key:      SpawnedPromptSectionID,
+		Lifetime: pluginapi.ContextLifetimeEpoch,
+		Text:     clipContributionUTF8(b.String(), pluginapi.MaxContextContributionBytes),
 	}
 }
 
-// buildOriginPromptSection 构造源会话的静态协作指引，仅列出稳定会话标识（绝不写入运行态以保住前缀缓存）。
-func buildOriginPromptSection(children []SpawnLink) PromptSection {
+// buildOriginPromptContribution 构造源会话的静态协作指引，仅列出稳定会话标识（绝不写入运行态以保住前缀缓存）。
+func buildOriginPromptContribution(children []SpawnLink) pluginapi.ContextContribution {
 	var b strings.Builder
 	b.WriteString("Spawned Sessions Collaboration Guidelines:\n")
 	b.WriteString("- Linked sessions spawned from this conversation automatically report back concise turn summaries; do not poll or wait for them.\n")
@@ -225,9 +242,9 @@ func buildOriginPromptSection(children []SpawnLink) PromptSection {
 			fmt.Fprintf(&b, "  - %s\n", handle)
 		}
 	}
-	return PromptSection{
-		ID:       OriginPromptSectionID,
-		Category: "plugin",
-		Text:     strings.TrimSpace(b.String()),
+	return pluginapi.ContextContribution{
+		Key:      OriginPromptSectionID,
+		Lifetime: pluginapi.ContextLifetimeEpoch,
+		Text:     clipContributionUTF8(b.String(), pluginapi.MaxContextContributionBytes),
 	}
 }

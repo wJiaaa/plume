@@ -1,12 +1,9 @@
-// report.go 实现 turn.finished 回合完成后的 400 字摘要提取、PeerSessions 回传与自动归档闭环。
+// report.go 实现 turn.finished 回合完成后的关联会话状态刷新、未启动两步 Offer 兜底回收与自动归档闭环。
 package spawnsession
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -19,12 +16,20 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 		return nil
 	}
 
+	_, _ = pluginapi.DecodeTurnFinishedPayload(ev)
+
+	evTurnID := strings.TrimSpace(ev.TurnID)
 	s.mu.Lock()
+	// 迟到的旧回合 turn.finished 绝不清空已启动新回合的提案配额、活跃 turnId、归档标记或运行状态。
+	if evTurnID != "" && s.activeTurnID[sid] != "" && s.activeTurnID[sid] != evTurnID {
+		s.mu.Unlock()
+		return nil
+	}
+	if evTurnID != "" {
+		s.lastFinishedTurnID[sid] = evTurnID
+	}
 	delete(s.turnProposals, sid)
 	delete(s.activeTurnID, sid)
-	delete(s.turnCauses, sid)
-	readOrigin := s.peerReadOrigin[sid]
-	delete(s.peerReadOrigin, sid)
 	wantArchive := s.pendingArchive[sid]
 	delete(s.pendingArchive, sid)
 	link, hasLink := s.links[sid]
@@ -42,24 +47,6 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 
 	if hasLink && link.AutoArchive {
 		wantArchive = true
-	}
-
-	var reportErr error
-	reportSent := false
-	if hasLink && link.ReportBack && ev.Outcome != pluginapi.OutcomeCancelled {
-		destID := firstNonEmpty(link.CallIn, link.OriginSessionID)
-		if destID != "" && destID != sid && host != nil {
-			summary := s.extractTurnReportSummary(ctx, host, sid, ev)
-			if !readOrigin {
-				readOrigin = extractPeerReadOriginFromPayload(ev.Payload)
-			}
-			sent, err := s.dispatchReportBack(ctx, host, sid, ev.Outcome, summary, readOrigin)
-			if err != nil {
-				reportErr = err
-			} else {
-				reportSent = sent
-			}
-		}
 	}
 
 	nextStatus := "done"
@@ -83,9 +70,6 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 		cur := s.links[sid]
 		cur.Status = nextStatus
 		cur.WaitingApproval = false
-		if reportSent {
-			cur.LastReportAt = s.now().UnixMilli()
-		}
 		s.links[sid] = cur
 		originID := cur.OriginSessionID
 		s.mu.Unlock()
@@ -100,7 +84,7 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 		s.refreshLinkMountedCards(ctx, host, sid)
 	}
 	s.recoverUnstartedAcceptedOffers(ctx, host, sid)
-	return reportErr
+	return nil
 }
 
 // recoverUnstartedAcceptedOffers 在源会话回合结束时兜底回收未完成第二步拉起的两步式 offer，
@@ -148,54 +132,6 @@ func (s *spawnService) recoverUnstartedAcceptedOffers(ctx context.Context, host 
 	}
 }
 
-func (s *spawnService) dispatchReportBack(
-	ctx context.Context,
-	host *pluginsdk.Host,
-	sid string,
-	outcome pluginapi.HookOutcome,
-	summary string,
-	peerReadOrigin bool,
-) (bool, error) {
-	rawReq, err := json.Marshal(map[string]any{
-		"sessionId":      sid,
-		"outcome":        string(outcome),
-		"summary":        summary,
-		"peerReadOrigin": peerReadOrigin,
-	})
-	if err != nil {
-		return false, err
-	}
-	res, err := host.Capability(ctx, pluginapi.CapSessionsSubsession, "report_back", "", sid, rawReq)
-	if err != nil {
-		var perr *pluginapi.Error
-		if errors.As(err, &perr) && perr.Code == pluginapi.CodeUnsupported {
-			return false, err
-		}
-		return false, err
-	}
-	var out struct {
-		OK       bool `json:"ok"`
-		Reported bool `json:"reported"`
-	}
-	if len(bytes.TrimSpace(res.Data)) > 0 {
-		if uErr := json.Unmarshal(res.Data, &out); uErr == nil {
-			return out.Reported, nil
-		}
-	}
-	return true, nil
-}
-
-func extractPeerReadOriginFromPayload(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return false
-	}
-	var p struct {
-		PeerReadOrigin bool `json:"peerReadOrigin,omitempty"`
-	}
-	return json.Unmarshal(trimmed, &p) == nil && p.PeerReadOrigin
-}
-
 func (s *spawnService) recoverSpawnLink(ctx context.Context, host *pluginsdk.Host, sid string) (SpawnLink, bool) {
 	if meta, err := s.fetchSessionMeta(ctx, host, sid); err == nil && meta.OriginID != "" && meta.ReportBack {
 		return SpawnLink{
@@ -226,181 +162,6 @@ func (s *spawnService) recoverSpawnLink(ctx context.Context, host *pluginsdk.Hos
 		}
 	}
 	return SpawnLink{}, false
-}
-
-func (s *spawnService) extractTurnReportSummary(ctx context.Context, host *pluginsdk.Host, sid string, ev pluginapi.HookEvent) string {
-	if text := extractSummaryFromEventPayload(ev.Payload); text != "" {
-		return ExcerptRunes(text, ReportMaxRunes)
-	}
-	if host != nil {
-		if rep, err := scopedRun(host, sid).Subsessions().Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sid}); err == nil {
-			if text := firstNonEmpty(rep.Summary, rep.ResultText, extractTextFromRawReport(rep.Report)); text != "" {
-				return ExcerptRunes(text, ReportMaxRunes)
-			}
-		}
-		// 优先使用 PeerSessions().Read(Start:"tail") 直接读取末尾消息，避免长会话回退分页额外往返。
-		if readResp, err := scopedRun(host, sid).PeerSessions().Read(ctx, pluginapi.PeerReadRequest{
-			To:       sid,
-			Start:    "tail",
-			Limit:    5,
-			MaxChars: 2000,
-		}); err == nil {
-			for i := len(readResp.Messages) - 1; i >= 0; i-- {
-				if strings.EqualFold(strings.TrimSpace(readResp.Messages[i].Role), "assistant") {
-					if t := strings.TrimSpace(readResp.Messages[i].Text); t != "" {
-						return ExcerptRunes(t, ReportMaxRunes)
-					}
-				}
-			}
-		}
-		if text := s.readLastAssistantMessage(ctx, host, sid); text != "" {
-			return ExcerptRunes(text, ReportMaxRunes)
-		}
-	}
-	return ""
-}
-
-func extractSummaryFromEventPayload(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
-	}
-	var p struct {
-		Summary            string `json:"summary,omitempty"`
-		Reply              string `json:"reply,omitempty"`
-		LastAssistantReply string `json:"lastAssistantReply,omitempty"`
-		ResultText         string `json:"resultText,omitempty"`
-		Text               string `json:"text,omitempty"`
-	}
-	if json.Unmarshal(trimmed, &p) != nil {
-		return ""
-	}
-	return firstNonEmpty(p.Summary, p.LastAssistantReply, p.Reply, p.ResultText, p.Text)
-}
-
-func extractTextFromRawReport(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return ""
-	}
-	var asStr string
-	if json.Unmarshal(trimmed, &asStr) == nil && strings.TrimSpace(asStr) != "" {
-		return strings.TrimSpace(asStr)
-	}
-	var obj struct {
-		Summary    string `json:"summary,omitempty"`
-		ResultText string `json:"resultText,omitempty"`
-		Text       string `json:"text,omitempty"`
-	}
-	if json.Unmarshal(trimmed, &obj) == nil {
-		return firstNonEmpty(obj.Summary, obj.ResultText, obj.Text)
-	}
-	return ""
-}
-
-type sessionMessageItem struct {
-	Role    string          `json:"role"`
-	Text    string          `json:"text,omitempty"`
-	Content json.RawMessage `json:"content,omitempty"`
-}
-
-func (s *spawnService) readLastAssistantMessage(ctx context.Context, host *pluginsdk.Host, sid string) string {
-	if host == nil || strings.TrimSpace(sid) == "" {
-		return ""
-	}
-	const pageSize = 20
-	offset := 0
-	for {
-		// 直接按 start=tail + view=compact 从尾部向前翻页，避免长会话先读头部再二次定位尾部。
-		page, err := host.Sessions().Messages(ctx, pluginsdk.SessionMessagesRequest{
-			SessionID: sid,
-			Offset:    offset,
-			Limit:     pageSize,
-			Start:     pluginapi.SessionMessagesStartTail,
-			View:      pluginapi.SessionMessagesViewCompact,
-		})
-		if err != nil {
-			return ""
-		}
-		if text := findLastAssistantInPage(page.Messages); text != "" {
-			return text
-		}
-		if !page.HasMore || len(page.Messages) == 0 {
-			return ""
-		}
-		nextOffset := page.NextOffset
-		if nextOffset <= offset {
-			nextOffset = offset + len(page.Messages)
-		}
-		if nextOffset <= offset || (page.Total > 0 && nextOffset >= page.Total) {
-			return ""
-		}
-		offset = nextOffset
-	}
-}
-
-func findLastAssistantInPage(messages []json.RawMessage) string {
-	for i := len(messages) - 1; i >= 0; i-- {
-		var m sessionMessageItem
-		if json.Unmarshal(messages[i], &m) != nil {
-			continue
-		}
-		if !strings.EqualFold(strings.TrimSpace(m.Role), "assistant") {
-			continue
-		}
-		if t := strings.TrimSpace(m.Text); t != "" {
-			return t
-		}
-		if t := extractTextFromMessageContent(m.Content); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
-func extractTextFromMessageContent(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return ""
-	}
-	var plain string
-	if json.Unmarshal(trimmed, &plain) == nil {
-		return strings.TrimSpace(plain)
-	}
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if json.Unmarshal(trimmed, &parts) != nil {
-		return ""
-	}
-	var b strings.Builder
-	for _, p := range parts {
-		if p.Type == "text" && strings.TrimSpace(p.Text) != "" {
-			if b.Len() > 0 {
-				b.WriteByte('\n')
-			}
-			b.WriteString(strings.TrimSpace(p.Text))
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func (s *spawnService) formatReportMessage(host *pluginsdk.Host, link SpawnLink, outcome pluginapi.HookOutcome, summary string) string {
-	txt := textsForLocale(s.currentLocale(host))
-	body := ExcerptRunes(summary, ReportMaxRunes)
-	if body == "" {
-		body = txt.emptyReportPlaceholder
-	}
-	label := firstNonEmpty(link.Title, link.Name, link.ChildSessionID)
-	handle := formatSessionHandle(link.Name, link.ChildSessionID)
-	statusTag := "done"
-	header := txt.reportHeaderDone
-	if outcome == pluginapi.OutcomeFailed {
-		statusTag = "failed"
-		header = txt.reportHeaderFailed
-	}
-	return fmt.Sprintf("[spawn-report status=%s session=%s] %s (%s)\n%s", statusTag, handle, label, header, body)
 }
 
 func (s *spawnService) archiveSession(ctx context.Context, host *pluginsdk.Host, sid string) error {

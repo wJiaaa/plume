@@ -28,8 +28,8 @@ func RegisterTools(reg *agent.Registry, bundle *Bundle) {
 	reg.RegisterTool(&skillTool{bundle: bundle})
 	reg.RegisterTool(&webSearchTool{bundle: bundle})
 	reg.RegisterTool(&webFetchTool{bundle: bundle})
-	reg.RegisterTool(&mcpSearchTool{bundle: bundle})
-	reg.RegisterTool(&mcpCallTool{bundle: bundle})
+	reg.RegisterTool(&mcpSearchTool{bundle: bundle, reg: reg})
+	reg.RegisterTool(&mcpCallTool{bundle: bundle, reg: reg})
 	reg.RegisterTool(&learnTool{bundle: bundle})
 	SyncMCPToolsToRegistry(reg, bundle)
 }
@@ -66,6 +66,11 @@ func RegisterResources(
 			errs = append(errs, fmt.Errorf("register mcp:// resource: %w", err))
 		}
 	}
+	if bundle.Memory != nil && !router.CanResolve(resources.SchemeMemory+"://user") {
+		if err := bundle.Memory.RegisterMemoryResources(router, lookup); err != nil {
+			errs = append(errs, fmt.Errorf("register memory:// resource: %w", err))
+		}
+	}
 	if strings.TrimSpace(bundle.DataDir) != "" {
 		if err := router.Register(market.NewPluginResourceHandler(bundle.DataDir, nil)); err != nil {
 			errs = append(errs, fmt.Errorf("register plugin:// resource: %w", err))
@@ -79,6 +84,7 @@ type SessionResourceSummary struct {
 	ID        string
 	Title     string
 	ParentID  string
+	Owner     string
 	Archived  bool
 	UpdatedAt int64
 }
@@ -102,10 +108,17 @@ func RegisterSessionResources(
 				return nil, err
 			}
 			out := make([]resources.SessionSummary, 0, len(list))
+			st := a.Store()
 			for _, it := range list {
+				owner := strings.TrimSpace(it.Owner)
+				if owner == "" && st != nil && strings.TrimSpace(it.ID) != "" {
+					if sum, gErr := st.Get(ctx, it.ID); gErr == nil {
+						owner = strings.TrimSpace(sum.Owner)
+					}
+				}
 				out = append(out, resources.SessionSummary{
 					ID: it.ID, Title: it.Title, ParentID: it.ParentID,
-					Archived: it.Archived, UpdatedAt: it.UpdatedAt,
+					Owner: owner, Archived: it.Archived, UpdatedAt: it.UpdatedAt,
 				})
 			}
 			return out, nil

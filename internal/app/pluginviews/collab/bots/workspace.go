@@ -20,8 +20,59 @@ const (
 	tabConfig = 1
 )
 
-// botsWorkspaces 按窗口键关联同一窗口的 BuildPage 与 BuildSidebar。
-var botsWorkspaces = map[string]*botsWorkspace{}
+// botsWorkspaces 按窗口键关联同一窗口的 BuildPage 与 BuildSidebar；
+// pendingFocusSessions 记录通过跨会话来信跳回请求但尚未加载完成的拍档会话 ID（均仅在 UI 主线程访问）。
+var (
+	botsWorkspaces       = map[string]*botsWorkspace{}
+	pendingFocusSessions = map[string]string{}
+)
+
+// FocusSession 须在 MyGo UI 主线程调用：聚焦指定窗口内与 sessionID 对应的拍档或群组会话；
+// 若工作区尚未加载完成，则暂存待聚焦目标并在列表加载后自动切至该会话。
+func FocusSession(windowID, sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false
+	}
+	key := "default"
+	if wid := strings.TrimSpace(windowID); wid != "" {
+		key = "win:" + wid
+	}
+	if ws := botsWorkspaces[key]; ws != nil {
+		if ws.focusSessionIfLoaded(sid) {
+			delete(pendingFocusSessions, key)
+			return true
+		}
+	}
+	pendingFocusSessions[key] = sid
+	return true
+}
+
+func (ws *botsWorkspace) focusSessionIfLoaded(sessionID string) bool {
+	for _, b := range ws.bots {
+		if strings.TrimSpace(b.SessionID) == sessionID {
+			ws.selectBot(b.ID)
+			return true
+		}
+	}
+	for _, g := range ws.groups {
+		for _, m := range g.Members {
+			if strings.TrimSpace(m.SessionID) == sessionID {
+				ws.selected.Set(g.ID)
+				ws.tab.Set(tabChat)
+				return true
+			}
+			for _, ms := range m.Sessions {
+				if strings.TrimSpace(ms.SessionID) == sessionID {
+					ws.selected.Set(g.ID)
+					ws.tab.Set(tabChat)
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 type workspaceSnapshot struct {
 	Selected              string
@@ -329,6 +380,15 @@ func (ws *botsWorkspace) initSeen() {
 
 // ensureSelection 在选中项失效时改选最近活跃的拍档；群组列表还没载入时保留原选中。
 func (ws *botsWorkspace) ensureSelection() {
+	if pending := pendingFocusSessions[ws.key]; pending != "" {
+		if ws.focusSessionIfLoaded(pending) {
+			delete(pendingFocusSessions, ws.key)
+			return
+		}
+		if ws.loaded && ws.groupsLoaded {
+			delete(pendingFocusSessions, ws.key)
+		}
+	}
 	sel := ws.selected.Peek()
 	if _, ok := ws.botByID(sel); ok {
 		return

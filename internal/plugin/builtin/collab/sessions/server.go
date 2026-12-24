@@ -88,6 +88,9 @@ func newServerWithService(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.M
 	mustRegisterTool(ToolListSessions, srv.Tool(ToolListSessions, listSessionsSchema, svc.handleListSessions))
 	mustRegisterTool(ToolReadSession, srv.Tool(ToolReadSession, readSessionSchema, svc.handleReadSession))
 	mustRegisterTool(ToolSendMessage, srv.Tool(ToolSendMessage, sendMessageSchema, svc.handleSendMessage))
+	mustRegisterTool(ToolDetachSession, srv.Tool(ToolDetachSession, detachSessionSchema, svc.handleDetachSession))
+	mustRegisterTool(ToolSearchSessions, srv.Tool(ToolSearchSessions, searchSessionsSchema, svc.handleSearchSessions))
+	mustRegisterTool(ToolStopSession, srv.Tool(ToolStopSession, stopSessionSchema, svc.handleStopSession))
 	_ = srv.OnCommandList(svc.handleCommandList)
 	_ = srv.OnCommand(InspectStatusCommandName, svc.handleInspectStatusCommand)
 	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, svc.handleModelContextIntercept)
@@ -220,13 +223,10 @@ func (s *sessionsService) handleModelContextIntercept(
 		return pluginapi.HookInterceptResponse{}, nil
 	}
 
-	var input struct {
-		Sections []PromptSection `json:"sections"`
-	}
+	var view pluginapi.ModelContextView
 	if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
-		if err := json.Unmarshal(raw, &input); err != nil {
-			// 非预期载荷时按空历史段继续补丁，避免因宿主扩展字段格式差异阻断上下文注入。
-			input.Sections = nil
+		if decoded, err := pluginapi.DecodeModelContextView(raw); err == nil {
+			view = decoded
 		}
 	}
 
@@ -236,7 +236,7 @@ func (s *sessionsService) handleModelContextIntercept(
 		return pluginapi.HookInterceptResponse{}, nil
 	}
 
-	patch, changed := buildModelContextPatch(resp, input.Sections)
+	patch, changed := buildModelContextPatch(resp, view.OwnSections)
 	if !changed {
 		return pluginapi.HookInterceptResponse{}, nil
 	}
@@ -322,16 +322,13 @@ func (s *sessionsService) handleOpenSessionRPC(
 	return pluginapi.UIRPCResponse{Result: encoded}, nil
 }
 
-func (s *sessionsService) handleLifecycleHook(ctx context.Context, ev pluginapi.HookEvent) error {
+func (s *sessionsService) handleLifecycleHook(ctx context.Context, _ pluginapi.HookEvent) error {
 	if err := s.waitReady(ctx); err != nil {
 		return err
 	}
 	host := s.currentHost(nil)
 	if host == nil {
 		return nil
-	}
-	if ev.Name == pluginapi.EventTurnFinished {
-		s.markRepliedOnTurnFinished(ctx, host, ev)
 	}
 	s.refreshAllMountedCards(ctx, host)
 
@@ -400,10 +397,8 @@ func (s *sessionsService) refreshAndPublishCard(ctx context.Context, host *plugi
 
 	cardCtx := state.Ctx
 	if cardCtx.LetterID != "" {
-		res, err := host.PeerSessions().Receipts(workCtx, pluginapi.PeerReceiptsRequest{
-			SessionID: state.SessionID,
-			LetterIDs: []string{cardCtx.LetterID},
-		})
+		querySID := firstNonEmpty(state.SessionID, cardCtx.FromSession)
+		res, err := queryCardReceipt(workCtx, host, querySID, cardCtx.LetterID)
 		if workCtx.Err() != nil {
 			return nil
 		}
@@ -491,16 +486,12 @@ func (s *sessionsService) refreshAndPublishSettings(ctx context.Context, host *p
 		return nil
 	}
 	// 因为 pluginsdk 会从 ctx 的 callScope 自动回填单会话 SessionID/CallID，
-	// 所以设置页全局活跃回执汇总必须脱离父 ctx 的 callScope（同时保留取消传播与超时上限），
-	// 确保发出 req.SessionID=="" && req.CallID=="" 的插件级全局查询。
+	// 所以设置页全局脱敏统计必须脱离父 ctx 的 callScope（同时保留取消传播与超时上限），
+	// 通过 sessions.peer/stats 获取不含第三方会话与原文预览的聚合计数。
 	qCtx, cancelQuery := detachedGlobalQueryContext(ctx, settingsQueryTimeout)
 	defer cancelQuery()
 
-	var stats ReceiptStats
-	if res, err := host.PeerSessions().Receipts(qCtx, pluginapi.PeerReceiptsRequest{Limit: FatesKept}); err == nil {
-		stats = computeReceiptStats(res.Receipts)
-	}
-	stats.ActivePairs, stats.MaxPairs = fetchPeerPairStats(qCtx, host)
+	stats := fetchPeerStats(qCtx, host)
 
 	locale := s.currentLocale(host)
 	doc := buildSettingsDocument(locale, stats)
@@ -545,6 +536,29 @@ func detachedGlobalQueryContext(parent context.Context, timeout time.Duration) (
 		stop()
 		cancel()
 	}
+}
+
+func queryCardReceipt(ctx context.Context, host *pluginsdk.Host, sessionID, letterID string) (pluginapi.PeerReceiptsResponse, error) {
+	req := pluginapi.PeerReceiptsRequest{
+		SessionID: sessionID,
+		LetterIDs: []string{letterID},
+	}
+	if sessionID == "" {
+		return host.PeerSessions().Receipts(ctx, req)
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return pluginapi.PeerReceiptsResponse{}, err
+	}
+	res, err := host.Capability(ctx, pluginapi.CapSessionPeer, pluginapi.PeerActionReceipts, "", sessionID, raw)
+	if err != nil {
+		return pluginapi.PeerReceiptsResponse{}, err
+	}
+	var out pluginapi.PeerReceiptsResponse
+	if err := json.Unmarshal(res.Data, &out); err != nil {
+		return pluginapi.PeerReceiptsResponse{}, err
+	}
+	return out, nil
 }
 
 func mergeMountWithCache(cur mountCardContext, cached sentLetterRecord) mountCardContext {

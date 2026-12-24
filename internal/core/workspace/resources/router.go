@@ -177,8 +177,9 @@ func (f *FuncHandler) Write(ctx context.Context, parsed ParsedURL, content strin
 
 // Router 管理已注册的资源协议处理器并统一调度列举、解析、定位与写入。
 type Router struct {
-	mu       sync.RWMutex
-	handlers map[string]Handler
+	mu           sync.RWMutex
+	handlers     map[string]Handler
+	authResolver SessionAuthResolver
 }
 
 // NewRouter 创建一个空的资源路由器实例。
@@ -210,13 +211,13 @@ func (r *Router) Register(h Handler) error {
 	return nil
 }
 
-// RegisterPlugin 注册第三方插件提供的资源处理器，强制经 ReadOnly 剥离写权且禁止抢注 scratch://。
+// RegisterPlugin 注册第三方插件提供的资源处理器，强制经 ReadOnly 剥离写权且禁止抢注宿主保留协议。
 func (r *Router) RegisterPlugin(h Handler) error {
 	if h == nil {
 		return ErrInvalidScheme
 	}
-	if h.Scheme() == SchemeScratch {
-		return fmt.Errorf("%w: plugin cannot register reserved scheme %q", ErrReadOnly, SchemeScratch)
+	if isReservedBuiltinScheme(strings.ToLower(strings.TrimSpace(h.Scheme()))) {
+		return fmt.Errorf("%w: plugin cannot register reserved scheme %q", ErrReadOnly, h.Scheme())
 	}
 	return r.Register(ReadOnly(h))
 }
@@ -243,7 +244,7 @@ func (r *Router) Schemes() []SchemeInfo {
 	return out
 }
 
-// ListScheme 列举指定已注册协议在当前作用域下的全部可发现条目。
+// ListScheme 列举指定已注册协议在当前作用域下的全部可发现条目，入口强制执行会话鉴权与隔离校验。
 func (r *Router) ListScheme(ctx context.Context, scheme string, scope Scope) ([]Entry, error) {
 	if r == nil {
 		return nil, ErrUnknownScheme
@@ -253,7 +254,11 @@ func (r *Router) ListScheme(ctx context.Context, scheme string, scope Scope) ([]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrUnknownScheme, norm)
 	}
-	return h.List(ctx, scope)
+	effCtx, effScope, _, err := r.authorize(ctx, norm, scope)
+	if err != nil {
+		return nil, err
+	}
+	return h.List(effCtx, effScope)
 }
 
 // CanResolve 判断 raw 是否为合法的已注册资源地址（未注册的 http:// 或普通本地路径均返回 false）。
@@ -268,7 +273,7 @@ func (r *Router) CanResolve(raw string) bool {
 	return ok
 }
 
-// Resolve 解析资源地址：光写 scheme:// 自动列举；带 :from[-to] 后缀时按 1-based 闭区间切行。
+// Resolve 解析资源地址：入口强制执行会话鉴权、隔离边界与读取体积硬上限；光写 scheme:// 自动列举；带 :from[-to] 时按 1-based 闭区间切行。
 func (r *Router) Resolve(ctx context.Context, raw string, scope Scope) (Resource, error) {
 	parsed, err := Parse(raw)
 	if err != nil {
@@ -278,23 +283,34 @@ func (r *Router) Resolve(ctx context.Context, raw string, scope Scope) (Resource
 	if !ok {
 		return Resource{}, fmt.Errorf("%w: %s", ErrUnknownScheme, parsed.Scheme)
 	}
+	effCtx, effScope, maxBytes, err := r.authorize(ctx, parsed.Scheme, scope)
+	if err != nil {
+		return Resource{}, err
+	}
 
 	if len(parsed.Segments) == 0 && parsed.Range == nil {
-		entries, err := h.List(ctx, scope)
+		entries, err := h.List(effCtx, effScope)
 		if err != nil {
 			return Resource{}, err
 		}
+		listing := formatListing(parsed.Scheme, entries)
+		if len(listing) > maxBytes {
+			return Resource{}, fmt.Errorf("%w: %s:// listing (%d > %d bytes)", ErrSizeLimitExceeded, parsed.Scheme, len(listing), maxBytes)
+		}
 		return Resource{
 			URL:         parsed.Scheme + "://",
-			Content:     formatListing(parsed.Scheme, entries),
+			Content:     listing,
 			ContentType: "text/plain",
 			Label:       h.Description(),
 		}, nil
 	}
 
-	res, err := h.Resolve(ctx, parsed, scope)
+	res, err := h.Resolve(effCtx, parsed, effScope)
 	if err != nil {
 		return Resource{}, err
+	}
+	if len(res.Content) > maxBytes {
+		return Resource{}, fmt.Errorf("%w: %s (%d > %d bytes)", ErrSizeLimitExceeded, parsed.Raw, len(res.Content), maxBytes)
 	}
 	if parsed.Range != nil {
 		sliced, err := sliceContentLines(res.Content, *parsed.Range)
@@ -319,10 +335,14 @@ func (r *Router) Locate(ctx context.Context, raw string, scope Scope) (string, e
 	if !ok {
 		return "", fmt.Errorf("%w: %s", ErrUnknownScheme, parsed.Scheme)
 	}
+	effCtx, effScope, _, err := r.authorize(ctx, parsed.Scheme, scope)
+	if err != nil {
+		return "", err
+	}
 	if len(parsed.Segments) == 0 || parsed.Range != nil {
 		return "", nil
 	}
-	return h.Locate(ctx, parsed, scope)
+	return h.Locate(effCtx, parsed, effScope)
 }
 
 // Write 向可写资源协议（全局仅限 scratch://）写入内容。
@@ -341,7 +361,11 @@ func (r *Router) Write(ctx context.Context, raw, content string, scope Scope) er
 	if parsed.Scheme != SchemeScratch || !h.Writable() {
 		return fmt.Errorf("%w: %s://", ErrReadOnly, parsed.Scheme)
 	}
-	return h.Write(ctx, parsed, content, scope)
+	effCtx, effScope, _, err := r.authorize(ctx, parsed.Scheme, scope)
+	if err != nil {
+		return err
+	}
+	return h.Write(effCtx, parsed, content, effScope)
 }
 
 func (r *Router) lookup(scheme string) (Handler, bool) {

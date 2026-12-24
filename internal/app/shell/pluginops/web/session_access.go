@@ -64,7 +64,7 @@ func (h *Host) IsSessionReadOnly(sessionID string) bool {
 
 // IsWebSessionSummaryReadOnly 判断会话摘要是否属于归档或子会话等只读类别。
 func IsWebSessionSummaryReadOnly(sum session.Summary) bool {
-	return sum.Archived || sum.IsChild() || sum.IsSubsession()
+	return sum.Archived || sum.IsChild()
 }
 
 func (h *Host) isSessionReadOnlyOnUI(sessionID string) bool {

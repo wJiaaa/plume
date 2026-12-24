@@ -329,11 +329,23 @@ func (k *Kernel) sessionAlwaysMap(sessionID string) map[string]bool {
 	return m
 }
 
+func (tc *ToolContext) scopedApprovalGrant(req ApprovalRequest) (AlwaysAllowGrant, bool) {
+	if strings.EqualFold(strings.TrimSpace(req.ToolName), ProxyToolCall) {
+		// 严禁对延迟代理入口本身授予永久放行，审批必须绑定真实规范目标工具。
+		return AlwaysAllowGrant{}, false
+	}
+	subj := strings.TrimSpace(req.Subject)
+	if scope := strings.TrimSpace(tc.ScopeState.ApprovalScope); scope != "" && subj != "" && !strings.HasPrefix(subj, scope+"::") {
+		subj = scope + "::" + subj
+	}
+	return normalizeGrant(AlwaysAllowGrant{Subject: subj, Plugin: req.Plugin})
+}
+
 func (tc *ToolContext) hasAlwaysAllow(req ApprovalRequest) bool {
 	if tc == nil || tc.DisableAlwaysAllow || req.MustAskHuman || !req.AllowAlways {
 		return false
 	}
-	grant, ok := normalizeGrant(AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin})
+	grant, ok := tc.scopedApprovalGrant(req)
 	if !ok {
 		return false
 	}
@@ -354,7 +366,7 @@ func (tc *ToolContext) saveAlwaysAllow(req ApprovalRequest) {
 	if tc == nil || tc.DisableAlwaysAllow || req.MustAskHuman || !req.AllowAlways {
 		return
 	}
-	grant, ok := normalizeGrant(AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin})
+	grant, ok := tc.scopedApprovalGrant(req)
 	if !ok {
 		return
 	}

@@ -349,10 +349,10 @@ func (a *App) ResolveDesktopNotifySessionID(sessionID string) (string, bool) {
 		return sid, true
 	}
 	target := s
-	if s.IsChild() || s.IsSubsession() {
+	if s.IsChild() {
 		seen := map[string]bool{s.ID: true}
 		cur := s
-		for cur.IsChild() || cur.IsSubsession() {
+		for cur.IsChild() {
 			pid := strings.TrimSpace(cur.ParentSessionID)
 			if pid == "" || seen[pid] {
 				return "", false

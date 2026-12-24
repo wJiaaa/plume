@@ -1,10 +1,10 @@
-// types.go 定义与 pkg/pluginapi 对齐的无 GUI 纯值遥测事件模型、15 类来源、5 种状态与极简 Observer 契约。
+// types.go 定义与 pkg/pluginapi 对齐的无 GUI 纯值遥测事件模型、14 类来源、5 种状态与极简 Observer 契约。
 package telemetry
 
-// Source 标识一条调用轨迹遥测事件的来源类别（覆盖模型、工具、钩子与生命周期共 15 种来源）。
+// Source 标识一条调用轨迹遥测事件的来源类别（覆盖模型、工具、钩子与生命周期共 14 种来源）。
 type Source string
 
-// SourceSystem 等常量枚举统一遥测事件流支持的全部 15 类来源。
+// SourceSystem 等常量枚举统一遥测事件流支持的全部 14 类来源。
 const (
 	SourceSystem     Source = "system"
 	SourceContext    Source = "context"
@@ -13,7 +13,6 @@ const (
 	SourceAssistant  Source = "assistant"
 	SourceToolCall   Source = "tool-call"
 	SourceToolResult Source = "tool-result"
-	SourceSubagent   Source = "subagent"
 	SourceCompaction Source = "compaction"
 	SourceRequest    Source = "request"
 	SourceRetry      Source = "retry"
@@ -23,10 +22,10 @@ const (
 	SourceHook       Source = "hook"
 )
 
-// AllSources 按固定展示顺序列出全部 15 种遥测事件来源。
+// AllSources 按固定展示顺序列出全部 14 种遥测事件来源。
 var AllSources = []Source{
 	SourceSystem, SourceContext, SourceUser, SourceThinking, SourceAssistant,
-	SourceToolCall, SourceToolResult, SourceSubagent, SourceCompaction,
+	SourceToolCall, SourceToolResult, SourceCompaction,
 	SourceRequest, SourceRetry, SourceLifecycle, SourceNotice, SourceApproval, SourceHook,
 }
 

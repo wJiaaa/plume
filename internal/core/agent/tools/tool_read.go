@@ -82,6 +82,9 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if err := json.Unmarshal(rawInput, &args); err != nil || strings.TrimSpace(args.Path) == "" {
 		return agent.ToolOutput{Content: "缺少有效的 path 参数", IsError: true, Summary: locales.ToolSummaryInvalidArgs("read")}
 	}
+	if err := rejectVirtualMediaURI(args.Path); err != nil {
+		return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(strings.TrimSpace(args.Path))}
+	}
 	// 1. 支持直接只读解析 artifact:// / scratch:// 等已注册资源协议；
 	// 可定位到磁盘的 scratch:// 文件复用本地读盘管线，确保图片/PDF/二进制识别与行区间 MarkFileRead 一致。
 	var abs, shown string
@@ -89,13 +92,14 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if tc != nil && tc.Resources != nil && tc.Resources.CanResolve(args.Path) {
 		abs, shown, scratchRangeRead = resolveScratchReadTarget(ctx, tc, args.Path, &args.Offset, &args.Limit)
 		if abs == "" {
-			res, err := tc.Resources.Resolve(ctx, args.Path, resources.Scope{SessionID: tc.SessionID})
+			resCtx, resScope := resourceAuthScope(ctx, tc, "")
+			res, err := tc.Resources.Resolve(resCtx, args.Path, resScope)
 			if err != nil {
 				return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
 			}
 			text, lineCount := formatResourceSlice(res.Content, res.URL, args.Offset, args.Limit)
 			if res.Origin != "" {
-				text = fmt.Sprintf("<resource url=%q origin=%q>\n%s\n</resource>", res.URL, res.Origin, text)
+				text = resources.WrapOriginResource(res.URL, res.Origin, text)
 			}
 			return agent.ToolOutput{Content: text, Summary: locales.ToolSummaryReadPathLines(res.URL, lineCount)}
 		}

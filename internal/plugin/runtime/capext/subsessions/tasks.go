@@ -60,6 +60,15 @@ func (c *DefaultCollabSubsessionCoordinator) UpdateTask(
 	if req.State != "" && !pluginapi.ValidCollabTaskState(req.State) {
 		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid task state")
 	}
+	if strings.TrimSpace(req.AppendPrompt) != "" {
+		updated, appended := c.cfg.TaskLedger.AppendQueuedPrompt(tid, req.AppendPrompt)
+		if !appended {
+			return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "task is no longer queued for prompt append")
+		}
+		return pluginapi.SubsessionUpdateTaskResponse{
+			Task: taskRecordToSnapshot(updated), Version: c.cfg.TaskLedger.ParentVersion(updated.ParentSessionID),
+		}, nil
+	}
 	rec, ok := c.cfg.TaskLedger.Get(tid)
 	if !ok {
 		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "task not found")
@@ -210,6 +219,12 @@ func (c *DefaultCollabSubsessionCoordinator) CancelTask(
 	}
 	if callerOwner != "" && strings.TrimSpace(existing.Owner) != "" && strings.TrimSpace(existing.Owner) != callerOwner {
 		return pluginapi.SubsessionCancelTaskResponse{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "cannot cancel task owned by another plugin")
+	}
+	if strings.EqualFold(reason, "stopped_by_parent") && c.cfg.IsWaitingApproval != nil && existing.ChildSessionID != "" && c.cfg.IsWaitingApproval(ctx, existing.ChildSessionID) {
+		return pluginapi.SubsessionCancelTaskResponse{}, pluginapi.NewError(
+			pluginapi.CodePermissionDenied,
+			"cannot stop subagent while it is waiting for human approval; ask the user to respond in the approval panel",
+		)
 	}
 	rec, changed := c.cfg.TaskLedger.Cancel(existing.ID, reason)
 	if rec.ID == "" {

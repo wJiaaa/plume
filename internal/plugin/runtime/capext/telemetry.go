@@ -74,16 +74,37 @@ func (h *telemetryHandler) handle(ctx context.Context, req capgate.Request) (jso
 	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
-	total := len(rawEntries)
-	page := make([]pluginapi.TelemetryEvent, 0, min(limit, max(0, total-offset)))
+	page, total, nextOffset, hasMore := paginateProjectedTraceEvents(rawEntries, sid, offset, limit)
+	return capimpl.MarshalJSON(pluginapi.TelemetryListResponse{
+		SessionID:  sid,
+		EngineID:   sanitizeTelemetryOpaqueRef(engineID),
+		Total:      total,
+		Offset:     offset,
+		NextOffset: nextOffset,
+		HasMore:    hasMore,
+		Entries:    page,
+	})
+}
+
+func paginateProjectedTraceEvents(
+	rawEntries []session.TraceEvent,
+	sid string,
+	offset, limit int,
+) (page []pluginapi.TelemetryEvent, total int, nextOffset int, hasMore bool) {
+	total = len(rawEntries)
+	start := min(offset, total)
+	page = make([]pluginapi.TelemetryEvent, 0, min(limit, max(0, total-start)))
 	usedBytes := telemetryListHeaderReserve
-	for i := offset; i < total && len(page) < limit; i++ {
-		apiEv, ok := mapProjectedTraceEvent(rawEntries[i], sid)
+	scanned := start
+	for scanned < total && len(page) < limit {
+		apiEv, ok := mapProjectedTraceEvent(rawEntries[scanned], sid)
 		if !ok {
+			scanned++
 			continue
 		}
 		rawItem, mErr := json.Marshal(apiEv)
 		if mErr != nil {
+			scanned++
 			continue
 		}
 		if len(page) > 0 && usedBytes+len(rawItem)+1 > telemetryListPageByteBudget {
@@ -91,20 +112,19 @@ func (h *telemetryHandler) handle(ctx context.Context, req capgate.Request) (jso
 		}
 		page = append(page, apiEv)
 		usedBytes += len(rawItem) + 1
+		scanned++
 	}
-	nextOffset := offset + len(page)
-	if nextOffset > total {
-		nextOffset = total
+	// 越过当前页末尾后的不可投影条目，保证末页有效项之后的非法项不会导致 HasMore 永真或空翻页死循环。
+	for scanned < total {
+		if apiEv, ok := mapProjectedTraceEvent(rawEntries[scanned], sid); ok {
+			if _, mErr := json.Marshal(apiEv); mErr == nil {
+				break
+			}
+		}
+		scanned++
 	}
-	return capimpl.MarshalJSON(pluginapi.TelemetryListResponse{
-		SessionID:  sid,
-		EngineID:   sanitizeTelemetryOpaqueRef(engineID),
-		Total:      total,
-		Offset:     offset,
-		NextOffset: nextOffset,
-		HasMore:    nextOffset < total,
-		Entries:    page,
-	})
+	nextOffset = scanned
+	return page, total, nextOffset, nextOffset < total
 }
 
 func mapProjectedTraceEvent(te session.TraceEvent, fallbackSID string) (pluginapi.TelemetryEvent, bool) {
@@ -135,6 +155,7 @@ func mapProjectedTraceEvent(te session.TraceEvent, fallbackSID string) (pluginap
 	}
 	out := pluginapi.TelemetryEvent{
 		Seq:        clampTelemetrySafeInt64(te.Seq),
+		RecordSeq:  cloneProjectedRecordSeq(te.RecordSeq),
 		SessionID:  sid,
 		EngineID:   sanitizeTelemetryOpaqueRef(te.EngineID),
 		At:         at,
@@ -297,4 +318,12 @@ func clampTelemetrySafeInt64(v int64) int64 {
 		return pluginapi.MaxSafeInt
 	}
 	return v
+}
+
+func cloneProjectedRecordSeq(src *int) *int {
+	if src == nil || *src < 0 || int64(*src) > pluginapi.MaxSafeInt {
+		return nil
+	}
+	v := *src
+	return &v
 }

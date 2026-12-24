@@ -100,8 +100,11 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 		return
 	}
 	next := st.seq + 1
-	apiEv.Seq = clampSafeInt64(next)
-	raw, err := json.Marshal(&apiEv)
+	liveEv := projectLiveTelemetryEvent(apiEv, clampSafeInt64(next))
+	if !trimTelemetryWithinLimit(&liveEv) {
+		return
+	}
+	raw, err := json.Marshal(&liveEv)
 	if err != nil || len(raw) > pluginapi.MaxPayloadBytes {
 		return
 	}
@@ -111,6 +114,29 @@ func (o *runtimeTelemetryObserver) Record(ev telemetry.Event) {
 		SessionID: sid,
 		Payload:   raw,
 	})
+}
+
+const maxLiveTelemetryDetailBytes = 4 * 1024
+
+// projectLiveTelemetryEvent 仅对实时遥测事件副本做瘦身：剥离大段 Input/Output 并将 Detail 脱敏限幅至 4 KiB，
+// 绝不影响此前已落盘至 sessions.db trace_events 的完整去重记录。
+func projectLiveTelemetryEvent(ev pluginapi.TelemetryEvent, seq int64) pluginapi.TelemetryEvent {
+	ev.Seq = seq
+	ev.RecordSeq = cloneTelemetryRecordSeq(ev.RecordSeq)
+	ev.Input = ""
+	ev.Output = ""
+	if ev.Detail != "" {
+		ev.Detail = sanitizeUTF8MaxBytes(redact.Text(ev.Detail), maxLiveTelemetryDetailBytes)
+	}
+	return ev
+}
+
+func cloneTelemetryRecordSeq(src *int) *int {
+	if src == nil || *src < 0 || int64(*src) > pluginapi.MaxSafeInt {
+		return nil
+	}
+	v := *src
+	return &v
 }
 
 func toSessionTraceEvent(ev pluginapi.TelemetryEvent, recordSeq *int) session.TraceEvent {
@@ -241,6 +267,7 @@ func mapToPluginTelemetryEvent(ev telemetry.Event, sid string, src pluginapi.Tel
 	}
 	return pluginapi.TelemetryEvent{
 		Seq:        clampSafeInt64(seq),
+		RecordSeq:  cloneTelemetryRecordSeq(ev.RecordSeq),
 		SessionID:  sid,
 		EngineID:   sanitizeOpaqueRef(ev.EngineID),
 		At:         at,

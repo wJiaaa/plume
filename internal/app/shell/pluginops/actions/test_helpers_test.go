@@ -185,7 +185,7 @@ func serveSimplePluginStream(
 					PluginID:       pluginID,
 					PluginVersion:  version,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 2},
+					Selected:       pluginapi.Version{Major: 2, Minor: 13},
 					Nonce:          req.Nonce,
 					Concurrency:    8,
 				}, nil)

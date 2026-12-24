@@ -1,4 +1,4 @@
-// manifest.go 定义 plume.browser 导出契约常量、v2.2 清单声明、工具 JSON Schema 及内嵌技能文档。
+// manifest.go 定义 plume.browser 导出契约常量、v2.13 清单声明、工具 JSON Schema 及内嵌技能文档。
 package browser
 
 import (
@@ -273,12 +273,12 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }
 
-// Manifest 返回按传入发行身份参数化的 plume.browser v2.11 插件清单。
+// Manifest 返回按传入发行身份参数化的 plume.browser v2.13 插件清单。
 // 清单仅申请 CapBrowser、CapStoreRead、CapStoreWrite、CapApprovalRequest、CapUIPublish 与 CapUIHostAction，绝不申请联网或进程执行能力。
 func Manifest(id pluginapi.Identity) pluginapi.Manifest {
 	norm := normalizeIdentity(id)

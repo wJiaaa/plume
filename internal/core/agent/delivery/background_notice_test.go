@@ -83,20 +83,31 @@ func TestBusBackgroundNoticeDedupCoalesceRetractAndDrain(t *testing.T) {
 	}
 }
 
-func TestBackgroundCoalescerRetractCancelsEmptyBucket(t *testing.T) {
-	fired := make(chan struct{}, 1)
-	c := NewBackgroundCoalescer(40*time.Millisecond, func(string, string, []string) {
-		fired <- struct{}{}
-	})
-	defer c.Close()
-
-	c.Push(BackgroundNotice{SessionID: "s1", ChildID: "job-1", Summary: "done 1"})
-	if !c.Retract("s1", "job-1") {
-		t.Fatal("Retract 应命中 job-1")
+func TestIsAutomatedTextPrefixes(t *testing.T) {
+	automated := []string{
+		DeliveredHeader + "\n- task done",
+		PeerLetterLead + "\nFrom Alpha:\nhi",
+		SpawnedReportHead + "\n<session-report title=\"t\" status=\"done\">\nok\n</session-report>",
+		`<session-report title="t" status="done">ok</session-report>`,
+		`<background_job id="j1" status="exited">done</background_job>`,
+		`<background_monitor id="m1" status="fired">hit</background_monitor>`,
+		`<scheduled_wakeup id="w1">tick</scheduled_wakeup>`,
 	}
-	select {
-	case <-fired:
-		t.Fatal("全部撤回后聚合窗口不得触发回调")
-	case <-time.After(90 * time.Millisecond):
+	for _, text := range automated {
+		if !IsAutomatedText(text) {
+			t.Fatalf("IsAutomatedText 应识别自动化投递前缀：%q", text)
+		}
+	}
+
+	human := []string{
+		"",
+		"请帮我修一下构建报错",
+		`我在日志里看到了 <background_job id="j1">，这是什么意思？`,
+		`引述一下 ` + PeerLetterLead,
+	}
+	for _, text := range human {
+		if IsAutomatedText(text) {
+			t.Fatalf("IsAutomatedText 不得误判普通人类输入：%q", text)
+		}
 	}
 }

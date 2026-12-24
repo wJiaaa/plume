@@ -74,17 +74,23 @@ func TestLearnDroppedServiceTierRequiresSentFlag(t *testing.T) {
 	ResetCompatForTest()
 	defer ResetCompatForTest()
 
+	ep := CompatEndpoint{
+		ProviderID:   "relay",
+		BaseURL:      "https://relay.example.com/v1",
+		WireProtocol: APIOpenAIChat,
+		ModelID:      "gpt-5.4",
+	}
 	errMsg := `400 Bad Request: Unknown parameter: 'service_tier'`
-	if LearnDroppedParam("relay", "gpt-5.4", errMsg, &SentParams{ServiceTier: false}) {
+	if LearnDroppedParam(ep, errMsg, &SentParams{ServiceTier: false}) {
 		t.Fatal("should not learn ParamServiceTier when service_tier was not sent")
 	}
-	if IsParamDropped("relay", "gpt-5.4", ParamServiceTier) {
+	if IsParamDropped(ep, ParamServiceTier) {
 		t.Fatal("ParamServiceTier should remain unset before sent=true")
 	}
-	if !LearnDroppedParam("relay", "gpt-5.4", errMsg, &SentParams{ServiceTier: true}) {
+	if !LearnDroppedParam(ep, errMsg, &SentParams{ServiceTier: true}) {
 		t.Fatal("should learn ParamServiceTier when service_tier was sent and rejected")
 	}
-	if !IsParamDropped("relay", "gpt-5.4", ParamServiceTier) {
+	if !IsParamDropped(ep, ParamServiceTier) {
 		t.Fatal("ParamServiceTier should be marked dropped after learning")
 	}
 }

@@ -69,11 +69,26 @@ type RequestEventInput struct {
 	StopReason   string
 }
 
+// ThinkingInput 描述模型单步思考遥测事件采集入参（不含思考签名）。
+type ThinkingInput struct {
+	EngineID   string
+	SessionID  string
+	Turn       int
+	RecordSeq  *int
+	StartedAt  int64
+	FinishedAt int64
+	RequestID  string
+	Provider   string
+	Model      string
+	Thinking   string
+}
+
 // AssistantInput 描述助手正文回复遥测事件采集入参。
 type AssistantInput struct {
 	EngineID   string
 	SessionID  string
 	Turn       int
+	RecordSeq  *int
 	StartedAt  int64
 	FinishedAt int64
 	RequestID  string
@@ -265,34 +280,36 @@ func RecordRequestMeta(obs Observer, in RequestEventInput) {
 }
 
 // RecordThinking 采集模型单步思考脱敏预览事件（不含思考签名）。
-func RecordThinking(obs Observer, engineID, sessionID string, turn int, startedAt, finishedAt int64, requestID, provider, model, thinking string) {
+func RecordThinking(obs Observer, in ThinkingInput) {
 	if obs == nil || !obs.Enabled() {
 		return
 	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" || strings.TrimSpace(thinking) == "" {
+	sid := strings.TrimSpace(in.SessionID)
+	if sid == "" || strings.TrimSpace(in.Thinking) == "" {
 		return
 	}
+	finishedAt := in.FinishedAt
 	if finishedAt <= 0 {
 		finishedAt = time.Now().UnixMilli()
 	}
-	start := max(int64(0), startedAt)
+	start := max(int64(0), in.StartedAt)
 	dur := int64(0)
 	if start > 0 && finishedAt >= start {
 		dur = finishedAt - start
 	}
 	obs.Record(Event{
 		SessionID:  sid,
-		EngineID:   strings.TrimSpace(engineID),
+		EngineID:   strings.TrimSpace(in.EngineID),
 		At:         finishedAt,
-		Turn:       max(0, turn),
+		Turn:       max(0, in.Turn),
+		RecordSeq:  cloneIntPtr(in.RecordSeq),
 		Source:     SourceThinking,
 		Status:     StatusDone,
-		Summary:    fmt.Sprintf("thinking (%d chars)", utf8.RuneCountInString(thinking)),
-		Output:     SanitizeText(thinking, MaxSnippetRunes),
-		RequestID:  strings.TrimSpace(requestID),
-		Provider:   strings.TrimSpace(provider),
-		Model:      strings.TrimSpace(model),
+		Summary:    fmt.Sprintf("thinking (%d chars)", utf8.RuneCountInString(in.Thinking)),
+		Output:     SanitizeText(in.Thinking, MaxSnippetRunes),
+		RequestID:  strings.TrimSpace(in.RequestID),
+		Provider:   strings.TrimSpace(in.Provider),
+		Model:      strings.TrimSpace(in.Model),
 		StartedAt:  start,
 		FinishedAt: finishedAt,
 		DurationMs: dur,
@@ -333,6 +350,7 @@ func RecordAssistant(obs Observer, in AssistantInput) {
 		EngineID:   strings.TrimSpace(in.EngineID),
 		At:         finishedAt,
 		Turn:       max(0, in.Turn),
+		RecordSeq:  cloneIntPtr(in.RecordSeq),
 		Source:     SourceAssistant,
 		Status:     status,
 		Summary:    SanitizeText(summary, maxSummaryRunes),

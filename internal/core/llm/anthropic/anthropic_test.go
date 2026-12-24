@@ -287,7 +287,7 @@ func TestAnthropicToolUseAndSanitizeHistory(t *testing.T) {
 	model := NewAnthropic(AnthropicConfig{BaseURL: server.URL, APIKey: "k", Model: "m"})
 	var seenTool llm.Content
 	reply, err := model.StreamWithOptions(context.Background(), clean, llm.StreamOptions{
-		System: "你是代码助手",
+		System: llm.SingleSystemSegment("assistant", "你是代码助手"),
 		Tools:  []llm.ToolDefinition{{Name: "read", Description: "读文件", InputSchema: map[string]any{"type": "object"}}},
 	}, llm.StreamCallbacks{
 		OnToolUse: func(c llm.Content) { seenTool = c },

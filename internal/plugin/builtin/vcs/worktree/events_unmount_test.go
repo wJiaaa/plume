@@ -10,6 +10,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
+	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 func collectChangedEvents(pubs []pluginapi.UIPublishBody, fromIdx int) []pluginapi.UIPublishBody {
@@ -276,12 +277,14 @@ func TestWorktreeLifecycleEventsEmitTargetedChanged(t *testing.T) {
 	}
 
 	mark := len(h.PublishedUIs())
-	// 1. turn.started 仅向对应会话芯片推送 running=true，不打扰设置页或其他会话。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.started",
+	// 1. turn.started 经 OnHook 仅向对应会话芯片推送 running=true，不打扰设置页或其他会话。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-start-a",
 		SessionID: "s-a",
+		TurnID:    "t-1",
 	}); err != nil {
-		t.Fatalf("EmitSessionEvent(turn.started) failed: %v", err)
+		t.Fatalf("EmitHook(EventTurnStarted) failed: %v", err)
 	}
 	waitChanged := func(from, want int, desc string) []pluginapi.UIPublishBody {
 		t.Helper()
@@ -340,40 +343,68 @@ func TestWorktreeLifecycleEventsEmitTargetedChanged(t *testing.T) {
 		t.Fatalf("EventTurnFinished(s-a) must notify only settings and chipA, got %+v", seen)
 	}
 
-	// 3. EventSessionStopped 向 s-a 芯片发送 running=false。
-	mark = len(h.PublishedUIs())
-	if err := h.EmitHook(pluginapi.HookEvent{
-		Name:      pluginapi.EventSessionStopped,
-		EventID:   "ev-stop-a",
+	// 3. EventSessionArchived(archived=true) 清空已挂载删除提示并携带 archived=true（不覆写 running）。
+	fb.mu.Lock()
+	stA := fb.statuses["s-a"]
+	stA.Dirty = true
+	stA.Uncommitted = []string{"main.go"}
+	fb.statuses["s-a"] = stA
+	fb.mu.Unlock()
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "session:s-a:" + DeleteNoteSlotID,
+		SlotID:    DeleteNoteSlotID,
+		Kind:      pluginapi.UISlotDeleteNote,
 		SessionID: "s-a",
+		MountSeq:  4,
 	}); err != nil {
-		t.Fatalf("EmitHook(EventSessionStopped) failed: %v", err)
+		t.Fatalf("MountUI(delete_note) failed: %v", err)
 	}
-	stopEvs := waitChanged(mark, 1, "session.stopped")
-	var stopPayload worktreeChangedPayload
-	if stopEvs[0].SurfaceID != chipASurf ||
-		json.Unmarshal(stopEvs[0].Payload, &stopPayload) != nil ||
-		stopPayload.Running == nil || *stopPayload.Running {
-		t.Fatalf("EventSessionStopped must emit running=false to chipA, got %+v", stopEvs)
-	}
-
-	// 4. EventSessionArchived 携带 archived=true 且不覆写 running。
 	mark = len(h.PublishedUIs())
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionArchived,
 		EventID:   "ev-arch-a",
 		SessionID: "s-a",
-		Payload:   json.RawMessage(`{"archived":true}`),
+		Payload:   mustMarshalJSON(t, pluginapi.SessionArchivedPayload{Archived: true, CWD: ""}),
 	}); err != nil {
-		t.Fatalf("EmitHook(EventSessionArchived) failed: %v", err)
+		t.Fatalf("EmitHook(EventSessionArchived true) failed: %v", err)
 	}
-	archEvs := waitChanged(mark, 2, "session.archived")
+	archEvs := waitChanged(mark, 2, "session.archived(true)")
 	for _, ev := range archEvs {
 		var payload worktreeChangedPayload
 		if err := json.Unmarshal(ev.Payload, &payload); err != nil ||
 			payload.Archived == nil || !*payload.Archived || payload.Running != nil {
-			t.Fatalf("EventSessionArchived must carry archived=true and omit running, got %s err=%v", string(ev.Payload), err)
+			t.Fatalf("EventSessionArchived(true) must carry archived=true and omit running, got %s err=%v", string(ev.Payload), err)
 		}
+	}
+
+	// 4. EventSessionArchived(archived=false, cwd="") 恢复工作树删除提示并向设置页与 s-a 芯片推送 archived=false（不打扰 s-b）。
+	mark = len(h.PublishedUIs())
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-unarch-a",
+		SessionID: "s-a",
+		Payload:   mustMarshalJSON(t, pluginapi.SessionArchivedPayload{Archived: false, CWD: ""}),
+	}); err != nil {
+		t.Fatalf("EmitHook(EventSessionArchived false) failed: %v", err)
+	}
+	unarchEvs := waitChanged(mark, 2, "session.archived(false)")
+	seenUnarch := map[string]bool{}
+	for _, ev := range unarchEvs {
+		var payload worktreeChangedPayload
+		if err := json.Unmarshal(ev.Payload, &payload); err != nil ||
+			payload.Archived == nil || *payload.Archived || payload.Running != nil {
+			t.Fatalf("EventSessionArchived(false) must carry archived=false and omit running, got %s err=%v", string(ev.Payload), err)
+		}
+		seenUnarch[ev.SurfaceID] = true
+	}
+	if !seenUnarch[settingsSurf] || !seenUnarch[chipASurf] || seenUnarch[chipBSurf] {
+		t.Fatalf("EventSessionArchived(false) must notify only settings and chipA, got %+v", seenUnarch)
+	}
+	_, restoredNote := waitForPublishedUI(t, h, "restored delete_note after unarchive", func(pub pluginapi.UIPublishBody, doc uischema.Document) bool {
+		return pub.SurfaceID == "session:s-a:"+DeleteNoteSlotID && !doc.Disabled && len(doc.Nodes) > 0
+	})
+	if restoredNote.Disabled {
+		t.Fatalf("expected active delete_note document after unarchive, got %+v", restoredNote)
 	}
 }
 

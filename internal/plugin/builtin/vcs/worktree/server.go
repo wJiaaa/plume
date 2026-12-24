@@ -71,9 +71,8 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	_ = srv.OnHook(string(pluginapi.EventSessionClosed), svc.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventSessionArchived), svc.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), svc.handleHookEvent)
-	_ = srv.OnHook(string(pluginapi.EventSessionStopped), svc.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventTurnStarted), svc.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventTurnFinished), svc.handleHookEvent)
-	_ = srv.OnSessionEvent(svc.handleSessionEvent)
 
 	return srv, manifest
 }

@@ -29,7 +29,7 @@ func TestV2StewardSemanticsAndManifest(t *testing.T) {
 		ID:              "com.example.steward",
 		Version:         "2.0.0",
 		DisplayName:     "Remote Steward",
-		API:             V2_0Range,
+		API:             V2_13Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts:       map[string]Artifact{"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA}},
 		Activation:      ActivationSpec{Mode: ActivationOnStartup, Reason: "Maintain remote bridge"},
@@ -85,23 +85,169 @@ func TestV2StewardSemanticsAndManifest(t *testing.T) {
 	}
 }
 
-func TestDecodeSessionEventBody(t *testing.T) {
-	ev, err := DecodeSessionEventBody(json.RawMessage(`{"event":"draft.updated","sessionId":"sess-42","draft":"hello","payload":{"seq":3}}`))
-	if err != nil {
-		t.Fatalf("DecodeSessionEventBody failed: %v", err)
+func TestSessionLiveFrameValidationDecodeAndObserveManifestRules(t *testing.T) {
+	// 1. 阶段枚举与固定冲突优先级：waiting_approval > compacting > tools > streaming > thinking > idle。
+	orderedPhases := []SessionLivePhase{
+		LivePhaseIdle, LivePhaseThinking, LivePhaseStreaming,
+		LivePhaseTools, LivePhaseCompacting, LivePhaseWaitingApproval,
 	}
-	if ev.Event != "draft.updated" || ev.SessionID != "sess-42" || ev.Draft != "hello" {
-		t.Fatalf("unexpected SessionEventBody: %+v", ev)
+	for i, ph := range orderedPhases {
+		if !ValidSessionLivePhase(ph) {
+			t.Fatalf("expected valid SessionLivePhase %q", ph)
+		}
+		if i > 0 && SessionLivePhasePriority(ph) <= SessionLivePhasePriority(orderedPhases[i-1]) {
+			t.Fatalf("phase priority violation: %q (%d) must outrank %q (%d)",
+				ph, SessionLivePhasePriority(ph), orderedPhases[i-1], SessionLivePhasePriority(orderedPhases[i-1]))
+		}
+	}
+	if ValidSessionLivePhase("unknown") || SessionLivePhasePriority("unknown") >= 0 {
+		t.Fatal("invalid SessionLivePhase must be rejected")
 	}
 
+	// 2. 完整 SessionLiveFrame 往返编解码。
+	full := SessionLiveFrame{
+		SessionID:        "sess-42",
+		Seq:              7,
+		TurnID:           "turn-3",
+		StepIndex:        2,
+		StreamGen:        4,
+		Reset:            true,
+		Gap:              true,
+		Phase:            LivePhaseWaitingApproval,
+		Running:          true,
+		Done:             false,
+		Active:           true,
+		WaitingCount:     2,
+		ActiveTools:      []LiveToolSlot{{CallID: "c1", Name: "bash", Status: "running", Summary: "go test"}},
+		ActiveToolsTotal: 3,
+		Retry:            &LiveRetryState{Attempt: 1, MaxAttempts: 3, DelayMs: 1500, Reason: "rate limited"},
+		StartedAtMs:      1700000000000,
+		FinishedAtMs:     1700000005000,
+		ObservedAtMs:     1700000005500,
+		TextDelta:        "hello 世界",
+	}
+	rawFull, err := json.Marshal(full)
+	if err != nil {
+		t.Fatalf("marshal SessionLiveFrame: %v", err)
+	}
+	got, err := DecodeSessionLiveFrame(rawFull)
+	if err != nil || got.SessionID != "sess-42" || got.Seq != 7 || got.StreamGen != 4 ||
+		!got.Reset || !got.Gap || got.Phase != LivePhaseWaitingApproval ||
+		got.WaitingCount != 2 || len(got.ActiveTools) != 1 || got.ActiveToolsTotal != 3 ||
+		got.Retry == nil || got.Retry.Attempt != 1 || got.TextDelta != "hello 世界" {
+		t.Fatalf("DecodeSessionLiveFrame mismatch: got=%+v err=%v", got, err)
+	}
+
+	// 3. 线协议方向约束：session.live 仅允许 notify，禁止作为 request 发送。
+	if !IsNotifyOp(OpSessionLive) {
+		t.Fatal("OpSessionLive must be a notify op")
+	}
+	if _, err := EncodeFrame(Envelope{
+		V: ProtocolVersion, Kind: KindRequest, ID: "h:1", Op: OpSessionLive, TimeoutMs: 1000, Body: rawFull,
+	}); err == nil {
+		t.Fatal("EncodeFrame must reject OpSessionLive as KindRequest")
+	}
+
+	// 4. 负例校验：超限工具槽位、过长摘要、非法状态、非法 UTF-8、超 256 KiB 与未知字段。
+	tooManyTools := make([]LiveToolSlot, MaxLiveActiveTools+1)
+	for i := range tooManyTools {
+		tooManyTools[i] = LiveToolSlot{CallID: "c", Name: "t", Status: "running"}
+	}
+	badFrames := []SessionLiveFrame{
+		{Phase: LivePhaseIdle},
+		{SessionID: "s1", Phase: "bogus"},
+		{SessionID: "s1", Phase: LivePhaseTools, ActiveTools: tooManyTools},
+		{SessionID: "s1", Phase: LivePhaseTools, ActiveTools: []LiveToolSlot{{CallID: "c1", Name: "bash", Status: "bad"}}},
+		{SessionID: "s1", Phase: LivePhaseTools, ActiveTools: []LiveToolSlot{{CallID: "c1", Name: "bash", Status: "running", Summary: strings.Repeat("字", MaxLiveToolSummaryRunes+1)}}},
+		{SessionID: "s1", Phase: LivePhaseTools, ActiveTools: []LiveToolSlot{{CallID: "c1", Name: "bash", Status: "running"}}, ActiveToolsTotal: 0},
+		{SessionID: "s1", Phase: LivePhaseStreaming, TextDelta: string([]byte{0xff, 0xfe})},
+		{SessionID: "s1", Phase: LivePhaseStreaming, TextDelta: strings.Repeat("a", MaxPayloadBytes)},
+		// '<' 经 encoding/json 6 倍转义为 \u003c，48 KiB 原文序列化后约 288 KiB > 256 KiB，Validate 必须直接拦截。
+		{SessionID: "s1", Phase: LivePhaseStreaming, TextDelta: strings.Repeat("<", 48*1024)},
+	}
+	badFrames[5].ActiveTools = append(badFrames[5].ActiveTools, LiveToolSlot{CallID: "c2", Name: "read", Status: "done"})
+	badFrames[5].ActiveToolsTotal = 1
+	fullTools := make([]LiveToolSlot, MaxLiveActiveTools)
+	for i := range fullTools {
+		fullTools[i] = LiveToolSlot{CallID: "call-1", Name: "bash", Status: "running", Summary: strings.Repeat("字", MaxLiveToolSummaryRunes)}
+	}
+	badFrames = append(badFrames, SessionLiveFrame{
+		SessionID:   "s1",
+		Phase:       LivePhaseTools,
+		ActiveTools: fullTools,
+		TextDelta:   strings.Repeat("a", MaxPayloadBytes-8*1024),
+	})
+	for i, bf := range badFrames {
+		if err := bf.Validate(); err == nil {
+			t.Fatalf("badFrames[%d] expected Validate error, got nil", i)
+		}
+	}
 	for _, raw := range []string{
 		`{}`,
-		`{"event":"draft.updated","sessionId":"sess-42","extra":true}`,
-		`{"event":"draft.updated","sessionId":"sess-42","draft":null}`,
-		`{"event":"draft.updated","sessionId":"sess-42","payload":"` + strings.Repeat("a", MaxPayloadBytes) + `"}`,
+		`{"sessionId":"s1","phase":"idle","extra":true}`,
+		`{"sessionId":"s1","phase":"idle","textDelta":null}`,
+		`{"sessionId":"s1","phase":"tools","activeTools":[{"callId":"c1","name":"bash","status":"running","unknown":1}]}`,
+		`{"sessionId":"s1","phase":"idle","retry":{"attempt":1,"bogus":true}}`,
+		`{"sessionId":"s1","phase":"streaming","textDelta":"` + strings.Repeat("a", MaxPayloadBytes) + `"}`,
 	} {
-		if _, err := DecodeSessionEventBody(json.RawMessage(raw)); err == nil {
-			t.Fatalf("expected error for invalid session.event: %s", raw[:minInt(len(raw), 64)])
+		if _, err := DecodeSessionLiveFrame(json.RawMessage(raw)); err == nil {
+			t.Fatalf("expected error for invalid session.live: %s", raw[:minInt(len(raw), 72)])
 		}
+	}
+
+	// 5. 清单观察与正文流权限规则（零隐式回退）。
+	makeObsManifest := func(observe StewardObserveScope, drafts bool, caps []CapabilityGrant) Manifest {
+		return Manifest{
+			ManifestVersion: ManifestVersion,
+			ID:              "com.example.obs",
+			Version:         "1.0.0",
+			DisplayName:     "Observer",
+			API:             V2_13Range,
+			Runtime:         RuntimeNativeBin,
+			Artifacts:       map[string]Artifact{"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA}},
+			Observe:         observe,
+			ObserveDrafts:   drafts,
+			Capabilities:    caps,
+		}
+	}
+	validManifests := []Manifest{
+		makeObsManifest(StewardObserveAll, false, []CapabilityGrant{{Name: CapSessionObserveAll}}),
+		makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}, {Name: CapSessionsRead}}),
+		makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}, {Name: CapSessionManage}}),
+		makeObsManifest(StewardObserveOwned, false, nil),
+		makeObsManifest(StewardObserveOwned, true, []CapabilityGrant{{Name: CapSessionsRead, Scope: "owned"}}),
+		makeObsManifest(StewardObserveOwned, true, []CapabilityGrant{{Name: CapSessionsRead}}),
+	}
+	for i, m := range validManifests {
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatalf("marshal validManifests[%d]: %v", i, err)
+		}
+		parsed, err := ParseManifest(raw)
+		if err != nil || parsed.ObserveDrafts != m.ObserveDrafts {
+			t.Fatalf("validManifests[%d] failed ParseManifest: parsed=%+v err=%v", i, parsed, err)
+		}
+	}
+	invalidManifests := []struct {
+		name string
+		m    Manifest
+	}{
+		{"all_missing_cap", makeObsManifest(StewardObserveAll, false, nil)},
+		{"drafts_without_observe", makeObsManifest(StewardObserveNone, true, []CapabilityGrant{{Name: CapSessionsRead}})},
+		{"drafts_all_missing_read_or_manage", makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}})},
+		{"drafts_all_with_owned_read_only", makeObsManifest(StewardObserveAll, true, []CapabilityGrant{{Name: CapSessionObserveAll}, {Name: CapSessionsRead, Scope: "owned"}})},
+		{"drafts_owned_missing_read_or_manage", makeObsManifest(StewardObserveOwned, true, nil)},
+		{"drafts_owned_bad_read_scope", makeObsManifest(StewardObserveOwned, true, []CapabilityGrant{{Name: CapSessionsRead, Scope: "other"}})},
+	}
+	for _, tc := range invalidManifests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, _ := json.Marshal(tc.m)
+			if _, err := ParseManifest(raw); err == nil {
+				t.Fatalf("expected ParseManifest error for %s", tc.name)
+			}
+			if err := tc.m.Validate(); err == nil {
+				t.Fatalf("expected Validate error for %s", tc.name)
+			}
+		})
 	}
 }

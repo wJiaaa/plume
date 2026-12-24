@@ -20,7 +20,7 @@ import (
 func TestManifestAndContractSpecValidation(t *testing.T) {
 	t.Parallel()
 
-	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	wantAPI := pluginapi.V2_13Range
 	_, builtinManifest := NewServer(pluginapi.Identity{})
 	if builtinManifest.ID != PluginID || builtinManifest.Version != DefaultVersion || builtinManifest.API != wantAPI {
 		t.Fatalf("unexpected builtin identity: %s@%s api=%+v", builtinManifest.ID, builtinManifest.Version, builtinManifest.API)
@@ -272,8 +272,8 @@ func TestQuoteActionCreatesSideChatAndPublishesSingleSessionState(t *testing.T) 
 	}
 	env.mu.Unlock()
 
-	if launched.Owner != PluginID || launched.ParentSessionID != "parent-1" || launched.Model != "side-fast-model" || launched.Title != "" {
-		t.Fatalf("unexpected launch request (title must stay empty for auto-naming): %+v", launched)
+	if launched.Owner != PluginID || launched.Role != PluginID || launched.ParentSessionID != "parent-1" || launched.Model != "side-fast-model" || launched.Title != "" {
+		t.Fatalf("unexpected launch request (role must match PluginID and title must stay empty for auto-naming): %+v", launched)
 	}
 	if draftCount != 0 {
 		t.Fatalf("structured quote must not write markdown '> ' via draftToSession, got count=%d text=%q", draftCount, draftText)
@@ -790,7 +790,119 @@ func TestSlashCommandCloseConfirmDispatchCardEventAndLifecycle(t *testing.T) {
 		t.Fatalf("expected deleted side session %s, got %+v", cmdData.SessionID, deleted)
 	}
 
-	// 4. 父会话删除事件（session.deleted）：清理剩余绑定与 StartPaneItem。
+	// 4. 重建侧聊绑定并验证：父会话取消归档（archived=false 且剥离 cwd=""）必须保留绑定，不得误清侧聊会话或清空面板。
+	keepCmdRes, err := h.ExecCommand(pluginapi.CommandExecRequest{
+		Command:   SlashCommandSide,
+		Prefix:    "/",
+		Args:      "Keep binding across unarchive",
+		SessionID: "parent-1",
+	})
+	if err != nil || !keepCmdRes.Handled {
+		t.Fatalf("second /side exec failed: res=%+v err=%v", keepCmdRes, err)
+	}
+	var keepData struct {
+		TabID     string `json:"tabId"`
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(keepCmdRes.Data, &keepData)
+	if keepData.TabID == "" || keepData.SessionID == "" {
+		t.Fatalf("unexpected second /side response data: %s", string(keepCmdRes.Data))
+	}
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: PanelSlotID,
+		SlotID:    PanelSlotID,
+		Kind:      pluginapi.UISlotPanel,
+		SessionID: "parent-1",
+		MountSeq:  7,
+	}); err != nil {
+		t.Fatalf("MountUI sidechat panel failed: %v", err)
+	}
+
+	pubsBeforeUnarch := len(h.PublishedUIs())
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev:unarch-parent",
+		SessionID: "parent-1",
+		Payload:   json.RawMessage(`{"archived":false}`),
+	}); err != nil {
+		t.Fatalf("EmitHook(session.archived false) failed: %v", err)
+	}
+	// 同会话 orderedHookQueue 严格保序：紧随其后的 EventSessionOpened 刷新落定后，可确定 archived=false 已完整执行完毕。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev:open-after-unarch",
+		SessionID: "parent-1",
+	}); err != nil {
+		t.Fatalf("EmitHook(session.opened after unarchive) failed: %v", err)
+	}
+	waitForPublishedUI(t, h, "panel refreshed after unarchive barrier", func(pub pluginapi.UIPublishBody) bool {
+		return pub.Event == eventChildSessionState && len(h.PublishedUIs()) > pubsBeforeUnarch
+	})
+	stateAfterUnarchResp, err := h.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: PanelSlotID,
+		SessionID: "parent-1",
+		Method:    rpcMethodChildSessionState,
+	})
+	if err != nil {
+		t.Fatalf("child_session.state after unarchive failed: %v", err)
+	}
+	var stateAfterUnarch pluginapi.ChildSessionViewState
+	if err := json.Unmarshal(stateAfterUnarchResp.Result, &stateAfterUnarch); err != nil {
+		t.Fatalf("unmarshal state after unarchive: %v", err)
+	}
+	if stateAfterUnarch.SessionID != keepData.SessionID {
+		t.Fatalf("unarchiving (archived=false, cwd stripped) must preserve sidechat binding %q, got state=%+v", keepData.SessionID, stateAfterUnarch)
+	}
+	if rawBindings, ok := h.StoreValue(kvKeyBindings); !ok || !strings.Contains(string(rawBindings), keepData.SessionID) {
+		t.Fatalf("unarchiving (archived=false) must keep persisted binding %q in KV, got ok=%v raw=%s", keepData.SessionID, ok, string(rawBindings))
+	}
+
+	// 5. 父会话归档（archived=true 且剥离 cwd=""）清理剩余绑定与 StartPaneItem。
+	var lastStartRev uint64
+	for _, pub := range h.PublishedUIs() {
+		if pub.SlotID == string(uischema.SlotStartPaneItem) && pub.Revision > lastStartRev {
+			lastStartRev = pub.Revision
+		}
+	}
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev:arch-parent",
+		SessionID: "parent-1",
+		Payload:   json.RawMessage(`{"archived":true}`),
+	}); err != nil {
+		t.Fatalf("EmitHook(session.archived true) failed: %v", err)
+	}
+	archStartPub := waitForPublishedUI(t, h, "start_pane_item disabled after parent archived", func(pub pluginapi.UIPublishBody) bool {
+		if pub.SlotID != string(uischema.SlotStartPaneItem) || pub.Revision <= lastStartRev || len(pub.Document) == 0 {
+			return false
+		}
+		doc, decErr := uischema.DecodeDocument(pub.Document)
+		return decErr == nil && doc.Disabled
+	})
+	lastStartRev = archStartPub.Revision
+	if rawBindings, _ := h.StoreValue(kvKeyBindings); strings.Contains(string(rawBindings), keepData.SessionID) {
+		t.Fatalf("archiving (archived=true) must clear sidechat binding %q from KV, got %s", keepData.SessionID, string(rawBindings))
+	}
+
+	// 6. 父会话删除事件（session.deleted）同样清理活跃绑定与 StartPaneItem。
+	delCmdRes, err := h.ExecCommand(pluginapi.CommandExecRequest{
+		Command:   SlashCommandSide,
+		Prefix:    "/",
+		Args:      "Binding cleared on session.deleted",
+		SessionID: "parent-1",
+	})
+	if err != nil || !delCmdRes.Handled {
+		t.Fatalf("third /side exec failed: res=%+v err=%v", delCmdRes, err)
+	}
+	var delData struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(delCmdRes.Data, &delData)
+	for _, pub := range h.PublishedUIs() {
+		if pub.SlotID == string(uischema.SlotStartPaneItem) && pub.Revision > lastStartRev {
+			lastStartRev = pub.Revision
+		}
+	}
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionDeleted,
 		EventID:   "ev:del-parent",
@@ -799,10 +911,15 @@ func TestSlashCommandCloseConfirmDispatchCardEventAndLifecycle(t *testing.T) {
 		t.Fatalf("EmitHook(session.deleted) failed: %v", err)
 	}
 	waitForPublishedUI(t, h, "start_pane_item disabled after parent deleted", func(pub pluginapi.UIPublishBody) bool {
-		if pub.SlotID != string(uischema.SlotStartPaneItem) || len(pub.Document) == 0 {
+		if pub.SlotID != string(uischema.SlotStartPaneItem) || pub.Revision <= lastStartRev || len(pub.Document) == 0 {
 			return false
 		}
 		doc, decErr := uischema.DecodeDocument(pub.Document)
 		return decErr == nil && doc.Disabled
 	})
+	if delData.SessionID != "" {
+		if rawBindings, _ := h.StoreValue(kvKeyBindings); strings.Contains(string(rawBindings), delData.SessionID) {
+			t.Fatalf("session.deleted must clear sidechat binding %q from KV, got %s", delData.SessionID, string(rawBindings))
+		}
+	}
 }

@@ -387,7 +387,7 @@ func TestSessionsSendMessageReceiptLiveUpdateJumpAndIsolation(t *testing.T) {
 	}
 
 	// 推进账本状态至 replied 并广播 turn.finished，验证 plume.sessions 经 ui.publish 实时推送回执更新。
-	h.app.RT.Collab.Ledger().SetFate(det.LetterID, delivery.LetterRead, "")
+	h.app.RT.Collab.Ledger().Transition(det.LetterID, delivery.LetterRead, "")
 	h.app.RT.Collab.Ledger().MarkReplied(det.LetterID, "turn-peer-b-1")
 	h.app.publishTurnFinished(peerB.ID, "completed")
 

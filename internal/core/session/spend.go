@@ -1,4 +1,4 @@
-// spend.go 实现独立无外键的 spend 费用与用量账本（完整 34 列可空字段、无锁只读统计与根会话归约）。
+// spend.go 实现独立无外键的 spend 费用与用量账本（完整 34 列可空字段、无锁只读统计、根会话归约与标准化缓存归因枚举）。
 package session
 
 import (
@@ -14,10 +14,10 @@ import (
 // MinStreamMS 为计入有效吐字速度（stream_ms）的最小流式时长阈值（毫秒）。
 const MinStreamMS int64 = 100
 
-// CacheMissCause 枚举缓存前缀未命中原因（与旧版 spend.miss_cause 保持一致）。
+// CacheMissCause 枚举 spend 账本 miss_cause 列的 8 类汇总缓存未命中原因。
 type CacheMissCause string
 
-// MissCauseTools 等常量枚举导致模型 Prompt 缓存未命中的归因分类。
+// MissCauseTools 等常量枚举 spend 账本表统计口径下的 8 类缓存未命中归因分类。
 const (
 	MissCauseTools      CacheMissCause = "tools"
 	MissCausePrompt     CacheMissCause = "prompt"
@@ -28,6 +28,88 @@ const (
 	MissCauseRewind     CacheMissCause = "rewind"
 	MissCauseModel      CacheMissCause = "model"
 )
+
+// SegmentLayer 标识上下文前缀段的逻辑分层（对齐 S0–S3 系统前缀、工具目录与对话历史分层）。
+type SegmentLayer string
+
+// SegmentLayerCharter 等常量枚举前缀分段的标准逻辑层级。
+const (
+	SegmentLayerCharter   SegmentLayer = "S0_charter"
+	SegmentLayerPersona   SegmentLayer = "S1_persona_role"
+	SegmentLayerWorkspace SegmentLayer = "S2_workspace_project"
+	SegmentLayerKnowledge SegmentLayer = "S3_knowledge_index"
+	SegmentLayerTools     SegmentLayer = "tools"
+	SegmentLayerHistory   SegmentLayer = "H1_history"
+)
+
+// SegmentCategory 标识前缀语义段的归因分类，用于将首个分叉段映射至细粒度缓存失效原因。
+type SegmentCategory string
+
+// SegmentCategoryCharter 等常量枚举前缀语义段的标准化归因分类。
+const (
+	SegmentCategoryCharter   SegmentCategory = "charter"
+	SegmentCategoryPersona   SegmentCategory = "persona"
+	SegmentCategoryRole      SegmentCategory = "role"
+	SegmentCategoryWorkspace SegmentCategory = "workspace"
+	SegmentCategoryMemory    SegmentCategory = "memory"
+	SegmentCategoryPrivacy   SegmentCategory = "privacy"
+	SegmentCategorySkills    SegmentCategory = "skills"
+	SegmentCategoryPlugin    SegmentCategory = "plugin"
+	SegmentCategoryTools     SegmentCategory = "tools"
+	SegmentCategoryHistory   SegmentCategory = "history"
+	SegmentCategoryPrompt    SegmentCategory = "prompt"
+)
+
+// SegmentFingerprint 保存单个语义段的无明文指纹摘要（仅包含段 ID、分层、分类、内容摘要与字符数）。
+type SegmentFingerprint struct {
+	ID          string          `json:"id"`
+	Layer       SegmentLayer    `json:"layer"`
+	Category    SegmentCategory `json:"category"`
+	ContentHash string          `json:"contentHash"`
+	Runes       int             `json:"runes,omitempty"`
+}
+
+// CacheAttributionCause 枚举标准化细粒度缓存失效归因原因码（供 SpendPrefixTracker 与 trace_events 共用）。
+type CacheAttributionCause string
+
+// AttrCausePersonaChanged 等常量定义细粒度缓存失效原因码；
+// 无缓存报表的外部 CLI 或模型供应商统一诚实标为 AttrCauseProviderUnknown。
+const (
+	AttrCausePersonaChanged     CacheAttributionCause = "persona_changed"
+	AttrCauseRoleChanged        CacheAttributionCause = "role_changed"
+	AttrCauseWorkspaceChanged   CacheAttributionCause = "workspace_changed"
+	AttrCausePrivacyRevoked     CacheAttributionCause = "privacy_revoked"
+	AttrCauseToolCatalogChanged CacheAttributionCause = "tool_catalog_changed"
+	AttrCausePromptChanged      CacheAttributionCause = "prompt_changed"
+	AttrCauseHistoryRewritten   CacheAttributionCause = "history_rewritten"
+	AttrCauseCompaction         CacheAttributionCause = "compaction"
+	AttrCauseModelChanged       CacheAttributionCause = "model_changed"
+	AttrCauseRewind             CacheAttributionCause = "rewind"
+	AttrCauseProviderEviction   CacheAttributionCause = "provider_eviction"
+	AttrCauseProviderUnknown    CacheAttributionCause = "provider_unknown"
+)
+
+// SpendMissCause 将细粒度归因原因码确定性归约到 spend.miss_cause 表的 8 类汇总统计口径。
+func (c CacheAttributionCause) SpendMissCause() CacheMissCause {
+	switch c {
+	case AttrCauseModelChanged:
+		return MissCauseModel
+	case AttrCauseCompaction:
+		return MissCauseCompaction
+	case AttrCauseRewind:
+		return MissCauseRewind
+	case AttrCauseToolCatalogChanged:
+		return MissCauseTools
+	case AttrCausePersonaChanged, AttrCauseRoleChanged, AttrCauseWorkspaceChanged, AttrCausePrivacyRevoked, AttrCausePromptChanged:
+		return MissCausePrompt
+	case AttrCauseHistoryRewritten:
+		return MissCauseRewrite
+	case AttrCauseProviderEviction:
+		return MissCauseProvider
+	default:
+		return MissCauseUnknown
+	}
+}
 
 // SpendParts 保存主请求提示词与输出各来源的 token 分摊估算（10 个可空列）。
 type SpendParts struct {

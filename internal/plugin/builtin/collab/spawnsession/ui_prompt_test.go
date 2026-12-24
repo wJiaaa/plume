@@ -40,6 +40,8 @@ func waitForComposerEvent(
 			if match(pubs[i], payload) {
 				return pubs[i], payload
 			}
+			// 仅评估该 surface 最新一帧 composer.updated，避免命中状态切换前的陈旧历史快照。
+			break
 		}
 		select {
 		case <-deadline.C:
@@ -270,48 +272,48 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 		return doc.Title == enTexts.envSectionTitle
 	})
 
-	// 6. InterceptModelContext：派生会话与源会话分别注入精简协作引导，且先删旧段保证跨轮幂等。
+	// 6. InterceptModelContext：派生会话与源会话分别注入精简协作引导（v2.13 命名空间贡献）。
 	childResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "sess-wt-child",
-		Payload:   json.RawMessage(`{"sections":[]}`),
+		Payload:   json.RawMessage(`{"sessionId":"sess-wt-child"}`),
 	})
 	if err != nil {
 		t.Fatalf("InterceptModelContext child failed: %v", err)
 	}
-	var childPatch ModelContextPatch
-	if err := json.Unmarshal(childResp.Patch, &childPatch); err != nil {
-		t.Fatalf("unmarshal child patch: %v", err)
+	childPatch, err := pluginapi.DecodeModelContextPatch(childResp.Patch)
+	if err != nil {
+		t.Fatalf("decode child patch: %v", err)
 	}
-	if len(childPatch.AddSections) != 2 || childPatch.AddSections[0].ID != GuidePromptSectionID || childPatch.AddSections[1].ID != SpawnedPromptSectionID {
+	if len(childPatch.Upsert) != 2 || childPatch.Upsert[0].Key != GuidePromptSectionID || childPatch.Upsert[1].Key != SpawnedPromptSectionID {
 		t.Fatalf("expected GuidePromptSectionID + SpawnedPromptSectionID for child session, got %+v", childPatch)
 	}
-	if !strings.Contains(childPatch.AddSections[0].Text, "spawn_session") || !strings.Contains(childPatch.AddSections[0].Text, "hand_off_to_session") {
-		t.Fatalf("guide prompt section missing core guidance: %q", childPatch.AddSections[0].Text)
+	if !strings.Contains(childPatch.Upsert[0].Text, "spawn_session") || !strings.Contains(childPatch.Upsert[0].Text, "hand_off_to_session") {
+		t.Fatalf("guide prompt section missing core guidance: %q", childPatch.Upsert[0].Text)
 	}
-	if !strings.Contains(childPatch.AddSections[1].Text, "sess-src") || !strings.Contains(childPatch.AddSections[1].Text, "400 characters") {
-		t.Fatalf("child prompt section missing origin or 400-char guidance: %q", childPatch.AddSections[1].Text)
+	if !strings.Contains(childPatch.Upsert[1].Text, "sess-src") || !strings.Contains(childPatch.Upsert[1].Text, "400 characters") {
+		t.Fatalf("child prompt section missing origin or 400-char guidance: %q", childPatch.Upsert[1].Text)
 	}
 
 	srcResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "sess-src",
-		Payload:   json.RawMessage(`{"sections":[]}`),
+		Payload:   json.RawMessage(`{"sessionId":"sess-src"}`),
 	})
 	if err != nil {
 		t.Fatalf("InterceptModelContext origin failed: %v", err)
 	}
-	var srcPatch ModelContextPatch
-	if err := json.Unmarshal(srcResp.Patch, &srcPatch); err != nil {
-		t.Fatalf("unmarshal origin patch: %v", err)
+	srcPatch, err := pluginapi.DecodeModelContextPatch(srcResp.Patch)
+	if err != nil {
+		t.Fatalf("decode origin patch: %v", err)
 	}
-	if len(srcPatch.AddSections) != 2 || srcPatch.AddSections[0].ID != GuidePromptSectionID || srcPatch.AddSections[1].ID != OriginPromptSectionID {
+	if len(srcPatch.Upsert) != 2 || srcPatch.Upsert[0].Key != GuidePromptSectionID || srcPatch.Upsert[1].Key != OriginPromptSectionID {
 		t.Fatalf("expected GuidePromptSectionID + OriginPromptSectionID for origin session, got %+v", srcPatch)
 	}
-	if !strings.Contains(srcPatch.AddSections[1].Text, "sess-wt-child") || !strings.Contains(srcPatch.AddSections[1].Text, "do not poll") {
-		t.Fatalf("origin prompt section missing spawned child or no-poll guidance: %q", srcPatch.AddSections[1].Text)
+	if !strings.Contains(srcPatch.Upsert[1].Text, "sess-wt-child") || !strings.Contains(srcPatch.Upsert[1].Text, "do not poll") {
+		t.Fatalf("origin prompt section missing spawned child or no-poll guidance: %q", srcPatch.Upsert[1].Text)
 	}
 
 	// 7. 删除派生会话后，已挂载的 composer_above 立即收到空对象 {} 清空状态。

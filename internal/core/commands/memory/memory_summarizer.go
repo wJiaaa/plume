@@ -158,6 +158,9 @@ func (a *IdleAutoSummarizer) TickOnce(ctx context.Context) (SummarizeRunOutcome,
 	if !cfg.ProjectEnabled || !cfg.AutoSummarizeEnabled {
 		return SummarizeRunOutcome{SkippedReason: "disabled"}, nil
 	}
+	if a.store.IsPaused(ScopeProject) {
+		return SummarizeRunOutcome{SkippedReason: "paused"}, nil
+	}
 
 	now := a.clock()
 	a.mu.Lock()
@@ -209,6 +212,7 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 
 	a.store.mu.Lock()
 	startEpoch := a.store.projectEpochLocked(canonicalProject)
+	_, _ = a.store.loadAndSyncProjectEntriesLocked(canonicalProject, dir)
 	meta, metaErr := readProjectMetaFile(metaPath)
 	existingSummary, sumErr := readOptionalText(summaryPath)
 	existingLearned, learnErr := readOptionalText(learnedPath)
@@ -285,14 +289,15 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		}, nil
 	}
 
-	// 持锁二次校验开关与 projectEpoch（防期间被关闭、清空或丢弃产生 TOCTOU 复活），并重读最新 meta 仅合并总结字段。
+	// 持锁二次校验开关、暂停态与 projectEpoch（防期间被关闭、暂停、清空或丢弃产生 TOCTOU 复活），
+	// 并严格保护四级所有权中的用户明示/纠正条目（严禁自动总结覆写或删除），再同步写回 MEMORY.md、entries.json 与 meta.json。
 	a.store.mu.Lock()
 	latestCfg, cfgErr := a.store.readSettingsLocked()
 	if cfgErr != nil {
 		a.store.mu.Unlock()
 		return SummarizeRunOutcome{Triggered: true, CanonicalProject: canonicalProject, SessionCount: len(eligible)}, cfgErr
 	}
-	if !latestCfg.ProjectEnabled || !latestCfg.AutoSummarizeEnabled {
+	if !latestCfg.ProjectEnabled || !latestCfg.AutoSummarizeEnabled || a.store.isScopePausedLocked(ScopeProject) {
 		a.store.mu.Unlock()
 		return SummarizeRunOutcome{
 			Triggered:        true,
@@ -327,8 +332,34 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 			SessionCount:     len(eligible),
 		}, nil
 	}
-	writeErr := atomicWriteFile(summaryPath, []byte(merged+"\n"), 0o600)
+
+	doc, docErr := a.store.loadAndSyncProjectEntriesLocked(canonicalProject, dir)
+	if docErr != nil {
+		a.store.mu.Unlock()
+		return SummarizeRunOutcome{Triggered: true, CanonicalProject: canonicalProject, SessionCount: len(eligible)}, docErr
+	}
+	finalInferred, finalTrimmed := applyProtectedSummaryMerge(
+		&doc,
+		canonicalProject,
+		a.store.homeDir,
+		sanitizedExistingSummary,
+		sanitizedIncoming,
+		MaxMemoryFileBytes,
+		now.UnixMilli(),
+	)
+	trimmed = trimmed || finalTrimmed
+	writeErr := a.store.persistProjectEntriesDocLocked(canonicalProject, dir, doc)
 	if writeErr == nil {
+		if latestSummary, rErr := readOptionalText(summaryPath); rErr == nil && normalizeMemoryText(latestSummary) == normalizeMemoryText(existingSummary) && finalInferred == "" {
+			a.store.mu.Unlock()
+			return SummarizeRunOutcome{
+				Triggered:        true,
+				Updated:          false,
+				SkippedReason:    "no_effective_change",
+				CanonicalProject: canonicalProject,
+				SessionCount:     len(eligible),
+			}, nil
+		}
 		latestMeta.CanonicalPath = canonicalProject
 		latestMeta.LastSummarizedDay = today
 		latestMeta.LastSummarizedAt = now.UnixMilli()
@@ -358,4 +389,73 @@ func (a *IdleAutoSummarizer) summarizeProject(ctx context.Context, cfg Settings,
 		SessionCount:     len(eligible),
 		Notice:           &notice,
 	}, nil
+}
+
+// applyProtectedSummaryMerge 在写入后台自动总结前保留全部用户明示/纠正（Ownership >= OwnershipUserCorrection）摘要条目，
+// 对既有模型推断摘要执行密钥与路径脱敏后再于剩余预算内合并新摘要，绝不覆写或删除用户手工维护内容。
+func applyProtectedSummaryMerge(doc *projectEntriesDoc, canonicalProject, homeDir, existingSummary, incoming string, maxBytes int, nowMs int64) (string, bool) {
+	protectedBytes := 0
+	var existingInferred []string
+	inferredIdx := -1
+	for i := range doc.Entries {
+		e := &doc.Entries[i]
+		if e.Status != StatusActive || e.Kind != KindSummary {
+			continue
+		}
+		if e.Ownership >= OwnershipUserCorrection {
+			protectedBytes += len(strings.TrimSpace(e.Content)) + 2
+			continue
+		}
+		if inferredIdx < 0 {
+			inferredIdx = i
+		}
+		if cleaned := sanitizeMemoryText(e.Content, canonicalProject, "", homeDir); cleaned != "" {
+			existingInferred = append(existingInferred, cleaned)
+		}
+	}
+
+	budget := maxBytes - protectedBytes
+	if budget <= 0 {
+		return "", true
+	}
+	baseInferred := strings.Join(existingInferred, "\n\n")
+	if baseInferred == "" && protectedBytes == 0 {
+		baseInferred = existingSummary
+	}
+	mergedInferred, trimmed := mergeBoundedMemory(baseInferred, incoming, budget)
+	mergedInferred = strings.TrimSpace(mergedInferred)
+	if mergedInferred == "" {
+		return "", trimmed
+	}
+
+	if inferredIdx >= 0 {
+		doc.Entries[inferredIdx].Content = mergedInferred
+		doc.Entries[inferredIdx].Ownership = OwnershipModelInferred
+		doc.Entries[inferredIdx].Source = "auto_summarizer"
+		doc.Entries[inferredIdx].Revision++
+		doc.Entries[inferredIdx].UpdatedAt = nowMs
+		// 合并其余冗余模型推断摘要条目为单条最新推断记录，避免重复累积。
+		for i := inferredIdx + 1; i < len(doc.Entries); i++ {
+			e := &doc.Entries[i]
+			if e.Status == StatusActive && e.Kind == KindSummary && e.Ownership < OwnershipUserCorrection {
+				e.Status = StatusRevoked
+				e.Revision++
+				e.UpdatedAt = nowMs
+			}
+		}
+	} else {
+		doc.Entries = append(doc.Entries, Entry{
+			ID:        newEntryID(),
+			Scope:     ScopeProject,
+			Kind:      KindSummary,
+			Revision:  1,
+			Ownership: OwnershipModelInferred,
+			Source:    "auto_summarizer",
+			Status:    StatusActive,
+			CreatedAt: nowMs,
+			UpdatedAt: nowMs,
+			Content:   mergedInferred,
+		})
+	}
+	return mergedInferred, trimmed
 }

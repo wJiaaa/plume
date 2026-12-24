@@ -10,6 +10,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,13 +34,14 @@ import (
 	"plume/internal/plugin/runtime/capext"
 )
 
-// StartTurnFunc 描述在 UI 主线程启动单轮对话的唯一发轮入口，通常由组合根直接绑定 turnctl.Controller.StartTurn。
+// StartTurnFunc 描述在 UI 主线程带显式触发因果启动单轮对话的唯一发轮入口，通常由组合根直接绑定 turnctl.Controller.StartTurnAs。
 type StartTurnFunc func(
 	view *state.SessionView,
 	text string,
 	images []llm.Content,
 	isContinue bool,
 	model state.ComposerModel,
+	cause delivery.TurnCause,
 	fileRefs ...llm.FileAttachment,
 ) bool
 
@@ -86,6 +88,7 @@ type Host struct {
 	sideChatModelGen     atomic.Uint64
 	sideChatModelLatest  atomic.Pointer[string]
 	sideChatModelSyncing atomic.Bool
+	peerCards            sync.Map
 	// avatars 缓存解码后的内置动物头像位图，只在 UI 主线程读写。
 	avatars map[string]*ui.Bitmap
 }
@@ -122,23 +125,32 @@ func (h *Host) RolePolicies() *RolePolicyStore {
 	return h.roles
 }
 
-// SyncAssistantPolicies 从当前插件目录快照同步各插件 manifest.assistantPolicy.denyBuiltinTools 策略。
+// SyncAssistantPolicies 从当前插件目录快照同步各插件的 manifest.assistantPolicy.denyBuiltinTools 与声明式 manifest.roles 目录。
 func (h *Host) SyncAssistantPolicies(pluginRT *pluginruntime.Runtime) {
 	if h == nil || h.roles == nil {
 		return
 	}
 	if pluginRT == nil {
 		h.roles.SetAssistantPolicies(nil)
+		h.roles.SetDeclaredRoles(nil)
 		return
 	}
 	snap := pluginRT.CatalogSnapshot()
 	policies := make(map[string][]string)
+	declaredRoles := make(map[string][]pluginapi.RoleDecl)
 	for _, entry := range snap {
-		if entry.Status == "enabled" && entry.AssistantPolicy != nil && len(entry.AssistantPolicy.DenyBuiltinTools) > 0 {
+		if entry.Status != "enabled" {
+			continue
+		}
+		if entry.AssistantPolicy != nil && len(entry.AssistantPolicy.DenyBuiltinTools) > 0 {
 			policies[entry.ID] = entry.AssistantPolicy.DenyBuiltinTools
+		}
+		if len(entry.Roles) > 0 {
+			declaredRoles[entry.ID] = entry.Roles
 		}
 	}
 	h.roles.SetAssistantPolicies(policies)
+	h.roles.SetDeclaredRoles(declaredRoles)
 }
 
 // TaskProjection 返回面向对话流任务胶囊的只读任务投影适配器。
@@ -178,16 +190,6 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 		releaseControllers = bind(isActive, hub)
 	}
 	if hub != nil {
-		notifyChat := func(_ string, _ []delivery.PeerLetter) {
-			if !isActive() {
-				return
-			}
-			rt.Dispatch(func() {
-				if isActive() && h.app != nil {
-					h.app.Signals.Notify(kit.DomainChat)
-				}
-			})
-		}
 		hub.SetCallbacks(delivery.CollabHubCallbacks{
 			OnWake: func(sessionID string, _ delivery.ReadyKind) {
 				if !isActive() || strings.TrimSpace(sessionID) == "" {
@@ -215,7 +217,7 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 						ID:     "collab-autowake-limit-" + sessionID,
 						Type:   "warning",
 						Action: locales.AppToastJump(),
-						Title:  fmt.Sprintf("%s · %d", title, delivery.AutoWakeLimit),
+						Title:  locales.CollabChainQuotaHitToast(title, delivery.AutoWakeLimit),
 						OnAction: func() {
 							if isActive() && h.sessions != nil {
 								h.sessions.OpenSession(sessionID)
@@ -224,8 +226,6 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 					})
 				})
 			},
-			OnLetterHeld:   notifyChat,
-			OnLetterClosed: notifyChat,
 		})
 	}
 	if ledger != nil {
@@ -237,7 +237,16 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 			if !isActive() {
 				return
 			}
-			capext.HandleLetterLedgerChange(ledger, rec)
+			if rec.Fate == delivery.LetterAwaiting {
+				h.surfaceAwaitingLetter(rec)
+			} else {
+				h.dismissResolvedPeerCard(rec.Letter.ID)
+			}
+			rt.Dispatch(func() {
+				if isActive() && h.app != nil {
+					h.app.Signals.Notify(kit.DomainChat)
+				}
+			})
 			rt.Spawn(func() {
 				if !isActive() {
 					return
@@ -254,6 +263,7 @@ func (h *Host) WireCollabHub(bind HubControllerBinder) func() {
 				)
 			})
 		})
+		h.SyncAwaitingLetters()
 	}
 
 	unsubTrunc := func() {}
@@ -345,7 +355,7 @@ func (h *Host) WakeCollabSessionOnUI(sessionID string) {
 		h.turns.TrySteerActiveEngineCollab(v, hub)
 		return
 	}
-	if _, ok := h.app.ModelForSession(sid); !ok || (v != nil && (v.Disposed || v.Loading || v.Truncating || v.Compacting)) {
+	if _, ok := h.app.ModelForSession(sid); !ok || (v != nil && (v.Disposed || v.Loading || v.Truncating || v.Compacting || len(v.Queue) > 0)) {
 		return
 	}
 	created := false
@@ -363,25 +373,17 @@ func (h *Host) WakeCollabSessionOnUI(sessionID string) {
 			return
 		}
 	}
-	batch, ok := hub.ConsumeBoundary(sid, true, nil, true)
+	effPerm, _, _ := h.turns.EffectivePermissionForSession(sid)
+	effPolicy := h.turns.EffectiveInboundPolicyForSession(sid)
+	batch, ok := hub.Claim(sid, delivery.ClaimWake, effPolicy, string(effPerm))
 	if !ok || batch.Empty() {
 		if created {
 			h.app.DiscardNewSessionView(sid, v)
 		}
 		return
 	}
-	var meta *session.RecordDeliveryMeta
-	if ds, hasMeta := batch.DeliverySummary(); hasMeta {
-		meta = &session.RecordDeliveryMeta{
-			Kind:          ds.Kind,
-			SourceSession: ds.SourceSession,
-			Status:        ds.Status,
-			Summary:       ds.Summary,
-			Details:       ds.Details,
-		}
-	}
-	if !h.turns.DeliverBackgroundBatchToView(v, batch.Text, meta) {
-		hub.RestoreHeld(sid, batch)
+	if !h.turns.StartCollabTurn(v, batch) {
+		hub.Restore(batch, true, "wake_rejected")
 		if created {
 			h.app.DiscardNewSessionView(sid, v)
 		}
@@ -549,6 +551,10 @@ func (h *Host) Close() {
 		(*detach)()
 	}
 	h.releaseHubWiring()
+	h.closePeerInboxCards()
+	if h.rt != nil && h.rt.Collab != nil {
+		h.rt.Collab.SetApprovalProbe(nil)
+	}
 	if h.roles != nil {
 		h.roles.ClearAll()
 		h.roles.Close()

@@ -67,16 +67,17 @@ type ContextEstimate struct {
 
 // CompactionEntry 记录一次已生效的上下文压缩边界与替换头部消息。
 type CompactionEntry struct {
-	At              int64         `json:"at"`
-	KeptFrom        int           `json:"keptFrom"`
-	KeptStamp       int64         `json:"keptStamp"`
-	RetiredCount    int           `json:"retiredCount"`
-	Head            []llm.Message `json:"head"`
-	Via             string        `json:"via,omitempty"` // "fork" | "independent" | "fallback" | "dropped"
-	Summary         string        `json:"summary,omitempty"`
-	ReadFiles       []string      `json:"readFiles,omitempty"`
-	WrittenFiles    []string      `json:"writtenFiles,omitempty"`
-	PreviousHeadLen int           `json:"previousHeadLen,omitempty"`
+	At              int64           `json:"at"`
+	KeptFrom        int             `json:"keptFrom"`
+	KeptStamp       int64           `json:"keptStamp"`
+	RetiredCount    int             `json:"retiredCount"`
+	Head            []llm.Message   `json:"head"`
+	Via             string          `json:"via,omitempty"` // "fork" | "independent" | "fallback" | "dropped"
+	Summary         string          `json:"summary,omitempty"`
+	ReadFiles       []string        `json:"readFiles,omitempty"`
+	WrittenFiles    []string        `json:"writtenFiles,omitempty"`
+	PreviousHeadLen int             `json:"previousHeadLen,omitempty"`
+	ApprovedPlan    json.RawMessage `json:"approvedPlan,omitempty"`
 }
 
 // CompactionRun 记录展示在转录流中的压缩执行状态行。
@@ -96,9 +97,39 @@ type CompactionRun struct {
 	Retries    int    `json:"retries,omitempty"`
 }
 
-// ContextRecord 对应 sessions.context 列内的统一 JSON 结构，同时承载 Prompt 冻结、停机原因与上下文压缩状态。
+// ContextState 持久化会话上下文的四维世代版本与人格/角色绑定标识，供编译重建与发包防竞态核验。
+type ContextState struct {
+	Epoch           uint64 `json:"epoch,omitempty"`
+	HistoryRevision uint64 `json:"historyRevision,omitempty"`
+	PolicyRevision  uint64 `json:"policyRevision,omitempty"`
+	RevocationGen   uint64 `json:"revocationGen,omitempty"`
+	PersonaPresetID string `json:"personaPresetId,omitempty"`
+	RoleID          string `json:"roleId,omitempty"`
+}
+
+// IsZero 报告上下文状态是否不含任何世代版本或绑定信息。
+func (s ContextState) IsZero() bool {
+	return s.Epoch == 0 && s.HistoryRevision == 0 && s.PolicyRevision == 0 &&
+		s.RevocationGen == 0 && s.PersonaPresetID == "" && s.RoleID == ""
+}
+
+// EngineBinding 持久化外部执行引擎与会话的连续性绑定及待重置标记（PendingReset 仅在远端受理干净会话后清除）。
+type EngineBinding struct {
+	EngineID           string `json:"engineId,omitempty"`
+	InstanceGeneration string `json:"instanceGeneration,omitempty"`
+	ContextEpoch       uint64 `json:"contextEpoch,omitempty"`
+	PendingReset       bool   `json:"pendingReset,omitempty"`
+}
+
+// IsZero 报告外部引擎绑定是否为空。
+func (b *EngineBinding) IsZero() bool {
+	return b == nil || (b.EngineID == "" && b.InstanceGeneration == "" && b.ContextEpoch == 0 && !b.PendingReset)
+}
+
+// ContextRecord 对应 sessions.context 列内的统一 JSON 结构，承载版本化上下文状态、引擎绑定、停机原因与上下文压缩状态。
 type ContextRecord struct {
-	Prompt              json.RawMessage       `json:"prompt,omitempty"`
+	State               ContextState          `json:"state,omitempty"`
+	EngineBinding       *EngineBinding        `json:"engineBinding,omitempty"`
 	PendingStopFailure  *RecoveredStopFailure `json:"pendingStopFailure,omitempty"`
 	Stop                *TurnStop             `json:"stop,omitempty"`
 	Compactions         []CompactionEntry     `json:"compactions,omitempty"`
@@ -109,11 +140,13 @@ type ContextRecord struct {
 	Estimate            *ContextEstimate      `json:"estimate,omitempty"`
 	PlanMode            bool                  `json:"planMode,omitempty"`
 	DismissedChoiceCard string                `json:"dismissedChoiceCard,omitempty"`
+	PendingPlanHandoff  *RecordDeliveryMeta   `json:"pendingPlanHandoff,omitempty"`
 }
 
 // IsEmpty 报告上下文记录是否不含任何需要落盘的数据。
 func (r ContextRecord) IsEmpty() bool {
-	return len(r.Prompt) == 0 &&
+	return r.State.IsZero() &&
+		r.EngineBinding.IsZero() &&
 		r.Stop == nil &&
 		r.PendingStopFailure == nil &&
 		len(r.Compactions) == 0 &&
@@ -122,7 +155,8 @@ func (r ContextRecord) IsEmpty() bool {
 		len(r.Runs) == 0 &&
 		r.Estimate == nil &&
 		!r.PlanMode &&
-		r.DismissedChoiceCard == ""
+		r.DismissedChoiceCard == "" &&
+		r.PendingPlanHandoff == nil
 }
 
 // Context 经无锁只读 WAL 句柄读取会话的 sessions.context 记录并在锁外解码；为空或损坏时安全回退空记录。
@@ -387,12 +421,21 @@ func parseContextRecord(raw string) ContextRecord {
 	return rec
 }
 
-// AppendCompactionAtomic 在单写锁内校验历史消息边界与压缩基线未被并发撤回或覆盖后，原子追加压缩条目与运行记录。
+// CompactionBaseline 记录压缩启动时拍齐的会话事务基线，用于在单写锁提交瞬间拦截并发撤回、隐私撤销与重复压缩。
+type CompactionBaseline struct {
+	CompactionCount int
+	LastCompactedAt int64
+	HistoryRevision uint64
+	RevocationGen   uint64
+	RecordCount     int
+}
+
+// AppendCompactionAtomic 在单写锁内严格校验历史消息边界、压缩计数、HistoryRevision、RevocationGen 与记录数基线
+// 未被并发撤回、隐私撤销或覆盖后，原子追加压缩条目、运行记录并推进世代与外部引擎待重置标记。
 func (s *Store) AppendCompactionAtomic(
 	ctx context.Context,
 	sessionID string,
-	baseCount int,
-	baseLastAt int64,
+	base CompactionBaseline,
 	entry CompactionEntry,
 	run CompactionRun,
 	est *ContextEstimate,
@@ -402,6 +445,9 @@ func (s *Store) AppendCompactionAtomic(
 		recs, err := recordsOn(ctx, rw, sessionID)
 		if err != nil {
 			return err
+		}
+		if base.RecordCount > 0 && len(recs) < base.RecordCount {
+			return nil
 		}
 		if entry.KeptFrom < 0 || entry.KeptFrom >= len(recs) {
 			return nil
@@ -414,15 +460,28 @@ func (s *Store) AppendCompactionAtomic(
 			return err
 		}
 		cur := parseContextRecord(raw)
-		if len(cur.Compactions) != baseCount {
+		if len(cur.Compactions) != base.CompactionCount {
 			return nil
 		}
-		if baseCount > 0 && cur.Compactions[baseCount-1].At != baseLastAt {
+		if base.CompactionCount > 0 && cur.Compactions[base.CompactionCount-1].At != base.LastCompactedAt {
+			return nil
+		}
+		if cur.State.HistoryRevision != base.HistoryRevision {
+			return nil
+		}
+		if cur.State.RevocationGen != base.RevocationGen {
 			return nil
 		}
 		cur.Compactions = append(cur.Compactions, entry)
 		cur.Runs = append(cur.Runs, run)
 		cur.Withheld = nil
+		cur.State.HistoryRevision++
+		cur.State.Epoch++
+		if !cur.EngineBinding.IsZero() {
+			cp := *cur.EngineBinding
+			cp.PendingReset = true
+			cur.EngineBinding = &cp
+		}
 		if est != nil {
 			cp := *est
 			cur.Estimate = &cp
@@ -437,17 +496,38 @@ func (s *Store) AppendCompactionAtomic(
 }
 
 // KeptContextRecordForRecords 根据仍存活的真实 Record 列表裁剪压缩边界、剪枝视图、拒收列表与运行记录。
+// 截断时递增 HistoryRevision 与 Epoch 并标记外部引擎待重置；分叉时生成独立子会话状态且绝不继承父会话外部引擎绑定。
 // remapSeq=true（分叉重编号为 0..N-1）时将存活 CompactionRun.AfterSeq 精确重映射到新序号。
 func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq bool) ContextRecord {
+	var nextState ContextState
+	var nextBinding *EngineBinding
+	if remapSeq {
+		nextState = ContextState{
+			PersonaPresetID: rec.State.PersonaPresetID,
+			RoleID:          rec.State.RoleID,
+		}
+	} else {
+		nextState = rec.State
+		nextState.HistoryRevision++
+		nextState.Epoch++
+		if !rec.EngineBinding.IsZero() {
+			cp := *rec.EngineBinding
+			cp.PendingReset = true
+			nextBinding = &cp
+		}
+	}
 	if len(remaining) == 0 {
-		// 即使消息被全部截断，仍保留会话级的计划模式开关与已关闭选择卡记录。
+		// 即使消息被全部截断，仍保留会话级版本演进、引擎重置标记、计划模式开关与已关闭选择卡记录。
 		return ContextRecord{
+			State:               nextState,
+			EngineBinding:       nextBinding,
 			PlanMode:            rec.PlanMode,
 			DismissedChoiceCard: rec.DismissedChoiceCard,
 		}
 	}
 	out := ContextRecord{
-		Prompt:              rec.Prompt,
+		State:               nextState,
+		EngineBinding:       nextBinding,
 		ViewsAt:             rec.ViewsAt,
 		PlanMode:            rec.PlanMode,
 		DismissedChoiceCard: rec.DismissedChoiceCard,

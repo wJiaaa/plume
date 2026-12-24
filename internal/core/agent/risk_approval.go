@@ -131,20 +131,6 @@ type ToolApproveResult struct {
 	DenyReason   string
 }
 
-// ToolApproveOutcome 承载 tool.approve after 阶段可观察的最终审批结论。
-type ToolApproveOutcome struct {
-	SessionID      string           `json:"sessionId,omitempty"`
-	TurnID         string           `json:"turnId,omitempty"`
-	CallID         string           `json:"callId,omitempty"`
-	Request        ApprovalRequest  `json:"request"`
-	Approved       bool             `json:"approved"`
-	Decision       ApprovalDecision `json:"decision,omitempty"`
-	Source         string           `json:"source,omitempty"`
-	IsEscalation   bool             `json:"isEscalation,omitempty"`
-	IsDataDirWrite bool             `json:"isDataDirWrite,omitempty"`
-	Error          string           `json:"error,omitempty"`
-}
-
 // IsProtectedApproval 按默认受限模式判定审批请求是否属于不可被任何外层钩子放行的提权请求或写 Plume 数据目录操作。
 func IsProtectedApproval(scope workspace.Scope, req ApprovalRequest) (isEscalation bool, isDataDirWrite bool) {
 	return IsProtectedApprovalFor(scope, PermissionAuto, false, req)
@@ -301,7 +287,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	// 仅对不允许「以后不再问」的非交互式审批锁死 PreToolUse 预批准与 PermissionRequest 自动放行（fail-closed），
 	// 不改变既有 BeforeToolApprove (order<1000) 对未显式设 AllowAlways 审批请求的既有语义。
 	promptAllowBlocked := protected || (!origAllowAlways && !isInteraction)
-	noAlways := protected || tc.DisableAlwaysAllow
+	noAlways := protected || tc.DisableAlwaysAllow || strings.EqualFold(strings.TrimSpace(req.ToolName), ProxyToolCall)
 	sessionScoped := isSessionScopedApprovalSubject(req.Subject)
 	req.IsEscalation = isEsc
 	if noAlways {
@@ -335,18 +321,6 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		}
 	}
 	finish := func(approved bool, dec ApprovalDecision, source string, retErr error) (ApprovalDecision, error) {
-		outcome := ToolApproveOutcome{
-			SessionID: tc.SessionID, TurnID: tc.TurnID, CallID: req.CallID, Request: req,
-			Approved: approved, Decision: dec, Source: source, IsEscalation: isEsc, IsDataDirWrite: isDataWrite,
-		}
-		if retErr != nil {
-			outcome.Error = retErr.Error()
-		}
-		for i := len(hooks) - 1; i >= 0; i-- {
-			if hooks[i].AfterToolApprove != nil {
-				_ = hooks[i].AfterToolApprove(ctx, outcome)
-			}
-		}
 		if source != "always_allow" {
 			observeApproval(tc, req, approved, retErr)
 		}

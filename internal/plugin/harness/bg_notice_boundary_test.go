@@ -86,10 +86,10 @@ func TestHarnessConsumesFourBackgroundJobsAtStepBoundaryWithoutQueuePollution(t 
 		SessionID: sum.ID,
 		Text:      "run checks",
 	}, agent.TurnCallbacks{
-		OnDelivery: func(text string, meta *session.RecordDeliveryMeta, _ int) {
+		OnDelivery: func(rec session.Record, _ int) {
 			mu.Lock()
-			if meta != nil {
-				delivered = append(delivered, meta.Kind+":"+text)
+			if rec.Delivery != nil {
+				delivered = append(delivered, rec.Delivery.Kind+":"+rec.Message.Text())
 			}
 			mu.Unlock()
 		},
@@ -195,7 +195,7 @@ func TestHarnessRetractBeforeStepBoundaryProducesZeroDuplicateDelivery(t *testin
 		SessionID: sum.ID,
 		Text:      "check job-7",
 	}, agent.TurnCallbacks{
-		OnDelivery: func(string, *session.RecordDeliveryMeta, int) { onDeliveryHits++ },
+		OnDelivery: func(session.Record, int) { onDeliveryHits++ },
 	})
 	if err != nil {
 		t.Fatalf("RunTurn failed: %v", err)

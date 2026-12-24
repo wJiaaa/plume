@@ -71,7 +71,7 @@ func (s *Server) Tool(name string, inputSchema json.RawMessage, fn ToolHandler) 
 	return nil
 }
 
-// OnHook 注册异步只读生命周期事件（hook.event）处理函数。
+// OnHook 注册纯异步只读会话事件（hook.event，仅限 v2.12 收口后的 10 类事件）处理函数。
 func (s *Server) OnHook(event string, fn HookHandler) error {
 	ev := pluginapi.EventHook(event)
 	if !pluginapi.ValidEventHook(ev) || fn == nil {
@@ -89,79 +89,89 @@ func (s *Server) OnHook(event string, fn HookHandler) error {
 	return nil
 }
 
-// OnAlarm 注册宿主闹钟到期回调（alarm.fired），回调直接接收解码后的 AlarmFiredPayload 与 *Host。
+// OnAlarm 注册宿主闹钟到期回调（host.callback "alarm.fired"），回调直接接收解码后的 AlarmFiredPayload 与 *Host。
 func (s *Server) OnAlarm(fn AlarmHandler) error {
-	if fn == nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "nil alarm handler")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.ensureMutableLocked("alarm handler"); err != nil {
-		return err
-	}
-	if s.onAlarm != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "duplicate alarm handler")
-	}
-	s.onAlarm = fn
-	return nil
+	return s.registerOnce("alarm handler", fn == nil, func() bool {
+		if s.onAlarm != nil {
+			return false
+		}
+		s.onAlarm = fn
+		return true
+	})
 }
 
-// OnNotificationClicked 注册用户点击顶栏持久通知的回调（notification.clicked），直接接收解码载荷与 *Host。
+// OnNotificationClicked 注册用户点击顶栏持久通知的回调（host.callback "notification.clicked"），直接接收解码载荷与 *Host。
 func (s *Server) OnNotificationClicked(fn NotificationClickHandler) error {
-	if fn == nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "nil notification click handler")
+	return s.registerOnce("notification click handler", fn == nil, func() bool {
+		if s.onNotificationClick != nil {
+			return false
+		}
+		s.onNotificationClick = fn
+		return true
+	})
+}
+
+// OnShortcut 注册全局快捷键触发回调（host.callback "shortcut.triggered"），直接接收 ShortcutTriggeredEvent 与 *Host。
+func (s *Server) OnShortcut(fn ShortcutHandler) error {
+	return s.registerOnce("shortcut handler", fn == nil, func() bool {
+		if s.onShortcut != nil {
+			return false
+		}
+		s.onShortcut = fn
+		return true
+	})
+}
+
+// OnTurnRecovered 注册宿主启动后崩溃中断回合恢复回调（host.callback "turn.recovered"）。
+func (s *Server) OnTurnRecovered(fn TurnRecoveredHandler) error {
+	return s.registerOnce("turn recovered handler", fn == nil, func() bool {
+		if s.onTurnRecovered != nil {
+			return false
+		}
+		s.onTurnRecovered = fn
+		return true
+	})
+}
+
+// OnAppQuitting 注册应用退出前的有界收尾回调（host.callback "app.quitting"，期间可完成最终 KV 写入）。
+func (s *Server) OnAppQuitting(fn AppQuittingHandler) error {
+	return s.registerOnce("app quitting handler", fn == nil, func() bool {
+		if s.onAppQuitting != nil {
+			return false
+		}
+		s.onAppQuitting = fn
+		return true
+	})
+}
+
+func expandInterceptPhases(phase pluginapi.InterceptorPhase) []pluginapi.InterceptorPhase {
+	if phase == pluginapi.PhaseBoth {
+		return []pluginapi.InterceptorPhase{pluginapi.PhaseBefore, pluginapi.PhaseAfter}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.ensureMutableLocked("notification click handler"); err != nil {
-		return err
-	}
-	if s.onNotificationClick != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "duplicate notification click handler")
-	}
-	s.onNotificationClick = fn
-	return nil
+	return []pluginapi.InterceptorPhase{phase}
 }
 
 // OnIntercept 注册同步分阶段洋葱拦截处理函数（hook.intercept）。
+// 仅接受 pluginapi.ValidInterceptorDeclPhase 白名单矩阵内的 (hook, phase) 组合，并按展开后的具体阶段判重：
+// 允许同一插件同时注册 tool.approve(before) 与 tool.approve(prompt)，禁止同阶段重叠覆盖。
 func (s *Server) OnIntercept(hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase, fn InterceptHandler) error {
-	if !pluginapi.ValidInterceptorHook(hook) || !pluginapi.ValidInterceptorPhase(phase) || fn == nil {
+	if !pluginapi.ValidInterceptorDeclPhase(hook, phase) || fn == nil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("invalid interceptor %q (%s) or nil handler", hook, phase))
-	}
-	if phase == pluginapi.PhasePrompt && hook != pluginapi.InterceptToolApprove {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor phase %q is only valid for tool.approve", phase))
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ensureMutableLocked("interceptor"); err != nil {
 		return err
 	}
-	key := interceptKey{hook: hook, phase: phase}
-	if _, exists := s.interceptors[key]; exists {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate interceptor %q (%s)", hook, phase))
-	}
-	// 与清单校验 CheckInterceptor 单钩子去重保持一致：PhasePrompt 不可与同 hook 其他 phase 并存。
-	if phase == pluginapi.PhasePrompt {
-		for k := range s.interceptors {
-			if k.hook == hook {
-				return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q phase conflict", hook))
-			}
-		}
-	} else if _, hasPrompt := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhasePrompt}]; hasPrompt {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q already registered for prompt phase", hook))
-	}
-	if phase == pluginapi.PhaseBoth {
-		_, hasBefore := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseBefore}]
-		_, hasAfter := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseAfter}]
-		if hasBefore || hasAfter {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q phase conflict", hook))
-		}
-	} else if phase != pluginapi.PhasePrompt {
-		if _, both := s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseBoth}]; both {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("interceptor %q already registered for both phases", hook))
+	expanded := expandInterceptPhases(phase)
+	for _, concrete := range expanded {
+		if _, exists := s.interceptors[interceptKey{hook: hook, phase: concrete}]; exists {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("duplicate interceptor %q (%s)", hook, concrete))
 		}
 	}
-	s.interceptors[key] = fn
+	for _, concrete := range expanded {
+		s.interceptors[interceptKey{hook: hook, phase: concrete}] = fn
+	}
 	return nil
 }
 
@@ -256,13 +266,13 @@ func (s *Server) OnService(name string, fn ServiceHandler) error {
 	return nil
 }
 
-// OnSessionEvent 注册会话观察事件处理函数（session.event）。
-func (s *Server) OnSessionEvent(fn SessionEventHandler) error {
-	return s.registerOnce("session event handler", fn == nil, func() bool {
-		if s.onSessionEvent != nil {
+// OnSessionLive 注册会话实时运行态与节流增量帧处理函数（session.live，同一会话按线序串行派发）。
+func (s *Server) OnSessionLive(fn SessionLiveHandler) error {
+	return s.registerOnce("session live handler", fn == nil, func() bool {
+		if s.onSessionLive != nil {
 			return false
 		}
-		s.onSessionEvent = fn
+		s.onSessionLive = fn
 		return true
 	})
 }
@@ -373,14 +383,9 @@ func (s *Server) lookupHook(ev pluginapi.EventHook) HookHandler {
 
 func (s *Server) lookupIntercept(hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase) InterceptHandler {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if fn := s.interceptors[interceptKey{hook: hook, phase: phase}]; fn != nil {
-		return fn
-	}
-	if phase == pluginapi.PhasePrompt {
-		return nil
-	}
-	return s.interceptors[interceptKey{hook: hook, phase: pluginapi.PhaseBoth}]
+	fn := s.interceptors[interceptKey{hook: hook, phase: phase}]
+	s.mu.RUnlock()
+	return fn
 }
 
 func (s *Server) lookupShutdown() ShutdownHandler {

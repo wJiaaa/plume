@@ -28,6 +28,8 @@ type fakeSubsessionHost struct {
 	workspace              map[string]string
 	requireWorkspaceCallID bool
 	reportByTask           map[string]string
+	waitingApproval        map[string]bool
+	steerIdleSessions      map[string]bool
 
 	listToolReqs  []pluginapi.SubsessionListToolsRequest
 	launchReqs    []pluginapi.SubsessionLaunchRequest
@@ -46,9 +48,11 @@ type fakeSubsessionHost struct {
 
 func newFakeSubsessionHost() *fakeSubsessionHost {
 	return &fakeSubsessionHost{
-		tasks:        make(map[string]pluginapi.CollabTaskSnapshot),
-		workspace:    make(map[string]string),
-		reportByTask: make(map[string]string),
+		tasks:             make(map[string]pluginapi.CollabTaskSnapshot),
+		workspace:         make(map[string]string),
+		reportByTask:      make(map[string]string),
+		waitingApproval:   make(map[string]bool),
+		steerIdleSessions: make(map[string]bool),
 		tools: []pluginapi.SubsessionToolInfo{
 			{Name: "read", ReadOnly: true, Mutating: false, Category: "view"},
 			{Name: "glob", ReadOnly: true, Mutating: false, Category: "find"},
@@ -164,16 +168,25 @@ func (f *fakeSubsessionHost) handleSubsession(_ context.Context, req pluginapi.C
 			return pluginapi.CapabilityResult{}, err
 		}
 		f.mu.Lock()
+		waiting := f.waitingApproval[in.SessionID]
+		idleFallback := f.steerIdleSessions[in.SessionID]
 		f.startReqs = append(f.startReqs, in)
 		f.mu.Unlock()
 		select {
 		case f.startCh <- in:
 		default:
 		}
+		if in.Steer && waiting {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(
+				pluginapi.CodePermissionDenied,
+				"subagent is waiting for human approval; ask the user to respond in the approval panel instead of steering it",
+			)
+		}
 		return encodeCapResult(pluginapi.SubsessionStartResponse{
 			OK:        true,
 			SessionID: in.SessionID,
 			TurnID:    "turn-resume",
+			Steered:   in.Steer && !idleFallback,
 		})
 
 	case pluginapi.SubsessionActionRegisterTask:
@@ -200,6 +213,17 @@ func (f *fakeSubsessionHost) handleSubsession(_ context.Context, req pluginapi.C
 		if !ok {
 			snap = pluginapi.CollabTaskSnapshot{ID: in.TaskID, ParentSessionID: in.ParentSessionID, ChildSessionID: in.ChildSessionID}
 			f.order = append(f.order, in.TaskID)
+		}
+		if in.AppendPrompt != "" {
+			if snap.State != pluginapi.CollabTaskStateQueued {
+				f.mu.Unlock()
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "task is no longer queued for prompt append")
+			}
+			if strings.TrimSpace(snap.Prompt) == "" {
+				snap.Prompt = strings.TrimSpace(in.AppendPrompt)
+			} else {
+				snap.Prompt = snap.Prompt + "\n\n" + strings.TrimSpace(in.AppendPrompt)
+			}
 		}
 		if in.State != "" {
 			snap.State = in.State
@@ -288,6 +312,19 @@ func (f *fakeSubsessionHost) handleSubsession(_ context.Context, req pluginapi.C
 		}
 		f.mu.Lock()
 		f.cancelReqs = append(f.cancelReqs, in)
+		if !in.CancelAll && strings.EqualFold(strings.TrimSpace(in.Reason), "stopped_by_parent") {
+			targetCID := strings.TrimSpace(in.ChildSessionID)
+			if targetCID == "" && in.TaskID != "" {
+				targetCID = strings.TrimSpace(f.tasks[in.TaskID].ChildSessionID)
+			}
+			if targetCID != "" && f.waitingApproval[targetCID] {
+				f.mu.Unlock()
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(
+					pluginapi.CodePermissionDenied,
+					"cannot stop subagent while it is waiting for human approval; ask the user to respond in the approval panel",
+				)
+			}
+		}
 		var last *pluginapi.CollabTaskSnapshot
 		var cancelled []string
 		for _, id := range f.order {

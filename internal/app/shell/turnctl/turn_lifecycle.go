@@ -333,6 +333,11 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	if res.ReplySeq >= 0 {
 		reply.Seq = res.ReplySeq
 	}
+	if res.InteractionCard != nil {
+		cp := *res.InteractionCard
+		cp.Options = append([]session.RecordChoiceOption(nil), res.InteractionCard.Options...)
+		reply.InteractionCard = &cp
+	}
 	reply.Done = true
 	reply.SyncStream(true)
 	reply.Retry = nil
@@ -444,9 +449,9 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		view.PendingSendNow = nil
 		t.UnsteerSessionQueue(view, false)
 		if model, ok := a.ModelForSession(view.Id); ok {
-			meta := queuedTurnMeta(*next)
+			meta, cause := queuedTurnMeta(*next)
 			meta.interruptedPrev = true
-			if t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, meta, next.FileRefs...) && view.Cancel != nil {
+			if t.startTurnCore(view, next.Text, next.Attachments, false, model, cause, next.Delivery, meta, next.FileRefs...) && view.Cancel != nil {
 				return
 			}
 		}
@@ -460,6 +465,9 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		if _, started := t.PumpIdleQueueHead(view); started {
 			return
 		}
+	}
+	if !reply.Stopped && err == nil && len(view.Queue) == 0 && t.pumpPendingNonHumanSubsessionSteer(view) {
+		return
 	}
 	t.UnsteerSessionQueue(view, !reply.Stopped && err == nil)
 	if !reply.Stopped && err == nil && len(view.Queue) == 0 {

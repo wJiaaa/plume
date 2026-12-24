@@ -170,3 +170,37 @@ func TestNativeUICopyWithToolCallsSparseIndexAndChildPaneFollowup(t *testing.T) 
 	}
 	_ = pane.ModeChild
 }
+
+func TestFollowupSuppressedWhenChoicesBlockPresent(t *testing.T) {
+	combined := strings.Join([]string{
+		"请确认本次发布方式：",
+		"",
+		"```choices",
+		`{"question":"选择哪一种？","options":[{"label":"蓝绿","send":"采用蓝绿发布"},{"label":"灰度","send":"采用灰度发布"}]}`,
+		"```",
+		":followup[继续执行蓝绿发布]",
+	}, "\n")
+
+	sv := &state.SessionView{Id: "top-mutex"}
+	app := &state.App{
+		CurrentID: "top-mutex",
+		Sessions:  []session.Summary{{ID: "top-mutex"}},
+		Views:     map[string]*state.SessionView{"top-mutex": sv},
+	}
+	v := newView(app, nil)
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "top-mutex"
+
+	msg := &state.ChatMessage{Id: 40, Seq: 6, Mine: false, Text: combined, Done: true}
+	transformed := v.transformReplyText(sv, cp, msg, msg.Text, false, v.shouldHideFollowupFor(sv, cp, msg))
+	if strings.Contains(transformed, ":followup[") {
+		t.Fatalf("含 ```choices 卡片的回复展示时必须剥离尾部 :followup 行，got=%q", transformed)
+	}
+	if !strings.Contains(transformed, "```choices") {
+		t.Fatalf("剥离 :followup 时应保留 ```choices 卡片主体，got=%q", transformed)
+	}
+	copied := v.formatMessageForCopy(sv, cp, msg)
+	if strings.Contains(copied, ":followup[") {
+		t.Fatalf("复制含 ```choices 的回复时必须剥离 :followup 行，got=%q", copied)
+	}
+}

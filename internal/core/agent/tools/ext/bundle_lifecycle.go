@@ -2,13 +2,17 @@
 package ext
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -121,7 +125,6 @@ func (b *Bundle) OnSessionWorkspaceChanged(sessionID, cwd string) {
 	oldCWD := b.sessionCWD[sid]
 	if cleanCWD != "" {
 		b.sessionCWD[sid] = cleanCWD
-		b.cwdSession[cleanCWD] = sid
 		if b.defaultCWD == "" {
 			b.defaultCWD = cleanCWD
 		}
@@ -166,22 +169,10 @@ func (b *Bundle) TrackSessionContext(sessionID, cwd string) {
 	defer b.mu.Unlock()
 	if sid != "" && cleanCWD != "" {
 		b.sessionCWD[sid] = cleanCWD
-		b.cwdSession[cleanCWD] = sid
 	}
 	if cleanCWD != "" && b.defaultCWD == "" {
 		b.defaultCWD = cleanCWD
 	}
-}
-
-// SessionForWorkspace 返回最近绑定到 cwd 的会话 ID（用于未显式传 sessionID 的 SystemPrompt 钩子）。
-func (b *Bundle) SessionForWorkspace(cwd string) string {
-	if b == nil || strings.TrimSpace(cwd) == "" {
-		return ""
-	}
-	canon := workspace.Canonical(cwd)
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	return b.cwdSession[canon]
 }
 
 // ShouldExposeSkillTool 报告在 cwd 下是否存在至少一条已启用技能，决定是否暴露 skill 工具与目录。
@@ -205,9 +196,6 @@ func (b *Bundle) forgetSessionCWD(sessionID string) string {
 	defer b.mu.Unlock()
 	old := b.sessionCWD[sessionID]
 	delete(b.sessionCWD, sessionID)
-	if old != "" && b.cwdSession[old] == sessionID {
-		delete(b.cwdSession, old)
-	}
 	return old
 }
 
@@ -234,12 +222,15 @@ func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 			if b.Memory == nil || (sessionID != "" && b.IsSessionIsolated != nil && b.IsSessionIsolated(sessionID)) {
 				return nil
 			}
-			snap, err := b.Memory.SnapshotForSession(sessionID, cwd)
-			if err != nil || len(snap.Files) == 0 {
+			idxRes, err := b.Memory.BuildThinIndex(context.Background(), memory.ThinIndexOptions{
+				SessionID:  sessionID,
+				ProjectCWD: cwd,
+			})
+			if err != nil || len(idxRes.Files) == 0 {
 				return nil
 			}
-			out := make([]session.MemoryFileToken, 0, len(snap.Files))
-			for _, f := range snap.Files {
+			out := make([]session.MemoryFileToken, 0, len(idxRes.Files))
+			for _, f := range idxRes.Files {
 				kind, tokens := "project_memory", 0
 				if f.Kind == "user" {
 					kind = "user_memory"
@@ -251,6 +242,176 @@ func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 			}
 			return out
 		},
+		MemoryEnabled: func(sessionID, _ string) bool {
+			if b.Memory == nil || (sessionID != "" && b.IsSessionIsolated != nil && b.IsSessionIsolated(sessionID)) {
+				return false
+			}
+			cfg, err := b.Memory.Settings()
+			if err != nil {
+				return false
+			}
+			return cfg.UserEnabled || cfg.ProjectEnabled
+		},
 		OnCompacted: b.OnSessionCompacted,
+		OnStepAccepted: func(sessionID, cwd, logicalReqID string, memoryEntryIDs []string) {
+			if b.Memory == nil || len(memoryEntryIDs) == 0 {
+				return
+			}
+			effCWD := cmp.Or(strings.TrimSpace(cwd), b.SessionCWD(sessionID))
+			if err := b.Memory.MarkPromptedOnAccept(context.Background(), effCWD, memoryEntryIDs, logicalReqID); err != nil {
+				b.reportError(err)
+			}
+		},
 	})
+	if b.Memory != nil && ag.Store() != nil {
+		bindMemoryRevocationHooks(ag, b)
+	}
+}
+
+func bindMemoryRevocationHooks(ag *agent.Kernel, b *Bundle) {
+	st := ag.Store()
+	forEachMatch := func(ctx context.Context, scope memory.Scope, canonical string, fn func(sum session.Summary)) error {
+		sums, err := st.List(ctx)
+		if err != nil {
+			return err
+		}
+		for _, sum := range sums {
+			if scope == memory.ScopeProject && strings.TrimSpace(canonical) != "" && memory.ResolveCanonicalProject(sum.CWD) != canonical {
+				continue
+			}
+			fn(sum)
+		}
+		return nil
+	}
+	b.Memory.SetRevocationHooks(memory.RevocationHooks{
+		OnPolicyChanged: func(ctx context.Context, ev memory.PolicyChangeEvent) error {
+			return forEachMatch(ctx, ev.Scope, ev.CanonicalProject, func(sum session.Summary) {
+				_ = ag.TightenSessionPolicy(ctx, sum.ID)
+			})
+		},
+		OnEntriesRevoked: func(ctx context.Context, ev memory.RevocationEvent) error {
+			return forEachMatch(ctx, ev.Scope, ev.CanonicalProject, func(sum session.Summary) {
+				recs, _ := st.Records(ctx, sum.ID)
+				toolIDs := collectRevokedMemoryToolIDs(recs, ev.ResourceURIs, ev.EntryIDs)
+				_ = ag.RevokeSessionPrivacy(ctx, sum.ID, toolIDs, "[memory content revoked by user]")
+			})
+		},
+		OnDeleteHistory: func(ctx context.Context, req memory.HistoryDeleteRequest) error {
+			targets := req.SessionIDs
+			if len(targets) == 0 {
+				if err := forEachMatch(ctx, memory.ScopeProject, req.CanonicalProject, func(sum session.Summary) {
+					targets = append(targets, sum.ID)
+				}); err != nil {
+					return err
+				}
+			}
+			for _, sid := range targets {
+				if req.ClearMessages {
+					_, _ = st.TruncateFrom(ctx, sid, 0)
+				}
+				_ = st.UpdateContext(ctx, sid, func(rec *session.ContextRecord) {
+					if req.ClearCompactions {
+						rec.Compactions, rec.Runs = nil, nil
+					}
+					if req.ClearSnapshots {
+						rec.Estimate, rec.Views, rec.Withheld = nil, nil, nil
+					}
+					rec.State.Epoch++
+				})
+			}
+			return nil
+		},
+	})
+}
+
+var artifactURIRefRe = regexp.MustCompile(`(?i)artifact://[a-z0-9._/-]+`)
+
+func collectRevokedMemoryToolIDs(recs []session.Record, resourceURIs, entryIDs []string) []string {
+	if len(recs) == 0 || (len(resourceURIs) == 0 && len(entryIDs) == 0) {
+		return nil
+	}
+	needleSet := make(map[string]bool)
+	var needles []string
+	addNeedle := func(raw string) bool {
+		t := strings.ToLower(strings.TrimSpace(raw))
+		if t == "" || needleSet[t] {
+			return false
+		}
+		needleSet[t] = true
+		needles = append(needles, t)
+		return true
+	}
+	for _, s := range slices.Concat(resourceURIs, entryIDs) {
+		addNeedle(s)
+	}
+	if len(needles) == 0 {
+		return nil
+	}
+
+	type callTexts struct {
+		id    string
+		texts []string
+	}
+	byID := make(map[string]*callTexts)
+	var order []string
+	appendCallText := func(id, text string) {
+		id = strings.TrimSpace(id)
+		if id == "" || text == "" {
+			return
+		}
+		ct := byID[id]
+		if ct == nil {
+			ct = &callTexts{id: id}
+			byID[id] = ct
+			order = append(order, id)
+		}
+		ct.texts = append(ct.texts, text)
+	}
+	for _, r := range recs {
+		for _, part := range r.Message.Content {
+			if part.Type == "tool_use" {
+				appendCallText(part.ID, string(part.Input))
+			}
+			if part.Type == "tool_result" {
+				appendCallText(part.ToolUseID, part.Result)
+			}
+		}
+	}
+
+	matched := make(map[string]bool)
+	hitText := func(text string) bool {
+		low := strings.ToLower(text)
+		return slices.ContainsFunc(needles, func(n string) bool { return strings.Contains(low, n) })
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, id := range order {
+			if matched[id] {
+				continue
+			}
+			ct := byID[id]
+			if !slices.ContainsFunc(ct.texts, hitText) {
+				continue
+			}
+			matched[id] = true
+			changed = true
+			if addNeedle(id) {
+				changed = true
+			}
+			for _, txt := range ct.texts {
+				for _, ref := range artifactURIRefRe.FindAllString(txt, -1) {
+					if addNeedle(ref) {
+						changed = true
+					}
+				}
+			}
+		}
+	}
+	out := make([]string, 0, len(matched))
+	for _, id := range order {
+		if matched[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }

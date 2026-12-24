@@ -50,6 +50,11 @@ type mountedSettingsSurface struct {
 	MountSeq  uint64
 }
 
+type cancelNoteEntry struct {
+	text string
+	gen  uint64
+}
+
 type sideChatService struct {
 	identity pluginapi.Identity
 
@@ -67,6 +72,7 @@ type sideChatService struct {
 	activeParentID    string
 	bindings          *bindingStore
 	marks             map[string]ReadMark
+	pendingMarks      map[string]ReadMark
 	changes           *changeTracker
 	dispatches        map[string]dispatchRecord
 	dispatchOrder     []string
@@ -78,7 +84,9 @@ type sideChatService struct {
 	bgSyncedMeta      map[string]bgMetaSyncState
 	pendingQuotes     map[string][]pendingQuote
 	spawnedBySide     map[string][]string
-	parentCancelNotes map[string]string
+	cancelNoteSeq     uint64
+	parentCancelNotes map[string]cancelNoteEntry
+	pendingCancelGen  map[string]uint64
 	publishedStart    map[string]bool
 	revs              map[string]uint64
 }
@@ -95,6 +103,7 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 		locale:            srv.Locale(),
 		bindings:          newBindingStore(),
 		marks:             make(map[string]ReadMark),
+		pendingMarks:      make(map[string]ReadMark),
 		changes:           newChangeTracker(),
 		dispatches:        make(map[string]dispatchRecord),
 		pendingClose:      make(map[string]*pendingClosePrompt),
@@ -105,7 +114,8 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 		bgSyncedMeta:      make(map[string]bgMetaSyncState),
 		pendingQuotes:     make(map[string][]pendingQuote),
 		spawnedBySide:     make(map[string][]string),
-		parentCancelNotes: make(map[string]string),
+		parentCancelNotes: make(map[string]cancelNoteEntry),
+		pendingCancelGen:  make(map[string]uint64),
 		publishedStart:    make(map[string]bool),
 		revs:              make(map[string]uint64),
 	}
@@ -118,6 +128,7 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	mustRegisterTool(ToolSendToSession, srv.Tool(ToolSendToSession, sendToSessionSchema, svc.handleSendToSession))
 	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, svc.handleModelContextIntercept)
 	_ = srv.OnIntercept(pluginapi.InterceptToolExecute, pluginapi.PhaseBefore, svc.handleToolExecuteBefore)
+	_ = srv.OnIntercept(pluginapi.InterceptStepEnd, pluginapi.PhaseAfter, svc.handleStepEndIntercept)
 	_ = srv.OnCommandList(svc.handleCommandList)
 	_ = srv.OnCommand(SlashCommandSide, svc.handleSlashCommand)
 	_ = srv.OnCommand(SlashCommandBtw, svc.handleSlashCommand)

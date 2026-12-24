@@ -184,11 +184,9 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	_ = srv.OnUIRPC(svc.handleUIRPC)
 	_ = srv.OnLocaleChanged(svc.handleLocaleChanged)
 	_ = srv.OnHook(string(pluginapi.EventSessionOpened), svc.handleLifecycleHook)
-	_ = srv.OnHook(string(pluginapi.EventSessionStopped), svc.handleLifecycleHook)
 	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), svc.handleLifecycleHook)
 	_ = srv.OnHook(string(pluginapi.EventSessionArchived), svc.handleLifecycleHook)
 	_ = srv.OnHook(string(pluginapi.EventTurnFinished), svc.handleLifecycleHook)
-	_ = srv.OnHook(string(pluginapi.EventContextReset), svc.handleLifecycleHook)
 
 	return srv, manifest
 }

@@ -70,16 +70,27 @@ func TestV22CapabilitiesSettingsNavGroupAndShortcutScope(t *testing.T) {
 		t.Fatal("expected invalid settingsNavGroup to fail")
 	}
 
+	// v2.12 快捷键已收口到 host.callback，state.sync 必须拒绝 scope="shortcut"。
 	syncRaw, err := json.Marshal(StateSyncBody{
-		Scope: StateScopeShortcut,
+		Scope: "shortcut",
 		Data:  json.RawMessage(`{"id":"capture","accelerator":"Alt+A","gestureToken":"tok-1"}`),
 	})
 	if err != nil {
 		t.Fatalf("marshal state.sync: %v", err)
 	}
-	body, err := DecodeStateSyncBody(syncRaw)
-	if err != nil || body.Scope != StateScopeShortcut {
-		t.Fatalf("DecodeStateSyncBody shortcut failed: body=%+v err=%v", body, err)
+	if _, err := DecodeStateSyncBody(syncRaw); err == nil {
+		t.Fatal("DecodeStateSyncBody must reject retired shortcut scope")
+	}
+	cbRaw, err := json.Marshal(HostCallbackRequest{
+		Name:    CallbackShortcutTriggered,
+		EventID: "cb-shortcut-1",
+		Payload: json.RawMessage(`{"id":"capture","accelerator":"Alt+A","gestureToken":"tok-1"}`),
+	})
+	if err != nil {
+		t.Fatalf("marshal host.callback shortcut: %v", err)
+	}
+	if cb, err := DecodeHostCallbackRequest(cbRaw); err != nil || cb.Name != CallbackShortcutTriggered {
+		t.Fatalf("DecodeHostCallbackRequest shortcut failed: cb=%+v err=%v", cb, err)
 	}
 }
 

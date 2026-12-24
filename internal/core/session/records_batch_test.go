@@ -4,7 +4,9 @@ package session
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -242,5 +244,129 @@ func TestTruncateRollsBackOnMediaFailureAndCanRetry(t *testing.T) {
 	check(1, false)
 	if notifications != 1 {
 		t.Fatalf("重试成功应只通知一次，实际 %d", notifications)
+	}
+}
+
+func TestRecordsTailAndSetPeerInbound(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "tail.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 6 {
+		if _, err := store.AppendRecord(ctx, sum.ID, Record{
+			Message: llm.Message{
+				Role:    llm.RoleUser,
+				Content: []llm.Content{{Type: "text", Text: fmt.Sprintf("msg-%d", i)}},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tail, err := store.RecordsTail(ctx, sum.ID, 3)
+	if err != nil {
+		t.Fatalf("RecordsTail failed: %v", err)
+	}
+	if len(tail) != 3 || tail[0].Seq != 3 || tail[1].Seq != 4 || tail[2].Seq != 5 {
+		t.Fatalf("RecordsTail(3) 应按 seq 升序返回最后 3 条：%+v", tail)
+	}
+	if empty, err := store.RecordsTail(ctx, sum.ID, 0); err != nil || len(empty) != 0 {
+		t.Fatalf("RecordsTail(0) 应返回空切片：len=%d err=%v", len(empty), err)
+	}
+
+	updated, err := store.SetPeerInbound(ctx, sum.ID, "hold")
+	if err != nil || updated.PeerInbound != "hold" {
+		t.Fatalf("SetPeerInbound failed: sum=%+v err=%v", updated, err)
+	}
+	got, err := store.Get(ctx, sum.ID)
+	if err != nil || got.PeerInbound != "hold" {
+		t.Fatalf("SetPeerInbound 未持久化：got=%+v err=%v", got, err)
+	}
+}
+
+func TestPeerGrantsDedupCapAndClearSpawnedFromPreservesForkedFrom(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "grants.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	// 1. 纯函数 AppendPeerGrants：跳过空串、去重保最新顺序、FIFO 32 上限、不篡改输入切片。
+	orig := []string{"s-1", "s-2", "s-3"}
+	got := AppendPeerGrants(orig, " ", "s-2", "s-4")
+	if !slices.Equal(orig, []string{"s-1", "s-2", "s-3"}) {
+		t.Fatalf("AppendPeerGrants 不得修改原始切片：%v", orig)
+	}
+	if !slices.Equal(got, []string{"s-1", "s-3", "s-2", "s-4"}) {
+		t.Fatalf("AppendPeerGrants 去重与保鲜顺序异常：%v", got)
+	}
+	many := make([]string, 0, MaxSessionPeerGrants+5)
+	for i := range MaxSessionPeerGrants + 5 {
+		many = append(many, fmt.Sprintf("peer-%02d", i))
+	}
+	capped := AppendPeerGrants(nil, many...)
+	if len(capped) != MaxSessionPeerGrants || capped[0] != "peer-05" || capped[MaxSessionPeerGrants-1] != fmt.Sprintf("peer-%02d", MaxSessionPeerGrants+4) {
+		t.Fatalf("AppendPeerGrants FIFO 上限异常：len=%d first=%q last=%q", len(capped), capped[0], capped[len(capped)-1])
+	}
+
+	// 2. Store.AddPeerGrants：过滤自身与空白、持久化并在无变化时保持 UpdatedAt 不变。
+	origin, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forkBase, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := store.AddPeerGrants(ctx, origin.ID, []string{"", origin.ID, "p-a", "p-b", "p-a"})
+	if err != nil {
+		t.Fatalf("AddPeerGrants failed: %v", err)
+	}
+	if !slices.Equal(updated.PeerGrants, []string{"p-b", "p-a"}) || updated.UpdatedAt != origin.UpdatedAt {
+		t.Fatalf("AddPeerGrants 结果异常：got=%+v wantUpdatedAt=%d", updated, origin.UpdatedAt)
+	}
+	reloaded, err := store.Get(ctx, origin.ID)
+	if err != nil || !slices.Equal(reloaded.PeerGrants, []string{"p-b", "p-a"}) {
+		t.Fatalf("AddPeerGrants 未正确持久化：got=%+v err=%v", reloaded, err)
+	}
+
+	// 3. Store.ClearSpawnedFrom：清除 SpawnedFromMeta 与旧 JSON spawnedFrom，严格保留 ForkedFrom。
+	spawned, err := store.CreateWithOptions(ctx, CreateOptions{
+		ForkedFrom: forkBase.ID,
+		SpawnedFrom: &SpawnedFromInfo{
+			SessionID:  origin.ID,
+			ToolCallID: "call-1",
+			Name:       "worker-a",
+			ReportBack: true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CreateWithOptions failed: %v", err)
+	}
+	detached, err := store.ClearSpawnedFrom(ctx, spawned.ID)
+	if err != nil {
+		t.Fatalf("ClearSpawnedFrom failed: %v", err)
+	}
+	if detached.SpawnedFromMeta != nil || detached.SpawnOriginID() != "" {
+		t.Fatalf("ClearSpawnedFrom 未清除 SpawnedFromMeta：%+v", detached)
+	}
+	if detached.ForkedFrom != forkBase.ID || detached.ParentID() != forkBase.ID {
+		t.Fatalf("ClearSpawnedFrom 必须保留 ForkedFrom：got=%+v want=%q", detached, forkBase.ID)
+	}
+	afterDetach, err := store.Get(ctx, spawned.ID)
+	if err != nil || afterDetach.SpawnedFromMeta != nil || afterDetach.ForkedFrom != forkBase.ID {
+		t.Fatalf("ClearSpawnedFrom 重读校验失败：got=%+v err=%v", afterDetach, err)
+	}
+	// 幂等二次调用不得报错。
+	if again, err := store.ClearSpawnedFrom(ctx, spawned.ID); err != nil || again.ForkedFrom != forkBase.ID {
+		t.Fatalf("ClearSpawnedFrom 幂等调用异常：got=%+v err=%v", again, err)
 	}
 }

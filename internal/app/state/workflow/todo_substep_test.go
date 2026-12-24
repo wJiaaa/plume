@@ -28,10 +28,10 @@ func TestBuildSubstepFromToolInputCoversAllMultiAgentAndFallbackTools(t *testing
 			wantState:  TodoSubstepRunning,
 		},
 		{
-			name: "mcp plume direct task streaming partial input",
+			name: "qualified plume subagents task streaming partial input",
 			in: TodoToolInputSnapshot{
 				ID:           "tc-2",
-				Name:         "mcp__plume_direct__task",
+				Name:         "plume.subagents/task",
 				PartialInput: `{"subagent_type":"explore","description":"扫描鉴权中间件`,
 				Done:         false,
 			},
@@ -54,7 +54,7 @@ func TestBuildSubstepFromToolInputCoversAllMultiAgentAndFallbackTools(t *testing
 			name: "spawn_session tool",
 			in: TodoToolInputSnapshot{
 				ID:    "tc-4",
-				Name:  "mcp__plume__spawn_session",
+				Name:  "plume.spawn-session/spawn_session",
 				Input: json.RawMessage(`{"title":"独立重构存储层"}`),
 				Done:  true,
 			},

@@ -42,20 +42,30 @@ func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel
 }
 
 func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessage) {
-	if msg == nil || msg.Peer == nil {
+	if msg == nil || msg.Peer == nil || len(msg.Peer.Letters) == 0 {
 		return
 	}
 	body := strings.TrimSpace(msg.SpokenText())
 	if body == "" {
 		body = strings.TrimSpace(msg.Text)
 	}
+	baseKey := paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id))
+	specs := cards.ExtractPeerLetterSpecs(baseKey, msg.Peer, body, msg.CreatedAt, ui.Untrack(a.reducedReader(theme.Reader())), a.host.OpenSession)
+	if len(specs) == 0 {
+		return
+	}
 	ui.DynamicOn(ui.Current().Locale, func(loc string) {
-		cards.BuildPeerLetterRow(locales.In(loc), cards.PeerLetterSpec{
-			Key: paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)), FromSessionID: msg.Peer.FromSessionID,
-			FromLabel: msg.Peer.FromLabel, Body: body, SentAt: msg.CreatedAt,
-			Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
-		})
+		cards.BuildPeerLetterGroup(locales.In(loc), baseKey, specs)
 	})
+}
+
+func (a *view) buildCollabMessageRowsFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, showDelivery, showPeer bool) {
+	if showDelivery {
+		a.buildDeliveryMessageFor(view, cp, msg, width)
+	}
+	if showPeer {
+		a.buildPeerLetterMessageFor(cp, msg)
+	}
 }
 
 func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32) {
@@ -142,13 +152,13 @@ func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.Tool
 		Width: width, Popout: popout, WindowID: windowID, NewWebView: newWebView,
 	}
 }
-func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members []state.ToolGroupMember, width float32) (hasPlugin, hasAnsweredBy bool) {
+func (a *view) hasSpecialToolGroupMembers(cp *pane.ChatPane, sid string, members []state.ToolGroupMember) (hasPlugin, hasAnsweredBy bool) {
 	for _, mb := range members {
 		if mb.Call == nil {
 			continue
 		}
 		hasAnsweredBy = hasAnsweredBy || strings.TrimSpace(mb.Call.AnsweredBy) != ""
-		if !hasPlugin && a.matchToolCard(a.buildToolCardReqFor(cp, sid, mb.Call, width)) {
+		if !hasPlugin && a.matchToolCard(a.buildToolCardReqFor(cp, sid, mb.Call, 0)) {
 			hasPlugin = true
 		}
 	}
@@ -180,7 +190,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 	c, sid := ui.Current(), paneSessionID(cp, view)
 	specialMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
-		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, readMembers(), readWidth())
+		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, readMembers())
 		return hp || ha
 	})
 	ui.DynamicOn(specialMemo.Get, func(isSpecial bool) {
@@ -199,15 +209,39 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 		}
 		specialSig := ui.NewMemo(func() uint64 {
 			a.watchDomains(kit.DomainChat, kit.DomainPlugins)
-			return a.specialToolGroupSig(cp, sid, view, readMembers(), readTailLive != nil && readTailLive(), readWidth())
+			return a.specialToolGroupSig(cp, sid, view, readMembers(), readTailLive != nil && readTailLive())
 		})
 		ui.DynamicOn(specialSig.Get, func(uint64) {
-			members, width := ui.Untrack(readMembers), ui.Untrack(readWidth)
+			members := ui.Untrack(readMembers)
+			var width float32
+			if readWidth != nil {
+				// 宽度仅作首次挂载时的初始估算回退；后续拖拽缩放由插件卡片容器 Fill 与原生 box.Size() 响应式驱动，绝不重建外壳。
+				width = ui.Untrack(readWidth)
+			}
 			tailLive := readTailLive != nil && ui.Untrack(readTailLive)
-			hasPlugin, _ := a.hasSpecialToolGroupMembers(cp, sid, members, width)
-			ui.Column().Key(paneScopedKey(cp, "tgrp-collab-"+groupKey)).Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+			hasPlugin, _ := a.hasSpecialToolGroupMembers(cp, sid, members)
+			ui.Column().Key(paneScopedKey(cp, "tgrp-collab-"+groupKey)).Style(s.Width(s.Fill)).Children(func() {
+				const (
+					segKindNone uint8 = iota
+					segKindTools
+					segKindPlugin
+					// toolGroupSiblingGap 用于连续同类单行协作插件卡的紧凑纵向间距。
+					toolGroupSiblingGap float32 = 3
+					// toolGroupCrossSegmentGap 用于混合工具组中插件卡片与普通工具胶囊切换时的块级间距，与 ItemToolGroup.TopGap(10) 对齐。
+					toolGroupCrossSegmentGap float32 = 10
+				)
 				var pending, nonPluginMembers, pluginMembers []state.ToolGroupMember
 				segIdx := 0
+				prevKind := segKindNone
+				segmentTopGap := func(curKind uint8) float32 {
+					if prevKind == segKindNone {
+						return 0
+					}
+					if prevKind != curKind {
+						return toolGroupCrossSegmentGap
+					}
+					return toolGroupSiblingGap
+				}
 				flushPending := func(isTail bool) {
 					if len(pending) == 0 {
 						return
@@ -216,14 +250,19 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 					if hasPlugin || segIdx > 0 {
 						subKey = fmt.Sprintf("%s-seg-%d", groupKey, segIdx)
 					}
+					topGap := segmentTopGap(segKindTools)
+					prevKind = segKindTools
 					segIdx++
-					chattools.BuildToolGroupFor(a.app, a.host.Tools, view, cp, subKey, pending, isTail)
-					for _, pmb := range pending {
-						if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
-							ui.DynamicOn(c.Locale, func(loc string) { cards.BuildAnsweredBy(locales.In(loc), pmb.Call.AnsweredBy) })
-						}
-					}
+					segMembers := pending
 					pending = nil
+					ui.Column().Key(paneScopedKey(cp, "tgrp-seg-wrap-"+subKey)).Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0), s.Gap(3)).Children(func() {
+						chattools.BuildToolGroupFor(a.app, a.host.Tools, view, cp, subKey, segMembers, isTail)
+						for _, pmb := range segMembers {
+							if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
+								ui.DynamicOn(c.Locale, func(loc string) { cards.BuildAnsweredBy(locales.In(loc), pmb.Call.AnsweredBy) })
+							}
+						}
+					})
 				}
 				for idx, mb := range members {
 					if mb.Call != nil {
@@ -236,8 +275,10 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 							req.BuildFallback = func() {
 								chattools.BuildToolGroupFor(a.app, a.host.Tools, view, cp, fbKey, singleMember, false)
 							}
+							topGap := segmentTopGap(segKindPlugin)
+							prevKind = segKindPlugin
 							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
-							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill)).Children(func() {
+							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0), s.Gap(3)).Children(func() {
 								ui.DynamicOn(c.Locale, func(loc string) {
 									cards.TryBuildPluginToolCard(a.host.Cards, locales.In(loc), req)
 									if strings.TrimSpace(mb.Call.AnsweredBy) != "" {

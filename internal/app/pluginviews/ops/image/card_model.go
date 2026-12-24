@@ -78,9 +78,7 @@ type cardShotWire struct {
 	AspectRatio string `json:"aspectRatio,omitempty"`
 	MediaRef    string `json:"mediaRef,omitempty"`
 	ThumbRef    string `json:"thumbRef,omitempty"`
-	MediaPath   string `json:"mediaPath,omitempty"`
 	MIME        string `json:"mime,omitempty"`
-	MediaType   string `json:"mediaType,omitempty"`
 	Width       int    `json:"width,omitempty"`
 	Height      int    `json:"height,omitempty"`
 }
@@ -97,9 +95,6 @@ type cardDetailsWire struct {
 	Edit           bool           `json:"edit,omitempty"`
 	ShapeHint      float64        `json:"shapeHint,omitempty"`
 	MediaRefs      []string       `json:"mediaRefs,omitempty"`
-	Paths          []string       `json:"paths,omitempty"`
-	Shots          []cardShotWire `json:"shots,omitempty"`
-	Records        []cardShotWire `json:"records,omitempty"`
 	Items          []cardShotWire `json:"items,omitempty"`
 	Status         string         `json:"status,omitempty"`
 	Error          string         `json:"error,omitempty"`
@@ -417,11 +412,8 @@ func cardDecodeDetails(raw json.RawMessage) (cardDetailsWire, bool) {
 }
 
 func cardDetailsHasContent(det cardDetailsWire) bool {
-	return len(det.Shots) > 0 ||
-		len(det.Records) > 0 ||
-		len(det.Items) > 0 ||
+	return len(det.Items) > 0 ||
 		len(det.MediaRefs) > 0 ||
-		len(det.Paths) > 0 ||
 		det.ErrorInfo != nil ||
 		strings.TrimSpace(det.Error) != "" ||
 		strings.TrimSpace(det.ErrorText) != "" ||
@@ -451,38 +443,10 @@ func cardApplyDetails(st *cardState, det cardDetailsWire) {
 }
 
 func cardExtractShots(st *cardState, det cardDetailsWire) []cardShot {
-	primary := det.Shots
-	if len(primary) == 0 {
-		primary = det.Records
-	}
-	if len(primary) > 0 {
-		out := make([]cardShot, 0, len(primary))
-		for i, rec := range primary {
-			var item cardShotWire
-			if i < len(det.Items) {
-				item = det.Items[i]
-			}
-			mediaRef := strings.TrimSpace(cardFirstNonEmpty(rec.MediaRef, rec.MediaPath, rec.ThumbRef, item.MediaRef, item.MediaPath, item.ThumbRef))
-			out = append(out, cardShot{
-				ID:          cardFirstNonEmpty(rec.ID, item.ID, fmt.Sprintf("%s-%d", cardFirstNonEmpty(st.callID, "img"), i)),
-				SessionID:   cardFirstNonEmpty(rec.SessionID, item.SessionID, st.sessionID),
-				ToolCallID:  cardFirstNonEmpty(rec.ToolCallID, item.ToolCallID, st.callID),
-				Prompt:      cardFirstNonEmpty(rec.Prompt, rec.Title, item.Prompt, item.Title, st.prompt),
-				Model:       cardFirstNonEmpty(rec.ModelName, rec.Model, item.ModelName, item.Model, st.displayModel()),
-				AspectRatio: cardFirstNonEmpty(rec.AspectRatio, item.AspectRatio, st.aspectRatio),
-				MediaRef:    mediaRef,
-				MIME:        cardFirstNonEmpty(rec.MIME, rec.MediaType, item.MIME, item.MediaType),
-				Width:       max(0, max(rec.Width, item.Width)),
-				Height:      max(0, max(rec.Height, item.Height)),
-				ValidMedia:  pluginapi.IsSafeMediaRef(mediaRef),
-			})
-		}
-		return out
-	}
 	if len(det.Items) > 0 {
 		out := make([]cardShot, 0, len(det.Items))
 		for i, item := range det.Items {
-			mediaRef := strings.TrimSpace(cardFirstNonEmpty(item.MediaRef, item.MediaPath, item.ThumbRef))
+			mediaRef := strings.TrimSpace(cardFirstNonEmpty(item.MediaRef, item.ThumbRef))
 			out = append(out, cardShot{
 				ID:          cardFirstNonEmpty(item.ID, fmt.Sprintf("%s-%d", cardFirstNonEmpty(st.callID, "img"), i)),
 				SessionID:   cardFirstNonEmpty(item.SessionID, st.sessionID),
@@ -491,7 +455,7 @@ func cardExtractShots(st *cardState, det cardDetailsWire) []cardShot {
 				Model:       cardFirstNonEmpty(item.ModelName, item.Model, st.displayModel()),
 				AspectRatio: cardFirstNonEmpty(item.AspectRatio, st.aspectRatio),
 				MediaRef:    mediaRef,
-				MIME:        cardFirstNonEmpty(item.MIME, item.MediaType),
+				MIME:        strings.TrimSpace(item.MIME),
 				Width:       max(0, item.Width),
 				Height:      max(0, item.Height),
 				ValidMedia:  pluginapi.IsSafeMediaRef(mediaRef),
@@ -499,15 +463,11 @@ func cardExtractShots(st *cardState, det cardDetailsWire) []cardShot {
 		}
 		return out
 	}
-	refs := det.MediaRefs
-	if len(refs) == 0 {
-		refs = det.Paths
-	}
-	if len(refs) == 0 {
+	if len(det.MediaRefs) == 0 {
 		return nil
 	}
-	out := make([]cardShot, 0, len(refs))
-	for i, rawRef := range refs {
+	out := make([]cardShot, 0, len(det.MediaRefs))
+	for i, rawRef := range det.MediaRefs {
 		mediaRef := strings.TrimSpace(rawRef)
 		out = append(out, cardShot{
 			ID:          fmt.Sprintf("%s-%d", cardFirstNonEmpty(st.callID, "img"), i),

@@ -67,7 +67,7 @@ func (c *auditPipeChild) writeFrame(env pluginapi.Envelope) error {
 
 type auditSessionRecord struct {
 	PluginID string
-	Body     pluginapi.SessionEventBody
+	Frame    pluginapi.SessionLiveFrame
 }
 
 type auditPipeLauncher struct {
@@ -127,10 +127,10 @@ func (l *auditPipeLauncher) serveChild(ch *auditPipeChild) {
 		if err != nil {
 			return
 		}
-		if env.Kind == pluginapi.KindNotify && env.Op == pluginapi.OpSessionEvent {
-			var body pluginapi.SessionEventBody
-			if json.Unmarshal(env.Body, &body) == nil {
-				rec := auditSessionRecord{PluginID: ch.pluginID, Body: body}
+		if env.Kind == pluginapi.KindNotify && env.Op == pluginapi.OpSessionLive {
+			frame, derr := pluginapi.DecodeSessionLiveFrame(env.Body)
+			if derr == nil {
+				rec := auditSessionRecord{PluginID: ch.pluginID, Frame: frame}
 				l.mu.Lock()
 				l.sessionEvents = append(l.sessionEvents, rec)
 				l.mu.Unlock()
@@ -150,7 +150,7 @@ func (l *auditPipeLauncher) serveChild(ch *auditPipeChild) {
 			if derr != nil {
 				return
 			}
-			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_0Range)
+			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
 			if nerr != nil {
 				return
 			}
@@ -270,7 +270,7 @@ func writeCustomSignedPlugin(t *testing.T, dir string, m pluginapi.Manifest, pri
 		t.Fatal(err)
 	}
 	m.ManifestVersion = pluginapi.ManifestVersion
-	m.API = pluginapi.V2_0Range
+	m.API = pluginapi.V2_13Range
 	m.Runtime = pluginapi.RuntimeNativeBin
 	m.Artifacts = map[string]pluginapi.Artifact{
 		target: {Path: artPath, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binBytes))},
@@ -304,7 +304,7 @@ func writeCustomSignedPlugin(t *testing.T, dir string, m pluginapi.Manifest, pri
 	}
 }
 
-func TestObservationHubDirectedEmitNoQuadraticAmplification(t *testing.T) {
+func TestSessionLiveHubDirectedEmitNoQuadraticAmplification(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	e2eMust(t, err, "keygen")
 	dataDir := t.TempDir()
@@ -329,24 +329,24 @@ func TestObservationHubDirectedEmitNoQuadraticAmplification(t *testing.T) {
 		e2eMust(t, err, "wake "+id)
 	}
 
-	rt.PublishObservationEvent("turn.finished", "sess-obs-1", "done", false)
+	rt.LiveHub().FinishSession("sess-obs-1")
 	counts := map[string]int{}
 	for i := 0; i < 2; i++ {
 		select {
 		case rec := <-launcher.sessionCh:
 			counts[rec.PluginID]++
 		case <-time.After(2 * time.Second):
-			t.Fatalf("timed out waiting for directed session events, got=%v", counts)
+			t.Fatalf("timed out waiting for directed session.live frames, got=%v", counts)
 		}
 	}
 	// 短暂确认无额外 O(N²) 重复投递进入通道（若退化为广播，此时已有 4 条同步写入缓冲通道）。
 	select {
 	case extra := <-launcher.sessionCh:
-		t.Fatalf("unexpected duplicate session.event amplification: %+v", extra)
+		t.Fatalf("unexpected duplicate session.live amplification: %+v", extra)
 	case <-time.After(50 * time.Millisecond):
 	}
 	if counts["vendor.obs-a"] != 1 || counts["vendor.obs-b"] != 1 {
-		t.Fatalf("expected exactly 1 event per subscriber, got %v", counts)
+		t.Fatalf("expected exactly 1 frame per subscriber, got %v", counts)
 	}
 }
 

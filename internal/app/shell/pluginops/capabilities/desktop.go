@@ -40,6 +40,8 @@ func UIDispatchErr(ctx context.Context) error {
 type DesktopDeps struct {
 	App                  *state.App
 	Steward              *Steward
+	EffectivePermission  func(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string)
+	ActiveTurnID         func(sessionID string) string
 	EnsureSessionLoaded  func(ctx context.Context, sessionID string) error
 	SendToSession        func(sessionID, text string, deliver commands.Delivery) (string, error)
 	ApplyComposerDraft   func(sessionID, text string, appendText bool, attachPaths []string)
@@ -56,7 +58,7 @@ type DesktopDeps struct {
 }
 
 // Desktop 在纯后端 *Backend 之上叠加需经 Runtime.CallUI 切回主线程的桌面会话、模型与计划面板能力。
-// 嵌入 *Backend 使所有纯后端方法（Jobs/Wakeups/Scratch/Usage/Wait/Report/List/Include/DeliverLetter）零转发直达。
+// 嵌入 *Backend 使所有纯后端方法（Jobs/Wakeups/Scratch/Usage/Wait/Report/List/Include）零转发直达。
 type Desktop struct {
 	*Backend
 	app  *state.App
@@ -139,14 +141,33 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 	if err := d.runUI(ctx, func() {
 		for _, sid := range sessionIDs {
 			v := d.app.Views[sid]
-			info := capext.PeerLiveInfo{Running: v != nil && (v.Cancel != nil || v.Loading)}
+			var effMode agent.PermissionMode
+			if d.deps.EffectivePermission != nil {
+				effMode, _, _ = d.deps.EffectivePermission(sid)
+			} else {
+				effMode = sessionops.ResolveSessionBasePermission(d.app, sid)
+			}
+			sessPolicy := ""
+			if sum, ok := d.app.FindSession(sid); ok {
+				sessPolicy = sum.PeerInbound
+			}
+			effPolicy := delivery.NormalizeInboundPolicy(sessPolicy)
+			running := v != nil && (v.Cancel != nil || v.Loading)
+			activeTurnID := ""
+			if running && d.deps.ActiveTurnID != nil {
+				activeTurnID = strings.TrimSpace(d.deps.ActiveTurnID(sid))
+			}
+			info := capext.PeerLiveInfo{
+				Running:       running,
+				ActiveTurnID:  activeTurnID,
+				Permission:    string(effMode),
+				InboundPolicy: effPolicy,
+			}
 			cwd := strings.TrimSpace(d.app.SessionCWD(sid))
 			if st, ok := d.app.GitStatusFor(cwd); ok && st.IsRepo {
 				info.WorktreeBranch = strings.TrimSpace(st.Branch)
 			}
-			if info.Running || info.WorktreeBranch != "" {
-				out[sid] = info
-			}
+			out[sid] = info
 		}
 		for _, pa := range d.app.AgentRuntime.Approvals {
 			if pa == nil {

@@ -1,4 +1,5 @@
-// groups.go 定义侧栏纯逻辑会话分组模型、session_groups.json 原子持久化读写与会话归属写库原语。
+// groups.go 定义侧栏纯逻辑会话分组模型、session_groups.json 原子持久化读写，
+// 以及会话分组、单跳跨会话授权（PeerGrants）与派生解绑（ClearSpawnedFrom）写库原语。
 package session
 
 import (
@@ -7,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -191,4 +193,84 @@ func (s *Store) ClearGroup(ctx context.Context, groupID string) ([]string, error
 		return nil, err
 	}
 	return cleared, nil
+}
+
+// MaxSessionPeerGrants 限制单个会话通过 @session:<id> 累积的单跳对端可见授权上限（FIFO 淘汰最早项）。
+const MaxSessionPeerGrants = 32
+
+// AppendPeerGrants 将新授权的对端会话 ID 合并到既有切片：跳过空白项、按最新引用顺序去重
+// （重复提及的 ID 移至尾部保鲜）并按 FIFO 截断至 MaxSessionPeerGrants（32）；不修改输入切片。
+func AppendPeerGrants(existing []string, add ...string) []string {
+	total := len(existing) + len(add)
+	if total == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(total, MaxSessionPeerGrants))
+	appendOne := func(raw string) {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			return
+		}
+		if idx := slices.Index(out, id); idx >= 0 {
+			out = slices.Delete(out, idx, idx+1)
+		}
+		out = append(out, id)
+	}
+	for _, raw := range existing {
+		appendOne(raw)
+	}
+	for _, raw := range add {
+		appendOne(raw)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	if len(out) > MaxSessionPeerGrants {
+		out = slices.Clone(out[len(out)-MaxSessionPeerGrants:])
+	}
+	return out
+}
+
+// AddPeerGrants 为指定会话持久化追加单跳跨会话可见授权：跳过空白与自身 ID，去重保序并限 32 条 FIFO；
+// 若最终集合无变化则跳过写盘，不修改 updatedAt。
+func (s *Store) AddPeerGrants(ctx context.Context, sessionID string, targetIDs []string) (Summary, error) {
+	sid := strings.TrimSpace(sessionID)
+	filtered := make([]string, 0, len(targetIDs))
+	for _, raw := range targetIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || id == sid {
+			continue
+		}
+		filtered = append(filtered, id)
+	}
+	updated, _, err := s.updateSummaryIf(ctx, sid, func(summary *Summary) bool {
+		cleaned := make([]string, 0, len(summary.PeerGrants))
+		for _, raw := range summary.PeerGrants {
+			id := strings.TrimSpace(raw)
+			if id == "" || id == sid {
+				continue
+			}
+			cleaned = append(cleaned, id)
+		}
+		next := AppendPeerGrants(cleaned, filtered...)
+		if slices.Equal(summary.PeerGrants, next) {
+			return false
+		}
+		summary.PeerGrants = next
+		return true
+	})
+	return updated, err
+}
+
+// ClearSpawnedFrom 解除顶层派生会话的 SpawnedFromMeta 关联并重写摘要与 SQLite 关系投影列，
+// 严格保留 ForkedFrom 历史分叉血缘且不修改 updatedAt。
+func (s *Store) ClearSpawnedFrom(ctx context.Context, sessionID string) (Summary, error) {
+	updated, _, err := s.updateSummaryIf(ctx, strings.TrimSpace(sessionID), func(summary *Summary) bool {
+		if summary.SpawnedFromMeta == nil {
+			return false
+		}
+		summary.SpawnedFromMeta = nil
+		return true
+	})
+	return updated, err
 }

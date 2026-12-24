@@ -186,15 +186,6 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		m := metricsMemo.Get()
 		return panelShellMode{collapsed: m.collapsed, compact: m.compact}
 	})
-	// 将实时 maxMoving 读取器挂到 Controller，供超大软换行代码编辑器在不冻结 panel-content 的前提下按需局部防重排。
-	c.maxMovingSeq++
-	maxSeq := c.maxMovingSeq
-	c.maxMovingFn = func() bool { return metricsMemo.Get().maxMoving }
-	ui.OnCleanup(func() {
-		if c.maxMovingSeq == maxSeq {
-			c.maxMovingFn = nil
-		}
-	})
 
 	ui.DynamicOn(modeMemo.Get, func(mode panelShellMode) {
 		if mode.collapsed {

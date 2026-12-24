@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -560,8 +561,6 @@ func (a *view) queueIconButton(key string, icon *ui.SVG, label, tip func() strin
 	})
 }
 
-const bgQueueDeliveredHeader = "[Background delivery — automated notification from a finished background task or subagent, not a direct user message.]"
-
 // IsHumanQueueItem 判断排队项是否为面向用户展示与操作的人类手动排队消息：
 // 严格排除后台任务、子会话、插件代管、结构化回报与原始内部协议 XML，杜绝其进入人类「排队消息」卡片。
 func IsHumanQueueItem(it session.QueueItem) bool {
@@ -572,14 +571,7 @@ func IsHumanQueueItem(it session.QueueItem) bool {
 	if it.Delivery != nil || strings.TrimSpace(it.ChildID) != "" || strings.TrimSpace(it.FromPlugin) != "" {
 		return false
 	}
-	trimmed := strings.TrimSpace(it.Text)
-	if strings.HasPrefix(trimmed, "<background_job ") ||
-		strings.HasPrefix(trimmed, "<background_monitor ") ||
-		strings.HasPrefix(trimmed, "<scheduled_wakeup ") ||
-		strings.HasPrefix(trimmed, bgQueueDeliveredHeader) {
-		return false
-	}
-	return true
+	return !delivery.IsAutomatedText(it.Text)
 }
 
 func hasHumanQueueItems(items []session.QueueItem) bool {

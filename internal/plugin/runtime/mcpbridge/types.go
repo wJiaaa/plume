@@ -36,15 +36,17 @@ type ServerConfig struct {
 // NativeTools 声明外部引擎原生自带的工具组，用于 8 组差集过滤（nil 时按默认基础 4 组处理，非 nil 空切片表示无原生工具）；
 // PlanMode 标识顶层只读计划模式，用于显式放行 submit_plan。
 type TurnBinding struct {
-	SessionID   string
-	TurnID      string
-	PluginID    string
-	InstanceGen uint64
-	NativeTools []string
-	IsTopLevel  bool
-	ReadOnly    bool
-	PlanMode    bool
-	ToolCtx     *agent.ToolContext
+	SessionID       string
+	TurnID          string
+	PluginID        string
+	InstanceGen     uint64
+	NativeTools     []string
+	IsTopLevel      bool
+	ReadOnly        bool
+	PlanMode        bool
+	AllowedTools    map[string]struct{}
+	HasAllowedTools bool
+	ToolCtx         *agent.ToolContext
 }
 
 // Endpoint 描述可下发给外部执行引擎的回环 Streamable HTTP MCP 接入点配置。

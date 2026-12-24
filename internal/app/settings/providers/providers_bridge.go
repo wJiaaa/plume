@@ -248,7 +248,13 @@ func RunTextCompletion(ctx context.Context, model agent.Model, system string, ms
 	noRetry := llm.NoRetryPolicy()
 	var reply llm.Message
 	if rich, ok := model.(agent.RichModel); ok {
-		reply, err = rich.StreamWithOptions(ctx, msgs, llm.StreamOptions{System: system, Thinking: llm.ThinkingOff, MaxTokens: maxTokens, Retry: &noRetry}, llm.StreamCallbacks{})
+		opts := llm.StreamOptions{
+			System:    llm.SingleSystemSegment("completion", system),
+			Thinking:  llm.ThinkingOff,
+			MaxTokens: maxTokens,
+			Retry:     &noRetry,
+		}
+		reply, err = rich.StreamWithOptions(ctx, msgs, opts, llm.StreamCallbacks{})
 	} else {
 		reply, err = model.Stream(ctx, msgs, func(string) {})
 	}

@@ -93,16 +93,19 @@ func TestSendShortcutTriggeredWakesSleepingPluginAndIssuesGesture(t *testing.T) 
 			ID:              pid,
 			DisplayName:     "Shortcut Wake Probe",
 			Version:         "1.0.0",
-			API:             pluginapi.V2_10Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
 				{Name: pluginapi.CapGlobalShortcut},
 			},
+			Callbacks: []pluginapi.HostCallback{
+				pluginapi.CallbackShortcutTriggered,
+			},
 		},
 		RunStream: func(ctx context.Context, in io.Reader, out io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: pid, Version: "1.0.0", API: pluginapi.V2_10Range})
-			_ = srv.OnShortcutTriggered(func(_ context.Context, ev pluginapi.ShortcutTriggeredEvent, _ *pluginsdk.Host) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: pid, Version: "1.0.0", API: pluginapi.V2_13Range})
+			_ = srv.OnShortcut(func(_ context.Context, ev pluginapi.ShortcutTriggeredEvent, _ *pluginsdk.Host) error {
 				select {
 				case received <- ev:
 				default:

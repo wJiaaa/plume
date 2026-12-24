@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/tools"
 	toolsruntime "plume/internal/core/agent/tools/runtime"
@@ -135,7 +136,7 @@ func TestRolePolicyStoreMatchDenyPriorityAndReadOnlyExceptions(t *testing.T) {
 		t.Fatal("未命中 Allowlist（Allowlist 为完整名）时短名不应误放行")
 	}
 
-	// 验证允许列表短名放行且 Prompt Hook 返回只读状态与角色静态段。
+	// 验证允许列表短名放行且只读态 Hook 生效，角色职责仅经 RoleBindingForSession 投影（不挂重复 PromptHook）。
 	_ = roles.Apply(context.Background(), subsessions.RoleToolPolicy{
 		SessionID:          sid,
 		Role:               "auditor",
@@ -150,12 +151,12 @@ func TestRolePolicyStoreMatchDenyPriorityAndReadOnlyExceptions(t *testing.T) {
 	if hook.Name != RolePolicyHookName || !hook.SessionReadOnly(sid) || hook.SessionReadOnly("other") {
 		t.Fatalf("AgentHook 只读态不符合预期: name=%q ro=%v", hook.Name, hook.SessionReadOnly(sid))
 	}
-	secs := hook.PromptHook.StaticPromptSections(agent.PromptHookContext{SessionID: sid})
-	if len(secs) != 1 || secs[0].ID != "collab:role-policy:auditor" || secs[0].Category != "role" || secs[0].Text != "Strict auditor mode" {
-		t.Fatalf("StaticPromptSections 不符合预期: %+v", secs)
+	if hook.PromptHook != nil {
+		t.Fatalf("AgentHook 不应重复挂载 PromptHook（角色职责已统一走 S1 RoleBinding）")
 	}
-	if dyn := hook.PromptHook.DynamicPromptSections(agent.PromptHookContext{SessionID: sid}); dyn != nil {
-		t.Fatalf("DynamicPromptSections 应为 nil，实际 %+v", dyn)
+	binding := roles.RoleBindingForSession(sid)
+	if binding == nil || binding.ID != "auditor" || binding.Duty != "Strict auditor mode" || binding.ExtraRules != "" {
+		t.Fatalf("RoleBindingForSession 不符合预期: %+v", binding)
 	}
 }
 
@@ -330,7 +331,7 @@ func TestSubsessionLaunchFailureRollbackAndAttachRuntimeDetach(t *testing.T) {
 			Runtime:  rt,
 			Sessions: sessCtl,
 			Turns:    turnCtl,
-			StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+			StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				startCalls.Add(1)
 				return false
 			},
@@ -610,5 +611,96 @@ func TestDynamicSessionScopeAndAssistantDenyPolicy(t *testing.T) {
 	}
 	if !filter(mainSess.ID, bashTool) || !filter(otherSess.ID, bashTool) {
 		t.Fatal("expected bash allowed in main and unrelated plugin sessions")
+	}
+}
+
+func TestRolePolicyStoreDeclaredRolesCatalogLookupAndBinding(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	sEmpty, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Empty Allow", Owner: "com.acme.roles"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sRO, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rps := NewRolePolicyStore()
+	emptyAllow := []string{}
+	roAllow := []string{"read", "grep"}
+	rps.SetDeclaredRoles(map[string][]pluginapi.RoleDecl{
+		"com.acme.roles": {
+			{
+				ID:            "no-tools",
+				Duty:          "Answer purely from prompt context without tools.",
+				PersonaPolicy: pluginapi.RolePersonaPolicyReplace,
+				AllowTools:    &emptyAllow,
+				ReadOnly:      true,
+			},
+			{
+				ID:            "auditor",
+				Duty:          "Audit code strictly read-only.",
+				PersonaPolicy: pluginapi.RolePersonaPolicyInherit,
+				AllowTools:    &roAllow,
+				DenyTools:     []string{"bash"},
+				ReadOnly:      true,
+			},
+		},
+	})
+
+	if _, ok := rps.LookupDeclaredRole("com.acme.roles", "missing"); ok {
+		t.Fatal("expected missing declared role to return ok=false")
+	}
+
+	applyFn := rps.ApplyForStore(store)
+	// 1. 通过会话 Owner 回溯插件：启动请求试图放开 ReadOnly=false 并放宽 ToolAllowlist=["read","write"]，
+	// 必须被清单声明的 AllowTools=&[]{} 与 ReadOnly=true 单向收紧为禁用全部工具。
+	if err := applyFn(ctx, subsessions.RoleToolPolicy{
+		SessionID:       sEmpty.ID,
+		Role:            "no-tools",
+		ReadOnly:        false,
+		ToolAllowlist:   []string{"read", "write"},
+		StrictAllowlist: true,
+	}); err != nil {
+		t.Fatalf("ApplyForStore(no-tools) failed: %v", err)
+	}
+	// 2. 通过 CollabCallerPluginFromContext 解析调用方插件：启动请求声明 ["read","write","bash"] 且 ReadOnly=false，
+	// 必须与声明的 auditor AllowTools=["read","grep"] 取交集、并入 DenyTools=["bash"]、强制 ReadOnly=true 并回填 Duty。
+	callerCtx := subsessions.WithCollabCallerPlugin(ctx, "com.acme.roles")
+	if err := applyFn(callerCtx, subsessions.RoleToolPolicy{
+		SessionID:       sRO.ID,
+		Role:            "auditor",
+		ReadOnly:        false,
+		ToolAllowlist:   []string{"read", "write", "bash"},
+		StrictAllowlist: true,
+	}); err != nil {
+		t.Fatalf("ApplyForStore(auditor) failed: %v", err)
+	}
+
+	filter := rps.WrapToolFilter(nil, store)
+	readTool := stubRoleTool{name: "read", readOnly: true}
+	grepTool := stubRoleTool{name: "grep", readOnly: true}
+	writeTool := stubRoleTool{name: "write", readOnly: false}
+	bashTool := stubRoleTool{name: "bash", readOnly: false}
+
+	// 空集白名单角色必须禁止全部工具，且只读钩子返回 true。
+	if filter(sEmpty.ID, readTool) || filter(sEmpty.ID, writeTool) {
+		t.Fatal("empty AllowTools declared role must deny all tools even if launch requested read/write")
+	}
+	if !rps.AgentHook(store).SessionReadOnly(sEmpty.ID) {
+		t.Fatal("read-only declared role must report SessionReadOnly=true")
+	}
+
+	// auditor 与启动请求 ["read","write","bash"] 交集只剩 read（grep 被启动请求排除，write/bash 被声明式角色收紧），且强制 ReadOnly=true 并注入 Duty。
+	if !filter(sRO.ID, readTool) || filter(sRO.ID, grepTool) || filter(sRO.ID, writeTool) || filter(sRO.ID, bashTool) {
+		t.Fatal("auditor declared role monotonic intersection mismatch")
+	}
+	if !rps.AgentHook(store).SessionReadOnly(sRO.ID) {
+		t.Fatal("auditor declared role must enforce ReadOnly=true even when launch passed ReadOnly=false")
+	}
+	binding := rps.RoleBindingForSession(sRO.ID)
+	if binding == nil || binding.ID != "auditor" || !strings.Contains(binding.Duty, "Audit code strictly read-only.") {
+		t.Fatalf("expected bound role duty in RoleBindingForSession, got %+v", binding)
 	}
 }

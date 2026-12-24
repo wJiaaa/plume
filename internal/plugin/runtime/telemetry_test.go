@@ -42,7 +42,7 @@ func makeTelemetryReceiverStream(ch chan<- pluginapi.HookEvent, starts *atomic.I
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 9},
+					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 13},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -105,7 +105,7 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 			ID:              "plume.trace-rx",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Receiver",
-			API:             pluginapi.V2_9Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events: []pluginapi.EventHook{
@@ -272,7 +272,7 @@ func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
 			ID:              "plume.trace-conc",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Concurrent",
-			API:             pluginapi.V2_9Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
@@ -394,7 +394,7 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 			ID:              "plume.trace-ondemand",
 			Version:         "1.0.0",
 			DisplayName:     "Trace OnDemand",
-			API:             pluginapi.V2_9Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
@@ -445,5 +445,62 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 	rawPersisted, err = store.ListRawTraceEvents(ctx, sess.ID)
 	if err != nil || len(rawPersisted) != 4 || rawPersisted[3].Summary != "turn end: done" {
 		t.Fatalf("expected live event also persisted first, got=%+v err=%v", rawPersisted, err)
+	}
+
+	// 4. 实时遥测出站瘦身不伤落盘：system.Input 完整持久化且保持去重，live 副本剥离 Input/Output、Detail 脱敏限幅 <=4KiB 且保留 RecordSeq=0。
+	sysPrompt := "SYSTEM_PROMPT_BODY_" + strings.Repeat("S", 6000) + " Bearer sys_secret_token_9999"
+	bigDetail := "DETAIL_HEAD Bearer detail_secret_8888 " + strings.Repeat("详", 3000)
+	zeroSeq := 0
+	obs.Record(telemetry.Event{
+		SessionID: sess.ID, EngineID: "plume.default-harness", At: 1700000001500, Turn: 2, RecordSeq: &zeroSeq,
+		Source: telemetry.SourceSystem, Status: telemetry.StatusDone, Summary: "system prompt",
+		Input: sysPrompt, Output: "huge-output-" + strings.Repeat("O", 5000), Detail: bigDetail,
+	})
+	// 相同 system.Input 第二次上报应在 sessions.db trace_events 内保持去重。
+	obs.Record(telemetry.Event{
+		SessionID: sess.ID, EngineID: "plume.default-harness", At: 1700000001600, Turn: 3, RecordSeq: &zeroSeq,
+		Source: telemetry.SourceSystem, Status: telemetry.StatusDone, Summary: "system prompt",
+		Input: sysPrompt,
+	})
+
+	select {
+	case rawHook := <-hookCh:
+		liveEv, derr := pluginapi.DecodeTelemetryEvent(rawHook)
+		if derr != nil {
+			t.Fatalf("DecodeTelemetryEvent live slim: %v", derr)
+		}
+		if liveEv.Input != "" || liveEv.Output != "" {
+			t.Fatalf("live telemetry must strip Input/Output, got input=%d output=%d", len(liveEv.Input), len(liveEv.Output))
+		}
+		if len(liveEv.Detail) > maxLiveTelemetryDetailBytes || strings.Contains(liveEv.Detail, "detail_secret_8888") {
+			t.Fatalf("live telemetry Detail must be redacted and <= %d bytes, len=%d detail=%q", maxLiveTelemetryDetailBytes, len(liveEv.Detail), liveEv.Detail)
+		}
+		if liveEv.RecordSeq == nil || *liveEv.RecordSeq != 0 {
+			t.Fatalf("live telemetry must preserve RecordSeq=0, got %v", liveEv.RecordSeq)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for slimmed live telemetry event")
+	}
+	<-hookCh // drain second system live event
+
+	rawPersisted, err = store.ListRawTraceEvents(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("ListRawTraceEvents after system prompt: %v", err)
+	}
+	sysCount := 0
+	for _, te := range rawPersisted {
+		if te.Source != "system" {
+			continue
+		}
+		sysCount++
+		if te.Input != "" {
+			t.Fatalf("persisted system.Input must not store plaintext prompt, got len=%d", len(te.Input))
+		}
+		if te.RecordSeq == nil || *te.RecordSeq != 0 {
+			t.Fatalf("persisted trace_events must preserve RecordSeq=0, got %v", te.RecordSeq)
+		}
+	}
+	if sysCount != 1 {
+		t.Fatalf("persisted system.Input deduplication broken: expected 1 system row, got %d", sysCount)
 	}
 }

@@ -154,43 +154,43 @@ func (*nativeUIPromptHook) DynamicPromptSections(_ PromptHookContext) []prompt.S
 
 // NewNativeUIHook 构造原生界面与 :followup 的 Agent 钩子：
 // 1) 当 enabled 返回真且为顶层会话时，注入静态 Native UI 与 :followup 提示词规范；
-// 2) 在 BeforeModel 阶段将上一轮坏块诊断（≤ 8 条）仅附加到发给模型的请求副本中，绝不修改持久化会话转录。
+// 2) 在 ObserveModelEvents 阶段将上一轮坏块诊断（≤ 8 条）以只追加 H2 事件形式回传给模型，绝不改写既有历史转录。
 func NewNativeUIHook(diags *NativeUIDiagnostics, enabled func() bool) Hook {
 	return Hook{
 		Name:       "native-ui",
+		Origin:     "kernel",
 		PromptHook: &nativeUIPromptHook{enabled: enabled},
-		BeforeModel: func(ctx context.Context, history []llm.Message) []llm.Message {
+		ObserveModelEvents: func(ctx context.Context, history []llm.Message) []prompt.EventInput {
 			if (enabled != nil && !enabled()) || diags == nil || len(history) == 0 {
-				return history
+				return nil
 			}
 			sid := SessionIDFromContext(ctx)
 			if sid == "" {
-				return history
+				return nil
 			}
 			items := diags.TakeForModel(sid)
 			if len(items) == 0 {
-				return history
+				return nil
 			}
-			return AppendNativeUIDiagnosticsToCopy(history, items)
+			note := FormatNativeUIDiagnostics(items)
+			if note == "" {
+				return nil
+			}
+			return []prompt.EventInput{{
+				ID:       "event:native_ui_diagnostics",
+				Kind:     "native_ui_diagnostics",
+				RawText:  note,
+				Persist:  false,
+				Priority: 2,
+			}}
 		},
 	}
 }
 
-// AppendNativeUIDiagnosticsToCopy 在不修改原 history 及其 Content 切片的前提下，
-// 将最多 8 条原生界面块诊断以 <native-ui-diagnostics> 块附加到最后一条用户消息请求副本末尾。
-func AppendNativeUIDiagnosticsToCopy(history []llm.Message, diags []NativeUIDiagnosticItem) []llm.Message {
-	if len(history) == 0 || len(diags) == 0 {
-		return history
-	}
-	lastUserIdx := -1
-	for i := len(history) - 1; i >= 0; i-- {
-		if history[i].Role == llm.RoleUser {
-			lastUserIdx = i
-			break
-		}
-	}
-	if lastUserIdx < 0 {
-		return history
+// FormatNativeUIDiagnostics 将最多 8 条原生界面块诊断格式化为结构化文本块，供 H2 事件回传给模型。
+func FormatNativeUIDiagnostics(diags []NativeUIDiagnosticItem) string {
+	if len(diags) == 0 {
+		return ""
 	}
 	if len(diags) > MaxNativeUIDiagnosticsPerSession {
 		diags = diags[len(diags)-MaxNativeUIDiagnosticsPerSession:]
@@ -206,17 +206,7 @@ func AppendNativeUIDiagnosticsToCopy(history []llm.Message, diags []NativeUIDiag
 		}
 	}
 	sb.WriteString(nativeUIDiagCloseTag)
-	note := sb.String()
-
-	cloned := make([]llm.Message, len(history))
-	copy(cloned, history)
-	msg := cloned[lastUserIdx]
-	newContent := make([]llm.Content, len(msg.Content), len(msg.Content)+1)
-	copy(newContent, msg.Content)
-	newContent = append(newContent, llm.Content{Type: "text", Text: note})
-	msg.Content = newContent
-	cloned[lastUserIdx] = msg
-	return cloned
+	return sb.String()
 }
 
 // NativeUISessionToolFilter 返回按原生界面开关与顶层会话资格过滤 ui_help 工具的会话过滤器。

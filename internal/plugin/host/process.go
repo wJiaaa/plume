@@ -55,24 +55,27 @@ type runningInstance struct {
 	waitDone chan struct{}
 	waitErr  error
 
-	mu                sync.Mutex
-	stopping          bool
-	retired           bool
-	killErr           error
-	lastBusinessAt    time.Time
-	inflightBusiness  int
-	mountedSurfaces   map[string]uint64
-	surfaceSeq        map[string]uint64
-	unmountedSeq      map[string]uint64
-	stopOnce          sync.Once
-	forceKillOnce     sync.Once
-	forceKillCh       chan struct{}
-	stopSupervisor    chan struct{}
-	supervisorDone    chan struct{}
-	hookQueue         chan pluginapi.HookEvent
-	hookLoopDone      chan struct{}
-	sessionEventQueue chan pluginapi.SessionEventBody
-	sessionLoopDone   chan struct{}
+	mu               sync.Mutex
+	stopping         bool
+	retired          bool
+	killErr          error
+	lastBusinessAt   time.Time
+	inflightBusiness int
+	mountedSurfaces  map[string]uint64
+	surfaceSeq       map[string]uint64
+	unmountedSeq     map[string]uint64
+	stopOnce         sync.Once
+	forceKillOnce    sync.Once
+	forceKillCh      chan struct{}
+	stopSupervisor   chan struct{}
+	supervisorDone   chan struct{}
+	hookQueue        chan pluginapi.HookEvent
+	hookLoopDone     chan struct{}
+	liveMu           sync.Mutex
+	liveQueue        []pluginapi.SessionLiveFrame
+	liveGapPending   map[string]bool
+	liveSignal       chan struct{}
+	liveLoopDone     chan struct{}
 
 	// 关联同一次意外崩溃/协议故障的去重令牌，防止 read EOF + wait exit 重复计数。
 	instanceFailToken string
@@ -129,8 +132,10 @@ func newRunningInstance(
 		supervisorDone:    make(chan struct{}),
 		hookQueue:         make(chan pluginapi.HookEvent, defaultHookQueueCapacity),
 		hookLoopDone:      make(chan struct{}),
-		sessionEventQueue: make(chan pluginapi.SessionEventBody, defaultSessionEventQueueCapacity),
-		sessionLoopDone:   make(chan struct{}),
+		liveQueue:         make([]pluginapi.SessionLiveFrame, 0, defaultLiveQueueCapacity),
+		liveGapPending:    make(map[string]bool),
+		liveSignal:        make(chan struct{}, 1),
+		liveLoopDone:      make(chan struct{}),
 		instanceFailToken: fmt.Sprintf("inst:%s:%d:%d:%d", p.id, instanceGen, child.PID(), now.UnixNano()),
 	}
 
@@ -240,7 +245,7 @@ func (inst *runningInstance) releaseGlobalSlot() {
 func (inst *runningInstance) startBackgroundLoops() {
 	go inst.superviseLoop()
 	go inst.hookDispatchLoop()
-	go inst.sessionEventDispatchLoop()
+	go inst.sessionLiveDispatchLoop()
 }
 
 func (inst *runningInstance) cleanupErr() error {

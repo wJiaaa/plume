@@ -200,8 +200,8 @@ func TestGenerateCommitMessageRichModelReplyAndClean(t *testing.T) {
 	if seenOpts.Thinking != llm.ThinkingOff || seenOpts.MaxTokens != 256 || len(seenOpts.Tools) != 0 || seenOpts.Retry == nil || seenOpts.SessionID != "sess-1" {
 		t.Fatalf("StreamOptions 不符合契约：%+v", seenOpts)
 	}
-	if !strings.Contains(seenOpts.System, "Simplified Chinese") || len(seenHistory) != 1 || !strings.Contains(seenHistory[0].Text(), "+ok") {
-		t.Fatalf("提示词入参异常：sys=%q history=%+v", seenOpts.System, seenHistory)
+	if !strings.Contains(llm.JoinSystemSegments(seenOpts.System), "Simplified Chinese") || len(seenHistory) != 1 || !strings.Contains(seenHistory[0].Text(), "+ok") {
+		t.Fatalf("提示词入参异常：sys=%+v history=%+v", seenOpts.System, seenHistory)
 	}
 }
 

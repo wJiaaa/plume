@@ -355,7 +355,8 @@ type slotSurfaceCache struct {
 	accentRGBA            uint32
 	settingsNavEntriesZh  []stateplugins.SettingsNavEntry
 	settingsNavEntriesEn  []stateplugins.SettingsNavEntry
-	envSections           []environment.SectionSnapshot
+	globalEnvSections     []environment.SectionSnapshot
+	envSectionsBySession  map[string][]environment.SectionSnapshot
 	sessionBadges         []stateplugins.SidebarBadge
 	railMeters            []stateplugins.RailMeterItem
 	nativeSettingsPlugins map[string]bool

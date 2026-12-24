@@ -25,8 +25,8 @@ func TestCapWorktreeAndWakeupsCapabilitiesAndSchema(t *testing.T) {
 	if CapUINotifications != "ui.notifications" || !ValidCapability(CapUINotifications) {
 		t.Fatalf("unexpected CapUINotifications: %q valid=%v", CapUINotifications, ValidCapability(CapUINotifications))
 	}
-	if !ValidEventHook(EventAlarmFired) || !ValidEventHook(EventNotificationClicked) {
-		t.Fatalf("expected alarm.fired and notification.clicked hooks valid")
+	if !ValidHostCallback(CallbackAlarmFired) || !ValidHostCallback(CallbackNotificationClicked) {
+		t.Fatalf("expected alarm.fired and notification.clicked callbacks valid")
 	}
 
 	wantWorktreeActions := []string{
@@ -58,7 +58,8 @@ func TestCapWorktreeAndWakeupsCapabilitiesAndSchema(t *testing.T) {
 	}
 
 	m := baseManifestForSlotTest(nil)
-	m.Events = []EventHook{EventAlarmFired, EventNotificationClicked, EventTurnFinished}
+	m.Events = []EventHook{EventTurnFinished}
+	m.Callbacks = []HostCallback{CallbackAlarmFired, CallbackNotificationClicked}
 	m.Capabilities = []CapabilityGrant{
 		{Name: CapWorktree, Reason: "manage isolated git worktrees"},
 		{Name: CapAlarmsManage, Reason: "schedule generic background alarms"},
@@ -352,18 +353,18 @@ func TestAlarmNotificationAndGlobalHookEventContracts(t *testing.T) {
 		t.Fatalf("ValidateNotificationSpec failed: %v", err)
 	}
 
-	evAlarm := HookEvent{
-		Name:    EventAlarmFired,
-		EventID: "ev-alarm-1",
+	cbAlarm := HostCallbackRequest{
+		Name:    CallbackAlarmFired,
+		EventID: "cb-alarm-1",
 		Payload: json.RawMessage(`{"alarmId":"daily_digest","scheduledForUnixMs":1700000000000,"firedAtUnixMs":1700000005000,"catchUp":true}`),
 	}
-	rawAlarm, err := json.Marshal(evAlarm)
+	rawAlarm, err := json.Marshal(cbAlarm)
 	if err != nil {
-		t.Fatalf("marshal alarm hook event: %v", err)
+		t.Fatalf("marshal alarm callback request: %v", err)
 	}
-	decodedAlarm, err := DecodeHookEvent(rawAlarm)
-	if err != nil || decodedAlarm.Name != EventAlarmFired || decodedAlarm.SessionID != "" {
-		t.Fatalf("DecodeHookEvent(alarm.fired) failed: got=%+v err=%v", decodedAlarm, err)
+	decodedAlarm, err := DecodeHostCallbackRequest(rawAlarm)
+	if err != nil || decodedAlarm.Name != CallbackAlarmFired || decodedAlarm.SessionID != "" {
+		t.Fatalf("DecodeHostCallbackRequest(alarm.fired) failed: got=%+v err=%v", decodedAlarm, err)
 	}
 
 	evTurn := HookEvent{

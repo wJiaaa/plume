@@ -1,4 +1,4 @@
-// memory.go 保存每个拍档自己的长期记忆：存在插件 KV 里，只写进它自己目录的 PLUME.md，
+// memory.go 保存每个拍档自己的长期记忆：存在插件 KV 里，经 model.context 贡献注入给该拍档会话，
 // 不经过核心的项目记忆，所以不受「设置 › 记忆」影响，也不和别的拍档或普通会话共用。
 // 拍档用 remember 工具记下、改掉或忘掉一条；配置页经 bots.memory.* 查看和修改，也能整个关掉。
 package bots
@@ -153,7 +153,7 @@ func (p *botsPlugin) rpcMemory(ctx context.Context, host *pluginsdk.Host, raw js
 	return MemoryState{Enabled: !b.MemoryOff, Entries: nonNil(entries)}, nil
 }
 
-// rpcMemorySet 执行配置页的一次增删改，并按新记忆重写它的 PLUME.md，下一轮对话就用上。
+// rpcMemorySet 执行配置页的一次增删改，并刷新插件 KV 记忆，下一轮 model.context 拦截立即生效。
 func (p *botsPlugin) rpcMemorySet(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (MemoryState, error) {
 	var in memoryArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -179,12 +179,12 @@ func (p *botsPlugin) rpcMemorySet(ctx context.Context, host *pluginsdk.Host, raw
 	return MemoryState{Enabled: !b.MemoryOff, Entries: nonNil(next)}, nil
 }
 
-// commitMemory 保存记忆并重写 PLUME.md；调用方须持有 opMu。
+// commitMemory 持久化拍档私人记忆并确保其主目录配置存在；调用方须持有 opMu。
 func (p *botsPlugin) commitMemory(ctx context.Context, host *pluginsdk.Host, b Bot, entries []string) error {
 	if err := p.saveMemory(ctx, host, b.ID, entries); err != nil {
 		return err
 	}
-	_, err := writeHome(p.homeRoot, b, entries, host.Locale())
+	_, err := writeHome(p.homeRoot, b)
 	return err
 }
 

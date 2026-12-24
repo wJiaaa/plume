@@ -183,6 +183,7 @@ func (h *Host) installBuiltinLocked(rec *builtinSpecRecord, initDisabled bool, t
 		existing.dynamicTools = nil
 		existing.tools, existing.toolAliases = toolMapsFromCand(cand)
 		existing.events = eventMap(cand)
+		existing.callbacks = callbackMap(cand)
 		existing.state = existing.idleFallbackStateLocked()
 		existing.mu.Unlock()
 	} else {
@@ -195,6 +196,7 @@ func (h *Host) installBuiltinLocked(rec *builtinSpecRecord, initDisabled bool, t
 			tools:        tools,
 			toolAliases:  aliases,
 			events:       eventMap(cand),
+			callbacks:    callbackMap(cand),
 			breaker:      newCircuitBreaker(h.cfg.CircuitWindow, h.cfg.CircuitOpenDuration, h.cfg.CircuitThreshold),
 		}
 		ep.state = ep.idleFallbackStateLocked()
@@ -341,6 +343,7 @@ func cloneManifest(m pluginapi.Manifest) pluginapi.Manifest {
 	cp.Provides = slices.Clone(m.Provides)
 	cp.Tools = cloneToolDefs(m.Tools)
 	cp.Events = slices.Clone(m.Events)
+	cp.Callbacks = slices.Clone(m.Callbacks)
 	cp.Interceptors = slices.Clone(m.Interceptors)
 	cp.Commands = slices.Clone(m.Commands)
 	cp.Resources = slices.Clone(m.Resources)

@@ -108,7 +108,7 @@ func (c *gatedUIMountChild) handleRequest(env pluginapi.Envelope) {
 			PluginID:       req.PluginID,
 			PluginVersion:  req.PluginVersion,
 			ManifestSHA256: req.ManifestSHA256,
-			Selected:       pluginapi.Version{Major: 2, Minor: 0},
+			Selected:       pluginapi.Version{Major: 2, Minor: req.API.MaxMinor},
 			Nonce:          req.Nonce,
 			Concurrency:    req.Concurrency,
 		})
@@ -483,7 +483,7 @@ func (c *mountSeqAwareChild) handleRequest(env pluginapi.Envelope) {
 		}
 		body, _ := json.Marshal(pluginapi.HelloResponse{
 			PluginID: req.PluginID, PluginVersion: req.PluginVersion, ManifestSHA256: req.ManifestSHA256,
-			Selected: pluginapi.Version{Major: 2, Minor: 0}, Nonce: req.Nonce, Concurrency: req.Concurrency, Features: feats,
+			Selected: pluginapi.Version{Major: 2, Minor: req.API.MaxMinor}, Nonce: req.Nonce, Concurrency: req.Concurrency, Features: feats,
 		})
 		c.writeResp(env.ID, body, nil)
 	case pluginapi.OpUIMount:

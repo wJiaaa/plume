@@ -55,6 +55,7 @@ type Host struct {
 	PluginSlotsHost
 
 	AddQuote                                             func(rawText, from string)
+	ExportSessionDiagnostic                              func(sessionID string)
 	OpenMemoryPreview                                    func(path, title string)
 	SyncSessionWindowDraft, OpenSession, ContinueSession func(string)
 	EnsureSessionLoaded                                  func(string)

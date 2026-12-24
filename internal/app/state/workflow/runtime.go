@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/workflow"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
 )
@@ -69,6 +70,8 @@ type ApprovedPlansCacheEntry struct {
 
 // ChoicePickState 记录选择卡点击后的瞬时已选过渡态，对齐 Electron ChoiceCard 的 picking + SETTLE_MS(1000ms) 逻辑。
 type ChoicePickState struct {
+	CardID    string
+	OptionID  string
 	Label     string
 	Send      string
 	StartedAt int64 // 点击时的 UI 时钟（UnixMilli）
@@ -78,22 +81,23 @@ type ChoicePickState struct {
 
 // Runtime 挂载在 AgentRuntimeState 上，供各垂直业务原子包经主线程显式 Host 回调协同读写。
 type Runtime struct {
-	FileChanges        *filechanges.Manager
-	Delivery           *DeliveryCache
-	Plans              *UnifiedPlanManager // 统一计划全生命周期运行态（Draft/Reviewing/Running/Paused/Done + 双向选中）
-	RevertModal        *RevertWithFilesState
-	UndoConfirm        *DeliveryUndoConfirm
-	TodoOpen           map[string]bool                    // sessionID -> 待办浮卡展开态（默认 true）
-	TodoCache          map[string]TodoCacheEntry          // sessionID -> 消息签名与待办清单缓存
-	ApprovedPlansCache map[string]ApprovedPlansCacheEntry // sessionID -> 消息签名与已批计划缓存
-	PlanDraftMode      bool                               // 未建会话草稿的计划模式开关
-	PlanModeBySess     map[string]bool                    // sessionID -> 计划模式开关内存缓存
-	PlanModeRev        map[string]uint64                  // sessionID -> 计划模式主线程修改代数（防异步加载旧快照覆写）
-	PlanReviews        map[string]*PlanReviewState        // requestID -> 等批计划评论与修订草稿
-	ChoiceDismissed    map[string]string                  // sessionID -> 已关闭隐藏的选择卡集合（逗号分隔稳定键）
-	ChoicePicking      map[string]ChoicePickState         // cardKey -> 点击后的即时已选过渡态与 1000ms 结算计时
-	ChoiceError        map[string]string                  // cardKey -> 发送失败恢复提示
-	WorkspaceDirty     *workspace.WorkspaceDirtyTracker   // 规范化 CWD 维度的撤回/切分支脏路径追踪器（主线程无锁）
+	FileChanges         *filechanges.Manager
+	Delivery            *DeliveryCache
+	Plans               *UnifiedPlanManager // 统一计划全生命周期运行态（Draft/Reviewing/Running/Paused/Done + 双向选中）
+	RevertModal         *RevertWithFilesState
+	UndoConfirm         *DeliveryUndoConfirm
+	TodoOpen            map[string]bool                        // sessionID -> 待办浮卡展开态（默认 true）
+	TodoCache           map[string]TodoCacheEntry              // sessionID -> 消息签名与待办清单缓存
+	ApprovedPlansCache  map[string]ApprovedPlansCacheEntry     // sessionID -> 消息签名与已批计划缓存
+	PlanDraftMode       bool                                   // 未建会话草稿的计划模式开关
+	PlanModeBySess      map[string]bool                        // sessionID -> 计划模式开关内存缓存
+	PlanModeRev         map[string]uint64                      // sessionID -> 计划模式主线程修改代数（防异步加载旧快照覆写）
+	PlanReviews         map[string]*PlanReviewState            // requestID -> 等批计划评论与修订草稿
+	ChoiceDismissed     map[string]string                      // sessionID -> 已关闭隐藏的选择卡集合（逗号分隔稳定键）
+	ChoicePicking       map[string]ChoicePickState             // cardKey -> 点击后的即时已选过渡态与 1000ms 结算计时
+	ChoiceError         map[string]string                      // cardKey -> 发送失败恢复提示
+	PendingOutcomeReply map[string]*session.RecordOutcomeReply // sessionID -> 选择卡点击后待绑定到下一条用户回合的结构化回传凭据
+	WorkspaceDirty      *workspace.WorkspaceDirtyTracker       // 规范化 CWD 维度的撤回/切分支脏路径追踪器（主线程无锁）
 
 	transcriptPlanAlive map[string]*ui.Signal[bool] // view.UiKey() -> 对话流嵌入计划卡是否处于挂载/完成停留/退场中
 	planPanelDraftCount map[string]int              // sessionID -> 右侧计划面板当前可见 Draft 操作栏引用计数
@@ -134,6 +138,9 @@ func (r *Runtime) EnsureInit() {
 	}
 	if r.ChoiceError == nil {
 		r.ChoiceError = map[string]string{}
+	}
+	if r.PendingOutcomeReply == nil {
+		r.PendingOutcomeReply = map[string]*session.RecordOutcomeReply{}
 	}
 	if r.WorkspaceDirty == nil {
 		r.WorkspaceDirty = workspace.NewWorkspaceDirtyTracker()
@@ -240,15 +247,58 @@ func (r *Runtime) AddPlanPanelDraftOpen(sid string, delta int) {
 	}
 }
 
-// PrimeChoicePickLabel 在 UI 点击选项前预填展示标签（StartedAt 保持 0），待发送校验通过后由 turnhost 激活瞬时已选态。
-func (r *Runtime) PrimeChoicePickLabel(cardKey, label string) {
+// PrimeChoicePick 在 UI 点击选项前预填展示标签与结构化 CardID/OptionID（StartedAt 保持 0），待发送校验通过后由 turnhost 激活瞬时已选态。
+func (r *Runtime) PrimeChoicePick(cardKey, label, cardID, optionID string) {
 	if r == nil || cardKey == "" {
 		return
 	}
 	r.EnsureInit()
 	if cur, exists := r.ChoicePicking[cardKey]; !exists || cur.StartedAt == 0 {
-		r.ChoicePicking[cardKey] = ChoicePickState{Label: label}
+		r.ChoicePicking[cardKey] = ChoicePickState{
+			CardID:   strings.TrimSpace(cardID),
+			OptionID: strings.TrimSpace(optionID),
+			Label:    label,
+		}
 	}
+}
+
+// SetPendingOutcomeReply 记录选择卡点击后待绑定到目标会话下一条用户消息的结构化 OutcomeReply。
+func (r *Runtime) SetPendingOutcomeReply(sessionID string, reply *session.RecordOutcomeReply) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" {
+		return
+	}
+	r.EnsureInit()
+	if reply == nil || (strings.TrimSpace(reply.CardID) == "" && strings.TrimSpace(reply.OptionID) == "") {
+		delete(r.PendingOutcomeReply, sid)
+		return
+	}
+	cp := *reply
+	r.PendingOutcomeReply[sid] = &cp
+}
+
+// TakePendingOutcomeReply 一次性取走并清除目标会话暂存的结构化 OutcomeReply，供发消息主链绑定到用户回合。
+func (r *Runtime) TakePendingOutcomeReply(sessionID string) *session.RecordOutcomeReply {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" || r.PendingOutcomeReply == nil {
+		return nil
+	}
+	got := r.PendingOutcomeReply[sid]
+	delete(r.PendingOutcomeReply, sid)
+	if got == nil {
+		return nil
+	}
+	cp := *got
+	return &cp
+}
+
+// ClearPendingOutcomeReply 清除目标会话未消费的暂存 OutcomeReply（发送前校验失败时回滚）。
+func (r *Runtime) ClearPendingOutcomeReply(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" || r.PendingOutcomeReply == nil {
+		return
+	}
+	delete(r.PendingOutcomeReply, sid)
 }
 
 // CleanupSession 清理指定会话在 Workflow Runtime 中的全部缓存与临时状态，防止长期运行内存泄漏。
@@ -278,6 +328,7 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 		delete(r.PlanModeBySess, sessionID)
 		delete(r.PlanModeRev, sessionID)
 		delete(r.ChoiceDismissed, sessionID)
+		delete(r.PendingOutcomeReply, sessionID)
 		prefix := sessionID + ":"
 		for k := range r.ChoicePicking {
 			if strings.HasPrefix(k, prefix) {

@@ -13,7 +13,7 @@ func baseManifestForSlotTest(slots []UISlotDecl) Manifest {
 		ID:              "com.acme.slots",
 		Version:         "1.0.0",
 		DisplayName:     "Slots Test",
-		API:             V2_0Range,
+		API:             V2_13Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts: map[string]Artifact{
 			"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: strings.Repeat("a", 64)},

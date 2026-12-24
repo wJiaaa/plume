@@ -16,6 +16,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -76,6 +77,10 @@ func previewHeaderCrumb(filePath string, roots []string) (parent, base string) {
 
 func previewShouldUseCodeEditor(mode Mode) bool {
 	return mode == ModeCode || mode == ModeMarkdown
+}
+
+func previewShouldUseCodeEditorFor(mode Mode, showSource bool) bool {
+	return previewShouldUseCodeEditor(mode) || (mode == ModeHTML && showSource)
 }
 
 type previewHeaderSnap struct {
@@ -190,6 +195,39 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 
 		ui.Show(func() bool {
 			snap := hdrMemo.Get()
+			return snap.mode == ModeHTML && !snap.hasPluginDoc
+		}, func() {
+			form.SegmentedWithSpec(form.SegmentedSpec{
+				Key:     fmt.Sprintf("prev-html-mode-%d", tabID),
+				Label:   locales.PreviewHtmlModeGroupLabel,
+				Compact: true,
+				ReadIndex: func() int {
+					if hdrMemo.Get().showSource {
+						return 1
+					}
+					return 0
+				},
+				Options: []form.SegmentedOption{
+					{Key: "preview", Label: locales.PreviewHtmlRendered},
+					{Key: "source", Label: locales.PreviewHtmlSource},
+				},
+				OnChange: func(idx int) {
+					nextSource := idx == 1
+					if st.ShowSource == nextSource {
+						return
+					}
+					if st.ShowSource {
+						capturePreviewScroll(st)
+					}
+					st.ShowSource = nextSource
+					a.notifyPersistNeeded(tabID)
+					a.app.Signals.Notify(kit.DomainPanel)
+				},
+			})
+		})
+
+		ui.Show(func() bool {
+			snap := hdrMemo.Get()
 			return snap.mode == ModeMarkdown || snap.hasPluginDoc
 		}, func() {
 			mdTip := func() string {
@@ -237,7 +275,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 
 		ui.Show(func() bool {
 			snap := hdrMemo.Get()
-			return snap.mode == ModeCode || (snap.mode == ModeMarkdown && snap.showSource)
+			return snap.mode == ModeCode || ((snap.mode == ModeMarkdown || snap.mode == ModeHTML) && snap.showSource)
 		}, func() {
 			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("prev-wrap-%d", tabID),
@@ -266,7 +304,8 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 			openTipFn := func() string {
 				_ = a.app.Signals.Watch(kit.DomainSettings)
 				_ = a.app.Signals.Watch(kit.DomainEditors)
-				return a.previewExternalOpenTooltip(locales.In(c.Locale()), hdrMemo.Get().mode)
+				snap := hdrMemo.Get()
+				return a.previewExternalOpenTooltipFor(locales.In(c.Locale()), snap.mode, snap.showSource)
 			}
 			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("prev-open-%d", tabID),

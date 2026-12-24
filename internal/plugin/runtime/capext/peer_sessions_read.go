@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -19,14 +18,41 @@ import (
 	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
-func peerIsTopLevelVisible(s session.Summary) bool {
+const botsPeerOwnerID = "plume.bots"
+
+func peerIsTopLevelSession(s session.Summary) bool {
 	if strings.TrimSpace(s.ID) == "" {
 		return false
 	}
-	if s.Archived || s.IsChild() || s.IsSubsession() {
+	if s.Archived || s.IsChild() {
 		return false
 	}
 	return s.SessionKind() == session.SessionKindTop
+}
+
+// peerIsDiscoverable 报告会话是否允许参与跨会话互通：
+// 放行全部未归档顶层会话，以及显式开启入网（PeerInbound 为 mode_parity 或 hold）的 plume.bots Standalone 拍档会话；
+// 子会话、归档会话、未显式开启入网或策略为 refuse 的拍档会话一律不可发现。
+func peerIsDiscoverable(s session.Summary) bool {
+	if strings.TrimSpace(s.ID) == "" || s.Archived || s.IsChild() {
+		return false
+	}
+	switch s.SessionKind() {
+	case session.SessionKindTop:
+		return true
+	case session.SessionKindStandalone:
+		if strings.TrimSpace(s.Owner) != botsPeerOwnerID {
+			return false
+		}
+		switch delivery.InboundPolicy(strings.ToLower(strings.TrimSpace(s.PeerInbound))) {
+		case delivery.InboundPolicyModeParity, delivery.InboundPolicyHold:
+			return true
+		default:
+			return false
+		}
+	default:
+		return false
+	}
 }
 
 func peerSpawnName(s session.Summary) string {
@@ -66,7 +92,7 @@ func buildPeerSelfContext(self session.Summary, all []session.Summary, live Peer
 	}
 	if originID := self.SpawnOriginID(); originID != "" && originID != self.ID {
 		for _, s := range all {
-			if s.ID == originID && peerIsTopLevelVisible(s) {
+			if s.ID == originID && peerIsTopLevelSession(s) {
 				out.OriginID = s.ID
 				out.OriginAddress = peerSessionAddress(s)
 				out.OriginTitle = strings.TrimSpace(s.Title)
@@ -78,12 +104,12 @@ func buildPeerSelfContext(self session.Summary, all []session.Summary, live Peer
 }
 
 func peerLinkedGroup(self session.Summary, all []session.Summary) []session.Summary {
-	if !peerIsTopLevelVisible(self) {
+	if !peerIsTopLevelSession(self) {
 		return nil
 	}
 	byID := make(map[string]session.Summary, len(all)+1)
 	for _, s := range all {
-		if peerIsTopLevelVisible(s) {
+		if peerIsTopLevelSession(s) {
 			byID[s.ID] = s
 		}
 	}
@@ -132,8 +158,18 @@ func peerVisiblePeers(
 	linkedSet map[string]bool,
 	commonDirFn func(ctx context.Context, cwd string) (string, error),
 ) []session.Summary {
-	if !peerIsTopLevelVisible(self) {
+	if !peerIsDiscoverable(self) {
 		return nil
+	}
+	// 单跳 PeerGrants 仅开放 self -> target 点对点可见，绝不并入 linkedSet 或 BFS 图扩展。
+	var grantSet map[string]bool
+	if len(self.PeerGrants) > 0 {
+		grantSet = make(map[string]bool, len(self.PeerGrants))
+		for _, gid := range self.PeerGrants {
+			if id := strings.TrimSpace(gid); id != "" && id != self.ID {
+				grantSet[id] = true
+			}
+		}
 	}
 	selfProject := strings.TrimSpace(self.ProjectID)
 	dirCache := map[string]string{}
@@ -174,12 +210,12 @@ func peerVisiblePeers(
 	seen := make(map[string]bool, len(all))
 	out := make([]session.Summary, 0, len(all))
 	for _, cand := range all {
-		if cand.ID == self.ID || seen[cand.ID] || !peerIsTopLevelVisible(cand) {
+		if cand.ID == self.ID || seen[cand.ID] || !peerIsDiscoverable(cand) {
 			continue
 		}
 		seen[cand.ID] = true
 
-		visible := linkedSet[cand.ID]
+		visible := linkedSet[cand.ID] || grantSet[cand.ID]
 		if !visible && selfProject != "" && strings.TrimSpace(cand.ProjectID) == selfProject {
 			visible = true
 		}
@@ -271,20 +307,22 @@ func peerResolveTarget(to string, visible []session.Summary) (session.Summary, e
 	return session.Summary{}, fmt.Errorf("%w: %q (visible peers: %d)", errPeerTargetNotFound, query, len(visible))
 }
 
-func peerShouldBlockReportBackReply(self session.Summary, targetID string, cause delivery.TurnCause) bool {
+func peerShouldBlockReportBackReply(self session.Summary, targetID string, snap delivery.TurnSnapshot) bool {
 	if self.SpawnedFromMeta == nil || !self.SpawnedFromMeta.ReportBack || strings.TrimSpace(self.SpawnedFromMeta.CallIn) != "" {
 		return false
 	}
 	origin := self.SpawnOriginID()
-	if origin == "" || origin != strings.TrimSpace(targetID) || cause.By != delivery.CausePeer {
+	if origin == "" || origin != strings.TrimSpace(targetID) {
 		return false
 	}
-	src := strings.TrimSpace(cause.SourceID)
-	return src == "" || src == origin
-}
-
-func peerMarkLettersReplied(ledger *delivery.LetterLedger, replierID, targetID, replyRef string) int {
-	return subsessions.MarkLettersReplied(ledger, replierID, targetID, replyRef)
+	if snap.Cause.By == delivery.CausePeer {
+		src := strings.TrimSpace(snap.Cause.SourceID)
+		if src == "" || src == origin {
+			return true
+		}
+	}
+	// 本轮中途（轮首/步间）经 Ack 实际读入过 origin 来信时，宿主轮末直判也会唤醒 origin，须阻断重复回寄。
+	return snap.HasReadFrom(origin)
 }
 
 func peerStatusAndLabel(info PeerLiveInfo) (string, string) {
@@ -330,7 +368,12 @@ func peerCurrentTodoFromRecords(records []session.Record) string {
 	return ""
 }
 
-func peerReadSessionRecords(target session.Summary, records []session.Record, req pluginapi.PeerReadRequest) pluginapi.PeerReadResponse {
+func peerReadSessionRecords(
+	target session.Summary,
+	records []session.Record,
+	req pluginapi.PeerReadRequest,
+	sanitizeText func(string) string,
+) pluginapi.PeerReadResponse {
 	start := "head"
 	switch strings.ToLower(strings.TrimSpace(req.Start)) {
 	case "tail", "end", "latest":
@@ -351,7 +394,12 @@ func peerReadSessionRecords(target session.Summary, records []session.Record, re
 	readable := make([]pluginapi.PeerReadMessage, 0, len(records))
 	for _, rec := range records {
 		if ent, ok := formatPeerRecordForRead(rec); ok {
-			readable = append(readable, ent)
+			if sanitizeText != nil {
+				ent.Text = strings.TrimSpace(sanitizeText(ent.Text))
+			}
+			if ent.Text != "" {
+				readable = append(readable, ent)
+			}
 		}
 	}
 	matched := readable
@@ -423,8 +471,16 @@ func formatPeerRecordForRead(rec session.Record) (pluginapi.PeerReadMessage, boo
 	role := cmp.Or(strings.TrimSpace(msg.Role), llm.RoleAssistant)
 	var parts []string
 	if rec.Peer != nil {
-		if from := cmp.Or(strings.TrimSpace(rec.Peer.FromLabel), strings.TrimSpace(rec.Peer.FromSessionID)); from != "" {
-			role = "peer:" + from
+		var senders []string
+		for _, lt := range rec.Peer.Letters {
+			if from := cmp.Or(strings.TrimSpace(lt.FromLabel), strings.TrimSpace(lt.FromSessionID)); from != "" {
+				if !slices.Contains(senders, from) {
+					senders = append(senders, from)
+				}
+			}
+		}
+		if len(senders) > 0 {
+			role = "peer:" + strings.Join(senders, ", ")
 		} else {
 			role = "peer"
 		}
@@ -558,37 +614,4 @@ func extractPeerBracketRef(raw string) string {
 		return ""
 	}
 	return strings.TrimSpace(raw[idx+1 : len(raw)-1])
-}
-
-func peerSameCommonDir(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
-}
-
-func firstPeerLine(s string) string {
-	for _, line := range strings.Split(s, "\n") {
-		if t := strings.TrimSpace(line); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
-func truncatePeerRunes(s string, maxRunes int) string {
-	if maxRunes <= 0 || s == "" {
-		return ""
-	}
-	r := []rune(s)
-	if len(r) <= maxRunes {
-		return s
-	}
-	if maxRunes == 1 {
-		return "…"
-	}
-	return string(r[:maxRunes-1]) + "…"
 }

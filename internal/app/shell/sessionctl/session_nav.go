@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatfilelink "plume/internal/app/chat/filelink"
 	chattools "plume/internal/app/chat/tools"
@@ -94,7 +95,7 @@ func (s *Controller) otherSplitPaneFor(sessionID string) *pane.ChatPane {
 	return other
 }
 
-// FocusPane 在双分屏下将焦点原地切到已打开目标会话的另一窗格，同步面板状态并发布 pane.focus_changed 事件。
+// FocusPane 在双分屏下将焦点原地切到已打开目标会话的另一窗格，同步面板状态并发布 session.focus_changed 事件。
 func (s *Controller) FocusPane(target *pane.ChatPane) {
 	a := s.App
 	if target == nil || !a.Composer.Panes.IsSplit() || a.IsActivePane(target) || a.Composer.Panes.PaneByID(target.ID) != target {
@@ -135,7 +136,7 @@ func (s *Controller) FocusPane(target *pane.ChatPane) {
 	} else {
 		a.SyncSplitOnPaneFocusChanged(sessionID)
 	}
-	s.publishSessionMetaEvent("pane.focus_changed", sessionID, target.ID)
+	s.publishSessionMetaEvent(string(pluginapi.EventSessionFocusChanged), sessionID, target.ID)
 	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout, kit.DomainPanel)
 }
 
@@ -171,8 +172,8 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 	a.SyncSessionModelAndEffortOnSwitch()
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	if prevID != sessionID {
-		s.publishSessionMetaEvent("session.closed", prevID, "")
-		s.publishSessionMetaEvent("session.opened", sessionID, "")
+		s.publishSessionMetaEvent(string(pluginapi.EventSessionClosed), prevID, "")
+		s.publishSessionMetaEvent(string(pluginapi.EventSessionOpened), sessionID, "")
 		if s.OnSplitSessionOpened != nil {
 			s.OnSplitSessionOpened(sessionID)
 		} else {
@@ -206,6 +207,13 @@ func (s *Controller) OpenLooseNewChat() {
 // OpenSession 换到 sessionID 这个会话，"" 是新对话；隐藏子会话自动折回顶层父会话，后退、前进、草稿、双分屏焦点与面板状态跟着走。
 func (s *Controller) OpenSession(sessionID string) {
 	a := s.App
+	if sessionID != "" {
+		if sum, ok := a.FindSession(sessionID); ok && sessionops.IsHiddenSubsession(sum) &&
+			sum.SessionKind() == session.SessionKindStandalone && s.OpenHiddenSession != nil &&
+			s.OpenHiddenSession(sessionID) {
+			return
+		}
+	}
 	sessionID, ok := sessionops.ResolveMainStageSessionID(a, sessionID)
 	if !ok || a.SessionList.PendingDeletes[sessionID] {
 		return

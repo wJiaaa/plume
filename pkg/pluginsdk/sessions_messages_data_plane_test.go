@@ -20,7 +20,7 @@ func TestSessionsMessagesClientValidationNormalizationAndPaging(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.sessmsgclient",
 		Version: "1.0.0",
-		API:     pluginapi.V2_8Range,
+		API:     pluginapi.V2_13Range,
 	})
 
 	if err := srv.Tool("probe_messages", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
@@ -169,7 +169,7 @@ func TestSessionsMessagesClientValidationNormalizationAndPaging(t *testing.T) {
 }
 
 func TestSessionsMessagesRequiresCapabilityGrant(t *testing.T) {
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.sessdeny", Version: "1.0.0", API: pluginapi.V2_8Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.sessdeny", Version: "1.0.0", API: pluginapi.V2_13Range})
 	if err := srv.Tool("try_messages", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		_, err := run.Sessions().Messages(ctx, pluginsdk.SessionMessagesRequest{SessionID: "sess-1", Limit: 10})
 		return pluginapi.ToolResult{}, err
@@ -185,7 +185,7 @@ func TestHostCapabilityDataPlaneLimit(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.caplimit",
 		Version: "1.0.0",
-		API:     pluginapi.V2_8Range,
+		API:     pluginapi.V2_13Range,
 	})
 	// 使用 9 MiB（超过旧 8 MiB 插件写队列与 4 MiB 宿主写队列），验证完整线协议双向往返无 CodeBusy。
 	const largeBlobSize = 9 * 1024 * 1024

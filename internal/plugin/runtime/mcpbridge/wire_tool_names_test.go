@@ -139,3 +139,120 @@ func TestWireToolNameEffectiveReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestToolSessionResolveHydrateAndSingleCallID(t *testing.T) {
+	const canonical = "plume.side-chat/dispatch_task"
+	const wire = "plume_side-chat__dispatch_task_2642be01"
+
+	reg := agent.NewRegistry()
+	reg.RegisterTool(stubBridgeTool{name: canonical})
+	reg.RegisterTool(stubBridgeTool{name: "submit_plan"})
+
+	var receivedCallIDs []string
+	var progressChunks []string
+	srv := NewServer(ServerConfig{
+		Registry: reg,
+		ToolExecutor: func(_ context.Context, tc *agent.ToolContext, name string, argsRaw json.RawMessage) agent.ToolOutput {
+			receivedCallIDs = append(receivedCallIDs, tc.CallID)
+			tc.EmitOutput("preparing card...")
+			det, _ := json.Marshal(map[string]any{
+				"mode":        "card",
+				"callId":      tc.CallID,
+				"taskId":      "sctask-" + tc.CallID,
+				"parentId":    "sess-parent",
+				"childId":     tc.SessionID,
+				"title":       "同步评审修订",
+				"instruction": "按 R1 评审结论更新文档",
+				"status":      "pending",
+			})
+			return agent.ToolOutput{
+				Content: "Dispatch card prepared",
+				Summary: "同步评审修订",
+				Details: det,
+				Status:  "ok",
+			}
+		},
+	})
+	defer srv.Close(context.Background())
+
+	ep, ok, err := srv.BindTurn(TurnBinding{
+		SessionID:  "sess-side-1",
+		TurnID:     "turn-side-1",
+		IsTopLevel: false,
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn 失败 ok=%v err=%v", ok, err)
+	}
+	ts := srv.TurnToolSession("sess-side-1", "turn-side-1")
+	if ts == nil {
+		t.Fatal("TurnToolSession 不应为 nil")
+	}
+	ts.SetOutputDeltaHandler(func(callID, chunk string) {
+		progressChunks = append(progressChunks, callID+":"+chunk)
+	})
+
+	// 1. 验证显式 MCPServer、多引擎结构化前缀剥离与第三方服务隔离。
+	for _, tc := range []struct {
+		server string
+		raw    string
+		want   string
+		plume  bool
+	}{
+		{"plume", wire, canonical, true},
+		{"", wire, canonical, true},
+		{"", "mcp_plume_" + wire, canonical, true},
+		{"", "mcp__plume__" + wire, canonical, true},
+		{"", "plume:" + wire, canonical, true},
+		{"", "plume/" + wire, canonical, true},
+		{"github", wire, wire, false},
+		{"", "mcp__github__submit_plan", "mcp__github__submit_plan", false},
+	} {
+		got, isPlume := ts.ResolveExternalToolName(tc.server, tc.raw)
+		if got != tc.want || isPlume != tc.plume {
+			t.Fatalf("ResolveExternalToolName(%q, %q) = (%q, %v), want (%q, %v)", tc.server, tc.raw, got, isPlume, tc.want, tc.plume)
+		}
+	}
+
+	client := newLoopbackHTTPClient()
+	defer client.CloseIdleConnections()
+
+	// 2. 常规时序：外部引擎先宣告 eng-call-1，mcpbridge 执行时直接认领同一 CallID 并透传实时进度与无损 Details。
+	input1 := json.RawMessage(`{"instruction":"按 R1 评审结论更新文档","title":"同步评审修订"}`)
+	ts.AnnounceEngineCall("eng-call-1", canonical, input1)
+	_, body1 := postJSONRPC(t, client, ep, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": wire, "arguments": map[string]any{"title": "同步评审修订", "instruction": "按 R1 评审结论更新文档"}},
+	})
+	if res := decodeCallResult(t, body1); res.IsError {
+		t.Fatalf("tools/call #1 失败: %+v", res)
+	}
+	exec1, found1 := ts.ClaimHostExec("eng-call-1", canonical, input1)
+	if !found1 || exec1.HostCallID != "eng-call-1" || exec1.EngineCallID != "eng-call-1" {
+		t.Fatalf("常规时序应认领同一 CallID 并保留完整结果: found=%v exec=%+v", found1, exec1)
+	}
+	if !strings.Contains(string(exec1.Output.Details), `"taskId":"sctask-eng-call-1"`) || exec1.Output.Summary != "同步评审修订" {
+		t.Fatalf("宿主输出 Details/Summary 丢失: %+v", exec1.Output)
+	}
+	if len(receivedCallIDs) != 1 || receivedCallIDs[0] != "eng-call-1" {
+		t.Fatalf("插件应收到统一 CallID eng-call-1，got=%v", receivedCallIDs)
+	}
+	if len(progressChunks) != 1 || progressChunks[0] != "eng-call-1:preparing card..." {
+		t.Fatalf("实时进度应沿统一 CallID 透传，got=%v", progressChunks)
+	}
+
+	// 3. 竞态时序：HTTP 先于 tool_start 完成时，分配宿主 HostCallID 并在 ClaimHostExec 返回供 TurnAcc 对齐。
+	_, body2 := postJSONRPC(t, client, ep, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": wire, "arguments": map[string]any{"title": "二次派单", "instruction": "补跑单测"}},
+	})
+	if res := decodeCallResult(t, body2); res.IsError {
+		t.Fatalf("tools/call #2 失败: %+v", res)
+	}
+	exec2, found2 := ts.ClaimHostExec("eng-late-2", canonical, json.RawMessage(`{"instruction":"补跑单测","title":"二次派单"}`))
+	if !found2 || !strings.HasPrefix(exec2.HostCallID, "mcp-call-") {
+		t.Fatalf("竞态时序应认领宿主 HostCallID 与完整结果: found=%v exec=%+v", found2, exec2)
+	}
+	if !strings.Contains(string(exec2.Output.Details), `"callId":"`+exec2.HostCallID+`"`) {
+		t.Fatalf("竞态宿主结果 Details 应保留真实 HostCallID: %s", string(exec2.Output.Details))
+	}
+}

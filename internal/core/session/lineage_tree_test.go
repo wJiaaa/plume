@@ -20,17 +20,17 @@ import (
 
 func TestSummaryOrthogonalSemantics(t *testing.T) {
 	top := Summary{ID: "top-1"}
-	if top.IsChild() || top.IsSubsession() || top.SessionKind() != SessionKindTop || top.ParentID() != "" || top.SpawnOriginID() != "" {
+	if top.IsChild() || top.SessionKind() != SessionKindTop || top.ParentID() != "" || top.SpawnOriginID() != "" {
 		t.Fatalf("顶层会话语义异常：%+v", top)
 	}
 
 	child := Summary{ID: "child-1", ParentSessionID: "top-1", Owner: "plume.subagents"}
-	if !child.IsChild() || !child.IsSubsession() || child.SessionKind() != SessionKindChild || child.ParentID() != "top-1" {
+	if !child.IsChild() || child.SessionKind() != SessionKindChild || child.ParentID() != "top-1" {
 		t.Fatalf("真子会话语义异常：%+v", child)
 	}
 
 	standalone := Summary{ID: "stand-1", Owner: "com.example.ops"}
-	if standalone.IsChild() || standalone.IsSubsession() || standalone.SessionKind() != SessionKindStandalone {
+	if standalone.IsChild() || standalone.SessionKind() != SessionKindStandalone {
 		t.Fatalf("独立插件会话语义异常：%+v", standalone)
 	}
 
@@ -45,7 +45,7 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 		Steward:  "steward-a",
 		PinModel: true,
 	}
-	if spawnedNew.IsChild() || spawnedNew.IsSubsession() || spawnedNew.SessionKind() != SessionKindTop {
+	if spawnedNew.IsChild() || spawnedNew.SessionKind() != SessionKindTop {
 		t.Fatalf("顶层 SpawnedFromMeta 会话不得误判为子会话：%+v", spawnedNew)
 	}
 	if spawnedNew.SpawnOriginID() != "top-1" || spawnedNew.ParentID() != "top-1" {
@@ -56,14 +56,14 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"id":"spawn-legacy","spawnedFrom":"top-1"}`), &spawnedLegacy); err != nil {
 		t.Fatalf("反序列化旧版顶层 spawnedFrom 字符串失败：%v", err)
 	}
-	if spawnedLegacy.IsChild() || spawnedLegacy.IsSubsession() || spawnedLegacy.SessionKind() != SessionKindTop ||
+	if spawnedLegacy.IsChild() || spawnedLegacy.SessionKind() != SessionKindTop ||
 		spawnedLegacy.SpawnedFromMeta == nil || spawnedLegacy.SpawnedFromMeta.SessionID != "top-1" ||
 		spawnedLegacy.SpawnOriginID() != "top-1" || spawnedLegacy.ParentID() != "top-1" {
 		t.Fatalf("旧版顶层 spawnedFrom 字符串边界折算异常：%+v", spawnedLegacy)
 	}
 
 	forked := Summary{ID: "fork-1", ForkedFrom: "top-1"}
-	if forked.IsChild() || forked.IsSubsession() || forked.SessionKind() != SessionKindTop || forked.ParentID() != "top-1" {
+	if forked.IsChild() || forked.SessionKind() != SessionKindTop || forked.ParentID() != "top-1" {
 		t.Fatalf("ForkedFrom 会话语义异常：%+v", forked)
 	}
 
@@ -235,7 +235,7 @@ func TestCreateWithOptionsValidationAndAtomicity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建直接子会话失败：%v", err)
 	}
-	if !child.IsChild() || !child.IsSubsession() || child.SessionKind() != SessionKindChild || child.ParentID() != root.ID {
+	if !child.IsChild() || child.SessionKind() != SessionKindChild || child.ParentID() != root.ID {
 		t.Fatalf("子会话语义不符：%+v", child)
 	}
 
@@ -306,7 +306,7 @@ func TestCreateWithOptionsValidationAndAtomicity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.IsChild() || reloaded.IsSubsession() || reloaded.SessionKind() != SessionKindTop {
+	if reloaded.IsChild() || reloaded.SessionKind() != SessionKindTop {
 		t.Fatalf("顶层派生会话不得标记为子会话：%+v", reloaded)
 	}
 	if reloaded.SpawnOriginID() != root.ID || reloaded.SpawnedFromMeta == nil ||
@@ -371,11 +371,13 @@ func TestRecordMetadataRoundTripAndBackwardCompat(t *testing.T) {
 			Details:       json.RawMessage(`{"ok":true}`),
 		},
 		Peer: &RecordPeerMeta{
-			LetterID:      "ltr-1",
-			FromSessionID: "s-src",
-			FromLabel:     "reviewer",
-			ToSessionID:   s.ID,
-			CWD:           "/tmp/repo",
+			Letters: []RecordPeerLetter{
+				{
+					LetterID:      "ltr-1",
+					FromSessionID: "s-src",
+					FromLabel:     "reviewer",
+				},
+			},
 		},
 	})
 	if err != nil || seq1 != 1 {
@@ -392,7 +394,7 @@ func TestRecordMetadataRoundTripAndBackwardCompat(t *testing.T) {
 	got := recs[1]
 	if got.Origin != "peer" || got.FromPlugin != "plume.sessions" || got.AnsweredBy != "steward" ||
 		got.Delivery == nil || got.Delivery.ToolCallID != "call-7" ||
-		got.Peer == nil || got.Peer.LetterID != "ltr-1" || got.Peer.FromLabel != "reviewer" {
+		got.Peer == nil || len(got.Peer.Letters) != 1 || got.Peer.Letters[0].LetterID != "ltr-1" || got.Peer.Letters[0].FromLabel != "reviewer" {
 		t.Fatalf("Record 协作扩展字段回读不符：%+v", got)
 	}
 
@@ -402,7 +404,7 @@ func TestRecordMetadataRoundTripAndBackwardCompat(t *testing.T) {
 		t.Fatal(err)
 	}
 	forkRecs, err := store.Records(ctx, forked.ID)
-	if err != nil || len(forkRecs) != 2 || forkRecs[1].Peer == nil || forkRecs[1].Peer.LetterID != "ltr-1" {
+	if err != nil || len(forkRecs) != 2 || forkRecs[1].Peer == nil || len(forkRecs[1].Peer.Letters) != 1 || forkRecs[1].Peer.Letters[0].LetterID != "ltr-1" {
 		t.Fatalf("Fork 未保留 Record 协作元数据：%+v err=%v", forkRecs, err)
 	}
 	exportPath := filepath.Join(dir, "export-meta.db")

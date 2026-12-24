@@ -22,6 +22,7 @@ func buildInitializeInstructions(rc requestContext) string {
 	if rc.reg != nil {
 		opts := rc.active.filterOptions(resolveBaseFilter(rc.filterFn), rc.active.effectiveReadOnly())
 		defs = CollectAllowedToolsWithOptions(rc.reg, rc.sessionID, opts)
+		rc.active.syncToolCodec(defs)
 	}
 	return BuildTurnInstructions(defs, activeResourceSchemes(rc))
 }
@@ -52,9 +53,40 @@ func ToolRoutingNames(defs []llm.ToolDefinition) (map[string]string, []string) {
 	return routes, others
 }
 
+// ToolShortNameAliases 返回经协议边界编码后的插件工具短名到实际 wire 名的排序映射（如 "`dispatch_task` -> `plume_side-chat__dispatch_task_2642be01`"），
+// 供外部引擎在提示词提到插件短名时准确命中暴露的 MCP 工具，避免首调猜错工具名。
+func ToolShortNameAliases(defs []llm.ToolDefinition) []string {
+	codec := llm.NewToolNameCodec(defs, nil)
+	seen := make(map[string]bool, len(defs))
+	var aliases []string
+	for _, def := range defs {
+		name := strings.TrimSpace(def.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		switch orchestrationName(name) {
+		case "task", "stop_subagent", "yield", "spawn_session", "submit_plan":
+			continue
+		}
+		_, local, hasSlash := strings.Cut(name, "/")
+		if !hasSlash || local == "" {
+			continue
+		}
+		wire := codec.Encode(name)
+		if wire == "" || wire == local {
+			continue
+		}
+		aliases = append(aliases, "`"+local+"` -> `"+wire+"`")
+	}
+	slices.Sort(aliases)
+	return aliases
+}
+
 // BuildTurnInstructions 依据实际通过差集过滤后暴露的工具定义与只读资源协议动态生成简洁说明。
 func BuildTurnInstructions(defs []llm.ToolDefinition, resourceSchemes []string) string {
 	routes, others := ToolRoutingNames(defs)
+	aliases := ToolShortNameAliases(defs)
 	var cleanSchemes []string
 	seenScheme := make(map[string]bool, len(resourceSchemes))
 	for _, raw := range resourceSchemes {
@@ -96,6 +128,9 @@ func BuildTurnInstructions(defs []llm.ToolDefinition, resourceSchemes []string) 
 		}
 		if len(others) > 0 {
 			lines = append(lines, "- Additional host tools: "+strings.Join(others, ", ")+".")
+		}
+		if len(aliases) > 0 {
+			lines = append(lines, "- Plugin tool short-name map (invoke the right-hand MCP tool name): "+strings.Join(aliases, ", ")+".")
 		}
 	}
 	if len(cleanSchemes) > 0 {

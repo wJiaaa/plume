@@ -92,7 +92,7 @@ func (s *spawnService) handleSpawnSession(ctx context.Context, run pluginsdk.Too
 
 func (s *spawnService) execProposalContinue(ctx context.Context, run pluginsdk.ToolRun, meta sessionMeta, in spawnSessionInput) pluginapi.ToolResult {
 	sid := strings.TrimSpace(run.Call.SessionID)
-	if !s.checkCanAutoSpawn(sid, meta) {
+	if !s.checkCanAutoSpawn(meta) {
 		return toolErrResult("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.")
 	}
 	if startedID := s.startedSessionForProposal(in.ProposalID); startedID != "" {
@@ -242,8 +242,7 @@ func (s *spawnService) execOwnInitiative(ctx context.Context, run pluginsdk.Tool
 }
 
 func (s *spawnService) execUserAsked(ctx context.Context, run pluginsdk.ToolRun, meta sessionMeta, in spawnSessionInput) pluginapi.ToolResult {
-	sid := strings.TrimSpace(run.Call.SessionID)
-	if !s.checkCanAutoSpawn(sid, meta) {
+	if !s.checkCanAutoSpawn(meta) {
 		return toolErrResult("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.")
 	}
 	if bad := validateBriefing(in, false); bad != nil {
@@ -258,7 +257,7 @@ func (s *spawnService) execUserAsked(ctx context.Context, run pluginsdk.ToolRun,
 
 func (s *spawnService) execOffer(ctx context.Context, run pluginsdk.ToolRun, meta sessionMeta, in spawnSessionInput) pluginapi.ToolResult {
 	sid := strings.TrimSpace(run.Call.SessionID)
-	if !s.checkCanAutoSpawn(sid, meta) {
+	if !s.checkCanAutoSpawn(meta) {
 		return toolErrResult("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.")
 	}
 	// 一步式 offer 在挂起弹窗前即校验简报完整性，避免用户点击「开新会话」后才因缺少背景失败或拉起空上下文会话。

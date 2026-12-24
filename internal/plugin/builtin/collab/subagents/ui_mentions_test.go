@@ -51,20 +51,20 @@ func TestMentionQueryAndModelContextIntercept(t *testing.T) {
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "parent-1",
-		Payload:   json.RawMessage(`{"sessionId":"parent-1","cwd":"/workspace"}`),
+		Payload:   json.RawMessage(`{"sessionId":"parent-1","scope":"/workspace"}`),
 	})
 	if err != nil {
 		t.Fatalf("parent model.context intercept failed: %v", err)
 	}
-	var parentPatch modelContextPatch
-	if err := json.Unmarshal(parentIC.Patch, &parentPatch); err != nil {
+	parentPatch, err := pluginapi.DecodeModelContextPatch(parentIC.Patch)
+	if err != nil {
 		t.Fatalf("decode parent patch: %v", err)
 	}
-	if len(parentPatch.AddSections) == 0 || !strings.Contains(parentPatch.AddSections[0].Text, "@explore") || strings.Contains(parentPatch.AddSections[0].Text, "`@review`") {
-		t.Fatalf("unexpected parent roster section: %+v", parentPatch)
+	if len(parentPatch.Upsert) == 0 || !strings.Contains(parentPatch.Upsert[0].Text, "@explore") || strings.Contains(parentPatch.Upsert[0].Text, "`@review`") {
+		t.Fatalf("unexpected parent roster contribution: %+v", parentPatch)
 	}
 
-	// 3. 派生一个 explore 子任务，验证子会话 model.context 替换 identity 并注入只读协议与 yield Schema。
+	// 3. 派生一个 explore 子任务，验证子会话 model.context 注入只读身份与 yield Schema。
 	out, err := h.CallTool(ToolTask, map[string]any{
 		"agent":       "explore",
 		"description": "Scan routing",
@@ -85,21 +85,21 @@ func TestMentionQueryAndModelContextIntercept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("child model.context intercept failed: %v", err)
 	}
-	var childPatch modelContextPatch
-	if err := json.Unmarshal(childIC.Patch, &childPatch); err != nil {
+	childPatch, err := pluginapi.DecodeModelContextPatch(childIC.Patch)
+	if err != nil {
 		t.Fatalf("decode child patch: %v", err)
 	}
-	var hasIdentity, hasWork bool
-	for _, sec := range childPatch.AddSections {
-		if sec.ID == sectionIDIdentity && strings.Contains(sec.Text, "@explore") {
-			hasIdentity = true
+	var hasWork bool
+	for _, c := range childPatch.Upsert {
+		if c.Key == "subagents.identity" {
+			t.Fatalf("child model.context must not duplicate role duty under subagents.identity: %+v", childPatch)
 		}
-		if sec.ID == sectionIDWorkingNote && strings.Contains(sec.Text, "read-only") && strings.Contains(sec.Text, "yield") {
+		if c.Key == sectionIDWorkingNote && strings.Contains(c.Text, "@explore") && strings.Contains(c.Text, "read-only") && strings.Contains(c.Text, "yield") {
 			hasWork = true
 		}
 	}
-	if !hasIdentity || !hasWork {
-		t.Fatalf("child model.context missing identity or working-note: %+v", childPatch)
+	if !hasWork {
+		t.Fatalf("child model.context missing working-note: %+v", childPatch)
 	}
 }
 
@@ -693,13 +693,15 @@ func TestSingleInstancePanelRebindsOnSessionSwitchAndSelectTask(t *testing.T) {
 	}
 
 	// 5. 确认后续来自 B 子会话的 turn.finished 仍能命中重绑后的面板并刷新状态，且全程从未向任何子会话推送面板绑定。
+	fake.mu.Lock()
+	fake.reportByTask["task-b1"] = "Review complete"
+	fake.mu.Unlock()
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-finish-child-b1",
 		SessionID: "child-b1",
 		TurnID:    "turn-b1",
 		Outcome:   pluginapi.OutcomeCompleted,
-		Payload:   json.RawMessage(`{"text":"Review complete"}`),
 	}); err != nil {
 		t.Fatalf("emit turn.finished for child-b1 failed: %v", err)
 	}

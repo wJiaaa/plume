@@ -263,7 +263,6 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		ShapeHint:      shapeHint,
 		SourceMedias:   resolvedRefs.SourceMedias,
 		MediaRefs:      refStrings,
-		Paths:          refStrings,
 		RevisedPrompt:  revisedPrompt,
 		Items:          cardShots,
 		Status:         "completed",
@@ -274,13 +273,21 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 	}
 
 	summary := generatedSummaryText(txt, len(cardShots), effectiveModel)
-	content := summary + "\n" + strings.Join(refStrings, "\n")
+	contentLines := make([]string, 0, len(cardShots)+1)
+	contentLines = append(contentLines, summary)
+	for _, shot := range cardShots {
+		if shot.Width > 0 && shot.Height > 0 {
+			contentLines = append(contentLines, fmt.Sprintf("%s (%d×%d)", shot.MediaRef, shot.Width, shot.Height))
+			continue
+		}
+		contentLines = append(contentLines, shot.MediaRef)
+	}
 	return pluginapi.ToolResult{
-		Content:     content,
-		Images:      outMediaRefs,
-		ShownImages: outMediaRefs,
-		Summary:     summary,
-		Details:     detailsBytes,
+		Content:      strings.Join(contentLines, "\n"),
+		Images:       outMediaRefs,
+		Summary:      summary,
+		Details:      detailsBytes,
+		Instructions: "Generated images are already shown directly to the user in an interactive card with preview, edit, and download controls. Do not post-process, upscale, save workspace copies, or emit download links unless the user explicitly asked for a local file or exact pixel dimensions. Treat media:// refs as managed media handles—never pass them to ls/read/glob/grep.",
 	}, nil
 }
 

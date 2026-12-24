@@ -235,9 +235,13 @@ func (s *sideChatService) execControlPause(
 		if len(stoppedIDs) > cancelledTasks {
 			cancelledTasks = len(stoppedIDs)
 		}
-		// 登记一次性取消说明，在父会话下轮推理前的 InterceptModelContext 注入，提醒其勿沿用旧计划。
+		// 登记一次性取消说明，在父会话下轮推理前的 InterceptModelContext 注入，待确认送达后再清理。
 		s.mu.Lock()
-		s.parentCancelNotes[parent.ID] = sideChatCancelPlanNote
+		s.cancelNoteSeq++
+		s.parentCancelNotes[parent.ID] = cancelNoteEntry{
+			text: sideChatCancelPlanNote,
+			gen:  s.cancelNoteSeq,
+		}
 		s.mu.Unlock()
 		_ = s.publishPanelsForParent(ctx, run.Host, parent.ID)
 	}

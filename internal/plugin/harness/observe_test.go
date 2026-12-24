@@ -230,13 +230,21 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 
 	obsList := obs.Snapshot()
 	seenSources := map[telemetry.Source]int{}
-	var firstReqEv *telemetry.Event
+	var firstReqEv, firstThinkEv, firstAsstEv *telemetry.Event
 	for i := range obsList {
 		ob := obsList[i]
 		seenSources[ob.Source]++
 		if ob.Source == telemetry.SourceRequest && firstReqEv == nil {
 			cp := ob
 			firstReqEv = &cp
+		}
+		if ob.Source == telemetry.SourceThinking && firstThinkEv == nil {
+			cp := ob
+			firstThinkEv = &cp
+		}
+		if ob.Source == telemetry.SourceAssistant && firstAsstEv == nil {
+			cp := ob
+			firstAsstEv = &cp
 		}
 		joined := ob.Summary + "\n" + ob.Detail + "\n" + ob.Input + "\n" + ob.Output
 		for _, leak := range []string{
@@ -286,6 +294,12 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	if firstReqEv.Usage == nil || firstReqEv.Usage.Input != 120 || firstReqEv.Usage.Output != 40 {
 		t.Fatalf("RequestMeta.Usage 异常：%+v", firstReqEv.Usage)
 	}
+	if firstThinkEv == nil || firstThinkEv.RecordSeq == nil || *firstThinkEv.RecordSeq != 1 {
+		t.Fatalf("observeModelStep 应向 thinking 透传落盘 RecordSeq=1，got=%+v", firstThinkEv)
+	}
+	if firstAsstEv == nil || firstAsstEv.RecordSeq == nil || *firstAsstEv.RecordSeq != 3 {
+		t.Fatalf("observeModelStep 应向 assistant 透传落盘 RecordSeq=3，got=%+v", firstAsstEv)
+	}
 
 	// 验证订阅关闭后（Enabled()==false）零事件上报。
 	obs.SetEnabled(false)
@@ -306,8 +320,8 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 		name string
 		cfg  agent.PromptConfig
 	}{
-		{name: "subsession", cfg: agent.PromptConfig{IsSubsession: true}},
-		{name: "sidechat", cfg: agent.PromptConfig{IsSidechat: true}},
+		{name: "subsession", cfg: agent.PromptConfig{Control: agent.ControlChild}},
+		{name: "sidechat", cfg: agent.PromptConfig{Control: agent.ControlSidechat}},
 	} {
 		t.Run(tcCase.name, func(t *testing.T) {
 			subSess, err := store.Create(ctx)

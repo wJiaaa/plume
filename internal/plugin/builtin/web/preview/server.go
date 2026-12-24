@@ -48,6 +48,7 @@ type previewPlugin struct {
 	tweakDirty     map[string]bool
 	snapSessions   map[string]string
 	publishedItems map[string]map[string]pluginapi.PreviewArtifactView
+	drainedTurnByS map[string]string
 	lastPanelTitle string
 	hasPanelTitle  bool
 	titleCh        chan string
@@ -57,7 +58,7 @@ type previewPlugin struct {
 	revs  map[string]uint64
 }
 
-// NewServer 构造发行身份参数化的交互网页预览纯契约插件服务端与对应 v2.2 清单。
+// NewServer 构造发行身份参数化的交互网页预览纯契约插件服务端与对应 v2.13 清单。
 func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
@@ -73,6 +74,7 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 		tweakDirty:     make(map[string]bool),
 		snapSessions:   make(map[string]string),
 		publishedItems: make(map[string]map[string]pluginapi.PreviewArtifactView),
+		drainedTurnByS: make(map[string]string),
 		titleCh:        make(chan string, 1),
 		revs:           make(map[string]uint64),
 	}
@@ -85,7 +87,6 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, p.handleModelContextIntercept)
 	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), p.handleHookEvent)
 	_ = srv.OnHook(string(pluginapi.EventSessionOpened), p.handleHookEvent)
-	_ = srv.OnSessionEvent(p.handleSessionEvent)
 	_ = srv.OnUIMount(p.handleUIMount)
 	_ = srv.OnUIUnmount(p.handleUIUnmount)
 	_ = srv.OnUIRPC(p.handleUIRPC)
@@ -371,25 +372,14 @@ func (p *previewPlugin) handleHookEvent(ctx context.Context, ev pluginapi.HookEv
 	if err := p.waitReady(ctx); err != nil {
 		return err
 	}
-	return p.handleLifecycleEvent(ctx, string(ev.Name), ev.SessionID)
-}
-
-func (p *previewPlugin) handleSessionEvent(ctx context.Context, ev pluginapi.SessionEventBody) error {
-	if err := p.waitReady(ctx); err != nil {
-		return err
-	}
-	return p.handleLifecycleEvent(ctx, ev.Event, ev.SessionID)
-}
-
-func (p *previewPlugin) handleLifecycleEvent(ctx context.Context, eventName, sessionID string) error {
-	sid := strings.TrimSpace(sessionID)
+	sid := strings.TrimSpace(ev.SessionID)
 	if sid == "" {
 		return nil
 	}
 	targetHost := p.resolveHost(nil)
 
-	switch eventName {
-	case string(pluginapi.EventSessionDeleted):
+	switch ev.Name {
+	case pluginapi.EventSessionDeleted:
 		if targetHost != nil {
 			_ = targetHost.WebPreview().WithSession(sid).DeleteSession(ctx, pluginapi.WebPreviewDeleteSessionRequest{
 				SessionID: sid,
@@ -397,7 +387,7 @@ func (p *previewPlugin) handleLifecycleEvent(ctx context.Context, eventName, ses
 		}
 		p.clearSessionState(ctx, targetHost, sid)
 
-	case string(pluginapi.EventSessionOpened):
+	case pluginapi.EventSessionOpened:
 		if targetHost == nil {
 			return nil
 		}
@@ -424,6 +414,7 @@ func (p *previewPlugin) clearSessionState(ctx context.Context, host *pluginsdk.H
 
 	p.mu.Lock()
 	delete(p.panelActive, sid)
+	delete(p.drainedTurnByS, sid)
 	for surfID, m := range p.surfaces {
 		if m.SessionID == sid {
 			delete(p.surfaces, surfID)

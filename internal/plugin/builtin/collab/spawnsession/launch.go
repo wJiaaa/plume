@@ -57,7 +57,6 @@ type sessionMeta struct {
 	CreatedAt         int64
 	UpdatedAt         int64
 	CanAutoSpawn      *bool
-	TurnCause         string
 	WorktreeSupported *bool
 	OriginID          string
 	ReportBack        bool
@@ -122,7 +121,6 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 			CreatedAt         int64            `json:"createdAt,omitempty"`
 			UpdatedAt         int64            `json:"updatedAt,omitempty"`
 			CanAutoSpawn      *bool            `json:"canAutoSpawn,omitempty"`
-			TurnCause         string           `json:"turnCause,omitempty"`
 			WorktreeSupported *bool            `json:"worktreeSupported,omitempty"`
 			SpawnedFromMeta   *spawnedFromWire `json:"spawnedFromMeta,omitempty"`
 			SpawnedFrom       *spawnedFromWire `json:"spawnedFrom,omitempty"`
@@ -147,7 +145,6 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 		CreatedAt:         got.CreatedAt,
 		UpdatedAt:         got.UpdatedAt,
 		CanAutoSpawn:      got.CanAutoSpawn,
-		TurnCause:         strings.TrimSpace(got.TurnCause),
 		WorktreeSupported: got.WorktreeSupported,
 	}
 	s.mu.Lock()
@@ -174,20 +171,10 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 	return meta, nil
 }
 
-// checkCanAutoSpawn 严格执行 fail-closed 防提权门禁：仅明确的人类触发回合放行自动派生或发起 Offer，
-// 未知来源或非人类（同伴来信/汇报/定时/派生首轮）回合一律拒绝。
-func (s *spawnService) checkCanAutoSpawn(sessionID string, meta sessionMeta) bool {
-	if meta.CanAutoSpawn != nil {
-		return *meta.CanAutoSpawn
-	}
-	if meta.TurnCause != "" {
-		raw, _ := json.Marshal(map[string]string{"cause": meta.TurnCause})
-		return parseTurnCauseFromPayload(raw) == turnCauseHuman
-	}
-	s.mu.Lock()
-	cause := s.turnCauses[strings.TrimSpace(sessionID)]
-	s.mu.Unlock()
-	return cause == turnCauseHuman
+// checkCanAutoSpawn 严格执行 fail-closed 防提权门禁：仅宿主权威下发 CanAutoSpawn=true 时放行自动派生或发起 Offer，
+// 缺失或非人类（同伴来信/汇报/定时/派生首轮）回合一律拒绝，绝不回退插件侧猜测。
+func (s *spawnService) checkCanAutoSpawn(meta sessionMeta) bool {
+	return meta.CanAutoSpawn != nil && *meta.CanAutoSpawn
 }
 
 func (s *spawnService) launchSpawnedSession(
@@ -254,6 +241,7 @@ func (s *spawnService) launchSpawnedSession(
 		ProjectID:         originMeta.ProjectID,
 		CWD:               originMeta.CWD,
 		Owner:             s.identity.ID,
+		Role:              RoleSpawnedID,
 		Kind:              "spawn",
 		Title:             title,
 		Name:              name,

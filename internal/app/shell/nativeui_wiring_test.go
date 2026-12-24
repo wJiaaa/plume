@@ -39,17 +39,30 @@ func TestNativeUIBusSaveSerialAndSendRejectToast(t *testing.T) {
 
 	h.app.Views[sum.ID] = &state.SessionView{Id: sum.ID, Loading: true}
 	h.app.PendingToasts = nil
-	if ok := h.app.chat.markdown.SendNativeUIMessage(sum.ID, "seq:2:idx:0", "提交", "提交"); ok {
+	if ok := h.app.chat.markdown.SendNativeUIMessage(sum.ID, "seq:2:idx:0", "提交", "提交", 0); ok {
 		t.Fatal("加载中发送原生界面消息应返回 false")
 	}
 	if len(h.app.PendingToasts) == 0 {
 		t.Fatal("原生界面发送被拒时应提示用户")
 	}
+
+	// 验证上下文 Epoch 过期时点击瞬间二次鉴权阻断旧提案并给出安全提示。
+	if _, err := h.store.BumpContextEpoch(ctx, sum.ID, false); err != nil {
+		t.Fatalf("BumpContextEpoch: %v", err)
+	}
+	h.app.Views[sum.ID] = &state.SessionView{Id: sum.ID}
+	h.app.PendingToasts = nil
+	if ok := h.app.chat.markdown.SendNativeUIMessage(sum.ID, "seq:2:idx:0", "旧提案", "旧提案", 0); ok {
+		t.Fatal("过期的 proposalEpoch 必须被点击瞬间二次鉴权拦截")
+	}
+	if len(h.app.PendingToasts) == 0 {
+		t.Fatal("过期提案被拒时应向用户弹出告警提示")
+	}
 }
 
 // TestNativeUIBuiltinLifecycleDiagnosticsAndDeleteCleanup 验证 NativeUI 内聚入 core/agent 后的完整宿主链路：
 // 1) ui_help 仅对顶层会话且 NativeUIEnabled=true 暴露；
-// 2) wire_desktop_chat.RecordNativeUIDiagnostic 直写单一诊断 Owner 并在 BeforeModel 注入；
+// 2) wire_desktop_chat.RecordNativeUIDiagnostic 直写单一诊断 Owner 并在 ObserveModelEvents 注入；
 // 3) 会话删除同步清理内存块状态、diags.Clear(sid) 与 SQLite ClearNativeUIStates(ctx, sid)；
 // 4) 关闭偏好开关同步更新 RuntimeConfig 快照、隐藏 ui_help 且忽略新诊断。
 func TestNativeUIBuiltinLifecycleDiagnosticsAndDeleteCleanup(t *testing.T) {
@@ -84,7 +97,7 @@ func TestNativeUIBuiltinLifecycleDiagnosticsAndDeleteCleanup(t *testing.T) {
 		t.Fatal("子会话必须隐藏 ui_help")
 	}
 
-	// 2. wire_desktop_chat.RecordNativeUIDiagnostic 写入唯一诊断存储 Owner，并经核心钩子在 BeforeModel 注入副本。
+	// 2. wire_desktop_chat.RecordNativeUIDiagnostic 写入唯一诊断存储 Owner，并经核心钩子在 ObserveModelEvents 返回只追加 H2 诊断事件。
 	h.app.chat.markdown.RecordNativeUIDiagnostic(topSum.ID, "seq:2:idx:0", "invalid tag <Bad>")
 	if got := h.app.RT.Data.NativeUIDiags.PeekCount(topSum.ID); got != 1 {
 		t.Fatalf("诊断应进入单一 Owner NativeUIDiags，got=%d", got)
@@ -96,16 +109,16 @@ func TestNativeUIBuiltinLifecycleDiagnosticsAndDeleteCleanup(t *testing.T) {
 			break
 		}
 	}
-	if nativeHook.BeforeModel == nil {
+	if nativeHook.ObserveModelEvents == nil {
 		t.Fatal("期望核心 agent.Registry 已挂载 native-ui 钩子")
 	}
 	orig := []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "重试"}}}}
-	injected := nativeHook.BeforeModel(agent.WithSessionID(ctx, topSum.ID), orig)
-	if len(injected) != 1 || len(injected[0].Content) != 2 || !strings.Contains(injected[0].Content[1].Text, "invalid tag <Bad>") {
-		t.Fatalf("BeforeModel 应注入原生界面诊断块，got=%+v", injected)
+	events := nativeHook.ObserveModelEvents(agent.WithSessionID(ctx, topSum.ID), orig)
+	if len(events) != 1 || !strings.Contains(events[0].RawText, "invalid tag <Bad>") {
+		t.Fatalf("ObserveModelEvents 应注入原生界面诊断事件，got=%+v", events)
 	}
 	if len(orig[0].Content) != 1 {
-		t.Fatal("BeforeModel 绝不能原地修改原始 history")
+		t.Fatal("ObserveModelEvents 绝不能原地修改原始 history")
 	}
 
 	// 3. 写入内存 NativeUI 块状态、诊断缓存与 SQLite 状态后删除会话，核验三层同步清理。

@@ -14,7 +14,7 @@ import (
 )
 
 func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir string, supportsImages bool) ([]map[string]any, error) {
-	return encodeOpenAIChatMessagesCompat(system, history, mediaDir, supportsImages, llm.ReasoningReplayAll, false, nil)
+	return encodeOpenAIChatMessagesCompat(system, history, mediaDir, supportsImages, "", llm.ReasoningReplayAll, false, nil)
 }
 
 func encodeOpenAIChatMessagesCompat(
@@ -22,6 +22,7 @@ func encodeOpenAIChatMessagesCompat(
 	history []llm.Message,
 	mediaDir string,
 	supportsImages bool,
+	curProvider string,
 	replay llm.ReasoningReplay,
 	padMissing bool,
 	codec *llm.ToolNameCodec,
@@ -134,7 +135,7 @@ func encodeOpenAIChatMessagesCompat(
 			if len(toolCalls) > 0 {
 				item["tool_calls"] = toolCalls
 			}
-			attachChatAssistantReasoning(item, msg, len(toolCalls) > 0, replay, padMissing)
+			attachChatAssistantReasoning(item, msg, curProvider, len(toolCalls) > 0, replay, padMissing)
 			out = append(out, item)
 		}
 	}
@@ -388,7 +389,7 @@ func buildResponsesToolsPayload(tools []llm.ToolDefinition, isChatGPTPlan bool, 
 			"type":        "function",
 			"name":        codec.Encode(t.Name),
 			"description": t.Description,
-			"parameters":  t.InputSchema,
+			"parameters":  llm.CanonicalizeSchema(t.InputSchema),
 		})
 	}
 	if isChatGPTPlan {

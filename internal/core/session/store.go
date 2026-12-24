@@ -87,6 +87,10 @@ type Summary struct {
 	MessageCount    int                `json:"messageCount,omitempty"`
 	// PermissionMode 是插件启动这个会话时给它定的权限档位（如拍档自己设的权限）：每轮与全局权限取更严的，只收紧不放宽。
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// PeerInbound 是会话级跨会话来信入站策略收紧（"" 默认 mode_parity | "mode_parity" | "hold" | "refuse"）。
+	PeerInbound string `json:"peerInbound,omitempty"`
+	// PeerGrants 记录用户经 @session:<id> 显式授权的单跳可见对端会话 ID（上限 32，FIFO 淘汰）。
+	PeerGrants []string `json:"peerGrants,omitempty"`
 	// ApprovalScope 是插件开会话或开轮时给的批准共享域（已加上发起插件的 ID），会话里每次工具调用都带着它，
 	// 同一域里的会话可以共用批准过的东西（如同一个拍档群共用批准过的网站）。
 	ApprovalScope string `json:"approvalScope,omitempty"`
@@ -205,11 +209,6 @@ func DescendantIDs(sessions []Summary, rootID string) []string {
 	return result
 }
 
-// IsSubsession 仅对真子会话（IsChild()）返回 true，不再把顶层 SpawnedFrom 派生会话误判为子会话。
-func (s Summary) IsSubsession() bool {
-	return s.IsChild()
-}
-
 // storedParentID 计算落入 SQLite sessions.parent_id 列的真父会话 ID（顶层 SpawnedFrom 与 ForkedFrom 均为空）。
 func storedParentID(s Summary) string {
 	return strings.TrimSpace(s.ParentSessionID)
@@ -242,25 +241,67 @@ type RecordDeliveryMeta struct {
 	Details       json.RawMessage `json:"details,omitempty"`
 }
 
-// RecordPeerMeta 预留单条消息记录的会话互通（Peer Letter）来源元数据。
+// RecordPeerMeta 记录单次合成投递批次中包含的全部跨会话来信溯源列表。
 type RecordPeerMeta struct {
-	LetterID      string `json:"letterId,omitempty"`
-	FromSessionID string `json:"fromSessionId,omitempty"`
+	Letters []RecordPeerLetter `json:"letters"`
+}
+
+// RecordPeerLetter 描述单封跨会话来信的最小溯源标识，不含跨工作区路径避免泄密。
+type RecordPeerLetter struct {
+	LetterID      string `json:"letterId"`
+	FromSessionID string `json:"fromSessionId"`
 	FromLabel     string `json:"fromLabel,omitempty"`
-	ToSessionID   string `json:"toSessionId,omitempty"`
-	CWD           string `json:"cwd,omitempty"`
+}
+
+// RecordTurnContext 记录单轮用户消息关联的宿主瞬时上下文（面板上下文与 prompt.submit 附加文本），
+// 仅在模型受理后原位绑定到对应用户记录，供后续步数与跨轮回放保持前缀字节一致而不污染用户消息正文与 UI 展示。
+type RecordTurnContext struct {
+	PanelContext        string `json:"panelContext,omitempty"`
+	PromptAppendContext string `json:"promptAppendContext,omitempty"`
+	PromptAppendAt      int64  `json:"promptAppendAt,omitempty"`
+}
+
+// IsEmpty 报告该轮上下文快照是否不包含任何需要持久化的内容。
+func (c *RecordTurnContext) IsEmpty() bool {
+	return c == nil || (strings.TrimSpace(c.PanelContext) == "" && strings.TrimSpace(c.PromptAppendContext) == "")
+}
+
+// RecordChoiceOption 持久化回复落盘时一次性解析好的决策选择卡单个选项及其稳定 OptionID。
+type RecordChoiceOption struct {
+	OptionID    string `json:"optionId"`
+	Label       string `json:"label"`
+	Send        string `json:"send"`
+	Recommended bool   `json:"recommended,omitempty"`
+}
+
+// RecordInteractionCard 持久化回复落盘时解析的唯一决策选择卡快照（含稳定 CardID）。
+type RecordInteractionCard struct {
+	CardID   string               `json:"cardId"`
+	Kind     string               `json:"kind"` // "choices"
+	Summary  string               `json:"summary,omitempty"`
+	Question string               `json:"question"`
+	Options  []RecordChoiceOption `json:"options"`
+}
+
+// RecordOutcomeReply 持久化用户点击选择卡选项后发出的结构化回传凭据，替代脆弱的字符串相等匹配。
+type RecordOutcomeReply struct {
+	CardID   string `json:"cardId"`
+	OptionID string `json:"optionId"`
 }
 
 // Record 是会话里带数据库序号的一条消息，用于流式更新、撤回、编辑、分叉定位及可选协作元数据恢复。
 type Record struct {
-	Seq        int
-	ClientID   string `json:"clientId,omitempty"`
-	Message    llm.Message
-	Origin     string              `json:"origin,omitempty"`
-	FromPlugin string              `json:"fromPlugin,omitempty"`
-	AnsweredBy string              `json:"answeredBy,omitempty"`
-	Delivery   *RecordDeliveryMeta `json:"delivery,omitempty"`
-	Peer       *RecordPeerMeta     `json:"peer,omitempty"`
+	Seq             int
+	ClientID        string `json:"clientId,omitempty"`
+	Message         llm.Message
+	Origin          string                 `json:"origin,omitempty"`
+	FromPlugin      string                 `json:"fromPlugin,omitempty"`
+	AnsweredBy      string                 `json:"answeredBy,omitempty"`
+	Delivery        *RecordDeliveryMeta    `json:"delivery,omitempty"`
+	Peer            *RecordPeerMeta        `json:"peer,omitempty"`
+	TurnContext     *RecordTurnContext     `json:"turnContext,omitempty"`
+	InteractionCard *RecordInteractionCard `json:"interactionCard,omitempty"`
+	OutcomeReply    *RecordOutcomeReply    `json:"outcomeReply,omitempty"`
 }
 
 // CreateOptions 描述原子创建新会话的可选元数据与血缘校验参数。

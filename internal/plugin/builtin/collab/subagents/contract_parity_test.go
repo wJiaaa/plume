@@ -84,8 +84,8 @@ func TestTaskPrefixSubagentTypeFullThinkingAndMCPNestedGuard(t *testing.T) {
 		}
 	}
 
-	// 3. 验证子会话工具拦截阻断 MCP task 别名嵌套派发。
-	for _, toolName := range []string{"mcp__plume__task", "mcp__plume_direct__task", "mcp__plume-direct__task"} {
+	// 3. 验证子会话工具拦截阻断规范名与原生子代理嵌套派发。
+	for _, toolName := range []string{PluginID + "/" + ToolTask, ToolTask, "subagent", PluginID + "/" + ToolStopSubagent} {
 		payload, _ := json.Marshal(map[string]any{"sessionId": det.ChildSessionID, "tool": toolName})
 		resp, err := h.Intercept(pluginapi.HookInterceptRequest{
 			Hook:      pluginapi.InterceptToolExecute,
@@ -97,7 +97,7 @@ func TestTaskPrefixSubagentTypeFullThinkingAndMCPNestedGuard(t *testing.T) {
 			t.Fatalf("intercept %s error: %v", toolName, err)
 		}
 		if !resp.Block {
-			t.Fatalf("expected nested MCP tool %q blocked inside child session, got %+v", toolName, resp)
+			t.Fatalf("expected nested delegation tool %q blocked inside child session, got %+v", toolName, resp)
 		}
 	}
 }

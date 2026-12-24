@@ -103,10 +103,14 @@ type CollabHub struct {
 	ApprovalClaims *statewf.ApprovalClaims
 }
 
-// NewCollabHub 创建并装配完整的协作子域句柄，dataDir 非空时打开基于 sqlitedb 的持久化 tasks.db，
-// 数据库打开失败时记录日志并安全降级回纯内存账本，默认将 Waiters 绑定为内嵌的 Coordinator。
+// NewCollabHub 创建并装配完整的协作子域句柄，dataDir 非空时打开基于 sqlitedb 的持久化 tasks.db 与 letters.db，
+// 数据库打开失败时记录日志并安全降级回纯内存账本，并在启动时将重启保信来信无唤醒装入 held 队列。
 func NewCollabHub(dataDir string) *CollabHub {
-	var tasks *delivery.TaskLedger
+	var (
+		tasks       *delivery.TaskLedger
+		letters     *delivery.LetterLedger
+		heldLetters []delivery.PeerLetter
+	)
 	if dir := filepath.Clean(dataDir); dataDir != "" && dir != "." {
 		dbPath := filepath.Join(dir, "tasks.db")
 		opened, err := delivery.OpenTaskLedger(dbPath)
@@ -115,8 +119,23 @@ func NewCollabHub(dataDir string) *CollabHub {
 		} else {
 			tasks = opened
 		}
+		openedLetters, held, err := delivery.OpenLetterLedger(dir)
+		if err != nil {
+			log.Printf("plume: open letters.db in %q failed, fallback to memory ledger: %v", dir, err)
+		} else {
+			letters = openedLetters
+			heldLetters = held
+		}
 	}
-	coord := delivery.NewCoordinator(delivery.CoordinatorOptions{Tasks: tasks})
+	coord := delivery.NewCoordinator(delivery.CoordinatorOptions{
+		Tasks: tasks,
+		Hub: delivery.CollabHubOptions{
+			Ledger: letters,
+		},
+	})
+	if len(heldLetters) > 0 && coord.Hub() != nil {
+		coord.Hub().Rehydrate(heldLetters)
+	}
 	return &CollabHub{
 		Coordinator:    coord,
 		PeerPacer:      guard.NewPeerPacer(),

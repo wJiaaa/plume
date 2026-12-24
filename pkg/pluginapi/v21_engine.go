@@ -154,6 +154,7 @@ type EngineTurnEvent struct {
 	Kind          string                  `json:"kind"`
 	Text          string                  `json:"text,omitempty"`
 	ToolCallID    string                  `json:"toolCallId,omitempty"`
+	MCPServer     string                  `json:"mcpServer,omitempty"`
 	ToolName      string                  `json:"toolName,omitempty"`
 	ToolInput     json.RawMessage         `json:"toolInput,omitempty"`
 	ToolOutput    string                  `json:"toolOutput,omitempty"`
@@ -324,7 +325,7 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 // DecodeEngineTurnEvent 严格解码 v2.2 engine.turn_event 流式通知载荷（含异步文件变更事件与前像状态校验）。
 func DecodeEngineTurnEvent(raw json.RawMessage) (EngineTurnEvent, error) {
 	opt := []string{
-		"text", "toolCallId", "toolName", "toolInput", "toolOutput",
+		"text", "toolCallId", "mcpServer", "toolName", "toolInput", "toolOutput",
 		"diffPath", "diffOld", "diffNew", "preImageState",
 		"isError", "attempt", "maxAttempts", "retryAfterMs", "usedTokens", "windowTokens",
 	}
@@ -335,13 +336,14 @@ func DecodeEngineTurnEvent(raw json.RawMessage) (EngineTurnEvent, error) {
 	r := strictjson.FieldReader{Node: root}
 	ev := EngineTurnEvent{
 		TurnID: r.ReqStr("turnId"), SessionID: r.ReqStr("sessionId"), Kind: r.ReqStr("kind"),
-		Text: r.OptStr("text"), ToolCallID: r.OptStr("toolCallId"), ToolName: r.OptStr("toolName"),
+		Text: r.OptStr("text"), ToolCallID: r.OptStr("toolCallId"), MCPServer: r.OptStr("mcpServer"), ToolName: r.OptStr("toolName"),
 		ToolInput: r.RawMax("toolInput", false, false, MaxPayloadBytes), ToolOutput: r.OptStr("toolOutput"),
 		DiffPath: r.OptStr("diffPath"), DiffOld: r.OptStr("diffOld"), DiffNew: r.OptStr("diffNew"),
 		PreImageState: EngineFilePreImageState(r.OptStr("preImageState")), IsError: r.OptBool("isError"),
 	}
 	if r.Err != nil || !manifestcheck.IsValidOpaqueRef(ev.TurnID) || !manifestcheck.IsValidOpaqueRef(ev.SessionID) || !ValidEngineTurnEventKind(ev.Kind) ||
 		(ev.ToolCallID != "" && !manifestcheck.IsValidOpaqueRef(ev.ToolCallID)) ||
+		(ev.MCPServer != "" && !manifestcheck.IsValidTagName(ev.MCPServer)) ||
 		(ev.ToolName != "" && !manifestcheck.IsValidDisplayText(ev.ToolName, 1, 128)) ||
 		len(ev.Text) > MaxPayloadBytes || len(ev.ToolOutput) > MaxPayloadBytes ||
 		len(ev.DiffPath) > 4096 || strings.IndexByte(ev.DiffPath, 0) >= 0 ||

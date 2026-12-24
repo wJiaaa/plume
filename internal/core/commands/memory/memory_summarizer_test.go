@@ -100,12 +100,12 @@ func TestIdleAutoSummarizerFiveMinWindowDailyCapAndRedaction(t *testing.T) {
 					{Role: "user", Blocks: []TranscriptBlock{{Type: "text", Text: "TOO_OLD"}}},
 				},
 			},
-			// 4. 子会话：必须跳过。
+			// 4. 非顶层或隔离会话：必须跳过。
 			{
-				ID:           "sess-sub",
-				CWD:          mainRepo,
-				IsSubsession: true,
-				EndedAt:      base.Add(-20 * time.Hour),
+				ID:              "sess-sub",
+				CWD:             mainRepo,
+				SkipAutoSummary: true,
+				EndedAt:         base.Add(-20 * time.Hour),
 				Messages: []TranscriptMessage{
 					{Role: "user", Blocks: []TranscriptBlock{{Type: "text", Text: "SUB_SESSION"}}},
 				},

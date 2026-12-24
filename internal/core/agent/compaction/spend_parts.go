@@ -1,4 +1,4 @@
-// spend_parts.go 实现 spend 账本 10 类 token 比例分摊估算、阶梯计费与 8 类缓存未命中归因（含 1024 token 噪声下限）。
+// spend_parts.go 实现 spend 账本 10 类 token 比例分摊估算、阶梯计费、语义段指纹快照与标准化缓存失效归因（含 1024 token 噪声下限）。
 package compaction
 
 import (
@@ -19,13 +19,16 @@ const CacheMissNoiseFloor = 1024
 // SpendPrefixSnapshot 保存同一会话上一次主请求的输入前缀指纹，用于跨步判定缓存未命中原因并复用未变更前缀开销。
 type SpendPrefixSnapshot struct {
 	Provider, Model, SystemHash, ToolsHash string
+	Segments                               []session.SegmentFingerprint
 	MsgHashes                              []string
 	PromptTokens, CompactionsCount         int
 	ViewsAt                                int64
 	WithheldCount                          int
+	RevocationGen                          uint64
 	CacheSeen                              bool
 
 	// 以下缓存字段在放入 SpendPrefixTracker.last 后保持只读不可变，用于多步回合零分配复用前缀估算与哈希。
+	lastAttr     session.TraceCacheAttribution
 	prevSystem   string
 	prevSections []SectionInput
 	sectionRaw   [3]int
@@ -37,7 +40,7 @@ type SpendPrefixSnapshot struct {
 	turns        int
 }
 
-// SpendStepContext 承载单步主请求用于填充 spend 账本扩展列的输入上下文。
+// SpendStepContext 承载单步主请求用于填充 spend 账本扩展列与语义段缓存归因的输入上下文。
 type SpendStepContext struct {
 	System           string
 	Sections         []SectionInput
@@ -46,6 +49,7 @@ type SpendStepContext struct {
 	CompactionsCount int
 	ViewsAt          int64
 	WithheldCount    int
+	RevocationGen    uint64
 	DiscardedOutput  int
 }
 
@@ -70,6 +74,54 @@ func (t *SpendPrefixTracker) Forget(sessionID string) {
 	t.mu.Lock()
 	delete(t.last, sessionID)
 	t.mu.Unlock()
+}
+
+// LastAttribution 返回指定会话最近一次已记录主请求的标准化缓存归因副本（无记录时返回 false）。
+func (t *SpendPrefixTracker) LastAttribution(sessionID string) (session.TraceCacheAttribution, bool) {
+	if t == nil || sessionID == "" {
+		return session.TraceCacheAttribution{}, false
+	}
+	t.mu.Lock()
+	snap := t.last[sessionID]
+	t.mu.Unlock()
+	if snap == nil {
+		return session.TraceCacheAttribution{}, false
+	}
+	cp := snap.lastAttr
+	cp.Segments = cloneSegmentFingerprints(cp.Segments)
+	return cp, true
+}
+
+// InspectStep 以只读方式计算当前步骤相对于上一步快照的语义段指纹、工具集哈希与细粒度缓存失效归因，
+// 不修改会话快照状态（供步骤遥测在账本提交前无副作用采样）。
+func (t *SpendPrefixTracker) InspectStep(
+	sessionID, provider, model string,
+	step *SpendStepContext,
+	usage *llm.Usage,
+) session.TraceCacheAttribution {
+	var prev *SpendPrefixSnapshot
+	if t != nil && sessionID != "" {
+		t.mu.Lock()
+		prev = t.last[sessionID]
+		t.mu.Unlock()
+	}
+	var promptTotal, cacheRead int
+	var curHasCache bool
+	if usage != nil {
+		inTok := max(0, usage.Input)
+		crTok := max(0, usage.CacheRead)
+		cwTok := max(0, usage.CacheWrite)
+		promptTotal = inTok + crTok + cwTok
+		cacheRead = crTok
+		curHasCache = crTok > 0 || cwTok > 0
+	}
+	if step == nil {
+		return computeStepAttribution(prev, nil, promptTotal, cacheRead, curHasCache)
+	}
+	cur, _ := buildCachedPrefixSnapshot(prev, provider, model, step, promptTotal, curHasCache, true)
+	attr := computeStepAttribution(prev, cur, promptTotal, cacheRead, curHasCache)
+	attr.Segments = cloneSegmentFingerprints(attr.Segments)
+	return attr
 }
 
 // ComputeSpendCost 按模型基础/阶梯定价计算单步费用，并与缓存未命中成本共享同一费率解析口径。
@@ -168,10 +220,12 @@ func (t *SpendPrefixTracker) populateWithStep(
 	if latestPrev != nil && sameModelEndpoint(latestPrev, cur) && latestPrev.CacheSeen {
 		cur.CacheSeen = true
 	}
+	attr := computeStepAttribution(latestPrev, cur, promptTotal, rec.CacheRead, curHasCache)
+	cur.lastAttr = attr
 	t.last[rec.SessionID] = cur
 	t.mu.Unlock()
 
-	applyCacheMissFromSnapshots(rec, latestPrev, cur, promptTotal, curHasCache, pricing)
+	applyCacheMissFromAttribution(rec, attr, promptTotal, pricing)
 }
 
 func estimateAuxParts(reply llm.Message, promptTotal, outputTotal int) session.SpendParts {
@@ -264,7 +318,7 @@ func classifyMessageTokens(msg llm.Message, raw *[8]int) {
 
 func isInjectedTextBlock(text string) bool {
 	trimmed := strings.TrimSpace(text)
-	for _, prefix := range []string{"<system-update", "<env>", "<background_job", "<background_monitor", "<scheduled_wakeup", "<steering", "<system-reminder"} {
+	for _, prefix := range []string{"<plume:event", "<env>", "<background_job", "<background_monitor", "<scheduled_wakeup", "<steering", "<system-reminder"} {
 		if strings.HasPrefix(trimmed, prefix) {
 			return true
 		}
@@ -296,34 +350,72 @@ func scaleFloatPartsInto(out []float64, raw []int, target float64, fallbackIdx i
 	}
 }
 
-func applyCacheMissFromSnapshots(
+func applyCacheMissFromAttribution(
 	rec *session.SpendRecord,
-	prev, cur *SpendPrefixSnapshot,
+	attr session.TraceCacheAttribution,
 	promptTotal int,
-	curHasCache bool,
 	pricing *llm.ModelPricing,
 ) {
-	if prev == nil || prev.PromptTokens < CacheMissNoiseFloor {
+	if !attr.CacheMetricsAvailable || attr.MissTokens < CacheMissNoiseFloor || attr.Cause == "" {
 		return
 	}
-	// 全程无缓存能力模型（连续未见 CacheRead/CacheWrite）跳过缓存未命中归因，避免伪报漏命。
-	if !prev.CacheSeen && !curHasCache {
-		return
-	}
-	missed := max(0, min(prev.PromptTokens, promptTotal)-max(0, rec.CacheRead))
-	if missed < CacheMissNoiseFloor {
-		return
-	}
-	cause := classifyCacheMissCause(prev, cur)
-	mt := missed
+	mt := attr.MissTokens
+	cause := attr.Cause.SpendMissCause()
 	rec.MissTokens, rec.MissCause = &mt, &cause
 	if pricing != nil {
 		inRate, _, crRate, cwRate := resolveSpendRates(promptTotal, pricing)
-		cwMissed := min(missed, max(0, rec.CacheWrite))
-		inMissed := missed - cwMissed
+		cwMissed := min(attr.MissTokens, max(0, rec.CacheWrite))
+		inMissed := attr.MissTokens - cwMissed
 		extra := (float64(cwMissed)*max(0.0, cwRate-crRate) + float64(inMissed)*max(0.0, inRate-crRate)) / 1_000_000.0
 		rec.MissCost = fptr(max(0.0, extra))
 	}
+}
+
+func computeStepAttribution(
+	prev, cur *SpendPrefixSnapshot,
+	promptTotal, cacheRead int,
+	curHasCache bool,
+) session.TraceCacheAttribution {
+	if cur == nil {
+		return session.TraceCacheAttribution{
+			Cause:                 session.AttrCauseProviderUnknown,
+			CacheMetricsAvailable: false,
+		}
+	}
+	hasCacheMetrics := curHasCache || (prev != nil && prev.CacheSeen)
+	attr := session.TraceCacheAttribution{
+		CacheMetricsAvailable: hasCacheMetrics,
+		SystemHash:            cur.SystemHash,
+		ToolsHash:             cur.ToolsHash,
+		Segments:              cur.Segments,
+	}
+	var div prefixDivergence
+	if prev != nil {
+		div = detectPrefixDivergence(prev, cur)
+		if div.Diverged {
+			attr.FirstDivergedID = div.ID
+			attr.FirstDivergedLayer = div.Layer
+			attr.FirstDivergedCategory = div.Category
+		}
+	}
+	if !hasCacheMetrics {
+		// 供应商或外部 CLI 未上报任何缓存读写指标时，诚实报告 provider_unknown，不伪造缓存漏命数量。
+		attr.Cause = session.AttrCauseProviderUnknown
+		return attr
+	}
+	if prev == nil || prev.PromptTokens < CacheMissNoiseFloor || promptTotal <= 0 {
+		return attr
+	}
+	missed := max(0, min(prev.PromptTokens, promptTotal)-max(0, cacheRead))
+	if missed < CacheMissNoiseFloor {
+		return attr
+	}
+	attr.MissTokens = missed
+	attr.Cause = div.Cause
+	if attr.Cause == "" {
+		attr.Cause = session.AttrCauseProviderUnknown
+	}
+	return attr
 }
 
 func sameModelEndpoint(a, b *SpendPrefixSnapshot) bool {
@@ -346,7 +438,7 @@ func buildCachedPrefixSnapshot(
 ) (*SpendPrefixSnapshot, [8]int) {
 	var raw [8]int
 
-	// 1. 系统提示词与分段 token 缓存复用。
+	// 1. 系统提示词、有序语义段指纹与分段 token 缓存复用。
 	sysHash := ""
 	if needHashes && step.System != "" {
 		if prev != nil && prev.prevSystem == step.System && prev.SystemHash != "" {
@@ -357,9 +449,18 @@ func buildCachedPrefixSnapshot(
 	}
 	var sectionRaw [3]int
 	var cachedSections []SectionInput
-	if prev != nil && sectionsEqual(prev.prevSections, step.Sections) && (len(step.Sections) > 0 || prev.prevSystem == step.System) {
+	var segFingerprints []session.SegmentFingerprint
+	sectionsMatched := prev != nil && sectionsEqual(prev.prevSections, step.Sections) && (len(step.Sections) > 0 || prev.prevSystem == step.System)
+	if sectionsMatched {
 		sectionRaw = prev.sectionRaw
 		cachedSections = prev.prevSections
+		if needHashes {
+			if len(prev.Segments) > 0 || (len(step.Sections) == 0 && strings.TrimSpace(step.System) == "") {
+				segFingerprints = prev.Segments
+			} else {
+				segFingerprints = buildSegmentFingerprints(step.Sections, step.System, sysHash)
+			}
+		}
 	} else {
 		if len(step.Sections) > 0 {
 			for _, sec := range step.Sections {
@@ -369,6 +470,12 @@ func buildCachedPrefixSnapshot(
 		} else if strings.TrimSpace(step.System) != "" {
 			sectionRaw[0] = EstimateTextTokens(step.System)
 		}
+		if needHashes {
+			segFingerprints = buildSegmentFingerprints(step.Sections, step.System, sysHash)
+		}
+	}
+	if needHashes && sysHash == "" && len(segFingerprints) > 0 {
+		sysHash = hashSegmentFingerprints(segFingerprints)
 	}
 	raw[0], raw[1], raw[2] = sectionRaw[0], sectionRaw[1], sectionRaw[2]
 
@@ -467,11 +574,13 @@ func buildCachedPrefixSnapshot(
 		Model:            strings.TrimSpace(model),
 		SystemHash:       sysHash,
 		ToolsHash:        toolsHash,
+		Segments:         segFingerprints,
 		MsgHashes:        msgHashes,
 		PromptTokens:     promptTotal,
 		CompactionsCount: step.CompactionsCount,
 		ViewsAt:          step.ViewsAt,
 		WithheldCount:    step.WithheldCount,
+		RevocationGen:    step.RevocationGen,
 		CacheSeen:        cacheSeen,
 		prevSystem:       step.System,
 		prevSections:     cachedSections,
@@ -484,38 +593,6 @@ func buildCachedPrefixSnapshot(
 		turns:            turns,
 	}
 	return snap, raw
-}
-
-func classifyCacheMissCause(prev, cur *SpendPrefixSnapshot) session.CacheMissCause {
-	switch {
-	case prev == nil || cur == nil:
-		return session.MissCauseUnknown
-	case prev.Model != cur.Model || (prev.Provider != "" && cur.Provider != "" && prev.Provider != cur.Provider):
-		return session.MissCauseModel
-	case cur.CompactionsCount > prev.CompactionsCount:
-		return session.MissCauseCompaction
-	case len(prev.MsgHashes) == 0 && prev.SystemHash == "" && prev.ToolsHash == "":
-		return session.MissCauseUnknown
-	case len(cur.MsgHashes) < len(prev.MsgHashes):
-		return session.MissCauseRewind
-	case prev.ToolsHash != cur.ToolsHash:
-		return session.MissCauseTools
-	case prev.SystemHash != cur.SystemHash:
-		return session.MissCausePrompt
-	case cur.ViewsAt != prev.ViewsAt || cur.WithheldCount != prev.WithheldCount || hasPrefixDiff(prev.MsgHashes, cur.MsgHashes):
-		return session.MissCauseRewrite
-	default:
-		return session.MissCauseProvider
-	}
-}
-
-func hasPrefixDiff(prev, cur []string) bool {
-	for i := 0; i < min(len(prev), len(cur)); i++ {
-		if prev[i] != cur[i] {
-			return true
-		}
-	}
-	return false
 }
 
 func hashString(s string) string {

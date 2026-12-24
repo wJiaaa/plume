@@ -1,24 +1,25 @@
-// peer_sessions.go 实现同伴会话互通能力（sessions.peer）的 list/read/send/receipts 四个动作网关入口，
-// 编排统一谱系可见性校验、分页按需实时状态查询、汇报防双份守卫、投递后扣费限流与来信账本回执查询。
+// peer_sessions.go 实现同伴会话互通能力（sessions.peer）的 list/read/send/receipts/stats 网关入口，
+// 编排统一谱系可见性校验、反注入清洗与跨区脱敏、Mode Parity 入站策略分流、原子限流预留与严格回执隐私隔离。
 package capext
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/infra/redact"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capimpl"
 )
@@ -55,18 +56,22 @@ func (h *peerSessionHandler) handlePeer(ctx context.Context, req capgate.Request
 		return nil, err
 	}
 	switch strings.ToLower(strings.TrimSpace(req.Action)) {
-	case "list":
+	case pluginapi.PeerActionList:
 		return h.peerList(ctx, req)
-	case "read":
+	case pluginapi.PeerActionRead:
 		return h.peerRead(ctx, req)
-	case "send":
+	case pluginapi.PeerActionSend:
 		return h.peerSend(ctx, req)
-	case "receipts":
+	case pluginapi.PeerActionReceipts:
 		return h.peerReceipts(ctx, req)
-	case PeerActionMarkReplied:
-		return h.peerMarkReplied(ctx, req)
-	case PeerActionStats:
+	case pluginapi.PeerActionStats:
 		return h.peerStats(ctx, req)
+	case pluginapi.PeerActionDetach:
+		return h.peerDetach(ctx, req)
+	case pluginapi.PeerActionSearch:
+		return h.peerSearch(ctx, req)
+	case pluginapi.PeerActionStop:
+		return h.peerStop(ctx, req)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown sessions.peer action %q", req.Action))
 	}
@@ -104,8 +109,8 @@ func (h *peerSessionHandler) resolveCaller(ctx context.Context, store *session.S
 	}
 	for _, s := range all {
 		if s.ID == sid {
-			if !peerIsTopLevelVisible(s) {
-				return session.Summary{}, nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "sessions.peer is restricted to active unarchived top-level sessions")
+			if !peerIsDiscoverable(s) {
+				return session.Summary{}, nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "sessions.peer is restricted to active unarchived top-level or opted-in peer sessions")
 			}
 			return s, all, nil
 		}
@@ -177,6 +182,7 @@ func (h *peerSessionHandler) peerList(ctx context.Context, req capgate.Request) 
 		liveMap = h.deps.PeerOps.LiveStatuses(ctx, ids)
 	}
 
+	homeDir, _ := os.UserHomeDir()
 	selfCtx := buildPeerSelfContext(self, all, liveMap[self.ID])
 	items := make([]pluginapi.PeerSessionInfo, 0, len(page))
 	for _, p := range page {
@@ -187,19 +193,21 @@ func (h *peerSessionHandler) peerList(ctx context.Context, req capgate.Request) 
 				todo = peerCurrentTodoFromRecords(recs)
 			}
 		}
+		sameWS := peerSameWorkspace(ctx, self, p, h.commonDirFn())
+		cleanTitle, cleanCWD, cleanTodo := sanitizePeerListEntry(p, sameWS, todo, homeDir)
 		status, label := peerStatusAndLabel(live)
 		items = append(items, pluginapi.PeerSessionInfo{
 			ID:            p.ID,
 			Address:       peerSessionAddress(p),
 			Name:          peerSpawnName(p),
-			Title:         strings.TrimSpace(p.Title),
+			Title:         cleanTitle,
 			Linked:        linkedSet[p.ID],
 			Status:        status,
 			StatusLabel:   label,
 			WaitingReason: strings.TrimSpace(live.WaitingReason),
-			CurrentTodo:   todo,
+			CurrentTodo:   cleanTodo,
 			ProjectID:     strings.TrimSpace(p.ProjectID),
-			CWD:           strings.TrimSpace(p.CWD),
+			CWD:           cleanCWD,
 			UpdatedAtUnix: p.UpdatedAt / 1000,
 		})
 	}
@@ -241,7 +249,14 @@ func (h *peerSessionHandler) peerRead(ctx context.Context, req capgate.Request) 
 	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
-	return capimpl.MarshalJSON(peerReadSessionRecords(target, recs, in))
+	sameWS := peerSameWorkspace(ctx, self, target, h.commonDirFn())
+	homeDir, _ := os.UserHomeDir()
+	cleanTarget := target
+	cleanTarget.Title = prompt.SanitizePeerLabel(strings.TrimSpace(target.Title))
+	if !sameWS {
+		cleanTarget.Title = redact.TextWithHome(cleanTarget.Title, homeDir)
+	}
+	return capimpl.MarshalJSON(peerReadSessionRecords(cleanTarget, recs, in, buildPeerRecordSanitizer(sameWS, homeDir)))
 }
 
 func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -267,47 +282,73 @@ func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 
-	// 汇报防双份守卫：reportBack && callIn=="" 且本轮由 origin 的来信唤醒时，阻断重复回寄来处。
+	// 汇报防双份守卫与因果链采集：同时取出当前轮快照（含 Chain 令牌与已读来信 ID 列表）。
+	var (
+		chain          string
+		readFromTarget []string
+	)
 	if h.deps.CauseTracker != nil {
-		if cause, ok := h.deps.CauseTracker.Current(self.ID); ok && peerShouldBlockReportBackReply(self, target.ID, cause) {
-			return nil, pluginapi.NewError(
-				pluginapi.CodePermissionDenied,
-				fmt.Sprintf("blocked duplicate reply to origin session %s: reportBack is enabled for this peer-woken turn", peerSessionAddress(target)),
-			)
+		if snap, ok := h.deps.CauseTracker.CurrentSnapshot(self.ID); ok {
+			if peerShouldBlockReportBackReply(self, target.ID, snap) {
+				return nil, pluginapi.NewError(
+					pluginapi.CodePermissionDenied,
+					fmt.Sprintf("blocked duplicate reply to origin session %s: reportBack is enabled for this turn", peerSessionAddress(target)),
+				)
+			}
+			chain = strings.TrimSpace(snap.Cause.Chain)
+			readFromTarget = snap.ReadLetterIDsFrom(target.ID)
 		}
 	}
 
-	// 发送前先只读校验长度、30s 去重与令牌桶，绝不在投递确认前扣费。
+	// 发送前原子预留长度、30s 原文去重与令牌桶；失败时 defer 自动归还配额并解除 LRU 锁定。
+	var (
+		pacerRes *guard.PeerReservation
+		accepted bool
+	)
 	if h.deps.PeerPacer != nil {
-		if err := h.deps.PeerPacer.Check(self.ID, target.ID, in.Message); err != nil {
-			return nil, mapPeerPacerErr(err)
+		var rErr error
+		pacerRes, rErr = h.deps.PeerPacer.Reserve(self.ID, target.ID, in.Message)
+		if rErr != nil {
+			return nil, mapPeerPacerErr(rErr)
 		}
+		defer func() {
+			h.deps.PeerPacer.Finish(pacerRes, accepted)
+		}()
 	}
 
 	fromLabel := peerSessionLabel(self)
 	if strings.TrimSpace(req.Caller.PluginID) == "plume.side-chat" {
 		fromLabel += "（侧边聊天）"
 	}
+	cleanLabel, cleanText, cleanCWD := sanitizePeerLetterPayload(ctx, self, target, fromLabel, in.Message, h.commonDirFn())
+	if strings.TrimSpace(cleanText) == "" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.peer send message is empty after sanitization")
+	}
+
+	fromMode, toMode, effPolicy := resolvePeerSendPolicy(ctx, h.deps.PeerOps, self, target)
+	verdict := delivery.DecideInbound(effPolicy, fromMode, toMode)
+	reason := peerVerdictReason(effPolicy, verdict)
+
 	letter := delivery.PeerLetter{
 		ID:            newPeerLetterID(),
 		FromSessionID: self.ID,
-		FromLabel:     fromLabel,
+		FromLabel:     cleanLabel,
+		FromMode:      fromMode,
 		ToSessionID:   target.ID,
-		Text:          in.Message,
-		CWD:           self.CWD,
+		Text:          cleanText,
+		CWD:           cleanCWD,
+		Chain:         chain,
 		SentAt:        h.now(),
 	}
-	receipt, err := h.deliverPeerLetter(ctx, letter)
+	receipt, err := h.deliverPeerLetter(ctx, letter, verdict, reason)
 	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
+	accepted = true
 
-	// 仅在投递确认成功后扣除令牌、写入去重窗口并自动结清对方此前来信为已回复。
-	if h.deps.PeerPacer != nil {
-		h.deps.PeerPacer.Commit(self.ID, target.ID, in.Message)
-	}
-	if h.deps.LetterLedger != nil {
-		peerMarkLettersReplied(h.deps.LetterLedger, self.ID, target.ID, letter.ID)
+	// 仅在来信成功入队时，对当前会话已读（LetterRead）的对方来信精准结清为 replied，绝不误触 awaiting/queued/held。
+	if h.deps.LetterLedger != nil && receipt.Fate == delivery.LetterQueued {
+		h.deps.LetterLedger.MarkRepliedForReadLetters(self.ID, target.ID, readFromTarget, letter.ID)
 	}
 	if h.deps.PeerOps != nil {
 		h.deps.PeerOps.OnLetterSent(letter, receipt)
@@ -324,7 +365,7 @@ func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) 
 		ToAddress:   peerSessionAddress(target),
 		ToLabel:     peerSessionLabel(target),
 		ToName:      peerSpawnName(target),
-		Preview:     truncatePeerRunes(firstPeerLine(msg), peerPreviewMaxRunes),
+		Preview:     truncatePeerRunes(firstPeerLine(cleanText), peerPreviewMaxRunes),
 		Fate:        string(receipt.Fate),
 		Reason:      strings.TrimSpace(receipt.Reason),
 		SentAtUnix:  sentAt.Unix(),
@@ -345,58 +386,42 @@ func (h *peerSessionHandler) peerReceipts(ctx context.Context, req capgate.Reque
 	}
 
 	reqSID := strings.TrimSpace(req.SessionID)
-	reqCallID := strings.TrimSpace(req.CallID)
 	inSID := strings.TrimSpace(in.SessionID)
 	if inSID != "" && !capimpl.IsSafeID(inSID) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId")
 	}
+	// D20 隐私红线：sessions.peer/receipts 严格要求绑定活跃顶层调用会话，禁止无作用域全仓扫描回执；
+	// 全局统计页面统一改调 sessions.peer/stats 获取脱敏聚合计数。
+	if reqSID == "" {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "sessions.peer receipts requires an active top-level caller session")
+	}
+	store, err := h.requireStore()
+	if err != nil {
+		return nil, err
+	}
+	self, all, err := h.resolveCaller(ctx, store, reqSID)
+	if err != nil {
+		return nil, err
+	}
+	if inSID != "" && inSID != self.ID {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "cannot query receipts belonging to another session")
+	}
 
-	var (
-		rawRecs    []delivery.LetterReceipt
-		labelCache = map[string]session.Summary{}
-	)
-	if reqSID != "" || reqCallID != "" {
-		// 会话作用域调用必须先核验调用方未归档顶层资格，并按谱系可见集合严格拦截越权查询。
-		store, err := h.requireStore()
-		if err != nil {
-			return nil, err
-		}
-		self, all, err := h.resolveCaller(ctx, store, reqSID)
-		if err != nil {
-			return nil, err
-		}
-		for _, s := range all {
-			labelCache[s.ID] = s
-		}
-		visible := h.peerVisibleIDSet(ctx, self, all)
-		if inSID != "" && !visible[inSID] {
-			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "target session receipts are not visible to caller")
-		}
-		if h.deps.LetterLedger != nil {
-			if len(in.LetterIDs) > 0 {
-				var checkErr error
-				rawRecs, checkErr = h.collectReceiptsByIDs(in.LetterIDs, limit, visible)
-				if checkErr != nil {
-					return nil, checkErr
-				}
-			} else {
-				targetSID := cmp.Or(inSID, self.ID)
-				rawRecs = clampLatestReceipts(h.deps.LetterLedger.ListForSession(targetSID), limit)
+	labelCache := make(map[string]session.Summary, len(all))
+	for _, s := range all {
+		labelCache[s.ID] = s
+	}
+
+	var rawRecs []delivery.LetterReceipt
+	if h.deps.LetterLedger != nil {
+		if len(in.LetterIDs) > 0 {
+			var checkErr error
+			rawRecs, checkErr = h.collectReceiptsByIDs(in.LetterIDs, limit, self.ID)
+			if checkErr != nil {
+				return nil, checkErr
 			}
-		}
-	} else if h.deps.LetterLedger != nil {
-		// 插件级无会话作用域查询（如设置页统计）：允许按 ID、指定会话或汇总全仓活跃回执。
-		switch {
-		case len(in.LetterIDs) > 0:
-			rawRecs, _ = h.collectReceiptsByIDs(in.LetterIDs, limit, nil)
-		case inSID != "":
-			rawRecs = clampLatestReceipts(h.deps.LetterLedger.ListForSession(inSID), limit)
-		default:
-			var listErr error
-			rawRecs, listErr = h.collectAllGlobalReceipts(ctx, limit, labelCache)
-			if listErr != nil {
-				return nil, listErr
-			}
+		} else {
+			rawRecs = clampLatestReceipts(h.deps.LetterLedger.ListForSession(self.ID), limit)
 		}
 	}
 
@@ -435,24 +460,7 @@ func (h *peerSessionHandler) peerReceipts(ctx context.Context, req capgate.Reque
 	return capimpl.MarshalJSON(pluginapi.PeerReceiptsResponse{Receipts: out})
 }
 
-func (h *peerSessionHandler) peerVisibleIDSet(ctx context.Context, self session.Summary, all []session.Summary) map[string]bool {
-	linked := peerLinkedGroup(self, all)
-	linkedSet := make(map[string]bool, len(linked))
-	for _, s := range linked {
-		if s.ID != self.ID {
-			linkedSet[s.ID] = true
-		}
-	}
-	peers := peerVisiblePeers(ctx, self, all, linkedSet, h.commonDirFn())
-	visible := make(map[string]bool, len(peers)+1)
-	visible[self.ID] = true
-	for _, p := range peers {
-		visible[p.ID] = true
-	}
-	return visible
-}
-
-func (h *peerSessionHandler) collectReceiptsByIDs(letterIDs []string, limit int, visible map[string]bool) ([]delivery.LetterReceipt, error) {
+func (h *peerSessionHandler) collectReceiptsByIDs(letterIDs []string, limit int, callerID string) ([]delivery.LetterReceipt, error) {
 	seen := make(map[string]struct{}, len(letterIDs))
 	var out []delivery.LetterReceipt
 	for _, rawID := range letterIDs {
@@ -468,56 +476,14 @@ func (h *peerSessionHandler) collectReceiptsByIDs(letterIDs []string, limit int,
 		if !ok {
 			continue
 		}
-		if visible != nil {
-			fromVis := visible[strings.TrimSpace(rec.Letter.FromSessionID)]
-			toVis := visible[strings.TrimSpace(rec.Letter.ToSessionID)]
-			if !fromVis && !toVis {
-				return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "letter receipt is not visible to caller")
-			}
+		// 严禁单边可见越权窥探第三方通信：仅当调用会话本身是发件方或收件方时才允许读取回执。
+		if strings.TrimSpace(rec.Letter.FromSessionID) != callerID && strings.TrimSpace(rec.Letter.ToSessionID) != callerID {
+			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "letter receipt does not belong to caller session")
 		}
 		out = append(out, rec)
 		if len(out) >= limit {
 			break
 		}
-	}
-	return out, nil
-}
-
-func (h *peerSessionHandler) collectAllGlobalReceipts(
-	ctx context.Context,
-	limit int,
-	labelCache map[string]session.Summary,
-) ([]delivery.LetterReceipt, error) {
-	if h.deps.Store == nil {
-		return nil, nil
-	}
-	allSessions, err := h.deps.Store.List(ctx)
-	if err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	seen := make(map[string]struct{})
-	var out []delivery.LetterReceipt
-	for _, s := range allSessions {
-		labelCache[s.ID] = s
-		for _, rec := range h.deps.LetterLedger.ListForSession(s.ID) {
-			id := strings.TrimSpace(rec.Letter.ID)
-			if id != "" {
-				if _, dup := seen[id]; dup {
-					continue
-				}
-				seen[id] = struct{}{}
-			}
-			out = append(out, rec)
-		}
-	}
-	slices.SortFunc(out, func(a, b delivery.LetterReceipt) int {
-		if c := b.UpdatedAt.Compare(a.UpdatedAt); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.Letter.ID, b.Letter.ID)
-	})
-	if len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }
@@ -549,36 +515,21 @@ func (h *peerSessionHandler) resolveVisibleTarget(ctx context.Context, self sess
 	return target, nil
 }
 
-func (h *peerSessionHandler) deliverPeerLetter(ctx context.Context, letter delivery.PeerLetter) (delivery.LetterReceipt, error) {
-	if h.deps.PeerOps != nil {
-		handled, err := h.deps.PeerOps.DeliverLetter(ctx, letter)
-		if err != nil {
-			return delivery.LetterReceipt{}, err
-		}
-		if handled {
-			if h.deps.LetterLedger != nil {
-				if existing, ok := h.deps.LetterLedger.Get(letter.ID); ok {
-					return existing, nil
-				}
-				return h.deps.LetterLedger.Record(letter, delivery.LetterQueued), nil
-			}
-			return delivery.LetterReceipt{Letter: letter, Fate: delivery.LetterQueued, UpdatedAt: h.now()}, nil
-		}
-	}
+func (h *peerSessionHandler) deliverPeerLetter(
+	_ context.Context,
+	letter delivery.PeerLetter,
+	verdict delivery.InboundVerdict,
+	reason string,
+) (delivery.LetterReceipt, error) {
 	if h.deps.CollabHub == nil {
 		return delivery.LetterReceipt{}, pluginapi.NewError(pluginapi.CodeUnsupported, "collaboration delivery hub unavailable")
 	}
-	var receipt delivery.LetterReceipt
-	if h.deps.LetterLedger != nil {
-		receipt = h.deps.LetterLedger.Record(letter, delivery.LetterQueued)
-	} else {
-		receipt = delivery.LetterReceipt{Letter: letter, Fate: delivery.LetterQueued, UpdatedAt: h.now()}
+	receipt, err := h.deps.CollabHub.Submit(letter, verdict, reason)
+	if errors.Is(err, delivery.ErrRecipientInboxFull) && receipt.Letter.ID != "" {
+		return receipt, nil
 	}
-	h.deps.CollabHub.EnqueueLetter(letter)
-	if h.deps.LetterLedger != nil {
-		if latest, ok := h.deps.LetterLedger.Get(letter.ID); ok {
-			receipt = latest
-		}
+	if err != nil {
+		return delivery.LetterReceipt{}, err
 	}
 	return receipt, nil
 }

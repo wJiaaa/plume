@@ -123,13 +123,18 @@ func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 	})
 }
 
-// EnvironmentSections 返回预编译只读的环境卡片外部插件分区列表；调用方不得修改返回切片。
-func (a *ExternalUIAdapter) EnvironmentSections(_ stateplugins.EnvironmentSectionReq, _ locales.Messages) []environment.SectionSnapshot {
+// EnvironmentSections 返回预编译只读的环境卡片外部插件分区列表（全局 + 当前会话私有）；调用方不得修改返回切片。
+func (a *ExternalUIAdapter) EnvironmentSections(req stateplugins.EnvironmentSectionReq, _ locales.Messages) []environment.SectionSnapshot {
 	surfSnap := a.surfaceSnapshot()
-	if surfSnap == nil || len(surfSnap.envSections) == 0 {
+	if surfSnap == nil {
 		return nil
 	}
-	return surfSnap.envSections
+	if sid := strings.TrimSpace(req.SessionID); sid != "" {
+		if scoped, ok := surfSnap.envSectionsBySession[sid]; ok {
+			return scoped
+		}
+	}
+	return surfSnap.globalEnvSections
 }
 
 // SessionBadges 返回预编译只读的外部插件会话角标列表（按主题 Accent 与表面版本缓存）；调用方不得修改返回切片。
@@ -529,7 +534,7 @@ func (a *ExternalUIAdapter) buildSlotSurfaceCache(
 				}
 			}
 		}
-		cache.envSections = a.compileEnvSections()
+		cache.globalEnvSections, cache.envSectionsBySession = a.compileEnvSections()
 		cache.sessionBadges = a.compileSessionBadges(accent)
 		cache.railMeters = a.compileRailMeters(cat)
 	}
@@ -588,29 +593,17 @@ func compileSettingsNavEntries(
 	return slices.Clip(out)
 }
 
-func (a *ExternalUIAdapter) compileEnvSections() []environment.SectionSnapshot {
-	items := a.cfg.Surfaces.SurfacesForSlot(uischema.SlotEnvSection)
-	if len(items) == 0 {
-		return nil
+func (a *ExternalUIAdapter) compileEnvSections() ([]environment.SectionSnapshot, map[string][]environment.SectionSnapshot) {
+	globals, scoped := a.cfg.Surfaces.EnvSectionScopes()
+	globalSnaps := a.buildEnvSectionSnapshots(globals)
+	if len(scoped) == 0 {
+		return globalSnaps, nil
 	}
-	out := make([]environment.SectionSnapshot, 0, len(items))
-	for _, item := range items {
-		surf := item
-		place := cmp.Or(envPositionMap[item.Document.EffectivePosition()], environment.PlaceBackground)
-		out = append(out, environment.SectionSnapshot{
-			ID:         environment.SectionID(externalSlotKey(surf.Owner, surf.Document.ID)),
-			Place:      place,
-			Order:      surf.Document.Priority,
-			Label:      firstNonEmptyStr(surf.Document.Title, surf.OwnerName, surf.Owner),
-			HasContent: len(surf.Document.Nodes) > 0 || strings.TrimSpace(surf.Document.Subtitle) != "",
-			Render: func() {
-				if a.cfg.Surfaces != nil {
-					a.cfg.Surfaces.BuildSurfaceCard(surf)
-				}
-			},
-		})
+	bySession := make(map[string][]environment.SectionSnapshot, len(scoped))
+	for sid, list := range scoped {
+		bySession[sid] = a.buildEnvSectionSnapshots(list)
 	}
-	return slices.Clip(out)
+	return globalSnaps, bySession
 }
 
 func (a *ExternalUIAdapter) compileSessionBadges(accent s.Color) []stateplugins.SidebarBadge {

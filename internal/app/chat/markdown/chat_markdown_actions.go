@@ -131,6 +131,10 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 		popoutPaneID = a.app.WindowPopoutPaneID()
 	}
 	fromPopout := popoutPaneID != ""
+	targetPaneID := paneID
+	if popoutPaneID != "" {
+		targetPaneID = popoutPaneID
+	}
 	resolveWin := func() *state.WindowScope {
 		if popoutPaneID != "" {
 			return a.app.WindowForPaneID(popoutPaneID)
@@ -139,6 +143,12 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 	}
 	opts.OnLink = func(dest string) {
 		ctx := activeUICtx(fallbackCtx)
+		if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") {
+			if a.host.OpenMediaRef != nil {
+				a.host.OpenMediaRef(sessionID, targetPaneID, clean)
+			}
+			return
+		}
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
 			filelink.HandleMarkdownLinkClickFor(a.app, a.host.FileLink, dest, cwd, sessionID)
 			if fromPopout {
@@ -197,6 +207,16 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		ctx := activeUICtx(fallbackCtx)
+		if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") {
+			if a.host.OpenMediaRef != nil {
+				m.Item(msgs.ImgGenMenuView()).OnClick(func() {
+					a.host.OpenMediaRef(sessionID, targetPaneID, clean)
+				})
+				m.Separator()
+			}
+			m.EditItems()
+			return
+		}
 		if _, _, _, ok := filelink.DecodeCandidatesLinkDest(dest); ok {
 			filelink.BuildMarkdownLinkContextMenuFor(a.app, a.host.FileLink, m, dest, cwd, sessionID)
 			return

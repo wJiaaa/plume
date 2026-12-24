@@ -184,6 +184,7 @@ func (a *app) wireControllerDeps() {
 		SyncStageGeometry:           a.syncStageGeometryForCurrentSession,
 		OnSplitPaneFocusChanged:     a.stage.OnPaneFocusChanged,
 		OnSplitSessionOpened:        a.stage.OnSessionOpened,
+		OpenHiddenSession:           a.openHiddenStandaloneSession,
 		OnWorkspaceMutated: func(cwd string, paths ...string) {
 			a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
 		},
@@ -208,19 +209,41 @@ func (a *app) wireControllerDeps() {
 				a.stage.OnSessionArchived(sid, archived)
 			}
 		},
-		PublishLifecycleHook: a.publishLifecycle,
-		PublishObservation:   a.publishObservation,
+		OnSessionPeerInboundChanged: a.collab.RejudgeSessionOnUI,
+		PublishLifecycleHook:        a.publishLifecycle,
+		PublishSessionDeletedHook:   a.publishSessionDeleted,
 		OnSessionDeletedNotify: func(sid string) {
 			a.web.OnSessionDeleted(sid)
 		},
-		RunWorktreeInit: bind2R2(s, turnhost.RunWorktreeInitForSession),
-		SidebarProj:     &a.sidebar.projects,
-		SidebarSess:     &a.sidebar.sessions,
-		DeskWin:         &a.desktop.windows,
-		ChatComposer:    &a.chat.composer,
-		PanelFiles:      &a.panels.files,
-		PanelGit:        &a.panels.git,
-		PanelPreview:    &a.panels.preview,
+		RunWorktreeInit:  bind2R2(s, turnhost.RunWorktreeInitForSession),
+		AppVersionString: bind0R(s, deskupdater.AppVersionString),
+		PluginCatalogSnapshot: func() []sessionctl.DiagnosticPluginInfo {
+			rt := a.pluginRT.Load()
+			if rt == nil {
+				return nil
+			}
+			entries := rt.CatalogSnapshot()
+			out := make([]sessionctl.DiagnosticPluginInfo, 0, len(entries))
+			for _, e := range entries {
+				out = append(out, sessionctl.DiagnosticPluginInfo{
+					ID:             e.ID,
+					Version:        e.Version,
+					Origin:         e.Origin,
+					DesiredEnabled: e.DesiredEnabled,
+					Phase:          e.Phase,
+					Status:         e.Status,
+					Reason:         e.Reason,
+				})
+			}
+			return out
+		},
+		SidebarProj:  &a.sidebar.projects,
+		SidebarSess:  &a.sidebar.sessions,
+		DeskWin:      &a.desktop.windows,
+		ChatComposer: &a.chat.composer,
+		PanelFiles:   &a.panels.files,
+		PanelGit:     &a.panels.git,
+		PanelPreview: &a.panels.preview,
 	}
 	a.turns.Deps = turnctl.Deps{
 		SidebarSess:                 &a.sidebar.sessions,
@@ -263,7 +286,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			RunOneshotText:                a.turns.RunOneshotText,
 			ResolveComposerModelPricing:   bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing),
 			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
-			OnAssistantDelta:              a.onAssistantDelta,
+			LiveHub:                       a.liveHub,
 			CancelApproval:                func(id string) { chattools.CancelApprovalWithHost(s, &a.chat.tools, id) },
 			ClaimSteward:                  a.steward.Claim,
 			StopSteward:                   a.steward.Stop,
@@ -453,6 +476,7 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 		},
 		SessionActionsHost: deskoverlays.SessionActionsHost{
 			ConfirmRevertMessage:         func() { sessionops.ConfirmRevertMessage(s) },
+			ContextManifestForSession:    s.ContextManifestForSession,
 			ContextUsageForSession:       bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
 			CurrentContextUsage:          func() (state.ContextUsageInfo, bool) { return chatcomposer.CurrentContextUsage(s, &a.chat.composer) },
 			DeleteAllArchivedSessions:    func() { setstorage.DeleteAllArchivedSessions(s, &a.settings.storage) },
@@ -564,6 +588,7 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 			ModelForSession:               s.ModelForSession,
 			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
 			ExecuteSlashPlanFor:           bind4(s, turnhost.ExecuteSlashPlanFor),
+			OnHumanComposerAccepted:       a.turns.GrantPeerSessionsFromRaw,
 		},
 		PanelPopoutMetaHost: deskwin.PanelPopoutMetaHost{
 			DetachPanelTab:      func(id int, winID string) (statewf.PanelTabRef, bool) { return a.panelCtrl.Detach(id, winID) },

@@ -24,9 +24,6 @@ import (
 )
 
 const (
-	// HookNameContext 是每轮聚合技能目录、冻结记忆与 MCP 目录的钩子标识。
-	HookNameContext = "plume.context"
-
 	// PluginSkills 是技能工具所属的内置命名空间。
 	PluginSkills = "plume.skills"
 	// PluginWeb 是网页搜索与抓取工具所属的内置命名空间。
@@ -111,7 +108,6 @@ type Bundle struct {
 
 	mu           sync.RWMutex
 	sessionCWD   map[string]string // sessionID -> canonical workspace CWD
-	cwdSession   map[string]string // canonical workspace CWD -> latest sessionID
 	defaultCWD   string
 	closed       bool
 	closeOnce    sync.Once
@@ -210,7 +206,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		MCP:            mcpMgr,
 		onError:        cfg.OnError,
 		sessionCWD:     make(map[string]string),
-		cwdSession:     make(map[string]string),
 	}
 
 	// 仅在配置了会话源与总结器且未禁用循环时启动受控空闲总结后台协程，Close 时保证完全回收。

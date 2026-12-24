@@ -17,6 +17,7 @@ import (
 	"plume/internal/plugin/harness"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
+	"plume/internal/plugin/runtime/mcpbridge"
 )
 
 // CompactRequest 描述通过 TurnEngine 执行会话上下文压缩的统一入参。
@@ -82,6 +83,11 @@ type MCPBridge interface {
 	) (pluginapi.EngineMCPServer, bool, error)
 	UnbindTurnMCPBridge(sessionID, turnID string)
 	DeleteSessionMCPBridge(sessionID string)
+}
+
+// MCPToolSessionProvider 由支持查询活跃回合权威 ToolSession 的运行器可选实现。
+type MCPToolSessionProvider interface {
+	TurnToolSession(sessionID, turnID string) *mcpbridge.ToolSession
 }
 
 // SessionResetter 由支持按会话清理全部插件持久化 session_store 的运行器可选实现。
@@ -250,7 +256,7 @@ func (e *DefaultHarnessEngine) RunOneshotText(ctx context.Context, sessionID, _,
 	if rich, ok := e.model.(agent.RichModel); ok {
 		noRetry := llm.NoRetryPolicy()
 		reply, err = rich.StreamWithOptions(ctx, msgs, llm.StreamOptions{
-			System:    systemPrompt,
+			System:    llm.SingleSystemSegment("oneshot", systemPrompt),
 			Thinking:  llm.ThinkingOff,
 			Retry:     &noRetry,
 			SessionID: strings.TrimSpace(sessionID),
@@ -314,13 +320,14 @@ type RuntimeBackend interface {
 }
 
 var (
-	_ RuntimeBackend        = (*pluginruntime.Runtime)(nil)
-	_ Runner                = (*RuntimeRunner)(nil)
-	_ MCPBridge             = (*RuntimeRunner)(nil)
-	_ SessionResetter       = (*RuntimeRunner)(nil)
-	_ PluginSessionResetter = (*RuntimeRunner)(nil)
-	_ InstanceGenProvider   = (*RuntimeRunner)(nil)
-	_ AgentRegistryProvider = (*RuntimeRunner)(nil)
+	_ RuntimeBackend         = (*pluginruntime.Runtime)(nil)
+	_ Runner                 = (*RuntimeRunner)(nil)
+	_ MCPBridge              = (*RuntimeRunner)(nil)
+	_ MCPToolSessionProvider = (*RuntimeRunner)(nil)
+	_ SessionResetter        = (*RuntimeRunner)(nil)
+	_ PluginSessionResetter  = (*RuntimeRunner)(nil)
+	_ InstanceGenProvider    = (*RuntimeRunner)(nil)
+	_ AgentRegistryProvider  = (*RuntimeRunner)(nil)
 )
 
 // RuntimeRunner 直接零拷贝包装 pluginruntime.Runtime，满足 Runner 及全部扩展契约。
@@ -366,7 +373,13 @@ func (r *RuntimeRunner) BindTurnMCPBridge(sid, tid, pid string, gen uint64, top,
 }
 func (r *RuntimeRunner) UnbindTurnMCPBridge(sid, tid string) { r.rt.UnbindTurnMCPBridge(sid, tid) }
 func (r *RuntimeRunner) DeleteSessionMCPBridge(sid string)   { r.rt.DeleteSessionMCPBridge(sid) }
-func (r *RuntimeRunner) InstanceGen(pid string) uint64       { return r.rt.InstanceGen(pid) }
+func (r *RuntimeRunner) TurnToolSession(sid, tid string) *mcpbridge.ToolSession {
+	if p, ok := r.rt.(MCPToolSessionProvider); ok && p != nil {
+		return p.TurnToolSession(sid, tid)
+	}
+	return nil
+}
+func (r *RuntimeRunner) InstanceGen(pid string) uint64 { return r.rt.InstanceGen(pid) }
 func (r *RuntimeRunner) AgentRegistry() *extproviders.AgentRegistry {
 	return r.rt.AgentRegistry()
 }

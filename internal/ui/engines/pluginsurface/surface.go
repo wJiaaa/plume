@@ -261,6 +261,45 @@ func (st *State) EnvSectionsForPosition(pos uischema.EnvPosition) []Surface {
 	return cloneSurfaces(st.envSectionSurfaces(pos))
 }
 
+// EnvSectionScopes 返回 environment_section 槽位的全局快照以及按会话作用域合并排好序的私有快照映射。
+// 每个会话切片均包含全部全局快照与该会话私有快照，并保持 compareSurfaces 稳定排序。
+func (st *State) EnvSectionScopes() ([]Surface, map[string][]Surface) {
+	if st == nil {
+		return nil, nil
+	}
+	src := st.bySlot[uischema.SlotEnvSection]
+	if len(src) == 0 {
+		return nil, nil
+	}
+	var globals []Surface
+	var sessionIDs []string
+	seenSID := make(map[string]struct{})
+	for _, surf := range src {
+		if surf.SessionID == "" {
+			globals = append(globals, cloneSurface(surf))
+			continue
+		}
+		if _, dup := seenSID[surf.SessionID]; !dup {
+			seenSID[surf.SessionID] = struct{}{}
+			sessionIDs = append(sessionIDs, surf.SessionID)
+		}
+	}
+	if len(sessionIDs) == 0 {
+		return globals, nil
+	}
+	bySession := make(map[string][]Surface, len(sessionIDs))
+	for _, sid := range sessionIDs {
+		var scoped []Surface
+		for _, surf := range src {
+			if surf.SessionID == "" || surf.SessionID == sid {
+				scoped = append(scoped, cloneSurface(surf))
+			}
+		}
+		bySession[sid] = scoped
+	}
+	return globals, bySession
+}
+
 // NativeSettingsFor 返回指定插件声明的 native_settings 原生配置表单快照副本。
 func (st *State) NativeSettingsFor(owner string) []Surface {
 	if st == nil || owner == "" {

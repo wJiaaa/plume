@@ -8,14 +8,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
 const (
-	promptSectionGuideID        = "preview:usage-guide"
-	promptSectionStateChangesID = "preview:state-changes"
+	promptSectionGuideID        = "preview.usage-guide"
+	promptSectionStateChangesID = "preview.state-changes"
 	previewGuideText            = "Interactive HTML previews via `preview` support `window.plume.state` (<=16KB JSON, persisted & auto-injected on the user's next message), `window.plume.tweak(schema, onChange)` (<=12 groups x <=12 controls x <=12 options), and `window.plume.send(text)` (<=2000 chars, real click/submit only). Always test complex widgets with `check: true` before publishing by `id`."
 )
 
@@ -31,19 +32,6 @@ type CardDetails struct {
 	Exceptions    []string `json:"exceptions,omitempty"`
 	ConsoleErrors []string `json:"consoleErrors,omitempty"`
 	ScreenshotRef string   `json:"screenshotRef,omitempty"`
-}
-
-// PromptSection 是面向宿主 InterceptModelContext Patch 的系统提示段结构。
-type PromptSection struct {
-	ID       string `json:"id"`
-	Category string `json:"category,omitempty"`
-	Text     string `json:"text"`
-}
-
-// ModelContextPatch 描述 model.context 同步拦截返回的提示词增量补丁载荷。
-type ModelContextPatch struct {
-	RemoveSections []string        `json:"removeSections,omitempty"`
-	AddSections    []PromptSection `json:"addSections,omitempty"`
 }
 
 type previewToolInput struct {
@@ -335,28 +323,40 @@ func (p *previewPlugin) handleModelContextIntercept(
 	}
 	targetHost := p.resolveHost(host)
 
-	add := []PromptSection{{
-		ID:       promptSectionGuideID,
-		Category: "preview",
-		Text:     previewGuideText,
-	}}
-
-	sid := strings.TrimSpace(req.SessionID)
-	if sid != "" && targetHost != nil && shouldDrainDirtyForPayload(req.Payload) {
-		if resp, err := targetHost.WebPreview().WithSession(sid).DrainDirty(ctx, pluginapi.WebPreviewDrainDirtyRequest{
-			SessionID: sid,
-		}); err == nil && len(resp.Changes) > 0 {
-			add = append(add, PromptSection{
-				ID:       promptSectionStateChangesID,
-				Category: "preview",
-				Text:     formatStateChangesBlock(resp.Changes),
-			})
+	var view pluginapi.ModelContextView
+	if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
+		if decoded, err := pluginapi.DecodeModelContextView(raw); err == nil {
+			view = decoded
 		}
 	}
 
-	patch := ModelContextPatch{
-		RemoveSections: []string{promptSectionGuideID, promptSectionStateChangesID},
-		AddSections:    add,
+	upsert := []pluginapi.ContextContribution{{
+		Key:      promptSectionGuideID,
+		Lifetime: pluginapi.ContextLifetimeEpoch,
+		Text:     previewGuideText,
+	}}
+	var remove []string
+
+	sid := firstNonEmpty(req.SessionID, view.SessionID)
+	if sid != "" && targetHost != nil && p.shouldDrainDirtyForTurn(sid, view.TurnID) {
+		if resp, err := targetHost.WebPreview().WithSession(sid).DrainDirty(ctx, pluginapi.WebPreviewDrainDirtyRequest{
+			SessionID: sid,
+		}); err == nil && len(resp.Changes) > 0 {
+			upsert = append(upsert, pluginapi.ContextContribution{
+				Key:      promptSectionStateChangesID,
+				Lifetime: pluginapi.ContextLifetimeTurn,
+				Text:     formatStateChangesBlock(resp.Changes),
+			})
+		} else {
+			remove = append(remove, promptSectionStateChangesID)
+		}
+	} else {
+		remove = append(remove, promptSectionStateChangesID)
+	}
+
+	patch := pluginapi.ModelContextPatch{
+		Upsert: upsert,
+		Remove: remove,
 	}
 	rawPatch, err := json.Marshal(patch)
 	if err != nil {
@@ -365,52 +365,60 @@ func (p *previewPlugin) handleModelContextIntercept(
 	return pluginapi.HookInterceptResponse{Patch: rawPatch}, nil
 }
 
-// shouldDrainDirtyForPayload 判定当前 model.context 是否处于新一轮用户消息入口。
-// 当历史末条消息是纯 tool_result（同轮多步工具续步）时返回 false，避免同轮重复注入破坏前缀缓存。
-func shouldDrainDirtyForPayload(raw json.RawMessage) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
+// shouldDrainDirtyForTurn 仅在进入新回合（TurnID 变更或单测未指定 TurnID）时消费脏状态，
+// 避免同回合后续工具步重复拉取并保障前缀缓存稳定。
+func (p *previewPlugin) shouldDrainDirtyForTurn(sessionID, turnID string) bool {
+	tid := strings.TrimSpace(turnID)
+	if tid == "" {
 		return true
 	}
-	var env struct {
-		Messages []struct {
-			Role    string `json:"role"`
-			Content []struct {
-				Type string `json:"type"`
-			} `json:"content"`
-		} `json:"messages"`
-	}
-	if json.Unmarshal(trimmed, &env) != nil || len(env.Messages) == 0 {
-		return true
-	}
-	last := env.Messages[len(env.Messages)-1]
-	if last.Role != "" && last.Role != "user" {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.drainedTurnByS[sessionID] == tid {
 		return false
 	}
-	if len(last.Content) == 0 {
-		return true
-	}
-	for _, c := range last.Content {
-		if c.Type != "tool_result" {
-			return true
-		}
-	}
-	return false
+	p.drainedTurnByS[sessionID] = tid
+	return true
 }
 
 func formatStateChangesBlock(changes []pluginapi.PreviewStateChangeView) string {
-	var b strings.Builder
-	b.WriteString("<preview-state-changes>\n")
+	const (
+		header = "<preview-state-changes>\n"
+		footer = "</preview-state-changes>"
+		suffix = "...[truncated]\n"
+	)
+	bodyLimit := pluginapi.MaxContextContributionBytes - len(header) - len(footer)
+	var body strings.Builder
 	for _, ch := range changes {
 		rawState := strings.TrimSpace(string(ch.State))
 		if rawState == "" || !json.Valid([]byte(rawState)) {
 			rawState = "{}"
 		}
 		title := firstNonEmpty(ch.Title, ch.SnapshotID)
-		fmt.Fprintf(&b, "- preview %s (%s) v%d state: %s\n", ch.SnapshotID, title, ch.Version, rawState)
+		line := fmt.Sprintf("- preview %s (%s) v%d state: %s\n", ch.SnapshotID, title, ch.Version, rawState)
+		if body.Len()+len(line) <= bodyLimit {
+			body.WriteString(line)
+			continue
+		}
+		remain := bodyLimit - body.Len() - len(suffix)
+		if remain > 0 {
+			body.WriteString(clipUTF8Bytes(line, remain))
+			body.WriteString(suffix)
+		}
+		break
 	}
-	b.WriteString("</preview-state-changes>")
-	return b.String()
+	return header + body.String() + footer
+}
+
+func clipUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 func sanitizeVirtualFiles(files map[string]string) (map[string]string, error) {

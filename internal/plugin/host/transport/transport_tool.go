@@ -1,4 +1,4 @@
-// transport_tool.go 实现控制通道（Hello / Handshake / Ping / Shutdown）与支持进度续期的并发 CallTool。
+// transport_tool.go 实现控制通道（Hello / Handshake / Ping / Shutdown）与由 ctx 和进程存活驱动的并发 CallTool。
 package transport
 
 import (
@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -121,7 +120,8 @@ func (t *HostTransport) Shutdown(ctx context.Context) error {
 	return pluginapi.DecodeEmptyObject(respBody)
 }
 
-// CallTool 在工具通道发起并发 tool.call 请求，按 CallID 路由 tool.progress 并续期活动计时器（硬上限 10m）。
+// CallTool 在工具通道发起并发 tool.call 请求并按 CallID 路由 tool.progress。
+// 工具调用不施加传输层空闲超时或默认墙钟硬上限，终止仅由插件终态回包、进程存活/心跳断连（closedCh）或调用方 ctx（取消或显式 deadline）驱动。
 func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, onProgress func(pluginapi.ToolProgress)) (pluginapi.ToolResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -139,14 +139,11 @@ func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, o
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "tool input exceeds 256 KiB limit")
 	}
 
-	hardMs := EffectiveBudgetMs(ctx, pluginapi.MaxTimeoutMs)
-	if hardMs <= 0 {
+	// 因为 v2 线协议要求每个请求帧携带合法范围的 timeoutMs，所以此处按调用方 ctx 或 MaxTimeoutMs 填充帧头；
+	// 该字段不用于在宿主传输层或新版插件 SDK 侧启动默认墙钟硬杀计时器。
+	envTimeoutMs := EffectiveBudgetMs(ctx, pluginapi.MaxTimeoutMs)
+	if envTimeoutMs <= 0 {
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "tool call deadline exceeded")
-	}
-	hardDur := time.Duration(hardMs) * time.Millisecond
-	idleDur := t.toolIdleBudget()
-	if hardDur < idleDur {
-		idleDur = hardDur
 	}
 
 	t.sendReqMu.Lock()
@@ -170,10 +167,12 @@ func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, o
 		call.CallID = reqID
 	}
 	respCh := make(chan hostCallResult, 1)
+	toolCtx, toolCancel := context.WithCancel(ctx)
 	entry := &activeToolCall{
 		reqID:      reqID,
 		onProgress: onProgress,
-		renewCh:    make(chan struct{}, 1),
+		callCtx:    toolCtx,
+		callCancel: toolCancel,
 	}
 	t.pending[reqID] = respCh
 	t.toolCalls[call.CallID] = entry
@@ -181,6 +180,7 @@ func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, o
 
 	body, merr := json.Marshal(call)
 	if merr != nil {
+		toolCancel()
 		_, _ = t.cleanupFailedToolSend(reqID, call.CallID, entry)
 		t.sendReqMu.Unlock()
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode tool.call")
@@ -190,10 +190,11 @@ func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, o
 		Kind:      pluginapi.KindRequest,
 		ID:        reqID,
 		Op:        pluginapi.OpToolCall,
-		TimeoutMs: hardMs,
+		TimeoutMs: envTimeoutMs,
 		Body:      body,
 	}
 	if enqErr := t.writer.enqueue(env, false); enqErr != nil {
+		toolCancel()
 		closedNow, termErr := t.cleanupFailedToolSend(reqID, call.CallID, entry)
 		t.sendReqMu.Unlock()
 		if closedNow {
@@ -204,6 +205,7 @@ func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, o
 	t.sendReqMu.Unlock()
 
 	defer func() {
+		toolCancel()
 		t.mu.Lock()
 		if t.toolCalls[call.CallID] == entry {
 			delete(t.toolCalls, call.CallID)
@@ -211,7 +213,7 @@ func (t *HostTransport) CallTool(ctx context.Context, call pluginapi.ToolCall, o
 		t.mu.Unlock()
 	}()
 
-	return t.awaitToolResult(ctx, reqID, respCh, entry.renewCh, idleDur, hardDur)
+	return t.awaitToolResult(ctx, reqID, respCh, toolCancel)
 }
 
 func (t *HostTransport) cleanupFailedToolSend(reqID, callID string, entry *activeToolCall) (bool, *pluginapi.Error) {
@@ -231,54 +233,48 @@ func (t *HostTransport) awaitToolResult(
 	ctx context.Context,
 	reqID string,
 	respCh <-chan hostCallResult,
-	renewCh <-chan struct{},
-	idleDur time.Duration,
-	hardDur time.Duration,
+	toolCancel context.CancelFunc,
 ) (pluginapi.ToolResult, error) {
-	idleTimer := time.NewTimer(idleDur)
-	defer idleTimer.Stop()
-	hardTimer := time.NewTimer(hardDur)
-	defer hardTimer.Stop()
-
-	for {
+	select {
+	case resp := <-respCh:
+		if resp.err != nil {
+			return pluginapi.ToolResult{}, resp.err
+		}
+		return pluginapi.DecodeToolResult(resp.body)
+	case <-t.closedCh:
 		select {
 		case resp := <-respCh:
 			if resp.err != nil {
 				return pluginapi.ToolResult{}, resp.err
 			}
 			return pluginapi.DecodeToolResult(resp.body)
-		case <-renewCh:
-			if !idleTimer.Stop() {
-				select {
-				case <-idleTimer.C:
-				default:
-				}
-			}
-			idleTimer.Reset(idleDur)
-		case <-t.closedCh:
-			select {
-			case resp := <-respCh:
-				if resp.err != nil {
-					return pluginapi.ToolResult{}, resp.err
-				}
-				return pluginapi.DecodeToolResult(resp.body)
-			default:
-				return pluginapi.ToolResult{}, t.terminalErr()
-			}
-		case <-ctx.Done():
-			_ = t.handleLocalAbort(reqID, nil, nil)
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "tool call deadline exceeded")
-			}
-			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "tool call cancelled")
-		case <-idleTimer.C:
-			_ = t.handleLocalAbort(reqID, nil, nil)
-			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "tool call idle timeout exceeded")
-		case <-hardTimer.C:
-			_ = t.handleLocalAbort(reqID, nil, nil)
-			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "tool call maximum duration exceeded")
+		default:
+			return pluginapi.ToolResult{}, t.terminalErr()
 		}
+	case <-ctx.Done():
+		if toolCancel != nil {
+			toolCancel()
+		}
+		// 尽力通知插件取消该次工具调用；传输已关闭或队列满时忽略发送错误，外层随即返回终态错误。
+		_ = t.handleLocalAbort(reqID, nil, nil)
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "tool call deadline exceeded")
+		}
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "tool call cancelled")
 	}
+}
+
+func (t *HostTransport) toolCallCtx(callID string) context.Context {
+	if callID == "" {
+		return nil
+	}
+	t.mu.Lock()
+	entry := t.toolCalls[callID]
+	t.mu.Unlock()
+	if entry == nil {
+		return nil
+	}
+	return entry.callCtx
 }
 
 func generateHandshakeNonce() (string, error) {

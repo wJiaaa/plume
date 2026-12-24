@@ -1,4 +1,4 @@
-// manifest.go 定义 plume.preview 导出契约常量、v2.2 清单声明、preview 工具 JSON Schema、
+// manifest.go 定义 plume.preview 导出契约常量、v2.13 清单声明、preview 工具 JSON Schema、
 // 双语界面文案以及开始页 StartPaneItem 构造逻辑。
 package preview
 
@@ -164,12 +164,12 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }
 
-// Manifest 返回发行身份参数化的 plume.preview v2.11 插件清单。
+// Manifest 返回发行身份参数化的 plume.preview v2.13 插件清单。
 func Manifest(id pluginapi.Identity) pluginapi.Manifest {
 	return buildManifest(normalizeIdentity(id))
 }

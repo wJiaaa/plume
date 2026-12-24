@@ -144,9 +144,6 @@ func (r ToolRun) Service(ctx context.Context, service, method string, payload js
 // StartedHandler 在 v2 hello 握手完成后异步触发，供 onStartup 插件注册全局快捷键或发布初始原生 UI。
 type StartedHandler func(context.Context, *Host)
 
-// ShortcutHandler 处理宿主投递的全局快捷键触发事件（state.sync scope="shortcut"）。
-type ShortcutHandler func(context.Context, pluginapi.ShortcutTriggeredEvent, *Host) error
-
 // OnStarted 注册握手完成后的初始化回调（onStartup 插件用于启动期注册全局快捷键与轻槽位 UI）。
 func (s *Server) OnStarted(fn StartedHandler) error {
 	return s.registerOnce("started handler", fn == nil, func() bool {
@@ -154,17 +151,6 @@ func (s *Server) OnStarted(fn StartedHandler) error {
 			return false
 		}
 		s.onStarted = fn
-		return true
-	})
-}
-
-// OnShortcutTriggered 注册全局快捷键触发回调（state.sync scope="shortcut"）。
-func (s *Server) OnShortcutTriggered(fn ShortcutHandler) error {
-	return s.registerOnce("shortcut handler", fn == nil, func() bool {
-		if s.onShortcut != nil {
-			return false
-		}
-		s.onShortcut = fn
 		return true
 	})
 }
@@ -182,17 +168,8 @@ func (p *peer) dispatchStateSync(body pluginapi.StateSyncBody) {
 			fn := p.server.onLocaleChanged
 			p.server.mu.RUnlock()
 			if changed && fn != nil {
+				// 异步语言同步通知无响应帧，回调返回值此处刻意忽略。
 				_ = fn(p.sessionCtx, loc, p.host)
-			}
-		}
-	case pluginapi.StateScopeShortcut:
-		var ev pluginapi.ShortcutTriggeredEvent
-		if json.Unmarshal(body.Data, &ev) == nil && ev.ID != "" {
-			p.server.mu.RLock()
-			fn := p.server.onShortcut
-			p.server.mu.RUnlock()
-			if fn != nil {
-				_ = fn(p.sessionCtx, ev, p.host)
 			}
 		}
 	default:
@@ -200,6 +177,7 @@ func (p *peer) dispatchStateSync(body pluginapi.StateSyncBody) {
 		fn := p.server.onStateSync
 		p.server.mu.RUnlock()
 		if fn != nil {
+			// 异步状态同步通知无响应帧，回调返回值此处刻意忽略。
 			_ = fn(p.sessionCtx, body)
 		}
 	}

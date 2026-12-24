@@ -45,7 +45,6 @@ type Host struct {
 	OpenFilesPanel                   func()
 	OpenURL                          func(rawURL, sessionID string, forceExternal bool) error
 	PanelBoundsWidth                 func() float32
-	PanelResizing                    func() bool
 	PlumeEditorTheme                 func(p theme.Palette, bg s.Color) *editor.Theme
 	PreparePreviewFileTree           func(treeKey, cwd string, extra []string, openPath string)
 	PreviewFileTreeQuery             func(treeKey string) string
@@ -213,13 +212,6 @@ func (a *view) notifyPersistNeeded(tabID int) {
 	if a != nil && a.host != nil && a.host.OnPersistNeeded != nil && tabID > 0 {
 		a.host.OnPersistNeeded(tabID)
 	}
-}
-
-func (a *view) isPanelResizing() bool {
-	if a != nil && a.host != nil && a.host.PanelResizing != nil {
-		return a.host.PanelResizing()
-	}
-	return false
 }
 
 func (a *view) resolveWebViewTarget(
@@ -453,7 +445,11 @@ func (a *view) previewRelPathForOwner(clean string, owner statewf.PanelOwnerKey)
 }
 
 func (a *view) previewExternalOpenTooltip(m locales.Messages, mode Mode) string {
-	if previewShouldUseCodeEditor(mode) {
+	return a.previewExternalOpenTooltipFor(m, mode, false)
+}
+
+func (a *view) previewExternalOpenTooltipFor(m locales.Messages, mode Mode, showSource bool) string {
+	if previewShouldUseCodeEditorFor(mode, showSource) {
 		if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
 			return m.MdContextOpenInEditor(ed.Name)
 		}
@@ -471,7 +467,7 @@ func (a *view) openPreviewExternally(st *TabState) {
 	if st.AudioPlayer != nil {
 		st.AudioPlayer.Pause()
 	}
-	if previewShouldUseCodeEditor(st.Mode) {
+	if previewShouldUseCodeEditorFor(st.Mode, st.ShowSource) {
 		if ed, ok := kit.PreferredEditorFor(a.app.Prefs.PreferredEditor); ok {
 			if err := kit.OpenPathInEditor(ed, st.Path, 0); err != nil {
 				a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})

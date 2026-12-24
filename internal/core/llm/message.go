@@ -57,6 +57,57 @@ type ToolDefinition struct {
 	InputSchema map[string]any `json:"input_schema"`
 }
 
+// CanonicalizeSchema 递归规范化工具 JSON Schema（展开内嵌 json.RawMessage 并规整嵌套对象键），
+// 保证语义等价的工具定义在任意构造路径下经 json.Marshal 输出逐字节一致的字典序线协议载荷。
+func CanonicalizeSchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	out := make(map[string]any, len(schema))
+	for k, v := range schema {
+		out[k] = canonicalizeJSONValue(v)
+	}
+	return out
+}
+
+func canonicalizeJSONValue(v any) any {
+	switch x := v.(type) {
+	case nil, string, bool, float64, float32, int, int32, int64, uint, uint32, uint64:
+		return x
+	case []string:
+		cp := make([]string, len(x))
+		copy(cp, x)
+		return cp
+	case json.RawMessage:
+		if len(x) == 0 {
+			return x
+		}
+		var decoded any
+		if err := json.Unmarshal(x, &decoded); err != nil {
+			return x
+		}
+		return canonicalizeJSONValue(decoded)
+	case map[string]any:
+		return CanonicalizeSchema(x)
+	case []any:
+		out := make([]any, len(x))
+		for i, elem := range x {
+			out[i] = canonicalizeJSONValue(elem)
+		}
+		return out
+	default:
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return v
+		}
+		var decoded any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return v
+		}
+		return decoded
+	}
+}
+
 // Content 是消息里的一段内容：text、thinking、image、tool_use 或 tool_result。
 type Content struct {
 	AnsweredBy string `json:"answeredBy,omitempty"`
@@ -368,9 +419,40 @@ type StreamCallbacks struct {
 	OnReset func()
 }
 
+// SystemSegment 表示发往模型端点的单段结构化系统提示词；
+// CacheBreak 为 true 时提示支持分段缓存的协议适配器（如 Anthropic Messages）在该段末尾放置缓存断点。
+type SystemSegment struct {
+	ID         string
+	Text       string
+	CacheBreak bool
+}
+
+// SingleSystemSegment 将非空系统提示词文本包装为单元素 SystemSegment 切片；空串或纯空白返回 nil。
+func SingleSystemSegment(id, text string) []SystemSegment {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return nil
+	}
+	return []SystemSegment{{
+		ID:   strings.TrimSpace(id),
+		Text: trimmed,
+	}}
+}
+
+// JoinSystemSegments 按顺序以双换行确定性拼接全部非空系统提示词段，供单一 system/instructions 协议适配器使用。
+func JoinSystemSegments(segs []SystemSegment) string {
+	parts := make([]string, 0, len(segs))
+	for _, seg := range segs {
+		if t := strings.TrimSpace(seg.Text); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 // StreamOptions 控制单次模型请求的附加参数。
 type StreamOptions struct {
-	System   string
+	System   []SystemSegment
 	Tools    []ToolDefinition
 	Thinking ThinkingEffort
 	// ServiceTier 指定本次请求的服务优先级档位（如 OpenAI 的 "priority"）；空串表示标准默认，不发送该字段。

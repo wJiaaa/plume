@@ -4,8 +4,6 @@ package subagents
 import (
 	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -36,7 +34,7 @@ func (s *subagentsService) executeNewTask(ctx context.Context, host *pluginsdk.H
 		ReportBack:         false,
 		Role:               item.Role.Name,
 		ReadOnly:           policy.ReadOnly,
-		ToolAllowlist:      policy.Allowlist,
+		ToolAllowlist:      allowlistPtr(policy.Allowlist),
 		ToolDenylist:       policy.Denylist,
 		SystemPromptAppend: buildLaunchSystemPromptAppend(item.Role),
 		TaskID:             item.TaskID,
@@ -117,6 +115,17 @@ func (s *subagentsService) executeResumeTask(
 		return pluginapi.CollabTaskSnapshot{}, pluginapi.NewError(pluginapi.CodeCancelled, "parent session epoch advanced before resume")
 	}
 
+	// 开轮前先清零本地旧产物快照，防止极快结束的新一轮误拾上一轮残留 ResultText/Yielded。
+	cleanPrev := prev
+	cleanPrev.State = pluginapi.CollabTaskStateRunning
+	cleanPrev.StopReason = ""
+	cleanPrev.Error = ""
+	cleanPrev.ResultText = ""
+	cleanPrev.Yielded = nil
+	cleanPrev.YieldWarnings = nil
+	cleanPrev.FinishedAt = 0
+	s.cacheTaskSnapshot(cleanPrev)
+
 	_, err := host.Subsessions().Start(ctx, pluginapi.SubsessionStartRequest{
 		SessionID:      item.ResumeSessionID,
 		Prompt:         item.Prompt,
@@ -126,22 +135,42 @@ func (s *subagentsService) executeResumeTask(
 		TaskID:         item.TaskID,
 	})
 	if err != nil {
+		s.cacheTaskSnapshot(prev)
 		return pluginapi.CollabTaskSnapshot{}, err
 	}
 
+	return s.finalizeResumedSnapshot(ctx, host, item, prev), nil
+}
+
+func (s *subagentsService) finalizeResumedSnapshot(
+	ctx context.Context,
+	host *pluginsdk.Host,
+	item *queuedTask,
+	prev pluginapi.CollabTaskSnapshot,
+) pluginapi.CollabTaskSnapshot {
 	nowMs := s.nowMs()
 	reported := false
 	resumedCount := prev.ResumedCount + 1
 	snap := prev
 	snap.State = pluginapi.CollabTaskStateRunning
+	snap.StopReason = ""
+	snap.Error = ""
+	snap.ResultText = ""
+	snap.Yielded = nil
+	snap.YieldWarnings = nil
+	snap.FinishedAt = 0
+	snap.Prompt = item.Prompt
 	snap.ResumedCount = resumedCount
 	snap.Reported = &reported
 	snap.UpdatedAt = nowMs
+	empty := ""
 	if up, uerr := host.Subsessions().UpdateTask(ctx, pluginapi.SubsessionUpdateTaskRequest{
 		TaskID:          item.TaskID,
 		ParentSessionID: item.ParentSessionID,
 		ChildSessionID:  item.ResumeSessionID,
 		State:           pluginapi.CollabTaskStateRunning,
+		Error:           &empty,
+		ResultText:      &empty,
 		Reported:        &reported,
 		ResumedCount:    &resumedCount,
 	}); uerr == nil && up.Task.ID != "" {
@@ -149,7 +178,23 @@ func (s *subagentsService) executeResumeTask(
 	}
 
 	s.registerActiveRun(item, snap)
-	return snap, nil
+	return snap
+}
+
+func (s *subagentsService) appendQueuedPrompt(parentID, taskID, extra string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, item := range s.queueByPar[parentID] {
+		if item.TaskID == taskID {
+			if strings.TrimSpace(item.Prompt) == "" {
+				item.Prompt = extra
+			} else {
+				item.Prompt = item.Prompt + "\n\n" + extra
+			}
+			return item.Prompt, true
+		}
+	}
+	return "", false
 }
 
 func (s *subagentsService) registerActiveRun(item *queuedTask, snap pluginapi.CollabTaskSnapshot) {
@@ -189,11 +234,6 @@ func (s *subagentsService) stopTask(
 	task pluginapi.CollabTaskSnapshot,
 	reason string,
 ) (pluginapi.CollabTaskSnapshot, error) {
-	wasQueued := s.removeQueuedTask(parentID, task.ID)
-	if !wasQueued {
-		s.releaseRunningSlot(parentID, task.ID)
-	}
-
 	if host != nil {
 		resp, err := host.Subsessions().CancelTask(ctx, pluginapi.SubsessionCancelTaskRequest{
 			TaskID:          task.ID,
@@ -208,6 +248,11 @@ func (s *subagentsService) stopTask(
 		if resp.Task != nil && resp.Task.ID != "" {
 			task = *resp.Task
 		}
+	}
+
+	wasQueued := s.removeQueuedTask(parentID, task.ID)
+	if !wasQueued {
+		s.releaseRunningSlot(parentID, task.ID)
 	}
 
 	task.State = pluginapi.CollabTaskStateStopped
@@ -235,18 +280,21 @@ func (s *subagentsService) handleLifecycleHook(ctx context.Context, ev pluginapi
 	switch ev.Name {
 	case pluginapi.EventTurnFinished:
 		s.handleTurnFinished(ctx, host, ev)
-	case pluginapi.EventSessionStopped:
-		s.handleChildOrParentStopped(ctx, host, sid)
-	case pluginapi.EventSessionDeleted, pluginapi.EventSessionArchived:
+	case pluginapi.EventSessionDeleted:
 		s.cancelParentTasks(ctx, host, sid, string(ev.Name))
 		s.clearSessionStartPaneItems(ctx, host, sid)
 		s.evictSessionSnapshots(sid)
 		s.refreshAllPanels(ctx, host)
-	case pluginapi.EventContextReset:
-		s.cancelParentTasks(ctx, host, sid, "context_reset")
-		s.mu.Lock()
-		delete(s.awaitWatches, sid)
-		s.mu.Unlock()
+	case pluginapi.EventSessionArchived:
+		payload, err := pluginapi.DecodeSessionArchivedPayload(ev)
+		if err != nil || !payload.Archived {
+			// 仅归档（archived=true）触发子任务取消与视图清理；取消归档（archived=false）严禁误杀任务。
+			return nil
+		}
+		s.cancelParentTasks(ctx, host, sid, string(ev.Name))
+		s.clearSessionStartPaneItems(ctx, host, sid)
+		s.evictSessionSnapshots(sid)
+		s.refreshAllPanels(ctx, host)
 	case pluginapi.EventSessionOpened:
 		// 仅在切换到主会话时重绑单实例右侧面板的归属会话，排除子智能体与侧聊等子会话。
 		if !s.isChildSession(ctx, host, sid) {
@@ -260,19 +308,9 @@ func (s *subagentsService) handleLifecycleHook(ctx context.Context, ev pluginapi
 func (s *subagentsService) handleTurnFinished(ctx context.Context, host *pluginsdk.Host, ev pluginapi.HookEvent) {
 	sid := strings.TrimSpace(ev.SessionID)
 
-	var payload struct {
-		Text       string        `json:"text"`
-		ResultText string        `json:"resultText"`
-		Error      string        `json:"error"`
-		StopReason string        `json:"stopReason"`
-		Outcome    string        `json:"outcome"`
-		Todos      *todoProgress `json:"todos"`
-	}
-	if len(bytes.TrimSpace(ev.Payload)) > 0 {
-		_ = json.Unmarshal(ev.Payload, &payload)
-	}
+	finishedPayload, _ := pluginapi.DecodeTurnFinishedPayload(ev)
 
-	handled, forcedStopReason := s.tryHandleCheckpointTurn(ctx, host, sid, ev.Outcome, payload.StopReason, payload.Outcome, payload.Todos)
+	handled, forcedStopReason := s.tryHandleCheckpointTurn(ctx, host, sid, ev.Outcome, finishedPayload.StopReason)
 	if handled {
 		return
 	}
@@ -288,7 +326,7 @@ func (s *subagentsService) handleTurnFinished(ctx context.Context, host *plugins
 		return
 	}
 
-	resultText := firstNonEmpty(payload.ResultText, payload.Text, snap.ResultText)
+	resultText := strings.TrimSpace(snap.ResultText)
 	if resultText == "" && len(bytes.TrimSpace(snap.Yielded)) == 0 && host != nil {
 		if rep, err := host.Subsessions().Report(ctx, pluginapi.SubsessionReportRequest{
 			SessionID: sid,
@@ -307,8 +345,8 @@ func (s *subagentsService) handleTurnFinished(ctx context.Context, host *plugins
 	}
 
 	state := pluginapi.CollabTaskStateDone
-	errText := strings.TrimSpace(payload.Error)
-	stopReason := firstNonEmpty(forcedStopReason, payload.StopReason)
+	errText := strings.TrimSpace(ev.Error)
+	stopReason := firstNonEmpty(forcedStopReason, finishedPayload.StopReason)
 	switch ev.Outcome {
 	case pluginapi.OutcomeCancelled:
 		state = pluginapi.CollabTaskStateStopped
@@ -386,32 +424,6 @@ func (s *subagentsService) handleTurnFinished(ctx context.Context, host *plugins
 
 	s.pumpParentQueue(ctx, host, snap.ParentSessionID)
 	s.refreshSessionSurfaces(ctx, host, snap.ParentSessionID)
-}
-
-func (s *subagentsService) handleChildOrParentStopped(ctx context.Context, host *pluginsdk.Host, sid string) {
-	if run, snap, isChild := s.detachRunForSession(ctx, host, sid); isChild {
-		snap.State = pluginapi.CollabTaskStateStopped
-		snap.StopReason = "stopped"
-		snap.UpdatedAt = s.nowMs()
-		if host != nil {
-			if up, err := host.Subsessions().UpdateTask(ctx, pluginapi.SubsessionUpdateTaskRequest{
-				TaskID:          snap.ID,
-				ParentSessionID: snap.ParentSessionID,
-				State:           pluginapi.CollabTaskStateStopped,
-				StopReason:      "stopped",
-			}); err == nil && up.Task.ID != "" {
-				snap = up.Task
-			}
-		}
-		s.cacheTaskSnapshot(snap)
-		parentID := snap.ParentSessionID
-		if parentID == "" && run != nil {
-			parentID = run.ParentSessionID
-		}
-		s.pumpParentQueue(ctx, host, parentID)
-		s.refreshSessionSurfaces(ctx, host, parentID)
-	}
-	s.cancelParentTasks(ctx, host, sid, "parent_stopped")
 }
 
 func (s *subagentsService) cancelParentTasks(ctx context.Context, host *pluginsdk.Host, parentID, reason string) {
@@ -626,16 +638,7 @@ func (s *subagentsService) selectTaskIfUnset(parentID, taskID string) {
 }
 
 func buildLaunchSystemPromptAppend(role RoleSpec) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Role: @%s", role.Name)
-	if isReadOnlyRole(role) {
-		b.WriteString(" (strict read-only)")
-	}
-	fmt.Fprintf(&b, "\nCheckpoint budget: %d steps per segment (hard cap %d). Maintain a concise `todo_write` checklist and mark completed items.",
-		role.EffectiveCheckpointTurns(), HardCheckpointTurnsCap)
-	if strings.TrimSpace(role.Prompt) != "" {
-		b.WriteString("\n")
-		b.WriteString(strings.TrimSpace(role.Prompt))
-	}
-	return b.String()
+	// 仅传递纯净角色职责正文：内置角色与 manifest.Roles.Duty 逐字节一致并在 RoleBinding 自动去重，
+	// 自定义角色则借此字段进入 S1 <plume:role>，工作协议统一由 model.context 的 working-note 注入。
+	return strings.TrimSpace(role.Prompt)
 }

@@ -76,6 +76,60 @@ type AssistantPolicy struct {
 	DenyBuiltinTools []string `json:"denyBuiltinTools,omitempty"`
 }
 
+// RolePersonaPolicyInherit 等常量定义声明式角色契约的人格组合策略、权限上限与记忆访问级别枚举。
+const (
+	RolePersonaPolicyInherit = "inherit"
+	RolePersonaPolicyReplace = "replace"
+	RolePersonaPolicyNone    = "none"
+
+	RolePermissionCeilingAsk  = "ask"
+	RolePermissionCeilingAuto = "auto"
+	RolePermissionCeilingFull = "full"
+
+	RoleMemoryAccessNone      = "none"
+	RoleMemoryAccessRead      = "read"
+	RoleMemoryAccessReadWrite = "readwrite"
+)
+
+// ValidRolePersonaPolicy 报告 p 是否为合法的角色人格组合策略（空值按默认 inherit 处理）。
+func ValidRolePersonaPolicy(p string) bool {
+	return p == "" || p == RolePersonaPolicyInherit || p == RolePersonaPolicyReplace || p == RolePersonaPolicyNone
+}
+
+// ValidRolePermissionCeiling 报告 c 是否为合法的角色权限天花板（空值表示不附加额外收紧）。
+func ValidRolePermissionCeiling(c string) bool {
+	return c == "" || c == RolePermissionCeilingAsk || c == RolePermissionCeilingAuto || c == RolePermissionCeilingFull
+}
+
+// ValidRoleMemoryAccess 报告 m 是否为合法的角色长期记忆访问级别（空值按默认 none 处理）。
+func ValidRoleMemoryAccess(m string) bool {
+	return m == "" || m == RoleMemoryAccessNone || m == RoleMemoryAccessRead || m == RoleMemoryAccessReadWrite
+}
+
+// RoleDecl 描述插件清单声明的结构化智能体角色契约（职责说明、人格策略、工具边界、权限上限与记忆访问级别）。
+type RoleDecl struct {
+	ID                string    `json:"id"`
+	Duty              string    `json:"duty"`
+	PersonaPolicy     string    `json:"personaPolicy,omitempty"`
+	AllowTools        *[]string `json:"allowTools,omitempty"`
+	DenyTools         []string  `json:"denyTools,omitempty"`
+	ReadOnly          bool      `json:"readOnly,omitempty"`
+	PermissionCeiling string    `json:"permissionCeiling,omitempty"`
+	MemoryAccess      string    `json:"memoryAccess,omitempty"`
+	Interactions      []string  `json:"interactions,omitempty"`
+}
+
+// Validate 校验单条角色声明的标识、职责正文（<= 8 KiB）、枚举值与工具黑白名单格式。
+func (r RoleDecl) Validate() error {
+	if err := manifestcheck.CheckRole(
+		r.ID, r.Duty, r.PersonaPolicy, r.AllowTools, r.DenyTools,
+		r.PermissionCeiling, r.MemoryAccess, r.Interactions, nil,
+	); err != nil {
+		return NewError(CodeInvalidManifest, err.Error())
+	}
+	return nil
+}
+
 // ToolDef 描述 v2 插件声明的单个工具契约（入参采用标准 JSON Schema）。
 type ToolDef struct {
 	Name         string          `json:"name"`
@@ -376,17 +430,20 @@ type Manifest struct {
 	UIAssets        []AssetDigest        `json:"uiAssets,omitempty"`
 	Activation      ActivationSpec       `json:"activation,omitempty"`
 	Observe         StewardObserveScope  `json:"observe,omitempty"`
+	ObserveDrafts   bool                 `json:"observeDrafts,omitempty"`
 	Manage          StewardManageScope   `json:"manage,omitempty"`
 	Inject          []string             `json:"inject,omitempty"`
 	Provides        []ServiceDecl        `json:"provides,omitempty"`
 	Tools           []ToolDef            `json:"tools,omitempty"`
 	Events          []EventHook          `json:"events,omitempty"`
+	Callbacks       []HostCallback       `json:"callbacks,omitempty"`
 	Interceptors    []InterceptorDecl    `json:"interceptors,omitempty"`
 	Commands        []CommandDecl        `json:"commands,omitempty"`
 	Resources       []ResourceSchemeDecl `json:"resources,omitempty"`
 	Engines         []EngineDecl         `json:"engines,omitempty"`
 	Providers       bool                 `json:"providers,omitempty"`
 	Capabilities    []CapabilityGrant    `json:"capabilities,omitempty"`
+	Roles           []RoleDecl           `json:"roles,omitempty"`
 	UISlots         []UISlotDecl         `json:"uiSlots,omitempty"`
 	AssistantPolicy *AssistantPolicy     `json:"assistantPolicy,omitempty"`
 	Limits          *ResourceLimits      `json:"limits,omitempty"`
@@ -414,9 +471,9 @@ var (
 		"manifestVersion", "id", "version", "displayName", "api", "runtime", "artifacts",
 	}
 	manifestOptionalFields = []string{
-		"description", "category", "icon", "uiAssets", "activation", "observe", "manage",
-		"inject", "provides", "tools", "events", "interceptors",
-		"commands", "resources", "engines", "providers", "capabilities", "uiSlots", "assistantPolicy", "limits",
+		"description", "category", "icon", "uiAssets", "activation", "observe", "observeDrafts", "manage",
+		"inject", "provides", "tools", "events", "callbacks", "interceptors",
+		"commands", "resources", "engines", "providers", "capabilities", "roles", "uiSlots", "assistantPolicy", "limits",
 	}
 )
 

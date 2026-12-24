@@ -32,6 +32,7 @@ func (a *app) wireSidebarHosts() {
 			sidebarrail.BuildSessionTreeNodesFor(s, &a.sidebar.rail, kp, sourceKind, cid, nodes, roots, drag, now)
 		},
 		CleanupDeletedSessions:       a.sessions.CleanupDeletedSessions,
+		ExportSessionDiagnostic:      a.sessions.ExportSessionDiagnostic,
 		ExportSessionMarkdown:        a.sessions.ExportSessionMarkdown,
 		ExportSessionSQLite:          a.sessions.ExportSessionSQLite,
 		ForgetSessionScratchAsync:    bindVar1(s, sessionops.ForgetSessionScratchAsync),

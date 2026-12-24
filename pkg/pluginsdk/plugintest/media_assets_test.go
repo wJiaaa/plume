@@ -14,10 +14,10 @@ import (
 )
 
 func TestFakeHostMediaAssetsQueryLineageAndScopes(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{
+	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.gallery-headless",
 		Version: "1.0.0",
-		API:     pluginapi.V2_11Range,
+		API:     pluginapi.V2_13Range,
 	})
 
 	if err := srv.OnUIRPC(func(ctx context.Context, req pluginapi.UIRPCRequest, host *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
@@ -300,10 +300,10 @@ func TestFakeHostMediaAssetsQueryLineageAndScopes(t *testing.T) {
 }
 
 func TestFakeHostFilesExportRevealCustomHandlerAndListMeta(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{
+	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.reveal-hook",
 		Version: "1.0.0",
-		API:     pluginapi.V2_11Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Tool("probe", emptyObjSchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		refs, err := run.Media().List(ctx)

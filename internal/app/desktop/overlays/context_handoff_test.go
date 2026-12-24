@@ -195,3 +195,123 @@ func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
 	}
 	assertReactiveClean(t, tester)
 }
+
+func TestContextPopoverActualRequestManifestAndLocaleSwitch(t *testing.T) {
+	a := &state.App{
+		Prefs: state.DefaultPreferences(),
+		Sessions: []session.Summary{
+			{ID: "sess-manifest", Title: "清单测试"},
+		},
+	}
+	a.Prefs.ReduceMotion = "on"
+	win := a.MainWindow()
+	ps := win.EnsurePane(a.ActivePane())
+	ps.Pane.SessionID = "sess-manifest"
+	ps.ContextOpen = true
+
+	usage := state.ContextUsageInfo{
+		UsedTokens:  36000,
+		WindowTotal: 128000,
+		Ratio:       0.28,
+		Measured:    true,
+		CacheRead:   14000,
+		Input:       4000,
+	}
+	manifest := state.ContextManifestInfo{
+		SessionID:         "sess-manifest",
+		TurnID:            "turn-42",
+		StepIndex:         2,
+		Epoch:             3,
+		PersonaPresetID:   "coding",
+		RoleID:            "code-reviewer",
+		PersonaPolicy:     "inherit",
+		EffectiveReadOnly: true,
+		ReadOnlyReasons:   []string{"plan", "policy", "isolation", "inherited"},
+		DirectToolCount:   7,
+		DeferredToolCount: 19,
+		Segments: []state.ContextManifestSegment{
+			{ID: "s0.charter", Layer: "S0_charter", Tokens: 1200},
+			{ID: "s1.role", Layer: "S1_persona_role", Tokens: 650},
+			{ID: "s2.ws", Layer: "S2_workspace_project", Tokens: 900},
+			{ID: "s3.mem", Layer: "S3_knowledge_index", Tokens: 1400},
+			{ID: "h2.ev", Layer: "H2_event", Tokens: 320},
+		},
+		TrimmedSegmentIDs:     []string{"plugin.notes", "memory.extra"},
+		LastRebuildCause:      session.AttrCausePromptChanged,
+		LastDivergedSegmentID: "s3.mem",
+		LastCacheMetricsAvail: true,
+	}
+
+	h := &Host{
+		SessionActionsHost: SessionActionsHost{
+			ContextUsageForSession:    func(string) (state.ContextUsageInfo, bool) { return usage, true },
+			ContextManifestForSession: func(string) (state.ContextManifestInfo, bool) { return manifest, true },
+		},
+	}
+	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+
+	tester := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:   "ctx-anchor-manifest",
+				Label: func() string { return "ctx" },
+				Ref:   &ps.Pane.ContextBtnHandle,
+				ExtraStyle: []s.Attr{
+					s.Position(s.Absolute), s.Left(300), s.Top(580), s.Width(80), s.Height(28),
+				},
+			})
+			newView(a, h).buildContextPopoverFor(win, ps)
+		})
+	}, 900, 720)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	mZH := locales.In("zh-Hans")
+	wantZH := []string{
+		mZH.ContextManifestTitle(),
+		mZH.ContextManifestIdentity(),
+		mZH.PromptPresetCoding() + " · code-reviewer (" + mZH.ContextManifestRolePolicyInherit() + ")",
+		mZH.ContextManifestReadOnlyPlan(),
+		mZH.ContextManifestReadOnlyPolicy(),
+		mZH.ContextManifestReadOnlyIsolation(),
+		mZH.ContextManifestReadOnlyInherited(),
+		mZH.ContextManifestToolsSummary(7, 19),
+		mZH.ContextManifestLayerCharter(),
+		mZH.ContextManifestLayerPersonaRole(),
+		mZH.ContextManifestLayerWorkspace(),
+		mZH.ContextManifestLayerKnowledge(),
+		mZH.ContextManifestLayerEvents(),
+		mZH.ContextManifestTrimmedWarn(2, "plugin.notes, memory.extra"),
+		mZH.ContextManifestRebuildContent("s3.mem"),
+	}
+	for _, want := range wantZH {
+		if !tester.HasText(want) {
+			t.Fatalf("中文上下文清单缺少文案 %q，实际 texts=%q", want, tester.Texts())
+		}
+	}
+
+	// 切换至英文 + 深色主题，断言全部清单文案与原因零重建实时切换。
+	palSig.Set(kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5))
+	tester.SetLocale("en")
+	tester.Frame()
+
+	mEN := locales.In("en")
+	wantEN := []string{
+		mEN.ContextManifestTitle(),
+		mEN.PromptPresetCoding() + " · code-reviewer (" + mEN.ContextManifestRolePolicyInherit() + ")",
+		mEN.ContextManifestReadOnlyPlan(),
+		mEN.ContextManifestToolsSummary(7, 19),
+		mEN.ContextManifestLayerCharter(),
+		mEN.ContextManifestLayerEvents(),
+		mEN.ContextManifestTrimmedWarn(2, "plugin.notes, memory.extra"),
+		mEN.ContextManifestRebuildContent("s3.mem"),
+	}
+	for _, want := range wantEN {
+		if !tester.HasText(want) {
+			t.Fatalf("英文上下文清单缺少文案 %q，实际 texts=%q", want, tester.Texts())
+		}
+	}
+	assertReactiveClean(t, tester)
+}

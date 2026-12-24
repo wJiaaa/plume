@@ -302,12 +302,12 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Version != DefaultVersion {
 		t.Fatalf("unexpected default manifest header: %+v", m)
 	}
-	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	wantAPI := pluginapi.V2_13Range
 	if m.API != wantAPI || m.Runtime != pluginapi.RuntimeNativeBin || m.Activation.Mode != pluginapi.ActivationOnDemand {
 		t.Fatalf("unexpected api/runtime/activation: api=%+v rt=%q act=%+v", m.API, m.Runtime, m.Activation)
 	}
-	if m.Observe != pluginapi.StewardObserveAll {
-		t.Fatalf("expected Observe=%q to receive live turn/archive events, got %q", pluginapi.StewardObserveAll, m.Observe)
+	if m.Observe != "" {
+		t.Fatalf("worktree must not declare Observe in v2.13 (uses pure OnHook), got %q", m.Observe)
 	}
 
 	wantCaps := map[pluginapi.Capability]bool{
@@ -332,7 +332,11 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 		pluginapi.EventSessionClosed:   false,
 		pluginapi.EventSessionArchived: false,
 		pluginapi.EventSessionDeleted:  false,
+		pluginapi.EventTurnStarted:     false,
 		pluginapi.EventTurnFinished:    false,
+	}
+	if len(m.Events) != len(wantEvents) {
+		t.Fatalf("expected exactly %d events, got %+v", len(wantEvents), m.Events)
 	}
 	for _, ev := range m.Events {
 		if _, ok := wantEvents[ev]; ok {
@@ -589,8 +593,13 @@ func TestWorktreeLifecycleRunningArchivedAndStructuredMergeSyncToasts(t *testing
 
 	// 1. turn.started / turn.finished / session.archived 同步缓存态并下发带 running/archived 的 worktree.changed。
 	mark := len(h.PublishedUIs())
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{Event: "turn.started", SessionID: "s-live"}); err != nil {
-		t.Fatalf("EmitSessionEvent turn.started: %v", err)
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-live-start",
+		SessionID: "s-live",
+		TurnID:    "t-live-1",
+	}); err != nil {
+		t.Fatalf("EmitHook turn.started: %v", err)
 	}
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventSessionArchived,

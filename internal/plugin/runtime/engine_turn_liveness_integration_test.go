@@ -152,7 +152,7 @@ func setupSDKEngineHost(
 		ID:              pluginID,
 		Version:         "1.0.0",
 		DisplayName:     pluginID,
-		API:             pluginapi.V2_3Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts:       map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binBytes))}},
 		Engines:         []pluginapi.EngineDecl{{ID: engineID, DisplayName: "SDK Demo Engine"}},
@@ -189,7 +189,7 @@ func TestHostStartEngineTurnSilentSurvivalCallerAbortNoBreakerAndPingLiveness(t 
 	releaseSilent := make(chan struct{})
 
 	newServer := func() *pluginsdk.Server {
-		srv := pluginsdk.New(pluginapi.Identity{ID: pluginID, Version: "1.0.0", API: pluginapi.V2_3Range})
+		srv := pluginsdk.New(pluginapi.Identity{ID: pluginID, Version: "1.0.0", API: pluginapi.V2_13Range})
 		if err := srv.Engine(engineID, pluginsdk.EngineHandler{
 			ListModels: func(_ context.Context, _ pluginapi.EngineModelsRequest, _ *pluginsdk.Host) (pluginapi.EngineModelsResponse, error) {
 				return pluginapi.EngineModelsResponse{Models: []pluginapi.EngineModel{{ModelID: "m1", Name: "M1"}}}, nil

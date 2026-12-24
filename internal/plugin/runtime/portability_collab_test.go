@@ -102,7 +102,7 @@ func main() {
 	srv, _ := %s.NewServer(pluginapi.Identity{
 		ID:      "%s",
 		Version: "2.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -239,10 +239,16 @@ func newCollabTriadHarness(
 			return nil
 		},
 		StartTurn: func(_ context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
+			turnID := "turn-sub-" + req.SessionID
+			h.deliveryCoord.BeginTurn(req.SessionID, turnID, delivery.TurnCause{
+				By:       delivery.CauseLaunch,
+				SourceID: req.ParentSessionID,
+				PluginID: spawnsession.PluginID,
+			})
 			h.mu.Lock()
 			h.startedTurns = append(h.startedTurns, req)
 			h.mu.Unlock()
-			return "turn-sub-" + req.SessionID, nil
+			return turnID, nil
 		},
 	})
 
@@ -358,21 +364,21 @@ func (h *collabTriadHarness) hasSyncedQueueID(queueItemID string) bool {
 func (h *collabTriadHarness) registerBuiltinCollabTriad(t *testing.T) {
 	t.Helper()
 	spawnM, spawnRun := spawnsession.ContractSpec(pluginapi.Identity{
-		ID: spawnsession.PluginID, Version: "1.0.0", API: pluginapi.V2_2Range,
+		ID: spawnsession.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
 	})
 	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest: spawnM, RunStream: spawnRun,
 	}), "register builtin plume.spawn-session@1.0.0")
 
 	sideM, sideRun := sidechat.ContractSpec(pluginapi.Identity{
-		ID: sidechat.PluginID, Version: "1.0.0", API: pluginapi.V2_2Range,
+		ID: sidechat.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
 	})
 	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest: sideM, RunStream: sideRun,
 	}), "register builtin plume.side-chat@1.0.0")
 
 	subM, subRun := subagents.ContractSpec(pluginapi.Identity{
-		ID: subagents.PluginID, Version: "1.0.0", API: pluginapi.V2_2Range,
+		ID: subagents.PluginID, Version: "1.0.0", API: pluginapi.V2_13Range,
 	})
 	e2eMust(t, h.rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest: subM, RunStream: subRun,
@@ -388,14 +394,14 @@ func installCollabTriadMarketPackages(
 ) {
 	t.Helper()
 	_, rawSpawnM := spawnsession.NewServer(pluginapi.Identity{
-		ID: spawnsession.PluginID, Version: version, API: pluginapi.V2_2Range,
+		ID: spawnsession.PluginID, Version: version, API: pluginapi.V2_13Range,
 	})
 	assertExternalEmptyMountableRejected(t, rawSpawnM)
 	spawnM, spawnUI := attachPortableStubHTMLSlots(rawSpawnM)
 	installOfficialSignedPlumePlugin(t, pluginsDir, spawnM, bins.spawn.bytes, bins.spawn.sha, spawnUI, keyID, priv)
 
 	_, rawSideM := sidechat.NewServer(pluginapi.Identity{
-		ID: sidechat.PluginID, Version: version, API: pluginapi.V2_2Range,
+		ID: sidechat.PluginID, Version: version, API: pluginapi.V2_13Range,
 	})
 	var sideMulti bool
 	for _, sl := range rawSideM.UISlots {
@@ -411,7 +417,7 @@ func installCollabTriadMarketPackages(
 	installOfficialSignedPlumePlugin(t, pluginsDir, sideM, bins.side.bytes, bins.side.sha, sideUI, keyID, priv)
 
 	_, rawSubM := subagents.NewServer(pluginapi.Identity{
-		ID: subagents.PluginID, Version: version, API: pluginapi.V2_2Range,
+		ID: subagents.PluginID, Version: version, API: pluginapi.V2_13Range,
 	})
 	assertExternalEmptyMountableRejected(t, rawSubM)
 	subM, subUI := attachPortableStubHTMLSlots(rawSubM)
@@ -562,17 +568,30 @@ func verifySpawnSessionFlow(
 		t.Fatalf("[%s] worktree store mismatch: hasWT=%v rec=%+v wantBranch=%s", phaseTag, hasWT, wtRec, approveResp.WorktreeBranch)
 	}
 
-	// 写入派生会话最终回复并触发 turn.finished，验证自动回传经 report_back 直达源会话 CollabHub SpawnedReportItem。
+	// 写入派生会话最终回复并触发宿主轮末 FinishTurn 直判与 turn.finished 事件，验证自动回传直达源会话 CollabHub SpawnedReportItem。
 	marker := "spawn-report-marker-" + phaseTag
+	replyText := "Isolated worktree finished cleanly: " + marker
 	e2eMust(t, h.store.Append(ctx, childSID, llm.Message{
 		Role:    llm.RoleAssistant,
-		Content: []llm.Content{{Type: "text", Text: "Isolated worktree finished cleanly: " + marker}},
+		Content: []llm.Content{{Type: "text", Text: replyText}},
 	}), "append spawned assistant message")
+
+	spawnTurnID := "turn-sub-" + childSID
+	repRes := h.deliveryCoord.FinishTurn(ctx, delivery.FinishedTurn{
+		SessionID: childSID,
+		TurnID:    spawnTurnID,
+		Outcome:   "completed",
+		ReplyText: replyText,
+		Store:     h.store,
+	})
+	if !repRes.Reported || repRes.DestSessionID != parentSID || !repRes.Wake {
+		t.Fatalf("[%s] host FinishTurn did not dispatch spawned report: %+v", phaseTag, repRes)
+	}
 
 	h.rt.PublishLifecycle(ctx, pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		SessionID: childSID,
-		TurnID:    "turn-spawn-" + phaseTag,
+		TurnID:    spawnTurnID,
 		Outcome:   pluginapi.OutcomeCompleted,
 	})
 
@@ -588,10 +607,11 @@ func verifySpawnSessionFlow(
 			t.Fatalf("[%s] timed out waiting for CollabHub OnWake for %s", phaseTag, parentSID)
 		}
 	}
-	batch, hasBatch := h.deliveryCoord.Hub().ConsumeBoundary(parentSID, true, nil, false)
+	batch, hasBatch := h.deliveryCoord.Hub().Claim(parentSID, delivery.ClaimWake, delivery.InboundPolicyModeParity, "auto")
 	if !hasBatch || len(batch.Items) == 0 || batch.Items[0].Spawned == nil {
 		t.Fatalf("[%s] expected spawned report item in CollabHub, got ok=%v batch=%+v", phaseTag, hasBatch, batch)
 	}
+	h.deliveryCoord.Hub().Ack(batch)
 	rep := batch.Items[0].Spawned
 	if rep.SpawnedID != childSID ||
 		rep.OriginID != parentSID ||
@@ -1004,7 +1024,7 @@ func TestPortabilityCollab(t *testing.T) {
 	// 4. 安全对抗：第三方未授权密钥（AllowReservedPlume=false）签名 v3.0.0 冒充三大保留插件及伪造保留命名空间均严格拒载、零进程启动。
 	installCollabTriadMarketPackages(t, h.pluginsDir, bins, "3.0.0", collabTriadThirdPartyKeyID, thirdPartyPriv)
 	_, spoofManifest := spawnsession.NewServer(pluginapi.Identity{
-		ID: collabTriadSpoofID, Version: "3.0.0", API: pluginapi.V2_2Range,
+		ID: collabTriadSpoofID, Version: "3.0.0", API: pluginapi.V2_13Range,
 	})
 	spoofManifest, spoofUI := attachPortableStubHTMLSlots(spoofManifest)
 	installOfficialSignedPlumePlugin(t, h.pluginsDir, spoofManifest, bins.spawn.bytes, bins.spawn.sha, spoofUI, collabTriadThirdPartyKeyID, thirdPartyPriv)

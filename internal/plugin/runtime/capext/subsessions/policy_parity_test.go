@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 )
 
@@ -44,7 +45,7 @@ func TestNormalizeLaunchPolicyMatrix(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := NormalizeLaunchPolicy(tc.caller, tc.perm, tc.scope)
+			got, err := NormalizeLaunchPolicy(tc.caller, tc.perm, tc.scope, "")
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got policy %+v", got)
@@ -74,7 +75,7 @@ func TestLaunchAndStartPolicyParity(t *testing.T) {
 	})
 
 	// 1. Launch + StartTurn 应与 Start 一样持久化规整后的 PermissionMode 与 ApprovalScope，并把 PermissionMode 透传给 StartTurn。
-	pol1, err := NormalizeLaunchPolicy("plume.bots", " AUTO ", "bots:g1")
+	pol1, err := NormalizeLaunchPolicy("plume.bots", " AUTO ", "bots:g1", "")
 	if err != nil {
 		t.Fatalf("NormalizeLaunchPolicy: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestLaunchAndStartPolicyParity(t *testing.T) {
 	}
 
 	// 2. Start 收紧档位并更新作用域时，遵循同一规整语义并先落库再开轮。
-	pol2, err := NormalizeLaunchPolicy("plume.bots", " ASK ", "bots:g2")
+	pol2, err := NormalizeLaunchPolicy("plume.bots", " ASK ", "bots:g2", "")
 	if err != nil {
 		t.Fatalf("NormalizeLaunchPolicy #2: %v", err)
 	}
@@ -146,11 +147,11 @@ func TestApplyLaunchPolicyFailsClosedAndBlocksStartTurn(t *testing.T) {
 	ctx := context.Background()
 
 	// 1. 跨插件相同原始共享域必须严格隔离到各自命名空间。
-	pA, err := NormalizeLaunchPolicy("plume.bots", "ask", "shared")
+	pA, err := NormalizeLaunchPolicy("plume.bots", "ask", "shared", "")
 	if err != nil {
 		t.Fatalf("NormalizeLaunchPolicy A: %v", err)
 	}
-	pB, err := NormalizeLaunchPolicy("plume.subagents", "ask", "shared")
+	pB, err := NormalizeLaunchPolicy("plume.subagents", "ask", "shared", "")
 	if err != nil {
 		t.Fatalf("NormalizeLaunchPolicy B: %v", err)
 	}
@@ -209,16 +210,17 @@ func TestReadOnlyRolePolicyStripsQualifiedLSPRename(t *testing.T) {
 		t.Fatal("qualified lsp and symbol must be classified as known read-only tools")
 	}
 
+	rawAllow := []string{
+		"read",
+		"com.plumeai.code-index/lsp",
+		"com.plumeai.code-index/symbol",
+		"lsp_rename",
+		"com.plumeai.code-index/lsp_rename",
+	}
 	policy := buildRoleToolPolicy(context.Background(), "sess-ro-1", pluginapi.SubsessionLaunchRequest{
-		Role:     "explore",
-		ReadOnly: true,
-		ToolAllowlist: []string{
-			"read",
-			"com.plumeai.code-index/lsp",
-			"com.plumeai.code-index/symbol",
-			"lsp_rename",
-			"com.plumeai.code-index/lsp_rename",
-		},
+		Role:          "explore",
+		ReadOnly:      true,
+		ToolAllowlist: &rawAllow,
 	})
 	want := []string{
 		"read",
@@ -227,5 +229,221 @@ func TestReadOnlyRolePolicyStripsQualifiedLSPRename(t *testing.T) {
 	}
 	if !slices.Equal(policy.ToolAllowlist, want) {
 		t.Fatalf("read-only buildRoleToolPolicy allowlist = %v, want %v", policy.ToolAllowlist, want)
+	}
+
+	emptyAllow := []string{}
+	emptyPolicy := buildRoleToolPolicy(context.Background(), "sess-deny-all", pluginapi.SubsessionLaunchRequest{
+		Role:          "locked",
+		ToolAllowlist: &emptyAllow,
+	})
+	if !emptyPolicy.StrictAllowlist || emptyPolicy.ToolAllowlist == nil || len(emptyPolicy.ToolAllowlist) != 0 {
+		t.Fatalf("explicit empty ToolAllowlist must produce StrictAllowlist=true and non-nil empty slice, got %+v", emptyPolicy)
+	}
+	unrestricted := buildRoleToolPolicy(context.Background(), "sess-open", pluginapi.SubsessionLaunchRequest{
+		Role:          "open",
+		ToolAllowlist: nil,
+	})
+	if unrestricted.StrictAllowlist || unrestricted.ToolAllowlist != nil {
+		t.Fatalf("nil ToolAllowlist must remain non-strict, got %+v", unrestricted)
+	}
+}
+
+func TestPluginLaunchRejectsAcceptPolicy(t *testing.T) {
+	ctx := context.Background()
+	store := openParityStore(t)
+
+	// 1. 插件声明 accept 一律以 CodePermissionDenied 硬拒，未知值返回 CodeInvalidArgument。
+	if _, err := NormalizeLaunchPolicy("plume.bots", "auto", "g1", "accept"); err == nil {
+		t.Fatal("NormalizeLaunchPolicy must reject accept")
+	} else {
+		var perr *pluginapi.Error
+		if !errors.As(err, &perr) || perr.Code != pluginapi.CodePermissionDenied {
+			t.Fatalf("expected CodePermissionDenied for accept, got %v", err)
+		}
+	}
+	if _, err := NormalizePluginPeerInbound("ACCEPT"); err == nil {
+		t.Fatal("NormalizePluginPeerInbound must reject ACCEPT")
+	}
+	if _, err := NormalizePluginPeerInbound("wildcard"); err == nil {
+		t.Fatal("NormalizePluginPeerInbound must reject unknown policy")
+	} else {
+		var perr *pluginapi.Error
+		if !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
+			t.Fatalf("expected CodeInvalidArgument for unknown policy, got %v", err)
+		}
+	}
+
+	startCalls := 0
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		Store: store,
+		StartTurn: func(_ context.Context, _ SubsessionTurnRequest) (string, error) {
+			startCalls++
+			return "turn-ok", nil
+		},
+	})
+
+	// 2. Launch 携带 PeerInbound="accept" 必须拒绝且零孤儿会话。
+	if _, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{
+		CWD:         "/repo/app",
+		Owner:       "plume.bots",
+		Title:       "Bad Bot",
+		PeerInbound: "accept",
+	}); err == nil {
+		t.Fatal("Coordinator.Launch must reject PeerInbound=accept")
+	}
+	if all, _ := store.List(ctx); len(all) != 0 {
+		t.Fatalf("rejected Launch must leave 0 sessions, got %d", len(all))
+	}
+
+	// 3. Launch 携带合法 mode_parity 落库成功；Start 尝试提宽为 accept 被拒且不触发开轮，收紧为 refuse 成功落库。
+	launched, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{
+		CWD:         "/repo/app",
+		Owner:       "plume.bots",
+		Title:       "OptIn Bot",
+		PeerInbound: "mode_parity",
+	})
+	if err != nil {
+		t.Fatalf("Launch mode_parity failed: %v", err)
+	}
+	sum, err := store.Get(ctx, launched.SessionID)
+	if err != nil || sum.PeerInbound != "mode_parity" {
+		t.Fatalf("expected persisted PeerInbound=mode_parity, got sum=%+v err=%v", sum, err)
+	}
+	if _, err := coord.Start(ctx, pluginapi.SubsessionStartRequest{
+		SessionID:   launched.SessionID,
+		Prompt:      "try loosen",
+		PeerInbound: "accept",
+	}); err == nil {
+		t.Fatal("Coordinator.Start must reject PeerInbound=accept")
+	}
+	if startCalls != 0 {
+		t.Fatalf("StartTurn must not execute when PeerInbound=accept is rejected, got %d", startCalls)
+	}
+	if _, err := coord.Start(ctx, pluginapi.SubsessionStartRequest{
+		SessionID:   launched.SessionID,
+		Prompt:      "tighten to refuse",
+		PeerInbound: "refuse",
+	}); err != nil {
+		t.Fatalf("Start refuse failed: %v", err)
+	}
+	sum2, err := store.Get(ctx, launched.SessionID)
+	if err != nil || sum2.PeerInbound != "refuse" {
+		t.Fatalf("expected persisted PeerInbound=refuse, got sum=%+v err=%v", sum2, err)
+	}
+}
+
+func TestSubagentAISteerNeverPromotesCauseHuman(t *testing.T) {
+	ctx := context.Background()
+	store := openParityStore(t)
+	parent, err := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", CWD: "/repo", Title: "Parent"})
+	if err != nil {
+		t.Fatalf("create parent: %v", err)
+	}
+	child, err := store.CreateWithOptions(ctx, session.CreateOptions{ParentID: parent.ID, Owner: "plume.subagents", Title: "Child"})
+	if err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+
+	ledger := delivery.NewTaskLedger()
+	if err := ledger.Upsert(delivery.TaskRecord{
+		ID:              "sa-steer-1",
+		ParentSessionID: parent.ID,
+		ChildSessionID:  child.ID,
+		Owner:           "plume.subagents",
+		State:           delivery.TaskRunning,
+		ResultText:      "stale-result-from-prev-turn",
+	}); err != nil {
+		t.Fatalf("upsert task: %v", err)
+	}
+	causes := delivery.NewCauseTracker()
+	causes.Begin(child.ID, "turn-child-1", delivery.TurnCause{By: delivery.CauseLaunch, SourceID: parent.ID, PluginID: "plume.subagents"})
+
+	waitingApproval := false
+	steerIdleFallback := false
+	var (
+		gotSteerReqs []SubsessionSteerRequest
+		startTurns   []SubsessionTurnRequest
+		sawCleanTask bool
+	)
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		Store:        store,
+		TaskLedger:   ledger,
+		CauseTracker: causes,
+		IsWaitingApproval: func(_ context.Context, sid string) bool {
+			return sid == child.ID && waitingApproval
+		},
+		SteerTurn: func(_ context.Context, req SubsessionSteerRequest) (bool, string, error) {
+			gotSteerReqs = append(gotSteerReqs, req)
+			if steerIdleFallback {
+				return false, "", nil
+			}
+			return true, "turn-child-1", nil
+		},
+		StartTurn: func(_ context.Context, req SubsessionTurnRequest) (string, error) {
+			startTurns = append(startTurns, req)
+			if rec, ok := ledger.Get(req.TaskID); ok {
+				sawCleanTask = rec.State == delivery.TaskRunning && rec.ResultText == "" && rec.Error == ""
+			}
+			return "turn-child-2", nil
+		},
+	})
+
+	// 1. 正常运行中插话：走 SteerTurn、返回 Steered=true、绝不升格 CauseHuman 且不重开新轮。
+	steerCtx := WithCollabCallerPlugin(ctx, "plume.subagents")
+	res, err := coord.Start(steerCtx, pluginapi.SubsessionStartRequest{
+		SessionID: child.ID,
+		TaskID:    "sa-steer-1",
+		Prompt:    "focus on auth handler",
+		Steer:     true,
+	})
+	if err != nil || !res.Steered || res.TurnID != "turn-child-1" {
+		t.Fatalf("expected steered=true on running child, got res=%+v err=%v", res, err)
+	}
+	if len(gotSteerReqs) != 1 || gotSteerReqs[0].ParentSessionID != parent.ID || len(startTurns) != 0 {
+		t.Fatalf("unexpected steer/start calls: steer=%+v start=%+v", gotSteerReqs, startTurns)
+	}
+	if c, ok := causes.Current(child.ID); !ok || c.By != delivery.CauseLaunch || causes.CanAutoSpawn(child.ID) {
+		t.Fatalf("AI steer must preserve CauseLaunch and never promote to CauseHuman, got cause=%+v canAutoSpawn=%v", c, causes.CanAutoSpawn(child.ID))
+	}
+
+	// 2. 卡人工审批态同时阻断 Start(Steer:true) 与父 AI stop_subagent CancelTask。
+	waitingApproval = true
+	if _, err := coord.Start(steerCtx, pluginapi.SubsessionStartRequest{
+		SessionID: child.ID,
+		TaskID:    "sa-steer-1",
+		Prompt:    "blocked while waiting approval",
+		Steer:     true,
+	}); err == nil {
+		t.Fatal("Start(Steer:true) must fail when child is waiting for human approval")
+	}
+	if _, err := coord.CancelTask(steerCtx, pluginapi.SubsessionCancelTaskRequest{
+		TaskID:          "sa-steer-1",
+		ParentSessionID: parent.ID,
+		ChildSessionID:  child.ID,
+		Reason:          "stopped_by_parent",
+		StopSession:     true,
+	}); err == nil {
+		t.Fatal("CancelTask(stopped_by_parent) must fail when child is waiting for human approval")
+	}
+	if rec, ok := ledger.Get("sa-steer-1"); !ok || rec.State != delivery.TaskRunning {
+		t.Fatalf("rejected stop must leave task running, got ok=%v rec=%+v", ok, rec)
+	}
+
+	// 3. 送达瞬间子会话已落回空闲且任务已终态：无缝退化为普通 resume，且在 StartTurn 前已由 BeginResume 清空旧 ResultText。
+	waitingApproval = false
+	steerIdleFallback = true
+	if rec, ok := ledger.Get("sa-steer-1"); ok {
+		rec.State = delivery.TaskDone
+		rec.ResultText = "stale-prev-answer"
+		_ = ledger.Upsert(rec)
+	}
+	resFallback, err := coord.Start(steerCtx, pluginapi.SubsessionStartRequest{
+		SessionID: child.ID,
+		TaskID:    "sa-steer-1",
+		Prompt:    "follow-up after finish race",
+		Steer:     true,
+	})
+	if err != nil || resFallback.Steered || resFallback.TurnID != "turn-child-2" || !sawCleanTask {
+		t.Fatalf("expected seamless idle fallback with BeginResume clearing stale result, res=%+v sawClean=%v err=%v", resFallback, sawCleanTask, err)
 	}
 }

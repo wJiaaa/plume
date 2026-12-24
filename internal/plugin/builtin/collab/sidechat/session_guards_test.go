@@ -387,25 +387,33 @@ func TestPlanModeReadOnlyInterceptAndToolGuard(t *testing.T) {
 	checkTool("bash", map[string]any{"command": "git status && ls -la"}, false)
 	checkTool("read_file", map[string]any{"path": "a.go"}, false)
 	checkTool(ToolReadMainChat, map[string]any{"start": "latest"}, false)
+	checkTool(PluginID+"/"+ToolReadMainChat, map[string]any{"start": "latest"}, false)
 	checkTool(ToolControlMain, map[string]any{"action": "status"}, false)
+	checkTool(PluginID+"/"+ToolControlMain, map[string]any{"action": "status"}, false)
 	checkTool(ToolControlMain, map[string]any{"action": "pause"}, true)
+	checkTool(PluginID+"/"+ToolControlMain, map[string]any{"action": "pause"}, true)
 	checkTool(ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": false}, false)
+	checkTool(PluginID+"/"+ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": false}, false)
 	checkTool(ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": true}, true)
+	checkTool(PluginID+"/"+ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": true}, true)
+	checkTool("other.plugin/"+ToolDispatchTask, map[string]any{"title": "t", "instruction": "i", "direct": false}, true)
 
-	// 3. 父会话退出 Plan Mode 后，sidechat:readonly_sync 仅在 RemoveSections 中不再重新 Add。
+	// 3. 父会话退出 Plan Mode 后，sidechat.readonly_sync 仅在 Remove 中不再重新 Upsert。
 	env.mu.Lock()
 	p = env.sessions["parent-1"]
 	p.PlanMode = false
 	env.sessions["parent-1"] = p
 	env.mu.Unlock()
-	var patch modelContextPatch
 	ctxOff, _ := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook: pluginapi.InterceptModelContext, Phase: pluginapi.PhaseBefore, SessionID: "side-1", Payload: json.RawMessage(`{}`),
 	})
-	_ = json.Unmarshal(ctxOff.Patch, &patch)
-	for _, sec := range patch.AddSections {
-		if sec.ID == sectionReadOnlyID {
-			t.Fatalf("readonly_sync must not be added when parent Plan Mode is off: %+v", patch)
+	patch, err := pluginapi.DecodeModelContextPatch(ctxOff.Patch)
+	if err != nil {
+		t.Fatalf("decode ctxOff patch failed: %v", err)
+	}
+	for _, c := range patch.Upsert {
+		if c.Key == sectionReadOnlyID {
+			t.Fatalf("readonly_sync must not be upserted when parent Plan Mode is off: %+v", patch)
 		}
 	}
 	checkTool("edit_file", map[string]any{"path": "a.go"}, false)

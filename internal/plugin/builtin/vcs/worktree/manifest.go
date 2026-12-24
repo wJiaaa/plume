@@ -68,7 +68,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }
@@ -84,7 +84,6 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Icon:            "git-fork",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
-		Observe:         pluginapi.StewardObserveAll,
 		Activation: pluginapi.ActivationSpec{
 			Mode:   pluginapi.ActivationOnDemand,
 			Reason: "Activate when worktree settings, composer chips, session events, or delete notes are invoked",
@@ -112,7 +111,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			pluginapi.EventSessionClosed,
 			pluginapi.EventSessionArchived,
 			pluginapi.EventSessionDeleted,
-			pluginapi.EventSessionStopped,
+			pluginapi.EventTurnStarted,
 			pluginapi.EventTurnFinished,
 		},
 		UISlots: []pluginapi.UISlotDecl{

@@ -349,3 +349,117 @@ func shiftedContextStatementOn(ctx context.Context, rw *sqlitedb.DB, sessionID s
 		Args: []any{string(body), sessionID},
 	}, nil
 }
+
+// BumpContextPolicy 原子递增策略修订号；tighten=true（策略收紧/隔离变更）时同时递增 Epoch 并置外部引擎待重置。
+func (s *Store) BumpContextPolicy(ctx context.Context, sessionID string, tighten bool) (ContextState, error) {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
+		return ContextState{}, nil
+	}
+	var out ContextState
+	err := s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
+		cur.State.PolicyRevision++
+		if tighten {
+			cur.State.Epoch++
+			if !cur.EngineBinding.IsZero() {
+				cur.EngineBinding.PendingReset = true
+			}
+		}
+		out = cur.State
+	})
+	return out, err
+}
+
+// BumpContextEpoch 原子递增上下文 Epoch，并按需标记已绑定的外部执行引擎需开干净新会话重置。
+func (s *Store) BumpContextEpoch(ctx context.Context, sessionID string, markEngineReset bool) (ContextState, error) {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
+		return ContextState{}, nil
+	}
+	var out ContextState
+	err := s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
+		cur.State.Epoch++
+		if markEngineReset && !cur.EngineBinding.IsZero() {
+			cur.EngineBinding.PendingReset = true
+		}
+		out = cur.State
+	})
+	return out, err
+}
+
+// MarkEnginePendingReset 在外部引擎执行重置前持久化 PendingReset=true，确保重启或中途失败后下一轮必重试干净重置。
+func (s *Store) MarkEnginePendingReset(ctx context.Context, sessionID, engineID, instanceGen string) (EngineBinding, error) {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
+		return EngineBinding{}, nil
+	}
+	var out EngineBinding
+	err := s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
+		if cur.EngineBinding == nil {
+			cur.EngineBinding = &EngineBinding{}
+		}
+		if id := strings.TrimSpace(engineID); id != "" {
+			cur.EngineBinding.EngineID = id
+		}
+		if gen := strings.TrimSpace(instanceGen); gen != "" {
+			cur.EngineBinding.InstanceGeneration = gen
+		}
+		cur.EngineBinding.PendingReset = true
+		out = *cur.EngineBinding
+	})
+	return out, err
+}
+
+// ConfirmEngineBinding 仅在外部引擎确认受理干净会话后落盘绑定并清除 PendingReset；
+// 若在途期间会话 Epoch 已被并发撤销推进，则保留 PendingReset=true 绝不提前放行。
+func (s *Store) ConfirmEngineBinding(ctx context.Context, sessionID, engineID, instanceGen string, contextEpoch uint64) (EngineBinding, error) {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
+		return EngineBinding{}, nil
+	}
+	var out EngineBinding
+	err := s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
+		if cur.EngineBinding == nil {
+			cur.EngineBinding = &EngineBinding{}
+		}
+		if id := strings.TrimSpace(engineID); id != "" {
+			cur.EngineBinding.EngineID = id
+		}
+		cur.EngineBinding.InstanceGeneration = strings.TrimSpace(instanceGen)
+		cur.EngineBinding.ContextEpoch = contextEpoch
+		cur.EngineBinding.PendingReset = contextEpoch < cur.State.Epoch
+		out = *cur.EngineBinding
+	})
+	return out, err
+}
+
+// RevokeContextPrivacy 原子推进隐私撤销代际与上下文 Epoch、标记外部引擎待重置，并通过 Views 视图遮蔽已撤销工具结果，
+// 确保在途旧世代计划被 RequestGate 拦截且后续请求立即停止携带已撤销内容。
+func (s *Store) RevokeContextPrivacy(ctx context.Context, sessionID string, toolUseIDs []string, maskNote string) error {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	note := strings.TrimSpace(maskNote)
+	if note == "" {
+		note = "[privacy revoked]"
+	}
+	return s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
+		cur.State.RevocationGen++
+		cur.State.Epoch++
+		cur.State.PolicyRevision++
+		if !cur.EngineBinding.IsZero() {
+			cur.EngineBinding.PendingReset = true
+		}
+		var masked bool
+		for _, rawID := range toolUseIDs {
+			id := strings.TrimSpace(rawID)
+			if id == "" {
+				continue
+			}
+			if cur.Views == nil {
+				cur.Views = map[string][]string{}
+			}
+			cur.Views[id] = []string{note}
+			masked = true
+		}
+		if masked {
+			cur.ViewsAt = time.Now().UnixMilli()
+		}
+	})
+}

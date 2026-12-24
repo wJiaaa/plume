@@ -23,6 +23,7 @@ type Host struct {
 	AllDisplayProviders          func() []llm.ProviderConfig
 	BuildSessionTreeNodes        func(keyPrefix, sourceKind, containerID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time)
 	CleanupDeletedSessions       func(ids []string, settled map[string]bool)
+	ExportSessionDiagnostic      func(sessionID string)
 	ExportSessionMarkdown        func(sessionID string)
 	ExportSessionSQLite          func(sessionID string)
 	ForgetSessionScratchAsync    func(ids ...string)

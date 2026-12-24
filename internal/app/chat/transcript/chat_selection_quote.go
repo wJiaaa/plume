@@ -76,8 +76,40 @@ func (a *view) buildSelectionQuotePopoverFor(
 		func() string { return selectedFrom },
 		func() float32 { return kit.ScrollY(a.app.TranscriptViewportFor(cp, view).ScrollState) },
 		nil,
+		nil,
 		theme.Reader(),
 	)
+}
+
+func forwardQuoteOverlayScroll(listEl *ui.ListElement[state.TranscriptItem, string], scrollSt *ui.ScrollState) func(ui.ScrollEvent) bool {
+	return func(ev ui.ScrollEvent) bool {
+		if scrollSt == nil || listEl == nil || !listEl.Valid() {
+			return false
+		}
+		if ev.DY == 0 || ev.Mods&(ui.Ctrl|ui.Cmd) != 0 || (ev.Mods&ui.Shift != 0 && ev.DX == 0) {
+			return false
+		}
+		dx, dy := ev.DX, ev.DY
+		if dx < 0 {
+			dx = -dx
+		}
+		if dy < 0 {
+			dy = -dy
+		}
+		if dx > dy {
+			return false
+		}
+		curY, maxY := ui.Untrack(scrollSt.Y), ui.Untrack(scrollSt.MaxY)
+		nextY := min(maxY, max(float32(0), curY+ev.DY))
+		if nextY == curY {
+			return false
+		}
+		if ev.DY < 0 {
+			listEl.HoldPlace()
+		}
+		listEl.Element.ScrollTo(ui.Untrack(scrollSt.X), nextY)
+		return true
+	}
 }
 
 // buildSelectionQuoteHostFor 常驻挂载选区浮条宿主：仅在可见性/上下翻转/插件项变更时重挂，滚动期间 s.Left/s.Top 响应式跟随零重建。
@@ -103,6 +135,7 @@ func (a *view) buildSelectionQuoteHostFor(
 		focusedFrom.Get,
 		scrollSt.Y,
 		quoteTick,
+		forwardQuoteOverlayScroll(listEl, scrollSt),
 		pal,
 	)
 }
@@ -115,6 +148,7 @@ func (a *view) buildSelectionQuoteHostCore(
 	readQuote, readFrom func() string,
 	readScrollY func() float32,
 	quoteTick *ui.Signal[uint64],
+	onCardScroll func(ui.ScrollEvent) bool,
 	pal ui.Reader[theme.Palette],
 ) {
 	vp := a.app.TranscriptViewportFor(cp, view)
@@ -289,6 +323,10 @@ func (a *view) buildSelectionQuoteHostCore(
 						}),
 					).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
 					card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
+					if onCardScroll != nil {
+						// 因为选区浮条挂在独立 Overlay 层，不在列表父子链中，所以手动透传竖向滚轮以免阻断双指滚动。
+						card.OnScroll(onCardScroll)
+					}
 					card.OverlayShortcut(0, ui.KeyEscape, dismiss)
 					ui.AfterFrame(func() {
 						if card.Valid() {

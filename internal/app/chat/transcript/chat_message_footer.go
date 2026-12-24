@@ -176,6 +176,11 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 				a.app.RequestRetryConfirmation(paneID(cp), sid)
 			}
 		}
+		var diagAction func()
+		if sid != "" && a.host.ExportSessionDiagnostic != nil {
+			diagSID := sid
+			diagAction = func() { a.host.ExportSessionDiagnostic(diagSID) }
+		}
 		if tk.mode == 2 {
 			ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("fail-card-%d", tk.msgID))).Style(
 				s.Width(s.Fill), s.MaxWidth(560), s.Padding(12, 14), s.Gap(6), s.BorderWidth(1),
@@ -198,6 +203,9 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 							a.focusMainIfPopout(cp)
 						})
 					}
+					if diagAction != nil {
+						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-diag-%d", tk.msgID)), icons.FileArchive, locales.ChatExportDiagnostic, locales.ChatExportDiagnosticTooltip, diagAction)
+					}
 					if continueAction != nil {
 						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-cont-%d", tk.msgID)), icons.Play, locales.ChatContinue, locales.ChatContinueTooltip, continueAction)
 					}
@@ -208,7 +216,12 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 			})
 			return
 		}
-		a.buildResumeRowFor(cp, tk.text, tk.stopReason, tk.msgID, readMsgs, continueAction, retryAction)
+		var resumeDiagAction func()
+		switch tk.stopReason {
+		case session.StopReasonError, session.StopReasonStalled, session.StopReasonMaxTurns, session.StopReasonInterrupted:
+			resumeDiagAction = diagAction
+		}
+		a.buildResumeRowFor(cp, tk.text, tk.stopReason, tk.msgID, readMsgs, continueAction, retryAction, resumeDiagAction)
 	})
 }
 
@@ -284,7 +297,7 @@ func (a *view) buildResumeRowFor(
 	stopReason session.TurnStopReason,
 	msgID int,
 	readMsgs func() locales.Messages,
-	continueAction, retryAction func(),
+	continueAction, retryAction, diagAction func(),
 ) {
 	tone := feedback.NoticeNeutral
 	icon := icons.Pause
@@ -301,28 +314,49 @@ func (a *view) buildResumeRowFor(
 		Compact: true,
 		Inline:  true,
 	}
+	actionCount := 0
+	for _, fn := range []func(){continueAction, retryAction, diagAction} {
+		if fn != nil {
+			actionCount++
+		}
+	}
 	switch {
-	case continueAction != nil && retryAction != nil:
+	case actionCount >= 2:
 		spec.Actions = func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-				action.Button(action.ButtonSpec{
-					Key:     paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)),
-					Label:   func() string { return readMsgs().ChatContinue() },
-					Tooltip: func() string { return readMsgs().ChatContinueTooltip() },
-					Icon:    icons.Play,
-					Tone:    action.ToneOutline,
-					Size:    action.SizeSM,
-					OnClick: continueAction,
-				})
-				action.Button(action.ButtonSpec{
-					Key:     paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)),
-					Label:   func() string { return readMsgs().RetryConfirmButton() },
-					Tooltip: func() string { return readMsgs().ChatRegenerateTooltip() },
-					Icon:    icons.RotateCcw,
-					Tone:    action.ToneGhost,
-					Size:    action.SizeSM,
-					OnClick: retryAction,
-				})
+				if continueAction != nil {
+					action.Button(action.ButtonSpec{
+						Key:     paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)),
+						Label:   func() string { return readMsgs().ChatContinue() },
+						Tooltip: func() string { return readMsgs().ChatContinueTooltip() },
+						Icon:    icons.Play,
+						Tone:    action.ToneOutline,
+						Size:    action.SizeSM,
+						OnClick: continueAction,
+					})
+				}
+				if retryAction != nil {
+					action.Button(action.ButtonSpec{
+						Key:     paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)),
+						Label:   func() string { return readMsgs().RetryConfirmButton() },
+						Tooltip: func() string { return readMsgs().ChatRegenerateTooltip() },
+						Icon:    icons.RotateCcw,
+						Tone:    action.ToneGhost,
+						Size:    action.SizeSM,
+						OnClick: retryAction,
+					})
+				}
+				if diagAction != nil {
+					action.Button(action.ButtonSpec{
+						Key:     paneScopedKey(cp, fmt.Sprintf("resume-diag-%d", msgID)),
+						Label:   func() string { return readMsgs().ChatExportDiagnostic() },
+						Tooltip: func() string { return readMsgs().ChatExportDiagnosticTooltip() },
+						Icon:    icons.FileArchive,
+						Tone:    action.ToneGhost,
+						Size:    action.SizeSM,
+						OnClick: diagAction,
+					})
+				}
 			})
 		}
 	case continueAction != nil:
@@ -335,6 +369,11 @@ func (a *view) buildResumeRowFor(
 		spec.ActionTooltip = func() string { return readMsgs().ChatRegenerateTooltip() }
 		spec.ActionIcon = icons.RotateCcw
 		spec.OnAction = retryAction
+	case diagAction != nil:
+		spec.ActionLabel = func() string { return readMsgs().ChatExportDiagnostic() }
+		spec.ActionTooltip = func() string { return readMsgs().ChatExportDiagnosticTooltip() }
+		spec.ActionIcon = icons.FileArchive
+		spec.OnAction = diagAction
 	}
 	ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
 		feedback.NoticeBar(spec)

@@ -16,6 +16,7 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/state"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/runtime/capext/media"
@@ -72,6 +73,29 @@ func (h *Host) AttachAuthorizedCardMediaImage(v pluginsurface.View, sessionID, m
 	}
 	h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), "", true, attachPaths)
 	return nil
+}
+
+// OpenAuthorizedMediaLightbox 在主线程校验当前会话对 media:// 图片引用的权限与归属后，
+// 于目标窗格所属窗口打开标准看图灯箱；跨会话越权、非图片扩展名或已失效引用静默拒绝并返回 false。
+func (h *Host) OpenAuthorizedMediaLightbox(sessionID, paneID, mediaRef string) bool {
+	if h == nil || h.deps.App == nil {
+		return false
+	}
+	callerSID := cmp.Or(strings.TrimSpace(sessionID), h.activeSessionIDOnUI())
+	canonicalRef, err := media.ValidateClipboardMediaRef(callerSID, mediaRef)
+	if err != nil {
+		return false
+	}
+	objectID, err := h.mediaStoreOnUI().ResolveAuthorizedObject(h.workCtx(), callerSID, canonicalRef)
+	if err != nil || objectID == "" {
+		return false
+	}
+	h.deps.App.OpenImageLightboxFor(paneID, []state.LightboxImage{{
+		Title:      objectID,
+		Path:       objectID,
+		FromBubble: true,
+	}}, 0)
+	return true
 }
 
 // OpenAuthorizedCardMediaInTab 在主线程校验跨会话授权后，尝试于右侧文件预览标签页打开目标图片；不可用时返回 false 供卡片回退灯箱。

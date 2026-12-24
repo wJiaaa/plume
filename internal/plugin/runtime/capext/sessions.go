@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -30,12 +31,14 @@ const (
 	sessMaxApprovedPlanBody = 4000
 )
 
-// SessionWrite 通知宿主对账已提交的会话变更。新建、归档和删除额外携带生命周期收尾所需的目标。
+// SessionWrite 通知宿主对账已提交的会话变更。新建、归档和删除额外携带生命周期收尾所需的目标与删前快照。
 type SessionWrite struct {
-	Created         *session.Summary
-	CreatorPluginID string
-	Archive         *session.ArchiveChange
-	DeletedIDs      []string
+	Created          *session.Summary
+	Updated          *session.Summary
+	CreatorPluginID  string
+	Archive          *session.ArchiveChange
+	DeletedIDs       []string
+	DeletedSnapshots []DeletedSessionSnapshot
 }
 
 func (h *sessionHandler) committed(change SessionWrite) {
@@ -215,7 +218,7 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	}
 	detail := sessionGetDetail{
 		Summary:    sum,
-		IsTopLevel: !sum.IsChild() && !sum.IsSubsession() && sum.SessionKind() == session.SessionKindTop,
+		IsTopLevel: !sum.IsChild() && sum.SessionKind() == session.SessionKindTop,
 	}
 	if sum.UpdatedAt > 0 {
 		detail.UpdatedAtUnix = sum.UpdatedAt / 1000
@@ -223,9 +226,9 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	if pid := strings.TrimSpace(sum.ProjectID); pid != "" && h.deps.SessionOps != nil {
 		detail.ProjectName = resolveSessionProjectName(ctx, h.deps.SessionOps, pid)
 	}
-	if msgs, mErr := store.Messages(ctx, sid); mErr == nil && len(msgs) > 0 {
-		detail.UserUtterances = extractSessionUserUtterances(msgs)
-		if plan, ok := workflow.ExtractLastApprovedPlan(msgs); ok {
+	if recs, mErr := store.Records(ctx, sid); mErr == nil && len(recs) > 0 {
+		detail.UserUtterances = extractSessionUserUtterances(recs)
+		if plan, ok := workflow.ExtractLastApprovedPlanFromRecords(recs); ok {
 			detail.ApprovedPlanTitle = strings.TrimSpace(plan.Title)
 			detail.ApprovedPlanFile = filepath.ToSlash(strings.TrimSpace(plan.File))
 			detail.ApprovedPlanBody = clipSessionTextRunes(strings.TrimSpace(plan.Plan), sessMaxApprovedPlanBody)
@@ -234,6 +237,14 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	}
 	if rec, cErr := store.Context(ctx, sid); cErr == nil {
 		detail.PlanMode = rec.PlanMode
+		if detail.ApprovedPlanBody == "" && len(rec.Compactions) > 0 {
+			if plan, ok := workflow.ParseApprovedPlanMetadata(rec.Compactions[len(rec.Compactions)-1].ApprovedPlan); ok {
+				detail.ApprovedPlanTitle = strings.TrimSpace(plan.Title)
+				detail.ApprovedPlanFile = filepath.ToSlash(strings.TrimSpace(plan.File))
+				detail.ApprovedPlanBody = clipSessionTextRunes(strings.TrimSpace(plan.Plan), sessMaxApprovedPlanBody)
+				detail.ApprovedPlanNotes = strings.TrimSpace(plan.Notes)
+			}
+		}
 		if rec.Stop != nil && strings.TrimSpace(rec.Stop.Error) != "" {
 			detail.LastError = clipSessionTextRunes(strings.TrimSpace(rec.Stop.Error), 512)
 		}
@@ -343,10 +354,11 @@ func (h *sessionHandler) handleToolsList(ctx context.Context, req capgate.Reques
 	return capimpl.MarshalJSON(map[string]any{"tools": tools})
 }
 
-func extractSessionUserUtterances(msgs []llm.Message) []string {
+func extractSessionUserUtterances(recs []session.Record) []string {
 	var all []string
-	for _, m := range msgs {
-		if m.Role != llm.RoleUser || m.Synthetic || m.IsToolResultOnly() {
+	for _, rec := range recs {
+		m := rec.Message
+		if m.Role != llm.RoleUser || m.Synthetic || m.IsToolResultOnly() || delivery.IsBackgroundDeliveryRecord(rec) {
 			continue
 		}
 		text := strings.TrimSpace(m.SpokenText())
@@ -440,6 +452,8 @@ func (h *sessionHandler) handleWrite(ctx context.Context, req capgate.Request) (
 		return h.writeCreate(ctx, req)
 	case "settitle", "set_title":
 		return h.writeSetTitle(ctx, req)
+	case "setpeerinbound", "set_peer_inbound":
+		return h.writeSetPeerInbound(ctx, req)
 	case "archive":
 		return h.writeArchive(ctx, req)
 	case "delete":
@@ -578,21 +592,24 @@ func (h *sessionHandler) writeDelete(ctx context.Context, req capgate.Request) (
 	if err != nil {
 		return nil, err
 	}
-	if _, err := store.Get(ctx, sid); err != nil {
+	rootSum, err := store.Get(ctx, sid)
+	if err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
 	if in.Tree {
+		snapByID := captureTreeDeleteSnapshots(ctx, store, rootSum)
 		deletedIDs, dErr := store.DeleteTree(ctx, sid)
 		if dErr != nil {
 			return nil, capimpl.MapErr(ctx, dErr)
 		}
-		h.committed(SessionWrite{DeletedIDs: deletedIDs})
+		h.committed(SessionWrite{DeletedIDs: deletedIDs, DeletedSnapshots: alignDeletedSnapshots(deletedIDs, snapByID)})
 		return capimpl.MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid, "deletedIds": deletedIDs})
 	}
 	if err := store.Delete(ctx, sid); err != nil {
 		return nil, capimpl.MapErr(ctx, err)
 	}
-	h.committed(SessionWrite{DeletedIDs: []string{sid}})
+	snap := DeletedSessionSnapshot{SessionID: rootSum.ID, Owner: strings.TrimSpace(rootSum.Owner), CWD: strings.TrimSpace(rootSum.CWD)}
+	h.committed(SessionWrite{DeletedIDs: []string{sid}, DeletedSnapshots: []DeletedSessionSnapshot{snap}})
 	return capimpl.MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid})
 }
 

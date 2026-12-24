@@ -396,6 +396,12 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 			a.app.PushToast(ui.Toast{Title: locales.SessionMenuCopiedCWDToast(), Type: "success"})
 		})
 	}
+	SessionMenuItem("smenu-export-diag", icons.FileArchive, m.SessionMenuExportDiagnostic(), false, func() {
+		closeMenu()
+		if a.host.ExportSessionDiagnostic != nil {
+			a.host.ExportSessionDiagnostic(summary.ID)
+		}
+	})
 	SessionMenuItem("smenu-export-db", icons.FileDown, m.SessionMenuExportSQLite(), false, func() {
 		closeMenu()
 		if a.host.ExportSessionSQLite != nil {

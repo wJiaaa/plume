@@ -50,18 +50,32 @@ func (o *OpenAIResponses) Stream(ctx context.Context, history []llm.Message, onT
 	return o.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
+func (o *OpenAIResponses) compatEndpoint(providerID string) llm.CompatEndpoint {
+	pid := strings.TrimSpace(providerID)
+	if pid == "" {
+		pid = "openai"
+	}
+	return llm.CompatEndpoint{
+		ProviderID:   pid,
+		BaseURL:      o.config.BaseURL,
+		WireProtocol: llm.APIOpenAIResponses,
+		ModelID:      o.config.Model,
+	}
+}
+
 // StreamWithOptions 发起带思考档位、多模态工具结果、运行期 400 降级自愈与双轨热生效重试的 Responses 流式请求。
 func (o *OpenAIResponses) StreamWithOptions(ctx context.Context, history []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
 	providerID := o.config.Provider
 	if providerID == "" {
 		providerID = "openai"
 	}
-	return runWithCompatRetry(ctx, providerID, o.config.Model, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
+	ep := o.compatEndpoint(providerID)
+	return runWithCompatRetry(ctx, ep, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
 		func(startedAt time.Time) (llm.Message, bool, llm.SentParams, error) {
 			return o.streamOnce(ctx, history, opts, cb, startedAt)
 		},
 		func(errText string, sent *llm.SentParams) bool {
-			return llm.LearnDroppedParam(providerID, o.config.Model, errText, sent)
+			return llm.LearnDroppedParam(ep, errText, sent)
 		},
 	)
 }
@@ -385,7 +399,7 @@ func (o *OpenAIResponses) newRequestCompat(
 	if route == "" {
 		route = strings.TrimSpace(o.config.Route)
 	}
-	payload, sent, err := buildResponsesPayload(providerID, o.config.Model, route, maxTokens, history, opts, codec)
+	payload, sent, err := buildResponsesPayload(o.compatEndpoint(providerID), route, maxTokens, history, opts, codec)
 	if err != nil {
 		return nil, sent, err
 	}

@@ -59,3 +59,75 @@ func TestServerOnServiceAndOnResourceValidationBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestServerOnInterceptPhaseMatrixAndOverlap(t *testing.T) {
+	noop := func(context.Context, pluginapi.HookInterceptRequest, *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{}, nil
+	}
+
+	// 1. 合法非重叠注册全覆盖（含同一插件同时注册 tool.approve before + prompt）。
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.icmatrix", Version: "1.0.0"})
+	validPairs := []struct {
+		hook  pluginapi.InterceptorHook
+		phase pluginapi.InterceptorPhase
+	}{
+		{pluginapi.InterceptPromptSubmit, pluginapi.PhaseBefore},
+		{pluginapi.InterceptModelContext, pluginapi.PhaseBefore},
+		{pluginapi.InterceptContextCompact, pluginapi.PhaseBefore},
+		{pluginapi.InterceptToolApprove, pluginapi.PhaseBefore},
+		{pluginapi.InterceptToolApprove, pluginapi.PhasePrompt},
+		{pluginapi.InterceptToolExecute, pluginapi.PhaseAfter},
+		{pluginapi.InterceptStepEnd, pluginapi.PhaseAfter},
+	}
+	for _, tc := range validPairs {
+		if err := srv.OnIntercept(tc.hook, tc.phase, noop); err != nil {
+			t.Fatalf("OnIntercept(%s, %s) unexpected error: %v", tc.hook, tc.phase, err)
+		}
+	}
+
+	// 2. 原子性：已有 tool.execute(after) 时，注册 PhaseBoth 必须失败且不得污染 PhaseBefore。
+	if err := srv.OnIntercept(pluginapi.InterceptToolExecute, pluginapi.PhaseBoth, noop); err == nil {
+		t.Fatal("OnIntercept(tool.execute, both) overlapping after must fail")
+	}
+	if err := srv.OnIntercept(pluginapi.InterceptToolExecute, pluginapi.PhaseBefore, noop); err != nil {
+		t.Fatalf("failed PhaseBoth must not pollute PhaseBefore: %v", err)
+	}
+
+	// 3. 重复具体阶段及全部非法 (hook, phase) 组合均返回 CodeInvalidArgument。
+	badPairs := []struct {
+		hook  pluginapi.InterceptorHook
+		phase pluginapi.InterceptorPhase
+	}{
+		{pluginapi.InterceptToolApprove, pluginapi.PhaseBefore},
+		{pluginapi.InterceptToolApprove, pluginapi.PhasePrompt},
+		{pluginapi.InterceptToolApprove, pluginapi.PhaseAfter},
+		{pluginapi.InterceptToolApprove, pluginapi.PhaseBoth},
+		{pluginapi.InterceptContextCompact, pluginapi.PhaseAfter},
+		{pluginapi.InterceptContextCompact, pluginapi.PhaseBoth},
+		{pluginapi.InterceptPromptSubmit, pluginapi.PhaseAfter},
+		{pluginapi.InterceptPromptSubmit, pluginapi.PhaseBoth},
+		{pluginapi.InterceptModelContext, pluginapi.PhaseAfter},
+		{pluginapi.InterceptModelContext, pluginapi.PhaseBoth},
+		{pluginapi.InterceptStepEnd, pluginapi.PhaseBefore},
+		{pluginapi.InterceptStepEnd, pluginapi.PhaseBoth},
+		{pluginapi.InterceptToolExecute, pluginapi.PhasePrompt},
+	}
+	for _, tc := range badPairs {
+		err := srv.OnIntercept(tc.hook, tc.phase, noop)
+		var apiErr *pluginapi.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeInvalidArgument {
+			t.Fatalf("OnIntercept(%s, %s) err = %v, want CodeInvalidArgument", tc.hook, tc.phase, err)
+		}
+	}
+
+	// 4. PhaseBoth 注册后再注册 PhaseBefore / PhaseAfter 必须被拒绝。
+	srvBoth := pluginsdk.New(pluginapi.Identity{ID: "com.example.icboth", Version: "1.0.0"})
+	if err := srvBoth.OnIntercept(pluginapi.InterceptToolExecute, pluginapi.PhaseBoth, noop); err != nil {
+		t.Fatalf("OnIntercept(tool.execute, both) failed: %v", err)
+	}
+	for _, p := range []pluginapi.InterceptorPhase{pluginapi.PhaseBefore, pluginapi.PhaseAfter} {
+		if err := srvBoth.OnIntercept(pluginapi.InterceptToolExecute, p, noop); err == nil {
+			t.Fatalf("OnIntercept(tool.execute, %s) overlapping both must fail", p)
+		}
+	}
+}

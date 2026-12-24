@@ -240,7 +240,7 @@ func (t *Controller) sendFromComposerCore(text string, later bool, setText func(
 			return composerSubmitRejected
 		}
 		// 因为本轮可能因文件撤销或压缩等前置守卫拒启，所以确认受理成功后再清空原草稿并触发一次成功提示，避免丢失未展开输入与附件引用。
-		if t.sendMessageToViewWithDeliveryCore(curView, true, res.Text, atts, qs, res.Deliver, later, true, nil) {
+		if t.sendMessageToViewWithDeliveryCore(curView, true, res.Text, atts, qs, res.Deliver, later, true, nil, res.ReferencedSessionIDs) {
 			chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
 			if onAccepted != nil {
 				onAccepted()
@@ -250,7 +250,7 @@ func (t *Controller) sendFromComposerCore(text string, later bool, setText func(
 		draft.ComposerFlightPending = false
 		return composerSubmitRejected
 	}
-	if t.sendMessageToViewWithDeliveryCore(curView, true, "", atts, qs, commands.DeliveryDefault, later, true, nil) {
+	if t.sendMessageToViewWithDeliveryCore(curView, true, "", atts, qs, commands.DeliveryDefault, later, true, nil, nil) {
 		chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
 		if onAccepted != nil {
 			onAccepted()
@@ -323,7 +323,7 @@ func (t *Controller) finishAsyncComposerSend(
 		return
 	}
 	// 因为目标会话可能在异步展开期间进入文件撤销锁定或引擎失效，所以确认本控制器受理后再清稿并触发一次成功提示。
-	if !t.sendMessageToViewWithDeliveryCore(targetView, true, res.Text, atts, qs, res.Deliver, later, true, nil) {
+	if !t.sendMessageToViewWithDeliveryCore(targetView, true, res.Text, atts, qs, res.Deliver, later, true, nil, res.ReferencedSessionIDs) {
 		curDraft.ComposerFlightPending = false
 		return
 	}
@@ -353,23 +353,28 @@ func (t *Controller) DeliverBackgroundNotice(sessionID, sourceID, payload string
 	if t == nil || t.App == nil || t.App.RT == nil || sid == "" || body == "" {
 		return
 	}
+	srcID, kind := delivery.ExtractBackgroundSourceID(body)
+	if sourceID != "" {
+		srcID = sourceID
+	}
+	notice := delivery.SystemNotice{
+		SessionID: sid,
+		SourceID:  srcID,
+		Kind:      kind,
+		Payload:   body,
+		At:        time.Now(),
+	}
 	if t.App.RT.Agent != nil {
-		srcID, kind := delivery.ExtractBackgroundSourceID(body)
-		if sourceID != "" {
-			srcID = sourceID
-		}
-		t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(delivery.SystemNotice{
-			SessionID: sid,
-			SourceID:  srcID,
-			Kind:      kind,
-			Payload:   body,
-			At:        time.Now(),
-		})
+		t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(notice)
+		return
+	}
+	formatted, meta := delivery.FormatSystemNoticesBatch([]delivery.SystemNotice{notice})
+	if strings.TrimSpace(formatted) == "" {
 		return
 	}
 	t.App.RT.Dispatch(func() {
 		if v := t.App.Views[sid]; v != nil && !v.Disposed {
-			t.DeliverBackgroundMessageToView(v, body)
+			t.DeliverBackgroundBatchToView(v, formatted, meta)
 		}
 	})
 }
@@ -431,49 +436,28 @@ func (t *Controller) OnBackgroundNoticesReady(sessionID string) {
 	}
 }
 
-// DeliverBackgroundMessageToView 由后台任务/唤醒器在主线程向目标会话投递非人类触发的跟进消息。
-// 运行态系统后台通知自动转入 DeliveryBus 系统后台通知槽，绝不污染人类排队列表；空闲态以 Synthetic 后台跟进轮直接启动。
-func (t *Controller) DeliverBackgroundMessageToView(view *state.SessionView, payload string) {
-	if view == nil || strings.TrimSpace(payload) == "" {
-		return
-	}
-	if delivery.IsBackgroundSystemPayload(payload) {
-		srcID, kind := delivery.ExtractBackgroundSourceID(payload)
-		notice := delivery.SystemNotice{
-			SessionID: view.Id,
-			SourceID:  srcID,
-			Kind:      kind,
-			Payload:   payload,
-			At:        time.Now(),
-		}
-		if (view.Cancel != nil || len(view.Queue) > 0) && view.Id != "" && t.App != nil && t.App.RT != nil && t.App.RT.Agent != nil {
-			t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(notice)
-			if view.Cancel != nil {
-				_ = t.TrySteerActiveEngineBackgroundNotices(view)
-			}
-			return
-		}
-		body, meta := delivery.FormatSystemNoticesBatch([]delivery.SystemNotice{notice})
-		t.DeliverBackgroundBatchToView(view, body, meta)
-		return
-	}
-	t.DeliverBackgroundBatchToView(view, payload, nil)
-}
-
 // DeliverBackgroundBatchToView 向目标会话投递携带可选结构化投递元数据（如子智能体回报）的后台消息，返回真实受理结果。
 func (t *Controller) DeliverBackgroundBatchToView(view *state.SessionView, payload string, deliveryMeta *session.RecordDeliveryMeta) bool {
 	if t == nil || t.App == nil || view == nil || view.Disposed {
 		return false
 	}
-	return t.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false, deliveryMeta)
+	return t.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false, deliveryMeta, nil)
 }
 
-func queuedTurnMeta(item session.QueueItem) turnLaunchMeta {
-	meta := turnLaunchMeta{origin: item.Origin, fromPlugin: item.FromPlugin, cause: delivery.CauseHuman}
-	if item.Origin == "child" || item.Origin == "background" || item.Delivery != nil {
-		meta.cause = delivery.CauseReport
+func cloneOutcomeReply(in *session.RecordOutcomeReply) *session.RecordOutcomeReply {
+	if in == nil {
+		return nil
 	}
-	return meta
+	cp := *in
+	return &cp
+}
+
+func queuedTurnMeta(item session.QueueItem) (turnLaunchMeta, delivery.TurnCause) {
+	return turnLaunchMeta{
+		origin:       item.Origin,
+		fromPlugin:   item.FromPlugin,
+		outcomeReply: cloneOutcomeReply(item.OutcomeReply),
+	}, delivery.TurnCause{By: delivery.CauseHuman}
 }
 
 // PumpIdleQueueHead 在目标会话空闲时按 FIFO 队首顺序消费下一项排队任务（不抢占队首、不将子会话交办误记为人类触发，且在 StartTurn 拒启时不丢弃队列项）。
@@ -504,7 +488,7 @@ func (t *Controller) SendMessageToViewWithDelivery(
 	deliver commands.Delivery,
 	later bool,
 ) bool {
-	return t.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true, nil)
+	return t.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true, nil, nil)
 }
 
 func (t *Controller) sendMessageToViewWithDeliveryCore(
@@ -517,6 +501,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 	later bool,
 	isHuman bool,
 	deliveryMeta *session.RecordDeliveryMeta,
+	peerGrants []string,
 ) bool {
 	a := t.App
 	outText, images := deskmedia.ComposeOutgoingPayloadWithQuotes(rawText, quotes, atts)
@@ -571,21 +556,35 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 		return false
 	}
 
+	var outcomeReply *session.RecordOutcomeReply
+	if isHuman {
+		outcomeReply = a.AgentRuntime.Workflow.TakePendingOutcomeReply(targetSessionID)
+	}
 	if view.Cancel != nil {
 		if !later && deliver != commands.DeliveryFollowUp {
-			if !t.EnqueueSteeredToView(view, outText, images, fileRefs...) {
+			if !t.enqueueSteeredToViewWithOutcome(view, outText, images, outcomeReply, fileRefs...) {
 				return false
 			}
 			if isHuman {
-				sessionops.MarkHumanSteer(a.RT, targetSessionID)
+				promoteHumanSteer(a.RT, targetSessionID)
+				t.GrantPeerSessionsOnUI(targetSessionID, peerGrants)
 			}
 			return true
 		}
-		return t.enqueueToViewWithDelivery(view, outText, images, isHuman, deliveryMeta, fileRefs...)
+		if !t.enqueueToViewWithDeliveryAndOutcome(view, outText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...) {
+			return false
+		}
+		if isHuman {
+			t.GrantPeerSessionsOnUI(targetSessionID, peerGrants)
+		}
+		return true
 	}
 	if len(view.Queue) > 0 && (deliver != commands.DeliverySteer || later) {
-		if !t.enqueueToViewWithDelivery(view, outText, images, isHuman, deliveryMeta, fileRefs...) {
+		if !t.enqueueToViewWithDeliveryAndOutcome(view, outText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...) {
 			return false
+		}
+		if isHuman {
+			t.GrantPeerSessionsOnUI(targetSessionID, peerGrants)
 		}
 		// 若上一条回复正处于前台快收尾播尾等待窗，则保持顺序等待播完再统一出队，不提前抢跑。
 		if !view.RevealPump.Pending {
@@ -594,16 +593,23 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 		return true
 	}
 
-	meta := turnLaunchMeta{cause: delivery.CauseReport}
+	cause := delivery.TurnCause{By: delivery.CauseReport}
 	if isHuman {
-		meta.cause = delivery.CauseHuman
+		cause = delivery.TurnCause{By: delivery.CauseHuman}
 	}
-	if !t.startTurnCore(view, outText, images, false, model, deliveryMeta, meta, fileRefs...) {
+	meta := turnLaunchMeta{outcomeReply: outcomeReply}
+	if isHuman && len(peerGrants) > 0 && targetSessionID == "" {
+		meta.peerGrants = slices.Clone(peerGrants)
+	}
+	if !t.startTurnCore(view, outText, images, false, model, cause, deliveryMeta, meta, fileRefs...) {
 		rollbackDraft()
 		if isHuman {
 			t.restoreRejectedHumanDraftIfEmpty(targetSessionID, rawText, atts, quotes)
 		}
 		return false
+	}
+	if isHuman && targetSessionID != "" {
+		t.GrantPeerSessionsOnUI(targetSessionID, peerGrants)
 	}
 	return true
 }

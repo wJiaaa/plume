@@ -5,6 +5,7 @@ package shell
 import (
 	"cmp"
 	"errors"
+	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -18,6 +19,8 @@ import (
 	viewworktree "plume/internal/app/pluginviews/vcs/worktree"
 	viewsbrowser "plume/internal/app/pluginviews/web/browser"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/state"
+	"plume/internal/core/session"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
@@ -139,4 +142,24 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 			viewsusage.BuildSettings(v, a.actions.UsageDeps())
 		}),
 	)
+}
+
+// openHiddenStandaloneSession 在不破坏 IsHiddenSubsession 主舞台隔离的前提下，
+// 将指向 plume.bots 独立会话的跨会话来信跳转路由至拍档独立页并聚焦对应拍档。
+func (a *app) openHiddenStandaloneSession(sessionID string) bool {
+	if a == nil {
+		return false
+	}
+	sid := strings.TrimSpace(sessionID)
+	sum, ok := a.FindSession(sid)
+	if !ok || sum.SessionKind() != session.SessionKindStandalone || strings.TrimSpace(sum.Owner) != collabbots.PluginID {
+		return false
+	}
+	pageID := "ext:" + collabbots.PluginID + ":" + collabbots.RailPageID
+	if a.extUI == nil || !a.extUI.HasRailPage(pageID) {
+		return false
+	}
+	viewsbots.FocusSession(state.MainWindowID, sid)
+	a.actions.OpenRailPage(pageID)
+	return true
 }

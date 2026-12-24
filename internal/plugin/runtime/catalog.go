@@ -14,6 +14,26 @@ import (
 
 const hookForwardQueueSize = 256
 
+// DeletedSessionSnapshot 描述会话删库提交前捕获的可信归属与工作目录快照，供删后异步事件授权与唤醒使用。
+type DeletedSessionSnapshot struct {
+	SessionID string
+	Owner     string
+	CWD       string
+}
+
+type deletedSessionCacheEntry struct {
+	owner       string
+	cwd         string
+	wakeCreator string
+}
+
+type queuedHookEvent struct {
+	ev            pluginapi.HookEvent
+	trustedOwner  string
+	wakeTargets   []string
+	ownerResolved bool
+}
+
 // PluginServiceConflict 描述单个外部插件在跨插件命名服务裁决中的冲突状态（纯值类型，不暴露内部宿主类型）。
 type PluginServiceConflict struct {
 	Service        string
@@ -46,6 +66,7 @@ type PluginEntry struct {
 	Observe          string
 	Manage           string
 	EnabledOrder     uint64
+	Roles            []pluginapi.RoleDecl
 	UISlots          []pluginapi.UISlotDecl
 	AssistantPolicy  *pluginapi.AssistantPolicy
 	ServiceConflicts []PluginServiceConflict
@@ -228,6 +249,7 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 			Observe:          string(p.Observe),
 			Manage:           string(p.Manage),
 			EnabledOrder:     enabledOrder[p.ID],
+			Roles:            cloneRuntimeRoleDecls(p.Roles),
 			UISlots:          append([]pluginapi.UISlotDecl(nil), p.UISlots...),
 			AssistantPolicy:  cloneAssistantPolicy(p.AssistantPolicy),
 			ServiceConflicts: conflictsByPlugin[p.ID],
@@ -244,6 +266,25 @@ func cloneAssistantPolicy(p *pluginapi.AssistantPolicy) *pluginapi.AssistantPoli
 		return nil
 	}
 	return &pluginapi.AssistantPolicy{DenyBuiltinTools: append([]string(nil), p.DenyBuiltinTools...)}
+}
+
+func cloneRuntimeRoleDecls(roles []pluginapi.RoleDecl) []pluginapi.RoleDecl {
+	if len(roles) == 0 {
+		return nil
+	}
+	out := make([]pluginapi.RoleDecl, len(roles))
+	for i, r := range roles {
+		cp := r
+		if r.AllowTools != nil {
+			allow := make([]string, len(*r.AllowTools))
+			copy(allow, *r.AllowTools)
+			cp.AllowTools = &allow
+		}
+		cp.DenyTools = append([]string(nil), r.DenyTools...)
+		cp.Interactions = append([]string(nil), r.Interactions...)
+		out[i] = cp
+	}
+	return out
 }
 
 func mapExternalStatus(p pluginhost.PluginEntry) (status, reason string) {
@@ -292,17 +333,10 @@ func mapExternalPhase(p pluginhost.PluginEntry, status string) string {
 	return string(pluginhost.PhaseStopped)
 }
 
-type lifecycleObservationPayload struct {
-	SessionID string `json:"sessionId"`
-	EventID   string `json:"eventId"`
-	TurnID    string `json:"turnId,omitempty"`
-	Outcome   string `json:"outcome,omitempty"`
-}
-
-// PublishLifecycle 将类型化生命周期事件经校验与默认值补全后，单入口同步推送观察流并有界异步转发至宿主 Host.Emit。
-// 绝不阻塞调用方且不冷启动未运行的插件；当 rt.baseCtx 为 nil 时改为同步投递至 Host.Emit。
+// PublishLifecycle 将类型化生命周期事件经校验与默认值补全后有界异步转发至宿主 Host.EmitHook。
+// 绝不阻塞调用方，且绝不向实时运行态通道镜像双投递；当 rt.baseCtx 为 nil 时改为同步投递。
 func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent) {
-	if rt == nil || (rt.host == nil && rt.obsHub == nil) {
+	if rt == nil || rt.host == nil || rt.closing.Load() {
 		return
 	}
 	if ctx != nil && ctx.Err() != nil {
@@ -322,7 +356,12 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 	}
 	ev.TurnID = strings.TrimSpace(ev.TurnID)
 	ev.Outcome = pluginapi.HookOutcome(strings.TrimSpace(string(ev.Outcome)))
-	if ev.Name == pluginapi.EventTurnFinished {
+	switch ev.Name {
+	case pluginapi.EventTurnStarted:
+		if ev.TurnID == "" {
+			ev.TurnID = "turn-" + ev.EventID
+		}
+	case pluginapi.EventTurnFinished:
 		if ev.TurnID == "" {
 			ev.TurnID = "turn-" + ev.EventID
 		}
@@ -333,46 +372,127 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 	if err := ev.Validate(); err != nil {
 		return
 	}
+	item := queuedHookEvent{ev: ev}
 	if ev.Name == pluginapi.EventSessionDeleted {
-		rt.telemetrySeq.Delete(ev.SessionID)
+		snap := rt.popDeletedSessionSnapshot(ev.SessionID)
+		owner := snap.owner
+		if owner == "" {
+			owner = rt.cachedTrustedOwner(ev.SessionID)
+		}
+		if len(item.ev.Payload) == 0 && snap.cwd != "" {
+			if raw, err := json.Marshal(pluginapi.SessionPathPayload{CWD: snap.cwd}); err == nil {
+				item.ev.Payload = raw
+			}
+		}
+		item.trustedOwner = owner
+		item.wakeTargets = rt.resolveWakeTargets(item.ev, owner, snap.wakeCreator)
+		item.ownerResolved = true
+		rt.clearSessionEventCaches(ev.SessionID)
+		if rt.liveHub != nil {
+			rt.liveHub.DeleteSession(ev.SessionID)
+		}
 	}
-	// 高频遥测事件受 CapTelemetryObserve 单独门控，不经 obsHub 泛洪至 observe="all" 的普通观察插件。
-	if rt.obsHub != nil && ev.Name != pluginapi.EventTelemetry {
-		rt.PublishObservationPayload(string(ev.Name), ev.SessionID, lifecycleObservationPayload{
-			SessionID: ev.SessionID,
-			EventID:   ev.EventID,
-			TurnID:    ev.TurnID,
-			Outcome:   string(ev.Outcome),
-		})
-	}
-	if rt.host == nil {
+	rt.enqueueOrEmitHook(ctx, item)
+}
+
+// PublishSessionDeleted 使用删库提交前捕获的可信归属与路径快照发布 session.deleted 生命周期事件，
+// 确保删库后的异步事件授权与唤醒无需回查已删除记录或猜测归属。
+func (rt *Runtime) PublishSessionDeleted(ctx context.Context, snap DeletedSessionSnapshot) {
+	if rt == nil || rt.host == nil || rt.closing.Load() {
 		return
 	}
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+		return
+	}
+	sid := strings.TrimSpace(snap.SessionID)
+	if sid == "" {
+		return
+	}
+	cached := rt.popDeletedSessionSnapshot(sid)
+	owner := strings.TrimSpace(snap.Owner)
+	if owner == "" {
+		owner = cached.owner
+	}
+	if owner == "" {
+		owner = rt.cachedTrustedOwner(sid)
+	}
+	cwd := strings.TrimSpace(snap.CWD)
+	if cwd == "" {
+		cwd = cached.cwd
+	}
+	var payload json.RawMessage
+	if cwd != "" {
+		if raw, err := json.Marshal(pluginapi.SessionPathPayload{CWD: cwd}); err == nil {
+			payload = raw
+		}
+	}
+	ev := pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionDeleted,
+		EventID:   fmt.Sprintf("rt-%d", rt.hookSeq.Add(1)),
+		SessionID: sid,
+		Payload:   payload,
+	}
+	if err := ev.Validate(); err != nil {
+		return
+	}
+	item := queuedHookEvent{
+		ev:            ev,
+		trustedOwner:  owner,
+		wakeTargets:   rt.resolveWakeTargets(ev, owner, cached.wakeCreator),
+		ownerResolved: true,
+	}
+	rt.clearSessionEventCaches(sid)
+	if rt.liveHub != nil {
+		rt.liveHub.DeleteSession(sid)
+	}
+	rt.enqueueOrEmitHook(ctx, item)
+}
+
+func (rt *Runtime) enqueueOrEmitHook(ctx context.Context, item queuedHookEvent) {
 	if rt.baseCtx == nil {
-		rt.host.EmitWithOwnerWake(ctx, ev, rt.resolveEventSessionOwner(ctx, ev))
+		if !item.ownerResolved {
+			item.trustedOwner = rt.lookupTrustedSessionOwner(ctx, item.ev.SessionID)
+			item.wakeTargets = rt.resolveWakeTargets(item.ev, item.trustedOwner, "")
+		}
+		rt.host.EmitHook(item.ev, item.trustedOwner, item.wakeTargets)
 		return
 	}
 	rt.ensureHookWorker()
+	if rt.hookCh == nil {
+		return
+	}
 	select {
 	case <-rt.baseCtx.Done():
 		return
-	case rt.hookCh <- ev:
+	case rt.hookCh <- item:
 	default:
 		// 转发队列已满时按有界策略丢弃，绝不阻塞 UI 线程或事件广播者。
 	}
 }
 
-// DeliverRecoveredTurn 在启动期向所有已启用且具备 sessions.read 能力的 turn.recovered 订阅者可靠定向投递崩溃恢复记录。
-// 当无订阅者时立即返回 true 以便调用方清理待恢复记录；有订阅者时仅当全部目标成功确认接收才返回 true。
+// DeliverRecoveredTurn 在启动期向所有对该会话具备读取授权的 turn.recovered 回调订阅者可靠定向投递崩溃恢复记录。
+// 使用稳定的 sessionID + turnID 业务幂等键并在进程内记录已确认目标，仅当全部授权目标均确认后才返回 true 以便清库。
 func (rt *Runtime) DeliverRecoveredTurn(
 	ctx context.Context,
 	sessionID, turnID string,
 	payload pluginapi.TurnRecoveredPayload,
 ) bool {
-	if rt == nil || rt.host == nil {
+	if rt == nil || rt.host == nil || rt.closing.Load() {
 		return false
 	}
-	subs := rt.host.EnabledEventSubscribers(pluginapi.EventTurnRecovered)
+	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(turnID)
+	if sid == "" || tid == "" {
+		return false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trustedOwner := rt.lookupTrustedSessionOwner(ctx, sid)
+	subs := rt.host.EnabledCallbackSubscribers(pluginapi.CallbackTurnRecovered, trustedOwner)
 	if len(subs) == 0 {
 		return true
 	}
@@ -380,76 +500,65 @@ func (rt *Runtime) DeliverRecoveredTurn(
 	if err != nil {
 		return false
 	}
-	ev := pluginapi.HookEvent{
-		Name:      pluginapi.EventTurnRecovered,
-		EventID:   fmt.Sprintf("rec-%d", rt.hookSeq.Add(1)),
-		SessionID: strings.TrimSpace(sessionID),
-		TurnID:    strings.TrimSpace(turnID),
+	cb := pluginapi.HostCallbackRequest{
+		Name:      pluginapi.CallbackTurnRecovered,
+		EventID:   boundedCallbackEventID("turn.recovered", sid, tid),
+		SessionID: sid,
+		TurnID:    tid,
 		Payload:   raw,
 	}
-	if err := ev.Validate(); err != nil {
+	if err := cb.Validate(); err != nil {
 		return false
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	allOK := true
 	for _, pid := range subs {
-		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		if err := rt.host.DeliverHookEvent(callCtx, pid, ev); err != nil {
-			allOK = false
+		ackKey := sid + "\x00" + tid + "\x00" + pid
+		if _, alreadyAcked := rt.recoveredTurnAcks.Load(ackKey); alreadyAcked {
+			continue
 		}
+		callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err := rt.host.DeliverCallback(callCtx, pid, cb)
 		cancel()
+		if err != nil {
+			allOK = false
+			continue
+		}
+		rt.recoveredTurnAcks.Store(ackKey, struct{}{})
+	}
+	if allOK {
+		for _, pid := range subs {
+			rt.recoveredTurnAcks.Delete(sid + "\x00" + tid + "\x00" + pid)
+		}
 	}
 	return allOK
 }
 
-func (rt *Runtime) resolveEventSessionOwner(ctx context.Context, ev pluginapi.HookEvent) string {
-	sid := strings.TrimSpace(ev.SessionID)
-	if sid == "" {
-		return ""
-	}
-	switch ev.Name {
-	case pluginapi.EventTurnFinished, pluginapi.EventSessionOpened, pluginapi.EventSessionDeleted:
-	default:
-		return ""
-	}
-	rt.mu.RLock()
-	fn := rt.sessionOwnerFn
-	rt.mu.RUnlock()
-	var owner string
-	if fn != nil {
-		owner = strings.TrimSpace(fn(ctx, sid))
-	}
-	if owner == "" {
-		if v, ok := rt.ownedSessCache.Load(sid); ok {
-			if s, okStr := v.(string); okStr {
-				owner = strings.TrimSpace(s)
-			}
-		}
-	}
-	if owner == "" && rt.notifs != nil {
-		owner = rt.notifs.FindPluginBySession(sid)
-	}
-	if ev.Name == pluginapi.EventSessionDeleted {
-		rt.ownedSessCache.Delete(sid)
-	}
-	return owner
-}
-
 func (rt *Runtime) ensureHookWorker() {
 	rt.hookOnce.Do(func() {
-		rt.hookCh = make(chan pluginapi.HookEvent, hookForwardQueueSize)
+		rt.mu.Lock()
+		if rt.closing.Load() || rt.IsClosed() {
+			rt.mu.Unlock()
+			return
+		}
+		ch := make(chan queuedHookEvent, hookForwardQueueSize)
+		rt.hookCh = ch
+		rt.hookWG.Add(1)
+		rt.mu.Unlock()
 		go func() {
+			defer rt.hookWG.Done()
 			for {
 				select {
 				case <-rt.baseCtx.Done():
 					return
-				case ev := <-rt.hookCh:
-					if rt.baseCtx.Err() != nil {
+				case item := <-ch:
+					if rt.baseCtx.Err() != nil || rt.closing.Load() {
 						return
 					}
-					rt.host.EmitWithOwnerWake(rt.baseCtx, ev, rt.resolveEventSessionOwner(rt.baseCtx, ev))
+					if !item.ownerResolved {
+						item.trustedOwner = rt.lookupTrustedSessionOwner(rt.baseCtx, item.ev.SessionID)
+						item.wakeTargets = rt.resolveWakeTargets(item.ev, item.trustedOwner, "")
+					}
+					rt.host.EmitHook(item.ev, item.trustedOwner, item.wakeTargets)
 				}
 			}
 		}()

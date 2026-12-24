@@ -137,7 +137,7 @@ func serveLeaseStream(
 			if derr != nil {
 				return
 			}
-			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_0Range)
+			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
 			if nerr != nil {
 				return
 			}
@@ -623,7 +623,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 			ID:              pluginID,
 			Version:         "1.0.0",
 			DisplayName:     "Builtin Contract E2E",
-			API:             pluginapi.V2_0Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Tools: []pluginapi.ToolDef{{
 				Name:        "echo",
@@ -673,7 +673,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 					if derr != nil {
 						return derr
 					}
-					sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_0Range)
+					sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
 					if nerr != nil {
 						return nerr
 					}
@@ -803,7 +803,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 				ID:              "plume.contract-bad-assets",
 				Version:         "1.0.0",
 				DisplayName:     "Bad Builtin Assets",
-				API:             pluginapi.V2_0Range,
+				API:             pluginapi.V2_13Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				UIAssets:        []pluginapi.AssetDigest{{Path: "ui/index.html", SHA256: strings.Repeat("a", 64), Size: 16}},
 			},
@@ -815,7 +815,7 @@ func TestBuiltinContractPluginInMemoryTransportEndToEndAndRefreshSurvival(t *tes
 				ID:              "plume.contract-bad-entry",
 				Version:         "1.0.0",
 				DisplayName:     "Bad Builtin Entry",
-				API:             pluginapi.V2_0Range,
+				API:             pluginapi.V2_13Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				UISlots:         []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotSettings, ID: "s1", Entry: "ui/index.html"}},
 			},
@@ -1692,5 +1692,77 @@ func TestDynamicMCPAndMCPBridgeRejectStaleGenerationOverwriteAndTokenKick(t *tes
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("closed gen2 bridge route must return 404, got %d", resp.StatusCode)
+	}
+}
+
+func TestRuntimeLeaseSyncsPluginInstanceGenMonotonically(t *testing.T) {
+	rt := New(t.TempDir(), nil)
+	defer rt.Close(context.Background())
+
+	reg := agent.NewRegistry()
+	rt.BindAgent(reg)
+	br := rt.AgentBridge()
+	if br == nil {
+		t.Fatal("expected non-nil agent bridge after BindAgent")
+	}
+
+	const pid = "vendor.gen-sync"
+	toolA := pluginapi.ToolDef{
+		Name:        "alpha",
+		Description: "alpha tool",
+		ReadOnly:    true,
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+	}
+	toolB := pluginapi.ToolDef{
+		Name:        "beta",
+		Description: "beta tool",
+		ReadOnly:    true,
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+	}
+
+	// 1. 首次同步静态工具后，动态 tools.sync(instanceGen=5) 精确对齐至 >= 5。
+	entry := pluginhost.PluginEntry{
+		ID:         pid,
+		Generation: "sha-v1",
+		Status:     pluginhost.StatusEnabled,
+		ToolDefs:   []pluginapi.ToolDef{toolA},
+	}
+	rt.syncPluginBridgeTools(entry, true, br)
+	g0 := reg.PluginInstanceGen(pid)
+
+	rt.handleToolsSync(pid, 5, 0, []pluginapi.ToolDef{toolA, toolB})
+	g1 := reg.PluginInstanceGen(pid)
+	if g1 < 5 || g1 <= g0 {
+		t.Fatalf("handleToolsSync(gen=5) must advance InstanceGen to >=5: before=%d after=%d", g0, g1)
+	}
+
+	// 2. 同代二次 tools.sync 必须严格递增，绝不回退覆盖。
+	rt.handleToolsSync(pid, 5, 0, []pluginapi.ToolDef{toolB})
+	g2 := reg.PluginInstanceGen(pid)
+	if g2 <= g1 {
+		t.Fatalf("second same-gen handleToolsSync must strictly advance InstanceGen: prev=%d got=%d", g1, g2)
+	}
+
+	// 3. 实例停止/重启（handleInstanceStopped）必须推进 InstanceGen 使旧延迟引用失效。
+	rt.handleInstanceStopped(pid, 5)
+	g3 := reg.PluginInstanceGen(pid)
+	if g3 <= g2 {
+		t.Fatalf("handleInstanceStopped must advance InstanceGen: prev=%d got=%d", g2, g3)
+	}
+
+	// 4. 插件热重载（p.Generation 变化）必须再次推进 InstanceGen。
+	entryV2 := entry
+	entryV2.Generation = "sha-v2"
+	rt.syncPluginBridgeTools(entryV2, true, br)
+	g4 := reg.PluginInstanceGen(pid)
+	if g4 <= g3 {
+		t.Fatalf("hot-reload Generation change must advance InstanceGen: prev=%d got=%d", g3, g4)
+	}
+
+	// 5. 卸载清理（prunePluginBridgeTools）也必须推进 InstanceGen。
+	rt.prunePluginBridgeTools(pid, br)
+	g5 := reg.PluginInstanceGen(pid)
+	if g5 <= g4 {
+		t.Fatalf("prunePluginBridgeTools must advance InstanceGen: prev=%d got=%d", g4, g5)
 	}
 }

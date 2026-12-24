@@ -27,15 +27,19 @@ const (
 	projectMetaName  = "meta.json"
 )
 
-// Store 统一管理用户记忆、项目双源记忆（工作树自动归属主仓）、开关配置与会话级冻结快照。
+// Store 统一管理用户记忆、项目双源记忆（工作树自动归属主仓）、结构化条目、撤销三态、开关配置与会话级冻结快照。
 type Store struct {
-	mu           sync.Mutex
-	rootDir      string
-	clock        Clock
-	frozen       map[string]SessionSnapshot
-	projectEpoch map[string]uint64
-	homeDir      string
-	writeFile    func(path string, data []byte, perm os.FileMode) error
+	mu              sync.Mutex
+	rootDir         string
+	clock           Clock
+	frozen          map[string]SessionSnapshot
+	projectEpoch    map[string]uint64
+	homeDir         string
+	writeFile       func(path string, data []byte, perm os.FileMode) error
+	inlineThreshold int
+	revHooks        RevocationHooks
+	stateLoaded     bool
+	state           storeState
 }
 
 func (s *Store) writeAtomic(path string, data []byte, perm os.FileMode) error {
@@ -52,11 +56,12 @@ func NewStore(dataDir string, clock Clock) *Store {
 	}
 	home, _ := os.UserHomeDir() // 读取家目录仅用于可选路径脱敏，失败时退化为空串。
 	return &Store{
-		rootDir:      filepath.Join(filepath.Clean(dataDir), rootDirName),
-		clock:        clock,
-		frozen:       make(map[string]SessionSnapshot),
-		projectEpoch: make(map[string]uint64),
-		homeDir:      home,
+		rootDir:         filepath.Join(filepath.Clean(dataDir), rootDirName),
+		clock:           clock,
+		frozen:          make(map[string]SessionSnapshot),
+		projectEpoch:    make(map[string]uint64),
+		homeDir:         home,
+		inlineThreshold: DefaultInlineThresholdBytes,
 	}
 }
 
@@ -154,6 +159,7 @@ func (s *Store) AddUserEntry(content string) (UserEntry, error) {
 	if err := s.writeUserEntriesLocked(entries); err != nil {
 		return UserEntry{}, err
 	}
+	s.syncUserStructuredAddLocked(entry)
 	clear(s.frozen)
 	return entry, nil
 }
@@ -164,9 +170,9 @@ func (s *Store) DeleteUserEntry(id string, confirmed bool) error {
 		return ErrConfirmationRequired
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	entries, err := s.readUserEntriesLocked()
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 	next := make([]UserEntry, 0, len(entries))
@@ -179,12 +185,17 @@ func (s *Store) DeleteUserEntry(id string, confirmed bool) error {
 		next = append(next, e)
 	}
 	if !removed {
+		s.mu.Unlock()
 		return fmt.Errorf("%w: user entry %s", ErrEntryNotFound, id)
 	}
 	if err := s.writeUserEntriesLocked(next); err != nil {
+		s.mu.Unlock()
 		return err
 	}
+	s.syncUserStructuredRevokeLocked([]string{id})
+	s.bumpRevocationGenLocked()
 	clear(s.frozen)
+	s.mu.Unlock()
 	return nil
 }
 
@@ -210,7 +221,12 @@ func (s *Store) ClearUserEntries(confirmed bool) error {
 		return err
 	}
 	clear(s.frozen)
-	return s.writeAtomic(s.UserMemoryFilePath(), []byte{}, 0o600)
+	if err := s.writeAtomic(s.UserMemoryFilePath(), []byte{}, 0o600); err != nil {
+		return err
+	}
+	s.syncUserStructuredRevokeLocked(nil)
+	s.bumpRevocationGenLocked()
+	return nil
 }
 
 // LoadProjectMemory 加载指定工作区（自动归属主仓）下的双源项目记忆与元数据。
@@ -263,6 +279,8 @@ func (s *Store) DeleteLearnedEntry(projectCWD string, index int, confirmed bool)
 	if err := writeLearnedEntriesFile(pm.LearnedPath, next); err != nil {
 		return err
 	}
+	s.syncProjectStructuredLessonsLocked(pm.CanonicalPath, pm.StorageDir, next)
+	s.bumpRevocationGenLocked()
 	s.invalidateProjectFrozenLocked(pm.CanonicalPath)
 	return nil
 }
@@ -282,7 +300,9 @@ func (s *Store) ClearLearnedEntries(projectCWD string, confirmed bool) error {
 	if err := writeLearnedEntriesFile(pm.LearnedPath, nil); err != nil {
 		return err
 	}
+	s.syncProjectStructuredLessonsLocked(pm.CanonicalPath, pm.StorageDir, nil)
 	s.bumpProjectEpochLocked(pm.CanonicalPath)
+	s.bumpRevocationGenLocked()
 	s.invalidateProjectFrozenLocked(pm.CanonicalPath)
 	return nil
 }
@@ -301,7 +321,9 @@ func (s *Store) DiscardProjectSummary(projectCWD string, confirmed bool) error {
 	if err := os.Remove(pm.SummaryPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	s.syncProjectStructuredRevokeSummaryLocked(pm.CanonicalPath, pm.StorageDir)
 	s.bumpProjectEpochLocked(pm.CanonicalPath)
+	s.bumpRevocationGenLocked()
 	s.invalidateProjectFrozenLocked(pm.CanonicalPath)
 	return nil
 }
@@ -321,8 +343,110 @@ func (s *Store) ClearProjectMemory(projectCWD string, confirmed bool) error {
 		return err
 	}
 	s.bumpProjectEpochLocked(canonical)
+	s.bumpRevocationGenLocked()
 	s.invalidateProjectFrozenLocked(canonical)
 	return nil
+}
+
+func (s *Store) bumpRevocationGenLocked() {
+	if st, err := s.loadStateLocked(); err == nil {
+		st.RevocationGen++
+		st.PolicyVersion++
+		_ = s.saveStateLocked(st)
+	}
+}
+
+func (s *Store) syncUserStructuredAddLocked(u UserEntry) {
+	doc, err := s.loadAndSyncUserEntriesLocked()
+	if err != nil {
+		return
+	}
+	for i := range doc.Entries {
+		if doc.Entries[i].ID == u.ID {
+			return
+		}
+	}
+	doc.Entries = append(doc.Entries, Entry{
+		ID:        u.ID,
+		Scope:     ScopeUser,
+		Kind:      KindPreference,
+		Revision:  1,
+		Ownership: OwnershipUserExplicit,
+		Source:    "user_ui",
+		Status:    StatusActive,
+		CreatedAt: u.CreatedAt,
+		UpdatedAt: u.UpdatedAt,
+		Content:   u.Content,
+	})
+	_ = s.persistUserEntriesDocLocked(doc)
+}
+
+func (s *Store) syncUserStructuredRevokeLocked(ids []string) {
+	doc, err := s.loadAndSyncUserEntriesLocked()
+	if err != nil {
+		return
+	}
+	want := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		want[id] = struct{}{}
+	}
+	now := s.clock().UnixMilli()
+	for i := range doc.Entries {
+		if len(want) == 0 {
+			if doc.Entries[i].Status != StatusRevoked {
+				doc.Entries[i].Status = StatusRevoked
+				doc.Entries[i].Revision++
+				doc.Entries[i].UpdatedAt = now
+			}
+			continue
+		}
+		if _, ok := want[doc.Entries[i].ID]; ok {
+			doc.Entries[i].Status = StatusRevoked
+			doc.Entries[i].Revision++
+			doc.Entries[i].UpdatedAt = now
+		}
+	}
+	rawDoc, err := json.MarshalIndent(doc, "", "\t")
+	if err == nil {
+		rawDoc = append(rawDoc, '\n')
+		_ = atomicWriteFile(filepath.Join(s.rootDir, userEntriesFileName), rawDoc, 0o600)
+	}
+}
+
+func (s *Store) syncProjectStructuredLessonsLocked(canonical, dir string, remaining []string) {
+	doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
+	if err != nil {
+		return
+	}
+	now := s.clock().UnixMilli()
+	doc.Entries = reconcileBulletsWithMarkdown(doc.Entries, ScopeProject, KindLesson, remaining, OwnershipProjectConvention, "learn_tool", now)
+	doc.LearnedHash = hashMarkdown(renderLearnedMarkdown(remaining))
+	rawDoc, err := json.MarshalIndent(doc, "", "\t")
+	if err == nil {
+		rawDoc = append(rawDoc, '\n')
+		_ = atomicWriteFile(filepath.Join(dir, projectEntriesName), rawDoc, 0o600)
+	}
+}
+
+func (s *Store) syncProjectStructuredRevokeSummaryLocked(canonical, dir string) {
+	doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
+	if err != nil {
+		return
+	}
+	now := s.clock().UnixMilli()
+	for i := range doc.Entries {
+		if doc.Entries[i].Kind == KindSummary && doc.Entries[i].Status != StatusRevoked {
+			doc.Entries[i].Status = StatusRevoked
+			doc.Entries[i].Revision++
+			doc.Entries[i].UpdatedAt = now
+		}
+	}
+	doc.SummaryHash = ""
+	rawDoc, err := json.MarshalIndent(doc, "", "\t")
+	if err == nil {
+		rawDoc = append(rawDoc, '\n')
+		_ = atomicWriteFile(filepath.Join(dir, projectEntriesName), rawDoc, 0o600)
+	}
 }
 
 // ListProjects 列出所有已持久化项目记忆的主仓路径（按字典序）。

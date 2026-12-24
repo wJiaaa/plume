@@ -70,7 +70,7 @@ func (c *Controller) OpenSplit(sessionID string) bool {
 }
 
 // FocusPane 将焦点同步切换至目标窗格（接受 "left"/"right" 或 "primary"/"secondary"），
-// 按「保存旧面板态 → 切换 CurrentID 与 ActivePane → 恢复新面板态 → 刷新工作区与广播 pane.focus_changed」顺序执行，绝不销毁后台终端 PTY。
+// 按「保存旧面板态 → 切换 CurrentID 与 ActivePane → 恢复新面板态 → 刷新工作区与广播 session.focus_changed」顺序执行，绝不销毁后台终端 PTY。
 func (c *Controller) FocusPane(paneID string) bool {
 	if !c.IsStageActive() {
 		return false

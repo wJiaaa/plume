@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,27 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
+
+type testClock struct {
+	mu  sync.Mutex
+	cur time.Time
+}
+
+func newTestClock(initial time.Time) *testClock {
+	return &testClock{cur: initial}
+}
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cur
+}
+
+func (c *testClock) Set(ts time.Time) {
+	c.mu.Lock()
+	c.cur = ts
+	c.mu.Unlock()
+}
 
 func waitForPublishedUI(
 	t *testing.T,
@@ -53,7 +75,7 @@ func mustMarshalPayload(t *testing.T, v any) json.RawMessage {
 }
 
 func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
-	wantAPI := pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+	wantAPI := pluginapi.V2_13Range
 	srv, m := NewServer(pluginapi.Identity{})
 	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {
 		t.Fatalf("unexpected default server identity: %+v", srv.Identity())
@@ -61,8 +83,8 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Version != "1.0.0" || m.API != wantAPI {
 		t.Fatalf("unexpected default manifest header: %+v", m)
 	}
-	if m.Runtime != pluginapi.RuntimeNativeBin || m.Activation.Mode != pluginapi.ActivationOnStartup || m.Observe != pluginapi.StewardObserveAll {
-		t.Fatalf("unexpected runtime/activation/observe: runtime=%q act=%+v observe=%q", m.Runtime, m.Activation, m.Observe)
+	if m.Runtime != pluginapi.RuntimeNativeBin || m.Activation.Mode != pluginapi.ActivationOnStartup || m.Observe != pluginapi.StewardObserveAll || m.ObserveDrafts {
+		t.Fatalf("unexpected runtime/activation/observe: runtime=%q act=%+v observe=%q observeDrafts=%v", m.Runtime, m.Activation, m.Observe, m.ObserveDrafts)
 	}
 	wantCaps := map[pluginapi.Capability]bool{
 		pluginapi.CapUIPublish:         false,
@@ -78,6 +100,23 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	for capName, seen := range wantCaps {
 		if !seen {
 			t.Fatalf("manifest missing required capability %q", capName)
+		}
+	}
+	wantEvents := map[pluginapi.EventHook]bool{
+		pluginapi.EventSessionOpened:   false,
+		pluginapi.EventSessionDeleted:  false,
+		pluginapi.EventSessionArchived: false,
+		pluginapi.EventTurnStarted:     false,
+		pluginapi.EventTurnFinished:    false,
+	}
+	for _, ev := range m.Events {
+		if _, ok := wantEvents[ev]; ok {
+			wantEvents[ev] = true
+		}
+	}
+	for ev, seen := range wantEvents {
+		if !seen {
+			t.Fatalf("manifest missing required event %q", ev)
 		}
 	}
 	hasMark, hasSettings := false, false
@@ -108,7 +147,9 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 }
 
 func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
-	srv, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"})
+	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clk := newTestClock(t0)
+	srv, _ := newServerWithClock(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, clk.Now)
 	h := plugintest.New(t, srv, plugintest.WithCapabilities(
 		pluginapi.CapStoreRead,
 		pluginapi.CapStoreWrite,
@@ -121,28 +162,29 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 		return doc.Slot == uischema.SlotNativeSettings && doc.ID == settingsDocID && len(doc.Nodes) == 2
 	})
 
-	t0 := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
-
-	// 1. 回合开始：运行中不发布卡片装饰。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.started",
+	// 1. 回合开始：运行中不发布卡片装饰（经 OnHook 消费 EventTurnStarted）。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-start-run",
 		SessionID: "s-run",
-		Payload:   mustMarshalPayload(t, lifecycleEventPayload{TimestampMs: t0.UnixMilli()}),
+		TurnID:    "turn-run-1",
+		Payload:   mustMarshalPayload(t, pluginapi.TurnStartedPayload{TurnID: "turn-run-1", TimestampMs: t0.UnixMilli()}),
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// 2. 进入待审批（+1m43s）：琥珀色卡片 + 01:43 定格胶囊 + circle-help 尾部图标。
+	// 2. 进入待审批（+1m43s）：琥珀色卡片 + 01:43 定格胶囊 + circle-help 尾部图标（忽略任何 TextDelta）。
 	tWait1 := t0.Add(time.Minute + 43*time.Second)
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-run",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			Running:      true,
-			WaitingCount: 1,
-			StartedAtMs:  t0.UnixMilli(),
-			ObservedAtMs: tWait1.UnixMilli(),
-		}),
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-run",
+		Seq:          5,
+		TurnID:       "turn-run-1",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: tWait1.UnixMilli(),
+		TextDelta:    "must-be-ignored-draft-delta",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -159,35 +201,50 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 		t.Fatalf("unexpected approval SessionMarkSpec: %+v", sm1)
 	}
 
-	// 待审批持续期间时间推进 50 秒，仍保持冻结在 01:43（且不重复刷无效变更）。
-	countBeforeRepeat := len(h.PublishedUIs())
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-run",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			Running:      true,
-			WaitingCount: 1,
-			StartedAtMs:  t0.UnixMilli(),
-			ObservedAtMs: tWait1.Add(50 * time.Second).UnixMilli(),
-		}),
+	// 单调 Seq 屏障：乱序/陈旧初始快照（Seq=2 <= 5）尝试将状态改为普通运行中，必须被直接忽略，不得清除待审批卡片。
+	countBeforeStale := len(h.PublishedUIs())
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-run",
+		Seq:          2,
+		TurnID:       "turn-run-1",
+		Phase:        pluginapi.LivePhaseStreaming,
+		Running:      true,
+		WaitingCount: 0,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: t0.Add(10 * time.Second).UnixMilli(),
+		TextDelta:    "stale-snapshot-delta",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 待审批持续期间时间推进 50 秒（Seq=6），仍保持冻结在 01:43（且不重复刷无效变更）。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-run",
+		Seq:          6,
+		TurnID:       "turn-run-1",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: tWait1.Add(50 * time.Second).UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(30 * time.Millisecond)
-	if got := len(h.PublishedUIs()); got != countBeforeRepeat {
-		t.Fatalf("expected frozen approval to skip duplicate publish: before=%d after=%d", countBeforeRepeat, got)
+	if got := len(h.PublishedUIs()); got != countBeforeStale {
+		t.Fatalf("expected stale seq and frozen approval to skip publish: before=%d after=%d", countBeforeStale, got)
 	}
 
-	// 3. 审批解除恢复运行：立即发布 Disabled=true 清空旧框并 ClearPaused。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-run",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			Running:      true,
-			WaitingCount: 0,
-			StartedAtMs:  t0.UnixMilli(),
-			ObservedAtMs: tWait1.Add(60 * time.Second).UnixMilli(),
-		}),
+	// 3. 审批解除恢复运行（Seq=7）：立即发布 Disabled=true 清空旧框并 ClearPaused。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-run",
+		Seq:          7,
+		TurnID:       "turn-run-1",
+		Phase:        pluginapi.LivePhaseStreaming,
+		Running:      true,
+		WaitingCount: 0,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: tWait1.Add(60 * time.Second).UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -198,17 +255,17 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 		t.Fatalf("clear doc must carry session scope and empty nodes for uibatch quota reclamation: pub=%+v doc=%+v", clearPub, clearDoc)
 	}
 
-	// 4. 同一轮二次审批（+2m10s）：重新定格为 02:10。
+	// 4. 同一轮二次审批（+2m10s，Seq=8）：重新定格为 02:10。
 	tWait2 := t0.Add(2*time.Minute + 10*time.Second)
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-run",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			Running:      true,
-			WaitingCount: 1,
-			StartedAtMs:  t0.UnixMilli(),
-			ObservedAtMs: tWait2.UnixMilli(),
-		}),
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-run",
+		Seq:          8,
+		TurnID:       "turn-run-1",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: tWait2.UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -217,12 +274,15 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 			doc.SessionMark != nil && doc.SessionMark.Tone == uischema.ToneWarning && doc.SessionMark.PillText == "02:10"
 	})
 
-	// 5. 回合完成（+2m27s）：绿色完成卡片 + check 图标 + 02:27 等宽胶囊。
+	// 5. 回合完成（+2m27s，由注入时钟驱动而非遗留载荷字段）：绿色完成卡片 + check 图标 + 02:27 等宽胶囊。
 	tDone := t0.Add(2*time.Minute + 27*time.Second)
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.finished",
+	clk.Set(tDone)
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-fin-run",
 		SessionID: "s-run",
-		Payload:   mustMarshalPayload(t, lifecycleEventPayload{Outcome: "completed", TimestampMs: tDone.UnixMilli()}),
+		TurnID:    "turn-run-1",
+		Outcome:   pluginapi.OutcomeCompleted,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +295,9 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 	}
 
 	// 6. 打开会话后（默认 ClearDoneOnView=true）：立即清除绿色卡片。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.opened",
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-open-run",
 		SessionID: "s-run",
 	}); err != nil {
 		t.Fatal(err)
@@ -245,16 +306,15 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 		return pub.Revision > clearPub.Revision && doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-run" && doc.Disabled
 	})
 
-	// 7. 热启用回退：直接收到 session.status（含 startedAtMs/finishedAtMs）即可渲染待审批与已完成耗时，删除/归档立即清除。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-hot",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			Done:         true,
-			StartedAtMs:  t0.UnixMilli(),
-			FinishedAtMs: t0.Add(4*time.Minute + 16*time.Second).UnixMilli(),
-			ObservedAtMs: t0.Add(5 * time.Minute).UnixMilli(),
-		}),
+	// 7. 热启用回退：直接收到 session.live 初始快照（含 startedAtMs/finishedAtMs）即可渲染待审批与已完成耗时，删除/归档立即清除。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-hot",
+		Seq:          1,
+		Phase:        pluginapi.LivePhaseIdle,
+		Done:         true,
+		StartedAtMs:  t0.UnixMilli(),
+		FinishedAtMs: t0.Add(4*time.Minute + 16*time.Second).UnixMilli(),
+		ObservedAtMs: t0.Add(5 * time.Minute).UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +322,9 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 		return doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-hot" && !doc.Disabled &&
 			doc.SessionMark != nil && doc.SessionMark.Tone == uischema.ToneSuccess && doc.SessionMark.PillText == "04:16"
 	})
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.deleted",
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionDeleted,
+		EventID:   "ev-del-hot",
 		SessionID: "s-hot",
 	}); err != nil {
 		t.Fatal(err)
@@ -272,43 +333,54 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 		return doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-hot" && doc.Disabled
 	})
 
-	// 归档同样清理装饰。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-arch",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			WaitingCount: 1,
-			StartedAtMs:  t0.UnixMilli(),
-			ObservedAtMs: t0.Add(35 * time.Second).UnixMilli(),
-		}),
+	// 归档隐藏装饰；取消归档（archived=false 且剥离 cwd=""）立即恢复原待审批卡片。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-arch",
+		Seq:          1,
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		WaitingCount: 1,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: t0.Add(35 * time.Second).UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitForPublishedUI(t, h, "archive target 00:35", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
+	archPub1, _ := waitForPublishedUI(t, h, "archive target 00:35", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
 		return doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-arch" && !doc.Disabled &&
 			doc.SessionMark != nil && doc.SessionMark.PillText == "00:35"
 	})
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.archived",
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-arch-true",
 		SessionID: "s-arch",
-		Payload:   mustMarshalPayload(t, lifecycleEventPayload{Archived: BoolPtr(true)}),
+		Payload:   mustMarshalPayload(t, pluginapi.SessionArchivedPayload{Archived: true, CWD: ""}),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitForPublishedUI(t, h, "clear on archived", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
-		return doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-arch" && doc.Disabled
+	archClearPub, _ := waitForPublishedUI(t, h, "clear on archived", func(pub pluginapi.UIPublishBody, doc uischema.Document) bool {
+		return pub.Revision > archPub1.Revision && doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-arch" && doc.Disabled
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionArchived,
+		EventID:   "ev-arch-false",
+		SessionID: "s-arch",
+		Payload:   mustMarshalPayload(t, pluginapi.SessionArchivedPayload{Archived: false, CWD: ""}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitForPublishedUI(t, h, "restore on unarchived (archived=false, cwd stripped)", func(pub pluginapi.UIPublishBody, doc uischema.Document) bool {
+		return pub.Revision > archClearPub.Revision && doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-arch" && !doc.Disabled &&
+			doc.SessionMark != nil && doc.SessionMark.Tone == uischema.ToneWarning && doc.SessionMark.PillText == "00:35"
 	})
 
 	// 8. 审批态遭遇失败/取消终态时立即清框，不滞留旧琥珀框。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-fail",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			Running:      true,
-			WaitingCount: 1,
-			StartedAtMs:  t0.UnixMilli(),
-			ObservedAtMs: t0.Add(20 * time.Second).UnixMilli(),
-		}),
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-fail",
+		Seq:          1,
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: t0.Add(20 * time.Second).UnixMilli(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -316,10 +388,13 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 		return doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-fail" && !doc.Disabled &&
 			doc.SessionMark != nil && doc.SessionMark.Tone == uischema.ToneWarning
 	})
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.finished",
+	clk.Set(t0.Add(25 * time.Second))
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-fail-fin",
 		SessionID: "s-fail",
-		Payload:   mustMarshalPayload(t, lifecycleEventPayload{Outcome: "failed", TimestampMs: t0.Add(25 * time.Second).UnixMilli()}),
+		TurnID:    "turn-fail-1",
+		Outcome:   pluginapi.OutcomeFailed,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +405,9 @@ func TestServerApprovalFreezeReapprovalCompletedAndCleanup(t *testing.T) {
 
 func TestServerKVSettingsActionsAndLocaleSwitch(t *testing.T) {
 	// 1. 启动时直接读取插件 KV 中的已持久化配置并生效。
-	srv1, _ := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"})
+	t0 := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
+	clk1 := newTestClock(t0)
+	srv1, _ := newServerWithClock(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, clk1.Now)
 	h1 := plugintest.New(t, srv1,
 		plugintest.WithCapabilities(
 			pluginapi.CapStoreRead,
@@ -354,15 +431,13 @@ func TestServerKVSettingsActionsAndLocaleSwitch(t *testing.T) {
 	}
 
 	// 在 ShowTimer=false 与 ClearDoneOnView=false 下验证待审批无胶囊文字、已完成保留纯 check 图标且打开不清除。
-	t0 := time.Date(2026, 12, 13, 11, 0, 0, 0, time.UTC)
-	_ = h1.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.status",
-		SessionID: "s-wait",
-		Payload: mustMarshalPayload(t, statusEventPayload{
-			WaitingCount: 1,
-			StartedAtMs:  t0.UnixMilli(),
-			ObservedAtMs: t0.Add(time.Minute + 5*time.Second).UnixMilli(),
-		}),
+	_ = h1.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-wait",
+		Seq:          1,
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		WaitingCount: 1,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: t0.Add(time.Minute + 5*time.Second).UnixMilli(),
 	})
 	_, waitNoTimer := waitForPublishedUI(t, h1, "waiting without timer", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
 		return doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-wait" && !doc.Disabled
@@ -371,18 +446,24 @@ func TestServerKVSettingsActionsAndLocaleSwitch(t *testing.T) {
 		t.Fatalf("ShowTimer=false waiting card must omit pillText and keep trailing icon: %+v", waitNoTimer.SessionMark)
 	}
 
-	_ = h1.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.started",
+	_ = h1.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-kv-start",
 		SessionID: "s-done",
-		Payload:   mustMarshalPayload(t, lifecycleEventPayload{TimestampMs: t0.UnixMilli()}),
+		TurnID:    "turn-kv-1",
+		Payload:   mustMarshalPayload(t, pluginapi.TurnStartedPayload{TurnID: "turn-kv-1", TimestampMs: t0.UnixMilli()}),
 	})
-	_ = h1.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "turn.finished",
+	clk1.Set(t0.Add(5 * time.Minute))
+	_ = h1.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-kv-fin",
 		SessionID: "s-done",
-		Payload:   mustMarshalPayload(t, lifecycleEventPayload{Outcome: "completed", TimestampMs: t0.Add(5 * time.Minute).UnixMilli()}),
+		TurnID:    "turn-kv-1",
+		Outcome:   pluginapi.OutcomeCompleted,
 	})
-	_ = h1.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     "session.opened",
+	_ = h1.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-kv-open",
 		SessionID: "s-done",
 	})
 	_, doneNoTimer := waitForPublishedUI(t, h1, "done without timer kept on open", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
@@ -521,4 +602,140 @@ func TestContractSpecSupportsRepeatedRestart(t *testing.T) {
 			t.Fatalf("ContractSpec round %d did not exit cleanly", round)
 		}
 	}
+}
+
+func TestCrossChannelTurnFinishedVsLateLiveFramesAndTrailingIdle(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	clk := newTestClock(t0)
+	srv, _ := newServerWithClock(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, clk.Now)
+	h := plugintest.New(t, srv, plugintest.WithCapabilities(
+		pluginapi.CapStoreRead,
+		pluginapi.CapStoreWrite,
+		pluginapi.CapUIPublish,
+		pluginapi.CapSessionObserveAll,
+	))
+
+	waitForPublishedUI(t, h, "initial native_settings", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
+		return doc.Slot == uischema.SlotNativeSettings && doc.ID == settingsDocID
+	})
+
+	// 1. 回合 turn-1 启动并先由 EventTurnFinished 完成（+2m27s），发布绿色完成卡片。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnStarted,
+		EventID:   "ev-cc-start-1",
+		SessionID: "s-cc",
+		TurnID:    "turn-1",
+		Payload:   mustMarshalPayload(t, pluginapi.TurnStartedPayload{TurnID: "turn-1", TimestampMs: t0.UnixMilli()}),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Set(t0.Add(2*time.Minute + 27*time.Second))
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-cc-fin-1",
+		SessionID: "s-cc",
+		TurnID:    "turn-1",
+		Outcome:   pluginapi.OutcomeCompleted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	donePub, _ := waitForPublishedUI(t, h, "completed green card 02:27", func(_ pluginapi.UIPublishBody, doc uischema.Document) bool {
+		return doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-cc" && !doc.Disabled &&
+			doc.SessionMark != nil && doc.SessionMark.Tone == uischema.ToneSuccess && doc.SessionMark.PillText == "02:27"
+	})
+	pubsAfterDone := len(h.PublishedUIs())
+
+	// 2. 跨通道迟到的同回合（turn-1）running / waiting 帧必须被忽略，绝不把完成绿卡复活为运行或待审批态。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-cc",
+		Seq:          10,
+		TurnID:       "turn-1",
+		Phase:        pluginapi.LivePhaseStreaming,
+		Running:      true,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: t0.Add(time.Minute).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-cc",
+		Seq:          11,
+		TurnID:       "turn-1",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+		StartedAtMs:  t0.UnixMilli(),
+		ObservedAtMs: t0.Add(90 * time.Second).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. 早于 ActivityDone 同步到达的拖尾 FinishSession 空闲帧（!Running && WaitingCount==0 && !Done && !Active）
+	// 必须保留 st.done=true，不得清除刚发布的绿色完成卡片。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-cc",
+		Seq:          12,
+		TurnID:       "turn-1",
+		Phase:        pluginapi.LivePhaseIdle,
+		Running:      false,
+		WaitingCount: 0,
+		Done:         false,
+		Active:       false,
+		ObservedAtMs: t0.Add(2*time.Minute + 28*time.Second).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-cc",
+		Seq:          13,
+		Phase:        pluginapi.LivePhaseIdle,
+		Running:      false,
+		WaitingCount: 0,
+		Done:         false,
+		Active:       false,
+		ObservedAtMs: t0.Add(2*time.Minute + 29*time.Second).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Ping(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := len(h.PublishedUIs()); got != pubsAfterDone {
+		t.Fatalf("late running/waiting and trailing idle frames must not overwrite done card: before=%d after=%d", pubsAfterDone, got)
+	}
+
+	// 4. 用户实际聚焦该会话（Active=true）仍须清除完成卡片。
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID: "s-cc",
+		Seq:       14,
+		Phase:     pluginapi.LivePhaseIdle,
+		Running:   false,
+		Done:      false,
+		Active:    true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clearPub, _ := waitForPublishedUI(t, h, "clear done card on focus", func(pub pluginapi.UIPublishBody, doc uischema.Document) bool {
+		return pub.Revision > donePub.Revision && doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-cc" && doc.Disabled
+	})
+
+	// 5. 真正的新回合（turn-2 != turn-1）启动时清除 lastFinishedTurnID 并正常进入待审批冻结。
+	t2 := t0.Add(5 * time.Minute)
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "s-cc",
+		Seq:          15,
+		TurnID:       "turn-2",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+		StartedAtMs:  t2.UnixMilli(),
+		ObservedAtMs: t2.Add(40 * time.Second).UnixMilli(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitForPublishedUI(t, h, "new turn-2 waiting 00:40", func(pub pluginapi.UIPublishBody, doc uischema.Document) bool {
+		return pub.Revision > clearPub.Revision && doc.Slot == uischema.SlotSessionMark && doc.ID == "row:s-cc" && !doc.Disabled &&
+			doc.SessionMark != nil && doc.SessionMark.Tone == uischema.ToneWarning && doc.SessionMark.PillText == "00:40"
+	})
 }

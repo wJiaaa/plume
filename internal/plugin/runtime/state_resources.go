@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -26,9 +27,9 @@ type stateSyncSender interface {
 	SendStateSync(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 }
 
-type wakeStateSyncSender interface {
+type shortcutCallbackSender interface {
 	EnsureReady(ctx context.Context, pluginID string) (string, error)
-	WakeAndSendStateSync(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
+	DeliverCallback(ctx context.Context, pluginID string, cb pluginapi.HostCallbackRequest) error
 }
 
 // hostResourceBridge 是 BindExtendedCapabilities 的默认 capext.ResourceBridge 实现，
@@ -214,7 +215,16 @@ func (rt *Runtime) onCapStateChanged(pluginID, scope, sessionID, key string) {
 	k := strings.TrimSpace(key)
 	rev := rt.stateSyncSeq.Add(1)
 
+	rt.mu.Lock()
+	if rt.IsClosed() {
+		rt.mu.Unlock()
+		return
+	}
+	rt.stateSyncWG.Add(1)
+	rt.mu.Unlock()
+
 	go func() {
+		defer rt.stateSyncWG.Done()
 		if parent.Err() != nil {
 			return
 		}
@@ -353,71 +363,63 @@ func (rt *Runtime) EnsurePluginReady(ctx context.Context, pluginID string) (stri
 	if ctx == nil {
 		ctx = rt.workerBaseCtx()
 	}
-	if sender, ok := any(rt.host).(wakeStateSyncSender); ok && sender != nil {
+	if sender, ok := any(rt.host).(shortcutCallbackSender); ok && sender != nil {
 		return sender.EnsureReady(ctx, pid)
 	}
 	return "", pluginapi.NewError(pluginapi.CodeUnsupported, "plugin host does not support wake")
 }
 
-// SendShortcutTriggered 在后台向指定已启用插件投递全局快捷键触发通知（绝不阻塞主线程或热键回调）；
-// 若插件处于 onDemand 休眠态，则先按需唤醒并在必要时补签绑定新实例代际的手势令牌后再投递。
+// SendShortcutTriggered 在后台经 host.callback（shortcut.triggered）向指定已启用插件投递全局快捷键回调；
+// 若插件处于 onDemand 休眠态，则先按需唤醒并在必要时补签绑定该实例代际的手势令牌后再投递。
 func (rt *Runtime) SendShortcutTriggered(pluginID string, ev pluginapi.ShortcutTriggeredEvent) {
-	if rt == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(ev.ID) == "" {
+	if rt == nil || rt.host == nil || strings.TrimSpace(pluginID) == "" || strings.TrimSpace(ev.ID) == "" {
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
+	rt.mu.Lock()
+	if rt.closing.Load() || rt.IsClosed() {
+		rt.mu.Unlock()
+		return
+	}
+	rt.serviceLifecycleWG.Add(1)
+	rt.mu.Unlock()
+
 	parent := rt.workerBaseCtx()
 	go func() {
+		defer rt.serviceLifecycleWG.Done()
 		ctx, cancel := context.WithTimeout(parent, shortcutWakeTimeout)
 		defer cancel()
 
 		rt.mu.RLock()
-		customFn := rt.stateSyncFn
 		gestureIssuer := rt.shortcutGestureIssuer
 		rt.mu.RUnlock()
 
-		if customFn != nil {
-			raw, err := json.Marshal(ev)
-			if err != nil {
-				return
-			}
-			body := pluginapi.StateSyncBody{Scope: pluginapi.StateScopeShortcut, Data: raw}
-			if err := customFn(ctx, pid, body); err != nil {
-				rt.reportError("shortcut.sync:"+pid, err)
-			}
-			return
-		}
 		if !rt.IsPluginEnabled(pid) {
 			return
 		}
-
-		sender, canWake := any(rt.host).(wakeStateSyncSender)
-		if canWake && sender != nil {
-			if _, err := sender.EnsureReady(ctx, pid); err != nil {
-				rt.reportError("shortcut.wake:"+pid, err)
-				return
-			}
-			if strings.TrimSpace(ev.GestureToken) == "" && gestureIssuer != nil {
-				ev.GestureToken = strings.TrimSpace(gestureIssuer(pid, "shortcut:"+ev.ID))
-			}
+		sender, canDeliver := any(rt.host).(shortcutCallbackSender)
+		if !canDeliver || sender == nil {
+			return
+		}
+		if _, err := sender.EnsureReady(ctx, pid); err != nil {
+			rt.reportError("shortcut.wake:"+pid, err)
+			return
+		}
+		if strings.TrimSpace(ev.GestureToken) == "" && gestureIssuer != nil {
+			ev.GestureToken = strings.TrimSpace(gestureIssuer(pid, "shortcut:"+ev.ID))
 		}
 
 		raw, err := json.Marshal(ev)
 		if err != nil {
 			return
 		}
-		body := pluginapi.StateSyncBody{
-			Scope: pluginapi.StateScopeShortcut,
-			Data:  raw,
+		cb := pluginapi.HostCallbackRequest{
+			Name:    pluginapi.CallbackShortcutTriggered,
+			EventID: fmt.Sprintf("shortcut-%d", rt.hookSeq.Add(1)),
+			Payload: raw,
 		}
-		if canWake && sender != nil {
-			if err := sender.WakeAndSendStateSync(ctx, pid, body); err != nil {
-				rt.reportError("shortcut.sync:"+pid, err)
-			}
-			return
-		}
-		if err := rt.sendStateSyncToPlugin(ctx, pid, body); err != nil {
-			rt.reportError("shortcut.sync:"+pid, err)
+		if err := sender.DeliverCallback(ctx, pid, cb); err != nil {
+			rt.reportError("shortcut.callback:"+pid, err)
 		}
 	}()
 }

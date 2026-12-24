@@ -81,9 +81,10 @@ type OverlayCoreHost struct {
 	OpenURL                     func(rawURL, sessionID string, forceExternal bool) error
 }
 
-// SessionActionsHost 封装撤回、重试、上下文用量与会话可见性状态查询回调（11 字段）。
+// SessionActionsHost 封装撤回、重试、上下文用量、实际请求清单与会话可见性状态查询回调（12 字段）。
 type SessionActionsHost struct {
 	ConfirmRevertMessage         func()
+	ContextManifestForSession    func(sessionID string) (state.ContextManifestInfo, bool)
 	ContextUsageForSession       func(sessionID string) (state.ContextUsageInfo, bool)
 	CurrentContextUsage          func() (state.ContextUsageInfo, bool)
 	DeleteAllArchivedSessions    func()

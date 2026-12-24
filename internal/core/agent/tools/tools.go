@@ -171,8 +171,20 @@ func lockFileWritePath(absPath string) func() {
 	return mu.Unlock
 }
 
+// rejectVirtualMediaURI 拦截误将受管图片虚拟句柄 media:// 传给本地文件工具的调用，返回明确纠偏说明。
+func rejectVirtualMediaURI(raw string) error {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(trimmed), "media://") {
+		return nil
+	}
+	return fmt.Errorf("%s 是仅供 image_generate 工具使用的内部图片句柄，不是本地文件或可浏览目录；生成图片已直接展示在对话图片卡片中，无需用文件工具查找或读取。", trimmed)
+}
+
 // resolveScratchURI 将 scratch://... 路径映射为当前会话的真实临时目录磁盘路径（防路径穿越）。
 func resolveScratchURI(tc *agent.ToolContext, raw string) (string, error) {
+	if err := rejectVirtualMediaURI(raw); err != nil {
+		return "", err
+	}
 	trimmed := strings.TrimSpace(raw)
 	if !strings.HasPrefix(trimmed, "scratch://") {
 		return raw, nil

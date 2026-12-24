@@ -79,10 +79,10 @@ func collectNodeTexts(nodes []uischema.Node) []string {
 
 func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 	srv, m := NewServer(pluginapi.Identity{})
-	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" {
+	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_13Range {
 		t.Fatalf("unexpected default identity: %+v", srv.Identity())
 	}
-	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin {
+	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_13Range {
 		t.Fatalf("unexpected manifest header: %+v", m)
 	}
 	if !IsSessionTool(ToolListSessions) || !IsSessionTool(ToolReadSession) || !IsSessionTool(ToolSendMessage) || IsSessionTool("bash") {
@@ -108,9 +108,9 @@ func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 		}
 	}
 
-	// 核验 3 个 TopLevelOnly 工具与 ReadOnly 属性。
-	if len(m.Tools) != 3 {
-		t.Fatalf("expected 3 tools, got %d", len(m.Tools))
+	// 核验 6 个 TopLevelOnly 工具（3 个只读 + 3 个交互/治理写操作）与 ReadOnly 属性。
+	if len(m.Tools) != 6 {
+		t.Fatalf("expected 6 tools, got %d", len(m.Tools))
 	}
 	toolMap := make(map[string]pluginapi.ToolDef, len(m.Tools))
 	for _, td := range m.Tools {
@@ -119,8 +119,12 @@ func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 			t.Fatalf("tool %q must declare TopLevelOnly=true", td.Name)
 		}
 	}
-	if !toolMap[ToolListSessions].ReadOnly || !toolMap[ToolReadSession].ReadOnly || toolMap[ToolSendMessage].ReadOnly {
+	if !toolMap[ToolListSessions].ReadOnly || !toolMap[ToolReadSession].ReadOnly || !toolMap[ToolSearchSessions].ReadOnly ||
+		toolMap[ToolSendMessage].ReadOnly || toolMap[ToolDetachSession].ReadOnly || toolMap[ToolStopSession].ReadOnly {
 		t.Fatalf("unexpected ReadOnly flags: %+v", toolMap)
+	}
+	if !IsSessionTool(ToolDetachSession) || !IsSessionTool(ToolSearchSessions) || !IsSessionTool(ToolStopSession) {
+		t.Fatal("IsSessionTool must recognize detach_session, search_sessions, and stop_session")
 	}
 
 	// 核验 InterceptModelContext Before Order=30。
@@ -205,6 +209,8 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 		gotListReq  pluginapi.PeerListRequest
 		gotReadReq  pluginapi.PeerReadRequest
 		gotSendReq  pluginapi.PeerSendRequest
+		sendFate    = "queued"
+		sendReason  = ""
 		sendFailErr error
 	)
 
@@ -306,6 +312,8 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 				mu.Lock()
 				gotSendReq = in
 				fail := sendFailErr
+				fate := sendFate
+				reason := sendReason
 				mu.Unlock()
 				if fail != nil {
 					return pluginapi.CapabilityResult{}, fail
@@ -318,9 +326,12 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 					ToLabel:     "worker-1",
 					ToName:      "worker-1",
 					Preview:     "请核对接口字段",
-					Fate:        "queued",
+					Fate:        fate,
+					Reason:      reason,
 				}), nil
 
+			case "stats":
+				return marshalCap(t, ReceiptStats{MaxPairs: PeerPairLRULimit}), nil
 			case "receipts":
 				return marshalCap(t, pluginapi.PeerReceiptsResponse{}), nil
 			default:
@@ -435,6 +446,31 @@ func TestToolsListReadAndSendMessageWithSummaryCard(t *testing.T) {
 		t.Fatalf("send_message Details must not include legacy summaryCard: %s", string(sendOut.Result.Details))
 	}
 
+	// 3b. send_message 返回 awaiting 与 refused 时给出清晰模型提示并保留 Fate/Reason。
+	mu.Lock()
+	sendFate, sendReason = "awaiting", "mode_parity"
+	mu.Unlock()
+	awaitOut, err := h.CallTool(ToolSendMessage, map[string]any{"to": "worker-1", "message": "need full approval"})
+	if err != nil || awaitOut.Result.IsError || !strings.Contains(awaitOut.Result.Content, "human approval") {
+		t.Fatalf("unexpected awaiting send_message result: out=%+v err=%v", awaitOut, err)
+	}
+	var awaitDet SendMessageDetails
+	if err := json.Unmarshal(awaitOut.Result.Details, &awaitDet); err != nil || awaitDet.Fate != "awaiting" || awaitDet.Reason != "mode_parity" {
+		t.Fatalf("unexpected awaiting SendMessageDetails: %+v err=%v", awaitDet, err)
+	}
+
+	mu.Lock()
+	sendFate, sendReason = "refused", "inbox_full"
+	mu.Unlock()
+	refOut, err := h.CallTool(ToolSendMessage, map[string]any{"to": "worker-1", "message": "overflow"})
+	if err != nil || refOut.Result.IsError || !strings.Contains(refOut.Result.Content, "refused") {
+		t.Fatalf("unexpected refused send_message result: out=%+v err=%v", refOut, err)
+	}
+	var refDet SendMessageDetails
+	if err := json.Unmarshal(refOut.Result.Details, &refDet); err != nil || refDet.Fate != "refused" || refDet.Reason != "inbox_full" {
+		t.Fatalf("unexpected refused SendMessageDetails: %+v err=%v", refDet, err)
+	}
+
 	// 4. send_message 失败时返回 IsError 且附带未送达业务错误详情。
 	mu.Lock()
 	sendFailErr = pluginapi.NewError(pluginapi.CodeInvalidArgument, "duplicate message within 30s")
@@ -525,51 +561,51 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 		}),
 	)
 
-	// 1. 首次调用（phase=0）：同时注入 ORIGIN_SECTION（含 reportBack 指引）与 ROSTER_SECTION，且带 removeSections 幂等清理。
+	// 1. 首次调用（phase=0）：同时注入 ORIGIN（含 reportBack 指引）与 ROSTER 命名空间贡献（lifetime=epoch）。
 	resp0, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-worker-a",
-		Payload:   json.RawMessage(`{"sessionId":"s-worker-a","sections":[{"id":"identity","text":"You are Plume"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-worker-a"}`),
 	})
 	if err != nil {
 		t.Fatalf("Intercept phase 0 failed: %v", err)
 	}
-	var patch0 ModelContextPatch
-	if err := json.Unmarshal(resp0.Patch, &patch0); err != nil {
-		t.Fatalf("unmarshal patch0 failed: %v raw=%s", err, string(resp0.Patch))
+	patch0, err := pluginapi.DecodeModelContextPatch(resp0.Patch)
+	if err != nil {
+		t.Fatalf("decode patch0 failed: %v raw=%s", err, string(resp0.Patch))
 	}
-	if !slices.Equal(patch0.RemoveSections, []string{OriginSectionID, RosterSectionID}) {
-		t.Fatalf("unexpected removeSections: %+v", patch0.RemoveSections)
+	if len(patch0.Remove) != 0 {
+		t.Fatalf("unexpected remove keys: %+v", patch0.Remove)
 	}
-	if len(patch0.AddSections) != 2 || patch0.AddSections[0].ID != OriginSectionID || patch0.AddSections[1].ID != RosterSectionID {
-		t.Fatalf("unexpected addSections: %+v", patch0.AddSections)
+	if len(patch0.Upsert) != 2 || patch0.Upsert[0].Key != OriginSectionID || patch0.Upsert[1].Key != RosterSectionID {
+		t.Fatalf("unexpected upsert contributions: %+v", patch0.Upsert)
 	}
-	originText := patch0.AddSections[0].Text
+	originText := patch0.Upsert[0].Text
 	for _, want := range []string{"## Origin session", "主设计 [s-origin]", "read_session", "Automatic report-back is enabled", "send_message"} {
 		if !strings.Contains(originText, want) {
-			t.Fatalf("ORIGIN_SECTION missing %q:\n%s", want, originText)
+			t.Fatalf("ORIGIN contribution missing %q:\n%s", want, originText)
 		}
 	}
-	rosterText0 := patch0.AddSections[1].Text
+	rosterText0 := patch0.Upsert[1].Text
 	for _, want := range []string{"## Linked sessions", "主设计 [s-origin]", "frontend — 前端联调 [s-worker-b]"} {
 		if !strings.Contains(rosterText0, want) {
-			t.Fatalf("ROSTER_SECTION missing %q:\n%s", want, rosterText0)
+			t.Fatalf("ROSTER contribution missing %q:\n%s", want, rosterText0)
 		}
 	}
 	for _, forbidden := range []string{"working", "waiting", "idle", "干活", "等人", "闲着", "步骤一", "步骤二", "rm -rf", "1700000100", "1700009999"} {
 		if strings.Contains(strings.ToLower(rosterText0), strings.ToLower(forbidden)) {
-			t.Fatalf("ROSTER_SECTION leaked dynamic runtime state %q:\n%s", forbidden, rosterText0)
+			t.Fatalf("ROSTER contribution leaked dynamic runtime state %q:\n%s", forbidden, rosterText0)
 		}
 	}
 
-	// 2. 动态状态变化后再次拦截（phase=1）：响应 Patch 与 ROSTER_SECTION 必须字节级完全一致。
+	// 2. 动态状态变化后再次拦截（phase=1）：响应 Patch 与 ROSTER 贡献必须字节级完全一致。
 	phase.Store(1)
 	resp1, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-worker-a",
-		Payload:   json.RawMessage(`{"sessionId":"s-worker-a","sections":[{"id":"identity","text":"You are Plume"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-worker-a"}`),
 	})
 	if err != nil {
 		t.Fatalf("Intercept phase 1 failed: %v", err)
@@ -583,28 +619,28 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-solo",
-		Payload:   json.RawMessage(`{"sessionId":"s-solo","sections":[{"id":"identity","text":"You are Plume"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-solo"}`),
 	})
 	if err != nil || len(soloResp.Patch) != 0 {
 		t.Fatalf("solo session should produce empty patch, got resp=%+v err=%v", soloResp, err)
 	}
 
-	// 若历史段中曾残留旧 sessions:origin，但当前已无来源/关联会话，应通过 removeSections 清理。
+	// 若自有命名空间中曾残留旧 sessions.origin，但当前已无来源/关联会话，应通过 remove 清理。
 	cleanupResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-solo",
-		Payload:   json.RawMessage(`{"sessionId":"s-solo","sections":[{"id":"sessions:origin","text":"stale"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-solo","ownSections":[{"key":"sessions.origin","lifetime":"epoch","bytes":12}]}`),
 	})
 	if err != nil {
 		t.Fatalf("stale cleanup intercept failed: %v", err)
 	}
-	var cleanupPatch ModelContextPatch
-	if err := json.Unmarshal(cleanupResp.Patch, &cleanupPatch); err != nil {
-		t.Fatalf("unmarshal cleanupPatch failed: %v", err)
+	cleanupPatch, err := pluginapi.DecodeModelContextPatch(cleanupResp.Patch)
+	if err != nil {
+		t.Fatalf("decode cleanupPatch failed: %v", err)
 	}
-	if len(cleanupPatch.AddSections) != 0 || !slices.Equal(cleanupPatch.RemoveSections, []string{OriginSectionID, RosterSectionID}) {
-		t.Fatalf("expected stale section removal patch, got %+v", cleanupPatch)
+	if len(cleanupPatch.Upsert) != 0 || !slices.Equal(cleanupPatch.Remove, []string{OriginSectionID, RosterSectionID}) {
+		t.Fatalf("expected stale contribution removal patch, got %+v", cleanupPatch)
 	}
 
 	// 4. 子会话被拒权时优雅降级返回空响应，绝不报错阻断模型回合。
@@ -619,7 +655,56 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 	}
 }
 
+func TestRosterPromptSectionRemainsStaticForKVCache(t *testing.T) {
+	TestInterceptModelContextOriginAndCacheSafeRoster(t)
+}
+
+func TestSessionsGovernanceToolsDetachSearchAndStop(t *testing.T) {
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv,
+		plugintest.WithSessionID("s-origin"),
+		plugintest.WithCapabilities(pluginapi.CapSessionPeer, pluginapi.CapUIPublish),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionPeer, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			switch req.Action {
+			case pluginapi.PeerActionDetach:
+				return marshalCap(t, pluginapi.PeerDetachResponse{
+					OK: true, SessionID: "s-wt", Address: "wt [s-wt]", DetachedFrom: "s-origin", ForkedFromPreserved: true,
+				}), nil
+			case pluginapi.PeerActionSearch:
+				return marshalCap(t, pluginapi.PeerSearchResponse{
+					Query: "auth", ScannedSessions: 2, Hits: []pluginapi.PeerSearchHit{{
+						SessionID: "s-wt", Address: "wt [s-wt]", Seq: 4, Role: "assistant", Snippet: "fixed auth flow",
+					}},
+				}), nil
+			case pluginapi.PeerActionStop:
+				return marshalCap(t, pluginapi.PeerStopResponse{
+					OK: true, SessionID: "s-wt", Address: "wt [s-wt]", Stopped: true, TurnID: "turn-7",
+				}), nil
+			default:
+				return marshalCap(t, pluginapi.PeerStatsResponse{MaxPairs: PeerPairLRULimit}), nil
+			}
+		}),
+	)
+
+	detOut, err := h.CallTool(ToolDetachSession, map[string]any{"to": "s-wt"})
+	if err != nil || detOut.Result.IsError || !strings.Contains(detOut.Result.Content, "forkedFrom preserved: true") {
+		t.Fatalf("unexpected detach_session output: out=%+v err=%v", detOut, err)
+	}
+	searchOut, err := h.CallTool(ToolSearchSessions, map[string]any{"query": "auth", "limit": 5})
+	if err != nil || searchOut.Result.IsError || !strings.Contains(searchOut.Result.Content, "fixed auth flow") {
+		t.Fatalf("unexpected search_sessions output: out=%+v err=%v", searchOut, err)
+	}
+	stopOut, err := h.CallTool(ToolStopSession, map[string]any{"to": "s-wt", "turnId": "turn-7"})
+	if err != nil || stopOut.Result.IsError || !strings.Contains(stopOut.Result.Content, "turn-7") {
+		t.Fatalf("unexpected stop_session output: out=%+v err=%v", stopOut, err)
+	}
+}
+
 func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
+	type recordedStatsCall struct {
+		reqSessionID string
+		reqCallID    string
+	}
 	type recordedReceiptCall struct {
 		reqSessionID     string
 		reqCallID        string
@@ -628,18 +713,47 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 	}
 	var (
 		mu           sync.Mutex
+		statsCalls   []recordedStatsCall
 		receiptCalls []recordedReceiptCall
 		receipts     = []pluginapi.PeerReceipt{
 			{LetterID: "let-1", FromSession: "s-origin", ToSession: "s-worker", ToLabel: "worker-1", Preview: "检查构建", Fate: "queued"},
-			{LetterID: "let-2", FromSession: "s-origin", ToSession: "s-qa", ToLabel: "qa", Preview: "暂停等待", Fate: "held", Reason: "session_stopped"},
+			{LetterID: "let-2", FromSession: "s-origin", ToSession: "s-qa", ToLabel: "qa", Preview: "暂停等待", Fate: "held", Reason: "restarted"},
 			{LetterID: "let-3", FromSession: "s-origin", ToSession: "s-doc", ToLabel: "docs", Preview: "同步文档", Fate: "read"},
 			{LetterID: "let-4", FromSession: "s-origin", ToSession: "s-rev", ToLabel: "reviewer", Preview: "审阅代码", Fate: "replied"},
-			// 跨会话对回执用于验证全局设置页查询不会被单会话 req.SessionID 截断。
 			{LetterID: "let-5", FromSession: "s-other-a", ToSession: "s-other-b", ToLabel: "old", Preview: "已归档", Fate: "closed", Reason: "session_archived"},
-			// 重复 LetterID 验证去重计数不虚高。
-			{LetterID: "let-4", FromSession: "s-origin", ToSession: "s-rev", ToLabel: "reviewer", Preview: "审阅代码", Fate: "replied"},
+			{LetterID: "let-6", FromSession: "s-other-a", ToSession: "s-full", ToLabel: "full", Preview: "需确认", Fate: "awaiting", Reason: "mode_parity"},
+			{LetterID: "let-7", FromSession: "s-other-a", ToSession: "s-ref", ToLabel: "ref", Preview: "已拒", Fate: "refused", Reason: "refused_by_user"},
 		}
 	)
+
+	computeStats := func(list []pluginapi.PeerReceipt) ReceiptStats {
+		st := ReceiptStats{MaxPairs: PeerPairLRULimit}
+		seen := make(map[string]struct{}, len(list))
+		for _, r := range list {
+			if _, dup := seen[r.LetterID]; dup {
+				continue
+			}
+			seen[r.LetterID] = struct{}{}
+			st.Total++
+			switch MapFateToSentStatus(r.Fate) {
+			case SentQueued:
+				st.Queued++
+			case SentAwaiting:
+				st.Awaiting++
+			case SentHeld:
+				st.Held++
+			case SentDelivered:
+				st.Delivered++
+			case SentReplied:
+				st.Replied++
+			case SentRefused:
+				st.Refused++
+			default:
+				st.Undelivered++
+			}
+		}
+		return st
+	}
 
 	srv, _ := NewServer(pluginapi.Identity{})
 	h := plugintest.New(t, srv,
@@ -663,6 +777,15 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 					Preview:     "检查构建",
 					Fate:        "queued",
 				}), nil
+			case "stats":
+				mu.Lock()
+				statsCalls = append(statsCalls, recordedStatsCall{
+					reqSessionID: req.SessionID,
+					reqCallID:    req.CallID,
+				})
+				snap := append([]pluginapi.PeerReceipt(nil), receipts...)
+				mu.Unlock()
+				return marshalCap(t, computeStats(snap)), nil
 			case "receipts":
 				var in pluginapi.PeerReceiptsRequest
 				_ = json.Unmarshal(req.Payload, &in)
@@ -676,60 +799,38 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 				snapshot := append([]pluginapi.PeerReceipt(nil), receipts...)
 				mu.Unlock()
 
-				belongsToSession := func(r pluginapi.PeerReceipt, sid string) bool {
-					return r.FromSession == sid || r.ToSession == sid
+				// 严格按 D20 宿主契约：仅允许绑定会话作用域且 caller == from || caller == to 的回执查询。
+				if req.SessionID == "" {
+					return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "global receipts access denied")
 				}
-
-				// 严格按 2A 宿主契约过滤：有会话作用域时仅返回调用方可见回执，无作用域时支持插件级全局汇总。
-				if req.SessionID != "" {
-					if in.SessionID != "" && in.SessionID != req.SessionID {
-						return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "cross-session receipt access denied")
-					}
-					var filtered []pluginapi.PeerReceipt
-					for _, r := range snapshot {
-						if len(in.LetterIDs) > 0 {
-							if !slices.Contains(in.LetterIDs, r.LetterID) {
-								continue
-							}
-							if !belongsToSession(r, req.SessionID) {
-								return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "receipt not visible to caller session")
-							}
-							filtered = append(filtered, r)
+				if in.SessionID != "" && in.SessionID != req.SessionID {
+					return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "cross-session receipt access denied")
+				}
+				var filtered []pluginapi.PeerReceipt
+				for _, r := range snapshot {
+					belongs := r.FromSession == req.SessionID || r.ToSession == req.SessionID
+					if len(in.LetterIDs) > 0 {
+						if !slices.Contains(in.LetterIDs, r.LetterID) {
 							continue
 						}
-						if belongsToSession(r, req.SessionID) {
-							filtered = append(filtered, r)
+						if !belongs {
+							return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "receipt not visible to caller session")
 						}
+						filtered = append(filtered, r)
+						continue
 					}
-					return marshalCap(t, pluginapi.PeerReceiptsResponse{Receipts: filtered}), nil
-				}
-
-				if len(in.LetterIDs) > 0 {
-					var filtered []pluginapi.PeerReceipt
-					for _, r := range snapshot {
-						if slices.Contains(in.LetterIDs, r.LetterID) {
-							filtered = append(filtered, r)
-						}
+					if belongs {
+						filtered = append(filtered, r)
 					}
-					return marshalCap(t, pluginapi.PeerReceiptsResponse{Receipts: filtered}), nil
 				}
-				if in.SessionID != "" {
-					var filtered []pluginapi.PeerReceipt
-					for _, r := range snapshot {
-						if belongsToSession(r, in.SessionID) {
-							filtered = append(filtered, r)
-						}
-					}
-					return marshalCap(t, pluginapi.PeerReceiptsResponse{Receipts: filtered}), nil
-				}
-				return marshalCap(t, pluginapi.PeerReceiptsResponse{Receipts: snapshot}), nil
+				return marshalCap(t, pluginapi.PeerReceiptsResponse{Receipts: filtered}), nil
 			default:
 				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected action")
 			}
 		}),
 	)
 
-	// 1. 启动自动发布初始 native_settings；挂载 settings 时拉取最新五态回执统计并发布合规 uischema.Document。
+	// 1. 启动自动发布初始 native_settings；挂载 settings 时拉取最新脱敏聚合统计并发布合规 uischema.Document。
 	waitForPublishedUI(t, h, "initial native_settings", func(pub pluginapi.UIPublishBody) bool {
 		return pub.SurfaceID == SettingsSlotID && len(pub.Document) > 0
 	})
@@ -744,10 +845,10 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 		t.Fatalf("MountUI(settings) failed: %v", err)
 	}
 	mu.Lock()
-	lastMountCall := receiptCalls[len(receiptCalls)-1]
+	lastStatsCall := statsCalls[len(statsCalls)-1]
 	mu.Unlock()
-	if lastMountCall.reqSessionID != "" || lastMountCall.reqCallID != "" || lastMountCall.payloadSessionID != "" || len(lastMountCall.letterIDs) != 0 {
-		t.Fatalf("MountUI(settings) must issue global plugin-level receipts query without session scope, got %+v", lastMountCall)
+	if lastStatsCall.reqSessionID != "" || lastStatsCall.reqCallID != "" {
+		t.Fatalf("MountUI(settings) must issue global plugin-level stats query without session scope, got %+v", lastStatsCall)
 	}
 	pubs := h.PublishedUIs()
 	if len(pubs) <= beforeSettingsMount {
@@ -762,8 +863,8 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 	}
 	allTexts := strings.Join(collectNodeTexts(settingsDoc.Nodes), "\n")
 	for _, want := range []string{
-		"活跃回执统计", "回执 5 / 500",
-		"排队中 1", "等对方开口 1", "已送达 1", "已回复 1", "未送达 1",
+		"活跃回执统计", "回执 7 / 500",
+		"排队中 1", "等待批准 1", "等对方开口 1", "已送达 1", "已回复 1", "已拒收 1", "未送达 1",
 		"可见性隔离规则", "仅允许未归档的顶层会话互通",
 		"限流与防循环护栏", "单封上限 20,000 字", "30s 原文去重", "只读分页 12,000 字/页",
 	} {
@@ -815,18 +916,19 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 		t.Fatalf("expected full body preserved from cache, got %q want %q", cardDet.Body, fullMsg)
 	}
 
-	// 3. 收到 turn.finished 生命周期事件后，已挂载卡片与设置页自动同步最新回执态（含 held 原因），
-	// 且设置页必须发出 req.SessionID=="" 的全局统计查询而非按单事件 SessionID 过滤。
+	// 3. 收到其他会话的 turn.finished 生命周期事件后，已挂载卡片按所属 s-origin 刷新回执（含 held/restarted），
+	// 且设置页必须经 sessions.peer/stats 发出 req.SessionID=="" 的全局脱敏统计查询。
 	mu.Lock()
 	receipts[0].Fate = "held"
-	receipts[0].Reason = "auto_wake_limit"
-	callsBeforeHook := len(receiptCalls)
+	receipts[0].Reason = "restarted"
+	statsBeforeHook := len(statsCalls)
+	recsBeforeHook := len(receiptCalls)
 	mu.Unlock()
 	settingsRevBeforeHook := pubs[len(pubs)-1].Revision
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev:turn-1",
-		SessionID: "s-worker",
+		SessionID: "s-unrelated",
 		TurnID:    "turn:1",
 		Outcome:   pluginapi.OutcomeCompleted,
 	}); err != nil {
@@ -847,31 +949,26 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 		t.Fatalf("DecodeDocument(hook settings) failed: %v", err)
 	}
 	hookSetTexts := strings.Join(collectNodeTexts(hookSetDoc.Nodes), "\n")
-	for _, want := range []string{"回执 5 / 500", "排队中 0", "等对方开口 2", "已送达 1", "已回复 1", "未送达 1"} {
+	for _, want := range []string{"回执 7 / 500", "排队中 0", "等待批准 1", "等对方开口 2", "已送达 1", "已回复 1", "已拒收 1", "未送达 1"} {
 		if !strings.Contains(hookSetTexts, want) {
-			t.Fatalf("turn.finished settings refresh must aggregate global receipts (missing %q):\n%s", want, hookSetTexts)
+			t.Fatalf("turn.finished settings refresh must aggregate global stats (missing %q):\n%s", want, hookSetTexts)
 		}
 	}
 	mu.Lock()
-	hookReceiptCalls := append([]recordedReceiptCall(nil), receiptCalls[callsBeforeHook:]...)
+	hookStatsCalls := append([]recordedStatsCall(nil), statsCalls[statsBeforeHook:]...)
+	hookRecCalls := append([]recordedReceiptCall(nil), receiptCalls[recsBeforeHook:]...)
 	mu.Unlock()
-	sawGlobalHookQuery := false
-	for _, rc := range hookReceiptCalls {
-		if len(rc.letterIDs) == 0 {
-			if rc.reqSessionID != "" || rc.reqCallID != "" || rc.payloadSessionID != "" {
-				t.Fatalf("lifecycle hook settings query must not carry session/call scope, got %+v", rc)
-			}
-			sawGlobalHookQuery = true
-		}
+	if len(hookStatsCalls) == 0 || hookStatsCalls[0].reqSessionID != "" || hookStatsCalls[0].reqCallID != "" {
+		t.Fatalf("lifecycle hook settings stats query must not carry session/call scope, got %+v", hookStatsCalls)
 	}
-	if !sawGlobalHookQuery {
-		t.Fatalf("expected global settings receipts query on turn.finished, got calls=%+v", hookReceiptCalls)
+	if len(hookRecCalls) == 0 || hookRecCalls[0].reqSessionID != "s-origin" {
+		t.Fatalf("card refresh during unrelated hook must query under card session s-origin, got %+v", hookRecCalls)
 	}
 	var heldDet SendMessageDetails
 	if err := json.Unmarshal(heldPub.Payload, &heldDet); err != nil {
 		t.Fatalf("unmarshal held card payload failed: %v", err)
 	}
-	if heldPub.Event != cardUpdateEvt || heldDet.Fate != "held" || heldDet.Reason != "auto_wake_limit" {
+	if heldPub.Event != cardUpdateEvt || heldDet.Fate != "held" || heldDet.Reason != "restarted" {
 		t.Fatalf("unexpected held SendMessageDetails: event=%q det=%+v", heldPub.Event, heldDet)
 	}
 
@@ -891,7 +988,7 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 	})
 	enDoc, _ := uischema.DecodeDocument(enSetPub.Document)
 	enTextsJoined := strings.Join(collectNodeTexts(enDoc.Nodes), "\n")
-	for _, want := range []string{"Active Receipt Statistics", "Visibility Isolation Rules", "Rate Limits & Safety Guardrails", "Waiting for user"} {
+	for _, want := range []string{"Active Receipt Statistics", "Awaiting approval 1", "Refused 1", "Visibility Isolation Rules", "Rate Limits & Safety Guardrails", "Waiting for user"} {
 		if !strings.Contains(enTextsJoined, want) {
 			t.Fatalf("english settings doc missing %q:\n%s", want, enTextsJoined)
 		}
@@ -901,7 +998,7 @@ func TestUIMountReceiptRefreshOpenSessionRPCAndNativeSettings(t *testing.T) {
 			return false
 		}
 		var d SendMessageDetails
-		return json.Unmarshal(pub.Payload, &d) == nil && d.Fate == "held" && d.Reason == "auto_wake_limit"
+		return json.Unmarshal(pub.Payload, &d) == nil && d.Fate == "held" && d.Reason == "restarted"
 	})
 	var enCardDet SendMessageDetails
 	_ = json.Unmarshal(enCardPub.Payload, &enCardDet)

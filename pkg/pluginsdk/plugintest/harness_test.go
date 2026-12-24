@@ -18,10 +18,10 @@ import (
 var emptyObjSchema = json.RawMessage(`{"type":"object","additionalProperties":false}`)
 
 func TestHarnessToolProgressSecretsKVAndWorkspaceCAS(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{
+	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.harness",
 		Version: "1.0.0",
-		API:     pluginapi.V2_0Range,
+		API:     pluginapi.V2_13Range,
 	})
 
 	editSchema := json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"append":{"type":"string"}},"required":["path","append"],"additionalProperties":false}`)
@@ -144,7 +144,7 @@ func TestHarnessToolProgressSecretsKVAndWorkspaceCAS(t *testing.T) {
 }
 
 func TestHarnessPermissionDeniedAndWorkspaceCASConflict(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.guard", Version: "1.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.guard", Version: "1.0.0"})
 
 	if err := srv.Tool("try_fetch", emptyObjSchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		_, err := run.Fetch(ctx, pluginsdk.FetchRequest{URL: "https://example.com"})
@@ -203,7 +203,7 @@ func TestHarnessPermissionDeniedAndWorkspaceCASConflict(t *testing.T) {
 }
 
 func TestHarnessStubsInterceptUIAndEvents(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.full", Version: "1.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.full", Version: "1.0.0"})
 
 	if err := srv.Tool("external_flow", emptyObjSchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		app, err := run.Approve(ctx, pluginsdk.ApproveRequest{Op: pluginsdk.ApproveOpConfirm, Title: "Deploy", Action: "deploy"})
@@ -277,9 +277,9 @@ func TestHarnessStubsInterceptUIAndEvents(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sessCh := make(chan pluginapi.SessionEventBody, 1)
-	if err := srv.OnSessionEvent(func(_ context.Context, ev pluginapi.SessionEventBody) error {
-		sessCh <- ev
+	liveCh := make(chan pluginapi.SessionLiveFrame, 1)
+	if err := srv.OnSessionLive(func(_ context.Context, frame pluginapi.SessionLiveFrame) error {
+		liveCh <- frame
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -347,8 +347,10 @@ func TestHarnessStubsInterceptUIAndEvents(t *testing.T) {
 	if err := h.EmitHook(pluginapi.HookEvent{Name: pluginapi.EventTurnFinished, EventID: "e9", SessionID: "s1", TurnID: "t1", Outcome: pluginapi.OutcomeCompleted}); err != nil {
 		t.Fatalf("EmitHook failed: %v", err)
 	}
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{Event: "draft.changed", SessionID: "s1", Draft: "hello"}); err != nil {
-		t.Fatalf("EmitSessionEvent failed: %v", err)
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID: "s1", Seq: 1, Phase: pluginapi.LivePhaseStreaming, Running: true, Active: true, TextDelta: "hello",
+	}); err != nil {
+		t.Fatalf("EmitSessionLive failed: %v", err)
 	}
 	select {
 	case ev := <-hookCh:
@@ -359,17 +361,17 @@ func TestHarnessStubsInterceptUIAndEvents(t *testing.T) {
 		t.Fatal("timed out waiting for hook event")
 	}
 	select {
-	case ev := <-sessCh:
-		if ev.Draft != "hello" {
-			t.Fatalf("unexpected session event: %+v", ev)
+	case frame := <-liveCh:
+		if frame.TextDelta != "hello" || frame.Phase != pluginapi.LivePhaseStreaming || frame.Seq != 1 {
+			t.Fatalf("unexpected session live frame: %+v", frame)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for session event")
+		t.Fatal("timed out waiting for session live frame")
 	}
 }
 
 func TestHarnessUnifiedCapabilitiesAndDraftSend(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.unified", Version: "2.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.unified", Version: "2.0.0"})
 	if err := srv.Tool("unified_caps", emptyObjSchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		img, err := run.Model().GenerateImage(ctx, pluginsdk.ImageGenRequest{
 			Prompt: "blue jay", Size: "1024x1024", Quality: "hd", Count: 1, SessionID: "s9",
@@ -428,7 +430,7 @@ func TestHarnessUsageScanRecordsAndPagination(t *testing.T) {
 		},
 	}
 
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.usage", Version: "2.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.usage", Version: "2.0.0"})
 	if err := srv.Tool("scan_all", emptyObjSchema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		if _, err := run.Model().ScanUsage(ctx, pluginsdk.UsageScanRequest{Limit: -1}); err == nil {
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "expected error on negative limit")
@@ -487,7 +489,7 @@ func TestHarnessUsageScanRecordsAndPagination(t *testing.T) {
 }
 
 func TestHarnessPublishUIMountSeqRoundtrip(t *testing.T) {
-	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.example.uiseq.pub", Version: "1.0.0"})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.uiseq.pub", Version: "1.0.0"})
 
 	if err := srv.OnUIMount(func(ctx context.Context, req pluginapi.UIMountRequest, host *pluginsdk.Host) error {
 		if req.MountSeq == 5 {
@@ -592,7 +594,7 @@ func TestHarnessFetchProviderToken(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.token-provider",
 		Version: "1.0.0",
-		API:     pluginapi.V2_4Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.OnProvider(pluginsdk.ProviderHandlers{
 		List: func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.ProviderInfo, error) {
@@ -622,7 +624,7 @@ func TestHarnessTelemetryClientList(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.traceclient",
 		Version: "1.0.0",
-		API:     pluginapi.V2_11Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Tool("inspect_trace", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		resp, err := run.Host.Telemetry().List(ctx, pluginapi.TelemetryListRequest{SessionID: "sess-trace", Offset: 0, Limit: 1})
@@ -652,5 +654,158 @@ func TestHarnessTelemetryClientList(t *testing.T) {
 	}
 	if out.Total != 2 || len(out.Entries) != 1 || !out.HasMore || out.NextOffset != 1 || out.EngineID != "plume.default-harness" {
 		t.Fatalf("unexpected telemetry list response: %+v", out)
+	}
+}
+
+func TestHarnessInvokeHostCallbackRoundtrip(t *testing.T) {
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.callbacks", Version: "1.0.0"})
+	var gotAlarm string
+	var gotNotif string
+	var gotRecTurn string
+	if err := srv.OnAlarm(func(_ context.Context, p pluginapi.AlarmFiredPayload, _ *pluginsdk.Host) error {
+		gotAlarm = p.AlarmID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.OnNotificationClicked(func(_ context.Context, p pluginapi.NotificationClickedPayload, _ *pluginsdk.Host) error {
+		gotNotif = p.NotificationID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.OnTurnRecovered(func(_ context.Context, req pluginapi.HostCallbackRequest, p pluginapi.TurnRecoveredPayload, _ *pluginsdk.Host) error {
+		gotRecTurn = req.SessionID + ":" + req.TurnID + ":" + p.StopReason
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.OnAppQuitting(func(ctx context.Context, host *pluginsdk.Host) error {
+		return host.Store().Set(ctx, "flushed", true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := plugintest.New(t, srv, plugintest.WithCapabilities(pluginapi.CapStoreWrite))
+	if err := h.InvokeHostCallback(context.Background(), pluginapi.HostCallbackRequest{
+		Name:    pluginapi.CallbackAlarmFired,
+		Payload: json.RawMessage(`{"alarmId":"daily","scheduledForUnixMs":1700000000000,"firedAtUnixMs":1700000001000}`),
+	}); err != nil {
+		t.Fatalf("InvokeHostCallback(alarm.fired): %v", err)
+	}
+	if err := h.InvokeHostCallback(context.Background(), pluginapi.HostCallbackRequest{
+		Name:    pluginapi.CallbackNotificationClicked,
+		Payload: json.RawMessage(`{"notificationId":"n-42"}`),
+	}); err != nil {
+		t.Fatalf("InvokeHostCallback(notification.clicked): %v", err)
+	}
+	if err := h.InvokeHostCallback(context.Background(), pluginapi.HostCallbackRequest{
+		Name:    pluginapi.CallbackTurnRecovered,
+		TurnID:  "t-7",
+		Payload: json.RawMessage(`{"stopReason":"interrupted"}`),
+	}); err != nil {
+		t.Fatalf("InvokeHostCallback(turn.recovered): %v", err)
+	}
+	if err := h.InvokeHostCallback(context.Background(), pluginapi.HostCallbackRequest{
+		Name: pluginapi.CallbackAppQuitting,
+	}); err != nil {
+		t.Fatalf("InvokeHostCallback(app.quitting): %v", err)
+	}
+
+	if gotAlarm != "daily" || gotNotif != "n-42" || gotRecTurn != "test-session:t-7:interrupted" {
+		t.Fatalf("unexpected callback results: alarm=%q notif=%q rec=%q", gotAlarm, gotNotif, gotRecTurn)
+	}
+	if raw, ok := h.StoreValue("flushed"); !ok || string(raw) != "true" {
+		t.Fatalf("app.quitting KV flush did not persist: ok=%v raw=%s", ok, string(raw))
+	}
+}
+
+func TestHarnessInterceptDualPhaseDispatchAndWireReject(t *testing.T) {
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.dualphase", Version: "1.0.0"})
+	if err := srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhaseBefore, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{Action: "continue", Reason: "approve-before"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.OnIntercept(pluginapi.InterceptToolApprove, pluginapi.PhasePrompt, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{Action: "deny", Reason: "approve-prompt"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.OnIntercept(pluginapi.InterceptToolExecute, pluginapi.PhaseBoth, func(_ context.Context, req pluginapi.HookInterceptRequest, _ *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{Action: "continue", Reason: "exec-" + string(req.Phase)}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.OnIntercept(pluginapi.InterceptStepEnd, pluginapi.PhaseAfter, func(_ context.Context, _ pluginapi.HookInterceptRequest, _ *pluginsdk.Host) (pluginapi.HookInterceptResponse, error) {
+		return pluginapi.HookInterceptResponse{Action: "continue", Reason: "step-after"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	h := plugintest.New(t, srv)
+
+	// 1. 同一插件的 tool.approve(before) 与 tool.approve(prompt) 各自精确路由。
+	resBefore, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:    pluginapi.InterceptToolApprove,
+		Phase:   pluginapi.PhaseBefore,
+		Payload: json.RawMessage(`{"tool":"bash"}`),
+	})
+	if err != nil || resBefore.Action != "continue" || resBefore.Reason != "approve-before" {
+		t.Fatalf("tool.approve(before) mismatch: resp=%+v err=%v", resBefore, err)
+	}
+	resPrompt, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:    pluginapi.InterceptToolApprove,
+		Phase:   pluginapi.PhasePrompt,
+		Payload: json.RawMessage(`{"tool":"bash"}`),
+	})
+	if err != nil || resPrompt.Action != "deny" || resPrompt.Reason != "approve-prompt" {
+		t.Fatalf("tool.approve(prompt) mismatch: resp=%+v err=%v", resPrompt, err)
+	}
+
+	// 2. tool.execute(both) 展开后同时承接 before 与 after 线态请求。
+	for _, phase := range []pluginapi.InterceptorPhase{pluginapi.PhaseBefore, pluginapi.PhaseAfter} {
+		resExec, err := h.Intercept(pluginapi.HookInterceptRequest{
+			Hook:    pluginapi.InterceptToolExecute,
+			Phase:   phase,
+			Payload: json.RawMessage(`{"tool":"read"}`),
+		})
+		if err != nil || resExec.Reason != "exec-"+string(phase) {
+			t.Fatalf("tool.execute(%s) mismatch: resp=%+v err=%v", phase, resExec, err)
+		}
+	}
+
+	// 3. step.end(after) 正常分发。
+	resStep, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:    pluginapi.InterceptStepEnd,
+		Phase:   pluginapi.PhaseAfter,
+		Payload: json.RawMessage(`{"step":1}`),
+	})
+	if err != nil || resStep.Reason != "step-after" {
+		t.Fatalf("step.end(after) mismatch: resp=%+v err=%v", resStep, err)
+	}
+
+	// 4. 非法线态组合在 SDK 入口直接拒绝并返回 CodeInvalidArgument。
+	badWire := []struct {
+		hook  pluginapi.InterceptorHook
+		phase pluginapi.InterceptorPhase
+	}{
+		{pluginapi.InterceptToolApprove, pluginapi.PhaseAfter},
+		{pluginapi.InterceptContextCompact, pluginapi.PhaseAfter},
+		{pluginapi.InterceptPromptSubmit, pluginapi.PhaseAfter},
+		{pluginapi.InterceptModelContext, pluginapi.PhaseAfter},
+		{pluginapi.InterceptStepEnd, pluginapi.PhaseBefore},
+		{pluginapi.InterceptToolExecute, pluginapi.PhaseBoth},
+	}
+	for _, tc := range badWire {
+		_, err := h.Intercept(pluginapi.HookInterceptRequest{
+			Hook:    tc.hook,
+			Phase:   tc.phase,
+			Payload: json.RawMessage(`{}`),
+		})
+		var apiErr *pluginapi.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != pluginapi.CodeInvalidArgument {
+			t.Fatalf("Intercept(%s, %s) err = %v, want CodeInvalidArgument", tc.hook, tc.phase, err)
+		}
 	}
 }

@@ -99,7 +99,7 @@ var (
 			},
 			"resume": {
 				"type": "string",
-				"description": "Existing task ID to resume in the same child session."
+				"description": "Existing task ID to continue in the same child session: steers a running subagent mid-turn, appends instructions to a queued task, or resumes a finished task (refused while waiting for human approval)."
 			},
 			"model": {
 				"type": "string",
@@ -260,9 +260,43 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.VersionRange{Major: 2, MinMinor: 11, MaxMinor: 11}
+		id.API = pluginapi.V2_13Range
 	}
 	return id
+}
+
+func buildBuiltinRoleDecls() []pluginapi.RoleDecl {
+	roles := BuiltinRoles()
+	out := make([]pluginapi.RoleDecl, 0, len(roles))
+	for _, r := range roles {
+		decl := pluginapi.RoleDecl{
+			ID:            r.Name,
+			Duty:          r.Prompt,
+			PersonaPolicy: pluginapi.RolePersonaPolicyReplace,
+			DenyTools:     []string{ToolTask, ToolStopSubagent},
+			ReadOnly:      r.ReadOnly,
+			MemoryAccess:  pluginapi.RoleMemoryAccessRead,
+		}
+		if !r.AllTools && len(r.Tools) > 0 {
+			allow := make([]string, 0, len(r.Tools)+2)
+			seen := make(map[string]struct{}, len(r.Tools)+2)
+			for _, t := range r.Tools {
+				if _, dup := seen[t]; !dup {
+					seen[t] = struct{}{}
+					allow = append(allow, t)
+				}
+			}
+			for _, extra := range []string{ToolYield, "todo_write"} {
+				if _, dup := seen[extra]; !dup {
+					seen[extra] = struct{}{}
+					allow = append(allow, extra)
+				}
+			}
+			decl.AllowTools = &allow
+		}
+		out = append(out, decl)
+	}
+	return out
 }
 
 func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
@@ -314,6 +348,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				Reason: "Open the subagents right panel and report toast feedback from interactive controls",
 			},
 		},
+		Roles: buildBuiltinRoleDecls(),
 		Tools: []pluginapi.ToolDef{
 			{
 				Name:         ToolTask,
@@ -351,11 +386,9 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		Events: []pluginapi.EventHook{
 			pluginapi.EventSessionOpened,
-			pluginapi.EventSessionStopped,
 			pluginapi.EventSessionDeleted,
 			pluginapi.EventSessionArchived,
 			pluginapi.EventTurnFinished,
-			pluginapi.EventContextReset,
 		},
 		Commands: buildSubagentCommands(pluginapi.LocaleZhHans),
 		Resources: []pluginapi.ResourceSchemeDecl{
@@ -393,9 +426,6 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 					ToolTask,
 					"subagent",
 					"agent",
-					"mcp__plume__task",
-					"mcp__plume_direct__task",
-					"mcp__plume-direct__task",
 				},
 				Order: pluginPriority,
 			},

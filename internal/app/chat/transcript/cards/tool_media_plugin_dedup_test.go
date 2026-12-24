@@ -14,12 +14,12 @@ import (
 
 func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 	genDetails, _ := json.Marshal(map[string]any{
-		"records": []map[string]any{{"mediaPath": "gen-abc123.png"}},
-		"paths":   []string{"gen-abc123.png"},
+		"mediaRefs": []string{"media://_imagegen/gen-v2-ref.png"},
+		"items":     []map[string]any{{"mediaRef": "media://_imagegen/gen-v2-item.png"}},
 	})
 	handledCall := &state.ToolCallEntry{
 		Id:      "call-img-gen",
-		Name:    "image_generate",
+		Name:    "plume.image/image_generate",
 		Done:    true,
 		Details: genDetails,
 	}
@@ -32,7 +32,8 @@ func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 		Messages: []*state.ChatMessage{{
 			ToolCalls: []*state.ToolCallEntry{normalCall, handledCall},
 			ToolImages: []llm.Content{
-				{Type: "image", Name: "gen-abc123.png", Path: "gen-abc123.png", MediaType: "image/png"},
+				{Type: "image", Name: "gen-v2-ref.png", Path: "gen-v2-ref.png", MediaType: "image/png"},
+				{Type: "image", Name: "gen-v2-item.png", Path: "gen-v2-item.png", MediaType: "image/png"},
 				{Type: "image", Name: "screenshot-other.png", Path: "screenshot-other.png", MediaType: "image/png"},
 			},
 		}},
@@ -58,9 +59,10 @@ func TestBuildToolMediaStripExcludesPluginHandledImages(t *testing.T) {
 	}, 480, 240)
 	tester.Frame()
 
-	_, handledRendered := tester.Find("gen-abc123.png")
+	_, v2RefRendered := tester.Find("gen-v2-ref.png")
+	_, v2ItemRendered := tester.Find("gen-v2-item.png")
 	_, nonHandledRendered := tester.Find("screenshot-other.png")
-	if handledRendered {
+	if v2RefRendered || v2ItemRendered {
 		t.Fatalf("plugin-handled image_generate result must not render duplicate 76x76 thumbnail strip; texts=%q", tester.Texts())
 	}
 	if !nonHandledRendered {

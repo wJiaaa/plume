@@ -109,22 +109,13 @@ func (a *view) bindTranscriptScrollAndMenu(
 			quoteTick.Set(quoteTick.Peek() + 1)
 		}
 	})
-	kit.AttachFollowListPhysics(paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt, userDragging, 6, bottomInset, resizeAnchor.ClearLock, func() {
-		resizeAnchor.ClearLock()
-		followReleaseGen++
-		vp.PendingScrollToEnd = false
-		kit.SetSignalIfChanged(followReleasedSig, true)
-		listEl.ScrollTo(-1, 0)
-		listEl.HoldPlace()
-		needBump := freezeTurnAnchorOnUserScroll(vp)
-		if vp.Returning {
-			vp.Returning = false
-			needBump = true
-		}
-		if needBump {
-			bumpWindow()
-		}
-	})
+	releaseFollow := func() {
+		releaseTranscriptFollow(vp, listEl, followReleasedSig, &followReleaseGen, resizeAnchor.ClearLock, bumpWindow)
+	}
+	kit.AttachFollowListPhysics(
+		paneScopedKey(cp, "transcript-thumb-"+sessionKey), wrap, listEl.Element, scrollSt,
+		userDragging, 6, bottomInset, resizeAnchor.ClearLock, releaseFollow,
+	)
 	selectHost.CopyData(func(parts []ui.SelectedText) transfer.Data {
 		return a.copyDataForTranscriptSelection(parts, chips, ui.Untrack(readMsgs))
 	}).ContextMenu(func(menu *ui.Menu) {
@@ -144,6 +135,9 @@ func (a *view) bindTranscriptScrollAndMenu(
 	ui.Watch(func() [3]float32 { return [3]float32{scrollSt.Y(), scrollSt.MaxY(), boolFloat(scrollSt.Scrolling())} }, func(cur, prev [3]float32) {
 		if userDragging.Peek() {
 			listEl.HoldPlace()
+			return
+		}
+		if syncDragSelectScroll(selectHost, cur[0], prev[0], resizeAnchor.ClearLock, releaseFollow) {
 			return
 		}
 		if cur[2] != 0 {
@@ -352,7 +346,6 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				readHoveredTurn: hoveredTurn.Get, readFollow: followMemo.Get, lastReplyRevealed: lastReplyRevealed,
 				initialMsgIDs: initialMsgIDs, arriveTracker: arriveTracker, turnTracker: turnTracker, tailHandoff: tailHandoff, chips: chips, bumpWindow: bumpWindow,
 			}
-			selectHost := ui.Box().Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill)).Selectable()
 			contentTracker := newTranscriptContentBottomTracker()
 			readBottomPad := func() float32 {
 				return transcriptBottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), wrapSize.Get().Height)
@@ -394,39 +387,39 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					})
 				})
 			}
-			selectHost.Children(func() {
-				listEl = ui.List(listItemsMemo.Get, func(it state.TranscriptItem) string { return it.Key }, func(it state.TranscriptItem, r ui.ListRow) {
-					resizeAnchor.TrackRow(r.Index, r.Element())
-					if it.Kind == state.ItemSlack {
-						slackBox := ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
-						contentTracker.trackSlack(slackBox)
-						slackSz := slackBox.Size()
-						ui.Watch(func() float32 { return slackSz.Get().Height }, func(h, _ float32) {
-							slackMeasured = h
-						})
-						return
-					}
-					if it.Kind == state.ItemAnchoredTurn {
-						rowKey := it.Key
-						buildAnchoredTurnRow(
-							c, vp, snapMemo,
-							&anchoredMsgID, &anchoredRowH, &anchoredContentH,
-							bumpWindow,
-							func(inner ui.Element) { contentTracker.trackRow(rowKey, inner) },
-							renderContentRow,
-						)
-						return
-					}
-					renderContentRow(it)
-				}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(2).FollowEnd().OnWidth(func(w float32) {
-					if w > 0 {
-						resizeAnchor.OnWidth(w)
-						kit.SetSignalIfChanged(listW, w)
-					}
-				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
-					return s.Pad(transcriptTopPadding, 0, readBottomPad(), 0)
-				}))
+			listEl = ui.List(listItemsMemo.Get, func(it state.TranscriptItem) string { return it.Key }, func(it state.TranscriptItem, r ui.ListRow) {
+				resizeAnchor.TrackRow(r.Index, r.Element())
+				if it.Kind == state.ItemSlack {
+					slackBox := ui.Box().Style(s.Width(s.Fill), s.Height(func() s.Length { return s.Px(snapMemo.Get().slack) }))
+					contentTracker.trackSlack(slackBox)
+					slackSz := slackBox.Size()
+					ui.Watch(func() float32 { return slackSz.Get().Height }, func(h, _ float32) {
+						slackMeasured = h
+					})
+					return
+				}
+				if it.Kind == state.ItemAnchoredTurn {
+					rowKey := it.Key
+					buildAnchoredTurnRow(
+						c, vp, snapMemo,
+						&anchoredMsgID, &anchoredRowH, &anchoredContentH,
+						bumpWindow,
+						func(inner ui.Element) { contentTracker.trackRow(rowKey, inner) },
+						renderContentRow,
+					)
+					return
+				}
+				renderContentRow(it)
+			}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(2).FollowEnd().OnWidth(func(w float32) {
+				if w > 0 {
+					resizeAnchor.OnWidth(w)
+					kit.SetSignalIfChanged(listW, w)
+				}
 			})
+			// 因为 MyGo 划选边缘自动滚从选区宿主出发沿滚动容器查找，直接将 Selectable 挂在 listEl 上消除多余外层壳。
+			selectHost := listEl.Element.Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
+				return s.Pad(transcriptTopPadding, 0, readBottomPad(), 0)
+			})).Selectable()
 			listEl.HoldRow(func() (int, float32, bool) {
 				return resizeAnchor.Resolve(
 					listEl.Bounds,
@@ -528,10 +521,10 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 		if it.ShowTimeSep && !isChildFirstUserMsg(view, cp, it.Msg) {
 			a.buildConversationTime(it.Msg.CreatedAt, kit.WallNow(ui.Current()))
 		}
-		if it.Msg != nil && it.Msg.Peer != nil {
-			a.buildPeerLetterMessageFor(cp, it.Msg)
-		} else if it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) && !isRelayUserBubble(it.Msg) {
-			a.buildDeliveryMessageFor(view, cp, it.Msg, ui.Untrack(readBubbleW))
+		hasPeer := it.Msg != nil && it.Msg.Peer != nil && len(it.Msg.Peer.Letters) > 0
+		hasDeliv := it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) && !isRelayUserBubble(it.Msg)
+		if hasPeer || hasDeliv {
+			a.buildCollabMessageRowsFor(view, cp, it.Msg, ui.Untrack(readBubbleW), hasDeliv, hasPeer)
 		} else if isChildFirstUserMsg(view, cp, it.Msg) && cp.Child.RenderFirstUserMsg(it.Msg.SpokenText(), it.Msg.Id, ui.Untrack(readBubbleW)) {
 		} else {
 			a.buildUserBubbleFor(
@@ -583,10 +576,10 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 	case state.ItemRetry:
 		a.buildRetryRowFor(view, cp, it.Msg)
 	case state.ItemReply:
-		if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Peer != nil {
-			a.buildPeerLetterMessageFor(cp, it.Msg)
-		} else if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Delivery != nil {
-			a.buildDeliveryMessageFor(view, cp, it.Msg, ui.Untrack(readBubbleW))
+		hasPeer := it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Peer != nil && len(it.Msg.Peer.Letters) > 0
+		hasDeliv := it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Delivery != nil
+		if hasPeer || hasDeliv {
+			a.buildCollabMessageRowsFor(view, cp, it.Msg, ui.Untrack(readBubbleW), hasDeliv, hasPeer)
 		} else if it.ReplyDoc != nil {
 			a.buildReplyChunkSegmentFor(view, cp, it.Msg, it.ReplyDoc, it.ReplyChunkIdx)
 		} else {

@@ -3,9 +3,7 @@
 package sidechat
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 
@@ -31,16 +29,12 @@ func (s *sideChatService) handleLifecycleHook(ctx context.Context, ev pluginapi.
 	case pluginapi.EventSessionDeleted:
 		return s.onSessionDeleted(ctx, h, sid)
 	case pluginapi.EventSessionArchived:
-		var payload struct {
-			Archived *bool `json:"archived"`
+		payload, err := pluginapi.DecodeSessionArchivedPayload(ev)
+		if err != nil || !payload.Archived {
+			// 取消归档（archived=false）必须保留侧聊绑定与历史状态，仅 archived=true 时执行清理。
+			return nil
 		}
-		if len(bytes.TrimSpace(ev.Payload)) > 0 {
-			_ = json.Unmarshal(ev.Payload, &payload)
-		}
-		if payload.Archived == nil || *payload.Archived {
-			return s.onSessionDeleted(ctx, h, sid)
-		}
-		return nil
+		return s.onSessionDeleted(ctx, h, sid)
 	case pluginapi.EventTurnFinished:
 		return s.onTurnFinished(ctx, h, ev)
 	default:
@@ -129,9 +123,15 @@ func (s *sideChatService) onSessionDeleted(ctx context.Context, host *pluginsdk.
 	s.mu.Lock()
 	affectedParents, removed := s.bindings.forgetSession(sessionID)
 	delete(s.marks, sessionID)
+	delete(s.pendingMarks, sessionID)
 	for sideID, mk := range s.marks {
 		if mk.ParentID == sessionID {
 			delete(s.marks, sideID)
+		}
+	}
+	for sideID, mk := range s.pendingMarks {
+		if mk.ParentID == sessionID {
+			delete(s.pendingMarks, sideID)
 		}
 	}
 	s.changes.forgetSession(sessionID)
@@ -139,6 +139,7 @@ func (s *sideChatService) onSessionDeleted(ctx context.Context, host *pluginsdk.
 	delete(s.pendingQuotes, sessionID)
 	delete(s.spawnedBySide, sessionID)
 	delete(s.parentCancelNotes, sessionID)
+	delete(s.pendingCancelGen, sessionID)
 	if lastSurf, ok := s.sideSurfaceBySide[sessionID]; ok {
 		delete(s.sideSurfaceBySide, sessionID)
 		delete(s.bgSyncedMeta, lastSurf)
@@ -192,6 +193,14 @@ func dispatchTargetSessionID(rec dispatchRecord) string {
 
 func (s *sideChatService) onTurnFinished(ctx context.Context, host *pluginsdk.Host, ev pluginapi.HookEvent) error {
 	sid := strings.TrimSpace(ev.SessionID)
+	// 两阶段送达兜底：失败或取消时丢弃未确认暂存，保留原水位与取消说明供下轮重投；
+	// 正常完成时补提交尚未经 step.end 确认的暂存状态（覆盖不发 step.end 的外部 CLI 引擎）。
+	if ev.Outcome == pluginapi.OutcomeFailed || ev.Outcome == pluginapi.OutcomeCancelled {
+		s.discardPendingDelivery(sid)
+	} else {
+		s.commitPendingDelivery(ctx, host, sid)
+	}
+
 	s.mu.Lock()
 	tab, isBoundSide := s.bindings.tabForSide(sid)
 	s.mu.Unlock()

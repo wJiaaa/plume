@@ -72,11 +72,12 @@ func TestAlarmManagerPersistenceScheduleMisfireAndSingleFlight(t *testing.T) {
 			defer mu.Unlock()
 			return enabled[pid]
 		},
-		OnFire: func(_ context.Context, pid string, p pluginapi.AlarmFiredPayload) {
+		OnFire: func(_ context.Context, pid string, p pluginapi.AlarmFiredPayload) error {
 			mu.Lock()
 			fired = append(fired, pid+"/"+p.AlarmID)
 			firedPayloads = append(firedPayloads, p)
 			mu.Unlock()
+			return nil
 		},
 	})
 	defer mgr.Close()
@@ -138,11 +139,12 @@ func TestAlarmManagerPersistenceScheduleMisfireAndSingleFlight(t *testing.T) {
 			defer mu.Unlock()
 			return enabled[pid]
 		},
-		OnFire: func(_ context.Context, pid string, p pluginapi.AlarmFiredPayload) {
+		OnFire: func(_ context.Context, pid string, p pluginapi.AlarmFiredPayload) error {
 			mu.Lock()
 			fired = append(fired, pid+"/"+p.AlarmID)
 			firedPayloads = append(firedPayloads, p)
 			mu.Unlock()
+			return nil
 		},
 	})
 	defer reloaded.Close()
@@ -214,10 +216,11 @@ func TestAlarmManagerPersistenceScheduleMisfireAndSingleFlight(t *testing.T) {
 		Clock:               clk.Now,
 		TickInterval:        15 * time.Second,
 		StartupCatchupDelay: -1,
-		OnFire: func(_ context.Context, _ string, _ pluginapi.AlarmFiredPayload) {
+		OnFire: func(_ context.Context, _ string, _ pluginapi.AlarmFiredPayload) error {
 			overlapCount.Add(1)
 			enterCh <- struct{}{}
 			<-releaseCh
+			return nil
 		},
 	})
 	defer sfMgr.Close()
@@ -382,19 +385,19 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Alarm Runner",
 			Description:     "验证通用闹钟按需唤醒",
-			API:             pluginapi.V2_8Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
 				{Name: pluginapi.CapAlarmsManage},
 				{Name: pluginapi.CapUINotifications},
 			},
-			Events: []pluginapi.EventHook{
-				pluginapi.EventAlarmFired,
+			Callbacks: []pluginapi.HostCallback{
+				pluginapi.CallbackAlarmFired,
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.alarm-runner", Version: "1.0.0", API: pluginapi.V2_8Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.alarm-runner", Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnAlarm(func(hctx context.Context, p pluginapi.AlarmFiredPayload, host *pluginsdk.Host) error {
 				if _, err := host.Alarms().List(hctx); err != nil {
 					return err
@@ -427,19 +430,21 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Owner Watcher",
 			Description:     "验证 owned 会话事件与通知点击按需唤醒",
-			API:             pluginapi.V2_8Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
 				{Name: pluginapi.CapUINotifications},
 			},
+			Callbacks: []pluginapi.HostCallback{
+				pluginapi.CallbackNotificationClicked,
+			},
 			Events: []pluginapi.EventHook{
 				pluginapi.EventTurnFinished,
-				pluginapi.EventNotificationClicked,
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.owner-watcher", Version: "1.0.0", API: pluginapi.V2_8Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.owner-watcher", Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnHook(string(pluginapi.EventTurnFinished), func(_ context.Context, ev pluginapi.HookEvent) error {
 				turnErrCh <- ev
 				return nil

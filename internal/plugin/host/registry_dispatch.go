@@ -2,10 +2,14 @@
 package pluginhost
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -96,31 +100,37 @@ func (h *Host) CallToolWithContext(
 		return pluginapi.ToolResult{}, err
 	}
 
-	capMs := td.TimeoutMs
-	if capMs == 0 {
-		capMs = pluginapi.DefaultToolTimeoutMs
+	callCtx := ctx
+	if td.TimeoutMs > 0 {
+		// 仅当清单显式为该工具声明了 TimeoutMs 时施加墙钟上限；未声明的工具不设默认传输超时，
+		// 由进程心跳、调用方 ctx 与业务层自身 I/O 超时共同治理。
+		totalBudgetMs := transport.EffectiveBudgetMs(ctx, td.TimeoutMs)
+		if totalBudgetMs <= 0 {
+			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "call deadline already exceeded")
+		}
+		var cancelCall context.CancelFunc
+		callCtx, cancelCall = context.WithTimeout(ctx, time.Duration(totalBudgetMs)*time.Millisecond)
+		defer cancelCall()
 	}
-	if onProgress != nil && capMs < pluginapi.MaxTimeoutMs {
-		capMs = pluginapi.MaxTimeoutMs
-	}
-	totalBudgetMs := transport.EffectiveBudgetMs(ctx, capMs)
-	if totalBudgetMs <= 0 {
-		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "call deadline already exceeded")
-	}
-	callCtx, cancelCall := context.WithTimeout(ctx, time.Duration(totalBudgetMs)*time.Millisecond)
-	defer cancelCall()
 
 	isProbe, cbErr := ep.acquireBreakerProbe()
 	if cbErr != nil {
 		return pluginapi.ToolResult{}, cbErr
 	}
-	inst, startErr := ep.ensureReadyInstance(ctx, callCtx, isProbe)
+	// 仅对冷启动与握手施加有界启动超时；实例就绪后的工具本体受 callCtx 约束。
+	startCtx, cancelStart := context.WithTimeout(callCtx, defaultAutoStartTimeout)
+	inst, startErr := ep.ensureReadyInstance(ctx, startCtx, isProbe)
+	cancelStart()
 	if startErr != nil {
 		return pluginapi.ToolResult{}, startErr
 	}
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(callCtx.Err(), context.Canceled) {
 		ep.finishNeutralProbe(isProbe)
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "call cancelled before dispatch")
+	}
+	if errors.Is(callCtx.Err(), context.DeadlineExceeded) {
+		ep.finishNeutralProbe(isProbe)
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "call deadline exceeded before dispatch")
 	}
 	if !inst.tryAcquireTool() {
 		ep.finishNeutralProbe(isProbe)
@@ -143,10 +153,106 @@ func (h *Host) CallToolWithContext(
 // Intercept 在同步钩子通道向指定插件发送分阶段洋葱拦截请求（hook.intercept）。
 // 若清单为该拦截器声明了合法 TimeoutMs，则采用该预算（兼容 PhaseBoth 覆盖 Before/After），否则沿用既有默认预算。
 func (h *Host) Intercept(ctx context.Context, pluginID string, req pluginapi.HookInterceptRequest) (pluginapi.HookInterceptResponse, error) {
+	if !pluginapi.ValidInterceptorWirePhase(req.Hook, req.Phase) {
+		return pluginapi.HookInterceptResponse{}, pluginapi.NewError(
+			pluginapi.CodeInvalidArgument,
+			fmt.Sprintf("invalid hook.intercept pair (%q, %q)", req.Hook, req.Phase),
+		)
+	}
+	if req.Hook == pluginapi.InterceptModelContext {
+		var err error
+		req, err = normalizeModelContextRequest(req)
+		if err != nil {
+			return pluginapi.HookInterceptResponse{}, err
+		}
+	}
 	budgetMs := h.resolveInterceptorTimeoutMs(pluginID, req.Hook, req.Phase)
-	return dispatchChannelRPC(h, ctx, pluginID, slotHook, budgetMs, "ic", func(c context.Context, inst *runningInstance) (pluginapi.HookInterceptResponse, error) {
-		return inst.transport.Intercept(c, req)
+	resp, err := dispatchChannelRPC(h, ctx, pluginID, slotHook, budgetMs, "ic", func(c context.Context, inst *runningInstance) (pluginapi.HookInterceptResponse, error) {
+		wireReq := req
+		if wireReq.Hook == pluginapi.InterceptModelContext {
+			gatedReq, gErr := h.gateModelContextRequestForInst(c, pluginID, inst, wireReq)
+			if gErr != nil {
+				return pluginapi.HookInterceptResponse{}, gErr
+			}
+			wireReq = gatedReq
+		}
+		return inst.transport.Intercept(c, wireReq)
 	})
+	if err != nil {
+		return pluginapi.HookInterceptResponse{}, err
+	}
+	if req.Hook == pluginapi.InterceptModelContext {
+		if trimmed := bytes.TrimSpace(resp.Patch); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if _, pErr := pluginapi.DecodeModelContextPatch(trimmed); pErr != nil {
+				return pluginapi.HookInterceptResponse{}, pErr
+			}
+		}
+	}
+	return resp, nil
+}
+
+func normalizeModelContextRequest(req pluginapi.HookInterceptRequest) (pluginapi.HookInterceptRequest, error) {
+	payload := bytes.TrimSpace(req.Payload)
+	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
+		payload = json.RawMessage(`{}`)
+	}
+	if _, err := pluginapi.DecodeModelContextView(payload); err != nil {
+		return pluginapi.HookInterceptRequest{}, err
+	}
+	req.Payload = payload
+	return req, nil
+}
+
+func (h *Host) gateModelContextRequestForInst(
+	ctx context.Context,
+	pluginID string,
+	inst *runningInstance,
+	req pluginapi.HookInterceptRequest,
+) (pluginapi.HookInterceptRequest, error) {
+	view, err := pluginapi.DecodeModelContextView(req.Payload)
+	if err != nil {
+		return pluginapi.HookInterceptRequest{}, err
+	}
+	if len(view.Messages) == 0 {
+		return req, nil
+	}
+	ep, lookupErr := h.lookupExternal(pluginID)
+	if lookupErr != nil {
+		return stripModelContextViewMessages(req, view)
+	}
+	ep.mu.Lock()
+	scope := sessionReadScopeLocked(ep, inst)
+	ep.mu.Unlock()
+	switch scope {
+	case "all":
+		return req, nil
+	case "owned":
+		// 严禁在持有 ep.mu 期间调用外部归属查询回调，先查可信持久化 Owner 再复核当前清单与活跃实例交集权限。
+		sid := cmp.Or(strings.TrimSpace(req.SessionID), strings.TrimSpace(view.SessionID))
+		trustedOwner := ""
+		if sid != "" {
+			if lookup := loadCallback(&h.cbMu, &h.sessionOwnerLookup); lookup != nil {
+				trustedOwner = strings.TrimSpace(lookup(ctx, sid))
+			}
+		}
+		ep.mu.Lock()
+		allowed := hasSessionPathReadAccessLocked(ep, inst, trustedOwner)
+		ep.mu.Unlock()
+		if allowed {
+			return req, nil
+		}
+	}
+	return stripModelContextViewMessages(req, view)
+}
+
+func stripModelContextViewMessages(req pluginapi.HookInterceptRequest, view pluginapi.ModelContextView) (pluginapi.HookInterceptRequest, error) {
+	view.Messages = nil
+	reencoded, err := json.Marshal(view)
+	if err != nil {
+		return pluginapi.HookInterceptRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode gated model.context view")
+	}
+	req.Payload = reencoded
+	return req, nil
 }
 
 func (h *Host) resolveInterceptorTimeoutMs(pluginID string, hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase) int {
@@ -265,10 +371,18 @@ func (h *Host) CallService(ctx context.Context, pluginID string, req pluginapi.S
 	})
 }
 
-// HasEventSubscribers 在读锁下快速判断是否存在至少一个已启用且处于活跃 Ready 态并订阅 ev 的外部或内置实例；
-// 当 ev 为 EventTelemetry 时，额外复核清单与活跃实例均已声明 CapTelemetryObserve 能力。
-func (h *Host) HasEventSubscribers(ev pluginapi.EventHook) bool {
-	if h == nil || h.closed.Load() || !pluginapi.ValidEventHook(ev) {
+// ReadyLiveObserver 描述宿主当前已 Ready 且通过观察权限核验的会话实时流观察者快照。
+type ReadyLiveObserver struct {
+	PluginID    string
+	InstGen     uint64
+	Observe     pluginapi.StewardObserveScope
+	AllowDrafts bool
+}
+
+// HasReadyLiveObservers 在读锁下 O(N) 快速判断是否存在至少一个已 Ready 且通过授权的 session.live 观察者。
+// 供 UI 主线程采集前零遍历短路。
+func (h *Host) HasReadyLiveObservers() bool {
+	if h == nil || h.closed.Load() {
 		return false
 	}
 	h.mu.RLock()
@@ -278,182 +392,90 @@ func (h *Host) HasEventSubscribers(ev pluginapi.EventHook) bool {
 	}
 	for _, ep := range h.externals {
 		ep.mu.Lock()
-		ready := ep.state == StateReady && ep.activeInst != nil && canReceiveHookEventLocked(ep, ev)
+		_, _, ok := effectiveLiveObserverLocked(ep, ep.activeInst)
 		ep.mu.Unlock()
-		if ready {
+		if ok {
 			return true
 		}
 	}
 	return false
 }
 
-func eventRequiresSessionsRead(ev pluginapi.EventHook) bool {
-	return ev == pluginapi.EventSessionWorkspaceChanged || ev == pluginapi.EventTurnRecovered
-}
-
-func eventCarriesPathSnapshot(ev pluginapi.EventHook) bool {
-	return ev == pluginapi.EventSessionOpened || ev == pluginapi.EventSessionArchived || ev == pluginapi.EventSessionDeleted
-}
-
-func externalHasCapLocked(ep *externalPlugin, cap pluginapi.Capability) bool {
-	if ep.current == nil || !hasCapabilityGrant(ep.current.Manifest.Capabilities, cap) {
-		return false
-	}
-	if ep.activeInst != nil && !hasCapabilityGrant(ep.activeInst.manifest.Capabilities, cap) {
-		return false
-	}
-	return true
-}
-
-func canReceiveHookEventLocked(ep *externalPlugin, ev pluginapi.EventHook) bool {
-	if ep.current == nil || ep.current.Disabled() || ep.userDisabled || ep.waitingDeps {
-		return false
-	}
-	if _, subscribed := ep.events[ev]; !subscribed {
-		return false
-	}
-	if ev == pluginapi.EventTelemetry && !externalHasCapLocked(ep, pluginapi.CapTelemetryObserve) {
-		return false
-	}
-	if eventRequiresSessionsRead(ev) && !externalHasCapLocked(ep, pluginapi.CapSessionsRead) {
-		return false
-	}
-	return true
-}
-
-// Emit 向当前已 Ready 且订阅该事件的外部实例异步广播只读生命周期事件（hook.event）。
-// 绝不冷启动未运行的外部子进程，绝不阻塞广播者。
-func (h *Host) Emit(ev pluginapi.HookEvent) {
-	h.emitWithOwner(context.Background(), ev, "")
-}
-
-// EmitWithOwnerWake 向已运行订阅者广播生命周期事件；若指定了会话归属插件 ownerPluginID 且其已订阅该事件但处于休眠态，
-// 则额外以请求模式按需唤醒该单一归属插件（普通会话 ownerPluginID 为空，绝不冷启动任何插件）。
-func (h *Host) EmitWithOwnerWake(ctx context.Context, ev pluginapi.HookEvent, ownerPluginID string) {
-	h.emitWithOwner(ctx, ev, ownerPluginID)
-}
-
-func (h *Host) emitWithOwner(ctx context.Context, ev pluginapi.HookEvent, ownerPluginID string) {
-	if err := ev.Validate(); err != nil {
-		return
-	}
-	// 遥测与会话截断属于被动只读广播事件，任何情况下均禁止冷启动休眠插件。
-	if ev.Name == pluginapi.EventTelemetry || ev.Name == pluginapi.EventSessionTruncated {
-		ownerPluginID = ""
+// ReadyLiveObservers 返回当前全部已 Ready 且通过授权的 session.live 观察者快照（按 PluginID 确定性排序）。
+func (h *Host) ReadyLiveObservers() []ReadyLiveObserver {
+	if h == nil || h.closed.Load() {
+		return nil
 	}
 	h.mu.RLock()
 	if h.closed.Load() {
 		h.mu.RUnlock()
-		return
+		return nil
 	}
-	type readyDelivery struct {
-		inst *runningInstance
-		ev   pluginapi.HookEvent
-	}
-	var readyInsts []readyDelivery
-	ownerDelivered := false
-	ownerShouldWake := false
-	stripPath := eventCarriesPathSnapshot(ev.Name) && len(ev.Payload) > 0
+	var out []ReadyLiveObserver
 	for _, ep := range h.externals {
 		ep.mu.Lock()
-		subscribed := canReceiveHookEventLocked(ep, ev.Name)
-		if subscribed && ep.state == StateReady && ep.activeInst != nil {
-			outEv := ev
-			if stripPath && !externalHasCapLocked(ep, pluginapi.CapSessionsRead) {
-				outEv.Payload = nil
-			}
-			readyInsts = append(readyInsts, readyDelivery{inst: ep.activeInst, ev: outEv})
-			if ownerPluginID != "" && ep.id == ownerPluginID {
-				ownerDelivered = true
-			}
-		} else if subscribed && ownerPluginID != "" && ep.id == ownerPluginID && ep.state != StateQuarantined {
-			ownerShouldWake = true
+		inst := ep.activeInst
+		obs, allowDrafts, ok := effectiveLiveObserverLocked(ep, inst)
+		var instGen uint64
+		if ok && inst != nil {
+			instGen = inst.instanceGen
 		}
 		ep.mu.Unlock()
+		if ok {
+			out = append(out, ReadyLiveObserver{
+				PluginID:    ep.id,
+				InstGen:     instGen,
+				Observe:     obs,
+				AllowDrafts: allowDrafts,
+			})
+		}
 	}
 	h.mu.RUnlock()
-
-	for _, target := range readyInsts {
-		if !target.inst.enqueueHook(target.ev) {
-			h.droppedHooks.Add(1)
-		}
-	}
-	if ownerShouldWake && !ownerDelivered {
-		wakeCtx := ctx
-		if wakeCtx == nil {
-			wakeCtx = context.Background()
-		}
-		wakeCtx, cancel := context.WithTimeout(wakeCtx, 15*time.Second)
-		defer cancel()
-		_ = h.DeliverHookEvent(wakeCtx, ownerPluginID, ev)
-	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PluginID < out[j].PluginID })
+	return out
 }
 
-// DeliverHookEvent 在界面与事件通道向指定插件定向投递生命周期或回调事件（如 alarm.fired / notification.clicked），
-// 若目标插件已启用且在清单 events 中订阅了该事件但处于休眠态，将按需受控唤醒并等待处理器确认。
-func (h *Host) DeliverHookEvent(ctx context.Context, pluginID string, ev pluginapi.HookEvent) error {
-	if err := ev.Validate(); err != nil {
-		return err
+func effectiveLiveObserverLocked(ep *externalPlugin, inst *runningInstance) (pluginapi.StewardObserveScope, bool, bool) {
+	if ep == nil || ep.current == nil || ep.current.Disabled() || ep.userDisabled || ep.waitingDeps {
+		return pluginapi.StewardObserveNone, false, false
 	}
-	ep, err := h.lookupExternal(pluginID)
-	if err != nil {
-		return err
+	if ep.state != StateReady || inst == nil || ep.activeInst != inst {
+		return pluginapi.StewardObserveNone, false, false
 	}
-	ep.mu.Lock()
-	if _, cerr := ep.checkCallableLocked(); cerr != nil {
-		ep.mu.Unlock()
-		return cerr
+	obs := ep.current.Manifest.Observe
+	if inst.manifest.Observe != obs {
+		return pluginapi.StewardObserveNone, false, false
 	}
-	_, subscribed := ep.events[ev.Name]
-	hasTelemetryCap := ev.Name != pluginapi.EventTelemetry || externalHasCapLocked(ep, pluginapi.CapTelemetryObserve)
-	hasSessionsCap := externalHasCapLocked(ep, pluginapi.CapSessionsRead)
-	ep.mu.Unlock()
-	if !subscribed {
-		return pluginapi.NewError(pluginapi.CodeNotFound, fmt.Sprintf("plugin %q does not subscribe to event %q", pluginID, ev.Name))
+	switch obs {
+	case pluginapi.StewardObserveAll:
+		if !externalHasCapOnInstLocked(ep, inst, pluginapi.CapSessionObserveAll) {
+			return pluginapi.StewardObserveNone, false, false
+		}
+	case pluginapi.StewardObserveOwned:
+	default:
+		return pluginapi.StewardObserveNone, false, false
 	}
-	if !hasTelemetryCap {
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("plugin %q lacks capability %q", pluginID, pluginapi.CapTelemetryObserve))
-	}
-	if eventRequiresSessionsRead(ev.Name) && !hasSessionsCap {
-		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("plugin %q lacks capability %q", pluginID, pluginapi.CapSessionsRead))
-	}
-	if eventCarriesPathSnapshot(ev.Name) && len(ev.Payload) > 0 && !hasSessionsCap {
-		ev.Payload = nil
-	}
-	_, callErr := dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, 30000, "hook", func(c context.Context, inst *runningInstance) (struct{}, error) {
-		return struct{}{}, inst.transport.InvokeHookEvent(c, ev)
-	})
-	return callErr
+	allowDrafts := manifestAllowsLiveDrafts(ep.current.Manifest, obs) && manifestAllowsLiveDrafts(inst.manifest, obs)
+	return obs, allowDrafts, true
 }
 
-// EmitSessionEvent 向当前已 Ready 且声明 observe="all" 或 session.observe.all 的外部实例异步推送会话观察事件（session.event）。
-// 绝不冷启动未运行的外部子进程，绝不阻塞调用者。
-func (h *Host) EmitSessionEvent(ev pluginapi.SessionEventBody) {
-	if ev.Event == "" || ev.SessionID == "" {
-		return
+func manifestAllowsLiveDrafts(m pluginapi.Manifest, obs pluginapi.StewardObserveScope) bool {
+	if !m.ObserveDrafts || m.Observe != obs {
+		return false
 	}
-	h.mu.RLock()
-	if h.closed.Load() {
-		h.mu.RUnlock()
-		return
-	}
-	var readyInsts []*runningInstance
-	for _, ep := range h.externals {
-		ep.mu.Lock()
-		if ep.current != nil && !ep.current.Disabled() && !ep.userDisabled && !ep.waitingDeps && ep.state == StateReady && ep.activeInst != nil {
-			m := ep.current.Manifest
-			if m.Observe == pluginapi.StewardObserveAll || hasCapabilityGrant(m.Capabilities, pluginapi.CapSessionObserveAll) {
-				readyInsts = append(readyInsts, ep.activeInst)
-			}
-		}
-		ep.mu.Unlock()
-	}
-	h.mu.RUnlock()
-
-	for _, inst := range readyInsts {
-		if !inst.enqueueSessionEvent(ev) {
-			h.droppedHooks.Add(1)
-		}
+	readGrant, hasRead := findCapabilityGrant(m.Capabilities, pluginapi.CapSessionsRead)
+	manageGrant, hasManage := findCapabilityGrant(m.Capabilities, pluginapi.CapSessionManage)
+	readScope := strings.ToLower(strings.TrimSpace(readGrant.Scope))
+	manageScope := strings.ToLower(strings.TrimSpace(manageGrant.Scope))
+	switch obs {
+	case pluginapi.StewardObserveAll:
+		return (hasRead && readScope == "") || (hasManage && manageScope == "")
+	case pluginapi.StewardObserveOwned:
+		okRead := hasRead && (readScope == "" || readScope == "owned")
+		okManage := hasManage && (manageScope == "" || manageScope == "owned")
+		return okRead || okManage
+	default:
+		return false
 	}
 }
 
@@ -605,12 +627,4 @@ func (h *Host) EnsureReady(ctx context.Context, pluginID string) (string, error)
 	defer cancel()
 	ep.recordCallSuccess(isProbe)
 	return inst.instanceGenTag, nil
-}
-
-// WakeAndSendStateSync 向指定已启用插件投递 state.sync 通知；若插件处于休眠态则先单飞按需冷启动再投递，并刷新业务活跃时间。
-func (h *Host) WakeAndSendStateSync(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error {
-	_, err := dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, defaultUIRPCTimeoutMs, "sync", func(c context.Context, inst *runningInstance) (struct{}, error) {
-		return struct{}{}, inst.transport.SendStateSync(c, body)
-	})
-	return err
 }

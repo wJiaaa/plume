@@ -61,16 +61,17 @@ func TestPluginEngineNormalizesMCPToolNamesAndForwardsNativeSubagents(t *testing
 	app := &state.App{DataDir: t.TempDir(), RT: rt}
 
 	reg := agent.NewRegistry()
-	reg.RegisterTool(stubCollabTool{name: "task"})
-	reg.RegisterTool(stubCollabTool{name: "spawn_session"})
+	reg.RegisterTool(stubCollabTool{name: "plume.subagents/task"})
+	reg.RegisterTool(stubCollabTool{name: "plume.spawn-session/spawn_session"})
 	turnAgent := agent.NewKernel(nil, reg)
+	taskWire := llm.NewToolNameCodecFromNames([]string{"plume.subagents/task", "plume.spawn-session/spawn_session"}).Encode("plume.subagents/task")
 
 	var seenStarts []string
 	runner := &stubSubagentEngineRunner{
 		onStream: func(onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
-			// 1. Plume MCP 桥接工具名应自动归一化为裸工具名，确保内联卡片匹配。
+			// 1. Plume MCP 桥接编码工具名应自动解码还原为规范工具名，确保内联卡片匹配。
 			onEvent(pluginapi.EngineTurnEvent{
-				Kind: "tool_start", ToolCallID: "call-mcp-1", ToolName: "mcp__plume_direct__task",
+				Kind: "tool_start", ToolCallID: "call-mcp-1", ToolName: "mcp_plume_" + taskWire,
 				ToolInput: json.RawMessage(`{"description":"audit","prompt":"check"}`),
 			})
 			onEvent(pluginapi.EngineTurnEvent{Kind: "tool_done", ToolCallID: "call-mcp-1", ToolOutput: "Dispatched subagent task sa-abcdef123456"})
@@ -106,7 +107,7 @@ func TestPluginEngineNormalizesMCPToolNamesAndForwardsNativeSubagents(t *testing
 		!strings.Contains(runner.gotReq.SystemPromptAppend, "spawn_session") {
 		t.Fatalf("expected orchestration routing prompt in SystemPromptAppend, got %q", runner.gotReq.SystemPromptAppend)
 	}
-	if len(seenStarts) != 3 || seenStarts[0] != "task" || seenStarts[1] != "mcp__github__list_issues" || seenStarts[2] != "subagent" {
+	if len(seenStarts) != 3 || seenStarts[0] != "plume.subagents/task" || seenStarts[1] != "mcp__github__list_issues" || seenStarts[2] != "subagent" {
 		t.Fatalf("unexpected normalized tool names: %v", seenStarts)
 	}
 	tasks := rt.Collab.Tasks().ListForParent("sess-parent")

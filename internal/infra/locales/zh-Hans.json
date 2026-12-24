@@ -776,6 +776,7 @@
   "sessionMenuOpenInNewWindow": "在新窗口中打开",
   "sessionMenuExportMarkdown": "导出为 Markdown",
   "sessionMenuExportSQLite": "导出为 SQLite",
+  "sessionMenuExportDiagnostic": "导出诊断包 (.zip)",
   "sessionMenuCopyID": "复制会话 ID",
   "sessionMenuCopiedIDToast": "已复制会话 ID",
   "sessionMoveTargetLabel": "选择目标项目",
@@ -1321,6 +1322,11 @@
       }
     }
   },
+  "previewHtmlModeGroupLabel": "HTML 预览视图模式",
+  "previewHtmlRendered": "预览",
+  "previewHtmlSource": "源码",
+  "previewHtmlWebViewFallback": "当前环境无法加载内嵌 HTML 预览，可切换源码或使用默认应用查看。",
+  "previewHtmlViewSource": "查看源码",
   "previewWrapLabel": "切换自动换行",
   "previewWrapTooltip": "自动换行",
   "previewOpenDefault": "用默认应用打开",
@@ -1539,6 +1545,28 @@
     }
   },
   "appExportSQLiteDoneToast": "已导出为 SQLite",
+  "appExportDiagnosticTitle": "导出会话诊断包",
+  "appFileFilterZip": "诊断压缩包 (.zip)",
+  "appExportDiagnosticFailedToast": "导出诊断包失败：{reason}",
+  "@appExportDiagnosticFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "appExportDiagnosticDoneToast": "已导出脱敏诊断包（含 {subagents} 个子智能体、{sideChats} 个侧边聊天）",
+  "@appExportDiagnosticDoneToast": {
+    "placeholders": {
+      "subagents": {
+        "type": "int"
+      },
+      "sideChats": {
+        "type": "int"
+      }
+    }
+  },
+  "appExportDiagnosticDoneSimpleToast": "已导出脱敏诊断包",
   "appExportAllTitle": "导出全部会话",
   "appExportAllFailedToast": "导出全部会话失败：{reason}",
   "@appExportAllFailedToast": {
@@ -1819,6 +1847,8 @@
   "chatContinue": "继续",
   "chatContinueTooltip": "接着做完没做完的部分",
   "chatRegenerateTooltip": "丢掉这次的回答，重新生成",
+  "chatExportDiagnostic": "导出诊断包",
+  "chatExportDiagnosticTooltip": "导出当前会话（含子智能体、侧边聊天、轨迹与日志）的脱敏诊断包",
   "chatPaused": "已暂停",
   "chatRevertEditLabel": "撤回并重新编辑",
   "chatRevertDisabledRunning": "回合进行中，无法撤销",
@@ -8974,6 +9004,8 @@
   "botsPermissionFollow": "跟随全局",
   "botsPermissionNoLooser": "全局设置是「请求批准」，这里不能更宽松",
   "botsPermissionEffective": "实际按「{mode}」执行",
+  "botsFieldPeerContact": "允许工作区会话联络",
+  "botsPeerContactDetail": "开启后，工作区里的其他会话可以发现这位拍档并与它互相发信（遵循跨会话来信权限策略）",
   "botsSaveFailed": "保存失败",
   "botsSaveFailedDetail": "保存失败：{error}",
   "botsCreating": "创建中…",
@@ -9759,5 +9791,103 @@
   "speedFast": "快速",
   "speedFastTooltip": "优先通道加速响应，消耗更高额度",
   "speedTriggerTooltip": "快速模式已开启",
-  "modelCapFastMode": "快速模式（Priority）"
+  "modelCapFastMode": "快速模式（Priority）",
+  "contextManifestTitle": "实际请求上下文清单",
+  "contextManifestIdentity": "身份与角色",
+  "contextManifestDefaultPersona": "默认人格",
+  "contextManifestCustomPersona": "自定义人格",
+  "contextManifestRolePolicyInherit": "继承人格",
+  "contextManifestRolePolicyReplace": "替换人格",
+  "contextManifestRolePolicyNone": "无人格",
+  "contextManifestReadOnly": "只读约束",
+  "contextManifestReadOnlyPlan": "计划模式",
+  "contextManifestReadOnlyPolicy": "策略限制",
+  "contextManifestReadOnlyIsolation": "隔离环境",
+  "contextManifestReadOnlyInherited": "父会话继承",
+  "contextManifestTools": "工具暴露",
+  "contextManifestToolsSummary": "{direct} 直连 · {deferred} 延迟",
+  "@contextManifestToolsSummary": {
+    "placeholders": {
+      "direct": {
+        "type": "int"
+      },
+      "deferred": {
+        "type": "int"
+      }
+    }
+  },
+  "contextManifestLayers": "分层段构成",
+  "contextManifestLayerCharter": "S0 宪章",
+  "contextManifestLayerPersonaRole": "S1 人格与角色",
+  "contextManifestLayerWorkspace": "S2 工作区与项目",
+  "contextManifestLayerKnowledge": "S3 知识与能力索引",
+  "contextManifestLayerHistory": "H1 对话历史",
+  "contextManifestLayerEvents": "H2 回合事件",
+  "contextManifestTrimmedWarn": "已按预算裁剪 {count} 段：{segments}",
+  "@contextManifestTrimmedWarn": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "segments": {
+        "type": "String"
+      }
+    }
+  },
+  "contextManifestRebuildLabel": "最近缓存归因",
+  "contextManifestRebuildHit": "前缀稳定复用",
+  "contextManifestRebuildFirst": "首次建立前缀",
+  "contextManifestRebuildContent": "前缀变更（{segment}）",
+  "@contextManifestRebuildContent": {
+    "placeholders": {
+      "segment": {
+        "type": "String"
+      }
+    }
+  },
+  "contextManifestRebuildContentPlain": "系统前缀内容变更",
+  "contextManifestRebuildPersona": "人格设置变更",
+  "contextManifestRebuildRole": "角色声明变更",
+  "contextManifestRebuildWorkspace": "工作区变更",
+  "contextManifestRebuildPrivacy": "记忆或隐私撤销",
+  "contextManifestRebuildTools": "工具定义变更",
+  "contextManifestRebuildHistory": "历史消息改写",
+  "contextManifestRebuildCompaction": "会话上下文压缩",
+  "contextManifestRebuildRewind": "消息撤回或分叉",
+  "contextManifestRebuildSession": "上下文重置或切换",
+  "contextManifestRebuildTTL": "服务端缓存过期",
+  "contextManifestRebuildModel": "切换模型或通道",
+  "contextManifestRebuildUnknown": "服务端缓存未上报",
+  "nativeActionBlocked": "动作未通过安全校验：{reason}",
+  "@nativeActionBlocked": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "nativeActionNeedsApproval": "该动作需要权限确认，未直接执行",
+  "nativeActionDuplicate": "该动作已提交处理，已忽略重复点击",
+  "peerInboxApprovalTitle": "来自「{from}」的跨会话来信",
+  "@peerInboxApprovalTitle": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      }
+    }
+  },
+  "peerInboxApprovalReasonParity": "发件会话权限档位低于当前完全访问会话，需人工确认后方可送入",
+  "peerInboxApprovalReasonHold": "当前会话已设为跨会话来信均需人工放行",
+  "peerInboxApprovalReasonUpgraded": "会话权限已提升，暂存来信需人工复核放行",
+  "collabChainQuotaHitToast": "{title}：跨会话自动唤醒已达 {limit} 轮上限，来信已暂存",
+  "@collabChainQuotaHitToast": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  }
 }

@@ -77,8 +77,8 @@ func TestGroupProjectsAreCleanedAndMembersStartAtHome(t *testing.T) {
 		t.Fatalf("项目应按规整后的路径去重、保持顺序、名字缺省取目录名：%+v", g.Projects)
 	}
 	for _, l := range launched(env)[2:] {
-		if l.CWD == d1 || l.CWD == d2 || l.ProjectID != "" || l.SystemPromptAppend != "" || !slices.Equal(l.ToolDenylist, []string{learnToolName}) {
-			t.Fatalf("成员先在自己的目录里开会话，项目会话等用到时再开：%+v", l)
+		if l.CWD == d1 || l.CWD == d2 || l.ProjectID != "" || l.Role != RoleGroupMemberID || l.SystemPromptAppend != "" || !slices.Equal(l.ToolDenylist, []string{learnToolName}) {
+			t.Fatalf("成员先在自己的目录里开会话并显式绑定角色，项目会话等用到时再开：%+v", l)
 		}
 	}
 	for _, bad := range []string{"relative/dir", filepath.Join(d1, "missing")} {
@@ -119,8 +119,11 @@ func TestGroupMemberOpensProjectSessionOnFirstUse(t *testing.T) {
 	sa := env.fake.awaitStart(t)
 	ls := launched(env)
 	if l := ls[len(ls)-1]; len(ls) != 5 || l.CWD != d1 || l.ProjectID != "p1" || l.ReadOnly ||
-		!slices.Equal(l.ToolDenylist, []string{learnToolName}) || !strings.Contains(l.SystemPromptAppend, "「A」") {
-		t.Fatalf("第一次在 plume 里干活时才开项目会话，工具与私聊一样全、身份放进系统提示：%+v", ls[4:])
+		l.Role != RoleGroupMemberID || l.SystemPromptAppend != "" || !slices.Equal(l.ToolDenylist, []string{learnToolName}) {
+		t.Fatalf("第一次在 plume 里干活时才开项目会话，显式绑定 RoleGroupMemberID 且不再塞入冗余 SystemPromptAppend：%+v", ls[4:])
+	}
+	if ctxText := interceptBotContext(t, env.h, sa); !strings.Contains(ctxText, "「A」") {
+		t.Fatalf("项目会话身份应由 model.context 按会话注入：\n%s", ctxText)
 	}
 	mustContain(t, "A 的输入", lastPrompt(env, sa), "你这次在项目「plume」里干活："+d1, "群里的工作项目：plume（"+d1+"）、web（"+d2+"）")
 	env.fake.finish(sa, "看过了")
@@ -378,7 +381,7 @@ func TestGroupMemberGetsFreshBriefAfterMemoryChange(t *testing.T) {
 	env.send(g, "@A 你好")
 	sa := env.fake.awaitStart(t)
 	if p := lastPrompt(env, sa); strings.Contains(p, "你的设定或记忆有更新") {
-		t.Fatalf("开项目会话时已经带上身份与记忆，第一轮不用再补：\n%s", p)
+		t.Fatalf("群消息正文不应重复拼接 brief：\n%s", p)
 	}
 	env.fake.finish(sa, "你好")
 	env.messages(g, 2)
@@ -389,15 +392,14 @@ func TestGroupMemberGetsFreshBriefAfterMemoryChange(t *testing.T) {
 	}
 	env.send(g, "@A 再说一句")
 	env.fake.awaitStart(t)
-	mustContain(t, "记忆变了后的输入", lastPrompt(env, sa), "你的设定或记忆有更新", "用户喜欢简短的回答。")
+	if p := lastPrompt(env, sa); strings.Contains(p, "你的设定或记忆有更新") {
+		t.Fatalf("记忆更新走 model.context，不应在群消息里重复塞 brief：\n%s", p)
+	}
+	if ctxText := interceptBotContext(t, env.h, sa); !strings.Contains(ctxText, "用户喜欢简短的回答。") {
+		t.Fatalf("记忆变了后应立即经 model.context 反映到项目会话：\n%s", ctxText)
+	}
 	env.fake.finish(sa, "好")
 	env.messages(g, 4)
-	env.send(g, "@A 第三句")
-	env.fake.awaitStart(t)
-	if p := lastPrompt(env, sa); strings.Contains(p, "你的设定或记忆有更新") {
-		t.Fatalf("补过一次后不再重复：\n%s", p)
-	}
-	env.fake.finish(sa, "嗯")
 }
 
 func TestGroupProjectMemberSeesOwnSkills(t *testing.T) {
@@ -417,31 +419,37 @@ func TestGroupProjectMemberSeesOwnSkills(t *testing.T) {
 		t.Fatalf("自己目录里的会话由核心按目录发现技能，系统提示里不重复列：%q", l.SystemPromptAppend)
 	}
 
-	// 项目会话：启用的技能连同 SKILL.md 的绝对路径列进系统提示，只列自己的。
+	// 项目会话：启用的技能连同 SKILL.md 的绝对路径经 model.context 注入，只列自己的，启动时不再塞入 SystemPromptAppend。
 	env.send(g, "@A 看看")
 	sa := env.fake.awaitStart(t)
-	if l := launched(env)[4]; !strings.Contains(l.SystemPromptAppend, "ship-check：提交前的检查清单（"+path+"）") {
-		t.Fatalf("A 的项目会话应列出自己的技能和路径：%q", l.SystemPromptAppend)
+	if l := launched(env)[4]; l.SystemPromptAppend != "" {
+		t.Fatalf("项目会话启动不再注入冗余 SystemPromptAppend：%q", l.SystemPromptAppend)
+	}
+	if ctxA := interceptBotContext(t, env.h, sa); !strings.Contains(ctxA, "ship-check：提交前的检查清单（"+path+"）") {
+		t.Fatalf("A 的项目会话应经 model.context 列出自己的技能和路径：%q", ctxA)
 	}
 	env.fake.finish(sa, "好")
 	env.messages(g, 2)
 	env.send(g, "@B 看看")
 	sb := env.fake.awaitStart(t)
-	if l := launched(env)[5]; strings.Contains(l.SystemPromptAppend, "ship-check") || strings.Contains(l.SystemPromptAppend, "你的技能") {
-		t.Fatalf("B 没有技能，不应列出：%q", l.SystemPromptAppend)
+	if ctxB := interceptBotContext(t, env.h, sb); strings.Contains(ctxB, "ship-check") || strings.Contains(ctxB, "你的技能") {
+		t.Fatalf("B 没有技能，不应列出：%q", ctxB)
 	}
 	env.fake.finish(sb, "好")
 	env.messages(g, 4)
 
-	// 停用旧技能、新增一个：下一轮补上最新清单，停用的不再出现。
+	// 停用旧技能、新增一个：model.context 实时反映最新技能清单，停用的不再出现，群消息不塞 brief。
 	skill(RPCSkillSet, map[string]any{"name": "ship-check", "enabled": false})
 	skill(RPCSkillSave, map[string]any{"name": "review-flow", "description": "评审流程", "content": "先看测试再看实现。"})
 	env.send(g, "@A 再看看")
 	env.fake.awaitStart(t)
-	p := lastPrompt(env, sa)
-	mustContain(t, "技能变了后的输入", p, "你的设定或记忆有更新", "review-flow：评审流程")
-	if strings.Contains(p, "ship-check") {
-		t.Fatalf("停用的技能不应再出现：\n%s", p)
+	if p := lastPrompt(env, sa); strings.Contains(p, "你的设定或记忆有更新") {
+		t.Fatalf("技能更新不再拼进群消息正文：\n%s", p)
+	}
+	ctxA2 := interceptBotContext(t, env.h, sa)
+	mustContain(t, "技能变了后的 model.context", ctxA2, "review-flow：评审流程")
+	if strings.Contains(ctxA2, "ship-check") {
+		t.Fatalf("停用的技能不应再出现：\n%s", ctxA2)
 	}
 }
 

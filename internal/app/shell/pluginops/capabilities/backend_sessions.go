@@ -309,10 +309,5 @@ func (b *Backend) LiveStatuses(_ context.Context, sessionIDs []string) map[strin
 	return out
 }
 
-// DeliverLetter 返回 handled=false 令能力网关默认回落至 Deps.CollabHub 与 Deps.LetterLedger 投递同伴来信。
-func (*Backend) DeliverLetter(_ context.Context, _ delivery.PeerLetter) (bool, error) {
-	return false, nil
-}
-
 // OnLetterSent 在纯后端模式下为空实现，桌面模式由 Desktop 覆盖以通知聊天信号域刷新。
 func (*Backend) OnLetterSent(_ delivery.PeerLetter, _ delivery.LetterReceipt) {}

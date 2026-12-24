@@ -21,19 +21,19 @@ import (
 
 const (
 	// defaultMaxRunningProcesses 限制外部插件常驻并发进程上限（内置纯契约插件不占此配额）。
-	defaultMaxRunningProcesses       = 16
-	defaultHookQueueCapacity         = 256
-	defaultSessionEventQueueCapacity = 64
-	defaultHeartbeatInterval         = 5 * time.Second
-	defaultHeartbeatTimeout          = 1 * time.Second
-	defaultIdleTimeout               = 60 * time.Second
-	defaultShutdownGrace             = 1 * time.Second
-	defaultCancelGrace               = 250 * time.Millisecond
-	defaultCircuitWindow             = 30 * time.Second
-	defaultCircuitOpenDuration       = 30 * time.Second
-	defaultCircuitThreshold          = 3
-	defaultCloseBudget               = 2 * time.Second
-	defaultAutoStartTimeout          = 30 * time.Second
+	defaultMaxRunningProcesses = 16
+	defaultHookQueueCapacity   = 256
+	defaultLiveQueueCapacity   = 64
+	defaultHeartbeatInterval   = 5 * time.Second
+	defaultHeartbeatTimeout    = 1 * time.Second
+	defaultIdleTimeout         = 60 * time.Second
+	defaultShutdownGrace       = 1 * time.Second
+	defaultCancelGrace         = 250 * time.Millisecond
+	defaultCircuitWindow       = 30 * time.Second
+	defaultCircuitOpenDuration = 30 * time.Second
+	defaultCircuitThreshold    = 3
+	defaultCloseBudget         = 2 * time.Second
+	defaultAutoStartTimeout    = 30 * time.Second
 
 	defaultHookTimeoutMs      = 500
 	defaultInterceptTimeoutMs = 2000

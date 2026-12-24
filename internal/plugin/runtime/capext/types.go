@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/plugin/runtime/capext/appearancehost"
 	"plume/internal/plugin/runtime/capext/media"
@@ -31,6 +32,13 @@ type EngineLister interface {
 }
 
 var _ EngineLister = (*extproviders.AgentRegistry)(nil)
+
+// DeletedSessionSnapshot 记录会话删库提交前捕获的可信归属与工作目录快照，供删后异步事件授权与唤醒使用。
+type DeletedSessionSnapshot struct {
+	SessionID string
+	Owner     string
+	CWD       string
+}
 
 // EngineModelSummary 描述 engine.list 返回的单条只读脱敏模型摘要（绝不含密钥、BaseURL 或本地私有路径）。
 type EngineModelSummary struct {
@@ -339,7 +347,7 @@ type ToolMetaSummary struct {
 	Builtin  bool   `json:"builtin,omitempty"`
 }
 
-// PeerLiveInfo 描述同伴会话在宿主侧的实时运行态、待审批摘要、当前任务步与工作树分支。
+// PeerLiveInfo 描述同伴会话在宿主侧的实时运行态、活跃轮次、权限档位、入站来信策略、待审批摘要、当前任务步与工作树分支。
 type PeerLiveInfo struct {
 	Running         bool
 	WaitingApproval bool
@@ -347,13 +355,14 @@ type PeerLiveInfo struct {
 	WaitingReason   string
 	CurrentTodo     string
 	WorktreeBranch  string
+	Permission      string
+	InboundPolicy   delivery.InboundPolicy
+	ActiveTurnID    string
 }
 
-// PeerOps 抽象宿主侧为 sessions.peer 提供的批量实时状态查询与可选自定义来信投递回调。
-// 当 DeliverLetter 返回 handled=false 且 err==nil 时，网关自动回落经 Deps.CollabHub 与 Deps.LetterLedger 投递。
+// PeerOps 抽象宿主侧为 sessions.peer 提供的批量实时状态查询与来信已发通知回调。
 type PeerOps interface {
 	LiveStatuses(ctx context.Context, sessionIDs []string) map[string]PeerLiveInfo
-	DeliverLetter(ctx context.Context, letter delivery.PeerLetter) (handled bool, err error)
 	OnLetterSent(letter delivery.PeerLetter, receipt delivery.LetterReceipt)
 }
 
@@ -386,6 +395,8 @@ type Deps struct {
 	RegisterInstanceCleanup func(pluginID string, instanceGen uint64, key string, cleanup func()) bool
 	DataDir                 string
 	WorktreeOps             worktree.WorktreeOps
+	WorktreeCoord           *wt.Coordinator
+	StopSessionSync         func(ctx context.Context, sessionID, expectedTurnID string) (stopped bool, err error)
 	AlarmOps                AlarmOps
 	NotificationOps         NotificationOps
 	TaskLedger              *delivery.TaskLedger

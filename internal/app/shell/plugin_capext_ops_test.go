@@ -279,7 +279,7 @@ func TestBindPluginExtendedCapabilitiesEnrichesCatalogEnginesAndSurfacesErrors(t
 		Version:         "1.0.0",
 		DisplayName:     "AGY Plugin",
 		Description:     "验证外部引擎目录聚合与强刷报错",
-		API:             pluginapi.V2_0Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{

@@ -9,7 +9,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capimpl"
@@ -22,11 +21,28 @@ const MaxApprovalScopeBytes = 128
 type LaunchPolicy struct {
 	PermissionMode string
 	ApprovalScope  string
+	PeerInbound    string
 }
 
-// IsEmpty 报告策略快照是否不包含任何需要写入会话的权限档位或批准共享域。
+// IsEmpty 报告策略快照是否不包含任何需要写入会话的权限档位、批准共享域或入站策略。
 func (p LaunchPolicy) IsEmpty() bool {
-	return p.PermissionMode == "" && p.ApprovalScope == ""
+	return p.PermissionMode == "" && p.ApprovalScope == "" && p.PeerInbound == ""
+}
+
+// NormalizePluginPeerInbound 严格校验插件声明的跨会话来信入站策略（单向收紧，严禁自报 accept）：
+// 仅允许空串、mode_parity、hold、refuse；自报 accept 返回 CodePermissionDenied，其余未知值返回 CodeInvalidArgument。
+func NormalizePluginPeerInbound(raw string) (string, error) {
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	switch norm {
+	case "":
+		return "", nil
+	case "mode_parity", "hold", "refuse":
+		return norm, nil
+	case "accept":
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "plugins cannot self-declare accept peerInbound policy")
+	default:
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid peerInbound policy")
+	}
 }
 
 // NormalizePermissionMode 规整启动方声明的会话权限档位：未知值一律归空（绝不因此放宽权限），仅保留 ask/auto/full。
@@ -53,15 +69,20 @@ func NormalizeApprovalScope(callerPluginID, rawScope string) (string, error) {
 	return pid + "/" + scope, nil
 }
 
-// NormalizeLaunchPolicy 在网关边界统一规整 Launch 与 Start 的权限档位和批准共享域，确保两条路径语义严格一致。
-func NormalizeLaunchPolicy(callerPluginID, rawPerm, rawScope string) (LaunchPolicy, error) {
+// NormalizeLaunchPolicy 在网关边界统一规整 Launch 与 Start 的权限档位、批准共享域与入站策略，确保两条路径语义严格一致。
+func NormalizeLaunchPolicy(callerPluginID, rawPerm, rawScope, rawPeerInbound string) (LaunchPolicy, error) {
 	scope, err := NormalizeApprovalScope(callerPluginID, rawScope)
+	if err != nil {
+		return LaunchPolicy{}, err
+	}
+	inbound, err := NormalizePluginPeerInbound(rawPeerInbound)
 	if err != nil {
 		return LaunchPolicy{}, err
 	}
 	return LaunchPolicy{
 		PermissionMode: NormalizePermissionMode(rawPerm),
 		ApprovalScope:  scope,
+		PeerInbound:    inbound,
 	}, nil
 }
 
@@ -74,8 +95,15 @@ func ApplyLaunchPolicy(ctx context.Context, store *session.Store, sessionID stri
 	if store == nil {
 		return pluginapi.NewError(pluginapi.CodeUnsupported, "session store unavailable for subsession launch policy")
 	}
-	if _, _, err := store.SetLaunchSettings(ctx, sessionID, pol.PermissionMode, pol.ApprovalScope); err != nil {
-		return capimpl.MapErr(ctx, err)
+	if pol.PermissionMode != "" || pol.ApprovalScope != "" {
+		if _, _, err := store.SetLaunchSettings(ctx, sessionID, pol.PermissionMode, pol.ApprovalScope); err != nil {
+			return capimpl.MapErr(ctx, err)
+		}
+	}
+	if pol.PeerInbound != "" {
+		if _, err := store.SetPeerInbound(ctx, sessionID, pol.PeerInbound); err != nil {
+			return capimpl.MapErr(ctx, err)
+		}
 	}
 	return nil
 }
@@ -187,25 +215,6 @@ func SessionLabel(s session.Summary) string {
 	return strings.TrimSpace(s.ID)
 }
 
-// MarkLettersReplied 将 targetID 发往 replierID 且尚未终结的同伴来信统一结算为已回复。
-func MarkLettersReplied(ledger *delivery.LetterLedger, replierID, targetID, replyRef string) int {
-	replierID = strings.TrimSpace(replierID)
-	targetID = strings.TrimSpace(targetID)
-	if ledger == nil || replierID == "" || targetID == "" || replierID == targetID {
-		return 0
-	}
-	count := 0
-	for _, rec := range ledger.ListForSession(replierID) {
-		if rec.Letter.FromSessionID != targetID || rec.Letter.ToSessionID != replierID || rec.Fate.IsTerminal() {
-			continue
-		}
-		if _, ok := ledger.MarkReplied(rec.Letter.ID, replyRef); ok {
-			count++
-		}
-	}
-	return count
-}
-
 var writeOrExecToolNames = map[string]bool{
 	"write": true, "write_file": true, "edit": true, "edit_file": true, "multi_edit": true,
 	"patch": true, "apply_patch": true, "bash": true, "bash_output": true, "shell": true,
@@ -302,7 +311,13 @@ func hasRoleToolPolicy(req pluginapi.SubsessionLaunchRequest) bool {
 func buildRoleToolPolicy(ctx context.Context, sessionID string, req pluginapi.SubsessionLaunchRequest) RoleToolPolicy {
 	readOnly := req.ReadOnly || ScopeFlagsFromContext(ctx).ReadOnly
 	strict := req.ToolAllowlist != nil
-	allow := slices.Clone(req.ToolAllowlist)
+	var allow []string
+	if req.ToolAllowlist != nil {
+		allow = slices.Clone(*req.ToolAllowlist)
+		if allow == nil {
+			allow = []string{}
+		}
+	}
 	if readOnly && len(allow) > 0 {
 		filtered := make([]string, 0, len(allow))
 		for _, name := range allow {

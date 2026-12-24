@@ -3,7 +3,6 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -68,6 +67,13 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 	history, recordSeqs := compaction.ExtractHistoryAndSeqs(records)
 	emit(compaction.ProgressEvent{Stage: compaction.ProgressRunning, Reason: opt.Reason})
 	baseCompactions, baseLastAt := compaction.BaseCompactionBaseline(rec)
+	base := session.CompactionBaseline{
+		CompactionCount: baseCompactions,
+		LastCompactedAt: baseLastAt,
+		HistoryRevision: rec.State.HistoryRevision,
+		RevocationGen:   rec.State.RevocationGen,
+		RecordCount:     len(records),
+	}
 	hooks := h.kernel.EnabledHooks()
 	res, fromHook := h.tryHookCompaction(ctx, opt, history, recordSeqs, rec, hooks)
 	if !fromHook {
@@ -80,26 +86,21 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 		})
 	}
 	if err != nil {
-		h.notifyAfterCompact(ctx, opt, res, fromHook, err, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return res, err
 	}
 	if !res.Compacted {
-		h.notifyAfterCompact(ctx, opt, res, fromHook, nil, hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressDone, Reason: "nothing_to_compact"})
 		return res, nil
 	}
 	if ctx.Err() != nil {
-		h.notifyAfterCompact(ctx, opt, compaction.CompactResult{}, fromHook, ctx.Err(), hooks)
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressCanceled, Error: ctx.Err().Error()})
 		return compaction.CompactResult{}, ctx.Err()
 	}
-	if err := h.persistCompactionResult(ctx, opt.SessionID, history, baseCompactions, baseLastAt, &res); err != nil {
-		h.notifyAfterCompact(ctx, opt, res, fromHook, err, hooks)
+	if err := h.persistCompactionResult(ctx, opt.SessionID, history, base, &res); err != nil {
 		emit(compaction.ProgressEvent{Stage: compaction.ProgressStageForError(ctx.Err(), err), Error: err.Error()})
 		return compaction.CompactResult{}, err
 	}
-	h.notifyAfterCompact(ctx, opt, res, fromHook, nil, hooks)
 	if lc := h.kernel.TurnLifecycle(); lc.OnCompacted != nil {
 		lc.OnCompacted(opt.SessionID)
 	}
@@ -147,21 +148,60 @@ func (h *DefaultHarness) buildCompactionSummarizers(
 		return nil, nil
 	}
 	sumFn := func(sctx context.Context, system string, msgs []llm.Message, maxTok int) (string, error) {
-		return h.callCompactionModel(sctx, model, opt, system, nil, msgs, maxTok)
+		return h.callCompactionModel(sctx, model, opt, llm.SingleSystemSegment("compaction", system), nil, msgs, maxTok)
 	}
 	var forkFn compaction.ForkSummarizer
-	if _, isRich := model.(agent.RichModel); isRich && len(rec.Prompt) > 0 {
-		var fp prompt.FrozenPrompt
-		if uErr := json.Unmarshal(rec.Prompt, &fp); uErr == nil && fp.Head > 0 {
-			frozenSystem, frozenTools := prompt.JoinSections(fp.Sections), fp.Tools
-			eff := compaction.DropUneventful(compaction.EffectiveMessages(rawHistory, rec))
-			pruned := compaction.ApplyWithheld(compaction.ApplyViews(eff, rec.Views), rec.Withheld)
-			_, prefixMsgs := prompt.Prepare(&fp, pruned)
-			prefixMsgs = prompt.WithEnvironmentDate(prefixMsgs, time.Now())
-			forkFn = func(sctx context.Context, appendPrompt string, maxTok int) (string, error) {
-				reqMsgs := append(append([]llm.Message(nil), prefixMsgs...), compaction.BuildForkUserMessage(appendPrompt, time.Now()))
-				return h.callCompactionModel(sctx, model, opt, frozenSystem, frozenTools, reqMsgs, maxTok)
+	if _, isRich := model.(agent.RichModel); isRich && len(rawHistory) > 0 {
+		k := h.kernel
+		eff := compaction.DropUneventful(compaction.EffectiveMessages(rawHistory, rec))
+		pruned := compaction.ApplyWithheld(compaction.ApplyViews(eff, rec.Views), rec.Withheld)
+		req := agent.TurnRequest{SessionID: opt.SessionID, ProviderID: opt.ProviderID, ModelID: opt.ModelID, WindowTokens: opt.WindowTokens}
+		if store := k.Store(); store != nil && opt.SessionID != "" {
+			if sum, err := store.Get(context.Background(), opt.SessionID); err == nil {
+				req.Scope.CWD = sum.CWD
 			}
+		}
+		isTop := k.IsTopLevelSession(context.Background(), req)
+		toolDefs, toolMetas, hooks := k.ResolveTurnTools(req, isTop)
+		execState, _ := k.ContextResolver().Resolve(context.Background(), agent.ResolveInput{
+			SessionID: opt.SessionID,
+			Purpose:   agent.PurposeCompaction,
+			Request:   req,
+			Hooks:     hooks,
+		})
+		var roleInput *prompt.RoleSectionInput
+		if execState.Role != nil {
+			roleInput = &prompt.RoleSectionInput{
+				ID:            execState.Role.ID,
+				Duty:          execState.Role.Duty,
+				ExtraRules:    execState.Role.ExtraRules,
+				PluginID:      execState.Role.PluginID,
+				Origin:        execState.Role.Origin,
+				PersonaPolicy: execState.Role.PersonaPolicy,
+			}
+		}
+		now := time.Now()
+		plan := prompt.NewContextCompiler().Compile(prompt.CompileInput{
+			SessionID:          opt.SessionID,
+			TurnID:             execState.TurnID,
+			Version:            execState.Version,
+			CWD:                req.Scope.CWD,
+			IsGitRepo:          prompt.FindRepoRoot(req.Scope.CWD) != "",
+			IsolatedWorktree:   execState.Scope.IsolatedWorktree,
+			IsolatedContext:    execState.Scope.IsolatedContext,
+			Persona:            execState.Persona.Persona,
+			PersonaPresetID:    execState.Persona.PresetID,
+			Tone:               execState.Persona.Tone,
+			CustomInstructions: execState.Persona.CustomInstructions,
+			Role:               roleInput,
+			History:            pruned,
+			Now:                now,
+			DirectTools:        toolDefs,
+			ToolMetas:          toolMetas,
+		})
+		forkFn = func(sctx context.Context, appendPrompt string, maxTok int) (string, error) {
+			reqMsgs := append(append([]llm.Message(nil), plan.History...), compaction.BuildForkUserMessage(appendPrompt, time.Now()))
+			return h.callCompactionModel(sctx, model, opt, plan.RenderedSystem, plan.DirectTools, reqMsgs, maxTok)
 		}
 	}
 	return sumFn, forkFn
@@ -171,7 +211,7 @@ func (h *DefaultHarness) callCompactionModel(
 	ctx context.Context,
 	model agent.Model,
 	opt CompactOptions,
-	system string,
+	system []llm.SystemSegment,
 	tools []llm.ToolDefinition,
 	msgs []llm.Message,
 	maxTok int,
@@ -201,8 +241,7 @@ func (h *DefaultHarness) persistCompactionResult(
 	ctx context.Context,
 	sessionID string,
 	history []llm.Message,
-	baseCompactions int,
-	baseLastAt int64,
+	base session.CompactionBaseline,
 	res *compaction.CompactResult,
 ) error {
 	store := h.kernel.Store()
@@ -211,7 +250,7 @@ func (h *DefaultHarness) persistCompactionResult(
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	applied, saveErr := store.AppendCompactionAtomic(context.WithoutCancel(ctx), sessionID, baseCompactions, baseLastAt, res.Entry, res.Run, &est)
+	applied, saveErr := store.AppendCompactionAtomic(context.WithoutCancel(ctx), sessionID, base, res.Entry, res.Run, &est)
 	if saveErr != nil {
 		return saveErr
 	}
@@ -394,24 +433,4 @@ func buildHookCompactResult(
 		nextRec.Views, nextRec.ViewsAt, viewsChanged = merged, now.UnixMilli(), true
 	}
 	return compaction.CompactResult{Compacted: true, ViewsChanged: viewsChanged, Entry: entry, Run: run, Record: nextRec}, true
-}
-
-func (h *DefaultHarness) notifyAfterCompact(ctx context.Context, opt CompactOptions, res compaction.CompactResult, fromHook bool, err error, hooks []agent.Hook) {
-	if len(hooks) == 0 {
-		return
-	}
-	out := agent.CompactOutcome{
-		SessionID: opt.SessionID, Manual: opt.Manual, IdleOnly: opt.IdleOnly, Reason: opt.Reason,
-		Compacted: res.Compacted && err == nil, Via: res.Entry.Via, KeptFrom: res.Entry.KeptFrom,
-		Before: res.Run.BeforeMsgs, After: res.Run.AfterMsgs, FromHook: fromHook,
-	}
-	if err != nil {
-		out.Error = err.Error()
-	}
-	ordered := agent.SortHooksStable(hooks)
-	for i := len(ordered) - 1; i >= 0; i-- {
-		if ordered[i].AfterCompact != nil {
-			_ = ordered[i].AfterCompact(ctx, out)
-		}
-	}
 }

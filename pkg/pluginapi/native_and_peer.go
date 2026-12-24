@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
@@ -123,8 +124,32 @@ func validateExternalUISlots(slots []UISlotDecl) error {
 	return nil
 }
 
-// CapSessionPeer 授权插件遵循统一谱系可见性规则列举、只读、发信及查询同伴会话回执（sessions.peer）。
+// CapSessionPeer 授权插件遵循统一谱系可见性规则列举、只读、发信、治理及查询同伴会话回执（sessions.peer）。
 const CapSessionPeer Capability = "sessions.peer"
+
+// PeerActionList 等常量定义 sessions.peer 能力路由支持的全部权威动作名。
+const (
+	PeerActionList     = "list"
+	PeerActionRead     = "read"
+	PeerActionSend     = "send"
+	PeerActionReceipts = "receipts"
+	PeerActionStats    = "stats"
+	PeerActionDetach   = "detach"
+	PeerActionSearch   = "search"
+	PeerActionStop     = "stop"
+)
+
+// PeerFateQueued 等常量定义跨会话来信回执的权威状态字符串与默认保留上限。
+const (
+	PeerFateQueued   = "queued"
+	PeerFateAwaiting = "awaiting"
+	PeerFateHeld     = "held"
+	PeerFateRead     = "read"
+	PeerFateReplied  = "replied"
+	PeerFateRefused  = "refused"
+	PeerFateClosed   = "closed"
+	PeerFatesKept    = 500
+)
 
 // PeerSelfContext 描述发起同伴会话操作的当前调用会话身份与派生来源上下文。
 type PeerSelfContext struct {
@@ -357,4 +382,226 @@ func DecodeTerminalStreamEvent(raw json.RawMessage) (TerminalStreamEvent, error)
 func IsValidTerminalStreamID(id string) bool {
 	trimmed := strings.TrimSpace(id)
 	return trimmed != "" && manifestcheck.IsValidOpaqueRef(trimmed)
+}
+
+// ContextSectionView 向插件暴露其自身名下已生效上下文段的最小摘要视图（严禁暴露宿主或其他插件段落）。
+type ContextSectionView struct {
+	Key      string `json:"key"`
+	Lifetime string `json:"lifetime,omitempty"`
+	Bytes    int    `json:"bytes"`
+}
+
+// ModelContextMessageView 表示仅在插件获授 sessions.read 且非隔离上下文时按需投影的只读历史消息摘要。
+type ModelContextMessageView struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+// ModelContextView 是 v2.13 model.context 同步拦截请求的最小必要只读视图载荷。
+// 宿主默认仅下发会话与作用域摘要、当前可见工具名与该插件自有已生效段落摘要；
+// 仅当插件显式获授 sessions.read 且会话未开启 IsolatedContext 时才按需填充 Messages。
+type ModelContextView struct {
+	SessionID      string                    `json:"sessionId,omitempty"`
+	TurnID         string                    `json:"turnId,omitempty"`
+	Scope          string                    `json:"scope,omitempty"`
+	ReadOnly       bool                      `json:"readOnly,omitempty"`
+	ToolNames      []string                  `json:"toolNames,omitempty"`
+	OwnSections    []ContextSectionView      `json:"ownSections,omitempty"`
+	Messages       []ModelContextMessageView `json:"messages,omitempty"`
+	InputTruncated bool                      `json:"inputTruncated,omitempty"`
+}
+
+// ContextContribution 表示插件在自有命名空间（plugin/<pluginID>/<key>）下声明的单条上下文贡献。
+// 单条正文硬上限 8 KiB，生命周期须显式声明为 epoch（进 S3 基线）或 turn/step（进 H2 事件流）。
+type ContextContribution struct {
+	Key      string `json:"key"`
+	Lifetime string `json:"lifetime"`
+	Text     string `json:"text"`
+}
+
+// ModelContextPatch 是 v2.13 model.context 同步拦截响应的命名空间隔离补丁载荷。
+// 仅允许操作插件自有命名空间键（Upsert/Remove）与单向收紧 AllowTools，禁止全量覆写宿主上下文或跨插件删除。
+type ModelContextPatch struct {
+	Upsert     []ContextContribution `json:"upsert,omitempty"`
+	Remove     []string              `json:"remove,omitempty"`
+	AllowTools *[]string             `json:"allowTools,omitempty"`
+}
+
+// Validate 校验单条插件上下文贡献的键名、生命周期枚举与 <= 8 KiB 正文约束。
+func (c ContextContribution) Validate() error {
+	if !manifestcheck.IsValidServiceName(c.Key) {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("invalid context contribution key %q", c.Key))
+	}
+	if !ValidContextLifetime(c.Lifetime) {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("context contribution %q has invalid lifetime %q", c.Key, c.Lifetime))
+	}
+	if !manifestcheck.IsValidMultilineText(c.Text, MaxContextContributionBytes) {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("context contribution %q text must be non-empty UTF-8 within 8 KiB", c.Key))
+	}
+	return nil
+}
+
+// Validate 校验 v2.13 ModelContextPatch 的条目数、键去重、8 KiB 单条上限、生命周期与 AllowTools 格式。
+func (p ModelContextPatch) Validate() error {
+	if len(p.Upsert) > MaxContextContributionsPerPatch {
+		return NewError(CodeInvalidResult, fmt.Sprintf("model.context upsert exceeds %d items", MaxContextContributionsPerPatch))
+	}
+	seenUpsert := make(map[string]struct{}, len(p.Upsert))
+	for _, c := range p.Upsert {
+		if err := c.Validate(); err != nil {
+			return NewError(CodeInvalidResult, err.Error())
+		}
+		if _, dup := seenUpsert[c.Key]; dup {
+			return NewError(CodeInvalidResult, fmt.Sprintf("duplicate model.context upsert key %q", c.Key))
+		}
+		seenUpsert[c.Key] = struct{}{}
+	}
+	if len(p.Remove) > MaxContextRemoveKeysPerPatch {
+		return NewError(CodeInvalidResult, fmt.Sprintf("model.context remove exceeds %d items", MaxContextRemoveKeysPerPatch))
+	}
+	seenRemove := make(map[string]struct{}, len(p.Remove))
+	for _, key := range p.Remove {
+		if !manifestcheck.IsValidServiceName(key) {
+			return NewError(CodeInvalidResult, fmt.Sprintf("invalid model.context remove key %q", key))
+		}
+		if _, dup := seenRemove[key]; dup {
+			return NewError(CodeInvalidResult, fmt.Sprintf("duplicate model.context remove key %q", key))
+		}
+		seenRemove[key] = struct{}{}
+	}
+	if p.AllowTools != nil {
+		seenTools := make(map[string]struct{}, len(*p.AllowTools))
+		if len(*p.AllowTools) > MaxModelContextAllowTools {
+			return NewError(CodeInvalidResult, fmt.Sprintf("model.context allowTools exceeds %d items", MaxModelContextAllowTools))
+		}
+		for _, name := range *p.AllowTools {
+			if !manifestcheck.IsValidToolRef(name) {
+				return NewError(CodeInvalidResult, fmt.Sprintf("model.context allowTools contains invalid tool %q", name))
+			}
+			if _, dup := seenTools[name]; dup {
+				return NewError(CodeInvalidResult, fmt.Sprintf("model.context allowTools contains duplicate tool %q", name))
+			}
+			seenTools[name] = struct{}{}
+		}
+	}
+	return nil
+}
+
+// Validate 校验 v2.13 ModelContextView 的标识、工具名列表、自有段摘要与可选消息视图约束。
+func (v ModelContextView) Validate() error {
+	if v.SessionID != "" && !manifestcheck.IsValidOpaqueRef(v.SessionID) {
+		return NewError(CodeInvalidArgument, "invalid model.context sessionId")
+	}
+	if v.TurnID != "" && !manifestcheck.IsValidOpaqueRef(v.TurnID) {
+		return NewError(CodeInvalidArgument, "invalid model.context turnId")
+	}
+	if v.Scope != "" && !manifestcheck.IsValidDisplayText(v.Scope, 1, MaxModelContextScopeRunes) {
+		return NewError(CodeInvalidArgument, "invalid model.context scope")
+	}
+	for _, s := range v.OwnSections {
+		if !manifestcheck.IsValidServiceName(s.Key) || (s.Lifetime != "" && !ValidContextLifetime(s.Lifetime)) || s.Bytes < 0 {
+			return NewError(CodeInvalidArgument, "invalid model.context ownSections entry")
+		}
+	}
+	for _, m := range v.Messages {
+		if !manifestcheck.IsValidDisplayText(m.Role, 1, 32) || !utf8.ValidString(m.Text) {
+			return NewError(CodeInvalidArgument, "invalid model.context messages entry")
+		}
+	}
+	return nil
+}
+
+// DecodeModelContextView 严格解码 v2.13 model.context 拦截请求载荷，拒绝一切废弃全量上下文（如 sections/system）字段。
+func DecodeModelContextView(raw json.RawMessage) (ModelContextView, error) {
+	opt := []string{"sessionId", "turnId", "scope", "readOnly", "toolNames", "ownSections", "messages", "inputTruncated"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "model.context view", nil, opt)
+	if err != nil {
+		return ModelContextView{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := ModelContextView{
+		SessionID:      r.OptStr("sessionId"),
+		TurnID:         r.OptStr("turnId"),
+		Scope:          r.OptStr("scope"),
+		ReadOnly:       r.OptBool("readOnly"),
+		ToolNames:      r.OptStrs("toolNames"),
+		InputTruncated: r.OptBool("inputTruncated"),
+	}
+	if r.Err != nil {
+		return ModelContextView{}, NewError(CodeInvalidArgument, "model.context view: "+r.Err.Error())
+	}
+	if out.OwnSections, err = strictjson.DecodeArrayField(root, "ownSections", decodeContextSectionViewNode); err != nil {
+		return ModelContextView{}, NewError(CodeInvalidArgument, "model.context view: "+err.Error())
+	}
+	if out.Messages, err = strictjson.DecodeArrayField(root, "messages", decodeModelContextMessageNode); err != nil {
+		return ModelContextView{}, NewError(CodeInvalidArgument, "model.context view: "+err.Error())
+	}
+	if err := out.Validate(); err != nil {
+		return ModelContextView{}, err
+	}
+	return out, nil
+}
+
+func decodeContextSectionViewNode(n *strictjson.Node) (ContextSectionView, error) {
+	if err := n.CheckObjectFields([]string{"key", "bytes"}, []string{"lifetime"}); err != nil {
+		return ContextSectionView{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	sec := ContextSectionView{Key: r.ReqStr("key"), Lifetime: r.OptStr("lifetime")}
+	if r.Err != nil {
+		return ContextSectionView{}, r.Err
+	}
+	sz, err := n.Get("bytes").AsInt64()
+	if err != nil || sz < 0 {
+		return ContextSectionView{}, fmt.Errorf("bytes must be non-negative integer")
+	}
+	sec.Bytes = int(sz)
+	return sec, nil
+}
+
+func decodeModelContextMessageNode(n *strictjson.Node) (ModelContextMessageView, error) {
+	if err := n.CheckObjectFields([]string{"role", "text"}, nil); err != nil {
+		return ModelContextMessageView{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	msg := ModelContextMessageView{Role: r.ReqStr("role"), Text: r.ReqStr("text")}
+	return msg, r.Err
+}
+
+// DecodeModelContextPatch 严格解码 v2.13 model.context 拦截补丁，物理拒绝 sections/messages/removeCategories 等旧字段，
+// 并无损保留 allowTools=[] 空集三态语义与单条 8 KiB 硬上限。
+func DecodeModelContextPatch(raw json.RawMessage) (ModelContextPatch, error) {
+	opt := []string{"upsert", "remove", "allowTools"}
+	root, err := parseWireObject(raw, CodeInvalidResult, "model.context patch", nil, opt)
+	if err != nil {
+		return ModelContextPatch{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := ModelContextPatch{Remove: r.OptStrs("remove")}
+	if r.Err != nil {
+		return ModelContextPatch{}, NewError(CodeInvalidResult, "model.context patch: "+r.Err.Error())
+	}
+	if out.Upsert, err = strictjson.DecodeArrayField(root, "upsert", decodeContextContributionNode); err != nil {
+		return ModelContextPatch{}, NewError(CodeInvalidResult, "model.context patch: "+err.Error())
+	}
+	if an := root.Get("allowTools"); an != nil {
+		allow, err := an.AsStringSlice()
+		if err != nil {
+			return ModelContextPatch{}, NewError(CodeInvalidResult, "model.context patch allowTools: "+err.Error())
+		}
+		out.AllowTools = &allow
+	}
+	if err := out.Validate(); err != nil {
+		return ModelContextPatch{}, err
+	}
+	return out, nil
+}
+
+func decodeContextContributionNode(n *strictjson.Node) (ContextContribution, error) {
+	if err := n.CheckObjectFields([]string{"key", "lifetime", "text"}, nil); err != nil {
+		return ContextContribution{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	c := ContextContribution{Key: r.ReqStr("key"), Lifetime: r.ReqStr("lifetime"), Text: r.ReqStr("text")}
+	return c, r.Err
 }

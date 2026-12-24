@@ -40,7 +40,7 @@ func TestV210ResolveInterceptorTimeoutAndQueueRPCDecoupling(t *testing.T) {
 		ID:              "plume.v210.queue",
 		Version:         "1.0.0",
 		DisplayName:     "Queue Test",
-		API:             pluginapi.V2_10Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Interceptors: []pluginapi.InterceptorDecl{
@@ -198,6 +198,28 @@ func TestV210ResolveInterceptorTimeoutAndQueueRPCDecoupling(t *testing.T) {
 	if !errors.As(busyErr, &perr) || perr.Code != pluginapi.CodeBusy {
 		t.Fatalf("queue saturation must return CodeBusy, got %v", busyErr)
 	}
+
+	// 4. Host.Intercept 必须在唤醒进程之前拒绝非法线协议 (hook, phase) 组合。
+	invalidPairs := []struct {
+		hook  pluginapi.InterceptorHook
+		phase pluginapi.InterceptorPhase
+	}{
+		{pluginapi.InterceptToolApprove, pluginapi.PhaseAfter},
+		{pluginapi.InterceptContextCompact, pluginapi.PhaseAfter},
+		{pluginapi.InterceptPromptSubmit, pluginapi.PhaseAfter},
+		{pluginapi.InterceptModelContext, pluginapi.PhaseAfter},
+		{pluginapi.InterceptStepEnd, pluginapi.PhaseBefore},
+		{pluginapi.InterceptToolExecute, pluginapi.PhaseBoth},
+	}
+	for _, pair := range invalidPairs {
+		_, err := host2.Intercept(context.Background(), m2.ID, pluginapi.HookInterceptRequest{
+			Hook: pair.hook, Phase: pair.phase, Payload: json.RawMessage(`{}`),
+		})
+		var ierr *pluginapi.Error
+		if !errors.As(err, &ierr) || ierr.Code != pluginapi.CodeInvalidArgument {
+			t.Fatalf("Host.Intercept(%s, %s) expected CodeInvalidArgument, got %v", pair.hook, pair.phase, err)
+		}
+	}
 }
 
 func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
@@ -218,15 +240,17 @@ func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
 		ID:              "plume.v210.priv",
 		Version:         "1.0.0",
 		DisplayName:     "Priv",
-		API:             pluginapi.V2_10Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 		Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead}},
+		Callbacks: []pluginapi.HostCallback{
+			pluginapi.CallbackTurnRecovered,
+			pluginapi.CallbackAppQuitting,
+		},
 		Events: []pluginapi.EventHook{
 			pluginapi.EventSessionOpened,
 			pluginapi.EventSessionWorkspaceChanged,
-			pluginapi.EventTurnRecovered,
-			pluginapi.EventAppQuitting,
 		},
 	}
 	mPub := pluginapi.Manifest{
@@ -234,12 +258,14 @@ func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
 		ID:              "plume.v210.pub",
 		Version:         "1.0.0",
 		DisplayName:     "Pub",
-		API:             pluginapi.V2_10Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
+		Callbacks: []pluginapi.HostCallback{
+			pluginapi.CallbackAppQuitting,
+		},
 		Events: []pluginapi.EventHook{
 			pluginapi.EventSessionOpened,
-			pluginapi.EventAppQuitting,
 		},
 	}
 
@@ -251,13 +277,19 @@ func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
 					mu.Lock()
 					privEvents = append(privEvents, e)
 					mu.Unlock()
-					if e.Name == pluginapi.EventAppQuitting {
-						quitHits.Add(1)
-					}
 					privGot <- e.Name
 					return nil
 				})
 			}
+			_ = srv.OnTurnRecovered(func(_ context.Context, _ pluginapi.HostCallbackRequest, _ pluginapi.TurnRecoveredPayload, _ *pluginsdk.Host) error {
+				privGot <- pluginapi.EventHook("turn.recovered")
+				return nil
+			})
+			_ = srv.OnAppQuitting(func(_ context.Context, _ *pluginsdk.Host) error {
+				quitHits.Add(1)
+				privGot <- pluginapi.EventHook("app.quitting")
+				return nil
+			})
 		}),
 	}); err != nil {
 		t.Fatal(err)
@@ -270,13 +302,15 @@ func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
 					mu.Lock()
 					pubEvents = append(pubEvents, e)
 					mu.Unlock()
-					if e.Name == pluginapi.EventAppQuitting {
-						quitHits.Add(1)
-					}
 					pubGot <- e.Name
 					return nil
 				})
 			}
+			_ = srv.OnAppQuitting(func(_ context.Context, _ *pluginsdk.Host) error {
+				quitHits.Add(1)
+				pubGot <- pluginapi.EventHook("app.quitting")
+				return nil
+			})
 		}),
 	}); err != nil {
 		t.Fatal(err)
@@ -319,27 +353,27 @@ func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
 		t.Fatalf("subscriber without CapSessionsRead must have SessionPathPayload stripped, got %s", string(pubOpen.Payload))
 	}
 
-	// 2. turn.recovered 定向交付：无 CapSessionsRead 拒绝，有 CapSessionsRead 正常送达。
+	// 2. turn.recovered 经 host.callback 定向交付：未订阅/无 CapSessionsRead 拒绝，有 CapSessionsRead 正常送达。
 	recPayload, _ := json.Marshal(pluginapi.TurnRecoveredPayload{StopReason: "interrupted", CWD: "/secret/project"})
-	if err := host.DeliverHookEvent(context.Background(), mPub.ID, pluginapi.HookEvent{
-		Name: pluginapi.EventTurnRecovered, EventID: "ev-rec-pub", SessionID: "s1", TurnID: "turn-rec-1", Payload: recPayload,
+	if err := host.DeliverCallback(context.Background(), mPub.ID, pluginapi.HostCallbackRequest{
+		Name: pluginapi.CallbackTurnRecovered, EventID: "ev-rec-pub", SessionID: "s1", TurnID: "turn-rec-1", Payload: recPayload,
 	}); err == nil {
-		t.Fatal("DeliverHookEvent(turn.recovered) without CapSessionsRead must fail")
+		t.Fatal("DeliverCallback(turn.recovered) without CapSessionsRead must fail")
 	}
-	if err := host.DeliverHookEvent(context.Background(), mPriv.ID, pluginapi.HookEvent{
-		Name: pluginapi.EventTurnRecovered, EventID: "ev-rec-priv", SessionID: "s1", TurnID: "turn-rec-1", Payload: recPayload,
+	if err := host.DeliverCallback(context.Background(), mPriv.ID, pluginapi.HostCallbackRequest{
+		Name: pluginapi.CallbackTurnRecovered, EventID: "ev-rec-priv", SessionID: "s1", TurnID: "turn-rec-1", Payload: recPayload,
 	}); err != nil {
-		t.Fatalf("DeliverHookEvent(turn.recovered) with CapSessionsRead failed: %v", err)
+		t.Fatalf("DeliverCallback(turn.recovered) with CapSessionsRead failed: %v", err)
 	}
 	<-privGot
 
-	// 3. EnabledEventSubscribers 与 DeliverEventToReadySubscribers(app.quitting)。
-	subs := host.EnabledEventSubscribers(pluginapi.EventTurnRecovered)
+	// 3. EnabledCallbackSubscribers 与 DeliverCallbackToReadyInstances(app.quitting)。
+	subs := host.EnabledCallbackSubscribers(pluginapi.CallbackTurnRecovered, "")
 	if len(subs) != 1 || subs[0] != mPriv.ID {
-		t.Fatalf("unexpected EnabledEventSubscribers(turn.recovered): %v", subs)
+		t.Fatalf("unexpected EnabledCallbackSubscribers(turn.recovered): %v", subs)
 	}
-	delivered := host.DeliverEventToReadySubscribers(context.Background(), pluginapi.HookEvent{
-		Name: pluginapi.EventAppQuitting, EventID: "ev-quit",
+	delivered := host.DeliverCallbackToReadyInstances(context.Background(), pluginapi.HostCallbackRequest{
+		Name: pluginapi.CallbackAppQuitting, EventID: "ev-quit",
 	})
 	if delivered != 2 {
 		t.Fatalf("expected 2 ready subscribers for app.quitting, got %d", delivered)

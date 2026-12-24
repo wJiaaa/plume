@@ -193,13 +193,139 @@ func (s *sessionsService) handleSendMessage(ctx context.Context, run pluginsdk.T
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "marshal send_message details failed")
 	}
 
-	content := fmt.Sprintf("Message accepted for %s.\nletterId: %s\nstatus: %s", toAddr, resp.LetterID, det.Fate)
+	var content, summary string
+	switch MapFateToSentStatus(det.Fate) {
+	case SentAwaiting:
+		content = fmt.Sprintf("Message held for human approval before delivery to %s.\nletterId: %s\nstatus: %s", toAddr, resp.LetterID, det.Fate)
+		summary = fmt.Sprintf("awaiting approval for %s", det.ToLabel)
+	case SentRefused:
+		content = fmt.Sprintf("Message refused for %s.\nletterId: %s\nstatus: %s", toAddr, resp.LetterID, det.Fate)
+		summary = fmt.Sprintf("refused by %s", det.ToLabel)
+	default:
+		content = fmt.Sprintf("Message accepted for %s.\nletterId: %s\nstatus: %s", toAddr, resp.LetterID, det.Fate)
+		summary = fmt.Sprintf("sent to %s (%s)", det.ToLabel, det.Fate)
+	}
 	if det.Reason != "" {
 		content += fmt.Sprintf(" (%s)", det.Reason)
 	}
 	return pluginapi.ToolResult{
 		Content: content,
-		Summary: fmt.Sprintf("sent to %s (%s)", det.ToLabel, det.Fate),
+		Summary: summary,
 		Details: rawDetails,
+	}, nil
+}
+
+func (s *sessionsService) handleDetachSession(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+	var args struct {
+		To string `json:"to"`
+	}
+	if err := json.Unmarshal(run.Call.Input, &args); err != nil || strings.TrimSpace(args.To) == "" {
+		return pluginapi.ToolResult{
+			Content: "detach_session requires a non-empty `to` target (or \"self\")",
+			IsError: true,
+		}, nil
+	}
+	resp, err := run.PeerSessions().Detach(ctx, pluginapi.PeerDetachRequest{To: strings.TrimSpace(args.To)})
+	if err != nil {
+		return pluginapi.ToolResult{Content: err.Error(), IsError: true}, nil
+	}
+	details, err := json.Marshal(resp)
+	if err != nil {
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "marshal detach_session details failed")
+	}
+	targetAddr := firstNonEmpty(resp.Address, resp.SessionID, args.To)
+	content := fmt.Sprintf("Detached %s from origin %s (forkedFrom preserved: %v).", targetAddr, resp.DetachedFrom, resp.ForkedFromPreserved)
+	return pluginapi.ToolResult{
+		Content: content,
+		Summary: fmt.Sprintf("detached %s", targetAddr),
+		Details: details,
+	}, nil
+}
+
+func (s *sessionsService) handleSearchSessions(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+	var args struct {
+		Query  string `json:"query"`
+		Limit  int    `json:"limit"`
+		Linked bool   `json:"linked"`
+	}
+	if err := json.Unmarshal(run.Call.Input, &args); err != nil || strings.TrimSpace(args.Query) == "" {
+		return pluginapi.ToolResult{
+			Content: "search_sessions requires a non-empty `query`",
+			IsError: true,
+		}, nil
+	}
+	resp, err := run.PeerSessions().Search(ctx, pluginapi.PeerSearchRequest{
+		Query:  strings.TrimSpace(args.Query),
+		Limit:  args.Limit,
+		Linked: args.Linked,
+	})
+	if err != nil {
+		return pluginapi.ToolResult{Content: err.Error(), IsError: true}, nil
+	}
+	details, err := json.Marshal(resp)
+	if err != nil {
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "marshal search_sessions details failed")
+	}
+	var b strings.Builder
+	if len(resp.Hits) == 0 {
+		fmt.Fprintf(&b, "No matching messages for %q (scanned %d visible sessions).", resp.Query, resp.ScannedSessions)
+	} else {
+		fmt.Fprintf(&b, "Search %q: %d hit(s) across %d visible session(s)", resp.Query, len(resp.Hits), resp.ScannedSessions)
+		if resp.Truncated {
+			b.WriteString(" [truncated]")
+		}
+		b.WriteString(":\n")
+		for _, h := range resp.Hits {
+			addr := firstNonEmpty(h.Address, h.SessionID)
+			fmt.Fprintf(&b, "- %s #%d [%s]: %s\n", addr, h.Seq, h.Role, h.Snippet)
+		}
+	}
+	return pluginapi.ToolResult{
+		Content: strings.TrimSpace(b.String()),
+		Summary: fmt.Sprintf("search_sessions (%d hits)", len(resp.Hits)),
+		Details: details,
+	}, nil
+}
+
+func (s *sessionsService) handleStopSession(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+	var args struct {
+		To     string `json:"to"`
+		TurnID string `json:"turnId"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(run.Call.Input, &args); err != nil || strings.TrimSpace(args.To) == "" {
+		return pluginapi.ToolResult{
+			Content: "stop_session requires a non-empty `to` target",
+			IsError: true,
+		}, nil
+	}
+	resp, err := run.PeerSessions().Stop(ctx, pluginapi.PeerStopRequest{
+		To:     strings.TrimSpace(args.To),
+		TurnID: strings.TrimSpace(args.TurnID),
+		Reason: strings.TrimSpace(args.Reason),
+	})
+	if err != nil {
+		return pluginapi.ToolResult{Content: err.Error(), IsError: true}, nil
+	}
+	details, err := json.Marshal(resp)
+	if err != nil {
+		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "marshal stop_session details failed")
+	}
+	targetAddr := firstNonEmpty(resp.Address, resp.SessionID, args.To)
+	var content, summary string
+	if resp.AlreadyIdle || !resp.Stopped {
+		content = fmt.Sprintf("Session %s is already idle.", targetAddr)
+		summary = fmt.Sprintf("stop_session %s (idle)", targetAddr)
+	} else {
+		content = fmt.Sprintf("Stopped session %s.", targetAddr)
+		if resp.TurnID != "" {
+			content = fmt.Sprintf("Stopped session %s (turn %s).", targetAddr, resp.TurnID)
+		}
+		summary = fmt.Sprintf("stopped %s", targetAddr)
+	}
+	return pluginapi.ToolResult{
+		Content: content,
+		Summary: summary,
+		Details: details,
 	}, nil
 }

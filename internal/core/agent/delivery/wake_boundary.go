@@ -1,37 +1,52 @@
-// wake_boundary.go 实现 CollabHub 的步骤边界合成消费、钩子返回二次作废重检、中止回退保信与回调动态绑定。
-// 核心入口：SetCallbacks、ConsumeBoundary、RestoreHeld、DrainHeld、InvalidateItem、InvalidateChild、HeldCount、ReadyCount。
+// wake_boundary.go 实现 CollabHub 的三段式边界投递协议（Claim / Ack / Restore）、
+// 送流前 Mode Parity TOCTOU 二次复核、尾部 16 条幂等去重注入（InjectBatch）、作废过滤与回调动态绑定。
+// 核心入口：ClaimMode、CollabHubCallbacks、Claim、Ack、Restore、InjectBatch、InvalidateItem、InvalidateChild、ReadyCount。
 package delivery
 
-// CollabHubCallbacks 用于在运行时装配期动态绑定协作中枢的唤醒与信件生命周期回调（线程安全）。
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"plume/internal/core/session"
+)
+
+const injectBatchDedupTailLimit = 16
+
+// ClaimMode 标识从 CollabHub 领取协作投递批次的四个执行时机。
+type ClaimMode uint8
+
+const (
+	// ClaimTurnStart 轮首领取：合并取出 held 与 ready（仍对未受信来信做实时 Parity 复核），不消耗链配额。
+	ClaimTurnStart ClaimMode = iota
+	// ClaimStep 步间领取：仅取出 ready（实时 Parity 复核），不消耗链配额。
+	ClaimStep
+	// ClaimTurnEnd 轮末续跑领取：仅取出 ready（实时 Parity 复核 + 因果链 10 次唤醒配额）。
+	ClaimTurnEnd
+	// ClaimWake 空闲自动唤醒领取：仅取出 ready（实时 Parity 复核 + 因果链 10 次唤醒配额）。
+	ClaimWake
+)
+
+// CollabHubCallbacks 用于在运行时装配期动态绑定协作中枢的唤醒与链配额回调（线程安全）。
+// 信件状态变更统一走 LetterLedger.SetOnChange，此处不再重复分发 OnLetterHeld/OnLetterClosed。
 type CollabHubCallbacks struct {
 	OnWake             func(sessionID string, kind ReadyKind)
 	OnAutoWakeLimitHit func(sessionID string)
-	OnLetterHeld       func(sessionID string, letters []PeerLetter)
-	OnLetterClosed     func(sessionID string, letters []PeerLetter)
 }
 
-// SetCallbacks 线程安全地替换协作中枢的唤醒与信件回调（非零字段覆盖原值，供壳层装配期挂载）。
+// SetCallbacks 线程安全地替换协作中枢的唤醒与限流回调（全零结构用于解绑清空）。
 func (h *CollabHub) SetCallbacks(cb CollabHubCallbacks) {
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
-	if cb.OnWake != nil {
-		h.opts.OnWake = cb.OnWake
-	}
-	if cb.OnAutoWakeLimitHit != nil {
-		h.opts.OnAutoWakeLimitHit = cb.OnAutoWakeLimitHit
-	}
-	if cb.OnLetterHeld != nil {
-		h.opts.OnLetterHeld = cb.OnLetterHeld
-	}
-	if cb.OnLetterClosed != nil {
-		h.opts.OnLetterClosed = cb.OnLetterClosed
-	}
+	h.opts.OnWake = cb.OnWake
+	h.opts.OnAutoWakeLimitHit = cb.OnAutoWakeLimitHit
 	h.mu.Unlock()
 }
 
-// InvalidateItem 将指定条目标记作废：立即从聚批与就绪队列移除，并在有在途 ConsumeBoundary 钩子时于二次校验阶段剔除。
+// InvalidateItem 将指定条目标记作废，立即从聚批、就绪与暂存队列移除。
 func (h *CollabHub) InvalidateItem(sessionID, itemID string) {
 	if h == nil || sessionID == "" || itemID == "" {
 		return
@@ -40,17 +55,12 @@ func (h *CollabHub) InvalidateItem(sessionID, itemID string) {
 	if s := h.slots[sessionID]; s != nil {
 		s.coalesce = filterOutItemID(s.coalesce, itemID)
 		s.ready = filterOutItemID(s.ready, itemID)
-		if s.inFlight > 0 {
-			if s.invalidItems == nil {
-				s.invalidItems = map[string]bool{}
-			}
-			s.invalidItems[itemID] = true
-		}
+		s.held = filterOutItemID(s.held, itemID)
 	}
 	h.mu.Unlock()
 }
 
-// InvalidateChild 将指定子任务/子会话的回报标记作废，供并发取消时在二次校验中剔除。
+// InvalidateChild 将指定子任务/子会话的回报从聚批、就绪与暂存队列中移除。
 func (h *CollabHub) InvalidateChild(sessionID, childID string) {
 	if h == nil || sessionID == "" || childID == "" {
 		return
@@ -59,169 +69,168 @@ func (h *CollabHub) InvalidateChild(sessionID, childID string) {
 	if s := h.slots[sessionID]; s != nil {
 		s.coalesce = filterOutChildID(s.coalesce, childID)
 		s.ready = filterOutChildID(s.ready, childID)
-		if s.inFlight > 0 {
-			if s.invalidChildren == nil {
-				s.invalidChildren = map[string]bool{}
-			}
-			s.invalidChildren[childID] = true
-		}
+		s.held = filterOutChildID(s.held, childID)
 	}
 	h.mu.Unlock()
 }
 
-// ConsumeBoundary 在步骤边界（ending=false）或轮次收尾（ending=true）消费就绪项并拼装为 synthetic 批次。
-// 支持 validate 外部校验钩子、钩子返回后的二次作废重检、ending=true 自动唤醒上限计数，以及中止时的自动回退保信。
-func (h *CollabHub) ConsumeBoundary(sessionID string, ending bool, validate func(Batch) Batch, onAbortRestore bool) (Batch, bool) {
-	if h == nil || sessionID == "" {
+// Claim 按指定时机从 CollabHub 领取一批协作投递项，并在送流前最后一刻对所有未标记 Trusted 的来信执行
+// Mode Parity 实时二次复核（封堵 400ms 聚批窗或 held 期间收件会话切至 full 档的 TOCTOU 窗口）：
+//   - 被复核为 VerdictAwait 的来信当场剥离出批次并迁至 LetterAwaiting("mode_upgraded")，绝不留在 Hub 队列；
+//   - 被复核为 VerdictRefuse 的来信剥离并迁至 LetterRefused("refused_by_policy")；
+//   - Claim 绝不提前标 LetterRead，调用方必须在成功落盘 sessions.db 后调用 Ack(batch) 提交确认。
+func (h *CollabHub) Claim(sessionID string, mode ClaimMode, currentPolicy InboundPolicy, currentToMode string) (Batch, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if h == nil || sid == "" {
 		return Batch{}, false
 	}
-	h.mu.Lock()
-	s := h.slots[sessionID]
-	if h.closed || s == nil || s.closed || len(s.ready) == 0 {
-		h.mu.Unlock()
-		return Batch{}, false
-	}
-	if s.stopped {
-		moved := moveNonOtherToHeld(s)
-		h.mu.Unlock()
-		h.notifyLettersHeld(sessionID, collectLetters(moved), "session_stopped")
-		return Batch{}, false
-	}
-	claimed := s.ready
-	s.ready = nil
-	startCancelGen := s.cancelGen
-	s.inFlight++
-	h.mu.Unlock()
-
-	cand := Batch{SessionID: sessionID, Items: claimed}
-	cand.RebuildText()
-	if validate != nil {
-		cand = validate(cand)
-		cand.SessionID = sessionID
-		cand.RebuildText()
-	}
-
-	var (
-		heldLetters   []PeerLetter
-		heldReason    string
-		closedLetters []PeerLetter
-		limitHit      bool
-		delivered     []PeerLetter
-	)
+	effPolicy := NormalizeInboundPolicy(string(currentPolicy))
 
 	h.mu.Lock()
-	s.inFlight--
-	invItems, invChildren := s.invalidItems, s.invalidChildren
-	if s.inFlight == 0 {
-		s.invalidItems, s.invalidChildren = nil, nil
-	}
-
-	if h.closed || s.closed {
-		closedLetters = collectLetters(cand.Items)
+	s := h.slots[sid]
+	if h.closed || s == nil || s.closed {
 		h.mu.Unlock()
-		h.notifyLettersClosed(sessionID, closedLetters, "session_closed")
 		return Batch{}, false
 	}
-	if s.stopped || s.cancelGen != startCancelGen {
-		if onAbortRestore {
-			var kept []ReadyItem
-			for _, it := range cand.Items {
-				if it.Kind != ReadyOther {
-					kept = append(kept, it)
-				}
-			}
-			if len(kept) > 0 {
-				s.held = append(kept, s.held...)
-				heldLetters = collectLetters(kept)
-				heldReason = "session_stopped"
-			}
+
+	var rawItems []ReadyItem
+	if mode == ClaimTurnStart {
+		if len(s.held) > 0 {
+			rawItems = append(rawItems, s.held...)
+			s.held = nil
 		}
+		if !s.stopped && len(s.ready) > 0 {
+			rawItems = append(rawItems, s.ready...)
+			s.ready = nil
+		}
+	} else {
+		if s.stopped {
+			moved := moveNonOtherToHeld(s)
+			h.mu.Unlock()
+			h.markLettersHeld(collectLetters(moved), "session_stopped")
+			return Batch{}, false
+		}
+		if len(s.ready) > 0 {
+			rawItems = s.ready
+			s.ready = nil
+		}
+	}
+	if len(rawItems) == 0 {
 		h.mu.Unlock()
-		h.notifyLettersHeld(sessionID, heldLetters, heldReason)
 		return Batch{}, false
 	}
 
-	if len(invItems) > 0 || len(invChildren) > 0 {
-		cand.Items = filterInvalidated(cand.Items, invItems, invChildren)
-		cand.RebuildText()
-	}
-	if cand.Empty() {
+	kept, awaitLetters, refuseLetters := filterItemsByInboundParity(rawItems, effPolicy, currentToMode)
+	ledger := h.opts.Ledger
+	if len(kept) == 0 {
 		h.mu.Unlock()
+		applyClaimParityTransitions(ledger, awaitLetters, refuseLetters)
 		return Batch{}, false
 	}
 
-	if ending && !cand.HasOther && (cand.HasLetter || cand.HasSpawned) {
+	cand := Batch{SessionID: sid, Items: kept}
+	cand.RebuildText()
+
+	if (mode == ClaimTurnEnd || mode == ClaimWake) && !cand.HasOther && (cand.HasLetter || cand.HasSpawned) {
 		if !hasWakeableAuto(cand.Items) {
 			s.held = append(cand.Items, s.held...)
 			h.mu.Unlock()
+			applyClaimParityTransitions(ledger, awaitLetters, refuseLetters)
 			return Batch{}, false
 		}
-		if s.autoWakeCount >= AutoWakeLimit {
+		chainKey := batchWakeChain(sid, cand.Items)
+		if h.chainCountLocked(chainKey) >= AutoWakeLimit {
 			s.held = append(cand.Items, s.held...)
-			heldLetters = collectLetters(cand.Items)
-			heldReason = "auto_wake_limit"
-			if !s.limitNotified {
-				s.limitNotified = true
-				limitHit = true
-			}
+			heldLetters := collectLetters(cand.Items)
+			limitHit := h.markChainNotifiedLocked(chainKey, sid)
 			onLimit := h.opts.OnAutoWakeLimitHit
 			h.mu.Unlock()
-			h.notifyLettersHeld(sessionID, heldLetters, heldReason)
+			applyClaimParityTransitions(ledger, awaitLetters, refuseLetters)
+			h.markLettersHeld(heldLetters, "chain_quota")
 			if limitHit && onLimit != nil {
-				onLimit(sessionID)
+				onLimit(sid)
 			}
 			return Batch{}, false
 		}
-		s.autoWakeCount++
+		h.incChainCountLocked(chainKey)
+		cand.wakeCounted = true
+		cand.wakeChain = chainKey
 	}
 
-	delivered = collectLetters(cand.Items)
 	h.mu.Unlock()
-
-	if h.opts.Ledger != nil {
-		for _, l := range delivered {
-			h.opts.Ledger.SetFate(l.ID, LetterRead, "")
-		}
-	}
+	applyClaimParityTransitions(ledger, awaitLetters, refuseLetters)
 	return cand, true
 }
 
-// RestoreHeld 在本轮执行中途取消或异常中止时，将已取出但未送达模型的批次放回 held 队列，确保零丢信。
-func (h *CollabHub) RestoreHeld(sessionID string, batch Batch) {
-	if h == nil || sessionID == "" || batch.Empty() {
-		return
-	}
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		return
-	}
-	s := h.slotLocked(sessionID)
-	if s.closed {
-		h.mu.Unlock()
-		return
-	}
-	var restore []ReadyItem
-	for _, it := range batch.Items {
-		if s.stopped && it.Kind == ReadyOther {
+func filterItemsByInboundParity(items []ReadyItem, policy InboundPolicy, toMode string) (kept []ReadyItem, awaiting []PeerLetter, refused []PeerLetter) {
+	kept = make([]ReadyItem, 0, len(items))
+	for _, it := range items {
+		if it.Kind != ReadyLetter || it.Letter == nil || it.Letter.Trusted {
+			kept = append(kept, it)
 			continue
 		}
-		restore = append(restore, it)
+		verdict := DecideInbound(policy, it.Letter.FromMode, toMode)
+		switch verdict {
+		case VerdictAwait:
+			awaiting = append(awaiting, *it.Letter)
+		case VerdictRefuse:
+			refused = append(refused, *it.Letter)
+		default:
+			kept = append(kept, it)
+		}
 	}
-	if len(restore) == 0 {
-		h.mu.Unlock()
-		return
-	}
-	s.held = append(restore, s.held...)
-	letters := collectLetters(restore)
-	h.mu.Unlock()
-	h.notifyLettersHeld(sessionID, letters, "turn_aborted")
+	return kept, awaiting, refused
 }
 
-// RestoreReady 在运行中的外部引擎拒绝中途插话投递时，将批次放回 ready 队首等待本轮结束后由 FinishReply 唤醒；
-// 若目标会话已处于停止态，则沿用停止语义丢弃 ReadyOther 并将同级来信/派生汇报转入 held。
-func (h *CollabHub) RestoreReady(sessionID string, batch Batch) {
-	if h == nil || sessionID == "" || batch.Empty() {
+func applyClaimParityTransitions(ledger *LetterLedger, awaiting, refused []PeerLetter) {
+	if ledger == nil {
+		return
+	}
+	for _, l := range awaiting {
+		ledger.Transition(l.ID, LetterAwaiting, "mode_upgraded")
+	}
+	for _, l := range refused {
+		ledger.Transition(l.ID, LetterRefused, "refused_by_policy")
+	}
+}
+
+// Ack 在批次成功落盘 sessions.db 后提交确认：将批次内全部互通来信按显式状态机迁至 LetterRead，
+// 并向 CauseTracker.NoteRead 登记本轮实际已读的来信溯源列表。
+func (h *CollabHub) Ack(b Batch) {
+	if h == nil || b.Empty() {
+		return
+	}
+	letters := collectLetters(b.Items)
+	if len(letters) == 0 {
+		return
+	}
+	h.mu.Lock()
+	ledger, causes := h.opts.Ledger, h.opts.Causes
+	h.mu.Unlock()
+
+	peerMeta := make([]session.RecordPeerLetter, 0, len(letters))
+	for _, l := range letters {
+		lid := strings.TrimSpace(l.ID)
+		if ledger != nil && lid != "" {
+			ledger.Transition(lid, LetterRead, "")
+		}
+		peerMeta = append(peerMeta, session.RecordPeerLetter{
+			LetterID:      lid,
+			FromSessionID: strings.TrimSpace(l.FromSessionID),
+			FromLabel:     strings.TrimSpace(l.FromLabel),
+		})
+	}
+	if causes != nil && strings.TrimSpace(b.SessionID) != "" {
+		causes.NoteRead(b.SessionID, peerMeta...)
+	}
+}
+
+// Restore 将已 Claim 但未完成落盘或遭远端拒收的批次归还队列，并回滚该批次预占的因果链唤醒计数：
+// toHeld=true（或目标会话已处于停止态）时归还至 held 队列并更新账本为 LetterHeld；
+// toHeld=false 且未停止时归还至 ready 队首等待本轮结束后消费，不重复触发 OnWake。
+func (h *CollabHub) Restore(b Batch, toHeld bool, reason string) {
+	sid := strings.TrimSpace(b.SessionID)
+	if h == nil || sid == "" || b.Empty() {
 		return
 	}
 	h.mu.Lock()
@@ -229,71 +238,132 @@ func (h *CollabHub) RestoreReady(sessionID string, batch Batch) {
 		h.mu.Unlock()
 		return
 	}
-	s := h.slotLocked(sessionID)
+	s := h.slotLocked(sid)
 	if s.closed {
 		h.mu.Unlock()
 		return
 	}
-	if s.stopped {
+	if b.wakeCounted {
+		h.decChainCountLocked(b.wakeChain)
+	}
+	if toHeld || s.stopped {
 		var kept []ReadyItem
-		for _, it := range batch.Items {
-			if it.Kind != ReadyOther {
-				kept = append(kept, it)
+		for _, it := range b.Items {
+			if s.stopped && it.Kind == ReadyOther {
+				continue
 			}
+			kept = append(kept, it)
 		}
 		if len(kept) == 0 {
 			h.mu.Unlock()
 			return
 		}
 		s.held = append(kept, s.held...)
+		effReason := strings.TrimSpace(reason)
+		if effReason == "" {
+			if s.stopped {
+				effReason = "session_stopped"
+			} else {
+				effReason = "turn_aborted"
+			}
+		}
 		letters := collectLetters(kept)
 		h.mu.Unlock()
-		h.notifyLettersHeld(sessionID, letters, "session_stopped")
+		h.markLettersHeld(letters, effReason)
 		return
 	}
-	s.ready = append(append([]ReadyItem(nil), batch.Items...), s.ready...)
+	s.ready = append(append([]ReadyItem(nil), b.Items...), s.ready...)
 	h.mu.Unlock()
 }
 
-// DrainHeld 取出并清空指定会话暂存在 held 队列中的全部项，拼装为排序后的 Batch 返回。
-func (h *CollabHub) DrainHeld(sessionID string) Batch {
-	if h == nil || sessionID == "" {
-		return Batch{}
+// InjectBatch 按「尾部 16 条幂等去重 → 落盘 sessions.db → Ack 标 LetterRead 与 NoteRead」原子序注入批次：
+// 若崩溃发生在 AppendRecord 之后、Ack 写盘之前，重启后再次注入会通过 store.RecordsTail(16) 识别已落盘 LetterID，
+// 跳过重复写库并照常完成 Ack，收敛为恰好一次语义；写盘失败或 ctx 取消时自动 Restore 回 held 保信。
+func InjectBatch(ctx context.Context, store *session.Store, hub *CollabHub, b Batch, midTurn bool) (session.Record, int, error) {
+	if b.Empty() {
+		return session.Record{}, -1, nil
 	}
-	h.mu.Lock()
-	s := h.slots[sessionID]
-	if s == nil || len(s.held) == 0 {
-		h.mu.Unlock()
-		return Batch{}
+	if ctx != nil && ctx.Err() != nil {
+		if hub != nil {
+			hub.Restore(b, true, "turn_aborted")
+		}
+		return session.Record{}, -1, ctx.Err()
 	}
-	items := s.held
-	s.held = nil
-	ledger := h.opts.Ledger
-	h.mu.Unlock()
-	if ledger != nil {
-		for _, l := range collectLetters(items) {
-			ledger.SetFate(l.ID, LetterRead, "")
+	sid := strings.TrimSpace(b.SessionID)
+	if store == nil || sid == "" {
+		if hub != nil {
+			hub.Restore(b, true, "store_unavailable")
+		}
+		return session.Record{}, -1, errors.New("delivery: session store and sessionID are required")
+	}
+
+	writeCtx := context.Background()
+	if ctx != nil {
+		writeCtx = context.WithoutCancel(ctx)
+	}
+
+	toPersist := b
+	if len(b.PeerLetters()) > 0 {
+		if tail, tErr := store.RecordsTail(writeCtx, sid, injectBatchDedupTailLimit); tErr == nil && len(tail) > 0 {
+			seen := make(map[string]session.Record)
+			for _, rec := range tail {
+				if rec.Peer == nil {
+					continue
+				}
+				for _, l := range rec.Peer.Letters {
+					if lid := strings.TrimSpace(l.LetterID); lid != "" {
+						seen[lid] = rec
+					}
+				}
+			}
+			if len(seen) > 0 {
+				var remaining []ReadyItem
+				var matchedRec session.Record
+				hasMatched := false
+				for _, it := range b.Items {
+					if it.Kind == ReadyLetter && it.Letter != nil {
+						if prevRec, dup := seen[strings.TrimSpace(it.Letter.ID)]; dup {
+							matchedRec = prevRec
+							hasMatched = true
+							continue
+						}
+					}
+					remaining = append(remaining, it)
+				}
+				if len(remaining) == 0 && hasMatched {
+					if hub != nil {
+						hub.Ack(b)
+					}
+					return matchedRec, matchedRec.Seq, nil
+				}
+				if len(remaining) < len(b.Items) {
+					toPersist = Batch{SessionID: sid, Items: remaining}
+					toPersist.RebuildText()
+				}
+			}
 		}
 	}
-	b := Batch{SessionID: sessionID, Items: items}
-	b.RebuildText()
-	return b
+
+	now := time.Now()
+	if hub != nil {
+		now = hub.now()
+	}
+	rec := toPersist.Record(midTurn, now)
+	seq, err := store.AppendRecord(writeCtx, sid, rec)
+	if err != nil {
+		if hub != nil {
+			hub.Restore(b, true, "persist_failed")
+		}
+		return session.Record{}, -1, err
+	}
+	rec.Seq = seq
+	if hub != nil {
+		hub.Ack(b)
+	}
+	return rec, seq, nil
 }
 
-// HeldCount 返回指定会话当前暂存在 held 队列中的条目数。
-func (h *CollabHub) HeldCount(sessionID string) int {
-	if h == nil || sessionID == "" {
-		return 0
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if s := h.slots[sessionID]; s != nil {
-		return len(s.held)
-	}
-	return 0
-}
-
-// ReadyCount 返回指定会话当前已出聚批窗口、等待边界消费的就绪条目数。
+// ReadyCount 返回指定会话当前已出聚批窗口、等待边界领取的就绪条目数。
 func (h *CollabHub) ReadyCount(sessionID string) int {
 	if h == nil || sessionID == "" {
 		return 0

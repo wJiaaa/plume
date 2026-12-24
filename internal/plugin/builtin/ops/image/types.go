@@ -83,7 +83,6 @@ type ToolOutputDetails struct {
 	ShapeHint      float64    `json:"shapeHint,omitempty"`
 	SourceMedias   []string   `json:"sourceMedias,omitempty"`
 	MediaRefs      []string   `json:"mediaRefs,omitempty"`
-	Paths          []string   `json:"paths,omitempty"`
 	RevisedPrompt  string     `json:"revisedPrompt,omitempty"`
 	Items          []CardShot `json:"items,omitempty"`
 	Status         string     `json:"status,omitempty"`

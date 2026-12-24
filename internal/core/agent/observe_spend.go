@@ -24,13 +24,18 @@ type runtimeHandles struct {
 	lifecycle TurnLifecycle
 }
 
-// LookupToolFor 按工具上下文所属会话、过滤规则与顶层资格查找可执行工具。
+// LookupToolFor 按工具上下文所属会话、过滤规则、单步裁剪集合与顶层资格查找可执行工具。
 func (k *Kernel) LookupToolFor(tc *ToolContext, name string) (Tool, bool) {
 	if k == nil || k.registry == nil {
 		return nil, false
 	}
 	if tc == nil {
 		return k.registry.Lookup(name)
+	}
+	if tc.HasStepToolLimit {
+		if _, allowed := tc.StepAllowedTools[name]; !allowed {
+			return nil, false
+		}
 	}
 	t, ok := k.registry.LookupFor(tc.SessionID, name, tc.toolFilter)
 	if !ok {
@@ -65,10 +70,23 @@ func (k *Kernel) RejectTopLevelOnlyCall(tc *ToolContext, name string) (ToolOutpu
 // NewTurnToolContext 为默认推理循环构造带权限升级联动的工具执行上下文。
 func (k *Kernel) NewTurnToolContext(ctx context.Context, req *TurnRequest, perm *PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
 	tc := k.buildBaseToolContext(req, *perm, effReadOnly, isTopLevel)
+	tc.ScopeState = ExecutionScope{
+		CWD:                 req.Scope.CWD,
+		ChatWorkspace:       req.Scope.ChatWorkspace,
+		ExtraRoots:          append([]string(nil), req.Scope.ExtraRoots...),
+		DataDir:             req.Scope.DataDir,
+		ScratchDir:          req.Prompt.ScratchDir,
+		Permission:          *perm,
+		PermissionTightened: req.PermissionTightened,
+		PlanReadOnly:        effReadOnly && isTopLevel,
+		InheritedReadOnly:   effReadOnly && !isTopLevel,
+	}
 	tc.OnPlanApproved = func(enableAuto bool) {
-		tc.EffectiveReadOnly = false
-		req.Prompt.ReadOnly = false
-		if enableAuto && !req.PermissionTightened && tc.Permission == PermissionAsk {
+		tc.ScopeState = tc.ScopeState.ApprovePlan()
+		stillReadOnly := tc.ScopeState.EffectiveReadOnly()
+		tc.EffectiveReadOnly = stillReadOnly
+		req.Prompt.ReadOnly = stillReadOnly
+		if enableAuto && !stillReadOnly && !req.PermissionTightened && tc.Permission == PermissionAsk {
 			tc.Permission = PermissionAuto
 			*perm = PermissionAuto
 		}
@@ -130,6 +148,7 @@ func (k *Kernel) buildBaseToolContext(req *TurnRequest, perm PermissionMode, eff
 		alwaysAllow:         k.sessionAlwaysMap(req.SessionID),
 		toolFilter:          k.EffectiveToolFilter(req.ToolFilter),
 		registry:            k.registry,
+		kernel:              k,
 	}
 	k.populateRuntimeToolContext(tc, req, isTopLevel)
 	return tc
@@ -148,6 +167,11 @@ func (k *Kernel) populateRuntimeToolContext(tc *ToolContext, req *TurnRequest, i
 	if k.registry != nil {
 		reg := k.registry
 		tc.HasTool = func(name string) bool {
+			if tc.HasStepToolLimit {
+				if _, allowed := tc.StepAllowedTools[name]; !allowed {
+					return false
+				}
+			}
 			t, ok := reg.LookupFor(tc.SessionID, name, tc.toolFilter)
 			if !ok {
 				return false
@@ -167,7 +191,7 @@ func (k *Kernel) RecordBackgroundDelivery(sessionID, jobID, summary, detail stri
 	telemetry.RecordNotice(k.Observer(), "", sessionID, jobID, summary, detail)
 }
 
-// ObserveToolStart 记录工具开始执行事件。
+// ObserveToolStart 记录工具开始执行事件；RecordSeq 绑定所属助手 tool_use 记录序号，结合 CallID 关联执行轨迹。
 func (k *Kernel) ObserveToolStart(tc *ToolContext, call llm.Content, start time.Time) {
 	if tc == nil {
 		return
@@ -185,6 +209,8 @@ func (k *Kernel) ObserveToolStart(tc *ToolContext, call llm.Content, start time.
 }
 
 // ObserveToolDone 记录工具完成结果事件。
+// 因为 tool_result 记录在整批工具执行完毕后才统一写入 records，存在延迟可见性，
+// 所以此处 RecordSeq 指向所属助手 tool_use 记录序号，消费方须结合 callId、requestId 与 recordSeq 联合定位。
 func (k *Kernel) ObserveToolDone(tc *ToolContext, call, res llm.Content, start time.Time) {
 	if tc == nil {
 		return

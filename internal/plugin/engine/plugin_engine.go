@@ -19,7 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
-	"plume/internal/core/workspace/scratch"
+	"plume/internal/plugin/runtime/mcpbridge"
 )
 
 // ActiveRun 描述正在运行中的外部引擎回合句柄，供插话与协作投递定位。
@@ -52,6 +52,7 @@ type PluginEngineConfig struct {
 	Deps          Deps
 	Resets        *ResetTracker
 	Barrier       *SessionSyncBarrier
+	RequestGate   agent.RequestGate
 	ActiveHooks   ActiveRunHooks
 	OnTitle       func(ctx context.Context, store *session.Store, sid, title string)
 	RecomputePerm func(cwd string) (agent.PermissionMode, bool)
@@ -121,6 +122,10 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 		turnID = NextTurnID("eng", req.SessionID)
 	}
 	req.TurnID = turnID
+	wakeCollab := initWakeCollab(k, store, req, cb)
+	if wakeCollab != nil {
+		defer wakeCollab.restore("turn_aborted")
+	}
 	defer func() {
 		if result.Stop.Reason == "" && runErr != nil {
 			_, reason, detail, _ := ResolveStopOutcome(ctx, pluginapi.EngineTurnResult{}, runErr)
@@ -190,8 +195,12 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	curReq := req
 	curResult := result
 	for attempt := 0; attempt <= maxPlanContinuations; attempt++ {
+		var roundWake *pendingTurnCollab
+		if attempt == 0 {
+			roundWake = wakeCollab
+		}
 		roundRes, planApproved, enableAuto, err := e.runSingleTurnRound(
-			ctx, k, store, pluginID, engineID, finalCWD, promptAppendCtx, curReq, cb, curResult,
+			ctx, k, store, pluginID, engineID, finalCWD, promptAppendCtx, curReq, cb, curResult, roundWake,
 		)
 		if attempt == 0 {
 			result = roundRes
@@ -245,6 +254,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	req agent.TurnRequest,
 	cb agent.TurnCallbacks,
 	result agent.TurnResult,
+	wakeCollab *pendingTurnCollab,
 ) (roundRes agent.TurnResult, planApproved bool, planEnableAuto bool, runErr error) {
 	fail := func(err error) (agent.TurnResult, bool, bool, error) {
 		result.Stop = PersistTurnStopRecord(ctx, store, req.SessionID, session.TurnStop{
@@ -266,11 +276,46 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		return result, false, false, err
 	}
 
-	turnID := req.TurnID
+	turnID := strings.TrimSpace(req.TurnID)
+	if turnID == "" {
+		turnID = NextTurnID("eng", req.SessionID)
+		req.TurnID = turnID
+	}
 	effPerm := agent.NormalizePermissionMode(req.Permission)
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
-	planMode := isTopLevel && ResolveSessionPlanMode(ctx, store, req.SessionID, req.Prompt.ReadOnly)
-	effReadOnly := ResolveEffectiveTurnReadOnly(ctx, store, k, req.SessionID, req.Prompt.ReadOnly)
+	targetProfile := BuildTargetProfile(
+		engineID,
+		e.cfg.Model.ProviderID,
+		cmp.Or(req.ModelID, e.cfg.Model.ModelID),
+		e.cfg.Capabilities,
+		e.cfg.NativeTools,
+		req.WindowTokens,
+	)
+	resolver := resolveContextResolver(k, store)
+	execState, resolveErr := resolver.Resolve(ctx, agent.ResolveInput{
+		SessionID:      req.SessionID,
+		TurnID:         turnID,
+		StepIndex:      0,
+		AttemptIndex:   0,
+		Purpose:        agent.PurposeConversation,
+		Request:        req,
+		Permission:     effPerm,
+		Target:         targetProfile,
+		PersistPersona: strings.TrimSpace(req.SessionID) != "",
+	})
+	if resolveErr != nil {
+		return fail(resolveErr)
+	}
+	// 诚实准入检查：强只读（PolicyReadOnly/IsolationReadOnly）或强隔离（IsolatedContext）任务若遇到携带不受控原生工具
+	// 的外部 CLI 引擎，在写库与起轮前立即 fail-closed 拒跑，绝不靠提示词假装安全。
+	if admitErr := CheckExternalEngineAdmission(execState, e.cfg.Capabilities, e.cfg.NativeTools); admitErr != nil {
+		return fail(admitErr)
+	}
+
+	isTopLevel := execState.Control.IsTopLevel
+	planMode := execState.Control.AllowPlanMode && execState.Scope.PlanReadOnly &&
+		!execState.Scope.PolicyReadOnly && !execState.Scope.IsolationReadOnly && !execState.Scope.InheritedReadOnly
+	effReadOnly := execState.Scope.EffectiveReadOnly()
+	effPerm = execState.Scope.Permission
 	fcMgr := e.resolveFileChanges(k)
 	dataDir := cmp.Or(strings.TrimSpace(req.Scope.DataDir), strings.TrimSpace(e.cfg.Deps.DataDir))
 	fileObs, obsErr := BeginFileObservation(ctx, fcMgr, req, effReadOnly, dataDir)
@@ -292,7 +337,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		}
 		// 清除旧停机标记失败不阻断本轮启动，由轮末终态覆盖。
 		_ = store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)
-		if !req.Continue {
+		if !req.Continue && wakeCollab == nil {
 			if seq, err := appendEngineUserMessage(ctx, store, req); err != nil {
 				return fail(err)
 			} else {
@@ -305,6 +350,9 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	telObs := e.resolveTelemetry(k)
 	turnNo := e.emitTurnStartTelemetry(telObs, engineID, req, priorMsgs, result.UserSeq)
 	tc := BuildToolContext(ctx, turnID, store, k, e.cfg.Deps.ScratchMgr, req, effReadOnly)
+	tc.ScopeState = execState.Scope
+	tc.Permission = effPerm
+	tc.Role = execState.Role
 	tc.EngineID = engineID
 	tc.TurnNo = turnNo
 	if tc.Telemetry == nil {
@@ -314,9 +362,12 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	var approvedFlag, enableAutoFlag atomic.Bool
 	if effReadOnly && planMode {
 		prevApproved := tc.OnPlanApproved
+		approvedScope := execState.Scope.ApprovePlan()
 		tc.OnPlanApproved = func(enableAuto bool) {
-			approvedFlag.Store(true)
-			if enableAuto {
+			if !approvedScope.EffectiveReadOnly() {
+				approvedFlag.Store(true)
+			}
+			if enableAuto && !approvedScope.EffectiveReadOnly() {
 				enableAutoFlag.Store(true)
 			}
 			// 因为 tc 被 mcpbridge 与 capimpl 并发读取，所以绝不在运行期原地修改 tc 字段；
@@ -331,31 +382,81 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 			}
 		}
 	}
+	// 先在绑定 MCP 工具桥之前经统一 ContextCompiler 编译只读 ContextPlan 并运行 model.context，
+	// 使回合级 allowTools 交集收紧在 tools/list、tools/call、工具名称编解码与系统提示词中严格保持单一事实源。
+	var hostToolNames []string
+	if e.Capabilities().MCPBridge && k != nil && k.Registry() != nil {
+		allowToolsBaselineReadOnly := effReadOnly && !planMode
+		hostDefs := mcpbridge.CollectAllowedToolsWithOptions(k.Registry(), req.SessionID, mcpbridge.ToolFilterOptions{
+			Base:        k.SessionToolFilter(),
+			IsTopLevel:  isTopLevel,
+			ReadOnly:    allowToolsBaselineReadOnly,
+			PlanMode:    planMode,
+			NativeTools: e.cfg.NativeTools,
+		})
+		hostToolNames = make([]string, 0, len(hostDefs))
+		for _, def := range hostDefs {
+			hostToolNames = append(hostToolNames, def.Name)
+		}
+	}
+	compiled := CompileExternalContextPlan(k, execState, req, hostToolNames)
+	sysAppend, allowedTools, hasToolLimit := compiled.CorePrompt, compiled.AllowedTools, compiled.HasToolLimit
+	if hasToolLimit {
+		tc.HasStepToolLimit = true
+		tc.StepAllowedTools = allowedTools
+	}
+
 	var instGen uint64
 	if gp, ok := runner.(InstanceGenProvider); ok && gp != nil {
 		instGen = gp.InstanceGen(pluginID)
 	}
 	runner.BindTurnToolContext(turnID, pluginID, engineID, instGen, tc)
 	defer runner.UnbindTurnToolContext(turnID)
-	var mcpServers []pluginapi.EngineMCPServer
+	var (
+		mcpServers  []pluginapi.EngineMCPServer
+		toolSession *mcpbridge.ToolSession
+	)
 	unbindMCP := func() {}
 	if e.Capabilities().MCPBridge {
-		mcpServers, unbindMCP = BindTurnMCP(runner, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, planMode, tc)
+		mcpServers, toolSession, unbindMCP = BindTurnMCP(runner, k, pluginID, e.cfg.NativeTools, req, turnID, effReadOnly, planMode, tc)
 	}
 	defer unbindMCP()
 
-	var dirtySnap workspace.DirtySnapshot
+	var (
+		dirtySnap      workspace.DirtySnapshot
+		revertedNotice string
+	)
 	if e.cfg.Barrier != nil && finalCWD != "" {
 		dirtySnap = e.cfg.Barrier.PeekDirtyForSession(finalCWD, req.SessionID)
+		revertedNotice = BuildWorkspaceRevertedNotice(dirtySnap.Paths)
 	}
-	sysAppend := BuildSystemPromptAppend(k, req, effReadOnly)
-	sysAppend = AppendSystemPromptBlock(sysAppend, req.PanelContext)
-	sysAppend = AppendSystemPromptBlock(sysAppend, promptAppendCtx)
+	mcpToolsNote := buildMCPToolsPrompt(k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools, allowedTools, hasToolLimit)
+	promptBlocks := []systemPromptBlock{
+		{key: "core", priority: promptPriorityCore, order: 0, text: sysAppend},
+		{key: "panel_context", priority: promptPrioritySecondary, order: 1, text: req.PanelContext},
+		{key: "prompt_submit", priority: promptPriorityCore, order: 2, text: promptAppendCtx},
+	}
 	if req.InterruptedPrev {
-		sysAppend = AppendSystemPromptBlock(sysAppend, agent.InterruptedTurnNotice)
+		promptBlocks = append(promptBlocks, systemPromptBlock{
+			key: "interrupted_notice", priority: promptPriorityMandatory, order: 3,
+			text: agent.InterruptedTurnNotice, atomic: true,
+		})
 	}
-	sysAppend = AppendSystemPromptBlock(sysAppend, BuildWorkspaceRevertedNotice(dirtySnap.Paths))
-	sysAppend = AppendMCPToolsPrompt(sysAppend, k, req, effReadOnly, planMode, len(mcpServers) > 0, e.cfg.NativeTools)
+	if revertedNotice != "" {
+		promptBlocks = append(promptBlocks, systemPromptBlock{
+			key: "workspace_reverted_notice", priority: promptPriorityMandatory, order: 4,
+			text: revertedNotice, atomic: true,
+		})
+	}
+	if mcpToolsNote != "" {
+		promptBlocks = append(promptBlocks, systemPromptBlock{
+			key: "mcp_tools", priority: promptPriorityTools, order: 5,
+			text: mcpToolsNote,
+		})
+	}
+	var includedBlocks map[string]bool
+	sysAppend, includedBlocks = compileSystemPromptBlocks(promptBlocks, MaxSystemPromptAppendBytes)
+	dirtyNoticeDelivered := revertedNotice != "" && includedBlocks["workspace_reverted_notice"]
 	effectiveText := req.Text
 	effectiveDisplayText := req.DisplayText
 	effectiveAttachments := req.Attachments
@@ -401,6 +502,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		TurnNo:            turnNo,
 		Telemetry:         telObs,
 		HasMCPBridge:      len(mcpServers) > 0,
+		ToolSession:       toolSession,
 		Model:             e.cfg.Model,
 		Pricing:           req.Pricing,
 		Callbacks:         cb,
@@ -409,6 +511,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		OnTitle:           e.cfg.OnTitle,
 		InitialLastSeq:    initialLastSeq,
 		HasInitialLastSeq: hasInitialLastSeq,
+		AllowChoices:      execState.Control.AllowChoices && !effReadOnly,
 	})
 	permMode := string(effPerm)
 	activeRun := ActiveRun{
@@ -422,24 +525,59 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		defer e.cfg.ActiveHooks.Unregister(activeRun)
 	}
 
+	if gate := resolveRequestGate(e.cfg.RequestGate, k, store); gate != nil {
+		releaseGate, admitErr := gate.Admit(ctx, req.SessionID, compiled.Plan.Version)
+		if admitErr != nil {
+			return fail(admitErr)
+		}
+		// 仅在发包准入瞬间持有读锁核验世代版本，避免长耗时外部引擎阻塞并发撤销写入；
+		// 若回合中途发生并发撤销，回合结束后的 ConfirmEngineBinding 会因 epoch 落后自动保留 PendingReset=true。
+		releaseGate()
+	}
+	resetDec, resetErr := resolveEngineBindingReset(ctx, store, e.cfg.Resets, req.SessionID, engineID, instGen, execState)
+	if resetErr != nil {
+		return fail(resetErr)
+	}
+
+	pendingCollab := wakeCollab
+	if pendingCollab == nil && !req.Continue {
+		pendingCollab = claimTurnStartCollab(ctx, k, store, req.SessionID, effPerm, cb)
+		if pendingCollab != nil {
+			defer pendingCollab.restore("turn_aborted")
+			effectiveText = foldCollabPromptText(pendingCollab.batch.Text, effectiveText)
+		}
+	} else if pendingCollab != nil && strings.TrimSpace(effectiveText) == "" {
+		effectiveText = pendingCollab.batch.Text
+	}
+
 	stopCancelWatch := WatchCancel(ctx, runner, pluginID, turnID, req.SessionID)
-	resetSession := e.cfg.Resets.Take(req.SessionID)
 	engRes, runErr := runner.RunEngineTurn(ctx, pluginID, pluginapi.EngineTurnRequest{
 		TurnID: turnID, SessionID: req.SessionID, EngineID: engineID, ModelID: cmp.Or(req.ModelID, e.cfg.Model.ModelID),
 		Text: effectiveText, DisplayText: effectiveDisplayText, CWD: finalCWD, ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
 		PermissionMode: permMode, ThinkingEffort: string(req.Options.Thinking),
-		ReadOnly: effReadOnly, Continue: req.Continue, ResetSession: resetSession,
+		ReadOnly: effReadOnly, Continue: req.Continue, ResetSession: resetDec.resetSession,
 		Attachments:        ResolveMediaRefs(req.Options.MediaDir, req.SessionID, effectiveAttachments, effectiveFileRefs),
 		SystemPromptAppend: sysAppend, Briefing: briefing, MCPServers: mcpServers,
-	}, func(ev pluginapi.EngineTurnEvent) { acc.HandleEvent(ctx, ev) })
+	}, func(ev pluginapi.EngineTurnEvent) {
+		if ev.Kind != "warning" {
+			pendingCollab.commit(ctx)
+		}
+		acc.HandleEvent(ctx, ev)
+	})
 	stopCancelWatch()
 	watcher.Close()
 
 	hasProgress := acc.SawAnyEvent() || engRes.Text != "" || engRes.Thinking != ""
 	preStartErr := (runErr != nil || engRes.StopReason == "error") && !hasProgress && ctx.Err() == nil
 	accepted := (runErr == nil && !preStartErr) || hasProgress
-	e.cfg.Resets.RestoreIfUnaccepted(req.SessionID, resetSession, accepted)
-	if accepted && dirtySnap.Version > 0 && e.cfg.Barrier != nil {
+	pendingCollab.settle(ctx, accepted, hasProgress, preStartErr, engRes.StopReason, &result)
+	settleEngineBindingAfterTurn(ctx, store, e.cfg.Resets, req.SessionID, engineID, instGen, compiled.Plan.Version.Epoch, resetDec, accepted)
+	if accepted && k != nil {
+		if lc := k.TurnLifecycle(); lc.OnStepAccepted != nil {
+			lc.OnStepAccepted(req.SessionID, finalCWD, compiled.State.Identity.StepID, compiled.PromptedMemoryIDs)
+		}
+	}
+	if accepted && dirtyNoticeDelivered && dirtySnap.Version > 0 && e.cfg.Barrier != nil {
 		e.cfg.Barrier.ConsumeDirtyIfAcceptedForSession(finalCWD, req.SessionID, dirtySnap)
 	}
 	finalRes, finalErr := acc.Finalize(ctx, result, engRes, runErr)
@@ -498,60 +636,4 @@ func (e *PluginTurnEngine) resolveStepSoftLimit(k *agent.Kernel, req agent.TurnR
 		return 0
 	}
 	return max(1, (maxSteps*4)/5)
-}
-
-func appendEngineUserMessage(ctx context.Context, store *session.Store, req agent.TurnRequest) (int, error) {
-	content := append([]llm.Content(nil), req.Attachments...)
-	if req.Text != "" || len(content) == 0 {
-		content = append(content, llm.Content{Type: "text", Text: req.Text})
-	}
-	user := llm.Message{
-		Role: llm.RoleUser, Content: content, DisplayText: req.DisplayText,
-		Synthetic: req.Delivery != nil, Timestamp: time.Now().UnixMilli(),
-		Attachments: append([]llm.FileAttachment(nil), req.FileRefs...),
-	}
-	record := session.Record{
-		Message:    user,
-		Delivery:   req.Delivery,
-		Origin:     req.Origin,
-		FromPlugin: req.FromPlugin,
-	}
-	if record.FromPlugin == "" && req.Delivery != nil {
-		record.FromPlugin = req.Delivery.FromPlugin
-	}
-	return store.AppendRecord(ctx, req.SessionID, record)
-}
-
-// BuildToolContext 为外部执行引擎回合构造工具执行上下文。
-func BuildToolContext(
-	ctx context.Context,
-	turnID string,
-	store *session.Store,
-	turnAgent *agent.Kernel,
-	scratchMgr *scratch.Manager,
-	req agent.TurnRequest,
-	effReadOnly bool,
-) *agent.ToolContext {
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
-	req.TurnID = turnID
-	if turnAgent != nil {
-		tc := turnAgent.NewExternalToolContext(ctx, req, effReadOnly, isTopLevel)
-		tc.CallID = turnID
-		if tc.Store == nil {
-			tc.Store = store
-		}
-		if tc.Scratch == nil && scratchMgr != nil {
-			tc.Scratch = scratchMgr
-		}
-		return tc
-	}
-	tc := &agent.ToolContext{
-		SessionID: req.SessionID, TurnID: turnID, CallID: turnID, IsTopLevel: isTopLevel,
-		Scope: req.Scope, Permission: agent.NormalizePermissionMode(req.Permission),
-		PermissionTightened: req.PermissionTightened, EffectiveReadOnly: effReadOnly,
-		Store: store, Scratch: scratchMgr, HumanRequester: req.HumanRequester,
-		LaunchPlanSession: req.LaunchPlanSession, OnPlanApproved: req.OnPlanApproved,
-	}
-	tc.SetApprover(req.Approver)
-	return tc
 }
