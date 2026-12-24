@@ -21,7 +21,7 @@ func TestHarnessToolProgressSecretsKVAndWorkspaceCAS(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.harness",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 
 	editSchema := json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"append":{"type":"string"}},"required":["path","append"],"additionalProperties":false}`)
@@ -594,7 +594,7 @@ func TestHarnessFetchProviderToken(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.token-provider",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.OnProvider(pluginsdk.ProviderHandlers{
 		List: func(_ context.Context, _ *pluginsdk.Host) ([]pluginapi.ProviderInfo, error) {
@@ -624,7 +624,7 @@ func TestHarnessTelemetryClientList(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.traceclient",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Tool("inspect_trace", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		resp, err := run.Host.Telemetry().List(ctx, pluginapi.TelemetryListRequest{SessionID: "sess-trace", Offset: 0, Limit: 1})

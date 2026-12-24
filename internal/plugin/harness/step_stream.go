@@ -3,6 +3,7 @@ package harness
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -178,18 +179,15 @@ func (h *DefaultHarness) handleAbnormalReply(
 }
 
 func buildStepSpendContext(prepared preparedStepContext, ctxRec session.ContextRecord, discardedOut int) *compaction.SpendStepContext {
-	secs := make([]compaction.SectionInput, 0, len(prepared.Sections))
-	for _, s := range prepared.Sections {
-		secs = append(secs, compaction.SectionInput{ID: s.ID, Text: s.Text})
-	}
 	return &compaction.SpendStepContext{
 		System:           prepared.System,
-		Sections:         secs,
+		Sections:         sectionInputsFromPrepared(prepared),
 		Tools:            prepared.Tools,
 		Messages:         prepared.Messages,
 		CompactionsCount: len(ctxRec.Compactions),
 		ViewsAt:          ctxRec.ViewsAt,
 		WithheldCount:    len(ctxRec.Withheld),
+		RevocationGen:    ctxRec.State.RevocationGen,
 		DiscardedOutput:  discardedOut,
 	}
 }
@@ -266,13 +264,167 @@ func (h *DefaultHarness) appendToolResults(ctx context.Context, sessionID string
 }
 
 func syntheticMidTurnMessage(text string) llm.Message {
+	return syntheticMidTurnMessageAt(text, time.Now().UnixMilli())
+}
+
+func syntheticMidTurnMessageAt(text string, timestamp int64) llm.Message {
+	if timestamp <= 0 {
+		timestamp = time.Now().UnixMilli()
+	}
 	return llm.Message{
 		Role:      llm.RoleUser,
 		Content:   []llm.Content{{Type: "text", Text: text}},
-		Timestamp: time.Now().UnixMilli(),
+		Timestamp: timestamp,
 		Synthetic: true,
 		MidTurn:   true,
 	}
+}
+
+// appendPanelContextToLastUserMsg 将主线程拍齐的 <workspace_panel_state> 附加到发往模型的
+// 最新一条非 tool_result、非运行时合成（如 <env>/<plume:event>/MidTurn）的用户消息副本末尾，
+// 保持静态 S0–S3 前缀稳定并在多步工具调用与跨轮重放中维持字节一致。
+func appendPanelContextToLastUserMsg(msgs []llm.Message, panelCtx string) []llm.Message {
+	panelCtx = strings.TrimSpace(panelCtx)
+	if panelCtx == "" {
+		return msgs
+	}
+	target := -1
+	fallback := -1
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role != llm.RoleUser || m.IsToolResultOnly() {
+			continue
+		}
+		if !m.Synthetic {
+			target = i
+			break
+		}
+		if fallback < 0 && !m.MidTurn && !isRuntimeInjectedSynthetic(m) {
+			fallback = i
+		}
+	}
+	if target < 0 {
+		target = fallback
+	}
+	out := slices.Clone(msgs)
+	if target < 0 {
+		return append(out, syntheticMidTurnMessage(panelCtx))
+	}
+	msgCopy := out[target]
+	msgCopy.Content = append(slices.Clone(msgCopy.Content), llm.Content{Type: "text", Text: panelCtx})
+	out[target] = msgCopy
+	return out
+}
+
+func isRuntimeInjectedSynthetic(m llm.Message) bool {
+	text := strings.TrimSpace(m.Text())
+	return strings.HasPrefix(text, "<env>") || strings.HasPrefix(text, "<plume:event")
+}
+
+// projectRequestRecords 基于持久化 Record（含已受理提交的 TurnContext）投影发往模型的有效消息序列：
+// 先按原始记录下标应用压缩窗口（保证 KeptFrom 精确对齐），再回放各轮 PanelContext 与 PromptAppendContext。
+func (h *DefaultHarness) projectRequestRecords(ctx context.Context, sessionID string, records []session.Record) ([]llm.Message, session.ContextRecord) {
+	rawMsgs := make([]llm.Message, len(records))
+	for i, r := range records {
+		msg := r.Message
+		if r.TurnContext != nil && strings.TrimSpace(r.TurnContext.PanelContext) != "" {
+			msg.Content = append(slices.Clone(msg.Content), llm.Content{
+				Type: "text",
+				Text: strings.TrimSpace(r.TurnContext.PanelContext),
+			})
+		}
+		rawMsgs[i] = msg
+	}
+	store := h.kernel.Store()
+	if store == nil || sessionID == "" {
+		return expandRecordTurnContexts(rawMsgs, records, 0), session.ContextRecord{}
+	}
+	rec, _ := store.Context(ctx, sessionID)
+	eff := compaction.EffectiveMessages(rawMsgs, rec)
+	eff = expandRecordTurnContextsWithCompaction(eff, records, rec)
+	eff = compaction.DropUneventful(eff)
+	eff = compaction.ApplyViews(eff, rec.Views)
+	eff = compaction.ApplyWithheld(eff, rec.Withheld)
+	return eff, rec
+}
+
+func expandRecordTurnContextsWithCompaction(eff []llm.Message, records []session.Record, ctxRec session.ContextRecord) []llm.Message {
+	keptFrom := 0
+	for i := len(ctxRec.Compactions) - 1; i >= 0; i-- {
+		e := ctxRec.Compactions[i]
+		if e.KeptFrom < 0 || e.KeptFrom >= len(records) {
+			continue
+		}
+		if e.KeptStamp > 0 && records[e.KeptFrom].Message.Timestamp != e.KeptStamp {
+			continue
+		}
+		keptFrom = e.KeptFrom
+		break
+	}
+	tailRecords := records[keptFrom:]
+	tailLen := len(tailRecords)
+	if tailLen == 0 || len(eff) < tailLen {
+		return eff
+	}
+	headLen := len(eff) - tailLen
+	return expandRecordTurnContexts(eff, tailRecords, headLen)
+}
+
+func expandRecordTurnContexts(eff []llm.Message, tailRecords []session.Record, headLen int) []llm.Message {
+	hasAppend := false
+	for _, r := range tailRecords {
+		if r.TurnContext != nil && strings.TrimSpace(r.TurnContext.PromptAppendContext) != "" {
+			hasAppend = true
+			break
+		}
+	}
+	if !hasAppend {
+		return eff
+	}
+	out := make([]llm.Message, 0, len(eff)+len(tailRecords))
+	out = append(out, eff[:headLen]...)
+	for i, r := range tailRecords {
+		out = append(out, eff[headLen+i])
+		if r.TurnContext == nil {
+			continue
+		}
+		if text := strings.TrimSpace(r.TurnContext.PromptAppendContext); text != "" {
+			out = append(out, syntheticMidTurnMessageAt(text, r.TurnContext.PromptAppendAt))
+		}
+	}
+	return out
+}
+
+// persistStepReplyWithMidTurn 在模型受理后原子落盘本步待提交的 UI 隐藏 MidTurn 附注与助手回复，
+// 同步持久化一次解析好的决策选择卡（InteractionCard）并返回最终助手消息的 seq。未受理路径绝不落盘 MidTurn 附注。
+func (h *DefaultHarness) persistStepReplyWithMidTurn(
+	ctx context.Context,
+	sessionID string,
+	accepted bool,
+	midTurn []llm.Message,
+	reply llm.Message,
+	interactionCard *session.RecordInteractionCard,
+) (int, error) {
+	store := h.kernel.Store()
+	if !accepted || len(midTurn) == 0 {
+		return store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{
+			Message:         reply,
+			InteractionCard: interactionCard,
+		})
+	}
+	recs := make([]session.Record, 0, len(midTurn)+1)
+	for _, m := range midTurn {
+		recs = append(recs, session.Record{
+			Message: m,
+			Origin:  "runtime_midturn",
+		})
+	}
+	recs = append(recs, session.Record{Message: reply, InteractionCard: interactionCard})
+	firstSeq, err := store.AppendRecords(context.WithoutCancel(ctx), sessionID, recs)
+	if err != nil {
+		return 0, err
+	}
+	return firstSeq + len(midTurn), nil
 }
 
 func hasDeliverableContent(m llm.Message) bool {

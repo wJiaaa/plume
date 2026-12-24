@@ -47,7 +47,7 @@ import (
 
 func main() {
 	if os.Getenv("E2E_WARMUP") == "1" { return }
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.e2e.uibridge", Version: "1.0.0", API: pluginapi.V2_12Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.e2e.uibridge", Version: "1.0.0", API: pluginapi.V2_13Range})
 	must(srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil }))
 	must(srv.OnUIUnmount(func(_ context.Context, _ pluginapi.UIUnmountBody, _ *pluginsdk.Host) error { return nil }))
 	must(srv.OnUIRPC(func(_ context.Context, req pluginapi.UIRPCRequest, _ *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
@@ -227,7 +227,7 @@ func TestPluginUIBridgeWithRealRuntime(t *testing.T) {
 	writeBridgeTestFile(t, filepath.Join(pluginDir, "ui", "index.html"), htmlBytes, 0o600)
 	rawManifest, err := json.Marshal(pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion, ID: pluginID, Version: "1.0.0", DisplayName: "Bridge E2E Plugin",
-		API: pluginapi.V2_12Range, Runtime: pluginapi.RuntimeNativeBin,
+		API: pluginapi.V2_13Range, Runtime: pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		UIAssets:  []pluginapi.AssetDigest{{Path: "ui/index.html", SHA256: hex.EncodeToString(htmlSum[:]), Size: int64(len(htmlBytes))}},
 		UISlots:   []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotPanel, ID: "panel", Title: "Bridge Panel", Entry: "ui/index.html"}},
@@ -245,7 +245,7 @@ func TestPluginUIBridgeWithRealRuntime(t *testing.T) {
 	launcher := &bridgeTestLauncher{stagingRoot: filepath.Clean(stagingDir), wantHash: binSHA}
 	rt := pluginruntime.NewWithConfig(pluginhost.Config{
 		DataDir: dataDir, PluginRoots: pluginruntime.DefaultPluginRoots(dataDir), StagingDir: stagingDir,
-		Launcher: launcher, HostAPI: pluginapi.V2_12Range,
+		Launcher: launcher, HostAPI: pluginapi.V2_13Range,
 	}, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = rt.Close(context.Background()); launcher.assertZeroResidual(t) })
 	_, err = rt.Host().Refresh(ctx)

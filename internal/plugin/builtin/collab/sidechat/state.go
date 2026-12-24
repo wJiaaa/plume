@@ -382,14 +382,24 @@ type parentNotifiedState struct {
 	BySide     map[string]sideChangeState
 	ForceAlert bool
 	ForcePaths []string
+	Rev        uint64
+}
+
+type pendingChangeState struct {
+	BaseRev uint64
+	BySide  map[string]sideChangeState
 }
 
 type changeTracker struct {
 	notified map[string]*parentNotifiedState
+	pending  map[string]pendingChangeState
 }
 
 func newChangeTracker() *changeTracker {
-	return &changeTracker{notified: make(map[string]*parentNotifiedState)}
+	return &changeTracker{
+		notified: make(map[string]*parentNotifiedState),
+		pending:  make(map[string]pendingChangeState),
+	}
 }
 
 // onSideTruncated 在侧聊子会话被撤回或编辑截断时显式标记，确保主会话下轮收到文件重读提醒。
@@ -409,6 +419,7 @@ func (t *changeTracker) onSideTruncated(parentID, sideID string) {
 	if prev, ok := st.BySide[sid]; ok && len(prev.Paths) > 0 {
 		st.ForceAlert = true
 		st.ForcePaths = mergeUniqueStrings(st.ForcePaths, prev.Paths)
+		st.Rev++
 	}
 }
 
@@ -418,6 +429,7 @@ func (t *changeTracker) forgetSession(sessionID string) {
 		return
 	}
 	delete(t.notified, sid)
+	delete(t.pending, sid)
 	for _, st := range t.notified {
 		if st != nil {
 			delete(st.BySide, sid)
@@ -425,7 +437,9 @@ func (t *changeTracker) forgetSession(sessionID string) {
 	}
 }
 
-func (t *changeTracker) buildNotice(parentID string, current map[string]sideChangeState) string {
+// stageNotice 计算父会话待投递的侧聊文件变更通知并暂存待提交快照，
+// 严禁在 model.context 内提前推进已确认水位，须待宿主确认送达后由 commitPending 落定。
+func (t *changeTracker) stageNotice(parentID string, current map[string]sideChangeState) string {
 	st := t.notified[parentID]
 	if st == nil {
 		st = &parentNotifiedState{BySide: make(map[string]sideChangeState)}
@@ -464,13 +478,43 @@ func (t *changeTracker) buildNotice(parentID string, current map[string]sideChan
 		}
 	}
 
-	st.BySide = current
-	st.ForceAlert = false
-	st.ForcePaths = nil
+	t.pending[parentID] = pendingChangeState{
+		BaseRev: st.Rev,
+		BySide:  current,
+	}
 	if len(newPaths) == 0 && !rewound {
 		return ""
 	}
 	return formatSideChatChangesBlock(newPaths, revertedPaths, rewound)
+}
+
+func (t *changeTracker) commitPending(parentID string) {
+	if t == nil {
+		return
+	}
+	pend, ok := t.pending[parentID]
+	if !ok {
+		return
+	}
+	delete(t.pending, parentID)
+	st := t.notified[parentID]
+	if st == nil {
+		st = &parentNotifiedState{}
+		t.notified[parentID] = st
+	}
+	st.BySide = pend.BySide
+	// 仅当在途期间未出现更新的截断强制提醒（Rev 未前进）时才清除 ForceAlert。
+	if st.Rev == pend.BaseRev {
+		st.ForceAlert = false
+		st.ForcePaths = nil
+	}
+}
+
+func (t *changeTracker) discardPending(parentID string) {
+	if t == nil {
+		return
+	}
+	delete(t.pending, parentID)
 }
 
 func formatSideChatChangesBlock(newPaths, revertedPaths []string, rewound bool) string {

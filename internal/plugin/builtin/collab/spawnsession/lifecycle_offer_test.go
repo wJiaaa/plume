@@ -28,8 +28,6 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 		t.Fatalf("manifest must declare capability %q", pluginapi.CapSessionObserveAll)
 	}
 
-	var reportCount int
-	var mu sync.Mutex
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-main"),
@@ -59,10 +57,8 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 				})
 				return pluginapi.CapabilityResult{Data: raw}, nil
 			case "report_back":
-				mu.Lock()
-				reportCount++
-				mu.Unlock()
-				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true,"reported":true}`)}, nil
+				t.Errorf("spawnsession plugin must not invoke removed report_back action")
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "removed")
 			default:
 				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
 			}
@@ -90,7 +86,7 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 		t.Fatalf("MountUI failed: %v", err)
 	}
 
-	// 1. Hook EventTurnFinished 触发唯一一次 report_back，并将状态切到 done。
+	// 1. Hook EventTurnFinished 将状态切到 done，且不发起插件侧 report_back。
 	if err := h.EmitHook(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		EventID:   "ev-fin-1",
@@ -103,13 +99,6 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 	waitForComposerEvent(t, h, compSurf, "child marked done", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
 		return len(p.Children) == 1 && p.Children[0].Status == "done"
 	})
-
-	mu.Lock()
-	gotReports := reportCount
-	mu.Unlock()
-	if gotReports != 1 {
-		t.Fatalf("expected exactly 1 report_back (single-track hook only), got %d", gotReports)
-	}
 
 	// 2. Hook turn.started 与强类型 session.live（等待审批）须实时推进关联会话状态。
 	if err := h.EmitHook(pluginapi.HookEvent{
@@ -190,12 +179,6 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 	waitForComposerEvent(t, h, compSurf, "child remains waiting after stale live & stale turn.finished", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
 		return len(p.Children) == 1 && p.Children[0].Status == "waiting" && p.Children[0].WaitingApproval
 	})
-	mu.Lock()
-	reportsAfterStale := reportCount
-	mu.Unlock()
-	if reportsAfterStale != 1 {
-		t.Fatalf("stale turn.finished must not trigger duplicate report_back, got %d", reportsAfterStale)
-	}
 
 	// 4. 权威 turnId 一致性：prompt.submit 与异步 turn.started 共享同一宿主 turnId 时不重清提案计数；
 	// 迟到的旧回合 turn.finished 也不得清空新回合提案配额。
@@ -512,16 +495,16 @@ func TestGuidePromptSectionEligibility(t *testing.T) {
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "sess-top",
-		Payload:   json.RawMessage(`{"sections":[]}`),
+		Payload:   json.RawMessage(`{"sessionId":"sess-top"}`),
 	})
 	if err != nil {
 		t.Fatalf("intercept top session failed: %v", err)
 	}
-	var topPatch ModelContextPatch
-	if err := json.Unmarshal(topResp.Patch, &topPatch); err != nil {
-		t.Fatalf("unmarshal top patch: %v", err)
+	topPatch, err := pluginapi.DecodeModelContextPatch(topResp.Patch)
+	if err != nil {
+		t.Fatalf("decode top patch: %v", err)
 	}
-	if len(topPatch.AddSections) != 1 || topPatch.AddSections[0].ID != GuidePromptSectionID {
+	if len(topPatch.Upsert) != 1 || topPatch.Upsert[0].Key != GuidePromptSectionID {
 		t.Fatalf("expected GuidePromptSectionID on fresh top-level session, got %+v", topPatch)
 	}
 
@@ -531,16 +514,16 @@ func TestGuidePromptSectionEligibility(t *testing.T) {
 			Hook:      pluginapi.InterceptModelContext,
 			Phase:     pluginapi.PhaseBefore,
 			SessionID: sid,
-			Payload:   json.RawMessage(`{"sections":[{"id":"plugin:plume.spawn-session:guide","text":"stale"}]}`),
+			Payload:   json.RawMessage(`{"sessionId":"` + sid + `","ownSections":[{"key":"` + GuidePromptSectionID + `","lifetime":"epoch","bytes":16}]}`),
 		})
 		if err != nil {
 			t.Fatalf("intercept %s failed: %v", sid, err)
 		}
-		var patch ModelContextPatch
-		if err := json.Unmarshal(resp.Patch, &patch); err != nil {
-			t.Fatalf("unmarshal %s patch: %v", sid, err)
+		patch, err := pluginapi.DecodeModelContextPatch(resp.Patch)
+		if err != nil {
+			t.Fatalf("decode %s patch: %v", sid, err)
 		}
-		if len(patch.AddSections) != 0 || !slices.Contains(patch.RemoveSections, GuidePromptSectionID) {
+		if len(patch.Upsert) != 0 || !slices.Contains(patch.Remove, GuidePromptSectionID) {
 			t.Fatalf("session %s must remove stale guide and add none, got %+v", sid, patch)
 		}
 	}
@@ -775,11 +758,6 @@ func TestTwoStepOfferDedupAndIncompleteStep2Retry(t *testing.T) {
 
 func TestCrossChannelTurnFinishedVsLateLiveFrameAndIdleConvergence(t *testing.T) {
 	srv, _ := NewServer(pluginapi.Identity{ID: PluginID})
-	var (
-		mu          sync.Mutex
-		reportReqs  []sentReportBackReq
-		reportCount int
-	)
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-main"),
@@ -787,7 +765,7 @@ func TestCrossChannelTurnFinishedVsLateLiveFrameAndIdleConvergence(t *testing.T)
 			raw, _ := json.Marshal(map[string]any{
 				"session": map[string]any{
 					"id": "sess-main", "title": "Main", "cwd": "/repo/main",
-					"isTopLevel": true, "canAutoSpawn": true, "turnCause": "human",
+					"isTopLevel": true, "canAutoSpawn": true,
 				},
 			})
 			return pluginapi.CapabilityResult{Data: raw}, nil
@@ -799,17 +777,9 @@ func TestCrossChannelTurnFinishedVsLateLiveFrameAndIdleConvergence(t *testing.T)
 					OK: true, SessionID: "sess-child-race", ParentSessionID: "sess-main", Title: "Race Child",
 				})
 				return pluginapi.CapabilityResult{Data: raw}, nil
-			case pluginapi.SubsessionActionReport:
-				raw, _ := json.Marshal(pluginapi.SubsessionReportResponse{Summary: "Race summary"})
-				return pluginapi.CapabilityResult{Data: raw}, nil
 			case "report_back":
-				var rb sentReportBackReq
-				_ = json.Unmarshal(req.Payload, &rb)
-				mu.Lock()
-				reportReqs = append(reportReqs, rb)
-				reportCount++
-				mu.Unlock()
-				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true,"reported":true}`)}, nil
+				t.Errorf("spawnsession plugin must not invoke removed report_back action")
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "removed")
 			default:
 				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
 			}
@@ -888,13 +858,6 @@ func TestCrossChannelTurnFinishedVsLateLiveFrameAndIdleConvergence(t *testing.T)
 	waitForComposerEvent(t, h, compSurf, "failed preserved after late live frames", func(pub pluginapi.UIPublishBody, p composerStatePayload) bool {
 		return pub.Revision > revBefore && len(p.Children) == 1 && p.Children[0].Status == "failed" && !p.Children[0].WaitingApproval
 	})
-
-	mu.Lock()
-	gotReports := append([]sentReportBackReq(nil), reportReqs...)
-	mu.Unlock()
-	if len(gotReports) != 1 || gotReports[0].PeerReadOrigin {
-		t.Fatalf("expected 1 report_back with PeerReadOrigin=false, got %+v", gotReports)
-	}
 
 	// 3. 新回合 turn-race-2 正常进入 waiting 后，收到 FinishSession 空闲帧（Running=false, WaitingCount=0, Done=false）
 	// 必须主动收敛离 waiting/running 并清除 WaitingApproval，绝不永久卡死。

@@ -26,7 +26,7 @@ func (s *spawnService) handleHandOffToSession(ctx context.Context, run pluginsdk
 	if meta.Archived {
 		return toolErrResult("An archived conversation cannot hand off tasks."), nil
 	}
-	if !s.checkCanAutoSpawn(sid, meta) {
+	if !s.checkCanAutoSpawn(meta) {
 		return toolErrResult("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead."), nil
 	}
 

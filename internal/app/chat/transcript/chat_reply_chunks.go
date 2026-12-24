@@ -101,7 +101,7 @@ func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) t
 		hideIncompleteTodos: !isChild && cards.HasVisiblePlanCard(a, v, v.Id),
 	}
 	if f.stripFollowup && v.Id != "" {
-		if sum, ok := a.FindSession(v.Id); ok && (sum.IsSubsession() || sum.IsChild()) {
+		if sum, ok := a.FindSession(v.Id); ok && sum.IsChild() {
 			f.stripFollowup = false
 		}
 	}
@@ -178,7 +178,7 @@ type replyItemOpts struct {
 func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessage, opts replyItemOpts) []state.TranscriptItem {
 	src := m.Text
 	if opts.StripFollowup && len(m.ToolCalls) == 0 {
-		src = nativeui.StripFollowup(src)
+		src = workflow.ResolveReplyTail(src).DisplayText
 	}
 	if opts.ReplyTransform != nil {
 		src = opts.ReplyTransform(src)
@@ -274,7 +274,7 @@ func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *
 		return false
 	}
 	if sid := paneSessionID(cp, view); sid != "" {
-		if sum, ok := a.app.FindSession(sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+		if sum, ok := a.app.FindSession(sid); ok && sum.IsChild() {
 			return false
 		}
 	}
@@ -295,7 +295,7 @@ func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, 
 	}
 	text := m.Text
 	if a.shouldHideFollowupFor(view, cp, m) {
-		text = nativeui.StripFollowup(text)
+		text = workflow.ResolveReplyTail(text).DisplayText
 	}
 	if a.canUseNativeUIFor(view, cp, m) {
 		states := nativeUIStatesByIndexForMessage(view, m)

@@ -2,6 +2,7 @@
 package delivery
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
@@ -49,26 +50,37 @@ func TestCoordinatorTurnCauseAndHumanPromotion(t *testing.T) {
 
 	// 先将目标会话置为停止态，再由人类发送启动新一轮应解除停止并设为 CauseHuman。
 	coord.OnSessionStopped("sess-main")
-	coord.RecordHumanTurnStart("sess-main")
+	coord.BeginTurn("sess-main", "turn-1", TurnCause{By: CauseHuman})
 	cause, ok := coord.Causes().Current("sess-main")
-	if !ok || !cause.IsHuman() {
-		t.Fatalf("RecordHumanTurnStart 应记录 CauseHuman，got=(%v,%v)", cause, ok)
+	if !ok || !cause.IsHuman() || !coord.Causes().CanAutoSpawn("sess-main") {
+		t.Fatalf("BeginTurn(CauseHuman) 应记录人类来源并允许自动派生，got=(%v,%v)", cause, ok)
 	}
 
-	// 预设非人类来源时，EnsureTurnCauseForStart 不应将其提权覆盖为 CauseHuman。
-	coord.Causes().SetCause("sess-peer", TurnCause{By: CausePeer, SourceID: "sess-a"})
-	coord.EnsureTurnCauseForStart("sess-peer")
-	if cur, ok := coord.Causes().Current("sess-peer"); !ok || cur.By != CausePeer {
-		t.Fatalf("EnsureTurnCauseForStart 不得覆盖已设置的非人类来源，got=(%v,%v)", cur, ok)
+	// 非人类来源与空来源绝不得提权为 CauseHuman。
+	coord.BeginTurn("sess-peer", "turn-p1", TurnCause{By: CausePeer, SourceID: "sess-a"})
+	if coord.Causes().CanAutoSpawn("sess-peer") {
+		t.Fatal("CausePeer 不得允许自动派生")
+	}
+	coord.BeginTurn("sess-empty", "turn-e1", TurnCause{})
+	if cur, ok := coord.Causes().Current("sess-empty"); !ok || cur.By != CauseRuntime || coord.Causes().CanAutoSpawn("sess-empty") {
+		t.Fatalf("空 TurnCause 必须归一化为 CauseRuntime，got=(%v,%v)", cur, ok)
 	}
 
-	// 人类插话升格与自有任务等待继承验证。
-	coord.Causes().MarkWaitingOwnWork("sess-peer")
+	// 人类插话升格与精确 FinishTurn 清理验证。
 	coord.PromoteHumanSteer("sess-peer")
-	coord.FinishTurn("sess-peer")
-	inherited := coord.ConsumeBackgroundWakeCause("sess-peer", TurnCause{})
-	if !inherited.IsHuman() {
-		t.Fatalf("人类插话升格后的等待态应在自有后台唤醒时继承 CauseHuman，got=%v", inherited)
+	if !coord.Causes().CanAutoSpawn("sess-peer") {
+		t.Fatal("PromoteHumanSteer 后应升格为 CauseHuman")
+	}
+	res := coord.FinishTurn(context.Background(), FinishedTurn{
+		SessionID: "sess-peer",
+		TurnID:    "turn-p1",
+		Outcome:   "done",
+	})
+	if !res.HadSnapshot || !res.Snapshot.Cause.IsHuman() {
+		t.Fatalf("FinishTurn 应原子返回活跃快照，got=%+v", res)
+	}
+	if coord.Causes().CanAutoSpawn("sess-peer") {
+		t.Fatal("FinishTurn 后不应残留自动派生权限")
 	}
 }
 
@@ -91,13 +103,8 @@ func TestCoordinatorSessionLifecycleAndPendingSummary(t *testing.T) {
 		Status:   ChildTaskQueued,
 	})
 	coord.SpawnedReports().RegisterSibling("parent-1", "child-1", "worker-1")
-	coord.SpawnedReports().Linger(LingeringReport{
-		OriginID:  "parent-1",
-		SpawnedID: "child-1",
-		Title:     "延迟报告",
-		Body:      "正文",
-	})
-	coord.Causes().SetCause("parent-1", TurnCause{By: CauseHuman})
+	coord.SpawnedReports().CarryWake("child-1")
+	coord.BeginTurn("parent-1", "t-1", TurnCause{By: CauseHuman})
 	coord.Ledger().Record(PeerLetter{
 		ID:            "let-del-1",
 		FromSessionID: "peer-1",
@@ -120,7 +127,7 @@ func TestCoordinatorSessionLifecycleAndPendingSummary(t *testing.T) {
 		t.Fatalf("停止后未终结子任务应归零，got=%d", cntAfter)
 	}
 
-	// 验证 OnSessionDeleted 跨全部 5 个组件联动清理。
+	// 验证 OnSessionDeleted 跨全部协作组件联动清理。
 	closedReceipts := coord.OnSessionDeleted("parent-1")
 	if len(closedReceipts) != 1 || closedReceipts[0].Fate != LetterClosed || closedReceipts[0].Reason != "session_deleted" {
 		t.Fatalf("OnSessionDeleted 应结清未读来信为 session_deleted，got=%+v", closedReceipts)
@@ -131,8 +138,8 @@ func TestCoordinatorSessionLifecycleAndPendingSummary(t *testing.T) {
 	if len(coord.ChildTasks().ListForParent("parent-1")) != 0 {
 		t.Fatal("OnSessionDeleted 应清理 ChildTasks")
 	}
-	if coord.SpawnedReports().HasLinger("child-1") || len(coord.SpawnedReports().SiblingWaitState("parent-1").Active) != 0 {
-		t.Fatal("OnSessionDeleted 应清理 SpawnedReports 的兄弟与 Linger 记录")
+	if len(coord.SpawnedReports().SiblingWaitState(context.Background(), "parent-1").Active) != 0 {
+		t.Fatal("OnSessionDeleted 应清理 SpawnedReports 的兄弟记录")
 	}
 }
 
@@ -164,7 +171,8 @@ func TestCoordinatorConcurrentAccessAndIdempotentClose(t *testing.T) {
 		go func(idx int) {
 			defer wg.Done()
 			sid := fmt.Sprintf("sess-conc-%d", idx)
-			coord.RecordHumanTurnStart(sid)
+			tid := fmt.Sprintf("turn-conc-%d", idx)
+			coord.BeginTurn(sid, tid, TurnCause{By: CauseHuman})
 			coord.Hub().EnqueueReport(ReportItem{
 				ID:        fmt.Sprintf("rep-%d", idx),
 				SessionID: sid,
@@ -185,6 +193,7 @@ func TestCoordinatorConcurrentAccessAndIdempotentClose(t *testing.T) {
 			})
 			_, _ = coord.PendingSummary(sid)
 			coord.OnSessionStopped(sid)
+			coord.FinishTurn(context.Background(), FinishedTurn{SessionID: sid, TurnID: tid, Outcome: "cancelled"})
 			coord.ForgetSession(sid, "")
 		}(i)
 	}
@@ -207,12 +216,13 @@ func TestCoordinatorConcurrentAccessAndIdempotentClose(t *testing.T) {
 
 	// Close 后再调用生命周期方法和 nil 接收者均应安全无 panic。
 	coord.Close()
-	coord.RecordHumanTurnStart("after-close")
+	coord.BeginTurn("after-close", "t-after", TurnCause{By: CauseHuman})
 	coord.SetHubCallbacks(CollabHubCallbacks{OnWake: func(string, ReadyKind) {}})
 
 	var nilCoord *Coordinator
 	nilCoord.Close()
-	nilCoord.RecordHumanTurnStart("x")
+	nilCoord.BeginTurn("x", "t-nil", TurnCause{By: CauseHuman})
+	nilCoord.FinishTurn(context.Background(), FinishedTurn{SessionID: "x", TurnID: "t-nil"})
 	nilCoord.OnSessionTruncated("x")
 	nilCoord.OnSessionStopped("x")
 	nilCoord.OnSessionArchived("x")

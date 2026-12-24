@@ -719,3 +719,28 @@ func TestExternalToolCarriesSessionApprovalScope(t *testing.T) {
 		t.Fatalf("工具调用应带上会话的批准共享域：%q", got)
 	}
 }
+
+func TestBridgeInstanceGenForwardingAndReloadBump(t *testing.T) {
+	reg := agent.NewRegistry()
+	br := New(reg, &fakeInvoker{}, nil, nil)
+
+	// 1. 首次同步不因 prev 为空多余递增；显式 SetPluginInstanceGen 精确透传到 Registry。
+	br.SyncPluginTools("vendor.gen", []pluginapi.ToolDef{{Name: "ping", Description: "ping"}})
+	br.SetPluginInstanceGen("vendor.gen", 5)
+	if got := reg.PluginInstanceGen("vendor.gen"); got != 5 {
+		t.Fatalf("SetPluginInstanceGen = %d, want 5", got)
+	}
+
+	// 2. 热重载再次 SyncPluginTools（len(prev) > 0）必须递增实例代际。
+	br.SyncPluginTools("vendor.gen", []pluginapi.ToolDef{{Name: "ping", Description: "ping v2"}})
+	if got := reg.PluginInstanceGen("vendor.gen"); got <= 5 {
+		t.Fatalf("reload SyncPluginTools must bump instanceGen beyond 5, got %d", got)
+	}
+
+	// 3. 显式 BumpPluginInstanceGen 原子递增并返回新代际。
+	prev := reg.PluginInstanceGen("vendor.gen")
+	bumped := br.BumpPluginInstanceGen("vendor.gen")
+	if bumped != prev+1 || reg.PluginInstanceGen("vendor.gen") != bumped {
+		t.Fatalf("BumpPluginInstanceGen = %d (reg=%d), want %d", bumped, reg.PluginInstanceGen("vendor.gen"), prev+1)
+	}
+}

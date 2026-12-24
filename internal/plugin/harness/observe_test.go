@@ -320,8 +320,8 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 		name string
 		cfg  agent.PromptConfig
 	}{
-		{name: "subsession", cfg: agent.PromptConfig{IsSubsession: true}},
-		{name: "sidechat", cfg: agent.PromptConfig{IsSidechat: true}},
+		{name: "subsession", cfg: agent.PromptConfig{Control: agent.ControlChild}},
+		{name: "sidechat", cfg: agent.PromptConfig{Control: agent.ControlSidechat}},
 	} {
 		t.Run(tcCase.name, func(t *testing.T) {
 			subSess, err := store.Create(ctx)

@@ -5,7 +5,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 
 # Plume 插件 v2 开发技能（`$plume-plugin`）
 
-你正在协助用户在 **Plume 原生桌面端插件体系 v2.12** 下从零设计、编写、测试、构建并本地安装一个插件。所有插件均严格遵循 **纯 v2.12 协议**（`manifestVersion: 2`、`runtime: "native-bin"`、`api: { major: 2, minMinor: 12, maxMinor: 12 }`，四轨正交契约 `hook.intercept` / `host.callback` / `hook.event` / `session.live`），宿主直接拒载 `maxMinor < 12` 旧插件，严禁使用任何旧版协议或已移除的 Node 插件轨道。
+你正在协助用户在 **Plume 原生桌面端插件体系 v2.13** 下从零设计、编写、测试、构建并本地安装一个插件。所有插件均严格遵循 **纯 v2.13 协议**（`manifestVersion: 2`、`runtime: "native-bin"`、`api: { major: 2, minMinor: 13, maxMinor: 13 }`，支持声明式 `roles` 角色契约、最小读取/命名空间隔离写入 `model.context` 契约，以及四轨正交契约 `hook.intercept` / `host.callback` / `hook.event` / `session.live`），宿主直接拒载 `maxMinor < 13` 旧插件，严禁使用任何旧版协议或已移除的 Node 插件轨道。
 
 ## 1. 技术栈与契约约束
 
@@ -30,7 +30,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 ├── main.go                  # Go 后端入口（pkg/pluginsdk）
 ├── main_test.go             # 内存假宿主单测（pkg/pluginsdk/plugintest）
 ├── bin/<os>-<arch>/plugin   # runtime="native-bin" 必需（Windows 为 plugin.exe），<= 256 MiB
-├── dist/build.json          # {"sdkVersion":"2.12.0", ...} 构建元信息
+├── dist/build.json          # {"sdkVersion":"2.13.0", ...} 构建元信息
 ├── ui/                      # 可选：隔离 HTML 视图静态资产（须全部登记到 uiAssets 白名单）
 │   ├── index.html
 │   └── app.js / app.css
@@ -49,7 +49,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
   "version": "0.1.0",
   "displayName": "Hello Plume",
   "description": "演示 Go 原生后端工具与隔离 HTML 面板的 Plume v2 插件。",
-  "api": { "major": 2, "minMinor": 12, "maxMinor": 12 },
+  "api": { "major": 2, "minMinor": 13, "maxMinor": 13 },
   "runtime": "native-bin",
   "artifacts": {
     "darwin-arm64": {
@@ -91,7 +91,7 @@ description: 编写、校验、测试并本地安装 Plume v2 Go 原生二进制
 
 > 多平台分发时在 `artifacts` 中按平台键（`"darwin-arm64"`、`"darwin-amd64"`、`"linux-amd64"`、`"linux-arm64"`、`"windows-amd64"`、`"windows-arm64"`）分别登记 `bin/<os>-<arch>/plugin`（Windows 为 `.exe`）与对应 SHA-256。
 >
-> **v2.12 事件/回调/实时流声明要点**：
+> **v2.13 事件/回调/实时流与 `model.context` 声明要点**：
 > - `callbacks`（`host.callback`，仅 `request`）：`alarm.fired`（`alarms.manage`）、`notification.clicked`（`ui.notifications`）、`shortcut.triggered`（`global.shortcut`）、`turn.recovered`（`sessions.read`）、`app.quitting`；
 > - `events`（`hook.event`，仅 `notify`，均必带 `sessionId`）：`session.{opened,closed,deleted,archived,truncated,workspace_changed,focus_changed}`、`turn.{started,finished}`、`telemetry.event`；
 > - `observe` / `observeDrafts`（`session.live`，仅 `notify`）：`observe: "all"` 须配套 `session.observe.all`；如需接收正文预览增量 `textDelta`，须额外声明 `observeDrafts: true` 与对应作用域 `sessions.read` / `session.manage`；

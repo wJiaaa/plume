@@ -55,25 +55,25 @@ func TestHookAdapterModelContextAllowToolsAndOversizeFallback(t *testing.T) {
 		})
 		fn := reg.Hooks()[0].TransformModelContext
 
-		// 1. 省略 allowTools：HasAllowTools 必须为 false。
+		// 1. 省略 allowTools：AllowTools 必须为 nil。
 		mu.Lock()
 		respPatch = json.RawMessage(`{}`)
 		mu.Unlock()
 		resOmit, err := fn(ctx, agent.ModelContextInput{SessionID: "s1", ToolNames: []string{"read", "bash"}})
-		if err != nil || resOmit.HasAllowTools || len(resOmit.AllowTools) != 0 {
-			t.Fatalf("omitted allowTools must yield HasAllowTools=false, got %+v err=%v", resOmit, err)
+		if err != nil || resOmit.AllowTools != nil {
+			t.Fatalf("omitted allowTools must yield nil AllowTools, got %+v err=%v", resOmit, err)
 		}
 		if !slices.Equal(seenTools, []string{"read", "bash"}) {
 			t.Fatalf("expected toolNames forwarded in model.context payload, got %v", seenTools)
 		}
 
-		// 2. 显式空集 allowTools=[]：HasAllowTools=true 且 isEmptyInterceptResponse 为 false（上报 HookPass）。
+		// 2. 显式空集 allowTools=[]：AllowTools 非 nil 且 len==0，同时 isEmptyInterceptResponse 为 false（上报 HookPass）。
 		mu.Lock()
 		respPatch = json.RawMessage(`{"allowTools":[]}`)
 		mu.Unlock()
 		resEmpty, err := fn(ctx, agent.ModelContextInput{SessionID: "s1", ToolNames: []string{"read", "bash"}})
-		if err != nil || !resEmpty.HasAllowTools || len(resEmpty.AllowTools) != 0 {
-			t.Fatalf("explicit empty allowTools must yield HasAllowTools=true & len=0, got %+v err=%v", resEmpty, err)
+		if err != nil || resEmpty.AllowTools == nil || len(*resEmpty.AllowTools) != 0 {
+			t.Fatalf("explicit empty allowTools must yield non-nil empty AllowTools, got %+v err=%v", resEmpty, err)
 		}
 		if isEmptyInterceptResponse(pluginapi.HookInterceptResponse{Patch: respPatch}) {
 			t.Fatal("isEmptyInterceptResponse must return false for explicit allowTools:[] patch")
@@ -100,6 +100,10 @@ func TestHookAdapterModelContextAllowToolsAndOversizeFallback(t *testing.T) {
 		}
 		reg := agent.NewRegistry()
 		adapter := NewHookAdapter(reg, inv, nil)
+		adapter.SetPluginMeta("vendor.ctx", PluginMeta{
+			Origin:       "market",
+			Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead}},
+		})
 		adapter.SyncPluginInterceptors("vendor.ctx", []pluginapi.InterceptorDecl{
 			{Hook: pluginapi.InterceptModelContext, Phase: pluginapi.PhaseBefore, Order: 10},
 		})
@@ -110,13 +114,13 @@ func TestHookAdapterModelContextAllowToolsAndOversizeFallback(t *testing.T) {
 			Content: []llm.Content{{Type: "text", Text: strings.Repeat("M", 300*1024)}},
 		}}
 		res, err := fn(ctx, agent.ModelContextInput{
-			SessionID: "s-huge",
-			TurnID:    "turn-huge-42",
-			Sections:  []prompt.Section{{ID: "sec-1", Category: "system", Text: "prompt"}},
-			Messages:  hugeMsgs,
-			ToolNames: []string{"read", "bash"},
+			SessionID:   "s-huge",
+			TurnID:      "turn-huge-42",
+			OwnSections: []prompt.Section{{ID: "plugin/vendor.ctx/sec-1", Category: "plugin", Text: "prompt"}},
+			Messages:    hugeMsgs,
+			ToolNames:   []string{"read", "bash"},
 		})
-		if err != nil || !res.HasAllowTools || !slices.Equal(res.AllowTools, []string{"read"}) {
+		if err != nil || res.AllowTools == nil || !slices.Equal(*res.AllowTools, []string{"read"}) {
 			t.Fatalf("oversize model.context must still apply allowTools via fallback, got %+v err=%v", res, err)
 		}
 		if sawFallback["inputTruncated"] != true {

@@ -143,7 +143,6 @@ type SpawnLink struct {
 	CreatedAt       int64  `json:"createdAt,omitempty"`
 	Status          string `json:"status,omitempty"`
 	WaitingApproval bool   `json:"waitingApproval,omitempty"`
-	LastReportAt    int64  `json:"lastReportAt,omitempty"`
 }
 
 // SpawnToolDetails 序列化写入 spawn_session 的 ToolResult.Details 与 card.updated 实时业务载荷。

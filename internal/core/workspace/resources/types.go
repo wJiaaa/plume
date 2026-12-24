@@ -15,6 +15,8 @@ const (
 	MaxLineChars = 2000
 	// MaxCharLimit 为供调用方参考的单次硬截断字符上限。
 	MaxCharLimit = 30_000
+	// MaxReadBytes 为单次资源读取的路由级硬体积上限（2 MiB），防止超大资源拖垮进程内存。
+	MaxReadBytes = 2 * 1024 * 1024
 
 	// SchemeScratch 为全局唯一可写的会话临时区资源协议。
 	SchemeScratch = "scratch"
@@ -22,6 +24,8 @@ const (
 	SchemeArtifact = "artifact"
 	// SchemeSession 为其它顶层会话转录只读协议。
 	SchemeSession = "session"
+	// SchemeMemory 为宿主保留的长期记忆只读协议名，禁止第三方插件抢注。
+	SchemeMemory = "memory"
 	// SchemePlugin 为第三方插件暴露资源的只读协议。
 	SchemePlugin = "plugin"
 	// SchemeSkill 为内置/工作区技能文档只读协议。
@@ -33,6 +37,8 @@ const (
 
 	// OriginSession 为 session:// 资源的标准外部来源标注。
 	OriginSession = "另一次会话的转录"
+	// OriginMemory 为 memory:// 资源的标准来源标注。
+	OriginMemory = "长期记忆"
 )
 
 var (
@@ -52,6 +58,12 @@ var (
 	ErrInvalidRange = errors.New("resources: invalid range")
 	// ErrOffsetOutOfRange 表示请求的起始行偏移超出了资源总行数。
 	ErrOffsetOutOfRange = errors.New("resources: offset out of range")
+	// ErrUnauthorized 表示调用方缺少有效会话身份、跨会话冒用作用域或请求了未获授协议。
+	ErrUnauthorized = errors.New("resources: unauthorized session access")
+	// ErrIsolatedContext 表示当前处于隔离上下文，禁止访问跨会话或个人敏感资源协议。
+	ErrIsolatedContext = errors.New("resources: scheme forbidden in isolated context")
+	// ErrSizeLimitExceeded 表示单次资源读取体积超过了硬上限。
+	ErrSizeLimitExceeded = errors.New("resources: read size exceeds limit")
 )
 
 // OriginArtifact 返回 artifact:// 资源的标准来源标注。
@@ -77,6 +89,14 @@ type Scope struct {
 	SessionID string
 	// ScratchDir 为可选会话临时目录覆写字段，供外部/自定义资源处理器定位会话临时区。
 	ScratchDir string
+	// Owner 为可选会话归属插件标识，供处理器核验跨插件资源归属边界。
+	Owner string
+	// RoleID 为可选会话绑定角色标识，供 memory://role 定位角色私有记忆作用域。
+	RoleID string
+	// ProjectCWD 为可选会话工作目录，供 memory://project 归属主仓项目记忆。
+	ProjectCWD string
+	// IsolatedContext 标识当前会话处于上下文隔离态，禁止访问跨会话与个人记忆协议。
+	IsolatedContext bool
 }
 
 // Entry 表示光写 scheme:// 列举返回的单个可发现条目。

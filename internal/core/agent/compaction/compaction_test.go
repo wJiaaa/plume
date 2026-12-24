@@ -506,14 +506,11 @@ func TestComputeContextUsageAfterIgnoresPreCompactionUsage(t *testing.T) {
 func TestEstimateContextSplitsToolsHookSectionsAndScalesMemoryFiles(t *testing.T) {
 	est := EstimateContext(BreakdownInput{
 		Sections: []SectionInput{
-			{ID: "identity", Category: "identity", Text: strings.Repeat("sys ", 100)},
-			{ID: "project_instructions", Category: "conventions", Text: strings.Repeat("rule ", 400)},
-			{
-				ID: "hook:plume.context",
-				Text: "<available_skills>\n" + strings.Repeat("skill ", 80) + "\n</available_skills>\n\n" +
-					"<memory>\n" + strings.Repeat("mem ", 60) + "\n</memory>",
-			},
-			{ID: "plugin:demo", Category: "plugin", Text: strings.Repeat("plug ", 40)},
+			{ID: "identity", Layer: "S1_persona_role", Category: "identity", Text: strings.Repeat("sys ", 100)},
+			{ID: "projectInstructions:0", Layer: "S2_workspace_project", Category: "conventions", Origin: "project_authorized", Text: strings.Repeat("rule ", 400)},
+			{ID: "skills", Layer: "S3_knowledge_index", Category: "skills", Origin: "plugin", Text: strings.Repeat("skill ", 80)},
+			{ID: "memory", Layer: "S3_knowledge_index", Category: "memory", Origin: "memory", Text: strings.Repeat("mem ", 60)},
+			{ID: "plugin:demo", Layer: "S3_knowledge_index", Category: "plugin", Origin: "plugin", Text: strings.Repeat("plug ", 40)},
 		},
 		MemoryFiles: []session.MemoryFileToken{
 			{Path: "/repo/AGENTS.md", Kind: "conventions", Chars: 2000, Tokens: 4600},

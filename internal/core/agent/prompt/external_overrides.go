@@ -58,21 +58,21 @@ func BuildExternalUserPrompt(in ExternalUserPromptInput) string {
 			var block strings.Builder
 			block.WriteString("<user_persona>\n")
 			if id != "" {
-				block.WriteString(id)
+				block.WriteString(EscapeBoundaryText(id))
 			}
 			if g != "" {
 				if id != "" {
 					block.WriteString("\n\n")
 				}
 				block.WriteString("Guidelines:\n")
-				block.WriteString(g)
+				block.WriteString(EscapeBoundaryText(g))
 			}
 			block.WriteString("\n</user_persona>")
 			parts = append(parts, block.String())
 		}
 	}
 	if custom := strings.TrimSpace(in.CustomInstructions); custom != "" {
-		parts = append(parts, "<global_user_instructions>\nUser's personal instructions:\n"+custom+"\n</global_user_instructions>")
+		parts = append(parts, "<plume:user-instructions>\nUser's personal instructions:\n"+EscapeBoundaryText(custom)+"\n</plume:user-instructions>")
 	}
 	if directive := ToneDirectiveForExternal(in.Tone); directive != "" {
 		parts = append(parts, directive)

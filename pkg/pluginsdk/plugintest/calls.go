@@ -2,6 +2,7 @@
 package plugintest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -94,8 +95,10 @@ func (h *Harness) Intercept(req pluginapi.HookInterceptRequest) (pluginapi.HookI
 	if req.SessionID == "" {
 		req.SessionID = h.sessionID
 	}
-	if len(req.Payload) == 0 {
+	if trimmed := bytes.TrimSpace(req.Payload); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		req.Payload = json.RawMessage(`{}`)
+	} else {
+		req.Payload = trimmed
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -107,7 +110,18 @@ func (h *Harness) Intercept(req pluginapi.HookInterceptRequest) (pluginapi.HookI
 	if err != nil {
 		return pluginapi.HookInterceptResponse{}, err
 	}
-	return pluginapi.DecodeHookInterceptResponse(respBody)
+	resp, err := pluginapi.DecodeHookInterceptResponse(respBody)
+	if err != nil {
+		return pluginapi.HookInterceptResponse{}, err
+	}
+	if req.Hook == pluginapi.InterceptModelContext {
+		if trimmed := bytes.TrimSpace(resp.Patch); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if _, err := pluginapi.DecodeModelContextPatch(trimmed); err != nil {
+				return pluginapi.HookInterceptResponse{}, err
+			}
+		}
+	}
+	return resp, nil
 }
 
 // ListCommands 查询插件动态命令列表（command.list）。
@@ -171,8 +185,10 @@ func (h *Harness) CallService(req pluginapi.ServiceCallRequest) (pluginapi.Servi
 	if req.SessionID == "" {
 		req.SessionID = h.sessionID
 	}
-	if len(req.Payload) == 0 {
+	if trimmed := bytes.TrimSpace(req.Payload); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		req.Payload = json.RawMessage(`{}`)
+	} else {
+		req.Payload = trimmed
 	}
 	body, err := json.Marshal(req)
 	if err != nil {

@@ -31,6 +31,14 @@ func TestCheckCanAutoSpawnFailClosed(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name: "turnCause human without authoritative canAutoSpawn still fails closed",
+			sessPayload: map[string]any{
+				"id": "sess-1", "title": "Origin", "isTopLevel": true,
+				"turnCause": "human",
+			},
+			wantErr: true,
+		},
+		{
 			name: "non-human peer cause fails closed",
 			sessPayload: map[string]any{
 				"id": "sess-1", "title": "Origin", "isTopLevel": true,

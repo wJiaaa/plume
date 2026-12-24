@@ -22,10 +22,10 @@ const (
 	// ToolSendMessage 向目标可见会话投递单向互通来信。
 	ToolSendMessage = "send_message"
 
-	// OriginSectionID 标识派生会话的静态来源指引段，参与首轮前缀冻结。
-	OriginSectionID = "sessions:origin"
-	// RosterSectionID 标识同源连通组的 Linked sessions 名册段，严禁携带动态运行态以保住 KV Prompt Cache。
-	RosterSectionID = "sessions:roster"
+	// OriginSectionID 标识派生会话的静态来源指引贡献键，参与 S3 稳定前缀缓存。
+	OriginSectionID = "sessions.origin"
+	// RosterSectionID 标识同源连通组的 Linked sessions 名册贡献键，严禁携带动态运行态以保住 KV Prompt Cache。
+	RosterSectionID = "sessions.roster"
 
 	// SendMessageCardSlotID 是发信回执卡片的宿主原生工具卡片槽位标识。
 	SendMessageCardSlotID = "send-message-card"
@@ -331,7 +331,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_12Range
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }

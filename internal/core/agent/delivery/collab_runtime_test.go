@@ -1,12 +1,16 @@
+// collab_runtime_test.go 验证 CauseTracker、LetterLedger、SpawnedReportTracker、ChildTaskTracker 与 CollabHub 的核心不变量与并发安全。
 package delivery
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"plume/internal/core/session"
 )
 
 type fakeTimer struct {
@@ -67,49 +71,66 @@ func (c *fakeClock) Advance(d time.Duration) {
 	}
 }
 
-func TestCauseTrackerPermissionsPromotionWaitingAndClear(t *testing.T) {
+func TestCauseTrackerBindingPromotionSnapshotAndStaleFinishGuard(t *testing.T) {
 	ct := NewCauseTracker()
 	if ct.CanAutoSpawn("s1") {
 		t.Fatal("未设置来源时不得允许自动派生")
 	}
 
-	for _, kind := range []TurnCauseKind{CauseSteward, CauseLaunch, CausePeer, CauseReport, CauseRuntime} {
-		ct.SetCause("s1", TurnCause{By: kind, SourceID: "src"})
+	// 空 By 归一化为 CauseRuntime，绝不默认放行 CauseHuman。
+	gotZero := ct.Begin("s1", "t0", TurnCause{})
+	if gotZero.By != CauseRuntime || ct.CanAutoSpawn("s1") {
+		t.Fatalf("零值 TurnCause 必须归一化为 CauseRuntime：got=%+v can=%v", gotZero, ct.CanAutoSpawn("s1"))
+	}
+
+	for _, kind := range []TurnCauseKind{CauseLaunch, CausePeer, CauseReport, CauseRuntime} {
+		ct.Begin("s1", "t-"+string(kind), TurnCause{By: kind, SourceID: "src", Chain: "c1"})
 		if ct.CanAutoSpawn("s1") {
 			t.Fatalf("来源 %s 不得允许自动派生", kind)
 		}
 	}
 
-	// 仅 CauseHuman 允许自动派生；PromoteHuman 在步间升格为 human。
-	ct.SetCause("s1", TurnCause{By: CausePeer, SourceID: "p1"})
-	ct.MarkWaitingOwnWork("s1")
+	// NoteRead 记录已读来信并按 LetterID 去重；PromoteHuman 仅升格因果并保留 turnID 与 ReadLetters。
+	ct.Begin("s1", "t-peer", TurnCause{By: CausePeer, SourceID: "p1", Chain: "c1"})
+	ct.NoteRead("s1",
+		session.RecordPeerLetter{LetterID: "L1", FromSessionID: "p1", FromLabel: "Alpha"},
+		session.RecordPeerLetter{LetterID: "L1", FromSessionID: "p1", FromLabel: "Alpha"},
+		session.RecordPeerLetter{LetterID: "L2", FromSessionID: "p2", FromLabel: "Beta"},
+	)
 	ct.PromoteHuman("s1")
 	if !ct.CanAutoSpawn("s1") {
 		t.Fatal("PromoteHuman 后应允许自动派生")
 	}
+	snap, ok := ct.CurrentSnapshot("s1")
+	if !ok || snap.TurnID != "t-peer" || !snap.Cause.IsHuman() || len(snap.ReadLetters) != 2 || !snap.HasReadFrom("p1") || !snap.HasReadFrom("p2") {
+		t.Fatalf("CurrentSnapshot 异常：ok=%v snap=%+v", ok, snap)
+	}
 
-	// 轮次结束后等待自有后台任务返回，收到 CausePeer 不得借用 CauseHuman 提权。
-	ct.FinishTurn("s1")
+	// 滞后旧 turnID 调 Finish 绝不得摘除当前新轮。
+	if _, staleOK := ct.Finish("s1", "t-old"); staleOK {
+		t.Fatal("不匹配的旧 turnID 不得摘除当前活跃轮次")
+	}
+	if !ct.CanAutoSpawn("s1") {
+		t.Fatal("被拒的旧 Finish 不得破坏当前活跃状态")
+	}
+
+	// 精确匹配 (s1, t-peer) 原子摘除并返回快照，随后空闲期间禁止自动派生。
+	popped, poppedOK := ct.Finish("s1", "t-peer")
+	if !poppedOK || popped.TurnID != "t-peer" || len(popped.ReadLetters) != 2 {
+		t.Fatalf("Finish 应原子返回完整快照：ok=%v snap=%+v", poppedOK, popped)
+	}
 	if ct.CanAutoSpawn("s1") {
-		t.Fatal("FinishTurn 空闲期间不得视为可自动派生")
+		t.Fatal("Finish 之后空闲期间不得视为可自动派生")
 	}
-	peerWake := ct.ConsumeForWake("s1", TurnCause{By: CausePeer, SourceID: "p2"})
-	if peerWake.By != CausePeer || ct.CanAutoSpawn("s1") {
-		t.Fatalf("同级来信唤醒不得继承 human 权限：got=%+v can=%v", peerWake, ct.CanAutoSpawn("s1"))
-	}
-
-	// 自有后台回报到达时沿用保存的 CauseHuman。
-	reportWake := ct.ConsumeForWake("s1", TurnCause{By: CauseReport})
-	if reportWake.By != CauseHuman || !ct.CanAutoSpawn("s1") {
-		t.Fatalf("自有后台任务返回应继承原 CauseHuman：got=%+v can=%v", reportWake, ct.CanAutoSpawn("s1"))
+	if _, againOK := ct.Finish("s1", "t-peer"); againOK {
+		t.Fatal("同一轮次重复 Finish 必须幂等返回 false")
 	}
 
-	// 模拟重启/Clear 丢失记录：绝不回退为 human。
-	ct.MarkWaitingOwnWork("s1")
+	// Clear 之后绝不回退为 human。
+	ct.Begin("s1", "t-human", TurnCause{By: CauseHuman})
 	ct.Clear("s1")
-	afterRestart := ct.ConsumeForWake("s1", TurnCause{})
-	if afterRestart.By != CauseRuntime || ct.CanAutoSpawn("s1") {
-		t.Fatalf("Clear 后恢复不得视为 human：got=%+v", afterRestart)
+	if ct.CanAutoSpawn("s1") {
+		t.Fatal("Clear 后不得视为 CauseHuman")
 	}
 }
 
@@ -170,10 +191,25 @@ func TestLetterLedgerLifecycleAndEvictionCap(t *testing.T) {
 	}
 }
 
-func TestSpawnedReportsFormattingWakeRulesLingerAndSiblings(t *testing.T) {
+func TestSpawnedReportsFormattingWakeRulesAndApprovalProbeSiblings(t *testing.T) {
 	clk := newFakeClock(time.Date(2026, 12, 5, 11, 0, 0, 0, time.UTC))
+	waiting := map[string]bool{}
+	var waitMu sync.Mutex
 	tr := NewSpawnedReportTracker()
 	tr.SetClock(clk.Now)
+	tr.SetAfterFunc(clk.AfterFunc)
+	tr.SetApprovalProbe(func(_ context.Context, ids []string) map[string]bool {
+		waitMu.Lock()
+		defer waitMu.Unlock()
+		out := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			if waiting[id] {
+				out[id] = true
+			}
+		}
+		return out
+	})
+	defer tr.Close()
 
 	// Unicode 400 字符截断并包入 <session-report>。
 	longZH := strings.Repeat("测", ReportMaxChars+50)
@@ -203,56 +239,39 @@ func TestSpawnedReportsFormattingWakeRulesLingerAndSiblings(t *testing.T) {
 		t.Fatal("人类直接在派生会话发话且未读来处信时不得唤醒来源")
 	}
 
-	// Linger：本轮未归子任务暂挂，等 Bus 空闲后静默补交且 Wake 强制为 false。
-	bus := NewBus()
-	endTurn := bus.BeginTurn("child-1")
-	deliveredCh := make(chan LingeringReport, 1)
-	tr.LingerUntilIdle(bus, LingeringReport{
-		OriginID:  "origin-1",
-		SpawnedID: "child-1",
-		Title:     "后台构建",
-		Body:      "构建完成",
-		Wake:      true, // 应被强制覆写为 false
-	}, func(rep LingeringReport) {
-		deliveredCh <- rep
-	})
-	if !tr.HasLinger("child-1") {
-		t.Fatal("运行中应暂挂 Linger 报告")
-	}
-	endTurn()
-	select {
-	case rep := <-deliveredCh:
-		if rep.Wake || rep.Body != "构建完成" {
-			t.Fatalf("Linger 空闲补交必须 Wake=false 且保留正文：%+v", rep)
-		}
-	default:
-		t.Fatal("EndTurn 后应同步触发 Linger 补交回调")
-	}
-
-	// 兄弟聚批等待状态、卡审批点名尾注与 SpawnedWaitMax 超时。
+	// 兄弟聚批等待状态、实时 ApprovalProbe 判定与 SpawnedWaitMax 超时。
+	ctx := context.Background()
 	tr.RegisterSibling("origin-1", "sib-a", "前端构建")
 	tr.RegisterSibling("origin-1", "sib-b", "接口联调")
 	tr.RegisterSibling("origin-1", "sib-c", "数据库迁移")
 
-	st1 := tr.MarkSiblingFinished("sib-a")
-	if !st1.ShouldWait || len(st1.Active) != 2 || st1.ApprovalTail != "" {
+	st1 := tr.MarkSiblingFinished(ctx, "sib-a")
+	if !st1.ShouldWait || len(st1.Active) != 2 || len(st1.WaitingApproval) != 0 {
 		t.Fatalf("尚有 2 个活跃兄弟时应继续等待聚批：%+v", st1)
 	}
 
-	tr.SetSiblingWaitingApproval("sib-b", true)
-	tr.SetSiblingWaitingApproval("sib-c", true)
-	st2 := tr.SiblingWaitState("origin-1")
-	if st2.ShouldWait || !strings.Contains(st2.ApprovalTail, "接口联调") || !strings.Contains(st2.ApprovalTail, "数据库迁移") {
-		t.Fatalf("剩余兄弟全卡审批时不得阻塞，且应输出点名尾注：%+v", st2)
+	waitMu.Lock()
+	waiting["sib-b"] = true
+	waiting["sib-c"] = true
+	waitMu.Unlock()
+	st2 := tr.SiblingWaitState(ctx, "origin-1")
+	if st2.ShouldWait || len(st2.WaitingApproval) != 2 {
+		t.Fatalf("剩余兄弟全卡审批时不得阻塞：%+v", st2)
+	}
+	tail := FormatReportTail(waitingLabelsFromStatus(st2))
+	if !strings.Contains(tail, "接口联调") || !strings.Contains(tail, "数据库迁移") || !strings.Contains(tail, "不要停它") {
+		t.Fatalf("FormatReportTail 应点名卡审兄弟并包含禁干涉指令：%q", tail)
 	}
 
 	// 解除 sib-b 审批后推进 60s 触发 SpawnedWaitMax 超时放行。
-	tr.SetSiblingWaitingApproval("sib-b", false)
-	if !tr.SiblingWaitState("origin-1").ShouldWait {
+	waitMu.Lock()
+	waiting["sib-b"] = false
+	waitMu.Unlock()
+	if !tr.SiblingWaitState(ctx, "origin-1").ShouldWait {
 		t.Fatal("sib-b 恢复活跃且未超时前应继续等待")
 	}
 	clk.Advance(SpawnedWaitMax)
-	stTimeout := tr.SiblingWaitState("origin-1")
+	stTimeout := tr.SiblingWaitState(ctx, "origin-1")
 	if !stTimeout.TimedOut || stTimeout.ShouldWait {
 		t.Fatalf("超过 SpawnedWaitMax(60s) 后应超时不再等待：%+v", stTimeout)
 	}
@@ -305,18 +324,19 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 	clk := newFakeClock(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))
 	ledger := NewLetterLedger()
 	ledger.SetClock(clk.Now)
+	causes := NewCauseTracker()
 
 	var (
 		mu        sync.Mutex
 		wakes     []ReadyKind
 		limitHits int
-		closedIDs []string
 	)
 	hub := NewCollabHub(CollabHubOptions{
 		Window:    BackgroundCoalesceWindow,
 		Clock:     clk.Now,
 		AfterFunc: clk.AfterFunc,
 		Ledger:    ledger,
+		Causes:    causes,
 		OnWake: func(_ string, kind ReadyKind) {
 			mu.Lock()
 			wakes = append(wakes, kind)
@@ -327,17 +347,12 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 			limitHits++
 			mu.Unlock()
 		},
-		OnLetterClosed: func(_ string, ls []PeerLetter) {
-			mu.Lock()
-			for _, l := range ls {
-				closedIDs = append(closedIDs, l.ID)
-			}
-			mu.Unlock()
-		},
 	})
 	defer hub.Close()
 
-	// 1. 三档优先级 400ms 聚批：按 Spawned -> Letter -> Other 逆序入队，消费时按 Other > Letter > Spawned 排序。
+	// 1. 三档优先级 400ms 聚批：按 Spawned -> Letter -> Other 逆序入队，Claim 时按 Other > Letter > Spawned 排序；
+	// Claim 绝不提前标 LetterRead，仅 Ack 后标 LetterRead 并记入 CauseTracker.NoteRead。
+	causes.Begin("s1", "turn-1", TurnCause{By: CauseHuman})
 	hub.EnqueueSpawnedReport(SpawnedReportItem{ID: "sp1", OriginID: "s1", SpawnedID: "child-sp", Title: "研究", Body: "结论", Wake: true})
 	l0 := PeerLetter{ID: "L0", FromSessionID: "peer1", FromLabel: "Peer1", ToSessionID: "s1", Text: "请同步"}
 	ledger.Record(l0, LetterQueued)
@@ -349,7 +364,7 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 		t.Fatal("400ms 窗口未到前不应刷出聚批")
 	}
 	clk.Advance(1 * time.Millisecond)
-	batch, ok := hub.ConsumeBoundary("s1", false, nil, false)
+	batch, ok := hub.Claim("s1", ClaimStep, "auto")
 	if !ok || len(batch.Items) != 3 {
 		t.Fatalf("应一次性聚批 3 条项：ok=%v len=%d", ok, len(batch.Items))
 	}
@@ -359,8 +374,15 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 	if !strings.Contains(batch.Text, DeliveredHeader) || !strings.Contains(batch.Text, PeerLetterLead) {
 		t.Fatalf("合成批次应同时携带 DeliveredHeader 与 PeerLetterLead：%q", batch.Text)
 	}
+	if rec, _ := ledger.Get("L0"); rec.Fate != LetterQueued {
+		t.Fatalf("Claim 未 Ack 前账本必须仍为 LetterQueued，got=%s", rec.Fate)
+	}
+	hub.Ack(batch)
 	if rec, _ := ledger.Get("L0"); rec.Fate != LetterRead {
-		t.Fatalf("已消费来信在账本中应更新为 LetterRead，got=%s", rec.Fate)
+		t.Fatalf("Ack 后账本应更新为 LetterRead，got=%s", rec.Fate)
+	}
+	if snap, _ := causes.CurrentSnapshot("s1"); !snap.HasReadFrom("peer1") {
+		t.Fatalf("Ack 后 CauseTracker 应记录已读 peer1：%+v", snap)
 	}
 
 	// 2. 10 -> 11 自动唤醒熔断，且仅触发一次 OnAutoWakeLimitHit；ReadyOther 无视上限；人类介入后清零。
@@ -369,12 +391,11 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 		ledger.Record(ltr, LetterQueued)
 		hub.EnqueueLetter(ltr)
 		clk.Advance(BackgroundCoalesceWindow)
-		if _, consumed := hub.ConsumeBoundary("s1", true, nil, false); !consumed {
+		claimed, consumed := hub.Claim("s1", ClaimWake, "auto")
+		if !consumed {
 			t.Fatalf("第 %d 轮自动唤醒应成功", i)
 		}
-	}
-	if hub.AutoWakeCount("s1") != AutoWakeLimit {
-		t.Fatalf("连续自动唤醒计数应为 %d，got=%d", AutoWakeLimit, hub.AutoWakeCount("s1"))
+		hub.Ack(claimed)
 	}
 
 	// 第 11、12 轮强行进 held，且 OnAutoWakeLimitHit 只触发 1 次。
@@ -384,8 +405,8 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 		hub.EnqueueLetter(ltr)
 		clk.Advance(BackgroundCoalesceWindow)
 	}
-	if hub.HeldCount("s1") != 2 || hub.ReadyCount("s1") != 0 {
-		t.Fatalf("第 11/12 轮来信应全部进入 held：held=%d ready=%d", hub.HeldCount("s1"), hub.ReadyCount("s1"))
+	if hub.ReadyCount("s1") != 0 {
+		t.Fatalf("第 11/12 轮来信应全部进入 held 而非 ready：ready=%d", hub.ReadyCount("s1"))
 	}
 	mu.Lock()
 	hits := limitHits
@@ -393,27 +414,28 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 	if hits != 1 {
 		t.Fatalf("触达自动唤醒上限后应仅发 1 次通知，got=%d", hits)
 	}
-	if rec, _ := ledger.Get("auto-11"); rec.Fate != LetterHeld {
-		t.Fatalf("被限流暂存的来信状态应为 LetterHeld，got=%s", rec.Fate)
+	if rec, _ := ledger.Get("auto-11"); rec.Fate != LetterHeld || rec.Reason != "auto_wake_limit" {
+		t.Fatalf("被限流暂存的来信状态应为 LetterHeld(auto_wake_limit)，got=%+v", rec)
 	}
 
 	// ReadyOther 无视自动唤醒上限，照常唤醒并消费。
 	hub.EnqueueReport(ReportItem{ID: "r-own", SessionID: "s1", ChildID: "sub2", Summary: "自有子任务完成"})
 	clk.Advance(BackgroundCoalesceWindow)
-	ownBatch, ok := hub.ConsumeBoundary("s1", true, nil, false)
+	ownBatch, ok := hub.Claim("s1", ClaimTurnEnd, "auto")
 	if !ok || !ownBatch.HasOther || ownBatch.HasLetter {
 		t.Fatalf("ReadyOther 应绕过自动唤醒上限正常消费：ok=%v batch=%+v", ok, ownBatch)
 	}
 
-	// 人类发消息清零计数后恢复自动唤醒。
+	// 人类发消息清零计数后，轮首 ClaimTurnStart 取出 held，后续自动唤醒恢复。
 	hub.RecordHumanTurn("s1")
-	if hub.AutoWakeCount("s1") != 0 {
-		t.Fatalf("RecordHumanTurn 后计数应清零，got=%d", hub.AutoWakeCount("s1"))
+	heldBatch, ok := hub.Claim("s1", ClaimTurnStart, "auto")
+	if !ok || len(heldBatch.Items) != 2 {
+		t.Fatalf("ClaimTurnStart 应取出全部 2 条 held 来信：ok=%v len=%d", ok, len(heldBatch.Items))
 	}
-	hub.DrainHeld("s1")
+	hub.Ack(heldBatch)
 	hub.EnqueueLetter(PeerLetter{ID: "after-human", FromSessionID: "peer1", ToSessionID: "s1", Text: "resume"})
 	clk.Advance(BackgroundCoalesceWindow)
-	if _, ok := hub.ConsumeBoundary("s1", true, nil, false); !ok {
+	if _, ok := hub.Claim("s1", ClaimWake, "auto"); !ok {
 		t.Fatal("人类清零后自动唤醒应恢复")
 	}
 
@@ -425,96 +447,19 @@ func TestCollabHubCoalescePriorityAutoWakeLimitAndCancelModes(t *testing.T) {
 	hub.EnqueueSpawnedReport(SpawnedReportItem{ID: "sp-keep", OriginID: "s2", SpawnedID: "c-sp", Title: "保留", Body: "不丢", Wake: true})
 
 	hub.SetStopped("s2", true)
-	if hub.HeldCount("s2") != 2 || hub.ReadyCount("s2") != 0 {
-		t.Fatalf("CancelStopped 应丢弃 ReadyOther 并保留来信与派生汇报至 held：held=%d ready=%d", hub.HeldCount("s2"), hub.ReadyCount("s2"))
+	if hub.ReadyCount("s2") != 0 {
+		t.Fatalf("CancelStopped 后 ready 应归零，got=%d", hub.ReadyCount("s2"))
 	}
 	if rec, _ := ledger.Get("L-stop"); rec.Fate != LetterHeld {
 		t.Fatalf("停止保信后账本应更新为 LetterHeld，got=%s", rec.Fate)
 	}
 
 	hub.CancelSession("s2", CancelClosed)
-	if hub.HeldCount("s2") != 0 {
-		t.Fatalf("CancelClosed 应清空 held，got=%d", hub.HeldCount("s2"))
+	if _, stillHas := hub.Claim("s2", ClaimTurnStart, "auto"); stillHas {
+		t.Fatal("CancelClosed 后不应残留任何 held 项")
 	}
 	if rec, _ := ledger.Get("L-stop"); rec.Fate != LetterClosed {
 		t.Fatalf("CancelClosed 应将未读信结清为 LetterClosed，got=%s", rec.Fate)
-	}
-	mu.Lock()
-	gotClosed := append([]string(nil), closedIDs...)
-	mu.Unlock()
-	if len(gotClosed) != 1 || gotClosed[0] != "L-stop" {
-		t.Fatalf("OnLetterClosed 应收到 L-stop，got=%v", gotClosed)
-	}
-}
-
-func TestCollabHubConsumeBoundaryRevalidationAndAbortRestore(t *testing.T) {
-	clk := newFakeClock(time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC))
-	ledger := NewLetterLedger()
-	hub := NewCollabHub(CollabHubOptions{
-		Window:    BackgroundCoalesceWindow,
-		Clock:     clk.Now,
-		AfterFunc: clk.AfterFunc,
-		Ledger:    ledger,
-	})
-	defer hub.Close()
-
-	// 场景 A：validate 钩子剔除 1 项 + 钩子执行期间并发 InvalidateItem 作废另 1 项 -> 二次校验仅放行有效项。
-	lKeep := PeerLetter{ID: "L-keep", FromSessionID: "p", ToSessionID: "s1", Text: "valid"}
-	lVoid := PeerLetter{ID: "L-void", FromSessionID: "p", ToSessionID: "s1", Text: "invalidated mid-hook"}
-	ledger.Record(lKeep, LetterQueued)
-	ledger.Record(lVoid, LetterQueued)
-	hub.EnqueueReport(ReportItem{ID: "r-pruned", SessionID: "s1", ChildID: "c1", Summary: "hook drops me"})
-	hub.EnqueueLetter(lKeep)
-	hub.EnqueueLetter(lVoid)
-	clk.Advance(BackgroundCoalesceWindow)
-
-	batch, ok := hub.ConsumeBoundary("s1", false, func(b Batch) Batch {
-		// 模拟钩子剔除 r-pruned，同时外部并发作废 L-void。
-		hub.InvalidateItem("s1", "L-void")
-		var kept []ReadyItem
-		for _, it := range b.Items {
-			if it.Kind != ReadyOther {
-				kept = append(kept, it)
-			}
-		}
-		b.Items = kept
-		return b
-	}, true)
-	if !ok || len(batch.Items) != 1 || batch.Items[0].Letter.ID != "L-keep" {
-		t.Fatalf("二次校验应仅保留 L-keep：ok=%v batch=%+v", ok, batch)
-	}
-	if strings.Contains(batch.Text, DeliveredHeader) || !strings.Contains(batch.Text, PeerLetterLead) {
-		t.Fatalf("剔除 ReadyOther 后应重建抬头，仅保留 PeerLetterLead：%q", batch.Text)
-	}
-
-	// 场景 B：本轮后续中止时调用 RestoreHeld 放回 held，零丢信。
-	hub.RestoreHeld("s1", batch)
-	if hub.HeldCount("s1") != 1 {
-		t.Fatalf("RestoreHeld 后 held 计数应为 1，got=%d", hub.HeldCount("s1"))
-	}
-	if rec, _ := ledger.Get("L-keep"); rec.Fate != LetterHeld {
-		t.Fatalf("RestoreHeld 后账本应回退为 LetterHeld，got=%s", rec.Fate)
-	}
-	drained := hub.DrainHeld("s1")
-	if len(drained.Items) != 1 || drained.Items[0].Letter.ID != "L-keep" {
-		t.Fatalf("DrainHeld 应完整取回 L-keep：%+v", drained)
-	}
-
-	// 场景 C：validate 钩子执行期间会话被停止，onAbortRestore=true 自动保信回 held。
-	lMidStop := PeerLetter{ID: "L-midstop", FromSessionID: "p", ToSessionID: "s3", Text: "do not lose"}
-	ledger.Record(lMidStop, LetterQueued)
-	hub.EnqueueReport(ReportItem{ID: "r-midstop", SessionID: "s3", ChildID: "c3", Summary: "drop on stop"})
-	hub.EnqueueLetter(lMidStop)
-	clk.Advance(BackgroundCoalesceWindow)
-
-	if _, ok := hub.ConsumeBoundary("s3", true, func(b Batch) Batch {
-		hub.SetStopped("s3", true)
-		return b
-	}, true); ok {
-		t.Fatal("钩子期间会话停止时 ConsumeBoundary 应返回 false")
-	}
-	if hub.HeldCount("s3") != 1 {
-		t.Fatalf("钩子期间停止且 onAbortRestore=true 应将 L-midstop 保回 held 并丢弃 ReadyOther，got held=%d", hub.HeldCount("s3"))
 	}
 }
 
@@ -524,11 +469,15 @@ func TestCollabRuntimeConcurrentSafety(t *testing.T) {
 	causes := NewCauseTracker()
 	tasks := NewChildTaskTracker()
 	reports := NewSpawnedReportTracker()
+	reports.SetClock(clk.Now)
+	reports.SetAfterFunc(clk.AfterFunc)
+	defer reports.Close()
 	hub := NewCollabHub(CollabHubOptions{
 		Window:    BackgroundCoalesceWindow,
 		Clock:     clk.Now,
 		AfterFunc: clk.AfterFunc,
 		Ledger:    ledger,
+		Causes:    causes,
 	})
 	defer hub.Close()
 
@@ -539,9 +488,10 @@ func TestCollabRuntimeConcurrentSafety(t *testing.T) {
 			defer wg.Done()
 			sid := fmt.Sprintf("sess-%d", id%3)
 			for i := 0; i < 20; i++ {
-				causes.SetCause(sid, TurnCause{By: CauseHuman})
-				causes.MarkWaitingOwnWork(sid)
-				causes.ConsumeForWake(sid, TurnCause{By: CauseReport})
+				turnID := fmt.Sprintf("turn-%d-%d", id, i)
+				causes.Begin(sid, turnID, TurnCause{By: CauseHuman})
+				causes.NoteRead(sid, session.RecordPeerLetter{LetterID: fmt.Sprintf("ltr-%d-%d", id, i), FromSessionID: "other"})
+				_, _ = causes.CurrentSnapshot(sid)
 
 				tid := fmt.Sprintf("task-%d-%d", id, i)
 				tasks.Enqueue(ChildTask{ID: tid, ParentID: sid, ChildID: "c", Title: "work"})
@@ -553,12 +503,15 @@ func TestCollabRuntimeConcurrentSafety(t *testing.T) {
 				ledger.Record(ltr, LetterQueued)
 				hub.EnqueueLetter(ltr)
 				reports.RegisterSibling(sid, tid, tid)
-				reports.MarkSiblingFinished(tid)
+				_ = reports.MarkSiblingFinished(context.Background(), tid)
 				clk.Advance(BackgroundCoalesceWindow)
-				if b, ok := hub.ConsumeBoundary(sid, false, nil, true); ok {
-					hub.RestoreHeld(sid, b)
+				if b, ok := hub.Claim(sid, ClaimStep, "auto"); ok {
+					hub.Restore(b, true, "turn_aborted")
 				}
-				hub.DrainHeld(sid)
+				if b, ok := hub.Claim(sid, ClaimTurnStart, "auto"); ok {
+					hub.Ack(b)
+				}
+				_, _ = causes.Finish(sid, turnID)
 			}
 		}(g)
 	}

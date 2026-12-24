@@ -230,3 +230,183 @@ func TestPluginTurnEngineTelemetryDisabledShortCircuitAndTerminalStatuses(t *tes
 		t.Fatalf("expected StatusInterrupted lifecycle end for cancelled turn, got %+v", obs.Snapshot())
 	}
 }
+
+type storeBackedEngineObserver struct {
+	store *session.Store
+}
+
+func (o *storeBackedEngineObserver) Enabled() bool { return o != nil && o.store != nil }
+
+func (o *storeBackedEngineObserver) Record(ev telemetry.Event) {
+	if !o.Enabled() {
+		return
+	}
+	var usage *session.TraceUsage
+	if ev.Usage != nil {
+		usage = &session.TraceUsage{
+			Input:      ev.Usage.Input,
+			Output:     ev.Usage.Output,
+			CacheRead:  ev.Usage.CacheRead,
+			CacheWrite: ev.Usage.CacheWrite,
+			CostUSD:    ev.Usage.CostUSD,
+		}
+	}
+	var reqMeta *session.TraceRequestMeta
+	if ev.Request != nil {
+		reqMeta = &session.TraceRequestMeta{
+			MessageCount: ev.Request.MessageCount,
+			ToolCount:    ev.Request.ToolCount,
+			ToolNames:    append([]string(nil), ev.Request.ToolNames...),
+			StopReason:   ev.Request.StopReason,
+		}
+	}
+	_, _, _ = o.store.AppendTraceEvent(context.Background(), session.TraceEvent{
+		SessionID:  ev.SessionID,
+		EngineID:   ev.EngineID,
+		At:         ev.At,
+		Turn:       ev.Turn,
+		RecordSeq:  ev.RecordSeq,
+		Source:     string(ev.Source),
+		Status:     string(ev.Status),
+		Summary:    ev.Summary,
+		Detail:     ev.Detail,
+		Input:      ev.Input,
+		ToolName:   ev.ToolName,
+		CallID:     ev.CallID,
+		RequestID:  ev.RequestID,
+		Provider:   ev.Provider,
+		Model:      ev.Model,
+		StartedAt:  ev.StartedAt,
+		FinishedAt: ev.FinishedAt,
+		DurationMs: ev.DurationMs,
+		Usage:      usage,
+		Request:    reqMeta,
+	})
+}
+
+func (o *storeBackedEngineObserver) RecordHookTrace(string, string, string, telemetry.HookTrace) {}
+
+func TestPluginTurnEngineTelemetryProviderUnknownWithoutCacheMetrics(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	t.Run("external cli without cache metrics persists provider_unknown", func(t *testing.T) {
+		sess, err := store.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runner := newTestRunner()
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "answer without cache metrics"})
+			return pluginapi.EngineTurnResult{
+				StopReason:   "done",
+				InputTokens:  2500,
+				OutputTokens: 300,
+			}, nil
+		}
+		eng := NewPluginTurnEngine(PluginEngineConfig{
+			Runner:  runner,
+			AgentID: "eng-a",
+			Model:   ModelSpec{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "cli-nocache"},
+			Deps:    Deps{Store: store, Telemetry: &storeBackedEngineObserver{store: store}},
+		})
+		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{
+			SessionID: sess.ID,
+			TurnID:    "turn-nocache-1",
+			Text:      "inspect workspace",
+			Scope:     workspace.Scope{CWD: t.TempDir()},
+		}, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("RunTurn failed: %v", err)
+		}
+
+		raw, err := store.ListRawTraceEvents(ctx, sess.ID)
+		if err != nil {
+			t.Fatalf("ListRawTraceEvents: %v", err)
+		}
+		var reqEv *session.TraceEvent
+		for i := range raw {
+			if raw[i].Source == "request" {
+				reqEv = &raw[i]
+			}
+		}
+		if reqEv == nil || reqEv.Attribution == nil {
+			t.Fatalf("expected persisted request event with Attribution, got %+v", raw)
+		}
+		if reqEv.Input != "" {
+			t.Fatalf("hydrated request trace event must clear raw envelope Input, got %q", reqEv.Input)
+		}
+		if reqEv.Attribution.Cause != session.AttrCauseProviderUnknown || reqEv.Attribution.CacheMetricsAvailable {
+			t.Fatalf("external CLI without cache metrics must report provider_unknown: %+v", reqEv.Attribution)
+		}
+	})
+
+	t.Run("external cli with cache metrics marks unattributed later miss as provider_unknown", func(t *testing.T) {
+		sess, err := store.Create(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn := 0
+		runner := newTestRunner()
+		runner.onRun = func(_ context.Context, _ string, _ pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+			turn++
+			emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "cli reply"})
+			if turn == 1 {
+				return pluginapi.EngineTurnResult{
+					StopReason:       "done",
+					InputTokens:      1000,
+					OutputTokens:     200,
+					CacheReadTokens:  600,
+					CacheWriteTokens: 200,
+				}, nil
+			}
+			return pluginapi.EngineTurnResult{
+				StopReason:       "done",
+				InputTokens:      2500,
+				OutputTokens:     200,
+				CacheReadTokens:  0,
+				CacheWriteTokens: 300,
+			}, nil
+		}
+		eng := NewPluginTurnEngine(PluginEngineConfig{
+			Runner:  runner,
+			AgentID: "eng-a",
+			Model:   ModelSpec{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "cli-cached"},
+			Deps:    Deps{Store: store, Telemetry: &storeBackedEngineObserver{store: store}},
+		})
+		cwd := t.TempDir()
+		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{
+			SessionID: sess.ID, TurnID: "turn-cache-1", Text: "turn one", Scope: workspace.Scope{CWD: cwd},
+		}, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("turn 1 failed: %v", err)
+		}
+		if _, err := eng.RunTurn(ctx, nil, agent.TurnRequest{
+			SessionID: sess.ID, TurnID: "turn-cache-2", Text: "turn two", Scope: workspace.Scope{CWD: cwd},
+		}, agent.TurnCallbacks{}); err != nil {
+			t.Fatalf("turn 2 failed: %v", err)
+		}
+
+		raw, err := store.ListRawTraceEvents(ctx, sess.ID)
+		if err != nil {
+			t.Fatalf("ListRawTraceEvents: %v", err)
+		}
+		var reqs []session.TraceEvent
+		for _, ev := range raw {
+			if ev.Source == "request" {
+				reqs = append(reqs, ev)
+			}
+		}
+		if len(reqs) != 2 {
+			t.Fatalf("expected 2 request trace events, got %d", len(reqs))
+		}
+		if reqs[0].Attribution == nil || !reqs[0].Attribution.CacheMetricsAvailable || reqs[0].Attribution.Cause != "" {
+			t.Fatalf("turn 1 with cache hit should have CacheMetricsAvailable=true and empty Cause, got %+v", reqs[0].Attribution)
+		}
+		if reqs[1].Attribution == nil || !reqs[1].Attribution.CacheMetricsAvailable || reqs[1].Attribution.Cause != session.AttrCauseProviderUnknown || reqs[1].Attribution.MissTokens != 2500 {
+			t.Fatalf("turn 2 external CLI unattributed miss should report provider_unknown + MissTokens=2500, got %+v", reqs[1].Attribution)
+		}
+	})
+}

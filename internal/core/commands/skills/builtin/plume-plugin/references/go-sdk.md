@@ -1,11 +1,11 @@
-# Go 原生二进制轨道（`runtime: "native-bin"` + `pkg/pluginsdk` v2.12）完整参考
+# Go 原生二进制轨道（`runtime: "native-bin"` + `pkg/pluginsdk` v2.13）完整参考
 
 ## 1. 纯标准库契约子模块 `github.com/wJiaaa/plume/pkg`
 
 - Go 最低版本 `1.22.0`，**零第三方依赖、零 cgo、零图形库**；
 - 构建与测试时一律显式指定 `GOWORK=off` 和 `CGO_ENABLED=0`：
-  - `pkg/pluginapi`：Manifest v2 严格解析、JSON Schema 校验、**38** 个 `Op`、**18** 个 `Code`、**61** 个 `Capability`、**10** 个会话级 `EventHook`、**5** 个定向 `HostCallback`、**14** 个 `TelemetrySource`、强类型 `SessionLiveFrame` 与单行 LF-JSON 帧编解码（协议版本 **`V2_12Range`** `[2.12, 2.12]`）；
-  - `pkg/pluginsdk`：四通道并发 `Server`（`pluginsdk.New`，默认 `V2_12Range`）、双向取消与类型化 `ToolRun` / `Host` 客户端；
+  - `pkg/pluginapi`：Manifest v2 严格解析（含声明式 `RoleDecl`）、JSON Schema 校验、**38** 个 `Op`、**18** 个 `Code`、**61** 个 `Capability`、**10** 个会话级 `EventHook`、**5** 个定向 `HostCallback`、**14** 个 `TelemetrySource`、强类型 `SessionLiveFrame`、最小视图/命名空间补丁 `ModelContextView`/`ModelContextPatch` 与单行 LF-JSON 帧编解码（协议版本 **`V2_13Range`** `[2.13, 2.13]`）；
+  - `pkg/pluginsdk`：四通道并发 `Server`（`pluginsdk.New`，默认 `V2_13Range`）、双向取消与类型化 `ToolRun` / `Host` 客户端；
   - `pkg/pluginsdk/plugintest`：基于 `io.Pipe` 直连真实线协议的纯内存假宿主 `Harness`（含 `InvokeHostCallback`、`EmitHook`、`EmitSessionLive`）；
   - `pkg/uischema`：原生轻槽位声明式文档树（16 个轻槽位、13 种轻量节点、64 KiB 单一预算）、`ToolLineRule` 与 `HostAction` 校验。
 
@@ -28,7 +28,7 @@ func main() {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.hello-go",
 		Version: "0.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	schema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"path":{"type":"string"}},"required":["path"]}`)
 	if err := srv.Tool("inspect_file", schema, func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
@@ -122,7 +122,7 @@ func TestInspectFileAndEvents(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.hello-go",
 		Version: "0.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	// 注册工具、回调、钩子与实时观察后使用 plugintest.New 直连真实线协议：
 	h := plugintest.New(t, srv,

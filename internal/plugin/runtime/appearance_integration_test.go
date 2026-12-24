@@ -49,7 +49,7 @@ func main() {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.v25appearance",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 
 	_ = srv.Tool("probe", json.RawMessage(` + "`" + `{"type":"object","properties":{"op":{"type":"string"},"gesture":{"type":"string"},"assetPath":{"type":"string"},"targetLen":{"type":"integer"},"slot":{"type":"string"},"surfaceId":{"type":"string"},"slotId":{"type":"string"},"rev":{"type":"integer"}}}` + "`" + `), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
@@ -261,7 +261,7 @@ func TestV25ExternalNativeBinAppearanceEndToEnd(t *testing.T) {
 		ID:              "com.example.v25appearance",
 		Version:         "1.0.0",
 		DisplayName:     "V25 Appearance E2E",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{

@@ -194,6 +194,23 @@ func TestBridgeExplicitEmptyAllowToolsAndDirectBeforeToolBlock(t *testing.T) {
 	if beforeHookCalled {
 		t.Fatal("BeforeTool hook must NOT execute for a tool excluded by HasStepToolLimit")
 	}
+
+	// 3. 基础 SessionToolFilter（如 RolePolicyStore 严格空 ToolAllowlist=[]）同样在 BindTurn 与 tools/call 零暴露、零放行。
+	denyAllFilterSrv := NewServer(ServerConfig{
+		Registry:          reg,
+		SessionToolFilter: func() agent.SessionToolFilter { return func(string, agent.Tool) bool { return false } },
+	})
+	defer func() { _ = denyAllFilterSrv.Close(context.Background()) }()
+	if _, hasAny, bindErr := denyAllFilterSrv.BindTurn(TurnBinding{
+		SessionID:   "s-role-empty",
+		TurnID:      "t-role-empty-1",
+		PluginID:    "vendor.engine",
+		InstanceGen: 1,
+		NativeTools: []string{},
+		IsTopLevel:  false,
+	}); bindErr != nil || hasAny {
+		t.Fatalf("strict empty session role filter must expose zero tools: hasAny=%v err=%v", hasAny, bindErr)
+	}
 }
 
 func containsString(list []string, target string) bool {

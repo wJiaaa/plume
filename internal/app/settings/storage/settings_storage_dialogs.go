@@ -127,7 +127,7 @@ func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
 	a.app.Signals.Notify(kit.DomainSettings)
 	cancelIDs := append([]string(nil), copied...)
 	for _, item := range a.app.Sessions {
-		if !selectedSet[item.ID] && (selectedSet[item.ParentSessionID] || (item.IsSubsession() && selectedSet[item.ParentID()])) {
+		if !selectedSet[item.ID] && (selectedSet[item.ParentSessionID] || (item.IsChild() && selectedSet[item.ParentID()])) {
 			cancelIDs = append(cancelIDs, item.ID)
 		}
 	}

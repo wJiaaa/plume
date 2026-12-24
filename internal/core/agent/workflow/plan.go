@@ -1,4 +1,4 @@
-// plan.go 实现只读计划模式提示词、祖先只读继承、计划落盘、新会话交接与压缩摘要 <approved-plan> 保留。
+// plan.go 实现祖先只读继承、计划落盘、新会话交接与压缩摘要 <approved-plan> 保留。
 package workflow
 
 import (
@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/storage/atomicfile"
 )
 
@@ -90,31 +91,6 @@ type PlanHandoffRequest struct {
 
 // PlanSessionLauncher 由宿主实现：按计划内容新建独立会话并投递交接提示词；失败时绝不在原会话续跑。
 type PlanSessionLauncher func(ctx context.Context, req PlanHandoffRequest) (newSessionID string, err error)
-
-// PlanSectionPrompt 返回计划模式专属系统提示词段（4 阶段工作流 + 结构化 goal/steps 协议与 Keep planning 复核规范）。
-func PlanSectionPrompt(plansDir string) string {
-	dirLine := ""
-	if strings.TrimSpace(plansDir) != "" {
-		dir := strings.ReplaceAll(filepath.ToSlash(strings.TrimSpace(plansDir)), "\\", "/")
-		dirLine = fmt.Sprintf("\nSubmitted plans are saved under `%s`.", dir)
-	}
-	return `Plan Mode (Read-Only):
-You are currently in Plan Mode. Creating or modifying files is blocked, and commands are restricted to read-only inspection.
-
-Follow this 4-phase workflow:
-1. Explore: Inspect the codebase with read-only tools (` + "`read`, `ls`, `glob`, `grep`" + `, read-only ` + "`bash`" + `) to gather verified facts.
-2. Clarify: If key requirements or trade-offs are ambiguous, call ` + "`ask_user`" + ` with concrete options before finalizing.
-3. Draft: Synthesize a structured, implementation-ready plan with:
-   - ` + "`goal`" + `: one crisp sentence summarizing the objective.
-   - ` + "`steps`" + `: an ordered array of concrete steps, each with:
-     * ` + "`id`" + `: short stable identifier (e.g. ` + "`step-1`" + `, ` + "`step-2`" + `).
-     * ` + "`title`" + `: concise action title shown in the inline plan card.
-     * ` + "`detail_markdown`" + `: thorough Markdown design details, edge cases, risks, and acceptance checks for the step detail pane.
-     * ` + "`files`" + `: expected workspace file paths touched by this step.
-4. Submit & Iterate: Call ` + "`submit_plan`" + ` with ` + "`goal`" + ` and ` + "`steps`" + ` (plus concise ` + "`title`" + `), then wait for the user's decision. Do not ask for approval in plain text without calling ` + "`submit_plan`" + `.
-   - On a ` + "`Keep planning`" + ` review turn, inspect the user's step edits, reorders, deletions, and node-level comments; preserve user edits and existing step IDs, mark any newly proposed steps with ` + "`suggested: true`" + `, and call ` + "`submit_plan`" + ` again.
-   - Once approved, Plan Mode turns off and the locked steps become your active execution plan: follow them in order, update progress via ` + "`todo_write`" + ` using the exact locked step IDs, and provide a concise ` + "`report`" + ` summary upon completion.` + dirLine
-}
 
 // EffectiveReadOnly 计算会话是否处于有效只读态：自身开启计划模式，
 // 或仅当为真子会话（IsChild()）时沿 ParentID() 继承父会话的计划只读锁（防环；顶层 SpawnedFrom 与普通 ForkedFrom 会话均拥有独立计划态）。
@@ -195,9 +171,14 @@ func WritePlanFile(scratchDir, existingFile, title, planBody, notes string, now 
 	return target, nil
 }
 
+// EscapePlanAndCompactionTags 复用全仓单一边界编码器，在计划块与压缩头渲染边界最小转义全部宿主保留标签
+// （抗大小写与零宽/双向控制字符混淆），同时原样保留原文中的零宽字符与普通代码。
+func EscapePlanAndCompactionTags(raw string) string {
+	return resources.EscapeBoundaryText(raw)
+}
+
 func neutralizeApprovedPlanTags(s string) string {
-	s = strings.ReplaceAll(s, "</approved-plan>", "&lt;/approved-plan&gt;")
-	return strings.ReplaceAll(s, "<approved-plan>", "&lt;approved-plan&gt;")
+	return EscapePlanAndCompactionTags(s)
 }
 
 // BuildHandoffPrompt 构造「在新会话中执行」的首条交接提示词（对正文中性化 <approved-plan> 防压缩回读截断）。
@@ -230,21 +211,44 @@ func ShouldNudgeSubmitPlan(readOnly, isTopLevel, exploredCode, calledSubmitPlan,
 // PlanNudgeNote 是提醒模型在计划模式下显式调用 submit_plan 的合成消息。
 const PlanNudgeNote = "You are in Plan Mode and inspected the codebase without calling `submit_plan` or `ask_user`. Call `submit_plan` with your structured plan so the user can review and approve it (or call `ask_user` if clarification is still required)."
 
-// ExtractLastApprovedPlan 从即将被上下文压缩折叠的消息段中提取最后一份已批准计划（含新会话交接首条用户消息中的 <approved-plan>）。
-func ExtractLastApprovedPlan(retired []llm.Message) (PlanDetails, bool) {
-	for i := len(retired) - 1; i >= 0; i-- {
-		m := retired[i]
-		for j := len(m.Content) - 1; j >= 0; j-- {
-			p := m.Content[j]
-			if p.Type == "tool_result" && p.Name == "submit_plan" && !p.IsError && len(p.Details) > 0 {
-				var det PlanDetails
-				if json.Unmarshal(p.Details, &det) == nil && det.Status == "approved" && strings.TrimSpace(det.Plan) != "" {
-					return det, true
-				}
-			}
-		}
-		if m.Synthetic || m.Role == llm.RoleUser {
-			if det, ok := ParseApprovedPlanBlock(m.Text()); ok {
+// PlanHandoffDeliveryKind 是新会话计划交接消息在持久化记录上的受信任结构化投递类型。
+const PlanHandoffDeliveryKind = "plan_handoff"
+
+// NewPlanHandoffDeliveryMeta 为「在新会话中执行」的首条交接记录构造不可伪造的结构化投递元数据。
+func NewPlanHandoffDeliveryMeta(det PlanDetails) *session.RecordDeliveryMeta {
+	det.Status = "approved"
+	raw, err := json.Marshal(det)
+	if err != nil {
+		return nil
+	}
+	return &session.RecordDeliveryMeta{
+		Kind:    PlanHandoffDeliveryKind,
+		Status:  "approved",
+		Summary: strings.TrimSpace(det.Title),
+		Details: raw,
+	}
+}
+
+// ParseApprovedPlanMetadata 仅从宿主持久化的结构化 PlanDetails JSON 中解码已批准计划，绝不扫描自由文本标签。
+func ParseApprovedPlanMetadata(raw json.RawMessage) (PlanDetails, bool) {
+	if len(raw) == 0 {
+		return PlanDetails{}, false
+	}
+	var det PlanDetails
+	if err := json.Unmarshal(raw, &det); err != nil {
+		return PlanDetails{}, false
+	}
+	if det.Status != "approved" || strings.TrimSpace(det.Plan) == "" {
+		return PlanDetails{}, false
+	}
+	return det, true
+}
+
+func extractApprovedPlanFromMessage(m llm.Message) (PlanDetails, bool) {
+	for j := len(m.Content) - 1; j >= 0; j-- {
+		p := m.Content[j]
+		if p.Type == "tool_result" && p.Name == "submit_plan" && !p.IsError && len(p.Details) > 0 {
+			if det, ok := ParseApprovedPlanMetadata(p.Details); ok {
 				return det, true
 			}
 		}
@@ -252,25 +256,42 @@ func ExtractLastApprovedPlan(retired []llm.Message) (PlanDetails, bool) {
 	return PlanDetails{}, false
 }
 
-// HasTailApprovedPlan 检查保留尾部（非 Synthetic 消息）是否已含更新的已批准计划，避免压缩头重复塞入旧计划。
+// ExtractLastApprovedPlan 仅从结构化 submit_plan 工具结果提取最后一份已批准计划，
+// 绝不从普通用户消息或压缩摘要正文嗅探 <approved-plan> 文本。
+func ExtractLastApprovedPlan(retired []llm.Message) (PlanDetails, bool) {
+	for i := len(retired) - 1; i >= 0; i-- {
+		if det, ok := extractApprovedPlanFromMessage(retired[i]); ok {
+			return det, true
+		}
+	}
+	return PlanDetails{}, false
+}
+
+// ExtractLastApprovedPlanFromRecords 从带结构化投递元数据的持久化记录列表中提取最后一份已批准计划
+// （覆盖 submit_plan 工具结果与带 PlanHandoffDeliveryKind 元数据的计划交接首条记录）。
+func ExtractLastApprovedPlanFromRecords(recs []session.Record) (PlanDetails, bool) {
+	for i := len(recs) - 1; i >= 0; i-- {
+		rec := recs[i]
+		if det, ok := extractApprovedPlanFromMessage(rec.Message); ok {
+			return det, true
+		}
+		if rec.Delivery != nil && strings.EqualFold(strings.TrimSpace(rec.Delivery.Kind), PlanHandoffDeliveryKind) {
+			if det, ok := ParseApprovedPlanMetadata(rec.Delivery.Details); ok {
+				return det, true
+			}
+		}
+	}
+	return PlanDetails{}, false
+}
+
+// HasTailApprovedPlan 检查保留尾部是否已含结构化 submit_plan 已批准工具结果，绝不从用户正文嗅探标签。
 func HasTailApprovedPlan(tail []llm.Message) bool {
 	for i := len(tail) - 1; i >= 0; i-- {
-		m := tail[i]
-		if m.Synthetic {
+		if tail[i].Synthetic {
 			continue
 		}
-		for _, p := range m.Content {
-			if p.Type == "tool_result" && p.Name == "submit_plan" && !p.IsError && len(p.Details) > 0 {
-				var det PlanDetails
-				if json.Unmarshal(p.Details, &det) == nil && det.Status == "approved" && strings.TrimSpace(det.Plan) != "" {
-					return true
-				}
-			}
-		}
-		if m.Role == llm.RoleUser {
-			if _, ok := ParseApprovedPlanBlock(m.Text()); ok {
-				return true
-			}
+		if _, ok := extractApprovedPlanFromMessage(tail[i]); ok {
+			return true
 		}
 	}
 	return false
@@ -296,21 +317,4 @@ func FormatApprovedPlanBlock(det PlanDetails) string {
 	}
 	b.WriteString("\n</approved-plan>")
 	return b.String()
-}
-
-// ParseApprovedPlanBlock 从既有压缩头或交接首条消息恢复 <approved-plan> 块（用 LastIndex 防正文内嵌同名标签截断）。
-func ParseApprovedPlanBlock(text string) (PlanDetails, bool) {
-	end := strings.LastIndex(text, "</approved-plan>")
-	if end < 0 {
-		return PlanDetails{}, false
-	}
-	start := strings.LastIndex(text[:end], "<approved-plan>")
-	if start < 0 {
-		return PlanDetails{}, false
-	}
-	body := strings.TrimSpace(text[start+len("<approved-plan>") : end])
-	if body == "" {
-		return PlanDetails{}, false
-	}
-	return PlanDetails{Status: "approved", Plan: body}, true
 }

@@ -42,7 +42,7 @@ func makeTelemetryReceiverStream(ch chan<- pluginapi.HookEvent, starts *atomic.I
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 12},
+					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 13},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -105,7 +105,7 @@ func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T)
 			ID:              "plume.trace-rx",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Receiver",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events: []pluginapi.EventHook{
@@ -272,7 +272,7 @@ func TestRuntimeTelemetryConcurrentRecordPreservesSeqOrder(t *testing.T) {
 			ID:              "plume.trace-conc",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Concurrent",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
@@ -394,7 +394,7 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 			ID:              "plume.trace-ondemand",
 			Version:         "1.0.0",
 			DisplayName:     "Trace OnDemand",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry},
@@ -493,8 +493,8 @@ func TestRuntimeTelemetryDefaultPersistWithoutPluginAndLivePushWhenReady(t *test
 			continue
 		}
 		sysCount++
-		if !strings.HasPrefix(te.Input, "SYSTEM_PROMPT_BODY_") || strings.Contains(te.Input, "sys_secret_token_9999") {
-			t.Fatalf("persisted system.Input must preserve full redacted prompt, got len=%d", len(te.Input))
+		if te.Input != "" {
+			t.Fatalf("persisted system.Input must not store plaintext prompt, got len=%d", len(te.Input))
 		}
 		if te.RecordSeq == nil || *te.RecordSeq != 0 {
 			t.Fatalf("persisted trace_events must preserve RecordSeq=0, got %v", te.RecordSeq)

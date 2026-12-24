@@ -384,6 +384,7 @@ func (s *sideChatService) finalizeCloseTab(ctx context.Context, host *pluginsdk.
 		delete(s.pendingClose, removed.ParentID)
 		if removed.SideID != "" {
 			delete(s.marks, removed.SideID)
+			delete(s.pendingMarks, removed.SideID)
 			delete(s.pendingQuotes, removed.SideID)
 			delete(s.spawnedBySide, removed.SideID)
 			s.changes.forgetSession(removed.SideID)
@@ -493,6 +494,7 @@ func (s *sideChatService) activateOrCreateTab(ctx context.Context, host *plugins
 		ProjectID:       parentMeta.ProjectID,
 		CWD:             parentMeta.CWD,
 		Owner:           s.ownerID(),
+		Role:            PluginID,
 		Kind:            "sidechat",
 		Title:           "",
 		Model:           model,

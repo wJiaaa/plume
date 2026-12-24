@@ -41,20 +41,30 @@ func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel
 }
 
 func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessage) {
-	if msg == nil || msg.Peer == nil {
+	if msg == nil || msg.Peer == nil || len(msg.Peer.Letters) == 0 {
 		return
 	}
 	body := strings.TrimSpace(msg.SpokenText())
 	if body == "" {
 		body = strings.TrimSpace(msg.Text)
 	}
+	baseKey := paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id))
+	specs := cards.ExtractPeerLetterSpecs(baseKey, msg.Peer, body, msg.CreatedAt, ui.Untrack(a.reducedReader(theme.Reader())), a.host.OpenSession)
+	if len(specs) == 0 {
+		return
+	}
 	ui.DynamicOn(ui.Current().Locale, func(loc string) {
-		cards.BuildPeerLetterRow(locales.In(loc), cards.PeerLetterSpec{
-			Key: paneScopedKey(cp, fmt.Sprintf("peer-msg-%d", msg.Id)), FromSessionID: msg.Peer.FromSessionID,
-			FromLabel: msg.Peer.FromLabel, Body: body, SentAt: msg.CreatedAt,
-			Reduced: ui.Untrack(a.reducedReader(theme.Reader())), OnOpenSource: a.host.OpenSession,
-		})
+		cards.BuildPeerLetterGroup(locales.In(loc), baseKey, specs)
 	})
+}
+
+func (a *view) buildCollabMessageRowsFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, showDelivery, showPeer bool) {
+	if showDelivery {
+		a.buildDeliveryMessageFor(view, cp, msg, width)
+	}
+	if showPeer {
+		a.buildPeerLetterMessageFor(cp, msg)
+	}
 }
 
 func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32) {

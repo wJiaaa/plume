@@ -67,10 +67,8 @@ func TestExternalEngineModelContextAllowToolsOrderingPromptAndMCP(t *testing.T) 
 			order = append(order, "model.context:p1")
 			sawTurnID = in.TurnID
 			p1SawTools = append([]string(nil), in.ToolNames...)
-			return agent.ModelContextResult{
-				HasAllowTools: true,
-				AllowTools:    []string{"alpha_tool", "beta_tool"},
-			}, nil
+			allow := []string{"alpha_tool", "beta_tool"}
+			return agent.ModelContextResult{AllowTools: &allow}, nil
 		},
 	})
 	reg.RegisterPluginHook("vendor.p2", agent.Hook{
@@ -80,10 +78,8 @@ func TestExternalEngineModelContextAllowToolsOrderingPromptAndMCP(t *testing.T) 
 			order = append(order, "model.context:p2")
 			p2SawTools = append([]string(nil), in.ToolNames...)
 			// 试图重新放开已被 p1 裁掉的 gamma_write，必须被交集拒绝，仅保留 alpha_tool。
-			return agent.ModelContextResult{
-				HasAllowTools: true,
-				AllowTools:    []string{"alpha_tool", "gamma_write"},
-			}, nil
+			allow := []string{"alpha_tool", "gamma_write"}
+			return agent.ModelContextResult{AllowTools: &allow}, nil
 		},
 	})
 
@@ -152,7 +148,8 @@ func TestExternalEngineModelContextExplicitEmptyAllowTools(t *testing.T) {
 	reg.RegisterPluginHook("vendor.denyall", agent.Hook{
 		Name: "deny-all-tools",
 		TransformModelContext: func(_ context.Context, _ agent.ModelContextInput) (agent.ModelContextResult, error) {
-			return agent.ModelContextResult{HasAllowTools: true, AllowTools: []string{}}, nil
+			empty := []string{}
+			return agent.ModelContextResult{AllowTools: &empty}, nil
 		},
 	})
 	k := agent.NewKernel(nil, reg)
@@ -278,10 +275,8 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 			TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
 				sawTurnIDs = append(sawTurnIDs, in.TurnID)
 				sawToolNamesByRound = append(sawToolNamesByRound, append([]string(nil), in.ToolNames...))
-				return agent.ModelContextResult{
-					HasAllowTools: true,
-					AllowTools:    []string{"alpha_read", "submit_plan", "allowed_write"},
-				}, nil
+				allow := []string{"alpha_read", "submit_plan", "allowed_write"}
+				return agent.ModelContextResult{AllowTools: &allow}, nil
 			},
 		})
 
@@ -403,10 +398,8 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 			TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
 				sawTurnID = in.TurnID
 				sawToolNames = append([]string(nil), in.ToolNames...)
-				return agent.ModelContextResult{
-					HasAllowTools: true,
-					AllowTools:    []string{"alpha_read", "submit_plan", "allowed_write"},
-				}, nil
+				allow := []string{"alpha_read", "submit_plan", "allowed_write"}
+				return agent.ModelContextResult{AllowTools: &allow}, nil
 			},
 		})
 
@@ -465,4 +458,80 @@ func TestExternalEnginePlanUnlockAndAllowToolsInteraction(t *testing.T) {
 			t.Fatalf("permanent SessionReadOnly baseline must NOT include write or submit_plan tools, got %v", sawToolNames)
 		}
 	})
+}
+
+func TestExternalEngineRoleToolCeilingAppliesAllowDenyAndEmptySet(t *testing.T) {
+	reg := agent.NewRegistry()
+	reg.RegisterTool(&engineAllowStubTool{name: "alpha_tool", readOnly: true})
+	reg.RegisterTool(&engineAllowStubTool{name: "beta_tool", readOnly: true})
+	reg.RegisterTool(&engineAllowStubTool{name: "gamma_write", readOnly: false})
+	k := agent.NewKernel(nil, reg)
+
+	// 1. Role.AllowTools + Role.DenyTools 组合收紧：外部 CLI mcpbridge 仅暴露交集并拒绝越权调用。
+	allowSubset := []string{"alpha_tool", "beta_tool"}
+	roleSubset := &agent.RoleBinding{
+		ID:         "auditor",
+		Duty:       "Audit only with alpha_tool.",
+		AllowTools: &allowSubset,
+		DenyTools:  []string{"beta_tool"},
+	}
+	_, allowed, hasLimit := PrepareExternalModelContext(k, agent.TurnRequest{
+		SessionID: "sess-role-subset",
+		Prompt:    agent.PromptConfig{Role: roleSubset},
+	}, false, []string{"alpha_tool", "beta_tool", "gamma_write"})
+	if !hasLimit || len(allowed) != 1 {
+		t.Fatalf("expected role ceiling {alpha_tool}, got hasLimit=%v allowed=%v", hasLimit, allowed)
+	}
+	if _, ok := allowed["alpha_tool"]; !ok {
+		t.Fatalf("expected alpha_tool in role ceiling, got %v", allowed)
+	}
+
+	mcpSrv := mcpbridge.NewServer(mcpbridge.ServerConfig{Registry: reg, ToolExecutor: k.ExecuteExternalTool})
+	defer func() { _ = mcpSrv.Close(context.Background()) }()
+	base := newTestRunner()
+	base.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		if len(req.MCPServers) != 1 {
+			t.Fatalf("expected 1 MCP server, got %d", len(req.MCPServers))
+		}
+		rpcErr, _, tools := postEngineMCP(t, req.MCPServers[0], map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+		if rpcErr || !slices.Equal(tools, []string{"alpha_tool"}) {
+			t.Fatalf("mcpbridge tools/list must match role ceiling [alpha_tool], got err=%v tools=%v", rpcErr, tools)
+		}
+		rpcErr, callErr, _ := postEngineMCP(t, req.MCPServers[0], map[string]any{
+			"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+			"params": map[string]any{"name": "beta_tool", "arguments": map[string]any{}},
+		})
+		if !rpcErr && !callErr {
+			t.Fatal("role-denied tool beta_tool must be blocked on mcpbridge")
+		}
+		onEvent(pluginapi.EngineTurnEvent{Kind: "text", Text: "role-ok"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
+	}
+	eng := NewPluginTurnEngine(PluginEngineConfig{
+		AgentID:      "eng-a",
+		Runner:       &realMCPEngineRunner{testRunner: base, srv: mcpSrv},
+		NativeTools:  []string{},
+		Capabilities: pluginapi.EngineCapabilities{MCPBridge: true},
+	})
+	if _, err := eng.RunTurn(context.Background(), k, agent.TurnRequest{
+		SessionID: "sess-role-subset",
+		Text:      "check role ceiling",
+		Scope:     workspace.Scope{CWD: t.TempDir()},
+		Prompt:    agent.PromptConfig{Role: roleSubset},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn with role subset failed: %v", err)
+	}
+
+	// 2. Role.AllowTools = &[]string{}（显式空集）：外部 CLI 零工具暴露。
+	empty := []string{}
+	_, emptyAllowed, emptyHasLimit := PrepareExternalModelContext(k, agent.TurnRequest{
+		SessionID: "sess-role-empty",
+		Prompt:    agent.PromptConfig{Role: &agent.RoleBinding{ID: "no-tools", Duty: "Text only.", AllowTools: &empty}},
+	}, false, []string{"alpha_tool", "beta_tool"})
+	if !emptyHasLimit || len(emptyAllowed) != 0 {
+		t.Fatalf("Role.AllowTools=&[]string{} must yield empty ceiling, got hasLimit=%v allowed=%v", emptyHasLimit, emptyAllowed)
+	}
+	if prompt := AppendMCPToolsPromptWithLimit("", k, agent.TurnRequest{SessionID: "sess-role-empty"}, false, false, true, []string{}, emptyAllowed, emptyHasLimit); prompt != "" {
+		t.Fatalf("Role.AllowTools=&[]string{} must hide all MCP tools from prompt, got %q", prompt)
+	}
 }

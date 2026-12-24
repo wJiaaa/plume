@@ -389,7 +389,7 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 				req, _ := pluginapi.DecodeHelloRequest(env.Body)
 				body, _ = json.Marshal(pluginapi.HelloResponse{
 					PluginID: req.PluginID, PluginVersion: req.PluginVersion,
-					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 12},
+					ManifestSHA256: req.ManifestSHA256, Selected: pluginapi.Version{Major: 2, Minor: 13},
 					Nonce: req.Nonce, Concurrency: 4,
 				})
 			case pluginapi.OpCommandList:
@@ -422,7 +422,7 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 	ctx := context.Background()
 	sha := strings.Repeat("a", 64)
 	if hr, err := h.tr.Hello(ctx, pluginapi.HelloRequest{
-		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_12Range,
+		PluginID: "com.example.full", PluginVersion: "1.0.0", ManifestSHA256: sha, API: pluginapi.V2_13Range,
 	}); err != nil || hr.Concurrency != 4 {
 		t.Fatalf("Hello failed: hr=%+v err=%v", hr, err)
 	}

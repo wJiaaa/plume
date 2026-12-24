@@ -1,4 +1,4 @@
-// manifest.go 定义 plume.bots 导出契约常量、宿主装配参数与 v2.12 清单声明。
+// manifest.go 定义 plume.bots 导出契约常量、宿主装配参数与 v2.13 清单声明。
 package bots
 
 import (
@@ -26,7 +26,7 @@ const (
 	RPCGet = "bots.get"
 	// RPCCreate 新建拍档：建目录、写文件、建私聊会话并保存记录。
 	RPCCreate = "bots.create"
-	// RPCUpdate 按字段修改拍档并重写目录内的 PLUME.md 与 .plume/config.json。
+	// RPCUpdate 按字段修改拍档并重写目录内的 .plume/config.json。
 	RPCUpdate = "bots.update"
 	// RPCDelete 删除拍档记录并归档其私聊会话，目录保留在磁盘上。
 	RPCDelete = "bots.delete"
@@ -82,7 +82,20 @@ const (
 	// learnToolName 是核心的项目记忆工具；拍档的会话不给它用，记忆只经 remember 存在插件里。
 	learnToolName = "learn"
 
-	botsSlotOrder = 45
+	// RoleDMID 是拍档私聊会话的声明式角色标识。
+	RoleDMID = "dm"
+	// RoleGroupMemberID 是拍档群聊成员会话的声明式角色标识。
+	RoleGroupMemberID = "group-member"
+
+	// ContextKeyRoleDuty 是拍档身份、描述与自定义指令的 model.context 贡献键。
+	ContextKeyRoleDuty = "bots.role-duty"
+	// ContextKeyMemory 是拍档私人长期记忆的 model.context 贡献键。
+	ContextKeyMemory = "bots.memory"
+	// ContextKeySkills 是拍档技能与使用指引的 model.context 贡献键。
+	ContextKeySkills = "bots.skills"
+
+	botsSlotOrder      = 45
+	botsInterceptOrder = 30
 	// botsIconName 用环绕的小球表示一群围着你转的拍档，不用机器人和星星。
 	botsIconName = "orbit"
 	// botsTitle 是左栏入口、页面与插件列表里展示的产品名；英文界面的入口名在清单 Locales 里声明为 Partners。
@@ -105,7 +118,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_12Range
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }
@@ -154,6 +167,31 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Name:   pluginapi.CapToolsSync,
 				Reason: "Register propose_skill and remember only while at least one partner exists, so users without partners never see them",
+			},
+		},
+		Roles: []pluginapi.RoleDecl{
+			{
+				ID:            RoleDMID,
+				Duty:          "You are a partner created by the user in Plume private chat. Follow your bound partner identity, custom instructions, and private memory; use propose_skill for reusable workflows and remember (never learn) for your own long-term memory.",
+				PersonaPolicy: pluginapi.RolePersonaPolicyReplace,
+				DenyTools:     []string{learnToolName},
+				MemoryAccess:  pluginapi.RoleMemoryAccessNone,
+				Interactions:  []string{"ask_user"},
+			},
+			{
+				ID:            RoleGroupMemberID,
+				Duty:          "You are a partner collaborating inside a Plume group chat. Speak directly as yourself without prefixing your own name, coordinate via @mentions, follow your bound partner identity and private memory, and never use the core learn tool.",
+				PersonaPolicy: pluginapi.RolePersonaPolicyReplace,
+				DenyTools:     []string{learnToolName},
+				MemoryAccess:  pluginapi.RoleMemoryAccessNone,
+				Interactions:  []string{"ask_user"},
+			},
+		},
+		Interceptors: []pluginapi.InterceptorDecl{
+			{
+				Hook:  pluginapi.InterceptModelContext,
+				Phase: pluginapi.PhaseBefore,
+				Order: botsInterceptOrder,
 			},
 		},
 		UISlots: []pluginapi.UISlotDecl{

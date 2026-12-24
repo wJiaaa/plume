@@ -248,37 +248,38 @@ func (t CollabTaskSnapshot) IsProviderNative() bool {
 // 宿主据此串联会话创建、上下文 Fork、可选隔离 Worktree 建树与初始化脚本、角色工具边界、任务登记与回传关系，
 // 任一步骤失败时由宿主统一执行回滚补偿，避免残留孤儿会话或工作树。
 type SubsessionLaunchRequest struct {
-	ParentSessionID    string   `json:"parentSessionId,omitempty"`
-	ProjectID          string   `json:"projectId,omitempty"`
-	CWD                string   `json:"cwd,omitempty"`
-	Owner              string   `json:"owner,omitempty"`
-	Kind               string   `json:"kind,omitempty"`
-	Title              string   `json:"title,omitempty"`
-	Name               string   `json:"name,omitempty"`
-	Prompt             string   `json:"prompt,omitempty"`
-	StartTurn          bool     `json:"startTurn,omitempty"`
-	Model              string   `json:"model,omitempty"`
-	ThinkingEffort     string   `json:"thinkingEffort,omitempty"`
-	PinModel           bool     `json:"pinModel,omitempty"`
-	ForkFromSessionID  string   `json:"forkFromSessionId,omitempty"`
-	ForkUpToSeq        int      `json:"forkUpToSeq,omitempty"`
-	UseWorktree        bool     `json:"useWorktree,omitempty"`
-	WorktreeBranch     string   `json:"worktreeBranch,omitempty"`
-	WorktreeBase       string   `json:"worktreeBase,omitempty"`
-	RunWorktreeInit    bool     `json:"runWorktreeInit,omitempty"`
-	ReportBack         bool     `json:"reportBack,omitempty"`
-	AutoArchive        bool     `json:"autoArchive,omitempty"`
-	OriginLabel        string   `json:"originLabel,omitempty"`
-	CallIn             string   `json:"callIn,omitempty"`
-	Role               string   `json:"role,omitempty"`
-	ReadOnly           bool     `json:"readOnly,omitempty"`
-	ToolAllowlist      []string `json:"toolAllowlist,omitempty"`
-	ToolDenylist       []string `json:"toolDenylist,omitempty"`
-	SystemPromptAppend string   `json:"systemPromptAppend,omitempty"`
-	TaskID             string   `json:"taskId,omitempty"`
-	ToolCallID         string   `json:"toolCallId,omitempty"`
-	Description        string   `json:"description,omitempty"`
-	Steward            string   `json:"steward,omitempty"`
+	ParentSessionID   string `json:"parentSessionId,omitempty"`
+	ProjectID         string `json:"projectId,omitempty"`
+	CWD               string `json:"cwd,omitempty"`
+	Owner             string `json:"owner,omitempty"`
+	Kind              string `json:"kind,omitempty"`
+	Title             string `json:"title,omitempty"`
+	Name              string `json:"name,omitempty"`
+	Prompt            string `json:"prompt,omitempty"`
+	StartTurn         bool   `json:"startTurn,omitempty"`
+	Model             string `json:"model,omitempty"`
+	ThinkingEffort    string `json:"thinkingEffort,omitempty"`
+	PinModel          bool   `json:"pinModel,omitempty"`
+	ForkFromSessionID string `json:"forkFromSessionId,omitempty"`
+	ForkUpToSeq       int    `json:"forkUpToSeq,omitempty"`
+	UseWorktree       bool   `json:"useWorktree,omitempty"`
+	WorktreeBranch    string `json:"worktreeBranch,omitempty"`
+	WorktreeBase      string `json:"worktreeBase,omitempty"`
+	RunWorktreeInit   bool   `json:"runWorktreeInit,omitempty"`
+	ReportBack        bool   `json:"reportBack,omitempty"`
+	AutoArchive       bool   `json:"autoArchive,omitempty"`
+	OriginLabel       string `json:"originLabel,omitempty"`
+	CallIn            string `json:"callIn,omitempty"`
+	Role              string `json:"role,omitempty"`
+	ReadOnly          bool   `json:"readOnly,omitempty"`
+	// ToolAllowlist 声明子会话严格白名单：nil 表示未声明限制，非 nil 空切片（&[]string{}）表示禁用全部适用宿主工具。
+	ToolAllowlist      *[]string `json:"toolAllowlist,omitempty"`
+	ToolDenylist       []string  `json:"toolDenylist,omitempty"`
+	SystemPromptAppend string    `json:"systemPromptAppend,omitempty"`
+	TaskID             string    `json:"taskId,omitempty"`
+	ToolCallID         string    `json:"toolCallId,omitempty"`
+	Description        string    `json:"description,omitempty"`
+	Steward            string    `json:"steward,omitempty"`
 	// PermissionMode 是启动方给这个会话定的权限档位（ask / auto / full），可选。宿主把它记在会话上，
 	// 每轮和全局权限取更严的作为会话基础档位，项目配置照旧可以再收紧；空值或不认识的值按没给处理，绝不因此放宽。
 	// 使用方：拍档插件按拍档自己设的档位填。

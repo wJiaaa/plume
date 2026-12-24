@@ -19,11 +19,15 @@ const (
 	learnedHeader = "# Project Learned Lessons\n\n"
 )
 
-// LearnInput 描述一次 `learn` 工具调用的入参。
+// LearnInput 描述一次 `learn` 工具调用的入参与会话写权限边界。
 type LearnInput struct {
-	ProjectCWD string // 当前会话工作目录（工作树会自动归属到主仓）
-	Entry      string // 要记录的新教训/项目约定
-	Replace    string // 可选：要替换的旧教训文本（为空表示防重追加）
+	ProjectCWD      string    // 当前会话工作目录（工作树会自动归属到主仓）
+	Entry           string    // 要记录的新教训/项目约定
+	Replace         string    // 可选：要替换的旧教训文本（为空表示防重追加）
+	IsolatedContext bool      // 隔离上下文严禁写入长期记忆
+	ReadOnly        bool      // 只读会话严禁写入长期记忆
+	MemoryAccess    string    // 角色记忆访问权限（非空时仅 "readwrite" 允许写入）
+	Ownership       Ownership // 可选写入所有权级别（默认 OwnershipProjectConvention，严禁覆写用户明示条目）
 }
 
 // LearnResult 描述 `learn` 工具的执行结果。
@@ -44,8 +48,24 @@ type LearnResult struct {
 // - 不解除既有会话的冻结快照（会话中途 learn 下一轮压缩/新会话生效）；
 // - 仅在真实发生写入变更时返回 Changed=true 与转录摘要「学习 <前 40 字>」。
 func (s *Store) Learn(in LearnInput) (LearnResult, error) {
+	if err := ValidateWrite(WritePolicy{
+		IsolatedContext: in.IsolatedContext,
+		ReadOnly:        in.ReadOnly,
+		MemoryAccess:    in.MemoryAccess,
+	}); err != nil {
+		return LearnResult{}, err
+	}
+	incomingOwnership := in.Ownership
+	if incomingOwnership == 0 {
+		incomingOwnership = OwnershipProjectConvention
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.isScopePausedLocked(ScopeProject) {
+		return LearnResult{}, ErrMemoryPaused
+	}
 
 	cfg, err := s.readSettingsLocked()
 	if err != nil {
@@ -71,12 +91,17 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 	learnedPath := filepath.Join(dir, learnedFileName)
 	metaPath := filepath.Join(dir, projectMetaName)
 
+	doc, err := s.loadAndSyncProjectEntriesLocked(canonical, dir)
+	if err != nil {
+		return LearnResult{}, err
+	}
 	raw, err := readOptionalText(learnedPath)
 	if err != nil {
 		return LearnResult{}, err
 	}
 	entries := parseLearnedMarkdown(raw)
 	normNew := normalizeMemoryKey(sanitized)
+	now := s.clock().UnixMilli()
 
 	replaceTarget := strings.TrimSpace(in.Replace)
 	normTarget := ""
@@ -94,6 +119,16 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 		}
 		if matchIdx < 0 {
 			return LearnResult{}, fmt.Errorf("%w: no learned entry matches %q", ErrEntryNotFound, replaceTarget)
+		}
+		// 四级所有权硬保护：禁止低所有权 learn 调用覆写或删除用户明示（OwnershipUserExplicit）条目。
+		matchedNorm := normalizeMemoryKey(entries[matchIdx])
+		for _, se := range doc.Entries {
+			if se.Status == StatusActive && (se.Kind == KindLesson || se.Kind == KindConvention) && normalizeMemoryKey(se.Content) == matchedNorm {
+				if !CanOverwrite(incomingOwnership, se.Ownership) {
+					return LearnResult{}, fmt.Errorf("%w: learned entry owned by %s", ErrOwnershipProtected, se.Ownership.String())
+				}
+				break
+			}
 		}
 		if normalizeMemoryKey(entries[matchIdx]) == normNew && entries[matchIdx] == sanitized {
 			return LearnResult{
@@ -119,7 +154,41 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 		if err := validateLearnedBudget(next); err != nil {
 			return LearnResult{}, err
 		}
-		if err := writeLearnedEntriesFile(learnedPath, next); err != nil {
+		updatedStruct := false
+		for i := range doc.Entries {
+			se := &doc.Entries[i]
+			if se.Status != StatusActive || (se.Kind != KindLesson && se.Kind != KindConvention) {
+				continue
+			}
+			k := normalizeMemoryKey(se.Content)
+			if k == matchedNorm && !updatedStruct {
+				se.Content = sanitized
+				se.Ownership = max(se.Ownership, incomingOwnership)
+				se.Source = "learn_tool"
+				se.Revision++
+				se.UpdatedAt = now
+				updatedStruct = true
+			} else if k == normNew {
+				se.Status = StatusRevoked
+				se.Revision++
+				se.UpdatedAt = now
+			}
+		}
+		if !updatedStruct {
+			doc.Entries = append(doc.Entries, Entry{
+				ID:        newEntryID(),
+				Scope:     ScopeProject,
+				Kind:      KindLesson,
+				Revision:  1,
+				Ownership: incomingOwnership,
+				Source:    "learn_tool",
+				Status:    StatusActive,
+				CreatedAt: now,
+				UpdatedAt: now,
+				Content:   sanitized,
+			})
+		}
+		if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
 			return LearnResult{}, err
 		}
 		if err := ensureProjectMetaCanonical(metaPath, canonical); err != nil {
@@ -153,7 +222,19 @@ func (s *Store) Learn(in LearnInput) (LearnResult, error) {
 	if err := validateLearnedBudget(next); err != nil {
 		return LearnResult{}, err
 	}
-	if err := writeLearnedEntriesFile(learnedPath, next); err != nil {
+	doc.Entries = append(doc.Entries, Entry{
+		ID:        newEntryID(),
+		Scope:     ScopeProject,
+		Kind:      KindLesson,
+		Revision:  1,
+		Ownership: incomingOwnership,
+		Source:    "learn_tool",
+		Status:    StatusActive,
+		CreatedAt: now,
+		UpdatedAt: now,
+		Content:   sanitized,
+	})
+	if err := s.persistProjectEntriesDocLocked(canonical, dir, doc); err != nil {
 		return LearnResult{}, err
 	}
 	if err := ensureProjectMetaCanonical(metaPath, canonical); err != nil {

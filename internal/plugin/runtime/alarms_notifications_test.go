@@ -385,7 +385,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Alarm Runner",
 			Description:     "验证通用闹钟按需唤醒",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -397,7 +397,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.alarm-runner", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.alarm-runner", Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnAlarm(func(hctx context.Context, p pluginapi.AlarmFiredPayload, host *pluginsdk.Host) error {
 				if _, err := host.Alarms().List(hctx); err != nil {
 					return err
@@ -430,7 +430,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Owner Watcher",
 			Description:     "验证 owned 会话事件与通知点击按需唤醒",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -444,7 +444,7 @@ func TestRuntimeGenericPrimitivesAlarmAndOwnerWake(t *testing.T) {
 			},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.owner-watcher", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.demo.owner-watcher", Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnHook(string(pluginapi.EventTurnFinished), func(_ context.Context, ev pluginapi.HookEvent) error {
 				turnErrCh <- ev
 				return nil

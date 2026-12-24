@@ -166,8 +166,8 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 		}
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
-		if d.App != nil {
-			sessionops.MarkHumanSteer(d.App.RT, d.SessionID)
+		if d.App != nil && d.App.RT != nil && d.App.RT.Collab != nil {
+			d.App.RT.Collab.PromoteHumanSteer(d.SessionID)
 		}
 		copied := item
 		done := make(chan struct{})
@@ -205,11 +205,24 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 		case <-timer.C:
 		}
 	}
-	cb.OnDelivery = func(text string, meta *session.RecordDeliveryMeta, seq int) {
-		if meta == nil {
+	cb.OnDelivery = func(rec session.Record, seq int) {
+		hasPeer := rec.Peer != nil && len(rec.Peer.Letters) > 0
+		if rec.Delivery == nil && !hasPeer {
 			return
 		}
-		metaCopy := *meta
+		var metaCopy *session.RecordDeliveryMeta
+		if rec.Delivery != nil {
+			cp := *rec.Delivery
+			cp.Details = append([]byte(nil), rec.Delivery.Details...)
+			metaCopy = &cp
+		}
+		var peerCopy *session.RecordPeerMeta
+		if hasPeer {
+			peerCopy = &session.RecordPeerMeta{
+				Letters: append([]session.RecordPeerLetter(nil), rec.Peer.Letters...),
+			}
+		}
+		text, origin, fromPlugin := rec.Message.Text(), rec.Origin, rec.FromPlugin
 		d.UpdateAndNotify(func() {
 			now := time.Now()
 			if cur := *d.CurReply; cur != nil && !cur.Done {
@@ -219,7 +232,12 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 				cur.SyncStream(false)
 			}
 			msg := d.NewMessage(true, text, now)
-			msg.Seq, msg.Delivery, msg.Done = seq, &metaCopy, true
+			msg.Seq = seq
+			msg.Delivery = metaCopy
+			msg.Peer = peerCopy
+			msg.Origin = origin
+			msg.FromPlugin = fromPlugin
+			msg.Done = true
 			d.View.Messages = append(d.View.Messages, msg)
 			notifyDomains(d.App, kit.DomainChat)
 		})

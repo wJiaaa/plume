@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/plugin/runtime/extproviders"
@@ -304,10 +305,11 @@ func PersistSteeredUserMessage(ctx context.Context, store *session.Store, sessio
 		Steered:     true,
 	}
 	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{
-		ClientID:   item.ID,
-		Origin:     item.Origin,
-		FromPlugin: item.FromPlugin,
-		Message:    msg,
+		ClientID:     item.ID,
+		Origin:       item.Origin,
+		FromPlugin:   item.FromPlugin,
+		OutcomeReply: item.OutcomeReply,
+		Message:      msg,
 	})
 	if err != nil {
 		log.Printf("plume: persist steered engine message for %q failed: %v", sessionID, err)
@@ -316,28 +318,144 @@ func PersistSteeredUserMessage(ctx context.Context, store *session.Store, sessio
 	return seq, nil
 }
 
-// PersistMidTurnDeliveryMessage 将运行中受理的协作回报作为合成用户消息写入 SQLite。
-func PersistMidTurnDeliveryMessage(ctx context.Context, store *session.Store, sessionID, text string, meta *session.RecordDeliveryMeta) int {
-	if store == nil || sessionID == "" {
-		return -1
+// PersistMidTurnDeliveryMessage 将运行中受理的协作或后台投递记录（保留 Delivery 与 Peer 溯源）写入 SQLite，
+// 返回落盘序号与写入错误，供上层仅在落盘成功后调用 CollabHub.Ack。
+func PersistMidTurnDeliveryMessage(ctx context.Context, store *session.Store, sessionID string, rec session.Record) (int, error) {
+	if store == nil || strings.TrimSpace(sessionID) == "" {
+		return -1, errors.New("session store unavailable")
 	}
-	msg := llm.Message{
-		Role:      llm.RoleUser,
-		Content:   []llm.Content{{Type: "text", Text: text}},
-		Synthetic: true,
-		MidTurn:   true,
-		Timestamp: time.Now().UnixMilli(),
+	rec.Message.Role = cmp.Or(rec.Message.Role, llm.RoleUser)
+	rec.Message.Synthetic = true
+	rec.Message.MidTurn = true
+	if rec.Message.Timestamp == 0 {
+		rec.Message.Timestamp = time.Now().UnixMilli()
 	}
-	record := session.Record{Message: msg, Delivery: meta}
-	if meta != nil {
-		record.FromPlugin = meta.FromPlugin
+	if rec.FromPlugin == "" && rec.Delivery != nil {
+		rec.FromPlugin = rec.Delivery.FromPlugin
 	}
-	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, record)
+	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, rec)
 	if err != nil {
 		log.Printf("plume: persist mid-turn engine delivery for %q failed: %v", sessionID, err)
-		return -1
+		return -1, err
 	}
-	return seq
+	return seq, nil
+}
+
+// pendingTurnCollab 守护外部引擎轮首三段式投递（Claim -> 远端受理后 InjectBatch+Ack / 未受理 Restore）：
+// 通过串行互斥锁确保首次有效流事件触发落盘严格先于助手消息落库，且 preStartErr/早退/panic 零脏写零丢信。
+type pendingTurnCollab struct {
+	mu      sync.Mutex
+	hub     *delivery.CollabHub
+	store   *session.Store
+	batch   delivery.Batch
+	isWake  bool
+	cb      agent.TurnCallbacks
+	settled bool
+	seq     int
+}
+
+func initWakeCollab(k *agent.Kernel, store *session.Store, req agent.TurnRequest, cb agent.TurnCallbacks) *pendingTurnCollab {
+	if req.Continue || req.Collab == nil || req.Collab.Empty() {
+		return nil
+	}
+	var hub *delivery.CollabHub
+	if k != nil {
+		hub = k.CollabHub()
+	}
+	return &pendingTurnCollab{hub: hub, store: store, batch: *req.Collab, isWake: true, cb: cb, seq: -1}
+}
+
+func claimTurnStartCollab(k *agent.Kernel, store *session.Store, sessionID string, perm agent.PermissionMode, cb agent.TurnCallbacks) *pendingTurnCollab {
+	if k == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	hub := k.CollabHub()
+	if hub == nil {
+		return nil
+	}
+	batch, ok := hub.Claim(sessionID, delivery.ClaimTurnStart, string(perm))
+	if !ok || batch.Empty() {
+		return nil
+	}
+	return &pendingTurnCollab{hub: hub, store: store, batch: batch, cb: cb, seq: -1}
+}
+
+func (p *pendingTurnCollab) commit(ctx context.Context) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.settled {
+		p.mu.Unlock()
+		return
+	}
+	p.settled = true
+	// 已由远端受理的批次须在写盘前剥离取消信号，避免流中取消跳过落盘；写盘失败由 InjectBatch 自动归还至 held。
+	writeCtx := context.Background()
+	if ctx != nil {
+		writeCtx = context.WithoutCancel(ctx)
+	}
+	rec, seq, err := delivery.InjectBatch(writeCtx, p.store, p.hub, p.batch, false)
+	if err == nil {
+		p.seq = seq
+	}
+	cb := p.cb.OnDelivery
+	notify := err == nil && !p.isWake && cb != nil && (rec.Delivery != nil || rec.Peer != nil)
+	p.mu.Unlock()
+
+	if notify {
+		cb(rec, seq)
+	}
+}
+
+func (p *pendingTurnCollab) restore(reason string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	if p.settled {
+		p.mu.Unlock()
+		return
+	}
+	p.settled = true
+	hub, batch := p.hub, p.batch
+	p.mu.Unlock()
+
+	if hub != nil {
+		hub.Restore(batch, true, reason)
+	}
+}
+
+func (p *pendingTurnCollab) settle(ctx context.Context, accepted, hasProgress, preStartErr bool, stopReason string, result *agent.TurnResult) {
+	if p == nil {
+		return
+	}
+	if accepted && (ctx.Err() == nil || hasProgress) && stopReason != "aborted" {
+		p.commit(ctx)
+		p.mu.Lock()
+		seq := p.seq
+		p.mu.Unlock()
+		if p.isWake && seq >= 0 && result != nil {
+			result.UserSeq = seq
+		}
+		return
+	}
+	reason := "turn_aborted"
+	if preStartErr {
+		reason = "pre_start_err"
+	}
+	p.restore(reason)
+}
+
+func foldCollabPromptText(collabText, userText string) string {
+	ct := strings.TrimSpace(collabText)
+	if ct == "" {
+		return userText
+	}
+	if strings.TrimSpace(userText) == "" {
+		return ct
+	}
+	return ct + "\n\n" + userText
 }
 
 func callIf[T any](fn func(T), v T) {

@@ -630,7 +630,7 @@ func TestManifestValidationAndContractSpec(t *testing.T) {
 	extID := pluginapi.Identity{
 		ID:      "com.example.browser",
 		Version: "1.2.3",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	}
 	extManifest, runStream := ContractSpec(extID)
 	extManifest.Artifacts = map[string]pluginapi.Artifact{

@@ -21,6 +21,7 @@ type Validator struct {
 	engines       map[string]struct{}
 	capabilities  map[string]struct{}
 	capScopes     map[string]string
+	roles         map[string]struct{}
 	slots         map[string]struct{}
 	pages         map[string]struct{}
 	modals        map[string]struct{}
@@ -41,6 +42,7 @@ func NewValidator() *Validator {
 		engines:       make(map[string]struct{}),
 		capabilities:  make(map[string]struct{}),
 		capScopes:     make(map[string]string),
+		roles:         make(map[string]struct{}),
 		slots:         make(map[string]struct{}),
 		pages:         make(map[string]struct{}),
 		modals:        make(map[string]struct{}),
@@ -235,6 +237,19 @@ func (v *Validator) UISlotSidebarFooter(kind, id, modalSlotID, entry string) {
 func (v *Validator) UISlotShortcut(kind, id, shortcut string) {
 	if v.err == nil {
 		v.check(CheckUISlotShortcut(kind, id, shortcut, v.shortcuts))
+	}
+}
+
+// Role 校验单条声明式角色契约与 ID 去重。
+func (v *Validator) Role(
+	id, duty, personaPolicy string,
+	allowTools *[]string,
+	denyTools []string,
+	permissionCeiling, memoryAccess string,
+	interactions []string,
+) {
+	if v.err == nil {
+		v.check(CheckRole(id, duty, personaPolicy, allowTools, denyTools, permissionCeiling, memoryAccess, interactions, v.roles))
 	}
 }
 

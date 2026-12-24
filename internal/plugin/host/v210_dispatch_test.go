@@ -40,7 +40,7 @@ func TestV210ResolveInterceptorTimeoutAndQueueRPCDecoupling(t *testing.T) {
 		ID:              "plume.v210.queue",
 		Version:         "1.0.0",
 		DisplayName:     "Queue Test",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Interceptors: []pluginapi.InterceptorDecl{
@@ -240,7 +240,7 @@ func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
 		ID:              "plume.v210.priv",
 		Version:         "1.0.0",
 		DisplayName:     "Priv",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 		Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead}},
@@ -258,7 +258,7 @@ func TestV210EventCapabilityGatingPathStrippingAndQuitting(t *testing.T) {
 		ID:              "plume.v210.pub",
 		Version:         "1.0.0",
 		DisplayName:     "Pub",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 		Callbacks: []pluginapi.HostCallback{

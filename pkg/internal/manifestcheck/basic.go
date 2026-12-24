@@ -16,31 +16,38 @@ const (
 	// ManifestVersion 为 v2 清单格式版本。
 	ManifestVersion = 2
 
-	MaxPayloadBytes            = 256 * 1024
-	MaxJSONDepth               = 16
-	MinTimeoutMs               = 1
-	MaxTimeoutMs               = 1800000
-	MinToolTimeoutMs           = 50
-	MinToolConcurrency         = 1
-	MaxToolConcurrency         = 8
-	MaxMemoryMB                = 512
-	MaxUIAssetsTotalBytes      = 32 * 1024 * 1024
-	MaxBinaryBytes             = 256 * 1024 * 1024
-	MaxToolsPerManifest        = 64
-	MaxUIAssetsPerManifest     = 256
-	MaxUISlotsPerManifest      = 32
-	MaxCapabilitiesPerManifest = 32
-	MaxEventsPerManifest       = 16
-	MaxCallbacksPerManifest    = 16
-	MaxInterceptorsPerManifest = 16
-	MaxCommandsPerManifest     = 32
-	MaxResourcesPerManifest    = 16
-	MaxServicesPerManifest     = 16
-	MaxInjectPerManifest       = 16
-	MaxEnginesPerManifest      = 8
-	MaxEngineNativeTools       = 8
-	MaxBinariesPerCap          = 16
-	MaxSearchHintsPerCap       = 16
+	MaxPayloadBytes                 = 256 * 1024
+	MaxJSONDepth                    = 16
+	MinTimeoutMs                    = 1
+	MaxTimeoutMs                    = 1800000
+	MinToolTimeoutMs                = 50
+	MinToolConcurrency              = 1
+	MaxToolConcurrency              = 8
+	MaxMemoryMB                     = 512
+	MaxUIAssetsTotalBytes           = 32 * 1024 * 1024
+	MaxBinaryBytes                  = 256 * 1024 * 1024
+	MaxToolsPerManifest             = 64
+	MaxUIAssetsPerManifest          = 256
+	MaxUISlotsPerManifest           = 32
+	MaxCapabilitiesPerManifest      = 32
+	MaxEventsPerManifest            = 16
+	MaxCallbacksPerManifest         = 16
+	MaxInterceptorsPerManifest      = 16
+	MaxCommandsPerManifest          = 32
+	MaxResourcesPerManifest         = 16
+	MaxServicesPerManifest          = 16
+	MaxInjectPerManifest            = 16
+	MaxRolesPerManifest             = 32
+	MaxRoleDutyBytes                = 8 * 1024
+	MaxRoleTools                    = 64
+	MaxRoleInteractions             = 16
+	MaxContextContributionBytes     = 8 * 1024
+	MaxContextContributionsPerPatch = 16
+	MaxContextRemoveKeysPerPatch    = 32
+	MaxEnginesPerManifest           = 8
+	MaxEngineNativeTools            = 8
+	MaxBinariesPerCap               = 16
+	MaxSearchHintsPerCap            = 16
 )
 
 // IsBuiltinNamespace 报告插件 ID 是否落在 Plume 保留的内置命名空间 plume.* 中。
@@ -131,6 +138,33 @@ func IsValidDisplayText(s string, minRunes, maxRunes int) bool {
 		n++
 	}
 	return n >= minRunes && n <= maxRunes
+}
+
+// IsValidMultilineText 校验允许换行与制表符、非空白且字节数不超过 maxBytes 的合法 UTF-8 多行文本。
+func IsValidMultilineText(s string, maxBytes int) bool {
+	if len(s) == 0 || len(s) > maxBytes || !utf8.ValidString(s) || strings.TrimSpace(s) == "" {
+		return false
+	}
+	for _, r := range s {
+		if (r < 0x20 && r != '\n' && r != '\r' && r != '\t') || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// IsValidToolRef 校验角色白黑名单或上下文裁剪中的工具引用名（支持内置名、plugin/tool 与 MCP 工具名，拒绝空白与 ".."）。
+func IsValidToolRef(s string) bool {
+	if len(s) == 0 || len(s) > 128 || strings.Contains(s, "..") || !isASCIIAlphaNum(s[0]) {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		c := s[i]
+		if !isASCIIAlphaNum(c) && c != '.' && c != '_' && c != ':' && c != '/' && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // IsValidOpaqueRef 校验长度不超过 128 字节且不含控制字符的不透明引用标识。

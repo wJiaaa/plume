@@ -106,7 +106,7 @@ func (l *hookCaptureLauncher) Launch(_ context.Context, _ pluginhost.VerifiedIma
 				if derr != nil {
 					return
 				}
-				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_12Range)
+				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
 				if nerr != nil {
 					return
 				}
@@ -215,7 +215,7 @@ func writeSignedExternalPluginAt(t *testing.T, dir, id, version, displayName str
 		ID:              id,
 		Version:         version,
 		DisplayName:     displayName,
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
@@ -356,7 +356,7 @@ func TestPublishLifecycleValidationDefaultsCancelAndObservation(t *testing.T) {
 			ID:              "plume.lifecycle-obs",
 			Version:         "1.0.0",
 			DisplayName:     "Lifecycle Observer",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,
@@ -829,5 +829,57 @@ func TestRuntimeStoreKVReadWrite(t *testing.T) {
 	raw, found, err := rt.ReadPluginStoreKey("plume.notes", "settings")
 	if err != nil || !found || compactJSONForTest(t, raw) != `{"existing":true}` {
 		t.Fatalf("unexpected ReadPluginStoreKey: raw=%s found=%v err=%v", raw, found, err)
+	}
+}
+
+func TestCatalogSnapshotExposesClonedRoles(t *testing.T) {
+	rt := New(t.TempDir(), nil)
+	defer rt.Close(context.Background())
+
+	emptyTools := []string{}
+	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.roles-demo",
+			Version:         "1.0.0",
+			DisplayName:     "Roles Demo",
+			API:             pluginapi.V2_13Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Roles: []pluginapi.RoleDecl{
+				{
+					ID:                "plume.roles-demo",
+					Duty:              "Demo read-only role.",
+					PersonaPolicy:     pluginapi.RolePersonaPolicyInherit,
+					AllowTools:        &emptyTools,
+					DenyTools:         []string{"bash"},
+					ReadOnly:          true,
+					PermissionCeiling: pluginapi.RolePermissionCeilingAsk,
+					MemoryAccess:      pluginapi.RoleMemoryAccessNone,
+					Interactions:      []string{"followup"},
+				},
+			},
+		},
+		RunStream: func(context.Context, io.Reader, io.Writer) error {
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+	}
+	if err := rt.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("RefreshAndSync: %v", err)
+	}
+
+	snap1 := rt.CatalogSnapshot()
+	if len(snap1) != 1 || len(snap1[0].Roles) != 1 {
+		t.Fatalf("expected 1 plugin entry with 1 role, got %+v", snap1)
+	}
+	role := snap1[0].Roles[0]
+	if role.ID != "plume.roles-demo" || role.AllowTools == nil || len(*role.AllowTools) != 0 {
+		t.Fatalf("unexpected runtime catalog RoleDecl: %+v", role)
+	}
+	snap1[0].Roles[0].DenyTools[0] = "mutated"
+	snap2 := rt.CatalogSnapshot()
+	if snap2[0].Roles[0].DenyTools[0] != "bash" {
+		t.Fatalf("CatalogSnapshot must deep-clone RoleDecl slices, got %+v", snap2[0].Roles[0])
 	}
 }

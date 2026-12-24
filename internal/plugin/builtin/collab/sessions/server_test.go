@@ -79,10 +79,10 @@ func collectNodeTexts(nodes []uischema.Node) []string {
 
 func TestManifestDefaultsCapabilitiesSlotsAndExternalPortability(t *testing.T) {
 	srv, m := NewServer(pluginapi.Identity{})
-	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_12Range {
+	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_13Range {
 		t.Fatalf("unexpected default identity: %+v", srv.Identity())
 	}
-	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_12Range {
+	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_13Range {
 		t.Fatalf("unexpected manifest header: %+v", m)
 	}
 	if !IsSessionTool(ToolListSessions) || !IsSessionTool(ToolReadSession) || !IsSessionTool(ToolSendMessage) || IsSessionTool("bash") {
@@ -525,51 +525,51 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 		}),
 	)
 
-	// 1. 首次调用（phase=0）：同时注入 ORIGIN_SECTION（含 reportBack 指引）与 ROSTER_SECTION，且带 removeSections 幂等清理。
+	// 1. 首次调用（phase=0）：同时注入 ORIGIN（含 reportBack 指引）与 ROSTER 命名空间贡献（lifetime=epoch）。
 	resp0, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-worker-a",
-		Payload:   json.RawMessage(`{"sessionId":"s-worker-a","sections":[{"id":"identity","text":"You are Plume"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-worker-a"}`),
 	})
 	if err != nil {
 		t.Fatalf("Intercept phase 0 failed: %v", err)
 	}
-	var patch0 ModelContextPatch
-	if err := json.Unmarshal(resp0.Patch, &patch0); err != nil {
-		t.Fatalf("unmarshal patch0 failed: %v raw=%s", err, string(resp0.Patch))
+	patch0, err := pluginapi.DecodeModelContextPatch(resp0.Patch)
+	if err != nil {
+		t.Fatalf("decode patch0 failed: %v raw=%s", err, string(resp0.Patch))
 	}
-	if !slices.Equal(patch0.RemoveSections, []string{OriginSectionID, RosterSectionID}) {
-		t.Fatalf("unexpected removeSections: %+v", patch0.RemoveSections)
+	if len(patch0.Remove) != 0 {
+		t.Fatalf("unexpected remove keys: %+v", patch0.Remove)
 	}
-	if len(patch0.AddSections) != 2 || patch0.AddSections[0].ID != OriginSectionID || patch0.AddSections[1].ID != RosterSectionID {
-		t.Fatalf("unexpected addSections: %+v", patch0.AddSections)
+	if len(patch0.Upsert) != 2 || patch0.Upsert[0].Key != OriginSectionID || patch0.Upsert[1].Key != RosterSectionID {
+		t.Fatalf("unexpected upsert contributions: %+v", patch0.Upsert)
 	}
-	originText := patch0.AddSections[0].Text
+	originText := patch0.Upsert[0].Text
 	for _, want := range []string{"## Origin session", "主设计 [s-origin]", "read_session", "Automatic report-back is enabled", "send_message"} {
 		if !strings.Contains(originText, want) {
-			t.Fatalf("ORIGIN_SECTION missing %q:\n%s", want, originText)
+			t.Fatalf("ORIGIN contribution missing %q:\n%s", want, originText)
 		}
 	}
-	rosterText0 := patch0.AddSections[1].Text
+	rosterText0 := patch0.Upsert[1].Text
 	for _, want := range []string{"## Linked sessions", "主设计 [s-origin]", "frontend — 前端联调 [s-worker-b]"} {
 		if !strings.Contains(rosterText0, want) {
-			t.Fatalf("ROSTER_SECTION missing %q:\n%s", want, rosterText0)
+			t.Fatalf("ROSTER contribution missing %q:\n%s", want, rosterText0)
 		}
 	}
 	for _, forbidden := range []string{"working", "waiting", "idle", "干活", "等人", "闲着", "步骤一", "步骤二", "rm -rf", "1700000100", "1700009999"} {
 		if strings.Contains(strings.ToLower(rosterText0), strings.ToLower(forbidden)) {
-			t.Fatalf("ROSTER_SECTION leaked dynamic runtime state %q:\n%s", forbidden, rosterText0)
+			t.Fatalf("ROSTER contribution leaked dynamic runtime state %q:\n%s", forbidden, rosterText0)
 		}
 	}
 
-	// 2. 动态状态变化后再次拦截（phase=1）：响应 Patch 与 ROSTER_SECTION 必须字节级完全一致。
+	// 2. 动态状态变化后再次拦截（phase=1）：响应 Patch 与 ROSTER 贡献必须字节级完全一致。
 	phase.Store(1)
 	resp1, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-worker-a",
-		Payload:   json.RawMessage(`{"sessionId":"s-worker-a","sections":[{"id":"identity","text":"You are Plume"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-worker-a"}`),
 	})
 	if err != nil {
 		t.Fatalf("Intercept phase 1 failed: %v", err)
@@ -583,28 +583,28 @@ func TestInterceptModelContextOriginAndCacheSafeRoster(t *testing.T) {
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-solo",
-		Payload:   json.RawMessage(`{"sessionId":"s-solo","sections":[{"id":"identity","text":"You are Plume"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-solo"}`),
 	})
 	if err != nil || len(soloResp.Patch) != 0 {
 		t.Fatalf("solo session should produce empty patch, got resp=%+v err=%v", soloResp, err)
 	}
 
-	// 若历史段中曾残留旧 sessions:origin，但当前已无来源/关联会话，应通过 removeSections 清理。
+	// 若自有命名空间中曾残留旧 sessions.origin，但当前已无来源/关联会话，应通过 remove 清理。
 	cleanupResp, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-solo",
-		Payload:   json.RawMessage(`{"sessionId":"s-solo","sections":[{"id":"sessions:origin","text":"stale"}]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-solo","ownSections":[{"key":"sessions.origin","lifetime":"epoch","bytes":12}]}`),
 	})
 	if err != nil {
 		t.Fatalf("stale cleanup intercept failed: %v", err)
 	}
-	var cleanupPatch ModelContextPatch
-	if err := json.Unmarshal(cleanupResp.Patch, &cleanupPatch); err != nil {
-		t.Fatalf("unmarshal cleanupPatch failed: %v", err)
+	cleanupPatch, err := pluginapi.DecodeModelContextPatch(cleanupResp.Patch)
+	if err != nil {
+		t.Fatalf("decode cleanupPatch failed: %v", err)
 	}
-	if len(cleanupPatch.AddSections) != 0 || !slices.Equal(cleanupPatch.RemoveSections, []string{OriginSectionID, RosterSectionID}) {
-		t.Fatalf("expected stale section removal patch, got %+v", cleanupPatch)
+	if len(cleanupPatch.Upsert) != 0 || !slices.Equal(cleanupPatch.Remove, []string{OriginSectionID, RosterSectionID}) {
+		t.Fatalf("expected stale contribution removal patch, got %+v", cleanupPatch)
 	}
 
 	// 4. 子会话被拒权时优雅降级返回空响应，绝不报错阻断模型回合。

@@ -51,25 +51,32 @@ const (
 	MaxMemoryMB             = 512
 
 	// 清单各声明数组的静态条数上限。
-	MaxToolsPerManifest        = 64
-	MaxUIAssetsPerManifest     = 256
-	MaxUISlotsPerManifest      = 32
-	MaxCapabilitiesPerManifest = 32
-	MaxEventsPerManifest       = 16
-	MaxCallbacksPerManifest    = 16
-	MaxInterceptorsPerManifest = 16
-	MaxCommandsPerManifest     = 32
-	MaxResourcesPerManifest    = 16
-	MaxServicesPerManifest     = 16
-	MaxInjectPerManifest       = 16
-	MaxEnginesPerManifest      = manifestcheck.MaxEnginesPerManifest
-	MaxEngineNativeTools       = manifestcheck.MaxEngineNativeTools
-	MaxBinariesPerCap          = manifestcheck.MaxBinariesPerCap
-	MaxSearchHintsPerCap       = manifestcheck.MaxSearchHintsPerCap
-	MaxEngineSystemPromptBytes = 64 * 1024
-	MaxEngineBriefingBytes     = 128 * 1024
-	MaxEngineMCPServers        = 16
-	MaxEngineMCPHeaders        = 16
+	MaxToolsPerManifest             = 64
+	MaxUIAssetsPerManifest          = 256
+	MaxUISlotsPerManifest           = 32
+	MaxCapabilitiesPerManifest      = 32
+	MaxEventsPerManifest            = 16
+	MaxCallbacksPerManifest         = 16
+	MaxInterceptorsPerManifest      = 16
+	MaxCommandsPerManifest          = 32
+	MaxResourcesPerManifest         = 16
+	MaxServicesPerManifest          = 16
+	MaxInjectPerManifest            = 16
+	MaxRolesPerManifest             = manifestcheck.MaxRolesPerManifest
+	MaxRoleDutyBytes                = manifestcheck.MaxRoleDutyBytes
+	MaxContextContributionBytes     = manifestcheck.MaxContextContributionBytes
+	MaxContextContributionsPerPatch = manifestcheck.MaxContextContributionsPerPatch
+	MaxContextRemoveKeysPerPatch    = manifestcheck.MaxContextRemoveKeysPerPatch
+	MaxModelContextScopeRunes       = 4096
+	MaxModelContextAllowTools       = 512
+	MaxEnginesPerManifest           = manifestcheck.MaxEnginesPerManifest
+	MaxEngineNativeTools            = manifestcheck.MaxEngineNativeTools
+	MaxBinariesPerCap               = manifestcheck.MaxBinariesPerCap
+	MaxSearchHintsPerCap            = manifestcheck.MaxSearchHintsPerCap
+	MaxEngineSystemPromptBytes      = 64 * 1024
+	MaxEngineBriefingBytes          = 128 * 1024
+	MaxEngineMCPServers             = 16
+	MaxEngineMCPHeaders             = 16
 )
 
 // SessionMessagesStartHead 等常量定义 sessions.read/messages 分页起点（head/tail）与视图模式（full/compact）枚举。
@@ -84,11 +91,28 @@ const (
 	SessionMessagesViewCompact = "compact"
 )
 
-// V2_12Range 是 Plume v2.12 协议版本区间 [2.12, 2.12]（零兼容壳清旧：拆分 host.callback 与纯 notify hook.event，不再兼容 v2.0–v2.11）。
-var V2_12Range = VersionRange{Major: 2, MinMinor: 12, MaxMinor: 12}
+// V2_13Range 是 Plume v2.13 协议版本区间 [2.13, 2.13]（零兼容壳清旧：引入声明式 RoleDecl 与最小读取/命名空间写入 model.context 契约，不再兼容 v2.0–v2.12）。
+var V2_13Range = VersionRange{Major: 2, MinMinor: 13, MaxMinor: 13}
 
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_12Range
+var HostAPIRange = V2_13Range
+
+// ContextLifetimeEpoch 等常量定义插件上下文贡献允许声明的生命周期枚举（epoch 进 S3 基线，turn/step 进 H2 事件流）。
+const (
+	ContextLifetimeEpoch = "epoch"
+	ContextLifetimeTurn  = "turn"
+	ContextLifetimeStep  = "step"
+)
+
+// ValidContextLifetime 报告 lt 是否为合法的插件上下文贡献生命周期枚举。
+func ValidContextLifetime(lt string) bool {
+	return lt == ContextLifetimeEpoch || lt == ContextLifetimeTurn || lt == ContextLifetimeStep
+}
+
+// FormatPluginContextKey 将插件局部键规范化为宿主命名空间隔离键 plugin/<pluginID>/<key>。
+func FormatPluginContextKey(pluginID, key string) string {
+	return "plugin/" + pluginID + "/" + key
+}
 
 // Version 表示协商后的主次协议版本。
 type Version struct {

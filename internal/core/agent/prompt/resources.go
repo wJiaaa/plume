@@ -67,7 +67,7 @@ func buildResourcesSectionText(schemes []ResourceSchemeInfo) string {
 		b.WriteString(")")
 		if info.Description != "" {
 			b.WriteString(": ")
-			b.WriteString(info.Description)
+			b.WriteString(EscapeBoundaryText(info.Description))
 		}
 	}
 	return b.String()

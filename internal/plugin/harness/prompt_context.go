@@ -1,9 +1,8 @@
-// prompt_context.go 内聚私有 preparedStepContext、8 段提示词首轮冻结、跨轮 <system-update> 增量与上下文多段估算。
+// prompt_context.go 内聚私有 preparedStepContext、ContextResolver/ContextCompiler 单轨编译管线、洋葱 model.context 钩子与结构化上下文估算。
 package harness
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,14 +17,22 @@ import (
 )
 
 type preparedStepContext struct {
-	System           string
-	Messages         []llm.Message
-	Tools            []llm.ToolDefinition
-	ToolMetas        []prompt.ToolMeta
-	Sections         []prompt.Section
-	MemoryFiles      []session.MemoryFileToken
-	StepAllowedTools map[string]struct{}
-	HasStepToolLimit bool
+	Plan              prompt.ContextPlan
+	State             agent.ExecutionState
+	System            string
+	SystemSegments    []llm.SystemSegment
+	Messages          []llm.Message
+	Tools             []llm.ToolDefinition
+	ToolMetas         []prompt.ToolMeta
+	Sections          []prompt.Section
+	MemoryFiles       []session.MemoryFileToken
+	StepAllowedTools  map[string]struct{}
+	HasStepToolLimit  bool
+	StepToolGens      map[string]uint64
+	DeferredTools     map[string]agent.DeferredToolCandidate
+	PromptAppendAt    int64
+	PendingMidTurn    []llm.Message
+	PromptedMemoryIDs []string
 }
 
 // projectRequestMessages 按 sessions.context 投影有效窗口、清理空块并只读应用已持久化的剪枝视图与临时收起列表，
@@ -71,10 +78,7 @@ func (h *DefaultHarness) saveStepContextEstimate(
 }
 
 func buildContextBreakdownInput(prepared preparedStepContext, toolDefs []llm.ToolDefinition, measured int, now time.Time) compaction.BreakdownInput {
-	secs := make([]compaction.SectionInput, 0, len(prepared.Sections))
-	for _, s := range prepared.Sections {
-		secs = append(secs, compaction.SectionInput{ID: s.ID, Category: s.Category, Text: s.Text})
-	}
+	secs := sectionInputsFromPrepared(prepared)
 	metaByName := make(map[string]prompt.ToolMeta, len(prepared.ToolMetas))
 	for _, m := range prepared.ToolMetas {
 		metaByName[m.Name] = m
@@ -104,6 +108,31 @@ func buildContextBreakdownInput(prepared preparedStepContext, toolDefs []llm.Too
 		MeasuredTot:   measured,
 		Now:           now,
 	}
+}
+
+func sectionInputsFromPrepared(prepared preparedStepContext) []compaction.SectionInput {
+	if len(prepared.Plan.PrefixSegments) > 0 {
+		out := make([]compaction.SectionInput, 0, len(prepared.Plan.PrefixSegments))
+		for _, seg := range prepared.Plan.PrefixSegments {
+			text := seg.RawText
+			if text == "" {
+				text = seg.RenderedText
+			}
+			out = append(out, compaction.SectionInput{
+				ID:       seg.ID,
+				Layer:    string(seg.Layer),
+				Category: seg.Category,
+				Origin:   seg.Prov.Origin,
+				Text:     text,
+			})
+		}
+		return out
+	}
+	out := make([]compaction.SectionInput, 0, len(prepared.Sections))
+	for _, s := range prepared.Sections {
+		out = append(out, compaction.SectionInput{ID: s.ID, Category: s.Category, Text: s.Text})
+	}
+	return out
 }
 
 func repeatExcludedOriginIDs(rec session.ContextRecord) map[string]bool {
@@ -138,7 +167,7 @@ func latestCompactedAt(rec session.ContextRecord) int64 {
 	return rec.Compactions[len(rec.Compactions)-1].At
 }
 
-// prepareStepContext 在每一步模型请求前完成：读取冻结快照 -> 回放历史增量 -> 注入 <env> 日期 -> 跑 BeforeModel/model.context -> 结算首冻/跨轮增量并落盘。
+// prepareStepContext 按默认单轨编译管线为单步推理组装权威上下文与结构化系统段。
 func (h *DefaultHarness) prepareStepContext(
 	ctx context.Context,
 	req agent.TurnRequest,
@@ -151,8 +180,27 @@ func (h *DefaultHarness) prepareStepContext(
 	promptAppendCtx string,
 	now time.Time,
 ) preparedStepContext {
+	return h.prepareStepContextWithEvents(ctx, req, perm, isRich, history, toolDefs, toolMetas, hooks, promptAppendCtx, nil, 0, now)
+}
+
+// prepareStepContextWithEvents 在每一步模型请求前完成：
+// 解析五维 ExecutionState -> 收集授权工作区与钩子段 -> 运行 ObserveModelEvents 与 v2.13 model.context 补丁 ->
+// 切分统一延迟工具池 -> 经 ContextCompiler 确定性编译 S0..S3 & H1..H2（绝不写回持久化状态）。
+func (h *DefaultHarness) prepareStepContextWithEvents(
+	ctx context.Context,
+	req agent.TurnRequest,
+	perm agent.PermissionMode,
+	isRich bool,
+	history []llm.Message,
+	toolDefs []llm.ToolDefinition,
+	toolMetas []prompt.ToolMeta,
+	hooks []agent.Hook,
+	promptAppendCtx string,
+	events []prompt.EventInput,
+	stepIndex int,
+	now time.Time,
+) preparedStepContext {
 	k := h.kernel
-	store := k.Store()
 	lc := k.TurnLifecycle()
 	if lc.FilterTools != nil && !req.DisableTools {
 		toolDefs, toolMetas = lc.FilterTools(toolDefs, toolMetas, req.SessionID, req.Scope.CWD)
@@ -161,88 +209,26 @@ func (h *DefaultHarness) prepareStepContext(
 	if lc.PrepareModelCtx != nil {
 		modelCtx = lc.PrepareModelCtx(ctx, req.SessionID)
 	}
-	// 仅面向支持 System/Tools 的 RichModel（全部生产模型）启用系统提示词冻结与 <env> 外置管线；
-	// 极简基础 Model 接口不接收 System/Tools，且调用方显式指定 System 时仅跑 BeforeModel。
-	if strings.TrimSpace(req.Options.System) != "" || !isRich {
-		return h.prepareSimpleStepContext(modelCtx, req, perm, history, toolDefs, toolMetas, promptAppendCtx, hooks)
+
+	execState, _ := k.ContextResolver().Resolve(ctx, agent.ResolveInput{
+		SessionID:      req.SessionID,
+		TurnID:         req.TurnID,
+		StepIndex:      stepIndex,
+		Purpose:        agent.PurposeConversation,
+		Request:        req,
+		Permission:     perm,
+		PersistPersona: len(history) > 0,
+		Hooks:          hooks,
+	})
+	effPerm := execState.Scope.Permission
+
+	// 调用方显式指定 SystemSegments 或使用基础非 RichModel 时走精简管线。
+	if len(req.Options.System) > 0 || !isRich {
+		return h.prepareSimpleStepContext(modelCtx, req, execState, effPerm, history, toolDefs, toolMetas, promptAppendCtx, events, now, hooks)
 	}
 
-	var (
-		stored *prompt.FrozenPrompt
-		ctxRec session.ContextRecord
-		hasCtx bool
-	)
-	if store != nil && req.SessionID != "" {
-		if rec, err := store.Context(ctx, req.SessionID); err == nil {
-			ctxRec = rec
-			hasCtx = true
-			if len(rec.Prompt) > 0 {
-				var fp prompt.FrozenPrompt
-				if uErr := json.Unmarshal(rec.Prompt, &fp); uErr == nil && fp.Head > 0 {
-					stored = &fp
-				}
-			}
-		}
-	}
-
-	// 轮次中途（step >= 1，非新用户消息开头）且存在匹配冻结前缀时，prep.Settle 始终复用冻结段与冻结工具表并丢弃 freshSections；
-	// 提前短路可避免每步工具循环重复扫描项目指令文件、Git 仓库状态与重建全部提示词段。
-	// 本步 model.context 的 allowTools 在 prep.Settle 之后生成独立过滤副本，绝不写回持久化 FrozenPrompt。
-	if stored != nil && len(history) > 0 && stored.Head == history[0].Timestamp {
-		last := history[len(history)-1]
-		turnStart := last.Role == llm.RoleUser && !last.IsToolResultOnly() && !last.MidTurn
-		if !turnStart {
-			prep, msgs := prompt.Prepare(stored, history)
-			msgs = prompt.WithEnvironmentDate(msgs, now)
-			settled := prep.Settle(stored.Sections, msgs, toolDefs)
-			baseTools := settled.Tools
-			if req.DisableTools {
-				baseTools = nil
-			} else if len(toolDefs) > 0 || k.Registry() != nil {
-				baseTools = intersectToolsByName(settled.Tools, toolDefs)
-			}
-			_, msgs, _, stepAllowed, hasStepLimit := h.applyStepModelHooks(modelCtx, req, perm, settled.Sections, settled.Messages, baseTools, promptAppendCtx, hooks)
-			effTools, effMetas := filterStepTools(baseTools, toolMetas, stepAllowed, hasStepLimit)
-			var memFiles []session.MemoryFileToken
-			if hasCtx && ctxRec.Estimate != nil && len(ctxRec.Estimate.MemoryFiles) > 0 {
-				memFiles = ctxRec.Estimate.MemoryFiles
-			}
-			return preparedStepContext{
-				System:           prompt.JoinSections(settled.Sections),
-				Messages:         msgs,
-				Tools:            effTools,
-				ToolMetas:        effMetas,
-				Sections:         settled.Sections,
-				MemoryFiles:      memFiles,
-				StepAllowedTools: stepAllowed,
-				HasStepToolLimit: hasStepLimit,
-			}
-		}
-	}
-
-	isolated := false
-	if store != nil && req.SessionID != "" {
-		if sum, sErr := store.Get(ctx, req.SessionID); sErr == nil && sum.IsolatedContext {
-			isolated = true
-		}
-	}
-
-	var persona prompt.Persona
-	if presets := k.PresetStore(); presets != nil {
-		persona = presets.ForRequest(req.SessionID, req.Prompt.ParentID, len(history) > 0)
-	} else {
-		persona, _ = prompt.BuiltinPersona("general")
-	}
-
-	sh := req.Prompt.Shell
-	if sh == nil {
-		def := prompt.DefaultShellInfo()
-		sh = &def
-	}
-	modelName := strings.TrimSpace(req.Prompt.ModelName)
-	if modelName == "" {
-		modelName = strings.TrimSpace(req.ModelID)
-	}
+	isolated := execState.Scope.IsolatedContext
+	memoryAllowed := execState.Role == nil || !strings.EqualFold(strings.TrimSpace(execState.Role.MemoryAccess), "none")
 	var projInsts []prompt.ProjectInstruction
 	if !isolated {
 		projInsts = prompt.LoadProjectInstructions(req.Scope.CWD)
@@ -256,369 +242,362 @@ func (h *DefaultHarness) prepareStepContext(
 			Tokens: compaction.EstimateTextTokens(pi.Content),
 		})
 	}
-	if !isolated && lc.MemoryFiles != nil {
+	if !isolated && memoryAllowed && lc.MemoryFiles != nil {
 		memFiles = append(memFiles, lc.MemoryFiles(req.SessionID, req.Scope.CWD)...)
 	}
+
 	var resourceSchemes []prompt.ResourceSchemeInfo
 	if router := k.ResourceRouter(); router != nil {
+		resCtx, resScope := buildPromptResourceAuthScope(modelCtx, req, execState, lc.MemoryEnabled)
 		for _, info := range router.Schemes() {
+			if router.AuthorizeScheme(resCtx, info.Scheme, resScope) != nil {
+				continue
+			}
 			resourceSchemes = append(resourceSchemes, prompt.ResourceSchemeInfo{
 				Scheme: info.Scheme, Description: info.Description, Writable: info.Writable,
 			})
 		}
 	}
-	freshSections := prompt.BuildSections(prompt.SystemPromptInput{
-		CWD:                 req.Scope.CWD,
-		ChatWorkspace:       req.Scope.ChatWorkspace,
-		ProjectRoots:        req.Scope.ExtraRoots,
-		DataDir:             req.Scope.DataDir,
-		Shell:               sh,
-		Tools:               toolMetas,
-		ResourceSchemes:     resourceSchemes,
-		ModelName:           modelName,
-		PermissionMode:      string(perm),
-		ReadOnly:            req.Prompt.ReadOnly,
-		IsGitRepo:           prompt.FindRepoRoot(req.Scope.CWD) != "",
-		IsolatedWorktree:    prompt.IsIsolatedWorktree(req.Scope.CWD),
-		ProjectInstructions: projInsts,
-		Tone:                req.Prompt.Tone,
-		CustomInstructions:  req.Prompt.CustomInstructions,
-		ScratchDir:          req.Prompt.ScratchDir,
-		Persona:             persona,
-	})
-	pctx := buildPromptHookContext(req)
-	freshSections = appendHookPromptSections(freshSections, req.Scope.CWD, req.Scope.ExtraRoots, hooks, isolated)
-	freshSections = appendSessionPromptSections(freshSections, pctx, hooks, false)
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat && !isolated
-	if isTopLevel && !req.Prompt.IsStewarded {
-		freshSections = append(freshSections, prompt.Section{ID: "choices", Text: workflow.ChoicesPrompt})
+
+	sh := req.Prompt.Shell
+	if sh == nil {
+		def := prompt.DefaultShellInfo()
+		sh = &def
 	}
-	if req.Prompt.ReadOnly && isTopLevel {
+
+	pctx := buildPromptHookContext(req, execState)
+	extraSegs := collectSessionHookExtraSegments(pctx, hooks, false)
+	if execState.Control.Interactions.Allows(workflow.InteractionChoices) {
+		extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
+			ID:         "choices",
+			Layer:      prompt.LayerKnowledgeIndex,
+			Category:   "workflow",
+			Origin:     "kernel",
+			TrustLevel: "system",
+			RawText:    workflow.ChoicesPrompt,
+			Priority:   2,
+			PreEncoded: true,
+		})
+	}
+	if execState.Control.Interactions.Allows(workflow.InteractionSubmitPlan) {
 		plansDir := ""
 		if strings.TrimSpace(req.Prompt.ScratchDir) != "" {
 			plansDir = req.Prompt.ScratchDir + "/plans"
 		}
-		freshSections = append(freshSections, prompt.Section{ID: "planMode", Text: prompt.PlanModePrompt(plansDir)})
+		extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
+			ID:         "planMode",
+			Layer:      prompt.LayerKnowledgeIndex,
+			Category:   "workflow",
+			Origin:     "kernel",
+			TrustLevel: "system",
+			RawText:    prompt.PlanModePrompt(plansDir),
+			Priority:   1,
+			PreEncoded: true,
+		})
 	}
-	freshSections = appendSessionPromptSections(freshSections, pctx, hooks, true)
+	extraSegs = append(extraSegs, collectSessionHookExtraSegments(pctx, hooks, true)...)
 
-	// 严格按序：先回放历史 <system-update> -> 再外置 <env> 日期 -> 再执行 BeforeModel/model.context 钩子 ->
-	// 结算首冻或新轮增量落盘（仅写宿主工具基线，绝不写回单步 allowTools）-> 最后在 Settle 之后生成本步独立裁剪工具集。
-	prep, msgs := prompt.Prepare(stored, history)
-	msgs = prompt.WithEnvironmentDate(msgs, now)
-	baseTools := toolDefs
-	if req.DisableTools {
-		baseTools = nil
-	} else if stored != nil && len(history) > 0 && stored.Head == history[0].Timestamp {
-		baseTools = prompt.MergeTools(stored.Tools, toolDefs)
+	var compileTools []llm.ToolDefinition
+	if !req.DisableTools {
+		compileTools = toolDefs
 	}
-	freshSections, msgs, _, stepAllowed, hasStepLimit := h.applyStepModelHooks(modelCtx, req, perm, freshSections, msgs, baseTools, promptAppendCtx, hooks)
-	settled := prep.Settle(freshSections, msgs, toolDefs)
 
-	if settled.Changed && settled.Next != nil && store != nil && req.SessionID != "" {
-		if rawPrompt, err := json.Marshal(settled.Next); err == nil {
-			// 冻结快照落盘失败时本轮已携带完整段，下轮会重新冻结。
-			_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
-				cur.Prompt = rawPrompt
-			})
+	baseHistory := history
+	if strings.TrimSpace(req.PanelContext) != "" {
+		baseHistory = appendPanelContextToLastUserMsg(baseHistory, req.PanelContext)
+	}
+	var appendAt int64
+	if trimmedAppend := strings.TrimSpace(promptAppendCtx); trimmedAppend != "" {
+		appendAt = now.UnixMilli()
+		if appendAt <= 0 {
+			appendAt = time.Now().UnixMilli()
+		}
+		baseHistory = append(slices.Clone(baseHistory), syntheticMidTurnMessageAt(trimmedAppend, appendAt))
+	}
+
+	observedEvents := collectObservedModelEvents(modelCtx, baseHistory, hooks)
+	patchState := h.applyStepModelContextPatches(modelCtx, req, execState, effPerm, baseHistory, compileTools, now, hooks)
+	extraSegs = append(extraSegs, patchState.EpochSegments()...)
+	if !memoryAllowed {
+		extraSegs = stripMemoryExtraSegments(extraSegs)
+	}
+
+	stepAllowed, hasStepLimit := patchState.AllowedTools()
+	stepAllowed, hasStepLimit = agent.ApplyRoleToolCeiling(execState.Role, extractToolNames(compileTools), stepAllowed, hasStepLimit)
+
+	// 统一延迟工具池切分：同步覆盖大型插件工具与外部 MCP 工具，严格遵循 SessionToolFilter/Role.DenyTools，
+	// 并在 AllowTools=&[]{} 或无延迟工具或代理被禁用时隐藏代理入口（绝不孤立可延迟工具）。
+	mcpCatalogActive := hasExtraSegmentID(extraSegs, "mcp_deferred")
+	poolDefs, poolMetas := compileTools, toolMetas
+	if !req.DisableTools {
+		effFilter := k.EffectiveToolFilter(req.ToolFilter)
+		poolDefs, poolMetas = appendProxyCandidates(
+			compileTools, toolMetas, k.Registry(), req.SessionID, execState.Control.IsTopLevel, effFilter, execState.Role,
+		)
+	}
+	pool := agent.PlanToolPool(agent.ToolPoolInput{
+		SessionID:     req.SessionID,
+		ContextEpoch:  execState.Version.Epoch,
+		EligibleDefs:  poolDefs,
+		EligibleMetas: poolMetas,
+		Registry:      k.Registry(),
+		HasToolLimit:  hasStepLimit,
+		AllowedTools:  stepAllowed,
+	})
+
+	effTools, effMetas := pool.DirectDefs, pool.DirectMetas
+	if pool.ExposeProxy && pool.CatalogSection != "" {
+		catalogText := pool.CatalogSection
+		if mcpCatalogActive {
+			// 同时存在延迟插件与延迟 MCP 工具时合并为单一 S3 延迟目录段，消除重复目录块。
+			var mcpCatalog string
+			extraSegs, mcpCatalog, _ = extractExtraSegmentByID(extraSegs, "mcp_deferred")
+			catalogText = mergeUnifiedDeferredCatalog(catalogText, mcpCatalog)
+		}
+		extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
+			ID:         "deferred_tools",
+			Layer:      prompt.LayerKnowledgeIndex,
+			Category:   "mcp",
+			Origin:     "kernel",
+			TrustLevel: "system",
+			RawText:    catalogText,
+			Priority:   3,
+			PreEncoded: true,
+		})
+		if hasStepLimit {
+			stepAllowed[agent.ProxyToolSearch] = struct{}{}
+			stepAllowed[agent.ProxyToolCall] = struct{}{}
+		}
+	} else if mcpCatalogActive {
+		// 仅由 MCP 管理器进入按需模式时：仅当代理均未被 SessionToolFilter/Role.DenyTools/AllowTools 禁用才保留。
+		if hasStepLimit && len(stepAllowed) == 0 {
+			extraSegs = stripExtraSegmentByID(extraSegs, "mcp_deferred")
+		} else {
+			keepSearch := !hasStepLimit
+			keepCall := !hasStepLimit
+			if hasStepLimit {
+				_, keepSearch = stepAllowed[agent.ProxyToolSearch]
+				_, keepCall = stepAllowed[agent.ProxyToolCall]
+			}
+			// 再次核验代理是否通过 poolDefs（已施加 SessionToolFilter 与 Role.DenyTools）。
+			poolHasSearch, poolHasCall := false, false
+			for _, d := range poolDefs {
+				if d.Name == agent.ProxyToolSearch {
+					poolHasSearch = true
+				}
+				if d.Name == agent.ProxyToolCall {
+					poolHasCall = true
+				}
+			}
+			keepSearch = keepSearch && poolHasSearch
+			keepCall = keepCall && poolHasCall
+			if !keepSearch && !keepCall {
+				extraSegs = stripExtraSegmentByID(extraSegs, "mcp_deferred")
+			} else {
+				effTools, effMetas = appendFilteredMCPProxies(effTools, effMetas, poolDefs, poolMetas, keepSearch, keepCall)
+			}
 		}
 	}
 
-	settledTools := settled.Tools
-	if req.DisableTools {
-		settledTools = nil
+	var roleInput *prompt.RoleSectionInput
+	if execState.Role != nil {
+		roleInput = &prompt.RoleSectionInput{
+			ID:            execState.Role.ID,
+			Duty:          execState.Role.Duty,
+			ExtraRules:    execState.Role.ExtraRules,
+			PluginID:      execState.Role.PluginID,
+			Origin:        execState.Role.Origin,
+			PersonaPolicy: execState.Role.PersonaPolicy,
+		}
 	}
-	effTools, effMetas := filterStepTools(settledTools, toolMetas, stepAllowed, hasStepLimit)
+
+	hookEvents := append(observedEvents, patchState.EventInputs()...)
+	allEvents := append(slices.Clone(events), hookEvents...)
+	pendingMidTurn := collectPersistedMidTurnMessages(hookEvents, now)
+
+	plan := prompt.NewContextCompiler().Compile(prompt.CompileInput{
+		SessionID:           req.SessionID,
+		TurnID:              execState.TurnID,
+		StepIndex:           stepIndex,
+		Version:             execState.Version,
+		CWD:                 req.Scope.CWD,
+		ChatWorkspace:       req.Scope.ChatWorkspace,
+		ProjectRoots:        req.Scope.ExtraRoots,
+		Shell:               sh,
+		IsGitRepo:           prompt.FindRepoRoot(req.Scope.CWD) != "",
+		IsolatedWorktree:    execState.Scope.IsolatedWorktree,
+		IsolatedContext:     isolated,
+		ScratchDir:          req.Prompt.ScratchDir,
+		Persona:             execState.Persona.Persona,
+		PersonaPresetID:     execState.Persona.PresetID,
+		Tone:                execState.Persona.Tone,
+		CustomInstructions:  execState.Persona.CustomInstructions,
+		Role:                roleInput,
+		ProjectInstructions: projInsts,
+		ResourceSchemes:     resourceSchemes,
+		ExtraSegments:       extraSegs,
+		Events:              allEvents,
+		History:             baseHistory,
+		Now:                 now,
+		DirectTools:         effTools,
+		ToolMetas:           effMetas,
+		EligibleTools:       pool.Eligible,
+		PrefixBudgetBytes:   computePrefixBudgetBytes(execState.Target.WindowTokens),
+	})
+
+	effSections := sectionsFromPlan(plan.PrefixSegments)
+	promptedMemIDs := collectPromptedMemoryIDs(extraSegs, plan.TrimmedIDs)
+	var lastAttrPtr *session.TraceCacheAttribution
+	if la, ok := k.SpendTracker().LastAttribution(req.SessionID); ok {
+		lastAttrPtr = &la
+	}
+	k.RecordContextManifest(agent.BuildContextManifest(execState, plan, len(plan.DirectTools), len(pool.Deferred), lastAttrPtr, now))
 	return preparedStepContext{
-		System:           prompt.JoinSections(settled.Sections),
-		Messages:         settled.Messages,
-		Tools:            effTools,
-		ToolMetas:        effMetas,
-		Sections:         settled.Sections,
-		MemoryFiles:      memFiles,
-		StepAllowedTools: stepAllowed,
-		HasStepToolLimit: hasStepLimit,
+		Plan:              plan,
+		State:             execState,
+		System:            llm.JoinSystemSegments(plan.RenderedSystem),
+		SystemSegments:    plan.RenderedSystem,
+		Messages:          plan.History,
+		Tools:             plan.DirectTools,
+		ToolMetas:         plan.ToolMetas,
+		Sections:          effSections,
+		MemoryFiles:       memFiles,
+		StepAllowedTools:  stepAllowed,
+		HasStepToolLimit:  hasStepLimit,
+		StepToolGens:      pool.StepToolGens,
+		DeferredTools:     pool.DeferredByName,
+		PromptAppendAt:    appendAt,
+		PendingMidTurn:    pendingMidTurn,
+		PromptedMemoryIDs: promptedMemIDs,
 	}
 }
 
 func (h *DefaultHarness) prepareSimpleStepContext(
-	ctx context.Context, req agent.TurnRequest, perm agent.PermissionMode,
+	ctx context.Context, req agent.TurnRequest, execState agent.ExecutionState, perm agent.PermissionMode,
 	history []llm.Message, toolDefs []llm.ToolDefinition, toolMetas []prompt.ToolMeta,
-	promptAppendCtx string, hooks []agent.Hook,
+	promptAppendCtx string, events []prompt.EventInput, now time.Time, hooks []agent.Hook,
 ) preparedStepContext {
 	var baseSecs []prompt.Section
-	if strings.TrimSpace(req.Options.System) != "" {
-		baseSecs = []prompt.Section{{ID: "system", Text: req.Options.System}}
-	}
-	baseTools := toolDefs
-	if req.DisableTools {
-		baseTools = nil
-	}
-	secs, msgs, secsChanged, stepAllowed, hasStepLimit := h.applyStepModelHooks(ctx, req, perm, baseSecs, history, baseTools, promptAppendCtx, hooks)
-	effTools, effMetas := filterStepTools(baseTools, toolMetas, stepAllowed, hasStepLimit)
-	sys := req.Options.System
-	if secsChanged {
-		sys = prompt.JoinSections(secs)
-	}
-	return preparedStepContext{
-		System:           sys,
-		Messages:         msgs,
-		Tools:            effTools,
-		ToolMetas:        effMetas,
-		Sections:         secs,
-		StepAllowedTools: stepAllowed,
-		HasStepToolLimit: hasStepLimit,
-	}
-}
-
-// appendPanelContextToLastUserMsg 将主线程拍齐的 <workspace_panel_state> 仅附加到发往模型的
-// 最新一条非 tool_result 用户消息副本末尾：不污染静态 SystemPrompt（守住前缀缓存），不落盘 SQLite，
-// 且在同一轮多步工具调用期间位置稳定，避免步骤间反复击穿前缀缓存。
-func appendPanelContextToLastUserMsg(msgs []llm.Message, panelCtx string) []llm.Message {
-	panelCtx = strings.TrimSpace(panelCtx)
-	if panelCtx == "" {
-		return msgs
-	}
-	target := -1
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role != llm.RoleUser {
+	for i, seg := range req.Options.System {
+		if strings.TrimSpace(seg.Text) == "" {
 			continue
 		}
-		hasToolResult := false
-		for _, blk := range msgs[i].Content {
-			if blk.Type == "tool_result" {
-				hasToolResult = true
-				break
-			}
+		id := strings.TrimSpace(seg.ID)
+		if id == "" {
+			id = fmt.Sprintf("system:%d", i)
 		}
-		if !hasToolResult {
-			target = i
-			break
-		}
+		baseSecs = append(baseSecs, prompt.Section{ID: id, Text: seg.Text})
 	}
-	out := slices.Clone(msgs)
-	if target < 0 {
-		return append(out, syntheticMidTurnMessage(panelCtx))
+	var baseTools []llm.ToolDefinition
+	if !req.DisableTools {
+		baseTools = toolDefs
 	}
-	msgCopy := out[target]
-	msgCopy.Content = append(slices.Clone(msgCopy.Content), llm.Content{Type: "text", Text: panelCtx})
-	out[target] = msgCopy
-	return out
-}
-
-func (h *DefaultHarness) applyStepModelHooks(
-	ctx context.Context, req agent.TurnRequest, perm agent.PermissionMode,
-	sections []prompt.Section, msgs []llm.Message, baseTools []llm.ToolDefinition,
-	promptAppendCtx string, hooks []agent.Hook,
-) ([]prompt.Section, []llm.Message, bool, map[string]struct{}, bool) {
+	msgs := history
 	if strings.TrimSpace(req.PanelContext) != "" {
 		msgs = appendPanelContextToLastUserMsg(msgs, req.PanelContext)
 	}
-	if strings.TrimSpace(promptAppendCtx) != "" {
-		msgs = append(slices.Clone(msgs), syntheticMidTurnMessage(promptAppendCtx))
+	var appendAt int64
+	if trimmedAppend := strings.TrimSpace(promptAppendCtx); trimmedAppend != "" {
+		appendAt = now.UnixMilli()
+		if appendAt <= 0 {
+			appendAt = time.Now().UnixMilli()
+		}
+		msgs = append(slices.Clone(msgs), syntheticMidTurnMessageAt(trimmedAppend, appendAt))
 	}
-	msgs = applyBeforeModelHooks(ctx, msgs, hooks)
+	observed := collectObservedModelEvents(ctx, msgs, hooks)
+	patchState := h.applyStepModelContextPatches(ctx, req, execState, perm, msgs, baseTools, now, hooks)
+	stepAllowed, hasStepLimit := patchState.AllowedTools()
+	stepAllowed, hasStepLimit = agent.ApplyRoleToolCeiling(execState.Role, extractToolNames(baseTools), stepAllowed, hasStepLimit)
+	effTools, effMetas := filterStepTools(baseTools, toolMetas, stepAllowed, hasStepLimit)
+
+	hookEvents := append(observed, patchState.EventInputs()...)
+	allEvents := append(slices.Clone(events), hookEvents...)
+	for _, ev := range allEvents {
+		if strings.TrimSpace(ev.RawText) == "" {
+			continue
+		}
+		msgs = append(slices.Clone(msgs), prompt.RenderEventMessage(ev, now))
+	}
+	sysSegs := slices.Clone(req.Options.System)
+	for _, ep := range patchState.EpochSegments() {
+		rendered := prompt.RenderPluginContextBlock(ep.PluginID, ep.Origin, ep.RawText)
+		baseSecs = append(baseSecs, prompt.Section{ID: ep.ID, Category: ep.Category, Text: rendered, Files: ep.Files})
+		sysSegs = append(sysSegs, llm.SystemSegment{ID: ep.ID, Text: rendered})
+	}
+	simpleSegs := make([]prompt.Segment, 0, len(baseSecs))
+	for _, s := range baseSecs {
+		simpleSegs = append(simpleSegs, prompt.Segment{
+			ID:           s.ID,
+			Layer:        prompt.LayerCharter,
+			Category:     s.Category,
+			RenderedText: s.Text,
+		})
+	}
+	var lastAttrPtr *session.TraceCacheAttribution
+	if la, ok := h.kernel.SpendTracker().LastAttribution(req.SessionID); ok {
+		lastAttrPtr = &la
+	}
+	h.kernel.RecordContextManifest(agent.BuildContextManifest(execState, prompt.ContextPlan{
+		SessionID:      req.SessionID,
+		TurnID:         execState.TurnID,
+		StepIndex:      execState.StepIndex,
+		Version:        execState.Version,
+		PrefixSegments: simpleSegs,
+		History:        msgs,
+		DirectTools:    effTools,
+	}, len(effTools), 0, lastAttrPtr, now))
+	return preparedStepContext{
+		State:            execState,
+		System:           llm.JoinSystemSegments(sysSegs),
+		SystemSegments:   sysSegs,
+		Messages:         msgs,
+		Tools:            effTools,
+		ToolMetas:        effMetas,
+		Sections:         baseSecs,
+		StepAllowedTools: stepAllowed,
+		HasStepToolLimit: hasStepLimit,
+		PromptAppendAt:   appendAt,
+		PendingMidTurn:   collectPersistedMidTurnMessages(hookEvents, now),
+	}
+}
+
+func (h *DefaultHarness) applyStepModelContextPatches(
+	ctx context.Context, req agent.TurnRequest, execState agent.ExecutionState, perm agent.PermissionMode,
+	msgs []llm.Message, baseTools []llm.ToolDefinition, now time.Time, hooks []agent.Hook,
+) *agent.ModelContextPatchState {
+	patchState := agent.NewModelContextPatchState(extractToolNames(baseTools))
 	active := hooks
 	if len(active) == 0 {
 		active = h.kernel.EnabledHooks()
 	}
-	hasTransform := false
-	for _, hk := range active {
-		if hk.TransformModelContext != nil {
-			hasTransform = true
-			break
-		}
+	nowMs := now.UnixMilli()
+	if nowMs <= 0 {
+		nowMs = time.Now().UnixMilli()
 	}
-	if !hasTransform {
-		return sections, msgs, false, nil, false
-	}
-	curSecs := agent.ClonePromptSections(sections)
-	curMsgs := agent.CloneLLMMessages(msgs)
-	curToolNames := extractToolNames(baseTools)
-	curAllowed := agent.NormalizeToolNameSet(curToolNames)
-	hasStepLimit := false
-	secsChanged := false
 	for _, hk := range agent.SortHooksStable(active) {
 		if hk.TransformModelContext == nil {
 			continue
 		}
+		var hookMsgs []llm.Message
+		if hk.CanReadHistory && !execState.Scope.IsolatedContext {
+			hookMsgs = agent.CloneLLMMessages(msgs)
+		}
 		res, err := hk.TransformModelContext(ctx, agent.ModelContextInput{
-			SessionID: req.SessionID, TurnID: req.TurnID, CWD: req.Scope.CWD,
-			PermissionMode: perm, ReadOnly: req.Prompt.ReadOnly,
-			Sections: agent.ClonePromptSections(curSecs), Messages: agent.CloneLLMMessages(curMsgs),
-			ToolNames: slices.Clone(curToolNames),
+			SessionID:       req.SessionID,
+			TurnID:          execState.TurnID,
+			Scope:           req.Scope.CWD,
+			CWD:             req.Scope.CWD,
+			PermissionMode:  perm,
+			ReadOnly:        execState.Scope.EffectiveReadOnly(),
+			IsolatedContext: execState.Scope.IsolatedContext,
+			ToolNames:       patchState.ToolNames(),
+			OwnSections:     patchState.OwnSections(hk),
+			Messages:        hookMsgs,
 		})
 		if err != nil {
 			continue
 		}
-		if res.ReplacedSections {
-			curSecs = agent.ClonePromptSections(res.Sections)
-			secsChanged = true
-		}
-		if res.ReplacedMessages {
-			curMsgs = agent.CloneLLMMessages(res.Messages)
-		}
-		if res.HasAllowTools {
-			curAllowed = agent.IntersectAllowedTools(curAllowed, res.AllowTools)
-			hasStepLimit = true
-			curToolNames = filterToolNameSlice(curToolNames, curAllowed)
-		}
+		patchState.Apply(hk, res, nowMs)
 	}
-	if !hasStepLimit {
-		return curSecs, curMsgs, secsChanged, nil, false
-	}
-	return curSecs, curMsgs, secsChanged, curAllowed, true
-}
-
-func extractToolNames(defs []llm.ToolDefinition) []string {
-	if len(defs) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(defs))
-	seen := make(map[string]struct{}, len(defs))
-	for _, def := range defs {
-		name := strings.TrimSpace(def.Name)
-		if name == "" {
-			continue
-		}
-		if _, dup := seen[name]; dup {
-			continue
-		}
-		seen[name] = struct{}{}
-		names = append(names, name)
-	}
-	return names
-}
-
-func filterToolNameSlice(names []string, allowed map[string]struct{}) []string {
-	if len(names) == 0 || len(allowed) == 0 {
-		return nil
-	}
-	out := make([]string, 0, min(len(names), len(allowed)))
-	for _, name := range names {
-		if _, ok := allowed[name]; ok {
-			out = append(out, name)
-		}
-	}
-	return out
-}
-
-func intersectToolsByName(frozen, current []llm.ToolDefinition) []llm.ToolDefinition {
-	if len(frozen) == 0 || len(current) == 0 {
-		return nil
-	}
-	allow := make(map[string]struct{}, len(current))
-	for _, td := range current {
-		if td.Name != "" {
-			allow[td.Name] = struct{}{}
-		}
-	}
-	out := make([]llm.ToolDefinition, 0, min(len(frozen), len(allow)))
-	for _, td := range frozen {
-		if _, ok := allow[td.Name]; ok {
-			out = append(out, td)
-		}
-	}
-	return out
-}
-
-func filterStepTools(
-	defs []llm.ToolDefinition,
-	metas []prompt.ToolMeta,
-	allowed map[string]struct{},
-	hasLimit bool,
-) ([]llm.ToolDefinition, []prompt.ToolMeta) {
-	if !hasLimit {
-		return defs, metas
-	}
-	if len(allowed) == 0 {
-		return nil, nil
-	}
-	effDefs := make([]llm.ToolDefinition, 0, min(len(defs), len(allowed)))
-	for _, def := range defs {
-		if _, ok := allowed[def.Name]; ok {
-			effDefs = append(effDefs, def)
-		}
-	}
-	effMetas := make([]prompt.ToolMeta, 0, min(len(metas), len(allowed)))
-	for _, m := range metas {
-		if _, ok := allowed[m.Name]; ok {
-			effMetas = append(effMetas, m)
-		}
-	}
-	return effDefs, effMetas
-}
-
-func applyBeforeModelHooks(ctx context.Context, history []llm.Message, hooks []agent.Hook) []llm.Message {
-	msgs := history
-	for _, hk := range hooks {
-		if hk.BeforeModel != nil {
-			msgs = hk.BeforeModel(ctx, msgs)
-		}
-	}
-	return msgs
-}
-
-func appendHookPromptSections(sections []prompt.Section, cwd string, extraRoots []string, hooks []agent.Hook, isolated bool) []prompt.Section {
-	for i, hk := range hooks {
-		if hk.SystemPrompt == nil {
-			continue
-		}
-		if isolated && strings.TrimSpace(hk.Name) == "plume.context" {
-			// 聚合 plume.context 钩子无 sessionID 参数，隔离会话必须跳过以防串入同工作区主会话记忆与隐式技能。
-			continue
-		}
-		if extra := strings.TrimSpace(hk.SystemPrompt(cwd, extraRoots)); extra != "" {
-			id := strings.TrimSpace(hk.Name)
-			if id == "" {
-				id = fmt.Sprintf("hook_%d", i)
-			}
-			sections = append(sections, prompt.Section{ID: "hook:" + id, Text: extra})
-		}
-	}
-	return sections
-}
-
-func buildPromptHookContext(req agent.TurnRequest) agent.PromptHookContext {
-	return agent.PromptHookContext{
-		SessionID:  req.SessionID,
-		CWD:        req.Scope.CWD,
-		ParentID:   req.Prompt.ParentID,
-		IsChild:    req.Prompt.IsSubsession || strings.TrimSpace(req.Prompt.ParentID) != "",
-		ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
-	}
-}
-
-func appendSessionPromptSections(sections []prompt.Section, pctx agent.PromptHookContext, hooks []agent.Hook, dynamic bool) []prompt.Section {
-	kind := "static"
-	if dynamic {
-		kind = "dynamic"
-	}
-	for i, hk := range hooks {
-		if hk.PromptHook == nil {
-			continue
-		}
-		var extras []prompt.Section
-		if dynamic {
-			extras = hk.PromptHook.DynamicPromptSections(pctx)
-		} else {
-			extras = hk.PromptHook.StaticPromptSections(pctx)
-		}
-		hookName := strings.TrimSpace(hk.Name)
-		if hookName == "" {
-			hookName = fmt.Sprintf("hook_%d", i)
-		}
-		for j, sec := range extras {
-			text := strings.TrimSpace(sec.Text)
-			if text == "" {
-				continue
-			}
-			sec.Text = text
-			if strings.TrimSpace(sec.ID) == "" {
-				sec.ID = fmt.Sprintf("hook:%s:%s_%d", hookName, kind, j)
-			}
-			sections = append(sections, sec)
-		}
-	}
-	return sections
+	return patchState
 }

@@ -1,5 +1,6 @@
-// wake_batch.go 定义协作唤醒的三档优先级（ReadyKind）、取消模式、批次拼装与安全边界头格式化辅助。
-// 核心入口：ReadyKind、CancelMode、Timer、ReadyItem、Batch（RebuildText、LetterIDs、ChildIDs）。
+// wake_batch.go 定义协作唤醒的三档优先级（ReadyKind）、取消模式、批次拼装、唯一持久化记录构造器（Batch.Record）
+// 与唤醒触发来源推导（Batch.WakeCause）。
+// 核心入口：ReadyKind、CancelMode、Timer、ReadyItem、Batch（RebuildText、Record、WakeCause、LetterIDs、ChildIDs、PeerLetters）。
 package delivery
 
 import (
@@ -8,6 +9,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"plume/internal/core/llm"
+	"plume/internal/core/session"
 )
 
 // ReadyKind 表示协作投递来源的三档优先级：ReadyOther > ReadyLetter > ReadySpawned。
@@ -45,7 +49,7 @@ type CancelMode string
 const (
 	// CancelStopped 在停止会话时取消 ReadyOther 子任务通道，但保留 ReadyLetter/ReadySpawned 到 held 队列不丢信。
 	CancelStopped CancelMode = "stopped"
-	// CancelClosed 在归档或删除会话时清空全部在途与暂存项，并回调将未读信结清为 LetterClosed。
+	// CancelClosed 在归档或删除会话时清空全部在途与暂存项，并将未读信结清为 LetterClosed。
 	CancelClosed CancelMode = "closed"
 )
 
@@ -68,15 +72,6 @@ type ReportItem struct {
 	QueuedAt  time.Time
 }
 
-// DeliverySummary 描述批次中可持久化的投递展示元数据（供上层转为 session.RecordDeliveryMeta）。
-type DeliverySummary struct {
-	Kind          string
-	SourceSession string
-	Status        string
-	Summary       string
-	Details       json.RawMessage
-}
-
 // SpawnedReportItem 表示派生顶层会话向来源会话回传的报告（ReadySpawned）。
 type SpawnedReportItem struct {
 	ID            string
@@ -88,7 +83,7 @@ type SpawnedReportItem struct {
 	Incomplete    bool
 	Body          string
 	Wake          bool
-	ApprovalTail  string
+	Chain         string
 	WaitingLabels []string
 	QueuedAt      time.Time
 }
@@ -139,15 +134,16 @@ func (it ReadyItem) childID() string {
 	return ""
 }
 
-// Batch 描述在步骤边界或唤醒时机合并生成的单批合成投递载荷。
+// Batch 描述在轮首、步间、轮末或空闲唤醒时机领取并合并生成的单批合成投递载荷。
 type Batch struct {
-	SessionID  string
-	Items      []ReadyItem
-	Text       string
-	Primary    ReadyKind
-	HasOther   bool
-	HasLetter  bool
-	HasSpawned bool
+	SessionID   string
+	Items       []ReadyItem
+	Text        string
+	Primary     ReadyKind
+	HasOther    bool
+	HasLetter   bool
+	HasSpawned  bool
+	wakeCounted bool
 }
 
 // Empty 报告批次中是否不含任何有效项。
@@ -164,6 +160,22 @@ func (b Batch) LetterIDs() []string {
 	return ids
 }
 
+// PeerLetters 提取本批次中全部互通来信的最小溯源条目（保序、不含跨区路径）。
+func (b Batch) PeerLetters() []session.RecordPeerLetter {
+	var out []session.RecordPeerLetter
+	for _, it := range b.Items {
+		if it.Kind != ReadyLetter || it.Letter == nil {
+			continue
+		}
+		out = append(out, session.RecordPeerLetter{
+			LetterID:      strings.TrimSpace(it.Letter.ID),
+			FromSessionID: strings.TrimSpace(it.Letter.FromSessionID),
+			FromLabel:     strings.TrimSpace(it.Letter.FromLabel),
+		})
+	}
+	return out
+}
+
 // ChildIDs 提取本批次中关联的子会话/子任务 ID。
 func (b Batch) ChildIDs() []string {
 	var ids []string
@@ -175,10 +187,80 @@ func (b Batch) ChildIDs() []string {
 	return ids
 }
 
-// DeliverySummary 从批次中提取结构化投递元数据（优先合并同批子智能体回报，其次关联会话汇报）。
-func (b Batch) DeliverySummary() (DeliverySummary, bool) {
-	var reports []ReportItem
+// Record 作为全仓唯一权威的批次记录构造器，将批次打包为可落盘与回流 UI 的 session.Record，
+// 按实际内容同时填充 Synthetic、Delivery（子任务或派生汇报）与 Peer.Letters（跨会话来信列表）。
+func (b Batch) Record(midTurn bool, now time.Time) session.Record {
+	if b.Text == "" && len(b.Items) > 0 {
+		b.RebuildText()
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	deliveryMeta := batchDeliveryMeta(b.Items)
+	var peerMeta *session.RecordPeerMeta
+	if letters := b.PeerLetters(); len(letters) > 0 {
+		peerMeta = &session.RecordPeerMeta{Letters: letters}
+	}
+
+	origin := ""
+	switch {
+	case deliveryMeta != nil && strings.Contains(strings.ToLower(deliveryMeta.Kind), "subagent"):
+		origin = "subagent"
+	case deliveryMeta != nil || b.HasOther || b.HasSpawned:
+		origin = "background"
+	case peerMeta != nil:
+		origin = "peer"
+	}
+
+	return session.Record{
+		Message: llm.Message{
+			Role:      llm.RoleUser,
+			Content:   []llm.Content{{Type: "text", Text: b.Text}},
+			Synthetic: true,
+			MidTurn:   midTurn,
+			Timestamp: now.UnixMilli(),
+		},
+		Origin:   origin,
+		Delivery: deliveryMeta,
+		Peer:     peerMeta,
+	}
+}
+
+// WakeCause 按 ReadyOther > ReadyLetter > ReadySpawned 优先级推导由本批次唤醒新一轮时的权威 TurnCause。
+func (b Batch) WakeCause() TurnCause {
 	for _, it := range b.Items {
+		if it.Kind == ReadyOther && it.Report != nil {
+			return TurnCause{
+				By:       CauseReport,
+				SourceID: strings.TrimSpace(it.Report.ChildID),
+			}
+		}
+	}
+	for _, it := range b.Items {
+		if it.Kind == ReadyLetter && it.Letter != nil {
+			return TurnCause{
+				By:       CausePeer,
+				SourceID: strings.TrimSpace(it.Letter.FromSessionID),
+				Chain:    strings.TrimSpace(it.Letter.Chain),
+			}
+		}
+	}
+	for _, it := range b.Items {
+		if it.Kind == ReadySpawned && it.Spawned != nil {
+			return TurnCause{
+				By:       CauseReport,
+				SourceID: strings.TrimSpace(it.Spawned.SpawnedID),
+				Chain:    strings.TrimSpace(it.Spawned.Chain),
+			}
+		}
+	}
+	return TurnCause{By: CauseRuntime}
+}
+
+func batchDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
+	var reports []ReportItem
+	for _, it := range items {
 		if it.Kind == ReadyOther && it.Report != nil && strings.TrimSpace(it.Report.Kind) != "" {
 			reports = append(reports, *it.Report)
 		}
@@ -207,18 +289,15 @@ func (b Batch) DeliverySummary() (DeliverySummary, bool) {
 			}
 		}
 		details, _ := json.Marshal(map[string]any{"reports": entries})
-		return DeliverySummary{
+		return &session.RecordDeliveryMeta{
 			Kind:          strings.TrimSpace(first.Kind),
 			SourceSession: first.ChildID,
 			Status:        status,
 			Summary:       first.Title,
 			Details:       details,
-		}, true
+		}
 	}
-	if ds, ok := spawnedDeliverySummary(b.Items); ok {
-		return ds, true
-	}
-	return DeliverySummary{}, false
+	return spawnedDeliveryMeta(items)
 }
 
 // RebuildText 按 ReadyOther > ReadyLetter > ReadySpawned 稳定重排并重建带安全边界头的合成文本。
@@ -231,7 +310,7 @@ func (b *Batch) RebuildText() {
 	sort.SliceStable(b.Items, func(i, j int) bool { return b.Items[i].Kind < b.Items[j].Kind })
 	b.Primary = b.Items[0].Kind
 
-	var bgLines, letterBlocks, spawnedBlocks, waitingLabels, legacyTails []string
+	var bgLines, letterBlocks, spawnedBlocks, waitingLabels []string
 	for _, it := range b.Items {
 		switch it.Kind {
 		case ReadyOther:
@@ -256,12 +335,10 @@ func (b *Batch) RebuildText() {
 			spawnedBlocks = append(spawnedBlocks, FormatSpawnedReport(*it.Spawned))
 			if len(it.Spawned.WaitingLabels) > 0 {
 				waitingLabels = append(waitingLabels, it.Spawned.WaitingLabels...)
-			} else if tail := strings.TrimSpace(it.Spawned.ApprovalTail); tail != "" {
-				legacyTails = append(legacyTails, tail)
 			}
 		}
 	}
-	if sec := formatSpawnedBatchSection(spawnedBlocks, waitingLabels, legacyTails); sec != "" {
+	if sec := formatSpawnedBatchSection(spawnedBlocks, waitingLabels); sec != "" {
 		bgLines = append(bgLines, sec)
 	}
 	var sections []string
@@ -324,20 +401,6 @@ func filterOutChildID(items []ReadyItem, childID string) []ReadyItem {
 		if it.childID() != childID {
 			out = append(out, it)
 		}
-	}
-	return out
-}
-
-func filterInvalidated(items []ReadyItem, invItems, invChildren map[string]bool) []ReadyItem {
-	out := make([]ReadyItem, 0, len(items))
-	for _, it := range items {
-		if id := it.itemID(); id != "" && invItems[id] {
-			continue
-		}
-		if cid := it.childID(); cid != "" && invChildren[cid] {
-			continue
-		}
-		out = append(out, it)
 	}
 	return out
 }

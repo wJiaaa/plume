@@ -54,7 +54,7 @@ func TestAnthropicCacheBreakpointsAndToolResultImages(t *testing.T) {
 
 	model := anthropic.NewAnthropic(anthropic.AnthropicConfig{BaseURL: server.URL, APIKey: "k", Model: "claude-sonnet-4"})
 	if _, err := model.StreamWithOptions(context.Background(), history, llm.StreamOptions{
-		System:    "系统提示词",
+		System:    llm.SingleSystemSegment("sys", "系统提示词"),
 		SessionID: "sess-cache-1",
 		Tools: []llm.ToolDefinition{
 			{Name: "a", Description: "d1", InputSchema: map[string]any{"type": "object"}},

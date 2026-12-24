@@ -63,7 +63,7 @@ func (m *haTestModel) Stream(ctx context.Context, history []llm.Message, onText 
 }
 
 func (m *haTestModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
-	m.systems = append(m.systems, opts.System)
+	m.systems = append(m.systems, llm.JoinSystemSegments(opts.System))
 	m.messages = append(m.messages, slices.Clone(history))
 	idx := m.calls
 	m.calls++
@@ -176,9 +176,9 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 				return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"appendContext":"inner-ctx"}`)}, nil
 			case pluginapi.InterceptModelContext:
 				if pid == "com.acme.outer" {
-					return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"addSections":[{"id":"s-outer","category":"ext","text":"OUTER_SEC"}]}`)}, nil
+					return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"upsert":[{"key":"s-outer","lifetime":"epoch","text":"OUTER_SEC"}]}`)}, nil
 				}
-				return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"addSections":[{"id":"s-inner","category":"ext","text":"INNER_SEC"}]}`)}, nil
+				return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"upsert":[{"key":"s-inner","lifetime":"epoch","text":"INNER_SEC"}]}`)}, nil
 			case pluginapi.InterceptToolApprove:
 				if req.Phase == pluginapi.PhaseBefore {
 					return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"appendReason":"risk-` + pid + `"}`)}, nil

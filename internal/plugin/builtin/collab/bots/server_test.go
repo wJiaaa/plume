@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -92,8 +94,14 @@ func readFile(t *testing.T, path string) string {
 
 func TestManifestDeclaresPageSidebarAndScopedCapabilities(t *testing.T) {
 	m := buildManifest(normalizeIdentity(pluginapi.Identity{}))
-	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_12Range {
+	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin || m.API != pluginapi.V2_13Range {
 		t.Fatalf("清单身份异常: id=%q runtime=%q api=%+v", m.ID, m.Runtime, m.API)
+	}
+	if len(m.Roles) != 2 || m.Roles[0].ID != RoleDMID || m.Roles[1].ID != RoleGroupMemberID {
+		t.Fatalf("拍档清单应声明 dm 与 group-member 角色: %+v", m.Roles)
+	}
+	if len(m.Interceptors) != 1 || m.Interceptors[0].Hook != pluginapi.InterceptModelContext {
+		t.Fatalf("拍档清单应声明 model.context 拦截器: %+v", m.Interceptors)
 	}
 	if len(m.UISlots) != 2 ||
 		m.UISlots[0].Kind != pluginapi.UISlotPage || m.UISlots[0].ID != RailPageID ||
@@ -135,14 +143,17 @@ func TestCreateWritesHomeLaunchesSessionAndStoresRecord(t *testing.T) {
 	if l.CWD != home || l.Owner != SessionOwnerID || l.Title != "狐狸" || l.Model != "opus" || l.ParentSessionID != "" {
 		t.Fatalf("launch 请求异常: %+v", l)
 	}
-	md := readFile(t, filepath.Join(home, "PLUME.md"))
-	for _, want := range []string{"# 狐狸", "「狐狸」", "> 帮我看代码", "回答要简短。\n先给结论。"} {
-		if !strings.Contains(md, want) {
-			t.Fatalf("PLUME.md 缺少 %q:\n%s", want, md)
-		}
+	if _, err := os.Stat(filepath.Join(home, "PLUME.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("拍档角色职责已迁出 PLUME.md，不应再写入 PLUME.md: err=%v", err)
 	}
 	if cfg := readFile(t, filepath.Join(home, ".plume", "config.json")); !strings.Contains(cfg, `"permissionMode": "ask"`) {
 		t.Fatalf("config.json 未写入权限: %s", cfg)
+	}
+	ctxText := interceptBotContext(t, h, b.SessionID)
+	for _, want := range []string{"# 狐狸", "「狐狸」", "> 帮我看代码", "回答要简短。\n先给结论。"} {
+		if !strings.Contains(ctxText, want) {
+			t.Fatalf("model.context 贡献缺少 %q:\n%s", want, ctxText)
+		}
 	}
 
 	var listed struct{ Bots []Bot }
@@ -219,9 +230,24 @@ func TestUpdatePatchesFieldsAndRewritesFiles(t *testing.T) {
 	if updated.Bot.Name != "小狐" || updated.Bot.Instructions != "保留这段指令" || updated.Bot.Permission != PermissionAsk {
 		t.Fatalf("局部修改不应影响其他字段: %+v", updated.Bot)
 	}
-	md := readFile(t, filepath.Join(root, id, "PLUME.md"))
-	if !strings.Contains(md, "# 小狐") || !strings.Contains(md, "保留这段指令") {
-		t.Fatalf("改名后 PLUME.md 未重写:\n%s", md)
+	if _, err := os.Stat(filepath.Join(root, id, "PLUME.md")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("改名后不应生成 PLUME.md: err=%v", err)
+	}
+	ctxText := interceptBotContext(t, h, updated.Bot.SessionID)
+	if !strings.Contains(ctxText, "# 小狐") || !strings.Contains(ctxText, "保留这段指令") {
+		t.Fatalf("改名后 model.context 贡献未同步更新:\n%s", ctxText)
+	}
+
+	// 验证用户手写的 PLUME.md 绝不会被 writeHome 触碰或覆盖。
+	userInstructionsPath := filepath.Join(root, id, "PLUME.md")
+	if err := os.WriteFile(userInstructionsPath, []byte("# User custom project notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": id, "name": "小狐"}, nil); err != nil {
+		t.Fatalf("preserve user PLUME.md update: %v", err)
+	}
+	if got := readFile(t, userInstructionsPath); !strings.Contains(got, "User custom project notes") {
+		t.Fatalf("用户手写 PLUME.md 绝不可被删除或覆盖: %q", got)
 	}
 
 	// 改回跟随全局时 config.json 不再写 permissionMode。
@@ -267,8 +293,8 @@ func TestDeleteRemovesRecordArchivesSessionAndKeepsHome(t *testing.T) {
 	if strings.Join(fake.writes, ",") != "stop:sess-bot-1,archive:sess-bot-1" {
 		t.Fatalf("删除应先停止再归档私聊会话: %v", fake.writes)
 	}
-	if _, err := os.Stat(filepath.Join(root, created.Bot.ID, "PLUME.md")); err != nil {
-		t.Fatalf("删除后目录应保留: %v", err)
+	if _, err := os.Stat(filepath.Join(root, created.Bot.ID, ".plume", "config.json")); err != nil {
+		t.Fatalf("删除后目录与配置应保留: %v", err)
 	}
 	var listed struct{ Bots []Bot }
 	if err := callRPC(t, h, "s1", RPCList, nil, &listed); err != nil || len(listed.Bots) != 0 {
@@ -324,9 +350,31 @@ func waitPublished(t *testing.T, h *plugintest.Harness, n int) []pluginapi.UIPub
 	}
 }
 
-func TestRenderInstructionsFollowsLocaleAndOmitsEmptyParts(t *testing.T) {
+func interceptBotContext(t *testing.T, h *plugintest.Harness, sessionID string) string {
+	t.Helper()
+	resp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: sessionID,
+		Payload:   json.RawMessage(`{"sessionId":"` + sessionID + `"}`),
+	})
+	if err != nil {
+		t.Fatalf("InterceptModelContext(%s): %v", sessionID, err)
+	}
+	patch, err := pluginapi.DecodeModelContextPatch(resp.Patch)
+	if err != nil {
+		t.Fatalf("DecodeModelContextPatch(%s): %v raw=%s", sessionID, err, string(resp.Patch))
+	}
+	parts := make([]string, 0, len(patch.Upsert))
+	for _, c := range patch.Upsert {
+		parts = append(parts, c.Text)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func TestRenderRoleDutyFollowsLocaleAndOmitsEmptyParts(t *testing.T) {
 	b := Bot{ID: "b000000000001", Name: "Fox"}
-	en := renderInstructions(b, nil, "en-US")
+	en := renderRoleDuty(b, "en-US")
 	if !strings.Contains(en, "You are \"Fox\"") || strings.Contains(en, "> ") {
 		t.Fatalf("英文模板异常:\n%s", en)
 	}
@@ -334,7 +382,7 @@ func TestRenderInstructionsFollowsLocaleAndOmitsEmptyParts(t *testing.T) {
 	if !strings.Contains(en, "a partner the user created in Plume") || strings.Contains(strings.ToLower(en), "agent") {
 		t.Fatalf("英文人设应自称 partner、不出现 agent:\n%s", en)
 	}
-	zh := renderInstructions(b, nil, "")
+	zh := renderRoleDuty(b, "")
 	if !strings.Contains(zh, "你是「Fox」") {
 		t.Fatalf("默认应使用中文模板:\n%s", zh)
 	}
@@ -343,5 +391,128 @@ func TestRenderInstructionsFollowsLocaleAndOmitsEmptyParts(t *testing.T) {
 	}
 	if got := singleLine(" a\n\tb  c "); got != "a b c" {
 		t.Fatalf("singleLine 应折叠空白，got=%q", got)
+	}
+}
+
+func TestBotLongInstructionsAndLargeMemoryUseMultiChunkAndThinIndex(t *testing.T) {
+	fake := &fakeSessions{}
+	h := newHarness(t, t.TempDir(), fake)
+	longInst := strings.Repeat("严谨核对每一条边界条件并附带出处。", 1000) + "TAIL_MARKER_20K"
+	var created struct{ Bot Bot }
+	if err := callRPC(t, h, "page", RPCCreate, map[string]any{
+		"name":         "长指令拍档",
+		"avatar":       "fox",
+		"model":        "m1",
+		"instructions": longInst,
+	}, &created); err != nil {
+		t.Fatalf("create bot: %v", err)
+	}
+	if len(fake.launches) != 1 || fake.launches[0].Role != RoleDMID {
+		t.Fatalf("私聊拍档启动应显式携带 Role=%q，实际 %+v", RoleDMID, fake.launches)
+	}
+
+	// 1. 超过 8 KiB 的显式用户指令按 <= 8 KiB 多段 UTF-8 无损发出，尾部标记绝不被静默裁掉。
+	resp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: created.Bot.SessionID,
+		Payload:   json.RawMessage(`{"sessionId":"` + created.Bot.SessionID + `"}`),
+	})
+	if err != nil {
+		t.Fatalf("InterceptModelContext: %v", err)
+	}
+	patch, err := pluginapi.DecodeModelContextPatch(resp.Patch)
+	if err != nil {
+		t.Fatalf("DecodeModelContextPatch: %v", err)
+	}
+	var dutyJoined strings.Builder
+	dutyChunks := 0
+	for _, c := range patch.Upsert {
+		if len(c.Text) > pluginapi.MaxContextContributionBytes {
+			t.Fatalf("单段贡献超出 8 KiB 上限: key=%s len=%d", c.Key, len(c.Text))
+		}
+		if c.Key == ContextKeyRoleDuty || strings.HasPrefix(c.Key, ContextKeyRoleDuty+".") {
+			dutyChunks++
+			dutyJoined.WriteString(c.Text)
+		}
+	}
+	if dutyChunks < 3 || !strings.Contains(dutyJoined.String(), "TAIL_MARKER_20K") {
+		t.Fatalf("20k 字以内用户长指令应完整分片送达，chunks=%d hasTail=%v", dutyChunks, strings.Contains(dutyJoined.String(), "TAIL_MARKER_20K"))
+	}
+
+	// 2. 缩短指令后，旧的尾部 chunk 键应通过 patch.Remove 清理，避免残留旧段落。
+	if err := callRPC(t, h, "page", RPCUpdate, map[string]any{
+		"id":           created.Bot.ID,
+		"instructions": "简短指令",
+	}, nil); err != nil {
+		t.Fatalf("update bot: %v", err)
+	}
+	shrinkPayload, _ := json.Marshal(pluginapi.ModelContextView{
+		SessionID: created.Bot.SessionID,
+		OwnSections: []pluginapi.ContextSectionView{
+			{Key: ContextKeyRoleDuty},
+			{Key: ContextKeyRoleDuty + ".2"},
+			{Key: ContextKeyRoleDuty + ".3"},
+		},
+	})
+	shrinkResp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: created.Bot.SessionID,
+		Payload:   shrinkPayload,
+	})
+	if err != nil {
+		t.Fatalf("InterceptModelContext after shrink: %v", err)
+	}
+	shrinkPatch, err := pluginapi.DecodeModelContextPatch(shrinkResp.Patch)
+	if err != nil {
+		t.Fatalf("DecodeModelContextPatch after shrink: %v", err)
+	}
+	if !slices.Contains(shrinkPatch.Remove, ContextKeyRoleDuty+".2") || !slices.Contains(shrinkPatch.Remove, ContextKeyRoleDuty+".3") {
+		t.Fatalf("指令缩短后应移除旧分段键，实际 Remove=%v", shrinkPatch.Remove)
+	}
+
+	// 3. 超过 8 KiB 的大体积拍档私人记忆按 <= 8 KiB 多段无损发出，包含首末全部条目且不引用未注册/未授权的 memory://role URI。
+	for i := range 25 {
+		text := fmt.Sprintf("第 %02d 条偏好：%s", i+1, strings.Repeat("详细约定内容", 30))
+		if err := callRPC(t, h, "page", RPCMemorySet, map[string]any{
+			"id": created.Bot.ID, "op": "add", "text": text,
+		}, nil); err != nil {
+			t.Fatalf("add memory %d: %v", i, err)
+		}
+	}
+	memResp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: created.Bot.SessionID,
+		Payload:   json.RawMessage(`{"sessionId":"` + created.Bot.SessionID + `"}`),
+	})
+	if err != nil {
+		t.Fatalf("InterceptModelContext large memory: %v", err)
+	}
+	memPatch, err := pluginapi.DecodeModelContextPatch(memResp.Patch)
+	if err != nil {
+		t.Fatalf("DecodeModelContextPatch large memory: %v", err)
+	}
+	var memJoined strings.Builder
+	memChunks := 0
+	for _, c := range memPatch.Upsert {
+		if len(c.Text) > pluginapi.MaxContextContributionBytes {
+			t.Fatalf("记忆单段超出 8 KiB 上限: key=%s len=%d", c.Key, len(c.Text))
+		}
+		if c.Key == ContextKeyMemory || strings.HasPrefix(c.Key, ContextKeyMemory+".") {
+			memChunks++
+			memJoined.WriteString(c.Text)
+		}
+	}
+	memAll := memJoined.String()
+	if memChunks < 2 || !strings.Contains(memAll, "第 01 条偏好") || !strings.Contains(memAll, "第 25 条偏好") || strings.Contains(memAll, "memory://role") {
+		t.Fatalf("大体积私人记忆应多段完整发出且不输出无效 memory://role，chunks=%d textLen=%d", memChunks, len(memAll))
+	}
+
+	// 4. 超出分段绝对上限时，末段必须附带显式可见截断提示，严禁静默丢弃。
+	clipped := splitContributionChunksUTF8(ContextKeyMemory, strings.Repeat("超长测试记忆段落。", 5000), pluginapi.MaxContextContributionBytes, 2, false)
+	if len(clipped) != 2 || !strings.Contains(clipped[1].Text, "[已截断：超出上下文分段上限") {
+		t.Fatalf("超出分段上限必须输出显式截断提示，got chunks=%d tail=%q", len(clipped), clipped[len(clipped)-1].Text)
 	}
 }

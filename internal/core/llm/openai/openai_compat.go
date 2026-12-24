@@ -36,7 +36,7 @@ func finalizeOpenAIReply(reply llm.Message, content []llm.Content, stopReason st
 // 仅在尚未吐出任何有效输出且学到新的参数/推理降级规则时重置并重发，最多尝试 compatRetryBudget 次。
 func runWithCompatRetry(
 	ctx context.Context,
-	providerID, modelID string,
+	ep llm.CompatEndpoint,
 	cfgRetry, optsRetry *llm.RetryPolicy,
 	retrySource func() llm.RetryPolicy,
 	sleep func(context.Context, time.Duration) error,
@@ -69,7 +69,7 @@ func runWithCompatRetry(
 			moved = alsoLearn(errText, &sent)
 		}
 		if !moved {
-			moved = llm.LearnReasoningCompat(providerID, modelID, errText)
+			moved = llm.LearnReasoningCompat(ep, errText)
 		}
 		if !moved {
 			return msg, err
@@ -125,13 +125,13 @@ func resolveOpenAIMaxTokens(configuredMax int, opts llm.StreamOptions) int {
 	return maxTokens
 }
 
-func applyChatCompatParams(payload map[string]any, providerID, modelID string, opts llm.StreamOptions) llm.SentParams {
+func applyChatCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts llm.StreamOptions) llm.SentParams {
 	var sent llm.SentParams
-	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(providerID, modelID, llm.ParamCacheKey) {
+	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(ep, llm.ParamCacheKey) {
 		payload["prompt_cache_key"] = sid
 	}
 	if tier := llm.NormalizeServiceTier(opts.ServiceTier); tier != llm.ServiceTierStandard &&
-		!llm.IsParamDropped(providerID, modelID, llm.ParamServiceTier) {
+		!llm.IsParamDropped(ep, llm.ParamServiceTier) {
 		payload["service_tier"] = string(tier)
 		sent.ServiceTier = true
 	}
@@ -140,9 +140,9 @@ func applyChatCompatParams(payload map[string]any, providerID, modelID string, o
 	if supportsThinking && effort != llm.ThinkingOff {
 		payload["reasoning_effort"] = string(effort)
 	} else if supportsThinking &&
-		!llm.ThinkingAlwaysOn(modelID) &&
-		!llm.ChatRefusesThinkingNone(modelID) &&
-		!llm.IsParamDropped(providerID, modelID, llm.ParamReasoningOff) &&
+		!llm.ThinkingAlwaysOn(ep.ModelID) &&
+		!llm.ChatRefusesThinkingNone(ep.ModelID) &&
+		!llm.IsParamDropped(ep, llm.ParamReasoningOff) &&
 		opts.SupportsThinking != nil {
 		payload["reasoning_effort"] = "none"
 		sent.ReasoningOff = true
@@ -150,13 +150,13 @@ func applyChatCompatParams(payload map[string]any, providerID, modelID string, o
 	return sent
 }
 
-func applyResponsesCompatParams(payload map[string]any, providerID, modelID string, opts llm.StreamOptions, isChatGPTPlan bool) llm.SentParams {
+func applyResponsesCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts llm.StreamOptions, isChatGPTPlan bool) llm.SentParams {
 	var sent llm.SentParams
-	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(providerID, modelID, llm.ParamCacheKey) {
+	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(ep, llm.ParamCacheKey) {
 		payload["prompt_cache_key"] = sid
 	}
 	if tier := llm.NormalizeServiceTier(opts.ServiceTier); tier != llm.ServiceTierStandard &&
-		!llm.IsParamDropped(providerID, modelID, llm.ParamServiceTier) {
+		!llm.IsParamDropped(ep, llm.ParamServiceTier) {
 		payload["service_tier"] = string(tier)
 		sent.ServiceTier = true
 	}
@@ -164,17 +164,17 @@ func applyResponsesCompatParams(payload map[string]any, providerID, modelID stri
 	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
 	if supportsThinking && effort != llm.ThinkingOff {
 		reasoning := map[string]any{"effort": string(effort)}
-		if !llm.IsParamDropped(providerID, modelID, llm.ParamReasoningSummary) {
+		if !llm.IsParamDropped(ep, llm.ParamReasoningSummary) {
 			reasoning["summary"] = "auto"
 		}
 		payload["reasoning"] = reasoning
-		if !llm.IsParamDropped(providerID, modelID, llm.ParamIncludeEncrypted) {
+		if !llm.IsParamDropped(ep, llm.ParamIncludeEncrypted) {
 			payload["include"] = []string{"reasoning.encrypted_content"}
 		}
 	} else if supportsThinking &&
-		!llm.ThinkingAlwaysOn(modelID) &&
-		!llm.ResponsesRefusesThinkingNone(modelID) &&
-		!llm.IsParamDropped(providerID, modelID, llm.ParamReasoningOff) &&
+		!llm.ThinkingAlwaysOn(ep.ModelID) &&
+		!llm.ResponsesRefusesThinkingNone(ep.ModelID) &&
+		!llm.IsParamDropped(ep, llm.ParamReasoningOff) &&
 		opts.SupportsThinking != nil {
 		payload["reasoning"] = map[string]any{"effort": "none"}
 		sent.ReasoningOff = true
@@ -182,9 +182,18 @@ func applyResponsesCompatParams(payload map[string]any, providerID, modelID stri
 	return sent
 }
 
-// attachChatAssistantReasoning 按当前推理回放档位为 Chat Completions 助手消息原样回放或补空 reasoning 字段 / <think>。
-func attachChatAssistantReasoning(item map[string]any, msg llm.Message, _ bool, replay llm.ReasoningReplay, padMissing bool) {
+// attachChatAssistantReasoning 按当前推理回放档位为 Chat Completions 助手消息原样回放或补空 reasoning 字段 / <think>，
+// 严格剥离来自 Anthropic Messages 或 OpenAI Responses 或异源供应商的加密/签名思考块，绝不转为普通文本。
+func attachChatAssistantReasoning(item map[string]any, msg llm.Message, curProvider string, _ bool, replay llm.ReasoningReplay, padMissing bool) {
 	if replay == llm.ReasoningReplayOmit {
+		return
+	}
+	sameAPI := msg.API == "" || msg.API == string(llm.APIOpenAIChat)
+	sameProv := msg.Provider == "" || curProvider == "" || strings.EqualFold(strings.TrimSpace(msg.Provider), strings.TrimSpace(curProvider))
+	if !sameAPI || !sameProv {
+		if padMissing && replay == llm.ReasoningReplayAll {
+			item["reasoning_content"] = ""
+		}
 		return
 	}
 	var thinkText, inlineThink strings.Builder
@@ -192,6 +201,13 @@ func attachChatAssistantReasoning(item map[string]any, msg llm.Message, _ bool, 
 	hasHandle := false
 	for _, c := range msg.Content {
 		if c.Type != "thinking" || c.Thinking == "" {
+			continue
+		}
+		// 严禁将 Anthropic 原生签名块或 Responses 加密推理块混入 OpenAI Chat reasoning 字段。
+		if c.ReasoningField == llm.ResponsesReasoningField || c.EncryptedContent != "" {
+			continue
+		}
+		if c.Signature != "" && c.ReasoningField == "" {
 			continue
 		}
 		if c.Signature != "" || c.EncryptedContent != "" {
@@ -252,7 +268,10 @@ func encodeResponsesReasoningItem(c llm.Content, replay llm.ReasoningReplay, msg
 		return nil, false
 	}
 	id := ""
-	if strings.HasPrefix(c.Signature, "rs_") {
+	if c.Signature != "" {
+		if !strings.HasPrefix(c.Signature, "rs_") {
+			return nil, false
+		}
 		id = c.Signature
 	}
 	enc := c.EncryptedContent
@@ -305,7 +324,8 @@ func applyChatThinkSegments(
 
 // buildResponsesPayload 构造 OpenAI Responses /v1/responses 请求体并返回 SentParams 供 400 降级守卫使用。
 func buildResponsesPayload(
-	providerID, modelID, route string,
+	ep llm.CompatEndpoint,
+	route string,
 	maxTokens int,
 	history []llm.Message,
 	opts llm.StreamOptions,
@@ -316,16 +336,16 @@ func buildResponsesPayload(
 	if isChatGPTPlan {
 		toolNamespace = "plume"
 	}
-	replay := llm.GetReasoningReplay(providerID, modelID)
+	replay := llm.GetReasoningReplay(ep)
 	input, err := encodeOpenAIResponsesInputCompat(
 		history, opts.MediaDir, llm.SupportsImagesFlag(opts.SupportsImages), opts.ResponsesImageMode,
-		toolNamespace, providerID, replay, codec,
+		toolNamespace, ep.ProviderID, replay, codec,
 	)
 	if err != nil {
 		return nil, llm.SentParams{}, err
 	}
 	payload := map[string]any{
-		"model":  modelID,
+		"model":  ep.ModelID,
 		"input":  input,
 		"stream": true,
 		"store":  false,
@@ -334,10 +354,10 @@ func buildResponsesPayload(
 	if !isChatGPTPlan {
 		payload["max_output_tokens"] = maxTokens
 	}
-	if strings.TrimSpace(opts.System) != "" {
-		payload["instructions"] = opts.System
+	if sys := llm.JoinSystemSegments(opts.System); sys != "" {
+		payload["instructions"] = sys
 	}
-	sent := applyResponsesCompatParams(payload, providerID, modelID, opts, isChatGPTPlan)
+	sent := applyResponsesCompatParams(payload, ep, opts, isChatGPTPlan)
 	if wireTools := buildResponsesToolsPayload(opts.Tools, isChatGPTPlan, codec); len(wireTools) > 0 {
 		payload["tools"] = wireTools
 	}

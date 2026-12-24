@@ -150,7 +150,7 @@ func (l *auditPipeLauncher) serveChild(ch *auditPipeChild) {
 			if derr != nil {
 				return
 			}
-			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_12Range)
+			sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
 			if nerr != nil {
 				return
 			}
@@ -270,7 +270,7 @@ func writeCustomSignedPlugin(t *testing.T, dir string, m pluginapi.Manifest, pri
 		t.Fatal(err)
 	}
 	m.ManifestVersion = pluginapi.ManifestVersion
-	m.API = pluginapi.V2_12Range
+	m.API = pluginapi.V2_13Range
 	m.Runtime = pluginapi.RuntimeNativeBin
 	m.Artifacts = map[string]pluginapi.Artifact{
 		target: {Path: artPath, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binBytes))},

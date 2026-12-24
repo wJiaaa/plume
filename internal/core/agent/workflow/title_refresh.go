@@ -109,7 +109,7 @@ func BuildTitleRefreshSnippet(samples []TitleTurnSample, maxRunes int) string {
 func stripTitleRefreshNoise(raw string) string {
 	out := stripTagBlock(raw, "<system-reminder>", "</system-reminder>")
 	out = stripTagBlock(out, "<env>", "</env>")
-	out = stripTagBlock(out, "<system-update>", "</system-update>")
+	out = stripTagBlock(out, "<plume:event", "</plume:event>")
 	out = stripThinkBlocks(out)
 	out = strings.TrimSpace(out)
 	if out == "" {

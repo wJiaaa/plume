@@ -171,16 +171,54 @@ func TestStoreDemoteSteeredOrderForkRemapAndAtomicRejectOnTruncate(t *testing.T)
 	_ = seq0
 
 	// 3. AppendCompactionAtomic 在并发 TruncateFrom 截断历史后拒绝过期压缩结果脏写。
+	preTruncCtx, err := st.Context(ctx, forked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := st.TruncateFrom(ctx, forked.ID, 1); err != nil {
 		t.Fatal(err)
 	}
-	applied, err := st.AppendCompactionAtomic(ctx, forked.ID, 0, 0,
+	applied, err := st.AppendCompactionAtomic(ctx, forked.ID, CompactionBaseline{
+		CompactionCount: 0,
+		LastCompactedAt: 0,
+		HistoryRevision: preTruncCtx.State.HistoryRevision,
+		RevocationGen:   preTruncCtx.State.RevocationGen,
+		RecordCount:     2,
+	},
 		CompactionEntry{At: 999, KeptFrom: 1, KeptStamp: 200},
 		CompactionRun{ID: "stale-idle", Status: "done", AfterSeq: 0},
 		&ContextEstimate{Messages: 100},
 	)
 	if err != nil || applied {
 		t.Fatalf("会话已被截断后 AppendCompactionAtomic 必须原子拒绝过期压缩结果，applied=%v err=%v", applied, err)
+	}
+
+	// 4. AppendCompactionAtomic 在并发隐私撤销（RevocationGen 递增）后拒绝过期压缩摘要提交，防止复活已删记忆。
+	revSess, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = st.AppendReturningSeq(ctx, revSess.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "m0"}}, Timestamp: 100})
+	_, _ = st.AppendReturningSeq(ctx, revSess.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "m1"}}, Timestamp: 200})
+	baseRec, err := st.Context(ctx, revSess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeContextPrivacy(ctx, revSess.ID, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	appliedRev, err := st.AppendCompactionAtomic(ctx, revSess.ID, CompactionBaseline{
+		CompactionCount: len(baseRec.Compactions),
+		HistoryRevision: baseRec.State.HistoryRevision,
+		RevocationGen:   baseRec.State.RevocationGen,
+		RecordCount:     2,
+	},
+		CompactionEntry{At: 1001, KeptFrom: 1, KeptStamp: 200},
+		CompactionRun{ID: "stale-rev", Status: "done", AfterSeq: 0},
+		&ContextEstimate{Messages: 50},
+	)
+	if err != nil || appliedRev {
+		t.Fatalf("并发隐私撤销后 AppendCompactionAtomic 必须拒绝提交过期压缩，applied=%v err=%v", appliedRev, err)
 	}
 }
 
@@ -218,5 +256,142 @@ func TestContextEstimateWindowTokensPersistence(t *testing.T) {
 	}
 	if got.Estimate == nil || got.Estimate.Messages != 4096 || got.Estimate.WindowTokens != 1048576 {
 		t.Fatalf("WindowTokens 落盘读回不匹配，got=%+v", got.Estimate)
+	}
+}
+
+func TestForkAndTruncateAdvanceContextStateAndResetEngineBinding(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	s, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: "turn 1"}},
+		Timestamp: 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq1, err := st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleAssistant,
+		Content:   []llm.Content{{Type: "text", Text: "reply 1"}},
+		Timestamp: 2000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq2, err := st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: "turn 2"}},
+		Timestamp: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 写入旧版遗留 JSON 含已退役的 "prompt" 键与正常 ContextState/EngineBinding：读回必须静默丢弃遗留键并保留结构化状态。
+	legacyJSON := `{"prompt":{"head":1000,"sections":[{"id":"memory","text":"DELETED-SECRET-MEM-42"}]},"state":{"epoch":2,"personaPresetId":"coding","roleId":"architect"},"engineBinding":{"engineId":"codex","instanceGeneration":"gen-1","contextEpoch":2}}`
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, e := rw.Execute(ctx, "UPDATE sessions SET context = ? WHERE id = ?", legacyJSON, s.ID)
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 分叉（Fork）：保留人格/角色绑定，但不继承父会话的外部引擎绑定或遗留冻结 Prompt。
+	forked, err := st.Fork(ctx, s.ID, seq1)
+	if err != nil {
+		t.Fatalf("Fork failed: %v", err)
+	}
+	forkCtx, err := st.Context(ctx, forked.ID)
+	if err != nil {
+		t.Fatalf("read forked context: %v", err)
+	}
+	if forkCtx.State.PersonaPresetID != "coding" || forkCtx.State.RoleID != "architect" || forkCtx.State.Epoch != 0 {
+		t.Fatalf("Fork should carry persona/role binding with fresh epoch=0, got=%+v", forkCtx.State)
+	}
+	if forkCtx.EngineBinding != nil {
+		t.Fatalf("Fork must not inherit parent EngineBinding, got=%+v", forkCtx.EngineBinding)
+	}
+	if raw, _ := json.Marshal(forkCtx); strings.Contains(string(raw), "DELETED-SECRET-MEM-42") {
+		t.Fatalf("legacy prompt key must not survive Fork: %s", string(raw))
+	}
+
+	// 2. 部分截断（TruncateFrom）：递增 Epoch 与 HistoryRevision，并置 EngineBinding.PendingReset=true。
+	if _, err := st.TruncateFrom(ctx, s.ID, seq2); err != nil {
+		t.Fatalf("TruncateFrom failed: %v", err)
+	}
+	truncCtx, err := st.Context(ctx, s.ID)
+	if err != nil {
+		t.Fatalf("read truncated context: %v", err)
+	}
+	if truncCtx.State.Epoch != 3 || truncCtx.State.HistoryRevision != 1 {
+		t.Fatalf("TruncateFrom must advance Epoch and HistoryRevision, got=%+v", truncCtx.State)
+	}
+	if truncCtx.EngineBinding == nil || !truncCtx.EngineBinding.PendingReset {
+		t.Fatalf("TruncateFrom must mark bound external engine PendingReset=true, got=%+v", truncCtx.EngineBinding)
+	}
+}
+
+func TestStoreRevokeContextPrivacyAndEngineBindingStateMachine(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	s, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ConfirmEngineBinding(ctx, s.ID, "codex", "gen-1", 0); err != nil {
+		t.Fatalf("ConfirmEngineBinding failed: %v", err)
+	}
+
+	// 1. 隐私撤销原子推进 RevocationGen/Epoch/PolicyRevision、置 PendingReset=true 并通过 Views 遮蔽工具结果。
+	if err := st.RevokeContextPrivacy(ctx, s.ID, []string{"tu-mem-1", " "}, "[memory revoked]"); err != nil {
+		t.Fatalf("RevokeContextPrivacy failed: %v", err)
+	}
+	got, err := st.Context(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State.RevocationGen != 1 || got.State.Epoch != 1 || got.State.PolicyRevision != 1 {
+		t.Fatalf("RevokeContextPrivacy must advance RevocationGen/Epoch/PolicyRevision, got=%+v", got.State)
+	}
+	if got.EngineBinding == nil || !got.EngineBinding.PendingReset {
+		t.Fatalf("RevokeContextPrivacy must set EngineBinding.PendingReset=true, got=%+v", got.EngineBinding)
+	}
+	if len(got.Views["tu-mem-1"]) != 1 || got.Views["tu-mem-1"][0] != "[memory revoked]" || got.ViewsAt <= 0 {
+		t.Fatalf("RevokeContextPrivacy must mask revoked tool_result via Views, got=%+v at=%d", got.Views, got.ViewsAt)
+	}
+
+	// 2. 用过旧 epoch 确认绑定不得清除 PendingReset；用最新 epoch 确认绑定后才清除 PendingReset。
+	staleBind, err := st.ConfirmEngineBinding(ctx, s.ID, "codex", "gen-2", 0)
+	if err != nil || !staleBind.PendingReset {
+		t.Fatalf("ConfirmEngineBinding with stale epoch must retain PendingReset=true, got=%+v err=%v", staleBind, err)
+	}
+	freshBind, err := st.ConfirmEngineBinding(ctx, s.ID, "codex", "gen-2", got.State.Epoch)
+	if err != nil || freshBind.PendingReset || freshBind.ContextEpoch != got.State.Epoch || freshBind.InstanceGeneration != "gen-2" {
+		t.Fatalf("ConfirmEngineBinding with latest epoch must clear PendingReset, got=%+v err=%v", freshBind, err)
+	}
+
+	// 3. 策略收紧（tighten=true）推进 Epoch/PolicyRevision 并重新置位 PendingReset。
+	stTight, err := st.BumpContextPolicy(ctx, s.ID, true)
+	if err != nil || stTight.Epoch != 2 || stTight.PolicyRevision != 2 {
+		t.Fatalf("BumpContextPolicy(tighten=true) mismatch: %+v err=%v", stTight, err)
+	}
+	afterTight, err := st.Context(ctx, s.ID)
+	if err != nil || afterTight.EngineBinding == nil || !afterTight.EngineBinding.PendingReset {
+		t.Fatalf("BumpContextPolicy(tighten=true) must set PendingReset=true, got=%+v err=%v", afterTight.EngineBinding, err)
 	}
 }

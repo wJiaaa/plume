@@ -11,7 +11,6 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -49,7 +48,9 @@ func (m *l1RejectThenL2Model) StreamWithOptions(_ context.Context, _ []llm.Messa
 
 func TestCompactionL1RejectsToolUseAndFallsBackToL2(t *testing.T) {
 	store := openGuardTestStore(t)
-	ag := agent.NewKernel(store, nil)
+	reg := agent.NewRegistry()
+	reg.RegisterTool(pluginTestTool{name: "read", readOnly: true})
+	ag := agent.NewKernel(store, reg)
 	ctx := context.Background()
 	s, err := store.Create(ctx)
 	if err != nil {
@@ -67,12 +68,6 @@ func TestCompactionL1RejectsToolUseAndFallsBackToL2(t *testing.T) {
 			Timestamp: now.Add(time.Duration(i) * time.Second).UnixMilli(),
 		})
 	}
-	fpRaw, _ := json.Marshal(prompt.FrozenPrompt{
-		Head:     1,
-		Sections: []prompt.Section{{ID: "identity", Text: "Plume"}},
-		Tools:    []llm.ToolDefinition{{Name: "read", Description: "read file"}},
-	})
-	_ = store.UpdateContext(ctx, s.ID, func(cur *session.ContextRecord) { cur.Prompt = fpRaw })
 
 	mdl := &l1RejectThenL2Model{}
 	// 1. IdleOnly 模式下 L1 试图调用工具必须直接撤回报错，绝不把过渡语当摘要落盘。
@@ -172,7 +167,7 @@ func (m *overflowOrderModel) Stream(ctx context.Context, history []llm.Message, 
 func (m *overflowOrderModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
 	m.calls++
 	// 识别压缩模型调用（L2 携带 SummaryPromptSystem）
-	if strings.Contains(opts.System, "## Constraints") {
+	if strings.Contains(llm.JoinSystemSegments(opts.System), "## Constraints") {
 		m.sawCompaction = true
 		m.compactionCall = m.calls
 		return llm.Message{

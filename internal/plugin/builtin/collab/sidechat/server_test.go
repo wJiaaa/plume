@@ -20,7 +20,7 @@ import (
 func TestManifestAndContractSpecValidation(t *testing.T) {
 	t.Parallel()
 
-	wantAPI := pluginapi.V2_12Range
+	wantAPI := pluginapi.V2_13Range
 	_, builtinManifest := NewServer(pluginapi.Identity{})
 	if builtinManifest.ID != PluginID || builtinManifest.Version != DefaultVersion || builtinManifest.API != wantAPI {
 		t.Fatalf("unexpected builtin identity: %s@%s api=%+v", builtinManifest.ID, builtinManifest.Version, builtinManifest.API)
@@ -272,8 +272,8 @@ func TestQuoteActionCreatesSideChatAndPublishesSingleSessionState(t *testing.T) 
 	}
 	env.mu.Unlock()
 
-	if launched.Owner != PluginID || launched.ParentSessionID != "parent-1" || launched.Model != "side-fast-model" || launched.Title != "" {
-		t.Fatalf("unexpected launch request (title must stay empty for auto-naming): %+v", launched)
+	if launched.Owner != PluginID || launched.Role != PluginID || launched.ParentSessionID != "parent-1" || launched.Model != "side-fast-model" || launched.Title != "" {
+		t.Fatalf("unexpected launch request (role must match PluginID and title must stay empty for auto-naming): %+v", launched)
 	}
 	if draftCount != 0 {
 		t.Fatalf("structured quote must not write markdown '> ' via draftToSession, got count=%d text=%q", draftCount, draftText)

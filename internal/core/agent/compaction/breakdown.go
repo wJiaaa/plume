@@ -10,10 +10,12 @@ import (
 	"plume/internal/core/session"
 )
 
-// SectionInput 供分解系统提示词段落所用的轻量结构体，避免反向依赖 prompt 包。
+// SectionInput 供分解系统提示词段落与缓存归因所用的结构化轻量描述，直接承接 ContextPlan.PrefixSegments 元数据，避免反向依赖 prompt 包。
 type SectionInput struct {
 	ID       string
+	Layer    string
 	Category string
+	Origin   string
 	Text     string
 }
 
@@ -41,12 +43,8 @@ func EstimateContext(in BreakdownInput) session.ContextEstimate {
 	}
 
 	for _, sec := range in.Sections {
-		if sec.ID == "hook:plume.context" && sec.Category == "" {
-			accumulateContextHookSection(&est, sec.Text)
-			continue
-		}
 		tok := EstimateTextTokens(sec.Text)
-		accumulateSectionTokens(&est, sec.ID, sec.Category, tok)
+		accumulateSectionTokens(&est, sec, tok)
 	}
 	est.Tools += EstimateToolsTokens(in.BuiltinTools)
 	est.MCPTools += EstimateToolsTokens(in.MCPTools)
@@ -82,56 +80,33 @@ func EstimateContext(in BreakdownInput) session.ContextEstimate {
 	return est
 }
 
-func accumulateSectionTokens(est *session.ContextEstimate, id, category string, tok int) {
+func accumulateSectionTokens(est *session.ContextEstimate, sec SectionInput, tok int) {
 	if tok <= 0 {
 		return
 	}
+	cat := strings.ToLower(strings.TrimSpace(sec.Category))
+	id := strings.TrimSpace(sec.ID)
+	origin := strings.ToLower(strings.TrimSpace(sec.Origin))
 	switch {
-	case category == "conventions" || id == "projectInstructions" || id == "project_instructions" || strings.HasPrefix(id, "conventions"):
+	case cat == "conventions" ||
+		origin == "project_authorized" ||
+		id == "projectInstructions" ||
+		strings.HasPrefix(id, "projectInstructions:") ||
+		id == "project_instructions" ||
+		strings.HasPrefix(id, "conventions"):
 		est.Conventions += tok
-	case category == "memory" || id == "memory" || strings.HasPrefix(id, "memory:"):
+	case cat == "memory" || origin == "memory" || id == "memory" || strings.HasPrefix(id, "memory:"):
 		est.Memory += tok
-	case category == "skills" || id == "skills" || strings.HasPrefix(id, "skills:"):
+	case cat == "skills" || id == "skills" || strings.HasPrefix(id, "skills:"):
 		est.Skills += tok
-	case category == "mcp" || id == "mcp_deferred" || strings.HasPrefix(id, "mcp"):
+	case cat == "mcp" || id == "mcp_deferred" || strings.HasPrefix(id, "mcp"):
 		est.MCPTools += tok
-	case category == "subagents" || strings.HasPrefix(id, "subagent"):
+	case cat == "subagents" || strings.HasPrefix(id, "subagent"):
 		est.Subagents += tok
-	case category == "plugin" || strings.HasPrefix(id, "plugin:"):
+	case cat == "plugin" || origin == "plugin" || strings.HasPrefix(id, "plugin:"):
 		est.Plugins += tok
 	default:
 		est.SystemPrompt += tok
-	}
-}
-
-// accumulateContextHookSection 将 plume.context 合并钩子文本按已知语义块拆回对应分段，
-// 避免修改实际发往模型的提示词文本同时保持各分类计数准确。
-func accumulateContextHookSection(est *session.ContextEstimate, text string) {
-	rest := text
-	extract := func(startTag, endTag string, dst *int) {
-		for {
-			s := strings.Index(rest, startTag)
-			if s < 0 {
-				return
-			}
-			e := strings.Index(rest[s:], endTag)
-			if e < 0 {
-				return
-			}
-			end := s + e + len(endTag)
-			*dst += EstimateTextTokens(rest[s:end])
-			rest = rest[:s] + rest[end:]
-		}
-	}
-	extract("<magpie_instructions", "</magpie_instructions>", &est.Conventions)
-	extract("<available_skills>", "</available_skills>", &est.Skills)
-	extract("<memory>", "</memory>", &est.Memory)
-	if trimmed := strings.TrimSpace(rest); trimmed != "" {
-		if strings.Contains(trimmed, "MCP server ") {
-			est.MCPTools += EstimateTextTokens(trimmed)
-		} else {
-			est.SystemPrompt += EstimateTextTokens(trimmed)
-		}
 	}
 }
 

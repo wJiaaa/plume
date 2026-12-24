@@ -40,7 +40,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 		resolvedSID = sessionID
 	}
 	if resolvedSID != "" {
-		if sum, ok := a.app.FindSession(resolvedSID); ok && sum.IsSubsession() {
+		if sum, ok := a.app.FindSession(resolvedSID); ok && sum.IsChild() {
 			return false
 		}
 	}
@@ -62,9 +62,9 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 	ui.OnCleanup(stopSettle)
 
 	type choiceRenderKey struct {
-		code, pickedLabel, errMsg, persistKey, cardKey, locale string
-		valid, done, dismissed, stewarded, canSend             bool
-		outcome                                                workflow.ChoiceOutcome
+		code, cardID, cardSig, pickedLabel, errMsg, persistKey, cardKey, locale string
+		valid, done, dismissed, stewarded, canSend                              bool
+		outcome                                                                 workflow.ChoiceOutcome
 	}
 	settleRev := ui.NewSignal(uint64(0))
 
@@ -85,13 +85,13 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			_ = a.app.Signals.Watch(kit.DomainPlugins)
 			_ = settleRev.Get()
 			code := b.Code()
-			block, ok := workflow.ParseChoicesBlock(code)
 			done := ownerMsg.Done
 			persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
 			if ownerMsg.Seq >= 0 {
 				persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
 			}
 			cardKey := fmt.Sprintf("%s:%s", targetSessionID, persistKey)
+			block, cardSig, ok := resolveChoiceBlock(ownerMsg, targetSessionID, cardKey, code)
 			locale := ""
 			if cur := activeUICtx(c); cur != nil {
 				locale = cur.Locale()
@@ -109,7 +109,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			dismissed := isChoiceCardDismissed(a.app.AgentRuntime.Workflow.ChoiceDismissed[targetSessionID], persistKey, cardKey)
 			outcome, pickedIdx := workflow.ChoicePending, -1
 			if done {
-				outcome, pickedIdx = workflow.OutcomeOf(block, collectLaterUserTexts(view, msgID))
+				outcome, pickedIdx = workflow.ResolveChoiceOutcome(block, collectLaterChoiceTurns(view, msgID))
 			}
 			pickedLabel := ""
 			if outcome == workflow.ChoicePicked && pickedIdx >= 0 && pickedIdx < len(block.Items) {
@@ -121,7 +121,8 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			}
 			canSend := done && !stewarded && a.host.SendChoiceCardMessage != nil
 			return choiceRenderKey{
-				code: code, valid: true, done: done, dismissed: dismissed, stewarded: stewarded, outcome: outcome,
+				code: code, cardID: block.CardID, cardSig: cardSig, valid: true, done: done, dismissed: dismissed,
+				stewarded: stewarded, outcome: outcome,
 				pickedLabel: pickedLabel, errMsg: a.app.AgentRuntime.Workflow.ChoiceError[cardKey],
 				canSend: canSend, persistKey: persistKey, cardKey: cardKey, locale: locale,
 			}
@@ -172,7 +173,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			if sk.dismissed || sk.stewarded || sk.outcome == workflow.ChoiceSuperseded {
 				return
 			}
-			block, ok := workflow.ParseChoicesBlock(sk.code)
+			block, _, ok := resolveChoiceBlock(ownerMsg, targetSessionID, sk.cardKey, sk.code)
 			if !ok {
 				return
 			}
@@ -205,7 +206,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 				ui.Text(block.Question).Style(qStyle...)
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					for idx, item := range block.Items {
-						a.renderChoiceOptionButton(pal, renderKey, idx, targetSessionID, sk.cardKey, item, sk.canSend)
+						a.renderChoiceOptionButton(pal, renderKey, idx, targetSessionID, sk.cardKey, block.CardID, item, sk.canSend)
 					}
 				})
 				if sk.errMsg != "" {
@@ -248,7 +249,14 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 	return true
 }
 
-func (a *view) renderChoiceOptionButton(pal ui.Reader[theme.Palette], renderKey string, idx int, targetSessionID, cardKey string, it workflow.ChoiceItem, canSend bool) {
+func (a *view) renderChoiceOptionButton(
+	pal ui.Reader[theme.Palette],
+	renderKey string,
+	idx int,
+	targetSessionID, cardKey, cardID string,
+	it workflow.ChoiceItem,
+	canSend bool,
+) {
 	weight := theme.WeightRegular
 	if it.Recommended {
 		weight = theme.WeightMedium
@@ -298,9 +306,17 @@ func (a *view) renderChoiceOptionButton(pal ui.Reader[theme.Palette], renderKey 
 	}
 	if canSend {
 		spec.OnClick = func() {
-			a.app.AgentRuntime.Workflow.PrimeChoicePickLabel(cardKey, it.Label)
+			optID := strings.TrimSpace(it.OptionID)
+			if optID == "" {
+				optID = fmt.Sprintf("opt-%d", idx)
+			}
+			reply := workflow.OutcomeReply{
+				CardID:   strings.TrimSpace(cardID),
+				OptionID: optID,
+			}
+			a.app.AgentRuntime.Workflow.PrimeChoicePick(cardKey, it.Label, reply.CardID, reply.OptionID)
 			if a.host.SendChoiceCardMessage != nil {
-				a.host.SendChoiceCardMessage(targetSessionID, cardKey, it.Send)
+				a.host.SendChoiceCardMessage(targetSessionID, cardKey, it.Send, reply)
 			}
 			a.app.Signals.Notify(kit.DomainChat)
 		}
@@ -375,13 +391,39 @@ func isChoiceCardDismissed(stored, persistKey, cardKey string) bool {
 	return false
 }
 
-// collectLaterUserTexts 收集该助手消息之后的人类消息文本，并在末尾拼接排队中的人类消息（对齐 Electron outcomeOf）。
-func collectLaterUserTexts(view *state.SessionView, msgID int) []string {
+// resolveChoiceBlock 优先从落盘持久化 InteractionCard 还原稳定 CardID/OptionID，未落盘时回退解析围栏源码并生成稳定 CardID。
+func resolveChoiceBlock(ownerMsg *state.ChatMessage, sessionID, cardKey, code string) (workflow.ChoicesBlock, string, bool) {
+	if ownerMsg != nil && ownerMsg.InteractionCard != nil {
+		if block, ok := workflow.ChoicesBlockFromCard(ownerMsg.InteractionCard); ok {
+			if block.CardID == "" {
+				block.CardID = fallbackChoiceCardID(ownerMsg, sessionID, cardKey)
+			}
+			sig := fmt.Sprintf("card:%s:%d:%s", block.CardID, len(block.Items), block.Question)
+			return block, sig, true
+		}
+	}
+	block, ok := workflow.ParseChoicesBlock(code)
+	if !ok {
+		return workflow.ChoicesBlock{}, "", false
+	}
+	block.CardID = fallbackChoiceCardID(ownerMsg, sessionID, cardKey)
+	return block, "", true
+}
+
+func fallbackChoiceCardID(ownerMsg *state.ChatMessage, sessionID, cardKey string) string {
+	if ownerMsg != nil && ownerMsg.Seq >= 0 {
+		return workflow.BuildChoiceCardID(sessionID, ownerMsg.Seq)
+	}
+	return strings.TrimSpace(cardKey)
+}
+
+// collectLaterChoiceTurns 收集该助手消息之后的后续人类消息与排队消息，携带可选结构化 OutcomeReply 供精确匹配。
+func collectLaterChoiceTurns(view *state.SessionView, msgID int) []workflow.ChoiceFollowupTurn {
 	if view == nil {
 		return nil
 	}
 	seen := false
-	var out []string
+	var out []workflow.ChoiceFollowupTurn
 	for _, m := range view.Messages {
 		if m == nil {
 			continue
@@ -393,8 +435,12 @@ func collectLaterUserTexts(view *state.SessionView, msgID int) []string {
 			continue
 		}
 		if m.Mine {
-			if spoken := strings.TrimSpace(m.SpokenText()); spoken != "" {
-				out = append(out, spoken)
+			spoken := strings.TrimSpace(m.SpokenText())
+			if m.OutcomeReply != nil || spoken != "" {
+				out = append(out, workflow.ChoiceFollowupTurn{
+					Text:         spoken,
+					OutcomeReply: m.OutcomeReply,
+				})
 			}
 		}
 	}
@@ -403,8 +449,12 @@ func collectLaterUserTexts(view *state.SessionView, msgID int) []string {
 			if q.Origin == "background" || q.Origin == "subagent" {
 				continue
 			}
-			if spoken := strings.TrimSpace(kit.UserSpokenText(q.Text, q.DisplayText)); spoken != "" {
-				out = append(out, spoken)
+			spoken := strings.TrimSpace(kit.UserSpokenText(q.Text, q.DisplayText))
+			if q.OutcomeReply != nil || spoken != "" {
+				out = append(out, workflow.ChoiceFollowupTurn{
+					Text:         spoken,
+					OutcomeReply: q.OutcomeReply,
+				})
 			}
 		}
 	}

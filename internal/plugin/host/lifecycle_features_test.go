@@ -47,7 +47,7 @@ func TestInitialEnabledFnReplaysDisabledStateOnColdStart(t *testing.T) {
 
 	host := New(Config{
 		DataDir:  dataDir,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		InitialEnabledFn: func(pluginID string) bool {
 			return pluginID != "vendor.off"
 		},
@@ -142,7 +142,7 @@ func TestActivationOnStartupPrewarmMaxRunningDepsAndServiceConflict(t *testing.T
 	host := New(Config{
 		DataDir:      dataDir,
 		MaxRunning:   2,
-		Launcher:     &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		Launcher:     &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		OnDiagnostic: recordDiag,
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
@@ -245,7 +245,7 @@ func TestEmitSessionLiveToTargetedDeliveryAuthAndDraftStrip(t *testing.T) {
 	gotDrafts := make(chan pluginapi.SessionLiveFrame, 4)
 	gotHeader := make(chan pluginapi.SessionLiveFrame, 4)
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_12Range,
+		apiRange: pluginapi.V2_13Range,
 		onSessionLive: func(_ <-chan struct{}, img VerifiedImage, frame pluginapi.SessionLiveFrame) {
 			switch img.PluginID {
 			case "vendor.obs-drafts":
@@ -366,7 +366,7 @@ func TestRestartPluginOnDemandAndOnStartup(t *testing.T) {
 
 	host := New(Config{
 		DataDir:  dataDir,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
 		},
@@ -442,7 +442,7 @@ func TestMaxRunningRepeatedCodeBusyDoesNotSpamCatalogChanged(t *testing.T) {
 	host := New(Config{
 		DataDir:          dataDir,
 		MaxRunning:       1,
-		Launcher:         &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		Launcher:         &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		OnCatalogChanged: func() { catalogChanges.Add(1) },
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
@@ -483,7 +483,7 @@ func TestQuarantinedOnStartupPluginBlockedFromAutoStartAndCalls(t *testing.T) {
 	installSignedManifestPlugin(t, plugDir, m, "k1", roguePriv)
 
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_12Range,
+		apiRange: pluginapi.V2_13Range,
 	}
 	host := New(Config{
 		DataDir:  dataDir,

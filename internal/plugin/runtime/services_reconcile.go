@@ -256,6 +256,10 @@ func (rt *Runtime) syncPluginSubsystems(
 	rt.syncPluginBridgeTools(p, active, br)
 	if ha != nil {
 		if active && len(p.Interceptors) > 0 {
+			ha.SetPluginMeta(p.ID, agentbridge.PluginMeta{
+				Origin:       string(p.Origin),
+				Capabilities: p.Capabilities,
+			})
 			ha.SyncPluginInterceptors(p.ID, p.Interceptors)
 		} else {
 			ha.RemovePluginInterceptors(p.ID)

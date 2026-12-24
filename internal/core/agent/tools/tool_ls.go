@@ -18,7 +18,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
-	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
 )
 
@@ -68,7 +67,8 @@ func (lsTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.Raw
 	// 兼容已注册资源协议（如 artifact://），非本地 scratch:// 时直接交由 Resources 解析。
 	if trimmed := strings.TrimSpace(args.Path); trimmed != "" && !strings.HasPrefix(trimmed, "scratch://") &&
 		tc != nil && tc.Resources != nil && tc.Resources.CanResolve(trimmed) {
-		res, err := tc.Resources.Resolve(ctx, trimmed, resources.Scope{SessionID: tc.SessionID})
+		resCtx, resScope := resourceAuthScope(ctx, tc, "")
+		res, err := tc.Resources.Resolve(resCtx, trimmed, resScope)
 		if err != nil {
 			return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryListDirFailed()}
 		}

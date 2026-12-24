@@ -220,13 +220,10 @@ func (s *sessionsService) handleModelContextIntercept(
 		return pluginapi.HookInterceptResponse{}, nil
 	}
 
-	var input struct {
-		Sections []PromptSection `json:"sections"`
-	}
+	var view pluginapi.ModelContextView
 	if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
-		if err := json.Unmarshal(raw, &input); err != nil {
-			// 非预期载荷时按空历史段继续补丁，避免因宿主扩展字段格式差异阻断上下文注入。
-			input.Sections = nil
+		if decoded, err := pluginapi.DecodeModelContextView(raw); err == nil {
+			view = decoded
 		}
 	}
 
@@ -236,7 +233,7 @@ func (s *sessionsService) handleModelContextIntercept(
 		return pluginapi.HookInterceptResponse{}, nil
 	}
 
-	patch, changed := buildModelContextPatch(resp, input.Sections)
+	patch, changed := buildModelContextPatch(resp, view.OwnSections)
 	if !changed {
 		return pluginapi.HookInterceptResponse{}, nil
 	}

@@ -18,7 +18,7 @@ import (
 )
 
 // DefaultSDKVersion 是 plume-plugin build 写入 dist/build.json 的默认 SDK 语义版本。
-const DefaultSDKVersion = "2.12.0"
+const DefaultSDKVersion = "2.13.0"
 
 // Run 解析并执行 plume-plugin CLI 子命令，返回标准进程退出码（0 表示成功）。
 func Run(args []string, stdout, stderr io.Writer) int {

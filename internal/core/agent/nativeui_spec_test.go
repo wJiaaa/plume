@@ -85,7 +85,7 @@ func TestNativeUIHelpToolEmbeddedDocAndTopics(t *testing.T) {
 	}
 }
 
-func TestNativeUIDiagnosticsCap8AndBeforeModelCopyIsolation(t *testing.T) {
+func TestNativeUIDiagnosticsCap8AndObserveModelEventsIsolation(t *testing.T) {
 	ds := agent.NewNativeUIDiagnostics()
 	for i := 0; i < 12; i++ {
 		ds.Record("sess-1", fmt.Sprintf("blk-%d", i), fmt.Sprintf("err %d", i))
@@ -110,13 +110,13 @@ func TestNativeUIDiagnosticsCap8AndBeforeModelCopyIsolation(t *testing.T) {
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "再补一列"}}},
 	}
 	ctx := agent.WithSessionID(context.Background(), "sess-1")
-	out := hook.BeforeModel(ctx, orig)
+	events := hook.ObserveModelEvents(ctx, orig)
 
-	// 1. 请求副本在最后一条用户消息末尾附加最近 8 条诊断（blk-4..blk-11），不含已淘汰的 blk-0。
-	if len(out[2].Content) != 2 {
-		t.Fatalf("expected diagnostics appended to last user message copy, len=%d", len(out[2].Content))
+	// 1. 返回单条只追加 H2 诊断事件，包含最近 8 条诊断（blk-4..blk-11），不含已淘汰的 blk-0。
+	if len(events) != 1 || events[0].Kind != "native_ui_diagnostics" {
+		t.Fatalf("expected 1 native_ui_diagnostics event, got=%+v", events)
 	}
-	diagText := out[2].Content[1].Text
+	diagText := events[0].RawText
 	if !strings.Contains(diagText, "<native-ui-diagnostics>") ||
 		!strings.Contains(diagText, "</native-ui-diagnostics>") ||
 		!strings.Contains(diagText, "[blk-11] err 11") ||
@@ -133,7 +133,7 @@ func TestNativeUIDiagnosticsCap8AndBeforeModelCopyIsolation(t *testing.T) {
 	}
 	// 3. 消费后清空，避免下轮重复附加。
 	if got := ds.PeekCount("sess-1"); got != 0 {
-		t.Fatalf("diagnostics should be drained after BeforeModel, remaining=%d", got)
+		t.Fatalf("diagnostics should be drained after ObserveModelEvents, remaining=%d", got)
 	}
 
 	// 4. 静态提示词仅注入顶层会话，子会话跳过。
@@ -166,9 +166,9 @@ func TestNativeUIDisabledGatingAndChildSessionFilter(t *testing.T) {
 	if secs := hook.PromptHook.StaticPromptSections(agent.PromptHookContext{IsChild: false}); len(secs) != 0 {
 		t.Fatalf("disabled hook must emit 0 prompt sections, got %d", len(secs))
 	}
-	got := hook.BeforeModel(ctx, orig)
-	if len(got[0].Content) != 1 {
-		t.Fatalf("disabled hook must not inject diagnostics, got len=%d", len(got[0].Content))
+	got := hook.ObserveModelEvents(ctx, orig)
+	if len(got) != 0 {
+		t.Fatalf("disabled hook must not emit diagnostics events, got=%+v", got)
 	}
 	if count := diags.PeekCount("top-1"); count != 1 {
 		t.Fatalf("disabled hook must not drain diagnostics, remaining=%d", count)
@@ -210,12 +210,12 @@ func TestNativeUIDisabledGatingAndChildSessionFilter(t *testing.T) {
 	if secs := hook.PromptHook.StaticPromptSections(agent.PromptHookContext{IsChild: false}); len(secs) != 1 {
 		t.Fatalf("re-enabled hook should emit 1 prompt section, got %d", len(secs))
 	}
-	injected := hook.BeforeModel(ctx, orig)
-	if len(injected[0].Content) != 2 || !strings.Contains(injected[0].Content[1].Text, "bad schema") {
-		t.Fatalf("re-enabled hook should inject pending diagnostics, got %+v", injected[0].Content)
+	injected := hook.ObserveModelEvents(ctx, orig)
+	if len(injected) != 1 || !strings.Contains(injected[0].RawText, "bad schema") {
+		t.Fatalf("re-enabled hook should emit pending diagnostics event, got %+v", injected)
 	}
 	if count := diags.PeekCount("top-1"); count != 0 {
-		t.Fatalf("diagnostics should be drained after re-enabled BeforeModel, remaining=%d", count)
+		t.Fatalf("diagnostics should be drained after re-enabled ObserveModelEvents, remaining=%d", count)
 	}
 }
 
@@ -259,22 +259,16 @@ func TestNativeUIDiagnosticsClearAndAppendEdgeCases(t *testing.T) {
 		t.Fatalf("after ClearAll, same block+message should be recordable again, got %d", ds.PeekCount("s2"))
 	}
 
-	// AppendNativeUIDiagnosticsToCopy 边界：无用户消息时不改动；无 BlockKey 时不输出方括号前缀；超 8 条截断最新 8 条。
-	noUser := []llm.Message{{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "hi"}}}}
-	if res := agent.AppendNativeUIDiagnosticsToCopy(noUser, []agent.NativeUIDiagnosticItem{{Message: "x"}}); len(res[0].Content) != 1 {
-		t.Fatalf("history without user message should stay untouched: %+v", res)
+	// FormatNativeUIDiagnostics 边界：空列表返回空串；无 BlockKey 时不输出方括号前缀；超 8 条截断最新 8 条。
+	if res := agent.FormatNativeUIDiagnostics(nil); res != "" {
+		t.Fatalf("empty diagnostics should return empty string, got %q", res)
 	}
 
 	many := make([]agent.NativeUIDiagnosticItem, 10)
 	for i := range many {
 		many[i] = agent.NativeUIDiagnosticItem{Message: fmt.Sprintf("plain-%d", i)}
 	}
-	hist := []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "go"}}}}
-	out := agent.AppendNativeUIDiagnosticsToCopy(hist, many)
-	if len(hist[0].Content) != 1 {
-		t.Fatal("input history must not be mutated")
-	}
-	note := out[0].Content[1].Text
+	note := agent.FormatNativeUIDiagnostics(many)
 	if strings.Contains(note, "plain-0") || !strings.Contains(note, "- plain-9\n") || strings.Contains(note, "[]") {
 		t.Fatalf("unexpected formatted diagnostics:\n%s", note)
 	}
@@ -297,12 +291,12 @@ func TestNativeUIDiagnosticsConcurrentRace(t *testing.T) {
 			for i := 0; i < iters; i++ {
 				ds.Record(sid, fmt.Sprintf("b-%d-%d", id, i%5), fmt.Sprintf("err-%d", i))
 				_ = ds.PeekCount(sid)
-				out := hook.BeforeModel(ctx, base)
+				events := hook.ObserveModelEvents(ctx, base)
 				if len(base[0].Content) != 1 {
 					t.Errorf("base history mutated concurrently")
 				}
-				if len(out) != 1 {
-					t.Errorf("unexpected output history length %d", len(out))
+				if len(events) > 1 {
+					t.Errorf("unexpected output events length %d", len(events))
 				}
 				switch i % 11 {
 				case 0:

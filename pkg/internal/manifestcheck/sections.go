@@ -462,3 +462,80 @@ func CheckInterceptor(hook, phase string, validPair bool, order, timeoutMs int, 
 	}
 	return nil
 }
+
+// CheckRole 校验单个声明式角色契约的 ID 去重、职责正文、人格策略、工具黑白名单、权限上限、记忆访问与交互白名单。
+func CheckRole(
+	id, duty, personaPolicy string,
+	allowTools *[]string,
+	denyTools []string,
+	permissionCeiling, memoryAccess string,
+	interactions []string,
+	seen map[string]struct{},
+) error {
+	if !IsValidServiceName(id) {
+		return fmt.Errorf("invalid role id %q", id)
+	}
+	if seen != nil {
+		if _, dup := seen[id]; dup {
+			return fmt.Errorf("duplicate role id %q", id)
+		}
+		seen[id] = struct{}{}
+	}
+	if !IsValidMultilineText(duty, MaxRoleDutyBytes) {
+		return fmt.Errorf("role %q duty must be non-empty UTF-8 within 8 KiB", id)
+	}
+	switch personaPolicy {
+	case "", "inherit", "replace", "none":
+	default:
+		return fmt.Errorf("role %q has invalid personaPolicy %q", id, personaPolicy)
+	}
+	switch permissionCeiling {
+	case "", "ask", "auto", "full":
+	default:
+		return fmt.Errorf("role %q has invalid permissionCeiling %q", id, permissionCeiling)
+	}
+	switch memoryAccess {
+	case "", "none", "read", "readwrite":
+	default:
+		return fmt.Errorf("role %q has invalid memoryAccess %q", id, memoryAccess)
+	}
+	if allowTools != nil {
+		if err := checkUniqueToolRefs(fmt.Sprintf("role %q allowTools", id), *allowTools); err != nil {
+			return err
+		}
+	}
+	if err := checkUniqueToolRefs(fmt.Sprintf("role %q denyTools", id), denyTools); err != nil {
+		return err
+	}
+	if len(interactions) > MaxRoleInteractions {
+		return fmt.Errorf("role %q interactions exceeds %d items", id, MaxRoleInteractions)
+	}
+	seenInt := make(map[string]struct{}, len(interactions))
+	for _, it := range interactions {
+		if !IsValidTagName(it) {
+			return fmt.Errorf("role %q has invalid interaction %q", id, it)
+		}
+		if _, dup := seenInt[it]; dup {
+			return fmt.Errorf("role %q has duplicate interaction %q", id, it)
+		}
+		seenInt[it] = struct{}{}
+	}
+	return nil
+}
+
+func checkUniqueToolRefs(label string, tools []string) error {
+	if len(tools) > MaxRoleTools {
+		return fmt.Errorf("%s exceeds %d items", label, MaxRoleTools)
+	}
+	seen := make(map[string]struct{}, len(tools))
+	for _, name := range tools {
+		if !IsValidToolRef(name) {
+			return fmt.Errorf("%s contains invalid tool name %q", label, name)
+		}
+		if _, dup := seen[name]; dup {
+			return fmt.Errorf("%s contains duplicate tool %q", label, name)
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
+}

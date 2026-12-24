@@ -8,11 +8,10 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 )
-
-const bgDeliveredHeader = "[Background delivery — automated notification from a finished background task or subagent, not a direct user message.]"
 
 // IsBackgroundCommandDelivery 报告消息是否仅为后台系统通知（后台命令/监视器/定时唤醒，不含人工正文、附件、同侪信或子 Agent 汇报）。
 func IsBackgroundCommandDelivery(m *state.ChatMessage) bool {
@@ -45,8 +44,8 @@ var bgSystemTagNames = []string{"background_job", "background_monitor", "schedul
 
 func isOnlyBackgroundJobBlocks(raw string) bool {
 	rest := strings.TrimSpace(raw)
-	if strings.HasPrefix(rest, bgDeliveredHeader) {
-		rest = strings.TrimSpace(strings.TrimPrefix(rest, bgDeliveredHeader))
+	if strings.HasPrefix(rest, delivery.DeliveredHeader) {
+		rest = strings.TrimSpace(strings.TrimPrefix(rest, delivery.DeliveredHeader))
 	}
 	count := 0
 	for rest != "" {

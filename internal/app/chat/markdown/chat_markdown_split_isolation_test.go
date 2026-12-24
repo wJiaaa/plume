@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 )
@@ -110,7 +111,7 @@ func TestDualPaneSameFrameMarkdownChoicesAndCallbacksIsolation(t *testing.T) {
 			mediaOpens = append(mediaOpens, mediaEvent{sessionID: sessionID, paneID: paneID, ref: mediaRef})
 			return true
 		},
-		SendChoiceCardMessage: func(sessionID, cardKey, text string) {
+		SendChoiceCardMessage: func(sessionID, cardKey, text string, _ workflow.OutcomeReply) {
 			sentChoicesFor = append(sentChoicesFor, choiceEvent{sessionID: sessionID, cardKey: cardKey, text: text})
 		},
 		DismissChoiceCard: func(sessionID, cardKey string) {

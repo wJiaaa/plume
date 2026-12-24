@@ -412,18 +412,18 @@ func (a *view) isUnclaimedDirectChildApproval(parentSID, reqSID string) bool {
 		return false
 	}
 	child, ok := a.app.FindSession(reqSID)
-	return ok && child.IsSubsession() && child.ParentID() == parentSID
+	return ok && child.IsChild() && child.ParentID() == parentSID
 }
 func (a *view) isUnopenableStandaloneApproval(reqSID string) bool {
 	if reqSID == "" || a.approvalClaimed(reqSID) {
 		return false
 	}
 	sum, ok := a.app.FindSession(reqSID)
-	return ok && !sum.IsSubsession() && strings.TrimSpace(sum.Owner) != ""
+	return ok && !sum.IsChild() && strings.TrimSpace(sum.Owner) != ""
 }
 func (a *view) approvalJumpTarget(reqSID string) string {
 	if reqSID != "" {
-		if sum, ok := a.app.FindSession(reqSID); ok && sum.IsSubsession() && sum.ParentID() != "" {
+		if sum, ok := a.app.FindSession(reqSID); ok && sum.IsChild() && sum.ParentID() != "" {
 			return sum.ParentID()
 		}
 	}

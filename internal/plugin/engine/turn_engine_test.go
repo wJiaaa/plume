@@ -46,7 +46,7 @@ func (m *stubLLMModel) Stream(_ context.Context, _ []llm.Message, onText func(st
 func (m *stubLLMModel) StreamWithOptions(_ context.Context, _ []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
 	m.mu.Lock()
 	m.calls++
-	m.lastSys = opts.System
+	m.lastSys = llm.JoinSystemSegments(opts.System)
 	rep, err := m.reply, m.replyErr
 	m.mu.Unlock()
 	if cb.OnText != nil && rep.Text() != "" {
@@ -528,9 +528,9 @@ func TestExternalUserPresetFilteringAndDynamicMCPToolsPrompt(t *testing.T) {
 		name string
 		cfg  agent.PromptConfig
 	}{
-		{name: "subsession", cfg: agent.PromptConfig{Tone: prompt.ToneFriendly, IsSubsession: true}},
-		{name: "sidechat", cfg: agent.PromptConfig{Tone: prompt.ToneFriendly, IsSidechat: true}},
-		{name: "stewarded", cfg: agent.PromptConfig{Tone: prompt.ToneFriendly, IsStewarded: true}},
+		{name: "subsession", cfg: agent.PromptConfig{Tone: prompt.ToneFriendly, Control: agent.ControlChild}},
+		{name: "sidechat", cfg: agent.PromptConfig{Tone: prompt.ToneFriendly, Control: agent.ControlSidechat}},
+		{name: "stewarded", cfg: agent.PromptConfig{Tone: prompt.ToneFriendly, Control: agent.ControlSteward}},
 	} {
 		if got := BuildSystemPromptAppend(k, agent.TurnRequest{SessionID: "sess-" + tc.name, Prompt: tc.cfg}, false); got != "" {
 			t.Fatalf("%s session with unmodified builtin preset + friendly tone must produce empty prompt append, got %q", tc.name, got)
@@ -575,7 +575,7 @@ func TestExternalUserPresetFilteringAndDynamicMCPToolsPrompt(t *testing.T) {
 		t.Fatalf("PlanMode+ReadOnly prompt must advertise submit_plan and omit non-ro task:\n%s", topPlanMode)
 	}
 
-	subOut := AppendMCPToolsPrompt("", k, agent.TurnRequest{SessionID: "sess-child", Prompt: agent.PromptConfig{IsSubsession: true}}, false, false, true, []string{"fs", "shell", "search", "monitor"})
+	subOut := AppendMCPToolsPrompt("", k, agent.TurnRequest{SessionID: "sess-child", Prompt: agent.PromptConfig{Control: agent.ControlChild}}, false, false, true, []string{"fs", "shell", "search", "monitor"})
 	if !strings.Contains(subOut, "`yield`") || strings.Contains(subOut, "`task`") {
 		t.Fatalf("subsession prompt must advertise yield and omit top-level task:\n%s", subOut)
 	}

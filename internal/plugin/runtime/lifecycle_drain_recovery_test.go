@@ -60,7 +60,7 @@ func TestOwnedSplitPreDeleteSnapshotAndCreatorWake(t *testing.T) {
 			ID:              "com.stage1.creator",
 			Version:         "1.0.0",
 			DisplayName:     "Creator",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -74,7 +74,7 @@ func TestOwnedSplitPreDeleteSnapshotAndCreatorWake(t *testing.T) {
 			},
 		},
 		RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.creator", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.creator", Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnStarted(func(_ context.Context, h *pluginsdk.Host) {
 				creatorHostMu.Lock()
 				creatorHost = h
@@ -106,7 +106,7 @@ func TestOwnedSplitPreDeleteSnapshotAndCreatorWake(t *testing.T) {
 			ID:              "com.stage1.owner",
 			Version:         "1.0.0",
 			DisplayName:     "Owner",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -118,7 +118,7 @@ func TestOwnedSplitPreDeleteSnapshotAndCreatorWake(t *testing.T) {
 			},
 		},
 		RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.owner", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.owner", Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnStarted(func(_ context.Context, h *pluginsdk.Host) {
 				ownerHostMu.Lock()
 				ownerHost = h
@@ -329,14 +329,14 @@ func TestAlarmPendingRetryAndRecoveredTurnPartialSuccess(t *testing.T) {
 				ID:              id,
 				Version:         "1.0.0",
 				DisplayName:     id,
-				API:             pluginapi.V2_12Range,
+				API:             pluginapi.V2_13Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 				Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead, Scope: scope}},
 				Callbacks:       []pluginapi.HostCallback{pluginapi.CallbackTurnRecovered},
 			},
 			RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
-				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_12Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: id, Version: "1.0.0", API: pluginapi.V2_13Range})
 				_ = srv.OnTurnRecovered(func(_ context.Context, cb pluginapi.HostCallbackRequest, _ pluginapi.TurnRecoveredPayload, _ *pluginsdk.Host) error {
 					return fn(cb)
 				})
@@ -421,7 +421,7 @@ func TestLongValidIDsProduceBoundedDeterministicCallbackEventIDs(t *testing.T) {
 			ID:              longPluginID,
 			Version:         "1.0.0",
 			DisplayName:     "Long ID Callback Probe",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -434,7 +434,7 @@ func TestLongValidIDsProduceBoundedDeterministicCallbackEventIDs(t *testing.T) {
 			},
 		},
 		RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: longPluginID, Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: longPluginID, Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnAlarm(func(_ context.Context, p pluginapi.AlarmFiredPayload, _ *pluginsdk.Host) error {
 				alarmGot <- p
 				return nil
@@ -517,7 +517,7 @@ func TestCloseDrainOrderAppQuittingKVWriteAndZeroPostCloseCallbacks(t *testing.T
 				ID:              "com.stage1.quit-kv",
 				Version:         "1.0.0",
 				DisplayName:     "Quit KV",
-				API:             pluginapi.V2_12Range,
+				API:             pluginapi.V2_13Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 				Capabilities: []pluginapi.CapabilityGrant{
@@ -527,7 +527,7 @@ func TestCloseDrainOrderAppQuittingKVWriteAndZeroPostCloseCallbacks(t *testing.T
 				Callbacks: []pluginapi.HostCallback{pluginapi.CallbackAppQuitting},
 			},
 			RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
-				srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.quit-kv", Version: "1.0.0", API: pluginapi.V2_12Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.quit-kv", Version: "1.0.0", API: pluginapi.V2_13Range})
 				_ = srv.OnAppQuitting(func(qctx context.Context, h *pluginsdk.Host) error {
 					return h.Store().Set(qctx, "clean_exit", true)
 				})
@@ -540,14 +540,14 @@ func TestCloseDrainOrderAppQuittingKVWriteAndZeroPostCloseCallbacks(t *testing.T
 				ID:              "com.stage1.quit-sleep",
 				Version:         "1.0.0",
 				DisplayName:     "Quit Sleep",
-				API:             pluginapi.V2_12Range,
+				API:             pluginapi.V2_13Range,
 				Runtime:         pluginapi.RuntimeNativeBin,
 				Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 				Callbacks:       []pluginapi.HostCallback{pluginapi.CallbackAppQuitting},
 			},
 			RunStream: func(rctx context.Context, r io.Reader, w io.Writer) error {
 				sleepStarts.Add(1)
-				srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.quit-sleep", Version: "1.0.0", API: pluginapi.V2_12Range})
+				srv := pluginsdk.New(pluginapi.Identity{ID: "com.stage1.quit-sleep", Version: "1.0.0", API: pluginapi.V2_13Range})
 				_ = srv.OnAppQuitting(func(context.Context, *pluginsdk.Host) error { return nil })
 				return srv.RunStream(rctx, r, w)
 			},

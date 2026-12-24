@@ -107,19 +107,23 @@ func TestSendTurn_CollabHubBoundaryAndDrainHeld(t *testing.T) {
 	}
 
 	ledger := delivery.NewLetterLedger()
+	causes := delivery.NewCauseTracker()
+	causes.Begin(sum.ID, "turn-human", delivery.TurnCause{By: delivery.CauseHuman})
 	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
 		Window: 5 * time.Millisecond,
 		Ledger: ledger,
+		Causes: causes,
 	})
 	defer hub.Close()
 
-	// 1) 停止态来信进入 held，人下次开口时应先于新消息落库并把信件状态置为 LetterRead。
+	// 1) 停止态来信进入 held，人下次开口时应先于新消息落库、通过 OnDelivery 携带 Peer.Letters，
+	// 并把信件状态置为 LetterRead 且登记到 CauseTracker.NoteRead。
 	hub.SetStopped(sum.ID, true)
-	heldLetter := delivery.PeerLetter{ID: "let-held", FromSessionID: "peer-1", ToSessionID: sum.ID, Text: "held-msg"}
+	heldLetter := delivery.PeerLetter{ID: "let-held", FromSessionID: "peer-1", FromLabel: "Peer One", ToSessionID: sum.ID, Text: "held-msg"}
 	ledger.Record(heldLetter, delivery.LetterQueued)
 	hub.EnqueueLetter(heldLetter)
-	if hub.HeldCount(sum.ID) != 1 {
-		t.Fatalf("expected 1 held letter, got %d", hub.HeldCount(sum.ID))
+	if rec, ok := ledger.Get("let-held"); !ok || rec.Fate != delivery.LetterHeld {
+		t.Fatalf("expected held letter fate LetterHeld, got ok=%v fate=%q", ok, rec.Fate)
 	}
 	hub.SetStopped(sum.ID, false)
 
@@ -144,6 +148,8 @@ func TestSendTurn_CollabHubBoundaryAndDrainHeld(t *testing.T) {
 					ID:        "rep-1",
 					SessionID: sum.ID,
 					ChildID:   "child-1",
+					Kind:      "subagent_done",
+					Status:    "done",
 					Title:     "subagent done",
 					Summary:   "boundary-report-body",
 				})
@@ -162,21 +168,32 @@ func TestSendTurn_CollabHubBoundaryAndDrainHeld(t *testing.T) {
 		},
 	}
 
+	var delivered []session.Record
 	res, err := NewDefaultHarness(ag).RunTurn(context.Background(), mdl, agent.TurnRequest{
 		SessionID: sum.ID,
 		Text:      "human turn",
-	}, agent.TurnCallbacks{})
+	}, agent.TurnCallbacks{
+		OnDelivery: func(rec session.Record, _ int) {
+			delivered = append(delivered, rec)
+		},
+	})
 	if err != nil {
 		t.Fatalf("SendTurn error: %v", err)
 	}
 	if res.Steps != 2 {
 		t.Fatalf("expected 2 steps (boundary collab report consumed), got %d", res.Steps)
 	}
-	if hub.HeldCount(sum.ID) != 0 || hub.ReadyCount(sum.ID) != 0 {
-		t.Fatalf("expected empty hub queues, got held=%d ready=%d", hub.HeldCount(sum.ID), hub.ReadyCount(sum.ID))
+	if hub.ReadyCount(sum.ID) != 0 {
+		t.Fatalf("expected empty hub ready queue, got ready=%d", hub.ReadyCount(sum.ID))
 	}
 	if fate, ok := ledger.Get("let-held"); !ok || fate.Fate != delivery.LetterRead {
 		t.Fatalf("expected held letter marked LetterRead, got ok=%v fate=%q", ok, fate.Fate)
+	}
+	if snap, ok := causes.CurrentSnapshot(sum.ID); !ok || !snap.HasReadFrom("peer-1") {
+		t.Fatalf("expected CauseTracker.NoteRead to record peer-1, got ok=%v snap=%+v", ok, snap)
+	}
+	if len(delivered) != 2 || delivered[0].Peer == nil || len(delivered[0].Peer.Letters) != 1 || delivered[0].Peer.Letters[0].LetterID != "let-held" {
+		t.Fatalf("expected OnDelivery for held peer letter and boundary report, got %+v", delivered)
 	}
 	if len(mdl.seenHist) != 2 {
 		t.Fatalf("expected 2 model calls, got %d", len(mdl.seenHist))
@@ -258,5 +275,108 @@ func TestToolBatch_ExemptsOver32KiBSkillInstructionsFromFreshView(t *testing.T) 
 	}
 	if gotSkillResult != hugeBody {
 		t.Fatalf("over-32KiB skill instructions must NOT be truncated by FreshView: got len=%d want len=%d", len(gotSkillResult), len(hugeBody))
+	}
+}
+
+func TestHarnessWakeCollabBatchPersistsAcksAndRestoresOnBlock(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	ledger := delivery.NewLetterLedger()
+	causes := delivery.NewCauseTracker()
+	causes.Begin(sum.ID, "turn-wake-1", delivery.TurnCause{By: delivery.CausePeer, SourceID: "peer-a"})
+	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
+		Window: 5 * time.Millisecond,
+		Ledger: ledger,
+		Causes: causes,
+	})
+	defer hub.Close()
+
+	woke := make(chan struct{}, 2)
+	hub.SetCallbacks(delivery.CollabHubCallbacks{
+		OnWake: func(_ string, _ delivery.ReadyKind) {
+			select {
+			case woke <- struct{}{}:
+			default:
+			}
+		},
+	})
+	letter := delivery.PeerLetter{
+		ID:            "let-wake-1",
+		FromSessionID: "peer-a",
+		FromLabel:     "Peer A",
+		ToSessionID:   sum.ID,
+		Text:          "wake payload",
+	}
+	ledger.Record(letter, delivery.LetterQueued)
+	hub.EnqueueLetter(letter)
+	<-woke
+
+	batch, ok := hub.Claim(sum.ID, delivery.ClaimWake, "auto")
+	if !ok || batch.Empty() {
+		t.Fatalf("expected ClaimWake to return letter batch")
+	}
+
+	// 1. PromptSubmit 阻断时必须 Restore 回 held，不写库也不 Ack。
+	regBlock := agent.NewRegistry()
+	regBlock.RegisterHook(agent.Hook{
+		Name: "block-submit",
+		BeforePromptSubmit: func(context.Context, agent.PromptSubmitInput) (agent.PromptSubmitResult, error) {
+			return agent.PromptSubmitResult{Block: true, Reason: "blocked by policy"}, nil
+		},
+	})
+	agBlock := agent.NewKernel(store, regBlock)
+	agBlock.SetCollabHub(hub)
+	mdl := &scriptModel{
+		fn: func(_ int, _ []llm.Message) llm.Message {
+			return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "handled"}}}
+		},
+	}
+	if _, err := NewDefaultHarness(agBlock).RunTurn(ctx, mdl, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      batch.Text,
+		Collab:    &batch,
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("blocked RunTurn unexpected err: %v", err)
+	}
+	if rec, ok := ledger.Get(letter.ID); !ok || rec.Fate != delivery.LetterHeld {
+		t.Fatalf("blocked wake turn must restore letter to LetterHeld, got ok=%v rec=%+v", ok, rec)
+	}
+	if recs, _ := store.Records(ctx, sum.ID); len(recs) != 0 {
+		t.Fatalf("blocked wake turn must not write dirty records, got %d", len(recs))
+	}
+
+	// 2. 正常执行 wake turn：写入带 Peer.Letters 的记录、Ack 为 LetterRead 并登记 NoteRead。
+	claimedAgain, ok := hub.Claim(sum.ID, delivery.ClaimTurnStart, "auto")
+	if !ok || claimedAgain.Empty() {
+		t.Fatalf("expected restored letter claimable via ClaimTurnStart")
+	}
+	agOK := agent.NewKernel(store, agent.NewRegistry())
+	agOK.SetCollabHub(hub)
+	res, err := NewDefaultHarness(agOK).RunTurn(ctx, mdl, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      claimedAgain.Text,
+		Collab:    &claimedAgain,
+	}, agent.TurnCallbacks{})
+	if err != nil || res.UserSeq < 0 {
+		t.Fatalf("wake RunTurn failed: res=%+v err=%v", res, err)
+	}
+	if rec, ok := ledger.Get(letter.ID); !ok || rec.Fate != delivery.LetterRead {
+		t.Fatalf("accepted wake turn must Ack letter to LetterRead, got ok=%v rec=%+v", ok, rec)
+	}
+	if snap, ok := causes.CurrentSnapshot(sum.ID); !ok || !snap.HasReadFrom("peer-a") {
+		t.Fatalf("accepted wake turn must register CauseTracker.NoteRead, got ok=%v snap=%+v", ok, snap)
+	}
+	recs, err := store.Records(ctx, sum.ID)
+	if err != nil || len(recs) < 2 || recs[0].Peer == nil || len(recs[0].Peer.Letters) != 1 || recs[0].Peer.Letters[0].LetterID != letter.ID {
+		t.Fatalf("expected persisted Peer.Letters on wake record, got recs=%+v err=%v", recs, err)
 	}
 }

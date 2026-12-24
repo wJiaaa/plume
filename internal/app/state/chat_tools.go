@@ -415,9 +415,23 @@ func (v *SessionView) activeTurnAnchor() (int, time.Time) {
 }
 
 // SyncHumanWaitMetrics 在主线程按会话待审批/提问队列启停秒表人工等待扣除，
-// 保证用户切去其他会话或主页期间也能完整扣除等待时长。
+// 保证用户切去其他会话或主页期间也能完整扣除等待时长；同时通知派生汇报追踪器响应审批状态变更。
 func (a *App) SyncHumanWaitMetrics(sessionID string, now time.Time) {
-	if a == nil || sessionID == "" || now.IsZero() {
+	if a == nil || sessionID == "" {
+		return
+	}
+	if a.RT != nil && a.RT.Collab != nil {
+		if sr := a.RT.Collab.SpawnedReports(); sr != nil {
+			sid := sessionID
+			// 因为 ApprovalProbe 可能经 CallUI 回到主线程，已绑定 UI 调度器时须切后台执行避免主线程自锁。
+			if a.RT.HasDispatch() {
+				a.RT.Spawn(func() { sr.OnApprovalChanged(sid) })
+			} else {
+				sr.OnApprovalChanged(sid)
+			}
+		}
+	}
+	if now.IsZero() {
 		return
 	}
 	sv := a.Views[sessionID]

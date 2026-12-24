@@ -1651,18 +1651,26 @@ func runModelContextInterceptChain(
 	label string,
 ) []prompt.Section {
 	t.Helper()
-	cur := in
+	var sections []prompt.Section
 	for _, h := range agentReg.Hooks() {
 		if h.TransformModelContext == nil {
 			continue
 		}
-		res, err := h.TransformModelContext(ctx, cur)
+		res, err := h.TransformModelContext(ctx, in)
 		e2eMust(t, err, label+" TransformModelContext")
-		if res.ReplacedSections {
-			cur.Sections = res.Sections
+		for _, rm := range res.Remove {
+			sections = slices.DeleteFunc(sections, func(s prompt.Section) bool {
+				return s.ID == rm || strings.HasSuffix(s.ID, "/"+rm)
+			})
+		}
+		for _, c := range res.Upsert {
+			sections = slices.DeleteFunc(sections, func(s prompt.Section) bool {
+				return s.ID == c.Key
+			})
+			sections = append(sections, prompt.Section{ID: c.Key, Category: c.Category, Text: c.Text})
 		}
 	}
-	return cur.Sections
+	return sections
 }
 
 func assertUIRPCStaleMountSeqRejected(
@@ -2003,12 +2011,21 @@ func assertPreviewWorkflowEndToEnd(
 		t.Fatalf("%s web_surface.state did not reflect updated tweak value theme=ocean", p.stage)
 	}
 
-	// 5. InterceptModelContext：tool_result 续步不消耗脏状态，新一轮用户消息精确注入 <preview-state-changes>。
+	// 5. InterceptModelContext：同回合（相同 TurnID）续步不消费新脏状态，进入下一新回合（新 TurnID）精确注入 <preview-state-changes>。
+	turn1ID := p.stage + "-turn-1"
+	turn2ID := p.stage + "-turn-2"
+	_ = runModelContextInterceptChain(t, ctx, agentReg, agent.ModelContextInput{
+		SessionID: p.sessID,
+		TurnID:    turn1ID,
+		CWD:       p.workDir,
+	}, p.stage+" prime turn 1")
+
 	dirtyJSON := json.RawMessage(fmt.Sprintf(`{"marker":"%s","stage":"%s"}`, webPreviewDirtyMarker, p.stage))
 	e2eMust(t, webHost.RecordPreviewStateChange(publishedSnapID, dirtyJSON), p.stage+" mark preview state dirty")
 
 	toolResultSecs := runModelContextInterceptChain(t, ctx, agentReg, agent.ModelContextInput{
 		SessionID: p.sessID,
+		TurnID:    turn1ID,
 		CWD:       p.workDir,
 		Messages: []llm.Message{{
 			Role:    llm.RoleUser,
@@ -2016,13 +2033,14 @@ func assertPreviewWorkflowEndToEnd(
 		}},
 	}, p.stage+" tool_result turn")
 	for _, sec := range toolResultSecs {
-		if sec.ID == "preview:state-changes" {
-			t.Fatalf("%s tool_result continuation turn must NOT drain/inject preview:state-changes", p.stage)
+		if sec.ID == "preview.state-changes" || strings.HasSuffix(sec.ID, "/preview.state-changes") {
+			t.Fatalf("%s tool_result continuation turn must NOT drain/inject preview.state-changes", p.stage)
 		}
 	}
 
 	userSecs := runModelContextInterceptChain(t, ctx, agentReg, agent.ModelContextInput{
 		SessionID: p.sessID,
+		TurnID:    turn2ID,
 		CWD:       p.workDir,
 		Messages: []llm.Message{{
 			Role:    llm.RoleUser,
@@ -2031,20 +2049,20 @@ func assertPreviewWorkflowEndToEnd(
 	}, p.stage+" user turn dirty state")
 	var gotGuide, gotDirty string
 	for _, sec := range userSecs {
-		switch sec.ID {
-		case "preview:usage-guide":
+		switch {
+		case sec.ID == "preview.usage-guide" || strings.HasSuffix(sec.ID, "/preview.usage-guide"):
 			gotGuide = sec.Text
-		case "preview:state-changes":
+		case sec.ID == "preview.state-changes" || strings.HasSuffix(sec.ID, "/preview.state-changes"):
 			gotDirty = sec.Text
 		}
 	}
 	if !strings.Contains(gotGuide, "window.plume.state") {
-		t.Fatalf("%s missing preview:usage-guide section: %q", p.stage, gotGuide)
+		t.Fatalf("%s missing preview.usage-guide section: %q", p.stage, gotGuide)
 	}
 	if !strings.Contains(gotDirty, "<preview-state-changes>") ||
 		!strings.Contains(gotDirty, publishedSnapID) ||
 		!strings.Contains(gotDirty, webPreviewDirtyMarker) {
-		t.Fatalf("%s missing expected preview:state-changes injection: %q", p.stage, gotDirty)
+		t.Fatalf("%s missing expected preview.state-changes injection: %q", p.stage, gotDirty)
 	}
 
 	// 6. web_surface.action：capture_copy（整页截图落盘 + 事件推送）与 move_to_panel（HostActionOpenPanel + 5 元组绑定）。
@@ -2229,13 +2247,13 @@ func assertBrowserWorkflowEndToEnd(
 	}, p.stage+" browser skill intercept")
 	foundSkill := false
 	for _, sec := range skillSecs {
-		if sec.ID == "browser:skill" && strings.Contains(sec.Text, "browser_open") {
+		if (sec.ID == "browser.skill" || strings.HasSuffix(sec.ID, "/browser.skill")) && strings.Contains(sec.Text, "browser_open") {
 			foundSkill = true
 			break
 		}
 	}
 	if !foundSkill {
-		t.Fatalf("%s expected embedded skill_browser.md injected via browser:skill section", p.stage)
+		t.Fatalf("%s expected embedded skill_browser.md injected via browser.skill section", p.stage)
 	}
 
 	openTool, ok := agentReg.LookupFor(p.sessID, webbrowser.PluginID+"/"+webbrowser.ToolOpen, rt.ToolFilter())
@@ -2799,7 +2817,7 @@ func main() {
 	srv, _ := preview.NewServer(pluginapi.Identity{
 		ID:      "plume.preview",
 		Version: "1.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -2820,7 +2838,7 @@ func main() {
 	srv, _ := browser.NewServer(pluginapi.Identity{
 		ID:      "plume.browser",
 		Version: "1.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -2875,7 +2893,7 @@ func main() {
 	spoofStandaloneManifest, spoofStandaloneUI := withExternalWebHTMLSlotEntries(webpreview.Manifest(pluginapi.Identity{
 		ID:      portableSpoofWebID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	}))
 	installOfficialSignedPlumePlugin(t, pluginsDir, spoofStandaloneManifest, previewBin, previewSHA, spoofStandaloneUI, portableWebThirdPartyKeyID, thirdPartyPriv)
 
@@ -2932,7 +2950,7 @@ func main() {
 	builtinPreviewManifest, builtinPreviewRun := webpreview.ContractSpec(pluginapi.Identity{
 		ID:      webpreview.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	assertWebManifestZeroNetZeroSubproc(t, "builtin preview v1.0.0", builtinPreviewManifest, pluginapi.CapWebPreview)
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
@@ -2943,7 +2961,7 @@ func main() {
 	builtinBrowserManifest, builtinBrowserRun := webbrowser.ContractSpec(pluginapi.Identity{
 		ID:      webbrowser.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	assertWebManifestZeroNetZeroSubproc(t, "builtin browser v1.0.0", builtinBrowserManifest, pluginapi.CapBrowser)
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
@@ -3022,14 +3040,14 @@ func main() {
 	officialPreviewV11, officialPreviewUI := withExternalWebHTMLSlotEntries(webpreview.Manifest(pluginapi.Identity{
 		ID:      webpreview.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	}))
 	assertWebManifestZeroNetZeroSubproc(t, "official preview v1.1.0", officialPreviewV11, pluginapi.CapWebPreview)
 
 	officialBrowserV11, officialBrowserUI := withExternalWebHTMLSlotEntries(webbrowser.Manifest(pluginapi.Identity{
 		ID:      webbrowser.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	}))
 	assertWebManifestZeroNetZeroSubproc(t, "official browser v1.1.0", officialBrowserV11, pluginapi.CapBrowser)
 
@@ -3211,12 +3229,12 @@ func main() {
 		spoofPreviewV2, spoofPreviewUI := withExternalWebHTMLSlotEntries(webpreview.Manifest(pluginapi.Identity{
 			ID:      webpreview.PluginID,
 			Version: "2.0.0",
-			API:     pluginapi.V2_12Range,
+			API:     pluginapi.V2_13Range,
 		}))
 		spoofBrowserV2, spoofBrowserUI := withExternalWebHTMLSlotEntries(webbrowser.Manifest(pluginapi.Identity{
 			ID:      webbrowser.PluginID,
 			Version: "2.0.0",
-			API:     pluginapi.V2_12Range,
+			API:     pluginapi.V2_13Range,
 		}))
 
 		// 3A. 第三方未授权密钥（AllowReservedPlume=false）签名 v2.0.0 必须拒载并回落内置 v1.0.0。

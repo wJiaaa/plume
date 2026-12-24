@@ -5,14 +5,12 @@ import (
 	"context"
 	"errors"
 	"log"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	chatcomposer "plume/internal/app/chat/composer"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost"
@@ -32,19 +30,21 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// turnLaunchMeta 描述出队或打断启动本轮时附加的来源与打断语义，与 Delivery 正交避免误标 Synthetic。
+// turnLaunchMeta 描述出队、协作唤醒或打断启动本轮时附加的来源与元数据，与 Delivery 正交避免误标 Synthetic。
 type turnLaunchMeta struct {
 	queueItemID     string
-	cause           delivery.TurnCauseKind
 	origin          string
 	fromPlugin      string
 	interruptedPrev bool
+	outcomeReply    *session.RecordOutcomeReply
+	peerMeta        *session.RecordPeerMeta
+	collabBatch     *delivery.Batch
 }
 
 // StartTurn 拍齐主线程不可变快照并在 Runtime.Spawn 中启动单轮 Agent 执行，结果仅经 rt.Dispatch 回流主线程。
 // 返回 true 表示本轮已通过启动守卫并进入执行；返回 false 表示被前置守卫拒绝（如文件撤销锁定中）。
 func (t *Controller) StartTurn(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment) bool {
-	return t.startTurnCore(view, text, images, isContinue, model, nil, turnLaunchMeta{}, fileRefs...)
+	return t.startTurnCore(view, text, images, isContinue, model, delivery.TurnCause{By: delivery.CauseHuman}, nil, turnLaunchMeta{}, fileRefs...)
 }
 
 func (t *Controller) rejectIfUndoing() bool {
@@ -73,6 +73,7 @@ type turnLaunchSnapshot struct {
 	fileRefs            []llm.FileAttachment
 	deliveryMeta        *session.RecordDeliveryMeta
 	launchMeta          turnLaunchMeta
+	cause               delivery.TurnCause
 	isContinue          bool
 	sessionID           string
 	turnID              string
@@ -100,8 +101,8 @@ type turnLaunchSnapshot struct {
 	permTightenedSnap   bool
 	globalProjectSnap   project.GlobalSnapshot
 	parentIDSnap        string
-	isSubsessionSnap    bool
-	isStewardedSnap     bool
+	isChildSnap         bool
+	controlSnap         agent.ControlKind
 	planModeSnap        bool
 	panelContextSnap    string
 	timeout             time.Duration
@@ -121,6 +122,7 @@ func (t *Controller) startTurnCore(
 	images []llm.Content,
 	isContinue bool,
 	model state.ComposerModel,
+	cause delivery.TurnCause,
 	deliveryMeta *session.RecordDeliveryMeta,
 	launchMeta turnLaunchMeta,
 	fileRefs ...llm.FileAttachment,
@@ -136,13 +138,6 @@ func (t *Controller) startTurnCore(
 	if launchMeta.queueItemID != "" && !t.RemoveQueueItemDB(view.Id, launchMeta.queueItemID) {
 		return false
 	}
-	// 通过启动守卫后才消费唤醒来源，拒启时不能改变当前轮次的派生权限。
-	switch launchMeta.cause {
-	case delivery.CauseHuman:
-		sessionops.MarkHumanTurnStart(a.RT, view.Id)
-	case delivery.CauseReport:
-		sessionops.MarkBackgroundWakeCause(a.RT, view.Id)
-	}
 	if view.Id != "" && a.RT != nil && a.RT.Agent != nil {
 		// 主线程入口即刻抢占取消在途空闲压缩，封死创建后台协程前的竞态窗口。
 		a.RT.Agent.DeliveryBus().CancelIdle(view.Id)
@@ -151,10 +146,13 @@ func (t *Controller) startTurnCore(
 	t.flushTrailingReplyReveal(view)
 	user, reply, displayText, wasFirstTurn := t.appendTurnMessagesOnUI(view, text, images, isContinue, model, deliveryMeta, launchMeta, fileRefs)
 	ctx := t.armTurnCancelOnUI(view)
-	snap := t.captureTurnLaunchSnapshot(view, user, reply, text, displayText, images, isContinue, wasFirstTurn, model, deliveryMeta, launchMeta, fileRefs)
+	snap := t.captureTurnLaunchSnapshot(view, user, reply, text, displayText, images, isContinue, wasFirstTurn, model, cause, deliveryMeta, launchMeta, fileRefs)
 	snap.turnID = t.nextTurnID(snap.sessionID)
 	if snap.sessionID != "" {
 		t.setActiveTurnID(snap.sessionID, snap.turnID)
+		if a.RT != nil && a.RT.Collab != nil {
+			a.RT.Collab.BeginTurn(snap.sessionID, snap.turnID, cause)
+		}
 	}
 	snap.UpdateAndNotify = func(fn func()) {
 		snap.rt.Dispatch(func() {
@@ -200,6 +198,8 @@ func (t *Controller) appendTurnMessagesOnUI(
 		user.Images = images
 		user.FileRefs = append([]llm.FileAttachment(nil), fileRefs...)
 		user.Delivery = deliveryMeta
+		user.Peer = clonePeerMeta(launchMeta.peerMeta)
+		user.OutcomeReply = cloneOutcomeReply(launchMeta.outcomeReply)
 		user.Origin = launchMeta.origin
 		user.FromPlugin = launchMeta.fromPlugin
 		if user.FromPlugin == "" && deliveryMeta != nil {
@@ -210,7 +210,7 @@ func (t *Controller) appendTurnMessagesOnUI(
 			user.SentAt = now
 		}
 		view.Messages = append(view.Messages, user)
-		if deliveryMeta == nil {
+		if deliveryMeta == nil && launchMeta.peerMeta == nil {
 			a.AnchorTranscriptToSentMessageForSession(view, user.Id)
 		} else {
 			a.ResetTranscriptToLatestForSession(view)
@@ -241,32 +241,6 @@ func (t *Controller) armTurnCancelOnUI(view *state.SessionView) context.Context 
 	return ctx
 }
 
-func collectTurnAllowedPaths(scope *workspace.Scope, view *state.SessionView, fileRefs []llm.FileAttachment) {
-	allowedSet := map[string]bool{}
-	addAllowed := func(p string) {
-		c := filepath.Clean(p)
-		if c != "" && c != "." && !allowedSet[c] {
-			allowedSet[c] = true
-			scope.AllowedPaths = append(scope.AllowedPaths, c)
-		}
-	}
-	for _, ref := range fileRefs {
-		if ref.Path != "" {
-			addAllowed(ref.Path)
-		}
-	}
-	if view == nil {
-		return
-	}
-	for _, m := range view.Messages {
-		for _, ref := range m.FileRefs {
-			if ref.Path != "" {
-				addAllowed(ref.Path)
-			}
-		}
-	}
-}
-
 func (t *Controller) captureTurnLaunchSnapshot(
 	view *state.SessionView,
 	user, reply *state.ChatMessage,
@@ -274,6 +248,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 	images []llm.Content,
 	isContinue, wasFirstTurn bool,
 	model state.ComposerModel,
+	cause delivery.TurnCause,
 	deliveryMeta *session.RecordDeliveryMeta,
 	launchMeta turnLaunchMeta,
 	fileRefs []llm.FileAttachment,
@@ -295,12 +270,22 @@ func (t *Controller) captureTurnLaunchSnapshot(
 	_, permTightenedSnap, _ := t.EffectivePermissionFor(scopeSnap.CWD)
 	globalProjectSnap := a.GlobalProjectSnapshot()
 	globalProjectSnap.PermissionMode = string(basePermSnap)
-	parentIDSnap, isSubsessionSnap, isStewardedSnap := "", false, a.AgentRuntime.Steward.Active
+	parentIDSnap, isChildSnap, controlSnap := "", false, agent.ControlHuman
+	if a.AgentRuntime.Steward.Active {
+		controlSnap = agent.ControlSteward
+	}
 	if sessionID != "" {
 		if s, ok := a.FindSession(sessionID); ok {
-			parentIDSnap, isSubsessionSnap = s.ParentID(), s.IsSubsession()
-			if s.Steward != "" {
-				isStewardedSnap = true
+			parentIDSnap, isChildSnap = s.ParentID(), s.IsChild()
+			switch {
+			case s.IsolatedContext && s.SessionKind() != session.SessionKindTop:
+				controlSnap = agent.ControlSidechat
+			case isChildSnap:
+				controlSnap = agent.ControlChild
+			case strings.TrimSpace(s.Steward) != "":
+				controlSnap = agent.ControlSteward
+			case s.SpawnedFromMeta != nil:
+				controlSnap = agent.ControlSpawned
 			}
 			if s.RequireWorktree {
 				scopeSnap.ExtraRoots = nil
@@ -319,6 +304,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		fileRefs:            fileRefs,
 		deliveryMeta:        deliveryMeta,
 		launchMeta:          launchMeta,
+		cause:               cause,
 		isContinue:          isContinue,
 		sessionID:           sessionID,
 		turnModel:           t.createTurnModelIfNeeded(model),
@@ -339,8 +325,8 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		permTightenedSnap:   permTightenedSnap,
 		globalProjectSnap:   globalProjectSnap,
 		parentIDSnap:        parentIDSnap,
-		isSubsessionSnap:    isSubsessionSnap,
-		isStewardedSnap:     isStewardedSnap,
+		isChildSnap:         isChildSnap,
+		controlSnap:         controlSnap,
 		planModeSnap:        turnhost.IsSessionPlanMode(a, sessionID),
 		panelContextSnap:    t.captureWorkspacePanelContextOnUI(a, sessionID),
 		timeout:             t.approvalTimeout(),
@@ -433,13 +419,22 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	curReply := snap.reply
 	sessionID, ok := t.ensureTurnSessionAndWorktree(ctx, &snap, curReply)
 	if !ok {
+		if snap.launchMeta.collabBatch != nil && snap.rt != nil && snap.rt.Collab != nil && snap.rt.Collab.Hub() != nil {
+			snap.rt.Collab.Hub().Restore(*snap.launchMeta.collabBatch, true, "turn_setup_failed")
+		}
+		if snap.sessionID != "" {
+			finishCollabTurn(ctx, snap.rt, store, snap.sessionID, snap.turnID, "cancelled", "")
+		}
 		return
+	}
+	if snap.sessionID == "" && snap.rt != nil && snap.rt.Collab != nil {
+		snap.rt.Collab.BeginTurn(sessionID, snap.turnID, snap.cause)
 	}
 
 	// 发送前实时按目标会话目录的 `.plume/config.json` 计算收紧后的权限、个性化覆写与重试策略。
 	prepareTurnChatWorkspace(&snap.scopeSnap, sessionID, snap.chatWSSnap)
 	promptParentID := ""
-	if snap.isSubsessionSnap {
+	if snap.isChildSnap {
 		promptParentID = snap.parentIDSnap
 	}
 	effPerm, projTightened, promptCfg, retrySrc := ResolveTurnProjectConfigWithTightened(
@@ -455,12 +450,10 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 		effPerm = snap.defaultPermSnap
 	}
 	promptCfg.ReadOnly = snap.planModeSnap
-	promptCfg.IsSubsession = snap.isSubsessionSnap
-	promptCfg.IsStewarded = snap.isStewardedSnap
+	promptCfg.Control = snap.controlSnap
 	// 拍档自己的文件夹不算 Plume 数据目录：并入临时目录，任何档位下写它都不拦不问。
 	botsHome := state.BotsHomeRoot(snap.scopeSnap.DataDir)
 	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, promptCfg.ScratchDir, botsHome)
-	sessionops.EnsureTurnCauseForStart(snap.rt, sessionID)
 	snap.streamOpts.RetrySource = retrySrc
 	snap.UpdateAndNotify(func() {
 		t.trackLivePermission(sessionID, snap.livePerm)
@@ -475,25 +468,25 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	}
 	endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
 	var endOnce sync.Once
-	finishBusTurn := func() {
+	finishBusTurn := func(outcome, replyText string) {
 		endOnce.Do(func() {
 			if extBundle != nil && sessionID != "" {
 				extBundle.OnTurnEnded(sessionID, turnCWD)
 			}
 			endTurn()
-			sessionops.MarkTurnFinishedCause(snap.rt, sessionID)
+			finishCollabTurn(ctx, snap.rt, store, sessionID, snap.turnID, outcome, replyText)
 			if snap.rt.Ext.Wakeups != nil && sessionID != "" {
 				snap.rt.Ext.Wakeups.MarkTurnEnded(sessionID, "")
 			}
 		})
 	}
-	defer finishBusTurn()
+	defer finishBusTurn("cancelled", "")
 
 	deps, req := t.buildTurnExecutionRequest(ctx, &snap, sessionID, &curReply, effPerm, projTightened, promptCfg)
 	recomputePerm := t.buildTurnPermRecomputer(snap.rt, sessionID, promptParentID, snap.modelSnap.Name, snap.globalProjectSnap, snap.basePermSnap, snap.defaultPermSnap)
 	res, err := t.executeTurn(ctx, store, turnAgent, snap.turnModel, snap.modelSnap, req, turnhost.BuildTurnCallbacks(deps), recomputePerm)
-	// 先于主线程 FinishReply 归还总线世代，确保续发新轮或调度空闲压缩时总线已干净回到 StateIdle。
-	finishBusTurn()
+	// 先于主线程 FinishReply 归还总线世代并完成轮末协作回传直判，确保续发新轮或调度空闲压缩时总线已干净回到 StateIdle。
+	finishBusTurn(resolveTurnOutcome(res, err), res.Reply.Text())
 	persistedChatCWD, wsErr := finalizeTurnChatWorkspace(store, sessionID, snap.scopeSnap, snap.chatWSSnap)
 	snap.UpdateAndNotify(func() {
 		a := t.App
@@ -558,6 +551,9 @@ func (t *Controller) buildTurnExecutionRequest(
 		Attachments:         snap.images,
 		FileRefs:            snap.fileRefs,
 		Delivery:            snap.deliveryMeta,
+		Peer:                clonePeerMeta(snap.launchMeta.peerMeta),
+		Collab:              snap.launchMeta.collabBatch,
+		OutcomeReply:        cloneOutcomeReply(snap.launchMeta.outcomeReply),
 		Origin:              snap.launchMeta.origin,
 		FromPlugin:          snap.launchMeta.fromPlugin,
 		InterruptedPrev:     snap.launchMeta.interruptedPrev,
@@ -607,31 +603,4 @@ func (t *Controller) NotifyQueueChanged() {
 	if t.App.RT != nil && t.App.RT.HasDispatch() {
 		t.App.RT.Dispatch(func() {})
 	}
-}
-
-// ScheduleIdleCompactionForView 在本轮正常结束且队列为空时，检查上下文水位并调度热缓存空闲 L1 自动分叉压缩。
-func (t *Controller) ScheduleIdleCompactionForView(view *state.SessionView) {
-	a := t.App
-	if view == nil || view.Id == "" || view.Disposed || view.Cancel != nil || view.Compacting || len(view.Queue) > 0 || len(view.Messages) <= 6 || a.RT == nil || a.RT.Agent == nil {
-		return
-	}
-	mdl, ok := a.ModelForSession(view.Id)
-	if !ok || !mdl.EngineMeta().SupportsIdleCompaction() {
-		return
-	}
-	used := 0
-	if info, ok := chatcomposer.ContextUsageForSession(a, t.ChatComposer, view.Id); ok {
-		used = info.UsedTokens
-	} else if view.ContextEstimate != nil {
-		e := view.ContextEstimate
-		used = e.SystemPrompt + e.Conventions + e.Memory + e.Tools + e.MCPTools + e.Subagents + e.Plugins + e.Skills + e.Messages
-	}
-	pricing := sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, mdl)
-	if !turnhost.ShouldScheduleIdleCompaction(mdl.ContextTokens, used, pricing) {
-		return
-	}
-	turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
-		App: a, View: view, Agent: a.RT.Agent, RunCompact: t.buildCompactFunc(view.Id, mdl),
-		WindowTokens: mdl.ContextTokens, UsedTokens: used, Pricing: pricing, Update: a.RT.DispatchFn(),
-	})
 }

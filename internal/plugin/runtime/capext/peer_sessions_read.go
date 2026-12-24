@@ -23,7 +23,7 @@ func peerIsTopLevelVisible(s session.Summary) bool {
 	if strings.TrimSpace(s.ID) == "" {
 		return false
 	}
-	if s.Archived || s.IsChild() || s.IsSubsession() {
+	if s.Archived || s.IsChild() {
 		return false
 	}
 	return s.SessionKind() == session.SessionKindTop
@@ -271,16 +271,22 @@ func peerResolveTarget(to string, visible []session.Summary) (session.Summary, e
 	return session.Summary{}, fmt.Errorf("%w: %q (visible peers: %d)", errPeerTargetNotFound, query, len(visible))
 }
 
-func peerShouldBlockReportBackReply(self session.Summary, targetID string, cause delivery.TurnCause) bool {
+func peerShouldBlockReportBackReply(self session.Summary, targetID string, snap delivery.TurnSnapshot) bool {
 	if self.SpawnedFromMeta == nil || !self.SpawnedFromMeta.ReportBack || strings.TrimSpace(self.SpawnedFromMeta.CallIn) != "" {
 		return false
 	}
 	origin := self.SpawnOriginID()
-	if origin == "" || origin != strings.TrimSpace(targetID) || cause.By != delivery.CausePeer {
+	if origin == "" || origin != strings.TrimSpace(targetID) {
 		return false
 	}
-	src := strings.TrimSpace(cause.SourceID)
-	return src == "" || src == origin
+	if snap.Cause.By == delivery.CausePeer {
+		src := strings.TrimSpace(snap.Cause.SourceID)
+		if src == "" || src == origin {
+			return true
+		}
+	}
+	// 本轮中途（轮首/步间）经 Ack 实际读入过 origin 来信时，宿主轮末直判也会唤醒 origin，须阻断重复回寄。
+	return snap.HasReadFrom(origin)
 }
 
 func peerMarkLettersReplied(ledger *delivery.LetterLedger, replierID, targetID, replyRef string) int {
@@ -423,8 +429,16 @@ func formatPeerRecordForRead(rec session.Record) (pluginapi.PeerReadMessage, boo
 	role := cmp.Or(strings.TrimSpace(msg.Role), llm.RoleAssistant)
 	var parts []string
 	if rec.Peer != nil {
-		if from := cmp.Or(strings.TrimSpace(rec.Peer.FromLabel), strings.TrimSpace(rec.Peer.FromSessionID)); from != "" {
-			role = "peer:" + from
+		var senders []string
+		for _, lt := range rec.Peer.Letters {
+			if from := cmp.Or(strings.TrimSpace(lt.FromLabel), strings.TrimSpace(lt.FromSessionID)); from != "" {
+				if !slices.Contains(senders, from) {
+					senders = append(senders, from)
+				}
+			}
+		}
+		if len(senders) > 0 {
+			role = "peer:" + strings.Join(senders, ", ")
 		} else {
 			role = "peer"
 		}

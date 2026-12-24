@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/scratch"
@@ -106,79 +105,6 @@ func PopulateLineageScratchDirs(mgr *scratch.Manager, store *session.Store, cach
 		appendUnique(d)
 	}
 	scope.ScratchDirs = merged
-}
-
-// MarkHumanTurnStart 记录人类直接触发新一轮对话，解除会话停止态并清零连续自动唤醒计数。
-func MarkHumanTurnStart(rt *state.Runtime, sessionID string) {
-	if rt == nil {
-		return
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	if rt.Collab.Causes() != nil {
-		rt.Collab.Causes().SetCause(sid, delivery.TurnCause{By: delivery.CauseHuman})
-	}
-	if rt.Collab.Hub() != nil {
-		rt.Collab.Hub().SetStopped(sid, false)
-		rt.Collab.Hub().RecordHumanTurn(sid)
-	}
-}
-
-// MarkHumanSteer 在人类发出运行中插话或提升排队项为 Steer 时，将当前轮次升格为 CauseHuman 并复位自动唤醒计数。
-func MarkHumanSteer(rt *state.Runtime, sessionID string) {
-	if rt == nil {
-		return
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	if rt.Collab.Causes() != nil {
-		rt.Collab.Causes().PromoteHuman(sid)
-	}
-	if rt.Collab.Hub() != nil {
-		rt.Collab.Hub().SetStopped(sid, false)
-		rt.Collab.Hub().RecordHumanTurn(sid)
-	}
-}
-
-// EnsureTurnCauseForStart 在启动单轮前核对轮次触发源：若尚未预设非人类触发源，则按人类轮次记账。
-func EnsureTurnCauseForStart(rt *state.Runtime, sessionID string) {
-	if rt == nil {
-		return
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	if rt.Collab.Causes() != nil {
-		if cur, ok := rt.Collab.Causes().Current(sid); ok && !cur.IsHuman() {
-			return
-		}
-	}
-	MarkHumanTurnStart(rt, sid)
-}
-
-// MarkBackgroundWakeCause 在后台任务或定时唤醒触发会话续跑时解析触发来源（沿用自有等待态或落为 CauseReport，绝不提权为 human）。
-func MarkBackgroundWakeCause(rt *state.Runtime, sessionID string) {
-	if rt == nil || rt.Collab == nil || rt.Collab.Causes() == nil {
-		return
-	}
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return
-	}
-	rt.Collab.Causes().ConsumeForWake(sid, delivery.TurnCause{By: delivery.CauseReport})
-}
-
-// MarkTurnFinishedCause 在单轮结束时清退当前触发来源，保留等待自有后台子任务返回时的继承快照。
-func MarkTurnFinishedCause(rt *state.Runtime, sessionID string) {
-	if rt == nil || rt.Collab == nil || rt.Collab.Causes() == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	rt.Collab.Causes().FinishTurn(strings.TrimSpace(sessionID))
 }
 
 // IsHiddenSubsession 判断会话是否为不应在侧栏和主舞台单独打开的插件归属会话（真子会话或独立插件会话）。

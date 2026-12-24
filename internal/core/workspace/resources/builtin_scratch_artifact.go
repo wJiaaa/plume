@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -34,8 +35,12 @@ func (h *scratchHandler) Description() string { return "当前会话的临时工
 func (h *scratchHandler) Writable() bool { return h.mgr != nil }
 
 // List 枚举当前会话临时工作区下的全部可见文件条目。
-func (h *scratchHandler) List(_ context.Context, scope Scope) ([]Entry, error) {
-	if h.mgr == nil || scope.SessionID == "" {
+func (h *scratchHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeScratch, scope)
+	if err != nil {
+		return nil, err
+	}
+	if h.mgr == nil {
 		return nil, nil
 	}
 	dir, err := h.mgr.SessionDir(scope.SessionID)
@@ -76,7 +81,11 @@ func (h *scratchHandler) List(_ context.Context, scope Scope) ([]Entry, error) {
 }
 
 // Locate 将 scratch:// 路径经安全边界校验后映射为宿主机绝对路径。
-func (h *scratchHandler) Locate(_ context.Context, parsed ParsedURL, scope Scope) (string, error) {
+func (h *scratchHandler) Locate(ctx context.Context, parsed ParsedURL, scope Scope) (string, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeScratch, scope)
+	if err != nil {
+		return "", err
+	}
 	if h.mgr == nil {
 		return "", ErrNotFound
 	}
@@ -94,8 +103,12 @@ func (h *scratchHandler) LocateRoot(scope Scope) (string, error) {
 	return "", ErrNotFound
 }
 
-// Resolve 读取指定 scratch:// 资源的文本内容与元信息。
-func (h *scratchHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
+// Resolve 读取指定 scratch:// 资源的文本内容与元信息，并在读盘前强制施加单次读取体积硬上限。
+func (h *scratchHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeScratch, scope)
+	if err != nil {
+		return Resource{}, err
+	}
 	if h.mgr == nil {
 		return Resource{}, ErrNotFound
 	}
@@ -116,9 +129,21 @@ func (h *scratchHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scop
 	if info.IsDir() || !info.Mode().IsRegular() {
 		return Resource{}, fmt.Errorf("%w: target is not a regular file", ErrInvalidURL)
 	}
-	data, err := os.ReadFile(target)
+	maxBytes := effectiveMaxReadBytes(ctx)
+	if info.Size() > int64(maxBytes) {
+		return Resource{}, fmt.Errorf("%w: %s (%d > %d bytes)", ErrSizeLimitExceeded, parsed.Raw, info.Size(), maxBytes)
+	}
+	f, err := os.Open(target)
 	if err != nil {
 		return Resource{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)+1))
+	if err != nil {
+		return Resource{}, err
+	}
+	if len(data) > maxBytes {
+		return Resource{}, fmt.Errorf("%w: %s (> %d bytes)", ErrSizeLimitExceeded, parsed.Raw, maxBytes)
 	}
 	return Resource{
 		URL:         SchemeScratch + "://" + parsed.Path,
@@ -128,8 +153,12 @@ func (h *scratchHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scop
 	}, nil
 }
 
-// Write 先校验路径与软链边界再将内容原子写入当前会话临时工作区。
-func (h *scratchHandler) Write(_ context.Context, parsed ParsedURL, content string, scope Scope) error {
+// Write 先校验会话身份、路径与软链边界再将内容原子写入当前会话临时工作区。
+func (h *scratchHandler) Write(ctx context.Context, parsed ParsedURL, content string, scope Scope) error {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeScratch, scope)
+	if err != nil {
+		return err
+	}
 	if h.mgr == nil {
 		return ErrReadOnly
 	}
@@ -190,8 +219,12 @@ func (h *artifactHandler) Write(context.Context, ParsedURL, string, Scope) error
 }
 
 // List 枚举当前会话已落盘的全部溢出产物元数据条目。
-func (h *artifactHandler) List(_ context.Context, scope Scope) ([]Entry, error) {
-	if h.store == nil || scope.SessionID == "" {
+func (h *artifactHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeArtifact, scope)
+	if err != nil {
+		return nil, err
+	}
+	if h.store == nil {
 		return nil, nil
 	}
 	metas, err := h.store.List(scope.SessionID)
@@ -213,8 +246,12 @@ func (h *artifactHandler) List(_ context.Context, scope Scope) ([]Entry, error) 
 }
 
 // Locate 校验合法 artifact ID 并返回对应溢出产物在宿主机上的绝对路径。
-func (h *artifactHandler) Locate(_ context.Context, parsed ParsedURL, scope Scope) (string, error) {
-	if h.store == nil || scope.SessionID == "" {
+func (h *artifactHandler) Locate(ctx context.Context, parsed ParsedURL, scope Scope) (string, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeArtifact, scope)
+	if err != nil {
+		return "", err
+	}
+	if h.store == nil {
 		return "", ErrNotFound
 	}
 	if len(parsed.Segments) != 1 || parsed.Path != parsed.Segments[0] || !scratch.IsValidArtifactID(parsed.Path) {
@@ -231,8 +268,12 @@ func (h *artifactHandler) Locate(_ context.Context, parsed ParsedURL, scope Scop
 }
 
 // Resolve 校验 artifact ID 并读取溢出产物的正文内容与元数据。
-func (h *artifactHandler) Resolve(_ context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
-	if h.store == nil || scope.SessionID == "" {
+func (h *artifactHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeArtifact, scope)
+	if err != nil {
+		return Resource{}, err
+	}
+	if h.store == nil {
 		return Resource{}, ErrNotFound
 	}
 	if len(parsed.Segments) != 1 || parsed.Path != parsed.Segments[0] || !scratch.IsValidArtifactID(parsed.Path) {

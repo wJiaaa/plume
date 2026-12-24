@@ -88,7 +88,7 @@ func selectEligibleSessions(all []EndedSession, canonicalProject string, already
 	var latestTime time.Time
 
 	for _, sess := range all {
-		if sess.IsSubsession || sess.IsRunning || strings.TrimSpace(sess.CWD) == "" {
+		if sess.SkipAutoSummary || sess.IsRunning || strings.TrimSpace(sess.CWD) == "" {
 			continue
 		}
 		if !sameCanonicalPath(ResolveCanonicalProject(sess.CWD), canonicalProject) {

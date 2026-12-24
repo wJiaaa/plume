@@ -287,7 +287,7 @@ func TestSessionTruncatedPayloadDecode(t *testing.T) {
 func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 	// 1. 订阅 telemetry.event 但缺少 telemetry.observe 必须被 ParseManifest 与 Validate 拒绝。
 	missingCap := baseManifestForSlotTest(nil)
-	missingCap.API = V2_12Range
+	missingCap.API = V2_13Range
 	missingCap.Events = []EventHook{EventTelemetry, EventSessionTruncated}
 	assertCodeInvalidManifest(t, missingCap.Validate(), "Validate missing telemetry.observe")
 
@@ -309,7 +309,7 @@ func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 			Shortcut:     "Mod+L",
 		},
 	})
-	validManifest.API = V2_12Range
+	validManifest.API = V2_13Range
 	validManifest.UIAssets = []AssetDigest{{Path: "ui/Trace.tsx", SHA256: validSHA}}
 	validManifest.Events = []EventHook{EventTelemetry, EventSessionTruncated}
 	validManifest.Capabilities = []CapabilityGrant{{Name: CapTelemetryObserve, Reason: "observe trace timeline"}}
@@ -328,7 +328,7 @@ func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 
 	// 3. 单独订阅 session.truncated 不强制要求 telemetry.observe。
 	truncOnly := baseManifestForSlotTest(nil)
-	truncOnly.API = V2_12Range
+	truncOnly.API = V2_13Range
 	truncOnly.Events = []EventHook{EventSessionTruncated}
 	if err := truncOnly.Validate(); err != nil {
 		t.Fatalf("session.truncated alone should be valid: %v", err)
@@ -380,7 +380,7 @@ func TestManifestTelemetryCapabilityGuardAndPanelShortcut(t *testing.T) {
 	for _, tc := range badSlotCases {
 		t.Run(tc.name, func(t *testing.T) {
 			m := baseManifestForSlotTest(tc.slots)
-			m.API = V2_12Range
+			m.API = V2_13Range
 			m.UIAssets = []AssetDigest{{Path: "ui/Trace.tsx", SHA256: validSHA}}
 			raw, err := json.Marshal(m)
 			if err != nil {

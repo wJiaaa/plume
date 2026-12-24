@@ -356,11 +356,9 @@ type PeerLiveInfo struct {
 	WorktreeBranch  string
 }
 
-// PeerOps 抽象宿主侧为 sessions.peer 提供的批量实时状态查询与可选自定义来信投递回调。
-// 当 DeliverLetter 返回 handled=false 且 err==nil 时，网关自动回落经 Deps.CollabHub 与 Deps.LetterLedger 投递。
+// PeerOps 抽象宿主侧为 sessions.peer 提供的批量实时状态查询与来信已发通知回调。
 type PeerOps interface {
 	LiveStatuses(ctx context.Context, sessionIDs []string) map[string]PeerLiveInfo
-	DeliverLetter(ctx context.Context, letter delivery.PeerLetter) (handled bool, err error)
 	OnLetterSent(letter delivery.PeerLetter, receipt delivery.LetterReceipt)
 }
 

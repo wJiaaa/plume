@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -265,6 +266,111 @@ func findSameNamedCandidates(cwd, missingPath string) []string {
 	return hits
 }
 
+// resourceAuthScope 基于当前 ToolContext 构造受信任的 SessionAuth 上下文与匹配 resources.Scope，
+// 同时保留外层已注入的更严格协议白名单、读取字节上限、隔离态标记、角色记忆权限与记忆总开关，避免跨会话或越权访问资源。
+func resourceAuthScope(ctx context.Context, tc *agent.ToolContext, scratchDir string) (context.Context, resources.Scope) {
+	if tc == nil {
+		return ctx, resources.Scope{ScratchDir: scratchDir}
+	}
+	sid := strings.TrimSpace(tc.SessionID)
+	scope := resources.Scope{
+		SessionID:       sid,
+		ScratchDir:      scratchDir,
+		ProjectCWD:      strings.TrimSpace(tc.Scope.CWD),
+		IsolatedContext: tc.ScopeState.IsolatedContext,
+	}
+	var revGen uint64
+	if sid != "" && tc.Store != nil {
+		if sum, err := tc.Store.Get(ctx, sid); err == nil {
+			scope.Owner = strings.TrimSpace(sum.Owner)
+			scope.ProjectCWD = cmp.Or(scope.ProjectCWD, strings.TrimSpace(sum.CWD))
+			scope.IsolatedContext = scope.IsolatedContext || sum.IsolatedContext
+		}
+		if rec, err := tc.Store.Context(ctx, sid); err == nil && rec.State.RevocationGen > 0 {
+			revGen = rec.State.RevocationGen
+		}
+	}
+	var roleID, memAccess string
+	if tc.Role != nil {
+		roleID = strings.TrimSpace(tc.Role.ID)
+		memAccess = strings.TrimSpace(tc.Role.MemoryAccess)
+		scope.RoleID = roleID
+	}
+	var memEnabled *bool
+	if enabled, configured := tc.MemoryEnabledFor(sid, scope.ProjectCWD); configured {
+		memEnabled = resources.BoolPtr(enabled)
+	}
+	if prevAuth, ok := resources.SessionAuthFromContext(ctx); ok {
+		// 若外层已绑定不同会话的凭据，保留原 ctx 交由 Router.authorize 拒绝，严禁静默覆盖。
+		if prevSID := strings.TrimSpace(prevAuth.SessionID); prevSID != "" && sid != "" && prevSID != sid {
+			return ctx, scope
+		}
+		effOwner := cmp.Or(strings.TrimSpace(prevAuth.Owner), scope.Owner)
+		effIsolated := prevAuth.IsolatedContext || scope.IsolatedContext
+		effRole := cmp.Or(strings.TrimSpace(prevAuth.RoleID), roleID)
+		effCWD := cmp.Or(strings.TrimSpace(prevAuth.ProjectCWD), scope.ProjectCWD)
+		scope.Owner = effOwner
+		scope.RoleID = effRole
+		scope.ProjectCWD = effCWD
+		scope.IsolatedContext = effIsolated
+		if sid != "" && strings.TrimSpace(prevAuth.SessionID) == "" {
+			prevAuth.SessionID = sid
+		}
+		prevAuth.Owner = effOwner
+		prevAuth.RoleID = effRole
+		prevAuth.ProjectCWD = effCWD
+		prevAuth.IsolatedContext = effIsolated
+		if prevAuth.MemoryAccess == "" {
+			prevAuth.MemoryAccess = memAccess
+		} else if memAccess != "" {
+			prevAuth.MemoryAccess = stricterMemoryAccess(prevAuth.MemoryAccess, memAccess)
+		}
+		if memEnabled != nil {
+			if prevAuth.MemoryEnabled == nil {
+				prevAuth.MemoryEnabled = memEnabled
+			} else if !*memEnabled {
+				prevAuth.MemoryEnabled = resources.BoolPtr(false)
+			}
+		}
+		if revGen > prevAuth.RevocationGen {
+			prevAuth.RevocationGen = revGen
+		}
+		return resources.WithSessionAuth(ctx, prevAuth), scope
+	}
+	if sid != "" {
+		ctx = resources.WithSessionAuth(ctx, resources.SessionAuth{
+			SessionID:       sid,
+			Owner:           scope.Owner,
+			RoleID:          roleID,
+			ProjectCWD:      scope.ProjectCWD,
+			IsolatedContext: scope.IsolatedContext,
+			MemoryAccess:    memAccess,
+			MemoryEnabled:   memEnabled,
+			RevocationGen:   revGen,
+		})
+	}
+	return ctx, scope
+}
+
+func stricterMemoryAccess(a, b string) string {
+	rank := func(v string) int {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "none":
+			return 0
+		case "read":
+			return 1
+		case "readwrite":
+			return 2
+		default:
+			return 3
+		}
+	}
+	if rank(a) <= rank(b) {
+		return a
+	}
+	return b
+}
+
 // resolveScratchReadTarget 将可定位到本地磁盘的 scratch:// 文件 URI（含 :from-to 行区间与大小写 scheme）
 // 解析为磁盘绝对路径、规范展示 URI 以及可选行区间，供 read 复用本地文件类型识别与 MarkFileRead 路径。
 func resolveScratchReadTarget(ctx context.Context, tc *agent.ToolContext, rawPath string, offset, limit *int) (abs, shown string, hasRange bool) {
@@ -273,7 +379,8 @@ func resolveScratchReadTarget(ctx context.Context, tc *agent.ToolContext, rawPat
 		return "", "", false
 	}
 	baseURI := resources.SchemeScratch + "://" + strings.Join(parsed.Segments, "/")
-	loc, err := tc.Resources.Locate(ctx, baseURI, resources.Scope{SessionID: tc.SessionID})
+	resCtx, resScope := resourceAuthScope(ctx, tc, "")
+	loc, err := tc.Resources.Locate(resCtx, baseURI, resScope)
 	if err != nil || loc == "" {
 		return "", "", false
 	}

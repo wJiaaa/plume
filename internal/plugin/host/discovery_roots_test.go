@@ -84,7 +84,7 @@ func (l *inProcMockLauncher) Launch(_ context.Context, img VerifiedImage, _ Laun
 	}
 	peerAPI := l.apiRange
 	if peerAPI.Major == 0 {
-		peerAPI = pluginapi.V2_12Range
+		peerAPI = pluginapi.V2_13Range
 	}
 	go func() {
 		var (
@@ -321,7 +321,7 @@ func installSignedManifestPlugin(t *testing.T, pluginDir string, manifest plugin
 		manifest.ManifestVersion = pluginapi.ManifestVersion
 	}
 	if manifest.API.Major == 0 {
-		manifest.API = pluginapi.V2_12Range
+		manifest.API = pluginapi.V2_13Range
 	}
 	if manifest.Runtime == "" {
 		manifest.Runtime = pluginapi.RuntimeNativeBin
@@ -360,7 +360,7 @@ func versionedEchoManifest(id, version, displayName string) pluginapi.Manifest {
 		ID:              id,
 		Version:         version,
 		DisplayName:     displayName,
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Tools: []pluginapi.ToolDef{{
 			Name:        "echo",
@@ -383,7 +383,7 @@ func TestHostMultiRootPriorityOverrideAndRestoreHotReload(t *testing.T) {
 	installSignedManifestPlugin(t, filepath.Join(marketDir, "vendor.layered"), versionedEchoManifest("vendor.layered", "1.0.0", "Layered Market"), "k1", priv)
 
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_12Range,
+		apiRange: pluginapi.V2_13Range,
 		onTool: func(_ <-chan struct{}, img VerifiedImage, _ pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error) {
 			out, _ := json.Marshal(map[string]string{"version": img.Version})
 			return out, nil
@@ -506,7 +506,7 @@ func TestHostDefaultRootsFromDataDirAndLegacyPluginsDir(t *testing.T) {
 	}
 	host := New(Config{
 		DataDir:     dataDir,
-		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		TrustPolicy: policy,
 	})
 	t.Cleanup(func() { _ = host.Close(context.Background()) })
@@ -537,7 +537,7 @@ func TestHostDefaultRootsFromDataDirAndLegacyPluginsDir(t *testing.T) {
 	singleHost := New(Config{
 		DataDir:     dataDir,
 		PluginsDir:  customDir,
-		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		Launcher:    &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		TrustPolicy: policy,
 	})
 	t.Cleanup(func() { _ = singleHost.Close(context.Background()) })

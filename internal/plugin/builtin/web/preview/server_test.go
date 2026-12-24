@@ -527,7 +527,7 @@ func TestPackageImportsAndPureDocGo(t *testing.T) {
 }
 
 func TestManifestValidationAndContractSpec(t *testing.T) {
-	wantAPI := pluginapi.V2_12Range
+	wantAPI := pluginapi.V2_13Range
 	mDirect := Manifest(pluginapi.Identity{})
 	srv, m := NewServer(pluginapi.Identity{})
 	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {

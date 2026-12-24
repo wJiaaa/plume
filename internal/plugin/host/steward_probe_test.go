@@ -23,7 +23,7 @@ func stewardProbeManifest(
 		ID:              id,
 		Version:         "2.0.0",
 		DisplayName:     name,
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Observe:         observe,
 		Manage:          manage,
@@ -61,14 +61,14 @@ func TestStewardProbeExclusiveControlStopAndCapabilityGate(t *testing.T) {
 	), "k1", priv)
 
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_12Range,
+		apiRange: pluginapi.V2_13Range,
 		onTool: func(_ <-chan struct{}, _ VerifiedImage, call pluginapi.ToolCall) (json.RawMessage, *pluginapi.Error) {
 			return call.Input, nil
 		},
 	}
 	host := New(Config{
 		DataDir:  dataDir,
-		HostAPI:  pluginapi.V2_12Range,
+		HostAPI:  pluginapi.V2_13Range,
 		Launcher: launcher,
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
@@ -165,7 +165,7 @@ func TestStewardCloseCallbackReentrantHostCallsNeverDeadlock(t *testing.T) {
 		ID:              "vendor.steward-reentrant",
 		Version:         "2.0.0",
 		DisplayName:     "Steward Reentrant",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Manage:          pluginapi.StewardManageSessions,
 		Capabilities:    []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionManage}},
@@ -173,8 +173,8 @@ func TestStewardCloseCallbackReentrantHostCallsNeverDeadlock(t *testing.T) {
 
 	host := New(Config{
 		DataDir:  dataDir,
-		HostAPI:  pluginapi.V2_12Range,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		HostAPI:  pluginapi.V2_13Range,
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
 		},

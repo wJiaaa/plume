@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -387,7 +388,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 			App:            a,
 			Runtime:        rt,
 			ReloadSessions: func() { reconciled.Add(1) },
-			StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+			StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				// 触发 StartTurn 拒启前关闭 store，使 LIFO 删库补偿失败并走 OnSessionReconcile。
 				_ = store.Close()
 				return false
@@ -437,7 +438,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		host := New(Deps{
 			App:     a,
 			Runtime: rt,
-			StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+			StartTurn: func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 				startCalls.Add(1)
 				return false
 			},
@@ -492,7 +493,8 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 		t.Cleanup(host.Close)
 
 		hub := rt.Collab.Hub()
-		hub.RestoreReady("parent-wake", delivery.Batch{
+		hub.Restore(delivery.Batch{
+			SessionID: "parent-wake",
 			Items: []delivery.ReadyItem{{
 				Kind: delivery.ReadyOther,
 				Report: &delivery.ReportItem{
@@ -504,21 +506,42 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 					Summary:   "all good",
 				},
 			}},
-		})
+		}, false, "")
 		if hub.ReadyCount("parent-wake") == 0 {
 			t.Fatal("前置条件失败：CollabHub 未入队就绪汇报")
 		}
 
 		host.WakeCollabSessionOnUI("parent-wake")
-		if hub.HeldCount("parent-wake") == 0 {
-			t.Fatal("DeliverBackgroundBatchToView 拒收时必须经 RestoreHeld 归还批次至 held 队列")
+		if restored, ok := hub.Claim("parent-wake", delivery.ClaimTurnStart, ""); !ok || restored.Empty() {
+			t.Fatal("StartCollabTurn 拒收时必须经 Restore 归还批次至 held 队列")
 		}
 		if a.Views["parent-wake"] != nil {
-			t.Fatal("DeliverBackgroundBatchToView 拒收时必须摘除本次临时新建的视图")
+			t.Fatal("StartCollabTurn 拒收时必须摘除本次临时新建的视图")
+		}
+
+		// D17：目标视图存在人类待发排队消息时，唤醒必须将批次留在 Hub，绝不塞入人类队列或强行消费。
+		queuedView, _ := a.EnsureSessionView("parent-wake")
+		queuedView.Queue = []session.QueueItem{{ID: "q-human-1", Text: "human pending"}}
+		hub.Restore(delivery.Batch{
+			SessionID: "parent-wake",
+			Items: []delivery.ReadyItem{{
+				Kind: delivery.ReadyLetter,
+				Letter: &delivery.PeerLetter{
+					ID:            "let-queued-guard",
+					FromSessionID: "peer-1",
+					ToSessionID:   "parent-wake",
+					Text:          "stay in hub",
+				},
+			}},
+		}, false, "")
+		host.WakeCollabSessionOnUI("parent-wake")
+		if len(queuedView.Queue) != 1 || hub.ReadyCount("parent-wake") == 0 {
+			t.Fatalf("存在人类队列时不得消费协作批次或污染人类队列: queue=%d ready=%d", len(queuedView.Queue), hub.ReadyCount("parent-wake"))
 		}
 
 		// 归档会话不得被唤醒、不得新建视图，也不得消费批次。
-		hub.RestoreReady("archived-wake", delivery.Batch{
+		hub.Restore(delivery.Batch{
+			SessionID: "archived-wake",
 			Items: []delivery.ReadyItem{{
 				Kind: delivery.ReadyOther,
 				Report: &delivery.ReportItem{
@@ -529,7 +552,7 @@ func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 					Summary:   "skip archived",
 				},
 			}},
-		})
+		}, false, "")
 		host.WakeCollabSessionOnUI("archived-wake")
 		if a.Views["archived-wake"] != nil || hub.ReadyCount("archived-wake") == 0 {
 			t.Fatalf("归档会话不得新建视图或消费就绪批次: view=%v ready=%d", a.Views["archived-wake"], hub.ReadyCount("archived-wake"))
@@ -676,7 +699,9 @@ func TestCollabHubWiringGenerationAndCloseSuppression(t *testing.T) {
 		return func() { rel3.Add(1) }
 	})
 	// 消费掉此前 report 并凑齐 AutoWakeLimit 轮连续自动唤醒，使下一封信触发 OnAutoWakeLimitHit。
-	_, _ = hub.ConsumeBoundary("parent-gen", true, nil, false)
+	if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, ""); ok {
+		hub.Ack(b)
+	}
 	for i := range delivery.AutoWakeLimit {
 		hub.EnqueueLetter(delivery.PeerLetter{
 			ID:            "let-warmup-" + string(rune('a'+i)),
@@ -686,7 +711,9 @@ func TestCollabHubWiringGenerationAndCloseSuppression(t *testing.T) {
 		})
 		fireTimers()
 		queuedDispatches = nil
-		_, _ = hub.ConsumeBoundary("parent-gen", true, nil, false)
+		if b, ok := hub.Claim("parent-gen", delivery.ClaimWake, ""); ok {
+			hub.Ack(b)
+		}
 	}
 	hub.EnqueueLetter(delivery.PeerLetter{
 		ID:            "let-limit-hit",
@@ -790,7 +817,7 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 		App:      a,
 		Runtime:  rt,
 		Sessions: sessCtl,
-		StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+		StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ delivery.TurnCause, _ ...llm.FileAttachment) bool {
 			startTurnCount++
 			sawLoading = view.Loading
 			sawMsgCount = len(view.Messages)
@@ -815,5 +842,248 @@ func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
 	if startTurnCount != 1 || sawLoading || sawMsgCount != 2 || sawFirstText != "重启前任务指令" || sawSecondText != "重启前阶段结论" {
 		t.Fatalf("StartSubsessionTurn must hydrate persisted history before StartTurn: calls=%d loading=%v count=%d msgs=[%q, %q]",
 			startTurnCount, sawLoading, sawMsgCount, sawFirstText, sawSecondText)
+	}
+}
+
+type stubSubsessionModel struct {
+	onStream func(ctx context.Context)
+}
+
+func (m stubSubsessionModel) Stream(ctx context.Context, _ []llm.Message, _ func(string)) (llm.Message, error) {
+	if m.onStream != nil {
+		m.onStream(ctx)
+	}
+	return llm.Message{
+		Role:       llm.RoleAssistant,
+		Content:    []llm.Content{{Type: "text", Text: "ok"}},
+		StopReason: llm.StopDone,
+	}, nil
+}
+
+func TestSubsessionTurnIsLaunchNotHuman(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestState(t, store)
+
+	uiCh := make(chan func(), 64)
+	stopUI := make(chan struct{})
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for {
+			select {
+			case fn := <-uiCh:
+				fn()
+			case <-stopUI:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopUI)
+		<-uiDone
+	})
+	rt.BindDispatch(func(fn func()) {
+		select {
+		case uiCh <- fn:
+		case <-stopUI:
+		}
+	})
+
+	parentSum, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawnedSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		Title: "Spawned Worker",
+		SpawnedFrom: &session.SpawnedFromInfo{
+			SessionID: parentSum.ID,
+			Name:      "worker",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Sessions = []session.Summary{parentSum, spawnedSum}
+	a.Models = []state.ComposerModel{{
+		Id:         "openai/gpt-5",
+		ProviderID: "openai",
+		ModelID:    "gpt-5",
+		Name:       "GPT-5",
+	}}
+
+	type observedCause struct {
+		canAutoSpawn bool
+		hasCause     bool
+		cause        delivery.TurnCause
+	}
+	observedCh := make(chan observedCause, 1)
+	finishedCh := make(chan struct{}, 1)
+
+	a.NewProviderModel = func(state.ComposerModel) agent.Model {
+		return stubSubsessionModel{
+			onStream: func(context.Context) {
+				cause, has := rt.Collab.Causes().Current(spawnedSum.ID)
+				observedCh <- observedCause{
+					canAutoSpawn: rt.Collab.Causes().CanAutoSpawn(spawnedSum.ID),
+					hasCause:     has,
+					cause:        cause,
+				}
+			},
+		}
+	}
+
+	sessCtl := sessionctl.New(a)
+	turnCtl := turnctl.New(a, sessCtl)
+	turnCtl.OnTurnFinished = func(sid, _ string) {
+		if sid == spawnedSum.ID {
+			select {
+			case finishedCh <- struct{}{}:
+			default:
+			}
+		}
+	}
+	host := New(Deps{
+		App:       a,
+		Runtime:   rt,
+		Sessions:  sessCtl,
+		Turns:     turnCtl,
+		StartTurn: turnCtl.StartTurnAs,
+	})
+	t.Cleanup(host.Close)
+
+	turnID, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{
+		SessionID:       spawnedSum.ID,
+		ParentSessionID: parentSum.ID,
+		Prompt:          "inspect repository status",
+	})
+	if err != nil || turnID == "" {
+		t.Fatalf("StartSubsessionTurn failed: turnID=%q err=%v", turnID, err)
+	}
+
+	var obs observedCause
+	select {
+	case obs = <-observedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for subsession model stream to observe turn cause")
+	}
+	select {
+	case <-finishedCh:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for subsession turn completion")
+	}
+
+	if obs.canAutoSpawn {
+		t.Fatalf("P0-5: subsession launch turn must not grant CanAutoSpawn (cause=%+v, has=%v)", obs.cause, obs.hasCause)
+	}
+	if !obs.hasCause || obs.cause.By != delivery.CauseLaunch || obs.cause.SourceID != parentSum.ID {
+		t.Fatalf("subsession launch turn must record CauseLaunch with parent source: got has=%v cause=%+v wantSource=%q",
+			obs.hasCause, obs.cause, parentSum.ID)
+	}
+}
+
+type stubPeerApprovalOps struct {
+	app *state.App
+	rt  *state.Runtime
+}
+
+func (s stubPeerApprovalOps) LiveStatuses(ctx context.Context, sessionIDs []string) map[string]capext.PeerLiveInfo {
+	out := make(map[string]capext.PeerLiveInfo, len(sessionIDs))
+	_ = s.rt.CallUI(ctx, func() {
+		for _, sid := range sessionIDs {
+			for _, pa := range s.app.AgentRuntime.Approvals {
+				if pa != nil && pa.Req.SessionID == sid {
+					out[sid] = capext.PeerLiveInfo{WaitingApproval: true}
+					break
+				}
+			}
+		}
+	})
+	return out
+}
+
+func (stubPeerApprovalOps) OnLetterSent(delivery.PeerLetter, delivery.LetterReceipt) {}
+
+func TestApprovalChangeReleasesReadySiblingReportImmediately(t *testing.T) {
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestState(t, store)
+
+	uiCh := make(chan func(), 64)
+	stopUI := make(chan struct{})
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for {
+			select {
+			case fn := <-uiCh:
+				fn()
+			case <-stopUI:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopUI)
+		<-uiDone
+	})
+	rt.BindDispatch(func(fn func()) {
+		select {
+		case uiCh <- fn:
+		case <-stopUI:
+		}
+	})
+
+	host := New(Deps{App: a, Runtime: rt})
+	t.Cleanup(host.Close)
+
+	releasedCh := make(chan delivery.SpawnedReportItem, 2)
+	rt.Collab.SpawnedReports().SetEnqueue(func(item delivery.SpawnedReportItem) {
+		releasedCh <- item
+	})
+
+	deps := capext.Deps{PeerOps: stubPeerApprovalOps{app: a, rt: rt}}
+	host.BindCapextDeps(&deps, store)
+
+	sr := rt.Collab.SpawnedReports()
+	sr.RegisterSibling("origin-1", "sib-a", "Worker A")
+	sr.RegisterSibling("origin-1", "sib-b", "Worker B")
+
+	// sib-a 完成时 sib-b 仍在正常运行且未卡审，应当暂缓等待 sib-b。
+	st := sr.MarkSiblingFinished(context.Background(), "sib-a")
+	if !st.ShouldWait {
+		t.Fatalf("sib-b 运行中且未卡审时应当暂缓 sib-a 汇报: %+v", st)
+	}
+	sr.Defer("origin-1", delivery.SpawnedReportItem{
+		ID:        "rep-sib-a",
+		OriginID:  "origin-1",
+		SpawnedID: "sib-a",
+		Title:     "Worker A",
+		Status:    "done",
+		Body:      "A finished",
+		Wake:      true,
+	})
+
+	// 在主线程模拟 sib-b 进入人工审批并触发 SyncHumanWaitMetrics：不得主线程自锁，且须立即释放 sib-a 汇报并附带卡审兄弟尾注。
+	synced := make(chan struct{})
+	rt.Dispatch(func() {
+		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
+			Req: agent.ApprovalRequest{ID: "ap-sib-b", SessionID: "sib-b", ToolName: "bash"},
+		})
+		a.SyncHumanWaitMetrics("sib-b", time.Now())
+		close(synced)
+	})
+	select {
+	case <-synced:
+	case <-time.After(3 * time.Second):
+		t.Fatal("SyncHumanWaitMetrics 在主线程触发 OnApprovalChanged 时发生死锁或超时")
+	}
+
+	select {
+	case item := <-releasedCh:
+		if item.ID != "rep-sib-a" || len(item.WaitingLabels) != 1 || !strings.Contains(item.WaitingLabels[0], "Worker B") {
+			t.Fatalf("释放的汇报不符合预期: %+v", item)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("剩余唯一活跃兄弟进入审批态后，已就绪兄弟汇报未立即释放")
 	}
 }

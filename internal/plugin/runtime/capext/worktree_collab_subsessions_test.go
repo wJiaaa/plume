@@ -110,6 +110,7 @@ func TestCollabSubsessionLaunchFullFlowAndAll10Actions(t *testing.T) {
 	caller := testSessCaller("plume.subagents")
 
 	// 1. launch: 原子串联建会话 + Fork(upToSeq=1) + Worktree + Init + ReportBack + RolePolicy + TaskLedger + StartTurn。
+	launchAllow := []string{"read", "grep", "bash", "write_file"}
 	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "", pluginapi.SubsessionLaunchRequest{
 		ParentSessionID:   parent.ID,
 		Owner:             "plume.subagents",
@@ -125,7 +126,7 @@ func TestCollabSubsessionLaunchFullFlowAndAll10Actions(t *testing.T) {
 		OriginLabel:       "auth-reviewer",
 		Role:              "review",
 		ReadOnly:          true,
-		ToolAllowlist:     []string{"read", "grep", "bash", "write_file"},
+		ToolAllowlist:     &launchAllow,
 		TaskID:            "task-auth",
 		ToolCallID:        "call-auth",
 		Description:       "Review auth flow",
@@ -152,7 +153,7 @@ func TestCollabSubsessionLaunchFullFlowAndAll10Actions(t *testing.T) {
 	if !slices.Equal(appliedPolicy.ToolAllowlist, []string{"read", "grep"}) {
 		t.Fatalf("readOnly policy must strip bash/write_file, got %v", appliedPolicy.ToolAllowlist)
 	}
-	if st := reports.SiblingWaitState(parent.ID); len(st.Active) != 1 || st.Active[0].SessionID != launchResp.SessionID {
+	if st := reports.SiblingWaitState(ctx, parent.ID); len(st.Active) != 1 || st.Active[0].SessionID != launchResp.SessionID {
 		t.Fatalf("expected sibling registered in SpawnedReports, got %+v", st)
 	}
 
@@ -473,7 +474,7 @@ func TestCollabSubsessionLaunchLIFORollbackEveryStep(t *testing.T) {
 			if len(ledger.ListAll()) != 0 {
 				t.Fatalf("orphan task left in TaskLedger: %+v", ledger.ListAll())
 			}
-			if st := reports.SiblingWaitState(parent.ID); len(st.Active) != 0 {
+			if st := reports.SiblingWaitState(ctx, parent.ID); len(st.Active) != 0 {
 				t.Fatalf("orphan report sibling left in SpawnedReports: %+v", st)
 			}
 		})

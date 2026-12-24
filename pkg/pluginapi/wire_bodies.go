@@ -329,6 +329,11 @@ func DecodeHookInterceptRequest(raw json.RawMessage) (HookInterceptRequest, erro
 	if !ValidInterceptorWirePhase(out.Hook, out.Phase) {
 		return HookInterceptRequest{}, NewError(CodeInvalidArgument, "invalid hook.intercept hook or phase")
 	}
+	if out.Hook == InterceptModelContext {
+		if _, err := DecodeModelContextView(out.Payload); err != nil {
+			return HookInterceptRequest{}, err
+		}
+	}
 	return out, nil
 }
 

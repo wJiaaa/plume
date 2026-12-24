@@ -2,9 +2,7 @@
 package spawnsession
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"slices"
 	"strings"
 
@@ -140,7 +138,6 @@ func (s *spawnService) handleSessionRemoved(ctx context.Context, host *pluginsdk
 	delete(s.activeTurnID, sid)
 	delete(s.lastFinishedTurnID, sid)
 	delete(s.lastLiveSeq, sid)
-	delete(s.turnCauses, sid)
 	delete(s.worktreeSupport, sid)
 	delete(s.sessionElig, sid)
 	for surfID, mc := range s.mountedComposer {
@@ -190,7 +187,6 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 	delete(s.turnProposals, sid)
 	delete(s.activeTurnID, sid)
 	delete(s.lastLiveSeq, sid)
-	delete(s.turnCauses, sid)
 	if link, ok := s.links[sid]; ok {
 		link.Status = "archived"
 		link.WaitingApproval = false
@@ -334,50 +330,4 @@ func (s *spawnService) recordTurnStart(sid, turnID string) {
 		}
 	}
 	s.mu.Unlock()
-}
-
-// parseTurnCauseFromPayload 仅用于解码 prompt.submit 拦截器载荷中的回合来源提示。
-func parseTurnCauseFromPayload(raw json.RawMessage) turnCauseKind {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return turnCauseUnknown
-	}
-	var p struct {
-		CanAutoSpawn *bool  `json:"canAutoSpawn,omitempty"`
-		IsHuman      *bool  `json:"isHuman,omitempty"`
-		Cause        string `json:"cause,omitempty"`
-		TurnCause    string `json:"turnCause,omitempty"`
-		By           string `json:"by,omitempty"`
-		Source       string `json:"source,omitempty"`
-		Origin       string `json:"origin,omitempty"`
-	}
-	if json.Unmarshal(trimmed, &p) != nil {
-		return turnCauseUnknown
-	}
-	if p.CanAutoSpawn != nil {
-		if *p.CanAutoSpawn {
-			return turnCauseHuman
-		}
-		return turnCauseNonHuman
-	}
-	if p.IsHuman != nil {
-		if *p.IsHuman {
-			return turnCauseHuman
-		}
-		return turnCauseNonHuman
-	}
-	return parseTurnCauseTag(firstNonEmpty(p.Cause, p.TurnCause, p.By, p.Source, p.Origin))
-}
-
-func parseTurnCauseTag(raw string) turnCauseKind {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "":
-		return turnCauseUnknown
-	case "human", "user", "manual", "composer":
-		return turnCauseHuman
-	case "peer", "peer_letter", "report", "spawned_report", "launch", "plugin", "parent", "wakeup", "scheduled", "delivery", "auto", "system":
-		return turnCauseNonHuman
-	default:
-		return turnCauseUnknown
-	}
 }

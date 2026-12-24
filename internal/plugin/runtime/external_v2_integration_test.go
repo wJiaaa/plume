@@ -33,7 +33,7 @@ const e2eGoPluginMainSrc = `package main
 import ("context"; "encoding/json"; "fmt"; "os"; "github.com/wJiaaa/plume/pkg/pluginapi"; "github.com/wJiaaa/plume/pkg/pluginsdk"; "github.com/wJiaaa/plume/pkg/uischema")
 func main() {
 	if os.Getenv("E2E_WARMUP") == "1" { return }
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.e2e.gov2", Version: "1.0.0", API: pluginapi.V2_12Range})
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.e2e.gov2", Version: "1.0.0", API: pluginapi.V2_13Range})
 	must(srv.Tool("run_flow", json.RawMessage(` + "`" + `{"type":"object","additionalProperties":false,"properties":{"file":{"type":"string"},"secret":{"type":"string"}},"required":["file","secret"]}` + "`" + `), handleRunFlow))
 	must(srv.Tool("sync_setting", json.RawMessage(` + "`" + `{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"}},"required":["key","value"]}` + "`" + `), handleSyncSetting))
 	must(srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil }))
@@ -272,7 +272,7 @@ func e2eSetupDirectLocal(t *testing.T, ctx context.Context, dataDir, stagingDir 
 	t.Helper()
 	rt := NewWithConfig(pluginhost.Config{
 		DataDir: dataDir, PluginRoots: DefaultPluginRoots(dataDir), StagingDir: stagingDir,
-		Launcher: launcher, HostAPI: pluginapi.V2_12Range,
+		Launcher: launcher, HostAPI: pluginapi.V2_13Range,
 	}, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = rt.Close(context.Background()); launcher.assertZeroResidual(t) })
 	reg := agent.NewRegistry()
@@ -365,7 +365,7 @@ func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 	htmlBytes := []byte(`<!doctype html><html><head><title>Go V2</title></head><body><div>go-v2-ui</div></body></html>`)
 	manifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion, ID: pluginID, Version: "1.0.0", DisplayName: "Go v2 E2E Plugin", Description: "End-to-end Go v2 external plugin",
-		API: pluginapi.V2_12Range, Runtime: pluginapi.RuntimeNativeBin,
+		API: pluginapi.V2_13Range, Runtime: pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		UIAssets:  []pluginapi.AssetDigest{{Path: "ui/index.html", SHA256: e2eSHA256Hex(htmlBytes), Size: int64(len(htmlBytes))}},
 		Tools:     []pluginapi.ToolDef{{Name: "run_flow", Title: "Run E2E Flow", Description: "Exercises progress, vault, approval namespace, and workspace CAS.", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"file":{"type":"string"},"secret":{"type":"string"}},"required":["file","secret"]}`), TimeoutMs: 15000}},
@@ -465,7 +465,7 @@ func TestE2EGoAndHTMLV2PluginLiveLauncher(t *testing.T) {
 	htmlBytes := []byte(`<!doctype html><html><head><title>Go HTML V2</title></head><body><section>native-ui</section></body></html>`)
 	pluginDir, _ := e2eInstallLocalPlugin(t, dataDir, pluginID, artPath, binBytes, 0o700, htmlBytes, pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion, ID: pluginID, Version: "1.0.0", DisplayName: "Go + HTML v2 E2E Plugin", Description: "Go native-bin + HTML v2 plugin",
-		API: pluginapi.V2_12Range, Runtime: pluginapi.RuntimeNativeBin,
+		API: pluginapi.V2_13Range, Runtime: pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		UIAssets:  []pluginapi.AssetDigest{{Path: "ui/index.html", SHA256: e2eSHA256Hex(htmlBytes), Size: int64(len(htmlBytes))}},
 		Tools: []pluginapi.ToolDef{

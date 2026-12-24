@@ -103,8 +103,8 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 		}),
 	)
 
-	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 12}) {
-		t.Fatalf("expected v2.12 negotiation, got %+v", h.Hello().Selected)
+	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 13}) {
+		t.Fatalf("expected v2.13 negotiation, got %+v", h.Hello().Selected)
 	}
 
 	modelsResp, err := h.ListEngineModels("")
@@ -316,11 +316,11 @@ func TestHarnessNegotiatesV212PluginCleanly(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.example.v212",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	h := plugintest.New(t, srv)
-	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 12}) {
-		t.Fatalf("expected v2.12 plugin to negotiate 2.12 against HostAPIRange, got %+v", h.Hello().Selected)
+	if h.Hello().Selected != (pluginapi.Version{Major: 2, Minor: 13}) {
+		t.Fatalf("expected v2.13 plugin to negotiate 2.13 against HostAPIRange, got %+v", h.Hello().Selected)
 	}
 }
 

@@ -66,6 +66,7 @@ type PluginEntry struct {
 	Observe          string
 	Manage           string
 	EnabledOrder     uint64
+	Roles            []pluginapi.RoleDecl
 	UISlots          []pluginapi.UISlotDecl
 	AssistantPolicy  *pluginapi.AssistantPolicy
 	ServiceConflicts []PluginServiceConflict
@@ -248,6 +249,7 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 			Observe:          string(p.Observe),
 			Manage:           string(p.Manage),
 			EnabledOrder:     enabledOrder[p.ID],
+			Roles:            cloneRuntimeRoleDecls(p.Roles),
 			UISlots:          append([]pluginapi.UISlotDecl(nil), p.UISlots...),
 			AssistantPolicy:  cloneAssistantPolicy(p.AssistantPolicy),
 			ServiceConflicts: conflictsByPlugin[p.ID],
@@ -264,6 +266,25 @@ func cloneAssistantPolicy(p *pluginapi.AssistantPolicy) *pluginapi.AssistantPoli
 		return nil
 	}
 	return &pluginapi.AssistantPolicy{DenyBuiltinTools: append([]string(nil), p.DenyBuiltinTools...)}
+}
+
+func cloneRuntimeRoleDecls(roles []pluginapi.RoleDecl) []pluginapi.RoleDecl {
+	if len(roles) == 0 {
+		return nil
+	}
+	out := make([]pluginapi.RoleDecl, len(roles))
+	for i, r := range roles {
+		cp := r
+		if r.AllowTools != nil {
+			allow := make([]string, len(*r.AllowTools))
+			copy(allow, *r.AllowTools)
+			cp.AllowTools = &allow
+		}
+		cp.DenyTools = append([]string(nil), r.DenyTools...)
+		cp.Interactions = append([]string(nil), r.Interactions...)
+		out[i] = cp
+	}
+	return out
 }
 
 func mapExternalStatus(p pluginhost.PluginEntry) (status, reason string) {

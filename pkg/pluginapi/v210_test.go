@@ -16,7 +16,7 @@ func v212BaseManifest() Manifest {
 		ID:              "com.example.v212hooks",
 		Version:         "1.0.0",
 		DisplayName:     "V212 Hooks",
-		API:             V2_12Range,
+		API:             V2_13Range,
 		Runtime:         RuntimeNativeBin,
 		Artifacts: map[string]Artifact{
 			"darwin-arm64": {
@@ -483,10 +483,14 @@ func TestV212InterceptorPhaseMatrixAndManifestDedup(t *testing.T) {
 	// 4. DecodeHookInterceptRequest 必须严格按线态白名单放行与拒绝（线态禁止 PhaseBoth）。
 	for _, h := range allHooks[:6] {
 		for _, p := range allPhases[:4] {
+			payload := json.RawMessage(`{"ok":true}`)
+			if h == InterceptModelContext {
+				payload = json.RawMessage(`{"sessionId":"s1"}`)
+			}
 			body, _ := json.Marshal(HookInterceptRequest{
 				Hook:    h,
 				Phase:   p,
-				Payload: json.RawMessage(`{"ok":true}`),
+				Payload: payload,
 			})
 			_, err := DecodeHookInterceptRequest(body)
 			ok := wantWire[pair{h, p}]

@@ -56,7 +56,7 @@ type DesktopDeps struct {
 }
 
 // Desktop 在纯后端 *Backend 之上叠加需经 Runtime.CallUI 切回主线程的桌面会话、模型与计划面板能力。
-// 嵌入 *Backend 使所有纯后端方法（Jobs/Wakeups/Scratch/Usage/Wait/Report/List/Include/DeliverLetter）零转发直达。
+// 嵌入 *Backend 使所有纯后端方法（Jobs/Wakeups/Scratch/Usage/Wait/Report/List/Include）零转发直达。
 type Desktop struct {
 	*Backend
 	app  *state.App

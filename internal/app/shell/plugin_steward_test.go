@@ -221,7 +221,7 @@ func TestHostPlanServiceUsesStoredPlanAndOpensPanel(t *testing.T) {
 			ID:              "plume.plan-probe",
 			Version:         "1.0.0",
 			DisplayName:     "Plan Probe",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -427,7 +427,7 @@ func (m *systemPromptCaptureModel) Stream(_ context.Context, _ []llm.Message, on
 
 func (m *systemPromptCaptureModel) StreamWithOptions(_ context.Context, _ []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
 	m.mu.Lock()
-	m.systems = append(m.systems, opts.System)
+	m.systems = append(m.systems, llm.JoinSystemSegments(opts.System))
 	m.mu.Unlock()
 	if cb.OnText != nil {
 		cb.OnText("ok")
@@ -643,7 +643,7 @@ func TestStewardLiveObservationPreservesApprovalGuardrails(t *testing.T) {
 			ID:              "plume.steward-live",
 			Version:         "1.0.0",
 			DisplayName:     "Steward Live Probe",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Observe:         pluginapi.StewardObserveAll,

@@ -46,7 +46,7 @@ func TestWireToolNameEnginePrompt(t *testing.T) {
 	if strings.Contains(top, "yield") {
 		t.Errorf("顶层提示泄露子会话工具 %s", top)
 	}
-	req.Prompt.IsSubsession = true
+	req.Prompt.Control = agent.ControlChild
 	child := AppendMCPToolsPrompt("", kernel, req, false, false, true, nil)
 	if !strings.Contains(child, "`plume_subagents__yield_06a7efb6` tool to return") || strings.Contains(child, "delegating") {
 		t.Errorf("子会话路由异常 %s", child)

@@ -88,6 +88,7 @@ type Runtime struct {
 	dynamicToolGen            map[string]uint64
 	dynamicToolSeq            map[string]uint64
 	dynamicToolDefs           map[string][]pluginapi.ToolDef
+	syncedToolGen             map[string]uint64
 	manifestTools             map[string]manifestToolsSnapshot
 	manifestResMu             sync.Mutex
 	resourceRouterBound       bool

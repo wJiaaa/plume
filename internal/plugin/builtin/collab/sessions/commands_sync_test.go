@@ -128,7 +128,7 @@ func TestSessionsLiveReceiptsMarkRepliedInspectAndFullRosterPagination(t *testin
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "s-origin",
-		Payload:   json.RawMessage(`{"sections":[]}`),
+		Payload:   json.RawMessage(`{"sessionId":"s-origin"}`),
 	})
 	if err != nil || !strings.Contains(string(icResp.Patch), "s-linked-55") {
 		t.Fatalf("expected full paginated linked roster containing s-linked-55, got patch=%s err=%v", string(icResp.Patch), err)

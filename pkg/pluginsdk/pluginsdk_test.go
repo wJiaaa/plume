@@ -199,7 +199,7 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 
 	h := startServer(t, srv)
 	hr := h.handshake("fixture.all", "2.0.0", 0)
-	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 12}) || hr.Concurrency != pluginapi.DefaultToolConcurrency || hr.Nonce != testNonce {
+	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 13}) || hr.Concurrency != pluginapi.DefaultToolConcurrency || hr.Nonce != testNonce {
 		t.Fatalf("unexpected v2 hello response: %+v", hr)
 	}
 
@@ -378,7 +378,7 @@ func TestServerAllV2HandlersAndShutdown(t *testing.T) {
 }
 
 func TestServerCapabilityCancelTombstoneAndMonotoneIDs(t *testing.T) {
-	srv := New(pluginapi.Identity{ID: "fixture.cap", Version: "1.0.0", API: pluginapi.V2_12Range})
+	srv := New(pluginapi.Identity{ID: "fixture.cap", Version: "1.0.0", API: pluginapi.V2_13Range})
 	mustNoErr(t, srv.Tool("req_cap", testEmptySchema, func(ctx context.Context, run ToolRun) (pluginapi.ToolResult, error) {
 		cctx, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
 		defer cancel()

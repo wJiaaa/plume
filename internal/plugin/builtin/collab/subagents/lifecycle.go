@@ -4,7 +4,6 @@ package subagents
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -35,7 +34,7 @@ func (s *subagentsService) executeNewTask(ctx context.Context, host *pluginsdk.H
 		ReportBack:         false,
 		Role:               item.Role.Name,
 		ReadOnly:           policy.ReadOnly,
-		ToolAllowlist:      policy.Allowlist,
+		ToolAllowlist:      allowlistPtr(policy.Allowlist),
 		ToolDenylist:       policy.Denylist,
 		SystemPromptAppend: buildLaunchSystemPromptAppend(item.Role),
 		TaskID:             item.TaskID,
@@ -592,16 +591,7 @@ func (s *subagentsService) selectTaskIfUnset(parentID, taskID string) {
 }
 
 func buildLaunchSystemPromptAppend(role RoleSpec) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Role: @%s", role.Name)
-	if isReadOnlyRole(role) {
-		b.WriteString(" (strict read-only)")
-	}
-	fmt.Fprintf(&b, "\nCheckpoint budget: %d steps per segment (hard cap %d). Maintain a concise `todo_write` checklist and mark completed items.",
-		role.EffectiveCheckpointTurns(), HardCheckpointTurnsCap)
-	if strings.TrimSpace(role.Prompt) != "" {
-		b.WriteString("\n")
-		b.WriteString(strings.TrimSpace(role.Prompt))
-	}
-	return b.String()
+	// 仅传递纯净角色职责正文：内置角色与 manifest.Roles.Duty 逐字节一致并在 RoleBinding 自动去重，
+	// 自定义角色则借此字段进入 S1 <plume:role>，工作协议统一由 model.context 的 working-note 注入。
+	return strings.TrimSpace(role.Prompt)
 }

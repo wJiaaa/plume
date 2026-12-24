@@ -84,7 +84,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Demo Cron",
 			Description:     "通用 v2.8 闹钟与通知闭环验证插件",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -109,7 +109,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: demoPluginID, Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: demoPluginID, Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnStarted(func(_ context.Context, host *pluginsdk.Host) {
 				hostMu.Lock()
 				demoHost = host

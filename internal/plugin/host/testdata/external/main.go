@@ -46,7 +46,7 @@ func main() {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      pluginID,
 		Version: pluginVersion,
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if rawConc := os.Getenv("FIXTURE_CONCURRENCY"); rawConc != "" {
 		if n, err := strconv.Atoi(rawConc); err == nil {

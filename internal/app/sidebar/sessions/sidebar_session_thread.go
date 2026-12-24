@@ -205,7 +205,7 @@ func (a *view) collectDirectTreeIDs(rootID string) []string {
 		if sum.ID == "" || seen[sum.ID] {
 			continue
 		}
-		if sum.ParentSessionID == rootID || (sum.IsSubsession() && sum.ParentID() == rootID) {
+		if sum.ParentSessionID == rootID || (sum.IsChild() && sum.ParentID() == rootID) {
 			seen[sum.ID] = true
 			ids = append(ids, sum.ID)
 		}

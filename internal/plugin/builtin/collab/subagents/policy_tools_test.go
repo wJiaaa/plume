@@ -82,8 +82,8 @@ Search files only.`
 				t.Fatalf("role %s Launch must enforce ReadOnly=true", roleName)
 			}
 			for _, bad := range forbidden {
-				if slices.Contains(launchReq.ToolAllowlist, bad) {
-					t.Fatalf("role %s Launch ToolAllowlist leaked forbidden tool %q: %v", roleName, bad, launchReq.ToolAllowlist)
+				if launchReq.ToolAllowlist != nil && slices.Contains(*launchReq.ToolAllowlist, bad) {
+					t.Fatalf("role %s Launch ToolAllowlist leaked forbidden tool %q: %v", roleName, bad, *launchReq.ToolAllowlist)
 				}
 				if !slices.Contains(launchReq.ToolDenylist, bad) {
 					t.Fatalf("role %s Launch ToolDenylist missing forbidden tool %q: %v", roleName, bad, launchReq.ToolDenylist)
@@ -666,11 +666,11 @@ Inspect symbols safely.`
 	if !launchReq.ReadOnly {
 		t.Fatal("code-index-ro must resolve to ReadOnly=true")
 	}
-	if !slices.Contains(launchReq.ToolAllowlist, toolLSP) || !slices.Contains(launchReq.ToolAllowlist, toolSymbol) {
+	if launchReq.ToolAllowlist == nil || !slices.Contains(*launchReq.ToolAllowlist, toolLSP) || !slices.Contains(*launchReq.ToolAllowlist, toolSymbol) {
 		t.Fatalf("expected qualified lsp and symbol preserved in allowlist, got %v", launchReq.ToolAllowlist)
 	}
-	if slices.Contains(launchReq.ToolAllowlist, toolLSPRename) {
-		t.Fatalf("qualified lsp_rename must be stripped from read-only allowlist, got %v", launchReq.ToolAllowlist)
+	if slices.Contains(*launchReq.ToolAllowlist, toolLSPRename) {
+		t.Fatalf("qualified lsp_rename must be stripped from read-only allowlist, got %v", *launchReq.ToolAllowlist)
 	}
 	if !slices.Contains(launchReq.ToolDenylist, "lsp_rename") {
 		t.Fatalf("read-only denylist must include lsp_rename, got %v", launchReq.ToolDenylist)
@@ -774,5 +774,209 @@ func TestSubagentTurnFinishedPreservesTopLevelErrorAndIgnoresLegacyPayload(t *te
 	}
 	if up.ResultText != nil && *up.ResultText != "" {
 		t.Fatalf("forged legacy payload text must not populate ResultText: %+v", up)
+	}
+}
+
+func TestSubagentSalvageAllowsYieldTool(t *testing.T) {
+	fake := newFakeSubsessionHost()
+	h, _ := newTestHarness(t, fake)
+
+	// general 为无 OutputSchema 的内置角色：启动后若触发检查点耗尽进入 salvage 阶段，
+	// 提示词会要求调用 yield 交卷，因此宿主启动期策略不得把 yield 永久锁死在 ToolDenylist 中。
+	out, err := h.CallTool(ToolTask, map[string]any{
+		"agent":       "general",
+		"description": "Long investigation",
+		"prompt":      "Investigate codebase and hand off findings",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch general task failed: out=%+v err=%v", out, err)
+	}
+	var det TaskToolDetails
+	if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+		t.Fatalf("decode task details: %v", err)
+	}
+	launchReq := waitChan(t, fake.launchCh, "initial launch")
+
+	// 连续两次 max_turns（无 todo_write 清单）：第一次触发 nudge_todos，第二次进入 salvage 阶段并催调 yield。
+	for i := range 2 {
+		if err := h.EmitHook(pluginapi.HookEvent{
+			Name:      pluginapi.EventTurnFinished,
+			EventID:   "ev-ckpt-" + string(rune('1'+i)),
+			SessionID: det.SessionID,
+			TurnID:    "turn-ckpt-" + string(rune('1'+i)),
+			Outcome:   pluginapi.OutcomeCompleted,
+			Payload:   json.RawMessage(`{"stopReason":"max_turns"}`),
+		}); err != nil {
+			t.Fatalf("emit checkpoint turn.finished #%d failed: %v", i+1, err)
+		}
+		startReq := waitChan(t, fake.startCh, "checkpoint continuation start")
+		if i == 1 && !strings.Contains(startReq.Prompt, "yield") {
+			t.Fatalf("second checkpoint continuation expected salvage prompt requesting yield, got %q", startReq.Prompt)
+		}
+	}
+
+	// 核实 salvage 阶段 model.context 确实注入了催调 yield 的抢救指引，且插件侧拦截器已放行 yield。
+	mcResp, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptModelContext,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: det.SessionID,
+		Payload:   json.RawMessage(`{}`),
+	})
+	if err != nil || !strings.Contains(string(mcResp.Patch), "Checkpoint salvage phase active") {
+		t.Fatalf("expected salvage guidance in model.context patch, got patch=%s err=%v", string(mcResp.Patch), err)
+	}
+	toolIC, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptToolExecute,
+		Phase:     pluginapi.PhaseBefore,
+		SessionID: det.SessionID,
+		Payload:   json.RawMessage(`{"tool":"yield"}`),
+	})
+	if err != nil || toolIC.Block {
+		t.Fatalf("plugin tool.execute intercept should allow yield during salvage, got block=%v reason=%q err=%v",
+			toolIC.Block, toolIC.Reason, err)
+	}
+
+	// 关键断言：宿主在启动期持久化的不可变 ToolDenylist 不得永久封锁 yield（否则 salvage 阶段无法执行 yield 交卷）。
+	if slices.Contains(launchReq.ToolDenylist, ToolYield) {
+		t.Fatalf("no-OutputSchema subagent startup ToolDenylist permanently blocks %q during salvage phase: denylist=%v",
+			ToolYield, launchReq.ToolDenylist)
+	}
+}
+
+func TestSubagentDynamicYieldGateBeforeAndDuringSalvage(t *testing.T) {
+	for _, roleName := range []string{"general", "ro-freeform"} {
+		t.Run(roleName, func(t *testing.T) {
+			fake := newFakeSubsessionHost()
+			fake.workspace[".plume/agents/ro-freeform.md"] = "---\nname: ro-freeform\ndescription: Read-only without output schema\nreadOnly: true\ntools: [read, grep]\n---\nInvestigate safely."
+			h, _ := newTestHarness(t, fake)
+
+			out, err := h.CallTool(ToolTask, map[string]any{
+				"agent":       roleName,
+				"description": "Audit " + roleName,
+				"prompt":      "Inspect files",
+			})
+			if err != nil || out.Result.IsError {
+				t.Fatalf("dispatch %s failed: out=%+v err=%v", roleName, out, err)
+			}
+			var det TaskToolDetails
+			if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+				t.Fatalf("decode task details: %v", err)
+			}
+			launchReq := waitChan(t, fake.launchCh, "launch "+roleName)
+			if slices.Contains(launchReq.ToolDenylist, ToolYield) {
+				t.Fatalf("role %s startup ToolDenylist must not permanently block yield: %v", roleName, launchReq.ToolDenylist)
+			}
+			if launchReq.ToolAllowlist != nil && !slices.Contains(*launchReq.ToolAllowlist, ToolYield) {
+				t.Fatalf("role %s startup ToolAllowlist must keep yield eligible for salvage: %v", roleName, *launchReq.ToolAllowlist)
+			}
+
+			// 1. salvage 激活前：model.context 动态收紧 allowTools 隐藏 yield，tool.execute 与直接调用均拦截 yield。
+			beforeMC, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptModelContext,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"toolNames":["read","plume.subagents/yield","todo_write"]}`),
+			})
+			if err != nil {
+				t.Fatalf("pre-salvage model.context failed: %v", err)
+			}
+			beforePatch, err := pluginapi.DecodeModelContextPatch(beforeMC.Patch)
+			if err != nil {
+				t.Fatalf("decode pre-salvage patch: %v", err)
+			}
+			if beforePatch.AllowTools == nil || slices.Contains(*beforePatch.AllowTools, "plume.subagents/yield") || !slices.Contains(*beforePatch.AllowTools, "read") {
+				t.Fatalf("pre-salvage model.context must hide yield via allowTools, got %+v", beforePatch.AllowTools)
+			}
+			if ic, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptToolExecute,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"tool":"yield"}`),
+			}); err != nil || !ic.Block {
+				t.Fatalf("pre-salvage tool.execute must block yield, got block=%v err=%v", ic.Block, err)
+			}
+			if yOut, err := h.CallToolContext(t.Context(), pluginapi.ToolCall{
+				Tool:      ToolYield,
+				SessionID: det.SessionID,
+				Input:     json.RawMessage(`{"summary":"too early","status":"partial"}`),
+			}); err != nil || !yOut.Result.IsError {
+				t.Fatalf("pre-salvage direct yield must fail, got out=%+v err=%v", yOut.Result, err)
+			}
+
+			// 2. 进入 salvage 阶段后：model.context 不再隐藏 yield，tool.execute 放行，且合法交接载荷成功提交。
+			for i := range 2 {
+				if err := h.EmitHook(pluginapi.HookEvent{
+					Name:      pluginapi.EventTurnFinished,
+					EventID:   "ev-dyn-" + roleName + "-" + string(rune('1'+i)),
+					SessionID: det.SessionID,
+					TurnID:    "turn-dyn-" + string(rune('1'+i)),
+					Outcome:   pluginapi.OutcomeCompleted,
+					Payload:   json.RawMessage(`{"stopReason":"max_turns"}`),
+				}); err != nil {
+					t.Fatalf("emit turn.finished #%d failed: %v", i+1, err)
+				}
+				_ = waitChan(t, fake.startCh, "checkpoint continuation")
+			}
+
+			salvageMC, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptModelContext,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"toolNames":["read","plume.subagents/yield","todo_write"]}`),
+			})
+			if err != nil {
+				t.Fatalf("salvage model.context failed: %v", err)
+			}
+			salvagePatch, err := pluginapi.DecodeModelContextPatch(salvageMC.Patch)
+			if err != nil {
+				t.Fatalf("decode salvage patch: %v", err)
+			}
+			if salvagePatch.AllowTools != nil {
+				t.Fatalf("salvage model.context must not strip yield from allowTools, got %v", *salvagePatch.AllowTools)
+			}
+			if ic, err := h.Intercept(pluginapi.HookInterceptRequest{
+				Hook:      pluginapi.InterceptToolExecute,
+				Phase:     pluginapi.PhaseBefore,
+				SessionID: det.SessionID,
+				Payload:   json.RawMessage(`{"tool":"yield"}`),
+			}); err != nil || ic.Block {
+				t.Fatalf("salvage tool.execute must allow yield, got block=%v err=%v", ic.Block, err)
+			}
+			yOK, err := h.CallToolContext(t.Context(), pluginapi.ToolCall{
+				Tool:      ToolYield,
+				SessionID: det.SessionID,
+				Input:     json.RawMessage(`{"summary":"Salvage handoff complete","status":"partial","completed":["checked files"],"remaining":["apply fix"],"blockers":[]}`),
+			})
+			if err != nil || yOK.Result.IsError || yOK.Result.Terminate != "done" {
+				t.Fatalf("salvage yield must succeed with terminate=done, got out=%+v err=%v", yOK.Result, err)
+			}
+		})
+	}
+}
+
+func TestSubagentOversizeCustomRolePromptClipsTo8KiBAndPreservesAllowTools(t *testing.T) {
+	longPrompt := strings.Repeat("深入代码审查规范与安全约束说明。", 400) // > 18 KiB UTF-8
+	role := RoleSpec{
+		Name:     "huge-auditor",
+		ReadOnly: true,
+		Tools:    []string{"read", "grep"},
+		Prompt:   longPrompt,
+	}
+	patch := buildChildModelContextPatch(role, false, []string{"read", "plume.subagents/yield", "todo_write"})
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		t.Fatalf("marshal patch: %v", err)
+	}
+	decoded, err := pluginapi.DecodeModelContextPatch(raw)
+	if err != nil {
+		t.Fatalf("oversize custom role prompt must clip to pass DecodeModelContextPatch: %v", err)
+	}
+	if decoded.AllowTools == nil || slices.Contains(*decoded.AllowTools, "plume.subagents/yield") {
+		t.Fatalf("AllowTools hiding yield must survive clipping, got %+v", decoded.AllowTools)
+	}
+	for _, c := range decoded.Upsert {
+		if len(c.Text) > pluginapi.MaxContextContributionBytes {
+			t.Fatalf("contribution %q exceeded 8 KiB limit: %d", c.Key, len(c.Text))
+		}
 	}
 }

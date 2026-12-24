@@ -1,5 +1,5 @@
 // coordinator.go 将多会话协作所需的唤醒中枢、轮次来源、来信账本、派生汇报、子任务追踪与统一任务中心账本收敛为高内聚协调器。
-// 核心入口：Coordinator（NewCoordinator、Hub/Causes/Ledger/SpawnedReports/ChildTasks/Tasks、RecordHumanTurnStart、PromoteHumanSteer、OnSessionTruncated/Stopped/Archived/Deleted、ForgetSession、Close）。
+// 核心入口：Coordinator（NewCoordinator、Hub/Causes/Ledger/SpawnedReports/ChildTasks/Tasks、SetStore、SetApprovalProbe、BeginTurn、FinishTurn、PromoteHumanSteer、OnSessionTruncated/Stopped/Archived/Deleted、ForgetSession、Close）。
 package delivery
 
 import (
@@ -9,20 +9,25 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"plume/internal/core/session"
 )
 
-// CoordinatorOptions 配置协作协调器的唤醒中枢选项、可选持久化任务账本与可选统一时钟。
+// CoordinatorOptions 配置协作协调器的唤醒中枢选项、可选持久化任务账本、会话存储、审批探针与统一时钟。
 // 若 Clock 非空，将自动同步注入给未单独指定时钟的 CollabHub、LetterLedger、SpawnedReportTracker、ChildTaskTracker 与 TaskLedger；
+// 若 Hub.AfterFunc 非空，也将同步注入给 SpawnedReportTracker；
 // 若 Hub.Ledger / Tasks 非空则复用外部实例，否则内部新建。
 type CoordinatorOptions struct {
-	Hub   CollabHubOptions
-	Tasks *TaskLedger
-	Clock func() time.Time
+	Hub           CollabHubOptions
+	Tasks         *TaskLedger
+	Store         *session.Store
+	ApprovalProbe ApprovalProbe
+	Clock         func() time.Time
 }
 
 // Coordinator 是 L1 协作投递层的高内聚编排门面，统一持有并协调六个线程安全协作子组件：
-// CollabHub（聚批唤醒）、CauseTracker（轮次防提权来源）、LetterLedger（互通来信回执账本）、
-// SpawnedReportTracker（派生汇报 Linger 与兄弟聚批）、ChildTaskTracker（父子任务生命周期）及 TaskLedger（宿主统一任务中心账本）。
+// CollabHub（聚批唤醒与三段式边界投递）、CauseTracker（轮次防提权因果与已读集合）、LetterLedger（互通来信回执账本）、
+// SpawnedReportTracker（派生汇报 CarryWake 与兄弟聚批）、ChildTaskTracker（父子任务生命周期）及 TaskLedger（宿主统一任务中心账本）。
 //
 // 并发契约：
 //   - 六个子组件指针在 NewCoordinator 构造期一次性落定且永不变更，读取子组件句柄无锁并发安全；
@@ -36,18 +41,23 @@ type Coordinator struct {
 	spawnedReports *SpawnedReportTracker
 	childTasks     *ChildTaskTracker
 	tasks          *TaskLedger
+	clock          func() time.Time
+	store          atomic.Pointer[session.Store]
 
 	closeOnce sync.Once
 	closed    atomic.Bool
 }
 
-// NewCoordinator 创建并装配完整的协作协调器，确保 CollabHub 与外部查询共享同一份 LetterLedger 与 TaskLedger 实例。
+// NewCoordinator 创建并装配完整的协作协调器，确保 CollabHub 与外部查询共享同一份 LetterLedger、CauseTracker 与 TaskLedger 实例。
 func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 	ledger := opts.Hub.Ledger
 	if ledger == nil {
 		ledger = NewLetterLedger()
 	}
-	causes := NewCauseTracker()
+	causes := opts.Hub.Causes
+	if causes == nil {
+		causes = NewCauseTracker()
+	}
 	spawnedReports := NewSpawnedReportTracker()
 	childTasks := NewChildTaskTracker()
 	tasks := opts.Tasks
@@ -55,6 +65,10 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 		tasks = NewTaskLedger()
 	}
 
+	clock := opts.Clock
+	if clock == nil {
+		clock = opts.Hub.Clock
+	}
 	if opts.Clock != nil {
 		ledger.SetClock(opts.Clock)
 		spawnedReports.SetClock(opts.Clock)
@@ -64,18 +78,55 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 			opts.Hub.Clock = opts.Clock
 		}
 	}
+	if opts.Hub.AfterFunc != nil {
+		spawnedReports.SetAfterFunc(opts.Hub.AfterFunc)
+	}
+	if opts.ApprovalProbe != nil {
+		spawnedReports.SetApprovalProbe(opts.ApprovalProbe)
+	}
 
 	hubOpts := opts.Hub
 	hubOpts.Ledger = ledger
+	hubOpts.Causes = causes
+	hub := NewCollabHub(hubOpts)
+	spawnedReports.SetEnqueue(hub.EnqueueSpawnedReport)
 
-	return &Coordinator{
-		hub:            NewCollabHub(hubOpts),
+	c := &Coordinator{
+		hub:            hub,
 		causes:         causes,
 		ledger:         ledger,
 		spawnedReports: spawnedReports,
 		childTasks:     childTasks,
 		tasks:          tasks,
+		clock:          clock,
 	}
+	if opts.Store != nil {
+		c.store.Store(opts.Store)
+	}
+	return c
+}
+
+func (c *Coordinator) now() time.Time {
+	if c != nil && c.clock != nil {
+		return c.clock()
+	}
+	return time.Now()
+}
+
+// SetStore 动态绑定或更新会话持久化存储（并发安全），供宿主轮末 FinishTurn 读取派生元信息与校验来源工具调用。
+func (c *Coordinator) SetStore(store *session.Store) {
+	if c == nil {
+		return
+	}
+	c.store.Store(store)
+}
+
+// SetApprovalProbe 动态绑定兄弟审批状态实时探针（直读 AgentRuntime.Approvals）。
+func (c *Coordinator) SetApprovalProbe(probe ApprovalProbe) {
+	if c == nil || c.spawnedReports == nil {
+		return
+	}
+	c.spawnedReports.SetApprovalProbe(probe)
 }
 
 // Hub 返回协作唤醒中枢句柄；协调器为 nil 时返回 nil。
@@ -207,22 +258,29 @@ func (c *Coordinator) SetHubCallbacks(cb CollabHubCallbacks) {
 	c.hub.SetCallbacks(cb)
 }
 
-// RecordHumanTurnStart 记录人类直接触发新一轮对话：设置 CauseHuman、解除停止态并清零连续自动唤醒计数。
-func (c *Coordinator) RecordHumanTurnStart(sessionID string) {
+// BeginTurn 在单轮通过启动守卫后绑定唯一 (sessionID, turnID) 与必填触发来源；
+// 传入空 By 时强制归一化为 CauseRuntime，绝不默认提权为 CauseHuman。
+// 当来源为 CauseHuman 时，同步解除会话停止态并清零连续自动唤醒计数。
+func (c *Coordinator) BeginTurn(sessionID, turnID string, cause TurnCause) TurnCause {
+	if cause.By == "" {
+		cause.By = CauseRuntime
+	}
 	sid := strings.TrimSpace(sessionID)
+	tid := strings.TrimSpace(turnID)
 	if c == nil || sid == "" || c.closed.Load() {
-		return
+		return cause
 	}
 	if c.causes != nil {
-		c.causes.SetCause(sid, TurnCause{By: CauseHuman})
+		cause = c.causes.Begin(sid, tid, cause)
 	}
-	if c.hub != nil {
+	if cause.By == CauseHuman && c.hub != nil {
 		c.hub.SetStopped(sid, false)
 		c.hub.RecordHumanTurn(sid)
 	}
+	return cause
 }
 
-// PromoteHumanSteer 在人类于运行中发出插话或提升排队项为 Steer 时，将当前轮次升格为 CauseHuman 并复位自动唤醒计数。
+// PromoteHumanSteer 在人类于运行中发出插话或提升排队项为 Steer 时，将当前活跃轮次升格为 CauseHuman 并复位自动唤醒计数。
 func (c *Coordinator) PromoteHumanSteer(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if c == nil || sid == "" || c.closed.Load() {
@@ -235,42 +293,6 @@ func (c *Coordinator) PromoteHumanSteer(sessionID string) {
 		c.hub.SetStopped(sid, false)
 		c.hub.RecordHumanTurn(sid)
 	}
-}
-
-// EnsureTurnCauseForStart 在启动单轮前核对轮次触发源：若尚未预设非人类触发源，则按人类轮次记账。
-func (c *Coordinator) EnsureTurnCauseForStart(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if c == nil || sid == "" || c.closed.Load() {
-		return
-	}
-	if c.causes != nil {
-		if cur, ok := c.causes.Current(sid); ok && !cur.IsHuman() {
-			return
-		}
-	}
-	c.RecordHumanTurnStart(sid)
-}
-
-// ConsumeBackgroundWakeCause 在后台任务、定时或汇报唤醒触发会话续跑时解析生效触发来源；
-// 若 fallback 为零值则归一化为 CauseReport，仅自有等待态可继承原来源，绝不提权。
-func (c *Coordinator) ConsumeBackgroundWakeCause(sessionID string, fallback TurnCause) TurnCause {
-	if fallback.By == "" {
-		fallback.By = CauseReport
-	}
-	sid := strings.TrimSpace(sessionID)
-	if c == nil || sid == "" || c.causes == nil {
-		return fallback
-	}
-	return c.causes.ConsumeForWake(sid, fallback)
-}
-
-// FinishTurn 在单轮结束时清除当前活动来源，保留等待自有后台任务返回时的继承快照。
-func (c *Coordinator) FinishTurn(sessionID string) {
-	sid := strings.TrimSpace(sessionID)
-	if c == nil || sid == "" || c.causes == nil {
-		return
-	}
-	c.causes.FinishTurn(sid)
 }
 
 // OnSessionTruncated 在父会话撤回或编辑截断时，级联取消 TaskLedger 与 ChildTaskTracker 下全部活跃任务。
@@ -358,7 +380,7 @@ func (c *Coordinator) ForgetSession(sessionID, reason string) []LetterReceipt {
 	return closed
 }
 
-// Close 幂等关停协作协调器，停止 CollabHub 在途聚批定时器、排空并关闭持久化 TaskLedger，并阻断后续写操作与回调绑定。
+// Close 幂等关停协作协调器，停止 CollabHub 与 SpawnedReportTracker 在途定时器、排空并关闭持久化 TaskLedger，并阻断后续写操作与回调绑定。
 // 多次或并发调用均安全无副作用。
 func (c *Coordinator) Close() {
 	if c == nil {
@@ -366,6 +388,9 @@ func (c *Coordinator) Close() {
 	}
 	c.closeOnce.Do(func() {
 		c.closed.Store(true)
+		if c.spawnedReports != nil {
+			c.spawnedReports.Close()
+		}
 		if c.hub != nil {
 			c.hub.Close()
 		}

@@ -88,7 +88,7 @@ func GenerateCommitMessage(
 			Timestamp: nowMS,
 		}}
 		reply, err = rich.StreamWithOptions(reqCtx, history, llm.StreamOptions{
-			System:    sys,
+			System:    llm.SingleSystemSegment("commit_message", sys),
 			Thinking:  llm.ThinkingOff,
 			MaxTokens: 256,
 			Retry:     &noRetry,

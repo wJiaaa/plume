@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plume:pluginapi:v2:manifest",
-  "title": "Plume plugin manifest 2.12",
+  "title": "Plume plugin manifest 2.13",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -36,8 +36,8 @@
       "required": ["major", "minMinor", "maxMinor"],
       "properties": {
         "major": { "const": 2 },
-        "minMinor": { "type": "integer", "minimum": 12, "maximum": 65535 },
-        "maxMinor": { "type": "integer", "minimum": 12, "maximum": 65535 }
+        "minMinor": { "type": "integer", "minimum": 13, "maximum": 65535 },
+        "maxMinor": { "type": "integer", "minimum": 13, "maximum": 65535 }
       }
     },
     "runtime": { "const": "native-bin" },
@@ -157,6 +157,11 @@
       "maxItems": 32,
       "items": { "$ref": "#/$defs/capabilityGrant" }
     },
+    "roles": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/roleDecl" }
+    },
     "uiSlots": {
       "type": "array",
       "maxItems": 32,
@@ -188,6 +193,38 @@
     "localName": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9_]{0,31}$" },
     "tagName": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
     "serviceName": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
+    "toolRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$" },
+    "roleDecl": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "duty"],
+      "properties": {
+        "id": { "$ref": "#/$defs/serviceName" },
+        "duty": { "type": "string", "minLength": 1, "maxLength": 8192 },
+        "personaPolicy": { "enum": ["inherit", "replace", "none"] },
+        "allowTools": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/toolRef" }
+        },
+        "denyTools": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/toolRef" }
+        },
+        "readOnly": { "type": "boolean" },
+        "permissionCeiling": { "enum": ["ask", "auto", "full"] },
+        "memoryAccess": { "enum": ["none", "read", "readwrite"] },
+        "interactions": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/tagName" }
+        }
+      }
+    },
     "assetDigest": {
       "type": "object",
       "additionalProperties": false,

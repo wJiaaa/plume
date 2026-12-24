@@ -6,8 +6,8 @@
   "description": "Plume v2 external native-bin test fixture plugin.",
   "api": {
     "major": 2,
-    "minMinor": 12,
-    "maxMinor": 12
+    "minMinor": 13,
+    "maxMinor": 13
   },
   "runtime": "native-bin",
   "artifacts": {

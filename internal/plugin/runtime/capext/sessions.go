@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -216,7 +217,7 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	}
 	detail := sessionGetDetail{
 		Summary:    sum,
-		IsTopLevel: !sum.IsChild() && !sum.IsSubsession() && sum.SessionKind() == session.SessionKindTop,
+		IsTopLevel: !sum.IsChild() && sum.SessionKind() == session.SessionKindTop,
 	}
 	if sum.UpdatedAt > 0 {
 		detail.UpdatedAtUnix = sum.UpdatedAt / 1000
@@ -224,9 +225,9 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	if pid := strings.TrimSpace(sum.ProjectID); pid != "" && h.deps.SessionOps != nil {
 		detail.ProjectName = resolveSessionProjectName(ctx, h.deps.SessionOps, pid)
 	}
-	if msgs, mErr := store.Messages(ctx, sid); mErr == nil && len(msgs) > 0 {
-		detail.UserUtterances = extractSessionUserUtterances(msgs)
-		if plan, ok := workflow.ExtractLastApprovedPlan(msgs); ok {
+	if recs, mErr := store.Records(ctx, sid); mErr == nil && len(recs) > 0 {
+		detail.UserUtterances = extractSessionUserUtterances(recs)
+		if plan, ok := workflow.ExtractLastApprovedPlanFromRecords(recs); ok {
 			detail.ApprovedPlanTitle = strings.TrimSpace(plan.Title)
 			detail.ApprovedPlanFile = filepath.ToSlash(strings.TrimSpace(plan.File))
 			detail.ApprovedPlanBody = clipSessionTextRunes(strings.TrimSpace(plan.Plan), sessMaxApprovedPlanBody)
@@ -235,6 +236,14 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	}
 	if rec, cErr := store.Context(ctx, sid); cErr == nil {
 		detail.PlanMode = rec.PlanMode
+		if detail.ApprovedPlanBody == "" && len(rec.Compactions) > 0 {
+			if plan, ok := workflow.ParseApprovedPlanMetadata(rec.Compactions[len(rec.Compactions)-1].ApprovedPlan); ok {
+				detail.ApprovedPlanTitle = strings.TrimSpace(plan.Title)
+				detail.ApprovedPlanFile = filepath.ToSlash(strings.TrimSpace(plan.File))
+				detail.ApprovedPlanBody = clipSessionTextRunes(strings.TrimSpace(plan.Plan), sessMaxApprovedPlanBody)
+				detail.ApprovedPlanNotes = strings.TrimSpace(plan.Notes)
+			}
+		}
 		if rec.Stop != nil && strings.TrimSpace(rec.Stop.Error) != "" {
 			detail.LastError = clipSessionTextRunes(strings.TrimSpace(rec.Stop.Error), 512)
 		}
@@ -344,10 +353,11 @@ func (h *sessionHandler) handleToolsList(ctx context.Context, req capgate.Reques
 	return capimpl.MarshalJSON(map[string]any{"tools": tools})
 }
 
-func extractSessionUserUtterances(msgs []llm.Message) []string {
+func extractSessionUserUtterances(recs []session.Record) []string {
 	var all []string
-	for _, m := range msgs {
-		if m.Role != llm.RoleUser || m.Synthetic || m.IsToolResultOnly() {
+	for _, rec := range recs {
+		m := rec.Message
+		if m.Role != llm.RoleUser || m.Synthetic || m.IsToolResultOnly() || delivery.IsBackgroundDeliveryRecord(rec) {
 			continue
 		}
 		text := strings.TrimSpace(m.SpokenText())

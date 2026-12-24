@@ -13,10 +13,10 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -448,19 +448,15 @@ func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComp
 		return ""
 	}
 	if sid := pc.sid(); sid != "" {
-		if sum, ok := a.app.FindSession(sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+		if sum, ok := a.app.FindSession(sid); ok && sum.IsChild() {
 			return ""
 		}
 	}
 	last := view.Messages[len(view.Messages)-1]
-	if last == nil || last.Mine || !last.Done || last.Stopped || last.Failed != "" || len(last.ToolCalls) > 0 {
+	if last == nil || last.Mine || !last.Done || last.Stopped || last.Failed != "" || len(last.ToolCalls) > 0 || last.InteractionCard != nil {
 		return ""
 	}
-	_, sug, ok := nativeui.ExtractFollowup(last.Text)
-	if !ok {
-		return ""
-	}
-	return sug
+	return workflow.ResolveReplyTail(last.Text).Followup
 }
 
 // isSidechatBlockedSlashCommand 侧边聊天保留大部分 / 与 $ 能力，但屏蔽 /clear、/plan 与侧聊自身命令。

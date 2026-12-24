@@ -1,4 +1,4 @@
-// sessions_sub.go 实现子会话生命周期能力网关（sessions.subsession：launch/start/wait/report/task/tools/report_back/offer）
+// sessions_sub.go 实现子会话生命周期能力网关（sessions.subsession：launch/start/wait/report/task/tools/offer）
 // 与会话压缩、插话、发信/写草稿及停止能力；Launch 与 Start 统一收敛至 subsessions.NormalizeLaunchPolicy 策略源。
 package capext
 
@@ -158,8 +158,6 @@ func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Reque
 			return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "collab subsession operations are not configured")
 		}
 		return h.handleCollabSubsessionTaskOrTool(ctx, ops, action, req)
-	case subsessions.SubsessionActionReportBack:
-		return h.handleCollabSubsessionReportBack(ctx, req)
 	case subsessions.SubsessionActionOfferPending:
 		return h.handleCollabSubsessionOfferPending(ctx, req)
 	case subsessions.SubsessionActionOfferResolved:
@@ -239,41 +237,6 @@ func (h *sessionHandler) handleCollabSubsessionTaskOrTool(
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown sessions.subsession action %q", action))
 	}
-}
-
-func (h *sessionHandler) handleCollabSubsessionReportBack(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in subsessions.SubsessionReportBackRequest) (subsessions.SubsessionReportBackResponse, error) {
-		in.SessionID = pickFirst(in.SessionID, req.SessionID)
-		deps := subsessions.ReportBackDeps{
-			Store:          h.deps.Store,
-			Hub:            h.deps.CollabHub,
-			SpawnedReports: h.deps.SpawnedReports,
-			CauseTracker:   h.deps.CauseTracker,
-			LetterLedger:   h.deps.LetterLedger,
-		}
-		if coord, ok := h.deps.CollabSubsessionOps.(*subsessions.DefaultCollabSubsessionCoordinator); ok && coord != nil {
-			snap := coord.ReportBackDepsSnapshot()
-			if snap.Store != nil {
-				deps.Store = snap.Store
-			}
-			if snap.Hub != nil {
-				deps.Hub = snap.Hub
-			}
-			if snap.SpawnedReports != nil {
-				deps.SpawnedReports = snap.SpawnedReports
-			}
-			if snap.CauseTracker != nil {
-				deps.CauseTracker = snap.CauseTracker
-			}
-			if snap.LetterLedger != nil {
-				deps.LetterLedger = snap.LetterLedger
-			}
-			if snap.Now != nil {
-				deps.Now = snap.Now
-			}
-		}
-		return subsessions.DispatchSpawnedReportBack(c, deps, in)
-	})
 }
 
 func (h *sessionHandler) handleCollabSubsessionOfferPending(ctx context.Context, req capgate.Request) (json.RawMessage, error) {

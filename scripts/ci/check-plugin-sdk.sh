@@ -77,7 +77,7 @@ func main() {
 	srv := pluginsdk.New(pluginapi.Identity{
 		ID:      "com.private.sample",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	_ = srv.Tool("ping_echo", json.RawMessage(`{"type":"object","properties":{"msg":{"type":"string"}}}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		doc := uischema.Document{

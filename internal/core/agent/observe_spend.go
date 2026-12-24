@@ -70,10 +70,23 @@ func (k *Kernel) RejectTopLevelOnlyCall(tc *ToolContext, name string) (ToolOutpu
 // NewTurnToolContext 为默认推理循环构造带权限升级联动的工具执行上下文。
 func (k *Kernel) NewTurnToolContext(ctx context.Context, req *TurnRequest, perm *PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
 	tc := k.buildBaseToolContext(req, *perm, effReadOnly, isTopLevel)
+	tc.ScopeState = ExecutionScope{
+		CWD:                 req.Scope.CWD,
+		ChatWorkspace:       req.Scope.ChatWorkspace,
+		ExtraRoots:          append([]string(nil), req.Scope.ExtraRoots...),
+		DataDir:             req.Scope.DataDir,
+		ScratchDir:          req.Prompt.ScratchDir,
+		Permission:          *perm,
+		PermissionTightened: req.PermissionTightened,
+		PlanReadOnly:        effReadOnly && isTopLevel,
+		InheritedReadOnly:   effReadOnly && !isTopLevel,
+	}
 	tc.OnPlanApproved = func(enableAuto bool) {
-		tc.EffectiveReadOnly = false
-		req.Prompt.ReadOnly = false
-		if enableAuto && !req.PermissionTightened && tc.Permission == PermissionAsk {
+		tc.ScopeState = tc.ScopeState.ApprovePlan()
+		stillReadOnly := tc.ScopeState.EffectiveReadOnly()
+		tc.EffectiveReadOnly = stillReadOnly
+		req.Prompt.ReadOnly = stillReadOnly
+		if enableAuto && !stillReadOnly && !req.PermissionTightened && tc.Permission == PermissionAsk {
 			tc.Permission = PermissionAuto
 			*perm = PermissionAuto
 		}
@@ -135,6 +148,7 @@ func (k *Kernel) buildBaseToolContext(req *TurnRequest, perm PermissionMode, eff
 		alwaysAllow:         k.sessionAlwaysMap(req.SessionID),
 		toolFilter:          k.EffectiveToolFilter(req.ToolFilter),
 		registry:            k.registry,
+		kernel:              k,
 	}
 	k.populateRuntimeToolContext(tc, req, isTopLevel)
 	return tc

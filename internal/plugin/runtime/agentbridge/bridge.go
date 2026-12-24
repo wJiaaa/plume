@@ -121,6 +121,30 @@ func (b *Bridge) SyncPluginTools(pluginID string, tools []pluginapi.ToolDef) {
 			b.reg.SetPluginEnabled(pid, true)
 		}
 	}
+	if len(prev) > 0 && b.reg != nil {
+		b.reg.BumpPluginInstanceGen(pid)
+	}
+}
+
+// SetPluginInstanceGen 将外部运行时分配的插件实例代际同步至 agent.Registry，使旧代际延迟工具引用立即失效。
+func (b *Bridge) SetPluginInstanceGen(pluginID string, gen uint64) {
+	if b == nil || b.reg == nil {
+		return
+	}
+	if pid := strings.TrimSpace(pluginID); pid != "" {
+		b.reg.SetPluginInstanceGen(pid, gen)
+	}
+}
+
+// BumpPluginInstanceGen 原子递增指定插件在 agent.Registry 中的实例代际并返回新代际号。
+func (b *Bridge) BumpPluginInstanceGen(pluginID string) uint64 {
+	if b == nil || b.reg == nil {
+		return 0
+	}
+	if pid := strings.TrimSpace(pluginID); pid != "" {
+		return b.reg.BumpPluginInstanceGen(pid)
+	}
+	return 0
 }
 
 // RemovePluginTools 移除指定插件的全部工具，标记旧适配器失效并停用该插件，配合 ToolFilter 立即从模型视野移除。
@@ -147,6 +171,7 @@ func (b *Bridge) RemovePluginTools(pluginID string) {
 
 	if b.reg != nil {
 		b.reg.SetPluginEnabled(pid, false)
+		b.reg.BumpPluginInstanceGen(pid)
 	}
 }
 

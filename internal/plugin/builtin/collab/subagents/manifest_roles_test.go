@@ -48,6 +48,9 @@ func TestManifestAndExternalPortability(t *testing.T) {
 	if len(wantSlots) > 0 {
 		t.Fatalf("missing manifest ui slots: %v", wantSlots)
 	}
+	if len(builtinManifest.Roles) != 8 {
+		t.Fatalf("expected 8 declarative builtin roles in manifest, got %d", len(builtinManifest.Roles))
+	}
 	if len(builtinManifest.Commands) != 2 {
 		t.Fatalf("expected 2 commands, got %+v", builtinManifest.Commands)
 	}
@@ -65,7 +68,7 @@ func TestManifestAndExternalPortability(t *testing.T) {
 	_, portable := NewServer(pluginapi.Identity{
 		ID:      "com.example.subagents",
 		Version: "2.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	portable.Artifacts = map[string]pluginapi.Artifact{
 		"darwin-arm64": {

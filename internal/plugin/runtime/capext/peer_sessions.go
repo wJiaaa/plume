@@ -267,12 +267,12 @@ func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 
-	// 汇报防双份守卫：reportBack && callIn=="" 且本轮由 origin 的来信唤醒时，阻断重复回寄来处。
+	// 汇报防双份守卫：reportBack && callIn=="" 且本轮由 origin 来信唤醒或中途读入过 origin 来信时，阻断重复回寄来处。
 	if h.deps.CauseTracker != nil {
-		if cause, ok := h.deps.CauseTracker.Current(self.ID); ok && peerShouldBlockReportBackReply(self, target.ID, cause) {
+		if snap, ok := h.deps.CauseTracker.CurrentSnapshot(self.ID); ok && peerShouldBlockReportBackReply(self, target.ID, snap) {
 			return nil, pluginapi.NewError(
 				pluginapi.CodePermissionDenied,
-				fmt.Sprintf("blocked duplicate reply to origin session %s: reportBack is enabled for this peer-woken turn", peerSessionAddress(target)),
+				fmt.Sprintf("blocked duplicate reply to origin session %s: reportBack is enabled for this turn", peerSessionAddress(target)),
 			)
 		}
 	}
@@ -549,22 +549,7 @@ func (h *peerSessionHandler) resolveVisibleTarget(ctx context.Context, self sess
 	return target, nil
 }
 
-func (h *peerSessionHandler) deliverPeerLetter(ctx context.Context, letter delivery.PeerLetter) (delivery.LetterReceipt, error) {
-	if h.deps.PeerOps != nil {
-		handled, err := h.deps.PeerOps.DeliverLetter(ctx, letter)
-		if err != nil {
-			return delivery.LetterReceipt{}, err
-		}
-		if handled {
-			if h.deps.LetterLedger != nil {
-				if existing, ok := h.deps.LetterLedger.Get(letter.ID); ok {
-					return existing, nil
-				}
-				return h.deps.LetterLedger.Record(letter, delivery.LetterQueued), nil
-			}
-			return delivery.LetterReceipt{Letter: letter, Fate: delivery.LetterQueued, UpdatedAt: h.now()}, nil
-		}
-	}
+func (h *peerSessionHandler) deliverPeerLetter(_ context.Context, letter delivery.PeerLetter) (delivery.LetterReceipt, error) {
 	if h.deps.CollabHub == nil {
 		return delivery.LetterReceipt{}, pluginapi.NewError(pluginapi.CodeUnsupported, "collaboration delivery hub unavailable")
 	}

@@ -35,7 +35,7 @@ func makeInProcTelemetryStream(gotCh chan<- pluginapi.HookEvent, started *atomic
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 12},
+					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 13},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -101,7 +101,7 @@ func TestHasEventSubscribersAndTelemetryCapabilityAndNoColdWake(t *testing.T) {
 			ID:              "plume.trace-test",
 			Version:         "1.0.0",
 			DisplayName:     "Trace Test",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Events:          []pluginapi.EventHook{pluginapi.EventTelemetry, pluginapi.EventSessionTruncated},

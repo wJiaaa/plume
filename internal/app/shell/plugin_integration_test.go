@@ -231,7 +231,7 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "壳层演示插件",
 			Description:     "验证设置页与壳层事件广播集成",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{
@@ -459,7 +459,7 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 		Version:         "1.0.0",
 		DisplayName:     "Persist Demo",
 		Description:     "验证停用状态经 InitialEnabledFn 跨重启持久化",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{

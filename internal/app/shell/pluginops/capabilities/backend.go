@@ -249,7 +249,7 @@ func (b *Backend) listTools(ctx context.Context, sid string) ([]capext.ToolMetaS
 	isTopLevel := true
 	if sid != "" && b.store != nil {
 		if sum, err := b.store.Get(ctx, sid); err == nil {
-			isTopLevel = !sum.IsChild() && !sum.IsSubsession() && sum.SessionKind() == session.SessionKindTop
+			isTopLevel = !sum.IsChild() && sum.SessionKind() == session.SessionKindTop
 		}
 	}
 	agentFilter := b.rt.Agent.SessionToolFilter()

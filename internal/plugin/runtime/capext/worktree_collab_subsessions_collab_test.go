@@ -1,5 +1,5 @@
-// worktree_collab_subsessions_collab_test.go 覆盖 Stage 3.5 修复的会话详情扩展、同伴回执同步与限流计数、
-// Fork 按 ToolCallID 截断与剥离未配对 tool_use、report_back 直连 CollabHub 及 Offer 审批队列钩子（零 time.Sleep）。
+// worktree_collab_subsessions_collab_test.go 覆盖会话详情扩展、同伴回执同步与限流计数、
+// Fork 按 ToolCallID 截断与剥离未配对 tool_use、Offer 审批队列钩子及已移除私有 report_back 拦截（零 time.Sleep）。
 package capext
 
 import (
@@ -108,8 +108,8 @@ func TestSessionReadGetPlanCauseAndProjectFields(t *testing.T) {
 	}
 
 	causes := delivery.NewCauseTracker()
-	causes.SetCause(sess.ID, delivery.TurnCause{By: delivery.CauseHuman})
-	causes.SetCause(noProjSess.ID, delivery.TurnCause{By: delivery.CausePeer})
+	causes.Begin(sess.ID, "turn-human", delivery.TurnCause{By: delivery.CauseHuman})
+	causes.Begin(noProjSess.ID, "turn-peer", delivery.TurnCause{By: delivery.CausePeer})
 
 	peerOps := &fakePeerOps{
 		liveByID: map[string]PeerLiveInfo{
@@ -216,11 +216,17 @@ func TestPeerSessionsMarkRepliedStatsAndSideChatLabel(t *testing.T) {
 
 	ledger := delivery.NewLetterLedger()
 	pacer := guard.NewPeerPacer()
-	peerOps := &fakePeerOps{deliverHandle: true}
+	peerOps := &fakePeerOps{}
+	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
+		AfterFunc: func(_ time.Duration, _ func()) delivery.Timer { return noopDeliveryTimer{} },
+		Ledger:    ledger,
+	})
+	defer hub.Close()
 
 	router := capimpl.New(capimpl.Config{})
 	RegisterAll(router, Deps{
 		Store:        store,
+		CollabHub:    hub,
 		LetterLedger: ledger,
 		PeerPacer:    pacer,
 		PeerOps:      peerOps,
@@ -236,12 +242,12 @@ func TestPeerSessionsMarkRepliedStatsAndSideChatLabel(t *testing.T) {
 		t.Fatalf("side-chat peer send failed: %v", err)
 	}
 	peerOps.mu.Lock()
-	if len(peerOps.delivered) != 1 || !strings.HasSuffix(peerOps.delivered[0].FromLabel, "（侧边聊天）") {
-		got := peerOps.delivered
+	if len(peerOps.sentNotified) != 1 || !strings.HasSuffix(peerOps.sentNotified[0].Letter.FromLabel, "（侧边聊天）") {
+		got := peerOps.sentNotified
 		peerOps.mu.Unlock()
 		t.Fatalf("expected side-chat FromLabel suffix, got %+v", got)
 	}
-	letterID := peerOps.delivered[0].ID
+	letterID := peerOps.sentNotified[0].Letter.ID
 	peerOps.mu.Unlock()
 
 	// 2. stats 返回 activePairs=1 与 maxPairs=256。
@@ -343,101 +349,22 @@ func TestForkTruncatesByToolCallIDAndStripsUnmatchedToolUse(t *testing.T) {
 	}
 }
 
-func TestSubsessionReportBackAndOfferQueueHooks(t *testing.T) {
+func TestSubsessionOfferQueueHooksAndRemovedReportBack(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
 
-	origin, _ := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", Title: "Main Origin"})
-	callInSide, _ := store.CreateWithOptions(ctx, session.CreateOptions{
-		ParentID: origin.ID,
-		Owner:    "side_chat",
-		Title:    "Side Chat",
-	})
-	_ = store.Append(ctx, callInSide.ID, llm.Message{
-		Role:      llm.RoleAssistant,
-		Content:   []llm.Content{{Type: "tool_use", ID: "call-spawn-side", Name: "spawn_session"}},
-		Timestamp: 1,
-	})
-
-	spawned, _ := store.CreateWithOptions(ctx, session.CreateOptions{
-		ProjectID: "p1",
-		Title:     "Investigate Race",
-		SpawnedFrom: &session.SpawnedFromInfo{
-			SessionID:  origin.ID,
-			CallIn:     callInSide.ID,
-			ToolCallID: "call-spawn-side",
-			Name:       "investigate-race",
-			ReportBack: true,
-		},
-	})
-	_ = store.Append(ctx, spawned.ID, llm.Message{
-		Role:      llm.RoleAssistant,
-		Content:   []llm.Content{{Type: "text", Text: "Root cause confirmed in scheduler lock."}},
-		Timestamp: 2,
-	})
-
-	sibling, err := store.CreateWithOptions(ctx, session.CreateOptions{
-		ProjectID: "p1",
-		Title:     "Sibling Task",
-		SpawnedFrom: &session.SpawnedFromInfo{
-			SessionID:  origin.ID,
-			CallIn:     callInSide.ID,
-			ToolCallID: "call-spawn-sib",
-			ReportBack: true,
-		},
-	})
+	origin, err := store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "p1", Title: "Main Origin"})
 	if err != nil {
-		t.Fatalf("create sibling: %v", err)
+		t.Fatalf("create origin: %v", err)
 	}
 
-	reports := delivery.NewSpawnedReportTracker()
-	reports.RegisterSibling(callInSide.ID, spawned.ID, "Investigate Race")
-	reports.RegisterSibling(callInSide.ID, sibling.ID, "Sibling Task")
-	reports.SetSiblingWaitingApproval(sibling.ID, true)
-
-	ledger := delivery.NewLetterLedger()
-	letter := delivery.PeerLetter{
-		ID:            "let-side-1",
-		FromSessionID: callInSide.ID,
-		ToSessionID:   spawned.ID,
-		Text:          "check lock order",
-	}
-	ledger.Record(letter, delivery.LetterQueued)
-	ledger.SetFate(letter.ID, delivery.LetterRead, "")
-
-	pacer := guard.NewPeerPacer()
 	var (
 		mu             sync.Mutex
-		wokenSessions  []string
 		pendingOffers  []subsessions.SubsessionOfferPendingRequest
 		resolvedOffers []subsessions.SubsessionOfferResolvedRequest
-		pendingTimers  []func()
 	)
-	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
-		AfterFunc: func(_ time.Duration, f func()) delivery.Timer {
-			mu.Lock()
-			pendingTimers = append(pendingTimers, f)
-			mu.Unlock()
-			return noopDeliveryTimer{}
-		},
-		Ledger: ledger,
-		OnWake: func(sessionID string, _ delivery.ReadyKind) {
-			mu.Lock()
-			wokenSessions = append(wokenSessions, sessionID)
-			mu.Unlock()
-		},
-	})
-	defer hub.Close()
-
-	causes := delivery.NewCauseTracker()
-	causes.SetCause(spawned.ID, delivery.TurnCause{By: delivery.CauseLaunch, SourceID: callInSide.ID})
-
 	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
-		Store:          store,
-		CollabHub:      hub,
-		SpawnedReports: reports,
-		CauseTracker:   causes,
-		LetterLedger:   ledger,
+		Store: store,
 		OnOfferPending: func(_ context.Context, req subsessions.SubsessionOfferPendingRequest) error {
 			mu.Lock()
 			pendingOffers = append(pendingOffers, req)
@@ -454,75 +381,18 @@ func TestSubsessionReportBackAndOfferQueueHooks(t *testing.T) {
 	router := capimpl.New(capimpl.Config{})
 	RegisterAll(router, Deps{
 		Store:               store,
-		CollabHub:           hub,
-		SpawnedReports:      reports,
-		CauseTracker:        causes,
-		LetterLedger:        ledger,
-		PeerPacer:           pacer,
 		CollabSubsessionOps: coord,
 	})
 	caller := testSessCaller("plume.spawn-session")
 
-	// 1. report_back 投递到 CallIn 侧聊子会话、附兄弟待审标签、不消耗 PeerPacer 且结算来信。
-	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, subsessions.SubsessionActionReportBack, spawned.ID, subsessions.SubsessionReportBackRequest{
-		SessionID: spawned.ID,
-		Outcome:   "completed",
+	// 1. 私有 report_back 动作已物理删除，调用必须返回 CodeInvalidArgument。
+	_, err = invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, "report_back", origin.ID, map[string]any{
+		"sessionId": origin.ID,
+		"outcome":   "completed",
 	})
-	if err != nil {
-		t.Fatalf("report_back failed: %v", err)
-	}
-	var rbResp subsessions.SubsessionReportBackResponse
-	if err := json.Unmarshal(raw, &rbResp); err != nil {
-		t.Fatalf("unmarshal report_back: %v", err)
-	}
-	if !rbResp.OK || !rbResp.Reported || rbResp.DestSessionID != callInSide.ID || !rbResp.Wake {
-		t.Fatalf("unexpected report_back resp: %+v", rbResp)
-	}
-	if pacer.PairCount() != 0 {
-		t.Fatalf("report_back must bypass PeerPacer, got PairCount=%d", pacer.PairCount())
-	}
-	if rec, ok := ledger.Get(letter.ID); !ok || rec.Fate != delivery.LetterReplied {
-		t.Fatalf("report_back must mark incoming letter replied, got %+v ok=%v", rec, ok)
-	}
-	mu.Lock()
-	timers := append([]func(){}, pendingTimers...)
-	pendingTimers = nil
-	mu.Unlock()
-	for _, fn := range timers {
-		fn()
-	}
-	batch, ok := hub.ConsumeBoundary(callInSide.ID, true, nil, false)
-	if !ok || len(batch.Items) != 1 || batch.Items[0].Spawned == nil {
-		t.Fatalf("expected 1 enqueued spawned report on CallIn session, got ok=%v batch=%+v", ok, batch)
-	}
-	item := batch.Items[0].Spawned
-	if !strings.Contains(item.Body, "Root cause confirmed") || item.ApprovalTail == "" || len(item.WaitingLabels) != 1 {
-		t.Fatalf("unexpected SpawnedReportItem: %+v", item)
-	}
+	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
 
-	// 2. 来源 ToolCallID 已截断时静默跳过投递（origin_tool_call_truncated）。
-	truncatedChild, _ := store.CreateWithOptions(ctx, session.CreateOptions{
-		ProjectID: "p1",
-		Title:     "Truncated Child",
-		SpawnedFrom: &session.SpawnedFromInfo{
-			SessionID:  origin.ID,
-			ToolCallID: "call-does-not-exist",
-			ReportBack: true,
-		},
-	})
-	rawSkip, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, subsessions.SubsessionActionReportBack, truncatedChild.ID, subsessions.SubsessionReportBackRequest{
-		SessionID: truncatedChild.ID,
-		Outcome:   "completed",
-	})
-	if err != nil {
-		t.Fatalf("truncated report_back failed: %v", err)
-	}
-	var skipResp subsessions.SubsessionReportBackResponse
-	if err := json.Unmarshal(rawSkip, &skipResp); err != nil || skipResp.Reported || skipResp.Reason != "origin_tool_call_truncated" {
-		t.Fatalf("expected origin_tool_call_truncated, got %+v err=%v", skipResp, err)
-	}
-
-	// 3. offer_pending 与 offer_resolved 正确回调宿主审批队列钩子。
+	// 2. offer_pending 与 offer_resolved 正确回调宿主审批队列钩子。
 	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, subsessions.SubsessionActionOfferPending, origin.ID, subsessions.SubsessionOfferPendingRequest{
 		OfferID:     "offer-1",
 		ToolCallID:  "call-offer-1",

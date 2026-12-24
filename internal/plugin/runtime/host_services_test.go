@@ -99,7 +99,7 @@ func makeMinimalInProcStream() func(ctx context.Context, in io.Reader, out io.Wr
 				if derr != nil {
 					return derr
 				}
-				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_12Range)
+				sel, nerr := pluginapi.Negotiate(req.API, pluginapi.V2_13Range)
 				if nerr != nil {
 					return nerr
 				}
@@ -164,7 +164,7 @@ func TestBuiltinContractHostServicesTransportAndCleanup(t *testing.T) {
 			ID:              "plume.fixture",
 			Version:         "1.0.0",
 			DisplayName:     "Builtin Fixture",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			Inject:          []string{"plume.plan", "plume.mcp"},

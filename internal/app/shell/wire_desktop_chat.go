@@ -33,6 +33,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -81,11 +82,20 @@ func (a *app) wireChatHosts() {
 		OpenURL:                           a.actions.OpenURL, RecordNativeUIDiagnostic: s.RecordNativeUIDiagnostic,
 		RunCommandInTerminal: bind1H(s, &a.panels.terminal, panelterminal.RunCommandInTerminal),
 		SaveNativeUIState:    bind3(s, turnhost.SaveNativeUIState),
-		SendChoiceCardMessage: func(sid, cardKey, text string) {
-			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, cmp.Or(sid, s.ActiveSessionID()), cardKey, text)
+		SendChoiceCardMessage: func(sid, cardKey, text string, reply workflow.OutcomeReply) {
+			targetSID := cmp.Or(sid, s.ActiveSessionID())
+			s.AgentRuntime.Workflow.SetPendingOutcomeReply(targetSID, &reply)
+			turnhost.SendChoiceCardMessageFor(s, &a.turnHost, targetSID, cardKey, text)
+			if pick, ok := s.AgentRuntime.Workflow.ChoicePicking[cardKey]; !ok || pick.StartedAt == 0 {
+				s.AgentRuntime.Workflow.ClearPendingOutcomeReply(targetSID)
+			}
 		},
-		SendNativeUIMessage: func(sid, key, disp, model string) bool {
-			return turnhost.SendNativeUIMessage(s, &a.turnHost, sid, key, disp, model)
+		SendNativeUIMessage: func(sid, key, disp, model string, proposalEpoch uint64) bool {
+			targetSID := cmp.Or(sid, s.ActiveSessionID())
+			permMode, _, _ := a.turns.EffectivePermissionForSession(targetSID)
+			return s.AuthorizeNativeUISend(targetSID, key, disp, model, string(permMode), proposalEpoch, func() bool {
+				return turnhost.SendNativeUIMessage(s, &a.turnHost, targetSID, key, disp, model)
+			})
 		},
 	}
 	a.chat.cards = chattranscript.CardsHost{

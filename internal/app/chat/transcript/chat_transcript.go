@@ -521,10 +521,10 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 		if it.ShowTimeSep && !isChildFirstUserMsg(view, cp, it.Msg) {
 			a.buildConversationTime(it.Msg.CreatedAt, kit.WallNow(ui.Current()))
 		}
-		if it.Msg != nil && it.Msg.Peer != nil {
-			a.buildPeerLetterMessageFor(cp, it.Msg)
-		} else if it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) && !isRelayUserBubble(it.Msg) {
-			a.buildDeliveryMessageFor(view, cp, it.Msg, ui.Untrack(readBubbleW))
+		hasPeer := it.Msg != nil && it.Msg.Peer != nil && len(it.Msg.Peer.Letters) > 0
+		hasDeliv := it.Msg != nil && (it.Msg.Delivery != nil || cards.IsSpawnedReportDelivery(it.Msg)) && !isRelayUserBubble(it.Msg)
+		if hasPeer || hasDeliv {
+			a.buildCollabMessageRowsFor(view, cp, it.Msg, ui.Untrack(readBubbleW), hasDeliv, hasPeer)
 		} else if isChildFirstUserMsg(view, cp, it.Msg) && cp.Child.RenderFirstUserMsg(it.Msg.SpokenText(), it.Msg.Id, ui.Untrack(readBubbleW)) {
 		} else {
 			a.buildUserBubbleFor(
@@ -576,10 +576,10 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 	case state.ItemRetry:
 		a.buildRetryRowFor(view, cp, it.Msg)
 	case state.ItemReply:
-		if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Peer != nil {
-			a.buildPeerLetterMessageFor(cp, it.Msg)
-		} else if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Delivery != nil {
-			a.buildDeliveryMessageFor(view, cp, it.Msg, ui.Untrack(readBubbleW))
+		hasPeer := it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Peer != nil && len(it.Msg.Peer.Letters) > 0
+		hasDeliv := it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Delivery != nil
+		if hasPeer || hasDeliv {
+			a.buildCollabMessageRowsFor(view, cp, it.Msg, ui.Untrack(readBubbleW), hasDeliv, hasPeer)
 		} else if it.ReplyDoc != nil {
 			a.buildReplyChunkSegmentFor(view, cp, it.Msg, it.ReplyDoc, it.ReplyChunkIdx)
 		} else {

@@ -60,7 +60,7 @@ func SetSessionPlanMode(a *state.App, sessionID string, on bool) {
 		return
 	}
 	if sessionID != "" {
-		if sum, ok := a.FindSession(sessionID); ok && sum.IsSubsession() {
+		if sum, ok := a.FindSession(sessionID); ok && sum.IsChild() {
 			return
 		}
 	}
@@ -84,7 +84,7 @@ func TogglePlanModeFor(a *state.App, sessionID string) {
 		return
 	}
 	if sessionID != "" {
-		if sum, ok := a.FindSession(sessionID); ok && sum.IsSubsession() {
+		if sum, ok := a.FindSession(sessionID); ok && sum.IsChild() {
 			a.PushToast(ui.Toast{Title: locales.PlanModeSubsessionDenied()})
 			return
 		}
@@ -110,7 +110,7 @@ func ExecuteSlashPlanFor(
 		return
 	}
 	if sessionID != "" {
-		if sum, ok := a.FindSession(sessionID); ok && sum.IsSubsession() {
+		if sum, ok := a.FindSession(sessionID); ok && sum.IsChild() {
 			a.PushToast(ui.Toast{Title: locales.PlanModeSubsessionDenied()})
 			return
 		}
@@ -170,6 +170,21 @@ func BuildPlanSessionLauncher(
 		})
 		if err != nil {
 			return "", err
+		}
+		// 持久化结构化计划交接元数据，供新会话首条记录与后续压缩直接读取，不依赖自由文本标签嗅探。
+		if strings.TrimSpace(req.Plan) != "" {
+			if handoffMeta := workflow.NewPlanHandoffDeliveryMeta(workflow.PlanDetails{
+				Title:        title,
+				Plan:         req.Plan,
+				File:         req.File,
+				Notes:        req.Notes,
+				Handoff:      true,
+				HandoffModel: chosenModelID,
+			}); handoffMeta != nil {
+				_ = store.UpdateContext(ctx, created.ID, func(cur *session.ContextRecord) {
+					cur.PendingPlanHandoff = handoffMeta
+				})
+			}
 		}
 		// CallUI 保证排队期取消的回调永不执行，已经取得提交权的回调完成后再判断是否补偿。
 		var handoffErr error
@@ -354,7 +369,7 @@ func pushEngineWarningToast(a *state.App, sessionID, raw string) {
 	if a == nil {
 		return
 	}
-	if sum, ok := a.FindSession(sessionID); ok && sum.IsSubsession() {
+	if sum, ok := a.FindSession(sessionID); ok && sum.IsChild() {
 		log.Printf("plume: engine warning suppressed for subsession %q: %.200s", sessionID, strings.TrimSpace(raw))
 		return
 	}

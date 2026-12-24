@@ -1405,14 +1405,15 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	if a.Views[sWake.ID] != nil {
 		t.Fatal("R7: ReadyCount == 0 时 OnSessionLoaded 不得触发唤醒")
 	}
-	hub.RestoreReady(sWake.ID, delivery.Batch{
+	hub.Restore(delivery.Batch{
+		SessionID: sWake.ID,
 		Items: []delivery.ReadyItem{{
 			Kind: delivery.ReadyOther,
 			Report: &delivery.ReportItem{
 				ID: "r7-rep-1", SessionID: sWake.ID, ChildID: "c1", Title: "W", Status: "done", Summary: "done",
 			},
 		}},
-	})
+	}, false, "")
 	gen0Wake(sWake.ID)
 	gen0Loaded(sWake.ID)
 	if hub.ReadyCount(sWake.ID) == 0 || a.Views[sWake.ID] != nil {
@@ -1438,7 +1439,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 		t.Fatal("R7: a.collab.Close() 后重新 wireCollabHub 应恢复控制器回调绑定")
 	}
 
-	// 入队一条待派发 OnLetterHeld 回调，再调用 a.close()（重复幂等），随后排空 disp，确认关闭后完全清空且延迟回调/旧回调被屏蔽。
+	// 入队一条待暂存来信，再调用 a.close()（重复幂等），随后排空 disp，确认关闭后完全清空且延迟回调/旧回调被屏蔽。
 	capturedActiveWake := a.turns.WakeCollabSession
 	capturedActiveLoaded := a.sessions.OnSessionLoaded
 	hub.SetStopped(sWake.ID, true)

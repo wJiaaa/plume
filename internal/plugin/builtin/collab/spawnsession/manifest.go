@@ -44,12 +44,15 @@ const (
 	// CmdOpenPrefix 是 Cmd+K 动态活跃子会话快捷打开命令槽位前缀（spawnsession-open-1..8）。
 	CmdOpenPrefix = "spawnsession-open-"
 
-	// GuidePromptSectionID 是注入顶层未归档主会话的静态发起时机与模式指引段 ID，参与首轮前缀冻结保住缓存。
-	GuidePromptSectionID = "plugin:plume.spawn-session:guide"
-	// SpawnedPromptSectionID 是注入派生会话的静态协作引导段 ID，参与首轮前缀冻结以保住缓存。
-	SpawnedPromptSectionID = "plugin:plume.spawn-session:child"
-	// OriginPromptSectionID 是注入源会话的静态协作引导段 ID，不写入易变运行态以保住缓存。
-	OriginPromptSectionID = "plugin:plume.spawn-session:origin"
+	// GuidePromptSectionID 是注入顶层未归档主会话的静态发起时机与模式指引贡献键。
+	GuidePromptSectionID = "spawnsession.guide"
+	// SpawnedPromptSectionID 是注入派生会话的静态协作引导贡献键。
+	SpawnedPromptSectionID = "spawnsession.child"
+	// OriginPromptSectionID 是注入源会话的静态协作引导贡献键。
+	OriginPromptSectionID = "spawnsession.origin"
+
+	// RoleSpawnedID 是派生顶层协作会话的声明式角色标识。
+	RoleSpawnedID = "spawned"
 
 	// MaxProposalsPerTurn 限制单轮内模型自主提出（own_initiative）的建议卡数量上限。
 	MaxProposalsPerTurn = 3
@@ -57,8 +60,6 @@ const (
 	ProposalTTL = 7 * 24 * time.Hour
 	// MaxDismissedIDs 限制持久化已忽略建议卡清单的最大保留条数（超限按 FIFO 淘汰最旧项）。
 	MaxDismissedIDs = 200
-	// ReportMaxRunes 限制回传源会话的派生会话精炼摘要字符上限（按 Unicode 码点计）。
-	ReportMaxRunes = 400
 
 	// TitleMax 是新会话标题最大字符数（按 Unicode 码点计）。
 	TitleMax = 60
@@ -135,7 +136,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_12Range
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }
@@ -347,6 +348,15 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				ReadOnly:     false,
 				TopLevelOnly: true,
 				InputSchema:  archiveSessionSchema,
+			},
+		},
+		Roles: []pluginapi.RoleDecl{
+			{
+				ID:            RoleSpawnedID,
+				Duty:          "You are a linked top-level session spawned from an origin conversation. Complete the delegated scope, state conclusions and key artifacts up front for automatic report-back, and end with one concrete question when blocked.",
+				PersonaPolicy: pluginapi.RolePersonaPolicyInherit,
+				MemoryAccess:  pluginapi.RoleMemoryAccessReadWrite,
+				Interactions:  []string{"ask_user"},
 			},
 		},
 		Commands: buildBaseCommandDecls(pluginapi.LocaleZhHans),

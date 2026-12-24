@@ -287,7 +287,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	// 仅对不允许「以后不再问」的非交互式审批锁死 PreToolUse 预批准与 PermissionRequest 自动放行（fail-closed），
 	// 不改变既有 BeforeToolApprove (order<1000) 对未显式设 AllowAlways 审批请求的既有语义。
 	promptAllowBlocked := protected || (!origAllowAlways && !isInteraction)
-	noAlways := protected || tc.DisableAlwaysAllow
+	noAlways := protected || tc.DisableAlwaysAllow || strings.EqualFold(strings.TrimSpace(req.ToolName), ProxyToolCall)
 	sessionScoped := isSessionScopedApprovalSubject(req.Subject)
 	req.IsEscalation = isEsc
 	if noAlways {

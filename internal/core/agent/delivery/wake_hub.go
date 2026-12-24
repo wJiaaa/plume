@@ -9,35 +9,30 @@ import (
 	"time"
 )
 
-// CollabHubOptions 配置协作唤醒中枢的聚批窗口、可注入时钟/定时器与生命周期回调。
+// CollabHubOptions 配置协作唤醒中枢的聚批窗口、可注入时钟/定时器、账本/因果联动与唤醒回调。
 type CollabHubOptions struct {
 	Window             time.Duration
 	Clock              func() time.Time
 	AfterFunc          func(d time.Duration, f func()) Timer
 	Ledger             *LetterLedger
+	Causes             *CauseTracker
 	OnWake             func(sessionID string, kind ReadyKind)
 	OnAutoWakeLimitHit func(sessionID string)
-	OnLetterHeld       func(sessionID string, letters []PeerLetter)
-	OnLetterClosed     func(sessionID string, letters []PeerLetter)
 }
 
 type hubSlot struct {
-	coalesce        []ReadyItem
-	timer           Timer
-	timerGen        uint64
-	ready           []ReadyItem
-	held            []ReadyItem
-	stopped         bool
-	closed          bool
-	cancelGen       uint64
-	autoWakeCount   int
-	limitNotified   bool
-	inFlight        int
-	invalidItems    map[string]bool
-	invalidChildren map[string]bool
+	coalesce      []ReadyItem
+	timer         Timer
+	timerGen      uint64
+	ready         []ReadyItem
+	held          []ReadyItem
+	stopped       bool
+	closed        bool
+	autoWakeCount int
+	limitNotified bool
 }
 
-// CollabHub 统一汇聚子任务回报、同级来信与派生汇报的 400ms 聚批唤醒、自动唤醒限流与边界消费。
+// CollabHub 统一汇聚子任务回报、同级来信与派生汇报的 400ms 聚批唤醒、自动唤醒限流与三段式边界消费。
 type CollabHub struct {
 	mu     sync.Mutex
 	closed bool
@@ -57,6 +52,13 @@ func NewCollabHub(opts CollabHubOptions) *CollabHub {
 		opts.AfterFunc = func(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
 	}
 	return &CollabHub{opts: opts, slots: map[string]*hubSlot{}}
+}
+
+func (h *CollabHub) now() time.Time {
+	if h != nil && h.opts.Clock != nil {
+		return h.opts.Clock()
+	}
+	return time.Now()
 }
 
 func (h *CollabHub) slotLocked(sessionID string) *hubSlot {
@@ -127,7 +129,7 @@ func (h *CollabHub) EnqueueLetter(letter PeerLetter) {
 	if s.stopped {
 		s.held = append(s.held, ReadyItem{Kind: ReadyLetter, Letter: &cp})
 		h.mu.Unlock()
-		h.notifyLettersHeld(letter.ToSessionID, []PeerLetter{cp}, "session_stopped")
+		h.markLettersHeld([]PeerLetter{cp}, "session_stopped")
 		return
 	}
 	s.coalesce = append(s.coalesce, ReadyItem{Kind: ReadyLetter, Letter: &cp})
@@ -195,7 +197,7 @@ func (h *CollabHub) flushCoalesce(sessionID string, gen uint64) {
 		}
 		heldReason = "session_stopped"
 		h.mu.Unlock()
-		h.notifyLettersHeld(sessionID, heldLetters, heldReason)
+		h.markLettersHeld(heldLetters, heldReason)
 		return
 	}
 
@@ -240,7 +242,7 @@ func (h *CollabHub) flushCoalesce(sessionID string, gen uint64) {
 	onLimit, onWake := h.opts.OnAutoWakeLimitHit, h.opts.OnWake
 	h.mu.Unlock()
 
-	h.notifyLettersHeld(sessionID, heldLetters, heldReason)
+	h.markLettersHeld(heldLetters, heldReason)
 	if limitHit && onLimit != nil {
 		onLimit(sessionID)
 	}
@@ -261,19 +263,6 @@ func (h *CollabHub) RecordHumanTurn(sessionID string) {
 	h.mu.Unlock()
 }
 
-// AutoWakeCount 返回指定会话当前累计的无人类介入连续自动唤醒次数。
-func (h *CollabHub) AutoWakeCount(sessionID string) int {
-	if h == nil || sessionID == "" {
-		return 0
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if s := h.slots[sessionID]; s != nil {
-		return s.autoWakeCount
-	}
-	return 0
-}
-
 // SetStopped 切换会话停止标记；置为 true 时按 CancelStopped 取消 ReadyOther 并保留来信/派生汇报至 held。
 func (h *CollabHub) SetStopped(sessionID string, stopped bool) {
 	if h == nil || sessionID == "" {
@@ -292,7 +281,7 @@ func (h *CollabHub) SetStopped(sessionID string, stopped bool) {
 
 // CancelSession 按指定模式取消会话在途投递：
 // CancelStopped 丢弃 ReadyOther 但保留 ReadyLetter/ReadySpawned 至 held；
-// CancelClosed 清空全部队列并回调将未读信结清为 LetterClosed。
+// CancelClosed 清空全部队列并将未读信结清为 LetterClosed。
 func (h *CollabHub) CancelSession(sessionID string, mode CancelMode) {
 	if h == nil || sessionID == "" {
 		return
@@ -305,17 +294,15 @@ func (h *CollabHub) CancelSession(sessionID string, mode CancelMode) {
 			s = h.slotLocked(sessionID)
 		}
 		s.stopped = true
-		s.cancelGen++
 		h.stopTimerLocked(s)
 		moved := moveNonOtherToHeld(s)
 		heldLetters = collectLetters(moved)
 		h.mu.Unlock()
-		h.notifyLettersHeld(sessionID, heldLetters, "session_stopped")
+		h.markLettersHeld(heldLetters, "session_stopped")
 		return
 	}
 	if s != nil {
 		s.closed = true
-		s.cancelGen++
 		h.stopTimerLocked(s)
 		closedLetters = append(closedLetters, collectLetters(s.coalesce)...)
 		closedLetters = append(closedLetters, collectLetters(s.ready)...)
@@ -324,7 +311,7 @@ func (h *CollabHub) CancelSession(sessionID string, mode CancelMode) {
 		delete(h.slots, sessionID)
 	}
 	h.mu.Unlock()
-	h.notifyLettersClosed(sessionID, closedLetters, "session_closed")
+	h.markLettersClosed(closedLetters, "session_closed")
 }
 
 // ForgetSession 释放已删除或归档会话的全部队列状态并结清未读来信。
@@ -345,36 +332,30 @@ func (h *CollabHub) Close() {
 	h.mu.Unlock()
 }
 
-func (h *CollabHub) notifyLettersHeld(sessionID string, letters []PeerLetter, reason string) {
+func (h *CollabHub) markLettersHeld(letters []PeerLetter, reason string) {
 	if len(letters) == 0 {
 		return
 	}
 	h.mu.Lock()
-	ledger, onHeld := h.opts.Ledger, h.opts.OnLetterHeld
+	ledger := h.opts.Ledger
 	h.mu.Unlock()
 	if ledger != nil {
 		for _, l := range letters {
 			ledger.SetFate(l.ID, LetterHeld, reason)
 		}
 	}
-	if onHeld != nil {
-		onHeld(sessionID, letters)
-	}
 }
 
-func (h *CollabHub) notifyLettersClosed(sessionID string, letters []PeerLetter, reason string) {
+func (h *CollabHub) markLettersClosed(letters []PeerLetter, reason string) {
 	if len(letters) == 0 {
 		return
 	}
 	h.mu.Lock()
-	ledger, onClosed := h.opts.Ledger, h.opts.OnLetterClosed
+	ledger := h.opts.Ledger
 	h.mu.Unlock()
 	if ledger != nil {
 		for _, l := range letters {
 			ledger.SetFate(l.ID, LetterClosed, reason)
 		}
-	}
-	if onClosed != nil {
-		onClosed(sessionID, letters)
 	}
 }

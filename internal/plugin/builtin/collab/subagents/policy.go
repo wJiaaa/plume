@@ -217,8 +217,20 @@ type toolFilterOpts struct {
 	allowYield bool
 }
 
+// allowlistPtr 将可选工具白名单切片转为三态指针（nil 保持未限制，非 nil 保留严格白名单含空集语义）。
+func allowlistPtr(list []string) *[]string {
+	if list == nil {
+		return nil
+	}
+	cp := slices.Clone(list)
+	return &cp
+}
+
 // resolveRoleToolPolicy 经宿主 sessions.subsession/list_tools 协商并生成严格的 Launch 权限边界。
 // 只读角色强制向 ListTools 与 Launch 同时下发 ReadOnly=true，并双层过滤一切写/执行/可变工具。
+// 因为无 OutputSchema 子智能体在检查点耗尽后可能动态进入 salvage 阶段并调用 yield 交卷，
+// 所以启动期不可变策略绝不因 !HasOutputSchema 将 yield 写死进 ToolDenylist 或排除出白名单，
+// 非 salvage 阶段对 yield 的拦截改由 model.context(allowTools)、tool.execute 与 handleYieldTool 动态执行。
 func resolveRoleToolPolicy(
 	ctx context.Context,
 	host *pluginsdk.Host,
@@ -226,11 +238,6 @@ func resolveRoleToolPolicy(
 	role RoleSpec,
 	salvage bool,
 ) resolvedToolPolicy {
-	opts := toolFilterOpts{
-		readOnly:   isReadOnlyRole(role),
-		allowYield: role.HasOutputSchema() || salvage,
-	}
-
 	denySet := make(map[string]bool, len(nestedDelegationTools)+len(role.DisallowedTools)+len(mutatingOrExecTools)+1)
 	for _, t := range nestedDelegationTools {
 		denySet[t] = true
@@ -240,8 +247,9 @@ func resolveRoleToolPolicy(
 			denySet[n] = true
 		}
 	}
-	if !opts.allowYield {
-		denySet[ToolYield] = true
+	opts := toolFilterOpts{
+		readOnly:   isReadOnlyRole(role),
+		allowYield: role.HasOutputSchema() || salvage || !denySet[ToolYield],
 	}
 	if opts.readOnly {
 		for t := range mutatingOrExecTools {

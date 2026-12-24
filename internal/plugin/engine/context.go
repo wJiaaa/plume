@@ -9,25 +9,13 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-)
-
-const (
-	// MaxSystemPromptAppendBytes 是宿主向外部引擎透传的系统提示词增量字节上限。
-	MaxSystemPromptAppendBytes = 60 * 1024
-	// MaxBriefingBytes 是交接摘要的字节上限。
-	MaxBriefingBytes      = 64 * 1024
-	maxBriefingEntryBytes = 2048
-	maxBriefingEntries    = 40
-	maxDirtyNoticePaths   = 64
 )
 
 // IsSessionHookReadOnly 报告是否存在声明目标会话永久只读的插件钩子（SessionReadOnly）。
@@ -49,135 +37,6 @@ func ResolveEffectiveTurnReadOnly(ctx context.Context, store *session.Store, tur
 		return true
 	}
 	return IsSessionHookReadOnly(turnAgent, sessionID)
-}
-
-// BuildSystemPromptAppend 按固定顺序收集外部引擎应遵循的宿主上下文增量：
-// 用户自建/覆写预设 + 自定义指令 + 非默认语气 -> 活跃 SessionPromptHook -> 顶层 Plan 规划指引 -> 顶层非代管决策选择卡指引。
-// 绝不将 Plume 未修改的内置默认预设系统提示词灌给外部执行引擎。
-func BuildSystemPromptAppend(turnAgent *agent.Kernel, req agent.TurnRequest, effReadOnly bool) string {
-	sysAppend, _, _ := PrepareExternalModelContext(turnAgent, req, effReadOnly, nil)
-	return sysAppend
-}
-
-// PrepareExternalModelContext 在绑定外部引擎 MCP 工具桥之前统一执行宿主上下文收集与 model.context 拦截器，
-// 返回系统提示词增量及单向收紧后的回合级宿主 MCP allowTools 集合（绝不放宽宿主/Plan/子会话/原生差集已排除的工具）。
-func PrepareExternalModelContext(
-	turnAgent *agent.Kernel,
-	req agent.TurnRequest,
-	effReadOnly bool,
-	hostToolNames []string,
-) (sysAppend string, allowedTools map[string]struct{}, hasToolLimit bool) {
-	var parts []string
-	var presets *prompt.PresetStore
-	if turnAgent != nil {
-		presets = turnAgent.PresetStore()
-	}
-	persistPreset := strings.TrimSpace(req.SessionID) != ""
-	if userPrompt := strings.TrimSpace(presets.ExternalUserPromptForRequest(
-		req.SessionID, req.Prompt.ParentID, persistPreset, req.Prompt.CustomInstructions, req.Prompt.Tone,
-	)); userPrompt != "" {
-		parts = append(parts, userPrompt)
-	}
-
-	isTopLevel := !req.Prompt.IsSubsession && !req.Prompt.IsSidechat
-	if turnAgent != nil && turnAgent.Registry() != nil {
-		hooks := turnAgent.Registry().Hooks()
-		for _, h := range hooks {
-			if h.SystemPrompt == nil {
-				continue
-			}
-			if text := strings.TrimSpace(h.SystemPrompt(req.Scope.CWD, req.Scope.ExtraRoots)); text != "" {
-				parts = append(parts, text)
-			}
-		}
-		pctx := agent.PromptHookContext{
-			SessionID:  req.SessionID,
-			CWD:        req.Scope.CWD,
-			ParentID:   req.Prompt.ParentID,
-			IsChild:    req.Prompt.IsSubsession || strings.TrimSpace(req.Prompt.ParentID) != "",
-			ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
-		}
-		for _, h := range hooks {
-			if h.PromptHook == nil {
-				continue
-			}
-			for _, sec := range h.PromptHook.StaticPromptSections(pctx) {
-				if text := strings.TrimSpace(sec.Text); text != "" {
-					parts = append(parts, text)
-				}
-			}
-		}
-		for _, h := range hooks {
-			if h.PromptHook == nil {
-				continue
-			}
-			for _, sec := range h.PromptHook.DynamicPromptSections(pctx) {
-				if text := strings.TrimSpace(sec.Text); text != "" {
-					parts = append(parts, text)
-				}
-			}
-		}
-		// 通用透传插件注册的 InterceptModelContext（TransformModelContext）新增系统提示段与回合级 allowTools 收紧，
-		// 限制单钩子 800ms 超时与 panic 隔离，且多个插件按单向收紧交集叠加。
-		var transformed []prompt.Section
-		hostToolSet := agent.NormalizeToolNameSet(hostToolNames)
-		currentToolNames := slices.Clone(hostToolNames)
-		for _, h := range hooks {
-			if h.TransformModelContext == nil {
-				continue
-			}
-			res, ok := invokeModelContextHookSafe(h.TransformModelContext, agent.ModelContextInput{
-				SessionID:      req.SessionID,
-				TurnID:         req.TurnID,
-				CWD:            req.Scope.CWD,
-				PermissionMode: req.Permission,
-				ReadOnly:       effReadOnly,
-				Sections:       slices.Clone(transformed),
-				ToolNames:      slices.Clone(currentToolNames),
-			})
-			if !ok {
-				continue
-			}
-			if res.ReplacedSections {
-				transformed = res.Sections
-			}
-			if res.HasAllowTools {
-				if !hasToolLimit {
-					allowedTools = agent.IntersectAllowedTools(hostToolSet, res.AllowTools)
-					hasToolLimit = true
-				} else {
-					allowedTools = agent.IntersectAllowedTools(allowedTools, res.AllowTools)
-				}
-				currentToolNames = filterToolNamesBySet(currentToolNames, allowedTools)
-			}
-		}
-		for _, sec := range transformed {
-			if text := strings.TrimSpace(sec.Text); text != "" {
-				parts = append(parts, text)
-			}
-		}
-	}
-
-	if effReadOnly && isTopLevel {
-		plansDir := ""
-		if sdir := strings.TrimSpace(req.Prompt.ScratchDir); sdir != "" {
-			plansDir = sdir + "/plans"
-		}
-		if planText := strings.TrimSpace(prompt.PlanModePrompt(plansDir)); planText != "" {
-			parts = append(parts, planText)
-		}
-	}
-	// 因为决策选择卡（```choices）渲染与点击发送对所有引擎通用，所以这里与内置 Harness 保持同一门控：
-	// 仅顶层非代管会话注入 ChoicesPrompt，子会话、侧边栏对话与代管会话不注入。
-	if isTopLevel && !req.Prompt.IsStewarded {
-		if choicesText := strings.TrimSpace(workflow.ChoicesPrompt); choicesText != "" {
-			parts = append(parts, choicesText)
-		}
-	}
-	if len(parts) == 0 {
-		return "", allowedTools, hasToolLimit
-	}
-	return TruncateUTF8ByBytes(strings.Join(parts, "\n\n"), MaxSystemPromptAppendBytes, "\n...[truncated]"), allowedTools, hasToolLimit
 }
 
 func filterToolNamesBySet(names []string, allowed map[string]struct{}) []string {
@@ -209,46 +68,6 @@ func invokeModelContextHookSafe(
 		return agent.ModelContextResult{}, false
 	}
 	return out, true
-}
-
-// AppendSystemPromptBlock 将非空附加段拼入外部引擎系统提示词增量并执行 UTF-8 字节上限裁切。
-func AppendSystemPromptBlock(base, extra string) string {
-	extra = strings.TrimSpace(extra)
-	if extra == "" {
-		return base
-	}
-	if strings.TrimSpace(base) == "" {
-		return TruncateUTF8ByBytes(extra, MaxSystemPromptAppendBytes, "\n...[truncated]")
-	}
-	return TruncateUTF8ByBytes(base+"\n\n"+extra, MaxSystemPromptAppendBytes, "\n...[truncated]")
-}
-
-// BuildWorkspaceRevertedNotice 为工作区撤回或分支切换后的下一轮外部引擎生成标准 `<workspace_reverted_notice>` 提示块。
-func BuildWorkspaceRevertedNotice(dirtyPaths []string) string {
-	if len(dirtyPaths) == 0 {
-		return ""
-	}
-	shown := dirtyPaths
-	omitted := 0
-	if len(shown) > maxDirtyNoticePaths {
-		omitted = len(shown) - maxDirtyNoticePaths
-		shown = shown[len(shown)-maxDirtyNoticePaths:]
-	}
-	var b strings.Builder
-	b.WriteString("<workspace_reverted_notice>\n")
-	b.WriteString("Workspace files were reverted or switched on disk since the previous turn. Re-read any affected files before making further assumptions or edits:\n")
-	for _, p := range shown {
-		if trimmed := strings.TrimSpace(p); trimmed != "" {
-			b.WriteString("- ")
-			b.WriteString(trimmed)
-			b.WriteByte('\n')
-		}
-	}
-	if omitted > 0 {
-		fmt.Fprintf(&b, "- ... and %d earlier mutated paths\n", omitted)
-	}
-	b.WriteString("</workspace_reverted_notice>")
-	return b.String()
 }
 
 // BuildBriefing 从既有历史尾部反向采样，生成严格受 maxBytes 预算约束的紧凑交接摘要。
@@ -373,23 +192,6 @@ func formatBriefingEntry(msg llm.Message) string {
 		}
 	}
 	return prefix + body
-}
-
-// TruncateUTF8ByBytes 按字节上限安全截断 UTF-8 字符串，绝不破坏多字节字符边界。
-func TruncateUTF8ByBytes(s string, maxBytes int, suffix string) string {
-	if maxBytes <= 0 || len(s) <= maxBytes {
-		return s
-	}
-	limit := maxBytes - len(suffix)
-	if limit <= 0 {
-		limit = maxBytes
-		suffix = ""
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + suffix
 }
 
 // ResolveMediaRefs 将本轮图片与文件附件按当前会话作用域解析为标准 pluginapi.MediaRef 列表。

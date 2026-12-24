@@ -30,7 +30,7 @@ func (m *icTestModel) Stream(ctx context.Context, history []llm.Message, onText 
 }
 
 func (m *icTestModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
-	m.systems = append(m.systems, opts.System)
+	m.systems = append(m.systems, llm.JoinSystemSegments(opts.System))
 	m.messages = append(m.messages, slices.Clone(history))
 	names := make([]string, 0, len(opts.Tools))
 	for _, td := range opts.Tools {
@@ -68,17 +68,25 @@ func TestHookOrderOnionPromptSubmitAndModelContext(t *testing.T) {
 		},
 		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
 			trace = append(trace, "model:20")
-			secs := append(slices.Clone(in.Sections), prompt.Section{
-				ID:       "custom-20",
-				Category: "custom",
-				Text:     "SECTION_20",
-				Files:    []prompt.SectionFile{{Path: "doc.md", Chars: 10}},
-			})
-			msgs := append(slices.Clone(in.Messages), llm.Message{
-				Role:    llm.RoleUser,
-				Content: []llm.Content{{Type: "text", Text: "TRANSIENT_ONLY"}},
-			})
-			return agent.ModelContextResult{Sections: secs, ReplacedSections: true, Messages: msgs, ReplacedMessages: true}, nil
+			if len(in.OwnSections) != 0 {
+				t.Errorf("inner hook should not see outer plugin sections, got %+v", in.OwnSections)
+			}
+			return agent.ModelContextResult{
+				Upsert: []agent.ContextContribution{
+					{
+						Key:      "custom-20",
+						Lifetime: agent.ContextLifetimeEpoch,
+						Category: "custom",
+						Text:     "SECTION_20",
+						Files:    []prompt.SectionFile{{Path: "doc.md", Chars: 10}},
+					},
+					{
+						Key:      "transient-step",
+						Lifetime: agent.ContextLifetimeStep,
+						Text:     "TRANSIENT_ONLY",
+					},
+				},
+			}, nil
 		},
 	})
 	reg.RegisterPluginHook("p.outer", agent.Hook{
@@ -88,10 +96,15 @@ func TestHookOrderOnionPromptSubmitAndModelContext(t *testing.T) {
 			trace = append(trace, "submit:10")
 			return agent.PromptSubmitResult{AppendContext: "ctx-10", OverrideCWD: overrideDir}, nil
 		},
-		TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
+		TransformModelContext: func(_ context.Context, _ agent.ModelContextInput) (agent.ModelContextResult, error) {
 			trace = append(trace, "model:10")
-			secs := append(slices.Clone(in.Sections), prompt.Section{ID: "custom-10", Text: "SECTION_10"})
-			return agent.ModelContextResult{Sections: secs, ReplacedSections: true}, nil
+			return agent.ModelContextResult{
+				Upsert: []agent.ContextContribution{{
+					Key:      "custom-10",
+					Lifetime: agent.ContextLifetimeEpoch,
+					Text:     "SECTION_10",
+				}},
+			}, nil
 		},
 	})
 
@@ -127,17 +140,29 @@ func TestHookOrderOnionPromptSubmitAndModelContext(t *testing.T) {
 		t.Fatalf("model messages missing injected/transient context: %q", joinedSent)
 	}
 
-	storedMsgs, err := store.Messages(ctx, summary.ID)
+	storedRecs, err := store.Records(ctx, summary.ID)
 	if err != nil {
-		t.Fatalf("store.Messages failed: %v", err)
+		t.Fatalf("store.Records failed: %v", err)
 	}
-	for _, m := range storedMsgs {
-		if strings.Contains(m.Text(), "TRANSIENT_ONLY") {
-			t.Fatalf("transient model.context message leaked into SQLite: %+v", storedMsgs)
+	var visibleMsgs []llm.Message
+	foundHiddenStepEvent := false
+	for _, r := range storedRecs {
+		if strings.Contains(r.Message.Text(), "TRANSIENT_ONLY") {
+			if r.Origin != "runtime_midturn" || !r.Message.Synthetic || !r.Message.MidTurn {
+				t.Fatalf("step model.context event must persist only as UI-hidden runtime_midturn, got %+v", r)
+			}
+			foundHiddenStepEvent = true
+			continue
+		}
+		if !r.Message.Synthetic {
+			visibleMsgs = append(visibleMsgs, r.Message)
 		}
 	}
-	if len(storedMsgs) != 2 || storedMsgs[0].Text() != "hello world" {
-		t.Fatalf("unexpected stored messages: %+v", storedMsgs)
+	if !foundHiddenStepEvent {
+		t.Fatalf("expected accepted step model.context event persisted as UI-hidden runtime_midturn, got %+v", storedRecs)
+	}
+	if len(visibleMsgs) != 2 || visibleMsgs[0].Text() != "hello world" || visibleMsgs[1].Role != llm.RoleAssistant {
+		t.Fatalf("unexpected visible stored messages: %+v", visibleMsgs)
 	}
 
 	reg.RegisterPluginHook("p.blocker", agent.Hook{
@@ -158,9 +183,9 @@ func TestHookOrderOnionPromptSubmitAndModelContext(t *testing.T) {
 	if res.Stop.Reason != session.StopReasonError || res.Stop.Error != "blocked-by-policy" {
 		t.Fatalf("unexpected stop after block: %+v", res.Stop)
 	}
-	afterBlocked, _ := store.Messages(ctx, summary.ID)
-	if len(afterBlocked) != 2 {
-		t.Fatalf("blocked prompt must not persist to SQLite, got %d messages", len(afterBlocked))
+	afterBlocked, _ := store.Records(ctx, summary.ID)
+	if len(afterBlocked) != len(storedRecs) {
+		t.Fatalf("blocked prompt must not persist to SQLite, got %d records (want %d)", len(afterBlocked), len(storedRecs))
 	}
 }
 
@@ -322,10 +347,8 @@ func TestModelContextAllowToolsMonotonicIntersectionAndAntiBypass(t *testing.T) 
 			TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
 				p1SawTools = slices.Clone(in.ToolNames)
 				// 尝试把被宿主过滤掉的 host_denied 放进 allowTools，必须被交集剔除。
-				return agent.ModelContextResult{
-					HasAllowTools: true,
-					AllowTools:    []string{"read", "edit", "host_denied"},
-				}, nil
+				allow := []string{"read", "edit", "host_denied"}
+				return agent.ModelContextResult{AllowTools: &allow}, nil
 			},
 		})
 		reg.RegisterPluginHook("p.narrow2", agent.Hook{
@@ -334,10 +357,8 @@ func TestModelContextAllowToolsMonotonicIntersectionAndAntiBypass(t *testing.T) 
 			TransformModelContext: func(_ context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
 				p2SawTools = slices.Clone(in.ToolNames)
 				// 尝试重新放回已被插件 1 剔除的 bash 以及宿主禁用的 host_denied，绝不可放宽。
-				return agent.ModelContextResult{
-					HasAllowTools: true,
-					AllowTools:    []string{"read", "bash", "host_denied"},
-				}, nil
+				allow := []string{"read", "bash", "host_denied"}
+				return agent.ModelContextResult{AllowTools: &allow}, nil
 			},
 		})
 		reg.RegisterPluginHook("p.spoof", agent.Hook{
@@ -439,7 +460,8 @@ func TestModelContextAllowToolsMonotonicIntersectionAndAntiBypass(t *testing.T) 
 					if len(in.ToolNames) != 2 {
 						t.Errorf("frozen fast path must pass settled toolNames, got %v", in.ToolNames)
 					}
-					return agent.ModelContextResult{HasAllowTools: true, AllowTools: []string{}}, nil
+					empty := []string{}
+					return agent.ModelContextResult{AllowTools: &empty}, nil
 				}
 				return agent.ModelContextResult{}, nil
 			},
@@ -460,7 +482,7 @@ func TestModelContextAllowToolsMonotonicIntersectionAndAntiBypass(t *testing.T) 
 		k.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
 		model := &icTestModel{
 			replies: []llm.Message{
-				// Step 0 (turnStart): 正常调用 read，写入 FrozenPrompt 基线。
+				// Step 0 (turnStart): 正常调用 read，建立完整工具集基线。
 				{
 					Role: llm.RoleAssistant,
 					Content: []llm.Content{{
@@ -524,17 +546,9 @@ func TestModelContextAllowToolsMonotonicIntersectionAndAntiBypass(t *testing.T) 
 			t.Fatalf("step 2 must recover full toolset without cross-step leak: res=%+v readRuns=%d", step2Res, readRuns)
 		}
 
-		// 验证持久化 FrozenPrompt 未被 Step 1 的空集裁剪污染。
-		rec, err := store.Context(ctx, summary.ID)
-		if err != nil {
+		// Step 2 恢复后，当前上下文记录不残留任何已退役的静态快照且工具基线未受污染。
+		if _, err := store.Context(ctx, summary.ID); err != nil {
 			t.Fatal(err)
-		}
-		var fp prompt.FrozenPrompt
-		if err := json.Unmarshal(rec.Prompt, &fp); err != nil {
-			t.Fatalf("unmarshal FrozenPrompt: %v", err)
-		}
-		if len(fp.Tools) != 2 {
-			t.Fatalf("FrozenPrompt.Tools must remain unmutated (2 tools), got %+v", fp.Tools)
 		}
 	})
 
@@ -551,7 +565,8 @@ func TestModelContextAllowToolsMonotonicIntersectionAndAntiBypass(t *testing.T) 
 				if len(in.ToolNames) != 2 {
 					t.Errorf("prepareSimpleStepContext must populate ToolNames, got %v", in.ToolNames)
 				}
-				return agent.ModelContextResult{HasAllowTools: true, AllowTools: []string{"read"}}, nil
+				allow := []string{"read"}
+				return agent.ModelContextResult{AllowTools: &allow}, nil
 			},
 		})
 		k := agent.NewKernel(store, reg)
@@ -560,7 +575,7 @@ func TestModelContextAllowToolsMonotonicIntersectionAndAntiBypass(t *testing.T) 
 			SessionID: summary.ID,
 			Text:      "simple path",
 			Scope:     workspace.Scope{CWD: t.TempDir()},
-			Options:   llm.StreamOptions{System: "custom-system-prompt"},
+			Options:   llm.StreamOptions{System: llm.SingleSystemSegment("custom", "custom-system-prompt")},
 		}, agent.TurnCallbacks{}); err != nil {
 			t.Fatalf("RunTurn failed: %v", err)
 		}

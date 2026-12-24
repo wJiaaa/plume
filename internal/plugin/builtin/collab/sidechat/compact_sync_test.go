@@ -106,14 +106,14 @@ func TestHeavyParentSessionCompactSyncReadMainChatAndFetchErrorNotice(t *testing
 	if err != nil {
 		t.Fatalf("InterceptModelContext on >700 KiB parent failed: %v", err)
 	}
-	var patch modelContextPatch
-	if err := json.Unmarshal(ctxResp.Patch, &patch); err != nil {
+	patch, err := pluginapi.DecodeModelContextPatch(ctxResp.Patch)
+	if err != nil {
 		t.Fatalf("decode modelContextPatch failed: %v", err)
 	}
 	var deltaText string
-	for _, sec := range patch.AddSections {
-		if sec.ID == sectionDeltaID {
-			deltaText = sec.Text
+	for _, c := range patch.Upsert {
+		if c.Key == sectionDeltaID {
+			deltaText = c.Text
 		}
 	}
 	if !strings.Contains(deltaText, "latest-parent-summary-700k") || !strings.Contains(deltaText, "edited file-9.go") {
@@ -196,14 +196,14 @@ func TestHeavyParentSessionCompactSyncReadMainChatAndFetchErrorNotice(t *testing
 	if err != nil {
 		t.Fatalf("InterceptModelContext during fetch failure returned error: %v", err)
 	}
-	var errPatch modelContextPatch
-	if err := json.Unmarshal(errCtxResp.Patch, &errPatch); err != nil {
+	errPatch, err := pluginapi.DecodeModelContextPatch(errCtxResp.Patch)
+	if err != nil {
 		t.Fatalf("decode error patch failed: %v", err)
 	}
 	var errNotice string
-	for _, sec := range errPatch.AddSections {
-		if sec.ID == sectionDeltaID {
-			errNotice = sec.Text
+	for _, c := range errPatch.Upsert {
+		if c.Key == sectionDeltaID {
+			errNotice = c.Text
 		}
 	}
 	if !strings.Contains(errNotice, "db busy timeout") || !strings.Contains(errNotice, "read_main_chat") || !strings.Contains(errNotice, "<main-chat-delta>") {
@@ -221,12 +221,14 @@ func TestHeavyParentSessionCompactSyncReadMainChatAndFetchErrorNotice(t *testing
 	if err != nil {
 		t.Fatalf("InterceptModelContext after recovery failed: %v", err)
 	}
-	var recovPatch modelContextPatch
-	_ = json.Unmarshal(recovResp.Patch, &recovPatch)
+	recovPatch, err := pluginapi.DecodeModelContextPatch(recovResp.Patch)
+	if err != nil {
+		t.Fatalf("decode recov patch failed: %v", err)
+	}
 	var recovDelta string
-	for _, sec := range recovPatch.AddSections {
-		if sec.ID == sectionDeltaID {
-			recovDelta = sec.Text
+	for _, c := range recovPatch.Upsert {
+		if c.Key == sectionDeltaID {
+			recovDelta = c.Text
 		}
 	}
 	if !strings.Contains(recovDelta, "after-transient-failure-msg") {

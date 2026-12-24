@@ -28,6 +28,7 @@ type SessionSummary struct {
 	ID        string
 	Title     string
 	ParentID  string
+	Owner     string
 	Archived  bool
 	UpdatedAt int64
 }
@@ -108,8 +109,12 @@ func (h *sessionHandler) Write(context.Context, ParsedURL, string, Scope) error 
 	return ErrReadOnly
 }
 
-// List 枚举除当前会话外可跨会话只读查阅的顶层会话条目。
+// List 枚举除当前会话外可跨会话只读查阅的顶层会话条目，强制要求有效非隔离会话鉴权。
 func (h *sessionHandler) List(ctx context.Context, scope Scope) ([]Entry, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeSession, scope)
+	if err != nil {
+		return nil, err
+	}
 	if h.provider == nil {
 		return nil, nil
 	}
@@ -120,6 +125,10 @@ func (h *sessionHandler) List(ctx context.Context, scope Scope) ([]Entry, error)
 	filtered := make([]SessionSummary, 0, len(all))
 	for _, s := range all {
 		if s.ID == "" || s.Archived || s.ParentID != "" || s.ID == scope.SessionID {
+			continue
+		}
+		// 对称归属隔离：用户顶层会话（Owner==""）与各插件归属会话互不可见。
+		if !strings.EqualFold(strings.TrimSpace(s.Owner), strings.TrimSpace(scope.Owner)) {
 			continue
 		}
 		filtered = append(filtered, s)
@@ -147,8 +156,12 @@ func (h *sessionHandler) List(ctx context.Context, scope Scope) ([]Entry, error)
 	return out, nil
 }
 
-// Resolve 按 session://<id> 或 session://<id>/<n> 读取目标会话的全文或指定轮次转录。
+// Resolve 按 session://<id> 或 session://<id>/<n> 读取目标会话的全文或指定轮次转录，强制校验会话鉴权与隔离态。
 func (h *sessionHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Scope) (Resource, error) {
+	scope, err := authorizeHandlerSessionScope(ctx, SchemeSession, scope)
+	if err != nil {
+		return Resource{}, err
+	}
 	if h.provider == nil {
 		return Resource{}, ErrNotFound
 	}
@@ -156,8 +169,31 @@ func (h *sessionHandler) Resolve(ctx context.Context, parsed ParsedURL, scope Sc
 		return Resource{}, fmt.Errorf("%w: expected session://<id> or session://<id>/<n>", ErrInvalidURL)
 	}
 	targetID := parsed.Segments[0]
-	if scope.SessionID != "" && targetID == scope.SessionID {
+	if targetID == scope.SessionID {
 		return Resource{}, fmt.Errorf("%w: cannot read current session %s", ErrInvalidURL, targetID)
+	}
+	// fail-closed 目标鉴权：必须先在 ListSessions 权威清单中定位目标，
+	// 拦截被生产 listFn 隐藏的子会话/专属会话，并校验非归档、顶层且 Owner 对称一致。
+	all, err := h.provider.ListSessions(ctx)
+	if err != nil {
+		return Resource{}, err
+	}
+	var (
+		targetSummary SessionSummary
+		found         bool
+	)
+	for _, s := range all {
+		if s.ID == targetID {
+			targetSummary = s
+			found = true
+			break
+		}
+	}
+	if !found {
+		return Resource{}, fmt.Errorf("%w: session %s", ErrNotFound, targetID)
+	}
+	if targetSummary.Archived || targetSummary.ParentID != "" || !strings.EqualFold(strings.TrimSpace(targetSummary.Owner), strings.TrimSpace(scope.Owner)) {
+		return Resource{}, fmt.Errorf("%w: session %s is not accessible for caller scope", ErrUnauthorized, targetID)
 	}
 	rawMsgs, err := h.provider.LoadTranscript(ctx, targetID)
 	if err != nil {

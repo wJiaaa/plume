@@ -264,7 +264,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	}
 
 	// 验证运行中插话升格 TurnCause 为 CauseHuman（防提权但允许人类纠偏升格）。
-	h.app.RT.Collab.Causes().SetCause(parent.ID, delivery.TurnCause{By: delivery.CausePeer, SourceID: unrelated.ID})
+	h.app.RT.Collab.Causes().Begin(parent.ID, "turn-peer-steer", delivery.TurnCause{By: delivery.CausePeer, SourceID: unrelated.ID})
 	view.Cancel = func() {}
 	view.Queue = []session.QueueItem{{ID: "q-steer-1", Text: "请按人类新指令改用方案 B"}}
 	h.app.turns.PromoteQueueItemToSteer(view, "q-steer-1")
@@ -305,7 +305,7 @@ func TestCollabM2DeleteTreeAndArchiveCascade(t *testing.T) {
 			ID:              "plume.m2-lifecycle-probe",
 			Version:         "1.0.0",
 			DisplayName:     "M2 Probe",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Events:          []pluginapi.EventHook{pluginapi.EventSessionArchived, pluginapi.EventSessionDeleted},
@@ -685,9 +685,11 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 				Done:      true,
 				CreatedAt: now,
 				Peer: &session.RecordPeerMeta{
-					LetterID:      "let-ui-1",
-					FromSessionID: "sess-peer",
-					FromLabel:     "架构会话",
+					Letters: []session.RecordPeerLetter{{
+						LetterID:      "let-ui-1",
+						FromSessionID: "sess-peer",
+						FromLabel:     "架构会话",
+					}},
 				},
 			},
 			{
@@ -794,6 +796,126 @@ func (s *stubToolsSessionActions) SessionTitleByID(id string) string {
 		return s.titleByID(id)
 	}
 	return ""
+}
+
+func TestPeerLetterSkipsAutoTitleAndRendersRow(t *testing.T) {
+	now := time.Now()
+	batch := delivery.Batch{
+		SessionID: "sess-target",
+		Items: []delivery.ReadyItem{
+			{
+				Kind: delivery.ReadyLetter,
+				Letter: &delivery.PeerLetter{
+					ID:            "let-alpha",
+					FromSessionID: "sess-alpha",
+					FromLabel:     "前端联调",
+					ToSessionID:   "sess-target",
+					Text:          "请确认分页接口返回字段是否已同步为 cursor",
+					SentAt:        now,
+				},
+			},
+			{
+				Kind: delivery.ReadyLetter,
+				Letter: &delivery.PeerLetter{
+					ID:            "let-beta",
+					FromSessionID: "sess-beta",
+					FromLabel:     "架构评审",
+					ToSessionID:   "sess-target",
+					Text:          "权限边界已经收敛完成，可以继续合入主干",
+					SentAt:        now,
+				},
+			},
+		},
+	}
+	rec := batch.Record(false, now)
+	if rec.Peer == nil || len(rec.Peer.Letters) != 2 {
+		t.Fatalf("Batch.Record 必须保留全部 2 封来信元数据: %+v", rec.Peer)
+	}
+	peerText := rec.Message.Text()
+	if !delivery.IsAutomatedText(peerText) {
+		t.Fatalf("跨会话来信合成文本必须命中 delivery.IsAutomatedText: %q", peerText)
+	}
+
+	h := newHarness(t)
+	h.app.Models = []state.ComposerModel{{
+		Id:         "openai/gpt-5",
+		ProviderID: "openai",
+		ModelID:    "gpt-5",
+		Name:       "GPT-5",
+	}}
+	if mdl, _, _, _, ok := h.app.turns.ResolveAutoTitleTarget("", peerText, h.app.Models[0]); ok || mdl != nil {
+		t.Fatalf("跨会话来信合成正文不得触发首轮自动标题生成: ok=%v mdl=%v", ok, mdl)
+	}
+
+	var opened []string
+	a := &state.App{
+		RT:        h.app.RT,
+		CurrentID: "sess-target",
+		Sessions: []session.Summary{
+			{ID: "sess-target", Title: "目标会话", MessageCount: 1},
+			{ID: "sess-alpha", Title: "前端联调", MessageCount: 1},
+			{ID: "sess-beta", Title: "架构评审", MessageCount: 1},
+		},
+		Views: map[string]*state.SessionView{},
+	}
+	a.EnsurePanes()
+	a.Composer.Panes.Primary.SessionID = "sess-target"
+	a.Composer.Panes.Primary.StageW = 760
+	trHost := &chattranscript.Host{
+		OpenSession: func(sid string) { opened = append(opened, sid) },
+	}
+	sv := &state.SessionView{
+		Id:            "sess-target",
+		GroupExpanded: map[string]bool{},
+		Messages: []*state.ChatMessage{
+			{
+				Id:        1,
+				Seq:       0,
+				Mine:      true,
+				Text:      peerText,
+				Peer:      rec.Peer,
+				Origin:    rec.Origin,
+				Done:      true,
+				CreatedAt: now,
+			},
+		},
+	}
+	a.Views["sess-target"] = sv
+
+	tester := ui.NewTester(func() {
+		ui.Dynamic(func() {
+			a.Signals.Watch(kit.DomainChat)
+			ui.Column().Key("peer-multi-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				chattranscript.BuildTranscriptFor(a, trHost, sv, a.Composer.Panes.Primary)
+			})
+		})
+	}, 820, 640)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	for _, want := range []string{"来自 前端联调", "来自 架构评审"} {
+		if !tester.HasText(want) {
+			t.Fatalf("多封来信批次必须逐封渲染折叠行 %q，实际=%q", want, tester.Texts())
+		}
+	}
+	if tester.HasText(delivery.PeerLetterLead) {
+		t.Fatalf("渲染来信行时不应向用户裸露内部安全抬头 PeerLetterLead: %q", tester.Texts())
+	}
+
+	if err := tester.Click("来自 架构评审"); err != nil {
+		t.Fatalf("点击展开第二封来信行失败: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("权限边界已经收敛完成，可以继续合入主干") {
+		t.Fatalf("展开第二封来信后应显示对应纯净正文，实际=%q", tester.Texts())
+	}
+	if err := tester.Click("前往来源会话"); err != nil {
+		t.Fatalf("点击来信跳回来源按钮失败: %v", err)
+	}
+	tester.Frame()
+	if !slices.Contains(opened, "sess-alpha") && !slices.Contains(opened, "sess-beta") {
+		t.Fatalf("点击跳回按钮应打开对应来源会话，实际=%v", opened)
+	}
 }
 func (*stubToolsSessionActions) ReloadSessions()    {}
 func (*stubToolsSessionActions) DiscardDraft() bool { return false }

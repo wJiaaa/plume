@@ -6,18 +6,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	chatcomposer "plume/internal/app/chat/composer"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost"
+	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace"
 )
 
 // SendToSession 在 UI 主线程按指定投递模式向目标会话发送结构化文本消息；
@@ -158,4 +162,57 @@ func (t *Controller) MakeSyncOpenPanelsWithBarrier(
 		}
 		turnhost.OnWorkspaceOrSessionChanged(a, a.CurrentID, cwd)
 	}
+}
+
+func collectTurnAllowedPaths(scope *workspace.Scope, view *state.SessionView, fileRefs []llm.FileAttachment) {
+	allowedSet := map[string]bool{}
+	addAllowed := func(p string) {
+		c := filepath.Clean(p)
+		if c != "" && c != "." && !allowedSet[c] {
+			allowedSet[c] = true
+			scope.AllowedPaths = append(scope.AllowedPaths, c)
+		}
+	}
+	for _, ref := range fileRefs {
+		if ref.Path != "" {
+			addAllowed(ref.Path)
+		}
+	}
+	if view == nil {
+		return
+	}
+	for _, m := range view.Messages {
+		for _, ref := range m.FileRefs {
+			if ref.Path != "" {
+				addAllowed(ref.Path)
+			}
+		}
+	}
+}
+
+// ScheduleIdleCompactionForView 在本轮正常结束且队列为空时，检查上下文水位并调度热缓存空闲 L1 自动分叉压缩。
+func (t *Controller) ScheduleIdleCompactionForView(view *state.SessionView) {
+	a := t.App
+	if view == nil || view.Id == "" || view.Disposed || view.Cancel != nil || view.Compacting || len(view.Queue) > 0 || len(view.Messages) <= 6 || a.RT == nil || a.RT.Agent == nil {
+		return
+	}
+	mdl, ok := a.ModelForSession(view.Id)
+	if !ok || !mdl.EngineMeta().SupportsIdleCompaction() {
+		return
+	}
+	used := 0
+	if info, ok := chatcomposer.ContextUsageForSession(a, t.ChatComposer, view.Id); ok {
+		used = info.UsedTokens
+	} else if view.ContextEstimate != nil {
+		e := view.ContextEstimate
+		used = e.SystemPrompt + e.Conventions + e.Memory + e.Tools + e.MCPTools + e.Subagents + e.Plugins + e.Skills + e.Messages
+	}
+	pricing := sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, mdl)
+	if !turnhost.ShouldScheduleIdleCompaction(mdl.ContextTokens, used, pricing) {
+		return
+	}
+	turnhost.ScheduleIdleCompaction(turnhost.IdleCompactDeps{
+		App: a, View: view, Agent: a.RT.Agent, RunCompact: t.buildCompactFunc(view.Id, mdl),
+		WindowTokens: mdl.ContextTokens, UsedTokens: used, Pricing: pricing, Update: a.RT.DispatchFn(),
+	})
 }

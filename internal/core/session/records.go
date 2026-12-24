@@ -15,23 +15,34 @@ import (
 // storedRecordBody 将 llm.Message 与可选协作扩展元数据拍平写入 records.body，确保与既有 JSON 100% 兼容。
 type storedRecordBody struct {
 	llm.Message
-	ClientID   string              `json:"clientId,omitempty"`
-	Origin     string              `json:"origin,omitempty"`
-	FromPlugin string              `json:"fromPlugin,omitempty"`
-	AnsweredBy string              `json:"answeredBy,omitempty"`
-	Delivery   *RecordDeliveryMeta `json:"delivery,omitempty"`
-	Peer       *RecordPeerMeta     `json:"peer,omitempty"`
+	ClientID        string                 `json:"clientId,omitempty"`
+	Origin          string                 `json:"origin,omitempty"`
+	FromPlugin      string                 `json:"fromPlugin,omitempty"`
+	AnsweredBy      string                 `json:"answeredBy,omitempty"`
+	Delivery        *RecordDeliveryMeta    `json:"delivery,omitempty"`
+	Peer            *RecordPeerMeta        `json:"peer,omitempty"`
+	TurnContext     *RecordTurnContext     `json:"turnContext,omitempty"`
+	InteractionCard *RecordInteractionCard `json:"interactionCard,omitempty"`
+	OutcomeReply    *RecordOutcomeReply    `json:"outcomeReply,omitempty"`
 }
 
 func marshalRecordBody(rec Record) ([]byte, error) {
+	var tc *RecordTurnContext
+	if !rec.TurnContext.IsEmpty() {
+		cp := *rec.TurnContext
+		tc = &cp
+	}
 	return json.Marshal(storedRecordBody{
-		Message:    rec.Message,
-		ClientID:   rec.ClientID,
-		Origin:     rec.Origin,
-		FromPlugin: rec.FromPlugin,
-		AnsweredBy: rec.AnsweredBy,
-		Delivery:   rec.Delivery,
-		Peer:       rec.Peer,
+		Message:         rec.Message,
+		ClientID:        rec.ClientID,
+		Origin:          rec.Origin,
+		FromPlugin:      rec.FromPlugin,
+		AnsweredBy:      rec.AnsweredBy,
+		Delivery:        rec.Delivery,
+		Peer:            rec.Peer,
+		TurnContext:     tc,
+		InteractionCard: rec.InteractionCard,
+		OutcomeReply:    rec.OutcomeReply,
 	})
 }
 
@@ -66,14 +77,17 @@ func decodeRecordRows(values [][]any) []Record {
 			normalizeHistoricalRecordToolNames(&stored.Message)
 		}
 		records = append(records, Record{
-			Seq:        row.Int(0),
-			ClientID:   stored.ClientID,
-			Message:    stored.Message,
-			Origin:     stored.Origin,
-			FromPlugin: stored.FromPlugin,
-			AnsweredBy: stored.AnsweredBy,
-			Delivery:   stored.Delivery,
-			Peer:       stored.Peer,
+			Seq:             row.Int(0),
+			ClientID:        stored.ClientID,
+			Message:         stored.Message,
+			Origin:          stored.Origin,
+			FromPlugin:      stored.FromPlugin,
+			AnsweredBy:      stored.AnsweredBy,
+			Delivery:        stored.Delivery,
+			Peer:            stored.Peer,
+			TurnContext:     stored.TurnContext,
+			InteractionCard: stored.InteractionCard,
+			OutcomeReply:    stored.OutcomeReply,
 		})
 	}
 	return records
@@ -276,10 +290,46 @@ func (s *Store) UpdateRecord(ctx context.Context, sessionID string, seq int, mes
 					rec.AnsweredBy = prev.AnsweredBy
 					rec.Delivery = prev.Delivery
 					rec.Peer = prev.Peer
+					rec.TurnContext = prev.TurnContext
 				}
 			}
 		}
 		return updateRecordEntryOn(ctx, rw, sessionID, rec)
+	})
+}
+
+// SetRecordTurnContext 原位绑定或清空指定消息记录的宿主轮次上下文快照，不改动用户消息正文与协作元数据。
+func (s *Store) SetRecordTurnContext(ctx context.Context, sessionID string, seq int, tc *RecordTurnContext) error {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" || seq < 0 {
+		return nil
+	}
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		rows, err := rw.Query(ctx, "SELECT body FROM records WHERE session_id = ? AND seq = ?", sessionID, seq)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrReadMessages(sessionID, err.Error()), err)
+		}
+		if len(rows.Values) == 0 {
+			return nil
+		}
+		raw := sqlitedb.RowOf(rows.Values[0]).String(0)
+		var prev storedRecordBody
+		if err := json.Unmarshal([]byte(raw), &prev); err != nil {
+			return err
+		}
+		if tc.IsEmpty() {
+			prev.TurnContext = nil
+		} else {
+			cp := *tc
+			prev.TurnContext = &cp
+		}
+		body, err := json.Marshal(prev)
+		if err != nil {
+			return err
+		}
+		if _, err := rw.Execute(ctx, "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?", string(body), sessionID, seq); err != nil {
+			return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, seq, err.Error()), err)
+		}
+		return nil
 	})
 }
 

@@ -270,6 +270,9 @@ func (s *subagentsService) handleYieldTool(ctx context.Context, run pluginsdk.To
 	}
 
 	role := active.Role
+	if !role.HasOutputSchema() && !active.Salvage {
+		return errorToolResult(fmt.Sprintf("tool %q is only enabled for structured-output or checkpoint-salvage subagents", ToolYield)), nil
+	}
 	schema := role.OutputSchema
 	if active.Salvage && !role.HasOutputSchema() {
 		schema = HandoffSchemaJSON

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -415,7 +416,7 @@ func TestModelContextInterceptDeltaRewindAndParentChanges(t *testing.T) {
 		}),
 	)...)
 
-	// 1. 侧聊子会话首次拦截：注入 identity 与 <main-chat-delta> 并落盘阅读水位。
+	// 1. 侧聊子会话首次拦截：注入 identity 与 <main-chat-delta>，待 step.end 确认送达后再落盘阅读水位。
 	resp1, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
@@ -424,18 +425,28 @@ func TestModelContextInterceptDeltaRewindAndParentChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Intercept(side-1 #1) failed: %v", err)
 	}
-	var patch1 modelContextPatch
-	if err := json.Unmarshal(resp1.Patch, &patch1); err != nil {
+	patch1, err := pluginapi.DecodeModelContextPatch(resp1.Patch)
+	if err != nil {
 		t.Fatalf("decode patch1 failed: %v", err)
 	}
-	if len(patch1.AddSections) != 2 || !strings.Contains(patch1.AddSections[1].Text, "First assistant answer") {
-		t.Fatalf("expected identity + delta sections, got %+v", patch1.AddSections)
+	if len(patch1.Upsert) != 1 || patch1.Upsert[0].Key != sectionDeltaID || !strings.Contains(patch1.Upsert[0].Text, "First assistant answer") {
+		t.Fatalf("expected only delta contribution (role duty comes from S1 RoleDecl), got %+v", patch1.Upsert)
+	}
+	if _, hasMarks := h.StoreValue(kvKeyMarks); hasMarks {
+		t.Fatal("read watermark must wait for delivery confirmation before persisting to KV")
+	}
+	if _, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptStepEnd,
+		Phase:     pluginapi.PhaseAfter,
+		SessionID: "side-1",
+	}); err != nil {
+		t.Fatalf("InterceptStepEnd(side-1 #1) failed: %v", err)
 	}
 	if _, hasMarks := h.StoreValue(kvKeyMarks); !hasMarks {
-		t.Fatal("expected read watermark persisted to KV")
+		t.Fatal("expected read watermark persisted to KV after step.end confirmation")
 	}
 
-	// 2. 父会话无新消息时，二次拦截不重复注入 delta。
+	// 2. 父会话无新消息时，已确认后的二次拦截不重复注入 delta。
 	resp2, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
@@ -444,10 +455,12 @@ func TestModelContextInterceptDeltaRewindAndParentChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Intercept(side-1 #2) failed: %v", err)
 	}
-	var patch2 modelContextPatch
-	_ = json.Unmarshal(resp2.Patch, &patch2)
-	if len(patch2.AddSections) != 1 || patch2.AddSections[0].ID != sectionIdentityID {
-		t.Fatalf("expected only identity section when parent unchanged, got %+v", patch2.AddSections)
+	patch2, err := pluginapi.DecodeModelContextPatch(resp2.Patch)
+	if err != nil {
+		t.Fatalf("decode patch2 failed: %v", err)
+	}
+	if len(patch2.Upsert) != 0 || !slices.Contains(patch2.Remove, sectionDeltaID) {
+		t.Fatalf("expected no upsert and delta removal when parent unchanged, got %+v", patch2)
 	}
 
 	// 3. 父会话截断回退后，自动重算并标注 reverted。
@@ -464,13 +477,15 @@ func TestModelContextInterceptDeltaRewindAndParentChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Intercept(side-1 #3) failed: %v", err)
 	}
-	var patch3 modelContextPatch
-	_ = json.Unmarshal(resp3.Patch, &patch3)
-	if len(patch3.AddSections) != 2 || !strings.Contains(patch3.AddSections[1].Text, "reverted or edited") {
-		t.Fatalf("expected rewound delta section, got %+v", patch3.AddSections)
+	patch3, err := pluginapi.DecodeModelContextPatch(resp3.Patch)
+	if err != nil {
+		t.Fatalf("decode patch3 failed: %v", err)
+	}
+	if len(patch3.Upsert) != 1 || patch3.Upsert[0].Key != sectionDeltaID || !strings.Contains(patch3.Upsert[0].Text, "reverted or edited") {
+		t.Fatalf("expected rewound delta contribution, got %+v", patch3.Upsert)
 	}
 
-	// 4. 主会话拦截：检测到侧聊净文件改动并注入一次 <side-chat-changes>，再次无变化不重复注入。
+	// 4. 主会话拦截：检测到侧聊净文件改动并注入 <side-chat-changes>，确认送达后再次无变化不重复注入。
 	pResp1, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptModelContext,
 		Phase:     pluginapi.PhaseBefore,
@@ -479,10 +494,19 @@ func TestModelContextInterceptDeltaRewindAndParentChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Intercept(parent-1 #1) failed: %v", err)
 	}
-	var pPatch1 modelContextPatch
-	_ = json.Unmarshal(pResp1.Patch, &pPatch1)
-	if len(pPatch1.AddSections) != 1 || !strings.Contains(pPatch1.AddSections[0].Text, "pkg/api.go") {
-		t.Fatalf("expected <side-chat-changes> with pkg/api.go, got %+v", pPatch1.AddSections)
+	pPatch1, err := pluginapi.DecodeModelContextPatch(pResp1.Patch)
+	if err != nil {
+		t.Fatalf("decode pPatch1 failed: %v", err)
+	}
+	if len(pPatch1.Upsert) != 1 || !strings.Contains(pPatch1.Upsert[0].Text, "pkg/api.go") {
+		t.Fatalf("expected <side-chat-changes> with pkg/api.go, got %+v", pPatch1.Upsert)
+	}
+	if _, err := h.Intercept(pluginapi.HookInterceptRequest{
+		Hook:      pluginapi.InterceptStepEnd,
+		Phase:     pluginapi.PhaseAfter,
+		SessionID: "parent-1",
+	}); err != nil {
+		t.Fatalf("InterceptStepEnd(parent-1 #1) failed: %v", err)
 	}
 
 	pResp2, err := h.Intercept(pluginapi.HookInterceptRequest{

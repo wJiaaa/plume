@@ -28,6 +28,7 @@ type QueueItem struct {
 	ChildID                string               `json:"childId,omitempty"`
 	FromPlugin             string               `json:"fromPlugin,omitempty"`
 	Delivery               *RecordDeliveryMeta  `json:"delivery,omitempty"`
+	OutcomeReply           *RecordOutcomeReply  `json:"outcomeReply,omitempty"`
 	Attachments            []llm.Content        `json:"attachments,omitempty"`
 	FileRefs               []llm.FileAttachment `json:"fileRefs,omitempty"`
 	CreatedAt              int64                `json:"createdAt"`

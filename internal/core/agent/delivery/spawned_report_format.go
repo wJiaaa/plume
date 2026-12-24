@@ -1,10 +1,14 @@
-// spawned_report_format.go 提供对齐 Electron spawned-reports.ts 的独立会话汇报格式化、截断省略号与抬头/尾注引导。
+// spawned_report_format.go 提供独立会话汇报格式化、截断省略号、统一尾注（含禁干涉等待中兄弟指令）与结构化投递元数据构造。
 package delivery
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/resources"
 )
 
 // SpawnedReportHead 是同批独立会话回报的统一抬头（对齐 Electron REPORT_HEAD）。
@@ -18,6 +22,16 @@ const SpawnedReportTailLead = "如果用户交代的事里有一步因为这些�
 
 // SpawnedReportTailEnd 是汇报结尾防自开新会话约束（对齐 Electron reportTail）。
 const SpawnedReportTailEnd = "不要开用户没要的新会话。"
+
+// FormatReport 截取正文前 ReportMaxChars（400）个 Unicode 字符、经边界编码中和伪造保留标签并包入 <session-report>。
+func FormatReport(title, body string) string {
+	cleanTitle := sanitizeReportAttr(title)
+	cleanBody := resources.EscapeBoundaryText(truncateRunes(strings.TrimSpace(body), ReportMaxChars))
+	if cleanTitle != "" {
+		return fmt.Sprintf("<session-report title=%q>\n%s\n</session-report>", cleanTitle, cleanBody)
+	}
+	return fmt.Sprintf("<session-report>\n%s\n</session-report>", cleanBody)
+}
 
 // NormalizeSpawnedStatus 将派生会话结束状态收敛为 "done" 或 "failed"。
 func NormalizeSpawnedStatus(status string) string {
@@ -61,11 +75,13 @@ func FormatSpawnedReport(item SpawnedReportItem) string {
 	body := ExcerptRunes(item.Body, ReportMaxChars)
 	if body == "" {
 		body = SpawnedReportEmptyBody
+	} else {
+		body = resources.EscapeBoundaryText(body)
 	}
 	return fmt.Sprintf("<session-report%s>\n%s\n</session-report>", attrs.String(), body)
 }
 
-// FormatReportTail 按 Electron reportTail 生成回报结尾引导与仍在等用户的兄弟会话点名。
+// FormatReportTail 生成汇报结尾唯一权威引导，并在存在等待人工审批的兄弟会话时附带禁干涉（不停止、不发信、不改设置、不代做）指令。
 func FormatReportTail(waitingLabels []string) string {
 	seen := make(map[string]bool, len(waitingLabels))
 	clean := make([]string, 0, len(waitingLabels))
@@ -86,12 +102,45 @@ func FormatReportTail(waitingLabels []string) string {
 	return strings.Join(steps, "\n")
 }
 
+func waitingLabelsFromStatus(st SiblingWaitStatus) []string {
+	if len(st.WaitingApproval) == 0 {
+		return nil
+	}
+	labels := make([]string, 0, len(st.WaitingApproval))
+	for _, sib := range st.WaitingApproval {
+		labels = append(labels, formatSiblingWaitingLabel(sib))
+	}
+	return labels
+}
+
+func formatSiblingWaitingLabel(sib SiblingInfo) string {
+	lbl := cmp.Or(strings.TrimSpace(sib.Label), strings.TrimSpace(sib.SessionID))
+	if sid := strings.TrimSpace(sib.SessionID); sid != "" && !strings.Contains(lbl, sid) {
+		return fmt.Sprintf("%s（%s）", lbl, sid)
+	}
+	return lbl
+}
+
 func escapeReportAttr(value string) string {
 	r := strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;", ">", "&gt;")
 	return r.Replace(value)
 }
 
-func spawnedDeliverySummary(items []ReadyItem) (DeliverySummary, bool) {
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 || s == "" {
+		return ""
+	}
+	if runes := []rune(s); len(runes) > maxRunes {
+		return string(runes[:maxRunes])
+	}
+	return s
+}
+
+func sanitizeReportAttr(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func spawnedDeliveryMeta(items []ReadyItem) *session.RecordDeliveryMeta {
 	var spawned []SpawnedReportItem
 	for _, it := range items {
 		if it.Kind == ReadySpawned && it.Spawned != nil {
@@ -99,7 +148,7 @@ func spawnedDeliverySummary(items []ReadyItem) (DeliverySummary, bool) {
 		}
 	}
 	if len(spawned) == 0 {
-		return DeliverySummary{}, false
+		return nil
 	}
 	first := spawned[0]
 	overallStatus := NormalizeSpawnedStatus(first.Status)
@@ -126,25 +175,22 @@ func spawnedDeliverySummary(items []ReadyItem) (DeliverySummary, bool) {
 		})
 	}
 	details, _ := json.Marshal(map[string]any{"reports": entries})
-	return DeliverySummary{
+	return &session.RecordDeliveryMeta{
 		Kind:          "spawned_report",
 		SourceSession: first.SpawnedID,
 		Status:        overallStatus,
 		Summary:       first.Title,
 		Details:       details,
-	}, true
+	}
 }
 
-func formatSpawnedBatchSection(blocks, waitingLabels, legacyTails []string) string {
+func formatSpawnedBatchSection(blocks, waitingLabels []string) string {
 	if len(blocks) == 0 {
 		return ""
 	}
-	parts := make([]string, 0, len(blocks)+len(legacyTails)+2)
+	parts := make([]string, 0, len(blocks)+2)
 	parts = append(parts, SpawnedReportHead)
 	parts = append(parts, blocks...)
-	if len(waitingLabels) == 0 && len(legacyTails) > 0 {
-		parts = append(parts, legacyTails...)
-	}
 	parts = append(parts, FormatReportTail(waitingLabels))
 	return strings.Join(parts, "\n")
 }

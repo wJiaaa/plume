@@ -256,7 +256,7 @@ func (e *DefaultHarnessEngine) RunOneshotText(ctx context.Context, sessionID, _,
 	if rich, ok := e.model.(agent.RichModel); ok {
 		noRetry := llm.NoRetryPolicy()
 		reply, err = rich.StreamWithOptions(ctx, msgs, llm.StreamOptions{
-			System:    systemPrompt,
+			System:    llm.SingleSystemSegment("oneshot", systemPrompt),
 			Thinking:  llm.ThinkingOff,
 			Retry:     &noRetry,
 			SessionID: strings.TrimSpace(sessionID),

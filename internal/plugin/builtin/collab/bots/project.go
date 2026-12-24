@@ -1,6 +1,6 @@
 // project.go 管群的工作项目列表与成员在各项目里的会话：成员先只有拍档自己目录里的会话，第一次在某个项目里干活时
-// 才在项目目录里开一个，像私聊一样读写文件、跑命令。项目里读不到拍档目录的 PLUME.md 和技能，身份、指令、记忆与
-// 启用的技能清单改由系统提示带上，变了就在下一轮输入里补最新的。这次在哪干活由 Group.place 定。
+// 才在项目目录里开一个，像私聊一样读写文件、跑命令。拍档身份、指令、私人记忆与技能清单统一经 model.context 按会话
+// 实时注入，不再在开会话时写 SystemPromptAppend 或在群消息里重复拼接 brief。这次在哪干活由 Group.place 定。
 //
 // 同一个项目目录同时只让一位拍档直接改：别的拍档正占着时，后来的这位在自己的工作树（git worktree）里干，干完由群主
 // 接一条合回任务，等项目目录空出来后在那里把分支合回去，有冲突在群里说明。
@@ -8,8 +8,6 @@ package bots
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -46,8 +44,6 @@ type MemberSession struct {
 	Worktree string `json:"worktree,omitempty"`
 	// Seen 与 GroupMember.Seen 同义，按会话各记各的。
 	Seen int64 `json:"seen,omitempty"`
-	// Brief 是会话手里拍档身份、记忆与技能清单的指纹：对不上就在下一轮输入里补上最新的。
-	Brief string `json:"brief,omitempty"`
 }
 
 // cleanProjectDir 校验并规整项目目录：必须是已存在的绝对路径目录。
@@ -146,8 +142,8 @@ func (m GroupMember) owns(sessionID string) bool {
 	return sessionID != "" && slices.Contains(m.sessionIDs(), sessionID)
 }
 
-// markSeat 在输入送达后记下这个会话看到的进度，以及它拿到的身份指纹（brief 为空表示这次没补）。
-func (m *GroupMember) markSeat(sessionID string, seen int64, brief string) {
+// markSeat 在输入送达后记下这个会话看到的进度。
+func (m *GroupMember) markSeat(sessionID string, seen int64) {
 	if m.SessionID == sessionID {
 		m.Seen = max(m.Seen, seen)
 		return
@@ -155,9 +151,6 @@ func (m *GroupMember) markSeat(sessionID string, seen int64, brief string) {
 	for i := range m.Sessions {
 		if s := &m.Sessions[i]; s.SessionID == sessionID {
 			s.Seen = max(s.Seen, seen)
-			if brief != "" {
-				s.Brief = brief
-			}
 		}
 	}
 }
@@ -219,19 +212,16 @@ func seatPermission(b Bot) string {
 	return b.Permission
 }
 
-// openSeat 在项目里给成员开会话：工作目录是项目目录，带上 Plume 项目与拍档的身份说明（含技能清单），开好后记进群记录；
+// openSeat 在项目里给成员开会话：工作目录是项目目录，绑定声明式 RoleGroupMemberID 角色，开好后记进群记录；
+// 拍档身份、私人记忆与技能清单统一由 model.context 按会话注入，不在启动时塞入 SystemPromptAppend；
 // 成员这时已被移出群时归档刚开的会话。
 func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group, b Bot, dir string, isolate bool) (MemberSession, error) {
-	brief, err := p.currentBrief(ctx, host, b)
-	if err != nil {
-		return MemberSession{}, err
-	}
 	pr, _ := g.project(dir)
 	// 拍档自己设的权限写在它目录的配置里，到了项目目录就管不着，所以开项目会话时把档位交给宿主，由宿主和全局权限取更严的；
 	// 之后每轮开轮时再带上拍档当时的档位（见 executeJob），拍档改了设置下一轮就跟上。
 	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
-		CWD: pr.Dir, ProjectID: pr.ID, Owner: SessionOwnerID, Title: b.Name + " · " + g.Name + " · " + pr.Name,
-		Model: b.Model, ToolDenylist: []string{learnToolName}, SystemPromptAppend: brief,
+		CWD: pr.Dir, ProjectID: pr.ID, Owner: SessionOwnerID, Role: RoleGroupMemberID, Title: b.Name + " · " + g.Name + " · " + pr.Name,
+		Model: b.Model, ToolDenylist: []string{learnToolName},
 		UseWorktree: isolate, RunWorktreeInit: isolate, PermissionMode: seatPermission(b), ApprovalScope: groupApprovalScope(g.ID),
 	})
 	sid := strings.TrimSpace(res.SessionID)
@@ -241,7 +231,7 @@ func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group
 	if err != nil {
 		return MemberSession{}, err
 	}
-	seat := MemberSession{Dir: pr.Dir, SessionID: sid, Worktree: strings.TrimSpace(res.WorktreeBranch), Brief: briefSum(brief)}
+	seat := MemberSession{Dir: pr.Dir, SessionID: sid, Worktree: strings.TrimSpace(res.WorktreeBranch)}
 	_, err = p.mutateGroup(ctx, host, g.ID, func(g *Group) error {
 		for i := range g.Members {
 			if g.Members[i].BotID == b.ID {
@@ -341,26 +331,11 @@ func (p *botsPlugin) pumpWaiting(dir, except string) {
 // isMemberGone 判断开会话失败是不是因为成员已被移出群。
 func isMemberGone(err error) bool { return errors.Is(err, errMemberGone) }
 
-// writeHomeFor 重写拍档目录并返回它，成员在自己目录里的会话靠那里的 PLUME.md 认出自己。
-func (p *botsPlugin) writeHomeFor(ctx context.Context, host *pluginsdk.Host, b Bot) (string, error) {
+// writeHomeFor 确保拍档目录与 .plume/config.json 就绪并返回目录路径；拍档身份与记忆由 RoleDecl 与 model.context 注入。
+func (p *botsPlugin) writeHomeFor(_ context.Context, _ *pluginsdk.Host, b Bot) (string, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
-	memory, err := p.loadMemory(ctx, host, b.ID)
-	if err != nil {
-		return "", err
-	}
-	return writeHome(p.homeRoot, b, memory, host.Locale())
-}
-
-// currentBrief 读出拍档此刻在项目会话里用的身份说明，开会话时放进系统提示，之后用来判断会话手里的是否已经过时。
-func (p *botsPlugin) currentBrief(ctx context.Context, host *pluginsdk.Host, b Bot) (string, error) {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
-	memory, err := p.loadMemory(ctx, host, b.ID)
-	if err != nil {
-		return "", err
-	}
-	return renderBrief(b, memory, host.Locale()) + skillIndex(p.homeRoot, b.ID, host.Locale()), nil
+	return writeHome(p.homeRoot, b)
 }
 
 // skillIndex 列出拍档启用的技能：名字、描述与 SKILL.md 的绝对路径；没有启用的技能或读不到目录时返回空串。
@@ -390,13 +365,4 @@ func skillIndex(root, botID, locale string) string {
 		return "\n## Your skills\n\nYou are working in the project directory, so your own skills are not loaded automatically. Read a skill's SKILL.md before using it:\n\n" + sb.String()
 	}
 	return "\n## 你的技能\n\n你在项目目录里干活，自己的技能不会自动加载。用到哪个，先读它的 SKILL.md：\n\n" + sb.String()
-}
-
-// briefSum 是身份说明的短指纹，存在会话记录里，比对时不必保存全文。
-func briefSum(brief string) string {
-	if brief == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(brief))
-	return hex.EncodeToString(sum[:8])
 }

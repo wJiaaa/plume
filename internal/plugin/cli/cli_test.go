@@ -163,7 +163,7 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 		t.Fatalf("init 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
 	parsedManifest := mustParseManifestFile(t, filepath.Join(plugDir, "manifest.json"))
-	wantInitAPI := pluginapi.V2_12Range
+	wantInitAPI := pluginapi.V2_13Range
 	if parsedManifest.ManifestVersion != pluginapi.ManifestVersion ||
 		parsedManifest.API != wantInitAPI ||
 		parsedManifest.Runtime != pluginapi.RuntimeNativeBin ||
@@ -174,7 +174,7 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"pluginsdk.New", "pluginapi.V2_12Range", `srv.Tool("ping"`, "pluginsdk.ToolRun"} {
+	for _, want := range []string{"pluginsdk.New", "pluginapi.V2_13Range", `srv.Tool("ping"`, "pluginsdk.ToolRun"} {
 		if !strings.Contains(string(mainSrc), want) {
 			t.Fatalf("init 生成的 main.go 缺少符号 %q", want)
 		}
@@ -419,7 +419,7 @@ func TestCheckTSXStaticSecurityPrecheck(t *testing.T) {
 			ID:              "com.example.tsxcheck",
 			Version:         "1.0.0",
 			DisplayName:     "TSX Check",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Artifacts: map[string]pluginapi.Artifact{
 				trust.CurrentPlatform(): {Path: binRel, SHA256: bytesSHA256(binBytes), Size: int64(len(binBytes))},
@@ -508,7 +508,7 @@ func TestCheckSignedMarketSinglePlatformInstallDir(t *testing.T) {
 			ID:              "com.example.marketpkg",
 			Version:         "1.0.0",
 			DisplayName:     "Market Pkg",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Artifacts:       arts,
 		}

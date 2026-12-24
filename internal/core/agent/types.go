@@ -42,7 +42,7 @@ type RichModel interface {
 	StreamWithOptions(ctx context.Context, history []llm.Message, opts llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error)
 }
 
-// PromptConfig 承载单轮对话所需的个性化、预设继承、临时目录与环境信息。
+// PromptConfig 承载单轮对话所需的个性化、预设继承、临时目录、控制形态与角色绑定信息。
 type PromptConfig struct {
 	Tone               prompt.Tone
 	CustomInstructions string
@@ -51,9 +51,8 @@ type PromptConfig struct {
 	ReadOnly           bool
 	Shell              *prompt.ShellInfo
 	ParentID           string
-	IsSubsession       bool
-	IsSidechat         bool
-	IsStewarded        bool // 插件代管会话时禁止向模型注入 choices 交互选择卡提示词
+	Control            ControlKind  // 可选控制权形态回退（会话已落盘时由 ContextResolver 以 session.Summary 为权威）
+	Role               *RoleBinding // 可选 0..1 协作角色绑定
 }
 
 // TurnRequest 描述一轮对话的输入、工作区边界、权限档、审批与人工交互入口。
@@ -65,10 +64,13 @@ type TurnRequest struct {
 	Attachments         []llm.Content
 	FileRefs            []llm.FileAttachment
 	Delivery            *session.RecordDeliveryMeta
-	Origin              string // 消息来源（如 "child" / "background"），独立于 Delivery 避免误标 Synthetic
-	FromPlugin          string // 来源插件 ID（如 "plume.side-chat"），独立于 Delivery 透传给气泡与落盘
-	InterruptedPrev     bool   // 本轮是否由用户主动打断上一轮（「现在就发」）触发
-	PanelContext        string // 主线程发轮前拍齐的右侧面板动态状态快照（<workspace_panel_state>），仅随本轮消息副本注入，不写入静态 SystemPrompt
+	Peer                *session.RecordPeerMeta
+	Collab              *delivery.Batch
+	OutcomeReply        *session.RecordOutcomeReply // 用户点击选择卡选项后附带的结构化回传凭据（CardID + OptionID）
+	Origin              string                      // 消息来源（如 "child" / "background"），独立于 Delivery 避免误标 Synthetic
+	FromPlugin          string                      // 来源插件 ID（如 "plume.side-chat"），独立于 Delivery 透传给气泡与落盘
+	InterruptedPrev     bool                        // 本轮是否由用户主动打断上一轮（「现在就发」）触发
+	PanelContext        string                      // 主线程发轮前拍齐的右侧面板动态状态快照（<workspace_panel_state>），仅随本轮消息副本注入，不写入静态 SystemPrompt
 	Continue            bool
 	Options             llm.StreamOptions
 	Scope               workspace.Scope
@@ -110,7 +112,7 @@ type TurnCallbacks struct {
 	OnStepStart           func(step int, replySeq int)
 	OnStepSaved           func(step int, replySeq int)
 	OnSteered             func(item session.QueueItem, seq int)
-	OnDelivery            func(text string, meta *session.RecordDeliveryMeta, seq int)
+	OnDelivery            func(rec session.Record, seq int)
 	OnCompaction          func(run session.CompactionRun)
 	OnCompactionProgress  func(ev compaction.ProgressEvent)
 	OnContextEstimate     func(est session.ContextEstimate)
@@ -128,21 +130,24 @@ type TurnCallbacks struct {
 	OnWarning             func(string)
 }
 
-// TurnResult 返回本轮写入数据库的首条用户序号、最后一条助手序号、停下原因与最终回复。
+// TurnResult 返回本轮写入数据库的首条用户序号、最后一条助手序号、停下原因、持久化交互卡与最终回复。
 type TurnResult struct {
-	UserSeq  int
-	ReplySeq int
-	Steps    int
-	Stop     session.TurnStop
-	Reply    llm.Message
+	UserSeq         int
+	ReplySeq        int
+	Steps           int
+	Stop            session.TurnStop
+	Reply           llm.Message
+	InteractionCard *session.RecordInteractionCard
 }
 
-// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、记忆令牌列表与压缩联动。
+// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、记忆令牌列表、记忆开关与受理后推进回调。
 type TurnLifecycle struct {
 	FilterTools     func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta)
 	PrepareModelCtx func(ctx context.Context, sessionID string) context.Context
 	MemoryFiles     func(sessionID, cwd string) []session.MemoryFileToken
+	MemoryEnabled   func(sessionID, cwd string) bool
 	OnCompacted     func(sessionID string)
+	OnStepAccepted  func(sessionID, cwd, logicalReqID string, memoryEntryIDs []string)
 }
 
 // PermissionMode 控制工具执行与命令沙箱的审批档位。
@@ -230,6 +235,18 @@ type autoBlockNote struct {
 	hit    bool
 }
 
+// MemoryEnabledFor 查询微内核挂载的长期记忆总开关（未挂载扩展生命周期时返回 false, false）。
+func (tc *ToolContext) MemoryEnabledFor(sessionID, cwd string) (bool, bool) {
+	if tc == nil || tc.kernel == nil {
+		return false, false
+	}
+	lc := tc.kernel.TurnLifecycle()
+	if lc.MemoryEnabled == nil {
+		return false, false
+	}
+	return lc.MemoryEnabled(sessionID, cwd), true
+}
+
 // NoteAutoBlocked 记下「帮我批准」把这次调用里的某个操作自动拦下了，工具卡会改成「已拦下：原因」。
 func (tc *ToolContext) NoteAutoBlocked(reason string) {
 	if tc == nil || tc.autoBlocked == nil {
@@ -280,6 +297,9 @@ type ToolContext struct {
 	IsTopLevel             bool
 	ReadOnlyBatchScheduled bool // 为 true 表示本调用已被排入并行只读工具批次，禁止前置改参将其改为有副作用操作
 	Scope                  workspace.Scope
+	ScopeState             ExecutionScope // 四类解耦只读标记与权威策略边界（批准计划仅清除 PlanReadOnly）
+	Role                   *RoleBinding   // 当前会话绑定的 0..1 协作角色（供工具侧透传 MemoryAccess 等边界）
+	ContextEpoch           uint64         // 当前步绑定的会话上下文世代，供延迟工具调用核验旧引用失效
 	Permission             PermissionMode
 	PermissionTightened    bool // 为 true 表示本轮权限曾被未信任工作区或策略收紧，严禁因 Plan 批准静默提权至 PermissionAuto
 	EffectiveReadOnly      bool // 计划模式开启或继承自父会话时为 true，本体强拒写工具并锁死只读沙箱
@@ -299,10 +319,12 @@ type ToolContext struct {
 	LaunchPlanSession      workflow.PlanSessionLauncher
 	OnPlanApproved         func(enableAuto bool)
 	SoloToolCall           bool
-	CurrentToolInput       json.RawMessage     // 当前正在执行的工具入参（含应用 UpdatedToolInput 后的最新值）
-	UpdatedToolInput       json.RawMessage     // PreToolUse 钩子改写后的工具入参（可选）
-	StepAllowedTools       map[string]struct{} // 本步 model.context 单向收紧后的工具白名单（仅 HasStepToolLimit=true 时生效）
-	HasStepToolLimit       bool                // 区分“本步未裁剪”与“本步显式裁剪（含空集禁止全部工具）”
+	CurrentToolInput       json.RawMessage                  // 当前正在执行的工具入参（含应用 UpdatedToolInput 后的最新值）
+	UpdatedToolInput       json.RawMessage                  // PreToolUse 钩子改写后的工具入参（可选）
+	StepAllowedTools       map[string]struct{}              // 本步 model.context 单向收紧后的工具白名单（仅 HasStepToolLimit=true 时生效）
+	HasStepToolLimit       bool                             // 区分“本步未裁剪”与“本步显式裁剪（含空集禁止全部工具）”
+	StepToolGens           map[string]uint64                // 本步编译时快照的插件工具实例代际，用于拒绝在途过期插件调用
+	DeferredTools          map[string]DeferredToolCandidate // 本步已按会话策略过滤后的统一延迟工具池（插件+MCP）
 	approver               Approver
 	livePermission         func(cwd string) (PermissionMode, uint64)
 	permissionRev          uint64 // Permission 对应的切档次数，实时来源的次数比它新才换档
@@ -311,7 +333,67 @@ type ToolContext struct {
 	alwaysAllow            map[string]bool
 	toolFilter             SessionToolFilter
 	registry               *Registry
+	kernel                 *Kernel
 	hooks                  []Hook
+}
+
+// AllowsTool 判定目标工具在当前步骤白名单、顶层资格、会话工具过滤器与计划只读约束下是否允许被发现或调用。
+func (tc *ToolContext) AllowsTool(t Tool, input json.RawMessage) bool {
+	if t == nil {
+		return false
+	}
+	if tc == nil {
+		return true
+	}
+	name := strings.TrimSpace(t.Definition().Name)
+	if name == "" {
+		return false
+	}
+	if tc.HasStepToolLimit {
+		if _, ok := tc.StepAllowedTools[name]; !ok {
+			return false
+		}
+	}
+	if !tc.IsTopLevel {
+		if tl, isTL := t.(TopLevelOnlyTool); isTL && tl.TopLevelOnly() {
+			return false
+		}
+	}
+	if tc.toolFilter != nil && !tc.toolFilter(tc.SessionID, t) {
+		return false
+	}
+	if tc.EffectiveReadOnly && !IsAllowedInPlanReadOnly(name, t, input) {
+		return false
+	}
+	return true
+}
+
+// RunTargetTool 复用绑定微内核的统一单工具管线（策略拦截、BeforeTool、改参二次校验、只读门控、执行与 AfterTool）
+// 执行已解析的目标工具（如 mcp_call 代理转发的真实远端工具）；若上下文未绑定内核则返回 (_, false)。
+func (tc *ToolContext) RunTargetTool(ctx context.Context, target Tool, call llm.Content) (ToolOutput, bool) {
+	if tc == nil || tc.kernel == nil || target == nil {
+		return ToolOutput{}, false
+	}
+	subTC := *tc
+	subTC.UpdatedToolInput = nil
+	subTC.CurrentToolInput = call.Input
+	subTC.preApproval = nil
+	subTC.autoBlocked = &autoBlockNote{}
+	if call.ID != "" {
+		subTC.CallID = call.ID
+	}
+	hooks := tc.kernel.EnabledHooks()
+	if len(hooks) == 0 {
+		hooks = tc.effectiveHooks()
+	}
+	out := tc.kernel.RunResolvedTool(ctx, &subTC, target, call, hooks)
+	if subTC.AnsweredBy != "" {
+		tc.AnsweredBy = subTC.AnsweredBy
+	}
+	if reason, hit := subTC.takeAutoBlocked(); hit {
+		tc.NoteAutoBlocked(reason)
+	}
+	return out, true
 }
 
 // GrantPreApproval 为当前单次工具调用登记绑定调用标识、工具名与生效入参摘要的一次性前置预批准。
@@ -435,17 +517,24 @@ func (tc *ToolContext) SyncPermission() bool {
 		return false
 	}
 	mode, rev, changed := tc.liveMode()
-	if changed {
-		tc.Permission, tc.permissionRev = mode, rev
+	if !changed {
+		return false
 	}
-	return changed
+	prev := tc.Permission
+	tc.Permission, tc.permissionRev = mode, rev
+	return tc.Permission != prev
 }
 
-// liveMode 读用户此刻选的档位但不改 tc：这一轮里没切过档（或没有实时来源）时回 tc.Permission。
+// liveMode 读用户此刻选的档位但不改 tc：这一轮里没切过档（或没有实时来源）时回 tc.Permission；
+// 若当前会话绑定了角色 PermissionCeiling，始终对其单向收紧，绝不允许动态切档越权。
 func (tc *ToolContext) liveMode() (PermissionMode, uint64, bool) {
 	if tc.livePermission != nil {
 		if mode, rev := tc.livePermission(tc.Scope.CWD); rev != tc.permissionRev && mode != "" {
-			return NormalizePermissionMode(mode), rev, true
+			eff := NormalizePermissionMode(mode)
+			if tc.Role != nil && tc.Role.PermissionCeiling != "" {
+				eff = ClampPermission(eff, tc.Role.PermissionCeiling)
+			}
+			return eff, rev, true
 		}
 	}
 	return NormalizePermissionMode(tc.Permission), tc.permissionRev, false
@@ -531,7 +620,7 @@ func newApprovalID() string {
 
 type sessionIDContextKey struct{}
 
-// WithSessionID 在 ctx 中绑定会话 ID，使 BeforeModel 等钩子在多会话并发时精准匹配所属会话。
+// WithSessionID 在 ctx 中绑定会话 ID，使 ObserveModelEvents 等钩子在多会话并发时精准匹配所属会话。
 func WithSessionID(ctx context.Context, sessionID string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()

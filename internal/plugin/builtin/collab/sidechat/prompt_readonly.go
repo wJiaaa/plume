@@ -1,6 +1,6 @@
-// prompt_readonly.go 实现侧聊发件人标签格式化、InterceptModelContext 提示词注入
-// （旁路身份、主会话增量、Plan Mode 只读同步、父会话文件变动与取消说明）以及
-// InterceptToolExecute（PhaseBefore）主会话 Plan Mode 写工具拦截与输入级只读豁免。
+// prompt_readonly.go 实现侧聊发件人标签格式化、InterceptModelContext 动态增量注入
+// （主会话增量、Plan Mode 只读同步、父会话文件变动与取消说明；旁路角色职责已统一走清单 RoleDecl -> S1 <plume:role>）
+// 以及 InterceptToolExecute（PhaseBefore）主会话 Plan Mode 写工具拦截与输入级只读豁免。
 package sidechat
 
 import (
@@ -8,20 +8,21 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
-type promptSection struct {
-	ID       string `json:"id"`
-	Category string `json:"category,omitempty"`
-	Text     string `json:"text"`
-}
-
-type modelContextPatch struct {
-	RemoveSections []string        `json:"removeSections,omitempty"`
-	AddSections    []promptSection `json:"addSections,omitempty"`
+func clipContributionUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(s[:cut])
 }
 
 // FormatSideChatSenderLabel 生成侧边聊天向外寄信时的发件人显示标签：「主会话名（侧边聊天）」。
@@ -80,16 +81,8 @@ func (s *sideChatService) buildSideChildContextPatch(
 	side sessionMeta,
 ) (pluginapi.HookInterceptResponse, error) {
 	parentID := side.resolvedParentID()
-	sections := []promptSection{{
-		ID:       sectionIdentityID,
-		Category: "identity",
-		Text: "Side Chat Role:\n" +
-			"You are a side-chat assistant attached alongside the user's main conversation without polluting the main transcript or interrupting its flow.\n" +
-			"- Main-chat updates since your last turn are automatically supplied in <main-chat-delta>; call `read_main_chat` when you need older main-chat context.\n" +
-			"- Call `control_main` only when the user asks to inspect, pause (optionally discarding side-chat queued tasks), clear the side-chat parent queue, or resume the main session.\n" +
-			"- Call `dispatch_task` to hand off work: pass `direct: true` only when the user explicitly asks to queue straight to the main chat; otherwise omit `direct` so the user can choose enqueue, steer, send now, or dismiss.\n" +
-			"- Call `send_to_session` to send a one-way peer letter to another visible top-level session.",
-	}}
+	var upsert []pluginapi.ContextContribution
+	var remove []string
 
 	if msgs, err := fetchSessionMessages(ctx, host, parentID); err == nil {
 		s.mu.Lock()
@@ -100,41 +93,53 @@ func (s *sideChatService) buildSideChildContextPatch(
 		s.mu.Unlock()
 
 		delta := extractMainDelta(msgs, mark, MaxDeltaChars)
+		// 两阶段送达确认：model.context 仅暂存待确认水位，绝不在此处推进 s.marks 或写盘，
+		// 直到 step.end(after) 或 turn.finished(completed) 确认被模型受理后再提交。
 		s.mu.Lock()
-		s.marks[side.ID] = delta.NextMark
+		s.pendingMarks[side.ID] = delta.NextMark
 		s.mu.Unlock()
-		// 水位持久化失败仅导致下轮重注同一段增量，绝不阻断推理。
-		_ = s.persistMarks(ctx, host)
 
 		if delta.HasDelta {
-			sections = append(sections, promptSection{
-				ID:   sectionDeltaID,
-				Text: "<main-chat-delta>\n" + delta.Text + "\n</main-chat-delta>",
+			body := clipContributionUTF8(delta.Text, pluginapi.MaxContextContributionBytes-64)
+			upsert = append(upsert, pluginapi.ContextContribution{
+				Key:      sectionDeltaID,
+				Lifetime: pluginapi.ContextLifetimeTurn,
+				Text:     "<main-chat-delta>\n" + body + "\n</main-chat-delta>",
 			})
+		} else {
+			remove = append(remove, sectionDeltaID)
 		}
 	} else {
+		// 拉取失败时清除旧暂存水位，确保不会在错误步误提交先前未送达的增量水位。
+		s.mu.Lock()
+		delete(s.pendingMarks, side.ID)
+		s.mu.Unlock()
 		// 因为静默吞错会让侧聊模型误判主会话无更新，所以失败时不推进水位，显式注入降级提示。
-		sections = append(sections, promptSection{
-			ID: sectionDeltaID,
-			Text: "<main-chat-delta>\n" +
-				"[Automatic <main-chat-delta> sync failed: " + strings.TrimSpace(err.Error()) + "]\n" +
-				"Main-chat updates since your last turn could not be fetched automatically. " +
-				"Call `read_main_chat` if you need main-chat context, or inform the user that automatic sync failed.\n" +
-				"</main-chat-delta>",
+		upsert = append(upsert, pluginapi.ContextContribution{
+			Key:      sectionDeltaID,
+			Lifetime: pluginapi.ContextLifetimeTurn,
+			Text: clipContributionUTF8("<main-chat-delta>\n"+
+				"[Automatic <main-chat-delta> sync failed: "+strings.TrimSpace(err.Error())+"]\n"+
+				"Main-chat updates since your last turn could not be fetched automatically. "+
+				"Call `read_main_chat` if you need main-chat context, or inform the user that automatic sync failed.\n"+
+				"</main-chat-delta>", pluginapi.MaxContextContributionBytes),
 		})
 	}
 
 	if s.isParentPlanReadOnly(ctx, host, parentID) {
-		sections = append(sections, promptSection{
-			ID: sectionReadOnlyID,
+		upsert = append(upsert, pluginapi.ContextContribution{
+			Key:      sectionReadOnlyID,
+			Lifetime: pluginapi.ContextLifetimeTurn,
 			Text: "Read-Only Sync (Parent Plan Mode):\n" +
 				"The parent main session is currently in Plan Mode (read-only). You are automatically synced to read-only mode: do not create or modify workspace files or run mutating commands.",
 		})
+	} else {
+		remove = append(remove, sectionReadOnlyID)
 	}
 
-	raw, err := json.Marshal(modelContextPatch{
-		RemoveSections: []string{sectionIdentityID, sectionDeltaID, sectionReadOnlyID},
-		AddSections:    sections,
+	raw, err := json.Marshal(pluginapi.ModelContextPatch{
+		Upsert: upsert,
+		Remove: remove,
 	})
 	if err != nil {
 		return pluginapi.HookInterceptResponse{}, pluginapi.NewError(pluginapi.CodeHandlerError, "marshal sidechat model.context patch failed")
@@ -149,11 +154,17 @@ func (s *sideChatService) buildParentChangesPatch(
 ) (pluginapi.HookInterceptResponse, error) {
 	s.mu.Lock()
 	tabs := s.bindings.tabsForParent(parent.ID)
-	cancelNote := s.parentCancelNotes[parent.ID]
-	delete(s.parentCancelNotes, parent.ID)
+	cancelEntry, hasCancel := s.parentCancelNotes[parent.ID]
+	if hasCancel && strings.TrimSpace(cancelEntry.text) != "" {
+		// 两阶段送达确认：仅登记待确认世代号，不提前删除 parentCancelNotes。
+		s.pendingCancelGen[parent.ID] = cancelEntry.gen
+	} else {
+		delete(s.pendingCancelGen, parent.ID)
+	}
 	s.mu.Unlock()
 
-	var sections []promptSection
+	var upsert []pluginapi.ContextContribution
+	var remove []string
 	if len(tabs) > 0 {
 		current := make(map[string]sideChangeState, len(tabs))
 		for _, tab := range tabs {
@@ -167,35 +178,91 @@ func (s *sideChatService) buildParentChangesPatch(
 			current[tab.SideID] = collectSideFileChanges(msgs)
 		}
 		s.mu.Lock()
-		notice := s.changes.buildNotice(parent.ID, current)
+		notice := s.changes.stageNotice(parent.ID, current)
 		s.mu.Unlock()
 		if notice != "" {
-			sections = append(sections, promptSection{
-				ID:   sectionChangesID,
-				Text: notice,
+			upsert = append(upsert, pluginapi.ContextContribution{
+				Key:      sectionChangesID,
+				Lifetime: pluginapi.ContextLifetimeTurn,
+				Text:     clipContributionUTF8(notice, pluginapi.MaxContextContributionBytes),
 			})
+		} else {
+			remove = append(remove, sectionChangesID)
 		}
 	}
 
-	if strings.TrimSpace(cancelNote) != "" {
-		sections = append(sections, promptSection{
-			ID:   sectionCancelNoticeID,
-			Text: cancelNote,
+	if hasCancel && strings.TrimSpace(cancelEntry.text) != "" {
+		upsert = append(upsert, pluginapi.ContextContribution{
+			Key:      sectionCancelNoticeID,
+			Lifetime: pluginapi.ContextLifetimeTurn,
+			Text:     clipContributionUTF8(cancelEntry.text, pluginapi.MaxContextContributionBytes),
 		})
+	} else if len(upsert) > 0 {
+		remove = append(remove, sectionCancelNoticeID)
 	}
 
-	if len(sections) == 0 {
+	if len(upsert) == 0 {
 		return pluginapi.HookInterceptResponse{}, nil
 	}
 
-	raw, err := json.Marshal(modelContextPatch{
-		RemoveSections: []string{sectionChangesID, sectionCancelNoticeID},
-		AddSections:    sections,
+	raw, err := json.Marshal(pluginapi.ModelContextPatch{
+		Upsert: upsert,
+		Remove: remove,
 	})
 	if err != nil {
 		return pluginapi.HookInterceptResponse{}, pluginapi.NewError(pluginapi.CodeHandlerError, "marshal sidechat changes patch failed")
 	}
 	return pluginapi.HookInterceptResponse{Patch: raw}, nil
+}
+
+// --- InterceptStepEnd (PhaseAfter) 与两阶段送达提交/回滚 ---
+
+func (s *sideChatService) handleStepEndIntercept(
+	ctx context.Context,
+	req pluginapi.HookInterceptRequest,
+	host *pluginsdk.Host,
+) (pluginapi.HookInterceptResponse, error) {
+	s.commitPendingDelivery(ctx, s.resolveHost(host), req.SessionID)
+	return pluginapi.HookInterceptResponse{}, nil
+}
+
+func (s *sideChatService) commitPendingDelivery(ctx context.Context, host *pluginsdk.Host, sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	marksCommitted := false
+	s.mu.Lock()
+	if nextMark, ok := s.pendingMarks[sid]; ok {
+		delete(s.pendingMarks, sid)
+		s.marks[sid] = nextMark
+		marksCommitted = true
+	}
+	if gen, ok := s.pendingCancelGen[sid]; ok {
+		delete(s.pendingCancelGen, sid)
+		if cur, exists := s.parentCancelNotes[sid]; exists && cur.gen == gen {
+			delete(s.parentCancelNotes, sid)
+		}
+	}
+	s.changes.commitPending(sid)
+	s.mu.Unlock()
+
+	if marksCommitted {
+		// 水位持久化失败仅导致重启后重注同一段增量，绝不阻断推理收尾。
+		_ = s.persistMarks(ctx, host)
+	}
+}
+
+func (s *sideChatService) discardPendingDelivery(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.pendingMarks, sid)
+	delete(s.pendingCancelGen, sid)
+	s.changes.discardPending(sid)
+	s.mu.Unlock()
 }
 
 // --- InterceptToolExecute (PhaseBefore) ---

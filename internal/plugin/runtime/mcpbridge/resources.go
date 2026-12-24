@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	rpcCodePermissionDenied  = -32001
 	rpcCodeResourceNotFound  = -32002
 	mcpListRemoteSchemeLimit = 2 * time.Second
 )
@@ -80,13 +81,72 @@ func activeResourceSchemes(rc requestContext) []string {
 	if len(infos) == 0 {
 		return nil
 	}
+	authCtx, _, scope, hasAuth := resolveResourceSessionAuth(rc.active.turnCtx, rc)
 	out := make([]string, 0, len(infos))
 	for _, info := range infos {
-		if sch := strings.TrimSpace(info.Scheme); sch != "" {
-			out = append(out, sch+"://")
+		sch := strings.TrimSpace(info.Scheme)
+		if sch == "" {
+			continue
 		}
+		if hasAuth && router.AuthorizeScheme(authCtx, sch, scope) != nil {
+			continue
+		}
+		out = append(out, sch+"://")
 	}
 	return out
+}
+
+func resolveResourceSessionAuth(ctx context.Context, rc requestContext) (context.Context, resources.SessionAuth, resources.Scope, bool) {
+	if rc.active == nil {
+		return ctx, resources.SessionAuth{}, resources.Scope{}, false
+	}
+	sid := strings.TrimSpace(rc.sessionID)
+	if sid == "" {
+		return ctx, resources.SessionAuth{}, resources.Scope{}, false
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	auth := resources.SessionAuth{SessionID: sid}
+	if rc.active.toolCtx != nil {
+		auth.ProjectCWD = strings.TrimSpace(rc.active.toolCtx.Scope.CWD)
+		if rc.active.toolCtx.Role != nil {
+			auth.RoleID = strings.TrimSpace(rc.active.toolCtx.Role.ID)
+			auth.MemoryAccess = strings.TrimSpace(rc.active.toolCtx.Role.MemoryAccess)
+		}
+		if rc.active.toolCtx.Store != nil {
+			if sum, err := rc.active.toolCtx.Store.Get(ctx, sid); err == nil {
+				auth.Owner = strings.TrimSpace(sum.Owner)
+				auth.IsolatedContext = sum.IsolatedContext
+				if cwd := strings.TrimSpace(sum.CWD); cwd != "" {
+					auth.ProjectCWD = cwd
+				}
+				if rec, cErr := rc.active.toolCtx.Store.Context(ctx, sid); cErr == nil {
+					auth.RevocationGen = rec.State.RevocationGen
+					if auth.RoleID == "" {
+						auth.RoleID = strings.TrimSpace(rec.State.RoleID)
+					}
+				}
+			} else {
+				// 已装配权威会话库但无法核验目标会话时按 fail-closed 收紧为隔离态并关闭记忆访问，防止跨会话读取。
+				auth.IsolatedContext = true
+				auth.MemoryAccess = "none"
+				auth.MemoryEnabled = resources.BoolPtr(false)
+			}
+		}
+	}
+	if auth.IsolatedContext {
+		auth.MemoryAccess = "none"
+		auth.MemoryEnabled = resources.BoolPtr(false)
+	}
+	scope := resources.Scope{
+		SessionID:       auth.SessionID,
+		Owner:           auth.Owner,
+		RoleID:          auth.RoleID,
+		ProjectCWD:      auth.ProjectCWD,
+		IsolatedContext: auth.IsolatedContext,
+	}
+	return resources.WithSessionAuth(ctx, auth), auth, scope, true
 }
 
 func (s *Server) handleResourcesList(w http.ResponseWriter, r *http.Request, rc requestContext, req rpcRequest) {
@@ -98,13 +158,17 @@ func (s *Server) handleResourcesList(w http.ResponseWriter, r *http.Request, rc 
 	execCtx, execCancel := deriveTurnExecContext(r.Context(), rc.active.turnCtx)
 	defer execCancel()
 
-	scope := resources.Scope{SessionID: rc.sessionID}
+	authCtx, _, scope, ok := resolveResourceSessionAuth(execCtx, rc)
+	if !ok {
+		writeRPCResult(w, rc.routeID, req.ID, mcpResourcesListResult{Resources: []mcpResource{}})
+		return
+	}
 	items := make([]mcpResource, 0)
 	for _, info := range router.Schemes() {
-		listCtx := execCtx
+		listCtx := authCtx
 		var cancel context.CancelFunc
 		if info.Scheme == resources.SchemeMCP {
-			listCtx, cancel = context.WithTimeout(execCtx, mcpListRemoteSchemeLimit)
+			listCtx, cancel = context.WithTimeout(authCtx, mcpListRemoteSchemeLimit)
 		}
 		entries, err := router.ListScheme(listCtx, info.Scheme, scope)
 		if cancel != nil {
@@ -134,8 +198,16 @@ func (s *Server) handleResourceTemplatesList(w http.ResponseWriter, rc requestCo
 		writeRPCResult(w, rc.routeID, req.ID, mcpResourceTemplatesListResult{ResourceTemplates: []mcpResourceTemplate{}})
 		return
 	}
+	authCtx, _, scope, ok := resolveResourceSessionAuth(rc.active.turnCtx, rc)
+	if !ok {
+		writeRPCResult(w, rc.routeID, req.ID, mcpResourceTemplatesListResult{ResourceTemplates: []mcpResourceTemplate{}})
+		return
+	}
 	templates := make([]mcpResourceTemplate, 0)
 	for _, info := range router.Schemes() {
+		if router.AuthorizeScheme(authCtx, info.Scheme, scope) != nil {
+			continue
+		}
 		desc := strings.TrimSpace(info.Description)
 		if info.Scheme == resources.SchemeAgent {
 			templates = append(templates,
@@ -147,6 +219,21 @@ func (s *Server) handleResourceTemplatesList(w http.ResponseWriter, rc requestCo
 				mcpResourceTemplate{
 					URITemplate: "agent://{id}/{field}",
 					Name:        "agent-field",
+					Description: desc,
+				},
+			)
+			continue
+		}
+		if info.Scheme == resources.SchemeMemory {
+			templates = append(templates,
+				mcpResourceTemplate{
+					URITemplate: "memory://{scope}",
+					Name:        "memory-scope",
+					Description: desc,
+				},
+				mcpResourceTemplate{
+					URITemplate: "memory://{scope}/{id}",
+					Name:        "memory-entry",
 					Description: desc,
 				},
 			)
@@ -191,7 +278,12 @@ func (s *Server) handleResourcesRead(w http.ResponseWriter, r *http.Request, rc 
 	execCtx, execCancel := deriveTurnExecContext(r.Context(), rc.active.turnCtx)
 	defer execCancel()
 
-	res, err := router.Resolve(execCtx, uri, resources.Scope{SessionID: rc.sessionID})
+	authCtx, _, scope, ok := resolveResourceSessionAuth(execCtx, rc)
+	if !ok {
+		writeRPCError(w, rc.routeID, req.ID, rpcCodePermissionDenied, resources.ErrUnauthorized.Error())
+		return
+	}
+	res, err := router.Resolve(authCtx, uri, scope)
 	if err != nil {
 		writeRPCError(w, rc.routeID, req.ID, resourceErrorToRPCCode(err), err.Error())
 		return
@@ -207,12 +299,16 @@ func (s *Server) handleResourcesRead(w http.ResponseWriter, r *http.Request, rc 
 
 func resourceErrorToRPCCode(err error) int {
 	switch {
+	case errors.Is(err, resources.ErrUnauthorized),
+		errors.Is(err, resources.ErrIsolatedContext):
+		return rpcCodePermissionDenied
 	case errors.Is(err, resources.ErrNotFound):
 		return rpcCodeResourceNotFound
 	case errors.Is(err, resources.ErrInvalidURL),
 		errors.Is(err, resources.ErrUnknownScheme),
 		errors.Is(err, resources.ErrInvalidRange),
-		errors.Is(err, resources.ErrOffsetOutOfRange):
+		errors.Is(err, resources.ErrOffsetOutOfRange),
+		errors.Is(err, resources.ErrSizeLimitExceeded):
 		return rpcCodeInvalidParams
 	default:
 		return rpcCodeNoActiveTurn
@@ -226,7 +322,7 @@ func formatMCPResourceText(res resources.Resource) string {
 		text = fmt.Sprintf("%s\n[truncated to %d chars]", string(runes[:resources.OutputBudget]), resources.OutputBudget)
 	}
 	if res.Origin != "" {
-		return fmt.Sprintf("<resource url=%q origin=%q>\n%s\n</resource>", res.URL, res.Origin, text)
+		return resources.WrapOriginResource(res.URL, res.Origin, text)
 	}
 	return text
 }

@@ -92,7 +92,8 @@ func (grepTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		if len(tc.Scope.ScratchDirs) > 0 {
 			scratchDir = tc.Scope.ScratchDirs[0]
 		}
-		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(ctx, args.Path, resources.Scope{SessionID: tc.SessionID, ScratchDir: scratchDir}, true)
+		resCtx, resScope := resourceAuthScope(ctx, tc, scratchDir)
+		tgt, handled, rerr := tc.Resources.ResolveSearchTarget(resCtx, args.Path, resScope, true)
 		if rerr != nil {
 			return agent.ToolOutput{Content: rerr.Error(), IsError: true, Summary: locales.ToolSummaryInvalidGrepPath()}
 		}

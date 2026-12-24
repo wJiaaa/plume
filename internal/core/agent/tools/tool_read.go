@@ -92,13 +92,14 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 	if tc != nil && tc.Resources != nil && tc.Resources.CanResolve(args.Path) {
 		abs, shown, scratchRangeRead = resolveScratchReadTarget(ctx, tc, args.Path, &args.Offset, &args.Limit)
 		if abs == "" {
-			res, err := tc.Resources.Resolve(ctx, args.Path, resources.Scope{SessionID: tc.SessionID})
+			resCtx, resScope := resourceAuthScope(ctx, tc, "")
+			res, err := tc.Resources.Resolve(resCtx, args.Path, resScope)
 			if err != nil {
 				return agent.ToolOutput{Content: err.Error(), IsError: true, Summary: locales.ToolSummaryReadFailed(args.Path)}
 			}
 			text, lineCount := formatResourceSlice(res.Content, res.URL, args.Offset, args.Limit)
 			if res.Origin != "" {
-				text = fmt.Sprintf("<resource url=%q origin=%q>\n%s\n</resource>", res.URL, res.Origin, text)
+				text = resources.WrapOriginResource(res.URL, res.Origin, text)
 			}
 			return agent.ToolOutput{Content: text, Summary: locales.ToolSummaryReadPathLines(res.URL, lineCount)}
 		}

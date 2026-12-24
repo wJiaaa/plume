@@ -34,7 +34,7 @@ func TestInspectLocalDirValidationAndFingerprints(t *testing.T) {
 		Version:         "1.3.0",
 		DisplayName:     "Local Inspect Demo",
 		Description:     "Inspects local plugin directory",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Observe:         pluginapi.StewardObserveAll,
 		Manage:          pluginapi.StewardManageSessions,
@@ -116,7 +116,7 @@ func TestInspectLocalDirV21EnginesAndProcessStdio(t *testing.T) {
 		Version:         "2.1.0",
 		DisplayName:     "External Engine Plugin",
 		Description:     "Declares v2.3 engines and process.stdio allowlist",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts:       map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		Engines: []pluginapi.EngineDecl{
@@ -174,7 +174,7 @@ func TestInspectLocalDirRejectsRetiredAndEmptyEntryMountableSlots(t *testing.T) 
 		ID:              "vendor.lightslots",
 		Version:         "1.0.0",
 		DisplayName:     "Light Slots",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts:       map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		UISlots: []pluginapi.UISlotDecl{

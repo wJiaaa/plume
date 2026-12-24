@@ -281,7 +281,7 @@ func TestPluginsAll15PlusExternal120FPSFrameBudget(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "Plan13 基准扩展",
 			Description:     "120fps 多插件槽位帧预算验证扩展",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities: []pluginapi.CapabilityGrant{

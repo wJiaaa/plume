@@ -474,6 +474,7 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 		},
 		SessionActionsHost: deskoverlays.SessionActionsHost{
 			ConfirmRevertMessage:         func() { sessionops.ConfirmRevertMessage(s) },
+			ContextManifestForSession:    s.ContextManifestForSession,
 			ContextUsageForSession:       bind1HR2(s, &a.chat.composer, chatcomposer.ContextUsageForSession),
 			CurrentContextUsage:          func() (state.ContextUsageInfo, bool) { return chatcomposer.CurrentContextUsage(s, &a.chat.composer) },
 			DeleteAllArchivedSessions:    func() { setstorage.DeleteAllArchivedSessions(s, &a.settings.storage) },

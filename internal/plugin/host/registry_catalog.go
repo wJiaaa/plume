@@ -258,6 +258,7 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		Hooks:                   slices.Clone(m.Events),
 		Callbacks:               slices.Clone(m.Callbacks),
 		Capabilities:            cloneCapabilityGrants(m.Capabilities),
+		Roles:                   cloneRoleDecls(m.Roles),
 		UISlots:                 cloneUISlots(m.UISlots),
 		AssistantPolicy:         cloneAssistantPolicy(m.AssistantPolicy),
 		Observe:                 m.Observe,
@@ -540,6 +541,7 @@ func cloneCatalog(c Catalog) Catalog {
 		cp.Hooks = slices.Clone(p.Hooks)
 		cp.Callbacks = slices.Clone(p.Callbacks)
 		cp.Capabilities = cloneCapabilityGrants(p.Capabilities)
+		cp.Roles = cloneRoleDecls(p.Roles)
 		cp.UISlots = cloneUISlots(p.UISlots)
 		cp.AssistantPolicy = cloneAssistantPolicy(p.AssistantPolicy)
 		cp.Interceptors = slices.Clone(p.Interceptors)
@@ -558,4 +560,25 @@ func cloneAssistantPolicy(p *pluginapi.AssistantPolicy) *pluginapi.AssistantPoli
 		return nil
 	}
 	return &pluginapi.AssistantPolicy{DenyBuiltinTools: slices.Clone(p.DenyBuiltinTools)}
+}
+
+func cloneRoleDecls(roles []pluginapi.RoleDecl) []pluginapi.RoleDecl {
+	if len(roles) == 0 {
+		return nil
+	}
+	out := make([]pluginapi.RoleDecl, len(roles))
+	for i, r := range roles {
+		cp := r
+		if r.AllowTools != nil {
+			allow := slices.Clone(*r.AllowTools)
+			if allow == nil {
+				allow = []string{}
+			}
+			cp.AllowTools = &allow
+		}
+		cp.DenyTools = slices.Clone(r.DenyTools)
+		cp.Interactions = slices.Clone(r.Interactions)
+		out[i] = cp
+	}
+	return out
 }

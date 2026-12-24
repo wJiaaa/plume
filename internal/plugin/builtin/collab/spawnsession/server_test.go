@@ -20,7 +20,7 @@ import (
 const testLongBackground = "We unified the token layout across light and dark themes and preserved existing exports so downstream modules stay untouched while we isolate this cleanup."
 
 func TestManifestValidationAndExternalIdentityPortability(t *testing.T) {
-	wantAPI := pluginapi.V2_12Range
+	wantAPI := pluginapi.V2_13Range
 	extID := pluginapi.Identity{
 		ID:      "com.acme.spawn-session",
 		Version: "2.3.4",
@@ -203,8 +203,11 @@ func TestTopLevelHumanGuardTurnLimitExpirationAndSecurity(t *testing.T) {
 		}),
 	)
 
-	var launchCount int
-	var launchMu sync.Mutex
+	var (
+		launchCount  int
+		canAutoSpawn bool
+		launchMu     sync.Mutex
+	)
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-top"),
@@ -234,13 +237,17 @@ func TestTopLevelHumanGuardTurnLimitExpirationAndSecurity(t *testing.T) {
 				})
 				return pluginapi.CapabilityResult{Data: raw}, nil
 			default:
+				launchMu.Lock()
+				allowAuto := canAutoSpawn
+				launchMu.Unlock()
 				raw, _ := json.Marshal(map[string]any{
 					"session": map[string]any{
-						"id":         in.SessionID,
-						"title":      "Main Chat",
-						"cwd":        "/repo",
-						"projectId":  "proj-1",
-						"isTopLevel": true,
+						"id":           in.SessionID,
+						"title":        "Main Chat",
+						"cwd":          "/repo",
+						"projectId":    "proj-1",
+						"isTopLevel":   true,
+						"canAutoSpawn": allowAuto,
 					},
 				})
 				return pluginapi.CapabilityResult{Data: raw}, nil
@@ -281,14 +288,15 @@ func TestTopLevelHumanGuardTurnLimitExpirationAndSecurity(t *testing.T) {
 		}
 	}
 
-	// 2. 非人类触发回合（例如 peer 来信唤醒）：禁止 user_asked / offer / hand_off，仍允许 own_initiative。
+	// 2. 非人类触发回合（宿主 canAutoSpawn=false，即便 prompt.submit 伪造 cause=human 也绝不放行）：
+	// 禁止 user_asked / offer / hand_off，仍允许 own_initiative。
 	if _, err := h.Intercept(pluginapi.HookInterceptRequest{
 		Hook:      pluginapi.InterceptPromptSubmit,
 		Phase:     pluginapi.PhaseBefore,
 		SessionID: "sess-top",
-		Payload:   json.RawMessage(`{"cause":"peer"}`),
+		Payload:   json.RawMessage(`{"cause":"human"}`),
 	}); err != nil {
-		t.Fatalf("InterceptPromptSubmit peer failed: %v", err)
+		t.Fatalf("InterceptPromptSubmit failed: %v", err)
 	}
 	uaOut, err := h.CallTool(ToolSpawnSession, map[string]any{
 		"initiation": "user_asked",
@@ -368,15 +376,10 @@ func TestTopLevelHumanGuardTurnLimitExpirationAndSecurity(t *testing.T) {
 		t.Fatalf("dismissed proposal must be persisted in KV, got %s", string(rawSettings))
 	}
 
-	// 5. 切回人类回合：启动 propIDs[1] 成功，再次启动同一个 proposal_id 防重复启动（launchCount 不增加）。
-	if _, err := h.Intercept(pluginapi.HookInterceptRequest{
-		Hook:      pluginapi.InterceptPromptSubmit,
-		Phase:     pluginapi.PhaseBefore,
-		SessionID: "sess-top",
-		Payload:   json.RawMessage(`{"cause":"human"}`),
-	}); err != nil {
-		t.Fatalf("InterceptPromptSubmit human failed: %v", err)
-	}
+	// 5. 宿主切换为人类回合（canAutoSpawn=true）：启动 propIDs[1] 成功，再次启动同一个 proposal_id 防重复启动（launchCount 不增加）。
+	launchMu.Lock()
+	canAutoSpawn = true
+	launchMu.Unlock()
 	start1, err := h.CallTool(ToolSpawnSession, map[string]any{
 		"initiation":  "own_initiative",
 		"proposal_id": propIDs[1],

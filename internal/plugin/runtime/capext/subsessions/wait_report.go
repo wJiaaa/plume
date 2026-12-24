@@ -161,21 +161,6 @@ func (c *DefaultCollabSubsessionCoordinator) Report(
 	return resp, nil
 }
 
-// ReportBackDepsSnapshot 导出协调器当前持有的协作汇报依赖快照，供能力网关在 report_back 路由时复用。
-func (c *DefaultCollabSubsessionCoordinator) ReportBackDepsSnapshot() ReportBackDeps {
-	if c == nil {
-		return ReportBackDeps{}
-	}
-	return ReportBackDeps{
-		Store:          c.cfg.Store,
-		Hub:            c.cfg.CollabHub,
-		SpawnedReports: c.cfg.SpawnedReports,
-		CauseTracker:   c.cfg.CauseTracker,
-		LetterLedger:   c.cfg.LetterLedger,
-		Now:            c.cfg.Clock,
-	}
-}
-
 func lastTurnChangedFiles(msgs []llm.Message) []string {
 	start := 0
 	for i := len(msgs) - 1; i >= 0; i-- {

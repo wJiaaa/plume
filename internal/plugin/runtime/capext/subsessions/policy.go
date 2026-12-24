@@ -302,7 +302,13 @@ func hasRoleToolPolicy(req pluginapi.SubsessionLaunchRequest) bool {
 func buildRoleToolPolicy(ctx context.Context, sessionID string, req pluginapi.SubsessionLaunchRequest) RoleToolPolicy {
 	readOnly := req.ReadOnly || ScopeFlagsFromContext(ctx).ReadOnly
 	strict := req.ToolAllowlist != nil
-	allow := slices.Clone(req.ToolAllowlist)
+	var allow []string
+	if req.ToolAllowlist != nil {
+		allow = slices.Clone(*req.ToolAllowlist)
+		if allow == nil {
+			allow = []string{}
+		}
+	}
 	if readOnly && len(allow) > 0 {
 		filtered := make([]string, 0, len(allow))
 		for _, name := range allow {

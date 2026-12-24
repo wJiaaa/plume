@@ -1,4 +1,4 @@
-// manifest.go 定义 plume.image 的 v2.12 按需激活清单、image_generate 工具 Schema、
+// manifest.go 定义 plume.image 的 v2.13 按需激活清单、image_generate 工具 Schema、
 // 双语进度/摘要文案以及单行/多行/不透明标识符文本清洗辅助。
 package image
 
@@ -137,7 +137,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = defaultPluginVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_12Range
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }

@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/chat/filelink"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
 )
@@ -33,8 +34,8 @@ type Host struct {
 	RecordNativeUIDiagnostic          func(sessionID, blockKey, message string)
 	RunCommandInTerminal              func(raw string)
 	SaveNativeUIState                 func(sessionID, blockKey string, stateJSON json.RawMessage)
-	SendChoiceCardMessage             func(sessionID, cardKey, text string)
-	SendNativeUIMessage               func(sessionID, blockKey, displayText, modelText string) bool
+	SendChoiceCardMessage             func(sessionID, cardKey, text string, reply workflow.OutcomeReply)
+	SendNativeUIMessage               func(sessionID, blockKey, displayText, modelText string, proposalEpoch uint64) bool
 }
 
 func (h *Host) orEmpty() *Host {

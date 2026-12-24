@@ -330,7 +330,7 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	return map[string]Group{"group": g}, nil
 }
 
-// launchMembers 为各成员在拍档自己的目录里新建群内会话，用该成员自己的模型，身份由那里的 PLUME.md 带上，
+// launchMembers 为各成员在拍档自己的目录里新建群内会话，用该成员自己的模型，身份与记忆经 RoleDecl 与 model.context 注入，
 // 与群里其他拍档共用批准共享域；项目里的会话等第一次在项目里干活时再开。
 func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, groupID, group string, ids []string, bots []Bot) ([]GroupMember, error) {
 	if p.homeRoot == "" {
@@ -343,7 +343,7 @@ func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, gr
 		if err == nil {
 			var res pluginapi.SubsessionLaunchResponse
 			res, err = host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
-				CWD: home, Owner: SessionOwnerID, Title: b.Name + " · " + group, Model: b.Model, ToolDenylist: []string{learnToolName},
+				CWD: home, Owner: SessionOwnerID, Role: RoleGroupMemberID, Title: b.Name + " · " + group, Model: b.Model, ToolDenylist: []string{learnToolName},
 				ApprovalScope: groupApprovalScope(groupID),
 			})
 			if err == nil && strings.TrimSpace(res.SessionID) == "" {

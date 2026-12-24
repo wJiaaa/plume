@@ -68,12 +68,18 @@ const (
 	kvKeyBindings = "bindings"
 	kvKeyMarks    = "marks"
 
-	// 提示词注入段 ID 常量。
-	sectionIdentityID     = "sidechat:identity"
-	sectionDeltaID        = "sidechat:main_delta"
-	sectionReadOnlyID     = "sidechat:readonly_sync"
-	sectionChangesID      = "sidechat:changes"
-	sectionCancelNoticeID = "sidechat:cancel_notice"
+	// 提示词贡献键常量（符合 v2.13 service-name 约束）。
+	sectionDeltaID        = "sidechat.main_delta"
+	sectionReadOnlyID     = "sidechat.readonly_sync"
+	sectionChangesID      = "sidechat.changes"
+	sectionCancelNoticeID = "sidechat.cancel_notice"
+
+	sideChatRoleDuty = "Side Chat Role:\n" +
+		"You are a side-chat assistant attached alongside the user's main conversation without polluting the main transcript or interrupting its flow.\n" +
+		"- Main-chat updates since your last turn are automatically supplied in <main-chat-delta>; call `read_main_chat` when you need older main-chat context.\n" +
+		"- Call `control_main` only when the user asks to inspect, pause (optionally discarding side-chat queued tasks), clear the side-chat parent queue, or resume the main session.\n" +
+		"- Call `dispatch_task` to hand off work: pass `direct: true` only when the user explicitly asks to queue straight to the main chat; otherwise omit `direct` so the user can choose enqueue, steer, send now, or dismiss.\n" +
+		"- Call `send_to_session` to send a one-way peer letter to another visible top-level session."
 
 	// 面板、卡片与设置页实时 ui.publish 事件主题。
 	eventChildSessionState = "child_session.state"
@@ -226,7 +232,7 @@ func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
 		id.Version = DefaultVersion
 	}
 	if id.API == (pluginapi.VersionRange{}) {
-		id.API = pluginapi.V2_12Range
+		id.API = pluginapi.V2_13Range
 	}
 	return id
 }
@@ -282,6 +288,15 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Name:   pluginapi.CapUIHostAction,
 				Reason: "Open the side-chat panel, navigate to target sessions, and show toast feedback",
+			},
+		},
+		Roles: []pluginapi.RoleDecl{
+			{
+				ID:            PluginID,
+				Duty:          sideChatRoleDuty,
+				PersonaPolicy: pluginapi.RolePersonaPolicyInherit,
+				MemoryAccess:  pluginapi.RoleMemoryAccessRead,
+				Interactions:  []string{"ask_user"},
 			},
 		},
 		Tools: []pluginapi.ToolDef{
@@ -351,6 +366,11 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Hook:  pluginapi.InterceptToolExecute,
 				Phase: pluginapi.PhaseBefore,
+				Order: modelContextOrder,
+			},
+			{
+				Hook:  pluginapi.InterceptStepEnd,
+				Phase: pluginapi.PhaseAfter,
 				Order: modelContextOrder,
 			},
 		},

@@ -76,6 +76,9 @@ func decodeManifestBody(root *strictjson.Node, m *Manifest) error {
 	if m.Capabilities, err = strictjson.DecodeArrayField(root, "capabilities", decodeCapabilityGrantNode); err != nil {
 		return err
 	}
+	if m.Roles, err = strictjson.DecodeArrayField(root, "roles", decodeRoleDeclNode); err != nil {
+		return err
+	}
 	if m.UISlots, err = strictjson.DecodeArrayField(root, "uiSlots", decodeUISlotNode); err != nil {
 		return err
 	}
@@ -540,6 +543,12 @@ func (m Manifest) validateInner() error {
 	if m.AssistantPolicy != nil {
 		v.Check(validateAssistantPolicy(m.AssistantPolicy))
 	}
+	if len(m.Roles) > MaxRolesPerManifest {
+		v.Check(fmt.Errorf("roles exceeds %d items", MaxRolesPerManifest))
+	}
+	for _, role := range m.Roles {
+		v.Role(role.ID, role.Duty, role.PersonaPolicy, role.AllowTools, role.DenyTools, role.PermissionCeiling, role.MemoryAccess, role.Interactions)
+	}
 	if m.Limits != nil {
 		v.Limits(m.Limits.MaxToolConcurrency, m.Limits.MaxMemoryMB)
 	}
@@ -602,4 +611,34 @@ func validateAssistantPolicy(pol *AssistantPolicy) error {
 		seen[name] = struct{}{}
 	}
 	return nil
+}
+
+func decodeRoleDeclNode(n *strictjson.Node) (RoleDecl, error) {
+	req := []string{"id", "duty"}
+	opt := []string{"personaPolicy", "allowTools", "denyTools", "readOnly", "permissionCeiling", "memoryAccess", "interactions"}
+	if err := n.CheckObjectFields(req, opt); err != nil {
+		return RoleDecl{}, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	role := RoleDecl{
+		ID:                r.ReqStr("id"),
+		Duty:              r.ReqStr("duty"),
+		PersonaPolicy:     r.OptStr("personaPolicy"),
+		DenyTools:         r.OptStrs("denyTools"),
+		ReadOnly:          r.OptBool("readOnly"),
+		PermissionCeiling: r.OptStr("permissionCeiling"),
+		MemoryAccess:      r.OptStr("memoryAccess"),
+		Interactions:      r.OptStrs("interactions"),
+	}
+	if r.Err != nil {
+		return RoleDecl{}, r.Err
+	}
+	if an := n.Get("allowTools"); an != nil {
+		allow, err := an.AsStringSlice()
+		if err != nil {
+			return RoleDecl{}, fmt.Errorf("allowTools: %w", err)
+		}
+		role.AllowTools = &allow
+	}
+	return role, nil
 }

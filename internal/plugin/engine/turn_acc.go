@@ -39,12 +39,14 @@ type TurnAccConfig struct {
 	OnTitle           func(ctx context.Context, store *session.Store, sid, title string)
 	InitialLastSeq    int
 	HasInitialLastSeq bool
+	AllowChoices      bool
 }
 
 // TurnAcc 串行聚合外部执行引擎单回合内的思考、正文、工具、文件变更与上下文估算事件，并负责终态收口与单次计费。
 type TurnAcc struct {
 	sem                                     chan struct{}
-	finished, hasMCPBridge                  bool
+	finished, hasMCPBridge, allowChoices    bool
+	lastInteractionCard                     *session.RecordInteractionCard
 	toolSession                             *mcpbridge.ToolSession
 	toolCallIDAliases                       map[string]string
 	deps                                    Deps
@@ -108,6 +110,7 @@ func NewTurnAcc(cfg TurnAccConfig) *TurnAcc {
 		engineID:         engineID,
 		turnNo:           turnNo,
 		hasMCPBridge:     cfg.HasMCPBridge || cfg.ToolSession != nil,
+		allowChoices:     cfg.AllowChoices,
 		toolSession:      cfg.ToolSession,
 		model:            cfg.Model,
 		pricing:          cfg.Pricing,
@@ -512,6 +515,7 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 		})
 	}
 	result.Reply, result.ReplySeq, result.Steps = replyMsg, lastSeq, stepIdx+1
+	result.InteractionCard = acc.lastInteractionCard
 	if saveErr != nil && finalErr == nil {
 		finalErr, stopReason, stopErr = saveErr, session.StopReasonError, saveErr.Error()
 	}

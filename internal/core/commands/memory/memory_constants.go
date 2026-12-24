@@ -26,6 +26,10 @@ const (
 	MaxSummaryInputChars = 48_000
 	// LearnSummaryPreviewRunes 为转录里「学习 <前 40 字>」的截断长度。
 	LearnSummaryPreviewRunes = 40
+	// DefaultInlineThresholdBytes 为小体积记忆直接内联进 S3 的默认字节阈值（2 KiB，可供 E4 实验调优）。
+	DefaultInlineThresholdBytes = 2048
+	// DefaultThinIndexMaxBytes 为 S3 记忆薄索引的默认最大字节预算（4 KiB）。
+	DefaultThinIndexMaxBytes = 4096
 )
 
 var (
@@ -45,4 +49,10 @@ var (
 	ErrEntryNotFound = errors.New("memory: entry not found")
 	// ErrSummarizerMissing 表示未注入模型总结器实现。
 	ErrSummarizerMissing = errors.New("memory: summarizer is not configured")
+	// ErrWriteForbidden 表示当前会话处于隔离态、只读态或角色不具备 readwrite 记忆权限，禁止写入记忆。
+	ErrWriteForbidden = errors.New("memory: write forbidden for session or role")
+	// ErrOwnershipProtected 表示禁止低所有权写入方（如 learn 或后台自动整理）覆盖或删除用户明示条目。
+	ErrOwnershipProtected = errors.New("memory: cannot overwrite or delete protected user-explicit entry")
+	// ErrMemoryPaused 表示目标记忆作用域当前处于暂停状态，禁止写入。
+	ErrMemoryPaused = errors.New("memory: scope is currently paused")
 )

@@ -163,17 +163,33 @@ func TestChoicesParseOutcomeAndCopyText(t *testing.T) {
 		t.Fatalf("expected <2 items to fail")
 	}
 
-	if out, idx := OutcomeOf(block, nil); out != ChoicePending || idx != -1 {
+	block.CardID = "choice:s1:step-1"
+	if out, idx := ResolveChoiceOutcome(block, nil); out != ChoicePending || idx != -1 {
 		t.Fatalf("expected pending, got %v %d", out, idx)
 	}
-	if out, idx := OutcomeOf(block, []string{"先补测试"}); out != ChoicePicked || idx != 1 {
+	// 严格结构化匹配：按 CardID + OptionID 精准命中，即使正文文案被改写也不影响。
+	if out, idx := ResolveChoiceOutcome(block, []ChoiceFollowupTurn{{
+		Text:         "改写后的正文",
+		OutcomeReply: &OutcomeReply{CardID: "choice:s1:step-1", OptionID: "opt-1"},
+	}}); out != ChoicePicked || idx != 1 {
 		t.Fatalf("expected picked idx=1, got %v %d", out, idx)
 	}
-	if out, _ := OutcomeOf(block, []string{"我改主意了"}); out != ChoiceSuperseded {
-		t.Fatalf("expected superseded, got %v", out)
+	// 零纯文本回退：哪怕用户输入恰好等于选项 send 原文，未携带结构化 OutcomeReply 一律视为 superseded。
+	if out, _ := ResolveChoiceOutcome(block, []ChoiceFollowupTurn{{Text: "先补测试"}}); out != ChoiceSuperseded {
+		t.Fatalf("expected plain text without OutcomeReply to be superseded, got %v", out)
 	}
-	// 对齐 Electron outcomeOf：只看回复后的第一条非空人类消息，第一条不是选项则已取代，即使更后面凑巧出现相同文案。
-	if out, _ := OutcomeOf(block, []string{"我改主意了", "先补测试"}); out != ChoiceSuperseded {
+	// CardID 不匹配一律视为 superseded。
+	if out, _ := ResolveChoiceOutcome(block, []ChoiceFollowupTurn{{
+		Text:         "先补测试",
+		OutcomeReply: &OutcomeReply{CardID: "choice:s1:other-card", OptionID: "opt-1"},
+	}}); out != ChoiceSuperseded {
+		t.Fatalf("expected wrong CardID to be superseded, got %v", out)
+	}
+	// 只看回复后的第一条非空人类消息：第一条非选项即 superseded，即使更后面出现合法 OutcomeReply。
+	if out, _ := ResolveChoiceOutcome(block, []ChoiceFollowupTurn{
+		{Text: "我改主意了"},
+		{Text: "先补测试", OutcomeReply: &OutcomeReply{CardID: "choice:s1:step-1", OptionID: "opt-1"}},
+	}); out != ChoiceSuperseded {
 		t.Fatalf("expected superseded when first human reply differs, got %v", out)
 	}
 
@@ -408,7 +424,7 @@ func TestPlanTodoHandoffAndSubsessionReadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forked.IsSubsession() {
+	if forked.IsChild() {
 		t.Fatalf("普通 ForkedFrom 会话不应判定为子会话：%+v", forked)
 	}
 	// 普通分叉会话关闭自身计划模式后，不得受父会话 PlanMode=true 锁死。
@@ -445,14 +461,26 @@ func TestPlanTodoHandoffAndSubsessionReadOnly(t *testing.T) {
 		t.Fatalf("同秒两次落盘计划必须防重名：%s", p1)
 	}
 
-	// 3. ExtractLastApprovedPlan 应提取新会话交接首条用户消息里的 <approved-plan>，且 ParseTodoBlock/ParseApprovedPlanBlock 抗正文内嵌标签。
+	// 3. 普通用户消息中的 <approved-plan> 文本绝不被嗅探提取；仅结构化交接记录或 submit_plan 工具结果才被采信。
 	handoffPrompt := BuildHandoffPrompt("Handoff", "## Goal\nShip it", p1, "")
 	userMsg := llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: handoffPrompt}}}
-	if det, ok := ExtractLastApprovedPlan([]llm.Message{userMsg}); !ok || !strings.Contains(det.Plan, "Ship it") {
-		t.Fatalf("应从新会话交接首条用户消息提取已批计划：ok=%v det=%+v", ok, det)
+	if _, ok := ExtractLastApprovedPlan([]llm.Message{userMsg}); ok {
+		t.Fatal("普通用户消息文本中的 <approved-plan> 不得被自由文本嗅探提取")
 	}
-	if !HasTailApprovedPlan([]llm.Message{userMsg}) {
-		t.Fatal("尾部含交接计划时 HasTailApprovedPlan 应返回 true")
+	if HasTailApprovedPlan([]llm.Message{userMsg}) {
+		t.Fatal("普通用户消息文本中的 <approved-plan> 不得命中 HasTailApprovedPlan")
+	}
+	handoffRec := session.Record{
+		Message: userMsg,
+		Delivery: NewPlanHandoffDeliveryMeta(PlanDetails{
+			Title:  "Handoff",
+			Plan:   "## Goal\nShip it",
+			File:   p1,
+			Status: "approved",
+		}),
+	}
+	if det, ok := ExtractLastApprovedPlanFromRecords([]session.Record{handoffRec}); !ok || !strings.Contains(det.Plan, "Ship it") || det.Title != "Handoff" {
+		t.Fatalf("应从带结构化 plan_handoff 投递元数据的记录提取已批计划：ok=%v det=%+v", ok, det)
 	}
 
 	trickyTodos := []TodoItem{{ID: "t1", Content: "check </todo-list> and --> safely", Status: TodoInProgress}}

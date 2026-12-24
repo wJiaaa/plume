@@ -1,4 +1,4 @@
-// step_observe.go 负责默认循环的脱敏遥测事件上报、步骤边界插话/协作保信消费、步数预算与 step.end 钩子结算。
+// step_observe.go 负责默认循环的脱敏遥测事件上报、无明文语义段缓存归因采集、步骤边界插话/协作保信消费、步数预算与 step.end 钩子结算。
 package harness
 
 import (
@@ -19,12 +19,12 @@ import (
 )
 
 type turnTraceState struct {
-	sessionID  string
-	turnID     string
-	turnNo     int
-	isTopLevel bool
-	startedAt  int64
-	lastSystem string
+	sessionID      string
+	turnID         string
+	turnNo         int
+	isTopLevel     bool
+	startedAt      int64
+	lastSystemHash string
 }
 
 func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.TurnRequest, userSeq int) turnTraceState {
@@ -77,7 +77,7 @@ func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.Tu
 	})
 	if !req.Continue && strings.TrimSpace(req.Text) != "" {
 		src, sum := telemetry.SourceUser, "user message"
-		if isBackgroundDeliveryPayload(req.Text) {
+		if delivery.IsBackgroundDeliveryRecord(session.Record{Origin: req.Origin, Delivery: req.Delivery}) {
 			src, sum = telemetry.SourceNotice, "background delivery"
 		}
 		obs.Record(telemetry.Event{
@@ -196,18 +196,10 @@ func (h *DefaultHarness) observeModelStep(
 		}
 	}
 	reqID := fmt.Sprintf("%s-s%d", turn.turnID, step+1)
-	if strings.TrimSpace(prepared.System) != "" && prepared.System != turn.lastSystem {
-		turn.lastSystem = prepared.System
-		telemetry.RecordSystem(obs, telemetry.SystemInput{
-			EngineID:     DefaultHarnessID,
-			SessionID:    turn.sessionID,
-			Turn:         turn.turnNo,
-			RecordSeq:    recordSeq,
-			At:           startedAt,
-			RequestID:    reqID,
-			SystemPrompt: prepared.System,
-			SectionCount: len(prepared.Sections),
-		})
+	attr := h.inspectStepCacheAttribution(turn.sessionID, provider, modelID, prepared, reply.Usage)
+	if strings.TrimSpace(prepared.System) != "" && attr.SystemHash != turn.lastSystemHash {
+		turn.lastSystemHash = attr.SystemHash
+		emitSystemFingerprintEvent(obs, turn, recordSeq, startedAt, reqID, attr)
 	}
 	toolNames := make([]string, 0, len(prepared.Tools))
 	for _, td := range prepared.Tools {
@@ -217,7 +209,7 @@ func (h *DefaultHarness) observeModelStep(
 	}
 	summary := fmt.Sprintf("request step %d (%d msgs, %d tools) -> %s",
 		step+1, len(prepared.Messages), len(prepared.Tools), string(reply.StopReason))
-	telemetry.RecordRequestMeta(obs, telemetry.RequestEventInput{
+	emitRequestEventWithAttribution(obs, telemetry.RequestEventInput{
 		EngineID:     DefaultHarnessID,
 		SessionID:    turn.sessionID,
 		Turn:         turn.turnNo,
@@ -236,7 +228,7 @@ func (h *DefaultHarness) observeModelStep(
 		ToolCount:    len(prepared.Tools),
 		ToolNames:    toolNames,
 		StopReason:   string(reply.StopReason),
-	})
+	}, attr)
 	if thinking := replyThinkingText(reply); thinking != "" {
 		telemetry.RecordThinking(obs, telemetry.ThinkingInput{
 			EngineID:   DefaultHarnessID,
@@ -268,6 +260,137 @@ func (h *DefaultHarness) observeModelStep(
 	})
 }
 
+func (h *DefaultHarness) inspectStepCacheAttribution(
+	sessionID, provider, modelID string,
+	prepared preparedStepContext,
+	usage *llm.Usage,
+) session.TraceCacheAttribution {
+	var ctxRec session.ContextRecord
+	if store := h.kernel.Store(); store != nil && sessionID != "" {
+		ctxRec, _ = store.Context(context.Background(), sessionID)
+	}
+	stepCtx := &compaction.SpendStepContext{
+		System:           prepared.System,
+		Sections:         sectionInputsFromPrepared(prepared),
+		Tools:            prepared.Tools,
+		Messages:         prepared.Messages,
+		CompactionsCount: len(ctxRec.Compactions),
+		ViewsAt:          ctxRec.ViewsAt,
+		WithheldCount:    len(ctxRec.Withheld),
+		RevocationGen:    ctxRec.State.RevocationGen,
+	}
+	return h.kernel.SpendTracker().InspectStep(sessionID, provider, modelID, stepCtx, usage)
+}
+
+func emitSystemFingerprintEvent(
+	obs telemetry.Observer,
+	turn *turnTraceState,
+	recordSeq *int,
+	startedAt int64,
+	reqID string,
+	attr session.TraceCacheAttribution,
+) {
+	// 系统前缀遥测只记录无明文语义段指纹与归因，绝不将原始提示词、记忆或隐私正文写入 trace_events。
+	sysAttr := session.TraceCacheAttribution{
+		Cause:                 attr.Cause,
+		CacheMetricsAvailable: attr.CacheMetricsAvailable,
+		SystemHash:            attr.SystemHash,
+		ToolsHash:             attr.ToolsHash,
+		FirstDivergedID:       attr.FirstDivergedID,
+		FirstDivergedLayer:    attr.FirstDivergedLayer,
+		FirstDivergedCategory: attr.FirstDivergedCategory,
+		Segments:              attr.Segments,
+	}
+	summary := fmt.Sprintf("system prompt (%d segments, hash=%s)", len(attr.Segments), attr.SystemHash)
+	if attr.FirstDivergedID != "" {
+		summary += " [diverged=" + attr.FirstDivergedID + "]"
+	}
+	obs.Record(telemetry.Event{
+		SessionID: turn.sessionID,
+		EngineID:  DefaultHarnessID,
+		At:        startedAt,
+		Turn:      turn.turnNo,
+		RecordSeq: cloneObserveIntPtr(recordSeq),
+		Source:    telemetry.SourceSystem,
+		Status:    telemetry.StatusDone,
+		Summary:   telemetry.SanitizeText(summary, 240),
+		Input:     session.MarshalTraceCacheAttribution(sysAttr),
+		RequestID: strings.TrimSpace(reqID),
+	})
+}
+
+func emitRequestEventWithAttribution(obs telemetry.Observer, in telemetry.RequestEventInput, attr session.TraceCacheAttribution) {
+	summary := strings.TrimSpace(in.Summary)
+	if attr.Cause != "" {
+		tag := " [cache:" + string(attr.Cause)
+		if attr.FirstDivergedID != "" {
+			tag += ":" + attr.FirstDivergedID
+		}
+		summary += tag + "]"
+	}
+	status := in.Status
+	if status == "" {
+		status = telemetry.StatusDone
+	}
+	toolNames := sanitizeObserveToolNames(in.ToolNames)
+	toolCount := max(0, in.ToolCount)
+	if toolCount == 0 && len(toolNames) > 0 {
+		toolCount = len(toolNames)
+	}
+	obs.Record(telemetry.Event{
+		SessionID:  strings.TrimSpace(in.SessionID),
+		EngineID:   strings.TrimSpace(in.EngineID),
+		At:         in.FinishedAt,
+		Turn:       max(0, in.Turn),
+		RecordSeq:  cloneObserveIntPtr(in.RecordSeq),
+		Source:     telemetry.SourceRequest,
+		Status:     status,
+		Summary:    telemetry.SanitizeText(summary, 240),
+		Detail:     telemetry.SanitizeText(in.Detail, telemetry.MaxSnippetRunes),
+		Input:      session.MarshalTraceCacheAttribution(attr),
+		RequestID:  strings.TrimSpace(in.RequestID),
+		Provider:   strings.TrimSpace(in.Provider),
+		Model:      strings.TrimSpace(in.Model),
+		StartedAt:  max(int64(0), in.StartedAt),
+		FinishedAt: in.FinishedAt,
+		DurationMs: max(int64(0), in.DurationMs),
+		Usage:      in.Usage,
+		Request: &telemetry.RequestMeta{
+			MessageCount: max(0, in.MessageCount),
+			ToolCount:    toolCount,
+			ToolNames:    toolNames,
+			StopReason:   strings.TrimSpace(in.StopReason),
+		},
+	})
+}
+
+func cloneObserveIntPtr(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func sanitizeObserveToolNames(names []string) []string {
+	if len(names) == 0 {
+		return nil
+	}
+	limit := min(len(names), 512)
+	out := make([]string, 0, limit)
+	for _, raw := range names[:limit] {
+		name := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(raw, "\r", " "), "\n", " "))
+		if name == "" {
+			continue
+		}
+		out = append(out, telemetry.ClipText(name, 128))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 func replyThinkingText(reply llm.Message) string {
 	var parts []string
 	for _, c := range reply.Content {
@@ -278,34 +401,25 @@ func replyThinkingText(reply llm.Message) string {
 	return strings.Join(parts, "\n")
 }
 
-func isBackgroundDeliveryPayload(text string) bool {
-	return strings.Contains(text, "<background_job ") ||
-		strings.Contains(text, "<background_monitor ") ||
-		strings.Contains(text, "<scheduled_wakeup ")
-}
-
-func (h *DefaultHarness) drainHeldCollabIntoSession(ctx context.Context, sessionID string, cb agent.TurnCallbacks) {
+func (h *DefaultHarness) drainHeldCollabIntoSession(ctx context.Context, sessionID string, perm agent.PermissionMode, cb agent.TurnCallbacks) {
 	hub, store := h.kernel.CollabHub(), h.kernel.Store()
 	if hub == nil || store == nil || sessionID == "" {
 		return
 	}
-	batch := hub.DrainHeld(sessionID)
-	if batch.Empty() {
+	batch, ok := hub.Claim(sessionID, delivery.ClaimTurnStart, string(perm))
+	if !ok || batch.Empty() {
 		return
 	}
-	msg := llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: batch.Text}}, Synthetic: true, Timestamp: time.Now().UnixMilli()}
-	meta := batchDeliveryMeta(batch)
-	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{Message: msg, Delivery: meta})
+	rec, seq, err := delivery.InjectBatch(ctx, store, hub, batch, false)
 	if err != nil {
-		hub.RestoreHeld(sessionID, batch)
 		return
 	}
-	if meta != nil && cb.OnDelivery != nil {
-		cb.OnDelivery(batch.Text, meta, seq)
+	if cb.OnDelivery != nil && (rec.Delivery != nil || rec.Peer != nil) {
+		cb.OnDelivery(rec, seq)
 	}
 }
 
-func (h *DefaultHarness) consumeCollabBoundary(ctx context.Context, sessionID string, ending bool, cb agent.TurnCallbacks) bool {
+func (h *DefaultHarness) consumeCollabBoundary(ctx context.Context, sessionID string, perm agent.PermissionMode, ending bool, cb agent.TurnCallbacks) bool {
 	store := h.kernel.Store()
 	if ctx.Err() != nil || store == nil || sessionID == "" {
 		return false
@@ -314,29 +428,20 @@ func (h *DefaultHarness) consumeCollabBoundary(ctx context.Context, sessionID st
 	if hub == nil {
 		return false
 	}
-	batch, ok := hub.ConsumeBoundary(sessionID, ending, nil, true)
+	mode := delivery.ClaimStep
+	if ending {
+		mode = delivery.ClaimTurnEnd
+	}
+	batch, ok := hub.Claim(sessionID, mode, string(perm))
 	if !ok || batch.Empty() {
 		return false
 	}
-	if ctx.Err() != nil {
-		hub.RestoreHeld(sessionID, batch)
-		return false
-	}
-	msg := llm.Message{
-		Role:      llm.RoleUser,
-		Content:   []llm.Content{{Type: "text", Text: batch.Text}},
-		Synthetic: true,
-		MidTurn:   true,
-		Timestamp: time.Now().UnixMilli(),
-	}
-	meta := batchDeliveryMeta(batch)
-	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{Message: msg, Delivery: meta})
+	rec, seq, err := delivery.InjectBatch(ctx, store, hub, batch, true)
 	if err != nil {
-		hub.RestoreHeld(sessionID, batch)
 		return false
 	}
-	if meta != nil && cb.OnDelivery != nil {
-		cb.OnDelivery(batch.Text, meta, seq)
+	if cb.OnDelivery != nil && (rec.Delivery != nil || rec.Peer != nil) {
+		cb.OnDelivery(rec, seq)
 	}
 	return true
 }
@@ -369,13 +474,15 @@ func (h *DefaultHarness) consumeBackgroundNoticeBoundary(ctx context.Context, se
 		MidTurn:   true,
 		Timestamp: time.Now().UnixMilli(),
 	}
-	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, session.Record{Message: msg, Delivery: meta})
+	rec := session.Record{Message: msg, Delivery: meta}
+	seq, err := store.AppendRecord(context.WithoutCancel(ctx), sessionID, rec)
 	if err != nil {
 		bus.RestoreBackgroundNotices(sessionID, notices)
 		return false
 	}
+	rec.Seq = seq
 	if meta != nil && cb.OnDelivery != nil {
-		cb.OnDelivery(body, meta, seq)
+		cb.OnDelivery(rec, seq)
 	}
 	return true
 }
@@ -413,10 +520,11 @@ func (h *DefaultHarness) consumeSteeredBoundary(ctx context.Context, req agent.T
 		Steered:     true,
 	}
 	seq, err := store.AppendRecord(context.WithoutCancel(ctx), req.SessionID, session.Record{
-		ClientID:   item.ID,
-		Origin:     item.Origin,
-		FromPlugin: item.FromPlugin,
-		Message:    msg,
+		ClientID:     item.ID,
+		Origin:       item.Origin,
+		FromPlugin:   item.FromPlugin,
+		OutcomeReply: item.OutcomeReply,
+		Message:      msg,
 	})
 	if err != nil {
 		return false
@@ -444,6 +552,7 @@ func (h *DefaultHarness) consumeSteeredBoundary(ctx context.Context, req agent.T
 func (h *DefaultHarness) consumeStepBoundary(
 	ctx context.Context,
 	req agent.TurnRequest,
+	perm agent.PermissionMode,
 	cb agent.TurnCallbacks,
 	ending bool,
 	repWatch *guard.RepetitionWatch,
@@ -466,7 +575,7 @@ func (h *DefaultHarness) consumeStepBoundary(
 		*nextSyntheticNote = ""
 		return true
 	}
-	if h.consumeCollabBoundary(ctx, req.SessionID, ending, cb) {
+	if h.consumeCollabBoundary(ctx, req.SessionID, perm, ending, cb) {
 		if recovery != nil {
 			recovery.ResetNormalProgress()
 		}
@@ -481,15 +590,4 @@ func (h *DefaultHarness) consumeStepBoundary(
 		return true
 	}
 	return false
-}
-
-func batchDeliveryMeta(batch delivery.Batch) *session.RecordDeliveryMeta {
-	sum, ok := batch.DeliverySummary()
-	if !ok {
-		return nil
-	}
-	return &session.RecordDeliveryMeta{
-		Kind: sum.Kind, SourceSession: sum.SourceSession,
-		Status: sum.Status, Summary: sum.Summary, Details: sum.Details,
-	}
 }

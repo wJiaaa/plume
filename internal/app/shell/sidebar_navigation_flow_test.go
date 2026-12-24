@@ -51,7 +51,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "便签",
 			Description:     "侧栏导航溢出测试用扩展独立页",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -59,7 +59,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-notes", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-notes", Version: "1.0.0", API: pluginapi.V2_13Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
@@ -72,7 +72,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "看板",
 			Description:     "侧栏导航溢出测试用第二扩展独立页",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -80,7 +80,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-board", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-board", Version: "1.0.0", API: pluginapi.V2_13Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {
@@ -93,7 +93,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			Version:         "1.0.0",
 			DisplayName:     "画廊",
 			Description:     "侧栏导航溢出测试用画廊扩展独立页",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 			UISlots: []pluginapi.UISlotDecl{{
@@ -101,7 +101,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 			}},
 		},
 		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-gallery", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-gallery", Version: "1.0.0", API: pluginapi.V2_13Range})
 			return srv.RunStream(ctx, r, w)
 		},
 	}); err != nil {

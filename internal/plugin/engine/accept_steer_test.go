@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
@@ -108,5 +112,208 @@ func TestAcceptSteerDistinguishesEngineAcceptAndLocalPersistAndAnchorsAfterToolP
 	}
 	if len(recs) != 4 || recs[3].ClientID != "q-ok" || !recs[3].Message.Steered {
 		t.Fatalf("正常插话落盘应保留 ClientID 与 Steered 标记: recs=%+v", recs)
+	}
+}
+
+func TestPluginTurnEngineDrainsHeldAndRestoresOnPreStartErr(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	ledger := delivery.NewLetterLedger()
+	causes := delivery.NewCauseTracker()
+	causes.Begin(sum.ID, "turn-ext", delivery.TurnCause{By: delivery.CauseHuman})
+	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
+		Window: time.Hour,
+		Ledger: ledger,
+		Causes: causes,
+	})
+	defer hub.Close()
+
+	// 先在停止态入队一封同伴来信，使其进入 held 池。
+	hub.SetStopped(sum.ID, true)
+	held := delivery.PeerLetter{
+		ID:            "let-ext-held-1",
+		FromSessionID: "sess-peer-origin",
+		FromLabel:     "Origin Peer",
+		ToSessionID:   sum.ID,
+		Text:          "peer-held-payload",
+	}
+	ledger.Record(held, delivery.LetterQueued)
+	hub.EnqueueLetter(held)
+	hub.SetStopped(sum.ID, false)
+
+	k := agent.NewKernel(store, agent.NewRegistry())
+	k.SetCollabHub(hub)
+
+	runner := newTestRunner()
+	var (
+		attempt      int
+		receivedText []string
+	)
+	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, emit func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		attempt++
+		receivedText = append(receivedText, req.Text)
+		if attempt == 1 {
+			// warning 属于非进度提示，随后立即返回 preStartErr：绝不写脏记录，且必须归还至 held。
+			emit(pluginapi.EngineTurnEvent{Kind: "warning", Text: "reconnecting"})
+			return pluginapi.EngineTurnResult{StopReason: "error", ErrorMessage: "dial refused"}, nil
+		}
+		emit(pluginapi.EngineTurnEvent{Kind: "text", Text: "external engine handled peer letter"})
+		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
+	}
+
+	eng := NewPluginTurnEngine(PluginEngineConfig{
+		Runner:   runner,
+		AgentID:  "ext-agent",
+		PluginID: "com.example.ext",
+		EngineID: "ext-engine",
+		Model:    ModelSpec{ID: "ext/m1", ProviderID: "ext", ModelID: "m1"},
+		Deps:     Deps{Store: store},
+	})
+
+	var delivered []session.Record
+	cb := agent.TurnCallbacks{
+		OnDelivery: func(rec session.Record, _ int) {
+			delivered = append(delivered, rec)
+		},
+	}
+
+	// 1. 首轮 preStartErr：文本已折叠送出，但远端拒收 -> 零 Peer 脏落盘、无 OnDelivery、账本保持 LetterHeld(pre_start_err)。
+	res1, err1 := eng.RunTurn(ctx, k, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "first human prompt",
+		Scope:      workspace.Scope{CWD: t.TempDir()},
+		Permission: agent.PermissionAuto,
+	}, cb)
+	if err1 == nil || !res1.Stop.PreStart {
+		t.Fatalf("expected preStartErr on attempt 1, got res=%+v err=%v", res1, err1)
+	}
+	if len(receivedText) != 1 || !strings.Contains(receivedText[0], "peer-held-payload") || !strings.Contains(receivedText[0], "first human prompt") {
+		t.Fatalf("attempt 1 should fold held letter into effectiveText, got %q", receivedText)
+	}
+	if len(delivered) != 0 {
+		t.Fatalf("preStartErr must not fire OnDelivery, got %+v", delivered)
+	}
+	if rec, ok := ledger.Get(held.ID); !ok || rec.Fate != delivery.LetterHeld || rec.Reason != "pre_start_err" {
+		t.Fatalf("preStartErr must restore letter to held(pre_start_err), got ok=%v rec=%+v", ok, rec)
+	}
+	if snap, ok := causes.CurrentSnapshot(sum.ID); !ok || snap.HasReadFrom(held.FromSessionID) {
+		t.Fatalf("preStartErr must not mark CauseTracker.NoteRead, got ok=%v snap=%+v", ok, snap)
+	}
+	recsAfterFail, err := store.Records(ctx, sum.ID)
+	if err != nil {
+		t.Fatalf("store.Records after preStartErr: %v", err)
+	}
+	for _, r := range recsAfterFail {
+		if r.Peer != nil {
+			t.Fatalf("preStartErr must not write dirty Peer record into sessions.db: %+v", r)
+		}
+	}
+
+	// 2. 次轮远端受理并流式回复：落盘唯一 Peer 记录（且严格早于助手回复）、Ack 置 LetterRead + NoteRead、触发 OnDelivery。
+	res2, err2 := eng.RunTurn(ctx, k, agent.TurnRequest{
+		SessionID:  sum.ID,
+		Text:       "second human prompt",
+		Scope:      workspace.Scope{CWD: t.TempDir()},
+		Permission: agent.PermissionAuto,
+	}, cb)
+	if err2 != nil || res2.Stop.Reason != session.StopReasonDone {
+		t.Fatalf("attempt 2 should succeed, got res=%+v err=%v", res2, err2)
+	}
+	if len(receivedText) != 2 || !strings.Contains(receivedText[1], "peer-held-payload") {
+		t.Fatalf("attempt 2 must receive restored held letter, got %q", receivedText[1])
+	}
+	if len(delivered) != 1 || delivered[0].Peer == nil || len(delivered[0].Peer.Letters) != 1 || delivered[0].Peer.Letters[0].LetterID != held.ID {
+		t.Fatalf("expected 1 OnDelivery with Peer.Letters=[%s], got %+v", held.ID, delivered)
+	}
+	if rec, ok := ledger.Get(held.ID); !ok || rec.Fate != delivery.LetterRead {
+		t.Fatalf("accepted turn must Ack letter to LetterRead, got ok=%v rec=%+v", ok, rec)
+	}
+	if snap, ok := causes.CurrentSnapshot(sum.ID); !ok || !snap.HasReadFrom(held.FromSessionID) {
+		t.Fatalf("accepted turn must call CauseTracker.NoteRead, got ok=%v snap=%+v", ok, snap)
+	}
+	recsAfterOk, err := store.Records(ctx, sum.ID)
+	if err != nil {
+		t.Fatalf("store.Records after accepted turn: %v", err)
+	}
+	peerIdx, assistantIdx := -1, -1
+	peerCount := 0
+	for i, r := range recsAfterOk {
+		if r.Peer != nil {
+			peerCount++
+			peerIdx = i
+		}
+		if r.Message.Role == llm.RoleAssistant && strings.Contains(r.Message.Text(), "external engine handled peer letter") {
+			assistantIdx = i
+		}
+	}
+	if peerCount != 1 || peerIdx < 0 || assistantIdx < 0 || peerIdx >= assistantIdx {
+		t.Fatalf("expected single Peer record strictly before assistant reply, peerCount=%d peerIdx=%d assistantIdx=%d", peerCount, peerIdx, assistantIdx)
+	}
+}
+
+func TestAcceptMidTurnDeliveryPreservesPeerMetaAndNotifiesOnDelivery(t *testing.T) {
+	ctx := context.Background()
+	store := openTestStore(t)
+	sum, err := store.Create(ctx)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	var gotRec session.Record
+	var gotSeq int
+	acc := NewTurnAcc(TurnAccConfig{
+		Store:     store,
+		TurnID:    "turn-mid-peer",
+		SessionID: sum.ID,
+		AgentID:   "ext-agent",
+		Callbacks: agent.TurnCallbacks{
+			OnDelivery: func(rec session.Record, seq int) {
+				gotRec = rec
+				gotSeq = seq
+			},
+		},
+	})
+	acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "working on step 0"})
+
+	batch := delivery.Batch{
+		SessionID: sum.ID,
+		Items: []delivery.ReadyItem{{
+			Kind: delivery.ReadyLetter,
+			Letter: &delivery.PeerLetter{
+				ID:            "let-mid-1",
+				FromSessionID: "sess-a",
+				FromLabel:     "Alpha",
+				ToSessionID:   sum.ID,
+				Text:          "mid-turn steer peer letter",
+			},
+		}},
+	}
+	rec := batch.Record(true, time.Now())
+	handled, seq, postFn, err := acc.AcceptMidTurnDelivery(ctx, store, sum.ID, rec)
+	if err != nil || !handled || seq < 0 || postFn == nil {
+		t.Fatalf("AcceptMidTurnDelivery failed: handled=%v seq=%d err=%v", handled, seq, err)
+	}
+	postFn()
+	if gotSeq != seq || gotRec.Peer == nil || len(gotRec.Peer.Letters) != 1 || gotRec.Peer.Letters[0].LetterID != "let-mid-1" {
+		t.Fatalf("OnDelivery did not receive Peer.Letters: seq=%d gotSeq=%d rec=%+v", seq, gotSeq, gotRec)
+	}
+	recs, err := store.Records(ctx, sum.ID)
+	if err != nil {
+		t.Fatalf("store.Records: %v", err)
+	}
+	foundPeer := false
+	for _, r := range recs {
+		if r.Seq == seq && r.Peer != nil && len(r.Peer.Letters) == 1 && r.Peer.Letters[0].LetterID == "let-mid-1" {
+			foundPeer = true
+		}
+	}
+	if !foundPeer {
+		t.Fatalf("persisted mid-turn record missing Peer.Letters: %+v", recs)
 	}
 }

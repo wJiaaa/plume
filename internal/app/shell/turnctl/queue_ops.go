@@ -25,9 +25,20 @@ import (
 
 // EnqueueSteeredToView 将消息作为步骤边界插话项插入队首插话段并同步到 DeliveryBus 与 SQLite。
 func (t *Controller) EnqueueSteeredToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) bool {
+	return t.enqueueSteeredToViewWithOutcome(view, text, images, nil, fileRefs...)
+}
+
+func (t *Controller) enqueueSteeredToViewWithOutcome(
+	view *state.SessionView,
+	text string,
+	images []llm.Content,
+	outcomeReply *session.RecordOutcomeReply,
+	fileRefs ...llm.FileAttachment,
+) bool {
 	a := t.App
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
 	item.Steered = true
+	item.OutcomeReply = cloneOutcomeReply(outcomeReply)
 	view.Queue = delivery.InsertSteeredInSlice(view.Queue, item)
 	if !t.acceptQueueInsert(view, item) {
 		return false
@@ -64,11 +75,24 @@ func (t *Controller) enqueueToViewWithDelivery(
 	deliveryMeta *session.RecordDeliveryMeta,
 	fileRefs ...llm.FileAttachment,
 ) bool {
+	return t.enqueueToViewWithDeliveryAndOutcome(view, text, images, isHuman, deliveryMeta, nil, fileRefs...)
+}
+
+func (t *Controller) enqueueToViewWithDeliveryAndOutcome(
+	view *state.SessionView,
+	text string,
+	images []llm.Content,
+	isHuman bool,
+	deliveryMeta *session.RecordDeliveryMeta,
+	outcomeReply *session.RecordOutcomeReply,
+	fileRefs ...llm.FileAttachment,
+) bool {
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
 	if deliveryMeta != nil {
 		cp := *deliveryMeta
 		item.Delivery = &cp
 	}
+	item.OutcomeReply = cloneOutcomeReply(outcomeReply)
 	if (!isHuman || deliveryMeta != nil) && item.Origin == "" {
 		item.Origin = "background"
 	}
@@ -219,7 +243,7 @@ func (t *Controller) PromoteQueueItemToSteer(view *state.SessionView, itemID str
 		if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().PushSteered(view.Id, promoted)
 		}
-		sessionops.MarkHumanSteer(a.RT, view.Id)
+		promoteHumanSteer(a.RT, view.Id)
 	}
 	t.NotifyQueueChanged()
 	if allowSteer {
@@ -294,7 +318,7 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 		if a.RT.Agent != nil && view.Id != "" {
 			a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, picked.ID)
 		}
-		sessionops.MarkHumanSteer(a.RT, view.Id)
+		promoteHumanSteer(a.RT, view.Id)
 		cp := picked
 		view.PendingSendNow = &cp
 		view.Cancel()
@@ -306,9 +330,9 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 
 // startQueuedTurn 供队首续发和手动立即发送共用，只有通过启动守卫才摘除对应的内存项。
 func (t *Controller) startQueuedTurn(view *state.SessionView, item session.QueueItem, model state.ComposerModel) bool {
-	meta := queuedTurnMeta(item)
+	meta, cause := queuedTurnMeta(item)
 	meta.queueItemID = item.ID
-	if !t.startTurnCore(view, item.Text, item.Attachments, false, model, item.Delivery, meta, item.FileRefs...) || view.Cancel == nil {
+	if !t.startTurnCore(view, item.Text, item.Attachments, false, model, cause, item.Delivery, meta, item.FileRefs...) || view.Cancel == nil {
 		return false
 	}
 	sessionops.RemoveQueueItemMemory(view, item.ID)
@@ -400,7 +424,7 @@ func (t *Controller) trySteerActiveEngineTurn(view *state.SessionView, item sess
 
 func (t *Controller) applyAcceptedEngineSteer(parentCtx context.Context, view *state.SessionView, run turnengine.ActiveRun, item session.QueueItem) {
 	rt := t.App.RT
-	sessionops.MarkHumanSteer(rt, run.SessionID)
+	promoteHumanSteer(rt, run.SessionID)
 	if run.Acc != nil {
 		res := run.Acc.AcceptSteer(parentCtx, rt.Data.Store, run.SessionID, item)
 		if res.Handled {

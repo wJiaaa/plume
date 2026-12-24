@@ -454,8 +454,8 @@ func (ioDiscard) Write(p []byte) (int, error) { return len(p), nil }
 
 func TestHostCallbacksAndLegacyRejectionOnWire(t *testing.T) {
 	srv := New(pluginapi.Identity{ID: "fixture.v212cb", Version: "1.0.0"})
-	if srv.Identity().API != pluginapi.V2_12Range {
-		t.Fatalf("New() default API = %+v, want V2_12Range", srv.Identity().API)
+	if srv.Identity().API != pluginapi.V2_13Range {
+		t.Fatalf("New() default API = %+v, want V2_13Range", srv.Identity().API)
 	}
 	// OnHook 必须拒绝全部已退役或迁入 host.callback 的旧事件名。
 	for _, retired := range []string{
@@ -514,8 +514,8 @@ func TestHostCallbacksAndLegacyRejectionOnWire(t *testing.T) {
 	// 2. 正常 v2.12 握手后，全部 5 种 host.callback 均经 OpHostCallback 请求往返成功。
 	h := startServer(t, srv)
 	hr := h.handshake("fixture.v212cb", "1.0.0", 2)
-	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 12}) {
-		t.Fatalf("expected selected 2.12, got %+v", hr.Selected)
+	if hr.Selected != (pluginapi.Version{Major: 2, Minor: 13}) {
+		t.Fatalf("expected selected 2.13, got %+v", hr.Selected)
 	}
 
 	sendCB := func(id string, req pluginapi.HostCallbackRequest) pluginapi.Envelope {

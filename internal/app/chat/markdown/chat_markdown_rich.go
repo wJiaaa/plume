@@ -138,6 +138,7 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 
 type nativeUIBlockKey struct {
 	enabled, interactive, loaded bool
+	epoch                        uint64
 	persistKey, code, locale     string
 }
 
@@ -165,7 +166,7 @@ func (a *view) buildNativeUIBlock(
 			return true
 		}
 		if resolvedSID != "" {
-			if sum, ok := a.app.FindSession(resolvedSID); ok && (sum.IsSubsession() || sum.IsChild()) {
+			if sum, ok := a.app.FindSession(resolvedSID); ok && sum.IsChild() {
 				return true
 			}
 		}
@@ -208,8 +209,15 @@ func (a *view) buildNativeUIBlock(
 
 		// 已闭合块：一旦消息完成、落库序号就绪且会话持久化状态已加载，即停止订阅全局 DomainChat，
 		// 彻底杜绝后续新消息流式输出销毁重建旧消息的交互表单与下拉框。
+		// proposalEpoch 在块首次闭合落定时按会话锁定一次，绝不随后续 DomainPlugins/DomainSettings 通知静默刷新，
+		// 确保记忆撤销或上下文世代递增后旧卡片按钮在点击瞬间仍会被二次鉴权拦截。
+		var (
+			capturedEpoch    uint64
+			capturedEpochSID string
+		)
 		keyMemo := ui.NewMemo(func() nativeUIBlockKey {
 			_ = a.app.Signals.Watch(kit.DomainSettings)
+			_ = a.app.Signals.Watch(kit.DomainPlugins)
 			enabled := a.app.NativeUIEnabled() && kind != KindThinking
 			if !enabled {
 				return nativeUIBlockKey{enabled: false}
@@ -231,12 +239,23 @@ func (a *view) buildNativeUIBlock(
 			if ownerMsg != nil && ownerMsg.Seq >= 0 {
 				persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
 			}
-			interactive := kind == KindReply && !isSubsession &&
+			stewarded := a.app.AgentRuntime.Steward.Active
+			if !stewarded && resolvedSID != "" {
+				if sum, ok := a.app.FindSession(resolvedSID); ok && strings.TrimSpace(sum.Steward) != "" {
+					stewarded = true
+				}
+			}
+			interactive := kind == KindReply && !isSubsession && !stewarded &&
 				ownerMsg != nil && !ownerMsg.Mine && ownerMsg.Done && !ownerMsg.Stopped && ownerMsg.Failed == ""
+			if resolvedSID != "" && capturedEpochSID != resolvedSID {
+				capturedEpochSID = resolvedSID
+				capturedEpoch = a.app.SessionContextEpoch(resolvedSID)
+			}
 			loaded := sv != nil && sv.NativeUI.Loaded
 			return nativeUIBlockKey{
 				enabled:     true,
 				interactive: interactive,
+				epoch:       capturedEpoch,
 				persistKey:  persistKey,
 				loaded:      loaded,
 				code:        cb.Code(),
@@ -296,7 +315,7 @@ func (a *view) buildNativeUIBlock(
 					if !nk.interactive || a.host.SendNativeUIMessage == nil {
 						return false
 					}
-					return a.host.SendNativeUIMessage(resolvedSID, nk.persistKey, displayText, modelText)
+					return a.host.SendNativeUIMessage(resolvedSID, nk.persistKey, displayText, modelText, nk.epoch)
 				},
 			}
 			if diag, err := nativeui.Render(nk.code, blockState, opts); err != nil {

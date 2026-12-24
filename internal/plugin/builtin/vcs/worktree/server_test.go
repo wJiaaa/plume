@@ -302,12 +302,12 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Version != DefaultVersion {
 		t.Fatalf("unexpected default manifest header: %+v", m)
 	}
-	wantAPI := pluginapi.V2_12Range
+	wantAPI := pluginapi.V2_13Range
 	if m.API != wantAPI || m.Runtime != pluginapi.RuntimeNativeBin || m.Activation.Mode != pluginapi.ActivationOnDemand {
 		t.Fatalf("unexpected api/runtime/activation: api=%+v rt=%q act=%+v", m.API, m.Runtime, m.Activation)
 	}
 	if m.Observe != "" {
-		t.Fatalf("worktree must not declare Observe in v2.12 (uses pure OnHook), got %q", m.Observe)
+		t.Fatalf("worktree must not declare Observe in v2.13 (uses pure OnHook), got %q", m.Observe)
 	}
 
 	wantCaps := map[pluginapi.Capability]bool{

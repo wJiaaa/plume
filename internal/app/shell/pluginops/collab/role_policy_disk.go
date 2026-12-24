@@ -15,11 +15,10 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/storage/actor"
 	"plume/internal/infra/storage/jsonstore"
-	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 const (
-	rolePolicyFileVersion = 1
+	rolePolicyFileVersion = 2
 	rolePolicyPruneLookup = 2 * time.Second
 )
 
@@ -29,29 +28,63 @@ type rolePolicyFile struct {
 	Policies map[string]rolePolicyRecord `json:"policies"`
 }
 
-// rolePolicyRecord 与 subsessions.RoleToolPolicy 逐字段对应，会话 ID 由外层键给出。
-// StrictAllowlist 为真而白名单为空表示一个工具都不放行，读回后语义不变。
+// rolePolicyRecord 为单轨角色策略持久化记录，以三态 *[]string 无损编码 ToolAllowlist
+// （nil 未限制、&[]string{} 禁用全部工具、&[...] 严格白名单），并完整落盘 RoleDecl 全部声明字段。
 type rolePolicyRecord struct {
-	Role               string   `json:"role,omitempty"`
-	ReadOnly           bool     `json:"readOnly,omitempty"`
-	StrictAllowlist    bool     `json:"strictAllowlist,omitempty"`
-	ToolAllowlist      []string `json:"toolAllowlist,omitempty"`
-	ToolDenylist       []string `json:"toolDenylist,omitempty"`
-	SystemPromptAppend string   `json:"systemPromptAppend,omitempty"`
+	Role               string    `json:"role,omitempty"`
+	PluginID           string    `json:"pluginId,omitempty"`
+	Origin             string    `json:"origin,omitempty"`
+	Duty               string    `json:"duty,omitempty"`
+	PersonaPolicy      string    `json:"personaPolicy,omitempty"`
+	ReadOnly           bool      `json:"readOnly,omitempty"`
+	PermissionCeiling  string    `json:"permissionCeiling,omitempty"`
+	MemoryAccess       string    `json:"memoryAccess,omitempty"`
+	Interactions       []string  `json:"interactions,omitempty"`
+	ToolAllowlist      *[]string `json:"toolAllowlist,omitempty"`
+	ToolDenylist       []string  `json:"toolDenylist,omitempty"`
+	SystemPromptAppend string    `json:"systemPromptAppend,omitempty"`
 }
 
-func rolePolicyRecordOf(p subsessions.RoleToolPolicy) rolePolicyRecord {
+func cloneStringSlicePtr(src *[]string) *[]string {
+	if src == nil {
+		return nil
+	}
+	cp := make([]string, len(*src))
+	copy(cp, *src)
+	return &cp
+}
+
+func rolePolicyRecordOf(p storedRolePolicy) rolePolicyRecord {
 	return rolePolicyRecord{
-		Role: p.Role, ReadOnly: p.ReadOnly, StrictAllowlist: p.StrictAllowlist,
-		ToolAllowlist: slices.Clone(p.ToolAllowlist), ToolDenylist: slices.Clone(p.ToolDenylist),
+		Role:               p.Role,
+		PluginID:           p.PluginID,
+		Origin:             p.Origin,
+		Duty:               p.Duty,
+		PersonaPolicy:      p.PersonaPolicy,
+		ReadOnly:           p.ReadOnly,
+		PermissionCeiling:  p.PermissionCeiling,
+		MemoryAccess:       p.MemoryAccess,
+		Interactions:       slices.Clone(p.Interactions),
+		ToolAllowlist:      cloneStringSlicePtr(p.AllowTools),
+		ToolDenylist:       slices.Clone(p.DenyTools),
 		SystemPromptAppend: p.SystemPromptAppend,
 	}
 }
 
-func (r rolePolicyRecord) policy(sessionID string) subsessions.RoleToolPolicy {
-	return subsessions.RoleToolPolicy{
-		SessionID: sessionID, Role: r.Role, ReadOnly: r.ReadOnly, StrictAllowlist: r.StrictAllowlist,
-		ToolAllowlist: slices.Clone(r.ToolAllowlist), ToolDenylist: slices.Clone(r.ToolDenylist),
+func (r rolePolicyRecord) stored(sessionID string) storedRolePolicy {
+	return storedRolePolicy{
+		SessionID:          sessionID,
+		Role:               r.Role,
+		PluginID:           r.PluginID,
+		Origin:             r.Origin,
+		Duty:               r.Duty,
+		PersonaPolicy:      r.PersonaPolicy,
+		ReadOnly:           r.ReadOnly,
+		PermissionCeiling:  r.PermissionCeiling,
+		MemoryAccess:       r.MemoryAccess,
+		Interactions:       slices.Clone(r.Interactions),
+		AllowTools:         cloneStringSlicePtr(r.ToolAllowlist),
+		DenyTools:          slices.Clone(r.ToolDenylist),
 		SystemPromptAppend: r.SystemPromptAppend,
 	}
 }
@@ -150,7 +183,7 @@ func (s *RolePolicyStore) Restore(store *session.Store) {
 		return
 	}
 	for sid, rec := range s.disk.snapshot() {
-		s.policies.LoadOrStore(sid, rec.policy(sid))
+		s.policies.LoadOrStore(sid, rec.stored(sid))
 	}
 	if store == nil {
 		return

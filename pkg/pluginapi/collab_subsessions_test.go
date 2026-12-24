@@ -335,7 +335,7 @@ func TestSubsessionAndTaskDTOJSONRoundtrip(t *testing.T) {
 		CallIn:             "proposal-1",
 		Role:               "explorer",
 		ReadOnly:           true,
-		ToolAllowlist:      []string{"read_file", "grep"},
+		ToolAllowlist:      allowPtr("read_file", "grep"),
 		ToolDenylist:       []string{"write_file"},
 		SystemPromptAppend: "保持只读审查",
 		TaskID:             "task-1",
@@ -537,5 +537,56 @@ func TestParentEnqueueDTOJSONRoundtrip(t *testing.T) {
 		if err := json.Unmarshal(b, pair[1]); err != nil {
 			t.Fatalf("unmarshal %s: %v", name, err)
 		}
+	}
+}
+
+func allowPtr(names ...string) *[]string {
+	if names == nil {
+		empty := []string{}
+		return &empty
+	}
+	return &names
+}
+
+func TestSubsessionEmptyToolAllowlistSurvivesJSON(t *testing.T) {
+	// 显式空切片 &[]string{} 表示禁用全部适用宿主工具，经 JSON 编解码后严禁退化为 nil（不限白名单）。
+	emptyAllow := []string{}
+	denyAllReq := SubsessionLaunchRequest{
+		ParentSessionID: "parent-1",
+		Role:            "no-tools-role",
+		ToolAllowlist:   &emptyAllow,
+	}
+	raw, err := json.Marshal(denyAllReq)
+	if err != nil {
+		t.Fatalf("marshal SubsessionLaunchRequest(empty allowlist): %v", err)
+	}
+	if !strings.Contains(string(raw), `"toolAllowlist":[]`) {
+		t.Fatalf("explicit empty ToolAllowlist must serialize as \"toolAllowlist\":[] instead of being omitted, got %s", string(raw))
+	}
+	var decoded SubsessionLaunchRequest
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal SubsessionLaunchRequest(empty allowlist): %v", err)
+	}
+	if decoded.ToolAllowlist == nil || *decoded.ToolAllowlist == nil || len(*decoded.ToolAllowlist) != 0 {
+		t.Fatalf("explicit empty ToolAllowlist degenerated across JSON roundtrip: got %#v (nil=%v), want non-nil empty slice",
+			decoded.ToolAllowlist, decoded.ToolAllowlist == nil)
+	}
+
+	// 对照：未声明限制（nil）经 JSON 往返后仍应保持 nil，与显式空集严格区分。
+	unrestrictedReq := SubsessionLaunchRequest{
+		ParentSessionID: "parent-1",
+		Role:            "default-role",
+		ToolAllowlist:   nil,
+	}
+	rawNil, err := json.Marshal(unrestrictedReq)
+	if err != nil {
+		t.Fatalf("marshal SubsessionLaunchRequest(nil allowlist): %v", err)
+	}
+	var decodedNil SubsessionLaunchRequest
+	if err := json.Unmarshal(rawNil, &decodedNil); err != nil {
+		t.Fatalf("unmarshal SubsessionLaunchRequest(nil allowlist): %v", err)
+	}
+	if decodedNil.ToolAllowlist != nil {
+		t.Fatalf("nil ToolAllowlist must stay nil after JSON roundtrip, got %#v", decodedNil.ToolAllowlist)
 	}
 }

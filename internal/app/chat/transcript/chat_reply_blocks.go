@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
@@ -30,7 +31,7 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 		if streaming {
 			out = nativeui.StripStreamingFollowup(out)
 		} else {
-			out = nativeui.StripFollowup(out)
+			out = workflow.ResolveReplyTail(out).DisplayText
 		}
 	}
 	if a != nil && a.app != nil {

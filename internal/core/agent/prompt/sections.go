@@ -1,8 +1,7 @@
-// sections.go 按缓存命中频率从低到高拼装系统提示词 8 个语义段（含 5 级优先级、边界段、权限说明与 Shell 写法）。
+// sections.go 负责按稳定分层拼装系统提示词基础语义段（不含实时权限档位、模型名与当前日期以守住跨轮缓存）。
 package prompt
 
 import (
-	"path/filepath"
 	"runtime"
 	"strings"
 )
@@ -97,24 +96,21 @@ type SectionFile struct {
 
 // Section 表示系统提示词中的一个独立语义段，可按 id 做跨轮增量 diff 与替换。
 type Section struct {
-	ID       string        `json:"id"`
-	Category string        `json:"category,omitempty"`
-	Text     string        `json:"text"`
-	Files    []SectionFile `json:"files,omitempty"`
+	ID             string        `json:"id"`
+	Category       string        `json:"category,omitempty"`
+	Text           string        `json:"text"`
+	Files          []SectionFile `json:"files,omitempty"`
+	MemoryEntryIDs []string      `json:"memoryEntryIds,omitempty"`
 }
 
-// SystemPromptInput 汇总构造系统提示词 8 段所需的会话与环境上下文（故意不含当前日期以保护跨日缓存）。
+// SystemPromptInput 汇总构造基础系统提示词语义段所需的稳定环境与人格上下文（不含日期、权限档位与模型名）。
 type SystemPromptInput struct {
 	CWD                 string
 	ChatWorkspace       bool
 	ProjectRoots        []string
-	DataDir             string
 	Platform            string
 	Shell               *ShellInfo
 	Tools               []ToolMeta
-	ModelName           string
-	PermissionMode      string // "ask" | "auto" | "full"
-	ReadOnly            bool
 	IsGitRepo           bool
 	IsolatedWorktree    bool
 	ProjectInstructions []ProjectInstruction
@@ -130,44 +126,6 @@ var toneRules = map[Tone]string{
 	ToneConcise:  "Tone and Style: Be extremely concise by cutting filler and repetition. Use complete sentences and keep the reasons and conditions the reader needs.",
 	ToneCandid:   "Tone and Style: Be candid and practical. Point out problems directly and explain their consequences in plain language.",
 	ToneHumorous: "Tone and Style: Use light humor where it fits. Keep the explanation clear and easy to follow.",
-}
-
-// BuildSections 按变化频率从低到高构造系统提示词各段，严禁包含日期。
-func BuildSections(in SystemPromptInput) []Section {
-	cwd := filepath.ToSlash(strings.TrimSpace(in.CWD))
-	persona := in.Persona
-	if strings.TrimSpace(persona.Identity) == "" {
-		persona, _ = BuiltinPersona("general")
-	}
-
-	sections := []Section{
-		{ID: "identity", Category: "identity", Text: strings.TrimSpace(persona.Identity)},
-		{ID: "guidelines", Category: "guidelines", Text: buildGuidelinesText(persona.Guidelines, in)},
-		{ID: "boundaries", Text: "Boundaries:\n" + bulletLines(boundaryLines())},
-		{ID: "environment", Text: buildEnvironmentSectionText(in)},
-	}
-	tone := in.Tone
-	if tone == "" {
-		tone = ToneFriendly
-	}
-	if rule, ok := toneRules[tone]; ok {
-		sections = append(sections, Section{ID: "tone", Text: rule})
-	}
-	if globalInst := strings.TrimSpace(in.CustomInstructions); globalInst != "" {
-		sections = append(sections, Section{
-			ID:       "userInstructions",
-			Category: "instructions",
-			Text:     "<global_user_instructions>\nUser's global personal instructions across all projects and chats:\n" + globalInst + "\n</global_user_instructions>",
-		})
-	}
-	if projSec, ok := buildProjectInstructionsSection(in.ProjectInstructions); ok {
-		sections = append(sections, projSec)
-	}
-	if resText := buildResourcesSectionText(in.ResourceSchemes); resText != "" {
-		sections = append(sections, Section{ID: "resources", Text: resText})
-	}
-	sections = append(sections, Section{ID: "workspace", Text: buildWorkspaceSectionText(in, cwd)})
-	return sections
 }
 
 func buildEnvironmentSectionText(in SystemPromptInput) string {
@@ -196,41 +154,7 @@ func buildEnvironmentSectionText(in SystemPromptInput) string {
 	} else {
 		b.WriteString("no")
 	}
-	if modelName := strings.TrimSpace(in.ModelName); modelName != "" {
-		b.WriteString("\n- Model: ")
-		b.WriteString(modelName)
-	}
 	return b.String()
-}
-
-func buildProjectInstructionsSection(items []ProjectInstruction) (Section, bool) {
-	if len(items) == 0 {
-		return Section{}, false
-	}
-	blocks := make([]string, 0, len(items))
-	files := make([]SectionFile, 0, len(items))
-	for _, pi := range items {
-		block := "<project_instructions path=\"" + escapeXMLAttr(pi.Path) + "\">\n" + pi.Content + "\n</project_instructions>"
-		blocks = append(blocks, block)
-		files = append(files, SectionFile{Path: pi.Path, Chars: len(block)})
-	}
-	return Section{
-		ID:       "projectInstructions",
-		Category: "conventions",
-		Text:     "<project_context>\n\nProject-specific instructions and guidelines:\n\n" + strings.Join(blocks, "\n\n") + "\n\n</project_context>",
-		Files:    files,
-	}, true
-}
-
-// JoinSections 将非空语义段按 \n\n 连接成最终系统提示词字符串。
-func JoinSections(sections []Section) string {
-	parts := make([]string, 0, len(sections))
-	for _, s := range sections {
-		if t := strings.TrimSpace(s.Text); t != "" {
-			parts = append(parts, t)
-		}
-	}
-	return strings.Join(parts, "\n\n")
 }
 
 // ShellGuidance 返回 Windows PowerShell / Git Bash 专属命令语法规则，POSIX 平台为空。
@@ -253,42 +177,6 @@ func ShellGuidance(shell ShellInfo) []string {
 	return nil
 }
 
-func buildGuidelinesText(chosen string, in SystemPromptInput) string {
-	fixed := append([]string{}, fixedGuidelineLines()...)
-	fixed = append(fixed, outsideGuideline(in.PermissionMode, in.ReadOnly, in.DataDir))
-	fixed = append(fixed, isolationGuideline(in))
-	chosen = strings.TrimSpace(chosen)
-	if chosen != "" {
-		chosen += "\n"
-	}
-	return "Guidelines:\n" + chosen + bulletLines(fixed) + "\n\n" + strings.TrimSpace(rawMarkdown)
-}
-
-func outsideGuideline(permissionMode string, readOnly bool, dataDir string) string {
-	appData := ""
-	if !readOnly {
-		dir, cli := promptDataDirPaths(dataDir)
-		appData = " Changing Plume's own data directory (" + dir + ") always asks the user, in every permission mode — to edit a file there use the file tools so the user sees the diff, never shell redirection, cp, sed -i or the like." +
-			" Installing a plugin is the exception: run Plume's own `" + cli + " install` (or `dev`) yourself instead of handing it to the user — if the sandbox blocks it, ask for wider access and the user approves it there."
-	}
-	switch strings.TrimSpace(permissionMode) {
-	case "ask":
-		return "Reading or writing outside the workspace asks the user for approval — that is a rule, not a malfunction, and not a reason to guess instead of looking. Use the file tools for it."
-	case "full":
-		access := "reading and writing anywhere on this machine"
-		if readOnly {
-			access = "reading anywhere on this machine"
-		}
-		return "Full access is on: " + access + " — other projects, other workspaces, the user's own configuration — needs no approval, so look there whenever the task needs it instead of guessing." + appData
-	default:
-		writing := ""
-		if !readOnly {
-			writing = " The file tools write outside the workspace without approval too, except system directories, key directories and shell startup files, which ask; shell commands still run in a sandbox that only writes the workspace and temporary directories."
-		}
-		return "Reading anywhere on this machine — other projects, other workspaces, the user's own configuration — needs no approval, except credential files (API keys, SSH keys, Plume's settings), which ask; look there whenever the task needs it instead of guessing." + writing + appData
-	}
-}
-
 func isolationGuideline(in SystemPromptInput) string {
 	where := "copy what you need somewhere outside the project and do it there"
 	if in.IsolatedWorktree {
@@ -298,24 +186,6 @@ func isolationGuideline(in SystemPromptInput) string {
 	}
 	return "When you change code to get evidence rather than to deliver the fix — adding logging to see an ordering, forcing a state to reproduce a bug, deleting things to bisect — " +
 		where + `, and say so. "Do not change my code" never means "do not verify": reading alone cannot answer a timing question, and a turn that keeps reading without forming a testable hypothesis has stopped making progress.`
-}
-
-func writersAsk(tools []ToolMeta) string {
-	var names []string
-	for _, kind := range []ToolKind{ToolKindCreate, ToolKindModify} {
-		for _, t := range tools {
-			if t.Kind == kind && t.Name != "" {
-				names = append(names, t.Name)
-			}
-		}
-	}
-	if len(names) == 0 {
-		return "writing or editing a file there asks the user first"
-	}
-	if len(names) == 1 {
-		return names[0] + " asks the user first"
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1] + " ask the user first"
 }
 
 func hasCommandTool(tools []ToolMeta) bool {
@@ -345,16 +215,4 @@ func canonicalPlatform(goos string) string {
 		return "win32"
 	}
 	return goos
-}
-
-func promptDataDirPaths(raw string) (string, string) {
-	dir := strings.TrimSpace(raw)
-	if dir == "" {
-		return "~/.plume-mygo", "~/.plume-mygo/bin/plume-plugin"
-	}
-	dir = strings.TrimRight(strings.ReplaceAll(dir, "\\", "/"), "/")
-	if dir == "" {
-		return "/", "/bin/plume-plugin"
-	}
-	return dir, dir + "/bin/plume-plugin"
 }

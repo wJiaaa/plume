@@ -9,12 +9,16 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
 
@@ -302,6 +306,93 @@ func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.
 	t.NotifyQueueChanged()
 	a.Signals.Notify(kit.DomainPanel, kit.DomainChat)
 	return nil
+}
+
+// StartTurnAs 以显式必填 TurnCause 在主线程启动单轮对话（供子会话与派生会话使用，禁止隐式回退为 CauseHuman）。
+func (t *Controller) StartTurnAs(
+	view *state.SessionView,
+	text string,
+	images []llm.Content,
+	isContinue bool,
+	model state.ComposerModel,
+	cause delivery.TurnCause,
+	fileRefs ...llm.FileAttachment,
+) bool {
+	return t.startTurnCore(view, text, images, isContinue, model, cause, nil, turnLaunchMeta{}, fileRefs...)
+}
+
+// StartCollabTurn 以 CollabHub 领取的协作唤醒批次在空闲会话上启动自动续跑轮，
+// 使用 Batch.Record 作为唯一元数据构造器与 Batch.WakeCause 作为唯一触发因果，且绝不污染人类待发队列。
+func (t *Controller) StartCollabTurn(view *state.SessionView, batch delivery.Batch) bool {
+	if t == nil || t.App == nil || view == nil || view.Disposed || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || len(view.Queue) > 0 || batch.Empty() {
+		return false
+	}
+	a := t.App
+	if a.RT == nil || a.RT.Agent == nil || isRuntimeClosed(a.RT) {
+		return false
+	}
+	model, err := a.ResolveSessionModel(view.Id)
+	if err != nil || model.Id == "" {
+		return false
+	}
+	rec := batch.Record(false, time.Now())
+	text := rec.Message.Text()
+	if strings.TrimSpace(text) == "" {
+		return false
+	}
+	batchCopy := batch
+	meta := turnLaunchMeta{
+		origin:      rec.Origin,
+		fromPlugin:  rec.FromPlugin,
+		peerMeta:    clonePeerMeta(rec.Peer),
+		collabBatch: &batchCopy,
+	}
+	return t.startTurnCore(view, text, nil, false, model, batch.WakeCause(), rec.Delivery, meta)
+}
+
+func clonePeerMeta(in *session.RecordPeerMeta) *session.RecordPeerMeta {
+	if in == nil || len(in.Letters) == 0 {
+		return nil
+	}
+	return &session.RecordPeerMeta{
+		Letters: append([]session.RecordPeerLetter(nil), in.Letters...),
+	}
+}
+
+func promoteHumanSteer(rt *state.Runtime, sessionID string) {
+	if rt != nil && rt.Collab != nil {
+		rt.Collab.PromoteHumanSteer(sessionID)
+	}
+}
+
+func resolveTurnOutcome(res agent.TurnResult, err error) string {
+	switch {
+	case res.Reply.StopReason == llm.StopAborted || res.Stop.Reason == session.StopReasonAborted:
+		return "cancelled"
+	case err != nil || res.Reply.StopReason == llm.StopError || res.Stop.Reason == session.StopReasonError:
+		return "failed"
+	case res.Stop.Reason == session.StopReasonMaxTurns:
+		return "max_turns"
+	case res.Stop.Reason == session.StopReasonStalled:
+		return "stalled"
+	case res.Stop.Reason == session.StopReasonInterrupted:
+		return "interrupted"
+	default:
+		return "completed"
+	}
+}
+
+func finishCollabTurn(ctx context.Context, rt *state.Runtime, store *session.Store, sessionID, turnID, outcome, replyText string) {
+	if rt == nil || rt.Collab == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	rt.Collab.FinishTurn(context.WithoutCancel(ctx), delivery.FinishedTurn{
+		SessionID: sessionID,
+		TurnID:    turnID,
+		Outcome:   outcome,
+		ReplyText: replyText,
+		Store:     store,
+	})
 }
 
 // 与入队和撤回共用 FIFO。调用方取消等待后，已经受理的清理仍由写队列完成。

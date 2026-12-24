@@ -48,7 +48,7 @@ func makeShellObserverStream(
 					PluginID:       req.PluginID,
 					PluginVersion:  req.PluginVersion,
 					ManifestSHA256: req.ManifestSHA256,
-					Selected:       pluginapi.Version{Major: 2, Minor: 12},
+					Selected:       pluginapi.Version{Major: 2, Minor: 13},
 					Nonce:          req.Nonce,
 					Concurrency:    req.Concurrency,
 				})
@@ -121,7 +121,7 @@ func registerShellObserverPlugin(
 			ID:              id,
 			Version:         "1.0.0",
 			DisplayName:     id,
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: mode},
 			Observe:         obs,

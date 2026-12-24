@@ -108,14 +108,20 @@ func FormatForModel(res Resource, opts WindowOptions) (string, error) {
 	return wrapResource(res, body.String()), nil
 }
 
+// WrapOriginResource 将带外部来源标记的资源正文安全包入 <resource url="..." origin="..."> 容器，
+// 属性执行 XML 转义，正文经 EscapeBoundaryText 中和伪造闭合标签与保留协议标签。
+func WrapOriginResource(url, origin, body string) string {
+	return fmt.Sprintf(
+		"<resource url=\"%s\" origin=\"%s\">\n%s\n</resource>",
+		escapeXMLAttr(url),
+		escapeXMLAttr(origin),
+		EscapeBoundaryText(body),
+	)
+}
+
 func wrapResource(res Resource, body string) string {
 	if res.Origin != "" {
-		return fmt.Sprintf(
-			"<resource url=\"%s\" origin=\"%s\">\n%s\n</resource>",
-			escapeXMLAttr(res.URL),
-			escapeXMLAttr(res.Origin),
-			body,
-		)
+		return WrapOriginResource(res.URL, res.Origin, body)
 	}
 	header := "[" + res.URL + "]"
 	if strings.TrimSpace(res.Label) != "" {

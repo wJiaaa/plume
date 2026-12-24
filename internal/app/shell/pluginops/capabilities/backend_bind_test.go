@@ -433,9 +433,6 @@ func TestDesktopOverridesAndPromotedBackendOps(t *testing.T) {
 	if dir, err := desktop.ScratchDir(ctx, "s1"); err != nil || !strings.Contains(dir, "s1") {
 		t.Fatalf("promoted ScratchDir failed: %q err=%v", dir, err)
 	}
-	if handled, err := desktop.DeliverLetter(ctx, delivery.PeerLetter{}); err != nil || handled {
-		t.Fatalf("promoted DeliverLetter got (%v, %v), want (false, nil)", handled, err)
-	}
 
 	// 2. 验证桌面覆盖操作。
 	if err := desktop.SteerSession(ctx, "s1", "pivot"); err != nil || steeredText != "s1:pivot" {

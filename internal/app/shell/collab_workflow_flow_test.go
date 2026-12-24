@@ -466,7 +466,7 @@ func TestCollabSpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 		ov := h.app.Views[originSum.ID]
 		return ov != nil && ov.Cancel == nil && h.app.RT.Agent.DeliveryBus().State(originSum.ID) == delivery.StateIdle
 	})
-	h.app.RT.Collab.RecordHumanTurnStart(originSum.ID)
+	h.app.RT.Collab.BeginTurn(originSum.ID, "turn-human-offer", delivery.TurnCause{By: delivery.CauseHuman})
 	h.settle()
 	if !h.app.extUI.MatchRequestCard(stateplugins.RequestCardReq{ToolName: spawnToolName, Kind: string(statewf.RequestKindOffer)}) {
 		t.Fatalf("ExternalUIAdapter.MatchRequestCard 应匹配 %s", spawnToolName)

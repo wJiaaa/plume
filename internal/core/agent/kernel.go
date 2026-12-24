@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/wakeups"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/resources"
@@ -27,29 +29,36 @@ type Kernel struct {
 	store    *session.Store
 	registry *Registry
 	// alwaysStore 为本机持久化的「以后不再问」存储；为空时退回按会话内存 map（供无盘单测）。
-	alwaysStore *AlwaysAllowStore
-	presets     *prompt.PresetStore
-	scratchMgr  *scratch.Manager
-	resources   *resources.Router
-	fileChanges *filechanges.Manager
-	deliveryBus *delivery.Bus
-	collabHub   *delivery.CollabHub
-	toolFilter  SessionToolFilter
-	rt          runtimeHandles
-	alwaysMu    sync.Mutex
-	alwaysAllow map[string]map[string]bool
-	repWatch    map[string]*guard.RepetitionWatch
-	spendTrack  *compaction.SpendPrefixTracker
+	alwaysStore   *AlwaysAllowStore
+	presets       *prompt.PresetStore
+	scratchMgr    *scratch.Manager
+	resources     *resources.Router
+	fileChanges   *filechanges.Manager
+	deliveryBus   *delivery.Bus
+	collabHub     *delivery.CollabHub
+	toolFilter    SessionToolFilter
+	rt            runtimeHandles
+	alwaysMu      sync.Mutex
+	alwaysAllow   map[string]map[string]bool
+	repWatch      map[string]*guard.RepetitionWatch
+	spendTrack    *compaction.SpendPrefixTracker
+	requestGate   *SerialRequestGate
+	roleResolver  func(sessionID string) *RoleBinding
+	manifests     map[string]ContextManifestSnapshot
+	nativeActions *workflow.NativeActionRegistry
 }
 
 // NewKernel 构造代理微内核实例并挂载会话库与工具/钩子注册表（两者均可为 nil，供轻量无盘单测使用）。
 func NewKernel(store *session.Store, registry *Registry) *Kernel {
 	return &Kernel{
-		store:       store,
-		registry:    registry,
-		deliveryBus: delivery.NewBus(),
-		alwaysAllow: map[string]map[string]bool{},
-		repWatch:    map[string]*guard.RepetitionWatch{},
+		store:         store,
+		registry:      registry,
+		deliveryBus:   delivery.NewBus(),
+		alwaysAllow:   map[string]map[string]bool{},
+		repWatch:      map[string]*guard.RepetitionWatch{},
+		requestGate:   NewSerialRequestGate(store),
+		manifests:     map[string]ContextManifestSnapshot{},
+		nativeActions: workflow.NewNativeActionRegistry(),
 	}
 }
 
@@ -109,6 +118,34 @@ func (k *Kernel) SetScratchManager(mgr *scratch.Manager) {
 	// 内置 artifact:// 与 scratch:// scheme 固定合法且唯一，注册不会冲突。
 	_ = router.Register(resources.NewArtifactHandler(mgr.Artifacts()))
 	_ = router.Register(resources.NewScratchHandler(mgr))
+	if k.store != nil {
+		st := k.store
+		router.SetSessionAuthResolver(func(ctx context.Context, sessionID string) (resources.SessionAuth, error) {
+			sum, err := st.Get(ctx, sessionID)
+			if err != nil {
+				return resources.SessionAuth{}, err
+			}
+			auth := resources.SessionAuth{
+				SessionID:       sum.ID,
+				Owner:           sum.Owner,
+				ProjectCWD:      sum.CWD,
+				IsolatedContext: sum.IsolatedContext,
+			}
+			if resolveRole := k.RoleResolver(); resolveRole != nil {
+				if role := resolveRole(sessionID); role != nil {
+					auth.RoleID = role.ID
+					auth.MemoryAccess = role.MemoryAccess
+				}
+			}
+			if rec, cErr := st.Context(ctx, sessionID); cErr == nil && rec.State.RevocationGen > 0 {
+				auth.RevocationGen = rec.State.RevocationGen
+			}
+			if lc := k.TurnLifecycle(); lc.MemoryEnabled != nil {
+				auth.MemoryEnabled = resources.BoolPtr(lc.MemoryEnabled(sessionID, sum.CWD))
+			}
+			return auth, nil
+		})
+	}
 	k.resources = router
 }
 
@@ -294,7 +331,7 @@ func (k *Kernel) ResetRepetitionWatch(sessionID string) {
 	k.alwaysMu.Unlock()
 }
 
-// ForgetSession 释放指定会话在内存中的重复检测、投递总线、缓存前缀追踪与会话级授权状态。
+// ForgetSession 释放指定会话在内存中的重复检测、投递总线、缓存前缀追踪、上下文清单与会话级授权状态。
 func (k *Kernel) ForgetSession(sessionID string) {
 	if k == nil {
 		return
@@ -302,7 +339,8 @@ func (k *Kernel) ForgetSession(sessionID string) {
 	k.alwaysMu.Lock()
 	delete(k.alwaysAllow, sessionID)
 	delete(k.repWatch, sessionID)
-	bus, tracker := k.deliveryBus, k.spendTrack
+	delete(k.manifests, sessionID)
+	bus, tracker, gate := k.deliveryBus, k.spendTrack, k.requestGate
 	k.alwaysMu.Unlock()
 	if bus != nil {
 		bus.ForgetSession(sessionID)
@@ -310,6 +348,139 @@ func (k *Kernel) ForgetSession(sessionID string) {
 	if tracker != nil {
 		tracker.Forget(sessionID)
 	}
+	if gate != nil {
+		gate.ForgetSession(sessionID)
+	}
+}
+
+// SetRoleResolver 注入按会话查询持久化角色契约的回调函数，供 ContextResolver 与工具边界共享。
+func (k *Kernel) SetRoleResolver(fn func(sessionID string) *RoleBinding) {
+	if k == nil {
+		return
+	}
+	k.alwaysMu.Lock()
+	k.roleResolver = fn
+	k.alwaysMu.Unlock()
+}
+
+// RoleResolver 返回当前微内核挂载的会话角色契约解析函数。
+func (k *Kernel) RoleResolver() func(sessionID string) *RoleBinding {
+	if k == nil {
+		return nil
+	}
+	k.alwaysMu.Lock()
+	defer k.alwaysMu.Unlock()
+	return k.roleResolver
+}
+
+// RecordContextManifest 保存指定会话最近一次实际发往模型的只读上下文清单快照（线程安全，按副本存放）。
+func (k *Kernel) RecordContextManifest(snap ContextManifestSnapshot) {
+	if k == nil || strings.TrimSpace(snap.SessionID) == "" {
+		return
+	}
+	cp := cloneContextManifestSnapshot(snap)
+	k.alwaysMu.Lock()
+	if k.manifests == nil {
+		k.manifests = map[string]ContextManifestSnapshot{}
+	}
+	k.manifests[cp.SessionID] = cp
+	k.alwaysMu.Unlock()
+}
+
+// ContextManifest 返回指定会话最近一次实际编译请求的只读上下文清单快照（不存在时返回 false）。
+func (k *Kernel) ContextManifest(sessionID string) (ContextManifestSnapshot, bool) {
+	if k == nil || strings.TrimSpace(sessionID) == "" {
+		return ContextManifestSnapshot{}, false
+	}
+	k.alwaysMu.Lock()
+	snap, ok := k.manifests[sessionID]
+	k.alwaysMu.Unlock()
+	if !ok {
+		return ContextManifestSnapshot{}, false
+	}
+	return cloneContextManifestSnapshot(snap), true
+}
+
+// NativeActions 返回微内核持有的受控原生动作白名单与点击期复核注册表。
+func (k *Kernel) NativeActions() *workflow.NativeActionRegistry {
+	if k == nil {
+		return workflow.NewNativeActionRegistry()
+	}
+	k.alwaysMu.Lock()
+	defer k.alwaysMu.Unlock()
+	if k.nativeActions == nil {
+		k.nativeActions = workflow.NewNativeActionRegistry()
+	}
+	return k.nativeActions
+}
+
+func cloneContextManifestSnapshot(snap ContextManifestSnapshot) ContextManifestSnapshot {
+	snap.ReadOnlyReasons = append([]string(nil), snap.ReadOnlyReasons...)
+	snap.Segments = append([]ContextManifestSegment(nil), snap.Segments...)
+	snap.TrimmedSegmentIDs = append([]string(nil), snap.TrimmedSegmentIDs...)
+	return snap
+}
+
+// ContextResolver 构造绑定当前微内核会话库、预设存储、角色解析器与钩子注册表的权威状态解析器。
+func (k *Kernel) ContextResolver() *ContextResolver {
+	if k == nil {
+		return NewContextResolver(nil, nil, nil)
+	}
+	return NewContextResolver(k.Store(), k.PresetStore(), k.EnabledHooks).WithRoleLookup(k.RoleResolver())
+}
+
+// RequestGate 返回线程安全的发包前串行世代准入闸门（内置默认代理与外部 CLI 共用同一实例）。
+func (k *Kernel) RequestGate() *SerialRequestGate {
+	if k == nil {
+		return NewSerialRequestGate(nil)
+	}
+	k.alwaysMu.Lock()
+	defer k.alwaysMu.Unlock()
+	if k.requestGate == nil {
+		k.requestGate = NewSerialRequestGate(k.store)
+	}
+	return k.requestGate
+}
+
+// RevokeSessionPrivacy 在 RequestGate 写锁保护下原子撤销隐私并递增世代，阻断并发在途旧世代请求。
+func (k *Kernel) RevokeSessionPrivacy(ctx context.Context, sessionID string, toolUseIDs []string, maskNote string) error {
+	if k == nil || k.store == nil {
+		return nil
+	}
+	return k.RequestGate().WithInvalidationLock(sessionID, func() (ContextVersion, error) {
+		if err := k.store.RevokeContextPrivacy(ctx, sessionID, toolUseIDs, maskNote); err != nil {
+			return ContextVersion{}, err
+		}
+		rec, err := k.store.Context(ctx, sessionID)
+		if err != nil {
+			return ContextVersion{}, err
+		}
+		return ContextVersion{
+			Epoch:           rec.State.Epoch,
+			HistoryRevision: rec.State.HistoryRevision,
+			PolicyRevision:  rec.State.PolicyRevision,
+			RevocationGen:   rec.State.RevocationGen,
+		}, nil
+	})
+}
+
+// TightenSessionPolicy 在 RequestGate 写锁保护下原子收紧会话策略并递增世代，同时标记外部引擎待重置。
+func (k *Kernel) TightenSessionPolicy(ctx context.Context, sessionID string) error {
+	if k == nil || k.store == nil {
+		return nil
+	}
+	return k.RequestGate().WithInvalidationLock(sessionID, func() (ContextVersion, error) {
+		st, err := k.store.BumpContextPolicy(ctx, sessionID, true)
+		if err != nil {
+			return ContextVersion{}, err
+		}
+		return ContextVersion{
+			Epoch:           st.Epoch,
+			HistoryRevision: st.HistoryRevision,
+			PolicyRevision:  st.PolicyRevision,
+			RevocationGen:   st.RevocationGen,
+		}, nil
+	})
 }
 
 // SpendTracker 返回线程安全的会话级缓存前缀与扩展账本列追踪器。

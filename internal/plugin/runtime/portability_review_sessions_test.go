@@ -23,7 +23,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/scratch"
@@ -169,11 +168,6 @@ func (p *portabilityPeerOps) LiveStatuses(_ context.Context, sessionIDs []string
 		}
 	}
 	return out
-}
-
-func (p *portabilityPeerOps) DeliverLetter(context.Context, delivery.PeerLetter) (bool, error) {
-	// 返回 handled=false 让 capext.peerSend 直接落入真实的 CollabHub 与 LetterLedger 投递链路。
-	return false, nil
 }
 
 func (p *portabilityPeerOps) OnLetterSent(letter delivery.PeerLetter, receipt delivery.LetterReceipt) {
@@ -395,14 +389,17 @@ func assertSessionsReadSendAndIntercept(
 	if hub.ReadyCount(fix.workerSess.ID) != 1 {
 		t.Fatalf("expected 1 ready letter in CollabHub for %s, got %d", fix.workerSess.ID, hub.ReadyCount(fix.workerSess.ID))
 	}
-	batch, hasBatch := hub.ConsumeBoundary(fix.workerSess.ID, true, nil, false)
+	batch, hasBatch := hub.Claim(fix.workerSess.ID, delivery.ClaimWake, "auto")
 	if !hasBatch || len(batch.Items) != 1 || batch.Items[0].Letter == nil || batch.Items[0].Letter.ID != sendDet.LetterID {
-		t.Fatalf("unexpected CollabHub consumed batch: ok=%v batch=%+v", hasBatch, batch)
+		t.Fatalf("unexpected CollabHub claimed batch: ok=%v batch=%+v", hasBatch, batch)
+	}
+	hub.Ack(batch)
+	if afterRec, ok := ledger.Get(sendDet.LetterID); !ok || afterRec.Fate != delivery.LetterRead {
+		t.Fatalf("expected LetterRead after Ack, got ok=%v rec=%+v", ok, afterRec)
 	}
 
 	// 3. InterceptModelContext：为派生会话注入静态 ORIGIN_SECTION 与零动态运行态 ROSTER_SECTION。
-	var mergedSections []prompt.Section
-	replaced := false
+	var upserted []agent.ContextContribution
 	for _, h := range agentReg.Hooks() {
 		if h.TransformModelContext == nil {
 			continue
@@ -412,22 +409,19 @@ func assertSessionsReadSendAndIntercept(
 			CWD:       fix.workDir,
 		})
 		e2eMust(t, hErr, "TransformModelContext hook")
-		if res.ReplacedSections {
-			mergedSections = res.Sections
-			replaced = true
-		}
+		upserted = append(upserted, res.Upsert...)
 	}
-	if !replaced {
-		t.Fatal("expected plume.sessions InterceptModelContext hook to inject sections")
+	if len(upserted) == 0 {
+		t.Fatal("expected plume.sessions InterceptModelContext hook to inject contributions")
 	}
 
 	var originText, rosterText string
-	for _, sec := range mergedSections {
-		switch sec.ID {
-		case sessions.OriginSectionID:
-			originText = sec.Text
-		case sessions.RosterSectionID:
-			rosterText = sec.Text
+	for _, contrib := range upserted {
+		switch {
+		case contrib.Key == sessions.OriginSectionID || strings.HasSuffix(contrib.Key, "/"+sessions.OriginSectionID):
+			originText = contrib.Text
+		case contrib.Key == sessions.RosterSectionID || strings.HasSuffix(contrib.Key, "/"+sessions.RosterSectionID):
+			rosterText = contrib.Text
 		}
 	}
 	if !strings.Contains(originText, fix.originSess.ID) || !strings.Contains(originText, "Automatic report-back is enabled") {
@@ -464,7 +458,7 @@ func main() {
 	srv, _ := sessions.NewServer(pluginapi.Identity{
 		ID:      "plume.sessions",
 		Version: "1.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -530,7 +524,7 @@ func main() {
 	_, spoofManifest := sessions.NewServer(pluginapi.Identity{
 		ID:      portableSpoofCollabID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	spoofManifest, spoofUI := attachPortableStubHTMLSlots(spoofManifest)
 	installOfficialSignedPlumePlugin(t, pluginsDir, spoofManifest, sessionsBin, sessionsSHA, spoofUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
@@ -573,7 +567,7 @@ func main() {
 	builtinSessionsManifest, builtinSessionsRun := sessions.ContractSpec(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinSessionsManifest,
@@ -595,7 +589,7 @@ func main() {
 	_, thirdPartySessionsV2 := sessions.NewServer(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	thirdPartySessionsV2, thirdPartySessionsUI := attachPortableStubHTMLSlots(thirdPartySessionsV2)
 	installOfficialSignedPlumePlugin(t, pluginsDir, thirdPartySessionsV2, sessionsBin, sessionsSHA, thirdPartySessionsUI, portableCollabThirdPartyKeyID, thirdPartyPriv)
@@ -609,7 +603,7 @@ func main() {
 	_, rawOfficialSessionsV11 := sessions.NewServer(pluginapi.Identity{
 		ID:      sessions.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	assertExternalEmptyMountableRejected(t, rawOfficialSessionsV11)
 	officialSessionsV11, officialSessionsUI := attachPortableStubHTMLSlots(rawOfficialSessionsV11)

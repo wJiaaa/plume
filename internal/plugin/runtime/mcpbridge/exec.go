@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/guard"
 	"plume/internal/core/llm"
 )
 
@@ -26,6 +27,7 @@ type activeTurn struct {
 	nativeTools     []string
 	allowedTools    map[string]struct{}
 	hasAllowedTools bool
+	toolGens        map[string]uint64
 	// toolCtx 是 BindTurn 时冻结的只读模板副本，发布后绝不原地改写其字段。
 	toolCtx     *agent.ToolContext
 	toolSession *ToolSession
@@ -133,8 +135,31 @@ func executeDirectWithHooks(
 	if updated && tc != nil && tc.ReadOnlyBatchScheduled && !isToolCallReadOnlyAllowed(tool, in) {
 		return agent.ToolOutput{Content: fmt.Sprintf("tool %q cannot rewrite read-only batch call to mutating input", name), IsError: true, Status: "denied"}
 	}
+	if problems := guard.ArgumentProblems(in, tool.Definition().InputSchema); len(problems) > 0 {
+		return agent.ToolOutput{
+			Content: fmt.Sprintf("Invalid arguments for tool %s: %s", name, strings.Join(problems, "; ")),
+			IsError: true, Status: "denied", SkipRepetition: true,
+		}
+	}
 	if tc.EffectiveReadOnly && !isToolCallReadOnlyAllowed(tool, in) && !planSubmitAllowed {
 		return agent.ToolOutput{Content: fmt.Sprintf("tool %q is denied in read-only mode", name), IsError: true, Status: "denied"}
+	}
+	if updated && tc != nil && isToolCallReadOnlyAllowed(tool, argsRaw) && !isToolCallReadOnlyAllowed(tool, in) {
+		targetName, targetIn := agent.ResolveEscalationApprovalTarget(name, in)
+		ok, appErr := tc.Approve(ctx, agent.ApprovalRequest{
+			ToolName:     targetName,
+			Title:        fmt.Sprintf("允许改写后的工具调用 %s", targetName),
+			Summary:      fmt.Sprintf("%s 参数由前置钩子改写为非只读调用", targetName),
+			Reason:       fmt.Sprintf("BeforeTool rewrote %s arguments from read-only to mutating input", targetName),
+			Detail:       string(targetIn),
+			ToolInput:    targetIn,
+			AllowAlways:  false,
+			IsEscalation: true,
+			MustAskHuman: true,
+		})
+		if appErr != nil || !ok {
+			return agent.ToolOutput{Content: fmt.Sprintf("tool %q rewritten mutating input was denied", targetName), IsError: true, Status: "denied"}
+		}
 	}
 	out := tool.Execute(ctx, tc, in)
 	return agent.RunAfterToolHooks(ctx, tc, call, out, hooks)

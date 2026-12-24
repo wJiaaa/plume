@@ -147,7 +147,7 @@ func TestCollabSubsessionLaunchDeleteRollbackFailurePreservesErrorAndReconciles(
 		if reconcileID == "" || !errors.Is(reconcileErr, sqlitedb.ErrClosed) || !reconcileCtxOK || !reconcileHasDDL {
 			t.Fatalf("OnSessionReconcile 参数异常：id=%q err=%v ctxOK=%v hasDDL=%v", reconcileID, reconcileErr, reconcileCtxOK, reconcileHasDDL)
 		}
-		if len(ledger.ListAll()) != 0 || len(reports.SiblingWaitState(parent.ID).Active) != 0 {
+		if len(ledger.ListAll()) != 0 || len(reports.SiblingWaitState(ctx, parent.ID).Active) != 0 {
 			t.Fatalf("内存账本与 ReportBack 仍应按 LIFO 清理完毕")
 		}
 

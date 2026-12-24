@@ -366,8 +366,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	if !found {
 		return failed(FailUnavailable, "")
 	}
-	ex, err := p.prepareExtras(ctx, host, g, seat, job, &in)
-	if err != nil {
+	if err := p.prepareExtras(g, seat, job, &in); err != nil {
 		return failedBy(err)
 	}
 	base, err := p.report(ctx, host, seat.SessionID)
@@ -400,7 +399,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
 			for i := range g.Members {
 				if g.Members[i].BotID == job.BotID {
-					g.Members[i].markSeat(seat.SessionID, lastSeq, ex.briefSum)
+					g.Members[i].markSeat(seat.SessionID, lastSeq)
 					g.Members[i].Project = cmp.Or(job.Project, g.Members[i].Project)
 				}
 			}

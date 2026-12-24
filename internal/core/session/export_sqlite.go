@@ -599,8 +599,17 @@ func writeExportDeliveryBlock(b *strings.Builder, rec Record) {
 
 func formatDeliveryExportHeading(rec Record) string {
 	if rec.Peer != nil {
-		if from := cmp.Or(strings.TrimSpace(rec.Peer.FromLabel), strings.TrimSpace(rec.Peer.FromSessionID)); from != "" {
-			return "后台送达 · 来自 " + from
+		var senders []string
+		seen := make(map[string]bool, len(rec.Peer.Letters))
+		for _, l := range rec.Peer.Letters {
+			from := cmp.Or(strings.TrimSpace(l.FromLabel), strings.TrimSpace(l.FromSessionID))
+			if from != "" && !seen[from] {
+				seen[from] = true
+				senders = append(senders, from)
+			}
+		}
+		if len(senders) > 0 {
+			return "后台送达 · 来自 " + strings.Join(senders, "、")
 		}
 		return "后台送达 · 会话来信"
 	}

@@ -109,7 +109,7 @@ func TestExternalEnginePluginRequiresAPI23(t *testing.T) {
 
 	// 2. 升级至 v2.12 的外部引擎插件放行；非引擎插件在 VerifyForOrigin 阶段仍按清单语义校验。
 	okEngDir := filepath.Join(marketRoot, "com.plumeai.v212eng")
-	okEngRaw := writeEngineManifestPluginDir(t, okEngDir, "com.plumeai.v212eng", pluginapi.V2_12Range, engines)
+	okEngRaw := writeEngineManifestPluginDir(t, okEngDir, "com.plumeai.v212eng", pluginapi.V2_13Range, engines)
 	okEngSig, err := SignManifest(okEngRaw, "k-official", officialPriv)
 	if err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestExternalEnginePluginRequiresAPI23(t *testing.T) {
 	}
 
 	plainDir := filepath.Join(localRoot, "vendor.v211tool")
-	plainRaw := writeEngineManifestPluginDir(t, plainDir, "vendor.v211tool", pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 11}, nil)
+	plainRaw := writeEngineManifestPluginDir(t, plainDir, "vendor.v211tool", pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 12}, nil)
 	if _, err := VerifyForOrigin(OriginLocal, plainDir, plainRaw, nil, policy); err != nil {
 		t.Fatalf("VerifyForOrigin should validate manifest independently of HostAPIRange: %v", err)
 	}

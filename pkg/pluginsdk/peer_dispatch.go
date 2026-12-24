@@ -2,6 +2,7 @@
 package pluginsdk
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"sync"
@@ -365,12 +366,22 @@ func (p *peer) execHookIntercept(reqCtx context.Context, env pluginapi.Envelope)
 	if err != nil {
 		return nil, mapHandlerError(reqCtx, err)
 	}
+	if trimmed := bytes.TrimSpace(res.Patch); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		res.Patch = nil
+	} else {
+		res.Patch = trimmed
+	}
 	encoded, err := json.Marshal(res)
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode hook.intercept response")
 	}
 	if _, err := pluginapi.DecodeHookInterceptResponse(encoded); err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "hook.intercept response violates v2 schema")
+	}
+	if req.Hook == pluginapi.InterceptModelContext && len(res.Patch) > 0 {
+		if _, err := pluginapi.DecodeModelContextPatch(res.Patch); err != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "model.context patch violates v2.13 schema: "+err.Error())
+		}
 	}
 	return encoded, nil
 }

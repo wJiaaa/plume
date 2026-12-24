@@ -191,7 +191,7 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 	if err := in.apply(&b); err != nil {
 		return nil, err
 	}
-	home, err := writeHome(p.homeRoot, b, nil, host.Locale())
+	home, err := writeHome(p.homeRoot, b)
 	if err != nil {
 		removeHome(p.homeRoot, id)
 		return nil, err
@@ -199,6 +199,7 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 		CWD:          home,
 		Owner:        SessionOwnerID,
+		Role:         RoleDMID,
 		Title:        b.Name,
 		Model:        b.Model,
 		ToolDenylist: []string{learnToolName},
@@ -226,7 +227,7 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 	return map[string]Bot{"bot": b}, nil
 }
 
-// rpcUpdate 只修改传入的字段，并按新记录重写目录内两份文件，目录缺失时顺带补建。
+// rpcUpdate 只修改传入的字段，并按新记录重写目录内 .plume/config.json，目录缺失时顺带补建。
 func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Bot, error) {
 	var in updateArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -247,11 +248,7 @@ func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw js
 		return nil, err
 	}
 	b.UpdatedAt = time.Now().UnixMilli()
-	memory, err := p.loadMemory(ctx, host, b.ID)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := writeHome(p.homeRoot, b, memory, host.Locale()); err != nil {
+	if _, err := writeHome(p.homeRoot, b); err != nil {
 		return nil, err
 	}
 	bots[i] = b

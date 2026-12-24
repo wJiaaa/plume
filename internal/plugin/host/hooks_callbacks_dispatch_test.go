@@ -65,7 +65,7 @@ func TestOutboundScopeIsolationAndFieldLevelPathStripping(t *testing.T) {
 			ID:              id,
 			Version:         "1.0.0",
 			DisplayName:     id,
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Capabilities:    caps,
@@ -250,7 +250,7 @@ func TestBoundedAsyncWakeNonBlockingAndReadyOnlyQuitting(t *testing.T) {
 		ID:              "plume.stage1.slowwake",
 		Version:         "1.0.0",
 		DisplayName:     "Slow Wake",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Events:          []pluginapi.EventHook{pluginapi.EventTurnFinished},
@@ -260,7 +260,7 @@ func TestBoundedAsyncWakeNonBlockingAndReadyOnlyQuitting(t *testing.T) {
 		ID:              "plume.stage1.fastready",
 		Version:         "1.0.0",
 		DisplayName:     "Fast Ready",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 		Events:          []pluginapi.EventHook{pluginapi.EventTurnFinished},
@@ -271,7 +271,7 @@ func TestBoundedAsyncWakeNonBlockingAndReadyOnlyQuitting(t *testing.T) {
 		ID:              "plume.stage1.sleepquit",
 		Version:         "1.0.0",
 		DisplayName:     "Sleep Quit",
-		API:             pluginapi.V2_12Range,
+		API:             pluginapi.V2_13Range,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Callbacks:       []pluginapi.HostCallback{pluginapi.CallbackAppQuitting},
@@ -418,7 +418,7 @@ func TestAutoStartBarrierAndStartAutoPluginsJoinInFlightStartup(t *testing.T) {
 			ID:              "com.test.slow-autostart",
 			Version:         "1.0.0",
 			DisplayName:     "Slow AutoStart",
-			API:             pluginapi.V2_12Range,
+			API:             pluginapi.V2_13Range,
 			Runtime:         pluginapi.RuntimeNativeBin,
 			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
 			Callbacks:       []pluginapi.HostCallback{pluginapi.CallbackAppQuitting},
@@ -433,7 +433,7 @@ func TestAutoStartBarrierAndStartAutoPluginsJoinInFlightStartup(t *testing.T) {
 			case <-rctx.Done():
 				return rctx.Err()
 			}
-			srv := pluginsdk.New(pluginapi.Identity{ID: "com.test.slow-autostart", Version: "1.0.0", API: pluginapi.V2_12Range})
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.test.slow-autostart", Version: "1.0.0", API: pluginapi.V2_13Range})
 			_ = srv.OnAppQuitting(func(context.Context, *pluginsdk.Host) error { return nil })
 			return srv.RunStream(rctx, r, w)
 		},

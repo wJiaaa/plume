@@ -132,7 +132,7 @@ func TestExternalUserPromptExportsOnlyCustomOverridesInstructionsAndNonDefaultTo
 	// 仅自定义指令 + 非默认语气（内置预设未改动）：仅导出指令与语气，不含内置 general 身份文本。
 	baseGen, _ := BuiltinPersona("general")
 	gotInstTone := store.ExternalUserPromptForRequest("sess_inst", "", false, "Always answer in Chinese.", ToneConcise)
-	if !strings.Contains(gotInstTone, "<global_user_instructions>") ||
+	if !strings.Contains(gotInstTone, "<plume:user-instructions>") ||
 		!strings.Contains(gotInstTone, "Always answer in Chinese.") ||
 		!strings.Contains(gotInstTone, "extremely concise") {
 		t.Fatalf("expected custom instructions and concise tone, got %q", gotInstTone)
@@ -158,7 +158,7 @@ func TestExternalUserPromptExportsOnlyCustomOverridesInstructionsAndNonDefaultTo
 		"<user_persona>",
 		"You specialize in microkernel design.",
 		"- Keep core minimal",
-		"<global_user_instructions>",
+		"<plume:user-instructions>",
 		"Run targeted tests.",
 		"neutral, professional, matter-of-fact",
 	} {

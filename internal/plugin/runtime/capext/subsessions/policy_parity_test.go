@@ -209,16 +209,17 @@ func TestReadOnlyRolePolicyStripsQualifiedLSPRename(t *testing.T) {
 		t.Fatal("qualified lsp and symbol must be classified as known read-only tools")
 	}
 
+	rawAllow := []string{
+		"read",
+		"com.plumeai.code-index/lsp",
+		"com.plumeai.code-index/symbol",
+		"lsp_rename",
+		"com.plumeai.code-index/lsp_rename",
+	}
 	policy := buildRoleToolPolicy(context.Background(), "sess-ro-1", pluginapi.SubsessionLaunchRequest{
-		Role:     "explore",
-		ReadOnly: true,
-		ToolAllowlist: []string{
-			"read",
-			"com.plumeai.code-index/lsp",
-			"com.plumeai.code-index/symbol",
-			"lsp_rename",
-			"com.plumeai.code-index/lsp_rename",
-		},
+		Role:          "explore",
+		ReadOnly:      true,
+		ToolAllowlist: &rawAllow,
 	})
 	want := []string{
 		"read",
@@ -227,5 +228,21 @@ func TestReadOnlyRolePolicyStripsQualifiedLSPRename(t *testing.T) {
 	}
 	if !slices.Equal(policy.ToolAllowlist, want) {
 		t.Fatalf("read-only buildRoleToolPolicy allowlist = %v, want %v", policy.ToolAllowlist, want)
+	}
+
+	emptyAllow := []string{}
+	emptyPolicy := buildRoleToolPolicy(context.Background(), "sess-deny-all", pluginapi.SubsessionLaunchRequest{
+		Role:          "locked",
+		ToolAllowlist: &emptyAllow,
+	})
+	if !emptyPolicy.StrictAllowlist || emptyPolicy.ToolAllowlist == nil || len(emptyPolicy.ToolAllowlist) != 0 {
+		t.Fatalf("explicit empty ToolAllowlist must produce StrictAllowlist=true and non-nil empty slice, got %+v", emptyPolicy)
+	}
+	unrestricted := buildRoleToolPolicy(context.Background(), "sess-open", pluginapi.SubsessionLaunchRequest{
+		Role:          "open",
+		ToolAllowlist: nil,
+	})
+	if unrestricted.StrictAllowlist || unrestricted.ToolAllowlist != nil {
+		t.Fatalf("nil ToolAllowlist must remain non-strict, got %+v", unrestricted)
 	}
 }

@@ -521,7 +521,7 @@ func main() {
 	srv, _ := sessioncards.NewServer(pluginapi.Identity{
 		ID:      "official.session-status-cards",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -554,7 +554,7 @@ func main() {
 	builtinManifest, builtinRunStream := sessioncards.ContractSpec(pluginapi.Identity{
 		ID:      sessioncards.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
@@ -577,7 +577,7 @@ func main() {
 	_, extManifest := sessioncards.NewServer(pluginapi.Identity{
 		ID:      portableSessionCardsID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	installSignedExternalPlugin(t, extPluginsDir, extManifest, binBytes, binSHA, nil, priv)
 
@@ -585,7 +585,7 @@ func main() {
 	_, spoofManifest := sessioncards.NewServer(pluginapi.Identity{
 		ID:      sessioncards.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	installForgedBuiltinNamespacePlugin(t, extPluginsDir, spoofManifest, binBytes, binSHA, nil, priv)
 
@@ -1120,7 +1120,7 @@ func main() {
 	srv, _ := usage.NewServer(pluginapi.Identity{
 		ID:      "official.usage",
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -1167,7 +1167,7 @@ func main() {
 	builtinManifest, builtinRunStream := usage.ContractSpec(pluginapi.Identity{
 		ID:      usage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	e2eMust(t, builtinRT.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinManifest,
@@ -1213,7 +1213,7 @@ func main() {
 	extManifest, err := usage.BuildManifest(pluginapi.Identity{
 		ID:      portableUsageID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	e2eMust(t, err, "build external usage manifest")
 	installSignedExternalPlugin(t, extPluginsDir, attachExtUsageHTML(extManifest), binBytes, binSHA, extUIFS, priv)
@@ -1222,7 +1222,7 @@ func main() {
 	noEntryManifest, err := usage.BuildManifest(pluginapi.Identity{
 		ID:      portableUsageNoEntryID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	e2eMust(t, err, "build no-entry external usage manifest")
 	installSignedExternalPlugin(t, extPluginsDir, noEntryManifest, binBytes, binSHA, nil, priv)
@@ -1245,7 +1245,7 @@ func main() {
 	spoofManifest, err := usage.BuildManifest(pluginapi.Identity{
 		ID:      usage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_12Range,
+		API:     pluginapi.V2_13Range,
 	})
 	e2eMust(t, err, "build spoof usage manifest")
 	installForgedBuiltinNamespacePlugin(t, extPluginsDir, attachExtUsageHTML(spoofManifest), binBytes, binSHA, extUIFS, priv)

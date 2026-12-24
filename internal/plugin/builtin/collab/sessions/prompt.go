@@ -1,34 +1,32 @@
-// prompt.go 构建 InterceptModelContext 系统提示词补丁：静态 ORIGIN_SECTION 与零动态运行态、缓存安全的 ROSTER_SECTION。
+// prompt.go 构建 InterceptModelContext v2.13 命名空间贡献补丁：静态 ORIGIN 与零动态运行态、缓存安全的 ROSTER。
 package sessions
 
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// PromptSection 是面向宿主 agentbridge InterceptModelContext Patch 的纯标准库系统提示段镜像。
-// JSON 字段名与宿主 prompt.Section（id/category/text）严格对齐。
-type PromptSection struct {
-	ID       string `json:"id"`
-	Category string `json:"category,omitempty"`
-	Text     string `json:"text"`
+func clipContributionUTF8(s string, maxBytes int) string {
+	trimmed := strings.TrimSpace(s)
+	if maxBytes <= 0 || len(trimmed) <= maxBytes {
+		return trimmed
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(trimmed[:cut])
 }
 
-// ModelContextPatch 对应宿主 agentbridge/hook_adapter.go 消费的 model.context 拦截补丁载荷。
-// 通过先移除旧 sessions:origin / sessions:roster 再追加新段保证跨轮幂等且不重复叠加。
-type ModelContextPatch struct {
-	RemoveSections []string        `json:"removeSections,omitempty"`
-	AddSections    []PromptSection `json:"addSections,omitempty"`
-}
-
-// BuildOriginSection 为存在可见来源会话的顶层派生会话构造静态 ORIGIN_SECTION（先读后问与 reportBack 收尾答复指引）。
-func BuildOriginSection(self pluginapi.PeerSelfContext) (PromptSection, bool) {
+// BuildOriginContribution 为存在可见来源会话的顶层派生会话构造静态 ORIGIN 贡献（先读后问与 reportBack 收尾答复指引）。
+func BuildOriginContribution(self pluginapi.PeerSelfContext) (pluginapi.ContextContribution, bool) {
 	selfID := strings.TrimSpace(self.SessionID)
 	originID := strings.TrimSpace(self.OriginID)
 	if selfID == "" || originID == "" || originID == selfID {
-		return PromptSection{}, false
+		return pluginapi.ContextContribution{}, false
 	}
 
 	originAddr := strings.TrimSpace(self.OriginAddress)
@@ -43,20 +41,20 @@ func BuildOriginSection(self pluginapi.PeerSelfContext) (PromptSection, bool) {
 	if self.ReportBack {
 		b.WriteString("- Automatic report-back is enabled: put your conclusions, answers, or blockers directly in your final reply so they are delivered back automatically; do not duplicate your answer with `send_message` when replying to the origin session.")
 	}
-	return PromptSection{
-		ID:       OriginSectionID,
-		Category: "collaboration",
-		Text:     strings.TrimSpace(b.String()),
+	return pluginapi.ContextContribution{
+		Key:      OriginSectionID,
+		Lifetime: pluginapi.ContextLifetimeEpoch,
+		Text:     clipContributionUTF8(b.String(), pluginapi.MaxContextContributionBytes),
 	}, true
 }
 
-// BuildRosterSection 为同源连通组构造静态名册 ROSTER_SECTION（Linked sessions）。
+// BuildRosterContribution 为同源连通组构造静态名册 ROSTER 贡献（Linked sessions）。
 // 刻意仅读取稳定标识字段（Name / Title / Address / ID），严禁写入 status、statusLabel、waitingReason、
 // currentTodo 或 updatedAtUnix 等任何动态运行态，以保障大模型 KV Prompt Cache 前缀稳定。
-func BuildRosterSection(self pluginapi.PeerSelfContext, peers []pluginapi.PeerSessionInfo) (PromptSection, bool) {
+func BuildRosterContribution(self pluginapi.PeerSelfContext, peers []pluginapi.PeerSessionInfo) (pluginapi.ContextContribution, bool) {
 	selfID := strings.TrimSpace(self.SessionID)
 	if selfID == "" || len(peers) == 0 {
-		return PromptSection{}, false
+		return pluginapi.ContextContribution{}, false
 	}
 
 	seen := map[string]struct{}{selfID: {}}
@@ -85,7 +83,7 @@ func BuildRosterSection(self pluginapi.PeerSelfContext, peers []pluginapi.PeerSe
 		}
 	}
 	if len(lines) == 0 {
-		return PromptSection{}, false
+		return pluginapi.ContextContribution{}, false
 	}
 
 	var b strings.Builder
@@ -97,41 +95,46 @@ func BuildRosterSection(self pluginapi.PeerSelfContext, peers []pluginapi.PeerSe
 		}
 		b.WriteString(line)
 	}
-	return PromptSection{
-		ID:       RosterSectionID,
-		Category: "collaboration",
-		Text:     strings.TrimSpace(b.String()),
+	return pluginapi.ContextContribution{
+		Key:      RosterSectionID,
+		Lifetime: pluginapi.ContextLifetimeEpoch,
+		Text:     clipContributionUTF8(b.String(), pluginapi.MaxContextContributionBytes),
 	}, true
 }
 
-func buildModelContextPatch(resp pluginapi.PeerListResponse, existing []PromptSection) (ModelContextPatch, bool) {
-	var add []PromptSection
-	if sec, ok := BuildOriginSection(resp.Self); ok {
-		add = append(add, sec)
+func buildModelContextPatch(resp pluginapi.PeerListResponse, own []pluginapi.ContextSectionView) (pluginapi.ModelContextPatch, bool) {
+	var upsert []pluginapi.ContextContribution
+	var remove []string
+	if sec, ok := BuildOriginContribution(resp.Self); ok {
+		upsert = append(upsert, sec)
+	} else {
+		remove = append(remove, OriginSectionID)
 	}
-	if sec, ok := BuildRosterSection(resp.Self, resp.Items); ok {
-		add = append(add, sec)
+	if sec, ok := BuildRosterContribution(resp.Self, resp.Items); ok {
+		upsert = append(upsert, sec)
+	} else {
+		remove = append(remove, RosterSectionID)
 	}
 
 	hasManaged := false
-	for _, sec := range existing {
-		if sec.ID == OriginSectionID || sec.ID == RosterSectionID {
+	for _, sec := range own {
+		if sec.Key == OriginSectionID || sec.Key == RosterSectionID {
 			hasManaged = true
 			break
 		}
 	}
 
-	if len(add) == 0 {
+	if len(upsert) == 0 {
 		if !hasManaged {
-			return ModelContextPatch{}, false
+			return pluginapi.ModelContextPatch{}, false
 		}
-		return ModelContextPatch{
-			RemoveSections: []string{OriginSectionID, RosterSectionID},
+		return pluginapi.ModelContextPatch{
+			Remove: []string{OriginSectionID, RosterSectionID},
 		}, true
 	}
 
-	return ModelContextPatch{
-		RemoveSections: []string{OriginSectionID, RosterSectionID},
-		AddSections:    add,
+	return pluginapi.ModelContextPatch{
+		Upsert: upsert,
+		Remove: remove,
 	}, true
 }

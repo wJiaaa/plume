@@ -353,23 +353,28 @@ func (t *Controller) DeliverBackgroundNotice(sessionID, sourceID, payload string
 	if t == nil || t.App == nil || t.App.RT == nil || sid == "" || body == "" {
 		return
 	}
+	srcID, kind := delivery.ExtractBackgroundSourceID(body)
+	if sourceID != "" {
+		srcID = sourceID
+	}
+	notice := delivery.SystemNotice{
+		SessionID: sid,
+		SourceID:  srcID,
+		Kind:      kind,
+		Payload:   body,
+		At:        time.Now(),
+	}
 	if t.App.RT.Agent != nil {
-		srcID, kind := delivery.ExtractBackgroundSourceID(body)
-		if sourceID != "" {
-			srcID = sourceID
-		}
-		t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(delivery.SystemNotice{
-			SessionID: sid,
-			SourceID:  srcID,
-			Kind:      kind,
-			Payload:   body,
-			At:        time.Now(),
-		})
+		t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(notice)
+		return
+	}
+	formatted, meta := delivery.FormatSystemNoticesBatch([]delivery.SystemNotice{notice})
+	if strings.TrimSpace(formatted) == "" {
 		return
 	}
 	t.App.RT.Dispatch(func() {
 		if v := t.App.Views[sid]; v != nil && !v.Disposed {
-			t.DeliverBackgroundMessageToView(v, body)
+			t.DeliverBackgroundBatchToView(v, formatted, meta)
 		}
 	})
 }
@@ -431,35 +436,6 @@ func (t *Controller) OnBackgroundNoticesReady(sessionID string) {
 	}
 }
 
-// DeliverBackgroundMessageToView 由后台任务/唤醒器在主线程向目标会话投递非人类触发的跟进消息。
-// 运行态系统后台通知自动转入 DeliveryBus 系统后台通知槽，绝不污染人类排队列表；空闲态以 Synthetic 后台跟进轮直接启动。
-func (t *Controller) DeliverBackgroundMessageToView(view *state.SessionView, payload string) {
-	if view == nil || strings.TrimSpace(payload) == "" {
-		return
-	}
-	if delivery.IsBackgroundSystemPayload(payload) {
-		srcID, kind := delivery.ExtractBackgroundSourceID(payload)
-		notice := delivery.SystemNotice{
-			SessionID: view.Id,
-			SourceID:  srcID,
-			Kind:      kind,
-			Payload:   payload,
-			At:        time.Now(),
-		}
-		if (view.Cancel != nil || len(view.Queue) > 0) && view.Id != "" && t.App != nil && t.App.RT != nil && t.App.RT.Agent != nil {
-			t.App.RT.Agent.DeliveryBus().PushBackgroundNotice(notice)
-			if view.Cancel != nil {
-				_ = t.TrySteerActiveEngineBackgroundNotices(view)
-			}
-			return
-		}
-		body, meta := delivery.FormatSystemNoticesBatch([]delivery.SystemNotice{notice})
-		t.DeliverBackgroundBatchToView(view, body, meta)
-		return
-	}
-	t.DeliverBackgroundBatchToView(view, payload, nil)
-}
-
 // DeliverBackgroundBatchToView 向目标会话投递携带可选结构化投递元数据（如子智能体回报）的后台消息，返回真实受理结果。
 func (t *Controller) DeliverBackgroundBatchToView(view *state.SessionView, payload string, deliveryMeta *session.RecordDeliveryMeta) bool {
 	if t == nil || t.App == nil || view == nil || view.Disposed {
@@ -468,12 +444,20 @@ func (t *Controller) DeliverBackgroundBatchToView(view *state.SessionView, paylo
 	return t.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false, deliveryMeta)
 }
 
-func queuedTurnMeta(item session.QueueItem) turnLaunchMeta {
-	meta := turnLaunchMeta{origin: item.Origin, fromPlugin: item.FromPlugin, cause: delivery.CauseHuman}
-	if item.Origin == "child" || item.Origin == "background" || item.Delivery != nil {
-		meta.cause = delivery.CauseReport
+func cloneOutcomeReply(in *session.RecordOutcomeReply) *session.RecordOutcomeReply {
+	if in == nil {
+		return nil
 	}
-	return meta
+	cp := *in
+	return &cp
+}
+
+func queuedTurnMeta(item session.QueueItem) (turnLaunchMeta, delivery.TurnCause) {
+	return turnLaunchMeta{
+		origin:       item.Origin,
+		fromPlugin:   item.FromPlugin,
+		outcomeReply: cloneOutcomeReply(item.OutcomeReply),
+	}, delivery.TurnCause{By: delivery.CauseHuman}
 }
 
 // PumpIdleQueueHead 在目标会话空闲时按 FIFO 队首顺序消费下一项排队任务（不抢占队首、不将子会话交办误记为人类触发，且在 StartTurn 拒启时不丢弃队列项）。
@@ -571,20 +555,24 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 		return false
 	}
 
+	var outcomeReply *session.RecordOutcomeReply
+	if isHuman {
+		outcomeReply = a.AgentRuntime.Workflow.TakePendingOutcomeReply(targetSessionID)
+	}
 	if view.Cancel != nil {
 		if !later && deliver != commands.DeliveryFollowUp {
-			if !t.EnqueueSteeredToView(view, outText, images, fileRefs...) {
+			if !t.enqueueSteeredToViewWithOutcome(view, outText, images, outcomeReply, fileRefs...) {
 				return false
 			}
 			if isHuman {
-				sessionops.MarkHumanSteer(a.RT, targetSessionID)
+				promoteHumanSteer(a.RT, targetSessionID)
 			}
 			return true
 		}
-		return t.enqueueToViewWithDelivery(view, outText, images, isHuman, deliveryMeta, fileRefs...)
+		return t.enqueueToViewWithDeliveryAndOutcome(view, outText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...)
 	}
 	if len(view.Queue) > 0 && (deliver != commands.DeliverySteer || later) {
-		if !t.enqueueToViewWithDelivery(view, outText, images, isHuman, deliveryMeta, fileRefs...) {
+		if !t.enqueueToViewWithDeliveryAndOutcome(view, outText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...) {
 			return false
 		}
 		// 若上一条回复正处于前台快收尾播尾等待窗，则保持顺序等待播完再统一出队，不提前抢跑。
@@ -594,11 +582,12 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 		return true
 	}
 
-	meta := turnLaunchMeta{cause: delivery.CauseReport}
+	cause := delivery.TurnCause{By: delivery.CauseReport}
 	if isHuman {
-		meta.cause = delivery.CauseHuman
+		cause = delivery.TurnCause{By: delivery.CauseHuman}
 	}
-	if !t.startTurnCore(view, outText, images, false, model, deliveryMeta, meta, fileRefs...) {
+	meta := turnLaunchMeta{outcomeReply: outcomeReply}
+	if !t.startTurnCore(view, outText, images, false, model, cause, deliveryMeta, meta, fileRefs...) {
 		rollbackDraft()
 		if isHuman {
 			t.restoreRejectedHumanDraftIfEmpty(targetSessionID, rawText, atts, quotes)

@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/plugin/harness"
 )
@@ -411,7 +412,8 @@ func (m *scriptedOverflowModel) Stream(ctx context.Context, history []llm.Messag
 }
 
 func (m *scriptedOverflowModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
-	if opts.System == compaction.SummaryPromptSystem || strings.Contains(opts.System, "summarizing") {
+	sysText := llm.JoinSystemSegments(opts.System)
+	if sysText == compaction.SummaryPromptSystem || strings.Contains(sysText, "summarizing") {
 		return llm.Message{
 			Role:       llm.RoleAssistant,
 			Content:    []llm.Content{{Type: "text", Text: "## Goal\nContinue session.\n## Constraints\nPreserve hooks.\n## Progress\nSeeded.\n## Decisions\nNone.\n## Next Steps\nWrite and verify.\n## Important Context\nNone."}},
@@ -456,4 +458,147 @@ type countingSummarizer struct {
 func (c countingSummarizer) Summarize(context.Context, memory.SummarizeRequest) (memory.SummarizeResult, error) {
 	c.calls.Add(1)
 	return memory.SummarizeResult{Content: "## Summary\nshould not run"}, nil
+}
+
+func TestMemoryRevocationMasksTransitiveArtifactSpillReads(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+
+	st, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	sum, err := st.CreateWithOptions(ctx, session.CreateOptions{CWD: wsDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	memStore := memory.NewStore(dataDir, nil)
+	ent, err := memStore.UpsertEntry(ctx, wsDir, memory.WritePolicy{MemoryAccess: "readwrite"}, memory.Entry{
+		Scope:     memory.ScopeProject,
+		Kind:      memory.KindLesson,
+		Ownership: memory.OwnershipProjectConvention,
+		Content:   "Confidential staging host token policy.",
+	})
+	if err != nil {
+		t.Fatalf("UpsertEntry: %v", err)
+	}
+
+	k := agent.NewKernel(st, agent.NewRegistry())
+	bundle := &ext.Bundle{Memory: memStore, DataDir: dataDir}
+	ext.BindAgentLifecycle(k, bundle)
+
+	now := time.Now().UnixMilli()
+	// c1 读取 memory://project/<id> 并溢出落盘至 artifact://spill-77；
+	// c2 通过 artifact://spill-77:2-5 二次读取（入参与回包均不重复 <id>、memory:// 或 c1）；
+	// c3 通过 recall 引用 c2；c4 读取无关公开文件，不得误伤。
+	records := []llm.Message{
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{
+				{Type: "tool_use", ID: "c1", Name: "read", Input: json.RawMessage(`{"path":"memory://project/` + ent.ID + `"}`)},
+			},
+			Timestamp: now,
+		},
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{
+				{Type: "tool_result", ToolUseID: "c1", Name: "read", Result: "output too large; full content saved at artifact://spill-77 (use read to inspect)"},
+			},
+			Timestamp: now + 1,
+		},
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{
+				{Type: "tool_use", ID: "c2", Name: "read", Input: json.RawMessage(`{"path":"artifact://spill-77:2-5"}`)},
+			},
+			Timestamp: now + 2,
+		},
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{
+				{Type: "tool_result", ToolUseID: "c2", Name: "read", Result: "line 2-5: sensitive excerpt without original URI"},
+			},
+			Timestamp: now + 3,
+		},
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{
+				{Type: "tool_use", ID: "c3", Name: "recall", Input: json.RawMessage(`{"tool_use_id":"c2"}`)},
+			},
+			Timestamp: now + 4,
+		},
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{
+				{Type: "tool_result", ToolUseID: "c3", Name: "recall", Result: "recalled excerpt"},
+			},
+			Timestamp: now + 5,
+		},
+		{
+			Role: llm.RoleAssistant,
+			Content: []llm.Content{
+				{Type: "tool_use", ID: "c4", Name: "read", Input: json.RawMessage(`{"path":"README.md"}`)},
+			},
+			Timestamp: now + 6,
+		},
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{
+				{Type: "tool_result", ToolUseID: "c4", Name: "read", Result: "public readme"},
+			},
+			Timestamp: now + 7,
+		},
+	}
+	for _, msg := range records {
+		if _, err := st.AppendReturningSeq(ctx, sum.ID, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, err := memStore.DeleteMemory(ctx, memory.DeleteMemoryRequest{
+		Scope:      memory.ScopeProject,
+		ProjectCWD: wsDir,
+		EntryIDs:   []string{ent.ID},
+		Confirmed:  true,
+	}); err != nil {
+		t.Fatalf("DeleteMemory: %v", err)
+	}
+
+	rec, err := st.Context(ctx, sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wantMasked := range []string{"c1", "c2", "c3"} {
+		if len(rec.Views[wantMasked]) == 0 {
+			t.Fatalf("expected %s masked in Views after DeleteMemory, got views=%+v", wantMasked, rec.Views)
+		}
+	}
+	if len(rec.Views["c4"]) != 0 {
+		t.Fatalf("unrelated tool call c4 must NOT be masked, got %+v", rec.Views["c4"])
+	}
+	if rec.State.RevocationGen == 0 || rec.State.Epoch == 0 {
+		t.Fatalf("expected RevocationGen and Epoch bumped after DeleteMemory, got %+v", rec.State)
+	}
+	rawMsgs, err := st.Messages(ctx, sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projected := compaction.ApplyViews(rawMsgs, rec.Views)
+	var joined strings.Builder
+	for _, m := range projected {
+		for _, p := range m.Content {
+			joined.WriteString(p.Result)
+			joined.WriteByte('\n')
+		}
+	}
+	projText := joined.String()
+	if strings.Contains(projText, "sensitive excerpt") || strings.Contains(projText, "recalled excerpt") || strings.Contains(projText, "artifact://spill-77") {
+		t.Fatalf("projected H1 history leaked revoked memory or artifact spill content:\n%s", projText)
+	}
+	if !strings.Contains(projText, "public readme") {
+		t.Fatalf("unrelated c4 tool result must remain intact in projected H1:\n%s", projText)
+	}
 }

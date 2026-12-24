@@ -8,30 +8,31 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
+func clipContributionUTF8(s string, maxBytes int) string {
+	trimmed := strings.TrimSpace(s)
+	if maxBytes <= 0 || len(trimmed) <= maxBytes {
+		return trimmed
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+		cut--
+	}
+	return strings.TrimSpace(trimmed[:cut])
+}
+
 const (
-	sectionIDIdentity    = "identity"
-	sectionIDRoster      = "subagents:roster"
-	sectionIDInflight    = "subagents:inflight"
-	sectionIDAwaitWatch  = "subagents:await-watch"
-	sectionIDWorkingNote = "subagents:working-note"
-	sectionIDSalvage     = "subagents:salvage"
+	sectionIDRoster      = "subagents.roster"
+	sectionIDInflight    = "subagents.inflight"
+	sectionIDAwaitWatch  = "subagents.await-watch"
+	sectionIDWorkingNote = "subagents.working-note"
+	sectionIDSalvage     = "subagents.salvage"
 )
-
-type promptSectionPatch struct {
-	ID       string `json:"id"`
-	Category string `json:"category,omitempty"`
-	Text     string `json:"text"`
-}
-
-type modelContextPatch struct {
-	RemoveSections []string             `json:"removeSections,omitempty"`
-	AddSections    []promptSectionPatch `json:"addSections,omitempty"`
-}
 
 func (s *subagentsService) handleModelContextIntercept(
 	ctx context.Context,
@@ -43,22 +44,20 @@ func (s *subagentsService) handleModelContextIntercept(
 	}
 	targetHost := s.currentHost(host)
 
-	var in struct {
-		SessionID string `json:"sessionId"`
-		CWD       string `json:"cwd"`
-		ReadOnly  bool   `json:"readOnly"`
-	}
+	var view pluginapi.ModelContextView
 	if raw := bytes.TrimSpace(req.Payload); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
-		_ = json.Unmarshal(raw, &in)
+		if decoded, err := pluginapi.DecodeModelContextView(raw); err == nil {
+			view = decoded
+		}
 	}
-	sid := firstNonEmpty(req.SessionID, in.SessionID)
-	cwd := firstNonEmpty(in.CWD, s.lookupSessionCWD(sid))
+	sid := firstNonEmpty(req.SessionID, view.SessionID)
+	cwd := firstNonEmpty(view.Scope, s.lookupSessionCWD(sid))
 	if sid != "" && cwd != "" {
 		s.recordSessionCWD(sid, cwd)
 	}
 
 	if role, salvage, isChild := s.lookupChildRole(ctx, targetHost, sid); isChild {
-		patch := buildChildModelContextPatch(role, salvage)
+		patch := buildChildModelContextPatch(role, salvage, view.ToolNames)
 		rawPatch, err := json.Marshal(patch)
 		if err != nil {
 			return pluginapi.HookInterceptResponse{}, err
@@ -80,8 +79,8 @@ func (s *subagentsService) handleModelContextIntercept(
 	return pluginapi.HookInterceptResponse{Patch: rawPatch}, nil
 }
 
-func buildParentModelContextPatch(roles []RoleSpec, inflightCount int, inflightSummary, awaitReminder string) (modelContextPatch, bool) {
-	var patch modelContextPatch
+func buildParentModelContextPatch(roles []RoleSpec, inflightCount int, inflightSummary, awaitReminder string) (pluginapi.ModelContextPatch, bool) {
+	var patch pluginapi.ModelContextPatch
 	if len(roles) > 0 {
 		var b strings.Builder
 		b.WriteString("Available Subagent Roles (dispatch via `task`, cancel via `stop_subagent`, inspect outputs via `agent://<id>[/<field.path>]`, and inspect available models/external CLI engines via `agent://models`; dispatched tasks run asynchronously and deliver `<subagent_result>` automatically — do not sleep or poll waiting for them):\n")
@@ -99,40 +98,41 @@ func buildParentModelContextPatch(roles []RoleSpec, inflightCount int, inflightS
 			}
 			b.WriteByte('\n')
 		}
-		patch.RemoveSections = append(patch.RemoveSections, sectionIDRoster)
-		patch.AddSections = append(patch.AddSections, promptSectionPatch{
-			ID:       sectionIDRoster,
-			Category: "subagents",
-			Text:     strings.TrimSpace(b.String()),
+		patch.Upsert = append(patch.Upsert, pluginapi.ContextContribution{
+			Key:      sectionIDRoster,
+			Lifetime: pluginapi.ContextLifetimeEpoch,
+			Text:     clipContributionUTF8(b.String(), pluginapi.MaxContextContributionBytes),
 		})
 	}
 	if inflightCount > 0 {
-		patch.RemoveSections = append(patch.RemoveSections, sectionIDInflight, sectionIDAwaitWatch)
-		patch.AddSections = append(patch.AddSections, promptSectionPatch{
-			ID:       sectionIDInflight,
-			Category: "subagents",
-			Text: fmt.Sprintf(
+		patch.Upsert = append(patch.Upsert, pluginapi.ContextContribution{
+			Key:      sectionIDInflight,
+			Lifetime: pluginapi.ContextLifetimeStep,
+			Text: clipContributionUTF8(fmt.Sprintf(
 				"In-flight subagents (%d active: %s): results will arrive automatically in `<subagent_result>`. Do not fabricate their findings or rush a final conclusion while they are still running.",
 				inflightCount, inflightSummary,
-			),
+			), pluginapi.MaxContextContributionBytes),
 		})
 		if reminder := strings.TrimSpace(awaitReminder); reminder != "" {
-			patch.AddSections = append(patch.AddSections, promptSectionPatch{
-				ID:       sectionIDAwaitWatch,
-				Category: "subagents",
-				Text:     reminder,
+			patch.Upsert = append(patch.Upsert, pluginapi.ContextContribution{
+				Key:      sectionIDAwaitWatch,
+				Lifetime: pluginapi.ContextLifetimeStep,
+				Text:     clipContributionUTF8(reminder, pluginapi.MaxContextContributionBytes),
 			})
+		} else {
+			patch.Remove = append(patch.Remove, sectionIDAwaitWatch)
 		}
-	} else if len(patch.AddSections) > 0 {
-		patch.RemoveSections = append(patch.RemoveSections, sectionIDInflight, sectionIDAwaitWatch)
+	} else if len(patch.Upsert) > 0 {
+		patch.Remove = append(patch.Remove, sectionIDInflight, sectionIDAwaitWatch)
 	}
-	return patch, len(patch.AddSections) > 0
+	return patch, len(patch.Upsert) > 0
 }
 
-func buildChildModelContextPatch(role RoleSpec, salvage bool) modelContextPatch {
-	identityText := fmt.Sprintf("Subagent Identity (@%s):\n%s", role.Name, strings.TrimSpace(role.Prompt))
+func buildChildModelContextPatch(role RoleSpec, salvage bool, toolNames []string) pluginapi.ModelContextPatch {
+	// 角色职责正文统一经 RoleDecl / Launch SystemPromptAppend 进入 S1 <plume:role>，
+	// 此处仅注入不重复职责正文的工作协议与按需 salvage 提示。
 	var work strings.Builder
-	work.WriteString("Subagent Working Protocol:\n")
+	fmt.Fprintf(&work, "Subagent Working Protocol (@%s):\n", role.Name)
 	fmt.Fprintf(&work, "- Checkpoint segment limit: %d steps (hard cap %d). Maintain a concise `todo_write` checklist and mark items completed as you finish them.\n",
 		role.EffectiveCheckpointTurns(), HardCheckpointTurnsCap)
 	work.WriteString("- Batch independent read-only searches and file reads in parallel to minimize round-trips.\n")
@@ -145,26 +145,42 @@ func buildChildModelContextPatch(role RoleSpec, salvage bool) modelContextPatch 
 			role.EffectiveYieldMode(), strings.TrimSpace(string(role.OutputSchema)))
 	}
 
-	patch := modelContextPatch{
-		RemoveSections: []string{sectionIDIdentity, sectionIDWorkingNote, sectionIDSalvage},
-		AddSections: []promptSectionPatch{
-			{ID: sectionIDIdentity, Category: "identity", Text: identityText},
-			{ID: sectionIDWorkingNote, Category: "subagents", Text: strings.TrimSpace(work.String())},
+	patch := pluginapi.ModelContextPatch{
+		Upsert: []pluginapi.ContextContribution{
+			{Key: sectionIDWorkingNote, Lifetime: pluginapi.ContextLifetimeEpoch, Text: clipContributionUTF8(work.String(), pluginapi.MaxContextContributionBytes)},
 		},
+	}
+	// 无 OutputSchema 子智能体在进入 salvage 前必须动态隐藏并封锁 yield，
+	// 进入 salvage 后立即放开而不受启动期静态名单阻死。
+	if !role.HasOutputSchema() && !salvage && len(toolNames) > 0 {
+		filtered := make([]string, 0, len(toolNames))
+		removedYield := false
+		for _, name := range toolNames {
+			if localToolName(name) == ToolYield {
+				removedYield = true
+				continue
+			}
+			filtered = append(filtered, name)
+		}
+		if removedYield {
+			patch.AllowTools = &filtered
+		}
 	}
 	if salvage {
 		schema := string(HandoffSchemaJSON)
 		if role.HasOutputSchema() {
 			schema = string(role.OutputSchema)
 		}
-		patch.AddSections = append(patch.AddSections, promptSectionPatch{
-			ID:       sectionIDSalvage,
-			Category: "subagents",
-			Text: fmt.Sprintf(
+		patch.Upsert = append(patch.Upsert, pluginapi.ContextContribution{
+			Key:      sectionIDSalvage,
+			Lifetime: pluginapi.ContextLifetimeStep,
+			Text: clipContributionUTF8(fmt.Sprintf(
 				"Checkpoint salvage phase active (%d final steps remaining). Stop new work immediately and call `yield` with a valid JSON payload matching:\n```json\n%s\n```",
 				SalvageSteps, strings.TrimSpace(schema),
-			),
+			), pluginapi.MaxContextContributionBytes),
 		})
+	} else {
+		patch.Remove = append(patch.Remove, sectionIDSalvage)
 	}
 	return patch
 }

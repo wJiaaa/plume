@@ -115,8 +115,8 @@ func TestClaimStewardDoesNotImplicitlyPromoteObserveScope(t *testing.T) {
 
 	host := New(Config{
 		DataDir:  dataDir,
-		HostAPI:  pluginapi.V2_12Range,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_12Range},
+		HostAPI:  pluginapi.V2_13Range,
+		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_13Range},
 		TrustPolicy: TrustPolicy{
 			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
 		},
@@ -150,7 +150,7 @@ func TestObserveOwnedIsolationAndRestartGenerationGuard(t *testing.T) {
 
 	gotCh := make(chan pluginapi.SessionLiveFrame, 8)
 	launcher := &inProcMockLauncher{
-		apiRange: pluginapi.V2_12Range,
+		apiRange: pluginapi.V2_13Range,
 		onSessionLive: func(_ <-chan struct{}, _ VerifiedImage, frame pluginapi.SessionLiveFrame) {
 			gotCh <- frame
 		},

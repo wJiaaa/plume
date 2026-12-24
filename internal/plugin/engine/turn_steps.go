@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/telemetry"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -326,7 +327,18 @@ func (acc *TurnAcc) persistStepSnapLocked(
 		return msg, -1, nil
 	}
 	saveCtx := context.WithoutCancel(ctx)
-	assistantRec := session.Record{Message: msg, FromPlugin: acc.agentID}
+	var interactionCard *session.RecordInteractionCard
+	if len(toolResults) == 0 && acc.allowChoices && errMsg == "" && stopReason == llm.StopDone {
+		if tail := workflow.ResolveReplyTail(msg.Text()); tail.Choices != nil {
+			cardID := workflow.BuildChoiceCardIDForStep(acc.sessionID, fmt.Sprintf("%s:s%d", acc.turnID, acc.stepIdx))
+			interactionCard = workflow.NewInteractionCard(cardID, *tail.Choices)
+		}
+	}
+	assistantRec := session.Record{
+		Message:         msg,
+		FromPlugin:      acc.agentID,
+		InteractionCard: interactionCard,
+	}
 	if len(toolResults) == 0 {
 		seq, err := acc.store.AppendRecord(saveCtx, acc.sessionID, assistantRec)
 		if err != nil {
@@ -334,6 +346,7 @@ func (acc *TurnAcc) persistStepSnapLocked(
 		}
 		acc.lastReplySeq = seq
 		acc.lastCommittedSeq = seq
+		acc.lastInteractionCard = interactionCard
 		return msg, seq, nil
 	}
 	toolRec := session.Record{
@@ -439,10 +452,12 @@ func (acc *TurnAcc) AcceptSteer(ctx context.Context, store *session.Store, sessi
 	}
 }
 
-// AcceptMidTurnDelivery 在持有 acc.sem 期间顺序落盘已受理的协作回报消息。
-func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.Store, sessionID, text string, meta *session.RecordDeliveryMeta) (bool, int, func()) {
+// AcceptMidTurnDelivery 在持有 acc.sem 期间顺序落盘已受理的协作或后台投递记录（保留 Delivery 与 Peer），
+// 返回是否已拆分当前步、落盘序号、后置 UI 回调与写入错误（供调用方仅在 err==nil 时调用 CollabHub.Ack）。
+func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.Store, sessionID string, rec session.Record) (bool, int, func(), error) {
 	acc.sem <- struct{}{}
-	if !acc.finished && acc.hasContentLocked() && meta != nil && acc.cb.OnDelivery != nil {
+	hasCardMeta := rec.Delivery != nil || rec.Peer != nil
+	if !acc.finished && acc.hasContentLocked() && hasCardMeta && acc.cb.OnDelivery != nil {
 		snap := acc.takeStepSnapLocked()
 		acc.stepIdx++
 		acc.startedAt = time.Now().UnixMilli()
@@ -454,20 +469,29 @@ func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.St
 			acc.pendingSteps = append(acc.pendingSteps, snap)
 		}
 		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil, savedSeq)
-		delivSeq := PersistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
+		delivSeq, persistErr := PersistMidTurnDeliveryMessage(ctx, store, sessionID, rec)
+		if persistErr == nil && delivSeq >= 0 {
+			acc.lastCommittedSeq = delivSeq
+			rec.Seq = delivSeq
+		}
 		<-acc.sem
 		onStepSaved, onDelivery, onStepStart := acc.cb.OnStepSaved, acc.cb.OnDelivery, acc.cb.OnStepStart
 		return true, delivSeq, combinePostFns(telPost, func() {
 			if savedSeq >= 0 {
 				callIf2(onStepSaved, snap.stepIdx, savedSeq)
 			}
-			onDelivery(text, meta, delivSeq)
+			if persistErr == nil {
+				onDelivery(rec, delivSeq)
+			}
 			callIf2(onStepStart, nextStep, -1)
-		})
+		}), persistErr
 	}
-	delivSeq := PersistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
+	delivSeq, persistErr := PersistMidTurnDeliveryMessage(ctx, store, sessionID, rec)
+	if persistErr == nil && delivSeq >= 0 {
+		acc.lastCommittedSeq = delivSeq
+	}
 	<-acc.sem
-	return false, delivSeq, nil
+	return false, delivSeq, nil, persistErr
 }
 
 func (acc *TurnAcc) subagentPostFn(kind, callID, name string, input json.RawMessage, out string, isErr bool) func() {

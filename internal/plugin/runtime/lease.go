@@ -331,6 +331,14 @@ func (rt *Runtime) handleInstanceStopped(pluginID string, instanceGen uint64) {
 		rt.host.UIBatch().InvalidatePlugin(pid, fmt.Sprintf("inst:%s:%d", pid, instanceGen))
 	}
 
+	// 2b. 推进 agent.Registry 中的插件实例代际，确保旧实例停止/重启后残留的延迟工具引用立即失效。
+	rt.toolsSyncMu.Lock()
+	rt.mu.RLock()
+	br := rt.agentBridge
+	rt.mu.RUnlock()
+	rt.bumpBridgeInstanceGenLocked(br, pid)
+	rt.toolsSyncMu.Unlock()
+
 	// 3. 最后锁外通知上层壳层实例停止回调。
 	rt.mu.RLock()
 	onStopped := rt.onInstanceStopped
@@ -395,6 +403,7 @@ func (rt *Runtime) syncPluginBridgeTools(p pluginhost.PluginEntry, active bool, 
 	defer rt.toolsSyncMu.Unlock()
 
 	toolsToSync := p.ToolDefs
+	generationChanged := false
 	rt.mu.Lock()
 	if active {
 		if rt.manifestTools == nil {
@@ -403,6 +412,7 @@ func (rt *Runtime) syncPluginBridgeTools(p pluginhost.PluginEntry, active bool, 
 		existing, hasCached := rt.manifestTools[pid]
 		// 安装代际切换时必须立即清除旧代际动态工具缓存，杜绝退休旧实例的动态工具在新代际二次对账时复活。
 		if hasCached && existing.generation != p.Generation {
+			generationChanged = true
 			delete(rt.dynamicToolGen, pid)
 			delete(rt.dynamicToolSeq, pid)
 			delete(rt.dynamicToolDefs, pid)
@@ -433,10 +443,14 @@ func (rt *Runtime) syncPluginBridgeTools(p pluginhost.PluginEntry, active bool, 
 	if active {
 		br.SyncPluginTools(pid, toolsToSync)
 		br.SetPluginEnabled(pid, true)
+		if generationChanged {
+			rt.bumpBridgeInstanceGenLocked(br, pid)
+		}
 		return
 	}
 	br.RemovePluginTools(pid)
 	br.SetPluginEnabled(pid, false)
+	rt.bumpBridgeInstanceGenLocked(br, pid)
 }
 
 func (rt *Runtime) prunePluginBridgeTools(pluginID string, br *agentbridge.Bridge) {
@@ -462,6 +476,7 @@ func (rt *Runtime) prunePluginBridgeTools(pluginID string, br *agentbridge.Bridg
 	if br != nil {
 		br.RemovePluginTools(pid)
 		br.SetPluginEnabled(pid, false)
+		rt.bumpBridgeInstanceGenLocked(br, pid)
 	}
 }
 
@@ -525,7 +540,44 @@ func (rt *Runtime) handleToolsSync(pluginID string, instanceGen, syncSeq uint64,
 
 	if br != nil {
 		br.SyncPluginTools(pid, cloned)
+		rt.syncBridgeInstanceGenLocked(br, pid, instanceGen)
 	}
+}
+
+// syncBridgeInstanceGenLocked 在 toolsSyncMu 保护下将插件实例代际单调同步至 agent.Registry，
+// 若外部 instanceGen 高于已同步水位则直接对齐，否则原子递增防止同代二次 tools.sync 或重启后回退。
+func (rt *Runtime) syncBridgeInstanceGenLocked(br *agentbridge.Bridge, pid string, instanceGen uint64) {
+	if br == nil || pid == "" {
+		return
+	}
+	rt.mu.Lock()
+	if rt.syncedToolGen == nil {
+		rt.syncedToolGen = make(map[string]uint64)
+	}
+	cur := rt.syncedToolGen[pid]
+	if instanceGen > cur {
+		rt.syncedToolGen[pid] = instanceGen
+		rt.mu.Unlock()
+		br.SetPluginInstanceGen(pid, instanceGen)
+		return
+	}
+	rt.mu.Unlock()
+	rt.bumpBridgeInstanceGenLocked(br, pid)
+}
+
+func (rt *Runtime) bumpBridgeInstanceGenLocked(br *agentbridge.Bridge, pid string) {
+	if br == nil || pid == "" {
+		return
+	}
+	next := br.BumpPluginInstanceGen(pid)
+	rt.mu.Lock()
+	if rt.syncedToolGen == nil {
+		rt.syncedToolGen = make(map[string]uint64)
+	}
+	if next > rt.syncedToolGen[pid] {
+		rt.syncedToolGen[pid] = next
+	}
+	rt.mu.Unlock()
 }
 
 func (rt *Runtime) restoreStaticToolsForInstance(pluginID string, stoppedGen uint64) {

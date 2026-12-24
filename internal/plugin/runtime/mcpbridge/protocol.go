@@ -250,6 +250,12 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 		writeRPCError(w, rc.routeID, req.ID, rpcCodeInvalidParams, fmt.Sprintf("tool not available: %s", canonicalName))
 		return
 	}
+	if expectedGen, had := rc.active.toolGens[canonicalName]; had && expectedGen > 0 {
+		if regMeta, ok := rc.reg.ToolRegistrationMeta(canonicalName); !ok || regMeta.InstanceGen != expectedGen {
+			writeRPCError(w, rc.routeID, req.ID, rpcCodeInvalidParams, fmt.Sprintf("tool instance generation expired: %s", canonicalName))
+			return
+		}
+	}
 	if !rc.active.isTopLevel {
 		if tl, isTL := tool.(agent.TopLevelOnlyTool); isTL && tl.TopLevelOnly() {
 			writeRPCError(w, rc.routeID, req.ID, rpcCodeInvalidParams, fmt.Sprintf("tool not available in subsession: %s", canonicalName))
@@ -297,6 +303,13 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	tcCopy.CurrentToolInput = argsRaw
 	tcCopy.UpdatedToolInput = nil
 	tcCopy.EffectiveReadOnly = effectiveReadOnly
+	if rc.active.hasAllowedTools && !tcCopy.HasStepToolLimit {
+		tcCopy.HasStepToolLimit = true
+		tcCopy.StepAllowedTools = rc.active.allowedTools
+	}
+	if len(rc.active.toolGens) > 0 && len(tcCopy.StepToolGens) == 0 {
+		tcCopy.StepToolGens = rc.active.toolGens
+	}
 	if rc.active.planAutoPerm.Load() && !tcCopy.PermissionTightened && !tcCopy.DisableAlwaysAllow && tcCopy.Permission == agent.PermissionAsk {
 		tcCopy.Permission = agent.PermissionAuto
 	}

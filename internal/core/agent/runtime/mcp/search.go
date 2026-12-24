@@ -82,23 +82,23 @@ func (m *Manager) ResolveExposedTools(sessionID string) ExposedToolSet {
 	}
 }
 
-// SearchToolDefinition 返回暴露给模型的 mcp_search 工具定义。
+// SearchToolDefinition 返回暴露给模型的 mcp_search 统一延迟工具检索定义。
 func SearchToolDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name: MCPToolSearch,
-		Description: `Find tools of the MCP servers listed under "MCP tools to search for" in the system prompt. ` +
-			`They are not in your tool list until you search. Search by what you need to do, a tool name, or a server; ` +
-			`each match comes back with its full input schema. Then run it with ` + "`" + MCPToolCall + "`" + `.`,
+		Description: `Find deferred plugin and MCP tools listed in the system prompt catalog. ` +
+			`They are not in your direct tool list until you search. Search by what you need to do, a tool name, or a source; ` +
+			`each match comes back with its full input schema and a bound ref. Then run it with ` + "`" + MCPToolCall + "`" + `.`,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"query": map[string]any{
 					"type":        "string",
-					"description": `What you need to do, or a tool or server name, e.g. "linear create issue".`,
+					"description": `What you need to do, or a tool, plugin, or server name, e.g. "linear create issue".`,
 				},
 				"source": map[string]any{
 					"type":        "string",
-					"description": "Only search one MCP server: its name.",
+					"description": "Only search one MCP server or plugin namespace.",
 				},
 				"limit": map[string]any{
 					"type":        "integer",
@@ -112,17 +112,22 @@ func SearchToolDefinition() llm.ToolDefinition {
 	}
 }
 
-// CallToolDefinition 返回暴露给模型的 mcp_call 代理工具定义。
+// CallToolDefinition 返回暴露给模型的 mcp_call 统一延迟工具执行入口定义（支持可选绑定 ref 校验）。
 func CallToolDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        MCPToolCall,
-		Description: fmt.Sprintf(`Run a tool found with %q. "tool" is the exact name the search returned; "arguments" must match that tool's input schema.`, MCPToolSearch),
+		Description: fmt.Sprintf(`Run a deferred plugin or MCP tool found with %q. "tool" is the exact name returned; pass the returned "ref" when available and "arguments" matching its input schema.`, MCPToolSearch),
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"tool": map[string]any{
 					"type":        "string",
-					"description": fmt.Sprintf(`Exact tool name from %s, e.g. "mcp__linear__create_issue".`, MCPToolSearch),
+					"description": fmt.Sprintf(`Exact tool name from %s, e.g. "mcp__linear__create_issue" or a deferred plugin tool ID.`, MCPToolSearch),
+				},
+				"ref": map[string]any{
+					"type":                 "object",
+					"description":          fmt.Sprintf("Optional bound ref returned by %s for session/epoch/instanceGen validation.", MCPToolSearch),
+					"additionalProperties": true,
 				},
 				"arguments": map[string]any{
 					"type":                 "object",
@@ -180,8 +185,14 @@ func DeferredPromptSection(tools []ToolEntry) string {
 	return strings.Join(lines, "\n")
 }
 
-// ExecuteSearchTool 执行 mcp_search 检索非常驻工具并返回带完整 InputSchema 的匹配说明。
+// ExecuteSearchTool 执行 mcp_search 检索全部非常驻工具并返回带完整 InputSchema 的匹配说明。
 func (m *Manager) ExecuteSearchTool(args map[string]any) ToolCallResult {
+	return m.ExecuteSearchToolFiltered(args, nil)
+}
+
+// ExecuteSearchToolFiltered 在执行 mcp_search 前先按调用方提供的策略谓词 allow 裁剪候选工具池，
+// 确保被会话过滤器、单步白名单或只读模式禁用的 MCP 工具与服务器名均不会在搜索结果或报错提示中泄露。
+func (m *Manager) ExecuteSearchToolFiltered(args map[string]any, allow func(ToolEntry) bool) ToolCallResult {
 	query, _ := args["query"].(string)
 	sourceRaw, _ := args["source"].(string)
 	limit := defaultSearchLimit
@@ -205,9 +216,13 @@ func (m *Manager) ExecuteSearchTool(args map[string]any) ToolCallResult {
 	all := m.Tools()
 	pool := make([]ToolEntry, 0, len(all))
 	for _, t := range all {
-		if !t.Pinned {
-			pool = append(pool, t)
+		if t.Pinned {
+			continue
 		}
+		if allow != nil && !allow(t) {
+			continue
+		}
+		pool = append(pool, t)
 	}
 
 	scoped := pool

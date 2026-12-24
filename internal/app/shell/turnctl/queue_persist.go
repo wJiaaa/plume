@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	turnengine "plume/internal/plugin/engine"
@@ -352,7 +353,8 @@ func (t *Controller) recoverQueueWriteFailure(
 }
 
 // TrySteerActiveEngineCollab 尝试将 CollabHub 就绪的协作回报实时注入正在运行的外部执行引擎回合；
-// 外部引擎拒绝或报错时将批次退回 ready 队列，若此时回合恰已结束则立刻触发空闲唤醒，避免子智能体回报死锁或丢失。
+// 外部引擎拒绝或报错时将批次退回 ready 队列，若此时回合恰已结束则立刻触发空闲唤醒；
+// 仅在落盘 sessions.db 成功后才调用 hub.Ack 标已读，写盘失败时退回 held 防止假已读。
 func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *delivery.CollabHub) bool {
 	if t == nil || t.App == nil || t.App.RT == nil || t.EngineRunner == nil || view == nil || view.Id == "" || view.Disposed || hub == nil {
 		return false
@@ -361,13 +363,16 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 	if !ok {
 		return false
 	}
-	batch, ok := hub.ConsumeBoundary(view.Id, false, nil, true)
-	if !ok || batch.Empty() || strings.TrimSpace(batch.Text) == "" {
+	effPerm, _, _ := t.EffectivePermissionForSession(view.Id)
+	batch, ok := hub.Claim(view.Id, delivery.ClaimStep, string(effPerm))
+	if !ok || batch.Empty() {
 		return false
 	}
-	var meta *session.RecordDeliveryMeta
-	if ds, hasMeta := batch.DeliverySummary(); hasMeta {
-		meta = &session.RecordDeliveryMeta{Kind: ds.Kind, SourceSession: ds.SourceSession, Status: ds.Status, Summary: ds.Summary, Details: ds.Details}
+	rec := batch.Record(true, time.Now())
+	text := rec.Message.Text()
+	if strings.TrimSpace(text) == "" {
+		hub.Restore(batch, false, "empty_batch")
+		return false
 	}
 	rt, runner, sid := t.App.RT, t.EngineRunner, view.Id
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
@@ -379,12 +384,12 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 			TurnID:         run.TurnID,
 			SessionID:      run.SessionID,
 			EngineID:       run.EngineID,
-			Text:           batch.Text,
+			Text:           text,
 			PermissionMode: run.PermissionMode,
 			ReadOnly:       &ro,
 		})
 		if err != nil || !accepted {
-			hub.RestoreReady(sid, batch)
+			hub.Restore(batch, false, "steer_rejected")
 			rt.Dispatch(func() {
 				if !view.Disposed && view.Cancel == nil && t.WakeCollabSession != nil && hub.ReadyCount(sid) > 0 {
 					t.WakeCollabSession(sid)
@@ -392,7 +397,11 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 			})
 			return
 		}
-		t.applyAcceptedEngineCollabDelivery(parentCtx, view, run, batch.Text, meta)
+		if persistErr := t.applyAcceptedEngineCollabDelivery(parentCtx, view, run, rec); persistErr != nil {
+			hub.Restore(batch, true, "persist_failed")
+			return
+		}
+		hub.Ack(batch)
 	})
 	return true
 }
@@ -415,6 +424,17 @@ func (t *Controller) TrySteerActiveEngineBackgroundNotices(view *state.SessionVi
 	body, meta := delivery.FormatSystemNoticesBatch(notices)
 	if strings.TrimSpace(body) == "" {
 		return false
+	}
+	rec := session.Record{
+		Message: llm.Message{
+			Role:      llm.RoleUser,
+			Content:   []llm.Content{{Type: "text", Text: body}},
+			Synthetic: true,
+			MidTurn:   true,
+			Timestamp: time.Now().UnixMilli(),
+		},
+		Origin:   "background",
+		Delivery: meta,
 	}
 	rt, runner, sid := t.App.RT, t.EngineRunner, view.Id
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
@@ -439,7 +459,7 @@ func (t *Controller) TrySteerActiveEngineBackgroundNotices(view *state.SessionVi
 			})
 			return
 		}
-		t.applyAcceptedEngineCollabDelivery(parentCtx, view, run, body, meta)
+		_ = t.applyAcceptedEngineCollabDelivery(parentCtx, view, run, rec) // 后台通知已被外部引擎受理，落盘失败由底册日志告警
 	})
 	return true
 }
@@ -448,30 +468,44 @@ func (t *Controller) applyAcceptedEngineCollabDelivery(
 	parentCtx context.Context,
 	view *state.SessionView,
 	run turnengine.ActiveRun,
-	text string,
-	meta *session.RecordDeliveryMeta,
-) {
+	rec session.Record,
+) error {
 	rt := t.App.RT
 	if run.Acc != nil {
-		if handled, seq, postFn := run.Acc.AcceptMidTurnDelivery(parentCtx, rt.Data.Store, run.SessionID, text, meta); handled {
+		handled, seq, postFn, err := run.Acc.AcceptMidTurnDelivery(parentCtx, rt.Data.Store, run.SessionID, rec)
+		if err != nil {
+			return err
+		}
+		if handled {
 			if postFn != nil {
 				postFn()
 			}
-			return
-		} else {
-			t.dispatchDeliveryBubbleToView(view, text, meta, seq)
-			return
+			return nil
 		}
+		t.dispatchDeliveryBubbleToView(view, rec, seq)
+		return nil
 	}
-	seq := turnengine.PersistMidTurnDeliveryMessage(parentCtx, rt.Data.Store, run.SessionID, text, meta)
-	t.dispatchDeliveryBubbleToView(view, text, meta, seq)
+	seq, err := turnengine.PersistMidTurnDeliveryMessage(parentCtx, rt.Data.Store, run.SessionID, rec)
+	if err != nil {
+		return err
+	}
+	t.dispatchDeliveryBubbleToView(view, rec, seq)
+	return nil
 }
 
-func (t *Controller) dispatchDeliveryBubbleToView(view *state.SessionView, text string, meta *session.RecordDeliveryMeta, seq int) {
-	if meta == nil {
+func (t *Controller) dispatchDeliveryBubbleToView(view *state.SessionView, rec session.Record, seq int) {
+	hasPeer := rec.Peer != nil && len(rec.Peer.Letters) > 0
+	if rec.Delivery == nil && !hasPeer {
 		return
 	}
-	metaCopy := *meta
+	var metaCopy *session.RecordDeliveryMeta
+	if rec.Delivery != nil {
+		cp := *rec.Delivery
+		cp.Details = append([]byte(nil), rec.Delivery.Details...)
+		metaCopy = &cp
+	}
+	peerCopy := clonePeerMeta(rec.Peer)
+	text, origin, fromPlugin := rec.Message.Text(), rec.Origin, rec.FromPlugin
 	t.App.RT.Dispatch(func() {
 		if view == nil || view.Disposed {
 			return
@@ -479,7 +513,10 @@ func (t *Controller) dispatchDeliveryBubbleToView(view *state.SessionView, text 
 		now := time.Now()
 		msg := t.NewMessage(true, text, now)
 		msg.Seq = seq
-		msg.Delivery = &metaCopy
+		msg.Delivery = metaCopy
+		msg.Peer = peerCopy
+		msg.Origin = origin
+		msg.FromPlugin = fromPlugin
 		msg.Done = true
 		n := len(view.Messages)
 		if n > 0 && isEmptyStreamingAssistant(view.Messages[n-1]) {

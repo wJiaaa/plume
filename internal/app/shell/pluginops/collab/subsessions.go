@@ -1,15 +1,12 @@
-// subsessions.go 承载协作子会话网关、父队列协调、模型严格解析、邀约审批、运行时订阅与侧聊 KV 设置读写。
+// subsessions.go 承载协作子会话网关装配、父队列协调、会话启停同步与派生 Offer 审批入队/结案。
 package collab
 
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -24,10 +21,7 @@ import (
 	"plume/internal/core/session"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
-	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
-	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
-	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/subsessions"
 )
@@ -41,7 +35,7 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 		Store:           store,
 		WorktreeCoord:   h.deps.WorktreeCoord,
 		SessionOps:      deps.SessionOps,
-		ApplyRolePolicy: h.roles.Apply,
+		ApplyRolePolicy: h.roles.ApplyForStore(store),
 		ClearRolePolicy: h.roles.Clear,
 		HasRolePolicy:   h.roles.Has,
 		StartTurn:       h.StartSubsessionTurn,
@@ -58,6 +52,22 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 		cfg.LetterLedger = c.Ledger()
 		deps.TaskLedger = cfg.TaskLedger
 		deps.SpawnedReports = cfg.SpawnedReports
+		if deps.PeerOps != nil {
+			peerOps := deps.PeerOps
+			c.SetApprovalProbe(func(ctx context.Context, sessionIDs []string) map[string]bool {
+				live := peerOps.LiveStatuses(ctx, sessionIDs)
+				if len(live) == 0 {
+					return nil
+				}
+				waiting := make(map[string]bool, len(live))
+				for sid, info := range live {
+					if info.WaitingApproval {
+						waiting[sid] = true
+					}
+				}
+				return waiting
+			})
+		}
 	}
 	rt := h.rt
 	dispatchSessions := func(fn func()) {
@@ -239,172 +249,6 @@ func (h *Host) SendParentSync(ctx context.Context, parentID, text string, delive
 	return turnID, sendErr
 }
 
-// StartSubsessionTurn 解析子会话归属与模型并在 UI 主线程启动首轮或续跑对话。
-func (h *Host) StartSubsessionTurn(ctx context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
-	sid := strings.TrimSpace(req.SessionID)
-	if h == nil || h.rt == nil || sid == "" {
-		return "", errors.New("collab subsession start requires active host and sessionId")
-	}
-	if h.deps.StartTurn == nil {
-		return "", errors.New("collab: turn starter unavailable")
-	}
-	parentID := strings.TrimSpace(req.ParentSessionID)
-	parentHarness := ""
-	isTopLevelSpawn := false
-	childHasHistory := false
-	if h.rt.Data != nil && h.rt.Data.Store != nil {
-		store := h.rt.Data.Store
-		if childSum, err := store.Get(ctx, sid); err == nil {
-			isTopLevelSpawn = !childSum.IsChild() && !childSum.IsSubsession() && childSum.SessionKind() == session.SessionKindTop
-			parentID = cmp.Or(parentID, strings.TrimSpace(childSum.ParentID()))
-			childHasHistory = childSum.MessageCount > 0
-		}
-		if parentID != "" && !isTopLevelSpawn {
-			if parentSum, err := store.Get(ctx, parentID); err == nil {
-				parentHarness = strings.TrimSpace(parentSum.HarnessID)
-			}
-		}
-	}
-	if childHasHistory {
-		if err := h.ensureHydratedSession(ctx, sid); err != nil {
-			return "", err
-		}
-	}
-	var (
-		turnID string
-		runErr error
-	)
-	if err := h.callUISync(ctx, func() {
-		if h.app == nil {
-			runErr = errors.New("collab: host app unavailable")
-			return
-		}
-		mdl, err := h.ResolveTurnModelOnUI(req.Model, sid, parentID, parentHarness, isTopLevelSpawn)
-		if err != nil {
-			runErr = err
-			return
-		}
-		view, created, viewErr := h.acquireSessionViewForTurnOnUI(sid)
-		if viewErr != nil {
-			runErr = viewErr
-			return
-		}
-		// 因为这一轮的基础权限档位在下面发轮时从界面侧会话摘要读，所以启动方新给的档位（已落库）要先同步过来。
-		if perm := req.PermissionMode; perm != "" {
-			h.app.PatchSessionSummary(sid, func(s *session.Summary) { s.PermissionMode = perm })
-		}
-		isContinue := req.IsContinue && strings.TrimSpace(req.Prompt) == ""
-		if !h.deps.StartTurn(view, req.Prompt, nil, isContinue, mdl) {
-			if created {
-				h.app.DiscardNewSessionView(sid, view)
-			}
-			runErr = errors.New("collab: failed to start subsession turn")
-			return
-		}
-		if h.turns != nil {
-			turnID = h.turns.ActiveTurnID(sid)
-		}
-		turnID = cmp.Or(turnID, fmt.Sprintf("turn-%s-%d", sid, time.Now().UnixNano()))
-	}); err != nil || runErr != nil {
-		return "", cmp.Or(err, runErr)
-	}
-	return turnID, nil
-}
-
-// FindModelByIDOrModelID 须在 UI 主线程调用：按完整模型 ID 或 ModelID 查找可用模型。
-func (h *Host) FindModelByIDOrModelID(id string) (state.ComposerModel, bool) {
-	if h == nil || h.app == nil {
-		return state.ComposerModel{}, false
-	}
-	if id = strings.TrimSpace(id); id != "" {
-		if idx := h.app.ModelIndexByID(id); idx >= 0 {
-			return h.app.Models[idx], true
-		}
-		if idx := slices.IndexFunc(h.app.Models, func(m state.ComposerModel) bool { return m.ModelID == id }); idx >= 0 {
-			return h.app.Models[idx], true
-		}
-	}
-	return state.ComposerModel{}, false
-}
-
-// ResolveTopLevelSpawnModel 须在 UI 主线程调用：按显式指定 → 会话自身 → 项目覆写 → 全局默认 → 活动模型链解析顶层派生模型。
-func (h *Host) ResolveTopLevelSpawnModel(sessionID, pinnedID string) (state.ComposerModel, bool) {
-	if h == nil || h.app == nil {
-		return state.ComposerModel{}, false
-	}
-	if strings.TrimSpace(pinnedID) != "" {
-		return h.FindModelByIDOrModelID(pinnedID)
-	}
-	own := ""
-	cwd := strings.TrimSpace(h.app.SessionCWD(sessionID))
-	proj := ""
-	if sum, ok := h.app.FindSession(sessionID); ok {
-		own = strings.TrimSpace(sum.Model)
-		cwd = cmp.Or(strings.TrimSpace(sum.CWD), cwd)
-	}
-	if cwd != "" && h.app.ProjectModelOverrideFor != nil {
-		proj = strings.TrimSpace(h.app.ProjectModelOverrideFor(cwd).DefaultModel)
-	}
-	for _, cand := range []string{own, proj, strings.TrimSpace(h.app.Prefs.Model)} {
-		if idx := h.app.ModelIndexByID(cand); cand != "" && idx >= 0 {
-			return h.app.Models[idx], true
-		}
-	}
-	return h.app.ActiveModel()
-}
-
-// ResolveTurnModelOnUI 须在 UI 主线程调用：严格解析协作会话模型；显式绑定或父外部引擎缺失时拒绝静默回退。
-func (h *Host) ResolveTurnModelOnUI(
-	pinnedID, sessionID, parentID, parentHarness string,
-	isTopLevelSpawn bool,
-) (state.ComposerModel, error) {
-	if h == nil || h.app == nil {
-		return state.ComposerModel{}, errors.New("collab: no model configured to run subsession")
-	}
-	if id := strings.TrimSpace(pinnedID); id != "" {
-		if m, ok := h.FindModelByIDOrModelID(id); ok {
-			return m, nil
-		}
-		return state.ComposerModel{}, fmt.Errorf("collab: bound model/engine %q is unavailable; refusing silent fallback", id)
-	}
-	if sum, ok := h.app.FindSession(sessionID); ok && !sum.IsChild() && !sum.IsSubsession() && sum.SessionKind() == session.SessionKindTop {
-		isTopLevelSpawn = true
-	}
-	if isTopLevelSpawn {
-		if m, ok := h.ResolveTopLevelSpawnModel(sessionID, ""); ok {
-			return m, nil
-		}
-		return state.ComposerModel{}, errors.New("collab: no model configured to run subsession")
-	}
-	wantHarness := strings.TrimSpace(parentHarness)
-	parentModel := ""
-	if parent, ok := h.app.FindSession(parentID); parentID != "" && ok {
-		wantHarness = cmp.Or(wantHarness, strings.TrimSpace(parent.HarnessID))
-		parentModel = strings.TrimSpace(parent.Model)
-	}
-	if wantHarness != "" {
-		idx := slices.IndexFunc(h.app.Models, func(m state.ComposerModel) bool {
-			return parentModel != "" && ModelHarnessID(m) == wantHarness && (m.Id == parentModel || m.ModelID == parentModel)
-		})
-		if idx < 0 {
-			idx = slices.IndexFunc(h.app.Models, func(m state.ComposerModel) bool { return ModelHarnessID(m) == wantHarness })
-		}
-		if idx >= 0 {
-			return h.app.Models[idx], nil
-		}
-		return state.ComposerModel{}, fmt.Errorf("collab: parent external engine %q is unavailable; refusing silent fallback", wantHarness)
-	}
-	for _, cand := range []string{sessionID, parentID} {
-		if m, ok := h.app.ModelForSession(cand); cand != "" && ok {
-			return m, nil
-		}
-	}
-	if m, ok := h.app.ActiveModel(); ok {
-		return m, nil
-	}
-	return state.ComposerModel{}, errors.New("collab: no model configured to run subsession")
-}
-
 // OnSpawnOfferPending 将 spawnsession 发起的另开会话 Offer 推入统一审批队列并触发桌面提醒。
 func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.SubsessionOfferPendingRequest) error {
 	if h != nil && h.rt != nil && h.rt.HasDispatch() {
@@ -447,6 +291,7 @@ func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.Subsessi
 			return cur != nil && cur.Req.ID == offerID
 		})
 		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, pa)
+		h.app.SyncHumanWaitMetrics(sid, time.Now())
 		h.app.NotifyApprovalDesktop(sid, offerID, locales.NotifyDesktopApprovalTitle(), cmp.Or(req.Title, req.WaitingText))
 		h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays)
 	})
@@ -462,189 +307,18 @@ func (h *Host) OnSpawnOfferResolved(ctx context.Context, req subsessions.Subsess
 		if h.app == nil {
 			return
 		}
+		removedSID := ""
 		h.app.AgentRuntime.Approvals = slices.DeleteFunc(h.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool {
 			if pa != nil && pa.Req.ID == oid {
+				removedSID = pa.Req.SessionID
 				h.app.ClearCollapsedApprovalID(oid)
 				return true
 			}
 			return false
 		})
+		if removedSID != "" {
+			h.app.SyncHumanWaitMetrics(removedSID, time.Now())
+		}
 		h.app.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainOverlays)
 	})
-}
-
-// AttachRuntime 恢复已落盘的角色策略，挂载角色策略过滤与 Hook、截断/删除级联订阅、活跃子智能体自动展板与定时调度器状态同步。
-// 重复调用前会先执行上一次返回的反注册闭包，解除订阅时清空内存中的策略（落盘记录保留）、恢复先前工具过滤器并卸载 Hook。
-func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Store) func() {
-	if h == nil || h.rt == nil {
-		return func() {}
-	}
-	// 先解绑旧运行时挂载，避免重复装配导致多层工具过滤包装或重复存储订阅。
-	if prev := h.detachRuntime.Swap(nil); prev != nil && *prev != nil {
-		(*prev)()
-	}
-
-	rt := h.rt
-	if store == nil && rt.Data != nil {
-		store = rt.Data.Store
-	}
-	h.roles.Restore(store)
-	h.SyncAssistantPolicies(pluginRT)
-
-	var prevFilter agent.SessionToolFilter
-	hookRegistered := false
-	if rt.Agent != nil {
-		prevFilter = rt.Agent.SessionToolFilter()
-		// 先组合已有过滤器和插件目录，再一次安装角色策略，解绑时恢复原过滤器。
-		base := prevFilter
-		if pluginRT != nil {
-			base = rt.Agent.EffectiveToolFilter(pluginRT.ToolFilter())
-		}
-		rt.Agent.SetSessionToolFilter(h.roles.WrapToolFilter(base, store))
-		if reg := rt.Agent.Registry(); reg != nil {
-			// 使用具名插件命名空间注册，确保解除运行时绑定时可通过 RemovePluginHook 彻底卸载。
-			reg.RegisterPluginHook(RolePolicyHookName, h.roles.AgentHook(store))
-			hookRegistered = true
-		}
-	}
-
-	parentQ := h.NewParentQueueOps(store, nil)
-	runCascade := func(op, sid string, fn func(context.Context) error, domains ...kit.UIDomain) {
-		// 因为 store 回调可能在主线程或后台触发，所以将含 CallUI 的级联停跑与清队交由受管后台任务执行，避免主线程自锁。
-		h.spawnOp(10*time.Second, func(ctx context.Context, r *state.Runtime) {
-			logCollabErr(op, sid, fn(ctx))
-			r.Dispatch(func() {
-				if h.app != nil {
-					h.app.Signals.Notify(domains...)
-				}
-			})
-		})
-	}
-
-	unsubTrunc, unsubDel := func() {}, func() {}
-	if store != nil {
-		unsubTrunc = store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
-			sid := strings.TrimSpace(sessionID)
-			if sid == "" {
-				return
-			}
-			copiedIDs := slices.Clone(removedToolCallIDs)
-			runCascade("collab truncate cascade", sid, func(ctx context.Context) error {
-				sum, sErr := store.Get(ctx, sid)
-				isSide := sErr == nil && sum.IsChild() && strings.EqualFold(strings.TrimSpace(sum.Owner), collabsidechat.PluginID)
-				var err error
-				parentID, childID := sid, ""
-				if isSide {
-					parentID, childID = strings.TrimSpace(sum.ParentSessionID), sid
-					_, err = parentQ.CascadeSideChatTruncated(ctx, parentID, childID, copiedIDs)
-				} else {
-					var truncRes capext.ParentCascadeResult
-					truncRes, err = parentQ.CascadeParentTruncated(ctx, sid, copiedIDs)
-					h.patchArchivedSessionsAsync(truncRes.ArchivedSessionIDs)
-				}
-				h.InvokeRunningPluginUIRPC(ctx, collabsidechat.PluginID, collabsidechat.PanelSlotID, parentID, collabsidechat.RPCSessionTruncated, map[string]any{
-					"sessionId":          sid,
-					"parentSessionId":    parentID,
-					"childSessionId":     childID,
-					"isSideChat":         isSide,
-					"removedToolCallIds": copiedIDs,
-				})
-				return err
-			}, kit.DomainChat, kit.DomainComposer, kit.DomainPanel)
-		})
-		unsubDel = store.OnDeleted(func(sessionID string) {
-			sid := strings.TrimSpace(sessionID)
-			if sid == "" {
-				return
-			}
-			_ = h.roles.Clear(context.Background(), sid) // 内存 map 删除无外部错误
-			if rt.Collab != nil && rt.Collab.SpawnedReports() != nil {
-				rt.Collab.SpawnedReports().ForgetSession(sid)
-			}
-			runCascade("collab delete cascade", sid, func(ctx context.Context) error {
-				_, err := parentQ.CascadeParentDeleted(ctx, sid)
-				return err
-			}, kit.DomainChat, kit.DomainComposer, kit.DomainPanel, kit.DomainSidebar)
-		})
-	}
-
-	unsubTasks := func() {}
-	if h.deps.Panels.AttachSubagentAutoReveal != nil {
-		unsubTasks = h.deps.Panels.AttachSubagentAutoReveal(
-			func() bool { return h.isPluginEnabled(collabsubagents.PluginID) },
-			h.OpenSubagentTask,
-		)
-	}
-	unsubNativeRefresh := h.attachNativeSubagentRefresh(rt)
-
-	var cleaned atomic.Bool
-	var detachFn func()
-	detachFn = func() {
-		if !cleaned.CompareAndSwap(false, true) {
-			return
-		}
-		h.detachRuntime.CompareAndSwap(&detachFn, nil)
-		unsubNativeRefresh()
-		unsubTasks()
-		unsubTrunc()
-		unsubDel()
-		h.roles.ClearAll()
-		if rt.Agent != nil {
-			// 无论 prevFilter 是否为 nil 都原样恢复，避免卸载后残留角色策略包装层。
-			rt.Agent.SetSessionToolFilter(prevFilter)
-			if hookRegistered {
-				if reg := rt.Agent.Registry(); reg != nil {
-					reg.RemovePluginHook(RolePolicyHookName, RolePolicyHookName)
-				}
-			}
-		}
-	}
-	h.detachRuntime.Store(&detachFn)
-	return detachFn
-}
-
-func readSideChatSettingsFromStore(rt *pluginruntime.Runtime) (collabsidechat.Settings, bool) {
-	var cfg collabsidechat.Settings
-	if rt != nil {
-		if raw, ok, err := rt.ReadPluginStoreKey(collabsidechat.PluginID, "settings"); err == nil && ok {
-			_ = json.Unmarshal(raw, &cfg) // 空或损坏 JSON 保持零值，仍视为 KV 已有 settings 键
-			return cfg, true
-		}
-	}
-	return cfg, false
-}
-
-// SideChatDefaultModel 返回侧边聊天插件默认模型与启用状态。
-// 运行期仅直读插件当前 KV Store，绝不回读历史 Prefs（K016 / G017）。
-func (h *Host) SideChatDefaultModel() (string, bool) {
-	if h == nil {
-		return "", false
-	}
-	rt := h.pluginRuntime()
-	if rt == nil {
-		return "", false
-	}
-	cfg, _ := readSideChatSettingsFromStore(rt)
-	return strings.TrimSpace(cfg.DefaultModelID), h.isPluginEnabled(collabsidechat.PluginID)
-}
-
-// SetSideChatDefaultModel 更新并持久化侧边聊天默认模型至插件 KV，同时按最新世代异步通知活跃插件实例刷新。
-func (h *Host) SetSideChatDefaultModel(modelID string) error {
-	if h == nil {
-		return nil
-	}
-	rt := h.pluginRuntime()
-	if rt == nil {
-		return errors.New("plugin runtime unavailable")
-	}
-	cfg, _ := readSideChatSettingsFromStore(rt)
-	cfg.DefaultModelID = strings.TrimSpace(modelID)
-	raw, err := json.Marshal(cfg)
-	if err == nil {
-		err = rt.WritePluginStoreKey(collabsidechat.PluginID, "settings", raw)
-	}
-	if err == nil && h.isPluginEnabled(collabsidechat.PluginID) {
-		h.scheduleSideChatDefaultModelSync(cfg.DefaultModelID)
-	}
-	return err
 }

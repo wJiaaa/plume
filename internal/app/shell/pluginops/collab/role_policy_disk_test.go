@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -57,9 +60,9 @@ func TestRolePolicyStoreSurvivesHostRestart(t *testing.T) {
 	if filter(normal.ID, bash) || !filter(normal.ID, read) {
 		t.Fatal("重启后普通子会话应恢复黑名单：拒绝 bash、放行 read")
 	}
-	secs := rolePolicyPromptHook{store: second.RolePolicies()}.StaticPromptSections(agent.PromptHookContext{SessionID: normal.ID})
-	if len(secs) != 1 || secs[0].Text != "只做代码审查" || secs[0].ID != "collab:role-policy:reviewer" {
-		t.Fatalf("重启后应恢复附加提示词，实际 %+v", secs)
+	binding := second.RolePolicies().RoleBindingForSession(normal.ID)
+	if binding == nil || binding.ID != "reviewer" || binding.Duty != "只做代码审查" {
+		t.Fatalf("重启后应恢复角色职责绑定，实际 %+v", binding)
 	}
 }
 
@@ -185,5 +188,90 @@ func TestRolePolicyStoreConcurrentWritesMatchMemory(t *testing.T) {
 	}
 	if got := slices.Sorted(maps.Keys(s2.disk.snapshot())); !slices.Equal(got, want) {
 		t.Fatalf("并发写入后落盘应与内存一致，实际 %v", got)
+	}
+}
+
+func TestRolePolicyDiskPreservesTriStateAllowlistAndFullRoleDecl(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	sEmpty, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Empty", Owner: "plume.bots"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sNil, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "NilAllow", Owner: "plume.bots"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := rolePolicyPath(t.TempDir())
+
+	emptyAllow := []string{}
+	s1 := newPersistentRolePolicyStore(path)
+	s1.SetDeclaredRoles(map[string][]pluginapi.RoleDecl{
+		"plume.bots": {
+			{
+				ID:                "strict-bot",
+				Duty:              "Reply without tools.",
+				PersonaPolicy:     pluginapi.RolePersonaPolicyReplace,
+				AllowTools:        &emptyAllow,
+				DenyTools:         []string{"learn"},
+				ReadOnly:          true,
+				PermissionCeiling: "ask",
+				MemoryAccess:      pluginapi.RoleMemoryAccessNone,
+				Interactions:      []string{"ask_user"},
+			},
+			{
+				ID:                "open-bot",
+				Duty:              "Help normally.",
+				PersonaPolicy:     pluginapi.RolePersonaPolicyInherit,
+				DenyTools:         []string{"learn"},
+				PermissionCeiling: "auto",
+				MemoryAccess:      pluginapi.RoleMemoryAccessRead,
+				Interactions:      []string{"ask_user", "choices"},
+			},
+		},
+	})
+	applyFn := s1.ApplyForStore(store)
+	if err := applyFn(ctx, subsessions.RoleToolPolicy{SessionID: sEmpty.ID, Role: "strict-bot"}); err != nil {
+		t.Fatalf("apply strict-bot: %v", err)
+	}
+	if err := applyFn(ctx, subsessions.RoleToolPolicy{SessionID: sNil.ID, Role: "open-bot"}); err != nil {
+		t.Fatalf("apply open-bot: %v", err)
+	}
+	s1.Close()
+
+	// 验证落盘 JSON 直接以 *[]string 区分 empty（[]）与 nil（省略），无旧 StrictAllowlist 字段。
+	rawDisk, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read disk file: %v", err)
+	}
+	if rawText := string(rawDisk); strings.Contains(rawText, `"strictAllowlist"`) || !strings.Contains(rawText, `"toolAllowlist": []`) {
+		t.Fatalf("disk JSON must use single-track *[]string without strictAllowlist:\n%s", rawText)
+	}
+
+	s2 := newPersistentRolePolicyStore(path)
+	t.Cleanup(s2.Close)
+	s2.Restore(store)
+
+	bEmpty := s2.RoleBindingForSession(sEmpty.ID)
+	if bEmpty == nil {
+		t.Fatal("expected restored RoleBinding for strict-bot")
+	}
+	if bEmpty.ID != "strict-bot" || bEmpty.PluginID != "plume.bots" || bEmpty.Origin != "builtin" ||
+		bEmpty.PersonaPolicy != pluginapi.RolePersonaPolicyReplace || !bEmpty.ReadOnly ||
+		bEmpty.PermissionCeiling != agent.PermissionAsk || bEmpty.MemoryAccess != pluginapi.RoleMemoryAccessNone ||
+		!slices.Equal(bEmpty.Interactions, []string{"ask_user"}) || !slices.Equal(bEmpty.DenyTools, []string{"learn"}) {
+		t.Fatalf("restored strict-bot RoleBinding mismatch: %+v", bEmpty)
+	}
+	if bEmpty.AllowTools == nil || len(*bEmpty.AllowTools) != 0 {
+		t.Fatalf("restored strict-bot AllowTools must stay non-nil empty slice, got %#v", bEmpty.AllowTools)
+	}
+
+	bNil := s2.RoleBindingForSession(sNil.ID)
+	if bNil == nil {
+		t.Fatal("expected restored RoleBinding for open-bot")
+	}
+	if bNil.AllowTools != nil || bNil.PermissionCeiling != agent.PermissionAuto ||
+		bNil.MemoryAccess != pluginapi.RoleMemoryAccessRead || !slices.Equal(bNil.Interactions, []string{"ask_user", "choices"}) {
+		t.Fatalf("restored open-bot RoleBinding mismatch: %+v", bNil)
 	}
 }

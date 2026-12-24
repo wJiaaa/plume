@@ -75,7 +75,7 @@ func mustMarshalPayload(t *testing.T, v any) json.RawMessage {
 }
 
 func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
-	wantAPI := pluginapi.V2_12Range
+	wantAPI := pluginapi.V2_13Range
 	srv, m := NewServer(pluginapi.Identity{})
 	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != wantAPI {
 		t.Fatalf("unexpected default server identity: %+v", srv.Identity())

@@ -172,6 +172,14 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	prev := route.active
 	// 冻结只读 activeTurn 与内部 ToolContext 模板副本；同会话批准 Plan 时仅通过 atomic.Bool 切换解锁态，
 	// 彻底消除并发 HTTP 请求及 capimpl 共享 *agent.ToolContext 的数据竞态。
+	toolGens := make(map[string]uint64, len(defs))
+	if reg != nil {
+		for _, d := range defs {
+			if meta, ok := reg.ToolRegistrationMeta(d.Name); ok && meta.InstanceGen > 0 {
+				toolGens[d.Name] = meta.InstanceGen
+			}
+		}
+	}
 	nextActive := &activeTurn{
 		turnID:             turnID,
 		pluginID:           pluginID,
@@ -182,6 +190,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		nativeTools:        nativeTools,
 		allowedTools:       allowedTools,
 		hasAllowedTools:    hasAllowedTools,
+		toolGens:           toolGens,
 		toolSession:        NewToolSession(s.serverName, defs),
 		turnCtx:            turnCtx,
 		turnCancel:         turnCancel,

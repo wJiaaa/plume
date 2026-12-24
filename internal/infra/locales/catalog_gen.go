@@ -47374,3 +47374,507 @@ func ModelCapFastMode() string {
 func (msgs Messages) ModelCapFastMode() string {
 	return Catalog.Format(msgs.locale, "modelCapFastMode", nil)
 }
+
+// ContextManifestTitle says "实际请求上下文清单"
+// in the language the app shows.
+func ContextManifestTitle() string {
+	return Catalog.Say("contextManifestTitle", nil)
+}
+
+// ContextManifestTitle says "实际请求上下文清单"
+// in the language of msgs.
+func (msgs Messages) ContextManifestTitle() string {
+	return Catalog.Format(msgs.locale, "contextManifestTitle", nil)
+}
+
+// ContextManifestIdentity says "身份与角色"
+// in the language the app shows.
+func ContextManifestIdentity() string {
+	return Catalog.Say("contextManifestIdentity", nil)
+}
+
+// ContextManifestIdentity says "身份与角色"
+// in the language of msgs.
+func (msgs Messages) ContextManifestIdentity() string {
+	return Catalog.Format(msgs.locale, "contextManifestIdentity", nil)
+}
+
+// ContextManifestDefaultPersona says "默认人格"
+// in the language the app shows.
+func ContextManifestDefaultPersona() string {
+	return Catalog.Say("contextManifestDefaultPersona", nil)
+}
+
+// ContextManifestDefaultPersona says "默认人格"
+// in the language of msgs.
+func (msgs Messages) ContextManifestDefaultPersona() string {
+	return Catalog.Format(msgs.locale, "contextManifestDefaultPersona", nil)
+}
+
+// ContextManifestCustomPersona says "自定义人格"
+// in the language the app shows.
+func ContextManifestCustomPersona() string {
+	return Catalog.Say("contextManifestCustomPersona", nil)
+}
+
+// ContextManifestCustomPersona says "自定义人格"
+// in the language of msgs.
+func (msgs Messages) ContextManifestCustomPersona() string {
+	return Catalog.Format(msgs.locale, "contextManifestCustomPersona", nil)
+}
+
+// ContextManifestRolePolicyInherit says "继承人格"
+// in the language the app shows.
+func ContextManifestRolePolicyInherit() string {
+	return Catalog.Say("contextManifestRolePolicyInherit", nil)
+}
+
+// ContextManifestRolePolicyInherit says "继承人格"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRolePolicyInherit() string {
+	return Catalog.Format(msgs.locale, "contextManifestRolePolicyInherit", nil)
+}
+
+// ContextManifestRolePolicyReplace says "替换人格"
+// in the language the app shows.
+func ContextManifestRolePolicyReplace() string {
+	return Catalog.Say("contextManifestRolePolicyReplace", nil)
+}
+
+// ContextManifestRolePolicyReplace says "替换人格"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRolePolicyReplace() string {
+	return Catalog.Format(msgs.locale, "contextManifestRolePolicyReplace", nil)
+}
+
+// ContextManifestRolePolicyNone says "无人格"
+// in the language the app shows.
+func ContextManifestRolePolicyNone() string {
+	return Catalog.Say("contextManifestRolePolicyNone", nil)
+}
+
+// ContextManifestRolePolicyNone says "无人格"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRolePolicyNone() string {
+	return Catalog.Format(msgs.locale, "contextManifestRolePolicyNone", nil)
+}
+
+// ContextManifestReadOnly says "只读约束"
+// in the language the app shows.
+func ContextManifestReadOnly() string {
+	return Catalog.Say("contextManifestReadOnly", nil)
+}
+
+// ContextManifestReadOnly says "只读约束"
+// in the language of msgs.
+func (msgs Messages) ContextManifestReadOnly() string {
+	return Catalog.Format(msgs.locale, "contextManifestReadOnly", nil)
+}
+
+// ContextManifestReadOnlyPlan says "计划模式"
+// in the language the app shows.
+func ContextManifestReadOnlyPlan() string {
+	return Catalog.Say("contextManifestReadOnlyPlan", nil)
+}
+
+// ContextManifestReadOnlyPlan says "计划模式"
+// in the language of msgs.
+func (msgs Messages) ContextManifestReadOnlyPlan() string {
+	return Catalog.Format(msgs.locale, "contextManifestReadOnlyPlan", nil)
+}
+
+// ContextManifestReadOnlyPolicy says "策略限制"
+// in the language the app shows.
+func ContextManifestReadOnlyPolicy() string {
+	return Catalog.Say("contextManifestReadOnlyPolicy", nil)
+}
+
+// ContextManifestReadOnlyPolicy says "策略限制"
+// in the language of msgs.
+func (msgs Messages) ContextManifestReadOnlyPolicy() string {
+	return Catalog.Format(msgs.locale, "contextManifestReadOnlyPolicy", nil)
+}
+
+// ContextManifestReadOnlyIsolation says "隔离环境"
+// in the language the app shows.
+func ContextManifestReadOnlyIsolation() string {
+	return Catalog.Say("contextManifestReadOnlyIsolation", nil)
+}
+
+// ContextManifestReadOnlyIsolation says "隔离环境"
+// in the language of msgs.
+func (msgs Messages) ContextManifestReadOnlyIsolation() string {
+	return Catalog.Format(msgs.locale, "contextManifestReadOnlyIsolation", nil)
+}
+
+// ContextManifestReadOnlyInherited says "父会话继承"
+// in the language the app shows.
+func ContextManifestReadOnlyInherited() string {
+	return Catalog.Say("contextManifestReadOnlyInherited", nil)
+}
+
+// ContextManifestReadOnlyInherited says "父会话继承"
+// in the language of msgs.
+func (msgs Messages) ContextManifestReadOnlyInherited() string {
+	return Catalog.Format(msgs.locale, "contextManifestReadOnlyInherited", nil)
+}
+
+// ContextManifestTools says "工具暴露"
+// in the language the app shows.
+func ContextManifestTools() string {
+	return Catalog.Say("contextManifestTools", nil)
+}
+
+// ContextManifestTools says "工具暴露"
+// in the language of msgs.
+func (msgs Messages) ContextManifestTools() string {
+	return Catalog.Format(msgs.locale, "contextManifestTools", nil)
+}
+
+// ContextManifestToolsSummary says "{direct} 直连 · {deferred} 延迟"
+// in the language the app shows.
+func ContextManifestToolsSummary(direct int, deferred int) string {
+	return Catalog.Say("contextManifestToolsSummary", map[string]any{"direct": direct, "deferred": deferred})
+}
+
+// ContextManifestToolsSummary says "{direct} 直连 · {deferred} 延迟"
+// in the language of msgs.
+func (msgs Messages) ContextManifestToolsSummary(direct int, deferred int) string {
+	return Catalog.Format(msgs.locale, "contextManifestToolsSummary", map[string]any{"direct": direct, "deferred": deferred})
+}
+
+// ContextManifestLayers says "分层段构成"
+// in the language the app shows.
+func ContextManifestLayers() string {
+	return Catalog.Say("contextManifestLayers", nil)
+}
+
+// ContextManifestLayers says "分层段构成"
+// in the language of msgs.
+func (msgs Messages) ContextManifestLayers() string {
+	return Catalog.Format(msgs.locale, "contextManifestLayers", nil)
+}
+
+// ContextManifestLayerCharter says "S0 宪章"
+// in the language the app shows.
+func ContextManifestLayerCharter() string {
+	return Catalog.Say("contextManifestLayerCharter", nil)
+}
+
+// ContextManifestLayerCharter says "S0 宪章"
+// in the language of msgs.
+func (msgs Messages) ContextManifestLayerCharter() string {
+	return Catalog.Format(msgs.locale, "contextManifestLayerCharter", nil)
+}
+
+// ContextManifestLayerPersonaRole says "S1 人格与角色"
+// in the language the app shows.
+func ContextManifestLayerPersonaRole() string {
+	return Catalog.Say("contextManifestLayerPersonaRole", nil)
+}
+
+// ContextManifestLayerPersonaRole says "S1 人格与角色"
+// in the language of msgs.
+func (msgs Messages) ContextManifestLayerPersonaRole() string {
+	return Catalog.Format(msgs.locale, "contextManifestLayerPersonaRole", nil)
+}
+
+// ContextManifestLayerWorkspace says "S2 工作区与项目"
+// in the language the app shows.
+func ContextManifestLayerWorkspace() string {
+	return Catalog.Say("contextManifestLayerWorkspace", nil)
+}
+
+// ContextManifestLayerWorkspace says "S2 工作区与项目"
+// in the language of msgs.
+func (msgs Messages) ContextManifestLayerWorkspace() string {
+	return Catalog.Format(msgs.locale, "contextManifestLayerWorkspace", nil)
+}
+
+// ContextManifestLayerKnowledge says "S3 知识与能力索引"
+// in the language the app shows.
+func ContextManifestLayerKnowledge() string {
+	return Catalog.Say("contextManifestLayerKnowledge", nil)
+}
+
+// ContextManifestLayerKnowledge says "S3 知识与能力索引"
+// in the language of msgs.
+func (msgs Messages) ContextManifestLayerKnowledge() string {
+	return Catalog.Format(msgs.locale, "contextManifestLayerKnowledge", nil)
+}
+
+// ContextManifestLayerHistory says "H1 对话历史"
+// in the language the app shows.
+func ContextManifestLayerHistory() string {
+	return Catalog.Say("contextManifestLayerHistory", nil)
+}
+
+// ContextManifestLayerHistory says "H1 对话历史"
+// in the language of msgs.
+func (msgs Messages) ContextManifestLayerHistory() string {
+	return Catalog.Format(msgs.locale, "contextManifestLayerHistory", nil)
+}
+
+// ContextManifestLayerEvents says "H2 回合事件"
+// in the language the app shows.
+func ContextManifestLayerEvents() string {
+	return Catalog.Say("contextManifestLayerEvents", nil)
+}
+
+// ContextManifestLayerEvents says "H2 回合事件"
+// in the language of msgs.
+func (msgs Messages) ContextManifestLayerEvents() string {
+	return Catalog.Format(msgs.locale, "contextManifestLayerEvents", nil)
+}
+
+// ContextManifestTrimmedWarn says "已按预算裁剪 {count} 段：{segments}"
+// in the language the app shows.
+func ContextManifestTrimmedWarn(count int, segments string) string {
+	return Catalog.Say("contextManifestTrimmedWarn", map[string]any{"count": count, "segments": segments})
+}
+
+// ContextManifestTrimmedWarn says "已按预算裁剪 {count} 段：{segments}"
+// in the language of msgs.
+func (msgs Messages) ContextManifestTrimmedWarn(count int, segments string) string {
+	return Catalog.Format(msgs.locale, "contextManifestTrimmedWarn", map[string]any{"count": count, "segments": segments})
+}
+
+// ContextManifestRebuildLabel says "最近缓存归因"
+// in the language the app shows.
+func ContextManifestRebuildLabel() string {
+	return Catalog.Say("contextManifestRebuildLabel", nil)
+}
+
+// ContextManifestRebuildLabel says "最近缓存归因"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildLabel() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildLabel", nil)
+}
+
+// ContextManifestRebuildHit says "前缀稳定复用"
+// in the language the app shows.
+func ContextManifestRebuildHit() string {
+	return Catalog.Say("contextManifestRebuildHit", nil)
+}
+
+// ContextManifestRebuildHit says "前缀稳定复用"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildHit() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildHit", nil)
+}
+
+// ContextManifestRebuildFirst says "首次建立前缀"
+// in the language the app shows.
+func ContextManifestRebuildFirst() string {
+	return Catalog.Say("contextManifestRebuildFirst", nil)
+}
+
+// ContextManifestRebuildFirst says "首次建立前缀"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildFirst() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildFirst", nil)
+}
+
+// ContextManifestRebuildContent says "前缀变更（{segment}）"
+// in the language the app shows.
+func ContextManifestRebuildContent(segment string) string {
+	return Catalog.Say("contextManifestRebuildContent", map[string]any{"segment": segment})
+}
+
+// ContextManifestRebuildContent says "前缀变更（{segment}）"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildContent(segment string) string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildContent", map[string]any{"segment": segment})
+}
+
+// ContextManifestRebuildContentPlain says "系统前缀内容变更"
+// in the language the app shows.
+func ContextManifestRebuildContentPlain() string {
+	return Catalog.Say("contextManifestRebuildContentPlain", nil)
+}
+
+// ContextManifestRebuildContentPlain says "系统前缀内容变更"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildContentPlain() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildContentPlain", nil)
+}
+
+// ContextManifestRebuildPersona says "人格设置变更"
+// in the language the app shows.
+func ContextManifestRebuildPersona() string {
+	return Catalog.Say("contextManifestRebuildPersona", nil)
+}
+
+// ContextManifestRebuildPersona says "人格设置变更"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildPersona() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildPersona", nil)
+}
+
+// ContextManifestRebuildRole says "角色声明变更"
+// in the language the app shows.
+func ContextManifestRebuildRole() string {
+	return Catalog.Say("contextManifestRebuildRole", nil)
+}
+
+// ContextManifestRebuildRole says "角色声明变更"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildRole() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildRole", nil)
+}
+
+// ContextManifestRebuildWorkspace says "工作区变更"
+// in the language the app shows.
+func ContextManifestRebuildWorkspace() string {
+	return Catalog.Say("contextManifestRebuildWorkspace", nil)
+}
+
+// ContextManifestRebuildWorkspace says "工作区变更"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildWorkspace() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildWorkspace", nil)
+}
+
+// ContextManifestRebuildPrivacy says "记忆或隐私撤销"
+// in the language the app shows.
+func ContextManifestRebuildPrivacy() string {
+	return Catalog.Say("contextManifestRebuildPrivacy", nil)
+}
+
+// ContextManifestRebuildPrivacy says "记忆或隐私撤销"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildPrivacy() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildPrivacy", nil)
+}
+
+// ContextManifestRebuildTools says "工具定义变更"
+// in the language the app shows.
+func ContextManifestRebuildTools() string {
+	return Catalog.Say("contextManifestRebuildTools", nil)
+}
+
+// ContextManifestRebuildTools says "工具定义变更"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildTools() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildTools", nil)
+}
+
+// ContextManifestRebuildHistory says "历史消息改写"
+// in the language the app shows.
+func ContextManifestRebuildHistory() string {
+	return Catalog.Say("contextManifestRebuildHistory", nil)
+}
+
+// ContextManifestRebuildHistory says "历史消息改写"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildHistory() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildHistory", nil)
+}
+
+// ContextManifestRebuildCompaction says "会话上下文压缩"
+// in the language the app shows.
+func ContextManifestRebuildCompaction() string {
+	return Catalog.Say("contextManifestRebuildCompaction", nil)
+}
+
+// ContextManifestRebuildCompaction says "会话上下文压缩"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildCompaction() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildCompaction", nil)
+}
+
+// ContextManifestRebuildRewind says "消息撤回或分叉"
+// in the language the app shows.
+func ContextManifestRebuildRewind() string {
+	return Catalog.Say("contextManifestRebuildRewind", nil)
+}
+
+// ContextManifestRebuildRewind says "消息撤回或分叉"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildRewind() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildRewind", nil)
+}
+
+// ContextManifestRebuildSession says "上下文重置或切换"
+// in the language the app shows.
+func ContextManifestRebuildSession() string {
+	return Catalog.Say("contextManifestRebuildSession", nil)
+}
+
+// ContextManifestRebuildSession says "上下文重置或切换"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildSession() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildSession", nil)
+}
+
+// ContextManifestRebuildTTL says "服务端缓存过期"
+// in the language the app shows.
+func ContextManifestRebuildTTL() string {
+	return Catalog.Say("contextManifestRebuildTTL", nil)
+}
+
+// ContextManifestRebuildTTL says "服务端缓存过期"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildTTL() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildTTL", nil)
+}
+
+// ContextManifestRebuildModel says "切换模型或通道"
+// in the language the app shows.
+func ContextManifestRebuildModel() string {
+	return Catalog.Say("contextManifestRebuildModel", nil)
+}
+
+// ContextManifestRebuildModel says "切换模型或通道"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildModel() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildModel", nil)
+}
+
+// ContextManifestRebuildUnknown says "服务端缓存未上报"
+// in the language the app shows.
+func ContextManifestRebuildUnknown() string {
+	return Catalog.Say("contextManifestRebuildUnknown", nil)
+}
+
+// ContextManifestRebuildUnknown says "服务端缓存未上报"
+// in the language of msgs.
+func (msgs Messages) ContextManifestRebuildUnknown() string {
+	return Catalog.Format(msgs.locale, "contextManifestRebuildUnknown", nil)
+}
+
+// NativeActionBlocked says "动作未通过安全校验：{reason}"
+// in the language the app shows.
+func NativeActionBlocked(reason string) string {
+	return Catalog.Say("nativeActionBlocked", map[string]any{"reason": reason})
+}
+
+// NativeActionBlocked says "动作未通过安全校验：{reason}"
+// in the language of msgs.
+func (msgs Messages) NativeActionBlocked(reason string) string {
+	return Catalog.Format(msgs.locale, "nativeActionBlocked", map[string]any{"reason": reason})
+}
+
+// NativeActionNeedsApproval says "该动作需要权限确认，未直接执行"
+// in the language the app shows.
+func NativeActionNeedsApproval() string {
+	return Catalog.Say("nativeActionNeedsApproval", nil)
+}
+
+// NativeActionNeedsApproval says "该动作需要权限确认，未直接执行"
+// in the language of msgs.
+func (msgs Messages) NativeActionNeedsApproval() string {
+	return Catalog.Format(msgs.locale, "nativeActionNeedsApproval", nil)
+}
+
+// NativeActionDuplicate says "该动作已提交处理，已忽略重复点击"
+// in the language the app shows.
+func NativeActionDuplicate() string {
+	return Catalog.Say("nativeActionDuplicate", nil)
+}
+
+// NativeActionDuplicate says "该动作已提交处理，已忽略重复点击"
+// in the language of msgs.
+func (msgs Messages) NativeActionDuplicate() string {
+	return Catalog.Format(msgs.locale, "nativeActionDuplicate", nil)
+}

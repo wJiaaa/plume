@@ -2,6 +2,7 @@
 package pluginhost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -157,10 +158,71 @@ func (h *Host) Intercept(ctx context.Context, pluginID string, req pluginapi.Hoo
 			fmt.Sprintf("invalid hook.intercept pair (%q, %q)", req.Hook, req.Phase),
 		)
 	}
+	if req.Hook == pluginapi.InterceptModelContext {
+		gatedReq, err := h.gateModelContextRequest(pluginID, req)
+		if err != nil {
+			return pluginapi.HookInterceptResponse{}, err
+		}
+		req = gatedReq
+	}
 	budgetMs := h.resolveInterceptorTimeoutMs(pluginID, req.Hook, req.Phase)
-	return dispatchChannelRPC(h, ctx, pluginID, slotHook, budgetMs, "ic", func(c context.Context, inst *runningInstance) (pluginapi.HookInterceptResponse, error) {
+	resp, err := dispatchChannelRPC(h, ctx, pluginID, slotHook, budgetMs, "ic", func(c context.Context, inst *runningInstance) (pluginapi.HookInterceptResponse, error) {
 		return inst.transport.Intercept(c, req)
 	})
+	if err != nil {
+		return pluginapi.HookInterceptResponse{}, err
+	}
+	if req.Hook == pluginapi.InterceptModelContext {
+		if trimmed := bytes.TrimSpace(resp.Patch); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if _, pErr := pluginapi.DecodeModelContextPatch(trimmed); pErr != nil {
+				return pluginapi.HookInterceptResponse{}, pErr
+			}
+		}
+	}
+	return resp, nil
+}
+
+func (h *Host) gateModelContextRequest(pluginID string, req pluginapi.HookInterceptRequest) (pluginapi.HookInterceptRequest, error) {
+	payload := bytes.TrimSpace(req.Payload)
+	if len(payload) == 0 || bytes.Equal(payload, []byte("null")) {
+		payload = json.RawMessage(`{}`)
+	}
+	view, err := pluginapi.DecodeModelContextView(payload)
+	if err != nil {
+		return pluginapi.HookInterceptRequest{}, err
+	}
+	if len(view.Messages) > 0 && !h.pluginHasCapability(pluginID, pluginapi.CapSessionsRead) {
+		view.Messages = nil
+		reencoded, mErr := json.Marshal(view)
+		if mErr != nil {
+			return pluginapi.HookInterceptRequest{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode gated model.context view")
+		}
+		req.Payload = reencoded
+		return req, nil
+	}
+	req.Payload = payload
+	return req, nil
+}
+
+func (h *Host) pluginHasCapability(pluginID string, want pluginapi.Capability) bool {
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
+		return false
+	}
+	ep.mu.Lock()
+	var caps []pluginapi.CapabilityGrant
+	if ep.activeInst != nil {
+		caps = ep.activeInst.manifest.Capabilities
+	} else if ep.current != nil {
+		caps = ep.current.Manifest.Capabilities
+	}
+	ep.mu.Unlock()
+	for _, g := range caps {
+		if g.Name == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Host) resolveInterceptorTimeoutMs(pluginID string, hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase) int {

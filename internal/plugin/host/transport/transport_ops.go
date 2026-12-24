@@ -2,6 +2,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 
@@ -69,8 +70,10 @@ func (t *HostTransport) SendStateSync(ctx context.Context, body pluginapi.StateS
 
 // Intercept 在同步钩子通道发起分阶段洋葱拦截请求（hook.intercept）。
 func (t *HostTransport) Intercept(ctx context.Context, req pluginapi.HookInterceptRequest) (pluginapi.HookInterceptResponse, error) {
-	if len(req.Payload) == 0 {
+	if trimmed := bytes.TrimSpace(req.Payload); len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		req.Payload = json.RawMessage(`{}`)
+	} else {
+		req.Payload = trimmed
 	}
 	raw, err := json.Marshal(req)
 	if err != nil {
@@ -94,7 +97,18 @@ func (t *HostTransport) Intercept(ctx context.Context, req pluginapi.HookInterce
 	if err != nil {
 		return pluginapi.HookInterceptResponse{}, err
 	}
-	return pluginapi.DecodeHookInterceptResponse(respBody)
+	resp, err := pluginapi.DecodeHookInterceptResponse(respBody)
+	if err != nil {
+		return pluginapi.HookInterceptResponse{}, err
+	}
+	if req.Hook == pluginapi.InterceptModelContext {
+		if trimmed := bytes.TrimSpace(resp.Patch); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if _, pErr := pluginapi.DecodeModelContextPatch(trimmed); pErr != nil {
+				return pluginapi.HookInterceptResponse{}, pErr
+			}
+		}
+	}
+	return resp, nil
 }
 
 // ListCommands 在同步钩子通道查询插件暴露的动态斜杠命令列表。

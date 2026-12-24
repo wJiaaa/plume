@@ -411,7 +411,7 @@ func TestBusyQueueRejectsWhenWriterClosed(t *testing.T) {
 	a.InsertSessionSummary(sum, 0)
 	v, _ := a.EnsureSessionView(sum.ID)
 	causes := a.RT.Collab.Causes()
-	causes.SetCause(sum.ID, delivery.TurnCause{By: delivery.CauseHuman})
+	causes.Begin(sum.ID, "turn-human-guard", delivery.TurnCause{By: delivery.CauseHuman})
 	a.AgentRuntime.Workflow.FileChanges = a.RT.Data.FileChanges
 	release, err := a.RT.Data.FileChanges.Lock.BeginUndoFor(t.TempDir())
 	if err != nil {

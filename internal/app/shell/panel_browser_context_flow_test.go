@@ -51,7 +51,7 @@ func (m *capturePanelContextModel) StreamWithOptions(
 	opts llm.StreamOptions,
 	cb llm.StreamCallbacks,
 ) (llm.Message, error) {
-	return m.recordCall(opts.System, history, cb.OnText)
+	return m.recordCall(llm.JoinSystemSegments(opts.System), history, cb.OnText)
 }
 
 func (m *capturePanelContextModel) recordCall(
@@ -153,7 +153,7 @@ func (b *recordingEngineBackend) last() pluginapi.EngineTurnRequest {
 
 func lastUserMessageText(msgs []llm.Message) string {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role != llm.RoleUser {
+		if msgs[i].Role != llm.RoleUser || msgs[i].Synthetic {
 			continue
 		}
 		var parts []string

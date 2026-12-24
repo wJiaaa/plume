@@ -119,12 +119,12 @@ type TranscriptMessage struct {
 
 // EndedSession 描述一条已结束会话的摘要与正文，供后台自动总结筛选。
 type EndedSession struct {
-	ID           string
-	CWD          string
-	IsSubsession bool
-	IsRunning    bool
-	EndedAt      time.Time
-	Messages     []TranscriptMessage
+	ID              string
+	CWD             string
+	SkipAutoSummary bool
+	IsRunning       bool
+	EndedAt         time.Time
+	Messages        []TranscriptMessage
 }
 
 // SessionSource 抽象读取项目历史已结束会话的只读数据源（壳层接入 session.Store）。

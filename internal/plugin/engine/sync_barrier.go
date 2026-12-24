@@ -252,8 +252,11 @@ func (b *SessionSyncBarrier) OnSessionTruncated(ctx context.Context, sessionID s
 			}
 		}
 	}
-	// 仅清该会话涉及/注册的外部引擎插件 session_store（严禁退回无差别全局清库误伤非引擎插件），并置 ResetSession=true 走 Briefing 交接。
+	// 仅清该会话涉及/注册的外部引擎插件 session_store（严禁退回无差别全局清库误伤非引擎插件），并持久化 PendingReset=true 走 Briefing 交接。
 	b.deps.Resets.Mark(sid)
+	if store != nil {
+		_, _ = store.MarkEnginePendingReset(ctx, sid, cont.EngineID, "")
+	}
 	if scoped, ok := runner.(PluginSessionResetter); ok && scoped != nil {
 		for _, pid := range b.collectResetTargetPluginIDs(runner, cont, sum) {
 			if err := scoped.ClearPluginSessionStoreForPlugin(ctx, pid, sid); err != nil {

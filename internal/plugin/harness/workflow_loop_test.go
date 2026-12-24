@@ -37,7 +37,7 @@ func (m *scriptedRichModel) Stream(ctx context.Context, history []llm.Message, o
 func (m *scriptedRichModel) StreamWithOptions(_ context.Context, history []llm.Message, opts llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.seenSys = append(m.seenSys, opts.System)
+	m.seenSys = append(m.seenSys, llm.JoinSystemSegments(opts.System))
 	cp := append([]llm.Message(nil), history...)
 	m.seenReq = append(m.seenReq, cp)
 	if m.idx >= len(m.steps) {
@@ -387,5 +387,53 @@ func TestPlanModeReadOnlyStrictWhitelistBlocksUnkindedMutator(t *testing.T) {
 	}
 	if mut.called || !gotErr || gotStatus != "denied" {
 		t.Fatalf("计划只读模式必须严格白名单拦截未声明 Kind 的非只读工具：called=%v isErr=%v status=%q", mut.called, gotErr, gotStatus)
+	}
+}
+
+func TestHarnessConsumesPendingPlanHandoffDeliveryMetadata(t *testing.T) {
+	ctx := context.Background()
+	ag, store, cwd, _ := newWorkflowTestAgent(t)
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := sess.ID
+
+	meta := workflow.NewPlanHandoffDeliveryMeta(workflow.PlanDetails{
+		Title:   "Refactor Compiler",
+		Plan:    "1. Build compiler\n2. Cut over harness",
+		File:    "/tmp/plans/compiler.md",
+		Notes:   "Keep zero compat shells",
+		Handoff: true,
+	})
+	if err := store.UpdateContext(ctx, sid, func(cur *session.ContextRecord) {
+		cur.PendingPlanHandoff = meta
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	model := &scriptedRichModel{}
+	if _, err := harness.NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
+		SessionID: sid,
+		Text:      "Execute the approved plan",
+		Scope:     workspace.Scope{CWD: cwd},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+
+	ctxAfter, err := store.Context(ctx, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctxAfter.PendingPlanHandoff != nil {
+		t.Fatalf("PendingPlanHandoff should be consumed and cleared on first turn, got=%+v", ctxAfter.PendingPlanHandoff)
+	}
+	recs, err := store.Records(ctx, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotPlan, ok := workflow.ExtractLastApprovedPlanFromRecords(recs)
+	if !ok || gotPlan.Title != "Refactor Compiler" || !strings.Contains(gotPlan.Plan, "Build compiler") {
+		t.Fatalf("expected structured PlanHandoffDeliveryMeta stamped onto user record and extracted cleanly, ok=%v got=%+v recs=%+v", ok, gotPlan, recs)
 	}
 }

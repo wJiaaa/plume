@@ -18,7 +18,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 )
@@ -47,27 +46,21 @@ type interceptCallRes struct {
 }
 
 type hookPatch struct {
-	AppendContext    string              `json:"appendContext"`
-	OverrideCWD      string              `json:"overrideCwd"`
-	Sections         *[]prompt.Section   `json:"sections"`
-	Messages         *[]llm.Message      `json:"messages"`
-	AllowTools       *[]string           `json:"allowTools"`
-	AddSections      []prompt.Section    `json:"addSections"`
-	RemoveSections   []string            `json:"removeSections"`
-	RemoveCategories []string            `json:"removeCategories"`
-	AppendReason     string              `json:"appendReason"`
-	AppendDetail     string              `json:"appendDetail"`
-	Input            json.RawMessage     `json:"input"`
-	ReadOnly         *bool               `json:"readOnly"`
-	AskReason        string              `json:"askReason"`
-	AppendContent    string              `json:"appendContent"`
-	Details          json.RawMessage     `json:"details"`
-	Summary          string              `json:"summary"`
-	Guidance         string              `json:"guidance"`
-	Keep             *int                `json:"keep"`
-	Head             []llm.Message       `json:"head"`
-	Via              string              `json:"via"`
-	Views            map[string][]string `json:"views"`
+	AppendContext string              `json:"appendContext"`
+	OverrideCWD   string              `json:"overrideCwd"`
+	AppendReason  string              `json:"appendReason"`
+	AppendDetail  string              `json:"appendDetail"`
+	Input         json.RawMessage     `json:"input"`
+	ReadOnly      *bool               `json:"readOnly"`
+	AskReason     string              `json:"askReason"`
+	AppendContent string              `json:"appendContent"`
+	Details       json.RawMessage     `json:"details"`
+	Summary       string              `json:"summary"`
+	Guidance      string              `json:"guidance"`
+	Keep          *int                `json:"keep"`
+	Head          []llm.Message       `json:"head"`
+	Via           string              `json:"via"`
+	Views         map[string][]string `json:"views"`
 }
 
 // HookAdapter 管理外部插件六大同步拦截器到 agent.Registry 的同步、移除、超时降级、遥测上报与熔断隔离。
@@ -79,6 +72,8 @@ type HookAdapter struct {
 	mu           sync.Mutex
 	telemetryObs telemetry.Observer
 	plugins      map[string]map[string]*atomic.Bool
+	decls        map[string][]pluginapi.InterceptorDecl
+	metas        map[string]pluginAccessPolicy
 	breakers     map[string]*pluginBreaker
 }
 
@@ -101,6 +96,8 @@ func NewHookAdapter(reg *agent.Registry, invoker HookInvoker, resolveMedia Media
 		resolveMedia: resolveMedia,
 		now:          time.Now,
 		plugins:      map[string]map[string]*atomic.Bool{},
+		decls:        map[string][]pluginapi.InterceptorDecl{},
+		metas:        map[string]pluginAccessPolicy{},
 		breakers:     map[string]*pluginBreaker{},
 	}
 }
@@ -118,6 +115,10 @@ func (a *HookAdapter) SyncPluginInterceptors(pluginID string, decls []pluginapi.
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	access, hasAccess := a.metas[pid]
+	if !hasAccess {
+		access = pluginAccessPolicy{origin: "community"}
+	}
 	prev, next := a.plugins[pid], make(map[string]*atomic.Bool, len(decls))
 	for _, d := range decls {
 		name := fmt.Sprintf("v2.interceptor:%s:%s:%d", d.Hook, d.Phase, d.Order)
@@ -128,7 +129,7 @@ func (a *HookAdapter) SyncPluginInterceptors(pluginID string, decls []pluginapi.
 		active.Store(true)
 		next[name] = active
 		if a.reg != nil {
-			a.reg.RegisterPluginHook(pid, a.buildHook(pid, name, d, active))
+			a.reg.RegisterPluginHook(pid, a.buildHook(pid, name, d, access, active))
 		}
 	}
 	for oldName, old := range prev {
@@ -138,17 +139,21 @@ func (a *HookAdapter) SyncPluginInterceptors(pluginID string, decls []pluginapi.
 		}
 	}
 	delete(a.plugins, pid)
+	delete(a.decls, pid)
 	if len(next) > 0 {
 		a.plugins[pid] = next
+		a.decls[pid] = slices.Clone(decls)
 	}
 }
 
-// RemovePluginInterceptors 卸载指定插件的全部拦截钩子并清理其熔断状态，不影响该插件的工具或其他钩子。
+// RemovePluginInterceptors 卸载指定插件的全部拦截钩子并清理其熔断与来源策略状态，不影响该插件的工具或其他钩子。
 func (a *HookAdapter) RemovePluginInterceptors(pluginID string) {
 	if pid := strings.TrimSpace(pluginID); a != nil && pid != "" {
 		a.SyncPluginInterceptors(pid, nil)
 		a.mu.Lock()
 		delete(a.breakers, pid)
+		delete(a.metas, pid)
+		delete(a.decls, pid)
 		a.mu.Unlock()
 	}
 }
@@ -181,7 +186,7 @@ func (a *HookAdapter) recordBreaker(pid string, ok bool) {
 	}
 }
 
-func (a *HookAdapter) invoke(
+func (a *HookAdapter) invokeRaw(
 	ctx context.Context,
 	pid string,
 	active *atomic.Bool,
@@ -192,7 +197,7 @@ func (a *HookAdapter) invoke(
 	sessionID string,
 	payloadObj any,
 	fallbackFn func() any,
-) (resp pluginapi.HookInterceptResponse, p hookPatch, usedFallback bool, ok bool, callErr error) {
+) (resp pluginapi.HookInterceptResponse, usedFallback bool, ok bool, callErr error) {
 	if a == nil || a.invoker == nil || (active != nil && !active.Load()) {
 		return
 	}
@@ -207,7 +212,7 @@ func (a *HookAdapter) invoke(
 	}
 	raw, fbUsed, err := marshalWithinPayloadLimit(payloadObj, fallbackFn)
 	if err != nil {
-		return pluginapi.HookInterceptResponse{}, hookPatch{}, false, false, err
+		return pluginapi.HookInterceptResponse{}, false, false, err
 	}
 	if timeout <= 0 {
 		timeout = InterceptTimeout(hook)
@@ -235,21 +240,46 @@ func (a *HookAdapter) invoke(
 		if ctx.Err() == nil && !isPluginBusyErr(res.err) {
 			a.recordBreaker(pid, false)
 		}
-		return pluginapi.HookInterceptResponse{}, hookPatch{}, fbUsed, false, res.err
+		return pluginapi.HookInterceptResponse{}, fbUsed, false, res.err
 	}
 	a.recordBreaker(pid, true)
-	rawPatch := bytes.TrimSpace(res.resp.Patch)
+	return res.resp, fbUsed, true, nil
+}
+
+func (a *HookAdapter) invoke(
+	ctx context.Context,
+	pid string,
+	active *atomic.Bool,
+	hook pluginapi.InterceptorHook,
+	phase pluginapi.InterceptorPhase,
+	timeout time.Duration,
+	customTimeout bool,
+	sessionID string,
+	payloadObj any,
+	fallbackFn func() any,
+) (resp pluginapi.HookInterceptResponse, p hookPatch, usedFallback bool, ok bool, callErr error) {
+	resp, usedFallback, ok, callErr = a.invokeRaw(ctx, pid, active, hook, phase, timeout, customTimeout, sessionID, payloadObj, fallbackFn)
+	if !ok {
+		return resp, hookPatch{}, usedFallback, false, callErr
+	}
+	rawPatch := bytes.TrimSpace(resp.Patch)
 	if len(rawPatch) > 0 && string(rawPatch) != "null" {
 		if err := json.Unmarshal(rawPatch, &p); err != nil {
 			log.Printf("plugin hook %s (%s) invalid patch JSON: %v", pid, hook, err)
-			return res.resp, hookPatch{}, fbUsed, false, err
+			return resp, hookPatch{}, usedFallback, false, err
 		}
 	}
-	return res.resp, p, fbUsed, true, nil
+	return resp, p, usedFallback, true, nil
 }
 
-func (a *HookAdapter) buildHook(pid, name string, decl pluginapi.InterceptorDecl, active *atomic.Bool) agent.Hook {
-	h := agent.Hook{Name: name, Order: decl.Order}
+func (a *HookAdapter) buildHook(pid, name string, decl pluginapi.InterceptorDecl, access pluginAccessPolicy, active *atomic.Bool) agent.Hook {
+	h := agent.Hook{
+		Name:           name,
+		PluginID:       pid,
+		Origin:         access.origin,
+		CanReadHistory: access.canReadHistory,
+		Order:          decl.Order,
+	}
 	timeout := resolveDeclTimeout(decl)
 	customTimeout := decl.TimeoutMs > 0
 	call := func(ctx context.Context, phase pluginapi.InterceptorPhase, sid string, body any, fb func() any) (pluginapi.HookInterceptResponse, hookPatch, bool, bool, error) {
@@ -290,50 +320,7 @@ func (a *HookAdapter) buildHook(pid, name string, decl pluginapi.InterceptorDecl
 	case pluginapi.InterceptModelContext:
 		if decl.Phase == pluginapi.PhaseBefore {
 			h.TransformModelContext = func(ctx context.Context, in agent.ModelContextInput) (agent.ModelContextResult, error) {
-				fb := func() any {
-					sectionsMeta := make([]map[string]any, 0, len(in.Sections))
-					for _, s := range in.Sections {
-						sectionsMeta = append(sectionsMeta, map[string]any{
-							"id":       s.ID,
-							"category": s.Category,
-							"bytes":    len(s.Text),
-						})
-					}
-					return map[string]any{
-						"sessionId":      in.SessionID,
-						"turnId":         in.TurnID,
-						"cwd":            in.CWD,
-						"permissionMode": in.PermissionMode,
-						"readOnly":       in.ReadOnly,
-						"toolNames":      in.ToolNames,
-						"sectionCount":   len(in.Sections),
-						"sectionsMeta":   sectionsMeta,
-						"messageCount":   len(in.Messages),
-						"inputTruncated": true,
-					}
-				}
-				var out agent.ModelContextResult
-				if resp, p, _, ok, _ := call(ctx, pluginapi.PhaseBefore, in.SessionID, in, fb); ok {
-					if p.Sections != nil {
-						out.Sections, out.ReplacedSections = *p.Sections, true
-					} else if len(p.AddSections)+len(p.RemoveSections)+len(p.RemoveCategories) > 0 {
-						kept := slices.DeleteFunc(slices.Clone(in.Sections), func(s prompt.Section) bool {
-							return slices.Contains(p.RemoveSections, s.ID) || (s.Category != "" && slices.Contains(p.RemoveCategories, s.Category))
-						})
-						out.Sections, out.ReplacedSections = append(kept, p.AddSections...), true
-					}
-					if p.Messages != nil {
-						out.Messages, out.ReplacedMessages = *p.Messages, true
-					}
-					if p.AllowTools != nil {
-						out.AllowTools = slices.Clone(*p.AllowTools)
-						out.HasAllowTools = true
-					}
-					if !isEmptyInterceptResponse(resp) {
-						a.recordHookPass(in.SessionID, "", decl.Hook, pid, decl.Order, "next", out.ReplacedSections || out.ReplacedMessages || out.HasAllowTools, false)
-					}
-				}
-				return out, nil
+				return a.onModelContext(ctx, pid, decl, timeout, customTimeout, active, in)
 			}
 		}
 	case pluginapi.InterceptToolApprove:

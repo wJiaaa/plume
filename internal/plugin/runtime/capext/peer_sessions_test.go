@@ -5,7 +5,6 @@ package capext
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -40,9 +39,6 @@ type fakePeerOps struct {
 	mu            sync.Mutex
 	liveByID      map[string]PeerLiveInfo
 	lastBatchSize atomic.Int64
-	deliverErr    error
-	deliverHandle bool
-	delivered     []delivery.PeerLetter
 	sentNotified  []delivery.LetterReceipt
 }
 
@@ -57,19 +53,6 @@ func (f *fakePeerOps) LiveStatuses(_ context.Context, sessionIDs []string) map[s
 		}
 	}
 	return out
-}
-
-func (f *fakePeerOps) DeliverLetter(_ context.Context, letter delivery.PeerLetter) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.deliverErr != nil {
-		return true, f.deliverErr
-	}
-	if !f.deliverHandle {
-		return false, nil
-	}
-	f.delivered = append(f.delivered, letter)
-	return true, nil
 }
 
 func (f *fakePeerOps) OnLetterSent(_ delivery.PeerLetter, receipt delivery.LetterReceipt) {
@@ -424,6 +407,36 @@ func TestPeerSessionsVisibilityIsolationAndRead(t *testing.T) {
 	_, _ = store.CreateWithOptions(ctx, session.CreateOptions{ProjectID: "proj-a", CWD: "/work/a", Title: "Alpha Two"})
 	_, err = invokeSess(t, router, caller, pluginapi.CapSessionPeer, "read", a1.ID, pluginapi.PeerReadRequest{To: "Alpha Two"})
 	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
+
+	// 7. 多封聚批 RecordPeerMeta.Letters 在 peer read 中合并展示全部发件人。
+	if _, err := store.AppendRecord(ctx, a2.ID, session.Record{
+		Message: llm.Message{
+			Role:      llm.RoleUser,
+			Synthetic: true,
+			Content:   []llm.Content{{Type: "text", Text: "coalesced peer mail"}},
+			Timestamp: 99,
+		},
+		Peer: &session.RecordPeerMeta{
+			Letters: []session.RecordPeerLetter{
+				{LetterID: "l-1", FromSessionID: a1.ID, FromLabel: "Alpha One"},
+				{LetterID: "l-2", FromSessionID: b1.ID, FromLabel: "Beta One"},
+			},
+		},
+	}); err != nil {
+		t.Fatalf("append multi-letter peer record: %v", err)
+	}
+	rawPeerRead, err := invokeSess(t, router, caller, pluginapi.CapSessionPeer, "read", a1.ID, pluginapi.PeerReadRequest{
+		To:    a2.ID,
+		Start: "tail",
+		Limit: 1,
+	})
+	if err != nil {
+		t.Fatalf("peer read multi-letter record failed: %v", err)
+	}
+	var peerRecResp pluginapi.PeerReadResponse
+	if err := json.Unmarshal(rawPeerRead, &peerRecResp); err != nil || len(peerRecResp.Messages) != 1 || peerRecResp.Messages[0].Role != "peer:Alpha One, Beta One" {
+		t.Fatalf("expected peer role with all senders, got %+v err=%v", peerRecResp, err)
+	}
 }
 
 func TestPeerSessionsSendGuardPacerLedgerAndReceipts(t *testing.T) {
@@ -453,11 +466,26 @@ func TestPeerSessionsSendGuardPacerLedgerAndReceipts(t *testing.T) {
 	ledger.SetClock(clock)
 	causes := delivery.NewCauseTracker()
 	pacer := guard.NewPeerPacerWithClock(clock)
-	ops := &fakePeerOps{deliverHandle: true}
+	ops := &fakePeerOps{}
+	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
+		AfterFunc: func(_ time.Duration, _ func()) delivery.Timer { return noopDeliveryTimer{} },
+		Ledger:    ledger,
+	})
+	defer hub.Close()
 
+	routerNoHub := capimpl.New(capimpl.Config{})
+	RegisterAll(routerNoHub, Deps{
+		Store:        store,
+		LetterLedger: ledger,
+		CauseTracker: causes,
+		PeerPacer:    pacer,
+		PeerOps:      ops,
+		PeerClock:    clock,
+	})
 	router := capimpl.New(capimpl.Config{})
 	RegisterAll(router, Deps{
 		Store:        store,
+		CollabHub:    hub,
 		LetterLedger: ledger,
 		CauseTracker: causes,
 		PeerPacer:    pacer,
@@ -472,30 +500,35 @@ func TestPeerSessionsSendGuardPacerLedgerAndReceipts(t *testing.T) {
 	})
 	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
 
-	// 2. ReportBack && CallIn=="" 在 CausePeer 回合中禁止向源会话再发信。
-	causes.SetCause(worker.ID, delivery.TurnCause{By: delivery.CausePeer, SourceID: origin.ID})
+	// 2. ReportBack && CallIn=="" 在 CausePeer 回合中或步间已读过 origin 来信时，均禁止向源会话再发信。
+	causes.Begin(worker.ID, "turn-peer-wake", delivery.TurnCause{By: delivery.CausePeer, SourceID: origin.ID})
 	_, err = invokeSess(t, router, caller, pluginapi.CapSessionPeer, "send", worker.ID, pluginapi.PeerSendRequest{
 		To: origin.ID, Message: "duplicate report",
 	})
 	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
 
-	// 3. 投递失败时不得 Commit 到 PeerPacer，恢复后立即重发同文应当成功。
-	ops.mu.Lock()
-	ops.deliverErr = errors.New("temporary delivery failure")
-	ops.mu.Unlock()
-	_, err = invokeSess(t, router, caller, pluginapi.CapSessionPeer, "send", origin.ID, pluginapi.PeerSendRequest{
+	causes.Begin(worker.ID, "turn-mid-read", delivery.TurnCause{By: delivery.CauseHuman})
+	causes.NoteRead(worker.ID, session.RecordPeerLetter{
+		LetterID:      "let-mid-origin",
+		FromSessionID: origin.ID,
+		FromLabel:     "Origin",
+	})
+	_, err = invokeSess(t, router, caller, pluginapi.CapSessionPeer, "send", worker.ID, pluginapi.PeerSendRequest{
+		To: origin.ID, Message: "duplicate report after mid-turn read",
+	})
+	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
+
+	// 3. 投递失败（无可用 CollabHub）时不得 Commit 到 PeerPacer，恢复后立即重发同文应当成功。
+	_, err = invokeSess(t, routerNoHub, caller, pluginapi.CapSessionPeer, "send", origin.ID, pluginapi.PeerSendRequest{
 		To: worker.ID, Message: "please check auth",
 	})
 	if err == nil {
-		t.Fatalf("expected error when DeliverLetter fails")
+		t.Fatalf("expected error when CollabHub is unavailable")
 	}
 	if ledger.Len() != 0 {
 		t.Fatalf("failed delivery should not record into ledger, len=%d", ledger.Len())
 	}
 
-	ops.mu.Lock()
-	ops.deliverErr = nil
-	ops.mu.Unlock()
 	rawSent, err := invokeSess(t, router, caller, pluginapi.CapSessionPeer, "send", origin.ID, pluginapi.PeerSendRequest{
 		To: worker.ID, Message: "please check auth",
 	})
@@ -516,9 +549,9 @@ func TestPeerSessionsSendGuardPacerLedgerAndReceipts(t *testing.T) {
 	})
 	assertSessErrCode(t, err, pluginapi.CodeQuotaExceeded)
 
-	// 5. 更新回执为 read，随后 worker 在人类回合回复 origin，自动把原信标为 replied。
+	// 5. 更新回执为 read，随后 worker 在新的干净人类回合回复 origin，自动把原信标为 replied。
 	ledger.SetFate(sentResp.LetterID, delivery.LetterRead, "")
-	causes.SetCause(worker.ID, delivery.TurnCause{By: delivery.CauseHuman})
+	causes.Begin(worker.ID, "turn-human-reply", delivery.TurnCause{By: delivery.CauseHuman})
 	rawReply, err := invokeSess(t, router, caller, pluginapi.CapSessionPeer, "send", worker.ID, pluginapi.PeerSendRequest{
 		To: origin.ID, Message: "auth verified ok",
 	})

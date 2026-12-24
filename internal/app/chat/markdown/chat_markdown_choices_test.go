@@ -9,6 +9,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	uimd "plume/internal/ui/engines/markdown"
 )
@@ -42,6 +43,7 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		},
 	}
 	var lastCardKey string
+	var lastReply workflow.OutcomeReply
 	var app *state.App
 	app = &state.App{
 		CurrentID: "sess-choice",
@@ -49,8 +51,9 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		Views:     map[string]*state.SessionView{"sess-choice": view},
 	}
 	host := &Host{
-		SendChoiceCardMessage: func(_ string, cardKey, text string) {
+		SendChoiceCardMessage: func(_ string, cardKey, text string, reply workflow.OutcomeReply) {
 			lastCardKey = cardKey
+			lastReply = reply
 			// 模拟 turnhost.SendChoiceCardMessageFor 校验通过后激活瞬时已选态。
 			app.AgentRuntime.Workflow.EnsureInit()
 			pick := app.AgentRuntime.Workflow.ChoicePicking[cardKey]
@@ -111,8 +114,8 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		t.Fatalf("点击「方案 A」失败: %v", err)
 	}
 	tester.Frame()
-	if lastCardKey == "" {
-		t.Fatalf("点击后应触发 SendChoiceCardMessage")
+	if lastCardKey == "" || lastReply.CardID != "choice:sess-choice:1" || lastReply.OptionID != "opt-1" {
+		t.Fatalf("点击后应触发 SendChoiceCardMessage 并携带结构化 OutcomeReply：cardKey=%q reply=%+v", lastCardKey, lastReply)
 	}
 	if !tester.HasText("两条路都查过了，改动范围已经确认；还没有动任何文件。") || !tester.HasText("这次走哪一条？") || !tester.HasText("方案 A") {
 		t.Fatalf("瞬时已选态应保留摘要、问题与答案，texts=%q", tester.Texts())
@@ -127,21 +130,101 @@ func TestChoiceCardMatchesElectronLayoutAndLifecycle(t *testing.T) {
 		t.Fatalf("超过 1000ms 结算窗未进入会话应自动放开重选，texts=%q", tester.Texts())
 	}
 
-	// 3. 排队消息命中某项即进入已选态。
-	view.Queue = []session.QueueItem{{ID: "q1", Text: "用方案 B，改解析器。"}}
+	// 3. 排队消息携带结构化 OutcomeReply{CardID, OptionID} 命中选项即进入已选态。
+	view.Queue = []session.QueueItem{{
+		ID:           "q1",
+		Text:         "改写后的排队确认文本",
+		OutcomeReply: &session.RecordOutcomeReply{CardID: "choice:sess-choice:1", OptionID: "opt-0"},
+	}}
 	app.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	if !tester.HasText("方案 B") || tester.HasText("方案 A") {
-		t.Fatalf("排队消息命中选项后卡片应进入已选态，texts=%q", tester.Texts())
+		t.Fatalf("排队消息携带结构化 OutcomeReply 命中选项后卡片应进入已选态，texts=%q", tester.Texts())
 	}
 
-	// 4. 用户直接打字回答别的话后，卡片整张移除。
+	// 4. 仅输入与选项 send 相同的纯文本但不带结构化 OutcomeReply，必须视为普通回复静默取代卡片（严禁文本偶合仿冒选中）。
 	view.Queue = nil
-	view.Messages = append(view.Messages, &state.ChatMessage{Id: 11, Seq: 2, Mine: true, Text: "都不要，先放着", Done: true})
+	view.Messages = append(view.Messages, &state.ChatMessage{
+		Id:   11,
+		Seq:  2,
+		Mine: true,
+		Text: "用方案 B，改解析器。",
+		Done: true,
+	})
 	app.Signals.Notify(kit.DomainChat)
 	tester.Frame()
 	if tester.HasText("这次走哪一条？") || tester.HasText("方案 B") {
-		t.Fatalf("用户另行打字后卡片应移除，texts=%q", tester.Texts())
+		t.Fatalf("不带结构化 OutcomeReply 的纯文本回复不应仿冒命中选项而应静默移除卡片，texts=%q", tester.Texts())
+	}
+	assertCleanReactive(t, tester)
+}
+
+func TestChoiceCardPersistedInteractionCardAndStructuredOutcome(t *testing.T) {
+	choiceMD := "决策说明：\n\n```choices\n" +
+		`{"question":"源码问题？","options":[{"label":"源码一","send":"s1"},{"label":"源码二","send":"s2"}]}` + "\n```"
+	persisted := &session.RecordInteractionCard{
+		CardID:   "choice:sess-card:9",
+		Kind:     "choices",
+		Summary:  "已落盘摘要",
+		Question: "确认持久化卡片？",
+		Options: []session.RecordChoiceOption{
+			{OptionID: "alpha", Label: "保留甲", Send: "执行保留甲", Recommended: true},
+			{OptionID: "beta", Label: "切换乙", Send: "执行切换乙"},
+		},
+	}
+	view := &state.SessionView{
+		Id: "sess-card",
+		Messages: []*state.ChatMessage{
+			{Id: 30, Seq: 9, Mine: false, Text: choiceMD, InteractionCard: persisted, Done: true},
+		},
+	}
+	var gotReply workflow.OutcomeReply
+	app := &state.App{
+		CurrentID: "sess-card",
+		Sessions:  []session.Summary{{ID: "sess-card"}},
+		Views:     map[string]*state.SessionView{"sess-card": view},
+	}
+	host := &Host{
+		SendChoiceCardMessage: func(_ string, _, _ string, reply workflow.OutcomeReply) {
+			gotReply = reply
+		},
+		DismissChoiceCard: func(string, string) {},
+	}
+	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)
+	tester := ui.NewTester(func() {
+		opts := OptionsForSession(app, host, pal, "", "sess-card", 30, KindReply)
+		ui.Column().Style(s.Width(760), s.Padding(20)).Children(func() {
+			uimd.View(choiceMD, opts).Key("persisted-choice-md")
+		})
+	}, 840, 600)
+	defer tester.Close()
+	tester.Frame()
+	tester.Frame()
+
+	if !tester.HasText("确认持久化卡片？") || !tester.HasText("保留甲") || !tester.HasText("切换乙") {
+		t.Fatalf("应优先渲染持久化 InteractionCard 的问题与选项，texts=%q", tester.Texts())
+	}
+	if err := tester.Click("切换乙"); err != nil {
+		t.Fatalf("点击「切换乙」失败: %v", err)
+	}
+	tester.Frame()
+	if gotReply.CardID != "choice:sess-card:9" || gotReply.OptionID != "beta" {
+		t.Fatalf("点击持久化卡片选项应透传稳定 CardID/OptionID，got=%+v", gotReply)
+	}
+
+	// 错误 CardID 的 OutcomeReply 不应命中当前卡片，而是静默取代。
+	view.Messages = append(view.Messages, &state.ChatMessage{
+		Id:           31,
+		Seq:          10,
+		Mine:         true,
+		Text:         "执行切换乙",
+		OutcomeReply: &session.RecordOutcomeReply{CardID: "choice:other:99", OptionID: "beta"},
+		Done:         true,
+	})
+	app.Signals.Notify(kit.DomainChat)
+	tester.Frame()
+	if tester.HasText("确认持久化卡片？") {
+		t.Fatalf("不匹配 CardID 的 OutcomeReply 应静默取代当前卡片，texts=%q", tester.Texts())
 	}
 	assertCleanReactive(t, tester)
 }
@@ -165,7 +248,7 @@ func TestChoiceCardHiddenUnderStewardAndRestoresOnStop(t *testing.T) {
 		Views:     map[string]*state.SessionView{"sess-steward-choice": view},
 	}
 	host := &Host{
-		SendChoiceCardMessage: func(string, string, string) {},
+		SendChoiceCardMessage: func(string, string, string, workflow.OutcomeReply) {},
 		DismissChoiceCard:     func(string, string) {},
 	}
 	pal := kit.PlumePalette(false, s.RGB(51, 156, 255), 0.6)

@@ -434,6 +434,9 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 		LifeCtx:    lifeCtx,
 		LifeCancel: lifeCancel,
 	}
+	if opts.Store != nil && r.Collab != nil && r.Collab.Coordinator != nil {
+		r.Collab.SetStore(opts.Store)
+	}
 	cfg := opts.InitialConfig
 	if cfg.RetryPolicy == (llm.RetryPolicy{}) {
 		cfg.RetryPolicy = llm.DefaultRetryPolicy()

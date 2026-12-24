@@ -152,7 +152,7 @@ func (src *storeSessionSource) ListEndedSessions(ctx context.Context) ([]memory.
 			cwd = src.rt.Ext.ExtBundle.SessionCWD(sum.ID)
 		}
 		entry := memory.EndedSession{
-			ID: sum.ID, CWD: cwd, IsSubsession: sum.IsSubsession() || sum.SessionKind() == session.SessionKindStandalone || sum.IsolatedContext,
+			ID: sum.ID, CWD: cwd, SkipAutoSummary: sum.IsChild() || sum.SessionKind() == session.SessionKindStandalone || sum.IsolatedContext,
 			IsRunning: running, EndedAt: time.UnixMilli(sum.UpdatedAt),
 		}
 		if !running {
@@ -237,7 +237,7 @@ func (sum *appMemorySummarizer) Summarize(ctx context.Context, req memory.Summar
 	if rich, ok := target.directModel.(agent.RichModel); ok {
 		noRetry := llm.NoRetryPolicy()
 		opts := llm.StreamOptions{
-			System:    sysPrompt,
+			System:    llm.SingleSystemSegment("memory_summarize", sysPrompt),
 			Thinking:  llm.ThinkingOff,
 			MaxTokens: 2048,
 			Retry:     &noRetry,

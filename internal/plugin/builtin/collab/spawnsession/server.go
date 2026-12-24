@@ -17,14 +17,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
-type turnCauseKind string
-
-const (
-	turnCauseUnknown  turnCauseKind = ""
-	turnCauseHuman    turnCauseKind = "human"
-	turnCauseNonHuman turnCauseKind = "non_human"
-)
-
 type offerWaiter struct {
 	offer  PendingOffer
 	respCh chan OfferDecision
@@ -111,7 +103,6 @@ type spawnService struct {
 	activeTurnID       map[string]string
 	lastFinishedTurnID map[string]string
 	lastLiveSeq        map[string]uint64
-	turnCauses         map[string]turnCauseKind
 	pendingArchive     map[string]bool
 	worktreeSupport    map[string]*bool
 	sessionElig        map[string]sessionEligibility
@@ -165,7 +156,6 @@ func newServerWithOptions(id pluginapi.Identity, opts ...serviceOption) (*plugin
 		activeTurnID:       make(map[string]string),
 		lastFinishedTurnID: make(map[string]string),
 		lastLiveSeq:        make(map[string]uint64),
-		turnCauses:         make(map[string]turnCauseKind),
 		pendingArchive:     make(map[string]bool),
 		worktreeSupport:    make(map[string]*bool),
 		sessionElig:        make(map[string]sessionEligibility),

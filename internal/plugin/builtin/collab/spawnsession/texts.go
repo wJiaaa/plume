@@ -1,4 +1,4 @@
-// texts.go 维护 plume.spawn-session 的声明式设置页、环境区与汇报文案及状态标签格式化辅助函数。
+// texts.go 维护 plume.spawn-session 的声明式设置页、环境区文案及状态标签格式化辅助函数。
 package spawnsession
 
 import (
@@ -39,9 +39,6 @@ type spawnTexts struct {
 	statusStarted  string
 	statusArchived string
 
-	emptyReportPlaceholder  string
-	reportHeaderDone        string
-	reportHeaderFailed      string
 	offerStep2IncompleteErr string
 }
 
@@ -78,9 +75,6 @@ var zhTexts = spawnTexts{
 	statusStarted:  "已开始",
 	statusArchived: "已归档",
 
-	emptyReportPlaceholder:  "（该派生会话本轮未产出文本回复）",
-	reportHeaderDone:        "已完成汇报",
-	reportHeaderFailed:      "异常结束汇报",
 	offerStep2IncompleteErr: "新会话未自动开启，可点重试手动启动。",
 }
 
@@ -117,9 +111,6 @@ var enTexts = spawnTexts{
 	statusStarted:  "Started",
 	statusArchived: "Archived",
 
-	emptyReportPlaceholder:  "(No assistant reply text in this turn)",
-	reportHeaderDone:        "Turn completed",
-	reportHeaderFailed:      "Turn ended with error",
 	offerStep2IncompleteErr: "Session did not start automatically; click Retry to open it.",
 }
 

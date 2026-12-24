@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
+	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -81,6 +82,21 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			result.Stop = finishStop(session.StopReasonError, runErr.Error())
 		}
 	}()
+	var (
+		pendingWakeBatch *delivery.Batch
+		wakeSettled      bool
+	)
+	if !req.Continue && req.Collab != nil && !req.Collab.Empty() {
+		cp := *req.Collab
+		pendingWakeBatch = &cp
+		defer func() {
+			if !wakeSettled {
+				if hub := k.CollabHub(); hub != nil {
+					hub.Restore(*pendingWakeBatch, true, "turn_aborted")
+				}
+			}
+		}()
+	}
 	promptAppendCtx, blockedReason, blocked := k.RunBeforePromptSubmit(ctx, &req, perm)
 	if blocked {
 		result.Stop = finishStop(session.StopReasonError, blockedReason)
@@ -105,41 +121,74 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		defer releasePrompt()
 	}
 	if !req.Continue {
-		h.drainHeldCollabIntoSession(ctx, req.SessionID, cb)
-		content := append([]llm.Content(nil), req.Attachments...)
-		if req.Text != "" || len(content) == 0 {
-			content = append(content, llm.Content{Type: "text", Text: req.Text})
+		if pendingWakeBatch != nil {
+			wakeSettled = true
+			_, seq, err := delivery.InjectBatch(ctx, store, k.CollabHub(), *pendingWakeBatch, false)
+			if err != nil {
+				return result, err
+			}
+			result.UserSeq = seq
+		} else {
+			h.drainHeldCollabIntoSession(ctx, req.SessionID, perm, cb)
+			content := append([]llm.Content(nil), req.Attachments...)
+			if req.Text != "" || len(content) == 0 {
+				content = append(content, llm.Content{Type: "text", Text: req.Text})
+			}
+			user := llm.Message{
+				Role:        llm.RoleUser,
+				Content:     content,
+				DisplayText: req.DisplayText,
+				Synthetic:   req.Delivery != nil || req.Peer != nil,
+				Timestamp:   time.Now().UnixMilli(),
+				Attachments: append([]llm.FileAttachment(nil), req.FileRefs...),
+			}
+			rec := session.Record{
+				Message:      user,
+				Delivery:     req.Delivery,
+				Peer:         req.Peer,
+				OutcomeReply: req.OutcomeReply,
+				Origin:       req.Origin,
+				FromPlugin:   req.FromPlugin,
+			}
+			if rec.Delivery == nil && store != nil && req.SessionID != "" {
+				if cRec, cErr := store.Context(ctx, req.SessionID); cErr == nil && cRec.PendingPlanHandoff != nil {
+					rec.Delivery = cRec.PendingPlanHandoff
+					if rec.Origin == "" {
+						rec.Origin = workflow.PlanHandoffDeliveryKind
+					}
+					_ = store.UpdateContext(context.WithoutCancel(ctx), req.SessionID, func(cur *session.ContextRecord) {
+						cur.PendingPlanHandoff = nil
+					})
+				}
+			}
+			if rec.FromPlugin == "" && req.Delivery != nil {
+				rec.FromPlugin = req.Delivery.FromPlugin
+			}
+			seq, err := store.AppendRecord(ctx, req.SessionID, rec)
+			if err != nil {
+				return result, err
+			}
+			result.UserSeq = seq
 		}
-		user := llm.Message{
-			Role:        llm.RoleUser,
-			Content:     content,
-			DisplayText: req.DisplayText,
-			Synthetic:   req.Delivery != nil,
-			Timestamp:   time.Now().UnixMilli(),
-			Attachments: append([]llm.FileAttachment(nil), req.FileRefs...),
-		}
-		rec := session.Record{
-			Message:    user,
-			Delivery:   req.Delivery,
-			Origin:     req.Origin,
-			FromPlugin: req.FromPlugin,
-		}
-		if rec.FromPlugin == "" && req.Delivery != nil {
-			rec.FromPlugin = req.Delivery.FromPlugin
-		}
-		seq, err := store.AppendRecord(ctx, req.SessionID, rec)
-		if err != nil {
-			return result, err
-		}
-		result.UserSeq = seq
 	}
 	turn = h.beginTurnObservation(ctx, &req, result.UserSeq)
 	toolDefs, toolMetas, hooks := k.ResolveTurnTools(req, turn.isTopLevel)
 	maxSteps := resolveTurnMaxSteps(req.MaxSteps, req.SessionID, hooks)
 
-	effReadOnly := workflow.EffectiveReadOnly(ctx, store, req.SessionID, req.Prompt.ReadOnly)
+	initState, _ := k.ContextResolver().Resolve(ctx, agent.ResolveInput{
+		SessionID:  req.SessionID,
+		TurnID:     req.TurnID,
+		Purpose:    agent.PurposeConversation,
+		Request:    req,
+		Permission: perm,
+		Hooks:      hooks,
+	})
+	perm = initState.Scope.Permission
+	effReadOnly := initState.Scope.EffectiveReadOnly()
 	req.Prompt.ReadOnly = effReadOnly
 	tc := k.NewTurnToolContext(ctx, &req, &perm, effReadOnly, turn.isTopLevel)
+	tc.ScopeState = initState.Scope
+	tc.Role = initState.Role
 	tc.EngineID = DefaultHarnessID
 	tc.TurnNo = turn.turnNo
 
@@ -158,23 +207,37 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		pendingSteering = delivery.SteeringInterrupted
 	}
 	retryingStep := false
+	staleRetries := 0
 	stepEndContinues := 0
+	lastPerm := perm
+	lastReadOnly := tc.EffectiveReadOnly
 	var thinkingOverride llm.ThinkingEffort
 	var overflow compaction.OverflowState
 	var lastReqAt time.Time
 
 	for step := 0; step < maxSteps; step++ {
 		tc.AssistantRecordSeq = nil
-		// 用户在这一轮里切了档：从这一步起按新档位走（同一批里的工具调用在执行前还会各自再对一次）。
+		var stepEvents []prompt.EventInput
+		// 用户在这一轮里切了档或计划模式状态变化：投递轻量 H2 PolicyChanged 事件，零改动 S0–S3 前缀字节；
+		// 同时严格按角色 PermissionCeiling 收紧，防止动态切档越权。
 		if tc.SyncPermission() {
+			if initState.Role != nil && initState.Role.PermissionCeiling != "" {
+				tc.Permission = agent.ClampPermission(tc.Permission, initState.Role.PermissionCeiling)
+			}
 			perm = tc.Permission
 		}
-		rawHistory, err := store.Messages(ctx, req.SessionID)
+		if step > 0 && (perm != lastPerm || tc.EffectiveReadOnly != lastReadOnly) {
+			ev := prompt.PolicyChangedEvent(string(lastPerm), string(perm), tc.EffectiveReadOnly, time.Now().UnixMilli())
+			stepEvents = append(stepEvents, ev)
+			lastPerm = perm
+			lastReadOnly = tc.EffectiveReadOnly
+		}
+		rawRecords, err := store.Records(ctx, req.SessionID)
 		if err != nil {
 			result.Stop = finishStop(session.StopReasonError, err.Error())
 			return result, err
 		}
-		history, ctxRec := h.projectRequestMessages(ctx, req.SessionID, rawHistory)
+		history, ctxRec := h.projectRequestRecords(ctx, req.SessionID, rawRecords)
 		budget := compaction.ComputeBudgetWithTiers(req.WindowTokens, compaction.PricingTiers(req.Pricing))
 		usageSnap := compaction.ComputeContextUsageAfter(
 			estimatedSystemTokens(ctxRec),
@@ -187,18 +250,29 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 				if cRes.Record.Estimate != nil && cb.OnContextEstimate != nil {
 					cb.OnContextEstimate(*cRes.Record.Estimate)
 				}
-				history, ctxRec = h.projectRequestMessages(ctx, req.SessionID, rawHistory)
+				history, ctxRec = h.projectRequestRecords(ctx, req.SessionID, rawRecords)
 			}
 		}
+		var stepMidTurn []llm.Message
 		if pendingContinue {
 			history = append(history, syntheticMidTurnMessage(continuePromptText(req.Text)))
 		} else if nextSyntheticNote != "" {
-			history = append(history, syntheticMidTurnMessage(nextSyntheticNote))
+			noteMsg := syntheticMidTurnMessage(nextSyntheticNote)
+			history = append(history, noteMsg)
+			stepMidTurn = append(stepMidTurn, noteMsg)
 		}
 		now := time.Now()
 		startedAt := now.UnixMilli()
 		_, isRich := model.(agent.RichModel)
-		prepared := h.prepareStepContext(ctx, req, perm, isRich, history, toolDefs, toolMetas, hooks, promptAppendCtx, now)
+		prepared := h.prepareStepContextWithEvents(ctx, req, perm, isRich, history, toolDefs, toolMetas, hooks, promptAppendCtx, stepEvents, step, now)
+		for _, ev := range stepEvents {
+			if ev.Persist {
+				stepMidTurn = append(stepMidTurn, prompt.RenderEventMessage(ev, now))
+			}
+		}
+		if len(prepared.PendingMidTurn) > 0 {
+			stepMidTurn = append(stepMidTurn, prepared.PendingMidTurn...)
+		}
 		prepared.Messages = repWatch.ReplaceRepeats(prepared.Messages, repeatExcludedOriginIDs(ctxRec))
 		if pendingSteering != delivery.SteeringNone {
 			prepared.Messages = delivery.WithSteeringNote(prepared.Messages, pendingSteering)
@@ -223,9 +297,25 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		} else {
 			opts.Tools = nil
 		}
-		if prepared.System != "" {
-			opts.System = prepared.System
+		if len(prepared.SystemSegments) > 0 {
+			opts.System = prepared.SystemSegments
 		}
+		// 发包前经 RequestGate 串行核验上下文世代未因并发隐私撤销或策略收紧过期，严禁发出旧世代计划；
+		// 准入通过后立即释放读锁，避免长流式请求阻塞并发撤销或导致流回调内同步撤销死锁。
+		releaseGate, gateErr := k.RequestGate().Admit(ctx, req.SessionID, prepared.State.Version)
+		if gateErr != nil {
+			if errors.Is(gateErr, agent.ErrStaleContextVersion) && staleRetries < 2 {
+				staleRetries++
+				retryingStep = true
+				step--
+				continue
+			}
+			h.observeModelStep(&turn, step, startedAt, req, prepared, llm.Message{}, gateErr, ctx.Err(), nil)
+			result.Stop = finishStop(session.StopReasonError, gateErr.Error())
+			return result, gateErr
+		}
+		releaseGate()
+		staleRetries = 0
 		head := session.DraftHead{
 			Provider: req.ProviderID, Model: req.ModelID, Timestamp: startedAt,
 			TurnID: req.TurnID, CWD: req.Scope.CWD, Permission: string(perm),
@@ -239,16 +329,31 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			step--
 			continue
 		}
-		if modelErr == nil && ctx.Err() == nil {
+		stepAccepted := modelErr == nil && ctx.Err() == nil
+		if stepAccepted {
 			lastReqAt = time.Now()
 			overflow.Reset()
+			// Step 9 受理推进：仅在模型成功受理本步请求后才更新记忆 LastPromptedAt，预览/编译/失败重试绝不污染。
+			if lc := k.TurnLifecycle(); lc.OnStepAccepted != nil {
+				lc.OnStepAccepted(req.SessionID, req.Scope.CWD, prepared.State.Identity.StepID, prepared.PromptedMemoryIDs)
+			}
+			// 两阶段提交：仅在模型受理本步后才把本轮 PanelContext 与 promptAppendCtx 绑定到首条用户记录，
+			// 既保证溢出重试与错误回滚零脏写，又让后续步数与跨轮回放维持完全一致的前缀字节。
+			if result.UserSeq >= 0 && store != nil && (strings.TrimSpace(req.PanelContext) != "" || strings.TrimSpace(promptAppendCtx) != "") {
+				_ = store.SetRecordTurnContext(context.WithoutCancel(ctx), req.SessionID, result.UserSeq, &session.RecordTurnContext{
+					PanelContext:        strings.TrimSpace(req.PanelContext),
+					PromptAppendContext: strings.TrimSpace(promptAppendCtx),
+					PromptAppendAt:      prepared.PromptAppendAt,
+				})
+				req.PanelContext = ""
+			}
 		}
 		pendingContinue = false
 		nextSyntheticNote = ""
 		pendingSteering = delivery.SteeringNone
 		promptAppendCtx = ""
 		h.coerceReplyToolCalls(&reply)
-		if modelErr == nil && ctx.Err() == nil {
+		if stepAccepted {
 			h.saveStepContextEstimate(ctx, req.SessionID, prepared, prepared.Tools, reply, cb)
 		}
 		result.Reply = reply
@@ -269,13 +374,21 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			reply.StopReason = llm.StopAborted
 			result.Reply.StopReason = llm.StopAborted
 		}
-		replySeq, err := store.AppendReturningSeq(context.WithoutCancel(ctx), req.SessionID, reply)
+		var interactionCard *session.RecordInteractionCard
+		if stepAccepted && len(reply.ToolUses()) == 0 && prepared.State.Control.AllowChoices && !prepared.State.Scope.EffectiveReadOnly() {
+			if tail := workflow.ResolveReplyTail(reply.Text()); tail.Choices != nil {
+				cardID := workflow.BuildChoiceCardIDForStep(req.SessionID, prepared.State.Identity.StepID)
+				interactionCard = workflow.NewInteractionCard(cardID, *tail.Choices)
+			}
+		}
+		replySeq, err := h.persistStepReplyWithMidTurn(ctx, req.SessionID, stepAccepted, stepMidTurn, reply, interactionCard)
 		if err != nil {
 			h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), nil)
 			result.Stop = finishStop(session.StopReasonError, err.Error())
 			return result, err
 		}
 		result.ReplySeq = replySeq
+		result.InteractionCard = interactionCard
 		seqCopy := replySeq
 		tc.AssistantRecordSeq = &seqCopy
 		h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err(), &seqCopy)
@@ -308,7 +421,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			}
 			if cont {
 				if step+1 < maxSteps {
-					h.consumeStepBoundary(ctx, req, cb, false, repWatch, nil, nil, &pendingSteering, &nextSyntheticNote)
+					h.consumeStepBoundary(ctx, req, perm, cb, false, repWatch, nil, nil, &pendingSteering, &nextSyntheticNote)
 				}
 				continue
 			}
@@ -319,12 +432,12 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 
 		if reply.StopReason != llm.StopToolUse || len(calls) == 0 || k.Registry() == nil {
 			h.recordStepSpend(ctx, req.SessionID, req.ProviderID, req.ModelID, req.Pricing, reply, thinkingMS, 0, 0, 0, stepSpend)
-			if step+1 < maxSteps && h.consumeStepBoundary(ctx, req, cb, true, repWatch, recovery, wfTrack, &pendingSteering, &nextSyntheticNote) {
+			if step+1 < maxSteps && h.consumeStepBoundary(ctx, req, perm, cb, true, repWatch, recovery, wfTrack, &pendingSteering, &nextSyntheticNote) {
 				continue
 			}
 			if step+1 < maxSteps && k.Registry() != nil && !req.DisableTools {
 				latestRaw, _ := store.Messages(ctx, req.SessionID)
-				if nudge, need := wfTrack.OnNaturalFinish(tc.EffectiveReadOnly, !req.Prompt.IsSubsession, latestRaw); need {
+				if nudge, need := wfTrack.OnNaturalFinish(tc.EffectiveReadOnly, prepared.State.Control.IsTopLevel, latestRaw); need {
 					nextSyntheticNote = nudge
 					continue
 				}
@@ -358,7 +471,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		}
 		recovery.ResetNormalProgress()
 		stalledReason, stepNote, term, err := h.runAndRecordToolStep(
-			ctx, req, tc, prepared.StepAllowedTools, prepared.HasStepToolLimit,
+			ctx, req, tc, prepared,
 			reply, calls, hooks, cb, thinkingMS, stepSpend, repWatch, awaitWatch, recovery, wfTrack,
 		)
 		if err != nil {
@@ -392,7 +505,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		} else if cont && note != "" {
 			stepNote = joinStepNote(stepNote, note)
 		}
-		if step+1 >= maxSteps || !h.consumeStepBoundary(ctx, req, cb, false, repWatch, nil, wfTrack, &pendingSteering, &nextSyntheticNote) {
+		if step+1 >= maxSteps || !h.consumeStepBoundary(ctx, req, perm, cb, false, repWatch, nil, wfTrack, &pendingSteering, &nextSyntheticNote) {
 			nextSyntheticNote = stepNote
 		}
 	}

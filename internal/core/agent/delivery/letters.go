@@ -47,6 +47,7 @@ type PeerLetter struct {
 	ToSessionID   string    `json:"toSessionId"`
 	Text          string    `json:"text"`
 	CWD           string    `json:"cwd,omitempty"`
+	Chain         string    `json:"chain,omitempty"`
 	SentAt        time.Time `json:"sentAt"`
 }
 
