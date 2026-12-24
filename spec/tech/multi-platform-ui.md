@@ -21,7 +21,7 @@
   `[左侧窗口按钮让位] [侧栏、后退、前进、搜索] [标题或页面页头] …… [页面按钮] [更新] [面板开关] [右侧窗口按钮让位]`
 - 页面若要在顶部展示头像、标题、成员数或齿轮等操作按钮，统一经主壳顶行页头机制登记到顶行（与页面共享同一份状态与侧栏开合左边距动画），**不在主卡片内部再画第二条页头**。空态、加载中、加载失败时不向顶行展示页头。
 - 右侧面板打开时，面板标签行落在顶行右段，右端为「面板开关 + 窗口按钮」留出位置；面板最窄宽与上下堆叠阈值必须计入右侧窗口按钮让位，上下堆叠时标签行回到卡片内不再重复避让。
-- 借用面板页面在顶行空间不足以同时放下项目切换器与标签区时，标签区至少留出一个完整标签的宽度（标签总宽更小时按总宽，上限为文字上限 144 加固定占位），放不下时先连续缩短项目切换器文字（最窄仅留图标与箭头，悬停提示与读屏描述保留完整项目名），仍不够才压标签；切换标签时切换器宽度不变；空间充足时切换器保持自然宽度。标签区放不下一个完整标签时，标签缩短文字，保留图标和关闭按钮。
+- 借用面板页面在顶行空间不足以同时放下项目切换器与标签区时，标签区至少留出一个完整标签的宽度（标签总宽更小时按总宽，上限为文字上限 144 加固定占位），放不下时先连续缩短项目切换器文字（最窄仅留图标与箭头，悬停提示与读屏描述保留完整项目名），仍不够才压标签；切换标签时切换器宽度不变；空间充足时切换器保持自然宽度。标签区放不下一个完整标签时，标签缩短文字，保留图标和关闭按钮。标签宽和滚动位置必须出自同一份同帧几何，不用画完才更新的尺寸。连固定占位都放不下时，以左缘为准，只露图标。
 - 更新按钮遵循单一位置规则：有面板开关时在其左侧 8px，无面板开关的页面在窗口按钮左侧 8px，面板最大化时在面板标签行内、面板开关左侧；无更新时独立页顶行内容也不得伸进窗口按钮区。
 - 顶行空白处保持可拖拽移动窗口与双击最大化；Windows 自绘三枚按钮钉在右上角（高 40、各宽 46），保留弹窗压暗、最大化/还原状态同步（监听 `OnMaximize` / `OnUnmaximize`）与 `MaximizeButton()` 贴靠布局区域。
 
@@ -55,6 +55,9 @@
 | `TestTSXRailKeepAliveChromeLayoutMatrix` | `internal/app/shell/window_chrome_layout_test.go` | 常驻 TSX 插件独立页（借用右侧面板 + 3 个长标题标签）× 三端全矩阵：内容从 `y = 40` 下开始、标签不溢出且文字宽受上限约束、切走后不可见/不可点/读屏不可读、切回首帧不闪不移位且保活零重建。 |
 | `TestPanelMinWidthHeaderControlsVisibleAndClickable` | `internal/app/shell/window_chrome_layout_test.go` | Windows 与 Linux 在 1240/1000/900 宽下面板拖到最窄（对话与群聊页）：页签区宽 ≥ 24，「＋」、弹出、最大化完整可见可点且零重叠、不越界；上下堆叠时在卡片内。 |
 | `TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow` | `internal/app/shell/window_chrome_layout_test.go` | 宽度充足时项目切换器保持自然宽度；不足时先收缩切换器，标签区按总宽（上限单个最宽标签）预留且切换标签时切换器宽度不变。 |
+| `TestActiveTabPinnedWhileResizing` | `internal/app/shell/panel_tab_resize_test.go` | 三端 4 个长名标签依次选中 1–4，逐帧 1px/7px 拖分隔条、拖窗口边与拖侧栏：当帧标签与关闭按钮不越界、宽度单调且松手 3s 不漂移。 |
+| `TestAudibleInlineTabFitsWithScopeSwitcher` | `internal/app/shell/panel_tab_resize_test.go` | Mac 群聊页长名可关闭且带声音内联标签在首/中/末位均完整落于标签区内，切换声音前后项目切换器宽度不变。 |
+| `TestPanelTabGeomMatchesLayout` / `TestPanelTabAlignX` | `internal/app/panel/frame/panel_header_tabs_test.go` | 估宽与实际布局误差 ≤ 0.5px（覆盖 8 短标签及图标/声音/关闭组合）；同帧对齐公式表格测试。 |
 | `TestMainWindowFramesAllPlatforms` | `internal/app/shell/chrome_frames_test.go` | 四平台全场景逐帧（16ms）：收放侧栏（含分组）、开合/最大化/还原面板（含中途反向与「环境」显隐次数）、拖分隔条与缩放窗口、更新按钮全生命周期（含群聊页与下载 1%–100% 定宽）、页面切换、常驻 TSX 独立页冻结与切回、Mac 进出全屏、窄窗抽屉及四态悬停/按下；检验不重叠、单向不反转、单帧不突跳、停稳 3s 无尾跳、悬停按下稳固。 |
 | `TestPopoutWindowChromeLayoutMatrix` | `internal/app/desktop/windows/windows_chrome_layout_test.go` | 两种副窗口 × 三端（含 Mac 全屏、Linux 左右按钮）× 默认宽/最小宽：40px 顶栏几何、零重叠、避让窗口按钮、Toast 偏移与 Windows 最大化状态联动。 |
 | `TestPopoutWindowsFramesAllPlatforms` | `internal/app/desktop/windows/windows_chrome_frames_test.go` | 两种副窗口 × 四平台逐帧：拖宽拖窄、Mac 进出全屏、顶栏每个按钮悬停与按下。 |

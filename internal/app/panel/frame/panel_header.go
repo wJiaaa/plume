@@ -99,10 +99,6 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 		return panelShellMode{collapsed: m.collapsed, compact: m.compact}
 	})
 	animatingFn := func() bool { return metricsMemo.Get().animating }
-	animProgressFn := func() float32 {
-		m := metricsMemo.Get()
-		return m.panelProgress*2 + m.maxProgress
-	}
 
 	ui.DynamicOn(modeMemo.Get, func(mode panelShellMode) {
 		if mode.collapsed {
@@ -161,7 +157,6 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 					c.buildPanelHeaderControls(
 						mode.compact,
 						animatingFn,
-						animProgressFn,
 						clipWFn,
 						func() float32 { return metricsMemo.Get().leftPad },
 					)
@@ -178,11 +173,11 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, animProgress func() float32, clipWFn, leftPadFn func() float32) {
-	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, animProgress, clipWFn, leftPadFn)
+func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
+	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, clipWFn, leftPadFn)
 }
 
-func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, animProgress func() float32, clipWFn, leftPadFn func() float32) {
+func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
 	pal := theme.Reader()
 	reducedFn := theme.ReducedOf(pal)
 	isReduced := func() bool { return reducedFn() || c.app.ReduceMotion() }
@@ -281,7 +276,6 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 	})
 	activeSel := ui.NewSelector[panelHeaderSlotKey](activeKeyMemo)
 	revealSeq := ui.NewSignal(uint64(0))
-	initNeedReveal := false
 	firstReveal := true
 	ui.Watch(func() revealTrigger {
 		return revealTrigger{
@@ -296,7 +290,6 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		_, need := c.syncPanelHeaderRevealState(locales.In(cur.locale), cur.animating)
 		if firstReveal {
 			firstReveal = false
-			initNeedReveal = need
 			return
 		}
 		if need || (cur.activeKey != prev.activeKey && !cur.animating) {
@@ -353,49 +346,47 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		minTabsFloor := min(float32(28), avail)
 		return min(scopeSwitcherMinWidth, max(float32(0), avail-minTabsFloor))
 	})
-	tabsAvailWMemo := ui.NewMemo(func() float32 {
-		if len(slotsMemo.Get()) == 0 {
-			return 0
-		}
-		avail := headingAvail()
-		if switcherNaturalWMemo.Get() > 0 {
-			return max(float32(0), avail-scopeSwitcherMinWidth)
-		}
-		return avail
-	})
 	minTabsW := ui.NewMemo(func() float32 {
 		if len(slotsMemo.Get()) == 0 {
 			return 0
 		}
-		minTabsFloor := min(float32(28), headingAvail())
+		avail := headingAvail()
+		minTabsFloor := min(float32(28), avail)
 		// 三端统一优先保住标签区预留宽（所有标签完整宽之和，封顶单个最宽标签 193px）；
 		// 空间不足时先连续收缩切换器至仅留图标与箭头，仍不够再压标签；切换标签时不牵动切换器跳宽。
 		if switcherNaturalWMemo.Get() > 0 {
-			return min(tabsReservedWMemo.Get(), max(minTabsFloor, tabsAvailWMemo.Get()))
+			return min(tabsReservedWMemo.Get(), max(minTabsFloor, max(float32(0), avail-scopeSwitcherMinWidth)))
 		}
 		return minTabsFloor
 	})
-	activeTabMetricsFn := func() (contentLeft, chipW float32) {
+	// tabViewFor 与 minTabsW 一致，算出切换器按自然宽或收缩下限占宽后标签区同帧实际分到的宽度。
+	tabViewFor := func(avail float32) float32 {
+		if nat := switcherNaturalWMemo.Get(); nat > 0 {
+			return max(minTabsW.Get(), avail-nat)
+		}
+		return avail
+	}
+	// tabLimitW 不加弹出/全屏按钮隐藏时多出的 22/42px，避免切到起始页时所有标签突然变宽。
+	tabLimitW := ui.NewMemo(func() float32 {
+		if len(slotsMemo.Get()) == 0 {
+			return 0
+		}
+		return tabViewFor(headingAvail())
+	})
+	tabGeom := ui.NewMemo(func() panelTabGeom {
+		if len(slotsMemo.Get()) == 0 {
+			return panelTabGeom{}
+		}
 		_, _, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainPlugins), inlineVer.Get()
-		return c.activePanelTabMetrics(slotsMemo.Get(), activeKeyMemo.Get(), tabsAvailWMemo.Get(), locales.In(locales.ActiveLocale()), uiCtx)
-	}
-	activeTabWFn := func() float32 {
-		_, w := activeTabMetricsFn()
-		return w
-	}
-	animTabViewW := func() float32 {
 		avail := headingAvail()
 		if !showPopout.Get() && !showFullScreen.Get() {
 			avail += 42
 		} else if !showPopout.Get() || !showFullScreen.Get() {
 			avail += 22
 		}
-		if natSW := switcherNaturalWMemo.Get(); natSW > 0 {
-			swW := max(minSwitcherW.Get(), min(natSW, max(float32(0), avail-minTabsW.Get())))
-			return max(float32(0), avail-swW)
-		}
-		return avail
-	}
+		left, w := c.activePanelTabMetrics(slotsMemo.Get(), activeKeyMemo.Get(), tabLimitW.Get(), locales.In(locales.ActiveLocale()), uiCtx)
+		return panelTabGeom{left: left, w: w, view: tabViewFor(avail)}
+	})
 
 	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
 		c.buildScopeProjectSwitcher(minSwitcherW.Get)
@@ -404,7 +395,6 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			s.Shrink(1000),
 			s.Align(s.Center),
 		)
-		wrapSize := wrap.Size()
 		wrap.Children(func() {
 			scroll := ui.ScrollView().Key("panel-tabs-scroll").Scrollbars(false).TrackScroll(scrollSt).
 				Role(ui.RoleTabList).Label(locales.PanelTabListLabel).
@@ -432,26 +422,20 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 					}, func(ent panelHeaderSlot) {
 						slotKey := ent.key
 						isCurrent := func() bool { return activeSel.Is(slotKey) }
-						edgePos := func() (bool, bool) {
-							ts := slotsMemo.Peek()
-							return len(ts) > 0 && ts[0].key == slotKey, len(ts) > 0 && ts[len(ts)-1].key == slotKey
-						}
 						if slotKey.inlineID != "" {
 							c.buildPanelInlineTabChip(
 								ent.ref, slotKey.inlineID, inlineVer, isCurrent, animatingMemo.Get,
-								animProgress, animTabViewW, activeTabMetricsFn, tabsAvailWMemo.Get, initNeedReveal,
-								revealSeq, edgePos, inner, scroll, scrollSt, wrapSize, inlineCtxMenu,
+								tabGeom.Get, tabLimitW.Get, revealSeq, scrollSt, inlineCtxMenu,
 							)
 							return
 						}
 						c.buildPanelTabChip(
-							ent.ref, isCurrent, animatingMemo.Get, animProgress, animTabViewW, activeTabMetricsFn,
-							tabsAvailWMemo.Get, initNeedReveal, revealSeq, edgePos, inner, scroll, scrollSt, wrapSize, tabCtxMenu,
+							ent.ref, isCurrent, animatingMemo.Get, tabGeom.Get, tabLimitW.Get, revealSeq, scrollSt, tabCtxMenu,
 						)
 					})
 				})
 			})
-			c.attachPanelTabEdgeFades(scroll, scrollSt, wrapSize, animTabViewW, activeTabWFn)
+			c.attachPanelTabEdgeFades(scroll, scrollSt, tabGeom.Get)
 			tabCtxMenu.Host("panel-tab-ctx", overlay.PopoverWidthCompact, func(termTabID int, closeMenu func()) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuItem(overlay.MenuItemSpec{

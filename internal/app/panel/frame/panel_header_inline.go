@@ -188,17 +188,10 @@ func (c *Controller) buildPanelInlineTabChip(
 	inlineVer ui.Reader[uint64],
 	isCurrent func() bool,
 	animating func() bool,
-	animProgress func() float32,
-	animTabViewW func() float32,
-	activeTabMetrics func() (contentLeft, chipW float32),
-	tabsAvailW func() float32,
-	initNeedReveal bool,
+	geom func() panelTabGeom,
+	tabLimitW func() float32,
 	revealSeq ui.Reader[uint64],
-	edgePos func() (isFirst, isLast bool),
-	inner ui.Element,
-	scroll ui.Element,
 	scrollSt *ui.ScrollState,
-	wrapSize ui.Reader[ui.Size],
 	inlineCtxMenu *overlay.PointMenuController[inlineTabCtxTarget],
 ) {
 	controlCursor := theme.ControlCursor()
@@ -247,10 +240,7 @@ func (c *Controller) buildPanelInlineTabChip(
 		}),
 	)
 	chip.OnHover(func(in bool) { chipHoverSig.Set(in) })
-	attachTabRevealEffect(
-		uiCtx, chip, isCurrent, animating, animProgress, animTabViewW, activeTabMetrics,
-		initNeedReveal, revealSeq, edgePos, inner, scroll, scrollSt, wrapSize,
-	)
+	attachTabRevealEffect(scrollSt, isCurrent, animating, geom, revealSeq)
 
 	middleDown := false
 	attachMiddleClose := func(el ui.Element) {
@@ -308,18 +298,8 @@ func (c *Controller) buildPanelInlineTabChip(
 				ui.Text(labelFn).Style(
 					s.FontSize(13),
 					s.MaxWidth(func() s.Length {
-						chromeW := panelTabInlineBaseChromeW
-						if it, ok := readInline(); ok {
-							if it.Closable {
-								chromeW += 16
-							}
-							if it.Audible || it.AudioMuted {
-								chromeW += 16
-							}
-						} else {
-							chromeW += 16
-						}
-						return s.Px(panelTabLabelLimit(tabsAvailW(), chromeW))
+						it, ok := readInline()
+						return s.Px(panelTabLabelLimit(tabLimitW(), inlineTabChromeW(it, ok, true)))
 					}),
 					s.SingleLine(true), s.Ellipsis("…"),
 				)
