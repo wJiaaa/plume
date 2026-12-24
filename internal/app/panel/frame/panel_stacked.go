@@ -265,6 +265,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 					func() bool { return snapMemo.Get().compact },
 					func() bool { return snapMemo.Get().maxProgress > 0 },
 					func() float32 { return headerSize.Get().Width },
+					func() float32 { return headerSize.Get().Width },
 					func() float32 { return 18 },
 				)
 			})

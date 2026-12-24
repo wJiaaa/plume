@@ -39,7 +39,7 @@ func (c *Controller) buildPanelToggle(top, right float32) {
 
 type panelTopRowMetrics struct {
 	panelW, panelProgress, maxProgress, leftPad, rightPad    float32
-	fullW, width, clipW, dividerAlpha                        float32
+	fullW, fullClipW, width, clipW, dividerAlpha             float32
 	panelOpen, fullyMaximized, collapsed, compact, animating bool
 }
 
@@ -84,6 +84,7 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 			leftPad:        lp,
 			rightPad:       rp,
 			fullW:          fullW,
+			fullClipW:      max(float32(0), fullW-rp),
 			width:          width,
 			clipW:          max(float32(0), width-rp),
 			dividerAlpha:   divA,
@@ -144,6 +145,10 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 				// 使用同帧几何宽扣除更新胶囊宽，避免 clip.Size() 滞后一帧引起还原/滑动期间页签区反转或跳宽。
 				return max(float32(0), metricsMemo.Get().clipW-readF(live.TrailingWidth))
 			}
+			fullClipWFn := func() float32 {
+				// 标签文字上限按开合进度为 1 时的可用宽计算，避免开合动画期间标签宽度一路变化带动按钮单帧跳动。
+				return max(float32(0), metricsMemo.Get().fullClipW-readF(live.TrailingWidth))
+			}
 			clip.Children(func() {
 				// 始终自适应 panel-top-clip 实宽（Grow(1)+MinWidth(0)），使右端 [↗□]/[⤢] 完整贴靠永不被右缘硬竖切，
 				// 左侧标签条由自身真 Alpha EdgeFade 顺滑羽化露出。
@@ -158,6 +163,7 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 						mode.compact,
 						animatingFn,
 						clipWFn,
+						fullClipWFn,
 						func() float32 { return metricsMemo.Get().leftPad },
 					)
 				})
@@ -173,11 +179,11 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 
 // buildPanelHeaderControls 按旧版 Electron PanelArea.tsx 对齐顶栏分区：
 // 左侧 [横滚标签条 + 加号按钮]，中间可拖窗口留白，右侧靠右固定 [弹出独立窗口, 全屏/退出全屏]。
-func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
-	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, clipWFn, leftPadFn)
+func (c *Controller) buildPanelHeaderControls(compact bool, maxMoving func() bool, clipWFn, fullClipWFn, leftPadFn func() float32) {
+	c.buildPanelHeaderControlsLive(func() bool { return compact }, maxMoving, clipWFn, fullClipWFn, leftPadFn)
 }
 
-func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, clipWFn, leftPadFn func() float32) {
+func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bool, clipWFn, fullClipWFn, leftPadFn func() float32) {
 	pal := theme.Reader()
 	reducedFn := theme.ReducedOf(pal)
 	isReduced := func() bool { return reducedFn() || c.app.ReduceMotion() }
@@ -328,16 +334,18 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		_ = c.app.Signals.Watch(kit.DomainLayout)
 		return (compactFn == nil || !compactFn()) || c.header.Maximized
 	})
-	headingAvail := func() float32 {
+	availFor := func(clipFn func() float32) float32 {
 		var clipW, leftPad float32
-		if clipWFn != nil {
-			clipW = clipWFn()
+		if clipFn != nil {
+			clipW = clipFn()
 		}
 		if leftPadFn != nil {
 			leftPad = leftPadFn()
 		}
 		return max(float32(0), clipW-leftPad-panelHeaderControlsReserve)
 	}
+	headingAvail := func() float32 { return availFor(clipWFn) }
+	fullHeadingAvail := func() float32 { return availFor(fullClipWFn) }
 	minSwitcherW := ui.NewMemo(func() float32 {
 		avail := headingAvail()
 		if len(slotsMemo.Get()) == 0 {
@@ -346,11 +354,10 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		minTabsFloor := min(float32(28), avail)
 		return min(scopeSwitcherMinWidth, max(float32(0), avail-minTabsFloor))
 	})
-	minTabsW := ui.NewMemo(func() float32 {
+	minTabsFor := func(avail float32) float32 {
 		if len(slotsMemo.Get()) == 0 {
 			return 0
 		}
-		avail := headingAvail()
 		minTabsFloor := min(float32(28), avail)
 		// 三端统一优先保住标签区预留宽（所有标签完整宽之和，封顶单个最宽标签 193px）；
 		// 空间不足时先连续收缩切换器至仅留图标与箭头，仍不够再压标签；切换标签时不牵动切换器跳宽。
@@ -358,20 +365,25 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			return min(tabsReservedWMemo.Get(), max(minTabsFloor, max(float32(0), avail-scopeSwitcherMinWidth)))
 		}
 		return minTabsFloor
+	}
+	minTabsW := ui.NewMemo(func() float32 {
+		return minTabsFor(headingAvail())
 	})
-	// tabViewFor 与 minTabsW 一致，算出切换器按自然宽或收缩下限占宽后标签区同帧实际分到的宽度。
-	tabViewFor := func(avail float32) float32 {
+	// tabViewFor 算出切换器按自然宽或收缩下限占宽后标签区实际分到的宽度。
+	tabViewFor := func(avail, minTabs float32) float32 {
 		if nat := switcherNaturalWMemo.Get(); nat > 0 {
-			return max(minTabsW.Get(), avail-nat)
+			return max(minTabs, avail-nat)
 		}
 		return avail
 	}
-	// tabLimitW 不加弹出/全屏按钮隐藏时多出的 22/42px，避免切到起始页时所有标签突然变宽。
+	// tabLimitW 使用开合进度为 1 时的可用宽（且不加弹出/全屏按钮隐藏时多出的 22/42px），
+	// 避免开合动画期间标签宽度随滑入滑出变化，或切到起始页时所有标签突然变宽。
 	tabLimitW := ui.NewMemo(func() float32 {
 		if len(slotsMemo.Get()) == 0 {
 			return 0
 		}
-		return tabViewFor(headingAvail())
+		fullAvail := fullHeadingAvail()
+		return tabViewFor(fullAvail, minTabsFor(fullAvail))
 	})
 	tabGeom := ui.NewMemo(func() panelTabGeom {
 		if len(slotsMemo.Get()) == 0 {
@@ -385,7 +397,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 			avail += 22
 		}
 		left, w := c.activePanelTabMetrics(slotsMemo.Get(), activeKeyMemo.Get(), tabLimitW.Get(), locales.In(locales.ActiveLocale()), uiCtx)
-		return panelTabGeom{left: left, w: w, view: tabViewFor(avail)}
+		return panelTabGeom{left: left, w: w, view: tabViewFor(avail, minTabsW.Get())}
 	})
 
 	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Shrink(1), s.Align(s.Center), s.Gap(2), s.Overflow(s.Clip)).Children(func() {

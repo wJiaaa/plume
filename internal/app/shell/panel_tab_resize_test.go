@@ -674,3 +674,171 @@ func TestDumpChrome4Fix3Screenshots(t *testing.T) {
 		saveChrome4PNG(t, filepath.Join(dir, "mac_audible_default_1240"+th.suffix+".png"), h.tester.Image())
 	}
 }
+
+func TestTabWidthStableAcrossPanelSlide(t *testing.T) {
+	m := locales.In("zh-Hans")
+	profiles := []chromeTestProfile{
+		mainChromeProfiles[0], // mac
+		mainChromeProfiles[2], // windows
+		mainChromeProfiles[3], // linux-right
+		mainChromeProfiles[4], // linux-left
+	}
+	tabNames := []string{
+		"alpha-very-long-preview-tab-one.go",
+		"beta-very-long-preview-tab-two.go",
+		"gamma-very-long-preview-tab-three.go",
+	}
+	const activeIdx = 1
+	activeName := tabNames[activeIdx]
+
+	findUnclippedX := func(h *harness, label string) (float32, bool) {
+		info, ok := h.tester.AccessByRole(ui.RoleButton, label)
+		if !ok {
+			return 0, false
+		}
+		if info.UnclippedBounds.W > 0 {
+			return info.UnclippedBounds.X, true
+		}
+		return info.Bounds.X, true
+	}
+
+	checkNoSingleFrameJump := func(t *testing.T, ctx, label string, xs []float32, reverseAt int) {
+		t.Helper()
+		if len(xs) < 3 {
+			return
+		}
+		for i := 1; i < len(xs)-1; i++ {
+			if reverseAt >= 0 && (i == reverseAt || i == reverseAt-1) {
+				continue
+			}
+			cur := float32(math.Abs(float64(xs[i] - xs[i-1])))
+			prev := float32(0)
+			if i >= 2 {
+				prev = float32(math.Abs(float64(xs[i-1] - xs[i-2])))
+			}
+			next := float32(math.Abs(float64(xs[i+1] - xs[i])))
+			if cur > 4 && cur > 2.5*prev && cur > 2.5*next {
+				t.Errorf("%s: %s 单帧跳动 step=%d move=%.2fpx (prev=%.2f next=%.2f x=%.2f->%.2f)",
+					ctx, label, i, cur, prev, next, xs[i-1], xs[i])
+			}
+		}
+	}
+
+	for _, prof := range profiles {
+		for _, page := range []string{"chat", "group"} {
+			t.Run(prof.name+"/"+page, func(t *testing.T) {
+				h, chat1, _, groupName := setupChromeHarness(t, prof)
+				h.app.Prefs.ReduceMotion = "off"
+				h.app.SidebarOpen = true
+				h.tester.Resize(1240, 760)
+				h.notifyAll()
+				h.settle()
+
+				if page == "group" {
+					h.app.actions.OpenRailPage(botsPageSurface)
+					h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
+					h.applyUntil("群出现在侧栏", func() bool {
+						h.tester.Frame()
+						return h.tester.HasText(groupName)
+					})
+					if err := h.tester.Click(groupName); err != nil {
+						t.Fatalf("%s/%s: 进入群聊页失败: %v", prof.name, page, err)
+					}
+					h.applyUntil("群聊页面板开关就绪", func() bool {
+						h.tester.Frame()
+						_, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelToggleOpen())
+						return ok
+					})
+				} else {
+					h.app.sessions.OpenSession(chat1)
+					h.applyUntil("对话加载完成", func() bool {
+						v := h.app.Views[chat1]
+						return v != nil && !v.Loading
+					})
+				}
+
+				openPreviewTabs(t, h, tabNames...)
+				tabs := h.panelTabs()
+				if len(tabs) < 2 {
+					t.Fatalf("%s/%s: 预期至少 2 个标签，实际 %d", prof.name, page, len(tabs))
+				}
+				targetID := tabs[len(tabs)-2].ID
+				panelframe.SelectPanelTab(&h.app.panels.frame, targetID)
+				h.setPanelOpen(true)
+				h.settle()
+				waitPreviewFileLoaded(t, h, tabNames[len(tabNames)-1])
+				panelframe.SelectPanelTab(&h.app.panels.frame, targetID)
+				h.settle()
+
+				baseTab, okBase := h.tester.AccessByRole(ui.RoleTab, activeName)
+				if !okBase {
+					t.Fatalf("%s/%s: 展开态找不到标签 %q", prof.name, page, activeName)
+				}
+				baseW := baseTab.UnclippedBounds.W
+				if baseW <= 0 {
+					baseW = baseTab.Bounds.W
+				}
+
+				runSlide := func(action string, trigger func(f int)) {
+					var closeXs, addXs []float32
+					reverseAt := -1
+					widthReported := false
+					for f := range 45 {
+						if action == "open-mid-reverse" && f == 7 {
+							reverseAt = len(closeXs)
+						}
+						trigger(f)
+						pumpHarnessUpdates(h)
+						h.tester.Frame()
+						tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
+						tab, okTab := h.tester.AccessByRole(ui.RoleTab, activeName)
+						if okTab {
+							w := tab.UnclippedBounds.W
+							if w <= 0 {
+								w = tab.Bounds.W
+							}
+							if !widthReported && math.Abs(float64(w-baseW)) > 0.5 {
+								t.Errorf("%s/%s/%s/f%d: 标签完整宽变化 %.2f != 展开宽 %.2f (tlW=%.2f)",
+									prof.name, page, action, f, w, baseW, tl.Bounds.W)
+								widthReported = true
+							}
+						}
+						if !okTL || tl.Bounds.W < 80 {
+							continue
+						}
+						if cx, ok := findUnclippedX(h, m.PanelCloseTabLabel(activeName)); ok {
+							closeXs = append(closeXs, cx)
+						}
+						if ax, ok := findUnclippedX(h, m.PanelAddLabel()); ok {
+							addXs = append(addXs, ax)
+						}
+					}
+					ctx := prof.name + "/" + page + "/" + action
+					checkNoSingleFrameJump(t, ctx, "×", closeXs, reverseAt)
+					checkNoSingleFrameJump(t, ctx, "＋", addXs, reverseAt)
+					h.settle()
+				}
+
+				h.setPanelOpen(false)
+				h.settle()
+				runSlide("open", func(f int) {
+					if f == 0 {
+						h.setPanelOpen(true)
+					}
+				})
+				runSlide("close", func(f int) {
+					if f == 0 {
+						h.setPanelOpen(false)
+					}
+				})
+				runSlide("open-mid-reverse", func(f int) {
+					if f == 0 {
+						h.setPanelOpen(true)
+					} else if f == 7 {
+						h.setPanelOpen(false)
+					}
+				})
+			})
+		}
+	}
+}
