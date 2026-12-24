@@ -14,12 +14,21 @@ import (
 )
 
 func (r *renderCtx) renderText(n *ResolvedNode) {
+	recordNodeBuild("text", n.Path)
 	pal := r.reader()
-	txt := propString(n.Props, "text", "value")
-	if txt == "" {
-		txt = n.Text
+	readNode := r.nodeReader(n)
+	textFn := func() string {
+		cur := readNode()
+		txt := propString(cur.Props, "text", "value")
+		if txt == "" {
+			txt = cur.Text
+		}
+		if txt == "" && cur.Error != "" {
+			return cur.Error
+		}
+		return txt
 	}
-	if txt == "" {
+	if r.live == nil && textFn() == "" {
 		return
 	}
 	fontSize := theme.FontBody
@@ -31,12 +40,16 @@ func (r *renderCtx) renderText(n *ResolvedNode) {
 	case "lg":
 		fontSize = theme.FontH3
 	}
-	tone := propString(n.Props, "tone", "color")
-	muted := propBool(n.Props, "muted")
 	attrs := []s.Attr{
 		s.FontSize(fontSize),
 		s.LineHeight(1.5),
-		s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneTextColor(cur, tone, muted) })),
+		s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+			node := readNode()
+			if node.Error != "" {
+				return cur.Danger
+			}
+			return toneTextColor(cur, propString(node.Props, "tone", "color"), propBool(node.Props, "muted"))
+		})),
 	}
 	if propBool(n.Props, "bold") {
 		attrs = append(attrs, s.FontWeight(theme.WeightSemibold))
@@ -46,16 +59,21 @@ func (r *renderCtx) renderText(n *ResolvedNode) {
 	if propBool(n.Props, "mono") {
 		attrs = append(attrs, s.Font("monospace"))
 	}
-	ui.Text(txt).Key(r.nextKey("text")).Style(attrs...).Selectable()
+	el := ui.Text(textFn).Key(r.nodeKey(n, "text")).Style(attrs...).Selectable()
+	r.applyEnter(el, n)
 }
 
 func (r *renderCtx) renderHeading(n *ResolvedNode) {
 	pal := r.reader()
-	txt := propString(n.Props, "text", "title")
-	if txt == "" {
-		txt = n.Text
+	readNode := r.nodeReader(n)
+	textFn := func() string {
+		cur := readNode()
+		if txt := propString(cur.Props, "text", "title"); txt != "" {
+			return txt
+		}
+		return cur.Text
 	}
-	if txt == "" {
+	if r.live == nil && textFn() == "" {
 		return
 	}
 	level := int(propFloat(n.Props, 2, "level"))
@@ -68,43 +86,55 @@ func (r *renderCtx) renderHeading(n *ResolvedNode) {
 	default:
 		size = theme.FontH3
 	}
-	ui.Text(txt).Key(r.nextKey("heading")).Style(
+	el := ui.Text(textFn).Key(r.nodeKey(n, "heading")).Style(
 		s.FontSize(size), s.FontWeight(theme.WeightSemibold),
 		s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 		s.LineHeight(1.35),
 	).Selectable()
+	r.applyEnter(el, n)
 }
 
 func (r *renderCtx) renderStat(n *ResolvedNode) {
+	recordNodeBuild("stat", n.Path)
 	pal := r.reader()
-	lbl := propString(n.Props, "label", "title")
-	val := propString(n.Props, "value")
-	delta := propString(n.Props, "delta", "change")
-	unit := propString(n.Props, "unit")
-	tone := propString(n.Props, "tone")
+	readNode := r.nodeReader(n)
+	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	valFn := func() string {
+		cur := readNode()
+		val := propString(cur.Props, "value")
+		if unit := propString(cur.Props, "unit"); unit != "" {
+			return val + " " + unit
+		}
+		return val
+	}
+	deltaFn := func() string { return propString(readNode().Props, "delta", "change") }
 
-	box := ui.Column().Key(r.nextKey("stat")).Style(
+	box := ui.Column().Key(r.nodeKey(n, "stat")).Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space12), s.Gap(theme.Space4),
 		s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
 		}),
 	)
+	r.applyEnter(box, n)
 	box.Children(func() {
-		if lbl != "" {
-			ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
-		}
+		ui.Show(func() bool { return lblFn() != "" }, func() {
+			ui.Text(lblFn).Style(
+				s.FontSize(theme.FontCaption),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.SingleLine(true),
+			)
+		})
 		ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-			displayVal := val
-			if unit != "" {
-				displayVal += " " + unit
-			}
-			ui.Text(displayVal).Style(
+			ui.Text(valFn).Style(
 				s.FontSize(theme.FontH1), s.FontWeight(theme.WeightSemibold),
 				s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
 			).Selectable()
-			if delta != "" {
+			ui.Show(func() bool { return deltaFn() != "" }, func() {
 				colFn := theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+					node := readNode()
+					tone := propString(node.Props, "tone")
+					delta := propString(node.Props, "delta", "change")
 					if tone == "" {
 						if strings.HasPrefix(delta, "+") {
 							return cur.Ok
@@ -114,38 +144,47 @@ func (r *renderCtx) renderStat(n *ResolvedNode) {
 					}
 					return toneTextColor(cur, tone, true)
 				})
-				ui.Text(delta).Style(
+				ui.Text(deltaFn).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
 					s.FontFeatures("tnum"), s.TextColor(colFn),
 				)
-			}
+			})
 		})
 	})
 }
 
 func (r *renderCtx) renderBadge(n *ResolvedNode) {
-	txt := propString(n.Props, "label", "text", "value")
-	if txt == "" {
-		txt = n.Text
+	readNode := r.nodeReader(n)
+	txtFn := func() string {
+		cur := readNode()
+		if txt := propString(cur.Props, "label", "text", "value"); txt != "" {
+			return txt
+		}
+		return cur.Text
 	}
-	if txt == "" {
+	if r.live == nil && txtFn() == "" {
 		return
 	}
-	display.Badge(display.BadgeSpec{
-		Key:  r.nextKey("badge"),
-		Text: func() string { return txt },
+	el := display.Badge(display.BadgeSpec{
+		Key:  r.nodeKey(n, "badge"),
+		Text: txtFn,
 		Tone: parseBadgeTone(propString(n.Props, "tone", "variant")),
 		Dot:  propBool(n.Props, "dot"),
 	})
+	r.applyEnter(el, n)
 }
 
 func (r *renderCtx) renderCallout(n *ResolvedNode) {
 	pal := r.reader()
+	readNode := r.nodeReader(n)
 	tone := strings.ToLower(propString(n.Props, "tone", "variant"))
-	title := propString(n.Props, "title")
-	body := propString(n.Props, "text")
-	if body == "" {
-		body = n.Text
+	titleFn := func() string { return propString(readNode().Props, "title") }
+	bodyFn := func() string {
+		cur := readNode()
+		if body := propString(cur.Props, "text"); body != "" {
+			return body
+		}
+		return cur.Text
 	}
 	ic := icons.Info
 	switch tone {
@@ -156,7 +195,7 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 	case "danger", "error":
 		ic = icons.CircleAlert
 	}
-	box := ui.Row().Key(r.nextKey("callout")).Style(
+	box := ui.Row().Key(r.nodeKey(n, "callout")).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10),
 		s.Align(s.Start), s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -168,6 +207,7 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 			)
 		}),
 	)
+	r.applyEnter(box, n)
 	box.Children(func() {
 		ui.Icon(ic).Style(
 			s.Width(15),
@@ -177,37 +217,48 @@ func (r *renderCtx) renderCallout(n *ResolvedNode) {
 			s.NoShrink(true),
 		)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-			if title != "" {
-				ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })))
-			}
-			if body != "" {
-				ui.Text(body).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Selectable()
-			}
-			for _, ch := range n.Children {
-				r.renderNode(ch)
-			}
+			ui.Show(func() bool { return titleFn() != "" }, func() {
+				ui.Text(titleFn).Style(
+					s.FontSize(theme.FontControl),
+					s.FontWeight(theme.WeightSemibold),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+			})
+			ui.Show(func() bool { return bodyFn() != "" }, func() {
+				ui.Text(bodyFn).Style(
+					s.FontSize(theme.FontSmall),
+					s.LineHeight(1.45),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				).Selectable()
+			})
+			r.renderChildren(n)
 		})
 	})
 }
 
 func (r *renderCtx) renderProgress(n *ResolvedNode) {
 	pal := r.reader()
-	lbl := propString(n.Props, "label", "title")
-	val := propFloat(n.Props, 0, "value")
-	maxV := propFloat(n.Props, 100, "max")
-	if maxV <= 0 {
-		maxV = 100
+	readNode := r.nodeReader(n)
+	lblFn := func() string { return propString(readNode().Props, "label", "title") }
+	ratioFn := func() float32 {
+		cur := readNode()
+		val := propFloat(cur.Props, 0, "value")
+		maxV := propFloat(cur.Props, 100, "max")
+		if maxV <= 0 {
+			maxV = 100
+		}
+		return float32(max(0.0, min(1.0, val/maxV)))
 	}
-	ratio := float32(max(0.0, min(1.0, val/maxV)))
-	tone := strings.ToLower(propString(n.Props, "tone"))
+	toneFn := func() string { return strings.ToLower(propString(readNode().Props, "tone")) }
 	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	key := r.nextKey("progress")
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+	box := ui.Column().Key(r.nodeKey(n, "progress")).Style(s.Width(s.Fill), s.Gap(theme.Space4))
+	r.applyEnter(box, n)
+	box.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			if lbl != "" {
-				ui.Text(lbl).Style(s.FontSize(theme.FontSmall), s.TextColor(mutedCol))
-			}
-			ui.Text(fmt.Sprintf("%d%%", int(ratio*100+0.5))).Style(
+			ui.Show(func() bool { return lblFn() != "" }, func() {
+				ui.Text(lblFn).Style(s.FontSize(theme.FontSmall), s.TextColor(mutedCol))
+			})
+			ui.Text(func() string { return fmt.Sprintf("%d%%", int(ratioFn()*100+0.5)) }).Style(
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(mutedCol),
 			)
 		})
@@ -218,7 +269,14 @@ func (r *renderCtx) renderProgress(n *ResolvedNode) {
 			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
 			s.Overflow(s.Clip),
 		).Children(func() {
-			ui.Box().Style(s.Height(6), s.Width(s.Percent(ratio*100)), s.Radius(3), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, tone) })))
+			ui.Box().Style(
+				s.Height(6),
+				s.Radius(3),
+				s.Dynamic(func() s.Attr {
+					return s.Width(s.Percent(ratioFn() * 100))
+				}),
+				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return toneAccentColor(cur, toneFn()) })),
+			)
 		})
 	})
 }

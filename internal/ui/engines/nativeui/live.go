@@ -17,6 +17,15 @@ const (
 	nodeEnterOffsetY  = float32(6)
 )
 
+// nodeBuildHook 仅用于包内单测统计控件与节点构建/重建次数，生产态恒为 nil。
+var nodeBuildHook func(kind, path string)
+
+func recordNodeBuild(kind, path string) {
+	if nodeBuildHook != nil {
+		nodeBuildHook(kind, path)
+	}
+}
+
 // nodeSlot 是传给 ui.For 的可比较纯值槽位，确保路径与类型不变时节点行元素永不重建。
 type nodeSlot struct {
 	path string
@@ -264,21 +273,42 @@ func RenderLive(
 		rc.interactive = ui.Untrack(opts.Interactive)
 	}
 	wrap.Children(func() {
-		mountLiveChildren(rc, lt, "")
+		ui.Show(func() bool { return lt.errorSig.Get() != "" }, func() {
+			ui.Text(lt.errorSig.Get).Style(
+				s.FontSize(theme.FontSmall),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+			)
+		})
+		mountLiveChildren(rc, lt, "", nil)
 	})
 	return wrap
 }
 
-func mountLiveChildren(rc *renderCtx, lt *liveTree, parentPath string) {
+func mountLiveChildren(
+	rc *renderCtx,
+	lt *liveTree,
+	parentPath string,
+	wrapCell func(slot nodeSlot, render func()),
+) {
 	sig := lt.kidsSig(parentPath)
+	childRC := &renderCtx{
+		pal:    rc.pal,
+		state:  rc.state,
+		opts:   rc.opts,
+		labels: rc.labels,
+		live:   lt,
+	}
 	ui.For(sig.Get, nodeSlot.key, func(slot nodeSlot) {
 		nodeSig := lt.nodeSig(slot.path)
-		ui.DynamicOn(func() *ResolvedNode { return nodeSig.Get() }, func(rn *ResolvedNode) {
-			if rn == nil {
-				return
-			}
-			rc.renderNode(rn)
-		})
+		rn := ui.Untrack(nodeSig.Get)
+		if rn == nil {
+			return
+		}
+		if wrapCell != nil {
+			wrapCell(slot, func() { childRC.renderNode(rn) })
+			return
+		}
+		childRC.renderNode(rn)
 	})
 }
 
@@ -304,19 +334,18 @@ func attachNodeEnterMotion(
 	if ui.Untrack(themeReduced) {
 		return
 	}
-	progress := float32(0)
+	progress := ui.NewSignal(float32(0))
 	var elapsed time.Duration
 	el.Style(
-		ui.LiveOpacity(func() float32 { return progress }),
+		ui.LiveOpacity(progress.Get),
 		ui.LivePose(func() s.Transform {
-			return s.Transform{Y: (1 - progress) * nodeEnterOffsetY}
+			return s.Transform{Y: (1 - progress.Get()) * nodeEnterOffsetY}
 		}),
 	)
 	// MyGo 1.0 OnFrame 返回 false 后永久停钟，避免稳态持续出帧。
 	ui.OnFrame(func(f ui.Frame) bool {
 		if ui.Untrack(themeReduced) {
-			progress = 1
-			el.Repaint()
+			progress.Set(1)
 			return false
 		}
 		if f.Delta > 0 {
@@ -324,12 +353,10 @@ func attachNodeEnterMotion(
 		}
 		u := float32(elapsed.Seconds() / nodeEnterDuration.Seconds())
 		if u >= 1 {
-			progress = 1
-			el.Repaint()
+			progress.Set(1)
 			return false
 		}
-		progress = chartEaseOut(u)
-		el.Repaint()
+		progress.Set(chartEaseOut(u))
 		return true
 	})
 }
@@ -357,7 +384,13 @@ func equalResolvedNode(a, b *ResolvedNode) bool {
 		a.PartialData != b.PartialData || a.Synthetic != b.Synthetic || a.Error != b.Error {
 		return false
 	}
-	return equalAnyMap(a.Props, b.Props)
+	if !equalAnyMap(a.Props, b.Props) {
+		return false
+	}
+	if a.Type == CompButton {
+		return equalAnyMap(a.CalcScope, b.CalcScope) && equalAnyMap(a.LocalScope, b.LocalScope)
+	}
+	return true
 }
 
 func equalAnyMap(a, b map[string]any) bool {

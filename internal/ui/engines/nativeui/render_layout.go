@@ -19,7 +19,70 @@ type renderCtx struct {
 	opts        RenderOptions
 	interactive bool
 	labels      Labels
+	live        *liveTree
 	seq         int
+}
+
+func (r *renderCtx) isInteractive() bool {
+	if r.live != nil {
+		if r.opts.Interactive == nil {
+			return false
+		}
+		return r.opts.Interactive()
+	}
+	return r.interactive
+}
+
+func (r *renderCtx) canSend() bool {
+	if r.live != nil {
+		fn := r.opts.canSendReader()
+		if fn == nil {
+			return false
+		}
+		return fn()
+	}
+	return r.interactive
+}
+
+func (r *renderCtx) nodeKey(n *ResolvedNode, tag string) string {
+	if n != nil && n.Path != "" {
+		return fmt.Sprintf("%s-%s-%s", r.opts.Key, n.Path, tag)
+	}
+	return r.nextKey(tag)
+}
+
+func (r *renderCtx) nodeReader(n *ResolvedNode) func() *ResolvedNode {
+	if r.live != nil && n != nil && n.Path != "" {
+		sig := r.live.nodeSig(n.Path)
+		return func() *ResolvedNode {
+			if cur := sig.Get(); cur != nil {
+				return cur
+			}
+			return n
+		}
+	}
+	return func() *ResolvedNode { return n }
+}
+
+func (r *renderCtx) renderChildren(n *ResolvedNode) {
+	if r.live != nil && n != nil && n.Path != "" {
+		mountLiveChildren(r, r.live, n.Path, nil)
+		return
+	}
+	for _, ch := range n.Children {
+		r.renderNode(ch)
+	}
+}
+
+func (r *renderCtx) applyEnter(el ui.Element, n *ResolvedNode) {
+	if r.live == nil || n == nil || n.Path == "" {
+		return
+	}
+	seenKey := n.Path
+	if r.opts.Key != "" {
+		seenKey = r.opts.Key + "\x00" + n.Path
+	}
+	attachNodeEnterMotion(el, seenKey, r.transient(), r.reader(), r.opts.ReducedMotion)
 }
 
 func (r *renderCtx) reader() ui.Reader[theme.Palette] {
@@ -89,20 +152,20 @@ func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Elem
 	return card
 }
 
-// Render 解析、校验并渲染完整的 ```ui 原生界面块；解析或硬门限越界时返回诊断与 error，由上层整块退源码。
+// Render 解析、校验并渲染完整的 ```ui 原生界面块；严格校验或硬门限越界时返回诊断与 error，由上层整块退源码。
 func Render(src string, state *BlockState, opts RenderOptions) (*Diagnostic, error) {
 	if state == nil {
 		state = NewBlockState()
 	}
 	state.ensureMaps()
-	roots, diag, err := ResolveAndValidate(src, state.Values)
+	_, diag, err := ResolveAndValidate(src, state.MergedValues())
 	if err != nil {
 		if diag != nil && diag.BlockKey == "" {
 			diag.BlockKey = opts.Key
 		}
 		return diag, err
 	}
-	RenderResolved(roots, state, opts)
+	RenderLive(func() string { return src }, nil, state, opts)
 	return nil, nil
 }
 
@@ -184,9 +247,14 @@ func (r *renderCtx) renderNode(n *ResolvedNode) {
 
 func (r *renderCtx) renderCard(n *ResolvedNode) {
 	pal := r.reader()
-	title := propString(n.Props, "title")
-	subtitle := propString(n.Props, "subtitle", "description")
-	card := ui.Column().Key(r.nextKey("card")).Style(
+	readNode := r.nodeReader(n)
+	titleFn := func() string { return propString(readNode().Props, "title") }
+	subFn := func() string { return propString(readNode().Props, "subtitle", "description") }
+	hasHeader := func() bool { return titleFn() != "" || subFn() != "" }
+	hasTitle := func() bool { return titleFn() != "" }
+	hasSub := func() bool { return subFn() != "" }
+
+	card := ui.Column().Key(r.nodeKey(n, "card")).Style(
 		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16), s.Gap(theme.Space12),
 		s.BorderWidth(1),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -197,29 +265,36 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 			)
 		}),
 	)
+	r.applyEnter(card, n)
 	card.Children(func() {
-		if title != "" || subtitle != "" {
+		ui.Show(hasHeader, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				if title != "" {
-					ui.Text(title).Style(s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })))
-				}
-				if subtitle != "" {
-					ui.Text(subtitle).Style(s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
-				}
+				ui.Show(hasTitle, func() {
+					ui.Text(titleFn).Style(
+						s.FontSize(theme.FontH3),
+						s.FontWeight(theme.WeightSemibold),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+				})
+				ui.Show(hasSub, func() {
+					ui.Text(subFn).Style(
+						s.FontSize(theme.FontSmall),
+						s.LineHeight(1.45),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				})
 			})
-		}
-		for _, ch := range n.Children {
-			r.renderNode(ch)
-		}
+		})
+		r.renderChildren(n)
 	})
 }
 
 func (r *renderCtx) renderStack(n *ResolvedNode) {
 	gap := clampGap(propFloat(n.Props, float64(theme.Space8), "gap"))
-	ui.Column().Key(r.nextKey("stack")).Style(s.Width(s.Fill), s.Gap(gap)).Children(func() {
-		for _, ch := range n.Children {
-			r.renderNode(ch)
-		}
+	col := ui.Column().Key(r.nodeKey(n, "stack")).Style(s.Width(s.Fill), s.Gap(gap))
+	r.applyEnter(col, n)
+	col.Children(func() {
+		r.renderChildren(n)
 	})
 }
 
@@ -237,19 +312,27 @@ func (r *renderCtx) renderRow(n *ResolvedNode) {
 	case "between":
 		attrs = append(attrs, s.Justify(s.SpaceBetween))
 	}
-	ui.Row().Key(r.nextKey("row")).Style(attrs...).Children(func() {
-		for _, ch := range n.Children {
-			r.renderNode(ch)
-		}
+	row := ui.Row().Key(r.nodeKey(n, "row")).Style(attrs...)
+	r.applyEnter(row, n)
+	row.Children(func() {
+		r.renderChildren(n)
 	})
 }
 
 func (r *renderCtx) renderGrid(n *ResolvedNode) {
 	cols := max(1, min(6, int(propFloat(n.Props, 2, "cols", "columns"))))
 	gap := clampGap(propFloat(n.Props, float64(theme.Space10), "gap"))
-	ui.Box().Key(r.nextKey("grid")).Style(
+	grid := ui.Box().Key(r.nodeKey(n, "grid")).Style(
 		s.Width(s.Fill), s.Columns(s.Repeat(cols, s.Fr(1))), s.Gap(gap),
-	).Children(func() {
+	)
+	r.applyEnter(grid, n)
+	grid.Children(func() {
+		if r.live != nil && n.Path != "" {
+			mountLiveChildren(r, r.live, n.Path, func(_ nodeSlot, render func()) {
+				ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(render)
+			})
+			return
+		}
 		for _, ch := range n.Children {
 			ui.Column().Style(s.Width(s.Fill), s.MinWidth(0)).Children(func() { r.renderNode(ch) })
 		}
@@ -258,98 +341,147 @@ func (r *renderCtx) renderGrid(n *ResolvedNode) {
 
 func (r *renderCtx) renderTabs(n *ResolvedNode) {
 	pal := r.reader()
-	var tabs []*ResolvedNode
-	for _, ch := range n.Children {
-		if ch != nil && ch.Type == CompTab {
-			tabs = append(tabs, ch)
+	tabsKey := r.nodeKey(n, "tabs")
+	tabsSigFn := func() string {
+		if r.live != nil && n.Path != "" {
+			slots := r.live.kidsSig(n.Path).Get()
+			var sig string
+			for _, sl := range slots {
+				if sl.typ == CompTab {
+					sig += sl.path + "\x00"
+				}
+			}
+			return sig
 		}
-	}
-	if len(tabs) == 0 {
-		r.renderStack(n)
-		return
-	}
-	tabsID := propString(n.Props, "id", "name")
-	if tabsID == "" {
-		tabsID = r.nextKey("tabs")
-	}
-	defaultID := propString(n.Props, "default", "value")
-	key := r.nextKey("tabs-box")
-
-	activeIdx := ui.NewMemo(func() int {
-		_ = r.state.Rev()
-		activeID := r.state.Tabs[tabsID]
-		if activeID == "" {
-			activeID = defaultID
-		}
-		for i, tb := range tabs {
-			if tabIDFor(tb, i) == activeID {
-				return i
+		var sig string
+		for _, ch := range n.Children {
+			if ch != nil && ch.Type == CompTab {
+				sig += ch.Path + "\x00"
 			}
 		}
-		return 0
-	})
-
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
-		ui.Row().Key(key+"-bar").Style(
-			s.Width(s.Fill), s.Gap(theme.Space4), s.Wrap(true),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })), s.Padding(0, 0, theme.Space6, 0),
-		).Children(func() {
-			for i, tb := range tabs {
-				idx := i
-				id := tabIDFor(tb, i)
-				lbl := propString(tb.Props, "label", "title")
-				if lbl == "" {
-					lbl = id
+		return sig
+	}
+	collectTabs := func() []*ResolvedNode {
+		if r.live != nil && n.Path != "" {
+			slots := ui.Untrack(r.live.kidsSig(n.Path).Get)
+			out := make([]*ResolvedNode, 0, len(slots))
+			for _, sl := range slots {
+				if sl.typ != CompTab {
+					continue
 				}
-				isSel := func() bool { return activeIdx.Get() == idx }
-				primitive.ClickableBox(primitive.ClickableBoxSpec{
-					Key:      fmt.Sprintf("%s-tab-%d", key, i),
-					Label:    func() string { return lbl },
-					Tone:     primitive.ToneSubtle,
-					Radius:   primitive.RadiusBtn,
-					Height:   theme.HeightMD,
-					Padding:  s.Padding(0, theme.Space10),
-					Align:    s.Center,
-					Justify:  s.Center,
-					Selected: isSel,
-					ExtraStyle: []s.Attr{
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(
-								s.Hover(s.Background(cur.CardHover.Alpha(0.65)), s.TextColor(cur.Ink)),
-								s.When(isSel,
-									s.Background(cur.CardHover),
-									s.TextColor(cur.Ink),
-									s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-								),
-							)
-						}),
-					},
-					OnClick: func() {
-						if r.state.SetTab(tabsID, id, r.interactive) && r.interactive {
-							r.persist()
+				if rn := ui.Untrack(r.live.nodeSig(sl.path).Get); rn != nil {
+					out = append(out, rn)
+				}
+			}
+			return out
+		}
+		out := make([]*ResolvedNode, 0, len(n.Children))
+		for _, ch := range n.Children {
+			if ch != nil && ch.Type == CompTab {
+				out = append(out, ch)
+			}
+		}
+		return out
+	}
+
+	readNode := r.nodeReader(n)
+	key := r.nodeKey(n, "tabs-box")
+	box := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10))
+	r.applyEnter(box, n)
+	box.Children(func() {
+		ui.DynamicOn(tabsSigFn, func(_ string) {
+			tabs := collectTabs()
+			if len(tabs) == 0 {
+				r.renderChildren(n)
+				return
+			}
+			initCur := ui.Untrack(readNode)
+			tabsID := propString(initCur.Props, "id", "name")
+			if tabsID == "" {
+				tabsID = tabsKey
+			}
+			defaultID := propString(initCur.Props, "default", "value")
+			activeIdx := ui.NewMemo(func() int {
+				_ = r.state.Rev()
+				activeID := r.state.Tabs[tabsID]
+				if activeID == "" {
+					activeID = defaultID
+				}
+				for i, tb := range tabs {
+					if tabIDFor(tb, i) == activeID {
+						return i
+					}
+				}
+				return 0
+			})
+			ui.Row().Key(key+"-bar").Style(
+				s.Width(s.Fill), s.Gap(theme.Space4), s.Wrap(true),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+				s.Padding(0, 0, theme.Space6, 0),
+			).Children(func() {
+				for i, tb := range tabs {
+					idx := i
+					tbReader := r.nodeReader(tb)
+					id := tabIDFor(tb, i)
+					lblFn := func() string {
+						if l := propString(tbReader().Props, "label", "title"); l != "" {
+							return l
 						}
-					},
-					Children: func(st primitive.InteractiveState) {
-						ui.Text(lbl).Style(
-							s.FontSize(theme.FontControl),
-							s.FontWeight(func() s.Weight {
-								if st.Selected() {
-									return theme.WeightMedium
-								}
-								return theme.WeightRegular
+						return id
+					}
+					isSel := func() bool { return activeIdx.Get() == idx }
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:      fmt.Sprintf("%s-tab-%d", key, i),
+						Label:    lblFn,
+						Tone:     primitive.ToneSubtle,
+						Radius:   primitive.RadiusBtn,
+						Height:   theme.HeightMD,
+						Padding:  s.Padding(0, theme.Space10),
+						Align:    s.Center,
+						Justify:  s.Center,
+						Selected: isSel,
+						ExtraStyle: []s.Attr{
+							theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								return s.Of(
+									s.Hover(s.Background(cur.CardHover.Alpha(0.65)), s.TextColor(cur.Ink)),
+									s.When(isSel,
+										s.Background(cur.CardHover),
+										s.TextColor(cur.Ink),
+										s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
+									),
+								)
 							}),
-							s.SingleLine(true),
-						)
-					},
-				})
-			}
-		})
-		ui.DynamicOn(activeIdx.Get, func(idx int) {
-			panelRC := &renderCtx{pal: pal, state: r.state, opts: r.opts, interactive: r.interactive, labels: r.labels, seq: r.seq + (idx+1)*1000}
-			ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-				for _, ch := range tabs[idx].Children {
-					panelRC.renderNode(ch)
+						},
+						OnClick: func() {
+							inter := ui.Untrack(r.isInteractive)
+							if r.state.SetTab(tabsID, id, inter) && inter {
+								r.persist()
+							}
+						},
+						Children: func(st primitive.InteractiveState) {
+							ui.Text(lblFn).Style(
+								s.FontSize(theme.FontControl),
+								s.FontWeight(func() s.Weight {
+									if st.Selected() {
+										return theme.WeightMedium
+									}
+									return theme.WeightRegular
+								}),
+								s.SingleLine(true),
+							)
+						},
+					})
 				}
+			})
+			ui.DynamicOn(activeIdx.Get, func(idx int) {
+				panelRC := &renderCtx{
+					pal: pal, state: r.state, opts: r.opts, interactive: r.interactive,
+					labels: r.labels, live: r.live, seq: r.seq + (idx+1)*1000,
+				}
+				ui.Column().Key(fmt.Sprintf("%s-panel-%d", key, idx)).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+					panelRC.renderChildren(tabs[idx])
+				})
 			})
 		})
 	})
@@ -364,16 +496,26 @@ func tabIDFor(tb *ResolvedNode, idx int) string {
 
 func (r *renderCtx) renderDivider(n *ResolvedNode) {
 	pal := r.reader()
+	readNode := r.nodeReader(n)
+	lblFn := func() string { return propString(readNode().Props, "label", "text") }
 	lineCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })
-	lbl := propString(n.Props, "label", "text")
-	if lbl == "" {
-		ui.Box().Key(r.nextKey("div")).Style(s.Width(s.Fill), s.Height(1), s.Background(lineCol), s.Margin(theme.Space4, 0))
-		return
-	}
-	ui.Row().Key(r.nextKey("div")).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Margin(theme.Space4, 0)).Children(func() {
-		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(lineCol))
-		ui.Text(lbl).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.SingleLine(true))
-		ui.Box().Style(s.Grow(1), s.Height(1), s.Background(lineCol))
+	key := r.nodeKey(n, "div")
+	wrap := ui.Box().Key(key).Style(s.Width(s.Fill))
+	r.applyEnter(wrap, n)
+	wrap.Children(func() {
+		ui.Show(func() bool { return lblFn() == "" }, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(lineCol), s.Margin(theme.Space4, 0))
+		}, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Margin(theme.Space4, 0)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Height(1), s.Background(lineCol))
+				ui.Text(lblFn).Style(
+					s.FontSize(theme.FontCaption),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					s.SingleLine(true),
+				)
+				ui.Box().Style(s.Grow(1), s.Height(1), s.Background(lineCol))
+			})
+		})
 	})
 }
 

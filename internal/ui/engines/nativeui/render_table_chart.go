@@ -101,6 +101,18 @@ func extractCellText(row any, key string, colIdx int) string {
 }
 
 func (r *renderCtx) renderTable(n *ResolvedNode) {
+	readNode := r.nodeReader(n)
+	key := r.nodeKey(n, "table")
+	wrap := ui.Box().Key(key + "-wrap").Style(s.Width(s.Fill))
+	r.applyEnter(wrap, n)
+	wrap.Children(func() {
+		ui.DynamicOn(readNode, func(cur *ResolvedNode) {
+			r.renderTableInner(cur, key)
+		})
+	})
+}
+
+func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 	pal := r.reader()
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	rows := toSlice(n.Props["rows"])
@@ -125,7 +137,6 @@ func (r *renderCtx) renderTable(n *ResolvedNode) {
 		}
 		specCols[i] = table.TableColumn{Title: col.Title, Align: align, Numeric: isNum, Grow: 1}
 	}
-	key := r.nextKey("table")
 	table.Table(table.TableSpec{
 		Key:       key,
 		Label:     propString(n.Props, "title", "label"),
@@ -178,6 +189,28 @@ func chartSeriesColorOf(pal ui.Reader[theme.Palette], idx int) func() s.Color {
 }
 
 func (r *renderCtx) renderChart(n *ResolvedNode) {
+	readNode := r.nodeReader(n)
+	key := r.nodeKey(n, "chart")
+	wrap := ui.Box().Key(key + "-wrap").Style(s.Width(s.Fill))
+	r.applyEnter(wrap, n)
+	wrap.Children(func() {
+		ui.DynamicOn(readNode, func(cur *ResolvedNode) {
+			// 图表首次挂载播放入场；数据联动导致按节点重建时使用独立 seen key，不再重播入场动画。
+			skipEntrance := false
+			if r.live != nil && cur.Path != "" {
+				seenKey := cur.Path + "\x00chart"
+				if r.opts.Key != "" {
+					seenKey = r.opts.Key + "\x00" + seenKey
+				}
+				skipEntrance = r.transient().MarkSeen(seenKey)
+			}
+			r.renderChartInner(cur, key, skipEntrance)
+		})
+	})
+}
+
+func (r *renderCtx) renderChartInner(n *ResolvedNode, key string, skipEntrance bool) {
+	recordNodeBuild("chart", n.Path)
 	pal := r.reader()
 	kind := strings.ToLower(propString(n.Props, "kind", "type"))
 	if kind == "" {
@@ -226,10 +259,9 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 
 	palReduced := theme.ReducedOf(pal)
 	isReduced := func() bool {
-		return r.opts.ReducedMotion || palReduced()
+		return skipEntrance || r.opts.ReducedMotion || palReduced()
 	}
 
-	key := r.nextKey("chart")
 	hoverReadout := ui.NewSignal("")
 	card := ui.Column().Key(key).Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space12),

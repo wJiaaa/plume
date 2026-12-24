@@ -229,7 +229,7 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 		if len(args) < 2 {
 			return math.Round(v), nil
 		}
-		d := max(0, min(12, int(math.Trunc(toFloat(args[1])))))
+		d := clampDigits(toFloat(args[1]))
 		pow := math.Pow(10, float64(d))
 		return math.Round(v*pow) / pow, nil
 	case "floor":
@@ -247,7 +247,7 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 		return res, nil
 	case "num":
 		if len(args) >= 2 {
-			return formatGroupedNumber(toFloat(a0), int(math.Trunc(toFloat(args[1]))), true), nil
+			return formatGroupedNumber(toFloat(a0), clampDigits(toFloat(args[1])), true), nil
 		}
 		return formatGroupedNumber(toFloat(a0), 0, false), nil
 	case "abs":
@@ -261,22 +261,41 @@ func applyWhitelistFunc(fn string, args []any, budget *evalBudget) (any, error) 
 	}
 }
 
+func clampDigits(v float64) int {
+	if math.IsNaN(v) || v <= 0 {
+		return 0
+	}
+	if math.IsInf(v, 1) || v >= 12 {
+		return 12
+	}
+	return int(math.Trunc(v))
+}
+
 func evalRangeFunc(args []any, budget *evalBudget) (any, error) {
 	if len(args) < 2 {
 		return []any{}, nil
 	}
-	a := int(math.Trunc(toFloat(args[0])))
-	b := int(math.Trunc(toFloat(args[1])))
+	af := math.Trunc(toFloat(args[0]))
+	bf := math.Trunc(toFloat(args[1]))
+	if math.IsNaN(af) || math.IsInf(af, 0) || math.IsNaN(bf) || math.IsInf(bf, 0) {
+		return nil, fmt.Errorf("limit_range: range endpoints must be finite")
+	}
+	if math.Abs(af) > 1e15 || math.Abs(bf) > 1e15 {
+		return nil, fmt.Errorf("limit_range: range endpoints out of safe bounds")
+	}
+	diff := math.Abs(bf - af)
+	if math.IsNaN(diff) || math.IsInf(diff, 0) || diff+1 > float64(MaxRangeItems) {
+		return nil, fmt.Errorf("limit_range: range(%g, %g) exceeds %d items", af, bf, MaxRangeItems)
+	}
+	a := int64(af)
+	b := int64(bf)
 	span := b - a
-	step := 1
+	step := int64(1)
 	if span < 0 {
 		span = -span
 		step = -1
 	}
-	if span+1 > MaxRangeItems {
-		return nil, fmt.Errorf("limit_range: range(%d, %d) has %d items, exceeds %d", a, b, span+1, MaxRangeItems)
-	}
-	out := make([]any, 0, span+1)
+	out := make([]any, 0, int(span)+1)
 	for v := a; ; v += step {
 		if err := budget.tick(); err != nil {
 			return nil, err
