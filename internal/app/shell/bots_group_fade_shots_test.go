@@ -15,6 +15,7 @@ import (
 
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -51,18 +52,19 @@ func TestBotsGroupFadeAndHeaderShots(t *testing.T) {
 		}
 	}
 
-	// 找到群聊顶栏（群名「渐隐验收群」所在 52px 行），计算顶栏下沿像素坐标用于验证无分隔线。
+	// 找到群聊顶栏（已并入主窗口 40px 顶行），计算顶栏下沿像素坐标用于验证无分隔线。
 	hdrInfo, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
 	if !ok {
 		t.Fatal("群页顶栏应有配置按钮")
 	}
-	hdrBottomY := int(hdrInfo.Bounds.Y + hdrInfo.Bounds.H + (52-hdrInfo.Bounds.H)/2 - 1)
-	headerTopY := int(hdrInfo.Bounds.Y - (52-hdrInfo.Bounds.H)/2)
+	hdrBottomY := int(hdrInfo.Bounds.Y + hdrInfo.Bounds.H + (kit.MainToolbarHeight-hdrInfo.Bounds.H)/2 - 1)
+	headerTopY := int(hdrInfo.Bounds.Y - (kit.MainToolbarHeight-hdrInfo.Bounds.H)/2)
 
 	// 1. 滚到中间：找一条回复刚好穿过顶栏下沿、底部「回到底部」浮钮出现且底部也有内容淡出。
+	// 顶栏收矮至 40px 后，第 7 轮贴到顶栏下沿时下方已不足以触发「回到底部」阈值，改为定位第 6 轮回复。
 	scrollUntil("滚到群聊中间", -40, 45, func() bool {
 		_, hasBack := h.tester.AccessByRole(ui.RoleButton, m.ChatScrollBottomLabel())
-		r, ok := h.tester.Find("第 7 轮回复：这里是一段足够长的说明文字，用来把消息区撑出明显的上下溢出，便于检查顶栏下面与输入框上方的渐隐过渡效果。")
+		r, ok := h.tester.Find("第 6 轮回复：这里是一段足够长的说明文字，用来把消息区撑出明显的上下溢出，便于检查顶栏下面与输入框上方的渐隐过渡效果。")
 		return hasBack && ok && r.Y < float32(hdrBottomY+6) && r.Y+r.H > float32(hdrBottomY+8)
 	})
 	for range 8 {

@@ -1074,7 +1074,7 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 				t.Errorf("断言 h 失败：帧 %d 段 %d 仍在「等着接话」却已出现复制按钮", s.frame, k)
 			}
 			if k+1 < 3 && s.segPresent[k] && s.segPresent[k+1] && !hSpanReported {
-				if math.Abs((s.segContentY[k]-s.scrollY)-92.5) <= 1.0 || math.Abs((s.segContentY[k+1]-s.scrollY)-92.5) <= 1.0 {
+				if math.Abs((s.segContentY[k]-s.scrollY)-40.5) <= 1.0 || math.Abs((s.segContentY[k+1]-s.scrollY)-40.5) <= 1.0 {
 					continue
 				}
 				if span := s.segContentY[k+1] - s.segContentY[k]; span > 48.0 {
@@ -1127,7 +1127,7 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 			if !s.segPresent[p] || !s.segPresent[k] {
 				continue
 			}
-			if math.Abs((s.segContentY[k]-s.scrollY)-92.5) <= 1.0 || math.Abs((s.segContentY[p]-s.scrollY)-92.5) <= 1.0 {
+			if math.Abs((s.segContentY[k]-s.scrollY)-40.5) <= 1.0 || math.Abs((s.segContentY[p]-s.scrollY)-40.5) <= 1.0 {
 				continue
 			}
 			hVal := s.segContentY[k] - s.segContentY[p]

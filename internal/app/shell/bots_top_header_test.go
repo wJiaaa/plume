@@ -217,10 +217,10 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 				var bGear, bAvatar ui.AccessInfo
 				var hasGear, hasAvatar bool
 				for _, info := range h.tester.AccessAll() {
-					if info.Role == ui.RoleButton && info.Name == m.BotsTabConfig() && info.Bounds.Y < kit.MainToolbarHeight-0.5 {
-						if math.Abs(float64(info.Bounds.W-28)) <= 0.5 && math.Abs(float64(info.Bounds.H-28)) <= 0.5 {
+					if info.Role == ui.RoleButton && info.Bounds.Y < kit.MainToolbarHeight-0.5 {
+						if info.Name == m.BotsTabConfig() && math.Abs(float64(info.Bounds.W-28)) <= 0.5 && math.Abs(float64(info.Bounds.H-28)) <= 0.5 {
 							bGear, hasGear = info, true
-						} else if math.Abs(float64(info.Bounds.W-24)) <= 0.5 && math.Abs(float64(info.Bounds.H-24)) <= 0.5 {
+						} else if info.Name == strings.TrimSpace(botName+" "+m.BotsTabConfig()) && math.Abs(float64(info.Bounds.W-24)) <= 0.5 && math.Abs(float64(info.Bounds.H-24)) <= 0.5 {
 							bAvatar, hasAvatar = info, true
 						}
 					}

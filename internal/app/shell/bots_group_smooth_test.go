@@ -760,8 +760,8 @@ func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smo
 			if !s.segPresent[p] || !s.segPresent[k] {
 				continue
 			}
-			// AccessAll().Bounds.Y 在滚动到顶栏裁剪边（约 92.5px）时会被临时夹住 2~3 帧，随后恢复真实负坐标。
-			if math.Abs((s.segContentY[k]-s.scrollY)-92.5) <= 1.0 || math.Abs((s.segContentY[p]-s.scrollY)-92.5) <= 1.0 {
+			// AccessAll().Bounds.Y 在滚动到主窗口 40px 顶栏裁剪边（约 40.5px）时会被临时夹住 2~3 帧，随后恢复真实负坐标。
+			if math.Abs((s.segContentY[k]-s.scrollY)-40.5) <= 1.0 || math.Abs((s.segContentY[p]-s.scrollY)-40.5) <= 1.0 {
 				continue
 			}
 			h := s.segContentY[k] - s.segContentY[p]
