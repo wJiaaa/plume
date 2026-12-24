@@ -217,22 +217,33 @@ export default function View() {
 			if err := tt.Click("MatrixPing"); err != nil {
 				t.Fatalf("second click MatrixPing on %s: %v", kind, err)
 			}
+			wantGen := "inst:" + pluginID + ":2"
 			deadline := time.Now().Add(2 * time.Second)
+			var mountedSID string
+			var mountedSeq uint64
+			var identityReady bool
 			for time.Now().Before(deadline) {
 				tt.Frame()
 				if mountCalls.Load() > beforeResetMounts {
-					break
+					sid, _ := lastMountSID.Load().(string)
+					seq := lastMountSeq.Load()
+					if sid != "" && seq != 0 {
+						// 因为 rt.mountFn 计数发生在宿主提交新代际身份之前，须等到活跃表面表已落盘新代际再发 ui.publish。
+						if pid, instGen, activeSeq, _, ok := mgr.activeTSXSurfaceIdentity(sid); ok && pid == pluginID && instGen == wantGen && activeSeq == seq {
+							mountedSID = sid
+							mountedSeq = seq
+							identityReady = true
+							break
+						}
+					}
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
 			if mountCalls.Load() <= beforeResetMounts {
 				t.Fatalf("expected OnPluginInstanceStopped to reset mounted generation and trigger fresh MountUI for %s", kind)
 			}
-
-			mountedSID, _ := lastMountSID.Load().(string)
-			mountedSeq := lastMountSeq.Load()
-			if mountedSID == "" || mountedSeq == 0 {
-				t.Fatalf("expected mounted surfaceID and mountSeq for %s, got sid=%q seq=%d", kind, mountedSID, mountedSeq)
+			if !identityReady || mountedSID == "" || mountedSeq == 0 {
+				t.Fatalf("expected active mounted identity gen=%q for %s, got sid=%q seq=%d", wantGen, kind, mountedSID, mountedSeq)
 			}
 			// 3b. 旧代际与旧序号 ui.publish 必须被拒收，当前有效代际允许投递。
 			if mgr.DispatchTSXPublishEvent(pluginID, "inst:"+pluginID+":1", pluginapi.UIPublishBody{
@@ -240,12 +251,12 @@ export default function View() {
 			}) {
 				t.Fatalf("stale instance generation publish must be rejected for %s", kind)
 			}
-			if mgr.DispatchTSXPublishEvent(pluginID, "inst:"+pluginID+":2", pluginapi.UIPublishBody{
+			if mgr.DispatchTSXPublishEvent(pluginID, wantGen, pluginapi.UIPublishBody{
 				SurfaceID: mountedSID, Event: "stale.seq", MountSeq: mountedSeq + 99,
 			}) {
 				t.Fatalf("mismatched mountSeq publish must be rejected for %s", kind)
 			}
-			if !mgr.DispatchTSXPublishEvent(pluginID, "inst:"+pluginID+":2", pluginapi.UIPublishBody{
+			if !mgr.DispatchTSXPublishEvent(pluginID, wantGen, pluginapi.UIPublishBody{
 				SurfaceID: mountedSID, Event: "live.event", MountSeq: mountedSeq,
 			}) {
 				t.Fatalf("current generation publish must be delivered for %s", kind)
