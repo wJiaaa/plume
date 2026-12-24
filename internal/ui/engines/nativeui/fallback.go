@@ -16,6 +16,8 @@ import (
 // FallbackMaxLines 限制整块失败降级视图最多显示的文字与表格总行数。
 const FallbackMaxLines = 200
 
+const fallbackEvalSteps = 4000
+
 // FallbackTable 表示从失败源码中安全提取出的只读表格。
 type FallbackTable struct {
 	Headers []string
@@ -30,7 +32,7 @@ type FallbackContent struct {
 }
 
 // ExtractFallbackContent 从无法正常渲染的 ```ui 源码中尽力提取可读文字与表格，
-// 零表达式执行、最多保留 FallbackMaxLines 行，超出时将 Truncated 置为 true。
+// 不访问作用域变量（标准 JSON 失败后仅用有限步数解析字面量），最多保留 FallbackMaxLines 行。
 func ExtractFallbackContent(src string) FallbackContent {
 	trimmed := strings.TrimSpace(src)
 	if trimmed == "" {
@@ -237,30 +239,51 @@ func (a *fallbackAcc) collectJSON(v any, depth int) {
 	}
 	switch x := v.(type) {
 	case map[string]any:
-		if cols, hasCols := x["columns"]; hasCols {
-			if rows, hasRows := x["rows"]; hasRows {
-				headers, matrix := buildFallbackTableFromAny(cols, rows)
-				if !a.addTable(headers, matrix) {
-					return
-				}
+		props, _ := x["props"].(map[string]any)
+		cols, hasCols := x["columns"]
+		if !hasCols && props != nil {
+			cols, hasCols = props["columns"]
+		}
+		rows, hasRows := x["rows"]
+		if !hasRows && props != nil {
+			rows, hasRows = props["rows"]
+		}
+		if hasCols && hasRows {
+			headers, matrix := buildFallbackTableFromAny(cols, rows)
+			if !a.addTable(headers, matrix) {
+				return
 			}
 		}
-		if data, ok := x["data"].([]any); ok && len(data) > 0 {
-			if _, isObj := data[0].(map[string]any); isObj {
-				headers, matrix := buildFallbackTableFromObjects(data)
-				if !a.addTable(headers, matrix) {
-					return
+		rawData, hasData := x["data"]
+		if !hasData && props != nil {
+			rawData, hasData = props["data"]
+		}
+		if hasData {
+			if data, ok := rawData.([]any); ok && len(data) > 0 {
+				if _, isObj := data[0].(map[string]any); isObj {
+					headers, matrix := buildFallbackTableFromObjects(data)
+					if !a.addTable(headers, matrix) {
+						return
+					}
 				}
 			}
 		}
 		for _, k := range []string{"title", "subtitle", "label", "text", "description"} {
-			if sv, ok := x[k].(string); ok {
+			sv, ok := x[k].(string)
+			if !ok && props != nil {
+				sv, ok = props[k].(string)
+			}
+			if ok {
 				if !a.addLine(sv) {
 					return
 				}
 			}
 		}
-		if kids, ok := x["children"].([]any); ok {
+		kids, hasKids := x["children"].([]any)
+		if !hasKids && props != nil {
+			kids, hasKids = props["children"].([]any)
+		}
+		if hasKids {
 			for _, ch := range kids {
 				a.collectJSON(ch, depth+1)
 				if a.out.Truncated {
@@ -452,10 +475,20 @@ func decodeFallbackJSON(raw string) any {
 		return nil
 	}
 	var v any
-	if json.Unmarshal([]byte(t), &v) != nil {
+	if json.Unmarshal([]byte(t), &v) == nil {
+		return v
+	}
+	// 标准 JSON 失败后，用空作用域和有限步数解析不带引号键的数组/对象字面量（如图表 data）。
+	parsed, err := evalExprWithBudget(t, nil, newEvalBudget(fallbackEvalSteps), 0)
+	if err != nil {
 		return nil
 	}
-	return v
+	switch parsed.(type) {
+	case []any, map[string]any:
+		return parsed
+	default:
+		return nil
+	}
 }
 
 func buildFallbackTableFromAny(colsVal, rowsVal any) ([]string, [][]string) {

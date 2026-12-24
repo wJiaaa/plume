@@ -120,3 +120,43 @@ func TestRenderFallbackDefaultCollapsedAndExpand(t *testing.T) {
 		t.Fatalf("source should appear after clicking ViewSource: %q", after)
 	}
 }
+
+func TestExtractFallbackContentUnquotedChartAndJSONPropsTable(t *testing.T) {
+	// 提示词里的趋势图加上 style="x" 后，降级视图仍应提取出 day、n 两列和全部数据行。
+	chartSrc := `<Card title="最近七天报名人数趋势">
+<Chart name="p" kind="area" x="day" y="n" data={[{day:"12/14",n:42},{day:"12/15",n:61}]} style="x"/>
+<Stat label="累计报名" value={sum(p.values)} unit="人"/>
+<Text tone="muted">日均 {round(avg(p.values),1)} 人 · 最高 {max(p.values)} 人</Text>
+</Card>`
+	fbChart := ExtractFallbackContent(chartSrc)
+	if !strings.Contains(strings.Join(fbChart.Lines, "\n"), "最近七天报名人数趋势") {
+		t.Fatalf("chart fallback missing card title: %+v", fbChart.Lines)
+	}
+	if len(fbChart.Tables) != 1 {
+		t.Fatalf("expected 1 chart data table, got %+v", fbChart.Tables)
+	}
+	tbl := fbChart.Tables[0]
+	if strings.Join(tbl.Headers, ",") != "day,n" {
+		t.Fatalf("expected headers day,n, got %v", tbl.Headers)
+	}
+	if len(tbl.Rows) != 2 || strings.Join(tbl.Rows[0], ",") != "12/14,42" || strings.Join(tbl.Rows[1], ",") != "12/15,61" {
+		t.Fatalf("unexpected chart fallback rows: %+v", tbl.Rows)
+	}
+
+	// JSON props 写法的 Table 应能提取出标题、表头和全部行。
+	propsJSON := `{"type":"Table","props":{"title":"月度账单","columns":["类目","金额"],"rows":[["餐饮",120],["交通",35]]}}`
+	fbProps := ExtractFallbackContent(propsJSON)
+	if !strings.Contains(strings.Join(fbProps.Lines, "\n"), "月度账单") {
+		t.Fatalf("json props table missing title: %+v", fbProps.Lines)
+	}
+	if len(fbProps.Tables) != 1 {
+		t.Fatalf("expected 1 table from JSON props, got %+v", fbProps.Tables)
+	}
+	pt := fbProps.Tables[0]
+	if strings.Join(pt.Headers, ",") != "类目,金额" {
+		t.Fatalf("expected headers 类目,金额, got %v", pt.Headers)
+	}
+	if len(pt.Rows) != 2 || strings.Join(pt.Rows[0], ",") != "餐饮,120" || strings.Join(pt.Rows[1], ",") != "交通,35" {
+		t.Fatalf("unexpected json props rows: %+v", pt.Rows)
+	}
+}
