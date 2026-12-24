@@ -31,21 +31,22 @@ type ForkSummarizer func(ctx context.Context, appendPrompt string, maxTokens int
 
 // CompactRequest 描述一次上下文压缩请求（自动、手动 /compact、空闲 L1 或应急恢复）。
 type CompactRequest struct {
-	SessionID     string
-	Manual        bool
-	IdleOnly      bool // 为真时仅尝试 L1 热缓存分叉，失败直接撤回不降级。
-	Note          string
-	WindowTokens  int
-	PricingTiers  []llm.PricingTier
-	LastRequestAt time.Time
-	Now           time.Time
-	Messages      []llm.Message
-	RecordSeqs    []int // 可选：与 Messages 一一对应的数据库真实 Record.Seq，供 CompactionRun.AfterSeq 精确定位。
-	Record        session.ContextRecord
-	Summarize     Summarizer
-	ForkSummarize ForkSummarizer
-	Artifacts     *scratch.ArtifactStore
-	OnProgress    func(ProgressEvent)
+	SessionID      string
+	Manual         bool
+	IdleOnly       bool // 为真时仅尝试 L1 热缓存分叉，失败直接撤回不降级。
+	Note           string
+	WindowTokens   int
+	PricingTiers   []llm.PricingTier
+	HotCacheWindow time.Duration // 可选：覆盖默认 4.5 分钟热缓存窗口（如 DeepSeek 1 小时）；<=0 时使用 HotCacheWindow 常量。
+	LastRequestAt  time.Time
+	Now            time.Time
+	Messages       []llm.Message
+	RecordSeqs     []int // 可选：与 Messages 一一对应的数据库真实 Record.Seq，供 CompactionRun.AfterSeq 精确定位。
+	Record         session.ContextRecord
+	Summarize      Summarizer
+	ForkSummarize  ForkSummarizer
+	Artifacts      *scratch.ArtifactStore
+	OnProgress     func(ProgressEvent)
 }
 
 // CompactResult 返回压缩产物、更新后的 ContextRecord 以及本次执行记录。
@@ -230,7 +231,11 @@ func Compact(ctx context.Context, req CompactRequest) (CompactResult, error) {
 }
 
 func summarizeWithFallback(ctx context.Context, req CompactRequest, retired []llm.Message, files FileTouchSummary, now time.Time) (string, string, error) {
-	hot := !req.LastRequestAt.IsZero() && now.Sub(req.LastRequestAt) <= HotCacheWindow
+	hotWindow := req.HotCacheWindow
+	if hotWindow <= 0 {
+		hotWindow = HotCacheWindow
+	}
+	hot := !req.LastRequestAt.IsZero() && now.Sub(req.LastRequestAt) <= hotWindow
 	hasModel := req.ForkSummarize != nil || req.Summarize != nil
 	// 空闲压缩严格仅走热缓存 L1：无模型或已过期立刻撤回，绝不静默降级覆盖上下文。
 	if req.IdleOnly && (!hasModel || !hot) {

@@ -267,7 +267,7 @@ func TestAgentRegistryBuiltinExternalLifecycleAndNoFakeProviderInjection(t *test
 		coderModels[1].Model.MaxOutputTokens != llm.DefaultMaxOutputTokens {
 		t.Fatalf("unexpected coder models: %+v", coderModels)
 	}
-	opts := llm.ModelThinkingOptions(coderModels[0].Model.SupportsThinking, coderModels[0].Model.ThinkingOptions)
+	opts := llm.ModelThinkingOptions("", coderModels[0].Model.ModelID, coderModels[0].Model.SupportsThinking, coderModels[0].Model.ThinkingOptions)
 	if len(opts) != 2 || opts[0].ID != llm.ThinkingLow || !opts[1].IsDefault {
 		t.Fatalf("unexpected decoded thinkingOptions: %+v", opts)
 	}

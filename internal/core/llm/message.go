@@ -114,9 +114,12 @@ type Content struct {
 	Type       string `json:"type"`
 	// Type == "text"
 	Text string `json:"text,omitempty"`
+	// Phase 记录 OpenAI Responses 消息项阶段（仅保留白名单值 commentary / final_answer）。
+	Phase string `json:"phase,omitempty"`
 	// Type == "thinking"
 	Thinking         string `json:"thinking,omitempty"`
 	Signature        string `json:"signature,omitempty"`
+	Redacted         bool   `json:"redacted,omitempty"`
 	EncryptedContent string `json:"encryptedContent,omitempty"`
 	ReasoningField   string `json:"reasoningField,omitempty"`
 	// Type == "image"

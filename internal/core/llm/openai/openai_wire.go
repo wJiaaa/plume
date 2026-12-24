@@ -17,6 +17,46 @@ func encodeOpenAIChatMessages(system string, history []llm.Message, mediaDir str
 	return encodeOpenAIChatMessagesCompat(system, history, mediaDir, supportsImages, "", llm.ReasoningReplayAll, false, nil)
 }
 
+// pruneChatEmptyAssistants 裁掉无有效文本也无工具调用的纯思考助手轮及其紧随的 synthetic 提示消息，
+// 避免 Chat Completions 发送空 content 助手消息或残余孤立 synthetic user 触发网关 400。
+func pruneChatEmptyAssistants(messages []llm.Message) []llm.Message {
+	out := make([]llm.Message, 0, len(messages))
+	droppedEmpty := make(map[int]bool)
+	for i, msg := range messages {
+		switch msg.Role {
+		case llm.RoleAssistant:
+			hasText := false
+			hasTools := false
+			for _, c := range msg.Content {
+				if c.Type == "text" && strings.TrimSpace(c.Text) != "" {
+					hasText = true
+				} else if c.Type == "tool_use" && c.ID != "" && c.Name != "" {
+					hasTools = true
+				}
+			}
+			if !hasText && !hasTools {
+				droppedEmpty[i] = true
+				continue
+			}
+		case llm.RoleUser:
+			if droppedEmpty[i-1] && msg.Synthetic {
+				hasToolResult := false
+				for _, c := range msg.Content {
+					if c.Type == "tool_result" {
+						hasToolResult = true
+						break
+					}
+				}
+				if !hasToolResult {
+					continue
+				}
+			}
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
 func encodeOpenAIChatMessagesCompat(
 	system string,
 	history []llm.Message,
@@ -31,7 +71,7 @@ func encodeOpenAIChatMessagesCompat(
 	if strings.TrimSpace(system) != "" {
 		out = append(out, map[string]any{"role": "system", "content": system})
 	}
-	for _, msg := range llm.SanitizeHistory(history) {
+	for _, msg := range pruneChatEmptyAssistants(llm.SanitizeHistory(history)) {
 		switch msg.Role {
 		case llm.RoleUser:
 			msgImgCount := countOpenAIMessageImages(msg.Content)
@@ -142,95 +182,124 @@ func encodeOpenAIChatMessagesCompat(
 	return out, nil
 }
 
+type responsesInputEncodeOpts struct {
+	mediaDir         string
+	supportsImages   bool
+	liftedImages     bool
+	toolNamespace    string
+	curProvider      string
+	curModel         string
+	replay           llm.ReasoningReplay
+	toolPairing      string
+	leadingReasoning bool
+	codec            *llm.ToolNameCodec
+}
+
+func isUnfinishedResponsesReasoning(msg llm.Message, blockIdx int) bool {
+	if msg.StopReason != llm.StopAborted && msg.StopReason != llm.StopError {
+		return false
+	}
+	return blockIdx == len(msg.Content)-1 && msg.Content[blockIdx].Type == "thinking"
+}
+
+func validResponsesMessagePhase(phase string) string {
+	switch phase {
+	case "commentary", "final_answer":
+		return phase
+	default:
+		return ""
+	}
+}
+
 func encodeOpenAIResponsesInput(history []llm.Message, mediaDir string, supportsImages bool, imageMode string, toolNamespace string) ([]map[string]any, error) {
-	return encodeOpenAIResponsesInputCompat(history, mediaDir, supportsImages, imageMode, toolNamespace, "", llm.ReasoningReplayAll, nil)
+	items, _, err := encodeOpenAIResponsesInputCompat(history, responsesInputEncodeOpts{
+		mediaDir:       mediaDir,
+		supportsImages: supportsImages,
+		liftedImages:   strings.EqualFold(strings.TrimSpace(imageMode), "lifted"),
+		toolNamespace:  toolNamespace,
+		replay:         llm.ReasoningReplayAll,
+		toolPairing:    responsesPairingGrouped,
+	})
+	return items, err
 }
 
 func encodeOpenAIResponsesInputCompat(
 	history []llm.Message,
-	mediaDir string,
-	supportsImages bool,
-	imageMode string,
-	toolNamespace string,
-	curProvider string,
-	replay llm.ReasoningReplay,
-	codec *llm.ToolNameCodec,
-) ([]map[string]any, error) {
-	lifted := strings.EqualFold(strings.TrimSpace(imageMode), "lifted")
-	out := make([]map[string]any, 0, len(history))
-	for _, msg := range llm.SanitizeHistory(history) {
+	opts responsesInputEncodeOpts,
+) ([]map[string]any, bool, error) {
+	sanitized := llm.SanitizeHistory(history)
+	interleaved := opts.toolPairing == responsesPairingInterleaved
+	out := make([]map[string]any, 0, len(sanitized))
+	hasInlineToolImage := false
+
+	for idx := 0; idx < len(sanitized); idx++ {
+		msg := sanitized[idx]
 		switch msg.Role {
 		case llm.RoleUser:
-			msgImgCount := countOpenAIMessageImages(msg.Content)
-			var parts []map[string]any
-			var liftedImages []map[string]any
-			for _, c := range msg.Content {
-				switch c.Type {
-				case "text":
-					if c.Text != "" {
-						parts = append(parts, map[string]any{"type": "input_text", "text": c.Text})
+			items, inlineImg, err := encodeResponsesUserMessage(msg, opts)
+			if err != nil {
+				return nil, false, err
+			}
+			if inlineImg {
+				hasInlineToolImage = true
+			}
+			out = append(out, items...)
+		case llm.RoleAssistant:
+			// 检查紧跟在后的 user 消息是否承载本轮工具调用的结果，以便在 interleaved 模式下逐个紧邻配对。
+			var nextResults map[string]llm.Content
+			var nextUser *llm.Message
+			if interleaved && idx+1 < len(sanitized) && sanitized[idx+1].Role == llm.RoleUser {
+				nextUser = &sanitized[idx+1]
+				for _, part := range nextUser.Content {
+					if part.Type == "tool_result" && part.ToolUseID != "" {
+						if nextResults == nil {
+							nextResults = map[string]llm.Content{}
+						}
+						if _, exists := nextResults[part.ToolUseID]; !exists {
+							nextResults[part.ToolUseID] = part
+						}
 					}
-				case "image":
-					if !supportsImages {
-						parts = append(parts, map[string]any{"type": "input_text", "text": llm.ResponsesVisionOmittedPlaceholder})
-						continue
-					}
-					dataURI, _, err := encodeImageDataURIWithMIME(c, mediaDir, msgImgCount)
-					if err != nil {
-						return nil, err
-					}
-					if dataURI != "" {
-						parts = append(parts, map[string]any{"type": "input_image", "image_url": dataURI})
-					}
-				case "tool_result":
-					if c.ToolUseID == "" {
-						continue
-					}
-					outputVal, extraImgs, err := encodeResponsesToolResultOutput(c, mediaDir, responsesImageOpts{
-						supportsImages: supportsImages,
-						lifted:         lifted,
-						batchCount:     msgImgCount,
-					})
-					if err != nil {
-						return nil, err
-					}
-					out = append(out, map[string]any{
-						"type":    "function_call_output",
-						"call_id": c.ToolUseID,
-						"output":  outputVal,
-					})
-					liftedImages = append(liftedImages, extraImgs...)
 				}
 			}
-			if len(liftedImages) > 0 {
-				msgParts := make([]map[string]any, 0, 1+len(liftedImages)+len(parts))
-				msgParts = append(msgParts, map[string]any{
-					"type": "input_text",
-					"text": "Image(s) returned by the tool results above:",
-				})
-				msgParts = append(msgParts, liftedImages...)
-				msgParts = append(msgParts, parts...)
-				out = append(out, map[string]any{"type": "message", "role": "user", "content": msgParts})
-			} else if len(parts) > 0 {
-				out = append(out, map[string]any{"type": "message", "role": "user", "content": parts})
-			}
-		case llm.RoleAssistant:
+			turnStart := len(out)
+			hasReasoning := false
 			var parts []map[string]any
+			var curPhase string
+			var liftedAfter []map[string]any
+			consumedResults := map[string]bool{}
 			flushAssistantText := func() {
 				if len(parts) > 0 {
-					out = append(out, map[string]any{"type": "message", "role": "assistant", "content": parts})
+					msgItem := map[string]any{"type": "message", "role": "assistant", "content": parts}
+					if curPhase != "" {
+						msgItem["phase"] = curPhase
+					}
+					out = append(out, msgItem)
 					parts = nil
+					curPhase = ""
 				}
 			}
-			for _, c := range msg.Content {
+			nextImgCount := 1
+			if nextUser != nil {
+				nextImgCount = countOpenAIMessageImages(nextUser.Content)
+			}
+			for blockIdx, c := range msg.Content {
 				switch c.Type {
 				case "thinking":
-					if rItem, ok := encodeResponsesReasoningItem(c, replay, msg.API, msg.Provider, curProvider); ok {
+					if isUnfinishedResponsesReasoning(msg, blockIdx) {
+						continue
+					}
+					if rItem, ok := encodeResponsesReasoningItem(c, opts.replay, msg.API, msg.Provider, msg.Model, opts.curProvider, opts.curModel); ok {
 						flushAssistantText()
 						out = append(out, rItem)
+						hasReasoning = true
 					}
 				case "text":
 					if c.Text != "" {
+						p := validResponsesMessagePhase(c.Phase)
+						if len(parts) > 0 && p != curPhase {
+							flushAssistantText()
+						}
+						curPhase = p
 						parts = append(parts, map[string]any{"type": "output_text", "text": c.Text})
 					}
 				case "tool_use":
@@ -240,20 +309,148 @@ func encodeOpenAIResponsesInputCompat(
 						callItem := map[string]any{
 							"type":      "function_call",
 							"call_id":   c.ID,
-							"name":      codec.Encode(c.Name),
+							"name":      opts.codec.Encode(c.Name),
 							"arguments": string(llm.ReplayToolArguments(c)),
 						}
-						if toolNamespace != "" {
-							callItem["namespace"] = toolNamespace
+						if opts.toolNamespace != "" {
+							callItem["namespace"] = opts.toolNamespace
 						}
 						out = append(out, callItem)
+						if interleaved && nextResults != nil {
+							if tr, ok := nextResults[c.ID]; ok {
+								outputVal, extraImgs, inlined, err := encodeResponsesToolResultOutput(tr, opts.mediaDir, responsesImageOpts{
+									supportsImages: opts.supportsImages,
+									lifted:         opts.liftedImages,
+									batchCount:     nextImgCount,
+								})
+								if err != nil {
+									return nil, false, err
+								}
+								if inlined {
+									hasInlineToolImage = true
+								}
+								out = append(out, map[string]any{
+									"type":    "function_call_output",
+									"call_id": tr.ToolUseID,
+									"output":  outputVal,
+								})
+								liftedAfter = append(liftedAfter, extraImgs...)
+								consumedResults[c.ID] = true
+							}
+						}
 					}
 				}
 			}
 			flushAssistantText()
+			if opts.leadingReasoning && opts.replay == llm.ReasoningReplayAll && len(out) > turnStart && !hasReasoning {
+				synth := map[string]any{
+					"type":    "reasoning",
+					"summary": []any{},
+					"content": []map[string]any{{"type": "reasoning_text", "text": syntheticLeadingReasoningText}},
+				}
+				out = append(out[:turnStart], append([]map[string]any{synth}, out[turnStart:]...)...)
+			}
+			if interleaved && nextUser != nil && len(consumedResults) > 0 {
+				items, inlineImg, err := encodeResponsesUserMessageRemainder(*nextUser, opts, consumedResults, liftedAfter)
+				if err != nil {
+					return nil, false, err
+				}
+				if inlineImg {
+					hasInlineToolImage = true
+				}
+				out = append(out, items...)
+				idx++
+			}
 		}
 	}
-	return out, nil
+	// Responses 协议发出的每一轮都是新请求而非续写助手文本，且部分端点（如 DeepSeek）拒收以助手消息收尾的 input，防御性无条件补引导 user 项。
+	if len(out) > 0 {
+		last := out[len(out)-1]
+		if typ, _ := last["type"].(string); typ == "message" {
+			if role, _ := last["role"].(string); role == llm.RoleAssistant {
+				out = append(out, map[string]any{
+					"type": "message",
+					"role": llm.RoleUser,
+					"content": []map[string]any{
+						{"type": "input_text", "text": continueFromAssistantPrompt},
+					},
+				})
+			}
+		}
+	}
+	return out, hasInlineToolImage, nil
+}
+
+func encodeResponsesUserMessage(msg llm.Message, opts responsesInputEncodeOpts) ([]map[string]any, bool, error) {
+	return encodeResponsesUserMessageRemainder(msg, opts, nil, nil)
+}
+
+func encodeResponsesUserMessageRemainder(
+	msg llm.Message,
+	opts responsesInputEncodeOpts,
+	skipToolResults map[string]bool,
+	initialLifted []map[string]any,
+) ([]map[string]any, bool, error) {
+	msgImgCount := countOpenAIMessageImages(msg.Content)
+	var out []map[string]any
+	var parts []map[string]any
+	liftedImages := append([]map[string]any(nil), initialLifted...)
+	hasInlineToolImage := false
+
+	for _, c := range msg.Content {
+		switch c.Type {
+		case "text":
+			if c.Text != "" {
+				parts = append(parts, map[string]any{"type": "input_text", "text": c.Text})
+			}
+		case "image":
+			if !opts.supportsImages {
+				parts = append(parts, map[string]any{"type": "input_text", "text": llm.ResponsesVisionOmittedPlaceholder})
+				continue
+			}
+			dataURI, _, err := encodeImageDataURIWithMIME(c, opts.mediaDir, msgImgCount)
+			if err != nil {
+				return nil, false, err
+			}
+			if dataURI != "" {
+				parts = append(parts, map[string]any{"type": "input_image", "image_url": dataURI})
+			}
+		case "tool_result":
+			if c.ToolUseID == "" || skipToolResults[c.ToolUseID] {
+				continue
+			}
+			outputVal, extraImgs, inlined, err := encodeResponsesToolResultOutput(c, opts.mediaDir, responsesImageOpts{
+				supportsImages: opts.supportsImages,
+				lifted:         opts.liftedImages,
+				batchCount:     msgImgCount,
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			if inlined {
+				hasInlineToolImage = true
+			}
+			out = append(out, map[string]any{
+				"type":    "function_call_output",
+				"call_id": c.ToolUseID,
+				"output":  outputVal,
+			})
+			liftedImages = append(liftedImages, extraImgs...)
+		}
+	}
+	if len(liftedImages) > 0 {
+		msgParts := make([]map[string]any, 0, 1+len(liftedImages)+len(parts))
+		msgParts = append(msgParts, map[string]any{
+			"type": "input_text",
+			"text": "Image(s) returned by the tool results above:",
+		})
+		msgParts = append(msgParts, liftedImages...)
+		msgParts = append(msgParts, parts...)
+		out = append(out, map[string]any{"type": "message", "role": "user", "content": msgParts})
+	} else if len(parts) > 0 {
+		out = append(out, map[string]any{"type": "message", "role": "user", "content": parts})
+	}
+	return out, hasInlineToolImage, nil
 }
 
 func countOpenAIMessageImages(parts []llm.Content) int {
@@ -274,16 +471,16 @@ type responsesImageOpts struct {
 	batchCount     int
 }
 
-func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, opts responsesImageOpts) (any, []map[string]any, error) {
+func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, opts responsesImageOpts) (any, []map[string]any, bool, error) {
 	if len(tr.Images) == 0 {
-		return tr.Result, nil, nil
+		return tr.Result, nil, false, nil
 	}
 	if !opts.supportsImages {
 		text := tr.Result
 		for range tr.Images {
 			text = appendLineText(text, llm.ResponsesVisionOmittedPlaceholder)
 		}
-		return text, nil, nil
+		return text, nil, false, nil
 	}
 	if opts.lifted {
 		text := tr.Result
@@ -291,7 +488,7 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, opts respo
 		for _, img := range tr.Images {
 			dataURI, mt, err := encodeImageDataURIWithMIME(img, mediaDir, opts.batchCount)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
 			if dataURI == "" {
 				continue
@@ -299,7 +496,7 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, opts respo
 			text = appendLineText(text, fmt.Sprintf("[image %s: attached in the next message]", mt))
 			hoisted = append(hoisted, map[string]any{"type": "input_image", "image_url": dataURI})
 		}
-		return text, hoisted, nil
+		return text, hoisted, false, nil
 	}
 
 	var items []map[string]any
@@ -310,7 +507,7 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, opts respo
 	for _, img := range tr.Images {
 		dataURI, _, err := encodeImageDataURIWithMIME(img, mediaDir, opts.batchCount)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if dataURI == "" {
 			continue
@@ -319,9 +516,9 @@ func encodeResponsesToolResultOutput(tr llm.Content, mediaDir string, opts respo
 		items = append(items, map[string]any{"type": "input_image", "image_url": dataURI})
 	}
 	if !hasImage {
-		return tr.Result, nil, nil
+		return tr.Result, nil, false, nil
 	}
-	return items, nil, nil
+	return items, nil, true, nil
 }
 
 func encodeImageDataURIWithMIME(part llm.Content, mediaDir string, batchCount int) (string, string, error) {
@@ -389,7 +586,8 @@ func buildResponsesToolsPayload(tools []llm.ToolDefinition, isChatGPTPlan bool, 
 			"type":        "function",
 			"name":        codec.Encode(t.Name),
 			"description": t.Description,
-			"parameters":  llm.CanonicalizeSchema(t.InputSchema),
+			"parameters":  llm.HoistLocalRefs(llm.CanonicalizeSchema(t.InputSchema)),
+			"strict":      false,
 		})
 	}
 	if isChatGPTPlan {

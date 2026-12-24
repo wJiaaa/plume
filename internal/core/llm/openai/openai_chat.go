@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,9 +33,21 @@ type OpenAIChat struct {
 	config OpenAIChatConfig
 }
 
+// errChatStreamDone 用于在已收到 finish_reason 且收到纯 usage 尾帧后立即结束读取，省去无意义的 2.5s 挂起等待。
+var errChatStreamDone = errors.New("chat stream done")
+
+// chatFinishGrace 是 Chat Completions 收到 finish_reason 后等待后续 usage chunk / [DONE] / EOF 的宽限期（对齐 Electron 2.5s）。
+// 设为包级变量仅便于单测注入极短时长做确定性验证。
+var chatFinishGrace = 2500 * time.Millisecond
+
 // NewOpenAIChat 构造 OpenAI Chat Completions 客户端。
 func NewOpenAIChat(config OpenAIChatConfig) *OpenAIChat {
 	return &OpenAIChat{config: config}
+}
+
+// EndpointURL 返回该客户端配置的上游接口根地址，供压缩热缓存窗口等厂商规则查询。
+func (o *OpenAIChat) EndpointURL() string {
+	return o.config.BaseURL
 }
 
 // Stream 以默认选项流式调用模型。
@@ -62,13 +75,20 @@ func (o *OpenAIChat) StreamWithOptions(ctx context.Context, history []llm.Messag
 		providerID = "openai"
 	}
 	ep := o.compatEndpoint(providerID)
-	return runWithCompatRetry(ctx, ep, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
+	requiredHeaders := llm.RequiredSessionHeaders(o.config.BaseURL, opts.SessionID)
+	return llm.RunWithCompatRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
 		func(startedAt time.Time) (llm.Message, bool, llm.SentParams, error) {
-			return o.streamOnce(ctx, history, opts, cb, startedAt)
+			return o.streamOnce(ctx, history, opts, cb, startedAt, requiredHeaders)
 		},
 		func(errText string, sent *llm.SentParams) bool {
-			return llm.LearnDroppedParam(ep, errText, sent) ||
-				llm.LearnReasoningPadding(ep, errText)
+			fieldMoved := learnChatTokenField(ep, errText)
+			effortMoved := llm.LearnEffortClamp(ep, errText, sent)
+			paramMoved := llm.LearnDroppedParamFor(ep, errText, sent, chatDroppedParamsAllowlist...)
+			padMoved := llm.LearnReasoningPadding(ep, errText)
+			if fieldMoved || effortMoved || paramMoved || padMoved {
+				return true
+			}
+			return llm.LearnReasoningCompat(ep, errText)
 		},
 	)
 }
@@ -79,6 +99,7 @@ func (o *OpenAIChat) streamOnce(
 	opts llm.StreamOptions,
 	cb llm.StreamCallbacks,
 	startedAt time.Time,
+	requiredHeaders map[string]string,
 ) (llm.Message, bool, llm.SentParams, error) {
 	providerName := o.config.Provider
 	if providerName == "" {
@@ -95,6 +116,7 @@ func (o *OpenAIChat) streamOnce(
 
 	var textBuf, thinkBuf, refusalBuf strings.Builder
 	var thinkField string
+	var deepseekHeld string
 	thinkSplitter := llm.NewThinkTagSplitter()
 	var sentParams llm.SentParams
 	codec := llm.NewToolNameCodec(opts.Tools, history)
@@ -221,7 +243,7 @@ func (o *OpenAIChat) streamOnce(
 		return finish(llm.StopError, err)
 	}
 
-	req, sent, err := o.newRequestCompat(ctx, providerName, history, opts, codec)
+	req, sent, err := o.newRequestCompat(ctx, providerName, history, opts, codec, requiredHeaders)
 	sentParams = sent
 	if err != nil {
 		return finish(llm.StopError, err)
@@ -239,7 +261,9 @@ func (o *OpenAIChat) streamOnce(
 
 	finishReason := ""
 	sawDone := false
-	err = llm.ReadEventsWithTimeout(ctx, resp.Body, opts.IdleTimeout, func(_ string, data []byte) error {
+	finishGraceArmed := false
+	reasoningSnapshot := false
+	err = llm.ReadEventsWithIdleControl(ctx, resp.Body, opts.IdleTimeout, func(event string, data []byte, setIdleTimeout func(time.Duration)) error {
 		trimmed := bytes.TrimSpace(data)
 		if len(trimmed) == 0 {
 			return nil
@@ -250,17 +274,31 @@ func (o *OpenAIChat) streamOnce(
 		}
 		var chunk openAIChatChunk
 		if err := json.Unmarshal(data, &chunk); err != nil {
+			if errType, errMsg, isErr := extractChatStreamError(data, event, false); isErr {
+				return llm.ClassifyStreamEventError(errType, errMsg)
+			}
 			return nil
 		}
-		if chunk.Error != nil && chunk.Error.Message != "" {
-			return llm.ClassifyStreamEventError(chunk.Error.Type, chunk.Error.Message)
+		if errType, errMsg, isErr := extractChatStreamError(data, event, len(chunk.Choices) > 0); isErr {
+			return llm.ClassifyStreamEventError(errType, errMsg)
 		}
 		if chunk.Usage != nil {
 			applyOpenAIChatUsage(reply.Usage, chunk.Usage)
+			if finishReason != "" && len(chunk.Choices) == 0 {
+				return errChatStreamDone
+			}
+		} else if len(chunk.Choices) > 0 && chunk.Choices[0].Usage != nil {
+			applyOpenAIChatUsage(reply.Usage, chunk.Choices[0].Usage)
 		}
 		for _, choice := range chunk.Choices {
 			if choice.FinishReason != "" {
 				finishReason = choice.FinishReason
+				if !finishGraceArmed {
+					finishGraceArmed = true
+					if chatFinishGrace > 0 && (opts.IdleTimeout <= 0 || chatFinishGrace < opts.IdleTimeout) {
+						setIdleTimeout(chatFinishGrace)
+					}
+				}
 			}
 			d := choice.Delta
 			if d.Refusal != "" {
@@ -268,28 +306,39 @@ func (o *OpenAIChat) streamOnce(
 				refusalBuf.WriteString(d.Refusal)
 			}
 			reasoning, rField := extractChatReasoningDelta(d.ReasoningContent, d.Reasoning, d.ReasoningText)
+			deltaText, deltaContentThink := extractChatDeltaContent(d.Content)
+			if reasoning == "" && deltaContentThink != "" {
+				reasoning = deltaContentThink
+				rField = "reasoning_content"
+			}
 			if reasoning != "" && thinkField == "" {
 				thinkField = rField
 			}
-			if reasoning != "" {
+			if reasoning = dedupChatReasoningDelta(thinkBuf.String(), reasoning, textBuf.Len() > 0, &reasoningSnapshot); reasoning != "" {
 				emitted = true
 				thinkBuf.WriteString(reasoning)
 				if cb.OnThinking != nil {
 					cb.OnThinking(reasoning)
 				}
 			}
-			if d.Content != "" {
-				if thinkField != "" && thinkField != llm.ThinkTagField {
-					if reply.FirstWordAt == 0 {
-						reply.FirstWordAt = time.Now().UnixMilli()
+			if deltaText != "" {
+				combined := deepseekHeld + deltaText
+				deepseekHeld = trailingPartialDeepseekToken(combined)
+				ready := combined[:len(combined)-len(deepseekHeld)]
+				cleaned := stripDeepseekTokens(ready)
+				if cleaned != "" {
+					if thinkField != "" && thinkField != llm.ThinkTagField {
+						if reply.FirstWordAt == 0 {
+							reply.FirstWordAt = time.Now().UnixMilli()
+						}
+						emitted = true
+						textBuf.WriteString(cleaned)
+						if cb.OnText != nil {
+							cb.OnText(cleaned)
+						}
+					} else {
+						applyChatThinkSegments(thinkSplitter.Push(cleaned), &thinkBuf, &textBuf, &thinkField, &reply.FirstWordAt, &emitted, cb)
 					}
-					emitted = true
-					textBuf.WriteString(d.Content)
-					if cb.OnText != nil {
-						cb.OnText(d.Content)
-					}
-				} else {
-					applyChatThinkSegments(thinkSplitter.Push(d.Content), &thinkBuf, &textBuf, &thinkField, &reply.FirstWordAt, &emitted, cb)
 				}
 			}
 			for _, tc := range d.ToolCalls {
@@ -299,23 +348,45 @@ func (o *OpenAIChat) streamOnce(
 					acc.name += tc.Function.Name
 					startTool(acc, false)
 				}
-				if tc.Function.Arguments != "" {
+				nextArgs, deltaArgs, nextObj := mergeChatToolArguments(acc.args.String(), acc.argsObj, tc.Function.Arguments)
+				if nextArgs != acc.args.String() || deltaArgs != "" {
 					emitted = true
 					// 后续分片仅携带参数不再追加工具名时，说明前缀重合的合法名（如 bash vs bash_output）已完整，立即放行流式回调。
 					if tc.Function.Name == "" && !acc.started && acc.name != "" {
 						startTool(acc, true)
 					}
-					acc.args.WriteString(tc.Function.Arguments)
-					if cb.OnToolUseDelta != nil && acc.emittedID != "" {
-						cb.OnToolUseDelta(acc.emittedID, tc.Function.Arguments)
+					acc.args.Reset()
+					acc.args.WriteString(nextArgs)
+					acc.argsObj = nextObj
+					if cb.OnToolUseDelta != nil && acc.emittedID != "" && deltaArgs != "" {
+						cb.OnToolUseDelta(acc.emittedID, deltaArgs)
 					}
 				}
 			}
 		}
 		return nil
 	})
-	if err != nil {
-		return failed(err)
+	if err != nil && !errors.Is(err, errChatStreamDone) {
+		// 已拿到 finish_reason 后代理挂住不发 [DONE]/EOF：宽限期满后按正常收尾结算，不误判网络故障重发整轮。
+		if !(finishReason != "" && ctx.Err() == nil && llm.IsStreamIdleTimeout(err)) {
+			return failed(err)
+		}
+	}
+	if deepseekHeld != "" {
+		if cleaned := stripDeepseekTokens(deepseekHeld); cleaned != "" {
+			if thinkField != "" && thinkField != llm.ThinkTagField {
+				if reply.FirstWordAt == 0 {
+					reply.FirstWordAt = time.Now().UnixMilli()
+				}
+				emitted = true
+				textBuf.WriteString(cleaned)
+				if cb.OnText != nil {
+					cb.OnText(cleaned)
+				}
+			} else {
+				applyChatThinkSegments(thinkSplitter.Push(cleaned), &thinkBuf, &textBuf, &thinkField, &reply.FirstWordAt, &emitted, cb)
+			}
+		}
 	}
 	// 无参数且名称恰好是另一工具前缀的调用（如空参 bash），在流正常结束时补发暂缓的回调。
 	for _, acc := range toolSlots {
@@ -334,16 +405,7 @@ func (o *OpenAIChat) streamOnce(
 		}
 	}
 
-	switch finishReason {
-	case "tool_calls", "function_call":
-		dispatchTools()
-		return finish(llm.StopToolUse, nil)
-	case "length":
-		dispatchTools()
-		return finish(llm.StopLength, nil)
-	case "content_filter":
-		return failed(llm.Failure{Kind: llm.FailureFatal, Summary: locales.LlmServiceError(), Detail: "content_filter"})
-	case "":
+	if finishReason == "" {
 		if !sawDone {
 			return failed(llm.Failure{Kind: llm.FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
 		}
@@ -355,15 +417,18 @@ func (o *OpenAIChat) streamOnce(
 			return failed(llm.Failure{Kind: llm.FailureUpstream, Summary: locales.LlmDisconnectedNoStop()})
 		}
 		return finish(llm.StopDone, nil)
-	default:
-		dispatchTools()
-		return finish(llm.StopDone, nil)
 	}
+	mappedStop, finishErr := mapChatFinishReason(finishReason, len(toolSlots) > 0)
+	if finishErr != nil {
+		return failed(finishErr)
+	}
+	dispatchTools()
+	return finish(mappedStop, nil)
 }
 
 func (o *OpenAIChat) newRequest(ctx context.Context, history []llm.Message, opts llm.StreamOptions) (*http.Request, error) {
 	codec := llm.NewToolNameCodec(opts.Tools, history)
-	req, _, err := o.newRequestCompat(ctx, o.config.Provider, history, opts, codec)
+	req, _, err := o.newRequestCompat(ctx, o.config.Provider, history, opts, codec, llm.RequiredSessionHeaders(o.config.BaseURL, opts.SessionID))
 	return req, err
 }
 
@@ -373,6 +438,7 @@ func (o *OpenAIChat) newRequestCompat(
 	history []llm.Message,
 	opts llm.StreamOptions,
 	codec *llm.ToolNameCodec,
+	requiredHeaders map[string]string,
 ) (*http.Request, llm.SentParams, error) {
 	maxTokens := resolveOpenAIMaxTokens(o.config.MaxTokens, opts)
 
@@ -385,14 +451,20 @@ func (o *OpenAIChat) newRequestCompat(
 	if err != nil {
 		return nil, llm.SentParams{}, err
 	}
+	cacheControlApplied := false
+	if wantsChatCacheBreakpoints(ep.ModelID) && !llm.IsParamDropped(ep, llm.ParamCacheControl) {
+		msgs, cacheControlApplied = applyChatCacheBreakpoints(msgs)
+	}
+	tokenField := chatTokenFieldName(ep)
 	payload := map[string]any{
 		"model":          o.config.Model,
 		"messages":       msgs,
 		"stream":         true,
 		"stream_options": map[string]any{"include_usage": true},
-		"max_tokens":     maxTokens,
+		tokenField:       maxTokens,
 	}
-	sent := applyChatCompatParams(payload, ep, opts)
+	sent, cacheHeaders := applyChatCompatParams(payload, ep, opts)
+	sent.CacheControl = cacheControlApplied
 	if len(opts.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(opts.Tools))
 		for _, t := range opts.Tools {
@@ -401,7 +473,7 @@ func (o *OpenAIChat) newRequestCompat(
 				"function": map[string]any{
 					"name":        codec.Encode(t.Name),
 					"description": t.Description,
-					"parameters":  llm.CanonicalizeSchema(t.InputSchema),
+					"parameters":  llm.HoistLocalRefs(llm.CanonicalizeSchema(t.InputSchema)),
 				},
 			})
 		}
@@ -421,6 +493,12 @@ func (o *OpenAIChat) newRequestCompat(
 	req.Header.Set("user-agent", "Plume")
 	if o.config.APIKey != "" {
 		req.Header.Set("authorization", "Bearer "+o.config.APIKey)
+	}
+	for k, v := range cacheHeaders {
+		req.Header.Set(k, v)
+	}
+	for k, v := range requiredHeaders {
+		req.Header.Set(k, v)
 	}
 	return req, sent, nil
 }

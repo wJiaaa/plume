@@ -78,10 +78,15 @@ func (h *DefaultHarness) Compact(ctx context.Context, model agent.Model, opt Com
 	res, fromHook := h.tryHookCompaction(ctx, opt, history, recordSeqs, rec, hooks)
 	if !fromHook {
 		sumFn, forkFn := h.buildCompactionSummarizers(model, opt, history, rec)
+		endpointURL := ""
+		if epModel, ok := model.(interface{ EndpointURL() string }); ok {
+			endpointURL = epModel.EndpointURL()
+		}
 		res, err = compaction.Compact(ctx, compaction.CompactRequest{
 			SessionID: opt.SessionID, Manual: opt.Manual, IdleOnly: opt.IdleOnly, Note: opt.Note,
 			WindowTokens: opt.WindowTokens, PricingTiers: compaction.PricingTiers(opt.Pricing),
-			LastRequestAt: opt.LastReqAt, Now: time.Now(), Messages: history, RecordSeqs: recordSeqs,
+			HotCacheWindow: llm.ResolveVendorCacheHotWindow(endpointURL, opt.ModelID),
+			LastRequestAt:  opt.LastReqAt, Now: time.Now(), Messages: history, RecordSeqs: recordSeqs,
 			Record: rec, Summarize: sumFn, ForkSummarize: forkFn, Artifacts: h.kernel.ArtifactStore(), OnProgress: emit,
 		})
 	}

@@ -2,6 +2,7 @@
 package llm
 
 import (
+	"bytes"
 	"container/list"
 	"crypto/sha256"
 	"encoding/base64"
@@ -141,17 +142,106 @@ func ParseToolArguments(raw string) (json.RawMessage, bool) {
 }
 
 // ReplayToolArguments 在向模型回放历史 tool_use 时返回安全合法的 JSON 对象参数：
-// 合法且未畸形时优先复用 RawInput 保持前缀字节一致，畸形或损坏时退回 "{}" 防止后续请求 400。
+// 合法且未畸形时优先复用 RawInput 保持前缀字节一致，自动替换孤立 UTF-16 代理转义防止上游 400；畸形或损坏时退回 "{}"。
 func ReplayToolArguments(part Content) json.RawMessage {
 	if !part.InputMalformed {
 		if raw := strings.TrimSpace(part.RawInput); raw != "" && isJSONObject([]byte(raw)) {
-			return json.RawMessage(raw)
+			return json.RawMessage(sanitizeJSONLoneSurrogates(raw))
 		}
 		if len(part.Input) > 0 && isJSONObject(part.Input) {
-			return part.Input
+			if !bytes.Contains(part.Input, []byte(`\u`)) {
+				return part.Input
+			}
+			return json.RawMessage(sanitizeJSONLoneSurrogates(string(part.Input)))
 		}
 	}
 	return json.RawMessage(`{}`)
+}
+
+// sanitizeJSONLoneSurrogates 将 JSON 字符串字面量内未成对的 UTF-16 代理转义（\uD800-\uDFFF）替换为 \uFFFD，
+// 保留合法代理对与反斜杠转义后的普通文本；不含 \u 时零分配直接返回原串。
+func sanitizeJSONLoneSurrogates(raw string) string {
+	if !strings.Contains(raw, `\u`) {
+		return raw
+	}
+	var out strings.Builder
+	inString := false
+	copiedTo := 0
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if !inString {
+			if ch == '"' {
+				inString = true
+			}
+			continue
+		}
+		if ch == '"' {
+			inString = false
+			continue
+		}
+		if ch != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			break
+		}
+		if raw[i+1] != 'u' {
+			// 跳过普通两字节转义（含 \\ 与 \"），避免把 \\uD800 误判为代理转义。
+			i++
+			continue
+		}
+		u1, ok := parseJSONHex4(raw, i+2)
+		if !ok {
+			i++
+			continue
+		}
+		if u1 >= 0xD800 && u1 <= 0xDBFF {
+			if i+12 <= len(raw) && raw[i+6] == '\\' && raw[i+7] == 'u' {
+				if u2, ok2 := parseJSONHex4(raw, i+8); ok2 && u2 >= 0xDC00 && u2 <= 0xDFFF {
+					i += 11
+					continue
+				}
+			}
+		} else if u1 < 0xDC00 || u1 > 0xDFFF {
+			i += 5
+			continue
+		}
+		if out.Len() == 0 {
+			out.Grow(len(raw))
+		}
+		out.WriteString(raw[copiedTo:i])
+		out.WriteString(`\uFFFD`)
+		i += 5
+		copiedTo = i + 1
+	}
+	if copiedTo == 0 {
+		return raw
+	}
+	out.WriteString(raw[copiedTo:])
+	return out.String()
+}
+
+func parseJSONHex4(s string, start int) (uint16, bool) {
+	if start+4 > len(s) {
+		return 0, false
+	}
+	var v uint16
+	for j := 0; j < 4; j++ {
+		c := s[start+j]
+		var nibble uint16
+		switch {
+		case c >= '0' && c <= '9':
+			nibble = uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			nibble = uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			nibble = uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+		v = (v << 4) | nibble
+	}
+	return v, true
 }
 
 // CanonicalToolArguments 返回比较工具调用所用的 JSON 参数规范化字符串。

@@ -1,17 +1,13 @@
-// openai_compat.go 实现 OpenAI Chat/Responses 协议的运行期 400 参数降级重试、
-// 回复终态收束、reasoning_content/<think> 跨轮回放与 Responses encrypted_content 往返编解码。
+// openai_compat.go 实现 OpenAI Chat/Responses 回复终态收束、
+// reasoning_content/<think> 跨轮回放与 Responses encrypted_content 往返编解码。
 package openai
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"plume/internal/core/llm"
 )
-
-const compatRetryBudget = 12
 
 // finalizeOpenAIReply 统一收束已组装好的 OpenAI 回复：写入同一时刻的时间戳、空内容占位、用量四项合计、停止原因与错误消息。
 func finalizeOpenAIReply(reply llm.Message, content []llm.Content, stopReason string, err error) llm.Message {
@@ -30,55 +26,6 @@ func finalizeOpenAIReply(reply llm.Message, content []llm.Content, stopReason st
 		reply.ErrorMessage = err.Error()
 	}
 	return reply
-}
-
-// runWithCompatRetry 在常规瞬时流式重试外层包装 400 请求形状自愈循环：
-// 仅在尚未吐出任何有效输出且学到新的参数/推理降级规则时重置并重发，最多尝试 compatRetryBudget 次。
-func runWithCompatRetry(
-	ctx context.Context,
-	ep llm.CompatEndpoint,
-	cfgRetry, optsRetry *llm.RetryPolicy,
-	retrySource func() llm.RetryPolicy,
-	sleep func(context.Context, time.Duration) error,
-	cb llm.StreamCallbacks,
-	runOnce func(startedAt time.Time) (llm.Message, bool, llm.SentParams, error),
-	alsoLearn func(errText string, sent *llm.SentParams) bool,
-) (llm.Message, error) {
-	var lastMsg llm.Message
-	var lastErr error
-	for attempt := 0; attempt < compatRetryBudget; attempt++ {
-		var sent llm.SentParams
-		var emittedAny bool
-		msg, err := llm.RunWithStreamRetry(ctx, cfgRetry, optsRetry, retrySource, sleep, cb, func(startedAt time.Time) (llm.Message, bool, error) {
-			m, em, sp, e := runOnce(startedAt)
-			sent = sp
-			emittedAny = em
-			return m, em, e
-		})
-		if err == nil || emittedAny || ctx.Err() != nil {
-			return msg, err
-		}
-		lastMsg, lastErr = msg, err
-		var fail llm.Failure
-		if !errors.As(err, &fail) || fail.IsContextTooLong() {
-			return msg, err
-		}
-		errText := strings.TrimSpace(fail.Summary + " " + fail.Detail)
-		moved := false
-		if alsoLearn != nil {
-			moved = alsoLearn(errText, &sent)
-		}
-		if !moved {
-			moved = llm.LearnReasoningCompat(ep, errText)
-		}
-		if !moved {
-			return msg, err
-		}
-		if cb.OnReset != nil {
-			cb.OnReset()
-		}
-	}
-	return lastMsg, lastErr
 }
 
 const (
@@ -125,61 +72,69 @@ func resolveOpenAIMaxTokens(configuredMax int, opts llm.StreamOptions) int {
 	return maxTokens
 }
 
-func applyChatCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts llm.StreamOptions) llm.SentParams {
+func applyChatCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts llm.StreamOptions) (llm.SentParams, map[string]string) {
 	var sent llm.SentParams
-	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(ep, llm.ParamCacheKey) {
-		payload["prompt_cache_key"] = sid
+	bodyKey, cacheHeaders := llm.OpenAICacheRouting(opts.SessionID, llm.IsParamDropped(ep, llm.ParamCacheKey))
+	if bodyKey != "" {
+		payload["prompt_cache_key"] = bodyKey
 	}
 	if tier := llm.NormalizeServiceTier(opts.ServiceTier); tier != llm.ServiceTierStandard &&
 		!llm.IsParamDropped(ep, llm.ParamServiceTier) {
 		payload["service_tier"] = string(tier)
 		sent.ServiceTier = true
 	}
+	dialect := llm.ResolveVendorThinking(ep.BaseURL, ep.ModelID)
 	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
 	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
-	if supportsThinking && effort != llm.ThinkingOff {
+	effort = llm.FitClampedEffort(ep, effort)
+	if supportsThinking && effort != "" && effort != llm.ThinkingOff {
 		payload["reasoning_effort"] = string(effort)
+		sent.Effort = string(effort)
 	} else if supportsThinking &&
-		!llm.ThinkingAlwaysOn(ep.ModelID) &&
-		!llm.ChatRefusesThinkingNone(ep.ModelID) &&
+		!dialect.AlwaysOn &&
+		!dialect.ChatRefusesNone &&
 		!llm.IsParamDropped(ep, llm.ParamReasoningOff) &&
 		opts.SupportsThinking != nil {
 		payload["reasoning_effort"] = "none"
 		sent.ReasoningOff = true
 	}
-	return sent
+	return sent, cacheHeaders
 }
 
-func applyResponsesCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts llm.StreamOptions, isChatGPTPlan bool) llm.SentParams {
+func applyResponsesCompatParams(payload map[string]any, ep llm.CompatEndpoint, opts llm.StreamOptions, _ bool) (llm.SentParams, map[string]string) {
 	var sent llm.SentParams
-	if sid := strings.TrimSpace(opts.SessionID); sid != "" && !llm.IsParamDropped(ep, llm.ParamCacheKey) {
-		payload["prompt_cache_key"] = sid
+	bodyKey, cacheHeaders := llm.OpenAICacheRouting(opts.SessionID, llm.IsParamDropped(ep, llm.ParamCacheKey))
+	if bodyKey != "" {
+		payload["prompt_cache_key"] = bodyKey
 	}
 	if tier := llm.NormalizeServiceTier(opts.ServiceTier); tier != llm.ServiceTierStandard &&
 		!llm.IsParamDropped(ep, llm.ParamServiceTier) {
 		payload["service_tier"] = string(tier)
 		sent.ServiceTier = true
 	}
+	dialect := llm.ResolveVendorThinking(ep.BaseURL, ep.ModelID)
 	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
 	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
-	if supportsThinking && effort != llm.ThinkingOff {
+	effort = llm.FitClampedEffort(ep, effort)
+	if supportsThinking && effort != "" && effort != llm.ThinkingOff {
 		reasoning := map[string]any{"effort": string(effort)}
 		if !llm.IsParamDropped(ep, llm.ParamReasoningSummary) {
 			reasoning["summary"] = "auto"
 		}
 		payload["reasoning"] = reasoning
+		sent.Effort = string(effort)
 		if !llm.IsParamDropped(ep, llm.ParamIncludeEncrypted) {
 			payload["include"] = []string{"reasoning.encrypted_content"}
 		}
 	} else if supportsThinking &&
-		!llm.ThinkingAlwaysOn(ep.ModelID) &&
-		!llm.ResponsesRefusesThinkingNone(ep.ModelID) &&
+		!dialect.AlwaysOn &&
+		!dialect.ResponsesRefusesNone &&
 		!llm.IsParamDropped(ep, llm.ParamReasoningOff) &&
 		opts.SupportsThinking != nil {
 		payload["reasoning"] = map[string]any{"effort": "none"}
 		sent.ReasoningOff = true
 	}
-	return sent
+	return sent, cacheHeaders
 }
 
 // attachChatAssistantReasoning 按当前推理回放档位为 Chat Completions 助手消息原样回放或补空 reasoning 字段 / <think>，
@@ -256,40 +211,93 @@ func attachChatAssistantReasoning(item map[string]any, msg llm.Message, curProvi
 	}
 }
 
+func isUsableResponsesItemID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		isAlphaNum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		if !isAlphaNum && ch != '_' && ch != '-' {
+			return false
+		}
+	}
+	return true
+}
+
 // encodeResponsesReasoningItem 按当前回放档位将同源 Responses 助手 thinking 块编码为 reasoning input item，
-// 严格拦截 Anthropic 签名或异源供应商密文跨协议串漏。
-func encodeResponsesReasoningItem(c llm.Content, replay llm.ReasoningReplay, msgAPI, msgProvider, curProvider string) (map[string]any, bool) {
+// 严格校验同供应商且同模型，拦截 Anthropic 签名、非法字符句柄、空壳 ID 与跨协议密文串漏。
+func encodeResponsesReasoningItem(
+	c llm.Content,
+	replay llm.ReasoningReplay,
+	msgAPI, msgProvider, msgModel, curProvider, curModel string,
+) (map[string]any, bool) {
 	if replay == llm.ReasoningReplayOmit {
 		return nil, false
 	}
 	sameAPI := msgAPI == "" || msgAPI == string(llm.APIOpenAIResponses)
 	sameProv := msgProvider == "" || curProvider == "" || strings.EqualFold(strings.TrimSpace(msgProvider), strings.TrimSpace(curProvider))
-	if !sameAPI || !sameProv {
+	sameModel := msgModel == "" || curModel == "" || strings.EqualFold(strings.TrimSpace(msgModel), strings.TrimSpace(curModel))
+	if !sameAPI || !sameProv || !sameModel {
 		return nil, false
 	}
-	id := ""
-	if c.Signature != "" {
-		if !strings.HasPrefix(c.Signature, "rs_") {
-			return nil, false
-		}
-		id = c.Signature
+	// 严禁把 Anthropic 签名（非 rs_ 且无 Responses 标记）或 Chat 文本推理混入 Responses 推理项。
+	if c.Redacted {
+		return nil, false
+	}
+	if c.ReasoningField != "" && c.ReasoningField != llm.ResponsesReasoningField {
+		return nil, false
+	}
+	if msgAPI == "" && c.Signature != "" && !strings.HasPrefix(c.Signature, "rs_") && c.ReasoningField != llm.ResponsesReasoningField {
+		return nil, false
+	}
+
+	handle := ""
+	if isUsableResponsesItemID(c.Signature) {
+		handle = c.Signature
 	}
 	enc := c.EncryptedContent
-	if id == "" && enc == "" {
+	text := strings.TrimSpace(c.Thinking)
+
+	if handle != "" {
+		// store:false 下只有 id、既无密文也无思考文本的空壳块会触发 OpenAI "Item not found" 400。
+		if enc == "" && text == "" {
+			return nil, false
+		}
+		item := map[string]any{
+			"type": "reasoning",
+			"id":   handle,
+		}
+		summary := []map[string]any{}
+		if text != "" {
+			summary = append(summary, map[string]any{"type": "summary_text", "text": c.Thinking})
+		}
+		item["summary"] = summary
+		if enc != "" {
+			item["encrypted_content"] = enc
+		} else if text != "" {
+			item["content"] = []map[string]any{{"type": "reasoning_text", "text": c.Thinking}}
+		}
+		return item, true
+	}
+
+	// 无句柄推理块：handled 档跳过（只发带句柄块），replay 档在存在文本或密文时回放。
+	if enc == "" && text == "" {
+		return nil, false
+	}
+	if replay == llm.ReasoningReplayHandled {
 		return nil, false
 	}
 	item := map[string]any{"type": "reasoning"}
-	if id != "" {
-		item["id"] = id
+	summary := []map[string]any{}
+	if text != "" {
+		summary = append(summary, map[string]any{"type": "summary_text", "text": c.Thinking})
+		item["content"] = []map[string]any{{"type": "reasoning_text", "text": c.Thinking}}
 	}
+	item["summary"] = summary
 	if enc != "" {
 		item["encrypted_content"] = enc
 	}
-	summary := []map[string]any{}
-	if strings.TrimSpace(c.Thinking) != "" {
-		summary = append(summary, map[string]any{"type": "summary_text", "text": c.Thinking})
-	}
-	item["summary"] = summary
 	return item, true
 }
 
@@ -322,7 +330,7 @@ func applyChatThinkSegments(
 	}
 }
 
-// buildResponsesPayload 构造 OpenAI Responses /v1/responses 请求体并返回 SentParams 供 400 降级守卫使用。
+// buildResponsesPayload 构造 OpenAI Responses /v1/responses 请求体并返回 SentParams 与粘性路由头供 400 降级守卫使用。
 func buildResponsesPayload(
 	ep llm.CompatEndpoint,
 	route string,
@@ -330,19 +338,46 @@ func buildResponsesPayload(
 	history []llm.Message,
 	opts llm.StreamOptions,
 	codec *llm.ToolNameCodec,
-) (map[string]any, llm.SentParams, error) {
+) (map[string]any, llm.SentParams, map[string]string, error) {
 	isChatGPTPlan := route == llm.ProviderRouteChatGPTPlan
 	toolNamespace := ""
 	if isChatGPTPlan {
 		toolNamespace = "plume"
 	}
+	dialect := llm.ResolveVendorThinking(ep.BaseURL, ep.ModelID)
 	replay := llm.GetReasoningReplay(ep)
-	input, err := encodeOpenAIResponsesInputCompat(
-		history, opts.MediaDir, llm.SupportsImagesFlag(opts.SupportsImages), opts.ResponsesImageMode,
-		toolNamespace, ep.ProviderID, replay, codec,
-	)
+	input, inlineToolImg, err := encodeOpenAIResponsesInputCompat(history, responsesInputEncodeOpts{
+		mediaDir:         opts.MediaDir,
+		supportsImages:   llm.SupportsImagesFlag(opts.SupportsImages),
+		liftedImages:     isResponsesToolImagesLifted(ep, opts.ResponsesImageMode),
+		toolNamespace:    toolNamespace,
+		curProvider:      ep.ProviderID,
+		curModel:         ep.ModelID,
+		replay:           replay,
+		toolPairing:      getResponsesToolPairing(ep),
+		leadingReasoning: needsLeadingReasoning(ep, dialect),
+		codec:            codec,
+	})
 	if err != nil {
-		return nil, llm.SentParams{}, err
+		return nil, llm.SentParams{}, nil, err
+	}
+	sys := llm.JoinSystemSegments(opts.System)
+	useTopInstructions := !isChatGPTPlan && usesTopLevelInstructions(ep)
+	sentDevSystem := false
+	if sys != "" && !useTopInstructions {
+		// 因为 OpenAI Responses 的顶层 instructions 在 GPT-6.2+ 按单轮动态参数处理、不进入前缀缓存，
+		// 所以默认将固定系统提示词前置为 input 首条 developer 消息；仅在旧/非 OpenAI 网关 400 拒收时自动回退顶层 instructions。
+		devMsg := map[string]any{
+			"type": "message",
+			"role": "developer",
+			"content": []map[string]any{
+				{"type": "input_text", "text": sys},
+			},
+		}
+		prefixed := make([]map[string]any, 0, len(input)+1)
+		prefixed = append(prefixed, devMsg)
+		input = append(prefixed, input...)
+		sentDevSystem = !isChatGPTPlan
 	}
 	payload := map[string]any{
 		"model":  ep.ModelID,
@@ -350,16 +385,21 @@ func buildResponsesPayload(
 		"stream": true,
 		"store":  false,
 	}
-	// chatgpt-plan 订阅通道禁止发送 max_output_tokens / temperature / top_p。
+	// chatgpt-plan 订阅通道禁止发送 max_output_tokens / temperature / top_p，
+	// 且 ChatGPT Codex 后端要求顶层 instructions 字段存在（系统提示词已放在首条 developer 消息中，此处置空串即可）。
 	if !isChatGPTPlan {
 		payload["max_output_tokens"] = maxTokens
+		if sys != "" && useTopInstructions {
+			payload["instructions"] = sys
+		}
+	} else {
+		payload["instructions"] = ""
 	}
-	if sys := llm.JoinSystemSegments(opts.System); sys != "" {
-		payload["instructions"] = sys
-	}
-	sent := applyResponsesCompatParams(payload, ep, opts, isChatGPTPlan)
+	sent, cacheHeaders := applyResponsesCompatParams(payload, ep, opts, isChatGPTPlan)
+	sent.ToolImagesInline = inlineToolImg
+	sent.SystemAsDeveloper = sentDevSystem
 	if wireTools := buildResponsesToolsPayload(opts.Tools, isChatGPTPlan, codec); len(wireTools) > 0 {
 		payload["tools"] = wireTools
 	}
-	return payload, sent, nil
+	return payload, sent, cacheHeaders, nil
 }

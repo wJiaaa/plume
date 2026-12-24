@@ -45,6 +45,11 @@ func NewOpenAIResponses(config OpenAIResponsesConfig) *OpenAIResponses {
 	return &OpenAIResponses{config: config}
 }
 
+// EndpointURL 返回该客户端配置的上游接口根地址，供压缩热缓存窗口等厂商规则查询。
+func (o *OpenAIResponses) EndpointURL() string {
+	return o.config.BaseURL
+}
+
 // Stream 以默认选项流式调用模型。
 func (o *OpenAIResponses) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
 	return o.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
@@ -70,12 +75,23 @@ func (o *OpenAIResponses) StreamWithOptions(ctx context.Context, history []llm.M
 		providerID = "openai"
 	}
 	ep := o.compatEndpoint(providerID)
-	return runWithCompatRetry(ctx, ep, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
+	dialect := llm.ResolveVendorThinking(ep.BaseURL, ep.ModelID)
+	requiredHeaders := llm.RequiredSessionHeaders(o.config.BaseURL, opts.SessionID)
+	return llm.RunWithCompatRetry(ctx, o.config.Retry, opts.Retry, opts.RetrySource, o.config.Sleep, cb,
 		func(startedAt time.Time) (llm.Message, bool, llm.SentParams, error) {
-			return o.streamOnce(ctx, history, opts, cb, startedAt)
+			return o.streamOnce(ctx, history, opts, cb, startedAt, requiredHeaders)
 		},
 		func(errText string, sent *llm.SentParams) bool {
-			return llm.LearnDroppedParam(ep, errText, sent)
+			pairMoved := learnResponsesToolPairing(ep, errText)
+			imgMoved := learnResponsesToolImages(ep, errText, sent)
+			sysMoved := learnResponsesSystemFallback(ep, errText, sent)
+			effortMoved := llm.LearnEffortClamp(ep, errText, sent)
+			paramMoved := llm.LearnDroppedParamFor(ep, errText, sent, responsesDroppedParamsAllowlist...)
+			leadMoved := learnLeadingReasoning(ep, dialect, errText)
+			if pairMoved || imgMoved || sysMoved || effortMoved || paramMoved || leadMoved {
+				return true
+			}
+			return llm.LearnReasoningCompat(ep, errText)
 		},
 	)
 }
@@ -86,6 +102,7 @@ func (o *OpenAIResponses) streamOnce(
 	opts llm.StreamOptions,
 	cb llm.StreamCallbacks,
 	startedAt time.Time,
+	requiredHeaders map[string]string,
 ) (llm.Message, bool, llm.SentParams, error) {
 	providerName := o.config.Provider
 	if providerName == "" {
@@ -100,18 +117,40 @@ func (o *OpenAIResponses) streamOnce(
 		StartedAt: startedAt.UnixMilli(),
 	}
 
-	var textBuf, refusalBuf strings.Builder
+	var refusalBuf strings.Builder
+	var messages respMessageTracker
 	var reasoning respReasoningTracker
 	var sentParams llm.SentParams
 	var toolOrder []string
 	toolsByItem := map[string]*respToolAccum{}
+	toolsBySlot := map[int]*respToolAccum{}
+	unsupportedItems := map[string]bool{}
+	var unsupportedOrder []string
+	recordUnsupported := func(kind string) {
+		if kind != "" && !unsupportedItems[kind] {
+			unsupportedItems[kind] = true
+			unsupportedOrder = append(unsupportedOrder, kind)
+		}
+	}
 	emitted := false
+
+	lookupTool := func(itemID string, outIdx *int) *respToolAccum {
+		if itemID != "" {
+			if tc := toolsByItem[itemID]; tc != nil {
+				return tc
+			}
+		}
+		if outIdx != nil {
+			if tc := toolsBySlot[*outIdx]; tc != nil {
+				return tc
+			}
+		}
+		return nil
+	}
 
 	finish := func(stopReason string, err error) (llm.Message, bool, llm.SentParams, error) {
 		content := reasoning.toContents()
-		if textBuf.Len() > 0 {
-			content = append(content, llm.Content{Type: "text", Text: textBuf.String()})
-		}
+		content = append(content, messages.toContents()...)
 		for _, itemID := range toolOrder {
 			tc := toolsByItem[itemID]
 			if tc == nil || tc.name == "" {
@@ -130,7 +169,7 @@ func (o *OpenAIResponses) streamOnce(
 	}
 
 	codec := llm.NewToolNameCodec(opts.Tools, history)
-	req, sent, err := o.newRequestCompat(ctx, providerName, history, opts, codec)
+	req, sent, err := o.newRequestCompat(ctx, providerName, history, opts, codec, requiredHeaders)
 	sentParams = sent
 	if err != nil {
 		return failed(err)
@@ -194,7 +233,7 @@ func (o *OpenAIResponses) streamOnce(
 					reply.FirstWordAt = time.Now().UnixMilli()
 				}
 				emitted = true
-				textBuf.WriteString(ev.Delta)
+				messages.appendDelta(ev.ItemID, ev.OutputIndex, ev.Delta)
 				if cb.OnText != nil {
 					cb.OnText(ev.Delta)
 				}
@@ -206,31 +245,44 @@ func (o *OpenAIResponses) streamOnce(
 			}
 		case "response.reasoning_summary_part.added":
 			reasoning.addSeparator(ev.ItemID, ev.OutputIndex, cb)
-		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+			"response.reasoning_summary.delta", "response.reasoning.delta":
 			reasoning.addDelta(ev.ItemID, ev.OutputIndex, ev.Delta, &emitted, cb)
 		case "response.output_item.added":
-			if ev.Item != nil && ev.Item.Type == "reasoning" {
-				reasoning.applyOutputItem(ev.OutputIndex, *ev.Item)
-			}
-			if ev.Item != nil && ev.Item.Type == "function_call" {
-				itemID := ev.Item.ID
-				if itemID == "" {
-					itemID = ev.Item.CallID
-				}
-				tc := &respToolAccum{itemID: itemID, callID: ev.Item.CallID, name: codec.Decode(ev.Item.Name)}
-				initArgs := strings.TrimSpace(ev.Item.Arguments)
-				if initArgs != "" && initArgs != "null" && !llm.IsEmptyJSONObject([]byte(initArgs)) {
-					tc.args.WriteString(initArgs)
-				}
-				toolsByItem[itemID] = tc
-				toolOrder = append(toolOrder, itemID)
-				emitted = true
-				if cb.OnToolUseStart != nil && tc.name != "" {
-					cb.OnToolUseStart(tc.resolvedID(), tc.name)
+			if ev.Item != nil {
+				switch ev.Item.Type {
+				case "reasoning":
+					reasoning.applyOutputItem(ev.OutputIndex, *ev.Item)
+				case "message":
+					messages.recordItem(ev.Item.ID, ev.OutputIndex, ev.Item.Phase)
+				case "function_call":
+					itemID := ev.Item.ID
+					if itemID == "" {
+						itemID = ev.Item.CallID
+					}
+					if itemID == "" && ev.OutputIndex != nil {
+						itemID = fmt.Sprintf("slot_%d", *ev.OutputIndex)
+					}
+					tc := &respToolAccum{itemID: itemID, callID: ev.Item.CallID, name: codec.Decode(ev.Item.Name)}
+					initArgs := strings.TrimSpace(ev.Item.Arguments)
+					if initArgs != "" && initArgs != "null" && !llm.IsEmptyJSONObject([]byte(initArgs)) {
+						tc.args.WriteString(initArgs)
+					}
+					toolsByItem[itemID] = tc
+					if ev.OutputIndex != nil {
+						toolsBySlot[*ev.OutputIndex] = tc
+					}
+					toolOrder = append(toolOrder, itemID)
+					emitted = true
+					if cb.OnToolUseStart != nil && tc.name != "" {
+						cb.OnToolUseStart(tc.resolvedID(), tc.name)
+					}
+				default:
+					recordUnsupported(ev.Item.Type)
 				}
 			}
 		case "response.function_call_arguments.delta":
-			if tc := toolsByItem[ev.ItemID]; tc != nil && ev.Delta != "" {
+			if tc := lookupTool(ev.ItemID, ev.OutputIndex); tc != nil && ev.Delta != "" {
 				emitted = true
 				tc.args.WriteString(ev.Delta)
 				if cb.OnToolUseDelta != nil {
@@ -238,48 +290,123 @@ func (o *OpenAIResponses) streamOnce(
 				}
 			}
 		case "response.function_call_arguments.done":
-			if tc := toolsByItem[ev.ItemID]; tc != nil && ev.Arguments != "" && tc.args.Len() == 0 {
+			if tc := lookupTool(ev.ItemID, ev.OutputIndex); tc != nil && ev.Arguments != "" {
+				tc.args.Reset()
 				tc.args.WriteString(ev.Arguments)
 			}
 		case "response.output_item.done":
-			if ev.Item != nil && ev.Item.Type == "reasoning" {
-				reasoning.applyOutputItem(ev.OutputIndex, *ev.Item)
-			}
-			if ev.Item != nil && ev.Item.Type == "function_call" {
-				itemID := ev.Item.ID
-				if itemID == "" {
-					itemID = ev.Item.CallID
-				}
-				tc := toolsByItem[itemID]
-				if tc == nil {
-					tc = &respToolAccum{itemID: itemID, callID: ev.Item.CallID, name: codec.Decode(ev.Item.Name)}
-					toolsByItem[itemID] = tc
-					toolOrder = append(toolOrder, itemID)
-				} else {
-					if tc.callID == "" && ev.Item.CallID != "" {
-						tc.callID = ev.Item.CallID
+			if ev.Item != nil {
+				switch ev.Item.Type {
+				case "reasoning":
+					reasoning.applyOutputItem(ev.OutputIndex, *ev.Item)
+				case "message":
+					messages.recordItem(ev.Item.ID, ev.OutputIndex, ev.Item.Phase)
+				case "function_call":
+					itemID := ev.Item.ID
+					if itemID == "" {
+						itemID = ev.Item.CallID
 					}
-					if tc.name == "" && ev.Item.Name != "" {
-						tc.name = codec.Decode(ev.Item.Name)
+					if itemID == "" && ev.OutputIndex != nil {
+						itemID = fmt.Sprintf("slot_%d", *ev.OutputIndex)
 					}
-				}
-				if ev.Item.Arguments != "" && tc.args.Len() == 0 {
-					tc.args.WriteString(ev.Item.Arguments)
-				}
-				if !tc.emitted && tc.name != "" {
-					emitted = true
-					tc.emitted = true
-					if cb.OnToolUse != nil {
-						cb.OnToolUse(tc.toContent())
+					tc := lookupTool(itemID, ev.OutputIndex)
+					if tc == nil {
+						tc = &respToolAccum{itemID: itemID, callID: ev.Item.CallID, name: codec.Decode(ev.Item.Name)}
+						toolsByItem[itemID] = tc
+						if ev.OutputIndex != nil {
+							toolsBySlot[*ev.OutputIndex] = tc
+						}
+						toolOrder = append(toolOrder, itemID)
+					} else {
+						if tc.callID == "" && ev.Item.CallID != "" {
+							tc.callID = ev.Item.CallID
+						}
+						if tc.name == "" && ev.Item.Name != "" {
+							tc.name = codec.Decode(ev.Item.Name)
+						}
 					}
+					// done 项携带的最终 arguments 为权威完整版本，覆盖可能漏帧的增量缓冲。
+					if ev.Item.Arguments != "" {
+						tc.args.Reset()
+						tc.args.WriteString(ev.Item.Arguments)
+					}
+					if !tc.emitted && tc.name != "" {
+						emitted = true
+						tc.emitted = true
+						if cb.OnToolUse != nil {
+							cb.OnToolUse(tc.toContent())
+						}
+					}
+				default:
+					recordUnsupported(ev.Item.Type)
 				}
 			}
 		case "response.completed", "response.incomplete":
 			if ev.Response != nil {
 				for i, item := range ev.Response.Output {
-					if item.Type == "reasoning" {
+					switch item.Type {
+					case "reasoning":
 						idx := i
 						reasoning.applyOutputItem(&idx, item)
+					case "message":
+						if evType != "response.completed" {
+							continue
+						}
+						// 兼容有损中转跳过 output_text.delta / refusal.delta 的情况，仅在 completed 时按项兜底回填。
+						messages.backfillCompleted(i, item, func(text string) {
+							if reply.FirstWordAt == 0 {
+								reply.FirstWordAt = time.Now().UnixMilli()
+							}
+							emitted = true
+							if cb.OnText != nil {
+								cb.OnText(text)
+							}
+						})
+						if refusalBuf.Len() == 0 {
+							for _, part := range item.Content {
+								if part.Type == "refusal" && part.Refusal != "" {
+									emitted = true
+									refusalBuf.WriteString(part.Refusal)
+								}
+							}
+						}
+					case "function_call":
+						if evType != "response.completed" {
+							continue
+						}
+						itemID := item.ID
+						if itemID == "" {
+							itemID = item.CallID
+						}
+						if itemID == "" {
+							itemID = fmt.Sprintf("slot_%d", i)
+						}
+						slotIdx := i
+						tc := lookupTool(itemID, &slotIdx)
+						if tc == nil && item.CallID != "" {
+							for _, existing := range toolsByItem {
+								if existing.callID == item.CallID {
+									tc = existing
+									break
+								}
+							}
+						}
+						if tc == nil && item.Name != "" {
+							tc = &respToolAccum{itemID: itemID, callID: item.CallID, name: codec.Decode(item.Name)}
+							if item.Arguments != "" {
+								tc.args.WriteString(item.Arguments)
+							}
+							toolsByItem[itemID] = tc
+							toolsBySlot[i] = tc
+							toolOrder = append(toolOrder, itemID)
+							emitted = true
+						} else if tc != nil && item.Arguments != "" && tc.args.Len() == 0 {
+							tc.args.WriteString(item.Arguments)
+						}
+					default:
+						if item.Type != "" {
+							unsupportedItems[item.Type] = true
+						}
 					}
 				}
 				status = ev.Response.Status
@@ -339,7 +466,7 @@ func (o *OpenAIResponses) streamOnce(
 	if err != nil && !errors.Is(err, errResponsesStreamDone) {
 		return failed(err)
 	}
-	if refusalBuf.Len() > 0 && textBuf.Len() == 0 && len(toolOrder) == 0 {
+	if refusalBuf.Len() > 0 && !messages.hasAnyText() && len(toolOrder) == 0 {
 		return failed(llm.Failure{Kind: llm.FailureFatal, Summary: locales.LlmServiceError(), Detail: strings.TrimSpace(refusalBuf.String())})
 	}
 	if status == "incomplete" && incompleteReason == "content_filter" {
@@ -377,12 +504,19 @@ func (o *OpenAIResponses) streamOnce(
 	if status == "incomplete" && incompleteReason == "max_output_tokens" {
 		return finish(llm.StopLength, nil)
 	}
+	if !messages.hasNonEmptyText() && len(unsupportedOrder) > 0 {
+		return failed(llm.Failure{
+			Kind:    llm.FailureFatal,
+			Summary: locales.LlmServiceError(),
+			Detail:  "unsupported responses output item: " + strings.Join(unsupportedOrder, ", "),
+		})
+	}
 	return finish(llm.StopDone, nil)
 }
 
 func (o *OpenAIResponses) newRequest(ctx context.Context, history []llm.Message, opts llm.StreamOptions) (*http.Request, error) {
 	codec := llm.NewToolNameCodec(opts.Tools, history)
-	req, _, err := o.newRequestCompat(ctx, o.config.Provider, history, opts, codec)
+	req, _, err := o.newRequestCompat(ctx, o.config.Provider, history, opts, codec, llm.RequiredSessionHeaders(o.config.BaseURL, opts.SessionID))
 	return req, err
 }
 
@@ -392,6 +526,7 @@ func (o *OpenAIResponses) newRequestCompat(
 	history []llm.Message,
 	opts llm.StreamOptions,
 	codec *llm.ToolNameCodec,
+	requiredHeaders map[string]string,
 ) (*http.Request, llm.SentParams, error) {
 	maxTokens := resolveOpenAIMaxTokens(o.config.MaxTokens, opts)
 
@@ -399,7 +534,7 @@ func (o *OpenAIResponses) newRequestCompat(
 	if route == "" {
 		route = strings.TrimSpace(o.config.Route)
 	}
-	payload, sent, err := buildResponsesPayload(o.compatEndpoint(providerID), route, maxTokens, history, opts, codec)
+	payload, sent, cacheHeaders, err := buildResponsesPayload(o.compatEndpoint(providerID), route, maxTokens, history, opts, codec)
 	if err != nil {
 		return nil, sent, err
 	}
@@ -421,6 +556,12 @@ func (o *OpenAIResponses) newRequestCompat(
 	}
 	if bearer != "" {
 		req.Header.Set("authorization", "Bearer "+bearer)
+	}
+	for k, v := range cacheHeaders {
+		req.Header.Set(k, v)
+	}
+	for k, v := range requiredHeaders {
+		req.Header.Set(k, v)
 	}
 	return req, sent, nil
 }

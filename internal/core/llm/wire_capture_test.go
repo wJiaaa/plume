@@ -222,6 +222,17 @@ func TestWireCaptureOpenAIResponses(t *testing.T) {
 	if !strings.Contains(raw, "responses instructions") || !strings.Contains(raw, `"glob"`) || !strings.Contains(raw, "hello responses") {
 		t.Fatalf("captured OpenAI Responses wire body missing expected fields: %s", raw)
 	}
+	if _, hasInst := reqs[0].JSON["instructions"]; hasInst {
+		t.Fatalf("standard OpenAI Responses wire body should carry system prompt in developer input instead of top-level instructions: %s", raw)
+	}
+	inputArr, _ := reqs[0].JSON["input"].([]any)
+	if len(inputArr) < 2 {
+		t.Fatalf("expected developer + user items in Responses input, got: %#v", reqs[0].JSON["input"])
+	}
+	devItem, _ := inputArr[0].(map[string]any)
+	if devItem["role"] != "developer" {
+		t.Fatalf("expected input[0] role=developer, got: %#v", devItem)
+	}
 }
 
 func TestWireAnthropicDualSystemBreakpointsAndForeignSignatureStrip(t *testing.T) {

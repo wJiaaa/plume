@@ -315,6 +315,10 @@ func normalizeImageMIME(mediaType string, raw []byte) string {
 			return sniff
 		}
 	}
+	// 显式声明了非位图/不支持的 MIME（如 image/svg+xml、image/heic）时原样保留，交由上层协议按不支持图片处理，不伪造成 image/png 触发 400。
+	if mt != "" {
+		return mt
+	}
 	return "image/png"
 }
 

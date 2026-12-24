@@ -120,7 +120,7 @@ func ClassifyHTTPFailure(statusCode int, statusText string, header http.Header, 
 	if detail == "" {
 		detail = strings.TrimSpace(body)
 	}
-	detail = TruncateRuneString(detail, 600)
+	detail = TruncateRuneString(detail, 2000)
 	checkText := detail
 	if errCode != "" && !strings.Contains(strings.ToLower(detail), strings.ToLower(errCode)) {
 		checkText = errCode + ": " + detail
@@ -220,7 +220,7 @@ func ClassifyTransportError(err error) Failure {
 	if err != nil {
 		msg = err.Error()
 	}
-	detail := TruncateRuneString(msg, 600)
+	detail := TruncateRuneString(msg, 2000)
 	if fatalTransportPattern.MatchString(msg) {
 		return Failure{
 			Kind:    FailureFatal,

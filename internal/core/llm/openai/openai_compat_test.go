@@ -167,7 +167,11 @@ func TestOpenAIResponses_CompatSummaryDowngradeAndEncryptedRoundtrip(t *testing.
 	}
 
 	// 验证第 2 轮把 encrypted_content 作为 reasoning input item 原样回传。
-	nextInput, err := encodeOpenAIResponsesInputCompat(append(history, reply), "", false, "", "", "oai-resp-test", llm.ReasoningReplayAll, nil)
+	nextInput, _, err := encodeOpenAIResponsesInputCompat(append(history, reply), responsesInputEncodeOpts{
+		curProvider: "oai-resp-test",
+		replay:      llm.ReasoningReplayAll,
+		toolPairing: responsesPairingGrouped,
+	})
 	if err != nil {
 		t.Fatalf("encodeOpenAIResponsesInputCompat: %v", err)
 	}
@@ -182,7 +186,11 @@ func TestOpenAIResponses_CompatSummaryDowngradeAndEncryptedRoundtrip(t *testing.
 	}
 
 	// 切换到不同供应商或 Anthropic 历史思考块时，禁止跨协议/跨供应商泄漏签名或密文。
-	crossProv, err := encodeOpenAIResponsesInputCompat(append(history, reply), "", false, "", "", "other-provider", llm.ReasoningReplayAll, nil)
+	crossProv, _, err := encodeOpenAIResponsesInputCompat(append(history, reply), responsesInputEncodeOpts{
+		curProvider: "other-provider",
+		replay:      llm.ReasoningReplayAll,
+		toolPairing: responsesPairingGrouped,
+	})
 	if err != nil {
 		t.Fatalf("crossProv encode: %v", err)
 	}
@@ -201,7 +209,11 @@ func TestOpenAIResponses_CompatSummaryDowngradeAndEncryptedRoundtrip(t *testing.
 			},
 		},
 	}
-	fromClaude, err := encodeOpenAIResponsesInputCompat(claudeHist, "", false, "", "", "openai", llm.ReasoningReplayAll, nil)
+	fromClaude, _, err := encodeOpenAIResponsesInputCompat(claudeHist, responsesInputEncodeOpts{
+		curProvider: "openai",
+		replay:      llm.ReasoningReplayAll,
+		toolPairing: responsesPairingGrouped,
+	})
 	if err != nil {
 		t.Fatalf("fromClaude encode: %v", err)
 	}
@@ -213,7 +225,7 @@ func TestOpenAIResponses_CompatSummaryDowngradeAndEncryptedRoundtrip(t *testing.
 
 	// 验证 chatgpt-plan 路由默认也携带 include: ["reasoning.encrypted_content"]（遇拒再降级）。
 	planEP := llm.CompatEndpoint{ProviderID: "chatgpt-plan", BaseURL: "https://chatgpt.com/backend-api/codex", WireProtocol: llm.APIOpenAIResponses, ModelID: "gpt-5"}
-	planPayload, _, err := buildResponsesPayload(planEP, llm.ProviderRouteChatGPTPlan, 4096, history, llm.StreamOptions{
+	planPayload, _, _, err := buildResponsesPayload(planEP, llm.ProviderRouteChatGPTPlan, 4096, history, llm.StreamOptions{
 		Thinking: llm.ThinkingMedium, SupportsThinking: &supports,
 	}, nil)
 	if err != nil {
@@ -221,6 +233,71 @@ func TestOpenAIResponses_CompatSummaryDowngradeAndEncryptedRoundtrip(t *testing.
 	}
 	if planInc, _ := planPayload["include"].([]string); len(planInc) != 1 || planInc[0] != "reasoning.encrypted_content" {
 		t.Fatalf("expected chatgpt-plan to request reasoning.encrypted_content by default, got %+v", planPayload["include"])
+	}
+}
+
+func TestBuildResponsesPayloadPlacesSystemInDeveloperInputMessage(t *testing.T) {
+	history := []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hello"}}},
+	}
+	sysSegs := []llm.SystemSegment{
+		{ID: "S0", Text: "charter rules"},
+		{ID: "S1", Text: "persona rules"},
+	}
+	wantSys := "charter rules\n\npersona rules"
+
+	assertLeadingDeveloper := func(t *testing.T, payload map[string]any, wantText string) {
+		t.Helper()
+		items, ok := payload["input"].([]map[string]any)
+		if !ok || len(items) != 2 {
+			t.Fatalf("expected 2 input items (developer + user), got %#v", payload["input"])
+		}
+		if items[0]["type"] != "message" || items[0]["role"] != "developer" {
+			t.Fatalf("expected leading developer message item, got %#v", items[0])
+		}
+		parts, ok := items[0]["content"].([]map[string]any)
+		if !ok || len(parts) != 1 || parts[0]["type"] != "input_text" || parts[0]["text"] != wantText {
+			t.Fatalf("unexpected developer content parts: %#v", items[0]["content"])
+		}
+		if items[1]["role"] != "user" {
+			t.Fatalf("expected user message after developer message, got %#v", items[1])
+		}
+	}
+
+	// 1. 标准 Responses 端点：系统提示词前置到 input[0] 的 developer 消息，并省略顶层 instructions 字段。
+	stdEP := llm.CompatEndpoint{ProviderID: "openai", BaseURL: "https://api.openai.com/v1", WireProtocol: llm.APIOpenAIResponses, ModelID: "gpt-6.2-sol"}
+	stdPayload, _, _, err := buildResponsesPayload(stdEP, "", 4096, history, llm.StreamOptions{System: sysSegs}, nil)
+	if err != nil {
+		t.Fatalf("buildResponsesPayload standard: %v", err)
+	}
+	assertLeadingDeveloper(t, stdPayload, wantSys)
+	if _, hasInst := stdPayload["instructions"]; hasInst {
+		t.Fatalf("standard Responses payload must omit top-level instructions when encoded as developer message, got %#v", stdPayload["instructions"])
+	}
+
+	// 2. chatgpt-plan 订阅通道：系统提示词同样前置为 developer 消息，顶层显式传空 instructions 满足 Codex 后端校验。
+	planEP := llm.CompatEndpoint{ProviderID: "chatgpt", BaseURL: "https://chatgpt.com/backend-api/codex", WireProtocol: llm.APIOpenAIResponses, ModelID: "gpt-6.2-sol"}
+	planPayload, _, _, err := buildResponsesPayload(planEP, llm.ProviderRouteChatGPTPlan, 4096, history, llm.StreamOptions{System: sysSegs}, nil)
+	if err != nil {
+		t.Fatalf("buildResponsesPayload chatgpt-plan: %v", err)
+	}
+	assertLeadingDeveloper(t, planPayload, wantSys)
+	inst, hasInst := planPayload["instructions"]
+	if !hasInst || inst != "" {
+		t.Fatalf("chatgpt-plan payload must set empty top-level instructions, got exists=%v val=%#v", hasInst, inst)
+	}
+	if _, hasMax := planPayload["max_output_tokens"]; hasMax {
+		t.Fatalf("chatgpt-plan payload must omit max_output_tokens, got %#v", planPayload["max_output_tokens"])
+	}
+
+	// 3. 空系统提示词与空历史：不注入多余 developer 消息，input 维持非 nil 空数组。
+	emptyPayload, _, _, err := buildResponsesPayload(stdEP, "", 4096, nil, llm.StreamOptions{}, nil)
+	if err != nil {
+		t.Fatalf("buildResponsesPayload empty: %v", err)
+	}
+	emptyItems, ok := emptyPayload["input"].([]map[string]any)
+	if !ok || emptyItems == nil || len(emptyItems) != 0 {
+		t.Fatalf("expected non-nil empty input slice, got %#v", emptyPayload["input"])
 	}
 }
 
@@ -310,7 +387,7 @@ func TestOpenAIThinkingAutoExpandsMaxTokens(t *testing.T) {
 	// 1. 高思考档位下，OpenAI Chat 与 Responses 均自动扩容至 >= 32768（24576 预算 + 8192 正文留余）。
 	chatReq, _, err := chatClient.newRequestCompat(context.Background(), "magpie", hist, llm.StreamOptions{
 		Thinking: llm.ThinkingHigh, SupportsThinking: &supports,
-	}, nil)
+	}, nil, nil)
 	if err != nil {
 		t.Fatalf("chat newRequestCompat: %v", err)
 	}
@@ -319,7 +396,7 @@ func TestOpenAIThinkingAutoExpandsMaxTokens(t *testing.T) {
 	}
 	respReq, _, err := respClient.newRequestCompat(context.Background(), "magpie", hist, llm.StreamOptions{
 		Thinking: llm.ThinkingHigh, SupportsThinking: &supports,
-	}, nil)
+	}, nil, nil)
 	if err != nil {
 		t.Fatalf("responses newRequestCompat: %v", err)
 	}
@@ -330,7 +407,7 @@ func TestOpenAIThinkingAutoExpandsMaxTokens(t *testing.T) {
 	// 2. 关闭思考保持 DefaultMaxTokens (16384)；短探活（<=1024）绝不被扩容。
 	offReq, _, err := chatClient.newRequestCompat(context.Background(), "magpie", hist, llm.StreamOptions{
 		Thinking: llm.ThinkingOff, SupportsThinking: &supports,
-	}, nil)
+	}, nil, nil)
 	if err != nil {
 		t.Fatalf("chat off newRequestCompat: %v", err)
 	}
@@ -339,7 +416,7 @@ func TestOpenAIThinkingAutoExpandsMaxTokens(t *testing.T) {
 	}
 	probeReq, _, err := chatClient.newRequestCompat(context.Background(), "magpie", hist, llm.StreamOptions{
 		Thinking: llm.ThinkingHigh, SupportsThinking: &supports, MaxTokens: 256,
-	}, nil)
+	}, nil, nil)
 	if err != nil {
 		t.Fatalf("chat probe newRequestCompat: %v", err)
 	}
@@ -350,7 +427,7 @@ func TestOpenAIThinkingAutoExpandsMaxTokens(t *testing.T) {
 	// 3. 模型本身显式配置更大上限（65536）时绝不被缩水。
 	largeReq, _, err := chatClient.newRequestCompat(context.Background(), "magpie", hist, llm.StreamOptions{
 		Thinking: llm.ThinkingHigh, SupportsThinking: &supports, MaxTokens: 65536,
-	}, nil)
+	}, nil, nil)
 	if err != nil {
 		t.Fatalf("chat large newRequestCompat: %v", err)
 	}
@@ -390,7 +467,7 @@ func TestFinalizeOpenAIReplyAndRequestBuildCancelParity(t *testing.T) {
 	hist := []llm.Message{{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "hi"}}}}
 
 	chat := NewOpenAIChat(OpenAIChatConfig{BaseURL: "://bad-url", Model: "gpt-4o"})
-	chatMsg, _, _, chatErr := chat.streamOnce(canceledCtx, hist, llm.StreamOptions{}, llm.StreamCallbacks{}, time.Now())
+	chatMsg, _, _, chatErr := chat.streamOnce(canceledCtx, hist, llm.StreamOptions{}, llm.StreamCallbacks{}, time.Now(), nil)
 	if chatErr == nil || chatMsg.StopReason != llm.StopError || chatMsg.ErrorMessage == "" {
 		t.Fatalf("Chat 请求构造失败应直接报错 StopError：stop=%q errMsg=%q err=%v", chatMsg.StopReason, chatMsg.ErrorMessage, chatErr)
 	}
@@ -399,7 +476,7 @@ func TestFinalizeOpenAIReplyAndRequestBuildCancelParity(t *testing.T) {
 	}
 
 	resp := NewOpenAIResponses(OpenAIResponsesConfig{BaseURL: "://bad-url", Model: "gpt-5"})
-	respMsg, _, _, respErr := resp.streamOnce(canceledCtx, hist, llm.StreamOptions{}, llm.StreamCallbacks{}, time.Now())
+	respMsg, _, _, respErr := resp.streamOnce(canceledCtx, hist, llm.StreamOptions{}, llm.StreamCallbacks{}, time.Now(), nil)
 	if respErr != nil || respMsg.StopReason != llm.StopAborted || respMsg.ErrorMessage != "" {
 		t.Fatalf("Responses 请求构造失败在已取消上下文下应返回 StopAborted：stop=%q errMsg=%q err=%v", respMsg.StopReason, respMsg.ErrorMessage, respErr)
 	}
