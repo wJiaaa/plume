@@ -303,7 +303,7 @@ func RenderLive(
 		notifyDiags(cur.open)
 	})
 
-	outer := ui.Column().Key(opts.Key+"-outer").Style(s.Width(s.Fill), s.MaxWidth(680))
+	outer := ui.Column().Key(opts.Key+"-outer").Style(s.Width(s.Fill), s.MaxWidth(blockMaxWidth))
 	rc := &renderCtx{
 		pal:    pal,
 		state:  state,
@@ -324,7 +324,7 @@ func RenderLive(
 		}, func() {
 			wrap := ui.Column().Key(opts.Key+"-root").Style(
 				s.Width(s.Fill),
-				s.MaxWidth(680),
+				s.MaxWidth(blockMaxWidth),
 				s.Margin(8, 0),
 				s.Gap(theme.Space10),
 			)

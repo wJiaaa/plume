@@ -59,7 +59,7 @@ func RenderFallback(key, src string, labels Labels, _ bool) {
 
 	card := ui.Column().Key(key+"-fallback").Style(
 		s.Width(s.Fill),
-		s.MaxWidth(680),
+		s.MaxWidth(blockMaxWidth),
 		s.Margin(8, 0),
 		s.Padding(theme.Space12, theme.Space16),
 		s.Gap(theme.Space8),

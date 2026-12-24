@@ -13,6 +13,9 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// blockMaxWidth 与对话正文列等宽，让卡片右缘与正文、输入框对齐。
+const blockMaxWidth = 760
+
 type renderCtx struct {
 	pal         ui.Reader[theme.Palette]
 	state       *BlockState
@@ -181,7 +184,7 @@ func RenderResolved(roots []*ResolvedNode, state *BlockState, opts RenderOptions
 	}
 	pal := theme.Reader()
 	labels := opts.Labels.withDefaults()
-	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(680), s.Margin(8, 0), s.Gap(theme.Space10))
+	wrap := ui.Column().Key(opts.Key+"-root").Style(s.Width(s.Fill), s.MaxWidth(blockMaxWidth), s.Margin(8, 0), s.Gap(theme.Space10))
 	buildTree := func(inter bool) {
 		rc := &renderCtx{pal: pal, state: state, opts: opts, interactive: inter, labels: labels}
 		for _, node := range roots {

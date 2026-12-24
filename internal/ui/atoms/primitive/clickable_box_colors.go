@@ -271,11 +271,10 @@ func filledBoxColors(p theme.Palette, background, preferred s.Color) BoxColors {
 func resolveDisabledBoxColors(p theme.Palette, tone BoxTone) BoxColors {
 	switch tone {
 	case TonePrimary, ToneAccent, ToneDanger:
+		// 实底按钮可用时没有描边，禁用时也不能有，否则切换可用状态会让按钮宽窄变 2px 并推动相邻按钮。
 		return BoxColors{
-			Bg:        p.Ink.Alpha(theme.Lerp(0.075, 0.11, p.DarkMix)),
-			Fg:        p.Ink.Alpha(theme.Lerp(0.38, 0.36, p.DarkMix)),
-			Border:    p.LineSoft,
-			HasBorder: true,
+			Bg: p.Ink.Alpha(theme.Lerp(0.075, 0.11, p.DarkMix)),
+			Fg: p.Ink.Alpha(theme.Lerp(0.38, 0.36, p.DarkMix)),
 		}
 	case ToneCard, ToneInput, ToneOutline, ToneDangerOutline:
 		return BoxColors{Bg: s.Transparent, Fg: p.InkFaint, Border: p.LineSoft, HasBorder: true}
