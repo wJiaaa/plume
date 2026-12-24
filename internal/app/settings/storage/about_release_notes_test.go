@@ -112,6 +112,13 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0316 := CurrentVersionAboutNotes("0.3.16", "zh-Hans")
+	en0316 := CurrentVersionAboutNotes("0.3.16", "en")
+	if !strings.Contains(zh0316, "顶部合成一条") || !strings.Contains(zh0316, "群聊记录不再丢前文") ||
+		strings.Contains(zh0316, "A single top bar everywhere") || !strings.Contains(en0316, "A single top bar everywhere") ||
+		!strings.Contains(en0316, "Group chats keep earlier messages") || strings.Contains(en0316, "顶部合成一条") {
+		t.Fatalf("v0.3.16 关于页双语更新日志切分异常：zh=%q en=%q", zh0316, en0316)
+	}
 	zh0315 := CurrentVersionAboutNotes("0.3.15", "zh-Hans")
 	en0315 := CurrentVersionAboutNotes("0.3.15", "en")
 	if !strings.Contains(zh0315, "支持 GPT 快速模式") || !strings.Contains(zh0315, "侧栏会话逻辑分组") ||
