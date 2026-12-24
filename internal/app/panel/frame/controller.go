@@ -136,8 +136,6 @@ type Controller struct {
 	panelHandle        ui.Element
 	panelLastBodyW     float32
 	closingGhost       *panelClosingGhost
-	maxMovingFn        func() bool
-	maxMovingSeq       uint64
 	resizer            kit.EdgeResizerState
 	tabScroll          *ui.ScrollState
 	header             PanelHeaderState
@@ -288,18 +286,6 @@ func (c *Controller) IsMaximized() bool {
 // IsDraggingResizer 报告右侧面板水平调宽分隔条当前是否正在拖拽。
 func (c *Controller) IsDraggingResizer() bool {
 	return c != nil && c.resizer.IsDragging()
-}
-
-// isPanelWidthTransitioning 报告右侧面板宽度当前是否正处于拖拽或全屏展开/折叠过渡中，
-// 供超大软换行代码预览在编辑器正文层局部冻结折行（顶栏与其他面板仍实时跟随宽度）。
-func (c *Controller) isPanelWidthTransitioning() bool {
-	if c == nil {
-		return false
-	}
-	if c.resizer.IsDragging() {
-		return true
-	}
-	return c.maxMovingFn != nil && c.maxMovingFn()
 }
 
 // LastPanelBodyWidth 返回上一次非拖拽/非动画稳态测量到的面板正文宽度。

@@ -180,18 +180,6 @@ type previewBodyKey struct {
 	textLen       int
 }
 
-const (
-	previewLargeWrapMinLines = 300
-	previewLargeWrapMinBytes = 16 * 1024
-)
-
-func isLargeSoftWrapPreview(st *TabState) bool {
-	if st == nil || !st.Wrap || st.Ed == nil || st.Ed.Buffer == nil {
-		return false
-	}
-	return st.Ed.Buffer.LineCount() >= previewLargeWrapMinLines || len(st.Text) >= previewLargeWrapMinBytes
-}
-
 // buildPreviewPane 渲染右侧「文件预览」标签页：顶栏常驻与下拉树弹层独立挂载，正文仅在内容或视图模式变化时重建。
 func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 	if !ref.Valid() {
@@ -346,35 +334,8 @@ func (a *view) renderPreviewEditor(tabID int, st *TabState, key string) {
 
 	selQuote := &state.SelectionQuoteState{}
 	extraMenu := a.previewEditorExtraMenu(st, mountedEd, selQuote)
-	if !isLargeSoftWrapPreview(st) {
-		edHost := kit.EditorViewWithMenu(mountedEd, &st.EditorHandle, extraMenu).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-		a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, edHost, mountedEd)
-		return
-	}
-	// 大软换行代码/文本文件在分屏拖拽期间冻结排版宽度并由外层实时裁切，松手后一次性重排。
-	clip := ui.Row().Key(key+"-clip").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip))
-	clipSize := clip.Size()
-	var lastStableW float32
-	ui.Effect(func() {
-		if w := clipSize.Get().Width; w > 0 && !a.isPanelResizing() && !a.app.SidebarResizer.IsDragging() {
-			lastStableW = w
-		}
-	})
-	clip.Children(func() {
-		kit.EditorViewWithMenu(mountedEd, &st.EditorHandle, extraMenu).Key(key).Style(s.Height(s.Fill), s.Dynamic(func() s.Attr {
-			if a.isPanelResizing() || a.app.SidebarResizer.IsDragging() {
-				w := lastStableW
-				if w <= 0 && a.host.PanelBoundsWidth != nil {
-					w = a.host.PanelBoundsWidth()
-				}
-				if w > 0 {
-					return s.Of(s.Width(w), s.NoShrink(true))
-				}
-			}
-			return s.Of(s.Grow(1), s.MinWidth(0))
-		}))
-	})
-	a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, clip, mountedEd)
+	edHost := kit.EditorViewWithMenu(mountedEd, &st.EditorHandle, extraMenu).Key(key).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+	a.mountPreviewEditorSelectionQuote(tabID, st, selQuote, edHost, mountedEd)
 }
 
 func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, selQuote *state.SelectionQuoteState) func(m locales.Messages, closeMenu func()) {

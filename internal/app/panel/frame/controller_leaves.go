@@ -189,9 +189,6 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 		if ph.PanelBoundsWidth == nil {
 			ph.PanelBoundsWidth = c.livePanelBoundsW
 		}
-		if ph.PanelResizing == nil {
-			ph.PanelResizing = c.isPanelWidthTransitioning
-		}
 		if ph.ResolveWebViewTarget == nil {
 			ph.ResolveWebViewTarget = c.ResolveWebViewTarget
 		}

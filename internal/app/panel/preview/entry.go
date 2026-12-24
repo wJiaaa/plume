@@ -45,7 +45,6 @@ type Host struct {
 	OpenFilesPanel                   func()
 	OpenURL                          func(rawURL, sessionID string, forceExternal bool) error
 	PanelBoundsWidth                 func() float32
-	PanelResizing                    func() bool
 	PlumeEditorTheme                 func(p theme.Palette, bg s.Color) *editor.Theme
 	PreparePreviewFileTree           func(treeKey, cwd string, extra []string, openPath string)
 	PreviewFileTreeQuery             func(treeKey string) string
@@ -213,13 +212,6 @@ func (a *view) notifyPersistNeeded(tabID int) {
 	if a != nil && a.host != nil && a.host.OnPersistNeeded != nil && tabID > 0 {
 		a.host.OnPersistNeeded(tabID)
 	}
-}
-
-func (a *view) isPanelResizing() bool {
-	if a != nil && a.host != nil && a.host.PanelResizing != nil {
-		return a.host.PanelResizing()
-	}
-	return false
 }
 
 func (a *view) resolveWebViewTarget(
