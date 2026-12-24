@@ -43,15 +43,16 @@ type liveWatchKey struct {
 }
 
 type liveTree struct {
-	nodes    map[string]*ui.Signal[*ResolvedNode]
-	kids     map[string]*ui.Signal[[]nodeSlot]
-	errorSig *ui.Signal[string]
-	diags    []Diagnostic
-	lastSrc  string
-	lastOpen bool
-	lastBlk  *Block
-	hasValid bool
-	state    *BlockState
+	nodes      map[string]*ui.Signal[*ResolvedNode]
+	kids       map[string]*ui.Signal[[]nodeSlot]
+	errorSig   *ui.Signal[string]
+	parseDiags []Diagnostic
+	diags      []Diagnostic
+	lastSrc    string
+	lastOpen   bool
+	lastBlk    *Block
+	hasValid   bool
+	state      *BlockState
 }
 
 func newLiveTree(initialSrc string, initialOpen bool, state *BlockState) *liveTree {
@@ -99,6 +100,7 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 		lt.lastOpen = isOpen
 		if err != nil {
 			lt.lastBlk = nil
+			lt.parseDiags = pDiags
 			lt.diags = pDiags
 			if isOpen {
 				return
@@ -113,14 +115,21 @@ func (lt *liveTree) apply(src string, isOpen bool, inWatch bool) {
 			return
 		}
 		lt.lastBlk = blk
+		lt.parseDiags = pDiags
 		lt.diags = pDiags
 	}
 	if lt.lastBlk == nil {
 		return
 	}
 	roots, defs, evalDiags, err := ResolveBlockLenient(lt.lastBlk, lt.state.Values, isOpen)
-	if len(evalDiags) > 0 {
-		lt.diags = append(lt.diags, evalDiags...)
+	if len(evalDiags) == 0 {
+		lt.diags = lt.parseDiags
+	} else {
+		// 每次从 parseDiags 新建切片拼接 evalDiags，避免状态更新时重复追加或污染底层数组。
+		combined := make([]Diagnostic, 0, len(lt.parseDiags)+len(evalDiags))
+		combined = append(combined, lt.parseDiags...)
+		combined = append(combined, evalDiags...)
+		lt.diags = combined
 	}
 	if err != nil {
 		if isOpen {
@@ -174,6 +183,13 @@ func (lt *liveTree) syncTree(roots []*ResolvedNode, inWatch bool) {
 			slots = append(slots, nodeSlot{path: rn.Path, typ: rn.Type})
 			if sig, ok := lt.nodes[rn.Path]; ok {
 				if inWatch {
+					// 相等判定忽略按钮作用域以免重复比较大派生表，因此在 Set 前原地刷新旧节点作用域，
+					// 保证未重建的按钮点击时仍能读取最新 DataScope/LocalScope/CalcScope。
+					if prev := sig.Peek(); prev != nil && prev.Type == CompButton && rn.Type == CompButton {
+						prev.DataScope = rn.DataScope
+						prev.LocalScope = rn.LocalScope
+						prev.CalcScope = rn.CalcScope
+					}
 					sig.Set(rn)
 				} else {
 					lt.nodes[rn.Path] = ui.NewSignalFunc(rn, equalResolvedNode)
@@ -384,13 +400,7 @@ func equalResolvedNode(a, b *ResolvedNode) bool {
 		a.PartialData != b.PartialData || a.Synthetic != b.Synthetic || a.Error != b.Error {
 		return false
 	}
-	if !equalAnyMap(a.Props, b.Props) {
-		return false
-	}
-	if a.Type == CompButton {
-		return equalAnyMap(a.CalcScope, b.CalcScope) && equalAnyMap(a.LocalScope, b.LocalScope)
-	}
-	return true
+	return equalAnyMap(a.Props, b.Props)
 }
 
 func equalAnyMap(a, b map[string]any) bool {
