@@ -76,6 +76,8 @@ type ChatPane struct {
 	DockSnapPending       bool
 	FloatingApprovalHost  bool
 	RightPlanHandle       ui.Element
+	BannerH               func() float32
+	BannerHGen            uint64
 	TranscriptRevealAlpha func() float32
 	AuxSlotAnimating      bool
 }

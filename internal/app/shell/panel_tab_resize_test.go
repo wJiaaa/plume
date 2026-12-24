@@ -1280,3 +1280,160 @@ func TestDragFramesNoLateFrameAllPlatforms(t *testing.T) {
 		}
 	})
 }
+
+func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
+	m := locales.In("zh-Hans")
+	findFirstTab := func(h *harness) string {
+		for _, info := range h.tester.AccessAll() {
+			if info.Role == ui.RoleTab && info.Name != "" {
+				return info.Name
+			}
+		}
+		return ""
+	}
+	cases := []struct {
+		name   string
+		apply  func(h *harness)
+		clear  func(h *harness)
+		findFn func(h *harness) (bannerBotY float32, ok bool)
+	}{
+		{
+			name:  "error-banner",
+			apply: func(h *harness) { h.app.ErrorText = "内置组件初始化失败测试报错" },
+			clear: func(h *harness) { h.app.ErrorText = "" },
+			findFn: func(h *harness) (float32, bool) {
+				if !h.tester.HasText("内置组件初始化失败测试报错") {
+					return 0, false
+				}
+				btn, ok := h.tester.AccessByRole(ui.RoleButton, m.CommonDismissToast())
+				if !ok {
+					return 0, false
+				}
+				return btn.Bounds.Y + btn.Bounds.H + 8, true
+			},
+		},
+		{
+			name: "steward-banner",
+			apply: func(h *harness) {
+				h.app.AgentRuntime.Steward = state.StewardBannerState{
+					Active: true, PluginID: "com.example.steward", DisplayName: "Steward",
+				}
+			},
+			clear: func(h *harness) { h.app.AgentRuntime.Steward = state.StewardBannerState{} },
+			findFn: func(h *harness) (float32, bool) {
+				btn, ok := h.tester.AccessByRole(ui.RoleButton, m.StewardStopButton())
+				if !ok {
+					return 0, false
+				}
+				return btn.Bounds.Y + btn.Bounds.H + 8 + 1, true
+			},
+		},
+	}
+
+	assertCentered := func(t *testing.T, h *harness, tag string, vpTop float32) {
+		t.Helper()
+		maxY := kit.ScrollMaxY(h.app.Composer.WelcomeScroll)
+		if maxY > 0.5 {
+			t.Errorf("%s: 欢迎页出现多余可滚动空间 MaxY=%.2f (应 <= 0.5)", tag, maxY)
+		}
+		cp := h.app.ActivePane()
+		if cp == nil || !cp.PaneHandle.Valid() || !cp.EnsureComposer().ComposerHandle.Valid() {
+			t.Fatalf("%s: 缺少 PaneHandle 或 ComposerHandle", tag)
+		}
+		paneR := cp.PaneHandle.Bounds()
+		logoR, ok := h.tester.Find("Plume Logo")
+		if !ok {
+			t.Fatalf("%s: 找不到 Plume Logo", tag)
+		}
+		compR := cp.EnsureComposer().ComposerHandle.Bounds()
+		topSpacer := logoR.Y - vpTop
+		// welcome.go 根列底部带 24px 内边距，扣掉后才是 Grow(11) 弹性留白。
+		botSpacer := (paneR.Y + paneR.H - 24) - (compR.Y + compR.H)
+		if topSpacer <= 24 || botSpacer <= 24 {
+			t.Fatalf("%s: 留白被 MinHeight 夹住 top=%.2f bot=%.2f", tag, topSpacer, botSpacer)
+		}
+		expectedTop := (topSpacer + botSpacer) * 9.0 / 20.0
+		if diff := math.Abs(float64(topSpacer - expectedTop)); diff > 1.5 {
+			t.Errorf("%s: 输入框上下留白未按 9:11 分配 top=%.2f bot=%.2f expectedTop=%.2f diff=%.2f (vpTop=%.2f paneBot=%.2f logoY=%.2f compBot=%.2f)",
+				tag, topSpacer, botSpacer, expectedTop, diff, vpTop, paneR.Y+paneR.H, logoR.Y, compR.Y+compR.H)
+		}
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
+			h.app.Prefs.ReduceMotion = "off"
+			h.app.SidebarOpen = true
+			h.tester.Resize(1240, 760)
+			h.app.AgentRuntime.LeaveExtensions()
+			h.app.LeavePluginRailPage()
+			h.app.sessions.OpenSession("")
+			h.setPanelOpen(true)
+			tc.apply(h)
+			h.notifyAll()
+			h.settle()
+
+			bannerBotY, ok := tc.findFn(h)
+			if !ok {
+				t.Fatalf("%s: 提示条未渲染", tc.name)
+			}
+			assertCentered(t, h, tc.name+"/initial", bannerBotY)
+
+			activeTab := findFirstTab(h)
+			// 带着提示条改窗口高度（760 -> 520 -> 760，每步 12）。
+			var hRep int
+			for wh := float32(760); wh >= 520; wh -= 12 {
+				h.tester.Resize(1240, wh)
+				checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/win-h-shrink-%.0f", tc.name, wh), activeTab, &hRep)
+			}
+			for wh := float32(520); wh <= 760; wh += 12 {
+				h.tester.Resize(1240, wh)
+				checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/win-h-grow-%.0f", tc.name, wh), activeTab, &hRep)
+			}
+			h.settle()
+			bannerBotY, ok = tc.findFn(h)
+			if !ok {
+				t.Fatalf("%s: 改窗高后提示条丢失", tc.name)
+			}
+			assertCentered(t, h, tc.name+"/after-win-h", bannerBotY)
+
+			// 930 宽上下堆叠时带着提示条拖面板高度。
+			h.tester.Resize(930, 760)
+			h.settle()
+			sp, ok := findHorizontalSplitter(h)
+			if !ok {
+				t.Fatalf("%s: 930 宽未找到堆叠水平分隔条", tc.name)
+			}
+			startPt := ui.Point{X: sp.X + sp.W/2, Y: sp.Y + sp.H/2}
+			h.tester.MoveTo(startPt)
+			h.tester.PressButton(startPt, 0, 1)
+			var vRep int
+			for d := float32(7); d <= 140; d += 7 {
+				h.tester.MoveTo(ui.Point{X: startPt.X, Y: startPt.Y - d})
+				checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/stack-drag-up-%.0f", tc.name, d), activeTab, &vRep)
+			}
+			for d := float32(140) - 7; d >= 0; d -= 7 {
+				h.tester.MoveTo(ui.Point{X: startPt.X, Y: startPt.Y - d})
+				checkActionFrameMatchesNext(t, h, m, fmt.Sprintf("%s/stack-drag-down-%.0f", tc.name, d), activeTab, &vRep)
+			}
+			h.tester.ReleaseButton(startPt, 0)
+			h.settle()
+			bannerBotY, ok = tc.findFn(h)
+			if !ok {
+				t.Fatalf("%s: 拖面板高后提示条丢失", tc.name)
+			}
+			assertCentered(t, h, tc.name+"/after-stack-drag", bannerBotY)
+
+			// 清除提示条后恢复完整高度居中，不残留旧扣减。
+			h.tester.Resize(1240, 760)
+			tc.clear(h)
+			h.notifyAll()
+			h.settle()
+			cp := h.app.ActivePane()
+			if cp == nil || !cp.PaneHandle.Valid() {
+				t.Fatalf("%s: 清除提示条后缺少 PaneHandle", tc.name)
+			}
+			assertCentered(t, h, tc.name+"/after-clear", cp.PaneHandle.Bounds().Y)
+		})
+	}
+}

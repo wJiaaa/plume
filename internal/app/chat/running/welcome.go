@@ -302,11 +302,24 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 	})
 }
 
+func (a *view) welcomeBannerHeight(cp *state.ChatPane) float32 {
+	target := cp
+	if target == nil {
+		target = a.app.ActivePane()
+	}
+	if target != nil && target.BannerH != nil {
+		if h := target.BannerH(); h > 0 {
+			return h
+		}
+	}
+	return 0
+}
+
 func (a *view) liveWelcomeViewportHeight(cp *state.ChatPane) float32 {
 	if cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit()) {
 		if a.app.ChatSplit.LiveStageH != nil {
 			if h := a.app.ChatSplit.LiveStageH(); h > 0 {
-				return h
+				return max(float32(0), h-a.welcomeBannerHeight(cp))
 			}
 		}
 	}
@@ -314,30 +327,31 @@ func (a *view) liveWelcomeViewportHeight(cp *state.ChatPane) float32 {
 }
 
 // resolveWelcomeViewportHeight 在新挂载首帧 sc.Size().Height 尚未提交（为 0）且无 LiveStageH 时，
-// 按「同窗格历史高度 → 主舞台静态高度 → 窗口净高」优先级提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
+// 按「同窗格历史高度 → 主舞台静态高度 → 窗口净高」优先级扣除顶部提示条高度提供精确回退，避免 Grow(9) 塌缩引起输入框单帧跳闪。
 func (a *view) resolveWelcomeViewportHeight(cp *state.ChatPane, winSize ui.Reader[ui.Size]) float32 {
+	bannerH := a.welcomeBannerHeight(cp)
 	if cp != nil && cp.StageH > 0 {
-		return cp.StageH
+		return max(float32(0), cp.StageH-bannerH)
 	}
 	if (cp == nil || (cp.IsPrimary() && !a.app.Composer.Panes.IsSplit())) && a.app.ChatSplit.StageH > 0 {
-		return a.app.ChatSplit.StageH
+		return max(float32(0), a.app.ChatSplit.StageH-bannerH)
 	}
 	if cp != nil && cp.PaneRect.H > 0 {
-		return cp.PaneRect.H
+		return max(float32(0), cp.PaneRect.H-bannerH)
 	}
 	if cp != nil && cp.PaneHandle.Valid() {
 		if h := cp.PaneHandle.Bounds().H; h > 0 {
-			return h
+			return max(float32(0), h-bannerH)
 		}
 	}
 	if a.app.ChatPaneHandle.Valid() {
 		if h := a.app.ChatPaneHandle.Bounds().H; h > 0 {
-			return h
+			return max(float32(0), h-bannerH)
 		}
 	}
 	if winSize != nil {
 		if wh := winSize.Get().Height - kit.MainToolbarHeight - kit.CardInset - 2; wh > 0 {
-			return wh
+			return max(float32(0), wh-bannerH)
 		}
 	}
 	return 0
