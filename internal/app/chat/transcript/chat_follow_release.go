@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -112,6 +113,7 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 			if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Id == targetID {
 				vp.PendingAnchorKey, vp.Returning = "", false
 				jumpTo(idx)
+				vp.TriggerJumpFlash(targetID)
 				return
 			}
 		}
@@ -507,4 +509,103 @@ func syncDragSelectScroll(selectHost ui.Element, curY, prevY float32, clearResiz
 		return true
 	}
 	return false
+}
+
+type jumpFlashEvent struct {
+	msgID int
+	gen   uint64
+}
+
+type jumpFlashTracker struct {
+	sig         *ui.Signal[jumpFlashEvent]
+	consumedGen uint64
+}
+
+func newJumpFlashTracker(vp *state.TranscriptViewport) *jumpFlashTracker {
+	initEv := jumpFlashEvent{}
+	if vp != nil {
+		initEv = jumpFlashEvent{msgID: vp.JumpFlashMsgID, gen: vp.JumpFlashGen}
+	}
+	tr := &jumpFlashTracker{sig: ui.NewSignal(initEv)}
+	if vp != nil {
+		vp.OnJumpFlash = func(msgID int, gen uint64) {
+			tr.sig.Set(jumpFlashEvent{msgID: msgID, gen: gen})
+		}
+	}
+	return tr
+}
+
+func jumpFlashKeyframes() []ui.Keyframe {
+	return []ui.Keyframe{
+		{At: 0, Value: 1},
+		{At: motion.DurationJumpFlash, Value: 0, Ease: motion.EaseOut},
+	}
+}
+
+// attach 为目标消息气泡挂接 900ms 外光环收光（纯 GPU DrawOver，稳态 0fps，同代次消费一次不重播）。
+func (t *jumpFlashTracker) attach(
+	el ui.Element,
+	msgID int,
+	pal ui.Reader[theme.Palette],
+	radiusFn func(theme.Palette) float32,
+	readRed func() bool,
+) {
+	if t == nil || msgID <= 0 {
+		return
+	}
+	initEv := t.sig.Peek()
+	var strength *ui.Animated
+	if initEv.msgID == msgID && initEv.gen != 0 && initEv.gen != t.consumedGen {
+		t.consumedGen = initEv.gen
+		strength = ui.Keyframes(jumpFlashKeyframes(), ui.KeyframeOptions{NonMotion: true})
+	} else {
+		strength = ui.NewAnimated(float32(0), ui.Animation{
+			Duration:  motion.DurationJumpFlash,
+			Ease:      motion.EaseOut,
+			NonMotion: true,
+		})
+	}
+
+	// 因为 ui.Watch 会在挂载期同步触发首帧，所以跳过首帧避免与上方挂载初始化重复启动。
+	firstSig := true
+	ui.Watch(t.sig.Get, func(ev, _ jumpFlashEvent) {
+		if firstSig {
+			firstSig = false
+			return
+		}
+		if ev.msgID != msgID || ev.gen == 0 || ev.gen == t.consumedGen {
+			return
+		}
+		t.consumedGen = ev.gen
+		// 因为 MyGo Animated.Play 首段从当前 val.Peek() 起算，所以须先 Jump(1) 再播放 1 -> 0 衰减。
+		strength.Jump(1)
+		strength.Play(jumpFlashKeyframes(), ui.KeyframeOptions{NonMotion: true})
+	})
+
+	firstRepaint := true
+	ui.Watch(strength.Get, func(_, _ float32) {
+		if firstRepaint {
+			firstRepaint = false
+			return
+		}
+		if el.Valid() {
+			el.Repaint()
+		}
+	})
+	theme.RepaintOn(el, pal)
+
+	el.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		k := strength.Peek()
+		if k <= 0.005 || r.W <= 1 || r.H <= 1 {
+			return
+		}
+		cur := pal.Peek()
+		rad := radiusFn(cur)
+		painter.Fill(r, cur.Accent.Alpha(0.10*k), rad)
+		painter.Border(r, cur.Accent.Alpha(0.58*k), 2.0, rad)
+		if readRed == nil || !ui.Untrack(readRed) {
+			halo := ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}
+			painter.Border(halo, cur.Accent.Alpha(0.24*k), 3.5, rad+3)
+		}
+	})
 }

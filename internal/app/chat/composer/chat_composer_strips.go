@@ -181,6 +181,15 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 		}
 		return ids
 	}, slices.Equal)
+	batchTracker := newTileBatchTracker(ui.Untrack(imgIDsMemo.Get))
+	firstWatch := true
+	ui.WatchFunc(imgIDsMemo.Get, func(cur, _ []string) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		batchTracker.syncAlive(cur)
+	}, slices.Equal)
 	layout.NativeScrollHorizontal(
 		pc.scoped("composer-attachments-scroll"),
 		pc.draft.AttachmentChips.EnsureStripScroll(),
@@ -196,11 +205,13 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 						}
 						return attThumbSnap{}
 					})
+					staggerIdx := batchTracker.takeStaggerIdx(attID, ui.Untrack(imgIDsMemo.Get))
 					a.buildAttachmentTile(attTileSpec{
-						key:     func(part string) string { return pc.scoped(part + attID) },
-						snap:    attMemo.Get,
-						isImage: true,
-						label:   func() string { return readMsgs().ChatPreviewImageLabel(attMemo.Get().name) },
+						key:        func(part string) string { return pc.scoped(part + attID) },
+						snap:       attMemo.Get,
+						isImage:    true,
+						staggerIdx: staggerIdx,
+						label:      func() string { return readMsgs().ChatPreviewImageLabel(attMemo.Get().name) },
 						tooltip: func() string {
 							return attMemo.Get().name + "\n" + kit.AttachmentKindLabel(readMsgs(), kit.AttachmentKindImage)
 						},

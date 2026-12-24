@@ -108,6 +108,7 @@ func (a *view) buildUserBubbleFor(
 	freshMount bool,
 	arriveTracker *anim.UserBubbleArriveTracker,
 	turnTracker *turnAnchorTracker,
+	jumpFlash *jumpFlashTracker,
 	readColW func() float32,
 	chipCopyMap map[ui.Element]map[int]string,
 	chipMediaMap map[ui.Element]map[int]llm.Content,
@@ -172,7 +173,10 @@ func (a *view) buildUserBubbleFor(
 					ui.Text(func() string { return readMsgs().StewardRelaySource(m.FromPlugin) }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
 				}
 				a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal, attCtxMenu)
-				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap, chipMediaMap, attCtxMenu)
+				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap, chipMediaMap, attCtxMenu, jumpFlash)
+				if strings.TrimSpace(bubble.Spoken) == "" && jumpFlash != nil {
+					jumpFlash.attach(content, m.Id, pal, func(cur theme.Palette) float32 { return cur.RBtn }, readRed)
+				}
 				if key.persistErr {
 					ui.Row().Style(s.Padding(4, 4, 0, 0), s.Align(s.Center), s.Gap(4)).Children(func() {
 						ui.Text(func() string { return readMsgs().ChatSteerPersistPendingNote() }).Style(
@@ -292,6 +296,7 @@ func (a *view) buildUserBubbleBodyFor(
 	chipCopyMap map[ui.Element]map[int]string,
 	chipMediaMap map[ui.Element]map[int]llm.Content,
 	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
+	jumpFlash *jumpFlashTracker,
 ) {
 	spoken := bubble.Spoken
 	if strings.TrimSpace(spoken) == "" {
@@ -324,10 +329,14 @@ func (a *view) buildUserBubbleBodyFor(
 	expandedSig := ui.NewSignal(m.BubbleExpanded)
 	foldedFn := func() bool { return foldable && !expandedSig.Get() }
 
-	ui.Column().Style(
+	bubbleCol := ui.Column().Style(
 		s.MaxWidth(func() s.Length { return s.Px(calcMaxW()) }), s.Padding(10, 16),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg)) }),
-	).Children(func() {
+	)
+	if jumpFlash != nil {
+		jumpFlash.attach(bubbleCol, m.Id, pal, func(cur theme.Palette) float32 { return cur.RBubble }, readRed)
+	}
+	bubbleCol.Children(func() {
 		bodyBox := ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("ubody-%d", m.Id))).Style(s.Dynamic(func() s.Attr {
 			if foldedFn() {
 				return s.Of(s.MaxHeight(foldH), s.Overflow(s.Clip))

@@ -8,7 +8,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
@@ -66,6 +65,9 @@ type TranscriptViewport struct {
 	WindowTotalTurns   int
 	WindowLeftBottom   bool
 	PendingJumpMsgID   int
+	JumpFlashMsgID     int
+	JumpFlashGen       uint64
+	OnJumpFlash        func(msgID int, gen uint64)
 	PendingAnchorKey   string
 	PendingScrollToEnd bool
 	LastFadeViewH      float32
@@ -403,7 +405,6 @@ type SessionView struct {
 	LastToolSummary    string
 	LastToolFinishedAt time.Time
 	TurnRun            TurnRunMetrics
-	PermOverride       agent.PermissionMode
 	TouchedFiles       map[string]bool
 	// transcriptCache / RoundWeights 按轻量签名缓存虚拟列表与回合权重，避免每帧全量扫描。
 	TranscriptCacheValid bool

@@ -132,6 +132,7 @@ func jumpToNavQuestion(vp *state.TranscriptViewport, q navQuestion, totalRounds 
 		if vp.ListEl != nil {
 			vp.ListEl.ScrollTo(q.itemIdx, s.Start)
 		}
+		vp.TriggerJumpFlash(q.msgID)
 		return
 	}
 	if len(roundWeights) > 0 {

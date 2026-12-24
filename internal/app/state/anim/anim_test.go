@@ -1,6 +1,7 @@
 package anim
 
 import (
+	"bytes"
 	"testing"
 	"time"
 
@@ -201,5 +202,96 @@ func TestApplyReplyEntranceLifecycleAndDedupe(t *testing.T) {
 	}
 	if len(tt.Untracked()) > 0 || len(tt.StaticEffects()) > 0 {
 		t.Fatalf("ApplyReplyEntrance 存在信号异常：untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestCountPillRollAndBounceOnCountChange(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0)
+	countSig := ui.NewSignal(2)
+	palSig := ui.NewSignal(p)
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Row().Style(s.Width(120), s.Height(48), s.Background(p.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			CountPill(CountPillSpec{
+				Key:   "test-count-pill",
+				Pal:   palSig,
+				PadV:  2,
+				PadH:  8,
+				BgOf:  func(cur theme.Palette) s.Color { return cur.CardHover },
+				FgCol: func() s.Color { return palSig.Get().Ink },
+				Count: countSig.Get,
+			})
+		})
+	}, 120, 48)
+	defer tt.Close()
+	tt.Frame()
+	if !tt.HasExactText("2") {
+		t.Fatalf("初始计数应为 2，got=%q", tt.Texts())
+	}
+
+	// 递增触发向上滚入与 pop 放大，期间像素变化且在 260ms 后稳定停帧。
+	countSig.Set(3)
+	tt.Advance(60 * time.Millisecond)
+	midInc := append([]byte(nil), tt.Image().Pix...)
+	tt.Advance(240 * time.Millisecond)
+	settledInc := append([]byte(nil), tt.Image().Pix...)
+	if bytes.Equal(midInc, settledInc) {
+		t.Fatal("计数递增期间应呈现滚入与弹缩过渡")
+	}
+	if !tt.HasExactText("3") {
+		t.Fatalf("递增后计数应更新为 3，got=%q", tt.Texts())
+	}
+	tt.Advance(200 * time.Millisecond)
+	if !bytes.Equal(settledInc, tt.Image().Pix) {
+		t.Fatal("计数徽章动画结束后应停帧保持像素静止")
+	}
+
+	// 递减触发向下滚入与 dip 轻缩，并平稳收敛回 2。
+	countSig.Set(2)
+	tt.Advance(60 * time.Millisecond)
+	midDec := append([]byte(nil), tt.Image().Pix...)
+	tt.Advance(240 * time.Millisecond)
+	settledDec := append([]byte(nil), tt.Image().Pix...)
+	if bytes.Equal(midDec, settledDec) {
+		t.Fatal("计数递减期间应呈现反向滚入与轻缩过渡")
+	}
+	if !tt.HasExactText("2") {
+		t.Fatalf("递减后计数应更新为 2，got=%q", tt.Texts())
+	}
+	if len(tt.Untracked()) > 0 || len(tt.StaticEffects()) > 0 {
+		t.Fatalf("CountPill 存在响应诊断异常: untracked=%v static=%v", tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestAnimateStepArrivalAndTileStagger(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0)
+	tt := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(240), s.Height(120), s.Background(p.Shell), s.Padding(12), s.Gap(8)).Children(func() {
+				step := ui.Box().Style(s.Width(180), s.Height(24), s.Background(p.Card))
+				AnimateStepArrival(step, PlumeDurationSlow, EasePlumeOut, false)
+				step.Children(func() { ui.Text("读取 motion.go") })
+
+				tile := ui.Box().Style(s.Width(80), s.Height(24), s.Background(p.Card))
+				AnimateTileStaggerEnter(tile, 2, false)
+				tile.Children(func() { ui.Text("att.png") })
+			})
+		})
+	}, 240, 120)
+	defer tt.Close()
+	tt.Frame()
+	early := append([]byte(nil), tt.Image().Pix...)
+	tt.Advance(380 * time.Millisecond)
+	settled := append([]byte(nil), tt.Image().Pix...)
+	if bytes.Equal(early, settled) {
+		t.Fatal("步骤落定入场与错峰附件在动画完成后像素应明显变化")
+	}
+	tt.Advance(200 * time.Millisecond)
+	if !bytes.Equal(settled, tt.Image().Pix) {
+		t.Fatal("入场动画收敛后应停帧保持静止")
+	}
+	if len(tt.Untracked()) > 0 || len(tt.StaticEffects()) > 0 {
+		t.Fatalf("入场动效存在响应诊断异常: untracked=%v static=%v", tt.Untracked(), tt.StaticEffects())
 	}
 }

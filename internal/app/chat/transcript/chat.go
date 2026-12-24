@@ -583,28 +583,6 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 		a.buildFloatingApprovalOverlay(cp, curDockWMemo.Get)
 	})
 }
-
-// BuildFileDropOverlay 绘制文件拖放悬停时的柔和蒙版与居中提示胶囊（供主对话窗格与子会话窗格复用）。
-func BuildFileDropOverlay(key string) {
-	pal := theme.Reader()
-	ui.Box().Key(key).Style(
-		absFillStyles(
-			s.ZIndex(50),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-				return s.RGBA(0, 0, 0, 0.36).Mix(cur.Accent.Alpha(0.28), 0.22)
-			})),
-			theme.MotionAttr(motion.BackdropFadeSpec()),
-		)...,
-	).IgnoreInput(true).Children(func() {
-		ui.Box().Style(s.Padding(7, 16), s.BorderWidth(1), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Accent.Mix(s.RGB(0, 0, 0), 0.28)), s.BorderColor(cur.Accent.Alpha(0.60)))
-		})).Children(func() {
-			ui.Text(locales.ChatDropToAttach).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
-		})
-	})
-}
 func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduced bool) {
 	if vp == nil {
 		return

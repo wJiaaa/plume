@@ -36,10 +36,66 @@ type attTileSpec struct {
 	key            func(part string) string
 	snap           func() attThumbSnap
 	isImage        bool
+	staggerIdx     int
 	label, tooltip func() string
 	onOpen         func()
 	onRemove       func()
 	onMenu         func(pt ui.Point)
+}
+
+// tileBatchTracker 追踪附件条内同批新增芯片的错峰序号：首帧已有附件返回 -1 直接静默落位，
+// 后续同批新增按在当前列表中的先后顺序分配 0, 1, 2... 错峰序号，已移除 ID 再次加入时可重新弹入。
+type tileBatchTracker struct {
+	seen    map[string]bool
+	pending map[string]int
+}
+
+func newTileBatchTracker(initialIDs []string) *tileBatchTracker {
+	seen := make(map[string]bool, len(initialIDs))
+	for _, id := range initialIDs {
+		seen[id] = true
+	}
+	return &tileBatchTracker{seen: seen, pending: map[string]int{}}
+}
+
+func (t *tileBatchTracker) syncAlive(currentIDs []string) {
+	if len(t.seen) == 0 {
+		return
+	}
+	alive := make(map[string]bool, len(currentIDs))
+	for _, id := range currentIDs {
+		alive[id] = true
+	}
+	for id := range t.seen {
+		if !alive[id] {
+			delete(t.seen, id)
+			delete(t.pending, id)
+		}
+	}
+}
+
+func (t *tileBatchTracker) takeStaggerIdx(id string, currentIDs []string) int {
+	if idx, ok := t.pending[id]; ok {
+		delete(t.pending, id)
+		return idx
+	}
+	if t.seen[id] {
+		return -1
+	}
+	order := 0
+	for _, cur := range currentIDs {
+		if !t.seen[cur] {
+			t.seen[cur] = true
+			t.pending[cur] = order
+			order++
+		}
+	}
+	if idx, ok := t.pending[id]; ok {
+		delete(t.pending, id)
+		return idx
+	}
+	t.seen[id] = true
+	return 0
 }
 
 // buildAttachmentTile 画一格附件：图片是 56×56 缩略图，其他文件是类型图标加文件名的卡片；悬停露出右上角的移除钮，右键出菜单。
@@ -47,33 +103,37 @@ func (a *view) buildAttachmentTile(spec attTileSpec) {
 	c, pal := ui.Current(), theme.Reader()
 	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
 	wrapHovered := ui.NewSignal(false)
-	ui.Box().Key(spec.key("att-wrap-")).Style(s.NoShrink(true), theme.MotionAttr(motion.TagPopSpec())).OnHover(wrapHovered.Set).Children(func() {
-		tile := primitive.ClickableBox(a.attachmentTileBox(spec, pal, readRed))
-		if spec.onMenu != nil {
-			overlay.BindRightClick(tile, spec.onMenu)
-		}
-		rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), readRed)
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key: spec.key("att-rm-"), Tone: primitive.ToneBare,
-			Width: 18, Height: 18, CustomRadius: 9, Justify: s.Center,
-			Label:   func() string { return readMsgs().ChatRemoveAttachmentLabel(spec.snap().name) },
-			Tooltip: func() string { return readMsgs().ChatRemoveAttachmentTooltip(spec.snap().name) },
-			ExtraStyle: []s.Attr{
-				s.Position(s.Absolute), s.Top(s.Offset(-6)), s.Right(s.Offset(-6)), s.BorderWidth(1), ui.LiveOpacity(rmAlpha),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Background(cur.Float), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)))
-				}),
-			},
-			OnClick: spec.onRemove,
-			Children: func(st primitive.InteractiveState) {
-				ui.Icon(icons.Close).Style(s.Width(10), s.Height(10), s.TextColor(func() s.Color {
-					cur := pal.Get()
-					if st.Hovered() {
-						return cur.Ink
-					}
-					return cur.InkMuted
-				}))
-			},
+	ui.Box().Key(spec.key("att-wrap-")).Style(s.NoShrink(true), theme.MotionAttr(motion.AttachmentTileWrapSpec())).OnHover(wrapHovered.Set).Children(func() {
+		inner := ui.Box().Style(s.NoShrink(true))
+		anim.AnimateTileStaggerEnter(inner, spec.staggerIdx, ui.Untrack(readRed))
+		inner.Children(func() {
+			tile := primitive.ClickableBox(a.attachmentTileBox(spec, pal, readRed))
+			if spec.onMenu != nil {
+				overlay.BindRightClick(tile, spec.onMenu)
+			}
+			rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), readRed)
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key: spec.key("att-rm-"), Tone: primitive.ToneBare,
+				Width: 18, Height: 18, CustomRadius: 9, Justify: s.Center,
+				Label:   func() string { return readMsgs().ChatRemoveAttachmentLabel(spec.snap().name) },
+				Tooltip: func() string { return readMsgs().ChatRemoveAttachmentTooltip(spec.snap().name) },
+				ExtraStyle: []s.Attr{
+					s.Position(s.Absolute), s.Top(s.Offset(-6)), s.Right(s.Offset(-6)), s.BorderWidth(1), ui.LiveOpacity(rmAlpha),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Background(cur.Float), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)))
+					}),
+				},
+				OnClick: spec.onRemove,
+				Children: func(st primitive.InteractiveState) {
+					ui.Icon(icons.Close).Style(s.Width(10), s.Height(10), s.TextColor(func() s.Color {
+						cur := pal.Get()
+						if st.Hovered() {
+							return cur.Ink
+						}
+						return cur.InkMuted
+					}))
+				},
+			})
 		})
 	})
 }
@@ -155,6 +215,15 @@ func (a *view) buildPathAttachmentStrip(key string, paths func() []string, onRem
 	preview := func(path string) func() {
 		return func() { a.previewPathImages(ui.Untrack(paths), path) }
 	}
+	batchTracker := newTileBatchTracker(ui.Untrack(paths))
+	firstWatch := true
+	ui.WatchFunc(paths, func(cur, _ []string) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		batchTracker.syncAlive(cur)
+	}, nil)
 	layout.NativeScrollHorizontal(key+"-scroll", ui.NewScrollState(), layout.NativeScrollHorizontalOptions{},
 		func(sc ui.Element) { sc.Style(s.Width(s.Fill)) },
 		func() {
@@ -162,15 +231,17 @@ func (a *view) buildPathAttachmentStrip(key string, paths func() []string, onRem
 			ui.Row().Key(key).Style(s.Padding(6, 6, 0, 0), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.For(paths, func(p string) string { return p }, func(path string) {
 					target := pathAsSentAttachment(path)
+					staggerIdx := batchTracker.takeStaggerIdx(path, ui.Untrack(paths))
 					a.buildAttachmentTile(attTileSpec{
-						key:      func(part string) string { return key + "-" + part + path },
-						snap:     func() attThumbSnap { return attThumbSnap{name: target.Name, mediaPath: target.MediaPath} },
-						isImage:  target.IsImage,
-						label:    func() string { return pathTileLabel(readMsgs(), target) },
-						tooltip:  func() string { return pathTileTooltip(readMsgs(), target) },
-						onOpen:   func() { a.openSentAttachmentTargetFor("", target, preview(path)) },
-						onRemove: func() { onRemove(path) },
-						onMenu:   func(pt ui.Point) { menu.Open(pt, target.Name, path) },
+						key:        func(part string) string { return key + "-" + part + path },
+						snap:       func() attThumbSnap { return attThumbSnap{name: target.Name, mediaPath: target.MediaPath} },
+						isImage:    target.IsImage,
+						staggerIdx: staggerIdx,
+						label:      func() string { return pathTileLabel(readMsgs(), target) },
+						tooltip:    func() string { return pathTileTooltip(readMsgs(), target) },
+						onOpen:     func() { a.openSentAttachmentTargetFor("", target, preview(path)) },
+						onRemove:   func() { onRemove(path) },
+						onMenu:     func(pt ui.Point) { menu.Open(pt, target.Name, path) },
 					})
 				})
 			})

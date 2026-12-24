@@ -100,7 +100,7 @@ func TestGlideLightsOnlyPartOfText(t *testing.T) {
 		tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 		return cloneRGBA(tt.Image())
 	}
-	quiet, peak := sample(0.25), sample(0)
+	quiet, peak := sample(primitive.GlideQuietCycleFrac), sample(primitive.GlidePeakCycleFrac)
 	equal := func(from, to float32) bool {
 		for y := int(r.Y); y < int(r.Y+r.H); y++ {
 			start := peak.PixOffset(int(r.X+r.W*from), y)

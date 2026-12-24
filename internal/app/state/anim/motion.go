@@ -364,6 +364,70 @@ func AnimateArrivalFade(el ui.Element, dur time.Duration, ease ui.Easing, reduce
 	el.Style(ui.LiveOpacity(alpha))
 }
 
+// AnimateStepArrival 在工具组/步骤行双级高度弹簧基础上叠加无模糊微落定（Y:+4px、Scale:0.96 -> 1，260ms EaseOutStrong）
+// 与轻柔淡入；减弱动效时直接到位，动画完毕后停帧回 0fps。
+func AnimateStepArrival(el ui.Element, dur time.Duration, ease ui.Easing, reduced bool) {
+	if reduced || theme.Peek().Reduced {
+		return
+	}
+	if dur <= 0 {
+		dur = PlumeDurationSlow
+	}
+	const poseDur = 260 * time.Millisecond
+	alpha := ui.Keyframes([]ui.Keyframe{
+		{At: 0, Value: 0},
+		{At: dur, Value: 1, Ease: ease},
+	}, ui.KeyframeOptions{NonMotion: true})
+	pose := ui.Keyframes([]ui.Keyframe{
+		{At: 0, Value: 0},
+		{At: poseDur, Value: 1, Ease: motion.EaseOutStrong},
+	})
+	el.Style(
+		ui.LiveOpacity(alpha),
+		ui.LivePose(func() s.Transform {
+			k := pose.Get()
+			return s.Transform{
+				Y:       4 * (1 - k),
+				Scale:   0.96 + 0.04*k,
+				OriginX: s.Frac(0),
+				OriginY: s.Frac(0.5),
+			}
+		}),
+	)
+}
+
+// AnimateTileStaggerEnter 为同批新增的附件芯片施加 30ms 逐项错峰弹入（Scale: 0.8 -> 1 + 淡入，上限 8 项）；
+// batchIdx < 0（首帧历史挂载）或开启减弱动效时跳过动画直接到位。
+func AnimateTileStaggerEnter(el ui.Element, batchIdx int, reduced bool) {
+	if batchIdx < 0 || reduced || theme.Peek().Reduced {
+		return
+	}
+	capped := min(batchIdx, motion.MaxTileStaggerIndex)
+	delay := time.Duration(capped) * motion.DurationTileStagger
+	frames := make([]ui.Keyframe, 0, 3)
+	frames = append(frames, ui.Keyframe{At: 0, Value: 0})
+	if delay > 0 {
+		frames = append(frames, ui.Keyframe{At: delay, Value: 0})
+	}
+	frames = append(frames, ui.Keyframe{
+		At:    delay + PlumeDurationBase,
+		Value: 1,
+		Ease:  EasePlumeOut,
+	})
+	prog := ui.Keyframes(frames)
+	el.Style(
+		ui.LiveOpacity(prog),
+		ui.LivePose(func() s.Transform {
+			k := prog.Get()
+			return s.Transform{
+				Scale:   0.8 + 0.2*k,
+				OriginX: s.Frac(0.5),
+				OriginY: s.Frac(0.5),
+			}
+		}),
+	)
+}
+
 // ReplyEntranceTracker 按对话视口维度追踪已播放首帧弹簧上浮的助手消息 ID，防止虚拟列表重挂重播。
 type ReplyEntranceTracker struct {
 	items map[int]bool

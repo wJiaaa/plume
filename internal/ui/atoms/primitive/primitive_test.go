@@ -307,10 +307,14 @@ func TestGlideShaderGeometryAndScopedReactiveRepaint(t *testing.T) {
 		tt.Advance(time.Duration(math.Round(delta)) * time.Millisecond)
 		return append([]byte(nil), tt.Image().Pix...)
 	}
-	quietPix := advancePhase(0.25)
-	peakPix := advancePhase(0)
-	if bytes.Equal(quietPix, peakPix) {
-		t.Fatal("theme.With 作用域下扫光文本应在安静相位与峰值相位呈现明显差异")
+	quietStartPix := advancePhase(GlideQuietCycleFrac)
+	quietEndPix := advancePhase(0.95)
+	peakPix := advancePhase(GlidePeakCycleFrac)
+	if !bytes.Equal(quietStartPix, quietEndPix) {
+		t.Fatal("3s 扫光周期的首尾 15% 停顿区应保持一致的安静底色")
+	}
+	if bytes.Equal(quietStartPix, peakPix) {
+		t.Fatal("theme.With 作用域下扫光文本应在安静停顿相位与峰值相位呈现明显差异")
 	}
 	txtSig.Set("查看 12 个文件，修改 4 个文件")
 	glideSig.Set(false)
@@ -324,4 +328,26 @@ func TestGlideShaderGeometryAndScopedReactiveRepaint(t *testing.T) {
 		t.Fatal("关闭 Glide 后像素必须静止停钟")
 	}
 	assertCleanDiagnostics(t, tt)
+}
+
+func TestGlideSweepPhaseBreathCurve(t *testing.T) {
+	if GlidePeriodMs != 3000.0 {
+		t.Fatalf("期望扫光呼吸周期为 3000ms，实际 %.1f", GlidePeriodMs)
+	}
+	for _, quiet := range []float64{0, 0.05, 0.149, 0.851, 0.95} {
+		if got := GlideSweepPhase(quiet); got != glideQuietPhase {
+			t.Fatalf("停顿区 cycle=%.3f 应保持安静相位 %.2f，实际 %.4f", quiet, glideQuietPhase, got)
+		}
+	}
+	prev := GlideSweepPhase(0.16)
+	for _, f := range []float64{0.25, 0.35, GlidePeakCycleFrac, 0.65, 0.84} {
+		cur := GlideSweepPhase(f)
+		if cur <= prev {
+			t.Fatalf("扫光中段应单调推进：cycle=%.2f got=%.4f <= prev=%.4f", f, cur, prev)
+		}
+		prev = cur
+	}
+	if peak := GlideSweepPhase(GlidePeakCycleFrac); math.Abs(float64(peak-0.5)) > 0.03 {
+		t.Fatalf("峰值采样相位应接近文字正中 0.50，实际 %.4f", peak)
+	}
 }

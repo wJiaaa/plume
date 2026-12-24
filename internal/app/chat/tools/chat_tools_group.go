@@ -420,9 +420,9 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 			role := win.roleOf(d.key)
 			isNew := !initKeys[d.key] && !role.exiting
 			if snNow := ui.Untrack(snapMemo.Get); snNow.open && snNow.isLive && isNew {
-				// 窗口滑动入场行由 toolWindowAnimator 统一控制高度与透明度，避免叠乘 AnimateArrivalFade。
+				// 窗口滑动入场行由 toolWindowAnimator 统一控制高度与透明度，避免叠乘 AnimateStepArrival。
 				if !role.entering {
-					anim.AnimateArrivalFade(rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, a.app.ReduceMotion())
+					anim.AnimateStepArrival(rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, a.app.ReduceMotion())
 				}
 			} else if !role.exiting && !role.entering {
 				anim.AnimateArcStaggerItem(rowWrap, d.item.idx, a.app.ReduceMotion())

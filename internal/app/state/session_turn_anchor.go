@@ -96,12 +96,25 @@ func (vp *TranscriptViewport) AnchorSentMessage(msgID int) {
 		vp.Window.Size = 0
 	}
 	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", false
+	vp.JumpFlashMsgID = 0
 	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.ContentBelowView = false, 0, 0, 0
 	vp.HoldUntil, vp.SlackHoldUntil = time.Time{}, time.Time{}
 	vp.TurnAnchor = TranscriptTurnAnchor{
 		MsgID:             msgID,
 		PendingScroll:     true,
 		FromHistoryWindow: wasHistoryWindow,
+	}
+}
+
+// TriggerJumpFlash 登记一次历史跳转焦点闪光事件，通知对话流视口在目标气泡上播放外光环收光。
+func (vp *TranscriptViewport) TriggerJumpFlash(msgID int) {
+	if vp == nil || msgID <= 0 {
+		return
+	}
+	vp.JumpFlashMsgID = msgID
+	vp.JumpFlashGen++
+	if vp.OnJumpFlash != nil {
+		vp.OnJumpFlash(msgID, vp.JumpFlashGen)
 	}
 }
 

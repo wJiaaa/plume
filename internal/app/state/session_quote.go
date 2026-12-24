@@ -51,6 +51,7 @@ func (vp *TranscriptViewport) ResetToLatest() {
 		vp.Window.Size = 0
 	}
 	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", true
+	vp.JumpFlashMsgID = 0
 	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.ContentBelowView = false, 0, 0, 0
 	vp.HoldUntil, vp.SlackHoldUntil = time.Time{}, time.Time{}
 	vp.ClearTurnAnchor()

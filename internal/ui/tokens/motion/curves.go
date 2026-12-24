@@ -32,6 +32,24 @@ const (
 	ReplyEntranceDuration = 1100 * time.Millisecond
 	// ReplyEntranceOffsetY 是助手首帧正文弹簧上浮的起始纵向偏移（px）。
 	ReplyEntranceOffsetY float32 = 10
+	// DurationJumpFlash 是历史提问跳转落地后的外光环焦点闪光时长（900ms）。
+	DurationJumpFlash = 900 * time.Millisecond
+	// DurationTileReflow 是附件芯片删除后兄弟项平滑补位时长（180ms）。
+	DurationTileReflow = 180 * time.Millisecond
+	// DurationTileExit 是附件芯片删除缩隐退场时长（130ms）。
+	DurationTileExit = 130 * time.Millisecond
+	// DurationTileStagger 是多文件同时添加时的逐项错峰间隔（30ms）。
+	DurationTileStagger = 30 * time.Millisecond
+	// MaxTileStaggerIndex 是多文件错峰的最大延迟序号上限，防止大批量拖入尾部等待过久。
+	MaxTileStaggerIndex = 8
+	// DurationDropRingIn 是文件拖入虚线光环抱紧入场时长（150ms）。
+	DurationDropRingIn = 150 * time.Millisecond
+	// DurationDropIconRise 是文件拖入悬浮图标上浮时长（220ms）。
+	DurationDropIconRise = 220 * time.Millisecond
+	// DurationDropIconStagger 是文件拖入三图标错峰间隔（60ms）。
+	DurationDropIconStagger = 60 * time.Millisecond
+	// DurationPillRoll 是数字计数徽章纵向滚入与回弹总时长（200ms）。
+	DurationPillRoll = 200 * time.Millisecond
 )
 
 // linearStops 按关键帧采样表做分段线性插值。
@@ -83,6 +101,12 @@ var (
 	SatinInOut = ui.CubicBezier(0.4, 0.0, 0.2, 1.0)
 	// EasePlumeOvershoot 对齐旧 Plume theme.css 的 --plume-e-overshoot（用户气泡发出微弹）。
 	EasePlumeOvershoot = ui.CubicBezier(0.34, 1.3, 0.64, 1)
+	// EaseCubicOut 是轻柔减速落位曲线（拖入光环抱紧、附件删除兄弟补位）。
+	EaseCubicOut = ui.CubicBezier(0.215, 0.61, 0.355, 1)
+	// EaseInCubic 是快收退场曲线（附件芯片删除缩隐）。
+	EaseInCubic = ui.CubicBezier(0.55, 0.055, 0.675, 0.19)
+	// EaseGlideBreath 是思考与运行态扫光文字的非对称 S 呼吸曲线（首尾停顿后先缓后快再缓掠过）。
+	EaseGlideBreath = ui.CubicBezier(0.714, 0.121, 0.211, 0.888)
 	// EaseReplySpring 是助手首帧正文上浮的 109 点欠阻尼弹簧曲线（峰值过冲约 1.163，经轻微回摆平滑收敛至 1）。
 	EaseReplySpring = linearStops(
 		0, 0.0049, 0.019, 0.0412, 0.0706, 0.1061, 0.1469, 0.1921, 0.2407, 0.292,

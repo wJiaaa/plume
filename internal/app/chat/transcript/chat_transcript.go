@@ -39,6 +39,7 @@ type transcriptRowCtx struct {
 	arriveTracker     *anim.UserBubbleArriveTracker
 	replyTracker      *anim.ReplyEntranceTracker
 	turnTracker       *turnAnchorTracker
+	jumpFlash         *jumpFlashTracker
 	tailHandoff       *chatrun.HandoffState
 	mountedAtInit     bool
 	chips             *transcriptChipRegistry
@@ -324,6 +325,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	}
 	arriveTracker := anim.NewUserBubbleArriveTracker()
 	replyTracker := anim.NewReplyEntranceTracker()
+	jumpFlash := newJumpFlashTracker(vp)
 	tailHandoff := chatrun.NewHandoffState()
 	chips := newTranscriptChipRegistry()
 	for _, msg := range view.Messages {
@@ -346,7 +348,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				view: view, cp: cp, vp: vp, mdOpts: mdOpts, readSnap: snapMemo.Get, readCols: colMetrics.Get,
 				readHoveredTurn: hoveredTurn.Get, readFollow: followMemo.Get, lastReplyRevealed: lastReplyRevealed,
 				initialMsgIDs: initialMsgIDs, arriveTracker: arriveTracker, replyTracker: replyTracker,
-				turnTracker: turnTracker, tailHandoff: tailHandoff, mountedAtInit: true, chips: chips, bumpWindow: bumpWindow,
+				turnTracker: turnTracker, jumpFlash: jumpFlash, tailHandoff: tailHandoff, mountedAtInit: true, chips: chips, bumpWindow: bumpWindow,
 			}
 			c.Post(func() { rowCtx.mountedAtInit = false })
 			contentTracker := newTranscriptContentBottomTracker()
@@ -450,6 +452,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				if vp.ListEl == listEl {
 					vp.ListEl = nil
 					vp.OnHold = nil
+					vp.OnJumpFlash = nil
 					vp.ClearTurnAnchor()
 					if !a.app.HasAtEndTranscript(view) {
 						view.ReleasePendingRevealWaiters(c.Post)
@@ -539,6 +542,7 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 				freshMount,
 				arriveTracker,
 				rc.turnTracker,
+				rc.jumpFlash,
 				readBubbleW,
 				chips.text, chips.media,
 			)
@@ -565,7 +569,7 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 				reduced,
 				func() {
 					col := ui.Column().Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0))
-					anim.AnimateArrivalFade(col, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
+					anim.AnimateStepArrival(col, anim.PlumeDurationSlow, anim.EasePlumeOut, reduced)
 					col.Children(drawGroup)
 				},
 			)
