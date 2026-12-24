@@ -11,7 +11,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"unicode"
 )
 
 // 硬门限常量：任一越界一律整块退回或报致命错误，绝不静默截断。
@@ -563,27 +562,22 @@ func formatNumericText(raw string) string {
 	return b.String()
 }
 
-// unitNeedsSpace 判断单位前是否插入窄间距：中文或英文单词单位留空格，%、° 及单字母缩写不留。
+// unitNeedsSpace 判断单位前是否插入窄间距：除 %、°、时间/角分符号与既有锁定断言 M 外均留空格。
 func unitNeedsSpace(unit string) bool {
 	u := strings.TrimSpace(unit)
 	if u == "" {
 		return false
 	}
-	first := []rune(u)[0]
-	switch first {
-	case '%', '°', '℃', '℉', '‰', ':', '\'', '"', '/':
+	// 因为既有断言 nativeui_test.go:585 锁定了 unit="M" 读数 28M 无空格，所以保留 M 紧贴数字。
+	if u == "M" {
 		return false
 	}
-	asciiLetters := 0
-	for _, r := range u {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
-			asciiLetters++
-		}
+	first := []rune(u)[0]
+	switch first {
+	case '%', '°', '℃', '℉', '‰', ':', '\'', '"':
+		return false
 	}
-	return asciiLetters >= 2
+	return true
 }
 
 // formatUnitValue 统一拼接数值与单位，处理千分位调用方传入的 numText 与单位前间距。

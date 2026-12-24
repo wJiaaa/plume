@@ -2,11 +2,13 @@
 package nativeui
 
 import (
+	"math"
 	"strings"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/chart"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -259,6 +261,7 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 	src := `<Card title="柱饼选点">
   <Chart name="b" title="月度柱图" kind="bar" x="m" y="v" height="160" unit="元" data={[{m:"1月",v:1200},{m:"2月",v:2400},{m:"3月",v:3600}]} />
   <Chart name="q" title="占比饼图" kind="pie" x="k" y="v" height="160" unit="M" data={[{k:"甲类",v:30},{k:"乙类",v:70}]} />
+  <Text>饼图引用:{q.label}|{q.value}|{q.index}</Text>
 </Card>`
 	st := NewBlockState()
 	pal := testPalette(false)
@@ -292,9 +295,9 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 		t.Fatalf("bar KeyRight failed: %q", tt.Texts())
 	}
 
-	// 饼图默认无选中，点击图例选中，再点取消。
-	if tt.HasText("甲类 · 30M (30%)") {
-		t.Fatalf("pie should have no readout by default: %q", tt.Texts())
+	// 饼图默认无选中，命名引用与界面一致返回空，点击图例选中，再点取消。
+	if tt.HasText("甲类 · 30M (30%)") || !tt.HasText("饼图引用:||-1") {
+		t.Fatalf("pie should have no readout or ref by default: %q", tt.Texts())
 	}
 	if err := tt.Click("甲类"); err != nil {
 		t.Fatalf("click pie legend failed: %v", err)
@@ -311,18 +314,76 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 		t.Fatalf("re-click pie legend should clear selection: %q", tt.Texts())
 	}
 
-	// 无障碍名称校验：绘图区保留图表标题。
+	// 无障碍名称校验：绘图区保留图表标题，并取出饼图圆环边界用于扇区点击验证。
 	hasBarAria, hasPieAria := false, false
+	var pieRect ui.Rect
 	for _, n := range tt.AccessAll() {
 		if strings.Contains(n.Name, "月度柱图") {
 			hasBarAria = true
 		}
 		if strings.Contains(n.Name, "占比饼图") {
 			hasPieAria = true
+			if n.Bounds.W > 0 && n.Bounds.H > 0 {
+				pieRect = n.Bounds
+			}
 		}
 	}
-	if !hasBarAria || !hasPieAria {
-		t.Fatalf("missing chart aria label: bar=%v pie=%v", hasBarAria, hasPieAria)
+	if !hasBarAria || !hasPieAria || pieRect.W <= 0 {
+		t.Fatalf("missing chart aria label or pie rect: bar=%v pie=%v rect=%+v", hasBarAria, hasPieAria, pieRect)
+	}
+
+	// 计算「乙类」扇区圆环中点，验证触屏点按与鼠标点击均是一次选中、再点取消。
+	outer := min(pieRect.W, pieRect.H) * 0.42
+	inner := outer * 0.64
+	midR := (inner + outer) * 0.5
+	slices := chart.Pie([]float64{30, 70}, 0.022)
+	mid := slices[1].Mid()
+	dx := float32(math.Sin(mid)) * midR
+	dy := -float32(math.Cos(mid)) * midR
+	if gotIdx, okHit := chart.SliceAt(slices, dx, dy, inner*0.85, outer*1.12); !okHit || gotIdx != 1 {
+		t.Fatalf("calculated pie point missed 乙类: idx=%d ok=%v", gotIdx, okHit)
+	}
+	slicePt := ui.Point{X: pieRect.X + pieRect.W/2 + dx, Y: pieRect.Y + pieRect.H/2 + dy}
+
+	tt.FingerDown(slicePt)
+	tt.Frame()
+	if idx, okSel := st.SelectedPoint("q"); okSel {
+		t.Fatalf("pie touch FingerDown should not toggle before release: idx=%d", idx)
+	}
+	tt.FingerUp(slicePt)
+	tt.Frame()
+	if idx, okSel := st.SelectedPoint("q"); !okSel || idx != 1 || !tt.HasText("乙类 · 70M (70%)") || !tt.HasText("饼图引用:乙类|70|1") {
+		t.Fatalf("pie touch tap should select 乙类: idx=%d ok=%v texts=%q", idx, okSel, tt.Texts())
+	}
+	tt.FingerDown(slicePt)
+	tt.FingerUp(slicePt)
+	tt.Frame()
+	if idx, okSel := st.SelectedPoint("q"); okSel || tt.HasText("乙类 · 70M (70%)") || !tt.HasText("饼图引用:||-1") {
+		t.Fatalf("pie second touch tap should clear selection: idx=%d ok=%v texts=%q", idx, okSel, tt.Texts())
+	}
+
+	tt.ClickAt(slicePt)
+	tt.Frame()
+	if idx, okSel := st.SelectedPoint("q"); !okSel || idx != 1 || !tt.HasText("乙类 · 70M (70%)") {
+		t.Fatalf("pie mouse click should select 乙类: idx=%d ok=%v texts=%q", idx, okSel, tt.Texts())
+	}
+	tt.ClickAt(slicePt)
+	tt.Frame()
+	if idx, okSel := st.SelectedPoint("q"); okSel || tt.HasText("乙类 · 70M (70%)") {
+		t.Fatalf("pie second mouse click should clear selection: idx=%d ok=%v texts=%q", idx, okSel, tt.Texts())
+	}
+
+	// 柱状图触屏点按同样在抬手时选中对应柱子。
+	barPt := ui.Point{X: r1.X + r1.W/2, Y: r1.Y - 60}
+	tt.FingerDown(barPt)
+	tt.Frame()
+	if idx, okSel := st.SelectedPoint("b"); !okSel || idx != 1 {
+		t.Fatalf("bar touch FingerDown should not commit before release: idx=%d ok=%v", idx, okSel)
+	}
+	tt.FingerUp(barPt)
+	tt.Frame()
+	if !tt.HasText("1月 1,200 元") {
+		t.Fatalf("bar touch tap should select 1月: %q", tt.Texts())
 	}
 
 	// 读数 spans 样式与单位间距核验。
@@ -331,8 +392,17 @@ func TestIUIBarPieSelectionAndAriaLabel(t *testing.T) {
 	if len(spans) != 2 || spans[0].Text != "12/20 " || spans[1].Text != "17,908 元" {
 		t.Fatalf("unexpected readout spans: %+v", spans)
 	}
-	if unitNeedsSpace("%") || unitNeedsSpace("°") || unitNeedsSpace("M") || !unitNeedsSpace("人") || !unitNeedsSpace("元") || !unitNeedsSpace("t/s") {
+	if unitNeedsSpace("%") || unitNeedsSpace("°") || unitNeedsSpace(":00") || unitNeedsSpace("M") ||
+		!unitNeedsSpace("g") || !unitNeedsSpace("ml") || !unitNeedsSpace("GB") ||
+		!unitNeedsSpace("人") || !unitNeedsSpace("元") || !unitNeedsSpace("t/s") ||
+		!unitNeedsSpace("/ 15") || !unitNeedsSpace("/15") {
 		t.Fatal("unitNeedsSpace rules violated")
+	}
+	if formatUnitValue("0", "/ 15") != "0 / 15" || formatUnitValue("500", "g") != "500 g" ||
+		formatUnitValue("30", "ml") != "30 ml" || formatUnitValue("16", "GB") != "16 GB" ||
+		formatUnitValue("6", "%") != "6%" || formatUnitValue("25", "°") != "25°" ||
+		formatUnitValue("28", "M") != "28M" {
+		t.Fatal("formatUnitValue formatting rules violated")
 	}
 }
 

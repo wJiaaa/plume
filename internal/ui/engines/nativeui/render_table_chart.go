@@ -195,7 +195,8 @@ func resolvePieSelectedIndex(n int, stateKey string, selected map[string]int) in
 	return idx
 }
 
-// buildChartRef 为命名图表构造只读表达式对象（index/label/value/values），默认指向最后一点。
+// buildChartRef 为命名图表构造只读表达式对象（index/label/value/values）。
+// 笛卡尔图默认指向最后一点；饼图未选中时与界面读数一致返回空。
 func buildChartRef(props map[string]any, path string, selected map[string]int) map[string]any {
 	cd := normalizeChartData(props)
 	n := len(cd.xLabels)
@@ -208,7 +209,17 @@ func buildChartRef(props map[string]any, path string, selected map[string]int) m
 	if n == 0 {
 		return map[string]any{"index": float64(0), "label": "", "value": float64(0), "values": values}
 	}
-	idx := resolveChartSelectedIndex(n, chartStateKey(props, path), selected)
+	kind := strings.ToLower(propString(props, "kind", "type"))
+	stateKey := chartStateKey(props, path)
+	var idx int
+	if kind == "pie" {
+		idx = resolvePieSelectedIndex(n, stateKey, selected)
+		if idx < 0 {
+			return map[string]any{"index": float64(-1), "label": "", "value": "", "values": values}
+		}
+	} else {
+		idx = resolveChartSelectedIndex(n, stateKey, selected)
+	}
 	val := 0.0
 	if len(cd.seriesVals) > 0 && idx < len(cd.seriesVals[0]) {
 		val = cd.seriesVals[0][idx]

@@ -206,7 +206,8 @@ func attachCartesianSelection(
 				hoverSelIdx.Set(idx)
 			}
 		case ui.PointerPress:
-			if e.Button == 0 {
+			// 因为触控抬手会走 PointerRelease 且滑动滚动会取消，所以按下时排除触控。
+			if e.Button == 0 && e.Pointer != ui.PointerTouch {
 				hoverSelIdx.Set(-1)
 				commitSel(idx)
 			}
@@ -528,7 +529,8 @@ func renderPieChartNative(
 					hoverSelIdx.Set(-1)
 				}
 			case ui.PointerPress:
-				if e.Button == 0 && ok {
+				// 因为触控按下再抬手会连发两次 toggleCommit 互相抵消，所以触控只在抬手时切换。
+				if e.Button == 0 && e.Pointer != ui.PointerTouch && ok {
 					toggleCommit(idx)
 				}
 			case ui.PointerRelease:
