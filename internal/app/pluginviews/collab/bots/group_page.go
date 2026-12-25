@@ -407,10 +407,8 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 					}
 					return true
 				}
-				if cur.hasJob && cur.job.State != jobRunning {
-					return true
-				}
-				return !live().Running
+				// 消息还在路上就不算放完，否则消息一到就会整段直接蹦出来；停止或失败时可能不再有消息，照常收尾。
+				return cur.hasJob && (cur.job.State == jobStopped || cur.job.State == jobFailed)
 			}
 			mdWrap = ui.Column().Key(key + "-mdw").Style(s.Width(s.Fill)).Children(func() {
 				ui.DynamicOn(func() bool {

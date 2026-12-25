@@ -50,11 +50,20 @@ func TestGroupTimelineInstantReplyLeavesRunning(t *testing.T) {
 	if spec.Done == nil || spec.Settled == nil {
 		t.Fatalf("进行中行应挂载流式正文：%v", rec.md)
 	}
+	if ui.Untrack(spec.Done) {
+		t.Fatal("会话还没开跑就算放完，会让整段回复一帧蹦出来")
+	}
 	spec.Settled.Set(false) // 真实宿主放字期间写 false。
 
-	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: 2, Author: botA, Text: "在的", At: at + 800, By: authorUser, ReplyTo: 1, Round: 1, StartedAt: at + 100})
 	gf.rounds[gid][0].Jobs[0] = replyJob{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at + 100, EndedAt: at + 800, ReplySeq: 2}
 	host.setLive("gs-a", memberLive{Text: "在的"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if ui.Untrack(spec.Done) {
+		t.Fatal("任务已结束但消息还没到就算放完，会让整段回复一帧蹦出来")
+	}
+
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: 2, Author: botA, Text: "在的", At: at + 800, By: authorUser, ReplyTo: 1, Round: 1, StartedAt: at + 100})
 	bridge.emitActivity(gid)
 	e.settle()
 	if !ui.Untrack(spec.Done) {
