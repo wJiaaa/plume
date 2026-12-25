@@ -1,5 +1,6 @@
-// tool_mcp_deferred.go 实现统一延迟工具池的 mcp_search 过滤检索与 mcp_call 代理执行（同时覆盖大型插件工具与外部 MCP 工具），
-// 单跳返回完整 InputSchema 与绑定 Ref，并在调用侧严格核验 InstanceGen / ContextEpoch / SchemaRev 与最终参数安全门控。
+// tool_mcp_deferred.go 实现统一延迟工具池的 tool_search 过滤检索与 tool_call 代理执行（同时覆盖外部插件工具与 MCP 工具），
+// 单跳返回完整 InputSchema 与绑定 Ref，并在调用侧严格核验 InstanceGen / ContextEpoch / SchemaRev、
+// 最终参数安全门控与结构化目标展示身份透出。
 package ext
 
 import (
@@ -15,7 +16,7 @@ import (
 	"plume/internal/core/llm"
 )
 
-// --- mcp_search ---
+// --- tool_search ---
 
 type mcpSearchTool struct {
 	bundle *Bundle
@@ -25,18 +26,17 @@ type mcpSearchTool struct {
 // ReadOnly 返回 true，检索当前会话延迟工具目录为纯只读操作。
 func (*mcpSearchTool) ReadOnly() bool { return true }
 
-// Meta 返回 mcp_search 工具的系统提示词元信息。
+// Meta 返回 tool_search 工具的系统提示词元信息。
 func (*mcpSearchTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
-		Name:     mcp.MCPToolSearch,
-		Kind:     prompt.ToolKindSearch,
-		Plugin:   PluginMCP,
-		Builtin:  true,
-		Category: "mcp",
+		Name:    agent.ProxyToolSearch,
+		Kind:    prompt.ToolKindSearch,
+		Plugin:  "plume.tools",
+		Builtin: true,
 	}
 }
 
-// Definition 返回 mcp_search 工具的 JSON Schema 定义。
+// Definition 返回 tool_search 工具的 JSON Schema 定义。
 func (*mcpSearchTool) Definition() llm.ToolDefinition {
 	return mcp.SearchToolDefinition()
 }
@@ -50,9 +50,9 @@ func (t *mcpSearchTool) Execute(_ context.Context, tc *agent.ToolContext, input 
 	argsMap, err := decodeJSONObject(input)
 	if err != nil {
 		return agent.ToolOutput{
-			Content:        fmt.Sprintf("mcp_search 参数 JSON 无效：%v", err),
+			Content:        fmt.Sprintf("%s 参数 JSON 无效：%v", agent.ProxyToolSearch, err),
 			IsError:        true,
-			Summary:        "mcp_search: 参数无效",
+			Summary:        agent.ProxyToolSearch + ": 参数无效",
 			SkipRepetition: true,
 		}
 	}
@@ -241,7 +241,7 @@ func formatDeferredSources(pool []agent.DeferredToolCandidate) string {
 	return strings.Join(list, ", ")
 }
 
-// --- mcp_call ---
+// --- tool_call ---
 
 type mcpCallTool struct {
 	bundle *Bundle
@@ -286,17 +286,50 @@ func (t *mcpCallTool) ReadOnlyForInput(input json.RawMessage) bool {
 	return false
 }
 
-// Meta 返回 mcp_call 工具的系统提示词元信息。
+// Meta 返回 tool_call 工具的系统提示词元信息。
 func (*mcpCallTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
-		Name:     mcp.MCPToolCall,
-		Plugin:   PluginMCP,
-		Builtin:  true,
-		Category: "mcp",
+		Name:    agent.ProxyToolCall,
+		Plugin:  "plume.tools",
+		Builtin: true,
 	}
 }
 
-// Definition 返回 mcp_call 统一延迟调用入口的 JSON Schema 定义。
+// ResolveCallTarget 在执行开始前解析并校验 tool_call 的规范目标工具名与入参 JSON，
+// 供宿主事件流在运行态即按真实目标工具身份投影展示与匹配插件卡片。
+func (t *mcpCallTool) ResolveCallTarget(tc *agent.ToolContext, input json.RawMessage) (string, json.RawMessage, bool) {
+	if t == nil {
+		return "", nil, false
+	}
+	argsMap, err := decodeJSONObject(input)
+	if err != nil {
+		return "", nil, false
+	}
+	toolName := extractStringArg(argsMap, "tool")
+	if toolName == "" || toolName == agent.ProxyToolCall || toolName == agent.ProxyToolSearch {
+		return "", nil, false
+	}
+	target, liveMeta, found := resolveUnifiedTarget(t.bundle, t.reg, toolName)
+	if !found || target == nil || strings.TrimSpace(liveMeta.Name) == "" {
+		return "", nil, false
+	}
+	if tc != nil && tc.HasStepToolLimit {
+		if _, ok := tc.StepAllowedTools[liveMeta.Name]; !ok {
+			return "", nil, false
+		}
+	}
+	targetArgsMap, ok := normalizeMCPCallArguments(argsMap["arguments"])
+	if !ok {
+		return "", nil, false
+	}
+	targetArgsRaw, err := json.Marshal(targetArgsMap)
+	if err != nil {
+		return "", nil, false
+	}
+	return liveMeta.Name, targetArgsRaw, true
+}
+
+// Definition 返回 tool_call 统一延迟调用入口的 JSON Schema 定义。
 func (*mcpCallTool) Definition() llm.ToolDefinition {
 	return mcp.CallToolDefinition()
 }
@@ -310,18 +343,18 @@ func (t *mcpCallTool) Execute(ctx context.Context, tc *agent.ToolContext, input 
 	argsMap, err := decodeJSONObject(input)
 	if err != nil {
 		return agent.ToolOutput{
-			Content:        fmt.Sprintf("mcp_call 参数 JSON 无效：%v", err),
+			Content:        fmt.Sprintf("%s 参数 JSON 无效：%v", agent.ProxyToolCall, err),
 			IsError:        true,
-			Summary:        "mcp_call: 参数无效",
+			Summary:        agent.ProxyToolCall + ": 参数无效",
 			SkipRepetition: true,
 		}
 	}
 	toolName := extractStringArg(argsMap, "tool")
 	if toolName == "" {
 		return agent.ToolOutput{
-			Content: fmt.Sprintf(`%s needs "tool" (the exact name %s returned) and "arguments".`, mcp.MCPToolCall, mcp.MCPToolSearch),
+			Content: fmt.Sprintf(`%s needs "tool" (the exact name %s returned) and "arguments".`, agent.ProxyToolCall, agent.ProxyToolSearch),
 			IsError: true,
-			Summary: "mcp_call: 缺少目标工具名",
+			Summary: agent.ProxyToolCall + ": 缺少目标工具名",
 		}
 	}
 	if toolName == mcp.MCPToolCall || toolName == mcp.MCPToolSearch {
@@ -336,10 +369,10 @@ func (t *mcpCallTool) Execute(ctx context.Context, tc *agent.ToolContext, input 
 	ref, hasRef, refErr := parseDeferredToolRef(argsMap["ref"])
 	if refErr != nil {
 		return agent.ToolOutput{
-			Content:        fmt.Sprintf("mcp_call ref 参数无效：%v", refErr),
+			Content:        fmt.Sprintf("%s ref 参数无效：%v", agent.ProxyToolCall, refErr),
 			IsError:        true,
 			Status:         "denied",
-			Summary:        "mcp_call: ref 无效",
+			Summary:        agent.ProxyToolCall + ": ref 无效",
 			SkipRepetition: true,
 		}
 	}
@@ -465,9 +498,15 @@ func (t *mcpCallTool) Execute(ctx context.Context, tc *agent.ToolContext, input 
 	if isMCP && t.bundle != nil && t.bundle.MCP != nil {
 		runCtx, denied := buildMCPRunContext(t.bundle, tc)
 		res := t.bundle.MCP.ExecuteCallTool(ctx, argsMap, runCtx)
-		return mcpResultToToolOutput(ctx, res, formatMCPSummary(res, mcpEntry.ServerName+" → "+mcpEntry.RawName), denied)
+		out := mcpResultToToolOutput(ctx, res, formatMCPSummary(res, mcpEntry.ServerName+" → "+mcpEntry.RawName), denied)
+		out.ResolvedName = canonName
+		out.ResolvedInput = targetArgsRaw
+		return out
 	}
-	return target.Execute(ctx, tc, targetArgsRaw)
+	out := target.Execute(ctx, tc, targetArgsRaw)
+	out.ResolvedName = canonName
+	out.ResolvedInput = targetArgsRaw
+	return out
 }
 
 func resolveUnifiedTarget(bundle *Bundle, reg *agent.Registry, toolName string) (agent.Tool, agent.ToolRegistration, bool) {

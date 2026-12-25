@@ -13,6 +13,7 @@ func TestParseManifestToolSessionScopeAndAssistantPolicy(t *testing.T) {
 		{
 			Name:         "remote_run",
 			Description:  "run remote command",
+			Defer:        true,
 			SessionScope: ToolSessionScopePluginOwned,
 			InputSchema:  json.RawMessage(`{"type":"object"}`),
 		},
@@ -28,8 +29,8 @@ func TestParseManifestToolSessionScopeAndAssistantPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseManifest valid assistantPolicy failed: %v", err)
 	}
-	if len(parsed.Tools) != 1 || parsed.Tools[0].SessionScope != ToolSessionScopePluginOwned {
-		t.Fatalf("unexpected tool sessionScope: %+v", parsed.Tools)
+	if len(parsed.Tools) != 1 || parsed.Tools[0].SessionScope != ToolSessionScopePluginOwned || !parsed.Tools[0].Defer {
+		t.Fatalf("unexpected tool sessionScope/defer: %+v", parsed.Tools)
 	}
 	if parsed.AssistantPolicy == nil || len(parsed.AssistantPolicy.DenyBuiltinTools) != 4 {
 		t.Fatalf("unexpected assistantPolicy: %+v", parsed.AssistantPolicy)

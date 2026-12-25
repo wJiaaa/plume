@@ -141,6 +141,7 @@ type ToolDef struct {
 	ReadOnly     bool            `json:"readOnly,omitempty"`
 	TopLevelOnly bool            `json:"topLevelOnly,omitempty"`
 	Dangerous    bool            `json:"dangerous,omitempty"`
+	Defer        bool            `json:"defer,omitempty"`
 	SessionScope string          `json:"sessionScope,omitempty"`
 	InputSchema  json.RawMessage `json:"inputSchema"`
 	TimeoutMs    int             `json:"timeoutMs,omitempty"`

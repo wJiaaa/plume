@@ -547,6 +547,7 @@ func (s *Controller) applyLoadedSession(
 			}
 			for _, tc := range m.ToolCalls {
 				if rb, ok := resByID[tc.Id]; ok {
+					tc.ApplyResolvedIdentity(rb.ResolvedName, rb.ResolvedInput)
 					tc.Summary = rb.Summary
 					tc.Result = rb.Result
 					tc.IsError = rb.IsError

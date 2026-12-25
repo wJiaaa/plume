@@ -111,7 +111,7 @@ func splitGrepLine(line string) (pathPart, lineNo, body string, ok bool) {
 
 func isToolNameNotCodeLang(hint string) bool {
 	switch hint {
-	case "bash", "sh", "zsh", "shell", "console", "terminal", "monitor", "ls", "glob", "grep", "read", "write", "edit", "web_search", "web_fetch", "mcp_call":
+	case "bash", "sh", "zsh", "shell", "console", "terminal", "monitor", "ls", "glob", "grep", "read", "write", "edit", "web_search", "web_fetch", "tool_call":
 		return true
 	default:
 		return false

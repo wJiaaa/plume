@@ -212,8 +212,18 @@ func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 	}
 	ag.SetTurnLifecycle(agent.TurnLifecycle{
 		FilterTools: func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta) {
-			filteredDefs, filteredMetas, _ := FilterTurnTools(defs, metas, b, sessionID, cwd)
-			return filteredDefs, filteredMetas
+			return FilterVisibleTurnTools(defs, metas, b, sessionID, cwd)
+		},
+		IsSessionDeferred: func(sessionID string) bool {
+			return b.MCP != nil && sessionID != "" && b.MCP.DeferredSessions().Has(sessionID)
+		},
+		MarkSessionDeferred: func(sessionID string) {
+			if b.MCP == nil || sessionID == "" {
+				return
+			}
+			if err := b.MCP.DeferredSessions().Add(sessionID); err != nil {
+				b.reportError(err)
+			}
 		},
 		PrepareModelCtx: func(ctx context.Context, sessionID string) context.Context {
 			return agent.WithSessionID(ctx, sessionID)

@@ -199,7 +199,7 @@ func isProtectedReadTool(name string) bool {
 }
 
 // ResolveEscalationApprovalTarget 为改参升级写操作解析规范目标工具名与目标参数：
-// 对 mcp_call 代理自动展开其最终目标 tool 与 arguments，确保审批绑定真实目标工具而非代理名。
+// 对 tool_call 代理自动展开其最终目标 tool 与 arguments，确保审批绑定真实目标工具而非代理名。
 func ResolveEscalationApprovalTarget(callName string, finalInput json.RawMessage) (string, json.RawMessage) {
 	if strings.TrimSpace(callName) != ProxyToolCall {
 		return callName, finalInput

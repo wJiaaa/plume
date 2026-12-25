@@ -428,7 +428,7 @@ func (k *Kernel) RunSingleTool(ctx context.Context, tc *ToolContext, call llm.Co
 }
 
 // RunResolvedTool 对已解析的目标工具执行与 RunSingleTool 相同的完整拦截、改参二次校验、只读门控与洋葱后置钩子管线，
-// 供 mcp_call 等代理入口复用内核单工具权威门控，防止绕过 BeforeTool/AfterTool 与会话过滤策略。
+// 供 tool_call 等代理入口复用内核单工具权威门控，防止绕过 BeforeTool/AfterTool 与会话过滤策略。
 func (k *Kernel) RunResolvedTool(ctx context.Context, tc *ToolContext, tool Tool, call llm.Content, hooks []Hook) ToolOutput {
 	if tool == nil {
 		return ToolOutput{Content: fmt.Sprintf("未注册的工具：%s", call.Name), IsError: true, Summary: locales.AgentUnknownToolSummary(call.Name)}
@@ -510,7 +510,7 @@ func executeResolvedTool(ctx context.Context, tc *ToolContext, tool Tool, call l
 	if tc != nil && tc.EffectiveReadOnly && !IsAllowedInPlanReadOnly(call.Name, tool, in) {
 		return ToolOutput{Content: locales.PlanModeReadOnlyWriteDenied(), IsError: true, Status: "denied", Summary: locales.PlanModeReadOnlyWriteDenied()}
 	}
-	// 当 BeforeTool 将按入参只读的调用（含 mcp_call 代理本身）改写为写/变更入参时，必须以最终规范目标工具名与
+	// 当 BeforeTool 将按入参只读的调用（含 tool_call 代理本身）改写为写/变更入参时，必须以最终规范目标工具名与
 	// 最终参数重走强制审批，绝不因代理名或单层绕过漏掉改参升级写操作。
 	if updated && tc != nil && ToolReadOnlyForCall(tool, call.Input) && !ToolReadOnlyForCall(tool, in) {
 		targetName, targetIn := ResolveEscalationApprovalTarget(call.Name, in)

@@ -52,7 +52,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 
 	// 1. 验证 6 类核心扩展工具均已注册，且 skill:// 与 mcp:// 已挂载至 Agent.ResourceRouter。
 	reg := h.app.RT.Agent.Registry()
-	for _, name := range []string{"skill", "web_search", "web_fetch", "mcp_search", "mcp_call", "learn"} {
+	for _, name := range []string{"skill", "web_search", "web_fetch", "tool_search", "tool_call", "learn"} {
 		if _, ok := reg.Lookup(name); !ok {
 			t.Fatalf("扩展工具 %q 未注册到 agent.Registry", name)
 		}

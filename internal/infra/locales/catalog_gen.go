@@ -22135,16 +22135,28 @@ func (msgs Messages) ToolVerbWebFetch() string {
 	return Catalog.Format(msgs.locale, "toolVerbWebFetch", nil)
 }
 
-// ToolVerbMCPSearch says "搜索连接器工具"
+// ToolVerbToolSearch says "搜索工具"
 // in the language the app shows.
-func ToolVerbMCPSearch() string {
-	return Catalog.Say("toolVerbMCPSearch", nil)
+func ToolVerbToolSearch() string {
+	return Catalog.Say("toolVerbToolSearch", nil)
 }
 
-// ToolVerbMCPSearch says "搜索连接器工具"
+// ToolVerbToolSearch says "搜索工具"
 // in the language of msgs.
-func (msgs Messages) ToolVerbMCPSearch() string {
-	return Catalog.Format(msgs.locale, "toolVerbMCPSearch", nil)
+func (msgs Messages) ToolVerbToolSearch() string {
+	return Catalog.Format(msgs.locale, "toolVerbToolSearch", nil)
+}
+
+// ToolVerbToolCall says "调用工具"
+// in the language the app shows.
+func ToolVerbToolCall() string {
+	return Catalog.Say("toolVerbToolCall", nil)
+}
+
+// ToolVerbToolCall says "调用工具"
+// in the language of msgs.
+func (msgs Messages) ToolVerbToolCall() string {
+	return Catalog.Format(msgs.locale, "toolVerbToolCall", nil)
 }
 
 // ToolVerbMCPCall says "调用连接器工具"

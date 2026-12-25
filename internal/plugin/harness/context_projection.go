@@ -105,95 +105,10 @@ func appendProxyCandidates(
 		if mp, isMP := t.(agent.ToolMetadataProvider); isMP {
 			outMetas = append(outMetas, mp.Meta())
 		} else {
-			outMetas = append(outMetas, prompt.ToolMeta{Name: def.Name, Builtin: true, Category: "mcp"})
+			outMetas = append(outMetas, prompt.ToolMeta{Name: def.Name, Plugin: "plume.tools", Builtin: true})
 		}
 	}
 	return outDefs, outMetas
-}
-
-func extractExtraSegmentByID(segs []prompt.ExtraSegmentInput, targetID string) ([]prompt.ExtraSegmentInput, string, bool) {
-	out := make([]prompt.ExtraSegmentInput, 0, len(segs))
-	var foundText string
-	found := false
-	for _, s := range segs {
-		if s.ID == targetID {
-			found = true
-			foundText = s.RawText
-			continue
-		}
-		out = append(out, s)
-	}
-	return out, foundText, found
-}
-
-func mergeUnifiedDeferredCatalog(pluginCatalog, mcpCatalog string) string {
-	base := strings.TrimSpace(pluginCatalog)
-	var mcpLines []string
-	for _, line := range strings.Split(mcpCatalog, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "- ") {
-			mcpLines = append(mcpLines, trimmed)
-		}
-	}
-	if len(mcpLines) == 0 {
-		return base
-	}
-	return base + "\n" + strings.Join(mcpLines, "\n")
-}
-
-func stripExtraSegmentByID(segs []prompt.ExtraSegmentInput, targetID string) []prompt.ExtraSegmentInput {
-	out, _, _ := extractExtraSegmentByID(segs, targetID)
-	return out
-}
-
-func hasExtraSegmentID(segs []prompt.ExtraSegmentInput, targetID string) bool {
-	for _, s := range segs {
-		if s.ID == targetID {
-			return true
-		}
-	}
-	return false
-}
-
-func appendFilteredMCPProxies(
-	defs []llm.ToolDefinition,
-	metas []prompt.ToolMeta,
-	sourceDefs []llm.ToolDefinition,
-	sourceMetas []prompt.ToolMeta,
-	keepSearch, keepCall bool,
-) ([]llm.ToolDefinition, []prompt.ToolMeta) {
-	metaMap := make(map[string]prompt.ToolMeta, len(metas)+len(sourceMetas))
-	for _, m := range sourceMetas {
-		if m.Name != "" {
-			metaMap[m.Name] = m
-		}
-	}
-	for _, m := range metas {
-		if m.Name != "" {
-			metaMap[m.Name] = m
-		}
-	}
-	seen := make(map[string]bool, len(defs)+2)
-	outDefs := make([]llm.ToolDefinition, 0, len(defs)+2)
-	for _, d := range defs {
-		seen[d.Name] = true
-		outDefs = append(outDefs, d)
-	}
-	for _, d := range sourceDefs {
-		if seen[d.Name] {
-			continue
-		}
-		if (d.Name == agent.ProxyToolSearch && keepSearch) || (d.Name == agent.ProxyToolCall && keepCall) {
-			seen[d.Name] = true
-			outDefs = append(outDefs, d)
-		}
-	}
-	sorted := prompt.SortTools(outDefs, metaMap)
-	outMetas := make([]prompt.ToolMeta, 0, len(sorted))
-	for _, d := range sorted {
-		outMetas = append(outMetas, metaMap[d.Name])
-	}
-	return sorted, outMetas
 }
 
 func extractToolNames(defs []llm.ToolDefinition) []string {

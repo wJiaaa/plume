@@ -70,7 +70,7 @@ var toolSemanticIcons = map[string]*ui.SVG{
 	"cron_create": icons.Repeat, "cron_list": icons.Repeat, "cron_delete": icons.Repeat, "skill": icons.BookOpen, "web_search": icons.Globe, "web_fetch": icons.Globe,
 	"browser_open": icons.Compass, "browser_read": icons.Compass, "browser_act": icons.Compass,
 	"browser_tabs": icons.Compass, "browser_viewport": icons.Compass, "browser_screenshot": icons.Compass,
-	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain,
+	"tool_search": icons.Search, "tool_call": icons.Blocks, "learn": icons.Brain,
 	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText, "read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders,
 	"send_to_session": icons.Send, "spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward, "dismiss_task": icons.Undo2,
 	"archive_session": icons.Archive, "stop_subagent": icons.UserX, "yield": icons.CornerLeftUp,
@@ -101,7 +101,7 @@ func ToolSemanticIcon(name string) *ui.SVG {
 	return icons.Terminal
 }
 
-// ToolCategory 返回工具在对话流中的分组类别：连续 mcp_* 合为 mcp，后台/监视归入 terminal。
+// ToolCategory 返回工具在对话流中的分组类别：连续 mcp__* 合为 mcp，后台/监视归入 terminal。
 func ToolCategory(tc *state.ToolCallEntry) string {
 	if tc == nil {
 		return ""
@@ -126,8 +126,6 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 		return "web"
 	case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
 		return "browser"
-	case "mcp_search", "mcp_call":
-		return "mcp"
 	default:
 		if strings.HasPrefix(canon, "mcp__") {
 			return "mcp"
@@ -198,10 +196,10 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbBrowserViewport()
 	case "browser_screenshot":
 		return m.ToolVerbBrowserScreenshot()
-	case "mcp_search":
-		return m.ToolVerbMCPSearch()
-	case "mcp_call":
-		return m.ToolVerbMCPCall()
+	case "tool_search":
+		return m.ToolVerbToolSearch()
+	case "tool_call":
+		return m.ToolVerbToolCall()
 	case "learn":
 		return m.ToolVerbLearn()
 	case "todo_write":

@@ -91,7 +91,7 @@ func isToolListReadOnlyAllowed(t agent.Tool) bool {
 	if t.ReadOnly() {
 		return true
 	}
-	// 如 mcp_call 一类按入参判定只读性的工具允许在只读清单可见，具体调用时由 ReadOnlyForInput 严格拦截。
+	// 如 tool_call 一类按入参判定只读性的工具允许在只读清单可见，具体调用时由 ReadOnlyForInput 严格拦截。
 	_, ok := t.(agent.InputAwareReadOnlyTool)
 	return ok
 }

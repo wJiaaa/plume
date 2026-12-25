@@ -104,13 +104,15 @@ func (t *externalTool) ReadOnly() bool {
 	return t.def.ReadOnly
 }
 
-// Meta 返回用于工具排序、提示词引用与上下文用量分桶的外部插件元数据。
+// Meta 返回用于工具排序、延迟分池与上下文用量分桶的插件工具元数据。
+// 官方保留命名空间 plume.* 归属内置契约插件，默认直曝；若清单单向声明 Defer: true 则主动进入延迟池。
 func (t *externalTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{
 		Name:     t.qualifiedName,
 		Kind:     prompt.ToolKind(strings.TrimSpace(t.def.Kind)),
 		Plugin:   t.pluginID,
-		Builtin:  false,
+		Builtin:  strings.HasPrefix(strings.TrimSpace(t.pluginID), "plume."),
+		Defer:    t.def.Defer,
 		Category: strings.TrimSpace(t.def.Category),
 	}
 }

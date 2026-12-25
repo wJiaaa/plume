@@ -377,23 +377,11 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 		reason := strings.TrimSpace(ExtractToolJSONString(raw, "reason"))
 		delaySec, _ := extractToolJSONInt(raw, "delay_seconds")
 		return ToolCallLabel{Verb: "安排定时唤醒", Subject: reason, Note: formatDelaySecondsZH(delaySec)}, true
-	case "mcp_search":
+	case "tool_search":
 		q := strings.TrimSpace(ExtractToolJSONString(raw, "query"))
-		return ToolCallLabel{Verb: m.ToolVerbMCPSearch(), Subject: q}, true
-	case "mcp_call":
-		toolName := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "tool"), state.ExtractStreamedJSONString(tc.PartialInput, "tool")))
-		srv := strings.TrimSpace(ExtractToolJSONString(tc.Details, "serverName"))
-		if srv == "" && toolName != "" && !strings.HasPrefix(toolName, "mcp__") && toolName != "mcp_call" && toolName != "mcp_search" {
-			if lbl, ok := formatDeferredProxyToolLabel(m, tc, toolName, raw, running, zh); ok {
-				return lbl, true
-			}
-		}
-		if srv != "" {
-			if rawName := strings.TrimSpace(ExtractToolJSONString(tc.Details, "toolName")); rawName != "" {
-				toolName = srv + " → " + rawName
-			}
-		}
-		return ToolCallLabel{Verb: m.ToolVerbMCPCall(), Subject: toolName}, true
+		return ToolCallLabel{Verb: m.ToolVerbToolSearch(), Subject: q}, true
+	case "tool_call":
+		return ToolCallLabel{Verb: m.ToolVerbToolCall()}, true
 	default:
 		if strings.HasPrefix(tc.Name, "mcp__") {
 			subj := strings.TrimPrefix(tc.Name, "mcp__")

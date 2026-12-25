@@ -2,6 +2,7 @@
 package state
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -38,5 +39,31 @@ func TestAppendLiveOutputKeepsTailWindow(t *testing.T) {
 	}
 	if !strings.HasSuffix(tc2.LiveOutput, "中文行内容测试\n") {
 		t.Fatalf("尾部内容应完整保留")
+	}
+}
+
+func TestApplyResolvedIdentityProjectsDeferredTargetAndResetsParsedArgs(t *testing.T) {
+	tc := &ToolCallEntry{
+		Id:           "call-1",
+		Name:         "tool_call",
+		Input:        json.RawMessage(`{"tool":"com.acme.board/create_card","arguments":{"path":"notes/spec.md"}}`),
+		PartialInput: `{"tool":"com.acme.board/create_card"`,
+	}
+	_ = tc.EnsureParsedArgs()
+
+	tc.ApplyResolvedIdentity("com.acme.board/create_card", json.RawMessage(`{"path":"notes/spec.md"}`))
+	if tc.Name != "com.acme.board/create_card" {
+		t.Fatalf("expected Name projected to resolved target, got %q", tc.Name)
+	}
+	if tc.PartialInput != "" {
+		t.Fatalf("expected PartialInput cleared after resolution, got %q", tc.PartialInput)
+	}
+	if got := tc.EnsureParsedArgs().Path; got != "notes/spec.md" {
+		t.Fatalf("expected ParsedArgs cache refreshed for resolved input, got %q", got)
+	}
+	// 空 resolvedName 为无操作，保留原条目字段。
+	tc.ApplyResolvedIdentity("", nil)
+	if tc.Name != "com.acme.board/create_card" {
+		t.Fatalf("empty resolvedName must not clear existing Name, got %q", tc.Name)
 	}
 }

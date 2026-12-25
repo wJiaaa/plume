@@ -386,14 +386,19 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
+			dispName, dispInput := cCopy.Name, cCopy.Input
+			if strings.TrimSpace(cCopy.ResolvedName) != "" {
+				dispName, dispInput = strings.TrimSpace(cCopy.ResolvedName), cCopy.ResolvedInput
+			}
 			// 在工具开始时即更新当前步（不改写 LastToolFinishedAt），用与转录一致的「动词 + 对象」供 HandedOffStrip 实时展示。
-			d.View.LastToolName, d.View.LastToolSummary = cCopy.Name, chattools.SummarizeToolInput(cCopy.Name, cCopy.Input)
-			stepLbl := chattools.FormatToolCallLabel(&state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input}, true, d.ScopeCWD)
+			d.View.LastToolName, d.View.LastToolSummary = dispName, chattools.SummarizeToolInput(dispName, dispInput)
+			stepLbl := chattools.FormatToolCallLabel(&state.ToolCallEntry{Id: cCopy.ID, Name: dispName, Input: dispInput}, true, d.ScopeCWD)
 			d.View.ActiveToolStep = strings.TrimSpace(stepLbl.Verb + " " + stepLbl.Subject)
 			started := time.Now()
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {
 					tc.Input, tc.Pending, tc.Done = cCopy.Input, false, false
+					tc.ApplyResolvedIdentity(cCopy.ResolvedName, cCopy.ResolvedInput)
 					if tc.StartedAt.IsZero() {
 						tc.StartedAt = started
 					}
@@ -402,7 +407,9 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 					return
 				}
 			}
-			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started})
+			entry := &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started}
+			entry.ApplyResolvedIdentity(cCopy.ResolvedName, cCopy.ResolvedInput)
+			cur.ToolCalls = append(cur.ToolCalls, entry)
 			live.syncTools(cur.ToolCalls)
 			recordUnread(d)
 			notifyDomains(d.App, kit.DomainChat)
@@ -459,6 +466,7 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if call.Name != "" {
 		target.Name = call.Name
 	}
+	target.ApplyResolvedIdentity(tr.ResolvedName, tr.ResolvedInput)
 	target.Pending = false
 	target.Done = true
 	target.FinishedAt = time.Now()
@@ -487,10 +495,10 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if len(tr.Images) > 0 && owner != nil {
 		owner.ToolImages = append(owner.ToolImages, tr.Images...)
 	}
-	d.View.LastToolName = call.Name
-	d.View.LastToolSummary = chattools.SummarizeToolInput(call.Name, call.Input)
+	d.View.LastToolName = target.Name
+	d.View.LastToolSummary = chattools.SummarizeToolInput(target.Name, target.Input)
 	d.View.LastToolFinishedAt = target.FinishedAt
-	d.RecordTouchedFile(d.View, d.ScopeCWD, call.Name, call.Input, tr.DiffPath)
+	d.RecordTouchedFile(d.View, d.ScopeCWD, target.Name, target.Input, tr.DiffPath)
 	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash" || tr.DiffPath != "" || (tr.Changes != nil && len(tr.Changes.IDs) > 0)) {
 		touchedPath := tr.DiffPath
 		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {

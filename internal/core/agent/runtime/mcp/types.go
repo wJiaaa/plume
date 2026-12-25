@@ -54,10 +54,10 @@ const (
 	ManagedByExternal = store.ManagedByExternal
 	ManagedByPlugin   = store.ManagedByPlugin
 
-	// MCPToolSearch 为按需模式下暴露的 MCP 工具搜索代理名。
-	MCPToolSearch = "mcp_search"
-	// MCPToolCall 为按需模式下暴露的 MCP 工具转发调用代理名。
-	MCPToolCall = "mcp_call"
+	// MCPToolSearch 为统一延迟工具池暴露的检索代理工具名。
+	MCPToolSearch = "tool_search"
+	// MCPToolCall 为统一延迟工具池暴露的转发调用代理工具名。
+	MCPToolCall = "tool_call"
 	// DefaultDeferTokens 为触发自动切换按需搜索代理的工具定义 token 估算阈值。
 	DefaultDeferTokens = 3_000
 	// progressThrottleInterval 限制高频进度通知向 UI 推送的最小间隔。

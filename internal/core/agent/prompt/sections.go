@@ -62,12 +62,14 @@ const (
 	ToolKindJob     ToolKind = "job"     // 管理后台任务
 )
 
-// ToolMeta 描述单个工具用于排序和系统提示词引用的轻量元数据。
+// ToolMeta 描述单个工具用于排序、暴露分池和系统提示词引用的轻量元数据。
 type ToolMeta struct {
 	Name     string
 	Kind     ToolKind
 	Plugin   string
 	Builtin  bool
+	Defer    bool   // 清单单向声明主动进入延迟池（仅收紧、不可抢占直曝）
+	Pinned   bool   // 用户或宿主显式置顶常驻直曝（如 MCP Pinned 服务或用户置顶插件）
 	Category string // "" | "mcp"
 }
 

@@ -225,7 +225,7 @@ var writeOrExecToolNames = map[string]bool{
 	"rm": true, "remove": true, "remove_file": true, "mkdir": true, "mv": true, "move": true,
 	"rename": true, "lsp_rename": true, "cp": true, "copy": true, "todo_write": true, "ask_user": true,
 	"submit_plan": true, "learn": true, "schedule_wakeup": true, "cron_create": true,
-	"cron_delete": true, "monitor": true, "mcp_call": true, "spawn_session": true,
+	"cron_delete": true, "monitor": true, "tool_call": true, "spawn_session": true,
 	"hand_off_to_session": true, "archive_session": true, "task": true, "stop_subagent": true,
 	"dispatch_task": true, "control_main": true, "send_to_session": true,
 }
@@ -239,7 +239,7 @@ var writeOrExecToolPrefixes = []string{
 var knownReadOnlyToolNames = map[string]bool{
 	"read": true, "read_file": true, "glob": true, "grep": true, "ls": true, "list_dir": true,
 	"recall": true, "symbol": true, "lsp": true, "web_search": true, "web_fetch": true,
-	"skill": true, "mcp_search": true, "cron_list": true, "native_ui_help": true,
+	"skill": true, "tool_search": true, "cron_list": true, "native_ui_help": true,
 	"read_main_chat": true, "yield": true, "list_sessions": true, "read_session": true,
 }
 

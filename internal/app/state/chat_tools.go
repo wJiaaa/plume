@@ -104,6 +104,22 @@ func (tc *ToolCallEntry) IsRealFailure() bool {
 	return tc.Done && tc.IsError && tc.Status != "stopped" && tc.Status != "denied" && tc.Status != "unanswered"
 }
 
+// ApplyResolvedIdentity 将延迟代理工具（tool_call）在内核解析出的真实目标工具名与入参投影到前端展示条目，
+// 使下游胶囊、ToolLineRule 与插件 tool_card 直接按真实工具身份渲染而无需感知外层代理协议。
+func (tc *ToolCallEntry) ApplyResolvedIdentity(resolvedName string, resolvedInput json.RawMessage) {
+	if tc == nil {
+		return
+	}
+	name := strings.TrimSpace(resolvedName)
+	if name == "" {
+		return
+	}
+	tc.Name = name
+	tc.Input = append(json.RawMessage(nil), resolvedInput...)
+	tc.PartialInput = ""
+	tc.ParsedArgs = ParsedToolArgs{}
+}
+
 // ReconcileID 在保留首次 UI 锚定键的前提下将工具调用 ID 对齐为宿主权威 ID，
 // 避免外部引擎运行态对齐 ID 时触发工具组或工具行卸载重挂与二次入场抖动。
 func (tc *ToolCallEntry) ReconcileID(newID string) {

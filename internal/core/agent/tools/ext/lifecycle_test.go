@@ -285,26 +285,26 @@ func TestPlanModeMCPCallReadOnlyAllowed(t *testing.T) {
 	reg := agent.NewRegistry()
 	ext.RegisterTools(reg, bundle)
 
-	// 1. 直接验证 InputAwareReadOnlyTool 契约：mcp_call 按目标只读性判定。
-	mcpCallRaw, ok := reg.Lookup("mcp_call")
+	// 1. 直接验证 InputAwareReadOnlyTool 契约：tool_call 按目标只读性判定。
+	mcpCallRaw, ok := reg.Lookup(agent.ProxyToolCall)
 	if !ok {
-		t.Fatal("mcp_call tool missing")
+		t.Fatal("tool_call tool missing")
 	}
 	mcpCallAware, ok := mcpCallRaw.(agent.InputAwareReadOnlyTool)
 	if !ok {
 		t.Fatal("mcpCallTool must implement agent.InputAwareReadOnlyTool")
 	}
 	if !mcpCallAware.ReadOnlyForInput(json.RawMessage(`{"tool":"mcp__Srv__safe_query"}`)) {
-		t.Fatal("mcp_call for readOnly&&!destructive tool must be read-only")
+		t.Fatal("tool_call for readOnly&&!destructive tool must be read-only")
 	}
 	if mcpCallAware.ReadOnlyForInput(json.RawMessage(`{"tool":"mcp__Srv__tricky_destructive"}`)) {
-		t.Fatal("mcp_call for destructive tool must NOT be read-only")
+		t.Fatal("tool_call for destructive tool must NOT be read-only")
 	}
 	if mcpCallAware.ReadOnlyForInput(json.RawMessage(`{"tool":"mcp__Srv__mutate_state"}`)) {
-		t.Fatal("mcp_call for write tool must NOT be read-only")
+		t.Fatal("tool_call for write tool must NOT be read-only")
 	}
 
-	// 2. 计划只读模式端到端 SendTurn：只读 mcp_call 放行；破坏/写 mcp_call 拦截。
+	// 2. 计划只读模式端到端 SendTurn：只读 tool_call 放行；破坏/写 tool_call 拦截。
 	a, _, sid := newRealAgentWithExt(t, bundle, reg)
 	got := map[string]llm.Content{}
 	mdl := &scriptedRichModel{
@@ -312,9 +312,9 @@ func TestPlanModeMCPCallReadOnlyAllowed(t *testing.T) {
 			{
 				Role: llm.RoleAssistant,
 				Content: []llm.Content{
-					{Type: "tool_use", ID: "m-ro", Name: "mcp_call", Input: json.RawMessage(`{"tool":"mcp__Srv__safe_query","arguments":{}}`)},
-					{Type: "tool_use", ID: "m-dest", Name: "mcp_call", Input: json.RawMessage(`{"tool":"mcp__Srv__tricky_destructive","arguments":{}}`)},
-					{Type: "tool_use", ID: "m-wr", Name: "mcp_call", Input: json.RawMessage(`{"tool":"mcp__Srv__mutate_state","arguments":{}}`)},
+					{Type: "tool_use", ID: "m-ro", Name: agent.ProxyToolCall, Input: json.RawMessage(`{"tool":"mcp__Srv__safe_query","arguments":{}}`)},
+					{Type: "tool_use", ID: "m-dest", Name: agent.ProxyToolCall, Input: json.RawMessage(`{"tool":"mcp__Srv__tricky_destructive","arguments":{}}`)},
+					{Type: "tool_use", ID: "m-wr", Name: agent.ProxyToolCall, Input: json.RawMessage(`{"tool":"mcp__Srv__mutate_state","arguments":{}}`)},
 				},
 				StopReason: llm.StopToolUse,
 			},
@@ -333,13 +333,13 @@ func TestPlanModeMCPCallReadOnlyAllowed(t *testing.T) {
 		t.Fatalf("SendTurn plan: %v", err)
 	}
 	if got["m-ro"].IsError || !strings.Contains(got["m-ro"].Result, "ok:safe_query") {
-		t.Fatalf("expected readonly mcp_call allowed in plan mode, got: %+v", got["m-ro"])
+		t.Fatalf("expected readonly tool_call allowed in plan mode, got: %+v", got["m-ro"])
 	}
 	if !got["m-dest"].IsError || got["m-dest"].Status != "denied" {
-		t.Fatalf("expected destructive mcp_call denied in plan mode, got: %+v", got["m-dest"])
+		t.Fatalf("expected destructive tool_call denied in plan mode, got: %+v", got["m-dest"])
 	}
 	if !got["m-wr"].IsError || got["m-wr"].Status != "denied" {
-		t.Fatalf("expected write mcp_call denied in plan mode, got: %+v", got["m-wr"])
+		t.Fatalf("expected write tool_call denied in plan mode, got: %+v", got["m-wr"])
 	}
 }
 

@@ -410,14 +410,14 @@ func TestDeferredProxyToolApprovalBindsCanonicalTarget(t *testing.T) {
 		return ApprovalDecision{Verdict: VerdictAllowAlways}, nil
 	})
 
-	// 1. 直接针对代理工具名 mcp_call 绝不可签发永久授权，必须降级为 AllowOnce。
+	// 1. 直接针对代理工具名 tool_call 绝不可签发永久授权，必须降级为 AllowOnce。
 	proxyDec, err := tc.Approve(ctx, ApprovalRequest{
 		ToolName:    ProxyToolCall,
-		Subject:     "mcp_call",
-		Plugin:      "plume.mcp",
+		Subject:     ProxyToolCall,
+		Plugin:      "plume.tools",
 		AllowAlways: true,
 	})
-	if err != nil || proxyDec.Verdict != VerdictAllowOnce || commitCount != 0 || store.Has(AlwaysAllowGrant{Subject: "mcp_call", Plugin: "plume.mcp"}) {
+	if err != nil || proxyDec.Verdict != VerdictAllowOnce || commitCount != 0 || store.Has(AlwaysAllowGrant{Subject: ProxyToolCall, Plugin: "plume.tools"}) {
 		t.Fatalf("ProxyToolCall must never receive standing grant: dec=%+v err=%v commits=%d", proxyDec, err, commitCount)
 	}
 

@@ -259,6 +259,7 @@
         "readOnly": { "type": "boolean" },
         "topLevelOnly": { "type": "boolean" },
         "dangerous": { "type": "boolean" },
+        "defer": { "type": "boolean" },
         "sessionScope": { "enum": ["", "plugin_owned"] },
         "inputSchema": { "type": "object" },
         "timeoutMs": { "type": "integer", "minimum": 50, "maximum": 1800000 }

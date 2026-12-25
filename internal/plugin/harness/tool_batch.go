@@ -126,11 +126,6 @@ func (h *DefaultHarness) executeToolBatch(
 	soloCall := len(calls) == 1 && k.Registry() != nil && len(k.DefinitionsFor(tc)) > 1
 	runOneWithTC := func(i int, readOnlyBatch bool, baseTC *agent.ToolContext) {
 		call := calls[i]
-		if cb.OnToolStart != nil {
-			cbMu.Lock()
-			cb.OnToolStart(call)
-			cbMu.Unlock()
-		}
 		start := time.Now()
 		callTC := *baseTC
 		callTC.ClearPreApproval()
@@ -139,6 +134,20 @@ func (h *DefaultHarness) executeToolBatch(
 		callTC.CallID = call.ID
 		callTC.CurrentToolInput = call.Input
 		callTC.SoloToolCall = soloCall
+		startCall := call
+		if tool, ok := k.LookupToolFor(&callTC, call.Name); ok {
+			if resolver, isRes := tool.(agent.DeferredCallTargetResolver); isRes {
+				if targetName, targetIn, resolved := resolver.ResolveCallTarget(&callTC, call.Input); resolved {
+					startCall.ResolvedName = targetName
+					startCall.ResolvedInput = targetIn
+				}
+			}
+		}
+		if cb.OnToolStart != nil {
+			cbMu.Lock()
+			cb.OnToolStart(startCall)
+			cbMu.Unlock()
+		}
 		k.ObserveToolStart(&callTC, call, start)
 		if cb.OnToolOutputDelta != nil {
 			callID := call.ID
@@ -158,22 +167,24 @@ func (h *DefaultHarness) executeToolBatch(
 			out.Content = compaction.FreshView(tc.Artifacts, tc.SessionID, call.Name, out.Content)
 		}
 		res := llm.Content{
-			AnsweredBy: callTC.AnsweredBy,
-			Type:       "tool_result",
-			ToolUseID:  call.ID,
-			Name:       call.Name,
-			Result:     out.Content,
-			Images:     out.Images,
-			IsError:    out.IsError,
-			Status:     out.Status,
-			Summary:    out.Summary,
-			DiffPath:   out.DiffPath,
-			DiffOld:    out.DiffOld,
-			DiffNew:    out.DiffNew,
-			Changes:    out.Changes,
-			Details:    out.Details,
-			StartedAt:  start.UnixMilli(),
-			DurationMs: time.Since(start).Milliseconds(),
+			AnsweredBy:    callTC.AnsweredBy,
+			Type:          "tool_result",
+			ToolUseID:     call.ID,
+			Name:          call.Name,
+			Result:        out.Content,
+			Images:        out.Images,
+			IsError:       out.IsError,
+			Status:        out.Status,
+			Summary:       out.Summary,
+			DiffPath:      out.DiffPath,
+			DiffOld:       out.DiffOld,
+			DiffNew:       out.DiffNew,
+			Changes:       out.Changes,
+			Details:       out.Details,
+			ResolvedName:  out.ResolvedName,
+			ResolvedInput: out.ResolvedInput,
+			StartedAt:     start.UnixMilli(),
+			DurationMs:    time.Since(start).Milliseconds(),
 		}
 		results[i] = res
 		k.ObserveToolDone(&callTC, effectiveCall, res, start)

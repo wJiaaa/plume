@@ -325,9 +325,8 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 	stepAllowed, hasStepLimit := patchState.AllowedTools()
 	stepAllowed, hasStepLimit = agent.ApplyRoleToolCeiling(execState.Role, extractToolNames(compileTools), stepAllowed, hasStepLimit)
 
-	// 统一延迟工具池切分：同步覆盖大型插件工具与外部 MCP 工具，严格遵循 SessionToolFilter/Role.DenyTools，
-	// 并在 AllowTools=&[]{} 或无延迟工具或代理被禁用时隐藏代理入口（绝不孤立可延迟工具）。
-	mcpCatalogActive := hasExtraSegmentID(extraSegs, "mcp_deferred")
+	// 统一延迟工具池单轨切分：覆盖声明 Defer 的工具、外部第三方插件工具与非常驻 MCP 工具，
+	// 严格遵循 SessionToolFilter/Role.DenyTools，并在 AllowTools=&[]{} 或无延迟工具时隐藏代理入口。
 	poolDefs, poolMetas := compileTools, toolMetas
 	if !req.DisableTools {
 		effFilter := k.EffectiveToolFilter(req.ToolFilter)
@@ -335,6 +334,7 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 			compileTools, toolMetas, k.Registry(), req.SessionID, execState.Control.IsTopLevel, effFilter, execState.Role,
 		)
 	}
+	forceDeferred := lc.IsSessionDeferred != nil && lc.IsSessionDeferred(req.SessionID)
 	pool := agent.PlanToolPool(agent.ToolPoolInput{
 		SessionID:     req.SessionID,
 		ContextEpoch:  execState.Version.Epoch,
@@ -343,59 +343,27 @@ func (h *DefaultHarness) prepareStepContextWithEvents(
 		Registry:      k.Registry(),
 		HasToolLimit:  hasStepLimit,
 		AllowedTools:  stepAllowed,
+		ForceDeferred: forceDeferred,
 	})
+	if pool.AutoDeferred && !forceDeferred && lc.MarkSessionDeferred != nil && req.SessionID != "" {
+		lc.MarkSessionDeferred(req.SessionID)
+	}
 
 	effTools, effMetas := pool.DirectDefs, pool.DirectMetas
 	if pool.ExposeProxy && pool.CatalogSection != "" {
-		catalogText := pool.CatalogSection
-		if mcpCatalogActive {
-			// 同时存在延迟插件与延迟 MCP 工具时合并为单一 S3 延迟目录段，消除重复目录块。
-			var mcpCatalog string
-			extraSegs, mcpCatalog, _ = extractExtraSegmentByID(extraSegs, "mcp_deferred")
-			catalogText = mergeUnifiedDeferredCatalog(catalogText, mcpCatalog)
-		}
 		extraSegs = append(extraSegs, prompt.ExtraSegmentInput{
 			ID:         "deferred_tools",
 			Layer:      prompt.LayerKnowledgeIndex,
-			Category:   "mcp",
+			Category:   "tools",
 			Origin:     "kernel",
 			TrustLevel: "system",
-			RawText:    catalogText,
+			RawText:    pool.CatalogSection,
 			Priority:   3,
 			PreEncoded: true,
 		})
 		if hasStepLimit {
 			stepAllowed[agent.ProxyToolSearch] = struct{}{}
 			stepAllowed[agent.ProxyToolCall] = struct{}{}
-		}
-	} else if mcpCatalogActive {
-		// 仅由 MCP 管理器进入按需模式时：仅当代理均未被 SessionToolFilter/Role.DenyTools/AllowTools 禁用才保留。
-		if hasStepLimit && len(stepAllowed) == 0 {
-			extraSegs = stripExtraSegmentByID(extraSegs, "mcp_deferred")
-		} else {
-			keepSearch := !hasStepLimit
-			keepCall := !hasStepLimit
-			if hasStepLimit {
-				_, keepSearch = stepAllowed[agent.ProxyToolSearch]
-				_, keepCall = stepAllowed[agent.ProxyToolCall]
-			}
-			// 再次核验代理是否通过 poolDefs（已施加 SessionToolFilter 与 Role.DenyTools）。
-			poolHasSearch, poolHasCall := false, false
-			for _, d := range poolDefs {
-				if d.Name == agent.ProxyToolSearch {
-					poolHasSearch = true
-				}
-				if d.Name == agent.ProxyToolCall {
-					poolHasCall = true
-				}
-			}
-			keepSearch = keepSearch && poolHasSearch
-			keepCall = keepCall && poolHasCall
-			if !keepSearch && !keepCall {
-				extraSegs = stripExtraSegmentByID(extraSegs, "mcp_deferred")
-			} else {
-				effTools, effMetas = appendFilteredMCPProxies(effTools, effMetas, poolDefs, poolMetas, keepSearch, keepCall)
-			}
 		}
 	}
 

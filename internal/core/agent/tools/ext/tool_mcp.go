@@ -54,6 +54,7 @@ func (t *mcpDirectTool) Meta() prompt.ToolMeta {
 		Name:     t.entry.Name,
 		Plugin:   t.entry.Approval.PluginNamespace,
 		Builtin:  false,
+		Pinned:   t.entry.Pinned,
 		Category: "mcp",
 	}
 }

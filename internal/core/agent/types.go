@@ -143,14 +143,16 @@ type TurnResult struct {
 	InteractionCard *session.RecordInteractionCard
 }
 
-// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、记忆令牌列表、记忆开关与受理后推进回调。
+// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、延迟池会话粘性、记忆令牌列表、记忆开关与受理后推进回调。
 type TurnLifecycle struct {
-	FilterTools     func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta)
-	PrepareModelCtx func(ctx context.Context, sessionID string) context.Context
-	MemoryFiles     func(sessionID, cwd string) []session.MemoryFileToken
-	MemoryEnabled   func(sessionID, cwd string) bool
-	OnCompacted     func(sessionID string)
-	OnStepAccepted  func(sessionID, cwd, logicalReqID string, memoryEntryIDs []string)
+	FilterTools         func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta)
+	IsSessionDeferred   func(sessionID string) bool
+	MarkSessionDeferred func(sessionID string)
+	PrepareModelCtx     func(ctx context.Context, sessionID string) context.Context
+	MemoryFiles         func(sessionID, cwd string) []session.MemoryFileToken
+	MemoryEnabled       func(sessionID, cwd string) bool
+	OnCompacted         func(sessionID string)
+	OnStepAccepted      func(sessionID, cwd, logicalReqID string, memoryEntryIDs []string)
 }
 
 // PermissionMode、Attendance 与 GrantScope 复用 approval 单一权威定义，消除跨层重复枚举。
@@ -181,8 +183,10 @@ type ToolOutput struct {
 	DiffNew        string
 	Changes        *llm.FileChangeRef
 	Details        json.RawMessage
-	Terminate      string // "done" | "denied"：done 表示静默结束本轮，denied 表示纯拒绝审批需跳过同批剩余调用并结束本轮
-	SkipRepetition bool   // 参数畸形或拒绝附反馈引导续跑时置真，不计入重复死循环统计。
+	ResolvedName   string          // 延迟代理工具（tool_call）实际执行的规范目标工具名（仅用于展示与卡片路由）
+	ResolvedInput  json.RawMessage // 延迟代理工具实际执行的目标入参 JSON（仅用于展示与卡片路由）
+	Terminate      string          // "done" | "denied"：done 表示静默结束本轮，denied 表示纯拒绝审批需跳过同批剩余调用并结束本轮
+	SkipRepetition bool            // 参数畸形或拒绝附反馈引导续跑时置真，不计入重复死循环统计。
 }
 
 // MemoryEnabledFor 查询微内核挂载的长期记忆总开关（未挂载扩展生命周期时返回 false, false）。
@@ -298,7 +302,7 @@ func (tc *ToolContext) AllowsTool(t Tool, input json.RawMessage) bool {
 }
 
 // RunTargetTool 复用绑定微内核的统一单工具管线（策略拦截、BeforeTool、改参二次校验、只读门控、执行与 AfterTool）
-// 执行已解析的目标工具（如 mcp_call 代理转发的真实远端工具）；若上下文未绑定内核则返回 (_, false)。
+// 执行已解析的目标工具（如 tool_call 代理转发的真实目标工具）；若上下文未绑定内核则返回 (_, false)。
 func (tc *ToolContext) RunTargetTool(ctx context.Context, target Tool, call llm.Content) (ToolOutput, bool) {
 	if tc == nil || tc.kernel == nil || target == nil {
 		return ToolOutput{}, false
@@ -317,6 +321,16 @@ func (tc *ToolContext) RunTargetTool(ctx context.Context, target Tool, call llm.
 	out := tc.kernel.RunResolvedTool(ctx, &subTC, target, call, hooks)
 	if subTC.AnsweredBy != "" {
 		tc.AnsweredBy = subTC.AnsweredBy
+	}
+	if out.ResolvedName == "" {
+		out.ResolvedName = call.Name
+	}
+	if len(out.ResolvedInput) == 0 {
+		if len(subTC.CurrentToolInput) > 0 {
+			out.ResolvedInput = subTC.CurrentToolInput
+		} else {
+			out.ResolvedInput = call.Input
+		}
 	}
 	return out, true
 }
@@ -526,9 +540,15 @@ type TopLevelOnlyTool interface {
 	TopLevelOnly() bool
 }
 
-// InputAwareReadOnlyTool 由只读性取决于具体调用入参的工具按需实现（例如 mcp_call 区分只读与写工具）。
+// InputAwareReadOnlyTool 由只读性取决于具体调用入参的工具按需实现（例如 tool_call 区分只读与写工具）。
 type InputAwareReadOnlyTool interface {
 	ReadOnlyForInput(input json.RawMessage) bool
+}
+
+// DeferredCallTargetResolver 由延迟代理工具（tool_call）实现，在执行开始前解析规范目标工具名与入参，
+// 使宿主事件流与前端视图模型在运行态即按真实目标工具渲染，彻底消除渲染层 JSON 拆包。
+type DeferredCallTargetResolver interface {
+	ResolveCallTarget(tc *ToolContext, input json.RawMessage) (name string, args json.RawMessage, ok bool)
 }
 
 // Tool 是内置或外部扩展工具统一实现的 Go 接口。

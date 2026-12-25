@@ -146,15 +146,17 @@ type Content struct {
 	IsError bool      `json:"isError,omitempty"`
 	// Status 细化工具结果终态："stopped"（用户中止）、"denied"（用户拒批），空串表示正常成功或常规失败。
 	Status string `json:"status,omitempty"`
-	// 工具结果的展示元数据（仅持久化用于前端 Diff 卡片展示，不发给模型 API）。
-	Summary    string          `json:"summary,omitempty"`
-	DiffPath   string          `json:"diffPath,omitempty"`
-	DiffOld    string          `json:"diffOld,omitempty"`
-	DiffNew    string          `json:"diffNew,omitempty"`
-	StartedAt  int64           `json:"startedAt,omitempty"`
-	DurationMs int64           `json:"durationMs,omitempty"`
-	Details    json.RawMessage `json:"details,omitempty"`
-	Changes    *FileChangeRef  `json:"changes,omitempty"`
+	// 工具结果的展示元数据（仅持久化用于前端 Diff 卡片与延迟目标展示，不发给模型 API）。
+	Summary       string          `json:"summary,omitempty"`
+	DiffPath      string          `json:"diffPath,omitempty"`
+	DiffOld       string          `json:"diffOld,omitempty"`
+	DiffNew       string          `json:"diffNew,omitempty"`
+	StartedAt     int64           `json:"startedAt,omitempty"`
+	DurationMs    int64           `json:"durationMs,omitempty"`
+	Details       json.RawMessage `json:"details,omitempty"`
+	Changes       *FileChangeRef  `json:"changes,omitempty"`
+	ResolvedName  string          `json:"resolvedName,omitempty"`
+	ResolvedInput json.RawMessage `json:"resolvedInput,omitempty"`
 }
 
 // FileChangeRef 记录单个工具结果关联的文件变更快照索引与降级警告（仅本地持久化，不发给上游模型）。

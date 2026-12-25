@@ -167,21 +167,21 @@ func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing
 				Content: []llm.Content{
 					{Type: "tool_use", ID: "c-safe", Name: "mcp__CorePin__safe_read", Input: json.RawMessage(`{}`)},
 					{Type: "tool_use", ID: "c-tricky", Name: "mcp__CorePin__tricky_destructive", Input: json.RawMessage(`{}`)},
-					{Type: "tool_use", ID: "c-search", Name: "mcp_search", Input: json.RawMessage(`{"query":"issue_action_00"}`)},
+					{Type: "tool_use", ID: "c-search", Name: mcp.MCPToolSearch, Input: json.RawMessage(`{"query":"issue_action_00"}`)},
 				},
 				StopReason: llm.StopToolUse,
 			},
 			{
 				Role: llm.RoleAssistant,
 				Content: []llm.Content{
-					{Type: "tool_use", ID: "c-call-1", Name: "mcp_call", Input: json.RawMessage(`{"tool":"mcp__Linear__issue_action_00","arguments":{"title":"bug-1"}}`)},
+					{Type: "tool_use", ID: "c-call-1", Name: mcp.MCPToolCall, Input: json.RawMessage(`{"tool":"mcp__Linear__issue_action_00","arguments":{"title":"bug-1"}}`)},
 				},
 				StopReason: llm.StopToolUse,
 			},
 			{
 				Role: llm.RoleAssistant,
 				Content: []llm.Content{
-					{Type: "tool_use", ID: "c-call-2", Name: "mcp_call", Input: json.RawMessage(`{"tool":"mcp__Linear__issue_action_00","arguments":{"title":"bug-2"}}`)},
+					{Type: "tool_use", ID: "c-call-2", Name: mcp.MCPToolCall, Input: json.RawMessage(`{"tool":"mcp__Linear__issue_action_00","arguments":{"title":"bug-2"}}`)},
 				},
 				StopReason: llm.StopToolUse,
 			},
