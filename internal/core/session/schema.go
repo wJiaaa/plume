@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
 )
@@ -480,6 +482,50 @@ func backfillSessionProjections(ctx context.Context, rw *sqlitedb.DB) error {
 }
 
 // titleOf 取第一行的前 40 个字。
+// deriveInitialTitle 从首条真实用户消息推导初始会话标题：
+// 因为输入框与气泡用【标签】承载内联图片/附件芯片，所以推导标题前须先剥离该消息自身的芯片标记，
+// 避免侧栏与顶栏标题直接泄出【图片 1】等内部占位文本；剥离后无正文再回退附件名或图片占位文案。
+func deriveInitialTitle(msg llm.Message) string {
+	text := stripInlineChipMarkers(msg.SpokenText(), msg.Images(), msg.Attachments)
+	if title := titleOf(text); title != "" {
+		return title
+	}
+	if len(msg.Attachments) > 0 {
+		if title := titleOf(msg.Attachments[0].Name); title != "" {
+			return title
+		}
+	}
+	if len(msg.Images()) > 0 {
+		return locales.ChatImageMessageFallback()
+	}
+	return ""
+}
+
+func stripInlineChipMarkers(text string, images []llm.Content, attachments []llm.FileAttachment) string {
+	if text == "" || (len(images) == 0 && len(attachments) == 0) {
+		return text
+	}
+	zhImg := locales.In("zh-Hans").FileKindImage()
+	enImg := locales.In("en").FileKindImage()
+	out := text
+	stripLabel := func(lbl string) {
+		if t := strings.TrimSpace(lbl); t != "" {
+			out = strings.ReplaceAll(out, "【"+t+"】", "")
+		}
+	}
+	for idx, img := range images {
+		stripLabel(img.Label)
+		n := strconv.Itoa(idx + 1)
+		stripLabel(zhImg + " " + n)
+		stripLabel(enImg + " " + n)
+	}
+	for _, att := range attachments {
+		stripLabel(att.Label)
+		stripLabel(att.Name)
+	}
+	return strings.TrimSpace(out)
+}
+
 func titleOf(text string) string {
 	const limit = 40
 	runes := []rune(strings.TrimSpace(text))

@@ -286,14 +286,7 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 		for i, rec := range recs {
 			msg := rec.Message
 			if !summary.TitleEdited && summary.Title == "" && msg.Role == llm.RoleUser && !msg.Synthetic && !msg.IsToolResultOnly() {
-				title := titleOf(msg.SpokenText())
-				if title == "" && len(msg.Attachments) > 0 {
-					title = titleOf(msg.Attachments[0].Name)
-				}
-				if title == "" && len(msg.Images()) > 0 {
-					title = locales.ChatImageMessageFallback()
-				}
-				if title != "" {
+				if title := deriveInitialTitle(msg); title != "" {
 					summary.Title = title
 					derivedTitle = title
 				}

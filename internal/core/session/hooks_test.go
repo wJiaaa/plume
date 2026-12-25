@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -309,6 +310,39 @@ func TestStoreOnInitialTitleHook(t *testing.T) {
 		t.Fatalf("纯附件首条消息回调异常：got=%v", got)
 	}
 
+	// 图文混排首条消息应剥离内联【图片 1】芯片标记；纯图片占位剥离后应回退图片占位文案。
+	imgTextSess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, imgTextSess.ID, llm.Message{
+		Role:        llm.RoleUser,
+		DisplayText: "【图片 1】看下大图",
+		Content: []llm.Content{
+			{Type: "image", Label: "图片 1", Path: "img-1.png"},
+			{Type: "text", Text: "看下大图"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[2].sid != imgTextSess.ID || got[2].title != "看下大图" {
+		t.Fatalf("图文消息初始标题应剥离图片标记：got=%v", got)
+	}
+	imgOnlySess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, imgOnlySess.ID, llm.Message{
+		Role:        llm.RoleUser,
+		DisplayText: "【图片 1】",
+		Content:     []llm.Content{{Type: "image", Label: "图片 1", Path: "img-2.png"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || got[3].sid != imgOnlySess.ID || got[3].title == "" || strings.Contains(got[3].title, "【") {
+		t.Fatalf("纯图片消息剥离标记后应回退兜底标题：got=%v", got)
+	}
+
 	// 预先带标题的会话发首条消息不再触发初始标题推导回调。
 	preset, err := store.CreateWithOptions(ctx, CreateOptions{Title: "预设标题"})
 	if err != nil {
@@ -320,7 +354,7 @@ func TestStoreOnInitialTitleHook(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 {
+	if len(got) != 4 {
 		t.Fatalf("已有标题会话不应触发初始标题回调：got=%v", got)
 	}
 
@@ -336,7 +370,7 @@ func TestStoreOnInitialTitleHook(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || canceledCalls != 0 {
+	if len(got) != 4 || canceledCalls != 0 {
 		t.Fatalf("取消订阅后仍收到回调：got=%v canceledCalls=%d", got, canceledCalls)
 	}
 }
