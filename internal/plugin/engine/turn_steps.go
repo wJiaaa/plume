@@ -105,8 +105,8 @@ func (acc *TurnAcc) advanceStepLocked(ctx context.Context) func() {
 		_, savedSeq, _ := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
 		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil, savedSeq)
 		return combinePostFns(telPost, func() {
-			if savedSeq >= 0 {
-				callIf2(acc.cb.OnStepSaved, snap.stepIdx, savedSeq)
+			if savedSeq >= 0 && acc.cb.OnStepSaved != nil {
+				acc.cb.OnStepSaved(snap.stepIdx, savedSeq, nil)
 			}
 			callIf2(acc.cb.OnStepStart, nextStep, -1)
 		})
@@ -193,7 +193,7 @@ func (acc *TurnAcc) makeStepSavedPostFn(saved []savedStepSeq) func() {
 	cb := acc.cb.OnStepSaved
 	return func() {
 		for _, s := range saved {
-			cb(s.stepIdx, s.seq)
+			cb(s.stepIdx, s.seq, nil)
 		}
 	}
 }
@@ -430,8 +430,8 @@ func (acc *TurnAcc) AcceptSteer(ctx context.Context, store *session.Store, sessi
 			AnchorAfterSeq: anchorSeq,
 			PersistErr:     persistErr,
 			PostFn: combinePostFns(telPost, func() {
-				if savedSeq >= 0 {
-					callIf2(onStepSaved, snap.stepIdx, savedSeq)
+				if savedSeq >= 0 && onStepSaved != nil {
+					onStepSaved(snap.stepIdx, savedSeq, nil)
 				}
 				onSteered(item, userSeq)
 				callIf2(onStepStart, nextStep, -1)
@@ -477,8 +477,8 @@ func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.St
 		<-acc.sem
 		onStepSaved, onDelivery, onStepStart := acc.cb.OnStepSaved, acc.cb.OnDelivery, acc.cb.OnStepStart
 		return true, delivSeq, combinePostFns(telPost, func() {
-			if savedSeq >= 0 {
-				callIf2(onStepSaved, snap.stepIdx, savedSeq)
+			if savedSeq >= 0 && onStepSaved != nil {
+				onStepSaved(snap.stepIdx, savedSeq, nil)
 			}
 			if persistErr == nil {
 				onDelivery(rec, delivSeq)

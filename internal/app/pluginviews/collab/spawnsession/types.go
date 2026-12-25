@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
 const (
@@ -152,31 +151,9 @@ type handOffToolDetails struct {
 	ErrorText        string `json:"errorText,omitempty"`
 }
 
-type spawnLinkPayload struct {
-	ChildSessionID  string `json:"childSessionId,omitempty"`
-	OriginSessionID string `json:"originSessionId,omitempty"`
-	CallIn          string `json:"callIn,omitempty"`
-	ProposalID      string `json:"proposalId,omitempty"`
-	ToolCallID      string `json:"toolCallId,omitempty"`
-	Name            string `json:"name,omitempty"`
-	Title           string `json:"title,omitempty"`
-	ReportBack      bool   `json:"reportBack,omitempty"`
-	AutoArchive     bool   `json:"autoArchive,omitempty"`
-	UseWorktree     bool   `json:"useWorktree,omitempty"`
-	WorktreePath    string `json:"worktreePath,omitempty"`
-	WorktreeBranch  string `json:"worktreeBranch,omitempty"`
-	Model           string `json:"model,omitempty"`
-	ThinkingEffort  string `json:"thinkingEffort,omitempty"`
-	CreatedAt       int64  `json:"createdAt,omitempty"`
-	Status          string `json:"status,omitempty"`
-}
-
 type composerStatePayload struct {
-	SessionID string                            `json:"sessionId,omitempty"`
-	Offer     *offerCardPayload                 `json:"offer,omitempty"`
-	Link      *spawnLinkPayload                 `json:"link,omitempty"`
-	Children  []spawnLinkPayload                `json:"children,omitempty"`
-	Worktree  *pluginapi.WorktreeStatusResponse `json:"worktree,omitempty"`
+	SessionID string            `json:"sessionId,omitempty"`
+	Offer     *offerCardPayload `json:"offer,omitempty"`
 }
 
 type cardActionMeta struct {

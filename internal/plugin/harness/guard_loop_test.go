@@ -101,7 +101,7 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 		Permission: agent.PermissionAsk,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			approvals++
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {
@@ -129,7 +129,7 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 		Permission: agent.PermissionAsk,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			badApprovals++
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {
@@ -188,7 +188,7 @@ func TestContinuePreservesRepetitionCountAndTriggersStalled(t *testing.T) {
 		SessionID: s.ID,
 		Text:      "loop",
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil || res1.Stop.Reason != session.StopReasonDone {
@@ -204,7 +204,7 @@ func TestContinuePreservesRepetitionCountAndTriggersStalled(t *testing.T) {
 		SessionID: s.ID,
 		Continue:  true,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {
@@ -408,7 +408,7 @@ func TestContextOverflowL2DirectRecoveryAndStageReset(t *testing.T) {
 		Text:         strings.Repeat("新一轮超长上下文请求 ", 220),
 		WindowTokens: 200_000,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{
 		OnCompaction:      func(r session.CompactionRun) { compEvents = append(compEvents, r) },
@@ -466,7 +466,7 @@ func TestThinkingOnlyEmptyReplyAndMalformedRepeatGuard(t *testing.T) {
 		SessionID: s2.ID,
 		Text:      "测试重复检测",
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil || res2.Stop.Reason != session.StopReasonDone {
@@ -529,7 +529,7 @@ func TestAutoCompactionDoesNotDoubleTriggerOnNextStep(t *testing.T) {
 		Text:         "继续执行",
 		WindowTokens: 32_000,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{
 		OnCompaction: func(r session.CompactionRun) {

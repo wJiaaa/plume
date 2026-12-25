@@ -28,24 +28,25 @@ import (
 type Kernel struct {
 	store    *session.Store
 	registry *Registry
-	// alwaysStore 为本机持久化的「以后不再问」存储；为空时退回按会话内存 map（供无盘单测）。
-	alwaysStore   *AlwaysAllowStore
-	presets       *prompt.PresetStore
-	scratchMgr    *scratch.Manager
-	resources     *resources.Router
-	fileChanges   *filechanges.Manager
-	deliveryBus   *delivery.Bus
-	collabHub     *delivery.CollabHub
-	toolFilter    SessionToolFilter
-	rt            runtimeHandles
-	alwaysMu      sync.Mutex
-	alwaysAllow   map[string]map[string]bool
-	repWatch      map[string]*guard.RepetitionWatch
-	spendTrack    *compaction.SpendPrefixTracker
-	requestGate   *SerialRequestGate
-	roleResolver  func(sessionID string) *RoleBinding
-	manifests     map[string]ContextManifestSnapshot
-	nativeActions *workflow.NativeActionRegistry
+	// alwaysStore 为本机持久化的「永久允许」存储；为空时写永久授权显式报错，绝不回退会话内存。
+	alwaysStore      *AlwaysAllowStore
+	presets          *prompt.PresetStore
+	scratchMgr       *scratch.Manager
+	resources        *resources.Router
+	fileChanges      *filechanges.Manager
+	deliveryBus      *delivery.Bus
+	collabHub        *delivery.CollabHub
+	toolFilter       SessionToolFilter
+	rt               runtimeHandles
+	alwaysMu         sync.Mutex
+	onGrantCommitted GrantCommitFunc
+	onGrantSaveError func(error)
+	repWatch         map[string]*guard.RepetitionWatch
+	spendTrack       *compaction.SpendPrefixTracker
+	requestGate      *SerialRequestGate
+	roleResolver     func(sessionID string) *RoleBinding
+	manifests        map[string]ContextManifestSnapshot
+	nativeActions    *workflow.NativeActionRegistry
 }
 
 // NewKernel 构造代理微内核实例并挂载会话库与工具/钩子注册表（两者均可为 nil，供轻量无盘单测使用）。
@@ -54,7 +55,6 @@ func NewKernel(store *session.Store, registry *Registry) *Kernel {
 		store:         store,
 		registry:      registry,
 		deliveryBus:   delivery.NewBus(),
-		alwaysAllow:   map[string]map[string]bool{},
 		repWatch:      map[string]*guard.RepetitionWatch{},
 		requestGate:   NewSerialRequestGate(store),
 		manifests:     map[string]ContextManifestSnapshot{},
@@ -331,13 +331,12 @@ func (k *Kernel) ResetRepetitionWatch(sessionID string) {
 	k.alwaysMu.Unlock()
 }
 
-// ForgetSession 释放指定会话在内存中的重复检测、投递总线、缓存前缀追踪、上下文清单与会话级授权状态。
+// ForgetSession 释放指定会话在内存中的重复检测、投递总线、缓存前缀追踪与上下文清单状态。
 func (k *Kernel) ForgetSession(sessionID string) {
 	if k == nil {
 		return
 	}
 	k.alwaysMu.Lock()
-	delete(k.alwaysAllow, sessionID)
 	delete(k.repWatch, sessionID)
 	delete(k.manifests, sessionID)
 	bus, tracker, gate := k.deliveryBus, k.spendTrack, k.requestGate

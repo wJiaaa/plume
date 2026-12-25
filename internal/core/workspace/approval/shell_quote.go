@@ -22,6 +22,56 @@ func skipANSICQuote(s string, dollarIdx int) int {
 	return len(s) - 1
 }
 
+// stepPOSIXQuoteState 按 POSIX 规则推进单步引号与转义状态；返回消耗后的下标以及当前字符是否处于引号/转义内部。
+func stepPOSIXQuoteState(s string, i int, inSingle, inDouble *bool) (int, bool) {
+	ch := s[i]
+	if *inSingle {
+		if ch == '\'' {
+			*inSingle = false
+		}
+		return i, true
+	}
+	if *inDouble {
+		if ch == '\\' && i+1 < len(s) {
+			return i + 1, true
+		}
+		if ch == '"' {
+			*inDouble = false
+		}
+		return i, true
+	}
+	if ch == '$' && i+1 < len(s) && s[i+1] == '\'' {
+		return skipANSICQuote(s, i), true
+	}
+	if ch == '\\' && i+1 < len(s) {
+		return i + 1, true
+	}
+	if ch == '\'' {
+		*inSingle = true
+		return i, true
+	}
+	if ch == '"' {
+		*inDouble = true
+		return i, true
+	}
+	return i, false
+}
+
+// advanceLineQuoteState 按行推进跨行 POSIX 引号状态（在引号外遇到注释起点 # 时停止扫描该行余部）。
+func advanceLineQuoteState(line string, inSingle, inDouble bool) (bool, bool) {
+	for i := 0; i < len(line); i++ {
+		next, quoted := stepPOSIXQuoteState(line, i, &inSingle, &inDouble)
+		if quoted {
+			i = next
+			continue
+		}
+		if line[i] == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t' || line[i-1] == ';') {
+			break
+		}
+	}
+	return inSingle, inDouble
+}
+
 // ExtractSubstitutions 按完整 POSIX 引号状态机（含 $'...' 与 case...esac）提取命令替换内容。
 func ExtractSubstitutions(cmd string) []string {
 	var out []string

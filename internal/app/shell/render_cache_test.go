@@ -162,7 +162,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
+	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
 	h.app.Models = []state.ComposerModel{{
 		Id:               "deepseek/deepseek-reasoner-extremely-long",
 		Name:             "deepseek-reasoner-extremely-long-v3",

@@ -23,13 +23,10 @@ const (
 	handoffExitDuration = 90 * time.Millisecond
 	// handoffReplyDelay 让新正文在旧指示器上浮淡出过半后才起笔浮现，兼顾零空屏与零文字黏连。
 	handoffReplyDelay = 40 * time.Millisecond
-	// handoffReplyInDuration 控制新正文首帧的轻柔上浮入场时长。
+	// handoffReplyInDuration 控制新正文首帧错峰透明度淡入时长，在旧指示行退尽时迅速拉满，避免与流式逐字淡入叠加。
 	handoffReplyInDuration = 120 * time.Millisecond
-	// handoffTotalDuration 是整段交接过渡的总时长（40ms + 120ms = 160ms），结束后彻底停帧回 0fps。
-	handoffTotalDuration = handoffReplyDelay + handoffReplyInDuration
-	// handoffExitLiftY 与 handoffReplyEnterY 在交叉点拉开约 6pt 纵向分离，消除字符重叠浑浊感。
-	handoffExitLiftY   float32 = -5
-	handoffReplyEnterY float32 = 3
+	// handoffExitLiftY 让离场运行指示行向上轻撤 5pt，与下方弹簧上浮的正文拉开纵向分离消除叠字浑浊感。
+	handoffExitLiftY float32 = -5
 
 	runningRowHeight       float32 = 28  // 运行指示行严格锁死单行 28px，禁止折行与垂直跳动
 	runningBrandIconWidth  float32 = 20  // 品牌图标固定宽
@@ -224,7 +221,7 @@ func (h *HandoffState) Consume(turnKey int) (HandoffSnapshot, bool) {
 }
 
 // BuildHandoffOverlay 在首段流式正文顶部原位渲染刚离场的运行指示行，并与正文共享同一帧循环完成
-// 「旧指示行 0–90ms 上浮淡尽 + 新正文 40–160ms 错峰浮入」的纯 GPU 过渡。
+// 「旧指示行 0–90ms 上浮淡尽 + 新正文 40–160ms 错峰显形 + 1100ms 阻尼弹簧上浮」的纯 GPU 过渡。
 func BuildHandoffOverlay(
 	cp *state.ChatPane,
 	msgID int,
@@ -236,7 +233,7 @@ func BuildHandoffOverlay(
 	initReduced := (readRed != nil && ui.Untrack(readRed)) || theme.Peek().Reduced
 	aliveSig := ui.NewSignal(!initReduced)
 	initReplyAlpha := float32(0)
-	initReplyPose := s.Transform{Y: handoffReplyEnterY}
+	initReplyPose := s.Transform{Y: motion.ReplyEntranceOffsetY}
 	if initReduced {
 		initReplyAlpha = 1
 		initReplyPose = s.Transform{}
@@ -293,16 +290,26 @@ func BuildHandoffOverlay(
 
 		if elapsed <= handoffReplyDelay {
 			replyAlphaSig.Set(0)
-			replyPoseSig.Set(s.Transform{Y: handoffReplyEnterY})
-		} else if elapsed >= handoffTotalDuration {
+			replyPoseSig.Set(s.Transform{Y: motion.ReplyEntranceOffsetY})
+			return true
+		}
+
+		replyElapsed := elapsed - handoffReplyDelay
+		if replyElapsed >= handoffReplyInDuration {
+			if replyAlphaSig.Peek() < 1 {
+				replyAlphaSig.Set(1)
+			}
+		} else {
+			v := float32(replyElapsed) / float32(handoffReplyInDuration)
+			replyAlphaSig.Set(motion.EaseOutStrong(v))
+		}
+
+		y, springDone := motion.ReplyEntranceOffset(replyElapsed)
+		if springDone {
 			snapFinish()
 			return false
-		} else {
-			v := float32(elapsed-handoffReplyDelay) / float32(handoffReplyInDuration)
-			eased := motion.EaseOutStrong(v)
-			replyAlphaSig.Set(eased)
-			replyPoseSig.Set(s.Transform{Y: handoffReplyEnterY * (1 - eased)})
 		}
+		replyPoseSig.Set(s.Transform{Y: y})
 		return true
 	})
 	loop.Stop()

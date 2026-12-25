@@ -445,7 +445,7 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 		CmdKQuery:            ui.NewSignal(ck.Query),
 		CmdKActive:           ui.NewSignal(ck.Active),
 		ConfirmTargetPane:    ui.NewSignal(cf.TargetPaneID),
-		FullAccessConfirm:    ui.NewSignal(cf.FullAccess),
+		BypassConfirm:        ui.NewSignal(cf.Bypass),
 		RevertConfirm:        ui.NewSignal(cf.Revert),
 		RetryConfirm:         ui.NewSignal(cf.Retry),
 		StorageConfirmOpen:   ui.NewSignal(w.storageConfirmOpen()),
@@ -519,7 +519,7 @@ func (w *WindowScope) SyncConfirmDialogSignals() {
 	}
 	s, cf := w.Reactive, &w.Confirms
 	syncOverlaySignal(s.ConfirmTargetPane, cf.TargetPaneID)
-	syncOverlaySignal(s.FullAccessConfirm, cf.FullAccess)
+	syncOverlaySignal(s.BypassConfirm, cf.Bypass)
 	syncOverlaySignal(s.RevertConfirm, cf.Revert)
 	syncOverlaySignal(s.RetryConfirm, cf.Retry)
 	syncOverlaySignal(s.StorageConfirmOpen, w.storageConfirmOpen())

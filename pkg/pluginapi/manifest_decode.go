@@ -174,7 +174,7 @@ func decodeServiceDeclNode(n *strictjson.Node) (ServiceDecl, error) {
 
 func decodeToolDefNode(n *strictjson.Node) (ToolDef, error) {
 	req := []string{"name", "description", "inputSchema"}
-	opt := []string{"title", "kind", "category", "aliases", "readOnly", "topLevelOnly", "dangerous", "sessionScope", "timeoutMs"}
+	opt := []string{"title", "kind", "category", "aliases", "readOnly", "topLevelOnly", "dangerous", "defer", "sessionScope", "timeoutMs"}
 	if err := n.CheckObjectFields(req, opt); err != nil {
 		return ToolDef{}, err
 	}
@@ -189,6 +189,7 @@ func decodeToolDefNode(n *strictjson.Node) (ToolDef, error) {
 		ReadOnly:     r.OptBool("readOnly"),
 		TopLevelOnly: r.OptBool("topLevelOnly"),
 		Dangerous:    r.OptBool("dangerous"),
+		Defer:        r.OptBool("defer"),
 		SessionScope: r.OptStr("sessionScope"),
 		InputSchema:  r.RawMax("inputSchema", true, true, MaxPayloadBytes),
 	}

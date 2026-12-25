@@ -1,4 +1,4 @@
-// chat.go 负责对话主窗格装配、流式跟底平滑滚动状态机与回到底部控制。
+// chat.go 负责对话主窗格装配、对话舞台与停靠区编排及回到底部控制。
 package transcript
 
 import (
@@ -16,7 +16,6 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -30,49 +29,7 @@ const (
 	SelectionDoubleClickWait         = 320 * time.Millisecond
 	selectionQuoteGap        float32 = 6
 	TranscriptHoldDuration           = 900 * time.Millisecond
-	followFlowTauMs                  = 800.0
-	followChaseLag                   = 36.0
-	followChaseMax                   = 200.0
-	followTauMinMs                   = 11.0
-	followTauMaxMs                   = 60.0
-	followBoost                      = 900.0
-	FollowDurMin                     = 110 * time.Millisecond
-	FollowDurMax                     = 440 * time.Millisecond
 )
-
-func updateSessionFollowAnimation(vp *state.TranscriptViewport, now time.Time) *ui.Animation {
-	f := &vp.FollowFlow
-	maxY, curY := kit.ScrollMaxY(vp.ScrollState), kit.ScrollY(vp.ScrollState)
-	grew := float64(maxY - f.LastMaxY)
-	if f.At.IsZero() {
-		f.At, f.Since = now, now
-	}
-	dtMs := max(0.0, float64(now.Sub(f.At))/float64(time.Millisecond))
-	kept, added := f.Amount*math.Exp(-dtMs/followFlowTauMs), 0.0
-	if f.LastMaxY > 0 && grew >= 1 {
-		added = min(grew, followChaseMax)
-	}
-	if added > 0 && kept < 1 {
-		f.Since = now
-	}
-	f.Amount, f.At, f.LastMaxY = kept+added, now, maxY
-	elapsedMs := max(150.0, float64(now.Sub(f.Since))/float64(time.Millisecond))
-	rate, lag := f.Amount/(followFlowTauMs*(1-math.Exp(-elapsedMs/followFlowTauMs))), max(0.0, float64(maxY-curY))
-	omega := min(1.0/followTauMinMs, max(1.0/followTauMaxMs, (3.0*rate)/followChaseLag, (lag-followChaseLag*0.5)/followBoost))
-	dur := min(FollowDurMax, max(FollowDurMin, time.Duration(math.Round((2*math.Pi*1.15)/omega/10.0)*10.0)*time.Millisecond))
-	f.Anim = ui.Animation{Spring: ui.SpringOptions{Duration: dur}}
-	if !f.ChaseAt.IsZero() {
-		if age := now.Sub(f.ChaseAt); age <= 300*time.Millisecond {
-			wFlow := (2 * math.Pi) / dur.Seconds()
-			w := max(wFlow, 2*f.ChaseOmega*1000)
-			if age > 100*time.Millisecond {
-				w += (wFlow - w) * float64(age-100*time.Millisecond) / float64(200*time.Millisecond)
-			}
-			f.Anim = ui.Animation{Spring: ui.SpringOptions{Stiffness: w * w, Damping: 2 * w}}
-		}
-	}
-	return &f.Anim
-}
 
 type chatPaneStageKey struct {
 	mode       uint8 // 0=loading, 1=empty, 2=chat
@@ -120,6 +77,13 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		s.Background(palShell(pal)),
 	)
 	cp.PaneHandle = paneEl
+	ui.OnCleanup(func() {
+		if cp.PaneHandle == paneEl {
+			cp.FloatingApprovalHost = false
+			cp.InlineRequestHost = false
+			cp.InlineRequestHandle = ui.Element{}
+		}
+	})
 	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 		a.setChatPaneHandle(paneEl)
 	}
@@ -197,6 +161,10 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		prevStageMode := uint8(0)
 		prevStageKey := ""
 		ui.DynamicOn(stageMemo.Get, func(sk chatPaneStageKey) {
+			// MyGo ui.DynamicOn 先构造新分支再执行旧分支 OnCleanup，必须在此同步更新宿主标志，
+			// 避免从对话态（mode==2）切回欢迎页/加载态时新挂载的 composer 读到陈旧 true 而漏挂审批横幅。
+			cp.FloatingApprovalHost = sk.mode == 2
+			cp.InlineRequestHost = sk.mode == 2
 			prevMode, prevKey := prevStageMode, prevStageKey
 			wasInit := hasStageInit
 			hasStageInit, prevStageMode, prevStageKey = true, sk.mode, sk.sessionKey
@@ -397,8 +365,8 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	stage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 	stageSize := stage.Size()
 	cp.FloatingApprovalHost = true
+	cp.InlineRequestHost = true
 	_, _ = cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
-	ui.OnCleanup(func() { cp.FloatingApprovalHost = false })
 	mainColTargetMemo := ui.NewMemo(func() float32 {
 		rawW := readRawW()
 		if rawW <= 0 {
@@ -510,28 +478,6 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 			curWin.RenderPane = prev
 		})
 		a.buildFloatingApprovalOverlay(cp, curDockWMemo.Get)
-	})
-}
-
-// BuildFileDropOverlay 绘制文件拖放悬停时的柔和蒙版与居中提示胶囊（供主对话窗格与子会话窗格复用）。
-func BuildFileDropOverlay(key string) {
-	pal := theme.Reader()
-	ui.Box().Key(key).Style(
-		absFillStyles(
-			s.ZIndex(50),
-			s.Align(s.Center),
-			s.Justify(s.Center),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-				return s.RGBA(0, 0, 0, 0.36).Mix(cur.Accent.Alpha(0.28), 0.22)
-			})),
-			theme.MotionAttr(motion.BackdropFadeSpec()),
-		)...,
-	).IgnoreInput(true).Children(func() {
-		ui.Box().Style(s.Padding(7, 16), s.BorderWidth(1), s.Shadow(s.BoxShadow{Y: 8, Blur: 32, Color: s.RGBA(0, 0, 0, 0.35)}), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Accent.Mix(s.RGB(0, 0, 0), 0.28)), s.BorderColor(cur.Accent.Alpha(0.60)))
-		})).Children(func() {
-			ui.Text(locales.ChatDropToAttach).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.RGB(255, 255, 255)))
-		})
 	})
 }
 func (a *view) returnToBottom(vp *state.TranscriptViewport, now time.Time, reduced bool) {

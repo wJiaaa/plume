@@ -65,8 +65,14 @@ func (p *peer) sendRequest(ctx context.Context, op pluginapi.Op, body json.RawMe
 	}
 	p.sendReqMu.Unlock()
 
-	timer := time.NewTimer(time.Duration(timeoutMs) * time.Millisecond)
-	defer timer.Stop()
+	// 因为交互式审批卡与提问卡的等待时长由宿主会话策略控制，所以对交互式能力调用免除本地帧级墙钟超时，
+	// 仅绑定调用方 ctx（显式取消或自定义截止时间）与插件会话连接存活。
+	var timerC <-chan time.Time
+	if !isInteractiveCapabilityBody(op, body) {
+		timer := time.NewTimer(time.Duration(timeoutMs) * time.Millisecond)
+		defer timer.Stop()
+		timerC = timer.C
+	}
 
 	select {
 	case resp := <-respCh:
@@ -80,12 +86,30 @@ func (p *peer) sendRequest(ctx context.Context, op pluginapi.Op, body json.RawMe
 			return nil, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "request deadline exceeded")
 		}
 		return nil, pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled")
-	case <-timer.C:
+	case <-timerC:
 		p.cancelOutbound(reqID)
 		return nil, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "request timed out")
 	case <-p.sessionCtx.Done():
 		p.cancelOutbound(reqID)
 		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session closed")
+	}
+}
+
+func isInteractiveCapabilityBody(op pluginapi.Op, body json.RawMessage) bool {
+	if op != pluginapi.OpCapabilityRequest || len(body) == 0 {
+		return false
+	}
+	var head struct {
+		Capability pluginapi.Capability `json:"capability"`
+	}
+	if json.Unmarshal(body, &head) != nil {
+		return false
+	}
+	switch head.Capability {
+	case pluginapi.CapApprovalRequest, pluginapi.CapApprovalAskLayer, pluginapi.CapHumanRequest:
+		return true
+	default:
+		return false
 	}
 }
 

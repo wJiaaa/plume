@@ -1028,7 +1028,7 @@ func TestCollabSubsessionLaunchKeepsPermissionMode(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
 	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{Store: store})
-	for _, tc := range []struct{ in, want string }{{" ASK ", "ask"}, {"auto", "auto"}, {"full", "full"}, {"root", ""}, {"", ""}} {
+	for _, tc := range []struct{ in, want string }{{" ASK ", "ask"}, {"auto", "auto"}, {"full", ""}, {"bypass", ""}, {"inherit", ""}, {"root", ""}, {"", ""}} {
 		resp, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{
 			CWD: "/repo/app", Owner: "plume.bots", Title: "成员", PermissionMode: tc.in,
 		})

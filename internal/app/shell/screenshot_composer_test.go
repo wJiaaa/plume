@@ -43,7 +43,7 @@ import (
 func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
+	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
 
 	gestureMgr := pluginui.NewManager(pluginui.ManagerConfig{})
 	t.Cleanup(gestureMgr.Close)

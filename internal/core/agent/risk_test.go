@@ -128,18 +128,18 @@ func TestAssessCommandForFullAccessDistinguishesDataDirReadVsWrite(t *testing.T)
 		t.Fatal(err)
 	}
 	scope := workspace.Scope{CWD: wsDir, DataDir: dataDir}
-	// 完全访问下纯读取非密钥 DataDir 文件不误拦。
+	// 完全访问（方案 B）下纯读取 DataDir 文件（含非密钥与密钥只读）不置 BypassNonExempt。
 	for _, cmd := range []string{
 		"ls " + dataDir,
 		"cat " + filepath.Join(dataDir, "projects.json"),
 		"cp " + filepath.Join(dataDir, "projects.json") + " " + filepath.Join(wsDir, "backup.json"),
 	} {
-		r := AssessCommandFor(cmd, scope, PermissionFull)
-		if r.MustAskHuman || r.Risky {
-			t.Errorf("PermissionFull 只读非密钥 DataDir 命令 %q 不应拦截：%+v", cmd, r)
+		r := AssessCommandFor(cmd, scope, PermissionBypass)
+		if r.MustAskHuman || r.Risky || r.BypassNonExempt {
+			t.Errorf("PermissionBypass 只读 DataDir 命令 %q 不应拦截：%+v", cmd, r)
 		}
 	}
-	// 完全访问下写 DataDir 或读 DataDir 密钥文件（含 &>、裸重定向、包装器选项、子 shell、cd 与解释器绕过）必须强制人工确认且禁始终允许。
+	// 完全访问下写 DataDir（含 &>、裸重定向、包装器选项、子 shell、cd 与解释器绕过）必须命中 BypassNonExempt 且禁始终允许。
 	for _, cmd := range []string{
 		"echo x > " + filepath.Join(dataDir, "projects.json"),
 		"echo x &> " + filepath.Join(dataDir, "sessions.db"),
@@ -155,12 +155,15 @@ func TestAssessCommandForFullAccessDistinguishesDataDirReadVsWrite(t *testing.T)
 		"rm " + filepath.Join(dataDir, "projects.json"),
 		"cp " + filepath.Join(wsDir, "a.json") + " " + filepath.Join(dataDir, "projects.json"),
 		"sed -i '' 's/a/b/' " + filepath.Join(dataDir, "projects.json"),
-		"cat " + filepath.Join(dataDir, "credentials.json"),
 	} {
-		r := AssessCommandFor(cmd, scope, PermissionFull)
-		if !r.Risky || !r.MustAskHuman || r.AllowAlways {
-			t.Errorf("PermissionFull 写 DataDir 或读密钥 %q 必须强制人工确认：%+v", cmd, r)
+		r := AssessCommandFor(cmd, scope, PermissionBypass)
+		if !r.Risky || !r.MustAskHuman || !r.BypassNonExempt || r.AllowAlways {
+			t.Errorf("PermissionBypass 写 DataDir %q 必须命中 BypassNonExempt：%+v", cmd, r)
 		}
+	}
+	// ask / auto 下读取 DataDir 密钥仍强制人工确认。
+	if r := AssessCommandFor("cat "+filepath.Join(dataDir, "credentials.json"), scope, PermissionAuto); !r.Risky || !r.MustAskHuman || r.AllowAlways {
+		t.Errorf("PermissionAuto 读取 DataDir credentials.json 必须强制人工确认：%+v", r)
 	}
 }
 
@@ -181,7 +184,7 @@ func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
 	if !CommandWritesDataDir(`echo "ok" > /tmp/plume-data/out.txt`, scope) {
 		t.Fatal("引号外真实重定向到 DataDir 必须命中 CommandWritesDataDir")
 	}
-	// 回归：引号紧贴重定向与 GNU cp -t/-ft/--target-directory 变体不可绕过 PermissionFull DataDir 保护。
+	// 回归：引号紧贴重定向与 GNU cp -t/-ft/--target-directory 变体不可绕过 PermissionBypass DataDir 保护。
 	for _, bypassCmd := range []string{
 		`>"/tmp/plume-data/projects.json"`,
 		`1>>"/tmp/plume-data/sessions.db"`,
@@ -194,9 +197,9 @@ func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
 		`echo hi >& /tmp/plume-data/projects.json`,
 		`cp -l /tmp/plume-data/projects.json /tmp/ws/link.json`,
 	} {
-		r := AssessCommandFor(bypassCmd, scope, PermissionFull)
-		if !r.Risky || !r.MustAskHuman || r.AllowAlways {
-			t.Errorf("PermissionFull 下写 DataDir 变体 %q 必须强制人工确认：%+v", bypassCmd, r)
+		r := AssessCommandFor(bypassCmd, scope, PermissionBypass)
+		if !r.Risky || !r.MustAskHuman || !r.BypassNonExempt || r.AllowAlways {
+			t.Errorf("PermissionBypass 下写 DataDir 变体 %q 必须命中 BypassNonExempt：%+v", bypassCmd, r)
 		}
 	}
 	// 回归：含空格的 DataDir 下 >|、>& file 与 POSIX 反斜杠转义空格（\ ）都必须被精准拦截，且 2>&1 fd 复制仍不误报为写文件。
@@ -210,14 +213,14 @@ func TestCommandWriteTargetsIgnoresQuotedRedirects(t *testing.T) {
 		if !CommandWritesDataDir(spacedBypass, spacedScope) {
 			t.Errorf("含空格 DataDir 必须识别写目标 %q", spacedBypass)
 		}
-		r := AssessCommandFor(spacedBypass, spacedScope, PermissionFull)
-		if !r.Risky || !r.MustAskHuman || r.AllowAlways {
-			t.Errorf("含空格 DataDir 写命令 %q 必须强制人工确认：%+v", spacedBypass, r)
+		r := AssessCommandFor(spacedBypass, spacedScope, PermissionBypass)
+		if !r.Risky || !r.MustAskHuman || !r.BypassNonExempt || r.AllowAlways {
+			t.Errorf("含空格 DataDir 写命令 %q 必须命中 BypassNonExempt：%+v", spacedBypass, r)
 		}
 	}
 	customSpaced := workspace.Scope{CWD: "/tmp/ws", DataDir: "/Users/my user/plume data"}
-	if r := AssessCommandFor(`cat /Users/my\ user/plume\ data/credentials.json`, customSpaced, PermissionFull); !r.Risky || !r.MustAskHuman || r.AllowAlways {
-		t.Errorf("含空格自定义 DataDir 反斜杠转义读取密钥必须强制人工确认：%+v", r)
+	if r := AssessCommandFor(`cat /Users/my\ user/plume\ data/credentials.json`, customSpaced, PermissionAuto); !r.Risky || !r.MustAskHuman || r.AllowAlways {
+		t.Errorf("含空格自定义 DataDir 反斜杠转义读取密钥在 auto 下必须强制人工确认：%+v", r)
 	}
 	if targets := CommandWriteTargets(`echo ok 2>&1`, scope.CWD); len(targets) != 0 {
 		t.Errorf("2>&1 属于 fd 复制不应误报写文件目标，got=%v", targets)

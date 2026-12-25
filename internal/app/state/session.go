@@ -8,7 +8,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
@@ -40,11 +39,10 @@ func (v *SessionView) RecordUnreadIfAway() {
 	v.TranscriptViewport.RecordUnreadIfAway()
 }
 
-// TranscriptViewport 封装单视口列表滚动、跟底弹簧、问题导航与划词引用态，供主窗与独立窗隔离滚动。
+// TranscriptViewport 封装单视口列表滚动、回合锚定、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
 	ListEl             *ui.ListElement[TranscriptItem, string]
 	ScrollState        *ui.ScrollState
-	FollowFlow         TranscriptFollowFlow
 	Returning          bool
 	ReturnEndAt        time.Time
 	ReturnGoal         float32
@@ -66,6 +64,9 @@ type TranscriptViewport struct {
 	WindowTotalTurns   int
 	WindowLeftBottom   bool
 	PendingJumpMsgID   int
+	JumpFlashMsgID     int
+	JumpFlashGen       uint64
+	OnJumpFlash        func(msgID int, gen uint64)
 	PendingAnchorKey   string
 	PendingScrollToEnd bool
 	LastFadeViewH      float32
@@ -132,6 +133,7 @@ type ChatMessage struct {
 	Steered      bool
 	PersistError string
 	ClientID     string
+	ProviderID   string
 	ModelID      string
 	// retry 在请求重试等待期间非空，retries 保留本步完整重试留痕（对齐旧 Plume HiccupRow）。
 	Retry         *llm.RetryNotice
@@ -402,7 +404,6 @@ type SessionView struct {
 	LastToolSummary    string
 	LastToolFinishedAt time.Time
 	TurnRun            TurnRunMetrics
-	PermOverride       agent.PermissionMode
 	TouchedFiles       map[string]bool
 	// transcriptCache / RoundWeights 按轻量签名缓存虚拟列表与回合权重，避免每帧全量扫描。
 	TranscriptCacheValid bool
@@ -448,21 +449,6 @@ type RevertConfirmState struct {
 	Restore   string
 }
 
-// transcriptFollowFlow 跟踪转录内容长高速率，对齐 Electron useFollowBottom.ts 的自适应刚度公式
-// （FLOW_TAU=800ms、CHASE_LAG=36px、TAU_MIN=12ms、TAU_MAX=60ms、BOOST=1400）：
-// 慢速逐行输出时给更柔和的长周期（~430ms）把每行台阶连成平缓上移；高速突发输出时自动收紧周期（最低 120ms）不落后。
-type TranscriptFollowFlow struct {
-	LastMaxY float32
-	Amount   float64
-	At       time.Time
-	Since    time.Time
-	Anim     ui.Animation
-	// chaseOmega 是正在输出的回复这一帧第一级弹簧的刚度（1/ms，见 buildGrowingReply），chaseAt 是它记下的时刻：
-	// 有它时列表跟底弹簧就是第二级，刚度 2·chaseOmega，和 Electron 的两级弹簧一致。
-	ChaseOmega float64
-	ChaseAt    time.Time
-}
-
 type RateSample struct {
 	At    time.Time
 	Chars int
@@ -484,6 +470,8 @@ const (
 	ItemTodoCard
 	ItemConversationCard
 	ItemTail
+	// ItemInlineRequest 为主对话消息流底部内联承载当前会话审批/提问/计划/MCP 表单请求的稳定行。
+	ItemInlineRequest
 	// ItemAgentStatus 为主会话对话流上下文尾部的独立稳定状态行（Key 仅绑定 sessionKey）。
 	ItemAgentStatus
 	ItemCompaction
@@ -495,15 +483,6 @@ const (
 	ItemShowEarlier
 	ItemShowLater
 )
-
-// turnFooterStats 汇总一轮对话的墙钟耗时、纯出字耗时、请求数与输出 token（对齐旧 Plume turns.ts TurnStats）。
-type TurnFooterStats struct {
-	TotalDuration  time.Duration
-	ModelDuration  time.Duration
-	DecodeDuration time.Duration
-	OutputTokens   int
-	RequestCount   int
-}
 
 type TranscriptItem struct {
 	Kind              TranscriptItemKind

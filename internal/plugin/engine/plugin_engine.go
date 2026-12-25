@@ -18,11 +18,11 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
-	"plume/internal/core/workspace/filechanges"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/plugin/runtime/mcpbridge"
 )
 
-// ActiveRun 描述正在运行中的外部引擎回合句柄，供插话与协作投递定位。
+// ActiveRun 描述正在运行中的外部引擎回合句柄，供插话、协作投递与热切档同步定位。
 type ActiveRun struct {
 	TurnID         string
 	PluginID       string
@@ -30,6 +30,8 @@ type ActiveRun struct {
 	SessionID      string
 	PermissionMode string
 	ReadOnly       bool
+	Capabilities   pluginapi.EngineCapabilities
+	LiveState      *ActiveRunPermissionState
 	Acc            *TurnAcc
 }
 
@@ -41,23 +43,23 @@ type ActiveRunHooks struct {
 
 // PluginEngineConfig 描述构造外部插件执行引擎实例所需的上下文、纯后端依赖与窄回调。
 type PluginEngineConfig struct {
-	Runner        Runner
-	Model         ModelSpec
-	AgentID       string
-	PluginID      string
-	EngineID      string
-	ModelMode     pluginapi.EngineModelMode
-	Capabilities  pluginapi.EngineCapabilities
-	NativeTools   []string
-	Deps          Deps
-	Resets        *ResetTracker
-	Barrier       *SessionSyncBarrier
-	RequestGate   agent.RequestGate
-	ActiveHooks   ActiveRunHooks
-	OnTitle       func(ctx context.Context, store *session.Store, sid, title string)
-	RecomputePerm func(cwd string) (agent.PermissionMode, bool)
-	StepSoftLimit int
-	SteerTimeout  time.Duration
+	Runner         Runner
+	Model          ModelSpec
+	AgentID        string
+	PluginID       string
+	EngineID       string
+	ModelMode      pluginapi.EngineModelMode
+	Capabilities   pluginapi.EngineCapabilities
+	NativeTools    []string
+	Deps           Deps
+	Resets         *ResetTracker
+	Barrier        *SessionSyncBarrier
+	RequestGate    agent.RequestGate
+	ActiveHooks    ActiveRunHooks
+	OnTitle        func(ctx context.Context, store *session.Store, sid, title string)
+	LivePermission func(cwd string) (approval.PermissionResolution, uint64)
+	StepSoftLimit  int
+	SteerTimeout   time.Duration
 }
 
 // PluginTurnEngine 将外部插件引擎包装为标准零特权 TurnEngine。
@@ -157,7 +159,7 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 
 	// ② 执行 Kernel.RunBeforePromptSubmit（允许阻断或改写 req.Scope.CWD）。
 	origCWD := strings.TrimSpace(req.Scope.CWD)
-	initPerm := agent.NormalizePermissionMode(req.Permission)
+	initPerm := approval.NormalizeMode(req.Permission)
 	var promptAppendCtx string
 	if k != nil {
 		extraCtx, blockReason, blocked := k.RunBeforePromptSubmit(ctx, &req, initPerm)
@@ -168,22 +170,12 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 		promptAppendCtx = extraCtx
 	}
 
-	// ③ 按最终确定的 finalCWD 计算收紧权限、turn_only 提权门控，随后执行外部引擎回合；
+	// ③ 按最终确定的 finalCWD 复算权限、值守态与 turn_only 门控，随后执行外部引擎回合；
 	// 若在 Plan 只读回合中同会话批准了计划，回合收束后自动衔接至多 1 次可写续跑回合以恢复 FileObserver 并解锁外部引擎。
-	finalCWD := strings.TrimSpace(req.Scope.CWD)
-	effPerm := initPerm
-	if e.cfg.RecomputePerm != nil && finalCWD != "" && finalCWD != origCWD {
-		rePerm, reTight := e.cfg.RecomputePerm(finalCWD)
-		if rePerm != "" {
-			effPerm = rePerm
-		}
-		if reTight || effPerm != initPerm {
-			req.PermissionTightened = true
-		}
+	if req.LivePermission == nil && e.cfg.LivePermission != nil {
+		req.LivePermission = e.cfg.LivePermission
 	}
-	effPerm = EnforceTurnOnlyPermission(e.cfg.Capabilities, effPerm, req.PermissionTightened)
-	req.Permission = effPerm
-	req.Approver = WrapTurnOnlyApprover(e.cfg.Capabilities, req.PermissionTightened, req.Approver)
+	finalCWD, initialPermGen := recomputeExternalTurnPermission(&req, e.cfg.Capabilities, origCWD, initPerm)
 
 	if req.Scope.ChatWorkspace {
 		if mkErr := workspace.EnsureScopeWorkspace(req.Scope); mkErr != nil {
@@ -196,11 +188,13 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	curResult := result
 	for attempt := 0; attempt <= maxPlanContinuations; attempt++ {
 		var roundWake *pendingTurnCollab
+		var roundPermGen uint64
 		if attempt == 0 {
 			roundWake = wakeCollab
+			roundPermGen = initialPermGen
 		}
 		roundRes, planApproved, enableAuto, err := e.runSingleTurnRound(
-			ctx, k, store, pluginID, engineID, finalCWD, promptAppendCtx, curReq, cb, curResult, roundWake,
+			ctx, k, store, pluginID, engineID, finalCWD, promptAppendCtx, curReq, cb, curResult, roundWake, roundPermGen,
 		)
 		if attempt == 0 {
 			result = roundRes
@@ -228,24 +222,6 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	return result, runErr
 }
 
-const planApprovedContinuationPrompt = "The plan has been approved for this session. Proceed to implement the approved plan now."
-
-func buildPlanContinuationRequest(orig agent.TurnRequest, caps pluginapi.EngineCapabilities, enableAuto bool) agent.TurnRequest {
-	cont := orig
-	cont.TurnID = NextTurnID("eng", orig.SessionID)
-	cont.Continue = true
-	cont.Text = planApprovedContinuationPrompt
-	cont.DisplayText = ""
-	cont.Attachments = nil
-	cont.FileRefs = nil
-	cont.InterruptedPrev = false
-	cont.Prompt.ReadOnly = false
-	if enableAuto && !cont.PermissionTightened && agent.NormalizePermissionMode(cont.Permission) == agent.PermissionAsk {
-		cont.Permission = EnforceTurnOnlyPermission(caps, agent.PermissionAuto, cont.PermissionTightened)
-	}
-	return cont
-}
-
 func (e *PluginTurnEngine) runSingleTurnRound(
 	ctx context.Context,
 	k *agent.Kernel,
@@ -255,6 +231,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	cb agent.TurnCallbacks,
 	result agent.TurnResult,
 	wakeCollab *pendingTurnCollab,
+	roundPermGen uint64,
 ) (roundRes agent.TurnResult, planApproved bool, planEnableAuto bool, runErr error) {
 	fail := func(err error) (agent.TurnResult, bool, bool, error) {
 		result.Stop = PersistTurnStopRecord(ctx, store, req.SessionID, session.TurnStop{
@@ -281,7 +258,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		turnID = NextTurnID("eng", req.SessionID)
 		req.TurnID = turnID
 	}
-	effPerm := agent.NormalizePermissionMode(req.Permission)
+	effPerm := approval.NormalizeMode(req.Permission)
 	targetProfile := BuildTargetProfile(
 		engineID,
 		e.cfg.Model.ProviderID,
@@ -358,7 +335,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	if tc.Telemetry == nil {
 		tc.Telemetry = telObs
 	}
-	tc.DisableAlwaysAllow = ShouldDisableAlwaysAllow(e.cfg.Capabilities, req.PermissionTightened)
+	tc.DisableStandingGrants = req.DisableStandingGrants || ShouldDisableStandingGrants(e.cfg.Capabilities)
 	var approvedFlag, enableAutoFlag atomic.Bool
 	if effReadOnly && planMode {
 		prevApproved := tc.OnPlanApproved
@@ -514,9 +491,24 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		AllowChoices:      execState.Control.AllowChoices && !effReadOnly,
 	})
 	permMode := string(effPerm)
+	permGen := roundPermGen
+	if permGen == 0 {
+		permGen = 1
+		if req.LivePermission != nil {
+			if _, rev := req.LivePermission(finalCWD); rev > 0 {
+				permGen = rev
+			}
+		}
+	}
+	interactive := req.Attendance != approval.AttendanceUnattended && execState.Control.Interactions.AllowAskUser
+	turnCtx, cancelTurn := context.WithCancel(ctx)
+	defer cancelTurn()
 	activeRun := ActiveRun{
 		TurnID: turnID, PluginID: pluginID, EngineID: engineID,
-		SessionID: req.SessionID, PermissionMode: permMode, ReadOnly: effReadOnly, Acc: acc,
+		SessionID: req.SessionID, PermissionMode: permMode, ReadOnly: effReadOnly,
+		Capabilities: e.cfg.Capabilities,
+		LiveState:    NewActiveRunPermissionState(effPerm, effReadOnly, permGen, cancelTurn),
+		Acc:          acc,
 	}
 	if e.cfg.ActiveHooks.Register != nil {
 		e.cfg.ActiveHooks.Register(activeRun)
@@ -526,7 +518,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	}
 
 	if gate := resolveRequestGate(e.cfg.RequestGate, k, store); gate != nil {
-		releaseGate, admitErr := gate.Admit(ctx, req.SessionID, compiled.Plan.Version)
+		releaseGate, admitErr := gate.Admit(turnCtx, req.SessionID, compiled.Plan.Version)
 		if admitErr != nil {
 			return fail(admitErr)
 		}
@@ -534,14 +526,14 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		// 若回合中途发生并发撤销，回合结束后的 ConfirmEngineBinding 会因 epoch 落后自动保留 PendingReset=true。
 		releaseGate()
 	}
-	resetDec, resetErr := resolveEngineBindingReset(ctx, store, e.cfg.Resets, req.SessionID, engineID, instGen, execState)
+	resetDec, resetErr := resolveEngineBindingReset(turnCtx, store, e.cfg.Resets, req.SessionID, engineID, instGen, execState)
 	if resetErr != nil {
 		return fail(resetErr)
 	}
 
 	pendingCollab := wakeCollab
 	if pendingCollab == nil && !req.Continue {
-		pendingCollab = claimTurnStartCollab(ctx, k, store, req.SessionID, effPerm, cb)
+		pendingCollab = claimTurnStartCollab(turnCtx, k, store, req.SessionID, effPerm, cb)
 		if pendingCollab != nil {
 			defer pendingCollab.restore("turn_aborted")
 			effectiveText = foldCollabPromptText(pendingCollab.batch.Text, effectiveText)
@@ -550,90 +542,30 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		effectiveText = pendingCollab.batch.Text
 	}
 
-	stopCancelWatch := WatchCancel(ctx, runner, pluginID, turnID, req.SessionID)
-	engRes, runErr := runner.RunEngineTurn(ctx, pluginID, pluginapi.EngineTurnRequest{
+	stopCancelWatch := WatchCancel(turnCtx, runner, pluginID, turnID, req.SessionID)
+	engRes, runErr := runner.RunEngineTurn(turnCtx, pluginID, pluginapi.EngineTurnRequest{
 		TurnID: turnID, SessionID: req.SessionID, EngineID: engineID, ModelID: cmp.Or(req.ModelID, e.cfg.Model.ModelID),
 		Text: effectiveText, DisplayText: effectiveDisplayText, CWD: finalCWD, ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
-		PermissionMode: permMode, ThinkingEffort: string(req.Options.Thinking),
-		ReadOnly: effReadOnly, Continue: req.Continue, ResetSession: resetDec.resetSession,
+		PermissionMode: permMode, PermissionGen: permGen, Interactive: interactive,
+		ThinkingEffort: string(req.Options.Thinking),
+		ReadOnly:       effReadOnly, Continue: req.Continue, ResetSession: resetDec.resetSession,
 		Attachments:        ResolveMediaRefs(req.Options.MediaDir, req.SessionID, effectiveAttachments, effectiveFileRefs),
 		SystemPromptAppend: sysAppend, Briefing: briefing, MCPServers: mcpServers,
 	}, func(ev pluginapi.EngineTurnEvent) {
 		if ev.Kind != "warning" {
-			pendingCollab.commit(ctx)
+			pendingCollab.commit(turnCtx)
 		}
-		acc.HandleEvent(ctx, ev)
+		acc.HandleEvent(turnCtx, ev)
 	})
 	stopCancelWatch()
 	watcher.Close()
 
-	hasProgress := acc.SawAnyEvent() || engRes.Text != "" || engRes.Thinking != ""
-	preStartErr := (runErr != nil || engRes.StopReason == "error") && !hasProgress && ctx.Err() == nil
-	accepted := (runErr == nil && !preStartErr) || hasProgress
-	pendingCollab.settle(ctx, accepted, hasProgress, preStartErr, engRes.StopReason, &result)
-	settleEngineBindingAfterTurn(ctx, store, e.cfg.Resets, req.SessionID, engineID, instGen, compiled.Plan.Version.Epoch, resetDec, accepted)
-	if accepted && k != nil {
-		if lc := k.TurnLifecycle(); lc.OnStepAccepted != nil {
-			lc.OnStepAccepted(req.SessionID, finalCWD, compiled.State.Identity.StepID, compiled.PromptedMemoryIDs)
-		}
-	}
-	if accepted && dirtyNoticeDelivered && dirtySnap.Version > 0 && e.cfg.Barrier != nil {
-		e.cfg.Barrier.ConsumeDirtyIfAcceptedForSession(finalCWD, req.SessionID, dirtySnap)
-	}
-	finalRes, finalErr := acc.Finalize(ctx, result, engRes, runErr)
-	if finalRes.Stop.Reason == session.StopReasonError && preStartErr {
-		finalRes.Stop.PreStart = true
-		finalRes.Stop = PersistTurnStopRecord(ctx, store, req.SessionID, finalRes.Stop)
-	}
+	finalRes, finalErr := settleTurnRoundAfterRun(turnRoundSettlement{
+		ctx: turnCtx, k: k, store: store, resets: e.cfg.Resets, barrier: e.cfg.Barrier,
+		sessionID: req.SessionID, engineID: engineID, finalCWD: finalCWD, instGen: instGen,
+		compiled: compiled, resetDec: resetDec, pendingCollab: pendingCollab,
+		dirtySnap: dirtySnap, dirtyNoticeDelivered: dirtyNoticeDelivered,
+		acc: acc, result: result, engRes: engRes, runErr: runErr,
+	})
 	return finalRes, approvedFlag.Load(), enableAutoFlag.Load(), finalErr
-}
-
-func (e *PluginTurnEngine) resolveTarget() (string, string, bool) {
-	if e.cfg.PluginID != "" && e.cfg.EngineID != "" {
-		return e.cfg.PluginID, e.cfg.EngineID, true
-	}
-	if e.cfg.Runner == nil {
-		return "", "", false
-	}
-	return e.cfg.Runner.ResolveEngine(cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
-}
-
-func (e *PluginTurnEngine) resolveStore(k *agent.Kernel) *session.Store {
-	if e.cfg.Deps.Store != nil {
-		return e.cfg.Deps.Store
-	}
-	if k != nil && k.Store() != nil {
-		return k.Store()
-	}
-	return nil
-}
-
-func (e *PluginTurnEngine) resolveFileChanges(k *agent.Kernel) *filechanges.Manager {
-	if e.cfg.Deps.FileChanges != nil {
-		return e.cfg.Deps.FileChanges
-	}
-	if k != nil && k.FileChangesManager() != nil {
-		return k.FileChangesManager()
-	}
-	return nil
-}
-
-func (e *PluginTurnEngine) resolveStepSoftLimit(k *agent.Kernel, req agent.TurnRequest) int {
-	if e.cfg.StepSoftLimit > 0 {
-		return e.cfg.StepSoftLimit
-	}
-	maxSteps := req.MaxSteps
-	if maxSteps <= 0 && k != nil && req.SessionID != "" {
-		for _, h := range k.EnabledHooks() {
-			if h.SessionMaxSteps != nil {
-				if lim := h.SessionMaxSteps(req.SessionID); lim > 0 && (maxSteps <= 0 || lim < maxSteps) {
-					maxSteps = lim
-				}
-			}
-		}
-	}
-	if maxSteps <= 0 {
-		return 0
-	}
-	return max(1, (maxSteps*4)/5)
 }

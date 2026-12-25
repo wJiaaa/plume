@@ -436,6 +436,10 @@ func (c *DefaultCollabSubsessionCoordinator) buildCreateOptions(ctx context.Cont
 			}
 		}
 	}
+	permMode := req.PermissionMode
+	if permMode == PermissionInherit {
+		permMode = ""
+	}
 	scopeFlags := ScopeFlagsFromContext(ctx)
 	opts := session.CreateOptions{
 		ProjectID:       projID,
@@ -448,7 +452,7 @@ func (c *DefaultCollabSubsessionCoordinator) buildCreateOptions(ctx context.Cont
 		ThinkingEffort:  req.ThinkingEffort,
 		PinModel:        req.PinModel,
 		Steward:         req.Steward,
-		PermissionMode:  req.PermissionMode,
+		PermissionMode:  permMode,
 		Restricted:      scopeFlags.Restricted,
 		IsolatedContext: scopeFlags.IsolatedContext,
 		RequireWorktree: req.UseWorktree && scopeFlags.RequireWorktree,

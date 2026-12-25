@@ -1,4 +1,4 @@
-// permission_session_override_test.go 覆盖主对话切换权限档位时清掉会话级覆写，以及权限弹出菜单的布局与描述单行展示。
+// permission_session_override_test.go 覆盖单对话权限隔离、作用域隔离的完全访问确认窗及极简权限菜单排版。
 package tools
 
 import (
@@ -15,51 +15,88 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestPermissionSwitchClearsSessionOverride(t *testing.T) {
-	a := &state.App{Views: map[string]*state.SessionView{"s1": {PermOverride: agent.PermissionFull}}}
+func TestPermissionSessionScopedOverrideAndBypassConfirm(t *testing.T) {
+	a := &state.App{CurrentID: "s1"}
 	a.Prefs.PermissionMode = string(agent.PermissionAsk)
-	v := newView(a, &Host{})
+	var sessionCalls []struct {
+		sid    string
+		choice agent.PermissionMode
+	}
+	var defaultCalls []agent.PermissionMode
+	h := &Host{
+		SetSessionPermission: func(sid string, choice agent.PermissionMode) {
+			sessionCalls = append(sessionCalls, struct {
+				sid    string
+				choice agent.PermissionMode
+			}{sid: sid, choice: choice})
+			a.AgentRuntime.Workflow.BeginSessionPermChange(sid, choice, false)
+		},
+		SetDefaultPermission: func(mode agent.PermissionMode) {
+			defaultCalls = append(defaultCalls, mode)
+			a.Prefs.PermissionMode = string(mode)
+		},
+	}
+	v := newView(a, h)
 
-	// 1. 会话覆写（计划批准「开启自动」或交接继承留下的）优先于全局设置，输入框显示的就是它。
-	if got := v.sessionPermissionChoice("s1"); got != agent.PermissionFull {
-		t.Fatalf("session override should win over global prefs, got %q", got)
+	// 1. 胶囊切到 auto 只改当前对话，绝不改写全局默认 Prefs.PermissionMode。
+	v.requestSessionPermissionChangeFor(nil, "primary", "s1", agent.PermissionAuto)
+	if a.Prefs.PermissionMode != string(agent.PermissionAsk) {
+		t.Fatalf("单对话切 auto 不应改写全局默认，prefs=%q", a.Prefs.PermissionMode)
+	}
+	if len(sessionCalls) != 1 || sessionCalls[0].sid != "s1" || sessionCalls[0].choice != agent.PermissionAuto {
+		t.Fatalf("应通过 SetSessionPermission 写入单对话 auto，got=%+v", sessionCalls)
 	}
 
-	// 2. 用户亲手切到「帮我批准」：全局设置改成 auto，会话覆写被清掉，这个会话立刻按 auto 跑。
-	v.requestPermissionModeChangeFor(nil, "", "s1", agent.PermissionAuto)
-	if a.Prefs.PermissionMode != string(agent.PermissionAuto) || a.Views["s1"].PermOverride != "" {
-		t.Fatalf("switching to auto should save prefs and clear override: prefs=%q override=%q", a.Prefs.PermissionMode, a.Views["s1"].PermOverride)
-	}
-	if got := v.sessionPermissionChoice("s1"); got != agent.PermissionAuto {
-		t.Fatalf("session should follow the newly chosen mode, got %q", got)
-	}
-
-	// 3. 切到「完全访问」先弹确认；确认后同样清掉会话覆写。
-	a.Views["s1"].PermOverride = agent.PermissionAsk
-	v.requestPermissionModeChangeFor(nil, "", "s1", agent.PermissionFull)
+	// 2. 单对话切入 bypass 先打开单对话作用域确认窗（IsGlobal=false），确认后按 Generation 精准生效。
+	v.requestSessionPermissionChangeFor(nil, "primary", "s1", agent.PermissionBypass)
 	win := a.MainWindow()
-	if !win.Confirms.FullAccess || a.Prefs.PermissionMode != string(agent.PermissionAuto) {
-		t.Fatalf("full access must wait for confirmation: confirm=%v prefs=%q", win.Confirms.FullAccess, a.Prefs.PermissionMode)
+	if win.Confirms.Bypass == nil || win.Confirms.Bypass.IsGlobal || win.Confirms.Bypass.TargetSessionID != "s1" {
+		t.Fatalf("单对话切 bypass 应打开单对话确认窗，got=%+v", win.Confirms.Bypass)
 	}
-	v.confirmEnableFullAccessFor(win)
-	if a.Prefs.PermissionMode != string(agent.PermissionFull) || a.Views["s1"].PermOverride != "" {
-		t.Fatalf("confirming full access should save prefs and clear override: prefs=%q override=%q", a.Prefs.PermissionMode, a.Views["s1"].PermOverride)
+	gen := win.Confirms.Bypass.Generation
+	// 错误代际不得误确认。
+	v.confirmEnableBypassFor(win, gen+99)
+	if win.Confirms.Bypass == nil || len(sessionCalls) != 1 {
+		t.Fatalf("过期代际不应触发单对话 bypass 确认")
 	}
-	if got := v.sessionPermissionChoice("s1"); got != agent.PermissionFull {
-		t.Fatalf("session should follow full access after confirmation, got %q", got)
+	v.confirmEnableBypassFor(win, gen)
+	if win.Confirms.Bypass != nil || len(sessionCalls) != 2 || sessionCalls[1].choice != agent.PermissionBypass {
+		t.Fatalf("单对话 bypass 确认后应生效，confirm=%+v calls=%+v", win.Confirms.Bypass, sessionCalls)
+	}
+	if a.Prefs.PermissionMode != string(agent.PermissionAsk) {
+		t.Fatalf("单对话开启 bypass 不得污染全局默认，prefs=%q", a.Prefs.PermissionMode)
+	}
+
+	// 3. 设置页发起全局完全访问确认窗（IsGlobal=true），确认后走 SetDefaultPermission。
+	win.OpenGlobalBypassConfirm()
+	if win.Confirms.Bypass == nil || !win.Confirms.Bypass.IsGlobal {
+		t.Fatalf("全局 bypass 应打开全局确认窗，got=%+v", win.Confirms.Bypass)
+	}
+	v.confirmEnableBypassFor(win, win.Confirms.Bypass.Generation)
+	if len(defaultCalls) != 1 || defaultCalls[0] != agent.PermissionBypass || a.Prefs.PermissionMode != string(agent.PermissionBypass) {
+		t.Fatalf("确认全局 bypass 后应更新默认档位，defaultCalls=%+v prefs=%q", defaultCalls, a.Prefs.PermissionMode)
+	}
+
+	// 4. 在全局 bypass 下，从对话菜单把当前对话收紧回 auto，全局默认仍保持 bypass。
+	v.requestSessionPermissionChangeFor(win, "primary", "s1", agent.PermissionAuto)
+	if got := sessionCalls[len(sessionCalls)-1]; got.sid != "s1" || got.choice != agent.PermissionAuto {
+		t.Fatalf("单对话收紧应把当前对话切回 auto，got=%+v", got)
+	}
+	if a.Prefs.PermissionMode != string(agent.PermissionBypass) {
+		t.Fatalf("单对话收紧 bypass 不应改写全局默认，prefs=%q", a.Prefs.PermissionMode)
 	}
 }
 
 func TestPermissionMenuSubtitlesStaySingleLine(t *testing.T) {
 	a := &state.App{CurrentID: "s-perm-width"}
-	a.Prefs.PermissionMode = string(agent.PermissionFull)
+	a.Prefs.PermissionMode = string(agent.PermissionBypass)
 	cp := a.EnsurePanes().Primary
 	cp.SessionID = "s-perm-width"
 	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
 	p.Reduced = true
 	h := &Host{}
 	msgs := locales.In("zh-Hans")
-	modes := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
+	modes := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
 
 	tt := ui.NewTester(func() {
 		theme.With(p, func() {
@@ -81,6 +118,11 @@ func TestPermissionMenuSubtitlesStaySingleLine(t *testing.T) {
 	}()
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
+
+	// 完全访问生效时保持极简透明胶囊：呈现档位名，不附加额外退出按钮。
+	if !tt.HasText(msgs.SettingsPermissionFull()) {
+		t.Fatalf("完全访问态权限胶囊应显示档位名，texts=%q", tt.Texts())
+	}
 
 	ps := a.PaneScopeFor(cp)
 	ps.PermOpen = true

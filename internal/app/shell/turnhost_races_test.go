@@ -12,7 +12,6 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/turnhost"
-	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -200,8 +199,8 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	if turnhost.IsSessionPlanMode(&h.app.App, sB.ID) {
 		t.Fatal("批准计划后会话 B 应退出计划模式")
 	}
-	if mode, ok := sessionops.SessionPermissionOverride(&h.app.App, sB.ID); !ok || mode != agent.PermissionAuto {
-		t.Fatalf("会话 B 应获得会话级 PermissionAuto 覆写，got mode=%q ok=%v", mode, ok)
+	if entry, ok := h.app.AgentRuntime.Workflow.SessionPerm(sB.ID); !ok || entry.Choice != agent.PermissionAuto {
+		t.Fatalf("会话 B 应获得会话级 PermissionAuto 覆写，got entry=%+v ok=%v", entry, ok)
 	}
 
 	// 2. 验证全局仍是 ask：激活会话 A 执行 write 仍会弹审批卡，而会话 B 下一轮 write 免审批直接成功。
@@ -231,7 +230,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		}
 		return false
 	})
-	chattools.ResolveApproval(&h.app.App, approvalA, agent.DecisionDeny)
+	chattools.ResolveApproval(&h.app.App, approvalA, agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
 	h.applyUntil("等待会话 A 回合结束", func() bool { return h.app.Views[sA.ID].Cancel == nil })
 
 	// 3. 项目配置显式锁定 permissionMode=ask 的会话 sLocked：即使 EnableAuto=true 也不得获得 auto 覆写。
@@ -251,14 +250,14 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	})
 	turnhost.ResolvePlanApproval(&h.app.App, &h.app.turnHost, lockedReqID, statewf.PlanReply{Accept: true, EnableAuto: true})
 	h.applyUntil("等待锁定项目计划回合收尾", func() bool { return h.app.Views[sLocked.ID].Cancel == nil })
-	if mode, ok := sessionops.SessionPermissionOverride(&h.app.App, sLocked.ID); ok {
-		t.Fatalf("项目配置显式锁定 ask 时不得写入会话级 auto 覆写：mode=%q", mode)
+	if entry, ok := h.app.AgentRuntime.Workflow.SessionPerm(sLocked.ID); ok && entry.Choice == agent.PermissionAuto {
+		t.Fatalf("项目配置显式锁定 ask 时不得写入会话级 auto 覆写：entry=%+v", entry)
 	}
 
-	// 4. 销毁会话 B 后应回收会话级权限覆写。
+	// 4. 销毁会话 B 视图后应回收内存中的会话级权限缓存（防泄漏），同时已写入 SQLite 的持久化选择仍可供重开恢复。
 	h.app.sessions.DisposeSessionView(h.app.Views[sB.ID])
-	if _, ok := sessionops.SessionPermissionOverride(&h.app.App, sB.ID); ok {
-		t.Fatal("disposeSessionView 后应清理会话级权限覆写")
+	if _, ok := h.app.AgentRuntime.Workflow.SessionPerm(sB.ID); ok {
+		t.Fatal("DisposeSessionView 后应清理内存中的会话级权限缓存")
 	}
 }
 

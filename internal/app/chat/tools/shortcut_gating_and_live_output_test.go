@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -38,10 +39,10 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	a.Composer.Panes.Primary = cp
 	a.CurrentID = cp.SessionID
 
-	var resolved statewf.AskUserReply
+	var resolved workflow.AskUserReply
 	resolvedCount := 0
 	h := &Host{
-		ResolveAskUser: func(_ string, reply statewf.AskUserReply) {
+		ResolveAskUser: func(_ string, reply workflow.AskUserReply) {
 			resolved = reply
 			resolvedCount++
 		},
@@ -49,13 +50,16 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	pa := &state.PendingApproval{
 		Req:  agent.ApprovalRequest{ID: "req-ask-p4", SessionID: cp.SessionID},
 		Kind: statewf.RequestKindQuestion,
-		AskPayload: &statewf.AskUserPayload{
-			Question:         "请选择构建目标",
-			AllowCustomInput: true,
-			Options: []statewf.AskUserOption{
-				{Label: "桌面端"},
-				{Label: "命令行"},
-			},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:               "q1",
+				Question:         "请选择构建目标",
+				AllowCustomInput: true,
+				Options: []workflow.AskOption{
+					{Label: "桌面端"},
+					{Label: "命令行"},
+				},
+			}},
 		},
 	}
 
@@ -128,8 +132,8 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	if resolvedCount != 1 {
 		t.Fatalf("非输入态按 1 + Enter 应提交选项 1，实际 resolvedCount=%d", resolvedCount)
 	}
-	if ans, _ := resolved.Answer.(string); ans != "桌面端" {
-		t.Fatalf("期望选中提交「桌面端」，实际=%#v", resolved.Answer)
+	if len(resolved.Answers) != 1 || len(resolved.Answers[0].Selected) != 1 || resolved.Answers[0].Selected[0] != 0 {
+		t.Fatalf("期望选中提交索引 0（桌面端），实际=%+v", resolved)
 	}
 	assertNoReactiveDiagnostics(t, tt)
 }
@@ -258,14 +262,17 @@ func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 	pa := &state.PendingApproval{
 		Req:  agent.ApprovalRequest{ID: "req-ask-align", SessionID: cp.SessionID},
 		Kind: statewf.RequestKindQuestion,
-		AskPayload: &statewf.AskUserPayload{
-			Question:         "请选择方案",
-			AllowCustomInput: true,
-			Options: []statewf.AskUserOption{
-				{Label: "方案一"},
-				{Label: "方案二"},
-				{Label: "方案三"},
-			},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:               "q1",
+				Question:         "请选择方案",
+				AllowCustomInput: true,
+				Options: []workflow.AskOption{
+					{Label: "方案一"},
+					{Label: "方案二"},
+					{Label: "方案三"},
+				},
+			}},
 		},
 	}
 

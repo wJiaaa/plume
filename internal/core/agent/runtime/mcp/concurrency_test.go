@@ -282,24 +282,16 @@ func TestPerSessionFailedSlotConcurrentRestartNoBypass(t *testing.T) {
 	}
 }
 
-// TestManagerErrorRedactionWarnUTF8AndBinaryResourceLimits 验证：
+// TestManagerErrorRedactionUTF8AndBinaryResourceLimits 验证：
 // 1. 状态错误与工具调用错误必须经 redact.Text 与静态 Header 秘密脱敏；
 // 2. 审批参数超 2000 字节按 UTF-8 安全截断不破坏中文字符；
-// 3. GrantAlways 失败经 Warn 回调告警；
-// 4. 二进制文档资源通过 SaveBytes 落盘预览，超 64MiB Blob 在解码前即拦截。
-func TestManagerErrorRedactionWarnUTF8AndBinaryResourceLimits(t *testing.T) {
-	var warnsMu sync.Mutex
-	var warns []string
+// 3. 二进制文档资源通过 SaveBytes 落盘预览，超 64MiB Blob 在解码前即拦截。
+func TestManagerErrorRedactionUTF8AndBinaryResourceLimits(t *testing.T) {
 	tools := []map[string]any{{"name": "boom", "description": "returns secret error"}}
 
 	mgr := mcp.NewManager(mcp.ManagerOptions{
 		DataDir:     t.TempDir(),
 		EnvProvider: func() []string { return nil },
-		Warn: func(msg string) {
-			warnsMu.Lock()
-			warns = append(warns, msg)
-			warnsMu.Unlock()
-		},
 		TransportFactory: func(srv store.ServerConfig, _ []string, _ []string, _ func(string), _ *oauth.Authorizer) (transport.Transport, error) {
 			if srv.ID == "srv-fail-secret" {
 				return &memTransport{failStart: errors.New("dial failed with Bearer sk-ant-secret1234567890abcdef and my-custom-header-secret-99")}, nil
@@ -383,14 +375,10 @@ func TestManagerErrorRedactionWarnUTF8AndBinaryResourceLimits(t *testing.T) {
 	res := mgr.CallTool(context.Background(), "mcp__oksec__boom", map[string]any{
 		"text": strings.Repeat("中文参数", 600),
 	}, mcp.ToolRunContext{
-		SessionID:      "sess-red",
-		PermissionMode: "ask",
-		Approve: func(_ context.Context, req mcp.ApprovalPrompt) (mcp.ApprovalDecision, error) {
+		SessionID: "sess-red",
+		Approve: func(_ context.Context, req mcp.ApprovalPrompt) (bool, error) {
 			gotDetail = req.DetailJSON
-			return mcp.ApprovalAllowedAlways, nil
-		},
-		GrantAlways: func(string) error {
-			return errors.New("disk full")
+			return true, nil
 		},
 	})
 	if !res.IsError {
@@ -401,12 +389,6 @@ func TestManagerErrorRedactionWarnUTF8AndBinaryResourceLimits(t *testing.T) {
 	}
 	if !utf8.ValidString(gotDetail) || len(gotDetail) > 2000 {
 		t.Fatalf("approval DetailJSON broke UTF-8 or exceeded 2000 bytes: valid=%v len=%d", utf8.ValidString(gotDetail), len(gotDetail))
-	}
-	warnsMu.Lock()
-	warnJoined := strings.Join(warns, "\n")
-	warnsMu.Unlock()
-	if !strings.Contains(warnJoined, "disk full") {
-		t.Fatalf("expected GrantAlways failure to report warning, got %q", warnJoined)
 	}
 
 	// 验证二进制文档资源通过 SaveBytes 落盘预览，且超 64MiB Blob 在解码前即被拒绝。

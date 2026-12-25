@@ -540,3 +540,47 @@ func TestEstimateContextSplitsToolsHookSectionsAndScalesMemoryFiles(t *testing.T
 		t.Fatalf("mem.md 缩放后 token 不得超过父段 Memory(%d)，got=%d", est.Memory, est.MemoryFiles[1].Tokens)
 	}
 }
+
+func TestCompactRespectsVendorHotCacheWindowOverride(t *testing.T) {
+	now := time.Now()
+	msgs := make([]llm.Message, 8)
+	for i := range msgs {
+		role := llm.RoleUser
+		if i%2 == 1 {
+			role = llm.RoleAssistant
+		}
+		msgs[i] = llm.Message{
+			Role:      role,
+			Content:   []llm.Content{{Type: "text", Text: strings.Repeat("历史内容片段", 250)}},
+			Timestamp: now.Add(time.Duration(i) * time.Second).UnixMilli(),
+		}
+	}
+
+	// 默认 4.5 分钟热缓存窗下，30 分钟前的会话在 IdleOnly 下必须直接撤回。
+	if _, err := Compact(context.Background(), CompactRequest{
+		SessionID:     "s-hot-default",
+		IdleOnly:      true,
+		WindowTokens:  32_000,
+		LastRequestAt: now.Add(-30 * time.Minute),
+		Now:           now,
+		Messages:      msgs,
+		ForkSummarize: func(context.Context, string, int) (string, error) { return "## Goal\nforked", nil },
+	}); err == nil {
+		t.Fatal("default 270s hot window must reject 30m-old idle fork")
+	}
+
+	// 覆盖为 1 小时热缓存窗（如 DeepSeek）时，30 分钟前的会话仍可走 L1 热缓存分叉。
+	res, err := Compact(context.Background(), CompactRequest{
+		SessionID:      "s-hot-deepseek",
+		IdleOnly:       true,
+		WindowTokens:   32_000,
+		HotCacheWindow: time.Hour,
+		LastRequestAt:  now.Add(-30 * time.Minute),
+		Now:            now,
+		Messages:       msgs,
+		ForkSummarize:  func(context.Context, string, int) (string, error) { return "## Goal\nforked", nil },
+	})
+	if err != nil || !res.Compacted || res.Entry.Via != "fork" {
+		t.Fatalf("1h vendor hot cache window should permit L1 fork at 30m, got compacted=%v via=%q err=%v", res.Compacted, res.Entry.Via, err)
+	}
+}

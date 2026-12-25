@@ -282,6 +282,14 @@ func (l *engineWireLauncher) handleRequest(ch *engineWireChild, env pluginapi.En
 		if req, err := pluginapi.DecodeEngineTurnSteerRequest(env.Body); err == nil {
 			replyOK(pluginapi.EngineTurnSteerResponse{Accepted: true, Message: "steered:" + req.Text})
 		}
+	case pluginapi.OpEngineTurnPermission:
+		if req, err := pluginapi.DecodeEngineTurnPermissionRequest(env.Body); err == nil {
+			replyOK(pluginapi.EngineTurnPermissionResponse{
+				Accepted:   true,
+				Generation: req.Generation,
+				Message:    "perm:" + req.PermissionMode,
+			})
+		}
 	}
 }
 
@@ -441,7 +449,9 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 			capErrCh <- errors.New("approval.request failed")
 			return pluginapi.EngineTurnResult{}, errors.New("approval.request failed")
 		}
-		humanResp, err := ch.callCapability(pluginapi.CapHumanRequest, "ask", req.TurnID, req.SessionID, map[string]any{"question": "Proceed with migration?"})
+		humanResp, err := ch.callCapability(pluginapi.CapHumanRequest, "ask", req.TurnID, req.SessionID, map[string]any{
+			"questions": []map[string]any{{"id": "q1", "kind": "text", "question": "Proceed with migration?"}},
+		})
 		if err != nil || humanResp.OK == nil || !*humanResp.OK {
 			capErrCh <- errors.New("human.request failed")
 			return pluginapi.EngineTurnResult{}, errors.New("human.request failed")
@@ -466,12 +476,16 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 		Permission: agent.PermissionAsk,
 		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 			askedQuestion = req.Title
-			return workflow.HumanResponse{Payload: json.RawMessage(`{"answer":"yes-proceed"}`)}, nil
+			raw, _ := json.Marshal(workflow.AskUserReply{
+				Outcome: workflow.AskOutcomeAnswered,
+				Answers: []workflow.AskAnswer{{QuestionID: "q1", CustomText: "yes-proceed"}},
+			})
+			return workflow.HumanResponse{Payload: raw}, nil
 		},
 	}
 	tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		approvedPlugin = req.Plugin
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	})
 	rt.BindTurnToolContext("turn-wire-1", pluginID, "coder", 0, tc)
 
@@ -511,6 +525,13 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 	if !accepted || msg != "steered:add docs" {
 		t.Fatalf("unexpected SteerEngineTurn result: accepted=%v msg=%q", accepted, msg)
 	}
+	permResp, err := rt.UpdateEnginePermission(context.Background(), pluginID, pluginapi.EngineTurnPermissionRequest{
+		TurnID: "turn-wire-1", SessionID: "sess-turn-1", EngineID: "coder", PermissionMode: "bypass", Generation: 2,
+	})
+	e2eMust(t, err, "UpdateEnginePermission")
+	if !permResp.Accepted || permResp.Generation != 2 || permResp.Message != "perm:bypass" {
+		t.Fatalf("unexpected UpdateEnginePermission result: %+v", permResp)
+	}
 	e2eMust(t, rt.CancelEngineTurn(pluginID, "turn-wire-1", "sess-turn-1", "user_abort"), "CancelEngineTurn")
 	select {
 	case cancelBody := <-launcher.cancelCh:
@@ -548,7 +569,9 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 	if afterApp.OK != nil && *afterApp.OK {
 		t.Fatal("approval.request must fail after UnbindTurnToolContext")
 	}
-	afterHuman, err := ch.callCapability(pluginapi.CapHumanRequest, "ask", "turn-wire-1", "sess-turn-1", map[string]any{"question": "After Unbind?"})
+	afterHuman, err := ch.callCapability(pluginapi.CapHumanRequest, "ask", "turn-wire-1", "sess-turn-1", map[string]any{
+		"questions": []map[string]any{{"kind": "text", "question": "After Unbind?"}},
+	})
 	e2eMust(t, err, "call human after unbind")
 	if afterHuman.OK != nil && *afterHuman.OK {
 		t.Fatal("human.request must fail after UnbindTurnToolContext")

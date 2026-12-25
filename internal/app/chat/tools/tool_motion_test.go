@@ -133,7 +133,7 @@ func TestToolMotionGlideShaderAndText(t *testing.T) {
 		}
 		tt.Advance(time.Duration(math.Round(deltaMs)) * time.Millisecond)
 	}
-	advanceToPhase(0)
+	advanceToPhase(primitive.GlidePeakCycleFrac)
 	imgPeak := tt.Image()
 	inkMidY := func(x0, x1 int) (float64, int) {
 		minY, maxY, count := imgPeak.Bounds().Dy(), -1, 0

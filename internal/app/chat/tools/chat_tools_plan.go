@@ -123,7 +123,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		compact, maxH, stageW := a.planCardViewportCompactAndHeight(cp, winSize.Get())
 		return planVP{compact, maxH, stageW}
 	})
-	// 对齐 Electron .plume-plan-card：非浮层内联卡（无毛玻璃、无投影），左对齐于消息正文列，最宽 600px。
+	// 与审批/提问/MCP 表单卡共享同一套消息流内联静默卡片语言（无毛玻璃与投影，左对齐，最宽 600px）。
 	card := ui.Column().Key(paneScopedKey(cp, "plan-card-"+reqID)).Style(
 		s.Width(s.Fill),
 		s.MaxWidth(planCardMaxWidth),
@@ -132,9 +132,17 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		s.BorderWidth(1),
 		s.Overflow(s.Clip),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RDialog), s.BorderColor(cur.LineSoft), s.Background(cur.Float))
+			return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.Line), s.Background(inlineRequestSurface(cur)))
 		}),
-	).Unselectable().Role(ui.RoleDialog).Label(func() string { return st.heading(readMsgs()) })
+	).Focusable().Unselectable().Role(ui.RoleDialog).Label(func() string { return st.heading(readMsgs()) })
+	if cp != nil && a.inlineMode {
+		cp.InlineRequestHandle = card
+		ui.OnCleanup(func() {
+			if cp.InlineRequestHandle == card {
+				cp.InlineRequestHandle = ui.Element{}
+			}
+		})
+	}
 	if withMotion {
 		theme.ApplyMotion(card, anim.FloatCardTransition(st.reduced))
 	}
@@ -237,12 +245,15 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 	pp := st.pa.PlanPayload
 	meta := approvalCardMetaStyle(st.pal)
 	ui.Row().Key(paneScopedKey(st.cp, "plan-head-"+st.reqID)).Style(
-		s.Width(s.Fill), s.NoShrink(true), s.Padding(10, 14, 4, 14), s.Gap(8), s.Align(s.Center),
+		s.Width(s.Fill), s.NoShrink(true), s.Padding(11, 14), s.Gap(8), s.Align(s.Center),
+		s.BorderWidth(0, 0, 1, 0),
+		theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Background(inlineHeaderTint(cur)), s.BorderColor(cur.LineSoft))
+		}),
 	).Children(func() {
-		ui.Icon(icons.ListOrdered).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(st.pal)), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			ui.Text(func() string { return st.heading(st.readMsgs()) }).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
+				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
 				s.TextColor(palInk(st.pal)), s.SingleLine(true),
 			)
 			if st.subject != "" {
@@ -394,8 +405,7 @@ func (a *view) buildPlanActions(st *planCardState) {
 					Label:      func() string { return label },
 					Tooltip:    func() string { return tip },
 					Tone:       tone,
-					Size:       action.SizeMD,
-					Pill:       true,
+					Size:       action.SizeLG,
 					FontWeight: theme.WeightMedium,
 					Keycaps:    kit.ShortcutKeycaps(ak.showKeys, keyKind),
 					Disabled:   func() bool { return disabled },

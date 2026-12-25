@@ -741,9 +741,9 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	//    3b) browser_open 重定向跨源 origin-a.test/bounce -> origin-c.test/vault：先拒绝（零泄漏），再批准（放行读出）。
 	denyC := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		if strings.Contains(req.Summary, "origin-c.test") || strings.Contains(req.Title, "origin-c.test") {
-			return agent.DecisionDeny, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 		}
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 	openDenied := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
 		"url": "https://origin-a.test/bounce", "newTab": true,
@@ -752,7 +752,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		t.Fatalf("拒绝跨源重定向审批后必须拦截且零正文泄漏，got isErr=%v content=%q", openDenied.IsError, openDenied.Content)
 	}
 	allowAll := func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 	// 清掉同轮短路缓存：通过一次只读或新页导航后重试批准。
 	openApproved := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{

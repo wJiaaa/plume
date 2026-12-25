@@ -160,15 +160,16 @@ func TestRedTeamCommandBypassBlocked(t *testing.T) {
 	}
 
 	// 7. escalate=true 必须保留真实高危原因而非被模型自编理由覆盖：
-	// 请求批准下审批卡上拼接真实风险与模型理由；帮我批准下直接拦下，回给模型的只有真实风险原因。
+	// 请求批准与帮我批准均弹出审批卡（IsEscalation+MustAskHuman+GrantOnce）并拼接真实风险与模型理由。
 	escDec := EvaluateBash(scope, "sudo rm -rf /", PermissionAsk, false, true, "检查磁盘状态")
-	if !escDec.NeedAsk || !escDec.MustAskHuman || escDec.AllowAlways || !strings.Contains(escDec.Reason, "检查磁盘状态") || escDec.Reason == "检查磁盘状态" {
+	if !escDec.NeedAsk || !escDec.MustAskHuman || !escDec.IsEscalation || escDec.MaxGrant != GrantOnce ||
+		!strings.Contains(escDec.Reason, "检查磁盘状态") || escDec.Reason == "检查磁盘状态" {
 		t.Fatalf("escalate 应保留真实风险原因并拼接模型理由，实际=%+v", escDec)
 	}
 	autoEsc := EvaluateBash(scope, "sudo rm -rf /", PermissionAuto, false, true, "检查磁盘状态")
-	requireBashBlocked(t, autoEsc, "PermissionAuto 高危 escalate")
-	if autoEsc.Reason == "" || strings.Contains(autoEsc.Reason, "检查磁盘状态") {
-		t.Fatalf("帮我批准拦下高危 escalate 时只回真实风险原因，不采信模型自编理由，实际=%+v", autoEsc)
+	if autoEsc.Denied || !autoEsc.NeedAsk || !autoEsc.MustAskHuman || !autoEsc.IsEscalation || autoEsc.MaxGrant != GrantOnce ||
+		!strings.Contains(autoEsc.Reason, "检查磁盘状态") || autoEsc.Reason == "检查磁盘状态" {
+		t.Fatalf("PermissionAuto 高危 escalate 应置 NeedAsk+MustAskHuman+IsEscalation 并保留真实风险原因，实际=%+v", autoEsc)
 	}
 
 	// 8. 二轮红队全覆盖：ANSI-C $'\'' 注入、sh -c --、无参 cd + 目录软链子文件、sed/sort/go/fd/env、PowerShell、case a)、xargs、find -delete、curl/CLI。
@@ -286,20 +287,17 @@ func TestShellOptionMultiArgsCasePrefixAndANSICUnclosed(t *testing.T) {
 	}
 	for _, cmd := range multiOptAutoCmds {
 		dec := EvaluateBash(scope, cmd, PermissionAuto, false, false, "")
-		if !dec.Blocked || dec.NeedAsk {
-			t.Errorf("PermissionAuto 应自动拦下多选项壳拆包绕过：%s，实际=%+v", cmd, dec)
+		if dec.Denied || !dec.NeedAsk {
+			t.Errorf("PermissionAuto 应拦截多选项壳拆包绕过并询问：%s，实际=%+v", cmd, dec)
 		}
 	}
-	// 内层 cd 拆包后命中删 DataDir 的硬红线：请求批准强制人审，帮我批准自动拦下。
+	// 内层 cd 拆包后命中删 DataDir 的自保护红线：三档（含 bypass）均须强制人审且不可永久授权。
 	optCmd := `bash -oc errexit 'cd && rm -rf .plume'`
-	if d := EvaluateBash(scope, optCmd, PermissionAsk, false, false, ""); !d.NeedAsk || !d.MustAskHuman {
-		t.Errorf("PermissionAsk 应拦住 %s（内层 cd 未拆包绕过），实际=%+v", optCmd, d)
-	}
-	if d := EvaluateBash(scope, optCmd, PermissionAuto, false, false, ""); !d.Blocked {
-		t.Errorf("PermissionAuto 应自动拦下 %s（内层 cd 未拆包绕过），实际=%+v", optCmd, d)
+	for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionBypass} {
+		requireBashSelfConfigRedline(t, EvaluateBash(scope, optCmd, perm, false, false, ""), "["+string(perm)+"] "+optCmd)
 	}
 
-	// 2. P0-2: case 分支紧贴环境变量赋值、取反或引号粘连均须持续迭代剥离。
+	// 2. case 分支紧贴环境变量赋值、取反或引号粘连均须持续迭代剥离。
 	caseBypassCmds := []string{
 		`case a in a)FOO=1 git push --force origin main;; esac`,
 		`case a in a)! sudo rm -rf /;; esac`,
@@ -311,8 +309,8 @@ func TestShellOptionMultiArgsCasePrefixAndANSICUnclosed(t *testing.T) {
 	}
 	for _, cmd := range caseBypassCmds {
 		dec := EvaluateBash(scope, cmd, PermissionAuto, false, false, "")
-		if !dec.Blocked || dec.NeedAsk {
-			t.Errorf("PermissionAuto 应自动拦下 case 紧贴前缀绕过：%s，实际=%+v", cmd, dec)
+		if dec.Denied || !dec.NeedAsk {
+			t.Errorf("PermissionAuto 应拦截 case 紧贴前缀绕过并询问：%s，实际=%+v", cmd, dec)
 		}
 	}
 

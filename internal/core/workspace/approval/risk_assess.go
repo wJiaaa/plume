@@ -21,11 +21,22 @@ func AssessCommand(command string, scope workspace.Scope, perm PermissionMode) C
 
 	// 汇总 POSIX 与 PowerShell 两套语法展开结果，防止反斜杠/反引号方言绕过；嵌套超限则 fail-closed 拦截。
 	expandedList, depthExceeded := collectAllExpandedCommands(cmd)
+
+	// 0. 方案 B 自保护红线最高优先级（跨全部展开层与原始命令词元先判，防止被非红线 Risky 或深度超限掩盖）：
+	// 仅覆盖写入/非只读触及 Plume DataDir（非 ScratchDirs）或任意 .plume/config.json（先于 ScratchDirs）。
+	for _, subCmd := range expandedList {
+		if r := assessBypassSelfProtection(subCmd, scope, homeDir); r.BypassNonExempt {
+			return r
+		}
+	}
 	if depthExceeded {
+		if r := assessBypassSelfProtection(cmd, scope, homeDir); r.BypassNonExempt {
+			return r
+		}
 		return CommandRisk{Risky: true, Reason: locales.RiskPipeToShell(), MustAskHuman: true, AllowAlways: false}
 	}
 
-	// 1. 密钥、Plume 数据目录与持久化后门/凭证写入硬保护（跨所有展开层优先判定，防止被普通 Risky 提前短路掩盖）。
+	// 1. 密钥、Plume 数据目录读取与持久化后门/凭证/MCP 写入保护（ask / auto 必须确认，bypass 下非自保护项直通）。
 	for _, subCmd := range expandedList {
 		if r := assessSecretsAndDataDir(subCmd, scope, perm, homeDir); r.Risky {
 			return r
@@ -117,6 +128,67 @@ func collectAllExpandedCommands(cmd string) ([]string, bool) {
 	return out, exceeded
 }
 
+// assessBypassSelfProtection 判定命令是否命中完全访问（bypass）下唯一不豁免的自保护红线：
+// 1. 写入、删除、重命名或非只读触及任意 .plume/config.json（先于 ScratchDirs 校验真实路径）；
+// 2. 写入或非只读触及非 ScratchDirs 的 Plume DataDir（纯只读命令与安全拷贝、托管媒体只读拷出不触发）。
+func assessBypassSelfProtection(cmd string, scope workspace.Scope, homeDir string) CommandRisk {
+	if CommandWritesProjectPlumeConfig(cmd, scope) {
+		return CommandRisk{
+			Risky:           true,
+			Reason:          locales.RiskModifyDataDir(),
+			MustAskHuman:    true,
+			BypassNonExempt: true,
+			AllowAlways:     false,
+		}
+	}
+	if !IsReadOnlyCommand(cmd) && commandTouchesProjectPlumeConfig(cmd, scope, homeDir) {
+		return CommandRisk{
+			Risky:           true,
+			Reason:          locales.RiskModifyDataDir(),
+			MustAskHuman:    true,
+			BypassNonExempt: true,
+			AllowAlways:     false,
+		}
+	}
+	if CommandWritesDataDir(cmd, scope) {
+		return CommandRisk{
+			Risky:           true,
+			Reason:          locales.RiskModifyDataDir(),
+			MustAskHuman:    true,
+			BypassNonExempt: true,
+			AllowAlways:     false,
+		}
+	}
+	if commandTouchesDataDir(cmd, scope, homeDir) {
+		if isManagedMediaNonDestructiveAccess(cmd, scope, homeDir) {
+			return CommandRisk{}
+		}
+		if !IsReadOnlyCommand(cmd) && !IsSafeDataDirCopyOut(cmd, scope) {
+			return CommandRisk{
+				Risky:           true,
+				Reason:          locales.RiskModifyDataDir(),
+				MustAskHuman:    true,
+				BypassNonExempt: true,
+				AllowAlways:     false,
+			}
+		}
+	}
+	return CommandRisk{}
+}
+
+func commandTouchesProjectPlumeConfig(command string, scope workspace.Scope, homeDir string) bool {
+	for _, tk := range extractPathTokensWithCWD(command, scope.CWD, homeDir) {
+		baseDir := tk.BaseDir
+		if baseDir == "" {
+			baseDir = scope.CWD
+		}
+		if tokenTouchesProjectPlumeConfig(tk.Token, homeDir, baseDir) {
+			return true
+		}
+	}
+	return false
+}
+
 func assessSecretsAndDataDir(cmd string, scope workspace.Scope, perm PermissionMode, homeDir string) CommandRisk {
 	for _, tk := range extractPathTokensWithCWD(cmd, scope.CWD, homeDir) {
 		expanded := expandShellHomePrefix(tk.Token, homeDir)
@@ -130,10 +202,6 @@ func assessSecretsAndDataDir(cmd string, scope workspace.Scope, perm PermissionM
 		}
 		if workspace.IsSecretPath(expanded) || workspace.IsSecretPath(abs) || workspace.IsDataDirSecretPath(scope.DataDir, abs) ||
 			matchesSecretGlob(expanded) {
-			// 完全访问下对称放行严格位于当前工作区内的本地 .env 配置文件（排除通配符、宿主机凭据、DataDir 与软链逃逸）。
-			if isFullAccessWorkspaceEnvToken(scope, perm, expanded, abs) {
-				continue
-			}
 			// 因为解释器脚本可隐藏文件写入绕过静态写目标识别，所以仅对明确只读命令放行 .ssh 非私钥元数据。
 			if IsReadOnlyCommand(cmd) && isAllowedSSHMetaReadToken(scope, perm, expanded, abs) {
 				continue
@@ -146,18 +214,10 @@ func assessSecretsAndDataDir(cmd string, scope workspace.Scope, perm PermissionM
 			}
 		}
 	}
-	if CommandWritesDataDir(cmd, scope) {
-		return CommandRisk{
-			Risky:        true,
-			Reason:       locales.RiskModifyDataDir(),
-			MustAskHuman: true,
-			AllowAlways:  false,
-		}
-	}
 	if commandTouchesDataDir(cmd, scope, homeDir) {
 		if isManagedMediaNonDestructiveAccess(cmd, scope, homeDir) {
 			// 托管媒体缓存里没有密钥和配置，看一眼、拷到项目里是日常操作：完全访问和帮我批准直接执行，请求批准时问一次、可记住。
-			if perm == PermissionFull || perm == PermissionAuto {
+			if perm == PermissionBypass || perm == PermissionAuto {
 				return CommandRisk{}
 			}
 			mediaRoot := filepath.Join(workspace.Canonical(scope.DataDir), "media")
@@ -169,7 +229,7 @@ func assessSecretsAndDataDir(cmd string, scope workspace.Scope, perm PermissionM
 				Subject:      "read:" + mediaRoot,
 			}
 		}
-		if perm != PermissionFull || (!IsReadOnlyCommand(cmd) && !IsSafeDataDirCopyOut(cmd, scope)) {
+		if perm != PermissionBypass {
 			return CommandRisk{
 				Risky:        true,
 				Reason:       locales.RiskModifyDataDir(),
@@ -236,25 +296,8 @@ func isManagedMediaNonDestructiveAccess(command string, scope workspace.Scope, h
 	return matchedMedia
 }
 
-func isFullAccessWorkspaceEnvToken(scope workspace.Scope, perm PermissionMode, expanded, abs string) bool {
-	if perm != PermissionFull || strings.ContainsAny(expanded, "*?[") {
-		return false
-	}
-	if workspace.IsHostSecretPath(expanded) || workspace.IsHostSecretPath(abs) {
-		return false
-	}
-	if workspace.IsDataDirPath(scope.DataDir, abs) || workspace.IsDataDirSecretPath(scope.DataDir, abs) {
-		return false
-	}
-	if !workspace.IsWorkspaceEnvPath(scope, abs) {
-		return false
-	}
-	_, escaped := workspace.CheckSymlinkWriteEscape(scope, expanded)
-	return !escaped
-}
-
 func isAllowedSSHMetaReadToken(scope workspace.Scope, perm PermissionMode, expanded, abs string) bool {
-	if perm != PermissionFull && perm != PermissionAuto {
+	if perm != PermissionBypass && perm != PermissionAuto {
 		return false
 	}
 	if matchesSecretGlob(expanded) {
@@ -414,6 +457,9 @@ func assessSimpleStage(prog string, args []string, rawStage string, scope worksp
 		if r := assessRiskySubcommand(prog, args, subs); r.Risky {
 			return r
 		}
+	}
+	if r := assessRemotePackageRunner(prog, args); r.Risky {
+		return r
 	}
 	if prog == "rm" {
 		return assessRM(args, scope, staysInside)

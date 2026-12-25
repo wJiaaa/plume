@@ -97,14 +97,16 @@ func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 			ToolName:  "ask_user",
 		},
 		HumanRespCh: respCh,
-		AskPayload: &statewf.AskUserPayload{
-			Question:      "使用哪种数据库？",
-			SelectionMode: "single",
-			AllowSkip:     true,
-			Options: []statewf.AskUserOption{
-				{Label: "SQLite", Recommended: true},
-				{Label: "PostgreSQL"},
-			},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:      "使用哪种数据库？",
+				SelectionMode: "single",
+				AllowSkip:     true,
+				Options: []workflow.AskOption{
+					{Label: "SQLite", Recommended: true},
+					{Label: "PostgreSQL"},
+				},
+			}},
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
@@ -424,81 +426,76 @@ func TestAskUserCardElectronParity(t *testing.T) {
 			ToolName:  "ask_user",
 		},
 		HumanRespCh: respCh,
-		AskPayload: &statewf.AskUserPayload{
-			Question:           longQ,
-			SelectionMode:      "single",
-			AllowCustomInput:   true,
-			AllowSkip:          true,
-			DefaultOptionIndex: &defIdx,
-			Options: []statewf.AskUserOption{
-				{Label: "展开讲某段内容", Description: "指明具体段落深入展开", Recommended: true},
-				{Label: "聊天区渲染有问题", Description: "说明期望与实际表现"},
-			},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:           longQ,
+				SelectionMode:      "single",
+				AllowCustomInput:   true,
+				AllowSkip:          true,
+				DefaultOptionIndex: &defIdx,
+				Options: []workflow.AskOption{
+					{Label: "展开讲某段内容", Description: "指明具体段落深入展开", Recommended: true},
+					{Label: "聊天区渲染有问题", Description: "说明期望与实际表现"},
+				},
+			}},
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
 	h.app.Signals.Notify()
 	h.settle()
 
-	// 1. 紧凑顶栏直接呈现完整问题正文（不再堆叠独立「需要你的意见 / 这是业务提问…」说明行）、
-	// 渲染顺排数字键帽 1/2/3、推荐徽标、自定义行与右上角关闭「取消」及底栏「跳过此步 / 确认选择」。
+	// 1. 极简顶栏直接呈现完整问题正文、渲染字母键帽 A/B/C、推荐徽标、自定义行与右上角关闭「取消」及底栏「跳过此步」。
 	for _, want := range []string{
 		longQ,
 		"展开讲某段内容",
 		"推荐",
 		"聊天区渲染有问题",
-		"1",
-		"2",
-		"3",
+		"A",
+		"B",
+		"C",
 		"其他",
 		"跳过此步",
 		"取消",
-		"确认选择",
-		"跳过将采用：展开讲某段内容",
 	} {
 		if !h.tester.HasText(want) {
-			t.Fatalf("ask_user 卡片应渲染紧凑风格文案与数字键帽 %q，实际画面=%q", want, h.tester.Texts())
+			t.Fatalf("ask_user 卡片应渲染新版极简文案与字母键帽 %q，实际画面=%q", want, h.tester.Texts())
 		}
 	}
 	if h.tester.HasText("这是业务提问。完全访问免除操作审批，仍需你决定问题的答案。") {
-		t.Fatalf("紧凑问答卡不应再在顶栏下堆砌冗长说明行，画面=%q", h.tester.Texts())
+		t.Fatalf("问答卡不应再在顶栏下堆砌冗长说明行，画面=%q", h.tester.Texts())
 	}
 
-	// 2. 右上角关闭按钮「取消」位于卡片顶部，底栏「跳过此步」紧邻主按钮「确认选择」靠右排布，按钮高度紧凑对齐 28px 工具栏。
+	// 2. 右上角关闭按钮「取消」位于卡片顶部，底栏「跳过此步」位于卡片底部。
 	skipRect, okSkip := h.tester.Find("跳过此步")
 	cancelAcc, okCancel := h.tester.AccessNamed("取消")
-	submitRect, okSubmit := h.tester.Find("确认选择")
-	if !okSkip || !okCancel || !okSubmit {
-		t.Fatalf("未找到动作按钮：skip=%v cancel=%v submit=%v", okSkip, okCancel, okSubmit)
+	if !okSkip || !okCancel {
+		t.Fatalf("未找到动作按钮：skip=%v cancel=%v", okSkip, okCancel)
 	}
-	if !(cancelAcc.Bounds.Y < skipRect.Y && skipRect.X < submitRect.X) {
-		t.Fatalf("关闭按钮应居顶栏右侧、「跳过此步」应位于「确认选择」左侧：cancel=%+v skip=%+v submit=%+v", cancelAcc.Bounds, skipRect, submitRect)
-	}
-	if submitBtn, ok := h.tester.AccessByRole(ui.RoleButton, "确认选择"); !ok || submitBtn.Bounds.H > 29 {
-		t.Fatalf("问答主操作按钮高度应紧凑对齐 28px 输入框工具栏，actual=%+v ok=%v", submitBtn.Bounds, ok)
+	if !(cancelAcc.Bounds.Y < skipRect.Y) {
+		t.Fatalf("关闭按钮应居顶栏右侧、「跳过此步」应位于底部：cancel=%+v skip=%+v", cancelAcc.Bounds, skipRect)
 	}
 
-	// 3. 选中「其他」输入时，主按钮文案切换为「发送回答」，输入后点击提交可回传自定义答案。
+	// 3. 点击「其他」输入内容后就地浮现行内发送按钮「发送回答」，点击可回传自定义答案。
 	if err := h.tester.Click("其他"); err != nil {
 		t.Fatalf("点击「其他」失败: %v", err)
 	}
 	h.settle()
-	if !h.tester.HasText("发送回答") || h.tester.HasText("确认选择") {
-		t.Fatalf("选中「其他」后主按钮应切换为「发送回答」，实际画面=%q", h.tester.Texts())
-	}
 	h.tester.Type("只看顶栏与选项区差异")
 	h.settle()
+	if !h.tester.HasText("发送回答") {
+		t.Fatalf("输入自定义文案后应展示行内「发送回答」按钮，实际画面=%q", h.tester.Texts())
+	}
 	if err := h.tester.Click("发送回答"); err != nil {
 		t.Fatalf("点击「发送回答」失败: %v", err)
 	}
 	h.settle()
 	select {
 	case resp := <-respCh:
-		var ar statewf.AskUserReply
+		var ar workflow.AskUserReply
 		if err := json.Unmarshal(resp.Payload, &ar); err != nil {
 			t.Fatalf("解析 AskUserReply 失败: %v", err)
 		}
-		if ar.Answer != "只看顶栏与选项区差异" {
+		if len(ar.Answers) != 1 || ar.Answers[0].CustomText != "只看顶栏与选项区差异" {
 			t.Fatalf("自定义回答提交结果不符：%+v", ar)
 		}
 	default:
@@ -512,12 +509,14 @@ func TestAskUserCardElectronParity(t *testing.T) {
 		Kind:        statewf.RequestKindQuestion,
 		Req:         agent.ApprovalRequest{ID: "ask-parity-2", SessionID: sess.ID, Title: "默认预选测试", ToolName: "ask_user"},
 		HumanRespCh: respCh2,
-		AskPayload: &statewf.AskUserPayload{
-			Question:           "默认预选测试",
-			SelectionMode:      "single",
-			AllowSkip:          true,
-			DefaultOptionIndex: &defIdx,
-			Options:            []statewf.AskUserOption{{Label: "默认方案"}, {Label: "备选方案"}},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:           "默认预选测试",
+				SelectionMode:      "single",
+				AllowSkip:          true,
+				DefaultOptionIndex: &defIdx,
+				Options:            []workflow.AskOption{{Label: "默认方案"}, {Label: "备选方案"}},
+			}},
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
@@ -527,10 +526,10 @@ func TestAskUserCardElectronParity(t *testing.T) {
 	h.settle()
 	select {
 	case resp := <-respCh2:
-		var ar statewf.AskUserReply
+		var ar workflow.AskUserReply
 		_ = json.Unmarshal(resp.Payload, &ar)
-		if ar.Answer != "默认方案" {
-			t.Fatalf("DefaultOptionIndex 预选后按 Enter 应提交默认项，实际=%+v", ar)
+		if len(ar.Answers) != 1 || len(ar.Answers[0].Selected) != 1 || ar.Answers[0].Selected[0] != 0 {
+			t.Fatalf("DefaultOptionIndex 预选后按 Enter 应提交默认项索引 0，实际=%+v", ar)
 		}
 	default:
 		t.Fatal("DefaultOptionIndex 预选后直接按 Enter 应提交默认项")

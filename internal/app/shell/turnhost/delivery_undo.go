@@ -7,7 +7,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -20,10 +22,103 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
+	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 )
+
+// deliveryUndoReminders 按 sessionID 存储待在下一轮一次性注入的交付撤销认知纠偏路径（纯 string 键 sync.Map，零互斥锁）。
+var deliveryUndoReminders sync.Map // string(sessionID) -> []string(paths)
+
+// DeliveryUndoReminderHookName 标识交付撤销一次性认知纠偏的 BeforePromptSubmit 内建钩子名称。
+const DeliveryUndoReminderHookName = "plume.turnhost.delivery-undo-reminder"
+
+// RecordDeliveryUndoReminder 为目标会话登记交付撤销后恢复的磁盘路径，供下一轮一次性注入提醒（不改写历史消息与 S0–S3 系统前缀）。
+func RecordDeliveryUndoReminder(sessionID string, restored []string) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || len(restored) == 0 {
+		return
+	}
+	clean := make([]string, 0, len(restored))
+	for _, p := range restored {
+		if trimmed := strings.TrimSpace(p); trimmed != "" && !slices.Contains(clean, trimmed) {
+			clean = append(clean, trimmed)
+		}
+	}
+	if len(clean) == 0 {
+		return
+	}
+	for {
+		prev, loaded := deliveryUndoReminders.Load(sid)
+		if !loaded {
+			if _, raced := deliveryUndoReminders.LoadOrStore(sid, clean); !raced {
+				return
+			}
+			continue
+		}
+		existing, _ := prev.([]string)
+		merged := slices.Clone(existing)
+		for _, p := range clean {
+			if !slices.Contains(merged, p) {
+				merged = append(merged, p)
+			}
+		}
+		deliveryUndoReminders.Store(sid, merged)
+		return
+	}
+}
+
+// ConsumeDeliveryUndoReminder 原子取出并清空目标会话的一次性交付撤销提醒文本；无待发路径时返回空串。
+func ConsumeDeliveryUndoReminder(sessionID string) string {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return ""
+	}
+	raw, ok := deliveryUndoReminders.LoadAndDelete(sid)
+	if !ok {
+		return ""
+	}
+	paths, _ := raw.([]string)
+	if len(paths) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("<workspace_undo_notice>\n")
+	b.WriteString("The user manually reverted the following file(s) on disk after a previous turn:\n")
+	for _, p := range paths {
+		b.WriteString("- ")
+		b.WriteString(p)
+		b.WriteByte('\n')
+	}
+	b.WriteString("Your earlier read cache and assumptions about these file(s) are stale. Re-read them from disk before editing, and do NOT silently rewrite or re-apply the reverted changes unless the user explicitly asks you to.\n")
+	b.WriteString("</workspace_undo_notice>")
+	return b.String()
+}
+
+// ClearDeliveryUndoReminder 清除已删除会话未消费的交付撤销提醒。
+func ClearDeliveryUndoReminder(sessionID string) {
+	if sid := strings.TrimSpace(sessionID); sid != "" {
+		deliveryUndoReminders.Delete(sid)
+	}
+}
+
+// RegisterDeliveryUndoReminderHook 向微内核工具注册表挂载一次性交付撤销认知纠偏钩子（经 BeforePromptSubmit 注入，不污染 S0–S3 缓存前缀）。
+func RegisterDeliveryUndoReminderHook(reg *agent.Registry) {
+	if reg == nil {
+		return
+	}
+	reg.RegisterHook(agent.Hook{
+		Name: DeliveryUndoReminderHookName,
+		BeforePromptSubmit: func(_ context.Context, in agent.PromptSubmitInput) (agent.PromptSubmitResult, error) {
+			if notice := ConsumeDeliveryUndoReminder(in.SessionID); notice != "" {
+				return agent.PromptSubmitResult{AppendContext: notice}, nil
+			}
+			return agent.PromptSubmitResult{}, nil
+		},
+	})
+}
 
 // SyncDeliveryReviewSummary 将异步水合或撤销刷新后的交付摘要同步回审核面板，并通知面板域重绘。
 func SyncDeliveryReviewSummary(
@@ -96,12 +191,18 @@ func ExecuteDeliveryUndo(a *state.App, h *Host) {
 	notifyDomains(a, kit.DomainChat, kit.DomainPanel)
 	runningCWDs := RunningCWDs(a, req.SessionID)
 	rt := a.RT
+	dataDir := a.DataDir
 	sid := req.SessionID
 	cwd := req.CWD
 	turnKey := req.TurnKey
 	ids := append([]string(nil), req.ChangeIDs...)
 	run := func(async bool) {
 		restored, err := mgr.UndoFiles(sid, cwd, ids, runningCWDs)
+		if err == nil && len(restored) > 0 {
+			// 先清理内存与持久化读文件缓存，再登记一次性下轮认知纠偏提醒，避免模型基于过时记忆静默覆写。
+			tools.InvalidateSessionPaths(dataDir, sid, restored)
+			RecordDeliveryUndoReminder(sid, restored)
+		}
 		apply := func() {
 			entry.Undoing = false
 			if h != nil && h.SetDeliveryReviewUndoing != nil {

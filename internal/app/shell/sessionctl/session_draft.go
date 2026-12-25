@@ -9,7 +9,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
-	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 )
@@ -90,8 +89,11 @@ func (s *Controller) AppendComposerPrompt(prompt string) {
 	s.ApplyComposerDraft(target.SessionID, prompt, false, nil)
 }
 
-// DiscardDraft 摘除未转正的草稿视图并释放其在途任务，返回是否有草稿被丢弃。
+// DiscardDraft 摘除未转正的草稿视图、清空草稿权限投影并释放其在途任务，返回是否有草稿被丢弃。
 func (s *Controller) DiscardDraft() bool {
+	if s.App != nil {
+		s.App.AgentRuntime.Workflow.DiscardDraftPerm()
+	}
 	return s.App.DiscardDraftView(s.DisposeSessionView)
 }
 
@@ -113,7 +115,6 @@ func (s *Controller) DisposeSessionView(view *state.SessionView) {
 	}
 	a.DismissApprovalsForSession(view.Id)
 	a.AgentRuntime.Workflow.CleanupSession(view.Id, view.UiKey())
-	sessionops.ClearSessionPermissionOverride(a, view.Id)
 	if view.Cancel != nil {
 		view.Cancel()
 		view.Cancel = nil

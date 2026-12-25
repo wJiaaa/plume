@@ -189,8 +189,8 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "allow_once"); err != nil {
 		t.Fatalf("normal RespondApproval failed: %v", err)
 	}
-	if answerer != "com.example.st" || resolvedID != "ap-ok" || resolvedDec != agent.DecisionAllowOnce || <-normalCh != agent.DecisionAllowOnce {
-		t.Fatalf("normal approval settlement mismatch: answerer=%q id=%q dec=%v", answerer, resolvedID, resolvedDec)
+	if answerer != "com.example.st" || resolvedID != "ap-ok" || resolvedDec.Verdict != agent.VerdictAllowOnce || (<-normalCh).Verdict != agent.VerdictAllowOnce {
+		t.Fatalf("normal approval settlement mismatch: answerer=%q id=%q dec=%+v", answerer, resolvedID, resolvedDec)
 	}
 	if err := steward.RespondApproval(ctx, "com.example.st", "s1", "ap-ok", "allow_once"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("duplicate RespondApproval must fail with os.ErrNotExist, got %v", err)
@@ -200,8 +200,8 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	if !steward.IsProtectedPluginApproval(mustAskPA) {
 		t.Fatal("IsProtectedPluginApproval must flag MustAskHuman")
 	}
-	if dec, err := steward.ResolvePluginApprovalDecision(mustAskPA, "deny", nil); err != nil || dec != agent.DecisionDeny {
-		t.Fatalf("deny on MustAskHuman got (%v, %v), want DecisionDeny", dec, err)
+	if dec, err := steward.ResolvePluginApprovalDecision(mustAskPA, "deny", nil); err != nil || dec.Verdict != agent.VerdictDeny {
+		t.Fatalf("deny on MustAskHuman got (%+v, %v), want VerdictDeny", dec, err)
 	}
 	if _, err := steward.ResolvePluginApprovalDecision(mustAskPA, "allow_once", nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("allow_once on MustAskHuman want os.ErrPermission, got %v", err)
@@ -229,8 +229,8 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 		t.Fatalf("AnswerHuman(question) failed: %v", err)
 	}
 	askResp := <-askCh
-	var decodedAsk statewf.AskUserReply
-	if err := json.Unmarshal(askResp.Payload, &decodedAsk); err != nil || decodedAsk.Answer != "yes" {
+	var decodedAsk workflow.AskUserReply
+	if err := json.Unmarshal(askResp.Payload, &decodedAsk); err != nil || len(decodedAsk.Answers) != 1 || decodedAsk.Answers[0].CustomText != "yes" {
 		t.Fatalf("AnswerHuman(question) payload mismatch: %+v err=%v", decodedAsk, err)
 	}
 
@@ -516,13 +516,15 @@ func TestResolvePluginUIRequestExternalOwnerAndProtectedGuard(t *testing.T) {
 	}
 	select {
 	case resp := <-respCh:
-		var reply struct {
-			Answer map[string]any `json:"answer"`
-		}
+		var reply workflow.AskUserReply
 		if err := json.Unmarshal(resp.Payload, &reply); err != nil {
 			t.Fatalf("unmarshal reply: %v", err)
 		}
-		if reply.Answer["command"] != "ls -la" {
+		if reply.Outcome != workflow.AskOutcomeAnswered || len(reply.Answers) != 1 {
+			t.Fatalf("unexpected reply envelope: %s", string(resp.Payload))
+		}
+		var edited map[string]any
+		if err := json.Unmarshal([]byte(reply.Answers[0].CustomText), &edited); err != nil || edited["command"] != "ls -la" {
 			t.Fatalf("unexpected edited command payload: %s", string(resp.Payload))
 		}
 	default:

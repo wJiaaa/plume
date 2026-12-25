@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/scratch"
 )
 
@@ -178,10 +179,10 @@ func TestRoleBindingRuntimeEnforcementAndManifest(t *testing.T) {
 		SessionID:  sum.ID,
 		Text:       "audit workspace",
 		Scope:      workspace.Scope{CWD: cwd},
-		Permission: agent.PermissionFull,
-		LivePermission: func(string) (agent.PermissionMode, uint64) {
-			// 尝试在轮中切到 full 档，必须被 Role.PermissionCeiling=ask 强制压回。
-			return agent.PermissionFull, liveGen
+		Permission: agent.PermissionBypass,
+		LivePermission: func(string) (approval.PermissionResolution, uint64) {
+			// 尝试在轮中切到 bypass 档，必须被 Role.PermissionCeiling=ask 强制压回。
+			return approval.PermissionResolution{Mode: agent.PermissionBypass, MaxGrant: approval.GrantAlways}, liveGen
 		},
 		Prompt: agent.PromptConfig{
 			CustomInstructions: "USER_CUSTOM_INSTRUCTIONS_TEXT",

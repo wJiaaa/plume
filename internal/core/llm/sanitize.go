@@ -147,24 +147,28 @@ func SanitizeHistory(history []Message) []Message {
 			continue
 		}
 
-		// 用户消息：先筛出匹配前序 tool_use 的 tool_result，去掉孤立 tool_result。
-		var keptResults []Content
+		// 用户消息：先筛出匹配前序 tool_use 的 tool_result，去掉孤立或重复 tool_result。
+		resultsByID := make(map[string]Content, len(pendingToolIDs))
 		var otherParts []Content
-		matched := map[string]bool{}
 		for _, part := range msg.Content {
 			if part.Type == "tool_result" {
-				if pendingSet[part.ToolUseID] && !matched[part.ToolUseID] {
-					keptResults = append(keptResults, part)
-					matched[part.ToolUseID] = true
+				if pendingSet[part.ToolUseID] {
+					if _, dup := resultsByID[part.ToolUseID]; !dup {
+						resultsByID[part.ToolUseID] = part
+					}
 				}
 				continue
 			}
 			otherParts = append(otherParts, part)
 		}
-		// 对缺失的 tool_use 补合成结果，全部 tool_result 放在普通用户正文前面（Anthropic 规范）。
+		// 按前序 assistant 的 tool_use 顺序稳定输出全部 tool_result（缺失的补合成中止结果），并置于普通用户正文之前。
+		var keptResults []Content
 		if len(pendingToolIDs) > 0 {
+			keptResults = make([]Content, 0, len(pendingToolIDs))
 			for _, id := range pendingToolIDs {
-				if !matched[id] {
+				if res, ok := resultsByID[id]; ok {
+					keptResults = append(keptResults, res)
+				} else {
 					keptResults = append(keptResults, Content{
 						Type:      "tool_result",
 						ToolUseID: id,
@@ -203,9 +207,6 @@ func SanitizeHistory(history []Message) []Message {
 		}
 		cp := msg
 		cp.Content = append([]Content(nil), msg.Content...)
-		if cp.Role == RoleAssistant {
-			cp.Content = OrderThinkingFirst(cp.Content, isThinkingContent)
-		}
 		merged = append(merged, cp)
 	}
 	return merged

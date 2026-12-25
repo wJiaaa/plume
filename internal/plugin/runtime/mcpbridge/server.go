@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/workspace/approval"
 )
 
 const (
@@ -42,13 +44,14 @@ type requestContext struct {
 
 // Server 管理本地回环 Streamable HTTP MCP 监听、会话路由令牌与各会话当前活跃回合槽。
 type Server struct {
-	mu            sync.RWMutex
-	reg           *agent.Registry
-	filterFn      func() agent.SessionToolFilter
-	execFn        ToolExecutor
-	serverName    string
-	serverVersion string
-	instructions  string
+	mu              sync.RWMutex
+	reg             *agent.Registry
+	filterFn        func() agent.SessionToolFilter
+	execFn          ToolExecutor
+	onCallAnnounced func(sessionID, turnID, callID, canonicalTool string, input json.RawMessage)
+	serverName      string
+	serverVersion   string
+	instructions    string
 
 	listener net.Listener
 	httpSrv  *http.Server
@@ -63,14 +66,15 @@ type Server struct {
 // NewServer 创建尚未启动监听的 MCP 工具桥服务器；监听会在首次有效 BindTurn 时懒启动。
 func NewServer(cfg ServerConfig) *Server {
 	return &Server{
-		reg:           cfg.Registry,
-		filterFn:      cfg.SessionToolFilter,
-		execFn:        cfg.ToolExecutor,
-		serverName:    cmp.Or(strings.TrimSpace(cfg.ServerName), DefaultServerName),
-		serverVersion: cmp.Or(strings.TrimSpace(cfg.ServerVersion), DefaultServerVersion),
-		instructions:  strings.TrimSpace(cfg.Instructions),
-		bySession:     make(map[string]*sessionRoute),
-		byRouteID:     make(map[string]*sessionRoute),
+		reg:             cfg.Registry,
+		filterFn:        cfg.SessionToolFilter,
+		execFn:          cfg.ToolExecutor,
+		onCallAnnounced: cfg.OnCallAnnounced,
+		serverName:      cmp.Or(strings.TrimSpace(cfg.ServerName), DefaultServerName),
+		serverVersion:   cmp.Or(strings.TrimSpace(cfg.ServerVersion), DefaultServerVersion),
+		instructions:    strings.TrimSpace(cfg.Instructions),
+		bySession:       make(map[string]*sessionRoute),
+		byRouteID:       make(map[string]*sessionRoute),
 	}
 }
 
@@ -129,6 +133,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 	}
 
 	effectiveReadOnly := b.ReadOnly || (b.ToolCtx != nil && b.ToolCtx.EffectiveReadOnly)
+	unattended := b.Unattended || (b.ToolCtx != nil && b.ToolCtx.Attendance == approval.AttendanceUnattended)
 	hasAllowedTools := b.HasAllowedTools
 	var allowedTools map[string]struct{}
 	if hasAllowedTools {
@@ -142,6 +147,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		IsTopLevel:      b.IsTopLevel,
 		ReadOnly:        effectiveReadOnly,
 		PlanMode:        b.PlanMode,
+		Unattended:      unattended,
 		NativeTools:     nativeTools,
 		AllowedTools:    allowedTools,
 		HasAllowedTools: hasAllowedTools,
@@ -180,6 +186,13 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 			}
 		}
 	}
+	toolSess := NewToolSession(s.serverName, defs)
+	if cb := s.onCallAnnounced; cb != nil {
+		sidCopy, tidCopy := sessionID, turnID
+		toolSess.SetCallAnnouncedHandler(func(callID, canonicalTool string, input json.RawMessage) {
+			cb(sidCopy, tidCopy, callID, canonicalTool, input)
+		})
+	}
 	nextActive := &activeTurn{
 		turnID:             turnID,
 		pluginID:           pluginID,
@@ -187,11 +200,12 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 		readOnly:           b.ReadOnly,
 		initialEffReadOnly: effectiveReadOnly,
 		planMode:           b.PlanMode,
+		unattended:         unattended,
 		nativeTools:        nativeTools,
 		allowedTools:       allowedTools,
 		hasAllowedTools:    hasAllowedTools,
 		toolGens:           toolGens,
-		toolSession:        NewToolSession(s.serverName, defs),
+		toolSession:        toolSess,
 		turnCtx:            turnCtx,
 		turnCancel:         turnCancel,
 	}
@@ -201,7 +215,7 @@ func (s *Server) BindTurn(b TurnBinding) (Endpoint, bool, error) {
 			tcSnap.EffectiveReadOnly = true
 		}
 		prevApproved := tcSnap.OnPlanApproved
-		allowAutoUpgrade := !tcSnap.PermissionTightened && !tcSnap.DisableAlwaysAllow
+		allowAutoUpgrade := !tcSnap.PermissionTightened && !tcSnap.DisableStandingGrants
 		tcSnap.OnPlanApproved = func(enableAuto bool) {
 			nextActive.planUnlocked.Store(true)
 			if enableAuto && allowAutoUpgrade {
@@ -293,6 +307,18 @@ func (s *Server) HasActiveTurnRoute(pluginID string, instanceGen uint64, session
 		return false
 	}
 	return true
+}
+
+// ResolveActiveTurnToolName 使用目标活跃回合的 ToolSession 将外部引擎上报的工具名（含 wire 编码或服务前缀）还原为规范 Plume 工具名。
+func (s *Server) ResolveActiveTurnToolName(sessionID, turnID, rawToolName string) string {
+	ts := s.TurnToolSession(sessionID, turnID)
+	if ts == nil {
+		return strings.TrimSpace(rawToolName)
+	}
+	if canonical, ok := ts.ResolveExternalToolName("", rawToolName); ok && canonical != "" {
+		return canonical
+	}
+	return strings.TrimSpace(rawToolName)
 }
 
 // DeleteSession 立即移除指定会话的稳定路由与令牌，并取消该会话所有在途工具调用。

@@ -270,6 +270,7 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 		return false
 	}
 	a.InsertSessionSummary(summary, 0)
+	_, _ = a.AgentRuntime.Workflow.PromoteDraftPerm(sid)
 	if planMode {
 		a.AgentRuntime.Workflow.EnsureInit()
 		a.AgentRuntime.Workflow.PlanModeBySess[sid] = true
@@ -365,6 +366,12 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		sessionops.MarkWaitingRetries(reply, "stopped")
 	} else {
 		sessionops.MarkWaitingRetries(reply, "recovered")
+	}
+	if strings.TrimSpace(stored.Provider) != "" {
+		reply.ProviderID = stored.Provider
+	}
+	if strings.TrimSpace(stored.Model) != "" {
+		reply.ModelID = stored.Model
 	}
 	if stored.Usage != nil {
 		u := *stored.Usage

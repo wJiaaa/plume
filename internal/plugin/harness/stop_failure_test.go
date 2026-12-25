@@ -136,7 +136,7 @@ func TestRunTurnCancelDuringToolSetsStopAborted(t *testing.T) {
 	res, err := h.RunTurn(turnCtx, model, agent.TurnRequest{
 		SessionID:  sum.ID,
 		Text:       "run tool",
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 	}, agent.TurnCallbacks{})
 	if err != nil {
 		t.Fatalf("工具期间取消应优雅结束而非报错: %v", err)

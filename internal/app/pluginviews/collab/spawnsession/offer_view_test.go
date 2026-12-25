@@ -1,5 +1,5 @@
 // offer_view_test.go 验证 V06（BuildOffer）的出入场单驱、响应式排队数、到期倒计时与过期拦截、
-// 整宽折叠头（无多余 X 钮）、ModelPicker 透传、三种决策 RPC、忙碌防连点保护、card.updated 撤回过滤与双语/主题热切。
+// 480px 静默内联布局、带文字工作树开关、ModelPicker 透传、「就在这里做 ▾」分体菜单、忙碌防连点与双语/主题热切。
 package spawnsession
 
 import (
@@ -317,11 +317,11 @@ func TestOfferCardHostManagedMotionZeroExitCollapse(t *testing.T) {
 	assertCleanReactive(t, tt)
 }
 
-func TestOfferCardCollapseModelPickerEffortBusyGuardExpiryAndWithdraw(t *testing.T) {
+func TestOfferCardLayoutSplitMenuModelPickerBusyExpiryAndWithdraw(t *testing.T) {
 	resetOfferCoordinator()
 	t.Cleanup(resetOfferCoordinator)
 
-	// 1. 整宽折叠头（无多余 X 关闭钮）+ ModelPicker + 思考档位 + 忙碌防连点 + 失败恢复 + 永不询问。
+	// 1. 480px 左对齐静默卡片（无多余折叠与 X 钮）+ ModelPicker + 思考档位 + 分体菜单「以后不再问」+ 忙碌防连点 + 失败恢复。
 	var calls []recordedRPC
 	var pendingDone func(json.RawMessage, error)
 	bus := &viewEventBus{}
@@ -356,14 +356,17 @@ func TestOfferCardCollapseModelPickerEffortBusyGuardExpiryAndWithdraw(t *testing
 
 	tt := ui.NewTester(func() {
 		theme.Bind(palSig)
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+		ui.Column().Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(16),
+			s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() {
 			BuildOffer(v, makeStubModelPicker("p/gamma", "Model Gamma"))
 		})
 	}, 720, 420)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 
-	for _, want := range []string{"要另开一个会话吗？", "独立修样式", "+1", "Model Beta", "以后不再问", "就在这里做", "开新会话"} {
+	for _, want := range []string{"要另开一个会话吗？", "独立修样式", "+1", "Model Beta", "工作树", "就在这里做", "开新会话"} {
 		if !tt.HasText(want) {
 			t.Fatalf("期望展示 %q，texts=%q", want, tt.Texts())
 		}
@@ -371,23 +374,24 @@ func TestOfferCardCollapseModelPickerEffortBusyGuardExpiryAndWithdraw(t *testing
 	if tt.HasText("不应展示的额外摘要段落") {
 		t.Fatalf("OfferCard 不应渲染额外 summary 段落，texts=%q", tt.Texts())
 	}
-	// 1:1 对齐 c9e681b7：顶栏不得存在多余 X 关闭按钮。
+	if tt.HasText("以后不再问") {
+		t.Fatalf("「以后不再问」应收进分体下拉菜单，默认不直接占底栏，texts=%q", tt.Texts())
+	}
 	if err := tt.Click("忽略"); err == nil {
 		t.Fatalf("V06 OfferCard 顶栏严禁出现多余「忽略」X 按钮，texts=%q", tt.Texts())
 	}
-
-	// 整宽头折叠与展开。
-	if err := tt.Click("收起卡片"); err != nil {
-		t.Fatalf("点击收起卡片失败: %v", err)
+	cardAcc, ok := tt.AccessByRole(ui.RoleDialog, "要另开一个会话吗？")
+	if !ok {
+		t.Fatalf("应渲染 RoleDialog 询问卡，texts=%q", tt.Texts())
 	}
-	tt.Frame()
-	if tt.HasText("开新会话") {
-		t.Fatalf("收起后应隐藏操作按钮，texts=%q", tt.Texts())
+	if cardAcc.Bounds.W > offerCardMaxWidth+2 {
+		t.Fatalf("询问卡宽度应受限于 %.0fpx，实际 W=%.1f", offerCardMaxWidth, cardAcc.Bounds.W)
 	}
-	if err := tt.Click("展开卡片"); err != nil {
-		t.Fatalf("点击展开卡片失败: %v", err)
+	img := tt.Image()
+	shellPx := img.RGBAAt(2, 2)
+	if rightPx := img.RGBAAt(580, 60); rightPx != shellPx {
+		t.Fatalf("询问卡应左对齐 480px 且无右侧阴影外溢，x=580 处像素异常：got=%v shell=%v", rightPx, shellPx)
 	}
-	tt.Frame()
 
 	// 经合体 deps.ModelPicker 展开弹层，在底部点阵滑杆选「高」档后再切换模型至 p/gamma 并点击「开新会话」。
 	if err := tt.Click("选择模型"); err != nil {
@@ -412,7 +416,7 @@ func TestOfferCardCollapseModelPickerEffortBusyGuardExpiryAndWithdraw(t *testing
 	// 在途期连点其他按钮均被忙碌守卫拦截。
 	_ = tt.Click("开新会话")
 	_ = tt.Click("就在这里做")
-	_ = tt.Click("以后不再问")
+	_ = tt.Click("更多选项")
 	tt.Frame()
 	if len(calls) != 1 {
 		t.Fatalf("忙碌期间连点严禁发出重复 RPC，got=%d (%+v)", len(calls), calls)
@@ -437,9 +441,16 @@ func TestOfferCardCollapseModelPickerEffortBusyGuardExpiryAndWithdraw(t *testing
 	// 无关 offerId 的 card.updated 不应干扰当前卡。
 	bus.emit(topicCardUpdated, offerCardPayload{OfferID: "other-offer", SessionID: "sess-1", Pending: boolPtr(false)})
 	tt.Frame()
-	// 点击「以后不再问」应成功触发 offer.never_ask。
+	// 展开分体下拉并点击「以后不再问」应成功触发 offer.never_ask。
+	if err := tt.Click("更多选项"); err != nil {
+		t.Fatalf("错误恢复后展开「更多选项」失败: %v (texts=%q)", err, tt.Texts())
+	}
+	tt.Frame()
+	if !tt.HasText("以后不再问") {
+		t.Fatalf("展开分体下拉后应展示「以后不再问」，texts=%q", tt.Texts())
+	}
 	if err := tt.Click("以后不再问"); err != nil {
-		t.Fatalf("错误恢复后点击「以后不再问」失败: %v", err)
+		t.Fatalf("点击「以后不再问」失败: %v", err)
 	}
 	tt.Frame()
 	if len(calls) != 2 || calls[1].method != rpcOfferNeverAsk {

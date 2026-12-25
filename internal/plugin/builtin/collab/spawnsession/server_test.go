@@ -78,6 +78,11 @@ func TestManifestValidationAndExternalIdentityPortability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseManifest failed for external identity: %v", err)
 	}
+	for _, capGrant := range parsed.Capabilities {
+		if capGrant.Name == pluginapi.CapSessionPeer {
+			t.Fatalf("manifest must not declare unused capability %q", pluginapi.CapSessionPeer)
+		}
+	}
 	if len(parsed.Tools) != 4 {
 		t.Fatalf("expected 4 tools, got %d", len(parsed.Tools))
 	}
@@ -220,10 +225,10 @@ func TestTopLevelHumanGuardTurnLimitExpirationAndSecurity(t *testing.T) {
 			case "sess-child":
 				raw, _ := json.Marshal(map[string]any{
 					"session": map[string]any{
-						"id":              "sess-child",
-						"parentSessionId": "sess-top",
-						"kind":            "subsession",
-						"isTopLevel":      false,
+						"id":         "sess-child",
+						"parentId":   "sess-top",
+						"kind":       "subsession",
+						"isTopLevel": false,
 					},
 				})
 				return pluginapi.CapabilityResult{Data: raw}, nil

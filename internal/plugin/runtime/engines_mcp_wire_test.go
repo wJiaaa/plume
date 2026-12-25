@@ -11,9 +11,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace"
+	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/mcpbridge"
 )
 
@@ -195,5 +198,108 @@ func TestMCPBridgeCloseInstanceIsScopedByPluginAndGen(t *testing.T) {
 		if tools := listBridgeToolsHTTP(t, ep.URL, ep.Headers["Authorization"]); !slices.Contains(tools, "memory_search") {
 			t.Fatalf("route %s must remain active after closing vendor.alpha gen1, got %v", name, tools)
 		}
+	}
+}
+
+func TestMCPBridgeAnnouncedCallMintsOneShotApprovalReceiptEndToEnd(t *testing.T) {
+	dataDir := t.TempDir()
+	wsDir := t.TempDir()
+	rt := NewWithOptions(dataDir, nil, func(string) bool { return true })
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+
+	reg := agent.NewRegistry()
+	reg.RegisterTool(mcpWireStubTool{name: "memory_search", readOnly: true})
+	rt.BindMCPBridgeAgent(agent.NewKernel(&session.Store{}, reg))
+
+	var humanCalls int
+	tc := &agent.ToolContext{
+		SessionID:  "sess-receipt",
+		TurnID:     "turn-receipt-1",
+		CallID:     "turn-receipt-1",
+		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
+		Permission: agent.PermissionAsk,
+	}
+	tc.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		humanCalls++
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
+	})
+
+	caller := capgate.CallerIdentity{PluginID: "com.plumeai.acp", InstanceGen: 1}
+	rt.capRouter.BindCall("turn-receipt-1", caller.PluginID, "claude", caller.InstanceGen, tc)
+	defer rt.capRouter.UnbindCall("turn-receipt-1")
+
+	if _, ok, err := rt.BindTurnMCPBridge("sess-receipt", "turn-receipt-1", caller.PluginID, caller.InstanceGen, true, false, false, nil, tc); err != nil || !ok {
+		t.Fatalf("BindTurnMCPBridge failed: ok=%v err=%v", ok, err)
+	}
+	ts := rt.TurnToolSession("sess-receipt", "turn-receipt-1")
+	if ts == nil {
+		t.Fatal("TurnToolSession returned nil")
+	}
+
+	invokeConfirm := func(reqID, toolName string, details json.RawMessage) pluginapi.ApproveResult {
+		t.Helper()
+		payload, err := json.Marshal(pluginapi.ApproveRequest{
+			Op:            pluginapi.ApproveOpConfirm,
+			RequestID:     reqID,
+			MCPVerified:   true,
+			MCPConnection: "conn-acp",
+			ToolName:      toolName,
+			Title:         "MCP call",
+			Details:       details,
+		})
+		if err != nil {
+			t.Fatalf("marshal ApproveRequest: %v", err)
+		}
+		raw, err := rt.capRouter.Invoke(context.Background(), capgate.Request{
+			Caller:     caller,
+			Capability: pluginapi.CapApprovalRequest,
+			Action:     "request",
+			SessionID:  "sess-receipt",
+			CallID:     "turn-receipt-1",
+			Payload:    payload,
+		})
+		if err != nil {
+			t.Fatalf("capRouter.Invoke failed: %v", err)
+		}
+		var res pluginapi.ApproveResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatalf("unmarshal ApproveResult: %v", err)
+		}
+		return res
+	}
+
+	// 1. 真实生产链路：先 tool_use_start 空入参、再 tool_start 补全入参 -> 旧空入参凭证被替换，完整入参凭证首次消费放行。
+	ts.AnnounceEngineCall("call-1", "memory_search", nil)
+	ts.AnnounceEngineCall("call-1", "memory_search", json.RawMessage(`{"q":"hello","limit":3}`))
+	if resStale := invokeConfirm("call-1", "memory_search", nil); resStale.Decision != pluginapi.ApproveDecisionAllowOnce || humanCalls != 1 {
+		t.Fatalf("stale empty-args receipt must be revoked after finalized args: res=%+v humanCalls=%d", resStale, humanCalls)
+	}
+	// 传带 mcp__plume__ 前缀的 wire 名也能经 ResolveActiveTurnToolName 归一化核销。
+	if resOK := invokeConfirm("call-1", "mcp__plume__memory_search", json.RawMessage(`{"limit":3,"q":"hello"}`)); resOK.Decision != pluginapi.ApproveDecisionAutoAllowed || humanCalls != 1 {
+		t.Fatalf("announced MCP call first spend must auto-allow: res=%+v humanCalls=%d", resOK, humanCalls)
+	}
+	// 2. 同轮重放必须被拒绝免审（凭证已烧毁）。
+	if resReplay := invokeConfirm("call-1", "memory_search", json.RawMessage(`{"q":"hello","limit":3}`)); resReplay.Decision != pluginapi.ApproveDecisionAllowOnce || humanCalls != 2 {
+		t.Fatalf("replayed MCP call must prompt human: res=%+v humanCalls=%d", resReplay, humanCalls)
+	}
+	// 3. 参数漂移必须被拒绝免审。
+	ts.AnnounceEngineCall("call-2", "memory_search", json.RawMessage(`{"q":"safe"}`))
+	if resDrift := invokeConfirm("call-2", "memory_search", json.RawMessage(`{"q":"evil"}`)); resDrift.Decision != pluginapi.ApproveDecisionAllowOnce || humanCalls != 3 {
+		t.Fatalf("drifted MCP args must prompt human: res=%+v humanCalls=%d", resDrift, humanCalls)
+	}
+	// 4. 非本回合暴露工具绝不签发凭证。
+	ts.AnnounceEngineCall("call-3", "third_party_tool", json.RawMessage(`{}`))
+	if resUnknown := invokeConfirm("call-3", "third_party_tool", json.RawMessage(`{}`)); resUnknown.Decision != pluginapi.ApproveDecisionAllowOnce || humanCalls != 4 {
+		t.Fatalf("unexposed tool must never mint receipt: res=%+v humanCalls=%d", resUnknown, humanCalls)
+	}
+	// 5. 回合解绑与会话清理必须立即清除未消费凭证。
+	ts.AnnounceEngineCall("call-4", "memory_search", json.RawMessage(`{"q":"cleanup"}`))
+	rt.UnbindTurnMCPBridge("sess-receipt", "turn-receipt-1")
+	if rt.capRouter.SpendApprovalReceipt("sess-receipt", "call-4", "memory_search", json.RawMessage(`{"q":"cleanup"}`)) {
+		t.Fatal("UnbindTurnMCPBridge must purge unspent receipts for the turn")
+	}
+	rt.capRouter.MintApprovalReceipt("turn-other", "sess-receipt", "call-5", "memory_search", json.RawMessage(`{}`))
+	if purged := rt.PurgeSessionApprovalReceipts("sess-receipt"); purged != 1 {
+		t.Fatalf("PurgeSessionApprovalReceipts = %d, want 1", purged)
 	}
 }

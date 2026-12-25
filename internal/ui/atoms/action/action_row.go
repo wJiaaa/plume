@@ -43,7 +43,7 @@ func ActionRow(spec ActionRowSpec) ui.Element {
 	if gap <= 0 {
 		gap = ActionRowReplyGap
 	}
-	attrs := []s.Attr{s.Height(ActionRowHeight), s.Gap(gap)}
+	attrs := []s.Attr{s.Height(ActionRowHeight), s.Gap(gap), s.MaxWidth(s.Percent(100)), s.MinWidth(0)}
 	if spec.OffsetX != 0 {
 		attrs = append(attrs, s.Margin(0, 0, 0, spec.OffsetX))
 	}

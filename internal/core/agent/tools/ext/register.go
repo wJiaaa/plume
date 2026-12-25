@@ -19,7 +19,7 @@ import (
 )
 
 // RegisterTools 向 agent.Registry 注册全部 Phase 6 扩展工具：
-// skill、web_search、web_fetch、mcp_search、mcp_call、learn，
+// skill、web_search、web_fetch、tool_search、tool_call、learn，
 // 并自动将当前已就绪的 MCP 工具注册为直曝工具包装器。
 func RegisterTools(reg *agent.Registry, bundle *Bundle) {
 	if reg == nil || bundle == nil {
@@ -237,11 +237,11 @@ func ResolveDynamicTools(bundle *Bundle, sessionID, cwd string) DynamicToolPlan 
 			plan.DirectMCPTools = append(plan.DirectMCPTools, WrapMCPTool(bundle, entry))
 		}
 		if !exposed.Deferred {
-			// 非按需模式（或尚无 MCP 工具）时不向模型暴露 mcp_search / mcp_call 代理工具。
+			// 非按需模式（或尚无 MCP 工具）时不向模型暴露 tool_search / tool_call 代理工具。
 			plan.HiddenToolNames[mcp.MCPToolSearch] = true
 			plan.HiddenToolNames[mcp.MCPToolCall] = true
 		} else {
-			// 按需模式下隐藏非常驻直曝工具，仅保留常驻工具与 mcp_search/mcp_call。
+			// 按需模式下隐藏非常驻直曝工具，仅保留常驻工具与 tool_search/tool_call。
 			for _, hidden := range exposed.HiddenTools {
 				plan.HiddenToolNames[hidden.Name] = true
 			}
@@ -252,6 +252,87 @@ func ResolveDynamicTools(bundle *Bundle, sessionID, cwd string) DynamicToolPlan 
 	}
 
 	return plan
+}
+
+// FilterVisibleTurnTools 仅执行可见性过滤与幽灵 MCP 工具清理（隐藏未启用的 skill/learn 与过期 mcp__），
+// 将全部活跃 MCP 工具连同 Pinned 元数据原样交给 agent.PlanToolPool 单轨决定直曝或延迟，消除双轨延迟切分。
+func FilterVisibleTurnTools(
+	baseDefs []llm.ToolDefinition,
+	baseMetas []prompt.ToolMeta,
+	bundle *Bundle,
+	sessionID string,
+	cwd string,
+) ([]llm.ToolDefinition, []prompt.ToolMeta) {
+	if bundle == nil {
+		return baseDefs, baseMetas
+	}
+	isolated := sessionID != "" && bundle.IsSessionIsolated != nil && bundle.IsSessionIsolated(sessionID)
+	hidden := map[string]bool{
+		agent.ProxyToolSearch: true,
+		agent.ProxyToolCall:   true,
+	}
+	if isolated || !ShouldExposeSkillTool(bundle, cwd) {
+		hidden[skills.ToolName] = true
+	}
+	if isolated || !ShouldExposeLearnTool(bundle, cwd) {
+		hidden[memory.LearnToolName] = true
+	}
+
+	var activeMCP []agent.Tool
+	activeMCPNames := map[string]bool{}
+	if bundle.MCP != nil {
+		for _, entry := range bundle.MCP.Tools() {
+			activeMCP = append(activeMCP, WrapMCPTool(bundle, entry))
+			activeMCPNames[entry.Name] = true
+		}
+	}
+
+	metaByName := make(map[string]prompt.ToolMeta, len(baseMetas)+len(activeMCP))
+	for _, m := range baseMetas {
+		if m.Name != "" {
+			metaByName[m.Name] = m
+		}
+	}
+
+	defs := make([]llm.ToolDefinition, 0, len(baseDefs)+len(activeMCP))
+	seen := make(map[string]bool, len(baseDefs)+len(activeMCP))
+	for _, d := range baseDefs {
+		if strings.HasPrefix(d.Name, "mcp__") {
+			// MCP 工具统一从活跃连接池补入最新定义与 Pinned 标记，避免陈旧注册表项或过期 Pinned 状态泄漏。
+			if !activeMCPNames[d.Name] {
+				continue
+			}
+			continue
+		}
+		if hidden[d.Name] || seen[d.Name] {
+			continue
+		}
+		seen[d.Name] = true
+		defs = append(defs, d)
+		if _, ok := metaByName[d.Name]; !ok {
+			metaByName[d.Name] = prompt.ToolMeta{Name: d.Name}
+		}
+	}
+	for _, t := range activeMCP {
+		def := t.Definition()
+		if seen[def.Name] {
+			continue
+		}
+		seen[def.Name] = true
+		defs = append(defs, def)
+		if mp, ok := t.(agent.ToolMetadataProvider); ok {
+			metaByName[def.Name] = mp.Meta()
+		} else {
+			metaByName[def.Name] = prompt.ToolMeta{Name: def.Name, Plugin: PluginMCP, Category: "mcp"}
+		}
+	}
+
+	sortedDefs := prompt.SortTools(defs, metaByName)
+	sortedMetas := make([]prompt.ToolMeta, 0, len(sortedDefs))
+	for _, d := range sortedDefs {
+		sortedMetas = append(sortedMetas, metaByName[d.Name])
+	}
+	return sortedDefs, sortedMetas
 }
 
 // FilterTurnTools 基于 Registry 导出的基础工具定义与元数据，应用条件隐藏与 MCP 按需/直曝动态装配，
@@ -294,7 +375,7 @@ func FilterTurnTools(
 		}
 	}
 
-	// 补齐按需代理定义（即使外层未静态注册 mcp_search/mcp_call 也能确保完整暴露）。
+	// 补齐按需代理定义（即使外层未静态注册 tool_search/tool_call 也能确保完整暴露）。
 	if plan.MCPExposed.Deferred {
 		for _, proxy := range plan.MCPExposed.ProxyDefinitions {
 			if seen[proxy.Name] {

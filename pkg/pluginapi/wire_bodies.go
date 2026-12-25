@@ -553,8 +553,8 @@ const (
 // ValidApproveDecisionKind 判断 decision 是否为协议声明的合法审批裁决枚举。
 func ValidApproveDecisionKind(decision ApproveDecisionKind) bool {
 	switch decision {
-	case ApproveDecisionAutoAllowed, ApproveDecisionAllowOnce, ApproveDecisionAlwaysAllow,
-		ApproveDecisionDenied, ApproveDecisionPolicyDeny:
+	case ApproveDecisionAutoAllowed, ApproveDecisionAllowOnce,
+		ApproveDecisionAlwaysAllow, ApproveDecisionDenied, ApproveDecisionPolicyDeny:
 		return true
 	default:
 		return false
@@ -562,6 +562,8 @@ func ValidApproveDecisionKind(decision ApproveDecisionKind) bool {
 }
 
 // ApproveRequest 描述经宿主统一审批能力（approval.request）发起的结构化权限裁决或显式人工确认请求。
+// 当外部执行引擎对宿主回环 MCP 工具发起 MCPVerified 预审去重时，须满足：
+// Op == ApproveOpConfirm、RequestID 为对应流式事件的 ToolCallID、ToolName 为规范或带服务前缀的工具名，且 Details 填入工具原始 JSON 入参。
 type ApproveRequest struct {
 	Op             ApproveOpKind      `json:"op"`
 	Enforcement    ApproveEnforcement `json:"enforcement,omitempty"`
@@ -604,8 +606,10 @@ func ValidateApproveRequest(req ApproveRequest) error {
 
 // ApproveResult 是宿主统一审批通道返回的唯一权威裁决结果。
 type ApproveResult struct {
-	Decision ApproveDecisionKind `json:"decision"`
-	Reason   string              `json:"reason,omitempty"`
+	Decision  ApproveDecisionKind `json:"decision"`
+	Reason    string              `json:"reason,omitempty"`
+	Feedback  string              `json:"feedback,omitempty"`
+	Interrupt bool                `json:"interrupt,omitempty"`
 }
 
 // IsApproved 报告本次审批裁决是否允许继续执行（auto_allowed / allow_once / always_allow）。

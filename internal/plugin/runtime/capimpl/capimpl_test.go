@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/storage/vault"
@@ -99,6 +100,20 @@ func runWithAgentToolContext(
 	fn func(ctx context.Context, tc *agent.ToolContext),
 ) {
 	t.Helper()
+	runWithAgentToolContextAttendance(t, scope, perm, approval.AttendanceInteractive, readOnly, approver, humanReq, fn)
+}
+
+func runWithAgentToolContextAttendance(
+	t *testing.T,
+	scope workspace.Scope,
+	perm agent.PermissionMode,
+	attendance approval.Attendance,
+	readOnly bool,
+	approver agent.Approver,
+	humanReq workflow.HumanRequester,
+	fn func(ctx context.Context, tc *agent.ToolContext),
+) {
+	t.Helper()
 	ctx := context.Background()
 	dbDir := t.TempDir()
 	store, err := session.Open(ctx, filepath.Join(dbDir, "sessions.db"))
@@ -137,6 +152,7 @@ func runWithAgentToolContext(
 		Text:           "run probe",
 		Scope:          scope,
 		Permission:     perm,
+		Attendance:     attendance,
 		Approver:       approver,
 		HumanRequester: humanReq,
 		Prompt:         agent.PromptConfig{ReadOnly: readOnly},
@@ -504,85 +520,58 @@ func TestHumanRequestActionURLAndLabelValidation(t *testing.T) {
 		CallID:    "call-human",
 		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 			seenReqs = append(seenReqs, req)
-			return workflow.HumanResponse{Payload: mustRaw(t, map[string]any{"answer": "done"})}, nil
+			return workflow.HumanResponse{Payload: mustRaw(t, workflow.AskUserReply{
+				Outcome: workflow.AskOutcomeAnswered,
+				Answers: []workflow.AskAnswer{{QuestionID: "q1", Selected: []int{0}}},
+			})}, nil
 		},
 	}
 	r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 	defer r.UnbindCall(tc.CallID)
 
-	// 1. 顶层合法 actionUrl + actionLabel 与字符串选项一起规范化写入 AskUserPayload JSON。
+	// 1. 顶层合法 actionUrl + actionLabel 与单轨 questions 一起规范化写入 workflow.AskUserInput JSON。
 	raw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
 		Payload: mustRaw(t, map[string]any{
-			"question":    "Complete browser sign-in",
-			"options":     []string{"Completed", "Cancel"},
+			"questions": []map[string]any{{
+				"question": "Complete browser sign-in",
+				"options":  []map[string]any{{"label": "Completed"}, {"label": "Cancel"}},
+			}},
 			"actionUrl":   "https://auth.example.com/device?code=ABCD",
 			"actionLabel": "Open verification page",
 		}),
 	})
-	if err != nil || !strings.Contains(string(raw), `"answered":true`) {
+	var resOK pluginapi.AskHumanResult
+	if err != nil || json.Unmarshal(raw, &resOK) != nil || resOK.Outcome != pluginapi.AskHumanOutcomeAnswered {
 		t.Fatalf("human.request valid action failed: %s err=%v", raw, err)
 	}
 	if len(seenReqs) != 1 {
 		t.Fatalf("expected 1 human request, got %d", len(seenReqs))
 	}
-	var gotPayload struct {
-		Question    string `json:"question"`
-		ActionURL   string `json:"actionUrl"`
-		ActionLabel string `json:"actionLabel"`
-		Options     []struct {
-			Label string `json:"label"`
-		} `json:"options"`
-	}
+	var gotPayload workflow.AskUserInput
 	if err := json.Unmarshal(seenReqs[0].Payload, &gotPayload); err != nil {
 		t.Fatalf("unmarshal forwarded payload: %v raw=%s", err, seenReqs[0].Payload)
 	}
-	if gotPayload.Question != "Complete browser sign-in" ||
-		gotPayload.ActionURL != "https://auth.example.com/device?code=ABCD" ||
-		gotPayload.ActionLabel != "Open verification page" ||
-		len(gotPayload.Options) != 2 || gotPayload.Options[0].Label != "Completed" {
-		t.Fatalf("unexpected forwarded AskUserPayload: %+v", gotPayload)
+	if len(gotPayload.Questions) != 1 || gotPayload.Questions[0].Question != "Complete browser sign-in" ||
+		gotPayload.Action == nil || gotPayload.Action.URL != "https://auth.example.com/device?code=ABCD" ||
+		gotPayload.Action.Label != "Open verification page" ||
+		len(gotPayload.Questions[0].Options) != 2 || gotPayload.Questions[0].Options[0].Label != "Completed" {
+		t.Fatalf("unexpected forwarded AskUserInput: %+v", gotPayload)
 	}
 
-	// 2. 顶层 actionUrl/actionLabel 写入嵌套 payload 对象。
-	if _, err := r.Invoke(ctx, capgate.Request{
-		Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
-		Payload: mustRaw(t, map[string]any{
-			"question":    "Verify account",
-			"actionUrl":   "https://example.com/verify",
-			"actionLabel": "Verify",
-			"payload": map[string]any{
-				"question":      "Verify account",
-				"selectionMode": "single",
-				"options":       []map[string]any{{"label": "Done"}},
-			},
-		}),
-	}); err != nil {
-		t.Fatalf("human.request nested payload merge failed: %v", err)
-	}
-	var merged struct {
-		SelectionMode string `json:"selectionMode"`
-		ActionURL     string `json:"actionUrl"`
-		ActionLabel   string `json:"actionLabel"`
-	}
-	if err := json.Unmarshal(seenReqs[1].Payload, &merged); err != nil ||
-		merged.SelectionMode != "single" || merged.ActionURL != "https://example.com/verify" || merged.ActionLabel != "Verify" {
-		t.Fatalf("unexpected merged payload: %+v raw=%s err=%v", merged, seenReqs[1].Payload, err)
-	}
-
-	// 3. 顶层或嵌套非法 actionUrl / actionLabel 必须在进入 HumanRequester 前拒绝。
+	// 2. 非法 actionUrl / actionLabel、旧顶层 question/options 与单选项 choice 均须在进入 HumanRequester 前拒绝。
 	beforeBad := len(seenReqs)
+	oneQ := []map[string]any{{"kind": "text", "question": "q"}}
 	badPayloads := []map[string]any{
-		{"question": "q", "actionUrl": "http://example.com/auth"},
-		{"question": "q", "actionUrl": "https://user:pass@example.com/auth"},
-		{"question": "q", "actionUrl": "https:///no-host"},
-		{"question": "q", "actionUrl": "https://example.com/a\r\nb"},
-		{"question": "q", "actionUrl": "https://example.com/" + strings.Repeat("a", 2040)},
-		{"question": "q", "actionLabel": strings.Repeat("x", 81)},
-		{"question": "q", "actionLabel": "bad\nlabel"},
-		{"question": "q", "payload": map[string]any{"question": "q", "actionUrl": "javascript:alert(1)"}},
-		{"question": "q", "payload": map[string]any{"question": "q", "actionUrl": 123}},
-		{"question": "q", "payload": map[string]any{"question": "q", "actionLabel": strings.Repeat("y", 81)}},
+		{"questions": oneQ, "actionUrl": "http://example.com/auth"},
+		{"questions": oneQ, "actionUrl": "https://user:pass@example.com/auth"},
+		{"questions": oneQ, "actionUrl": "https:///no-host"},
+		{"questions": oneQ, "actionUrl": "https://example.com/a\r\nb"},
+		{"questions": oneQ, "actionUrl": "https://example.com/" + strings.Repeat("a", 2040)},
+		{"questions": oneQ, "actionLabel": strings.Repeat("x", 81)},
+		{"questions": oneQ, "actionLabel": "bad\nlabel"},
+		{"question": "legacy top-level question"},
+		{"questions": []map[string]any{{"question": "single choice", "options": []map[string]any{{"label": "OnlyOne"}}}}},
 	}
 	for i, bp := range badPayloads {
 		_, err := r.Invoke(ctx, capgate.Request{

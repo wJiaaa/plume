@@ -191,13 +191,14 @@ func TestCreateRejectsBadInputAndMissingHome(t *testing.T) {
 	fake := &fakeSessions{}
 	h := newHarness(t, t.TempDir(), fake)
 	for name, args := range map[string]map[string]any{
-		"缺名字":  {"avatar": "fox", "model": "opus"},
-		"空名字":  {"name": "  ", "avatar": "fox", "model": "opus"},
-		"坏头像":  {"name": "a", "avatar": "../x", "model": "opus"},
-		"坏权限":  {"name": "a", "avatar": "fox", "model": "opus", "permission": "full"},
-		"名字过长": {"name": strings.Repeat("长", maxNameRunes+1), "avatar": "fox", "model": "opus"},
-		"缺模型":  {"name": "a", "avatar": "fox"},
-		"空模型":  {"name": "a", "avatar": "fox", "model": "  "},
+		"缺名字":     {"avatar": "fox", "model": "opus"},
+		"空名字":     {"name": "  ", "avatar": "fox", "model": "opus"},
+		"坏头像":     {"name": "a", "avatar": "../x", "model": "opus"},
+		"坏权限":     {"name": "a", "avatar": "fox", "model": "opus", "permission": "full"},
+		"禁bypass": {"name": "a", "avatar": "fox", "model": "opus", "permission": "bypass"},
+		"名字过长":    {"name": strings.Repeat("长", maxNameRunes+1), "avatar": "fox", "model": "opus"},
+		"缺模型":     {"name": "a", "avatar": "fox"},
+		"空模型":     {"name": "a", "avatar": "fox", "model": "  "},
 	} {
 		if err := callRPC(t, h, "s1", RPCCreate, args, nil); errCode(err) != pluginapi.CodeInvalidArgument {
 			t.Fatalf("%s 应返回参数错误，got=%v", name, err)

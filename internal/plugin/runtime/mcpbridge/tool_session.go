@@ -50,6 +50,7 @@ type ToolSession struct {
 	announced       []*announcedEngineCall
 	execs           []*HostToolExec
 	onOutputDelta   func(callID, chunk string)
+	onCallAnnounced func(callID, canonicalTool string, input json.RawMessage)
 }
 
 // NewToolSession 使用本回合 MCP 服务名与初始可见工具定义构造回合工具会话。
@@ -129,6 +130,16 @@ func (s *ToolSession) SetOutputDeltaHandler(fn func(callID, chunk string)) {
 	}
 	s.mu.Lock()
 	s.onOutputDelta = fn
+	s.mu.Unlock()
+}
+
+// SetCallAnnouncedHandler 注入外部引擎宣告宿主 MCP 工具调用后的回调，用于签发一次性审批核销凭证。
+func (s *ToolSession) SetCallAnnouncedHandler(fn func(callID, canonicalTool string, input json.RawMessage)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onCallAnnounced = fn
 	s.mu.Unlock()
 }
 
@@ -226,7 +237,8 @@ func isToolNameDelimiter(r rune) bool {
 }
 
 // AnnounceEngineCall 在外部引擎上报 tool_use_start/tool_start 时登记在途 Plume MCP 调用，
-// 供随后的 mcpbridge 执行直接认领同一 CallID，或在 HTTP 抢跑时提前建立双向关联。
+// 供随后的 mcpbridge 执行直接认领同一 CallID，或在 HTTP 抢跑时提前建立双向关联；
+// 仅对本回合实际暴露在 canonicalToWire 中的宿主工具触发 onCallAnnounced，防止伪造非宿主工具签发免审凭证。
 func (s *ToolSession) AnnounceEngineCall(engineCallID, canonicalName string, input json.RawMessage) {
 	if s == nil {
 		return
@@ -238,33 +250,54 @@ func (s *ToolSession) AnnounceEngineCall(engineCallID, canonicalName string, inp
 	}
 	normIn := canonicalizeToolInputJSON(input)
 
+	var (
+		notifyFn     func(callID, canonicalTool string, input json.RawMessage)
+		shouldNotify bool
+	)
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	_, knownTool := s.canonicalToWire[canon]
+	notifyFn = s.onCallAnnounced
 
+	foundExisting := false
 	for _, existing := range s.announced {
 		if existing.engineCallID == cid {
+			foundExisting = true
+			prevNorm := existing.normInput
 			existing.canonical = canon
 			if normIn != "" {
 				existing.normInput = normIn
 			}
 			s.tryLinkUnboundExecLocked(cid, canon, existing.normInput)
-			return
+			if knownTool && normIn != "" && normIn != prevNorm {
+				shouldNotify = true
+			}
+			break
 		}
 	}
-	if s.tryLinkUnboundExecLocked(cid, canon, normIn) {
-		s.announced = append(s.announced, &announcedEngineCall{
-			engineCallID: cid,
-			canonical:    canon,
-			normInput:    normIn,
-			adopted:      true,
-		})
-		return
+	if !foundExisting {
+		if knownTool {
+			shouldNotify = true
+		}
+		if s.tryLinkUnboundExecLocked(cid, canon, normIn) {
+			s.announced = append(s.announced, &announcedEngineCall{
+				engineCallID: cid,
+				canonical:    canon,
+				normInput:    normIn,
+				adopted:      true,
+			})
+		} else {
+			s.announced = append(s.announced, &announcedEngineCall{
+				engineCallID: cid,
+				canonical:    canon,
+				normInput:    normIn,
+			})
+		}
 	}
-	s.announced = append(s.announced, &announcedEngineCall{
-		engineCallID: cid,
-		canonical:    canon,
-		normInput:    normIn,
-	})
+	s.mu.Unlock()
+
+	if shouldNotify && notifyFn != nil {
+		notifyFn(cid, canon, bytes.Clone(input))
+	}
 }
 
 func (s *ToolSession) tryLinkUnboundExecLocked(engineCallID, canonicalName, normIn string) bool {

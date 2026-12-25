@@ -215,7 +215,7 @@
           "items": { "$ref": "#/$defs/toolRef" }
         },
         "readOnly": { "type": "boolean" },
-        "permissionCeiling": { "enum": ["ask", "auto", "full"] },
+        "permissionCeiling": { "enum": ["ask", "auto", "bypass"] },
         "memoryAccess": { "enum": ["none", "read", "readwrite"] },
         "interactions": {
           "type": "array",
@@ -259,6 +259,7 @@
         "readOnly": { "type": "boolean" },
         "topLevelOnly": { "type": "boolean" },
         "dangerous": { "type": "boolean" },
+        "defer": { "type": "boolean" },
         "sessionScope": { "enum": ["", "plugin_owned"] },
         "inputSchema": { "type": "object" },
         "timeoutMs": { "type": "integer", "minimum": 50, "maximum": 1800000 }
@@ -348,6 +349,7 @@
         "contextEstimate": { "type": "boolean" },
         "idleCompaction": { "type": "boolean" },
         "sessionLock": { "type": "boolean" },
+        "livePermissionSwitch": { "type": "boolean" },
         "approvalGranularity": { "enum": ["step", "turn_only", "readonly_only"] }
       }
     },

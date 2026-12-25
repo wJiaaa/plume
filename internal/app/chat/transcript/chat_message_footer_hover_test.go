@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -233,4 +235,173 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 		}
 		assertCleanReactiveExt(t, tt)
 	})
+}
+
+func TestReplyFooterInlineMetaAndCleanCopyTooltip(t *testing.T) {
+	cr := 0.3
+	cw := 3.75
+	view := &state.SessionView{Id: "sess-meta-inline"}
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-meta-inline",
+		Views:     map[string]*state.SessionView{"sess-meta-inline": view},
+		Sessions:  []session.Summary{{ID: "sess-meta-inline"}},
+		Providers: []llm.ProviderConfig{
+			{
+				ID: "anthropic",
+				Models: []llm.ProviderModel{
+					{
+						ModelID: "claude-sonnet-4-6",
+						Pricing: &llm.ModelPricing{Input: 3.0, Output: 15.0, CacheRead: &cr, CacheWrite: &cw},
+					},
+				},
+			},
+		},
+		RT: &state.Runtime{},
+	}
+	a.Prefs.ReduceMotion = "off"
+	a.EnsurePanes()
+	a.Composer.Panes.Primary.SessionID = "sess-meta-inline"
+
+	host := &chattranscript.Host{
+		RetryLastTurnFor: func(string) {},
+	}
+	p := kit.PlumePalette(false, theme.AccentBlue, 0.5)
+	reduced := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		if len(view.Messages) == 0 {
+			base := ui.Current().Now().Add(-7 * 24 * time.Hour)
+			view.Messages = []*state.ChatMessage{
+				{Id: 1, Seq: 0, Mine: true, Text: "请总结这批日志", Done: true, CreatedAt: base.Add(-10 * time.Second)},
+				{
+					Id: 2, Seq: 1, Done: true,
+					ProviderID: "anthropic", ModelID: "claude-sonnet-4-6",
+					CreatedAt: base, StartedAt: base, FirstWordAt: base.Add(1 * time.Second), FinishedAt: base.Add(6 * time.Second),
+					Usage: &llm.Usage{Input: 1_000, Output: 500, CacheRead: 200_000, CacheWrite: 1_000, Total: 202_500}, OutputTokens: 500,
+				},
+				{
+					Id: 3, Seq: 2, Done: true, Text: "已完成日志分析与归因。",
+					ProviderID: "anthropic", ModelID: "claude-sonnet-4-6",
+					CreatedAt: base.Add(14 * time.Second), StartedAt: base.Add(8 * time.Second), FirstWordAt: base.Add(9 * time.Second), FinishedAt: base.Add(14 * time.Second),
+					Usage: &llm.Usage{Input: 1_000, Output: 570, CacheRead: 231_730, Total: 233_300}, OutputTokens: 570,
+				},
+			}
+		}
+		theme.Bind(theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: false, Accent: theme.AccentBlue, Contrast: 0.5, Reduced: reduced.Get()}
+		}))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			chattranscript.BuildTranscript(a, host, view)
+		})
+	}, 900, 720)
+	tt.SetLocale("zh-Hans")
+	t.Cleanup(tt.Close)
+	for range 6 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+
+	rectInk := func(r ui.Rect) int {
+		img := tt.Image()
+		n := 0
+		for y := int(r.Y) + 1; y < int(r.Y+r.H)-1; y++ {
+			for x := int(r.X) + 1; x < int(r.X+r.W)-1; x++ {
+				px := img.RGBAAt(x, y)
+				n += max(absDelta(px.R, p.Shell.R), absDelta(px.G, p.Shell.G), absDelta(px.B, p.Shell.B))
+			}
+		}
+		return n
+	}
+
+	mZh := locales.In("zh-Hans")
+	bodyRect, ok := tt.Find("已完成日志分析与归因。")
+	if !ok {
+		t.Fatalf("找不到回复正文，texts=%q", tt.Texts())
+	}
+	const wantMetaZh = "435.8K · 缓存 99.3% · 107.0 tok/s · ≈$0.16"
+	metaRect, ok := tt.Find(wantMetaZh)
+	if !ok {
+		t.Fatalf("底栏应内联挂载统计摘要 %q，texts=%q", wantMetaZh, tt.Texts())
+	}
+	ageRect, ok := tt.Find("7 天前")
+	if !ok {
+		t.Fatalf("底栏应内联挂载相对时间「7 天前」，texts=%q", tt.Texts())
+	}
+	retryInfo, ok := tt.AccessByRole(ui.RoleButton, mZh.RetryConfirmButton())
+	if !ok {
+		t.Fatalf("找不到重试按钮")
+	}
+	var copyRect ui.Rect
+	for _, acc := range tt.AccessAll() {
+		if acc.Role == ui.RoleButton && acc.Name == mZh.CommonCopy() && acc.Bounds.Y > bodyRect.Y {
+			copyRect = acc.Bounds
+			break
+		}
+	}
+	if copyRect.W == 0 {
+		t.Fatal("找不到回复操作栏复制按钮")
+	}
+	if !(retryInfo.Bounds.X+retryInfo.Bounds.W < ageRect.X && ageRect.X+ageRect.W < metaRect.X) {
+		t.Fatalf("内联时间与指标应排在按钮右侧：retry=%+v age=%+v meta=%+v", retryInfo.Bounds, ageRect, metaRect)
+	}
+
+	// 1. 未悬停时统计摘要随操作行一起隐藏（零常驻视觉噪点）。
+	if ink := rectInk(metaRect); ink != 0 {
+		t.Fatalf("未悬停时内联统计应隐藏，ink=%d", ink)
+	}
+
+	// 2. 悬停正文后操作按钮与内联统计一同淡入可见。
+	tt.MoveTo(bodyRect.Center())
+	for range 14 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+	}
+	if rectInk(copyRect) == 0 || rectInk(ageRect) == 0 || rectInk(metaRect) == 0 {
+		t.Fatalf("悬停回复后操作按钮与内联时间/统计均应可见：copy=%d age=%d meta=%d", rectInk(copyRect), rectInk(ageRect), rectInk(metaRect))
+	}
+
+	// 3. 悬停复制按钮：提示仅包含纯「复制这条消息」，绝不再夹杂耗时或 tok/s 明细。
+	tt.MoveTo(copyRect.Center())
+	for range 8 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	if !tt.HasExactText(mZh.ChatCopyMessageTooltip()) {
+		t.Fatalf("悬停复制按钮应展示纯「%s」提示，texts=%q", mZh.ChatCopyMessageTooltip(), tt.Texts())
+	}
+	for _, txt := range tt.Texts() {
+		if strings.Contains(txt, mZh.ChatCopyMessageTooltip()) && (strings.Contains(txt, "tok/s") || strings.Contains(txt, "这一轮")) {
+			t.Fatalf("复制按钮提示不应再混入轮次统计：%q", txt)
+		}
+	}
+
+	// 4. 悬停右侧统计摘要：弹出完整多行明细（耗时/请求数、纯出字与 Token 拆分）。
+	tt.MoveTo(metaRect.Center())
+	for range 8 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	joined := strings.Join(tt.Texts(), "\n")
+	if !strings.Contains(joined, "这一轮 14.0s，模型应答 12.0s，2 次请求") || !strings.Contains(joined, "缓存读取 431.7K") {
+		t.Fatalf("悬停统计摘要应弹出完整轮次明细，texts=%q", tt.Texts())
+	}
+
+	// 5. 运行期切至英文：零重建热更新为 7d ago 与 Cache 99.3%。
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText("7d ago") || !tt.HasText("435.8K · Cache 99.3% · 107.0 tok/s · ≈$0.16") {
+		t.Fatalf("切英文后底栏时间与指标应零重建热更新，texts=%q", tt.Texts())
+	}
+
+	// 6. 缩窄视口至 300px：左侧操作按钮维持 30px 尺寸不被挤扁，元信息留在行内不越界。
+	tt.Resize(300, 720)
+	tt.Frame()
+	for _, acc := range tt.AccessAll() {
+		if acc.Role == ui.RoleButton && acc.Name == locales.In("en").CommonCopy() && acc.Bounds.Y > bodyRect.Y {
+			if acc.Bounds.W < 29.5 {
+				t.Fatalf("窄视口下复制按钮不应被压缩：bounds=%+v", acc.Bounds)
+			}
+		}
+	}
+	assertCleanReactiveExt(t, tt)
 }

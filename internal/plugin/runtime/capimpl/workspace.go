@@ -124,7 +124,7 @@ func (r *Router) handleWorkspaceFileReadLock(ctx context.Context, req capgate.Re
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
 		}
 		tcCopy := cloneToolContextForRequest(tc, req.CallID, "")
-		approved, aErr := tcCopy.Approve(ctx, agent.ApprovalRequest{
+		dec, aErr := tcCopy.Approve(ctx, agent.ApprovalRequest{
 			ToolName:     string(pluginapi.CapWorkspaceFileLock),
 			Title:        "确认读取受保护文件",
 			Summary:      workspace.DisplayPath(tc.Scope.CWD, target.abs),
@@ -137,7 +137,7 @@ func (r *Router) handleWorkspaceFileReadLock(ctx context.Context, req capgate.Re
 		if aErr != nil {
 			return nil, mapApproveError(ctx, aErr)
 		}
-		if !approved {
+		if !dec.Approved() {
 			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "read lock on protected path denied by user")
 		}
 	}

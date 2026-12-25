@@ -475,16 +475,17 @@ func TestPureHelpers(t *testing.T) {
 	if got := nextAvatar(testAvatarKeys, all); got != testAvatarKeys[1] {
 		t.Fatalf("全部用过后应按数量轮换，got=%q", got)
 	}
-	if permAllowed(permAuto, permAsk) || !permAllowed(permAsk, permAsk) || !permAllowed(permAuto, "full") || !permAllowed(permFollow, permAsk) {
+	if permAllowed(permAuto, permAsk) || !permAllowed(permAsk, permAsk) || !permAllowed(permAuto, permBypass) || !permAllowed(permFollow, permAsk) {
 		t.Fatal("权限只能收紧，不能比全局宽松")
 	}
 	if permValue(permIndex(permAsk)) != permAsk || permValue(9) != permFollow || permIndex("weird") != 0 {
 		t.Fatal("权限档位换算不对")
 	}
-	// 实际生效：跟随全局就是全局档（没设过按帮我批准），自己设了就取和全局里更严的。
+	// 实际生效：跟随全局就是全局档（没设过或旧值 "full" 均回落帮我批准），自己设了就取和全局里更严的。
 	for _, c := range []struct{ own, global, want string }{
-		{permFollow, permFull, permFull}, {permFollow, "", permAuto}, {permAuto, permFull, permAuto},
-		{permAuto, permAsk, permAsk}, {permAsk, permFull, permAsk}, {permAsk, permAuto, permAsk},
+		{permFollow, permBypass, permBypass}, {permFollow, "", permAuto}, {permFollow, "full", permAuto},
+		{permAuto, permBypass, permAuto}, {permAuto, permAsk, permAsk},
+		{permAsk, permBypass, permAsk}, {permAsk, permAuto, permAsk},
 	} {
 		if got := effectivePerm(c.own, c.global); got != c.want {
 			t.Fatalf("拍档 %q、全局 %q 时实际生效应是 %q，got=%q", c.own, c.global, c.want, got)

@@ -141,10 +141,9 @@ func (p *browserPlugin) handleOpenTool(ctx context.Context, run pluginsdk.ToolRu
 	}
 
 	approvedNow := p.isTargetApproved(sid, target)
-	fullAuto := isFullPermission(run.Call) && !target.isMetadata
 	askedOrigins := make(map[string]bool)
 
-	if !approvedNow && !fullAuto {
+	if !approvedNow {
 		askedOrigins[target.origin] = true
 		ok, errRes := p.requestTargetApproval(ctx, run, sid, target, "")
 		if !ok {
@@ -294,20 +293,20 @@ func (p *browserPlugin) handleActTool(ctx context.Context, run pluginsdk.ToolRun
 	actReq.AgentLabel = strings.TrimSpace(in.AgentLabel)
 
 	sid := strings.TrimSpace(run.Call.SessionID)
+	riskScan := scanBrowserActRisk(actReq)
 	if !isSingleRead {
 		if run.Call.ReadOnly {
-			msg := fmt.Sprintf("计划模式（只读）下禁止执行 browser_act(%s) 写交互或页面脚本。", firstAction)
+			actionLabel := firstNonEmpty(riskScan.highestAction, firstAction)
+			msg := fmt.Sprintf("计划模式（只读）下禁止执行 browser_act(%s) 写交互或页面脚本。", actionLabel)
 			p.recordShortCircuit(sid, msg)
-			return pluginapi.ToolResult{Content: msg, IsError: true, Summary: "计划只读模式已拒绝 " + firstAction}, nil
+			return pluginapi.ToolResult{Content: msg, IsError: true, Summary: "计划只读模式已拒绝 " + actionLabel}, nil
 		}
 		if reason, tripped := p.checkShortCircuit(sid); tripped {
-			return shortCircuitToolResult(ToolAct+":"+firstAction, reason), nil
+			return shortCircuitToolResult(ToolAct+":"+firstNonEmpty(riskScan.highestAction, firstAction), reason), nil
 		}
-		if evalScript, hasEval := extractEvalScript(actReq); hasEval {
-			ok, errRes := p.approveEvalIfNeeded(ctx, run, sid, actReq.TabID, evalScript)
-			if !ok {
-				return errRes, nil
-			}
+		// 批处理执行前必须扫描全量步骤并按批次最高风险统一审批，避免前序低风险步骤在被拒前先产生副作用。
+		if ok, errRes := p.approveActRiskIfNeeded(ctx, run, sid, actReq, riskScan); !ok {
+			return errRes, nil
 		}
 	}
 

@@ -310,6 +310,13 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		})
 	case "tool_use_delta":
 		tc.partial.WriteString(ev.Text)
+		// 因为外部 CLI 常在流式拼完参数后、发出 tool_start 前就触发 MCPVerified 预审回调，
+		// 所以一旦增量 JSON 对象闭合合法即提前向 ToolSession 刷新终态参数收据，消除先审后跑时序失配。
+		if tc.isPlumeMCP && acc.toolSession != nil && len(tc.input) == 0 {
+			if trimmed := strings.TrimSpace(tc.partial.String()); strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+				acc.toolSession.AnnounceEngineCall(id, tc.name, json.RawMessage(trimmed))
+			}
+		}
 		if ev.Text != "" {
 			return func() { callIf2(acc.cb.OnToolUseDelta, id, ev.Text) }
 		}
@@ -478,8 +485,13 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 	if pendingPost != nil {
 		pendingPost()
 	}
-	if savedSeq >= 0 {
-		callIf2(acc.cb.OnStepSaved, stepIdx, savedSeq)
+	if savedSeq >= 0 && acc.cb.OnStepSaved != nil {
+		var usageCopy *llm.Usage
+		if usage != nil {
+			u := *usage
+			usageCopy = &u
+		}
+		acc.cb.OnStepSaved(stepIdx, savedSeq, usageCopy)
 	}
 	if lastEst != nil && acc.store != nil && acc.sessionID != "" {
 		// 上下文估算落盘为辅助遥测，失败不覆盖本轮主结果。

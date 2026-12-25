@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -57,28 +58,6 @@ func TestAlwaysAllowStorePersistRevokeAndPermissions(t *testing.T) {
 	if len(reloaded.List()) != 0 {
 		t.Fatalf("清空后列表应为空：%v", reloaded.List())
 	}
-
-	// 验证不会绕过 PrefsWriter 覆写 preferences.json，且撤销后不会从旧 preferences.json 复活。
-	legacyDir := t.TempDir()
-	prefsBody := `{"theme":"dark","alwaysAllow":[{"subject":"read:/legacy"}]}`
-	if err := os.WriteFile(filepath.Join(legacyDir, prefsFileName), []byte(prefsBody), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	migrated := NewAlwaysAllowStore(legacyDir)
-	if !migrated.Has(AlwaysAllowGrant{Subject: "read:/legacy"}) {
-		t.Fatal("首次未建 always_allow.json 时应兼容迁移旧 preferences.json 授权")
-	}
-	if err := migrated.Revoke(AlwaysAllowGrant{Subject: "read:/legacy"}); err != nil {
-		t.Fatal(err)
-	}
-	afterRevoke := NewAlwaysAllowStore(legacyDir)
-	if afterRevoke.Has(AlwaysAllowGrant{Subject: "read:/legacy"}) {
-		t.Fatal("撤销后重新加载不得从旧 preferences.json 复活已撤销授权")
-	}
-	rawPrefs, err := os.ReadFile(filepath.Join(legacyDir, prefsFileName))
-	if err != nil || string(rawPrefs) != prefsBody {
-		t.Fatalf("AlwaysAllowStore 不得直接覆写 preferences.json：got=%q err=%v", string(rawPrefs), err)
-	}
 }
 
 func TestAlwaysAllowRespectsMustAskHumanAndConcurrentRace(t *testing.T) {
@@ -90,30 +69,30 @@ func TestAlwaysAllowRespectsMustAskHumanAndConcurrentRace(t *testing.T) {
 
 	asked := 0
 	tc := &ToolContext{
-		Permission:  PermissionAsk, // 只有「请求批准」出审批卡
+		Permission:  PermissionAsk,
 		alwaysStore: s,
 		approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
 			asked++
-			return DecisionDeny, nil
+			return ApprovalDecision{Verdict: VerdictDeny}, nil
 		},
 	}
 
-	// AllowAlways=false（如 MustAskHuman 敏感路径）即使名单里有同 subject 也绝不能自动放行。
-	ok, err := tc.Approve(context.Background(), ApprovalRequest{
+	// AllowAlways=false 即使名单里有同 subject 也绝不能自动放行。
+	dec, err := tc.Approve(context.Background(), ApprovalRequest{
 		Subject:     "read:/secret",
 		AllowAlways: false,
 	})
-	if err != nil || ok || asked != 1 {
-		t.Fatalf("AllowAlways=false 不应命中永久授权：ok=%v err=%v asked=%d", ok, err, asked)
+	if err != nil || dec.Approved() || asked != 1 {
+		t.Fatalf("AllowAlways=false 不应命中永久授权：dec=%+v err=%v asked=%d", dec, err, asked)
 	}
 
 	// AllowAlways=true 命中永久授权应直接放行，不触发 approver。
-	ok, err = tc.Approve(context.Background(), ApprovalRequest{
+	dec, err = tc.Approve(context.Background(), ApprovalRequest{
 		Subject:     "read:/secret",
 		AllowAlways: true,
 	})
-	if err != nil || !ok || asked != 1 {
-		t.Fatalf("AllowAlways=true 应命中永久授权直接放行：ok=%v err=%v asked=%d", ok, err, asked)
+	if err != nil || dec.Verdict != VerdictAllowAlways || dec.Source != SourceAlwaysGrant || asked != 1 {
+		t.Fatalf("AllowAlways=true 应命中永久授权直接放行：dec=%+v err=%v asked=%d", dec, err, asked)
 	}
 
 	// 并发读写竞态检验。
@@ -165,32 +144,32 @@ func TestFormatPluginGrantNamespaceAndEngineIsolation(t *testing.T) {
 	asked := 0
 	tc := &ToolContext{
 		SessionID:   "sess-multi-engine",
-		Permission:  PermissionAsk, // 只有「请求批准」出审批卡
+		Permission:  PermissionAsk,
 		alwaysStore: store,
 		approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
 			asked++
-			return DecisionAlwaysAllow, nil
+			return ApprovalDecision{Verdict: VerdictAllowAlways}, nil
 		},
 	}
 
 	// 1. 仅批准 com.plumeai.acp/antigravity 的永久授权，再次请求同引擎应命中缓存。
-	dec, err := tc.ApproveDecision(context.Background(), ApprovalRequest{
+	dec, err := tc.Approve(context.Background(), ApprovalRequest{
 		ToolName:    "acp.permission",
 		Subject:     "bash:git status",
 		Plugin:      nsAntigravity,
 		AllowAlways: true,
 	})
-	if err != nil || dec != DecisionAlwaysAllow || asked != 1 {
-		t.Fatalf("antigravity first grant got (%q, %v) asked=%d", dec, err, asked)
+	if err != nil || dec.Verdict != VerdictAllowAlways || dec.Source != SourceHuman || asked != 1 {
+		t.Fatalf("antigravity first grant got (%+v, %v) asked=%d", dec, err, asked)
 	}
-	dec, err = tc.ApproveDecision(context.Background(), ApprovalRequest{
+	dec, err = tc.Approve(context.Background(), ApprovalRequest{
 		ToolName:    "acp.permission",
 		Subject:     "bash:git status",
 		Plugin:      nsAntigravity,
 		AllowAlways: true,
 	})
-	if err != nil || dec != DecisionAlwaysAllow || asked != 1 {
-		t.Fatalf("antigravity cached grant should not re-prompt: (%q, %v) asked=%d", dec, err, asked)
+	if err != nil || dec.Verdict != VerdictAllowAlways || dec.Source != SourceAlwaysGrant || asked != 1 {
+		t.Fatalf("antigravity cached grant should not re-prompt: (%+v, %v) asked=%d", dec, err, asked)
 	}
 
 	// 2. 同插件另一引擎（gemini）、裸插件名、核心命名空间均绝不能借用 antigravity 永久授权。
@@ -199,14 +178,14 @@ func TestFormatPluginGrantNamespaceAndEngineIsolation(t *testing.T) {
 		if store.Has(AlwaysAllowGrant{Subject: "bash:git status", Plugin: otherNS}) {
 			t.Fatalf("namespace %q must not inherit grant from %q", otherNS, nsAntigravity)
 		}
-		gotDec, gotErr := tc.ApproveDecision(context.Background(), ApprovalRequest{
+		gotDec, gotErr := tc.Approve(context.Background(), ApprovalRequest{
 			ToolName:    "acp.permission",
 			Subject:     "bash:git status",
 			Plugin:      otherNS,
 			AllowAlways: true,
 		})
-		if gotErr != nil || gotDec != DecisionAlwaysAllow || asked != prevAsked+1 {
-			t.Fatalf("namespace %q must trigger independent human prompt: (%q, %v) asked=%d->%d", otherNS, gotDec, gotErr, prevAsked, asked)
+		if gotErr != nil || gotDec.Verdict != VerdictAllowAlways || asked != prevAsked+1 {
+			t.Fatalf("namespace %q must trigger independent human prompt: (%+v, %v) asked=%d->%d", otherNS, gotDec, gotErr, prevAsked, asked)
 		}
 	}
 
@@ -228,29 +207,59 @@ func TestFormatPluginGrantNamespaceAndEngineIsolation(t *testing.T) {
 	if !reloaded.Has(AlwaysAllowGrant{Subject: "bash:git status", Plugin: nsGemini}) {
 		t.Fatal("撤销 antigravity 不得误删同插件 gemini 授权")
 	}
+}
 
-	// 4. 内存回退模式同样按 pluginID/engineID 严格隔离。
-	memAsked := 0
-	var memMu sync.Mutex
-	memTC := &ToolContext{
-		SessionID:   "sess-mem-multi-engine",
-		Permission:  PermissionAsk, // 只有「请求批准」出审批卡
-		alwaysMu:    &memMu,
-		alwaysAllow: map[string]bool{},
+func TestPermanentWriteFailureDowngradesWithoutCommit(t *testing.T) {
+	ctx := context.Background()
+	req := ApprovalRequest{ToolName: "write", Subject: "write:/tmp/proj/src", Plugin: "plume.tools", AllowAlways: true}
+
+	// 1. alwaysStore == nil 时选择 VerdictAllowAlways 必须降级为 AllowOnce、报错回调且绝不触发 OnGrantCommitted。
+	var saveErrs []error
+	commitCount := 0
+	nilStoreTC := &ToolContext{
+		SessionID:  "sess-nil-store",
+		Permission: PermissionAsk,
 		approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
-			memAsked++
-			return DecisionAlwaysAllow, nil
+			return ApprovalDecision{Verdict: VerdictAllowAlways}, nil
 		},
 	}
-	if _, err := memTC.ApproveDecision(context.Background(), ApprovalRequest{
-		Subject: "read:/tmp/repo", Plugin: nsAntigravity, AllowAlways: true,
-	}); err != nil || memAsked != 1 {
-		t.Fatalf("mem antigravity grant err=%v asked=%d", err, memAsked)
+	nilStoreTC.SetOnGrantSaveError(func(err error) { saveErrs = append(saveErrs, err) })
+	nilStoreTC.SetOnGrantCommitted(func(string, AlwaysAllowGrant) { commitCount++ })
+	dec, err := nilStoreTC.Approve(ctx, req)
+	if err != nil || dec.Verdict != VerdictAllowOnce || dec.Source != SourceHuman {
+		t.Fatalf("missing alwaysStore must downgrade AllowAlways to AllowOnce: dec=%+v err=%v", dec, err)
 	}
-	if _, err := memTC.ApproveDecision(context.Background(), ApprovalRequest{
-		Subject: "read:/tmp/repo", Plugin: nsGemini, AllowAlways: true,
-	}); err != nil || memAsked != 2 {
-		t.Fatalf("mem gemini must not borrow antigravity grant: err=%v asked=%d", err, memAsked)
+	if len(saveErrs) != 1 || !errors.Is(saveErrs[0], ErrAlwaysAllowStoreUnavailable) {
+		t.Fatalf("expected ErrAlwaysAllowStoreUnavailable callback, got %v", saveErrs)
+	}
+	if commitCount != 0 {
+		t.Fatalf("missing alwaysStore must not fire commit: commit=%d", commitCount)
+	}
+
+	// 2. 持久化写盘失败时降级为 AllowOnce、回调错误、绝不污染内存也不触发 OnGrantCommitted。
+	failDir := t.TempDir()
+	failStore := NewAlwaysAllowStore(failDir)
+	if err := os.Mkdir(filepath.Join(failDir, alwaysAllowFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var diskErr error
+	failCommit := 0
+	failTC := &ToolContext{
+		SessionID:   "sess-disk-fail",
+		Permission:  PermissionAsk,
+		alwaysStore: failStore,
+		approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
+			return ApprovalDecision{Verdict: VerdictAllowAlways}, nil
+		},
+	}
+	failTC.SetOnGrantSaveError(func(err error) { diskErr = err })
+	failTC.SetOnGrantCommitted(func(string, AlwaysAllowGrant) { failCommit++ })
+	dec, err = failTC.Approve(ctx, req)
+	if err != nil || dec.Verdict != VerdictAllowOnce || diskErr == nil || failCommit != 0 {
+		t.Fatalf("disk write failure must downgrade AllowAlways without commit: dec=%+v err=%v diskErr=%v commit=%d", dec, err, diskErr, failCommit)
+	}
+	if failStore.Has(AlwaysAllowGrant{Subject: req.Subject, Plugin: req.Plugin}) {
+		t.Fatal("disk write failure must not mutate alwaysStore")
 	}
 }
 

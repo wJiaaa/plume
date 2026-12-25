@@ -85,11 +85,11 @@ func newNarrowSettingsHost() *Host {
 			UpdateProgressRatio: func() float32 { return 0 },
 			CheckForUpdates:     func(bool) {},
 		},
-		CurrentChosenLocale:         func() string { return "" },
-		ChangeLocale:                func(string) {},
-		HasBlockingNavModal:         func(bool, bool) bool { return false },
-		NotifyPopoutWindows:         func() {},
-		RequestPermissionModeChange: func(agent.PermissionMode) {},
+		CurrentChosenLocale:  func() string { return "" },
+		ChangeLocale:         func(string) {},
+		HasBlockingNavModal:  func(bool, bool) bool { return false },
+		NotifyPopoutWindows:  func() {},
+		SetDefaultPermission: func(agent.PermissionMode) {},
 	}
 }
 

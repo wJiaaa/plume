@@ -27,7 +27,8 @@ func TestEngineModelMetaHostDefaults(t *testing.T) {
 		if !m.SupportsCompact() || !m.SupportsAutoTitle() || !m.SupportsOneshotText() ||
 			!m.SupportsRevert() || !m.SupportsFork() || !m.SupportsSteer() ||
 			!m.SupportsCWDCommands() || !m.SupportsNativeSubagents() ||
-			!m.SupportsContextEstimate() || !m.SupportsIdleCompaction() {
+			!m.SupportsContextEstimate() || !m.SupportsIdleCompaction() ||
+			!m.SupportsLivePermissionSwitch() {
 			t.Fatalf("宿主模型应默认支持全部宿主原生能力: %+v", m)
 		}
 		if m.SupportsMCPBridge() || m.SupportsSessionLock() {
@@ -186,6 +187,7 @@ func TestEngineModelMetaBooleanCapabilitiesIsolation(t *testing.T) {
 		{"ContextEstimate", func(c *EngineCapabilities) { c.ContextEstimate = true }, EngineModelMeta.SupportsContextEstimate},
 		{"IdleCompaction", func(c *EngineCapabilities) { c.IdleCompaction = true }, EngineModelMeta.SupportsIdleCompaction},
 		{"SessionLock", func(c *EngineCapabilities) { c.SessionLock = true }, EngineModelMeta.SupportsSessionLock},
+		{"LivePermissionSwitch", func(c *EngineCapabilities) { c.LivePermissionSwitch = true }, EngineModelMeta.SupportsLivePermissionSwitch},
 	}
 
 	for _, c := range checks {

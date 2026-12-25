@@ -234,7 +234,7 @@ func (p *browserPlugin) handleApproveOriginAction(
 			}
 		}
 	}
-	if isCloudMetadataURL(origin) {
+	if isCloudMetadataURL(origin) || kind == "eval" {
 		always = false
 	}
 

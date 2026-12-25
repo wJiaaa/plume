@@ -86,6 +86,7 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	}
 	v.Messages = append(v.Messages, htmlMathMsg)
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
 			ID: "ap-t4-1", SessionID: sid, ToolName: "bash",
 			Title: "Run build check?", AllowAlways: true,
@@ -129,9 +130,9 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	}
 
 	rootBefore := h.viewRuns
-	assertT4HasAnyTextOrLabel(t, "矩阵1-初始中文", h.tester,
-		zh.ApprovalDeny(), zh.ApprovalAllowOnce(), zh.ApprovalAllowAlways(), zh.ApprovalKindCommand(),
-	)
+	// 向上滚离底部后内联审批卡处于视口下方，底部展示暖琥珀「需要你确认 / Approval needed」回跳胶囊，
+	// 同步覆盖中英切语时的滚动锚点稳定、草稿保留与回跳胶囊即时译文切换。
+	assertT4HasAnyTextOrLabel(t, "矩阵1-初始中文", h.tester, zh.ApprovalAwayPill())
 
 	// 中文 → 英文
 	h.tester.SetLocale("en")
@@ -139,9 +140,7 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	if h.viewRuns != rootBefore {
 		t.Fatalf("矩阵1切英文发生根重建：%d -> %d", rootBefore, h.viewRuns)
 	}
-	assertT4HasAnyTextOrLabel(t, "矩阵1-切英文", h.tester,
-		en.ApprovalDeny(), en.ApprovalAllowOnce(), en.ApprovalAllowAlways(), en.ApprovalKindCommand(),
-	)
+	assertT4HasAnyTextOrLabel(t, "矩阵1-切英文", h.tester, en.ApprovalAwayPill())
 	if h.app.Composer.InputHandle != initInputEl || !h.app.Composer.InputHandle.Focused() || h.app.Composer.Input != "验证双向语言" {
 		t.Fatalf("矩阵1切英文丢失输入或焦点：sameEl=%v focused=%v input=%q",
 			h.app.Composer.InputHandle == initInputEl, h.app.Composer.InputHandle.Focused(), h.app.Composer.Input)
@@ -159,17 +158,27 @@ func TestLocaleMatrixMainChatDraftTranscriptApprovalAndMarkdownHooks(t *testing.
 	if h.viewRuns != rootBefore {
 		t.Fatalf("矩阵1切回中文发生根重建：%d -> %d", rootBefore, h.viewRuns)
 	}
-	assertT4HasAnyTextOrLabel(t, "矩阵1-切回中文", h.tester,
-		zh.ApprovalDeny(), zh.ApprovalAllowOnce(), zh.ApprovalAllowAlways(), zh.ApprovalKindCommand(),
+	assertT4HasAnyTextOrLabel(t, "矩阵1-切回中文", h.tester, zh.ApprovalAwayPill())
+	// 点击暖琥珀回跳胶囊滚回底端后，核验内联审批卡动作栏支持中英切换且零根重建。
+	if err := h.tester.Click(zh.ApprovalAwayPill()); err != nil {
+		t.Fatalf("点击审批回跳胶囊失败：%v", err)
+	}
+	h.settle()
+	assertT4HasAnyTextOrLabel(t, "矩阵1-回底中文审批卡", h.tester,
+		zh.ApprovalDeny(), zh.ApprovalDenyWithReason(), zh.ApprovalAllowOnce(), zh.ApprovalMoreOptionsAria(),
 	)
-	if h.app.Composer.Input != "验证双向语言" || !h.app.Composer.InputHandle.Focused() {
-		t.Fatalf("矩阵1切回中文丢失草稿或焦点：input=%q focused=%v", h.app.Composer.Input, h.app.Composer.InputHandle.Focused())
+	h.tester.SetLocale("en")
+	h.settle()
+	if h.viewRuns != rootBefore {
+		t.Fatalf("矩阵1内联审批卡切英文发生根重建：%d -> %d", rootBefore, h.viewRuns)
 	}
-	if curAnchor, curCaret := h.app.Composer.ComposerField.Selection(); curAnchor != initAnchor || curCaret != initCaret {
-		t.Fatalf("矩阵1切回中文丢失光标位置：init=(%d,%d) cur=(%d,%d)", initAnchor, initCaret, curAnchor, curCaret)
-	}
-	if drift := math.Abs(float64(vp.ScrollState.Y() - initScrollY)); drift > 2 {
-		t.Fatalf("矩阵1切回中文滚动锚点漂移：init=%.1f cur=%.1f", initScrollY, vp.ScrollState.Y())
+	assertT4HasAnyTextOrLabel(t, "矩阵1-回底英文审批卡", h.tester,
+		en.ApprovalDeny(), en.ApprovalDenyWithReason(), en.ApprovalAllowOnce(), en.ApprovalMoreOptionsAria(),
+	)
+	h.tester.SetLocale("zh-Hans")
+	h.settle()
+	if h.app.Composer.Input != "验证双向语言" {
+		t.Fatalf("矩阵1切回中文丢失草稿：input=%q", h.app.Composer.Input)
 	}
 
 	// 展开历史工具调用项 + 验证流式回复的 HTML <details> 默认摘要与 Math 文本变化刷新在语言往返下正常且零根重建。

@@ -320,22 +320,20 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	swPS.ModelMenu.Open = true
 	swPS.SyncModelMenuSignals()
 	swWin.SetAnchorPane(sw.Pane)
-	swWin.Confirms.FullAccess = true
-	swWin.SetConfirmTarget(sw.Pane.ID, sB.ID)
-	swWin.SyncConfirmDialogSignals()
+	swWin.OpenSessionBypassConfirm(sw.Pane.ID, sB.ID)
 	h.notifyAll()
 	swTester.Frame()
 	h.tester.Frame()
 	m := locales.In("zh-Hans")
-	if !swTester.HasText(m.PermFullConfirmTitle()) {
+	if !swTester.HasText(m.PermBypassSessionConfirmTitle()) {
 		t.Fatalf("独立窗触发的完全访问确认框应在独立窗内弹出，texts=%v", swTester.Texts())
 	}
-	if h.tester.HasText(m.PermFullConfirmTitle()) {
+	if h.tester.HasText(m.PermBypassSessionConfirmTitle()) {
 		t.Fatalf("独立窗触发的完全访问确认框不得同时渲染在主窗，main texts=%v", h.tester.Texts())
 	}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.Open || swWin.AnchorPaneID != "" || swWin.Confirms.FullAccess || swWin.Confirms.TargetPaneID != "" {
-		t.Fatalf("关闭独立窗应清空归属该窗的弹层与确认框态：winAlive=%v model=%v anchor=%q full=%v target=%q",
-			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.Open, swWin.AnchorPaneID, swWin.Confirms.FullAccess, swWin.Confirms.TargetPaneID)
+	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.Open || swWin.AnchorPaneID != "" || swWin.Confirms.Bypass != nil || swWin.Confirms.TargetPaneID != "" {
+		t.Fatalf("关闭独立窗应清空归属该窗的弹层与确认框态：winAlive=%v model=%v anchor=%q bypass=%+v target=%q",
+			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.Open, swWin.AnchorPaneID, swWin.Confirms.Bypass, swWin.Confirms.TargetPaneID)
 	}
 }

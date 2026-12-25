@@ -22,6 +22,8 @@ const (
 	MaxEngineExtraRoots = 32
 	// MaxAskHumanActionURLLen 为 human.request 中 actionUrl 的最大字节长度。
 	MaxAskHumanActionURLLen = 2048
+	// MaxAskHumanQuestions 为单次 human.request 多题提问允许包含的最大问题条数（1..4 题）。
+	MaxAskHumanQuestions = 4
 	// FeatureEngineExtV1 宣告外部引擎插件支持 v2.1 扩展字段（engine.models.cwd、extraRoots、keepTurns、sourceSessionId、revert/fork 与 warning）。
 	FeatureEngineExtV1 = "engine.ext.v1"
 
@@ -134,6 +136,8 @@ type EngineTurnRequest struct {
 	CWD                string            `json:"cwd,omitempty"`
 	ExtraRoots         []string          `json:"extraRoots,omitempty"`
 	PermissionMode     string            `json:"permissionMode,omitempty"`
+	PermissionGen      uint64            `json:"permissionGen,omitempty"`
+	Interactive        bool              `json:"interactive,omitempty"`
 	ThinkingEffort     string            `json:"thinkingEffort,omitempty"`
 	ReadOnly           bool              `json:"readOnly,omitempty"`
 	Continue           bool              `json:"continue,omitempty"`
@@ -270,7 +274,7 @@ func DecodeEngineModelsResponse(raw json.RawMessage) (EngineModelsResponse, erro
 // DecodeEngineTurnRequest 严格解码 v2.2 engine.turn_start 请求载荷。
 func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 	opt := []string{
-		"modelId", "text", "displayText", "cwd", "extraRoots", "permissionMode", "thinkingEffort",
+		"modelId", "text", "displayText", "cwd", "extraRoots", "permissionMode", "permissionGen", "interactive", "thinkingEffort",
 		"readOnly", "continue", "action", "resetSession", "keepTurns", "sourceSessionId",
 		"attachments", "systemPromptAppend", "briefing", "mcpServers",
 	}
@@ -283,11 +287,19 @@ func DecodeEngineTurnRequest(raw json.RawMessage) (EngineTurnRequest, error) {
 		TurnID: r.ReqStr("turnId"), SessionID: r.ReqStr("sessionId"), EngineID: r.ReqStr("engineId"),
 		ModelID: r.OptStr("modelId"), Text: r.OptStr("text"), DisplayText: r.OptStr("displayText"),
 		CWD: r.OptStr("cwd"), ExtraRoots: r.OptStrs("extraRoots"),
-		PermissionMode: r.OptStr("permissionMode"), ThinkingEffort: r.OptStr("thinkingEffort"),
-		ReadOnly: r.OptBool("readOnly"), Continue: r.OptBool("continue"),
+		PermissionMode: r.OptStr("permissionMode"), Interactive: r.OptBool("interactive"),
+		ThinkingEffort: r.OptStr("thinkingEffort"),
+		ReadOnly:       r.OptBool("readOnly"), Continue: r.OptBool("continue"),
 		Action: r.OptStr("action"), ResetSession: r.OptBool("resetSession"),
 		SourceSessionID:    r.OptStr("sourceSessionId"),
 		SystemPromptAppend: r.OptStr("systemPromptAppend"), Briefing: r.OptStr("briefing"),
+	}
+	if gn := root.Get("permissionGen"); gn != nil {
+		gen, gerr := gn.AsUint64()
+		if gerr != nil || gen > uint64(MaxSafeInt) {
+			return EngineTurnRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_start permissionGen")
+		}
+		out.PermissionGen = gen
 	}
 	if err := readOptNonNegInts(root, []string{"keepTurns"}, &out.KeepTurns); err != nil {
 		return EngineTurnRequest{}, NewError(CodeInvalidArgument, "engine.turn_start: "+err.Error())
@@ -363,19 +375,20 @@ func DecodeEngineTurnEvent(raw json.RawMessage) (EngineTurnEvent, error) {
 // DefaultHarnessCapabilities 返回内置默认代理（host_models）的标准完整能力矩阵单一事实源。
 func DefaultHarnessCapabilities() EngineCapabilities {
 	return EngineCapabilities{
-		Compact:             true,
-		AutoTitle:           true,
-		OneshotText:         true,
-		Revert:              true,
-		Fork:                true,
-		Steer:               true,
-		CWDCommands:         true,
-		MCPBridge:           false,
-		NativeSubagents:     true,
-		ContextEstimate:     true,
-		IdleCompaction:      true,
-		SessionLock:         false,
-		ApprovalGranularity: EngineApprovalStep,
+		Compact:              true,
+		AutoTitle:            true,
+		OneshotText:          true,
+		Revert:               true,
+		Fork:                 true,
+		Steer:                true,
+		CWDCommands:          true,
+		MCPBridge:            false,
+		NativeSubagents:      true,
+		ContextEstimate:      true,
+		IdleCompaction:       true,
+		SessionLock:          false,
+		LivePermissionSwitch: true,
+		ApprovalGranularity:  EngineApprovalStep,
 	}
 }
 
@@ -517,6 +530,11 @@ func (m EngineModelMeta) SupportsIdleCompaction() bool {
 // SupportsSessionLock 报告模型是否需要在会话产生消息后施加单引擎会话锁定。
 func (m EngineModelMeta) SupportsSessionLock() bool {
 	return m.IsExternalEngine() && m.Capabilities.SessionLock
+}
+
+// SupportsLivePermissionSwitch 报告模型是否支持运行中热切权限档位。
+func (m EngineModelMeta) SupportsLivePermissionSwitch() bool {
+	return !m.IsExternalEngine() || m.Capabilities.LivePermissionSwitch
 }
 
 // ApprovalGranularity 返回生效的审批粒度枚举，缺省为 "step"。

@@ -290,6 +290,12 @@ func (a *app) buildTurnHost() turnhost.Host {
 			CancelApproval:                func(id string) { chattools.CancelApprovalWithHost(s, &a.chat.tools, id) },
 			ClaimSteward:                  a.steward.Claim,
 			StopSteward:                   a.steward.Stop,
+			OnSessionPermissionApplied: func(targetSID string) {
+				if targetSID != "" {
+					a.turns.ApplySessionPermissionChange(targetSID)
+					a.collab.RejudgeSessionOnUI(targetSID)
+				}
+			},
 		},
 		WorkspaceOps: turnhost.WorkspaceOps{
 			OpenURL:                 a.actions.OpenURL,
@@ -585,10 +591,11 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 			ExpandComposerForSessionAsync: func(sid, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 				return chatcomposer.ExpandComposerForSessionAsync(s, sid, raw, onDone)
 			},
-			ModelForSession:               s.ModelForSession,
-			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
-			ExecuteSlashPlanFor:           bind4(s, turnhost.ExecuteSlashPlanFor),
-			OnHumanComposerAccepted:       a.turns.GrantPeerSessionsFromRaw,
+			ModelForSession:                  s.ModelForSession,
+			SendMessageToViewWithDelivery:    a.turns.SendMessageToViewWithDelivery,
+			ExecuteSlashPlanFor:              bind4(s, turnhost.ExecuteSlashPlanFor),
+			OnHumanComposerAccepted:          a.turns.GrantPeerSessionsFromRaw,
+			TryAnswerPendingQuestionFromChat: bind2HR(s, &a.turnHost, turnhost.TryAnswerPendingQuestionFromChat),
 		},
 		PanelPopoutMetaHost: deskwin.PanelPopoutMetaHost{
 			DetachPanelTab:      func(id int, winID string) (statewf.PanelTabRef, bool) { return a.panelCtrl.Detach(id, winID) },

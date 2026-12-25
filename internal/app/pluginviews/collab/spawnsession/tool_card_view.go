@@ -193,9 +193,9 @@ func buildPendingSpawnCard(
 	dangerCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	ui.Box().Key(cardKey).Style(
-		s.Width(s.Fill), s.MaxWidth(420), s.BorderWidth(1), s.Padding(10, 12),
+		s.Width(s.Fill), s.MaxWidth(420), s.AlignSelf(s.Start), s.BorderWidth(1), s.Padding(12, 14),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card.Alpha(0.30)), s.BorderColor(cur.Line))
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line))
 		}),
 	).Children(func() {
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
@@ -228,29 +228,20 @@ func buildPendingSpawnCard(
 				)
 			})
 
-			// 4. 底部单排动作：左为图标态工作树开关，右为模型选择器 + 思考档位 + 「开始/重试」主按钮。
-			ui.Row().Style(s.Width(s.Fill), s.Margin(theme.Space8, 0, 0, 0), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-				ui.Show(func() bool {
-					sup := st.detSig.Get().WorktreeSupported
-					return sup == nil || *sup
-				}, func() {
-					buildWorktreeIconToggle(r, cardKey+"-wt", st.useWorktreeSig.Get, st.busySig.Get, func(next bool) {
-						if st.disposed || st.busySig.Peek() || st.statusSig.Peek() != statusPending {
-							return
-						}
-						st.wtDirty = true
-						st.useWorktreeSig.Set(next)
-						wt := next
-						sendProposalOptions(v, st, cardActionMeta{
-							ProposalID:  st.proposalID(),
-							SessionID:   st.originOrViewSession(v),
-							UseWorktree: &wt,
-						})
-					})
-				})
-
-				ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.End), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-					if deps.ModelPicker != nil || deps.ResolveThinking != nil {
+			// 4. 底部等高（28px）操作行：左侧配置（模型/思考档位 + 带文字工作树开关），右侧「开始/重试」主按钮。
+			ui.Row().Style(s.Width(s.Fill), s.Margin(theme.Space10, 0, 0, 0), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
+				if deps.ModelPicker != nil || deps.ResolveThinking != nil {
+					ui.Box().Style(
+						s.Overflow(s.Clip),
+						s.Shrink(1),
+						s.MinWidth(0),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(
+								s.Radius(cur.RBtn),
+								s.Background(cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))),
+							)
+						}),
+					).Children(func() {
 						ui.DynamicOn(st.modelSig.Get, func(sel string) {
 							buildSpawnModelPicker(
 								deps,
@@ -293,40 +284,61 @@ func buildPendingSpawnCard(
 								},
 							)
 						})
-					} else {
-						ui.Text(func() string {
-							if m := strings.TrimSpace(st.modelSig.Get()); m != "" {
-								return m
-							}
-							return textModelDefault()
-						}).Style(
-							s.FontSize(theme.FontSmall), s.TextColor(mutedCol),
-							s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
-						)
-					}
-
-					buildSpawnActionBtn(r, spawnBtnSpec{
-						key: cardKey + "-start",
-						label: func() string {
-							if st.busySig.Get() && st.busyActionSig.Get() == rpcProposalApprove {
-								return textCardStarting()
-							}
-							if st.errSig.Get() != "" {
-								return textCardRetry()
-							}
-							return textCardStart()
-						},
-						tooltip:  textCardStartTip,
-						height:   theme.HeightCompact,
-						fontSize: theme.FontControl,
-						primary:  true,
-						disabled: func() bool {
-							return st.busySig.Get() || st.statusSig.Get() != statusPending
-						},
-						onClick: func() {
-							approveProposal(v, st)
-						},
 					})
+				} else {
+					ui.Text(func() string {
+						if m := strings.TrimSpace(st.modelSig.Get()); m != "" {
+							return m
+						}
+						return textModelDefault()
+					}).Style(
+						s.FontSize(theme.FontSmall), s.TextColor(mutedCol),
+						s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+					)
+				}
+
+				ui.Show(func() bool {
+					sup := st.detSig.Get().WorktreeSupported
+					return sup == nil || *sup
+				}, func() {
+					buildWorktreeToggle(r, cardKey+"-wt", st.useWorktreeSig.Get, st.busySig.Get, func(next bool) {
+						if st.disposed || st.busySig.Peek() || st.statusSig.Peek() != statusPending {
+							return
+						}
+						st.wtDirty = true
+						st.useWorktreeSig.Set(next)
+						wt := next
+						sendProposalOptions(v, st, cardActionMeta{
+							ProposalID:  st.proposalID(),
+							SessionID:   st.originOrViewSession(v),
+							UseWorktree: &wt,
+						})
+					})
+				})
+
+				ui.Spacer()
+
+				buildSpawnActionBtn(r, spawnBtnSpec{
+					key: cardKey + "-start",
+					label: func() string {
+						if st.busySig.Get() && st.busyActionSig.Get() == rpcProposalApprove {
+							return textCardStarting()
+						}
+						if st.errSig.Get() != "" {
+							return textCardRetry()
+						}
+						return textCardStart()
+					},
+					tooltip:  textCardStartTip,
+					height:   theme.HeightMD,
+					fontSize: theme.FontControl,
+					primary:  true,
+					disabled: func() bool {
+						return st.busySig.Get() || st.statusSig.Get() != statusPending
+					},
+					onClick: func() {
+						approveProposal(v, st)
+					},
 				})
 			})
 		})

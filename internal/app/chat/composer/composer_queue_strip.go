@@ -113,12 +113,16 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
 						s.TextColor(inkMutedCol), s.SingleLine(true), s.NoShrink(true),
 					)
-					buildQueuePillBadge(
-						"", pal, 1, 7,
-						func(cur theme.Palette) s.Color { return cur.CardHover },
-						func() string { return fmt.Sprintf("%d", len(queueIDsMemo.Get())) },
-						inkMutedCol, true,
-					)
+					anim.CountPill(anim.CountPillSpec{
+						Key:     pc.scoped("queue-count-pill"),
+						Pal:     pal,
+						PadV:    1,
+						PadH:    7,
+						BgOf:    func(cur theme.Palette) s.Color { return cur.CardHover },
+						FgCol:   inkMutedCol,
+						Count:   func() int { return len(queueIDsMemo.Get()) },
+						Reduced: readRed,
+					})
 					ui.Text(func() string {
 						a.watchDomains(kit.DomainChat)
 						if view.Cancel != nil || view.RevealPump.Pending {

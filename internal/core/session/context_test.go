@@ -395,3 +395,206 @@ func TestStoreRevokeContextPrivacyAndEngineBindingStateMachine(t *testing.T) {
 		t.Fatalf("BumpContextPolicy(tighten=true) must set PendingReset=true, got=%+v err=%v", afterTight.EngineBinding, err)
 	}
 }
+
+func TestPermissionTightenAdvancesPolicyRevisionAndEngineReset(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	s, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.ConfirmEngineBinding(ctx, s.ID, "codex", "gen-1", 0); err != nil {
+		t.Fatalf("ConfirmEngineBinding failed: %v", err)
+	}
+
+	// 1. 放宽/设档（tightened=false）：更新 PermissionMode，不递增 PolicyRevision，不置 PendingReset。
+	if err := st.SetSessionPermissionMode(ctx, s.ID, "bypass", false); err != nil {
+		t.Fatalf("SetSessionPermissionMode(bypass, false) failed: %v", err)
+	}
+	gotUp, err := st.Context(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotUp.PermissionMode != "bypass" || gotUp.State.PolicyRevision != 0 {
+		t.Fatalf("放宽写档应保留 PolicyRevision=0 并落盘 bypass，got=%+v", gotUp)
+	}
+	if gotUp.EngineBinding == nil || gotUp.EngineBinding.PendingReset {
+		t.Fatalf("放宽写档不应置 PendingReset=true，got=%+v", gotUp.EngineBinding)
+	}
+
+	// 2. 收紧（tightened=true）：原子更新 PermissionMode、递增 PolicyRevision 并置 EngineBinding.PendingReset=true。
+	if err := st.SetSessionPermissionMode(ctx, s.ID, "auto", true); err != nil {
+		t.Fatalf("SetSessionPermissionMode(auto, true) failed: %v", err)
+	}
+	gotDown, err := st.Context(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotDown.PermissionMode != "auto" || gotDown.State.PolicyRevision != 1 {
+		t.Fatalf("收紧写档必须递增 PolicyRevision 至 1 并更新为 auto，got=%+v", gotDown)
+	}
+	if gotDown.EngineBinding == nil || !gotDown.EngineBinding.PendingReset {
+		t.Fatalf("收紧写档必须在已绑定外部引擎时置 PendingReset=true，got=%+v", gotDown.EngineBinding)
+	}
+
+	// 3. 恢复跟随默认（""）且无外部引擎绑定的新会话：仅更新 PermissionMode，且清空后能准确落盘。
+	s2, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSessionPermissionMode(ctx, s2.ID, "bypass", false); err != nil {
+		t.Fatal(err)
+	}
+	if c2, err := st.Context(ctx, s2.ID); err != nil || c2.PermissionMode != "bypass" {
+		t.Fatalf("仅设置 PermissionMode 时 IsEmpty 必须为 false 以便落盘，got=%+v err=%v", c2, err)
+	}
+	if err := st.SetSessionPermissionMode(ctx, s2.ID, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if c2, err := st.Context(ctx, s2.ID); err != nil || c2.PermissionMode != "" || c2.State.PolicyRevision != 1 || c2.EngineBinding != nil {
+		t.Fatalf("无绑定会话收紧清空覆盖档位结果异常：got=%+v err=%v", c2, err)
+	}
+}
+
+func TestForkResetsSessionPermissionViaRemapSeq(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	s, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: "m0"}},
+		Timestamp: 1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq1, err := st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleAssistant,
+		Content:   []llm.Content{{Type: "text", Text: "m1"}},
+		Timestamp: 2000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq2, err := st.AppendReturningSeq(ctx, s.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: "m2"}},
+		Timestamp: 3000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.SetSessionPermissionMode(ctx, s.ID, "bypass", false); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Fork（remapSeq=true）：新会话必须重置 PermissionMode 为空（跟随全局默认）。
+	forked, err := st.Fork(ctx, s.ID, seq1)
+	if err != nil {
+		t.Fatalf("Fork failed: %v", err)
+	}
+	forkCtx, err := st.Context(ctx, forked.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forkCtx.PermissionMode != "" {
+		t.Fatalf("Fork（remapSeq=true）必须清空 PermissionMode，got=%q", forkCtx.PermissionMode)
+	}
+
+	// 2. TruncateFrom（remapSeq=false）：同会话撤回截断必须保留 PermissionMode（含全部截断为空记录）。
+	if _, err := st.TruncateFrom(ctx, s.ID, seq2); err != nil {
+		t.Fatalf("TruncateFrom(seq2) failed: %v", err)
+	}
+	truncCtx, err := st.Context(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if truncCtx.PermissionMode != "bypass" {
+		t.Fatalf("同会话部分截断（remapSeq=false）必须保留 PermissionMode=bypass，got=%q", truncCtx.PermissionMode)
+	}
+	if _, err := st.TruncateFrom(ctx, s.ID, 0); err != nil {
+		t.Fatalf("TruncateFrom(0) failed: %v", err)
+	}
+	emptyTruncCtx, err := st.Context(ctx, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptyTruncCtx.PermissionMode != "bypass" {
+		t.Fatalf("同会话全量截断（len(remaining)==0）也必须保留 PermissionMode=bypass，got=%q", emptyTruncCtx.PermissionMode)
+	}
+}
+
+func TestTurnStopReasonsBatchReadAndCorruptContextTolerance(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sDone, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sAborted, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sErr, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sEmpty, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sCorrupt, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.SetTurnStop(ctx, sDone.ID, &TurnStop{Reason: StopReasonDone}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTurnStop(ctx, sAborted.ID, &TurnStop{Reason: StopReasonAborted}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTurnStop(ctx, sErr.ID, &TurnStop{Reason: StopReasonError, Error: "timeout"}); err != nil {
+		t.Fatal(err)
+	}
+	// 注入包含 "stop" 子串的损坏非 JSON 上下文，验证 json_valid 守卫不拖垮整批查询。
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, execErr := rw.Execute(ctx, `UPDATE sessions SET context = '{"stop":broken' WHERE id = ?`, sCorrupt.ID)
+		return execErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.TurnStopReasons(ctx, []string{"", sDone.ID, sDone.ID, sAborted.ID, sErr.ID, sEmpty.ID, sCorrupt.ID})
+	if err != nil {
+		t.Fatalf("TurnStopReasons failed: %v", err)
+	}
+	if got[sDone.ID] != StopReasonDone || got[sAborted.ID] != StopReasonAborted || got[sErr.ID] != StopReasonError {
+		t.Fatalf("unexpected stop reasons: %+v", got)
+	}
+	if _, exists := got[sEmpty.ID]; exists {
+		t.Fatalf("empty context session must not appear in stop reasons: %+v", got)
+	}
+	if _, exists := got[sCorrupt.ID]; exists {
+		t.Fatalf("corrupt context session must be skipped cleanly: %+v", got)
+	}
+}

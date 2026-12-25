@@ -209,26 +209,8 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
-func TestHandedOffStripAndAnsweredByLightDark(t *testing.T) {
+func TestAnsweredByLightDark(t *testing.T) {
 	darkSig := ui.NewSignal(false)
-	var clicked []string
-	items := []HandedOffItem{
-		{
-			SessionID:   "sess-sub-1",
-			Title:       "前端样式核对",
-			Status:      HandedOffRunning,
-			CurrentStep: "正在检查暗黑模式对比度",
-			Role:        "reviewer",
-			Reduced:     true,
-		},
-		{
-			SessionID:   "sess-sub-2",
-			Title:       "数据库迁移校验",
-			Status:      HandedOffWaiting,
-			WaitingText: "等待你批准执行 sqlite3",
-			Reduced:     true,
-		},
-	}
 
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
@@ -236,96 +218,29 @@ func TestHandedOffStripAndAnsweredByLightDark(t *testing.T) {
 			m := locales.In(ui.Current().Locale())
 			theme.With(p, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-					BuildHandedOffStrip(m, items, func(sid string) {
-						clicked = append(clicked, sid)
-					})
 					BuildAnsweredBy(m, "架构评审员")
 					BuildAnsweredBy(m, "   ")
 				})
 			})
 		})
-	}, 520, 320)
+	}, 520, 200)
 	tester.SetLocale("zh-Hans")
 
-	// 浅色主题渲染与点击跳转。
 	tester.Frame()
-	for _, want := range []string{"前端样式核对", "正在检查暗黑模式对比度", "数据库迁移校验", "等待你批准执行 sqlite3", "由 架构评审员 代答"} {
-		if !tester.HasText(want) {
-			t.Fatalf("应渲染 %q，实际=%q", want, tester.Texts())
-		}
-	}
-	if err := tester.Click("数据库迁移校验 · 等待你批准执行 sqlite3"); err != nil {
-		t.Fatalf("点击 HandedOffStrip 行失败: %v", err)
-	}
-	if len(clicked) != 1 || clicked[0] != "sess-sub-2" {
-		t.Fatalf("点击 HandedOffStrip 应触发 onOpen(sess-sub-2)，实际 %v", clicked)
-	}
-	if tester.HasText("reviewer") {
-		t.Fatalf("对齐 Electron HandedOffStrip 不应渲染多余 Role 标签，实际=%q", tester.Texts())
+	if !tester.HasText("由 架构评审员 代答") {
+		t.Fatalf("应渲染「由 架构评审员 代答」，实际=%q", tester.Texts())
 	}
 
-	// 深色主题同样正常渲染零 panic。
 	darkSig.Set(true)
 	tester.Frame()
-	if !tester.HasText("由 架构评审员 代答") || !tester.HasText("前端样式核对") {
-		t.Fatalf("深色主题下 HandedOffStrip/AnsweredBy 渲染异常，实际=%q", tester.Texts())
+	if !tester.HasText("由 架构评审员 代答") {
+		t.Fatalf("深色主题下 AnsweredBy 渲染异常，实际=%q", tester.Texts())
 	}
 	assertCleanReactive(t, tester)
 }
 
-func TestBuildHandedOffStripForSessionFiltersActiveSpawned(t *testing.T) {
-	var opened []string
-	a := &state.App{
-		Sessions: []session.Summary{
-			{ID: "parent", Title: "主会话"},
-			{ID: "run-child", Title: "运行中派生", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: "parent"}, CreatedAt: 100},
-			{ID: "done-child", Title: "已完成派生", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: "parent"}, CreatedAt: 110},
-			{ID: "arch-child", Title: "已归档派生", Archived: true, SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: "parent"}, CreatedAt: 120},
-		},
-		Views: map[string]*state.SessionView{
-			"run-child":  {Id: "run-child", Cancel: func() {}, LastToolSummary: "读取 internal/app"},
-			"done-child": {Id: "done-child", LastToolSummary: "已完成步骤"},
-			"arch-child": {Id: "arch-child", Cancel: func() {}, LastToolSummary: "不应展示"},
-		},
-	}
-	host := &Host{OpenSession: func(sid string) { opened = append(opened, sid) }}
-	tester := ui.NewTester(func() {
-		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
-		p.Reduced = false
-		m := locales.In(ui.Current().Locale())
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-				BuildHandedOffStripForSession(a, host, m, "primary", "parent")
-			})
-		})
-	}, 520, 160)
-	tester.SetLocale("zh-Hans")
-	tester.Frame()
-	if !tester.HasText("运行中派生") || !tester.HasText("读取 internal/app") {
-		t.Fatalf("运行中派生会话及其当前步应在 HandedOffStrip 中显示，实际=%q", tester.Texts())
-	}
-	if tester.HasText("已完成派生") || tester.HasText("已归档派生") {
-		t.Fatalf("已完成与已归档派生会话不应出现在 HandedOffStrip 中，实际=%q", tester.Texts())
-	}
-	if err := tester.Click("运行中派生 · 读取 internal/app"); err != nil {
-		t.Fatalf("点击运行中派生会话失败: %v", err)
-	}
-	if len(opened) != 1 || opened[0] != "run-child" {
-		t.Fatalf("点击应打开 run-child，实际=%v", opened)
-	}
-	assertCleanReactive(t, tester)
-}
-
-func TestHandedOffStripOmitsFallbackRunningTextAndDeliveryRowUsesMarkdown(t *testing.T) {
-	a := &state.App{
-		Sessions: []session.Summary{
-			{ID: "parent", Title: "主会话"},
-			{ID: "run-idle", Title: "刚起步的新会话", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: "parent"}, CreatedAt: 100},
-		},
-		Views: map[string]*state.SessionView{
-			"run-idle": {Id: "run-idle", Cancel: func() {}},
-		},
-	}
+func TestDeliveryRowUsesMarkdown(t *testing.T) {
+	a := &state.App{}
 	var mdRendered string
 	host := &Host{
 		BuildMarkdown: func(key, text, _ string) {
@@ -338,7 +253,6 @@ func TestHandedOffStripOmitsFallbackRunningTextAndDeliveryRowUsesMarkdown(t *tes
 		m := locales.In(ui.Current().Locale())
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildHandedOffStripForSession(a, host, m, "primary", "parent")
 				BuildDeliveryRow(a, host, m, DeliveryRowSpec{
 					Key:           "md-deliv",
 					SessionID:     "parent",
@@ -353,12 +267,6 @@ func TestHandedOffStripOmitsFallbackRunningTextAndDeliveryRowUsesMarkdown(t *tes
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	if !tester.HasText("刚起步的新会话") {
-		t.Fatalf("应展示运行中新会话标题，实际=%q", tester.Texts())
-	}
-	if tester.HasText("运行中") {
-		t.Fatalf("运行中尚无活跃工具步骤时不应填充冗余「运行中」，实际=%q", tester.Texts())
-	}
 	if mdRendered != "## 结论\n- 已完成" || !tester.HasText("MD:## 结论") {
 		t.Fatalf("DeliveryRow 展开正文应走 Host.BuildMarkdown 渲染，mdRendered=%q texts=%q", mdRendered, tester.Texts())
 	}

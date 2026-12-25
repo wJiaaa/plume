@@ -123,31 +123,23 @@ func (m *Manager) callEntry(ctx context.Context, entry ToolEntry, args map[strin
 	if args == nil {
 		args = map[string]any{}
 	}
-	alwaysAllowed := run.IsAlwaysAllowed != nil && run.IsAlwaysAllowed(entry.Approval.Subject)
-	if !entry.Approval.ShouldSkipApproval(run.PermissionMode, alwaysAllowed) {
-		if run.Approve != nil {
-			detail := formatApprovalArgs(args)
-			dec, err := run.Approve(ctx, ApprovalPrompt{
-				Meta:         entry.Approval,
-				Title:        fmt.Sprintf("%s → %s", entry.ServerName, entry.RawName),
-				DetailJSON:   detail,
-				Subject:      entry.Approval.Subject,
-				AllowAlways:  true,
-				ArgumentsMap: args,
-			})
-			if err != nil || dec == ApprovalDenied {
-				return ToolCallResult{
-					ProcessedResult: ProcessedResult{Output: fmt.Sprintf("MCP call rejected by user: %s → %s", entry.ServerName, entry.RawName)},
-					IsError:         true,
-					Denied:          true,
-					ServerName:      entry.ServerName,
-					ToolName:        entry.RawName,
-				}
-			}
-			if dec == ApprovalAllowedAlways && run.GrantAlways != nil {
-				if gerr := run.GrantAlways(entry.Approval.Subject); gerr != nil {
-					m.warnf(fmt.Sprintf("保存工具 %s 永久批准状态失败：%s", entry.Approval.Subject, transport.RedactText(gerr.Error())))
-				}
+	if run.Approve != nil {
+		detail := formatApprovalArgs(args)
+		allowed, err := run.Approve(ctx, ApprovalPrompt{
+			Meta:         entry.Approval,
+			Title:        fmt.Sprintf("%s → %s", entry.ServerName, entry.RawName),
+			DetailJSON:   detail,
+			Subject:      entry.Approval.Subject,
+			AllowAlways:  true,
+			ArgumentsMap: args,
+		})
+		if err != nil || !allowed {
+			return ToolCallResult{
+				ProcessedResult: ProcessedResult{Output: fmt.Sprintf("MCP call rejected by user: %s → %s", entry.ServerName, entry.RawName)},
+				IsError:         true,
+				Denied:          true,
+				ServerName:      entry.ServerName,
+				ToolName:        entry.RawName,
 			}
 		}
 	}

@@ -539,21 +539,22 @@ func ValidEngineNativeToolGroup(g string) bool {
 	return manifestcheck.IsValidEngineNativeToolGroup(g)
 }
 
-// EngineCapabilities 描述外部智能体引擎显式声明的 13 项能力开关与审批粒度。
+// EngineCapabilities 描述外部智能体引擎显式声明的 14 项能力开关与审批粒度。
 type EngineCapabilities struct {
-	Compact             bool   `json:"compact,omitempty"`
-	AutoTitle           bool   `json:"autoTitle,omitempty"`
-	OneshotText         bool   `json:"oneshotText,omitempty"`
-	Revert              bool   `json:"revert,omitempty"`
-	Fork                bool   `json:"fork,omitempty"`
-	Steer               bool   `json:"steer,omitempty"`
-	CWDCommands         bool   `json:"cwdCommands,omitempty"`
-	MCPBridge           bool   `json:"mcpBridge,omitempty"`
-	NativeSubagents     bool   `json:"nativeSubagents,omitempty"`
-	ContextEstimate     bool   `json:"contextEstimate,omitempty"`
-	IdleCompaction      bool   `json:"idleCompaction,omitempty"`
-	SessionLock         bool   `json:"sessionLock,omitempty"`
-	ApprovalGranularity string `json:"approvalGranularity,omitempty"`
+	Compact              bool   `json:"compact,omitempty"`
+	AutoTitle            bool   `json:"autoTitle,omitempty"`
+	OneshotText          bool   `json:"oneshotText,omitempty"`
+	Revert               bool   `json:"revert,omitempty"`
+	Fork                 bool   `json:"fork,omitempty"`
+	Steer                bool   `json:"steer,omitempty"`
+	CWDCommands          bool   `json:"cwdCommands,omitempty"`
+	MCPBridge            bool   `json:"mcpBridge,omitempty"`
+	NativeSubagents      bool   `json:"nativeSubagents,omitempty"`
+	ContextEstimate      bool   `json:"contextEstimate,omitempty"`
+	IdleCompaction       bool   `json:"idleCompaction,omitempty"`
+	SessionLock          bool   `json:"sessionLock,omitempty"`
+	LivePermissionSwitch bool   `json:"livePermissionSwitch,omitempty"`
+	ApprovalGranularity  string `json:"approvalGranularity,omitempty"`
 }
 
 // EffectiveApprovalGranularity 返回缺省补齐为 "step" 的生效审批粒度。
@@ -590,7 +591,7 @@ func decodeEngineCapabilitiesNode(n *strictjson.Node) (EngineCapabilities, error
 	opt := []string{
 		"compact", "autoTitle", "oneshotText", "revert", "fork", "steer",
 		"cwdCommands", "mcpBridge", "nativeSubagents", "contextEstimate",
-		"idleCompaction", "sessionLock", "approvalGranularity",
+		"idleCompaction", "sessionLock", "livePermissionSwitch", "approvalGranularity",
 	}
 	if err := n.CheckObjectFields(nil, opt); err != nil {
 		return EngineCapabilities{}, err
@@ -603,7 +604,8 @@ func decodeEngineCapabilitiesNode(n *strictjson.Node) (EngineCapabilities, error
 		CWDCommands: r.OptBool("cwdCommands"), MCPBridge: r.OptBool("mcpBridge"),
 		NativeSubagents: r.OptBool("nativeSubagents"), ContextEstimate: r.OptBool("contextEstimate"),
 		IdleCompaction: r.OptBool("idleCompaction"), SessionLock: r.OptBool("sessionLock"),
-		ApprovalGranularity: r.OptStr("approvalGranularity"),
+		LivePermissionSwitch: r.OptBool("livePermissionSwitch"),
+		ApprovalGranularity:  r.OptStr("approvalGranularity"),
 	}
 	if r.Err != nil {
 		return EngineCapabilities{}, r.Err

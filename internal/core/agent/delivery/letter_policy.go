@@ -17,7 +17,7 @@ type InboundPolicy string
 const (
 	// InboundPolicyDefault 表示默认入站策略（等价于 InboundPolicyModeParity）。
 	InboundPolicyDefault InboundPolicy = ""
-	// InboundPolicyModeParity 默认两档权限对等策略：非 full 发往 full 扣留人工确认，其余放行。
+	// InboundPolicyModeParity 默认两档权限对等策略：非 bypass 发往 bypass 扣留人工确认，其余放行。
 	InboundPolicyModeParity InboundPolicy = "mode_parity"
 	// InboundPolicyHold 一律扣留来信进入人工审批队列（awaiting）。
 	InboundPolicyHold InboundPolicy = "hold"
@@ -67,8 +67,8 @@ func NormalizeInboundPolicy(raw string) InboundPolicy {
 
 // DecideInbound 按入站策略与双端实时权限档位执行纯函数裁决，遵循 fail-closed 铁律：
 //   - hold -> VerdictAwait；refuse -> VerdictRefuse；
-//   - "" / mode_parity：未知/空 toMode 视同 "full"，未知/空 fromMode 视同 "ask"；
-//     当 toMode == "full" 且 fromMode != "full" 时返回 VerdictAwait，其余返回 VerdictQueue。
+//   - "" / mode_parity：未知/空 toMode 视同 "bypass"，未知/空 fromMode 视同 "ask"；
+//     当 toMode == "bypass" 且 fromMode != "bypass" 时返回 VerdictAwait，其余返回 VerdictQueue。
 func DecideInbound(policy InboundPolicy, fromMode, toMode string) InboundVerdict {
 	switch NormalizeInboundPolicy(string(policy)) {
 	case InboundPolicyRefuse:
@@ -77,8 +77,8 @@ func DecideInbound(policy InboundPolicy, fromMode, toMode string) InboundVerdict
 		return VerdictAwait
 	default:
 		fromNorm := normalizePeerModeFailClosed(fromMode, "ask")
-		toNorm := normalizePeerModeFailClosed(toMode, "full")
-		if toNorm == "full" && fromNorm != "full" {
+		toNorm := normalizePeerModeFailClosed(toMode, "bypass")
+		if toNorm == "bypass" && fromNorm != "bypass" {
 			return VerdictAwait
 		}
 		return VerdictQueue
@@ -91,8 +91,8 @@ func normalizePeerModeFailClosed(mode, fallback string) string {
 		return "ask"
 	case "auto":
 		return "auto"
-	case "full":
-		return "full"
+	case "bypass":
+		return "bypass"
 	default:
 		return fallback
 	}

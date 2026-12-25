@@ -81,14 +81,41 @@ func cleanThinkingOptions(options []ThinkingOption) []ThinkingOption {
 }
 
 // ModelThinkingOptions 返回模型实际可选的档位；缺省配置使用四档兼容默认组。
-func ModelThinkingOptions(supports bool, raw json.RawMessage) []ThinkingOption {
+// 对服务端常开思考（AlwaysOn，如 GLM-5.3 / Kimi K3）的模型自动剔除 ThinkingOff，并在默认档被剔除时补选就近有效档位。
+func ModelThinkingOptions(endpoint, modelID string, supports bool, raw json.RawMessage) []ThinkingOption {
 	if !supports {
 		return nil
 	}
-	if options := DecodeThinkingOptions(raw); len(options) > 0 {
+	options := DecodeThinkingOptions(raw)
+	if len(options) == 0 {
+		options = DefaultThinkingOptions()
+	}
+	if !ResolveVendorThinking(endpoint, modelID).AlwaysOn {
 		return options
 	}
-	return DefaultThinkingOptions()
+	thinking := make([]ThinkingOption, 0, len(options))
+	for _, option := range options {
+		if option.ID != ThinkingOff {
+			thinking = append(thinking, option)
+		}
+	}
+	if len(thinking) == 0 {
+		return options
+	}
+	if !hasDefaultThinkingOption(thinking) {
+		defaultID := nearestDefaultThinkingID(ThinkingMedium, thinking)
+		if defaultID == "" {
+			thinking[0].IsDefault = true
+		} else {
+			for i := range thinking {
+				if thinking[i].ID == defaultID {
+					thinking[i].IsDefault = true
+					break
+				}
+			}
+		}
+	}
+	return thinking
 }
 
 // ThinkingOptionsWithLevels 将标准档位勾选结果写回配置，并保留未展示的自定义档位。
@@ -346,36 +373,4 @@ func MapAnthropicEffort(level ThinkingEffort) string {
 	default:
 		return ""
 	}
-}
-
-func thinkingModelName(modelID string) string {
-	lower := strings.ToLower(modelID)
-	if index := strings.LastIndex(lower, "/"); index >= 0 {
-		return lower[index+1:]
-	}
-	return lower
-}
-
-// ThinkingAlwaysOn 报告指定模型是否强制开启思考模式且不允许彻底关闭。
-func ThinkingAlwaysOn(modelID string) bool {
-	name := thinkingModelName(modelID)
-	return strings.Contains(name, "glm-5.3") || strings.Contains(name, "kimi-k3") || name == "k3"
-}
-
-// ThinkingEffortOnly 报告指定模型是否仅接受 effort 档位参数而不支持显式 budget_tokens。
-func ThinkingEffortOnly(modelID string) bool {
-	name := thinkingModelName(modelID)
-	return strings.Contains(name, "kimi-k3") || name == "k3"
-}
-
-// ChatRefusesThinkingNone 报告指定模型在 Chat Completions 接口下是否拒绝 reasoning_effort="none"。
-func ChatRefusesThinkingNone(modelID string) bool {
-	name := thinkingModelName(modelID)
-	return strings.Contains(name, "gemini") || strings.Contains(name, "gemma")
-}
-
-// ResponsesRefusesThinkingNone 报告指定模型在 Responses 接口下是否拒绝 reasoning.effort="none"。
-func ResponsesRefusesThinkingNone(modelID string) bool {
-	name := thinkingModelName(modelID)
-	return ChatRefusesThinkingNone(name) || strings.HasPrefix(name, "o1") || strings.HasPrefix(name, "o3") || strings.HasPrefix(name, "o4") || strings.HasPrefix(name, "gpt-5")
 }

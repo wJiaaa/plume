@@ -291,7 +291,7 @@ func TestSendTurnUpdatedToolInputPropagatesToAfterToolObserveApproveAndRepWatch(
 		Permission: agent.PermissionAsk,
 		Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			approveInputs = append(approveInputs, string(req.ToolInput))
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {
@@ -472,7 +472,7 @@ func TestStewardAnswerSourcePersistsWithToolResult(t *testing.T) {
 			registry := agent.NewRegistry()
 			registry.RegisterTool(&wave4bStubTool{name: "answer", readOnly: true, execFn: func(ctx context.Context, tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
 				if kind == "approval" {
-					if _, err := tc.ApproveDecision(ctx, agent.ApprovalRequest{Title: "synthetic approval"}); err != nil {
+					if _, err := tc.Approve(ctx, agent.ApprovalRequest{Title: "synthetic approval"}); err != nil {
 						t.Error(err)
 					}
 				} else {
@@ -487,9 +487,9 @@ func TestStewardAnswerSourcePersistsWithToolResult(t *testing.T) {
 				{Role: llm.RoleAssistant, StopReason: llm.StopToolUse, Content: []llm.Content{{Type: "tool_use", ID: "answer-1", Name: "answer", Input: json.RawMessage(`{}`)}}},
 				{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "done"}}},
 			}}
-			_, err := NewDefaultHarness(kernel).RunTurn(context.Background(), model, agent.TurnRequest{SessionID: summary.ID, Text: "test", Permission: agent.PermissionAsk /* 只有「请求批准」出审批卡，代答来源才会经审批回调记下 */, Approver: func(_ context.Context, request agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			_, err := NewDefaultHarness(kernel).RunTurn(context.Background(), model, agent.TurnRequest{SessionID: summary.ID, Text: "test", Permission: agent.PermissionAsk, Approver: func(_ context.Context, request agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 				request.RecordAnswerer("com.example.fixture")
-				return agent.DecisionAllowOnce, nil
+				return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 			}, HumanRequester: func(context.Context, workflow.HumanRequest) (workflow.HumanResponse, error) {
 				return workflow.HumanResponse{AnsweredBy: "com.example.fixture", Payload: json.RawMessage(`{"answer":"ok"}`)}, nil
 			}}, agent.TurnCallbacks{})

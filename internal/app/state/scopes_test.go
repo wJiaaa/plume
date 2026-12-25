@@ -127,7 +127,7 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	mainWin.CmdK.Open = true
 	mainWin.NotifyOpen = true
 	mainPane.ModelMenu.Open = true
-	mainWin.Confirms.FullAccess = true
+	mainWin.OpenSessionBypassConfirm("primary", "s-main")
 	mainWin.OpenImageLightbox("", []LightboxImage{{Title: "main.png", Path: "main.png"}}, 0)
 	// 重新打开主窗临时弹层（OpenImageLightbox 内部会先清理本窗临时弹层）
 	mainWin.NotifyOpen = true
@@ -135,7 +135,7 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	mainWin.SyncOverlaySignals()
 
 	sessWin.CmdK.Open = true
-	sessWin.Confirms.FullAccess = true
+	sessWin.OpenSessionBypassConfirm(swPane.ID, "s-pop")
 	sessPane.ModelMenu.Open = true
 	sessPane.PermOpen = true
 	swPane.EnsureComposer().Ac.Open = true
@@ -244,11 +244,11 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 	mainSig := mainWin.OverlaySignals()
 	popSig := popWin.OverlaySignals()
 
-	// 副窗打开 Rename 与 RevertModal：主窗不得认领，且主窗自身 FullAccess 仍独立可用。
+	// 副窗打开 Rename 与 RevertModal：主窗不得认领，且主窗自身 Bypass 确认仍独立可用。
 	popWin.SetConfirmTarget(popID, "s-pop")
 	a.SessionList.Rename = &SessionRenameState{SessionID: "s-pop", WindowID: popID, Draft: "x"}
 	a.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{SessionID: "s-pop", WindowID: popID}
-	mainWin.Confirms.FullAccess = true
+	gotConfirm := mainWin.OpenSessionBypassConfirm("primary", "s-main")
 	mainWin.SyncConfirmDialogSignals()
 	popWin.SyncConfirmDialogSignals()
 
@@ -258,8 +258,27 @@ func TestSharedConfirmWindowOwnershipAndMainWindowRecovery(t *testing.T) {
 	if mainSig.WorkflowRevertOpen.Peek() || !popSig.WorkflowRevertOpen.Peek() {
 		t.Fatalf("RevertModal 信号应仅在副窗为 true：main=%v pop=%v", mainSig.WorkflowRevertOpen.Peek(), popSig.WorkflowRevertOpen.Peek())
 	}
-	if !mainSig.FullAccessConfirm.Peek() {
-		t.Fatal("副窗打开共享确认弹窗时不得压制主窗自身 FullAccess 确认")
+	if got := mainSig.BypassConfirm.Peek(); got == nil || got != gotConfirm || got.IsGlobal || got.TargetSessionID != "s-main" || got.PaneID != "primary" || got.Generation == 0 {
+		t.Fatalf("副窗打开共享确认弹窗时不得压制主窗自身 Bypass 确认，got=%+v", got)
+	}
+	// 验证单调代际与一次性认领（过期代际拒绝、匹配代际一次性消费、全局默认确认区分 IsGlobal）。
+	if _, ok := mainWin.TakeBypassConfirm(gotConfirm.Generation + 99); ok {
+		t.Fatal("不匹配的代际不得认领 Bypass 确认框")
+	}
+	claimed, ok := mainWin.TakeBypassConfirm(gotConfirm.Generation)
+	if !ok || claimed != gotConfirm || mainWin.Confirms.Bypass != nil || mainSig.BypassConfirm.Peek() != nil {
+		t.Fatalf("匹配代际应一次性消费并清空 Bypass 确认框：ok=%v claimed=%+v cur=%+v", ok, claimed, mainWin.Confirms.Bypass)
+	}
+	if _, ok := mainWin.TakeBypassConfirm(gotConfirm.Generation); ok {
+		t.Fatal("已消费的 Bypass 确认框不得被重复认领")
+	}
+	globalConfirm := mainWin.OpenGlobalBypassConfirm()
+	if globalConfirm == nil || !globalConfirm.IsGlobal || globalConfirm.TargetSessionID != "" || globalConfirm.Generation <= gotConfirm.Generation {
+		t.Fatalf("全局 Bypass 确认框应标记 IsGlobal=true 且代际单调递增：%+v", globalConfirm)
+	}
+	mainWin.CloseBypassConfirm()
+	if mainWin.Confirms.Bypass != nil || mainSig.BypassConfirm.Peek() != nil {
+		t.Fatal("CloseBypassConfirm 应清空确认状态与信号")
 	}
 
 	// 副窗直接关闭并销毁后，主窗 TargetPaneID 未受污染，后续打开主窗 Rename/RevertModal 一切正常。

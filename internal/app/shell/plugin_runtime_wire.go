@@ -355,6 +355,11 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	}
 	if rt != nil && rt.Ext != nil {
 		pluginRT.SetSessionStore(store)
+		if store != nil {
+			addCleanup(store.OnDeleted(func(sessionID string) {
+				pluginRT.PurgeSessionApprovalReceipts(sessionID)
+			}))
+		}
 		prevObs := rt.Ext.SetTelemetryObserver(pluginRT.NewTelemetryObserver())
 		prevTrunc := rt.Ext.SetSessionTruncatedPublisher(pluginRT.PublishSessionTruncated)
 		if rt.Agent != nil && rt.Agent.Observer() == nil {

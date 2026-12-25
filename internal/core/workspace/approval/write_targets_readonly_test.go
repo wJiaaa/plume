@@ -67,10 +67,10 @@ func TestSafeDataDirCopyOutStrictChecks(t *testing.T) {
 		if IsSafeDataDirCopyOut("cp "+symToSecret+" "+outFile, scope) {
 			t.Fatal("IsSafeDataDirCopyOut 必须拒绝符号链接源路径")
 		}
-		// cp -a <dataDir> <out> 按硬红线三档分流：完全访问直接执行，帮我批准自动拦下，请求批准强制人工确认。
+		// cp -a <dataDir> <out> 属于非安全只读备份触及 DataDir：全三档均命中自保护红线。
 		cpAll := "cp -a " + dataDir + " " + outFile
-		for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionFull} {
-			requireBashRedline(t, EvaluateBash(scope, cpAll, perm, false, false, ""), perm, cpAll)
+		for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionBypass} {
+			requireBashSelfConfigRedline(t, EvaluateBash(scope, cpAll, perm, false, false, ""), "["+string(perm)+"] "+cpAll)
 		}
 	}
 }
@@ -105,10 +105,10 @@ func TestCommandWriteTargetsTracksCDAndFailClosedUnknown(t *testing.T) {
 		}
 	}
 
-	// 验证 cd ~/.plume-mygo 后的写入命中 DataDir 硬红线：完全访问直接执行，帮我批准自动拦下，请求批准强制人工确认。
+	// 验证 cd ~/.plume-mygo 后的写入命中 DataDir 自保护红线：三档（含 bypass）均须强制人审。
 	cdWrite := `cd ~/.plume-mygo && echo '{}' > projects.json`
-	for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionFull} {
-		requireBashRedline(t, EvaluateBash(scope, cdWrite, perm, false, false, ""), perm, cdWrite)
+	for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionBypass} {
+		requireBashSelfConfigRedline(t, EvaluateBash(scope, cdWrite, perm, false, false, ""), "["+string(perm)+"] "+cdWrite)
 	}
 
 	// 合法工作区内 cd + 写入不应被误杀。

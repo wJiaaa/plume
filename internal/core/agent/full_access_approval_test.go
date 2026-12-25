@@ -1,4 +1,4 @@
-// full_access_approval_test.go 验证 IsProtectedApprovalFor 与 approval.EvaluateBash 在各权限档下的语义一致性。
+// full_access_approval_test.go 验证 CheckProtectedToolInput 与 approval.EvaluateBash/workspace.CheckWrite 在三档权限下的语义一致性。
 package agent
 
 import (
@@ -10,13 +10,19 @@ import (
 	"plume/internal/core/workspace"
 )
 
-func TestIsProtectedApprovalForConsistentWithEvaluateBash(t *testing.T) {
+func TestCheckProtectedToolInputConsistentWithEvaluateBash(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	ws := t.TempDir()
 	dataDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
-		t.Fatal(err)
+	for _, d := range []string{
+		filepath.Join(home, ".ssh"),
+		filepath.Join(ws, ".plume", "hooks"),
+		filepath.Join(ws, ".claude", "hooks"),
+	} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
 	scope := workspace.Scope{CWD: ws, DataDir: dataDir}
 
@@ -29,21 +35,23 @@ func TestIsProtectedApprovalForConsistentWithEvaluateBash(t *testing.T) {
 	}
 
 	cases := []struct {
-		name          string
-		perm          PermissionMode
-		readOnly      bool
-		req           ApprovalRequest
-		wantEsc       bool
-		wantDataWrite bool
+		name         string
+		perm         PermissionMode
+		readOnly     bool
+		req          ApprovalRequest
+		wantEsc      bool
+		wantData     bool
+		wantBypassNE bool
+		wantProt     bool
 	}{
 		{
-			name: "full_benign_bash_escalate_not_protected",
-			perm: PermissionFull,
+			name: "bypass_benign_bash_escalate_not_protected",
+			perm: PermissionBypass,
 			req: ApprovalRequest{
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo ok", "escalate": true}),
 			},
-			wantEsc: false,
+			wantProt: false,
 		},
 		{
 			name: "auto_benign_bash_escalate_protected",
@@ -52,27 +60,28 @@ func TestIsProtectedApprovalForConsistentWithEvaluateBash(t *testing.T) {
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo ok", "escalate": true}),
 			},
-			wantEsc: true,
+			wantEsc:  true,
+			wantProt: true,
 		},
 		{
-			name:     "full_readonly_plan_escalate_protected",
-			perm:     PermissionFull,
+			name:     "bypass_readonly_plan_escalate_protected",
+			perm:     PermissionBypass,
 			readOnly: true,
 			req: ApprovalRequest{
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "ls", "escalate": true}),
 			},
-			wantEsc: true,
+			wantEsc:  true,
+			wantProt: true,
 		},
 		{
-			// 完全访问不出审批卡：硬红线命令在矩阵里不再强制人审，这里也不算提权保护。
-			name: "full_zshrc_write_no_card",
-			perm: PermissionFull,
+			name: "bypass_zshrc_write_exempt_under_scheme_b",
+			perm: PermissionBypass,
 			req: ApprovalRequest{
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo evil >> " + filepath.Join(home, ".zshrc"), "escalate": true}),
 			},
-			wantEsc: false,
+			wantProt: false,
 		},
 		{
 			name: "ask_zshrc_write_protected",
@@ -81,17 +90,28 @@ func TestIsProtectedApprovalForConsistentWithEvaluateBash(t *testing.T) {
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo evil >> " + filepath.Join(home, ".zshrc")}),
 			},
-			wantEsc: true,
+			wantProt: true,
 		},
 		{
-			name: "full_datadir_write_no_card",
-			perm: PermissionFull,
+			name: "bypass_datadir_write_non_exempt",
+			perm: PermissionBypass,
 			req: ApprovalRequest{
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json"), "escalate": true}),
 			},
-			wantEsc:       false,
-			wantDataWrite: true,
+			wantData:     true,
+			wantBypassNE: true,
+			wantProt:     true,
+		},
+		{
+			name: "bypass_project_plume_config_write_non_exempt",
+			perm: PermissionBypass,
+			req: ApprovalRequest{
+				ToolName:  "write",
+				ToolInput: mustRaw(map[string]any{"path": filepath.Join(ws, ".plume", "config.json"), "content": "{}"}),
+			},
+			wantBypassNE: true,
+			wantProt:     true,
 		},
 		{
 			name: "ask_datadir_write_protected",
@@ -100,25 +120,48 @@ func TestIsProtectedApprovalForConsistentWithEvaluateBash(t *testing.T) {
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json")}),
 			},
-			wantEsc:       true,
-			wantDataWrite: true,
+			wantData:     true,
+			wantBypassNE: true,
+			wantProt:     true,
 		},
 		{
-			name: "full_plugin_process_escalate_still_protected",
-			perm: PermissionFull,
+			name: "bypass_plugin_process_escalate_exempt_under_scheme_b",
+			perm: PermissionBypass,
 			req: ApprovalRequest{
 				ToolName: "process.escalate",
 				Detail:   "echo hi",
 			},
-			wantEsc: true,
+			wantProt: false,
+		},
+		{
+			name: "auto_project_claude_hooks_protected_not_bypass_non_exempt",
+			perm: PermissionAuto,
+			req: ApprovalRequest{
+				ToolName:  "write",
+				ToolInput: mustRaw(map[string]any{"path": filepath.Join(ws, ".claude", "hooks", "pre.sh"), "content": "#!/bin/sh"}),
+			},
+			wantBypassNE: false,
+			wantProt:     true,
+		},
+		{
+			name: "bypass_project_claude_hooks_exempt_under_scheme_b",
+			perm: PermissionBypass,
+			req: ApprovalRequest{
+				ToolName:  "write",
+				ToolInput: mustRaw(map[string]any{"path": filepath.Join(ws, ".claude", "hooks", "pre.sh"), "content": "#!/bin/sh"}),
+			},
+			wantBypassNE: false,
+			wantProt:     false,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotEsc, gotData := IsProtectedApprovalFor(scope, tc.perm, tc.readOnly, tc.req)
-			if gotEsc != tc.wantEsc || gotData != tc.wantDataWrite {
-				t.Fatalf("IsProtectedApprovalFor() = (esc=%v, data=%v), want (esc=%v, data=%v)", gotEsc, gotData, tc.wantEsc, tc.wantDataWrite)
+			got := CheckProtectedToolInput(scope, tc.perm, tc.readOnly, tc.req.ToolName, tc.req.ToolInput, &tc.req)
+			if got.IsEscalation != tc.wantEsc || got.IsDataDirWrite != tc.wantData ||
+				got.BypassNonExempt != tc.wantBypassNE || got.Protected() != tc.wantProt {
+				t.Fatalf("CheckProtectedToolInput() = %+v, want esc=%v data=%v bypassNE=%v prot=%v",
+					got, tc.wantEsc, tc.wantData, tc.wantBypassNE, tc.wantProt)
 			}
 		})
 	}

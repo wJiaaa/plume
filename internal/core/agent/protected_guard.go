@@ -15,19 +15,22 @@ import (
 
 // ProtectedCheck 描述宿主对单次工具入参或审批请求的权威安全护栏核验结果。
 type ProtectedCheck struct {
-	IsEscalation   bool
-	IsDataDirWrite bool
-	MustAskHuman   bool
-	MalformedInput bool
+	IsEscalation    bool
+	IsDataDirWrite  bool
+	BypassNonExempt bool
+	MustAskHuman    bool
+	MalformedInput  bool
 }
 
 // Protected 报告该调用或审批请求是否命中任一不可被插件自动放行绕过的硬安全红线。
 func (c ProtectedCheck) Protected() bool {
-	return c.IsEscalation || c.IsDataDirWrite || c.MustAskHuman || c.MalformedInput
+	return c.IsEscalation || c.IsDataDirWrite || c.BypassNonExempt || c.MustAskHuman || c.MalformedInput
 }
 
 // CheckProtectedToolInput 按当前权限档与计划只读态，对工具入参（或审批请求）执行权威安全核验。
-// 覆盖严格 JSON 键冲突拒绝、提权、显式 MustAskHuman、写 DataDir、scratch 路径逃逸、密钥与敏感文件读写红线（含携带 DiffPath 的受控工作区写提交）。
+// 全部路径红线委托 workspace/approval 单一权威判定：覆盖严格 JSON 键冲突拒绝、完全访问唯一自保护红线
+// （DataDir 非临时写入与 .plume/config.json）、ask/auto 下提权与敏感配置目录（.plume/*、.claude/*、.mcp.json）、
+// 密钥/凭据与持久化后门读写红线。
 func CheckProtectedToolInput(
 	scope workspace.Scope,
 	perm PermissionMode,
@@ -44,6 +47,7 @@ func CheckProtectedToolInput(
 	if req != nil {
 		out.IsEscalation = req.IsEscalation
 		out.MustAskHuman = req.MustAskHuman
+		out.BypassNonExempt = req.BypassNonExempt
 		if len(rawInput) == 0 && len(req.ToolInput) > 0 {
 			rawInput = req.ToolInput
 		}
@@ -59,12 +63,13 @@ func CheckProtectedToolInput(
 		input = decoded
 	}
 
-	permNorm := approval.PermissionMode(NormalizePermissionMode(perm))
+	permNorm := approval.NormalizeMode(perm)
+	bypassActive := permNorm == approval.PermissionBypass && !readOnly
 	escalateArg := approvalBoolArg(input, "escalate")
-	if escalateArg && (permNorm != approval.PermissionFull || readOnly) {
+	if escalateArg && !bypassActive {
 		out.IsEscalation = true
 	}
-	if strings.EqualFold(name, "process.escalate") {
+	if strings.EqualFold(name, "process.escalate") && !bypassActive {
 		out.IsEscalation = true
 	}
 	if name == "bash" || name == "monitor" {
@@ -73,13 +78,56 @@ func CheckProtectedToolInput(
 			cmd = strings.TrimSpace(req.Detail)
 		}
 		if cmd != "" {
-			if approval.EvaluateBash(scope, cmd, permNorm, readOnly, escalateArg, "").MustAskHuman {
-				out.IsEscalation = true
+			bDec := approval.EvaluateBash(scope, cmd, permNorm, readOnly, escalateArg, "")
+			if bDec.BypassNonExempt {
+				out.BypassNonExempt = true
 				out.MustAskHuman = true
 			}
-			if CommandWritesDataDir(cmd, scope) {
-				out.IsDataDirWrite = true
+			if bDec.MustAskHuman && !bypassActive {
+				out.MustAskHuman = true
+				if escalateArg || bDec.IsEscalation {
+					out.IsEscalation = true
+				}
 			}
+			if approval.CommandWritesDataDir(cmd, scope) {
+				out.IsDataDirWrite = true
+				out.BypassNonExempt = true
+				out.MustAskHuman = true
+			}
+			if approval.CommandWritesProjectPlumeConfig(cmd, scope) {
+				out.BypassNonExempt = true
+				out.MustAskHuman = true
+			}
+		}
+	}
+
+	applyWriteDecision := func(rawTarget string) {
+		resolved, escapedScratch := resolveProtectedGuardPath(scope, rawTarget)
+		if escapedScratch {
+			out.IsDataDirWrite = true
+			out.BypassNonExempt = true
+			out.MustAskHuman = true
+		}
+		if isProtectedDataDirTarget(scope, rawTarget) || isProtectedDataDirTarget(scope, resolved) {
+			out.IsDataDirWrite = true
+			out.BypassNonExempt = true
+			out.MustAskHuman = true
+		}
+		wDec := workspace.CheckWrite(scope, resolved)
+		if wDec.BypassNonExempt {
+			out.BypassNonExempt = true
+			out.MustAskHuman = true
+		}
+		if wDec.IsDataDir {
+			out.IsDataDirWrite = true
+			out.BypassNonExempt = true
+			out.MustAskHuman = true
+		}
+		if wDec.SymlinkEscape {
+			out.MustAskHuman = true
+		}
+		if !bypassActive && wDec.MustAskHuman {
+			out.MustAskHuman = true
 		}
 	}
 
@@ -92,50 +140,42 @@ func CheckProtectedToolInput(
 		}
 	}
 	if rawPath != "" {
-		resolved, escapedScratch := resolveProtectedGuardPath(scope, rawPath)
-		if escapedScratch {
-			out.IsDataDirWrite = true
-		}
 		if isProtectedWriteTool(name, input, req) {
-			if isProtectedDataDirTarget(scope, rawPath) || isProtectedDataDirTarget(scope, resolved) {
-				out.IsDataDirWrite = true
-			}
-			if isProjectPlumeConfigPath(resolved) {
-				out.MustAskHuman = true
-			}
-			if wDec := workspace.CheckWrite(scope, resolved); wDec.MustAskHuman {
-				out.MustAskHuman = true
-				if wDec.IsDataDir {
-					out.IsDataDirWrite = true
+			applyWriteDecision(rawPath)
+		} else if isProtectedReadTool(name) {
+			if !bypassActive {
+				resolved, _ := resolveProtectedGuardPath(scope, rawPath)
+				if rDec := approval.EvaluateRead(scope, resolved, permNorm); rDec.MustAskHuman {
+					out.MustAskHuman = true
 				}
 			}
-		} else if isProtectedReadTool(name) {
-			if rDec := workspace.CheckRead(scope, resolved); rDec.MustAskHuman {
+		} else {
+			resolved, escapedScratch := resolveProtectedGuardPath(scope, rawPath)
+			if escapedScratch || isProtectedDataDirTarget(scope, rawPath) || isProtectedDataDirTarget(scope, resolved) {
+				out.IsDataDirWrite = true
+				out.BypassNonExempt = true
+				out.MustAskHuman = true
+			}
+			if workspace.IsProjectPlumeConfigPath(resolved) {
+				out.BypassNonExempt = true
 				out.MustAskHuman = true
 			}
 		}
 	}
 
 	if req != nil && strings.TrimSpace(req.DiffPath) != "" {
-		if isProtectedDataDirTarget(scope, req.DiffPath) {
+		applyWriteDecision(req.DiffPath)
+	}
+	if req != nil && strings.TrimSpace(req.Detail) != "" {
+		if strings.TrimSpace(scope.DataDir) != "" && approval.CommandWritesDataDir(req.Detail, scope) {
 			out.IsDataDirWrite = true
-		}
-		absDiff := workspace.ExpandAndAbs(scope.CWD, req.DiffPath)
-		if isProjectPlumeConfigPath(absDiff) {
+			out.BypassNonExempt = true
 			out.MustAskHuman = true
 		}
-		if wDec := workspace.CheckWrite(scope, absDiff); wDec.MustAskHuman {
+		if approval.CommandWritesProjectPlumeConfig(req.Detail, scope) {
+			out.BypassNonExempt = true
 			out.MustAskHuman = true
-			if wDec.IsDataDir {
-				out.IsDataDirWrite = true
-			}
 		}
-	}
-	if req != nil && strings.TrimSpace(scope.DataDir) != "" && CommandWritesDataDir(req.Detail, scope) {
-		out.IsDataDirWrite = true
-	}
-	if strings.TrimSpace(scope.DataDir) != "" && rawPath != "" && isProtectedDataDirTarget(scope, rawPath) && !isProtectedReadTool(name) {
-		out.IsDataDirWrite = true
 	}
 	return out
 }
@@ -158,12 +198,27 @@ func isProtectedReadTool(name string) bool {
 	}
 }
 
-func isProjectPlumeConfigPath(path string) bool {
-	if strings.TrimSpace(path) == "" {
-		return false
+// ResolveEscalationApprovalTarget 为改参升级写操作解析规范目标工具名与目标参数：
+// 对 tool_call 代理自动展开其最终目标 tool 与 arguments，确保审批绑定真实目标工具而非代理名。
+func ResolveEscalationApprovalTarget(callName string, finalInput json.RawMessage) (string, json.RawMessage) {
+	if strings.TrimSpace(callName) != ProxyToolCall {
+		return callName, finalInput
 	}
-	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(workspace.Canonical(path)), `\`, "/"))
-	return slash == ".plume/config.json" || strings.HasSuffix(slash, "/.plume/config.json")
+	var obj map[string]any
+	if err := json.Unmarshal(finalInput, &obj); err != nil || len(obj) == 0 {
+		return callName, finalInput
+	}
+	targetName, _ := obj["tool"].(string)
+	targetName = strings.TrimSpace(targetName)
+	if targetName == "" {
+		return callName, finalInput
+	}
+	if rawArgs, ok := obj["arguments"]; ok && rawArgs != nil {
+		if encoded, err := json.Marshal(rawArgs); err == nil {
+			return targetName, encoded
+		}
+	}
+	return targetName, json.RawMessage(`{}`)
 }
 
 func resolveProtectedGuardPath(scope workspace.Scope, raw string) (string, bool) {

@@ -210,15 +210,17 @@ func TestHarnessStubsInterceptUIAndEvents(t *testing.T) {
 		if err != nil || !app.IsApproved() {
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "not approved")
 		}
-		ans, err := run.AskHuman(ctx, pluginsdk.AskHumanRequest{Question: "env?"})
-		if err != nil || !ans.Answered {
+		ans, err := run.AskHuman(ctx, pluginsdk.AskHumanRequest{
+			Questions: []pluginsdk.AskHumanQuestion{{ID: "q1", Kind: pluginsdk.AskHumanKindText, Question: "env?"}},
+		})
+		if err != nil || ans.Outcome != pluginsdk.AskHumanOutcomeAnswered || len(ans.Answers) != 1 {
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "human declined")
 		}
 		resp, err := run.Fetch(ctx, pluginsdk.FetchRequest{Method: "GET", URL: "https://api.example.com/status"})
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		execRes, err := run.Exec(ctx, pluginsdk.ExecRequest{Command: "echo", Args: []string{ans.Answer}})
+		execRes, err := run.Exec(ctx, pluginsdk.ExecRequest{Command: "echo", Args: []string{ans.Answers[0].CustomText}})
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
@@ -291,7 +293,10 @@ func TestHarnessStubsInterceptUIAndEvents(t *testing.T) {
 			return pluginsdk.ApproveResult{Decision: pluginsdk.ApproveDecisionAllowOnce}, nil
 		}),
 		plugintest.WithAskHumanHandler(func(_ context.Context, _ pluginsdk.AskHumanRequest) (pluginsdk.AskHumanResult, error) {
-			return pluginsdk.AskHumanResult{Answered: true, Answer: "prod"}, nil
+			return pluginsdk.AskHumanResult{
+				Outcome: pluginsdk.AskHumanOutcomeAnswered,
+				Answers: []pluginsdk.AskHumanAnswer{{QuestionID: "q1", CustomText: "prod"}},
+			}, nil
 		}),
 		plugintest.WithFetchHandler(func(_ context.Context, _ pluginsdk.FetchRequest) (pluginsdk.FetchResult, error) {
 			return pluginsdk.FetchResult{Status: 200, Body: "200-OK"}, nil

@@ -22,7 +22,7 @@ type NativeActionPolicy struct {
 	Action           string
 	ReadOnly         bool
 	RequiresApproval bool
-	MinPermission    string // "ask" | "auto" | "full"
+	MinPermission    string // "ask" | "auto" | "bypass"
 }
 
 // NativeActionCheckInput 汇总用户点击原生动作瞬间宿主重新核验所需的权威运行时状态。
@@ -31,7 +31,7 @@ type NativeActionCheckInput struct {
 	CurrentSessionID  string
 	CurrentEpoch      uint64
 	EffectiveReadOnly bool
-	PermissionMode    string // "ask" | "auto" | "full"
+	PermissionMode    string // "ask" | "auto" | "bypass"
 	UserGesture       bool
 }
 
@@ -125,7 +125,7 @@ func (r *NativeActionRegistry) EvaluateClick(in NativeActionCheckInput) NativeAc
 			Reason: fmt.Sprintf("native action %q requires permission %q (current %q)", action, minPerm, curPerm),
 		}
 	}
-	needsApproval := pol.RequiresApproval || (!pol.ReadOnly && curPerm != "full")
+	needsApproval := pol.RequiresApproval || (!pol.ReadOnly && curPerm != "bypass")
 	return NativeActionCheckDecision{
 		Allowed:       true,
 		NeedsApproval: needsApproval,
@@ -173,7 +173,7 @@ func normalizeActionName(raw string) string {
 
 func normalizePermName(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "ask", "auto", "full":
+	case "ask", "auto", "bypass":
 		return strings.ToLower(strings.TrimSpace(raw))
 	default:
 		return ""
@@ -186,7 +186,7 @@ func permRank(perm string) int {
 		return 1
 	case "auto":
 		return 2
-	case "full":
+	case "bypass":
 		return 3
 	default:
 		return 1

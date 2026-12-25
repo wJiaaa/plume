@@ -321,8 +321,6 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			for n := extractBgDeliveryCount(tc); n > 0; n-- {
 				add("bg_delivery", "", failed)
 			}
-		case "mcp_search", "mcp_call":
-			add("mcp", "", failed)
 		case "todo_write":
 			add("todo_write", "", failed)
 		default:
@@ -431,8 +429,6 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		switch canon {
 		case "read", "ls", "glob", "grep", "write", "edit", "bash", "recall":
 			counts[canon]++
-		case "mcp_search", "mcp_call":
-			counts["mcp"]++
 		case "todo_write":
 			counts["todo_write"]++
 		case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":

@@ -393,7 +393,7 @@ func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 		aprMu.Lock()
 		approvals = append(approvals, req)
 		aprMu.Unlock()
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	})
 	var res struct {
 		Sealed, Unsealed        string

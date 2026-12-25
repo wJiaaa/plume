@@ -83,9 +83,9 @@ func (a *app) syncStageGeometryForCurrentSession() {
 }
 
 type topTitleKey struct {
-	show, hasStage, isWS                bool
-	sid, title, projID, projName, wsCWD string
-	plugs                               uint64
+	show, hasStage, isWS         bool
+	sid, projID, projName, wsCWD string
+	plugs                        uint64
 }
 
 func (a *app) topTitleKey() topTitleKey {
@@ -98,10 +98,7 @@ func (a *app) topTitleKey() topTitleKey {
 	if !a.sessions.HasActiveChatTitle() {
 		return topTitleKey{hasStage: hasStage, plugs: plugs}
 	}
-	sid, title, projID, projName, wsCWD, isWS := a.CurrentID, "", "", "", "", false
-	if sid != "" {
-		title = a.sessions.SessionTitleByID(sid)
-	}
+	sid, projID, projName, wsCWD, isWS := a.CurrentID, "", "", "", false
 	if pr := a.ProjectForSession(sid); pr != nil {
 		projID, projName = pr.ID, pr.Name
 	} else if sid != "" {
@@ -109,7 +106,7 @@ func (a *app) topTitleKey() topTitleKey {
 			wsCWD, isWS = chatCWD, true
 		}
 	}
-	return topTitleKey{true, hasStage, isWS, sid, title, projID, projName, wsCWD, plugs}
+	return topTitleKey{true, hasStage, isWS, sid, projID, projName, wsCWD, plugs}
 }
 
 func (a *app) stageColumnSigSlot(stageActive bool) float32 {

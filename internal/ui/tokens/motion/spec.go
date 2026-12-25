@@ -310,6 +310,25 @@ func TagPopSpec() Spec {
 	}
 }
 
+// AttachmentTileWrapSpec 返回附件条单格外框的原生 FLIP 兄弟补位与快收缩隐退场规格：
+// Position 以 180ms EaseCubicOut 即时驱动删除后的兄弟平滑左移（零 Delay），
+// 退场以 130ms EaseInCubic 缩至 0.5× 淡出；入场错峰由内层按批次独立控制以免拖慢补位。
+func AttachmentTileWrapSpec() Spec {
+	return Spec{
+		Transition: ui.Transition{
+			Animation:    ui.Animation{Duration: DurationTileReflow, Ease: EaseCubicOut},
+			Opacity:      true,
+			Pose:         true,
+			Position:     true,
+			ExitDuration: DurationTileExit,
+			ExitEase:     EaseInCubic,
+			ExitDelay:    -1,
+		},
+		Exit:    s.Of(s.Scale(0.5), s.Opacity(0)),
+		HasExit: true,
+	}
+}
+
 // SwitchOvershootAnim 返回 Switch 圆钮专属过冲弹动动画（260ms EaseOvershoot）。
 func SwitchOvershootAnim() ui.Animation {
 	return ui.Animation{

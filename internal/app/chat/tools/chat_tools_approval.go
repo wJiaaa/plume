@@ -1,18 +1,15 @@
-// chat_tools_approval.go 管理待审批工具队列状态并渲染审批请求横幅与交互按钮。
+// chat_tools_approval.go 管理统一待审批/问答/计划/MCP 表单请求队列并驱动输入框上方与非对话页底部的浮卡槽位派发。
 package tools
 
 import (
 	"cmp"
-	"encoding/json"
 	"slices"
 	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
 
-	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -20,15 +17,17 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.ApprovalDecision, expiresAt time.Time) {
-	pa := &state.PendingApproval{Req: req, RespCh: respCh, ExpiresAt: expiresAt}
+	pa := &state.PendingApproval{
+		Req:           req,
+		RespCh:        respCh,
+		AllowFeedback: true,
+		ExpiresAt:     expiresAt,
+	}
 	if req.DiffPath != "" && (req.DiffOld != "" || req.DiffNew != "") {
 		pa.DiffState, pa.DiffFits = buildInlineDiffState(req.DiffPath, req.DiffOld, req.DiffNew)
 	}
@@ -46,9 +45,12 @@ func (a *view) enqueueApproval(req agent.ApprovalRequest, respCh chan agent.Appr
 func (a *view) removeApprovalAt(i int, id string) {
 	reqSID := a.app.AgentRuntime.Approvals[i].Req.SessionID
 	a.app.AgentRuntime.Approvals = append(a.app.AgentRuntime.Approvals[:i], a.app.AgentRuntime.Approvals[i+1:]...)
+	if a.host != nil && a.host.askDrafts != nil {
+		delete(a.host.askDrafts, id)
+	}
 	a.app.SyncHumanWaitMetrics(reqSID, time.Now())
 	a.clearPaneCollapsedApproval(id)
-	if a.host.CleanupRequestCard != nil {
+	if a.host != nil && a.host.CleanupRequestCard != nil {
 		a.host.CleanupRequestCard(id)
 	}
 	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
@@ -64,19 +66,22 @@ func (a *view) cancelApproval(id string) {
 			if pa.OnDismiss != nil {
 				pa.OnDismiss()
 			}
+			if pa.Elicit != nil {
+				pa.Elicit.Cancel()
+			}
 		})
 		a.removeApprovalAt(i, id)
 		return
 	}
 }
+
 func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
-	// 后端硬门禁：Steward 代管期间严禁任何路径沉淀 DecisionAlwaysAllow 永久白名单。
 	for i, pa := range a.app.AgentRuntime.Approvals {
 		if pa.Req.ID != id {
 			continue
 		}
-		if dec == agent.DecisionAlwaysAllow && a.app.IsSessionStewardActive(pa.Req.SessionID) {
-			dec = agent.DecisionAllowOnce
+		if dec.Source == "" {
+			dec.Source = agent.SourceHuman
 		}
 		settled := false
 		pa.SettleOnce.Do(func() { pa.Answering, settled = true, true })
@@ -84,9 +89,11 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 			return
 		}
 		a.removeApprovalAt(i, id)
-		select {
-		case pa.RespCh <- dec:
-		default:
+		if pa.RespCh != nil {
+			select {
+			case pa.RespCh <- dec:
+			default:
+			}
 		}
 		return
 	}
@@ -95,23 +102,9 @@ func (a *view) resolveApproval(id string, dec agent.ApprovalDecision) {
 func (a *view) hasPendingApprovalForSession(sessionID string) bool {
 	return sessionID != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.SessionID == sessionID })
 }
+
 func (a *view) hasPendingApprovalForCall(callID string) bool {
 	return callID != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa.Req.CallID == callID })
-}
-
-func approvalKindLabelFn(toolName string) func() string {
-	switch toolName {
-	case "bash":
-		return locales.ApprovalKindCommand
-	case "write":
-		return locales.ApprovalKindWrite
-	case "edit":
-		return locales.ApprovalKindEdit
-	case "read", "ls", "glob", "grep":
-		return locales.ApprovalKindRead
-	default:
-		return nil
-	}
 }
 
 type approvalBannerKey struct {
@@ -123,13 +116,45 @@ type approvalBannerKey struct {
 	framed        bool // 画成输入框上方的浮卡，外框由出入场容器来画
 }
 
-// HasVisibleApprovalBannerFor 报告指定窗格当前是否存在活跃待展示的审批/问答/他话待审卡。
+// HasVisibleApprovalBannerFor 报告指定窗格当前是否存在活跃待展示的审批/问答/表单/他话待审卡（含内联与浮动）。
 func HasVisibleApprovalBannerFor(a *state.App, cp *state.ChatPane) bool {
 	return a != nil && len(a.AgentRuntime.Approvals) > 0 && newView(a, nil).computeApprovalBannerKey(cp, false).mode != 0
 }
 
+// HasInlineRequestFor 报告启用消息流内联宿主的窗格当前是否存在本会话待处理请求卡。
+func HasInlineRequestFor(a *state.App, cp *state.ChatPane) bool {
+	if a == nil || cp == nil || !cp.InlineRequestHost || len(a.AgentRuntime.Approvals) == 0 {
+		return false
+	}
+	return newView(a, nil).computeApprovalBannerKey(cp, false).mode == 2
+}
+
+// HasInlineRequestOrExitingFor 报告消息流末尾是否需要保留内联请求槽（活跃请求或处于受控退场期）。
+func HasInlineRequestOrExitingFor(a *state.App, cp *state.ChatPane) bool {
+	if a == nil || cp == nil || !cp.InlineRequestHost {
+		return false
+	}
+	_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
+	if cp.EnsureApprovalExiting().Get() {
+		return true
+	}
+	return HasInlineRequestFor(a, cp)
+}
+
+// HasVisibleFloatingBannerFor 报告输入框上方浮动槽位此刻是否实际显示着浮卡或跨会话提示条。
+func HasVisibleFloatingBannerFor(a *state.App, cp *state.ChatPane) bool {
+	if a == nil || len(a.AgentRuntime.Approvals) == 0 {
+		return false
+	}
+	key := newView(a, nil).computeApprovalBannerKey(cp, false)
+	if cp != nil && cp.InlineRequestHost {
+		return key.mode == 1
+	}
+	return key.mode != 0
+}
+
 // ApprovalBannerSuppressesInlineCard 报告指定窗格审批卡是否正在展示或处于受控退场交接期，
-// 供内联待办/Agent Plan 卡片与回底按钮统一订阅，实现审批轻落退场后再平滑承接，杜绝同帧抢位叠印。
+// 供输入框占位提示与旧内联待办卡片统一订阅。
 func ApprovalBannerSuppressesInlineCard(a *state.App, cp *state.ChatPane) bool {
 	if a != nil {
 		_, _ = a.Signals.Watch(kit.DomainOverlays), a.Signals.Watch(kit.DomainChat)
@@ -155,12 +180,80 @@ func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) ap
 	return approvalBannerKey{mode: 2, paneSID: sid, reqID: pa.Req.ID, kind: pa.Kind, hasPluginCard: plugin, framed: usesComposerFrame(pa, plugin)}
 }
 
-// buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答卡，并以受控入退场容器替代 flagExiting 防父槽坍塌下坠。
+// buildInlineRequestFor 在消息流末尾（ItemInlineRequest）内联渲染当前窗格待处理请求卡，
+// 采用左对齐限宽静默卡（无毛玻璃与投影）并在结算后播受控退场（4.A）。
+func (a *view) buildInlineRequestFor(cp *state.ChatPane) {
+	pal := theme.Reader()
+	targetMemo := ui.NewMemo(func() approvalBannerKey {
+		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		key := a.computeApprovalBannerKey(cp, true)
+		if key.mode != 2 {
+			return approvalBannerKey{}
+		}
+		key.framed = false
+		return key
+	})
+	extraFor := func(reqID string) func() int {
+		return func() int {
+			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			return a.paneApprovalExtraCount(cp, reqID)
+		}
+	}
+	instantExit := func(prev approvalBannerKey) bool {
+		return prev.reqID != "" && a.findPendingApproval(prev.reqID) != nil
+	}
+	opts := composerFrameOptions[approvalBannerKey]{
+		framed: func(approvalBannerKey) bool { return false },
+		instantSwap: func(prev, next approvalBannerKey) bool {
+			return prev.paneSID != next.paneSID || (prev.reqID != "" && a.findPendingApproval(prev.reqID) != nil)
+		},
+		enterOnMount: func(k approvalBannerKey) bool {
+			pa := a.findPendingApproval(k.reqID)
+			return pa != nil && pa.ShownAt.IsZero()
+		},
+	}
+	frame, render := composerFrame(a, opts, func(key approvalBannerKey) {
+		if key.mode != 2 {
+			return
+		}
+		pa := a.findPendingApproval(key.reqID)
+		if pa == nil {
+			return
+		}
+		sid := a.paneSessionID(cp)
+		reqSID := pa.Req.SessionID
+		readSrc := func() string {
+			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			return a.approvalSourceLabel(sid, reqSID)
+		}
+		prevInline := a.inlineMode
+		a.inlineMode = true
+		defer func() { a.inlineMode = prevInline }()
+		a.renderApprovalHeadCard(cp, pa, readSrc, extraFor(pa.Req.ID), sid, pal)
+	})
+	anim.FloatCardPresence(
+		paneScopedKey(cp, "inline-request-presence"),
+		targetMemo,
+		func(k approvalBannerKey) bool { return k.mode == 2 },
+		a.readEffectiveReduced,
+		instantExit,
+		func(exiting bool) { cp.SetApprovalExiting(exiting) },
+		frame,
+		render,
+	)
+}
+
+// buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答/MCP 表单卡，并以受控入退场容器防止父槽坍塌下坠。
+// 当窗格启用 InlineRequestHost 时，本槽位仅负责渲染跨会话跳转提示条（mode==1）。
 func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	pal := theme.Reader()
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
 		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
-		return a.computeApprovalBannerKey(cp, true)
+		key := a.computeApprovalBannerKey(cp, true)
+		if cp != nil && cp.InlineRequestHost && key.mode == 2 {
+			return approvalBannerKey{}
+		}
+		return key
 	})
 	extraFor := func(reqID string) func() int {
 		return func() int {
@@ -195,8 +288,13 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 			a.renderApprovalHeadCard(cp, pa, readSrc, extraFor(pa.Req.ID), sid, pal)
 		}
 	})
+	onExiting := func(exiting bool) {
+		if cp == nil || !cp.InlineRequestHost {
+			cp.SetApprovalExiting(exiting)
+		}
+	}
 	anim.FloatCardPresence(paneScopedKey(cp, "approval-presence"), targetMemo, func(k approvalBannerKey) bool { return k.mode != 0 },
-		a.readEffectiveReduced, instantExit, func(exiting bool) { cp.SetApprovalExiting(exiting) }, frame, render)
+		a.readEffectiveReduced, instantExit, onExiting, frame, render)
 }
 
 func approvalCardMetaStyle(pal ui.Reader[theme.Palette]) s.Attr {
@@ -209,28 +307,26 @@ func approvalCardMetaStyle(pal ui.Reader[theme.Palette]) s.Attr {
 	)
 }
 
-func cardChevronColor(pal ui.Reader[theme.Palette], hovered func() bool) *ui.AnimatedColor {
-	return anim.ChevronHoverColor(
-		pal,
-		hovered,
-		func(cur theme.Palette) s.Color { return cur.InkFaint },
-		func(cur theme.Palette) s.Color { return cur.Ink },
-	)
-}
-
 func renderExpiryMetaText(expiryReader ui.Reader[string], meta s.Attr) {
 	ui.Show(func() bool { return expiryReader.Get() != "" }, func() {
 		ui.Text(expiryReader.Get).Style(meta)
 	})
 }
 
-// usesComposerFrame 说 renderApprovalHeadCard 会不会把这条画成输入框上方的浮卡（审批卡、提问卡）；
+// usesComposerFrame 说 renderApprovalHeadCard 会不会把这条画成输入框上方的浮卡（审批卡、提问卡、MCP 表单卡）；
 // 插件卡和带计划的计划卡自带外框。分派改了这里要跟着改。
 func usesComposerFrame(pa *state.PendingApproval, pluginCard bool) bool {
 	return !pluginCard && (pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil)
 }
 
 func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, sid string, pal ui.Reader[theme.Palette]) {
+	if pa != nil && pa.ShownAt.IsZero() {
+		pa.ShownAt = approvalClockNow(ui.Current())
+	}
+	if pa.Kind == statewf.RequestKindElicitation && pa.Elicit != nil {
+		a.buildElicitationCardFor(cp, pa, readExtra, readSrc)
+		return
+	}
 	if a.tryBuildPluginRequestCard(cp, pa, readSrc, readExtra, true) {
 		return
 	}
@@ -242,284 +338,20 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 		a.buildPlanApprovalCardFor(cp, pa, readExtra, false, "")
 		return
 	}
-	req := pa.Req
-	collapsedPtr := a.paneCollapsedApprovalPtr(cp)
-	collapsedSig := ui.NewSignal(collapsedPtr != nil && *collapsedPtr == req.ID)
-	kindLabelFn := approvalKindLabelFn(req.ToolName)
-	expiryReader := approvalExpirySignal(pa.ExpiresAt)
-	openReader := func() bool { return !collapsedSig.Get() }
-	metaStyle := approvalCardMetaStyle(pal)
-	card := ui.Column().Key(paneScopedKey(cp, "approval-card-"+req.ID))
-	a.styleComposerFloatCard(card, func() string { return locales.ApprovalDialogLabel(req.Title) })
-	cardSize := card.Size()
-	winSize := ui.Current().Size()
-	isNarrow := ui.NewMemo(func() bool {
-		w := cardSize.Get().Width
-		if w <= 0 {
-			w = winSize.Get().Width
-		}
-		return w > 0 && w < 380
-	})
-	hasMeta := kindLabelFn != nil || !pa.ExpiresAt.IsZero()
-	renderMetaItems := func() {
-		buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+req.ID), readSrc)
-		if kindLabelFn != nil {
-			ui.Text(kindLabelFn).Style(metaStyle)
-		}
-		renderExpiryMetaText(expiryReader, metaStyle)
-		a.renderQueuedMoreMeta(paneScopedKey(cp, "approval-more-"+req.ID), readExtra, pal)
-	}
-	card.Children(func() {
-		hdrHovered := ui.NewSignal(false)
-		caretCol := cardChevronColor(pal, hdrHovered.Get)
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:       paneScopedKey(cp, "approval-head-"+req.ID),
-			Tone:      primitive.ToneBare,
-			FillWidth: true,
-			Label: func() string {
-				if collapsedSig.Get() {
-					return locales.ApprovalExpandCard()
-				}
-				return locales.ApprovalCollapseCard()
-			},
-			Tooltip:  func() string { return req.Title },
-			Expanded: openReader,
-			OnHover:  hdrHovered.Set,
-			ExtraStyle: []s.Attr{
-				s.Dynamic(func() s.Attr {
-					narrow := isNarrow.Get()
-					hPad := float32(16)
-					rPad := float32(14)
-					if narrow {
-						hPad, rPad = 12, 10
-					}
-					if collapsedSig.Get() {
-						return s.Padding(9, hPad)
-					}
-					return s.Padding(10, rPad, 4, hPad)
-				}),
-			},
-			OnClick: func() {
-				next := !collapsedSig.Peek()
-				if collapsedPtr != nil {
-					if *collapsedPtr = ""; next {
-						*collapsedPtr = req.ID
-					}
-				}
-				collapsedSig.Set(next)
-				a.app.Signals.Notify(kit.DomainOverlays)
-			},
-			Children: func(_ primitive.InteractiveState) {
-				ui.DynamicOn(isNarrow.Get, func(narrow bool) {
-					if !narrow {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-							if badge := approvalLeadingBadge(req); badge != nil {
-								display.ThemedImage(display.ThemedImageSpec{Light: badge.Light, Dark: badge.Dark, Size: 16})
-							} else {
-								ui.Icon(icons.ShieldAlert).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(pal)), s.NoShrink(true))
-							}
-							ui.Text(req.Title).Style(
-								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35),
-								s.TextColor(palInk(pal)), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
-							)
-							renderMetaItems()
-							ui.Box().Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-								anim.RotatingChevron(openReader, 13, caretCol.Get, 0, a.app.ReduceMotion())
-							})
-						})
-						return
-					}
-					// 窄侧栏（<380px）采用两行头：首行独占标题防止中文单字折行，次行紧跟元信息。
-					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
-							if badge := approvalLeadingBadge(req); badge != nil {
-								display.ThemedImage(display.ThemedImageSpec{Light: badge.Light, Dark: badge.Dark, Size: 16})
-							} else {
-								ui.Icon(icons.ShieldAlert).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(pal)), s.NoShrink(true))
-							}
-							ui.Text(req.Title).Style(
-								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35),
-								s.TextColor(palInk(pal)), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
-							)
-							ui.Box().Style(s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-								anim.RotatingChevron(openReader, 13, caretCol.Get, 0, a.app.ReduceMotion())
-							})
-						})
-						ui.Show(func() bool {
-							return hasMeta || (readSrc != nil && strings.TrimSpace(readSrc()) != "") || readExtra() > 0
-						}, func() {
-							ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 0, 22), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(renderMetaItems)
-						})
-					})
-				})
-			},
-		})
-		anim.PlumeCollapsibleBlockOnSurface(
-			paneScopedKey(cp, "approval-collapse-"+req.ID),
-			openReader,
-			a.app.ReduceMotion(),
-			pal.Peek().Float,
-			func() { a.buildApprovalCardBody(cp, pa, sid, pal, isNarrow) },
-		)
-	})
-	a.registerApprovalCardShortcuts(cp, pa, sid, card, collapsedSig)
-}
-
-func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApproval, sid string, pal ui.Reader[theme.Palette], isNarrow ui.Reader[bool]) {
-	req, reqID, mutedCol := pa.Req, pa.Req.ID, palMuted(pal)
-	winSize := ui.Current().Size()
-	maxBodyLen := func() s.Length {
-		return s.Px(clampApprovalCardScrollMaxH(winSize.Get().Height, cp, 220, false))
-	}
-	scrollWrap := layout.NativeScroll(paneScopedKey(cp, "approval-body-scroll-"+req.ID), nil, layout.NativeScrollOptions{
-		FitContent: true, GuardNested: true, TopInset: 2,
-		BottomInset:    func() float32 { return 4 },
-		EdgeFadeColor:  func() s.Color { return pal.Get().Float },
-		EdgeFadeHeight: 16,
-		OnScrollElement: func(sc ui.Element) {
-			sc.Style(s.MaxHeight(maxBodyLen))
-		},
-	}, func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(2, 16, 10, 16), s.Gap(6)).Children(func() {
-			if sum := approvalShownSummary(req, pa.DiffState != nil); sum != "" {
-				ui.Text(sum).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(mutedCol))
-			}
-			if req.Reason != "" && strings.TrimSpace(req.Reason) != strings.TrimSpace(req.Detail) {
-				ui.Text(req.Reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(mutedCol))
-			}
-			if pa.DiffState != nil {
-				curP := pal.Peek()
-				pa.DiffState.Indicators, pa.DiffState.Theme = a.app.Prefs.DiffIndicators(), chatmd.PlumeEditorTheme(a.app, curP, curP.Shell)
-				pa.DiffState.Font = editor.Font{
-					Family: a.app.ResolvedCodeFont(),
-					Size:   max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
-				}
-				pa.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
-				ds := kit.AcquireDiffState(paneScopedKey(cp, "approval-"+req.ID), pa.DiffState)
-				if theme.IsBound() {
-					ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-						th := chatmd.PlumeEditorTheme(a.app, cur, cur.Shell)
-						pa.DiffState.Theme, ds.Theme = th, th
-						ds.Refresh()
-					})
-				}
-				boxAttrs, dvAttrs := []s.Attr{s.Width(s.Fill), s.Overflow(s.Clip), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RBtn), s.Background(chatmd.PlumeEditorTheme(a.app, cur, cur.Shell).Background))
-				})}, []s.Attr{s.Width(s.Fill)}
-				if !pa.DiffFits {
-					boxAttrs, dvAttrs = append(boxAttrs, s.Height(200)), append(dvAttrs, s.Height(s.Fill))
-				} else {
-					boxAttrs = append(boxAttrs, s.MaxHeight(210))
-				}
-				ui.Box().Key(paneScopedKey(cp, "approval-diffbox-"+req.ID)).Style(boxAttrs...).Children(func() {
-					kit.DiffView(ds).Key(paneScopedKey(cp, "approval-diff-"+req.ID)).Style(dvAttrs...)
-				})
-			} else if req.Detail != "" {
-				if req.ToolName == "bash" {
-					a.buildCommandCodeBox(paneScopedKey(cp, "approval-cmd-"+req.ID), req.Detail, true)
-				} else if d := strings.TrimSpace(req.Detail); strings.HasPrefix(d, "{") || strings.HasPrefix(d, "[") {
-					a.buildJSONCodeBox(paneScopedKey(cp, "approval-json-"+req.ID), json.RawMessage(req.Detail), true)
-				} else {
-					ui.Box().Key(paneScopedKey(cp, "approval-detail-"+req.ID)).Style(
-						s.Width(s.Fill), s.MinWidth(0), s.Overflow(s.Clip), s.Padding(7, 10),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card))
-						}),
-					).Children(func() {
-						ui.Text(d).Style(s.Width(s.Fill), s.MinWidth(0), s.Font(a.app.ResolvedCodeFont()), s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(mutedCol)).Selectable()
-					})
-				}
-			}
-		})
-	})
-	scrollWrap.Style(s.MaxHeight(maxBodyLen))
-
-	decide := func(dec agent.ApprovalDecision) { a.decideApproval(cp, reqID, sid, dec) }
-	ui.DynamicOn(isNarrow.Get, func(narrow bool) {
-		btnSize := action.SizeMD
-		rowPadH, rowGap := float32(16), float32(6)
-		if narrow {
-			btnSize = action.SizeSM
-			rowPadH, rowGap = 12, 5
-		}
-		ui.Row().Style(s.Width(s.Fill), s.Padding(4, rowPadH, 10, rowPadH), s.Gap(rowGap), s.Align(s.Center)).Children(func() {
-			a.approvalButton(
-				paneScopedKey(cp, "approve-deny-"+reqID), icons.Close, nil,
-				locales.ApprovalDeny, nil, action.ToneSoft, btnSize, pa.Answering,
-				func() { decide(agent.DecisionDeny) },
-			)
-			ui.Spacer()
-			if req.AllowAlways {
-				alwaysTipFn := locales.ApprovalAllowAlwaysTooltip
-				if req.Subject != "" {
-					subject := req.Subject
-					alwaysTipFn = func() string { return locales.ApprovalAllowAlwaysSubjectTooltip(subject) }
-				}
-				ui.Show(func() bool {
-					_, _ = a.app.Signals.Watch(kit.DomainPlugins), a.app.Signals.Watch(kit.DomainChat)
-					return !a.app.IsSessionStewardActive(sid)
-				}, func() {
-					a.approvalButton(
-						paneScopedKey(cp, "approve-always-"+reqID), icons.ShieldCheck, nil,
-						locales.ApprovalAllowAlways, alwaysTipFn, action.ToneOutline, btnSize, pa.Answering,
-						func() { decide(agent.DecisionAlwaysAllow) },
-					)
-				})
-			}
-			a.approvalButton(
-				paneScopedKey(cp, "approve-once-"+reqID), icons.Check, nil,
-				locales.ApprovalAllowOnce, nil, action.TonePrimary, btnSize, pa.Answering,
-				func() { decide(agent.DecisionAllowOnce) },
-			)
-		})
-	})
-}
-
-func approvalLeadingBadge(req agent.ApprovalRequest) *icons.BrandBadge {
-	for _, raw := range []string{req.Detail, req.Title, req.Subject} {
-		for _, u := range extractURLsFromText(raw, 2) {
-			if b := icons.ResolveBrandBadgeForHost(u); b != nil {
-				return b
-			}
-		}
-	}
-	if req.ToolName != "" {
-		return icons.ResolveColoredToolBadge(req.ToolName, req.Detail, req.Subject, req.Title)
-	}
-	return nil
-}
-func (a *view) approvalButton(
-	key string,
-	icon, trailing *ui.SVG,
-	label, tip func() string,
-	tone action.ButtonTone,
-	size action.ButtonSize,
-	disabled bool,
-	onClick func(),
-) {
-	action.Button(action.ButtonSpec{
-		Key:          key,
-		Label:        label,
-		Tooltip:      tip,
-		Icon:         icon,
-		TrailingIcon: trailing,
-		IconSize:     12.5,
-		Tone:         tone,
-		Size:         size,
-		Pill:         true,
-		FontWeight:   theme.WeightMedium,
-		Disabled:     func() bool { return disabled },
-		OnClick:      onClick,
-	})
+	a.buildApprovalCard(cp, pa, readSrc, readExtra, sid, pal)
 }
 
 func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *state.PendingApproval, pal ui.Reader[theme.Palette]) {
 	jumpSID := a.approvalJumpTarget(other.Req.SessionID)
 	icon := icons.TriangleAlert
 	jumpLabel := locales.ApprovalJumpButton
-	if other.Kind == statewf.RequestKindQuestion {
+	switch other.Kind {
+	case statewf.RequestKindQuestion:
 		icon = icons.CircleHelp
 		jumpLabel = locales.AskUserJumpButton
+	case statewf.RequestKindElicitation:
+		icon = icons.Plug
+		jumpLabel = locales.ExtElicitJumpButton
 	}
 	expiryReader := approvalExpirySignal(other.ExpiresAt)
 	metaStyle := approvalCardMetaStyle(pal)
@@ -538,7 +370,11 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 			if a.host.SessionActions != nil {
 				title = a.host.SessionActions.SessionTitleByID(jumpSID)
 			}
-			return locales.ApprovalOtherSessionBanner(title, other.Req.Title)
+			reqTitle := strings.TrimSpace(other.Req.Title)
+			if reqTitle == "" && other.Kind == statewf.RequestKindElicitation {
+				reqTitle = locales.ExtElicitCardTitle()
+			}
+			return locales.ApprovalOtherSessionBanner(title, reqTitle)
 		}).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		renderExpiryMetaText(expiryReader, metaStyle)
 		action.Button(action.ButtonSpec{
@@ -555,8 +391,6 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 	})
 }
 
-// buildNonChatApprovalBanner 在主页、插件市场、拉取请求、画廊等非对话舞台页面底部渲染全局待处理请求跳转条，
-// 避免用户在非聊天页停留时漏掉后台会话发出的 ask_user 提问或权限审批。
 // unclaimedApproval 返回第一条没有任何界面认领的待处理请求。
 func (a *view) unclaimedApproval() *state.PendingApproval {
 	for _, pa := range a.app.AgentRuntime.Approvals {
@@ -642,4 +476,150 @@ func approvalShownSummary(req agent.ApprovalRequest, hasDiff bool) string {
 		return ""
 	}
 	return sum
+}
+
+// rejudgeApprovals 撤下 match 命中的待审工具审批卡，发送 VerdictRejudge 交由发起方按最新权限或授权状态重判。
+func (a *view) rejudgeApprovals(match func(pa *state.PendingApproval) bool) {
+	for i := len(a.app.AgentRuntime.Approvals) - 1; i >= 0; i-- {
+		pa := a.app.AgentRuntime.Approvals[i]
+		if pa == nil {
+			continue
+		}
+		isToolApproval := pa.RespCh != nil && (pa.Kind == "" || pa.Kind == statewf.RequestKindApproval)
+		if !isToolApproval || match == nil || !match(pa) {
+			continue
+		}
+		settled := false
+		pa.SettleOnce.Do(func() { pa.Answering, settled = true, true })
+		if !settled {
+			continue
+		}
+		a.removeApprovalAt(i, pa.Req.ID)
+		select {
+		case pa.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictRejudge}:
+		default:
+		}
+	}
+}
+
+// clampApprovalCardScrollMaxH 按窗格挂载模式为审批卡、问答卡与 Elicitation 卡计算滚动区高度上限：
+// 独立悬浮宿主（FloatingApprovalHost）直接依据底部 composer-dock 总高；
+// 嵌入式子会话（!FloatingApprovalHost）的卡片位于 composer-dock 内部，改读不含自身的 ComposerCardH 防自激震荡。
+func clampApprovalCardScrollMaxH(winH float32, cp *state.ChatPane, ceiling float32, hasCustomRow bool) float32 {
+	if cp != nil && cp.FloatingApprovalHost {
+		return clampFloatingCardScrollMaxH(winH, cp.EnsureComposerDockH(), ceiling, hasCustomRow)
+	}
+	effH := winH
+	var cardSig *ui.Signal[float32]
+	if cp != nil {
+		cardSig = cp.EnsureComposerCardH()
+		if cp.StageH > 0 && (effH <= 0 || cp.StageH < effH) {
+			effH = cp.StageH
+		}
+	}
+	return clampFloatingCardScrollMaxHWithExtra(effH, cardSig, 28, ceiling, hasCustomRow)
+}
+
+func clampFloatingCardScrollMaxH(winH float32, dockSig *ui.Signal[float32], ceiling float32, hasCustomRow bool) float32 {
+	return clampFloatingCardScrollMaxHWithExtra(winH, dockSig, 0, ceiling, hasCustomRow)
+}
+
+func clampFloatingCardScrollMaxHWithExtra(winH float32, dockSig *ui.Signal[float32], extraDock float32, ceiling float32, hasCustomRow bool) float32 {
+	if winH <= 0 {
+		return ceiling
+	}
+	dockH := float32(116)
+	if dockSig != nil {
+		if measured := dockSig.Get(); measured > 0.5 {
+			dockH = measured + extraDock
+		}
+	}
+	reserve := float32(210)
+	if hasCustomRow {
+		reserve += 42
+	}
+	avail := winH - dockH - reserve
+	if avail >= ceiling {
+		return ceiling
+	}
+	return max(float32(84), avail)
+}
+
+// buildFullAccessConfirmDialogFor 为指定窗口作用域渲染按单对话 / 全局默认区分文案的「开启完全访问？」确认框。
+func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
+	if win == nil {
+		win = a.app.MainWindow()
+	}
+	if win == nil {
+		return
+	}
+	c, pal, ovSig := ui.Current(), theme.Reader(), win.OverlaySignals()
+	win.WatchOverlaysDomainBridge()
+	type bypassDialogKey struct {
+		open, isGlobal bool
+		gen            uint64
+		locale         string
+	}
+	ui.DynamicOn(func() bypassDialogKey {
+		st := ovSig.BypassConfirm.Get()
+		if st == nil {
+			return bypassDialogKey{}
+		}
+		return bypassDialogKey{open: true, isGlobal: st.IsGlobal, gen: st.Generation, locale: c.Locale()}
+	}, func(k bypassDialogKey) {
+		if !k.open {
+			return
+		}
+		m, curP := locales.In(k.locale), pal.Peek()
+		title := m.PermBypassSessionConfirmTitle()
+		detail := m.PermBypassSessionConfirmDetail()
+		confirmLabel := m.PermBypassSessionConfirmButton()
+		if k.isGlobal {
+			title = m.PermBypassGlobalConfirmTitle()
+			detail = m.PermBypassGlobalConfirmDetail()
+			confirmLabel = m.PermBypassGlobalConfirmButton()
+		}
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+			BackdropKey: "fullaccess-backdrop", DialogKey: "fullaccess-dialog",
+			Width: 480, MinWidth: 320, EstHeight: 340, Icon: icons.TriangleAlert, IconSize: 17, IconColor: curP.Danger,
+			Title: title, TitleSize: 15, Detail: detail, DetailSize: 13.5,
+			Body:         func() { renderBypassConfirmScopeBody(m, pal) },
+			CancelKey:    "fullaccess-cancel",
+			ConfirmKey:   "fullaccess-ok",
+			ConfirmLabel: confirmLabel,
+			ConfirmTone:  kit.DialogToneDanger,
+			OnCancel: func() {
+				win.CloseBypassConfirm()
+				a.app.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() { a.confirmEnableBypassFor(win, k.gen) },
+		})
+	})
+}
+
+func renderBypassConfirmScopeBody(m locales.Messages, pal ui.Reader[theme.Palette]) {
+	inkCol := palInk(pal)
+	faintCol := palFaint(pal)
+	accentCol := palAccent(pal)
+	mutedCol := palMuted(pal)
+	scopeRow := func(ic *ui.SVG, icCol func() s.Color, rowTitle, rowDetail string) {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() {
+				ui.Icon(ic).Style(s.Width(20), s.Height(20), s.TextColor(icCol))
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(rowTitle).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(inkCol))
+				ui.Text(rowDetail).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(faintCol))
+			})
+		})
+	}
+	ui.Column().Style(
+		s.Width(s.Fill), s.Gap(12), s.Padding(14, 16),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RCard), s.Background(cur.Card)) }),
+	).Children(func() {
+		scopeRow(icons.Folder, accentCol, m.PermFullScopeFilesTitle(), m.PermFullScopeFilesDetail())
+		scopeRow(icons.Terminal, mutedCol, m.PermFullScopeTerminalTitle(), m.PermFullScopeTerminalDetail())
+		scopeRow(icons.Globe, accentCol, m.PermFullScopeNetworkTitle(), m.PermFullScopeNetworkDetail())
+	})
+	ui.Text(m.PermFullConfirmWarning()).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(faintCol))
 }

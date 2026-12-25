@@ -27,14 +27,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// ChromeHost 封装输入框嵌入的子域宿主、顶底栏扩展槽与设置入口回调（10 字段）。
+// ChromeHost 封装输入框嵌入的子域宿主、顶底栏扩展槽与设置入口回调（9 字段）。
 type ChromeHost struct {
 	ModelMenu                   *modelmenu.Host
 	Running                     *chatrun.Host
 	Tools                       *chattools.Host
 	Cards                       *cards.Host
 	BuildSetupStatusBar         func()
-	BuildComposerExtWidgets     func()
 	BuildComposerWorkspaceBar   func()
 	EffectivePermissionLabelFor func(m locales.Messages, cwd string) string
 	OpenCommandsSettings        func()
@@ -361,7 +360,7 @@ const (
 	composerAuxGap         = float32(theme.Space8)
 )
 
-// buildComposerAuxSlot 收拢底部常驻输入框上方的跨会话辅助条（HandedOffStrip、底部停靠计划卡、内联待办与排队消息条）：
+// buildComposerAuxSlot 收拢底部常驻输入框上方的跨会话辅助条（底部停靠计划卡、内联待办与排队消息条）：
 // - 无辅助条时严格 0px 占位不引入空白缝隙；
 // - 跨会话切换时旧卡同步卸载零残影，槽高沿 150ms 临界阻尼弹簧平滑收放，新辅助条伴随 130ms 轻淡入；
 // - ReduceMotion 启用时严格 0ms 单帧到位，同会话交互走原生流式布局不受二次延迟。
@@ -381,13 +380,13 @@ func (a *view) buildComposerAuxSlot(
 	fadeSpec := ui.Animation{Duration: composerAuxFadeInDur, Ease: anim.EasePlumeOut, NonMotion: true}
 
 	type auxSessKey struct {
-		sv       *state.SessionView
-		sid, loc string
+		sv  *state.SessionView
+		sid string
 	}
 	viewKeyMemo := ui.NewMemo(func() auxSessKey {
 		a.watchDomains(kit.DomainChat, kit.DomainLayout)
 		if sv := currentView(); sv != nil {
-			return auxSessKey{sv: sv, sid: pc.sid(), loc: c.Locale()}
+			return auxSessKey{sv: sv, sid: pc.sid()}
 		}
 		return auxSessKey{}
 	})
@@ -396,14 +395,14 @@ func (a *view) buildComposerAuxSlot(
 		return currentView()
 	})
 	suppressTodo := func() bool { return chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) }
-	type auxFlags struct{ handedOff, planOrTodo, queue bool }
+	type auxFlags struct{ planOrTodo, queue bool }
 	auxFlagsMemo := ui.NewMemo(func() auxFlags {
-		ho, pt, q := a.composerAuxFlags(pc, centered, isChild, currentView, suppressTodo)
-		return auxFlags{ho, pt, q}
+		pt, q := a.composerAuxFlags(pc, centered, isChild, currentView, suppressTodo)
+		return auxFlags{pt, q}
 	})
 	hasAuxMemo := ui.NewMemo(func() bool {
 		f := auxFlagsMemo.Get()
-		return f.handedOff || f.planOrTodo || f.queue
+		return f.planOrTodo || f.queue
 	})
 
 	auxHeightAnim := ui.NewAnimated(float32(0), auxSpring)
@@ -531,14 +530,6 @@ func (a *view) buildComposerAuxSlot(
 						return
 					}
 					if !isChild {
-						ui.Box().Key(pc.scoped("handed-off-wrap")).Style(s.Width(s.Fill), s.Shrink(0), s.Dynamic(func() s.Attr {
-							if f := auxFlagsMemo.Get(); f.handedOff && f.planOrTodo {
-								return s.Margin(0, 0, composerAuxGap, 0)
-							}
-							return s.Attr{}
-						})).Children(func() {
-							cards.BuildHandedOffStripForSession(a.app, a.host.Cards, locales.In(k.loc), pc.cp.ID, k.sid)
-						})
 						anim.InlineRelayFade(
 							pc.scoped("plan-dock-relay"),
 							suppressTodo,
@@ -559,7 +550,7 @@ func (a *view) buildComposerAuxSlot(
 				})
 			}
 			ui.Box().Key(pc.scoped("queue-slot-wrap")).Style(s.Width(s.Fill), s.Shrink(0), s.Dynamic(func() s.Attr {
-				if f := auxFlagsMemo.Get(); f.queue && (f.handedOff || f.planOrTodo) {
+				if f := auxFlagsMemo.Get(); f.queue && f.planOrTodo {
 					return s.Margin(composerAuxGap, 0, 0, 0)
 				}
 				return s.Attr{}

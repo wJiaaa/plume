@@ -1,4 +1,4 @@
-// controls.go 提供 spawnsession 三个视图共享的浮卡动效规格、按钮原语、工作树图标开关、
+// controls.go 提供 spawnsession 三个视图共享的浮卡动效规格、按钮原语、带文字工作树开关、
 // 无框 24px FlowRow 及携带手势令牌的 open_session 调用辅助函数。
 package spawnsession
 
@@ -20,7 +20,6 @@ import (
 const (
 	floatCardEnterDuration = 200 * time.Millisecond
 	floatCardExitDuration  = 150 * time.Millisecond
-	offerChevronAnimDur    = 200 * time.Millisecond
 )
 
 // floatCardTransition 返回浮动询问卡独立模式下的底部轻浮入场与轻落退场规格；
@@ -49,30 +48,6 @@ func floatCardTransition(reduced bool) motion.Spec {
 		HasEnter: true,
 		HasExit:  true,
 	}
-}
-
-// buildOfferChevron 1:1 还原基线 OfferCard 的 15×15 折叠箭头（0°↔90°、200ms EasePlumeOut、GroupHover/GroupFocusWithin 提亮）。
-func buildOfferChevron(r ui.Reader[theme.Palette], key string, openFn, reducedFn func() bool) {
-	rot := theme.AnimateToOrJump(func() float32 {
-		if openFn() {
-			return 90
-		}
-		return 0
-	}, ui.Animation{Duration: offerChevronAnimDur, Ease: theme.EasePlumeOut}, reducedFn)
-	ui.Icon(icons.Chevron).Key(key).Style(
-		s.Width(15), s.Height(15), s.NoShrink(true),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.TextColor(cur.InkFaint),
-				s.GroupHover(s.TextColor(cur.Ink)),
-				s.GroupFocusWithin(s.TextColor(cur.Ink)),
-			)
-		}),
-		theme.HoverOf(r),
-		ui.LivePose(func() s.Transform {
-			return s.Transform{Rotate: rot.Get()}
-		}),
-	)
 }
 
 type spawnBtnSpec struct {
@@ -156,7 +131,7 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 		Label:      spec.label,
 		Tooltip:    spec.tooltip,
 		Tone:       primitive.ToneBare,
-		Radius:     primitive.RadiusBtn,
+		Radius:     primitive.RadiusSM,
 		Height:     h,
 		Padding:    s.Padding(0, theme.Space12),
 		Align:      s.Center,
@@ -182,13 +157,27 @@ func buildSpawnActionBtn(r ui.Reader[theme.Palette], spec spawnBtnSpec) {
 	})
 }
 
-func buildWorktreeIconToggle(
+// buildWorktreeToggle 渲染与紧凑模型选择器等高（28px）的带文字工作树开关，避免孤立图标难以辨识含义。
+func buildWorktreeToggle(
 	r ui.Reader[theme.Palette],
 	key string,
 	onFn, disabledFn func() bool,
 	onChange func(bool),
 ) {
 	enabledFn := func() bool { return disabledFn == nil || !disabledFn() }
+	fgStyle := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		if onFn() {
+			return s.TextColor(cur.Accent)
+		}
+		if !enabledFn() {
+			return s.TextColor(cur.InkMuted)
+		}
+		return s.Of(
+			s.TextColor(cur.InkMuted),
+			s.GroupHover(s.TextColor(cur.Ink)),
+			s.GroupFocusWithin(s.TextColor(cur.Ink)),
+		)
+	})
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:   key,
 		Label: textWorktreeLabel,
@@ -200,25 +189,39 @@ func buildWorktreeIconToggle(
 		},
 		Tone:       primitive.ToneBare,
 		Radius:     primitive.RadiusBtn,
-		Width:      theme.HeightCompact,
-		Height:     theme.HeightCompact,
-		Justify:    s.Center,
+		Height:     theme.HeightMD,
+		Padding:    s.Padding(0, theme.Space10, 0, theme.Space8),
+		Align:      s.Center,
 		ShrinkZero: true,
 		Disabled:   disabledFn,
 		ExtraStyle: []s.Attr{
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				bg, hoverBg := s.Transparent, cur.CardHover
-				if onFn() {
-					bg, hoverBg = cur.AccentDim, cur.Accent.Alpha(0.15)
+				on := onFn()
+				var bg, border, hoverBg, pressBg s.Color
+				var borderW float32
+				if on {
+					bg = cur.AccentDim
+					border = cur.Accent.Alpha(theme.Lerp(0.28, 0.36, cur.DarkMix))
+					borderW = 1
+					hoverBg = cur.Accent.Alpha(theme.Lerp(0.14, 0.22, cur.DarkMix))
+					pressBg = cur.Accent.Alpha(theme.Lerp(0.18, 0.28, cur.DarkMix))
+				} else {
+					bg = cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))
+					hoverBg = cur.CardHover
+					pressBg = cur.Elevated
 				}
-				return s.Of(
-					s.Background(bg),
-					s.When(enabledFn,
+				attrs := []s.Attr{s.Background(bg)}
+				if borderW > 0 {
+					attrs = append(attrs, s.BorderWidth(borderW), s.BorderColor(border))
+				}
+				if enabledFn() {
+					attrs = append(attrs,
 						s.Hover(s.Background(hoverBg)),
 						s.Focused(s.Background(hoverBg)),
-						s.Pressed(s.Background(cur.Elevated)),
-					),
-				)
+						s.Pressed(s.Background(pressBg)),
+					)
+				}
+				return s.Of(attrs...)
 			}),
 			theme.HoverOf(r),
 			s.Disabled(s.Opacity(0.42)),
@@ -232,22 +235,25 @@ func buildWorktreeIconToggle(
 			}
 		},
 		Children: func(_ primitive.InteractiveState) {
-			ui.Icon(icons.GitFork).Style(
-				s.Width(16), s.Height(16),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					if onFn() {
-						return s.TextColor(cur.Accent)
-					}
-					return s.Of(
-						s.TextColor(cur.InkFaint),
-						s.When(enabledFn,
-							s.GroupHover(s.TextColor(cur.Ink)),
-							s.GroupFocusWithin(s.TextColor(cur.Ink)),
-						),
-					)
-				}),
-				theme.HoverOf(r),
-			)
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+				ui.Icon(icons.GitFork).Style(
+					s.Width(13), s.Height(13), s.NoShrink(true),
+					fgStyle,
+					theme.HoverOf(r),
+				)
+				ui.Text(textWorktreeLabel).Style(
+					s.FontSize(theme.FontControl),
+					s.SingleLine(true),
+					s.FontWeight(func() s.Weight {
+						if onFn() {
+							return theme.WeightMedium
+						}
+						return theme.WeightRegular
+					}),
+					fgStyle,
+					theme.HoverOf(r),
+				)
+			})
 		},
 	})
 }

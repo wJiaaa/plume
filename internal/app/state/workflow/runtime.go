@@ -9,8 +9,19 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 )
+
+// SessionPermEntry 记录单会话（或未建库草稿）在主线程投影中的显式权限覆盖、单调修改代际与水合/落盘状态（零锁）。
+type SessionPermEntry struct {
+	Choice        approval.PermissionMode // "" 表示跟随继承基线（全局默认或父会话）
+	PendingChoice approval.PermissionMode // 异步升权写盘期间暂存的目标档位，落盘确认前不提前放大 Choice
+	HasPending    bool                    // 标识是否存在尚未落盘确认的异步升权目标
+	Rev           uint64
+	Hydrated      bool
+	Saving        bool
+}
 
 // TodoSubstepState 表示单条子活动留痕的实时执行状态。
 type TodoSubstepState uint8
@@ -102,6 +113,9 @@ type Runtime struct {
 	transcriptPlanAlive map[string]*ui.Signal[bool] // view.UiKey() -> 对话流嵌入计划卡是否处于挂载/完成停留/退场中
 	planPanelDraftCount map[string]int              // sessionID -> 右侧计划面板当前可见 Draft 操作栏引用计数
 	planPanelDraftSig   map[string]*ui.Signal[bool] // sessionID -> 右侧计划面板是否正在展示同会话 Draft 操作栏
+
+	permBySess map[string]SessionPermEntry // sessionID -> 单对话权限投影（主线程独占，零锁）
+	permDraft  SessionPermEntry            // 未建库草稿的单对话权限投影（DiscardDraft 清零，转正迁入正式 sid）
 }
 
 // EnsureInit 幂等初始化内部全部 map 与缓存。
@@ -154,6 +168,182 @@ func (r *Runtime) EnsureInit() {
 	if r.planPanelDraftSig == nil {
 		r.planPanelDraftSig = map[string]*ui.Signal[bool]{}
 	}
+	if r.permBySess == nil {
+		r.permBySess = map[string]SessionPermEntry{}
+	}
+}
+
+func normalizePermChoice(m approval.PermissionMode) approval.PermissionMode {
+	if strings.TrimSpace(string(m)) == "" {
+		return ""
+	}
+	return approval.NormalizeMode(m)
+}
+
+// SessionPerm 读取指定正式会话在主线程投影中的单对话权限记录（空 ID 返回零值与 false）。
+func (r *Runtime) SessionPerm(sessionID string) (SessionPermEntry, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" || r.permBySess == nil {
+		return SessionPermEntry{}, false
+	}
+	entry, ok := r.permBySess[sid]
+	return entry, ok
+}
+
+// DraftPerm 读取未建库草稿的权限投影快照。
+func (r *Runtime) DraftPerm() SessionPermEntry {
+	if r == nil {
+		return SessionPermEntry{}
+	}
+	return r.permDraft
+}
+
+// SetDraftPerm 在主线程更新未建库草稿的单对话权限覆盖并推进代际（空串表示恢复跟随默认）。
+func (r *Runtime) SetDraftPerm(choice approval.PermissionMode) SessionPermEntry {
+	if r == nil {
+		return SessionPermEntry{}
+	}
+	r.permDraft.Rev++
+	r.permDraft.Choice = normalizePermChoice(choice)
+	r.permDraft.Hydrated = true
+	r.permDraft.Saving = false
+	return r.permDraft
+}
+
+// DiscardDraftPerm 清空未建库草稿的权限投影状态。
+func (r *Runtime) DiscardDraftPerm() {
+	if r == nil {
+		return
+	}
+	r.permDraft = SessionPermEntry{}
+}
+
+// PromoteDraftPerm 将未建库草稿的权限投影迁入新建的正式会话并清零草稿态；
+// 返回迁入后的记录及是否存在非空显式覆盖（hasExplicitChoice），便于建库后决定是否落盘 ContextRecord.PermissionMode。
+func (r *Runtime) PromoteDraftPerm(sessionID string) (SessionPermEntry, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" {
+		return SessionPermEntry{}, false
+	}
+	r.EnsureInit()
+	draft := r.permDraft
+	r.permDraft = SessionPermEntry{}
+	entry := SessionPermEntry{
+		Choice:   normalizePermChoice(draft.Choice),
+		Rev:      max(uint64(1), draft.Rev),
+		Hydrated: true,
+		Saving:   false,
+	}
+	r.permBySess[sid] = entry
+	return entry, entry.Choice != ""
+}
+
+// HydrateSessionPerm 用异步读取到的 ContextRecord.PermissionMode 水合主线程投影；
+// 若加载期间主线程已通过 BeginSessionPermChange 推进过 Rev（cur.Rev != expectedRev），则拒绝覆写并返回 false。
+func (r *Runtime) HydrateSessionPerm(sessionID string, choice approval.PermissionMode, expectedRev uint64) (SessionPermEntry, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" {
+		return SessionPermEntry{}, false
+	}
+	r.EnsureInit()
+	cur := r.permBySess[sid]
+	if cur.Rev != expectedRev {
+		return cur, false
+	}
+	next := SessionPermEntry{
+		Choice:   normalizePermChoice(choice),
+		Rev:      cur.Rev,
+		Hydrated: true,
+		Saving:   cur.Saving,
+	}
+	r.permBySess[sid] = next
+	return next, true
+}
+
+// BeginSessionPermChange 在主线程立即更新单对话生效权限选择，单调递增 Rev 并按调用方指定标记 Saving 态（用于降权立即收紧或无库测试同步切换）。
+func (r *Runtime) BeginSessionPermChange(sessionID string, choice approval.PermissionMode, saving bool) SessionPermEntry {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" {
+		return SessionPermEntry{}
+	}
+	r.EnsureInit()
+	cur := r.permBySess[sid]
+	next := SessionPermEntry{
+		Choice:   normalizePermChoice(choice),
+		Rev:      cur.Rev + 1,
+		Hydrated: true,
+		Saving:   saving,
+	}
+	r.permBySess[sid] = next
+	return next
+}
+
+// BeginSessionPermUpgrade 在主线程登记一次异步升权写盘请求：递增 Rev 并置 Saving=true，
+// 但保持已生效 Choice 为落盘前旧值，待 CompleteSessionPermSave 确认 SQLite 落盘成功后再晋升 PendingChoice。
+func (r *Runtime) BeginSessionPermUpgrade(sessionID string, targetChoice approval.PermissionMode) SessionPermEntry {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" {
+		return SessionPermEntry{}
+	}
+	r.EnsureInit()
+	cur := r.permBySess[sid]
+	next := SessionPermEntry{
+		Choice:        cur.Choice,
+		PendingChoice: normalizePermChoice(targetChoice),
+		HasPending:    true,
+		Rev:           cur.Rev + 1,
+		Hydrated:      true,
+		Saving:        true,
+	}
+	r.permBySess[sid] = next
+	return next
+}
+
+// CompleteSessionPermSave 在异步持久化成功后核对代际、晋升挂起升权目标并清除 Saving 标记；过期回流不改写最新状态并返回 false。
+func (r *Runtime) CompleteSessionPermSave(sessionID string, rev uint64) (SessionPermEntry, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" || r.permBySess == nil {
+		return SessionPermEntry{}, false
+	}
+	cur, ok := r.permBySess[sid]
+	if !ok || cur.Rev != rev {
+		return cur, false
+	}
+	if cur.HasPending {
+		cur.Choice = cur.PendingChoice
+		cur.PendingChoice = ""
+		cur.HasPending = false
+	}
+	cur.Saving = false
+	r.permBySess[sid] = cur
+	return cur, true
+}
+
+// RollbackSessionPermSave 在异步写库失败时核对代际并回滚至 fallback 选择同时清除挂起升权与 Saving 标记；若已被更新代际覆盖则返回 false。
+func (r *Runtime) RollbackSessionPermSave(sessionID string, rev uint64, fallback approval.PermissionMode) (SessionPermEntry, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" || r.permBySess == nil {
+		return SessionPermEntry{}, false
+	}
+	cur, ok := r.permBySess[sid]
+	if !ok || cur.Rev != rev {
+		return cur, false
+	}
+	cur.Choice = normalizePermChoice(fallback)
+	cur.PendingChoice = ""
+	cur.HasPending = false
+	cur.Saving = false
+	r.permBySess[sid] = cur
+	return cur, true
+}
+
+// ClearSessionPerm 删除指定会话的单对话权限内存投影。
+func (r *Runtime) ClearSessionPerm(sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" || r.permBySess == nil {
+		return
+	}
+	delete(r.permBySess, sid)
 }
 
 // IsTranscriptPlanAlive 响应式报告指定会话嵌入对话流的计划卡是否仍处于挂载、完成停留或退场动画中。
@@ -327,6 +517,7 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 		delete(r.planPanelDraftSig, sessionID)
 		delete(r.PlanModeBySess, sessionID)
 		delete(r.PlanModeRev, sessionID)
+		delete(r.permBySess, sessionID)
 		delete(r.ChoiceDismissed, sessionID)
 		delete(r.PendingOutcomeReply, sessionID)
 		prefix := sessionID + ":"

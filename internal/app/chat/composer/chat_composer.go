@@ -253,9 +253,6 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 						if a.host.BuildSetupStatusBar != nil {
 							a.host.BuildSetupStatusBar()
 						}
-						if a.host.BuildComposerExtWidgets != nil {
-							a.host.BuildComposerExtWidgets()
-						}
 					})
 				}
 				if a.host.BuildComposerAbove != nil {
@@ -287,7 +284,7 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 						a.host.BuildComposerAbove(locales.In(ak.l), req)
 					})
 				}
-				if !pc.cp.FloatingApprovalHost {
+				if centered || !pc.cp.FloatingApprovalHost {
 					chattools.BuildApprovalBannerFor(a.app, a.host.Tools, pc.cp)
 				}
 			})

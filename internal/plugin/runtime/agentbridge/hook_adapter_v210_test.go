@@ -109,11 +109,11 @@ func TestHookAdapterV210CustomTimeoutCodeBusyAndPhasePrompt(t *testing.T) {
 	humanCalls := 0
 	tcApprove.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		humanCalls++
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	})
-	ok, err := tcApprove.Approve(ctx, agent.ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
-	if err != nil || !ok || promptCalled != 1 || humanCalls != 1 {
-		t.Fatalf("PhasePrompt should fire once before human approver: ok=%v err=%v prompt=%d human=%d", ok, err, promptCalled, humanCalls)
+	dec, err := tcApprove.Approve(ctx, agent.ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
+	if err != nil || !dec.Approved() || promptCalled != 1 || humanCalls != 1 {
+		t.Fatalf("PhasePrompt should fire once before human approver: dec=%+v err=%v prompt=%d human=%d", dec, err, promptCalled, humanCalls)
 	}
 }
 
@@ -148,7 +148,7 @@ func TestHookAdapterV210SecurityGuardsAndPrecedence(t *testing.T) {
 		humanCalled := 0
 		tc.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			humanCalled++
-			return agent.DecisionDeny, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 		})
 		_, _ = tc.Approve(ctx, agent.ApprovalRequest{CallID: "c1", ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
 		if humanCalled != 1 {
@@ -203,7 +203,7 @@ func TestHookAdapterV210SecurityGuardsAndPrecedence(t *testing.T) {
 		tc := &agent.ToolContext{SessionID: "s1", TurnID: "turn-99", CallID: "c3", Scope: scope, Permission: agent.PermissionAsk}
 		tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			seenReq = req
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 		})
 		call := llm.Content{ID: "c3", Name: "bash", Input: json.RawMessage(`{"command":"echo hi"}`)}
 		if override := agent.RunBeforeToolHooks(ctx, tc, call, reg.Hooks()); override != nil {

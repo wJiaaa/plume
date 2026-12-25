@@ -153,7 +153,7 @@ func TestMCPCallRespectsStepAllowTools(t *testing.T) {
 		SessionID:         "sess-allowlist",
 		EffectiveReadOnly: false,
 		HasStepToolLimit:  true,
-		Permission:        agent.PermissionFull,
+		Permission:        agent.PermissionBypass,
 		StepAllowedTools: map[string]struct{}{
 			mcp.MCPToolCall: {},
 			publicToolName:  {},
@@ -301,7 +301,7 @@ func TestMCPCallRoutesThroughKernelBeforeToolArgRewriteAndSchemaValidation(t *te
 		SessionID:  sid,
 		Text:       "run scoped mcp calls",
 		Scope:      workspace.Scope{CWD: t.TempDir()},
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 	}, agent.TurnCallbacks{
 		OnToolDone: func(call llm.Content, res llm.Content) { got[call.ID] = res },
 	}); err != nil {
@@ -336,7 +336,7 @@ func TestMCPCallRoutesThroughKernelBeforeToolArgRewriteAndSchemaValidation(t *te
 		SessionID:  sid,
 		Text:       "run invalid rewrite",
 		Scope:      workspace.Scope{CWD: t.TempDir()},
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 	}, agent.TurnCallbacks{
 		OnToolDone: func(call llm.Content, res llm.Content) { got[call.ID] = res },
 	}); err != nil {

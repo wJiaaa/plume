@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/plugin/runtime/extproviders"
 )
@@ -307,10 +308,13 @@ func TestPluginTurnEnginePreExecutionOrderTurnIDHookCWDPermAndMCP(t *testing.T) 
 		NativeTools:  []string{"fs", "shell"},
 		Deps:         Deps{Store: st, FileChanges: fcMgr},
 		Resets:       &ResetTracker{},
-		RecomputePerm: func(cwd string) (agent.PermissionMode, bool) {
-			order = append(order, "recompute_perm")
-			recomputedCWD = cwd
-			return agent.PermissionAsk, true
+		LivePermission: func(cwd string) (approval.PermissionResolution, uint64) {
+			if cwd == finalCWD {
+				order = append(order, "recompute_perm")
+				recomputedCWD = cwd
+				return approval.PermissionResolution{Mode: agent.PermissionAsk, Tightened: true, MaxGrant: approval.GrantAlways}, 2
+			}
+			return approval.PermissionResolution{Mode: agent.PermissionAuto, MaxGrant: approval.GrantAlways}, 1
 		},
 	})
 
@@ -441,33 +445,26 @@ func TestPluginTurnEngineAntiDoubleBillingAndInterruptedToolPairing(t *testing.T
 
 func TestTurnOnlyApprovalGranularityGate(t *testing.T) {
 	caps := pluginapi.EngineCapabilities{ApprovalGranularity: pluginapi.EngineApprovalTurnOnly}
-	if got := EnforceTurnOnlyPermission(caps, agent.PermissionFull, true); got != agent.PermissionAsk {
-		t.Fatalf("tightened turn_only must forbid silent --yolo (PermissionFull), got %q", got)
+	if got := EnforceTurnOnlyPermission(caps, agent.PermissionBypass, true); got != agent.PermissionAsk {
+		t.Fatalf("tightened turn_only must forbid silent bypass, got %q", got)
 	}
 	if got := EnforceTurnOnlyPermission(caps, agent.PermissionAuto, true); got != agent.PermissionAsk {
 		t.Fatalf("tightened turn_only must downgrade PermissionAuto to PermissionAsk, got %q", got)
 	}
-	if got := EnforceTurnOnlyPermission(caps, agent.PermissionFull, false); got != agent.PermissionFull {
+	if got := EnforceTurnOnlyPermission(caps, agent.PermissionBypass, false); got != agent.PermissionBypass {
 		t.Fatalf("untightened turn_only should preserve caller permission, got %q", got)
 	}
-
-	var sawAllowAlways bool
-	wrapped := WrapTurnOnlyApprover(caps, true, func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		sawAllowAlways = req.AllowAlways
-		return agent.DecisionAlwaysAllow, nil
-	})
-	dec, err := wrapped(context.Background(), agent.ApprovalRequest{ToolName: "bash", AllowAlways: true})
-	if err != nil || sawAllowAlways || dec != agent.DecisionAllowOnce {
-		t.Fatalf("tightened turn_only approver must strip AllowAlways and downgrade DecisionAlwaysAllow: sawAllowAlways=%v dec=%v err=%v", sawAllowAlways, dec, err)
+	if !ShouldDisableStandingGrants(caps) {
+		t.Fatal("turn_only capability must disable standing grants")
 	}
 
-	// 端到端验证 PluginTurnEngine.RunTurn 在收紧态下透传 ask 而非 full。
+	// 端到端验证 PluginTurnEngine.RunTurn 在收紧态下透传 ask 而非 bypass，且透传 PermissionGen 与 Interactive。
 	st := openTestStore(t)
 	sum, _ := st.Create(context.Background())
 	runner := newTestRunner()
-	var seenPerm string
+	var seenReq pluginapi.EngineTurnRequest
 	runner.onRun = func(_ context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
-		seenPerm = req.PermissionMode
+		seenReq = req
 		return pluginapi.EngineTurnResult{StopReason: "done"}, nil
 	}
 	eng := NewPluginTurnEngine(PluginEngineConfig{
@@ -481,12 +478,23 @@ func TestTurnOnlyApprovalGranularityGate(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(ws, "a.txt"), []byte("x"), 0o644)
 	if _, err := eng.RunTurn(context.Background(), nil, agent.TurnRequest{
 		SessionID: sum.ID, Text: "go", Scope: workspace.Scope{CWD: ws},
-		Permission: agent.PermissionFull, PermissionTightened: true,
+		Permission: agent.PermissionBypass, PermissionTightened: true,
+		Attendance: approval.AttendanceInteractive,
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("RunTurn failed: %v", err)
 	}
-	if seenPerm != string(agent.PermissionAsk) {
-		t.Fatalf("expected turn_only tightened mode to send permissionMode=ask, got %q", seenPerm)
+	if seenReq.PermissionMode != string(agent.PermissionAsk) || seenReq.PermissionGen == 0 || !seenReq.Interactive {
+		t.Fatalf("expected turn_only tightened mode to send permissionMode=ask + PermissionGen>0 + Interactive=true, got %+v", seenReq)
+	}
+	// 无人值守时 Interactive 必须置 false。
+	if _, err := eng.RunTurn(context.Background(), nil, agent.TurnRequest{
+		SessionID: sum.ID, Text: "cron go", Scope: workspace.Scope{CWD: ws},
+		Permission: agent.PermissionBypass, Attendance: approval.AttendanceUnattended,
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("unattended RunTurn failed: %v", err)
+	}
+	if seenReq.Interactive {
+		t.Fatalf("unattended turn must set Interactive=false, got %+v", seenReq)
 	}
 }
 

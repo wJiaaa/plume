@@ -62,7 +62,7 @@ func TestPendingWaitersSuppressFalseStalled(t *testing.T) {
 		Text:      "wait for subagents",
 		Waiters:   stubPendingWaiters{count: 2, summary: "2 active subagents"},
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {
@@ -88,7 +88,7 @@ func TestPendingWaitersSuppressFalseStalled(t *testing.T) {
 		Text:      "real stall without waiters",
 		Waiters:   stubPendingWaiters{count: 0},
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {

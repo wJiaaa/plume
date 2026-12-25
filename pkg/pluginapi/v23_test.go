@@ -195,6 +195,7 @@ func TestApproveContractValidationAndResultHelpers(t *testing.T) {
 		{ApproveDecisionAlwaysAllow, true, true, true},
 		{ApproveDecisionDenied, true, false, false},
 		{ApproveDecisionPolicyDeny, true, false, false},
+		{"allow_session", false, false, false},
 		{"", false, false, false},
 		{"allow", false, false, false},
 	}
@@ -254,6 +255,30 @@ func TestApproveContractValidationAndResultHelpers(t *testing.T) {
 	minRaw, err := json.Marshal(ApproveRequest{Op: ApproveOpConfirm, Title: "Simple"})
 	if err != nil || string(minRaw) != `{"op":"confirm","title":"Simple"}` {
 		t.Fatalf("minimal ApproveRequest json = %s err=%v", string(minRaw), err)
+	}
+
+	// 验证 ApproveResult 的 Feedback 与 Interrupt 字段编解码往返。
+	denyWithFeedback := ApproveResult{
+		Decision:  ApproveDecisionDenied,
+		Reason:    "user redirected",
+		Feedback:  "use rg instead of grep",
+		Interrupt: false,
+	}
+	fbRaw, err := json.Marshal(denyWithFeedback)
+	if err != nil {
+		t.Fatalf("marshal ApproveResult feedback failed: %v", err)
+	}
+	var fbGot ApproveResult
+	if err := json.Unmarshal(fbRaw, &fbGot); err != nil || fbGot.Feedback != "use rg instead of grep" || fbGot.Interrupt {
+		t.Fatalf("ApproveResult feedback roundtrip mismatch: %+v err=%v", fbGot, err)
+	}
+	pureDenyRaw, err := json.Marshal(ApproveResult{Decision: ApproveDecisionDenied, Interrupt: true})
+	if err != nil || string(pureDenyRaw) != `{"decision":"denied","interrupt":true}` {
+		t.Fatalf("ApproveResult pure deny json = %s err=%v", string(pureDenyRaw), err)
+	}
+	var denyGot ApproveResult
+	if err := json.Unmarshal(pureDenyRaw, &denyGot); err != nil || denyGot.Decision != ApproveDecisionDenied || !denyGot.Interrupt {
+		t.Fatalf("ApproveResult pure deny roundtrip mismatch: %+v err=%v", denyGot, err)
 	}
 
 	for _, badReq := range []ApproveRequest{

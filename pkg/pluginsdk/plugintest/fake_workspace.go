@@ -182,7 +182,7 @@ func (b *fakeBackend) handleAskHuman(ctx context.Context, payload json.RawMessag
 		}
 		return marshalCapData(res)
 	}
-	return marshalCapData(pluginsdk.AskHumanResult{Declined: true})
+	return marshalCapData(pluginsdk.AskHumanResult{Outcome: pluginsdk.AskHumanOutcomeDismissed})
 }
 
 func (b *fakeBackend) handleFetch(ctx context.Context, payload json.RawMessage) (pluginapi.CapabilityResult, error) {

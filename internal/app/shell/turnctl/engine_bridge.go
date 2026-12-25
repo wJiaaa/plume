@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	turnengine "plume/internal/plugin/engine"
 )
 
@@ -124,7 +125,7 @@ func (t *Controller) TurnEngineFor(
 	turnAgent *agent.Kernel,
 	turnModel agent.Model,
 	pricing *llm.ModelPricing,
-	recomputePerm func(cwd string) (agent.PermissionMode, bool),
+	livePerm func(cwd string) (approval.PermissionResolution, uint64),
 ) turnengine.TurnEngine {
 	if model.EngineMeta().IsExternalEngine() {
 		var gate agent.RequestGate
@@ -142,11 +143,11 @@ func (t *Controller) TurnEngineFor(
 				Register:   t.registerActiveEngine,
 				Unregister: t.unregisterActiveEngine,
 			},
-			OnTitle:       t.applyStreamedEngineSessionTitle,
-			RecomputePerm: recomputePerm,
+			OnTitle:        t.applyStreamedEngineSessionTitle,
+			LivePermission: livePerm,
 		})
 	}
-	return turnengine.NewDefaultHarnessEngine(turnAgent, turnModel, model.ProviderID, model.ModelID, pricing).WithRecomputePerm(recomputePerm)
+	return turnengine.NewDefaultHarnessEngine(turnAgent, turnModel, model.ProviderID, model.ModelID, pricing).WithLivePermission(livePerm)
 }
 
 func (t *Controller) executeTurn(
@@ -157,9 +158,9 @@ func (t *Controller) executeTurn(
 	model state.ComposerModel,
 	req agent.TurnRequest,
 	cb agent.TurnCallbacks,
-	recomputePerm func(cwd string) (agent.PermissionMode, bool),
+	livePerm func(cwd string) (approval.PermissionResolution, uint64),
 ) (agent.TurnResult, error) {
-	eng := t.TurnEngineFor(model, store, turnAgent, turnModel, req.Pricing, recomputePerm)
+	eng := t.TurnEngineFor(model, store, turnAgent, turnModel, req.Pricing, livePerm)
 	return eng.RunTurn(ctx, turnAgent, req, cb)
 }
 
@@ -418,7 +419,7 @@ func (t *Controller) applyStreamedEngineSessionTitle(ctx context.Context, store 
 	}
 }
 
-// BindSessionSync 幂等注册当前应用的截断、分叉及删除回调，并在运行时关闭时解绑。
+// BindSessionSync 幂等注册当前应用的截断、分叉、删除与首条消息初始标题回调，并在运行时关闭时解绑。
 func (t *Controller) BindSessionSync() {
 	s := t.App
 	if s == nil || s.RT == nil {
@@ -432,6 +433,14 @@ func (t *Controller) BindSessionSync() {
 		rt.Ext.OnSessionForked = func(src, dst string) { barrier.OnSessionForked(lifeCtx, src, dst) }
 		if rt.Data.Store != nil {
 			rt.OnClose(rt.Data.Store.OnDeleted(func(sid string) { barrier.OnSessionDeleted(lifeCtx, sid) }))
+			rt.OnClose(rt.Data.Store.OnInitialTitle(func(sid, title string) {
+				// 因为 AppendRecords 在后台协程落盘，所以经 PostUI 回切主线程单向填充空标题，避免后台越界读写 state.App。
+				rt.PostUI(func() {
+					if sidebarsess.ApplyInitialTitle(s, sid, title) {
+						t.refreshPopoutAndTray()
+					}
+				})
+			}))
 		}
 		rt.OnClose(func() {
 			rt.Ext.OnSessionTruncated = nil

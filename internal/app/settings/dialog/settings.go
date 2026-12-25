@@ -32,7 +32,7 @@ var AccentPresets = state.AccentPresets
 
 var (
 	thinkingValues   = llm.StandardThinkingLevels
-	permissionValues = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
+	permissionValues = []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
 )
 
 func (a *view) buildSettingsOverlay() {

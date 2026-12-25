@@ -85,12 +85,12 @@ func (r ToolRun) Approve(ctx context.Context, req ApproveRequest) (ApproveResult
 	return out, err
 }
 
-// AskHuman 经宿主非审批人工提问通道（human.request）向用户收集输入（默认允许最长 30 分钟等待）。
+// AskHuman 经宿主非审批人工提问通道（human.request）向用户收集输入（生命周期绑定调用 ctx 与会话连接，不受 30 分钟帧超时截断）。
 func (r ToolRun) AskHuman(ctx context.Context, req AskHumanRequest) (AskHumanResult, error) {
 	if r.Host == nil {
 		return AskHumanResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "tool run has nil host")
 	}
-	if err := pluginapi.ValidateAskHumanAction(req.ActionURL, req.ActionLabel); err != nil {
+	if err := pluginapi.ValidateAskHumanRequest(req); err != nil {
 		return AskHumanResult{}, err
 	}
 	var out AskHumanResult

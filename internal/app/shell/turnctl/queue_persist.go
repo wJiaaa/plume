@@ -377,17 +377,14 @@ func (t *Controller) TrySteerActiveEngineCollab(view *state.SessionView, hub *de
 	}
 	rt, runner, sid := t.App.RT, t.EngineRunner, view.Id
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
-	ro := run.ReadOnly
 	rt.Spawn(func() {
 		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
 		defer cancel()
 		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.PluginID, pluginapi.EngineTurnSteerRequest{
-			TurnID:         run.TurnID,
-			SessionID:      run.SessionID,
-			EngineID:       run.EngineID,
-			Text:           text,
-			PermissionMode: run.PermissionMode,
-			ReadOnly:       &ro,
+			TurnID:    run.TurnID,
+			SessionID: run.SessionID,
+			EngineID:  run.EngineID,
+			Text:      text,
 		})
 		if err != nil || !accepted {
 			hub.Restore(batch, false, "steer_rejected")
@@ -439,17 +436,14 @@ func (t *Controller) TrySteerActiveEngineBackgroundNotices(view *state.SessionVi
 	}
 	rt, runner, sid := t.App.RT, t.EngineRunner, view.Id
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
-	ro := run.ReadOnly
 	rt.Spawn(func() {
 		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
 		defer cancel()
 		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.PluginID, pluginapi.EngineTurnSteerRequest{
-			TurnID:         run.TurnID,
-			SessionID:      run.SessionID,
-			EngineID:       run.EngineID,
-			Text:           body,
-			PermissionMode: run.PermissionMode,
-			ReadOnly:       &ro,
+			TurnID:    run.TurnID,
+			SessionID: run.SessionID,
+			EngineID:  run.EngineID,
+			Text:      body,
 		})
 		if err != nil || !accepted {
 			bus.RestoreBackgroundNotices(sid, notices)

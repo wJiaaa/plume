@@ -13,6 +13,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
+	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
@@ -898,5 +899,315 @@ func TestCrossChannelTurnFinishedVsLateLiveFrameAndIdleConvergence(t *testing.T)
 	}
 	waitForComposerEvent(t, h, compSurf, "idle FinishSession converges stale waiting", func(_ pluginapi.UIPublishBody, p composerStatePayload) bool {
 		return len(p.Children) == 1 && p.Children[0].Status == "done" && !p.Children[0].WaitingApproval
+	})
+}
+
+func TestEnvironmentSectionAuthoritativeStatusAndForkLiveRefresh(t *testing.T) {
+	var svc *spawnService
+	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
+
+	var (
+		mu         sync.Mutex
+		listedRows = []map[string]any{}
+	)
+	setListedRows := func(rows []map[string]any) {
+		mu.Lock()
+		defer mu.Unlock()
+		listedRows = rows
+	}
+
+	h := plugintest.New(t, srv,
+		plugintest.WithAllCapabilities(),
+		plugintest.WithSessionID("sess-origin"),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			if req.Action == "list" {
+				mu.Lock()
+				snap := append([]map[string]any(nil), listedRows...)
+				mu.Unlock()
+				raw, _ := json.Marshal(map[string]any{"sessions": snap, "hasMore": false})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			}
+			raw, _ := json.Marshal(map[string]any{
+				"session": map[string]any{
+					"id":           "sess-origin",
+					"title":        "Origin Chat",
+					"isTopLevel":   true,
+					"canAutoSpawn": true,
+				},
+			})
+			return pluginapi.CapabilityResult{Data: raw}, nil
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionPeer, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			t.Errorf("environment_section must not call sessions.peer/%s", req.Action)
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unexpected peer call")
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			if req.Action == pluginapi.SubsessionActionLaunch {
+				raw, _ := json.Marshal(pluginapi.SubsessionLaunchResponse{
+					OK:        true,
+					SessionID: "sess-child-1",
+					Title:     "Connectivity Check",
+					Name:      "connectivity-check",
+				})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			}
+			return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
+		}),
+	)
+
+	// 辅助函数：从环境区文档里按标题读取单行状态文案与语义 tone。
+	findEnvRowBadge := func(doc uischema.Document, title string) (string, uischema.Tone, bool) {
+		if len(doc.Nodes) == 0 {
+			return "", "", false
+		}
+		rows := doc.Nodes
+		if len(rows) == 1 && rows[0].Kind == uischema.NodeStack {
+			rows = rows[0].Children
+		}
+		for _, row := range rows {
+			if row.Kind != uischema.NodeRow {
+				continue
+			}
+			var gotTitle, gotBadge string
+			var gotTone uischema.Tone
+			for _, ch := range row.Children {
+				switch ch.Kind {
+				case uischema.NodeText:
+					gotTitle = ch.Text
+				case uischema.NodeBadge:
+					gotBadge = ch.Text
+					gotTone = ch.EffectiveTone()
+				}
+			}
+			if gotTitle == title {
+				return gotBadge, gotTone, true
+			}
+		}
+		return "", "", false
+	}
+
+	// 1. 派生会话运行中 -> 完成：仅由 sessions.read/list 权威 status 驱动，绝不调用 sessions.peer/list。
+	setListedRows([]map[string]any{
+		{
+			"id":     "sess-child-1",
+			"title":  "Connectivity Check",
+			"status": "running",
+			"spawnedFromMeta": map[string]any{
+				"sessionId": "sess-origin",
+			},
+		},
+	})
+	out, err := h.CallTool(ToolSpawnSession, map[string]any{
+		"initiation": "user_asked",
+		"title":      "Connectivity Check",
+		"context":    "fork",
+		"prompt":     "Verify session connectivity",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("spawn failed: %+v err=%v", out.Result, err)
+	}
+
+	envSurf := sessionScopedSurfaceID("sess-origin", EnvSectionSlotID)
+	waitForPublishedDoc(t, h, envSurf, "running child shown as 进行中", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Connectivity Check")
+		return ok && badge == zhTexts.statusRunning && tone == uischema.ToneInfo
+	})
+
+	setListedRows([]map[string]any{
+		{
+			"id":     "sess-child-1",
+			"title":  "Connectivity Check",
+			"status": "done",
+			"spawnedFromMeta": map[string]any{
+				"sessionId": "sess-origin",
+			},
+		},
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-env-done-1",
+		SessionID: "sess-child-1",
+		TurnID:    "turn-1",
+		Outcome:   pluginapi.OutcomeCompleted,
+	}); err != nil {
+		t.Fatalf("EmitHook completed failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "completed child shown as 已完成", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Connectivity Check")
+		return ok && badge == zhTexts.statusDone && tone == uischema.ToneSuccess
+	})
+
+	// 2. 停止与失败终态必须分别显示为「已停止」与「未完成」。
+	setListedRows([]map[string]any{
+		{
+			"id":     "sess-child-1",
+			"title":  "Connectivity Check",
+			"status": "stopped",
+			"spawnedFromMeta": map[string]any{
+				"sessionId": "sess-origin",
+			},
+		},
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-env-stop-2",
+		SessionID: "sess-child-1",
+		TurnID:    "turn-2",
+		Outcome:   pluginapi.OutcomeCancelled,
+	}); err != nil {
+		t.Fatalf("EmitHook turn-2 cancelled failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "stopped child shown as 已停止", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Connectivity Check")
+		return ok && badge == zhTexts.statusStopped && tone == uischema.ToneNeutral
+	})
+
+	setListedRows([]map[string]any{
+		{
+			"id":     "sess-child-1",
+			"title":  "Connectivity Check",
+			"status": "failed",
+			"spawnedFromMeta": map[string]any{
+				"sessionId": "sess-origin",
+			},
+		},
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-env-fail-3",
+		SessionID: "sess-child-1",
+		TurnID:    "turn-3",
+		Outcome:   pluginapi.OutcomeFailed,
+	}); err != nil {
+		t.Fatalf("EmitHook turn-3 failed failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "failed child shown as 未完成", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Connectivity Check")
+		return ok && badge == zhTexts.statusFailed && tone == uischema.ToneDanger
+	})
+
+	// 3. 崩溃重启后 KV 残留 running + WaitingApproval=true：由 sessions.read/list 单轨收敛清除残留审批态并落回真实状态。
+	svc.mu.Lock()
+	svc.links["sess-stale"] = SpawnLink{
+		ChildSessionID:  "sess-stale",
+		OriginSessionID: "sess-origin",
+		Title:           "Stale Link",
+		Status:          "running",
+		WaitingApproval: true,
+		CreatedAt:       200,
+	}
+	svc.mu.Unlock()
+	setListedRows([]map[string]any{
+		{
+			"id":     "sess-stale",
+			"title":  "Stale Link",
+			"status": "running",
+			"spawnedFromMeta": map[string]any{
+				"sessionId": "sess-origin",
+			},
+		},
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-open-stale-running",
+		SessionID: "sess-origin",
+	}); err != nil {
+		t.Fatalf("EmitHook open stale running failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "authoritative running clears stale WaitingApproval", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Stale Link")
+		return ok && badge == zhTexts.statusRunning && tone == uischema.ToneInfo
+	})
+
+	setListedRows([]map[string]any{
+		{
+			"id":     "sess-stale",
+			"title":  "Stale Link",
+			"status": "done",
+			"spawnedFromMeta": map[string]any{
+				"sessionId": "sess-origin",
+			},
+		},
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-open-stale-done",
+		SessionID: "sess-origin",
+	}); err != nil {
+		t.Fatalf("EmitHook open stale done failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "authoritative done heals stale running link", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Stale Link")
+		return ok && badge == zhTexts.statusDone && tone == uischema.ToneSuccess
+	})
+
+	// 4. 纯 ForkedFrom 会话（不在 s.links）：从 sessions.read/list 读取权威状态，
+	//    且子会话触发 session.live / turn.finished 时实时刷新源会话环境区。
+	setListedRows([]map[string]any{
+		{
+			"id":         "sess-fork-pure",
+			"title":      "Pure Fork Child",
+			"forkedFrom": "sess-origin",
+			"status":     "done",
+			"createdAt":  int64(300),
+		},
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventSessionOpened,
+		EventID:   "ev-open-fork-init",
+		SessionID: "sess-origin",
+	}); err != nil {
+		t.Fatalf("EmitHook open fork init failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "pure fork child shows initial 已完成", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Pure Fork Child")
+		return ok && badge == zhTexts.statusDone && tone == uischema.ToneSuccess
+	})
+
+	setListedRows([]map[string]any{
+		{
+			"id":         "sess-fork-pure",
+			"title":      "Pure Fork Child",
+			"forkedFrom": "sess-origin",
+			"status":     "waiting",
+			"createdAt":  int64(300),
+		},
+	})
+	if err := h.EmitSessionLive(pluginapi.SessionLiveFrame{
+		SessionID:    "sess-fork-pure",
+		Seq:          1,
+		TurnID:       "fork-turn-1",
+		Phase:        pluginapi.LivePhaseWaitingApproval,
+		Running:      true,
+		WaitingCount: 1,
+	}); err != nil {
+		t.Fatalf("EmitSessionLive pure fork waiting failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "pure fork child live-refreshes parent env section to 等待审批", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Pure Fork Child")
+		return ok && badge == zhTexts.statusWaiting && tone == uischema.ToneWarning
+	})
+
+	setListedRows([]map[string]any{
+		{
+			"id":         "sess-fork-pure",
+			"title":      "Pure Fork Child",
+			"forkedFrom": "sess-origin",
+			"status":     "stopped",
+			"createdAt":  int64(300),
+		},
+	})
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-fork-stopped",
+		SessionID: "sess-fork-pure",
+		TurnID:    "fork-turn-1",
+		Outcome:   pluginapi.OutcomeCancelled,
+	}); err != nil {
+		t.Fatalf("EmitHook pure fork turn.finished failed: %v", err)
+	}
+	waitForPublishedDoc(t, h, envSurf, "pure fork child turn.finished refreshes parent env section to 已停止", func(doc uischema.Document) bool {
+		badge, tone, ok := findEnvRowBadge(doc, "Pure Fork Child")
+		return ok && badge == zhTexts.statusStopped && tone == uischema.ToneNeutral
 	})
 }

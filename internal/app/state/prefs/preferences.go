@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 	storageprefs "plume/internal/infra/storage/prefs"
 	"plume/internal/ui/engines/markdown/syntax"
@@ -110,10 +111,8 @@ type Preferences struct {
 	// FontSmoothing 控制 macOS 是否启用更细锐的灰度抗锯齿（写应用域 AppleFontSmoothing=0 关闭笔画加粗，重启后生效）；缺省（nil）为关闭，沿用 macOS 原生字体平滑。
 	FontSmoothing *bool `json:"fontSmoothing,omitempty"`
 
-	// PermissionMode 控制工具执行权限档位："ask"（请求批准）、"auto"（帮我批准，默认）、"full"（完全访问）。
+	// PermissionMode 控制全局默认工具执行权限档位："ask"（请求批准）、"auto"（帮我批准，默认）、"bypass"（完全访问）。
 	PermissionMode string `json:"permissionMode,omitempty"`
-	// AlwaysAllow 保存本机「以后不再问」按提出方命名空间隔离的永久授权表（与 AlwaysAllowStore 双向同步）。
-	AlwaysAllow []agent.AlwaysAllowGrant `json:"alwaysAllow,omitempty"`
 	// SelectedProjectID 记住新对话欢迎页当前选中的项目，便于连续在项目内开新对话。
 	SelectedProjectID string `json:"selectedProjectId,omitempty"`
 	// ChatWorkspaceRoot 自定义无项目散聊临时工作区根目录（空表示默认 ~/Plume/Workspaces）。
@@ -276,7 +275,7 @@ func (p Preferences) KeepAwakeDisplayEnabled() bool {
 }
 
 func (p Preferences) ResolvedPermissionMode() agent.PermissionMode {
-	return agent.NormalizePermissionMode(agent.PermissionMode(p.PermissionMode))
+	return approval.NormalizeMode(approval.PermissionMode(p.PermissionMode))
 }
 
 func (p Preferences) DiffWrapEnabled() bool {
@@ -414,6 +413,9 @@ func LoadPreferences(dataDir string) (Preferences, error) {
 	}
 	prefs.SidebarWidth = NormalizeSidebarWidth(prefs.SidebarWidth)
 	prefs.PanelWidth = NormalizePanelWidth(prefs.PanelWidth)
+	if strings.TrimSpace(prefs.PermissionMode) != "" {
+		prefs.PermissionMode = string(approval.NormalizeMode(approval.PermissionMode(prefs.PermissionMode)))
+	}
 	normalizePluginPrefs(&prefs)
 	normalizePanelSessions(&prefs)
 	normalizeRawInteractionMotion(raw, &prefs)

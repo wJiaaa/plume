@@ -1,14 +1,17 @@
-// view.go 定义 transcript 包的内部视图上下文、入口构造与窗格顶部提示条。
+// view.go 定义 transcript 包的内部视图上下文、入口构造、窗格顶部提示条与共享无边框文件拖入遮罩。
 package transcript
 
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -159,6 +162,202 @@ func (cp *ChildPane) bindVisibilityAndClaim(
 		if entry.regGen == gen {
 			applyVisible(false)
 		}
+	})
+}
+
+// BuildFileDropOverlay 绘制文件拖放悬停时的无边框全幅毛玻璃遮罩与居中错峰上浮图标提示（主窗格与子会话窗格共用）。
+func BuildFileDropOverlay(key string) {
+	pal := theme.Reader()
+	reduced := ui.Untrack(theme.ReducedOf(pal))
+
+	scrim := ui.Box().Key(key).Style(
+		absFillStyles(
+			s.ZIndex(50),
+			s.Align(s.Center),
+			s.Justify(s.Center),
+			theme.MotionAttr(motion.BackdropFadeSpec()),
+		)...,
+	).IgnoreInput(true)
+
+	primitive.AttachBackdropBlur(scrim, primitive.BackdropBlurSpec{
+		Level: primitive.BlurSubtle,
+		Tint: func(cur theme.Palette) s.Color {
+			alpha := theme.Lerp(0.16, 0.10, cur.DarkMix)
+			return cur.Shell.Alpha(alpha)
+		},
+		Fallback: func(cur theme.Palette) s.Color {
+			return cur.Shell.Alpha(theme.Lerp(0.42, 0.36, cur.DarkMix))
+		},
+	})
+
+	scrim.Children(func() {
+		cluster := ui.Column().Style(
+			s.Align(s.Center), s.Justify(s.Center), s.Gap(14),
+		)
+		applyDropClusterEntrance(cluster, reduced)
+		cluster.Children(func() {
+			buildDropIconCluster(pal, reduced)
+			ui.Text(locales.ChatDropToAttach).Style(
+				s.FontSize(14.5), s.FontWeight(theme.WeightMedium),
+				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+			)
+		})
+	})
+}
+
+func applyDropClusterEntrance(el ui.Element, reduced bool) {
+	if reduced {
+		return
+	}
+	prog := ui.Keyframes([]ui.Keyframe{
+		{At: 0, Value: 0},
+		{At: motion.DurationDropRingIn, Value: 1, Ease: motion.EaseCubicOut},
+	})
+	el.Style(
+		ui.LiveOpacity(prog),
+		ui.LivePose(func() s.Transform {
+			k := prog.Get()
+			return s.Transform{
+				Scale:   1.02 - 0.02*k,
+				OriginX: s.Frac(0.5),
+				OriginY: s.Frac(0.5),
+			}
+		}),
+	)
+}
+
+func buildDropIconCluster(pal ui.Reader[theme.Palette], reduced bool) {
+	items := [3]struct {
+		icon   *ui.SVG
+		accent bool
+		angle  float32
+		restY  float32
+	}{
+		{icon: icons.FileText, angle: -6, restY: 2},
+		{icon: icons.Image, accent: true, angle: 0, restY: -3},
+		{icon: icons.FileCode, angle: 6, restY: 2},
+	}
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		for idx, item := range items {
+			useAccent := item.accent
+			tile := ui.Box().Style(
+				s.Width(42), s.Height(42), s.BorderWidth(1),
+				s.Align(s.Center), s.Justify(s.Center),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					bg := cur.Float
+					border := cur.LineSoft
+					if useAccent {
+						bg = cur.Float.MixOklab(cur.Accent, theme.Lerp(0.08, 0.14, cur.DarkMix))
+						border = cur.Accent.Alpha(theme.Lerp(0.28, 0.36, cur.DarkMix))
+					}
+					shadowCol := s.RGBA(0, 0, 0, theme.Lerp(0.08, 0.30, cur.DarkMix))
+					return s.Of(
+						s.Radius(cur.RBtn+2),
+						s.Background(bg),
+						s.BorderColor(border),
+						s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Spread: -2, Color: shadowCol}),
+					)
+				}),
+			)
+			applyDropIconRise(tile, idx, item.angle, item.restY, reduced)
+			tile.Children(func() {
+				ui.Icon(item.icon).Style(
+					s.Width(19), s.Height(19), s.NoShrink(true),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+						if useAccent {
+							return cur.Accent
+						}
+						return cur.InkMuted
+					})),
+				)
+			})
+		}
+	})
+}
+
+func applyDropIconRise(el ui.Element, idx int, angle, restY float32, reduced bool) {
+	if reduced {
+		el.Style(s.Pose(s.Transform{
+			Y:       restY,
+			Rotate:  angle,
+			OriginX: s.Frac(0.5),
+			OriginY: s.Frac(0.5),
+		}))
+		return
+	}
+	delay := time.Duration(max(0, idx)) * motion.DurationDropIconStagger
+	frames := make([]ui.Keyframe, 0, 3)
+	frames = append(frames, ui.Keyframe{At: 0, Value: 0})
+	if delay > 0 {
+		frames = append(frames, ui.Keyframe{At: delay, Value: 0})
+	}
+	frames = append(frames, ui.Keyframe{
+		At:    delay + motion.DurationDropIconRise,
+		Value: 1,
+		Ease:  motion.EaseCubicOut,
+	})
+	prog := ui.Keyframes(frames)
+	el.Style(
+		ui.LiveOpacity(prog),
+		ui.LivePose(func() s.Transform {
+			k := prog.Get()
+			return s.Transform{
+				Y:       restY + 12*(1-k),
+				Rotate:  angle * k,
+				OriginX: s.Frac(0.5),
+				OriginY: s.Frac(0.5),
+			}
+		}),
+	)
+}
+
+// buildInlineRequestRow 在消息流底部（ItemInlineRequest）内联挂载当前会话审批/提问/计划/MCP 表单卡。
+func (a *view) buildInlineRequestRow(cp *pane.ChatPane) {
+	toolsHost := a.host.Tools
+	if toolsHost == nil && a.host.Composer != nil {
+		toolsHost = a.host.Composer.Tools
+	}
+	ui.Column().Key(paneScopedKey(cp, "inline-request-row")).Style(s.Width(s.Fill), s.Padding(0, 0, 6, 0)).Children(func() {
+		chattools.BuildInlineRequestFor(a.app, toolsHost, cp)
+	})
+}
+
+// inlineRequestAwayPill 在消息流底部待处理卡片被滚出视口时渲染暖琥珀色回跳胶囊，点击平滑回底并聚焦卡片。
+func inlineRequestAwayPill(key string, pal ui.Reader[theme.Palette], labelFn func() string, onClick func()) {
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Label:        labelFn,
+		Tooltip:      labelFn,
+		Tone:         primitive.ToneBare,
+		Height:       34,
+		CustomRadius: 17,
+		Padding:      s.Padding(0, 12, 0, 13),
+		Gap:          7,
+		Justify:      s.Center,
+		OnClick:      onClick,
+		ExtraStyle: []s.Attr{
+			s.BorderWidth(1),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Background(cur.Float),
+					s.BorderColor(cur.Warning.Alpha(theme.Lerp(0.42, 0.52, cur.DarkMix))),
+					s.Hover(s.BorderColor(cur.Warning)),
+					s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Spread: -3, Color: s.RGBA(0, 0, 0, theme.Lerp(0.12, 0.44, cur.DarkMix))}),
+				)
+			}),
+			theme.MotionAttr(anim.BackToLatestTransition()),
+		},
+		Children: func(_ primitive.InteractiveState) {
+			ui.Box().Style(
+				s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
+				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+			)
+			ui.Text(labelFn).Style(
+				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+				s.TextColor(palInk(pal)),
+			)
+			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), s.TextColor(palMuted(pal)), s.NoShrink(true))
+		},
 	})
 }
 

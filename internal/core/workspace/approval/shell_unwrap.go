@@ -49,8 +49,10 @@ func UnwrapCommands(command string, dialect Dialect) []string {
 }
 
 // UnwrapCommandsChecked 在 UnwrapCommands 基础上报告是否触及最大递归深度且仍有待展开子层（供风控引擎 fail-closed）。
+// 同步解包完整闭合且使用静态字面量分界符的 Shell Here-Doc（如 bash/sh <<'EOF' ... EOF）正文递归审查。
 func UnwrapCommandsChecked(command string, dialect Dialect) ([]string, bool) {
 	seen := map[string]bool{}
+	seenResult := map[string]bool{}
 	var result []string
 	depthExceeded := false
 	var walk func(cmd string, depth int)
@@ -60,16 +62,27 @@ func UnwrapCommandsChecked(command string, dialect Dialect) ([]string, bool) {
 			return
 		}
 		seen[trimmed] = true
-		result = append(result, trimmed)
 
+		outer := trimmed
 		var nextItems []string
-		for _, sub := range ExtractSubstitutions(trimmed) {
-			nextItems = append(nextItems, sub)
+		if stripped, bodies, ok := unwrapStaticShellHeredocs(trimmed); ok {
+			outer = strings.TrimSpace(stripped)
+			nextItems = append(nextItems, bodies...)
 		}
-		for _, piece := range SplitPieces(trimmed, dialect) {
-			for _, stage := range SplitPipeline(piece, dialect) {
-				words := SplitWords(stage, dialect)
-				nextItems = append(nextItems, unwrapStageWords(words)...)
+		if outer != "" && !seenResult[outer] {
+			seenResult[outer] = true
+			result = append(result, outer)
+		}
+
+		if outer != "" {
+			for _, sub := range ExtractSubstitutions(outer) {
+				nextItems = append(nextItems, sub)
+			}
+			for _, piece := range SplitPieces(outer, dialect) {
+				for _, stage := range SplitPipeline(piece, dialect) {
+					words := SplitWords(stage, dialect)
+					nextItems = append(nextItems, unwrapStageWords(words)...)
+				}
 			}
 		}
 		if len(nextItems) == 0 {

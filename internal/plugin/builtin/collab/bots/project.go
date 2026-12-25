@@ -203,11 +203,11 @@ func (g Group) relayPlace(text, dir string) jobPlace {
 // groupApprovalScope 是群里拍档会话共用的批准共享域：同一个群的拍档共用批准过的东西（如打开过的网站），不同群互不相通。
 func groupApprovalScope(groupID string) string { return "bots:" + groupID }
 
-// seatPermission 是项目会话交给宿主的权限档位。跟随全局时给 full，表示拍档自己不加限制：宿主和全局取更严的就等于全局，
-// 拍档从收紧改回跟随，下一轮也能跟着放回去（不给的话宿主保留上次记下的档位）。
+// seatPermission 是项目会话交给宿主的权限档位。跟随全局时传显式清除哨兵 "inherit"，
+// 通知宿主清空该会话此前可能记下的收紧上限，使拍档从 ask/auto 改回跟随时能恢复跟随全局（不给的话宿主保留上次记下的档位）。
 func seatPermission(b Bot) string {
 	if b.Permission == PermissionFollow {
-		return "full"
+		return "inherit"
 	}
 	return b.Permission
 }

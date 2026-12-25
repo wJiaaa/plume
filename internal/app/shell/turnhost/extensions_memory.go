@@ -72,10 +72,11 @@ type TurnOps struct {
 		deliver commands.Delivery,
 		later bool,
 	) bool
-	LiveHub        func() *pluginruntime.SessionLiveHub
-	ClaimSteward   func(pluginID string) error
-	StopSteward    func()
-	CancelApproval func(id string)
+	LiveHub                    func() *pluginruntime.SessionLiveHub
+	ClaimSteward               func(pluginID string) error
+	StopSteward                func()
+	CancelApproval             func(id string)
+	OnSessionPermissionApplied func(sessionID string)
 }
 
 // WorkspaceOps 封装 turnhost 刷新工作区面板、交付审核面板、外链预览与广播文件变更回调（7 字段）。

@@ -343,17 +343,44 @@ func TestApproveAndAskHumanExtendedSDKFieldsRoundtrip(t *testing.T) {
 				DiffOld:       "port: 80\n",
 				DiffNew:       "port: 8080\n",
 			})
-			if err != nil || !app.IsApproved() || !app.IsAlways() {
+			if err != nil || !app.IsApproved() || app.Decision != ApproveDecisionAlwaysAllow {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "approve mismatch")
 			}
+			minV, maxV, stepV := 1.0, 10.0, 1.0
 			ask, err := run.AskHuman(ctx, AskHumanRequest{
-				Question:         "Pick targets",
-				Options:          []string{"api", "ui"},
-				SelectionMode:    "multi",
-				AllowCustomInput: true,
-				AllowSkip:        true,
+				Questions: []AskHumanQuestion{
+					{
+						ID:               "targets",
+						Header:           "Targets",
+						Question:         "Pick targets",
+						Kind:             AskHumanKindChoice,
+						Options:          []AskHumanOption{{Label: "api", Recommended: true, Preview: "`api`"}, {Label: "ui"}},
+						SelectionMode:    "multi",
+						AllowCustomInput: true,
+						AllowSkip:        true,
+					},
+					{
+						ID:        "notes",
+						Header:    "Notes",
+						Question:  "Release notes?",
+						Kind:      AskHumanKindText,
+						AllowSkip: true,
+					},
+					{
+						ID:       "retries",
+						Header:   "Retries",
+						Question: "Retry count?",
+						Kind:     AskHumanKindNumber,
+						Min:      &minV,
+						Max:      &maxV,
+						Step:     &stepV,
+						Unit:     "times",
+					},
+				},
 			})
-			if err != nil || !ask.Answered || !ask.Skipped || len(ask.Answers) != 2 || ask.Answers[0] != "api" || ask.Answers[1] != "ui" {
+			if err != nil || ask.Outcome != AskHumanOutcomeAnswered || len(ask.Answers) != 3 ||
+				len(ask.Answers[0].Selected) != 2 || ask.Answers[0].Selected[0] != 0 || ask.Answers[0].Selected[1] != 1 ||
+				!ask.Answers[1].Skipped || ask.Answers[2].Number == nil || *ask.Answers[2].Number != 3 {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "askHuman mismatch")
 			}
 			return pluginapi.EngineTurnResult{StopReason: "done"}, nil
@@ -397,12 +424,12 @@ func TestApproveAndAskHumanExtendedSDKFieldsRoundtrip(t *testing.T) {
 	if err := json.Unmarshal(askCap.Payload, &gotAsk); err != nil {
 		t.Fatalf("unmarshal AskHumanRequest failed: %v", err)
 	}
-	if gotAsk.SelectionMode != "multi" || !gotAsk.AllowCustomInput || !gotAsk.AllowSkip {
+	if len(gotAsk.Questions) != 3 || gotAsk.Questions[0].SelectionMode != "multi" || !gotAsk.Questions[0].AllowCustomInput || !gotAsk.Questions[0].AllowSkip || !gotAsk.Questions[0].Options[0].Recommended || gotAsk.Questions[2].Unit != "times" {
 		t.Fatalf("AskHumanRequest extended fields lost: %+v", gotAsk)
 	}
 	h.send(pluginapi.Envelope{
 		V: 2, Kind: pluginapi.KindResponse, ID: askEnv.ID, OK: pluginapi.BoolPtr(true),
-		Body: json.RawMessage(`{"data":{"answered":true,"skipped":true,"answers":["api","ui"]}}`),
+		Body: json.RawMessage(`{"data":{"outcome":"answered","answers":[{"questionId":"targets","selected":[0,1]},{"questionId":"notes","skipped":true},{"questionId":"retries","number":3}]}}`),
 	})
 
 	done := h.read()
@@ -419,9 +446,114 @@ func TestApproveAndAskHumanExtendedSDKFieldsRoundtrip(t *testing.T) {
 	if _, err := (ToolRun{Host: &Host{}}).Approve(context.Background(), ApproveRequest{Title: "No op"}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
 		t.Fatalf("ToolRun.Approve missing op got %v, want CodeInvalidArgument", err)
 	}
-	minAsk, _ := json.Marshal(AskHumanRequest{Question: "Why?"})
-	if string(minAsk) != `{"question":"Why?"}` {
+	minAsk, _ := json.Marshal(AskHumanRequest{Questions: []AskHumanQuestion{{Kind: AskHumanKindText, Question: "Why?"}}})
+	if string(minAsk) != `{"questions":[{"question":"Why?","kind":"text"}]}` {
 		t.Fatalf("AskHumanRequest omitempty broken: %s", string(minAsk))
+	}
+}
+
+func TestInteractiveCapabilityCallWaitsBeyondFrameTimeout(t *testing.T) {
+	srv := New(pluginapi.Identity{ID: "fixture.wait", Version: "2.0.0"})
+	cancelCtx, cancelWait := context.WithCancel(context.Background())
+	defer cancelWait()
+	waitingCancelCh := make(chan struct{})
+
+	mustNoErr(t, srv.Engine("eng", EngineHandler{
+		ListModels: noopEngineHandler().ListModels,
+		RunTurn: func(ctx context.Context, run EngineTurnRun) (pluginapi.EngineTurnResult, error) {
+			// 1. 三类人机交互能力（approval.request / approval.ask_layer / human.request）均须免除 30ms 帧墙钟超时，等待宿主 90ms 后应答仍成功。
+			for _, capName := range []pluginapi.Capability{
+				pluginapi.CapApprovalRequest,
+				pluginapi.CapApprovalAskLayer,
+				pluginapi.CapHumanRequest,
+			} {
+				body, _ := json.Marshal(pluginapi.CapabilityRequest{
+					Capability: capName,
+					Action:     "request",
+					CallID:     run.Request.TurnID,
+					SessionID:  run.Request.SessionID,
+					Payload:    json.RawMessage(`{}`),
+				})
+				if _, err := run.Host.peer.sendRequest(context.Background(), pluginapi.OpCapabilityRequest, body, 30); err != nil {
+					return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "interactive cap timed out: "+string(capName))
+				}
+			}
+
+			// 2. 非交互能力（workspace.read）仍受帧墙钟超时（30ms）约束，超时返回 CodeDeadlineExceeded。
+			nonInteractiveBody, _ := json.Marshal(pluginapi.CapabilityRequest{
+				Capability: pluginapi.CapWorkspaceRead,
+				Action:     "read",
+				CallID:     run.Request.TurnID,
+				SessionID:  run.Request.SessionID,
+				Payload:    json.RawMessage(`{"path":"a.txt"}`),
+			})
+			var perr *pluginapi.Error
+			if _, err := run.Host.peer.sendRequest(context.Background(), pluginapi.OpCapabilityRequest, nonInteractiveBody, 30); !errors.As(err, &perr) || perr.Code != pluginapi.CodeDeadlineExceeded {
+				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "non-interactive cap did not time out")
+			}
+
+			// 3. 交互式能力等待期间取消调用方 ctx，必须立刻解阻返回 CodeCancelled。
+			humanBody, _ := json.Marshal(pluginapi.CapabilityRequest{
+				Capability: pluginapi.CapHumanRequest,
+				Action:     "ask",
+				CallID:     run.Request.TurnID,
+				SessionID:  run.Request.SessionID,
+				Payload:    json.RawMessage(`{}`),
+			})
+			close(waitingCancelCh)
+			if _, err := run.Host.peer.sendRequest(cancelCtx, pluginapi.OpCapabilityRequest, humanBody, 30); !errors.As(err, &perr) || perr.Code != pluginapi.CodeCancelled {
+				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "cancelled interactive cap did not return CodeCancelled")
+			}
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "interactive-ok"}, nil
+		},
+	}))
+
+	h := startServer(t, srv)
+	h.handshakeAPI("fixture.wait", "2.0.0", pluginapi.HostAPIRange, 2)
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:2", Op: pluginapi.OpEngineTurnStart, TimeoutMs: 10000,
+		Body: json.RawMessage(`{"turnId":"t-wait","sessionId":"s-wait","engineId":"eng"}`),
+	})
+
+	// 对 3 次交互能力各延迟 90ms（3 倍于 30ms 帧预算）后回包，确认零超时且无提前 cancel 帧。
+	for i := 0; i < 3; i++ {
+		env := h.read()
+		if env.Kind != pluginapi.KindRequest || env.Op != pluginapi.OpCapabilityRequest || env.TimeoutMs != 30 {
+			t.Fatalf("interactive call #%d unexpected env: %+v", i, env)
+		}
+		waitTimer := time.NewTimer(90 * time.Millisecond)
+		<-waitTimer.C
+		h.send(pluginapi.Envelope{
+			V: 2, Kind: pluginapi.KindResponse, ID: env.ID, OK: pluginapi.BoolPtr(true),
+			Body: json.RawMessage(`{"data":{"ok":true}}`),
+		})
+	}
+
+	// 非交互能力不回包，等待插件侧 30ms 超时并收到 OpCancel 通知。
+	nonIntEnv := h.read()
+	if nonIntEnv.Op != pluginapi.OpCapabilityRequest {
+		t.Fatalf("expected non-interactive capability request, got %+v", nonIntEnv)
+	}
+	cancelEnv := h.read()
+	if cancelEnv.Kind != pluginapi.KindNotify || cancelEnv.Op != pluginapi.OpCancel {
+		t.Fatalf("expected OpCancel after non-interactive frame timeout, got %+v", cancelEnv)
+	}
+
+	// 第 4 次交互请求到达后取消 ctx，确认立即收到 OpCancel 并干净完成回合。
+	<-waitingCancelCh
+	cancelReqEnv := h.read()
+	if cancelReqEnv.Op != pluginapi.OpCapabilityRequest {
+		t.Fatalf("expected cancellable interactive request, got %+v", cancelReqEnv)
+	}
+	cancelWait()
+	cancelNotify := h.read()
+	if cancelNotify.Kind != pluginapi.KindNotify || cancelNotify.Op != pluginapi.OpCancel {
+		t.Fatalf("expected OpCancel after ctx cancel, got %+v", cancelNotify)
+	}
+
+	done := h.read()
+	if done.ID != "h:2" || done.OK == nil || !*done.OK {
+		t.Fatalf("turn failed: %+v err=%+v", done, done.Error)
 	}
 }
 

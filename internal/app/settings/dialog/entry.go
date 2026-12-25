@@ -64,7 +64,7 @@ type Host struct {
 	OpenOnboarding                func()
 	OpenSession                   func(sessionID string)
 	OpenSessionDeleteConfirm      func(s session.Summary)
-	RequestPermissionModeChange   func(mode agent.PermissionMode)
+	SetDefaultPermission          func(mode agent.PermissionMode)
 	SetSessionArchived            func(id string, archived bool)
 	SetSideChatDefaultModel       func(modelID string) error
 	SetSplitViewEnabled           func(enabled bool)

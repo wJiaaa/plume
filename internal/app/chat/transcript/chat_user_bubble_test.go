@@ -28,7 +28,7 @@ func TestUserBubbleReusesChipsUntilLocaleChanges(t *testing.T) {
 	chips := map[ui.Element]map[int]string{}
 	tester := ui.NewTester(func() {
 		newView(app, &Host{}).buildUserBubbleFor(session, pane, message,
-			func() bool { return true }, func() bool { return false }, false, nil, nil,
+			func() bool { return true }, func() bool { return false }, false, nil, nil, nil,
 			func() float32 { return 520 }, chips, nil)
 	}, 640, 320)
 	defer tester.Close()
@@ -69,7 +69,7 @@ func TestUserBubbleHoverHitExcludesLeftBlankArea(t *testing.T) {
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			newView(app, &Host{}).buildUserBubbleFor(sv, cp, msg,
-				func() bool { return true }, func() bool { return false }, true, nil, nil,
+				func() bool { return true }, func() bool { return false }, true, nil, nil, nil,
 				func() float32 { return 560 }, nil, nil)
 		})
 	}, 640, 180)
@@ -156,7 +156,7 @@ func TestUserBubbleInlineChipsFollowZeroRebuildThemeSwitch(t *testing.T) {
 			s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })),
 		).Children(func() {
 			newView(app, &Host{}).buildUserBubbleFor(sv, cp, msg,
-				func() bool { return true }, func() bool { return false }, true, nil, nil,
+				func() bool { return true }, func() bool { return false }, true, nil, nil, nil,
 				func() float32 { return 560 }, chips, nil)
 		})
 	}, 640, 260)

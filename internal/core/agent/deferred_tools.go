@@ -18,10 +18,10 @@ import (
 )
 
 const (
-	// ProxyToolSearch 是统一延迟工具池的只读检索代理工具名（平滑沿用既有 mcp_search）。
-	ProxyToolSearch = "mcp_search"
-	// ProxyToolCall 是统一延迟工具池的执行代理工具名（平滑沿用既有 mcp_call）。
-	ProxyToolCall = "mcp_call"
+	// ProxyToolSearch 是统一延迟工具池的只读检索代理工具名。
+	ProxyToolSearch = "tool_search"
+	// ProxyToolCall 是统一延迟工具池的执行代理工具名。
+	ProxyToolCall = "tool_call"
 
 	// DefaultDeferToolTokens 是非常驻大型插件与 MCP 工具切入延迟池的默认估算 token 阈值。
 	DefaultDeferToolTokens = 3000
@@ -74,14 +74,16 @@ type ToolPoolPlan struct {
 	DeferredByName  map[string]DeferredToolCandidate
 	StepToolGens    map[string]uint64
 	ExposeProxy     bool
+	AutoDeferred    bool
 	CatalogSection  string
 	EstimatedTokens int
 }
 
-// PlanToolPool 严格按 Exposed ⊆ Eligible ⊆ Executable 不变量切分 Direct 与 Deferred：
-// 1. 核心内置工具、活跃角色必用工具、合格工作流工具与固定常驻工具保留在 Direct；
-// 2. 其余大型低频插件工具与非常驻 MCP 工具在总定义估算超过阈值（或已进入延迟模式）时转入 Deferred；
-// 3. 当 AllowTools == &[]{} 或 Deferred 为空时，同步隐藏 mcp_search 与 mcp_call 代理工具本身。
+// PlanToolPool 严格按 Exposed ⊆ Eligible ⊆ Executable 不变量单轨切分 Direct 与 Deferred：
+// 1. 用户/宿主置顶常驻工具（Pinned）、核心内置工具与未声明 Defer 的官方内置插件工具保留在 Direct；
+// 2. 清单单向声明 Defer: true 的工具在代理可用时始终转入 Deferred；
+// 3. 其余第三方外部插件与非常驻 MCP 工具在总定义估算超过阈值（或会话已进入延迟模式）时转入 Deferred；
+// 4. 当 AllowTools == &[]{} 或 Deferred 为空时，同步隐藏 tool_search 与 tool_call 代理工具本身。
 func PlanToolPool(in ToolPoolInput) ToolPoolPlan {
 	plan := ToolPoolPlan{
 		Eligible:       make(map[string]prompt.ToolRef),
@@ -104,6 +106,7 @@ func PlanToolPool(in ToolPoolInput) ToolPoolPlan {
 	}
 
 	var directDefs []llm.ToolDefinition
+	var explicitDeferredDefs []llm.ToolDefinition
 	var movableDefs []llm.ToolDefinition
 	var proxyDefs []llm.ToolDefinition
 	seen := make(map[string]bool, len(in.EligibleDefs))
@@ -146,9 +149,12 @@ func PlanToolPool(in ToolPoolInput) ToolPoolPlan {
 			Category: meta.Category,
 			ReadOnly: ro,
 		}
-		if shouldStayDirectTool(name, meta, in.PinnedTools) {
+		switch classifyToolExposure(name, meta, in.PinnedTools) {
+		case exposureDirect:
 			directDefs = append(directDefs, def)
-		} else {
+		case exposureExplicitDefer:
+			explicitDeferredDefs = append(explicitDeferredDefs, def)
+		default:
 			movableDefs = append(movableDefs, def)
 		}
 	}
@@ -166,11 +172,25 @@ func PlanToolPool(in ToolPoolInput) ToolPoolPlan {
 
 	est := EstimateToolDefinitionsTokens(movableDefs)
 	plan.EstimatedTokens = est
-	deferMovable := canExposeProxies && len(movableDefs) > 0 && (in.ForceDeferred || est > threshold)
+	deferAuto := canExposeProxies && len(movableDefs) > 0 && (in.ForceDeferred || est > threshold)
+	plan.AutoDeferred = deferAuto
 
-	if deferMovable {
+	var deferredDefs []llm.ToolDefinition
+	if canExposeProxies {
+		deferredDefs = append(deferredDefs, explicitDeferredDefs...)
+		if deferAuto {
+			deferredDefs = append(deferredDefs, movableDefs...)
+		} else {
+			directDefs = append(directDefs, movableDefs...)
+		}
+	} else {
+		directDefs = append(directDefs, explicitDeferredDefs...)
+		directDefs = append(directDefs, movableDefs...)
+	}
+
+	if len(deferredDefs) > 0 {
 		plan.ExposeProxy = true
-		for _, def := range movableDefs {
+		for _, def := range deferredDefs {
 			meta := metaByName[def.Name]
 			regMeta := ToolRegistration{}
 			if in.Registry != nil {
@@ -209,8 +229,6 @@ func PlanToolPool(in ToolPoolInput) ToolPoolPlan {
 			directDefs = append(directDefs, pdef)
 		}
 		plan.CatalogSection = BuildDeferredCatalogSection(plan.Deferred)
-	} else {
-		directDefs = append(directDefs, movableDefs...)
 	}
 
 	plan.DirectDefs = prompt.SortTools(directDefs, metaByName)
@@ -384,17 +402,28 @@ func FormatDeferredSearchResult(shown []DeferredToolCandidate, total int) string
 	return strings.Join(parts, "\n\n")
 }
 
-func shouldStayDirectTool(name string, meta prompt.ToolMeta, pinned map[string]bool) bool {
-	if pinned != nil && pinned[name] {
-		return true
+type toolExposureClass uint8
+
+const (
+	exposureDirect toolExposureClass = iota
+	exposureAutoMovable
+	exposureExplicitDefer
+)
+
+func classifyToolExposure(name string, meta prompt.ToolMeta, pinned map[string]bool) toolExposureClass {
+	if meta.Pinned || (pinned != nil && pinned[name]) {
+		return exposureDirect
+	}
+	if meta.Defer {
+		return exposureExplicitDefer
 	}
 	if strings.HasPrefix(name, "mcp__") {
-		return false
+		return exposureAutoMovable
 	}
 	if meta.Builtin || strings.TrimSpace(meta.Plugin) == "" {
-		return true
+		return exposureDirect
 	}
-	return false
+	return exposureAutoMovable
 }
 
 func deferredSourceLabel(toolName, pluginID string) string {

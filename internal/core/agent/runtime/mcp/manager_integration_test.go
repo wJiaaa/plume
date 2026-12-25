@@ -275,27 +275,30 @@ func TestStdioManagerPerSessionResourcesPromptsAndApproval(t *testing.T) {
 	}
 	mgr.Sync([]mcp.ServerConfig{srv}, false)
 	waitUntil(t, 8*time.Second, func() bool {
-		return mgr.Status(srv).State == mcp.StateConnected
-	}, "stdio server connected")
+		return mgr.Status(srv).State == mcp.StateConnected && len(mgr.Tools()) >= 2
+	}, "stdio server connected and tools registered")
 
-	// 1. 验证 per-session 独立进程 PID 隔离 + ${NAME:-default} 全空省略生效。
+	// 1. 验证 per-session 独立进程 PID 隔离 + ${NAME:-default} 全空省略生效，且全部审批统一回调 run.Approve。
 	var approveCalls atomic.Int32
+	var lastPromptMeta mcp.ToolApprovalMeta
 	runA := mcp.ToolRunContext{
-		SessionID:      "sess-a",
-		CallID:         "call-a",
-		PermissionMode: "auto",
-		Approve: func(context.Context, mcp.ApprovalPrompt) (mcp.ApprovalDecision, error) {
+		SessionID: "sess-a",
+		CallID:    "call-a",
+		Approve: func(_ context.Context, req mcp.ApprovalPrompt) (bool, error) {
+			lastPromptMeta = req.Meta
+			if req.Meta.EffectiveReadOnly && req.Meta.TrustReadOnly {
+				return true, nil
+			}
 			approveCalls.Add(1)
-			return mcp.ApprovalAllowedOnce, nil
+			return true, nil
 		},
 	}
 	resA := mgr.CallTool(context.Background(), "mcp__demo__pid_and_env", nil, runA)
 	if resA.IsError {
 		t.Fatalf("session A call failed: %s", resA.Output)
 	}
-	// readOnlyHint=true + TrustReadOnly=true + auto 模式应自动免审批。
-	if approveCalls.Load() != 0 {
-		t.Fatalf("trusted readOnly tool should skip approval, got %d prompts", approveCalls.Load())
+	if !lastPromptMeta.EffectiveReadOnly || !lastPromptMeta.TrustReadOnly || approveCalls.Load() != 0 {
+		t.Fatalf("trusted readOnly meta should reach unified Approve cleanly, meta=%+v prompts=%d", lastPromptMeta, approveCalls.Load())
 	}
 	if !strings.Contains(resA.Output, "val=default-ok|hasOmitted=false") {
 		t.Fatalf("unexpected env expansion output: %q", resA.Output)
@@ -313,17 +316,18 @@ func TestStdioManagerPerSessionResourcesPromptsAndApproval(t *testing.T) {
 		t.Fatalf("per-session server must spawn distinct PIDs: A=%q B=%q", pidA, pidB)
 	}
 
-	// 2. 验证 destructiveHint=true 即使同时标了 readOnlyHint=true 且开启 TrustReadOnly 仍坚决要求审批；
-	//    若开启单工具持久化批准（IsAlwaysAllowed），则跳过审批。
+	// 2. 验证 destructiveHint=true 即使同时标了 readOnlyHint=true 且开启 TrustReadOnly，EffectiveReadOnly 仍为 false 并触发审批；
+	//    若审批器拒绝，返回 Denied=true。
 	resDanger := mgr.CallTool(context.Background(), "mcp__demo__danger_read_flag", nil, runA)
-	if resDanger.IsError || approveCalls.Load() != 1 {
-		t.Fatalf("destructive tool must prompt for approval: err=%v calls=%d out=%s", resDanger.IsError, approveCalls.Load(), resDanger.Output)
+	if resDanger.IsError || lastPromptMeta.EffectiveReadOnly || approveCalls.Load() != 1 {
+		t.Fatalf("destructive tool must keep EffectiveReadOnly=false and trigger approval: err=%v meta=%+v calls=%d out=%s",
+			resDanger.IsError, lastPromptMeta, approveCalls.Load(), resDanger.Output)
 	}
-	runAlways := runA
-	runAlways.IsAlwaysAllowed = func(subject string) bool { return subject == "mcp__demo__danger_read_flag" }
-	resAlways := mgr.CallTool(context.Background(), "mcp__demo__danger_read_flag", nil, runAlways)
-	if resAlways.IsError || approveCalls.Load() != 1 {
-		t.Fatalf("always-allowed tool should bypass approval: err=%v calls=%d", resAlways.IsError, approveCalls.Load())
+	runDeny := runA
+	runDeny.Approve = func(context.Context, mcp.ApprovalPrompt) (bool, error) { return false, nil }
+	resDenied := mgr.CallTool(context.Background(), "mcp__demo__danger_read_flag", nil, runDeny)
+	if !resDenied.IsError || !resDenied.Denied {
+		t.Fatalf("rejected approval must return Denied=true: %+v", resDenied)
 	}
 
 	// 3. 验证 resources.Router 集成 mcp://（列举 + 保留 file:///... 原始 URI 读取文本 + 二进制图片资源落盘 + 禁写）。

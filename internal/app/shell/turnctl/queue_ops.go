@@ -12,10 +12,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskmedia "plume/internal/app/desktop/media"
-	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -400,19 +398,15 @@ func (t *Controller) trySteerActiveEngineTurn(view *state.SessionView, item sess
 	}
 	runner := t.EngineRunner
 	copied := item
-	permMode := string(agent.NormalizePermissionMode(sessionops.ResolveSessionBasePermission(t.App, view.Id)))
-	readOnly := turnhost.IsSessionPlanMode(t.App, view.Id)
 	parentCtx := cmp.Or(rt.LifeCtx, context.Background())
 	rt.Spawn(func() {
 		steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
 		defer cancel()
 		accepted, _, err := runner.SteerEngineTurn(steerCtx, run.PluginID, pluginapi.EngineTurnSteerRequest{
-			TurnID:         run.TurnID,
-			SessionID:      run.SessionID,
-			EngineID:       run.EngineID,
-			Text:           steerText,
-			PermissionMode: permMode,
-			ReadOnly:       &readOnly,
+			TurnID:    run.TurnID,
+			SessionID: run.SessionID,
+			EngineID:  run.EngineID,
+			Text:      steerText,
 		})
 		if err != nil || !accepted {
 			return

@@ -410,7 +410,7 @@ func TestBeforeToolMutatingReadOnlyArgToWriteCaughtByFinalValidationAndApproval(
 	var (
 		mu       sync.Mutex
 		approves []agent.ApprovalRequest
-		decision = agent.DecisionDeny
+		decision = agent.ApprovalDecision{Verdict: agent.VerdictDeny}
 	)
 	makeDirectTC := func() *agent.ToolContext {
 		return k.NewExternalToolContext(ctx, agent.TurnRequest{
@@ -439,7 +439,7 @@ func TestBeforeToolMutatingReadOnlyArgToWriteCaughtByFinalValidationAndApproval(
 	}
 	mu.Lock()
 	gotApproves := slices.Clone(approves)
-	decision = agent.DecisionAllowOnce
+	decision = agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}
 	mu.Unlock()
 	if len(gotApproves) != 1 || gotApproves[0].ToolName != "smart_store" || !strings.Contains(string(gotApproves[0].ToolInput), `"write"`) || !gotApproves[0].MustAskHuman || gotApproves[0].AllowAlways {
 		t.Fatalf("expected strict MustAskHuman approval bound to final write input, got %+v", gotApproves)
@@ -728,4 +728,108 @@ func TestProxyToolRespectsSessionFilterRoleDenyAndNeverOrphansWhenUnregistered(t
 			t.Fatalf("movable tools must stay direct when Role.DenyTools blocks proxy, got %v", names)
 		}
 	})
+}
+
+func TestDeferredToolCallResolvesDisplayIdentityAcrossEventsAndRecords(t *testing.T) {
+	ctx := context.Background()
+	store, summary := openStore(t)
+	dataDir := t.TempDir()
+	bundle, err := ext.NewBundle(ext.BundleConfig{DataDir: dataDir, DisableIdleSummarizerLoop: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = bundle.Close(ctx) }()
+
+	reg := agent.NewRegistry()
+	reg.RegisterTool(pluginTestTool{name: "read", readOnly: true})
+	ext.RegisterTools(reg, bundle)
+
+	var calls atomic.Int32
+	registerBulkDeferredPluginTools(reg, "com.acme.board", 8, &calls)
+
+	k := agent.NewKernel(store, reg)
+	k.SetPresetStore(prompt.NewPresetStore(t.TempDir(), nil))
+	ext.BindAgentLifecycle(k, bundle)
+	h := NewDefaultHarness(k)
+
+	var startedCall, doneCall, doneRes llm.Content
+	model := &multiStepCaptureModel{
+		replies: []llm.Message{
+			{
+				Role: llm.RoleAssistant,
+				Content: []llm.Content{{
+					Type:  "tool_use",
+					ID:    "call-proxy-1",
+					Name:  agent.ProxyToolCall,
+					Input: json.RawMessage(`{"tool":"com.acme.board/op_00","arguments":{"target":"card-42"}}`),
+				}},
+				StopReason: llm.StopToolUse,
+			},
+			{
+				Role:       llm.RoleAssistant,
+				Content:    []llm.Content{{Type: "text", Text: "done"}},
+				StopReason: llm.StopDone,
+			},
+		},
+	}
+
+	if _, err := h.RunTurn(ctx, model, agent.TurnRequest{
+		SessionID: summary.ID,
+		Text:      "create card via deferred plugin",
+		Scope:     workspace.Scope{CWD: t.TempDir(), DataDir: dataDir},
+	}, agent.TurnCallbacks{
+		OnToolStart: func(call llm.Content) {
+			if call.ID == "call-proxy-1" {
+				startedCall = call
+			}
+		},
+		OnToolDone: func(call, res llm.Content) {
+			if call.ID == "call-proxy-1" {
+				doneCall = call
+				doneRes = res
+			}
+		},
+	}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected target tool executed once, got %d", calls.Load())
+	}
+
+	// 1. 协议名保持 tool_call，展示元数据 OnToolStart/OnToolDone 同步透出真实目标身份与参数。
+	if startedCall.Name != agent.ProxyToolCall || startedCall.ResolvedName != "com.acme.board/op_00" || string(startedCall.ResolvedInput) != `{"target":"card-42"}` {
+		t.Fatalf("OnToolStart resolved display identity mismatch: %+v", startedCall)
+	}
+	if doneCall.Name != agent.ProxyToolCall || doneRes.Name != agent.ProxyToolCall {
+		t.Fatalf("wire protocol tool name must remain %q: call=%q res=%q", agent.ProxyToolCall, doneCall.Name, doneRes.Name)
+	}
+	if doneRes.ResolvedName != "com.acme.board/op_00" || string(doneRes.ResolvedInput) != `{"target":"card-42"}` {
+		t.Fatalf("OnToolDone resolved display identity mismatch: %+v", doneRes)
+	}
+
+	// 2. 持久化记录中 tool_use 维持协议原样，tool_result 保留 ResolvedName/ResolvedInput 供重载水合。
+	records, err := store.Records(ctx, summary.ID)
+	if err != nil {
+		t.Fatalf("load records: %v", err)
+	}
+	foundUse, foundRes := false, false
+	for _, rec := range records {
+		for _, blk := range rec.Message.Content {
+			if blk.Type == "tool_use" && blk.ID == "call-proxy-1" {
+				foundUse = true
+				if blk.Name != agent.ProxyToolCall {
+					t.Fatalf("persisted tool_use must preserve wire name %q, got %q", agent.ProxyToolCall, blk.Name)
+				}
+			}
+			if blk.Type == "tool_result" && blk.ToolUseID == "call-proxy-1" {
+				foundRes = true
+				if blk.Name != agent.ProxyToolCall || blk.ResolvedName != "com.acme.board/op_00" || string(blk.ResolvedInput) != `{"target":"card-42"}` {
+					t.Fatalf("persisted tool_result resolved identity mismatch: %+v", blk)
+				}
+			}
+		}
+	}
+	if !foundUse || !foundRes {
+		t.Fatalf("expected persisted tool_use & tool_result for call-proxy-1: use=%v res=%v", foundUse, foundRes)
+	}
 }

@@ -48,22 +48,36 @@ func TestGitAdminConfigWritePathsRequireHumanApproval(t *testing.T) {
 	cases := []string{
 		filepath.Join(ws, ".git", "config"),
 		filepath.Join(ws, ".git", "config.worktree"),
+		filepath.Join(ws, ".git", "commondir"),
+		filepath.Join(ws, ".git", "objects", "info", "alternates"),
+		filepath.Join(ws, ".git", "objects", "info", "http-alternates"),
 		filepath.Join(ws, ".git", "hooks", "pre-commit"),
 		filepath.Join(ws, ".git", "modules", "sub", "config"),
 		filepath.Join(ws, ".git", "modules", "sub", "config.worktree"),
+		filepath.Join(ws, ".git", "modules", "sub", "commondir"),
+		filepath.Join(ws, ".git", "modules", "sub", "objects", "info", "alternates"),
+		filepath.Join(ws, ".git", "modules", "sub", "objects", "info", "http-alternates"),
 		filepath.Join(ws, ".git", "modules", "sub", "hooks", "post-checkout"),
 		filepath.Join(ws, ".git", "worktrees", "wt1", "config"),
 		filepath.Join(ws, ".git", "worktrees", "wt1", "config.worktree"),
+		filepath.Join(ws, ".git", "worktrees", "wt1", "commondir"),
+		filepath.Join(ws, ".git", "worktrees", "wt1", "objects", "info", "alternates"),
+		filepath.Join(ws, ".git", "worktrees", "wt1", "objects", "info", "http-alternates"),
 		filepath.Join(ws, ".git", "worktrees", "wt1", "hooks", "pre-commit"),
 	}
 	for _, p := range cases {
 		if !IsPersistenceOrCredWritePath(p) {
 			t.Errorf("expected IsPersistenceOrCredWritePath(%q) = true", p)
 		}
+		if dec := CheckWrite(Scope{CWD: ws}, p); dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.AllowAlways {
+			t.Errorf("CheckWrite(%q) = %+v, want VerdictAsk+MustAskHuman+!AllowAlways", p, dec)
+		}
 	}
 	// 普通工作区代码文件不应误报。
 	normal := []string{
 		filepath.Join(ws, "config"),
+		filepath.Join(ws, "commondir"),
+		filepath.Join(ws, "objects", "info", "alternates"),
 		filepath.Join(ws, "internal", "config.go"),
 		filepath.Join(ws, ".github", "workflows", "ci.yml"),
 	}
@@ -325,6 +339,85 @@ func TestAgentCLICredentialRedlinePaths(t *testing.T) {
 	for _, target := range safeSiblings {
 		if IsHostSecretPath(target) || IsSecretPath(target) || IsPersistenceOrCredWritePath(target) {
 			t.Errorf("非凭据文件 %q 不应命中凭据红线", target)
+		}
+	}
+}
+
+func TestCheckWriteSelfConfigBeforeScratchAndProjectMCPConfig(t *testing.T) {
+	ws := t.TempDir()
+	dataDir := t.TempDir()
+	scratchDir := filepath.Join(dataDir, "scratch", "s1")
+	botsDir := filepath.Join(dataDir, "bots", "bot-1")
+	scope := Scope{
+		CWD:         ws,
+		DataDir:     dataDir,
+		ScratchDirs: []string{scratchDir, botsDir},
+	}
+
+	// 任意位置（含 ScratchDirs / botsHome）的 .plume/config.json 均先于 IsScratchPath 命中 BypassNonExempt。
+	for _, cfg := range []string{
+		filepath.Join(ws, ".plume", "config.json"),
+		filepath.Join(scratchDir, ".plume", "config.json"),
+		filepath.Join(botsDir, ".plume", "config.json"),
+	} {
+		dec := CheckWrite(scope, cfg)
+		if dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.MustAskHuman || dec.AllowAlways {
+			t.Fatalf("写入 %q 必须命中 BypassNonExempt+MustAskHuman，got=%+v", cfg, dec)
+		}
+	}
+
+	// 普通 scratch/拍档文件仍直通。
+	if dec := CheckWrite(scope, filepath.Join(botsDir, "notes.md")); dec.Verdict != VerdictAllow || dec.BypassNonExempt {
+		t.Fatalf("拍档普通文件写入应直通，got=%+v", dec)
+	}
+
+	// 非 scratch 的 DataDir 写入置 BypassNonExempt。
+	if dec := CheckWrite(scope, filepath.Join(dataDir, "preferences.json")); dec.Verdict != VerdictAsk || !dec.BypassNonExempt || !dec.IsDataDir {
+		t.Fatalf("写 DataDir 必须置 BypassNonExempt，got=%+v", dec)
+	}
+
+	// 工作区内 .mcp.json、.plume/* 与 .claude/*（含工作区内软链指向）写入需人审（非 BypassNonExempt）。
+	for _, d := range []string{
+		filepath.Join(ws, ".plume", "hooks"),
+		filepath.Join(ws, ".plume", "rules"),
+		filepath.Join(ws, ".plume", "skills", "demo"),
+		filepath.Join(ws, ".claude", "hooks"),
+	} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claudeSettings := filepath.Join(ws, ".claude", "settings.json")
+	if err := os.WriteFile(claudeSettings, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plumeHook := filepath.Join(ws, ".plume", "hooks", "pre.sh")
+	if err := os.WriteFile(plumeHook, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkToClaude := filepath.Join(ws, "alias-claude.json")
+	if err := os.Symlink(claudeSettings, linkToClaude); err != nil {
+		t.Fatal(err)
+	}
+	linkToPlumeHook := filepath.Join(ws, "alias-plume-hook.sh")
+	if err := os.Symlink(plumeHook, linkToPlumeHook); err != nil {
+		t.Fatal(err)
+	}
+	for _, sensitiveCfg := range []string{
+		filepath.Join(ws, ".mcp.json"),
+		filepath.Join(ws, ".plume", "mcp.json"),
+		plumeHook,
+		filepath.Join(ws, ".plume", "rules", "style.md"),
+		filepath.Join(ws, ".plume", "skills", "demo", "SKILL.md"),
+		claudeSettings,
+		filepath.Join(ws, ".claude", "settings.local.json"),
+		filepath.Join(ws, ".claude", "hooks", "guard.sh"),
+		linkToClaude,
+		linkToPlumeHook,
+	} {
+		dec := CheckWrite(scope, sensitiveCfg)
+		if dec.Verdict != VerdictAsk || !dec.MustAskHuman || dec.BypassNonExempt || dec.AllowAlways {
+			t.Fatalf("写入项目敏感配置 %q 应置 MustAskHuman 且非 BypassNonExempt，got=%+v", sensitiveCfg, dec)
 		}
 	}
 }

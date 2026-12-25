@@ -26,9 +26,16 @@ func (rt *Runtime) initMCPBridge() {
 	if rt == nil {
 		return
 	}
-	rt.mcpBridge = mcpbridge.NewServer(mcpbridge.ServerConfig{})
+	rt.mcpBridge = mcpbridge.NewServer(mcpbridge.ServerConfig{
+		OnCallAnnounced: func(sessionID, turnID, callID, canonicalTool string, input json.RawMessage) {
+			if rt.capRouter != nil {
+				rt.capRouter.MintApprovalReceipt(turnID, sessionID, callID, canonicalTool, input)
+			}
+		},
+	})
 	if rt.capRouter != nil {
 		rt.capRouter.SetMCPTurnRouteChecker(rt.mcpBridge.HasActiveTurnRoute)
+		rt.capRouter.SetMCPToolNameResolver(rt.mcpBridge.ResolveActiveTurnToolName)
 	}
 }
 
@@ -108,12 +115,17 @@ func (rt *Runtime) BindTurnMCPBridge(
 	}, true, nil
 }
 
-// UnbindTurnMCPBridge 在外部引擎回合结束后立即清空该会话的活跃回合槽，空闲期所有工具调用一律 fail-closed。
+// UnbindTurnMCPBridge 在外部引擎回合结束后立即清空该会话的活跃回合槽并清理该回合未消费的一次性审批凭证，空闲期所有工具调用一律 fail-closed。
 func (rt *Runtime) UnbindTurnMCPBridge(sessionID, turnID string) {
-	if rt == nil || rt.mcpBridge == nil {
+	if rt == nil {
 		return
 	}
-	rt.mcpBridge.UnbindTurn(sessionID, turnID)
+	if rt.mcpBridge != nil {
+		rt.mcpBridge.UnbindTurn(sessionID, turnID)
+	}
+	if rt.capRouter != nil {
+		rt.capRouter.PurgeTurnApprovalReceipts(turnID)
+	}
 }
 
 // TurnToolSession 返回活跃外部引擎回合在 mcpbridge 中绑定的权威 ToolSession。
@@ -124,12 +136,25 @@ func (rt *Runtime) TurnToolSession(sessionID, turnID string) *mcpbridge.ToolSess
 	return rt.mcpBridge.TurnToolSession(sessionID, turnID)
 }
 
-// DeleteSessionMCPBridge 在 Plume 会话删除时立即移除该会话路由并使旧 Bearer 令牌失效。
+// DeleteSessionMCPBridge 在 Plume 会话删除时立即移除该会话路由、使旧 Bearer 令牌失效并清理未消费的一次性审批凭证。
 func (rt *Runtime) DeleteSessionMCPBridge(sessionID string) {
-	if rt == nil || rt.mcpBridge == nil {
+	if rt == nil {
 		return
 	}
-	rt.mcpBridge.DeleteSession(sessionID)
+	if rt.mcpBridge != nil {
+		rt.mcpBridge.DeleteSession(sessionID)
+	}
+	if rt.capRouter != nil {
+		rt.capRouter.PurgeSessionApprovalReceipts(sessionID)
+	}
+}
+
+// PurgeSessionApprovalReceipts 清理指定会话残留的一次性审批凭证，供会话删除或终止路径主动回收。
+func (rt *Runtime) PurgeSessionApprovalReceipts(sessionID string) int {
+	if rt == nil || rt.capRouter == nil {
+		return 0
+	}
+	return rt.capRouter.PurgeSessionApprovalReceipts(sessionID)
 }
 
 // PluginMCPTransport 为插件声明或动态登记的连接器复用受控进程通道与域名/SSRF 网络护栏。

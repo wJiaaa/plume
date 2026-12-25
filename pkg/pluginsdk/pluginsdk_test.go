@@ -467,8 +467,10 @@ func TestAskHuman30mTimeoutAndUnifiedCapabilityContracts(t *testing.T) {
 	srv := New(pluginapi.Identity{ID: "fixture.wire", Version: "2.0.0"})
 	mustNoErr(t, srv.Tool("check_wire", testEmptySchema, func(ctx context.Context, run ToolRun) (pluginapi.ToolResult, error) {
 		// 使用无 deadline 的 Background context 验证默认预算：human.request 30m，其余能力保持 10s。
-		ans, err := run.AskHuman(context.Background(), AskHumanRequest{Question: "confirm?"})
-		if err != nil || !ans.Answered || ans.Answer != "yes" {
+		ans, err := run.AskHuman(context.Background(), AskHumanRequest{
+			Questions: []AskHumanQuestion{{ID: "q1", Kind: AskHumanKindText, Question: "confirm?"}},
+		})
+		if err != nil || ans.Outcome != AskHumanOutcomeAnswered || len(ans.Answers) != 1 || ans.Answers[0].CustomText != "yes" {
 			return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "askHuman mismatch")
 		}
 		if _, err := run.Workspace().Read(context.Background(), "a.txt"); err != nil {
@@ -515,7 +517,7 @@ func TestAskHuman30mTimeoutAndUnifiedCapabilityContracts(t *testing.T) {
 	if askEnv.Op != pluginapi.OpCapabilityRequest || askEnv.TimeoutMs != pluginapi.MaxTimeoutMs {
 		t.Fatalf("expected human.request timeoutMs=%d, got %+v", pluginapi.MaxTimeoutMs, askEnv)
 	}
-	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: askEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"answered":true,"answer":"yes"}}`)})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: askEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"outcome":"answered","answers":[{"questionId":"q1","customText":"yes"}]}}`)})
 
 	// 2. 其他能力默认超时仍保持 10s。
 	readEnv := h.read()

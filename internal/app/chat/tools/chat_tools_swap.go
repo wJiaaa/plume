@@ -554,21 +554,6 @@ func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
 		(a.host.PanelFocusWithin == nil || !a.host.PanelFocusWithin())
 }
 
-// registerApprovalCardShortcuts 和提问卡一致：卡片展开、没有输入框获焦时 Enter 允许一次、Esc 拒绝。
-// ui.Shortcut 命中即吞键，所以在任何输入框里打字时整组卸载；卡片出现时也不挪走输入框的焦点。
-func (a *view) registerApprovalCardShortcuts(cp *state.ChatPane, pa *state.PendingApproval, sid string, card ui.Element, collapsed *ui.Signal[bool]) {
-	c, blocked := ui.Current(), a.swapBlocked
-	canConsume := ui.NewMemo(func() bool {
-		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
-		_, _ = card.FocusWithin(), c.Root().FocusWithin()
-		return !collapsed.Get() && !pa.Answering && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
-	})
-	ui.Show(canConsume, func() {
-		ui.Shortcut(0, ui.KeyEnter, func() { a.decideApproval(cp, pa.Req.ID, sid, agent.DecisionAllowOnce) })
-		ui.Shortcut(0, ui.KeyEscape, func() { a.decideApproval(cp, pa.Req.ID, sid, agent.DecisionDeny) })
-	})
-}
-
 // decideApproval 回应一条批准请求；这个会话（或全部）没有待批准的了就把焦点还给输入框。
 func (a *view) decideApproval(cp *state.ChatPane, reqID, sid string, dec agent.ApprovalDecision) {
 	a.resolveApproval(reqID, dec)
@@ -590,21 +575,18 @@ func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statew
 	return "", ""
 }
 
-// ActiveHumanRequestKindForSession 返回指定会话队首待响应请求类型（审批 / 问答 / 计划 / 另开会话询问），供主窗与独立会话窗隔离使用。
+// ActiveHumanRequestKindForSession 返回指定会话队首待响应请求类型（审批 / 问答 / 计划 / 另开会话 / MCP 表单），供主窗与独立会话窗隔离使用。
 func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.HumanRequestKind {
 	kind, _ := ActiveHumanRequestWaitingForSession(a, sessionID)
 	return kind
 }
 
-// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan、活跃的 MCP Elicitation 交互卡，
+// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan、MCP Elicitation 表单卡，
 // 或输入框没有焦点时展开的批准卡（阻止全局 Esc 抢跑停机：这时 Esc 归卡片，是拒绝）。
 // 输入框有焦点时批准卡不吞键，Esc 照旧停下这一轮，和输入框里写的「Esc 取消」一致；读焦点会跟踪，焦点一变调用方重算。
 func HasActiveHumanCardForCurrent(a *state.App) bool {
 	if a == nil {
 		return false
-	}
-	if active := a.AgentRuntime.Elicitation.Active; active != nil && active.SessionID == a.CurrentID {
-		return true
 	}
 	activePane := a.ActivePane()
 	for _, pa := range a.AgentRuntime.Approvals {
@@ -613,7 +595,7 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 			switch cmp.Or(pa.Kind, statewf.RequestKindApproval) {
 			case statewf.RequestKindPlan:
 				return true
-			case statewf.RequestKindQuestion:
+			case statewf.RequestKindQuestion, statewf.RequestKindElicitation:
 				return !collapsed
 			case statewf.RequestKindApproval:
 				return !collapsed && !composerFocused(a.Composer.InputHandle) && (activePane == nil || !composerFocused(activePane.Composer.InputHandle))

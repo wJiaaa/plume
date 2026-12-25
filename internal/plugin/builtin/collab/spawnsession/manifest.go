@@ -292,10 +292,6 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				Reason: "Atomically launch spawned or handed-off sessions with fork, optional worktree, and report-back wiring",
 			},
 			{
-				Name:   pluginapi.CapSessionPeer,
-				Reason: "Deliver concise turn-finished reports back to the origin session and query linked lineage context",
-			},
-			{
 				Name:   pluginapi.CapWorktree,
 				Reason: "Read worktree branch and dirty status for linked session composer strips and proposal cards",
 			},

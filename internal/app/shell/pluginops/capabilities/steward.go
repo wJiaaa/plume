@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -50,10 +51,10 @@ type Steward struct {
 var _ capext.StewardOps = (*Steward)(nil)
 
 var stewardApprovalDecisions = map[string]agent.ApprovalDecision{
-	"once":       agent.DecisionAllowOnce,
-	"allow_once": agent.DecisionAllowOnce,
-	"reject":     agent.DecisionDeny,
-	"deny":       agent.DecisionDeny,
+	"once":       {Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman},
+	"allow_once": {Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman},
+	"reject":     {Verdict: agent.VerdictDeny, Source: agent.SourceHuman},
+	"deny":       {Verdict: agent.VerdictDeny, Source: agent.SourceHuman},
 }
 
 // NewSteward 构造 Steward 代管宿主实例；可在插件运行时创建前构造，供组合根绑定稳定的 Claim/Stop 方法值。
@@ -344,11 +345,9 @@ func (s *Steward) AnswerHuman(ctx context.Context, pid, sid, reqID string, answe
 			turnhost.ResolvePlanApproval(s.app, s.turnHost, cleanID, r)
 			return nil
 		case statewf.RequestKindQuestion:
-			var r statewf.AskUserReply
-			if err := json.Unmarshal(answer, &r); err != nil || (r.Answer == nil && !r.Skipped && !r.Declined) {
-				if err = json.Unmarshal(answer, &r.Answer); err != nil {
-					return err
-				}
+			r, err := decodeQuestionReplyPayload(answer, false)
+			if err != nil {
+				return err
 			}
 			target.AnsweredBy = pid
 			turnhost.ResolveAskUser(s.app, s.turnHost, cleanID, r)
@@ -407,11 +406,9 @@ func (s *Steward) ResolvePluginUIRequest(
 			s.deps.ResolveApproval(reqID, resolved)
 			return nil
 		case statewf.RequestKindQuestion:
-			r := statewf.AskUserReply{Declined: dec == "decline"}
-			if !r.Declined && len(trimmed) > 0 && (json.Unmarshal(trimmed, &r) != nil || (r.Answer == nil && !r.Skipped && !r.Declined)) {
-				if err := json.Unmarshal(trimmed, &r.Answer); err != nil {
-					return err
-				}
+			r, err := decodeQuestionReplyPayload(trimmed, dec == "decline")
+			if err != nil {
+				return err
 			}
 			turnhost.ResolveAskUser(s.app, s.turnHost, reqID, r)
 			return nil
@@ -462,31 +459,31 @@ func (s *Steward) ResolvePluginApprovalDecision(
 	}
 	switch dec {
 	case "decline", "deny", "reject":
-		return agent.DecisionDeny, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	case "answer", "allow_once", "once", "":
 		if s.IsProtectedPluginApproval(pa) {
-			return agent.DecisionDeny, fmt.Errorf("protected approval cannot be approved by plugin: %w", os.ErrPermission)
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, fmt.Errorf("protected approval cannot be approved by plugin: %w", os.ErrPermission)
 		}
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	case "allowauto", "always_allow", "always":
 		stewardActive := s != nil && s.app != nil && pa != nil && s.app.IsSessionStewardActive(pa.Req.SessionID)
 		if stewardActive || s.IsProtectedPluginApproval(pa) || pa == nil || !pa.Req.AllowAlways {
-			return agent.DecisionDeny, fmt.Errorf("always_allow is forbidden for this approval: %w", os.ErrPermission)
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, fmt.Errorf("always_allow is forbidden for this approval: %w", os.ErrPermission)
 		}
-		return agent.DecisionAlwaysAllow, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}, nil
 	default:
-		return agent.DecisionDeny, fmt.Errorf("unsupported approval decision %q", dec)
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, fmt.Errorf("unsupported approval decision %q", dec)
 	}
 }
 
-// IsProtectedPluginApproval 须在主线程调用：判定目标审批是否触及提权、must_ask_human 或 Plume 数据目录写保护红线。
+// IsProtectedPluginApproval 须在主线程调用：判定目标审批是否触及提权、must_ask_human 或 Plume 自保护红线。
 func (s *Steward) IsProtectedPluginApproval(pa *state.PendingApproval) bool {
-	if pa == nil || pa.Req.IsEscalation || pa.Req.MustAskHuman {
+	if pa == nil || pa.Req.IsEscalation || pa.Req.MustAskHuman || pa.Req.BypassNonExempt {
 		return true
 	}
 	scope := s.approvalScope(pa.Req.SessionID)
-	isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
-	return isEsc || isDataDir
+	check := agent.CheckProtectedToolInput(scope, agent.PermissionAuto, false, pa.Req.ToolName, pa.Req.ToolInput, &pa.Req)
+	return check.Protected()
 }
 
 func (s *Steward) canPluginResolvePendingRequest(pluginID string, pa *state.PendingApproval) bool {
@@ -520,4 +517,33 @@ func findPendingApproval(list []*state.PendingApproval, sid, id string) *state.P
 		}
 	}
 	return nil
+}
+
+func decodeQuestionReplyPayload(raw json.RawMessage, declined bool) (workflow.AskUserReply, error) {
+	if declined {
+		return workflow.AskUserReply{Outcome: workflow.AskOutcomeDismissed}, nil
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return workflow.AskUserReply{Outcome: workflow.AskOutcomeAnswered}, nil
+	}
+	var reply workflow.AskUserReply
+	if err := json.Unmarshal(trimmed, &reply); err == nil && reply.Outcome != "" {
+		return reply, nil
+	}
+	var scalar string
+	if err := json.Unmarshal(trimmed, &scalar); err == nil {
+		return workflow.AskUserReply{
+			Outcome: workflow.AskOutcomeAnswered,
+			Answers: []workflow.AskAnswer{{QuestionID: "q1", CustomText: scalar}},
+		}, nil
+	}
+	// 自定义插件 request_card（如远程命令编辑卡）可直接回传结构化载荷，校验合法 JSON 后原样装入单轨 CustomText。
+	if !json.Valid(trimmed) {
+		return workflow.AskUserReply{}, errors.New("invalid question reply payload")
+	}
+	return workflow.AskUserReply{
+		Outcome: workflow.AskOutcomeAnswered,
+		Answers: []workflow.AskAnswer{{QuestionID: "q1", CustomText: string(trimmed)}},
+	}, nil
 }

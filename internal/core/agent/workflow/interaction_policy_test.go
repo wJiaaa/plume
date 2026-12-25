@@ -65,6 +65,29 @@ func TestResolveInteractionPolicyMatrixAndRoleIntersection(t *testing.T) {
 	}
 }
 
+func TestInteractionPolicyUnattendedDisablesAskUser(t *testing.T) {
+	cases := []InteractionPolicyInput{
+		{
+			IsTopLevel:      true,
+			NativeUIEnabled: true,
+			Unattended:      true,
+		},
+		{
+			IsTopLevel:      true,
+			PlanMode:        true,
+			NativeUIEnabled: true,
+			Unattended:      true,
+			RoleAllowed:     []string{"ask_user", "submit_plan", "choices", "followup", "native_action"},
+		},
+	}
+	for i, in := range cases {
+		pol := ResolveInteractionPolicy(in)
+		if pol.AllowAskUser || pol.AllowChoices || pol.AllowFollowup || pol.AllowSubmitPlan || pol.AllowNativeAction {
+			t.Fatalf("case #%d unattended policy must disable all interactions, got %+v", i, pol)
+		}
+	}
+}
+
 func TestInteractionLifecycleMonotonicTransitions(t *testing.T) {
 	next, ok := TransitionInteraction(InteractionPending, InteractionResolved)
 	if !ok || next != InteractionResolved {
@@ -105,7 +128,7 @@ func TestNativeActionRegistryClickRevalidationAndIdempotency(t *testing.T) {
 
 	// 1. 无真实用户点击手势必须拒绝（模型输出提案本身绝不授予执行权）。
 	dec := reg.EvaluateClick(NativeActionCheckInput{
-		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 4, PermissionMode: "full", UserGesture: false,
+		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 4, PermissionMode: "bypass", UserGesture: false,
 	})
 	if dec.Allowed || dec.Reason == "" {
 		t.Fatalf("missing user gesture must be rejected: %+v", dec)
@@ -113,7 +136,7 @@ func TestNativeActionRegistryClickRevalidationAndIdempotency(t *testing.T) {
 
 	// 2. 过期 ContextEpoch 必须拒绝。
 	dec = reg.EvaluateClick(NativeActionCheckInput{
-		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 5, PermissionMode: "full", UserGesture: true,
+		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 5, PermissionMode: "bypass", UserGesture: true,
 	})
 	if dec.Allowed || !strings.Contains(dec.Reason, "epoch") {
 		t.Fatalf("stale context epoch must be rejected: %+v", dec)
@@ -121,7 +144,7 @@ func TestNativeActionRegistryClickRevalidationAndIdempotency(t *testing.T) {
 
 	// 3. 跨会话点击必须拒绝。
 	dec = reg.EvaluateClick(NativeActionCheckInput{
-		Proposal: prop, CurrentSessionID: "sess-other", CurrentEpoch: 4, PermissionMode: "full", UserGesture: true,
+		Proposal: prop, CurrentSessionID: "sess-other", CurrentEpoch: 4, PermissionMode: "bypass", UserGesture: true,
 	})
 	if dec.Allowed {
 		t.Fatalf("cross-session proposal must be rejected: %+v", dec)
@@ -129,7 +152,7 @@ func TestNativeActionRegistryClickRevalidationAndIdempotency(t *testing.T) {
 
 	// 4. 只读会话必须拦下写动作，但放行只读动作。
 	dec = reg.EvaluateClick(NativeActionCheckInput{
-		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 4, EffectiveReadOnly: true, PermissionMode: "full", UserGesture: true,
+		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 4, EffectiveReadOnly: true, PermissionMode: "bypass", UserGesture: true,
 	})
 	if dec.Allowed {
 		t.Fatalf("readonly session must reject write native action: %+v", dec)
@@ -142,12 +165,26 @@ func TestNativeActionRegistryClickRevalidationAndIdempotency(t *testing.T) {
 		t.Fatalf("readonly allowlisted action should be allowed without approval: %+v", dec)
 	}
 
-	// 5. 高危写动作即便在 full 档仍强制要求二次审批确认。
+	// 5. 高危写动作即便在 bypass 档仍强制要求二次审批确认；普通写动作仅在 bypass 下可免二次审批，且旧 "full" 不被视作 bypass。
 	dec = reg.EvaluateClick(NativeActionCheckInput{
-		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 4, PermissionMode: "full", UserGesture: true,
+		Proposal: prop, CurrentSessionID: "sess-1", CurrentEpoch: 4, PermissionMode: "bypass", UserGesture: true,
 	})
 	if !dec.Allowed || !dec.NeedsApproval {
-		t.Fatalf("destructive action must require explicit approval even in full mode: %+v", dec)
+		t.Fatalf("destructive action must require explicit approval even in bypass mode: %+v", dec)
+	}
+	reg.Register(NativeActionPolicy{Action: "workspace.format", ReadOnly: false, RequiresApproval: false})
+	fmtProp := NativeActionProposal{ProposalID: "prop-fmt", Action: "workspace.format", SessionID: "sess-1", Epoch: 4}
+	dec = reg.EvaluateClick(NativeActionCheckInput{
+		Proposal: fmtProp, CurrentSessionID: "sess-1", CurrentEpoch: 4, PermissionMode: "bypass", UserGesture: true,
+	})
+	if !dec.Allowed || dec.NeedsApproval {
+		t.Fatalf("non-destructive write action in bypass mode should not require extra approval: %+v", dec)
+	}
+	dec = reg.EvaluateClick(NativeActionCheckInput{
+		Proposal: fmtProp, CurrentSessionID: "sess-1", CurrentEpoch: 4, PermissionMode: "full", UserGesture: true,
+	})
+	if !dec.Allowed || !dec.NeedsApproval {
+		t.Fatalf("legacy full string must not bypass approval: %+v", dec)
 	}
 
 	// 6. 幂等占坑：重复点击拒绝，释放后可重试。

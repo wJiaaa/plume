@@ -120,9 +120,9 @@ func TestConcurrentParallelApprovalsSameTurn(t *testing.T) {
 		seenCallIDs[req.Title] = req.Detail
 		mu.Unlock()
 		if req.Title == "approve-a" {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 		}
-		return agent.DecisionDeny, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	}
 
 	runWithAgentToolContextOpts(t, scope, agent.PermissionAsk, false, approver, nil, []agent.Hook{hook}, nil, func(ctx context.Context, tc *agent.ToolContext) {
@@ -195,12 +195,16 @@ func TestConcurrentApprovalAndHumanRequestSameTurn(t *testing.T) {
 	approver := func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		entered <- "approval"
 		<-release
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 	humanReq := func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 		entered <- "human"
 		<-release
-		return workflow.HumanResponse{Payload: mustRaw(t, map[string]any{"answer": "yes-" + req.Title})}, nil
+		reply := workflow.AskUserReply{
+			Outcome: workflow.AskOutcomeAnswered,
+			Answers: []workflow.AskAnswer{{QuestionID: "q1", CustomText: "yes-" + req.Title}},
+		}
+		return workflow.HumanResponse{Payload: mustRaw(t, reply)}, nil
 	}
 
 	runWithAgentToolContext(t, scope, agent.PermissionAsk, false, approver, humanReq, func(ctx context.Context, tc *agent.ToolContext) {
@@ -231,7 +235,7 @@ func TestConcurrentApprovalAndHumanRequestSameTurn(t *testing.T) {
 				Action:     "ask",
 				SessionID:  tc.SessionID,
 				CallID:     origCallID,
-				Payload:    mustRaw(t, map[string]any{"question": "Proceed?"}),
+				Payload:    mustRaw(t, map[string]any{"questions": []map[string]any{{"kind": "text", "question": "Proceed?"}}}),
 			})
 		}()
 
@@ -248,8 +252,8 @@ func TestConcurrentApprovalAndHumanRequestSameTurn(t *testing.T) {
 		if appErr != nil || appRes.Decision != pluginapi.ApproveDecisionAllowOnce {
 			t.Fatalf("concurrent approval failed: res=%+v err=%v", appRes, appErr)
 		}
-		var hResp humanRespResult
-		if humanErr != nil || json.Unmarshal(humanRaw, &hResp) != nil || !hResp.Answered || hResp.Answer != "yes-Proceed?" {
+		var hResp pluginapi.AskHumanResult
+		if humanErr != nil || json.Unmarshal(humanRaw, &hResp) != nil || hResp.Outcome != pluginapi.AskHumanOutcomeAnswered || len(hResp.Answers) != 1 || hResp.Answers[0].CustomText != "yes-Proceed?" {
 			t.Fatalf("concurrent human.request failed: raw=%s err=%v", humanRaw, humanErr)
 		}
 		if tc.CallID != origCallID {
@@ -269,7 +273,7 @@ func TestApprovalTurnCancellationAndLateResponseAfterUnbind(t *testing.T) {
 	approver := func(ctx context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		close(approverStarted)
 		<-ctx.Done()
-		return agent.DecisionDeny, ctx.Err()
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, ctx.Err()
 	}
 
 	runWithAgentToolContext(t, scope, agent.PermissionAsk, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
@@ -316,7 +320,7 @@ func TestCallBindingColdStartLockGenerationRestartAndImpersonation(t *testing.T)
 	r := New(Config{DataDir: dataDir})
 
 	approver := func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 
 	runWithAgentToolContext(t, scope, agent.PermissionAsk, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
@@ -412,8 +416,8 @@ func TestApprovalMustAskHumanBlocksBeforeToolApproveHookAndAlwaysAllow(t *testin
 	var seen []agent.ApprovalRequest
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seen = append(seen, req)
-		// 即使人工回调误返回 DecisionAlwaysAllow，MustAskHuman 也不得写入 AlwaysAllowStore。
-		return agent.DecisionAlwaysAllow, nil
+		// 即使人工回调误返回 VerdictAllowAlways，MustAskHuman 也不得写入 AlwaysAllowStore。
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}, nil
 	}
 
 	// 只有「请求批准」出审批卡：这里验证出卡路径的不变量。
@@ -475,7 +479,7 @@ func TestApprovalCrossEngineAlwaysAllowNamespaceIsolation(t *testing.T) {
 	var seen []agent.ApprovalRequest
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seen = append(seen, req)
-		return agent.DecisionAlwaysAllow, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}, nil
 	}
 
 	// 只有「请求批准」出审批卡：这里验证出卡路径的不变量。
@@ -555,7 +559,7 @@ func TestWorkspaceFileCommitConcurrencyMustAskHumanAndCrossEngineIsolation(t *te
 		mu.Lock()
 		seen = append(seen, req)
 		mu.Unlock()
-		return agent.DecisionAlwaysAllow, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}, nil
 	}
 
 	// 1. PermissionAuto + 写 .env 受保护路径：必须置 MustAskHuman=true，阻断 BeforeToolApprove 钩子自动放行，且命名空间带 engineID。

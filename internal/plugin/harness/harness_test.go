@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 )
 
@@ -211,12 +212,12 @@ func TestDefaultHarnessRunTurnOverrideCWDRecomputesPermAndLocksFinalCWD(t *testi
 		SessionID:  summary.ID,
 		Text:       "hello",
 		Scope:      workspace.Scope{CWD: dirA},
-		Permission: agent.PermissionFull,
-		RecomputePermission: func(cwd string) (agent.PermissionMode, bool) {
+		Permission: agent.PermissionBypass,
+		LivePermission: func(cwd string) (approval.PermissionResolution, uint64) {
 			if cwd == dirB {
-				return agent.PermissionAsk, true
+				return approval.PermissionResolution{Mode: agent.PermissionAsk, Tightened: true, MaxGrant: approval.GrantAlways}, 1
 			}
-			return agent.PermissionFull, false
+			return approval.PermissionResolution{Mode: agent.PermissionBypass, MaxGrant: approval.GrantAlways}, 0
 		},
 	}, agent.TurnCallbacks{})
 	releaseUndo()
@@ -233,13 +234,13 @@ func TestDefaultHarnessRunTurnOverrideCWDRecomputesPermAndLocksFinalCWD(t *testi
 		SessionID:  summary.ID,
 		Text:       "hello again",
 		Scope:      workspace.Scope{CWD: dirA},
-		Permission: agent.PermissionFull,
-		RecomputePermission: func(cwd string) (agent.PermissionMode, bool) {
+		Permission: agent.PermissionBypass,
+		LivePermission: func(cwd string) (approval.PermissionResolution, uint64) {
 			recomputedFor = cwd
 			if cwd == dirB {
-				return agent.PermissionAsk, true
+				return approval.PermissionResolution{Mode: agent.PermissionAsk, Tightened: true, MaxGrant: approval.GrantAlways}, 1
 			}
-			return agent.PermissionFull, false
+			return approval.PermissionResolution{Mode: agent.PermissionBypass, MaxGrant: approval.GrantAlways}, 0
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil || res.Stop.Reason != session.StopReasonDone {

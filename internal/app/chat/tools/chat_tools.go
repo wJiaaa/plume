@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -14,6 +15,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
@@ -68,7 +70,7 @@ var toolSemanticIcons = map[string]*ui.SVG{
 	"cron_create": icons.Repeat, "cron_list": icons.Repeat, "cron_delete": icons.Repeat, "skill": icons.BookOpen, "web_search": icons.Globe, "web_fetch": icons.Globe,
 	"browser_open": icons.Compass, "browser_read": icons.Compass, "browser_act": icons.Compass,
 	"browser_tabs": icons.Compass, "browser_viewport": icons.Compass, "browser_screenshot": icons.Compass,
-	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain,
+	"tool_search": icons.Search, "tool_call": icons.Blocks, "learn": icons.Brain,
 	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText, "read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders,
 	"send_to_session": icons.Send, "spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward, "dismiss_task": icons.Undo2,
 	"archive_session": icons.Archive, "stop_subagent": icons.UserX, "yield": icons.CornerLeftUp,
@@ -99,7 +101,7 @@ func ToolSemanticIcon(name string) *ui.SVG {
 	return icons.Terminal
 }
 
-// ToolCategory 返回工具在对话流中的分组类别：连续 mcp_* 合为 mcp，后台/监视归入 terminal。
+// ToolCategory 返回工具在对话流中的分组类别：连续 mcp__* 合为 mcp，后台/监视归入 terminal。
 func ToolCategory(tc *state.ToolCallEntry) string {
 	if tc == nil {
 		return ""
@@ -124,8 +126,6 @@ func toolKindCategory(name string, raw json.RawMessage) string {
 		return "web"
 	case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
 		return "browser"
-	case "mcp_search", "mcp_call":
-		return "mcp"
 	default:
 		if strings.HasPrefix(canon, "mcp__") {
 			return "mcp"
@@ -196,10 +196,10 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbBrowserViewport()
 	case "browser_screenshot":
 		return m.ToolVerbBrowserScreenshot()
-	case "mcp_search":
-		return m.ToolVerbMCPSearch()
-	case "mcp_call":
-		return m.ToolVerbMCPCall()
+	case "tool_search":
+		return m.ToolVerbToolSearch()
+	case "tool_call":
+		return m.ToolVerbToolCall()
 	case "learn":
 		return m.ToolVerbLearn()
 	case "todo_write":
@@ -223,8 +223,8 @@ type toolGroupSnap struct {
 	deniedCount, totalAdded, totalRemoved                      int
 	single, singleBgLive, isLive, expandable, open, tailLive   bool
 	singleBgJob                                                bgjobs.JobSnapshot
-	// waitingID 是组里正等用户批准的那条调用；有它时标题停在这条上，写「等你批准：…」。
-	want, waitingID string
+	// waitingID/waitingKey 标记组里正等用户批准的那条调用（waitingID 对齐业务审批，waitingKey 对齐稳定 UI 标题键）。
+	want, waitingID, waitingKey string
 }
 
 type indexedToolMember struct {
@@ -245,7 +245,7 @@ type toolRowSnap struct {
 
 func memberStableKey(item indexedToolMember) string {
 	if item.mb.Call != nil {
-		return "c:" + item.mb.Call.Id
+		return "c:" + item.mb.Call.StableKey()
 	}
 	if item.mb.ThinkingMsg != nil {
 		return fmt.Sprintf("t:%d", item.mb.ThinkingMsg.Id)
@@ -274,6 +274,7 @@ func (a *view) computeToolGroupSnap(sv *state.SessionView, sid, groupKey string,
 			sn.runningCount++
 			if sn.waitingID == "" && a.hasPendingApprovalForCall(tc.Id) {
 				sn.waitingID = tc.Id
+				sn.waitingKey = tc.StableKey()
 			}
 		}
 		switch st := a.effectiveToolCallStatus(sid, tc); {
@@ -295,10 +296,10 @@ func (a *view) computeToolGroupSnap(sv *state.SessionView, sid, groupKey string,
 	sn.expandable = (!sn.single || !sn.calls[0].Pending || sn.calls[0].Done) && !(sn.single && sn.calls[0].Name == "yield")
 	sn.open = sn.expandable && ((sv != nil && sv.IsGroupOpen(groupKey)) || (sn.single && sn.calls[0].Expanded))
 	sn.want = toolGroupSummaryKey
-	if sn.waitingID != "" {
-		sn.want = "call:" + sn.waitingID
+	if sn.waitingKey != "" {
+		sn.want = "call:" + sn.waitingKey
 	} else if sn.single || (sn.isLive && len(sn.calls) == 1) {
-		sn.want = "call:" + sn.calls[0].Id
+		sn.want = "call:" + sn.calls[0].StableKey()
 	}
 	return sn
 }
@@ -371,29 +372,72 @@ func (a *view) planCardActionMetrics(winW, cardW, stageW float32) (actionsW floa
 	return actionsW, cardW <= 0 || actionsW > planCardHideKeysWidth
 }
 
-func buildAskReplyValues(ap *statewf.AskUserPayload, selected map[int]bool, customOn bool, customRaw string, isMulti bool) (statewf.AskUserReply, bool) {
-	custom := strings.TrimSpace(customRaw)
-	if isMulti {
-		var vals []string
-		for i, opt := range ap.Options {
+func buildAskQuestionAnswer(
+	q workflow.AskQuestion,
+	selected map[int]bool,
+	customOn bool,
+	customRaw string,
+	numberVal *float64,
+	notesRaw string,
+	skipped bool,
+) (workflow.AskAnswer, bool) {
+	ans := workflow.AskAnswer{
+		QuestionID: q.ID,
+		Notes:      strings.TrimSpace(notesRaw),
+	}
+	if skipped && q.AllowSkip {
+		ans.Skipped = true
+		return ans, true
+	}
+	switch q.EffectiveKind() {
+	case workflow.AskKindText:
+		txt := strings.TrimSpace(customRaw)
+		if txt == "" {
+			return workflow.AskAnswer{}, false
+		}
+		ans.CustomText = txt
+		return ans, true
+	case workflow.AskKindNumber:
+		if numberVal == nil || math.IsNaN(*numberVal) || math.IsInf(*numberVal, 0) {
+			return workflow.AskAnswer{}, false
+		}
+		v := *numberVal
+		if q.Min != nil && v < *q.Min {
+			return workflow.AskAnswer{}, false
+		}
+		if q.Max != nil && v > *q.Max {
+			return workflow.AskAnswer{}, false
+		}
+		ans.Number = &v
+		return ans, true
+	default:
+		custom := strings.TrimSpace(customRaw)
+		if q.SelectionMode == "multi" {
+			for i := range q.Options {
+				if selected[i] {
+					ans.Selected = append(ans.Selected, i)
+				}
+			}
+			if customOn && custom != "" {
+				ans.CustomText = custom
+			}
+			return ans, len(ans.Selected) > 0 || ans.CustomText != ""
+		}
+		if customOn {
+			if custom == "" {
+				return workflow.AskAnswer{}, false
+			}
+			ans.CustomText = custom
+			return ans, true
+		}
+		for i := range q.Options {
 			if selected[i] {
-				vals = append(vals, opt.Label)
+				ans.Selected = []int{i}
+				return ans, true
 			}
 		}
-		if customOn && custom != "" {
-			vals = append(vals, custom)
-		}
-		return statewf.AskUserReply{Answer: vals}, len(vals) > 0
+		return workflow.AskAnswer{}, false
 	}
-	if customOn {
-		return statewf.AskUserReply{Answer: custom}, custom != ""
-	}
-	for i, opt := range ap.Options {
-		if selected[i] {
-			return statewf.AskUserReply{Answer: opt.Label}, true
-		}
-	}
-	return statewf.AskUserReply{}, false
 }
 
 func planCommentKey(idx int, cm statewf.PlanComment) string {

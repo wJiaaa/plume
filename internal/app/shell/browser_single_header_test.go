@@ -70,7 +70,7 @@ func TestBrowserOpenPreservesPanelFocusAndCapturesRequestedViewport(t *testing.T
 	}
 	h.settle()
 	allow := func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 	result := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
 		"url": target, "viewport": "mobile",

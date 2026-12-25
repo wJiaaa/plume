@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -33,8 +34,11 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 )
@@ -132,14 +136,30 @@ func (a *app) wireChatHosts() {
 		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
-		PermissionModeChanged: func() {
-			a.turns.ApplyPermissionChange()
-			a.collab.RejudgeAllAwaitingOnUI()
+		SetSessionPermission: func(sid string, choice agent.PermissionMode) {
+			sessionops.SetSessionPermissionAsync(s, sid, choice, func(targetSID string, _ bool) {
+				if targetSID != "" {
+					a.turns.ApplySessionPermissionChange(targetSID)
+					a.collab.RejudgeSessionOnUI(targetSID)
+				}
+			})
 		},
-		ResolveAskUser:      bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
-		ResolvePlanApproval: resolvePlanApproval, SessionActions: a.sessions,
-		MatchRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.MatchRequestCard(req) },
-		BuildRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.BuildRequestCard(req) },
+		SetDefaultPermission: a.setDefaultPermission,
+		ResolveElicitation:   bind2HR(s, &a.turnHost, turnhost.ResolveElicitation),
+		ResolveAskUser:       bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
+		ResolvePlanApproval:  resolvePlanApproval, SessionActions: a.sessions,
+		MatchRequestCard: func(req stateplugins.RequestCardReq) bool {
+			if a.isProtectedPendingRequest(req.RequestID) {
+				return false
+			}
+			return a.extUI.MatchRequestCard(req)
+		},
+		BuildRequestCard: func(req stateplugins.RequestCardReq) bool {
+			if a.isProtectedPendingRequest(req.RequestID) {
+				return false
+			}
+			return a.extUI.BuildRequestCard(req)
+		},
 		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
 	}
 	a.chat.running = chatrun.Host{
@@ -204,7 +224,6 @@ func (a *app) buildComposerHost(
 		ChromeHost: chatcomposer.ChromeHost{
 			ModelMenu: &a.chat.modelmenu, Running: &a.chat.running, Tools: &a.chat.tools, Cards: &a.chat.cards,
 			BuildSetupStatusBar:       bind0(s, setdialog.BuildSetupStatusBar),
-			BuildComposerExtWidgets:   bind0H(s, &a.turnHost, turnhost.BuildComposerExtWidgets),
 			BuildComposerWorkspaceBar: bind0H(s, &a.sidebar.projects, sidebarproj.BuildComposerWorkspaceBar),
 			EffectivePermissionLabelFor: func(m locales.Messages, cwd string) string {
 				eff, _, _ := a.turns.EffectivePermissionFor(cwd)
@@ -258,6 +277,38 @@ func (a *app) buildComposerHost(
 		},
 		PluginSlotsHost: a.chatComposerPluginSlots(),
 	}
+}
+
+func (a *app) isProtectedPendingRequest(requestID string) bool {
+	if a == nil || a.steward == nil || strings.TrimSpace(requestID) == "" {
+		return false
+	}
+	for _, pa := range a.AgentRuntime.Approvals {
+		if pa != nil && pa.Req.ID == requestID {
+			if pa.Kind == state.RequestKindOffer {
+				return false
+			}
+			if pa.Kind == state.RequestKindElicitation {
+				return true
+			}
+			return a.steward.IsProtectedPluginApproval(pa)
+		}
+	}
+	return false
+}
+
+func (a *app) setDefaultPermission(mode agent.PermissionMode) {
+	s := &a.App
+	norm := approval.NormalizeMode(mode)
+	s.Prefs.PermissionMode = string(norm)
+	s.SavePreferences()
+	if cwd := s.CurrentSessionCWD(); cwd != "" {
+		sidebarproj.RefreshProjectConfigFor(s, &a.sidebar.projects, cwd)
+	}
+	a.turns.ApplyDefaultPermissionChange()
+	a.collab.RejudgeAllAwaitingOnUI()
+	s.SyncSettingsSignals()
+	s.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainComposer)
 }
 
 func (a *app) onActiveSessionChanged(sessionID string) {

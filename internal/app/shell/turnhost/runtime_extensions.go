@@ -2,7 +2,9 @@
 package turnhost
 
 import (
+	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -15,10 +17,10 @@ import (
 
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/marketops"
-	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
 	toolsext "plume/internal/core/agent/tools/ext"
@@ -27,8 +29,11 @@ import (
 	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/atomicfile"
 )
+
+var nextElicitSeq atomic.Uint64
 
 func postUI(s *state.App, fn func()) {
 	if s == nil || s.RT == nil || fn == nil {
@@ -216,19 +221,41 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		return mcp.ElicitAnswer{Action: mcp.ElicitDecline}, nil
 	}
 	ansCh := make(chan mcp.ElicitAnswer, 1)
-	var tokVal atomic.Uint64
+	reqID := fmt.Sprintf("elicit-%d-%d", time.Now().UnixNano(), nextElicitSeq.Add(1))
+	form := stateext.NewElicitationForm(req, func(ans mcp.ElicitAnswer) error {
+		select {
+		case ansCh <- ans:
+		default:
+		}
+		return nil
+	})
+	title := strings.TrimSpace(req.Request.Message)
+	if title == "" {
+		title = cmp.Or(strings.TrimSpace(req.ServerName), strings.TrimSpace(req.ServerID), locales.ExtElicitCardTitle())
+	}
+	toolName := "mcp"
+	if srv := cmp.Or(strings.TrimSpace(req.ServerName), strings.TrimSpace(req.ServerID)); srv != "" {
+		toolName = "mcp:" + srv
+	}
 	if err := enqueueAfterReplyReveal(ctx, s, s.RT.Dispatch, req.SessionID, func() {
-		tok := s.AgentRuntime.Elicitation.Enqueue(req, func(ans mcp.ElicitAnswer) error {
-			select {
-			case ansCh <- ans:
-			default:
-			}
-			return nil
-		})
-		tokVal.Store(tok)
-		sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
-		notifyDomains(s, kit.DomainComposer)
+		now := time.Now()
+		pa := &state.PendingApproval{
+			Kind:   statewf.RequestKindElicitation,
+			Elicit: form,
+			Req: agent.ApprovalRequest{
+				ID:        reqID,
+				SessionID: strings.TrimSpace(req.SessionID),
+				Title:     title,
+				ToolName:  toolName,
+			},
+		}
+		s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals, pa)
+		s.SyncHumanWaitMetrics(pa.Req.SessionID, now)
+		s.NotifyApprovalDesktop(pa.Req.SessionID, reqID, locales.NotifyDesktopQuestionTitle(), title)
+		notifyDomains(s, kit.DomainOverlays, kit.DomainChat)
+		deskwin.NotifyPopoutWindows(s)
 	}); err != nil {
+		form.Cancel()
 		return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, err
 	}
 	select {
@@ -236,11 +263,23 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		return ans, nil
 	case <-ctx.Done():
 		s.RT.Dispatch(func() {
-			if tok := tokVal.Load(); tok != 0 {
-				s.AgentRuntime.Elicitation.CancelByToken(tok)
-				sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
-				notifyDomains(s, kit.DomainComposer)
+			for i, pa := range s.AgentRuntime.Approvals {
+				if pa != nil && pa.Req.ID == reqID {
+					pa.SettleOnce.Do(func() {
+						pa.Answering = true
+						if pa.Elicit != nil {
+							pa.Elicit.Cancel()
+						}
+					})
+					s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals[:i], s.AgentRuntime.Approvals[i+1:]...)
+					s.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
+					s.ClearCollapsedApprovalID(reqID)
+					notifyDomains(s, kit.DomainOverlays, kit.DomainChat)
+					deskwin.NotifyPopoutWindows(s)
+					return
+				}
 			}
+			form.Cancel()
 		})
 		return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, ctx.Err()
 	}

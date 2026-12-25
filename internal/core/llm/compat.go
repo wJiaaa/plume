@@ -60,10 +60,20 @@ const (
 	ParamServiceTier      DroppedParam = "service-tier"
 )
 
-// SentParams 记录本次请求实际发出的易被拒绝参数，防止未发该参数时误学降级。
+// SentParams 记录本次请求实际发出的易被拒绝参数或形态，防止未发对应字段时误学降级。
 type SentParams struct {
-	ReasoningOff bool
-	ServiceTier  bool
+	ReasoningOff      bool
+	ServiceTier       bool
+	CacheControl      bool
+	ToolChoice        bool
+	Sampling          bool
+	Effort            string
+	InterleavedBeta   bool
+	ThinkingOff       bool
+	ThinkingBudget    bool
+	RedactedThinking  bool
+	ToolImagesInline  bool
+	SystemAsDeveloper bool
 }
 
 // ReasoningReplay 表示助手历史推理块在下一轮请求里的回放档位（从严到宽单调降级）。
@@ -137,18 +147,36 @@ var (
 )
 
 type compatRegistry struct {
-	mu      sync.RWMutex
-	dropped map[string]map[DroppedParam]bool
-	replay  map[string]ReasoningReplay
-	retried map[string]bool
-	padded  map[string]bool
+	mu            sync.RWMutex
+	dropped       map[string]map[DroppedParam]bool
+	replay        map[string]ReasoningReplay
+	retried       map[string]bool
+	padded        map[string]bool
+	effortAllowed map[string][]ThinkingOption
+	resetHooks    []func()
 }
 
 var globalCompat = &compatRegistry{
-	dropped: map[string]map[DroppedParam]bool{},
-	replay:  map[string]ReasoningReplay{},
-	retried: map[string]bool{},
-	padded:  map[string]bool{},
+	dropped:       map[string]map[DroppedParam]bool{},
+	replay:        map[string]ReasoningReplay{},
+	retried:       map[string]bool{},
+	padded:        map[string]bool{},
+	effortAllowed: map[string][]ThinkingOption{},
+}
+
+// RegisterCompatReset 注册子包私有学习表的清空回调，使 ResetCompatForTest 一键重置全部协议学习状态。
+func RegisterCompatReset(fn func()) {
+	if fn == nil {
+		return
+	}
+	globalCompat.mu.Lock()
+	globalCompat.resetHooks = append(globalCompat.resetHooks, fn)
+	globalCompat.mu.Unlock()
+}
+
+// CompatEndpointKey 返回端点四元组的规范化隔离键，供各协议私有学习表复用同一键空间。
+func CompatEndpointKey(ep CompatEndpoint) string {
+	return compatKey(ep)
 }
 
 func compatKey(ep CompatEndpoint) string {
@@ -168,11 +196,27 @@ func IsParamDropped(ep CompatEndpoint, param DroppedParam) bool {
 
 // LearnDroppedParam 根据 400 错误文本识别并记住被端点拒绝的参数；仅在学到新降级时返回 true。
 func LearnDroppedParam(ep CompatEndpoint, errText string, sent *SentParams) bool {
+	return LearnDroppedParamFor(ep, errText, sent)
+}
+
+// LearnDroppedParamFor 按调用方协议白名单（allowed 为空表示不限）从 400 文本学习被拒参数，
+// 避免一条协议学到自己压根未发的另一协议字段而触发无意义原样重发。
+func LearnDroppedParamFor(ep CompatEndpoint, errText string, sent *SentParams, allowed ...DroppedParam) bool {
 	if strings.TrimSpace(errText) == "" {
 		return false
 	}
-	var hit DroppedParam
+	var allowSet map[DroppedParam]bool
+	if len(allowed) > 0 {
+		allowSet = make(map[DroppedParam]bool, len(allowed))
+		for _, p := range allowed {
+			allowSet[p] = true
+		}
+	}
+	var hits []DroppedParam
 	for _, sig := range requestParamSignals {
+		if allowSet != nil && !allowSet[sig.drop] {
+			continue
+		}
 		if !sig.pattern.MatchString(errText) {
 			continue
 		}
@@ -182,10 +226,18 @@ func LearnDroppedParam(ep CompatEndpoint, errText string, sent *SentParams) bool
 		if sig.drop == ParamServiceTier && sent != nil && !sent.ServiceTier {
 			continue
 		}
-		hit = sig.drop
-		break
+		if sig.drop == ParamCacheControl && sent != nil && !sent.CacheControl {
+			continue
+		}
+		if sig.drop == ParamToolChoice && sent != nil && !sent.ToolChoice {
+			continue
+		}
+		if sig.drop == ParamSampling && sent != nil && !sent.Sampling {
+			continue
+		}
+		hits = append(hits, sig.drop)
 	}
-	if hit == "" {
+	if len(hits) == 0 {
 		return false
 	}
 	k := compatKey(ep)
@@ -196,11 +248,14 @@ func LearnDroppedParam(ep CompatEndpoint, errText string, sent *SentParams) bool
 		set = map[DroppedParam]bool{}
 		globalCompat.dropped[k] = set
 	}
-	if set[hit] {
-		return false
+	changed := false
+	for _, hit := range hits {
+		if !set[hit] {
+			set[hit] = true
+			changed = true
+		}
 	}
-	set[hit] = true
-	return true
+	return changed
 }
 
 // GetReasoningReplay 返回指定端点当前应采用的推理回放档位（缺省为 ReasoningReplayAll）。
@@ -290,14 +345,19 @@ func LearnReasoningCompat(ep CompatEndpoint, errText string) bool {
 	return false
 }
 
-// ResetCompatForTest 清空全部运行期兼容学习表，仅供单元测试隔离使用。
+// ResetCompatForTest 清空全部公共与子包私有运行期兼容学习表，仅供单元测试隔离使用。
 func ResetCompatForTest() {
 	globalCompat.mu.Lock()
 	globalCompat.dropped = map[string]map[DroppedParam]bool{}
 	globalCompat.replay = map[string]ReasoningReplay{}
 	globalCompat.retried = map[string]bool{}
 	globalCompat.padded = map[string]bool{}
+	globalCompat.effortAllowed = map[string][]ThinkingOption{}
+	hooks := append([]func(){}, globalCompat.resetHooks...)
 	globalCompat.mu.Unlock()
+	for _, fn := range hooks {
+		fn()
+	}
 }
 
 // ThinkSegment 表示流式 <think> 拆分器切出的单段思考或正文增量。

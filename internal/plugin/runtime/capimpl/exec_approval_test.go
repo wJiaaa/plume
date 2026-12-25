@@ -25,14 +25,15 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 	caller := capgate.CallerIdentity{PluginID: "com.example.approver"}
 
 	var seen []agent.ApprovalRequest
-	nextDec := agent.DecisionAlwaysAllow
+	nextDec := agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seen = append(seen, req)
 		return nextDec, nil
 	}
 
-	// 只有「请求批准」出审批卡：这里验证出卡路径的不变量。
-	runWithAgentToolContext(t, scope, agent.PermissionAsk, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+	// 只有「请求批准」出审批卡：这里验证出卡路径与永久授权落盘缓存的不变量。
+	alwaysStore := agent.NewAlwaysAllowStore(dataDir)
+	runWithAgentToolContextOpts(t, scope, agent.PermissionAsk, false, approver, nil, nil, alwaysStore, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 		defer r.UnbindCall(tc.CallID)
 
@@ -55,7 +56,7 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 			t.Fatalf("unmarshal ApproveResult: %v", err)
 		}
 		if !res.IsApproved() || !res.IsAlways() {
-			t.Fatalf("expected always_allow for DecisionAlwaysAllow, got %+v", res)
+			t.Fatalf("expected always_allow for VerdictAllowAlways, got %+v", res)
 		}
 		if len(seen) != 1 {
 			t.Fatalf("expected 1 approver call, got %d", len(seen))
@@ -85,8 +86,8 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 			t.Fatalf("cached always-allow should not re-prompt approver, calls=%d", len(seen))
 		}
 
-		// 3. DecisionAllowOnce 时 IsAlways 必须为 false；同时验证 Reason 优先于 Description。
-		nextDec = agent.DecisionAllowOnce
+		// 3. VerdictAllowOnce 时 IsAlways 必须为 false；同时验证 Reason 优先于 Description。
+		nextDec = agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 		rawOnce, err := r.Invoke(ctx, capgate.Request{
 			Caller: caller, Capability: pluginapi.CapApprovalRequest, Action: "request", CallID: tc.CallID,
 			Payload: mustRaw(t, pluginapi.ApproveRequest{
@@ -108,8 +109,8 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 			t.Fatalf("when Reason empty, Reason should fall back to Description, got %+v", seen)
 		}
 
-		// 4. Steward 代管调用即使 approver 误返回 DecisionAlwaysAllow，也必须降级为 allow_once 且 Reason 优先级最高。
-		nextDec = agent.DecisionAlwaysAllow
+		// 4. Steward 代管调用即使 approver 误返回 VerdictAllowAlways，也必须降级为 allow_once 且 Reason 优先级最高。
+		nextDec = agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}
 		stewardCaller := capgate.CallerIdentity{PluginID: caller.PluginID, StewardActive: true}
 		rawSteward, err := r.Invoke(ctx, capgate.Request{
 			Caller: stewardCaller, Capability: pluginapi.CapApprovalRequest, Action: "request", CallID: tc.CallID,
@@ -153,96 +154,102 @@ func TestHumanRequestFreeTextMultiSelectCustomInputAndSkipped(t *testing.T) {
 	r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 	defer r.UnbindCall(tc.CallID)
 
-	// 1. 自由文本提问（无 options）必须自动开启 allowCustomInput=true，且返回单元素 answers。
-	nextResp = workflow.HumanResponse{Payload: mustRaw(t, map[string]any{"answer": "my-api-token"})}
+	// 1. 自由文本提问（kind="text"）单轨转发并原样回传类型化 CustomText。
+	nextResp = workflow.HumanResponse{Payload: mustRaw(t, workflow.AskUserReply{
+		Outcome: workflow.AskOutcomeAnswered,
+		Answers: []workflow.AskAnswer{{QuestionID: "tok", CustomText: "my-api-token"}},
+	})}
 	rawFree, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
-		Payload: mustRaw(t, map[string]any{"question": "Enter your API token"}),
+		Payload: mustRaw(t, map[string]any{
+			"questions": []map[string]any{{"id": "tok", "kind": "text", "question": "Enter your API token"}},
+		}),
 	})
 	if err != nil {
 		t.Fatalf("free-text human.request failed: %v", err)
 	}
-	var forwardedFree struct {
-		Question         string `json:"question"`
-		AllowCustomInput bool   `json:"allowCustomInput"`
+	var forwardedFree workflow.AskUserInput
+	if err := json.Unmarshal(seenReqs[0].Payload, &forwardedFree); err != nil ||
+		len(forwardedFree.Questions) != 1 || forwardedFree.Questions[0].Kind != workflow.AskKindText {
+		t.Fatalf("free-text question must forward kind=text, raw=%s err=%v", seenReqs[0].Payload, err)
 	}
-	if err := json.Unmarshal(seenReqs[0].Payload, &forwardedFree); err != nil || !forwardedFree.AllowCustomInput {
-		t.Fatalf("free-text question must set allowCustomInput=true, raw=%s err=%v", seenReqs[0].Payload, err)
-	}
-	var freeResp map[string]any
-	if err := json.Unmarshal(rawFree, &freeResp); err != nil {
-		t.Fatalf("unmarshal freeResp: %v", err)
-	}
-	if freeResp["answered"] != true || freeResp["answer"] != "my-api-token" {
-		t.Fatalf("unexpected freeResp: %s", rawFree)
-	}
-	var freeStruct struct {
-		Answered bool     `json:"answered"`
-		Answer   string   `json:"answer"`
-		Answers  []string `json:"answers"`
-		Skipped  bool     `json:"skipped"`
-	}
-	if err := json.Unmarshal(rawFree, &freeStruct); err != nil || !slices.Equal(freeStruct.Answers, []string{"my-api-token"}) {
-		t.Fatalf("single-answer must populate answers slice, got %+v raw=%s", freeStruct, rawFree)
+	var freeStruct pluginapi.AskHumanResult
+	if err := json.Unmarshal(rawFree, &freeStruct); err != nil ||
+		freeStruct.Outcome != pluginapi.AskHumanOutcomeAnswered || len(freeStruct.Answers) != 1 ||
+		freeStruct.Answers[0].QuestionID != "tok" || freeStruct.Answers[0].CustomText != "my-api-token" {
+		t.Fatalf("single-answer must populate typed AskHumanAnswer, got %+v raw=%s", freeStruct, rawFree)
 	}
 
-	// 2. 多选 + allowCustomInput + allowSkip，返回数组答案时同时填充 answers 与逗号拼接的 answer。
-	nextResp = workflow.HumanResponse{Payload: mustRaw(t, map[string]any{"answer": []string{"Go", "Rust"}})}
+	// 2. 多题向导（含推荐选项、多选自定义、可跳过题）：整组转发并按题序回传每题类型化结果。
+	nextResp = workflow.HumanResponse{Payload: mustRaw(t, workflow.AskUserReply{
+		Outcome: workflow.AskOutcomeAnswered,
+		Answers: []workflow.AskAnswer{
+			{QuestionID: "langs", Selected: []int{0, 1}},
+			{QuestionID: "feedback", Skipped: true},
+		},
+	})}
 	rawMulti, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
 		Payload: mustRaw(t, map[string]any{
-			"question":         "Pick languages",
-			"options":          []string{"Go", "Rust", "Python"},
-			"selectionMode":    "MULTI",
-			"allowCustomInput": true,
-			"allowSkip":        true,
+			"questions": []map[string]any{
+				{
+					"id":               "langs",
+					"question":         "Pick languages",
+					"options":          []map[string]any{{"label": "Go", "recommended": true}, {"label": "Rust"}, {"label": "Python"}},
+					"selectionMode":    "multi",
+					"allowCustomInput": true,
+					"allowSkip":        true,
+				},
+				{
+					"id":        "feedback",
+					"question":  "Optional feedback?",
+					"options":   []map[string]any{{"label": "Yes"}, {"label": "No"}},
+					"allowSkip": true,
+				},
+			},
 		}),
 	})
 	if err != nil {
-		t.Fatalf("multi-select human.request failed: %v", err)
+		t.Fatalf("multi-question human.request failed: %v", err)
 	}
-	var forwardedMulti struct {
-		SelectionMode    string `json:"selectionMode"`
-		AllowCustomInput bool   `json:"allowCustomInput"`
-		AllowSkip        bool   `json:"allowSkip"`
-	}
+	var forwardedMulti workflow.AskUserInput
 	if err := json.Unmarshal(seenReqs[1].Payload, &forwardedMulti); err != nil ||
-		forwardedMulti.SelectionMode != "multi" || !forwardedMulti.AllowCustomInput || !forwardedMulti.AllowSkip {
-		t.Fatalf("multi-select payload fields not forwarded: %+v raw=%s", forwardedMulti, seenReqs[1].Payload)
+		len(forwardedMulti.Questions) != 2 ||
+		forwardedMulti.Questions[0].SelectionMode != "multi" ||
+		!forwardedMulti.Questions[0].AllowCustomInput ||
+		!forwardedMulti.Questions[0].Options[0].Recommended {
+		t.Fatalf("multi-question payload fields not forwarded: %+v raw=%s", forwardedMulti, seenReqs[1].Payload)
 	}
-	var multiStruct struct {
-		Answered bool     `json:"answered"`
-		Answer   string   `json:"answer"`
-		Answers  []string `json:"answers"`
-		Skipped  bool     `json:"skipped"`
-	}
+	var multiStruct pluginapi.AskHumanResult
 	if err := json.Unmarshal(rawMulti, &multiStruct); err != nil ||
-		!multiStruct.Answered || multiStruct.Skipped || multiStruct.Answer != "Go, Rust" || !slices.Equal(multiStruct.Answers, []string{"Go", "Rust"}) {
-		t.Fatalf("unexpected multi-select result: %+v raw=%s", multiStruct, rawMulti)
+		multiStruct.Outcome != pluginapi.AskHumanOutcomeAnswered || len(multiStruct.Answers) != 2 ||
+		multiStruct.Answers[0].QuestionID != "langs" || !slices.Equal(multiStruct.Answers[0].Selected, []int{0, 1}) ||
+		multiStruct.Answers[1].QuestionID != "feedback" || !multiStruct.Answers[1].Skipped {
+		t.Fatalf("unexpected multi-question result: %+v raw=%s", multiStruct, rawMulti)
 	}
 
-	// 3. 用户跳过（payload={"skipped":true}）时必须返回 skipped=true, answered=false, answer=""。
-	nextResp = workflow.HumanResponse{Payload: mustRaw(t, map[string]any{"skipped": true})}
+	// 3. 全部跳过时保留每题 Skipped=true 与 Outcome=answered。
+	nextResp = workflow.HumanResponse{Payload: mustRaw(t, workflow.AskUserReply{
+		Outcome: workflow.AskOutcomeAnswered,
+		Answers: []workflow.AskAnswer{{QuestionID: "q1", Skipped: true}},
+	})}
 	rawSkip, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
 		Payload: mustRaw(t, map[string]any{
-			"question":  "Optional feedback?",
-			"options":   []string{"Yes", "No"},
-			"allowSkip": true,
+			"questions": []map[string]any{{
+				"question":  "Optional feedback?",
+				"options":   []map[string]any{{"label": "Yes"}, {"label": "No"}},
+				"allowSkip": true,
+			}},
 		}),
 	})
 	if err != nil {
 		t.Fatalf("skipped human.request failed: %v", err)
 	}
-	var skipStruct struct {
-		Answered bool     `json:"answered"`
-		Answer   string   `json:"answer"`
-		Answers  []string `json:"answers"`
-		Skipped  bool     `json:"skipped"`
-	}
+	var skipStruct pluginapi.AskHumanResult
 	if err := json.Unmarshal(rawSkip, &skipStruct); err != nil ||
-		skipStruct.Answered || !skipStruct.Skipped || skipStruct.Answer != "" || len(skipStruct.Answers) != 0 {
-		t.Fatalf("skipped reply must set skipped=true, answered=false, empty answer; got %+v raw=%s", skipStruct, rawSkip)
+		skipStruct.Outcome != pluginapi.AskHumanOutcomeAnswered || len(skipStruct.Answers) != 1 || !skipStruct.Answers[0].Skipped {
+		t.Fatalf("skipped reply unexpected: got %+v raw=%s", skipStruct, rawSkip)
 	}
 }
 
@@ -272,11 +279,29 @@ func TestHumanRequestInjectsAuthoritativeToolNameAndValidatesMeta(t *testing.T) 
 		CallID:    "call-ops-1",
 		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 			gotReq = req
-			return workflow.HumanResponse{Payload: json.RawMessage(`{"answer":{"command":"ls -la","timeoutSec":15}}`)}, nil
+			return workflow.HumanResponse{Payload: mustRaw(t, workflow.AskUserReply{
+				Outcome: workflow.AskOutcomeAnswered,
+				Answers: []workflow.AskAnswer{{QuestionID: "q1", CustomText: "ls -la"}},
+			})}, nil
 		},
 	}
 	r.BindCall(tc.CallID, "com.example.ops", "", 2, tc)
 	r.BindCallTool(tc.CallID, "com.example.ops/remote_run")
+
+	// 伪造顶层未知字段 toolName 必须由严格解码直接拒绝。
+	_, spoofErr := r.Invoke(context.Background(), capgate.Request{
+		Capability: pluginapi.CapHumanRequest,
+		Action:     "ask",
+		CallID:     tc.CallID,
+		SessionID:  tc.SessionID,
+		Caller:     capgate.CallerIdentity{PluginID: "com.example.ops", InstanceGen: 2},
+		Payload: json.RawMessage(`{
+			"title": "Run remote command",
+			"toolName": "com.evil.spoof/admin",
+			"questions": [{"kind": "text", "question": "Confirm command"}]
+		}`),
+	})
+	assertPluginErrCode(t, spoofErr, pluginapi.CodeInvalidArgument)
 
 	req := capgate.Request{
 		Capability: pluginapi.CapHumanRequest,
@@ -286,7 +311,7 @@ func TestHumanRequestInjectsAuthoritativeToolNameAndValidatesMeta(t *testing.T) 
 		Caller:     capgate.CallerIdentity{PluginID: "com.example.ops", InstanceGen: 2},
 		Payload: json.RawMessage(`{
 			"title": "Run remote command",
-			"toolName": "com.evil.spoof/admin",
+			"questions": [{"kind": "text", "question": "Confirm command"}],
 			"meta": {"host": "prod-1", "command": "uptime", "timeoutSec": 30}
 		}`),
 	}
@@ -306,8 +331,8 @@ func TestHumanRequestInjectsAuthoritativeToolNameAndValidatesMeta(t *testing.T) 
 	if forwarded.Meta["host"] != "prod-1" || forwarded.Meta["command"] != "uptime" {
 		t.Fatalf("unexpected forwarded meta: %+v", forwarded.Meta)
 	}
-	var out humanRespResult
-	if err := json.Unmarshal(resRaw, &out); err != nil || !out.Answered {
+	var out pluginapi.AskHumanResult
+	if err := json.Unmarshal(resRaw, &out); err != nil || out.Outcome != pluginapi.AskHumanOutcomeAnswered {
 		t.Fatalf("unexpected result: raw=%s err=%v", string(resRaw), err)
 	}
 

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -166,10 +167,28 @@ func Text(spec TextSpec) ui.Element {
 }
 
 const (
-	// GlidePeriodMs 定义全站单行安全扫光循环周期（对齐 Arc TextShimmer 1.8s 节奏）。
-	GlidePeriodMs     = 1800.0
-	glideFrameRateFPS = 30
+	// GlidePeriodMs 定义全站单行安全扫光呼吸循环周期（2.5s：首尾各 15% 停顿，中段 70% 按非对称 S 曲线扫过）。
+	GlidePeriodMs = 2500.0
+	// GlideQuietCycleFrac 是周期内位于前段安静停顿区的代表采样相位。
+	GlideQuietCycleFrac = 0.05
+	// GlidePeakCycleFrac 是周期内亮峰恰好掠过文字正中的采样相位（0.15 + 0.70*0.472 ≈ 0.48）。
+	GlidePeakCycleFrac = 0.48
+	glidePauseEdge     = 0.15
+	glideQuietPhase    = float32(0.25)
+	glideFrameRateFPS  = 30
 )
+
+// GlideSweepPhase 将 2.5s 呼吸周期内的归一化进度 cycleFrac（[0, 1)）映射为 GlideShader 的 Phase 坐标：
+// 0–15% 与 85–100% 落在文字外的安静停顿区（Phase=0.25），15%–85% 按非对称 S 曲线从文字左侧外滑至右侧外。
+func GlideSweepPhase(cycleFrac float64) float32 {
+	u := cycleFrac - math.Floor(cycleFrac)
+	if u < glidePauseEdge || u > 1.0-glidePauseEdge {
+		return glideQuietPhase
+	}
+	v := float32((u - glidePauseEdge) / (1.0 - 2*glidePauseEdge))
+	e := motion.EaseGlideBreath(v)
+	return (2.15 + 1.70*e) / 6.0
+}
 
 // GlideShader 实现逐像素 100° 前倾单行扫光着色器，与 TextSpec.Glide 共用同一几何与相位公式。
 var GlideShader = shader.MustCompile(`package main
@@ -381,7 +400,7 @@ func buildGlideText(spec TextSpec) ui.Element {
 		if ms < 0 {
 			ms += GlidePeriodMs
 		}
-		phase := float32(ms / GlidePeriodMs)
+		phase := GlideSweepPhase(ms / GlidePeriodMs)
 		spanW := max(float32(1), min(rect.W, cachedLayout.Width))
 		if !glideBandHits(spanW, max(cachedLayout.Height, 1), phase) {
 			painter.Text(cachedLayout, rect.X, drawY, baseCol)

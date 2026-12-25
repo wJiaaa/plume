@@ -65,68 +65,6 @@ func (p *browserPlugin) requestTargetApproval(
 	return true, pluginapi.ToolResult{}
 }
 
-func (p *browserPlugin) approveEvalIfNeeded(
-	ctx context.Context,
-	run pluginsdk.ToolRun,
-	sessionID, tabID, script string,
-) (bool, pluginapi.ToolResult) {
-	curURL := p.resolveTabURL(ctx, run.Host, sessionID, tabID)
-	siteLabel := firstNonEmpty(curURL, "current-tab")
-	if _, origin, _, ok := normalizeOrigin(curURL); ok {
-		siteLabel = origin
-	}
-	isMetadata := isCloudMetadataURL(curURL)
-	perm := strings.ToLower(strings.TrimSpace(run.Call.PermissionMode))
-	autoMode := perm == "" || perm == "auto"
-
-	if !isMetadata && (isFullPermission(run.Call) || (autoMode && p.isEvalOriginApproved(sessionID, siteLabel))) {
-		return true, pluginapi.ToolResult{}
-	}
-
-	preview := sanitizeSingleLine(script, 160)
-	reason := ""
-	allowAlways := autoMode && !isMetadata
-	if isMetadata {
-		reason = "目标页面命中云元数据/SSRF 黑名单，禁止自动放行或永久授权，必须人工显式确认。"
-	}
-	title := fmt.Sprintf("在 %s 执行页面脚本 (eval)", siteLabel)
-	subject := "browser:eval:" + siteLabel
-	approvalID := p.recordBlockedApproval(ctx, sessionID, "eval", title, preview, siteLabel, subject, allowAlways)
-	res, err := run.Approve(ctx, pluginsdk.ApproveRequest{
-		Op:          pluginsdk.ApproveOpConfirm,
-		ForceHuman:  isMetadata,
-		Title:       title,
-		Description: fmt.Sprintf("目标页面：%s\n\n脚本预览：%s", firstNonEmpty(curURL, siteLabel), preview),
-		Reason:      reason,
-		Action:      "browser_eval",
-		AllowAlways: allowAlways,
-		Subject:     subject,
-	})
-	if approvalID != "" {
-		p.removePendingApproval(sessionID, approvalID)
-		_ = p.publishPanelEvent(ctx, run.Host, eventSurfaceApprovalResolved, map[string]any{
-			"sessionId":  sessionID,
-			"approvalId": approvalID,
-			"approved":   err == nil && res.IsApproved(),
-			"fromTool":   true,
-			"refresh":    true,
-		})
-	}
-	if err != nil {
-		p.recordShortCircuit(sessionID, err.Error())
-		return false, pluginapi.ToolResult{Content: "approval error: " + err.Error(), IsError: true}
-	}
-	if !res.IsApproved() {
-		msg := fmt.Sprintf("用户拒绝在 %s 执行页面脚本 (eval)", siteLabel)
-		p.recordShortCircuit(sessionID, msg)
-		return false, pluginapi.ToolResult{Content: msg, IsError: true, Summary: msg}
-	}
-	if allowAlways && res.IsAlways() {
-		p.markEvalOriginApproved(sessionID, siteLabel)
-	}
-	return true, pluginapi.ToolResult{}
-}
-
 func (p *browserPlugin) resolveTabURL(ctx context.Context, host *pluginsdk.Host, sessionID, tabID string) string {
 	p.mu.Lock()
 	st := p.sessions[normalizeSessionKey(sessionID)]
@@ -263,18 +201,6 @@ func normalizeActStep(s actStepInput) (pluginapi.WebBrowserActRequest, error) {
 	}, nil
 }
 
-func extractEvalScript(req pluginapi.WebBrowserActRequest) (string, bool) {
-	if req.Action == "eval" {
-		return req.Script, true
-	}
-	for _, st := range req.Steps {
-		if st.Action == "eval" {
-			return st.Script, true
-		}
-	}
-	return "", false
-}
-
 func normalizeViewportInput(preset string, width, height int, zoom float64) pluginapi.BrowserViewportSpec {
 	p := strings.ToLower(strings.TrimSpace(preset))
 	if !slices.Contains([]string{"", "responsive", "desktop", "tablet", "mobile", "custom"}, p) {
@@ -371,10 +297,6 @@ func shortCircuitToolResult(op, reason string) pluginapi.ToolResult {
 	return pluginapi.ToolResult{Content: msg, IsError: true, Summary: "已短路后续浏览器操作"}
 }
 
-func isFullPermission(call pluginapi.ToolCall) bool {
-	return !call.ReadOnly && strings.EqualFold(strings.TrimSpace(call.PermissionMode), "full")
-}
-
 func (p *browserPlugin) checkShortCircuit(sessionID string) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -422,20 +344,6 @@ func (p *browserPlugin) markTargetApproved(sessionID string, target classifiedTa
 	} else {
 		st.approvedFiles[target.normalizedURL] = true
 	}
-	p.mu.Unlock()
-}
-
-func (p *browserPlugin) isEvalOriginApproved(sessionID, siteLabel string) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	st, ok := p.sessions[normalizeSessionKey(sessionID)]
-	return ok && st.approvedEvalOrigins[siteLabel]
-}
-
-func (p *browserPlugin) markEvalOriginApproved(sessionID, siteLabel string) {
-	p.mu.Lock()
-	st := p.getOrCreateSessionLocked(sessionID)
-	st.approvedEvalOrigins[siteLabel] = true
 	p.mu.Unlock()
 }
 

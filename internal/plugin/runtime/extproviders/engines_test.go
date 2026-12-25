@@ -28,9 +28,11 @@ type fakeEngineInvoker struct {
 	lastListReqs map[string][]pluginapi.EngineModelsRequest
 	turnFn       func(ctx context.Context, pluginID string, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error)
 	steerFn      func(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, error)
+	permFn       func(ctx context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error)
 	cancelFn     func(pluginID string, body pluginapi.EngineTurnCancelBody) error
 	lastTurnReq  pluginapi.EngineTurnRequest
 	lastSteerReq pluginapi.EngineTurnSteerRequest
+	lastPermReq  pluginapi.EngineTurnPermissionRequest
 	lastCancel   pluginapi.EngineTurnCancelBody
 }
 
@@ -87,6 +89,17 @@ func (f *fakeEngineInvoker) SteerEngineTurn(ctx context.Context, pluginID string
 		return fn(ctx, pluginID, req)
 	}
 	return pluginapi.EngineTurnSteerResponse{Accepted: true}, nil
+}
+
+func (f *fakeEngineInvoker) UpdateEnginePermission(ctx context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error) {
+	f.mu.Lock()
+	f.lastPermReq = req
+	fn := f.permFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, pluginID, req)
+	}
+	return pluginapi.EngineTurnPermissionResponse{Accepted: true, Generation: req.Generation}, nil
 }
 
 func (f *fakeEngineInvoker) CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancelBody) error {
@@ -267,7 +280,7 @@ func TestAgentRegistryBuiltinExternalLifecycleAndNoFakeProviderInjection(t *test
 		coderModels[1].Model.MaxOutputTokens != llm.DefaultMaxOutputTokens {
 		t.Fatalf("unexpected coder models: %+v", coderModels)
 	}
-	opts := llm.ModelThinkingOptions(coderModels[0].Model.SupportsThinking, coderModels[0].Model.ThinkingOptions)
+	opts := llm.ModelThinkingOptions("", coderModels[0].Model.ModelID, coderModels[0].Model.SupportsThinking, coderModels[0].Model.ThinkingOptions)
 	if len(opts) != 2 || opts[0].ID != llm.ThinkingLow || !opts[1].IsDefault {
 		t.Fatalf("unexpected decoded thinkingOptions: %+v", opts)
 	}
@@ -424,6 +437,48 @@ func TestAgentRegistryRunSteerAndCancelTurn(t *testing.T) {
 	}
 	if err := ar.CancelTurn("", pluginapi.EngineTurnCancelBody{}); err == nil {
 		t.Fatal("expected error for empty pluginID")
+	}
+}
+
+func TestAgentRegistryUpdateTurnPermission(t *testing.T) {
+	inv := newFakeEngineInvoker()
+	inv.permFn = func(_ context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error) {
+		if pluginID != "com.vendor.exec" {
+			t.Fatalf("unexpected pluginID %q", pluginID)
+		}
+		return pluginapi.EngineTurnPermissionResponse{
+			Accepted:   true,
+			Generation: req.Generation,
+			Message:    "mode:" + req.PermissionMode,
+		}, nil
+	}
+
+	ar := NewAgentRegistry(AgentRegistryConfig{Invoker: inv})
+	resp, err := ar.UpdateTurnPermission(context.Background(), "com.vendor.exec", pluginapi.EngineTurnPermissionRequest{
+		TurnID:         "turn-1",
+		SessionID:      "sess-1",
+		EngineID:       "coder",
+		PermissionMode: "bypass",
+		Generation:     4,
+	})
+	if err != nil || !resp.Accepted || resp.Generation != 4 || resp.Message != "mode:bypass" {
+		t.Fatalf("unexpected UpdateTurnPermission response: resp=%+v err=%v", resp, err)
+	}
+	if _, err := ar.UpdateTurnPermission(context.Background(), "", pluginapi.EngineTurnPermissionRequest{}); err == nil {
+		t.Fatal("expected error for empty pluginID")
+	}
+
+	nilReg := NewAgentRegistry(AgentRegistryConfig{})
+	if _, err := nilReg.UpdateTurnPermission(context.Background(), "com.vendor.exec", pluginapi.EngineTurnPermissionRequest{}); err == nil {
+		t.Fatal("expected error for nil invoker")
+	}
+
+	// 未实现 EnginePermissionInvoker 的调用器返回 CodeUnsupported。
+	type bareInvoker struct{ EngineInvoker }
+	unsupportedReg := NewAgentRegistry(AgentRegistryConfig{Invoker: bareInvoker{EngineInvoker: inv}})
+	var pe *pluginapi.Error
+	if _, err := unsupportedReg.UpdateTurnPermission(context.Background(), "com.vendor.exec", pluginapi.EngineTurnPermissionRequest{}); !errors.As(err, &pe) || pe.Code != pluginapi.CodeUnsupported {
+		t.Fatalf("expected CodeUnsupported for invoker without EnginePermissionInvoker, got %v", err)
 	}
 }
 

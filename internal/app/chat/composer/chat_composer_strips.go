@@ -181,6 +181,15 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 		}
 		return ids
 	}, slices.Equal)
+	batchTracker := newTileBatchTracker(ui.Untrack(imgIDsMemo.Get))
+	firstWatch := true
+	ui.WatchFunc(imgIDsMemo.Get, func(cur, _ []string) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		batchTracker.syncAlive(cur)
+	}, slices.Equal)
 	layout.NativeScrollHorizontal(
 		pc.scoped("composer-attachments-scroll"),
 		pc.draft.AttachmentChips.EnsureStripScroll(),
@@ -196,11 +205,13 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 						}
 						return attThumbSnap{}
 					})
+					staggerIdx := batchTracker.takeStaggerIdx(attID, ui.Untrack(imgIDsMemo.Get))
 					a.buildAttachmentTile(attTileSpec{
-						key:     func(part string) string { return pc.scoped(part + attID) },
-						snap:    attMemo.Get,
-						isImage: true,
-						label:   func() string { return readMsgs().ChatPreviewImageLabel(attMemo.Get().name) },
+						key:        func(part string) string { return pc.scoped(part + attID) },
+						snap:       attMemo.Get,
+						isImage:    true,
+						staggerIdx: staggerIdx,
+						label:      func() string { return readMsgs().ChatPreviewImageLabel(attMemo.Get().name) },
 						tooltip: func() string {
 							return attMemo.Get().name + "\n" + kit.AttachmentKindLabel(readMsgs(), kit.AttachmentKindImage)
 						},
@@ -519,19 +530,18 @@ func (a *view) composerAuxFlags(
 	centered, isChild bool,
 	currentView func() *state.SessionView,
 	suppressTodo func() bool,
-) (handedOff, planOrTodo, queue bool) {
-	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays, kit.DomainSettings, kit.DomainSidebar)
+) (planOrTodo, queue bool) {
+	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays, kit.DomainSettings)
 	sv := currentView()
 	if sv == nil {
-		return false, false, false
+		return false, false
 	}
 	queue = hasHumanQueueItems(sv.Queue)
 	if centered {
-		return false, false, queue
+		return false, queue
 	}
 	rightBusy, planKey := false, cmp.Or(strings.TrimSpace(sv.Id), sv.UiKey())
 	if !isChild {
-		handedOff = cards.HasHandedOffStripForSession(a.app, pc.sid())
 		if envSt := a.app.EnvCardStateFor(pc.cp); envSt != nil {
 			_ = envSt.Version()
 			rightBusy = envSt.IsRightPlanDocked() || envSt.IsRightPlanAlive()
@@ -545,5 +555,5 @@ func (a *view) composerAuxFlags(
 	if !planOrTodo && !rightBusy && !a.app.Prefs.TodoInTranscript() && (suppressTodo == nil || !suppressTodo()) {
 		planOrTodo = cards.HasOpenSessionTodos(a.app, sv)
 	}
-	return handedOff, planOrTodo, queue
+	return planOrTodo, queue
 }

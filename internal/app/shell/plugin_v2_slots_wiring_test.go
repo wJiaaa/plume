@@ -158,8 +158,18 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	h.app.panels.preview.BuildDocumentViewer = stub.BuildDocumentViewer
 	h.app.panels.preview.CleanupDocumentViewer = stub.CleanupDocumentViewer
 	h.app.panels.frame.CleanupDocumentViewer = stub.CleanupDocumentViewer
-	h.app.chat.tools.MatchRequestCard = stub.MatchRequestCard
-	h.app.chat.tools.BuildRequestCard = stub.BuildRequestCard
+	h.app.chat.tools.MatchRequestCard = func(req stateplugins.RequestCardReq) bool {
+		if h.app.isProtectedPendingRequest(req.RequestID) {
+			return false
+		}
+		return stub.MatchRequestCard(req)
+	}
+	h.app.chat.tools.BuildRequestCard = func(req stateplugins.RequestCardReq) bool {
+		if h.app.isProtectedPendingRequest(req.RequestID) {
+			return false
+		}
+		return stub.BuildRequestCard(req)
+	}
 	h.app.chat.tools.CleanupRequestCard = stub.CleanupRequestCard
 	h.app.chat.transcript.HasConversationCards = stub.HasConversationCards
 	h.app.chat.transcript.BuildConversationCards = stub.BuildConversationCards
@@ -303,8 +313,8 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 	if _, err := h.app.steward.ResolvePluginApprovalDecision(pa, "allow_once", nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("security violation: plugin allow_once on protected bash DataDir write must return ErrPermission, got %v", err)
 	}
-	if dec, err := h.app.steward.ResolvePluginApprovalDecision(pa, "decline", nil); err != nil || dec != agent.DecisionDeny {
-		t.Fatalf("expected plugin decline on protected approval to succeed, got dec=%v err=%v", dec, err)
+	if dec, err := h.app.steward.ResolvePluginApprovalDecision(pa, "decline", nil); err != nil || dec.Verdict != agent.VerdictDeny {
+		t.Fatalf("expected plugin decline on protected approval to succeed, got dec=%+v err=%v", dec, err)
 	}
 	chattools.CancelApprovalWithHost(&h.app.App, &h.app.chat.tools, "req-datadir-bash")
 

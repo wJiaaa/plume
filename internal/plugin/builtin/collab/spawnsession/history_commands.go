@@ -1,5 +1,5 @@
-// history_commands.go 实现历史提案与撤回/移交状态按需恢复、持久化当轮自主提案计数、
-// 环境区 ForkedFrom 与等待审批状态合并，以及 Cmd+K 关联会话跳转与活跃子会话快捷打开命令。
+// history_commands.go 实现历史提案与撤回/移交状态按需恢复、持久化当轮自主提案计数，
+// 以及 Cmd+K 关联会话跳转与活跃子会话快捷打开命令。
 package spawnsession
 
 import (
@@ -41,7 +41,6 @@ type listedSessionEntry struct {
 	ForkedFrom      string           `json:"forkedFrom,omitempty"`
 	CreatedAt       int64            `json:"createdAt,omitempty"`
 	SpawnedFromMeta *spawnedFromWire `json:"spawnedFromMeta,omitempty"`
-	SpawnedFrom     *spawnedFromWire `json:"spawnedFrom,omitempty"`
 }
 
 // recoverSessionHistory 从 sessions.read/messages、sessions.read/list 与 sessions.read/get 懒恢复
@@ -57,11 +56,7 @@ func (s *spawnService) recoverSessionHistory(ctx context.Context, host *pluginsd
 	listed := s.fetchListedSessions(ctx, host, sid)
 	byToolCall := make(map[string]listedSessionEntry)
 	for _, item := range listed {
-		sf := item.SpawnedFromMeta
-		if sf == nil {
-			sf = item.SpawnedFrom
-		}
-		if sf != nil && strings.TrimSpace(sf.ToolCallID) != "" {
+		if sf := item.SpawnedFromMeta; sf != nil && strings.TrimSpace(sf.ToolCallID) != "" {
 			byToolCall[strings.TrimSpace(sf.ToolCallID)] = item
 		}
 	}
@@ -143,9 +138,6 @@ func (s *spawnService) recoverSessionHistory(ctx context.Context, host *pluginsd
 		}
 		if _, exists := s.links[child.ID]; !exists {
 			sf := child.SpawnedFromMeta
-			if sf == nil {
-				sf = child.SpawnedFrom
-			}
 			origin := sid
 			callIn := ""
 			name := ""
@@ -158,12 +150,7 @@ func (s *spawnService) recoverSessionHistory(ctx context.Context, host *pluginsd
 				reportBack = sf.ReportBack
 				autoArchive = sf.AutoArchive
 			}
-			status := strings.TrimSpace(child.Status)
-			if child.Archived {
-				status = "archived"
-			} else if status == "" {
-				status = "started"
-			}
+			status := firstNonEmpty(listedEntryStatus(child), "started")
 			s.links[child.ID] = SpawnLink{
 				ChildSessionID:  child.ID,
 				OriginSessionID: origin,
@@ -176,6 +163,7 @@ func (s *spawnService) recoverSessionHistory(ctx context.Context, host *pluginsd
 				AutoArchive:     autoArchive,
 				CreatedAt:       child.CreatedAt,
 				Status:          status,
+				WaitingApproval: status == "waiting",
 			}
 		}
 	}
@@ -373,88 +361,6 @@ func normalizeHistoryToolName(raw string) string {
 	return strings.TrimSpace(name)
 }
 
-// collectEnvironmentChildren 汇总当前会话的关联会话（内存 SpawnLink + sessions.read/list 中的 ForkedFrom/SpawnedFrom），
-// 并结合同伴实时列表补齐等待审批标记。
-func (s *spawnService) collectEnvironmentChildren(ctx context.Context, host *pluginsdk.Host, sid string) []SpawnLink {
-	byID := make(map[string]SpawnLink)
-	s.mu.Lock()
-	for _, item := range s.links {
-		if item.OriginSessionID == sid && item.ChildSessionID != "" && item.ChildSessionID != sid {
-			byID[item.ChildSessionID] = item
-		}
-	}
-	s.mu.Unlock()
-
-	for _, entry := range s.fetchListedSessions(ctx, host, sid) {
-		cid := strings.TrimSpace(entry.ID)
-		if cid == "" || cid == sid {
-			continue
-		}
-		sf := entry.SpawnedFromMeta
-		if sf == nil {
-			sf = entry.SpawnedFrom
-		}
-		fromSpawn := sf != nil && strings.TrimSpace(sf.SessionID) == sid
-		fromFork := strings.TrimSpace(entry.ForkedFrom) == sid
-		if !fromSpawn && !fromFork {
-			continue
-		}
-		cur, exists := byID[cid]
-		if !exists {
-			cur = SpawnLink{
-				ChildSessionID:  cid,
-				OriginSessionID: sid,
-				Title:           firstNonEmpty(entry.Title, cid),
-				CreatedAt:       entry.CreatedAt,
-				Status:          strings.TrimSpace(entry.Status),
-			}
-			if sf != nil {
-				cur.Name = strings.TrimSpace(sf.Name)
-				cur.CallIn = strings.TrimSpace(sf.CallIn)
-				cur.ToolCallID = strings.TrimSpace(sf.ToolCallID)
-				cur.ReportBack = sf.ReportBack
-				cur.AutoArchive = sf.AutoArchive
-			}
-		} else {
-			cur.Title = firstNonEmpty(entry.Title, cur.Title)
-			if cur.CreatedAt == 0 {
-				cur.CreatedAt = entry.CreatedAt
-			}
-		}
-		if entry.Archived {
-			cur.Status = "archived"
-		} else if cur.Status == "" {
-			cur.Status = "started"
-		}
-		byID[cid] = cur
-	}
-
-	// 若宿主支持同伴会话查询，补充实时运行态与等待审批标识。
-	if host != nil && len(byID) > 0 {
-		if peerResp, err := scopedRun(host, sid).PeerSessions().List(ctx, pluginapi.PeerListRequest{Linked: true, Limit: 200}); err == nil {
-			for _, item := range peerResp.Items {
-				cid := strings.TrimSpace(item.ID)
-				if cur, ok := byID[cid]; ok {
-					if strings.EqualFold(strings.TrimSpace(item.Status), "waiting") || strings.TrimSpace(item.WaitingReason) != "" {
-						cur.WaitingApproval = true
-						cur.Status = "waiting"
-					} else if st := strings.TrimSpace(item.Status); st != "" && cur.Status != "archived" {
-						cur.Status = st
-					}
-					byID[cid] = cur
-				}
-			}
-		}
-	}
-
-	out := make([]SpawnLink, 0, len(byID))
-	for _, ch := range byID {
-		out = append(out, ch)
-	}
-	slices.SortFunc(out, compareSpawnLinks)
-	return out
-}
-
 // --- Cmd+K 关联会话跳转与活跃子会话快捷打开命令 ---
 
 func buildBaseCommandDecls(locale string) []pluginapi.CommandDecl {
@@ -604,7 +510,7 @@ func (s *spawnService) pickPriorityLinkedTarget(ctx context.Context, host *plugi
 
 func isActiveLinkStatus(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "running", "working", "active", "waiting", "waiting_approval":
+	case "running", "waiting":
 		return true
 	default:
 		return false
@@ -616,9 +522,9 @@ func linkPriorityRank(link SpawnLink) int {
 		return 0
 	}
 	switch strings.ToLower(strings.TrimSpace(link.Status)) {
-	case "waiting", "waiting_approval":
+	case "waiting":
 		return 0
-	case "running", "working", "active":
+	case "running":
 		return 1
 	case "archived":
 		return 3

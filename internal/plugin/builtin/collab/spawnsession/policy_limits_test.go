@@ -295,7 +295,7 @@ func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
 			"id":         fmt.Sprintf("sess-fork-%02d", i),
 			"title":      fmt.Sprintf("Fork Child %02d", i),
 			"forkedFrom": "sess-origin",
-			"status":     "idle",
+			"status":     "done",
 		})
 	}
 

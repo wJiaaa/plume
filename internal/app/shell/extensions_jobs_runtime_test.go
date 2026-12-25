@@ -20,6 +20,8 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -50,7 +52,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 
 	// 1. 验证 6 类核心扩展工具均已注册，且 skill:// 与 mcp:// 已挂载至 Agent.ResourceRouter。
 	reg := h.app.RT.Agent.Registry()
-	for _, name := range []string{"skill", "web_search", "web_fetch", "mcp_search", "mcp_call", "learn"} {
+	for _, name := range []string{"skill", "web_search", "web_fetch", "tool_search", "tool_call", "learn"} {
 		if _, ok := reg.Lookup(name); !ok {
 			t.Fatalf("扩展工具 %q 未注册到 agent.Registry", name)
 		}
@@ -116,11 +118,11 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 		t.Fatalf("扩展中心三类搜索词必须独立保存互不串扰")
 	}
 
-	// 4. 切回「对话」页，验证 Elicitation 三出口表单卡与记忆文件预览弹窗真渲染。
+	// 4. 切回「对话」页，验证 Elicitation 三出口表单卡经统一浮卡队列结算与记忆文件预览弹窗真渲染。
 	h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageChats)
 
 	var resolved mcp.ElicitAnswer
-	h.app.AgentRuntime.Elicitation.Open(mcp.ElicitContext{
+	elicitForm := stateext.NewElicitationForm(mcp.ElicitContext{
 		ServerID:   "srv-demo",
 		ServerName: "Demo MCP",
 		SessionID:  sid,
@@ -130,20 +132,25 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 				{Name: "env", Label: "环境", Type: "string", Required: true},
 			},
 		},
-	}, 0, func(ans mcp.ElicitAnswer) error {
+	}, func(ans mcp.ElicitAnswer) error {
 		resolved = ans
 		return nil
 	})
+	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+		Kind:   statewf.RequestKindElicitation,
+		Req:    agent.ApprovalRequest{ID: "elicit-demo-1", SessionID: sid, Title: "Demo MCP", ToolName: "mcp_elicitation"},
+		Elicit: elicitForm,
+	})
+	h.app.Signals.Notify()
 	h.settle()
-	h.app.AgentRuntime.Elicitation.SetTextDraft("env", "staging")
-	ans, ok := h.app.AgentRuntime.Elicitation.TryAccept()
+	elicitForm.SetTextDraft("env", "staging")
+	ans, ok := elicitForm.TryAccept()
 	if !ok || ans.Action != mcp.ElicitAccept || ans.Content["env"] != "staging" {
 		t.Fatalf("Elicitation 表单校验与 accept 出口异常: ok=%v ans=%+v", ok, ans)
 	}
-	if err := h.app.AgentRuntime.Elicitation.OnResolve(ans); err != nil || resolved.Action != mcp.ElicitAccept {
-		t.Fatalf("Elicitation OnResolve 回调异常: err=%v resolved=%+v", err, resolved)
+	if err := turnhost.ResolveElicitation(&h.app.App, &h.app.turnHost, "elicit-demo-1", ans); err != nil || resolved.Action != mcp.ElicitAccept {
+		t.Fatalf("ResolveElicitation 回调异常: err=%v resolved=%+v", err, resolved)
 	}
-	h.app.AgentRuntime.Elicitation.Close()
 
 	// 记忆只读预览弹窗真渲染与 HasExtensionsModalOpen 校验。
 	memPath := filepath.Join(h.app.DataDir, "memory-preview-probe.md")

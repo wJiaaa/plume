@@ -65,7 +65,7 @@ func TestReplyWithUIFenceDoesNotSetReplyRevealedOnce(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		theme.With(pal, func() {
-			v.buildReplySegmentWithHandoffFor(sv, cp, nil, msg, func() bool { return true }, nil, nil)
+			v.buildReplySegmentWithHandoffFor(sv, cp, nil, msg, func() bool { return true }, nil, nil, nil, false)
 		})
 	}, 840, 720)
 	defer tt.Close()

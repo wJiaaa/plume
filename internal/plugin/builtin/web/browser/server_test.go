@@ -769,10 +769,10 @@ func TestToolsApprovalGuardShortCircuitAndScreenshot(t *testing.T) {
 		t.Fatalf("cross-origin redirect approval retry failed: err=%v res=%+v", err, resRedir.Result)
 	}
 
-	// 5. 云元数据 SSRF 即使在 full 权限模式下也必须强制人工审批且 AllowAlways=false。
+	// 5. 云元数据 SSRF 即使在 bypass 权限模式下也必须强制人工审批且 AllowAlways=false。
 	resMeta, err := h.CallToolContext(context.Background(), pluginapi.ToolCall{
 		Tool:           ToolOpen,
-		PermissionMode: "full",
+		PermissionMode: "bypass",
 		Input:          json.RawMessage(`{"url":"http://169.254.169.254/latest/meta-data/"}`),
 	})
 	if err != nil || resMeta.Result.IsError {

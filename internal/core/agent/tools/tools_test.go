@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/harness"
 )
@@ -89,7 +90,7 @@ func TestBuiltinsAndMultiStepLoop(t *testing.T) {
 		Permission: agent.PermissionAsk, // 请求批准模式 -> edit 应触发审批卡
 		Approver: func(ctx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			approved = append(approved, req)
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{
 		OnToolDone: func(_ llm.Content, tr llm.Content) {
@@ -127,6 +128,7 @@ func TestGlobGrepWriteAndRiskApproval(t *testing.T) {
 		SessionID:  "s1",
 		Scope:      workspace.Scope{CWD: ws, DataDir: dataDir},
 		Permission: agent.PermissionAuto,
+		Attendance: approval.AttendanceUnattended,
 	}
 
 	gTool, _ := reg.Lookup("glob")

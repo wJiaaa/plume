@@ -148,14 +148,16 @@ func TestHumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 			ToolName:  "ask_user",
 		},
 		HumanRespCh: respCh,
-		AskPayload: &statewf.AskUserPayload{
-			Question:      "选择构建目标",
-			SelectionMode: "single",
-			AllowSkip:     true,
-			Options: []statewf.AskUserOption{
-				{Label: "macOS", Recommended: true},
-				{Label: "Windows"},
-			},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:      "选择构建目标",
+				SelectionMode: "single",
+				AllowSkip:     true,
+				Options: []workflow.AskOption{
+					{Label: "macOS", Recommended: true},
+					{Label: "Windows"},
+				},
+			}},
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
@@ -441,9 +443,11 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 			ID: "ask-pop-1", SessionID: sess.ID, Title: "选环境", ToolName: "ask_user",
 		},
 		HumanRespCh: askCh,
-		AskPayload: &statewf.AskUserPayload{
-			Question: "选环境", SelectionMode: "single", AllowCustomInput: true, AllowSkip: true,
-			Options: []statewf.AskUserOption{{Label: "Dev"}, {Label: "Prod"}},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question: "选环境", SelectionMode: "single", AllowCustomInput: true, AllowSkip: true,
+				Options: []workflow.AskOption{{Label: "Dev"}, {Label: "Prod"}},
+			}},
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
@@ -478,9 +482,9 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 	h.settle()
 	select {
 	case resp := <-askCh:
-		var ar statewf.AskUserReply
+		var ar workflow.AskUserReply
 		_ = json.Unmarshal(resp.Payload, &ar)
-		if !ar.Skipped {
+		if len(ar.Answers) != 1 || !ar.Answers[0].Skipped {
 			t.Fatalf("首次 Esc 失焦后二次 Esc 应成功跳过问答卡，实际=%+v", ar)
 		}
 	default:

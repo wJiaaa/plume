@@ -102,3 +102,84 @@ func TestSidebarNoRebuildOnTimeTickOrUpdatedAt(t *testing.T) {
 		t.Fatalf("存在静态无依赖 Effect：%v", got)
 	}
 }
+
+func TestSidebarNoRebuildOnTitleUpdateAndPlaysReveal(t *testing.T) {
+	now := time.Now()
+	a := &state.App{
+		SidebarOpen: true,
+		Projects: []project.Project{
+			{ID: "p1", Name: "Alpha", Path: "/tmp/alpha"},
+			{ID: "p2", Name: "Beta", Path: "/tmp/beta"},
+		},
+		Sessions: []session.Summary{
+			{ID: "s1", Title: "初始侧栏会话标题", ProjectID: "p1", UpdatedAt: now.Add(-2 * time.Minute).UnixMilli()},
+			{ID: "s2", Title: "相邻会话保持不变", ProjectID: "p1", UpdatedAt: now.Add(-5 * time.Minute).UnixMilli()},
+		},
+	}
+	var h *Host
+	projHost := &sidebarproj.Host{
+		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
+		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, ts time.Time) {
+			BuildSessionTreeNodes(a, h, kp, pid, nodes, roots, drag, ts)
+		},
+	}
+	h = &Host{
+		Projects: projHost,
+		Sessions: projHost.Sessions,
+	}
+
+	// 关闭 Reduced 以便实测两段式模糊聚焦动效全流程。
+	tester := newPermanentSidebarTester(t, a, h, false, 260)
+
+	projEl := a.SessionList.ProjEls["p1"]
+	sessEl := a.SessionList.SessEls["p1:s1"]
+	if !projEl.Valid() || !sessEl.Valid() {
+		t.Fatalf("首帧挂载后应注册有效的 ProjEls 与 SessEls：proj=%v sess=%v", projEl.Valid(), sessEl.Valid())
+	}
+	if tester.Animating() {
+		t.Fatal("侧栏首帧挂载不应启动标题动效")
+	}
+
+	// 更新会话标题：整棵侧栏树不重建，并启动 200ms 模糊退场 + 逐字聚焦入场。
+	a.Sessions[0].Title = "智能概括新标题"
+	a.Signals.Notify(kit.DomainSidebar)
+	tester.Frame()
+
+	if a.SessionList.ProjEls["p1"] != projEl || !projEl.Valid() {
+		t.Fatal("修改会话标题不应销毁重建项目分组节点")
+	}
+	if a.SessionList.SessEls["p1:s1"] != sessEl || !sessEl.Valid() {
+		t.Fatal("修改会话标题不应销毁重建会话行节点")
+	}
+	if !tester.Animating() {
+		t.Fatal("修改会话标题后侧栏行应启动模糊聚焦动画")
+	}
+
+	// 推进越过 200ms 退场进入逐字聚焦阶段。
+	tester.Advance(220 * time.Millisecond)
+	tester.Frame()
+	if !tester.Animating() || !tester.HasText("智能概括新标题") {
+		t.Fatalf("退场后应进入新标题逐字显影，animating=%v texts=%q", tester.Animating(), tester.Texts())
+	}
+
+	// 推进至完整收敛，确认 0fps 停钟且切回稳态 PlumeScrollTextWithClear。
+	for range 25 {
+		tester.Advance(20 * time.Millisecond)
+		tester.Frame()
+	}
+	if tester.Animating() {
+		t.Fatal("侧栏标题动效结束后应 0fps 停钟")
+	}
+	if _, ok := tester.Find("智能概括新标题"); !ok {
+		t.Fatalf("收敛后侧栏行应显示并可命中新标题，texts=%q", tester.Texts())
+	}
+	if got := tester.Untracked(); len(got) > 0 {
+		t.Fatalf("存在未追踪信号读取：%v", got)
+	}
+	if got := tester.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("存在反应体内写信号：%v", got)
+	}
+	if got := tester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("存在静态无依赖 Effect：%v", got)
+	}
+}

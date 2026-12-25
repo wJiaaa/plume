@@ -167,29 +167,15 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 	}, resp2, time.Now().Add(5*time.Minute))
 	h.settle()
 
-	if !h.tester.HasText("执行命令") || !queuedMoreShown(h.tester.Texts(), "还有 1 条") || !h.tester.HasText("拒绝") || !h.tester.HasText("允许一次") {
-		t.Fatalf("审批卡片缺少类型标签、队列计数或按钮，画面上是 %q", h.tester.Texts())
+	if !queuedMoreShown(h.tester.Texts(), "还有 1 条") || !h.tester.HasText("添加备注") || !h.tester.HasText("拒绝") || !h.tester.HasText("允许一次") || !h.tester.HasText("更多允许选项") {
+		t.Fatalf("审批卡片缺少队列计数或动作按钮，画面上是 %q", h.tester.Texts())
 	}
-	// 验证「拒绝」在左侧、「允许一次」在右侧防误触。
+	// 验证右对齐矩形按钮顺序：[添加备注] [拒绝] [允许一次 | ▾]。
+	noteR, ok0 := h.tester.Find("添加备注")
 	denyR, ok1 := h.tester.Find("拒绝")
 	allowR, ok2 := h.tester.Find("允许一次")
-	if !ok1 || !ok2 || allowR.X-denyR.X < 150 {
-		t.Fatalf("拒绝应靠左、允许一次靠右分隔防误触：deny=%v allow=%v", denyR, allowR)
-	}
-	// 点击审批卡片顶栏收起，再点击展开。
-	if err := h.tester.Click("收起确认卡片"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	if h.tester.HasText("允许一次") {
-		t.Fatal("收起审批卡片后主体与按钮应隐藏")
-	}
-	if err := h.tester.Click("展开确认卡片"); err != nil {
-		t.Fatal(err)
-	}
-	h.settle()
-	if !h.tester.HasText("允许一次") {
-		t.Fatal("再次点击应重新展开审批卡片")
+	if !ok0 || !ok1 || !ok2 || !(noteR.X < denyR.X && denyR.X < allowR.X) {
+		t.Fatalf("动作栏应按 添加备注 → 拒绝 → 允许一次 排布：note=%v deny=%v allow=%v", noteR, denyR, allowR)
 	}
 
 	// 4. 权限菜单选择「完全访问」应弹出含三项风险清单的确认框。

@@ -139,7 +139,7 @@ func newApprovalFixture(t *testing.T) approvalFixture {
 func TestApprovalDifferentialReadWriteMatrix(t *testing.T) {
 	fx := newApprovalFixture(t)
 	caller := capgate.CallerIdentity{PluginID: "com.plumeai.acp", InstanceGen: 1}
-	modes := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
+	modes := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
 
 	readPaths := []struct {
 		name string
@@ -193,7 +193,7 @@ func TestApprovalDifferentialReadWriteMatrix(t *testing.T) {
 			var seen []agent.ApprovalRequest
 			approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 				seen = append(seen, req)
-				return agent.DecisionAllowOnce, nil
+				return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 			}
 			runWithAgentToolContext(t, fx.scope, perm, readOnly, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 				r.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
@@ -227,9 +227,10 @@ func TestApprovalDifferentialReadWriteMatrix(t *testing.T) {
 						continue
 					}
 					gotReq := seen[before]
-					if gotReq.MustAskHuman != want.MustAskHuman || gotReq.AllowAlways != want.AllowAlways || gotReq.Subject != want.Subject {
+					wantAlways := want.MaxGrant == approval.GrantAlways
+					if gotReq.MustAskHuman != want.MustAskHuman || gotReq.AllowAlways != wantAlways || gotReq.Subject != want.Subject {
 						t.Fatalf("read %s (%s): req(mustAsk=%v allowAlways=%v subj=%q) != want(mustAsk=%v allowAlways=%v subj=%q)",
-							tcPath.name, perm, gotReq.MustAskHuman, gotReq.AllowAlways, gotReq.Subject, want.MustAskHuman, want.AllowAlways, want.Subject)
+							tcPath.name, perm, gotReq.MustAskHuman, gotReq.AllowAlways, gotReq.Subject, want.MustAskHuman, wantAlways, want.Subject)
 					}
 					if gotReq.Plugin != "com.plumeai.acp/claude" {
 						t.Fatalf("read %s: plugin namespace = %q, want com.plumeai.acp/claude", tcPath.name, gotReq.Plugin)
@@ -264,9 +265,10 @@ func TestApprovalDifferentialReadWriteMatrix(t *testing.T) {
 						continue
 					}
 					gotReq := seen[before]
-					if gotReq.MustAskHuman != want.MustAskHuman || gotReq.AllowAlways != want.AllowAlways || gotReq.Subject != want.Subject {
-						t.Fatalf("write %s (%s): req(mustAsk=%v allowAlways=%v subj=%q) != want(mustAsk=%v allowAlways=%v subj=%q)",
-							tcPath.name, perm, gotReq.MustAskHuman, gotReq.AllowAlways, gotReq.Subject, want.MustAskHuman, want.AllowAlways, want.Subject)
+					wantAlways := want.MaxGrant == approval.GrantAlways
+					if gotReq.MustAskHuman != want.MustAskHuman || gotReq.BypassNonExempt != want.BypassNonExempt || gotReq.AllowAlways != wantAlways || gotReq.Subject != want.Subject {
+						t.Fatalf("write %s (%s): req(mustAsk=%v bypassNE=%v allowAlways=%v subj=%q) != want(mustAsk=%v bypassNE=%v allowAlways=%v subj=%q)",
+							tcPath.name, perm, gotReq.MustAskHuman, gotReq.BypassNonExempt, gotReq.AllowAlways, gotReq.Subject, want.MustAskHuman, want.BypassNonExempt, wantAlways, want.Subject)
 					}
 				}
 			})
@@ -277,7 +279,7 @@ func TestApprovalDifferentialReadWriteMatrix(t *testing.T) {
 func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 	fx := newApprovalFixture(t)
 	caller := capgate.CallerIdentity{PluginID: "com.plumeai.codex", InstanceGen: 2}
-	modes := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
+	modes := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
 	commands := []struct {
 		name string
 		cmd  string
@@ -298,7 +300,7 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 			var seen []agent.ApprovalRequest
 			approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 				seen = append(seen, req)
-				return agent.DecisionAllowOnce, nil
+				return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 			}
 			runWithAgentToolContext(t, fx.scope, perm, readOnly, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 				r.BindCall(tc.CallID, caller.PluginID, "", caller.InstanceGen, tc)
@@ -333,9 +335,10 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 						continue
 					}
 					gotReq := seen[before]
-					if gotReq.MustAskHuman != want.MustAskHuman || gotReq.AllowAlways != want.AllowAlways || gotReq.Subject != want.Subject {
-						t.Fatalf("bash %s (%s ro=%v): req(mustAsk=%v allowAlways=%v subj=%q) != want(mustAsk=%v allowAlways=%v subj=%q)",
-							c.name, perm, readOnly, gotReq.MustAskHuman, gotReq.AllowAlways, gotReq.Subject, want.MustAskHuman, want.AllowAlways, want.Subject)
+					wantAlways := want.MaxGrant == approval.GrantAlways
+					if gotReq.MustAskHuman != want.MustAskHuman || gotReq.BypassNonExempt != want.BypassNonExempt || gotReq.AllowAlways != wantAlways || gotReq.Subject != want.Subject {
+						t.Fatalf("bash %s (%s ro=%v): req(mustAsk=%v bypassNE=%v allowAlways=%v subj=%q) != want(mustAsk=%v bypassNE=%v allowAlways=%v subj=%q)",
+							c.name, perm, readOnly, gotReq.MustAskHuman, gotReq.BypassNonExempt, gotReq.AllowAlways, gotReq.Subject, want.MustAskHuman, want.BypassNonExempt, wantAlways, want.Subject)
 					}
 				}
 			})
@@ -347,7 +350,7 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 	var seen []agent.ApprovalRequest
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seen = append(seen, req)
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 	credPath := "~/.codex/auth.json"
 	incompleteFlag := false
@@ -362,11 +365,12 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 		if err != nil || resRO.Decision != pluginapi.ApproveDecisionAutoAllowed || len(seen) != 0 {
 			t.Fatalf("unsandboxed read-only in ask should auto-allow: res=%+v seen=%d err=%v", resRO, len(seen), err)
 		}
+		wantBashSubj := approval.BashGrantSubject(fx.scope.CWD, "npm test")
 		resNonRO, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test", Title: "test",
 		})
-		if err != nil || resNonRO.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 1 || !seen[0].AllowAlways || seen[0].Subject != "bash:npm test" {
-			t.Fatalf("unsandboxed non-ro in ask must ask with safe bash subject: res=%+v seen=%+v err=%v", resNonRO, seen, err)
+		if err != nil || resNonRO.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 1 || !seen[0].AllowAlways || seen[0].Subject != wantBashSubj {
+			t.Fatalf("unsandboxed non-ro in ask must ask with safe bash subject %q: res=%+v seen=%+v err=%v", wantBashSubj, resNonRO, seen, err)
 		}
 		resCompound, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test && echo done", Title: "compound",
@@ -426,8 +430,7 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 		}
 	})
 
-	// 帮我批准档：一张审批卡都不出。外部引擎的普通请求（unsandboxed / native_auto_escalated / 空 Enforcement / 普通联网）直接放行；
-	// 截断路径的写命令、空写入路径提权、带凭据路径的联网与确认、强制人审自动拦下，原因以「已拦下」回给插件。
+	// 帮我批准 + 交互值守：沙箱内只读/安全命令与普通联网直接放行；无沙箱非只读命令、外部引擎主动提权回调与红线均弹卡确认。
 	seen = nil
 	runWithAgentToolContext(t, fx.scope, agent.PermissionAuto, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", caller.InstanceGen, tc)
@@ -435,6 +438,20 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 
 		allowed := []pluginapi.ApproveRequest{
 			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "git status", Title: "unsandboxed ro"},
+			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "npm test", Title: "sandboxed test"},
+			{Op: pluginapi.ApproveOpNetwork, Title: "fetch api", Subject: "net:api.example.com", AllowAlways: true},
+		}
+		for _, req := range allowed {
+			res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, req)
+			if err != nil || res.Decision != pluginapi.ApproveDecisionAutoAllowed {
+				t.Fatalf("%s in interactive auto should auto-allow: res=%+v err=%v", req.Title, res, err)
+			}
+		}
+		if len(seen) != 0 {
+			t.Fatalf("ordinary allowed ops in auto must not prompt, got %d: %+v", len(seen), seen)
+		}
+
+		prompted := []pluginapi.ApproveRequest{
 			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test", Title: "unsandboxed test"},
 			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test && echo done", Title: "unsandboxed compound"},
 			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Command: "git status", Title: "cli escalated bash"},
@@ -442,19 +459,34 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 			{Op: pluginapi.ApproveOpWrite, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Paths: []string{filepath.Join(fx.outsideRepo, "lib.go")}, Title: "cli escalated write"},
 			{Op: pluginapi.ApproveOpBash, Command: "npm test", Title: "empty enforcement"},
 			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "git status", PathsComplete: &incompleteFlag, Title: "incomplete ro bash"},
-			{Op: pluginapi.ApproveOpNetwork, Title: "fetch api", Subject: "net:api.example.com", AllowAlways: true},
+			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "npm test", PathsTruncated: 2, Title: "truncated bash"},
+			{Op: pluginapi.ApproveOpWrite, Escalate: true, Title: "incomplete write escalate"},
+			{Op: pluginapi.ApproveOpNetwork, Title: "upload cred", Paths: []string{credPath}},
+			{Op: pluginapi.ApproveOpConfirm, Title: "confirm cred", Paths: []string{credPath}},
+			{Op: pluginapi.ApproveOpRead, Paths: []string{filepath.Join(fx.ws, "a.go")}, Title: "forced", ForceHuman: true, AllowAlways: true, Subject: "read:ws", Reason: "插件要求人工确认"},
 		}
-		for _, req := range allowed {
+		for _, req := range prompted {
+			before := len(seen)
 			res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, req)
-			if err != nil || res.Decision != pluginapi.ApproveDecisionAutoAllowed {
-				t.Fatalf("%s in auto should run without a card: res=%+v err=%v", req.Title, res, err)
+			if err != nil || res.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != before+1 {
+				t.Fatalf("%s in interactive auto must prompt human card: res=%+v seen=%d err=%v", req.Title, res, len(seen)-before, err)
 			}
 		}
+		if seen[0].Subject != approval.BashGrantSubject(fx.scope.CWD, "npm test") || !seen[0].AllowAlways {
+			t.Fatalf("unsandboxed safe simple bash in auto must carry scoped bash subject: %+v", seen[0])
+		}
+	})
+
+	// 帮我批准 + 无人值守：一张审批卡都不出；需人工确认的红线与外部提权由审批闸门返回 SourceAutoBlocked 拦下。
+	seen = nil
+	runWithAgentToolContextAttendance(t, fx.scope, agent.PermissionAuto, approval.AttendanceUnattended, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+		r.BindCall(tc.CallID, caller.PluginID, "", caller.InstanceGen, tc)
+		defer r.UnbindCall(tc.CallID)
 
 		credReason := approval.EvaluateRead(fx.scope, credPath, approval.PermissionAuto).Reason
 		blocked := []struct {
 			req    pluginapi.ApproveRequest
-			reason string // 为空时只校验「已拦下」前缀
+			reason string
 		}{
 			{pluginapi.ApproveRequest{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "npm test", PathsTruncated: 2, Title: "truncated bash"}, ""},
 			{pluginapi.ApproveRequest{Op: pluginapi.ApproveOpWrite, Escalate: true, Title: "incomplete write escalate"}, ""},
@@ -465,14 +497,14 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 		for _, c := range blocked {
 			res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, c.req)
 			if err != nil || res.Decision != pluginapi.ApproveDecisionPolicyDeny || !strings.HasPrefix(res.Reason, locales.ToolSummaryBlocked("")) {
-				t.Fatalf("%s in auto must be blocked: res=%+v err=%v", c.req.Title, res, err)
+				t.Fatalf("%s in unattended auto must be blocked: res=%+v err=%v", c.req.Title, res, err)
 			}
 			if c.reason != "" && res.Reason != approval.BlockedMessage(c.reason) {
-				t.Fatalf("%s in auto: reason=%q want %q", c.req.Title, res.Reason, approval.BlockedMessage(c.reason))
+				t.Fatalf("%s in unattended auto: reason=%q want %q", c.req.Title, res.Reason, approval.BlockedMessage(c.reason))
 			}
 		}
 		if len(seen) != 0 {
-			t.Fatalf("auto must never show an approval card, got %d: %+v", len(seen), seen)
+			t.Fatalf("unattended auto must never show an approval card, got %d: %+v", len(seen), seen)
 		}
 
 		for _, badOp := range []pluginapi.ApproveOpKind{"", "other"} {
@@ -483,9 +515,9 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 		}
 	})
 
-	// 完全访问档：一张审批卡都不出，带 CLI 凭据路径的联网/确认、ForceHuman 与空写入路径提权也直接放行。
+	// 完全访问（bypass）：非自保护红线（凭据路径联网/确认、ForceHuman、空写入路径提权）均直通放行，不弹卡。
 	seen = nil
-	runWithAgentToolContext(t, fx.scope, agent.PermissionFull, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+	runWithAgentToolContext(t, fx.scope, agent.PermissionBypass, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", caller.InstanceGen, tc)
 		defer r.UnbindCall(tc.CallID)
 
@@ -498,11 +530,11 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 		} {
 			res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, req)
 			if err != nil || res.Decision != pluginapi.ApproveDecisionAutoAllowed {
-				t.Fatalf("%s in full should auto-allow: res=%+v err=%v", req.Title, res, err)
+				t.Fatalf("%s in bypass should auto-allow: res=%+v err=%v", req.Title, res, err)
 			}
 		}
 		if len(seen) != 0 {
-			t.Fatalf("full must never show an approval card, got %d: %+v", len(seen), seen)
+			t.Fatalf("bypass non-redline ops must never show an approval card, got %d: %+v", len(seen), seen)
 		}
 	})
 }
@@ -528,7 +560,7 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 	var seenAsk []agent.ApprovalRequest
 	approverAsk := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seenAsk = append(seenAsk, req)
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 	runWithAgentToolContext(t, fx.scope, agent.PermissionAsk, false, approverAsk, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		rAsk.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
@@ -554,24 +586,33 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 			t.Fatalf("same .git root read must allow always with %q: seen=%+v err=%v", wantRoot, seenAsk, err)
 		}
 
-		// 多路径写入：[ws/a.go, ws/b.go] 禁止合并宽泛 AllowAlways。
+		// 同直接父目录多路径写入：[ws/a.go, ws/b.go] 共享同一父目录键 write:<ws>；跨目录多路径写入必须禁止合并宽泛 AllowAlways。
+		wantWriteParent := approval.WriteGrantSubject(fx.scope, filepath.Join(fx.ws, "a.go"))
 		_, err = invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op:    pluginapi.ApproveOpWrite,
 			Paths: []string{filepath.Join(fx.ws, "a.go"), filepath.Join(fx.ws, "b.go")},
-			Title: "multi write",
+			Title: "same parent multi write",
 		})
-		if err != nil || len(seenAsk) != 3 || seenAsk[2].AllowAlways {
-			t.Fatalf("multi-path write must forbid AllowAlways: seen=%+v err=%v", seenAsk, err)
+		if err != nil || len(seenAsk) != 3 || !seenAsk[2].AllowAlways || seenAsk[2].Subject != wantWriteParent {
+			t.Fatalf("same-parent multi-path write must use %q: seen=%+v err=%v", wantWriteParent, seenAsk, err)
+		}
+		_, err = invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
+			Op:    pluginapi.ApproveOpWrite,
+			Paths: []string{filepath.Join(fx.ws, "a.go"), filepath.Join(fx.wsSub, "c.go")},
+			Title: "cross dir multi write",
+		})
+		if err != nil || len(seenAsk) != 4 || seenAsk[3].AllowAlways {
+			t.Fatalf("cross-dir multi-path write must forbid AllowAlways: seen=%+v err=%v", seenAsk, err)
 		}
 
-		// 不完整读取路径（PathsTruncated>0 / PathsComplete=false）在非 full 模式必问且禁 AllowAlways。
+		// 不完整读取路径（PathsTruncated>0 / PathsComplete=false）在非 bypass 模式必问且禁 AllowAlways。
 		_, err = invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op:            pluginapi.ApproveOpRead,
 			Paths:         []string{filepath.Join(fx.ws, "a.go")},
 			PathsComplete: &incompleteFlag,
 			Title:         "incomplete read",
 		})
-		if err != nil || len(seenAsk) != 4 || seenAsk[3].AllowAlways {
+		if err != nil || len(seenAsk) != 5 || seenAsk[4].AllowAlways {
 			t.Fatalf("incomplete read in ask must prompt without AllowAlways: seen=%+v err=%v", seenAsk, err)
 		}
 
@@ -607,14 +648,14 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 		}
 	})
 
-	// 2. PermissionFull: 不出审批卡——截断/空写入路径、工作区内外 .env 与 CLI 凭据命令都直接放行；独立 in.CWD 绝不改写 Scope.CWD。
+	// 2. PermissionBypass: 非自保护红线不出审批卡——截断/空写入路径、工作区内外 .env 与 CLI 凭据命令都直接放行；独立 in.CWD 绝不改写 Scope.CWD。
 	rFull := New(Config{DataDir: fx.dataDir})
 	var seenFull []agent.ApprovalRequest
 	approverFull := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seenFull = append(seenFull, req)
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
-	runWithAgentToolContext(t, fx.scope, agent.PermissionFull, false, approverFull, nil, func(ctx context.Context, tc *agent.ToolContext) {
+	runWithAgentToolContext(t, fx.scope, agent.PermissionBypass, false, approverFull, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		rFull.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
 		defer rFull.UnbindCall(tc.CallID)
 
@@ -639,9 +680,9 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 	var seenAuto []agent.ApprovalRequest
 	approverAuto := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seenAuto = append(seenAuto, req)
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
-	runWithAgentToolContext(t, fx.scope, agent.PermissionAuto, false, approverAuto, nil, func(ctx context.Context, tc *agent.ToolContext) {
+	runWithAgentToolContextAttendance(t, fx.scope, agent.PermissionAuto, approval.AttendanceUnattended, false, approverAuto, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		rAuto.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
 		defer rAuto.UnbindCall(tc.CallID)
 
@@ -676,14 +717,15 @@ func TestApprovalZeroTrustMCPVerifiedBypass(t *testing.T) {
 	var seen []agent.ApprovalRequest
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seen = append(seen, req)
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 
 	runWithAgentToolContext(t, fx.scope, agent.PermissionAsk, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "agy", caller.InstanceGen, tc)
 		defer r.UnbindCall(tc.CallID)
 
-		// 1. 合法零信任 MCP-over-ACP 非文件/非命令/非权限扩展工具调用 -> 直接 auto_allowed，不重复弹窗。
+		// 1. 合法零信任 MCP-over-ACP 非文件/非命令/非权限扩展工具调用（配对一次性已核验凭证）-> 直接 auto_allowed，不重复弹窗；同凭证重放必须被拒绝免审。
+		r.MintApprovalReceipt(tc.TurnID, tc.SessionID, tc.CallID, "plume_web_search", nil)
 		resOK, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op:            pluginapi.ApproveOpConfirm,
 			MCPVerified:   true,
@@ -693,6 +735,16 @@ func TestApprovalZeroTrustMCPVerifiedBypass(t *testing.T) {
 		})
 		if err != nil || resOK.Decision != pluginapi.ApproveDecisionAutoAllowed || len(seen) != 0 {
 			t.Fatalf("verified active MCP-over-ACP confirm should auto-allow: res=%+v seen=%d err=%v", resOK, len(seen), err)
+		}
+		resReplay, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
+			Op:            pluginapi.ApproveOpConfirm,
+			MCPVerified:   true,
+			MCPConnection: "conn-acp-1",
+			ToolName:      "plume_web_search",
+			Title:         "MCP 工具调用重放",
+		})
+		if err != nil || resReplay.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 1 {
+			t.Fatalf("replayed MCP-over-ACP receipt must NOT bypass approval: res=%+v seen=%d err=%v", resReplay, len(seen), err)
 		}
 
 		// 2. 所有高危/伪造/越类请求即使携带 MCPVerified=true 也绝不允许免审。

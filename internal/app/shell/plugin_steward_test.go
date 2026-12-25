@@ -394,8 +394,8 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 			t.Fatalf("ResolvePluginApprovalDecision(%q) on MustAskHuman got err=%v, want os.ErrPermission", dec, rErr)
 		}
 	}
-	if got, rErr := h.app.steward.ResolvePluginApprovalDecision(mustAskPA, "deny", nil); rErr != nil || got != agent.DecisionDeny {
-		t.Fatalf("ResolvePluginApprovalDecision(deny) on MustAskHuman got (%q, %v), want DecisionDeny", got, rErr)
+	if got, rErr := h.app.steward.ResolvePluginApprovalDecision(mustAskPA, "deny", nil); rErr != nil || got.Verdict != agent.VerdictDeny {
+		t.Fatalf("ResolvePluginApprovalDecision(deny) on MustAskHuman got (%+v, %v), want VerdictDeny", got, rErr)
 	}
 
 	normalPA := &state.PendingApproval{

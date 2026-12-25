@@ -6,7 +6,6 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
-	chattools "plume/internal/app/chat/tools"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
 	deskonboarding "plume/internal/app/desktop/onboarding"
@@ -22,7 +21,6 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -101,11 +99,11 @@ func (a *app) wireSettingsHosts() {
 				a.screenHost.SetShortcutsSuspended(true)
 			}
 		},
-		OpenSession:                 a.sessions.OpenSession,
-		OpenSessionDeleteConfirm:    func(sum session.Summary) { sidebarsess.OpenSessionDeleteConfirm(s, &a.sidebar.sessions, sum) },
-		RequestPermissionModeChange: func(mode agent.PermissionMode) { chattools.RequestPermissionModeChange(s, &a.chat.tools, mode) },
-		SetSessionArchived:          func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
-		SetSideChatDefaultModel:     a.collab.SetSideChatDefaultModel,
+		OpenSession:              a.sessions.OpenSession,
+		OpenSessionDeleteConfirm: func(sum session.Summary) { sidebarsess.OpenSessionDeleteConfirm(s, &a.sidebar.sessions, sum) },
+		SetDefaultPermission:     a.setDefaultPermission,
+		SetSessionArchived:       func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
+		SetSideChatDefaultModel:  a.collab.SetSideChatDefaultModel,
 		SetSplitViewEnabled: func(on bool) {
 			if a.stage != nil {
 				a.stage.SetEnabled(on)

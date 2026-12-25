@@ -194,14 +194,17 @@ func (a *app) wireWebHost() {
 		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
 		OpenSession:        a.sessions.OpenSession,
 		ResolveApproval: func(reqID string, approved, always bool) {
-			dec := agent.DecisionDeny
+			verdict := agent.VerdictDeny
 			if approved {
-				dec = agent.DecisionAllowOnce
+				verdict = agent.VerdictAllowOnce
 				if always {
-					dec = agent.DecisionAlwaysAllow
+					verdict = agent.VerdictAllowAlways
 				}
 			}
-			chattools.ResolveApprovalWithHost(s, &a.chat.tools, reqID, dec)
+			chattools.ResolveApprovalWithHost(s, &a.chat.tools, reqID, agent.ApprovalDecision{
+				Verdict: verdict,
+				Source:  agent.SourceHuman,
+			})
 		},
 	})
 	a.panels.frame.OpenBrowserOmnibox = a.web.OpenBrowserOmnibox

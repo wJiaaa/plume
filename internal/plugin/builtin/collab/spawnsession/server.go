@@ -79,7 +79,7 @@ type spawnService struct {
 	readyCh   chan struct{}
 
 	// 锁序：persistMu（串行化 KV 写盘）-> publishMu（串行化 revision 递增与 ui.publish）-> mu（短持保护内存状态表）。
-	// 严禁持任何锁调用同步宿主 capability RPC（Subsessions/PeerSessions/Sessions/Worktree/HostAction），防双向通道死锁。
+	// 严禁持任何锁调用同步宿主 capability RPC（Subsessions/Sessions/Worktree/HostAction），防双向通道死锁。
 	persistMu sync.Mutex
 	publishMu sync.Mutex
 	mu        sync.Mutex
@@ -107,6 +107,9 @@ type spawnService struct {
 	worktreeSupport    map[string]*bool
 	sessionElig        map[string]sessionEligibility
 	cmdChildTargets    map[string]string // dynamic Cmd+K command name -> childSessionID
+	forkOriginByChild  map[string]string // 纯分叉或未入 links 的关联子会话 -> 来源会话 ID
+	forkCoarseStatus   map[string]string // 纯分叉子会话最近粗粒度实时态（waiting/running/idle）
+	envPublished       map[string]bool   // 已发布过环境区的会话，供新发现分叉子会话反向刷新
 
 	mountedCards     map[string]mountedCard
 	mountedComposer  map[string]mountedComposerSurface
@@ -160,6 +163,9 @@ func newServerWithOptions(id pluginapi.Identity, opts ...serviceOption) (*plugin
 		worktreeSupport:    make(map[string]*bool),
 		sessionElig:        make(map[string]sessionEligibility),
 		cmdChildTargets:    make(map[string]string),
+		forkOriginByChild:  make(map[string]string),
+		forkCoarseStatus:   make(map[string]string),
+		envPublished:       make(map[string]bool),
 		mountedCards:       make(map[string]mountedCard),
 		mountedComposer:    make(map[string]mountedComposerSurface),
 		mountedEnv:         make(map[string]bool),

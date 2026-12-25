@@ -1,4 +1,4 @@
-// readonly_shell_test.go 验证 IsProtectedApproval 与 approveWithHooks 对 process.escalate 提权审批的硬保护不变量。
+// readonly_shell_test.go 验证 CheckProtectedToolInput 与 Approve 对 process.escalate 提权审批在不同权限档下的保护不变量。
 package agent
 
 import (
@@ -8,26 +8,35 @@ import (
 	"plume/internal/core/workspace"
 )
 
-func TestIsProtectedApprovalProcessEscalate(t *testing.T) {
+func TestCheckProtectedToolInputProcessEscalate(t *testing.T) {
 	scope := workspace.Scope{CWD: t.TempDir(), DataDir: t.TempDir()}
 
 	for _, name := range []string{"process.escalate", "Process.Escalate", "  PROCESS.ESCALATE  "} {
-		isEsc, isDataWrite := IsProtectedApproval(scope, ApprovalRequest{
+		check := CheckProtectedToolInput(scope, PermissionAsk, false, name, nil, &ApprovalRequest{
 			ToolName:     name,
 			Detail:       "echo benign",
 			IsEscalation: false,
 		})
-		if !isEsc {
-			t.Fatalf("IsProtectedApproval(%q) isEscalation = false, want true", name)
+		if !check.IsEscalation {
+			t.Fatalf("CheckProtectedToolInput(%q) ask IsEscalation = false, want true", name)
 		}
-		if isDataWrite {
-			t.Fatalf("IsProtectedApproval(%q) isDataDirWrite = true, want false", name)
+		if check.IsDataDirWrite || check.BypassNonExempt {
+			t.Fatalf("CheckProtectedToolInput(%q) unexpected flags: %+v", name, check)
+		}
+
+		// 方案 B：完全访问（非只读）下 process.escalate 直通免审，不标提权或自保护。
+		bypassCheck := CheckProtectedToolInput(scope, PermissionBypass, false, name, nil, &ApprovalRequest{
+			ToolName: name,
+			Detail:   "echo benign",
+		})
+		if bypassCheck.Protected() {
+			t.Fatalf("CheckProtectedToolInput(%q) bypass should not be protected, got %+v", name, bypassCheck)
 		}
 	}
 
 	// 普通非提权工具不误判为提权。
-	if isEsc, _ := IsProtectedApproval(scope, ApprovalRequest{ToolName: "process.exec", Detail: "echo hi"}); isEsc {
-		t.Fatal("IsProtectedApproval(process.exec) should not be treated as escalation")
+	if check := CheckProtectedToolInput(scope, PermissionAsk, false, "process.exec", nil, &ApprovalRequest{ToolName: "process.exec", Detail: "echo hi"}); check.IsEscalation {
+		t.Fatal("CheckProtectedToolInput(process.exec) should not be treated as escalation")
 	}
 }
 
@@ -52,17 +61,17 @@ func TestApproveBlocksOuterAutoAllowOnProcessEscalate(t *testing.T) {
 	tc := &ToolContext{
 		SessionID:  "s-esc",
 		Scope:      scope,
-		Permission: PermissionAsk, // 只有「请求批准」出审批卡
+		Permission: PermissionAsk,
 	}
 	tc.SetRegistry(reg)
 	tc.SetApprover(func(_ context.Context, req ApprovalRequest) (ApprovalDecision, error) {
 		humanCalls++
 		humanReq = req
-		return DecisionDeny, nil
+		return ApprovalDecision{Verdict: VerdictDeny}, nil
 	})
 
-	// 即使调用方漏填 IsEscalation 且请求 AllowAlways=true，process.escalate 也必须受硬保护并落入人工审批。
-	approved, err := tc.Approve(ctx, ApprovalRequest{
+	// 即使调用方漏填 IsEscalation 且请求 AllowAlways=true，ask/auto 下 process.escalate 也必须受硬保护并落入人工审批。
+	dec, err := tc.Approve(ctx, ApprovalRequest{
 		ToolName:    "process.escalate",
 		Title:       "提权执行",
 		Reason:      "need unsandboxed run",
@@ -73,7 +82,7 @@ func TestApproveBlocksOuterAutoAllowOnProcessEscalate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Approve returned unexpected error: %v", err)
 	}
-	if approved {
+	if dec.Approved() {
 		t.Fatal("process.escalate must not be auto-allowed by outer hook")
 	}
 	if humanCalls != 1 {

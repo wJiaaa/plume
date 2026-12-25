@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 )
 
 func TestExecutionScopeApprovePlanPreservesOtherReadOnlyFlags(t *testing.T) {
@@ -261,5 +262,87 @@ func TestResolveControlStateDoesNotMisclassifyReadOnlySubagentAsSidechat(t *test
 	}
 	if stSide.Control.Kind != ControlSidechat || stSide.Control.IsTopLevel {
 		t.Fatalf("plume.side-chat child must resolve as ControlSidechat, got control=%+v", stSide.Control)
+	}
+}
+
+func TestContextResolverUnattendedInteractionsAndPermissionCap(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	top, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawnedInherit, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID:       top.ID,
+		Owner:          "plume.sub-agents",
+		PermissionMode: "inherit",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawnedAsk, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID:       top.ID,
+		Owner:          "plume.sub-agents",
+		PermissionMode: "ask",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	k := NewKernel(store, NewRegistry())
+	resolver := k.ContextResolver()
+
+	// 1. AttendanceUnattended 与 PurposeBackgroundTask 单点关闭 AllowAskUser 等所有人类交互。
+	for name, in := range map[string]ResolveInput{
+		"unattended_attendance": {
+			SessionID: top.ID,
+			Purpose:   PurposeConversation,
+			Request:   TurnRequest{SessionID: top.ID, Permission: PermissionBypass, Attendance: approval.AttendanceUnattended},
+		},
+		"background_purpose": {
+			SessionID: top.ID,
+			Purpose:   PurposeBackgroundTask,
+			Request:   TurnRequest{SessionID: top.ID, Permission: PermissionBypass, Attendance: approval.AttendanceInteractive},
+		},
+	} {
+		st, rErr := resolver.Resolve(ctx, in)
+		if rErr != nil {
+			t.Fatalf("%s: Resolve failed: %v", name, rErr)
+		}
+		if st.Control.Interactions.AllowAskUser || st.Control.AllowChoices || st.Control.AllowFollowup {
+			t.Fatalf("%s must disable interactive tools/cards, got %+v", name, st.Control.Interactions)
+		}
+		if st.Scope.Permission != PermissionBypass {
+			t.Fatalf("%s must preserve PermissionBypass, got %q", name, st.Scope.Permission)
+		}
+	}
+
+	// 2. SpawnCap="inherit" 保留 bypass，SpawnCap="ask" 收紧为 ask，RoleCeiling="auto" 收紧为 auto。
+	stInherit, err := resolver.Resolve(ctx, ResolveInput{
+		SessionID: spawnedInherit.ID,
+		Request:   TurnRequest{SessionID: spawnedInherit.ID, Permission: PermissionBypass},
+	})
+	if err != nil || stInherit.Scope.Permission != PermissionBypass {
+		t.Fatalf("inherit spawn cap must preserve bypass: err=%v perm=%q", err, stInherit.Scope.Permission)
+	}
+	stAsk, err := resolver.Resolve(ctx, ResolveInput{
+		SessionID: spawnedAsk.ID,
+		Request:   TurnRequest{SessionID: spawnedAsk.ID, Permission: PermissionBypass},
+	})
+	if err != nil || stAsk.Scope.Permission != PermissionAsk {
+		t.Fatalf("ask spawn cap must clamp bypass to ask: err=%v perm=%q", err, stAsk.Scope.Permission)
+	}
+	stRole, err := resolver.Resolve(ctx, ResolveInput{
+		SessionID: top.ID,
+		Role:      &RoleBinding{ID: "review", PermissionCeiling: PermissionAuto},
+		Request:   TurnRequest{SessionID: top.ID, Permission: PermissionBypass},
+	})
+	if err != nil || stRole.Scope.Permission != PermissionAuto {
+		t.Fatalf("role ceiling auto must clamp bypass to auto: err=%v perm=%q", err, stRole.Scope.Permission)
 	}
 }

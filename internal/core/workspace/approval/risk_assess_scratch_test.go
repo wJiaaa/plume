@@ -1,4 +1,4 @@
-// risk_assess_scratch_test.go 回归验证 UI-13：完全访问下脚本/heredoc 写当前会话 scratch 路径精准豁免，非 scratch DataDir 与路径穿越仍强拦。
+// risk_assess_scratch_test.go 验证完全访问下脚本/heredoc 写当前会话 scratch 路径精准豁免，非 scratch DataDir 与路径穿越仍强拦。
 package approval
 
 import (
@@ -8,7 +8,7 @@ import (
 	"plume/internal/core/workspace"
 )
 
-func TestAssessCommandFullAccessAllowsPythonHeredocScratchWriteAndBlocksDataDir(t *testing.T) {
+func TestAssessCommandBypassAllowsPythonHeredocScratchWriteAndBlocksDataDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	dataDir := filepath.Join(home, ".plume-mygo")
@@ -29,13 +29,13 @@ func TestAssessCommandFullAccessAllowsPythonHeredocScratchWriteAndBlocksDataDir(
 		"python3 -c 'import pathlib; pathlib.Path(\"$HOME/.plume-mygo/scratch/sess-current/paper/ch04.md\").write_text(\"ok\")'",
 	}
 	for i, cmd := range allowedCmds {
-		r := AssessCommand(cmd, scope, PermissionFull)
+		r := AssessCommand(cmd, scope, PermissionBypass)
 		if r.Risky {
 			t.Errorf("正例 #%d 完全访问下写当前会话 scratch 路径被误拦：reason=%q cmd=%s", i, r.Reason, cmd)
 		}
 	}
 
-	// 反例：路径穿越、跨会话 scratch、直接改写 DataDir、或同语句夹带合法 scratch + 非法 DataDir，必须强拦！
+	// 反例：路径穿越、跨会话 scratch、直接改写 DataDir、或同语句夹带合法 scratch + 非法 DataDir，必须命中 BypassNonExempt！
 	blockedCmds := []struct {
 		name string
 		cmd  string
@@ -66,9 +66,9 @@ func TestAssessCommandFullAccessAllowsPythonHeredocScratchWriteAndBlocksDataDir(
 		},
 	}
 	for _, tc := range blockedCmds {
-		r := AssessCommand(tc.cmd, scope, PermissionFull)
-		if !r.Risky || !r.MustAskHuman {
-			t.Errorf("反例 [%s] 必须强拦审批（Risky=true, MustAskHuman=true），实际 %+v", tc.name, r)
+		r := AssessCommand(tc.cmd, scope, PermissionBypass)
+		if !r.Risky || !r.MustAskHuman || !r.BypassNonExempt {
+			t.Errorf("反例 [%s] 必须命中自保护红线（Risky+MustAskHuman+BypassNonExempt），实际 %+v", tc.name, r)
 		}
 	}
 }

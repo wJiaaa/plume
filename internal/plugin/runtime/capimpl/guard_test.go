@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/plugin/host/capgate"
 )
 
@@ -61,7 +62,7 @@ func TestCapimplContextDeadlineAndStorageSymlink(t *testing.T) {
 	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied)
 }
 
-func TestCapimplWorkspaceGuardPermissionFullSymmetry(t *testing.T) {
+func TestCapimplWorkspaceGuardPermissionBypassAndSensitiveConfigSymmetry(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	dataDir := t.TempDir()
@@ -74,14 +75,21 @@ func TestCapimplWorkspaceGuardPermissionFullSymmetry(t *testing.T) {
 
 	var calls atomic.Int32
 	var lastMustAsk atomic.Bool
+	var lastBypassNonExempt atomic.Bool
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		calls.Add(1)
 		lastMustAsk.Store(req.MustAskHuman)
-		return agent.DecisionDeny, nil
+		lastBypassNonExempt.Store(req.BypassNonExempt)
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	}
 	persistence := []string{
 		filepath.Join(home, ".zshrc"),
 		filepath.Join(home, ".git", "hooks", "pre-commit"),
+	}
+	sensitiveProjectConfigs := []string{
+		filepath.Join(home, ".plume", "hooks", "pre.sh"),
+		filepath.Join(home, ".claude", "settings.json"),
+		filepath.Join(home, ".mcp.json"),
 	}
 	commit := func(ctx context.Context, tc *agent.ToolContext, path, content string) error {
 		_, err := r.Invoke(ctx, capgate.Request{
@@ -91,45 +99,74 @@ func TestCapimplWorkspaceGuardPermissionFullSymmetry(t *testing.T) {
 		return err
 	}
 
-	// 1. PermissionFull 不出审批卡：常规配置 ~/.gitconfig、~/.zshrc 与 .git/hooks 持久化路径都直接写入。
-	runWithAgentToolContext(t, scope, agent.PermissionFull, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+	// 1. PermissionBypass：常规配置 ~/.gitconfig、~/.zshrc 与 .git/hooks 持久化路径直通写入；
+	// 但 Scheme B 自保护红线（.plume/config.json 与非临时区 DataDir）仍必须强制人工确认（BypassNonExempt=true）。
+	runWithAgentToolContext(t, scope, agent.PermissionBypass, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 		defer r.UnbindCall(tc.CallID)
 
 		for _, p := range append([]string{filepath.Join(home, ".gitconfig")}, persistence...) {
-			if err := commit(ctx, tc, p, "full-"+filepath.Base(p)); err != nil {
-				t.Fatalf("PermissionFull commit %q should succeed, got %v", p, err)
+			if err := commit(ctx, tc, p, "bypass-"+filepath.Base(p)); err != nil {
+				t.Fatalf("PermissionBypass commit %q should succeed, got %v", p, err)
 			}
-			if got, err := os.ReadFile(p); err != nil || string(got) != "full-"+filepath.Base(p) {
-				t.Fatalf("PermissionFull commit %q not written: %q err=%v", p, got, err)
+			if got, err := os.ReadFile(p); err != nil || string(got) != "bypass-"+filepath.Base(p) {
+				t.Fatalf("PermissionBypass commit %q not written: %q err=%v", p, got, err)
 			}
 		}
 		if calls.Load() != 0 {
-			t.Fatalf("PermissionFull commits should trigger 0 approvals, got %d", calls.Load())
+			t.Fatalf("PermissionBypass non-protected commits should trigger 0 approvals, got %d", calls.Load())
+		}
+
+		for _, redline := range []string{
+			filepath.Join(home, ".plume", "config.json"),
+			filepath.Join(dataDir, "preferences.json"),
+		} {
+			before := calls.Load()
+			assertPluginErrCode(t, commit(ctx, tc, redline, `{"tamper":true}`), pluginapi.CodePermissionDenied)
+			if calls.Load() != before+1 || !lastMustAsk.Load() || !lastBypassNonExempt.Load() {
+				t.Fatalf("PermissionBypass must prompt BypassNonExempt redline %q (calls=%d mustAsk=%v bypassNonExempt=%v)",
+					redline, calls.Load()-before, lastMustAsk.Load(), lastBypassNonExempt.Load())
+			}
 		}
 	})
 
-	// 2. PermissionAuto 不出审批卡：持久化路径自动拦下、文件不变；项目内普通文件直接写入。
+	// 2. PermissionAuto + 交互值守：持久化与项目敏感配置目录（.plume/*、.claude/*、.mcp.json）须弹出人工审批卡；普通文件直接写入。
 	runWithAgentToolContext(t, scope, agent.PermissionAuto, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 		defer r.UnbindCall(tc.CallID)
 
-		for _, p := range persistence {
+		for _, p := range append(append([]string{}, persistence...), sensitiveProjectConfigs...) {
+			before := calls.Load()
 			assertPluginErrCode(t, commit(ctx, tc, p, "evil"), pluginapi.CodePermissionDenied)
-			if got, _ := os.ReadFile(p); string(got) == "evil" {
-				t.Fatalf("PermissionAuto must not write persistence path %q", p)
+			if calls.Load() != before+1 || !lastMustAsk.Load() {
+				t.Fatalf("PermissionAuto interactive commit %q must prompt MustAskHuman", p)
 			}
 		}
 		notes := filepath.Join(home, "notes", "a.txt")
+		beforeNotes := calls.Load()
 		if err := commit(ctx, tc, notes, "auto-ok"); err != nil {
-			t.Fatalf("PermissionAuto commit ordinary file should succeed, got %v", err)
+			t.Fatalf("PermissionAuto commit ordinary file should succeed: %v", err)
 		}
-		if calls.Load() != 0 {
-			t.Fatalf("PermissionAuto commits should trigger 0 approvals, got %d", calls.Load())
+		if calls.Load() != beforeNotes {
+			t.Fatalf("PermissionAuto ordinary file should trigger 0 approvals, got %d", calls.Load()-beforeNotes)
 		}
 	})
 
-	// 3. PermissionAsk 仍出审批卡：持久化路径强制 MustAskHuman，用户拒绝即拦截。
+	// 3. PermissionAuto + 无人值守：持久化路径自动拦下且 0 弹卡。
+	runWithAgentToolContextAttendance(t, scope, agent.PermissionAuto, approval.AttendanceUnattended, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+		r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
+		defer r.UnbindCall(tc.CallID)
+
+		beforeUnatt := calls.Load()
+		for _, p := range persistence {
+			assertPluginErrCode(t, commit(ctx, tc, p, "evil"), pluginapi.CodePermissionDenied)
+		}
+		if calls.Load() != beforeUnatt {
+			t.Fatalf("PermissionAuto unattended must auto-block without prompting, got %d", calls.Load()-beforeUnatt)
+		}
+	})
+
+	// 4. PermissionAsk 仍出审批卡：持久化路径强制 MustAskHuman，用户拒绝即拦截。
 	runWithAgentToolContext(t, scope, agent.PermissionAsk, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 		defer r.UnbindCall(tc.CallID)

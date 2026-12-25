@@ -48,36 +48,66 @@ func (todoWriteTool) Execute(_ context.Context, tc *agent.ToolContext, raw json.
 	return agent.ToolOutput{Content: content, Summary: summary, Details: det}
 }
 
-// askUserTool 向用户发出单选/多选问题卡片（默认 5 分钟非审批通道，超时按推荐项继续，绕过权限模式与 alwaysAllow）。
+// askUserTool 向用户发出结构化问题卡片（1..4 题，支持 choice/text/number 三题型，绕过权限模式与授权列表）。
 type askUserTool struct{}
 
-// Definition 返回 ask_user 工具的 JSON Schema 定义。
+// Definition 返回 ask_user 工具的纯单轨 JSON Schema 定义（1..4 题、三题型与可选 HTTPS 动作链接）。
 func (askUserTool) Definition() llm.ToolDefinition {
+	optionSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"label":       map[string]any{"type": "string"},
+			"description": map[string]any{"type": "string"},
+			"recommended": map[string]any{"type": "boolean"},
+			"preview":     map[string]any{"type": "string", "description": "Optional Markdown preview snippet (<= 8 KiB) shown when this option is focused."},
+		},
+		"required": []string{"label"},
+	}
+	questionItemSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"id":                 map[string]any{"type": "string"},
+			"header":             map[string]any{"type": "string", "description": "Short tab label (<= 16 runes) for multi-question stepper."},
+			"question":           map[string]any{"type": "string"},
+			"kind":               map[string]any{"type": "string", "enum": []string{string(workflow.AskKindChoice), string(workflow.AskKindText), string(workflow.AskKindNumber)}},
+			"placeholder":        map[string]any{"type": "string"},
+			"options":            map[string]any{"type": "array", "items": optionSchema},
+			"selectionMode":      map[string]any{"type": "string", "enum": []string{"single", "multi"}},
+			"allowCustomInput":   map[string]any{"type": "boolean"},
+			"allowSkip":          map[string]any{"type": "boolean"},
+			"defaultOptionIndex": map[string]any{"type": "integer"},
+			"min":                map[string]any{"type": "number"},
+			"max":                map[string]any{"type": "number"},
+			"step":               map[string]any{"type": "number"},
+			"unit":               map[string]any{"type": "string"},
+		},
+		"required": []string{"question"},
+	}
+	actionSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"url":   map[string]any{"type": "string", "description": "Credential-free https:// link for the user to inspect or sign in."},
+			"label": map[string]any{"type": "string"},
+		},
+		"required": []string{"url"},
+	}
 	return llm.ToolDefinition{
-		Name:        "ask_user",
-		Description: "Ask the user a structured single-select or multi-select clarification question and wait for their answer (default 5-minute timeout; if unanswered, automatically proceeds with the default/recommended option, so mark the best safe choice with recommended=true).",
+		Name: "ask_user",
+		Description: "Ask the user 1 to 4 structured clarification questions (kind: choice, text, or number) and wait for their answers. " +
+			"For choice questions, provide 2..8 concrete options and mark the safest default with recommended=true; text and number questions must omit options. " +
+			"Group related questions into a single `questions` array so the user can step through and review all answers before submitting.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"question": map[string]any{"type": "string"},
-				"options": map[string]any{
-					"type": "array",
-					"items": map[string]any{
-						"type": "object",
-						"properties": map[string]any{
-							"label":       map[string]any{"type": "string"},
-							"description": map[string]any{"type": "string"},
-							"recommended": map[string]any{"type": "boolean"},
-						},
-						"required": []string{"label"},
-					},
+				"questions": map[string]any{
+					"type":     "array",
+					"minItems": 1,
+					"maxItems": workflow.MaxAskUserQuestions,
+					"items":    questionItemSchema,
 				},
-				"selectionMode":      map[string]any{"type": "string", "enum": []string{"single", "multi"}},
-				"allowCustomInput":   map[string]any{"type": "boolean"},
-				"allowSkip":          map[string]any{"type": "boolean"},
-				"defaultOptionIndex": map[string]any{"type": "integer"},
+				"action": actionSchema,
 			},
-			"required": []string{"question", "options"},
+			"required": []string{"questions"},
 		},
 	}
 }
@@ -90,7 +120,7 @@ func (askUserTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: "ask_user", Kind: prompt.ToolKindWatch, Builtin: true}
 }
 
-// Execute 向前端弹出问答表单并阻塞等待用户作答或取消。
+// Execute 向前端弹出问答表单并阻塞等待用户作答、对话直回或超时推进。
 func (askUserTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.RawMessage) agent.ToolOutput {
 	var in workflow.AskUserInput
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -103,7 +133,7 @@ func (askUserTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.
 	payload, _ := json.Marshal(norm)
 	resp, err := tc.AskHuman(ctx, workflow.HumanRequest{
 		Kind:    workflow.HumanKindQuestion,
-		Title:   norm.Question,
+		Title:   norm.Questions[0].Question,
 		Payload: payload,
 	})
 	if err != nil {
@@ -116,32 +146,24 @@ func (askUserTool) Execute(ctx context.Context, tc *agent.ToolContext, raw json.
 	if len(resp.Payload) > 0 {
 		_ = json.Unmarshal(resp.Payload, &reply)
 	}
-	if resp.Declined {
-		reply.Declined = true
-	}
-	if resp.Expired {
-		reply.Expired = true
+	if reply.Outcome == "" {
+		switch {
+		case resp.Expired:
+			reply.Outcome = workflow.AskOutcomeExpired
+		case resp.Declined:
+			reply.Outcome = workflow.AskOutcomeDismissed
+		default:
+			reply.Outcome = workflow.AskOutcomeAnswered
+		}
 	}
 	summary, text, status, cerr := workflow.CheckAskReply(norm, reply)
 	if cerr != nil {
 		return agent.ToolOutput{Content: cerr.Error(), IsError: true, Summary: "回答校验失败"}
 	}
-	detMap := map[string]any{
-		"question": norm.Question,
-		"reply":    reply,
-		"status":   status,
-	}
-	if reply.Expired {
-		if def, ok := workflow.ResolveAskUserDefaultOption(norm); ok {
-			detMap["defaultOption"] = def.Label
-		}
-	}
-	det, _ := json.Marshal(detMap)
 	return agent.ToolOutput{
 		Content: text,
 		Status:  status,
 		Summary: summary,
-		Details: det,
 	}
 }
 

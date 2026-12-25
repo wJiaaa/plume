@@ -7,7 +7,6 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
@@ -19,7 +18,6 @@ type TurnContextResult struct {
 	Sections          []prompt.Section
 	ExposeSkillTool   bool
 	ExposeLearnTool   bool
-	ExposedMCP        mcp.ExposedToolSet
 	MemoryFiles       []memory.MemoryFileRef
 	PromptedMemoryIDs []string
 }
@@ -56,7 +54,8 @@ func BuildTurnContext(bundle *Bundle, sessionID, cwd string) TurnContextResult {
 	})
 }
 
-// BuildTurnContextForPrompt 结合会话隔离态与角色记忆边界以纯只读方式构造本轮 S3 动态上下文。
+// BuildTurnContextForPrompt 结合会话隔离态与角色记忆边界以纯只读方式构造本轮 S3 动态上下文（技能与记忆）。
+// 延迟工具目录由默认 Harness 经 agent.PlanToolPool 统一单轨生成，不再在此处重复拼接 MCP 目录。
 func BuildTurnContextForPrompt(bundle *Bundle, pctx agent.PromptHookContext) TurnContextResult {
 	res := TurnContextResult{}
 	if bundle == nil {
@@ -113,19 +112,6 @@ func BuildTurnContextForPrompt(bundle *Bundle, pctx agent.PromptHookContext) Tur
 				Text:           idxRes.Text,
 				Files:          secFiles,
 				MemoryEntryIDs: append([]string(nil), idxRes.EntryIDs...),
-			})
-		}
-	}
-
-	// 3. MCP 按需目录提示词。
-	if bundle.MCP != nil {
-		exposed := bundle.MCP.ResolveExposedTools(sid)
-		res.ExposedMCP = exposed
-		if exposed.Deferred && strings.TrimSpace(exposed.SystemSection) != "" {
-			res.Sections = append(res.Sections, prompt.Section{
-				ID:       "mcp_deferred",
-				Category: "mcp",
-				Text:     exposed.SystemSection,
 			})
 		}
 	}

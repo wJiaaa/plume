@@ -83,20 +83,16 @@ func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, comm
 	}
 }
 
-// authorizeCommandOnce 按 tc 此刻的档位判一次；第三个返回值为 true 表示审批卡挂着时用户切了档，要按新档位再判。
+// authorizeCommandOnce 按 tc 此刻的档位判一次；第三个返回值为 true 表示审批卡挂着时用户切了档或命中新授权，要按最新状态再判。
 func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, command, desc string, escalate bool, reason string) (sandbox.Policy, *agent.ToolOutput, bool) {
 	label := CommandLabel(desc, command)
-	dec := approval.EvaluateBash(tc.Scope, command, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly, escalate, reason)
+	dec := approval.EvaluateBash(tc.Scope, command, tc.Permission, tc.EffectiveReadOnly, escalate, reason)
 	if dec.Denied {
-		summary := locales.ToolSummaryDeniedRun(label)
-		if dec.Blocked {
-			summary = approval.BlockedSummary(dec.Reason)
-		}
 		out := agent.ToolOutput{
 			Content: dec.DenyMessage,
 			IsError: true,
 			Status:  "denied",
-			Summary: summary,
+			Summary: locales.ToolSummaryDeniedRun(label),
 		}
 		return sandbox.Policy{}, &out, false
 	}
@@ -115,32 +111,25 @@ func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, 
 	if escalate {
 		askTitle = locales.ToolAskBashEscalateTitle()
 	}
-	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-		ToolName:     toolName,
-		Title:        askTitle,
-		Summary:      label,
-		Reason:       dec.Reason,
-		Detail:       command,
-		Subject:      dec.Subject,
-		Plugin:       dec.Plugin,
-		AllowAlways:  dec.AllowAlways,
-		MustAskHuman: dec.MustAskHuman,
-		Rejudge:      true,
+	res, err := tc.Approve(ctx, agent.ApprovalRequest{
+		ToolName:        toolName,
+		Title:           askTitle,
+		Summary:         label,
+		Reason:          dec.Reason,
+		Detail:          command,
+		Subject:         dec.Subject,
+		Plugin:          dec.Plugin,
+		AllowAlways:     dec.MaxGrant == approval.GrantAlways,
+		IsEscalation:    dec.IsEscalation,
+		MustAskHuman:    dec.MustAskHuman,
+		BypassNonExempt: dec.BypassNonExempt,
+		Rejudge:         true,
 	})
 	if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
 		return sandbox.Policy{}, nil, true
 	}
-	if err != nil || !ok {
-		status := "denied"
-		if ctx.Err() != nil {
-			status = "stopped"
-		}
-		out := agent.ToolOutput{
-			Content: "用户拒绝了执行命令：" + command,
-			IsError: true,
-			Status:  status,
-			Summary: locales.ToolSummaryDeniedRun(label),
-		}
+	if err != nil || !res.Approved() {
+		out := agent.BuildDeniedToolOutput(ctx, res, dec.Reason, "用户拒绝了执行命令："+command, locales.ToolSummaryDeniedRun(label))
 		return sandbox.Policy{}, &out, false
 	}
 	return policy, nil, false

@@ -74,49 +74,86 @@ func WrapProviderHTTPClient(base *http.Client, timeout time.Duration) *http.Clie
 // errStreamIdleTimeout 为内部哨兵，用于标识底层字节流在 idleTimeout 内无任何新字节到达。
 var errStreamIdleTimeout = errors.New("stream idle timeout")
 
+// IsStreamIdleTimeout 判断 err 是否由 ReadEventsWithTimeout/ReadEventsWithIdleControl 的字节空闲看门狗触发。
+func IsStreamIdleTimeout(err error) bool {
+	var f Failure
+	return errors.As(err, &f) && f.Kind == FailureNetwork && f.Detail == errStreamIdleTimeout.Error()
+}
+
 type idleTimeoutReader struct {
 	body         io.ReadCloser
-	idleTimeout  time.Duration
+	idleTimeout  atomic.Int64 // 当前字节空闲超时上限（纳秒），允许流式回调动态收紧（如 finish_reason 后宽限期）。
 	start        time.Time
 	lastActivity atomic.Int64 // 相对 start 的单调时钟偏移纳秒数，免疫 NTP 墙钟跳变。
 	eofReached   atomic.Bool
 	timedOut     atomic.Bool
 	closeOnce    sync.Once
 	stopCh       chan struct{}
+	wakeCh       chan struct{}
 	doneCh       chan struct{}
 }
 
 func newIdleTimeoutReader(body io.ReadCloser, idleTimeout time.Duration) *idleTimeoutReader {
 	r := &idleTimeoutReader{
-		body:        body,
-		idleTimeout: idleTimeout,
-		start:       time.Now(),
-		stopCh:      make(chan struct{}),
-		doneCh:      make(chan struct{}),
+		body:   body,
+		start:  time.Now(),
+		stopCh: make(chan struct{}),
+		wakeCh: make(chan struct{}, 1),
+		doneCh: make(chan struct{}),
 	}
+	r.idleTimeout.Store(int64(idleTimeout))
 	go r.watch()
 	return r
 }
 
+func (r *idleTimeoutReader) setIdleTimeout(d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	r.lastActivity.Store(int64(time.Since(r.start)))
+	r.idleTimeout.Store(int64(d))
+	select {
+	case r.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
 func (r *idleTimeoutReader) watch() {
 	defer close(r.doneCh)
-	timer := time.NewTimer(r.idleTimeout)
+	timer := time.NewTimer(time.Duration(r.idleTimeout.Load()))
 	defer timer.Stop()
+	checkOrReset := func(needDrain bool) bool {
+		if r.eofReached.Load() {
+			return false
+		}
+		limit := time.Duration(r.idleTimeout.Load())
+		elapsed := time.Since(r.start) - time.Duration(r.lastActivity.Load())
+		if elapsed >= limit {
+			r.timedOut.Store(true)
+			r.closeBodyOnce()
+			return false
+		}
+		if needDrain && !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(limit - elapsed)
+		return true
+	}
 	for {
 		select {
 		case <-r.stopCh:
 			return
+		case <-r.wakeCh:
+			if !checkOrReset(true) {
+				return
+			}
 		case <-timer.C:
-			if r.eofReached.Load() {
+			if !checkOrReset(false) {
 				return
 			}
-			elapsed := time.Since(r.start) - time.Duration(r.lastActivity.Load())
-			if elapsed >= r.idleTimeout {
-				r.timedOut.Store(true)
-				r.closeBodyOnce()
-				return
-			}
-			timer.Reset(r.idleTimeout - elapsed)
 		}
 	}
 }
@@ -164,6 +201,18 @@ var (
 
 // ReadEventsWithTimeout 按字节级空闲超时流式读取 SSE 事件并逐条回调 handle。
 func ReadEventsWithTimeout(ctx context.Context, body io.ReadCloser, idleTimeout time.Duration, handle func(event string, data []byte) error) error {
+	return ReadEventsWithIdleControl(ctx, body, idleTimeout, func(event string, data []byte, _ func(time.Duration)) error {
+		return handle(event, data)
+	})
+}
+
+// ReadEventsWithIdleControl 按字节级空闲超时读取 SSE 事件，允许回调通过 setIdleTimeout 动态收紧剩余等待宽限期。
+func ReadEventsWithIdleControl(
+	ctx context.Context,
+	body io.ReadCloser,
+	idleTimeout time.Duration,
+	handle func(event string, data []byte, setIdleTimeout func(time.Duration)) error,
+) error {
 	if idleTimeout <= 0 {
 		idleTimeout = DefaultStreamIdleTimeout
 	}
@@ -183,7 +232,7 @@ func ReadEventsWithTimeout(ctx context.Context, body io.ReadCloser, idleTimeout 
 		if data.Len() == 0 {
 			return nil
 		}
-		return handle(event, data.Bytes())
+		return handle(event, data.Bytes(), reader.setIdleTimeout)
 	}
 	for scanner.Scan() {
 		line := scanner.Bytes()

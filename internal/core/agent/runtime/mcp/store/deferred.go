@@ -11,7 +11,7 @@ import (
 	"plume/internal/infra/storage/atomicfile"
 )
 
-// DeferredSessions 维护单向进入 MCP 按需搜索（mcp_search + mcp_call）模式的会话集合。
+// DeferredSessions 维护单向进入按需搜索（tool_search + tool_call）模式的会话集合。
 type DeferredSessions struct {
 	file  string
 	mu    sync.Mutex

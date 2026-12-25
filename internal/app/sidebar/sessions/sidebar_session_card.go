@@ -374,7 +374,7 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 	blockedMemo := ui.NewMemo(func() bool {
 		_ = ovSig.AnyPanePopoverOpen.Get()
 		_ = ovSig.CmdKOpen.Get()
-		_ = ovSig.FullAccessConfirm.Get()
+		_ = ovSig.BypassConfirm.Get()
 		_ = ovSig.RevertConfirm.Get()
 		_ = ovSig.RetryConfirm.Get()
 		_ = ovSig.StorageConfirmOpen.Get()

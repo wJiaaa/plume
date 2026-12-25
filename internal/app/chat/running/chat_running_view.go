@@ -171,8 +171,8 @@ func (a *view) buildRunningIndicatorReactive(
 		factKey, factText := "idle", ""
 		if !retrying && toolsBusy {
 			factText = chattools.DescribeRunningCallsFor(msgs, activeCalls, a.app.SessionCWD(sid))
-			if len(activeCalls) == 1 && activeCalls[0].Id != "" {
-				factKey = activeCalls[0].Id
+			if len(activeCalls) == 1 && activeCalls[0].StableKey() != "" {
+				factKey = activeCalls[0].StableKey()
 			} else if len(activeCalls) > 1 {
 				factKey = "parallel"
 			} else {
@@ -252,7 +252,6 @@ func (a *view) buildRunningIndicatorReactive(
 	})
 	ui.OnCleanup(clearTimer)
 
-	inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	type modeKey struct {
 		mode    uint8
 		turnKey int
@@ -270,19 +269,36 @@ func (a *view) buildRunningIndicatorReactive(
 			if handoff != nil {
 				handoff.ClearTurn(mk.turnKey)
 			}
-			initSn := ui.Untrack(snapMemo.Get)
-			idleHovered := ui.NewSignal(false)
 			ui.Row().Key(paneScopedKey(cp, "run-waiting-approval")).Style(
-				s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Gap(runningBrandPhraseGap), s.Align(s.Center),
+				s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Gap(8), s.Align(s.Center),
 			).Children(func() {
-				renderRunningLeadIcon(
-					cp, mk.turnKey,
-					func() string { return snapMemo.Get().waitStyle },
-					func() string { return "breathing" },
-					initSn.modelID, initSn.modelName,
-					false, idleHovered, pal, ui.Untrack(readRed),
-				)
-				ui.Text(func() string { return snapMemo.Get().waitText }).Style(s.FontSize(13), s.TextColor(inkMutedCol), s.SingleLine(true))
+				// 暖琥珀色同心环点 + 轻量胶囊，紧邻下方消息流内联请求卡形成统一视觉起笔。
+				ui.Box().Style(
+					s.Width(15), s.Height(15), s.Radius(99), s.BorderWidth(1.5),
+					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.BorderColor(cur.Warning)
+					}),
+				).Children(func() {
+					ui.Box().Style(
+						s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
+						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+					)
+				})
+				ui.Box().Style(
+					s.Padding(2, 10), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RPill),
+							s.Background(cur.Warning.Alpha(theme.Lerp(0.12, 0.16, cur.DarkMix))),
+						)
+					}),
+				).Children(func() {
+					ui.Text(func() string { return snapMemo.Get().waitText }).Style(
+						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+					)
+				})
 			})
 		case 1:
 			if handoff != nil {

@@ -14,71 +14,23 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
-
-const (
-	// FollowReleaseMs 转发自 display.FollowReleaseMs，保持包内既有常量名。
-	FollowReleaseMs = display.FollowReleaseMs
-	followTail      = time.Second
-)
-
-// followAnimStiffness 将跟底弹簧参数换算为等效刚度，避免首次从 Duration 切入较低 Stiffness 时误清 glideFor 触发跳追。
-func followAnimStiffness(an ui.Animation) float64 {
-	if an.Spring.Stiffness > 0 {
-		return an.Spring.Stiffness
-	}
-	dur := an.Spring.Duration
-	if dur <= 0 {
-		dur = an.Duration
-	}
-	if dur <= 0 {
-		return 0
-	}
-	w := 2 * math.Pi / dur.Seconds()
-	return w * w
-}
-
-// shouldEscalateFollowAnim 判断活跃滑行期是否需要升级跟底弹簧：
-// 因为 MyGo ListElement.FollowAnimation 会清零 glideFor 触发单帧跳追，
-// 所以活跃滑行期仅在等效刚度显著提档（>1.8x）时放行，避免初始 Duration 切入刚度模式或速率小幅波动反复重置滑行。
-func shouldEscalateFollowAnim(prev *ui.Animation, next ui.Animation) bool {
-	if prev == nil {
-		return true
-	}
-	if next.Spring.Stiffness <= 0 {
-		return false
-	}
-	prevK := followAnimStiffness(*prev)
-	if prevK <= 0 {
-		return true
-	}
-	return next.Spring.Stiffness > prevK*1.8
-}
-
-// FollowReleaseSpeed 返回释放层此刻的放出速率（像素/毫秒），实现已下沉至 display.FollowReleaseSpeed。
-func FollowReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
-	return display.FollowReleaseSpeed(rate, buffered, gap, live)
-}
 
 // onGrowingReplyPinWrite 仅用于包内回归测试观测离底期间是否零 60fps 改写 pinnedHSig，生产环境恒为 nil。
 var onGrowingReplyPinWrite func(key string, h float32)
 
-// buildGrowingReply 画一条回复正文：复用 display.GrowingReply 按释放层和第一级弹簧追向真实高度；
+// buildGrowingReply 画一条回复正文：作为主对话流式增长的唯一平滑运动源（内置双级临界阻尼与亚像素释高），
+// 不开启 ClipOverflow 以免在单行释高途中将正在左到右淡入的新行横向切半或蒙白；
+// 配合零滞后原生 FollowEnd 与既有 34px 悬浮底距（流式纯正文自带下方 34px 透明尾槽），让新行完整清晰并平滑上移；
 // 用户一旦滚离底部或拖拽滚动条立即释放自然高度并停掉 60fps 帧循环，回底后无缝恢复。
-func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readLive, readFollow func() bool, body func() ui.Element) ui.Reader[bool] {
-	var onChase func(float64, time.Time)
-	if vp != nil {
-		onChase = func(omega float64, now time.Time) {
-			vp.FollowFlow.ChaseOmega, vp.FollowFlow.ChaseAt = omega, now
-		}
-	}
+func (a *view) buildGrowingReply(key string, readLive, readFollow func() bool, body func() ui.Element) ui.Reader[bool] {
 	return display.GrowingReply(display.GrowingReplySpec{
 		Key:        key,
 		Live:       readLive,
 		Follow:     readFollow,
 		Reduced:    a.app.ReduceMotion,
-		OnChase:    onChase,
 		OnPinWrite: onGrowingReplyPinWrite,
 		Body:       body,
 	})
@@ -112,6 +64,7 @@ func applyTranscriptWindowPendingScroll(vp *state.TranscriptViewport, items []st
 			if it.Kind == state.ItemUser && it.Msg != nil && it.Msg.Id == targetID {
 				vp.PendingAnchorKey, vp.Returning = "", false
 				jumpTo(idx)
+				vp.TriggerJumpFlash(targetID)
 				return
 			}
 		}
@@ -194,8 +147,9 @@ func syncTranscriptWindowTrim(
 }
 
 const (
-	initialDockHeight = 128
-	approvalDockGap   = 8
+	initialDockHeight   = 128
+	approvalDockGap     = 8
+	floatingComposerGap = 34 // 悬浮输入框上方的标准净距（不额外增加静止空白）
 )
 
 func safeDockWidth(readWidth func() float32) float32 {
@@ -229,7 +183,7 @@ func transcriptBottomPadding(floating bool, effective, measured, viewport float3
 		if height <= 0.5 {
 			height = initialDockHeight
 		}
-		inset = height + 34
+		inset = height + floatingComposerGap
 	}
 	if viewport > 0 && inset > viewport-72 {
 		return float32(math.Round(float64(max(measured, viewport-72))))
@@ -273,9 +227,20 @@ func watchDockMeasurement(cp *pane.ChatPane, reset, complete func()) {
 	})
 }
 
+// smoothDockHeightFor 包装 smoothDockHeight 并在主对话内联请求卡退场完毕当帧预还原被抑制前的底栏高度，
+// 消除内联请求卡卸载与 composer-dock 下一帧才测得新高度之间的 1 帧下坠回弹抖动。
+func (a *view) smoothDockHeightFor(cp *pane.ChatPane, floating bool, reduced func() bool) ui.Reader[float32] {
+	if cp == nil || !cp.InlineRequestHost {
+		return smoothDockHeight(cp, floating, reduced)
+	}
+	return smoothDockHeight(cp, floating, reduced, func() bool {
+		return chattools.HasInlineRequestFor(a.app, cp)
+	})
+}
+
 // smoothDockHeight 平滑追踪底部输入区占高，供对话流预留底部留白；
 // 浮动审批/提问卡作为纯浮层叠在输入区上方，不计入对话流底边距，避免弹窗/折叠/关闭带动消息流跳动。
-func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool) ui.Reader[float32] {
+func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, hasInlineReq ...func() bool) ui.Reader[float32] {
 	if !floating {
 		return ui.NewSignal(float32(0))
 	}
@@ -284,8 +249,9 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool) ui.
 	shrink := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
 	smooth := ui.NewAnimated(readHeight(), shrink)
 	snapping, measured := true, false
+	preSuppressH := float32(0)
 	watchDockMeasurement(cp, func() {
-		snapping, measured = true, false
+		snapping, measured, preSuppressH = true, false, 0
 	}, func() {
 		if snapping {
 			snapping = false
@@ -316,11 +282,34 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool) ui.
 			anim.JumpOrAnimate(smooth, target, shrink, instant)
 		})
 	}
+	var inlineActive func() bool
+	if len(hasInlineReq) > 0 && hasInlineReq[0] != nil {
+		inlineActive = hasInlineReq[0]
+		exitingSig := cp.EnsureApprovalExiting()
+		firstExit := true
+		ui.Watch(exitingSig.Get, func(exiting, wasExiting bool) {
+			if firstExit {
+				firstExit = false
+				return
+			}
+			if !exiting && wasExiting {
+				restoreH := preSuppressH
+				preSuppressH = 0
+				if !snapping && !inlineActive() && restoreH > smooth.Peek()+0.5 {
+					smooth.Jump(restoreH)
+					schedule()
+				}
+			}
+		})
+	}
 	first := true
-	ui.Watch(dock.Get, func(_, _ float32) {
+	ui.Watch(dock.Get, func(cur, prev float32) {
 		if first {
 			first = false
 			return
+		}
+		if inlineActive != nil && !snapping && measured && cur < prev-0.5 && preSuppressH <= 0 && ui.Untrack(inlineActive) {
+			preSuppressH = max(prev, smooth.Peek())
 		}
 		if snapping {
 			if height := readHeight(); height > 0 {
@@ -507,4 +496,103 @@ func syncDragSelectScroll(selectHost ui.Element, curY, prevY float32, clearResiz
 		return true
 	}
 	return false
+}
+
+type jumpFlashEvent struct {
+	msgID int
+	gen   uint64
+}
+
+type jumpFlashTracker struct {
+	sig         *ui.Signal[jumpFlashEvent]
+	consumedGen uint64
+}
+
+func newJumpFlashTracker(vp *state.TranscriptViewport) *jumpFlashTracker {
+	initEv := jumpFlashEvent{}
+	if vp != nil {
+		initEv = jumpFlashEvent{msgID: vp.JumpFlashMsgID, gen: vp.JumpFlashGen}
+	}
+	tr := &jumpFlashTracker{sig: ui.NewSignal(initEv)}
+	if vp != nil {
+		vp.OnJumpFlash = func(msgID int, gen uint64) {
+			tr.sig.Set(jumpFlashEvent{msgID: msgID, gen: gen})
+		}
+	}
+	return tr
+}
+
+func jumpFlashKeyframes() []ui.Keyframe {
+	return []ui.Keyframe{
+		{At: 0, Value: 1},
+		{At: motion.DurationJumpFlash, Value: 0, Ease: motion.EaseOut},
+	}
+}
+
+// attach 为目标消息气泡挂接 900ms 外光环收光（纯 GPU DrawOver，稳态 0fps，同代次消费一次不重播）。
+func (t *jumpFlashTracker) attach(
+	el ui.Element,
+	msgID int,
+	pal ui.Reader[theme.Palette],
+	radiusFn func(theme.Palette) float32,
+	readRed func() bool,
+) {
+	if t == nil || msgID <= 0 {
+		return
+	}
+	initEv := t.sig.Peek()
+	var strength *ui.Animated
+	if initEv.msgID == msgID && initEv.gen != 0 && initEv.gen != t.consumedGen {
+		t.consumedGen = initEv.gen
+		strength = ui.Keyframes(jumpFlashKeyframes(), ui.KeyframeOptions{NonMotion: true})
+	} else {
+		strength = ui.NewAnimated(float32(0), ui.Animation{
+			Duration:  motion.DurationJumpFlash,
+			Ease:      motion.EaseOut,
+			NonMotion: true,
+		})
+	}
+
+	// 因为 ui.Watch 会在挂载期同步触发首帧，所以跳过首帧避免与上方挂载初始化重复启动。
+	firstSig := true
+	ui.Watch(t.sig.Get, func(ev, _ jumpFlashEvent) {
+		if firstSig {
+			firstSig = false
+			return
+		}
+		if ev.msgID != msgID || ev.gen == 0 || ev.gen == t.consumedGen {
+			return
+		}
+		t.consumedGen = ev.gen
+		// 因为 MyGo Animated.Play 首段从当前 val.Peek() 起算，所以须先 Jump(1) 再播放 1 -> 0 衰减。
+		strength.Jump(1)
+		strength.Play(jumpFlashKeyframes(), ui.KeyframeOptions{NonMotion: true})
+	})
+
+	firstRepaint := true
+	ui.Watch(strength.Get, func(_, _ float32) {
+		if firstRepaint {
+			firstRepaint = false
+			return
+		}
+		if el.Valid() {
+			el.Repaint()
+		}
+	})
+	theme.RepaintOn(el, pal)
+
+	el.DrawOver(func(painter *ui.Painter, r ui.Rect) {
+		k := strength.Peek()
+		if k <= 0.005 || r.W <= 1 || r.H <= 1 {
+			return
+		}
+		cur := pal.Peek()
+		rad := radiusFn(cur)
+		painter.Fill(r, cur.Accent.Alpha(0.10*k), rad)
+		painter.Border(r, cur.Accent.Alpha(0.58*k), 2.0, rad)
+		if readRed == nil || !ui.Untrack(readRed) {
+			halo := ui.Rect{X: r.X - 3, Y: r.Y - 3, W: r.W + 6, H: r.H + 6}
+			painter.Border(halo, cur.Accent.Alpha(0.24*k), 3.5, rad+3)
+		}
+	})
 }

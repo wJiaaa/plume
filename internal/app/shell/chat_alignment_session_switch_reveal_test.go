@@ -377,7 +377,7 @@ func TestReplyRevealAndTailHandoffNoVerticalJump(t *testing.T) {
 			t.Fatalf("淡入期间找不到用户消息，画面上是 %q", h.tester.Texts())
 		}
 
-		// 推进穿过 streamPace 与 400ms 淡入及 FollowAnimation，确认页脚已切换出来且全程零上顶。
+		// 推进穿过 streamPace 与 400ms 淡入及 GrowingReply 收尾，确认页脚已切换出来且全程零上顶。
 		sawActions := false
 		for step := 0; step < 40; step++ {
 			h.tester.Advance(33 * time.Millisecond)

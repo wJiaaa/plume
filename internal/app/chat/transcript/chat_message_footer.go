@@ -1,10 +1,9 @@
-// chat_message_footer.go 负责轮次统计计算、消息操作栏、续跑提示及时间/Token 格式化。
+// chat_message_footer.go 负责消息操作栏与停机/失败续跑提示渲染。
 package transcript
 
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -21,61 +20,6 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-func computeTurnStats(turnMsgs []*state.ChatMessage) *state.TurnFooterStats {
-	if len(turnMsgs) == 0 {
-		return nil
-	}
-	var firstStart, lastEnd, prevEnd time.Time
-	var halted, modelSum, decodeSum time.Duration
-	var outTokens, reqCount int
-	for _, m := range turnMsgs {
-		if !m.StartedAt.IsZero() {
-			if firstStart.IsZero() || m.StartedAt.Before(firstStart) {
-				firstStart = m.StartedAt
-			}
-			// 若上一步曾暂停或失败，扣掉人回来点「继续」前的等待空窗（对齐 turns.ts Clock.halted）。
-			if !prevEnd.IsZero() && m.StartedAt.After(prevEnd) {
-				if gap := m.StartedAt.Sub(prevEnd); gap > 30*time.Second {
-					halted += gap
-				}
-			}
-		}
-		if !m.FinishedAt.IsZero() {
-			if lastEnd.IsZero() || m.FinishedAt.After(lastEnd) {
-				lastEnd = m.FinishedAt
-			}
-			if m.Stopped || m.Failed != "" {
-				prevEnd = m.FinishedAt
-			} else {
-				prevEnd = time.Time{}
-			}
-		}
-		if !m.StartedAt.IsZero() && !m.FinishedAt.IsZero() && m.FinishedAt.After(m.StartedAt) {
-			reqCount++
-			dur := m.FinishedAt.Sub(m.StartedAt)
-			modelSum += dur
-			if !m.FirstWordAt.IsZero() && m.FinishedAt.After(m.FirstWordAt) {
-				decodeSum += m.FinishedAt.Sub(m.FirstWordAt)
-			} else {
-				decodeSum += dur
-			}
-		}
-		if m.OutputTokens > 0 {
-			outTokens += m.OutputTokens
-		} else if strings.TrimSpace(m.Text) != "" {
-			outTokens += chatrun.EstimateTokens(m.Text)
-		}
-	}
-	if firstStart.IsZero() || lastEnd.IsZero() || !lastEnd.After(firstStart) {
-		return nil
-	}
-	total := max(modelSum, lastEnd.Sub(firstStart)-halted)
-	return &state.TurnFooterStats{
-		TotalDuration: total, ModelDuration: modelSum, DecodeDuration: decodeSum,
-		OutputTokens: outTokens, RequestCount: reqCount,
-	}
-}
 
 type tailRenderKey struct {
 	mode       uint8 // 0=none, 1=running, 2=failed, 3=resume
@@ -424,7 +368,7 @@ func (a *view) buildUserMessageActionsFor(
 					s.FontFeatures("tnum"),
 				).Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
 			}
-			a.copyMiniButtonWithTipFor(view, cp, m, nil, copiedSig)
+			a.copyMiniButtonFor(view, cp, m, copiedSig)
 			// 新发乐观消息落盘前 Seq 为 -1，回填 UserSeq 后仅响应式挂载操作钮，不重建整颗用户气泡。
 			ui.Show(func() bool {
 				a.watchDomains(kit.DomainChat)
@@ -504,8 +448,8 @@ func (a *view) buildUserMessageActionsFor(
 	})
 }
 
-// buildReplyActionsFor 完全对齐 Arc 参考图：多版本回复常显，单版本回复（含最新一轮）悬停/聚焦平滑淡入，
-// 仅保留纯净图标按钮（版本切换 / 复制 / 重试 / 分叉），将时间戳与耗时速率收进悬停提示，零灰字噪点。
+// buildReplyActionsFor 渲染回复底栏：多版本回复常显，单版本回复悬停/聚焦平滑淡入，
+// 左侧放置操作图标按钮（版本切换 / 复制 / 重试 / 分叉与插件槽位），右侧内联展示相对时间与轮次统计摘要。
 func (a *view) buildReplyActionsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
@@ -526,23 +470,6 @@ func (a *view) buildReplyActionsFor(
 	copiedSig := ui.NewSignal(false)
 	alwaysStatic := verTotal >= 2
 
-	sentNow := c.Now()
-	metaTipFn := func() string {
-		msgs := readMsgs()
-		badge, badgeTip := cards.FormatTurnStatsBadgeFor(msgs, stats)
-		tipParts := []string{msgs.ChatCopyMessageTooltip()}
-		if !m.CreatedAt.IsZero() {
-			tipParts = append(tipParts, kit.FormatSentAtFor(msgs, m.CreatedAt, sentNow))
-		}
-		if badge != "" {
-			tipParts = append(tipParts, badge)
-		}
-		if badgeTip != "" {
-			tipParts = append(tipParts, badgeTip)
-		}
-		return strings.Join(tipParts, " · ")
-	}
-
 	leftOffset := action.ActionRowReplyOffsetX
 	if verTotal >= 2 {
 		leftOffset = -7
@@ -558,28 +485,28 @@ func (a *view) buildReplyActionsFor(
 		Copied:          copiedSig,
 		Reduced:         readRed,
 		Children: func() {
-			a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTipFn, copiedSig)
-			replySID := sid
-			if replySID == "" {
-				replySID = a.app.CurrentID
-			}
-			if a.host.BuildReplyActions != nil {
-				a.host.BuildReplyActions(replySID)
-			}
+			ui.Row().Style(s.Align(s.Center), s.Gap(action.ActionRowReplyGap), s.NoShrink(true)).Children(func() {
+				a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, copiedSig)
+				replySID := sid
+				if replySID == "" {
+					replySID = a.app.CurrentID
+				}
+				if a.host.BuildReplyActions != nil {
+					a.host.BuildReplyActions(replySID)
+				}
+			})
+			cards.BuildTurnMetaInline(paneScopedKey(cp, fmt.Sprintf("turn-meta-%d", m.Id)), m.CreatedAt, stats, readMsgs, pal)
 		},
 	})
 	a.buildExternalTurnFooterFor(cp, sid, m.Id)
 }
 
-func (a *view) copyMiniButtonWithTipFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, tipFn func() string, copiedSig *ui.Signal[bool]) {
+func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, copiedSig *ui.Signal[bool]) {
 	readMsgs := localeMsgsReader(ui.Current())
-	if tipFn == nil {
-		tipFn = locales.ChatCopyMessageTooltip
-	}
 	spec := kit.CopyButtonSpec{
 		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
 		Label:    ui.Untrack(readMsgs).CommonCopy(),
-		Tooltip:  ui.Untrack(tipFn),
+		Tooltip:  ui.Untrack(readMsgs).ChatCopyMessageTooltip(),
 		Text:     func() string { return a.formatMessageForCopy(view, cp, m) },
 		Copied:   copiedSig,
 		Size:     30,
@@ -598,5 +525,5 @@ func (a *view) copyMiniButtonWithTipFor(view *state.SessionView, cp *pane.ChatPa
 		}
 	}
 	btn, _ := kit.CopyIconButton(spec)
-	btn.Label(locales.CommonCopy).Tooltip(tipFn)
+	btn.Label(locales.CommonCopy).Tooltip(locales.ChatCopyMessageTooltip)
 }

@@ -174,8 +174,9 @@ func boolRank(b bool) int {
 }
 
 type composerFrameOptions[K comparable] struct {
-	framed      func(K) bool
-	instantSwap func(prev, next K) bool
+	framed       func(K) bool
+	instantSwap  func(prev, next K) bool
+	enterOnMount func(K) bool
 }
 
 // composerFrame 让出入场容器替审批卡、提问卡画外框，framed 说哪些请求用它。换下一条时外框留在容器上不动，
@@ -183,11 +184,12 @@ type composerFrameOptions[K comparable] struct {
 func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render func(K)) (*anim.FloatCardFrame[K], func(K)) {
 	var curBlocked ui.Reader[bool]
 	frame := &anim.FloatCardFrame[K]{
-		Framed:      opts.framed,
-		Style:       func(el ui.Element, on func() bool) { styleComposerFloatFrame(el, on, false) },
-		Overlay:     renderComposerFloatBorder,
-		InstantSwap: opts.instantSwap,
-		BindBlocked: func(b ui.Reader[bool]) { curBlocked = b },
+		Framed:       opts.framed,
+		Style:        func(el ui.Element, on func() bool) { styleComposerFloatFrame(el, on, false) },
+		Overlay:      renderComposerFloatBorder,
+		InstantSwap:  opts.instantSwap,
+		EnterOnMount: opts.enterOnMount,
+		BindBlocked:  func(b ui.Reader[bool]) { curBlocked = b },
 	}
 	body := func(k K) {
 		prevFramed, prevBlocked := a.framedByHost, a.swapBlocked
@@ -200,6 +202,62 @@ func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render f
 		render(k)
 	}
 	return frame, body
+}
+
+// inlineRequestSurface 返回消息流底部内联静默卡片底色（无毛玻璃与投影，轻抬离画布）。
+func inlineRequestSurface(cur theme.Palette) s.Color {
+	return cur.Card
+}
+
+// inlineHeaderTint 返回两段式卡片顶部头带微亮色（与正文区形成约 3%–4% 柔和层次）。
+func inlineHeaderTint(cur theme.Palette) s.Color {
+	return cur.Ink.Alpha(theme.Lerp(0.032, 0.04, cur.DarkMix))
+}
+
+// styleRequestCard 按渲染位置统一配置请求卡外框与无障碍角色：
+// 消息流内联模式采用左对齐定宽静默卡（无毛玻璃/无投影）并登记 InlineRequestHandle 供回跳与键盘聚焦；
+// 浮动模式沿用输入框上方浮卡容器（由 composerFrame 统一绘制外框）。
+func (a *view) styleRequestCard(card ui.Element, cp *state.ChatPane, maxWidth float32, label func() string) {
+	if a.inlineMode {
+		pal := theme.Reader()
+		attrs := []s.Attr{
+			s.Width(s.Fill),
+			s.AlignSelf(s.Start),
+			s.BorderWidth(1),
+			s.Overflow(s.Clip),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RCard),
+					s.Background(inlineRequestSurface(cur)),
+					s.BorderColor(cur.Line),
+				)
+			}),
+		}
+		if maxWidth > 0 {
+			attrs = append(attrs, s.MaxWidth(maxWidth))
+		}
+		card.Style(attrs...).Role(ui.RoleDialog).Label(label)
+		if cp != nil {
+			cp.InlineRequestHandle = card
+			if cp.PendingFocusInlineRequest {
+				cp.PendingFocusInlineRequest = false
+				if ctx := ui.Current(); ctx != nil {
+					ctx.Post(func() {
+						if card.Valid() {
+							card.Focus(ui.FocusOptions{FocusVisible: true})
+						}
+					})
+				}
+			}
+			ui.OnCleanup(func() {
+				if cp.InlineRequestHandle == card {
+					cp.InlineRequestHandle = ui.Element{}
+				}
+			})
+		}
+		return
+	}
+	a.styleComposerFloatCard(card, label)
 }
 
 // styleComposerFloatCard 给输入框上方的审批/问答卡定宽、标成对话框；外框见 composerFrame。

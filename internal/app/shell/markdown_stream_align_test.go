@@ -17,7 +17,6 @@ import (
 
 	chatfilelink "plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
-	chattranscript "plume/internal/app/chat/transcript"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
@@ -51,21 +50,6 @@ func TestMarkdownStreamAlignRevealPhraseRushAndFollowSpring(t *testing.T) {
 	}
 	if !h.app.Composer.Md.Reveal.Direct || !h.app.Composer.Md.Reveal.CompleteTail {
 		t.Fatalf("a.md.Reveal 应启用 Direct 与 CompleteTail：%+v", *h.app.Composer.Md.Reveal)
-	}
-
-	v := h.app.CurrentView()
-	fa := v.FollowFlow.Anim
-	if fa.Duration == 0 && fa.Spring == (ui.SpringOptions{}) {
-		t.Fatal("view.FollowFlow.Anim 不应为零值")
-	}
-	if fa.Duration != 0 {
-		t.Fatalf("FollowAnimation 应使用临界阻尼弹簧而非定长曲线：Duration=%v", fa.Duration)
-	}
-	if fa.Spring.Bounce != 0 {
-		t.Fatalf("FollowAnimation 应无过冲（Bounce=0），实际 Bounce=%v", fa.Spring.Bounce)
-	}
-	if fa.Spring.Duration < chattranscript.FollowDurMin || fa.Spring.Duration > chattranscript.FollowDurMax {
-		t.Fatalf("FollowAnimation 自适应弹簧周期应在 [%v, %v]，实际 %v", chattranscript.FollowDurMin, chattranscript.FollowDurMax, fa.Spring.Duration)
 	}
 
 	// 流式正文和标题都使用字体的自然字距，避免中文标题挤压。
@@ -694,7 +678,7 @@ func TestMarkdownStreamAlignDetailsParsingAndCollapse(t *testing.T) {
 }
 
 // TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap 验证流式多段回复 + 表格渲染时：
-// 1. 末尾运行行嵌入当前活跃块后，ui.List.FollowAnimation 在每次折行/换段/出表时真正生效（多帧平滑滑行，无单帧硬顶）；
+// 1. 单一运动源 GrowingReply 在每次折行/换段/出表时多帧平滑释高、无单帧硬顶，且列表零滚动滞后（不把内容压进输入框背面）；
 // 2. CompleteTail 防止流式过程泄露中文旁原始 **、未闭合行内代码/链接或未闭合表格头。
 func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 	h := newHarness(t)
@@ -741,7 +725,7 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 	var prevAnchorY float32
 	hasPrev := false
 	maxSingleFrameJump := float32(0)
-	glidingFrames := 0
+	maxLag := float32(0)
 	moveFrames := 0
 	sawRawStars := 0
 	sawRawTableHeader := 0
@@ -763,8 +747,8 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 		if strings.Contains(joined, "| 列一") {
 			sawRawTableHeader++
 		}
-		if kit.ScrollMaxY(v.ScrollState)-kit.ScrollY(v.ScrollState) > 0.5 {
-			glidingFrames++
+		if lag := kit.ScrollMaxY(v.ScrollState) - kit.ScrollY(v.ScrollState); lag > maxLag {
+			maxLag = lag
 		}
 
 		if anchor, ok := h.tester.Find("锚点问题：验证流式平滑跟底"); ok {
@@ -785,8 +769,8 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 		}
 	}
 
-	t.Logf("SMOOTH_METRICS: moveFrames=%d glidingFrames=%d maxSingleFrameJump=%.2fpx sawRawStars=%d sawRawTableHeader=%d",
-		moveFrames, glidingFrames, maxSingleFrameJump, sawRawStars, sawRawTableHeader)
+	t.Logf("SMOOTH_METRICS: moveFrames=%d maxLag=%.2fpx maxSingleFrameJump=%.2fpx sawRawStars=%d sawRawTableHeader=%d",
+		moveFrames, maxLag, maxSingleFrameJump, sawRawStars, sawRawTableHeader)
 
 	if sawRawStars != 0 {
 		t.Errorf("流式中文加粗过程中不应泄露原始 **：sawRawStars=%d", sawRawStars)
@@ -794,8 +778,11 @@ func TestMarkdownStreamAlignSmoothFollowNoSingleFrameSnap(t *testing.T) {
 	if sawRawTableHeader != 0 {
 		t.Errorf("表格分隔行写完前不应泄露原始表头：sawRawTableHeader=%d", sawRawTableHeader)
 	}
-	if glidingFrames < 15 {
-		t.Errorf("FollowAnimation 未持续平滑滑行：glidingFrames=%d（期望 >= 15）", glidingFrames)
+	if maxLag > 1.0 {
+		t.Errorf("单一运动源流式跟底不应产生向下滚动滞后：maxLag=%.2fpx（期望 <= 1.0px）", maxLag)
+	}
+	if moveFrames < 15 {
+		t.Errorf("GrowingReply 未持续多帧平滑推进：moveFrames=%d（期望 >= 15）", moveFrames)
 	}
 	if maxSingleFrameJump > 12 {
 		t.Errorf("流式折行/出表出现明显单帧硬顶：maxSingleFrameJump=%.2fpx（期望 <= 12px）", maxSingleFrameJump)

@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -132,6 +133,7 @@ func jumpToNavQuestion(vp *state.TranscriptViewport, q navQuestion, totalRounds 
 		if vp.ListEl != nil {
 			vp.ListEl.ScrollTo(q.itemIdx, s.Start)
 		}
+		vp.TriggerJumpFlash(q.msgID)
 		return
 	}
 	if len(roundWeights) > 0 {
@@ -440,48 +442,92 @@ func (a *view) buildBackToLatestButton(
 	readDockW func() float32,
 	bottom s.Attr,
 ) {
+	const inlineRequestAwayThreshold float32 = 72
+	c := ui.Current()
 	boundSID := paneSessionID(cp, nil)
-	away := func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins)
+	modeMemo := ui.NewMemo(func() uint8 {
+		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins, kit.DomainChat)
 		if paneSessionID(cp, nil) != boundSID {
-			return false
+			return 0
 		}
-		if chattools.ApprovalBannerSuppressesInlineCard(a.app, cp) {
-			return false
+		if chattools.HasVisibleFloatingBannerFor(a.app, cp) {
+			return 0
 		}
-		if readSnap().hasLater {
-			return true
+		// 因为 vp.Returning 与 TurnAnchor 标志非响应式信号，须先订阅 readSnap 与滚动状态再早退，否则回底后按钮永久失活。
+		hasLater := readSnap().hasLater
+		atEnd := listEl.AtEnd()
+		below := readContentBelow()
+		if vp.Returning || vp.TurnAnchor.PendingScroll || vp.TurnAnchor.Gliding {
+			return 0
 		}
-		return !listEl.AtEnd() && readContentBelow() > backToLatestThreshold &&
-			!vp.Returning && !vp.TurnAnchor.PendingScroll && !vp.TurnAnchor.Gliding
+		if chattools.HasInlineRequestFor(a.app, cp) && (hasLater || (!atEnd && below > inlineRequestAwayThreshold)) {
+			return 2
+		}
+		if hasLater || (!atEnd && below > backToLatestThreshold) {
+			return 1
+		}
+		return 0
+	})
+	goToLatest := func(focusInline bool) {
+		if ui.Untrack(readSnap).hasLater {
+			vp.ResetToLatest()
+		} else {
+			vp.UnreadWhileAway = 0
+			vp.PendingJumpMsgID = 0
+			vp.PendingAnchorKey = ""
+			vp.Window.Latest()
+			now := time.Now()
+			if c != nil {
+				now = c.Now()
+			}
+			a.returnToBottom(vp, now, ui.Untrack(readRed))
+		}
+		bumpWindow()
+		if focusInline && cp != nil {
+			if cp.InlineRequestHandle.Valid() {
+				if c != nil {
+					c.Post(func() {
+						if cp.InlineRequestHandle.Valid() {
+							cp.InlineRequestHandle.Focus(ui.FocusOptions{FocusVisible: true})
+						}
+					})
+				}
+			} else {
+				cp.PendingFocusInlineRequest = true
+			}
+		}
 	}
 	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(
 		s.Position(s.Absolute),
 		s.Left(0),
 		s.Right(func() s.Length { return s.Px(safeDockWidth(readDockW)) }),
 		bottom,
-		s.Height(32),
+		s.Height(34),
 		s.Justify(s.Center),
 		s.ZIndex(30),
 	).PassThrough(true).Children(func() {
-		ui.Show(away, func() {
-			hasUnread := func() bool {
-				a.watchDomains(kit.DomainChat)
-				return vp.UnreadWhileAway > 0
-			}
-			goToLatest := func() {
-				if ui.Untrack(readSnap).hasLater {
-					vp.ResetToLatest()
-				} else {
-					vp.UnreadWhileAway = 0
-					vp.PendingJumpMsgID = 0
-					vp.PendingAnchorKey = ""
-					vp.Window.Latest()
-					a.returnToBottom(vp, ui.Current().Now(), ui.Untrack(readRed))
+		ui.DynamicOn(modeMemo.Get, func(mode uint8) {
+			switch mode {
+			case 2:
+				labelFn := func() string {
+					m := readMsgs()
+					switch chattools.ActiveHumanRequestKindForSession(a.app, boundSID) {
+					case statewf.RequestKindQuestion:
+						return m.AskUserAwayPill()
+					case statewf.RequestKindPlan:
+						return m.PlanAwayPill()
+					default:
+						return m.ApprovalAwayPill()
+					}
 				}
-				bumpWindow()
+				inlineRequestAwayPill(paneScopedKey(cp, "scroll-away-pill"), pal, labelFn, func() { goToLatest(true) })
+			case 1:
+				hasUnread := func() bool {
+					a.watchDomains(kit.DomainChat)
+					return vp.UnreadWhileAway > 0
+				}
+				backToBottomButton(paneScopedKey(cp, "scroll-bottom"), pal, readMsgs, hasUnread, func() { goToLatest(false) })
 			}
-			backToBottomButton(paneScopedKey(cp, "scroll-bottom"), pal, readMsgs, hasUnread, goToLatest)
 		})
 	})
 }

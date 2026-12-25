@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 )
 
 type scriptModel struct {
@@ -431,8 +432,8 @@ func TestHarnessClaimParityRecheckBlocksFullUpgrade(t *testing.T) {
 		SessionID:  sum.ID,
 		Text:       "human prompt in full",
 		Permission: agent.PermissionAuto,
-		LivePermission: func(string) (agent.PermissionMode, uint64) {
-			return agent.PermissionFull, 1
+		LivePermission: func(string) (approval.PermissionResolution, uint64) {
+			return approval.PermissionResolution{Mode: agent.PermissionBypass, MaxGrant: approval.GrantAlways}, 1
 		},
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("RunTurn failed: %v", err)

@@ -100,6 +100,8 @@ func rejectedBatchResults(calls []llm.Content, reason string) []llm.Content {
 	return out
 }
 
+const skippedAfterDenyContent = "Skipped because a prior tool call was denied."
+
 func (h *DefaultHarness) executeToolBatch(
 	ctx context.Context,
 	tc *agent.ToolContext,
@@ -122,21 +124,30 @@ func (h *DefaultHarness) executeToolBatch(
 	var cbMu sync.Mutex
 	var terminate string
 	soloCall := len(calls) == 1 && k.Registry() != nil && len(k.DefinitionsFor(tc)) > 1
-	runOne := func(i int, readOnlyBatch bool) {
+	runOneWithTC := func(i int, readOnlyBatch bool, baseTC *agent.ToolContext) {
 		call := calls[i]
-		if cb.OnToolStart != nil {
-			cbMu.Lock()
-			cb.OnToolStart(call)
-			cbMu.Unlock()
-		}
 		start := time.Now()
-		callTC := *tc
+		callTC := *baseTC
 		callTC.ClearPreApproval()
 		callTC.ReadOnlyBatchScheduled = readOnlyBatch
 		callTC.SyncPermission() // 前一个调用挂卡时用户切了档，后面的调用按新档位判
 		callTC.CallID = call.ID
 		callTC.CurrentToolInput = call.Input
 		callTC.SoloToolCall = soloCall
+		startCall := call
+		if tool, ok := k.LookupToolFor(&callTC, call.Name); ok {
+			if resolver, isRes := tool.(agent.DeferredCallTargetResolver); isRes {
+				if targetName, targetIn, resolved := resolver.ResolveCallTarget(&callTC, call.Input); resolved {
+					startCall.ResolvedName = targetName
+					startCall.ResolvedInput = targetIn
+				}
+			}
+		}
+		if cb.OnToolStart != nil {
+			cbMu.Lock()
+			cb.OnToolStart(startCall)
+			cbMu.Unlock()
+		}
 		k.ObserveToolStart(&callTC, call, start)
 		if cb.OnToolOutputDelta != nil {
 			callID := call.ID
@@ -156,22 +167,24 @@ func (h *DefaultHarness) executeToolBatch(
 			out.Content = compaction.FreshView(tc.Artifacts, tc.SessionID, call.Name, out.Content)
 		}
 		res := llm.Content{
-			AnsweredBy: callTC.AnsweredBy,
-			Type:       "tool_result",
-			ToolUseID:  call.ID,
-			Name:       call.Name,
-			Result:     out.Content,
-			Images:     out.Images,
-			IsError:    out.IsError,
-			Status:     out.Status,
-			Summary:    out.Summary,
-			DiffPath:   out.DiffPath,
-			DiffOld:    out.DiffOld,
-			DiffNew:    out.DiffNew,
-			Changes:    out.Changes,
-			Details:    out.Details,
-			StartedAt:  start.UnixMilli(),
-			DurationMs: time.Since(start).Milliseconds(),
+			AnsweredBy:    callTC.AnsweredBy,
+			Type:          "tool_result",
+			ToolUseID:     call.ID,
+			Name:          call.Name,
+			Result:        out.Content,
+			Images:        out.Images,
+			IsError:       out.IsError,
+			Status:        out.Status,
+			Summary:       out.Summary,
+			DiffPath:      out.DiffPath,
+			DiffOld:       out.DiffOld,
+			DiffNew:       out.DiffNew,
+			Changes:       out.Changes,
+			Details:       out.Details,
+			ResolvedName:  out.ResolvedName,
+			ResolvedInput: out.ResolvedInput,
+			StartedAt:     start.UnixMilli(),
+			DurationMs:    time.Since(start).Milliseconds(),
 		}
 		results[i] = res
 		k.ObserveToolDone(&callTC, effectiveCall, res, start)
@@ -187,9 +200,52 @@ func (h *DefaultHarness) executeToolBatch(
 			cbMu.Unlock()
 		}
 	}
+	runOne := func(i int, readOnlyBatch bool) {
+		runOneWithTC(i, readOnlyBatch, tc)
+	}
+
+	skipRemaining := func(from int) {
+		for k := from; k < len(calls); k++ {
+			call := calls[k]
+			effectiveInputs[k] = call.Input
+			skipRep[k] = true
+			res := llm.Content{
+				Type:      "tool_result",
+				ToolUseID: call.ID,
+				Name:      call.Name,
+				Result:    skippedAfterDenyContent,
+				IsError:   true,
+				Status:    "skipped",
+				Summary:   "skipped",
+			}
+			results[k] = res
+			if cb.OnToolDone != nil {
+				cbMu.Lock()
+				cb.OnToolDone(call, res)
+				cbMu.Unlock()
+			}
+		}
+	}
 
 	i := 0
 	for i < len(calls) {
+		if tc != nil && tc.HumanRequester != nil && calls[i].Name == "ask_user" {
+			j := i + 1
+			for j < len(calls) && calls[j].Name == "ask_user" {
+				j++
+			}
+			if j-i >= 2 {
+				runCoalescedAskUserBatch(ctx, tc, j-i, func(relIdx int, slotTC *agent.ToolContext) {
+					runOneWithTC(i+relIdx, false, slotTC)
+				})
+				i = j
+				if terminate == "denied" {
+					skipRemaining(i)
+					break
+				}
+				continue
+			}
+		}
 		tool, ok := k.LookupToolFor(tc, calls[i].Name)
 		if ok && agent.ToolReadOnlyForCall(tool, calls[i].Input) {
 			// 把相邻的只读工具打成一个并发组同时跑。
@@ -212,10 +268,18 @@ func (h *DefaultHarness) executeToolBatch(
 			}
 			wg.Wait()
 			i = j
+			if terminate == "denied" {
+				skipRemaining(i)
+				break
+			}
 			continue
 		}
 		runOne(i, false)
 		i++
+		if terminate == "denied" {
+			skipRemaining(i)
+			break
+		}
 	}
 	return results, effectiveInputs, skipRep, allReadOnly, terminate
 }

@@ -87,9 +87,6 @@ func TestTrySteerActiveEngineCollabAccepted(t *testing.T) {
 		if req.SessionID != sum.ID || !strings.Contains(req.Text, "workspace empty") {
 			t.Fatalf("unexpected steer request: %+v", req)
 		}
-		if req.ReadOnly == nil || *req.ReadOnly {
-			t.Fatalf("expected non-readonly steer matching turn, got %+v", req.ReadOnly)
-		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for SteerEngineTurn")
 	}

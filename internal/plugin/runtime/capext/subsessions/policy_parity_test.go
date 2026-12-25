@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 )
 
 func openParityStore(t *testing.T) *session.Store {
@@ -36,7 +37,9 @@ func TestNormalizeLaunchPolicyMatrix(t *testing.T) {
 	}{
 		{name: "valid ask and scoped", caller: "plume.bots", perm: " ASK ", scope: " group:1 ", wantPerm: "ask", wantScope: "plume.bots/group:1"},
 		{name: "valid auto no scope", caller: "plume.bots", perm: "auto", scope: "", wantPerm: "auto", wantScope: ""},
-		{name: "valid full", caller: "plume.subagents", perm: "FULL", scope: "team-a", wantPerm: "full", wantScope: "plume.subagents/team-a"},
+		{name: "valid inherit clears cap", caller: "plume.bots", perm: " INHERIT ", scope: "team-a", wantPerm: PermissionInherit, wantScope: "plume.bots/team-a"},
+		{name: "legacy full stripped never loosens", caller: "plume.subagents", perm: "FULL", scope: "team-a", wantPerm: "", wantScope: "plume.subagents/team-a"},
+		{name: "bypass stripped never loosens", caller: "plume.subagents", perm: "bypass", scope: "team-a", wantPerm: "", wantScope: "plume.subagents/team-a"},
 		{name: "unknown perm stripped never loosens", caller: "plume.bots", perm: "root", scope: "s1", wantPerm: "", wantScope: "plume.bots/s1"},
 		{name: "empty perm empty scope", caller: "", perm: "", scope: "", wantPerm: "", wantScope: ""},
 		{name: "scope without caller rejected", caller: "", perm: "ask", scope: "s1", wantErr: true},
@@ -126,20 +129,58 @@ func TestLaunchAndStartPolicyParity(t *testing.T) {
 		t.Fatalf("Start StartTurn must receive tightened PermissionMode, got %+v", turnReqs)
 	}
 
-	// 3. 未知权限值传入 Start 不改已存档位，也不传非空 PermissionMode。
+	// 3. 未知或禁止的宽松权限值（含 full / bypass）传入 Start 不改已存档位，也不传非空 PermissionMode。
+	for _, rejected := range []string{"dangerous-invalid", "full", "bypass"} {
+		if _, err := coord.Start(ctx, pluginapi.SubsessionStartRequest{
+			SessionID:      launched.SessionID,
+			Prompt:         "rejected-" + rejected,
+			PermissionMode: rejected,
+		}); err != nil {
+			t.Fatalf("Start rejected perm %q: %v", rejected, err)
+		}
+		sumRej, err := store.Get(ctx, launched.SessionID)
+		if err != nil {
+			t.Fatalf("store.Get after %q: %v", rejected, err)
+		}
+		if sumRej.PermissionMode != "ask" || turnReqs[len(turnReqs)-1].PermissionMode != "" {
+			t.Fatalf("perm %q must keep stored ask and pass empty perm, got stored=%q passed=%q", rejected, sumRej.PermissionMode, turnReqs[len(turnReqs)-1].PermissionMode)
+		}
+	}
+
+	// 4. 传入显式清除哨兵 inherit 时解除已存的 ask 上限并透传给 StartTurn；新建会话传 inherit 时落库为空串。
 	if _, err := coord.Start(ctx, pluginapi.SubsessionStartRequest{
 		SessionID:      launched.SessionID,
-		Prompt:         "unknown-perm",
-		PermissionMode: "dangerous-invalid",
+		Prompt:         "restore-follow",
+		PermissionMode: PermissionInherit,
 	}); err != nil {
-		t.Fatalf("Start invalid perm: %v", err)
+		t.Fatalf("Start inherit: %v", err)
 	}
-	sum3, err := store.Get(ctx, launched.SessionID)
+	sumInherit, err := store.Get(ctx, launched.SessionID)
 	if err != nil {
-		t.Fatalf("store.Get #3: %v", err)
+		t.Fatalf("store.Get inherit: %v", err)
 	}
-	if sum3.PermissionMode != "ask" || turnReqs[2].PermissionMode != "" {
-		t.Fatalf("unknown permission must keep stored ask and pass empty perm, got stored=%q passed=%q", sum3.PermissionMode, turnReqs[2].PermissionMode)
+	if sumInherit.PermissionMode == "ask" || approval.NormalizeCapMode(approval.PermissionMode(sumInherit.PermissionMode)) != "" {
+		t.Fatalf("Start(inherit) must clear stored ask cap, got stored=%q", sumInherit.PermissionMode)
+	}
+	if got := turnReqs[len(turnReqs)-1].PermissionMode; got != PermissionInherit {
+		t.Fatalf("Start(inherit) must forward inherit to StartTurn, got %q", got)
+	}
+
+	launchedInherit, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{
+		CWD:            "/repo/app",
+		Owner:          "plume.bots",
+		Title:          "FollowBot",
+		PermissionMode: PermissionInherit,
+	})
+	if err != nil {
+		t.Fatalf("Launch inherit: %v", err)
+	}
+	sumNewInherit, err := store.Get(ctx, launchedInherit.SessionID)
+	if err != nil {
+		t.Fatalf("store.Get new inherit: %v", err)
+	}
+	if sumNewInherit.PermissionMode != "" {
+		t.Fatalf("Launch(inherit) must persist empty Summary.PermissionMode, got %q", sumNewInherit.PermissionMode)
 	}
 }
 

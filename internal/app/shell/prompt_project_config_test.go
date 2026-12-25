@@ -52,7 +52,7 @@ func TestProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 	}
 	h.app.Prefs.Model = "p/global-model"
 	h.app.Prefs.ThinkingEffort = "low"
-	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
+	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
 	h.app.Prefs.Personalization = &state.PersonalizationPrefs{
 		CustomInstructions: "Global rule",
 		Tone:               "friendly",
@@ -107,7 +107,7 @@ func TestProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 		t.Fatalf("空白会话应采用项目 thinking=high，got=%q", gotEffort)
 	}
 	effPerm, promptCfg, retrySrc := h.app.turns.ResolveTurnProjectConfig(
-		"sess-1", "", projDir, "Proj", h.app.GlobalProjectSnapshot(), agent.PermissionFull,
+		"sess-1", "", projDir, "Proj", h.app.GlobalProjectSnapshot(), agent.PermissionBypass,
 	)
 	if effPerm != agent.PermissionAsk {
 		t.Fatalf("项目配置 permissionMode=ask 应收紧全局 full 权限，got=%q", effPerm)

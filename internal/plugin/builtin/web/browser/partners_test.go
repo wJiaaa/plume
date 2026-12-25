@@ -62,13 +62,17 @@ func TestBrowserToolsKeepPartnersApart(t *testing.T) {
 				{ToolRead, `{}`},
 				{ToolAct, `{"action":"click","selector":"#go"}`},
 			} {
-				if res := call(sid, step.tool, "full", false, step.input); res.IsError {
+				if res := call(sid, step.tool, "bypass", false, step.input); res.IsError {
 					t.Errorf("%s 调用 %s 失败：%+v", sid, step.tool, res)
 				}
 			}
 		})
 	}
 	wg.Wait()
+	// bypass 档位也不得在插件内自放行，三位首次打开站点都必须经过宿主审批能力裁决。
+	if n := int(asked.Swap(0)); n != len(members) {
+		t.Fatalf("bypass 档位应由宿主审批裁决（%d 次），实际 %d 次", len(members), n)
+	}
 	backend.mu.Lock()
 	var actives []string
 	for _, sid := range members {
@@ -92,7 +96,7 @@ func TestBrowserToolsKeepPartnersApart(t *testing.T) {
 
 	// 列标签页时只看到自己的。
 	for _, sid := range members {
-		res := call(sid, ToolTabs, "full", false, `{"action":"list"}`)
+		res := call(sid, ToolTabs, "bypass", false, `{"action":"list"}`)
 		if !strings.Contains(res.Content, page(sid)) {
 			t.Fatalf("%s 列标签页应看到自己的页面：%s", sid, res.Content)
 		}
@@ -114,10 +118,10 @@ func TestBrowserToolsKeepPartnersApart(t *testing.T) {
 	}
 
 	// 一位在只读模式下被拦住，另一位照常操作。
-	if res := call("member-c", ToolOpen, "full", true, `{"url":"https://c2.example.com/"}`); !res.IsError {
+	if res := call("member-c", ToolOpen, "bypass", true, `{"url":"https://c2.example.com/"}`); !res.IsError {
 		t.Fatalf("只读模式下应拒绝打开：%+v", res)
 	}
-	if res := call("member-a", ToolRead, "full", false, `{}`); res.IsError {
+	if res := call("member-a", ToolRead, "bypass", false, `{}`); res.IsError {
 		t.Fatalf("member-c 被拦不应影响 member-a：%+v", res)
 	}
 }

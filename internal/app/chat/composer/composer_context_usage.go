@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatrun "plume/internal/app/chat/running"
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -352,6 +353,18 @@ func (a *view) handleComposerHistoryKeyFor(pc paneComposer, targetView *state.Se
 		a.app.Signals.Notify(kit.DomainComposer)
 	}
 	if key == ui.KeyUp && mods == 0 && (*pc.histCursor >= 0 || (len(pc.draft.Attachments) == 0 && len(pc.draft.Quotes) == 0 && strings.TrimSpace(curText) == "")) {
+		// 若当前窗格存在消息流底部内联请求卡且尚未进入历史浏览，空框按 ↑ 优先将焦点切入该卡片并滚回底部。
+		if *pc.histCursor < 0 && pc.cp != nil && pc.cp.InlineRequestHost && chattools.HasInlineRequestFor(a.app, pc.cp) {
+			if targetView != nil && targetView.TranscriptViewport.ListEl != nil {
+				targetView.TranscriptViewport.ListEl.ScrollToEnd()
+			}
+			if pc.cp.InlineRequestHandle.Valid() {
+				pc.cp.InlineRequestHandle.Focus(ui.FocusOptions{FocusVisible: true})
+			} else {
+				pc.cp.PendingFocusInlineRequest = true
+			}
+			return true
+		}
 		if hist := a.userInputHistoryFor(targetView); len(hist) > 0 {
 			if *pc.histCursor < 0 {
 				pc.draft.InputHistoryBackup, *pc.histCursor = curText, 0

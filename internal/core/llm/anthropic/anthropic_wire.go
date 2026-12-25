@@ -14,15 +14,22 @@ var ephemeralCacheControl = &anthropicCacheControl{Type: "ephemeral"}
 
 func (a *Anthropic) newRequest(ctx context.Context, history []llm.Message, opts llm.StreamOptions) (*http.Request, error) {
 	codec := llm.NewToolNameCodec(opts.Tools, history)
-	return a.newRequestWithCodec(ctx, history, opts, codec)
+	ep := a.compatEndpoint()
+	replay := resolveAnthropicThinkingReplay(ep, opts.SessionID)
+	req, _, err := a.newRequestCompat(ctx, ep, history, opts, codec, replay, llm.RequiredSessionHeaders(a.config.BaseURL, opts.SessionID))
+	return req, err
 }
 
-func (a *Anthropic) newRequestWithCodec(
+func (a *Anthropic) newRequestCompat(
 	ctx context.Context,
+	ep llm.CompatEndpoint,
 	history []llm.Message,
 	opts llm.StreamOptions,
 	codec *llm.ToolNameCodec,
-) (*http.Request, error) {
+	replay AnthropicThinkingReplay,
+	requiredHeaders map[string]string,
+) (*http.Request, llm.SentParams, error) {
+	var sent llm.SentParams
 	maxTokens := opts.MaxTokens
 	if maxTokens <= 0 {
 		maxTokens = a.config.MaxTokens
@@ -33,29 +40,68 @@ func (a *Anthropic) newRequestWithCodec(
 
 	supportsThinking := opts.SupportsThinking == nil || *opts.SupportsThinking
 	effort := llm.EffectiveThinking(opts.Thinking, supportsThinking, opts.ThinkingOptions)
+	effort = llm.FitClampedEffort(ep, effort)
+	dialect := llm.ResolveVendorThinking(a.config.BaseURL, a.config.Model)
+	thinkingMode := llm.AnthropicThinkingMode(dialect, usesAdaptiveThinking(ep))
+
 	var thinkingCfg *anthropicThinkingConfig
 	var outputConfig *anthropicOutputConfig
-	if supportsThinking && effort != llm.ThinkingOff {
+	if supportsThinking && effort != "" && effort != llm.ThinkingOff {
 		budget := 0
+		customBudget := false
 		for _, option := range opts.ThinkingOptions {
-			if option.ID == effort {
+			if option.ID == effort && option.BudgetTokens > 0 {
 				budget = option.BudgetTokens
+				customBudget = true
 				break
 			}
 		}
 		if budget <= 0 {
 			budget = llm.ThinkingBudget(effort)
 		}
-		if llm.ThinkingEffortOnly(a.config.Model) || strings.Contains(strings.ToLower(a.config.Model), "glm-5.3") {
-			outputConfig = &anthropicOutputConfig{Effort: llm.MapAnthropicEffort(effort)}
-		} else if budget > 0 {
-			thinkingCfg = &anthropicThinkingConfig{Type: "enabled", BudgetTokens: budget}
-			if maxTokens <= budget {
-				maxTokens = budget + llm.DefaultMaxTokens
+		mappedEffort := llm.MapAnthropicEffort(effort)
+		switch thinkingMode {
+		case llm.AnthropicThinkingAdaptive:
+			thinkingCfg = &anthropicThinkingConfig{Type: "adaptive"}
+			if mappedEffort != "" {
+				outputConfig = &anthropicOutputConfig{Effort: mappedEffort}
+				sent.Effort = mappedEffort
+			}
+		case llm.AnthropicThinkingEnabledEffort:
+			thinkingCfg = &anthropicThinkingConfig{Type: "enabled"}
+			if mappedEffort != "" {
+				outputConfig = &anthropicOutputConfig{Effort: mappedEffort}
+				sent.Effort = mappedEffort
+			}
+		case llm.AnthropicThinkingEffortOnly:
+			if mappedEffort != "" {
+				outputConfig = &anthropicOutputConfig{Effort: mappedEffort}
+				sent.Effort = mappedEffort
+			}
+		default:
+			if budget > 0 {
+				if budget < 1024 {
+					budget = 1024
+				}
+				if maxTokens <= budget {
+					// 显式自定义预算大于小额 maxTokens（如测试或小默认上限）时保留留余扩容；
+					// 当 maxTokens 已是模型真实输出上限（>= DefaultMaxTokens）时钳制 budget <= maxTokens-1，防顶超模型硬上限 400。
+					if customBudget && maxTokens < llm.DefaultMaxTokens {
+						maxTokens = budget + llm.DefaultMaxTokens
+					} else if maxTokens > 1024 {
+						budget = maxTokens - 1
+					} else {
+						maxTokens = budget + llm.DefaultMaxTokens
+					}
+				}
+				thinkingCfg = &anthropicThinkingConfig{Type: "enabled", BudgetTokens: budget}
+				sent.ThinkingBudget = true
+				sent.Effort = string(effort)
 			}
 		}
-	} else if supportsThinking && opts.SupportsThinking != nil && !llm.ThinkingAlwaysOn(a.config.Model) {
+	} else if supportsThinking && opts.SupportsThinking != nil && !dialect.AlwaysOn && !isThinkingOffRefused(ep) {
 		thinkingCfg = &anthropicThinkingConfig{Type: "disabled"}
+		sent.ThinkingOff = true
 	}
 
 	curProvider := strings.TrimSpace(a.config.Provider)
@@ -63,17 +109,54 @@ func (a *Anthropic) newRequestWithCodec(
 		curProvider = "anthropic"
 	}
 	supportsImages := llm.SupportsImagesFlag(opts.SupportsImages)
+	allowRedacted := !isRedactedRefused(ep)
+	liftToolImages := isAnthropicToolImagesLifted(ep)
+	padThinking := padsAnthropicThinking(ep)
+
 	sanitized := llm.SanitizeHistory(history)
+	safeIDs := buildSafeAnthropicToolIDs(sanitized)
+	latestAssistant := -1
+	for i, m := range sanitized {
+		if m.Role == llm.RoleAssistant && !isTruncatedThoughtOnly(m) {
+			latestAssistant = i
+		}
+	}
+
+	var curTurnIDs map[string]string
 	messages := make([]anthropicMessage, 0, len(sanitized))
-	for _, message := range sanitized {
-		blocks, err := encodeAnthropicBlocks(message, opts.MediaDir, supportsImages, curProvider, codec)
+	for i, message := range sanitized {
+		if message.Role == llm.RoleAssistant && isTruncatedThoughtOnly(message) {
+			continue
+		}
+		if message.Role == llm.RoleAssistant {
+			curTurnIDs = safeIDs.byTurn[i]
+		}
+		blocks, flags, err := encodeAnthropicBlocks(message, anthropicBlockEncodeOpts{
+			mediaDir:        opts.MediaDir,
+			supportsImages:  supportsImages,
+			curProvider:     curProvider,
+			codec:           codec,
+			replay:          replay,
+			isLatest:        i == latestAssistant,
+			allowRedacted:   allowRedacted,
+			liftToolImages:  liftToolImages,
+			padToolThinking: padThinking,
+			safeIDs:         safeIDs,
+			turnIDs:         curTurnIDs,
+		})
 		if err != nil {
-			return nil, err
+			return nil, sent, err
+		}
+		if flags.redacted {
+			sent.RedactedThinking = true
+		}
+		if flags.inlineToolImage {
+			sent.ToolImagesInline = true
 		}
 		if len(blocks) == 0 {
 			continue
 		}
-		// 若中间某条纯图消息因磁盘文件缺失被跳过，重新合并可能相邻的同角色消息并保持 thinking 前置。
+		// 若中间某条纯图或截断思考消息被跳过，重新合并可能相邻的同角色消息并保持思考块前置。
 		if n := len(messages); n > 0 && messages[n-1].Role == message.Role {
 			messages[n-1].Content = append(messages[n-1].Content, blocks...)
 			if message.Role == llm.RoleAssistant {
@@ -87,6 +170,7 @@ func (a *Anthropic) newRequestWithCodec(
 		})
 	}
 
+	allowCacheControl := !llm.IsParamDropped(ep, llm.ParamCacheControl)
 	var tools []anthropicTool
 	toolsBreak := 0
 	if len(opts.Tools) > 0 {
@@ -95,25 +179,38 @@ func (a *Anthropic) newRequestWithCodec(
 			tools[i] = anthropicTool{
 				Name:        codec.Encode(t.Name),
 				Description: t.Description,
-				InputSchema: llm.CanonicalizeSchema(t.InputSchema),
+				InputSchema: normalizeAnthropicToolSchema(t.InputSchema),
 			}
 		}
-		tools[len(tools)-1].CacheControl = ephemeralCacheControl
-		toolsBreak = 1
+		if allowCacheControl {
+			tools[len(tools)-1].CacheControl = ephemeralCacheControl
+			toolsBreak = 1
+			sent.CacheControl = true
+		}
 	}
 
 	// Anthropic 全请求最多允许 4 处 cache_control 断点：优先满足 tools 末项与 system 分段断点，剩余配额留给末尾消息。
 	const maxTotalAnthropicCacheBreaks = 4
-	maxSysBreaks := maxTotalAnthropicCacheBreaks - toolsBreak
-	if len(messages) > 0 && maxSysBreaks > 2 {
-		maxSysBreaks = maxTotalAnthropicCacheBreaks - toolsBreak - 1
+	maxSysBreaks := 0
+	if allowCacheControl {
+		maxSysBreaks = maxTotalAnthropicCacheBreaks - toolsBreak
+		if len(messages) > 0 && maxSysBreaks > 2 {
+			maxSysBreaks = maxTotalAnthropicCacheBreaks - toolsBreak - 1
+		}
 	}
 	systemBlocks, sysBreaks := buildAnthropicSystemBlocks(opts.System, maxSysBreaks)
-	msgBreaks := min(2, max(0, maxTotalAnthropicCacheBreaks-toolsBreak-sysBreaks))
-	applyAnthropicMessageCacheBreakpoints(messages, msgBreaks)
+	if sysBreaks > 0 {
+		sent.CacheControl = true
+	}
+	if allowCacheControl {
+		msgBreaks := min(2, max(0, maxTotalAnthropicCacheBreaks-toolsBreak-sysBreaks))
+		if applyAnthropicMessageCacheBreakpoints(messages, msgBreaks) > 0 {
+			sent.CacheControl = true
+		}
+	}
 	var meta *anthropicMetadata
-	if strings.TrimSpace(opts.SessionID) != "" {
-		meta = &anthropicMetadata{UserID: strings.TrimSpace(opts.SessionID)}
+	if userID := llm.AnthropicMetadataUserID(opts.SessionID); userID != "" {
+		meta = &anthropicMetadata{UserID: userID}
 	}
 
 	body, err := json.Marshal(anthropicRequest{
@@ -128,18 +225,26 @@ func (a *Anthropic) newRequestWithCodec(
 		Metadata:     meta,
 	})
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, llm.JoinURL(a.config.BaseURL, "/v1/messages"), bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, sent, err
 	}
 	request.Header.Set("content-type", "application/json")
 	request.Header.Set("accept", "text/event-stream")
 	request.Header.Set("anthropic-version", "2023-06-01")
 	request.Header.Set("user-agent", "Plume")
 	request.Header.Set("x-api-key", a.config.APIKey)
-	return request, nil
+	for k, v := range requiredHeaders {
+		request.Header.Set(k, v)
+	}
+	// 仅在 budget_tokens 写法开启思考且端点未拒收 beta 头时附带交错思考头；adaptive 原生交错无需该头。
+	if sent.ThinkingBudget && !isInterleavedRefused(ep) {
+		request.Header.Set("anthropic-beta", interleavedThinkingBeta)
+		sent.InterleavedBeta = true
+	}
+	return request, sent, nil
 }
 
 func buildAnthropicSystemBlocks(segs []llm.SystemSegment, maxBreaks int) ([]anthropicSystemBlock, int) {
@@ -181,7 +286,7 @@ func buildAnthropicSystemBlocks(segs []llm.SystemSegment, maxBreaks int) ([]anth
 	return blocks, placed
 }
 
-func applyAnthropicMessageCacheBreakpoints(messages []anthropicMessage, maxBreakpoints int) {
+func applyAnthropicMessageCacheBreakpoints(messages []anthropicMessage, maxBreakpoints int) int {
 	placed := 0
 	for i := len(messages) - 1; i >= 0 && placed < maxBreakpoints; i-- {
 		blocks := messages[i].Content
@@ -198,6 +303,7 @@ func applyAnthropicMessageCacheBreakpoints(messages []anthropicMessage, maxBreak
 			break
 		}
 	}
+	return placed
 }
 
 func isEmptyAnthropicBlock(b anthropicContentBlock) bool {
@@ -214,44 +320,144 @@ func isEmptyAnthropicBlock(b anthropicContentBlock) bool {
 	}
 }
 
+type anthropicBlockEncodeOpts struct {
+	mediaDir        string
+	supportsImages  bool
+	curProvider     string
+	codec           *llm.ToolNameCodec
+	replay          AnthropicThinkingReplay
+	isLatest        bool
+	allowRedacted   bool
+	liftToolImages  bool
+	padToolThinking bool
+	safeIDs         safeToolIDMap
+	turnIDs         map[string]string
+}
+
+type anthropicBlockEncodeFlags struct {
+	redacted        bool
+	inlineToolImage bool
+}
+
+func isTruncatedThoughtOnly(msg llm.Message) bool {
+	if msg.StopReason != llm.StopLength && msg.StopReason != llm.StopError && msg.StopReason != llm.StopAborted {
+		return false
+	}
+	for _, p := range msg.Content {
+		if p.Type == "tool_use" || (p.Type == "text" && strings.TrimSpace(p.Text) != "") {
+			return false
+		}
+	}
+	return true
+}
+
+func untrustedAnthropicSignatureScope(msg llm.Message, isLatest bool) string {
+	if msg.StopReason == llm.StopAborted || msg.StopReason == llm.StopError {
+		return "last-block"
+	}
+	if msg.StopReason == llm.StopToolUse {
+		return "none"
+	}
+	hasTool := false
+	for _, p := range msg.Content {
+		if p.Type == "tool_use" {
+			hasTool = true
+			break
+		}
+	}
+	if !hasTool || isLatest {
+		return "none"
+	}
+	return "all"
+}
+
+func strPtr(s string) *string {
+	return &s
+}
+
 func encodeAnthropicBlocks(
-	message llm.Message, mediaDir string, supportsImages bool, curProvider string, codec *llm.ToolNameCodec,
-) ([]anthropicContentBlock, error) {
+	message llm.Message,
+	opts anthropicBlockEncodeOpts,
+) ([]anthropicContentBlock, anthropicBlockEncodeFlags, error) {
 	blocks := make([]anthropicContentBlock, 0, len(message.Content))
 	var hoistedImages []anthropicContentBlock
+	var flags anthropicBlockEncodeFlags
 	msgImageCount := countMessageImages(message.Content)
 
-	sameProvider := message.Provider == "" || curProvider == "" ||
-		strings.EqualFold(strings.TrimSpace(message.Provider), strings.TrimSpace(curProvider))
+	sameProvider := message.Provider == "" || opts.curProvider == "" ||
+		strings.EqualFold(strings.TrimSpace(message.Provider), strings.TrimSpace(opts.curProvider))
+	sameAPI := message.API == "" || message.API == anthropicAPI
+	untrusted := "none"
+	if message.Role == llm.RoleAssistant {
+		untrusted = untrustedAnthropicSignatureScope(message, opts.isLatest)
+	}
 
-	for _, part := range message.Content {
+	hasThinking := false
+	hasToolUse := false
+	for idx, part := range message.Content {
 		switch part.Type {
 		case "thinking":
-			// 仅回放同源 Anthropic Messages 签名思考块；切换供应商或协议时严格剥离，绝不泄露或转普通文本。
-			if message.Role == llm.RoleAssistant && sameProvider && part.Thinking != "" && part.Signature != "" &&
-				part.EncryptedContent == "" && part.ReasoningField == "" &&
-				(message.API == "" || message.API == string(llm.APIAnthropicMessages)) &&
-				!strings.HasPrefix(part.Signature, "rs_") {
+			if message.Role != llm.RoleAssistant || opts.replay == thinkingReplayNone || !sameProvider || !sameAPI {
+				continue
+			}
+			// 严禁把 Responses 推理块或 Chat 文本推理字段跨协议混入 Anthropic 思考块。
+			if part.ReasoningField != "" || strings.HasPrefix(part.Signature, "rs_") {
+				continue
+			}
+			if part.Redacted && part.EncryptedContent != "" {
+				if !opts.allowRedacted {
+					continue
+				}
+				blocks = append(blocks, anthropicContentBlock{
+					Type: "redacted_thinking",
+					Data: part.EncryptedContent,
+				})
+				flags.redacted = true
+				hasThinking = true
+				continue
+			}
+			if part.EncryptedContent != "" {
+				continue
+			}
+			trustedSig := part.Signature
+			if untrusted == "all" || (untrusted == "last-block" && idx == len(message.Content)-1) {
+				trustedSig = ""
+			}
+			if trustedSig != "" && part.Thinking != "" {
 				blocks = append(blocks, anthropicContentBlock{
 					Type:      "thinking",
 					Thinking:  part.Thinking,
-					Signature: part.Signature,
+					Signature: strPtr(trustedSig),
 				})
+				hasThinking = true
+			} else if opts.replay == thinkingReplayUnsigned && strings.TrimSpace(part.Thinking) != "" {
+				blocks = append(blocks, anthropicContentBlock{
+					Type:      "thinking",
+					Thinking:  part.Thinking,
+					Signature: strPtr(""),
+				})
+				hasThinking = true
 			}
 		case "tool_use":
 			if message.Role == llm.RoleAssistant && part.ID != "" && part.Name != "" {
 				blocks = append(blocks, anthropicContentBlock{
 					Type:  "tool_use",
-					ID:    part.ID,
-					Name:  codec.Encode(part.Name),
+					ID:    opts.safeIDs.resolve(opts.turnIDs, part.ID),
+					Name:  opts.codec.Encode(part.Name),
 					Input: llm.ReplayToolArguments(part),
 				})
+				hasToolUse = true
 			}
 		case "tool_result":
 			if message.Role == llm.RoleUser && part.ToolUseID != "" {
-				block, hoisted, err := encodeAnthropicToolResult(part, mediaDir, supportsImages, msgImageCount)
+				mappedPart := part
+				mappedPart.ToolUseID = opts.safeIDs.resolve(opts.turnIDs, part.ToolUseID)
+				block, hoisted, inlinedImg, err := encodeAnthropicToolResult(mappedPart, opts.mediaDir, opts.supportsImages, msgImageCount, opts.liftToolImages)
 				if err != nil {
-					return nil, err
+					return nil, flags, err
+				}
+				if inlinedImg {
+					flags.inlineToolImage = true
 				}
 				blocks = append(blocks, block)
 				hoistedImages = append(hoistedImages, hoisted...)
@@ -260,16 +466,22 @@ func encodeAnthropicBlocks(
 			if message.Role != llm.RoleUser {
 				continue
 			}
-			if !supportsImages {
+			if !opts.supportsImages {
 				blocks = append(blocks, anthropicContentBlock{Type: "text", Text: llm.VisionOmittedPlaceholder})
 				continue
 			}
-			mt, data, err := llm.ResolveWireImageBase64Budget(part, mediaDir, msgImageCount)
+			mt, data, err := llm.ResolveWireImageBase64Budget(part, opts.mediaDir, msgImageCount)
 			if err != nil {
-				return nil, err
+				return nil, flags, err
 			}
 			normMT, ok := llm.NormalizeAnthropicImageMediaType(mt)
-			if !ok || data == "" {
+			if !ok {
+				if strings.TrimSpace(mt) != "" {
+					blocks = append(blocks, anthropicContentBlock{Type: "text", Text: "[unsupported image: " + mt + "]"})
+				}
+				continue
+			}
+			if data == "" {
 				continue
 			}
 			blocks = append(blocks, anthropicContentBlock{
@@ -281,15 +493,25 @@ func encodeAnthropicBlocks(
 				},
 			})
 		case "text":
-			if part.Text != "" {
+			// Anthropic 拒收纯空白文本块，仅保留含可见字符的文本。
+			if strings.TrimSpace(part.Text) != "" {
 				blocks = append(blocks, anthropicContentBlock{Type: "text", Text: part.Text})
 			}
 		}
 	}
+	if message.Role == llm.RoleAssistant && opts.padToolThinking && hasToolUse && !hasThinking {
+		padded := make([]anthropicContentBlock, 0, len(blocks)+1)
+		padded = append(padded, anthropicContentBlock{
+			Type:      "thinking",
+			Thinking:  " ",
+			Signature: strPtr(""),
+		})
+		blocks = append(padded, blocks...)
+	}
 	if len(hoistedImages) > 0 {
 		blocks = append(blocks, hoistedImages...)
 	}
-	return blocks, nil
+	return blocks, flags, nil
 }
 
 func countMessageImages(parts []llm.Content) int {
@@ -304,7 +526,9 @@ func countMessageImages(parts []llm.Content) int {
 	return max(1, n)
 }
 
-func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages bool, batchCount int) (anthropicContentBlock, []anthropicContentBlock, error) {
+func encodeAnthropicToolResult(
+	part llm.Content, mediaDir string, supportsImages bool, batchCount int, liftImages bool,
+) (anthropicContentBlock, []anthropicContentBlock, bool, error) {
 	block := anthropicContentBlock{
 		Type:      "tool_result",
 		ToolUseID: part.ToolUseID,
@@ -316,7 +540,7 @@ func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages
 			text = "Tool failed with no output."
 		}
 		block.Content = text
-		return block, nil, nil
+		return block, nil, false, nil
 	}
 	if !supportsImages {
 		text := part.Result
@@ -327,18 +551,28 @@ func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages
 			text += llm.VisionOmittedPlaceholder
 		}
 		block.Content = text
-		return block, nil, nil
+		return block, nil, false, nil
 	}
 
 	var imgBlocks []anthropicContentBlock
 	var imgParts []anthropicToolResultPart
+	resultText := part.Result
 	for _, img := range part.Images {
 		mt, data, err := llm.ResolveWireImageBase64Budget(img, mediaDir, batchCount)
 		if err != nil {
-			return anthropicContentBlock{}, nil, err
+			return anthropicContentBlock{}, nil, false, err
 		}
 		normMT, ok := llm.NormalizeAnthropicImageMediaType(mt)
-		if !ok || data == "" {
+		if !ok {
+			if strings.TrimSpace(mt) != "" {
+				if resultText != "" {
+					resultText += "\n"
+				}
+				resultText += "[unsupported image: " + mt + "]"
+			}
+			continue
+		}
+		if data == "" {
 			continue
 		}
 		src := &anthropicImageSource{Type: "base64", MediaType: normMT, Data: data}
@@ -346,32 +580,36 @@ func encodeAnthropicToolResult(part llm.Content, mediaDir string, supportsImages
 		imgParts = append(imgParts, anthropicToolResultPart{Type: "image", Source: src})
 	}
 	if len(imgParts) == 0 {
-		text := part.Result
+		text := resultText
 		if part.IsError && strings.TrimSpace(text) == "" {
 			text = "Tool failed with no output."
 		}
 		block.Content = text
-		return block, nil, nil
+		return block, nil, false, nil
 	}
-	// Anthropic API 不允许 is_error=true 的 tool_result 内嵌图片块，必须提升至该 user 消息的 tool_result 之后。
-	if part.IsError {
-		text := part.Result
+	// Anthropic API 不允许 is_error=true 的 tool_result 内嵌图片块，且部分兼容网关拒收任意内嵌工具图，统一提升至 tool_result 之后。
+	if part.IsError || liftImages {
+		text := resultText
 		if strings.TrimSpace(text) == "" {
-			text = "Tool failed with no output."
+			if part.IsError {
+				text = "Tool failed with no output."
+			} else {
+				text = "Image(s) attached after this tool result."
+			}
 		}
 		block.Content = text
-		return block, imgBlocks, nil
+		return block, imgBlocks, false, nil
 	}
 
 	parts := make([]anthropicToolResultPart, 0, 1+len(imgParts))
-	if part.Result != "" {
-		parts = append(parts, anthropicToolResultPart{Type: "text", Text: part.Result})
+	if resultText != "" {
+		parts = append(parts, anthropicToolResultPart{Type: "text", Text: resultText})
 	}
 	parts = append(parts, imgParts...)
 	block.Content = parts
-	return block, nil, nil
+	return block, nil, true, nil
 }
 
 func isWireThinkingBlock(b anthropicContentBlock) bool {
-	return b.Type == "thinking"
+	return b.Type == "thinking" || b.Type == "redacted_thinking"
 }

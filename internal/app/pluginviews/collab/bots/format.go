@@ -167,11 +167,12 @@ func permAllowed(p, global string) bool {
 	return !(global == permAsk && p == permAuto)
 }
 
-// effectivePerm 是拍档实际生效的档位：跟随全局就是全局档位，否则取拍档自己和全局里更严的，和宿主开轮时的算法一致。
+// effectivePerm 是拍档实际生效的档位：跟随全局就是全局档位（后端同步发显式清除哨兵 "inherit"），
+// 否则取拍档自己和全局里更严的，和宿主开轮时的算法一致。
 // 项目设置还能按项目再收紧，那要看在哪个项目里干活，这里不算。
 func effectivePerm(own, global string) string {
-	if global != permAsk && global != permAuto && global != permFull {
-		global = permAuto // 和核心一样，没设过就是「帮我批准」
+	if global != permAsk && global != permAuto && global != permBypass {
+		global = permAuto // 和核心一样，没设过或历史非法值均回落「帮我批准」
 	}
 	if own == permFollow || permRank(own) >= permRank(global) {
 		return global
@@ -179,7 +180,7 @@ func effectivePerm(own, global string) string {
 	return own
 }
 
-// permRank 是档位的宽松程度：请求批准最严，完全访问最宽。
+// permRank 是档位的宽松程度：请求批准最严，完全访问（bypass）最宽。
 func permRank(p string) int {
 	switch p {
 	case permAsk:

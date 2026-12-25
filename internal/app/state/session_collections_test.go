@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"plume/internal/core/agent"
 	"plume/internal/core/session"
 )
 
@@ -253,10 +252,9 @@ func TestSessionViewOwnershipAndDraftIsolation(t *testing.T) {
 		t.Fatalf("新建 SessionView 默认字段不符：%+v", v1)
 	}
 	v1.Loading = true
-	v1.PermOverride = agent.PermissionFull
 	v1.Queue = []session.QueueItem{{ID: "q1", Text: "queued"}}
 	reused, created2 := a.EnsureSessionView("s1")
-	if created2 || reused != v1 || !reused.Loading || reused.PermOverride != agent.PermissionFull || len(reused.Queue) != 1 {
+	if created2 || reused != v1 || !reused.Loading || len(reused.Queue) != 1 {
 		t.Fatalf("EnsureSessionView 命中活实例必须原样复用：reused=%v created=%v", reused, created2)
 	}
 

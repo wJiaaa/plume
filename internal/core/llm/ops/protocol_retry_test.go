@@ -74,8 +74,13 @@ func TestAnthropicCacheBreakpointsAndToolResultImages(t *testing.T) {
 		t.Fatalf("tools 应仅在末项挂 cache_control：%#v", toolsArr)
 	}
 	meta := gotReq["metadata"].(map[string]any)
-	if meta["user_id"] != "sess-cache-1" {
-		t.Fatalf("metadata.user_id 不符：%#v", meta)
+	rawUserID, _ := meta["user_id"].(string)
+	var parsedUserID struct {
+		DeviceID  string `json:"device_id"`
+		SessionID string `json:"session_id"`
+	}
+	if err := json.Unmarshal([]byte(rawUserID), &parsedUserID); err != nil || parsedUserID.SessionID != "sess-cache-1" || len(parsedUserID.DeviceID) != 64 {
+		t.Fatalf("metadata.user_id 应编码为含 device_id 与 session_id 的 JSON：%#v", meta)
 	}
 
 	msgs := gotReq["messages"].([]any)

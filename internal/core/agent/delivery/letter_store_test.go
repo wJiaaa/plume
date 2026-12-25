@@ -19,28 +19,30 @@ func TestDecideInboundMatrixFailClosed(t *testing.T) {
 		toMode      string
 		wantVerdict InboundVerdict
 	}{
-		// 默认 "" 与 mode_parity：仅 to==full && from!=full 扣留，其余放行。
+		// 默认 "" 与 mode_parity：仅 to==bypass && from!=bypass 扣留，其余放行。
 		{"default_ask_to_ask", InboundPolicyDefault, "ask", "ask", VerdictQueue},
 		{"default_ask_to_auto", InboundPolicyDefault, "ask", "auto", VerdictQueue},
 		{"default_auto_to_ask", InboundPolicyDefault, "auto", "ask", VerdictQueue},
 		{"default_auto_to_auto", InboundPolicyDefault, "auto", "auto", VerdictQueue},
-		{"default_full_to_ask", InboundPolicyDefault, "full", "ask", VerdictQueue},
-		{"default_full_to_auto", InboundPolicyDefault, "full", "auto", VerdictQueue},
-		{"default_full_to_full", InboundPolicyDefault, "full", "full", VerdictQueue},
-		{"parity_ask_to_full_awaits", InboundPolicyModeParity, "ask", "full", VerdictAwait},
-		{"parity_auto_to_full_awaits", InboundPolicyModeParity, "auto", "full", VerdictAwait},
+		{"default_bypass_to_ask", InboundPolicyDefault, "bypass", "ask", VerdictQueue},
+		{"default_bypass_to_auto", InboundPolicyDefault, "bypass", "auto", VerdictQueue},
+		{"default_bypass_to_bypass", InboundPolicyDefault, "bypass", "bypass", VerdictQueue},
+		{"parity_ask_to_bypass_awaits", InboundPolicyModeParity, "ask", "bypass", VerdictAwait},
+		{"parity_auto_to_bypass_awaits", InboundPolicyModeParity, "auto", "bypass", VerdictAwait},
 
-		// fail-closed：未知/空 toMode 视同 full，未知/空 fromMode 视同 ask。
+		// fail-closed：未知/空（含历史 "full"）toMode 视同 bypass，未知/空 fromMode 视同 ask。
 		{"failclosed_unknown_to_from_auto", InboundPolicyModeParity, "auto", "", VerdictAwait},
 		{"failclosed_unknown_to_from_bogus", InboundPolicyModeParity, "bogus", "bogus", VerdictAwait},
-		{"failclosed_unknown_from_to_full", InboundPolicyModeParity, "", "full", VerdictAwait},
-		{"failclosed_unknown_to_from_full_allowed", InboundPolicyModeParity, "full", "", VerdictQueue},
+		{"failclosed_unknown_from_to_bypass", InboundPolicyModeParity, "", "bypass", VerdictAwait},
+		{"failclosed_legacy_full_from_to_bypass", InboundPolicyModeParity, "full", "bypass", VerdictAwait},
+		{"failclosed_legacy_full_to_from_auto", InboundPolicyModeParity, "auto", "full", VerdictAwait},
+		{"failclosed_unknown_to_from_bypass_allowed", InboundPolicyModeParity, "bypass", "", VerdictQueue},
 
 		// 显式收紧策略：hold / refuse，以及非法或退役取值（含 accept）一律 fail-closed -> hold。
-		{"retired_accept_failclosed_hold", InboundPolicy("accept"), "ask", "full", VerdictAwait},
-		{"hold_blocks_even_full_to_ask", InboundPolicyHold, "full", "ask", VerdictAwait},
-		{"refuse_rejects_even_full_to_ask", InboundPolicyRefuse, "full", "ask", VerdictRefuse},
-		{"unknown_policy_failclosed_hold", InboundPolicy("unknown"), "full", "ask", VerdictAwait},
+		{"retired_accept_failclosed_hold", InboundPolicy("accept"), "ask", "bypass", VerdictAwait},
+		{"hold_blocks_even_bypass_to_ask", InboundPolicyHold, "bypass", "ask", VerdictAwait},
+		{"refuse_rejects_even_bypass_to_ask", InboundPolicyRefuse, "bypass", "ask", VerdictRefuse},
+		{"unknown_policy_failclosed_hold", InboundPolicy("unknown"), "bypass", "ask", VerdictAwait},
 	}
 
 	for _, tc := range cases {
@@ -217,7 +219,7 @@ func TestLetterStoreCrashConvergenceAndRecordsTailDedup(t *testing.T) {
 	}
 }
 
-func TestClaimParityRecheckBlocksMidFlightUpgradeToFull(t *testing.T) {
+func TestClaimParityRecheckBlocksMidFlightUpgradeToBypass(t *testing.T) {
 	clk := newFakeClock(time.Date(2026, 12, 24, 17, 0, 0, 0, time.UTC))
 	coord := NewCoordinator(CoordinatorOptions{
 		Clock: clk.Now,
@@ -246,28 +248,28 @@ func TestClaimParityRecheckBlocksMidFlightUpgradeToFull(t *testing.T) {
 	}
 	clk.Advance(BackgroundCoalesceWindow)
 
-	// 2. 400ms 窗口内收件会话被用户切至 full 档：Claim 实时复核必须剥离并转入 awaiting("mode_upgraded")！
-	if _, ok := coord.Hub().Claim("sess-target", ClaimWake, InboundPolicyModeParity, "full"); ok {
-		t.Fatal("收件方已切至 full 档时，未受信 auto 来信绝不得经 Claim 放行")
+	// 2. 400ms 窗口内收件会话被用户切至 bypass 档：Claim 实时复核必须剥离并转入 awaiting("mode_upgraded")！
+	if _, ok := coord.Hub().Claim("sess-target", ClaimWake, InboundPolicyModeParity, "bypass"); ok {
+		t.Fatal("收件方已切至 bypass 档时，未受信 auto 来信绝不得经 Claim 放行")
 	}
 	rec, ok := coord.Ledger().Get(ltr.ID)
 	if !ok || rec.Fate != LetterAwaiting || rec.Reason != "mode_upgraded" {
 		t.Fatalf("TOCTOU 拦截后账本必须迁至 LetterAwaiting(mode_upgraded)：ok=%v rec=%+v", ok, rec)
 	}
-	// 物理分池不变量：用户在 full 会话发普通消息触发 ClaimTurnStart，绝不能顺带排空 awaiting 来信！
-	if _, leaked := coord.Hub().Claim("sess-target", ClaimTurnStart, InboundPolicyModeParity, "full"); leaked {
+	// 物理分池不变量：用户在 bypass 会话发普通消息触发 ClaimTurnStart，绝不能顺带排空 awaiting 来信！
+	if _, leaked := coord.Hub().Claim("sess-target", ClaimTurnStart, InboundPolicyModeParity, "bypass"); leaked {
 		t.Fatal("awaiting 来信物理不进 held，ClaimTurnStart 绝不得泄露未审批来信")
 	}
 
-	// 3. 人工点放行（ApproveLetter 设置 Trusted=true 并重新入队）后，full 档 Claim 应正常放行。
+	// 3. 人工点放行（ApproveLetter 设置 Trusted=true 并重新入队）后，bypass 档 Claim 应正常放行。
 	approved, ok := coord.ApproveLetter(ltr.ID)
 	if !ok || !approved.Trusted {
 		t.Fatalf("ApproveLetter 应将来信标记 Trusted=true 并迁至 LetterQueued：ok=%v ltr=%+v", ok, approved)
 	}
 	clk.Advance(BackgroundCoalesceWindow)
-	claimed, ok := coord.Hub().Claim("sess-target", ClaimWake, InboundPolicyModeParity, "full")
+	claimed, ok := coord.Hub().Claim("sess-target", ClaimWake, InboundPolicyModeParity, "bypass")
 	if !ok || len(claimed.Items) != 1 || claimed.Items[0].Letter.ID != ltr.ID {
-		t.Fatalf("人工放行后 Trusted=true 来信应顺利通过 full 档 Claim：ok=%v items=%+v", ok, claimed.Items)
+		t.Fatalf("人工放行后 Trusted=true 来信应顺利通过 bypass 档 Claim：ok=%v items=%+v", ok, claimed.Items)
 	}
 
 	// 4. 另验证收件方切降档触发 RejudgeAwaiting 自动放行，以及 200 封未决上限硬拦。

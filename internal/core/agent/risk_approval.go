@@ -4,12 +4,88 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
 )
+
+// ApprovalVerdict 表示审批卡或闸门返回的结构化裁决动词。
+type ApprovalVerdict string
+
+// VerdictDeny 等常量定义单次审批的四种裁决出口（含切档或联审触发的 VerdictRejudge）。
+const (
+	VerdictDeny        ApprovalVerdict = "deny"
+	VerdictAllowOnce   ApprovalVerdict = "allow_once"
+	VerdictAllowAlways ApprovalVerdict = "allow_always"
+	VerdictRejudge     ApprovalVerdict = "rejudge"
+)
+
+// ApprovalSource 标识最终审批结论的产生来源，用于工具结果语义化与遥测脱敏记录。
+type ApprovalSource string
+
+// SourceHuman 等常量定义审批闸门的全部结论来源。
+const (
+	SourceHuman       ApprovalSource = "human"
+	SourceAlwaysGrant ApprovalSource = "always_grant"
+	SourceHook        ApprovalSource = "hook"
+	SourceBypass      ApprovalSource = "bypass"
+	SourceAutoBlocked ApprovalSource = "auto_blocked"
+	SourceUnavailable ApprovalSource = "unavailable"
+)
+
+// ApprovalDecision 是全仓唯一的审批结果结构体。
+type ApprovalDecision struct {
+	Verdict  ApprovalVerdict `json:"verdict"`
+	Feedback string          `json:"feedback,omitempty"` // 非空表示「拒绝并附引导」，同轮继续推演
+	Source   ApprovalSource  `json:"source,omitempty"`
+}
+
+// Approved 报告裁决是否为放行（allow_once / allow_always）。
+func (d ApprovalDecision) Approved() bool {
+	return d.Verdict == VerdictAllowOnce || d.Verdict == VerdictAllowAlways
+}
+
+// HasFeedback 报告裁决是否为携带用户引导意见的拒绝，触发同轮续跑而非停轮。
+func (d ApprovalDecision) HasFeedback() bool {
+	return d.Verdict == VerdictDeny && strings.TrimSpace(d.Feedback) != ""
+}
+
+// GrantCommitFunc 在永久授权落盘成功且后置钩子通过后触发，通知 UI 重判同会话同类待审卡。
+type GrantCommitFunc func(sessionID string, grant AlwaysAllowGrant)
+
+// ErrPermissionChanged 表示审批卡挂着时用户切了档位或命中新授权：tc.Permission 已换成新档位，发起方从头再判一次（只回给标了 Rejudge 的请求）。
+var ErrPermissionChanged = errors.New("agent: permission mode changed while waiting for approval")
+
+// ApprovalRequest 描述一张需要人工确认的审批卡内容。
+type ApprovalRequest struct {
+	RecordAnswerer  func(string)    `json:"-"`
+	ID              string          `json:"id,omitempty"`
+	CallID          string          `json:"callId,omitempty"`
+	SessionID       string          `json:"sessionId,omitempty"`
+	ToolName        string          `json:"toolName,omitempty"`
+	Title           string          `json:"title,omitempty"`
+	Summary         string          `json:"summary,omitempty"`
+	Reason          string          `json:"reason,omitempty"`
+	Detail          string          `json:"detail,omitempty"`
+	DiffPath        string          `json:"diffPath,omitempty"`
+	DiffOld         string          `json:"diffOld,omitempty"`
+	DiffNew         string          `json:"diffNew,omitempty"`
+	Subject         string          `json:"subject,omitempty"`
+	Plugin          string          `json:"plugin,omitempty"`    // 提出方命名空间：空表示核心，非空表示对应插件/内置工具集
+	ToolInput       json.RawMessage `json:"toolInput,omitempty"` // 当前工具调用原始/改写后入参，供外层审批护栏与 PermissionRequest 钩子核验
+	AllowAlways     bool            `json:"allowAlways,omitempty"`
+	IsEscalation    bool            `json:"isEscalation,omitempty"`    // 显式标记提权审批，任何外层 tool.approve 钩子均不可改为放行
+	MustAskHuman    bool            `json:"mustAskHuman,omitempty"`    // 显式标记 ask/auto 下强制人工确认红线，不可被钩子或持久授权绕过
+	BypassNonExempt bool            `json:"bypassNonExempt,omitempty"` // 显式标记完全访问下唯一不豁免的自保护红线（写 DataDir 配置/核心库或 .plume/config.json）
+	SkipPromptHooks bool            `json:"-"`                         // 为 true 表示本次审批由前置拦截层（如 PreToolUse ask）直接发起，跳过 tool.approve 外层/人审前钩子与预批准防递归
+	Rejudge         bool            `json:"-"`                         // 发起方认 ErrPermissionChanged、会按新档位从头再判（命令要跟着换沙箱）；没标的由审批闸门按新档位兜底
+}
+
+// Approver 由宿主界面实现：阻塞等待人在审批卡上作答或 ctx 取消。
+type Approver func(ctx context.Context, req ApprovalRequest) (ApprovalDecision, error)
 
 // CommandRisk 描述对一条 shell 命令的风险判定。
 type CommandRisk = approval.CommandRisk
@@ -21,7 +97,7 @@ func AssessCommand(command string, scope workspace.Scope) CommandRisk {
 
 // AssessCommandFor 按权限档位评估 shell 命令风险（经 approval 双语法与包装器递归引擎统一判定）。
 func AssessCommandFor(command string, scope workspace.Scope, perm PermissionMode) CommandRisk {
-	return approval.AssessCommand(command, scope, approval.PermissionMode(NormalizePermissionMode(perm)))
+	return approval.AssessCommand(command, scope, approval.NormalizeMode(perm))
 }
 
 // IsCompoundCommand 判断命令是否包含管道、重定向、后台符或子 Shell 等复合语法。
@@ -46,6 +122,11 @@ func CommandWriteTargets(command, cwd string) []string {
 // CommandWritesDataDir 判断命令行是否明确向 Plume 数据目录执行写/改/删操作。
 func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 	return approval.CommandWritesDataDir(command, scope)
+}
+
+// CommandWritesProjectPlumeConfig 判断命令行是否明确写入、删除或重命名任意 .plume/config.json 或 .plume 目录。
+func CommandWritesProjectPlumeConfig(command string, scope workspace.Scope) bool {
+	return approval.CommandWritesProjectPlumeConfig(command, scope)
 }
 
 // IsReadOnlyShellCommand 判断 Shell 命令串是否仅执行安全只读操作（与 IsReadOnlyCommand 共用同一引擎）。
@@ -131,62 +212,51 @@ type ToolApproveResult struct {
 	DenyReason   string
 }
 
-// IsProtectedApproval 按默认受限模式判定审批请求是否属于不可被任何外层钩子放行的提权请求或写 Plume 数据目录操作。
-func IsProtectedApproval(scope workspace.Scope, req ApprovalRequest) (isEscalation bool, isDataDirWrite bool) {
-	return IsProtectedApprovalFor(scope, PermissionAuto, false, req)
+// BuildDeniedToolOutput 将审批闸门返回的拒绝裁决映射为统一工具输出：
+// - ctx 取消 -> Status="stopped"；
+// - SourceAutoBlocked -> 无人值守自动拦截文案；
+// - HasFeedback -> Status="denied" + SkipRepetition=true（同轮继续推演，不置 Terminate）；
+// - 人工纯拒绝 -> Status="denied" + Terminate="denied"（跳过同批剩余调用并干净结束本轮）。
+func BuildDeniedToolOutput(ctx context.Context, dec ApprovalDecision, reason, deniedContent, deniedSummary string) ToolOutput {
+	if ctx != nil && ctx.Err() != nil {
+		return ToolOutput{
+			Content: deniedContent,
+			IsError: true,
+			Status:  "stopped",
+			Summary: deniedSummary,
+		}
+	}
+	if dec.Source == SourceAutoBlocked {
+		return ToolOutput{
+			Content: approval.BlockedMessage(reason),
+			IsError: true,
+			Status:  "denied",
+			Summary: approval.BlockedSummary(reason),
+		}
+	}
+	if dec.HasFeedback() {
+		return ToolOutput{
+			Content:        deniedContent + "\n用户说明：" + strings.TrimSpace(dec.Feedback),
+			IsError:        true,
+			Status:         "denied",
+			Summary:        deniedSummary,
+			SkipRepetition: true,
+		}
+	}
+	term := ""
+	if dec.Source == SourceHuman {
+		term = "denied"
+	}
+	return ToolOutput{
+		Content:   deniedContent,
+		IsError:   true,
+		Status:    "denied",
+		Summary:   deniedSummary,
+		Terminate: term,
+	}
 }
 
-// IsProtectedApprovalFor 按实际权限档与计划只读态判定审批请求是否受硬保护，与 approval.EvaluateBash 语义保持 100% 一致：
-// 在非只读 PermissionFull 档下，bash/monitor 携带 escalate=true 若未命中硬红线（DataDir/密钥/持久化后门）不视为提权保护；
-// 外部插件特权能力 process.escalate 与写 Plume 数据目录在任意档位始终受硬保护。
-func IsProtectedApprovalFor(scope workspace.Scope, perm PermissionMode, readOnly bool, req ApprovalRequest) (isEscalation bool, isDataDirWrite bool) {
-	isEscalation = req.IsEscalation
-	var input map[string]any
-	if len(req.ToolInput) > 0 {
-		_ = json.Unmarshal(req.ToolInput, &input)
-	}
-	permNorm := approval.PermissionMode(NormalizePermissionMode(perm))
-	escalateArg := approvalBoolArg(input, "escalate")
-	if escalateArg && (permNorm != approval.PermissionFull || readOnly) {
-		isEscalation = true
-	}
-	name := strings.TrimSpace(req.ToolName)
-	if strings.EqualFold(name, "process.escalate") {
-		isEscalation = true
-	}
-	if name == "bash" || name == "monitor" {
-		cmd := approvalStrArg(input, "command", "cmd")
-		if cmd == "" {
-			cmd = strings.TrimSpace(req.Detail)
-		}
-		if cmd != "" {
-			if approval.EvaluateBash(scope, cmd, permNorm, readOnly, escalateArg, "").MustAskHuman {
-				isEscalation = true
-			}
-			if CommandWritesDataDir(cmd, scope) {
-				isDataDirWrite = true
-			}
-		}
-	}
-	if strings.TrimSpace(scope.DataDir) != "" {
-		candidates := []string{req.DiffPath, approvalStrArg(input, "path", "file", "filePath", "file_path", "target", "destination")}
-		if name != "bash" && name != "monitor" {
-			candidates = append(candidates, req.Detail)
-		}
-		for _, raw := range candidates {
-			if isProtectedDataDirTarget(scope, raw) {
-				isDataDirWrite = true
-				break
-			}
-		}
-		if CommandWritesDataDir(req.Detail, scope) {
-			isDataDirWrite = true
-		}
-	}
-	return isEscalation, isDataDirWrite
-}
-
-func isSessionScopedApprovalSubject(subject string) bool {
+func isEvalOnlyOnceSubject(subject string) bool {
 	return strings.HasPrefix(strings.TrimSpace(subject), "browser:eval:")
 }
 
@@ -260,7 +330,7 @@ func appendPreservingOriginal(orig, cur, extra string) string {
 
 func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req ApprovalRequest) (ApprovalDecision, error) {
 	if tc == nil {
-		return DecisionDeny, nil
+		return ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -278,21 +348,37 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		req.ToolInput = append(json.RawMessage(nil), tc.CurrentToolInput...)
 	}
 
-	origReason, origDetail, origAllowAlways := req.Reason, req.Detail, req.AllowAlways
-	check := CheckProtectedToolInput(tc.Scope, tc.Permission, tc.EffectiveReadOnly, req.ToolName, req.ToolInput, &req)
-	isEsc, isDataWrite := check.IsEscalation, check.IsDataDirWrite
-	// 因为 MustAskHuman/MalformedInput 代表宿主裁决的强制人审红线（与提权语义解耦），所以并入 protected 阻断前置钩子自动放行与永久授权。
-	protected := check.Protected()
+	origReason, origDetail := req.Reason, req.Detail
+	origAllowAlways := req.AllowAlways
+	origIsEscalation, origMustAskHuman, origBypassNonExempt := req.IsEscalation, req.MustAskHuman, req.BypassNonExempt
 	isInteraction := req.ToolName == "ask_user" || req.ToolName == "submit_plan"
-	// 仅对不允许「以后不再问」的非交互式审批锁死 PreToolUse 预批准与 PermissionRequest 自动放行（fail-closed），
-	// 不改变既有 BeforeToolApprove (order<1000) 对未显式设 AllowAlways 审批请求的既有语义。
-	promptAllowBlocked := protected || (!origAllowAlways && !isInteraction)
-	noAlways := protected || tc.DisableAlwaysAllow || strings.EqualFold(strings.TrimSpace(req.ToolName), ProxyToolCall)
-	sessionScoped := isSessionScopedApprovalSubject(req.Subject)
-	req.IsEscalation = isEsc
-	if noAlways {
-		req.AllowAlways = false
+	isProxy := strings.EqualFold(strings.TrimSpace(req.ToolName), ProxyToolCall)
+	evalOnceOnly := isEvalOnlyOnceSubject(req.Subject)
+
+	mode := approval.NormalizeMode(tc.Permission)
+	attendance := tc.Attendance
+	standingDisabled := tc.DisableStandingGrants
+
+	var (
+		check              ProtectedCheck
+		protected          bool
+		promptAllowBlocked bool
+		noStanding         bool
+	)
+	refreshGuard := func() {
+		req.IsEscalation = origIsEscalation
+		req.MustAskHuman = origMustAskHuman
+		req.BypassNonExempt = origBypassNonExempt
+		check = CheckProtectedToolInput(tc.Scope, mode, tc.EffectiveReadOnly, req.ToolName, req.ToolInput, &req)
+		protected = check.Protected()
+		promptAllowBlocked = protected || (!origAllowAlways && !isInteraction)
+		noStanding = protected || standingDisabled || isProxy || evalOnceOnly || strings.TrimSpace(req.Subject) == ""
+		req.IsEscalation = check.IsEscalation
+		req.MustAskHuman = check.MustAskHuman
+		req.BypassNonExempt = check.BypassNonExempt
+		req.AllowAlways = origAllowAlways && !noStanding
 	}
+	refreshGuard()
 
 	hooks := tc.effectiveHooks()
 	var preHooks, promptHooks, postHooks []Hook
@@ -316,13 +402,13 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		}
 		return ToolApproveInput{
 			SessionID: tc.SessionID, TurnID: tc.TurnID, CallID: req.CallID,
-			CWD: tc.Scope.CWD, PermissionMode: tc.Permission, ReadOnly: tc.EffectiveReadOnly,
-			Request: reqCopy, IsEscalation: isEsc, IsDataDirWrite: isDataWrite, Protected: protected,
+			CWD: tc.Scope.CWD, PermissionMode: mode, ReadOnly: tc.EffectiveReadOnly,
+			Request: reqCopy, IsEscalation: check.IsEscalation, IsDataDirWrite: check.IsDataDirWrite, Protected: protected,
 		}
 	}
-	finish := func(approved bool, dec ApprovalDecision, source string, retErr error) (ApprovalDecision, error) {
-		if source != "always_allow" {
-			observeApproval(tc, req, approved, retErr)
+	finish := func(dec ApprovalDecision, retErr error) (ApprovalDecision, error) {
+		if dec.Source != SourceAlwaysGrant {
+			observeApproval(tc, req, dec.Approved(), retErr)
 		}
 		return dec, retErr
 	}
@@ -338,7 +424,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 			req.Detail = appendPreservingOriginal(origDetail, req.Detail, res.AppendDetail)
 			switch res.Decision {
 			case ToolApproveDeny:
-				return finish(false, DecisionDeny, "hook", nil)
+				return finish(ApprovalDecision{Verdict: VerdictDeny, Source: SourceHook}, nil)
 			case ToolApproveAsk:
 				preDec = ToolApproveAsk
 			case ToolApproveAllow:
@@ -349,27 +435,23 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		}
 	}
 
-	approved, dec, source, appErr := false, DecisionDeny, "", error(nil)
-	mode := NormalizePermissionMode(tc.Permission)
+	dec, appErr := ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}, error(nil)
 	for rejudged := true; rejudged; {
 		rejudged = false
 		switch {
-		case !req.SkipPromptHooks && !noAlways && !sessionScoped && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
-			approved, dec, source = true, DecisionAlwaysAllow, "always_allow"
+		case !req.SkipPromptHooks && !noStanding && preDec != ToolApproveAsk && tc.hasAlwaysGrant(req):
+			dec = ApprovalDecision{Verdict: VerdictAllowAlways, Source: SourceAlwaysGrant}
 		case !req.SkipPromptHooks && !protected && preDec == ToolApproveAllow:
-			approved, dec, source = true, DecisionAllowOnce, "hook"
+			dec = ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceHook}
 		case !req.SkipPromptHooks && !promptAllowBlocked && preDec != ToolApproveAsk && tc.consumePreApproval(req.CallID, req.ToolName, req.ToolInput):
-			approved, dec, source = true, DecisionAllowOnce, "hook"
-		// 只有「请求批准」出审批卡：完全访问直接放行；帮我批准把到这里还要问人的操作自动拦下，原因回给模型。
-		case mode == PermissionFull:
-			approved, dec, source = true, DecisionAllowOnce, "full_access"
-		case mode == PermissionAuto:
-			tc.NoteAutoBlocked(approval.BlockedReason(req.Reason))
-			source = "auto_blocked"
+			dec = ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceHook}
+		case mode == PermissionBypass && !req.BypassNonExempt && !tc.EffectiveReadOnly:
+			dec = ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceBypass}
+		case attendance == approval.AttendanceUnattended:
+			dec = ApprovalDecision{Verdict: VerdictDeny, Source: SourceAutoBlocked}
 		case tc.approver == nil:
-			source = "unavailable"
+			dec = ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}
 		default:
-			// 确定性人审前阶段（如 PermissionRequest）：仅在宿主确认即将弹出人工审批卡前触发。
 			if !req.SkipPromptHooks && !isInteraction && len(promptHooks) > 0 {
 				promptDec := ToolApprovePass
 				for _, h := range promptHooks {
@@ -381,7 +463,7 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 					req.Detail = appendPreservingOriginal(origDetail, req.Detail, res.AppendDetail)
 					switch res.Decision {
 					case ToolApproveDeny:
-						return finish(false, DecisionDeny, "hook", nil)
+						return finish(ApprovalDecision{Verdict: VerdictDeny, Source: SourceHook}, nil)
 					case ToolApproveAsk:
 						promptDec = ToolApproveAsk
 					case ToolApproveAllow:
@@ -391,31 +473,34 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 					}
 				}
 				if !promptAllowBlocked && promptDec == ToolApproveAllow {
-					approved, dec, source = true, DecisionAllowOnce, "hook"
+					dec = ApprovalDecision{Verdict: VerdictAllowOnce, Source: SourceHook}
 					break
 				}
 			}
-			dec, appErr = tc.approver(ctx, req)
+			var humanDec ApprovalDecision
+			humanDec, appErr = tc.approver(ctx, req)
 			switch {
-			case appErr == nil && dec == DecisionRejudge && req.Rejudge:
-				// 卡挂着时用户切了档：清除旧预批准并交回发起方按新档位从头再判（命令要跟着换沙箱），不算人拒绝。
+			case appErr == nil && humanDec.Verdict == VerdictRejudge && req.Rejudge:
+				// 卡挂着时用户切了档或同会话刚签发新授权：清空旧预批准并交回发起方按最新状态从头重判。
 				tc.ClearPreApproval()
 				tc.SyncPermission()
-				return finish(false, DecisionDeny, "rejudge", ErrPermissionChanged)
-			case appErr == nil && dec == DecisionRejudge:
-				// 不会自己重判的发起方在这里按新档位再走一遍：完全访问放行，帮我批准拦下，仍是请求批准就重新出卡。
+				return finish(ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}, ErrPermissionChanged)
+			case appErr == nil && humanDec.Verdict == VerdictRejudge:
+				// 不自行重判的发起方在此按最新实时档位、值守态与已落盘授权重走闸门，不改写共享 tc.Permission。
 				tc.ClearPreApproval()
-				mode, _, _ = tc.liveMode()
-				dec, rejudged = DecisionDeny, true
-			case appErr != nil:
-				dec, source = DecisionDeny, "error"
-			case dec == DecisionAlwaysAllow || dec == DecisionAllowOnce:
-				if dec == DecisionAlwaysAllow && (noAlways || !req.AllowAlways || strings.TrimSpace(req.Subject) == "") {
-					dec = DecisionAllowOnce
+				if liveRes, _, changed := tc.liveMode(); changed {
+					mode = liveRes.Mode
+					attendance = liveRes.Attendance
+					standingDisabled = liveRes.MaxGrant == approval.GrantOnce
+					refreshGuard()
 				}
-				approved, source = true, "human"
+				dec, rejudged = ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}, true
+			case appErr != nil:
+				dec = ApprovalDecision{Verdict: VerdictDeny, Source: SourceUnavailable}
+			case humanDec.Approved():
+				dec = clampApprovedDecision(humanDec, req.AllowAlways, noStanding)
 			default:
-				dec, source = DecisionDeny, "human"
+				dec = ApprovalDecision{Verdict: VerdictDeny, Feedback: strings.TrimSpace(humanDec.Feedback), Source: SourceHuman}
 			}
 		}
 	}
@@ -428,12 +513,30 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		}
 		req.Reason = appendPreservingOriginal(origReason, req.Reason, res.AppendReason)
 		req.Detail = appendPreservingOriginal(origDetail, req.Detail, res.AppendDetail)
-		if res.Decision == ToolApproveDeny && approved {
-			approved, dec, source = false, DecisionDeny, "hook"
+		if res.Decision == ToolApproveDeny && dec.Approved() {
+			dec = ApprovalDecision{Verdict: VerdictDeny, Source: SourceHook}
 		}
 	}
-	if approved && dec == DecisionAlwaysAllow && !noAlways && !sessionScoped && source == "human" {
-		tc.saveAlwaysAllow(req)
+
+	// 仅在后置钩子通过、非受保护红线且人工明确选了永久授权时才落盘写入，写成功后再触发同会话同类待审卡联审。
+	if dec.Approved() && dec.Source == SourceHuman && dec.Verdict == VerdictAllowAlways && !noStanding && !req.MustAskHuman && !req.IsEscalation && !req.BypassNonExempt {
+		grant, saveErr := tc.saveAlwaysGrant(req)
+		if saveErr != nil {
+			dec.Verdict = VerdictAllowOnce
+			if tc.onGrantSaveError != nil {
+				tc.onGrantSaveError(saveErr)
+			}
+		} else if grant.Subject != "" && tc.onGrantCommitted != nil {
+			tc.onGrantCommitted(tc.SessionID, grant)
+		}
 	}
-	return finish(approved, dec, source, appErr)
+	return finish(dec, appErr)
+}
+
+func clampApprovedDecision(dec ApprovalDecision, allowAlways, noStanding bool) ApprovalDecision {
+	verdict := dec.Verdict
+	if noStanding || !allowAlways {
+		verdict = VerdictAllowOnce
+	}
+	return ApprovalDecision{Verdict: verdict, Source: SourceHuman}
 }

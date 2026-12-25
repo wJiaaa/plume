@@ -171,7 +171,7 @@ func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uin
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	isSelected := func(level llm.ThinkingEffort) bool {
 		_ = rev.Get()
-		for _, option := range llm.ModelThinkingOptions(true, llm.EncodeThinkingOptions(d.ThinkingOptions)) {
+		for _, option := range llm.ModelThinkingOptions("", "", true, llm.EncodeThinkingOptions(d.ThinkingOptions)) {
 			if option.ID == level {
 				return true
 			}
@@ -207,7 +207,7 @@ func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uin
 						}),
 					},
 					OnClick: func() {
-						current := llm.ModelThinkingOptions(true, llm.EncodeThinkingOptions(d.ThinkingOptions))
+						current := llm.ModelThinkingOptions("", "", true, llm.EncodeThinkingOptions(d.ThinkingOptions))
 						selected := make(map[llm.ThinkingEffort]bool, len(current))
 						for _, option := range current {
 							selected[option.ID] = true

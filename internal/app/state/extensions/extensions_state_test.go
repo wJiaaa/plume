@@ -161,8 +161,7 @@ func TestServerEditorPreservesUnchangedSecrets(t *testing.T) {
 func TestElicitationValidationAndThreeExits(t *testing.T) {
 	minVal := float64(1)
 	maxVal := float64(10)
-	var st ElicitationState
-	st.Open(mcp.ElicitContext{
+	st := NewElicitationForm(mcp.ElicitContext{
 		ServerID:   "srv-db",
 		ServerName: "Postgres",
 		SessionID:  "s1",
@@ -174,7 +173,7 @@ func TestElicitationValidationAndThreeExits(t *testing.T) {
 				{Name: "dryRun", Label: "仅预览", Type: "boolean", Default: true},
 			},
 		},
-	}, 2, nil)
+	}, nil)
 
 	// 必填缺失 -> 拦截
 	if _, ok := st.TryAccept(); ok {
@@ -217,93 +216,47 @@ func TestMemoryPreviewMillisecondTimestamp(t *testing.T) {
 	}
 }
 
-func TestElicitationFIFOQueueCancelByTokenAndSessionCleanup(t *testing.T) {
-	var st ElicitationState
-	resolved := map[string]mcp.ElicitAction{}
-
-	mkReq := func(srv, sid, msg string) mcp.ElicitContext {
-		return mcp.ElicitContext{
-			ServerID:   srv,
-			ServerName: srv,
-			SessionID:  sid,
-			Request: content.FormRequest{
-				Message: msg,
-				Fields:  []content.FormField{{Name: "note", Label: "备注", Type: "string"}},
-			},
-		}
-	}
-
-	tok1 := st.Enqueue(mkReq("srv-1", "s1", "req-1"), func(ans mcp.ElicitAnswer) error {
-		resolved["req-1"] = ans.Action
+func TestElicitationFormIdempotentResolveAndCancel(t *testing.T) {
+	var actions []mcp.ElicitAction
+	form := NewElicitationForm(mcp.ElicitContext{
+		ServerID:   "srv-1",
+		ServerName: "SrvOne",
+		SessionID:  "s1",
+		Request: content.FormRequest{
+			Message: "请输入备注",
+			Fields:  []content.FormField{{Name: "note", Label: "备注", Type: "string"}},
+		},
+	}, func(ans mcp.ElicitAnswer) error {
+		actions = append(actions, ans.Action)
 		return nil
 	})
-	tok2 := st.Enqueue(mkReq("srv-2", "s1", "req-2"), func(ans mcp.ElicitAnswer) error {
-		resolved["req-2"] = ans.Action
-		return nil
-	})
-	tok3 := st.Enqueue(mkReq("srv-3", "s2", "req-3"), func(ans mcp.ElicitAnswer) error {
-		resolved["req-3"] = ans.Action
-		return nil
-	})
-	tok4 := st.Enqueue(mkReq("srv-4", "s1", "req-4"), func(ans mcp.ElicitAnswer) error {
-		resolved["req-4"] = ans.Action
-		return nil
-	})
-
-	if st.Active == nil || st.Active.ServerID != "srv-1" || st.ActiveToken() != tok1 {
-		t.Fatalf("首个 Enqueue 应立即激活且绝不被后续请求覆写：active=%+v tok=%d want=%d", st.Active, st.ActiveToken(), tok1)
-	}
-	if st.QueuedCount != 3 || st.QueueLen() != 3 {
-		t.Fatalf("后续 3 条应压入 FIFO 队列并准确反映 QueuedCount：queued=%d len=%d", st.QueuedCount, st.QueueLen())
+	if form.Settled() || form.FocusField != FocusTagForField("note") {
+		t.Fatalf("新建表单应未结算且聚焦首个文本字段：settled=%v focus=%q", form.Settled(), form.FocusField)
 	}
 
-	// 1. 取消队列中项 tok2：不影响正在填写的 srv-1，仅队列长度减 1。
-	if !st.CancelByToken(tok2) {
-		t.Fatal("CancelByToken(tok2) 应成功移除排队项")
+	// 首次 Cancel 应以 ElicitCancel 唤醒一次；再次 Cancel 或 Resolve 均幂等跳过。
+	form.Cancel()
+	form.Cancel()
+	if err := form.Resolve(form.DeclineAnswer()); err != nil {
+		t.Fatalf("已结算表单再次 Resolve 不应报错：%v", err)
 	}
-	if st.Active == nil || st.Active.ServerID != "srv-1" || st.QueuedCount != 2 {
-		t.Fatalf("取消排队项不应干扰当前活跃项：active=%+v queued=%d", st.Active, st.QueuedCount)
-	}
-
-	// 2. 取消当前活跃项 srv-1（按 serverID+sessionID）：自动出队激活下一条 srv-3。
-	if !st.CancelRequest("srv-1", "s1") {
-		t.Fatal("CancelRequest(srv-1, s1) 应取消当前活跃项")
-	}
-	if st.Active == nil || st.Active.ServerID != "srv-3" || st.ActiveToken() != tok3 || st.QueuedCount != 1 {
-		t.Fatalf("取消活跃项后应按 FIFO 自动激活 srv-3：active=%+v tok=%d queued=%d", st.Active, st.ActiveToken(), st.QueuedCount)
-	}
-
-	// 3. CancelSession("s1") 取消队中属于 s1 的 srv-4 并回调 cancel 唤醒，同时不影响活跃的 s2。
-	if n := st.CancelSession("s1"); n != 1 {
-		t.Fatalf("CancelSession(s1) 应取消 1 条排队项，got=%d", n)
-	}
-	if resolved["req-4"] != mcp.ElicitCancel {
-		t.Fatalf("CancelSession 应以 ElicitCancel 回调防协程挂死，got=%+v", resolved)
-	}
-	if st.Active == nil || st.Active.ServerID != "srv-3" || st.QueuedCount != 0 {
-		t.Fatalf("CancelSession(s1) 不应影响 s2 的活跃请求：active=%+v queued=%d", st.Active, st.QueuedCount)
-	}
-	_ = tok4
-
-	// 4. 关闭最后一条 srv-3 后应清空状态。
-	st.Close()
-	if st.Active != nil || st.ActiveToken() != 0 || st.QueuedCount != 0 {
-		t.Fatalf("队列清空后应完全重置状态：active=%+v tok=%d queued=%d", st.Active, st.ActiveToken(), st.QueuedCount)
+	if !form.Settled() || len(actions) != 1 || actions[0] != mcp.ElicitCancel {
+		t.Fatalf("Cancel 应仅触发一次 ElicitCancel 并标记 Settled：settled=%v actions=%v", form.Settled(), actions)
 	}
 }
 
 func TestScrollStateAndElementHandlesSafeInit(t *testing.T) {
-	var elicit ElicitationState
+	var elicit ElicitationForm
 	h1 := elicit.HandleFor("env")
 	if h1 == nil || elicit.HandleFor("env") != h1 {
-		t.Fatal("ElicitationState.HandleFor 应惰性创建并复用同一 *ui.Element 槽位")
+		t.Fatal("ElicitationForm.HandleFor 应惰性创建并复用同一 *ui.Element 槽位")
 	}
 	if sc := elicit.ScrollState(); sc == nil || elicit.Scroll != sc || sc.Y() != 0 {
-		t.Fatal("ElicitationState.ScrollState 应安全返回非 nil 实例")
+		t.Fatal("ElicitationForm.ScrollState 应安全返回非 nil 实例")
 	}
-	elicit.Close()
-	if elicit.Scroll == nil || elicit.Scroll.Y() != 0 {
-		t.Fatal("ElicitationState.Close 应安全复位 Scroll")
+	elicit.Cancel()
+	if elicit.Scroll == nil || elicit.Scroll.Y() != 0 || !elicit.Settled() {
+		t.Fatal("ElicitationForm.Cancel 应安全复位 Scroll 并标记 Settled")
 	}
 
 	var hub HubState

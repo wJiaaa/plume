@@ -104,7 +104,7 @@ func TestFormatOutputKindsAndHighlighting(t *testing.T) {
 
 	t.Run("JSON 自动美化与多色着色", func(t *testing.T) {
 		raw := `{"name":"plume","count":42,"ok":true,"tags":["ui","go"]}`
-		out := FormatOutput(raw, "mcp_call", false, 20000, "", "monospace", 12, nil, p)
+		out := FormatOutput(raw, "tool_call", false, 20000, "", "monospace", 12, nil, p)
 		if out.Kind != KindJSON {
 			t.Fatalf("期望 KindJSON，实际 %v", out.Kind)
 		}

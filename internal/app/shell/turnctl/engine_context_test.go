@@ -324,8 +324,8 @@ func TestEngineContextHooksReadOnlyApprovalAndBriefing(t *testing.T) {
 		Scope:      workspace.Scope{CWD: "/ws/demo"},
 	}, false)
 	approved, err := tc.Approve(context.Background(), agent.ApprovalRequest{ToolName: "custom_write", Title: "Write"})
-	if err != nil || !approved || !beforeApproveCalled {
-		t.Fatalf("expected BeforeToolApprove hook to run via bound Registry: approved=%v called=%v err=%v", approved, beforeApproveCalled, err)
+	if err != nil || !approved.Approved() || !beforeApproveCalled {
+		t.Fatalf("expected BeforeToolApprove hook to run via bound Registry: approved=%+v called=%v err=%v", approved, beforeApproveCalled, err)
 	}
 
 	// 4. 纯图片历史消息在交接摘要中保留占位，Continue 续跑不重复回放最后一条相同用户消息（修复 #4）。

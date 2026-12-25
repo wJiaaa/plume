@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -49,13 +50,19 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 						SessionID: "s-ask-1",
 						Title:     "需要完成账号验证",
 					},
-					AskPayload: &statewf.AskUserPayload{
-						Question:      "请先在浏览器完成账号验证，再点击继续。",
-						ActionURL:     targetURL,
-						ActionLabel:   "前往验证",
-						SelectionMode: "single",
-						Options: []statewf.AskUserOption{
-							{Label: "已完成验证", Recommended: true},
+					AskPayload: &workflow.AskUserInput{
+						Questions: []workflow.AskQuestion{{
+							ID:            "q1",
+							Question:      "请先在浏览器完成账号验证，再点击继续。",
+							SelectionMode: "single",
+							Options: []workflow.AskOption{
+								{Label: "已完成验证", Recommended: true},
+								{Label: "稍后再说"},
+							},
+						}},
+						Action: &workflow.AskAction{
+							URL:   targetURL,
+							Label: "前往验证",
 						},
 					},
 					ExpiresAt: time.Now().Add(10 * time.Minute),
@@ -129,9 +136,9 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 						SessionID: "s-ask-fallback",
 						Title:     "打开验证链接",
 					},
-					AskPayload: &statewf.AskUserPayload{
-						Question:  "请打开下方链接。",
-						ActionURL: targetURL,
+					AskPayload: &workflow.AskUserInput{
+						Questions: []workflow.AskQuestion{{ID: "q1", Question: "请打开下方链接。", Kind: workflow.AskKindText}},
+						Action:    &workflow.AskAction{URL: targetURL},
 					},
 					ExpiresAt: time.Now().Add(10 * time.Minute),
 				},
@@ -196,10 +203,12 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 								SessionID: "s-unsafe",
 								Title:     "提问",
 							},
-							AskPayload: &statewf.AskUserPayload{
-								Question:    "请确认下一步",
-								ActionURL:   tc.actionURL,
-								ActionLabel: "危险按钮",
+							AskPayload: &workflow.AskUserInput{
+								Questions: []workflow.AskQuestion{{ID: "q1", Question: "请确认下一步", Kind: workflow.AskKindText}},
+								Action: &workflow.AskAction{
+									URL:   tc.actionURL,
+									Label: "危险按钮",
+								},
 							},
 							ExpiresAt: time.Now().Add(10 * time.Minute),
 						},
@@ -298,10 +307,10 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 	a.MainWindow().SetAnchorPane(cp)
 	ps.SyncPermSignals()
 	tt.Advance(120 * time.Millisecond)
-	RequestPermissionModeChange(a, h, agent.PermissionFull)
+	RequestPermissionModeChange(a, h, agent.PermissionBypass)
 	tt.Advance(120 * time.Millisecond)
-	if !a.MainWindow().Confirms.FullAccess {
-		t.Fatal("切换到完全访问模式应打开确认弹窗")
+	if a.MainWindow().Confirms.Bypass == nil || a.MainWindow().Confirms.Bypass.IsGlobal {
+		t.Fatalf("单对话切换到完全访问模式应打开单对话确认弹窗，got=%+v", a.MainWindow().Confirms.Bypass)
 	}
 	assertCleanReactive(t, tt)
 }

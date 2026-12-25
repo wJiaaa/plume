@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/plugin/runtime/extproviders"
 )
 
@@ -132,40 +133,21 @@ func WatchCancel(ctx context.Context, runner Runner, pluginID, turnID, sessionID
 }
 
 // EnforceTurnOnlyPermission 在外部引擎声明 approvalGranularity == "turn_only" 且当前权限处于收紧态时，
-// 禁止静默 --yolo（PermissionFull）或无审批自动放行，强制收口为按轮显式审批（PermissionAsk）。
+// 禁止静默完全访问（PermissionBypass）或无审批自动放行，强制收口为按轮显式审批（PermissionAsk）。
 func EnforceTurnOnlyPermission(caps pluginapi.EngineCapabilities, perm agent.PermissionMode, tightened bool) agent.PermissionMode {
-	norm := agent.NormalizePermissionMode(perm)
+	norm := approval.NormalizeMode(perm)
 	if caps.EffectiveApprovalGranularity() != pluginapi.EngineApprovalTurnOnly || !tightened {
 		return norm
 	}
-	if norm == agent.PermissionFull || norm == agent.PermissionAuto {
+	if norm == agent.PermissionBypass || norm == agent.PermissionAuto {
 		return agent.PermissionAsk
 	}
 	return norm
 }
 
-// ShouldDisableAlwaysAllow 报告本轮是否应在统一审批入口禁用永久授权复用与新增（turn_only 收紧态强制生效）。
-func ShouldDisableAlwaysAllow(caps pluginapi.EngineCapabilities, tightened bool) bool {
-	return tightened && caps.EffectiveApprovalGranularity() == pluginapi.EngineApprovalTurnOnly
-}
-
-// WrapTurnOnlyApprover 在 turn_only 审批粒度下（尤其收紧态）强制关闭会话级「始终允许」，
-// 剥离请求上的 AllowAlways 并把任何返回给本轮的 DecisionAlwaysAllow 降级为 DecisionAllowOnce。
-func WrapTurnOnlyApprover(caps pluginapi.EngineCapabilities, tightened bool, base agent.Approver) agent.Approver {
-	if base == nil || caps.EffectiveApprovalGranularity() != pluginapi.EngineApprovalTurnOnly {
-		return base
-	}
-	if !tightened {
-		return base
-	}
-	return func(ctx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		req.AllowAlways = false
-		dec, err := base(ctx, req)
-		if dec == agent.DecisionAlwaysAllow {
-			dec = agent.DecisionAllowOnce
-		}
-		return dec, err
-	}
+// ShouldDisableStandingGrants 报告本轮是否应在统一审批闸门禁用会话与永久授权复用及新增（turn_only 强制禁用）。
+func ShouldDisableStandingGrants(caps pluginapi.EngineCapabilities) bool {
+	return caps.EffectiveApprovalGranularity() == pluginapi.EngineApprovalTurnOnly
 }
 
 // ResolveStopOutcome 将外部引擎终态结果与传输错误归并为 Plume 标准停止原因与最终错误。

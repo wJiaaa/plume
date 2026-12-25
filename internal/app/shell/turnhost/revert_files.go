@@ -5,6 +5,7 @@ import (
 	"context"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -15,6 +16,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/tools"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
@@ -262,6 +264,7 @@ func ExecuteRevertWithFiles(
 	runningCWDs := RunningCWDs(a, st.SessionID)
 	mgr := a.AgentRuntime.Workflow.FileChanges
 	rt := a.RT
+	dataDir := a.DataDir
 	store := rt.Data.Store
 	presets := rt.Data.PromptPresets
 	lifeCtx := rt.LifeCtx
@@ -307,6 +310,9 @@ func ExecuteRevertWithFiles(
 			}
 		} else if err := commitTrunc(); err != nil {
 			log.Printf("plume: revert truncate error for session %q: %v", sid, err)
+		}
+		if undoErr == nil && truncErr == nil && undoFiles && len(restored) > 0 {
+			tools.InvalidateSessionPaths(dataDir, sid, restored)
 		}
 		if undoErr == nil && truncErr == nil && onTruncated != nil && sid != "" {
 			onTruncated(sid)
@@ -407,12 +413,32 @@ func syncExtensionsHub(s *state.App) {
 }
 
 func cancelSessionElicitation(s *state.App, sessionID string) {
-	if s == nil {
+	sid := strings.TrimSpace(sessionID)
+	if s == nil || sid == "" || len(s.AgentRuntime.Approvals) == 0 {
 		return
 	}
-	s.AgentRuntime.Elicitation.CancelSession(sessionID)
-	sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
-	s.Signals.Notify(kit.DomainComposer)
+	kept := s.AgentRuntime.Approvals[:0]
+	changed := false
+	for _, pa := range s.AgentRuntime.Approvals {
+		if pa != nil && pa.Kind == statewf.RequestKindElicitation && pa.Req.SessionID == sid {
+			changed = true
+			pa.SettleOnce.Do(func() {
+				pa.Answering = true
+				if pa.Elicit != nil {
+					pa.Elicit.Cancel()
+				}
+			})
+			s.ClearCollapsedApprovalID(pa.Req.ID)
+			continue
+		}
+		kept = append(kept, pa)
+	}
+	if !changed {
+		return
+	}
+	s.AgentRuntime.Approvals = kept
+	s.SyncHumanWaitMetrics(sid, time.Now())
+	s.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 }
 
 func latestSubmitPlanCallID(ctx context.Context, store *session.Store, sessionID string) string {

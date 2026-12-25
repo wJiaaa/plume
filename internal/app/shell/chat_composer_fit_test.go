@@ -65,7 +65,7 @@ func TestComposerFitSettleLevels(t *testing.T) {
 func TestComposerToolbarFitPreventsSendOverflow(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
-	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
+	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
 	h.app.Models = []state.ComposerModel{
 		{
 			Id:               "deepseek/deepseek-reasoner",

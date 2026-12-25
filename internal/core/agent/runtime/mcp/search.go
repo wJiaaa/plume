@@ -1,4 +1,4 @@
-// search.go 实现 MCP 工具定义 token 估算、>3000 token 自动切换按需代理（mcp_search + mcp_call）、
+// search.go 实现 MCP 工具定义 token 估算、>3000 token 自动切换按需代理（tool_search + tool_call）、
 // 常驻服务直曝、加权词法检索与代理转发执行。
 package mcp
 
@@ -47,7 +47,7 @@ func EstimateToolTokens(tools []ToolEntry) int {
 
 // ResolveExposedTools 计算指定会话应暴露的 MCP 工具集合：
 // 当非常驻（!Pinned）工具总定义估算 > DeferTokens（默认 3000）或会话已锁定按需模式时，
-// 仅直接暴露常驻工具与 mcp_search/mcp_call 代理，并生成系统提示词目录段。
+// 仅直接暴露常驻工具与 tool_search/tool_call 代理，并生成系统提示词目录段。
 func (m *Manager) ResolveExposedTools(sessionID string) ExposedToolSet {
 	all := m.Tools()
 	var pinned, movable []ToolEntry
@@ -82,7 +82,7 @@ func (m *Manager) ResolveExposedTools(sessionID string) ExposedToolSet {
 	}
 }
 
-// SearchToolDefinition 返回暴露给模型的 mcp_search 统一延迟工具检索定义。
+// SearchToolDefinition 返回暴露给模型的 tool_search 统一延迟工具检索定义。
 func SearchToolDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name: MCPToolSearch,
@@ -112,7 +112,7 @@ func SearchToolDefinition() llm.ToolDefinition {
 	}
 }
 
-// CallToolDefinition 返回暴露给模型的 mcp_call 统一延迟工具执行入口定义（支持可选绑定 ref 校验）。
+// CallToolDefinition 返回暴露给模型的 tool_call 统一延迟工具执行入口定义（支持可选绑定 ref 校验）。
 func CallToolDefinition() llm.ToolDefinition {
 	return llm.ToolDefinition{
 		Name:        MCPToolCall,
@@ -185,12 +185,12 @@ func DeferredPromptSection(tools []ToolEntry) string {
 	return strings.Join(lines, "\n")
 }
 
-// ExecuteSearchTool 执行 mcp_search 检索全部非常驻工具并返回带完整 InputSchema 的匹配说明。
+// ExecuteSearchTool 执行 tool_search 检索全部非常驻工具并返回带完整 InputSchema 的匹配说明。
 func (m *Manager) ExecuteSearchTool(args map[string]any) ToolCallResult {
 	return m.ExecuteSearchToolFiltered(args, nil)
 }
 
-// ExecuteSearchToolFiltered 在执行 mcp_search 前先按调用方提供的策略谓词 allow 裁剪候选工具池，
+// ExecuteSearchToolFiltered 在执行 tool_search 前先按调用方提供的策略谓词 allow 裁剪候选工具池，
 // 确保被会话过滤器、单步白名单或只读模式禁用的 MCP 工具与服务器名均不会在搜索结果或报错提示中泄露。
 func (m *Manager) ExecuteSearchToolFiltered(args map[string]any, allow func(ToolEntry) bool) ToolCallResult {
 	query, _ := args["query"].(string)
@@ -269,7 +269,7 @@ func (m *Manager) ExecuteSearchToolFiltered(args map[string]any, allow func(Tool
 	return ToolCallResult{ProcessedResult: ProcessedResult{Output: strings.Join(parts, "\n\n")}}
 }
 
-// ExecuteCallTool 执行 mcp_call 代理：按名称查找工具（含常驻工具）、校验对象入参和必填键并转发至目标工具审批与调用。
+// ExecuteCallTool 执行 tool_call 代理：按名称查找工具（含常驻工具）、校验对象入参和必填键并转发至目标工具审批与调用。
 func (m *Manager) ExecuteCallTool(ctx context.Context, args map[string]any, run ToolRunContext) ToolCallResult {
 	nameRaw, _ := args["tool"].(string)
 	name := strings.TrimSpace(nameRaw)

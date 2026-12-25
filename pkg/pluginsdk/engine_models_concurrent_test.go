@@ -142,20 +142,20 @@ func TestEngineModelsFullProbeReturnsSummaryWhenAllFail(t *testing.T) {
 }
 
 func TestAskHumanResultExpiredJSONRoundTrip(t *testing.T) {
-	raw := []byte(`{"answered":false,"expired":true}`)
+	raw := []byte(`{"outcome":"expired"}`)
 	var res AskHumanResult
 	if err := json.Unmarshal(raw, &res); err != nil {
 		t.Fatalf("unmarshal AskHumanResult failed: %v", err)
 	}
-	if res.Answered || !res.Expired || res.Declined || res.Skipped {
+	if res.Outcome != AskHumanOutcomeExpired || len(res.Answers) != 0 || res.ChatMessage != "" {
 		t.Fatalf("unexpected AskHumanResult: %+v", res)
 	}
 	encoded, err := json.Marshal(res)
 	if err != nil {
 		t.Fatalf("marshal AskHumanResult failed: %v", err)
 	}
-	if !strings.Contains(string(encoded), `"expired":true`) {
-		t.Fatalf("encoded AskHumanResult missing expired: %s", string(encoded))
+	if string(encoded) != `{"outcome":"expired"}` {
+		t.Fatalf("encoded AskHumanResult mismatch: %s", string(encoded))
 	}
 }
 

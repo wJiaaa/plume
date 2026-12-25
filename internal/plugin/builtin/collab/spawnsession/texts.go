@@ -123,15 +123,15 @@ func textsForLocale(locale string) spawnTexts {
 
 func (t spawnTexts) linkStatusLabel(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "running", "working", "active":
+	case "running":
 		return t.statusRunning
-	case "waiting", "waiting_approval":
+	case "waiting":
 		return t.statusWaiting
-	case "done", "completed":
+	case "done":
 		return t.statusDone
-	case "stopped", "cancelled", "canceled":
+	case "stopped":
 		return t.statusStopped
-	case "failed", "error":
+	case "failed":
 		return t.statusFailed
 	case "archived":
 		return t.statusArchived

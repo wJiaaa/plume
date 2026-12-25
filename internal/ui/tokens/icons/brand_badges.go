@@ -363,8 +363,8 @@ func ResolveColoredToolBadge(toolName, path, command, hintText string) *BrandBad
 		return BadgeTodo
 	case "skill":
 		return BadgeSkill
-	case "mcp_search", "mcp_call":
-		return BadgeMCP
+	case "tool_search", "tool_call":
+		return BadgeSearch
 	default:
 		if strings.HasPrefix(toolName, "mcp__") {
 			if strings.Contains(toolName, "postgres") || strings.Contains(toolName, "sql") {

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -25,6 +26,7 @@ type CallbackDeps struct {
 	Host                    *Host
 	View                    *state.SessionView
 	CurReply                **state.ChatMessage
+	ProviderID              string
 	ModelID, ScopeCWD       string
 	SessionID               string
 	TurnID                  string
@@ -37,79 +39,72 @@ type CallbackDeps struct {
 	OnSteeredRemoveItem     func(itemID string)
 }
 
-// isBackendSessionStewardActive 在后台审批协程通过原子探针与限时单行 SQLite 查询权威复核代管态；
-// 遇库查询报错或超时时 fail-closed 返回 true，且绝不触碰 state.App 任何主线程 UI 字段。
-func isBackendSessionStewardActive(rt *state.Runtime, sessionID string) bool {
-	if rt == nil {
-		return false
-	}
-	if rt.Ext != nil && rt.Ext.IsStewardActive() {
-		return true
-	}
-	if rt.Data == nil || rt.Data.Store == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	qctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	steward, err := rt.Data.Store.SessionSteward(qctx, sessionID)
-	if err != nil {
-		return true
-	}
-	return steward != ""
-}
-
-// BuildApprover 构造阻塞等待人工审批卡片回复或超时的 Approver 回调。
+// BuildApprover 构造统一 5 分钟超时的 Approver 回调（超时自动撤卡并返回包装 DeadlineExceeded 的 VerdictDeny）。
+// Steward 远端永久授权限制已统一归口 approval.ResolvePermission 的 MaxGrant == GrantOnce，不再在此重复剥离。
 func BuildApprover(d CallbackDeps) agent.Approver {
-	var rt *state.Runtime
-	if d.App != nil {
-		rt = d.App.RT
-	}
 	return func(actx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		if req.SessionID == "" {
 			req.SessionID = d.SessionID
 		}
-		// 后端硬门禁：Steward 代管激活期强制剥离 AllowAlways，并在结算时二次复核降级。
-		if isBackendSessionStewardActive(rt, req.SessionID) {
-			req.AllowAlways = false
-		}
-		respCh, timeout := make(chan agent.ApprovalDecision, 1), d.ApprovalTimeout
+		respCh := make(chan agent.ApprovalDecision, 1)
+		timeout := d.ApprovalTimeout
 		if timeout <= 0 {
 			timeout = 5 * time.Minute
 		}
 		if err := enqueueAfterReplyReveal(actx, d.App, d.UpdateAndNotify, req.SessionID, func() {
 			chattools.EnqueueApproval(d.App, req, respCh, time.Now().Add(timeout))
 		}); err != nil {
-			return agent.DecisionDeny, err
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}, err
 		}
+		cancelOnUI := func() {
+			d.UpdateAndNotify(func() {
+				if d.Host != nil && d.Host.CancelApproval != nil {
+					d.Host.CancelApproval(req.ID)
+					return
+				}
+				chattools.CancelApproval(d.App, req.ID)
+			})
+		}
+
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
 		select {
 		case dec := <-respCh:
-			if dec == agent.DecisionAlwaysAllow && isBackendSessionStewardActive(rt, req.SessionID) {
-				dec = agent.DecisionAllowOnce
-			}
 			return dec, nil
 		case <-timer.C:
-			d.UpdateAndNotify(func() {
-				if d.Host != nil && d.Host.CancelApproval != nil {
-					d.Host.CancelApproval(req.ID)
-					return
-				}
-				chattools.CancelApproval(d.App, req.ID)
-			})
+			cancelOnUI()
 			// 包装 context.DeadlineExceeded 以便插件网关识别为 CodeDeadlineExceeded，而非误判为用户主动拒绝。
-			return agent.DecisionDeny, fmt.Errorf("%s: %w", locales.ApprovalTimedOut(), context.DeadlineExceeded)
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}, fmt.Errorf("%s: %w", locales.ApprovalTimedOut(), context.DeadlineExceeded)
 		case <-actx.Done():
-			d.UpdateAndNotify(func() {
-				if d.Host != nil && d.Host.CancelApproval != nil {
-					d.Host.CancelApproval(req.ID)
-					return
-				}
-				chattools.CancelApproval(d.App, req.ID)
-			})
-			return agent.DecisionDeny, actx.Err()
+			cancelOnUI()
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}, actx.Err()
 		}
 	}
+}
+
+// NotifyGrantCommitted 在永久授权（VerdictAllowAlways）原子落盘成功且后置钩子通过后回到主线程，
+// 仅对同会话、同插件命名空间、同非空 Subject 且非受保护红线的排队审批卡派发 VerdictRejudge 联审。
+func NotifyGrantCommitted(a *state.App, sessionID string, grant agent.AlwaysAllowGrant) {
+	sid := strings.TrimSpace(sessionID)
+	subj := strings.TrimSpace(grant.Subject)
+	if a == nil || a.RT == nil || sid == "" || subj == "" {
+		return
+	}
+	plugin := strings.TrimSpace(grant.Plugin)
+	a.RT.PostUI(func() {
+		chattools.RejudgeApprovals(a, func(pa *state.PendingApproval) bool {
+			if pa == nil || (pa.Kind != "" && pa.Kind != statewf.RequestKindApproval) {
+				return false
+			}
+			if pa.Req.SessionID != sid || strings.TrimSpace(pa.Req.Plugin) != plugin {
+				return false
+			}
+			if strings.TrimSpace(pa.Req.Subject) != subj {
+				return false
+			}
+			return !pa.Req.MustAskHuman && !pa.Req.IsEscalation && !pa.Req.BypassNonExempt
+		})
+	})
 }
 
 // BuildTurnCallbacks 构造单轮推演的流式增量、多步切换、工具起止与重试回调。
@@ -150,20 +145,40 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			now := time.Now()
 			finishCurrentReply(d, now)
 			next := d.NewMessage(false, "", now)
-			next.Seq, next.ModelID, next.StartedAt = replySeq, d.ModelID, now
+			next.Seq = replySeq
+			next.ProviderID = d.ProviderID
+			next.ModelID = d.ModelID
+			next.StartedAt = now
 			next.ThinkingOpen, next.ThinkingPinned = false, true
 			d.View.Messages = append(d.View.Messages, next)
 			*d.CurReply = next
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}
-	cb.OnStepSaved = func(_ int, replySeq int) {
-		if replySeq >= 0 {
-			d.UpdateAndNotify(func() {
-				(*d.CurReply).Seq = replySeq
-				notifyDomains(d.App, kit.DomainChat)
-			})
+	cb.OnStepSaved = func(_ int, replySeq int, usage *llm.Usage) {
+		if replySeq < 0 && usage == nil {
+			return
 		}
+		var usageCopy *llm.Usage
+		if usage != nil {
+			u := *usage
+			usageCopy = &u
+		}
+		d.UpdateAndNotify(func() {
+			cur := *d.CurReply
+			if cur == nil {
+				return
+			}
+			if replySeq >= 0 {
+				cur.Seq = replySeq
+			}
+			if usageCopy != nil {
+				u := *usageCopy
+				cur.Usage = &u
+				cur.OutputTokens = u.Output
+			}
+			notifyDomains(d.App, kit.DomainChat)
+		})
 	}
 	cb.OnSteered = func(item session.QueueItem, seq int) {
 		// 仅人类主动插话（Origin 与 FromPlugin 均为空）才升格为 CauseHuman；父会话 AI 对子会话插话严禁提权。
@@ -371,14 +386,19 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 			cur.Retry = nil
 			d.MarkWaitingRetries(cur, "recovered")
 			state.CloseThinkingTimer(cur)
+			dispName, dispInput := cCopy.Name, cCopy.Input
+			if strings.TrimSpace(cCopy.ResolvedName) != "" {
+				dispName, dispInput = strings.TrimSpace(cCopy.ResolvedName), cCopy.ResolvedInput
+			}
 			// 在工具开始时即更新当前步（不改写 LastToolFinishedAt），用与转录一致的「动词 + 对象」供 HandedOffStrip 实时展示。
-			d.View.LastToolName, d.View.LastToolSummary = cCopy.Name, chattools.SummarizeToolInput(cCopy.Name, cCopy.Input)
-			stepLbl := chattools.FormatToolCallLabel(&state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input}, true, d.ScopeCWD)
+			d.View.LastToolName, d.View.LastToolSummary = dispName, chattools.SummarizeToolInput(dispName, dispInput)
+			stepLbl := chattools.FormatToolCallLabel(&state.ToolCallEntry{Id: cCopy.ID, Name: dispName, Input: dispInput}, true, d.ScopeCWD)
 			d.View.ActiveToolStep = strings.TrimSpace(stepLbl.Verb + " " + stepLbl.Subject)
 			started := time.Now()
 			for _, tc := range cur.ToolCalls {
 				if tc.Id == cCopy.ID {
 					tc.Input, tc.Pending, tc.Done = cCopy.Input, false, false
+					tc.ApplyResolvedIdentity(cCopy.ResolvedName, cCopy.ResolvedInput)
 					if tc.StartedAt.IsZero() {
 						tc.StartedAt = started
 					}
@@ -387,7 +407,9 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 					return
 				}
 			}
-			cur.ToolCalls = append(cur.ToolCalls, &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started})
+			entry := &state.ToolCallEntry{Id: cCopy.ID, Name: cCopy.Name, Input: cCopy.Input, StartedAt: started}
+			entry.ApplyResolvedIdentity(cCopy.ResolvedName, cCopy.ResolvedInput)
+			cur.ToolCalls = append(cur.ToolCalls, entry)
 			live.syncTools(cur.ToolCalls)
 			recordUnread(d)
 			notifyDomains(d.App, kit.DomainChat)
@@ -417,7 +439,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 		// 留在主线程 FIFO 队列中与 OnToolUseStart/OnToolStart/OnToolDone 严格保序，防止先于入槽调用 ReconcileToolID。
 		runUpdate(func() {
 			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, oldID); tc != nil {
-				tc.Id = newID
+				tc.ReconcileID(newID)
 			}
 			live.reconcileToolID(oldID, newID)
 		})
@@ -444,6 +466,7 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if call.Name != "" {
 		target.Name = call.Name
 	}
+	target.ApplyResolvedIdentity(tr.ResolvedName, tr.ResolvedInput)
 	target.Pending = false
 	target.Done = true
 	target.FinishedAt = time.Now()
@@ -472,10 +495,10 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 	if len(tr.Images) > 0 && owner != nil {
 		owner.ToolImages = append(owner.ToolImages, tr.Images...)
 	}
-	d.View.LastToolName = call.Name
-	d.View.LastToolSummary = chattools.SummarizeToolInput(call.Name, call.Input)
+	d.View.LastToolName = target.Name
+	d.View.LastToolSummary = chattools.SummarizeToolInput(target.Name, target.Input)
 	d.View.LastToolFinishedAt = target.FinishedAt
-	d.RecordTouchedFile(d.View, d.ScopeCWD, call.Name, call.Input, tr.DiffPath)
+	d.RecordTouchedFile(d.View, d.ScopeCWD, target.Name, target.Input, tr.DiffPath)
 	if !tr.IsError && (call.Name == "write" || call.Name == "edit" || call.Name == "bash" || tr.DiffPath != "" || (tr.Changes != nil && len(tr.Changes.IDs) > 0)) {
 		touchedPath := tr.DiffPath
 		if touchedPath == "" && (call.Name == "write" || call.Name == "edit") {

@@ -2,6 +2,7 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"sync/atomic"
@@ -17,7 +18,8 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
-	"plume/internal/core/workspace"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -37,8 +39,10 @@ type Host struct {
 	OpenURL                 func(rawURL, sessionID string, forceExternal bool) error
 	PanelFocusWithin        func() bool
 	RefreshProjectConfigFor func(cwd string)
-	PermissionModeChanged   func() // 用户切档后调用：进行中的轮次改按新档位走，已弹出的审批卡按新档位重判
-	ResolveAskUser          func(id string, reply statewf.AskUserReply)
+	SetSessionPermission    func(sessionID string, choice agent.PermissionMode)
+	SetDefaultPermission    func(mode agent.PermissionMode)
+	ResolveAskUser          func(id string, reply workflow.AskUserReply)
+	ResolveElicitation      func(id string, ans mcp.ElicitAnswer) error
 	ResolvePlanApproval     func(id string, reply statewf.PlanReply)
 	SessionActions          statewf.SessionActions
 	MatchRequestCard        func(stateplugins.RequestCardReq) bool
@@ -63,6 +67,8 @@ type view struct {
 	host *Host
 	// framedByHost 在出入场容器画卡期间为真：浮卡外框已由容器画好，卡片自己不再画（见 composerFrame）。
 	framedByHost bool
+	// inlineMode 在消息流底部内联槽渲染请求卡期间为真：采用左对齐定宽、无毛玻璃/无投影与零嵌套滚动布局。
+	inlineMode bool
 	// swapBlocked 在换卡淡出或交接第 0 帧期间为真，供卡片门控窗口级快捷键防连按误触。
 	swapBlocked ui.Reader[bool]
 }
@@ -72,8 +78,14 @@ func newView(a *state.App, h *Host) *view {
 }
 
 // BuildApprovalBannerFor 为指定 ChatPane 渲染会话隔离的审批/问答横幅与非可见会话提示条。
+// 当窗格启用 InlineRequestHost 时，当前会话请求已迁至消息流底部内联槽，本入口仅承接跨会话跳转提示条。
 func BuildApprovalBannerFor(a *state.App, h *Host, cp *state.ChatPane) {
 	newView(a, h).buildApprovalBannerFor(cp)
+}
+
+// BuildInlineRequestFor 在主对话消息流底部（ItemInlineRequest）内联渲染当前窗格的审批/提问/计划/MCP 表单卡。
+func BuildInlineRequestFor(a *state.App, h *Host, cp *state.ChatPane) {
+	newView(a, h).buildInlineRequestFor(cp)
 }
 
 // BuildNonChatApprovalBanner 在主页、插件市场、拉取请求、画廊等非对话页面底部渲染全局待审批/待回答跳转条。
@@ -161,16 +173,20 @@ func HasPendingApprovalForCall(a *state.App, callID string) bool {
 func HasPendingApprovalForSession(a *state.App, sessionID string) bool {
 	return newView(a, nil).hasPendingApprovalForSession(sessionID)
 }
+
+// RequestPermissionModeChange 为当前激活会话发起单对话权限档位切换（切入完全访问时打开单对话确认弹窗）。
 func RequestPermissionModeChange(a *state.App, h *Host, mode agent.PermissionMode) {
 	newView(a, h).requestPermissionModeChange(mode)
 }
+
+// ResolveApproval 结算指定审批请求并唤醒等待通道。
 func ResolveApproval(a *state.App, id string, dec agent.ApprovalDecision) {
 	newView(a, nil).resolveApproval(id, dec)
 }
 
-// RejudgeApprovals 在用户切档后撤下 rejudge 认定新档位下不用再问的审批卡，交回发起方按新档位重判；提问卡和计划卡不动。
-func RejudgeApprovals(a *state.App, rejudge func(sessionID string) bool) {
-	newView(a, nil).rejudgeApprovals(rejudge)
+// RejudgeApprovals 撤下 match 命中的待审工具审批卡并发送 VerdictRejudge 交回发起方重判；提问卡、计划卡与 Elicitation 表单卡不受影响。
+func RejudgeApprovals(a *state.App, match func(pa *state.PendingApproval) bool) {
+	newView(a, nil).rejudgeApprovals(match)
 }
 
 // ResolveApprovalWithHost 结算指定审批决策并通过 Host 回调清理对应插件请求卡片。
@@ -273,27 +289,19 @@ func (a *view) renderToolMetaKVCard(itemKey string, rows []detailKVRow) {
 	})
 }
 
-// isProtectedRequestCard 复用核心权威判定 agent.IsProtectedApproval，拦截提权审批、显式 MustAskHuman 与写入 Plume DataDir 的高敏审批，严禁交由外部 request_card 插件呈现。
+// isProtectedRequestCard 直接依据核心权威标记拦截提权、显式 MustAskHuman 与自保护红线（BypassNonExempt）审批卡，
+// 严禁外部 request_card 插件接管受保护审批或劫持内置 MCP Elicitation 表单卡。
 func (a *view) isProtectedRequestCard(pa *state.PendingApproval) bool {
-	if pa == nil || pa.Req.IsEscalation || pa.Req.MustAskHuman {
+	if pa == nil {
 		return true
 	}
 	if pa.Kind == statewf.RequestKindOffer {
 		return false
 	}
-	sid := pa.Req.SessionID
-	if sid == "" {
-		sid = a.app.CurrentID
+	if pa.Kind == statewf.RequestKindElicitation {
+		return true
 	}
-	scope := workspace.Scope{
-		CWD:     a.app.SessionCWD(sid),
-		DataDir: a.app.DataDir,
-	}
-	if proj := a.app.ProjectForSession(sid); proj != nil {
-		scope.ExtraRoots = proj.ExtraFolders()
-	}
-	isEsc, isDataDir := agent.IsProtectedApproval(scope, pa.Req)
-	return isEsc || isDataDir
+	return pa.Req.IsEscalation || pa.Req.MustAskHuman || pa.Req.BypassNonExempt
 }
 
 func (a *view) baseRequestCardReq(cp *state.ChatPane, pa *state.PendingApproval) stateplugins.RequestCardReq {
@@ -327,8 +335,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 }
 
 func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, hostManagedMotion bool) bool {
-	// 核心审批判定会顺带按应用语言组装风险说明，但结果与语言无关：Untrack 求值，避免构建体内读语言触发整窗重建。
-	if a.host.MatchRequestCard == nil || a.host.BuildRequestCard == nil || ui.Untrack(func() bool { return a.isProtectedRequestCard(pa) }) {
+	if a.host.MatchRequestCard == nil || a.host.BuildRequestCard == nil || a.isProtectedRequestCard(pa) {
 		return false
 	}
 	req := a.baseRequestCardReq(cp, pa)
@@ -345,7 +352,7 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 			"detail":      pa.Req.Detail,
 			"diffPath":    pa.Req.DiffPath,
 			"subject":     pa.Req.Subject,
-			"allowAlways": pa.Req.AllowAlways && !a.app.IsSessionStewardActive(pa.Req.SessionID),
+			"allowAlways": effectiveApprovalAllowAlways(pa),
 		}
 		if len(pa.Req.ToolInput) > 0 && json.Valid(pa.Req.ToolInput) {
 			obj["toolInput"] = pa.Req.ToolInput
@@ -390,9 +397,11 @@ func formatSubagentToolLabel(m locales.Messages, tc *state.ToolCallEntry, runnin
 	raw := tc.EffectiveInput()
 	switch canonicalBuiltinToolName(tc.Name) {
 	case "spawn_session":
-		return ToolCallLabel{Verb: m.ToolVerbSpawnSession(), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		title := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "title"), kit.ExtractPartialJSONString(tc.PartialInput, "title")))
+		return ToolCallLabel{Verb: m.ToolVerbSpawnSession(), Subject: title}, true
 	case "hand_off_to_session":
-		return ToolCallLabel{Verb: m.ToolVerbHandOffSession(), Subject: strings.TrimSpace(ExtractToolJSONString(raw, "title"))}, true
+		title := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "title"), kit.ExtractPartialJSONString(tc.PartialInput, "title")))
+		return ToolCallLabel{Verb: m.ToolVerbHandOffSession(), Subject: title}, true
 	case "dismiss_task":
 		return ToolCallLabel{Verb: m.ToolVerbDismissTask()}, true
 	case "archive_session":
@@ -420,24 +429,56 @@ func formatSubagentToolLabel(m locales.Messages, tc *state.ToolCallEntry, runnin
 	}
 }
 
-type askCardDraft struct {
-	ownerCtx   *ui.Context
-	selected   map[int]bool
-	customOn   bool
-	customText string
+type askStepDraft struct {
+	selected      map[int]bool
+	customOn      bool
+	customText    string
+	numberText    string
+	numberVal     *float64
+	notes         string
+	notesOpen     bool
+	skipped       bool
+	previewOptIdx int
 }
 
-func (h *Host) askDraft(c *ui.Context, reqID string, ap *statewf.AskUserPayload) *askCardDraft {
+type askCardDraft struct {
+	step  int
+	steps []*askStepDraft
+}
+
+// askDraft 按请求 ID 持有跨窗格与跨窗口持久化的多题问答草稿，在请求结算或取消时由宿主清理。
+func (h *Host) askDraft(reqID string, ap *workflow.AskUserInput) *askCardDraft {
 	if h.askDrafts == nil {
 		h.askDrafts = map[string]*askCardDraft{}
 	}
-	if d, ok := h.askDrafts[reqID]; ok && d.ownerCtx == c {
+	if d, ok := h.askDrafts[reqID]; ok && len(d.steps) == len(ap.Questions) {
 		return d
 	}
-	sel := map[int]bool{}
-	if ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
-		sel[*ap.DefaultOptionIndex] = true
+	steps := make([]*askStepDraft, len(ap.Questions))
+	for i, q := range ap.Questions {
+		sel := map[int]bool{}
+		previewIdx := -1
+		if q.EffectiveKind() == workflow.AskKindChoice {
+			if q.DefaultOptionIndex != nil && *q.DefaultOptionIndex >= 0 && *q.DefaultOptionIndex < len(q.Options) {
+				sel[*q.DefaultOptionIndex] = true
+				if strings.TrimSpace(q.Options[*q.DefaultOptionIndex].Preview) != "" {
+					previewIdx = *q.DefaultOptionIndex
+				}
+			}
+			if previewIdx < 0 {
+				for optIdx, opt := range q.Options {
+					if strings.TrimSpace(opt.Preview) != "" {
+						previewIdx = optIdx
+						break
+					}
+				}
+			}
+		}
+		steps[i] = &askStepDraft{
+			selected:      sel,
+			previewOptIdx: previewIdx,
+		}
 	}
-	h.askDrafts[reqID] = &askCardDraft{ownerCtx: c, selected: sel, customOn: len(ap.Options) == 0 && ap.AllowCustomInput}
+	h.askDrafts[reqID] = &askCardDraft{steps: steps}
 	return h.askDrafts[reqID]
 }

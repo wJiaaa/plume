@@ -104,13 +104,23 @@ func (t *Controller) submitComposerWithCallback(raw string, later bool, setText 
 		}
 	}
 	view := a.CurrentView()
-	draft := &a.ActivePane().EnsureComposer().ComposerDraftState
+	activePane := a.ActivePane()
+	draft := &activePane.EnsureComposer().ComposerDraftState
 	if (view != nil && (view.Loading || view.Disposed || view.Truncating)) ||
 		a.RT == nil || a.RT.Agent == nil ||
 		draft.HasLoadingAttachments() ||
 		(trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
 		draft.ComposerFlightPending = false
 		return composerSubmitRejected
+	}
+	if !later && trimmed != "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0 &&
+		!strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "$") && !strings.HasPrefix(trimmed, "@") &&
+		turnhost.TryAnswerPendingQuestionFromChat(a, t.TurnHost, activePane.SessionID, trimmed) {
+		chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
+		if onAccepted != nil {
+			onAccepted()
+		}
+		return composerSubmitAccepted
 	}
 	return t.sendFromComposerCore(raw, later, setText, onAccepted)
 }

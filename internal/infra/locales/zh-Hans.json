@@ -1881,6 +1881,86 @@
       }
     }
   },
+  "chatTurnMetaCacheHit": "缓存 {rate}",
+  "@chatTurnMetaCacheHit": {
+    "placeholders": {
+      "rate": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaInput": "输入 {tokens}",
+  "@chatTurnMetaInput": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaCacheRead": "缓存读取 {tokens}",
+  "@chatTurnMetaCacheRead": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaCacheWrite": "缓存写入 {tokens}",
+  "@chatTurnMetaCacheWrite": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatTurnMetaOutput": "输出 {tokens}",
+  "@chatTurnMetaOutput": {
+    "placeholders": {
+      "tokens": {
+        "type": "String"
+      }
+    }
+  },
+  "chatRelMinutesAgo": "{count} 分钟前",
+  "@chatRelMinutesAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelHoursAgo": "{count} 小时前",
+  "@chatRelHoursAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelDaysAgo": "{count} 天前",
+  "@chatRelDaysAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelMonthsAgo": "{count} 个月前",
+  "@chatRelMonthsAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatRelYearsAgo": "{count} 年前",
+  "@chatRelYearsAgo": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "chatRunningIdleInitial": "静候回音",
   "chatRunningIdleQuiet": "静候下文 {seconds} 秒",
   "@chatRunningIdleQuiet": {
@@ -2102,7 +2182,7 @@
   "approvalExpandCard": "展开确认卡片",
   "approvalDeny": "拒绝",
   "approvalAllowAlwaysTooltip": "以后不再询问此类操作",
-  "approvalAllowAlwaysSubjectTooltip": "本次会话不再询问：{subject}",
+  "approvalAllowAlwaysSubjectTooltip": "以后不再询问：{subject}",
   "@approvalAllowAlwaysSubjectTooltip": {
     "placeholders": {
       "subject": {
@@ -4998,8 +5078,34 @@
   "askUserTimeoutAuto": "超时将由助手自行继续",
   "askUserTimeoutAutoBy": "超时后{name}会自己决定",
   "askUserJumpButton": "前往回答",
+  "askUserPrevButton": "上一题",
+  "askUserNextButton": "下一题",
   "askUserSubmitButton": "确认选择",
+  "askUserSubmitAllButton": "确认提交",
   "askUserSendButton": "发送回答",
+  "askUserStepProgress": "{current} / {total}",
+  "@askUserStepProgress": {
+    "placeholders": {
+      "current": {
+        "type": "int",
+        "example": "2"
+      },
+      "total": {
+        "type": "int",
+        "example": "4"
+      }
+    }
+  },
+  "askUserStepLabel": "第 {index} 题",
+  "@askUserStepLabel": {
+    "placeholders": {
+      "index": {
+        "type": "int",
+        "example": "1"
+      }
+    }
+  },
+  "askUserStepSkippedBadge": "已跳过",
   "choiceCardPickedLabel": "已选择：{label}",
   "@choiceCardPickedLabel": {
     "placeholders": {
@@ -5147,7 +5253,8 @@
   "toolVerbSkill": "加载技能",
   "toolVerbWebSearch": "搜索网页",
   "toolVerbWebFetch": "抓取网页",
-  "toolVerbMCPSearch": "搜索连接器工具",
+  "toolVerbToolSearch": "搜索工具",
+  "toolVerbToolCall": "调用工具",
   "toolVerbMCPCall": "调用连接器工具",
   "toolVerbLearn": "记录项目记忆",
   "toolGroupBashOutput": "查看后台输出 {count} 次",
@@ -9892,5 +9999,209 @@
         "type": "int"
       }
     }
-  }
+  },
+  "permBypassSessionConfirmTitle": "仅在当前对话开启完全访问？",
+  "permBypassSessionConfirmDetail": "开启后，当前对话将直接执行读写与命令操作，不再逐一询问；仅修改 Plume 数据目录与 .plume/config.json 仍需确认。",
+  "permBypassSessionConfirmButton": "仅本对话开启",
+  "permBypassGlobalConfirmTitle": "将「完全访问」设为新对话默认？",
+  "permBypassGlobalConfirmDetail": "所有新建及跟随默认的对话都会自动开启完全访问；可在任意对话输入框底部单独收紧或退出。",
+  "permBypassGlobalConfirmButton": "设为默认",
+  "permBypassSessionEnabledToast": "当前对话已开启「完全访问」",
+  "permBypassGlobalEnabledToast": "已将「完全访问」设为新对话默认",
+  "permSessionSaveFailedToast": "保存当前对话权限失败：{reason}",
+  "@permSessionSaveFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "permSavingBadge": "保存中…",
+  "permExternalDeferredToast": "当前外部引擎不支持运行中切档，新权限将在下一轮生效",
+  "permExternalTightenCancelledToast": "收紧权限时已中止当前外部引擎执行，请按新权限继续",
+  "approvalDenyWithReason": "添加备注",
+  "approvalDenyReasonPlaceholder": "说明拒绝原因或下一步建议（Enter 提交）…",
+  "approvalDenyReasonSubmit": "发送拒绝",
+  "approvalProtectedFocusHint": "受保护操作：请先点击按钮或按 Tab 聚焦后再确认",
+  "approvalGrantSaveFailedToast": "永久授权保存失败，已降级为本次允许：{reason}",
+  "@approvalGrantSaveFailedToast": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserNotesLabel": "补充说明（可选）",
+  "askUserNotesPlaceholder": "补充上下文或约束条件…",
+  "askUserNumberRangeHint": "范围：{min} – {max}",
+  "@askUserNumberRangeHint": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserNumberRangeWithUnit": "范围：{min} – {max} {unit}",
+  "@askUserNumberRangeWithUnit": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      },
+      "max": {
+        "type": "String"
+      },
+      "unit": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserNumberMinHint": "不小于 {min}",
+  "@askUserNumberMinHint": {
+    "placeholders": {
+      "min": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserNumberMaxHint": "不大于 {max}",
+  "@askUserNumberMaxHint": {
+    "placeholders": {
+      "max": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserPreviewHeading": "方案预览",
+  "askUserReplyInChatHint": "也可直接在下方输入框回复",
+  "extElicitCardTitle": "MCP 参数补充",
+  "extElicitCardSource": "来自 {server}",
+  "@extElicitCardSource": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "extElicitSubmitting": "提交中…",
+  "extElicitJumpButton": "前往填写",
+  "extElicitValidationSummary": "请先修正标红字段后再提交",
+  "settingsAlwaysAllowWriteDir": "写入目录 {path}",
+  "@settingsAlwaysAllowWriteDir": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAlwaysAllowBashScoped": "在 {cwd} 执行 {command}",
+  "@settingsAlwaysAllowBashScoped": {
+    "placeholders": {
+      "cwd": {
+        "type": "String"
+      },
+      "command": {
+        "type": "String"
+      }
+    }
+  },
+  "extElicitSendNotice": "提交后的内容将发送给连接器「{server}」。",
+  "@extElicitSendNotice": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "extElicitPlaceholderText": "请输入{label}",
+  "@extElicitPlaceholderText": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "extElicitPlaceholderInteger": "请输入整数",
+  "extElicitPlaceholderNumber": "请输入数字",
+  "extElicitErrRequired": "此项为必填项。",
+  "extElicitErrInteger": "请输入有效的整数。",
+  "extElicitErrNumber": "请输入有效的数字。",
+  "extElicitErrType": "输入类型不符合要求。",
+  "extElicitErrMin": "数值不能小于 {val}。",
+  "@extElicitErrMin": {
+    "placeholders": {
+      "val": {
+        "type": "String"
+      }
+    }
+  },
+  "extElicitErrMax": "数值不能大于 {val}。",
+  "@extElicitErrMax": {
+    "placeholders": {
+      "val": {
+        "type": "String"
+      }
+    }
+  },
+  "extElicitErrMinLength": "至少需要输入 {n} 个字符。",
+  "@extElicitErrMinLength": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "extElicitErrMaxLength": "最多允许输入 {n} 个字符。",
+  "@extElicitErrMaxLength": {
+    "placeholders": {
+      "n": {
+        "type": "int"
+      }
+    }
+  },
+  "extElicitErrFormat": "请填写符合 {format} 格式的内容。",
+  "@extElicitErrFormat": {
+    "placeholders": {
+      "format": {
+        "type": "String"
+      }
+    }
+  },
+  "extElicitErrOption": "请从候选选项中选择一项。",
+  "extElicitErrGeneric": "字段校验未通过：{code}",
+  "@extElicitErrGeneric": {
+    "placeholders": {
+      "code": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserActionOpenLink": "打开链接",
+  "askUserActionOpenUnavailable": "无法打开外部链接",
+  "askUserActionOpenFailed": "打开外部链接失败：{reason}",
+  "@askUserActionOpenFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "askUserTextPlaceholder": "请输入回答…",
+  "approvalMoreOptionsAria": "更多允许选项",
+  "approvalDiffExpand": "展开完整变更",
+  "approvalDiffCollapse": "收起完整变更",
+  "approvalAwayPill": "需要你确认",
+  "askUserAwayPill": "等你回复",
+  "planAwayPill": "有计划待确认",
+  "askUserSelectedCount": "已选 {count} 项",
+  "@askUserSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "askUserSomethingElse": "其他想法…"
 }

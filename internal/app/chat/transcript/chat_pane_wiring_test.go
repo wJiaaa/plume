@@ -2,7 +2,6 @@
 package transcript
 
 import (
-	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -147,8 +146,19 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 	host := &Host{
 		Composer: &composer.Host{
 			Tools: &chattools.Host{
-				ResolveAskUser: func(id string, reply statewf.AskUserReply) {
-					resolved = append(resolved, id+":"+fmt.Sprint(reply.Answer))
+				ResolveAskUser: func(id string, reply workflow.AskUserReply) {
+					val := ""
+					if len(reply.Answers) > 0 && len(reply.Answers[0].Selected) > 0 {
+						for _, ap := range a.AgentRuntime.Approvals {
+							if ap.Req.ID == id && ap.AskPayload != nil && len(ap.AskPayload.Questions) > 0 {
+								idx := reply.Answers[0].Selected[0]
+								if idx >= 0 && idx < len(ap.AskPayload.Questions[0].Options) {
+									val = ap.AskPayload.Questions[0].Options[idx].Label
+								}
+							}
+						}
+					}
+					resolved = append(resolved, id+":"+val)
 					for i, ap := range a.AgentRuntime.Approvals {
 						if ap.Req.ID == id {
 							a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals[:i], a.AgentRuntime.Approvals[i+1:]...)
@@ -164,10 +174,13 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 			Kind:        statewf.RequestKindQuestion,
 			Req:         agent.ApprovalRequest{ID: "ask-left", SessionID: "sess-left", Title: "左屏确认方案", ToolName: "ask_user"},
 			HumanRespCh: leftAskCh,
-			AskPayload: &statewf.AskUserPayload{
-				Question:      "左屏选哪项？",
-				SelectionMode: "single",
-				Options:       []statewf.AskUserOption{{Label: "左方案A"}, {Label: "左方案B"}},
+			AskPayload: &workflow.AskUserInput{
+				Questions: []workflow.AskQuestion{{
+					ID:            "q1",
+					Question:      "左屏选哪项？",
+					SelectionMode: "single",
+					Options:       []workflow.AskOption{{Label: "左方案A"}, {Label: "左方案B"}},
+				}},
 			},
 			ExpiresAt: time.Now().Add(10 * time.Minute),
 		},
@@ -175,10 +188,13 @@ func TestDualPaneSameFrameIsolationAndShortcutGating(t *testing.T) {
 			Kind:        statewf.RequestKindQuestion,
 			Req:         agent.ApprovalRequest{ID: "ask-right", SessionID: "sess-right", Title: "右屏确认方案", ToolName: "ask_user"},
 			HumanRespCh: rightAskCh,
-			AskPayload: &statewf.AskUserPayload{
-				Question:      "右屏选哪项？",
-				SelectionMode: "single",
-				Options:       []statewf.AskUserOption{{Label: "右方案A"}, {Label: "右方案B"}},
+			AskPayload: &workflow.AskUserInput{
+				Questions: []workflow.AskQuestion{{
+					ID:            "q1",
+					Question:      "右屏选哪项？",
+					SelectionMode: "single",
+					Options:       []workflow.AskOption{{Label: "右方案A"}, {Label: "右方案B"}},
+				}},
 			},
 			ExpiresAt: time.Now().Add(10 * time.Minute),
 		},

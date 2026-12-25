@@ -482,7 +482,7 @@ func TestTurnOnlyTightenedDisablesPreseededAlwaysAllowInUnifiedApproval(t *testi
 		if tc == nil {
 			return pluginapi.EngineTurnResult{}, errors.New("missing bound ToolContext")
 		}
-		dec, aerr := tc.ApproveDecision(runCtx, agent.ApprovalRequest{
+		dec, aerr := tc.Approve(runCtx, agent.ApprovalRequest{
 			Plugin:      "plug.codex",
 			ToolName:    "exec",
 			Subject:     "exec:git push",
@@ -491,8 +491,8 @@ func TestTurnOnlyTightenedDisablesPreseededAlwaysAllowInUnifiedApproval(t *testi
 		if aerr != nil {
 			return pluginapi.EngineTurnResult{}, aerr
 		}
-		if dec != agent.DecisionAllowOnce {
-			return pluginapi.EngineTurnResult{}, errors.New("expected DecisionAllowOnce (not AlwaysAllow) in tightened turn_only mode")
+		if dec.Verdict != agent.VerdictAllowOnce {
+			return pluginapi.EngineTurnResult{}, errors.New("expected VerdictAllowOnce (not AllowAlways) in tightened turn_only mode")
 		}
 		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
 	}
@@ -512,7 +512,7 @@ func TestTurnOnlyTightenedDisablesPreseededAlwaysAllowInUnifiedApproval(t *testi
 		Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			approverCalls++
 			gotAllowAlways = req.AllowAlways
-			return agent.DecisionAlwaysAllow, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {

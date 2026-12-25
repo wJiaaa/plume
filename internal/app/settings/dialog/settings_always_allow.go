@@ -101,11 +101,19 @@ func describeGrant(m locales.Messages, g agent.AlwaysAllowGrant, owner string) g
 	} else if path, ok := strings.CutPrefix(subject, "read:"); ok {
 		v.setPath(m.SettingsAlwaysAllowRead, path, icons.FileText)
 	} else if path, ok := strings.CutPrefix(subject, "write:"); ok {
-		v.setPath(m.SettingsAlwaysAllowWrite, path, icons.Pencil)
-	} else if cmd, ok := strings.CutPrefix(subject, "bash:"); ok {
-		cmd = strings.TrimSpace(cmd)
-		v.kind, v.icon, v.mono, v.full = grantCommand, icons.SquareTerminal, true, cmd
-		v.title = strings.Join(strings.Fields(cmd), " ")
+		v.setPath(m.SettingsAlwaysAllowWriteDir, path, icons.Pencil)
+	} else if rest, ok := strings.CutPrefix(subject, "bash:"); ok {
+		rest = strings.TrimSpace(rest)
+		v.kind, v.icon, v.mono = grantCommand, icons.SquareTerminal, true
+		if cwd, cmd, scoped := splitScopedBashSubject(rest); scoped {
+			normCmd := strings.Join(strings.Fields(cmd), " ")
+			v.title = normCmd
+			v.detail = middleEllipsis(kit.ShortenHomePath(cwd), alwaysAllowPathRunes)
+			v.full = m.SettingsAlwaysAllowBashScoped(cwd, normCmd)
+		} else {
+			v.title = strings.Join(strings.Fields(rest), " ")
+			v.full = rest
+		}
 	} else if site, ok := strings.CutPrefix(subject, "browser:eval:"); ok {
 		// 浏览器插件按网页来源记授权（https://example.com），取不到地址时记成 current-tab。
 		v.icon, v.full = icons.Code2, site
@@ -167,6 +175,36 @@ func (v *grantView) setPath(verb func(string) string, path string, icon *ui.SVG)
 	}
 	v.kind, v.icon, v.title = grantFile, icon, verb(name)
 	v.detail, v.full = middleEllipsis(kit.ShortenHomePath(path), alwaysAllowPathRunes), path
+}
+
+// splitScopedBashSubject 拆解收敛后的 bash:<canonical-cwd>:<normalized-exact-command> 授权键；
+// 兼容 Unix 根路径（/...）、Windows 盘符路径（C:\... 或 C:/...）与 UNC 共享路径（\\...）。
+func splitScopedBashSubject(rest string) (cwd, cmd string, ok bool) {
+	if rest == "" {
+		return "", "", false
+	}
+	searchFrom := -1
+	switch {
+	case strings.HasPrefix(rest, "/"):
+		searchFrom = 1
+	case strings.HasPrefix(rest, `\\`):
+		searchFrom = 2
+	case len(rest) >= 4 && ((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z')) && rest[1] == ':' && (rest[2] == '\\' || rest[2] == '/'):
+		searchFrom = 3
+	default:
+		return "", "", false
+	}
+	relIdx := strings.IndexByte(rest[searchFrom:], ':')
+	if relIdx <= 0 {
+		return "", "", false
+	}
+	splitIdx := searchFrom + relIdx
+	cwd = strings.TrimSpace(rest[:splitIdx])
+	cmd = strings.TrimSpace(rest[splitIdx+1:])
+	if cwd == "" || cmd == "" {
+		return "", "", false
+	}
+	return cwd, cmd, true
 }
 
 // splitMCPToolName 拆出 mcp__<服务>__<工具> 限定名里的服务与工具；带哈希后缀的超长名拆不出时原样显示。

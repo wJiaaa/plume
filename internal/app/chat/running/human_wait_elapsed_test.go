@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -72,9 +73,12 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-deduct-1", SessionID: sv.Id, Title: "选哪一项？", ToolName: "ask_user"},
-		AskPayload: &statewf.AskUserPayload{
-			Question: "选哪一项？",
-			Options:  []statewf.AskUserOption{{Label: "方案 A", Recommended: true}, {Label: "方案 B"}},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:       "q1",
+				Question: "选哪一项？",
+				Options:  []workflow.AskOption{{Label: "方案 A", Recommended: true}, {Label: "方案 B"}},
+			}},
 		},
 	}}
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)

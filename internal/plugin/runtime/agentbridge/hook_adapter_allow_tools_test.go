@@ -187,10 +187,10 @@ func TestHookAdapterCompactNoShortCircuitFallbackAndDualToolApprovePhases(t *tes
 	tc := &agent.ToolContext{SessionID: "s-dual", Permission: agent.PermissionAsk}
 	tc.SetRegistry(regApprove)
 	tc.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	})
-	if ok, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "write", Reason: "confirm"}); err != nil || !ok {
-		t.Fatalf("Approve failed: ok=%v err=%v", ok, err)
+	if dec, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "write", Reason: "confirm"}); err != nil || !dec.Approved() {
+		t.Fatalf("Approve failed: dec=%+v err=%v", dec, err)
 	}
 	if !slices.Equal(phases, []pluginapi.InterceptorPhase{pluginapi.PhaseBefore, pluginapi.PhasePrompt}) {
 		t.Fatalf("expected both before and prompt phases invoked for single plugin, got %v", phases)

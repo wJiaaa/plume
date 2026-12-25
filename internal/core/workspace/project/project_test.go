@@ -50,14 +50,23 @@ func TestLoadProjectConfigOnlyTightens(t *testing.T) {
 	if err := os.MkdirAll(plumeDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// 项目要求 full + alwaysAllow + providers：全部不能放宽。
-	cfg := `{"permissionMode":"full","alwaysAllow":["bash"],"providers":[]}`
+	// 项目要求 bypass + alwaysAllow + providers：全部不能放宽。
+	cfg := `{"permissionMode":"bypass","alwaysAllow":["bash"],"providers":[]}`
 	if err := os.WriteFile(filepath.Join(plumeDir, "config.json"), []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	res := LoadProjectConfig(cwd, PermAuto)
 	if !res.Found || res.PermissionMode != "" || len(res.Warnings) < 3 {
-		t.Fatalf("项目试图放宽权限应被忽略并告警：%+v", res)
+		t.Fatalf("项目试图声明 bypass 权限应被忽略并告警：%+v", res)
+	}
+
+	// 历史值 "full" 也不再合法，必须忽略并告警。
+	if err := os.WriteFile(filepath.Join(plumeDir, "config.json"), []byte(`{"permissionMode":"full"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacy := LoadProjectConfig(cwd, "bypass")
+	if legacy.PermissionMode != "" || len(legacy.Warnings) == 0 {
+		t.Fatalf("历史 permissionMode=full 应作为无效值忽略并告警：%+v", legacy)
 	}
 
 	// 项目收紧为 ask：本机 auto 时应生效为 ask。
@@ -80,8 +89,8 @@ func TestLoadProjectConfigEmptyGlobalNoFalseWarningAndSaveAutoMkdir(t *testing.T
 		t.Fatal(err)
 	}
 	cfg := LoadProjectConfig(ws, "")
-	if len(cfg.Warnings) != 0 {
-		t.Fatalf("globalMode 为空默认等价 auto，不应误报放宽警告：%v", cfg.Warnings)
+	if len(cfg.Warnings) != 0 || cfg.PermissionMode != PermAuto {
+		t.Fatalf("globalMode 为空默认等价 auto，不应误报放宽警告且须保留 auto 上限：%+v", cfg)
 	}
 
 	nestedDataDir := filepath.Join(t.TempDir(), "nested-data")
@@ -116,7 +125,7 @@ func TestLoadProjectConfigRejectsSymlinkAndSanitizesLongToken(t *testing.T) {
 	}
 	linkCfg := filepath.Join(plumeDir, "config.json")
 	if err := os.Symlink(secretTarget, linkCfg); err == nil {
-		cfg := LoadProjectConfig(ws, PermFull)
+		cfg := LoadProjectConfig(ws, "bypass")
 		if cfg.PermissionMode != "" || len(cfg.Warnings) == 0 {
 			t.Fatalf("符号链接 config.json 必须被忽略并产生告警，实际：%+v", cfg)
 		}

@@ -138,6 +138,10 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 		return d.Backend.LiveStatuses(ctx, sessionIDs)
 	}
 	out := make(map[string]capext.PeerLiveInfo, len(sessionIDs))
+	wantIDs := make(map[string]struct{}, len(sessionIDs))
+	for _, sid := range sessionIDs {
+		wantIDs[sid] = struct{}{}
+	}
 	if err := d.runUI(ctx, func() {
 		for _, sid := range sessionIDs {
 			v := d.app.Views[sid]
@@ -145,7 +149,7 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 			if d.deps.EffectivePermission != nil {
 				effMode, _, _ = d.deps.EffectivePermission(sid)
 			} else {
-				effMode = sessionops.ResolveSessionBasePermission(d.app, sid)
+				effMode = sessionops.ResolveSessionPermission(d.app, sid).Mode
 			}
 			sessPolicy := ""
 			if sum, ok := d.app.FindSession(sid); ok {
@@ -169,11 +173,17 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 			}
 			out[sid] = info
 		}
+		approvalSIDs := make(map[string]bool, len(d.app.AgentRuntime.Approvals))
 		for _, pa := range d.app.AgentRuntime.Approvals {
 			if pa == nil {
 				continue
 			}
-			if sid := strings.TrimSpace(pa.Req.SessionID); slices.Contains(sessionIDs, sid) {
+			sid := strings.TrimSpace(pa.Req.SessionID)
+			if sid == "" {
+				continue
+			}
+			approvalSIDs[sid] = true
+			if _, wanted := wantIDs[sid]; wanted {
 				info := out[sid]
 				info.WaitingApproval = true
 				info.WaitingReason = cmp.Or(
@@ -187,7 +197,10 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 		}
 		for _, item := range d.app.Sessions {
 			parent := strings.TrimSpace(item.ParentSessionID)
-			if parent == "" || !slices.Contains(sessionIDs, parent) {
+			if parent == "" {
+				continue
+			}
+			if _, wanted := wantIDs[parent]; !wanted {
 				continue
 			}
 			cv := d.app.Views[item.ID]
@@ -196,7 +209,7 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 				info.SubsessionsBusy = true
 				out[parent] = info
 			}
-			if state.HasPendingApproval(d.app.AgentRuntime.Approvals, item.ID) {
+			if approvalSIDs[item.ID] {
 				info := out[parent]
 				info.WaitingApproval = true
 				out[parent] = info

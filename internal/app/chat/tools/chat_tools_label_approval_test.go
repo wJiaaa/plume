@@ -26,9 +26,12 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 	if got := ToolCategory(&state.ToolCallEntry{Name: "grep"}); got != "explore" {
 		t.Fatalf("grep 应归入 explore，got=%q", got)
 	}
-	for _, name := range []string{"mcp_search", "mcp_call", "mcp__github__list_issues"} {
-		if got := ToolCategory(&state.ToolCallEntry{Name: name}); got != "mcp" {
-			t.Fatalf("%s 应归入 mcp，got=%q", name, got)
+	if got := ToolCategory(&state.ToolCallEntry{Name: "mcp__github__list_issues"}); got != "mcp" {
+		t.Fatalf("mcp__github__list_issues 应归入 mcp，got=%q", got)
+	}
+	for _, name := range []string{"tool_search", "tool_call"} {
+		if got := ToolCategory(&state.ToolCallEntry{Name: name}); got == "mcp" {
+			t.Fatalf("%s 不应归入 mcp，got=%q", name, got)
 		}
 	}
 	for _, name := range []string{"bash_output", "monitor", "bg_delivery"} {
@@ -79,6 +82,18 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 			wantSub: m.ToolVerbSpawnSession(),
 		},
 		{
+			tc:      &state.ToolCallEntry{Name: "tool_search", Input: json.RawMessage(`{"query":"linear"}`)},
+			wantSub: m.ToolVerbToolSearch() + " linear",
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "tool_call"},
+			wantSub: m.ToolVerbToolCall(),
+		},
+		{
+			tc:      &state.ToolCallEntry{Name: "mcp__github__list_issues", Input: json.RawMessage(`{}`)},
+			wantSub: m.ToolVerbMCPCall() + " github__list_issues",
+		},
+		{
 			tc:      &state.ToolCallEntry{Name: "plume.subagents/stop_subagent", Details: json.RawMessage(`{"agent":"review"}`)},
 			wantSub: m.ToolVerbStopSubagent(),
 		},
@@ -114,11 +129,17 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 
 	// MCP 连续调用合组标题应计次数；grep 归入探索组计数。
 	mcpHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
-		{Name: "mcp_search"},
+		{Name: "mcp__linear__list_issues"},
 		{Name: "mcp__github__list_issues"},
 	}, 0, false)
 	if !strings.Contains(mcpHead, "2") || !strings.Contains(mcpHead, "MCP") {
 		t.Fatalf("连续 MCP 工具合组标题应计次数，got=%q", mcpHead)
+	}
+	if neutralHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
+		{Name: "tool_search"},
+		{Name: "tool_call"},
+	}, 0, false); strings.Contains(neutralHead, "MCP") {
+		t.Fatalf("中性延迟代理 tool_search/tool_call 不应计为 MCP 工具，got=%q", neutralHead)
 	}
 	exploreHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
 		{Name: "read"},
@@ -570,7 +591,8 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 								AllowAlways: true,
 								Subject:     "read:C:\\Users\\Administrator\\.ssh",
 							},
-							ExpiresAt: time.Now().Add(5 * time.Minute),
+							AllowFeedback: true,
+							ExpiresAt:     time.Now().Add(5 * time.Minute),
 						},
 					},
 				},
@@ -595,7 +617,7 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 			if titleBox.H > 26 {
 				t.Fatalf("窄侧栏(%.0fpx)标题发生折行：height=%.1f (期望单行<=26)", width, titleBox.H)
 			}
-			for _, label := range []string{locales.ApprovalDeny(), locales.ApprovalAllowAlways(), locales.ApprovalAllowOnce()} {
+			for _, label := range []string{locales.ApprovalDenyWithReason(), locales.ApprovalDeny(), locales.ApprovalAllowOnce(), locales.ApprovalMoreOptionsAria()} {
 				box, found := tt.Find(label)
 				if !found {
 					t.Fatalf("窄侧栏(%.0fpx)缺少操作按钮 %q，texts=%v", width, label, tt.Texts())
@@ -701,5 +723,23 @@ func TestReadImageToolLabelOmitsTextLineRange(t *testing.T) {
 	}, false, "")
 	if txtLabel.Note != "(1–10)" {
 		t.Fatalf("读取文本文件应保留行区间注脚，got=%+v", txtLabel)
+	}
+}
+
+func TestNeutralDeferredProxyToolsAvoidMCPBadgeAndIcon(t *testing.T) {
+	if ToolSemanticIcon("tool_search") != icons.Search {
+		t.Fatalf("tool_search 应使用搜索图标")
+	}
+	if ToolSemanticIcon("tool_call") != icons.Blocks {
+		t.Fatalf("tool_call 应使用中性插件/工具图标而非插头")
+	}
+	if ToolCallColoredBadge(&state.ToolCallEntry{Name: "tool_search"}) == icons.BadgeMCP {
+		t.Fatalf("tool_search 不应挂 MCP 紫色插头徽章")
+	}
+	if ToolCallColoredBadge(&state.ToolCallEntry{Name: "tool_call"}) == icons.BadgeMCP {
+		t.Fatalf("tool_call 不应挂 MCP 紫色插头徽章")
+	}
+	if ToolCallColoredBadge(&state.ToolCallEntry{Name: "mcp__linear__list_issues"}) != icons.BadgeMCP {
+		t.Fatalf("真实 MCP 工具应保留 MCP 徽章")
 	}
 }

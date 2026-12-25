@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/plugin/harness"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/extproviders"
@@ -110,6 +111,11 @@ type AgentRegistryProvider interface {
 	AgentRegistry() *extproviders.AgentRegistry
 }
 
+// PermissionUpdater 由支持向运行中外部引擎推送热切档控制指令（OpEngineTurnPermission）的运行器可选实现。
+type PermissionUpdater interface {
+	UpdateEnginePermission(ctx context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error)
+}
+
 // DefaultHarnessCapabilities 返回内置 plume.default-harness 的标准能力矩阵（复用 pkg/pluginapi 单一事实源）。
 func DefaultHarnessCapabilities() pluginapi.EngineCapabilities {
 	return pluginapi.DefaultHarnessCapabilities()
@@ -118,12 +124,12 @@ func DefaultHarnessCapabilities() pluginapi.EngineCapabilities {
 // DefaultHarnessEngine 将内置 plume.default-harness 适配为统一 TurnEngine 实现。
 // 费用统计完全由 DefaultHarness 内部按步调用 Kernel.RecordSpend 完成，本适配器绝不重复计费。
 type DefaultHarnessEngine struct {
-	kernel        *agent.Kernel
-	model         agent.Model
-	providerID    string
-	modelID       string
-	pricing       *llm.ModelPricing
-	recomputePerm func(cwd string) (agent.PermissionMode, bool)
+	kernel         *agent.Kernel
+	model          agent.Model
+	providerID     string
+	modelID        string
+	pricing        *llm.ModelPricing
+	livePermission func(cwd string) (approval.PermissionResolution, uint64)
 }
 
 // NewDefaultHarnessEngine 构造内置默认代理执行引擎。
@@ -137,10 +143,10 @@ func NewDefaultHarnessEngine(k *agent.Kernel, model agent.Model, providerID, mod
 	}
 }
 
-// WithRecomputePerm 绑定 OverrideCWD 后的项目权限重算回调，确保内置引擎与外部引擎保持一致的目录级权限收紧。
-func (e *DefaultHarnessEngine) WithRecomputePerm(fn func(cwd string) (agent.PermissionMode, bool)) *DefaultHarnessEngine {
+// WithLivePermission 绑定动态权限求值来源，供 OverrideCWD 权限重算与轮中热切档共用同一权威源。
+func (e *DefaultHarnessEngine) WithLivePermission(fn func(cwd string) (approval.PermissionResolution, uint64)) *DefaultHarnessEngine {
 	if e != nil {
-		e.recomputePerm = fn
+		e.livePermission = fn
 	}
 	return e
 }
@@ -164,8 +170,8 @@ func (e *DefaultHarnessEngine) RunTurn(ctx context.Context, k *agent.Kernel, req
 	if target == nil {
 		target = e.kernel
 	}
-	if req.RecomputePermission == nil && e.recomputePerm != nil {
-		req.RecomputePermission = e.recomputePerm
+	if req.LivePermission == nil && e.livePermission != nil {
+		req.LivePermission = e.livePermission
 	}
 	return harness.NewDefaultHarness(target).RunTurn(ctx, e.model, req, cb)
 }
@@ -328,6 +334,7 @@ var (
 	_ PluginSessionResetter  = (*RuntimeRunner)(nil)
 	_ InstanceGenProvider    = (*RuntimeRunner)(nil)
 	_ AgentRegistryProvider  = (*RuntimeRunner)(nil)
+	_ PermissionUpdater      = (*RuntimeRunner)(nil)
 )
 
 // RuntimeRunner 直接零拷贝包装 pluginruntime.Runtime，满足 Runner 及全部扩展契约。
@@ -385,4 +392,12 @@ func (r *RuntimeRunner) AgentRegistry() *extproviders.AgentRegistry {
 }
 func (r *RuntimeRunner) RunEngineTurn(ctx context.Context, pid string, req pluginapi.EngineTurnRequest, onEv func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 	return r.rt.RunEngineTurn(ctx, pid, req, onEv)
+}
+
+// UpdateEnginePermission 将运行期热切档控制指令转发至实现了 PermissionUpdater 的运行时后端。
+func (r *RuntimeRunner) UpdateEnginePermission(ctx context.Context, pid string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error) {
+	if u, ok := r.rt.(PermissionUpdater); ok && u != nil {
+		return u.UpdateEnginePermission(ctx, pid, req)
+	}
+	return pluginapi.EngineTurnPermissionResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "engine live permission update unavailable")
 }

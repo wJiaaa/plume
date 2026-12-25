@@ -1,9 +1,8 @@
-// always_allow.go 负责本机「以后不再问」永久授权列表的并发安全读写与 0600 原子落盘。
+// always_allow.go 负责本机「永久允许」持久化存储（0600 原子落盘）与工具审批命名空间授权校验。
 package agent
 
 import (
-	"encoding/json"
-	"os"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,10 +10,10 @@ import (
 	"plume/internal/infra/storage/jsonstore"
 )
 
-const (
-	alwaysAllowFileName = "always_allow.json"
-	prefsFileName       = "preferences.json"
-)
+const alwaysAllowFileName = "always_allow.json"
+
+// ErrAlwaysAllowStoreUnavailable 表示未挂载持久化 AlwaysAllowStore，写入永久授权时显式报错，绝不静默降级为内存放行。
+var ErrAlwaysAllowStoreUnavailable = errors.New("agent: always-allow store unavailable")
 
 // AlwaysAllowGrant 表示一条由用户在审批卡确认保存的本机永久授权。
 // Plugin 为空表示 Plume 核心工具授权，非空表示对应插件或「pluginID/engineID」多引擎命名空间授权。
@@ -117,17 +116,6 @@ func (s *AlwaysAllowStore) load() error {
 		return err
 	}
 	loaded := res.Value
-	if !res.Existed {
-		// 仅在独立 always_allow.json 尚未建立时，从旧版 preferences.json 一次性兼容迁移（避免撤销后复活）。
-		if prefRaw, perr := os.ReadFile(filepath.Join(s.dataDir, prefsFileName)); perr == nil {
-			var wrapper struct {
-				AlwaysAllow []AlwaysAllowGrant `json:"alwaysAllow"`
-			}
-			if json.Unmarshal(prefRaw, &wrapper) == nil {
-				loaded = append(loaded, wrapper.AlwaysAllow...)
-			}
-		}
-	}
 	dedup := make([]AlwaysAllowGrant, 0, len(loaded))
 	for _, rawItem := range loaded {
 		norm, ok := normalizeGrant(rawItem)
@@ -315,18 +303,18 @@ func (k *Kernel) SetAlwaysAllowStore(s *AlwaysAllowStore) {
 	k.alwaysMu.Unlock()
 }
 
-func (k *Kernel) sessionAlwaysMap(sessionID string) map[string]bool {
+// SetOnGrantCommitted 注入微内核级授权落盘后联审回调，通知宿主对同会话同类待审卡发起 Rejudge。
+func (k *Kernel) SetOnGrantCommitted(fn GrantCommitFunc) {
 	k.alwaysMu.Lock()
-	defer k.alwaysMu.Unlock()
-	if k.alwaysAllow == nil {
-		k.alwaysAllow = map[string]map[string]bool{}
-	}
-	m := k.alwaysAllow[sessionID]
-	if m == nil {
-		m = map[string]bool{}
-		k.alwaysAllow[sessionID] = m
-	}
-	return m
+	k.onGrantCommitted = fn
+	k.alwaysMu.Unlock()
+}
+
+// SetOnGrantSaveError 注入微内核级永久授权写盘失败通知回调。
+func (k *Kernel) SetOnGrantSaveError(fn func(error)) {
+	k.alwaysMu.Lock()
+	k.onGrantSaveError = fn
+	k.alwaysMu.Unlock()
 }
 
 func (tc *ToolContext) scopedApprovalGrant(req ApprovalRequest) (AlwaysAllowGrant, bool) {
@@ -341,42 +329,34 @@ func (tc *ToolContext) scopedApprovalGrant(req ApprovalRequest) (AlwaysAllowGran
 	return normalizeGrant(AlwaysAllowGrant{Subject: subj, Plugin: req.Plugin})
 }
 
-func (tc *ToolContext) hasAlwaysAllow(req ApprovalRequest) bool {
-	if tc == nil || tc.DisableAlwaysAllow || req.MustAskHuman || !req.AllowAlways {
-		return false
-	}
-	grant, ok := tc.scopedApprovalGrant(req)
-	if !ok {
-		return false
-	}
-	if tc.alwaysStore != nil {
-		return tc.alwaysStore.Has(grant)
-	}
-	if tc.alwaysMu != nil {
-		memKey := grant.Plugin + "\x00" + grant.Subject
-		tc.alwaysMu.Lock()
-		found := tc.alwaysAllow[memKey]
-		tc.alwaysMu.Unlock()
-		return found
-	}
-	return false
+func (tc *ToolContext) standingGrantEligible(req ApprovalRequest) bool {
+	return tc != nil && !tc.DisableStandingGrants && !req.MustAskHuman && !req.IsEscalation && !req.BypassNonExempt
 }
 
-func (tc *ToolContext) saveAlwaysAllow(req ApprovalRequest) {
-	if tc == nil || tc.DisableAlwaysAllow || req.MustAskHuman || !req.AllowAlways {
-		return
+func (tc *ToolContext) hasAlwaysGrant(req ApprovalRequest) bool {
+	if !tc.standingGrantEligible(req) || !req.AllowAlways || tc.alwaysStore == nil {
+		return false
 	}
 	grant, ok := tc.scopedApprovalGrant(req)
 	if !ok {
-		return
+		return false
 	}
-	if tc.alwaysStore != nil {
-		// 落盘失败不阻断本次已由人批准的执行；内存名单已更新。
-		_ = tc.alwaysStore.Grant(grant)
-	} else if tc.alwaysMu != nil {
-		memKey := grant.Plugin + "\x00" + grant.Subject
-		tc.alwaysMu.Lock()
-		tc.alwaysAllow[memKey] = true
-		tc.alwaysMu.Unlock()
+	return tc.alwaysStore.Has(grant)
+}
+
+func (tc *ToolContext) saveAlwaysGrant(req ApprovalRequest) (AlwaysAllowGrant, error) {
+	if !tc.standingGrantEligible(req) || !req.AllowAlways {
+		return AlwaysAllowGrant{}, nil
 	}
+	grant, ok := tc.scopedApprovalGrant(req)
+	if !ok {
+		return AlwaysAllowGrant{}, nil
+	}
+	if tc.alwaysStore == nil {
+		return AlwaysAllowGrant{}, ErrAlwaysAllowStoreUnavailable
+	}
+	if err := tc.alwaysStore.Grant(grant); err != nil {
+		return AlwaysAllowGrant{}, err
+	}
+	return grant, nil
 }

@@ -82,6 +82,8 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 			s.refreshSessionSurfaces(ctx, host, sid)
 		}
 		s.refreshLinkMountedCards(ctx, host, sid)
+	} else {
+		s.refreshForkOriginOnTurnFinished(ctx, host, sid)
 	}
 	s.recoverUnstartedAcceptedOffers(ctx, host, sid)
 	return nil
@@ -143,23 +145,8 @@ func (s *spawnService) recoverSpawnLink(ctx context.Context, host *pluginsdk.Hos
 			ReportBack:      meta.ReportBack,
 			AutoArchive:     meta.AutoArchive,
 			CreatedAt:       meta.CreatedAt,
-			Status:          "running",
+			Status:          firstNonEmpty(parseCanonicalStatus(meta.Status), "running"),
 		}, true
-	}
-	if resp, err := scopedRun(host, sid).PeerSessions().List(ctx, pluginapi.PeerListRequest{Linked: true}); err == nil {
-		self := resp.Self
-		if strings.TrimSpace(self.OriginID) != "" && self.ReportBack {
-			return SpawnLink{
-				ChildSessionID:  sid,
-				OriginSessionID: strings.TrimSpace(self.OriginID),
-				CallIn:          strings.TrimSpace(self.CallIn),
-				Name:            strings.TrimSpace(self.Name),
-				Title:           firstNonEmpty(self.Title, self.Name, sid),
-				ReportBack:      self.ReportBack,
-				WorktreeBranch:  strings.TrimSpace(self.WorktreeBranch),
-				Status:          "running",
-			}, true
-		}
 	}
 	return SpawnLink{}, false
 }

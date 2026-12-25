@@ -256,6 +256,7 @@ func TestHotReloadRoutesSteerCancelAndStdioToRetiredInstance(t *testing.T) {
 		"1.0.1": make(chan struct{}),
 	}
 	steerSeen := make(chan routedRecord, 8)
+	permSeen := make(chan routedRecord, 8)
 	cancelSeen := make(chan routedRecord, 8)
 	stdioSeen := make(chan routedRecord, 8)
 
@@ -273,6 +274,10 @@ func TestHotReloadRoutesSteerCancelAndStdioToRetiredInstance(t *testing.T) {
 	launcher.onEngineSteer = func(img VerifiedImage, req pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, *pluginapi.Error) {
 		steerSeen <- routedRecord{version: img.Version, id: req.TurnID}
 		return pluginapi.EngineTurnSteerResponse{Accepted: true, Message: img.Version + ":" + req.Text}, nil
+	}
+	launcher.onEnginePermission = func(img VerifiedImage, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, *pluginapi.Error) {
+		permSeen <- routedRecord{version: img.Version, id: req.TurnID}
+		return pluginapi.EngineTurnPermissionResponse{Accepted: true, Generation: req.Generation, Message: img.Version + ":" + req.PermissionMode}, nil
 	}
 	launcher.onEngineCancel = func(img VerifiedImage, body pluginapi.EngineTurnCancelBody) {
 		cancelSeen <- routedRecord{version: img.Version, id: body.TurnID}
@@ -365,6 +370,37 @@ func TestHotReloadRoutesSteerCancelAndStdioToRetiredInstance(t *testing.T) {
 		rec := <-steerSeen
 		if (rec.id == "t1" && rec.version != "1.0.0") || (rec.id == "t2" && rec.version != "1.0.1") {
 			t.Fatalf("steer landed on wrong generation: %+v", rec)
+		}
+	}
+
+	// 3b. 并发向旧代 t1 与新代 t2 发送 UpdateEnginePermission，必须严格按 turnInst 精准投递零错位。
+	var permWG sync.WaitGroup
+	permWG.Add(2)
+	var perm1, perm2 pluginapi.EngineTurnPermissionResponse
+	var perr1, perr2 error
+	go func() {
+		defer permWG.Done()
+		perm1, perr1 = host.UpdateEnginePermission(context.Background(), "demo.reload", pluginapi.EngineTurnPermissionRequest{
+			TurnID: "t1", SessionID: "s1", EngineID: "eng", PermissionMode: "ask", Generation: 1,
+		})
+	}()
+	go func() {
+		defer permWG.Done()
+		perm2, perr2 = host.UpdateEnginePermission(context.Background(), "demo.reload", pluginapi.EngineTurnPermissionRequest{
+			TurnID: "t2", SessionID: "s2", EngineID: "eng", PermissionMode: "bypass", Generation: 2,
+		})
+	}()
+	permWG.Wait()
+	if perr1 != nil || !perm1.Accepted || perm1.Generation != 1 || perm1.Message != "1.0.0:ask" {
+		t.Fatalf("t1 UpdateEnginePermission misrouted: resp=%+v err=%v", perm1, perr1)
+	}
+	if perr2 != nil || !perm2.Accepted || perm2.Generation != 2 || perm2.Message != "1.0.1:bypass" {
+		t.Fatalf("t2 UpdateEnginePermission misrouted: resp=%+v err=%v", perm2, perr2)
+	}
+	for i := 0; i < 2; i++ {
+		rec := <-permSeen
+		if (rec.id == "t1" && rec.version != "1.0.0") || (rec.id == "t2" && rec.version != "1.0.1") {
+			t.Fatalf("UpdateEnginePermission landed on wrong generation: %+v", rec)
 		}
 	}
 

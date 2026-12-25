@@ -70,6 +70,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			open: func(t *testing.T, h *harness, sessionID string) {
 				h.app.CurrentID = sessionID
 				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+					AllowFeedback: true,
 					Req: agent.ApprovalRequest{
 						ID: "ap-locale-1", SessionID: sessionID, ToolName: "bash",
 						Title: "Run command?", AllowAlways: true,
@@ -79,8 +80,16 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 				}}
 				h.app.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 				h.settle()
+				// 同步展开分体下拉，一并校验“以后不再问”在语言切换时不关闭且原地翻成英文。
+				clickOrFatal(t, h, locales.In("zh-Hans").ApprovalMoreOptionsAria())
 			},
-			wants: []string{en.ApprovalDeny(), en.ApprovalAllowAlways(), en.ApprovalAllowOnce(), en.ApprovalKindCommand()},
+			wants: []string{
+				en.ApprovalDenyWithReason(),
+				en.ApprovalDeny(),
+				en.ApprovalAllowOnce(),
+				en.ApprovalMoreOptionsAria(),
+				en.ApprovalAllowAlways(),
+			},
 		},
 		{
 			name: "他话待审横幅",

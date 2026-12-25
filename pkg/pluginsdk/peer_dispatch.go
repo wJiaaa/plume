@@ -239,7 +239,7 @@ func (p *peer) executeRequestOp(reqCtx context.Context, env pluginapi.Envelope) 
 		return p.execUIAction(reqCtx, env)
 	case pluginapi.OpHostCallback:
 		return p.execHostCallbackRequest(reqCtx, env)
-	case pluginapi.OpEngineModels, pluginapi.OpEngineTurnStart, pluginapi.OpEngineTurnSteer:
+	case pluginapi.OpEngineModels, pluginapi.OpEngineTurnStart, pluginapi.OpEngineTurnSteer, pluginapi.OpEngineTurnPermission:
 		return p.execEngineOp(reqCtx, env)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported operation")

@@ -425,10 +425,14 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 					return
 				}
 			}
+			dragTitle := spec.Title
+			if cur, ok := a.FindSession(spec.SessionID); ok && cur.Title != "" {
+				dragTitle = cur.Title
+			}
 			dragY := EnsureDragY(&sd.DragY, ev.Window.Y)
 			*sd = state.SidebarSessionDragState{
 				Active: true, Started: false, SourceKind: spec.SourceKind, ProjectID: spec.ProjectID,
-				SessionID: spec.SessionID, Title: spec.Title,
+				SessionID: spec.SessionID, Title: dragTitle,
 				From: from, To: from, StartX: ev.Window.X, StartY: ev.Window.Y,
 				PointerX: ev.Window.X, PointerY: ev.Window.Y, RootIDs: rootIDs, DragY: dragY,
 			}

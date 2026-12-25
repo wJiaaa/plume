@@ -1,15 +1,12 @@
-// copy.go 提供遵循零重建语言切换契约的响应式文案解析、思考档位标签与工作树状态徽标格式化。
+// copy.go 提供遵循零重建语言切换契约的响应式文案解析与思考档位标签格式化。
 package spawnsession
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/display"
 )
 
 type effortOption struct {
@@ -46,8 +43,7 @@ func textOfferOpenNew() string  { return localizedText("开新会话", "New chat
 func textOfferNewTip() string {
 	return localizedText("另开一个会话去做这件事，这个对话接着做手上的事", "Do it in a separate chat; this one keeps going with the current work")
 }
-func textOfferCollapseTip() string { return localizedText("收起卡片", "Collapse card") }
-func textOfferExpandTip() string   { return localizedText("展开卡片", "Expand card") }
+func textOfferMoreOptions() string { return localizedText("更多选项", "More options") }
 func textOfferOffered() string {
 	return localizedText("问过要不要另开会话", "Asked about a separate chat")
 }
@@ -78,25 +74,11 @@ func textCardDismissTip() string { return localizedText("收起这条建议", "D
 func textCardInherited() string {
 	return localizedText("在原对话里提的", "Made in the original chat")
 }
-func textCardDismissed() string  { return localizedText("已收起", "Dismissed") }
-func textCardWithdrawn() string  { return localizedText("已撤回", "Withdrawn") }
-func textCardExpired() string    { return localizedText("已过期", "Expired") }
-func textCardFailed() string     { return localizedText("没跑完", "Stopped short") }
-func textCardRetry() string      { return locales.CommonRetry() }
-func textOriginBadge() string    { return localizedText("来源会话", "Origin chat") }
-func textBackToOrigin() string   { return localizedText("回到来源会话", "Back to origin") }
-func textOpenSessionTip() string { return localizedText("打开关联会话", "Open linked session") }
-func textLinkedCount(n int) string {
-	return i18n.Say(func(loc string) string {
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(loc)), "en") {
-			if n == 1 {
-				return "1 linked chat"
-			}
-			return fmt.Sprintf("%d linked chats", n)
-		}
-		return fmt.Sprintf("%d 个关联会话", n)
-	})
-}
+func textCardDismissed() string { return localizedText("已收起", "Dismissed") }
+func textCardWithdrawn() string { return localizedText("已撤回", "Withdrawn") }
+func textCardExpired() string   { return localizedText("已过期", "Expired") }
+func textCardFailed() string    { return localizedText("没跑完", "Stopped short") }
+func textCardRetry() string     { return locales.CommonRetry() }
 
 func effortLabel(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -121,44 +103,4 @@ func effortLabel(raw string) string {
 	default:
 		return strings.TrimSpace(raw)
 	}
-}
-
-func linkStatusLabel(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "running", "working", "active":
-		return localizedText("进行中", "Running")
-	case "waiting", "waiting_approval":
-		return localizedText("等待处理", "Waiting")
-	case "done", "completed":
-		return localizedText("已完成", "Done")
-	case "stopped", "cancelled", "canceled":
-		return localizedText("已停止", "Stopped")
-	case "failed", "error":
-		return textCardFailed()
-	case "archived":
-		return localizedText("已归档", "Archived")
-	default:
-		return localizedText("已开始", "Started")
-	}
-}
-
-func formatWorktreeBadge(wt *pluginapi.WorktreeStatusResponse, linkBranch string) (string, display.BadgeTone) {
-	branch := strings.TrimSpace(linkBranch)
-	if wt != nil && wt.HasActiveWorktree {
-		branch = firstNonEmpty(wt.Branch, wt.CurrentBranch, branch)
-		switch {
-		case wt.Detached || !wt.Exists:
-			return firstNonEmpty(branch, textWorktreeLabel()) + " · " + localizedText("工作树分离", "Detached"), display.BadgeWarning
-		case wt.Conflicted:
-			return firstNonEmpty(branch, textWorktreeLabel()) + " · " + localizedText("同步冲突", "Conflicted"), display.BadgeDanger
-		case wt.Dirty || len(wt.Uncommitted) > 0:
-			return firstNonEmpty(branch, textWorktreeLabel()) + " · " + localizedText("有未提交改动", "Dirty"), display.BadgeWarning
-		default:
-			return firstNonEmpty(branch, localizedText("工作树干净", "Clean")), display.BadgeSuccess
-		}
-	}
-	if branch != "" {
-		return branch, display.BadgeInfo
-	}
-	return "", display.BadgeNeutral
 }

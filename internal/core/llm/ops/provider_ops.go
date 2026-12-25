@@ -238,7 +238,7 @@ func TestProviderConnection(ctx context.Context, p llm.ProviderConfig, targetMod
 
 	noRetry := llm.NoRetryPolicy()
 	supportsThinking := model.SupportsThinking
-	thinkingOpts := llm.ModelThinkingOptions(supportsThinking, model.ThinkingOptions)
+	thinkingOpts := llm.ModelThinkingOptions(p.BaseURL, model.ModelID, supportsThinking, model.ThinkingOptions)
 	probeThinking := llm.ThinkingOff
 	probeMaxTokens := 64
 	if supportsThinking {

@@ -187,19 +187,21 @@ func TestEngineTurnEventsApproveAskHumanAndAutoCallID(t *testing.T) {
 			if err != nil || !app.IsApproved() {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "denied")
 			}
-			ans, err := run.AskHuman(context.Background(), AskHumanRequest{Question: "proceed?"})
-			if err != nil || !ans.Answered || ans.Answer != "go" {
+			ans, err := run.AskHuman(context.Background(), AskHumanRequest{
+				Questions: []AskHumanQuestion{{ID: "q1", Kind: AskHumanKindText, Question: "proceed?"}},
+			})
+			if err != nil || ans.Outcome != AskHumanOutcomeAnswered || len(ans.Answers) != 1 || ans.Answers[0].CustomText != "go" {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "ask mismatch")
 			}
 			if err := run.SessionStore().Set(ctx, "last", "ok"); err != nil {
 				return pluginapi.EngineTurnResult{}, err
 			}
-			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "done:" + ans.Answer}); err != nil {
+			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "done:" + ans.Answers[0].CustomText}); err != nil {
 				return pluginapi.EngineTurnResult{}, err
 			}
 			return pluginapi.EngineTurnResult{
 				StopReason:   "done",
-				Text:         "done:" + ans.Answer,
+				Text:         "done:" + ans.Answers[0].CustomText,
 				InputTokens:  10,
 				OutputTokens: 20,
 			}, nil
@@ -238,7 +240,7 @@ func TestEngineTurnEventsApproveAskHumanAndAutoCallID(t *testing.T) {
 	if err != nil || askCap.Capability != pluginapi.CapHumanRequest || askCap.CallID != "turn-42" || askCap.SessionID != "sess-7" || askEnv.TimeoutMs != pluginapi.MaxTimeoutMs {
 		t.Fatalf("unexpected human.request: env=%+v cap=%+v err=%v", askEnv, askCap, err)
 	}
-	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: askEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"answered":true,"answer":"go"}}`)})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: askEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"outcome":"answered","answers":[{"questionId":"q1","customText":"go"}]}}`)})
 
 	// 4. session_store.write 同样绑定 callId == turnId 与 sessionId == sess-7。
 	kvEnv := h.read()
@@ -270,6 +272,7 @@ func TestEngineSteerNonBlockingAtConcurrencyOneAndCancel(t *testing.T) {
 
 	turnStarted := make(chan string, 2)
 	steerGot := make(chan string, 1)
+	permGot := make(chan pluginapi.EngineTurnPermissionRequest, 1)
 	cancelGot := make(chan pluginapi.EngineTurnCancelBody, 1)
 
 	mustNoErr(t, srv.Engine("interactive", EngineHandler{
@@ -286,6 +289,10 @@ func TestEngineSteerNonBlockingAtConcurrencyOneAndCancel(t *testing.T) {
 		SteerTurn: func(_ context.Context, req pluginapi.EngineTurnSteerRequest, _ *Host) (pluginapi.EngineTurnSteerResponse, error) {
 			steerGot <- req.Text
 			return pluginapi.EngineTurnSteerResponse{Accepted: true, Message: "queued"}, nil
+		},
+		UpdateTurnPermission: func(_ context.Context, req pluginapi.EngineTurnPermissionRequest, _ *Host) (pluginapi.EngineTurnPermissionResponse, error) {
+			permGot <- req
+			return pluginapi.EngineTurnPermissionResponse{Accepted: true, Generation: req.Generation, Message: "switched"}, nil
 		},
 		CancelTurn: func(_ context.Context, body pluginapi.EngineTurnCancelBody, _ *Host) error {
 			cancelGot <- body
@@ -326,8 +333,25 @@ func TestEngineSteerNonBlockingAtConcurrencyOneAndCancel(t *testing.T) {
 		t.Fatalf("engine.models blocked while tool channel full: %+v err=%+v", r, r.Error)
 	}
 
+	// engine.turn_permission 同样走非工具控制通道，在 tool concurrency=1 满载时立即返回带世代号 ACK。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:5", Op: pluginapi.OpEngineTurnSteer, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:5", Op: pluginapi.OpEngineTurnPermission, TimeoutMs: 1000,
+		Body: json.RawMessage(`{"turnId":"turn-1","sessionId":"s1","engineId":"interactive","permissionMode":"bypass","readOnly":false,"generation":4}`),
+	})
+	permResp := h.read()
+	if permResp.ID != "h:5" || permResp.OK == nil || !*permResp.OK {
+		t.Fatalf("engine.turn_permission blocked or failed while tool channel full: %+v err=%+v", permResp, permResp.Error)
+	}
+	pr, err := pluginapi.DecodeEngineTurnPermissionResponse(permResp.Body)
+	if err != nil || !pr.Accepted || pr.Generation != 4 || pr.Message != "switched" {
+		t.Fatalf("unexpected engine.turn_permission resp: %+v err=%v", pr, err)
+	}
+	if gotPerm := waitChan(t, permGot, "UpdateTurnPermission callback"); gotPerm.PermissionMode != "bypass" || gotPerm.Generation != 4 {
+		t.Fatalf("unexpected UpdateTurnPermission req: %+v", gotPerm)
+	}
+
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:6", Op: pluginapi.OpEngineTurnSteer, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"turnId":"turn-1","sessionId":"s1","engineId":"interactive","text":"focus"}`),
 	})
 	// turn-1 收到 steer 后也会很快回包，两者按落线顺序读取校验。
@@ -335,7 +359,7 @@ func TestEngineSteerNonBlockingAtConcurrencyOneAndCancel(t *testing.T) {
 	for !(gotSteerResp && gotTurn1Resp) {
 		f := h.read()
 		switch f.ID {
-		case "h:5":
+		case "h:6":
 			sr, err := pluginapi.DecodeEngineTurnSteerResponse(f.Body)
 			if err != nil || !sr.Accepted || sr.Message != "queued" {
 				t.Fatalf("unexpected steer resp: %+v err=%v", sr, err)
@@ -352,9 +376,9 @@ func TestEngineSteerNonBlockingAtConcurrencyOneAndCancel(t *testing.T) {
 		}
 	}
 
-	// 未实现 SteerTurn 的引擎返回 accepted=false。
+	// 未实现 SteerTurn / UpdateTurnPermission 的引擎均返回 accepted=false。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:6", Op: pluginapi.OpEngineTurnSteer, TimeoutMs: 1000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:7", Op: pluginapi.OpEngineTurnSteer, TimeoutMs: 1000,
 		Body: json.RawMessage(`{"turnId":"t-x","sessionId":"s1","engineId":"nosteer","text":"ping"}`),
 	})
 	noSteer := h.read()
@@ -362,10 +386,19 @@ func TestEngineSteerNonBlockingAtConcurrencyOneAndCancel(t *testing.T) {
 	if err != nil || nsr.Accepted {
 		t.Fatalf("expected accepted=false for nosteer engine, got %+v err=%v", nsr, err)
 	}
+	h.send(pluginapi.Envelope{
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:8", Op: pluginapi.OpEngineTurnPermission, TimeoutMs: 1000,
+		Body: json.RawMessage(`{"turnId":"t-x","sessionId":"s1","engineId":"nosteer","permissionMode":"ask","generation":2}`),
+	})
+	noPerm := h.read()
+	npr, err := pluginapi.DecodeEngineTurnPermissionResponse(noPerm.Body)
+	if err != nil || npr.Accepted || npr.Generation != 2 {
+		t.Fatalf("expected accepted=false generation=2 for nosteer engine, got %+v err=%v", npr, err)
+	}
 
 	// 3. 启动 turn-2 后发 engine.turn_cancel 通知：同步取消 ctx 并异步调用 CancelTurn。
 	h.send(pluginapi.Envelope{
-		V: 2, Kind: pluginapi.KindRequest, ID: "h:7", Op: pluginapi.OpEngineTurnStart, TimeoutMs: 5000,
+		V: 2, Kind: pluginapi.KindRequest, ID: "h:9", Op: pluginapi.OpEngineTurnStart, TimeoutMs: 5000,
 		Body: json.RawMessage(`{"turnId":"turn-2","sessionId":"s1","engineId":"interactive"}`),
 	})
 	if got := waitChan(t, turnStarted, "turn-2 start"); got != "turn-2" {
@@ -376,7 +409,7 @@ func TestEngineSteerNonBlockingAtConcurrencyOneAndCancel(t *testing.T) {
 		Body: json.RawMessage(`{"turnId":"turn-2","sessionId":"s1","reason":"user_stop"}`),
 	})
 	cancelResp := h.read()
-	if cancelResp.ID != "h:7" || *cancelResp.OK || cancelResp.Error == nil || cancelResp.Error.Code != pluginapi.CodeCancelled {
+	if cancelResp.ID != "h:9" || *cancelResp.OK || cancelResp.Error == nil || cancelResp.Error.Code != pluginapi.CodeCancelled {
 		t.Fatalf("expected CodeCancelled for turn-2, got %+v err=%+v", cancelResp, cancelResp.Error)
 	}
 	cb := waitChan(t, cancelGot, "CancelTurn callback")
@@ -601,18 +634,18 @@ func TestEngineModelsCommandsTurnActionResetAndDiffEvents(t *testing.T) {
 			gotAction = run.Request.Action
 			gotReset = run.Request.ResetSession
 			var perr *pluginapi.Error
-			if _, err := run.AskHuman(ctx, AskHumanRequest{Question: "bad url", ActionURL: "http://example.com/auth"}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
+			if _, err := run.AskHuman(ctx, AskHumanRequest{Questions: []AskHumanQuestion{{Kind: AskHumanKindText, Question: "bad url"}}, ActionURL: "http://example.com/auth"}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "invalid actionUrl not rejected locally")
 			}
-			if _, err := run.AskHuman(ctx, AskHumanRequest{Question: "bad label", ActionLabel: strings.Repeat("x", 81)}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
+			if _, err := run.AskHuman(ctx, AskHumanRequest{Questions: []AskHumanQuestion{{Kind: AskHumanKindText, Question: "bad label"}}, ActionLabel: strings.Repeat("x", 81)}); !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "invalid actionLabel not rejected locally")
 			}
 			ans, err := run.AskHuman(ctx, AskHumanRequest{
-				Question:    "Please verify browser login",
+				Questions:   []AskHumanQuestion{{ID: "q1", Kind: AskHumanKindText, Question: "Please verify browser login"}},
 				ActionURL:   "https://auth.example.com/verify?code=123",
 				ActionLabel: "Open login",
 			})
-			if err != nil || !ans.Answered || ans.Answer != "verified" {
+			if err != nil || ans.Outcome != AskHumanOutcomeAnswered || len(ans.Answers) != 1 || ans.Answers[0].CustomText != "verified" {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "askHuman action roundtrip failed")
 			}
 			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{
@@ -663,7 +696,7 @@ func TestEngineModelsCommandsTurnActionResetAndDiffEvents(t *testing.T) {
 	if err != nil || askBody.ActionURL != "https://auth.example.com/verify?code=123" || askBody.ActionLabel != "Open login" {
 		t.Fatalf("unexpected human.request payload: %+v err=%v", askBody, err)
 	}
-	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: askEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"answered":true,"answer":"verified"}}`)})
+	h.send(pluginapi.Envelope{V: 2, Kind: pluginapi.KindResponse, ID: askEnv.ID, OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"data":{"outcome":"answered","answers":[{"questionId":"q1","customText":"verified"}]}}`)})
 
 	evDiff, err := pluginapi.DecodeEngineTurnEvent(h.read().Body)
 	if err != nil || evDiff.DiffPath != "pkg/a.go" || evDiff.DiffOld != "old\n" || evDiff.DiffNew != "new\n" {

@@ -267,6 +267,117 @@ func (s *spawnService) publishEnvironmentSection(ctx context.Context, host *plug
 	return s.publishDocument(ctx, targetHost, surfID, EnvSectionSlotID, doc)
 }
 
+// collectEnvironmentChildren 汇总当前会话的关联会话（内存 SpawnLink + sessions.read/list 中的 ForkedFrom/SpawnedFromMeta），
+// 直接以 sessions.read/list 返回的宿主权威状态为单一事实源，不再经 sessions.peer/list 二次拼装。
+func (s *spawnService) collectEnvironmentChildren(ctx context.Context, host *pluginsdk.Host, sid string) []SpawnLink {
+	byID := make(map[string]SpawnLink)
+	inLinks := make(map[string]bool)
+	s.mu.Lock()
+	for _, item := range s.links {
+		if item.OriginSessionID == sid && item.ChildSessionID != "" && item.ChildSessionID != sid {
+			byID[item.ChildSessionID] = item
+			inLinks[item.ChildSessionID] = true
+		}
+	}
+	s.mu.Unlock()
+
+	var selfForkOrigin string
+	listedForks := make(map[string]bool)
+	for _, entry := range s.fetchListedSessions(ctx, host, sid) {
+		cid := strings.TrimSpace(entry.ID)
+		if cid == "" {
+			continue
+		}
+		sf := entry.SpawnedFromMeta
+		if cid == sid {
+			spawnOrigin := ""
+			if sf != nil {
+				spawnOrigin = strings.TrimSpace(sf.SessionID)
+			}
+			if origin := firstNonEmpty(strings.TrimSpace(entry.ForkedFrom), spawnOrigin); origin != "" && origin != sid {
+				selfForkOrigin = origin
+			}
+			continue
+		}
+		fromSpawn := sf != nil && strings.TrimSpace(sf.SessionID) == sid
+		fromFork := strings.TrimSpace(entry.ForkedFrom) == sid
+		if !fromSpawn && !fromFork {
+			continue
+		}
+		cur, exists := byID[cid]
+		if !exists {
+			cur = SpawnLink{
+				ChildSessionID:  cid,
+				OriginSessionID: sid,
+				Title:           firstNonEmpty(entry.Title, cid),
+				CreatedAt:       entry.CreatedAt,
+			}
+			if sf != nil {
+				cur.Name = strings.TrimSpace(sf.Name)
+				cur.CallIn = strings.TrimSpace(sf.CallIn)
+				cur.ToolCallID = strings.TrimSpace(sf.ToolCallID)
+				cur.ReportBack = sf.ReportBack
+				cur.AutoArchive = sf.AutoArchive
+			}
+		} else {
+			cur.Title = firstNonEmpty(entry.Title, cur.Title)
+			if cur.CreatedAt == 0 {
+				cur.CreatedAt = entry.CreatedAt
+			}
+		}
+		if st := listedEntryStatus(entry); st != "" {
+			cur.Status = st
+			cur.WaitingApproval = st == "waiting"
+		} else if !exists {
+			cur.Status = "started"
+		}
+		byID[cid] = cur
+		if !inLinks[cid] {
+			listedForks[cid] = true
+		}
+	}
+
+	var parentToRefresh string
+	s.mu.Lock()
+	s.envPublished[sid] = true
+	for cid := range listedForks {
+		s.forkOriginByChild[cid] = sid
+	}
+	if selfForkOrigin != "" {
+		if _, trackedInLinks := s.links[sid]; !trackedInLinks {
+			prev := s.forkOriginByChild[sid]
+			s.forkOriginByChild[sid] = selfForkOrigin
+			if prev != selfForkOrigin && s.envPublished[selfForkOrigin] {
+				parentToRefresh = selfForkOrigin
+			}
+		}
+	}
+	for cid, cur := range byID {
+		if !inLinks[cid] {
+			continue
+		}
+		if stored, ok := s.links[cid]; ok && s.activeTurnID[cid] == "" {
+			if stored.Status != cur.Status || stored.WaitingApproval != cur.WaitingApproval {
+				stored.Status = cur.Status
+				stored.WaitingApproval = cur.WaitingApproval
+				s.links[cid] = stored
+			}
+		}
+	}
+	s.mu.Unlock()
+
+	if parentToRefresh != "" && host != nil {
+		_ = s.publishEnvironmentSection(ctx, host, parentToRefresh)
+	}
+
+	out := make([]SpawnLink, 0, len(byID))
+	for _, ch := range byID {
+		out = append(out, ch)
+	}
+	slices.SortFunc(out, compareSpawnLinks)
+	return out
+}
+
 func (s *spawnService) clearSessionNativeSlots(ctx context.Context, host *pluginsdk.Host, sid string, composerTargets []mountedComposerSurface) error {
 	targetHost := s.resolveHost(host)
 	if targetHost == nil || strings.TrimSpace(sid) == "" {

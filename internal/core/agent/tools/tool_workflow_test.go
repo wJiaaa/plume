@@ -235,3 +235,93 @@ func TestSubmitPlanStructuredKeepPlanningAndApproveLock(t *testing.T) {
 		t.Fatalf("批准后落盘文件应同步修订版计划与附注: err=%v raw=%q", err, string(diskRaw))
 	}
 }
+
+func TestAskUserToolSingleTrackMultiKind(t *testing.T) {
+	tool := askUserTool{}
+	def := tool.Definition()
+	topProps := def.InputSchema["properties"].(map[string]any)
+	qSchema := topProps["questions"].(map[string]any)
+	itemProps := qSchema["items"].(map[string]any)["properties"].(map[string]any)
+	for _, key := range []string{"id", "header", "question", "kind", "options", "min", "max", "step", "unit"} {
+		if _, ok := itemProps[key]; !ok {
+			t.Fatalf("ask_user question schema missing field %q", key)
+		}
+	}
+	if _, ok := topProps["action"]; !ok {
+		t.Fatalf("ask_user top-level schema missing action")
+	}
+
+	rawMulti := json.RawMessage(`{
+		"questions": [
+			{
+				"header": "策略",
+				"question": "选择缓存策略",
+				"kind": "choice",
+				"options": [
+					{"label": "LRU", "recommended": true, "preview": "### LRU\n固定内存上限"},
+					{"label": "LFU"}
+				]
+			},
+			{"header": "前缀", "question": "请输入 Key 前缀", "kind": "text", "placeholder": "app:"},
+			{"header": "容量", "question": "最大条目数", "kind": "number", "min": 10, "max": 1000, "step": 10, "unit": "items"}
+		],
+		"action": {"url": "https://example.com/docs", "label": "查看文档"}
+	}`)
+
+	// 1. 多题三题型正常作答，不写入多余 Details 载荷。
+	numVal := 200.0
+	tcAnswer := &agent.ToolContext{
+		SessionID: "sess-ask-1",
+		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
+			var norm workflow.AskUserInput
+			if err := json.Unmarshal(req.Payload, &norm); err != nil {
+				t.Fatalf("decode normalized AskUserInput: %v", err)
+			}
+			if len(norm.Questions) != 3 || norm.Questions[0].ID != "q1" || norm.Questions[1].Kind != workflow.AskKindText || norm.Questions[2].Kind != workflow.AskKindNumber {
+				t.Fatalf("unexpected normalized questions: %+v", norm.Questions)
+			}
+			replyRaw, _ := json.Marshal(workflow.AskUserReply{
+				Outcome: workflow.AskOutcomeAnswered,
+				Answers: []workflow.AskAnswer{
+					{QuestionID: "q1", Selected: []int{0}},
+					{QuestionID: "q2", CustomText: "plume:"},
+					{QuestionID: "q3", Number: &numVal},
+				},
+			})
+			return workflow.HumanResponse{Payload: replyRaw}, nil
+		},
+	}
+	out := tool.Execute(context.Background(), tcAnswer, rawMulti)
+	if out.IsError || out.Status != "" {
+		t.Fatalf("multi-kind ask_user failed: %+v", out)
+	}
+	if len(out.Details) != 0 {
+		t.Fatalf("ask_user must not emit obsolete replay Details payload, got %s", string(out.Details))
+	}
+	if !strings.Contains(out.Content, "LRU") || !strings.Contains(out.Content, "plume:") || !strings.Contains(out.Content, "200") {
+		t.Fatalf("multi-kind ask_user content missing answers: %q", out.Content)
+	}
+
+	// 2. 传输层 Expired/Declined 正确映射为 AskOutcomeExpired / AskOutcomeDismissed。
+	tcExp := &agent.ToolContext{
+		SessionID: "sess-ask-exp",
+		HumanRequester: func(_ context.Context, _ workflow.HumanRequest) (workflow.HumanResponse, error) {
+			return workflow.HumanResponse{Expired: true}, nil
+		},
+	}
+	expOut := tool.Execute(context.Background(), tcExp, rawMulti)
+	if expOut.IsError || expOut.Status != "unanswered" || !strings.Contains(expOut.Content, "LRU") {
+		t.Fatalf("expired ask_user should auto-proceed with recommended option: %+v", expOut)
+	}
+
+	tcDecline := &agent.ToolContext{
+		SessionID: "sess-ask-dec",
+		HumanRequester: func(_ context.Context, _ workflow.HumanRequest) (workflow.HumanResponse, error) {
+			return workflow.HumanResponse{Declined: true}, nil
+		},
+	}
+	decOut := tool.Execute(context.Background(), tcDecline, rawMulti)
+	if decOut.IsError || decOut.Status != "denied" {
+		t.Fatalf("declined ask_user should map to denied status: %+v", decOut)
+	}
+}
