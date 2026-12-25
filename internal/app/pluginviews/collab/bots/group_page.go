@@ -284,6 +284,16 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				}
 			}
 		})
+		// 已轮到显示、正文却在界面看到流式之前就整条到达时，也要放行从头放字，否则会一直停在「回复中」并挡住下一位。
+		ui.Watch(func() bool { return readEntry().hasMsg }, func(hasMsg, _ bool) {
+			cur := ui.Untrack(readEntry)
+			if !hasMsg || !cur.displayStarted || cur.seenStream || cur.primed == nil || cur.primed.Peek() {
+				return
+			}
+			if ctx := ui.Current(); ctx != nil {
+				ctx.Post(func() { cur.primed.Set(true) })
+			}
+		})
 		if entry.settled != nil {
 			ui.Watch(entry.settled.Get, func(settled, prev bool) {
 				if settled && !prev && (entry.heightSettled == nil || entry.heightSettled.Peek()) {

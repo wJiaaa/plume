@@ -354,6 +354,8 @@ type botsEnv struct {
 	tt     *ui.Tester
 	shown  *ui.Signal[bool]
 	dark   *ui.Signal[bool]
+	// motion 为真时按正常动效渲染；nil 或假时减少动效。
+	motion *ui.Signal[bool]
 }
 
 func (e *botsEnv) view(slotID, surfaceID string, cache *pluginsurface.ViewCache) pluginsurface.View {

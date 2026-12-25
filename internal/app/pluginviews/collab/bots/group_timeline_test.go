@@ -41,7 +41,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 	nowFunc = func() time.Time { return testNow }
 	t.Cleanup(func() { nowFunc = prevNow })
 	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}, tools: map[string]turnToolsCall{}, att: map[string][]string{}}
-	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false)}
+	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false), motion: ui.NewSignal(false)}
 	cache := pluginsurface.NewMemoryViewCache()
 	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
 	pageView := e.view("bots", "ext:plume.bots:bots", cache)
@@ -59,7 +59,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 	native.Attachments = func(key string, paths []string) { rec.att[key] = paths }
 	e.tt = ui.NewTester(func() {
 		theme.Bind(theme.NewResolver(func() theme.Target {
-			return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: true}
+			return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: !e.motion.Get()}
 		}))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(260), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
