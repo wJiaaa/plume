@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
+	"plume/internal/app/state/kit"
 	coremarket "plume/internal/core/commands/market"
 	"plume/internal/core/commands/skills"
 )
@@ -76,10 +77,7 @@ func commitDecodedIcons(s *state.App, attempted []string, decoded map[string]*ui
 				mkt.IconsFailed[k] = true
 			}
 		}
-		if syncHub != nil {
-			syncHub()
-		}
-		notifyAppSignals(s)
+		notifyHub(s, syncHub, kit.DomainPlugins)
 	})
 }
 

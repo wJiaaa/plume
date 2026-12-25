@@ -154,9 +154,8 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	// 打开锚定到子窗格的模型菜单并通过界面点击选择「模型 B」。
 	mainWin := h.app.MainWindow()
 	childPS := mainWin.EnsurePane(childPane)
-	childPS.ModelMenu.Open = true
+	childPS.ModelMenu.SetOpen(true)
 	mainWin.SetAnchorPane(childPane)
-	childPS.SyncModelMenuSignals()
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("模型 B"); err != nil {
@@ -178,9 +177,8 @@ func TestSplitPaneChildPaneAnchorModelAndThinkingWriteDoesNotPolluteMainSession(
 	}
 
 	// 打开锚定到子窗格的统一模型弹层，在底部思考强度滑杆最右端点击切换为最高档。
-	childPS.ModelMenu.Open = true
+	childPS.ModelMenu.SetOpen(true)
 	mainWin.SetAnchorPane(childPane)
-	childPS.SyncModelMenuSignals()
 	h.app.Signals.Notify()
 	h.settle()
 	var sliderRect ui.Rect

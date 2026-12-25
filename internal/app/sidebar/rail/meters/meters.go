@@ -18,6 +18,7 @@ import (
 // Host 定义环形配额指示器与悬停浮层所需的最小跨大域回调。
 type Host struct {
 	HasModalBackdropOpen func() bool
+	WatchOverlayVersion  func() uint64
 	IsBlocked            func() bool
 	ClosePopovers        func()
 	OpenPluginSettings   func(pluginID string)

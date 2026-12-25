@@ -104,7 +104,8 @@ func BuildBackdropLayer(a *state.App, h *Host, scope string) {
 		ready    bool
 	}
 	snapMemo := ui.NewMemo(func() backdropKey {
-		_ = a.Signals.Watch(kit.DomainTheme)
+		_ = a.Appearance.BackdropRev()
+		_ = a.Appearance.SkinRev()
 		grain := a.Prefs.GrainEnabled()
 		if scope == "outer" {
 			return backdropKey{grain: grain}
@@ -171,7 +172,7 @@ func BuildBackdropLayer(a *state.App, h *Host, scope string) {
 }
 
 // ThumbnailBitmap 返回指定宿主受控壁纸文件名的已就绪缩略图位图与加载状态；
-// 渲染帧绝不阻塞等待磁盘 IO，未命中缓存时在后台解码并触发 DomainTheme 重绘。
+// 渲染帧绝不阻塞等待磁盘 IO，未命中缓存时在后台解码并递增 BackdropRev 触发重绘。
 func ThumbnailBitmap(a *state.App, h *Host, fileName string) (bmp *ui.Bitmap, loading bool) {
 	if a == nil || h == nil || !background.IsValidFileName(fileName) {
 		return nil, false
@@ -205,8 +206,9 @@ func ClearGlobalBackground(a *state.App, h *Host) {
 	a.Prefs.ChatBackground = nil
 	ClearBackdropCache(h)
 	a.SavePreferences()
+	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 	PruneOrphanBackdrops(a)
 }
 
@@ -221,8 +223,9 @@ func SetGrain(a *state.App, h *Host, enabled bool) {
 		a.Prefs.Grain = ""
 	}
 	a.SavePreferences()
+	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 }
 
 func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.EffectiveLayer, engineEff backdrop.Effect) (ui.ImageSource, *ui.Bitmap) {
@@ -282,7 +285,7 @@ func loadBackdropResource(a *state.App, rt *backdropRuntime, eff background.Effe
 				rt.failed[entryKey] = true
 			}
 			rt.notifyThumbReady()
-			a.Signals.Notify(kit.DomainTheme)
+			a.Appearance.BumpBackdrop()
 		})
 	}()
 	return nil, nil

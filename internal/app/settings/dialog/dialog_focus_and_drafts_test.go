@@ -183,7 +183,7 @@ func TestSettingsMainDialogNavIconExitModalAndShortcuts(t *testing.T) {
 		c := ui.Current()
 		app.winCtx = c
 		palRes := theme.NewResolver(func() theme.Target {
-			_ = app.Signals.Watch(kit.DomainTheme)
+			_ = app.Appearance.SkinRev()
 			_ = app.Signals.Watch(kit.DomainSettings)
 			return theme.Target{
 				Dark:     c.Theme().Dark,

@@ -50,11 +50,11 @@ func TestUISignalsBatchOrderDedupNestingAndPanicReset(t *testing.T) {
 	// 2. 先具名通知未惰性分配域，再无参全量通知：具名域按序被惰性创建并递增，已订阅域亦仅刷一次。
 	seen = nil
 	sigs.Batch(func() {
-		sigs.Notify(DomainEditors, DomainPanel)
+		sigs.Notify(DomainSettings, DomainPanel)
 		sigs.Notify()
 	})
-	if sigs.sigs[DomainEditors] == nil || sigs.sigs[DomainEditors].Peek() != 1 {
-		t.Fatalf("先具名 Notify(DomainEditors) 后无参 Notify() 应惰性分配并递增该域，got=%v", sigs.sigs[DomainEditors])
+	if sigs.sigs[DomainSettings] == nil || sigs.sigs[DomainSettings].Peek() != 1 {
+		t.Fatalf("先具名 Notify(DomainSettings) 后无参 Notify() 应惰性分配并递增该域，got=%v", sigs.sigs[DomainSettings])
 	}
 	if len(seen) != 4 || seen[0] != DomainPanel {
 		t.Fatalf("混合具名与全量 Notify 应保序且每域仅刷一次：seen=%v", seen)

@@ -3,6 +3,7 @@ package windows
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -337,6 +338,14 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			winScope.LastWinW = winW
 		}
 	})
+	firstLocale := true
+	ui.Watch(c.Locale, func(loc, _ string) {
+		if firstLocale {
+			firstLocale = false
+			return
+		}
+		a.refreshPanelPopoutTitle(pw, locales.In(loc))
+	})
 	a.dispatchPanelWindowShortcuts(pw)
 	a.app.MountPendingToastConsumer(c, pw, &pw.PendingToasts, func() bool { return !pw.Closing })
 
@@ -402,6 +411,48 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	ui.DynamicOn(headerHFn, func(h float32) {
 		overlays.BuildToastViewportAt(a.app, h+8)
 	})
+}
+
+func (a *view) refreshPanelPopoutTitle(pw *PanelPopoutWindow, m locales.Messages) {
+	if a == nil || pw == nil || pw.Closing || pw.Win == nil {
+		return
+	}
+	setter, ok := pw.Win.(interface{ SetTitle(string) })
+	if !ok {
+		return
+	}
+	title := ""
+	if meta, hasMeta := a.popoutPluginTabMeta(pw.TabRef, m); hasMeta && strings.TrimSpace(meta.Title) != "" {
+		title = strings.TrimSpace(meta.Title)
+	} else if a.host.PanelTabLabel != nil {
+		title = strings.TrimSpace(a.host.PanelTabLabel(pw.TabRef, m))
+	}
+	if title != "" {
+		setter.SetTitle(title + " — Plume")
+	}
+}
+
+func (a *view) refreshPopoutWindowTitles(locale string) {
+	if a == nil {
+		return
+	}
+	m := locales.In(locale)
+	for _, pw := range a.host.panelWindows {
+		a.refreshPanelPopoutTitle(pw, m)
+	}
+	if a.host.SessionActions == nil {
+		return
+	}
+	for _, sw := range a.sessionWindows() {
+		if sw == nil || sw.Closing || sw.Win == nil {
+			continue
+		}
+		if setter, ok := sw.Win.(interface{ SetTitle(string) }); ok {
+			if title := strings.TrimSpace(a.host.SessionActions.SessionTitleByID(sw.SessionID)); title != "" {
+				setter.SetTitle(title + " — Plume")
+			}
+		}
+	}
 }
 
 func (a *view) notifyPopoutWindows() {

@@ -92,7 +92,7 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 	if cwd == "" || target == "" || a.app.Workspace.BranchSwitching || a.app.RT == nil || !a.app.RT.HasDispatch() {
 		return
 	}
-	a.app.Workspace.BranchSwitching = true
+	a.app.SetBranchSwitching(true)
 	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	update := a.app.RT.Dispatch
 	go func() {
@@ -103,7 +103,7 @@ func (a *view) runBranchSwitch(cwd, target string, create bool) {
 			err = gitutil.SwitchBranch(context.Background(), cwd, target)
 		}
 		update(func() {
-			a.app.Workspace.BranchSwitching = false
+			a.app.SetBranchSwitching(false)
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitSwitchBranchFailedToast(err.Error()), Type: "error"})
 				a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)

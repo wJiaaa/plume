@@ -154,7 +154,7 @@ func TestEnvironmentCardRefreshesOpenEditorMenu(t *testing.T) {
 		t.Fatal("空列表应保留文件管理器选项")
 	}
 	t.Cleanup(kit.SetEditorsCacheForTest([]kit.DetectedEditor{{ID: "test", Name: "Test Editor"}}))
-	host.app.Signals.Notify(kit.DomainEditors)
+	host.app.NotifyEditorsProbed()
 	host.tester.Frame()
 	if !host.tester.HasExactText(messages.EnvOpenInApp("Test Editor")) || !host.tester.HasExactText("Test Editor") {
 		t.Fatalf("环境卡片与已展开的打开方式菜单未同步：%q", host.tester.Texts())

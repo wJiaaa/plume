@@ -64,7 +64,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 		SavedBytes:   72 * 1024 * 1024,
 		SavedPercent: 95,
 	}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 
 	pillRect, okPill := h.tester.Find("更新 v0.4.2")
@@ -189,7 +189,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	// (a) SwallowOutside=true 时首次点击外部按钮仅收起浮层、不穿透误触面板展开；
 	// (b) 浮层打开态下展开右侧面板时，watchHeaderUpdatePopoverAnchor 自动收起浮层，且胶囊跟随主对话区左移至分隔线紧左侧。
 	h.app.HostRuntime.Upd.HeaderPopoverOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	if err := h.tester.Click(toggleLabel); err != nil {
 		t.Fatalf("浮层展开时点击外部面板切换按钮失败：%v", err)
@@ -203,7 +203,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	}
 
 	h.app.HostRuntime.Upd.HeaderPopoverOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	panelframe.TogglePanel(&h.app.panels.frame)
 	h.settle()
@@ -227,7 +227,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.Status = state.UpdateDownloading
 	h.app.HostRuntime.Upd.Total = 100 * 1024 * 1024
 	h.app.HostRuntime.Upd.Downloaded = 65 * 1024 * 1024
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	if p65, ok := h.tester.Find("下载中 65%"); !ok {
 		t.Fatalf("面板展开下载态应显示「下载中 65%%」，texts=%q", h.tester.Texts())
@@ -239,6 +239,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	// 3c. 右侧面板最大化时，药丸自动回落至右上角 ◧ 紧左侧且不与还原按钮重叠。
 	h.app.HostRuntime.Upd.Status = state.UpdateAvailable
 	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
+	h.app.BumpUpd()
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainOverlays)
 	h.settle()
 	pillMax, okMax := h.tester.Find("更新 v0.4.2")
@@ -279,7 +280,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	// 再次验证全量包（无增量）态同样简洁无灰底大横条。
 	h.app.HostRuntime.Upd.IsDelta = false
 	h.app.HostRuntime.Upd.FullSize = 337 * 1024 * 1024 / 10
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	if !h.tester.HasText("完整包 33.7 MB") {
 		t.Fatalf("全量包态应显示极简完整包体积，texts=%q", h.tester.Texts())
@@ -292,7 +293,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.Total = 337 * 1024 * 1024 / 10
 	h.app.HostRuntime.Upd.Downloaded = 27 * 1024 * 1024 / 10 // ~8%
 	h.app.HostRuntime.Upd.SpeedBytesPerSec = 871.9 * 1024
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	if !h.tester.HasText("下载中 8%") {
 		t.Fatalf("Downloading 8%% 态胶囊应显示「下载中 8%%」，texts=%q", h.tester.Texts())
@@ -301,7 +302,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 
 	h.app.HostRuntime.Upd.Downloaded = 29 * 1024 * 1024 // ~86%
 	h.app.HostRuntime.Upd.SpeedBytesPerSec = 1.2 * 1024 * 1024
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	if !h.tester.HasText("下载中 86%") {
 		t.Fatalf("Downloading 86%% 态胶囊应显示「下载中 86%%」，texts=%q", h.tester.Texts())
@@ -316,7 +317,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.Total = 1337 * 1024 * 1024 / 10
 	h.app.HostRuntime.Upd.SpeedBytesPerSec = 12.8 * 1024 * 1024
 	h.tester.SetLocale("en")
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	dumpHeaderUpdateShot(t, h, "h04c_downloading_long_en_light")
 
@@ -330,7 +331,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.Downloaded = 29 * 1024 * 1024
 	h.app.HostRuntime.Upd.Total = 337 * 1024 * 1024 / 10
 	h.app.HostRuntime.Upd.SpeedBytesPerSec = 0
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	if !h.tester.HasText("已暂停 86%") || !h.tester.HasText("继续") {
 		t.Fatalf("Paused 态应显示已暂停 86%% 与继续按钮，texts=%q", h.tester.Texts())
@@ -344,7 +345,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.tester.SetDark(false)
 	h.app.HostRuntime.Upd.Status = state.UpdateError
 	h.app.HostRuntime.Upd.ErrText = "连接远端校验清单超时，请检查网络后重试"
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	if !h.tester.HasText("更新失败") || !h.tester.HasText("重试") {
 		t.Fatalf("Error 态应保留错误胶囊与轻浮层重试入口，texts=%q", h.tester.Texts())
@@ -358,7 +359,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 	h.app.HostRuntime.Upd.Status = state.UpdateReady
 	h.app.HostRuntime.Upd.ErrText = ""
 	h.app.HostRuntime.Upd.PreDownloaded = true
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	dumpHeaderUpdateShot(t, h, "h05_ready_popover_dark")
 

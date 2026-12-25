@@ -208,7 +208,8 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	}
 	h.app.Prefs.Theme = "dark"
 	h.tester.SetDark(true)
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainPanel)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings, kit.DomainPanel)
 	h.settle()
 	if !h.tester.HasText("审阅简报") {
 		t.Fatalf("真实 startpane 暗色主题下应持续渲染 StartPaneItem，texts=%q", h.tester.Texts())
@@ -284,7 +285,8 @@ func TestStartPaneItemFilePreviewSessionAndSlotRouting(t *testing.T) {
 	})
 	h.app.Prefs.Theme = "light"
 	h.tester.SetDark(false)
-	h.app.Signals.Notify(kit.DomainTheme)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	assertTesterDiagnosticsClean(t, h.tester)
 }

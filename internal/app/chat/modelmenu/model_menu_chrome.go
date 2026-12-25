@@ -15,10 +15,12 @@ import (
 )
 
 func (a *view) buildModelMenuSearch(
-	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, querySig *ui.Signal[string],
+	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages,
 	resetList func(), moveActive func(int), commitActive func(), stepEffort func(int) bool,
 ) {
 	m := ui.Untrack(readMsgs)
+	querySig := ps.ModelMenu.QuerySignal()
+	prevQuery := querySig.Peek()
 	kit.BuildPopoverSearchBarEx(kit.PopoverSearchBarSpec{
 		BarKey:      "model-menu-search-bar",
 		InputKey:    "model-menu-search-input",
@@ -30,13 +32,13 @@ func (a *view) buildModelMenuSearch(
 		FontSize:    14,
 		AutoFocus:   true,
 		OnChange: func(q string) {
-			if ps.ModelMenu.Query != q || ps.ModelMenu.PrevQuery != q {
-				ps.ModelMenu.Query = q
+			if q != prevQuery {
+				prevQuery = q
 				resetList()
 			}
 		},
 		OnClear: func() {
-			ps.ModelMenu.Query = ""
+			prevQuery = ""
 			resetList()
 		},
 		OnEscape: func() { a.closeModelMenuFor(ps) },
@@ -65,8 +67,10 @@ func (a *view) buildModelMenuSearch(
 			case ui.KeyEscape:
 				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")
-					ps.ModelMenu.Query = ""
-					querySig.Set("")
+					if querySig.Peek() != "" {
+						querySig.Set("")
+					}
+					prevQuery = ""
 					resetList()
 					return true
 				}
@@ -79,12 +83,10 @@ func (a *view) buildModelMenuSearch(
 
 func (a *view) buildModelRail(
 	ps *state.PaneScope, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, housesMemo *ui.Memo[[]kit.ModelBrand],
-	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[state.ModelRailPick],
-	pickSig *ui.Signal[state.ModelRailPick], resetList func(),
+	hasStarredMemo *ui.Memo[bool], pickSel *ui.Selector[state.ModelRailPick], resetList func(),
 ) {
 	selectPick := func(next state.ModelRailPick) {
-		ps.ModelMenu.Pick = next
-		pickSig.Set(next)
+		ps.ModelMenu.SetPick(next)
 		resetList()
 		if ps.ModelMenu.SearchHandle.Valid() {
 			ps.ModelMenu.SearchHandle.Focus()

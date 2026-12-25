@@ -299,7 +299,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 	}
 	ag := a.app.RT.Agent
 	win.EnvCard.GitWork.ProgressLabel = locales.EnvGitCommitting()
-	win.NotifyEnvCardChanged()
+	win.EnvCard.Touch()
 	a.app.Signals.Notify(kit.DomainOverlays)
 	lifeCtx := a.appLifeCtx()
 
@@ -313,7 +313,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 					a.app.SetGitStatusSnapshot(cwd, fresh)
 				}
 				a.syncAfterEnvOrPanelGitMutation(cwd)
-				win.NotifyEnvCardChanged()
+				win.EnvCard.Touch()
 				a.app.PushToast(ui.Toast{Title: locales.EnvGitGenerateFailed(), Description: reason, Type: "error"})
 				a.openEnvCommitDialog(cwd)
 			})
@@ -323,7 +323,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 				win.EnvCard.GitWork.ProgressLabel = ""
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
-				win.NotifyEnvCardChanged()
+				win.EnvCard.Touch()
 				a.app.Signals.Notify(kit.DomainOverlays)
 			})
 		}
@@ -360,7 +360,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 		setProgress := func(label string) {
 			update(func() {
 				win.EnvCard.GitWork.ProgressLabel = label
-				win.NotifyEnvCardChanged()
+				win.EnvCard.Touch()
 				a.app.Signals.Notify(kit.DomainOverlays)
 			})
 		}

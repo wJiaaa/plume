@@ -24,7 +24,6 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 	if st == nil {
 		return
 	}
-	st.mount(host)
 	r := theme.Reader()
 	readMsg := reactiveMessages(m)
 
@@ -36,7 +35,7 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 			Subtitle: func() string { return readMsg().SettingsDefaultModelsSubtitle() },
 		})
 
-		ui.DynamicOn(st.actionErrSig.Get, func(errMsg string) {
+		ui.DynamicOn(st.WatchActionError, func(errMsg string) {
 			if errMsg == "" {
 				return
 			}
@@ -77,14 +76,15 @@ func chatEffortSpecOf(host Host) *modelpicker.EffortSpec {
 }
 
 func buildDefaultChatRow(r ui.Reader[theme.Palette], readMsg func() locales.Messages, st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return st.chatModelsOf(host) }
+	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	readChatID := func() string { return defaultChatModelOf(host) }
 	chatEffort := chatEffortSpecOf(host)
 	buildReactiveRow(r, icons.MessageSquare,
 		func() string { return readMsg().SettingsDefaultChatModelTitle() },
 		func() string { return readMsg().SettingsDefaultChatModelDetail() },
 		func() {
 			ui.Show(func() bool {
-				return len(chatOpts()) == 0 && st.chatModelSig.Get() == ""
+				return len(chatOpts()) == 0 && readChatID() == ""
 			}, func() {
 				buildEmptyModelsAction(readMsg, "defmodel-chat-open-models", func() string {
 					return readMsg().SettingsDefaultChatModelNone()
@@ -93,7 +93,7 @@ func buildDefaultChatRow(r ui.Reader[theme.Palette], readMsg func() locales.Mess
 				modelpicker.BuildTrigger(&st.Chat, modelpicker.TriggerSpec{
 					Key:                "defmodel-chat-select",
 					Label:              func() string { return readMsg().SettingsDefaultChatModelTitle() },
-					SelectedID:         st.chatModelSig.Get,
+					SelectedID:         readChatID,
 					Options:            chatOpts,
 					FollowDefaultLabel: func() string { return readMsg().SettingsDefaultChatModelNone() },
 					Effort:             chatEffort,
@@ -107,13 +107,14 @@ func buildDefaultChatRow(r ui.Reader[theme.Palette], readMsg func() locales.Mess
 }
 
 func buildDefaultImageRow(r ui.Reader[theme.Palette], readMsg func() locales.Messages, st *State, host Host) {
-	imageOpts := func() []modelpicker.Option { return st.imageModelsOf(host) }
+	imageOpts := func() []modelpicker.Option { return imageModelsOf(host) }
+	readImageID := func() string { return defaultImageModelOf(host) }
 	buildReactiveRow(r, icons.Image,
 		func() string { return readMsg().SettingsImageModelTitle() },
 		func() string { return readMsg().SettingsImageModelDetail() },
 		func() {
 			ui.Show(func() bool {
-				return len(imageOpts()) == 0 && st.imageModelSig.Get() == ""
+				return len(imageOpts()) == 0 && readImageID() == ""
 			}, func() {
 				buildEmptyModelsAction(readMsg, "defmodel-image-open-models", func() string {
 					return readMsg().SettingsImageModelNone()
@@ -122,7 +123,7 @@ func buildDefaultImageRow(r ui.Reader[theme.Palette], readMsg func() locales.Mes
 				modelpicker.BuildTrigger(&st.Image, modelpicker.TriggerSpec{
 					Key:                "defmodel-image-select",
 					Label:              func() string { return readMsg().SettingsImageModelTitle() },
-					SelectedID:         st.imageModelSig.Get,
+					SelectedID:         readImageID,
 					Options:            imageOpts,
 					FollowDefaultLabel: func() string { return readMsg().SettingsImageModelAuto() },
 					Width:              pickerTriggerWidth,
@@ -134,13 +135,14 @@ func buildDefaultImageRow(r ui.Reader[theme.Palette], readMsg func() locales.Mes
 }
 
 func buildTitleModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Messages, st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return st.chatModelsOf(host) }
+	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	readTitleID := func() string { return titleModelOf(host) }
 	buildReactiveRow(r, icons.Sparkles,
 		func() string { return readMsg().SettingsTitleModel() },
 		func() string {
 			m := readMsg()
 			detail := m.SettingsTitleModelDesc()
-			if !st.autoTitleEnabledOf(host) {
+			if !autoTitleEnabledOf(host) {
 				detail = appendDetailHint(detail, m.SettingsTitleModelDisabledHint())
 			}
 			return detail
@@ -149,12 +151,12 @@ func buildTitleModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Messa
 			modelpicker.BuildTrigger(&st.Title, modelpicker.TriggerSpec{
 				Key:                "defmodel-title-select",
 				Label:              func() string { return readMsg().SettingsTitleModel() },
-				SelectedID:         st.titleModelSig.Get,
+				SelectedID:         readTitleID,
 				Options:            chatOpts,
 				FollowDefaultLabel: func() string { return readMsg().SettingsTitleModelFollow() },
 				Width:              pickerTriggerWidth,
 				Disabled: func() bool {
-					return len(chatOpts()) == 0 && st.titleModelSig.Get() == ""
+					return len(chatOpts()) == 0 && readTitleID() == ""
 				},
 				OnClick: func() { st.ToggleSlot(SlotTitle) },
 			})
@@ -163,16 +165,17 @@ func buildTitleModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Messa
 }
 
 func buildMemoryModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Messages, st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return st.chatModelsOf(host) }
+	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	readMemoryID := func() string { return memoryModelOf(host) }
 	buildReactiveRow(r, icons.Brain,
 		func() string { return readMsg().SettingsMemoryModelTitle() },
 		func() string {
 			m := readMsg()
 			detail := m.SettingsMemoryModelDetail()
 			switch {
-			case !st.memoryAvailableOf(host):
+			case !memoryAvailableOf(host):
 				detail = appendDetailHint(detail, m.SettingsMemoryModelUnavailable())
-			case !st.memoryAutoEnabledOf(host):
+			case !memoryAutoEnabledOf(host):
 				detail = appendDetailHint(detail, m.SettingsMemoryModelDisabledHint())
 			}
 			return detail
@@ -181,12 +184,12 @@ func buildMemoryModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Mess
 			modelpicker.BuildTrigger(&st.Memory, modelpicker.TriggerSpec{
 				Key:                "defmodel-memory-select",
 				Label:              func() string { return readMsg().SettingsMemoryModelTitle() },
-				SelectedID:         st.memoryModelSig.Get,
+				SelectedID:         readMemoryID,
 				Options:            chatOpts,
 				FollowDefaultLabel: func() string { return readMsg().SettingsMemoryModelFollow() },
 				Width:              pickerTriggerWidth,
 				Disabled: func() bool {
-					return !st.memoryAvailableOf(host) || (len(chatOpts()) == 0 && st.memoryModelSig.Get() == "")
+					return !memoryAvailableOf(host) || (len(chatOpts()) == 0 && readMemoryID() == "")
 				},
 				OnClick: func() { st.ToggleSlot(SlotMemory) },
 			})
@@ -195,13 +198,14 @@ func buildMemoryModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Mess
 }
 
 func buildSideChatModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Messages, st *State, host Host) {
-	chatOpts := func() []modelpicker.Option { return st.chatModelsOf(host) }
+	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	readSideChatID := func() string { return sideChatModelOf(host) }
 	buildReactiveRow(r, icons.Columns,
 		func() string { return readMsg().SettingsSideChatModelTitle() },
 		func() string {
 			m := readMsg()
 			detail := m.SettingsSideChatModelDetail()
-			if !st.sideChatEnabledOf(host) {
+			if !sideChatEnabledOf(host) {
 				detail = appendDetailHint(detail, m.SettingsSideChatModelDisabledHint())
 			}
 			return detail
@@ -210,12 +214,12 @@ func buildSideChatModelRow(r ui.Reader[theme.Palette], readMsg func() locales.Me
 			modelpicker.BuildTrigger(&st.SideChat, modelpicker.TriggerSpec{
 				Key:                "defmodel-sidechat-select",
 				Label:              func() string { return readMsg().SettingsSideChatModelTitle() },
-				SelectedID:         st.sideChatModelSig.Get,
+				SelectedID:         readSideChatID,
 				Options:            chatOpts,
 				FollowDefaultLabel: func() string { return readMsg().SettingsSideChatModelFollow() },
 				Width:              pickerTriggerWidth,
 				Disabled: func() bool {
-					return len(chatOpts()) == 0 && st.sideChatModelSig.Get() == ""
+					return len(chatOpts()) == 0 && readSideChatID() == ""
 				},
 				OnClick: func() { st.ToggleSlot(SlotSideChat) },
 			})

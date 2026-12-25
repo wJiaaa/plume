@@ -241,7 +241,7 @@ func TestEnvironmentSectionsPluginSlotOrderAndAttention(t *testing.T) {
 	}
 
 	// 2. 卡片收起：开关按钮应聚合插件分区的 Attention 文案并点亮提醒。
-	a.Prefs.EnvironmentCard = &envview.Prefs{Open: false}
+	a.SetEnvironmentCardPrefs(envview.Prefs{Open: false})
 	openSig.Set(false)
 	tester.Frame()
 	foundAttention := false

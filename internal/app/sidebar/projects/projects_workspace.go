@@ -292,7 +292,7 @@ func (a *view) onWorkspaceChanged() {
 	prevCWD := a.app.MainWindow().EnvCard.ActiveCWD
 	if cwd != prevCWD {
 		a.app.Workspace.BranchMenuOpen = false
-		a.app.Workspace.BranchSwitching = false
+		a.app.SetBranchSwitching(false)
 	}
 	a.app.MainWindow().EnvCard.ResetForSession(a.app.CurrentID, cwd)
 	if a.host.InvalidateAutocompleteCaches != nil {

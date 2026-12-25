@@ -626,5 +626,6 @@ func (v *SessionView) SwitchTurnVersion(userSeq, delta int) bool {
 	merged := make([]*ChatMessage, 0, start+len(nextMsgs)+(len(v.Messages)-end))
 	merged = append(append(append(merged, v.Messages[:start]...), nextMsgs...), v.Messages[end:]...)
 	v.Messages, h.Active, v.TranscriptCacheValid = merged, target, false
+	v.RebuildEnvProjection()
 	return true
 }

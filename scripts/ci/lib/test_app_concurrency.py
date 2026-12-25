@@ -82,7 +82,8 @@ type WorkspaceUIState struct{}
 type SettingsUIState struct{}
 type ComposerUIState struct{}
 type CmdKUIState struct{ Open bool }
-type ModelMenuUIState struct{ Open bool }
+type ModelMenuUIState struct{}
+func (m *ModelMenuUIState) SetOpen(bool) {}
 type PopoutWindow interface{ Update(func()) }
 type SessionPopoutWindow struct{ SessionID string }
 type WindowScope struct {
@@ -93,8 +94,9 @@ func (w *WindowScope) CloseTransientPopovers()          {}
 func (w *WindowScope) EnsurePane(id string) *PaneScope { return nil }
 type PaneScope struct {
 	ModelMenu ModelMenuUIState
+	PermOpen  bool
 }
-func (p *PaneScope) SyncModelMenuSignals() {}
+func (p *PaneScope) SyncSignals() {}
 type AcItemsCacheKey struct{ CurrentID string }
 
 type SessionView struct {
@@ -452,8 +454,8 @@ func (v *View) goodScopeDispatch() {
 		v.rt.Dispatch(func() {
 			v.win.CmdK.Open = true
 			v.win.CloseTransientPopovers()
-			v.ps.ModelMenu.Open = true
-			v.ps.SyncModelMenuSignals()
+			v.ps.PermOpen = true
+			v.ps.SyncSignals()
 		})
 	})
 }
@@ -465,7 +467,7 @@ func (v *View) goodScopeContextPost(c *ui.Context) {
 			v.win.CmdK.Open = true
 		})
 		cur.Post(func() {
-			v.ps.ModelMenu.Open = true
+			v.ps.PermOpen = true
 		})
 	})
 }
@@ -477,7 +479,7 @@ func (v *View) goodScopeWindowUpdate(nativeWin *mygo.Window, popWin state.Popout
 			v.win.CmdK.Open = true
 		})
 		popWin.Update(func() {
-			v.ps.ModelMenu.Open = true
+			v.ps.PermOpen = true
 		})
 		capturedWin.Update(func() {
 			v.win.CloseTransientPopovers()
@@ -1219,6 +1221,294 @@ func goodUnrelatedFieldsAndNonWorkflowIface(
 	reassigned = safeNoop
 	go reassigned()
 	rt.Spawn(reassigned)
+}
+""",
+            },
+        ),
+        (
+            "POS-R4-reactive-atomic-dispatch-and-rule1-exempt",
+            "internal/app/state/app.go",
+            {
+                "internal/app/shell/otherstore/store.go": """package otherstore
+type Store struct{ Count int }
+func (s *Store) Load() int { return s.Count }
+""",
+                "internal/app/shell/good_reactive_backdrop.go": """package shell
+
+import (
+	"sync/atomic"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"plume/internal/app/shell/otherstore"
+	"plume/internal/app/state"
+)
+
+type embeddedSignals struct {
+	memo     *ui.Memo[string]
+	selector ui.Selector[string]
+	reader   ui.Reader[int]
+	set      *ui.Set[string]
+	async    *ui.Async[string]
+	animated *ui.Animated
+}
+
+type backdropRuntime struct {
+	embeddedSignals
+	gen           atomic.Uint64
+	thumbReadyRev *ui.Signal[uint64]
+	store         *ui.Store[int]
+	nonReactive   *otherstore.Store
+	elem          ui.Element
+}
+
+func (rt *backdropRuntime) notifyThumbReady() {
+	if rt != nil && rt.thumbReadyRev != nil {
+		rt.thumbReadyRev.Set(rt.thumbReadyRev.Peek() + 1)
+	}
+}
+
+type reactiveHost struct {
+	PostUI func(func())
+	rt     *backdropRuntime
+}
+
+// 正例：kindReactiveHandle 严禁加入 Rule 1，包级 map 以响应式句柄或其宿主结构体为键不得误报。
+var reactiveHandleMap = map[*ui.Signal[uint64]]bool{}
+var reactiveHostMap = map[*backdropRuntime]bool{}
+
+func goodBackdropAndAllReactiveInDispatch(
+	a *state.App,
+	rt *backdropRuntime,
+	host *reactiveHost,
+	nativeWin *mygo.Window,
+	uiCtx *ui.Context,
+) {
+	postUI := host.PostUI
+	go func() {
+		// 宿主结构体含响应式信号字段时，绝不标外层宿主或设 embedsUISubstate；合法跨线程 atomic 与非 mygo/ui Store 必须 0 误报。
+		_ = rt.gen.Load()
+		rt.gen.Add(1)
+		_ = rt.nonReactive.Load()
+		if rt.thumbReadyRev != nil {
+			a.RT.Dispatch(func() {
+				rt.notifyThumbReady()
+				_ = rt.store.Peek()
+				_ = rt.memo.Get()
+				_ = rt.selector.Peek()
+				_ = rt.reader.Get()
+				_ = rt.set.Has("a")
+				_ = rt.async.Peek()
+				rt.animated.Set(1)
+			})
+		}
+		nativeWin.Update(func() {
+			rt.thumbReadyRev.Notify()
+		})
+		uiCtx.Post(func() {
+			rt.store.Set(2)
+		})
+		if postUI != nil {
+			postUI(func() {
+				rt.notifyThumbReady()
+			})
+		}
+	}()
+	// 仅在受控调度器中传递方法值合法放行。
+	a.RT.Spawn(func() {
+		a.RT.Dispatch(rt.thumbReadyRev.Notify)
+	})
+}
+""",
+            },
+        ),
+        (
+            "POS-R5a-R5d-dual-mode-private-signal-and-readonly",
+            "internal/app/state/app.go",
+            {
+                "internal/app/state/app.go": """package state
+
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+
+type Preferences struct{ Theme string }
+func (p Preferences) Mode() string { return p.Theme }
+
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsReactiveSignals struct {
+	Open *ui.Signal[bool]
+}
+type SettingsUIState struct {
+	Reactive *SettingsReactiveSignals
+}
+type ComposerUIState struct{}
+type CmdKUIState struct{ Open bool }
+type ModelMenuUIState struct{}
+func (m *ModelMenuUIState) SetOpen(bool) {}
+type PopoutWindow interface{ Update(func()) }
+type SessionPopoutWindow struct{ SessionID string }
+type WindowScope struct {
+	CmdK CmdKUIState
+	Win  PopoutWindow
+}
+func (w *WindowScope) CloseTransientPopovers()          {}
+func (w *WindowScope) EnsurePane(id string) *PaneScope { return nil }
+type PaneScope struct {
+	ModelMenu ModelMenuUIState
+	PermOpen  bool
+}
+func (p *PaneScope) SyncSignals() {}
+type AcItemsCacheKey struct{ CurrentID string }
+
+type SessionView struct {
+	Id       string
+	Loading  bool
+	Disposed bool
+}
+func (v *SessionView) SetGroupOpen(key string, open bool) {}
+
+type App struct {
+	RT               *Runtime
+	Prefs            Preferences
+	Host             HostBridgeState
+	Workspace        WorkspaceUIState
+	SessionWindows   map[string]*SessionPopoutWindow
+	Settings         SettingsUIState
+	Composer         ComposerUIState
+	sessionsSig      *ui.Signal[[]session.Summary]
+	draft            *SessionView
+	history          []string
+	historyIdx       int
+	views            *ui.Store[map[string]*SessionView]
+	currentID        *ui.Signal[string]
+	OtherExportedSig *ui.Signal[int]
+	PendingToasts    []string
+	ErrorText        string
+}
+
+func (a *App) FindSession(id string) (string, bool)              { return "", false }
+func (a *App) PushToast(msg string)                              {}
+func (a *App) CurrentView() *SessionView                         { return a.draft }
+func (a *App) SavePreferences()                                  {}
+func (a *App) MainWindow() *WindowScope                          { return nil }
+func (a *App) PaneScopeFor(id string) *PaneScope                 { return nil }
+func (a *App) CurrentIDSig() *ui.Signal[string]                  { return a.currentID }
+func (a *App) CurrentIDReader() ui.Reader[string]                { return a.currentID }
+func (a *App) ViewsStore() *ui.Store[map[string]*SessionView]    { return a.views }
+func (a *App) CommitActiveSession(id string) {
+	if a.currentID == nil {
+		a.currentID = ui.NewSignal(id)
+		return
+	}
+	a.currentID.Set(id)
+}
+""",
+                "internal/app/state/session_collections.go": """package state
+
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+
+func (a *App) CreateDraftView() *SessionView {
+	a.draft = &SessionView{}
+	return a.draft
+}
+func (a *App) DetachDraftView(expected *SessionView) bool {
+	if a.draft != expected {
+		return false
+	}
+	a.draft = nil
+	return true
+}
+func (a *App) PushHistory(id string) {
+	a.history = append(a.history, id)
+	a.historyIdx = len(a.history) - 1
+}
+func (a *App) ReplaceCurrentHistory(expected, id string) {
+	if a.history[a.historyIdx] == expected {
+		a.history[a.historyIdx] = id
+	}
+}
+func (a *App) ReplaceSessionList(list []session.Summary) {
+	if a.sessionsSig == nil {
+		a.sessionsSig = ui.NewSignal(list)
+		return
+	}
+	a.sessionsSig.Set(list)
+}
+func (a *App) AttachSessionView(id string, view *SessionView) bool {
+	if a.views == nil {
+		a.views = ui.NewStore(map[string]*SessionView{})
+	}
+	a.views.Update(func(m map[string]*SessionView) map[string]*SessionView {
+		m[id] = view
+		return m
+	})
+	return true
+}
+func (a *App) DetachSessionView(id string, expected *SessionView) bool {
+	if a.views != nil {
+		a.views.Notify()
+	}
+	return true
+}
+""",
+                "internal/app/shell/app.go": """package shell
+
+import "plume/internal/app/state"
+
+type app struct {
+	state.App
+	ok bool
+}
+
+func newApp() *app {
+	return &app{}
+}
+""",
+                "internal/app/shell/good_signal_reads_and_unprotected_writes.go": """package shell
+
+import "plume/internal/app/state"
+
+func goodReadsAndNonProtectedSignals(a *state.App) string {
+	// 6 个受保护槽位的只读 Peek / Get 绝不纳入 Rule 5d 写禁令。
+	_ = a.CurrentIDSig().Peek()
+	_ = a.CurrentIDReader().Peek()
+	_ = a.CurrentIDReader().Get()
+	_ = a.ViewsStore().Peek()
+	_ = a.ViewsStore().Get()
+
+	// 非 6 个受保护槽位的其余导出信号（全仓 96+ 处合法导出信号）完全放行。
+	a.OtherExportedSig.Set(1)
+	a.OtherExportedSig.Update(func(v int) int { return v + 1 })
+	a.OtherExportedSig.Notify()
+	a.Settings.Reactive.Open.Set(true)
+	a.Settings.Reactive.Open.Update(func(v bool) bool { return !v })
+	a.Settings.Reactive.Open.Notify()
+	return a.CurrentIDSig().Get()
+}
+""",
+                "internal/app/shell/viewhost/valid.go": """package viewhost
+
+import "plume/internal/app/state"
+
+type View struct{ *state.App }
+
+func goodShellRead(host *state.App) string {
+	host.CommitActiveSession("s1")
+	return host.CurrentIDSig().Peek()
+}
+""",
+                "internal/app/sidebar/projects/valid.go": """package projects
+
+import "plume/internal/app/state"
+
+func goodRead(a *state.App) string {
+	return a.CurrentIDSig().Get()
 }
 """,
             },
@@ -2203,11 +2493,11 @@ func bad(win *state.WindowScope) {
 import "plume/internal/app/state"
 func bad(ps *state.PaneScope) {
 	go func() {
-		ps.ModelMenu.Open = true
+		ps.PermOpen = true
 	}()
 }
 """,
-            "直接读写主线程 UI 状态字段 .ModelMenu",
+            "直接读写主线程 UI 状态字段 .PermOpen",
             "internal/app/chat/composer/bad_pane_param_write.go:5:",
             False,
         ),
@@ -2218,11 +2508,11 @@ func bad(ps *state.PaneScope) {
 import "plume/internal/app/state"
 func bad(ps *state.PaneScope) {
 	go func() {
-		ps.SyncModelMenuSignals()
+		ps.SyncSignals()
 	}()
 }
 """,
-            "调用主线程 UI 状态方法 .SyncModelMenuSignals()",
+            "调用主线程 UI 状态方法 .SyncSignals()",
             "internal/app/chat/composer/bad_pane_param_method.go:5:",
             False,
         ),
@@ -2246,11 +2536,11 @@ func (v *View) badWinWrite() {
             """package projects
 func (v *View) badPaneWrite() {
 	v.rt.Spawn(func() {
-		v.ps.ModelMenu.Open = true
+		v.ps.PermOpen = true
 	})
 }
 """,
-            "直接读写主线程 UI 状态字段 .ModelMenu",
+            "直接读写主线程 UI 状态字段 .PermOpen",
             "internal/app/sidebar/projects/bad_narrow_ps_write.go:4:",
             False,
         ),
@@ -2274,11 +2564,11 @@ func (v *View) badWinMethod() {
             """package projects
 func (v *View) badPaneMethod() {
 	v.rt.Spawn(func() {
-		v.ps.SyncModelMenuSignals()
+		v.ps.SyncSignals()
 	})
 }
 """,
-            "调用主线程 UI 状态方法 .SyncModelMenuSignals()",
+            "调用主线程 UI 状态方法 .SyncSignals()",
             "internal/app/sidebar/projects/bad_narrow_ps_method.go:4:",
             False,
         ),
@@ -2728,6 +3018,186 @@ func bad(h *Host, runOnUI func(func())) {
 """,
             "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
             "internal/app/chat/composer/bad_sa_bg_opaque.go:8:",
+            False,
+        ),
+        # Rule 4 (W4-00): 后台 goroutine 禁碰 8 个 MyGo 响应式原语（泛型剥离、逐字段传播、无条件选择器拦截、跨包别名穿透与跨包方法返回）
+        (
+            "R4as-reactive-signal-generic-bg-set",
+            "internal/app/shell/bad_reactive_signal.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(sig *ui.Signal[uint64]) {
+	go func() {
+		sig.Set(1)
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Set()",
+            "internal/app/shell/bad_reactive_signal.go:5:",
+            False,
+        ),
+        (
+            "R4at1-reactive-memo-bg-get",
+            "internal/app/shell/bad_reactive_memo.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(m *ui.Memo[string]) {
+	go func() {
+		_ = m.Get()
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Get()",
+            "internal/app/shell/bad_reactive_memo.go:5:",
+            False,
+        ),
+        (
+            "R4at2-reactive-store-bg-update",
+            "internal/app/shell/bad_reactive_store.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(st *ui.Store[int]) {
+	go func() {
+		st.Update(func(v int) int { return v + 1 })
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Update()",
+            "internal/app/shell/bad_reactive_store.go:5:",
+            False,
+        ),
+        (
+            "R4at3-reactive-selector-value-bg-peek",
+            "internal/app/shell/bad_reactive_selector.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(sel ui.Selector[string]) {
+	go func() {
+		_ = sel.Peek()
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Peek()",
+            "internal/app/shell/bad_reactive_selector.go:5:",
+            False,
+        ),
+        (
+            "R4at4-reactive-reader-value-bg-get",
+            "internal/app/shell/bad_reactive_reader.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(r ui.Reader[int]) {
+	go func() {
+		_ = r.Get()
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Get()",
+            "internal/app/shell/bad_reactive_reader.go:5:",
+            False,
+        ),
+        (
+            "R4at5-reactive-set-unconditional-method",
+            "internal/app/shell/bad_reactive_set.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(s *ui.Set[string]) {
+	go func() {
+		_ = s.Has("k")
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Has()",
+            "internal/app/shell/bad_reactive_set.go:5:",
+            False,
+        ),
+        (
+            "R4at6-reactive-async-unconditional-selector",
+            "internal/app/shell/bad_reactive_async.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(a *ui.Async[string]) {
+	go func() {
+		_ = a.CustomFutureField
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外直接读写主线程响应式句柄字段 .CustomFutureField",
+            "internal/app/shell/bad_reactive_async.go:5:",
+            False,
+        ),
+        (
+            "R4at7-reactive-animated-bg-set",
+            "internal/app/shell/bad_reactive_animated.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(anim *ui.Animated) {
+	go func() {
+		anim.Set(1)
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Set()",
+            "internal/app/shell/bad_reactive_animated.go:5:",
+            False,
+        ),
+        (
+            "R4au-reactive-host-struct-field-propagation",
+            "internal/app/shell/bad_reactive_host_field.go",
+            """package shell
+import (
+	"sync/atomic"
+	"github.com/egoist/mygo/ui"
+)
+type innerSignals struct {
+	thumbReadyRev *ui.Signal[uint64]
+}
+type backdropHost struct {
+	innerSignals
+	gen atomic.Uint64
+}
+func (rt *backdropHost) notifyThumbReady() {
+	rt.thumbReadyRev.Set(1)
+}
+func bad(rt *backdropHost) {
+	go func() {
+		_ = rt.gen.Load()
+		rt.notifyThumbReady()
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Set()",
+            "internal/app/shell/bad_reactive_host_field.go:14:",
+            False,
+        ),
+        (
+            "R4av-reactive-go-direct-and-method-value",
+            "internal/app/shell/bad_reactive_method_val.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad(sig *ui.Signal[int]) {
+	fn := sig.Notify
+	go fn()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Notify()",
+            "internal/app/shell/bad_reactive_method_val.go:5:",
+            False,
+        ),
+        (
+            "R4aw-reactive-constructor-local-var",
+            "internal/app/shell/bad_reactive_ctor.go",
+            """package shell
+import "github.com/egoist/mygo/ui"
+func bad() {
+	sig := ui.NewSignal[uint64](0)
+	go func() {
+		sig.Notify()
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Notify()",
+            "internal/app/shell/bad_reactive_ctor.go:6:",
             False,
         ),
         # Rule 5: state.App 非 app.go 匿名嵌入、总线回流与 CurrentID 单写入口
@@ -4183,6 +4653,583 @@ func (a App) CommitActiveSession(id string) {
             },
             "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入",
             "internal/app/state/bad_val_recv.go:3:",
+        ),
+        # Rule 4 (W4-00): 跨包别名穿透 + 跨包接收者方法返回类型 + kindApp 限定 structName 传播
+        (
+            "R4ax-cross-pkg-alias-and-method-return-reactive",
+            {
+                "internal/app/state/prefs/store.go": """package prefs
+import "github.com/egoist/mygo/ui"
+type Store struct {
+	theme *ui.Signal[string]
+}
+func (s *Store) ThemeSig() *ui.Signal[string] { return s.theme }
+""",
+                "internal/app/state/prefs_alias.go": """package state
+import stateprefs "plume/internal/app/state/prefs"
+type PrefsStore = stateprefs.Store
+type PairSig[K comparable, V any] = *ui.Signal[K]
+""",
+                "internal/app/shell/bad_cross_pkg_method.go": """package shell
+import "plume/internal/app/state"
+func bad(p *state.PrefsStore) {
+	go func() {
+		_ = p.ThemeSig().Peek()
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Peek()",
+            "internal/app/shell/bad_cross_pkg_method.go:5:",
+        ),
+        (
+            "R4ay-cross-pkg-multi-type-param-generic-alias",
+            {
+                "internal/app/state/sig_alias.go": """package state
+import "github.com/egoist/mygo/ui"
+type PairSig[K comparable, V any] = *ui.Signal[K]
+""",
+                "internal/app/shell/bad_generic_alias.go": """package shell
+import "plume/internal/app/state"
+func bad(s state.PairSig[string, int]) {
+	go func() {
+		s.Set("x")
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Set()",
+            "internal/app/shell/bad_generic_alias.go:5:",
+        ),
+        (
+            "R4az-kindapp-structname-cross-pkg-signal-extract",
+            {
+                "internal/app/state/settings_sig.go": """package state
+import "github.com/egoist/mygo/ui"
+type SettingsReactive struct {
+	Open *ui.Signal[bool]
+}
+func (a *App) SettingsSignals() *SettingsReactive { return nil }
+""",
+                "internal/app/shell/bad_app_method_sig.go": """package shell
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	sig := a.SettingsSignals().Open
+	go func() {
+		sig.Set(true)
+	}()
+}
+""",
+            },
+            "后台协程严禁在 Dispatch 外调用主线程响应式句柄方法 .Set()",
+            "internal/app/shell/bad_app_method_sig.go:6:",
+        ),
+        # Rule 5a (W4-00): 6 槽位禁止旧导出名与新私有/信号名双轨并存
+        (
+            "R5t01-dual-track-currentid-exported-and-private",
+            {
+                "internal/app/state/app.go": """package state
+import "plume/internal/core/session"
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	CurrentID  string
+	currentID  string
+}
+""",
+            },
+            "state.App 受保护核心槽位 CurrentID 禁止旧导出名与新私有/信号名双轨并存（冲突字段: CurrentID 与 currentID）",
+            "internal/app/state/app.go:20:",
+        ),
+        (
+            "R5t02-dual-track-draft-and-draftsig",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	draftSig   *ui.Signal[*SessionView]
+	History    []string
+	HistoryIdx int
+	CurrentID  string
+}
+""",
+            },
+            "state.App 受保护核心槽位 Draft 禁止旧导出名与新私有/信号名双轨并存（冲突字段: Draft 与 draftSig）",
+            "internal/app/state/app.go:20:",
+        ),
+        (
+            "R5t03-dual-track-history-private-and-sig",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	history    []string
+	historySig *ui.Signal[[]string]
+	HistoryIdx int
+	CurrentID  string
+}
+""",
+            },
+            "state.App 受保护核心槽位 History 禁止旧导出名与新私有/信号名双轨并存（冲突字段: history 与 historySig）",
+            "internal/app/state/app.go:21:",
+        ),
+        # Rule 5d (W4-00): 禁止导出 6 个受保护核心槽位的可写 *ui.Signal / *ui.Store
+        (
+            "R5t04-exported-writable-signal-currentid",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	CurrentID  *ui.Signal[string]
+}
+""",
+            },
+            "state.App 受保护核心槽位 CurrentID 禁止导出可写响应式信号字段 CurrentID",
+            "internal/app/state/app.go:22:",
+        ),
+        (
+            "R5t05-exported-writable-store-views",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      *ui.Store[map[string]*SessionView]
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	CurrentID  string
+}
+""",
+            },
+            "state.App 受保护核心槽位 Views 禁止导出可写响应式信号字段 Views",
+            "internal/app/state/app.go:18:",
+        ),
+        (
+            "R5t06-exported-writable-signal-via-alias-draftsig",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type draftSigAlias = *ui.Signal[*SessionView]
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	DraftSig   draftSigAlias
+	History    []string
+	HistoryIdx int
+	CurrentID  string
+}
+""",
+            },
+            "state.App 受保护核心槽位 Draft 禁止导出可写响应式信号字段 DraftSig",
+            "internal/app/state/app.go:20:",
+        ),
+        # Rule 5d (W4-00): 纯 AST taintProtectedSignal 对 6 槽位关联信号上的 .Set / .Update / .Notify 写所有权校验
+        (
+            "R5u01-protected-signal-external-set",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	currentID  *ui.Signal[string]
+}
+func (a *App) CurrentIDSig() *ui.Signal[string] { return a.currentID }
+func (a *App) CommitActiveSession(id string)    { a.currentID.Set(id) }
+""",
+                "internal/app/shell/bad_sig_set.go": """package shell
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	a.CurrentIDSig().Set("hijacked")
+}
+""",
+            },
+            "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入，禁止直接信号写方法 .Set()",
+            "internal/app/shell/bad_sig_set.go:4:",
+        ),
+        (
+            "R5u02-protected-signal-external-alias-update",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	currentID  *ui.Signal[string]
+}
+func (a *App) CurrentIDSig() *ui.Signal[string] { return a.currentID }
+func (a *App) CommitActiveSession(id string)    { a.currentID.Set(id) }
+""",
+                "internal/app/shell/bad_sig_update.go": """package shell
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	sig := a.CurrentIDSig()
+	sig.Update(func(v string) string { return "hijacked" })
+}
+""",
+            },
+            "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入，禁止直接信号写方法 .Update()",
+            "internal/app/shell/bad_sig_update.go:5:",
+        ),
+        (
+            "R5u03-protected-signal-external-notify",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	views      *ui.Store[map[string]*SessionView]
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	CurrentID  string
+}
+func (a *App) ViewsStore() *ui.Store[map[string]*SessionView] { return a.views }
+func (a *App) CommitActiveSession(id string)                  { a.CurrentID = id }
+""",
+                "internal/app/shell/app.go": """package shell
+import "plume/internal/app/state"
+type app struct{ state.App }
+func newApp() *app { return &app{} }
+""",
+                "internal/app/shell/bad_views_notify.go": """package shell
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	a.ViewsStore().Notify()
+}
+""",
+            },
+            "state.App.Views 禁止直接信号写方法 .Notify()",
+            "internal/app/shell/bad_views_notify.go:4:",
+        ),
+        (
+            "R5u04-protected-signal-external-method-value",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	draftSig   *ui.Signal[*SessionView]
+	History    []string
+	HistoryIdx int
+	CurrentID  string
+}
+func (a *App) DraftSignal() *ui.Signal[*SessionView] { return a.draftSig }
+func (a *App) CommitActiveSession(id string)         { a.CurrentID = id }
+""",
+                "internal/app/shell/bad_draft_method_val.go": """package shell
+import "plume/internal/app/state"
+func bad(a *state.App) {
+	fn := a.DraftSignal().Set
+	_ = fn
+}
+""",
+            },
+            "state.App.Draft 禁止直接获取信号写方法值 .Set",
+            "internal/app/shell/bad_draft_method_val.go:4:",
+        ),
+        (
+            "R5u05-protected-signal-helper-and-reader-assert",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	currentID  *ui.Signal[string]
+}
+func (a *App) CurrentIDReader() ui.Reader[string] { return a.currentID }
+func (a *App) CommitActiveSession(id string)      { a.currentID.Set(id) }
+""",
+                "internal/app/shell/bad_reader_assert.go": """package shell
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/app/state"
+)
+func writeViaHelper(s *ui.Signal[string]) {
+	s.Set("escape")
+}
+func bad(a *state.App) {
+	writeViaHelper(a.CurrentIDReader().(*ui.Signal[string]))
+}
+""",
+            },
+            "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入，禁止直接信号写方法 .Set()",
+            "internal/app/shell/bad_reader_assert.go:7:",
+        ),
+        (
+            "R5u06-protected-signal-state-unauthorized-and-closure",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	currentID  *ui.Signal[string]
+}
+func (a *App) CommitActiveSession(id string) {
+	func() {
+		a.currentID.Set(id)
+	}()
+}
+""",
+            },
+            "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入，禁止直接信号写方法 .Set()",
+            "internal/app/state/app.go:26:",
+        ),
+        (
+            "R5u07-protected-signal-state-other-receiver",
+            {
+                "internal/app/state/app.go": """package state
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/core/session"
+)
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	Draft      *SessionView
+	History    []string
+	HistoryIdx int
+	currentID  *ui.Signal[string]
+}
+func (a *App) CommitActiveSession(other *App, id string) {
+	other.currentID.Set(id)
+}
+""",
+            },
+            "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入，禁止直接信号写方法 .Set()",
+            "internal/app/state/app.go:25:",
+        ),
+        (
+            "R5u08-private-non-signal-slot-unauthorized-write",
+            {
+                "internal/app/state/app.go": """package state
+import "plume/internal/core/session"
+type Preferences struct{ Theme string }
+type HostBridgeState struct{ Focus func() }
+type WorkspaceUIState struct{}
+type SettingsUIState struct{}
+type ComposerUIState struct{}
+type WindowScope struct{}
+type PaneScope struct{}
+type SessionPopoutWindow struct{}
+type SessionView struct{ Id string }
+type App struct {
+	RT         *Runtime
+	Sessions   []session.Summary
+	Views      map[string]*SessionView
+	draft      *SessionView
+	history    []string
+	historyIdx int
+	CurrentID  string
+}
+func (a *App) CommitActiveSession(id string) { a.CurrentID = id }
+func (a *App) BadMutateDraft() {
+	a.draft = nil
+}
+""",
+                "internal/app/state/session_collections.go": """package state
+import "plume/internal/core/session"
+func (a *App) CreateDraftView() *SessionView { a.draft = &SessionView{}; return a.draft }
+func (a *App) DetachDraftView(expected *SessionView) bool { a.draft = nil; return true }
+func (a *App) PushHistory(id string) { a.history = append(a.history, id); a.historyIdx = len(a.history) - 1 }
+func (a *App) ReplaceSessionList(list []session.Summary) { a.Sessions = list }
+""",
+            },
+            "state.App.Draft 禁止直接赋值",
+            "internal/app/state/app.go:23:",
         ),
     ]
     for name, files, expect_msg, expect_loc in r5_override_neg_cases:

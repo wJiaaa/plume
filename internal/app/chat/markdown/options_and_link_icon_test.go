@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	uimd "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -477,5 +478,84 @@ func TestMarkdownFileLinkAndInlineCodeTransitionNoWhiteBlackFlash(t *testing.T) 
 	verifyTransition("dark->light", false)
 	tt.Advance(120 * time.Millisecond)
 	verifyTransition("light->dark", true)
+	assertCleanReactive(t, tt)
+}
+
+func TestMarkdownLinkMenuFollowsLiveLocale(t *testing.T) {
+	dir := t.TempDir()
+	app := &state.App{
+		CurrentID: "sess-md-loc",
+		Views:     map[string]*state.SessionView{"sess-md-loc": {Id: "sess-md-loc"}},
+	}
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "sess-md-loc"
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+
+	var opts *uimd.Options
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(pal))
+		opts = OptionsForPane(app, &Host{}, cp, pal, dir, 1, KindReply)
+		ui.Text("link-trigger").Style(s.Padding(8)).ContextMenu(func(menu *ui.Menu) {
+			opts.LinkMenu(menu, "https://example.com")
+		})
+	}, 480, 240)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	readMenuLabels := func() []string {
+		tt.Frame()
+		var out []string
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleMenuItem {
+				out = append(out, acc.Name)
+			}
+		}
+		return out
+	}
+	contains := func(list []string, want string) bool {
+		for _, item := range list {
+			if item == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if opts == nil || opts.LinkMenu == nil {
+		t.Fatal("Markdown Options.LinkMenu 不应为空")
+	}
+	if err := tt.RightClick("link-trigger"); err != nil {
+		t.Fatalf("中文态右键触发失败：%v", err)
+	}
+	zhLabels := readMenuLabels()
+	if !contains(zhLabels, locales.In("zh-Hans").MdContextCopyLink()) {
+		t.Fatalf("中文态 Markdown 链接右键菜单缺少 %q，got=%v", locales.In("zh-Hans").MdContextCopyLink(), zhLabels)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+
+	// 不重建 Markdown Options，仅切换界面语言后再次触发 LinkMenu，菜单项必须即时切换为英文。
+	tt.SetLocale("en")
+	tt.Frame()
+	if err := tt.RightClick("link-trigger"); err != nil {
+		t.Fatalf("英文态右键触发失败：%v", err)
+	}
+	enLabels := readMenuLabels()
+	if !contains(enLabels, locales.In("en").MdContextCopyLink()) {
+		t.Fatalf("切至英文后 Markdown 链接右键菜单未更新为 %q，got=%v", locales.In("en").MdContextCopyLink(), enLabels)
+	}
+	if contains(enLabels, locales.In("zh-Hans").MdContextCopyLink()) {
+		t.Fatalf("切至英文后 Markdown 链接右键菜单仍残留中文项：%v", enLabels)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应重建 Markdown 视图根，rootBuilds=%d", rootBuilds)
+	}
 	assertCleanReactive(t, tt)
 }

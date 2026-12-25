@@ -219,7 +219,8 @@ func TestSettingsRetryAccordionReduceMotionThreeStates(t *testing.T) {
 	// 2. 应用内 ReduceMotion="off" 且系统开启 ReduceMotion：仍完整播放平滑过渡。
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Prefs.ReduceMotion = "off"
-	h.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	kit.EnsureScroll(&h.app.Settings.SettingsScroll).ScrollTo(0, 640)
 	h.settle()

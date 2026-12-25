@@ -247,7 +247,7 @@ func TestSetThemeSourceAndSwitchSystemThemeNoCycle(t *testing.T) {
 	}
 	Init(a, h)
 
-	themeBefore := a.Signals.Signal(kit.DomainTheme).Peek()
+	ss := a.SettingsSignals()
 	settingsBefore := a.Signals.Signal(kit.DomainSettings).Peek()
 
 	SetThemeSource(a, h, mygo.ThemeDark)
@@ -260,9 +260,9 @@ func TestSetThemeSourceAndSwitchSystemThemeNoCycle(t *testing.T) {
 	if popoutCalls != 1 {
 		t.Fatalf("NotifyPopoutWindows calls = %d, want 1", popoutCalls)
 	}
-	if a.Signals.Signal(kit.DomainTheme).Peek() == themeBefore ||
+	if ss.Theme.Peek() != string(mygo.ThemeDark) ||
 		a.Signals.Signal(kit.DomainSettings).Peek() == settingsBefore {
-		t.Fatal("SetThemeSource 应触发 DomainTheme 与 DomainSettings 通知")
+		t.Fatal("SetThemeSource 应同步 SettingsSignals.Theme 并触发 DomainSettings 通知")
 	}
 
 	// Host.SetThemeSource 绑定回 SetThemeSource 时，SwitchSystemTheme 不得递归循环。
@@ -292,7 +292,7 @@ func TestSetWindowVibrancyAndFontSmoothingPreference(t *testing.T) {
 
 	// 1. SetWindowVibrancy：能力开启时变更写偏好、回调宿主、发信号，重复相同值幂等跳过；无能力时仅落盘意图不调宿主钩子。
 	a.SetWindowVibrancySupported(true)
-	themeBefore := a.Signals.Signal(kit.DomainTheme).Peek()
+	ss := a.SettingsSignals()
 	settingsBefore := a.Signals.Signal(kit.DomainSettings).Peek()
 	SetWindowVibrancy(a, false)
 	if a.Prefs.Vibrancy == nil || *a.Prefs.Vibrancy {
@@ -301,9 +301,9 @@ func TestSetWindowVibrancyAndFontSmoothingPreference(t *testing.T) {
 	if !slices.Equal(vibrancyCalls, []bool{false}) {
 		t.Fatalf("SetVibrancy calls = %v, want [false]", vibrancyCalls)
 	}
-	if a.Signals.Signal(kit.DomainTheme).Peek() == themeBefore ||
+	if ss.Vibrancy.Peek() ||
 		a.Signals.Signal(kit.DomainSettings).Peek() == settingsBefore {
-		t.Fatal("SetWindowVibrancy 应通知 DomainTheme 与 DomainSettings")
+		t.Fatal("SetWindowVibrancy 应同步 SettingsSignals.Vibrancy 并通知 DomainSettings")
 	}
 	SetWindowVibrancy(a, false)
 	if !slices.Equal(vibrancyCalls, []bool{false}) {

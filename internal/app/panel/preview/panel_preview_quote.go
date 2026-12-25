@@ -232,10 +232,8 @@ func (a *view) mountPreviewEditorSelectionQuote(
 	})
 }
 
-func (a *view) isPreviewSelectionOverlayBlocked(st *TabState, winScope *state.WindowScope) bool {
-	if st != nil && st.TreePopoverOpen {
-		return true
-	}
+func (a *view) watchPreviewSelectionOverlayBlocked(st *TabState, winScope *state.WindowScope) bool {
+	treeOpen := st != nil && st.TreePopoverOpen
 	isPopoutWin := (winScope != nil && winScope.Popout) || (st != nil && st.isPopout())
 	if isPopoutWin {
 		winID := ""
@@ -244,10 +242,19 @@ func (a *view) isPreviewSelectionOverlayBlocked(st *TabState, winScope *state.Wi
 		} else if st != nil {
 			winID = st.Owner.WindowID
 		}
-		return a.app.HasPopoutModalOpen(winID) ||
-			(winScope != nil && (winScope.AnchorPaneID != "" || winScope.HasAnyPanePopoverOpen()))
+		modalOpen := a.app.WatchPopoutModalOpen(winID)
+		popoverOpen := false
+		if winScope != nil {
+			winScope.OverlaySignals().WatchAllOverlaySignals()
+			_ = winScope.EnvCard.Version()
+			_ = winScope.EnvRuntime.Version()
+			popoverOpen = winScope.AnchorPaneID != "" || winScope.HasAnyPanePopoverOpen()
+		}
+		return treeOpen || modalOpen || popoverOpen
 	}
-	return a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
+	_ = a.app.WatchOverlayVersion()
+	anyOpen := a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
+	return treeOpen || anyOpen
 }
 
 func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQuoteState, src previewSelQuoteSource) {
@@ -279,7 +286,6 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 	geomMemo := ui.NewMemo(func() previewSelQuoteGeom {
 		_ = q.EnsureTick().Get()
 		scrollY := src.readScrollY()
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainPanel)
 		if st == nil || !st.Visible || src.isSelecting() || q.Pressing {
 			return previewSelQuoteGeom{}
@@ -293,7 +299,7 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 			}
 			return previewSelQuoteGeom{}
 		}
-		if a.isPreviewSelectionOverlayBlocked(st, winScope) {
+		if a.watchPreviewSelectionOverlayBlocked(st, winScope) {
 			return previewSelQuoteGeom{}
 		}
 		if !src.hasFocus() {

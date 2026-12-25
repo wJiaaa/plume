@@ -4,13 +4,10 @@ package annotate
 import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/app/state/kit"
 )
 
 // Host 定义看图器标注模态浮层所需的最小跨大域回调契约，并持有主线程独占的当前标注会话（零锁、零全局 map）。
 type Host struct {
-	Signals            *kit.UISignals
 	ApplyComposerDraft func(sessionID, text string, appendMode bool, attachPaths []string)
 	AttachFallbackPNG  func(sessionID, outName string, raw []byte) error
 	PushToast          func(ui.Toast)
@@ -39,9 +36,6 @@ func (h *Host) setSession(sess *Session) {
 	if h.sessionSig != nil {
 		h.sessionSig.Set(sess)
 	}
-	if h.Signals != nil {
-		h.Signals.Notify(kit.DomainOverlays)
-	}
 }
 
 func (h *Host) pushToast(toast ui.Toast) {
@@ -68,12 +62,20 @@ func (h *Host) orEmpty() *Host {
 	return h
 }
 
-// Active 返回当前打开的标注会话（未打开或宿主为空时返回 nil）。
+// Active 返回当前打开的标注会话（未打开或宿主为空时返回 nil，非追踪读取）。
 func Active(h *Host) *Session {
 	if h == nil {
 		return nil
 	}
 	return h.session
+}
+
+// WatchActive 响应式订阅并返回当前打开的标注会话（未打开或宿主为空时返回 nil）。
+func WatchActive(h *Host) *Session {
+	if h == nil {
+		return nil
+	}
+	return h.ensureSignal().Get()
 }
 
 // HasOpen 报告当前是否存在打开的看图器标注模态层。

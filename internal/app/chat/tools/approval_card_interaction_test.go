@@ -2,6 +2,8 @@
 package tools
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -331,4 +333,52 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 		}
 		assertCleanReactive(t, tt)
 	})
+}
+
+func TestApprovalSnippetCodeBoxFollowsLiveLocale(t *testing.T) {
+	a := &state.App{CurrentID: "s-ap-loc"}
+	a.Prefs.ReduceMotion = "on"
+	cp := a.EnsurePanes().Primary
+	cp.SessionID = "s-ap-loc"
+	respCh := make(chan agent.ApprovalDecision, 1)
+	EnqueueApproval(a, agent.ApprovalRequest{
+		ID:        "ap-loc-bash",
+		SessionID: cp.SessionID,
+		ToolName:  "bash",
+		Title:     "Run command?",
+		Detail:    strings.Repeat("echo hello\n", 14),
+	}, respCh, time.Time{})
+
+	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
+	p.Reduced = true
+	v := newView(a, &Host{})
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
+	}, 760, 440)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	zhExpand := fmt.Sprintf(codeviewLabelsForLocale("zh-Hans").ExpandAllFmt, 14)
+	enExpand := fmt.Sprintf(codeviewLabelsForLocale("en").ExpandAllFmt, 14)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zhExpand) {
+		t.Fatalf("中文态审批卡命令代码框缺少展开按钮 %q，texts=%v", zhExpand, tt.Texts())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText(enExpand) {
+		t.Fatalf("切至英文后审批卡命令代码框展开按钮未更新为 %q，texts=%v", enExpand, tt.Texts())
+	}
+	if tt.HasText(zhExpand) {
+		t.Fatalf("切至英文后审批卡命令代码框仍残留中文按钮 %q，texts=%v", zhExpand, tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应触发审批卡根重建，rootBuilds=%d", rootBuilds)
+	}
+	assertCleanReactive(t, tt)
 }

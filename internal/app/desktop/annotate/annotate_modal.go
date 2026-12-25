@@ -160,13 +160,6 @@ func CommitSaveAs(h *Host, m locales.Messages) error {
 		saveDlg = mygo.Dialog.Save
 	}
 	postUI := h.orEmpty().PostUI
-	dispatchUI := func(fn func()) {
-		if postUI != nil {
-			postUI(fn)
-			return
-		}
-		fn()
-	}
 	defName := m.AnnotateOutputName()
 	if sess.SrcPath != "" && filepath.IsAbs(sess.SrcPath) {
 		base := strings.TrimSuffix(filepath.Base(sess.SrcPath), filepath.Ext(sess.SrcPath))
@@ -174,7 +167,7 @@ func CommitSaveAs(h *Host, m locales.Messages) error {
 			defName = base + "-annotated.png"
 		}
 	}
-	go func() {
+	runSave := func(dispatch func(func())) {
 		dst, dlgErr := saveDlg(mygo.SaveDialogOptions{
 			Title:       m.AnnotateSaveAs(),
 			DefaultPath: defName,
@@ -184,18 +177,26 @@ func CommitSaveAs(h *Host, m locales.Messages) error {
 		}
 		if wErr := media.WriteFileAtomic(dst, raw, 0o644); wErr != nil {
 			errMsg := m.AnnotateFailedToast(wErr.Error())
-			dispatchUI(func() {
+			dispatch(func() {
 				h.pushToast(ui.Toast{Title: errMsg, Type: "error"})
 			})
 			return
 		}
 		savedMsg := m.AnnotateSavedToast(filepath.Base(dst))
-		dispatchUI(func() {
+		dispatch(func() {
 			if Active(h) == sess {
 				Close(h)
 			}
 			h.pushToast(ui.Toast{Title: savedMsg, Type: "success"})
 		})
+	}
+	// 因为无头单测可能未接入 PostUI，所以 postUI == nil 时在当前调用线程同步执行保存与 UI 回调，严禁起后台协程回退直写 UI 信号。
+	if postUI == nil {
+		runSave(func(fn func()) { fn() })
+		return nil
+	}
+	go func() {
+		runSave(postUI)
 	}()
 	return nil
 }
@@ -262,8 +263,6 @@ func BuildOverlay(h *Host) {
 			return
 		}
 		c := ui.Current()
-		initM := locales.In(ui.Untrack(c.Locale))
-		labels := buildToolbarLabels(initM)
 		curMessages := func() locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
 
 		backdropMotion := theme.LiveDialogBackdrop()
@@ -325,12 +324,14 @@ func BuildOverlay(h *Host) {
 					s.Width(s.Fill), s.Align(s.Center), s.Gap(12),
 				).Children(func() {
 					ui.Spacer()
-					eng.BuildFloatingToolbar("annotate-toolbar", sess.Doc, eng.ToolbarConfig{
-						Labels:     labels,
-						BubbleSide: func() eng.BubbleSide { return eng.BubbleAbove },
-						OnSelectMutated: func() {
-							sess.Canvas.SyncTextSelection(sess.Doc)
-						},
+					ui.DynamicOn(c.Locale, func(loc string) {
+						eng.BuildFloatingToolbar("annotate-toolbar", sess.Doc, eng.ToolbarConfig{
+							Labels:     buildToolbarLabels(locales.In(loc)),
+							BubbleSide: func() eng.BubbleSide { return eng.BubbleAbove },
+							OnSelectMutated: func() {
+								sess.Canvas.SyncTextSelection(sess.Doc)
+							},
+						})
 					})
 					ui.Spacer()
 					buildAnnotateGlassButton("annotate-btn-cancel", locales.AnnotateCancel, func() { Close(h) })

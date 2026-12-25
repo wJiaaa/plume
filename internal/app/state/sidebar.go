@@ -581,9 +581,13 @@ func (a *App) CommitGitStatus(cwd string, gen int, st gitutil.Status) bool {
 	if e.GitStatusGen != gen {
 		return false
 	}
+	changed := !e.HasGit || !gitStatusEqual(e.GitStatus, st)
 	e.GitStatusBusy = false
 	e.GitStatus = st
 	e.HasGit = true
+	if changed {
+		e.bumpGitRev()
+	}
 	return true
 }
 
@@ -593,10 +597,14 @@ func (a *App) SetGitStatusSnapshot(cwd string, st gitutil.Status) {
 	if e == nil {
 		return
 	}
+	changed := !e.HasGit || !gitStatusEqual(e.GitStatus, st)
 	e.GitStatusGen++
 	e.GitStatusBusy = false
 	e.GitStatus = st
 	e.HasGit = true
+	if changed {
+		e.bumpGitRev()
+	}
 }
 
 // InvalidateGitStatus 在刷新报错且无错误原因时清空有效标记并归零 GitStatus，杜绝下游误读过期 IsRepo。
@@ -608,9 +616,13 @@ func (a *App) InvalidateGitStatus(cwd string, gen int) bool {
 	if e.GitStatusGen != gen {
 		return false
 	}
+	changed := e.HasGit
 	e.GitStatusBusy = false
 	e.HasGit = false
 	e.GitStatus = gitutil.Status{}
+	if changed {
+		e.bumpGitRev()
+	}
 	return true
 }
 

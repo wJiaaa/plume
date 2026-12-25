@@ -557,6 +557,7 @@ func (t *Controller) dispatchSteeredBubbleWithResult(view *state.SessionView, it
 		} else {
 			view.Messages = append(view.Messages, user)
 		}
+		view.RecordEnvProjectionMessage(user)
 		t.App.AnchorTranscriptToSentMessageForSession(view, user.Id)
 	})
 }

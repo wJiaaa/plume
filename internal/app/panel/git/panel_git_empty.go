@@ -412,7 +412,7 @@ func (a *view) initEnvGitRepo(cwd string) {
 		return
 	}
 	win.EnvCard.GitWork.Initializing = true
-	win.NotifyEnvCardChanged()
+	win.EnvCard.Touch()
 	a.app.Signals.Notify(kit.DomainOverlays)
 	lifeCtx := a.appLifeCtx()
 	go func() {
@@ -421,11 +421,11 @@ func (a *view) initEnvGitRepo(cwd string) {
 			win.EnvCard.GitWork.Initializing = false
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(locales.GitInitRepo(), err.Error()), Type: "error"})
-				win.NotifyEnvCardChanged()
+				win.EnvCard.Touch()
 				a.app.Signals.Notify(kit.DomainOverlays)
 				return
 			}
-			win.NotifyEnvCardChanged()
+			win.EnvCard.Touch()
 			a.syncAfterEnvOrPanelGitMutation(cwd)
 		})
 	}()

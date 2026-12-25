@@ -15,21 +15,20 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// ModelMenuUIState 封装单个窗格模型选择弹层的开关、检索词、厂商筛选轨、键盘高亮、折叠组与缓存状态（主线程独占）。
+// ModelMenuUIState 封装单个窗格模型选择弹层的响应式状态、折叠组与缓存（主线程独占，零镜像字段）。
 type ModelMenuUIState struct {
-	Gen          uint64
 	Cache        ModelMenuCache
-	Open         bool
-	Collapsed    map[string]bool
-	Query        string
-	PrevQuery    string
-	Pick         ModelRailPick
-	Active       int
-	Keyed        bool
-	PtrInit      bool
-	LastPtr      ui.Point
 	Scroll       *ui.ScrollState
 	SearchHandle ui.Element
+
+	openSig     *ui.Signal[bool]
+	querySig    *ui.Signal[string]
+	pickSig     *ui.Signal[ModelRailPick]
+	activeSig   *ui.Signal[int]
+	keyedSig    *ui.Signal[bool]
+	collapsed   map[string]bool
+	collapseRev *ui.Signal[uint64]
+	win         *WindowScope
 }
 
 // CmdKUIState 封装单个窗口 Cmd+K 快速命令面板的开关、搜索词、键盘高亮下标与滚动状态（主线程独占）。
@@ -78,7 +77,8 @@ type RetryConfirmState struct {
 
 // LightboxUIState 封装单个窗口的全屏图片看图器当前展示状态（主线程独占）。
 type LightboxUIState struct {
-	Active *ImageLightboxState
+	Active    *ImageLightboxState
+	activeSig *ui.Signal[*ImageLightboxState]
 }
 
 // EnvCardUIState 封装单个窗口的环境卡片浮层状态，别名复用 envview.State 以零转换承接内部细粒度修订信号（主线程独占）。
@@ -91,7 +91,6 @@ type OverlayReactiveSignals struct {
 	CmdKQuery  *ui.Signal[string]
 	CmdKActive *ui.Signal[int]
 
-	ConfirmTargetPane    *ui.Signal[string]
 	BypassConfirm        *ui.Signal[*BypassConfirmState]
 	RevertConfirm        *ui.Signal[*RevertConfirmState]
 	RetryConfirm         *ui.Signal[*RetryConfirmState]
@@ -104,17 +103,13 @@ type OverlayReactiveSignals struct {
 	WorkflowRevertKey    *ui.Signal[uint64]
 	WorkflowUndoOpen     *ui.Signal[bool]
 
-	EnvCardOverlayOpen *ui.Signal[bool]
-	EnvCardRev         *ui.Signal[uint64]
-	HoverCardKind      *ui.Signal[SidebarHoverCardKind]
-	HoverCardID        *ui.Signal[string]
-	HoverCardRect      *ui.Signal[ui.Rect]
-	HoverCardStatsRev  *ui.Signal[uint64]
+	HoverCardKind     *ui.Signal[SidebarHoverCardKind]
+	HoverCardID       *ui.Signal[string]
+	HoverCardRect     *ui.Signal[ui.Rect]
+	HoverCardStatsRev *ui.Signal[uint64]
 
 	// 派生汇总信号：任一下属 PaneScope 打开弹层时通知主窗插件遮挡检查，不持有重复状态。
 	AnyPanePopoverOpen *ui.Signal[bool]
-
-	envCardHash uint64
 }
 
 func syncOverlaySignal[T comparable](sig *ui.Signal[T], next T) bool {
@@ -155,7 +150,6 @@ func (s *OverlayReactiveSignals) WatchAllOverlaySignals() {
 		return
 	}
 	s.WatchModalSignals()
-	_ = s.EnvCardOverlayOpen.Get()
 	_ = s.AnyPanePopoverOpen.Get()
 }
 
@@ -215,9 +209,9 @@ func (sw *SessionPopoutWindow) EnsureScope(a *App) *WindowScope {
 	if a != nil {
 		w := a.EnsureWindow(winID, true)
 		if sw.Scope != nil && sw.Scope != w && sw.Scope.app == nil {
-			// 若测试先在无 App 环境下初始化了 sw.Scope，则平滑继承其 EnvCard/EnvRuntime 状态。
-			w.EnvCard = sw.Scope.EnvCard
-			w.EnvRuntime = sw.Scope.EnvRuntime
+			// 若测试先在无 App 环境下初始化了 sw.Scope，则原地拷贝非信号字段，避免切断既有窗口信号指针。
+			w.EnvCard.CopyStateFrom(&sw.Scope.EnvCard)
+			w.EnvRuntime.CopyStateFrom(&sw.Scope.EnvRuntime)
 		}
 		sw.Scope = w
 	} else if sw.Scope == nil {

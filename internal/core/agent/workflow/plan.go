@@ -77,6 +77,18 @@ type PlanDetails struct {
 	HandoffModel string            `json:"handoffModel,omitempty"`
 }
 
+// ApprovedPlanEntry 表示会话历史上已批准落盘的一份计划（供右侧计划面板切换与环境卡片 output 分区展示）。
+type ApprovedPlanEntry struct {
+	ToolCallID string    `json:"toolCallId"`
+	Title      string    `json:"title"`
+	Plan       string    `json:"plan"`
+	File       string    `json:"file"`
+	Notes      string    `json:"notes,omitempty"`
+	ApprovedAt time.Time `json:"approvedAt"`
+	Handoff    bool      `json:"handoff,omitempty"`
+	Model      string    `json:"model,omitempty"`
+}
+
 // PlanHandoffRequest 描述用户选择「在新会话中执行」时宿主需要创建并启动的新会话参数。
 type PlanHandoffRequest struct {
 	SourceSessionID string

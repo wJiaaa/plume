@@ -31,7 +31,7 @@ func TestSpecAndTriggerSpecNilAndEmptyFallbacks(t *testing.T) {
 	ttNil.Frame()
 	stNil.SetOpen(true)
 	ttNil.Frame()
-	if !stNil.Open {
+	if !stNil.IsOpen() {
 		t.Fatal("全 nil 配置弹层应可正常打开")
 	}
 	assertCleanReactive(t, ttNil)
@@ -74,7 +74,7 @@ func TestSpecAndTriggerSpecNilAndEmptyFallbacks(t *testing.T) {
 		t.Fatalf("TriggerSpec.Label 空串回退展示名失败：%v", err)
 	}
 	tt.Frame()
-	if !stFallback.Open {
+	if !stFallback.IsOpen() {
 		t.Fatal("Disabled==nil 时点击触发器应打开弹层")
 	}
 
@@ -95,8 +95,8 @@ func TestSpecAndTriggerSpecNilAndEmptyFallbacks(t *testing.T) {
 		t.Fatalf("点击跟随默认项失败：%v", err)
 	}
 	tt.Frame()
-	if stFallback.Open || picked != "" || selectedSig.Peek() != "" {
-		t.Fatalf("选中跟随默认项后应关闭并回传空串：open=%v picked=%q sel=%q", stFallback.Open, picked, selectedSig.Peek())
+	if stFallback.IsOpen() || picked != "" || selectedSig.Peek() != "" {
+		t.Fatalf("选中跟随默认项后应关闭并回传空串：open=%v picked=%q sel=%q", stFallback.IsOpen(), picked, selectedSig.Peek())
 	}
 
 	// 注入真实选项并选中具体模型后，触发器回退标签应切换为该模型名称。
@@ -173,8 +173,8 @@ func TestSpecAndTriggerSpecLiveHotUpdatesAllTenFields(t *testing.T) {
 		t.Fatalf("定位禁用触发器失败：%v", err)
 	}
 	tt.Frame()
-	if st.Open || clickCount != 0 {
-		t.Fatalf("Disabled=true 时不应触发 OnClick 或打开弹层：open=%v clicks=%d", st.Open, clickCount)
+	if st.IsOpen() || clickCount != 0 {
+		t.Fatalf("Disabled=true 时不应触发 OnClick 或打开弹层：open=%v clicks=%d", st.IsOpen(), clickCount)
 	}
 
 	disabledSig.Set(false)
@@ -185,8 +185,8 @@ func TestSpecAndTriggerSpecLiveHotUpdatesAllTenFields(t *testing.T) {
 	}
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if !st.Open || clickCount != 1 {
-		t.Fatalf("Disabled 恢复 false 后点击应打开弹层：open=%v clicks=%d", st.Open, clickCount)
+	if !st.IsOpen() || clickCount != 1 {
+		t.Fatalf("Disabled 恢复 false 后点击应打开弹层：open=%v clicks=%d", st.IsOpen(), clickCount)
 	}
 
 	// 2. 验证初始孤立模型、FollowDefaultLabel、FollowDefaultHint 与 Spec.Label 前缀。
@@ -238,8 +238,8 @@ func TestSpecAndTriggerSpecLiveHotUpdatesAllTenFields(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if st.Open || selectedSig.Peek() != "anthropic/model-20" {
-		t.Fatalf("长表键盘 Enter 应选中 anthropic/model-20 并关闭弹层：open=%v selected=%q", st.Open, selectedSig.Peek())
+	if st.IsOpen() || selectedSig.Peek() != "anthropic/model-20" {
+		t.Fatalf("长表键盘 Enter 应选中 anthropic/model-20 并关闭弹层：open=%v selected=%q", st.IsOpen(), selectedSig.Peek())
 	}
 
 	// 5. 切回跟随默认（SelectedID=""）后触发器文案应显示热更新后的 FollowDefaultLabel。
@@ -295,15 +295,15 @@ func TestSpecAndTriggerSpecStaticClosureInputs(t *testing.T) {
 	}
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if !st.Open {
+	if !st.IsOpen() {
 		t.Fatal("静态闭包弹层应已打开")
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Frame()
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if st.Open || chosen != "magpie/claude-haiku-5-5" {
-		t.Fatalf("静态闭包键盘选择失败：open=%v chosen=%q", st.Open, chosen)
+	if st.IsOpen() || chosen != "magpie/claude-haiku-5-5" {
+		t.Fatalf("静态闭包键盘选择失败：open=%v chosen=%q", st.IsOpen(), chosen)
 	}
 	assertCleanReactive(t, tt)
 }

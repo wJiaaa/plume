@@ -210,7 +210,7 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 		FilePath:   strings.TrimSpace(payload.FilePath),
 		ShowSource: payload.ShowSource,
 	}
-	st.Plans = collectApprovedPlansCached(&l.v.app.AgentRuntime, l.v.app.Views[sid])
+	st.Plans = l.v.app.Views[sid].ApprovedPlans()
 	l.v.host.setTabState(ref.ID, st)
 
 	if path := st.FilePath; path != "" {

@@ -44,7 +44,7 @@ func (a *view) buildAppearancePage(m locales.Messages) {
 	darkMemo := a.newDarkModeMemo()
 	skinMemo := ui.NewMemo(func() skinBannerKey {
 		_ = ss.Theme.Get()
-		_ = a.app.Signals.Watch(kit.DomainTheme)
+		_ = a.app.Appearance.SkinRev()
 		name, _, ok := a.activeStudioSkinInfo()
 		return skinBannerKey{hasSkin: ok, skinName: name}
 	})
@@ -81,14 +81,14 @@ func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
 		)
 		kit.SettingsButton("settings-skin-restore", m.SkinStudioRestore(), func() {
 			a.applySkinStudioID(nil)
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+			a.app.Signals.Notify(kit.DomainSettings)
 		})
 	})
 }
 
 func (a *view) buildStaticSkinsSection(m locales.Messages) {
 	hasStatic := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainTheme)
+		_ = a.app.Appearance.SkinRev()
 		return len(a.app.Appearance.View.StaticSkins) > 0
 	})
 	ui.Show(hasStatic.Get, func() {
@@ -98,7 +98,7 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 					Key:   "set-static-skin-select",
 					Label: m.SettingsAppearanceCurrentSkin(),
 					Value: func() string {
-						_ = a.app.Signals.Watch(kit.DomainTheme)
+						_ = a.app.Appearance.SkinRev()
 						view := a.app.Appearance.View
 						if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
 							return sk.Name
@@ -118,7 +118,7 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 						Key: "default", Title: m.SkinStudioRestore(), Selected: activeStaticID == "",
 						OnClick: func() {
 							a.applySkinStudioID(nil)
-							a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+							a.app.Signals.Notify(kit.DomainSettings)
 						},
 					})
 					for _, item := range view.StaticSkins {
@@ -128,7 +128,7 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 							OnClick: func() {
 								id := sk.ID
 								a.applySkinStudioID(&id)
-								a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+								a.app.Signals.Notify(kit.DomainSettings)
 							},
 						})
 					}
@@ -301,6 +301,7 @@ func (a *view) resetAllAppearanceDefaults(m locales.Messages) {
 	a.app.Prefs.Grain = ""
 	// 清空背景图偏好后再经 Host 撤下皮肤并触发 ClearBackdropCache 释放离屏烘焙纹理，防止弹出窗重绘旧图。
 	a.applySkinStudioID(nil)
+	a.app.Appearance.BumpBackdrop()
 	if dir := a.app.DataDir; dir != "" {
 		go func() { _, _ = background.PruneOrphans(dir) }()
 	}

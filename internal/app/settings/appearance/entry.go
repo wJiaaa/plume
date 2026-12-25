@@ -60,7 +60,7 @@ func (a *view) newDarkModeMemo() *ui.Memo[bool] {
 	ss := a.app.SettingsSignals()
 	return ui.NewMemo(func() bool {
 		themePref := ss.Theme.Get()
-		_ = a.app.Signals.Watch(kit.DomainTheme)
+		_ = a.app.Appearance.SkinRev()
 		palDark := r.Get().Dark
 		if a.host.ActiveSkinOverride != nil {
 			if skin := a.host.ActiveSkinOverride(); skin != nil {
@@ -114,7 +114,7 @@ func (a *view) saveAndNotify(domains ...kit.UIDomain) {
 	a.app.SavePreferences()
 	a.notifyPopoutWindows()
 	if len(domains) == 0 {
-		a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+		a.app.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	a.app.Signals.Notify(domains...)

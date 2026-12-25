@@ -360,6 +360,7 @@ func ExecuteRevertWithFiles(
 			view.Messages = kept
 			view.NativeUI.PruneFromSeq(seq)
 			sessionops.ApplyTruncatedHistory(a, view, updated, ctxRec)
+			view.RebuildEnvProjection()
 			a.AgentRuntime.Workflow.EnsureInit()
 			a.AgentRuntime.Workflow.Delivery.Bump()
 			if undoFiles {

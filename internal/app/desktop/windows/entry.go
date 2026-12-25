@@ -200,6 +200,11 @@ func NotifyPopoutWindowsWithHost(a *state.App, h *Host) {
 	newView(a, h).notifyPopoutWindows()
 }
 
+// RefreshPopoutWindowTitles 在界面语言切换时刷新全部已打开独立面板弹出窗与独立会话弹出窗的原生 OS 窗口标题。
+func RefreshPopoutWindowTitles(a *state.App, h *Host, locale string) {
+	newView(a, h).refreshPopoutWindowTitles(locale)
+}
+
 // OnSessionArchivedOrDeleted 在会话归档或删除时关闭对应独立会话窗，删除时同步关闭所属面板窗并通知控制器清理面板。
 func OnSessionArchivedOrDeleted(a *state.App, h *Host, sessionID string, deleted bool, wasArchived bool) {
 	newView(a, h).onSessionArchivedOrDeleted(sessionID, deleted, wasArchived)

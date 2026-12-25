@@ -124,12 +124,12 @@ func TestChatGPTOAuthEntryAndVaultBanner(t *testing.T) {
 	}
 	h.app.Settings.ArchivedClearConfirm = false
 	h.app.Settings.SettingsOpen = false
-	h.app.ActivePaneScope().ModelMenu.Open = true
+	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
 	h.app.Settings.SettingsModels.OpenFetchModal("custom", []string{"m1"})
 	if deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, false, false) {
 		t.Fatal("主界面打开模型菜单或关闭设置后残留模型子态不应锁死菜单/托盘导航")
 	}
-	h.app.ActivePaneScope().ModelMenu.Open = false
+	h.app.ActivePaneScope().ModelMenu.SetOpen(false)
 	h.app.Settings.SettingsModels.FetchModal = nil
 
 	// 6. 数据库 Timestamp == 0 加载为 zero time，不产生 1970-01-01。

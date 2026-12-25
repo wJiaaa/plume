@@ -100,9 +100,12 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		}
 	})
 
-	// 响应外部关闭互斥弹层（如打开 CmdK/设置/切换到其它配额环或点击卡片内设置按钮）同步收起本浮层。
+	// 响应外部关闭互斥弹层（如打开 CmdK/设置/灯箱/更新弹窗或切换到其它配额环）同步收起本浮层。
 	firstOverlay := true
 	ui.Watch(func() uint64 {
+		if a.host.WatchOverlayVersion != nil {
+			return a.host.WatchOverlayVersion()
+		}
 		return a.signals.Watch(kit.DomainOverlays)
 	}, func(_, _ uint64) {
 		if firstOverlay {

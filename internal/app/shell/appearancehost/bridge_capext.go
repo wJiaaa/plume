@@ -72,9 +72,10 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 				}
 				ClearBackdropCache(h)
 				a.SavePreferences()
+				a.Appearance.BumpBackdrop()
 				notifyPopout(h)
 				h.NotifyThumbReady()
-				a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
+				a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 				PruneOrphanBackdrops(a)
 				return nil
 			})
@@ -83,8 +84,9 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 			return runOnUI(func() error {
 				a.Prefs.Grain = strings.TrimSpace(grain)
 				a.SavePreferences()
+				a.Appearance.BumpBackdrop()
 				notifyPopout(h)
-				a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
+				a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 				return nil
 			})
 		},

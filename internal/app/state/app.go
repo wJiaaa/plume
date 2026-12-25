@@ -41,7 +41,7 @@ type App struct {
 	ProviderHTTPClient         *http.Client
 	NewProviderModel           func(ComposerModel) agent.Model
 	Models                     []ComposerModel
-	ModelCatalogGen            uint64
+	modelCatalogRev            *ui.Signal[uint64]
 	ProjectModelOverrideFor    func(cwd string) ProjectModelOverride
 	ModelIdx                   int
 
@@ -108,6 +108,7 @@ type WorkspaceCacheEntry struct {
 	GitFiles        []string
 	GitFilesLoaded  bool
 	GitFilesLoading bool
+	gitRev          *ui.Signal[uint64]
 }
 
 // HostBridgeState 封装主线程调用的宿主原生桌面回调与接口（零可变运行态、零并发原语）。
@@ -145,7 +146,7 @@ type HostBridgeState struct {
 	HasActiveTerminals                         func() bool
 }
 
-// HostRuntimeState 封装主线程独占的宿主桌面可变运行态（更新进度、通知去重、防休眠与窗口材质能力态，零并发原语）。
+// HostRuntimeState 封装主线程独占的宿主桌面可变运行态（更新进度、通知去重、防休眠、窗口材质能力与编辑器探测信号，零并发原语）。
 type HostRuntimeState struct {
 	Upd                     UpdateState
 	notifiedApprovalKeys    map[string]bool
@@ -154,6 +155,8 @@ type HostRuntimeState struct {
 	keepAwakeActive         bool
 	keepAwakeDisplayActive  bool
 	windowVibrancySupported bool
+	editorsRev              *ui.Signal[uint64]
+	updRev                  *ui.Signal[uint64]
 }
 
 // WindowVibrancySupported 返回当前主窗口是否具备系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）能力。
@@ -192,6 +195,7 @@ type WorkspaceUIState struct {
 	ProjectRemoveConfirm                         *ProjectRemoveState
 	ProjectCreate                                *ProjectCreateState
 	BranchMenuOpen, BranchSwitching              bool
+	branchSwitchingSig                           *ui.Signal[bool]
 	BranchChipHandle, BranchSearchHandle         ui.Element
 	BranchMenuQuery                              string
 	WorkspaceCache                               map[string]*WorkspaceCacheEntry
@@ -508,13 +512,14 @@ func (a *App) MountPendingToastConsumer(c *ui.Context, ownerKey any, pending *[]
 	}
 	ui.Effect(func() {
 		_ = a.Signals.Watch(kit.DomainOverlays)
-		if scheduled || !canRun() {
+		allowed := allow == nil || allow()
+		if scheduled || !owner.canConsume() || !allowed || len(*pending) == 0 {
 			return
 		}
 		scheduled = true
 		c.Post(func() {
 			scheduled = false
-			if !canRun() {
+			if !ui.Untrack(canRun) {
 				return
 			}
 			items := append([]ui.Toast(nil), (*pending)...)

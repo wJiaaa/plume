@@ -532,7 +532,7 @@ func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAtta
 		a.app.OpenImageLightboxFor(paneID, lb, idx)
 	}
 }
-func (a *view) buildDisabledComposerInput(pc paneComposer, placeholder string, fontSize, lineH float32) {
+func (a *view) buildDisabledComposerInput(pc paneComposer, placeholder func() string, fontSize, lineH float32) {
 	ui.Box().Key(pc.scoped("composer-input-disabled")).Style(s.Width(s.Fill), s.MinHeight(max(float32(56), lineH*2+24)), s.Padding(12, 16), s.Opacity(0.55)).Children(func() {
 		ui.Text(placeholder).Style(s.FontSize(fontSize), s.LineHeight(lineH/max(1, fontSize)), s.TextColor(palFaint(theme.Reader())))
 	})

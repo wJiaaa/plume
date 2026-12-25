@@ -185,7 +185,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		})
 		// MyGo 1.0 ui.Shortcut 命中即消费按键截断 IME：必须通过响应式门控在任意输入框获焦或弹层开启时整组卸载。
 		canConsumeMemo := ui.NewMemo(func() bool {
-			_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
+			_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.WatchOverlayVersion()
 			_, _ = card.FocusWithin(), c.Root().FocusWithin()
 			inputFocused := st.customFocused.Get() || st.focusTarget.Get() != "" || (st.customInput != (ui.Element{}) && st.customInput.Focused())
 			return !inputFocused && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()

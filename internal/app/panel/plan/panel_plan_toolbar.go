@@ -138,7 +138,7 @@ func (a *view) buildPlanToolbar(
 			ui.Show(hasPath, func() {
 				openTipFn := func() string {
 					_ = a.app.Signals.Watch(kit.DomainSettings)
-					_ = a.app.Signals.Watch(kit.DomainEditors)
+					_ = a.app.EditorsRev()
 					m := msgsFn()
 					if ed, ok := kit.PreferredEditorCachedFor(a.app.Prefs.PreferredEditor); ok {
 						return m.MdContextOpenInEditor(ed.Name)
@@ -368,7 +368,7 @@ func (a *view) buildPlanExternalAppMenu(
 		OnClose:   func() { open.Set(false) },
 		Body: func(_ ui.Element) {
 			ui.DynamicOn(func() uint64 {
-				return a.app.Signals.Watch(kit.DomainEditors)
+				return a.app.EditorsRev()
 			}, func(uint64) {
 				editors, _ := kit.CachedInstalledEditors()
 				pref := strings.TrimSpace(a.app.Prefs.PreferredEditor)

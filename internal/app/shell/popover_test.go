@@ -633,14 +633,14 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 		h.settle()
 	}
 	clickModelTrigger()
-	if h.app.ActivePaneScope().PermOpen || !h.app.ActivePaneScope().ModelMenu.Open {
-		t.Fatalf("转点模型触发器应关闭权限菜单并打开模型菜单：perm=%v model=%v", h.app.ActivePaneScope().PermOpen, h.app.ActivePaneScope().ModelMenu.Open)
+	if h.app.ActivePaneScope().PermOpen || !h.app.ActivePaneScope().ModelMenu.IsOpen() {
+		t.Fatalf("转点模型触发器应关闭权限菜单并打开模型菜单：perm=%v model=%v", h.app.ActivePaneScope().PermOpen, h.app.ActivePaneScope().ModelMenu.IsOpen())
 	}
 	if h.tester.Focused("消息") {
 		t.Fatal("从权限菜单转点模型触发按钮后不应聚焦消息输入框")
 	}
 	clickModelTrigger()
-	if h.app.ActivePaneScope().ModelMenu.Open {
+	if h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("再次点击模型触发按钮应关闭菜单")
 	}
 	if h.tester.Focused("消息") {
@@ -649,11 +649,11 @@ func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 
 	// 4. 模型菜单再次点开与关闭，均不应聚焦消息输入框。
 	clickModelTrigger()
-	if !h.app.ActivePaneScope().ModelMenu.Open {
+	if !h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("点击模型按钮应打开模型菜单")
 	}
 	clickModelTrigger()
-	if h.app.ActivePaneScope().ModelMenu.Open {
+	if h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("再次点击模型按钮应关闭模型菜单")
 	}
 	if h.tester.Focused("消息") {

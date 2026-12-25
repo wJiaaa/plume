@@ -157,7 +157,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 			ui.DynamicOn(func() rootKey {
 				_ = a.Signals.Watch(kit.DomainPanel)
 				_ = a.Signals.Watch(kit.DomainLayout)
-				_ = a.Signals.Watch(kit.DomainTheme)
+				_ = a.Appearance.SkinRev()
 				dark := h.darkSig.Get()
 				if a.Prefs.Theme == string(mygo.ThemeDark) {
 					dark = true
@@ -200,7 +200,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 			h.tester.SetDark(true)
 			h.darkSig.Set(true)
 		}
-		a.Signals.Notify(kit.DomainTheme)
+		a.Appearance.BumpSkin()
 	}
 	t.Cleanup(func() { assertNoReactiveIssues(t, h.tester) })
 	return h
@@ -214,7 +214,7 @@ func (h *panelHarness) setDark(dark bool) {
 	} else {
 		h.app.Prefs.Theme = string(mygo.ThemeLight)
 	}
-	h.app.Signals.Notify(kit.DomainTheme)
+	h.app.Appearance.BumpSkin()
 }
 
 func (h *panelHarness) runInWindow(fn func()) {

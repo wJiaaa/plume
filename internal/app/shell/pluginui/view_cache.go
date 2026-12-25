@@ -439,11 +439,7 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 				appState.SessionList.ProjectSortMenuOpen ||
 				appState.SessionList.Shortcuts.HasOverlay()
 		},
-		WatchOverlayVersion: func() uint64 {
-			return appState.Signals.Watch(kit.DomainOverlays) +
-				appState.Signals.Watch(kit.DomainPlugins) +
-				appState.Signals.Watch(kit.DomainSettings)
-		},
+		WatchOverlayVersion: appState.WatchOverlayVersion,
 		CloseTransientPopovers: func() {
 			if win := appState.MainWindow(); win != nil {
 				win.CloseTransientPopovers()

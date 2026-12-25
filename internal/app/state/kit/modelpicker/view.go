@@ -56,17 +56,6 @@ func buildPopoverOpen(st *State, spec Spec) {
 	}, nil)
 	pointerGate := overlay.NewPointerHoverGate()
 
-	// 外部直接修改 QuerySignal 时自动同步字段并重置列表游标与滚动位置。
-	ui.Watch(st.querySig.Get, func(next, _ string) {
-		if st.Query != next || st.PrevQuery != next {
-			st.Query = next
-			st.PrevQuery = next
-			pointerGate.LockKeyboard()
-			st.SetActive(0, false)
-			st.EnsureScroll().ScrollTo(0, 0)
-		}
-	})
-
 	if spec.Options == nil {
 		buildPopoverCard(st, spec, popoverMode{}, selectedMemo, catalogMemo, pointerGate, readFollowHint)
 		return
@@ -204,7 +193,7 @@ func buildPopoverCard(
 		if n == 0 {
 			return
 		}
-		cur := clampActive(st.Active, n)
+		cur := clampActive(st.Active(), n)
 		next := (cur + delta + n) % n
 		pointerGate.LockKeyboard()
 		st.SetActive(next, true)
@@ -212,7 +201,7 @@ func buildPopoverCard(
 	}
 	commitActive := func() {
 		snap := layoutMemo.Peek()
-		cur := clampActive(st.Active, len(snap.layout.reachable))
+		cur := clampActive(st.Active(), len(snap.layout.reachable))
 		if cur >= 0 && cur < len(snap.layout.reachable) {
 			chooseReachable(snap.layout.reachable[cur])
 		}
@@ -261,7 +250,7 @@ func buildPopoverCard(
 		closeMenu:     closeMenu,
 		pointerGate:   pointerGate,
 		onRowHover: func(flatIdx int) {
-			if st.Active != flatIdx || st.Keyed {
+			if st.Active() != flatIdx || st.Keyed() {
 				st.SetActive(flatIdx, false)
 			}
 		},

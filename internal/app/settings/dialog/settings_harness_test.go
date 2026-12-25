@@ -142,7 +142,7 @@ func (a *settingsTestApp) setThemeSource(src mygo.ThemeSource) {
 	if a.Host.ApplyThemeSource != nil {
 		a.Host.ApplyThemeSource(src)
 	}
-	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 func newSettingsHarness(t *testing.T) *settingsHarness {
@@ -155,8 +155,13 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 	h.tester = ui.NewTesterWith(func() {
 		h.app.winCtx = ui.Current()
 		h.app.BindWindowMotion(h.app.winCtx)
+		ss := h.app.SettingsSignals()
 		palRes := theme.NewResolver(func() theme.Target {
-			_ = h.app.Signals.Watch(kit.DomainTheme)
+			_ = h.app.Appearance.SkinRev()
+			_ = h.app.Appearance.ContrastPreviewRev()
+			_ = ss.Theme.Get()
+			_ = ss.ModeColors.Get()
+			_ = ss.ModePrefs.Get()
 			_ = h.app.Signals.Watch(kit.DomainSettings)
 			return theme.Target{
 				Dark:     h.app.appearanceHost.ResolvedDarkTarget(),

@@ -111,8 +111,7 @@ func TestModelMenuViewportGeometryAndFoldedScrollContract(t *testing.T) {
 	}, 320, 200)
 	tt.Frame()
 
-	ps.ModelMenu.Keyed = true
-	ps.ModelMenu.Active = len(layout.reachable) - 1
+	ps.ModelMenu.SetActive(len(layout.reachable)-1, true)
 	v.scrollModelMenuActiveIntoView(ps, layout, viewH.Peek())
 	tt.Frame()
 	wantBottom := layout.totalH - 100
@@ -130,7 +129,7 @@ func TestModelMenuViewportGeometryAndFoldedScrollContract(t *testing.T) {
 	// 测试高于视口的行（viewH=16 < rowHeight=28）：行跨越上下沿时上沿优先。
 	viewH.Set(16)
 	targetItem := layout.items[layout.activeToItem[5]]
-	ps.ModelMenu.Active = 5
+	ps.ModelMenu.SetActive(5, true)
 	scroll.ScrollTo(0, targetItem.top+6)
 	tt.Frame()
 	v.scrollModelMenuActiveIntoView(ps, layout, 16)
@@ -177,7 +176,7 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 	}
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if !ps.ModelMenu.Open {
+	if !ps.ModelMenu.IsOpen() {
 		t.Fatal("点击触发器后模型菜单应已打开")
 	}
 
@@ -192,8 +191,8 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
 	}
-	if ps.ModelMenu.Active != 21 {
-		t.Fatalf("连续下移 21 次后 Active 应为 21，got=%d", ps.ModelMenu.Active)
+	if ps.ModelMenu.Active() != 21 {
+		t.Fatalf("连续下移 21 次后 Active 应为 21，got=%d", ps.ModelMenu.Active())
 	}
 	if y := ps.ModelMenu.Scroll.Y(); y <= 0 {
 		t.Fatalf("下移至离屏行后滚动偏移应 > 0，got=%.1f", y)
@@ -203,8 +202,8 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if ps.ModelMenu.Open || a.ModelIdx != 20 {
-		t.Fatalf("按 Enter 后应关闭菜单并切换至 model-20 (idx=20)，got open=%v idx=%d", ps.ModelMenu.Open, a.ModelIdx)
+	if ps.ModelMenu.IsOpen() || a.ModelIdx != 20 {
+		t.Fatalf("按 Enter 后应关闭菜单并切换至 model-20 (idx=20)，got open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx)
 	}
 
 	// 重开后测试搜索收缩与高亮重置 + 收藏保留。
@@ -219,7 +218,7 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 		t.Fatalf("点击 OpenAI 分组头折叠失败：%v", err)
 	}
 	tt.Frame()
-	if !ps.ModelMenu.Collapsed["OpenAI"] {
+	if !ps.ModelMenu.IsCollapsed("OpenAI") {
 		t.Fatal("点击后 OpenAI 应处于折叠状态")
 	}
 	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "model-05"); ok {
@@ -227,17 +226,16 @@ func TestModelMenuEntryKeyboardScrollSearchCollapseAndFavorites(t *testing.T) {
 	}
 
 	// 搜索具体模型：即便组处于折叠态，搜索期间也应展开命中项，且 Enter 选中正确模型。
-	ps.ModelMenu.Query = "model-05"
-	ps.ModelMenu.Active = 99
-	a.Signals.Notify(kit.DomainOverlays)
+	ps.ModelMenu.SetQuery("model-05")
+	ps.ModelMenu.SetActive(99, false)
 	tt.Frame()
 	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "model-05"); !ok {
 		t.Fatalf("搜索 model-05 时应命中并展示 model-05，texts=%q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if ps.ModelMenu.Open || a.ModelIdx != 5 {
-		t.Fatalf("搜索收缩后按 Enter 应选中唯一命中 model-05 (idx=5)，got open=%v idx=%d", ps.ModelMenu.Open, a.ModelIdx)
+	if ps.ModelMenu.IsOpen() || a.ModelIdx != 5 {
+		t.Fatalf("搜索收缩后按 Enter 应选中唯一命中 model-05 (idx=5)，got open=%v idx=%d", ps.ModelMenu.IsOpen(), a.ModelIdx)
 	}
 
 	// 验证收藏列表保持不变且仍可切换收藏。

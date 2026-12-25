@@ -43,25 +43,44 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 
 func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 	st := NewState()
+	chatModelSig := ui.NewSignal("anthropic/claude-haiku-4-5")
+	imageModelSig := ui.NewSignal("")
+	titleModelSig := ui.NewSignal("")
+	memoryModelSig := ui.NewSignal("")
+	sideModelSig := ui.NewSignal("")
 	var pickedChat, pickedTitle, pickedImage, pickedSide string
 	host := Host{
 		ChatModels:         sampleChatOptions,
 		ImageModels:        sampleImageOptions,
-		DefaultChatModel:   "anthropic/claude-haiku-4-5",
+		DefaultChatModel:   chatModelSig.Get,
+		DefaultImageModel:  imageModelSig.Get,
+		TitleModel:         titleModelSig.Get,
+		MemoryModel:        memoryModelSig.Get,
+		SideChatModel:      sideModelSig.Get,
 		EffectiveImageHint: func() string { return "GPT Image 1" },
 		AutoTitleEnabled:   func() bool { return false },
 		MemoryAvailable:    func() bool { return true },
 		MemoryAutoEnabled:  func() bool { return false },
 		SideChatEnabled:    func() bool { return false },
 		Reduced:            func() bool { return true },
-		OnSelectChatModel:  func(id string) { pickedChat = id },
-		OnSelectImageModel: func(id string) { pickedImage = id },
-		OnSelectTitleModel: func(id string) { pickedTitle = id },
+		OnSelectChatModel: func(id string) {
+			pickedChat = id
+			chatModelSig.Set(id)
+		},
+		OnSelectImageModel: func(id string) {
+			pickedImage = id
+			imageModelSig.Set(id)
+		},
+		OnSelectTitleModel: func(id string) {
+			pickedTitle = id
+			titleModelSig.Set(id)
+		},
 		OnSelectMemoryModel: func(string) error {
 			return errors.New("memory disk full")
 		},
 		OnSelectSideChatModel: func(id string) error {
 			pickedSide = id
+			sideModelSig.Set(id)
 			return nil
 		},
 	}
@@ -135,8 +154,8 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 	st.ToggleSlot(SlotTitle)
 	st.ToggleSlot(SlotMemory)
 	tester.Frame()
-	if st.Title.Open || !st.Memory.Open || st.ActiveSlot() != SlotMemory {
-		t.Fatalf("切换槽位时旧弹层应关闭：titleOpen=%v memOpen=%v active=%q", st.Title.Open, st.Memory.Open, st.ActiveSlot())
+	if st.Title.IsOpen() || !st.Memory.IsOpen() || st.ActiveSlot() != SlotMemory {
+		t.Fatalf("切换槽位时旧弹层应关闭：titleOpen=%v memOpen=%v active=%q", st.Title.IsOpen(), st.Memory.IsOpen(), st.ActiveSlot())
 	}
 
 	// 记忆模型保存失败时必须在页面展示内联错误横幅，且不篡改已保存记忆模型。
@@ -147,8 +166,8 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 	if !tester.HasText("memory disk full") {
 		t.Fatalf("保存失败后应展示内联错误横幅，texts=%v", tester.Texts())
 	}
-	if st.MemoryModel != "" {
-		t.Fatalf("保存失败后不应覆写 MemoryModel，got=%q", st.MemoryModel)
+	if memoryModelSig.Peek() != "" || st.MemoryModel != "" {
+		t.Fatalf("保存失败后不应覆写 MemoryModel，sig=%q cached=%q", memoryModelSig.Peek(), st.MemoryModel)
 	}
 
 	// 成功选择自动标题模型应写回配置、更新触发器回显并清除旧错误横幅。
@@ -161,8 +180,8 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 		t.Fatalf("选择自动标题模型失败：%v", err)
 	}
 	tester.Frame()
-	if pickedTitle != "openai/gpt-5-mini" || st.ActionError != "" {
-		t.Fatalf("选择自动标题模型后应写回并清空错误：picked=%q err=%q", pickedTitle, st.ActionError)
+	if pickedTitle != "openai/gpt-5-mini" || st.ActionError() != "" {
+		t.Fatalf("选择自动标题模型后应写回并清空错误：picked=%q err=%q", pickedTitle, st.ActionError())
 	}
 	if tester.HasText("memory disk full") {
 		t.Fatalf("清空错误后横幅应消失，texts=%v", tester.Texts())
@@ -188,8 +207,8 @@ func TestDefaultModelsPageMutuallyExclusivePickersAndErrorBanner(t *testing.T) {
 	}
 	st.ResetOverlays()
 	tester.Frame()
-	if st.HasChildOverlay() || st.ActionError != "" || tester.HasText("temporary error") {
-		t.Fatalf("ResetOverlays 后应关闭弹层并清空错误：open=%v err=%q", st.HasChildOverlay(), st.ActionError)
+	if st.HasChildOverlay() || st.ActionError() != "" || tester.HasText("temporary error") {
+		t.Fatalf("ResetOverlays 后应关闭弹层并清空错误：open=%v err=%q", st.HasChildOverlay(), st.ActionError())
 	}
 
 	assertCleanReactive(t, tester)
@@ -239,15 +258,18 @@ func TestDefaultModelsEmptyStatesAndEnglishLocale(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
-func TestDefaultModelsUnmountRemountAndSyncHost(t *testing.T) {
+func TestDefaultModelsUnmountRemountAndReactiveHost(t *testing.T) {
 	st := NewState()
 	mounted := ui.NewSignal(true)
+	chatModelSig := ui.NewSignal("anthropic/claude-haiku-4-5")
+	imageModelSig := ui.NewSignal("")
 	curHost := Host{
-		ChatModels:       sampleChatOptions,
-		ImageModels:      sampleImageOptions,
-		DefaultChatModel: "anthropic/claude-haiku-4-5",
-		MemoryAvailable:  func() bool { return true },
-		Reduced:          func() bool { return true },
+		ChatModels:        sampleChatOptions,
+		ImageModels:       sampleImageOptions,
+		DefaultChatModel:  chatModelSig.Get,
+		DefaultImageModel: imageModelSig.Get,
+		MemoryAvailable:   func() bool { return true },
+		Reduced:           func() bool { return true },
 	}
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
@@ -268,22 +290,20 @@ func TestDefaultModelsUnmountRemountAndSyncHost(t *testing.T) {
 		t.Fatalf("首次挂载应展示默认对话模型 Claude Haiku 4.5，texts=%v", tester.Texts())
 	}
 
-	// 挂载期间通过 SyncHost 更新宿主默认模型，并经 Notify 同步直接写入的错误字段。
-	curHost.DefaultChatModel = "openai/gpt-5-mini"
-	st.SyncHost(curHost)
-	st.ActionError = "sync warning"
-	st.Notify()
+	// 挂载期间直接更新宿主信号与错误提示信号，视图应零重建实时刷新。
+	chatModelSig.Set("openai/gpt-5-mini")
+	st.SetActionError("sync warning")
 	tester.Frame()
 	if !tester.HasText("GPT-5 Mini") || !tester.HasText("sync warning") {
-		t.Fatalf("SyncHost/Notify 后应实时更新视图，texts=%v", tester.Texts())
+		t.Fatalf("更新宿主信号与错误提示后应实时更新视图，texts=%v", tester.Texts())
 	}
 
-	// 模拟切换离开再重新进入设置页：卸载时应回收信号，重挂载后拾取最新 Host 与清空后的错误。
+	// 模拟切换离开再重新进入设置页：重挂载后拾取最新宿主信号与清空后的错误。
 	st.ResetOverlays()
 	mounted.Set(false)
 	tester.Frame()
-	curHost.DefaultChatModel = "anthropic/claude-haiku-4-5"
-	curHost.DefaultImageModel = "google/imagen-4"
+	chatModelSig.Set("anthropic/claude-haiku-4-5")
+	imageModelSig.Set("google/imagen-4")
 	mounted.Set(true)
 	tester.Frame()
 	if !tester.HasText("Claude Haiku 4.5") || !tester.HasText("Imagen 4") {
@@ -301,7 +321,7 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 	rev := ui.NewSignal(uint64(0))
 	chatOpts := sampleChatOptions()
 	imgOpts := sampleImageOptions()
-	selectedChat := "anthropic/claude-haiku-4-5"
+	selectedChatSig := ui.NewSignal("anthropic/claude-haiku-4-5")
 
 	host := Host{
 		ChatModels: func() []modelpicker.Option {
@@ -312,14 +332,14 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 			_ = rev.Get()
 			return imgOpts
 		},
-		DefaultChatModel:      selectedChat,
+		DefaultChatModel:      selectedChatSig.Get,
 		EffectiveImageHint:    func() string { return "GPT Image 1" },
 		AutoTitleEnabled:      func() bool { return true },
 		MemoryAvailable:       func() bool { return true },
 		MemoryAutoEnabled:     func() bool { return true },
 		SideChatEnabled:       func() bool { return true },
 		Reduced:               func() bool { return true },
-		OnSelectChatModel:     func(id string) { selectedChat = id },
+		OnSelectChatModel:     func(id string) { selectedChatSig.Set(id) },
 		OnSelectImageModel:    func(string) {},
 		OnSelectTitleModel:    func(string) {},
 		OnSelectMemoryModel:   func(string) error { return nil },
@@ -356,7 +376,6 @@ func TestDefaultModelsDynamicOptionsAndLocaleRefresh(t *testing.T) {
 		ID: "deepseek/deepseek-v4", ModelID: "deepseek-v4", Name: "DeepSeek V4", Provider: "DeepSeek", Window: "128K",
 	})
 	rev.Set(rev.Peek() + 1)
-	st.SyncHost(host)
 	tester.Frame()
 	if !tester.HasText("DeepSeek V4") {
 		t.Fatalf("新增模型后默认模型弹层未即时刷新，texts=%q", tester.Texts())
@@ -387,7 +406,7 @@ func TestDefaultChatModelIntegratedEffortFooter(t *testing.T) {
 	host := Host{
 		ChatModels:       sampleChatOptions,
 		ImageModels:      sampleImageOptions,
-		DefaultChatModel: "openai/gpt-5-mini",
+		DefaultChatModel: func() string { return "openai/gpt-5-mini" },
 		Reduced:          func() bool { return true },
 		ChatThinkingOptions: func() []modelpicker.EffortOption {
 			return []modelpicker.EffortOption{

@@ -121,9 +121,9 @@ func (a *view) copyMarkdownText(ctx *ui.Context, text string, msgs locales.Messa
 	a.app.PushToast(ui.Toast{Title: msgs.SettingsModelsCopiedPathToast(), Type: "success"})
 }
 
-// bindMarkdownLinkHandlers 按值捕获当次绑定的 cwd/sessionID/msgs/ctx 挂接 OnLink 与 LinkMenu，
-// 防止延迟触发的右键菜单或链接点击读到被其他消息/分屏覆写的共享字段。
-func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, paneID string, msgs locales.Messages, fallbackCtx *ui.Context) {
+// bindMarkdownLinkHandlers 按值捕获当次绑定的 cwd/sessionID/readMsgs/ctx 挂接 OnLink 与 LinkMenu，
+// 防止延迟触发的右键菜单或链接点击读到被其他消息/分屏覆写的共享字段，并在回调触发时实时读取当前语言包。
+func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, paneID string, readMsgs func() locales.Messages, fallbackCtx *ui.Context) {
 	popoutPaneID := ""
 	if a.app.IsPopoutPaneID(paneID) {
 		popoutPaneID = paneID
@@ -187,6 +187,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 					a.app.Signals.Notify(kit.DomainOverlays)
 					return
 				}
+				msgs := ui.Untrack(readMsgs)
 				a.app.PushToast(ui.Toast{Title: fmt.Sprintf("%s（%d）", msgs.MdContextOpenInFiles(), len(ref.Choices)), Type: "warning"})
 				return
 			}
@@ -207,6 +208,7 @@ func (a *view) bindMarkdownLinkHandlers(opts *markdown.Options, cwd, sessionID, 
 	}
 	opts.LinkMenu = func(m *ui.Menu, dest string) {
 		ctx := activeUICtx(fallbackCtx)
+		msgs := ui.Untrack(readMsgs)
 		if clean := strings.TrimSpace(dest); strings.HasPrefix(clean, "media://") {
 			if a.host.OpenMediaRef != nil {
 				m.Item(msgs.ImgGenMenuView()).OnClick(func() {

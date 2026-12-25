@@ -116,12 +116,12 @@ func buildHubMarketOps(
 				}
 				return
 			}
-			marketops.LoadReadmeAsync(s, entry)
+			marketops.LoadReadmeAsync(s, entry, notify)
 		},
 		OnUpdateAllMarket:    func() { marketops.RunUpdateAllAsync(s, mktDeps) },
 		OnTryMarketPrompt:    func(prompt string) { marketops.StartPromptInNewChat(s, mktDeps, prompt) },
 		OnCreatePluginWithAI: func() { marketops.StartPromptInNewChat(s, mktDeps, "$plume-plugin ") },
-		OnPickLocalPluginDir: func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb) },
+		OnPickLocalPluginDir: func(cb func(string)) { marketops.PickLocalPluginDirAsync(s, cb, notify) },
 		OnConfirmLocalUpload: func(a sidebarext.LocalUploadApproval) error {
 			return marketops.InstallLocalPluginAsync(s, mktDeps, marketops.LocalUploadApproval(a))
 		},
@@ -201,7 +201,7 @@ func UninstalledMarketCmdKEntries(s *state.App, th *Host, m locales.Messages) []
 				s.AgentRuntime.SidebarNav.SwitchTo(stateext.PageExtensions)
 				s.AgentRuntime.ExtensionsHub.SetTab(stateext.TabPlugins)
 				s.AgentRuntime.ExtensionsHub.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
-				marketops.LoadReadmeAsync(s, entry)
+				marketops.LoadReadmeAsync(s, entry, func() { syncExtensionsHub(s) })
 				syncExtensionsHub(s)
 				s.Signals.Notify(kit.DomainSettings, kit.DomainLayout, kit.DomainOverlays, kit.DomainSidebar)
 			},

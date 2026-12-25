@@ -84,6 +84,7 @@ func (a *view) scriptsSettingsHost() scriptssettings.Host {
 		Projects: choices,
 		Reduced:  a.app.ReduceMotion(),
 		OnChanged: func() {
+			a.app.BumpScriptsRev()
 			a.app.Signals.Notify(kit.DomainSettings)
 		},
 	}

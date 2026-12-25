@@ -296,6 +296,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.app.MainWindow().CloseTransientPopovers()
 	h.app.HostRuntime.Upd.Status = state.UpdateReady
 	h.app.HostRuntime.Upd.Version = "1.9.0"
+	h.app.BumpUpd()
 	h.app.Signals.Notify()
 	h.tester.SetDark(true)
 	h.settle()

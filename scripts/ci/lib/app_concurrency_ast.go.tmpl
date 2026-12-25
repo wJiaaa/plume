@@ -168,13 +168,53 @@ const (
 	kindApp
 	kindSessionView
 	kindUISubstatePtr
-	kindUIActionIface // 主线程 UI 动作接口（如 state/workflow.SessionActions），不向匿名嵌入外层结构体传播
+	kindUIActionIface  // 主线程 UI 动作接口（如 state/workflow.SessionActions），不向匿名嵌入外层结构体传播
+	kindReactiveHandle // 仅限 8 个 MyGo 响应式原语（值/指针），沿 structInfo.fieldKinds 逐字段传播，严禁设 embedsUISubstate 或进 Rule 1
 	kindRuntime
 	kindWindow
 	kindUIContext
 	kindPrefStore
 	kindTrustedDispatch
 )
+
+// reactivePrimitiveNames 严格限定为 8 个 MyGo 响应式原语类型名（值或指针）。
+var reactivePrimitiveNames = map[string]bool{
+	"Signal":   true,
+	"Memo":     true,
+	"Store":    true,
+	"Selector": true,
+	"Reader":   true,
+	"Set":      true,
+	"Async":    true,
+	"Animated": true,
+}
+
+// reactiveConstructorNames 是返回上述 8 个 MyGo 响应式原语的单返回值构造函数名。
+var reactiveConstructorNames = map[string]bool{
+	"NewSignal":     true,
+	"NewSignalFunc": true,
+	"NewMemo":       true,
+	"NewMemoFunc":   true,
+	"NewStore":      true,
+	"NewSelector":   true,
+	"NewSet":        true,
+	"NewAsync":      true,
+	"NewAsyncFunc":  true,
+	"NewAnimated":   true,
+}
+
+// writableReactiveSignalNames 是 Rule 5d 禁止为 6 个受保护核心槽位导出的可写响应式容器原语。
+var writableReactiveSignalNames = map[string]bool{
+	"Signal": true,
+	"Store":  true,
+}
+
+// protectedSignalWriteMethods 严格限定为受保护信号槽位上的写操作方法名，绝不纳入只读 Peek / Get。
+var protectedSignalWriteMethods = map[string]bool{
+	"Set":    true,
+	"Update": true,
+	"Notify": true,
+}
 
 type parsedFile struct {
 	rel        string
@@ -224,6 +264,30 @@ const (
 
 var protectedFields = []protectedAppField{protectedCurrentID, protectedSessions, protectedViews, protectedDraft, protectedHistory, protectedHistoryIdx}
 
+type protectedSlotSpec struct {
+	slot             protectedAppField
+	legacyExported   string
+	privateNames     []string
+	forbiddenSigName string
+}
+
+var protectedSlotSpecs = []protectedSlotSpec{
+	{slot: protectedCurrentID, legacyExported: "CurrentID", privateNames: []string{"currentID", "currentIDSig"}, forbiddenSigName: "CurrentIDSig"},
+	{slot: protectedSessions, legacyExported: "Sessions", privateNames: []string{"sessions", "sessionsSig"}, forbiddenSigName: "SessionsSig"},
+	{slot: protectedViews, legacyExported: "Views", privateNames: []string{"views", "viewsSig"}, forbiddenSigName: "ViewsSig"},
+	{slot: protectedDraft, legacyExported: "Draft", privateNames: []string{"draft", "draftSig"}, forbiddenSigName: "DraftSig"},
+	{slot: protectedHistory, legacyExported: "History", privateNames: []string{"history", "historySig"}, forbiddenSigName: "HistorySig"},
+	{slot: protectedHistoryIdx, legacyExported: "HistoryIdx", privateNames: []string{"historyIdx", "historyIdxSig"}, forbiddenSigName: "HistoryIdxSig"},
+}
+
+type protectedFieldDecl struct {
+	slot             protectedAppField
+	name             string
+	pos              token.Pos
+	typeExpr         ast.Expr
+	isWritableSignal bool
+}
+
 func protectedFieldNamed(name string) protectedAppField {
 	for _, field := range protectedFields {
 		if string(field) == name {
@@ -231,6 +295,24 @@ func protectedFieldNamed(name string) protectedAppField {
 		}
 	}
 	return protectedNone
+}
+
+// protectedSlotForAppField 将 state.App 中的旧导出名、新私有/信号名及禁止导出的信号别名映射到对应受保护核心槽位。
+func protectedSlotForAppField(name string) (slot protectedAppField, isForbiddenExportedSigName bool) {
+	for _, spec := range protectedSlotSpecs {
+		if name == spec.legacyExported {
+			return spec.slot, false
+		}
+		for _, pName := range spec.privateNames {
+			if name == pName {
+				return spec.slot, false
+			}
+		}
+		if name == spec.forbiddenSigName {
+			return spec.slot, true
+		}
+	}
+	return protectedNone, false
 }
 
 func (field protectedAppField) isSlice() bool {
@@ -252,16 +334,23 @@ type checker struct {
 	pkgFuncs   map[string]map[string]*funcInfo // key: "funcName" or "RecvType.MethodName"
 
 	// 从 internal/app/state 动态提取的主线程字段、方法与受保护核心字段声明位置
-	appMainFields         map[string]bool
-	appMainMethods        map[string]bool
-	protectedFieldPos     map[protectedAppField]token.Pos
-	protectedPosField     map[token.Pos]protectedAppField
-	stateAppTypePos       token.Pos
-	stateAppPF            *parsedFile
-	stateAppStruct        *ast.StructType
-	replaceSessionListPos token.Pos
-	sessionViewFields     map[string]bool
-	sessionViewMeths      map[string]bool
+	appMainFields             map[string]bool
+	appMainMethods            map[string]bool
+	protectedFieldPos         map[protectedAppField]token.Pos
+	protectedPosField         map[token.Pos]protectedAppField
+	protectedFieldDecls       map[protectedAppField][]protectedFieldDecl
+	protectedSignalPos        map[token.Pos]protectedAppField
+	protectedSignalFieldNames map[string]protectedAppField
+	protectedSignalSlots      map[protectedAppField]bool
+	protectedSignalGetterPos  map[token.Pos]protectedAppField
+	protectedSignalAppGetters map[string]protectedAppField
+	protectedSignalPkgGetters map[string]protectedAppField
+	stateAppTypePos           token.Pos
+	stateAppPF                *parsedFile
+	stateAppStruct            *ast.StructType
+	replaceSessionListPos     token.Pos
+	sessionViewFields         map[string]bool
+	sessionViewMeths          map[string]bool
 
 	// 关键架构锚点命中统计（防止空目录/残缺目录误绿）
 	hasStatePkg     bool
@@ -384,12 +473,19 @@ func newChecker(absRoot string) *checker {
 		pkgTypes:          map[string]map[string]*typeDef{},
 		pkgStructs:        map[string]map[string]*structInfo{},
 		pkgFuncs:          map[string]map[string]*funcInfo{},
-		appMainFields:     appFields,
-		appMainMethods:    appMethods,
-		protectedFieldPos: map[protectedAppField]token.Pos{},
-		protectedPosField: map[token.Pos]protectedAppField{},
-		sessionViewFields: map[string]bool{},
-		sessionViewMeths:  map[string]bool{},
+		appMainFields:             appFields,
+		appMainMethods:            appMethods,
+		protectedFieldPos:         map[protectedAppField]token.Pos{},
+		protectedPosField:         map[token.Pos]protectedAppField{},
+		protectedFieldDecls:       map[protectedAppField][]protectedFieldDecl{},
+		protectedSignalPos:        map[token.Pos]protectedAppField{},
+		protectedSignalFieldNames: map[string]protectedAppField{},
+		protectedSignalSlots:      map[protectedAppField]bool{},
+		protectedSignalGetterPos:  map[token.Pos]protectedAppField{},
+		protectedSignalAppGetters: map[string]protectedAppField{},
+		protectedSignalPkgGetters: map[string]protectedAppField{},
+		sessionViewFields:         map[string]bool{},
+		sessionViewMeths:          map[string]bool{},
 		verifiedHelpers:   map[*ast.FuncDecl]int{},
 		trustedParamIdx:   map[*ast.FuncDecl]map[int]bool{},
 	}
@@ -524,6 +620,9 @@ func (c *checker) run() {
 		}
 		c.collectPackageDecls(pf)
 	}
+	// 在全包类型定义收集完毕后再解析 state.App 受保护核心槽位的类型别名、双态互斥与可写信号导出禁令。
+	c.inspectStateAppProtectedFields()
+	c.collectProtectedSignalGetters()
 	c.computeStructClosures()
 	c.collectTrustedFuncParams()
 
@@ -664,15 +763,279 @@ func (c *checker) inspectStateAppStruct(pf *parsedFile, st *ast.StructType) {
 			continue
 		}
 		for _, name := range f.Names {
-			if field := protectedFieldNamed(name.Name); field != protectedNone {
-				c.protectedFieldPos[field] = name.Pos()
-				c.protectedPosField[name.Pos()] = field
-			}
 			if name.Name != "RT" {
 				c.appMainFields[name.Name] = true
 			}
 		}
 	}
+}
+
+// isWritableReactiveSignalType 判断类型表达式（经跨包别名与泛型剥离后）是否为可写响应式容器 *ui.Signal / ui.Signal / *ui.Store / ui.Store。
+func (c *checker) isWritableReactiveSignalType(pf *parsedFile, expr ast.Expr) bool {
+	if pf == nil || expr == nil {
+		return false
+	}
+	cat, name, _ := c.resolveStateTypeName(pf, expr)
+	return cat == "mygoui" && writableReactiveSignalNames[name]
+}
+
+// inspectStateAppProtectedFields 在全包类型表就绪后核验 state.App 6 个受保护核心槽位的过渡双态、双轨禁令与可写信号导出禁令。
+func (c *checker) inspectStateAppProtectedFields() {
+	if !c.foundStateApp || c.stateAppStruct == nil || c.stateAppStruct.Fields == nil || c.stateAppPF == nil {
+		return
+	}
+	pf := c.stateAppPF
+	for _, f := range c.stateAppStruct.Fields.List {
+		if len(f.Names) == 0 {
+			continue
+		}
+		isWritableSig := c.isWritableReactiveSignalType(pf, f.Type)
+		for _, name := range f.Names {
+			slot, isForbiddenSigName := protectedSlotForAppField(name.Name)
+			if slot == protectedNone {
+				continue
+			}
+			// 仅当后缀为 *Sig 的导出名确实声明为可写信号时才归入该槽位拦截，避免误伤同名非信号普通字段。
+			if isForbiddenSigName && !isWritableSig {
+				continue
+			}
+			decl := protectedFieldDecl{
+				slot:             slot,
+				name:             name.Name,
+				pos:              name.Pos(),
+				typeExpr:         f.Type,
+				isWritableSignal: isWritableSig,
+			}
+			c.protectedFieldDecls[slot] = append(c.protectedFieldDecls[slot], decl)
+			if !c.protectedFieldPos[slot].IsValid() {
+				c.protectedFieldPos[slot] = name.Pos()
+			}
+			c.protectedPosField[name.Pos()] = slot
+			if isWritableSig {
+				c.protectedSignalPos[name.Pos()] = slot
+				c.protectedSignalFieldNames[name.Name] = slot
+				c.protectedSignalSlots[slot] = true
+				if ast.IsExported(name.Name) {
+					c.addErr(name.Pos(), pf.rel, fmt.Sprintf("state.App 受保护核心槽位 %s 禁止导出可写响应式信号字段 %s（请改用非导出私有字段并经 state 授权方法写入）", slot, name.Name))
+				}
+			}
+		}
+	}
+	for _, slot := range protectedFields {
+		decls := c.protectedFieldDecls[slot]
+		if len(decls) > 1 {
+			first := decls[0]
+			for _, dup := range decls[1:] {
+				c.addErr(dup.pos, pf.rel, fmt.Sprintf("state.App 受保护核心槽位 %s 禁止旧导出名与新私有/信号名双轨并存（冲突字段: %s 与 %s）", slot, first.name, dup.name))
+			}
+		}
+	}
+}
+
+// collectProtectedSignalGetters 纯 AST 收集 internal/app/state 中返回 6 个受保护核心槽位关联信号的方法与包级函数，
+// 以便 Rule 5d 在 appImports 不索引 mygo/ui 的前提下精确拦截包外经 getter 调用 .Set / .Update / .Notify。
+func (c *checker) collectProtectedSignalGetters() {
+	if len(c.protectedSignalFieldNames) == 0 {
+		return
+	}
+	stateFiles := c.filesByPkg["internal/app/state"]
+	if len(stateFiles) == 0 {
+		return
+	}
+
+	isSignalOrReaderReturn := func(pf *parsedFile, fd *ast.FuncDecl) bool {
+		if fd == nil || fd.Type == nil || fd.Type.Results == nil || len(fd.Type.Results.List) == 0 {
+			return false
+		}
+		for _, res := range fd.Type.Results.List {
+			cat, name, _ := c.resolveStateTypeName(pf, res.Type)
+			if cat == "mygoui" && (writableReactiveSignalNames[name] || name == "Reader") {
+				return true
+			}
+		}
+		return false
+	}
+
+	for iter := 0; iter < 4; iter++ {
+		changed := false
+		for _, pf := range stateFiles {
+			for _, decl := range pf.file.Decls {
+				fd, ok := decl.(*ast.FuncDecl)
+				if !ok || fd.Body == nil || !isSignalOrReaderReturn(pf, fd) {
+					continue
+				}
+				appNames := map[string]bool{}
+				recvType := receiverTypeName(fd.Recv)
+				if recvType == "App" && fd.Recv != nil {
+					for _, f := range fd.Recv.List {
+						for _, id := range f.Names {
+							appNames[id.Name] = true
+						}
+					}
+				}
+				if fd.Type != nil && fd.Type.Params != nil {
+					for _, f := range fd.Type.Params.List {
+						cat, name, _ := c.resolveStateTypeName(pf, f.Type)
+						if cat == "state" && name == "App" {
+							for _, id := range f.Names {
+								appNames[id.Name] = true
+							}
+						}
+					}
+				}
+				if len(appNames) == 0 {
+					continue
+				}
+				slot := c.findReturnedProtectedSignalSlot(fd, appNames)
+				if slot == protectedNone {
+					continue
+				}
+				if c.protectedSignalGetterPos[fd.Name.Pos()] != slot {
+					c.protectedSignalGetterPos[fd.Name.Pos()] = slot
+					changed = true
+				}
+				if recvType == "App" {
+					if c.protectedSignalAppGetters[fd.Name.Name] != slot {
+						c.protectedSignalAppGetters[fd.Name.Name] = slot
+						changed = true
+					}
+				} else if recvType == "" {
+					if c.protectedSignalPkgGetters[fd.Name.Name] != slot {
+						c.protectedSignalPkgGetters[fd.Name.Name] = slot
+						changed = true
+					}
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+}
+
+func (c *checker) findReturnedProtectedSignalSlot(fd *ast.FuncDecl, appNames map[string]bool) protectedAppField {
+	if fd == nil || fd.Body == nil || len(appNames) == 0 {
+		return protectedNone
+	}
+	var namedResults []string
+	if fd.Type != nil && fd.Type.Results != nil {
+		for _, f := range fd.Type.Results.List {
+			for _, id := range f.Names {
+				if id != nil && id.Name != "" && id.Name != "_" {
+					namedResults = append(namedResults, id.Name)
+				}
+			}
+		}
+	}
+
+	localSlots := map[string]protectedAppField{}
+	var evalExpr func(expr ast.Expr) protectedAppField
+	evalExpr = func(expr ast.Expr) protectedAppField {
+		if expr == nil {
+			return protectedNone
+		}
+		expr = stripParens(expr)
+		switch x := expr.(type) {
+		case *ast.Ident:
+			return localSlots[x.Name]
+		case *ast.SelectorExpr:
+			base := stripParens(x.X)
+			if star, ok := base.(*ast.StarExpr); ok {
+				base = stripParens(star.X)
+			}
+			if id, ok := base.(*ast.Ident); ok && appNames[id.Name] {
+				return c.protectedSignalFieldNames[x.Sel.Name]
+			}
+		case *ast.CallExpr:
+			switch fun := stripParens(x.Fun).(type) {
+			case *ast.SelectorExpr:
+				base := stripParens(fun.X)
+				if star, ok := base.(*ast.StarExpr); ok {
+					base = stripParens(star.X)
+				}
+				if id, ok := base.(*ast.Ident); ok && appNames[id.Name] {
+					return c.protectedSignalAppGetters[fun.Sel.Name]
+				}
+			case *ast.Ident:
+				return c.protectedSignalPkgGetters[fun.Name]
+			}
+		}
+		return protectedNone
+	}
+
+	found := protectedNone
+	var walk func(stmts []ast.Stmt)
+	walk = func(stmts []ast.Stmt) {
+		for _, stmt := range stmts {
+			if found != protectedNone {
+				return
+			}
+			switch s := stmt.(type) {
+			case *ast.AssignStmt:
+				for i, lhs := range s.Lhs {
+					if i >= len(s.Rhs) {
+						break
+					}
+					if id, ok := stripParens(lhs).(*ast.Ident); ok && id.Name != "_" {
+						if sl := evalExpr(s.Rhs[i]); sl != protectedNone {
+							localSlots[id.Name] = sl
+						} else {
+							delete(localSlots, id.Name)
+						}
+					}
+				}
+			case *ast.DeclStmt:
+				if gd, ok := s.Decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+					for _, spec := range gd.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						for i, id := range vs.Names {
+							if i < len(vs.Values) {
+								if sl := evalExpr(vs.Values[i]); sl != protectedNone {
+									localSlots[id.Name] = sl
+								}
+							}
+						}
+					}
+				}
+			case *ast.ReturnStmt:
+				if len(s.Results) == 0 {
+					for _, name := range namedResults {
+						if sl := localSlots[name]; sl != protectedNone {
+							found = sl
+							return
+						}
+					}
+				}
+				for _, res := range s.Results {
+					if sl := evalExpr(res); sl != protectedNone {
+						found = sl
+						return
+					}
+				}
+			case *ast.BlockStmt:
+				walk(s.List)
+			case *ast.IfStmt:
+				if s.Init != nil {
+					walk([]ast.Stmt{s.Init})
+				}
+				walk(s.Body.List)
+				if s.Else != nil {
+					walk(stmtAsSlice(s.Else))
+				}
+			case *ast.SwitchStmt:
+				for _, st := range s.Body.List {
+					if cc, ok := st.(*ast.CaseClause); ok {
+						walk(cc.Body)
+					}
+				}
+			}
+		}
+	}
+	walk(fd.Body.List)
+	return found
 }
 
 func isPointerRecvOf(recv *ast.FieldList, typeName string) bool {
@@ -695,9 +1058,7 @@ func receiverTypeName(recv *ast.FieldList) string {
 	if star, ok := expr.(*ast.StarExpr); ok {
 		expr = stripParens(star.X)
 	}
-	if idx, ok := expr.(*ast.IndexExpr); ok {
-		expr = stripParens(idx.X)
-	}
+	expr = stripGenericIndex(expr)
 	if id, ok := expr.(*ast.Ident); ok {
 		return id.Name
 	}
@@ -711,6 +1072,20 @@ func stripParens(e ast.Expr) ast.Expr {
 			return e
 		}
 		e = p.X
+	}
+}
+
+func stripGenericIndex(e ast.Expr) ast.Expr {
+	for {
+		e = stripParens(e)
+		switch x := e.(type) {
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.IndexListExpr:
+			e = x.X
+		default:
+			return e
+		}
 	}
 }
 
@@ -743,45 +1118,70 @@ func (pf *parsedFile) hasDotImport(target string) bool {
 	return false
 }
 
-// resolveTypeAlias 在同一包内穿透 type T = U 或 type T U（保留顶层指针层级信息）。
+// resolveTypeAlias 在同包及跨 internal/app/* 包之间穿透 type T = U 或非结构体/非接口的 type T U（保留顶层指针层级信息）。
 func (c *checker) resolveTypeAlias(pf *parsedFile, expr ast.Expr, visited map[string]bool) (*parsedFile, ast.Expr) {
 	expr = stripParens(expr)
-	id, ok := expr.(*ast.Ident)
-	if !ok {
-		return pf, expr
-	}
 	if visited == nil {
 		visited = map[string]bool{}
 	}
-	if visited[id.Name] {
+	var targetDir, name string
+	switch x := expr.(type) {
+	case *ast.Ident:
+		targetDir = pf.pkgDir
+		name = x.Name
+	case *ast.SelectorExpr:
+		pkgIdent, ok := stripParens(x.X).(*ast.Ident)
+		if !ok {
+			return pf, expr
+		}
+		impPath := pf.resolvePkgPath(pkgIdent.Name)
+		dir, ok := internalAppPkgDir(impPath)
+		if !ok {
+			return pf, expr
+		}
+		targetDir = dir
+		name = x.Sel.Name
+	default:
 		return pf, expr
 	}
-	td := c.pkgTypes[pf.pkgDir][id.Name]
+	key := targetDir + "#" + name
+	if visited[key] {
+		return pf, expr
+	}
+	td := c.pkgTypes[targetDir][name]
 	if td == nil {
 		return pf, expr
 	}
-	// 仅穿透非结构体别名/定义类型（结构体由调用方按名查 structInfo）
-	if _, isStruct := td.spec.Type.(*ast.StructType); isStruct {
-		return td.pf, expr
+	// 仅穿透非结构体/非接口的别名与定义类型（结构体由调用方按名查 structInfo，命名接口保留符号名供 resolveStateTypeName 识别）。
+	switch stripParens(td.spec.Type).(type) {
+	case *ast.StructType, *ast.InterfaceType:
+		return pf, expr
 	}
-	visited[id.Name] = true
+	visited[key] = true
 	return c.resolveTypeAlias(td.pf, td.spec.Type, visited)
 }
 
-// isStatePkgExpr 判断选择器或裸标识符是否指向 internal/app/state 中的指定类型名（或任意类型）。
+// resolveStateTypeName 穿透别名、指针与 Go 泛型实例化参数（*ast.IndexExpr / *ast.IndexListExpr），
+// 判断选择器或裸标识符指向的包类别与类型名。
 func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCategory string, typeName string, isPtr bool) {
-	pf, expr = c.resolveTypeAlias(pf, expr, nil)
+	visited := map[string]bool{}
 	for {
-		star, ok := expr.(*ast.StarExpr)
-		if !ok {
-			break
+		nextPF, nextExpr := c.resolveTypeAlias(pf, expr, visited)
+		pf, expr = nextPF, stripParens(nextExpr)
+		if star, ok := expr.(*ast.StarExpr); ok {
+			isPtr = true
+			expr = star.X
+			continue
 		}
-		isPtr = true
-		pf, expr = c.resolveTypeAlias(pf, star.X, nil)
+		if stripped := stripGenericIndex(expr); stripped != expr {
+			expr = stripped
+			continue
+		}
+		break
 	}
 	switch x := expr.(type) {
 	case *ast.SelectorExpr:
-		pkgIdent, ok := x.X.(*ast.Ident)
+		pkgIdent, ok := stripParens(x.X).(*ast.Ident)
 		if !ok {
 			return "", "", isPtr
 		}
@@ -801,7 +1201,7 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 			return "desktopstage", x.Sel.Name, isPtr
 		case impPath == "github.com/egoist/mygo":
 			return "mygo", x.Sel.Name, isPtr
-		case impPath == "github.com/egoist/mygo/ui":
+		case impPath == "github.com/egoist/mygo/ui" || impPath == "github.com/egoist/mygo/reactive":
 			return "mygoui", x.Sel.Name, isPtr
 		case impPath == "sync":
 			return "sync", x.Sel.Name, isPtr
@@ -820,7 +1220,7 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 			return "panelframe", x.Name, isPtr
 		case pf.pkgDir == "internal/app/desktop/stage" || pf.hasDotImport("internal/app/desktop/stage"):
 			return "desktopstage", x.Name, isPtr
-		case pf.hasDotImport("github.com/egoist/mygo/ui"):
+		case pf.hasDotImport("github.com/egoist/mygo/ui") || pf.hasDotImport("github.com/egoist/mygo/reactive"):
 			return "mygoui", x.Name, isPtr
 		case pf.hasDotImport("sync"):
 			return "sync", x.Name, isPtr
@@ -931,10 +1331,10 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 	case "state":
 		switch name {
 		case "App":
-			return kindApp, ""
+			return kindApp, qualifyStructRef(pf.pkgDir, "internal/app/state", "App")
 		case "SessionView":
 			if isPtr {
-				return kindSessionView, ""
+				return kindSessionView, qualifyStructRef(pf.pkgDir, "internal/app/state", "SessionView")
 			}
 		case "Runtime":
 			return kindRuntime, ""
@@ -942,7 +1342,7 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 			return kindWindow, ""
 		default:
 			if isPtr && knownUISubstatePtrTypes[name] {
-				return kindUISubstatePtr, ""
+				return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state", name)
 			}
 		}
 	case "stateworkflow":
@@ -951,22 +1351,15 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 		}
 	case "pane":
 		if isPtr && name == "ChatPane" {
-			return kindUISubstatePtr, ""
+			return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state/kit/pane", "ChatPane")
 		}
 	case "panelframe":
 		if isPtr && knownUISubstatePtrTypes["panel/frame."+name] {
-			// 同包内保留结构体名，使 c.rt 等已知并发通道字段仍可经 structInfo 精确识别。
-			if pf.pkgDir == "internal/app/panel/frame" {
-				return kindUISubstatePtr, name
-			}
-			return kindUISubstatePtr, ""
+			return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/panel/frame", name)
 		}
 	case "desktopstage":
 		if isPtr && knownUISubstatePtrTypes["desktop/stage."+name] {
-			if pf.pkgDir == "internal/app/desktop/stage" {
-				return kindUISubstatePtr, name
-			}
-			return kindUISubstatePtr, ""
+			return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/desktop/stage", name)
 		}
 	case "mygo":
 		if isPtr && name == "Window" {
@@ -976,29 +1369,44 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 		if isPtr && name == "Context" {
 			return kindUIContext, ""
 		}
+		if reactivePrimitiveNames[name] {
+			return kindReactiveHandle, ""
+		}
 	}
 
-	pf2, inner := c.resolveTypeAlias(pf, expr, nil)
-	if star, ok := inner.(*ast.StarExpr); ok {
-		pf2, inner = c.resolveTypeAlias(pf2, star.X, nil)
+	pf2, inner := pf, expr
+	visited := map[string]bool{}
+	for {
+		pf2, inner = c.resolveTypeAlias(pf2, inner, visited)
+		inner = stripParens(inner)
+		if star, ok := inner.(*ast.StarExpr); ok {
+			inner = star.X
+			continue
+		}
+		if stripped := stripGenericIndex(inner); stripped != inner {
+			inner = stripped
+			continue
+		}
+		break
 	}
 	switch x := inner.(type) {
 	case *ast.Ident:
 		if si := c.pkgStructs[pf2.pkgDir][x.Name]; si != nil {
+			ref := qualifyStructRef(pf.pkgDir, pf2.pkgDir, x.Name)
 			if si.embedsApp {
-				return kindApp, x.Name
+				return kindApp, ref
 			}
 			if si.embedsUISubstate {
-				return kindUISubstatePtr, x.Name
+				return kindUISubstatePtr, ref
 			}
-			return kindUnknown, x.Name
+			return kindUnknown, ref
 		}
 	case *ast.SelectorExpr:
-		if pkgIdent, ok := x.X.(*ast.Ident); ok {
+		if pkgIdent, ok := stripParens(x.X).(*ast.Ident); ok {
 			impPath := pf2.resolvePkgPath(pkgIdent.Name)
 			if targetDir, ok := internalAppPkgDir(impPath); ok {
 				if si := c.pkgStructs[targetDir][x.Sel.Name]; si != nil {
-					ref := targetDir + "#" + x.Sel.Name
+					ref := qualifyStructRef(pf.pkgDir, targetDir, x.Sel.Name)
 					if si.embedsApp {
 						return kindApp, ref
 					}
@@ -1089,6 +1497,44 @@ func (c *checker) lookupStructField(callerPkgDir string, root *structInfo, field
 	return kindUnknown, "", false
 }
 
+// lookupStructMethod 按 BFS 跨包解析结构体自身及其匿名嵌入链提升的方法声明（仅用于返回类型签名推导）。
+func (c *checker) lookupStructMethod(curPkgDir, structRef, methodName string) *funcInfo {
+	if structRef == "" || methodName == "" {
+		return nil
+	}
+	if pkgDir, sname, hasPkg := strings.Cut(structRef, "#"); hasPkg {
+		if fi := c.pkgFuncs[pkgDir][sname+"."+methodName]; fi != nil {
+			return fi
+		}
+	} else if fi := c.pkgFuncs[curPkgDir][structRef+"."+methodName]; fi != nil {
+		return fi
+	}
+	root := c.lookupStruct(curPkgDir, structRef)
+	if root == nil {
+		return nil
+	}
+	visited := map[*structInfo]bool{root: true}
+	queue := []*structInfo{root}
+	for len(queue) > 0 {
+		levelSize := len(queue)
+		var nextLevel []*structInfo
+		for i := 0; i < levelSize; i++ {
+			si := queue[i]
+			if fi := c.pkgFuncs[si.pf.pkgDir][si.name+"."+methodName]; fi != nil {
+				return fi
+			}
+			for _, embRef := range si.embeddedStructs {
+				if emb := c.lookupStruct(si.pf.pkgDir, embRef); emb != nil && !visited[emb] {
+					visited[emb] = true
+					nextLevel = append(nextLevel, emb)
+				}
+			}
+		}
+		queue = nextLevel
+	}
+	return nil
+}
+
 // lookupSamePkgStructMethod 在同包内按 BFS 解析结构体自身及匿名嵌入子结构体提升的方法声明。
 func (c *checker) lookupSamePkgStructMethod(pkgDir, structRef, methodName string) *funcInfo {
 	fmap := c.pkgFuncs[pkgDir]
@@ -1159,7 +1605,7 @@ func (c *checker) computeStructClosures() {
 					si.directFields[fn.Name] = true
 					if kind != kindUnknown {
 						si.fieldKinds[fn.Name] = kind
-					} else if isDispatchFnType(field.Type) && (fn.Name == "Update" || fn.Name == "UpdateAndNotify" || fn.Name == "Dispatch") {
+					} else if isDispatchFnType(field.Type) && (fn.Name == "Update" || fn.Name == "UpdateAndNotify" || fn.Name == "Dispatch" || fn.Name == "PostUI") {
 						si.fieldKinds[fn.Name] = kindTrustedDispatch
 					}
 					if structName != "" {
@@ -1512,6 +1958,7 @@ const (
 	taintAppElemPtr
 	taintViewsMap
 	taintViewsPtr
+	taintProtectedSignal // 严格限定于 state.App 6 个受保护核心槽位关联的响应式信号，不扩展至其余导出信号
 )
 
 type taintInfo struct {
@@ -1543,6 +1990,7 @@ const (
 	opElemWrite
 	opPtrMethod
 	opStdlibOrBuiltin
+	opSignalWrite
 )
 
 type authContext struct {
@@ -1673,7 +2121,7 @@ func (c *checker) loadCoreSessionSources() []*ast.File {
 	return out
 }
 
-func fileMentionsProtectedSymbol(f *ast.File) bool {
+func (c *checker) fileMentionsProtectedSymbol(f *ast.File) bool {
 	found := false
 	ast.Inspect(f, func(n ast.Node) bool {
 		if found {
@@ -1681,6 +2129,14 @@ func fileMentionsProtectedSymbol(f *ast.File) bool {
 		}
 		if id, ok := n.(*ast.Ident); ok {
 			if id.Name == "App" || id.Name == "ReplaceSessionList" || protectedFieldNamed(id.Name) != protectedNone {
+				found = true
+				return false
+			}
+			if slot, _ := protectedSlotForAppField(id.Name); slot != protectedNone {
+				found = true
+				return false
+			}
+			if c.protectedSignalAppGetters[id.Name] != protectedNone || c.protectedSignalPkgGetters[id.Name] != protectedNone {
 				found = true
 				return false
 			}
@@ -1709,7 +2165,7 @@ func (c *checker) checkProtectedAppWrites() {
 		isCandidate := false
 		for _, pf := range files {
 			imports.sources[dir] = append(imports.sources[dir], pf.file)
-			if !isCandidate && fileMentionsProtectedSymbol(pf.file) {
+			if !isCandidate && c.fileMentionsProtectedSymbol(pf.file) {
 				isCandidate = true
 			}
 		}
@@ -2461,6 +2917,70 @@ func (p *pkgWriteCtx) isEmptyMapInit(expr ast.Expr) bool {
 	return false
 }
 
+func (p *pkgWriteCtx) isReactiveSignalAlloc(pf *parsedFile, expr ast.Expr) bool {
+	call, ok := stripParens(expr).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fun := stripGenericIndex(call.Fun)
+	switch x := fun.(type) {
+	case *ast.SelectorExpr:
+		pkgID, ok := stripParens(x.X).(*ast.Ident)
+		if !ok {
+			return false
+		}
+		impPath := pf.resolvePkgPath(pkgID.Name)
+		if impPath == "github.com/egoist/mygo/ui" || impPath == "github.com/egoist/mygo/reactive" {
+			return x.Sel.Name == "NewSignal" || x.Sel.Name == "NewSignalFunc" || x.Sel.Name == "NewStore"
+		}
+	case *ast.Ident:
+		if pf.hasDotImport("github.com/egoist/mygo/ui") || pf.hasDotImport("github.com/egoist/mygo/reactive") {
+			return x.Name == "NewSignal" || x.Name == "NewSignalFunc" || x.Name == "NewStore"
+		}
+	}
+	return false
+}
+
+// exprIsStateApp 在 go/types 未索引 mygo/ui 或外部依赖导致类型失效时，仍通过类型与纯 AST 声明精确判断表达式是否为 state.App（或嵌入 state.App 的结构体）。
+func (p *pkgWriteCtx) exprIsStateApp(pf *parsedFile, expr ast.Expr) bool {
+	if expr == nil {
+		return false
+	}
+	expr = stripParens(expr)
+	if tv, ok := p.info.Types[expr]; ok && tv.Type != nil && !isInvalidType(tv.Type) {
+		canBe, cert := p.c.typeCanBeOrEmbedStateApp(tv.Type, map[types.Type]bool{})
+		if cert {
+			return canBe
+		}
+	}
+	switch x := expr.(type) {
+	case *ast.StarExpr:
+		return p.exprIsStateApp(pf, x.X)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return p.exprIsStateApp(pf, x.X)
+		}
+	case *ast.Ident:
+		if obj := p.info.Uses[x]; obj != nil {
+			if hint, ok := p.identDeclType[obj]; ok {
+				k, _ := p.c.classifyTypeExpr(hint.pf, hint.expr)
+				return k == kindApp
+			}
+		}
+	case *ast.SelectorExpr:
+		if obj := p.info.Uses[x.Sel]; obj != nil {
+			if hint, ok := p.identDeclType[obj]; ok {
+				k, _ := p.c.classifyTypeExpr(hint.pf, hint.expr)
+				return k == kindApp
+			}
+		}
+		if x.Sel.Name == "App" && p.exprIsStateApp(pf, x.X) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *pkgWriteCtx) evalTaint(pf *parsedFile, expr ast.Expr, env taintEnv, closures closureMap) taintInfo {
 	if expr == nil {
 		return taintInfo{}
@@ -2482,11 +3002,18 @@ func (p *pkgWriteCtx) evalTaint(pf *parsedFile, expr ast.Expr, env taintEnv, clo
 		}
 	case *ast.SelectorExpr:
 		if f, rootObj, resolved := p.resolveDirectProtectedField(pf, x); resolved && f != protectedNone {
+			if obj := p.info.Uses[x.Sel]; obj != nil && p.c.protectedSignalPos[obj.Pos()] != protectedNone {
+				return taintInfo{kind: taintProtectedSignal, field: f, rootAppObj: rootObj}
+			}
 			switch f {
 			case protectedSessions, protectedHistory:
 				return taintInfo{kind: taintAppSlice, field: f, rootAppObj: rootObj}
 			case protectedViews:
 				return taintInfo{kind: taintViewsMap, field: protectedViews, rootAppObj: rootObj}
+			}
+		} else if !resolved {
+			if slot := p.c.protectedSignalFieldNames[x.Sel.Name]; slot != protectedNone && p.exprIsStateApp(pf, x.X) {
+				return taintInfo{kind: taintProtectedSignal, field: slot, rootAppObj: p.resolveDirectAppObj(x.X)}
 			}
 		}
 		if fObj := p.info.Uses[x.Sel]; fObj != nil {
@@ -2566,25 +3093,53 @@ func (p *pkgWriteCtx) evalTaint(pf *parsedFile, expr ast.Expr, env taintEnv, clo
 			}
 			return taintInfo{}
 		}
-		// 读回调（a.sessions() / a.views() / 局部闭包 / 同包 getter）
-		switch fn := stripParens(x.Fun).(type) {
+		// 读回调（a.sessions() / a.views() / 局部闭包 / 同包 getter / state.App 受保护信号 getter）
+		switch fn := stripGenericIndex(x.Fun).(type) {
 		case *ast.Ident:
 			if obj := p.info.Uses[fn]; obj != nil {
+				if slot := p.c.protectedSignalGetterPos[obj.Pos()]; slot != protectedNone {
+					return taintInfo{kind: taintProtectedSignal, field: slot}
+				}
 				if cb := closures[obj]; cb != nil {
 					return p.funcLitReturnTaint(cb.pf, cb.lit, cb.defEnv, closures)
 				}
 				if retMap := p.returningFuncs[obj]; retMap != nil {
 					return retMap[0]
 				}
+			} else if pf.pkgDir == "internal/app/state" {
+				if slot := p.c.protectedSignalPkgGetters[fn.Name]; slot != protectedNone {
+					return taintInfo{kind: taintProtectedSignal, field: slot}
+				}
 			}
 		case *ast.SelectorExpr:
-			if obj := p.info.Uses[fn.Sel]; obj != nil {
-				if t, ok := p.borrowedGetters[obj]; ok {
+			var fnObj types.Object
+			if selInfo := p.info.Selections[fn]; selInfo != nil {
+				fnObj = selInfo.Obj()
+			} else {
+				fnObj = p.info.Uses[fn.Sel]
+			}
+			if fnObj != nil {
+				if slot := p.c.protectedSignalGetterPos[fnObj.Pos()]; slot != protectedNone {
+					return taintInfo{kind: taintProtectedSignal, field: slot, rootAppObj: p.resolveDirectAppObj(fn.X)}
+				}
+				if t, ok := p.borrowedGetters[fnObj]; ok {
 					return t
 				}
-				if retMap := p.returningFuncs[obj]; retMap != nil {
+				if retMap := p.returningFuncs[fnObj]; retMap != nil {
 					return retMap[0]
 				}
+			}
+			// 因 appImports 不索引 mygo/ui，跨包返回 *ui.Signal 的 getter 可能无法由 go/types 解析，按纯 AST 兜底识别。
+			if pkgID, ok := stripParens(fn.X).(*ast.Ident); ok {
+				impPath := pf.resolvePkgPath(pkgID.Name)
+				if impPath == "plume/internal/app/state" || isImportPathMatch(impPath, "internal/app/state") {
+					if slot := p.c.protectedSignalPkgGetters[fn.Sel.Name]; slot != protectedNone {
+						return taintInfo{kind: taintProtectedSignal, field: slot}
+					}
+				}
+			}
+			if slot := p.c.protectedSignalAppGetters[fn.Sel.Name]; slot != protectedNone && p.exprIsStateApp(pf, fn.X) {
+				return taintInfo{kind: taintProtectedSignal, field: slot, rootAppObj: p.resolveDirectAppObj(fn.X)}
 			}
 		case *ast.FuncLit:
 			return p.funcLitReturnTaint(pf, fn, env, closures)
@@ -2593,7 +3148,7 @@ func (p *pkgWriteCtx) evalTaint(pf *parsedFile, expr ast.Expr, env taintEnv, clo
 	return taintInfo{}
 }
 
-func (p *pkgWriteCtx) isAuthorizedMutation(auth authContext, field protectedAppField, op writeOpKind, targetTaint taintInfo, rhs ast.Expr) bool {
+func (p *pkgWriteCtx) isAuthorizedMutation(pf *parsedFile, auth authContext, field protectedAppField, op writeOpKind, targetTaint taintInfo, rhs ast.Expr) bool {
 	// 嵌套匿名闭包和包级声明绝不继承任何写授权
 	if auth.inClosure || auth.enclDecl == nil {
 		return false
@@ -2614,19 +3169,19 @@ func (p *pkgWriteCtx) isAuthorizedMutation(auth authContext, field protectedAppF
 	}
 	switch field {
 	case protectedCurrentID:
-		return auth.method == "CommitActiveSession" && op == opAssign
+		return auth.method == "CommitActiveSession" && (op == opAssign || op == opSignalWrite)
 	case protectedDraft:
-		return op == opAssign && (auth.method == "CreateDraftView" || auth.method == "DetachDraftView")
+		return (op == opAssign || op == opSignalWrite) && (auth.method == "CreateDraftView" || auth.method == "DetachDraftView")
 	case protectedHistoryIdx:
-		return op == opAssign && (auth.method == "PushHistory" || auth.method == "StepHistory" || auth.method == "RemoveHistorySessions")
+		return (op == opAssign || op == opSignalWrite) && (auth.method == "PushHistory" || auth.method == "StepHistory" || auth.method == "RemoveHistorySessions")
 	case protectedHistory:
 		switch auth.method {
 		case "PushHistory":
-			return op == opAssign || op == opStdlibOrBuiltin
+			return op == opAssign || op == opStdlibOrBuiltin || op == opSignalWrite
 		case "RemoveHistorySessions":
-			return op == opAssign
+			return op == opAssign || op == opSignalWrite
 		case "ReplaceCurrentHistory":
-			return op == opElemWrite
+			return op == opElemWrite || op == opSignalWrite
 		}
 	case protectedSessions:
 		switch auth.method {
@@ -2636,14 +3191,14 @@ func (p *pkgWriteCtx) isAuthorizedMutation(auth authContext, field protectedAppF
 	case protectedViews:
 		switch auth.method {
 		case "AttachSessionView":
-			if op == opKeyAssign {
+			if op == opKeyAssign || op == opSignalWrite {
 				return true
 			}
-			if op == opAssign && p.isEmptyMapInit(rhs) {
+			if op == opAssign && (p.isEmptyMapInit(rhs) || (p.c.protectedSignalSlots[protectedViews] && p.isReactiveSignalAlloc(pf, rhs))) {
 				return true
 			}
 		case "DetachSessionView":
-			return op == opDelete
+			return op == opDelete || op == opSignalWrite
 		}
 	}
 	return false
@@ -3052,7 +3607,7 @@ func (p *pkgWriteCtx) checkWriteTarget(pf *parsedFile, lhs ast.Expr, rhs ast.Exp
 				if f.isSlice() || f == protectedViews {
 					desc = "整表" + opDesc
 				}
-				if !p.isAuthorizedMutation(auth, f, op, taintInfo{field: f, rootAppObj: rootObj}, rhs) {
+				if !p.isAuthorizedMutation(pf, auth, f, op, taintInfo{field: f, rootAppObj: rootObj}, rhs) {
 					p.reportProtectedWrite(x.Sel.Pos(), pf, f, desc)
 				}
 				p.checkExpr(pf, x.X, auth, env, closures, false)
@@ -3066,7 +3621,7 @@ func (p *pkgWriteCtx) checkWriteTarget(pf *parsedFile, lhs ast.Expr, rhs ast.Exp
 		// 2. 写受保护切片元素的成员路径（a.Sessions[i].Pinned = ... / row.Title = ... / a.Sessions[i].Stop.Reason = ...）
 		//    注意：a.Views[id].Loading = ... 写的是 SessionView 内部字段而非 map 本身，合法放行。
 		if targetTaint, ok := p.findSessionsElementRoot(pf, x.X, env, closures); ok {
-			if !p.isAuthorizedMutation(auth, protectedSessions, opElemWrite, targetTaint, rhs) {
+			if !p.isAuthorizedMutation(pf, auth, protectedSessions, opElemWrite, targetTaint, rhs) {
 				p.reportProtectedWrite(x.Sel.Pos(), pf, protectedSessions, fmt.Sprintf("元素字段 .%s %s", x.Sel.Name, opDesc))
 			}
 			p.checkExpr(pf, x.X, auth, env, closures, false)
@@ -3081,11 +3636,11 @@ func (p *pkgWriteCtx) checkWriteTarget(pf *parsedFile, lhs ast.Expr, rhs ast.Exp
 		bt := p.evalTaint(pf, x.X, env, closures)
 		switch bt.kind {
 		case taintAppSlice:
-			if !p.isAuthorizedMutation(auth, bt.field, opElemWrite, bt, rhs) {
+			if !p.isAuthorizedMutation(pf, auth, bt.field, opElemWrite, bt, rhs) {
 				p.reportProtectedWrite(x.Pos(), pf, bt.field, "索引元素"+opDesc)
 			}
 		case taintViewsMap:
-			if !p.isAuthorizedMutation(auth, protectedViews, opKeyAssign, bt, rhs) {
+			if !p.isAuthorizedMutation(pf, auth, protectedViews, opKeyAssign, bt, rhs) {
 				p.reportProtectedWrite(x.Pos(), pf, protectedViews, "按键"+opDesc)
 			}
 		default:
@@ -3100,19 +3655,19 @@ func (p *pkgWriteCtx) checkWriteTarget(pf *parsedFile, lhs ast.Expr, rhs ast.Exp
 		pt := p.evalTaint(pf, x.X, env, closures)
 		switch pt.kind {
 		case taintAppSlotPtr:
-			if !p.isAuthorizedMutation(auth, pt.field, opAssign, pt, rhs) {
+			if !p.isAuthorizedMutation(pf, auth, pt.field, opAssign, pt, rhs) {
 				p.reportProtectedWrite(x.Pos(), pf, pt.field, "解引用"+opDesc)
 			}
 		case taintAppSlicePtr:
-			if !p.isAuthorizedMutation(auth, pt.field, opAssign, pt, rhs) {
+			if !p.isAuthorizedMutation(pf, auth, pt.field, opAssign, pt, rhs) {
 				p.reportProtectedWrite(x.Pos(), pf, pt.field, "解引用整表"+opDesc)
 			}
 		case taintAppElemPtr:
-			if !p.isAuthorizedMutation(auth, pt.field, opElemWrite, pt, rhs) {
+			if !p.isAuthorizedMutation(pf, auth, pt.field, opElemWrite, pt, rhs) {
 				p.reportProtectedWrite(x.Pos(), pf, pt.field, "解引用元素"+opDesc)
 			}
 		case taintViewsPtr:
-			if !p.isAuthorizedMutation(auth, protectedViews, opAssign, pt, rhs) {
+			if !p.isAuthorizedMutation(pf, auth, protectedViews, opAssign, pt, rhs) {
 				p.reportProtectedWrite(x.Pos(), pf, protectedViews, "解引用整表"+opDesc)
 			}
 		default:
@@ -3243,7 +3798,7 @@ func (p *pkgWriteCtx) checkAddressOf(pf *parsedFile, un *ast.UnaryExpr, auth aut
 	case *ast.SelectorExpr:
 		if f, rootObj, resolved := p.resolveDirectProtectedField(pf, x); resolved {
 			if f != protectedNone {
-				if !p.isAuthorizedMutation(auth, f, opAddrOf, taintInfo{field: f, rootAppObj: rootObj}, nil) {
+				if !p.isAuthorizedMutation(pf, auth, f, opAddrOf, taintInfo{field: f, rootAppObj: rootObj}, nil) {
 					p.reportProtectedWrite(un.Pos(), pf, f, "取址")
 				}
 				p.checkExpr(pf, x.X, auth, env, closures, false)
@@ -3255,7 +3810,7 @@ func (p *pkgWriteCtx) checkAddressOf(pf *parsedFile, un *ast.UnaryExpr, auth aut
 			return
 		}
 		if elemTaint, ok := p.findSessionsElementRoot(pf, x.X, env, closures); ok {
-			if !p.isAuthorizedMutation(auth, protectedSessions, opAddrOf, elemTaint, nil) {
+			if !p.isAuthorizedMutation(pf, auth, protectedSessions, opAddrOf, elemTaint, nil) {
 				p.reportProtectedWrite(un.Pos(), pf, protectedSessions, fmt.Sprintf("元素字段 .%s 取址", x.Sel.Name))
 			}
 			p.checkExpr(pf, x.X, auth, env, closures, false)
@@ -3267,7 +3822,7 @@ func (p *pkgWriteCtx) checkAddressOf(pf *parsedFile, un *ast.UnaryExpr, auth aut
 	case *ast.IndexExpr:
 		bt := p.evalTaint(pf, x.X, env, closures)
 		if bt.kind == taintAppSlice {
-			if !p.isAuthorizedMutation(auth, bt.field, opAddrOf, bt, nil) {
+			if !p.isAuthorizedMutation(pf, auth, bt.field, opAddrOf, bt, nil) {
 				p.reportProtectedWrite(un.Pos(), pf, bt.field, "元素取址")
 			}
 		} else if uf, ok := p.unresolvedProtectedField(pf, x.X); ok && uf.isSlice() {
@@ -3299,7 +3854,7 @@ func (p *pkgWriteCtx) checkCompositeLit(pf *parsedFile, cl *ast.CompositeLit, au
 		if keyID, ok := kv.Key.(*ast.Ident); ok {
 			if obj := p.info.Uses[keyID]; obj != nil {
 				if f, isProt := p.c.protectedPosField[obj.Pos()]; isProt {
-					if !p.isAuthorizedMutation(auth, f, opLiteralInit, taintInfo{field: f}, kv.Value) {
+					if !p.isAuthorizedMutation(pf, auth, f, opLiteralInit, taintInfo{field: f}, kv.Value) {
 						p.reportProtectedWrite(keyID.Pos(), pf, f, "字面量初始化")
 					}
 				}
@@ -3339,7 +3894,7 @@ func (p *pkgWriteCtx) checkSelectorRef(pf *parsedFile, sel *ast.SelectorExpr, au
 				if fn, ok := selInfo.Obj().(*types.Func); ok {
 					if sig, ok := fn.Type().(*types.Signature); ok && sig.Recv() != nil {
 						if _, isPtr := sig.Recv().Type().(*types.Pointer); isPtr {
-							if !p.isAuthorizedMutation(auth, protectedSessions, opPtrMethod, elemTaint, nil) {
+							if !p.isAuthorizedMutation(pf, auth, protectedSessions, opPtrMethod, elemTaint, nil) {
 								p.reportProtectedWrite(sel.Sel.Pos(), pf, protectedSessions, fmt.Sprintf("对受保护元素调用指针接收者方法 .%s()", sel.Sel.Name))
 							}
 						}
@@ -3349,6 +3904,19 @@ func (p *pkgWriteCtx) checkSelectorRef(pf *parsedFile, sel *ast.SelectorExpr, au
 		} else if asCallFun {
 			// 方法调用但无法解析方法签名时，拒绝静默放行
 			p.reportUnresolvedWrite(sel.Sel.Pos(), pf, protectedSessions, fmt.Sprintf("对受保护元素调用未解析方法 .%s()", sel.Sel.Name))
+		}
+	}
+
+	// 3. 纯 AST 校验 6 个受保护核心槽位关联信号上的 .Set / .Update / .Notify 写所有权（绝不拦截 .Peek / .Get 及非 6 槽位信号）。
+	if protectedSignalWriteMethods[sel.Sel.Name] {
+		if sigTaint := p.evalTaint(pf, sel.X, env, closures); sigTaint.kind == taintProtectedSignal {
+			if !asCallFun || !p.isAuthorizedMutation(pf, auth, sigTaint.field, opSignalWrite, sigTaint, nil) {
+				opDesc := fmt.Sprintf("信号写方法 .%s()", sel.Sel.Name)
+				if !asCallFun {
+					opDesc = fmt.Sprintf("获取信号写方法值 .%s", sel.Sel.Name)
+				}
+				p.reportProtectedWrite(sel.Sel.Pos(), pf, sigTaint.field, opDesc)
+			}
 		}
 	}
 }
@@ -3365,7 +3933,7 @@ func (p *pkgWriteCtx) checkCallExpr(pf *parsedFile, call *ast.CallExpr, auth aut
 			if len(call.Args) >= 1 {
 				t0 := p.evalTaint(pf, call.Args[0], env, closures)
 				if t0.kind == taintAppSlice {
-					if !p.isAuthorizedMutation(auth, t0.field, opStdlibOrBuiltin, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, t0.field, opStdlibOrBuiltin, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, t0.field, " append 追加")
 					}
 				} else if uf, ok := p.unresolvedProtectedField(pf, call.Args[0]); ok && uf.isSlice() {
@@ -3376,7 +3944,7 @@ func (p *pkgWriteCtx) checkCallExpr(pf *parsedFile, call *ast.CallExpr, auth aut
 			if len(call.Args) >= 1 {
 				t0 := p.evalTaint(pf, call.Args[0], env, closures)
 				if t0.kind == taintAppSlice {
-					if !p.isAuthorizedMutation(auth, t0.field, opStdlibOrBuiltin, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, t0.field, opStdlibOrBuiltin, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, t0.field, " copy 覆盖目的")
 					}
 				} else if uf, ok := p.unresolvedProtectedField(pf, call.Args[0]); ok && uf.isSlice() {
@@ -3387,7 +3955,7 @@ func (p *pkgWriteCtx) checkCallExpr(pf *parsedFile, call *ast.CallExpr, auth aut
 			if len(call.Args) >= 1 {
 				t0 := p.evalTaint(pf, call.Args[0], env, closures)
 				if t0.kind == taintViewsMap {
-					if !p.isAuthorizedMutation(auth, protectedViews, opDelete, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, protectedViews, opDelete, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, protectedViews, "delete")
 					}
 				} else if uf, ok := p.unresolvedProtectedField(pf, call.Args[0]); ok && uf == protectedViews {
@@ -3399,11 +3967,11 @@ func (p *pkgWriteCtx) checkCallExpr(pf *parsedFile, call *ast.CallExpr, auth aut
 				t0 := p.evalTaint(pf, call.Args[0], env, closures)
 				switch t0.kind {
 				case taintAppSlice:
-					if !p.isAuthorizedMutation(auth, t0.field, opClear, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, t0.field, opClear, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, t0.field, " clear 清空")
 					}
 				case taintViewsMap:
-					if !p.isAuthorizedMutation(auth, protectedViews, opClear, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, protectedViews, opClear, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, protectedViews, " clear 清空")
 					}
 				default:
@@ -3427,7 +3995,7 @@ func (p *pkgWriteCtx) checkCallExpr(pf *parsedFile, call *ast.CallExpr, auth aut
 			case "Delete", "DeleteFunc", "Insert", "Replace", "Compact", "CompactFunc", "Reverse", "Sort", "SortFunc", "SortStableFunc":
 				t0 := p.evalTaint(pf, call.Args[0], env, closures)
 				if t0.kind == taintAppSlice {
-					if !p.isAuthorizedMutation(auth, t0.field, opStdlibOrBuiltin, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, t0.field, opStdlibOrBuiltin, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, t0.field, fmt.Sprintf("调用 slices.%s 原地修改", stdFn))
 					}
 				} else if uf, ok := p.unresolvedProtectedField(pf, call.Args[0]); ok && uf.isSlice() {
@@ -3439,7 +4007,7 @@ func (p *pkgWriteCtx) checkCallExpr(pf *parsedFile, call *ast.CallExpr, auth aut
 			case "Slice", "SliceStable":
 				t0 := p.evalTaint(pf, call.Args[0], env, closures)
 				if t0.kind == taintAppSlice {
-					if !p.isAuthorizedMutation(auth, t0.field, opStdlibOrBuiltin, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, t0.field, opStdlibOrBuiltin, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, t0.field, fmt.Sprintf("调用 sort.%s 原地排序", stdFn))
 					}
 				} else if uf, ok := p.unresolvedProtectedField(pf, call.Args[0]); ok && uf.isSlice() {
@@ -3451,7 +4019,7 @@ func (p *pkgWriteCtx) checkCallExpr(pf *parsedFile, call *ast.CallExpr, auth aut
 			case "Copy", "DeleteFunc", "Insert":
 				t0 := p.evalTaint(pf, call.Args[0], env, closures)
 				if t0.kind == taintViewsMap {
-					if !p.isAuthorizedMutation(auth, protectedViews, opStdlibOrBuiltin, t0, nil) {
+					if !p.isAuthorizedMutation(pf, auth, protectedViews, opStdlibOrBuiltin, t0, nil) {
 						p.reportProtectedWrite(call.Pos(), pf, protectedViews, fmt.Sprintf("调用 maps.%s 原地修改", stdFn))
 					}
 				} else if uf, ok := p.unresolvedProtectedField(pf, call.Args[0]); ok && uf == protectedViews {
@@ -4553,10 +5121,11 @@ type binding struct {
 	name           string
 	pos            token.Pos
 	kind           valKind
-	structName     string // 若为同包结构体值/指针，记录结构体名
+	structName     string // 若为同包或跨包结构体值/指针，记录限定结构体名
 	fromDispatchFn bool
 	trustedDisp    bool
 	uiActionMethod string // 若为源自 kindUIActionIface 的方法值/方法表达式，记录对应方法名
+	reactiveMethod string // 若为源自 kindReactiveHandle 的方法值/方法表达式，记录对应方法名
 	closure        *ast.FuncLit
 	closurePF      *parsedFile
 	closureScope   *lexScope
@@ -4717,13 +5286,8 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 	case *ast.SelectorExpr:
 		baseKind, baseStruct := c.evalExprKind(pf, sc, x.X)
 		field := x.Sel.Name
-		if baseKind == kindApp {
-			if field == "RT" {
-				return kindRuntime, ""
-			}
-			if field == "Draft" {
-				return kindSessionView, ""
-			}
+		if baseKind == kindApp && field == "RT" {
+			return kindRuntime, ""
 		}
 		if baseKind == kindRuntime {
 			if field == "Dispatch" || field == "PostUI" || field == "CallUI" {
@@ -4736,14 +5300,19 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 		if baseKind == kindUIContext && field == "Post" {
 			return kindTrustedDispatch, ""
 		}
+		fieldFound := false
 		if baseStruct != "" {
 			if si := c.lookupStruct(pf.pkgDir, baseStruct); si != nil {
 				if fk, ft, found := c.lookupStructField(pf.pkgDir, si, field); found {
+					fieldFound = true
 					if fk != kindUnknown || ft != "" {
 						return fk, ft
 					}
 				}
 			}
+		}
+		if !fieldFound && baseKind == kindApp && field == "Draft" {
+			return kindSessionView, qualifyStructRef(pf.pkgDir, "internal/app/state", "SessionView")
 		}
 		if field == "RT" {
 			return kindRuntime, ""
@@ -4759,8 +5328,8 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 	case *ast.IndexExpr:
 		if sel, ok := stripParens(x.X).(*ast.SelectorExpr); ok {
 			baseKind, _ := c.evalExprKind(pf, sc, sel.X)
-			if baseKind == kindApp && sel.Sel.Name == "Views" {
-				return kindSessionView, ""
+			if baseKind == kindApp && (sel.Sel.Name == "Views" || sel.Sel.Name == "views") {
+				return kindSessionView, qualifyStructRef(pf.pkgDir, "internal/app/state", "SessionView")
 			}
 		}
 		return kindUnknown, ""
@@ -4802,26 +5371,34 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 		if c.isDispatchFnCall(pf, sc, x) {
 			return kindTrustedDispatch, ""
 		}
-		if id, ok := stripParens(x.Fun).(*ast.Ident); ok && id.Name == "NewController" {
-			if pf.pkgDir == "internal/app/panel/frame" {
-				return kindUISubstatePtr, "Controller"
-			}
-			if pf.hasDotImport("internal/app/panel/frame") {
-				return kindUISubstatePtr, ""
-			}
-		}
-		if sel, ok := stripParens(x.Fun).(*ast.SelectorExpr); ok {
-			if sel.Sel.Name == "Current" && len(x.Args) == 0 {
-				if pkgIdent, ok := stripParens(sel.X).(*ast.Ident); ok && pf.resolvePkgPath(pkgIdent.Name) == "github.com/egoist/mygo/ui" {
-					return kindUIContext, ""
+		callFun := stripGenericIndex(x.Fun)
+		if id, ok := callFun.(*ast.Ident); ok {
+			if id.Name == "NewController" {
+				if pf.pkgDir == "internal/app/panel/frame" || pf.hasDotImport("internal/app/panel/frame") {
+					return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/panel/frame", "Controller")
 				}
 			}
-			if sel.Sel.Name == "NewController" {
-				if pkgIdent, ok := stripParens(sel.X).(*ast.Ident); ok {
-					impPath := pf.resolvePkgPath(pkgIdent.Name)
-					if impPath == "plume/internal/app/panel/frame" || isImportPathMatch(impPath, "internal/app/panel/frame") ||
-						impPath == "plume/internal/app/desktop/stage" || isImportPathMatch(impPath, "internal/app/desktop/stage") {
-						return kindUISubstatePtr, ""
+			if reactiveConstructorNames[id.Name] && (pf.hasDotImport("github.com/egoist/mygo/ui") || pf.hasDotImport("github.com/egoist/mygo/reactive")) {
+				return kindReactiveHandle, ""
+			}
+		}
+		if sel, ok := callFun.(*ast.SelectorExpr); ok {
+			if pkgIdent, ok := stripParens(sel.X).(*ast.Ident); ok {
+				impPath := pf.resolvePkgPath(pkgIdent.Name)
+				if impPath == "github.com/egoist/mygo/ui" || impPath == "github.com/egoist/mygo/reactive" {
+					if sel.Sel.Name == "Current" && len(x.Args) == 0 {
+						return kindUIContext, ""
+					}
+					if reactiveConstructorNames[sel.Sel.Name] {
+						return kindReactiveHandle, ""
+					}
+				}
+				if sel.Sel.Name == "NewController" {
+					if impPath == "plume/internal/app/panel/frame" || isImportPathMatch(impPath, "internal/app/panel/frame") {
+						return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/panel/frame", "Controller")
+					}
+					if impPath == "plume/internal/app/desktop/stage" || isImportPathMatch(impPath, "internal/app/desktop/stage") {
+						return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/desktop/stage", "Controller")
 					}
 				}
 			}
@@ -4832,36 +5409,44 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 			if baseKind == kindApp {
 				switch sel.Sel.Name {
 				case "CurrentView":
-					return kindSessionView, ""
-				case "WorkspaceCacheEntryFor",
-					"MainWindow", "EnsureWindow", "Window", "WindowForContext", "CurrentWindow",
-					"WindowForPaneID", "WindowForPane", "PaneScopeFor", "ActivePaneScope":
-					return kindUISubstatePtr, ""
+					return kindSessionView, qualifyStructRef(pf.pkgDir, "internal/app/state", "SessionView")
+				case "WorkspaceCacheEntryFor":
+					return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state", "WorkspaceCacheEntry")
+				case "MainWindow", "EnsureWindow", "Window", "WindowForContext", "CurrentWindow",
+					"WindowForPaneID", "WindowForPane":
+					return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state", "WindowScope")
+				case "PaneScopeFor", "ActivePaneScope":
+					return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state", "PaneScope")
 				}
 			}
 			if baseKind == kindUISubstatePtr {
 				switch sel.Sel.Name {
-				case "EnsurePane", "Pane", "ActivePaneScope", "Window":
-					return kindUISubstatePtr, ""
+				case "EnsurePane", "Pane", "ActivePaneScope":
+					return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state", "PaneScope")
+				case "Window":
+					return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/state", "WindowScope")
 				}
 			}
 			if sel.Sel.Name == "Controller" {
 				if si := c.lookupStruct(pf.pkgDir, baseStruct); si != nil && si.pf.pkgDir == "internal/app/panel/frame" && si.name == "Host" {
-					if pf.pkgDir == "internal/app/panel/frame" {
-						return kindUISubstatePtr, "Controller"
-					}
-					return kindUISubstatePtr, ""
+					return kindUISubstatePtr, qualifyStructRef(pf.pkgDir, "internal/app/panel/frame", "Controller")
 				}
 			}
 		}
-		// 推导同包或 internal/app 跨包单返回值函数（如 newView(a, h)）的返回类型与结构体名，消除入口拆包盲区。
+		// 推导同包或 internal/app 跨包单返回值函数与跨包接收者方法（如 newView(a, h)、a.SettingsSignals()、p.ThemeSig()）的返回类型与结构体名。
 		fi := c.resolvePkgFuncCall(pf, sc, x)
 		if fi == nil {
-			if sel, ok := stripParens(x.Fun).(*ast.SelectorExpr); ok {
+			if sel, ok := callFun.(*ast.SelectorExpr); ok {
 				if pkgIdent, ok := stripParens(sel.X).(*ast.Ident); ok {
 					impPath := pf.resolvePkgPath(pkgIdent.Name)
 					if targetDir, ok := internalAppPkgDir(impPath); ok {
 						fi = c.pkgFuncs[targetDir][sel.Sel.Name]
+					}
+				}
+				if fi == nil {
+					_, baseStruct := c.evalExprKind(pf, sc, sel.X)
+					if baseStruct != "" {
+						fi = c.lookupStructMethod(pf.pkgDir, baseStruct, sel.Sel.Name)
 					}
 				}
 			}
@@ -4869,9 +5454,7 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 		if fi != nil && fi.decl != nil && fi.decl.Type != nil && fi.decl.Type.Results != nil &&
 			len(fi.decl.Type.Results.List) == 1 && len(fi.decl.Type.Results.List[0].Names) <= 1 {
 			k, sname := c.classifyTypeExpr(fi.pf, fi.decl.Type.Results.List[0].Type)
-			if sname != "" && fi.pf.pkgDir != pf.pkgDir && !strings.Contains(sname, "#") {
-				sname = fi.pf.pkgDir + "#" + sname
-			}
+			sname = qualifyStructRef(pf.pkgDir, fi.pf.pkgDir, sname)
 			return k, sname
 		}
 		return kindUnknown, ""
@@ -4920,6 +5503,28 @@ func (c *checker) uiActionMethodExpr(pf *parsedFile, sc *lexScope, expr ast.Expr
 	return ""
 }
 
+// reactiveMethodExpr 判断表达式是否指向或中转自 kindReactiveHandle 的方法值/方法表达式，命中时返回方法名。
+func (c *checker) reactiveMethodExpr(pf *parsedFile, sc *lexScope, expr ast.Expr) string {
+	if expr == nil {
+		return ""
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.Ident:
+		if sc != nil {
+			if b := sc.lookup(x.Name); b != nil && b.reactiveMethod != "" {
+				return b.reactiveMethod
+			}
+		}
+	case *ast.SelectorExpr:
+		baseKind, _ := c.evalExprKind(pf, sc, x.X)
+		if baseKind == kindReactiveHandle {
+			return x.Sel.Name
+		}
+	}
+	return ""
+}
+
 func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding, rhs ast.Expr) {
 	if b == nil || rhs == nil {
 		return
@@ -4929,6 +5534,7 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 	b.fromDispatchFn = false
 	b.trustedDisp = false
 	b.uiActionMethod = ""
+	b.reactiveMethod = ""
 	b.closure = nil
 	b.closurePF = nil
 	b.closureScope = nil
@@ -4952,11 +5558,13 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 			b.fromDispatchFn = src.fromDispatchFn
 			b.trustedDisp = src.trustedDisp
 			b.uiActionMethod = src.uiActionMethod
+			b.reactiveMethod = src.reactiveMethod
 			b.closure = src.closure
 			b.closurePF = src.closurePF
 			b.closureScope = src.closureScope
-			if b.kind == kindUnknown && prevKind == kindUIActionIface && b.uiActionMethod == "" && b.closure == nil && !b.trustedDisp {
-				b.kind = kindUIActionIface
+			if b.kind == kindUnknown && (prevKind == kindUIActionIface || prevKind == kindReactiveHandle) &&
+				b.uiActionMethod == "" && b.reactiveMethod == "" && b.closure == nil && !b.trustedDisp {
+				b.kind = prevKind
 			}
 			return
 		}
@@ -4967,10 +5575,16 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 		b.uiActionMethod = method
 		return
 	}
+	if method := c.reactiveMethodExpr(pf, sc, rhs); method != "" {
+		b.kind = kindUnknown
+		b.structName = ""
+		b.reactiveMethod = method
+		return
+	}
 	k, sname := c.evalExprKind(pf, sc, rhs)
-	if k == kindUnknown && prevKind == kindUIActionIface {
-		// 显式声明为 state/workflow.SessionActions 的变量经外部返回值赋值时保留静态接口分类
-		k = kindUIActionIface
+	if k == kindUnknown && (prevKind == kindUIActionIface || prevKind == kindReactiveHandle) {
+		// 显式声明为 state/workflow.SessionActions 或 MyGo 响应式原语的变量经外部返回值赋值时保留静态分类
+		k = prevKind
 	}
 	b.kind = k
 	b.structName = sname
@@ -5776,6 +6390,10 @@ func (c *checker) launchBackgroundCallable(pf *parsedFile, sc *lexScope, callee 
 		c.addErr(callee.Pos(), pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), method))
 		return
 	}
+	if method := c.reactiveMethodExpr(pf, sc, callee); method != "" {
+		c.addErr(callee.Pos(), pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), method))
+		return
+	}
 	switch fn := callee.(type) {
 	case *ast.FuncLit:
 		c.enterBgFuncLit(ctx, pf, sc, fn, args)
@@ -5896,6 +6514,9 @@ func (c *checker) bindBgCallArg(caller *bgContext, param *binding, arg ast.Expr,
 			if src.uiActionMethod != "" {
 				param.uiActionMethod = src.uiActionMethod
 			}
+			if src.reactiveMethod != "" {
+				param.reactiveMethod = src.reactiveMethod
+			}
 			if param.kind == kindUnknown {
 				param.kind = src.kind
 			}
@@ -5907,6 +6528,10 @@ func (c *checker) bindBgCallArg(caller *bgContext, param *binding, arg ast.Expr,
 	}
 	if method := c.uiActionMethodExpr(caller.pf, caller.scope, arg); method != "" {
 		param.uiActionMethod = method
+		return
+	}
+	if method := c.reactiveMethodExpr(caller.pf, caller.scope, arg); method != "" {
+		param.reactiveMethod = method
 		return
 	}
 	if c.isExprTrustedDispatcher(caller.pf, caller.scope, arg, caller.knownBools) {
@@ -6260,6 +6885,15 @@ func (c *checker) checkBgSelector(ctx *bgContext, sel *ast.SelectorExpr, isCallF
 			return
 		}
 		// 仅捕获方法值（如 fn := h.SessionActions.ReloadSessions 随后交由 RT.Dispatch(fn)）不在此处报错，由实际调用或后台调度入口拦截。
+
+	case kindReactiveHandle:
+		// 后台协程严禁对 8 个 MyGo 响应式原语发起任何方法调用或选择器访问（无条件拦截，不维护残缺方法黑名单）。
+		if isCallFun {
+			c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), member))
+			return
+		}
+		c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s直接读写主线程响应式句柄字段 .%s", c.bgErrPrefix(ctx), member))
+		return
 	}
 
 	if isCallFun {
@@ -6320,6 +6954,8 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 	case *ast.Ident:
 		if b := ctx.scope.lookup(f.Name); b != nil && b.uiActionMethod != "" {
 			c.addErr(f.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), b.uiActionMethod))
+		} else if b != nil && b.reactiveMethod != "" {
+			c.addErr(f.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), b.reactiveMethod))
 		} else {
 			c.inspectBgExpr(ctx, fun)
 		}
@@ -6354,8 +6990,11 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 			c.enterBgPkgFunc(ctx, fi, call.Args)
 		}
 	case *ast.SelectorExpr:
-		// 接收者已判定为 kindUISubstatePtr 或 kindUIActionIface 时，前序 checkBgSelector 已在调用点报错，不再重复展开同包方法体造成级联噪音。
-		if recvKind, _ := c.evalExprKind(ctx.pf, ctx.scope, f.X); recvKind != kindUISubstatePtr && recvKind != kindUIActionIface {
+		// 接收者已判定为 kindUISubstatePtr / kindUIActionIface / kindSessionView / kindReactiveHandle（或 state.App 主线程方法）时，前序 checkBgSelector 已在调用点报错，不再重复展开同包方法体造成级联噪音。
+		recvKind, _ := c.evalExprKind(ctx.pf, ctx.scope, f.X)
+		skipExpand := recvKind == kindUISubstatePtr || recvKind == kindUIActionIface || recvKind == kindSessionView || recvKind == kindReactiveHandle ||
+			(recvKind == kindApp && c.appMainMethods[f.Sel.Name])
+		if !skipExpand {
 			if fi := c.resolvePkgFuncCall(ctx.pf, ctx.scope, call); fi != nil && fi.decl != nil && fi.decl.Body != nil {
 				steppedIntoCallee = true
 				c.enterBgPkgFunc(ctx, fi, call.Args)
@@ -6373,10 +7012,14 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 						c.enterBgFuncLit(ctx, b.closurePF, b.closureScope, b.closure, nil)
 					} else if b.uiActionMethod != "" {
 						c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), b.uiActionMethod))
+					} else if b.reactiveMethod != "" {
+						c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), b.reactiveMethod))
 					}
 				}
 			} else if method := c.uiActionMethodExpr(ctx.pf, ctx.scope, a); method != "" {
 				c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), method))
+			} else if method := c.reactiveMethodExpr(ctx.pf, ctx.scope, a); method != "" {
+				c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程响应式句柄方法 .%s()", c.bgErrPrefix(ctx), method))
 			}
 		}
 	}
@@ -6418,7 +7061,7 @@ func isDispatchGuardCond(pf *parsedFile, sc *lexScope, cond ast.Expr) bool {
 
 func (c *checker) evalKindSimple(e ast.Expr) (valKind, string) {
 	if sel, ok := stripParens(e).(*ast.SelectorExpr); ok {
-		if sel.Sel.Name == "Update" || sel.Sel.Name == "UpdateAndNotify" {
+		if sel.Sel.Name == "Update" || sel.Sel.Name == "UpdateAndNotify" || sel.Sel.Name == "Dispatch" || sel.Sel.Name == "PostUI" {
 			return kindTrustedDispatch, ""
 		}
 	}

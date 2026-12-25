@@ -15,7 +15,6 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -148,6 +147,7 @@ func resolveInlineSVGState(a *state.App, key, path, dataB64 string) (ui.ImageSou
 			entry.Loading = false
 			entry.Source = svgImageSource(svg)
 			entry.Failed = svg == nil || err != nil
+			a.Composer.MarkdownImages.Bump()
 			a.Composer.MediaBitmaps.BumpKey(key)
 			a.Composer.MediaBitmaps.Bump()
 		})
@@ -320,7 +320,6 @@ func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) 
 			}
 			update(func() {
 				a.finishMediaBitmapLoad(key, decoded, err)
-				a.app.Signals.Notify(kit.DomainOverlays)
 			})
 		})
 	}

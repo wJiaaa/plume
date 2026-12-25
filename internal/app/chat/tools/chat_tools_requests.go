@@ -54,7 +54,7 @@ type sessionRequestsKey struct {
 
 // readEffectiveReduced 按三态「减少动态效果」实时追踪偏好与系统设置，不让系统开启覆盖应用强制 off。
 func (a *view) readEffectiveReduced() bool {
-	_, _ = a.app.Signals.Watch(kit.DomainTheme), a.app.Signals.Watch(kit.DomainSettings)
+	_ = a.app.Signals.Watch(kit.DomainSettings)
 	return a.app.WatchReduceMotion()
 }
 

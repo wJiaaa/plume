@@ -21,6 +21,7 @@ type Host struct {
 	OpenAboutAndCheckUpdates     func()
 	OpenLooseNewChat             func()
 	OpenSession                  func(sessionID string)
+	RefreshPopoutTitles          func(locale string)
 	SaveCurrentSessionPanelState func()
 	StartAutoUpdateLoop          func(stopCh <-chan struct{})
 	ToggleOpenAtLogin            func(enabled bool)
@@ -64,12 +65,24 @@ func CurrentChosenLocale(a *state.App) string {
 	return newView(a, nil).currentChosenLocale()
 }
 
+// HasBlockingNavModal 非追踪判定是否存在不可被菜单或托盘导航顶掉的阻塞模态弹窗（零信号订阅）。
 func HasBlockingNavModal(a *state.App, h *Host, allowSettings, allowCmdK bool) bool {
 	return newView(a, h).hasBlockingNavModal(allowSettings, allowCmdK)
 }
 
+// WatchBlockingNavModal 无短路订阅主窗口全部模态信号并判定阻塞导航模态，专供响应式追踪闭包使用。
+func WatchBlockingNavModal(a *state.App, h *Host, allowSettings, allowCmdK bool) bool {
+	return newView(a, h).watchBlockingNavModal(allowSettings, allowCmdK)
+}
+
+// HasModalBackdropOpen 非追踪判定主窗口是否存在全屏暗幕模态遮罩（零信号订阅）。
 func HasModalBackdropOpen(a *state.App, h *Host) bool {
 	return newView(a, h).hasModalBackdropOpen()
+}
+
+// WatchModalBackdropOpen 无短路订阅主窗口全部模态信号并判定是否存在暗幕模态遮罩，专供响应式追踪闭包使用。
+func WatchModalBackdropOpen(a *state.App, h *Host) bool {
+	return newView(a, h).watchModalBackdropOpen()
 }
 
 func ToggleSidebarClean(a *state.App) {

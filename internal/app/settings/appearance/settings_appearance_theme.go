@@ -197,7 +197,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool]
 						},
 						OnPreview: func(next float64) {
 							applyContrast(dragDark, next)
-							a.app.Signals.Notify(kit.DomainTheme)
+							a.app.Appearance.BumpContrastPreview()
 						},
 						OnCommit: func(next float64) {
 							applyContrast(dragDark, next)
@@ -218,7 +218,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool]
 						a.host.SetWindowVibrancy(on)
 					}
 					a.app.SyncSettingsSignals()
-					a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+					a.app.Signals.Notify(kit.DomainSettings)
 				})
 			})
 		}, nil)

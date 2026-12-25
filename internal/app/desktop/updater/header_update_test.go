@@ -16,7 +16,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform/ota"
 	"plume/internal/ui/tokens/theme"
@@ -67,7 +66,7 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 			BuildHeaderUpdatePill(a, nil, 0)
 		})
 		ui.Show(func() bool {
-			a.Signals.Watch(kit.DomainOverlays)
+			_ = a.UpdRev()
 			return IsHeaderUpdatePopoverOpen(a)
 		}, func() {
 			BuildHeaderUpdatePopover(a, nil)
@@ -93,7 +92,7 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 		SavedBytes:   76 * 1024 * 1024,
 		SavedPercent: 95,
 	}
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	if !HasHeaderUpdatePill(a) {
 		t.Fatal("Available 态应允许渲染顶栏更新胶囊")
@@ -138,7 +137,7 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 
 	// 1b. 点击浮层内「下载并安装」后应立即自动收起浮层并开始下载。
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	if err := tester.Click("下载并安装"); err != nil {
 		t.Fatalf("点击下载并安装失败：%v", err)
@@ -178,14 +177,14 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 	a.HostRuntime.Upd.Total = 4 * 1024 * 1024
 	a.HostRuntime.Upd.SpeedBytesPerSec = 1_258_291
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	r50 := assertNaturalPill("Downloading-50%", "下载中 50%", 68, 120)
 	if !tester.HasText("暂停") || !tester.HasText("50% · 2.0/4.0 MB · 1.2 MB/s") {
 		t.Fatalf("Downloading 态浮层应显示紧凑单行进度和暂停按钮，texts=%q", tester.Texts())
 	}
 	a.HostRuntime.Upd.Downloaded = 356 * 1024 * 1024 / 100
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	if r89 := assertNaturalPill("Downloading-89%", "下载中 89%", 68, 120); math.Abs(float64(r89.W-r50.W)) > 0.5 {
 		t.Fatalf("等宽数字下 50%% 与 89%% 宽度不得抖动：r50=%+v r89=%+v", r50, r89)
@@ -195,7 +194,7 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 	a.HostRuntime.Upd.Downloaded = 1284 * 1024 * 1024 / 10
 	a.HostRuntime.Upd.Total = 1337 * 1024 * 1024 / 10
 	a.HostRuntime.Upd.SpeedBytesPerSec = 12.8 * 1024 * 1024
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	for _, tc := range []struct {
 		loc, btn, forbid string
 	}{{"zh-Hans", "关闭", "取消"}, {"en", "Close", "Cancel"}} {
@@ -249,13 +248,13 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 		t.Fatalf("Downloading 态点击「关闭」不得中断下载：status=%v downloaded=%d", a.HostRuntime.Upd.Status, a.HostRuntime.Upd.Downloaded)
 	}
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 
 	a.HostRuntime.Upd.Status = state.UpdatePaused
 	a.HostRuntime.Upd.Downloaded = 2 * 1024 * 1024
 	a.HostRuntime.Upd.Total = 4 * 1024 * 1024
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	assertNaturalPill("Paused-50%", "已暂停 50%", 68, 120)
 	if !tester.HasText("已暂停 · 50%") || !tester.HasText("继续") || !tester.HasText("关闭") {
@@ -277,17 +276,17 @@ func TestHeaderUpdatePillFourStatesAndPopoverFlow(t *testing.T) {
 		t.Fatalf("Paused 态点击「关闭」不得中断已暂停的下载：status=%v downloaded=%d", a.HostRuntime.Upd.Status, a.HostRuntime.Upd.Downloaded)
 	}
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 
 	a.HostRuntime.Upd.Status = state.UpdateReady
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	assertNaturalPill("Ready", "重启后更新", 68, 120)
 
 	a.HostRuntime.Upd.Status = state.UpdateError
 	a.HostRuntime.Upd.ErrText = "网络超时"
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	assertNaturalPill("Error", "更新失败", 58, 108)
 	assertNoReactiveViolations(t, tester)
@@ -434,7 +433,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 			BuildHeaderUpdatePill(a, nil, 0)
 		})
 		ui.Show(func() bool {
-			a.Signals.Watch(kit.DomainOverlays)
+			_ = a.UpdRev()
 			return IsHeaderUpdatePopoverOpen(a)
 		}, func() {
 			BuildHeaderUpdatePopover(a, nil)
@@ -448,7 +447,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 		Status:  state.UpdateError,
 		ErrText: "dial tcp timeout",
 	}
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	if HasHeaderUpdatePill(a) {
 		t.Fatal("无已知新版本的静默检查失败不应展示顶栏胶囊")
@@ -468,7 +467,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 		SavedBytes:   62 * 1024 * 1024,
 		SavedPercent: 97,
 	}
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 	baseRect, ok := tester.Find("更新 v0.4.2")
 	if !ok {
@@ -516,7 +515,7 @@ func TestHeaderUpdatePillHoverMicroInteractionAndErrorRetryFlow(t *testing.T) {
 	a.HostRuntime.Upd.Status = state.UpdateError
 	a.HostRuntime.Upd.ErrText = "unexpected EOF while downloading patch"
 	a.HostRuntime.Upd.HeaderPopoverOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tester.Frame()
 
 	if !HasHeaderUpdatePill(a) {

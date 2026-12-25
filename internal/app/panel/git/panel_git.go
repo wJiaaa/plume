@@ -357,7 +357,7 @@ func (a *view) setEnvGitInlineSuccessFor(win *state.WindowScope, cwd, label stri
 	if win.EnvCard.ActiveCWD == cwd {
 		win.EnvCard.GitWork.InlineSuccess = label
 		win.EnvCard.GitWork.SuccessUntil = time.Time{}
-		win.NotifyEnvCardChanged()
+		win.EnvCard.Touch()
 		a.app.Signals.Notify(kit.DomainOverlays)
 	}
 }
@@ -390,7 +390,7 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 		return
 	}
 	win.EnvCard.GitWork.ProgressLabel = progress
-	win.NotifyEnvCardChanged()
+	win.EnvCard.Touch()
 	a.app.Signals.Notify(kit.DomainOverlays)
 	lifeCtx := a.appLifeCtx()
 	go func() {
@@ -406,7 +406,7 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 			if err != nil {
 				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
-				win.NotifyEnvCardChanged()
+				win.EnvCard.Touch()
 				a.app.Signals.Notify(kit.DomainOverlays)
 				return
 			}

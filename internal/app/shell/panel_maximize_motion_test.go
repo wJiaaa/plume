@@ -24,7 +24,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		h.app.Prefs.ReduceMotion = reduceMotion
-		h.app.Signals.Notify(kit.DomainTheme)
+		h.app.SyncSettingsSignals()
+		h.app.Signals.Notify(kit.DomainSettings)
 		h.tester.Resize(1240, 760)
 		now := time.Now().UnixMilli()
 		s := seedTestSession(t, h, "面板展开动画验证", []llm.Message{

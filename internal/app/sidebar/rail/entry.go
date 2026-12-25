@@ -85,6 +85,7 @@ func (h *Host) metersHostFor(a *state.App) *railmeters.Host {
 	win := a.MainWindow()
 	return &railmeters.Host{
 		HasModalBackdropOpen: h.HasModalBackdropOpen,
+		WatchOverlayVersion:  a.WatchOverlayVersion,
 		IsBlocked: func() bool {
 			if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
 				return true

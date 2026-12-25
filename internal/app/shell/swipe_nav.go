@@ -48,11 +48,12 @@ func (a *app) initMainSwipeNav(
 	// 因为 ui.Watch 会在挂载期同步触发一次初始回调，所以使用 firstGuard 跳过首帧，
 	// 仅在弹窗打开、切入独立页、面板最大化或窗口失焦时主动中止未完成的横滑手势。
 	ui.Watch(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
-		mainWin.OverlaySignals().WatchAllOverlaySignals()
+		overlayOpen := a.watchAnyOverlayOpen()
+		_ = a.Signals.Watch(kit.DomainLayout)
 		ls := vs.layoutMemo.Get()
 		g := vs.geomMemo.Get()
-		return !activeReader.Get() || a.hasAnyOverlayOpen() || ls.inStandalonePage || g.slide.FullyMaximized
+		active := activeReader.Get()
+		return !active || overlayOpen || ls.inStandalonePage || g.slide.FullyMaximized
 	}, func(blocked, _ bool) {
 		if firstGuard {
 			firstGuard = false

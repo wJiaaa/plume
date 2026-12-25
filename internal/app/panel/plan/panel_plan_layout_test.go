@@ -93,7 +93,7 @@ func TestPlanPanelExternalAppDropdownAndCentered896Layout(t *testing.T) {
 		t.Fatalf("展开外部应用菜单后应展示系统默认打开项，画面=%q", tt.Texts())
 	}
 	t.Cleanup(kit.SetEditorsCacheForTest([]kit.DetectedEditor{{ID: "test", Name: "Test Editor"}}))
-	a.Signals.Notify(kit.DomainEditors)
+	a.NotifyEditorsProbed()
 	tt.Frame()
 	if !tt.HasExactText("Test Editor") || !tt.HasText(m.MdContextOpenInEditor("Test Editor")) {
 		t.Fatalf("预热完成后已打开的菜单和按钮提示未同步：%q", tt.Texts())

@@ -120,7 +120,7 @@ func RefreshSourceAsync(s *state.App, deps Deps, sourceID string) {
 		modal.RefreshingID = target
 	}
 	modal.Error = ""
-	ClearIconNegativeCache(s, false)
+	ClearIconNegativeCache(s, false, deps.SyncHubState)
 	notifyMarketUI(s, deps)
 
 	mgr, pctx := s.RT.Ext.MarketManager, lifeCtxOrBg(s)

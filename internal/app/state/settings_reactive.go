@@ -156,6 +156,7 @@ func (a *App) SettingsSignals() *SettingsReactiveSignals {
 
 // SyncSettingsSignals 在主线程按值比对差量同步全部设置细粒度信号（未变化字段静音零触发；打开前先同步章节与字段避免旧章节空挂）。
 func (a *App) SyncSettingsSignals() {
+	a.SyncEnvPrefs()
 	s := a.Settings.Reactive
 	if s == nil {
 		return
@@ -303,7 +304,6 @@ func (a *App) BindWindowMotion(c *ui.Context) {
 	ui.Watch(func() ui.MotionSetting {
 		_ = ss.ReduceMotion.Get()
 		_ = a.Signals.Watch(kit.DomainSettings)
-		_ = a.Signals.Watch(kit.DomainTheme)
 		return MotionSettingFor(a.Prefs.ReduceMotionMode())
 	}, func(setting, _ ui.MotionSetting) {
 		c.SetMotion(setting)
@@ -337,7 +337,7 @@ func (a *App) bindWindowAppearanceInternal(palette ui.Reader[theme.Palette], acc
 		readMDDraft = ss.MarkdownStyleDraft.Get
 	}
 	readAppearanceView := func() appearance.View {
-		_ = a.Signals.Watch(kit.DomainTheme)
+		_ = a.Appearance.SkinRev()
 		_ = a.Signals.Watch(kit.DomainPlugins)
 		return a.Appearance.View
 	}
@@ -369,6 +369,6 @@ func (a *App) ReconcileSkinMotionOwner(owner string) {
 	if motionChanged || mdChanged {
 		a.SavePreferences()
 		a.SyncSettingsSignals()
-		a.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+		a.Signals.Notify(kit.DomainSettings)
 	}
 }

@@ -351,14 +351,14 @@ func TestComposerInteractiveStatesAndPopovers(t *testing.T) {
 		t.Fatalf("点击模型按钮失败：%v", err)
 	}
 	h.settle()
-	if !h.app.ActivePaneScope().ModelMenu.Open {
+	if !h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("点击左侧模型按钮应打开模型菜单")
 	}
 	if err := h.tester.Click("模型 A"); err != nil {
 		t.Fatalf("在模型菜单中切换模型 A 失败：%v", err)
 	}
 	h.settle()
-	if h.app.ActivePaneScope().ModelMenu.Open {
+	if h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("选中模型后应自动关闭模型菜单")
 	}
 	if !h.tester.HasText("模型 A") {

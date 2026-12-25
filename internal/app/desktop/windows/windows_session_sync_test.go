@@ -496,7 +496,7 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 
 	// 2. 切换深色模式验证浅/深独立外观访问器（强调色、UI 字体、对比度）均独立生效。
 	darkTarget = true
-	a.Signals.Notify(kit.DomainTheme)
+	a.Appearance.BumpSkin()
 	tester.Frame()
 	assertReactiveClean(t, tester)
 	darkPal, darkFont := v.resolvedWindowPaletteAndFont()

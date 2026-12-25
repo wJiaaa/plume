@@ -305,12 +305,15 @@ func discoverJobEndpointsForApp(
 		}
 	}
 	if len(jobs) == 0 {
-		agentRuntime.JobsPanel.SetEndpoints(sessionID, map[string][]bgjobs.ServiceEndpoint{}, "", time.Now())
+		applyEmpty := func() {
+			agentRuntime.JobsPanel.SetEndpoints(sessionID, map[string][]bgjobs.ServiceEndpoint{}, "", time.Now())
+			notifyPanel()
+		}
 		if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
-			uiCtx.Post(notifyPanel)
+			uiCtx.Post(applyEmpty)
 			return
 		}
-		notifyPanel()
+		applyEmpty()
 		return
 	}
 	baseCtx := context.Background()

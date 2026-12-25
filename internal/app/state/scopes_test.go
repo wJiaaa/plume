@@ -41,25 +41,23 @@ func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 		t.Fatal("EnsurePane 必须复用持久 PaneScope 实例")
 	}
 
-	leftSig := leftScope.PaneSignals()
 	rightSig := rightScope.PaneSignals()
 
 	// 左屏打开模型菜单并输入过滤词，右屏打开自动补全与模型/权限弹层。
-	leftScope.ModelMenu.Open = true
-	leftScope.ModelMenu.Query = "opus"
-	leftScope.SyncModelMenuSignals()
+	leftScope.ModelMenu.SetOpen(true)
+	leftScope.ModelMenu.SetQuery("opus")
 
 	rightPane.EnsureComposer().Ac.Open = true
 	rightScope.PermOpen = true
-	rightScope.ModelMenu.Open = true
-	rightScope.ModelMenu.Query = "gpt"
+	rightScope.ModelMenu.SetOpen(true)
+	rightScope.ModelMenu.SetQuery("gpt")
 	rightScope.SyncSignals()
 
-	if !leftSig.ModelMenuOpen.Peek() || leftSig.ModelMenuQuery.Peek() != "opus" {
-		t.Fatalf("左屏模型菜单信号异常: open=%v query=%q", leftSig.ModelMenuOpen.Peek(), leftSig.ModelMenuQuery.Peek())
+	if !leftScope.ModelMenu.IsOpen() || leftScope.ModelMenu.Query() != "opus" {
+		t.Fatalf("左屏模型菜单信号异常: open=%v query=%q", leftScope.ModelMenu.IsOpen(), leftScope.ModelMenu.Query())
 	}
-	if !rightSig.ModelMenuOpen.Peek() || rightSig.ModelMenuQuery.Peek() != "gpt" || !rightSig.PermOpen.Peek() {
-		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q perm=%v", rightSig.ModelMenuOpen.Peek(), rightSig.ModelMenuQuery.Peek(), rightSig.PermOpen.Peek())
+	if !rightScope.ModelMenu.IsOpen() || rightScope.ModelMenu.Query() != "gpt" || !rightSig.PermOpen.Peek() {
+		t.Fatalf("右屏弹层信号异常: modelOpen=%v query=%q perm=%v", rightScope.ModelMenu.IsOpen(), rightScope.ModelMenu.Query(), rightSig.PermOpen.Peek())
 	}
 	if leftPane.EnsureComposer().Ac.Open || !rightPane.EnsureComposer().Ac.Open {
 		t.Fatalf("左右屏自动补全应互不串扰: left=%v right=%v", leftPane.EnsureComposer().Ac.Open, rightPane.EnsureComposer().Ac.Open)
@@ -67,11 +65,11 @@ func TestSplitPanesIndependentModelMenuAndAutocompleteIsolation(t *testing.T) {
 
 	// 仅关闭左屏临时弹层时，右屏的模型菜单、补全与权限弹层必须完整保留。
 	leftScope.CloseTransientPopovers()
-	if leftScope.ModelMenu.Open || leftSig.ModelMenuOpen.Peek() {
+	if leftScope.ModelMenu.IsOpen() {
 		t.Fatal("关闭左屏弹层后左屏 ModelMenu 应为关闭")
 	}
-	if !rightScope.ModelMenu.Open || !rightSig.ModelMenuOpen.Peek() || !rightScope.PermOpen || !rightPane.EnsureComposer().Ac.Open {
-		t.Fatalf("关闭左屏弹层不得影响右屏: modelOpen=%v perm=%v ac=%v", rightScope.ModelMenu.Open, rightScope.PermOpen, rightPane.EnsureComposer().Ac.Open)
+	if !rightScope.ModelMenu.IsOpen() || !rightScope.PermOpen || !rightPane.EnsureComposer().Ac.Open {
+		t.Fatalf("关闭左屏弹层不得影响右屏: modelOpen=%v perm=%v ac=%v", rightScope.ModelMenu.IsOpen(), rightScope.PermOpen, rightPane.EnsureComposer().Ac.Open)
 	}
 
 	// 检查 Overlay Key 隔离：primary 保持基准 key，secondary 自动加窗格前缀。
@@ -126,22 +124,22 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	// 三窗各自打开独立浮层、确认框、Cmd+K 与灯箱。
 	mainWin.CmdK.Open = true
 	mainWin.NotifyOpen = true
-	mainPane.ModelMenu.Open = true
+	mainPane.ModelMenu.SetOpen(true)
 	mainWin.OpenSessionBypassConfirm("primary", "s-main")
 	mainWin.OpenImageLightbox("", []LightboxImage{{Title: "main.png", Path: "main.png"}}, 0)
 	// 重新打开主窗临时弹层（OpenImageLightbox 内部会先清理本窗临时弹层）
 	mainWin.NotifyOpen = true
-	mainPane.ModelMenu.Open = true
+	mainPane.ModelMenu.SetOpen(true)
 	mainWin.SyncOverlaySignals()
 
 	sessWin.CmdK.Open = true
 	sessWin.OpenSessionBypassConfirm(swPane.ID, "s-pop")
-	sessPane.ModelMenu.Open = true
+	sessPane.ModelMenu.SetOpen(true)
 	sessPane.PermOpen = true
 	swPane.EnsureComposer().Ac.Open = true
 	sessWin.EnvCard.OverlayOpen = true
 	sessWin.OpenImageLightbox(swPane.ID, []LightboxImage{{Title: "popout.png", Path: "popout.png"}}, 0)
-	sessPane.ModelMenu.Open = true
+	sessPane.ModelMenu.SetOpen(true)
 	sessPane.PermOpen = true
 	swPane.EnsureComposer().Ac.Open = true
 	sessWin.EnvCard.OverlayOpen = true
@@ -154,12 +152,12 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 
 	// 主窗按下 Escape / 关闭主窗临时弹层，绝不得关闭独立会话窗或独立面板窗的浮层与灯箱。
 	mainWin.CloseTransientPopovers()
-	if mainWin.NotifyOpen || mainPane.ModelMenu.Open {
-		t.Fatalf("主窗 CloseTransientPopovers 应关闭主窗临时弹层: notify=%v model=%v", mainWin.NotifyOpen, mainPane.ModelMenu.Open)
+	if mainWin.NotifyOpen || mainPane.ModelMenu.IsOpen() {
+		t.Fatalf("主窗 CloseTransientPopovers 应关闭主窗临时弹层: notify=%v model=%v", mainWin.NotifyOpen, mainPane.ModelMenu.IsOpen())
 	}
-	if !sessPane.ModelMenu.Open || !sessPane.PermOpen || !swPane.EnsureComposer().Ac.Open || !sessWin.EnvCard.OverlayOpen {
+	if !sessPane.ModelMenu.IsOpen() || !sessPane.PermOpen || !swPane.EnsureComposer().Ac.Open || !sessWin.EnvCard.OverlayOpen {
 		t.Fatalf("主窗 CloseTransientPopovers 不得跨窗误关独立会话窗弹层: model=%v perm=%v ac=%v env=%v",
-			sessPane.ModelMenu.Open, sessPane.PermOpen, swPane.EnsureComposer().Ac.Open, sessWin.EnvCard.OverlayOpen)
+			sessPane.ModelMenu.IsOpen(), sessPane.PermOpen, swPane.EnsureComposer().Ac.Open, sessWin.EnvCard.OverlayOpen)
 	}
 	if sessWin.Lightbox.Active == nil || panelWin.Lightbox.Active == nil {
 		t.Fatal("主窗 CloseTransientPopovers 不得关闭副窗灯箱")
@@ -168,7 +166,7 @@ func TestThreeWindowScopesIndependentOverlaysAndZeroLeakDispose(t *testing.T) {
 	// 独立会话窗关闭本窗灯箱与临时弹层，不得影响主窗与独立面板窗。
 	sessWin.CloseImageLightbox()
 	sessWin.CloseTransientPopovers()
-	if sessWin.Lightbox.Active != nil || sessPane.ModelMenu.Open || swPane.EnsureComposer().Ac.Open {
+	if sessWin.Lightbox.Active != nil || sessPane.ModelMenu.IsOpen() || swPane.EnsureComposer().Ac.Open {
 		t.Fatal("会话副窗关闭灯箱与临时弹层后本窗状态应清空")
 	}
 	if mainWin.Lightbox.Active == nil || !mainWin.CmdK.Open || !mainSig.CmdKOpen.Peek() {
@@ -398,5 +396,88 @@ func TestWindowScopeSelectionQuoteObserversIsolationAndCleanup(t *testing.T) {
 	a.DisposeWindow(panelID)
 	if panelQ.HasAnchor || !panelQ.Dismissed {
 		t.Fatalf("DisposeWindow 应关闭该窗口残留的划词浮条：panelQ=%+v", panelQ)
+	}
+}
+
+func TestOverlayReadWriteSeparationAndInPlaceReset(t *testing.T) {
+	a := &App{}
+	mainWin := a.MainWindow()
+	popID := SessionWindowID("s-rw")
+	popWin := a.EnsureWindow(popID, true)
+
+	var mainModalHits, mainOverlayHits, popModalHits, popLightboxHits int
+	var lastPopModal bool
+	tt := ui.NewTester(func() {
+		ui.Watch(a.WatchModalOverlayVersion, func(_, _ uint64) { mainModalHits++ })
+		ui.Watch(a.WatchOverlayVersion, func(_, _ uint64) { mainOverlayHits++ })
+		ui.Watch(func() bool { return a.WatchPopoutModalOpen(popID) }, func(open, _ bool) {
+			popModalHits++
+			lastPopModal = open
+		})
+		ui.Watch(popWin.Lightbox.WatchOpen, func(_, _ bool) { popLightboxHits++ })
+	}, 320, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	// 非追踪读函数必须在无追踪上下文调用且产生 0 UntrackedReads。
+	if a.HasPopoutModalOpen(popID) || mainWin.Lightbox.IsOpen() || mainWin.IsOnboardingOpen() {
+		t.Fatal("初始态全部非追踪遮罩判定应为 false")
+	}
+
+	// 验证 Onboarding、Lightbox、UpdRev 均无需 DomainOverlays 即可唤醒主窗 Watch* 订阅者。
+	beforeModal, beforeOverlay := mainModalHits, mainOverlayHits
+	mainWin.SetOnboardingOpen(true)
+	tt.Frame()
+	if mainModalHits == beforeModal || mainOverlayHits == beforeOverlay {
+		t.Fatalf("SetOnboardingOpen 必须唤醒 WatchModalOverlayVersion/WatchOverlayVersion: modal=%d->%d overlay=%d->%d",
+			beforeModal, mainModalHits, beforeOverlay, mainOverlayHits)
+	}
+	mainWin.SetOnboardingOpen(false)
+	tt.Frame()
+
+	beforeModal = mainModalHits
+	a.OpenImageLightbox([]LightboxImage{{Title: "a.png", Path: "a.png"}}, 0)
+	tt.Frame()
+	if mainModalHits == beforeModal {
+		t.Fatal("OpenImageLightbox 必须唤醒 WatchModalOverlayVersion")
+	}
+	a.CloseImageLightbox()
+	tt.Frame()
+
+	beforeModal = mainModalHits
+	a.HostRuntime.Upd.DialogOpen = true
+	a.BumpUpd()
+	tt.Frame()
+	if mainModalHits == beforeModal {
+		t.Fatal("BumpUpd 必须唤醒 WatchModalOverlayVersion")
+	}
+
+	// 验证 Popout 窗 Lightbox 原地 Reset 不切断底层信号指针，重开后仍可靠唤醒 WatchPopoutModalOpen 与 Lightbox.WatchOpen。
+	popWin.OpenImageLightbox(popID, []LightboxImage{{Title: "pop.png", Path: "pop.png"}}, 0)
+	tt.Frame()
+	if !lastPopModal || !a.HasPopoutModalOpen(popID) {
+		t.Fatalf("副窗打开灯箱后 WatchPopoutModalOpen/HasPopoutModalOpen 应为 true: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
+	}
+	popWin.Lightbox.Reset()
+	tt.Frame()
+	if lastPopModal || a.HasPopoutModalOpen(popID) {
+		t.Fatalf("Lightbox.Reset 后应保持信号连通并回落为 false: watch=%v has=%v", lastPopModal, a.HasPopoutModalOpen(popID))
+	}
+	beforePopLB := popLightboxHits
+	popWin.OpenImageLightbox(popID, []LightboxImage{{Title: "pop2.png", Path: "pop2.png"}}, 0)
+	tt.Frame()
+	if popLightboxHits == beforePopLB || !lastPopModal {
+		t.Fatalf("Lightbox.Reset 后再次打开必须仍唤醒原信号订阅者: lbHits=%d->%d lastPopModal=%v",
+			beforePopLB, popLightboxHits, lastPopModal)
+	}
+
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("读写分离测试存在未追踪信号读取：%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("读写分离测试存在构建期信号写入：%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("读写分离测试存在死监听：%v", got)
 	}
 }

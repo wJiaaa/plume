@@ -231,7 +231,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		default:
 		}
 		window.Update(func() {
-			a.Signals.Notify(kit.DomainEditors)
+			a.NotifyEditorsProbed()
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
@@ -373,7 +373,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		}
 	}
 
-	// 6. 语言变化时重建自定义标签的原生菜单栏与系统托盘菜单。
+	// 6. 语言变化时重建自定义标签的原生菜单栏、系统托盘菜单，并刷新已打开弹出窗的原生窗口标题。
 	b.offLocaleChanged = mygo.App.OnLocaleChanged(func(locale string) {
 		m := locales.In(locale)
 		if runtime.GOOS != "windows" {
@@ -382,8 +382,12 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		if b.tray != nil {
 			b.tray.SetMenu(b.BuildTrayMenuFor(m, showMain))
 		}
-		window.Update(func() { a.Signals.Notify() })
-		host.NotifyPopoutWindows()
+		if host.RefreshPopoutTitles != nil {
+			window.Update(func() { host.RefreshPopoutTitles(locale) })
+		}
+		if host.NotifyPopoutWindows != nil {
+			host.NotifyPopoutWindows()
+		}
 	})
 
 	// 7. 深链与二次启动唤醒。

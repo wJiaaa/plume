@@ -372,20 +372,7 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 	win.WatchOverlaysDomainBridge()
 	winActive := c.WindowActive()
 	blockedMemo := ui.NewMemo(func() bool {
-		_ = ovSig.AnyPanePopoverOpen.Get()
-		_ = ovSig.CmdKOpen.Get()
-		_ = ovSig.BypassConfirm.Get()
-		_ = ovSig.RevertConfirm.Get()
-		_ = ovSig.RetryConfirm.Get()
-		_ = ovSig.StorageConfirmOpen.Get()
-		_ = ovSig.TerminalCloseConfirm.Get()
-		_ = ovSig.TerminalRename.Get()
-		_ = ovSig.FilesConfirmOpen.Get()
-		_ = ovSig.ModelSwitchConfirm.Get()
-		_ = ovSig.WorkflowRevertOpen.Get()
-		_ = ovSig.WorkflowUndoOpen.Get()
-		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		_ = a.app.WatchOverlayVersion()
 		active := winActive.Get()
 		if !a.isWindowFocused() {
 			active = false

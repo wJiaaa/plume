@@ -32,7 +32,7 @@ func (a *view) syncPlanMetadata(st *TabState) (*state.PendingApproval, *statewf.
 		return nil, nil, 0
 	}
 	if v := a.app.Views[st.SessionID]; v != nil {
-		st.Plans = collectApprovedPlansCached(&a.app.AgentRuntime, v)
+		st.Plans = v.ApprovedPlans()
 	}
 	pending := pendingPlanForSession(&a.app.AgentRuntime, st.SessionID)
 	totalChoices := len(st.Plans)

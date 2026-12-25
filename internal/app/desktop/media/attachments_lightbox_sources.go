@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 )
 
@@ -145,7 +144,7 @@ func MarkdownImageSourceState(a *state.App, root, path string) (source ui.ImageS
 		}
 		update(func() {
 			entry.Loading, entry.Source, entry.Failed = false, src, src == nil || err != nil
-			a.Signals.Notify(kit.DomainOverlays)
+			a.Composer.MarkdownImages.Bump()
 		})
 	}()
 	return nil, true
@@ -226,7 +225,6 @@ func InlineImageBitmapState(a *state.App, data string) (*ui.Bitmap, bool) {
 			bmp, err := decode(payload)
 			update(func() {
 				FinishMediaBitmapLoad(a, key, bmp, err)
-				a.Signals.Notify(kit.DomainOverlays)
 			})
 		}()
 	}

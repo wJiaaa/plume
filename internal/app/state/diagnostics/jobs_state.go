@@ -2,6 +2,7 @@
 package diagnostics
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/ui/tokens/theme"
 )
 
 // JobFilter 控制后台任务面板的任务筛选范围。
@@ -102,6 +104,7 @@ type JobsPanelState struct {
 	Endpoints          map[string][]bgjobs.ServiceEndpoint
 	EndpointsSessionID string
 	EndpointsLoaded    bool
+	endpointsRev       *ui.Signal[uint64]
 	DiscoveryError     string
 	LastDiscoveredAt   time.Time
 
@@ -155,9 +158,13 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 	s.TermOpen = nil
 	s.Outputs = map[string]*JobOutputCache{}
 	s.CloseFullLog()
+	hadEndpoints := len(s.Endpoints) > 0
 	s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
 	s.EndpointsSessionID = ""
 	s.EndpointsLoaded = false
+	if hadEndpoints {
+		s.bumpEndpointsRev()
+	}
 	s.DiscoveryError = ""
 	s.LastDiscoveredAt = time.Time{}
 	s.BusyJobID = ""
@@ -356,7 +363,49 @@ func (s *JobsPanelState) CancelForceKill() {
 	s.ConfirmForceKill = nil
 }
 
-// SetEndpoints 更新按需发现的端口列表快照。
+// EndpointsRev 响应式读取并订阅已发现端口快照的修订号。
+func (s *JobsPanelState) EndpointsRev() uint64 {
+	if s == nil {
+		return 0
+	}
+	if s.endpointsRev == nil {
+		s.endpointsRev = ui.NewSignal(uint64(0))
+	}
+	return s.endpointsRev.Get()
+}
+
+func (s *JobsPanelState) bumpEndpointsRev() {
+	if s == nil {
+		return
+	}
+	bump := func() {
+		if s.endpointsRev == nil {
+			s.endpointsRev = ui.NewSignal(uint64(0))
+		}
+		s.endpointsRev.Set(s.endpointsRev.Peek() + 1)
+	}
+	// 因为 ResetForSession 等路径可能在视图构建体内触发，所以处于构建上下文时改经 Post 延后写信号防 OwnedWrites。
+	if c := theme.TryCurrentUI(); c != nil {
+		c.Post(bump)
+		return
+	}
+	bump()
+}
+
+func endpointsMapEqual(a, b map[string][]bgjobs.ServiceEndpoint) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id, listA := range a {
+		listB, ok := b[id]
+		if !ok || !slices.Equal(listA, listB) {
+			return false
+		}
+	}
+	return true
+}
+
+// SetEndpoints 更新按需发现的端口列表快照，仅在端口映射实际变化时推进 EndpointsRev。
 func (s *JobsPanelState) SetEndpoints(sessionID string, eps map[string][]bgjobs.ServiceEndpoint, errText string, now time.Time) {
 	if s == nil {
 		return
@@ -368,11 +417,15 @@ func (s *JobsPanelState) SetEndpoints(sessionID string, eps map[string][]bgjobs.
 			copied[id] = append([]bgjobs.ServiceEndpoint(nil), list...)
 		}
 	}
+	changed := !endpointsMapEqual(s.Endpoints, copied)
 	s.Endpoints = copied
 	s.EndpointsSessionID = sessionID
 	s.EndpointsLoaded = true
 	s.DiscoveryError = strings.TrimSpace(errText)
 	s.LastDiscoveredAt = now
+	if changed {
+		s.bumpEndpointsRev()
+	}
 }
 
 // EndpointsFor 返回某条任务已发现的监听端口列表（优先取按需发现结果，回落任务自身声明的 Advertised URL）。

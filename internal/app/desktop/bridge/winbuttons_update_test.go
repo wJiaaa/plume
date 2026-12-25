@@ -60,8 +60,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 				s.Align(s.Center), s.Background(p.Accent.Alpha(0.10)), s.BorderWidth(1), s.BorderColor(p.Accent.Alpha(0.30)),
 				s.TextColor(p.Accent.MixOklab(p.Ink, 0.46)),
 				s.Opacity(func() float32 {
-					a.Signals.Watch(kit.DomainOverlays)
-					if v.hasModalBackdropOpen() {
+					if v.watchModalBackdropOpen() {
 						return 0.45
 					}
 					return 1
@@ -70,10 +69,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 				ui.Icon(icons.ArrowDownToLine).Style(s.Width(12), s.Height(12), s.NoShrink(true))
 				ui.Text("更新 v0.3.1").Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 			})
-			v.buildWindowsCaptionButtonsContentLive(kit.MainToolbarHeight, 44, "win", func() bool {
-				a.Signals.Watch(kit.DomainOverlays)
-				return v.hasModalBackdropOpen()
-			}, nil, func() {}, func() {}, func() {})
+			v.buildWindowsCaptionButtonsContentLive(kit.MainToolbarHeight, 44, "win", v.watchModalBackdropOpen, nil, func() {}, func() {}, func() {})
 		})
 	}, 720, 120)
 	tt.SetLocale("zh-Hans")
@@ -97,7 +93,7 @@ func TestWindowsCaptionButtonsUpdateDialogDimmingAndPillAvoidance(t *testing.T) 
 
 	// 打开软件更新主模态弹窗：三键同步压暗，阻塞后台导航。
 	a.HostRuntime.Upd.DialogOpen = true
-	a.Signals.Notify(kit.DomainOverlays)
+	a.BumpUpd()
 	tt.Frame()
 	if !v.hasModalBackdropOpen() || !v.hasBlockingNavModal(true, true) {
 		t.Fatal("打开更新主模态弹窗时 hasModalBackdropOpen 与 hasBlockingNavModal 必须为 true")
@@ -114,8 +110,7 @@ func TestRetryCaptionRecoversAfterConfirmationCloses(t *testing.T) {
 		c = ui.Current()
 		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
 		v.buildWindowsCaptionButtonsContentLive(32, 44, "retry-test", func() bool {
-			a.Signals.Watch(kit.DomainOverlays)
-			dimmed = v.hasModalBackdropOpen()
+			dimmed = v.watchModalBackdropOpen()
 			return dimmed
 		}, nil, nil, nil, nil)
 	}, 240, 60)

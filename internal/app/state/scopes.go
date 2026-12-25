@@ -28,19 +28,11 @@ func PanelWindowID(id int) string {
 	return fmt.Sprintf("popout:panel:%d", id)
 }
 
-// PaneReactiveSignals 封装单个持久聊天窗格独占的细粒度响应式信号（模型菜单与上下文/思考/权限弹层），
+// PaneReactiveSignals 封装单个持久聊天窗格独占的细粒度响应式信号（上下文与权限弹层），
 // 确保同一窗口左右双分屏及独立会话副窗各自独立响应、零跨屏串扰。
 type PaneReactiveSignals struct {
-	ModelMenuOpen       *ui.Signal[bool]
-	ModelMenuQuery      *ui.Signal[string]
-	ModelMenuPick       *ui.Signal[ModelRailPick]
-	ModelMenuActive     *ui.Signal[int]
-	ModelMenuKeyed      *ui.Signal[bool]
-	ModelMenuCatalogRev *ui.Signal[uint64]
-	ContextMenuOpen     *ui.Signal[bool]
-	PermOpen            *ui.Signal[bool]
-
-	modelCatalogHash uint64
+	ContextMenuOpen *ui.Signal[bool]
+	PermOpen        *ui.Signal[bool]
 }
 
 // PaneScope 绑定单个持久聊天窗格（Primary / Secondary / Popout / Child）独占的窗格级瞬态交互状态，
@@ -86,6 +78,7 @@ type WindowScope struct {
 	ActivePluginRailPage string
 	OnRailPageChange     func(pageID string)
 	OnboardingOpen       bool
+	onboardingOpenSig    *ui.Signal[bool]
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
 	AnchorPaneID  string
@@ -176,13 +169,13 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	w.CloseTransientPopovers()
 	w.CmdK = CmdKUIState{}
 	w.Confirms = ConfirmDialogsUIState{}
-	w.Lightbox = LightboxUIState{}
+	w.Lightbox.Reset()
 	w.EnvCard.CloseTransient()
 	w.EnvRuntime.CloseMenus()
 	w.FileCandidates = nil
 	w.ActivePluginRailPage = ""
 	w.OnRailPageChange = nil
-	w.OnboardingOpen = false
+	w.SetOnboardingOpen(false)
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil
 	w.RenderPane = nil
@@ -216,19 +209,6 @@ func (a *App) ResolveConfirmWindowID(sessionID string) string {
 		}
 	}
 	return MainWindowID
-}
-
-// NotifyAllEnvCardsChanged 刷新主窗与全部已打开独立副窗的环境卡片修订信号（供进程共享缓存回流时调用）。
-func (a *App) NotifyAllEnvCardsChanged() {
-	if a == nil {
-		return
-	}
-	a.MainWindow().NotifyEnvCardChanged()
-	for id, w := range a.windows {
-		if id != MainWindowID && w != nil {
-			w.NotifyEnvCardChanged()
-		}
-	}
 }
 
 // WindowForContext 返回与给定 ui.Context 绑定的 WindowScope；未命中时回退至主窗口作用域。
@@ -357,6 +337,7 @@ func (w *WindowScope) EnsurePane(cp *ChatPane) *PaneScope {
 			existing.Pane = cp
 		}
 		existing.win = w
+		existing.ModelMenu.win = w
 		existing.WindowID = w.WindowID
 		return existing
 	}
@@ -366,6 +347,7 @@ func (w *WindowScope) EnsurePane(cp *ChatPane) *PaneScope {
 		Pane:     cp,
 		win:      w,
 	}
+	ps.ModelMenu.win = w
 	w.panes[id] = ps
 	return ps
 }
@@ -409,6 +391,7 @@ func (w *WindowScope) DisposePane(paneID string) {
 	}
 	if ps := w.panes[paneID]; ps != nil {
 		ps.CloseTransientPopovers()
+		ps.ModelMenu.Reset()
 		delete(w.panes, paneID)
 	}
 	if w.AnchorPaneID == paneID {
@@ -619,10 +602,7 @@ func (w *WindowScope) OpenImageLightbox(paneID string, images []LightboxImage, i
 	w.CloseTransientPopovers()
 	cp := make([]LightboxImage, len(images))
 	copy(cp, images)
-	w.Lightbox.Active = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Lightbox.SetActive(&ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1})
 }
 
 // CloseImageLightbox 仅关闭本窗口的图片灯箱，不影响其他窗口已打开的灯箱。
@@ -630,8 +610,5 @@ func (w *WindowScope) CloseImageLightbox() {
 	if w == nil {
 		return
 	}
-	w.Lightbox.Active = nil
-	if w.app != nil {
-		w.app.Signals.Notify(kit.DomainOverlays)
-	}
+	w.Lightbox.SetActive(nil)
 }

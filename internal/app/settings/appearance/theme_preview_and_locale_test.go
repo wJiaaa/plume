@@ -59,7 +59,7 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 		rootBuilds++
 		c := ui.Current()
 		palRes := theme.NewResolver(func() theme.Target {
-			_ = a.Signals.Watch(kit.DomainTheme)
+			_ = a.Appearance.SkinRev()
 			_ = a.Signals.Watch(kit.DomainSettings)
 			return theme.Target{
 				Dark:     darkMode,
@@ -108,7 +108,7 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 
 	bgLight := regionPixels(tester.Image(), image.Rect(2, 2, 12, 12))
 	darkMode = true
-	a.Signals.Notify(kit.DomainTheme)
+	a.Appearance.BumpSkin()
 	tester.Frame()
 	if tl, br := avgLuminance(tester.Image(), sysTopLeft), avgLuminance(tester.Image(), sysBotRight); tl <= 0.70 || br >= 0.35 {
 		t.Fatalf("切至深色主题后跟随系统双主题缩略图卡对角分区应仍保持左上浅/右下深：topLeft=%.2f botRight=%.2f", tl, br)
@@ -122,7 +122,7 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 	}
 	// 切回浅色并确认缩略图卡仍各自保持隔离亮度。
 	darkMode = false
-	a.Signals.Notify(kit.DomainTheme)
+	a.Appearance.BumpSkin()
 	tester.Frame()
 	if avgLuminance(tester.Image(), lightCardRect) <= 0.70 || avgLuminance(tester.Image(), darkCardRect) >= 0.35 {
 		t.Fatal("切回浅色后浅/深缩略图卡应继续保持独立亮暗主题")
@@ -137,7 +137,8 @@ func TestAppearanceThemedBoxColorPickerNoRebuildAndReadingEntry(t *testing.T) {
 	}
 	for _, hex := range []string{"#FF3366", "#22AA88", "#6644EE"} {
 		a.Prefs.LightAccentColor = hex
-		a.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+		a.SyncSettingsSignals()
+		a.Signals.Notify(kit.DomainSettings)
 		tester.Frame()
 		if a.Settings.ColorPickerKey != "set-color-accent" {
 			t.Fatalf("调色 %s 期间 ColorPicker 弹层被异常关闭", hex)
@@ -274,4 +275,85 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 	if se := tester.StaticEffects(); len(se) > 0 {
 		t.Fatalf("StaticEffects: %v", se)
 	}
+}
+
+func TestContrastPreviewBumpsOnlyContrastPreviewRev(t *testing.T) {
+	darkMode := false
+	a, host, _ := newAppearanceTestApp(&darkMode)
+	a.Prefs.ReduceMotion = "on"
+	m := locales.In("zh-Hans")
+	ss := a.SettingsSignals()
+
+	resolverRuns := 0
+	var lastContrast float64
+	tester := ui.NewTester(func() {
+		palRes := theme.NewResolver(func() theme.Target {
+			resolverRuns++
+			_ = a.Appearance.SkinRev()
+			_ = a.Appearance.ContrastPreviewRev()
+			_ = ss.Theme.Get()
+			_ = ss.ModeColors.Get()
+			_ = ss.ModePrefs.Get()
+			lastContrast = a.Prefs.ContrastValueFor(darkMode)
+			return theme.Target{
+				Dark:     darkMode,
+				Accent:   a.Prefs.ResolvedAccentColorFor(darkMode),
+				Contrast: lastContrast,
+				Reduced:  true,
+			}
+		})
+		theme.Bind(palRes)
+		ui.ScrollView().Key("contrast-preview-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
+				BuildAppearancePage(a, host, m)
+			})
+		})
+	}, 960, 2200)
+	defer tester.Close()
+	tester.Frame()
+
+	var sliderRect ui.Rect
+	foundSlider := false
+	for _, info := range tester.AccessAll() {
+		if info.Role == ui.RoleSlider && info.Name == m.SettingsContrastTitle() {
+			sliderRect = info.Bounds
+			foundSlider = true
+			break
+		}
+	}
+	if !foundSlider {
+		t.Fatalf("未找到对比度滑块 %q", m.SettingsContrastTitle())
+	}
+
+	previewBefore := ui.Untrack(a.Appearance.ContrastPreviewRev)
+	appRevBefore := ss.AppearanceRev.Peek()
+	genRevBefore := ss.GeneralRev.Peek()
+	modePrefsBefore := ss.ModePrefs.Peek()
+	runsBefore := resolverRuns
+
+	// 拖动中仅触发 OnPreview：必须递增 ContrastPreviewRev 并刷新主题解析器，严禁触发 SyncSettingsSignals。
+	startPt := ui.Point{X: sliderRect.X + sliderRect.W*0.30, Y: sliderRect.Y + sliderRect.H/2}
+	dragPt := ui.Point{X: sliderRect.X + sliderRect.W*0.85, Y: sliderRect.Y + sliderRect.H/2}
+	tester.Press(startPt, 0)
+	tester.MoveTo(dragPt)
+	tester.Frame()
+
+	if ui.Untrack(a.Appearance.ContrastPreviewRev) <= previewBefore {
+		t.Fatalf("对比度滑块 OnPreview 未递增 ContrastPreviewRev：%d -> %d", previewBefore, ui.Untrack(a.Appearance.ContrastPreviewRev))
+	}
+	if resolverRuns <= runsBefore || lastContrast <= 0.6 {
+		t.Fatalf("对比度 OnPreview 应驱动主题解析器实时生效：runs=%d->%d contrast=%.2f", runsBefore, resolverRuns, lastContrast)
+	}
+	if ss.AppearanceRev.Peek() != appRevBefore || ss.GeneralRev.Peek() != genRevBefore || ss.ModePrefs.Peek() != modePrefsBefore {
+		t.Fatalf("对比度 OnPreview 严禁调用 SyncSettingsSignals：appRev=%d->%d genRev=%d->%d",
+			appRevBefore, ss.AppearanceRev.Peek(), genRevBefore, ss.GeneralRev.Peek())
+	}
+
+	// 松手触发 OnCommit 后才同步设置信号。
+	tester.Release(dragPt)
+	tester.Frame()
+	if ss.ModePrefs.Peek() == modePrefsBefore {
+		t.Fatalf("对比度滑块 OnCommit 后应同步 ModePrefs 快照：got=%+v", ss.ModePrefs.Peek())
+	}
+	assertCleanSignals(t, tester)
 }

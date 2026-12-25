@@ -102,10 +102,12 @@ func replaceActiveCompactionRun(view *state.SessionView, next session.Compaction
 				next.AfterSeq = cur.AfterSeq
 			}
 			view.CompactionRuns[i] = next
+			view.SyncEnvCompactionCount()
 			return
 		}
 	}
 	view.CompactionRuns = append(view.CompactionRuns, next)
+	view.SyncEnvCompactionCount()
 }
 
 func isLiveCompactionStatus(status string) bool {

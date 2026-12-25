@@ -424,12 +424,15 @@ func (a *view) buildToolPathHeader(key, shownPath, openPath string, m locales.Me
 }
 
 func (a *view) buildSnippetCodeBox(key, raw string, isShell, softFill bool, maxH float32) {
-	curP := theme.Reader().Peek()
-	codeview.CodeBox(codeview.CodeBoxSpec{
-		Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
-		FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
-		CodeTheme: chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
-		Labels: codeviewLabelsForLocale(ui.Untrack(ui.Current().Locale)),
+	c := ui.Current()
+	ui.DynamicOn(c.Locale, func(loc string) {
+		curP := theme.Reader().Peek()
+		codeview.CodeBox(codeview.CodeBoxSpec{
+			Key: key, Raw: raw, IsShell: isShell, IsJSON: !isShell, SoftFill: softFill, MaxHeight: maxH,
+			FontFamily: a.app.ResolvedCodeFont(), FontSize: max(float32(11.5), a.app.Prefs.CodeFontSizeValue()-1),
+			CodeTheme: chatmd.ReplyMarkdownTheme(a.app, curP).CodeColors, Reduced: a.app.ReduceMotion() || curP.Reduced,
+			Labels: codeviewLabelsForLocale(loc),
+		})
 	})
 }
 func (a *view) buildCommandCodeBox(key, cmd string, softFill bool) {

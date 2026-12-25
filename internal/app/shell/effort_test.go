@@ -89,7 +89,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		clickRatio(tc.ratio)
-		if !h.app.ActivePaneScope().ModelMenu.Open {
+		if !h.app.ActivePaneScope().ModelMenu.IsOpen() {
 			t.Fatalf("切到 %s 档后统一弹层不应自动关闭", tc.label)
 		}
 		if got := chatmodelmenu.ActiveThinkingEffort(&h.app.App, &h.app.chat.modelmenu); got != tc.effort {
@@ -139,7 +139,7 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	// 按 Escape 关闭弹层。
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.app.ActivePaneScope().ModelMenu.Open {
+	if h.app.ActivePaneScope().ModelMenu.IsOpen() {
 		t.Fatal("按 Escape 后统一弹层应关闭")
 	}
 

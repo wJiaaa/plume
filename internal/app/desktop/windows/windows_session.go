@@ -73,14 +73,22 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 
 // windowPaletteReader 为独立弹出窗口构造响应式主题读取器，供 BindPopoutWindowAppearance 一次性同步原生 ui.Theme 与字体栈。
 func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
+	ss := a.app.SettingsSignals()
+	watchAppearance := func() {
+		_ = a.app.Appearance.SkinRev()
+		_ = a.app.Appearance.ContrastPreviewRev()
+		_ = ss.Theme.Get()
+		_ = ss.ModeColors.Get()
+		_ = ss.ModePrefs.Get()
+	}
 	if a.host.ResolvedDarkTarget == nil && a.host.ResolvedThemePalette != nil {
 		return ui.NewMemo(func() theme.Palette {
-			a.app.Signals.Watch(kit.DomainTheme)
+			watchAppearance()
 			return a.host.ResolvedThemePalette()
 		})
 	}
 	return kit.NewThemeResolver(func() kit.ThemeTarget {
-		a.app.Signals.Watch(kit.DomainTheme)
+		watchAppearance()
 		return a.resolvedWindowThemeTarget(true)
 	})
 }

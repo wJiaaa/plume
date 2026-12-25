@@ -165,7 +165,7 @@ func (a *view) buildSelectionQuoteHostCore(
 			_ = quoteTick.Get()
 		}
 		_, scrollY := q.EnsureTick().Get(), readScrollY()
-		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins)
+		a.watchDomains(kit.DomainPlugins)
 		if selectHost.Selecting() || q.Pressing {
 			return selQuoteGeom{}
 		}
@@ -176,8 +176,8 @@ func (a *view) buildSelectionQuoteHostCore(
 		}
 		paneOverlayOpen := cp != nil && cp.Composer != nil && (cp.Composer.Ac.Open || cp.Composer.QuotePreviewID != "")
 		isPopoutWin := (winScope != nil && winScope.Popout) || (cp != nil && cp.IsPopout())
-		blocked := paneOverlayOpen
-		if !blocked && isPopoutWin {
+		var overlayBlocked bool
+		if isPopoutWin {
 			popWin := winScope
 			if (popWin == nil || !popWin.Popout) && cp != nil {
 				popWin = a.app.WindowForPane(cp)
@@ -188,12 +188,20 @@ func (a *view) buildSelectionQuoteHostCore(
 			} else if cp != nil {
 				winID = cp.ID
 			}
-			blocked = a.app.HasPopoutModalOpen(winID) ||
-				(popWin != nil && (popWin.AnchorPaneID != "" || popWin.HasAnyPanePopoverOpen()))
-		} else if !blocked {
-			blocked = a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
+			modalOpen := a.app.WatchPopoutModalOpen(winID)
+			popoverOpen := false
+			if popWin != nil {
+				popWin.OverlaySignals().WatchAllOverlaySignals()
+				_ = popWin.EnvCard.Version()
+				_ = popWin.EnvRuntime.Version()
+				popoverOpen = popWin.AnchorPaneID != "" || popWin.HasAnyPanePopoverOpen()
+			}
+			overlayBlocked = modalOpen || popoverOpen
+		} else {
+			_ = a.app.WatchOverlayVersion()
+			overlayBlocked = a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
 		}
-		if blocked {
+		if paneOverlayOpen || overlayBlocked {
 			return selQuoteGeom{}
 		}
 		if !selectHost.FocusWithin() {

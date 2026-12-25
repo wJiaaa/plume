@@ -101,8 +101,10 @@ func CommitView(a *state.App, h *Host, view appearance.View, syncAppearance bool
 	if syncAppearance && DesiredNativeThemeSource(a) != prevSrc {
 		SyncNativeAppearance(a)
 	}
+	a.Appearance.BumpSkin()
+	a.Appearance.BumpBackdrop()
 	notifyPopout(h)
-	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 }
 
 // DesiredNativeThemeSource 计算当前应同步至系统原生窗口（NSAppearance）的明暗源。
@@ -199,7 +201,7 @@ func SetThemeSource(a *state.App, h *Host, source mygo.ThemeSource) {
 		a.Host.ApplyThemeSource(source)
 	}
 	a.SavePreferences()
-	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainSettings)
 	notifyPopout(h)
 }
 
@@ -218,7 +220,7 @@ func SetWindowVibrancy(a *state.App, on bool) {
 	if a.WindowVibrancySupported() && a.Host.SetVibrancy != nil {
 		a.Host.SetVibrancy(on)
 	}
-	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 // SetFontSmoothingPreference 切换 macOS 字体平滑偏好、同步应用域 NSUserDefaults 并在需要时提示重启生效。
@@ -293,7 +295,7 @@ func SwitchSystemTheme(a *state.App, h *Host, source mygo.ThemeSource) error {
 	} else {
 		SetThemeSource(a, h, source)
 	}
-	a.Signals.Notify(kit.DomainTheme, kit.DomainOverlays, kit.DomainSettings)
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 	return nil
 }
 

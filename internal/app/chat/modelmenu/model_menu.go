@@ -39,39 +39,19 @@ type modelMenuSection struct {
 	foldable bool  // 收藏列表不能折：它已经是短的那版了
 }
 
-// syncAllModelMenuSignals 差量同步主窗口与所有独立会话副窗已注册窗格的模型目录信号，避免广播粗粒度 DomainOverlays。
-func (a *view) syncAllModelMenuSignals() {
-	syncWin := func(w *state.WindowScope) {
-		if w == nil {
-			return
-		}
-		for _, id := range w.ActiveOverlayPaneIDs() {
-			if ps := w.Pane(id); ps != nil {
-				ps.SyncModelMenuSignals()
-			}
-		}
-	}
-	syncWin(a.app.MainWindow())
-	for _, sw := range a.app.SessionWindows {
-		if sw != nil && sw.Scope != nil {
-			syncWin(sw.Scope)
-		}
-	}
-}
-
 // toggleModelStar 对齐 Plume toggleFavourite：加在末尾、取消保序，避免重排常用列表。
 func (a *view) toggleModelStar(id string) {
 	for i, st := range a.app.Prefs.StarredModels {
 		if st == id {
 			a.app.Prefs.StarredModels = append(a.app.Prefs.StarredModels[:i], a.app.Prefs.StarredModels[i+1:]...)
 			a.app.SavePreferences()
-			a.syncAllModelMenuSignals()
+			a.app.BumpModelCatalogRev()
 			return
 		}
 	}
 	a.app.Prefs.StarredModels = append(a.app.Prefs.StarredModels, id)
 	a.app.SavePreferences()
-	a.syncAllModelMenuSignals()
+	a.app.BumpModelCatalogRev()
 }
 
 // filterModelGroupsFor 对齐 Plume model-grouping.ts filterGroups：
@@ -134,32 +114,24 @@ func (a *view) openModelMenuFor(cp *state.ChatPane) {
 	}
 	// 因为左右分屏与独立副窗模型菜单相互独立，所以这里仅关闭本窗格自身的旧弹层，绝不误关兄弟分屏或他窗。
 	ps.CloseTransientPopovers()
-	ps.ModelMenu.Open = true
+	ps.ModelMenu.Reset()
 	win.SetAnchorPane(cp)
 	if a.paneHasAdjustableThinking(cp) {
 		_, _, idx := a.thinkingModelAndOptionsForPane(cp)
 		ps.ThinkingSliderVal = float64(idx)
 	}
-	ps.ModelMenu.Query = ""
-	ps.ModelMenu.PrevQuery = ""
-	ps.ModelMenu.Pick = state.RailPickAll
-	ps.ModelMenu.Active = 0
-	ps.ModelMenu.Keyed = false
 	kit.EnsureScroll(&ps.ModelMenu.Scroll).ScrollTo(0, 0)
-	ps.ModelMenu.PtrInit = false
-	ps.ModelMenu.LastPtr = ui.Point{X: -1, Y: -1}
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(true)
 }
 
 func (a *view) closeModelMenuFor(ps *state.PaneScope) {
-	if ps == nil || !ps.ModelMenu.Open {
+	if ps == nil || !ps.ModelMenu.IsOpen() {
 		return
 	}
-	ps.ModelMenu.Open = false
 	if win := ps.Window(); win != nil && win.AnchorPaneID == ps.PaneID {
 		win.ClearAnchorPane()
 	}
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(false)
 }
 
 // composerModelTriggerLabelFor 返回目标 ChatPane 生效模型及其展示名称（重名时带供应商前缀）。
@@ -279,11 +251,10 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		}
 		return base
 	})
-	// 因为 openModelMenuFor/closeModelMenuFor 仅差量同步本窗格 PaneSignals，所以直接订阅窗格信号，避免跨分屏争抢全局锚点。
+	// 因为每个窗格持有独立的 ModelMenu 单源信号，所以直接订阅本窗格 WatchOpen，避免跨分屏争抢全局锚点。
 	ps := a.app.PaneScopeFor(cp)
-	paneSig := ps.PaneSignals()
 	openHereMemo := ui.NewMemo(func() bool {
-		return paneSig != nil && paneSig.ModelMenuOpen.Get()
+		return ps != nil && ps.ModelMenu.WatchOpen()
 	})
 	isReduced := func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)

@@ -145,12 +145,8 @@ func (a *view) unreadNotificationCount() int {
 	}
 	n := len(seenSessions)
 	if a.host.NotificationItems != nil {
-		loc := ""
-		if a.app.Host.ChosenLocale != nil {
-			loc = a.app.Host.ChosenLocale()
-		}
 		seenPlugin := map[string]bool{}
-		for i, item := range a.host.NotificationItems(locales.In(loc)) {
+		for i, item := range a.host.NotificationItems(locales.In(locales.ActiveLocale())) {
 			if !item.Unread {
 				continue
 			}

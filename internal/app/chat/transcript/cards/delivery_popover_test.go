@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -428,7 +427,6 @@ func TestDeliveryPopoverRefreshesMountedDiffOnThemeFlip(t *testing.T) {
 
 	// 保持弹层打开状态，原地切换至深色主题。
 	darkSig.Set(true)
-	a.Signals.Notify(kit.DomainTheme)
 	tt.Frame()
 	tt.Frame()
 

@@ -82,6 +82,7 @@ func TestBotsAndGroupTopHeaderAcrossPlatforms(t *testing.T) {
 			h.tester.SetTitleBar(prof.bar)
 			h.tester.Resize(1240, 760)
 			h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+			h.app.BumpUpd()
 			h.settle()
 
 			chatSID, _, groupAName, _, _, botName := seedBotsTwoGroups(t, h)
@@ -285,6 +286,7 @@ func TestBotsGroupNarrowHeaderHidesMembersAndKeepsGear(t *testing.T) {
 	})
 	// 缩窄到 760 宽、侧栏打开、面板打开并带更新按钮，使页头行宽低于 190px 触发成员数收起且齿轮仍完整可见。
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+	h.app.BumpUpd()
 	h.app.SidebarOpen = true
 	h.setPanelOpen(true)
 	h.tester.Resize(760, 760)
@@ -309,6 +311,7 @@ func TestBotsSwitchFrameByFrameNoBlankOrTitleMismatch(t *testing.T) {
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+	h.app.BumpUpd()
 	h.settle()
 
 	chatSID, _, groupAName, _, groupBName, botName := seedBotsTwoGroups(t, h)
@@ -441,6 +444,7 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.BumpUpd()
 		h.settle()
 
 		chatSID, _, groupAName, _, _, botName := seedBotsTwoGroups(t, h)
@@ -498,11 +502,10 @@ func TestDumpChrome2MainScreenshots(t *testing.T) {
 		if prof.name == "windows" {
 			h.tester.SetDark(true)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays, kit.DomainTheme)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_group_dark")
 			h.tester.SetDark(false)
-			h.app.Signals.Notify(kit.DomainTheme)
 			h.settle()
 		}
 

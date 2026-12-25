@@ -10,15 +10,14 @@ import (
 	"plume/internal/app/state/kit/pane"
 )
 
-// CloseAllModelMenus 关闭本窗口全部窗格的模型选择菜单并差量同步对应窗格信号。
+// CloseAllModelMenus 关闭本窗口全部窗格的模型选择菜单并同步窗口聚合遮挡信号。
 func (w *WindowScope) CloseAllModelMenus() {
 	if w == nil {
 		return
 	}
 	for _, ps := range w.panes {
-		if ps != nil && ps.ModelMenu.Open {
-			ps.ModelMenu.Open = false
-			ps.SyncModelMenuSignals()
+		if ps != nil && ps.ModelMenu.IsOpen() {
+			ps.ModelMenu.SetOpen(false)
 		}
 	}
 	w.SyncAnyPanePopoverSignal()
@@ -30,7 +29,7 @@ func (w *WindowScope) HasAnyPaneModelMenuOpen() bool {
 		return false
 	}
 	for _, ps := range w.panes {
-		if ps != nil && ps.ModelMenu.Open {
+		if ps != nil && ps.ModelMenu.IsOpen() {
 			return true
 		}
 	}
@@ -83,6 +82,7 @@ func (w *WindowScope) CloseTransientPopovers() {
 		a.SessionList.Shortcuts.CloseTransient()
 		if a.HostRuntime.Upd.HeaderPopoverOpen {
 			a.HostRuntime.Upd.HeaderPopoverOpen, a.HostRuntime.Upd.HeaderPopoverClosedAt = false, time.Now()
+			a.BumpUpd()
 		}
 		if a.Host.ClosePanelAddMenu != nil {
 			a.Host.ClosePanelAddMenu()
@@ -226,7 +226,7 @@ func (ps *PaneScope) HasTransientPopoverOpen() bool {
 	if ps == nil {
 		return false
 	}
-	if ps.ModelMenu.Open || ps.PermOpen || ps.ContextOpen {
+	if ps.ModelMenu.IsOpen() || ps.PermOpen || ps.ContextOpen {
 		return true
 	}
 	if ps.Pane != nil && ps.Pane.Composer != nil {
@@ -240,7 +240,7 @@ func (ps *PaneScope) CloseTransientPopovers() {
 	if ps == nil {
 		return
 	}
-	ps.ModelMenu.Open = false
+	ps.ModelMenu.SetOpen(false)
 	ps.PermOpen = false
 	ps.ContextOpen = false
 	if ps.Pane != nil && ps.Pane.Composer != nil {
@@ -270,42 +270,12 @@ func (ps *PaneScope) PaneSignals() *PaneReactiveSignals {
 	if ps.Reactive != nil {
 		return ps.Reactive
 	}
-	mm := &ps.ModelMenu
 	s := &PaneReactiveSignals{
-		ModelMenuOpen:       ui.NewSignal(mm.Open),
-		ModelMenuQuery:      ui.NewSignal(mm.Query),
-		ModelMenuPick:       ui.NewSignal(mm.Pick),
-		ModelMenuActive:     ui.NewSignal(mm.Active),
-		ModelMenuKeyed:      ui.NewSignal(mm.Keyed),
-		ModelMenuCatalogRev: ui.NewSignal(uint64(0)),
-		ContextMenuOpen:     ui.NewSignal(ps.ContextOpen),
-		PermOpen:            ui.NewSignal(ps.PermOpen),
-		modelCatalogHash:    ps.modelMenuCatalogHash(),
+		ContextMenuOpen: ui.NewSignal(ps.ContextOpen),
+		PermOpen:        ui.NewSignal(ps.PermOpen),
 	}
 	ps.Reactive = s
 	return s
-}
-
-func (ps *PaneScope) modelMenuCatalogHash() uint64 {
-	if ps == nil {
-		return 0
-	}
-	var appGen uint64
-	var modelsLen int
-	var starred []string
-	if ps.win != nil && ps.win.app != nil {
-		appGen = ps.win.app.ModelCatalogGen
-		modelsLen = len(ps.win.app.Models)
-		starred = ps.win.app.Prefs.StarredModels
-	}
-	h := kit.FnvMixUint64(14695981039346656037, ps.ModelMenu.Gen)
-	h = kit.FnvMixUint64(h, appGen)
-	h = kit.FnvMixUint64(h, uint64(modelsLen))
-	h = kit.FnvMixUint64(h, uint64(len(starred)))
-	for _, id := range starred {
-		h = kit.FnvMixString(h, id)
-	}
-	return h
 }
 
 // SyncSignals 差量同步本窗格的全部细粒度信号并同步所属窗口的聚合遮挡信号。
@@ -313,36 +283,8 @@ func (ps *PaneScope) SyncSignals() {
 	if ps == nil {
 		return
 	}
-	ps.SyncModelMenuSignals()
 	ps.SyncContextPopoverSignals()
 	ps.SyncPermSignals()
-}
-
-// SyncModelMenuSignals 仅差量同步本窗格的模型菜单细粒度信号，不惊动兄弟窗格或其他浮层。
-func (ps *PaneScope) SyncModelMenuSignals() {
-	if ps == nil {
-		return
-	}
-	if s := ps.Reactive; s != nil {
-		mm := &ps.ModelMenu
-		if !mm.Open {
-			syncOverlaySignal(s.ModelMenuOpen, false)
-		}
-		syncOverlaySignal(s.ModelMenuQuery, mm.Query)
-		syncOverlaySignal(s.ModelMenuPick, mm.Pick)
-		syncOverlaySignal(s.ModelMenuActive, mm.Active)
-		syncOverlaySignal(s.ModelMenuKeyed, mm.Keyed)
-		if nextH := ps.modelMenuCatalogHash(); nextH != s.modelCatalogHash {
-			s.modelCatalogHash = nextH
-			bumpOverlayRev(s.ModelMenuCatalogRev)
-		}
-		if mm.Open {
-			syncOverlaySignal(s.ModelMenuOpen, true)
-		}
-	}
-	if ps.win != nil {
-		ps.win.SyncAnyPanePopoverSignal()
-	}
 }
 
 // SyncContextPopoverSignals 仅差量同步本窗格的上下文用量弹层开关信号。
@@ -391,21 +333,6 @@ func (w *WindowScope) workflowRevertModalHash() uint64 {
 	return h
 }
 
-func (w *WindowScope) envCardMetaHash() uint64 {
-	if w == nil || w.app == nil {
-		return 0
-	}
-	p := w.app.Prefs.EnvironmentCardPrefs()
-	h := uint64(14695981039346656037)
-	h = kit.FnvMixBool(h, p.Open)
-	h = kit.FnvMixUint64(h, uint64(len(p.Collapsed)))
-	h = kit.FnvMixUint64(h, uint64(len(p.Hidden)))
-	h = kit.FnvMixUint64(h, w.app.AgentRuntime.RepoScriptsCache.Gen)
-	h = kit.FnvMixBool(h, w.app.AgentRuntime.RepoScriptsCache.Loading)
-	h = kit.FnvMixUint64(h, uint64(len(w.app.AgentRuntime.RepoScriptsCache.Scripts)))
-	return h
-}
-
 func (w *WindowScope) storageConfirmOpen() bool {
 	return w != nil && (w.Confirms.StoragePurge != nil || len(w.Confirms.ArchivedBatchDeleteIDs) > 0)
 }
@@ -413,10 +340,6 @@ func (w *WindowScope) storageConfirmOpen() bool {
 func (w *WindowScope) filesConfirmOpen() bool {
 	return w != nil && ((w.Confirms.FileDelete != nil && len(w.Confirms.FileDelete.Paths) > 0) ||
 		w.Confirms.FileConflict != nil)
-}
-
-func (w *WindowScope) envCardOverlayOpen() bool {
-	return w != nil && (w.EnvCard.HasOpenOverlay() || w.EnvRuntime.HasOpenMenu())
 }
 
 // OverlaySignals 惰性创建并返回本窗口专属的窗口级细粒度响应式信号集合（构建期零 Set 写入）。
@@ -444,7 +367,6 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 		CmdKOpen:             ui.NewSignal(ck.Open),
 		CmdKQuery:            ui.NewSignal(ck.Query),
 		CmdKActive:           ui.NewSignal(ck.Active),
-		ConfirmTargetPane:    ui.NewSignal(cf.TargetPaneID),
 		BypassConfirm:        ui.NewSignal(cf.Bypass),
 		RevertConfirm:        ui.NewSignal(cf.Revert),
 		RetryConfirm:         ui.NewSignal(cf.Retry),
@@ -456,14 +378,11 @@ func (w *WindowScope) OverlaySignals() *OverlayReactiveSignals {
 		WorkflowRevertOpen:   ui.NewSignal(wfRevert),
 		WorkflowRevertKey:    ui.NewSignal(w.workflowRevertModalHash()),
 		WorkflowUndoOpen:     ui.NewSignal(wfUndo),
-		EnvCardOverlayOpen:   ui.NewSignal(w.envCardOverlayOpen()),
-		EnvCardRev:           ui.NewSignal(uint64(0)),
 		HoverCardKind:        ui.NewSignal(hc.ShownKind),
 		HoverCardID:          ui.NewSignal(hc.ShownID),
 		HoverCardRect:        ui.NewSignal(hc.ShownRect),
 		HoverCardStatsRev:    ui.NewSignal(uint64(0)),
 		AnyPanePopoverOpen:   ui.NewSignal(w.HasAnyPanePopoverOpen()),
-		envCardHash:          w.envCardMetaHash(),
 	}
 	w.Reactive = s
 	return s
@@ -485,7 +404,6 @@ func (w *WindowScope) SyncOverlaySignals() {
 	if w.Reactive != nil {
 		w.SyncCmdKSignals()
 		w.SyncConfirmDialogSignals()
-		w.SyncEnvCardSignals()
 		w.SyncHoverCardSignals()
 		w.SyncAnyPanePopoverSignal()
 	}
@@ -518,7 +436,6 @@ func (w *WindowScope) SyncConfirmDialogSignals() {
 		return
 	}
 	s, cf := w.Reactive, &w.Confirms
-	syncOverlaySignal(s.ConfirmTargetPane, cf.TargetPaneID)
 	syncOverlaySignal(s.BypassConfirm, cf.Bypass)
 	syncOverlaySignal(s.RevertConfirm, cf.Revert)
 	syncOverlaySignal(s.RetryConfirm, cf.Retry)
@@ -533,19 +450,6 @@ func (w *WindowScope) SyncConfirmDialogSignals() {
 		uc := w.app.AgentRuntime.Workflow.UndoConfirm
 		syncOverlaySignal(s.WorkflowRevertOpen, rm != nil && w.OwnsSharedConfirm(rm.WindowID))
 		syncOverlaySignal(s.WorkflowUndoOpen, uc != nil && w.OwnsSharedConfirm(uc.WindowID))
-	}
-}
-
-// SyncEnvCardSignals 仅差量同步本窗口的环境卡片浮层开关与元数据修订信号。
-func (w *WindowScope) SyncEnvCardSignals() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	s := w.Reactive
-	syncOverlaySignal(s.EnvCardOverlayOpen, w.envCardOverlayOpen())
-	if nextH := w.envCardMetaHash(); nextH != s.envCardHash {
-		s.envCardHash = nextH
-		bumpOverlayRev(s.EnvCardRev)
 	}
 }
 
@@ -570,15 +474,6 @@ func (w *WindowScope) NotifyHoverCardStats() {
 	if w != nil && w.Reactive != nil {
 		bumpOverlayRev(w.Reactive.HoverCardStatsRev)
 	}
-}
-
-// NotifyEnvCardChanged 递增本窗口环境卡局部修订号并同步浮层开关，不广播粗粒度 DomainOverlays。
-func (w *WindowScope) NotifyEnvCardChanged() {
-	if w == nil || w.Reactive == nil {
-		return
-	}
-	w.SyncEnvCardSignals()
-	bumpOverlayRev(w.Reactive.EnvCardRev)
 }
 
 // BindOverlaysDomainBridge 在本窗口常驻根作用域绑定专属粗→细差量桥接，并在卸载时自动释放。

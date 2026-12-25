@@ -232,7 +232,8 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 		}
 		return nil
 	}
-	r, openSig := theme.Reader(), st.OpenSignal()
+	st.ensureSignals()
+	r, openSig := theme.Reader(), st.openSig
 	displayMemo := ui.NewMemo(func() string {
 		return DisplayLabel(read(spec.SelectedID), readOptions(), read(spec.FollowDefaultLabel))
 	})

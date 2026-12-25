@@ -69,6 +69,16 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 	return false
 }
 
+func (a *view) watchModalBackdropOpen() bool {
+	_ = a.app.WatchModalOverlayVersion()
+	return a.hasModalBackdropOpen()
+}
+
+func (a *view) watchBlockingNavModal(allowSettings, allowCmdK bool) bool {
+	_ = a.app.WatchModalOverlayVersion()
+	return a.hasBlockingNavModal(allowSettings, allowCmdK)
+}
+
 func (a *view) toggleSidebarClean() {
 	a.app.MainWindow().CloseTransientPopovers()
 	a.app.SidebarOpen = !a.app.SidebarOpen
@@ -82,13 +92,7 @@ func (a *view) toggleSidebarClean() {
 // buildWindowsCaptionButtons 绘制主窗口右上角最小化、最大化/还原、关闭三枚自绘按钮（每枚宽 46px）；
 // 当全局弹窗/灯箱/设置遮罩打开时按浅色 40% / 深色 50% 压暗，避免系统亮钮浮在暗幕上方突兀刺眼。
 func (a *view) buildWindowsCaptionButtons(h float32) {
-	a.buildWindowsCaptionButtonsContentLive(h, kit.WindowCaptionButtonWidth, "win", func() bool {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		a.app.Signals.Watch(kit.DomainSettings)
-		a.app.Signals.Watch(kit.DomainSidebar)
-		a.app.Signals.Watch(kit.DomainPanel)
-		return a.hasModalBackdropOpen()
-	}, func() bool {
+	a.buildWindowsCaptionButtonsContentLive(h, kit.WindowCaptionButtonWidth, "win", a.watchModalBackdropOpen, func() bool {
 		a.app.Signals.Watch(kit.DomainOverlays)
 		return a.app.MainWindow().Maximized
 	}, a.app.Host.MinimizeMainWindow, a.app.Host.ToggleMaximizeMainWindow, a.app.Host.CloseMainWindow)

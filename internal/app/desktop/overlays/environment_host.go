@@ -2,8 +2,6 @@
 package overlays
 
 import (
-	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,9 +13,6 @@ import (
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
-	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent/workflow"
-	"plume/internal/core/llm"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 )
@@ -83,103 +78,64 @@ func (a *view) openCWDWithTarget(targetID, cwd string) {
 }
 
 func (a *view) saveEnvironmentCardPrefs(next envview.Prefs) {
-	norm := next.Normalized()
-	a.app.Prefs.EnvironmentCard = &norm
+	a.app.SetEnvironmentCardPrefs(next)
 	a.app.SavePreferences()
-	mainWin := a.app.MainWindow()
-	mainWin.NotifyEnvCardChanged()
-	if curWin := a.app.CurrentWindow(); curWin != nil && curWin != mainWin {
-		curWin.NotifyEnvCardChanged()
-	}
 	a.app.Signals.Notify(kit.DomainSettings)
 }
 
-// populateEnvironmentRefHost 从当前会话消息流按序去重采集文件引用与图片缩略图（零同步磁盘 I/O）并挂接预览/灯箱回调。
+// populateEnvironmentRefHost 从会话增量投影读取去重后的文件引用、图片缩略图与已批准计划（零同步磁盘 I/O）并挂接预览/灯箱回调。
 func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionView) {
-	if host == nil || sv == nil || len(sv.Messages) == 0 {
+	if host == nil || sv == nil {
 		return
 	}
-	seenFiles := make(map[string]struct{})
-	seenImages := make(map[string]struct{})
-	var refFiles []envview.ReferenceFile
-	var refImages []envview.ReferenceImage
-	var dedupedImages []llm.Content
-	var approvedPlans []envview.ApprovedPlanRef
+	refFiles, dedupedImages := sv.EnvRefs()
+	cachedPlans := sv.ApprovedPlans()
+	if len(refFiles) == 0 && len(dedupedImages) == 0 && len(cachedPlans) == 0 {
+		return
+	}
 
-	addImage := func(img llm.Content) {
-		path, data := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data)
-		key := path
-		if key == "" {
-			key = data
-		}
-		if key == "" {
-			return
-		}
-		if _, dup := seenImages[key]; dup {
-			return
-		}
-		seenImages[key] = struct{}{}
-		// 因为冷缓存重启时缩略图需经后台池异步解码，此处按槽位延迟查询并仅在加载中订阅 MediaBitmaps 版本，
-		// 就绪后自动停止订阅，既解决停在占位图标的问题，又避免整块环境卡片随无关图片解码重建。
-		resolveBmp := func() *ui.Bitmap {
-			if path != "" {
-				bmp, loading := media.MediaThumbBitmapState(a.app, path, state.MediaThumbSmallMax)
+	var refImages []envview.ReferenceImage
+	if len(dedupedImages) > 0 {
+		refImages = make([]envview.ReferenceImage, 0, len(dedupedImages))
+		for _, img := range dedupedImages {
+			path, data := strings.TrimSpace(img.Path), strings.TrimSpace(img.Data)
+			key := path
+			if key == "" {
+				key = data
+			}
+			// 因为冷缓存重启时缩略图需经后台池异步解码，此处按槽位延迟查询并仅在加载中订阅 MediaBitmaps 版本，
+			// 就绪后自动停止订阅，既解决停在占位图标的问题，又避免整块环境卡片随无关图片解码重建。
+			resolveBmp := func() *ui.Bitmap {
+				if path != "" {
+					bmp, loading := media.MediaThumbBitmapState(a.app, path, state.MediaThumbSmallMax)
+					if bmp != nil || !loading {
+						return bmp
+					}
+					_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
+					bmp, _ = media.MediaThumbBitmapState(a.app, path, state.MediaThumbSmallMax)
+					return bmp
+				}
+				bmp, loading := a.inlineImageBitmapState(data)
 				if bmp != nil || !loading {
 					return bmp
 				}
 				_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
-				bmp, _ = media.MediaThumbBitmapState(a.app, path, state.MediaThumbSmallMax)
+				bmp, _ = a.inlineImageBitmapState(data)
 				return bmp
 			}
-			bmp, loading := a.inlineImageBitmapState(data)
-			if bmp != nil || !loading {
-				return bmp
+			imgName := strings.TrimSpace(img.Name)
+			if imgName == "" {
+				imgName = strings.TrimSpace(img.Label)
 			}
-			_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
-			bmp, _ = a.inlineImageBitmapState(data)
-			return bmp
-		}
-		imgName := strings.TrimSpace(img.Name)
-		if imgName == "" {
-			imgName = strings.TrimSpace(img.Label)
-		}
-		if imgName == "" && strings.TrimSpace(img.SourcePath) != "" {
-			imgName = filepath.Base(strings.TrimSpace(img.SourcePath))
-		}
-		refImages = append(refImages, envview.ReferenceImage{Key: key, Name: imgName, ResolveBitmap: resolveBmp})
-		dedupedImages = append(dedupedImages, img)
-	}
-
-	for _, msg := range sv.Messages {
-		if msg == nil {
-			continue
-		}
-		if msg.Mine {
-			for _, f := range msg.FileRefs {
-				p := strings.TrimSpace(f.Path)
-				if p == "" {
-					continue
-				}
-				if _, dup := seenFiles[p]; dup {
-					continue
-				}
-				seenFiles[p] = struct{}{}
-				name := strings.TrimSpace(f.Name)
-				if name == "" {
-					name = filepath.Base(p)
-				}
-				refFiles = append(refFiles, envview.ReferenceFile{Name: name, Path: p})
+			if imgName == "" && strings.TrimSpace(img.SourcePath) != "" {
+				imgName = filepath.Base(strings.TrimSpace(img.SourcePath))
 			}
-			for _, img := range msg.Images {
-				addImage(img)
-			}
-		}
-		for _, img := range msg.ToolImages {
-			addImage(img)
+			refImages = append(refImages, envview.ReferenceImage{Key: key, Name: imgName, ResolveBitmap: resolveBmp})
 		}
 	}
 
-	if cachedPlans := a.cachedApprovedPlansForEnv(sv); len(cachedPlans) > 0 {
+	var approvedPlans []envview.ApprovedPlanRef
+	if len(cachedPlans) > 0 {
 		approvedPlans = make([]envview.ApprovedPlanRef, 0, len(cachedPlans))
 		for _, pl := range cachedPlans {
 			approvedPlans = append(approvedPlans, envview.ApprovedPlanRef{
@@ -215,58 +171,6 @@ func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionV
 	}
 }
 
-func (a *view) cachedApprovedPlansForEnv(sv *state.SessionView) []statewf.ApprovedPlanEntry {
-	if sv == nil {
-		return nil
-	}
-	var sigBuf strings.Builder
-	fmt.Fprintf(&sigBuf, "m:%d", len(sv.Messages))
-	for i, msg := range sv.Messages {
-		if msg == nil || msg.Mine {
-			continue
-		}
-		for j, tc := range msg.ToolCalls {
-			if tc != nil && tc.Name == "submit_plan" && !tc.IsError && len(tc.Details) > 0 {
-				fmt.Fprintf(&sigBuf, "|%d:%d:%s:%d", i, j, tc.Id, len(tc.Details))
-			}
-		}
-	}
-	sig := sigBuf.String()
-	sid := sv.UiKey()
-	a.app.AgentRuntime.Workflow.EnsureInit()
-	if cached, ok := a.app.AgentRuntime.Workflow.ApprovedPlansCache[sid]; ok && cached.Signature == sig {
-		return cached.Items
-	}
-	var out []statewf.ApprovedPlanEntry
-	for _, msg := range sv.Messages {
-		if msg == nil || msg.Mine {
-			continue
-		}
-		for _, tc := range msg.ToolCalls {
-			if tc == nil || tc.Name != "submit_plan" || tc.IsError || len(tc.Details) == 0 {
-				continue
-			}
-			var det workflow.PlanDetails
-			if json.Unmarshal(tc.Details, &det) == nil && det.Status == "approved" {
-				out = append(out, statewf.ApprovedPlanEntry{
-					ToolCallID: tc.Id,
-					Title:      det.Title,
-					Plan:       det.Plan,
-					File:       det.File,
-					Notes:      det.Notes,
-					Handoff:    det.Handoff,
-					Model:      det.HandoffModel,
-				})
-			}
-		}
-	}
-	a.app.AgentRuntime.Workflow.ApprovedPlansCache[sid] = statewf.ApprovedPlansCacheEntry{
-		Signature: sig,
-		Items:     out,
-	}
-	return out
-}
-
 func (a *view) environmentHostFor(
 	m locales.Messages,
 	sessionID string,
@@ -292,9 +196,7 @@ func (a *view) environmentHostFor(
 			Running:    a.app.IsRunning(sessionID),
 			Reduced:    a.app.ReduceMotion(),
 			Prefs: func() envview.Prefs {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
-				_ = win.OverlaySignals().EnvCardRev.Get()
-				return a.app.Prefs.EnvironmentCardPrefs()
+				return a.app.EnvPrefs()
 			},
 			OnSavePrefs:     a.saveEnvironmentCardPrefs,
 			Mode:            envview.ResolveCardMode(envState.LastStageWidth),
@@ -357,7 +259,7 @@ func (a *view) loadCachedImportableScripts(projectRoot string, configured []core
 					a.app.AgentRuntime.RepoScriptsCache.Scripts = res.Scripts
 					a.app.AgentRuntime.RepoScriptsCache.At = time.Now()
 					a.app.AgentRuntime.RepoScriptsCache.Loading = false
-					a.app.NotifyAllEnvCardsChanged()
+					a.app.BumpRepoScriptsRev()
 				})
 			}()
 		}

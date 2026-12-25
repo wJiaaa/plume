@@ -68,6 +68,11 @@ type AgentRuntimeState struct {
 	ExtensionsHub         stateext.HubState
 	MemoryPreview         stateext.MemoryPreviewState
 	SettingsPluginsActive bool
+	envPrefs              envview.EnvPrefsSig
+	bgJobsAndWakeupsRev   *ui.Signal[uint64]
+	scriptsRev            *ui.Signal[uint64]
+	runningScriptsRev     *ui.Signal[uint64]
+	repoScriptsRev        *ui.Signal[uint64]
 }
 
 // LeaveExtensions 若当前处于活动栏「扩展」页则切回「对话」页。

@@ -468,3 +468,58 @@ func TestLightboxShareImageUsesNativeShareAndHandlesFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestLightboxRefreshesOnAsyncLocalMarkdownImageDecode(t *testing.T) {
+	workDir := t.TempDir()
+	imgPath := filepath.Join(workDir, "async-local.png")
+	raw, err := base64.StdEncoding.DecodeString(encodeSolidPNGBase64(t, 200, 140))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imgPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	updates := make(chan func(), 16)
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Dispatch: func(fn func()) { updates <- fn }})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+
+	a := &state.App{RT: rt, DataDir: t.TempDir(), Prefs: state.DefaultPreferences()}
+	a.Prefs.ReduceMotion = "on"
+
+	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
+		newView(a, nil).buildImageLightbox()
+	}, 900, 640)
+	t.Cleanup(tester.Close)
+	tester.SetLocale("zh-Hans")
+
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "async-local.png", Path: imgPath, Root: workDir}}, 0)
+	tester.Frame()
+
+	deadline := time.After(3 * time.Second)
+	decoded := false
+	for !decoded {
+		select {
+		case fn := <-updates:
+			fn()
+			tester.Frame()
+			frame := tester.Image()
+			minX, maxX := frame.Bounds().Max.X, -1
+			for y := frame.Bounds().Min.Y; y < frame.Bounds().Max.Y; y++ {
+				for x := frame.Bounds().Min.X; x < frame.Bounds().Max.X; x++ {
+					px := frame.RGBAAt(x, y)
+					if px.B > 180 && px.R < 90 && px.G > 90 && px.G < 170 {
+						minX, maxX = min(minX, x), max(maxX, x)
+					}
+				}
+			}
+			if w := maxX - minX + 1; w >= 190 && w <= 210 {
+				decoded = true
+			}
+		case <-deadline:
+			t.Fatal("本地 Markdown 图片异步解码完成后灯箱未通过 MarkdownImages.EnsureVersion 刷新绘制")
+		}
+	}
+	assertReactiveClean(t, tester)
+}

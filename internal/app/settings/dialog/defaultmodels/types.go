@@ -2,8 +2,6 @@
 package defaultmodels
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit/modelpicker"
@@ -23,11 +21,11 @@ const (
 
 // Host 定义「设置 › 默认模型」页读取各场景默认模型与回写持久化的最小宿主契约。
 type Host struct {
-	DefaultChatModel  string // 当前生效或已保存的全局默认对话模型 ID
-	DefaultImageModel string // 已保存的默认生图模型 ID（空串表示自动）
-	TitleModel        string // 自动标题模型 ID（空串表示跟随当前会话模型）
-	MemoryModel       string // 记忆整理模型 ID（空串表示跟随默认模型）
-	SideChatModel     string // 侧边聊天默认模型 ID（空串表示跟随主会话）
+	DefaultChatModel  func() string // 当前生效或已保存的全局默认对话模型 ID 读取器
+	DefaultImageModel func() string // 已保存的默认生图模型 ID 读取器（空串表示自动）
+	TitleModel        func() string // 自动标题模型 ID 读取器（空串表示跟随当前会话模型）
+	MemoryModel       func() string // 记忆整理模型 ID 读取器（空串表示跟随默认模型）
+	SideChatModel     func() string // 侧边聊天默认模型 ID 读取器（空串表示跟随主会话）
 
 	// MyGo 1.0 响应式读取器：保证模型增删、开关与减弱动效热更新。
 	ChatModels         func() []modelpicker.Option
@@ -53,7 +51,7 @@ type Host struct {
 }
 
 // State 持有「设置 › 默认模型」页 5 个模型选择弹层的独立交互状态、记忆设置快照缓存与内联错误提示。
-// 内部以 MyGo 1.0 信号驱动视图增量刷新；若外部直接改写导出字段，请调用 Notify() 或 SyncHost(host) 同步信号。
+// 所有页面内可变错误状态由私有 MyGo 1.0 信号单源持有（零值安全惰性初始化），5 项默认模型直接响应式读取 Host。
 type State struct {
 	Chat              modelpicker.State
 	Image             modelpicker.State
@@ -63,17 +61,8 @@ type State struct {
 	MemoryLoaded      bool
 	MemoryModel       string
 	MemoryAutoEnabled bool
-	ActionError       string
 
-	// 内部 MyGo 1.0 细粒度响应式信号（随视图挂载惰性初始化，全部卸载后回收）。
-	activeViews      int
-	actionErrSig     *ui.Signal[string]
-	chatModelSig     *ui.Signal[string]
-	imageModelSig    *ui.Signal[string]
-	titleModelSig    *ui.Signal[string]
-	memoryModelSig   *ui.Signal[string]
-	sideChatModelSig *ui.Signal[string]
-	hostRev          *ui.Signal[uint64]
+	actionErrSig *ui.Signal[string]
 }
 
 // NewState 创建「设置 › 默认模型」页的强类型状态实例。
@@ -81,85 +70,38 @@ func NewState() *State {
 	return &State{}
 }
 
-func setSignalIfChanged(sig *ui.Signal[string], value string) {
-	if sig != nil && sig.Peek() != value {
-		sig.Set(value)
+func (s *State) ensureActionErr() *ui.Signal[string] {
+	if s.actionErrSig == nil {
+		s.actionErrSig = ui.NewSignal("")
 	}
+	return s.actionErrSig
 }
 
-// SetActionError 更新内联错误提示并同步内部 1.0 响应式信号。
+// ActionError 返回当前内联错误提示文案（非追踪读取）。
+func (s *State) ActionError() string {
+	if s == nil || s.actionErrSig == nil {
+		return ""
+	}
+	return s.actionErrSig.Peek()
+}
+
+// WatchActionError 响应式订阅并返回当前内联错误提示文案。
+func (s *State) WatchActionError() string {
+	if s == nil {
+		return ""
+	}
+	return s.ensureActionErr().Get()
+}
+
+// SetActionError 更新内联错误提示。
 func (s *State) SetActionError(msg string) {
 	if s == nil {
 		return
 	}
-	s.ActionError = msg
-	setSignalIfChanged(s.actionErrSig, msg)
-}
-
-func (s *State) setChatModel(modelID string) {
-	if s == nil {
-		return
+	sig := s.ensureActionErr()
+	if sig.Peek() != msg {
+		sig.Set(msg)
 	}
-	setSignalIfChanged(s.chatModelSig, strings.TrimSpace(modelID))
-}
-
-func (s *State) setImageModel(modelID string) {
-	if s == nil {
-		return
-	}
-	setSignalIfChanged(s.imageModelSig, strings.TrimSpace(modelID))
-}
-
-func (s *State) setTitleModel(modelID string) {
-	if s == nil {
-		return
-	}
-	setSignalIfChanged(s.titleModelSig, strings.TrimSpace(modelID))
-}
-
-func (s *State) setMemoryModel(modelID string) {
-	if s == nil {
-		return
-	}
-	trimmed := strings.TrimSpace(modelID)
-	s.MemoryModel = trimmed
-	setSignalIfChanged(s.memoryModelSig, trimmed)
-}
-
-func (s *State) setSideChatModel(modelID string) {
-	if s == nil {
-		return
-	}
-	setSignalIfChanged(s.sideChatModelSig, strings.TrimSpace(modelID))
-}
-
-// SyncHost 将宿主最新的 5 项默认模型配置与可选列表同步到当前已挂载视图的 1.0 信号（请在事件回调中调用）。
-func (s *State) SyncHost(host Host) {
-	if s == nil {
-		return
-	}
-	s.setChatModel(host.DefaultChatModel)
-	s.setImageModel(host.DefaultImageModel)
-	s.setTitleModel(host.TitleModel)
-	s.setMemoryModel(host.MemoryModel)
-	s.setSideChatModel(host.SideChatModel)
-	if s.hostRev != nil {
-		s.hostRev.Set(s.hostRev.Peek() + 1)
-	}
-}
-
-// Notify 将导出字段的最新变更同步到内部 1.0 信号，兼容直接修改 State 或子 modelpicker.State 字段的场景。
-func (s *State) Notify() {
-	if s == nil {
-		return
-	}
-	setSignalIfChanged(s.actionErrSig, s.ActionError)
-	setSignalIfChanged(s.memoryModelSig, strings.TrimSpace(s.MemoryModel))
-	s.Chat.Notify()
-	s.Image.Notify()
-	s.Title.Notify()
-	s.Memory.Notify()
-	s.SideChat.Notify()
 }
 
 // pickerFor 返回指定槽位对应的共享模型选择器状态指针。
@@ -189,7 +131,7 @@ func (s *State) ActiveSlot() Slot {
 		return SlotNone
 	}
 	for _, slot := range []Slot{SlotChat, SlotImage, SlotTitle, SlotMemory, SlotSideChat} {
-		if st := s.pickerFor(slot); st != nil && st.Open {
+		if st := s.pickerFor(slot); st != nil && st.IsOpen() {
 			return slot
 		}
 	}
@@ -210,7 +152,7 @@ func (s *State) ToggleSlot(target Slot) {
 	if st == nil {
 		return
 	}
-	wasOpen := st.Open
+	wasOpen := st.IsOpen()
 	s.ClosePickers()
 	if !wasOpen {
 		st.Toggle()

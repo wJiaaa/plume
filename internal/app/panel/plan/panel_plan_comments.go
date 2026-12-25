@@ -1,8 +1,7 @@
-// panel_plan_comments.go 承载计划面板等批态序号评论区、选区引文提取与已批计划收集逻辑。
+// panel_plan_comments.go 承载计划面板等批态序号评论区、选区引文提取与待批计划匹配逻辑。
 package plan
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
@@ -239,70 +237,6 @@ func pendingPlanForSession(ar *state.AgentRuntimeState, sessionID string) *state
 		}
 	}
 	return nil
-}
-
-func collectApprovedPlansCached(ar *state.AgentRuntimeState, view *state.SessionView) []statewf.ApprovedPlanEntry {
-	if view == nil {
-		return nil
-	}
-	var sigBuf strings.Builder
-	fmt.Fprintf(&sigBuf, "m:%d", len(view.Messages))
-	for i, m := range view.Messages {
-		if m == nil || m.Mine {
-			continue
-		}
-		for j, tc := range m.ToolCalls {
-			if tc != nil && tc.Name == "submit_plan" && !tc.IsError && len(tc.Details) > 0 {
-				fmt.Fprintf(&sigBuf, "|%d:%d:%s:%d", i, j, tc.Id, len(tc.Details))
-			}
-		}
-	}
-	sig := sigBuf.String()
-	sid := view.UiKey()
-	if ar != nil {
-		ar.Workflow.EnsureInit()
-		if cached, ok := ar.Workflow.ApprovedPlansCache[sid]; ok && cached.Signature == sig {
-			return cached.Items
-		}
-	}
-	out := collectApprovedPlans(view)
-	if ar != nil {
-		ar.Workflow.ApprovedPlansCache[sid] = statewf.ApprovedPlansCacheEntry{
-			Signature: sig,
-			Items:     out,
-		}
-	}
-	return out
-}
-
-func collectApprovedPlans(view *state.SessionView) []statewf.ApprovedPlanEntry {
-	if view == nil {
-		return nil
-	}
-	var out []statewf.ApprovedPlanEntry
-	for _, m := range view.Messages {
-		if m == nil || m.Mine {
-			continue
-		}
-		for _, tc := range m.ToolCalls {
-			if tc == nil || tc.Name != "submit_plan" || tc.IsError || len(tc.Details) == 0 {
-				continue
-			}
-			var det workflow.PlanDetails
-			if json.Unmarshal(tc.Details, &det) == nil && det.Status == "approved" {
-				out = append(out, statewf.ApprovedPlanEntry{
-					ToolCallID: tc.Id,
-					Title:      det.Title,
-					Plan:       det.Plan,
-					File:       det.File,
-					Notes:      det.Notes,
-					Handoff:    det.Handoff,
-					Model:      det.HandoffModel,
-				})
-			}
-		}
-	}
-	return out
 }
 
 func extractSelectedPlanQuote(docEl ui.Element) string {

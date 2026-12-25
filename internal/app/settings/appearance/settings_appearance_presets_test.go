@@ -82,9 +82,9 @@ func TestAppearanceIndependentPresetsControlsAndResetFontSmoothingFalse(t *testi
 			a.Prefs.LightAccentColor, a.Prefs.LightBackground, a.Prefs.DarkAccentColor, a.Prefs.DarkBackground)
 	}
 
-	// 2. 切到深色模式并通知 Theme 域信号，点选 Moss 预设，仅更新 Dark*，保留浅色 Sage 配置。
+	// 2. 切到深色模式并递 SkinRev，点选 Moss 预设，仅更新 Dark*，保留浅色 Sage 配置。
 	darkMode = true
-	a.Signals.Notify(kit.DomainTheme)
+	a.Appearance.BumpSkin()
 	tester.Frame()
 	if err := tester.Click("Moss"); err != nil {
 		t.Fatalf("深色模式点击 Moss 预设失败：%v", err)

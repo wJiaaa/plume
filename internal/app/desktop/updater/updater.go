@@ -110,12 +110,14 @@ func (a *view) setUpdateChannel(channel string) {
 	a.app.SavePreferences()
 
 	if prev == norm {
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+		a.app.BumpUpd()
+		a.app.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	// 正在下载或暂停中切换渠道时先持久化偏好，避免强行中断用户当前下载。
 	if a.app.HostRuntime.Upd.Status == state.UpdateDownloading || a.app.HostRuntime.Upd.Status == state.UpdatePaused {
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+		a.app.BumpUpd()
+		a.app.Signals.Notify(kit.DomainSettings)
 		return
 	}
 	a.app.HostRuntime.Upd.OpGen++
@@ -126,7 +128,8 @@ func (a *view) setUpdateChannel(channel string) {
 	}
 	a.clearDiscoveredReleaseState()
 	a.app.HostRuntime.Upd.Status = state.UpdateIdle
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.app.BumpUpd()
+	a.app.Signals.Notify(kit.DomainSettings)
 
 	if a.resolvedUpdater().Enabled() {
 		a.checkForUpdates(false)
@@ -168,7 +171,7 @@ func (a *view) checkForUpdates(manual bool) {
 		a.app.HostRuntime.Upd.Phase = state.UpdatePhaseNone
 		a.app.HostRuntime.Upd.ErrText = ""
 		a.app.HostRuntime.Upd.CheckedAt = time.Now()
-		a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+		a.app.BumpUpd()
 		if manual {
 			a.app.PushToast(ui.Toast{Title: locales.UpdaterUnsupportedToast(), Type: "info"})
 		}
@@ -182,7 +185,7 @@ func (a *view) checkForUpdates(manual bool) {
 	a.app.HostRuntime.Upd.Status = state.UpdateChecking
 	a.app.HostRuntime.Upd.Phase = state.UpdatePhaseChecking
 	a.app.HostRuntime.Upd.ErrText = ""
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.app.BumpUpd()
 	rt := a.app.RT
 
 	go func() {
@@ -200,7 +203,7 @@ func (a *view) checkForUpdates(manual bool) {
 			if a.app.HostRuntime.Upd.OpGen != gen {
 				return
 			}
-			defer a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+			defer a.app.BumpUpd()
 			a.app.HostRuntime.Upd.Cancel = nil
 			a.app.HostRuntime.Upd.CheckedAt = time.Now()
 			if err != nil {
@@ -306,7 +309,7 @@ func (a *view) pausePendingUpdate() {
 		a.app.HostRuntime.Upd.Cancel = nil
 		cancel()
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.app.BumpUpd()
 }
 
 func (a *view) cancelPendingUpdate() {
@@ -340,7 +343,7 @@ func (a *view) cancelPendingUpdate() {
 	} else if a.app.HostRuntime.Upd.FullSize > 0 {
 		a.app.HostRuntime.Upd.Total = a.app.HostRuntime.Upd.FullSize
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.app.BumpUpd()
 
 	// 用户显式取消后，在旧下载协程完全退出且无新下载覆盖时清理暂存 .part/.meta 分片。
 	if deltaRel, ok := rel.(state.DeltaUpdateRelease); ok {
@@ -429,7 +432,7 @@ func (a *view) startPendingDownload(resume, background bool) {
 			a.app.HostRuntime.Upd.Phase = state.UpdatePhaseDownloadingFull
 		}
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.app.BumpUpd()
 	rt := a.app.RT
 
 	go func() {
@@ -543,11 +546,11 @@ func (a *view) applyProgressUpdate(p state.UpdateProgress) {
 	if p.SavedPercent > 0 {
 		u.SavedPercent = p.SavedPercent
 	}
-	a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	a.app.BumpUpd()
 }
 
 func (a *view) finishPendingDownload(err error, background bool) {
-	defer a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+	defer a.app.BumpUpd()
 	u := &a.app.HostRuntime.Upd
 	u.Cancel = nil
 	u.SpeedBytesPerSec = 0

@@ -491,6 +491,79 @@ func (s *State) ResetForSession(sessionID, cwd string) {
 	s.ActiveCWD = cwd
 }
 
+// CopyStateFrom 原地拷贝 src 的全部非信号 UI 字段并同步既有信号值，严禁整结构体值覆写切断 5 个内部信号指针。
+func (s *State) CopyStateFrom(src *State) {
+	if s == nil || src == nil || s == src {
+		return
+	}
+	s.Motion = src.Motion
+	s.BodyScroll = src.BodyScroll
+	s.ToggleBtn = src.ToggleBtn
+	s.SectionsMenu = src.SectionsMenu
+	s.SectionsAnchor = src.SectionsAnchor
+	s.SectionsPoint = src.SectionsPoint
+	s.UsePointAnchor = src.UsePointAnchor
+	s.OpenInMenu = src.OpenInMenu
+	s.OpenInAnchor = src.OpenInAnchor
+	s.BranchMenu = src.BranchMenu
+	s.BranchAnchor = src.BranchAnchor
+	s.BranchSearch = src.BranchSearch
+	s.BranchQuery = src.BranchQuery
+	if src.branchQuerySig != nil {
+		s.BranchQuery = src.branchQuerySig.Peek()
+	}
+	s.BranchScroll = src.BranchScroll
+	s.BranchFocus = src.BranchFocus
+	s.GitActionsMenu = src.GitActionsMenu
+	s.GitActionsAnchor = src.GitActionsAnchor
+	s.GitWork = src.GitWork
+	if src.GitWork.ConfirmDefault != nil {
+		cp := *src.GitWork.ConfirmDefault
+		s.GitWork.ConfirmDefault = &cp
+	}
+	s.AllReferences = src.AllReferences
+	s.ActiveSessionID = src.ActiveSessionID
+	s.ActiveCWD = src.ActiveCWD
+	s.CardHandle = src.CardHandle
+	s.LastCardHeight = src.LastCardHeight
+	s.RightPlanHeight = src.RightPlanHeight
+	s.OverlayOpen = src.OverlayOpen
+	s.DockedActive = src.DockedActive
+	s.RightPlanDocked = src.RightPlanDocked
+	if src.rightPlanDockedSig != nil {
+		s.RightPlanDocked = src.rightPlanDockedSig.Peek()
+	}
+	s.OverlayVisible = src.OverlayVisible
+	s.TogglePressedInside = src.TogglePressedInside
+	s.LastStageWidth = src.LastStageWidth
+	s.lastCanDockKnown = src.lastCanDockKnown
+	s.lastCanDock = src.lastCanDock
+	if s.rightPlanDockedFn == nil && src.rightPlanDockedFn != nil {
+		s.rightPlanDockedFn = src.rightPlanDockedFn
+	}
+
+	// 因为 s 可能已被视图挂载并订阅，所以只同步既有信号值而不替换指针，避免订阅悬空。
+	if s.branchQuerySig != nil && s.branchQuerySig.Peek() != s.BranchQuery {
+		s.branchQuerySig.Set(s.BranchQuery)
+	}
+	if s.rightPlanDockedSig != nil && s.rightPlanDockedSig.Peek() != s.RightPlanDocked {
+		s.rightPlanDockedSig.Set(s.RightPlanDocked)
+	}
+	if src.composerPlanAlive != nil {
+		s.SetComposerPlanAlive(src.composerPlanAlive.Peek())
+	} else if s.composerPlanAlive != nil && s.composerPlanAlive.Peek() {
+		s.composerPlanAlive.Set(false)
+	}
+	if src.rightPlanAlive != nil {
+		s.SetRightPlanAlive(src.rightPlanAlive.Peek())
+	} else if s.rightPlanAlive != nil && s.rightPlanAlive.Peek() {
+		s.rightPlanAlive.Set(false)
+	}
+	if s.rev != nil {
+		s.Touch()
+	}
+}
+
 // ContextHost 封装环境卡片的当前会话上下文、偏好读写与形态/子菜单门控回调（10 字段）。
 type ContextHost struct {
 	SessionID       string

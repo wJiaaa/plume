@@ -14,7 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -85,7 +84,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	a.HostRuntime.Upd.Downloaded = 2_202_009 // ~2.1 MB
 	a.HostRuntime.Upd.Total = a.HostRuntime.Upd.DeltaSize
 	a.HostRuntime.Upd.SpeedBytesPerSec = 2_516_582 // ~2.4 MB/s
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	dlAll := strings.Join(tester.Texts(), "\n")
@@ -102,7 +101,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	// 3. 暂停态：保留已下载进度不归零，并显示「继续」按钮。
 	a.HostRuntime.Upd.Status = state.UpdatePaused
 	a.HostRuntime.Upd.SpeedBytesPerSec = 0
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	pausedAll := strings.Join(tester.Texts(), "\n")
@@ -122,7 +121,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	a.HostRuntime.Upd.IsDelta = false
 	a.HostRuntime.Upd.FallbackUsed = true
 	a.HostRuntime.Upd.Total = a.HostRuntime.Upd.FullSize
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	fbAll := strings.Join(tester.Texts(), "\n")
@@ -136,7 +135,7 @@ func TestAboutPageDisplaysDeltaSavingsSpeedFallbackPreDownloadAndLocaleZeroRebui
 	a.HostRuntime.Upd.PreDownloaded = true
 	a.HostRuntime.Upd.FallbackUsed = false
 	a.HostRuntime.Upd.IsDelta = true
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	readyAll := strings.Join(tester.Texts(), "\n")
@@ -240,7 +239,7 @@ func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 	a.HostRuntime.Upd.FullSize = 76_000_000
 	a.HostRuntime.Upd.SavedPercent = 94.8
 	a.HostRuntime.Upd.Notes = "<!-- lang:zh-Hans -->\n### 核心改进\n- **增量更新提速**：补丁体积极致压缩，支持 `42%` 实时悬浮进度。\n- **安全重启保护**：点击重启前自动检测活跃任务。"
-	a.Signals.Notify(kit.DomainSettings)
+	a.BumpUpd()
 	tester.Frame()
 
 	availAll := strings.Join(tester.Texts(), "\n")

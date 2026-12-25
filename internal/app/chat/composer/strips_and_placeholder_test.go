@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -299,4 +300,58 @@ func TestAtAutocompleteFileCachePreservedWithDynamicMentionProvider(t *testing.T
 	if len(first) != len(second) {
 		t.Fatalf("两次补全结果长度不一致：first=%d second=%d", len(first), len(second))
 	}
+}
+
+func TestDisabledChildComposerPlaceholderFollowsLiveLocale(t *testing.T) {
+	a := newComposerTestApp()
+	a.Prefs.ReduceMotion = "on"
+	sv := &state.SessionView{Id: "child-ro"}
+	a.Views[sv.Id] = sv
+	cp := &pane.ChatPane{
+		ID:        "child-pane-ro",
+		Mode:      pane.ModeChild,
+		SessionID: sv.Id,
+	}
+	cp.Child.ComposerDisabled = true
+
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	pal.Reduced = true
+	v := newView(a, &Host{})
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			v.buildComposerFor(false, cp)
+		})
+	}, 640, 260)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	zhWant := locales.In("zh-Hans").ChatComposerPlaceholder()
+	enWant := locales.In("en").ChatComposerPlaceholder()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zhWant) {
+		t.Fatalf("中文态只读子会话占位文案缺失 %q，texts=%v", zhWant, tt.Texts())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText(enWant) {
+		t.Fatalf("切至英文后只读子会话占位文案未更新为 %q，texts=%v", enWant, tt.Texts())
+	}
+	if tt.HasText(zhWant) {
+		t.Fatalf("切至英文后只读子会话占位文案仍残留中文 %q", zhWant)
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if !tt.HasText(zhWant) {
+		t.Fatalf("切回中文后只读子会话占位文案未恢复 %q，texts=%v", zhWant, tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切换语言不应触发只读子会话输入框根重建，rootBuilds=%d", rootBuilds)
+	}
+	assertComposerReactiveClean(t, tt)
 }

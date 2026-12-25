@@ -187,7 +187,7 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	}
 	h.settle()
 	mm := &h.app.ActivePaneScope().ModelMenu
-	if !mm.Open {
+	if !mm.IsOpen() {
 		t.Fatal("模型菜单应已打开")
 	}
 
@@ -209,8 +209,8 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	// 在第 0 项按 ↑ 环绕到第 119 项：虚拟列表应自动把 Model 119 滚入视口并挂载出来。
 	h.tester.Key(0, ui.KeyUp)
 	h.settle()
-	if mm.Active != 119 {
-		t.Fatalf("按 ↑ 环绕后 active=%d，期望 119", mm.Active)
+	if mm.Active() != 119 {
+		t.Fatalf("按 ↑ 环绕后 active=%d，期望 119", mm.Active())
 	}
 	if kit.ScrollY(mm.Scroll) <= 1000 {
 		t.Fatalf("环绕到末尾后滚动位置应同步跳到底部，实际 scrollY=%.1f", kit.ScrollY(mm.Scroll))
@@ -222,7 +222,7 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	// 回车选中 Model 119 并关闭菜单。
 	h.tester.Key(0, ui.KeyEnter)
 	h.settle()
-	if mm.Open {
+	if mm.IsOpen() {
 		t.Fatal("按回车选中模型后应关闭菜单")
 	}
 	if h.app.ModelIdx != 119 {
@@ -234,21 +234,19 @@ func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 		t.Fatalf("再次点击模型按钮失败：%v", err)
 	}
 	h.settle()
-	mm.Query = "model 087"
-	h.notifyAll()
+	mm.SetQuery("model 087")
 	h.settle()
 	if !h.tester.HasText("Model 087") || h.tester.HasText("Model 000") {
 		t.Fatalf("搜索 model 087 后结果异常：has087=%v has000=%v", h.tester.HasText("Model 087"), h.tester.HasText("Model 000"))
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
-	if !mm.Open || mm.Query != "" {
-		t.Fatalf("有查询时首次 Esc 应仅清空查询不关窗：open=%v query=%q", mm.Open, mm.Query)
+	if !mm.IsOpen() || mm.Query() != "" {
+		t.Fatalf("有查询时首次 Esc 应仅清空查询不关窗：open=%v query=%q", mm.IsOpen(), mm.Query())
 	}
 
 	// 切换左侧厂商轨筛选（只看 DeepSeek），Model 003 应可见、Model 000（Claude）应过滤掉。
-	mm.Pick = state.ModelRailPick(kit.BrandDeepSeek)
-	h.notifyAll()
+	mm.SetPick(state.ModelRailPick(kit.BrandDeepSeek))
 	h.settle()
 	if !h.tester.HasText("Model 003") {
 		t.Fatal("筛选 DeepSeek 后 Model 003 应可见")
@@ -343,7 +341,8 @@ func TestFoldedUserBubbleGPUFadeAndExpand(t *testing.T) {
 			} else {
 				h.app.Prefs.Theme = "light"
 			}
-			h.app.Signals.Notify(kit.DomainTheme)
+			h.app.SyncSettingsSignals()
+			h.app.Signals.Notify(kit.DomainSettings)
 			now := time.Now().UnixMilli()
 			s := seedTestSession(t, h, "折叠气泡验证", []llm.Message{
 				{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: longBody}}, Timestamp: now - 1000},

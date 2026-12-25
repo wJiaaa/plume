@@ -302,19 +302,18 @@ func cmpTitle(title func() string) string {
 
 // listRowStatus 画 14×14 状态点，颜色与提示和 sessionStatusMark 一致。
 func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme.Palette]) {
-	m := locales.In(ui.Untrack(ui.Current().Locale))
 	slot := ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center))
-	dot := func(tip string, col func(theme.Palette) s.Color, hollow bool) {
+	dot := func(tip func() string, col func(theme.Palette) s.Color, hollow bool) {
 		slot.Tooltip(tip).Children(func() { reactiveStatusDot(7, theme.ColorOf(r, col), hollow) })
 	}
 	switch st {
 	case pluginsurface.RowWaiting:
-		dot(m.SidebarStatusApproval(), func(p theme.Palette) s.Color { return p.Warning }, false)
+		dot(locales.SidebarStatusApproval, func(p theme.Palette) s.Color { return p.Warning }, false)
 	case pluginsurface.RowRunning:
-		reduced, tip := app.ReduceMotion() || r.Peek().Reduced, m.SidebarStatusRunning()
+		reduced := app.ReduceMotion() || r.Peek().Reduced
 		accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		violet := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Violet })
-		slot.Label(tip).Tooltip(tip).Children(func() {
+		slot.Label(locales.SidebarStatusRunning).Tooltip(locales.SidebarStatusRunning).Children(func() {
 			if app.Prefs.RunningIndicatorStyle() == "spinner" {
 				anim.DrawActionSpinner(12, accent, reduced)
 				return
@@ -322,9 +321,9 @@ func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme
 			anim.DrawPlumeBreathe(12, accent, violet, reduced)
 		})
 	case pluginsurface.RowFailed:
-		dot(m.SidebarStatusFailedUnread(), func(p theme.Palette) s.Color { return p.Danger }, false)
+		dot(locales.SidebarStatusFailedUnread, func(p theme.Palette) s.Color { return p.Danger }, false)
 	case pluginsurface.RowUnread:
-		dot(m.SidebarStatusUnread(), func(p theme.Palette) s.Color { return p.Accent }, false)
+		dot(locales.SidebarStatusUnread, func(p theme.Palette) s.Color { return p.Accent }, false)
 	default:
 		slot.Children(func() {
 			reactiveStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color {

@@ -75,15 +75,11 @@ type menuSnapshot struct {
 type menuRenderCtx struct {
 	a           *view
 	ps          *state.PaneScope
-	paneSig     *state.PaneReactiveSignals
 	pal         ui.Reader[theme.Palette]
 	readRed     func() bool
 	readMsgs    func() locales.Messages
 	targetPane  *state.ChatPane
 	searchable  bool
-	querySig    *ui.Signal[string]
-	keyedSig    *ui.Signal[bool]
-	collapseRev *ui.Signal[int]
 	snapMemo    *ui.Memo[menuSnapshot]
 	windowMemo  *ui.Memo[visibleMenuWindow]
 	activeSel   *ui.Selector[int]
@@ -193,8 +189,7 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 	}
 
 	openFn := func() bool {
-		_ = rc.collapseRev.Get()
-		return rc.querySig.Get() != "" || !rc.ps.ModelMenu.Collapsed[ref.sectionKey]
+		return rc.ps.ModelMenu.WatchQuery() != "" || !rc.ps.ModelMenu.WatchCollapsed(ref.sectionKey)
 	}
 	groupHoverMuted := theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 		return s.GroupHover(s.TextColor(cur.InkMuted))
@@ -208,12 +203,8 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 		Expanded:   openFn,
 		ExtraStyle: []s.Attr{s.Radius(overlay.PopoverRowRadius())},
 		OnClick: func() {
-			folded := rc.querySig.Peek() == "" && rc.ps.ModelMenu.Collapsed[ref.sectionKey]
-			if rc.ps.ModelMenu.Collapsed == nil {
-				rc.ps.ModelMenu.Collapsed = map[string]bool{}
-			}
-			rc.ps.ModelMenu.Collapsed[ref.sectionKey] = !folded
-			rc.collapseRev.Set(rc.collapseRev.Peek() + 1)
+			folded := rc.ps.ModelMenu.Query() == "" && rc.ps.ModelMenu.IsCollapsed(ref.sectionKey)
+			rc.ps.ModelMenu.SetCollapsed(ref.sectionKey, !folded)
 		},
 		Children: func(_ primitive.InteractiveState) {
 			anim.RotatingChevron(openFn, 11, inkFaintCol, 0, ui.Untrack(rc.readRed)).Style(
@@ -275,7 +266,7 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 		s.Radius(overlay.PopoverRowRadius()),
 		s.Background(func() s.Color {
 			cur := pal.Get()
-			useAct := rc.searchable || rc.keyedSig.Get()
+			useAct := rc.searchable || rc.ps.ModelMenu.WatchKeyed()
 			idx := rowData.Get().flatIdx
 			return modelRowBackground(cur, isSelected(), useAct && rc.activeSel.Is(idx), hovered.Get(), useAct)
 		}),
@@ -309,7 +300,7 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 	}, anim.HoverFadeAnimation(), rc.readRed)
 
 	starredMemo := ui.NewMemo(func() bool {
-		_ = rc.paneSig.ModelMenuCatalogRev.Get()
+		_ = rc.a.app.ModelCatalogRev()
 		return rc.a.app.IsModelStarred(rowData.Get().modelID)
 	})
 	starTipMemo := ui.NewMemo(func() string {
@@ -332,7 +323,7 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 		})
 
 		if !rc.searchable {
-			ui.Show(func() bool { return rc.querySig.Get() == "" }, func() {
+			ui.Show(func() bool { return rc.ps.ModelMenu.WatchQuery() == "" }, func() {
 				ui.Box().Style(s.Width(13), s.Height(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text(func() string {
 						if sc := rowData.Get().shortcut; sc > 0 {
@@ -367,7 +358,6 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 				},
 				OnClick: func() {
 					rc.a.toggleModelStar(rowData.Peek().modelID)
-					rc.ps.SyncModelMenuSignals()
 				},
 				Children: func(st primitive.InteractiveState) {
 					ui.Icon(func() *ui.SVG {

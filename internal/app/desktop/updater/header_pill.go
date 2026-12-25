@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -93,12 +92,12 @@ func (a *view) onHeaderUpdatePillClick() {
 	}
 	a.app.MainWindow().CloseTransientPopovers()
 	u.HeaderPopoverOpen = true
-	a.app.Signals.Notify(kit.DomainOverlays)
+	a.app.BumpUpd()
 }
 
 func (a *view) buildHeaderUpdatePillInline(rightMargin float32) {
 	ui.Show(func() bool {
-		a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.UpdRev()
 		return a.hasHeaderUpdatePill()
 	}, func() {
 		var spec HeaderUpdatePillLayoutSpec
@@ -162,7 +161,7 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 	var hasLastVisible bool
 	// 消失过渡期间底层状态已回落为空闲，沿用最后一次可见快照以免文案、图标与色调闪回默认「更新 v」。
 	displayMemo := ui.NewMemo(func() pillDisplaySnap {
-		a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.UpdRev()
 		u := a.app.HostRuntime.Upd
 		if a.hasHeaderUpdatePill() {
 			lastVisible = pillDisplaySnap{
@@ -301,7 +300,7 @@ func (a *view) buildHeaderUpdatePillCore(spec HeaderUpdatePillLayoutSpec, hostAt
 		Justify:          s.Center,
 		ShrinkZero:       true,
 		Expanded: func() bool {
-			a.app.Signals.Watch(kit.DomainOverlays)
+			_ = a.app.UpdRev()
 			return a.app.HostRuntime.Upd.HeaderPopoverOpen
 		},
 		ExtraStyle: styleAttrs,

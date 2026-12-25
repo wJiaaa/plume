@@ -3,16 +3,12 @@ package overlays
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/egoist/mygo/ui"
 
 	deskannotate "plume/internal/app/desktop/annotate"
-	envreg "plume/internal/app/desktop/overlays/environment"
 	"plume/internal/app/state"
-	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/molecules/overlay"
 )
 
@@ -111,7 +107,7 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 		}, kit.DomainOverlays, kit.DomainComposer)
 	}
 	if b.BuildModelMenu != nil {
-		a.showPopoverByCond(func() { b.BuildModelMenu(win, ps) }, paneSig.ModelMenuOpen.Get)
+		a.showPopoverByCond(func() { b.BuildModelMenu(win, ps) }, ps.ModelMenu.WatchOpen)
 	}
 }
 
@@ -178,7 +174,6 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.showPopoverByCond(func() { a.buildEnvironmentOverlays(win) }, func() bool {
 		_ = win.EnvCard.Version()
 		_ = win.EnvRuntime.Version()
-		_ = ovSig.EnvCardOverlayOpen.Get()
 		return win.EnvCard.HasOpenOverlay() || win.EnvRuntime.HasOpenMenu()
 	})
 	callOverlay(b.BuildDiagnosticsOverlays)
@@ -200,12 +195,14 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		callOverlay(b.BuildSettingsExtOverlays)
 	})
 	callOverlay(b.BuildExtensionsOverlays)
-	a.showOverlay(b.BuildUpdateDialog, func() bool {
+	a.showByCond(b.BuildUpdateDialog, func() bool {
+		_ = a.app.UpdRev()
 		return b.IsUpdateDialogOpen != nil && b.IsUpdateDialogOpen()
-	}, kit.DomainOverlays)
-	a.showPopoverOverlay(b.BuildHeaderUpdatePopover, func() bool {
+	})
+	a.showPopoverByCond(b.BuildHeaderUpdatePopover, func() bool {
+		_ = a.app.UpdRev()
 		return b.IsHeaderUpdatePopoverOpen != nil && b.IsHeaderUpdatePopoverOpen()
-	}, kit.DomainOverlays)
+	})
 	if b.BuildSessionRenameDialog != nil {
 		a.showOverlay(func() { b.BuildSessionRenameDialog(win) }, func() bool {
 			return a.app.SessionList.Rename != nil && win.OwnsSharedConfirm(a.app.SessionList.Rename.WindowID)
@@ -323,7 +320,6 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	overlay.PopoverHost(func() bool {
 		_ = win.EnvCard.Version()
 		_ = win.EnvRuntime.Version()
-		_ = ovSig.EnvCardOverlayOpen.Get()
 		return win.EnvCard.HasOpenOverlay() || win.EnvRuntime.HasOpenMenu()
 	}, func() {
 		a.buildEnvironmentOverlaysFor(cp)
@@ -365,213 +361,4 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	a.buildImageLightboxFor(win, func(lb *state.ImageLightboxState) bool {
 		return lb != nil && len(lb.Images) > 0 && lb.PaneID == cp.ID
 	})
-}
-
-func (a *view) resolvedGitStatusForCWD(cwd string) *gitutil.Status {
-	if st, ok := a.app.GitStatusFor(cwd); ok {
-		return &st
-	}
-	return nil
-}
-
-func mixGitStatusSig(h uint64, st *gitutil.Status) uint64 {
-	if st == nil {
-		return kit.FnvMixBool(h, false)
-	}
-	h = kit.FnvMixBool(kit.FnvMixBool(h, true), st.IsRepo)
-	h = kit.FnvMixString(kit.FnvMixString(h, st.Branch), st.ErrReason)
-	h = kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixUint64(h, uint64(len(st.Changes))), uint64(st.Ahead)), uint64(st.Behind))
-	return kit.FnvMixBool(h, st.Upstream != "")
-}
-
-func (a *view) watchEnvBandQuickSig(c *ui.Context, win *state.WindowScope, cwd string, envRt *envview.RuntimeState) uint64 {
-	for _, d := range []kit.UIDomain{kit.DomainChat, kit.DomainComposer, kit.DomainSettings, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins, kit.DomainOverlays} {
-		_ = a.app.Signals.Watch(d)
-	}
-	_ = win.OverlaySignals().EnvCardRev.Get()
-	_ = envRt.Version()
-	prefs := a.app.Prefs.EnvironmentCardPrefs()
-	h := kit.FnvMixString(kit.FnvMixString(14695981039346656037, cwd), c.Locale())
-	h = kit.FnvMixBool(h, prefs.IsHidden(envreg.SectionQuickPanels))
-	if st := a.resolvedGitStatusForCWD(cwd); st != nil && st.IsRepo {
-		h = kit.FnvMixUint64(h, uint64(len(st.Changes)))
-		h = kit.FnvMixUint64(h, uint64(st.Added))
-		h = kit.FnvMixUint64(h, uint64(st.Removed))
-	}
-	if a.host.PluginSnapshotVersion != nil {
-		h = kit.FnvMixUint64(h, a.host.PluginSnapshotVersion())
-	}
-	return h
-}
-
-func (a *view) watchEnvBandHeadSig(c *ui.Context, win *state.WindowScope, sid, cwd string, envState *envview.State, envRt *envview.RuntimeState) uint64 {
-	for _, d := range []kit.UIDomain{kit.DomainSettings, kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays} {
-		_ = a.app.Signals.Watch(d)
-	}
-	_ = win.OverlaySignals().EnvCardRev.Get()
-	_, _ = envState.Version(), envRt.Version()
-	prefs := a.app.Prefs.EnvironmentCardPrefs()
-	projID, projectRoot := "", cwd
-	if proj := a.app.ProjectForSession(sid); proj != nil {
-		projID = proj.ID
-		if strings.TrimSpace(proj.Path) != "" {
-			projectRoot = proj.Path
-		}
-	}
-	h := kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(14695981039346656037, cwd), projID), c.Locale())
-	h = kit.FnvMixString(h, a.app.Prefs.PreferredEditor)
-	h = kit.FnvMixUint64(h, a.app.Signals.Watch(kit.DomainEditors))
-	h = kit.FnvMixBool(kit.FnvMixBool(h, prefs.IsHidden(envview.SectionOpenIn)), prefs.IsHidden(envreg.SectionScripts))
-	h = kit.FnvMixString(h, envRt.BusyScriptID)
-	if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.Scripts != nil && projID != "" {
-		scList, _ := a.app.RT.Ext.Scripts.EffectiveForProject(projID)
-		for _, sc := range scList {
-			h = kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, sc.ID), sc.Name), sc.Command)
-		}
-		if p, ok := a.app.RT.Ext.Scripts.PrimaryForProject(projID); ok {
-			h = kit.FnvMixString(h, p.ID)
-		}
-	}
-	if a.app.AgentRuntime.RunningScripts != nil && sid != "" {
-		if rs := a.app.AgentRuntime.RunningScripts[sid]; rs != nil {
-			h = kit.FnvMixString(kit.FnvMixUint64(kit.FnvMixString(h, rs.JobID), uint64(rs.Port)), rs.URL)
-		}
-	}
-	if a.app.AgentRuntime.RepoScriptsCache.Root == strings.TrimSpace(projectRoot) {
-		h = kit.FnvMixUint64(h, uint64(len(a.app.AgentRuntime.RepoScriptsCache.Scripts)))
-	}
-	return h
-}
-
-// watchEnvBandVCSSig 仅订阅目录与 Git 仓库真实状态，刻意剔除易抖的加载态、会话 ID 与消息条数，
-// 确保同项目切会话命中 WorkspaceCache 时 VCS 分区零重建、零闪烁。
-func (a *view) watchEnvBandVCSSig(c *ui.Context, win *state.WindowScope, cwd string, envState *envview.State) uint64 {
-	for _, d := range []kit.UIDomain{kit.DomainChat, kit.DomainComposer, kit.DomainSettings, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays} {
-		_ = a.app.Signals.Watch(d)
-	}
-	_ = win.OverlaySignals().EnvCardRev.Get()
-	_ = envState.Version()
-	prefs := a.app.Prefs.EnvironmentCardPrefs()
-	h := kit.FnvMixString(kit.FnvMixString(14695981039346656037, cwd), c.Locale())
-	h = kit.FnvMixBool(kit.FnvMixBool(h, prefs.IsHidden(envview.SectionGitBranch)), prefs.IsHidden(envview.SectionGitActions))
-	h = kit.FnvMixBool(h, a.app.Workspace.BranchSwitching)
-	gw := envState.GitWork
-	h = kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(h, gw.Initializing), gw.Switching), gw.Committing)
-	h = kit.FnvMixString(kit.FnvMixString(h, gw.ProgressLabel), gw.InlineSuccess)
-	return mixGitStatusSig(h, a.resolvedGitStatusForCWD(cwd))
-}
-
-// watchEnvBandBodySig 仅聚合影响动态业务区的会话事实（子代理、侧边提问、后台任务、定时唤醒、引用、计划与插件节），
-// 绝不使用裸 len(sv.Messages)，避免普通对话流式输出时反复整区重建。
-func (a *view) watchEnvBandBodySig(c *ui.Context, win *state.WindowScope, sid string, sv *state.SessionView, envState *envview.State, envRt *envview.RuntimeState) uint64 {
-	for _, d := range []kit.UIDomain{kit.DomainChat, kit.DomainSettings, kit.DomainSidebar, kit.DomainPlugins, kit.DomainOverlays} {
-		_ = a.app.Signals.Watch(d)
-	}
-	_ = win.OverlaySignals().EnvCardRev.Get()
-	_, _ = envState.Version(), envRt.Version()
-	prefs := a.app.Prefs.EnvironmentCardPrefs()
-	h := kit.FnvMixString(kit.FnvMixString(14695981039346656037, c.Locale()), strings.Join(prefs.Hidden, "\x00"))
-	h = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(h, envRt.BusyJobID), envRt.BusyWakeupID), envState.AllReferences)
-	if sid != "" {
-		for _, s := range a.app.Sessions {
-			if s.Archived || s.ParentID() != sid {
-				continue
-			}
-			owner := strings.TrimSpace(s.Owner)
-			if owner == "plume.subagents" || owner == "plume.side-chat" {
-				svChild := a.app.Views[s.ID]
-				running := svChild != nil && svChild.Loading
-				h = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, owner), s.ID), s.Title), running)
-			}
-		}
-		if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.BgJobs != nil {
-			for _, j := range a.app.RT.Ext.BgJobs.List(sid) {
-				h = kit.FnvMixString(kit.FnvMixString(h, j.ID), string(j.Status))
-			}
-			h = kit.FnvMixUint64(h, uint64(len(a.app.AgentRuntime.JobsPanel.Endpoints)))
-		}
-		if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.Wakeups != nil {
-			for _, w := range a.app.RT.Ext.Wakeups.List(sid) {
-				h = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(h, w.ID), string(w.Kind)), w.Running)
-			}
-		}
-	}
-	if sv != nil {
-		for _, msg := range sv.Messages {
-			if msg == nil {
-				continue
-			}
-			if msg.Mine {
-				for _, f := range msg.FileRefs {
-					h = kit.FnvMixString(h, f.Path)
-				}
-				for _, img := range msg.Images {
-					h = kit.FnvMixString(kit.FnvMixString(h, img.Path), img.Name)
-				}
-			}
-			for _, img := range msg.ToolImages {
-				h = kit.FnvMixString(kit.FnvMixString(h, img.Path), img.Name)
-			}
-			for _, tc := range msg.ToolCalls {
-				if tc == nil {
-					continue
-				}
-				if tc.Name == "submit_plan" && !tc.IsError && len(tc.Details) > 0 {
-					h = kit.FnvMixUint64(kit.FnvMixString(h, tc.Id), uint64(len(tc.Details)))
-				}
-			}
-		}
-	}
-	if a.host.PluginSnapshotVersion != nil {
-		h = kit.FnvMixUint64(h, a.host.PluginSnapshotVersion())
-	}
-	return h
-}
-
-func (a *view) watchEnvBandFootSig(c *ui.Context, win *state.WindowScope, sv *state.SessionView) uint64 {
-	_ = a.app.Signals.Watch(kit.DomainChat)
-	_ = a.app.Signals.Watch(kit.DomainSettings)
-	_ = win.OverlaySignals().EnvCardRev.Get()
-	prefs := a.app.Prefs.EnvironmentCardPrefs()
-	compCount := 0
-	if sv != nil {
-		compCount = len(sv.CompactionRuns)
-	}
-	h := kit.FnvMixString(14695981039346656037, c.Locale())
-	return kit.FnvMixUint64(kit.FnvMixBool(h, prefs.IsHidden(envreg.SectionCompactions)), uint64(compCount))
-}
-
-// watchEnvCardSig 订阅窄屏悬浮环境卡片主体结构变化的渲染域并返回内容签名（不含折叠/隐藏偏好），
-// 宽屏模式拒绝在悬浮槽位重复渲染，确保 Git 探测与引用变更实时刷新且不打断分组折叠动画。
-func (a *view) watchEnvCardSig(
-	c *ui.Context,
-	win *state.WindowScope,
-	sid string,
-	sv *state.SessionView,
-	envState *envview.State,
-	envRt *envview.RuntimeState,
-	dockSlot, hasPaneHost bool,
-) uint64 {
-	for _, d := range []kit.UIDomain{kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins} {
-		_ = a.app.Signals.Watch(d)
-	}
-	_ = win.OverlaySignals().EnvCardRev.Get()
-	_, _ = envState.Version(), envRt.Version()
-	mode := envview.ResolveCardMode(envState.LastStageWidth)
-	if !dockSlot && hasPaneHost && mode == envview.ModeDocked {
-		return 0
-	}
-	open := envState.IsEffectiveOpen(mode, a.app.Prefs.EnvironmentCardPrefs())
-	if !dockSlot && !open {
-		if prog, moving, _ := envState.Motion.Sample(c.Now()); !moving && prog <= 0.001 {
-			return 0
-		}
-	}
-	cwd := a.app.SessionCWD(sid)
-	h := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixUint64(kit.FnvMixString(kit.FnvMixString(14695981039346656037, sid), cwd), uint64(mode)), envState.DockedActive), open)
-	h = kit.FnvMixUint64(h, a.watchEnvBandQuickSig(c, win, cwd, envRt))
-	h = kit.FnvMixUint64(h, a.watchEnvBandHeadSig(c, win, sid, cwd, envState, envRt))
-	h = kit.FnvMixUint64(h, a.watchEnvBandVCSSig(c, win, cwd, envState))
-	h = kit.FnvMixUint64(h, a.watchEnvBandBodySig(c, win, sid, sv, envState, envRt))
-	return kit.FnvMixUint64(h, a.watchEnvBandFootSig(c, win, sv))
 }

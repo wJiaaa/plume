@@ -280,7 +280,8 @@ func TestRootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testi
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.app.Prefs.ReduceMotion = "off"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.tester.Resize(1280, 780)
 	h.settle()
 
@@ -381,7 +382,8 @@ func runThemeTransition190msZeroRebuild(tb testing.TB) frameLatencyStats {
 	h := newPerfHarness(tb, 1280, 780)
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.app.Prefs.ReduceMotion = "off"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 
 	now := time.Now().UnixMilli()

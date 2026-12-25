@@ -244,7 +244,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	h.app.SidebarOpen = true
 	h.setPanelOpen(false)
 	h.app.HostRuntime.Upd = state.UpdateState{}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 
 	stepUpd := func(label string, u state.UpdateState, capture bool) (envXs, pillXs []float32) {
@@ -262,7 +262,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 		}
 		rec(0)
 		h.app.HostRuntime.Upd = u
-		h.app.Signals.Notify(kit.DomainOverlays)
+		h.app.BumpUpd()
 		pumpHarnessUpdates(h)
 		h.tester.Frame()
 		rec(1)
@@ -299,7 +299,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 		d := dl
 		d.Downloaded = int64(pct) << 20
 		h.app.HostRuntime.Upd = d
-		h.app.Signals.Notify(kit.DomainOverlays)
+		h.app.BumpUpd()
 		pumpHarnessUpdates(h)
 		h.tester.Frame()
 		r, ok := findUpdatePillBounds(h.tester)
@@ -313,7 +313,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 	d100 := dl
 	d100.Downloaded = 100 << 20
 	h.app.HostRuntime.Upd = d100
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
 	h.tester.Frame()
 	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.X-baseRect.X)) > 0.5 || math.Abs(float64(r.W-baseRect.W)) > 0.5 {
@@ -332,10 +332,10 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 
 	// 从「重启后更新」消失时，淡出收缩期间胶囊文案必须保持「重启后更新」，不得闪回默认「更新 v」。
 	h.app.HostRuntime.Upd = rd
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	h.app.HostRuntime.Upd = state.UpdateState{}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	for i := 1; i <= 15; i++ {
 		pumpHarnessUpdates(h)
 		h.tester.Frame()
@@ -352,7 +352,7 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 
 	// 切换页面和开合面板时不得重播更新按钮宽度过渡。
 	h.app.HostRuntime.Upd = avail
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	h.settle()
 	steadyRect, ok := findUpdatePillBounds(h.tester)
 	if !ok {
@@ -376,15 +376,16 @@ func TestUpdatePillTransitionAndFixedDownloadingWidth(t *testing.T) {
 
 	// 关闭动效时更新按钮出现、消失直接到位。
 	h.app.Prefs.ReduceMotion = "on"
+	h.app.SyncSettingsSignals()
 	h.app.HostRuntime.Upd = state.UpdateState{}
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
 	h.tester.Frame()
 	if _, ok := findUpdatePillBounds(h.tester); ok {
 		t.Fatal("关闭动效时更新胶囊消失应直接到位")
 	}
 	h.app.HostRuntime.Upd = avail
-	h.app.Signals.Notify(kit.DomainOverlays)
+	h.app.BumpUpd()
 	pumpHarnessUpdates(h)
 	h.tester.Frame()
 	if r, ok := findUpdatePillBounds(h.tester); !ok || math.Abs(float64(r.W-steadyRect.W)) > 0.5 {
@@ -433,6 +434,7 @@ func TestPanelMaximizeTopRowPillAndEnvSmooth(t *testing.T) {
 	h.app.SidebarOpen = true
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
 	h.setPanelOpen(true)
+	h.app.BumpUpd()
 	h.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel, kit.DomainLayout)
 	h.settle()
 
@@ -532,6 +534,7 @@ func TestGroupPagePanelMaximizeFrozenBodyAndHeader(t *testing.T) {
 	h.tester.SetTitleBar(mainChromeProfiles[0].bar)
 	h.tester.Resize(1240, 760)
 	h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
+	h.app.BumpUpd()
 	h.settle()
 
 	_, _, groupAName, _, _, _ := seedBotsTwoGroups(t, h)

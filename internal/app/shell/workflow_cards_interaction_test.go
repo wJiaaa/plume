@@ -289,12 +289,10 @@ func TestPlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	h.app.AgentRuntime.Workflow.EnsureInit()
 	h.app.AgentRuntime.Workflow.TodoOpen[sess.ID] = true
 	h.app.AgentRuntime.Workflow.TodoCache[sess.ID] = statewf.TodoCacheEntry{Signature: "sig"}
-	h.app.AgentRuntime.Workflow.ApprovedPlansCache[sess.ID] = statewf.ApprovedPlansCacheEntry{Signature: "sig"}
 	h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] = true
 	h.app.AgentRuntime.Workflow.ChoiceDismissed[sess.ID] = "seq:1:idx:0"
 	h.app.AgentRuntime.Workflow.CleanupSession(sess.ID, sess.ID)
 	if len(h.app.AgentRuntime.Workflow.TodoCache) != 0 ||
-		len(h.app.AgentRuntime.Workflow.ApprovedPlansCache) != 0 ||
 		h.app.AgentRuntime.Workflow.PlanModeBySess[sess.ID] ||
 		h.app.AgentRuntime.Workflow.ChoiceDismissed[sess.ID] != "" {
 		t.Fatalf("CleanupSession 应彻底清空会话缓存，实际=%+v", h.app.AgentRuntime.Workflow)
@@ -451,7 +449,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		},
 		ExpiresAt: time.Now().Add(30 * time.Minute),
 	})
-	h.app.ActivePaneScope().ModelMenu.Open = true
+	h.app.ActivePaneScope().ModelMenu.SetOpen(true)
 	h.app.Signals.Notify()
 	h.settle()
 	h.tester.Key(0, ui.Key1)
@@ -462,7 +460,7 @@ func TestWorkflowCardsEdgeCaseGuards(t *testing.T) {
 		t.Fatalf("非模态菜单打开时问答卡不得抢吞 1/Enter，实际=%+v", resp)
 	default:
 	}
-	h.app.ActivePaneScope().ModelMenu.Open = false
+	h.app.ActivePaneScope().ModelMenu.SetOpen(false)
 	h.app.Signals.Notify()
 
 	// 4b. ask_user 自定义输入框聚焦后按第一次 Esc 必须真正失焦退出编辑，第二次 Esc 才跳过问答卡（验证 FocusBind 失焦不死锁）。

@@ -149,6 +149,7 @@ func (t *Controller) appendTurnMessagesOnUI(
 			user.SentAt = now
 		}
 		view.Messages = append(view.Messages, user)
+		view.RecordEnvProjectionMessage(user)
 		if deliveryMeta == nil && launchMeta.peerMeta == nil {
 			a.AnchorTranscriptToSentMessageForSession(view, user.Id)
 		} else {

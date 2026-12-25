@@ -203,8 +203,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a.Composer.InitDefaults()
 	a.EnsurePanes()
 	if primaryPS := a.MainWindow().EnsurePane(a.PrimaryPane()); primaryPS != nil {
-		primaryPS.ModelMenu.Pick = state.RailPickAll
-		primaryPS.ModelMenu.LastPtr = ui.Point{X: -1, Y: -1}
+		primaryPS.ModelMenu.SetPick(state.RailPickAll)
 	}
 	a.EnsureSplitStage()
 	a.AgentRuntime.Workflow.EnsureInit()

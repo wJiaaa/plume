@@ -30,7 +30,7 @@ func (a *view) motionHost() motionview.Host {
 			a.app.Prefs.SetInteractionMotion(pref)
 			a.app.SavePreferences()
 			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+			a.app.Signals.Notify(kit.DomainSettings)
 			if a.host != nil && a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -39,7 +39,7 @@ func (a *view) motionHost() motionview.Host {
 			a.app.Prefs.ResetInteractionMotion()
 			a.app.SavePreferences()
 			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+			a.app.Signals.Notify(kit.DomainSettings)
 			if a.host != nil && a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -51,7 +51,7 @@ func (a *view) motionHost() motionview.Host {
 			a.app.Prefs.ReduceMotion = mode
 			a.app.SavePreferences()
 			a.app.SyncSettingsSignals()
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+			a.app.Signals.Notify(kit.DomainSettings)
 			if a.host != nil && a.host.NotifyPopoutWindows != nil {
 				a.host.NotifyPopoutWindows()
 			}
@@ -78,7 +78,7 @@ func (a *view) buildMotionSettingsPage(m locales.Messages) {
 	ui.Watch(func() [3]uint64 {
 		return [3]uint64{
 			a.app.Signals.Watch(kit.DomainSettings),
-			a.app.Signals.Watch(kit.DomainTheme),
+			a.app.Appearance.SkinRev(),
 			a.app.Signals.Watch(kit.DomainPlugins),
 		}
 	}, func(_, _ [3]uint64) {

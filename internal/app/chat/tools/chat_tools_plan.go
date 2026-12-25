@@ -107,7 +107,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		return [2]any{rev.ModelMenuOpen, rev.Feedback}
 	}
 	ui.Watch(watchPlanReview, func(_, _ [2]any) {
-		if !rev.ModelMenuOpen && st.mp.Open {
+		if !rev.ModelMenuOpen && st.mp.IsOpen() {
 			st.mp.Close()
 		}
 		if rev.Feedback != st.fbSig.Peek() {
@@ -186,7 +186,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 func (a *view) registerPlanCardShortcuts(st *planCardState, card ui.Element) {
 	c := ui.Current()
 	canConsumeMemo := ui.NewMemo(func() bool {
-		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
+		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.WatchOverlayVersion()
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
 		fbFocused := st.fbFocusedSig.Get() || st.fbFocusSig.Get() == "feedback" || (st.rev.FeedbackInputHandle != (ui.Element{}) && st.rev.FeedbackInputHandle.Focused())
 		return !fbFocused && a.canConsumeHumanCardShortcutForPane(st.cp) && !c.FocusTakesText()
@@ -507,7 +507,7 @@ func (a *view) buildPlanHandoffSplit(st *planCardState, m locales.Messages, plan
 						return s.Of(s.Opacity(0.42), s.Background(cur.Card))
 					}
 					bg, hover := cur.Card, s.Hover(s.Background(cur.CardHover))
-					if st.mp.OpenSignal().Get() {
+					if st.mp.WatchOpen() {
 						bg, hover = cur.Elevated, s.Attr{}
 					}
 					return s.Of(theme.HoverAttr(cur.Animating), s.Background(bg), hover)

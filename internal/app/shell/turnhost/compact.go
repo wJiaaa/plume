@@ -184,6 +184,7 @@ func RunManualCompaction(d ManualCompactDeps) bool {
 		Note:     trimmedNote,
 		Status:   "running",
 	})
+	d.View.SyncEnvCompactionCount()
 	deskwin.NotifyPopoutWindows(d.App)
 	notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
 	var parentCtx context.Context
@@ -245,6 +246,7 @@ func finishManualCompaction(d ManualCompactDeps, sid, runID string, compacted bo
 	} else {
 		emitCompactToast(d, ui.Toast{Title: locales.CompactNothingToCompact()})
 	}
+	d.View.SyncEnvCompactionCount()
 	deskwin.NotifyPopoutWindows(d.App)
 	notifyDomains(d.App, kit.DomainChat, kit.DomainComposer)
 }

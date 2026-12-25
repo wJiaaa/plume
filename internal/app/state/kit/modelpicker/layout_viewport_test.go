@@ -92,7 +92,8 @@ func TestModelPickerViewportGeometryAndScrollContract(t *testing.T) {
 	}
 
 	// 通过挂载真实 ScrollView 验证 scrollActiveIntoView 驱动 ScrollTo 的全链路行为。
-	st := &State{Active: len(layout.reachable) - 1}
+	st := &State{}
+	st.SetActive(len(layout.reachable)-1, false)
 	scroll := st.EnsureScroll()
 	viewH := ui.NewSignal(float32(100))
 	tt := ui.NewTester(func() {
@@ -122,7 +123,7 @@ func TestModelPickerViewportGeometryAndScrollContract(t *testing.T) {
 	// 高于视口行（viewH=16 < pickerRowHeight=28）：跨越上下沿时上沿优先，上沿对齐后下沿对齐。
 	viewH.Set(16)
 	targetItem := layout.items[layout.activeToItem[5]]
-	st.Active = 5
+	st.SetActive(5, false)
 	scroll.ScrollTo(0, targetItem.top+6)
 	tt.Frame()
 	scrollActiveIntoView(st, layout, 16)
@@ -176,7 +177,7 @@ func TestModelPickerEntryLongListKeyboardScrollSearchAndOrphan(t *testing.T) {
 	}
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if !st.Open {
+	if !st.IsOpen() {
 		t.Fatal("模型选择器应已打开")
 	}
 
@@ -195,8 +196,8 @@ func TestModelPickerEntryLongListKeyboardScrollSearchAndOrphan(t *testing.T) {
 		tt.Key(0, ui.KeyDown)
 		tt.Frame()
 	}
-	if st.Active != 22 {
-		t.Fatalf("连续下移 22 次后 Active 应为 22，got=%d", st.Active)
+	if st.Active() != 22 {
+		t.Fatalf("连续下移 22 次后 Active 应为 22，got=%d", st.Active())
 	}
 	if y := st.EnsureScroll().Y(); y <= 0 {
 		t.Fatalf("下移至离屏行后滚动偏移应 > 0，got=%.1f", y)
@@ -206,8 +207,8 @@ func TestModelPickerEntryLongListKeyboardScrollSearchAndOrphan(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if st.Open || selectedSig.Peek() != "anthropic/model-20" {
-		t.Fatalf("按 Enter 后应关闭弹层并选中 anthropic/model-20，got open=%v selected=%q", st.Open, selectedSig.Peek())
+	if st.IsOpen() || selectedSig.Peek() != "anthropic/model-20" {
+		t.Fatalf("按 Enter 后应关闭弹层并选中 anthropic/model-20，got open=%v selected=%q", st.IsOpen(), selectedSig.Peek())
 	}
 
 	// 重开并测试搜索收缩与高亮重置 + 切回跟随默认。
@@ -218,13 +219,13 @@ func TestModelPickerEntryLongListKeyboardScrollSearchAndOrphan(t *testing.T) {
 	tt.Frame()
 	st.SetQuery("model-17")
 	tt.Frame()
-	if st.Active != 0 {
-		t.Fatalf("搜索收缩后 Active 应重置为 0，got=%d", st.Active)
+	if st.Active() != 0 {
+		t.Fatalf("搜索收缩后 Active 应重置为 0，got=%d", st.Active())
 	}
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if st.Open || selectedSig.Peek() != "anthropic/model-17" {
-		t.Fatalf("搜索收缩后按 Enter 应选中 anthropic/model-17，got open=%v selected=%q", st.Open, selectedSig.Peek())
+	if st.IsOpen() || selectedSig.Peek() != "anthropic/model-17" {
+		t.Fatalf("搜索收缩后按 Enter 应选中 anthropic/model-17，got open=%v selected=%q", st.IsOpen(), selectedSig.Peek())
 	}
 
 	assertCleanReactive(t, tt)

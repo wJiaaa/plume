@@ -35,6 +35,8 @@ func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 	a.app.Settings.StorageDatePickerOpen = false
 	if id != state.SecDefaultModels {
 		a.deactivateDefaultModelsSettings()
+	} else {
+		a.loadDefaultModelsMemorySync(a.defaultModelsState())
 	}
 	if id != state.SecCommands {
 		a.deactivateCommandsSettings()

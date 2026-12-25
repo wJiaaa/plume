@@ -224,3 +224,59 @@ func TestListRowDragReordersWithinGroupFrameByFrame(t *testing.T) {
 	tester.Release(ui.Point{X: bear1.X + bear1.W/2, Y: bear1.Y + bear1.H/2})
 	tester.Frame()
 }
+
+func TestListRowStatusTooltipFollowsLiveLocale(t *testing.T) {
+	a := &state.App{Prefs: state.DefaultPreferences()}
+	a.Prefs.ReduceMotion = "on"
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		ui.Column().Style(s.Width(240)).Children(func() {
+			ListRow(a, &sidebarsess.Host{})(pluginsurface.ListRowSpec{
+				Key:    "row-status-locale",
+				Title:  func() string { return "Bot" },
+				Status: func() pluginsurface.RowStatus { return pluginsurface.RowRunning },
+			})
+		})
+	}, 280, 120)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	hasTooltipName := func(want string) bool {
+		for _, info := range tt.AccessAll() {
+			if info.Role == ui.RoleTooltip && info.Name == want {
+				return true
+			}
+		}
+		return false
+	}
+
+	zhRun := locales.In("zh-Hans").SidebarStatusRunning()
+	enRun := locales.In("en").SidebarStatusRunning()
+	dotPt := ui.Point{X: 17, Y: 16}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.MoveTo(dotPt)
+	tt.Advance(750 * time.Millisecond)
+	tt.Frame()
+	if !hasTooltipName(zhRun) {
+		t.Fatalf("中文态插件侧栏行状态点悬停提示缺少 %q，all=%+v", zhRun, tt.AccessAll())
+	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if !hasTooltipName(enRun) {
+		t.Fatalf("切至英文后插件侧栏行状态点悬停提示未更新为 %q，all=%+v", enRun, tt.AccessAll())
+	}
+	if hasTooltipName(zhRun) {
+		t.Fatalf("切至英文后插件侧栏行状态点仍残留中文提示 %q", zhRun)
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("切语言不应重建插件侧栏行根视图，rootBuilds=%d", rootBuilds)
+	}
+	if len(tt.Untracked()) > 0 || len(tt.OwnedWrites()) > 0 || len(tt.StaticEffects()) > 0 {
+		t.Fatalf("插件侧栏行切语言产生响应式异常：untracked=%v owned=%v static=%v",
+			tt.Untracked(), tt.OwnedWrites(), tt.StaticEffects())
+	}
+}

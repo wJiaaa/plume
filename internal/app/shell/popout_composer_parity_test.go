@@ -317,8 +317,7 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 	// 3. 展开模型菜单与完全访问确认框期间关闭独立窗，必须清理独立窗作用域避免泄漏与锁死主窗。
 	swWin := sw.EnsureScope(&h.app.App)
 	swPS := swWin.EnsurePane(sw.Pane)
-	swPS.ModelMenu.Open = true
-	swPS.SyncModelMenuSignals()
+	swPS.ModelMenu.SetOpen(true)
 	swWin.SetAnchorPane(sw.Pane)
 	swWin.OpenSessionBypassConfirm(sw.Pane.ID, sB.ID)
 	h.notifyAll()
@@ -332,8 +331,8 @@ func TestPopoutComposerAttachmentsPasteApprovalAndCloseCleanup(t *testing.T) {
 		t.Fatalf("独立窗触发的完全访问确认框不得同时渲染在主窗，main texts=%v", h.tester.Texts())
 	}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.Open || swWin.AnchorPaneID != "" || swWin.Confirms.Bypass != nil || swWin.Confirms.TargetPaneID != "" {
+	if h.app.Window(swWin.WindowID) != nil || swPS.ModelMenu.IsOpen() || swWin.AnchorPaneID != "" || swWin.Confirms.Bypass != nil || swWin.Confirms.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗应清空归属该窗的弹层与确认框态：winAlive=%v model=%v anchor=%q bypass=%+v target=%q",
-			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.Open, swWin.AnchorPaneID, swWin.Confirms.Bypass, swWin.Confirms.TargetPaneID)
+			h.app.Window(swWin.WindowID) != nil, swPS.ModelMenu.IsOpen(), swWin.AnchorPaneID, swWin.Confirms.Bypass, swWin.Confirms.TargetPaneID)
 	}
 }

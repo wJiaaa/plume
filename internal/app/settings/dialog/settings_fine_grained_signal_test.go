@@ -92,7 +92,8 @@ func TestSettingsFineGrainedAppearanceZeroRebuildAndSignalIsolation(t *testing.T
 			_ = ss.ModeColors.Get()
 			_ = ss.ModePrefs.Get()
 			_ = ss.ReduceMotion.Get()
-			_ = app.Signals.Watch(kit.DomainTheme)
+			_ = app.Appearance.SkinRev()
+			_ = app.Appearance.ContrastPreviewRev()
 			return theme.Target{
 				Dark:     darkMode,
 				Accent:   app.Prefs.ResolvedAccentColorFor(darkMode),
@@ -223,7 +224,7 @@ func TestSettingsFineGrainedDialogGeneralAndNavFontSizeZeroRebuild(t *testing.T)
 		palRes := theme.NewResolver(func() theme.Target {
 			_ = ss.Theme.Get()
 			_ = ss.ReduceMotion.Get()
-			_ = app.Signals.Watch(kit.DomainTheme)
+			_ = app.Appearance.SkinRev()
 			return theme.Target{
 				Dark:     app.appearanceHost.ResolvedDarkTarget(),
 				Accent:   state.AccentPresets[0].Color,
@@ -321,6 +322,8 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	imgOpts := []modelpicker.Option{
 		{ID: "openai/gpt-image-1", ModelID: "gpt-image-1", Name: "GPT Image 1", Provider: "OpenAI"},
 	}
+	app.Prefs.Model = chatOpts[0].ID
+	app.SyncSettingsSignals()
 	st := defaultmodels.NewState()
 	st.MemoryLoaded = true
 	st.MemoryAutoEnabled = true
@@ -328,11 +331,11 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 	app.SyncSideChatSettingsSignal("", true)
 
 	host := defaultmodels.Host{
-		DefaultChatModel:  chatOpts[0].ID,
-		DefaultImageModel: "",
-		TitleModel:        "",
-		MemoryModel:       "",
-		SideChatModel:     "",
+		DefaultChatModel:  ss.DefaultChatModel.Get,
+		DefaultImageModel: ss.DefaultImageModel.Get,
+		TitleModel:        ss.TitleModel.Get,
+		MemoryModel:       ss.MemoryModel.Get,
+		SideChatModel:     ss.SideChatModel.Get,
 		ChatModels:        func() []modelpicker.Option { _ = ss.DefaultModelsRev.Get(); return chatOpts },
 		ImageModels:       func() []modelpicker.Option { _ = ss.DefaultModelsRev.Get(); return imgOpts },
 		EffectiveImageHint: func() string {

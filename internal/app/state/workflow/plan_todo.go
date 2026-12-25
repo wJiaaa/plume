@@ -4,7 +4,6 @@ package workflow
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -221,17 +220,8 @@ func (rev *PlanReviewState) CancelRevise() {
 	}
 }
 
-// ApprovedPlanEntry 表示会话历史上已批准落盘的一份计划（供右侧计划面板切换与环境卡片 output 分区展示）。
-type ApprovedPlanEntry struct {
-	ToolCallID string    `json:"toolCallId"`
-	Title      string    `json:"title"`
-	Plan       string    `json:"plan"`
-	File       string    `json:"file"`
-	Notes      string    `json:"notes,omitempty"`
-	ApprovedAt time.Time `json:"approvedAt"`
-	Handoff    bool      `json:"handoff,omitempty"`
-	Model      string    `json:"model,omitempty"`
-}
+// ApprovedPlanEntry 透明转导出 core/agent/workflow.ApprovedPlanEntry，供右侧计划面板切换与环境卡片 output 分区共享。
+type ApprovedPlanEntry = corewf.ApprovedPlanEntry
 
 // PlanPanelState 保存右侧「计划面板」的文档/源码切换、多计划选择与滚动状态。
 type PlanPanelState struct {

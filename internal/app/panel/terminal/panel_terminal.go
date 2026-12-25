@@ -313,7 +313,6 @@ type termPaneMode struct {
 
 type termAppearKey struct {
 	settings  uint64
-	themeRev  uint64
 	darkMix   float32
 	animating bool
 	shell     s.Color
@@ -329,20 +328,17 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 	panelRev := a.app.Signals.Signal(kit.DomainPanel)
 	layoutRev := a.app.Signals.Signal(kit.DomainLayout)
 	settingsRev := a.app.Signals.Signal(kit.DomainSettings)
-	themeRev := a.app.Signals.Signal(kit.DomainTheme)
 	a.syncTerminalAppearance(st, pal)
 
 	appearFirst := true
 	ui.Watch(func() termAppearKey {
 		sr := settingsRev.Get()
-		tr := themeRev.Get()
 		cur := pal.Peek()
 		if theme.IsBound() {
 			cur = pal.Get()
 		}
 		key := termAppearKey{
 			settings:  sr,
-			themeRev:  tr,
 			darkMix:   kit.QuantizedDarkMix(cur.DarkMix),
 			animating: cur.Animating,
 		}

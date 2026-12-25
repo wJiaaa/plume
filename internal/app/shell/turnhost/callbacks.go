@@ -204,6 +204,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 				user.PersistError = locales.ChatSteerPersistPendingNote()
 			}
 			d.View.Messages = append(d.View.Messages, user)
+			d.View.RecordEnvProjectionMessage(user)
 			if d.App != nil {
 				d.App.AnchorTranscriptToSentMessageForSession(d.View, user.Id)
 			} else {
@@ -256,6 +257,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			msg.FromPlugin = fromPlugin
 			msg.Done = true
 			d.View.Messages = append(d.View.Messages, msg)
+			d.View.RecordEnvProjectionMessage(msg)
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}
@@ -267,6 +269,7 @@ func attachStreamCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTu
 			cur.ResetStreamBuffers()
 			cur.FirstWordAt, cur.ThinkingStartedAt, cur.ThinkingDurationMs = time.Time{}, time.Time{}, 0
 			cur.SyncStream(true)
+			d.View.RebuildEnvProjection()
 			notifyDomains(d.App, kit.DomainChat)
 		})
 	}
@@ -489,11 +492,15 @@ func applyToolDone(d CallbackDeps, call, tr llm.Content) {
 		d.App.AgentRuntime.Workflow.EnsureInit()
 		d.App.AgentRuntime.Workflow.Plans.SyncFromToolDone(d.SessionID, d.ModelID, call.Name, tr.Details, call.Input)
 	}
+	if !tr.IsError && target.Name == "submit_plan" && len(target.Details) > 0 {
+		d.View.RecordEnvProjectionApprovedPlan(target)
+	}
 	if tr.DiffPath != "" && (tr.DiffOld != "" || tr.DiffNew != "") {
 		target.DiffAdded, target.DiffRemoved = chattools.ComputeDiffCounts(tr.DiffOld, tr.DiffNew)
 	}
 	if len(tr.Images) > 0 && owner != nil {
 		owner.ToolImages = append(owner.ToolImages, tr.Images...)
+		d.View.RecordEnvProjectionToolImages(tr.Images)
 	}
 	d.View.LastToolName = target.Name
 	d.View.LastToolSummary = chattools.SummarizeToolInput(target.Name, target.Input)
@@ -558,8 +565,10 @@ func upsertCompactionRun(view *state.SessionView, run session.CompactionRun) {
 	for i := range view.CompactionRuns {
 		if view.CompactionRuns[i].ID == run.ID {
 			view.CompactionRuns[i] = run
+			view.SyncEnvCompactionCount()
 			return
 		}
 	}
 	view.CompactionRuns = append(view.CompactionRuns, run)
+	view.SyncEnvCompactionCount()
 }

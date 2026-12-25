@@ -103,7 +103,7 @@ func TestModelMenuSpeedFooterAndSessionPersistence(t *testing.T) {
 		t.Fatalf("点击「快速」失败：%v", err)
 	}
 	tt.Frame()
-	if !ps.ModelMenu.Open {
+	if !ps.ModelMenu.IsOpen() {
 		t.Fatal("切换速度档位不应关闭模型菜单")
 	}
 	if !PaneFastModeActive(a, h, cp) {
@@ -118,8 +118,7 @@ func TestModelMenuSpeedFooterAndSessionPersistence(t *testing.T) {
 
 	// 3. 切到不支持 Fast 的 Claude 模型：底栏速度行自动隐藏且触发器快速态关闭，但不清空会话原记录。
 	ChooseModelForPane(a, h, cp, 1)
-	ps.ModelMenu.Open = true
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(true)
 	tt.Frame()
 	if slices.Contains(tt.Texts(), "速度") {
 		t.Fatalf("不支持 Fast 的模型不应渲染速度底栏，texts=%q", tt.Texts())
@@ -130,8 +129,7 @@ func TestModelMenuSpeedFooterAndSessionPersistence(t *testing.T) {
 
 	// 4. 切到无推理滑杆但支持 Fast 的 GPT-4.1：速度行仍独立展示且自动恢复快速激活态。
 	ChooseModelForPane(a, h, cp, 2)
-	ps.ModelMenu.Open = true
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(true)
 	tt.Frame()
 	if !slices.Contains(tt.Texts(), "速度") {
 		t.Fatalf("无思考滑杆但支持 Fast 的模型应独立展示速度行，texts=%q", tt.Texts())

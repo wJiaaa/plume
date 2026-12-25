@@ -159,12 +159,11 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 			})
 			ui.Show(func() bool {
 				_ = mainWin.EnvCard.Version()
-				_ = ovSig.EnvCardOverlayOpen.Get()
 				return mainWin.EnvCard.HasOpenOverlay()
 			}, func() {
 				probes.envCardShellBuilds++
 			})
-			ui.Show(paneSig.ModelMenuOpen.Get, func() {
+			ui.Show(primaryPS.ModelMenu.WatchOpen, func() {
 				probes.modelMenuCardMounts++
 			})
 		})
@@ -251,14 +250,10 @@ func TestOverlaysFineGrainedModelMenuAndCmdKZeroCrossRebuild(t *testing.T) {
 	mainWin := a.MainWindow()
 	primaryPS := mainWin.EnsurePane(a.PrimaryPane())
 	ovSig := mainWin.OverlaySignals()
-	paneSig := primaryPS.PaneSignals()
 
 	// === 场景 1：ModelMenu 移动高亮、输入过滤与切换厂商轨 ===
-	primaryPS.ModelMenu.Open = true
-	primaryPS.ModelMenu.Pick = state.RailPickAll
-	primaryPS.ModelMenu.Query = ""
-	primaryPS.ModelMenu.Active = 0
-	primaryPS.SyncModelMenuSignals()
+	primaryPS.ModelMenu.Reset()
+	primaryPS.ModelMenu.SetOpen(true)
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "打开 ModelMenu")
 
@@ -273,17 +268,12 @@ func TestOverlaysFineGrainedModelMenuAndCmdKZeroCrossRebuild(t *testing.T) {
 
 	// 连续键盘移动高亮（0 -> 1 -> 2 -> 3 -> 1），同时输入过滤词再清空。
 	for _, idx := range []int{1, 2, 3, 1} {
-		primaryPS.ModelMenu.Active = idx
-		primaryPS.ModelMenu.Keyed = true
-		paneSig.ModelMenuActive.Set(idx)
-		paneSig.ModelMenuKeyed.Set(true)
+		primaryPS.ModelMenu.SetActive(idx, true)
 		tt.Frame()
 	}
 	for _, q := range []string{"claude", "gpt", "deepseek", ""} {
-		primaryPS.ModelMenu.Query = q
-		primaryPS.ModelMenu.Active = 0
-		paneSig.ModelMenuQuery.Set(q)
-		paneSig.ModelMenuActive.Set(0)
+		primaryPS.ModelMenu.SetQuery(q)
+		primaryPS.ModelMenu.SetActive(0, false)
 		tt.Frame()
 	}
 	assertReactiveCleanForOverlays(t, tt, "ModelMenu 移动高亮与输入过滤")
@@ -300,8 +290,7 @@ func TestOverlaysFineGrainedModelMenuAndCmdKZeroCrossRebuild(t *testing.T) {
 	}
 
 	// 关闭 ModelMenu，进入场景 2：CmdK 移动高亮与输入过滤。
-	primaryPS.ModelMenu.Open = false
-	primaryPS.SyncModelMenuSignals()
+	primaryPS.ModelMenu.SetOpen(false)
 	tt.Frame()
 
 	modelBuildsBeforeCmdK := probes.modelMenuBuilds
@@ -420,17 +409,15 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 	ctxAfter := probes.contextShellBuilds
 	p := a.Prefs.EnvironmentCardPrefs()
 	p.Open = !p.Open
-	a.Prefs.EnvironmentCard = &p
+	a.SetEnvironmentCardPrefs(p)
 	mainWin.EnvCard.SectionsMenu = true
 	mainWin.EnvCard.Touch()
-	mainWin.NotifyEnvCardChanged()
 	tt.Frame()
 	if probes.envCardShellBuilds != baseEnv+1 {
 		t.Fatalf("打开 EnvCard 浮层应仅挂载自身 1 次：got=%d want=%d", probes.envCardShellBuilds, baseEnv+1)
 	}
 	mainWin.EnvCard.SectionsMenu = false
 	mainWin.EnvCard.Touch()
-	mainWin.NotifyEnvCardChanged()
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "开关 EnvCard")
 

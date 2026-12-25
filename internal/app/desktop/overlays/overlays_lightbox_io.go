@@ -204,7 +204,6 @@ func (a *view) openSingleMarkdownImageLightbox(root, path, title string) {
 		return
 	}
 	a.app.OpenImageLightboxFor(WindowOverlayPaneID(a.app), []state.LightboxImage{{Title: title, Path: path, Root: root}}, 0)
-	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) openContentImagesLightbox(imgs []llm.Content, index int) {
@@ -232,7 +231,6 @@ func (a *view) openContentImagesLightboxFor(paneID string, imgs []llm.Content, i
 		lbImages = append(lbImages, state.LightboxImage{Title: title, Path: p, Data: d, FromBubble: true})
 	}
 	a.app.OpenImageLightboxFor(paneID, lbImages, index)
-	a.app.Signals.Notify(kit.DomainOverlays)
 }
 
 func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()) {

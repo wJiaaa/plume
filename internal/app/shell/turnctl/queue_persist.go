@@ -520,6 +520,7 @@ func (t *Controller) dispatchDeliveryBubbleToView(view *state.SessionView, rec s
 		} else {
 			view.Messages = append(view.Messages, msg)
 		}
+		view.RecordEnvProjectionMessage(msg)
 		t.App.ResetTranscriptToLatestForSession(view)
 	})
 }

@@ -346,7 +346,6 @@ func (a *app) wireDesktopHosts() {
 		saveDlg = mygo.Dialog.Save
 	}
 	a.desktop.annotate = deskannotate.Host{
-		Signals:            &s.Signals,
 		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
 		AttachFallbackPNG: func(sessionID, outName string, raw []byte) error {
 			att, err := deskmedia.SaveImageAttachment(s, outName, raw, "image/png")
@@ -379,7 +378,6 @@ func (a *app) wireDesktopHosts() {
 		},
 	}
 	a.desktop.onboarding = deskonboarding.Host{
-		Signals: &s.Signals,
 		SetGlobalShortcutsSuspended: func(suspended bool) {
 			if a.screenHost != nil {
 				a.screenHost.SetShortcutsSuspended(suspended)
@@ -387,8 +385,9 @@ func (a *app) wireDesktopHosts() {
 		},
 		BuildWindowsCaptionButtons: bind1H(s, &a.desktop.bridge, deskbridge.BuildWindowsCaptionButtons),
 		WatchReduceMotion:          s.WatchReduceMotion,
-		IsOpen:                     func() bool { return s.MainWindow().OnboardingOpen },
-		SetOpen:                    func(open bool) { s.MainWindow().OnboardingOpen = open },
+		IsOpen:                     func() bool { return s.MainWindow().IsOnboardingOpen() },
+		WatchOpen:                  func() bool { return s.MainWindow().WatchOnboardingOpen() },
+		SetOpen:                    func(open bool) { s.MainWindow().SetOnboardingOpen(open) },
 		PrepareOpen: func() {
 			mainWin := s.MainWindow()
 			mainWin.CloseTransientPopovers()
@@ -459,6 +458,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		OpenAboutAndCheckUpdates:     bind0(s, deskupdater.OpenAboutAndCheckUpdates),
 		OpenLooseNewChat:             a.sessions.OpenLooseNewChat,
 		OpenSession:                  a.sessions.OpenSession,
+		RefreshPopoutTitles:          func(locale string) { deskwin.RefreshPopoutWindowTitles(s, &a.desktop.windows, locale) },
 		SaveCurrentSessionPanelState: func() { a.panelCtrl.PersistScope(s.CurrentID) },
 		StartAutoUpdateLoop:          bind1(s, deskupdater.StartAutoUpdateLoop),
 		ToggleOpenAtLogin:            bind1(s, deskupdater.ToggleOpenAtLogin),

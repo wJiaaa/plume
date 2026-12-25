@@ -73,12 +73,6 @@ type TodoCacheEntry struct {
 	Timeline  TodoTimelineSnap
 }
 
-// ApprovedPlansCacheEntry 缓存会话已批准计划列表的提取结果，避免每帧重复解析。
-type ApprovedPlansCacheEntry struct {
-	Signature string
-	Items     []ApprovedPlanEntry
-}
-
 // ChoicePickState 记录选择卡点击后的瞬时已选过渡态，对齐 Electron ChoiceCard 的 picking + SETTLE_MS(1000ms) 逻辑。
 type ChoicePickState struct {
 	CardID    string
@@ -99,7 +93,6 @@ type Runtime struct {
 	UndoConfirm         *DeliveryUndoConfirm
 	TodoOpen            map[string]bool                        // sessionID -> 待办浮卡展开态（默认 true）
 	TodoCache           map[string]TodoCacheEntry              // sessionID -> 消息签名与待办清单缓存
-	ApprovedPlansCache  map[string]ApprovedPlansCacheEntry     // sessionID -> 消息签名与已批计划缓存
 	PlanDraftMode       bool                                   // 未建会话草稿的计划模式开关
 	PlanModeBySess      map[string]bool                        // sessionID -> 计划模式开关内存缓存
 	PlanModeRev         map[string]uint64                      // sessionID -> 计划模式主线程修改代数（防异步加载旧快照覆写）
@@ -131,9 +124,6 @@ func (r *Runtime) EnsureInit() {
 	}
 	if r.TodoCache == nil {
 		r.TodoCache = map[string]TodoCacheEntry{}
-	}
-	if r.ApprovedPlansCache == nil {
-		r.ApprovedPlansCache = map[string]ApprovedPlansCacheEntry{}
 	}
 	if r.PlanModeBySess == nil {
 		r.PlanModeBySess = map[string]bool{}
@@ -505,13 +495,11 @@ func (r *Runtime) CleanupSession(sessionID, uiKey string) {
 	if uiKey != "" && uiKey != sessionID {
 		delete(r.TodoOpen, uiKey)
 		delete(r.TodoCache, uiKey)
-		delete(r.ApprovedPlansCache, uiKey)
 		delete(r.transcriptPlanAlive, uiKey)
 	}
 	if sessionID != "" {
 		delete(r.TodoOpen, sessionID)
 		delete(r.TodoCache, sessionID)
-		delete(r.ApprovedPlansCache, sessionID)
 		delete(r.transcriptPlanAlive, sessionID)
 		delete(r.planPanelDraftCount, sessionID)
 		delete(r.planPanelDraftSig, sessionID)

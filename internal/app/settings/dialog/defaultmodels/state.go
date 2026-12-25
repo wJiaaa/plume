@@ -1,4 +1,4 @@
-// state.go 实现「设置 › 默认模型」页响应式状态信号、Host 快照差量同步与语言读取辅助。
+// state.go 实现「设置 › 默认模型」页宿主响应式读取辅助与窗口语言读取器。
 package defaultmodels
 
 import (
@@ -11,42 +11,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (s *State) ensureSignals(host Host) {
-	if s == nil {
-		return
-	}
-	if s.actionErrSig == nil {
-		s.actionErrSig = ui.NewSignal(s.ActionError)
-	}
-	if s.chatModelSig == nil {
-		s.chatModelSig = ui.NewSignal(strings.TrimSpace(host.DefaultChatModel))
-		s.imageModelSig = ui.NewSignal(strings.TrimSpace(host.DefaultImageModel))
-		s.titleModelSig = ui.NewSignal(strings.TrimSpace(host.TitleModel))
-		s.memoryModelSig = ui.NewSignal(strings.TrimSpace(host.MemoryModel))
-		s.sideChatModelSig = ui.NewSignal(strings.TrimSpace(host.SideChatModel))
-		s.hostRev = ui.NewSignal(uint64(0))
-	}
-}
-
-func (s *State) mount(host Host) {
-	s.ensureSignals(host)
-	s.activeViews++
-	ui.OnCleanup(func() {
-		if s.activeViews > 0 {
-			s.activeViews--
-		}
-		if s.activeViews == 0 {
-			s.actionErrSig = nil
-			s.chatModelSig = nil
-			s.imageModelSig = nil
-			s.titleModelSig = nil
-			s.memoryModelSig = nil
-			s.sideChatModelSig = nil
-			s.hostRev = nil
-		}
-	})
-}
-
 func reactiveMessages(fallback locales.Messages) func() locales.Messages {
 	c := ui.Current()
 	return func() locales.Messages {
@@ -57,84 +21,70 @@ func reactiveMessages(fallback locales.Messages) func() locales.Messages {
 	}
 }
 
-func (s *State) chatModelsOf(host Host) []modelpicker.Option {
-	if s.hostRev != nil {
-		_ = s.hostRev.Get()
+func readTrimmed(fn func() string) string {
+	if fn == nil {
+		return ""
 	}
+	return strings.TrimSpace(fn())
+}
+
+func defaultChatModelOf(host Host) string  { return readTrimmed(host.DefaultChatModel) }
+func defaultImageModelOf(host Host) string { return readTrimmed(host.DefaultImageModel) }
+func titleModelOf(host Host) string        { return readTrimmed(host.TitleModel) }
+func memoryModelOf(host Host) string       { return readTrimmed(host.MemoryModel) }
+func sideChatModelOf(host Host) string     { return readTrimmed(host.SideChatModel) }
+
+func chatModelsOf(host Host) []modelpicker.Option {
 	if host.ChatModels != nil {
 		return host.ChatModels()
 	}
 	return nil
 }
 
-func (s *State) imageModelsOf(host Host) []modelpicker.Option {
-	if s.hostRev != nil {
-		_ = s.hostRev.Get()
-	}
+func imageModelsOf(host Host) []modelpicker.Option {
 	if host.ImageModels != nil {
 		return host.ImageModels()
 	}
 	return nil
 }
 
-func (s *State) effectiveImageHintOf(host Host) string {
-	if s.hostRev != nil {
-		_ = s.hostRev.Get()
-	}
-	if host.EffectiveImageHint != nil {
-		return strings.TrimSpace(host.EffectiveImageHint())
-	}
-	return ""
+func effectiveImageHintOf(host Host) string {
+	return readTrimmed(host.EffectiveImageHint)
 }
 
-func (s *State) autoTitleEnabledOf(host Host) bool {
-	if s.hostRev != nil {
-		_ = s.hostRev.Get()
-	}
+func autoTitleEnabledOf(host Host) bool {
 	if host.AutoTitleEnabled != nil {
 		return host.AutoTitleEnabled()
 	}
 	return false
 }
 
-func (s *State) memoryAvailableOf(host Host) bool {
-	if s.hostRev != nil {
-		_ = s.hostRev.Get()
-	}
+func memoryAvailableOf(host Host) bool {
 	if host.MemoryAvailable != nil {
 		return host.MemoryAvailable()
 	}
 	return false
 }
 
-func (s *State) memoryAutoEnabledOf(host Host) bool {
-	if s.hostRev != nil {
-		_ = s.hostRev.Get()
-	}
+func memoryAutoEnabledOf(host Host) bool {
 	if host.MemoryAutoEnabled != nil {
 		return host.MemoryAutoEnabled()
 	}
 	return false
 }
 
-func (s *State) sideChatEnabledOf(host Host) bool {
-	if s.hostRev != nil {
-		_ = s.hostRev.Get()
-	}
+func sideChatEnabledOf(host Host) bool {
 	if host.SideChatEnabled != nil {
 		return host.SideChatEnabled()
 	}
 	return false
 }
 
-func (s *State) reducedOf(host Host, r ui.Reader[theme.Palette]) func() bool {
+func reducedOf(host Host, r ui.Reader[theme.Palette]) func() bool {
 	themeReduced := theme.ReducedOf(r)
 	return func() bool {
 		if themeReduced() {
 			return true
-		}
-		if s.hostRev != nil {
-			_ = s.hostRev.Get()
 		}
 		if host.Reduced != nil {
 			return host.Reduced()

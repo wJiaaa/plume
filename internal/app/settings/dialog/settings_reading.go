@@ -27,7 +27,7 @@ func (a *view) readingHost() readingview.Host {
 	notify := func() {
 		a.app.SavePreferences()
 		a.app.SyncSettingsSignals()
-		a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+		a.app.Signals.Notify(kit.DomainSettings)
 		if a.host != nil && a.host.NotifyPopoutWindows != nil {
 			a.host.NotifyPopoutWindows()
 		}
@@ -87,7 +87,7 @@ func (a *view) buildReadingSettingsPage(m locales.Messages) {
 	ui.Watch(func() [3]uint64 {
 		return [3]uint64{
 			a.app.Signals.Watch(kit.DomainSettings),
-			a.app.Signals.Watch(kit.DomainTheme),
+			a.app.Appearance.SkinRev(),
 			a.app.Signals.Watch(kit.DomainPlugins),
 		}
 	}, func(_, _ [3]uint64) {

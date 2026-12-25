@@ -71,13 +71,13 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 		t.Fatalf("预热前设置页只应显示已知名称，不应触发探测：ready=%t", ready)
 	}
 	t.Cleanup(kit.SetEditorsCacheForTest(nil))
-	h.app.Signals.Notify(kit.DomainEditors)
+	h.app.NotifyEditorsProbed()
 	h.tester.Frame()
 	if !h.tester.HasExactText(locales.In("zh-Hans").SettingsPreferredEditorNotInstalled("VS Code")) {
 		t.Fatal("完成探测后应显示未安装状态")
 	}
 	t.Cleanup(kit.SetEditorsCacheForTest(testEditors))
-	h.app.Signals.Notify(kit.DomainEditors)
+	h.app.NotifyEditorsProbed()
 	h.tester.Frame()
 
 	var box ui.Rect

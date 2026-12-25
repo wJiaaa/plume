@@ -45,9 +45,10 @@ func (rc *pickerRenderCtx) msgs() locales.Messages {
 
 func buildSearchBar(rc *pickerRenderCtx) {
 	st := rc.st
-	querySig := st.QuerySignal()
+	st.ensureSignals()
+	querySig := st.querySig
+	lastQuery := querySig.Peek()
 	resetList := func() {
-		st.PrevQuery = ""
 		rc.pointerGate.LockKeyboard()
 		st.SetActive(0, false)
 		st.EnsureScroll().ScrollTo(0, 0)
@@ -63,15 +64,15 @@ func buildSearchBar(rc *pickerRenderCtx) {
 		FontSize:    14,
 		AutoFocus:   true,
 		OnChange: func(q string) {
-			if st.Query != q || st.PrevQuery != q {
-				st.Query = q
-				st.PrevQuery = q
-				rc.pointerGate.LockKeyboard()
-				st.SetActive(0, false)
-				st.EnsureScroll().ScrollTo(0, 0)
+			if q != lastQuery {
+				lastQuery = q
+				resetList()
 			}
 		},
-		OnClear:  resetList,
+		OnClear: func() {
+			lastQuery = ""
+			resetList()
+		},
 		OnEscape: rc.closeMenu,
 		OnKey: func(k ui.TextKey) bool {
 			if k.Mods != 0 {
@@ -98,7 +99,11 @@ func buildSearchBar(rc *pickerRenderCtx) {
 			case ui.KeyEscape:
 				if k.Text() != "" || querySig.Peek() != "" {
 					k.SetText("")
-					st.SetQuery("")
+					if querySig.Peek() != "" {
+						querySig.Set("")
+					}
+					lastQuery = ""
+					resetList()
 					return true
 				}
 				return false

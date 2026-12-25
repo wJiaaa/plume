@@ -80,7 +80,7 @@ func (a *view) rebuildModels() {
 			a.app.ModelIdx = idx
 		}
 	}
-	a.app.ModelCatalogGen++
+	a.app.BumpModelCatalogRev()
 	a.notifyPopoutWindows()
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
 }

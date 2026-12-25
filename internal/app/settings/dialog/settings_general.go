@@ -436,7 +436,7 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 	}
 	kit.SettingsRowIcon(icons.Code2, m.SettingsPreferredEditorTitle(), m.SettingsPreferredEditorDetail(), func() {
 		ui.DynamicOn(func() editorKey {
-			return editorKey{ss.PreferredEditor.Get(), a.app.Signals.Watch(kit.DomainEditors)}
+			return editorKey{ss.PreferredEditor.Get(), a.app.EditorsRev()}
 		}, func(key editorKey) {
 			pref := key.preference
 			var curLabel string

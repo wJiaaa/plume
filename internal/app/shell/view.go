@@ -94,7 +94,7 @@ func (a *app) view() {
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
 	a.BindWindowAppearance(palRes)
 
-	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.OnboardingOpen })
+	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.WatchOnboardingOpen() })
 	firstFlushPanel := true
 	ui.Watch(func() [2]uint64 {
 		return [2]uint64{a.Signals.Watch(kit.DomainPanel), a.Signals.Watch(kit.DomainPlugins)}
@@ -106,8 +106,8 @@ func (a *app) view() {
 		panelframe.FlushPendingPanelHeaderActions(&a.panels.frame)
 	})
 	ui.Effect(func() {
-		a.watchDomains(kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
-		mainWin.OverlaySignals().WatchAllOverlaySignals()
+		_ = a.WatchOverlayVersion()
+		_ = a.Signals.Watch(kit.DomainLayout)
 		a.syncPluginUIFrame()
 	})
 	a.registerGlobalShortcuts()
@@ -403,7 +403,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	// 与 NavStartXAnimation 共用 180ms smoothstep 曲线（峰值斜率 1.5），确保单帧位移 <= 24% 且零过冲。
 	pillAnim := anim.NavStartXAnimation()
 	pillKeyMemo := ui.NewMemo(func() pillWatchKey {
-		a.watchDomains(kit.DomainOverlays)
+		_ = a.UpdRev()
 		_ = c.Locale()
 		has := deskupdater.HasHeaderUpdatePill(&a.App)
 		w := deskupdater.MeasureHeaderUpdatePillWidth(&a.App, c)

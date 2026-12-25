@@ -72,18 +72,19 @@ type Host struct {
 	ToggleCmdK                    func()
 	ToggleOpenAtLogin             func(enabled bool)
 
-	overlayTrack    theme.DialogMotionTrack
-	prewarmDone     bool
-	defaultModels   *defaultmodels.State
-	personalization *persview.State
-	commands        *commandsview.State
-	webSearch       *searchset.WebSearchState
-	memory          *memset.State
-	pluginsView     *pluginsview.State
-	streaming       *streamview.State
-	motion          *motionview.State
-	reading         *readingview.State
-	alwaysAllow     *alwaysAllowDialog
+	overlayTrack            theme.DialogMotionTrack
+	prewarmDone             bool
+	defaultModels           *defaultmodels.State
+	defaultModelsMemPending bool
+	personalization         *persview.State
+	commands                *commandsview.State
+	webSearch               *searchset.WebSearchState
+	memory                  *memset.State
+	pluginsView             *pluginsview.State
+	streaming               *streamview.State
+	motion                  *motionview.State
+	reading                 *readingview.State
+	alwaysAllow             *alwaysAllowDialog
 }
 
 func (h *Host) orEmpty() *Host {

@@ -63,6 +63,7 @@ func (t *Controller) ExecuteModelResend(view *state.SessionView, req *state.Pend
 				return
 			}
 			view.Messages = view.Messages[:i]
+			view.RebuildEnvProjection()
 			// 截断已经提交。等待期间若引擎被卸载、目标改变或发轮被拒，原消息连同附件回到待发队首。
 			if current, available := t.resendModel(view.Id, model.Id); available {
 				t.StartTurn(view, req.Text, req.Images, false, current, refs...)

@@ -22,7 +22,8 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.app.Prefs.ReduceMotion = "off"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.tester.SetDark(false)
 	h.settle()
 
@@ -36,7 +37,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 
 	// 1. 纯切换浅色模式 UI 字体（明暗/强调色/对比度均不变）：窗口原生 ui.Theme.Font 必须实时更新且零重建。
 	h.app.Prefs.LightUIFont = "SF Pro Text"
-	h.app.Signals.Notify(kit.DomainTheme)
+	h.app.SyncSettingsSignals()
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Font; !strings.Contains(got, "SF Pro Text") {
 		t.Fatalf("纯切换 UIFont 后主窗 ui.Theme.Font 未同步：got=%q", got)
@@ -46,7 +47,7 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 	}
 
 	h.app.Prefs.LightUIFont = "Helvetica"
-	h.app.Signals.Notify(kit.DomainTheme)
+	h.app.SyncSettingsSignals()
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Font; !strings.Contains(got, "Helvetica") {
 		t.Fatalf("二次切换 UIFont 后主窗 ui.Theme.Font 未同步：got=%q", got)
@@ -89,7 +90,8 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 
 	// 强调色切换（AccentEmerald #10B981）
 	h.app.Prefs.DarkAccentColor = "#10B981"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.tester.Advance(200 * time.Millisecond)
 	h.tester.Frame()
 	if got := ui.Untrack(h.ctx.Theme).Accent; got != theme.AccentEmerald {
@@ -98,7 +100,8 @@ func TestShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
 
 	// 减弱动效单帧瞬切浅色
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.tester.Frame()
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeLight)
 	h.tester.Frame()
@@ -159,7 +162,7 @@ func TestShellAppearanceThemedBoxCardsStayIsolated(t *testing.T) {
 	h.tester.SetWindowActive(false)
 	h.tester.Frame()
 	h.app.Prefs.DarkUIFont = "Menlo"
-	h.app.Signals.Notify(kit.DomainTheme)
+	h.app.SyncSettingsSignals()
 	h.tester.Frame()
 
 	lumaLightInDarkWin := sampleCardPreview(lightCardRect)
@@ -178,7 +181,8 @@ func TestShellSidebarReduceMotionBidirectionalHotToggle(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.app.Prefs.ReduceMotion = "on"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	seedTestSession(t, h, "双向热切减弱动效会话", nil)
 	h.settle()
 
@@ -191,7 +195,8 @@ func TestShellSidebarReduceMotionBidirectionalHotToggle(t *testing.T) {
 
 	// 2. 热切 ReduceMotion=off 后再次展开同一常驻侧栏分组：必须恢复 240ms 平滑折叠动画！
 	h.app.Prefs.ReduceMotion = "off"
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.tester.Frame()
 
 	sidebarsess.ToggleSectionCollapsed(&h.app.App, state.SectionKeyRecent)

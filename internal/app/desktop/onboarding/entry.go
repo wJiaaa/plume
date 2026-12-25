@@ -8,17 +8,15 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/app/state/kit"
 )
 
 // Host 封装开始页所需的最小跨大域回调与状态信号，由 internal/app/shell 统一装配。
 type Host struct {
-	Signals                     *kit.UISignals
 	SetGlobalShortcutsSuspended func(suspended bool)
 	BuildWindowsCaptionButtons  func(height float32)
 	WatchReduceMotion           func() bool
 	IsOpen                      func() bool
+	WatchOpen                   func() bool
 	SetOpen                     func(open bool)
 	PrepareOpen                 func()
 	CompleteOnboarding          func()
@@ -68,16 +66,13 @@ func Open(h *Host, st *State, now time.Time) {
 	if h.PrepareOpen != nil {
 		h.PrepareOpen()
 	}
+	st.Reset(now)
 	if h.SetOpen != nil {
 		h.SetOpen(true)
 	}
-	st.Reset(now)
-	if h.Signals != nil {
-		h.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-	}
 }
 
-// IsActive 报告开始页或全屏液态玻璃波面转场是否正在显示。
+// IsActive 非追踪报告开始页或全屏液态玻璃波面转场是否正在显示。
 func IsActive(h *Host, st *State) bool {
 	if h != nil && h.IsOpen != nil && h.IsOpen() {
 		return true
@@ -92,10 +87,15 @@ func BuildOnboardingLayer(h *Host, st *State) {
 	}
 	host := h.orEmpty()
 	ui.Show(func() bool {
-		if host.Signals != nil {
-			host.Signals.Watch(kit.DomainOverlays)
+		open := false
+		if host.WatchOpen != nil {
+			open = host.WatchOpen()
+		} else if host.IsOpen != nil {
+			open = host.IsOpen()
 		}
-		return IsActive(host, st)
+		// 因为 wave_host.go 的 stepWave 先执行 wave.stop() 置 Wave.Active=false 再回调 close()->SetOpen(false)，
+		// 所以此处只需订阅 WatchOpen 即可在波面结束收口时零延迟卸载开始页。
+		return open || st.Wave.Active
 	}, func() {
 		(&view{
 			host: host,
@@ -111,9 +111,6 @@ func BuildOnboardingLayer(h *Host, st *State) {
 			close: func() {
 				if host.SetOpen != nil {
 					host.SetOpen(false)
-				}
-				if host.Signals != nil {
-					host.Signals.Notify(kit.DomainOverlays)
 				}
 			},
 		}).buildRoot()

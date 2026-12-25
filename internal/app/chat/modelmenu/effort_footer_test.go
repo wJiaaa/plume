@@ -73,7 +73,7 @@ func TestModelMenuEffortFooterVisibilityAndDirectStopSelection(t *testing.T) {
 		t.Fatalf("点击模型触发器失败：%v", err)
 	}
 	tt.Frame()
-	if !ps.ModelMenu.Open {
+	if !ps.ModelMenu.IsOpen() {
 		t.Fatal("模型菜单应打开")
 	}
 	if _, ok := tt.Find("调整推理强度"); ok {
@@ -82,8 +82,7 @@ func TestModelMenuEffortFooterVisibilityAndDirectStopSelection(t *testing.T) {
 
 	// 2. 切到 5 档 Opus 模型并重开菜单：底部展示「推理强度」+ 点阵滑杆与 5 个刻度词（无「5 档」计数、无复位按钮）。
 	ChooseModelForPane(a, nil, cp, 1)
-	ps.ModelMenu.Open = true
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(true)
 	tt.Frame()
 	for _, want := range []string{"推理强度", "低", "中", "高", "超高", "最高"} {
 		if !slices.Contains(tt.Texts(), want) {
@@ -99,7 +98,7 @@ func TestModelMenuEffortFooterVisibilityAndDirectStopSelection(t *testing.T) {
 		t.Fatalf("直点刻度「最高」失败：%v", err)
 	}
 	tt.Frame()
-	if !ps.ModelMenu.Open {
+	if !ps.ModelMenu.IsOpen() {
 		t.Fatal("调整推理强度不应关闭模型菜单")
 	}
 	if got := ThinkingEffortForPane(a, nil, cp); got != llm.ThinkingMax {
@@ -214,8 +213,7 @@ func TestModelMenuRailedMinimalEffortFooter(t *testing.T) {
 func TestEmptyModelsModelMenuNoPanic(t *testing.T) {
 	a := &state.App{}
 	ps := a.ActivePaneScope()
-	ps.ModelMenu.Open = true
-	ps.SyncModelMenuSignals()
+	ps.ModelMenu.SetOpen(true)
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	p.Reduced = true
 

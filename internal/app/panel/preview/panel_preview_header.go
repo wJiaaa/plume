@@ -303,7 +303,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 		ui.Show(func() bool { return hdrMemo.Get().path != "" }, func() {
 			openTipFn := func() string {
 				_ = a.app.Signals.Watch(kit.DomainSettings)
-				_ = a.app.Signals.Watch(kit.DomainEditors)
+				_ = a.app.EditorsRev()
 				snap := hdrMemo.Get()
 				return a.previewExternalOpenTooltipFor(locales.In(c.Locale()), snap.mode, snap.showSource)
 			}

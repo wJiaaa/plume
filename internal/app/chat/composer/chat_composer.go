@@ -335,10 +335,9 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 				})
 				_, fontSize, lineH := a.composerChipMetrics(0)
 				if pc.cp.Child.ComposerDisabled {
-					waitingApproval := ui.Untrack(func() bool {
-						return a.waitingApprovalForPane(pc)
-					})
-					ph := composerPlaceholderWithApprovalFor(initM, ui.Untrack(runningFn), waitingApproval, pc.cp, 0)
+					ph := func() string {
+						return composerPlaceholderWithApprovalFor(locales.In(c.Locale()), runningFn(), a.waitingApprovalForPane(pc), pc.cp, 0)
+					}
 					a.buildDisabledComposerInput(pc, ph, fontSize, lineH)
 				} else {
 					a.buildComposerRichInput(composerRichInputParams{

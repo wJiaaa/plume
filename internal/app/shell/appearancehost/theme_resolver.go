@@ -5,7 +5,6 @@ import (
 	s "github.com/egoist/mygo/style"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance"
 	"plume/internal/ui/tokens/theme"
 )
@@ -125,11 +124,19 @@ func themeTarget(a *state.App, h *Host, watchPrefs bool) theme.Target {
 	}
 }
 
-// NewThemeResolver 创建订阅 DomainTheme 信号的窗口级响应式主题解析器。
+// NewThemeResolver 创建订阅皮肤、对比度预览与外观偏好信号的窗口级响应式主题解析器。
 func NewThemeResolver(a *state.App, h *Host) *theme.Resolver {
+	var ss *state.SettingsReactiveSignals
+	if a != nil {
+		ss = a.SettingsSignals()
+	}
 	return theme.NewResolver(func() theme.Target {
 		if a != nil {
-			_ = a.Signals.Watch(kit.DomainTheme)
+			_ = a.Appearance.SkinRev()
+			_ = a.Appearance.ContrastPreviewRev()
+			_ = ss.Theme.Get()
+			_ = ss.ModeColors.Get()
+			_ = ss.ModePrefs.Get()
 		}
 		return ThemeTarget(a, h)
 	})

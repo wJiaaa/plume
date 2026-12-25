@@ -362,17 +362,19 @@ func TestSplitPaneEnvCardDoesNotFlashCloseOrResetScroll(t *testing.T) {
 			refs = append(refs, llm.FileAttachment{Name: fmt.Sprintf("ref_%02d.go", i), Path: fmt.Sprintf("%s/ref_%02d.go", cwd, i)})
 		}
 		sv.Messages[0].FileRefs = refs
+		sv.RebuildEnvProjection()
 	}
 	prefs := h.app.Prefs.EnvironmentCardPrefs()
 	if prefs.IsCollapsed(envview.SectionReferences) {
 		next := prefs.ToggleCollapsed(envview.SectionReferences)
-		h.app.Prefs.EnvironmentCard = &next
+		h.app.SetEnvironmentCardPrefs(next)
 	}
 	h.tester.Resize(1280, 320)
 
 	// 窄分屏下打开环境卡悬浮态，连续渲染多帧后必须保持展开，不被非焦点分屏同帧 ResetForSession 闪灭。
 	mainWin := h.app.MainWindow()
 	mainWin.EnvCard.OverlayOpen = true
+	mainWin.EnvCard.Touch()
 	h.app.Signals.Notify()
 	h.settle()
 	mainWin.EnvCard.EnsureBodyScroll().ScrollTo(0, 42)

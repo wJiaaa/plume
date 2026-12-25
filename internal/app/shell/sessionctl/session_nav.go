@@ -569,6 +569,7 @@ func (s *Controller) applyLoadedSession(
 		}
 		view.Messages = append(view.Messages, m)
 	}
+	view.RebuildEnvProjection()
 	view.Queue = mergeLoadedQueue(queue, view.Queue)
 	// 因为磁盘队列已合并覆盖到视图内存队列，所以递增 QueueOpGen 防止加载期间的旧写败回读覆写合并结果。
 	view.QueueOpGen++

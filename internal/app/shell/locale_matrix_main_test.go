@@ -62,7 +62,8 @@ func newT4Harness(t *testing.T) *harness {
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	h.tester.Resize(1280, 780)
-	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)
+	h.app.SyncSettingsSignals()
+	h.app.Signals.Notify(kit.DomainSettings)
 	h.settle()
 	return h
 }

@@ -446,7 +446,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		if rt != nil {
 			rt.PostUI(func() {
 				a.ReconcileSkinMotionOwner(owner)
-				a.Signals.Notify(kit.DomainTheme, kit.DomainPlugins)
+				a.Appearance.BumpSkin()
+				a.Signals.Notify(kit.DomainPlugins)
 			})
 		}
 	})

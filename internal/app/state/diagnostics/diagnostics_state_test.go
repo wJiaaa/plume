@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/workspace/project/scripts"
 )
@@ -156,5 +158,31 @@ func TestScrollStateLazyInitAndSafeReset(t *testing.T) {
 	var scriptsSt ScriptsSettingsState
 	if sc := scriptsSt.ScrollState(); sc == nil || scriptsSt.Scroll != sc || sc.Y() != 0 {
 		t.Fatalf("ScriptsSettingsState.ScrollState 应惰性初始化有效实例")
+	}
+}
+
+func TestJobsPanelStateEndpointsRev(t *testing.T) {
+	var st JobsPanelState
+	var rev uint64
+	tt := ui.NewTester(func() {
+		ui.DynamicOn(st.EndpointsRev, func(v uint64) { rev = v })
+	}, 200, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	if rev != 0 {
+		t.Fatalf("初始 EndpointsRev 应为 0，got=%d", rev)
+	}
+	st.SetEndpoints("s-1", map[string][]bgjobs.ServiceEndpoint{
+		"job-1": {{Host: "127.0.0.1", Port: 3000, URL: "http://127.0.0.1:3000", IsHTTP: true}},
+	}, "", time.Now())
+	tt.Frame()
+	if rev != 1 {
+		t.Fatalf("SetEndpoints 后 EndpointsRev 应递增至 1，got=%d", rev)
+	}
+	st.ResetForSession("s-2")
+	tt.Frame()
+	if rev != 2 {
+		t.Fatalf("切换会话清空 Endpoints 后 EndpointsRev 应递增至 2，got=%d", rev)
 	}
 }

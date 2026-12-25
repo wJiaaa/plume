@@ -33,7 +33,7 @@ func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
 		a.app.Host.ClosePanelAddMenu()
 	}
 	sid := strings.TrimSpace(sessionID)
-	plans := collectApprovedPlansCached(&a.app.AgentRuntime, a.app.Views[sid])
+	plans := a.app.Views[sid].ApprovedPlans()
 
 	var (
 		ref       statewf.PanelTabRef
@@ -158,15 +158,18 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		}
 		return strings.TrimSpace(a.app.PanelActiveSessionID())
 	}
-	msgCountMemo := ui.NewMemo(func() int {
+	msgCountMemo := ui.NewMemo(func() [2]uint64 {
 		_ = chatRev.Get()
 		sid := resolveTabSessionID()
 		if v := a.app.Views[sid]; v != nil {
-			return len(v.Messages)
+			return [2]uint64{uint64(len(v.Messages)), v.EnvProj.PlansRev()}
 		}
-		return 0
+		return [2]uint64{}
 	})
-	revTick := func() uint64 { return panelRev.Get() + localRev.Get() + uint64(msgCountMemo.Get()) }
+	revTick := func() uint64 {
+		mc := msgCountMemo.Get()
+		return panelRev.Get() + localRev.Get() + mc[0] + mc[1]
+	}
 
 	sidMemo := ui.NewMemo(func() string {
 		_ = revTick()

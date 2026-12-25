@@ -107,8 +107,8 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 		t.Fatalf("点击 qwen4 打开模型菜单失败：%v", err)
 	}
 	tester.Advance(240 * time.Millisecond)
-	if !ps.ModelMenu.Open || !tester.HasText("gpt-6-astra") {
-		t.Fatalf("模型菜单应打开并展示 gpt-6-astra，open=%v texts=%q", ps.ModelMenu.Open, tester.Texts())
+	if !ps.ModelMenu.IsOpen() || !tester.HasText("gpt-6-astra") {
+		t.Fatalf("模型菜单应打开并展示 gpt-6-astra，open=%v texts=%q", ps.ModelMenu.IsOpen(), tester.Texts())
 	}
 	saveModelSwitchPNG(t, "02_menu_open", tester)
 
@@ -121,7 +121,7 @@ func TestModelSwitchTriggerHasNoOverlapGhostAndMenuClosesCleanly(t *testing.T) {
 	}
 	tester.Frame()
 	saveModelSwitchPNG(t, "03_switch_0ms_exit_start", tester)
-	if ps.ModelMenu.Open {
+	if ps.ModelMenu.IsOpen() {
 		t.Fatal("选中模型后菜单应关闭")
 	}
 

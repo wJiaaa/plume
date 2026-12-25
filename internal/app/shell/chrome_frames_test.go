@@ -785,7 +785,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			setUpd := func(u state.UpdateState) func() {
 				return func() {
 					h.app.HostRuntime.Upd = u
-					h.app.Signals.Notify(kit.DomainOverlays)
+					h.app.BumpUpd()
 					h.tester.Frame()
 				}
 			}
@@ -1014,7 +1014,7 @@ func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
 			th, chatID, pageKey, rt := setupChromeTSXRailHarness(t, prof, "off")
 			tr := &frameRig{t: t, h: th, prof: prof, m: m, winW: 1240}
 			th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.3.15", FullSize: 30 << 20}
-			th.app.Signals.Notify(kit.DomainOverlays)
+			th.app.BumpUpd()
 			th.settle()
 
 			toTSX := func() {

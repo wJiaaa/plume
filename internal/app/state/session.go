@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/app/state/anim"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -419,6 +420,7 @@ type SessionView struct {
 	}
 	NativeUI     SessionNativeUIStates
 	TurnVersions map[int]*TurnVersionHistory
+	EnvProj      envview.SessionEnvProjection
 }
 
 // TurnVersionHistory 保存单回合通过重新生成产生的多版本助手回复快照与当前激活版本下标。

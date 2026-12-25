@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-
-	"plume/internal/app/state/kit"
 )
 
 func TestShouldAutoShowRules(t *testing.T) {
@@ -34,21 +32,20 @@ func TestShouldAutoShowRules(t *testing.T) {
 
 func TestPureLiquidGlassLaunchFlowAndShortcutsRestore(t *testing.T) {
 	now := time.Date(2026, 12, 6, 13, 0, 0, 0, time.UTC)
-	var signals kit.UISignals
-	open := false
+	openSig := ui.NewSignal(false)
 	completed := false
 	shortcutsSuspended := true
 	host := &Host{
-		Signals:                     &signals,
 		SetGlobalShortcutsSuspended: func(s bool) { shortcutsSuspended = s },
-		IsOpen:                      func() bool { return open },
-		SetOpen:                     func(v bool) { open = v },
+		IsOpen:                      openSig.Peek,
+		WatchOpen:                   openSig.Get,
+		SetOpen:                     openSig.Set,
 		CompleteOnboarding:          func() { completed = true },
 	}
 	var st State
 	Open(host, &st, now)
-	if !open || st.Phase != PhaseLaunch {
-		t.Fatalf("Open 应直接进入 PhaseLaunch: open=%v phase=%v", open, st.Phase)
+	if !openSig.Peek() || st.Phase != PhaseLaunch {
+		t.Fatalf("Open 应直接进入 PhaseLaunch: open=%v phase=%v", openSig.Peek(), st.Phase)
 	}
 
 	var ctx *ui.Context
@@ -82,7 +79,7 @@ func TestPureLiquidGlassLaunchFlowAndShortcutsRestore(t *testing.T) {
 		}
 	}
 	if IsActive(host, &st) {
-		t.Fatalf("滑块确认与波面转场完成后开始页应退出: open=%v wave=%v slide=%v", open, st.Wave.Active, st.Slide.Phase)
+		t.Fatalf("滑块确认与波面转场完成后开始页应退出: open=%v wave=%v slide=%v", openSig.Peek(), st.Wave.Active, st.Slide.Phase)
 	}
 	if !completed {
 		t.Fatal("完成开始页后应触发 CompleteOnboarding 回调")
@@ -100,14 +97,13 @@ func TestPureLiquidGlassLaunchFlowAndShortcutsRestore(t *testing.T) {
 }
 
 func TestReducedMotionAndNarrowViewportLaunch(t *testing.T) {
-	var signals kit.UISignals
-	open := false
+	openSig := ui.NewSignal(false)
 	completed := false
 	host := &Host{
-		Signals:            &signals,
 		WatchReduceMotion:  func() bool { return true },
-		IsOpen:             func() bool { return open },
-		SetOpen:            func(v bool) { open = v },
+		IsOpen:             openSig.Peek,
+		WatchOpen:          openSig.Get,
+		SetOpen:            openSig.Set,
 		CompleteOnboarding: func() { completed = true },
 	}
 	var st State

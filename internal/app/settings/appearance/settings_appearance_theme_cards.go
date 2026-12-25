@@ -280,7 +280,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 						}
 						a.setThemeSource(source)
 						a.app.SyncSettingsSignals()
-						a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+						a.app.Signals.Notify(kit.DomainSettings)
 					},
 					Children: func(_ primitive.InteractiveState) {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Center)).Children(func() {

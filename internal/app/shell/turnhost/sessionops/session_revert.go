@@ -107,6 +107,7 @@ func ConfirmRevertMessage(a *state.App) {
 		}
 	}
 	view.Messages = kept
+	view.RebuildEnvProjection()
 	restoredDraft, restoredAtts := deskmedia.RestoreAttachmentsFromMessage(a, targetMsg)
 	if targetMsg == nil {
 		restoredDraft = st.Restore
@@ -122,6 +123,7 @@ func ConfirmRevertMessage(a *state.App) {
 	truncateHistory(a, view, st.Seq, historyEdit{
 		rollback: func() {
 			view.Messages = prevMessages
+			view.RebuildEnvProjection()
 			rollbackRevertedDraft(a, st.SessionID, restoredSnap, prevDraft)
 			a.Signals.Notify(kit.DomainComposer)
 		},
@@ -183,10 +185,14 @@ func TruncateAndRunTurnWithHook(
 		}
 	}
 	view.Messages = kept
+	view.RebuildEnvProjection()
 	a.Signals.Notify(kit.DomainChat)
 	truncateHistory(a, view, fromSeq, historyEdit{
 		onTruncated: onTruncated,
-		rollback:    func() { view.Messages = prevMessages },
+		rollback: func() {
+			view.Messages = prevMessages
+			view.RebuildEnvProjection()
+		},
 		afterCommit: func() {
 			if startTurn != nil {
 				startTurn(view, text, images, false, model, fileRefs...)
@@ -217,6 +223,7 @@ func ApplyTruncatedHistory(a *state.App, view *state.SessionView, updated sessio
 		view.CompactionRuns = ctxRec.Runs
 		view.ContextEstimate = ctxRec.Estimate
 		view.LastStop = cloneTurnStop(updated.Stop)
+		view.SyncEnvCompactionCount()
 	}
 	if a == nil {
 		return

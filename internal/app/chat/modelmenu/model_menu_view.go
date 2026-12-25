@@ -31,9 +31,7 @@ func (a *view) buildModelMenuFor(win *state.WindowScope, ps *state.PaneScope) {
 	if win == nil || ps == nil {
 		return
 	}
-	paneSig := ps.PaneSignals()
-	win.WatchOverlaysDomainBridge()
-	overlay.PopoverHost(paneSig.ModelMenuOpen.Get, func() {
+	overlay.PopoverHost(ps.ModelMenu.WatchOpen, func() {
 		a.buildModelMenuOpenFor(win, ps)
 	})
 }
@@ -82,13 +80,6 @@ func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope
 	}
 	targetSID := a.paneSessionID(targetPane)
 	scroll := kit.EnsureScroll(&ps.ModelMenu.Scroll)
-
-	paneSig := ps.PaneSignals()
-	querySig := paneSig.ModelMenuQuery
-	pickSig := paneSig.ModelMenuPick
-	activeSig := paneSig.ModelMenuActive
-	keyedSig := paneSig.ModelMenuKeyed
-	collapseRev := ui.NewSignal(0)
 	pointerGate := overlay.NewPointerHoverGate()
 
 	type scopeBundle struct {
@@ -98,7 +89,7 @@ func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope
 		starred []string
 	}
 	bundleMemo := ui.NewMemoFunc(func() scopeBundle {
-		_ = paneSig.ModelMenuCatalogRev.Get()
+		_ = a.app.ModelCatalogRev()
 		_ = a.app.Signals.Watch(kit.DomainComposer)
 		cache := a.ensureModelMenuCacheFor(ps)
 		starred := a.effectiveStarredFor(targetSID)
@@ -124,8 +115,7 @@ func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope
 
 	ui.DynamicOn(modeMemo.Get, func(mode modelMenuOpenMode) {
 		a.buildModelMenuCard(
-			ps, paneSig, pal, readRed, readMsgs, mode, targetPane, scroll,
-			querySig, pickSig, activeSig, keyedSig, collapseRev, pointerGate,
+			ps, pal, readRed, readMsgs, mode, targetPane, scroll, pointerGate,
 			func() (modelMenuScope, *state.ModelMenuCache, []string) {
 				b := bundleMemo.Get()
 				return b.scope, b.cache, b.starred
@@ -136,24 +126,18 @@ func (a *view) buildModelMenuOpenFor(win *state.WindowScope, ps *state.PaneScope
 
 func (a *view) buildModelMenuCard(
 	ps *state.PaneScope,
-	paneSig *state.PaneReactiveSignals,
 	pal ui.Reader[theme.Palette],
 	readRed func() bool,
 	readMsgs func() locales.Messages,
 	mode modelMenuOpenMode,
 	targetPane *state.ChatPane,
 	scroll *ui.ScrollState,
-	querySig *ui.Signal[string],
-	pickSig *ui.Signal[state.ModelRailPick],
-	activeSig *ui.Signal[int],
-	keyedSig *ui.Signal[bool],
-	collapseRev *ui.Signal[int],
 	pointerGate *overlay.PointerHoverGate,
 	readBundle func() (modelMenuScope, *state.ModelMenuCache, []string),
 ) {
 	effectivePickMemo := ui.NewMemo(func() state.ModelRailPick {
 		scope, _, _ := readBundle()
-		return resolveEffectiveRailPick(pickSig.Get(), mode.railed, len(scope.allFavs) > 0, scope.houses)
+		return resolveEffectiveRailPick(ps.ModelMenu.WatchPick(), mode.railed, len(scope.allFavs) > 0, scope.houses)
 	})
 	pickSel := ui.NewSelector(effectivePickMemo)
 
@@ -170,8 +154,8 @@ func (a *view) buildModelMenuCard(
 		m := readMsgs()
 		scope, cache, starred := readBundle()
 		pick := effectivePickMemo.Get()
-		query := querySig.Get()
-		_ = collapseRev.Get()
+		query := ps.ModelMenu.WatchQuery()
+		_ = ps.ModelMenu.WatchCollapseRev()
 
 		baseGroups := scope.groups
 		if pick != state.RailPickAll && pick != state.RailPickFavourites {
@@ -196,7 +180,7 @@ func (a *view) buildModelMenuCard(
 			}
 		}
 		opened := func(sec modelMenuSection) bool {
-			return !sec.foldable || query != "" || !ps.ModelMenu.Collapsed[sec.key]
+			return !sec.foldable || query != "" || !ps.ModelMenu.IsCollapsed(sec.key)
 		}
 		return menuSnapshot{
 			sections:    sections,
@@ -208,7 +192,7 @@ func (a *view) buildModelMenuCard(
 	}, nil)
 
 	activeMemo := ui.NewMemo(func() int {
-		return clampModelMenuActive(activeSig.Get(), len(snapMemo.Get().layout.reachable))
+		return clampModelMenuActive(ps.ModelMenu.WatchActive(), len(snapMemo.Get().layout.reachable))
 	})
 	activeSel := ui.NewSelector(activeMemo)
 
@@ -229,13 +213,9 @@ func (a *view) buildModelMenuCard(
 	}
 
 	setActive := func(next int, keyed bool) {
-		ps.ModelMenu.Active = next
-		ps.ModelMenu.Keyed = keyed
-		activeSig.Set(next)
-		keyedSig.Set(keyed)
+		ps.ModelMenu.SetActive(next, keyed)
 	}
 	resetList := func() {
-		ps.ModelMenu.PrevQuery = ps.ModelMenu.Query
 		pointerGate.LockKeyboard()
 		setActive(0, false)
 		scroll.ScrollTo(0, 0)
@@ -246,7 +226,7 @@ func (a *view) buildModelMenuCard(
 		if n == 0 {
 			return
 		}
-		cur := clampModelMenuActive(activeSig.Peek(), n)
+		cur := clampModelMenuActive(ps.ModelMenu.Active(), n)
 		next := (cur + delta + n) % n
 		pointerGate.LockKeyboard()
 		setActive(next, true)
@@ -258,7 +238,7 @@ func (a *view) buildModelMenuCard(
 	}
 	commitActive := func() {
 		snap := snapMemo.Peek()
-		cur := clampModelMenuActive(activeSig.Peek(), len(snap.layout.reachable))
+		cur := clampModelMenuActive(ps.ModelMenu.Active(), len(snap.layout.reachable))
 		if cur >= 0 && cur < len(snap.layout.reachable) {
 			chooseModel(snap.layout.reachable[cur])
 		}
@@ -272,13 +252,12 @@ func (a *view) buildModelMenuCard(
 		return a.stepThinkingEffortForPane(ps, targetPane, delta)
 	}
 	rc := &menuRenderCtx{
-		a: a, ps: ps, paneSig: paneSig, pal: pal, readRed: readRed, readMsgs: readMsgs, targetPane: targetPane,
+		a: a, ps: ps, pal: pal, readRed: readRed, readMsgs: readMsgs, targetPane: targetPane,
 		searchable: mode.searchable,
-		querySig:   querySig, keyedSig: keyedSig, collapseRev: collapseRev,
-		snapMemo: snapMemo, activeSel: activeSel,
+		snapMemo:   snapMemo, activeSel: activeSel,
 		pointerGate: pointerGate,
 		onRowHover: func(flatIdx int) {
-			if activeSig.Peek() != flatIdx || keyedSig.Peek() {
+			if ps.ModelMenu.Active() != flatIdx || ps.ModelMenu.Keyed() {
 				setActive(flatIdx, false)
 			}
 		},
@@ -306,14 +285,14 @@ func (a *view) buildModelMenuCard(
 	if mode.searchable {
 		spec.Height = modelMenuMaxHeight
 		spec.Header = func() {
-			a.buildModelMenuSearch(ps, pal, readMsgs, querySig, resetList, moveActive, commitActive, stepEffort)
+			a.buildModelMenuSearch(ps, pal, readMsgs, resetList, moveActive, commitActive, stepEffort)
 		}
 	} else {
 		spec.MaxHeight = modelMenuMaxHeight
 	}
 	if mode.railed {
 		spec.Aside = func() {
-			a.buildModelRail(ps, pal, readMsgs, housesMemo, hasStarredMemo, pickSel, pickSig, resetList)
+			a.buildModelRail(ps, pal, readMsgs, housesMemo, hasStarredMemo, pickSel, resetList)
 		}
 	}
 	spec.Footer = func() {
@@ -330,9 +309,8 @@ func (a *view) buildModelMenuCard(
 			pointerGate.ObserveMove(card, px, py)
 		})
 		card.OverlayShortcut(0, ui.KeyEscape, func() {
-			if querySig.Peek() != "" {
-				ps.ModelMenu.Query = ""
-				querySig.Set("")
+			if ps.ModelMenu.Query() != "" {
+				ps.ModelMenu.SetQuery("")
 				resetList()
 				return
 			}
@@ -342,12 +320,12 @@ func (a *view) buildModelMenuCard(
 		card.OverlayShortcut(0, ui.KeyUp, func() { moveActive(-1) })
 		card.OverlayShortcut(0, ui.KeyEnter, commitActive)
 		card.OverlayShortcut(0, ui.KeyLeft, func() {
-			if querySig.Peek() == "" {
+			if ps.ModelMenu.Query() == "" {
 				stepEffort(-1)
 			}
 		})
 		card.OverlayShortcut(0, ui.KeyRight, func() {
-			if querySig.Peek() == "" {
+			if ps.ModelMenu.Query() == "" {
 				stepEffort(1)
 			}
 		})
@@ -356,7 +334,7 @@ func (a *view) buildModelMenuCard(
 			for idx, dk := range digitKeys {
 				slot := idx
 				card.OverlayShortcut(0, dk, func() {
-					if querySig.Peek() != "" {
+					if ps.ModelMenu.Query() != "" {
 						return
 					}
 					reach := snapMemo.Peek().layout.reachable
@@ -381,7 +359,7 @@ func (a *view) buildModelMenuCard(
 		}, slices.Equal)
 
 		ui.Show(func() bool {
-			_ = paneSig.ModelMenuCatalogRev.Get()
+			_ = a.app.ModelCatalogRev()
 			return len(a.app.Models) == 0
 		}, func() {
 			overlay.MenuItem(overlay.MenuItemSpec{

@@ -16,18 +16,22 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	if st == nil {
 		return
 	}
-	st.mount(host)
 
 	r := theme.Reader()
 	readMsg := reactiveMessages(m)
-	reduced := ui.Untrack(st.reducedOf(host, r))
-	chatOpts := func() []modelpicker.Option { return st.chatModelsOf(host) }
-	imageOpts := func() []modelpicker.Option { return st.imageModelsOf(host) }
+	reduced := ui.Untrack(reducedOf(host, r))
+	chatOpts := func() []modelpicker.Option { return chatModelsOf(host) }
+	imageOpts := func() []modelpicker.Option { return imageModelsOf(host) }
+	readChatID := func() string { return defaultChatModelOf(host) }
+	readImageID := func() string { return defaultImageModelOf(host) }
+	readTitleID := func() string { return titleModelOf(host) }
+	readMemoryID := func() string { return memoryModelOf(host) }
+	readSideChatID := func() string { return sideChatModelOf(host) }
 
 	modelpicker.BuildPopover(&st.Chat, modelpicker.Spec{
 		Key:        "defmodel-chat-popover",
 		Label:      func() string { return readMsg().SettingsDefaultChatModelTitle() },
-		SelectedID: st.chatModelSig.Get,
+		SelectedID: readChatID,
 		Options:    chatOpts,
 		Effort:     chatEffortSpecOf(host),
 		Reduced:    reduced,
@@ -40,17 +44,16 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 			if host.OnSelectChatModel != nil {
 				host.OnSelectChatModel(picked)
 			}
-			st.setChatModel(picked)
 		},
 	})
 
 	modelpicker.BuildPopover(&st.Image, modelpicker.Spec{
 		Key:                "defmodel-image-popover",
 		Label:              func() string { return readMsg().SettingsImageModelTitle() },
-		SelectedID:         st.imageModelSig.Get,
+		SelectedID:         readImageID,
 		Options:            imageOpts,
 		FollowDefaultLabel: func() string { return readMsg().SettingsImageModelAuto() },
-		FollowDefaultHint:  func() string { return st.effectiveImageHintOf(host) },
+		FollowDefaultHint:  func() string { return effectiveImageHintOf(host) },
 		Reduced:            reduced,
 		OnSelect: func(modelID string) {
 			st.SetActionError("")
@@ -58,18 +61,17 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 			if host.OnSelectImageModel != nil {
 				host.OnSelectImageModel(picked)
 			}
-			st.setImageModel(picked)
 		},
 	})
 
 	modelpicker.BuildPopover(&st.Title, modelpicker.Spec{
 		Key:                "defmodel-title-popover",
 		Label:              func() string { return readMsg().SettingsTitleModel() },
-		SelectedID:         st.titleModelSig.Get,
+		SelectedID:         readTitleID,
 		Options:            chatOpts,
 		FollowDefaultLabel: func() string { return readMsg().SettingsTitleModelFollow() },
 		FollowDefaultHint: func() string {
-			return optionDisplayName(st.chatModelSig.Get(), chatOpts())
+			return optionDisplayName(readChatID(), chatOpts())
 		},
 		Reduced: reduced,
 		OnSelect: func(modelID string) {
@@ -78,20 +80,19 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 			if host.OnSelectTitleModel != nil {
 				host.OnSelectTitleModel(picked)
 			}
-			st.setTitleModel(picked)
 		},
 	})
 
 	modelpicker.BuildPopover(&st.Memory, modelpicker.Spec{
 		Key:                "defmodel-memory-popover",
 		Label:              func() string { return readMsg().SettingsMemoryModelTitle() },
-		SelectedID:         st.memoryModelSig.Get,
+		SelectedID:         readMemoryID,
 		Options:            chatOpts,
 		FollowDefaultLabel: func() string { return readMsg().SettingsMemoryModelFollow() },
 		FollowDefaultHint: func() string {
-			fallbackID := st.titleModelSig.Get()
+			fallbackID := readTitleID()
 			if fallbackID == "" {
-				fallbackID = st.chatModelSig.Get()
+				fallbackID = readChatID()
 			}
 			return optionDisplayName(fallbackID, chatOpts())
 		},
@@ -105,18 +106,17 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 					return
 				}
 			}
-			st.setMemoryModel(picked)
 		},
 	})
 
 	modelpicker.BuildPopover(&st.SideChat, modelpicker.Spec{
 		Key:                "defmodel-sidechat-popover",
 		Label:              func() string { return readMsg().SettingsSideChatModelTitle() },
-		SelectedID:         st.sideChatModelSig.Get,
+		SelectedID:         readSideChatID,
 		Options:            chatOpts,
 		FollowDefaultLabel: func() string { return readMsg().SettingsSideChatModelFollow() },
 		FollowDefaultHint: func() string {
-			return optionDisplayName(st.chatModelSig.Get(), chatOpts())
+			return optionDisplayName(readChatID(), chatOpts())
 		},
 		Reduced: reduced,
 		OnSelect: func(modelID string) {
@@ -128,7 +128,6 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 					return
 				}
 			}
-			st.setSideChatModel(picked)
 		},
 	})
 }

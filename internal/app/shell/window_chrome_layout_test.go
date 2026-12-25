@@ -316,6 +316,7 @@ func applyChromeUpdateState(h *harness, mode string) {
 			Downloaded: 65 * 1024 * 1024,
 		}
 	}
+	h.app.BumpUpd()
 }
 
 func TestMainWindowChromeLayoutMatrix(t *testing.T) {
@@ -438,7 +439,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 									} else {
 										h.settle()
 										h.app.HostRuntime.Upd.HeaderPopoverOpen = false
-										h.app.Signals.Notify(kit.DomainOverlays)
+										h.app.BumpUpd()
 										h.settle()
 									}
 								}
@@ -449,7 +450,7 @@ func TestMainWindowChromeLayoutMatrix(t *testing.T) {
 									} else {
 										h.settle()
 										h.app.HostRuntime.Upd.HeaderPopoverOpen = false
-										h.app.Signals.Notify(kit.DomainOverlays)
+										h.app.BumpUpd()
 										h.settle()
 									}
 								}
@@ -778,6 +779,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 	for _, prof := range mainChromeProfiles {
 		h, s1, _, groupName := setupChromeHarness(t, prof)
 		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 
@@ -846,7 +848,7 @@ func TestDumpWindowChromeScreenshots(t *testing.T) {
 			h.setPanelOpen(false)
 			h.tester.MoveTo(ui.Point{X: 600, Y: 300})
 			h.tester.SetDark(true)
-			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays, kit.DomainTheme)
+			h.app.Signals.Notify(kit.DomainLayout, kit.DomainSidebar, kit.DomainPanel, kit.DomainOverlays)
 			h.settle()
 			saveChromeShot(t, h, dir, "windows_chat_dark")
 		}
@@ -1204,6 +1206,7 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 		// 1. 侧栏有分组、面板开着三个标签（+ Windows 760 最窄窗口）。
 		h, s1, _, _ := setupChromeHarness(t, prof)
 		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.app.LeavePluginRailPage()
@@ -1227,6 +1230,7 @@ func TestDumpChrome4Screenshots(t *testing.T) {
 		// 2. 插件独立页（tsx-rail）、面板开着三个标签。
 		th, _, pageKey, _ := setupChromeTSXRailHarness(t, prof, "on")
 		th.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		th.app.BumpUpd()
 		th.tester.Resize(1240, 760)
 		th.tester.SetDark(false)
 		th.app.actions.OpenRailPage(pageKey)
@@ -1752,6 +1756,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 	for _, prof := range targets {
 		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
 		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})
@@ -1784,6 +1789,7 @@ func TestDumpChrome4Fix1Screenshots(t *testing.T) {
 	// 补拍 Mac 当前标签为短名标签（1 短 + 2 长，当前选中 a.go）的 1240 浅色截图，对照切换器宽度不变且短标签完整。
 	hs, tabs, _, _, _ := setupGroupWithShortAndLongTabs(t, mainChromeProfiles[0], "on")
 	hs.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+	hs.app.BumpUpd()
 	if len(tabs) > 0 {
 		panelframe.SelectPanelTab(&hs.app.panels.frame, tabs[0].ID)
 	}
@@ -2346,6 +2352,7 @@ func TestDumpChrome4Fix2Screenshots(t *testing.T) {
 	for _, prof := range targets {
 		h, _, _, _ := setupGroupWithLongProjectAnd3Tabs(t, prof, "on")
 		h.app.HostRuntime.Upd = state.UpdateState{Status: state.UpdateAvailable, Version: "0.4.2"}
+		h.app.BumpUpd()
 		h.tester.Resize(1240, 760)
 		h.tester.SetDark(false)
 		h.tester.MoveTo(ui.Point{X: 600, Y: 300})

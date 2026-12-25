@@ -7,8 +7,7 @@ import "github.com/egoist/mygo/ui"
 type UIDomain uint8
 
 const (
-	DomainTheme UIDomain = iota
-	DomainLayout
+	DomainLayout UIDomain = iota
 	DomainSidebar
 	DomainChat
 	DomainComposer
@@ -16,7 +15,6 @@ const (
 	DomainSettings
 	DomainOverlays
 	DomainPlugins
-	DomainEditors
 	domainCount
 )
 

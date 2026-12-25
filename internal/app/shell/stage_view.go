@@ -222,7 +222,7 @@ func (a *app) buildMainTopRow(palRes ui.Reader[theme.Palette], vs *shellViewStat
 		syncPillHandle()
 	})
 	hasPillOrAnim := func() bool {
-		a.watchDomains(kit.DomainOverlays)
+		_ = a.UpdRev()
 		return deskupdater.HasHeaderUpdatePill(&a.App) || vs.pillWidthAnim.Get() > 0.5 || vs.pillPresenceAnim.Get() > 0.01
 	}
 	leftPillSlot := func(key string, hasPanel bool) {

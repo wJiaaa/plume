@@ -127,7 +127,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			ui.Watch(req.openNow.Get, func(cur, _ uint64) {
 				if first {
 					first = false
-				} else if cur > 0 && !st.Open {
+				} else if cur > 0 && !st.IsOpen() {
 					closeOthers()
 					st.SetOpen(true)
 					notifyOpen(true)
@@ -148,11 +148,11 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			Disabled:           req.disabled,
 			OnClick: func() {
 				if req.disabled == nil || !req.disabled() {
-					if !st.Open {
+					if !st.IsOpen() {
 						closeOthers()
 					}
 					st.Toggle()
-					notifyOpen(st.Open)
+					notifyOpen(st.IsOpen())
 				}
 			},
 		}

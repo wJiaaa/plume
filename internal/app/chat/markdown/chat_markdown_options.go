@@ -121,7 +121,6 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 		return locales.In("")
 	}
-	msgs := ui.Untrack(readMsgs)
 
 	opts.StripEmoji = kind == KindReply || kind == KindThinking
 	opts.HardBreaks = true
@@ -307,7 +306,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 	}
 
-	a.bindMarkdownLinkHandlers(opts, cwd, sessionID, paneID, msgs, c)
+	a.bindMarkdownLinkHandlers(opts, cwd, sessionID, paneID, readMsgs, c)
 
 	opts.SetAllowRemoteImages(false)
 	opts.ImageScope = "local"

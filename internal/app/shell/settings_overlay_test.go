@@ -608,10 +608,9 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	h.settle()
 	ps := h.app.ActivePaneScope()
 	h.app.Models = nil
-	ps.ModelMenu.Gen++
+	h.app.BumpModelCatalogRev()
 	h.app.Settings.ColorPickerKey = "accent"
 	h.app.Settings.StorageDatePickerOpen = true
-	ps.SyncModelMenuSignals()
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("添加供应商"); err != nil {
@@ -619,7 +618,7 @@ func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
 	}
 	h.settle()
 	st := &h.app.Settings
-	if ps.ModelMenu.Open || !st.SettingsOpen || st.SettingsSection != state.SecModels || st.SettingsModels.AddModal == nil {
+	if ps.ModelMenu.IsOpen() || !st.SettingsOpen || st.SettingsSection != state.SecModels || st.SettingsModels.AddModal == nil {
 		t.Fatal("菜单未打开模型设置和添加弹窗")
 	}
 	if st.ColorPickerKey != "" || st.StorageDatePickerOpen {

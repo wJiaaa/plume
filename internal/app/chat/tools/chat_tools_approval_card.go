@@ -383,7 +383,7 @@ func (a *view) registerApprovalCardShortcuts(
 	c, blocked := ui.Current(), a.swapBlocked
 	allowAlways := effectiveApprovalAllowAlways(pa)
 	canConsume := ui.NewMemo(func() bool {
-		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
+		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.WatchOverlayVersion()
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
 		fbActive := feedbackFocused.Get() || feedbackFocusTarget.Get() == "deny-reason" || (feedbackInput != nil && *feedbackInput != (ui.Element{}) && feedbackInput.Focused())
 		return !pa.Answering && !fbActive && !splitMenuOpen.Get() && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()

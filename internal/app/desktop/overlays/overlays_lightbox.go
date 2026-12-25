@@ -12,7 +12,6 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay/lightbox"
 	"plume/internal/ui/tokens/theme"
@@ -57,8 +56,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 	isReduced := func() bool { return ui.Untrack(reducedOf) || a.app.ReduceMotion() }
 	watchReduced := func() bool { return reducedOf() || a.app.WatchReduceMotion() }
 	readLB := func() *state.ImageLightboxState {
-		a.app.Signals.Watch(kit.DomainOverlays)
-		if lb := win.Lightbox.Active; match(lb) {
+		if lb := win.Lightbox.WatchActive(); match(lb) {
 			return lb
 		}
 		return nil
@@ -141,7 +139,7 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 		OffsetX: ctrl.offXSig.Get,
 		OffsetY: ctrl.offYSig.Get,
 		RenderRevision: func() [2]uint64 {
-			return [2]uint64{a.app.Signals.Watch(kit.DomainOverlays), a.app.Composer.MediaBitmaps.EnsureVersion().Get()}
+			return [2]uint64{a.app.Composer.MarkdownImages.EnsureVersion().Get(), a.app.Composer.MediaBitmaps.EnsureVersion().Get()}
 		},
 		ResolveSource: func(idx int) (ui.ImageSource, bool, string) {
 			cur := ctrl.imageAt(idx)

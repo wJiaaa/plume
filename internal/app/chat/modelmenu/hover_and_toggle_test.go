@@ -108,7 +108,7 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	}
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if !ps.ModelMenu.Open {
+	if !ps.ModelMenu.IsOpen() {
 		t.Fatal("模型菜单应已打开")
 	}
 
@@ -145,8 +145,8 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 		tt.MoveTo(tc.rect.Center())
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
-		if ps.ModelMenu.Active != tc.wantIdx {
-			t.Fatalf("鼠标移至第 %d 行后 ModelMenuActive 应为 %d，got=%d", tc.wantIdx, tc.wantIdx, ps.ModelMenu.Active)
+		if ps.ModelMenu.Active() != tc.wantIdx {
+			t.Fatalf("鼠标移至第 %d 行后 ModelMenuActive 应为 %d，got=%d", tc.wantIdx, tc.wantIdx, ps.ModelMenu.Active())
 		}
 		img := tt.Image()
 		gotCur := sampleRowTopStripeColor(img, tc.rect)
@@ -164,14 +164,14 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	tt.MoveTo(pt1)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if ps.ModelMenu.Active != 1 {
-		t.Fatalf("移至第 1 行后 active 应为 1，got=%d", ps.ModelMenu.Active)
+	if ps.ModelMenu.Active() != 1 {
+		t.Fatalf("移至第 1 行后 active 应为 1，got=%d", ps.ModelMenu.Active())
 	}
 	tt.Key(0, ui.KeyDown)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if ps.ModelMenu.Active != 2 {
-		t.Fatalf("按 ↓ 后 active 应为 2，got=%d", ps.ModelMenu.Active)
+	if ps.ModelMenu.Active() != 2 {
+		t.Fatalf("按 ↓ 后 active 应为 2，got=%d", ps.ModelMenu.Active())
 	}
 	// 重绘、按修饰键、原地滚屏引发 rehover 以及 1px 微抖动均不得抢焦。
 	ps.ModelMenu.Scroll.ScrollTo(0, 28)
@@ -183,8 +183,8 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	tt.MoveTo(ui.Point{X: pt1.X + 1, Y: pt1.Y})
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
-	if ps.ModelMenu.Active != 2 {
-		t.Fatalf("键盘锁定时静止/微抖鼠标不应抢焦，active 应保持 2，got=%d", ps.ModelMenu.Active)
+	if ps.ModelMenu.Active() != 2 {
+		t.Fatalf("键盘锁定时静止/微抖鼠标不应抢焦，active 应保持 2，got=%d", ps.ModelMenu.Active())
 	}
 	imgLocked := tt.Image()
 	if colorDiffRGBA(sampleRowTopStripeColor(imgLocked, r2), bgActiveRef) > 4 {
@@ -197,13 +197,13 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	// 3. 鼠标真实移动 >= 2px（仍在第 1 行内或移至第 0 行）：立刻解锁并切回鼠标跟随。
 	tt.MoveTo(ui.Point{X: pt1.X + 4, Y: pt1.Y})
 	tt.Frame()
-	if ps.ModelMenu.Active != 1 {
-		t.Fatalf("鼠标真实移动 >= 2px 后应立即切回第 1 行，got=%d", ps.ModelMenu.Active)
+	if ps.ModelMenu.Active() != 1 {
+		t.Fatalf("鼠标真实移动 >= 2px 后应立即切回第 1 行，got=%d", ps.ModelMenu.Active())
 	}
 	tt.MoveTo(r0.Center())
 	tt.Frame()
-	if ps.ModelMenu.Active != 0 {
-		t.Fatalf("解锁后移至第 0 行应实时跟随，got=%d", ps.ModelMenu.Active)
+	if ps.ModelMenu.Active() != 0 {
+		t.Fatalf("解锁后移至第 0 行应实时跟随，got=%d", ps.ModelMenu.Active())
 	}
 
 	assertModelMenuReactiveClean(t, tt)
@@ -275,16 +275,16 @@ func TestModelMenuTriggerReclickTogglesClosedAndSplitPanes(t *testing.T) {
 
 	// 1. 主窗格按钮：打开 -> 再次点击同一坐标关闭 -> 重新打开 -> 再次关闭。
 	clickAt(primaryRect.Center())
-	if !primaryPS.ModelMenu.Open || secondaryPS.ModelMenu.Open || mainWin.AnchorPaneID != primary.ID {
+	if !primaryPS.ModelMenu.IsOpen() || secondaryPS.ModelMenu.IsOpen() || mainWin.AnchorPaneID != primary.ID {
 		t.Fatalf("首次点击主窗格按钮应打开主窗格模型菜单：primary=%v secondary=%v anchor=%q",
-			primaryPS.ModelMenu.Open, secondaryPS.ModelMenu.Open, mainWin.AnchorPaneID)
+			primaryPS.ModelMenu.IsOpen(), secondaryPS.ModelMenu.IsOpen(), mainWin.AnchorPaneID)
 	}
 	if _, ok := tt.Find("选择模型"); !ok {
 		t.Fatal("模型菜单打开后应渲染弹层卡片")
 	}
 
 	clickAt(primaryRect.Center())
-	if primaryPS.ModelMenu.Open {
+	if primaryPS.ModelMenu.IsOpen() {
 		t.Fatal("再次点击主窗格模型触发按钮应关闭模型菜单")
 	}
 	if _, ok := tt.Find("选择模型"); ok {
@@ -292,19 +292,19 @@ func TestModelMenuTriggerReclickTogglesClosedAndSplitPanes(t *testing.T) {
 	}
 
 	clickAt(primaryRect.Center())
-	if !primaryPS.ModelMenu.Open {
+	if !primaryPS.ModelMenu.IsOpen() {
 		t.Fatal("第三次点击主窗格模型触发按钮应重新打开模型菜单")
 	}
 
 	// 2. 分屏跨窗格切换：从主窗格已展开态转点副窗格按钮应切到副窗格，再点副窗格按钮应关闭。
 	clickAt(secondaryRect.Center())
-	if !secondaryPS.ModelMenu.Open || primaryPS.ModelMenu.Open || mainWin.AnchorPaneID != secondary.ID {
+	if !secondaryPS.ModelMenu.IsOpen() || primaryPS.ModelMenu.IsOpen() || mainWin.AnchorPaneID != secondary.ID {
 		t.Fatalf("转点副窗格按钮应切换至副窗格模型菜单：primary=%v secondary=%v anchor=%q",
-			primaryPS.ModelMenu.Open, secondaryPS.ModelMenu.Open, mainWin.AnchorPaneID)
+			primaryPS.ModelMenu.IsOpen(), secondaryPS.ModelMenu.IsOpen(), mainWin.AnchorPaneID)
 	}
 
 	clickAt(secondaryRect.Center())
-	if secondaryPS.ModelMenu.Open {
+	if secondaryPS.ModelMenu.IsOpen() {
 		t.Fatal("再次点击副窗格模型触发按钮应关闭模型菜单")
 	}
 
@@ -312,9 +312,9 @@ func TestModelMenuTriggerReclickTogglesClosedAndSplitPanes(t *testing.T) {
 	v := newView(a, nil)
 	v.openModelMenuFor(primary)
 	v.openModelMenuFor(secondary)
-	if !primaryPS.ModelMenu.Open || !secondaryPS.ModelMenu.Open {
+	if !primaryPS.ModelMenu.IsOpen() || !secondaryPS.ModelMenu.IsOpen() {
 		t.Fatalf("窗格级 openModelMenuFor 应严格按窗格隔离，primary=%v secondary=%v",
-			primaryPS.ModelMenu.Open, secondaryPS.ModelMenu.Open)
+			primaryPS.ModelMenu.IsOpen(), secondaryPS.ModelMenu.IsOpen())
 	}
 	v.closeModelMenuFor(primaryPS)
 	v.closeModelMenuFor(secondaryPS)

@@ -111,9 +111,9 @@ func (a *app) registerGlobalShortcuts() {
 	}
 
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainSettings)
-		mainWin.OverlaySignals().WatchModalSignals()
-		return !modalOpen() && mainWin.ActivePluginRailPage == ""
+		modal := a.watchModalBackdropOpen()
+		_ = a.Signals.Watch(kit.DomainLayout)
+		return !modal && mainWin.ActivePluginRailPage == ""
 	}, func() {
 		ui.DynamicOn(a.Signals.Signal(kit.DomainPlugins).Get, func(uint64) {
 			if a.desktop.windows.HandlePluginGlobalShortcut != nil {
@@ -162,8 +162,9 @@ func (a *app) registerGlobalShortcuts() {
 
 	// 终端搜索：仅当终端面板打开且当前标签页为终端、无遮罩时挂载，避免抢占编辑器/网页查找。
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainPanel, kit.DomainOverlays, kit.DomainLayout)
-		if modalOpen() || mainWin.CmdK.Open || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
+		modal := a.watchModalBackdropOpen()
+		a.watchDomains(kit.DomainPanel, kit.DomainLayout)
+		if modal || mainWin.CmdK.Open || a.AgentRuntime.SidebarNav.IsExtensions() || mainWin.ActivePluginRailPage != "" || !a.panelCtrl.IsPanelOpen() {
 			return false
 		}
 		ref, ok := a.panelCtrl.ActiveTab()
@@ -209,8 +210,9 @@ func (a *app) registerGlobalShortcuts() {
 
 	// 会话前后历史导航与独立页/市场页后退返航：无浮层遮罩时挂载。
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout)
-		return !a.hasAnyOverlayOpen()
+		overlayOpen := a.watchAnyOverlayOpen()
+		_ = a.Signals.Watch(kit.DomainLayout)
+		return !overlayOpen
 	}, func() {
 		step := func(delta int) {
 			if a.hasAnyOverlayOpen() {
@@ -239,9 +241,9 @@ func (a *app) registerGlobalShortcuts() {
 
 	// 全局 Escape 仲裁：按 编辑态退出 → 退出插件独立页 → 退出插件市场（先详情后列表）→ 取消面板全屏 → 停止当前对话 依次生效；无处理目标时不挂载。
 	ui.Show(func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainLayout, kit.DomainPanel, kit.DomainSidebar, kit.DomainChat, kit.DomainPlugins)
-		_ = mainWin.EnvCard.Version()
-		if a.hasAnyOverlayOpen() {
+		overlayOpen := a.watchAnyOverlayOpen()
+		a.watchDomains(kit.DomainLayout, kit.DomainPanel, kit.DomainSidebar, kit.DomainChat, kit.DomainPlugins)
+		if overlayOpen {
 			return false
 		}
 		inExt, inPlugin := a.AgentRuntime.SidebarNav.IsExtensions(), mainWin.ActivePluginRailPage != ""

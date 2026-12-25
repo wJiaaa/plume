@@ -226,7 +226,6 @@ func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testin
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	annHost := &deskannotate.Host{
-		Signals: &a.Signals,
 		CloseLightbox: func() bool {
 			if a.MainWindow().Lightbox.Active == nil {
 				return false

@@ -63,7 +63,7 @@ func (a *view) buildElicitationCardFor(cp *state.ChatPane, pa *state.PendingAppr
 	})
 
 	canConsume := ui.NewMemo(func() bool {
-		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
+		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.WatchOverlayVersion()
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
 		return !pa.Answering && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
 	})

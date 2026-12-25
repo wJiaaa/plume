@@ -62,7 +62,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			Width:     overlay.PopoverWidthPanel,
 			MaxHeight: overlay.PopoverMaxHeight,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return ui.Untrack(locales.RailNotifications) },
+			Label:     locales.RailNotifications,
 			OnClose: func() {
 				win.NotifyOpen = false
 				win.NotifyClosedAt = c.Now()
