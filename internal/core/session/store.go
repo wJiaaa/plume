@@ -338,6 +338,7 @@ type Store struct {
 	hookMu         sync.RWMutex
 	onDeleted      []*deletedHook
 	onTruncated    []*truncatedHook
+	onInitialTitle []*initialTitleHook
 }
 
 // Path 返回当前会话库的文件路径。

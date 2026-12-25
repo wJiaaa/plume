@@ -135,10 +135,15 @@ func (a *view) buildThreadFoldButton(key, sessionID, title string, collapsed, re
 		return locales.SidebarCollapseFollowUps()
 	}
 	ariaLabel := func() string {
-		if collapsed {
-			return locales.SidebarExpandFollowUpsOne(title)
+		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		curTitle := title
+		if cur, ok := a.app.FindSession(sessionID); ok && cur.Title != "" {
+			curTitle = cur.Title
 		}
-		return locales.SidebarCollapseFollowUpsOne(title)
+		if collapsed {
+			return locales.SidebarExpandFollowUpsOne(curTitle)
+		}
+		return locales.SidebarCollapseFollowUpsOne(curTitle)
 	}
 	var btn ui.Element
 	wrap := theme.ApplyMotion(

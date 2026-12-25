@@ -225,3 +225,118 @@ func TestStoreLifecycleCancelSkipsPendingNotification(t *testing.T) {
 		t.Fatalf("已复制但尚未开始的订阅应能取消，调用次数=%d", canceledCalls)
 	}
 }
+
+func TestStoreOnInitialTitleHook(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	type event struct {
+		sid   string
+		title string
+	}
+	var got []event
+	var reentrantTitle string
+	cancelMain := store.OnInitialTitle(func(sid, title string) {
+		got = append(got, event{sid: sid, title: title})
+		// 回调内重入读取 Store 绝不能死锁，且应读到已落盘标题。
+		if sum, gErr := store.Get(ctx, sid); gErr == nil {
+			reentrantTitle = sum.Title
+		}
+	})
+	var canceledCalls int
+	cancelDrop := store.OnInitialTitle(func(string, string) { canceledCalls++ })
+	cancelDrop()
+	cancelDrop()
+
+	// 写入不存在的会话失败时，绝不触发回调。
+	if err := store.Append(ctx, "missing-session", llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "不会成功"}},
+	}); err == nil {
+		t.Fatal("写入不存在会话应当报错")
+	}
+	if len(got) != 0 {
+		t.Fatalf("写库失败不应触发初始标题回调：%v", got)
+	}
+
+	// 新建空会话：合成消息不应触发，首条真实用户消息触发 1 次，后续消息不再重复触发。
+	sess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role:      llm.RoleUser,
+		Synthetic: true,
+		Content:   []llm.Content{{Type: "text", Text: "系统投递"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("合成消息不应触发初始标题回调：%v", got)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "第一行标题\n第二行正文"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, sess.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "第二条用户消息"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].sid != sess.ID || got[0].title != "第一行标题" || reentrantTitle != "第一行标题" {
+		t.Fatalf("首条消息初始标题回调异常：got=%v reentrant=%q", got, reentrantTitle)
+	}
+
+	// 纯附件首条消息应兜底取附件名并触发回调。
+	attSess, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, attSess.ID, llm.Message{
+		Role:        llm.RoleUser,
+		Attachments: []llm.FileAttachment{{Name: "report.pdf"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[1].sid != attSess.ID || got[1].title != "report.pdf" {
+		t.Fatalf("纯附件首条消息回调异常：got=%v", got)
+	}
+
+	// 预先带标题的会话发首条消息不再触发初始标题推导回调。
+	preset, err := store.CreateWithOptions(ctx, CreateOptions{Title: "预设标题"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, preset.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "不应覆盖预设标题"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("已有标题会话不应触发初始标题回调：got=%v", got)
+	}
+
+	// 取消订阅后不再收到通知。
+	cancelMain()
+	sessAfterCancel, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, sessAfterCancel.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "取消后消息"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || canceledCalls != 0 {
+		t.Fatalf("取消订阅后仍收到回调：got=%v canceledCalls=%d", got, canceledCalls)
+	}
+}

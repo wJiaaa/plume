@@ -10,6 +10,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
@@ -134,7 +135,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	reduced := a.ReduceMotion() || r.Peek().Reduced
 	animateTitle := seenTitle && prevTitleSID != sessionID && !reduced
 
-	titleEl := ui.Text(func() string {
+	displayTitleFn := func() string {
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		_ = a.Signals.Watch(kit.DomainChat)
 		m := readMsgs()
@@ -142,15 +143,42 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 			return m.MenuNewChat()
 		}
 		return c.SessionTitleOrFallback(sessionID, m)
-	}).Style(
-		s.FontSize(fontSizeFn), s.FontWeight(theme.WeightRegular),
-		s.TextColor(inkCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-	)
+	}
+	rawTitleFn := func() string {
+		_ = a.Signals.Watch(kit.DomainSidebar)
+		_ = a.Signals.Watch(kit.DomainChat)
+		if !hasSession {
+			return ""
+		}
+		if sum, ok := a.FindSession(sessionID); ok {
+			return sum.Title
+		}
+		return ""
+	}
+	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
+	titleWrap := ui.Box().Key(keyPrefix+"-text-wrap").Style(s.Shrink(1), s.MinWidth(0), s.Align(s.Center))
 	if animateTitle {
 		dir := sessionTitleSwitchDir(a.Sessions, prevTitleSID, sessionID)
 		reveal := motion.NewContentRevealEntering(motion.RevealLabel, dir, reduced)
-		titleEl.Style(reveal.Attr())
+		titleWrap.Style(reveal.Attr())
 	}
+	titleWrap.Children(func() {
+		anim.TitleRevealText(anim.TitleRevealSpec{
+			Key:      keyPrefix + "-text",
+			Text:     displayTitleFn,
+			RawTitle: rawTitleFn,
+			Reduced:  reducedFn,
+			FontSize: fontSizeFn,
+			Weight:   theme.WeightRegular,
+			Color:    inkCol,
+			Steady: func() {
+				ui.Text(displayTitleFn).Key(keyPrefix+"-text-steady").Style(
+					s.FontSize(fontSizeFn), s.FontWeight(theme.WeightRegular),
+					s.TextColor(inkCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+				)
+			},
+		})
+	})
 
 	type stewardTitleKey struct{ owner, locale string }
 	ui.DynamicOn(func() stewardTitleKey {

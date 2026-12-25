@@ -224,6 +224,41 @@ func (s *Store) AppendRecord(ctx context.Context, sessionID string, rec Record) 
 	return s.AppendRecords(ctx, sessionID, []Record{rec})
 }
 
+type initialTitleHook struct {
+	fn func(sessionID, title string)
+}
+
+// OnInitialTitle 注册首条用户消息推导出初始标题并落盘成功时的回调，返回幂等取消函数。已开始执行的回调可继续完成。
+func (s *Store) OnInitialTitle(fn func(sessionID, title string)) func() {
+	if s == nil || fn == nil {
+		return func() {}
+	}
+	hook := &initialTitleHook{fn: fn}
+	s.hookMu.Lock()
+	s.onInitialTitle = append(s.onInitialTitle, hook)
+	s.hookMu.Unlock()
+	return func() {
+		s.hookMu.Lock()
+		hook.fn = nil
+		s.onInitialTitle = slices.DeleteFunc(s.onInitialTitle, func(item *initialTitleHook) bool { return item == hook })
+		s.hookMu.Unlock()
+	}
+}
+
+func (s *Store) fireInitialTitle(sessionID, title string) {
+	s.hookMu.RLock()
+	hooks := slices.Clone(s.onInitialTitle)
+	s.hookMu.RUnlock()
+	for _, hook := range hooks {
+		s.hookMu.RLock()
+		fn := hook.fn
+		s.hookMu.RUnlock()
+		if fn != nil {
+			fn(sessionID, title)
+		}
+	}
+}
+
 // AppendRecords 在单个 SQLite 事务内原子追加多条消息记录并同步更新会话摘要、投影列、媒体引用与草稿清理，返回首条记录的 seq。
 // 若 recs 为空则直接返回 (-1, nil)；任一条写入失败时整批回滚，绝不残留半成品配对记录。
 func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Record) (int, error) {
@@ -231,6 +266,7 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 		return -1, nil
 	}
 	firstSeq := 0
+	var derivedTitle string
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
 		summary, count, err := readSummaryOn(ctx, rw, sessionID)
 		if err != nil {
@@ -257,7 +293,10 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 				if title == "" && len(msg.Images()) > 0 {
 					title = locales.ChatImageMessageFallback()
 				}
-				summary.Title = title
+				if title != "" {
+					summary.Title = title
+					derivedTitle = title
+				}
 			}
 			if msg.Role == llm.RoleAssistant {
 				hasAssistant = true
@@ -292,6 +331,10 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 	})
 	if err != nil {
 		return 0, err
+	}
+	// 因为回调可能重入查询 Store 或触发上层派发，所以必须在 ExecWrite 写锁释放且事务提交后再广播初始标题。
+	if derivedTitle != "" {
+		s.fireInitialTitle(sessionID, derivedTitle)
 	}
 	return firstSeq, nil
 }

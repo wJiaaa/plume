@@ -2,6 +2,7 @@
 package sessions
 
 import (
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -272,6 +273,32 @@ func ApplyAutoTitle(a *state.App, updated session.Summary) {
 	}
 }
 
+// ApplyInitialTitle 仅在会话未被手动改名且当前标题仍为空时应用首条用户消息推导的初始标题，
+// 避免并发派发乱序时把已到账的智能标题或手动命名倒覆盖回去。
+func ApplyInitialTitle(a *state.App, sessionID, title string) bool {
+	if a == nil {
+		return false
+	}
+	sid := strings.TrimSpace(sessionID)
+	trimmed := strings.TrimSpace(title)
+	if sid == "" || trimmed == "" {
+		return false
+	}
+	cur, ok := a.FindSession(sid)
+	if !ok || cur.TitleEdited || strings.TrimSpace(cur.Title) != "" {
+		return false
+	}
+	if !a.PatchSessionSummary(sid, func(target *session.Summary) {
+		if !target.TitleEdited && strings.TrimSpace(target.Title) == "" {
+			target.Title = trimmed
+		}
+	}) {
+		return false
+	}
+	a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
+	return true
+}
+
 func ResolveComposerModelPricing(a *state.App, h *Host, model state.ComposerModel) *llm.ModelPricing {
 	return newView(a, h).resolveComposerModelPricing(model)
 }
@@ -310,22 +337,20 @@ func SidebarGroups(a *state.App, h *Host) *state.SidebarGroupsCache {
 	return newView(a, h).sidebarGroups()
 }
 
-// SidebarTreeStructuralSig 对实际进入侧栏展示的分组树计算结构签名（不混入 CurrentID、运行态、相对时间 tick 或 UpdatedAt），
-// 避免点击切换会话、每 30 秒时间跳动或会话时间戳刷新（未改变列表顺序时）销毁重建整棵侧栏树导致闪烁、失焦与悬停态丢失。
+// SidebarTreeStructuralSig 对实际进入侧栏展示的分组树计算结构签名（不混入 CurrentID、标题、运行态、相对时间 tick 或 UpdatedAt），
+// 避免点击切换会话、自动/手动改标题、每 30 秒时间跳动或会话时间戳刷新（未改变列表顺序时）销毁重建整棵侧栏树导致闪烁、打断标题动效与悬停态丢失。
 func SidebarTreeStructuralSig(a *state.App, groups *state.SidebarGroupsCache) uint64 {
 	h := uint64(14695981039346656037)
 	mixNodes := func(nodes []state.SessionTreeNode) {
 		h = kit.FnvMixUint64(h, uint64(len(nodes)))
 		for _, n := range nodes {
 			h = kit.FnvMixString(h, n.Summary.ID)
-			h = kit.FnvMixString(h, n.Summary.Title)
 			h = kit.FnvMixString(h, n.Summary.GroupID)
 			h = kit.FnvMixString(h, n.Summary.ProjectID)
 			h = kit.FnvMixBool(h, n.Summary.Pinned)
 			h = kit.FnvMixUint64(h, uint64(len(n.Children)))
 			for _, ch := range n.Children {
 				h = kit.FnvMixString(h, ch.ID)
-				h = kit.FnvMixString(h, ch.Title)
 			}
 		}
 	}

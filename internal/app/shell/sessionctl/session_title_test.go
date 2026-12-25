@@ -184,3 +184,84 @@ func TestSessionTitleSwitchDirAndNewChatTransition(t *testing.T) {
 		t.Fatalf("存在无依赖静态 Effect StaticEffects=%v", se)
 	}
 }
+
+func TestSessionTitleRenamePlaysTwoPhaseBlurReveal(t *testing.T) {
+	a := &state.App{
+		Prefs: state.DefaultPreferences(),
+		Sessions: []session.Summary{
+			{ID: "s-1", Title: "初始长标题文本"},
+		},
+		Views: map[string]*state.SessionView{
+			"s-1": {Id: "s-1"},
+		},
+	}
+	a.CurrentID = "s-1"
+	ctrl := New(a)
+
+	darkSig := ui.NewSignal(false)
+	builds := 0
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: darkSig.Get(), Accent: s.Hex("#339cff"), Contrast: 0.6, Reduced: false}
+		})
+		theme.Bind(res)
+		builds++
+		ui.Row().Key("title-bar").Style(s.Width(s.Fill), s.Height(40), s.Align(s.Center), s.Padding(0, 12)).Children(func() {
+			ctrl.BuildChatTitleControlForPane("s-1", nil)
+		})
+	}, 460, 60)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	if tt.Animating() {
+		t.Fatal("首帧挂载不应启动动画")
+	}
+	if !tt.HasText("初始长标题文本") {
+		t.Fatalf("首帧应显示初始标题，texts=%q", tt.Texts())
+	}
+
+	// 同会话改标题：外层不重建，启动 200ms 退场 + 逐字聚焦显影。
+	a.Sessions[0].Title = "简洁新标题"
+	a.Signals.Notify(kit.DomainSidebar)
+	tt.Frame()
+	if builds != 1 {
+		t.Fatalf("同会话改标题不应重建顶栏，builds=%d", builds)
+	}
+	if !tt.Animating() {
+		t.Fatal("同会话改标题应启动模糊显影动画")
+	}
+
+	// 推进越过 200ms 退场，进入逐字模糊显影阶段并产生模糊层。
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
+	if !tt.Animating() || !tt.HasText("简洁新标题") {
+		t.Fatalf("退场后应进入新标题逐字显影，animating=%v texts=%q", tt.Animating(), tt.Texts())
+	}
+	layersBefore := tt.Stats().Layers
+	tt.Advance(45 * time.Millisecond)
+	tt.Frame()
+	if tt.Stats().Layers == layersBefore {
+		t.Fatal("顶栏逐字聚焦中段应渲染瞬态模糊层")
+	}
+
+	// 完整播完后应严格 0fps 停钟。
+	for range 20 {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if tt.Animating() {
+		t.Fatal("顶栏标题改名动效完成后应 0fps 停钟")
+	}
+	if !tt.HasText("简洁新标题") {
+		t.Fatalf("收敛后应保留新标题，texts=%q", tt.Texts())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected Untracked reads: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("unexpected OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected StaticEffects: %v", se)
+	}
+}

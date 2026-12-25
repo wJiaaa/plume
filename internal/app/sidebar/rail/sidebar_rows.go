@@ -112,7 +112,8 @@ type sessionRowViewCtx struct {
 	r          ui.Reader[theme.Palette]
 	rowKey     string
 	sessionID  string
-	title      string
+	titleFn    func() string
+	rawTitleFn func() string
 	summary    session.Summary
 	now        time.Time
 	opts       sessionRowOpts
@@ -197,7 +198,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 	consumeDrag := func() bool { return false }
 	mainBtn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        ctx.rowKey + "-btn",
-		Label:      func() string { return ctx.title },
+		Label:      ctx.titleFn,
 		Tone:       primitive.ToneBare,
 		Radius:     primitive.RadiusBtn,
 		FillWidth:  true,
@@ -224,12 +225,24 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 					sidebarsess.DrawThreadBranchConnector(ctx.r.Peek().InkFaint)
 				}
 				a.buildSessionRowLeadingStatus(ctx)
-				anim.PlumeScrollTextWithClear(
-					ctx.rowKey+"-title", ctx.title, 14, theme.WeightRegular,
-					func() s.Color { return sidebarRowTitleColor(ctx.decMemo.Get(), ctx.r.Get()) },
-					func() bool { return ctx.hoveredSig.Get() && !ctx.menuOpenFn() },
-					ctx.revealMemo, controlsReserve-6, false,
-				)
+				titleColor := func() s.Color { return sidebarRowTitleColor(ctx.decMemo.Get(), ctx.r.Get()) }
+				anim.TitleRevealText(anim.TitleRevealSpec{
+					Key:       ctx.rowKey + "-title",
+					Text:      ctx.titleFn,
+					RawTitle:  ctx.rawTitleFn,
+					Reduced:   ctx.reducedFn,
+					Weight:    theme.WeightRegular,
+					Color:     titleColor,
+					FillWidth: true,
+					Steady: func() {
+						anim.PlumeScrollTextWithClear(
+							ctx.rowKey+"-title", ctx.titleFn, 14, theme.WeightRegular,
+							titleColor,
+							func() bool { return ctx.hoveredSig.Get() && !ctx.menuOpenFn() },
+							ctx.revealMemo, controlsReserve-6, false,
+						)
+					},
+				})
 				ui.Show(func() bool { return !ctx.revealMemo.Get() }, func() {
 					ui.DynamicOn(func() sidebarTrailKey {
 						_ = a.app.Signals.Watch(kit.DomainSidebar)
@@ -291,7 +304,7 @@ func (a *view) buildSessionRowMainButton(ctx *sessionRowViewCtx) {
 			SourceKind: srcKind,
 			ProjectID:  ctx.opts.projectID,
 			SessionID:  ctx.sessionID,
-			Title:      ctx.title,
+			Title:      ui.Untrack(ctx.titleFn),
 			Index:      ctx.opts.dragIndex,
 			RootIDs:    ctx.opts.rootIDs,
 			Shell:      func() ui.Element { return dragEl },
@@ -362,18 +375,18 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 	).Children(func() {
 		pinIcon := icons.Pin
 		pinTip := locales.SidebarPinSession
-		pinLabel := func() string { return locales.SidebarPinSessionLabel(ctx.title) }
+		pinLabel := func() string { return locales.SidebarPinSessionLabel(ctx.titleFn()) }
 		if ctx.summary.Pinned {
 			pinIcon = icons.PinOff
 			pinTip = locales.SessionMenuUnpin
-			pinLabel = func() string { return locales.SidebarUnpinSessionLabel(ctx.title) }
+			pinLabel = func() string { return locales.SidebarUnpinSessionLabel(ctx.titleFn()) }
 		}
 		pinBtn := kit.SidebarSmallIconButton(ctx.rowKey+"-pin", pinLabel, pinTip, pinIcon, false, func() {
 			sidebarsess.SetSessionPinned(a.app, a.host.Sessions, ctx.sessionID, !ctx.summary.Pinned)
 		}, ctx.openMenuEl)
 		archiveBtn := kit.SidebarSmallIconButton(
 			ctx.rowKey+"-archive",
-			func() string { return locales.SidebarArchiveSessionLabel(ctx.title) },
+			func() string { return locales.SidebarArchiveSessionLabel(ctx.titleFn()) },
 			locales.SidebarArchiveSession,
 			icons.Archive,
 			false,
@@ -385,7 +398,7 @@ func (a *view) buildSessionRowHoverActions(ctx *sessionRowViewCtx) {
 		var moreBtn ui.Element
 		moreBtn = kit.SidebarSmallMenuButton(
 			ctx.rowKey+"-more",
-			func() string { return locales.SidebarSessionActionsLabel(ctx.title) },
+			func() string { return locales.SidebarSessionActionsLabel(ctx.titleFn()) },
 			locales.SidebarSessionActions,
 			icons.MoreHorizontal,
 			ctx.menuRawFn,
@@ -426,6 +439,16 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	title := summary.Title
 	if title == "" {
 		title = ui.Untrack(locales.TrayNewSessionFallback)
+	}
+	rawTitleFn := func() string {
+		_ = a.app.Signals.Watch(kit.DomainSidebar)
+		return a.latestSessionSummary(summary).Title
+	}
+	titleFn := func() string {
+		if raw := rawTitleFn(); raw != "" {
+			return raw
+		}
+		return locales.In(c.Locale()).TrayNewSessionFallback()
 	}
 	rowKey, sessionID := keyPrefix+summary.ID, summary.ID
 	hasChildren := len(opts.children) > 0
@@ -516,7 +539,7 @@ func (a *view) sessionRow(keyPrefix string, summary session.Summary, now time.Ti
 	shell.OnFocusLeave(func() { kbModeSig.Set(false) })
 
 	ctx := &sessionRowViewCtx{
-		c: c, r: r, rowKey: rowKey, sessionID: sessionID, title: title, summary: summary, now: now, opts: opts,
+		c: c, r: r, rowKey: rowKey, sessionID: sessionID, titleFn: titleFn, rawTitleFn: rawTitleFn, summary: summary, now: now, opts: opts,
 		hasKids: hasChildren, reducedFn: reducedFn, hoveredSig: hoveredSig, pressedSig: pressedSig, kbModeSig: kbModeSig,
 		menuOpenFn: menuOpen, menuRawFn: menuOpenRaw, collapsed: collapsed, selected: selected, shell: &shell,
 		revealMemo: revealMemo, showFold: showFoldMemo, refreshTk: refreshTick, decMemo: decMemo,

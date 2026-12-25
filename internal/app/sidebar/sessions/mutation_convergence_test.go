@@ -555,3 +555,56 @@ func TestSidebarDeleteTreeFIFODiskChildrenAndHeadlessSerialization(t *testing.T)
 		}
 	})
 }
+
+func TestApplyInitialTitlePreservesExistingAndManualTitle(t *testing.T) {
+	a := &state.App{
+		Sessions: []session.Summary{
+			{ID: "s-empty"},
+			{ID: "s-smart", Title: "已到账的智能标题"},
+			{ID: "s-manual", Title: "手动命名", TitleEdited: true},
+		},
+		SessionList: NewSessionListState(),
+		History:     []string{""},
+	}
+
+	sbBefore := a.Signals.Signal(kit.DomainSidebar).Peek()
+	chatBefore := a.Signals.Signal(kit.DomainChat).Peek()
+	if !ApplyInitialTitle(a, "s-empty", "首条短消息") {
+		t.Fatal("空标题会话应成功应用初始标题")
+	}
+	cur, _ := a.FindSession("s-empty")
+	if cur.Title != "首条短消息" || cur.TitleEdited {
+		t.Fatalf("初始标题写入异常：got=%+v", cur)
+	}
+	if a.Signals.Signal(kit.DomainSidebar).Peek() == sbBefore || a.Signals.Signal(kit.DomainChat).Peek() == chatBefore {
+		t.Fatal("应用初始标题后应同时通知侧栏与对话顶栏")
+	}
+
+	// 智能标题随后到达应可覆盖未手工改名的初始标题。
+	ApplyAutoTitle(a, session.Summary{ID: "s-empty", Title: "精炼智能标题"})
+	if cur, _ := a.FindSession("s-empty"); cur.Title != "精炼智能标题" || cur.TitleEdited {
+		t.Fatalf("智能标题未能覆盖初始截取标题：got=%+v", cur)
+	}
+
+	// 乱序场景：迟到的初始标题不得倒覆盖已到账的智能标题，且不推进修订号或刷新信号。
+	revBefore := a.SessionListRevision()
+	sbBefore = a.Signals.Signal(kit.DomainSidebar).Peek()
+	chatBefore = a.Signals.Signal(kit.DomainChat).Peek()
+	if ApplyInitialTitle(a, "s-smart", "迟到的前四十字") {
+		t.Fatal("已有智能标题时不应再应用迟到的初始标题")
+	}
+	if ApplyInitialTitle(a, "s-manual", "迟到的前四十字") {
+		t.Fatal("已手动改名会话不应应用初始标题")
+	}
+	if cur, _ := a.FindSession("s-smart"); cur.Title != "已到账的智能标题" {
+		t.Fatalf("迟到初始标题覆盖了智能标题：got=%q", cur.Title)
+	}
+	if cur, _ := a.FindSession("s-manual"); cur.Title != "手动命名" {
+		t.Fatalf("迟到初始标题覆盖了手动标题：got=%q", cur.Title)
+	}
+	if a.SessionListRevision() != revBefore ||
+		a.Signals.Signal(kit.DomainSidebar).Peek() != sbBefore ||
+		a.Signals.Signal(kit.DomainChat).Peek() != chatBefore {
+		t.Fatal("被拦截的初始标题不应推进列表修订号或刷新界面信号")
+	}
+}

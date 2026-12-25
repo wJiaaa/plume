@@ -419,7 +419,7 @@ func (t *Controller) applyStreamedEngineSessionTitle(ctx context.Context, store 
 	}
 }
 
-// BindSessionSync 幂等注册当前应用的截断、分叉及删除回调，并在运行时关闭时解绑。
+// BindSessionSync 幂等注册当前应用的截断、分叉、删除与首条消息初始标题回调，并在运行时关闭时解绑。
 func (t *Controller) BindSessionSync() {
 	s := t.App
 	if s == nil || s.RT == nil {
@@ -433,6 +433,14 @@ func (t *Controller) BindSessionSync() {
 		rt.Ext.OnSessionForked = func(src, dst string) { barrier.OnSessionForked(lifeCtx, src, dst) }
 		if rt.Data.Store != nil {
 			rt.OnClose(rt.Data.Store.OnDeleted(func(sid string) { barrier.OnSessionDeleted(lifeCtx, sid) }))
+			rt.OnClose(rt.Data.Store.OnInitialTitle(func(sid, title string) {
+				// 因为 AppendRecords 在后台协程落盘，所以经 PostUI 回切主线程单向填充空标题，避免后台越界读写 state.App。
+				rt.PostUI(func() {
+					if sidebarsess.ApplyInitialTitle(s, sid, title) {
+						t.refreshPopoutAndTray()
+					}
+				})
+			}))
 		}
 		rt.OnClose(func() {
 			rt.Ext.OnSessionTruncated = nil
