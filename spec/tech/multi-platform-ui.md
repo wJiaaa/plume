@@ -59,7 +59,7 @@
 | `TestActiveTabPinnedWhileResizing{Mac,Windows,LinuxRight}` | `internal/app/shell/panel_tab_resize_test.go` | 三端 4 个长名标签依次选中 1–4，逐帧 1px/7px 拖分隔条、拖窗口边与拖侧栏：当帧标签与关闭按钮不越界、宽度单调且松手 3s 不漂移。 |
 | `TestAudibleInlineTabFitsWithScopeSwitcher` | `internal/app/shell/panel_tab_resize_test.go` | Mac 群聊页长名可关闭且带声音内联标签在首/中/末位均完整落于标签区内，切换声音前后项目切换器宽度不变。 |
 | `TestPanelTabGeomMatchesLayout` / `TestPanelTabAlignX` | `internal/app/panel/frame/panel_header_tabs_test.go` | 估宽与实际布局误差 ≤ 0.5px（覆盖 8 短标签及图标/声音/关闭组合）；同帧对齐公式表格测试。 |
-| `TestMainWindowFramesAllPlatforms` | `internal/app/shell/chrome_frames_test.go` | 四平台全场景逐帧（16ms）：收放侧栏（含分组）、开合/最大化/还原面板（含中途反向与「环境」显隐次数）、拖分隔条与缩放窗口、更新按钮全生命周期（含群聊页与下载 1%–100% 定宽）、页面切换、常驻 TSX 独立页冻结与切回、Mac 进出全屏、窄窗抽屉及四态悬停/按下；检验不重叠、单向不反转、单帧不突跳、停稳 3s 无尾跳、悬停按下稳固。 |
+| `TestMainWindowFrames{MacWindows,Linux}` | `internal/app/shell/chrome_frames_test.go` | 四平台全场景逐帧（16ms）：收放侧栏（含分组）、开合/最大化/还原面板（含中途反向与「环境」显隐次数）、拖分隔条与缩放窗口、更新按钮全生命周期（含群聊页与下载 1%–100% 定宽）、页面切换、常驻 TSX 独立页冻结与切回、Mac 进出全屏、窄窗抽屉及四态悬停/按下；检验不重叠、单向不反转、单帧不突跳、停稳 3s 无尾跳、悬停按下稳固。 |
 | `TestPopoutWindowChromeLayoutMatrix` | `internal/app/desktop/windows/windows_chrome_layout_test.go` | 两种副窗口 × 三端（含 Mac 全屏、Linux 左右按钮）× 默认宽/最小宽：40px 顶栏几何、零重叠、避让窗口按钮、Toast 偏移与 Windows 最大化状态联动。 |
 | `TestPopoutWindowsFramesAllPlatforms` | `internal/app/desktop/windows/windows_chrome_frames_test.go` | 两种副窗口 × 四平台逐帧：拖宽拖窄、Mac 进出全屏、顶栏每个按钮悬停与按下。 |
 

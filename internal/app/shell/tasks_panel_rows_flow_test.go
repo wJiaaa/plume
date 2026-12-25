@@ -257,6 +257,13 @@ func (r *tasksRows) checkTimerTicks() {
 	r.t.Helper()
 	h := r.h
 	exact := func(d time.Duration) string { return diagpanel.FormatElapsedSec(r.build.StartedAt, h.now().Add(d)) }
+	// 前面刚快进过几秒，起步读数可能还慢一格；先等它追上此刻再量，否则第一跳会连走两秒。
+	for i := 0; r.timerOf(tasksBuildTitle) != exact(0); i++ {
+		if i > 90 {
+			r.t.Fatalf("计时迟迟没追上此刻：%s，应为 %s", r.timerOf(tasksBuildTitle), exact(0))
+		}
+		h.tester.Frame()
+	}
 	prev, last := r.timerOf(tasksBuildTitle), time.Time{}
 	for k := range 3 {
 		for i := 0; ; i++ {
