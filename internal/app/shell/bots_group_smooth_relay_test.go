@@ -56,18 +56,24 @@ func buildShortRelayScript(prefix, topic string, nLines int) string {
 	return b.String()
 }
 
-// TestBotsGroupSmoothFadeColorAndAvatarUnchanged 验证放字途中空白列整列等于页面底色（Shell），
+func TestBotsGroupSmoothFadeColorAndAvatarUnchangedLight(t *testing.T) {
+	checkBotsGroupFadeColorAndAvatar(t, "light", false)
+}
+
+func TestBotsGroupSmoothFadeColorAndAvatarUnchangedDark(t *testing.T) {
+	checkBotsGroupFadeColorAndAvatar(t, "dark", true)
+}
+
+// checkBotsGroupFadeColorAndAvatar 验证放字途中空白列整列等于页面底色（Shell），
 // 且后一位开口前后头像下半截像素保持不变（浅色与深色各测一次）。
-func TestBotsGroupSmoothFadeColorAndAvatarUnchanged(t *testing.T) {
+func checkBotsGroupFadeColorAndAvatar(t *testing.T, name string, dark bool) {
+	t.Helper()
 	scripts, prefixes := buildRelayScripts()
 	shotDir := strings.TrimSpace(os.Getenv("PLUME_SMOOTH_SHOT_DIR"))
 	for _, tc := range []struct {
 		name string
 		dark bool
-	}{
-		{name: "light", dark: false},
-		{name: "dark", dark: true},
-	} {
+	}{{name: name, dark: dark}} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, m, call, gid, _, _, waitUI := openScriptedBotsGroup(t, "底色头像测试群")
 			h.tester.Resize(1080, 760)

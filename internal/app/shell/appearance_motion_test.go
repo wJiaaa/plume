@@ -255,6 +255,8 @@ func TestMotionFramesTerminalSyncWithTheme(t *testing.T) {
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
+	// 外观页的着色器在无头截图里由 CPU 逐像素解释，整幅很慢；这里只比区域平均亮度，半分辨率取图结果一致。
+	h.tester.SetScale(0.5)
 	h.notifyAll()
 	h.tester.SetDark(false)
 	h.tester.Frame()
@@ -263,17 +265,17 @@ func TestMotionFramesTerminalSyncWithTheme(t *testing.T) {
 
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 	h.tester.SetDark(true)
-	initImg := h.tester.Image()
-	b := initImg.Bounds()
-	prevL := regionMeanLuma(initImg, 20, b.Dy()/2, 160, b.Dy()/2+80)
-	prevR := regionMeanLuma(initImg, b.Dx()-180, b.Dy()/2, b.Dx()-20, b.Dy()/2+80)
+	sideLumas := func(img *image.RGBA) (left, right float64) {
+		b := img.Bounds()
+		return regionMeanLuma(img, 10, b.Dy()/2, 80, b.Dy()/2+40), regionMeanLuma(img, b.Dx()-90, b.Dy()/2, b.Dx()-10, b.Dy()/2+40)
+	}
+	prevL, prevR := sideLumas(h.tester.Image())
 	dumpPath := os.Getenv("PLUME_DUMP_THEME_MID_PNG")
 	for frame := 0; frame < 18; frame++ {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
 		img := h.tester.Image()
-		curL := regionMeanLuma(img, 20, b.Dy()/2, 160, b.Dy()/2+80)
-		curR := regionMeanLuma(img, b.Dx()-180, b.Dy()/2, b.Dx()-20, b.Dy()/2+80)
+		curL, curR := sideLumas(img)
 		if curL > prevL+2.5 || curR > prevR+2.5 {
 			t.Fatalf("第 %d 帧左/右外露区域出现亮度反跳：L %.1f->%.1f R %.1f->%.1f", frame, prevL, curL, prevR, curR)
 		}

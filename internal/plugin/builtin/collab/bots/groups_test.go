@@ -330,9 +330,33 @@ type groupEnv struct {
 	root string
 }
 
+// groupHomeDir 返回拍档根目录。插件关闭后最后一轮回复可能还在落盘，清目录时等它写完再删，免得偶发「目录非空」。
+func groupHomeDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "plume-bots-group-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			err := os.RemoveAll(dir)
+			if err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Errorf("清理拍档根目录失败：%v", err)
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	return dir
+}
+
 func newGroupEnv(t *testing.T, names ...string) *groupEnv {
 	t.Helper()
-	seed := &groupEnv{t: t, fake: newFakeMembers(), kv: &sharedKV{m: map[string]json.RawMessage{}}, bots: map[string]Bot{}, root: t.TempDir()}
+	seed := &groupEnv{t: t, fake: newFakeMembers(), kv: &sharedKV{m: map[string]json.RawMessage{}}, bots: map[string]Bot{}, root: groupHomeDir(t)}
 	env := seed.start()
 	for _, n := range names {
 		var res struct{ Bot Bot }
@@ -412,6 +436,18 @@ func (e *groupEnv) state(g Group) StateResult {
 		e.t.Fatalf("state: %v", err)
 	}
 	return res
+}
+
+// awaitIdle 等群里这一轮彻底收尾：消息先可见，运行状态稍后才清掉，紧接着编辑或重试会被当成「还在进行」。
+func (e *groupEnv) awaitIdle(g Group) {
+	e.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for e.state(g).Active {
+		if time.Now().After(deadline) {
+			e.t.Fatal("群里这一轮迟迟没有收尾")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
@@ -746,6 +782,7 @@ func TestSecondMemberSeesFirstReplyAndAdvancesSeen(t *testing.T) {
 	// B 失败后重试：重试时仍要看到 A 的回复，且不能混入 B 自己刚才那条失败消息。
 	env.fake.end(sb, "半截失败", "error", "boom")
 	msgs := env.messages(g, 5)
+	env.awaitIdle(g)
 	if err := callRPC(t, env.h, "s1", RPCGroupRetry, map[string]any{"id": g.ID, "seq": msgs[4].Seq}, nil); err != nil {
 		t.Fatalf("retry: %v", err)
 	}

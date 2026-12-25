@@ -257,7 +257,15 @@ func (r *tasksRows) checkTimerTicks() {
 	r.t.Helper()
 	h := r.h
 	exact := func(d time.Duration) string { return diagpanel.FormatElapsedSec(r.build.StartedAt, h.now().Add(d)) }
-	prev, last := r.timerOf(tasksBuildTitle), time.Time{}
+	// 前面刚快进过几秒，起步读数可能还慢一格；先等它自己跳一次，从那一刻开始量。
+	prev := r.timerOf(tasksBuildTitle)
+	for i := 0; r.timerOf(tasksBuildTitle) == prev; i++ {
+		if i > 90 {
+			r.t.Fatalf("计时应每秒走一格，等了一秒半还是 %s", prev)
+		}
+		h.tester.Frame()
+	}
+	prev, last := r.timerOf(tasksBuildTitle), h.now()
 	for k := range 3 {
 		for i := 0; ; i++ {
 			if i > 90 {
@@ -269,17 +277,17 @@ func (r *tasksRows) checkTimerTicks() {
 				r.t.Fatalf("计时读数 %s 应是此刻的 %s 或慢一格", cur, exact(0))
 			}
 			if cur != prev {
-				if prevSec, curSec := elapsedSec(r.t, prev), elapsedSec(r.t, cur); curSec != prevSec+1 {
-					r.t.Fatalf("计时一跳应只加一秒：%s → %s", prev, cur)
+				// 每跳隔一秒再多不到一帧；上一跳贴着整秒边界时，多出的这点会跨过两个整秒，读数该加二。
+				step := int((last.Sub(r.build.StartedAt)%time.Second + h.now().Sub(last)) / time.Second)
+				if prevSec, curSec := elapsedSec(r.t, prev), elapsedSec(r.t, cur); curSec != prevSec+step {
+					r.t.Fatalf("计时这一跳应加 %d 秒：%s → %s", step, prev, cur)
 				}
 				prev = cur
 				break
 			}
 		}
-		if now := h.now(); !last.IsZero() {
-			if gap := now.Sub(last); gap < 900*time.Millisecond || gap > 1100*time.Millisecond {
-				r.t.Fatalf("两跳之间应隔一秒，实际 %v", gap)
-			}
+		if gap := h.now().Sub(last); gap < 900*time.Millisecond || gap > 1100*time.Millisecond {
+			r.t.Fatalf("两跳之间应隔一秒，实际 %v", gap)
 		}
 		last = h.now()
 		r.frameShot("timer", k, []int{0, 1, 2})

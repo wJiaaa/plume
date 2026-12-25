@@ -707,14 +707,17 @@ func (r *frameRig) assertScene(sc *frameScene) {
 	}
 }
 
-func TestMainWindowFramesAllPlatforms(t *testing.T) {
+func TestMainWindowFramesMacWindows(t *testing.T) {
+	checkMainWindowFrames(t, mainChromeProfiles[0], mainChromeProfiles[2])
+}
+
+func TestMainWindowFramesLinux(t *testing.T) {
+	checkMainWindowFrames(t, mainChromeProfiles[3], mainChromeProfiles[4]) // linux-right、linux-left
+}
+
+func checkMainWindowFrames(t *testing.T, profiles ...chromeTestProfile) {
+	t.Helper()
 	m := locales.In("zh-Hans")
-	profiles := []chromeTestProfile{
-		mainChromeProfiles[0], // mac
-		mainChromeProfiles[2], // windows
-		mainChromeProfiles[3], // linux-right
-		mainChromeProfiles[4], // linux-left
-	}
 	for _, prof := range profiles {
 		t.Run(prof.name, func(t *testing.T) {
 			h := newHarness(t)

@@ -107,9 +107,10 @@ func checkActiveTabFrame(
 	checkWidthStep bool,
 ) (tabX, scrollX float32, ok bool) {
 	t.Helper()
-	tl, okTL := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel())
-	tab, okTab := h.tester.AccessByRole(ui.RoleTab, name)
-	closeBtn, okClose := h.tester.AccessByRole(ui.RoleButton, m.PanelCloseTabLabel(name))
+	find := accessFinder(h)
+	tl, okTL := find(ui.RoleTabList, m.PanelTabListLabel())
+	tab, okTab := find(ui.RoleTab, name)
+	closeBtn, okClose := find(ui.RoleButton, m.PanelCloseTabLabel(name))
 	if !okTL || !okTab || !okClose {
 		t.Errorf("%s: 找不到标签控件 okTL=%v okTab=%v okClose=%v", ctx, okTL, okTab, okClose)
 		return 0, 0, false
@@ -253,6 +254,19 @@ type dragFrameSnap struct {
 	tabScrolling                             bool
 }
 
+// accessFinder 只取一次当前帧的无障碍树供多次按角色与名字查找；AccessByRole 每次都会重建整棵树。
+func accessFinder(h *harness) func(ui.AccessRole, string) (ui.AccessInfo, bool) {
+	all := h.tester.AccessAll()
+	return func(role ui.AccessRole, name string) (ui.AccessInfo, bool) {
+		for _, info := range all {
+			if info.Role == role && info.Name == name {
+				return info, true
+			}
+		}
+		return ui.AccessInfo{}, false
+	}
+}
+
 func captureDragFrameSnap(h *harness, m locales.Messages, activeTabName string) dragFrameSnap {
 	var sn dragFrameSnap
 	rectOf := func(info ui.AccessInfo) ui.Rect {
@@ -261,18 +275,19 @@ func captureDragFrameSnap(h *harness, m locales.Messages, activeTabName string) 
 		}
 		return info.Bounds
 	}
-	if tl, ok := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel()); ok {
+	find := accessFinder(h)
+	if tl, ok := find(ui.RoleTabList, m.PanelTabListLabel()); ok {
 		sn.hasTL, sn.tl = true, tl.Bounds
 	}
 	if activeTabName != "" {
-		if tab, ok := h.tester.AccessByRole(ui.RoleTab, activeTabName); ok {
+		if tab, ok := find(ui.RoleTab, activeTabName); ok {
 			sn.hasTab, sn.tab = true, rectOf(tab)
 		}
-		if cb, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelCloseTabLabel(activeTabName)); ok {
+		if cb, ok := find(ui.RoleButton, m.PanelCloseTabLabel(activeTabName)); ok {
 			sn.hasClose, sn.closeB = true, rectOf(cb)
 		}
 	}
-	if ab, ok := h.tester.AccessByRole(ui.RoleButton, m.PanelAddLabel()); ok {
+	if ab, ok := find(ui.RoleButton, m.PanelAddLabel()); ok {
 		sn.hasAdd, sn.addB = true, rectOf(ab)
 	}
 	if cp := h.app.ActivePane(); cp != nil && cp.EnsureComposer().ComposerHandle.Valid() {
@@ -347,13 +362,21 @@ func checkActionFrameMatchesNext(t *testing.T, h *harness, m locales.Messages, c
 	}
 }
 
-func TestActiveTabPinnedWhileResizing(t *testing.T) {
+func TestActiveTabPinnedWhileResizingMac(t *testing.T) {
+	checkActiveTabPinnedWhileResizing(t, mainChromeProfiles[0])
+}
+
+func TestActiveTabPinnedWhileResizingWindows(t *testing.T) {
+	checkActiveTabPinnedWhileResizing(t, mainChromeProfiles[2])
+}
+
+func TestActiveTabPinnedWhileResizingLinuxRight(t *testing.T) {
+	checkActiveTabPinnedWhileResizing(t, mainChromeProfiles[3])
+}
+
+func checkActiveTabPinnedWhileResizing(t *testing.T, profiles ...chromeTestProfile) {
+	t.Helper()
 	m := locales.In("zh-Hans")
-	profiles := []chromeTestProfile{
-		mainChromeProfiles[0], // mac
-		mainChromeProfiles[2], // windows
-		mainChromeProfiles[3], // linux-right
-	}
 	for _, prof := range profiles {
 		t.Run(prof.name, func(t *testing.T) {
 			h, names := setupGroupWithLongProjectAnd4Tabs(t, prof, "off")
@@ -954,14 +977,26 @@ func findHorizontalSplitter(h *harness) (ui.Rect, bool) {
 	return ui.Rect{}, false
 }
 
-func TestDragFramesNoLateFrameAllPlatforms(t *testing.T) {
+func TestDragFramesNoLateFrameMac(t *testing.T) {
+	checkDragFramesNoLateFrame(t, mainChromeProfiles[0])
+}
+
+func TestDragFramesNoLateFrameWindows(t *testing.T) {
+	checkDragFramesNoLateFrame(t, mainChromeProfiles[2])
+}
+
+func TestDragFramesNoLateFrameLinuxRight(t *testing.T) {
+	checkDragFramesNoLateFrame(t, mainChromeProfiles[3])
+}
+
+func TestDragFramesNoLateFrameLinuxLeft(t *testing.T) {
+	checkDragFramesNoLateFrame(t, mainChromeProfiles[4])
+}
+
+// checkDragFramesNoLateFrame 逐帧核对一个平台；各平台分成独立用例，好让 CI 分片时摊开耗时。
+func checkDragFramesNoLateFrame(t *testing.T, profiles ...chromeTestProfile) {
+	t.Helper()
 	m := locales.In("zh-Hans")
-	profiles := []chromeTestProfile{
-		mainChromeProfiles[0], // mac
-		mainChromeProfiles[2], // windows
-		mainChromeProfiles[3], // linux-right
-		mainChromeProfiles[4], // linux-left
-	}
 	findFirstTab := func(h *harness) string {
 		for _, info := range h.tester.AccessAll() {
 			if info.Role == ui.RoleTab && info.Name != "" {
@@ -1118,77 +1153,6 @@ func TestDragFramesNoLateFrameAllPlatforms(t *testing.T) {
 		}
 	}
 
-	// 市场页筛选条：「已安装」「全部分类」跨折叠宽度（760 / 960）检查。
-	t.Run("market-filters", func(t *testing.T) {
-		h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
-		h.app.Prefs.ReduceMotion = "off"
-		h.app.SidebarOpen = true
-		hub := &h.app.AgentRuntime.ExtensionsHub
-		hub.EnsureInit()
-		cats := []string{"开发", "效率", "设计", "数据", "协作", "运维"}
-		var entries []coremarket.Entry
-		for i, cat := range cats {
-			entries = append(entries, coremarket.Entry{
-				ID: fmt.Sprintf("mkt-%d", i), Kind: coremarket.KindPlugin,
-				Name: fmt.Sprintf("Plugin %d", i+1), Description: "测试筛选折叠", Author: "Plume", Category: cat, Version: "1.0.0",
-			})
-		}
-		hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
-		hub.Market.SetFilter(stateext.TabPlugins, stateext.FilterAll)
-		h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabPlugins)
-		h.tester.Resize(1240, 760)
-		h.notifyAll()
-		h.settle()
-
-		snapFilter := func() string {
-			var parts []string
-			for _, label := range []string{m.ExtFilterInstalled(), m.ExtFilterAll(), "开发", "效率", "设计", "数据", "协作", "运维"} {
-				if info, ok := h.tester.AccessByRole(ui.RoleTab, label); ok {
-					parts = append(parts, fmt.Sprintf("%s:%.0f", label, info.Bounds.X))
-				} else if info, ok := h.tester.AccessByRole(ui.RoleButton, label); ok {
-					parts = append(parts, fmt.Sprintf("%s(b):%.0f", label, info.Bounds.X))
-				}
-			}
-			return strings.Join(parts, "|")
-		}
-		var rep int
-		for w := float32(1240); w >= 720; w -= 14 {
-			h.tester.Resize(w, 760)
-			a := snapFilter()
-			pumpHarnessUpdates(h)
-			h.tester.Frame()
-			b := snapFilter()
-			if a != b && rep < 6 {
-				rep++
-				t.Errorf("market/win-%.0f: 筛选条晚一帧变化\n  A=%s\n  B=%s", w, a, b)
-			}
-		}
-		h.tester.Resize(1240, 760)
-		// 窗口缩到 720 时 view.go 会自动收起独立页窄抽屉侧栏，测拖侧栏前显式重新展开。
-		h.app.SidebarOpen = true
-		h.notifyAll()
-		h.settle()
-		if sp, ok := findVerticalSplitter(h, false); !ok {
-			t.Fatalf("market-filters: 未找到侧栏分隔条")
-		} else {
-			startPt := ui.Point{X: sp.X + sp.W/2, Y: 420}
-			h.tester.MoveTo(startPt)
-			h.tester.PressButton(startPt, 0, 1)
-			for d := float32(0); d <= 180; d += 12 {
-				h.tester.MoveTo(ui.Point{X: startPt.X + d, Y: startPt.Y})
-				a := snapFilter()
-				pumpHarnessUpdates(h)
-				h.tester.Frame()
-				b := snapFilter()
-				if a != b && rep < 12 {
-					rep++
-					t.Errorf("market/side-%.0f: 筛选条晚一帧变化\n  A=%s\n  B=%s", d, a, b)
-				}
-			}
-			h.tester.ReleaseButton(startPt, 0)
-		}
-	})
-
 	// 诊断对话页在宽 932 附近（并排↔堆叠切换）是否出现滚动条闪现一帧。
 	t.Run("chat-long-scrollbar-932", func(t *testing.T) {
 		for _, prof := range profiles {
@@ -1256,12 +1220,14 @@ func TestDragFramesNoLateFrameAllPlatforms(t *testing.T) {
 						return
 					}
 					yA, maxA, hA := vp.ScrollState.Y(), vp.ScrollState.MaxY(), vp.ListEl.Bounds().H
-					barA := hasRightBar()
+					// 截整张图很慢，只在真正核对滚动条的宽度取。
+					check := w >= 900 && w <= 980
+					barA := check && hasRightBar()
 					pumpHarnessUpdates(h)
 					h.tester.Frame()
 					yB, maxB, hB := vp.ScrollState.Y(), vp.ScrollState.MaxY(), vp.ListEl.Bounds().H
-					barB := hasRightBar()
-					if w >= 900 && w <= 980 {
+					barB := check && hasRightBar()
+					if check {
 						if math.Abs(float64(yA-yB)) > 0.5 || math.Abs(float64(maxA-maxB)) > 0.5 || math.Abs(float64(hA-hB)) > 0.5 || barA != barB {
 							t.Errorf("%s/%s/w%.0f: 滚动状态或滚动条晚一帧变化: bar=%v->%v y=%.1f->%.1f maxY=%.1f->%.1f listH=%.1f->%.1f",
 								prof.name, dir, w, barA, barB, yA, yB, maxA, maxB, hA, hB)
@@ -1435,5 +1401,77 @@ func TestWelcomeBannersHeightAndDragFrames(t *testing.T) {
 			}
 			assertCentered(t, h, tc.name+"/after-clear", cp.PaneHandle.Bounds().Y)
 		})
+	}
+}
+
+// TestMarketFiltersNoLateFrameWhileResizing 验证市场页筛选条「已安装」「全部分类」跨折叠宽度（760 / 960）时不晚一帧。
+func TestMarketFiltersNoLateFrameWhileResizing(t *testing.T) {
+	m := locales.In("zh-Hans")
+	h, _, _, _ := setupChromeHarness(t, mainChromeProfiles[0])
+	h.app.Prefs.ReduceMotion = "off"
+	h.app.SidebarOpen = true
+	hub := &h.app.AgentRuntime.ExtensionsHub
+	hub.EnsureInit()
+	cats := []string{"开发", "效率", "设计", "数据", "协作", "运维"}
+	var entries []coremarket.Entry
+	for i, cat := range cats {
+		entries = append(entries, coremarket.Entry{
+			ID: fmt.Sprintf("mkt-%d", i), Kind: coremarket.KindPlugin,
+			Name: fmt.Sprintf("Plugin %d", i+1), Description: "测试筛选折叠", Author: "Plume", Category: cat, Version: "1.0.0",
+		})
+	}
+	hub.Market.Catalog = coremarket.CatalogSnapshot{Entries: entries, Loaded: true}
+	hub.Market.SetFilter(stateext.TabPlugins, stateext.FilterAll)
+	h.app.AgentRuntime.SidebarNav.OpenExtensions(hub, stateext.TabPlugins)
+	h.tester.Resize(1240, 760)
+	h.notifyAll()
+	h.settle()
+
+	snapFilter := func() string {
+		var parts []string
+		for _, label := range []string{m.ExtFilterInstalled(), m.ExtFilterAll(), "开发", "效率", "设计", "数据", "协作", "运维"} {
+			if info, ok := h.tester.AccessByRole(ui.RoleTab, label); ok {
+				parts = append(parts, fmt.Sprintf("%s:%.0f", label, info.Bounds.X))
+			} else if info, ok := h.tester.AccessByRole(ui.RoleButton, label); ok {
+				parts = append(parts, fmt.Sprintf("%s(b):%.0f", label, info.Bounds.X))
+			}
+		}
+		return strings.Join(parts, "|")
+	}
+	var rep int
+	for w := float32(1240); w >= 720; w -= 14 {
+		h.tester.Resize(w, 760)
+		a := snapFilter()
+		pumpHarnessUpdates(h)
+		h.tester.Frame()
+		b := snapFilter()
+		if a != b && rep < 6 {
+			rep++
+			t.Errorf("market/win-%.0f: 筛选条晚一帧变化\n  A=%s\n  B=%s", w, a, b)
+		}
+	}
+	h.tester.Resize(1240, 760)
+	// 窗口缩到 720 时 view.go 会自动收起独立页窄抽屉侧栏，测拖侧栏前显式重新展开。
+	h.app.SidebarOpen = true
+	h.notifyAll()
+	h.settle()
+	if sp, ok := findVerticalSplitter(h, false); !ok {
+		t.Fatalf("market-filters: 未找到侧栏分隔条")
+	} else {
+		startPt := ui.Point{X: sp.X + sp.W/2, Y: 420}
+		h.tester.MoveTo(startPt)
+		h.tester.PressButton(startPt, 0, 1)
+		for d := float32(0); d <= 180; d += 12 {
+			h.tester.MoveTo(ui.Point{X: startPt.X + d, Y: startPt.Y})
+			a := snapFilter()
+			pumpHarnessUpdates(h)
+			h.tester.Frame()
+			b := snapFilter()
+			if a != b && rep < 12 {
+				rep++
+				t.Errorf("market/side-%.0f: 筛选条晚一帧变化\n  A=%s\n  B=%s", d, a, b)
+			}
+		}
+		h.tester.ReleaseButton(startPt, 0)
 	}
 }

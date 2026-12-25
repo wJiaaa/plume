@@ -31,7 +31,7 @@ type editEnv struct {
 
 func newEditEnv(t *testing.T, names ...string) *editEnv {
 	t.Helper()
-	e := &editEnv{groupEnv: &groupEnv{t: t, fake: newFakeMembers(), kv: &sharedKV{m: map[string]json.RawMessage{}}, bots: map[string]Bot{}, root: t.TempDir()}}
+	e := &editEnv{groupEnv: &groupEnv{t: t, fake: newFakeMembers(), kv: &sharedKV{m: map[string]json.RawMessage{}}, bots: map[string]Bot{}, root: groupHomeDir(t)}}
 	e.groupEnv = e.startEdit()
 	for _, n := range names {
 		var res struct{ Bot Bot }
@@ -246,6 +246,7 @@ func TestGroupEditValidationAndAttachments(t *testing.T) {
 	if err := os.WriteFile(att, []byte("ok"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	e.awaitIdle(g)
 	res, err := e.edit(map[string]any{"id": g.ID, "editSeq": m7.Message.Seq, "text": "   ", "attachments": []string{att}})
 	if err != nil {
 		t.Fatalf("纯附件编辑失败: %v", err)
@@ -273,6 +274,7 @@ func TestGroupEditDoubleIdempotencyAndConcurrency(t *testing.T) {
 	e.messages(g, 4)
 
 	// 第一次编辑：3 -> 5
+	e.awaitIdle(g)
 	r1, err := e.edit(map[string]any{"id": g.ID, "editSeq": m3.Message.Seq, "text": "@B 第一次改写", "requestId": "req-1"})
 	if err != nil || r1.Message.Seq != 5 || r1.Epoch != 5 {
 		t.Fatalf("第一次编辑异常: res=%+v err=%v", r1, err)
@@ -297,6 +299,7 @@ func TestGroupEditDoubleIdempotencyAndConcurrency(t *testing.T) {
 	}
 
 	// 第二次编辑：5 -> 7（因为 6 是 B 的回复），然后验证并发无 RequestID 的两次同 editSeq 仅生效一次
+	e.awaitIdle(g)
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	results := make([]SendResult, 2)
@@ -361,6 +364,7 @@ func TestGroupEditPromptRouteTeamAndRestartNoResurrect(t *testing.T) {
 	e.messages(g, 4)
 
 	// 编辑 3 为 @A 新问题：A 被重建（Seen=0），新 Start prompt 不含旧内容但含自己早轮有效发言！
+	e.awaitIdle(g)
 	if _, err := e.edit(map[string]any{"id": g.ID, "editSeq": m3.Message.Seq, "text": "@A 新任务"}); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
@@ -460,6 +464,7 @@ func TestGroupEditRelayMentionSwitchProjectWorktreeAndIsolation(t *testing.T) {
 	e.messages(g, 6)
 
 	// 编辑 3 改 @ 为 B（原先 A 收到旧消息即使新消息不 @A 也必须重建）
+	e.awaitIdle(g)
 	if _, err := e.edit(map[string]any{"id": g.ID, "editSeq": m3.Message.Seq, "text": "@B 改由你独自处理"}); err != nil {
 		t.Fatalf("edit: %v", err)
 	}
@@ -508,6 +513,7 @@ func TestGroupEditRelayMentionSwitchProjectWorktreeAndIsolation(t *testing.T) {
 	if len(projSIDs) < 2 {
 		t.Fatalf("应已创建项目与工作树会话，got=%+v", gProj.Members)
 	}
+	e.awaitIdle(g)
 	if _, err := e.edit(map[string]any{"id": g.ID, "editSeq": mProj.Message.Seq, "text": "@A 重做 demo 任务"}); err != nil {
 		t.Fatalf("edit project turn: %v", err)
 	}
@@ -543,6 +549,7 @@ func TestGroupEditFailuresRecoveryAndLateWriteBlock(t *testing.T) {
 	e.fake.finish(a1, "原回复")
 	e.messages(g, 2)
 
+	e.awaitIdle(g)
 	e.onLaunch = func(_ pluginapi.SubsessionLaunchRequest) error { return errors.New("launch boom") }
 	if _, err := e.edit(map[string]any{"id": g.ID, "editSeq": m1.Message.Seq, "text": "@A 失败编辑"}); err == nil {
 		t.Fatal("launch 失败应返回错误")
