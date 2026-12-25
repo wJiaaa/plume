@@ -1,11 +1,10 @@
-// websearch_ops.go 实现网页搜索生效路由仲裁、Vault 加密密钥保存/清除、选源切换与清除确认弹窗。
+// websearch_ops.go 实现网页搜索源单选切换、Vault 加密密钥保存/清除与清除确认弹窗。
 package searchindex
 
 import (
 	"errors"
 	"strings"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
@@ -14,43 +13,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type webSearchRouting struct {
-	isAuto           bool
-	configuredKeys   []websearch.KeyID
-	configuredNames  []string
-	effectiveID      string
-	isAmbiguous      bool
-	pinnedMissingKey bool
-	pinnedKeyID      websearch.KeyID
-}
-
-func resolveWebSearchRouting(view websearch.SettingsView) webSearchRouting {
-	r := webSearchRouting{
-		isAuto: strings.TrimSpace(view.Provider) == "",
+func activeProviderID(view websearch.SettingsView) string {
+	if id := strings.TrimSpace(view.Provider); id != "" {
+		return id
 	}
-	for _, id := range websearch.KeyIDs {
-		if view.Keys[id] {
-			r.configuredKeys = append(r.configuredKeys, id)
-			r.configuredNames = append(r.configuredNames, providerDisplayName(string(id)))
-		}
-	}
-	if !r.isAuto {
-		r.effectiveID = view.Provider
-		if spec, ok := providerMetaByID(view.Provider); ok && spec.NeedsKey && !view.Keys[spec.KeyID] {
-			r.pinnedMissingKey = true
-			r.pinnedKeyID = spec.KeyID
-		}
-		return r
-	}
-	switch len(r.configuredKeys) {
-	case 0:
-		r.effectiveID = websearch.ProviderBrowser
-	case 1:
-		r.effectiveID = string(r.configuredKeys[0])
-	default:
-		r.isAmbiguous = true
-	}
-	return r
+	return websearch.ProviderBrowser
 }
 
 func ensureWebSearchLoaded(st *WebSearchState, host WebSearchHost) {
@@ -78,34 +45,7 @@ func ensureWebSearchLoaded(st *WebSearchState, host WebSearchHost) {
 	st.View = view
 }
 
-// ToggleSearchProvider 切换默认搜索源：再次点击已选中的源取消选择回到自动模式。
-func ToggleSearchProvider(st *WebSearchState, host WebSearchHost, providerID string) error {
-	if st == nil {
-		return nil
-	}
-	st.ActionError = ""
-	st.StatusNotice = ""
-	if host.Store == nil {
-		st.ActionError = locales.SidxSearchStoreUnavailable()
-		st.bumpRev()
-		return errors.New(st.ActionError)
-	}
-	view, err := host.Store.ToggleProvider(providerID)
-	if err != nil {
-		st.ActionError = err.Error()
-		st.bumpRev()
-		return err
-	}
-	st.View = view
-	st.Loaded = true
-	st.bumpRev()
-	if host.OnChanged != nil {
-		host.OnChanged(view)
-	}
-	return nil
-}
-
-// SetSearchProvider 显式设置默认搜索源；传入空串表示恢复自动选源模式。
+// SetSearchProvider 设置当前网页搜索源；传入空串表示恢复默认内置浏览器。
 func SetSearchProvider(st *WebSearchState, host WebSearchHost, providerID string) error {
 	if st == nil {
 		return nil
@@ -241,14 +181,4 @@ func BuildWebSearchOverlays(st *WebSearchState, host WebSearchHost) {
 			},
 		})
 	})
-}
-
-func fieldBorder(p theme.Palette, focused, hovered bool) s.Color {
-	if focused {
-		return p.Accent.Alpha(0.55)
-	}
-	if hovered {
-		return p.InkFaint.Alpha(0.55)
-	}
-	return p.Line
 }

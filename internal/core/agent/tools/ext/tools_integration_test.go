@@ -180,19 +180,15 @@ func TestWebSearchAndWebFetchToolsIntegration(t *testing.T) {
 
 	tc := makeToolContext("s-web", wsDir, dataDir, agent.PermissionAuto, false)
 
-	// 1. 多把 Key 且未选定默认源时，明确报 SEARCH_PROVIDER_AMBIGUOUS。
-	if _, err := bundle.WebSearchStore.SetKey(websearch.KeyTavily, "tvly-secret-111"); err != nil {
-		t.Fatal(err)
+	// 1. 连续保存多把 Key 不再产生歧义报错：最新保存的源直接成为当前源，也可随时切回 Tavily。
+	if view, err := bundle.WebSearchStore.SetKey(websearch.KeyTavily, "tvly-secret-111"); err != nil || view.Provider != websearch.ProviderTavily {
+		t.Fatalf("SetKey tavily: view=%+v err=%v", view, err)
 	}
-	if _, err := bundle.WebSearchStore.SetKey(websearch.KeyBrave, "brave-secret-222"); err != nil {
-		t.Fatal(err)
-	}
-	ambOut := searchTool.Execute(ctx, tc, json.RawMessage(`{"pattern":"plume go"}`))
-	if !ambOut.IsError || !strings.Contains(ambOut.Content, websearch.ErrCodeProviderAmbiguous) {
-		t.Fatalf("expected SEARCH_PROVIDER_AMBIGUOUS, got: %+v", ambOut)
+	if view, err := bundle.WebSearchStore.SetKey(websearch.KeyBrave, "brave-secret-222"); err != nil || view.Provider != websearch.ProviderBrave {
+		t.Fatalf("SetKey brave: view=%+v err=%v", view, err)
 	}
 
-	// 2. 选定 Tavily 后，使用 QueryAliases（pattern/search）正常搜索、上限 ≤8 条且附不可信标注。
+	// 2. 切回 Tavily 后，使用 QueryAliases（pattern/search）正常搜索、上限 ≤8 条且附不可信标注。
 	if _, err := bundle.WebSearchStore.SetProvider(websearch.ProviderTavily); err != nil {
 		t.Fatal(err)
 	}

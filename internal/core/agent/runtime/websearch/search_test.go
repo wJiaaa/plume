@@ -18,7 +18,7 @@ import (
 	"plume/internal/infra/storage/vault"
 )
 
-func TestSettingsStoreEncryptionAndToggle(t *testing.T) {
+func TestSettingsStoreEncryptionAndSelection(t *testing.T) {
 	dir := t.TempDir()
 	v := vault.New(dir)
 	store, err := NewSettingsStore(DefaultSettingsPath(dir), v)
@@ -26,11 +26,12 @@ func TestSettingsStoreEncryptionAndToggle(t *testing.T) {
 		t.Fatalf("NewSettingsStore: %v", err)
 	}
 
+	// 保存密钥后自动激活该搜索源。
 	view, err := store.SetKey(KeyBrave, "  secret-brave-token-999  ")
 	if err != nil {
 		t.Fatalf("SetKey: %v", err)
 	}
-	if !view.Keys[KeyBrave] || view.Keys[KeyTavily] {
+	if !view.Keys[KeyBrave] || view.Keys[KeyTavily] || view.Provider != ProviderBrave {
 		t.Fatalf("unexpected view after SetKey: %+v", view)
 	}
 
@@ -67,33 +68,29 @@ func TestSettingsStoreEncryptionAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
-	if cfg.Keys[KeyBrave] != "secret-brave-token-999" {
-		t.Fatalf("unexpected decrypted key: %q", cfg.Keys[KeyBrave])
+	if cfg.Keys[KeyBrave] != "secret-brave-token-999" || cfg.Provider != ProviderBrave {
+		t.Fatalf("unexpected decrypted settings: %+v", cfg)
 	}
 
-	// 再次点击已选源回到自动语义（ToggleProvider）。
-	v1, err := store.ToggleProvider(ProviderBrave)
-	if err != nil {
-		t.Fatalf("ToggleProvider select: %v", err)
+	// 未配置密钥的源禁止直接设为当前源；非法搜索源报错。
+	if _, err := store.SetProvider(ProviderTavily); err == nil {
+		t.Fatal("expected error when selecting keyed provider without key")
 	}
-	if v1.Provider != ProviderBrave {
-		t.Fatalf("expected brave, got %q", v1.Provider)
-	}
-	v2, err := store.ToggleProvider(ProviderBrave)
-	if err != nil {
-		t.Fatalf("ToggleProvider unselect: %v", err)
-	}
-	if v2.Provider != "" {
-		t.Fatalf("expected empty auto after toggling selected provider, got %q", v2.Provider)
-	}
-
-	// 非法搜索源报错。
 	if _, err := store.SetProvider("bing"); err == nil {
 		t.Fatal("expected error for unknown provider")
 	}
 
-	// 解不开的密文视为未填；手写明文兼容读出并在下次写入加密。
-	mixed := `{"provider":null,"keys":{"tavily":"plume-sealed:v1:AAAA","exa":"hand-written-key"}}`
+	// 清除当前生效源的密钥时自动回落默认源（空串）。
+	cleared, err := store.SetKey(KeyBrave, "")
+	if err != nil {
+		t.Fatalf("SetKey clear: %v", err)
+	}
+	if cleared.Keys[KeyBrave] || cleared.Provider != "" {
+		t.Fatalf("clearing active key should reset provider to default: %+v", cleared)
+	}
+
+	// 解不开的密文视为未填，残留的无 Key provider 归一化回默认；手写明文读出并在下次写入加密。
+	mixed := `{"provider":"deepseek","keys":{"tavily":"plume-sealed:v1:AAAA","exa":"hand-written-key"}}`
 	if err := os.WriteFile(store.Path(), []byte(mixed), 0o600); err != nil {
 		t.Fatalf("WriteFile mixed: %v", err)
 	}
@@ -101,11 +98,11 @@ func TestSettingsStoreEncryptionAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Read mixed: %v", err)
 	}
-	if cfg2.Keys[KeyTavily] != "" || cfg2.Keys[KeyExa] != "hand-written-key" {
-		t.Fatalf("unexpected mixed settings: %+v", cfg2.Keys)
+	if cfg2.Provider != "" || cfg2.Keys[KeyTavily] != "" || cfg2.Keys[KeyExa] != "hand-written-key" {
+		t.Fatalf("unexpected mixed settings: %+v", cfg2)
 	}
-	if _, err := store.SetProvider(ProviderAuto); err != nil {
-		t.Fatalf("SetProvider auto: %v", err)
+	if _, err := store.SetProvider(ProviderExa); err != nil {
+		t.Fatalf("SetProvider exa: %v", err)
 	}
 	raw2, err := os.ReadFile(store.Path())
 	if err != nil {
@@ -146,33 +143,17 @@ func TestRegistrySelectionRules(t *testing.T) {
 		return NewRegistry(DefaultProviders(func() SearchKeys { return keys }, ProviderOptions{}))
 	}
 
-	// 1. 全空 → 免配置默认 ddg-instant
+	// 1. 未指定 provider 时，无论是否存有 Key，无头环境一律使用免配置默认源 ddg-instant。
 	p, err := makeReg(nil).Select("")
 	if err != nil || p.ID() != ProviderDDGInstant {
-		t.Fatalf("empty auto: got (%v, %v), want ddg-instant", p, err)
+		t.Fatalf("empty default: got (%v, %v), want ddg-instant", p, err)
 	}
-	p, err = makeReg(SearchKeys{KeyTavily: "   "}).Select(ProviderAuto)
+	p, err = makeReg(SearchKeys{KeyBrave: "k1", KeyExa: "k2"}).Select("")
 	if err != nil || p.ID() != ProviderDDGInstant {
-		t.Fatalf("whitespace key auto: got (%v, %v), want ddg-instant", p, err)
+		t.Fatalf("multi-key default: got (%v, %v), want ddg-instant", p, err)
 	}
 
-	// 2. 仅 1 把有效 key → 直用该 key 后端（胜过免配置默认）
-	p, err = makeReg(SearchKeys{KeyBrave: "brave-k"}).Select("")
-	if err != nil || p.ID() != ProviderBrave {
-		t.Fatalf("single key auto: got (%v, %v), want brave", p, err)
-	}
-
-	// 3. 多把 key 且未指定默认源 → 必须明确报错 SEARCH_PROVIDER_AMBIGUOUS，绝不静默乱选
-	_, err = makeReg(SearchKeys{KeyBrave: "k1", KeyExa: "k2"}).Select("")
-	var se *SearchError
-	if !errors.As(err, &se) || se.Code != ErrCodeProviderAmbiguous {
-		t.Fatalf("multi-key auto: got %v, want SEARCH_PROVIDER_AMBIGUOUS", err)
-	}
-	if !strings.Contains(se.Message, ProviderBrave) || !strings.Contains(se.Message, ProviderExa) {
-		t.Fatalf("ambiguous error should list candidates, got: %s", se.Message)
-	}
-
-	// 4. 显式点名优先（包括可选免配置 duckduckgo）
+	// 2. 显式点名直用（包括需 Key 源与可选免配置 duckduckgo）。
 	p, err = makeReg(SearchKeys{KeyBrave: "k1", KeyExa: "k2"}).Select(ProviderExa)
 	if err != nil || p.ID() != ProviderExa {
 		t.Fatalf("explicit exa: got (%v, %v)", p, err)
@@ -182,7 +163,8 @@ func TestRegistrySelectionRules(t *testing.T) {
 		t.Fatalf("explicit duckduckgo: got (%v, %v)", p, err)
 	}
 
-	// 5. 选了需 key 但没填 key / 选了不存在的源
+	// 3. 选了需 key 但没填 key / 选了不存在的源。
+	var se *SearchError
 	_, err = makeReg(nil).Select(ProviderTavily)
 	if !errors.As(err, &se) || se.Code != ErrCodeProviderUnavailable {
 		t.Fatalf("missing key: got %v, want SEARCH_PROVIDER_UNAVAILABLE", err)

@@ -138,29 +138,18 @@ func TestWebSearchVisualSnapshots(t *testing.T) {
 	}
 
 	renderScene("01_dark_default", "zh-Hans", true, 780, 900, nil)
-	renderScene("02_light_configured_pinned", "zh-Hans", false, 780, 900, func(store *websearch.SettingsStore, _ *WebSearchState) {
+	renderScene("02_light_configured_selected", "zh-Hans", false, 780, 900, func(store *websearch.SettingsStore, _ *WebSearchState) {
 		_, _ = store.SetKey(websearch.KeyTavily, "tvly-demo-123456")
-		_, _ = store.SetProvider(websearch.ProviderTavily)
 	})
 	renderScene("03_dark_expanded_drawer", "zh-Hans", true, 780, 960, func(store *websearch.SettingsStore, st *WebSearchState) {
 		_, _ = store.SetKey(websearch.KeyTavily, "tvly-demo-123456")
-		_, _ = store.SetProvider(websearch.ProviderTavily)
 		st.ExpandedKey = websearch.KeyTavily
 	})
-	renderScene("04_dark_ambiguous", "zh-Hans", true, 780, 960, func(store *websearch.SettingsStore, _ *WebSearchState) {
+	renderScene("04_dark_narrow", "zh-Hans", true, 480, 1080, func(store *websearch.SettingsStore, st *WebSearchState) {
 		_, _ = store.SetKey(websearch.KeyTavily, "tvly-demo-123456")
-		_, _ = store.SetKey(websearch.KeyBrave, "brv-demo-654321")
-	})
-	renderScene("05_dark_missing_key", "zh-Hans", true, 780, 960, func(store *websearch.SettingsStore, st *WebSearchState) {
-		_, _ = store.SetProvider(websearch.ProviderDeepSeek)
-		st.ExpandedKey = websearch.KeyDeepSeek
-	})
-	renderScene("06_dark_narrow", "zh-Hans", true, 480, 1080, func(store *websearch.SettingsStore, st *WebSearchState) {
-		_, _ = store.SetKey(websearch.KeyTavily, "tvly-demo-123456")
-		_, _ = store.SetProvider(websearch.ProviderTavily)
 		st.ExpandedKey = websearch.KeyTavily
 	})
-	renderScene("07_light_en", "en", false, 780, 900, func(store *websearch.SettingsStore, st *WebSearchState) {
+	renderScene("05_light_en", "en", false, 780, 900, func(store *websearch.SettingsStore, st *WebSearchState) {
 		_, _ = store.SetKey(websearch.KeyBrave, "brv-demo-654321")
 		st.ExpandedKey = websearch.KeyBrave
 	})

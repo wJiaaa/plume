@@ -20,11 +20,10 @@ import (
 const keySavedFeedbackDuration = 2 * time.Second
 
 type providerRowState struct {
-	selected   bool
-	autoActive bool
-	hasKey     bool
-	expanded   bool
-	showSaved  bool
+	selected  bool
+	hasKey    bool
+	expanded  bool
+	showSaved bool
 }
 
 func buildProviderRow(
@@ -40,20 +39,17 @@ func buildProviderRow(
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	name := spec.displayName()
-	rowHovered := ui.NewSignal(false)
 
 	rowState := ui.NewMemo(func() providerRowState {
 		_ = st.rev.Get()
-		routing := resolveWebSearchRouting(st.View)
 		hasKey := spec.NeedsKey && st.View.Keys[spec.KeyID]
 		expanded := spec.NeedsKey && st.expandedSig.Get() == spec.KeyID
 		showSaved := spec.NeedsKey && hasKey && st.savedKeySig.Get() == spec.KeyID
 		return providerRowState{
-			selected:   st.View.Provider == spec.ID,
-			autoActive: routing.isAuto && !routing.isAmbiguous && routing.effectiveID == spec.ID,
-			hasKey:     hasKey,
-			expanded:   expanded,
-			showSaved:  showSaved,
+			selected:  activeProviderID(st.View) == spec.ID,
+			hasKey:    hasKey,
+			expanded:  expanded,
+			showSaved: showSaved,
 		}
 	})
 
@@ -64,24 +60,25 @@ func buildProviderRow(
 	}
 
 	ui.Column().Key("websearch-item-" + spec.ID).Style(itemAttrs...).Children(func() {
-		row := ui.Row().Key("websearch-row-"+spec.ID).Style(
+		row := ui.Row().Key("websearch-row-"+spec.ID).Group().Style(
 			s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
 			s.GapX(theme.Space12), s.GapY(theme.Space8), s.Align(s.Center),
 			s.Dynamic(func() s.Attr {
 				cur := r.Get()
-				sel, hov := rowState.Get().selected, rowHovered.Get()
-				bg := s.Transparent
-				switch {
-				case sel && hov:
-					bg = cur.AccentDim.Alpha(theme.Lerp(0.24, 0.30, cur.DarkMix))
-				case sel:
-					bg = cur.AccentDim.Alpha(theme.Lerp(0.14, 0.20, cur.DarkMix))
-				case hov:
-					bg = cur.CardHover.Alpha(theme.Lerp(0.60, 0.48, cur.DarkMix))
+				if rowState.Get().selected {
+					return s.Of(
+						s.Background(cur.AccentDim.Alpha(theme.Lerp(0.14, 0.20, cur.DarkMix))),
+						s.Hover(s.Background(cur.AccentDim.Alpha(theme.Lerp(0.24, 0.30, cur.DarkMix)))),
+						theme.HoverAttr(cur.Animating),
+					)
 				}
-				return s.Of(s.Background(bg), theme.HoverAttr(cur.Animating))
+				return s.Of(
+					s.Background(s.Transparent),
+					s.Hover(s.Background(cur.CardHover.Alpha(theme.Lerp(0.60, 0.48, cur.DarkMix)))),
+					theme.HoverAttr(cur.Animating),
+				)
 			}),
-		).OnHover(func(in bool) { rowHovered.Set(in) })
+		)
 
 		row.Children(func() {
 			// 因为 name 可能携带 MyGo i18n.Say 印记，须直接以 string 传给 .Label(...) 保留语言热切换。
@@ -93,26 +90,20 @@ func buildProviderRow(
 					s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
 				},
 				OnClick: func() {
-					prev := st.View.Provider
-					if err := ToggleSearchProvider(st, host, spec.ID); err != nil {
-						return
-					}
-					if st.View.Provider == spec.ID && spec.NeedsKey && !st.View.Keys[spec.KeyID] {
+					if spec.NeedsKey && !st.View.Keys[spec.KeyID] {
 						st.setExpanded(spec.KeyID)
 						st.setFocus("key-" + string(spec.KeyID))
-					} else if prev == spec.ID && st.View.Provider == "" && spec.NeedsKey && st.ExpandedKey == spec.KeyID && strings.TrimSpace(st.DraftKeys[spec.KeyID]) == "" {
-						st.setExpanded("")
-						st.setFocus("")
+						return
 					}
+					if activeProviderID(st.View) == spec.ID {
+						return
+					}
+					_ = SetSearchProvider(st, host, spec.ID) // 错误写入 st.ActionError 横幅。
 				},
 				Children: func(_ primitive.InteractiveState) {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
-						type radioKey struct{ selected, autoActive bool }
-						ui.DynamicOn(func() radioKey {
-							rs := rowState.Get()
-							return radioKey{selected: rs.selected, autoActive: rs.autoActive}
-						}, func(rk radioKey) {
-							buildRadioCircle(rk.selected, rk.autoActive, rowHovered, ic)
+						ui.DynamicOn(func() bool { return rowState.Get().selected }, func(selected bool) {
+							buildRadioCircle(selected, ic)
 						})
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(2), s.Wrap(true)).Children(func() {
@@ -129,10 +120,6 @@ func buildProviderRow(
 			if spec.NeedsKey {
 				ui.DynamicOn(rowState.Get, func(rs providerRowState) {
 					buildKeyRowActions(st, spec, name, rs, ic)
-				})
-			} else if spec.KeylessMode == websearch.KeylessDefault {
-				ui.Show(func() bool { return rowState.Get().autoActive }, func() {
-					ui.Text(locales.SidxKeylessAutoHint).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true))
 				})
 			}
 		})
@@ -175,7 +162,6 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 	}
 
 	inputFocused := ui.NewSignal(false)
-	boxHovered := ui.NewSignal(false)
 
 	ui.Column().Key("websearch-keybar-"+spec.ID).Style(
 		s.Width(s.Fill),
@@ -193,13 +179,18 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 				s.Align(s.Center), s.BorderWidth(1),
 				s.Dynamic(func() s.Attr {
 					cur := r.Get()
-					return s.Of(
+					attrs := []s.Attr{
 						s.Radius(cur.RBtn), s.Background(cur.Input),
-						s.BorderColor(fieldBorder(cur, inputFocused.Get(), boxHovered.Get())),
 						theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
-					)
+					}
+					if inputFocused.Get() {
+						attrs = append(attrs, s.BorderColor(cur.Accent.Alpha(0.55)))
+					} else {
+						attrs = append(attrs, s.BorderColor(cur.Line), s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))))
+					}
+					return s.Of(attrs...)
 				}),
-			).OnHover(func(in bool) { boxHovered.Set(in) })
+			)
 			box.Children(func() {
 				in := ui.TextInputBase(draftSig).
 					Placeholder(func() string {

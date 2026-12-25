@@ -1,4 +1,4 @@
-// websearch_meta.go 定义 6 大搜索源展示元数据与基于 internal/infra/locales 的双语解析辅助。
+// websearch_meta.go 定义 7 大搜索源展示元数据与基于 internal/infra/locales 的双语解析辅助。
 package searchindex
 
 import (
@@ -7,13 +7,12 @@ import (
 )
 
 type providerMeta struct {
-	ID          string
-	Name        func() string
-	CostFn      func() string
-	DescFn      func() string
-	KeyID       websearch.KeyID
-	NeedsKey    bool
-	KeylessMode websearch.KeylessMode
+	ID       string
+	Name     func() string
+	CostFn   func() string
+	DescFn   func() string
+	KeyID    websearch.KeyID
+	NeedsKey bool
 }
 
 func fixedText(v string) func() string { return func() string { return v } }
@@ -73,25 +72,22 @@ var allProviderSpecs = []providerMeta{
 		NeedsKey: true,
 	},
 	{
-		ID:          websearch.ProviderBrowser,
-		Name:        locales.SidxProvBrowserName,
-		CostFn:      locales.SidxProvBrowserCost,
-		DescFn:      locales.SidxProvBrowserDesc,
-		KeylessMode: websearch.KeylessDefault,
+		ID:     websearch.ProviderBrowser,
+		Name:   locales.SidxProvBrowserName,
+		CostFn: locales.SidxProvBrowserCost,
+		DescFn: locales.SidxProvBrowserDesc,
 	},
 	{
-		ID:          websearch.ProviderDDGInstant,
-		Name:        locales.SidxProvDDGInstantName,
-		CostFn:      locales.SidxProvDDGInstantCost,
-		DescFn:      locales.SidxProvDDGInstantDesc,
-		KeylessMode: websearch.KeylessOptional,
+		ID:     websearch.ProviderDDGInstant,
+		Name:   locales.SidxProvDDGInstantName,
+		CostFn: locales.SidxProvDDGInstantCost,
+		DescFn: locales.SidxProvDDGInstantDesc,
 	},
 	{
-		ID:          websearch.ProviderDuckDuckGo,
-		Name:        locales.SidxProvDDGWebName,
-		CostFn:      locales.SidxProvDDGWebCost,
-		DescFn:      locales.SidxProvDDGWebDesc,
-		KeylessMode: websearch.KeylessOptional,
+		ID:     websearch.ProviderDuckDuckGo,
+		Name:   locales.SidxProvDDGWebName,
+		CostFn: locales.SidxProvDDGWebCost,
+		DescFn: locales.SidxProvDDGWebDesc,
 	},
 }
 

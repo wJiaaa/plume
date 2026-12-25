@@ -1,4 +1,4 @@
-// settings.go 实现搜索配置的 0600 原子持久化、vault 插件子密钥加密与自动/点名/再次点击取消选源语义。
+// settings.go 实现搜索配置的 0600 原子持久化、vault 插件子密钥加密与单选搜索源管理。
 package websearch
 
 import (
@@ -57,7 +57,7 @@ func (s *SettingsStore) Path() string {
 }
 
 // Read 读取并解密当前搜索设置。
-// 若文件不存在返回默认空配置（自动选源）；若 vault.key 不可读则原样返回错误，绝不静默吞错导致后续保存冲掉旧密文。
+// 若文件不存在返回默认空配置（使用内置浏览器）；若 vault.key 不可读则原样返回错误，绝不静默吞错导致后续保存冲掉旧密文。
 func (s *SettingsStore) Read() (SearchSettings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -73,44 +73,34 @@ func (s *SettingsStore) View() (SettingsView, error) {
 	return ViewOf(cfg), nil
 }
 
-// SetProvider 设置默认搜索源；传入空串或 "auto" 表示取消固定选择回到自动选源。
+// SetProvider 设置当前搜索源；传入空串恢复默认内置浏览器，选择需 Key 的源时须先配置密钥。
 func (s *SettingsStore) SetProvider(provider string) (SettingsView, error) {
 	normalized, err := normalizeProviderChoice(provider)
 	if err != nil {
 		return SettingsView{}, err
 	}
-	cfg, err := s.Update(func(cur SearchSettings) SearchSettings {
-		cur.Provider = normalized
-		return cur
-	})
-	if err != nil {
-		return SettingsView{}, err
-	}
-	return ViewOf(cfg), nil
-}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
-// ToggleProvider 实现「再次点击已选源取消选择回到自动」语义：
-// 若当前已选源与 id 相同则切回自动（空串），否则选中 id。
-func (s *SettingsStore) ToggleProvider(id string) (SettingsView, error) {
-	normalized, err := normalizeProviderChoice(id)
+	cur, err := s.readLocked()
 	if err != nil {
 		return SettingsView{}, err
 	}
-	cfg, err := s.Update(func(cur SearchSettings) SearchSettings {
-		if normalized == "" || cur.Provider == normalized {
-			cur.Provider = ""
-		} else {
-			cur.Provider = normalized
+	if IsValidKeyID(KeyID(normalized)) && strings.TrimSpace(cur.Keys[KeyID(normalized)]) == "" {
+		return SettingsView{}, &SearchError{
+			Code:    ErrCodeProviderUnavailable,
+			Message: fmt.Sprintf("搜索提供方 %s 尚未配置 API Key", normalized),
 		}
-		return cur
-	})
-	if err != nil {
+	}
+	cur.Provider = normalized
+	next := normalizeSettings(cur)
+	if err := s.writeLocked(next); err != nil {
 		return SettingsView{}, err
 	}
-	return ViewOf(cfg), nil
+	return ViewOf(next), nil
 }
 
-// SetKey 加密保存或清除指定搜索源的 API Key（自动裁去首尾粘贴空白；空串表示删除）。
+// SetKey 加密保存或清除指定搜索源的 API Key（保存非空密钥后立即切换至该源；清除当前生效源的密钥时自动回落至默认源）。
 func (s *SettingsStore) SetKey(which KeyID, rawKey string) (SettingsView, error) {
 	if !IsValidKeyID(which) {
 		return SettingsView{}, fmt.Errorf("websearch: unknown search key id %q", which)
@@ -123,8 +113,12 @@ func (s *SettingsStore) SetKey(which KeyID, rawKey string) (SettingsView, error)
 		}
 		if cleaned == "" {
 			delete(nextKeys, which)
+			if cur.Provider == string(which) {
+				cur.Provider = ""
+			}
 		} else {
 			nextKeys[which] = cleaned
+			cur.Provider = string(which)
 		}
 		cur.Keys = nextKeys
 		return cur
@@ -182,7 +176,7 @@ func (s *SettingsStore) readLocked() (SearchSettings, error) {
 	out := SearchSettings{Keys: SearchKeys{}}
 	if doc.Provider != nil {
 		p := strings.TrimSpace(*doc.Provider)
-		if p != "" && p != ProviderAuto && IsValidProviderID(p) {
+		if p != "" && IsValidProviderID(p) {
 			out.Provider = p
 		}
 	}
@@ -200,13 +194,13 @@ func (s *SettingsStore) readLocked() (SearchSettings, error) {
 			if ok && strings.TrimSpace(plain) != "" {
 				out.Keys[id] = strings.TrimSpace(plain)
 			}
-			// 若密文因换钥/损坏无法解开（ok==false, uerr==nil），按原版规格视作未填，要求用户重填。
+			// 若密文因换钥/损坏无法解开（ok==false, uerr==nil），视作未填。
 			continue
 		}
 		// 兼容手写明文迁移：内存里照常使用，下次保存时自动加密落盘。
 		out.Keys[id] = val
 	}
-	return out, nil
+	return normalizeSettings(out), nil
 }
 
 func (s *SettingsStore) writeLocked(cfg SearchSettings) error {
@@ -246,7 +240,7 @@ func (s *SettingsStore) writeLocked(cfg SearchSettings) error {
 
 func normalizeProviderChoice(provider string) (string, error) {
 	trimmed := strings.TrimSpace(provider)
-	if trimmed == "" || strings.EqualFold(trimmed, ProviderAuto) {
+	if trimmed == "" {
 		return "", nil
 	}
 	if !IsValidProviderID(trimmed) {
@@ -257,13 +251,15 @@ func normalizeProviderChoice(provider string) (string, error) {
 
 func normalizeSettings(in SearchSettings) SearchSettings {
 	out := SearchSettings{Keys: SearchKeys{}}
-	p := strings.TrimSpace(in.Provider)
-	if p != "" && !strings.EqualFold(p, ProviderAuto) && IsValidProviderID(p) {
-		out.Provider = p
-	}
 	for _, id := range KeyIDs {
 		if v := strings.TrimSpace(in.Keys[id]); v != "" {
 			out.Keys[id] = v
+		}
+	}
+	p := strings.TrimSpace(in.Provider)
+	if p != "" && IsValidProviderID(p) {
+		if !IsValidKeyID(KeyID(p)) || out.Keys[KeyID(p)] != "" {
+			out.Provider = p
 		}
 	}
 	return out

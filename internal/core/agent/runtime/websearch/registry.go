@@ -1,4 +1,4 @@
-// registry.go 实现网页搜索提供方注册表、自动选源仲裁（含多 Key 歧义明确报错）与统一条数上限截断。
+// registry.go 实现网页搜索提供方注册表、默认/显式选源与统一条数上限截断。
 package websearch
 
 import (
@@ -43,8 +43,8 @@ func NewRegistry(list []SearchProvider) *Registry {
 	return r
 }
 
-// DefaultProviders 构建与 Plume 原版一致的 6 大搜索提供方列表：
-// 2 家免配置（duckduckgo optional + ddg-instant default）+ 4 家需 Key（tavily / exa / brave / deepseek）。
+// DefaultProviders 构建 7 大搜索提供方列表：
+// 3 家免配置（内置浏览器默认 + DuckDuckGo 速答/网页）+ 4 家需 Key（tavily / exa / brave / deepseek）。
 func DefaultProviders(readKeys func() SearchKeys, opts ProviderOptions) []SearchProvider {
 	if readKeys == nil {
 		readKeys = func() SearchKeys { return nil }
@@ -78,14 +78,10 @@ func DefaultProviders(readKeys func() SearchKeys, opts ProviderOptions) []Search
 	}
 }
 
-// Select 按规则选择本次搜索应使用的后端，纯本地判断不联网：
-//  1. 显式指定 provider（非空且非 "auto"）：未注册报 SEARCH_PROVIDER_MISSING，缺 key 报 SEARCH_PROVIDER_UNAVAILABLE；
-//  2. 自动选源：无可用报 SEARCH_PROVIDER_UNAVAILABLE；仅 1 家可用直用；
-//  3. 仅配 1 把有效 Key 胜过免配置默认；同时配有多把 Key 且未指定默认源时必须报 SEARCH_PROVIDER_AMBIGUOUS，绝不静默乱选；
-//  4. 均未配 Key 时选用唯一免配置默认后端（ddg-instant）。
+// Select 按显式配置返回搜索后端；未指定时默认使用内置浏览器，无头环境回落至可用免配置默认源（ddg-instant）。
 func (r *Registry) Select(configuredID string) (SearchProvider, error) {
 	chosenID := strings.TrimSpace(configuredID)
-	if chosenID != "" && !strings.EqualFold(chosenID, ProviderAuto) {
+	if chosenID != "" {
 		p, ok := r.providers[chosenID]
 		if !ok {
 			return nil, &SearchError{
@@ -102,51 +98,23 @@ func (r *Registry) Select(configuredID string) (SearchProvider, error) {
 		return p, nil
 	}
 
-	usable := make([]SearchProvider, 0, len(r.order))
+	if bp := r.providers[ProviderBrowser]; bp != nil && bp.Available() {
+		return bp, nil
+	}
 	for _, id := range r.order {
-		if p := r.providers[id]; p != nil && p.Available() {
-			usable = append(usable, p)
-		}
-	}
-	if len(usable) == 0 {
-		return nil, &SearchError{
-			Code:    ErrCodeProviderUnavailable,
-			Message: "没有可用的搜索提供方",
-		}
-	}
-	if len(usable) == 1 {
-		return usable[0], nil
-	}
-
-	configured := make([]SearchProvider, 0, len(usable))
-	for _, p := range usable {
-		if p.Keyless() == KeylessNone {
-			configured = append(configured, p)
-		}
-	}
-	if len(configured) == 1 {
-		return configured[0], nil
-	}
-	if len(configured) > 1 {
-		return nil, ambiguousProviderError(configured)
-	}
-
-	defaults := make([]SearchProvider, 0, len(usable))
-	for _, p := range usable {
-		if p.Keyless() == KeylessDefault {
-			defaults = append(defaults, p)
-		}
-	}
-	if len(defaults) == 1 {
-		return defaults[0], nil
-	}
-	// 当桌面内置浏览器搜索可用时优先于 ddg-instant 成为默认免费主力。
-	for _, p := range defaults {
-		if p.ID() == ProviderBrowser {
+		if p := r.providers[id]; p != nil && p.Available() && p.Keyless() == KeylessDefault {
 			return p, nil
 		}
 	}
-	return nil, ambiguousProviderError(usable)
+	for _, id := range r.order {
+		if p := r.providers[id]; p != nil && p.Available() {
+			return p, nil
+		}
+	}
+	return nil, &SearchError{
+		Code:    ErrCodeProviderUnavailable,
+		Message: "没有可用的搜索提供方",
+	}
 }
 
 // Search 选源后调用对应后端执行搜索，并在注册表出口强制执行 MaxResults 截断。
@@ -205,24 +173,10 @@ func fallbackReasonText(err error) string {
 	return "请求异常"
 }
 
-func ambiguousProviderError(candidates []SearchProvider) *SearchError {
-	ids := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		ids = append(ids, c.ID())
-	}
-	return &SearchError{
-		Code:    ErrCodeProviderAmbiguous,
-		Message: fmt.Sprintf("有多个可用的搜索提供方（%s），请在设置里指定用哪个", strings.Join(ids, "、")),
-	}
-}
-
 // 搜索与抓取核心常量，严格对齐 Plume 既定规格。
 const (
 	// PluginSecretNamespace 是搜索密钥在 vault.PluginSecrets 中使用的 HKDF 隔离命名空间（与旧版 plume.web 兼容）。
 	PluginSecretNamespace = "plume.web"
-
-	// ProviderAuto 表示未固定搜索源，按自动选源规则决定实际后端（与空字符串等价）。
-	ProviderAuto = "auto"
 
 	// 7 大搜索源规范 ID（与设置页顺序和 search.json 一致；browser 为桌面端默认免配置主力）。
 	ProviderTavily     = "tavily"
@@ -266,7 +220,6 @@ const (
 const (
 	ErrCodeProviderMissing      = "SEARCH_PROVIDER_MISSING"
 	ErrCodeProviderUnavailable  = "SEARCH_PROVIDER_UNAVAILABLE"
-	ErrCodeProviderAmbiguous    = "SEARCH_PROVIDER_AMBIGUOUS"
 	ErrCodeProviderUnauthorized = "SEARCH_PROVIDER_UNAUTHORIZED"
 	ErrCodeRateLimited          = "SEARCH_RATE_LIMITED"
 	ErrCodeProviderError        = "SEARCH_PROVIDER_ERROR"
@@ -325,7 +278,7 @@ const (
 // SearchKeys 保存内存中解密后的各需 Key 搜索源密钥映射。
 type SearchKeys map[KeyID]string
 
-// SearchSettings 表示内存中的搜索设置（Provider 为空串表示自动选源）。
+// SearchSettings 表示内存中的搜索设置（Provider 为空串表示使用默认搜索源）。
 type SearchSettings struct {
 	Provider string
 	Keys     SearchKeys
@@ -394,7 +347,7 @@ func (e *SearchError) Unwrap() error {
 	return e.Cause
 }
 
-// IsValidProviderID 判断 id 是否为 6 大已知搜索源之一。
+// IsValidProviderID 判断 id 是否为 7 大已知搜索源之一。
 func IsValidProviderID(id string) bool {
 	for _, candidate := range ProviderIDs {
 		if candidate == id {

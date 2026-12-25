@@ -1,13 +1,10 @@
-// types.go 定义网页搜索设置页的数据模型、可注入图标槽位、宿主契约与本地化聚合辅助。
+// types.go 定义网页搜索设置页的数据模型、可注入图标槽位与宿主契约。
 package searchindex
 
 import (
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/agent/runtime/websearch"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -70,8 +67,4 @@ type WebSearchHost struct {
 	Icons     Icons
 	OnOpenURL func(url string)
 	OnChanged func(view websearch.SettingsView)
-}
-
-func ambiguousDetailText(names []string) string {
-	return locales.SidxAmbiguousDetail(strings.Join(names, locales.SidxListSep()))
 }

@@ -124,7 +124,7 @@ func TestBrowserProviderPriorityAndKeyedRateLimitFallback(t *testing.T) {
 
 	fbEng := NewSearchEngine(SearchEngineConfig{
 		ReadSettings: func() (SearchSettings, error) {
-			return SearchSettings{Keys: SearchKeys{KeyTavily: "tvly-rate-limited"}}, nil
+			return SearchSettings{Provider: ProviderTavily, Keys: SearchKeys{KeyTavily: "tvly-rate-limited"}}, nil
 		},
 		Client:            srv.Client(),
 		EndpointOverrides: map[string]string{ProviderTavily: srv.URL + "/tavily"},

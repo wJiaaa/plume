@@ -7072,45 +7072,10 @@
   "stewardStopButton": "停止代管",
   "sidxWebTitle": "网页搜索",
   "sidxWebSubtitle": "让 Agent 免费联网检索最新资料：默认通过内置浏览器搜必应，也可按需配置高速 API 搜索源。",
-  "sidxActiveProviderLabel": "当前生效",
-  "sidxModeAutoTag": "自动选源",
-  "sidxModeAutoFallbackTag": "默认免费",
-  "sidxModePinnedTag": "已固定",
-  "sidxResetAutoAction": "恢复自动",
-  "sidxMissingKeyTitle": "已固定使用 {name}，但尚未配置 API Key",
-  "@sidxMissingKeyTitle": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "sidxMissingKeyDetail": "填写并保存该搜索源密钥后即可正常搜索，也可先恢复自动选源。",
-  "sidxFillKeyAction": "填写密钥",
-  "sidxAmbiguousTitle": "已配置多把 API Key，请指定默认搜索源",
-  "sidxAmbiguousDetail": "当前已保存 {names} 的密钥，处于自动模式时无法判断优先使用哪一家。请任选其一设为默认。",
-  "@sidxAmbiguousDetail": {
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "sidxListSep": "、",
-  "sidxQuickUseProvider": "使用 {name}",
-  "@sidxQuickUseProvider": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "sidxKeyedGroupTitle": "推荐搜索源（需 API Key）",
   "sidxKeylessGroupTitle": "免配置搜索源",
   "sidxKeyConfiguredStatus": "已配置",
   "sidxKeySavedStatus": "已保存",
-  "sidxKeyMissingStatus": "缺少密钥",
-  "sidxKeylessAutoHint": "未配密钥时自动使用",
   "sidxConfigureKeyAction": "配置密钥",
   "sidxManageKeyAction": "管理密钥",
   "sidxCollapseKeyAction": "收起",
