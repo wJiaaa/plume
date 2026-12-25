@@ -13,11 +13,15 @@ import (
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/content"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -185,80 +189,51 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 		t.Fatalf("首次弹出应播放多帧平滑入场过渡，而非 1 帧硬切：early->mid=%d mid->end=%d", diffEarlyMid, diffMidEnd)
 	}
 
-	// 2. 验证高度信号已回写且浮动卡作为纯浮层不抬高对话流底边距、不把背景消息往上顶。
-	if got := cp.EnsureApprovalFloatH().Peek(); got < cardRect.H-2 {
-		t.Fatalf("ApprovalFloatH 应实时同步浮动卡渲染高度：sig=%.1f cardH=%.1f", got, cardRect.H)
+	// 2. 验证内联审批卡落位在消息流底端而非浮动槽位：ApprovalFloatH 保持 0、EffDockH 保持 baseDockH，
+	//    且卡片位于最末消息下方、输入框上方，左对齐限宽 480px。
+	if got := cp.EnsureApprovalFloatH().Peek(); got != 0 {
+		t.Fatalf("主会话内联请求卡不应占用 ApprovalFloatH：got=%.1f", got)
 	}
 	if eff := cp.EnsureEffDockH().Peek(); eff > baseDockH+1 || eff < baseDockH-1 {
-		t.Fatalf("浮动审批卡不得计入对话流底部留白：effDockH=%.1f baseDockH=%.1f cardH=%.1f", eff, baseDockH, cardRect.H)
+		t.Fatalf("内联审批卡不得计入对话流底部留白：effDockH=%.1f baseDockH=%.1f cardH=%.1f", eff, baseDockH, cardRect.H)
+	}
+	if cardRect.W > 481 {
+		t.Fatalf("主会话内联审批卡应限宽 <= 480px：rect=%+v", cardRect)
 	}
 	lastRect, ok := tt.Find(lastSentinel)
 	if !ok {
-		t.Fatalf("弹出浮动卡后最末对话消息应保留在列表中，texts=%q", tt.Texts())
+		t.Fatalf("弹出内联卡后最末对话消息应保留在列表中，texts=%q", tt.Texts())
 	}
-	if deltaY := lastRect.Y - beforePopupLast.Y; deltaY < -1.5 || deltaY > 1.5 {
-		t.Fatalf("弹出纯浮层审批卡不得把对话流往上顶：beforeY=%.1f afterY=%.1f delta=%.1f",
-			beforePopupLast.Y, lastRect.Y, deltaY)
-	}
-	if deltaScroll := vp.ScrollState.Y() - beforePopupScrollY; deltaScroll < -1.5 || deltaScroll > 1.5 {
-		t.Fatalf("弹出纯浮层审批卡不得改变对话流滚动位置：before=%.1f after=%.1f",
-			beforePopupScrollY, vp.ScrollState.Y())
+	if cardRect.Y < lastRect.Y+lastRect.H-2 {
+		t.Fatalf("内联审批卡应排在最末对话消息下方：last=%+v card=%+v", lastRect, cardRect)
 	}
 
-	// 3. 验证对话流上方区域滚轮浏览不被常驻浮动宿主阻断。
+	// 3. 验证对话流向上滚离后出现暖琥珀「需要你确认」胶囊，滚回底部重新露出内联审批卡。
 	beforeWheelY := vp.ScrollState.Y()
 	tt.Wheel(ui.Point{X: 430, Y: 180}, 0, -240, true, 0)
 	advanceFrames(tt, 4, 16*time.Millisecond)
 	if vp.ScrollState.Y() >= beforeWheelY-5 {
-		t.Fatalf("弹出浮动卡期间对话流上方仍应支持正常向上滚动：before=%.1f after=%.1f", beforeWheelY, vp.ScrollState.Y())
+		t.Fatalf("弹出内联卡期间对话流仍应支持正常向上滚动：before=%.1f after=%.1f", beforeWheelY, vp.ScrollState.Y())
 	}
-	// 滚回最底后末行回到输入框上方安全位置（与弹窗前一致）。
+	if !tt.HasText(locales.In("zh-Hans").ApprovalAwayPill()) {
+		t.Fatalf("向上滚离内联审批卡后底部应显示暖琥珀回跳胶囊 %q，texts=%q", locales.In("zh-Hans").ApprovalAwayPill(), tt.Texts())
+	}
 	vp.ListEl.ScrollToEnd()
 	advanceFrames(tt, 6, 16*time.Millisecond)
 	compRect := cp.Composer.ComposerHandle.Bounds()
-	lastAfterScroll, ok := tt.Find(lastSentinel)
-	if !ok || lastAfterScroll.Y+lastAfterScroll.H > compRect.Y-4 {
-		t.Fatalf("滚回底部后最末消息应高于输入框顶缘：ok=%v last=%+v composer=%+v", ok, lastAfterScroll, compRect)
-	}
-	if deltaY := lastAfterScroll.Y - beforePopupLast.Y; deltaY < -1.5 || deltaY > 1.5 {
-		t.Fatalf("滚回底部后最末消息应与弹窗前位置一致：beforeY=%.1f afterY=%.1f", beforePopupLast.Y, lastAfterScroll.Y)
-	}
-
-	// 4. 验证输入框增高时，浮动卡 Bottom 平滑跟随（中间帧位于起止之间，终态完整抬高）。
-	beforeCardY := cardRect.Y
-	cp.SetComposerDockH(baseDockH + 48)
-	tt.Advance(50 * time.Millisecond)
-	tt.Frame()
-	midMoveInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批："+approvalTitle)
-	if !ok {
-		t.Fatalf("输入框增高途中浮动卡不应丢失")
-	}
-	advanceFrames(tt, 14, 24*time.Millisecond)
 	endMoveInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批："+approvalTitle)
-	if !ok {
-		t.Fatalf("输入框增高终态浮动卡不应丢失")
-	}
-	if midMoveInfo.Bounds.Y >= beforeCardY-1 || midMoveInfo.Bounds.Y <= endMoveInfo.Bounds.Y+1 {
-		t.Fatalf("浮动卡 Bottom 应平滑过渡跟随输入框高度变化：beforeY=%.1f midY=%.1f endY=%.1f",
-			beforeCardY, midMoveInfo.Bounds.Y, endMoveInfo.Bounds.Y)
-	}
-	if deltaY := beforeCardY - endMoveInfo.Bounds.Y; deltaY < 42 || deltaY > 54 {
-		t.Fatalf("浮动卡终态应随输入框抬高约 48px，实际 deltaY=%.1f", deltaY)
+	if !ok || endMoveInfo.Bounds.Y+endMoveInfo.Bounds.H > compRect.Y+2 {
+		t.Fatalf("滚回底部后内联审批卡应完整位于输入框顶缘上方：ok=%v card=%+v composer=%+v", ok, endMoveInfo.Bounds, compRect)
 	}
 
-	// 5. 移除审批卡，验证播放多帧退场过渡（非 1 帧蒸发），结束后彻底清理、高度信号归零且背景消息零跳动。
-	beforeCloseLast, ok := tt.Find(lastSentinel)
-	if !ok {
-		t.Fatalf("关闭审批卡前最末消息应存在")
-	}
-	beforeCloseScrollY := vp.ScrollState.Y()
+	// 4. 移除审批卡，验证播放多帧退场过渡（非 1 帧蒸发），结束后彻底卸载并恢复底部位置。
 	a.AgentRuntime.Approvals = nil
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.Frame()
 	if !tt.Animating() {
-		t.Fatalf("关闭浮动审批卡 45ms 时应仍在播放 150ms 退场动画，不应 1 帧硬切蒸发")
+		t.Fatalf("关闭内联审批卡 45ms 时应仍在播放 120ms 退场动画，不应 1 帧硬切蒸发")
 	}
 	exitMidImg := tt.Image()
 	exitMidPix := cloneRGBA(exitMidImg)
@@ -270,26 +245,19 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	exitProbe := ui.Rect{X: endMoveInfo.Bounds.X, Y: endMoveInfo.Bounds.Y, W: endMoveInfo.Bounds.W, H: endMoveInfo.Bounds.H + 12}
 	diffExitMidGone := countRectPixelDiff(exitMidPix, gonePix, goneImg.Stride, exitProbe, 8)
 	if diffExitMidGone < 80 {
-		t.Fatalf("关闭浮动卡 45ms 途中应保留平滑淡出画面，而非 1 帧蒸发：exitMid->gone diff=%d", diffExitMidGone)
+		t.Fatalf("关闭内联卡 45ms 途中应保留平滑淡出画面，而非 1 帧蒸发：exitMid->gone diff=%d", diffExitMidGone)
 	}
 	if tt.HasText(approvalTitle) {
 		t.Fatalf("退场完毕后审批卡文本应彻底移除，texts=%q", tt.Texts())
 	}
 	if got := cp.EnsureApprovalFloatH().Peek(); got != 0 {
-		t.Fatalf("退场完毕后 ApprovalFloatH 应归零，got=%.1f", got)
+		t.Fatalf("退场完毕后 ApprovalFloatH 应保持 0，got=%.1f", got)
 	}
-	afterCloseLast, ok := tt.Find(lastSentinel)
-	if !ok {
-		t.Fatalf("关闭审批卡后最末消息应可见")
+	if afterCloseLast, ok := tt.Find(lastSentinel); !ok || afterCloseLast.Y+afterCloseLast.H > compRect.Y {
+		t.Fatalf("关闭内联审批卡后最末消息应位于输入框上方：ok=%v last=%+v comp=%+v", ok, afterCloseLast, compRect)
 	}
-	if deltaY := afterCloseLast.Y - beforeCloseLast.Y; deltaY < -1.5 || deltaY > 1.5 {
-		t.Fatalf("关闭纯浮层审批卡不得引发背景消息向下跳动：beforeY=%.1f afterY=%.1f delta=%.1f",
-			beforeCloseLast.Y, afterCloseLast.Y, deltaY)
-	}
-	if deltaScroll := vp.ScrollState.Y() - beforeCloseScrollY; deltaScroll < -1.5 || deltaScroll > 1.5 {
-		t.Fatalf("关闭纯浮层审批卡不得改变滚动位置：before=%.1f after=%.1f",
-			beforeCloseScrollY, vp.ScrollState.Y())
-	}
+	_ = beforePopupLast
+	_ = beforePopupScrollY
 
 	// 6. 验证 ReduceMotion 瞬切规范：关闭动效时弹出/关闭即时完成，不滞留动画。
 	a.Prefs.ReduceMotion = "on"
@@ -339,11 +307,14 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-stable-1", SessionID: sv.Id, ToolName: "ask_user", Title: "确认执行方案"},
-		AskPayload: &statewf.AskUserPayload{
-			Question:         "请选择下一步方案？",
-			SelectionMode:    "single",
-			AllowCustomInput: true,
-			Options:          []statewf.AskUserOption{{Label: "方案甲"}, {Label: "方案乙"}},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:               "q1",
+				Question:         "请选择下一步方案？",
+				SelectionMode:    "single",
+				AllowCustomInput: true,
+				Options:          []workflow.AskOption{{Label: "方案甲"}, {Label: "方案乙"}},
+			}},
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}}
@@ -545,9 +516,12 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-float-1", SessionID: sv.Id, Title: "重构方案选型"},
-		AskPayload: &statewf.AskUserPayload{
-			Question: "请选择部署方案",
-			Options:  []statewf.AskUserOption{{Label: "单机部署"}, {Label: "集群部署"}},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:       "q1",
+				Question: "请选择部署方案",
+				Options:  []workflow.AskOption{{Label: "单机部署"}, {Label: "集群部署"}},
+			}},
 		},
 		ExpiresAt: time.Now().Add(10 * time.Minute),
 	}}
@@ -585,7 +559,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		t.Fatalf("问答卡退场完毕后应彻底卸载")
 	}
 
-	// 2. 深色模式下弹出审批卡并折叠，核验折叠途中底边像素贴近 p.Float 而非掉暗到 p.Shell。
+	// 3. 深色模式下弹出审批卡，核验毛玻璃底缘像素贴近 p.Float 而非掉暗到 p.Shell。
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Req: agent.ApprovalRequest{
 			ID: "apr-dark-collapse", SessionID: sv.Id, ToolName: "bash",
@@ -597,24 +571,20 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	advanceFrames(tt, 14, 24*time.Millisecond)
 
-	if err := tt.Click("收起确认卡片"); err != nil {
-		t.Fatalf("点击收起深色审批卡失败: %v (texts=%q)", err, tt.Texts())
+	cardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：深色毛玻璃折叠校验")
+	if !ok {
+		t.Fatalf("深色毛玻璃审批卡应正常渲染，texts=%q", tt.Texts())
 	}
-	tt.Advance(100 * time.Millisecond)
-	tt.Frame()
-	if cardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批：深色毛玻璃折叠校验"); ok {
-		img := tt.Image()
-		// 采样卡片底缘内侧空白背景，验证未被 p.Shell(#191919) 拉黑（p.Float 明显更亮）。
-		sampleX := int(cardInfo.Bounds.X + cardInfo.Bounds.W - 24)
-		sampleY := int(cardInfo.Bounds.Y + cardInfo.Bounds.H - 6)
-		if sampleX >= 0 && sampleY >= 0 && sampleX < img.Bounds().Dx() && sampleY < img.Bounds().Dy() {
-			px := img.RGBAAt(sampleX, sampleY)
-			if int(px.R) <= int(pDark.Shell.R)+2 {
-				t.Fatalf("深色毛玻璃浮卡折叠底缘不应被全局 p.Shell 拉暗：px=%+v shell=%+v float=%+v", px, pDark.Shell, pDark.Float)
-			}
+	img := tt.Image()
+	// 采样卡片底缘内侧空白背景，验证未被 p.Shell(#191919) 拉黑（p.Float 明显更亮）。
+	sampleX := int(cardInfo.Bounds.X + cardInfo.Bounds.W - 24)
+	sampleY := int(cardInfo.Bounds.Y + cardInfo.Bounds.H - 6)
+	if sampleX >= 0 && sampleY >= 0 && sampleX < img.Bounds().Dx() && sampleY < img.Bounds().Dy() {
+		px := img.RGBAAt(sampleX, sampleY)
+		if int(px.R) <= int(pDark.Shell.R)+2 {
+			t.Fatalf("深色毛玻璃浮卡底缘不应被全局 p.Shell 拉暗：px=%+v shell=%+v float=%+v", px, pDark.Shell, pDark.Float)
 		}
 	}
-	advanceFrames(tt, 14, 24*time.Millisecond)
 	assertCleanReactive(t, tt)
 }
 
@@ -645,9 +615,12 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
 		Kind: statewf.RequestKindQuestion,
 		Req:  agent.ApprovalRequest{ID: "ask-remount-1", SessionID: sv.Id, ToolName: "ask_user", Title: "滚回重挂提问"},
-		AskPayload: &statewf.AskUserPayload{
-			Question: "请选择一项",
-			Options:  []statewf.AskUserOption{{Label: "选项一"}, {Label: "选项二"}},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				ID:       "q1",
+				Question: "请选择一项",
+				Options:  []workflow.AskOption{{Label: "选项一"}, {Label: "选项二"}},
+			}},
 		},
 		ExpiresAt: time.Now().Add(5 * time.Minute),
 	}}
@@ -755,4 +728,104 @@ func queuedMoreShown(texts []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner 验证：
+// 从对话态（mode==2，FloatingApprovalHost==true）直接切回欢迎页（mode==1）或加载态（mode==0）时，
+// stageMemo 须在构造新分支前将 cp.FloatingApprovalHost 置为 false，防止 MyGo ui.DynamicOn
+// 先建新分支再清理旧分支的时序导致 Welcome 页永久漏挂 BuildApprovalBannerFor。
+func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T) {
+	sv := makeMultiRoundView("sess-chat-to-welcome", 4, false)
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "on"
+	a.CurrentID = sv.Id
+	a.Sessions = []session.Summary{{ID: sv.Id, Title: "切欢迎页回归会话", CWD: "/tmp/proj"}}
+	a.Views[sv.Id] = sv
+
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.SessionID = sv.Id
+	cp.StageW = 860
+	a.Composer.Panes.Primary = cp
+	a.Composer.Panes.ActiveID = cp.ID
+
+	host := &Host{
+		Composer: &composer.Host{
+			Tools: &chattools.Host{},
+		},
+	}
+
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		BuildChatPaneFor(a, host, cp)
+	}, 860, 720)
+	tt.SetLocale("zh-Hans")
+
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	if !cp.FloatingApprovalHost {
+		t.Fatalf("对话态（mode==2）挂载后 cp.FloatingApprovalHost 应为 true")
+	}
+
+	// 直接从对话态切到空新对话欢迎页（mode==2 -> mode==1）。
+	a.CurrentID = ""
+	cp.SessionID = ""
+	a.Signals.Notify(kit.DomainChat, kit.DomainLayout)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	if cp.FloatingApprovalHost {
+		t.Fatalf("切回欢迎页（mode==1）后 cp.FloatingApprovalHost 应立即为 false")
+	}
+
+	// 在欢迎页压入全局 Elicitation 表单（SessionID 为空），必须通过 BuildApprovalBannerFor 渲染可见。
+	form := stateext.NewElicitationForm(mcp.ElicitContext{
+		SessionID:  "",
+		ServerID:   "srv-welcome",
+		ServerName: "MCP 凭据",
+		Request: content.FormRequest{
+			Message: "请在欢迎页填写连接地址",
+			Fields: []content.FormField{
+				{Name: "endpoint", Label: "连接地址", Type: "string", Required: true},
+			},
+		},
+	}, func(mcp.ElicitAnswer) error { return nil })
+	a.AgentRuntime.Approvals = []*state.PendingApproval{{
+		Kind:   statewf.RequestKindElicitation,
+		Req:    agent.ApprovalRequest{ID: "elicit-welcome-1", SessionID: "", Title: "MCP 凭据"},
+		Elicit: form,
+	}}
+	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	if _, ok := tt.Find("请在欢迎页填写连接地址"); !ok {
+		t.Fatalf("切回欢迎页后 Elicitation 表单横幅未挂载渲染；texts=%v", tt.Texts())
+	}
+
+	// 切回对话态（mode==1 -> mode==2），FloatingApprovalHost 应恢复 true 且卡片仅挂载一份（不双影）。
+	a.CurrentID = sv.Id
+	cp.SessionID = sv.Id
+	a.AgentRuntime.Approvals[0].Req.SessionID = sv.Id
+	a.Signals.Notify(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	if !cp.FloatingApprovalHost {
+		t.Fatalf("切回对话态（mode==2）后 cp.FloatingApprovalHost 应恢复 true")
+	}
+	count := 0
+	for _, txt := range tt.Texts() {
+		if txt == "请在欢迎页填写连接地址" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("切回对话态后 Elicitation 横幅应仅渲染 1 份，实际=%d", count)
+	}
+
+	// 对话态切加载态（mode==2 -> mode==0），同样必须即时复位 FloatingApprovalHost 并保留横幅可见。
+	sv.Loading = true
+	a.Signals.Notify(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	if cp.FloatingApprovalHost {
+		t.Fatalf("切到加载态（mode==0）后 cp.FloatingApprovalHost 应为 false")
+	}
+	if _, ok := tt.Find("请在欢迎页填写连接地址"); !ok {
+		t.Fatalf("加载态下审批/Elicitation 横幅应保持可见；texts=%v", tt.Texts())
+	}
+	assertCleanReactive(t, tt)
 }

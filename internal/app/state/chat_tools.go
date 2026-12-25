@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/egoist/mygo/ui/editor"
 	"plume/internal/app/state/anim"
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -58,6 +59,8 @@ type ToolCallEntry struct {
 	ParsedArgs                                    ParsedToolArgs
 	// AnsweredBy 记录由父会话或守护代理代答时的归属标签（为空时不展示注脚）。
 	AnsweredBy string
+	// stableID 记录首次渲染入槽时的原始调用 ID，使 OnToolCallIDReconcile 对齐业务 Id 时 UI 锚定键不变。
+	stableID string
 }
 
 // toolGroupMember 是聚合工具组内的单个成员：一次工具调用或穿插在其中的思考块。
@@ -67,31 +70,61 @@ type ToolGroupMember struct {
 	ThinkingLive bool
 }
 
-// RequestKindOffer 转发另开会话询问请求类型常量，供壳层插件免直引 state/workflow。
-const RequestKindOffer = statewf.RequestKindOffer
+// RequestKindOffer 与 RequestKindElicitation 转发共用请求类型常量，供壳层插件免直引 state/workflow。
+const (
+	RequestKindOffer       = statewf.RequestKindOffer
+	RequestKindElicitation = statewf.RequestKindElicitation
+)
 
-// PendingApproval 描述统一待审批/问答/计划/另开会话请求队列中的单条挂起项。
+// PendingApproval 描述统一待审批/问答/计划/另开会话/MCP 表单请求队列中的单条挂起项。
 type PendingApproval struct {
-	AnsweredBy  string
-	Kind        statewf.HumanRequestKind
-	Req         agent.ApprovalRequest
-	RespCh      chan agent.ApprovalDecision
-	HumanReq    *workflow.HumanRequest
-	HumanRespCh chan workflow.HumanResponse
-	AskPayload  *statewf.AskUserPayload
-	PlanPayload *statewf.PlanPayload
-	WaitingText string
-	OnDismiss   func()
-	DiffState   *editor.DiffState
-	DiffFits    bool
-	ExpiresAt   time.Time
-	Answering   bool
-	SettleOnce  sync.Once
-	CopiedUntil time.Time
+	AnsweredBy    string
+	Kind          statewf.HumanRequestKind
+	Req           agent.ApprovalRequest
+	RespCh        chan agent.ApprovalDecision
+	AllowFeedback bool // true 表示工具执行审批卡（可展开「附原因」引导续跑）；false 表示来信放行等非工具受保护卡
+	HumanReq      *workflow.HumanRequest
+	HumanRespCh   chan workflow.HumanResponse
+	AskPayload    *workflow.AskUserInput
+	AskMeta       json.RawMessage // 插件自定义 request_card/steward 透传元数据，与纯单轨 AskUserInput 解耦
+	PlanPayload   *statewf.PlanPayload
+	Elicit        *stateext.ElicitationForm
+	WaitingText   string
+	OnDismiss     func()
+	DiffState     *editor.DiffState
+	DiffFits      bool
+	ShownAt       time.Time // 卡片首次展示的主线程时间戳，供键盘快捷键防误触冷却窗口使用
+	ExpiresAt     time.Time
+	Answering     bool
+	SettleOnce    sync.Once
+	CopiedUntil   time.Time
 }
 
 func (tc *ToolCallEntry) IsRealFailure() bool {
 	return tc.Done && tc.IsError && tc.Status != "stopped" && tc.Status != "denied" && tc.Status != "unanswered"
+}
+
+// ReconcileID 在保留首次 UI 锚定键的前提下将工具调用 ID 对齐为宿主权威 ID，
+// 避免外部引擎运行态对齐 ID 时触发工具组或工具行卸载重挂与二次入场抖动。
+func (tc *ToolCallEntry) ReconcileID(newID string) {
+	if tc == nil || newID == "" || tc.Id == newID {
+		return
+	}
+	if tc.stableID == "" && tc.Id != "" {
+		tc.stableID = tc.Id
+	}
+	tc.Id = newID
+}
+
+// StableKey 返回工具调用在当前会话视图生命周期内不可变的 UI 锚定标识。
+func (tc *ToolCallEntry) StableKey() string {
+	if tc == nil {
+		return ""
+	}
+	if tc.stableID != "" {
+		return tc.stableID
+	}
+	return tc.Id
 }
 
 // LiveOutput 实时输出的内存窗口上限：超过阈值即裁剪为末尾 keep 窗口，
@@ -310,10 +343,13 @@ func (a *App) DismissApprovalsForSession(sessionID string) {
 			if pa.OnDismiss != nil {
 				pa.OnDismiss()
 			}
+			if pa.Elicit != nil {
+				pa.Elicit.Cancel()
+			}
 		})
 		if pa.RespCh != nil {
 			select {
-			case pa.RespCh <- agent.DecisionDeny:
+			case pa.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}:
 			default:
 			}
 		}

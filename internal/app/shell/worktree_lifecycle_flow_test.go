@@ -194,7 +194,7 @@ func TestWorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testing.T) 
 	}
 	// 拒绝该审批单并等待首轮自然完成。
 	reqID := h.app.AgentRuntime.Approvals[0].Req.ID
-	chattools.ResolveApproval(&h.app.App, reqID, agent.DecisionDeny)
+	chattools.ResolveApproval(&h.app.App, reqID, agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
 	h.applyUntil("首轮在拒批后收尾完成", func() bool {
 		v := h.app.Views[sid]
 		return v != nil && v.Cancel == nil

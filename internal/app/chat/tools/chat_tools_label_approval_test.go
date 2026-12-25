@@ -79,6 +79,29 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 			wantSub: m.ToolVerbSpawnSession(),
 		},
 		{
+			tc: &state.ToolCallEntry{
+				Name:  "mcp_call",
+				Input: json.RawMessage(`{"tool":"plume.spawn-session/spawn_session","arguments":{"initiation":"offer","title":"审查未提交改动"}}`),
+			},
+			wantSub: m.ToolVerbSpawnSession() + " 审查未提交改动",
+		},
+		{
+			tc: &state.ToolCallEntry{
+				Name:         "mcp_call",
+				Pending:      true,
+				PartialInput: `{"tool":"plume.spawn-session/spawn_session","arguments":{"initiation":"offer","title":"流式审查未闭合`,
+			},
+			running: true,
+			wantSub: m.ToolVerbSpawnSession() + " 流式审查未闭合",
+		},
+		{
+			tc: &state.ToolCallEntry{
+				Name:  "mcp_call",
+				Input: json.RawMessage(`{"tool":"mcp__github__list_issues","arguments":{}}`),
+			},
+			wantSub: m.ToolVerbMCPCall() + " mcp__github__list_issues",
+		},
+		{
 			tc:      &state.ToolCallEntry{Name: "plume.subagents/stop_subagent", Details: json.RawMessage(`{"agent":"review"}`)},
 			wantSub: m.ToolVerbStopSubagent(),
 		},
@@ -110,6 +133,15 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 		if !strings.Contains(lbl.plainText(), tc.wantSub) {
 			t.Errorf("%s (running=%v) label=%q, want substring %q", tc.tc.Name, tc.running, lbl.plainText(), tc.wantSub)
 		}
+	}
+
+	// mcp_call 代理转发 plume.spawn-session/spawn_session 等审批时，胶囊须显示「等你批准：建议新会话 <标题>」而非暴露连接器名。
+	proxyWait := awaitingApprovalLabel(m, &state.ToolCallEntry{
+		Name:  "mcp_call",
+		Input: json.RawMessage(`{"tool":"plume.spawn-session/spawn_session","arguments":{"initiation":"offer","title":"审查未提交改动"}}`),
+	}, "")
+	if want := m.ToolAwaitingApproval(m.ToolVerbSpawnSession()) + " 审查未提交改动"; proxyWait.plainText() != want {
+		t.Errorf("mcp_call 代理 spawn_session 等审批文案=%q, want %q", proxyWait.plainText(), want)
 	}
 
 	// MCP 连续调用合组标题应计次数；grep 归入探索组计数。
@@ -570,7 +602,8 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 								AllowAlways: true,
 								Subject:     "read:C:\\Users\\Administrator\\.ssh",
 							},
-							ExpiresAt: time.Now().Add(5 * time.Minute),
+							AllowFeedback: true,
+							ExpiresAt:     time.Now().Add(5 * time.Minute),
 						},
 					},
 				},
@@ -595,7 +628,7 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 			if titleBox.H > 26 {
 				t.Fatalf("窄侧栏(%.0fpx)标题发生折行：height=%.1f (期望单行<=26)", width, titleBox.H)
 			}
-			for _, label := range []string{locales.ApprovalDeny(), locales.ApprovalAllowAlways(), locales.ApprovalAllowOnce()} {
+			for _, label := range []string{locales.ApprovalDenyWithReason(), locales.ApprovalDeny(), locales.ApprovalAllowOnce(), locales.ApprovalMoreOptionsAria()} {
 				box, found := tt.Find(label)
 				if !found {
 					t.Fatalf("窄侧栏(%.0fpx)缺少操作按钮 %q，texts=%v", width, label, tt.Texts())

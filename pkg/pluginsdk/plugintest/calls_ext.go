@@ -310,6 +310,24 @@ func (h *Harness) SteerEngineTurn(req pluginapi.EngineTurnSteerRequest) (plugina
 	return pluginapi.DecodeEngineTurnSteerResponse(respBody)
 }
 
+// UpdateEngineTurnPermission 向运行中的外部引擎回合发送 engine.turn_permission 热切权限请求。
+func (h *Harness) UpdateEngineTurnPermission(req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error) {
+	if req.SessionID == "" {
+		req.SessionID = h.sessionID
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return pluginapi.EngineTurnPermissionResponse{}, err
+	}
+	ctx, cancel := h.defaultTimeoutCtx()
+	defer cancel()
+	respBody, err := h.sendRequest(ctx, pluginapi.OpEngineTurnPermission, body)
+	if err != nil {
+		return pluginapi.EngineTurnPermissionResponse{}, err
+	}
+	return pluginapi.DecodeEngineTurnPermissionResponse(respBody)
+}
+
 // CancelEngineTurn 向插件推送 engine.turn_cancel 通知以中止运行中的外部引擎回合。
 func (h *Harness) CancelEngineTurn(body pluginapi.EngineTurnCancelBody) error {
 	if body.SessionID == "" {

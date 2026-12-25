@@ -9,6 +9,9 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
+	corewf "plume/internal/core/agent/workflow"
 )
 
 func TestDefaultPreferencesAndCaches(t *testing.T) {
@@ -479,5 +482,71 @@ func TestWorkspaceCacheBranchLoadingAndGitProbeLifecycle(t *testing.T) {
 	e.BranchLoading = true
 	if !a.BranchLoadingFor(" " + dir + " ") {
 		t.Fatal("BranchLoadingFor 应按归一化目录返回 true")
+	}
+}
+
+func TestDismissApprovalsForSessionCancelsApprovalHumanAndElicitation(t *testing.T) {
+	var a App
+	respCh := make(chan agent.ApprovalDecision, 1)
+	humanCh := make(chan corewf.HumanResponse, 1)
+	elicitForm := &stateext.ElicitationForm{}
+	otherRespCh := make(chan agent.ApprovalDecision, 1)
+	now := time.Now()
+
+	a.AgentRuntime.Approvals = []*PendingApproval{
+		{
+			Kind:          statewf.RequestKindApproval,
+			Req:           agent.ApprovalRequest{ID: "req-1", SessionID: "s1"},
+			RespCh:        respCh,
+			AllowFeedback: true,
+			ShownAt:       now,
+		},
+		{
+			Kind:        statewf.RequestKindQuestion,
+			Req:         agent.ApprovalRequest{ID: "req-2", SessionID: "s1"},
+			HumanRespCh: humanCh,
+			AskPayload:  &corewf.AskUserInput{Questions: []corewf.AskQuestion{{ID: "q1", Question: "选哪项？"}}},
+			AskMeta:     []byte(`{"source":"plugin"}`),
+		},
+		{
+			Kind:   RequestKindElicitation,
+			Req:    agent.ApprovalRequest{ID: "req-3", SessionID: "s1"},
+			Elicit: elicitForm,
+		},
+		{
+			Kind:   statewf.RequestKindApproval,
+			Req:    agent.ApprovalRequest{ID: "req-other", SessionID: "s2"},
+			RespCh: otherRespCh,
+		},
+	}
+
+	a.DismissApprovalsForSession("s1")
+
+	if len(a.AgentRuntime.Approvals) != 1 || a.AgentRuntime.Approvals[0].Req.ID != "req-other" {
+		t.Fatalf("仅应清除目标会话 s1 的挂起项，保留 s2：got=%+v", a.AgentRuntime.Approvals)
+	}
+	select {
+	case dec := <-respCh:
+		if dec.Verdict != agent.VerdictDeny || dec.Source != agent.SourceUnavailable {
+			t.Fatalf("权限审批项应收到结构化 VerdictDeny/SourceUnavailable：%+v", dec)
+		}
+	default:
+		t.Fatal("权限审批通道未被唤醒")
+	}
+	select {
+	case hResp := <-humanCh:
+		if !hResp.Declined {
+			t.Fatalf("提问卡应收到 Declined=true：%+v", hResp)
+		}
+	default:
+		t.Fatal("提问卡通道未被唤醒")
+	}
+	if !elicitForm.Settled() {
+		t.Fatal("RequestKindElicitation 在 DismissApprovalsForSession 时应自动 Cancel 并标记 Settled")
+	}
+	select {
+	case dec := <-otherRespCh:
+		t.Fatalf("其他会话 s2 的审批项不应被误结算：%+v", dec)
+	default:
 	}
 }

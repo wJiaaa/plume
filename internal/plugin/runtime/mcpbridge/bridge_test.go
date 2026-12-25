@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/approval"
 )
 
 type stubTool struct {
@@ -166,11 +167,11 @@ func TestBridgeFullProtocolAndContextPassthrough(t *testing.T) {
 		schema:   map[string]any{"type": "object", "properties": map[string]any{"env": map[string]any{"type": "string"}}},
 		readOnly: false,
 		exec: func(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-			ok, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "plugin_deploy", Title: "Deploy", Detail: string(input)})
+			dec, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "plugin_deploy", Title: "Deploy", Detail: string(input)})
 			if err != nil {
 				return agent.ToolOutput{Content: err.Error(), IsError: true}
 			}
-			if !ok {
+			if !dec.Approved() {
 				return agent.ToolOutput{Content: "approval denied", Status: "denied"}
 			}
 			return agent.ToolOutput{Content: "deployed"}
@@ -210,12 +211,12 @@ func TestBridgeFullProtocolAndContextPassthrough(t *testing.T) {
 	tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		approvalCount.Add(1)
 		if req.SessionID != "sess-full" || req.CallID == "" || len(req.ToolInput) == 0 {
-			return agent.DecisionDeny, fmt.Errorf("missing approval context: %+v", req)
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, fmt.Errorf("missing approval context: %+v", req)
 		}
 		if allowApproval.Load() {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 		}
-		return agent.DecisionDeny, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	})
 
 	srv := NewServer(ServerConfig{Registry: reg})
@@ -1011,5 +1012,68 @@ func TestBridgeToolsListReadOnlyHintAnnotations(t *testing.T) {
 	assertReadOnlyHint(t, childTools, "collab_read", true)
 	if _, hasSubmit := childTools["submit_plan"]; hasSubmit {
 		t.Fatal("submit_plan must not appear in subsession tools/list")
+	}
+}
+
+func TestMCPBridgeUnattendedFiltersAskUserAndSubmitPlan(t *testing.T) {
+	reg := agent.NewRegistry()
+	reg.RegisterTool(&stubTool{name: "collab_read", desc: "read", readOnly: true})
+	reg.RegisterTool(&stubTool{name: "ask_user", desc: "ask", readOnly: true})
+	reg.RegisterTool(&stubTool{name: "submit_plan", desc: "plan", readOnly: false})
+
+	srv := NewServer(ServerConfig{Registry: reg})
+	t.Cleanup(func() { _ = srv.Close(context.Background()) })
+	client := newLoopbackHTTPClient()
+
+	ep, ok, err := srv.BindTurn(TurnBinding{
+		SessionID:  "s-unatt",
+		TurnID:     "t-unatt",
+		IsTopLevel: true,
+		ReadOnly:   true,
+		PlanMode:   true,
+		ToolCtx: &agent.ToolContext{
+			SessionID:  "s-unatt",
+			TurnID:     "t-unatt",
+			Attendance: approval.AttendanceUnattended,
+		},
+	})
+	if err != nil || !ok {
+		t.Fatalf("BindTurn unattended failed: ok=%v err=%v", ok, err)
+	}
+	_, listBody := postJSONRPC(t, client, ep, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	listEnv := decodeRPCReply(t, listBody)
+	if listEnv.Error != nil {
+		t.Fatalf("unexpected tools/list error: %+v", listEnv.Error)
+	}
+	var listRes struct {
+		Tools []map[string]any `json:"tools"`
+	}
+	if err := json.Unmarshal(listEnv.Result, &listRes); err != nil {
+		t.Fatalf("unmarshal tools/list result: %v", err)
+	}
+	tools := make(map[string]map[string]any, len(listRes.Tools))
+	for _, item := range listRes.Tools {
+		name, _ := item["name"].(string)
+		tools[name] = item
+	}
+	if _, hasRead := tools["collab_read"]; !hasRead {
+		t.Fatalf("expected collab_read visible in unattended turn, got %+v", tools)
+	}
+	if _, hasAsk := tools["ask_user"]; hasAsk {
+		t.Fatalf("ask_user must be filtered out in unattended turn, got %+v", tools)
+	}
+	if _, hasPlan := tools["submit_plan"]; hasPlan {
+		t.Fatalf("submit_plan must be filtered out in unattended turn, got %+v", tools)
+	}
+
+	_, callBody := postJSONRPC(t, client, ep, map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+		"params": map[string]any{"name": "ask_user", "arguments": map[string]any{}},
+	})
+	var rpcResp struct {
+		Error *rpcError `json:"error"`
+	}
+	if err := json.Unmarshal(callBody, &rpcResp); err != nil || rpcResp.Error == nil {
+		t.Fatalf("unattended tools/call(ask_user) must be rejected, body=%s err=%v", callBody, err)
 	}
 }

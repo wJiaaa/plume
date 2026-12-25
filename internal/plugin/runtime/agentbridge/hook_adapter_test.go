@@ -298,10 +298,10 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 	tc.SetRegistry(approveReg)
 	tc.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		approveTrace = append(approveTrace, "plume.approval:1000")
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	})
-	if ok, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "demo", Reason: "confirm"}); err != nil || !ok {
-		t.Fatalf("Approve failed: ok=%v err=%v", ok, err)
+	if dec, err := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "demo", Reason: "confirm"}); err != nil || !dec.Approved() {
+		t.Fatalf("Approve failed: dec=%+v err=%v", dec, err)
 	}
 	wantApprove := []string{"p.before1000:before", "plume.approval:1000", "p.after1000:before"}
 	if !slices.Equal(approveTrace, wantApprove) {
@@ -385,13 +385,13 @@ func TestHookAdapterSecurityInvariantsNegative(t *testing.T) {
 	tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		humanCalls++
 		seenReasons = append(seenReasons, req.Reason)
-		return agent.DecisionDeny, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	})
-	if ok, _ := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "bash", Reason: "ORIG_ESC", Detail: "sudo id", IsEscalation: true}); ok || humanCalls != 1 {
-		t.Fatalf("escalation must not be allowed by plugin hook: ok=%v humanCalls=%d", ok, humanCalls)
+	if dec, _ := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "bash", Reason: "ORIG_ESC", Detail: "sudo id", IsEscalation: true}); dec.Approved() || humanCalls != 1 {
+		t.Fatalf("escalation must not be allowed by plugin hook: dec=%+v humanCalls=%d", dec, humanCalls)
 	}
-	if ok, _ := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "write", Reason: "ORIG_DATA", DiffPath: filepath.Join(dataDir, "vault.key")}); ok || humanCalls != 2 {
-		t.Fatalf("DataDir write must not be allowed by plugin hook: ok=%v humanCalls=%d", ok, humanCalls)
+	if dec, _ := tc.Approve(ctx, agent.ApprovalRequest{ToolName: "write", Reason: "ORIG_DATA", DiffPath: filepath.Join(dataDir, "vault.key")}); dec.Approved() || humanCalls != 2 {
+		t.Fatalf("DataDir write must not be allowed by plugin hook: dec=%+v humanCalls=%d", dec, humanCalls)
 	}
 	if !strings.Contains(seenReasons[0], "ORIG_ESC") || !strings.Contains(seenReasons[1], "ORIG_DATA") {
 		t.Fatalf("host original Reason must never be hidden, got %v", seenReasons)

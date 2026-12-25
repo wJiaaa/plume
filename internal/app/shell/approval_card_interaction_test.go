@@ -26,6 +26,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -35,10 +36,10 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		key  ui.Key
-		want agent.ApprovalDecision
+		want agent.ApprovalVerdict
 	}{
-		{"enter", ui.KeyEnter, agent.DecisionAllowOnce},
-		{"esc", ui.KeyEscape, agent.DecisionDeny},
+		{"enter", ui.KeyEnter, agent.VerdictAllowOnce},
+		{"esc", ui.KeyEscape, agent.VerdictDeny},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -110,8 +111,8 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 			h.settle()
 			select {
 			case dec := <-respCh:
-				if dec != tc.want {
-					t.Fatalf("按键回应应是 %v，实际 %v", tc.want, dec)
+				if dec.Verdict != tc.want {
+					t.Fatalf("按键回应应是 %v，实际 %+v", tc.want, dec)
 				}
 			default:
 				t.Fatalf("没有输入框获焦时按键应回应批准卡")
@@ -425,22 +426,24 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 		}
 
 		// 清理审批卡并验证同窗口下的长问答卡（ask_user）同样零震荡。
-		chattools.ResolveApproval(&h.app.App, "req-ssh-multiline", agent.DecisionDeny)
+		chattools.ResolveApproval(&h.app.App, "req-ssh-multiline", agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
 		h.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 		tester.Frame()
 
-		askPayload := &statewf.AskUserPayload{
-			Question:         "请选择下一步要执行的服务器诊断方案（含多项可选配置）",
-			SelectionMode:    "single",
-			AllowCustomInput: true,
-			Options: []statewf.AskUserOption{
-				{Label: "方案 1：仅采集基础 CPU、内存、磁盘与网络端口快照", Description: "只读低开销检查，不影响线上业务", Recommended: true},
-				{Label: "方案 2：分析 systemd 关键服务日志与近期 OOM 记录", Description: "拉取最近 200 行 journalctl 错误摘要"},
-				{Label: "方案 3：检查 Docker 容器状态与僵尸进程占用", Description: "定位容器重启与高内存占用实例"},
-				{Label: "方案 4：排查数据库连接池与慢查询日志", Description: "统计连接数峰值及锁等待"},
-				{Label: "方案 5：执行磁盘 IO 吞吐与 inode 耗尽扫描", Description: "定位大日志文件目录"},
-				{Label: "方案 6：检查 Nginx 反向代理与证书过期时间", Description: "校验上游健康状态与 TLS 有效期"},
-			},
+		askPayload := &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:         "请选择下一步要执行的服务器诊断方案（含多项可选配置）",
+				SelectionMode:    "multi",
+				AllowCustomInput: true,
+				Options: []workflow.AskOption{
+					{Label: "方案 1：仅采集基础 CPU、内存、磁盘与网络端口快照", Description: "只读低开销检查，不影响线上业务", Recommended: true},
+					{Label: "方案 2：分析 systemd 关键服务日志与近期 OOM 记录", Description: "拉取最近 200 行 journalctl 错误摘要"},
+					{Label: "方案 3：检查 Docker 容器状态与僵尸进程占用", Description: "定位容器重启与高内存占用实例"},
+					{Label: "方案 4：排查数据库连接池与慢查询日志", Description: "统计连接数峰值及锁等待"},
+					{Label: "方案 5：执行磁盘 IO 吞吐与 inode 耗尽扫描", Description: "定位大日志文件目录"},
+					{Label: "方案 6：检查 Nginx 反向代理与证书过期时间", Description: "校验上游健康状态与 TLS 有效期"},
+				},
+			}},
 		}
 		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
 			Req: agent.ApprovalRequest{
@@ -448,7 +451,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 				CallID:    "call-ssh-ask-1",
 				SessionID: sess.ID,
 				ToolName:  "ask_user",
-				Title:     askPayload.Question,
+				Title:     askPayload.Questions[0].Question,
 			},
 			Kind:       statewf.RequestKindQuestion,
 			AskPayload: askPayload,

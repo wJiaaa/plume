@@ -379,3 +379,159 @@ func TestRunningIndicatorStaysBelowSkillToolAndPreservesTailSplice(t *testing.T)
 		t.Fatalf("运行状态槽应位于转录最末尾：last=%+v", last)
 	}
 }
+
+// TestToolGroupIdentityStableWhenLeadingPendingBashClassifies 验证并行调用中未分类 pending bash 排在非 bash 工具前时：
+// 1. bash 参数落定前后，ItemToolGroup 的 Key 与 GroupKey 保持完全一致，不卸载重挂、不重播入场动画；
+// 2. 工具胶囊不闪消、底部运行行 Y 坐标不向上回弹；
+// 3. 若未分类 pending bash 后紧跟不可合并工具（ask_user），不可合并工具不得窃取 bash 的组键。
+func TestToolGroupIdentityStableWhenLeadingPendingBashClassifies(t *testing.T) {
+	bashCall := &state.ToolCallEntry{Id: "call-bash-0", Name: "bash", Pending: true}
+	ls1 := &state.ToolCallEntry{Id: "call-ls-1", Name: "ls", Pending: true}
+	ls2 := &state.ToolCallEntry{Id: "call-ls-2", Name: "ls", Pending: true}
+	prevUser := &state.ChatMessage{Id: 98, Seq: 0, Mine: true, Text: "么事", Done: true}
+	prevReply := &state.ChatMessage{Id: 99, Seq: 1, Mine: false, Text: "好，有事再叫我。", Done: true}
+	userMsg := &state.ChatMessage{Id: 100, Seq: 2, Mine: true, Text: "看下当前项目", Done: true}
+	reply := &state.ChatMessage{
+		Id:        101,
+		Seq:       3,
+		Done:      false,
+		Thinking:  "先检查工作区状态与目录结构。",
+		ToolCalls: []*state.ToolCallEntry{bashCall, ls1, ls2},
+	}
+	v := &state.SessionView{
+		Id:       "sess-pending-bash-stable",
+		Messages: []*state.ChatMessage{prevUser, prevReply, userMsg, reply},
+		Cancel:   func() {},
+	}
+	v.AnchorSentMessage(userMsg.Id)
+	a := &state.App{CurrentID: v.Id, Views: map[string]*state.SessionView{v.Id: v}}
+	p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
+
+	findGroupItem := func(msgs []*state.ChatMessage) (state.TranscriptItem, bool) {
+		for _, it := range chattranscript.BuildTranscriptItems(msgs, true, false) {
+			if it.Kind == state.ItemToolGroup {
+				return it, true
+			}
+		}
+		return state.TranscriptItem{}, false
+	}
+	beforeItem, ok := findGroupItem(v.Messages)
+	if !ok {
+		t.Fatal("未分类 pending bash 后存在 ls 时应先产出 ItemToolGroup")
+	}
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			chattranscript.BuildTranscript(a, &chattranscript.Host{}, v)
+		})
+	}, 760, 320)
+	tt.SetLocale("zh-Hans")
+	// 推进至工具胶囊首次 RevealEntrance 完全落定。
+	for range 30 {
+		tt.Advance(20 * time.Millisecond)
+	}
+
+	findRunningRowY := func() (float32, bool) {
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleText && strings.Contains(acc.Name, "tokens") {
+				return acc.Bounds.Y, true
+			}
+		}
+		return 0, false
+	}
+	findToolPill := func() (ui.Rect, bool) {
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleButton && (strings.Contains(acc.Name, "浏览") || strings.Contains(acc.Name, "命令")) {
+				return acc.Bounds, true
+			}
+		}
+		return ui.Rect{}, false
+	}
+
+	pillBefore, okPill := findToolPill()
+	if !okPill || pillBefore.H < 20 {
+		t.Fatalf("落定前应完整展示工具胶囊：ok=%v rect=%+v texts=%q", okPill, pillBefore, tt.Texts())
+	}
+	runYBefore, okRun := findRunningRowY()
+	if !okRun {
+		t.Fatalf("落定前应展示运行行 tokens 读数：texts=%q", tt.Texts())
+	}
+
+	// 模拟流式结束 OnToolUse 写入完整 Input：bash 脱离 IsUnclassifiedPendingTool。
+	bashIn, _ := json.Marshal(map[string]any{"command": "git status --short"})
+	lsIn, _ := json.Marshal(map[string]any{"path": "."})
+	bashCall.SetFinalInput(bashIn)
+	ls1.SetFinalInput(lsIn)
+	ls2.SetFinalInput(lsIn)
+	afterItem, ok := findGroupItem(v.Messages)
+	if !ok {
+		t.Fatal("bash 分类落定后应仍产出 ItemToolGroup")
+	}
+	if beforeItem.Key != afterItem.Key || beforeItem.GroupKey != afterItem.GroupKey {
+		t.Fatalf("bash 分类落定前后 ItemToolGroup 键发生突变：before=(%q,%q) after=(%q,%q)",
+			beforeItem.Key, beforeItem.GroupKey, afterItem.Key, afterItem.GroupKey)
+	}
+
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame()
+	for step := range 15 {
+		pillNow, hasPill := findToolPill()
+		if !hasPill || pillNow.H < 20 {
+			t.Fatalf("第 %d 帧工具胶囊闪消或回缩：hasPill=%v rect=%+v texts=%q", step, hasPill, pillNow, tt.Texts())
+		}
+		runYNow, hasRun := findRunningRowY()
+		if !hasRun {
+			t.Fatalf("第 %d 帧运行行丢失：texts=%q", step, tt.Texts())
+		}
+		if math.Abs(float64(runYNow-runYBefore)) > 1.0 {
+			t.Fatalf("第 %d 帧底部运行行发生纵向跳动：beforeY=%.2f nowY=%.2f", step, runYBefore, runYNow)
+		}
+		tt.Advance(16 * time.Millisecond)
+	}
+
+	// 同类路径：组首工具经 ReconcileID 改写业务 Id 后，ItemToolGroup 键保持不变且胶囊/运行行零跳动。
+	bashCall.ReconcileID("host-bash-99")
+	reconciledItem, ok := findGroupItem(v.Messages)
+	if !ok || reconciledItem.Key != beforeItem.Key || reconciledItem.GroupKey != beforeItem.GroupKey {
+		t.Fatalf("ReconcileID 后 ItemToolGroup 键发生变化：before=(%q,%q) after=(%q,%q)",
+			beforeItem.Key, beforeItem.GroupKey, reconciledItem.Key, reconciledItem.GroupKey)
+	}
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame()
+	for step := range 8 {
+		pillNow, hasPill := findToolPill()
+		if !hasPill || pillNow.H < 20 {
+			t.Fatalf("ReconcileID 后第 %d 帧工具胶囊闪消：hasPill=%v rect=%+v", step, hasPill, pillNow)
+		}
+		runYNow, hasRun := findRunningRowY()
+		if !hasRun || math.Abs(float64(runYNow-runYBefore)) > 1.0 {
+			t.Fatalf("ReconcileID 后第 %d 帧运行行发生跳动：hasRun=%v beforeY=%.2f nowY=%.2f", step, hasRun, runYBefore, runYNow)
+		}
+		tt.Advance(16 * time.Millisecond)
+	}
+	assertCleanReactiveExt(t, tt)
+
+	// 边界：未分类 pending bash 后紧跟不可合并工具 ask_user 与 ls 时，ask_user 与 ls 均不窃取 bash 的组键。
+	uBash := &state.ToolCallEntry{Id: "b-0", Name: "bash", Pending: true}
+	ask := &state.ToolCallEntry{Id: "a-1", Name: "ask_user", Done: true}
+	afterLS := &state.ToolCallEntry{Id: "l-2", Name: "ls", Done: true}
+	mixMsg := &state.ChatMessage{Id: 200, ToolCalls: []*state.ToolCallEntry{uBash, ask, afterLS}}
+	collectGroupKeys := func() []string {
+		var keys []string
+		for _, it := range chattranscript.BuildTranscriptItems([]*state.ChatMessage{mixMsg}, true, false) {
+			if it.Kind == state.ItemToolGroup {
+				keys = append(keys, it.GroupKey)
+			}
+		}
+		return keys
+	}
+	keysBefore := collectGroupKeys()
+	uBash.SetFinalInput(bashIn)
+	keysAfter := collectGroupKeys()
+	if len(keysBefore) != 2 || len(keysAfter) != 3 {
+		t.Fatalf("不可合并工具切分组数异常：before=%v after=%v", keysBefore, keysAfter)
+	}
+	if keysAfter[1] != keysBefore[0] || keysAfter[2] != keysBefore[1] {
+		t.Fatalf("未分类 bash 后方的 ask_user/ls 组键在 bash 落定后发生变化：before=%v after=%v", keysBefore, keysAfter)
+	}
+}

@@ -112,6 +112,31 @@ func MarkFileRead(dataDir, sessionID, absPath string, partial, isText bool) {
 	globalReadTracker.mu.Unlock()
 }
 
+// InvalidateSessionPaths 从指定会话的已读文件快照表中移除若干路径并同步落盘，
+// 供交付撤销或连文件撤回还原磁盘内容后强制模型重新读取最新文件。
+func InvalidateSessionPaths(dataDir, sessionID string, paths []string) {
+	if strings.TrimSpace(sessionID) == "" || len(paths) == 0 {
+		return
+	}
+	globalReadTracker.mu.Lock()
+	m := globalReadTracker.ensureLoadedLocked(dataDir, sessionID)
+	changed := false
+	for _, raw := range paths {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		canon := workspace.Canonical(raw)
+		if _, ok := m[canon]; ok {
+			delete(m, canon)
+			changed = true
+		}
+	}
+	if changed {
+		globalReadTracker.persistLocked(dataDir, sessionID, m)
+	}
+	globalReadTracker.mu.Unlock()
+}
+
 // ResetReadStateForTest 仅用于单元测试重置内存缓存以模拟进程重启从磁盘恢复。
 func ResetReadStateForTest() {
 	globalReadTracker.mu.Lock()

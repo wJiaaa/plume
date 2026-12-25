@@ -449,12 +449,14 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	// 4. 触发 Arc 风格大圆角浏览器授权弹窗（22px RDialog + 全胶囊按钮），拍浅/深双主题图并点击「允许一次」。
 	respCh := make(chan agent.ApprovalDecision, 1)
 	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
 			ID:          "appr-browser-1",
 			SessionID:   s.ID,
 			ToolName:    "web_fetch",
 			Title:       "在内置浏览器中打开 https://news.google.com",
 			Detail:      "https://news.google.com/search?q=AI%20artificial%20intelligence%20after%3A2026-11-29&hl=en-US&gl=US&ceid=US%3Aen",
+			Subject:     "web_fetch:news.google.com",
 			AllowAlways: true,
 		},
 		RespCh:    respCh,
@@ -462,8 +464,8 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	})
 	h.notifyAll()
 	h.settle()
-	if !h.tester.HasText("在内置浏览器中打开 https://news.google.com") || !h.tester.HasText("允许一次") || !h.tester.HasText("以后不再问") {
-		t.Fatalf("授权弹窗应渲染标题与全胶囊按钮组，texts=%q", h.tester.Texts())
+	if !h.tester.HasText("在内置浏览器中打开 https://news.google.com") || !h.tester.HasText("允许一次") || !h.tester.HasText(locales.In("zh-Hans").ApprovalMoreOptionsAria()) {
+		t.Fatalf("授权卡片应渲染标题与分体主按钮组，texts=%q", h.tester.Texts())
 	}
 	h.tester.MoveTo(ui.Point{X: 8, Y: 8})
 	h.tester.Frame()
@@ -483,8 +485,8 @@ func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	h.settle()
 	select {
 	case dec := <-respCh:
-		if dec != agent.DecisionAllowOnce {
-			t.Fatalf("点击允许一次期望 DecisionAllowOnce，实际 %v", dec)
+		if dec.Verdict != agent.VerdictAllowOnce {
+			t.Fatalf("点击允许一次期望 VerdictAllowOnce，实际 %+v", dec)
 		}
 	default:
 		t.Fatal("点击允许一次后应立即写入审批通道")

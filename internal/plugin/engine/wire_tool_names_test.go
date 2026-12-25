@@ -233,3 +233,83 @@ func TestTurnAccHydratesPluginDispatchCardAndReconcilesCallID(t *testing.T) {
 		t.Fatalf("persisted tool_result Details/ID mismatch: %+v", recs[1].Message.Content)
 	}
 }
+
+func TestTurnAccAnnouncesClosedStreamingToolDeltaBeforeToolStart(t *testing.T) {
+	const canonical = "plume.side-chat/dispatch_task"
+	const wire = "plume_side-chat__dispatch_task_2642be01"
+
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("open session store: %v", err)
+	}
+	defer store.Close()
+
+	sess, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "流式预审"})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+
+	reg := agent.NewRegistry()
+	reg.RegisterTool(engineStubTool{name: canonical})
+
+	type announced struct {
+		callID string
+		tool   string
+		input  string
+	}
+	var events []announced
+	srv := mcpbridge.NewServer(mcpbridge.ServerConfig{
+		Registry: reg,
+		OnCallAnnounced: func(_, _, callID, canonicalTool string, input json.RawMessage) {
+			events = append(events, announced{
+				callID: callID,
+				tool:   canonicalTool,
+				input:  strings.TrimSpace(string(input)),
+			})
+		},
+	})
+	defer srv.Close(ctx)
+
+	if _, ok, err := srv.BindTurn(mcpbridge.TurnBinding{
+		SessionID:  sess.ID,
+		TurnID:     "turn-stream-delta",
+		IsTopLevel: true,
+	}); err != nil || !ok {
+		t.Fatalf("BindTurn failed: ok=%v err=%v", ok, err)
+	}
+	acc := NewTurnAcc(TurnAccConfig{
+		Store:        store,
+		TurnID:       "turn-stream-delta",
+		SessionID:    sess.ID,
+		AgentID:      "eng-acp-claude",
+		HasMCPBridge: true,
+		ToolSession:  srv.TurnToolSession(sess.ID, "turn-stream-delta"),
+		Model:        ModelSpec{ProviderID: "eng-acp-claude", ModelID: "claude"},
+	})
+
+	// 1. tool_use_start 空入参先登记占位，未闭合的 tool_use_delta 分片不触发刷新。
+	acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{
+		Kind: "tool_use_start", ToolCallID: "toolu-stream-1", ToolName: "mcp__plume__" + wire,
+	})
+	acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{
+		Kind: "tool_use_delta", ToolCallID: "toolu-stream-1", Text: `{"title":"流式`,
+	})
+	if len(events) != 1 || events[0].input != "" {
+		t.Fatalf("expected only initial empty announcement before JSON closes, got=%+v", events)
+	}
+
+	// 2. tool_use_delta 闭合顶层 JSON 对象时（早于 tool_start）立即刷新完整参数收据；后续同参 tool_start 不重复广播。
+	acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{
+		Kind: "tool_use_delta", ToolCallID: "toolu-stream-1", Text: `标题","instruction":"验证"}`,
+	})
+	if len(events) != 2 || events[1].callID != "toolu-stream-1" || events[1].tool != canonical || !strings.Contains(events[1].input, `"title":"流式标题"`) {
+		t.Fatalf("expected closed delta to announce finalized JSON before tool_start, got=%+v", events)
+	}
+	acc.HandleEvent(ctx, pluginapi.EngineTurnEvent{
+		Kind: "tool_start", ToolCallID: "toolu-stream-1", ToolName: "mcp__plume__" + wire,
+	})
+	if len(events) != 2 {
+		t.Fatalf("expected identical tool_start not to emit duplicate announcement, got=%+v", events)
+	}
+}

@@ -19,42 +19,11 @@ import (
 	"plume/internal/infra/storage/jsonstore"
 )
 
-// PermissionRank 对齐三档权限模式（与 agent.PermissionMode 同名，数值越小越严格）。
+// PermAsk 与 PermAuto 定义项目级 `.plume/config.json` 唯一合法的两档收紧上限（禁止声明完全访问）。
 const (
 	PermAsk  = "ask"  // 请求批准
-	PermAuto = "auto" // 帮我批准（默认）
-	PermFull = "full" // 完全访问
+	PermAuto = "auto" // 帮我批准
 )
-
-func permStrictness(mode string) (int, bool) {
-	switch mode {
-	case PermAsk:
-		return 0, true
-	case PermAuto:
-		return 1, true
-	case PermFull:
-		return 2, true
-	default:
-		return 0, false
-	}
-}
-
-// EffectivePermission 计算本机权限模式与项目配置叠加后的实际生效档位（项目只能收紧、不能放宽）。
-func EffectivePermission(globalMode, projectMode string) (effective string, tightened bool) {
-	gRank, gOK := permStrictness(globalMode)
-	if !gOK {
-		globalMode = PermAuto
-		gRank = 1
-	}
-	pRank, pOK := permStrictness(projectMode)
-	if !pOK {
-		return globalMode, false
-	}
-	if pRank < gRank {
-		return projectMode, true
-	}
-	return globalMode, false
-}
 
 // Project 是登记在 projects.json 里的一个项目。
 type Project struct {

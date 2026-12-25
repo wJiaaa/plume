@@ -117,7 +117,7 @@ func (p storedRolePolicy) toRoleBinding() *agent.RoleBinding {
 
 func normalizePermissionCeiling(raw string) agent.PermissionMode {
 	switch m := agent.PermissionMode(strings.ToLower(strings.TrimSpace(raw))); m {
-	case agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull:
+	case agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass:
 		return m
 	default:
 		return ""

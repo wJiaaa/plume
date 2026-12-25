@@ -12,12 +12,13 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// EngineHandler 汇总单个外部智能体引擎的生命周期回调（模型与斜杠命令发现、回合执行、运行中引导与中止通知）。
+// EngineHandler 汇总单个外部智能体引擎的生命周期回调（模型与斜杠命令发现、回合执行、运行中引导、热切权限与中止通知）。
 type EngineHandler struct {
-	ListModels func(context.Context, pluginapi.EngineModelsRequest, *Host) (pluginapi.EngineModelsResponse, error)
-	RunTurn    func(context.Context, EngineTurnRun) (pluginapi.EngineTurnResult, error)
-	SteerTurn  func(context.Context, pluginapi.EngineTurnSteerRequest, *Host) (pluginapi.EngineTurnSteerResponse, error)
-	CancelTurn func(context.Context, pluginapi.EngineTurnCancelBody, *Host) error
+	ListModels           func(context.Context, pluginapi.EngineModelsRequest, *Host) (pluginapi.EngineModelsResponse, error)
+	RunTurn              func(context.Context, EngineTurnRun) (pluginapi.EngineTurnResult, error)
+	SteerTurn            func(context.Context, pluginapi.EngineTurnSteerRequest, *Host) (pluginapi.EngineTurnSteerResponse, error)
+	UpdateTurnPermission func(context.Context, pluginapi.EngineTurnPermissionRequest, *Host) (pluginapi.EngineTurnPermissionResponse, error)
+	CancelTurn           func(context.Context, pluginapi.EngineTurnCancelBody, *Host) error
 }
 
 // EngineTurnRun 封装单次外部引擎回合执行请求与宿主通信客户端，自动绑定 turnId 与 sessionId。
@@ -52,7 +53,10 @@ func (r EngineTurnRun) Approve(ctx context.Context, req ApproveRequest) (Approve
 
 // AskHuman 经宿主人工提问通道（human.request）收集用户输入，自动绑定当前回合的 turnId 与 sessionId。
 func (r EngineTurnRun) AskHuman(ctx context.Context, req AskHumanRequest) (AskHumanResult, error) {
-	if err := pluginapi.ValidateAskHumanAction(req.ActionURL, req.ActionLabel); err != nil {
+	if r.Host == nil {
+		return AskHumanResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "engine turn run has nil host")
+	}
+	if err := pluginapi.ValidateAskHumanRequest(req); err != nil {
 		return AskHumanResult{}, err
 	}
 	var out AskHumanResult
@@ -139,6 +143,8 @@ func (p *peer) execEngineOp(reqCtx context.Context, env pluginapi.Envelope) (jso
 		return p.execEngineTurnStart(reqCtx, env)
 	case pluginapi.OpEngineTurnSteer:
 		return p.execEngineTurnSteer(reqCtx, env)
+	case pluginapi.OpEngineTurnPermission:
+		return p.execEngineTurnPermission(reqCtx, env)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported engine operation")
 	}
@@ -355,6 +361,35 @@ func (p *peer) execEngineTurnSteer(reqCtx context.Context, env pluginapi.Envelop
 		_, err := pluginapi.DecodeEngineTurnSteerResponse(raw)
 		return err
 	}, "engine.turn_steer")
+}
+
+func (p *peer) execEngineTurnPermission(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
+	req, err := pluginapi.DecodeEngineTurnPermissionRequest(env.Body)
+	if err != nil {
+		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
+	}
+	h, ok := p.server.lookupEngine(req.EngineID)
+	if !ok {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "engine not registered")
+	}
+	res := pluginapi.EngineTurnPermissionResponse{
+		Accepted:   false,
+		Generation: req.Generation,
+		Message:    "engine does not support live permission switching",
+	}
+	if h.UpdateTurnPermission != nil {
+		scope := &callScope{requestID: env.ID, callID: req.TurnID, sessionID: req.SessionID}
+		scope.active.Store(true)
+		defer scope.active.Store(false)
+		res, err = h.UpdateTurnPermission(withCallScope(reqCtx, scope), req, p.host)
+		if err != nil {
+			return nil, mapHandlerError(reqCtx, err)
+		}
+	}
+	return encodeEngineResult(res, func(raw json.RawMessage) error {
+		_, err := pluginapi.DecodeEngineTurnPermissionResponse(raw)
+		return err
+	}, "engine.turn_permission")
 }
 
 func (p *peer) handleEngineTurnCancel(env pluginapi.Envelope, draining bool) error {

@@ -15,7 +15,6 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
-	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -23,10 +22,6 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace"
-	wt "plume/internal/core/workspace/gitutil/worktree"
-	"plume/internal/core/workspace/project"
-	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 )
 
@@ -59,62 +54,6 @@ func (t *Controller) rejectIfUndoing() bool {
 		return true
 	}
 	return false
-}
-
-// turnLaunchSnapshot 聚合主线程发轮前一次性拍齐的不可变状态快照，供后台协程零竞态执行。
-type turnLaunchSnapshot struct {
-	rt                  *state.Runtime
-	UpdateAndNotify     func(func())
-	view                *state.SessionView
-	user                *state.ChatMessage
-	reply               *state.ChatMessage
-	text                string
-	displayText         string
-	images              []llm.Content
-	fileRefs            []llm.FileAttachment
-	deliveryMeta        *session.RecordDeliveryMeta
-	launchMeta          turnLaunchMeta
-	cause               delivery.TurnCause
-	isContinue          bool
-	sessionID           string
-	turnID              string
-	turnModel           agent.Model
-	modelSnap           state.ComposerModel
-	modelPricingSnap    *llm.ModelPricing
-	streamOpts          llm.StreamOptions
-	titleModel          agent.Model
-	titleProv           string
-	titleModID          string
-	titlePricing        *llm.ModelPricing
-	wantAutoTitle       bool
-	wantEngineAutoTitle bool
-	titleText           string
-	chosenEffortSnap    string
-	chosenTierSnap      string
-	newProjectID        string
-	newCWD              string
-	scopeSnap           workspace.Scope
-	chatWSSnap          turnChatWorkspaceSnap
-	sessionsSnap        []session.Summary
-	basePermSnap        agent.PermissionMode
-	livePerm            *livePermission
-	defaultPermSnap     agent.PermissionMode
-	permTightenedSnap   bool
-	globalProjectSnap   project.GlobalSnapshot
-	parentIDSnap        string
-	isChildSnap         bool
-	controlSnap         agent.ControlKind
-	planModeSnap        bool
-	panelContextSnap    string
-	timeout             time.Duration
-	draftAdoptTimeout   time.Duration
-	worktreeCoord       *wt.Coordinator
-	runWorktreeInit     func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
-	onWorktreeCWDChange func(sessionID, projectID, newCWD string)
-	onTurnStarted       func(sessionID, parentID, cwd string)
-	worktreeProjectID   string
-	worktreeProjectRoot string
-	worktreeSelected    *bool
 }
 
 func (t *Controller) startTurnCore(
@@ -242,111 +181,6 @@ func (t *Controller) armTurnCancelOnUI(view *state.SessionView) context.Context 
 	return ctx
 }
 
-func (t *Controller) captureTurnLaunchSnapshot(
-	view *state.SessionView,
-	user, reply *state.ChatMessage,
-	text, displayText string,
-	images []llm.Content,
-	isContinue, wasFirstTurn bool,
-	model state.ComposerModel,
-	cause delivery.TurnCause,
-	deliveryMeta *session.RecordDeliveryMeta,
-	launchMeta turnLaunchMeta,
-	fileRefs []llm.FileAttachment,
-) turnLaunchSnapshot {
-	a, rt := t.App, t.App.RT
-	sessionID := view.Id
-	a.SyncRuntimeConfig()
-	activeEffort := a.ThinkingEffortForSession(sessionID)
-	activeTier := a.ServiceTierForSession(sessionID)
-	titleText := text
-	if displayText != "" {
-		titleText = displayText
-	}
-	newProjectID, newCWD := t.captureNewSessionProjectOnUI(sessionID)
-	scopeSnap := sidebarproj.ScopeForSession(a, sessionID)
-	chatWSSnap := captureTurnChatWorkspaceSnap(a, sessionID, newProjectID, scopeSnap)
-	collectTurnAllowedPaths(&scopeSnap, view, fileRefs)
-	basePermSnap := sessionops.ResolveSessionBasePermission(a, sessionID)
-	_, permTightenedSnap, _ := t.EffectivePermissionFor(scopeSnap.CWD)
-	globalProjectSnap := a.GlobalProjectSnapshot()
-	globalProjectSnap.PermissionMode = string(basePermSnap)
-	parentIDSnap, isChildSnap, controlSnap := "", false, agent.ControlHuman
-	if a.AgentRuntime.Steward.Active {
-		controlSnap = agent.ControlSteward
-	}
-	if sessionID != "" {
-		if s, ok := a.FindSession(sessionID); ok {
-			parentIDSnap, isChildSnap = s.ParentID(), s.IsChild()
-			switch {
-			case s.IsolatedContext && s.SessionKind() != session.SessionKindTop:
-				controlSnap = agent.ControlSidechat
-			case isChildSnap:
-				controlSnap = agent.ControlChild
-			case strings.TrimSpace(s.Steward) != "":
-				controlSnap = agent.ControlSteward
-			case s.SpawnedFromMeta != nil:
-				controlSnap = agent.ControlSpawned
-			}
-			if s.RequireWorktree {
-				scopeSnap.ExtraRoots = nil
-			}
-		}
-	}
-	wtProjID, wtProjRoot, wtSelected := t.captureWorktreeLaunchOnUI(sessionID, newProjectID, newCWD)
-	snap := turnLaunchSnapshot{
-		rt:                  rt,
-		view:                view,
-		user:                user,
-		reply:               reply,
-		text:                text,
-		displayText:         displayText,
-		images:              images,
-		fileRefs:            fileRefs,
-		deliveryMeta:        deliveryMeta,
-		launchMeta:          launchMeta,
-		cause:               cause,
-		isContinue:          isContinue,
-		sessionID:           sessionID,
-		turnModel:           t.createTurnModelIfNeeded(model),
-		modelSnap:           model,
-		modelPricingSnap:    sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, model),
-		streamOpts:          t.buildTurnStreamOptionsOnUI(model, activeEffort, activeTier),
-		titleText:           titleText,
-		chosenEffortSnap:    string(activeEffort),
-		chosenTierSnap:      string(activeTier),
-		newProjectID:        newProjectID,
-		newCWD:              newCWD,
-		scopeSnap:           scopeSnap,
-		chatWSSnap:          chatWSSnap,
-		sessionsSnap:        append([]session.Summary(nil), a.Sessions...),
-		basePermSnap:        basePermSnap,
-		livePerm:            newLivePermission(basePermSnap),
-		defaultPermSnap:     a.Prefs.ResolvedPermissionMode(),
-		permTightenedSnap:   permTightenedSnap,
-		globalProjectSnap:   globalProjectSnap,
-		parentIDSnap:        parentIDSnap,
-		isChildSnap:         isChildSnap,
-		controlSnap:         controlSnap,
-		planModeSnap:        turnhost.IsSessionPlanMode(a, sessionID),
-		panelContextSnap:    t.captureWorkspacePanelContextOnUI(a, sessionID),
-		timeout:             t.approvalTimeout(),
-		draftAdoptTimeout:   t.draftAdoptWait(),
-		worktreeCoord:       t.Worktree,
-		runWorktreeInit:     t.RunWorktreeInit,
-		onWorktreeCWDChange: t.OnWorktreeCWDChanged,
-		onTurnStarted:       t.OnTurnStarted,
-		worktreeProjectID:   wtProjID,
-		worktreeProjectRoot: wtProjRoot,
-		worktreeSelected:    wtSelected,
-	}
-	if wasFirstTurn {
-		snap.titleModel, snap.titleProv, snap.titleModID, snap.titlePricing, snap.wantAutoTitle = t.ResolveAutoTitleTarget(sessionID, titleText, model)
-		snap.wantEngineAutoTitle = !snap.wantAutoTitle && t.shouldStartEngineAutoTitle(sessionID, titleText, model)
-	}
-	return snap
-}
-
 func (t *Controller) captureNewSessionProjectOnUI(sessionID string) (newProjectID, newCWD string) {
 	if sessionID != "" {
 		return "", ""
@@ -403,6 +237,9 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 				cur.PlanMode = true
 			})
 		}
+		if snap.draftPermChoice != "" {
+			_ = store.SetSessionPermissionMode(context.WithoutCancel(ctx), sessionID, string(snap.draftPermChoice), false)
+		}
 		if !t.adoptDraftForTurn(ctx, snap, summary, curReply) {
 			return "", false
 		}
@@ -443,18 +280,15 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	if snap.isChildSnap {
 		promptParentID = snap.parentIDSnap
 	}
-	effPerm, projTightened, promptCfg, retrySrc := ResolveTurnProjectConfigWithTightened(
+	effRes, promptCfg, retrySrc := resolveTurnProjectConfigForInputs(
 		snap.rt,
 		sessionID,
 		promptParentID,
 		snap.scopeSnap.CWD,
 		snap.modelSnap.Name,
 		snap.globalProjectSnap,
-		snap.basePermSnap,
+		snap.permInputsSnap,
 	)
-	if effPerm == "" {
-		effPerm = snap.defaultPermSnap
-	}
 	promptCfg.ReadOnly = snap.planModeSnap
 	promptCfg.Control = snap.controlSnap
 	// 拍档自己的文件夹不算 Plume 数据目录：并入临时目录，任何档位下写它都不拦不问。
@@ -488,9 +322,8 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	}
 	defer finishBusTurn("cancelled", "")
 
-	deps, req := t.buildTurnExecutionRequest(ctx, &snap, sessionID, &curReply, effPerm, projTightened, promptCfg)
-	recomputePerm := t.buildTurnPermRecomputer(snap.rt, sessionID, promptParentID, snap.modelSnap.Name, snap.globalProjectSnap, snap.basePermSnap, snap.defaultPermSnap)
-	res, err := t.executeTurn(ctx, store, turnAgent, snap.turnModel, snap.modelSnap, req, turnhost.BuildTurnCallbacks(deps), recomputePerm)
+	deps, req := t.buildTurnExecutionRequest(ctx, &snap, sessionID, &curReply, effRes, promptCfg)
+	res, err := t.executeTurn(ctx, store, turnAgent, snap.turnModel, snap.modelSnap, req, turnhost.BuildTurnCallbacks(deps), req.LivePermission)
 	// 先于主线程 FinishReply 归还总线世代并完成轮末协作回传直判，确保续发新轮或调度空闲压缩时总线已干净回到 StateIdle。
 	finishBusTurn(resolveTurnOutcome(res, err), res.Reply.Text())
 	persistedChatCWD, wsErr := finalizeTurnChatWorkspace(store, sessionID, snap.scopeSnap, snap.chatWSSnap)
@@ -517,89 +350,6 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 			t.Sessions.ReloadSessions()
 		}
 	})
-}
-
-func (t *Controller) buildTurnExecutionRequest(
-	ctx context.Context,
-	snap *turnLaunchSnapshot,
-	sessionID string,
-	curReply **state.ChatMessage,
-	effPerm agent.PermissionMode,
-	projTightened bool,
-	promptCfg agent.PromptConfig,
-) (turnhost.CallbackDeps, agent.TurnRequest) {
-	a := t.App
-	deps := turnhost.CallbackDeps{
-		App:                a,
-		Host:               t.TurnHost,
-		View:               snap.view,
-		CurReply:           curReply,
-		ProviderID:         snap.modelSnap.ProviderID,
-		ModelID:            snap.modelSnap.ModelID,
-		ScopeCWD:           snap.scopeSnap.CWD,
-		SessionID:          sessionID,
-		TurnID:             snap.turnID,
-		ApprovalTimeout:    snap.timeout,
-		Update:             snap.rt.Dispatch,
-		UpdateAndNotify:    snap.UpdateAndNotify,
-		NewMessage:         t.NewMessage,
-		MarkWaitingRetries: sessionops.MarkWaitingRetries,
-		RecordRetryWaiting: sessionops.RecordRetryWaiting,
-		RecordTouchedFile:  sessionops.RecordTouchedFile,
-		OnSteeredRemoveItem: func(itemID string) {
-			sessionops.RemoveQueueItemMemory(snap.view, itemID)
-		},
-	}
-	req := agent.TurnRequest{
-		SessionID:           sessionID,
-		TurnID:              snap.turnID,
-		Text:                snap.text,
-		DisplayText:         snap.displayText,
-		Attachments:         snap.images,
-		FileRefs:            snap.fileRefs,
-		Delivery:            snap.deliveryMeta,
-		Peer:                clonePeerMeta(snap.launchMeta.peerMeta),
-		Collab:              snap.launchMeta.collabBatch,
-		OutcomeReply:        cloneOutcomeReply(snap.launchMeta.outcomeReply),
-		Origin:              snap.launchMeta.origin,
-		FromPlugin:          snap.launchMeta.fromPlugin,
-		InterruptedPrev:     snap.launchMeta.interruptedPrev,
-		PanelContext:        snap.panelContextSnap,
-		Continue:            snap.isContinue,
-		Options:             snap.streamOpts,
-		Scope:               snap.scopeSnap,
-		Permission:          effPerm,
-		PermissionTightened: snap.permTightenedSnap || projTightened || effPerm != snap.basePermSnap,
-		LivePermission:      snap.livePerm.source(snap.globalProjectSnap),
-		Prompt:              promptCfg,
-		WindowTokens:        snap.modelSnap.ContextTokens,
-		Waiters:             snap.rt.Collab.Waiters,
-		Approver:            turnhost.BuildApprover(deps),
-		HumanRequester:      turnhost.BuildHumanRequester(a, t.TurnHost, sessionID),
-		LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(a, t.TurnHost, t.StartTurn),
-		OnPlanApproved: func(enableAuto bool) {
-			snap.UpdateAndNotify(func() {
-				a.AgentRuntime.Workflow.EnsureInit()
-				a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = false
-				targetCWD := a.SessionCWD(sessionID)
-				if targetCWD == "" {
-					targetCWD = snap.scopeSnap.CWD
-				}
-				effMode, tightened, _ := t.EffectivePermissionFor(targetCWD)
-				if enableAuto && !tightened && !projTightened && effMode == agent.PermissionAsk && !a.IsStewardActiveNow() {
-					sessionops.SetSessionPermissionOverride(a, sessionID, agent.PermissionAuto)
-				}
-			})
-		},
-		ProviderID:     snap.modelSnap.ProviderID,
-		ModelID:        snap.modelSnap.ModelID,
-		Pricing:        snap.modelPricingSnap,
-		ConsumeSteered: t.buildSteerRevealConsumer(ctx, snap, sessionID, curReply),
-		RemoveQueueItem: func(itemID string) {
-			t.RemoveQueueItemDB(sessionID, itemID)
-		},
-	}
-	return deps, req
 }
 
 // NotifyQueueChanged 通知主窗口与所有独立会话弹出窗口重绘排队条。

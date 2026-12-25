@@ -45,12 +45,14 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	h.settle()
 
 	in := workflow.AskUserInput{
-		Question: "默认按哪种样式修复？",
-		Options: []workflow.AskOption{
-			{Label: "方案 A：消息输入框上下内边距对称", Recommended: true},
-			{Label: "方案 B：仅调按钮文字基线"},
-		},
-		SelectionMode: "single",
+		Questions: []workflow.AskQuestion{{
+			Question: "默认按哪种样式修复？",
+			Options: []workflow.AskOption{
+				{Label: "方案 A：消息输入框上下内边距对称", Recommended: true},
+				{Label: "方案 B：仅调按钮文字基线"},
+			},
+			SelectionMode: "single",
+		}},
 	}
 	payload, _ := json.Marshal(in)
 	requester := turnhost.BuildHumanRequester(&h.app.App, &h.app.turnHost, sess.ID)
@@ -62,7 +64,7 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	go func() {
 		_, _ = requester(ctx1, workflow.HumanRequest{
 			ID: "ask-5m-check", CallID: "call-5m", SessionID: sess.ID,
-			Kind: workflow.HumanKindQuestion, Title: in.Question, Payload: payload,
+			Kind: workflow.HumanKindQuestion, Title: in.Questions[0].Question, Payload: payload,
 		})
 		close(done1)
 	}()
@@ -85,7 +87,7 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	go func() {
 		resp, rerr := requester(context.Background(), workflow.HumanRequest{
 			ID: "ask-expire-1", CallID: "call-exp-1", SessionID: sess.ID,
-			Kind: workflow.HumanKindQuestion, Title: in.Question, Payload: payload,
+			Kind: workflow.HumanKindQuestion, Title: in.Questions[0].Question, Payload: payload,
 		})
 		errCh <- rerr
 		respCh <- resp
@@ -107,7 +109,7 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	}
 	h.applyUntil("超时后 Overlays.Approvals 清空", func() bool { return len(h.app.AgentRuntime.Approvals) == 0 })
 
-	sum, text, status, cerr := workflow.CheckAskReply(in, workflow.AskUserReply{Expired: true})
+	sum, text, status, cerr := workflow.CheckAskReply(in, workflow.AskUserReply{Outcome: workflow.AskOutcomeExpired})
 	if cerr != nil || status != "unanswered" || !strings.Contains(sum, "方案 A") || !strings.Contains(text, "方案 A") {
 		t.Fatalf("超时应按推荐项继续：sum=%q text=%q status=%q err=%v", sum, text, status, cerr)
 	}
@@ -169,14 +171,16 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 
 			// 推入 4 选项（含描述）ask_user 卡片。
 			in := workflow.AskUserInput{
-				Question: "「文字不在输入框中垂直居中」具体指哪一处？想确认位置避免修错地方。",
-				Options: []workflow.AskOption{
-					{Label: "消息输入框：占位文字/输入的文字整体偏上或偏下", Description: "大卡片里「输入消息…」那一行文字上下留白不匀", Recommended: true},
-					{Label: "底部工具栏按钮文字", Description: "工具栏按钮里的文字与图标不在按钮中垂直居中"},
-					{Label: "推理强度弹层里的文字", Description: "弹层中文字的行内垂直位置"},
-					{Label: "输入文字后光标/文字贴顶", Description: "输入多行内容或带附件引用 chip 时文字不居中"},
-				},
-				SelectionMode: "single",
+				Questions: []workflow.AskQuestion{{
+					Question: "「文字不在输入框中垂直居中」具体指哪一处？想确认位置避免修错地方。",
+					Options: []workflow.AskOption{
+						{Label: "消息输入框：占位文字/输入的文字整体偏上或偏下", Description: "大卡片里「输入消息…」那一行文字上下留白不匀", Recommended: true},
+						{Label: "底部工具栏按钮文字", Description: "工具栏按钮里的文字与图标不在按钮中垂直居中"},
+						{Label: "推理强度弹层里的文字", Description: "弹层中文字的行内垂直位置"},
+						{Label: "输入文字后光标/文字贴顶", Description: "输入多行内容或带附件引用 chip 时文字不居中"},
+					},
+					SelectionMode: "single",
+				}},
 			}
 			payload, _ := json.Marshal(in)
 			requester := turnhost.BuildHumanRequester(&h.app.App, &h.app.turnHost, sess.ID)
@@ -186,7 +190,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 			go func() {
 				resp, _ := requester(ctx, workflow.HumanRequest{
 					ID: "ask-plan-yield", CallID: "call-yield", SessionID: sess.ID,
-					Kind: workflow.HumanKindQuestion, Title: in.Question, Payload: payload,
+					Kind: workflow.HumanKindQuestion, Title: in.Questions[0].Question, Payload: payload,
 				})
 				respCh <- resp
 			}()
@@ -204,7 +208,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 				t.Fatalf("计划卡让位后 ComposerDockH 应明显下降：before=%.1f during=%.1f", dockBefore, dockDuring)
 			}
 
-			// 2. 提问标题、超时默认提示、选项与确认按钮全部可见，且顶边严格在顶栏之下（绝不被顶出窗口）。
+			// 2. 提问标题与选项全部可见，且顶边严格在顶栏之下（绝不被顶出窗口）。
 			qRect, okQ := h.tester.Find("「文字不在输入框中垂直居中」具体指哪一处？想确认位置避免修错地方。")
 			if !okQ {
 				t.Fatalf("ask_user 提问标题必须可见，texts=%q", h.tester.Texts())
@@ -212,12 +216,9 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 			if qRect.Y < 40 {
 				t.Fatalf("ask_user 提问标题不得被顶出顶栏之外（期望 Y >= 40），实际 rect=%+v", qRect)
 			}
-			if !h.tester.HasText("超时自动按推荐：消息输入框：占位文字/输入的文字整体偏上或偏下") {
-				t.Fatalf("ask_user 底栏应明示超时自动按推荐项继续，texts=%q", h.tester.Texts())
-			}
-			submitRect, okSub := h.tester.Find("确认选择")
-			if !okSub || submitRect.Y+submitRect.H > tc.h-80 {
-				t.Fatalf("ask_user 确认按钮应清晰位于输入框上方：ok=%v rect=%+v winH=%.1f", okSub, submitRect, tc.h)
+			optRect, okOpt := h.tester.Find("底部工具栏按钮文字")
+			if !okOpt || optRect.Y+optRect.H > tc.h-80 {
+				t.Fatalf("ask_user 选项应清晰位于输入框上方：ok=%v rect=%+v winH=%.1f", okOpt, optRect, tc.h)
 			}
 
 			if outDir := os.Getenv("PLUME_WRITE_ASK_VERIFY_DIR"); outDir != "" {
@@ -230,13 +231,9 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 				}
 			}
 
-			// 3. 交互点击选项 2 并点击「确认选择」，验证回答送达且停靠计划卡平滑恢复。
+			// 3. 单题单选点击选项 2 直接提交，验证回答送达且停靠计划卡平滑恢复。
 			if err := h.tester.Click("底部工具栏按钮文字"); err != nil {
 				t.Fatalf("点击选项 2 失败: %v", err)
-			}
-			h.settle()
-			if err := h.tester.Click("确认选择"); err != nil {
-				t.Fatalf("点击确认选择失败: %v", err)
 			}
 			h.settle()
 			for range 25 {
@@ -245,9 +242,9 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 			}
 			select {
 			case resp := <-respCh:
-				var ar statewf.AskUserReply
-				if err := json.Unmarshal(resp.Payload, &ar); err != nil || ar.Answer != "底部工具栏按钮文字" {
-					t.Fatalf("提交结果应为底部工具栏按钮文字：err=%v reply=%+v", err, ar)
+				var ar workflow.AskUserReply
+				if err := json.Unmarshal(resp.Payload, &ar); err != nil || len(ar.Answers) != 1 || len(ar.Answers[0].Selected) != 1 || ar.Answers[0].Selected[0] != 1 {
+					t.Fatalf("提交结果应选中索引 1（底部工具栏按钮文字）：err=%v reply=%+v", err, ar)
 				}
 			case <-time.After(time.Second):
 				t.Fatal("点击确认选择后未收到 HumanResponse")
@@ -292,12 +289,14 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 			Title:     "文字垂直居中指哪一处？",
 			ToolName:  "ask_user",
 		},
-		AskPayload: &statewf.AskUserPayload{
-			Question: "文字垂直居中指哪一处？",
-			Options: []statewf.AskUserOption{
-				{Label: "消息输入框", Recommended: true},
-				{Label: "底部工具栏"},
-			},
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question: "文字垂直居中指哪一处？",
+				Options: []workflow.AskOption{
+					{Label: "消息输入框", Recommended: true},
+					{Label: "底部工具栏"},
+				},
+			}},
 		},
 		ExpiresAt: h.now().Add(4*time.Minute + 50*time.Second),
 	}}
@@ -319,7 +318,7 @@ func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 	if h.app.AgentRuntime.SidebarNav.IsExtensions() {
 		t.Fatal("点击「前往回答」后应退出插件市场返回对话页")
 	}
-	if !h.tester.HasText("消息输入框") || !h.tester.HasText("确认选择") {
+	if !h.tester.HasText("消息输入框") || !h.tester.HasText("底部工具栏") {
 		t.Fatalf("跳回对话页后应直接呈现完整 ask_user 选项卡，texts=%q", h.tester.Texts())
 	}
 	if u := h.tester.Untracked(); len(u) > 0 {

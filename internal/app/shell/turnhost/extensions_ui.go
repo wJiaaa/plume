@@ -441,25 +441,6 @@ func copyTextToClipboard(s *state.App, text string) {
 	mygo.Clipboard.WriteText(text)
 }
 
-// BuildComposerExtWidgets 在对话输入框上方渲染 MCP Elicitation 三出口表单卡。
-func BuildComposerExtWidgets(s *state.App, h *Host) {
-	if s == nil {
-		return
-	}
-	composerRev := s.Signals.Signal(kit.DomainComposer)
-	sidebarext.BuildElicitationCard(&s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
-		Revision:         composerRev,
-		Reduced:          !theme.IsBound() && s.ReduceMotion(),
-		FilterBySession:  true,
-		CurrentSessionID: func() string { return s.CurrentID },
-		OnSwitchSession: func(sid string) {
-			if h != nil && h.OpenSession != nil {
-				h.OpenSession(sid)
-			}
-		},
-	})
-}
-
 const maxMemoryPreviewBytes = marketops.MaxMemoryPreviewBytes
 
 // OpenMemoryFilePreview 从磁盘只读加载记忆文件并在预览弹窗展示（含最后进入提示词时间）。

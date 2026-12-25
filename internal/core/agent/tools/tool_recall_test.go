@@ -99,7 +99,7 @@ func TestBashAndGrepExceed32KiBSpillToArtifactWhenInjected(t *testing.T) {
 	tc := &agent.ToolContext{
 		SessionID:  "s-big",
 		Scope:      workspace.Scope{CWD: cwd},
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 		Artifacts:  mgr.Artifacts(),
 		Resources:  router,
 	}

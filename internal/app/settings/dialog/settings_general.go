@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
@@ -400,8 +401,26 @@ func (a *view) buildPermissionModeRow(permissionLabels []string, m locales.Messa
 	})
 	kit.SettingsRowIcon(icons.ShieldCheck, m.SettingsPermissionModeTitle(), m.SettingsPermissionModeDetail(), func() {
 		anim.PlumeSegmented("set-permission", selSig, permissionLabels, false, func(idx int) {
-			if a.host.RequestPermissionModeChange != nil {
-				a.host.RequestPermissionModeChange(permissionValues[idx])
+			if idx < 0 || idx >= len(permissionValues) {
+				return
+			}
+			target := permissionValues[idx]
+			cur := a.app.Prefs.ResolvedPermissionMode()
+			if target == cur {
+				return
+			}
+			if target == agent.PermissionBypass {
+				// 保持分段控件停在当前默认档位，待全局「完全访问」确认弹窗确认后再落盘切换。
+				selSig.Set(resolveIdx(string(cur)))
+				a.app.MainWindow().OpenGlobalBypassConfirm()
+				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+				return
+			}
+			if a.host.SetDefaultPermission != nil {
+				a.host.SetDefaultPermission(target)
+			} else {
+				a.app.Prefs.PermissionMode = string(target)
+				a.app.SavePreferences()
 			}
 			a.app.SyncSettingsSignals()
 			a.app.Signals.Notify(kit.DomainSettings)

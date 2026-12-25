@@ -3,6 +3,7 @@ package tools
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -504,4 +505,98 @@ func isRasterImagePath(p string) bool {
 	default:
 		return false
 	}
+}
+
+// formatDeferredProxyToolLabel 在 mcp_call 代理转发内置或官方插件工具时展开目标名称与 arguments，
+// 避免将 plume.spawn-session/spawn_session 等工具误显示为「调用连接器工具」。
+func formatDeferredProxyToolLabel(
+	m locales.Messages,
+	tc *state.ToolCallEntry,
+	toolName string,
+	raw json.RawMessage,
+	running bool,
+	zh bool,
+) (ToolCallLabel, bool) {
+	nested, partial := extractMCPCallArguments(raw, tc.PartialInput)
+	proxyTC := &state.ToolCallEntry{
+		Id:           tc.Id,
+		Name:         toolName,
+		Input:        nested,
+		PartialInput: partial,
+		Details:      tc.Details,
+		Summary:      tc.Summary,
+		Pending:      tc.Pending,
+		Done:         tc.Done,
+	}
+	if lbl, ok := formatSpecializedToolLabel(m, proxyTC, running, zh); ok {
+		return lbl, true
+	}
+	if !strings.HasPrefix(toolName, "plume.") {
+		return ToolCallLabel{}, false
+	}
+	lang := "en"
+	if zh {
+		lang = "zh"
+	}
+	if evalPtr := toolLineEval.Load(); evalPtr != nil && *evalPtr != nil {
+		if verb, subject, note, _, ok := (*evalPtr)(toolName, lang, decodeToolJSONMap(proxyTC.EffectiveInput()), decodeToolJSONMap(tc.Details)); ok && verb != "" {
+			if running {
+				verb = formatRunningGenericVerb(m, lang, verb)
+			}
+			return ToolCallLabel{
+				Verb:    verb,
+				Subject: sanitizeToolLineInline(subject, 60),
+				Note:    sanitizeToolLineInline(note, 60),
+			}, true
+		}
+	}
+	verb := toolDisplayNameFor(m, toolName)
+	if running {
+		verb = formatRunningGenericVerb(m, lang, verb)
+	}
+	return ToolCallLabel{Verb: verb, Subject: SummarizeToolInput(toolName, proxyTC.EffectiveInput())}, true
+}
+
+// extractMCPCallArguments 从 mcp_call 入参中提取嵌套的 arguments JSON 对象；
+// 若外层 JSON 仍处于流式未闭合态，则从 partialInput 截出 arguments 子段供流式标题提取。
+func extractMCPCallArguments(raw json.RawMessage, partialInput string) (json.RawMessage, string) {
+	if len(raw) > 0 {
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &top); err == nil {
+			argStr := strings.TrimSpace(string(top["arguments"]))
+			if argStr == "" {
+				return nil, ""
+			}
+			if argStr[0] == '"' {
+				var inner string
+				if err := json.Unmarshal([]byte(argStr), &inner); err == nil {
+					trimmed := strings.TrimSpace(inner)
+					if json.Valid([]byte(trimmed)) {
+						return json.RawMessage(trimmed), ""
+					}
+					return nil, trimmed
+				}
+				return nil, ""
+			}
+			return json.RawMessage(argStr), ""
+		}
+	}
+	src := partialInput
+	if src == "" {
+		src = string(raw)
+	}
+	idx := strings.Index(src, `"arguments"`)
+	if idx < 0 {
+		return nil, ""
+	}
+	rest := src[idx+len(`"arguments"`):]
+	colon := strings.IndexByte(rest, ':')
+	if colon < 0 {
+		return nil, ""
+	}
+	rest = strings.TrimLeft(rest[colon+1:], " \t\r\n")
+	if strings.HasPrefix(rest, "{") {
+		return nil, rest
+	}
+	return nil, ""
 }

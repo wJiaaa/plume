@@ -1,65 +1,80 @@
+// blocked_helpers_test.go 提供三档权限矩阵测试共用的放行、询问与自保护红线断言辅助函数。
 package approval
 
 import "testing"
 
-// requireFileAllowed 断言文件读写直接放行：不问、不拦。
+// requireFileAllowed 断言文件读写直接放行：不问、不拒。
 func requireFileAllowed(t *testing.T, d FileDecision, what string) {
 	t.Helper()
-	if d.NeedAsk || d.Denied || d.Blocked {
-		t.Fatalf("%s 应直接放行（不问不拦），实际=%+v", what, d)
+	if d.NeedAsk || d.Denied {
+		t.Fatalf("%s 应直接放行（不问不拒），实际=%+v", what, d)
 	}
 }
 
-// requireFileBlocked 断言「帮我批准」把文件读写自动拦下：不出审批卡，原因回给模型。
-func requireFileBlocked(t *testing.T, d FileDecision, what string) {
+// requireFileNeedAsk 断言文件读写触发审批询问且不硬拒绝；当 mustAsk 为真时同步核验 MustAskHuman 与 GrantOnce。
+func requireFileNeedAsk(t *testing.T, d FileDecision, mustAsk bool, what string) {
 	t.Helper()
-	if d.NeedAsk || !d.Denied || !d.Blocked || d.AllowAlways || d.DenyMessage != BlockedMessage(d.Reason) {
-		t.Fatalf("%s 应被自动拦下（Denied+Blocked、不问、回拦截原因），实际=%+v", what, d)
+	if d.Denied || !d.NeedAsk {
+		t.Fatalf("%s 应触发审批询问（NeedAsk=true, Denied=false），实际=%+v", what, d)
+	}
+	if mustAsk && (!d.MustAskHuman || d.MaxGrant != GrantOnce) {
+		t.Fatalf("%s 必须强制人工确认且仅限本次（MustAskHuman=true, MaxGrant=GrantOnce），实际=%+v", what, d)
 	}
 }
 
-// requireBashAllowed 断言命令直接执行：不问、不拦。
+// requireFileSelfConfigRedline 断言自保护写红线（DataDir / .plume/config.json）：全档位均须 BypassNonExempt+NeedAsk+GrantOnce。
+func requireFileSelfConfigRedline(t *testing.T, d FileDecision, what string) {
+	t.Helper()
+	if d.Denied || !d.NeedAsk || !d.MustAskHuman || !d.BypassNonExempt || d.MaxGrant != GrantOnce {
+		t.Fatalf("%s 必须命中自保护写红线（BypassNonExempt+MustAskHuman+NeedAsk+GrantOnce），实际=%+v", what, d)
+	}
+}
+
+// requireBashAllowed 断言命令直接执行：不问、不拒。
 func requireBashAllowed(t *testing.T, d BashDecision, what string) {
 	t.Helper()
-	if d.NeedAsk || d.Denied || d.Blocked {
-		t.Fatalf("%s 应直接执行（不问不拦），实际=%+v", what, d)
+	if d.NeedAsk || d.Denied {
+		t.Fatalf("%s 应直接执行（不问不拒），实际=%+v", what, d)
 	}
 }
 
-// requireBashBlocked 断言「帮我批准」把命令自动拦下：不出审批卡，原因回给模型。
-func requireBashBlocked(t *testing.T, d BashDecision, what string) {
+// requireBashNeedAsk 断言命令触发审批询问且不硬拒绝；当 mustAsk 为真时同步核验 MustAskHuman 与 GrantOnce。
+func requireBashNeedAsk(t *testing.T, d BashDecision, mustAsk bool, what string) {
 	t.Helper()
-	if d.NeedAsk || !d.Denied || !d.Blocked || d.AllowAlways || d.DenyMessage != BlockedMessage(d.Reason) {
-		t.Fatalf("%s 应被自动拦下（Denied+Blocked、不问、回拦截原因），实际=%+v", what, d)
+	if d.Denied || !d.NeedAsk {
+		t.Fatalf("%s 应触发审批询问（NeedAsk=true, Denied=false），实际=%+v", what, d)
+	}
+	if mustAsk && (!d.MustAskHuman || d.MaxGrant != GrantOnce) {
+		t.Fatalf("%s 必须强制人工确认且仅限本次（MustAskHuman=true, MaxGrant=GrantOnce），实际=%+v", what, d)
 	}
 }
 
-// requireFileRedline 断言硬红线文件读写的三档新规则：完全访问直接放行，帮我批准自动拦下，请求批准强制人工确认且不可永久授权。
-func requireFileRedline(t *testing.T, d FileDecision, perm PermissionMode, what string) {
+// requireBashSelfConfigRedline 断言自保护写红线命令：全档位（含 bypass）均须 BypassNonExempt+NeedAsk+GrantOnce。
+func requireBashSelfConfigRedline(t *testing.T, d BashDecision, what string) {
+	t.Helper()
+	if d.Denied || !d.NeedAsk || !d.MustAskHuman || !d.BypassNonExempt || d.MaxGrant != GrantOnce {
+		t.Fatalf("%s 必须命中自保护写红线（BypassNonExempt+MustAskHuman+NeedAsk+GrantOnce），实际=%+v", what, d)
+	}
+}
+
+// requireFileSensitiveByMode 断言非自保护敏感文件（密钥/凭据/持久化后门）三档规则：bypass 直通，auto/ask 强制人工确认。
+func requireFileSensitiveByMode(t *testing.T, d FileDecision, perm PermissionMode, what string) {
 	t.Helper()
 	switch NormalizeMode(perm) {
-	case PermissionFull:
+	case PermissionBypass:
 		requireFileAllowed(t, d, "["+string(perm)+"] "+what)
-	case PermissionAuto:
-		requireFileBlocked(t, d, "["+string(perm)+"] "+what)
 	default:
-		if d.Denied || !d.NeedAsk || !d.MustAskHuman || d.AllowAlways {
-			t.Fatalf("[%s] %s 必须强制人工确认且不可永久授权，实际=%+v", perm, what, d)
-		}
+		requireFileNeedAsk(t, d, true, "["+string(perm)+"] "+what)
 	}
 }
 
-// requireBashRedline 断言硬红线命令的三档新规则：完全访问直接执行，帮我批准自动拦下，请求批准强制人工确认且不可永久授权。
-func requireBashRedline(t *testing.T, d BashDecision, perm PermissionMode, what string) {
+// requireBashSensitiveByMode 断言非自保护敏感命令三档规则：bypass 直通，auto/ask 强制人工确认。
+func requireBashSensitiveByMode(t *testing.T, d BashDecision, perm PermissionMode, what string) {
 	t.Helper()
 	switch NormalizeMode(perm) {
-	case PermissionFull:
+	case PermissionBypass:
 		requireBashAllowed(t, d, "["+string(perm)+"] "+what)
-	case PermissionAuto:
-		requireBashBlocked(t, d, "["+string(perm)+"] "+what)
 	default:
-		if d.Denied || !d.NeedAsk || !d.MustAskHuman || d.AllowAlways {
-			t.Fatalf("[%s] %s 必须强制人工确认且不可永久授权，实际=%+v", perm, what, d)
-		}
+		requireBashNeedAsk(t, d, true, "["+string(perm)+"] "+what)
 	}
 }

@@ -55,11 +55,15 @@ type Router struct {
 	maxFetchBytes  int64
 	onStateChanged func(pluginID, scope, sessionID, key string)
 
-	mcpRouteMu        sync.RWMutex
-	hasActiveMCPRoute func(pluginID string, instanceGen uint64, sessionID, turnID string) bool
+	mcpRouteMu         sync.RWMutex
+	hasActiveMCPRoute  func(pluginID string, instanceGen uint64, sessionID, turnID string) bool
+	resolveMCPToolFunc func(sessionID, turnID, rawToolName string) string
 
 	callsMu sync.RWMutex
 	calls   map[string]*CallBinding
+
+	receiptsMu   sync.Mutex
+	receiptSlots map[receiptSlotKey]approvalReceiptSlot
 
 	extraMu sync.RWMutex
 	extras  map[pluginapi.Capability]capgate.Handler
@@ -87,6 +91,7 @@ func New(cfg Config) *Router {
 		onStateChanged:    cfg.OnStateChanged,
 		hasActiveMCPRoute: cfg.HasActiveMCPTurnRoute,
 		calls:             make(map[string]*CallBinding),
+		receiptSlots:      make(map[receiptSlotKey]approvalReceiptSlot),
 		extras:            make(map[pluginapi.Capability]capgate.Handler),
 	}
 }
@@ -99,6 +104,29 @@ func (r *Router) SetMCPTurnRouteChecker(fn func(pluginID string, instanceGen uin
 	r.mcpRouteMu.Lock()
 	r.hasActiveMCPRoute = fn
 	r.mcpRouteMu.Unlock()
+}
+
+// SetMCPToolNameResolver 并发安全地注入活跃 MCP 回合工具名规整回调，将 wire/带前缀工具名还原为规范名后再核销凭证。
+func (r *Router) SetMCPToolNameResolver(fn func(sessionID, turnID, rawToolName string) string) {
+	if r == nil {
+		return
+	}
+	r.mcpRouteMu.Lock()
+	r.resolveMCPToolFunc = fn
+	r.mcpRouteMu.Unlock()
+}
+
+func (r *Router) resolveMCPToolName(sessionID, turnID, rawToolName string) string {
+	if r == nil {
+		return strings.TrimSpace(rawToolName)
+	}
+	r.mcpRouteMu.RLock()
+	fn := r.resolveMCPToolFunc
+	r.mcpRouteMu.RUnlock()
+	if fn == nil {
+		return strings.TrimSpace(rawToolName)
+	}
+	return strings.TrimSpace(fn(sessionID, turnID, rawToolName))
 }
 
 func (r *Router) hasActiveMCPTurnRoute(pluginID string, instanceGen uint64, sessionID, turnID string) bool {
@@ -149,7 +177,7 @@ func (r *Router) BindCallTool(callID, qualifiedTool string) {
 	r.callsMu.Unlock()
 }
 
-// UnbindCall 解除指定 callID 的工具调用上下文绑定（并发安全）。
+// UnbindCall 解除指定 callID 的工具调用上下文绑定并清理其未消费的一次性审批凭证（并发安全）。
 func (r *Router) UnbindCall(callID string) {
 	cid := strings.TrimSpace(callID)
 	if r == nil || cid == "" {
@@ -158,6 +186,7 @@ func (r *Router) UnbindCall(callID string) {
 	r.callsMu.Lock()
 	delete(r.calls, cid)
 	r.callsMu.Unlock()
+	r.PurgeTurnApprovalReceipts(cid)
 }
 
 // LookupCall 按 callID 查询当前活跃的 *agent.ToolContext（并发安全）。

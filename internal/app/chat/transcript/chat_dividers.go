@@ -276,7 +276,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 							}
 							topGap := segmentTopGap(segKindPlugin)
 							prevKind = segKindPlugin
-							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.Id)
+							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.StableKey())
 							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0), s.Gap(3)).Children(func() {
 								ui.DynamicOn(c.Locale, func(loc string) {
 									cards.TryBuildPluginToolCard(a.host.Cards, locales.In(loc), req)

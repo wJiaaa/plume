@@ -197,7 +197,7 @@ func TestBashCompoundCommandDisablesAllowAlways(t *testing.T) {
 		Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			cp := req
 			gotReq = &cp
-			return agent.DecisionDeny, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {
@@ -265,7 +265,7 @@ func TestEditDetectsExternalModificationDuringApproval(t *testing.T) {
 			if werr := os.WriteFile(target, []byte("line1\nuser-edited-concurrently\n"), 0o644); werr != nil {
 				t.Errorf("模拟外部修改失败：%v", werr)
 			}
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{
 		OnToolDone: func(_ llm.Content, tr llm.Content) {

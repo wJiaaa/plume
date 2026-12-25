@@ -72,9 +72,9 @@ func ranHi(tc *state.ToolCallEntry) bool {
 	return tc.Status != "denied" && slices.Contains(strings.Split(tc.Result, "\n"), "hi")
 }
 
-// TestMainChatFullAndAutoRunWithoutCards 完全访问和帮我批准下，普通命令（含写项目文件）直接执行；完全访问连数据目录也直接写。
+// TestMainChatFullAndAutoRunWithoutCards 完全访问和帮我批准下，普通命令（含写项目文件）直接执行；完全访问下写项目外路径亦直接执行。
 func TestMainChatFullAndAutoRunWithoutCards(t *testing.T) {
-	for _, mode := range []agent.PermissionMode{agent.PermissionFull, agent.PermissionAuto} {
+	for _, mode := range []agent.PermissionMode{agent.PermissionBypass, agent.PermissionAuto} {
 		t.Run(string(mode), func(t *testing.T) {
 			c := openModeChat(t, mode)
 			if tc := c.run("echo hi && touch x"); !ranHi(tc) {
@@ -85,20 +85,20 @@ func TestMainChatFullAndAutoRunWithoutCards(t *testing.T) {
 			}
 		})
 	}
-	t.Run("full-data-dir", func(t *testing.T) {
-		c := openModeChat(t, agent.PermissionFull)
-		target := filepath.Join(c.h.app.DataDir, "full-ok")
+	t.Run("bypass-outside-workspace", func(t *testing.T) {
+		c := openModeChat(t, agent.PermissionBypass)
+		target := filepath.Join(t.TempDir(), "bypass-ok")
 		if tc := c.run("echo hi && touch '" + target + "'"); !ranHi(tc) {
-			t.Fatalf("完全访问下写数据目录应直接执行：%+v", tc)
+			t.Fatalf("完全访问下写项目外路径应直接执行：%+v", tc)
 		}
 		if _, err := os.Stat(target); err != nil {
-			t.Fatalf("完全访问下应真的写进数据目录：%v", err)
+			t.Fatalf("完全访问下应真的写出目标文件：%v", err)
 		}
 	})
 }
 
-// TestMainChatAutoBlocksRiskyWithoutCard 帮我批准下强推、下载即执行、写数据目录都被直接拦下：不出卡，工具卡写「已拦下：原因」，模型接着回复。
-func TestMainChatAutoBlocksRiskyWithoutCard(t *testing.T) {
+// TestMainChatAutoAsksRiskyWithCard 帮我批准下强推、下载即执行、写数据目录均弹出人工确认审批卡（而非静默硬拦）；拒批后模型拿到拒绝结果接着回复。
+func TestMainChatAutoAsksRiskyWithCard(t *testing.T) {
 	m := locales.In("zh-Hans")
 	cases := map[string]func(c *modeChat) string{
 		"force-push": func(*modeChat) string { return "git push --force origin main" },
@@ -110,29 +110,50 @@ func TestMainChatAutoBlocksRiskyWithoutCard(t *testing.T) {
 	for name, cmdOf := range cases {
 		t.Run(name, func(t *testing.T) {
 			c := openModeChat(t, agent.PermissionAuto)
-			tc := c.run(cmdOf(c))
-			if tc.Status != "denied" || !strings.HasPrefix(tc.Summary, m.ToolSummaryBlocked("")) {
-				t.Fatalf("应被拦下并在工具卡写「已拦下：原因」：%+v", tc)
+			h := c.h
+			h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
+				return &approvalTestModel{command: cmdOf(c), reply: groupReply}
 			}
-			var last string
-			for _, msg := range c.h.app.Views[c.sid].Messages {
-				if strings.TrimSpace(msg.Text) != "" {
-					last = msg.Text
+			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
+			var reqID string
+			h.applyUntil("危险命令应弹出人工审批卡", func() bool {
+				h.tester.Frame()
+				if len(h.app.AgentRuntime.Approvals) == 0 {
+					return false
 				}
+				reqID = h.app.AgentRuntime.Approvals[0].Req.ID
+				return h.tester.HasText(m.ApprovalAllowOnce())
+			})
+			chattools.ResolveApproval(&h.app.App, reqID, agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
+			var bash *state.ToolCallEntry
+			h.applyUntil("拒批后这一轮收尾", func() bool {
+				h.tester.Frame()
+				for _, msg := range h.app.Views[c.sid].Messages {
+					for _, tc := range msg.ToolCalls {
+						if tc.Name == "bash" && tc.Done {
+							bash = tc
+						}
+					}
+				}
+				return bash != nil && !h.app.IsRunning(c.sid)
+			})
+			if bash == nil || bash.Status != "denied" {
+				t.Fatalf("拒批后工具行应记为 denied：%+v", bash)
 			}
-			if last != groupFailedReply {
-				t.Fatalf("模型应拿到被拦的结果接着回复，最后一句是 %q；工具结果 %q", last, tc.Result)
+			// 纯拒绝立即终止当前轮次，不再二次调模型。
+			if len(h.app.Views[c.sid].Messages) != 2 {
+				t.Fatalf("纯拒绝后应直接终止本轮不再生成新助手回复，messages=%d", len(h.app.Views[c.sid].Messages))
 			}
 		})
 	}
 }
 
-// TestMainChatComposerShowsSessionOverride 会话留着旧的「请求批准」覆写时，输入框显示的就是它；用户亲手选「帮我批准」后覆写去掉，
+// TestMainChatComposerShowsSessionOverride 会话留着单对话「请求批准」选择时，输入框显示的就是它；用户亲手选「帮我批准」后更新单对话权限，
 // 下一轮按帮我批准直接跑，不出批准卡。
 func TestMainChatComposerShowsSessionOverride(t *testing.T) {
 	c := openModeChat(t, agent.PermissionAuto)
 	h := c.h
-	h.app.Views[c.sid].PermOverride = agent.PermissionAsk
+	h.app.AgentRuntime.Workflow.BeginSessionPermChange(c.sid, agent.PermissionAsk, false)
 	h.notifyAll()
 	h.settle()
 	if err := h.tester.Click("权限模式：请求批准"); err != nil {
@@ -142,34 +163,44 @@ func TestMainChatComposerShowsSessionOverride(t *testing.T) {
 	if err := h.tester.Click("帮我批准"); err != nil {
 		t.Fatalf("权限菜单里应有「帮我批准」：%v", err)
 	}
-	h.settle()
-	if h.app.Views[c.sid].PermOverride != "" || !h.tester.HasText("权限模式：帮我批准") {
-		t.Fatalf("亲手切档后应去掉会话覆写并显示「帮我批准」：override=%q", h.app.Views[c.sid].PermOverride)
-	}
+	h.applyUntil("单对话切为帮我批准生效", func() bool {
+		h.tester.Frame()
+		entry, ok := h.app.AgentRuntime.Workflow.SessionPerm(c.sid)
+		return ok && entry.Choice == agent.PermissionAuto && !entry.Saving && h.tester.HasText("权限模式：帮我批准")
+	})
 	if tc := c.run("echo hi && touch x"); !ranHi(tc) {
 		t.Fatalf("切到帮我批准后普通命令应直接执行：%+v", tc)
 	}
 }
 
-// switchToFullAccess 像用户一样切到完全访问：from 非空时点输入框上的权限档位（此刻显示 from）、在菜单里选「完全访问」；
-// 为空时走设置页切档的同一个入口（群输入框上没有档位）。然后在确认框里点「确认开启」。
+// switchToFullAccess 像用户一样切到完全访问：from 非空时点输入框上的权限档位（单对话完全访问确认）；
+// 为空时打开全局默认完全访问确认框并确认。
 func switchToFullAccess(t *testing.T, h *harness, from string) {
 	t.Helper()
 	m := locales.In("zh-Hans")
-	labels := []string{m.PermFullConfirmButton()}
 	if from != "" {
-		labels = append([]string{m.PermTriggerLabel(from), m.SettingsPermissionFull()}, labels...)
-	} else {
-		chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionFull)
-		h.settle()
-	}
-	for _, label := range labels {
-		if err := h.tester.Click(label); err != nil {
-			t.Fatalf("切到完全访问时应能点到「%s」：%v，画面上是 %q", label, err, h.tester.Texts())
+		labels := []string{m.PermTriggerLabel(from), m.SettingsPermissionFull(), m.PermBypassSessionConfirmButton()}
+		for _, label := range labels {
+			if err := h.tester.Click(label); err != nil {
+				t.Fatalf("单对话切到完全访问时应能点到「%s」：%v，画面上是 %q", label, err, h.tester.Texts())
+			}
+			h.settle()
 		}
-		h.settle()
+		h.applyUntil("单对话完全访问落盘生效", func() bool {
+			h.tester.Frame()
+			entry, ok := h.app.AgentRuntime.Workflow.SessionPerm(h.app.CurrentID)
+			return ok && entry.Choice == agent.PermissionBypass && !entry.Saving
+		})
+		return
 	}
-	if h.app.Prefs.ResolvedPermissionMode() != agent.PermissionFull {
+	h.app.MainWindow().OpenGlobalBypassConfirm()
+	h.app.Signals.Notify()
+	h.settle()
+	if err := h.tester.Click(m.PermBypassGlobalConfirmButton()); err != nil {
+		t.Fatalf("全局切到完全访问时应能点到「%s」：%v，画面上是 %q", m.PermBypassGlobalConfirmButton(), err, h.tester.Texts())
+	}
+	h.settle()
+	if h.app.Prefs.ResolvedPermissionMode() != agent.PermissionBypass {
 		t.Fatalf("确认后全局档位应是完全访问，实际 %q", h.app.Prefs.ResolvedPermissionMode())
 	}
 }

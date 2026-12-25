@@ -103,7 +103,7 @@ func (a *view) resolveGroupHead(
 	if hk != toolGroupSummaryKey {
 		cur = sn.calls[len(sn.calls)-1]
 		for _, tc := range sn.calls {
-			if "call:"+tc.Id == hk {
+			if "call:"+tc.StableKey() == hk {
 				cur = tc
 			}
 		}
@@ -112,7 +112,7 @@ func (a *view) resolveGroupHead(
 	if cur != nil {
 		if !cur.Done && cur.Id == sn.waitingID {
 			lbl = awaitingApprovalLabel(m, cur, cwd)
-			return cur, false, lbl.plainText(), cur.Id + ":wait", lbl, toolMarks{}
+			return cur, false, lbl.plainText(), cur.StableKey() + ":wait", lbl, toolMarks{}
 		}
 		if marks.status = a.effectiveToolCallStatus(sid, cur); cur.IsRealFailure() {
 			marks.status = "failed"
@@ -125,7 +125,7 @@ func (a *view) resolveGroupHead(
 		if strings.TrimSpace(lbl.plainText()) == "" {
 			lbl = ToolCallLabel{Verb: cmp.Or(toolDisplayNameFor(m, cur.Name), m.ToolGroupCallsOnly(1))}
 		}
-		headline, swKey = lbl.plainText(), toolSwapKey(cur.Id, glide, lbl)
+		headline, swKey = lbl.plainText(), toolSwapKey(cur.StableKey(), glide, lbl)
 		if glide {
 			marks = toolMarks{}
 		}
@@ -310,12 +310,12 @@ func (a *view) renderToolGroupWrap(
 			cardBodyEl.Children(func() {
 				ui.DynamicOn(func() string {
 					if sn := snapMemo.Get(); sn.single && len(sn.calls) > 0 {
-						return "s:" + sn.calls[0].Id
+						return "s:" + sn.calls[0].StableKey()
 					}
 					return ""
 				}, func(sk string) {
 					if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 && sk != "" {
-						prevSingleID = sn.calls[0].Id
+						prevSingleID = sn.calls[0].StableKey()
 						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() {
 							a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
 						})
@@ -460,7 +460,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 	if sv != nil {
 		sid = sv.Id
 	}
-	itemKey, rowHovered := paneScopedKey(cp, fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.Id)), ui.NewSignal(false)
+	itemKey, rowHovered := paneScopedKey(cp, fmt.Sprintf("tcall-%s-%d-%s", groupKey, idx, tc.StableKey())), ui.NewSignal(false)
 	rMemo := ui.NewMemo(func() toolRowSnap {
 		_, _ = a.app.Signals.Watch(kit.DomainChat), a.app.Signals.Watch(kit.DomainOverlays)
 		live, bgID := !tc.Done, ""

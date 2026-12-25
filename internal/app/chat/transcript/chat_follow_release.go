@@ -275,9 +275,20 @@ func watchDockMeasurement(cp *pane.ChatPane, reset, complete func()) {
 	})
 }
 
+// smoothDockHeightFor 包装 smoothDockHeight 并在主对话内联请求卡退场完毕当帧预还原被抑制前的底栏高度，
+// 消除内联请求卡卸载与 composer-dock 下一帧才测得新高度之间的 1 帧下坠回弹抖动。
+func (a *view) smoothDockHeightFor(cp *pane.ChatPane, floating bool, reduced func() bool) ui.Reader[float32] {
+	if cp == nil || !cp.InlineRequestHost {
+		return smoothDockHeight(cp, floating, reduced)
+	}
+	return smoothDockHeight(cp, floating, reduced, func() bool {
+		return chattools.HasInlineRequestFor(a.app, cp)
+	})
+}
+
 // smoothDockHeight 平滑追踪底部输入区占高，供对话流预留底部留白；
 // 浮动审批/提问卡作为纯浮层叠在输入区上方，不计入对话流底边距，避免弹窗/折叠/关闭带动消息流跳动。
-func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool) ui.Reader[float32] {
+func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, hasInlineReq ...func() bool) ui.Reader[float32] {
 	if !floating {
 		return ui.NewSignal(float32(0))
 	}
@@ -286,8 +297,9 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool) ui.
 	shrink := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
 	smooth := ui.NewAnimated(readHeight(), shrink)
 	snapping, measured := true, false
+	preSuppressH := float32(0)
 	watchDockMeasurement(cp, func() {
-		snapping, measured = true, false
+		snapping, measured, preSuppressH = true, false, 0
 	}, func() {
 		if snapping {
 			snapping = false
@@ -318,11 +330,34 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool) ui.
 			anim.JumpOrAnimate(smooth, target, shrink, instant)
 		})
 	}
+	var inlineActive func() bool
+	if len(hasInlineReq) > 0 && hasInlineReq[0] != nil {
+		inlineActive = hasInlineReq[0]
+		exitingSig := cp.EnsureApprovalExiting()
+		firstExit := true
+		ui.Watch(exitingSig.Get, func(exiting, wasExiting bool) {
+			if firstExit {
+				firstExit = false
+				return
+			}
+			if !exiting && wasExiting {
+				restoreH := preSuppressH
+				preSuppressH = 0
+				if !snapping && !inlineActive() && restoreH > smooth.Peek()+0.5 {
+					smooth.Jump(restoreH)
+					schedule()
+				}
+			}
+		})
+	}
 	first := true
-	ui.Watch(dock.Get, func(_, _ float32) {
+	ui.Watch(dock.Get, func(cur, prev float32) {
 		if first {
 			first = false
 			return
+		}
+		if inlineActive != nil && !snapping && measured && cur < prev-0.5 && preSuppressH <= 0 && ui.Untrack(inlineActive) {
+			preSuppressH = max(prev, smooth.Peek())
 		}
 		if snapping {
 			if height := readHeight(); height > 0 {

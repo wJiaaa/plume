@@ -315,7 +315,7 @@ func TestPluginEngineToolContextApprovalAndHumanBinding(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Approve 返回错误: %v", err)
 		}
-		gotApproved = approved
+		gotApproved = approved.Approved()
 		hResp, err := bound.AskHuman(ctx, workflow.HumanRequest{
 			Kind:    workflow.HumanKindQuestion,
 			Title:   "选择目标环境",
@@ -341,7 +341,7 @@ func TestPluginEngineToolContextApprovalAndHumanBinding(t *testing.T) {
 		Prompt:     agent.PromptConfig{ReadOnly: true},
 		Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			gotApprovalReq = req
-			return agent.DecisionAlwaysAllow, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}, nil
 		},
 		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 			gotHumanReq = req

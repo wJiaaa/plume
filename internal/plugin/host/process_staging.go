@@ -51,6 +51,7 @@ const (
 	defaultUIActionTimeoutMs         = 5000
 	defaultEngineModelsTimeoutMs     = 30000
 	defaultEngineSteerTimeoutMs      = 5000
+	defaultEnginePermissionTimeoutMs = 5000
 	defaultHookChannelConcurrency    = 4
 	defaultUIEventChannelConcurrency = 8
 )

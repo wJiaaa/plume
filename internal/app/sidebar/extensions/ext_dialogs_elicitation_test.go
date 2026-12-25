@@ -1,9 +1,7 @@
-// ext_dialogs_elicitation_test.go 回归验证 Wave 4A 扩展界面修复：
+// ext_dialogs_elicitation_test.go 验证扩展弹窗与托管连接器边界：
 // 1. 聚焦输入框时点击暗幕可关闭（Esc 仍先退焦再关窗，Saving 时才锁止暗幕关闭）；
-// 2. Elicitation FIFO 自动出队与多会话隔离防串显；
-// 3. 只读托管连接器禁配开关（保留单工具 AlwaysAllow / 重连 / OAuth）；
-// 4. 500 条钩子运行记录按会话精确隔离；
-// 5. 大记忆文件预览限 800 行有界截断提示。
+// 2. 只读托管连接器禁配开关（保留单工具 AlwaysAllow / 重连 / OAuth）；
+// 3. 大记忆文件预览限 800 行有界截断提示。
 package extensions
 
 import (
@@ -16,7 +14,6 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
-	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/commands/memory"
 )
 
@@ -84,142 +81,6 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 		t.Fatal("连接器编辑弹窗输入框聚焦时点击暗幕应立即关闭")
 	}
 	assertCleanExtSignals(t, srvTester)
-}
-
-func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
-	p := testPalette()
-	st := &stateext.ElicitationState{}
-
-	var answered []string
-	st.Enqueue(mcp.ElicitContext{
-		ServerID:   "srv-a",
-		ServerName: "Alpha MCP",
-		SessionID:  "s1",
-		Request: content.FormRequest{
-			Message: "请输入会话 s1 的参数",
-			Fields:  []content.FormField{{Name: "key", Label: "密钥名", Type: "string", Required: true}},
-		},
-	}, func(ans mcp.ElicitAnswer) error {
-		answered = append(answered, "s1:"+string(ans.Action))
-		return nil
-	})
-	st.Enqueue(mcp.ElicitContext{
-		ServerID:   "srv-b",
-		ServerName: "Beta MCP",
-		SessionID:  "s1",
-		Request: content.FormRequest{
-			Message: "请输入会话 s1 的第二条参数",
-			Fields:  []content.FormField{{Name: "env", Label: "目标环境", Type: "string"}},
-		},
-	}, func(ans mcp.ElicitAnswer) error {
-		answered = append(answered, "s1-2:"+string(ans.Action))
-		return nil
-	})
-
-	currentSID := ui.NewSignal("s2")
-	switchedTo := ""
-	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildElicitationCard(st, ElicitationHost{
-			Reduced:          true,
-			CurrentSessionID: currentSID.Get,
-			OnSwitchSession:  func(sid string) { switchedTo = sid },
-		})
-	}, 640, 680)
-
-	// 1. 当前在会话 s2：绝不串显 s1 的表单卡与提交按钮，仅显示轻提示与跳转按钮。
-	tester.Frame()
-	if _, ok := tester.Find("提交"); ok {
-		t.Fatalf("跨会话时严禁渲染表单提交按钮，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("其他会话有来自「Alpha MCP」的待补充信息请求（另有 1 条排队）"); !ok {
-		t.Fatalf("跨会话时应渲染轻提示条，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("前往处理"); err != nil {
-		t.Fatalf("点击前往处理失败：%v", err)
-	}
-	if switchedTo != "s1" {
-		t.Fatalf("前往处理应回调目标会话 s1，got=%q", switchedTo)
-	}
-
-	// 2. 切回会话 s1：展示 Alpha MCP 表单卡与 +1 排队；点击拒绝后自动出队激活 Beta MCP。
-	currentSID.Set("s1")
-	tester.Frame()
-	if _, ok := tester.Find("Alpha MCP 请求补充信息"); !ok {
-		t.Fatalf("匹配会话应渲染 Alpha MCP 表单卡，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("+1 排队"); !ok {
-		t.Fatalf("应展示 +1 排队徽标，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("拒绝提供"); err != nil {
-		t.Fatalf("点击拒绝提供失败：%v", err)
-	}
-	tester.Frame()
-	if st.Active == nil || st.Active.ServerID != "srv-b" || st.QueuedCount != 0 {
-		t.Fatalf("首条决议后应自动出队激活 Beta MCP：active=%+v queued=%d", st.Active, st.QueuedCount)
-	}
-	if _, ok := tester.Find("Beta MCP 请求补充信息"); !ok {
-		t.Fatalf("界面应自动切到 Beta MCP 表单卡，texts=%v", tester.Texts())
-	}
-	if len(answered) != 1 || answered[0] != "s1:decline" {
-		t.Fatalf("首条决议回调异常：%v", answered)
-	}
-	assertCleanExtSignals(t, tester)
-}
-
-func TestElicitationCardWelcomePageIsolatesBackgroundSession(t *testing.T) {
-	p := testPalette()
-	st := &stateext.ElicitationState{}
-	st.Enqueue(mcp.ElicitContext{
-		ServerID:   "srv-bg",
-		ServerName: "SecretMCP",
-		SessionID:  "s1",
-		Request: content.FormRequest{
-			Message: "请输入后台会话 s1 的生产凭证",
-			Fields:  []content.FormField{{Name: "token", Label: "生产令牌", Type: "string", Required: true}},
-		},
-	}, func(mcp.ElicitAnswer) error { return nil })
-
-	currentSID := ui.NewSignal("")
-	switchedTo := ""
-	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildElicitationCard(st, ElicitationHost{
-			Reduced:          true,
-			FilterBySession:  true,
-			CurrentSessionID: currentSID.Get,
-			OnSwitchSession:  func(sid string) { switchedTo = sid },
-		})
-	}, 640, 680)
-
-	// 1. 欢迎页（CurrentSessionID == ""）且 FilterBySession == true：不得串显后台会话 s1 的敏感表单。
-	tester.Frame()
-	if _, ok := tester.Find("提交"); ok {
-		t.Fatalf("欢迎页遇后台会话 Elicitation 严禁渲染提交按钮，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("请输入后台会话 s1 的生产凭证"); ok {
-		t.Fatalf("欢迎页遇后台会话 Elicitation 严禁渲染敏感表单正文，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("其他会话有来自「SecretMCP」的待补充信息请求"); !ok {
-		t.Fatalf("欢迎页应展示跨会话跳转轻提示，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("前往处理"); err != nil {
-		t.Fatalf("点击欢迎页前往处理失败：%v", err)
-	}
-	if switchedTo != "s1" {
-		t.Fatalf("点击前往处理应跳转至后台会话 s1，got=%q", switchedTo)
-	}
-
-	// 2. 切回源会话 s1 后恢复渲染完整表单卡。
-	currentSID.Set("s1")
-	tester.Frame()
-	if _, ok := tester.Find("SecretMCP 请求补充信息"); !ok {
-		t.Fatalf("切回源会话 s1 后应渲染完整表单卡，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("提交"); !ok {
-		t.Fatalf("切回源会话 s1 后应显示提交按钮，texts=%v", tester.Texts())
-	}
-	assertCleanExtSignals(t, tester)
 }
 
 func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.T) {

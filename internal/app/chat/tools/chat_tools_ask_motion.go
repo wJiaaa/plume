@@ -1,7 +1,8 @@
-// chat_tools_ask_motion.go 实现提问卡对勾缩放淡入与数字键帽 150ms 按压反馈状态（计时器归属卡片生命周期）。
+// chat_tools_ask_motion.go 实现提问卡 28×28 字母键帽/复选框、对勾缩放淡入与 150ms 按压反馈状态（计时器归属卡片生命周期）。
 package tools
 
 import (
+	"fmt"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -19,8 +20,16 @@ const (
 	askKeycapPressOffsetY  = float32(1)
 )
 
+// askLetterLabel 返回选项对应的字母键帽文本（A..Z），超出 26 项时回落数字序号。
+func askLetterLabel(idx int) string {
+	if idx >= 0 && idx < 26 {
+		return string(rune('A' + idx))
+	}
+	return fmt.Sprintf("%d", idx+1)
+}
+
 // askKeycapPressState 维护单张提问卡各键帽（0..optCount-1 为选项，optCount 为自定义行）的按压信号与独立定时复位器。
-// 因为选中「其他」获焦会卸载快捷键子树，所以计时器必须挂在卡片作用域的 ui.OnCleanup，而不是快捷键子树里。
+// 因为选中自定义行获焦会卸载快捷键子树，所以计时器必须挂在卡片作用域的 ui.OnCleanup，而不是快捷键子树里。
 type askKeycapPressState struct {
 	ctx      *ui.Context
 	pressed  []*ui.Signal[bool]
@@ -83,7 +92,7 @@ func (k *askKeycapPressState) dispose() {
 	}
 }
 
-// renderAskCheckEnter 渲染提问卡对勾（单选右侧、多选键帽内与「其他」多选共用），从 0.68 缩放到 1 并从 0 淡入到 1；
+// renderAskCheckEnter 渲染提问卡对勾（多选复选框与单选选中态共用），从 0.68 缩放到 1 并从 0 淡入到 1；
 // 减少动效时直接挂载终态。
 func renderAskCheckEnter(key string, size float32, colorFn func() s.Color, reducedFn func() bool) {
 	box := ui.Box().Key(key).Style(
@@ -105,28 +114,32 @@ func renderAskCheckEnter(key string, size float32, colorFn func() s.Color, reduc
 	}
 }
 
-func renderAskKeycap(key string, pal ui.Reader[theme.Palette], digit string, isMulti bool, selected, pressed ui.Reader[bool], reducedFn func() bool, topMargin float32) {
-	showCheck := func() bool { return isMulti && selected.Get() }
+func renderAskKeycap(
+	key string,
+	pal ui.Reader[theme.Palette],
+	letter string,
+	isMulti bool,
+	selected, pressed ui.Reader[bool],
+	reducedFn func() bool,
+	topMargin float32,
+) {
+	if isMulti {
+		renderAskMultiCheckbox(key, pal, selected, pressed, reducedFn, topMargin)
+		return
+	}
 	attrs := []s.Attr{
-		s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		s.Dynamic(func() s.Attr {
 			cur, sel := pal.Get(), selected.Get()
 			isDown := pressed != nil && pressed.Get() && (reducedFn == nil || !reducedFn())
-			if isMulti && sel {
-				// 已选实底键帽按压时保持实色，避免降透明度透出浅/深背景发灰发虚，按压反馈由缩放与下沉承担。
-				return s.Of(s.Background(cur.Ink), s.BorderWidth(0))
-			}
-			bg := cur.Ink.Alpha(theme.Lerp(0.055, 0.10, cur.DarkMix))
+			bg := cur.Ink.Alpha(theme.Lerp(0.05, 0.08, cur.DarkMix))
 			if sel {
-				bg = cur.Ink.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
+				bg = cur.Ink.Alpha(theme.Lerp(0.11, 0.16, cur.DarkMix))
 			}
 			if isDown {
-				bg = cur.Ink.Alpha(theme.Lerp(0.20, 0.28, cur.DarkMix))
+				bg = cur.Ink.Alpha(theme.Lerp(0.32, 0.38, cur.DarkMix))
 			}
-			if isMulti {
-				return s.Of(s.Background(bg), s.BorderWidth(1), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.18, cur.DarkMix))))
-			}
-			return s.Background(bg)
+			return s.Of(s.Radius(cur.RSM), s.Background(bg))
 		}),
 		ui.LivePose(func() s.Transform {
 			if pressed != nil && pressed.Get() && (reducedFn == nil || !reducedFn()) {
@@ -144,22 +157,83 @@ func renderAskKeycap(key string, pal ui.Reader[theme.Palette], digit string, isM
 		attrs = append(attrs, s.Margin(topMargin, 0, 0, 0))
 	}
 	ui.Box().Key(key).Style(attrs...).Children(func() {
-		ui.Show(showCheck, func() {
-			renderAskCheckEnter(
-				key+"-check",
-				11,
-				theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell }),
-				reducedFn,
-			)
-		})
-		ui.Show(func() bool { return !showCheck() }, func() {
-			ui.Text(digit).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(func() s.Color {
-				if cur := pal.Get(); selected.Get() {
+		ui.Text(letter).Style(
+			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+			s.TextColor(func() s.Color {
+				cur := pal.Get()
+				if selected.Get() {
 					return cur.Ink
-				} else {
-					return cur.InkMuted
 				}
-			}))
+				return cur.InkMuted
+			}),
+		)
+	})
+}
+
+func renderAskMultiCheckbox(
+	key string,
+	pal ui.Reader[theme.Palette],
+	selected, pressed ui.Reader[bool],
+	reducedFn func() bool,
+	topMargin float32,
+) {
+	wrapAttrs := []s.Attr{
+		s.Width(28), s.Height(28), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	}
+	if topMargin > 0 {
+		wrapAttrs = append(wrapAttrs, s.Margin(topMargin, 0, 0, 0))
+	}
+	ui.Box().Key(key).Style(wrapAttrs...).Children(func() {
+		ui.Box().Style(
+			s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Dynamic(func() s.Attr {
+				cur, sel := pal.Get(), selected.Get()
+				if sel {
+					return s.Of(s.Background(cur.Ink), s.BorderWidth(0))
+				}
+				return s.Of(s.Background(s.Transparent), s.BorderWidth(1.5), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.22, 0.28, cur.DarkMix))))
+			}),
+			ui.LivePose(func() s.Transform {
+				if pressed != nil && pressed.Get() && (reducedFn == nil || !reducedFn()) {
+					return s.Transform{Scale: askKeycapPressScale, Y: askKeycapPressOffsetY, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+				}
+				return s.Transform{OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+			}),
+		).Children(func() {
+			ui.Show(selected.Get, func() {
+				renderAskCheckEnter(
+					key+"-check",
+					11,
+					theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell }),
+					reducedFn,
+				)
+			})
 		})
 	})
+}
+
+func buildAskMetaPill(label func() string, pal ui.Reader[theme.Palette]) {
+	ui.Box().Style(s.Padding(1, 7), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RPill), s.Background(cur.Ink.Alpha(theme.Lerp(0.05, 0.09, cur.DarkMix))))
+		})).Children(func() {
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(pal)), s.SingleLine(true))
+	})
+}
+
+func askChoiceAttr(p theme.Palette, selected, reduced bool) s.Attr {
+	d := p.DarkMix
+	if selected {
+		return s.Of(
+			s.Radius(p.RBtn),
+			theme.HoverAttr(p.Animating || reduced),
+			s.Background(p.Ink.Alpha(theme.Lerp(0.06, 0.11, d))),
+		)
+	}
+	return s.Of(
+		s.Radius(p.RBtn),
+		theme.HoverAttr(p.Animating || reduced),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.04, 0.07, d)))),
+	)
 }

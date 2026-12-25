@@ -204,7 +204,7 @@ func TestApplyLoadedSessionIgnoresDisposedView(t *testing.T) {
 
 	view := &state.SessionView{Id: "s-del", Loading: true, Disposed: true}
 	a.Views["s-del"] = view
-	ctrl.applyLoadedSession("s-del", view, 0, nil, nil, session.ContextRecord{
+	ctrl.applyLoadedSession("s-del", view, 0, 0, nil, nil, session.ContextRecord{
 		PlanMode:            true,
 		DismissedChoiceCard: "card-1",
 	}, nil)
@@ -241,7 +241,7 @@ func TestApplyLoadedSessionMergesConcurrentQueueAndRespectsPlanModeRev(t *testin
 	a.AgentRuntime.Workflow.PlanModeBySess["s-merge-1"] = true
 	a.AgentRuntime.Workflow.PlanModeRev["s-merge-1"] = startRev + 1
 
-	ctrl.applyLoadedSession("s-merge-1", v1, startRev, nil, []session.QueueItem{
+	ctrl.applyLoadedSession("s-merge-1", v1, startRev, 0, nil, []session.QueueItem{
 		{ID: "q-disk-1", Origin: "user", Text: "磁盘已有"},
 	}, session.ContextRecord{PlanMode: false}, nil)
 
@@ -261,7 +261,7 @@ func TestApplyLoadedSessionMergesConcurrentQueueAndRespectsPlanModeRev(t *testin
 		},
 	}
 	a.Views["s-merge-2"] = v2
-	ctrl.applyLoadedSession("s-merge-2", v2, 0, nil, []session.QueueItem{
+	ctrl.applyLoadedSession("s-merge-2", v2, 0, 0, nil, []session.QueueItem{
 		{ID: "q-disk-1", Origin: "user", Text: "磁盘已有"},
 		{ID: "q-live-2", Origin: "child", Text: "加载期间新追加"},
 	}, session.ContextRecord{PlanMode: true}, nil)

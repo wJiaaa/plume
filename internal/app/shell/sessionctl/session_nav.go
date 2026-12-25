@@ -25,6 +25,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
@@ -82,17 +83,21 @@ func (s *Controller) publishSessionMetaEvent(kind, sessionID, paneID string) {
 	s.PublishSessionLifecycle(kind, sessionID, paneID)
 }
 
-func (s *Controller) otherSplitPaneFor(sessionID string) *pane.ChatPane {
+func (s *Controller) tryFocusOtherSplitPane(sessionID string) bool {
 	a := s.App
 	if !a.Composer.Panes.IsSplit() || sessionID == "" {
-		return nil
+		return false
 	}
 	other := a.Composer.Panes.PaneForSession(sessionID)
 	active := a.Composer.Panes.Active()
 	if other == nil || (active != nil && other.ID == active.ID) {
-		return nil
+		return false
 	}
-	return other
+	a.Signals.Batch(func() {
+		s.PrepareSessionSwitch(sessionID)
+		s.FocusPane(other)
+	})
+	return true
 }
 
 // FocusPane 在双分屏下将焦点原地切到已打开目标会话的另一窗格，同步面板状态并发布 session.focus_changed 事件。
@@ -149,8 +154,10 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		s.PersistPanelScope(prevID)
 	}
 	active := a.ActivePane()
-	// 因为首次水合目标会话面板叶子时内部可能触发 Notify(DomainPanel)，所以仅包裹会话提交与面板作用域激活，避免 ui.Watch 在 layout.Open 就位前误判，同时不改变后续 RestoreDraft 与 DomainChat 的通知顺序。
+	// 因为首次水合目标会话面板叶子或退出扩展页时内部会触发 Notify，须与会话提交同批原子落位，
+	// 避免先以旧会话 CurrentID 闪挂对话舞台再切目标页，同时不改变后续 RestoreDraft 与 DomainChat 的通知顺序。
 	a.Signals.Batch(func() {
+		s.PrepareSessionSwitch(sessionID)
 		active.SessionID = sessionID
 		active.BumpSessionEpoch()
 		a.CommitActiveSession(sessionID)
@@ -218,19 +225,18 @@ func (s *Controller) OpenSession(sessionID string) {
 	if !ok || a.SessionList.PendingDeletes[sessionID] {
 		return
 	}
-	s.PrepareSessionSwitch(sessionID)
 	if sessionID != "" {
 		sidebarsess.ExpandParentForSession(a, sessionID)
 		sidebarsess.MarkSessionViewed(a, s.SidebarSess, sessionID)
 	}
 	if a.CurrentID == sessionID {
+		s.PrepareSessionSwitch(sessionID)
 		if sessionID == "" {
 			a.ActivePane().EnsureComposer().PendingFocus = true
 		}
 		return
 	}
-	if other := s.otherSplitPaneFor(sessionID); other != nil {
-		s.FocusPane(other)
+	if s.tryFocusOtherSplitPane(sessionID) {
 		return
 	}
 	// 当前激活分屏为空白页且切往两屏之外的会话时，先保存当前空白草稿再自动收起分屏回到单屏打开。
@@ -253,13 +259,11 @@ func (s *Controller) StepHistory(delta int) {
 	if !ok {
 		return
 	}
-	s.PrepareSessionSwitch(targetID)
 	if targetID != "" {
 		sidebarsess.ExpandParentForSession(a, targetID)
 		sidebarsess.MarkSessionViewed(a, s.SidebarSess, targetID)
 	}
-	if other := s.otherSplitPaneFor(targetID); other != nil {
-		s.FocusPane(other)
+	if s.tryFocusOtherSplitPane(targetID) {
 		return
 	}
 	ps := a.ActivePaneScope()
@@ -314,6 +318,8 @@ func (s *Controller) ShowSession(sessionID string) {
 	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	startPlanRev := a.AgentRuntime.Workflow.PlanModeRev[sessionID]
+	startPermEntry, _ := a.AgentRuntime.Workflow.SessionPerm(sessionID)
+	startPermRev := startPermEntry.Rev
 	startDeliveryRev := a.AgentRuntime.Workflow.Delivery.Revision
 	cwd := a.SessionCWD(sessionID)
 	fileChangesMgr := a.AgentRuntime.Workflow.FileChanges
@@ -374,7 +380,7 @@ func (s *Controller) ShowSession(sessionID string) {
 				a.AgentRuntime.Workflow.EnsureInit()
 				a.AgentRuntime.Workflow.Delivery.StorePrewarmed(prewarmed.SessionID, prewarmed.ContentKey, prewarmed.Signature, prewarmed.Summary)
 			}
-			s.applyLoadedSession(sessionID, view, startPlanRev, records, queue, ctxRec, err)
+			s.applyLoadedSession(sessionID, view, startPlanRev, startPermRev, records, queue, ctxRec, err)
 			s.finishLoadGate(sessionID, gate, err)
 		})
 	})
@@ -477,6 +483,7 @@ func (s *Controller) applyLoadedSession(
 	sessionID string,
 	view *state.SessionView,
 	startPlanRev uint64,
+	startPermRev uint64,
 	records []session.Record,
 	queue []session.QueueItem,
 	ctxRec session.ContextRecord,
@@ -504,6 +511,7 @@ func (s *Controller) applyLoadedSession(
 	if a.AgentRuntime.Workflow.PlanModeRev[sessionID] == startPlanRev {
 		a.AgentRuntime.Workflow.PlanModeBySess[sessionID] = ctxRec.PlanMode
 	}
+	_, _ = a.AgentRuntime.Workflow.HydrateSessionPerm(sessionID, approval.PermissionMode(ctxRec.PermissionMode), startPermRev)
 	if ctxRec.DismissedChoiceCard != "" {
 		a.AgentRuntime.Workflow.ChoiceDismissed[sessionID] = ctxRec.DismissedChoiceCard
 	}

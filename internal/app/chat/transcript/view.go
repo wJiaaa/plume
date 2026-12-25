@@ -9,7 +9,9 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -305,4 +307,54 @@ func applyDropIconRise(el ui.Element, idx int, angle, restY float32, reduced boo
 			}
 		}),
 	)
+}
+
+// buildInlineRequestRow 在消息流底部（ItemInlineRequest）内联挂载当前会话审批/提问/计划/MCP 表单卡。
+func (a *view) buildInlineRequestRow(cp *pane.ChatPane) {
+	toolsHost := a.host.Tools
+	if toolsHost == nil && a.host.Composer != nil {
+		toolsHost = a.host.Composer.Tools
+	}
+	ui.Column().Key(paneScopedKey(cp, "inline-request-row")).Style(s.Width(s.Fill), s.Padding(0, 0, 6, 0)).Children(func() {
+		chattools.BuildInlineRequestFor(a.app, toolsHost, cp)
+	})
+}
+
+// inlineRequestAwayPill 在消息流底部待处理卡片被滚出视口时渲染暖琥珀色回跳胶囊，点击平滑回底并聚焦卡片。
+func inlineRequestAwayPill(key string, pal ui.Reader[theme.Palette], labelFn func() string, onClick func()) {
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Label:        labelFn,
+		Tooltip:      labelFn,
+		Tone:         primitive.ToneBare,
+		Height:       34,
+		CustomRadius: 17,
+		Padding:      s.Padding(0, 12, 0, 13),
+		Gap:          7,
+		Justify:      s.Center,
+		OnClick:      onClick,
+		ExtraStyle: []s.Attr{
+			s.BorderWidth(1),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Background(cur.Float),
+					s.BorderColor(cur.Warning.Alpha(theme.Lerp(0.42, 0.52, cur.DarkMix))),
+					s.Hover(s.BorderColor(cur.Warning)),
+					s.Shadow(s.BoxShadow{Y: 6, Blur: 18, Spread: -3, Color: s.RGBA(0, 0, 0, theme.Lerp(0.12, 0.44, cur.DarkMix))}),
+				)
+			}),
+			theme.MotionAttr(anim.BackToLatestTransition()),
+		},
+		Children: func(_ primitive.InteractiveState) {
+			ui.Box().Style(
+				s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
+				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+			)
+			ui.Text(labelFn).Style(
+				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+				s.TextColor(palInk(pal)),
+			)
+			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), s.TextColor(palMuted(pal)), s.NoShrink(true))
+		},
+	})
 }

@@ -490,7 +490,7 @@ func CheckRole(
 		return fmt.Errorf("role %q has invalid personaPolicy %q", id, personaPolicy)
 	}
 	switch permissionCeiling {
-	case "", "ask", "auto", "full":
+	case "", "ask", "auto", "bypass":
 	default:
 		return fmt.Errorf("role %q has invalid permissionCeiling %q", id, permissionCeiling)
 	}

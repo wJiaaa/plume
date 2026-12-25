@@ -114,11 +114,11 @@ func TestPermissionRequestGuardBlocksNilInputViaReqToolInputAllowAlwaysFalseAndD
 			tc.SetRegistry(reg)
 			tc.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 				humanAsked.Add(1)
-				return agent.DecisionDeny, nil
+				return agent.ApprovalDecision{Verdict: agent.VerdictDeny}, nil
 			})
-			dec, err := tc.ApproveDecision(ctx, tcCase.req)
-			if err != nil || dec != agent.DecisionDeny || humanAsked.Load() != 1 {
-				t.Fatalf("guard bypass detected! dec=%s humanAsked=%d err=%v", dec, humanAsked.Load(), err)
+			dec, err := tc.Approve(ctx, tcCase.req)
+			if err != nil || dec.Verdict != agent.VerdictDeny || humanAsked.Load() != 1 {
+				t.Fatalf("guard bypass detected! dec=%+v humanAsked=%d err=%v", dec, humanAsked.Load(), err)
 			}
 		})
 	}
@@ -164,7 +164,7 @@ func TestPermissionRequestGuardBlocksNilInputViaReqToolInputAllowAlwaysFalseAndD
 			if len(req.ToolInput) == 0 {
 				t.Errorf("expected tc.Approve to auto-populate req.ToolInput")
 			}
-			return agent.DecisionDeny, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny}, nil
 		},
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn: %v", err)
@@ -279,7 +279,7 @@ func TestBeforeHumanApproveDispatchedOnceForMCP(t *testing.T) {
 	ext.BindAgentLifecycle(a, bundle)
 
 	approver := func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 	}
 
 	// MCP 工具审批仅派发 1 次 BeforeHumanApprove。

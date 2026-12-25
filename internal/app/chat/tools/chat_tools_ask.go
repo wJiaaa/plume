@@ -1,377 +1,430 @@
-// chat_tools_ask.go 渲染 ask_user 默认 5 分钟非审批单选/多选问答卡（紧凑无分隔线浮卡、数字键帽/多选勾选、无缝自定义行与 1–9/0/Esc/Enter 快捷键）。
+// chat_tools_ask.go 渲染 Claude 风格 ask_user 内联/浮卡（512px 定宽、A/B/C/D 28px 键帽、44px 行高、单题单选直达与无分割线就地输入）。
 package tools
 
 import (
+	"cmp"
 	"fmt"
-	"maps"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
-	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-type askCardState struct {
-	selected                *ui.Signal[map[int]bool]
-	customOn, customFocused *ui.Signal[bool]
-	customText, focusTarget *ui.Signal[string]
-	customInput             ui.Element
-	scroll                  *ui.ScrollState
-	draft                   *askCardDraft
-	keyPress                *askKeycapPressState
-	reducedFn               func() bool
-	byFn                    func() string // 提问的拍档名（响应式）；为空时超时说法照旧
-}
+const (
+	inlineAskCardMaxWidth        = float32(512)
+	inlineAskPreviewCardMaxWidth = float32(700)
+	askOptionMinRowHeight        = float32(44)
+)
 
-func (st *askCardState) toggleOption(idx int, isMulti bool) {
-	cur := st.selected.Peek()
-	next := make(map[int]bool, len(cur)+1)
-	if isMulti {
-		maps.Copy(next, cur)
-		if next[idx] {
-			delete(next, idx)
-		} else {
-			next[idx] = true
+func askPayloadHasPreview(ap *workflow.AskUserInput) bool {
+	if ap == nil {
+		return false
+	}
+	for _, q := range ap.Questions {
+		for _, opt := range q.Options {
+			if strings.TrimSpace(opt.Preview) != "" {
+				return true
+			}
 		}
-		st.selected.Set(next)
-		st.draft.selected = next
-		return
 	}
-	next[idx] = true
-	st.selected.Set(next)
-	st.customOn.Set(false)
-	st.focusTarget.Set("")
-	st.draft.selected, st.draft.customOn = next, false
+	return false
 }
 
-func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
-	if isMulti && toggleOffIfMulti && st.customOn.Peek() {
-		st.customOn.Set(false)
-		st.focusTarget.Set("")
-		st.draft.customOn = false
-		return
-	}
-	st.customOn.Set(true)
-	st.draft.customOn = true
-	if !isMulti {
-		st.selected.Set(map[int]bool{})
-		st.draft.selected = map[int]bool{}
-	}
-	st.focusTarget.Set("custom")
-}
-
-// buildAskUserCardFor 画提问卡；readSrc 是请求的来源（如「小狐 · 审批群」），非空时和批准卡一样写在头部右侧，
-// 底部写「超时后X会自己决定」，X 取来源里的拍档名。
+// buildAskUserCardFor 渲染 ask_user 单题或多题步进问答卡：
+// 单题单选点击选项或按字母/数字键直接提交（省去多余底栏）；多选/多题/文本/数值保留轻量底栏。
 func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, readSrc func() string) {
 	ap := pa.AskPayload
-	if ap == nil {
+	if ap == nil || len(ap.Questions) == 0 {
 		return
 	}
 	c, pal, blocked := ui.Current(), theme.Reader(), a.swapBlocked
 	reqID := pa.Req.ID
-	collapsedPtr := a.paneCollapsedApprovalPtr(cp)
-	collapsedSig := ui.NewSignal(collapsedPtr != nil && *collapsedPtr == reqID)
 	expiryReader := approvalExpirySignal(pa.ExpiresAt)
-	draft := a.host.askDraft(c, reqID, ap)
+	draft := a.host.askDraft(reqID, ap)
 	reducedMemo := ui.NewMemo(a.readEffectiveReduced)
-	st := &askCardState{
-		byFn: func() string {
-			if readSrc == nil {
-				return ""
-			}
-			return requestBy(readSrc())
-		},
-		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
-		customFocused: ui.NewSignal(false), customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""),
-		scroll: ui.NewScrollState(), draft: draft,
-		keyPress:  newAskKeycapPressState(c, len(ap.Options)),
-		reducedFn: reducedMemo.Get,
+	byFn := func() string {
+		if readSrc == nil {
+			return ""
+		}
+		return requestBy(readSrc())
 	}
-	ui.OnCleanup(st.keyPress.dispose)
-	ui.Watch(st.customText.Get, func(v, _ string) { draft.customText = v })
-	isMulti := ap.SelectionMode == "multi"
-	submitAnswer := func() {
-		if pa.Answering || a.host.ResolveAskUser == nil {
+	st := newAskCardState(c, ap, draft, reducedMemo.Get, byFn)
+
+	submitted := false
+	submitAll := func() {
+		if submitted || pa.Answering || a.host.ResolveAskUser == nil {
 			return
 		}
-		if reply, ok := buildAskReplyValues(ap, st.selected.Peek(), st.customOn.Peek(), st.customText.Peek(), isMulti); ok {
+		if reply, ok := st.buildReply(); ok {
+			submitted = true
 			delete(a.host.askDrafts, reqID)
 			a.host.ResolveAskUser(reqID, reply)
 		}
 	}
-	canSubmitMemo := ui.NewMemo(func() bool {
-		_, ok := buildAskReplyValues(ap, st.selected.Get(), st.customOn.Get(), st.customText.Get(), isMulti)
-		return ok
-	})
-	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
-	a.styleComposerFloatCard(card, locales.AskUserCardTitle)
-	openReader := func() bool { return !collapsedSig.Get() }
-	card.Children(func() {
-		a.buildAskHeader(cp, reqID, strings.TrimSpace(ap.Question), readSrc, isMulti, readExtra, expiryReader, collapsedSig, collapsedPtr, pa.Answering, pal)
-		anim.PlumeCollapsibleBlockOnSurface(paneScopedKey(cp, "ask-collapse-"+reqID), openReader, a.app.ReduceMotion(), pal.Peek().Float, func() {
-			if strings.TrimSpace(ap.ActionURL) != "" {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa) })
-			}
-			if len(ap.Options) > 0 {
-				winSize := c.Size()
-				maxScrollLen := func() s.Length {
-					return s.Px(clampApprovalCardScrollMaxH(winSize.Get().Height, cp, 240, ap.AllowCustomInput))
-				}
-				scrollWrap := layout.NativeScroll(paneScopedKey(cp, "ask-scroll-"+reqID), st.scroll, layout.NativeScrollOptions{
-					FitContent: true, GuardNested: true, TopInset: 2,
-					BottomInset:    func() float32 { return 4 },
-					EdgeFadeColor:  func() s.Color { return pal.Get().Float },
-					EdgeFadeHeight: 18,
-					OnScrollElement: func(sc ui.Element) {
-						sc.Style(s.MaxHeight(maxScrollLen))
-					},
-				}, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 8, 6, 8), s.Gap(2)).Children(func() {
-						for idx, opt := range ap.Options {
-							a.buildAskOptionRow(cp, reqID, idx, opt, isMulti, st, pal)
-						}
-					})
+	declineAll := func() {
+		if submitted || pa.Answering || a.host.ResolveAskUser == nil {
+			return
+		}
+		submitted = true
+		delete(a.host.askDrafts, reqID)
+		a.host.ResolveAskUser(reqID, workflow.AskUserReply{Outcome: workflow.AskOutcomeDismissed})
+	}
+	primaryAction := func() {
+		if submitted || pa.Answering {
+			return
+		}
+		curIdx := st.step.Peek()
+		curSt := st.peekCurrent()
+		if curSt.question.EffectiveKind() == workflow.AskKindNumber && curSt.numberVal.Peek() == nil {
+			st.setNumber(curIdx, defaultAskNumber(curSt.question))
+		}
+		if _, ok := curSt.peekAnswer(); !ok {
+			return
+		}
+		if !st.isWizard() {
+			submitAll()
+			return
+		}
+		if curIdx < len(st.steps)-1 {
+			st.goToStep(curIdx + 1)
+			return
+		}
+		if missing := st.firstUnansweredStep(); missing >= 0 {
+			st.goToStep(missing)
+			return
+		}
+		submitAll()
+	}
+	skipAction := func() {
+		if submitted || pa.Answering {
+			return
+		}
+		curIdx := st.step.Peek()
+		curSt := st.peekCurrent()
+		if !curSt.question.AllowSkip {
+			return
+		}
+		if !st.isWizard() {
+			if a.host.ResolveAskUser != nil {
+				submitted = true
+				delete(a.host.askDrafts, reqID)
+				a.host.ResolveAskUser(reqID, workflow.AskUserReply{
+					Outcome: workflow.AskOutcomeAnswered,
+					Answers: []workflow.AskAnswer{{
+						QuestionID: curSt.question.ID,
+						Skipped:    true,
+						Notes:      strings.TrimSpace(curSt.notes.Peek()),
+					}},
 				})
-				scrollWrap.Style(s.MaxHeight(maxScrollLen))
 			}
-			if ap.AllowCustomInput {
-				if len(ap.Options) > 0 {
-					ui.Box().Style(
-						s.Width(s.Fill), s.Height(1), s.Margin(2, 12, 2, 12),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Background(cur.LineSoft) }),
-					)
-				}
-				a.buildAskCustomRow(cp, reqID, len(ap.Options), isMulti, st, pal, submitAnswer)
+			return
+		}
+		st.markSkipped(curIdx)
+		if curIdx < len(st.steps)-1 {
+			st.goToStep(curIdx + 1)
+			return
+		}
+		if missing := st.firstUnansweredStep(); missing >= 0 {
+			st.goToStep(missing)
+			return
+		}
+		submitAll()
+	}
+
+	maxW := inlineAskCardMaxWidth
+	if askPayloadHasPreview(ap) {
+		maxW = inlineAskPreviewCardMaxWidth
+	}
+	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID)).Focusable()
+	a.styleRequestCard(card, cp, maxW, locales.AskUserCardTitle)
+	if st.isWizard() {
+		cardSz := card.Size()
+		ui.Watch(cardSz.Get, func(sz, _ ui.Size) {
+			if sz.Height > st.wizardMinH.Peek()+0.5 {
+				st.wizardMinH.Set(sz.Height)
 			}
-			a.buildAskFooter(cp, reqID, pa, ap, st, canSubmitMemo, pal, submitAnswer)
+		})
+		card.Style(s.MinHeight(func() s.Length { return s.Px(st.wizardMinH.Get()) }))
+	}
+	card.Children(func() {
+		a.buildAskHeader(cp, reqID, st, readSrc, readExtra, expiryReader, pa.Answering, declineAll, pal)
+		if ap.Action != nil && ap.Action.DisplayHost() != "" {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa) })
+		}
+		ui.DynamicOn(st.step.Get, func(stepIdx int) {
+			if stepIdx < 0 || stepIdx >= len(st.steps) {
+				return
+			}
+			stepSt := st.steps[stepIdx]
+			switch stepSt.question.EffectiveKind() {
+			case workflow.AskKindText:
+				a.buildAskTextKindBody(cp, reqID, stepIdx, stepSt, st, pal, primaryAction)
+			case workflow.AskKindNumber:
+				a.buildAskNumberKindBody(cp, reqID, stepIdx, stepSt, st, pal, primaryAction)
+			default:
+				a.buildAskChoiceKindBody(cp, reqID, stepIdx, stepSt, st, pal, submitAll, primaryAction)
+			}
+			instant := st.isInstantSingleChoice(stepSt)
+			if !st.isWizard() && !instant {
+				a.buildAskSingleQuestionNotes(cp, reqID, stepIdx, stepSt, st, pal, primaryAction)
+			}
+			if !instant || stepSt.question.AllowSkip {
+				a.buildAskFooter(cp, reqID, pa, stepIdx, stepSt, st, pal, instant, primaryAction, skipAction)
+			}
 		})
 		// MyGo 1.0 ui.Shortcut 命中即消费按键截断 IME：必须通过响应式门控在任意输入框获焦或弹层开启时整组卸载。
 		canConsumeMemo := ui.NewMemo(func() bool {
 			_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
 			_, _ = card.FocusWithin(), c.Root().FocusWithin()
-			customFocused := st.customFocused.Get() || st.focusTarget.Get() == "custom" || (st.customInput != (ui.Element{}) && st.customInput.Focused())
-			return !collapsedSig.Get() && !customFocused && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
+			inputFocused := st.customFocused.Get() || st.focusTarget.Get() != "" || (st.customInput != (ui.Element{}) && st.customInput.Focused())
+			return !inputFocused && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
 		})
-		ui.Show(canConsumeMemo, func() { a.registerAskCardShortcuts(reqID, ap, st, isMulti, submitAnswer) })
+		ui.Show(canConsumeMemo, func() { a.registerAskCardShortcuts(st, submitAll, primaryAction, skipAction, declineAll) })
 	})
 }
 
-func (a *view) buildAskHeader(
+func (a *view) buildAskChoiceKindBody(
 	cp *state.ChatPane,
-	reqID, headline string, readSrc func() string,
-	isMulti bool,
-	readExtra func() int,
-	expiryReader ui.Reader[string],
-	collapsedSig *ui.Signal[bool],
-	collapsedPtr *string,
-	disabled bool,
+	reqID string,
+	stepIdx int,
+	stepSt *askStepState,
+	st *askCardState,
 	pal ui.Reader[theme.Palette],
+	submitAll func(),
+	primaryAction func(),
 ) {
 	c := ui.Current()
-	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
-	openReader := func() bool { return !collapsedSig.Get() }
-	toggleCollapse := func() {
-		next := !collapsedSig.Peek()
-		if collapsedPtr != nil {
-			if *collapsedPtr = ""; next {
-				*collapsedPtr = reqID
+	q := stepSt.question
+	instant := st.isInstantSingleChoice(stepSt)
+	if a.inlineMode || len(q.Options) == 0 {
+		// 消息流内联卡片严禁嵌套独立滚动条，所有选项与就地自由输入行平铺展现。
+		ui.Column().Style(s.Width(s.Fill), s.Padding(2, 6, 8, 6), s.Gap(2)).Children(func() {
+			for optIdx, opt := range q.Options {
+				a.buildAskOptionRow(cp, reqID, stepIdx, optIdx, opt, stepSt, st, pal, instant, submitAll)
 			}
-		}
-		collapsedSig.Set(next)
-		a.app.Signals.Notify(kit.DomainOverlays)
-	}
-	hdrHovered, toggleHovered := ui.NewSignal(false), ui.NewSignal(false)
-	caretCol := cardChevronColor(pal, func() bool { return hdrHovered.Get() || toggleHovered.Get() })
-	metaStyle := approvalCardMetaStyle(pal)
-
-	ui.Column().Key(paneScopedKey(cp, "ask-head-wrap-"+reqID)).Style(s.Width(s.Fill), s.Gap(4), s.Dynamic(func() s.Attr {
-		if collapsedSig.Get() {
-			return s.Padding(9, 12, 9, 16)
-		}
-		return s.Padding(10, 12, 4, 16)
-	})).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Dynamic(func() s.Attr {
-			if collapsedSig.Get() {
-				return s.Align(s.Center)
+			if q.AllowCustomInput {
+				a.buildAskCustomRow(cp, reqID, stepIdx, stepSt, st, pal, instant, primaryAction)
 			}
-			return s.Align(s.Start)
-		})).Children(func() {
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:        paneScopedKey(cp, "ask-head-"+reqID),
-				Label:      func() string { return readMsgs().AskUserCardTitle() },
-				Tone:       primitive.ToneBare,
-				Align:      s.Stretch,
-				Expanded:   openReader,
-				ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
-				OnHover:    hdrHovered.Set,
-				OnClick:    toggleCollapse,
-				Children: func(_ primitive.InteractiveState) {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Dynamic(func() s.Attr {
-						if collapsedSig.Get() {
-							return s.Align(s.Center)
-						}
-						return s.Align(s.Start)
-					})).Children(func() {
-						ui.Icon(icons.CircleHelp).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(pal)), s.NoShrink(true), s.When(openReader, s.Margin(2, 0, 0, 0)))
-						ui.Text(func() string {
-							if headline != "" {
-								return headline
-							}
-							return readMsgs().AskUserCardTitle()
-						}).Style(
-							s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.LineHeight(1.4),
-							s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0),
-							s.When(collapsedSig.Get, s.SingleLine(true)),
-						)
-					})
-				},
-			})
-			ui.Row().Style(s.NoShrink(true), s.Gap(2), s.Align(s.Center)).Children(func() {
-				if readSrc != nil {
-					ui.Show(func() bool { return strings.TrimSpace(readSrc()) != "" }, func() {
-						ui.Box().Style(s.Margin(0, 4, 0, 0)).Children(func() { buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+reqID), readSrc) })
-					})
-				}
-				primitive.ClickableBox(primitive.ClickableBoxSpec{
-					Key:        paneScopedKey(cp, "ask-toggle-"+reqID),
-					Tone:       primitive.ToneGhost,
-					Radius:     primitive.RadiusSM,
-					Width:      22,
-					Height:     22,
-					Justify:    s.Center,
-					ShrinkZero: true,
-					Label: func() string {
-						if collapsedSig.Get() {
-							return readMsgs().ApprovalExpandCard()
-						}
-						return readMsgs().ApprovalCollapseCard()
-					},
-					Expanded: openReader,
-					OnHover:  toggleHovered.Set,
-					OnClick:  toggleCollapse,
-					Children: func(_ primitive.InteractiveState) {
-						anim.RotatingChevron(openReader, 13, caretCol.Get, 0, a.app.ReduceMotion())
-					},
-				})
-				dismissFn := func() string { return readMsgs().AskUserDismissButton() }
-				action.IconButton(action.IconSpec{
-					Key:      paneScopedKey(cp, "ask-decline-"+reqID),
-					Icon:     icons.Close,
-					Label:    dismissFn,
-					Tooltip:  dismissFn,
-					Size:     22,
-					IconSize: 13,
-					Disabled: func() bool { return disabled },
-					OnClick: func() {
-						if a.host.ResolveAskUser != nil {
-							delete(a.host.askDrafts, reqID)
-							a.host.ResolveAskUser(reqID, statewf.AskUserReply{Declined: true})
-						}
-					},
-				})
-			})
 		})
-		// 将多选标签、队列计数与失效倒计时下沉至标题下方独立紧凑副行，避免窄侧栏下挤压标题成竖条。
-		ui.Show(func() bool {
-			return isMulti || (readExtra != nil && readExtra() > 0) || (expiryReader != nil && expiryReader.Get() != "")
+	} else {
+		// 浮卡/嵌入子窗格模式仅滚动选项列表，把就地自由输入行固定在列表正下方（无分割线）防止矮窗裁切。
+		winSize := c.Size()
+		maxScrollLen := func() s.Length {
+			return s.Px(clampApprovalCardScrollMaxH(winSize.Get().Height, cp, 280, q.AllowCustomInput))
+		}
+		bottomPad := float32(8)
+		if q.AllowCustomInput {
+			bottomPad = 2
+		}
+		scrollWrap := layout.NativeScroll(paneScopedKey(cp, fmt.Sprintf("ask-scroll-%s-%d", reqID, stepIdx)), st.scroll, layout.NativeScrollOptions{
+			FitContent: true, GuardNested: true, TopInset: 2,
+			BottomInset:    func() float32 { return 4 },
+			EdgeFadeColor:  func() s.Color { return pal.Get().Float },
+			EdgeFadeHeight: 18,
+			OnScrollElement: func(sc ui.Element) {
+				sc.Style(s.MaxHeight(maxScrollLen))
+			},
 		}, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 0, 23), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				if isMulti {
-					ui.Box().Style(s.Padding(1, 6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RPill), s.Background(cur.Ink.Alpha(theme.Lerp(0.05, 0.09, cur.DarkMix))))
-						})).Children(func() {
-						ui.Text(func() string {
-							return readMsgs().AskUserMultiBadge()
-						}).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(pal)), s.SingleLine(true))
-					})
+			ui.Column().Style(s.Width(s.Fill), s.Padding(2, 6, bottomPad, 6), s.Gap(2)).Children(func() {
+				for optIdx, opt := range q.Options {
+					a.buildAskOptionRow(cp, reqID, stepIdx, optIdx, opt, stepSt, st, pal, instant, submitAll)
 				}
-				a.renderQueuedMoreMeta(paneScopedKey(cp, "ask-more-"+reqID), readExtra, pal)
-				renderExpiryMetaText(expiryReader, metaStyle)
 			})
 		})
+		scrollWrap.Style(s.MaxHeight(maxScrollLen))
+		if q.AllowCustomInput {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(0, 6, 8, 6)).Children(func() {
+				a.buildAskCustomRow(cp, reqID, stepIdx, stepSt, st, pal, instant, primaryAction)
+			})
+		}
+	}
+	a.buildAskOptionPreviewPane(cp, reqID, stepIdx, stepSt, pal)
+}
+
+func (a *view) buildAskTextKindBody(
+	cp *state.ChatPane,
+	reqID string,
+	stepIdx int,
+	stepSt *askStepState,
+	st *askCardState,
+	pal ui.Reader[theme.Palette],
+	primaryAction func(),
+) {
+	c := ui.Current()
+	q := stepSt.question
+	placeholderFn := func() string {
+		if ph := strings.TrimSpace(q.Placeholder); ph != "" {
+			return ph
+		}
+		return locales.In(c.Locale()).AskUserTextPlaceholder()
+	}
+	ui.OnCleanup(func() {
+		st.customFocused.Set(false)
+		st.customInput = ui.Element{}
+	})
+	ui.Box().Style(s.Width(s.Fill), s.Padding(4, 16, 8, 16)).Children(func() {
+		_, ta := form.TextArea(form.TextAreaSpec{
+			BoxKey:      paneScopedKey(cp, fmt.Sprintf("ask-text-box-%s-%d", reqID, stepIdx)),
+			InputKey:    paneScopedKey(cp, fmt.Sprintf("ask-text-in-%s-%d", reqID, stepIdx)),
+			Value:       stepSt.customText,
+			Label:       placeholderFn,
+			Placeholder: placeholderFn,
+			MinLines:    3,
+			MaxLines:    6,
+			FontSize:    theme.FontControl,
+			LineHeight:  1.45,
+			Ref:         &st.customInput,
+			OnChange: func(v string) {
+				if stepSt.skipped.Peek() && strings.TrimSpace(v) != "" {
+					stepSt.skipped.Set(false)
+					stepSt.draft.skipped = false
+				}
+			},
+			OnTextKey: func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEnter && k.Mods == ui.Cmd {
+					stepSt.customText.Set(k.Text())
+					primaryAction()
+					return true
+				}
+				if k.Key == ui.KeyEscape && k.Mods == 0 {
+					st.focusTarget.Set("")
+					return true
+				}
+				return false
+			},
+		})
+		ta.FocusBind(st.focusTarget, "text").OnFocus(st.customFocused.Set)
 	})
 }
 
-func askChoiceAttr(p theme.Palette, selected, reduced bool) s.Attr {
-	d := p.DarkMix
-	if selected {
-		return s.Of(
-			s.Radius(p.RBtn),
-			theme.HoverAttr(p.Animating || reduced),
-			s.Background(p.Ink.Alpha(theme.Lerp(0.055, 0.10, d))),
-			s.BorderWidth(1),
-			s.BorderColor(p.Ink.Alpha(theme.Lerp(0.11, 0.17, d))),
-		)
+func (a *view) buildAskNumberKindBody(
+	cp *state.ChatPane,
+	reqID string,
+	stepIdx int,
+	stepSt *askStepState,
+	st *askCardState,
+	pal ui.Reader[theme.Palette],
+	primaryAction func(),
+) {
+	c := ui.Current()
+	q := stepSt.question
+	minV, maxV, stepV := askNumberBounds(q)
+	initVal := defaultAskNumber(q)
+	if cur := stepSt.numberVal.Peek(); cur != nil {
+		initVal = *cur
 	}
-	return s.Of(
-		s.Radius(p.RBtn),
-		theme.HoverAttr(p.Animating || reduced),
-		s.Background(s.Transparent),
-		s.BorderWidth(1),
-		s.BorderColor(s.Transparent),
-		s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.035, 0.06, d)))),
-	)
+	numSig := ui.NewSignal(initVal)
+	ui.Column().Style(s.Width(s.Fill), s.Padding(4, 16, 8, 16), s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10), s.Wrap(true)).Children(func() {
+			form.NumberField(form.NumberFieldSpec{
+				Key:   paneScopedKey(cp, fmt.Sprintf("ask-num-%s-%d", reqID, stepIdx)),
+				Label: cmp.Or(strings.TrimSpace(q.Placeholder), strings.TrimSpace(q.Header), q.Question),
+				Value: numSig,
+				Min:   minV,
+				Max:   maxV,
+				Step:  stepV,
+				Width: 132,
+				Unit:  q.Unit,
+				OnChange: func(next float64) {
+					st.setNumber(stepIdx, next)
+				},
+			})
+			if hintFn := askNumberRangeHintFn(c, q); hintFn != nil {
+				ui.Text(hintFn).Style(s.FontSize(theme.FontLabel), s.TextColor(palFaint(pal)))
+			}
+		})
+	})
+	_ = primaryAction
 }
 
-func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o statewf.AskUserOption, isMulti bool, st *askCardState, pal ui.Reader[theme.Palette]) {
-	pickedMemo := ui.NewMemo(func() bool { return st.selected.Get()[i] })
+func (a *view) buildAskOptionRow(
+	cp *state.ChatPane,
+	reqID string,
+	stepIdx, optIdx int,
+	o workflow.AskOption,
+	stepSt *askStepState,
+	st *askCardState,
+	pal ui.Reader[theme.Palette],
+	instantSubmit bool,
+	submitAll func(),
+) {
+	pickedMemo := ui.NewMemo(func() bool { return stepSt.selected.Get()[optIdx] })
+	hoveredSig := ui.NewSignal(false)
+	isMulti := stepSt.isMulti
 	action.RowSurface(primitive.ClickableBoxSpec{
-		Key:      paneScopedKey(cp, fmt.Sprintf("ask-opt-%s-%d", reqID, i)),
+		Key:      paneScopedKey(cp, fmt.Sprintf("ask-opt-%s-%d-%d", reqID, stepIdx, optIdx)),
 		Label:    func() string { return o.Label },
 		Tone:     primitive.ToneBare,
 		Radius:   primitive.RadiusBtn,
-		Padding:  s.Padding(5, 7),
+		Padding:  s.Padding(7, 10),
 		Selected: pickedMemo.Get,
 		ExtraStyle: []s.Attr{
+			s.MinHeight(askOptionMinRowHeight),
 			s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), pickedMemo.Get(), st.reducedFn()) }),
 		},
-		OnClick: func() { st.toggleOption(i, isMulti) },
+		OnHover: func(hovered bool) {
+			hoveredSig.Set(hovered)
+			if hovered && strings.TrimSpace(o.Preview) != "" {
+				stepSt.previewIdx.Set(optIdx)
+				stepSt.draft.previewOptIdx = optIdx
+			}
+		},
+		OnClick: func() {
+			st.toggleOption(stepIdx, optIdx)
+			if instantSubmit {
+				submitAll()
+			}
+		},
 		Children: func(_ primitive.InteractiveState) {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Start)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(11), s.Align(s.Center)).Children(func() {
 				renderAskKeycap(
-					paneScopedKey(cp, fmt.Sprintf("ask-key-%s-%d", reqID, i)),
-					pal, fmt.Sprintf("%d", i+1), isMulti, pickedMemo, st.keyPress.signal(i), st.reducedFn, 1,
+					paneScopedKey(cp, fmt.Sprintf("ask-key-%s-%d-%d", reqID, stepIdx, optIdx)),
+					pal, askLetterLabel(optIdx), isMulti, pickedMemo, stepSt.keyPress.signal(optIdx), st.reducedFn, 0,
 				)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-					ui.Text(o.Label).Style(s.FontSize(theme.FontControl), s.LineHeight(1.4), s.TextColor(palInk(pal)), s.Dynamic(func() s.Attr {
-						if pickedMemo.Get() {
-							return s.FontWeight(theme.WeightMedium)
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Text(o.Label).Style(s.FontSize(theme.FontBody), s.LineHeight(1.38), s.TextColor(palInk(pal)), s.Dynamic(func() s.Attr {
+							if pickedMemo.Get() {
+								return s.FontWeight(theme.WeightMedium)
+							}
+							return s.FontWeight(theme.WeightRegular)
+						}))
+						if o.Recommended {
+							ui.Box().Style(s.Padding(1, 6), s.NoShrink(true), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RPill), s.Background(cur.Accent.Alpha(theme.Lerp(0.10, 0.18, cur.DarkMix))))
+							})).Children(func() {
+								ui.Text(locales.AskUserRecommendedBadge).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
+									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+										return cur.Accent.Mix(s.RGB(255, 255, 255), theme.Lerp(0, 0.28, cur.DarkMix))
+									})))
+							})
 						}
-						return s.FontWeight(theme.WeightRegular)
-					}))
+					})
 					if o.Description != "" {
-						ui.Text(o.Description).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.35), s.TextColor(palMuted(pal)))
+						ui.Text(o.Description).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.38), s.TextColor(palFaint(pal)))
 					}
 				})
-				if o.Recommended {
-					ui.Box().Style(s.Margin(1, 0, 0, 0), s.Padding(1, 6), s.NoShrink(true), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RPill), s.Background(cur.Accent.Alpha(theme.Lerp(0.10, 0.18, cur.DarkMix))))
-					})).Children(func() {
-						ui.Text(locales.AskUserRecommendedBadge).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-								return cur.Accent.Mix(s.RGB(255, 255, 255), theme.Lerp(0, 0.28, cur.DarkMix))
-							})))
-					})
-				}
 				if !isMulti {
-					// 固定右侧对勾槽位，避免选中时挤窄选项文字导致长说明换行。
-					ui.Box().Style(s.Width(13), s.Height(13), s.Margin(3, 2, 0, 0), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Box().Style(s.Width(18), s.Height(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Show(pickedMemo, func() {
 							renderAskCheckEnter(
-								paneScopedKey(cp, fmt.Sprintf("ask-check-%s-%d", reqID, i)),
-								13, palMuted(pal), st.reducedFn,
+								paneScopedKey(cp, fmt.Sprintf("ask-check-%s-%d-%d", reqID, stepIdx, optIdx)),
+								14, palAccent(pal), st.reducedFn,
 							)
+						})
+						ui.Show(func() bool { return !pickedMemo.Get() && hoveredSig.Get() }, func() {
+							ui.Icon(icons.ArrowRight).Style(s.Width(14), s.Height(14), s.TextColor(palFaint(pal)))
 						})
 					})
 				}
@@ -380,221 +433,201 @@ func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o stat
 	})
 }
 
-func (a *view) buildAskCustomRow(cp *state.ChatPane, reqID string, optCount int, isMulti bool, st *askCardState, pal ui.Reader[theme.Palette], submitAnswer func()) {
-	readMsgs, digit := func() locales.Messages { return locales.In(ui.Current().Locale()) }, "0"
-	if optCount < 9 {
-		digit = fmt.Sprintf("%d", optCount+1)
-	}
-	ui.OnCleanup(func() { st.customFocused.Set(false) })
-	ui.Box().Style(s.Width(s.Fill), s.Padding(0, 8, 0, 8)).Children(func() {
-		ui.Row().Key(paneScopedKey(cp, "ask-custom-"+reqID)).Style(
-			s.Width(s.Fill), s.Padding(5, 7), s.Gap(9), s.Align(s.Center), s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), st.customOn.Get(), st.reducedFn()) }),
-		).Children(func() {
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:        paneScopedKey(cp, "ask-other-lbl-"+reqID),
-				Label:      func() string { return readMsgs().AskUserOtherLabel() },
-				Tone:       primitive.ToneBare,
-				ShrinkZero: true,
-				OnClick:    func() { st.selectCustom(isMulti, true) },
-				Children: func(_ primitive.InteractiveState) {
-					ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
-						renderAskKeycap(
-							paneScopedKey(cp, fmt.Sprintf("ask-key-%s-custom", reqID)),
-							pal, digit, isMulti, st.customOn, st.keyPress.signal(optCount), st.reducedFn, 0,
-						)
-						ui.Text(func() string { return readMsgs().AskUserOtherLabel() }).Style(s.FontSize(theme.FontControl), s.SingleLine(true), s.Dynamic(func() s.Attr {
-							cur := pal.Get()
-							if st.customOn.Get() {
-								return s.Of(s.FontWeight(theme.WeightMedium), s.TextColor(cur.Ink))
-							}
-							return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.InkMuted))
-						}))
-					})
-				},
-			})
-			// 因为 TextInputBase 仅在自身高度大于单行行高时自动垂直居中文本与光标，所以直接作为外层 Row 子项承载 22px 高度，避免纵向 ui.Box 顶对齐造成偏移。
-			inp := ui.TextInputBase(st.customText).Placeholder(func() string { return readMsgs().AskUserCustomPlaceholder() }).OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEnter && k.Mods == 0 {
-					st.customText.Set(k.Text())
-					submitAnswer()
-					return true
-				}
-				if k.Key == ui.KeyEscape && k.Mods == 0 {
-					st.focusTarget.Set("")
-					return true
-				}
-				return false
-			})
-			inp.Key(paneScopedKey(cp, "ask-custom-in-"+reqID)).Style(
-				s.Grow(1), s.MinWidth(0), s.Height(22), s.FontSize(theme.FontControl),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
-			).Ref(&st.customInput).FocusBind(st.focusTarget, "custom").ContextMenu(theme.EditContextMenu).OnFocus(func(focused bool) {
-				st.customFocused.Set(focused)
-				if focused && !st.customOn.Peek() {
-					st.selectCustom(isMulti, false)
-				}
-			})
-		})
+func (a *view) buildAskCustomRow(
+	cp *state.ChatPane,
+	reqID string,
+	stepIdx int,
+	stepSt *askStepState,
+	st *askCardState,
+	pal ui.Reader[theme.Palette],
+	instantSubmit bool,
+	primaryAction func(),
+) {
+	c := ui.Current()
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	optCount := len(stepSt.question.Options)
+	letter := askLetterLabel(optCount)
+	customPlaceholder := strings.TrimSpace(stepSt.question.Placeholder)
+	hasCustomText := ui.NewMemo(func() bool { return strings.TrimSpace(stepSt.customText.Get()) != "" })
+	ui.OnCleanup(func() {
+		st.customFocused.Set(false)
+		st.customInput = ui.Element{}
 	})
-}
-
-func askCardDefaultOptionLabel(ap *statewf.AskUserPayload) string {
-	if ap == nil {
-		return ""
-	}
-	if ap.DefaultOptionIndex != nil {
-		idx := *ap.DefaultOptionIndex
-		if idx >= 0 && idx < len(ap.Options) {
-			return strings.TrimSpace(ap.Options[idx].Label)
-		}
-	}
-	for _, opt := range ap.Options {
-		if opt.Recommended {
-			if lbl := strings.TrimSpace(opt.Label); lbl != "" {
-				return lbl
+	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("ask-custom-%s-%d", reqID, stepIdx))).Style(
+		s.Width(s.Fill), s.MinHeight(askOptionMinRowHeight), s.Padding(6, 10), s.Gap(11), s.Align(s.Center),
+		s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), stepSt.customOn.Get(), st.reducedFn()) }),
+	).Children(func() {
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        paneScopedKey(cp, fmt.Sprintf("ask-other-lbl-%s-%d", reqID, stepIdx)),
+			Label:      func() string { return readMsgs().AskUserOtherLabel() },
+			Tone:       primitive.ToneBare,
+			Width:      28,
+			Height:     28,
+			Justify:    s.Center,
+			Padding:    s.Padding(0),
+			ShrinkZero: true,
+			OnClick:    func() { st.selectCustom(stepIdx, true) },
+			Children: func(_ primitive.InteractiveState) {
+				renderAskKeycap(
+					paneScopedKey(cp, fmt.Sprintf("ask-key-%s-%d-custom", reqID, stepIdx)),
+					pal, letter, stepSt.isMulti, stepSt.customOn, stepSt.keyPress.signal(optCount), st.reducedFn, 0,
+				)
+			},
+		})
+		// 因为 TextInputBase 仅在自身高度大于单行行高时自动垂直居中文本与光标，所以直接作为外层 Row 子项承载 24px 高度。
+		inp := ui.TextInputBase(stepSt.customText).Placeholder(func() string {
+			if customPlaceholder != "" {
+				return customPlaceholder
 			}
+			return readMsgs().AskUserSomethingElse()
+		}).OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEnter && k.Mods == 0 {
+				stepSt.customText.Set(k.Text())
+				if stepSt.skipped.Peek() {
+					stepSt.skipped.Set(false)
+					stepSt.draft.skipped = false
+				}
+				if strings.TrimSpace(k.Text()) != "" {
+					st.selectCustom(stepIdx, false)
+					primaryAction()
+				}
+				return true
+			}
+			if k.Key == ui.KeyEscape && k.Mods == 0 {
+				st.focusTarget.Set("")
+				return true
+			}
+			return false
+		})
+		inp.Key(paneScopedKey(cp, fmt.Sprintf("ask-custom-in-%s-%d", reqID, stepIdx))).Style(
+			s.Grow(1), s.MinWidth(0), s.Height(24), s.FontSize(theme.FontBody),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
+		).Ref(&st.customInput).FocusBind(st.focusTarget, "custom").ContextMenu(theme.EditContextMenu).OnFocus(func(focused bool) {
+			st.customFocused.Set(focused)
+			if focused && (!stepSt.customOn.Peek() || stepSt.skipped.Peek()) {
+				st.selectCustom(stepIdx, false)
+			}
+		})
+		if instantSubmit {
+			ui.Show(hasCustomText.Get, func() {
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:        paneScopedKey(cp, fmt.Sprintf("ask-custom-send-%s-%d", reqID, stepIdx)),
+					Label:      func() string { return readMsgs().AskUserSendButton() },
+					Tone:       primitive.TonePrimary,
+					Radius:     primitive.RadiusSM,
+					Width:      26,
+					Height:     26,
+					Justify:    s.Center,
+					ShrinkZero: true,
+					OnClick: func() {
+						st.selectCustom(stepIdx, false)
+						primaryAction()
+					},
+					Children: func(_ primitive.InteractiveState) {
+						ui.Icon(icons.CornerDownLeft).Style(
+							s.Width(13), s.Height(13),
+							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+						)
+					},
+				})
+			})
 		}
-	}
-	return ""
-}
-
-// clampApprovalCardScrollMaxH 按窗格挂载模式为审批卡与问答卡计算滚动区高度上限：
-// 独立悬浮宿主（FloatingApprovalHost）直接依据底部 composer-dock 总高；
-// 嵌入式子会话（!FloatingApprovalHost）的卡片位于 composer-dock 内部，必须改读不含自身的纯输入卡高度
-// ComposerCardH，从数据流拓扑上彻底杜绝「卡片增高 → dockH 增高 → 上限骤降 → 卡片塌缩」自激震荡。
-func clampApprovalCardScrollMaxH(winH float32, cp *state.ChatPane, ceiling float32, hasCustomRow bool) float32 {
-	if cp != nil && cp.FloatingApprovalHost {
-		return clampFloatingCardScrollMaxH(winH, cp.EnsureComposerDockH(), ceiling, hasCustomRow)
-	}
-	effH := winH
-	var cardSig *ui.Signal[float32]
-	if cp != nil {
-		cardSig = cp.EnsureComposerCardH()
-		if cp.StageH > 0 && (effH <= 0 || cp.StageH < effH) {
-			effH = cp.StageH
-		}
-	}
-	return clampFloatingCardScrollMaxHWithExtra(effH, cardSig, 28, ceiling, hasCustomRow)
-}
-
-// clampFloatingCardScrollMaxH 根据窗口高度与底部输入停靠区动态计算悬浮审批/问答卡滚动区上限，
-// 防止较矮窗口下卡片顶部标题、倒计时与关闭按钮被顶出顶栏之外。
-func clampFloatingCardScrollMaxH(winH float32, dockSig *ui.Signal[float32], ceiling float32, hasCustomRow bool) float32 {
-	return clampFloatingCardScrollMaxHWithExtra(winH, dockSig, 0, ceiling, hasCustomRow)
-}
-
-func clampFloatingCardScrollMaxHWithExtra(winH float32, dockSig *ui.Signal[float32], extraDock float32, ceiling float32, hasCustomRow bool) float32 {
-	if winH <= 0 {
-		return ceiling
-	}
-	dockH := float32(116)
-	if dockSig != nil {
-		if measured := dockSig.Get(); measured > 0.5 {
-			dockH = measured + extraDock
-		}
-	}
-	// 预留顶栏（~44px）+ 卡片标题/底栏与安全边距；含自定义输入行时额外留出 42px。
-	reserve := float32(210)
-	if hasCustomRow {
-		reserve += 42
-	}
-	avail := winH - dockH - reserve
-	if avail >= ceiling {
-		return ceiling
-	}
-	return max(float32(84), avail)
+	})
 }
 
 func (a *view) buildAskFooter(
 	cp *state.ChatPane,
 	reqID string,
 	pa *state.PendingApproval,
-	ap *statewf.AskUserPayload,
+	stepIdx int,
+	stepSt *askStepState,
 	st *askCardState,
-	canSubmit ui.Reader[bool],
 	pal ui.Reader[theme.Palette],
-	submitAnswer func(),
+	instantSkipOnly bool,
+	primaryAction func(),
+	skipAction func(),
 ) {
-	ui.Row().Style(s.Width(s.Fill), s.Padding(2, 12, 9, 16), s.Gap(8), s.Align(s.Center)).Children(func() {
-		footerHintStyle := s.Of(
-			s.FontSize(theme.FontLabel), s.LineHeight(1.35),
-			s.TextColor(palFaint(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-		)
-		if ap.AllowSkip && ap.DefaultOptionIndex != nil && *ap.DefaultOptionIndex >= 0 && *ap.DefaultOptionIndex < len(ap.Options) {
-			defLbl := ap.Options[*ap.DefaultOptionIndex].Label
-			ui.Text(func() string { return locales.AskUserSkipWithDefault(defLbl) }).Style(footerHintStyle)
-		} else if defLbl := askCardDefaultOptionLabel(ap); defLbl != "" {
-			ui.Text(func() string { return locales.AskUserTimeoutDefault(defLbl) }).Style(footerHintStyle)
-		} else {
-			ui.Text(func() string {
-				if st.byFn != nil {
-					if by := st.byFn(); by != "" {
-						return locales.AskUserTimeoutAutoBy(by)
+	c := ui.Current()
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
+	q := stepSt.question
+	canProceedMemo := ui.NewMemo(func() bool {
+		if q.EffectiveKind() == workflow.AskKindNumber {
+			return true
+		}
+		return st.stepReady(stepIdx)
+	})
+	isLastStep := stepIdx == len(st.steps)-1
+
+	ui.Row().Style(s.Width(s.Fill), s.Padding(2, 12, 10, 14), s.Gap(8), s.Align(s.Center)).Children(func() {
+		if !instantSkipOnly {
+			statusText := func() string {
+				m := readMsgs()
+				if stepSt.isMulti {
+					cnt := 0
+					for _, on := range stepSt.selected.Get() {
+						if on {
+							cnt++
+						}
+					}
+					if stepSt.customOn.Get() && strings.TrimSpace(stepSt.customText.Get()) != "" {
+						cnt++
+					}
+					if cnt > 0 {
+						return m.AskUserSelectedCount(cnt)
 					}
 				}
-				return locales.AskUserTimeoutAuto()
-			}).Style(footerHintStyle)
+				return ""
+			}
+			ui.Text(statusText).Style(
+				s.FontSize(theme.FontCaption), s.TextColor(palFaint(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			)
+		} else {
+			ui.Spacer()
 		}
-		if ap.AllowSkip {
-			action.Button(action.ButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID),
-				Label:      locales.AskUserSkipButton,
+		if st.isWizard() && stepIdx > 0 {
+			action.Button(action.ButtonSpec{
+				Key:        paneScopedKey(cp, fmt.Sprintf("ask-prev-%s-%d", reqID, stepIdx)),
+				Label:      func() string { return readMsgs().AskUserPrevButton() },
 				Tone:       action.ToneGhost,
 				Size:       action.SizeMD,
-				Pill:       true,
 				FontWeight: theme.WeightMedium,
 				Disabled:   func() bool { return pa.Answering },
-				OnClick: func() {
-					if a.host.ResolveAskUser != nil {
-						a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: true})
+				OnClick:    func() { st.goToStep(stepIdx - 1) },
+			})
+		}
+		if q.AllowSkip {
+			action.Button(action.ButtonSpec{
+				Key:        paneScopedKey(cp, fmt.Sprintf("ask-skip-%s-%d", reqID, stepIdx)),
+				Label:      func() string { return readMsgs().AskUserSkipButton() },
+				Tone:       action.ToneGhost,
+				Size:       action.SizeMD,
+				FontWeight: theme.WeightMedium,
+				Disabled:   func() bool { return pa.Answering },
+				OnClick:    skipAction,
+			})
+		}
+		if !instantSkipOnly {
+			action.Button(action.ButtonSpec{
+				Key: paneScopedKey(cp, fmt.Sprintf("ask-submit-%s-%d", reqID, stepIdx)),
+				Label: func() string {
+					m := readMsgs()
+					if st.isWizard() {
+						if isLastStep && st.allStepsReady() {
+							return m.AskUserSubmitAllButton()
+						}
+						return m.AskUserNextButton()
 					}
-				}})
-		}
-		action.Button(action.ButtonSpec{Key: paneScopedKey(cp, "ask-submit-"+reqID),
-			TrailingIcon: icons.CornerDownLeft,
-			IconSize:     12.5,
-			Label: func() string {
-				if st.customOn.Get() {
-					return locales.AskUserSendButton()
-				}
-				return locales.AskUserSubmitButton()
-			},
-			Tone:       action.TonePrimary,
-			Size:       action.SizeMD,
-			Pill:       true,
-			FontWeight: theme.WeightMedium,
-			Disabled:   func() bool { return pa.Answering || !canSubmit.Get() },
-			OnClick:    submitAnswer})
-	})
-}
-
-func (a *view) registerAskCardShortcuts(reqID string, ap *statewf.AskUserPayload, st *askCardState, isMulti bool, submitAnswer func()) {
-	keys := []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7, ui.Key8, ui.Key9}
-	maxDigit := len(ap.Options)
-	if ap.AllowCustomInput && maxDigit < len(keys) {
-		maxDigit++
-	}
-	for idx := range min(maxDigit, len(keys)) {
-		i := idx
-		ui.Shortcut(0, keys[i], func() {
-			if i < len(ap.Options) {
-				st.keyPress.press(i, a.app.ReduceMotion())
-				st.toggleOption(i, isMulti)
-			} else if ap.AllowCustomInput && i == len(ap.Options) {
-				st.keyPress.press(len(ap.Options), a.app.ReduceMotion())
-				st.selectCustom(isMulti, false)
-			}
-		})
-	}
-	if ap.AllowCustomInput {
-		ui.Shortcut(0, ui.Key0, func() {
-			st.keyPress.press(len(ap.Options), a.app.ReduceMotion())
-			st.selectCustom(isMulti, false)
-		})
-	}
-	ui.Shortcut(0, ui.KeyEscape, func() {
-		if a.host.ResolveAskUser != nil {
-			a.host.ResolveAskUser(reqID, statewf.AskUserReply{Skipped: ap.AllowSkip, Declined: !ap.AllowSkip})
+					if stepSt.customOn.Get() || q.EffectiveKind() == workflow.AskKindText {
+						return m.AskUserSendButton()
+					}
+					return m.AskUserSubmitButton()
+				},
+				Tone:       action.TonePrimary,
+				Size:       action.SizeMD,
+				FontWeight: theme.WeightMedium,
+				Disabled:   func() bool { return pa.Answering || !canProceedMemo.Get() },
+				OnClick:    primaryAction,
+			})
 		}
 	})
-	ui.Shortcut(0, ui.KeyEnter, submitAnswer)
 }

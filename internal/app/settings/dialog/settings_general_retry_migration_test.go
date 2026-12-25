@@ -70,3 +70,37 @@ func TestBatch2RetryAndGeneralSettingsRender(t *testing.T) {
 	}
 	assertCleanDialogTestSignals(t, h.tester)
 }
+
+func TestSettingsGeneralPermissionDirectSetAndGlobalBypassConfirm(t *testing.T) {
+	h := newSettingsHarness(t)
+	var applied []agent.PermissionMode
+	h.app.dialogHost.SetDefaultPermission = func(mode agent.PermissionMode) {
+		applied = append(applied, mode)
+		h.app.Prefs.PermissionMode = string(mode)
+	}
+	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
+	h.app.Settings.SettingsOpen = true
+	h.app.Settings.SettingsSection = state.SecGeneral
+	h.app.SyncSettingsSignals()
+	h.settle()
+
+	// 1. 切到「请求批准」直连 SetDefaultPermission，不弹全局确认框。
+	clickInSettingsPage(t, h, "请求批准")
+	if len(applied) != 1 || applied[0] != agent.PermissionAsk {
+		t.Fatalf("点击请求批准应直连 SetDefaultPermission(ask)，got=%v", applied)
+	}
+	if h.app.MainWindow().Confirms.Bypass != nil {
+		t.Fatalf("切到请求批准不应打开 Bypass 确认框：%#v", h.app.MainWindow().Confirms.Bypass)
+	}
+
+	// 2. 切到「完全访问」必须打开全局 Bypass 确认框且不得提前调用 SetDefaultPermission(bypass)。
+	clickInSettingsPage(t, h, "完全访问")
+	cf := h.app.MainWindow().Confirms.Bypass
+	if cf == nil || !cf.IsGlobal {
+		t.Fatalf("点击完全访问应打开全局 Bypass 确认框 (IsGlobal=true)，got=%#v", cf)
+	}
+	if len(applied) != 1 || h.app.Prefs.ResolvedPermissionMode() != agent.PermissionAsk {
+		t.Fatalf("全局确认框未确认前绝不得提前应用 bypass：applied=%v pref=%q", applied, h.app.Prefs.PermissionMode)
+	}
+	assertCleanDialogTestSignals(t, h.tester)
+}

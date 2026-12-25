@@ -76,7 +76,7 @@ func TestMaxStepsLimitReportsDistinctStepsError(t *testing.T) {
 		Text:      "loop",
 		MaxSteps:  2,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {
@@ -125,7 +125,7 @@ func TestThinkingOnlyStopLengthStepsDownEffortAndRecovers(t *testing.T) {
 			ThinkingOptions:  llm.DefaultThinkingOptions(),
 		},
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-			return agent.DecisionAllowOnce, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 		},
 	}, agent.TurnCallbacks{})
 	if err != nil {

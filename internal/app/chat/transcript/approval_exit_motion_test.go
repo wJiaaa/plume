@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -66,8 +67,9 @@ func makeBashApprovalForExitTest(sid, id, title string) *state.PendingApproval {
 			AllowAlways: true,
 			Subject:     "python3",
 		},
-		RespCh:    make(chan agent.ApprovalDecision, 1),
-		ExpiresAt: time.Now().Add(5 * time.Minute),
+		RespCh:        make(chan agent.ApprovalDecision, 1),
+		AllowFeedback: true,
+		ExpiresAt:     time.Now().Add(5 * time.Minute),
 	}
 }
 
@@ -178,17 +180,23 @@ func TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos(t *testing.T)
 	// 记录审批卡居中区域作为退场淡出探测区。
 	cardProbeRect := ui.Rect{X: cardRect.X + 8, Y: cardRect.Y + 8, W: max(float32(20), cardRect.W-16), H: max(float32(20), cardRect.H-16)}
 
-	// 点击「以后不再问」触发审批解决！
-	if err := tt.Click("以后不再问"); err != nil {
-		t.Fatalf("点击「以后不再问」失败: %v (texts=%q)", err, tt.Texts())
+	// 通过分体主按钮下拉点击「以后不再问」触发审批解决！
+	moreOptsLabel := locales.In("zh-Hans").ApprovalMoreOptionsAria()
+	allowAlwaysLabel := locales.In("zh-Hans").ApprovalAllowAlways()
+	if err := tt.Click(moreOptsLabel); err != nil {
+		t.Fatalf("展开分体下拉 %q 失败: %v (texts=%q)", moreOptsLabel, err, tt.Texts())
+	}
+	tt.Frame()
+	if err := tt.Click(allowAlwaysLabel); err != nil {
+		t.Fatalf("点击 %q 失败: %v (texts=%q)", allowAlwaysLabel, err, tt.Texts())
 	}
 	select {
 	case dec := <-pa.RespCh:
-		if dec != agent.DecisionAlwaysAllow {
-			t.Fatalf("期望 DecisionAlwaysAllow，got=%v", dec)
+		if dec.Verdict != agent.VerdictAllowAlways {
+			t.Fatalf("期望 VerdictAllowAlways，got=%+v", dec)
 		}
 	default:
-		t.Fatalf("点击「以后不再问」后应同步写入审批决策通道")
+		t.Fatalf("点击 %q 后应同步写入审批决策通道", allowAlwaysLabel)
 	}
 
 	// 逐帧采集 26 帧（约 416ms），覆盖整个退场（120ms）与待办恢复承接过程！
@@ -294,57 +302,36 @@ func TestApprovalExitZeroGhostDropDragAndScrollJumpWithInlineTodos(t *testing.T)
 	assertCleanReactive(t, tt)
 }
 
-// TestApprovalExpandFirstFramesNoTranscriptOverlap 验证纯浮层审批卡折叠与重新展开全程不推动背景对话流：
-// EffDockH 保持为输入区实测高度，背景最末消息纵坐标在折叠与展开 1..16 帧均保持静止。
+// TestApprovalExpandFirstFramesNoTranscriptOverlap 验证内联审批卡展开与退场时：
+// EffDockH 始终保持为输入区实测高度（不把内联审批卡高度计入底部留白），且展开备注抽屉全程不压盖输入框。
 func TestApprovalExpandFirstFramesNoTranscriptOverlap(t *testing.T) {
 	const title = "允许运行命令?"
 	a, sv, cp, _, tt, _ := setupApprovalExitHarness(t, false, "off", 860, 720, false)
-	const lastSentinel = "等待你的确认：准备执行校验命令。"
 	baseDockH := cp.EnsureComposerDockH().Peek()
-	baseLast, ok := tt.Find(lastSentinel)
-	if !ok {
-		t.Fatalf("弹窗前最末状态消息应可见")
-	}
 
 	pa := makeBashApprovalForExitTest(sv.Id, "apr-009-expand", title)
 	a.AgentRuntime.Approvals = []*state.PendingApproval{pa}
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	advanceFrames(tt, 16, 16*time.Millisecond)
 
-	// 先折叠审批卡至稳态。
-	if err := tt.Click("收起确认卡片"); err != nil {
-		t.Fatalf("收起审批卡失败: %v", err)
+	// 展开「添加备注」输入抽屉，逐帧核验卡片不压盖输入框且 EffDockH 不受卡片高度影响。
+	if err := tt.Click(locales.In("zh-Hans").ApprovalDenyWithReason()); err != nil {
+		t.Fatalf("展开添加备注抽屉失败: %v", err)
 	}
-	advanceFrames(tt, 18, 16*time.Millisecond)
-	collapsedLast, ok := tt.Find(lastSentinel)
-	if !ok {
-		t.Fatalf("折叠后最末状态消息应可见")
-	}
-	if math.Abs(float64(collapsedLast.Y-baseLast.Y)) > 1.5 {
-		t.Fatalf("折叠纯浮层审批卡不得移动背景消息：baseY=%.1f collapsedY=%.1f", baseLast.Y, collapsedLast.Y)
-	}
-
-	// 再点击重新展开，逐帧检查 1..16 帧背景消息静止且 EffDockH 不受卡片高度影响。
-	if err := tt.Click("展开确认卡片"); err != nil {
-		t.Fatalf("重新展开审批卡失败: %v", err)
-	}
-	for frame := 0; frame < 16; frame++ {
+	compRect := cp.Composer.ComposerHandle.Bounds()
+	for frame := 0; frame < 12; frame++ {
 		if frame > 0 {
 			tt.Frame()
 		}
-		if _, ok := tt.AccessByRole(ui.RoleDialog, "操作审批："+title); !ok {
-			t.Fatalf("展开第 %d 帧未找到审批卡", frame)
+		cardInfo, ok := tt.AccessByRole(ui.RoleDialog, "操作审批："+title)
+		if !ok {
+			t.Fatalf("展开备注第 %d 帧未找到审批卡", frame)
 		}
 		if eff := cp.EnsureEffDockH().Peek(); math.Abs(float64(eff-baseDockH)) > 1 {
-			t.Fatalf("展开第 %d 帧 EffDockH 不应计入审批卡高度：eff=%.1f baseDockH=%.1f", frame, eff, baseDockH)
+			t.Fatalf("第 %d 帧 EffDockH 不应计入审批卡高度：eff=%.1f baseDockH=%.1f", frame, eff, baseDockH)
 		}
-		lastRect, ok := tt.Find(lastSentinel)
-		if !ok {
-			t.Fatalf("展开第 %d 帧最末状态消息应存在", frame)
-		}
-		if math.Abs(float64(lastRect.Y-baseLast.Y)) > 1.5 {
-			t.Fatalf("展开第 %d 帧纯浮层审批卡不得推动背景消息：baseY=%.1f curY=%.1f",
-				frame, baseLast.Y, lastRect.Y)
+		if cardInfo.Bounds.Y+cardInfo.Bounds.H > compRect.Y+1 {
+			t.Fatalf("第 %d 帧审批卡展开备注后不得压盖输入框：card=%+v composer=%+v", frame, cardInfo.Bounds, compRect)
 		}
 	}
 	assertCleanReactive(t, tt)
@@ -377,11 +364,14 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 				pa: &state.PendingApproval{
 					Kind: statewf.RequestKindQuestion,
 					Req:  agent.ApprovalRequest{ID: "ask-009-dark", SessionID: sv.Id, ToolName: "ask_user", Title: "确认提问卡"},
-					AskPayload: &statewf.AskUserPayload{
-						Question:         "请选择执行模式？",
-						SelectionMode:    "single",
-						AllowCustomInput: true,
-						Options:          []statewf.AskUserOption{{Label: "快速模式"}, {Label: "严谨模式"}, {Label: "仅预览"}},
+					AskPayload: &workflow.AskUserInput{
+						Questions: []workflow.AskQuestion{{
+							ID:               "q1",
+							Question:         "请选择执行模式？",
+							SelectionMode:    "single",
+							AllowCustomInput: true,
+							Options:          []workflow.AskOption{{Label: "快速模式"}, {Label: "严谨模式"}, {Label: "仅预览"}},
+						}},
 					},
 					ExpiresAt: time.Now().Add(10 * time.Minute),
 				},
@@ -465,8 +455,13 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 
 		baseDockH := cp.EnsureComposerDockH().Peek()
 		compRect := cp.Composer.ComposerHandle.Bounds()
-		if err := tt.Click("以后不再问"); err != nil {
-			t.Fatalf("点击以后不再问失败: %v", err)
+		if err := tt.Click(locales.In("zh-Hans").ApprovalMoreOptionsAria()); err != nil {
+			t.Fatalf("展开分体下拉失败: %v", err)
+		}
+		tt.Frame()
+		allowAlwaysLabel := locales.In("zh-Hans").ApprovalAllowAlways()
+		if err := tt.Click(allowAlwaysLabel); err != nil {
+			t.Fatalf("点击 %q 失败: %v", allowAlwaysLabel, err)
 		}
 		if !cp.EnsureApprovalExiting().Peek() {
 			t.Fatalf("点击同意后应立刻进入 ApprovalExiting 受控退场状态")
@@ -496,8 +491,13 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		if !ok {
 			t.Fatalf("ReduceMotion 下审批卡稳态应露出最末消息")
 		}
-		if err := tt.Click("以后不再问"); err != nil {
-			t.Fatalf("ReduceMotion 点击以后不再问失败: %v", err)
+		if err := tt.Click(locales.In("zh-Hans").ApprovalMoreOptionsAria()); err != nil {
+			t.Fatalf("ReduceMotion 展开分体下拉失败: %v", err)
+		}
+		tt.Frame()
+		allowAlwaysLabel := locales.In("zh-Hans").ApprovalAllowAlways()
+		if err := tt.Click(allowAlwaysLabel); err != nil {
+			t.Fatalf("ReduceMotion 点击 %q 失败: %v", allowAlwaysLabel, err)
 		}
 		// 逐帧核验 ReduceMotion 下瞬切移除审批卡、立即恢复待办卡且全程零双重计费跳滚过冲。
 		var trace []float32

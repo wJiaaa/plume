@@ -25,19 +25,6 @@ type ProcessStdioEvent struct {
 	Message    string `json:"message,omitempty"`
 }
 
-// AskHumanRequest 是插件经 human.request 能力发起非审批人工提问的标准载荷。
-type AskHumanRequest struct {
-	Kind        string          `json:"kind,omitempty"`
-	Title       string          `json:"title,omitempty"`
-	Question    string          `json:"question,omitempty"`
-	Placeholder string          `json:"placeholder,omitempty"`
-	Options     json.RawMessage `json:"options,omitempty"`
-	Multiline   bool            `json:"multiline,omitempty"`
-	Payload     json.RawMessage `json:"payload,omitempty"`
-	ActionURL   string          `json:"actionUrl,omitempty"`
-	ActionLabel string          `json:"actionLabel,omitempty"`
-}
-
 // ValidProcessStdioEventKind 报告 kind 是否为支持的子进程流事件类型。
 func ValidProcessStdioEventKind(kind string) bool {
 	switch kind {
@@ -50,18 +37,33 @@ func ValidProcessStdioEventKind(kind string) bool {
 
 // EngineTurnSteerRequest 是宿主向运行中回合追加指令的 engine.turn_steer 请求载荷。
 type EngineTurnSteerRequest struct {
-	TurnID         string `json:"turnId"`
-	SessionID      string `json:"sessionId"`
-	EngineID       string `json:"engineId"`
-	Text           string `json:"text"`
-	PermissionMode string `json:"permissionMode,omitempty"`
-	ReadOnly       *bool  `json:"readOnly,omitempty"`
+	TurnID    string `json:"turnId"`
+	SessionID string `json:"sessionId"`
+	EngineID  string `json:"engineId"`
+	Text      string `json:"text"`
 }
 
 // EngineTurnSteerResponse 是插件对 engine.turn_steer 请求的受理响应载荷。
 type EngineTurnSteerResponse struct {
 	Accepted bool   `json:"accepted"`
 	Message  string `json:"message,omitempty"`
+}
+
+// EngineTurnPermissionRequest 是宿主向运行中外部引擎回合热切权限档位的 engine.turn_permission 请求载荷。
+type EngineTurnPermissionRequest struct {
+	TurnID         string `json:"turnId"`
+	SessionID      string `json:"sessionId"`
+	EngineID       string `json:"engineId"`
+	PermissionMode string `json:"permissionMode"`
+	ReadOnly       bool   `json:"readOnly,omitempty"`
+	Generation     uint64 `json:"generation"`
+}
+
+// EngineTurnPermissionResponse 是外部引擎对 engine.turn_permission 热切请求的确认应答载荷。
+type EngineTurnPermissionResponse struct {
+	Accepted   bool   `json:"accepted"`
+	Generation uint64 `json:"generation,omitempty"`
+	Message    string `json:"message,omitempty"`
 }
 
 // EngineTurnCancelBody 是宿主请求中止运行中引擎回合的 engine.turn_cancel 通知载荷。
@@ -218,26 +220,17 @@ func decodeEngineMCPServerNode(n *strictjson.Node) (EngineMCPServer, error) {
 
 // DecodeEngineTurnSteerRequest 严格解码 engine.turn_steer 请求载荷。
 func DecodeEngineTurnSteerRequest(raw json.RawMessage) (EngineTurnSteerRequest, error) {
-	opt := []string{"permissionMode", "readOnly"}
-	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_steer", []string{"turnId", "sessionId", "engineId", "text"}, opt)
+	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_steer", []string{"turnId", "sessionId", "engineId", "text"}, nil)
 	if err != nil {
 		return EngineTurnSteerRequest{}, err
 	}
 	r := strictjson.FieldReader{Node: root}
 	out := EngineTurnSteerRequest{
 		TurnID: r.ReqStr("turnId"), SessionID: r.ReqStr("sessionId"),
-		EngineID: r.ReqStr("engineId"), Text: r.ReqStr("text"), PermissionMode: r.OptStr("permissionMode"),
-	}
-	if rn := root.Get("readOnly"); rn != nil {
-		ro, err := rn.AsBool()
-		if err != nil {
-			return EngineTurnSteerRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_steer request")
-		}
-		out.ReadOnly = BoolPtr(ro)
+		EngineID: r.ReqStr("engineId"), Text: r.ReqStr("text"),
 	}
 	if r.Err != nil || !manifestcheck.IsValidOpaqueRef(out.TurnID) || !manifestcheck.IsValidOpaqueRef(out.SessionID) || !manifestcheck.IsValidTagName(out.EngineID) ||
-		len(out.Text) == 0 || len(out.Text) > MaxPayloadBytes ||
-		(out.PermissionMode != "" && !manifestcheck.IsValidDisplayText(out.PermissionMode, 1, 64)) {
+		len(out.Text) == 0 || len(out.Text) > MaxPayloadBytes {
 		return EngineTurnSteerRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_steer request")
 	}
 	return out, nil
@@ -253,6 +246,55 @@ func DecodeEngineTurnSteerResponse(raw json.RawMessage) (EngineTurnSteerResponse
 	out := EngineTurnSteerResponse{Accepted: r.OptBool("accepted"), Message: r.OptStr("message")}
 	if r.Err != nil || len(out.Message) > MaxPayloadBytes {
 		return EngineTurnSteerResponse{}, NewError(CodeInvalidResult, "invalid engine.turn_steer response")
+	}
+	return out, nil
+}
+
+// DecodeEngineTurnPermissionRequest 严格解码 engine.turn_permission 热切权限请求载荷。
+func DecodeEngineTurnPermissionRequest(raw json.RawMessage) (EngineTurnPermissionRequest, error) {
+	reqFields := []string{"turnId", "sessionId", "engineId", "permissionMode", "generation"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "engine.turn_permission", reqFields, []string{"readOnly"})
+	if err != nil {
+		return EngineTurnPermissionRequest{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := EngineTurnPermissionRequest{
+		TurnID: r.ReqStr("turnId"), SessionID: r.ReqStr("sessionId"),
+		EngineID: r.ReqStr("engineId"), PermissionMode: r.ReqStr("permissionMode"),
+		ReadOnly: r.OptBool("readOnly"),
+	}
+	gen, gerr := root.Get("generation").AsUint64()
+	if r.Err != nil || gerr != nil || gen == 0 || gen > uint64(MaxSafeInt) ||
+		!manifestcheck.IsValidOpaqueRef(out.TurnID) || !manifestcheck.IsValidOpaqueRef(out.SessionID) ||
+		!manifestcheck.IsValidTagName(out.EngineID) ||
+		(out.PermissionMode != RolePermissionCeilingAsk && out.PermissionMode != RolePermissionCeilingAuto && out.PermissionMode != RolePermissionCeilingBypass) {
+		return EngineTurnPermissionRequest{}, NewError(CodeInvalidArgument, "invalid engine.turn_permission request")
+	}
+	out.Generation = gen
+	return out, nil
+}
+
+// DecodeEngineTurnPermissionResponse 严格解码 engine.turn_permission 确认应答载荷。
+func DecodeEngineTurnPermissionResponse(raw json.RawMessage) (EngineTurnPermissionResponse, error) {
+	root, err := parseWireObject(raw, CodeInvalidResult, "engine.turn_permission response", []string{"accepted"}, []string{"generation", "message"})
+	if err != nil {
+		return EngineTurnPermissionResponse{}, err
+	}
+	accepted, err := root.Get("accepted").AsBool()
+	if err != nil {
+		return EngineTurnPermissionResponse{}, NewError(CodeInvalidResult, "invalid engine.turn_permission response")
+	}
+	r := strictjson.FieldReader{Node: root}
+	out := EngineTurnPermissionResponse{Accepted: accepted, Message: r.OptStr("message")}
+	if gn := root.Get("generation"); gn != nil {
+		gen, gerr := gn.AsUint64()
+		if gerr != nil || gen > uint64(MaxSafeInt) {
+			return EngineTurnPermissionResponse{}, NewError(CodeInvalidResult, "invalid engine.turn_permission response generation")
+		}
+		out.Generation = gen
+	}
+	if r.Err != nil || len(out.Message) > MaxPayloadBytes {
+		return EngineTurnPermissionResponse{}, NewError(CodeInvalidResult, "invalid engine.turn_permission response")
 	}
 	return out, nil
 }
@@ -319,36 +361,231 @@ func ValidateAskHumanAction(actionURL, actionLabel string) error {
 	return nil
 }
 
-// ValidateAskHumanRequest 校验 AskHumanRequest 的必填提问文本与可选外部操作链接/文案约束。
+// ValidateAskHumanRequest 校验 AskHumanRequest 的单轨问题数组边界、题型规则、自定义卡片标题与外部链接约束。
 func ValidateAskHumanRequest(req AskHumanRequest) error {
-	if strings.TrimSpace(req.Title) == "" && strings.TrimSpace(req.Question) == "" {
-		return NewError(CodeInvalidArgument, "human.request requires question or title")
+	if len(req.Questions) > 0 {
+		if len(req.Questions) > MaxAskHumanQuestions {
+			return NewError(CodeInvalidArgument, fmt.Sprintf("human.request questions exceeds %d limit", MaxAskHumanQuestions))
+		}
+		seenIDs := make(map[string]struct{}, len(req.Questions))
+		for i, q := range req.Questions {
+			if err := validateAskHumanQuestion(i, q, seenIDs); err != nil {
+				return NewError(CodeInvalidArgument, err.Error())
+			}
+		}
+	} else if strings.TrimSpace(req.Title) == "" {
+		return NewError(CodeInvalidArgument, "human.request requires questions or title")
 	}
 	return ValidateAskHumanAction(req.ActionURL, req.ActionLabel)
 }
 
-// DecodeAskHumanRequest 严格解码并校验 human.request 载荷。
-func DecodeAskHumanRequest(raw json.RawMessage) (AskHumanRequest, error) {
-	opt := []string{
-		"kind", "title", "question", "placeholder", "options", "multiline", "payload",
-		"actionUrl", "actionLabel", "selectionMode", "allowCustomInput", "allowSkip", "defaultOptionIndex", "childTitle",
+func validateAskHumanQuestion(i int, q AskHumanQuestion, seenIDs map[string]struct{}) error {
+	if id := strings.TrimSpace(q.ID); id != "" {
+		if !manifestcheck.IsValidOpaqueRef(id) {
+			return fmt.Errorf("human.request questions[%d] has invalid id", i)
+		}
+		if _, dup := seenIDs[id]; dup {
+			return fmt.Errorf("human.request questions[%d] duplicate id %q", i, id)
+		}
+		seenIDs[id] = struct{}{}
 	}
+	if hdr := strings.TrimSpace(q.Header); hdr != "" {
+		if !manifestcheck.IsValidDisplayText(hdr, 1, MaxAskHumanHeaderRunes) {
+			return fmt.Errorf("human.request questions[%d] header exceeds %d runes or contains control characters", i, MaxAskHumanHeaderRunes)
+		}
+	}
+	if strings.TrimSpace(q.Question) == "" {
+		return fmt.Errorf("human.request questions[%d] requires question", i)
+	}
+	kind := strings.ToLower(strings.TrimSpace(q.Kind))
+	if kind == "" {
+		kind = AskHumanKindChoice
+	}
+	hasNumField := q.Min != nil || q.Max != nil || q.Step != nil || strings.TrimSpace(q.Unit) != ""
+	switch kind {
+	case AskHumanKindChoice:
+		if hasNumField {
+			return fmt.Errorf("human.request questions[%d] choice question forbids min/max/step/unit", i)
+		}
+		if len(q.Options) < 2 || len(q.Options) > 8 {
+			return fmt.Errorf("human.request questions[%d] choice requires 2..8 options", i)
+		}
+		if err := validateAskSelectionMode(q.SelectionMode); err != nil {
+			return fmt.Errorf("human.request questions[%d]: %v", i, err)
+		}
+		seenLbl := make(map[string]struct{}, len(q.Options))
+		for j, opt := range q.Options {
+			lbl := strings.TrimSpace(opt.Label)
+			if lbl == "" {
+				return fmt.Errorf("human.request questions[%d].options[%d] requires label", i, j)
+			}
+			if _, dup := seenLbl[lbl]; dup {
+				return fmt.Errorf("human.request questions[%d].options[%d] duplicate label %q", i, j, lbl)
+			}
+			seenLbl[lbl] = struct{}{}
+			if !utf8.ValidString(opt.Preview) || len(opt.Preview) > MaxAskHumanPreviewBytes {
+				return fmt.Errorf("human.request questions[%d].options[%d] preview invalid or exceeds 8 KiB", i, j)
+			}
+		}
+		if q.DefaultOptionIndex != nil && (*q.DefaultOptionIndex < 0 || *q.DefaultOptionIndex >= len(q.Options)) {
+			return fmt.Errorf("human.request questions[%d] defaultOptionIndex out of range", i)
+		}
+	case AskHumanKindText:
+		if len(q.Options) > 0 || q.DefaultOptionIndex != nil || strings.TrimSpace(q.SelectionMode) != "" || hasNumField {
+			return fmt.Errorf("human.request questions[%d] text question forbids options/selectionMode/number bounds", i)
+		}
+	case AskHumanKindNumber:
+		if len(q.Options) > 0 || q.DefaultOptionIndex != nil || strings.TrimSpace(q.SelectionMode) != "" {
+			return fmt.Errorf("human.request questions[%d] number question forbids options/selectionMode", i)
+		}
+		if err := validateAskNumberBounds(i, q.Min, q.Max, q.Step, q.Unit); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("human.request questions[%d] unsupported kind %q", i, q.Kind)
+	}
+	return nil
+}
+
+func validateAskNumberBounds(i int, minV, maxV, step *float64, unit string) error {
+	if minV != nil && (math.IsNaN(*minV) || math.IsInf(*minV, 0)) {
+		return fmt.Errorf("human.request questions[%d] invalid min", i)
+	}
+	if maxV != nil && (math.IsNaN(*maxV) || math.IsInf(*maxV, 0)) {
+		return fmt.Errorf("human.request questions[%d] invalid max", i)
+	}
+	if minV != nil && maxV != nil && *minV > *maxV {
+		return fmt.Errorf("human.request questions[%d] min exceeds max", i)
+	}
+	if step != nil && (math.IsNaN(*step) || math.IsInf(*step, 0) || *step <= 0) {
+		return fmt.Errorf("human.request questions[%d] step must be positive", i)
+	}
+	if u := strings.TrimSpace(unit); u != "" && !manifestcheck.IsValidDisplayText(u, 1, 32) {
+		return fmt.Errorf("human.request questions[%d] invalid unit", i)
+	}
+	return nil
+}
+
+func validateAskSelectionMode(mode string) error {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "" || m == "single" || m == "multi" {
+		return nil
+	}
+	return fmt.Errorf("selectionMode must be 'single' or 'multi'")
+}
+
+// DecodeAskHumanRequest 严格解码并校验单轨 human.request 载荷（遇旧顶层 question/options 直接返回 CodeInvalidArgument）。
+func DecodeAskHumanRequest(raw json.RawMessage) (AskHumanRequest, error) {
+	opt := []string{"kind", "title", "questions", "payload", "meta", "actionUrl", "actionLabel"}
 	root, err := parseWireObject(raw, CodeInvalidArgument, "human.request", nil, opt)
 	if err != nil {
 		return AskHumanRequest{}, err
 	}
 	r := strictjson.FieldReader{Node: root}
 	out := AskHumanRequest{
-		Kind: r.OptStr("kind"), Title: r.OptStr("title"), Question: r.OptStr("question"),
-		Placeholder: r.OptStr("placeholder"), Options: r.RawMax("options", false, false, MaxPayloadBytes),
-		Multiline: r.OptBool("multiline"), Payload: r.RawMax("payload", false, false, MaxPayloadBytes),
-		ActionURL: r.OptStr("actionUrl"), ActionLabel: r.OptStr("actionLabel"),
+		Kind:        r.OptStr("kind"),
+		Title:       r.OptStr("title"),
+		Payload:     r.RawMax("payload", false, false, MaxPayloadBytes),
+		Meta:        r.RawMax("meta", false, true, MaxPayloadBytes),
+		ActionURL:   r.OptStr("actionUrl"),
+		ActionLabel: r.OptStr("actionLabel"),
 	}
+	questionsRaw := r.RawMax("questions", false, false, MaxPayloadBytes)
 	if r.Err != nil {
 		return AskHumanRequest{}, NewError(CodeInvalidArgument, "human.request: "+r.Err.Error())
+	}
+	if len(questionsRaw) > 0 {
+		qs, qerr := decodeAskHumanQuestions(root)
+		if qerr != nil {
+			return AskHumanRequest{}, qerr
+		}
+		out.Questions = qs
 	}
 	if err := ValidateAskHumanRequest(out); err != nil {
 		return AskHumanRequest{}, err
 	}
 	return out, nil
+}
+
+func decodeAskHumanQuestions(root *strictjson.Node) ([]AskHumanQuestion, error) {
+	qOpt := []string{
+		"id", "header", "kind", "options", "selectionMode",
+		"allowCustomInput", "allowSkip", "defaultOptionIndex", "placeholder",
+		"min", "max", "step", "unit",
+	}
+	optFields := []string{"description", "recommended", "preview"}
+	qs, err := strictjson.DecodeArrayField(root, "questions", func(node *strictjson.Node) (AskHumanQuestion, error) {
+		if node.Kind != strictjson.KindObject {
+			return AskHumanQuestion{}, fmt.Errorf("must be an object")
+		}
+		if err := node.CheckObjectFields([]string{"question"}, qOpt); err != nil {
+			return AskHumanQuestion{}, err
+		}
+		fr := strictjson.FieldReader{Node: node}
+		q := AskHumanQuestion{
+			ID:               fr.OptStr("id"),
+			Header:           fr.OptStr("header"),
+			Question:         fr.ReqStr("question"),
+			Kind:             fr.OptStr("kind"),
+			SelectionMode:    fr.OptStr("selectionMode"),
+			AllowCustomInput: fr.OptBool("allowCustomInput"),
+			AllowSkip:        fr.OptBool("allowSkip"),
+			Placeholder:      fr.OptStr("placeholder"),
+			Unit:             fr.OptStr("unit"),
+		}
+		if fr.Err != nil {
+			return AskHumanQuestion{}, fr.Err
+		}
+		opts, oerr := strictjson.DecodeArrayField(node, "options", func(onode *strictjson.Node) (AskHumanOption, error) {
+			if onode.Kind != strictjson.KindObject {
+				return AskHumanOption{}, fmt.Errorf("must be an object")
+			}
+			if err := onode.CheckObjectFields([]string{"label"}, optFields); err != nil {
+				return AskHumanOption{}, err
+			}
+			ofr := strictjson.FieldReader{Node: onode}
+			return AskHumanOption{
+				Label:       ofr.ReqStr("label"),
+				Description: ofr.OptStr("description"),
+				Recommended: ofr.OptBool("recommended"),
+				Preview:     ofr.OptStr("preview"),
+			}, ofr.Err
+		})
+		if oerr != nil {
+			return AskHumanQuestion{}, oerr
+		}
+		q.Options = opts
+		if defIdx, hasDef, derr := node.OptInt64("defaultOptionIndex"); derr != nil {
+			return AskHumanQuestion{}, derr
+		} else if hasDef {
+			if defIdx < 0 || defIdx > math.MaxInt32 {
+				return AskHumanQuestion{}, fmt.Errorf("defaultOptionIndex out of range")
+			}
+			v := int(defIdx)
+			q.DefaultOptionIndex = &v
+		}
+		for _, pair := range []struct {
+			key string
+			dst **float64
+		}{{"min", &q.Min}, {"max", &q.Max}, {"step", &q.Step}} {
+			if fn := node.Get(pair.key); fn != nil {
+				val, ferr := fn.AsFloat64()
+				if ferr != nil {
+					return AskHumanQuestion{}, fmt.Errorf("%s must be a number", pair.key)
+				}
+				*pair.dst = &val
+			}
+		}
+		return q, nil
+	})
+	if err != nil {
+		return nil, NewError(CodeInvalidArgument, "human.request "+err.Error())
+	}
+	if len(qs) == 0 {
+		return nil, NewError(CodeInvalidArgument, "human.request questions cannot be empty")
+	}
+	if len(qs) > MaxAskHumanQuestions {
+		return nil, NewError(CodeInvalidArgument, fmt.Sprintf("human.request questions exceeds %d limit", MaxAskHumanQuestions))
+	}
+	return qs, nil
 }

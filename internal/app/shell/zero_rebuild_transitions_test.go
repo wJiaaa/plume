@@ -70,6 +70,7 @@ func TestLocaleSwitchKeepsWindowView(t *testing.T) {
 			open: func(t *testing.T, h *harness, sessionID string) {
 				h.app.CurrentID = sessionID
 				h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+					AllowFeedback: true,
 					Req: agent.ApprovalRequest{
 						ID: "ap-locale-1", SessionID: sessionID, ToolName: "bash",
 						Title: "Run command?", AllowAlways: true,

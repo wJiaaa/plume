@@ -26,10 +26,10 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
@@ -132,96 +132,35 @@ func (t *Controller) NewMessage(mine bool, text string, at time.Time) *state.Cha
 	return &state.ChatMessage{Id: t.App.NextMsgID, Seq: -1, Mine: mine, Text: text, CreatedAt: at, ThinkingPinned: true}
 }
 
-// EffectivePermissionFor 按目标工作目录解析项目分层收紧后的实际权限档位，避免后台/分屏会话串读 CurrentID 权限。
+// EffectivePermissionFor 按目标工作目录解析全局默认叠加项目上限后的生效权限档位，避免后台/分屏会话串读 CurrentID 权限。
 func (t *Controller) EffectivePermissionFor(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string) {
 	a := t.App
 	global := a.Prefs.ResolvedPermissionMode()
-	cwd = strings.TrimSpace(cwd)
-	if cwd == "" {
+	cleanCWD := strings.TrimSpace(cwd)
+	if cleanCWD == "" {
 		return global, false, nil
 	}
-	cfg := sidebarproj.EffectiveProjectConfigFor(a, cwd)
-	eff, tight := project.EffectivePermission(string(global), cfg.PermissionMode)
-	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
+	cfg := sidebarproj.EffectiveProjectConfigFor(a, cleanCWD)
+	res := approval.ResolvePermission(approval.PermissionInputs{
+		DefaultMode: global,
+		ProjectCap:  approval.NormalizeCapMode(approval.PermissionMode(cfg.PermissionMode)),
+	})
+	return res.Mode, res.Tightened, cfg.Warnings
 }
 
-// EffectivePermissionForSession 按会话解析实际生效的权限档位：会话级覆写（计划批准「开启自动」或交接继承）与拍档自己的设置
-// 先定基础档，再叠加项目收紧，和开轮时用的一致，输入框显示的就是真正生效的档位。
+// EffectivePermissionForSession 按五层同源求值解析目标会话的实际生效权限档位（全局默认/父继承 -> 单对话选择 -> 角色/拍档上限 -> 项目上限）。
 func (t *Controller) EffectivePermissionForSession(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string) {
 	a := t.App
-	base := sessionops.ResolveSessionBasePermission(a, sessionID)
 	cwd := strings.TrimSpace(a.SessionCWD(sessionID))
-	if cwd == "" {
-		return base, false, nil
+	var projectCap approval.PermissionMode
+	if cwd != "" {
+		cfg := sidebarproj.EffectiveProjectConfigFor(a, cwd)
+		projectCap = approval.NormalizeCapMode(approval.PermissionMode(cfg.PermissionMode))
+		warnings = cfg.Warnings
 	}
-	cfg := sidebarproj.EffectiveProjectConfigFor(a, cwd)
-	eff, tight := project.EffectivePermission(string(base), cfg.PermissionMode)
-	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
-}
-
-// ResolveTurnProjectConfigWithTightened 检测目标目录的项目配置是否收紧了权限（仅依赖并发安全的 *state.Runtime 与值快照）。
-func ResolveTurnProjectConfigWithTightened(
-	rt *state.Runtime,
-	sessionID, parentID, cwd, modelName string,
-	globalSnap project.GlobalSnapshot,
-	basePerm agent.PermissionMode,
-) (agent.PermissionMode, bool, agent.PromptConfig, func() llm.RetryPolicy) {
-	effPerm := basePerm
-	tightened := false
-	inst := globalSnap.CustomInstructions
-	tone := prompt.NormalizeTone(globalSnap.Tone)
-	var retryOverride *project.RetryPolicyConfig
-
-	if cwd = strings.TrimSpace(cwd); cwd != "" {
-		cfg := project.LoadProjectConfigWithGlobal(cwd, globalSnap)
-		eff, tight := project.EffectivePermission(string(basePerm), cfg.PermissionMode)
-		effPerm = agent.NormalizePermissionMode(agent.PermissionMode(eff))
-		tightened = tight
-		if !tightened && basePerm == agent.PermissionAsk {
-			probeSnap := globalSnap
-			probeSnap.PermissionMode = project.PermAuto
-			if _, autoTight := project.EffectivePermission(project.PermAuto, project.LoadProjectConfigWithGlobal(cwd, probeSnap).PermissionMode); autoTight {
-				tightened = true
-			}
-		}
-		if p := cfg.Effective.Personalization; p != nil {
-			if p.CustomInstructions != nil {
-				inst = *p.CustomInstructions
-			}
-			if p.Tone != nil {
-				tone = prompt.NormalizeTone(*p.Tone)
-			}
-		}
-		retryOverride = cfg.Effective.RetryPolicy
-	}
-
-	scratchDir := ""
-	if rt != nil && rt.Data != nil && rt.Data.ScratchMgr != nil && sessionID != "" {
-		if dir, err := rt.Data.ScratchMgr.SessionDir(sessionID); err == nil {
-			scratchDir = dir
-		}
-	}
-	promptCfg := agent.PromptConfig{
-		Tone:               tone,
-		CustomInstructions: inst,
-		ScratchDir:         scratchDir,
-		ModelName:          modelName,
-		ParentID:           parentID,
-	}
-	if rt != nil && rt.Agent != nil && strings.TrimSpace(sessionID) != "" {
-		if resolveRole := rt.Agent.RoleResolver(); resolveRole != nil {
-			promptCfg.Role = resolveRole(sessionID)
-		}
-	}
-	retrySource := rt.RetryPolicy
-	if retryOverride != nil {
-		baseFn := rt.RetryPolicy
-		ov := retryOverride
-		retrySource = func() llm.RetryPolicy {
-			return state.ApplyProjectRetryPolicy(baseFn(), ov)
-		}
-	}
-	return effPerm, tightened, promptCfg, retrySource
+	in := sessionops.ResolveSessionPermissionInputs(a, sessionID, cwd, projectCap, approval.AttendanceInteractive, false, false)
+	res := approval.ResolvePermission(in)
+	return res.Mode, res.Tightened, warnings
 }
 
 // ResolveTurnProjectConfig 根据会话工作区加载完整项目级覆写，返回收紧后的权限模式、Prompt 个性化配置与动态重试策略源。
@@ -309,21 +248,6 @@ func (t *Controller) RetryLastTurn() {
 // RetryLastTurnFor 从指定会话最近一条用户消息重新发出。
 func (t *Controller) RetryLastTurnFor(sessionID string) {
 	sessionops.RetryLastTurnFor(t.App, sessionID, t.TruncateAndRunTurn)
-}
-
-func (t *Controller) buildTurnPermRecomputer(
-	rt *state.Runtime,
-	sessionID, parentID, modelName string,
-	globalSnap project.GlobalSnapshot,
-	basePerm, defaultPerm agent.PermissionMode,
-) func(cwd string) (agent.PermissionMode, bool) {
-	return func(cwd string) (agent.PermissionMode, bool) {
-		rePerm, reTight, _, _ := ResolveTurnProjectConfigWithTightened(rt, sessionID, parentID, cwd, modelName, globalSnap, basePerm)
-		if rePerm == "" {
-			rePerm = defaultPerm
-		}
-		return rePerm, reTight || rePerm != basePerm
-	}
 }
 
 func (t *Controller) createTurnModelIfNeeded(model state.ComposerModel) agent.Model {

@@ -463,9 +463,9 @@ func (t *mcpCallTool) Execute(ctx context.Context, tc *agent.ToolContext, input 
 	}
 
 	if isMCP && t.bundle != nil && t.bundle.MCP != nil {
-		runCtx := buildMCPRunContext(t.bundle, tc)
+		runCtx, denied := buildMCPRunContext(t.bundle, tc)
 		res := t.bundle.MCP.ExecuteCallTool(ctx, argsMap, runCtx)
-		return mcpResultToToolOutput(ctx, res, formatMCPSummary(res, mcpEntry.ServerName+" → "+mcpEntry.RawName))
+		return mcpResultToToolOutput(ctx, res, formatMCPSummary(res, mcpEntry.ServerName+" → "+mcpEntry.RawName), denied)
 	}
 	return target.Execute(ctx, tc, targetArgsRaw)
 }

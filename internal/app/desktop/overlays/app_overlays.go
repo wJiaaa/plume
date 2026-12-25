@@ -233,7 +233,9 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		return a.app.Workspace.ProjectCreate != nil
 	}, kit.DomainOverlays, kit.DomainSidebar)
 	if b.BuildFullAccessConfirmDialog != nil {
-		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, ovSig.FullAccessConfirm.Get)
+		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, func() bool {
+			return ovSig.BypassConfirm.Get() != nil
+		})
 	}
 	a.showByCond(func() { a.buildRevertConfirmDialog(win) }, func() bool {
 		return ovSig.RevertConfirm.Get() != nil
@@ -335,7 +337,9 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 	}
 	a.buildCmdKOverlay(win)
 	if b.BuildFullAccessConfirmDialog != nil {
-		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, ovSig.FullAccessConfirm.Get)
+		a.showByCond(func() { b.BuildFullAccessConfirmDialog(win) }, func() bool {
+			return ovSig.BypassConfirm.Get() != nil
+		})
 	}
 	a.showByCond(func() { a.buildRevertConfirmDialog(win) }, func() bool {
 		return ovSig.RevertConfirm.Get() != nil

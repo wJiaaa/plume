@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
-	chattools "plume/internal/app/chat/tools"
 	panelgit "plume/internal/app/panel/git"
 	panelpreview "plume/internal/app/panel/preview"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -210,13 +209,14 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 		t.Fatalf("应被项目配置收紧为 ask，实际 eff=%q tightened=%v", eff, tightened)
 	}
 
-	// 尝试切到「完全访问」必须弹确认对话框。
-	chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionFull)
+	// 尝试切全局默认到「完全访问」必须弹确认对话框。
+	h.app.MainWindow().OpenGlobalBypassConfirm()
+	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
-	if !h.app.MainWindow().Confirms.FullAccess || !h.tester.HasText("开启完全访问？") {
-		t.Fatalf("切到完全访问前应弹确认框，fullAccessConfirm=%v texts=%q", h.app.MainWindow().Confirms.FullAccess, h.tester.Texts())
+	if h.app.MainWindow().Confirms.Bypass == nil || !h.tester.HasText(locales.In("zh-Hans").PermBypassGlobalConfirmTitle()) {
+		t.Fatalf("切到完全访问前应弹确认框，bypassConfirm=%+v texts=%q", h.app.MainWindow().Confirms.Bypass, h.tester.Texts())
 	}
-	if err := h.tester.Click("确认开启"); err != nil {
+	if err := h.tester.Click(locales.In("zh-Hans").PermBypassGlobalConfirmButton()); err != nil {
 		t.Fatal(err)
 	}
 	h.applyUntil("项目配置重新计算", func() bool {
@@ -224,20 +224,20 @@ func TestProjectConfigTighteningAndPermissionModes(t *testing.T) {
 		return ok
 	})
 	h.settle()
-	if h.app.Prefs.ResolvedPermissionMode() != agent.PermissionFull {
-		t.Fatalf("确认后全局偏好应为 full，实际 %q", h.app.Prefs.ResolvedPermissionMode())
+	if h.app.Prefs.ResolvedPermissionMode() != agent.PermissionBypass {
+		t.Fatalf("确认后全局偏好应为 bypass，实际 %q", h.app.Prefs.ResolvedPermissionMode())
 	}
-	// 即使全局为 full，项目 config.json 仍把它收紧为 ask。
+	// 即使全局为 bypass，项目 config.json 仍把它收紧为 ask。
 	eff, tightened, _ = sidebarproj.EffectivePermission(&h.app.App)
 	if eff != agent.PermissionAsk || !tightened {
-		t.Fatalf("全局 full 时项目 config.json 仍应收紧为 ask，实际 eff=%q tightened=%v", eff, tightened)
+		t.Fatalf("全局 bypass 时项目 config.json 仍应收紧为 ask，实际 eff=%q tightened=%v", eff, tightened)
 	}
 
-	// 项目配置尝试放宽权限（global=ask, project=full）时必须被忽略，不放宽！
-	if err := os.WriteFile(filepath.Join(projDir, ".plume", "config.json"), []byte(`{"permissionMode":"full"}`), 0o644); err != nil {
+	// 项目配置尝试放宽权限（global=ask, project=bypass）时必须被忽略，不放宽！
+	if err := os.WriteFile(filepath.Join(projDir, ".plume", "config.json"), []byte(`{"permissionMode":"bypass"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionAsk)
+	h.app.setDefaultPermission(agent.PermissionAsk)
 	h.applyUntil("项目配置重载完成", func() bool {
 		cfg, ok := h.app.ProjectCfgFor(h.app.CurrentSessionCWD())
 		return ok && len(cfg.Warnings) > 0

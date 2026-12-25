@@ -52,8 +52,8 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 		{Subject: "browser:site:https://github.com", Plugin: "plume.browser"},
 		{Subject: "browser:site:http://localhost:3000", Plugin: "plume.browser"},
 		{Subject: "read:" + filepath.Join(home, "Downloads")},
-		{Subject: "write:/tmp/plume-demo/main.go", Plugin: "plume.tools"},
-		{Subject: "bash:git status   --short"},
+		{Subject: "write:/tmp/plume-demo/src", Plugin: "plume.tools"},
+		{Subject: "bash:/tmp/plume-demo:git status   --short"},
 		{Subject: "bash:" + longAlwaysAllowCommand},
 		{Subject: "browser:eval:https://example.com", Plugin: "plume.browser"},
 		{Subject: "mcp__github__create_issue", Plugin: "plume.mcp"},
@@ -79,7 +79,7 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 		"网站", "文件", "命令", "其他",
 		"访问 github.com", "访问 localhost:3000", "http://localhost:3000", " · 内置浏览器",
 		"读取 Downloads", "~/Downloads", " · Plume",
-		"写入 main.go", "/tmp/plume-demo/main.go",
+		"写入目录 src", "/tmp/plume-demo/src",
 		"git status --short",
 	} {
 		if !h.tester.HasText(want) {
@@ -149,11 +149,11 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 			}
 		}
 	}
-	h.tester.Type("main.go")
-	assertStill("搜索 main.go ")
+	h.tester.Type("plume-demo/src")
+	assertStill("搜索 plume-demo/src ")
 	h.settle()
-	if !h.tester.HasText("写入 main.go") || h.tester.HasText("访问 github.com") || h.tester.HasText("git status --short") {
-		t.Fatal("搜索 main.go 后只应留下匹配的授权")
+	if !h.tester.HasText("写入目录 src") || h.tester.HasText("访问 github.com") || h.tester.HasText("git status --short") {
+		t.Fatal("搜索 plume-demo/src 后只应留下匹配的授权")
 	}
 	h.tester.Type("zzz")
 	assertStill("搜不到时")

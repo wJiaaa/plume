@@ -84,7 +84,7 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		view2.Queue = []session.QueueItem{{ID: "q-new-view", Text: "新视图队列"}}
 
 		staleLoadCB()
-		ctrl.applyLoadedSession(sum.ID, view1, 0, nil, nil, session.ContextRecord{}, errors.New("stale load fail"))
+		ctrl.applyLoadedSession(sum.ID, view1, 0, 0, nil, nil, session.ContextRecord{}, errors.New("stale load fail"))
 		if !view1.Loading {
 			t.Fatal("指针失配的旧回包不得在校验前改写旧视图 Loading 标记")
 		}
@@ -116,7 +116,7 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 			t.Fatal("应成功创建 s-err 视图")
 		}
 		vErr.Loading = true
-		ctrl.applyLoadedSession("s-err", vErr, 0, nil, nil, session.ContextRecord{}, errors.New("read failed"))
+		ctrl.applyLoadedSession("s-err", vErr, 0, 0, nil, nil, session.ContextRecord{}, errors.New("read failed"))
 		if vErr.Loading || !vErr.Disposed || a.Views["s-err"] != nil || a.ErrorText != "read failed" {
 			t.Fatalf("加载失败应清除 Loading、标记 Disposed、摘除视图并报错: loading=%v disposed=%v inMap=%v err=%q",
 				vErr.Loading, vErr.Disposed, a.Views["s-err"] != nil, a.ErrorText)
@@ -155,7 +155,7 @@ func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 		a.AgentRuntime.Workflow.PlanModeRev["s-load"] = startRev + 1
 		genBefore := vLoad.QueueOpGen
 
-		ctrl.applyLoadedSession("s-load", vLoad, startRev, nil,
+		ctrl.applyLoadedSession("s-load", vLoad, startRev, 0, nil,
 			[]session.QueueItem{{ID: "q-disk", Text: "磁盘项"}},
 			session.ContextRecord{
 				PlanMode: false,

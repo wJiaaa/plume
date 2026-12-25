@@ -42,11 +42,22 @@ type CmdKUIState struct {
 	Scroll      *ui.ScrollState
 }
 
+// BypassConfirmState 描述「开启完全访问？」二次确认弹窗的不可变作用域目标（nil 表示关闭）。
+// 显式区分单对话覆盖（IsGlobal=false，绑定窗口/窗格/目标会话与单调代际防串台）与全局默认切换（IsGlobal=true）。
+type BypassConfirmState struct {
+	IsGlobal        bool
+	WindowID        string
+	PaneID          string
+	TargetSessionID string
+	Generation      uint64
+}
+
 // ConfirmDialogsUIState 聚合单个窗口的全部二次确认弹窗、重命名弹窗及目标窗格归属（主线程独占）。
 type ConfirmDialogsUIState struct {
 	Revert                 *RevertConfirmState
 	Retry                  *RetryConfirmState
-	FullAccess             bool
+	Bypass                 *BypassConfirmState
+	bypassConfirmGen       uint64
 	TerminalClose          *TerminalCloseConfirmState
 	TerminalRename         *TerminalRenameState
 	StoragePurge           *StoragePurgeConfirmState
@@ -81,7 +92,7 @@ type OverlayReactiveSignals struct {
 	CmdKActive *ui.Signal[int]
 
 	ConfirmTargetPane    *ui.Signal[string]
-	FullAccessConfirm    *ui.Signal[bool]
+	BypassConfirm        *ui.Signal[*BypassConfirmState]
 	RevertConfirm        *ui.Signal[*RevertConfirmState]
 	RetryConfirm         *ui.Signal[*RetryConfirmState]
 	StorageConfirmOpen   *ui.Signal[bool]
@@ -126,7 +137,7 @@ func (s *OverlayReactiveSignals) WatchModalSignals() {
 		return
 	}
 	_ = s.CmdKOpen.Get()
-	_ = s.FullAccessConfirm.Get()
+	_ = s.BypassConfirm.Get()
 	_ = s.RevertConfirm.Get()
 	_ = s.RetryConfirm.Get()
 	_ = s.StorageConfirmOpen.Get()
@@ -267,6 +278,75 @@ var (
 	SplitFontStack                 = stateprefs.SplitFontStack
 	UnquoteFontName                = stateprefs.UnquoteFontName
 )
+
+// OpenSessionBypassConfirm 在当前窗口打开绑定至具体窗格与会话的单对话「开启完全访问？」确认框，返回带单调代际的不可变快照。
+func (w *WindowScope) OpenSessionBypassConfirm(paneID, sessionID string) *BypassConfirmState {
+	if w == nil {
+		return nil
+	}
+	w.Confirms.bypassConfirmGen++
+	st := &BypassConfirmState{
+		IsGlobal:        false,
+		WindowID:        w.WindowID,
+		PaneID:          paneID,
+		TargetSessionID: sessionID,
+		Generation:      w.Confirms.bypassConfirmGen,
+	}
+	w.Confirms.Bypass = st
+	w.SyncConfirmDialogSignals()
+	if w.app != nil {
+		w.app.Signals.Notify(kit.DomainOverlays)
+	}
+	return st
+}
+
+// OpenGlobalBypassConfirm 在当前窗口打开全局默认「开启完全访问？」确认框，返回带单调代际的不可变快照。
+func (w *WindowScope) OpenGlobalBypassConfirm() *BypassConfirmState {
+	if w == nil {
+		return nil
+	}
+	w.Confirms.bypassConfirmGen++
+	st := &BypassConfirmState{
+		IsGlobal:   true,
+		WindowID:   w.WindowID,
+		Generation: w.Confirms.bypassConfirmGen,
+	}
+	w.Confirms.Bypass = st
+	w.SyncConfirmDialogSignals()
+	if w.app != nil {
+		w.app.Signals.Notify(kit.DomainOverlays)
+	}
+	return st
+}
+
+// CloseBypassConfirm 关闭当前窗口的「开启完全访问？」确认框并同步细粒度信号。
+func (w *WindowScope) CloseBypassConfirm() {
+	if w == nil || w.Confirms.Bypass == nil {
+		return
+	}
+	w.Confirms.Bypass = nil
+	w.SyncConfirmDialogSignals()
+	if w.app != nil {
+		w.app.Signals.Notify(kit.DomainOverlays)
+	}
+}
+
+// TakeBypassConfirm 按预期代际（0 表示不限）一次性认领并关闭当前窗口的完全访问确认态，防止过期或重复确认串台。
+func (w *WindowScope) TakeBypassConfirm(expectedGen uint64) (*BypassConfirmState, bool) {
+	if w == nil || w.Confirms.Bypass == nil {
+		return nil, false
+	}
+	cur := w.Confirms.Bypass
+	if expectedGen != 0 && cur.Generation != expectedGen {
+		return nil, false
+	}
+	w.Confirms.Bypass = nil
+	w.SyncConfirmDialogSignals()
+	if w.app != nil {
+		w.app.Signals.Notify(kit.DomainOverlays)
+	}
+	return cur, true
+}
 
 // IsCompactWindow 报告主窗口当前是否处于窄屏紧凑形态（< 760px，与 Electron layoutMode=="compact" 对齐）。
 func (a *App) IsCompactWindow() bool {

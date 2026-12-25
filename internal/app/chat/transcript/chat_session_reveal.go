@@ -504,7 +504,8 @@ func shouldSnapFollowOnInsert(
 	}
 	last := sn.listItems[len(sn.listItems)-1]
 	return sn.tail.running && last.Kind != state.ItemSlack ||
-		last.Kind == state.ItemToolGroup || last.Kind == state.ItemTail || last.Kind == state.ItemDelivery || last.Kind == state.ItemFooter
+		last.Kind == state.ItemToolGroup || last.Kind == state.ItemTail || last.Kind == state.ItemDelivery ||
+		last.Kind == state.ItemFooter || last.Kind == state.ItemInlineRequest
 }
 
 func canSnapInsertedTranscript(

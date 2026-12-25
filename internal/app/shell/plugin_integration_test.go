@@ -125,14 +125,14 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 		RelayNotice: "由「Steward Probe」代管转话（来源未经本机用户核实；已禁止「以后不再问」）",
 	}
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+		AllowFeedback: true,
 		Req: agent.ApprovalRequest{
-			ID:          "req-steward-1",
-			SessionID:   h.app.CurrentID,
-			ToolName:    "bash",
-			Title:       "运行命令",
-			Detail:      "echo hi",
-			AllowAlways: true,
-			Subject:     "bash:echo",
+			ID:        "req-steward-1",
+			SessionID: h.app.CurrentID,
+			ToolName:  "bash",
+			Title:     "运行命令",
+			Detail:    "echo hi",
+			Subject:   "bash:echo",
 		},
 	}}
 	h.app.Signals.Notify()
@@ -141,11 +141,13 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	if !h.tester.HasText("Steward Probe") || !h.tester.HasText("停止代管") {
 		t.Fatalf("Steward 代管横幅未渲染：%q", h.tester.Texts())
 	}
-	if _, foundAlways := h.tester.Find("总是允许"); foundAlways {
-		t.Fatalf("Steward 代管期间审批卡严禁出现「总是允许」按钮：%q", h.tester.Texts())
+	allowAlwaysLabel := locales.In("zh-Hans").ApprovalAllowAlways()
+	moreOptsLabel := locales.In("zh-Hans").ApprovalMoreOptionsAria()
+	if _, foundAlways := h.tester.Find(allowAlwaysLabel); foundAlways {
+		t.Fatalf("Steward 代管期间审批卡严禁出现「%s」按钮：%q", allowAlwaysLabel, h.tester.Texts())
 	}
-	if _, foundAlwaysAlt := h.tester.Find("以后不再问"); foundAlwaysAlt {
-		t.Fatalf("Steward 代管期间审批卡严禁出现「以后不再问」按钮：%q", h.tester.Texts())
+	if _, foundMore := h.tester.Find(moreOptsLabel); foundMore {
+		t.Fatalf("Steward 代管期间审批卡严禁出现「%s」下拉入口：%q", moreOptsLabel, h.tester.Texts())
 	}
 	if err := h.tester.Click("停止代管"); err != nil {
 		t.Fatalf("点击停止代管失败：%v", err)
@@ -154,15 +156,30 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	if !stopped || h.app.AgentRuntime.Steward.Active {
 		t.Fatal("点击停止代管后应立即收回代管权并关闭横幅")
 	}
-	// 停止代管后，带 AllowAlways=true 的审批卡应恢复展示永久授权选项。
-	if _, okAllow := h.tester.Find("总是允许"); !okAllow {
-		if _, okAlt := h.tester.Find("以后不再问"); !okAlt {
-			t.Fatalf("停止代管后应恢复审批卡的「总是允许/以后不再问」选项：%q", h.tester.Texts())
-		}
+	// 停止代管后，新到达的带 AllowAlways 的普通审批卡恢复展示分体下拉中的永久允许选项。
+	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
+		AllowFeedback: true,
+		Req: agent.ApprovalRequest{
+			ID:          "req-steward-2",
+			SessionID:   h.app.CurrentID,
+			ToolName:    "bash",
+			Title:       "运行命令",
+			Detail:      "echo hi",
+			Subject:     "bash:echo",
+			AllowAlways: true,
+		},
+	}}
+	h.app.Signals.Notify()
+	h.settle()
+	if err := h.tester.Click(moreOptsLabel); err != nil {
+		t.Fatalf("停止代管后应恢复审批卡的「%s」分体下拉：%v (texts=%q)", moreOptsLabel, err, h.tester.Texts())
+	}
+	h.settle()
+	if _, okAllow := h.tester.Find(allowAlwaysLabel); !okAllow {
+		t.Fatalf("展开分体下拉后应恢复审批卡的「%s」选项：%q", allowAlwaysLabel, h.tester.Texts())
 	}
 
-	// 后端硬门禁回归（P0-2）：即使绕过 UI 按钮直接向 resolveApproval 投递 DecisionAlwaysAllow，
-	// 只要宿主处于 Steward 代管态，必须强制降级为 DecisionAllowOnce。
+	// 后端硬门禁回归：Steward 代管期间普通审批仍允许单次放行，但绝不降级 bypass 且禁止永久授权（核心层 ToolContext.Approve 与前端卡片同源约束）。
 	respCh := make(chan agent.ApprovalDecision, 1)
 	h.app.RT.Ext.SetStewardActiveFn(func() bool { return true })
 	h.app.AgentRuntime.Approvals = []*state.PendingApproval{{
@@ -175,27 +192,25 @@ func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 		},
 		RespCh: respCh,
 	}}
-	chattools.ResolveApproval(&h.app.App, "req-steward-backend", agent.DecisionAlwaysAllow)
-	if got := <-respCh; got != agent.DecisionAllowOnce {
-		t.Fatalf("Steward 激活期后端必须将 DecisionAlwaysAllow 降级为 DecisionAllowOnce，got=%v", got)
+	chattools.ResolveApproval(&h.app.App, "req-steward-backend", agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman})
+	if got := <-respCh; got.Verdict != agent.VerdictAllowOnce {
+		t.Fatalf("Steward 激活期审批单次放行应正常送达，got=%+v", got)
 	}
 
-	// Steward 激活期禁止经权限选择器将权限从 ask 提升为 auto/full，仅允许降权。
+	// 全局默认权限入口 SetDefaultPermission 在 Steward 激活期同样保持生效（Steward 不再降级或拦截 bypass，仅把 MaxGrant 钳制为 once）。
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	h.app.MainWindow().Confirms.FullAccess = false
-	h.app.settings.dialog.RequestPermissionModeChange(agent.PermissionAuto)
-	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAsk {
-		t.Fatalf("Steward 激活期必须阻止提升至 PermissionAuto，got=%v", got)
+	h.app.MainWindow().Confirms.Bypass = nil
+	h.app.settings.dialog.SetDefaultPermission(agent.PermissionAuto)
+	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAuto {
+		t.Fatalf("SetDefaultPermission(auto) 应更新全局默认档位，got=%v", got)
 	}
-	h.app.settings.dialog.RequestPermissionModeChange(agent.PermissionFull)
-	if h.app.MainWindow().Confirms.FullAccess || h.app.Prefs.ResolvedPermissionMode() != agent.PermissionAsk {
-		t.Fatalf("Steward 激活期必须阻止请求 PermissionFull：confirm=%v mode=%v", h.app.MainWindow().Confirms.FullAccess, h.app.Prefs.ResolvedPermissionMode())
+	h.app.settings.dialog.SetDefaultPermission(agent.PermissionBypass)
+	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionBypass {
+		t.Fatalf("SetDefaultPermission(bypass) 应更新全局默认档位，got=%v", got)
 	}
-	// 降权（full -> auto -> ask）仍应允许。
-	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
-	h.app.settings.dialog.RequestPermissionModeChange(agent.PermissionAsk)
+	h.app.settings.dialog.SetDefaultPermission(agent.PermissionAsk)
 	if got := h.app.Prefs.ResolvedPermissionMode(); got != agent.PermissionAsk {
-		t.Fatalf("Steward 激活期应允许向下收紧权限为 PermissionAsk，got=%v", got)
+		t.Fatalf("SetDefaultPermission(ask) 应向下收紧全局默认档位为 PermissionAsk，got=%v", got)
 	}
 }
 
@@ -550,7 +565,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	}
 
 	// 2. 设置弹窗之上再弹出二级确认框时，SlotSettings 与 SlotPanel 均须立即遮挡防穿透。
-	h.app.MainWindow().Confirms.FullAccess = true
+	h.app.MainWindow().OpenGlobalBypassConfirm()
 	h.app.Signals.Notify()
 	h.settle()
 	if !h.app.pluginUIMgr.IsOccludedFor(uischema.SlotSettings) {
@@ -561,7 +576,7 @@ func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	}
 
 	// 3. 全部关闭后恢复不遮挡。
-	h.app.MainWindow().Confirms.FullAccess = false
+	h.app.MainWindow().CloseBypassConfirm()
 	h.app.Settings.SettingsOpen = false
 	h.app.Signals.Notify()
 	h.settle()
@@ -640,8 +655,8 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 	if err := steward.RespondApproval(ctx, "com.plume.steward", "s1", "req-normal-1", "allow_once"); err != nil {
 		t.Fatalf("普通审批 allow_once 不应失败: %v", err)
 	}
-	if got := <-okCh; got != agent.DecisionAllowOnce {
-		t.Fatalf("普通审批应交付 DecisionAllowOnce，got=%v", got)
+	if got := <-okCh; got.Verdict != agent.VerdictAllowOnce {
+		t.Fatalf("普通审批应交付 VerdictAllowOnce，got=%+v", got)
 	}
 }
 

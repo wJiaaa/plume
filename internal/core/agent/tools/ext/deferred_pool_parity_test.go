@@ -53,7 +53,7 @@ func (t *parityApprovalPluginTool) Meta() prompt.ToolMeta {
 
 func (t *parityApprovalPluginTool) Execute(ctx context.Context, tc *agent.ToolContext, in json.RawMessage) agent.ToolOutput {
 	if !t.readOnly && tc != nil {
-		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
+		dec, err := tc.Approve(ctx, agent.ApprovalRequest{
 			ToolName:    t.name,
 			Title:       "Approve " + t.name,
 			Subject:     t.name + ":write",
@@ -61,7 +61,7 @@ func (t *parityApprovalPluginTool) Execute(ctx context.Context, tc *agent.ToolCo
 			ToolInput:   in,
 			AllowAlways: true,
 		})
-		if err != nil || !ok {
+		if err != nil || !dec.Approved() {
 			return agent.ToolOutput{Content: "approval denied for " + t.name, IsError: true, Status: "denied"}
 		}
 	}
@@ -258,9 +258,9 @@ func TestDirectDeferredProxyAndMCPBridgeDecisionParity(t *testing.T) {
 				approveTargets = append(approveTargets, req.ToolName)
 				approveMu.Unlock()
 				if tcCase.approveAllow {
-					return agent.DecisionAllowOnce, nil
+					return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}, nil
 				}
-				return agent.DecisionDeny, nil
+				return agent.ApprovalDecision{Verdict: agent.VerdictDeny}, nil
 			}
 
 			makeTC := func(includeProxy bool) *agent.ToolContext {
@@ -344,6 +344,8 @@ func TestDirectDeferredProxyAndMCPBridgeDecisionParity(t *testing.T) {
 
 	// 验证永久授权绑定 (CanonicalToolID, ApprovalScope)：批准 deploy_app 不放行 delete_db，且跨 ApprovalScope 失效。
 	t.Run("always_allow_bound_to_canonical_tool_and_approval_scope", func(t *testing.T) {
+		k.SetAlwaysAllowStore(agent.NewAlwaysAllowStore(dataDir))
+		defer k.SetAlwaysAllowStore(nil)
 		var prompts []string
 		makeScopedTC := func(scope string) *agent.ToolContext {
 			tc := k.NewExternalToolContext(ctx, agent.TurnRequest{
@@ -353,7 +355,7 @@ func TestDirectDeferredProxyAndMCPBridgeDecisionParity(t *testing.T) {
 				Permission: agent.PermissionAsk,
 				Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 					prompts = append(prompts, req.ToolName)
-					return agent.DecisionAlwaysAllow, nil
+					return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways}, nil
 				},
 			}, false, true)
 			tc.ScopeState.ApprovalScope = scope
@@ -393,7 +395,7 @@ func TestDirectDeferredProxyAndMCPBridgeDecisionParity(t *testing.T) {
 			SessionID:  sid,
 			TurnID:     "turn-gen",
 			Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-			Permission: agent.PermissionFull,
+			Permission: agent.PermissionBypass,
 		}, false, true)
 		ep, bound, err := srv.BindTurn(mcpbridge.TurnBinding{
 			SessionID:   sid,
@@ -447,7 +449,7 @@ func TestDirectDeferredProxyAndMCPBridgeDecisionParity(t *testing.T) {
 					if req.ToolName != mutTool.name || !strings.Contains(string(req.ToolInput), `"write"`) {
 						t.Errorf("unexpected escalated approval request: %+v", req)
 					}
-					return agent.DecisionDeny, nil
+					return agent.ApprovalDecision{Verdict: agent.VerdictDeny}, nil
 				},
 			}, readOnly, true)
 		}
@@ -519,7 +521,7 @@ func TestDirectDeferredProxyAndMCPBridgeDecisionParity(t *testing.T) {
 					if req.ToolName != proxyModeTool.name || !strings.Contains(string(req.ToolInput), `"write"`) || !req.MustAskHuman || req.AllowAlways {
 						t.Errorf("mcp_call escalation must bind canonical target & final write args: %+v", req)
 					}
-					return agent.DecisionDeny, nil
+					return agent.ApprovalDecision{Verdict: agent.VerdictDeny}, nil
 				},
 			}, false, true)
 		}

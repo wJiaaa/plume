@@ -1,69 +1,52 @@
-// composer_view.go 实现 V08（BuildComposer）：主输入框上方关联会话联动条（composer_above / spawn-composer-above），
-// 消费 composer.updated 完整业务状态，回退询问态复用共用磨砂可折叠 OfferCard，并按 v.SessionID 严格隔离且与 V06 排他决策。
+// composer_view.go 实现 V08（BuildComposer）：主输入框上方另开会话询问卡回退槽位（composer_above / spawn-composer-above），
+// 仅消费 composer.updated 的 pending offer 业务状态，复用共用静默内联 OfferCard，并按 v.SessionID 严格隔离且与 V06 排他决策。
 package spawnsession
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-const maxComposerChildLinks = 4
-
 type composerViewState struct {
 	offerSig            *ui.Signal[offerCardPayload]
-	linkSig             *ui.Signal[spawnLinkPayload]
-	childrenSig         *ui.Signal[[]spawnLinkPayload]
-	worktreeSig         *ui.Signal[*pluginapi.WorktreeStatusResponse]
 	coordRevSig         *ui.Signal[uint64]
 	busyOfferIDSig      *ui.Signal[string]
-	offerCollapsedSig   *ui.Signal[bool]
 	offerUseWorktreeSig *ui.Signal[bool]
 	offerModelSig       *ui.Signal[string]
 	offerEffortSig      *ui.Signal[string]
 	offerExpiresAtSig   *ui.Signal[time.Time]
 	offerExpiredSig     *ui.Signal[bool]
 	offerErrSig         *ui.Signal[string]
-	linkErrSig          *ui.Signal[string]
 	offerWTDirty        bool
 	offerModelDirty     bool
 	offerEffortDirty    bool
 	disposed            bool
 }
 
-// BuildComposer 渲染主输入框上方联动条（V08：composer_above / spawn-composer-above）。
-// 消费 composer.updated 完整业务状态 {offer?, link?, worktree?}（空对象时隐藏），按 v.SessionID 严格隔离，
-// 回退态复用与 V06 一致的磨砂可折叠 OfferCard（经 deps.ModelPicker 选模型），并与 V06 保持同请求排他决策。
+// BuildComposer 渲染主输入框上方另开会话询问卡回退槽位（V08：composer_above / spawn-composer-above）。
+// 仅在存在未被 V06 接管的 pending offer 时复用静默内联 OfferCard（经 deps.ModelPicker 选模型），
+// 不再在输入框上方展示关联/来源会话横幅，并按 v.SessionID 严格隔离且与 V06 保持同请求排他决策。
 func BuildComposer(v pluginsurface.View, deps Deps) {
 	r := theme.Reader()
 	uiCtx := currentUIContext()
 	reducedFn := theme.ReducedOf(r)
 	st := &composerViewState{
 		offerSig:            ui.NewSignal(offerCardPayload{}),
-		linkSig:             ui.NewSignal(spawnLinkPayload{}),
-		childrenSig:         ui.NewSignalFunc([]spawnLinkPayload(nil), slices.Equal),
-		worktreeSig:         ui.NewSignal[*pluginapi.WorktreeStatusResponse](nil),
 		coordRevSig:         ui.NewSignal[uint64](0),
 		busyOfferIDSig:      ui.NewSignal(""),
-		offerCollapsedSig:   ui.NewSignal(false),
 		offerUseWorktreeSig: ui.NewSignal(false),
 		offerModelSig:       ui.NewSignal(""),
 		offerEffortSig:      ui.NewSignal(""),
 		offerExpiresAtSig:   ui.NewSignal(time.Time{}),
 		offerExpiredSig:     ui.NewSignal(false),
 		offerErrSig:         ui.NewSignal(""),
-		linkErrSig:          ui.NewSignal(""),
 	}
 
 	if initPayload, ok := parseComposerPayload(v.InitialContext); ok {
@@ -134,20 +117,6 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 		return offer, true
 	}
 
-	hasLinkStrip := func() bool {
-		link := st.linkSig.Get()
-		children := st.childrenSig.Get()
-		wt := st.worktreeSig.Get()
-		if hasOriginTarget(v.SessionID, link) {
-			return true
-		}
-		if len(collectVisibleChildren(v.SessionID, link, children)) > 0 {
-			return true
-		}
-		wtText, _ := formatWorktreeBadge(wt, link.WorktreeBranch)
-		return wtText != ""
-	}
-
 	submitOffer := func(method string) {
 		if st.disposed || st.busyOfferIDSig.Peek() != "" || v.Call == nil {
 			return
@@ -214,211 +183,54 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 
 	ui.Show(func() bool {
 		_, hasOffer := visibleOffer()
-		return hasOffer || hasLinkStrip() || st.linkErrSig.Get() != ""
+		return hasOffer
 	}, func() {
-		ui.Column().Key(stripKey).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Show(func() bool {
-				_, ok := visibleOffer()
-				return ok
-			}, func() {
-				renderFrostedOfferCard(r, frostedOfferCardSpec{
-					key:               stripKey + "-offer",
-					sessionID:         v.SessionID,
-					hostManagedMotion: false,
-					titleFn:           func() string { return strings.TrimSpace(st.offerSig.Get().Title) },
-					collapsedSig:      st.offerCollapsedSig,
-					useWorktreeSig:    st.offerUseWorktreeSig,
-					worktreeAllowed: func() bool {
-						sup := st.offerSig.Get().WorktreeSupported
-						return sup == nil || *sup
-					},
-					modelSig:   st.offerModelSig,
-					effortSig:  st.offerEffortSig,
-					expiredSig: st.offerExpiredSig,
-					errSig:     st.offerErrSig,
-					expiryMemo: expiryMemo,
-					disabledFn: offerDisabled,
-					reducedFn:  reducedFn,
-					deps:       deps,
-					onWorktreeToggle: func(next bool) {
-						if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
-							return
-						}
-						st.offerWTDirty = true
-						st.offerUseWorktreeSig.Set(next)
-					},
-					onModelChoose: func(chosen string) {
-						if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
-							return
-						}
-						next := strings.TrimSpace(chosen)
-						st.offerModelDirty = true
-						st.offerModelSig.Set(next)
-						if clamped, changed := clampEffortForModel(st.offerEffortSig.Peek(), deps.ResolveThinking, v.SessionID, next); changed {
-							st.offerEffortDirty = true
-							st.offerEffortSig.Set(clamped)
-						}
-					},
-					onEffortChoose: func(_ string) {
-						if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
-							return
-						}
-						st.offerEffortDirty = true
-					},
-					onDecision: submitOffer,
-				})
-			})
-
-			ui.Show(hasLinkStrip, func() {
-				renderComposerLinkStrip(r, v, st, stripKey+"-link")
-			})
-
-			ui.Show(func() bool { return st.linkErrSig.Get() != "" }, func() {
-				ui.Text(st.linkErrSig.Get).Style(
-					s.FontSize(theme.FontCaption),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
-				)
-			})
-		})
-	})
-}
-
-func renderComposerLinkStrip(
-	r ui.Reader[theme.Palette],
-	v pluginsurface.View,
-	st *composerViewState,
-	keyPrefix string,
-) {
-	openTarget := func(targetSID, propID string) {
-		if st.disposed {
-			return
-		}
-		st.linkErrSig.Set("")
-		invokeOpenSession(v, targetSID, propID, func(msg string) {
-			if !st.disposed {
-				st.linkErrSig.Set(msg)
-			}
-		})
-	}
-
-	ui.Row().Key(keyPrefix).Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Padding(theme.Space6, theme.Space10),
-		s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
-	).Children(func() {
-		ui.Show(func() bool { return hasOriginTarget(v.SessionID, st.linkSig.Get()) }, func() {
-			display.Badge(display.BadgeSpec{
-				Key:  keyPrefix + "-origin-badge",
-				Text: textOriginBadge,
-				Tone: display.BadgeInfo,
-				Dot:  true,
-			})
-			buildSpawnActionBtn(r, spawnBtnSpec{
-				key:      keyPrefix + "-back-origin",
-				label:    textBackToOrigin,
-				tooltip:  textOpenSessionTip,
-				icon:     icons.CornerLeftUp,
-				iconSize: 13,
-				height:   theme.HeightSM,
-				fontSize: theme.FontCaption,
-				onClick: func() {
-					link := st.linkSig.Peek()
-					target := firstNonEmpty(link.CallIn, link.OriginSessionID)
-					openTarget(target, firstNonEmpty(link.ProposalID, link.ToolCallID))
+		ui.Column().Key(stripKey).Style(s.Width(s.Fill)).Children(func() {
+			renderOfferCard(r, offerCardSpec{
+				key:               stripKey + "-offer",
+				sessionID:         v.SessionID,
+				hostManagedMotion: false,
+				titleFn:           func() string { return strings.TrimSpace(st.offerSig.Get().Title) },
+				useWorktreeSig:    st.offerUseWorktreeSig,
+				worktreeAllowed: func() bool {
+					sup := st.offerSig.Get().WorktreeSupported
+					return sup == nil || *sup
 				},
+				modelSig:   st.offerModelSig,
+				effortSig:  st.offerEffortSig,
+				expiredSig: st.offerExpiredSig,
+				errSig:     st.offerErrSig,
+				expiryMemo: expiryMemo,
+				disabledFn: offerDisabled,
+				reducedFn:  reducedFn,
+				deps:       deps,
+				onWorktreeToggle: func(next bool) {
+					if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
+						return
+					}
+					st.offerWTDirty = true
+					st.offerUseWorktreeSig.Set(next)
+				},
+				onModelChoose: func(chosen string) {
+					if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
+						return
+					}
+					next := strings.TrimSpace(chosen)
+					st.offerModelDirty = true
+					st.offerModelSig.Set(next)
+					if clamped, changed := clampEffortForModel(st.offerEffortSig.Peek(), deps.ResolveThinking, v.SessionID, next); changed {
+						st.offerEffortDirty = true
+						st.offerEffortSig.Set(clamped)
+					}
+				},
+				onEffortChoose: func(_ string) {
+					if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
+						return
+					}
+					st.offerEffortDirty = true
+				},
+				onDecision: submitOffer,
 			})
-		})
-
-		ui.DynamicOn(func() struct {
-			text string
-			tone display.BadgeTone
-		} {
-			link := st.linkSig.Get()
-			wt := st.worktreeSig.Get()
-			txt, tone := formatWorktreeBadge(wt, link.WorktreeBranch)
-			return struct {
-				text string
-				tone display.BadgeTone
-			}{text: txt, tone: tone}
-		}, func(wb struct {
-			text string
-			tone display.BadgeTone
-		}) {
-			if wb.text == "" {
-				return
-			}
-			display.Badge(display.BadgeSpec{
-				Key:  keyPrefix + "-wt-badge",
-				Text: func() string { return wb.text },
-				Tone: wb.tone,
-				Dot:  true,
-			})
-		})
-
-		ui.DynamicOn(func() string {
-			kids := collectVisibleChildren(v.SessionID, st.linkSig.Get(), st.childrenSig.Get())
-			if len(kids) == 0 {
-				return ""
-			}
-			var b strings.Builder
-			for _, ch := range kids {
-				b.WriteString(ch.ChildSessionID)
-				b.WriteByte('|')
-				b.WriteString(ch.Title)
-				b.WriteByte('|')
-				b.WriteString(ch.Status)
-				b.WriteByte(';')
-			}
-			return b.String()
-		}, func(_ string) {
-			kids := collectVisibleChildren(v.SessionID, st.linkSig.Peek(), st.childrenSig.Peek())
-			if len(kids) == 0 {
-				return
-			}
-			if len(kids) > 1 {
-				cnt := len(kids)
-				display.Badge(display.BadgeSpec{
-					Key:  keyPrefix + "-count",
-					Text: func() string { return textLinkedCount(cnt) },
-					Tone: display.BadgeNeutral,
-				})
-			}
-			limit := min(len(kids), maxComposerChildLinks)
-			for i := 0; i < limit; i++ {
-				ch := kids[i]
-				labelText := firstNonEmpty(ch.Title, ch.Name, ch.ChildSessionID)
-				statusRaw := ch.Status
-				propID := firstNonEmpty(ch.ProposalID, ch.ToolCallID)
-				childSID := ch.ChildSessionID
-				primitive.ClickableBox(primitive.ClickableBoxSpec{
-					Key:     keyPrefix + "-child-" + childSID,
-					Label:   func() string { return labelText + " · " + linkStatusLabel(statusRaw) },
-					Tooltip: textOpenSessionTip,
-					Tone:    primitive.ToneSoft,
-					Radius:  primitive.RadiusBtn,
-					Height:  theme.HeightSM,
-					Padding: s.Padding(0, theme.Space8),
-					Align:   s.Center,
-					OnClick: func() {
-						openTarget(childSID, propID)
-					},
-					Children: func(_ primitive.InteractiveState) {
-						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
-							ui.Text(func() string { return labelText + " · " + linkStatusLabel(statusRaw) }).Style(
-								s.FontSize(theme.FontCaption),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-								s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(220),
-							)
-							ui.Icon(icons.ArrowUpRight).Style(
-								s.Width(12), s.Height(12), s.NoShrink(true),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-							)
-						})
-					},
-				})
-			}
 		})
 	})
 }
@@ -427,16 +239,13 @@ func applyComposerStateInitial(viewSessionID string, uiCtx *ui.Context, st *comp
 	if !acceptsComposerPayload(viewSessionID, payload) {
 		return
 	}
-	offer, link, children, wt := filterComposerPayload(viewSessionID, payload)
+	offer := filterComposerOffer(viewSessionID, payload)
 	exp := resolveOfferExpiry(time.Time{}, offer.ExpiresAt)
 	initWT := offer.UseWorktree
 	if offer.WorktreeSupported != nil && !*offer.WorktreeSupported {
 		initWT = false
 	}
 	st.offerSig = ui.NewSignal(offer)
-	st.linkSig = ui.NewSignal(link)
-	st.childrenSig = ui.NewSignalFunc(children, slices.Equal)
-	st.worktreeSig = ui.NewSignal(wt)
 	st.offerUseWorktreeSig = ui.NewSignal(initWT)
 	st.offerModelSig = ui.NewSignal(strings.TrimSpace(offer.Model))
 	st.offerEffortSig = ui.NewSignal(normalizeEffort(offer.ThinkingEffort))
@@ -448,19 +257,15 @@ func applyComposerStateLive(viewSessionID string, uiCtx *ui.Context, st *compose
 	if !acceptsComposerPayload(viewSessionID, payload) {
 		return
 	}
-	offer, link, children, wt := filterComposerPayload(viewSessionID, payload)
+	offer := filterComposerOffer(viewSessionID, payload)
 	prevOffer := st.offerSig.Peek()
 	exp := resolveOfferExpiry(time.Time{}, offer.ExpiresAt)
 
 	st.offerSig.Set(offer)
-	st.linkSig.Set(link)
-	st.childrenSig.Set(children)
-	st.worktreeSig.Set(wt)
 	st.offerExpiresAtSig.Set(exp)
 	st.offerExpiredSig.Set(isTimestampExpiredFor(uiCtx, exp))
 
 	if offer.id() != prevOffer.id() {
-		st.offerCollapsedSig.Set(false)
 		st.offerWTDirty = false
 		st.offerModelDirty = false
 		st.offerEffortDirty = false
@@ -496,104 +301,23 @@ func acceptsComposerPayload(viewSessionID string, payload composerStatePayload) 
 	if vSID != "" && pSID != "" && vSID != pSID {
 		return false
 	}
+	if payload.Offer != nil {
+		oSID := strings.TrimSpace(payload.Offer.SessionID)
+		if vSID != "" && oSID != "" && vSID != oSID {
+			return false
+		}
+	}
 	return true
 }
 
-func filterComposerPayload(
-	viewSessionID string,
-	payload composerStatePayload,
-) (offerCardPayload, spawnLinkPayload, []spawnLinkPayload, *pluginapi.WorktreeStatusResponse) {
-	vSID := strings.TrimSpace(viewSessionID)
-
-	var offer offerCardPayload
-	if payload.Offer != nil {
-		o := *payload.Offer
-		if vSID == "" || o.SessionID == "" || o.SessionID == vSID {
-			offer = o
-		}
-	}
-
-	var link spawnLinkPayload
-	if payload.Link != nil {
-		l := *payload.Link
-		cSID := strings.TrimSpace(l.ChildSessionID)
-		oSID := strings.TrimSpace(l.OriginSessionID)
-		if vSID == "" || (cSID == "" && oSID == "") || cSID == vSID || oSID == vSID {
-			link = l
-		}
-	}
-
-	var children []spawnLinkPayload
-	for _, ch := range payload.Children {
-		cSID := strings.TrimSpace(ch.ChildSessionID)
-		oSID := strings.TrimSpace(ch.OriginSessionID)
-		if cSID == "" {
-			continue
-		}
-		if vSID != "" && oSID != "" && oSID != vSID {
-			continue
-		}
-		children = append(children, ch)
-	}
-
-	var wt *pluginapi.WorktreeStatusResponse
-	if payload.Worktree != nil {
-		w := *payload.Worktree
-		if vSID == "" || w.SessionID == "" || w.SessionID == vSID {
-			wt = &w
-		}
-	}
-	return offer, link, children, wt
-}
-
-func hasOriginTarget(viewSessionID string, link spawnLinkPayload) bool {
-	origin := firstNonEmpty(link.CallIn, link.OriginSessionID)
-	if origin == "" {
-		return false
+func filterComposerOffer(viewSessionID string, payload composerStatePayload) offerCardPayload {
+	if payload.Offer == nil {
+		return offerCardPayload{}
 	}
 	vSID := strings.TrimSpace(viewSessionID)
-	if vSID == "" {
-		return strings.TrimSpace(link.ChildSessionID) == "" || link.ChildSessionID != origin
+	o := *payload.Offer
+	if vSID == "" || o.SessionID == "" || o.SessionID == vSID {
+		return o
 	}
-	return origin != vSID && (link.ChildSessionID == "" || link.ChildSessionID == vSID)
-}
-
-func isHostHandedOffActiveStatus(status string) bool {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "running", "working", "active", "waiting", "waiting_approval":
-		return true
-	default:
-		return false
-	}
-}
-
-func collectVisibleChildren(viewSessionID string, link spawnLinkPayload, children []spawnLinkPayload) []spawnLinkPayload {
-	vSID := strings.TrimSpace(viewSessionID)
-	seen := make(map[string]struct{}, len(children)+1)
-	out := make([]spawnLinkPayload, 0, len(children)+1)
-
-	add := func(item spawnLinkPayload) {
-		cid := strings.TrimSpace(item.ChildSessionID)
-		if cid == "" || (vSID != "" && cid == vSID) {
-			return
-		}
-		// 运行中或等待审批的派生子会话已由宿主 HandedOffStrip 在待办卡片上方统一渲染，
-		// 此处主动去重跳过，避免主输入框上方双条叠现。
-		if isHostHandedOffActiveStatus(item.Status) {
-			return
-		}
-		if _, dup := seen[cid]; dup {
-			return
-		}
-		seen[cid] = struct{}{}
-		out = append(out, item)
-	}
-
-	if link.ChildSessionID != "" && (vSID == "" || link.OriginSessionID == vSID) && !hasOriginTarget(vSID, link) {
-		add(link)
-	}
-	for _, ch := range children {
-		add(ch)
-	}
-	return out
+	return offerCardPayload{}
 }

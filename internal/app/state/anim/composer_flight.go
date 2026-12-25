@@ -43,6 +43,9 @@ type FloatCardFrame[K comparable] struct {
 	SameItem func(a, b K) bool
 	// InstantSwap 返回 true 时跳过换卡过渡、直接切到 next（如切会话或请求认领迁移）。
 	InstantSwap func(prev, next K) bool
+	// EnterOnMount 返回 true 时，即使首次挂载瞬间目标已可见（如虚拟列表新追加的内联请求行），仍播放标准入场过渡；
+	// 已展示过的请求重挂（如滚离再滚回）返回 false 以保持静止不重播。
+	EnterOnMount func(K) bool
 	// BindBlocked 在 render 前绑定换卡防误触状态，供卡片门控窗口级快捷键。
 	BindBlocked func(ui.Reader[bool])
 }
@@ -114,16 +117,26 @@ func FloatCardPresence[K comparable](
 	frame *FloatCardFrame[K],
 	render func(K),
 ) {
-	c, initKey, initAlpha := ui.Current(), ui.Untrack(target.Get), float32(0)
+	c, initKey := ui.Current(), ui.Untrack(target.Get)
+	isReduced := func() bool { return reducedFn != nil && reducedFn() }
+	initAlpha, initOffsetY, enterOnMount := float32(0), float32(0), false
 	if isVisible(initKey) {
-		initAlpha = 1
+		if !ui.Untrack(isReduced) && frame != nil && frame.EnterOnMount != nil && frame.EnterOnMount(initKey) {
+			initAlpha, initOffsetY, enterOnMount = 0, floatCardEnterOffsetY, true
+		} else {
+			initAlpha = 1
+		}
 	}
 	// 三态「减少动态效果」由外层 reducedFn 统一判定，内部动画均置 NonMotion:true，
 	// 避免系统开启减弱但应用强制关闭（"off"）时原生动画和过渡跳过帧或直接跳变。
 	enterAnim := ui.Animation{Duration: PlumeDurationBase, Ease: EasePlumeOut, NonMotion: true}
 	exitAnim := ui.Animation{Duration: FloatCardExitDuration, Ease: motion.EaseIn, NonMotion: true}
 	shownKeySig, exitingSig := ui.NewSignal(initKey), ui.NewSignal(false)
-	alphaAnim, offsetYAnim := ui.NewAnimated(initAlpha, enterAnim), ui.NewAnimated(float32(0), enterAnim)
+	alphaAnim, offsetYAnim := ui.NewAnimated(initAlpha, enterAnim), ui.NewAnimated(initOffsetY, enterAnim)
+	if enterOnMount {
+		alphaAnim.Animate(1, enterAnim)
+		offsetYAnim.Animate(0, enterAnim)
+	}
 	sameKey := func(a, b K) bool {
 		if frame != nil && frame.SameItem != nil {
 			return frame.SameItem(a, b)
@@ -133,11 +146,11 @@ func FloatCardPresence[K comparable](
 	instantSwap := func(prev, next K) bool {
 		return frame != nil && frame.InstantSwap != nil && frame.InstantSwap(prev, next)
 	}
-	isReduced := func() bool { return reducedFn != nil && reducedFn() }
 	sw := newFloatCardSwap(c, initKey, func() K { return ui.Untrack(target.Get) }, sameKey, isReduced)
 	framed := func(k K) bool { return frame != nil && frame.Framed(k) }
 	var exitCancel func()
 	var exitGen uint64
+	var hostCol ui.Element
 	jumpPose := func(a, y float32) {
 		alphaAnim.Jump(a)
 		offsetYAnim.Jump(y)
@@ -209,6 +222,9 @@ func FloatCardPresence[K comparable](
 				sw.swapTo(next)
 				return
 			}
+			if wasVis && !same && c != nil && hostCol.Valid() && ui.Untrack(hostCol.FocusWithin) {
+				c.Blur()
+			}
 			if !same {
 				shownKeySig.Set(next)
 			}
@@ -224,6 +240,9 @@ func FloatCardPresence[K comparable](
 		}
 		if !wasVis || instant || (instantExit != nil && instantExit(curShown)) {
 			setExiting(false)
+			if wasVis && !same && c != nil && hostCol.Valid() && ui.Untrack(hostCol.FocusWithin) {
+				c.Blur()
+			}
 			if !same {
 				shownKeySig.Set(next)
 			}
@@ -250,7 +269,7 @@ func FloatCardPresence[K comparable](
 	blockedReader := ui.NewMemo(func() bool { return sw.leaving.Get() || sw.entering.Get() })
 	ui.Show(func() bool { return isVisible(shownKeySig.Get()) }, func() {
 		col := ui.Column().Key(key).Style(s.Width(s.Fill), ui.LiveOpacity(alphaAnim), ui.LivePose(ui.AnimatedPose{Y: offsetYAnim})).
-			PassThrough(true).IgnoreInput(exitingSig).AccessHidden(exitingSig)
+			PassThrough(true).IgnoreInput(exitingSig).AccessHidden(exitingSig).Ref(&hostCol)
 		if frame != nil {
 			frame.Style(col, func() bool { return framed(shownKeySig.Get()) })
 		}

@@ -25,7 +25,7 @@ func (a *view) hasModalBackdropOpen() bool {
 		mainWin.EnvCard.GitWork.ConfirmDefault != nil ||
 		(a.app.Settings.SettingsOpen && a.app.Settings.SettingsSection == state.SecModels && a.app.HasSettingsModelsOverlay()) ||
 		callBool(a.host.HasSettingsCommandsOverlay) ||
-		mainWin.Confirms.FullAccess || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
+		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
 		mainWorkflowConfirm ||
 		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.StoragePurge != nil || len(mainWin.Confirms.ArchivedBatchDeleteIDs) > 0 ||
 		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||
@@ -51,7 +51,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 	if mainWin.Lightbox.Active != nil || mainWin.HasSessionDialog() || a.app.HasProjectDialog() || a.app.HasGroupDialog() ||
 		callBool(a.host.HasPluginModalOpen) || callBool(a.host.HasMainGitDialog) ||
 		mainWin.EnvCard.GitWork.ConfirmDefault != nil ||
-		mainWin.Confirms.FullAccess || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
+		mainWin.Confirms.Bypass != nil || mainWin.Confirms.Revert != nil || a.app.RetryConfirmationInWindow(mainWin.Confirms.Retry, "") ||
 		mainWorkflowConfirm ||
 		a.app.Settings.ArchivedClearConfirm || mainWin.Confirms.StoragePurge != nil || len(mainWin.Confirms.ArchivedBatchDeleteIDs) > 0 ||
 		mainWin.Confirms.TerminalClose != nil || mainWin.Confirms.TerminalRename != nil ||

@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/redact"
 )
 
@@ -109,7 +110,7 @@ func (k *Kernel) NewExternalToolContext(ctx context.Context, req TurnRequest, ef
 	if k == nil {
 		return nil
 	}
-	tc := k.buildBaseToolContext(&req, NormalizePermissionMode(req.Permission), effReadOnly, isTopLevel)
+	tc := k.buildBaseToolContext(&req, approval.NormalizeMode(req.Permission), effReadOnly, isTopLevel)
 	onPlanApproved := req.OnPlanApproved
 	sessionID := req.SessionID
 	tc.OnPlanApproved = func(enableAuto bool) {
@@ -128,27 +129,37 @@ func (k *Kernel) NewExternalToolContext(ctx context.Context, req TurnRequest, ef
 func (k *Kernel) buildBaseToolContext(req *TurnRequest, perm PermissionMode, effReadOnly, isTopLevel bool) *ToolContext {
 	k.alwaysMu.Lock()
 	alwaysStore := k.alwaysStore
+	onGrantCommitted := k.onGrantCommitted
+	onGrantSaveError := k.onGrantSaveError
 	k.alwaysMu.Unlock()
+	if req.OnGrantCommitted != nil {
+		onGrantCommitted = req.OnGrantCommitted
+	}
+	if req.OnGrantSaveError != nil {
+		onGrantSaveError = req.OnGrantSaveError
+	}
 	tc := &ToolContext{
-		SessionID:           req.SessionID,
-		Scope:               req.Scope,
-		Permission:          perm,
-		PermissionTightened: req.PermissionTightened,
-		EffectiveReadOnly:   effReadOnly,
-		Store:               k.store,
-		Artifacts:           k.ArtifactStore(),
-		Resources:           k.ResourceRouter(),
-		FileChanges:         k.FileChangesManager(),
-		HumanRequester:      req.HumanRequester,
-		LaunchPlanSession:   req.LaunchPlanSession,
-		approver:            req.Approver,
-		livePermission:      req.LivePermission,
-		alwaysStore:         alwaysStore,
-		alwaysMu:            &k.alwaysMu,
-		alwaysAllow:         k.sessionAlwaysMap(req.SessionID),
-		toolFilter:          k.EffectiveToolFilter(req.ToolFilter),
-		registry:            k.registry,
-		kernel:              k,
+		SessionID:             req.SessionID,
+		Scope:                 req.Scope,
+		Permission:            approval.NormalizeMode(perm),
+		Attendance:            req.Attendance,
+		PermissionTightened:   req.PermissionTightened,
+		EffectiveReadOnly:     effReadOnly,
+		DisableStandingGrants: req.DisableStandingGrants,
+		Store:                 k.store,
+		Artifacts:             k.ArtifactStore(),
+		Resources:             k.ResourceRouter(),
+		FileChanges:           k.FileChangesManager(),
+		HumanRequester:        req.HumanRequester,
+		LaunchPlanSession:     req.LaunchPlanSession,
+		approver:              req.Approver,
+		livePermission:        req.LivePermission,
+		alwaysStore:           alwaysStore,
+		onGrantCommitted:      onGrantCommitted,
+		onGrantSaveError:      onGrantSaveError,
+		toolFilter:            k.EffectiveToolFilter(req.ToolFilter),
+		registry:              k.registry,
+		kernel:                k,
 	}
 	k.populateRuntimeToolContext(tc, req, isTopLevel)
 	return tc

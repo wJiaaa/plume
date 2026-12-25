@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	turnengine "plume/internal/plugin/engine"
 )
 
@@ -124,7 +125,7 @@ func (t *Controller) TurnEngineFor(
 	turnAgent *agent.Kernel,
 	turnModel agent.Model,
 	pricing *llm.ModelPricing,
-	recomputePerm func(cwd string) (agent.PermissionMode, bool),
+	livePerm func(cwd string) (approval.PermissionResolution, uint64),
 ) turnengine.TurnEngine {
 	if model.EngineMeta().IsExternalEngine() {
 		var gate agent.RequestGate
@@ -142,11 +143,11 @@ func (t *Controller) TurnEngineFor(
 				Register:   t.registerActiveEngine,
 				Unregister: t.unregisterActiveEngine,
 			},
-			OnTitle:       t.applyStreamedEngineSessionTitle,
-			RecomputePerm: recomputePerm,
+			OnTitle:        t.applyStreamedEngineSessionTitle,
+			LivePermission: livePerm,
 		})
 	}
-	return turnengine.NewDefaultHarnessEngine(turnAgent, turnModel, model.ProviderID, model.ModelID, pricing).WithRecomputePerm(recomputePerm)
+	return turnengine.NewDefaultHarnessEngine(turnAgent, turnModel, model.ProviderID, model.ModelID, pricing).WithLivePermission(livePerm)
 }
 
 func (t *Controller) executeTurn(
@@ -157,9 +158,9 @@ func (t *Controller) executeTurn(
 	model state.ComposerModel,
 	req agent.TurnRequest,
 	cb agent.TurnCallbacks,
-	recomputePerm func(cwd string) (agent.PermissionMode, bool),
+	livePerm func(cwd string) (approval.PermissionResolution, uint64),
 ) (agent.TurnResult, error) {
-	eng := t.TurnEngineFor(model, store, turnAgent, turnModel, req.Pricing, recomputePerm)
+	eng := t.TurnEngineFor(model, store, turnAgent, turnModel, req.Pricing, livePerm)
 	return eng.RunTurn(ctx, turnAgent, req, cb)
 }
 

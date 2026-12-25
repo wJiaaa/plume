@@ -2286,7 +2286,7 @@ func assertBrowserWorkflowEndToEnd(
 			tc.Permission = agent.PermissionAsk
 			tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 				if req.Plugin != webbrowser.PluginID {
-					return agent.DecisionDeny, fmt.Errorf("unexpected approval plugin %q", req.Plugin)
+					return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, fmt.Errorf("unexpected approval plugin %q", req.Plugin)
 				}
 				return approver(req), nil
 			})
@@ -2304,7 +2304,7 @@ func assertBrowserWorkflowEndToEnd(
 	localOpenArgs, _ := json.Marshal(map[string]any{"url": p.localHTMLPath})
 	beforeLocalOpens := webHost.openCallsFor(p.localHTMLPath)
 	deniedLocal := openTool.Execute(ctx, newToolCtx("call-br-local-deny-"+p.stage, func(agent.ApprovalRequest) agent.ApprovalDecision {
-		return agent.DecisionDeny
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}
 	}), localOpenArgs)
 	if !deniedLocal.IsError {
 		t.Fatalf("%s unapproved local html browser_open must be blocked, got %+v", p.stage, deniedLocal)
@@ -2315,7 +2315,7 @@ func assertBrowserWorkflowEndToEnd(
 
 	clearShortCircuit("local-html")
 	allowedLocal := openTool.Execute(ctx, newToolCtx("call-br-local-allow-"+p.stage, func(agent.ApprovalRequest) agent.ApprovalDecision {
-		return agent.DecisionAllowOnce
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 	}), localOpenArgs)
 	if allowedLocal.IsError {
 		t.Fatalf("%s approved local html browser_open failed: %+v", p.stage, allowedLocal)
@@ -2338,9 +2338,9 @@ func assertBrowserWorkflowEndToEnd(
 	crossArgs, _ := json.Marshal(map[string]any{"url": webCrossSourceURL, "newTab": true})
 	crossDenied := openTool.Execute(ctx, newToolCtx("call-br-cross-deny-"+p.stage, func(req agent.ApprovalRequest) agent.ApprovalDecision {
 		if strings.Contains(req.Subject, webCrossTargetOrigin) {
-			return agent.DecisionDeny
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}
 		}
-		return agent.DecisionAllowOnce
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 	}), crossArgs)
 	if !crossDenied.IsError {
 		t.Fatalf("%s unapproved cross-origin target %s must be blocked, got %+v", p.stage, webCrossTargetOrigin, crossDenied)
@@ -2351,7 +2351,7 @@ func assertBrowserWorkflowEndToEnd(
 		if strings.Contains(req.Subject, webCrossTargetOrigin) {
 			webHost.ApproveOrigin(p.sessID, webCrossTargetOrigin)
 		}
-		return agent.DecisionAllowOnce
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 	}), crossArgs)
 	if crossAllowed.IsError {
 		t.Fatalf("%s approved cross-origin browser_open failed: %+v", p.stage, crossAllowed)
@@ -2593,7 +2593,7 @@ func assertBrowserWorkflowEndToEnd(
 	gatedArgs, _ := json.Marshal(map[string]any{"url": webGatedURL, "newTab": true})
 	gatedDenied := openTool.Execute(ctx, newToolCtx("call-br-gated-deny-"+p.stage, func(agent.ApprovalRequest) agent.ApprovalDecision {
 		// 仅批准前端提示而不授权宿主，迫使宿主返回 Denied=true 并在插件侧登记待确认审批条。
-		return agent.DecisionAllowOnce
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 	}), gatedArgs)
 	if !gatedDenied.IsError {
 		t.Fatalf("%s expected host-side gate to deny unapproved %s, got %+v", p.stage, webGatedOrigin, gatedDenied)

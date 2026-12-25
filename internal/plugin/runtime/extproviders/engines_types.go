@@ -25,6 +25,11 @@ type EngineInvoker interface {
 	CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancelBody) error
 }
 
+// EnginePermissionInvoker 由支持运行中权限实时切换（engine.turn_permission）的执行后端可选实现（pluginhost.Host 默认满足）。
+type EnginePermissionInvoker interface {
+	UpdateEnginePermission(ctx context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error)
+}
+
 // EnginePluginMeta 描述外部引擎插件的版本与清单摘要，用于安装期磁盘缓存指纹比对。
 type EnginePluginMeta struct {
 	Version        string

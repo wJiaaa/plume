@@ -310,7 +310,7 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	if len(rc.active.toolGens) > 0 && len(tcCopy.StepToolGens) == 0 {
 		tcCopy.StepToolGens = rc.active.toolGens
 	}
-	if rc.active.planAutoPerm.Load() && !tcCopy.PermissionTightened && !tcCopy.DisableAlwaysAllow && tcCopy.Permission == agent.PermissionAsk {
+	if rc.active.planAutoPerm.Load() && !tcCopy.PermissionTightened && !tcCopy.DisableStandingGrants && tcCopy.Permission == agent.PermissionAsk {
 		tcCopy.Permission = agent.PermissionAuto
 	}
 

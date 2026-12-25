@@ -16,17 +16,18 @@ import (
 )
 
 type v21MockLauncher struct {
-	mu               sync.Mutex
-	peerAPIByPlugin  map[string]pluginapi.VersionRange
-	negotiated       map[string]pluginapi.Version
-	launchCount      map[string]int
-	activeChild      map[string]*inProcMockChild
-	onEngineModels   func(VerifiedImage, pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, *pluginapi.Error)
-	onEngineTurn     func(<-chan struct{}, VerifiedImage, pluginapi.EngineTurnRequest, func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, *pluginapi.Error)
-	onEngineSteer    func(VerifiedImage, pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, *pluginapi.Error)
-	onEngineCancel   func(VerifiedImage, pluginapi.EngineTurnCancelBody)
-	onProcessStdioEv func(VerifiedImage, pluginapi.ProcessStdioEvent)
-	nextPID          atomic.Int32
+	mu                 sync.Mutex
+	peerAPIByPlugin    map[string]pluginapi.VersionRange
+	negotiated         map[string]pluginapi.Version
+	launchCount        map[string]int
+	activeChild        map[string]*inProcMockChild
+	onEngineModels     func(VerifiedImage, pluginapi.EngineModelsRequest) (pluginapi.EngineModelsResponse, *pluginapi.Error)
+	onEngineTurn       func(<-chan struct{}, VerifiedImage, pluginapi.EngineTurnRequest, func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, *pluginapi.Error)
+	onEngineSteer      func(VerifiedImage, pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, *pluginapi.Error)
+	onEnginePermission func(VerifiedImage, pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, *pluginapi.Error)
+	onEngineCancel     func(VerifiedImage, pluginapi.EngineTurnCancelBody)
+	onProcessStdioEv   func(VerifiedImage, pluginapi.ProcessStdioEvent)
+	nextPID            atomic.Int32
 }
 
 func newV21MockLauncher() *v21MockLauncher {
@@ -192,6 +193,18 @@ func (l *v21MockLauncher) serveChild(child *inProcMockChild, img VerifiedImage, 
 				var perr *pluginapi.Error
 				if l.onEngineSteer != nil {
 					resp, perr = l.onEngineSteer(img, r)
+				}
+				reply(id, resp, perr)
+			}(env.ID, req)
+		case pluginapi.OpEngineTurnPermission:
+			req, _ := pluginapi.DecodeEngineTurnPermissionRequest(env.Body)
+			wg.Add(1)
+			go func(id string, r pluginapi.EngineTurnPermissionRequest) {
+				defer wg.Done()
+				resp := pluginapi.EngineTurnPermissionResponse{Accepted: true, Generation: r.Generation}
+				var perr *pluginapi.Error
+				if l.onEnginePermission != nil {
+					resp, perr = l.onEnginePermission(img, r)
 				}
 				reply(id, resp, perr)
 			}(env.ID, req)
@@ -364,6 +377,9 @@ func TestHostEngineDelegatesAndNonBlockingSteer(t *testing.T) {
 	launcher.onEngineSteer = func(_ VerifiedImage, req pluginapi.EngineTurnSteerRequest) (pluginapi.EngineTurnSteerResponse, *pluginapi.Error) {
 		return pluginapi.EngineTurnSteerResponse{Accepted: true, Message: "ok:" + req.Text}, nil
 	}
+	launcher.onEnginePermission = func(_ VerifiedImage, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, *pluginapi.Error) {
+		return pluginapi.EngineTurnPermissionResponse{Accepted: true, Generation: req.Generation, Message: "perm:" + req.PermissionMode}, nil
+	}
 	launcher.onEngineCancel = func(_ VerifiedImage, body pluginapi.EngineTurnCancelBody) { cancelSeen <- body }
 	launcher.onProcessStdioEv = func(_ VerifiedImage, ev pluginapi.ProcessStdioEvent) { stdioSeen <- ev }
 
@@ -390,11 +406,23 @@ func TestHostEngineDelegatesAndNonBlockingSteer(t *testing.T) {
 		t.Fatalf("engine plugin with unknown engineId should not be launched")
 	}
 
-	// 插件未运行时：Steer/SendProcessStdioEvent 返回 process_exited，CancelEngineTurn 静默返回 nil。
+	// 插件未运行时：Steer/UpdateEnginePermission/SendProcessStdioEvent 返回 process_exited，CancelEngineTurn 静默返回 nil。
 	_, err = host.SteerEngineTurn(context.Background(), "demo.eng", pluginapi.EngineTurnSteerRequest{
 		TurnID: "t0", SessionID: "s0", EngineID: "runner", Text: "hi",
 	})
 	assertHostErrCode(t, err, pluginapi.CodeProcessExited)
+	_, err = host.UpdateEnginePermission(context.Background(), "demo.eng", pluginapi.EngineTurnPermissionRequest{
+		TurnID: "t0", SessionID: "s0", EngineID: "runner", PermissionMode: "auto", Generation: 1,
+	})
+	assertHostErrCode(t, err, pluginapi.CodeProcessExited)
+	_, err = host.UpdateEnginePermission(context.Background(), "demo.eng", pluginapi.EngineTurnPermissionRequest{
+		TurnID: "t0", SessionID: "s0", EngineID: "runner", PermissionMode: "full", Generation: 1,
+	})
+	assertHostErrCode(t, err, pluginapi.CodeInvalidArgument)
+	_, err = host.UpdateEnginePermission(context.Background(), "demo.eng", pluginapi.EngineTurnPermissionRequest{
+		TurnID: "t0", SessionID: "s0", EngineID: "runner", PermissionMode: "bypass", Generation: 0,
+	})
+	assertHostErrCode(t, err, pluginapi.CodeInvalidArgument)
 	assertHostErrCode(t, host.SendProcessStdioEvent("demo.eng", pluginapi.ProcessStdioEvent{ProcID: "p1", Kind: "exit"}), pluginapi.CodeProcessExited)
 	if err := host.CancelEngineTurn("demo.eng", pluginapi.EngineTurnCancelBody{TurnID: "t0", SessionID: "s0"}); err != nil {
 		t.Fatalf("CancelEngineTurn on idle plugin should return nil, got %v", err)
@@ -431,6 +459,12 @@ func TestHostEngineDelegatesAndNonBlockingSteer(t *testing.T) {
 	})
 	if err != nil || !steerResp.Accepted || steerResp.Message != "ok:refine" {
 		t.Fatalf("SteerEngineTurn during active turn failed: resp=%+v err=%v", steerResp, err)
+	}
+	permResp, err := host.UpdateEnginePermission(context.Background(), "demo.eng", pluginapi.EngineTurnPermissionRequest{
+		TurnID: "t1", SessionID: "s1", EngineID: "runner", PermissionMode: "bypass", Generation: 2,
+	})
+	if err != nil || !permResp.Accepted || permResp.Generation != 2 || permResp.Message != "perm:bypass" {
+		t.Fatalf("UpdateEnginePermission during active turn failed: resp=%+v err=%v", permResp, err)
 	}
 
 	if err := host.SendProcessStdioEvent("demo.eng", pluginapi.ProcessStdioEvent{ProcID: "proc-9", Kind: "stdout", Text: "line1"}); err != nil {

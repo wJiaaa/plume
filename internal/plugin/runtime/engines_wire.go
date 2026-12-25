@@ -188,6 +188,7 @@ func (rt *Runtime) RunEngineTurn(
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.EngineID = strings.TrimSpace(req.EngineID)
 	req.ModelID = strings.TrimSpace(req.ModelID)
+	req.PermissionMode = strings.TrimSpace(req.PermissionMode)
 	req.Action = strings.TrimSpace(req.Action)
 	req.SourceSessionID = strings.TrimSpace(req.SourceSessionID)
 	req.ExtraRoots = sanitizeEngineExtraRoots(req.ExtraRoots)
@@ -253,7 +254,7 @@ func (rt *Runtime) RunEngineTurn(
 	return res, nil
 }
 
-// SteerEngineTurn 向运行中的外部引擎回合追加指令并返回插件受理状态。
+// SteerEngineTurn 向运行中的外部引擎回合追加纯文本指令并返回插件受理状态。
 func (rt *Runtime) SteerEngineTurn(ctx context.Context, pluginID string, req pluginapi.EngineTurnSteerRequest) (accepted bool, message string, err error) {
 	if rt == nil || rt.agentReg == nil {
 		return false, "", pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
@@ -261,12 +262,23 @@ func (rt *Runtime) SteerEngineTurn(ctx context.Context, pluginID string, req plu
 	req.TurnID = strings.TrimSpace(req.TurnID)
 	req.SessionID = strings.TrimSpace(req.SessionID)
 	req.EngineID = strings.TrimSpace(req.EngineID)
-	req.PermissionMode = strings.TrimSpace(req.PermissionMode)
 	resp, err := rt.agentReg.SteerTurn(ctx, pluginID, req)
 	if err != nil {
 		return false, "", err
 	}
 	return resp.Accepted, resp.Message, nil
+}
+
+// UpdateEnginePermission 向运行中的外部引擎回合下发实时权限切换（engine.turn_permission）并返回带代际确认的响应。
+func (rt *Runtime) UpdateEnginePermission(ctx context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error) {
+	if rt == nil || rt.agentReg == nil {
+		return pluginapi.EngineTurnPermissionResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "engine runtime unavailable")
+	}
+	req.TurnID = strings.TrimSpace(req.TurnID)
+	req.SessionID = strings.TrimSpace(req.SessionID)
+	req.EngineID = strings.TrimSpace(req.EngineID)
+	req.PermissionMode = strings.TrimSpace(req.PermissionMode)
+	return rt.agentReg.UpdateTurnPermission(ctx, pluginID, req)
 }
 
 // CancelEngineTurn 请求取消正在运行的外部引擎回合。

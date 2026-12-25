@@ -530,19 +530,18 @@ func (a *view) composerAuxFlags(
 	centered, isChild bool,
 	currentView func() *state.SessionView,
 	suppressTodo func() bool,
-) (handedOff, planOrTodo, queue bool) {
-	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays, kit.DomainSettings, kit.DomainSidebar)
+) (planOrTodo, queue bool) {
+	a.watchDomains(kit.DomainChat, kit.DomainLayout, kit.DomainOverlays, kit.DomainSettings)
 	sv := currentView()
 	if sv == nil {
-		return false, false, false
+		return false, false
 	}
 	queue = hasHumanQueueItems(sv.Queue)
 	if centered {
-		return false, false, queue
+		return false, queue
 	}
 	rightBusy, planKey := false, cmp.Or(strings.TrimSpace(sv.Id), sv.UiKey())
 	if !isChild {
-		handedOff = cards.HasHandedOffStripForSession(a.app, pc.sid())
 		if envSt := a.app.EnvCardStateFor(pc.cp); envSt != nil {
 			_ = envSt.Version()
 			rightBusy = envSt.IsRightPlanDocked() || envSt.IsRightPlanAlive()
@@ -556,5 +555,5 @@ func (a *view) composerAuxFlags(
 	if !planOrTodo && !rightBusy && !a.app.Prefs.TodoInTranscript() && (suppressTodo == nil || !suppressTodo()) {
 		planOrTodo = cards.HasOpenSessionTodos(a.app, sv)
 	}
-	return handedOff, planOrTodo, queue
+	return planOrTodo, queue
 }

@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/mcp"
@@ -276,16 +277,16 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	guardTC.SetRegistry(reg)
 	guardTC.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		baseCalled = true
-		return agent.DecisionDeny, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	})
-	dec, err := guardTC.ApproveDecision(context.Background(), agent.ApprovalRequest{
+	dec, err := guardTC.Approve(context.Background(), agent.ApprovalRequest{
 		SessionID:   "sess-guard",
 		ToolName:    "write",
 		DiffPath:    filepath.Join(h.app.DataDir, "prefs.json"),
 		AllowAlways: true,
 	})
-	if err != nil || dec != agent.DecisionDeny || !baseCalled {
-		t.Fatalf("写受保护 DataDir 时不可被 BeforeHumanApprove allow 绕过，必须回退人工审批: err=%v dec=%v baseCalled=%v", err, dec, baseCalled)
+	if err != nil || dec.Verdict != agent.VerdictDeny || !baseCalled {
+		t.Fatalf("写受保护 DataDir 时不可被 BeforeHumanApprove allow 绕过，必须回退人工审批: err=%v dec=%+v baseCalled=%v", err, dec, baseCalled)
 	}
 
 	// 2. 验证 startTurn 结束后调用 Wakeups.MarkTurnEnded 解除周期 Cron 防叠发锁。
@@ -302,27 +303,32 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	// 3. 验证 UI P1-5：s1 的 Elicitation 在当前停留在 s2 时不串显表单，仅显示「前往处理」，点击后切回 s1 显示表单。
 	h.app.sessions.OpenSession(s2)
 	h.settle()
-	h.app.AgentRuntime.Elicitation.Enqueue(mcp.ElicitContext{
-		ServerID:   "srv-iso",
-		ServerName: "IsoMCP",
-		SessionID:  s1,
-		Request: content.FormRequest{
-			Message: "仅属于会话一的敏感表单",
-			Fields:  []content.FormField{{Name: "secret_env", Label: "环境名", Type: "string", Required: true}},
-		},
-	}, func(mcp.ElicitAnswer) error { return nil })
+	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+		Kind: statewf.RequestKindElicitation,
+		Req:  agent.ApprovalRequest{ID: "elicit-iso-1", SessionID: s1, Title: "IsoMCP", ToolName: "mcp_elicitation"},
+		Elicit: stateext.NewElicitationForm(mcp.ElicitContext{
+			ServerID:   "srv-iso",
+			ServerName: "IsoMCP",
+			SessionID:  s1,
+			Request: content.FormRequest{
+				Message: "仅属于会话一的敏感表单",
+				Fields:  []content.FormField{{Name: "secret_env", Label: "环境名", Type: "string", Required: true}},
+			},
+		}, func(mcp.ElicitAnswer) error { return nil }),
+	})
 	h.app.Signals.Notify()
 	h.settle()
 
+	jumpLabel := locales.In("zh-Hans").ExtElicitJumpButton()
 	textsOnS2 := h.tester.Texts()
 	if slices.Contains(textsOnS2, "仅属于会话一的敏感表单") {
 		t.Fatalf("停留在会话二时不得串显会话一的 Elicitation 表单，画面=%q", textsOnS2)
 	}
-	if !slices.Contains(textsOnS2, "前往处理") {
-		t.Fatalf("停留在会话二时应显示「前往处理」跨会话提示按钮，画面=%q", textsOnS2)
+	if !slices.Contains(textsOnS2, jumpLabel) {
+		t.Fatalf("停留在会话二时应显示「%s」跨会话提示按钮，画面=%q", jumpLabel, textsOnS2)
 	}
-	if err := h.tester.Click("前往处理"); err != nil {
-		t.Fatalf("点击「前往处理」按钮失败: %v", err)
+	if err := h.tester.Click(jumpLabel); err != nil {
+		t.Fatalf("点击「%s」按钮失败: %v", jumpLabel, err)
 	}
 	h.settle()
 	if h.app.CurrentID != s1 {
@@ -331,7 +337,7 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	if !slices.Contains(h.tester.Texts(), "仅属于会话一的敏感表单") {
 		t.Fatalf("切回源会话后应渲染完整 Elicitation 表单，画面=%q", h.tester.Texts())
 	}
-	h.app.AgentRuntime.Elicitation.Close()
+	h.app.AgentRuntime.Approvals = nil
 	h.app.Signals.Notify()
 	h.settle()
 
@@ -681,27 +687,32 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	if h.app.CurrentID != "" {
 		t.Fatalf("前置应位于欢迎页，实际 CurrentID=%q", h.app.CurrentID)
 	}
-	h.app.AgentRuntime.Elicitation.Enqueue(mcp.ElicitContext{
-		ServerID:   "srv-welcome-iso",
-		ServerName: "WelcomeIsoMCP",
-		SessionID:  s1,
-		Request: content.FormRequest{
-			Message: "欢迎页绝不可直接展示的后台会话敏感表单",
-			Fields:  []content.FormField{{Name: "api_key", Label: "私密令牌", Type: "string", Required: true}},
-		},
-	}, func(mcp.ElicitAnswer) error { return nil })
+	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+		Kind: statewf.RequestKindElicitation,
+		Req:  agent.ApprovalRequest{ID: "elicit-welcome-1", SessionID: s1, Title: "WelcomeIsoMCP", ToolName: "mcp_elicitation"},
+		Elicit: stateext.NewElicitationForm(mcp.ElicitContext{
+			ServerID:   "srv-welcome-iso",
+			ServerName: "WelcomeIsoMCP",
+			SessionID:  s1,
+			Request: content.FormRequest{
+				Message: "欢迎页绝不可直接展示的后台会话敏感表单",
+				Fields:  []content.FormField{{Name: "api_key", Label: "私密令牌", Type: "string", Required: true}},
+			},
+		}, func(mcp.ElicitAnswer) error { return nil }),
+	})
 	h.app.Signals.Notify()
 	h.settle()
 
+	jumpLabel := locales.In("zh-Hans").ExtElicitJumpButton()
 	welcomeTexts := h.tester.Texts()
 	if slices.Contains(welcomeTexts, "欢迎页绝不可直接展示的后台会话敏感表单") || slices.Contains(welcomeTexts, "提交") {
 		t.Fatalf("欢迎页（CurrentID==\"\"）遇后台会话 Elicitation 绝不得串显敏感表单卡，画面=%q", welcomeTexts)
 	}
-	if !slices.Contains(welcomeTexts, "前往处理") {
-		t.Fatalf("欢迎页遇后台会话 Elicitation 应展示「前往处理」跨会话轻提示，画面=%q", welcomeTexts)
+	if !slices.Contains(welcomeTexts, jumpLabel) {
+		t.Fatalf("欢迎页遇后台会话 Elicitation 应展示「%s」跨会话轻提示，画面=%q", jumpLabel, welcomeTexts)
 	}
-	if err := h.tester.Click("前往处理"); err != nil {
-		t.Fatalf("点击欢迎页「前往处理」失败: %v", err)
+	if err := h.tester.Click(jumpLabel); err != nil {
+		t.Fatalf("点击欢迎页「%s」失败: %v", jumpLabel, err)
 	}
 	h.settle()
 	if h.app.CurrentID != s1 {
@@ -710,5 +721,5 @@ func TestExtensionsNarrowDrawerShortcutsAndWelcomeElicitation(t *testing.T) {
 	if !slices.Contains(h.tester.Texts(), "欢迎页绝不可直接展示的后台会话敏感表单") {
 		t.Fatalf("切回源会话 %q 后应渲染完整 Elicitation 表单卡，画面=%q", s1, h.tester.Texts())
 	}
-	h.app.AgentRuntime.Elicitation.Close()
+	h.app.AgentRuntime.Approvals = nil
 }

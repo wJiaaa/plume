@@ -1,9 +1,10 @@
-// risk_delete_open.go 实现精细 rm / Windows 删除豁免（工作区内相对路径与系统/同脉临时子目录）、find -delete 与 macOS open 逃逸判定。
+// risk_delete_open.go 实现精细 rm / Windows 删除豁免（工作区非根子目录相对/绝对路径、子目录非隐藏文件名通配及系统/同脉临时子目录）、find -delete 与 macOS open 逃逸判定。
 package approval
 
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"plume/internal/core/workspace"
@@ -104,7 +105,10 @@ func assessWindowsDelete(prog string, args []string, scope workspace.Scope, stay
 	return CommandRisk{}
 }
 
-// isSafeRecursiveDeleteTarget 判断单个递归删除目标是否满足安全豁免（工作区内具体相对子路径，或系统/同脉临时目录子项）。
+// isSafeRecursiveDeleteTarget 判断单个删除目标是否满足安全豁免：
+// 1. 经规范化且无软链逃逸后严格落在当前工作区非根子目录（排除工作区根、.git、.plume）内的相对或绝对路径；
+// 2. 该类工作区非根子目录下的非隐藏、非裸通配、非密钥文件名通配删除（如 dist/*.js）；
+// 3. 系统临时目录或同脉 scratch 目录下的具体子项（排除工作区根/.git/.plume 及非临时 DataDir）。
 func isSafeRecursiveDeleteTarget(raw string, scope workspace.Scope, staysInside bool) bool {
 	t := strings.TrimSpace(raw)
 	// 拒绝变量展开、波浪号、xargs 占位符 {} 与花括号展开 {a,b}。
@@ -116,33 +120,172 @@ func isSafeRecursiveDeleteTarget(raw string, scope workspace.Scope, staysInside 
 	if trimmed == "" || trimmed == "." || trimmed == ".." || strings.HasSuffix(trimmed, "/.") || strings.HasSuffix(trimmed, "/..") {
 		return false
 	}
-	// 拦裸通配符（*、./*、/tmp/* 等）。
+	// 拦裸通配符（*、./*、/tmp/*、dist/* 等）。
 	if isBareGlob(trimmed) {
 		return false
 	}
-	// 判断是否落在系统临时目录或同脉 scratch 目录的子路径（且不能清空临时根本身）。
-	if underScratchOrTempSubpath(t, scope) {
+	if strings.ContainsAny(slash, "*?[") {
+		return isSafeWorkspaceSubdirGlobTarget(t, scope, staysInside)
+	}
+	if isForbiddenWorkspaceOrDataDelete(t, scope) {
+		return false
+	}
+	if isSafeWorkspaceSubdirTarget(t, scope, staysInside) {
 		return true
 	}
-	// 其余情况必须在已知工作区内、前驱未 cd 越界，且目标为不向上越界的相对路径（不含通配符逃逸）。
-	if scope.CWD == "" || !staysInside {
+	return underScratchOrTempSubpath(t, scope)
+}
+
+func isForbiddenWorkspaceOrDataDelete(target string, scope workspace.Scope) bool {
+	if scope.CWD != "" {
+		if _, escaped := workspace.CheckSymlinkWriteEscape(scope, target); escaped {
+			return true
+		}
+	}
+	abs := workspace.ExpandAndAbs(scope.CWD, target)
+	if abs == "" {
+		return true
+	}
+	if workspace.IsProjectPlumeConfigPath(abs) || workspace.IsProjectSensitiveConfigPath(abs) {
+		return true
+	}
+	if scope.DataDir != "" && workspace.IsDataDirPath(scope.DataDir, abs) && !workspace.IsScratchPath(scope.ScratchDirs, abs) {
+		return true
+	}
+	if scope.CWD != "" {
+		cwdCanon := workspace.Canonical(scope.CWD)
+		if sameCanonicalPath(abs, cwdCanon) {
+			return true
+		}
+		if workspace.WithinOrIs(cwdCanon, abs) && isProtectedWorkspaceSubpath(cwdCanon, abs) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSafeWorkspaceSubdirTarget 判断非通配路径是否无软链逃逸且严格落在当前工作区非根子目录（排除根、.git、.plume）。
+func isSafeWorkspaceSubdirTarget(raw string, scope workspace.Scope, staysInside bool) bool {
+	if scope.CWD == "" || strings.ContainsAny(raw, "*?[") {
 		return false
 	}
-	if filepath.IsAbs(t) || strings.HasPrefix(slash, "/") {
+	slash := filepath.ToSlash(strings.TrimSpace(raw))
+	isAbs := filepath.IsAbs(raw) || strings.HasPrefix(slash, "/")
+	if !isAbs {
+		if !staysInside || climbsOut(slash) {
+			return false
+		}
+	}
+	if _, escaped := workspace.CheckSymlinkWriteEscape(scope, raw); escaped {
 		return false
 	}
-	if climbsOut(slash) || strings.ContainsAny(slash, "*?[") {
+	cwdCanon := workspace.Canonical(scope.CWD)
+	abs := workspace.ExpandAndAbs(scope.CWD, raw)
+	if cwdCanon == "" || abs == "" || !workspace.WithinOrIs(cwdCanon, abs) || sameCanonicalPath(abs, cwdCanon) {
 		return false
 	}
-	abs := workspace.ExpandAndAbs(scope.CWD, t)
-	if !workspace.WithinOrIs(scope.CWD, abs) {
+	if isProtectedWorkspaceSubpath(cwdCanon, abs) {
 		return false
 	}
-	// 禁止删除工作区根本身。
-	if workspace.Canonical(abs) == workspace.Canonical(scope.CWD) {
+	if workspace.IsSecretPath(abs) || workspace.IsPersistenceOrCredWritePath(abs) ||
+		workspace.IsProjectPlumeConfigPath(abs) || workspace.IsProjectSensitiveConfigPath(abs) {
 		return false
 	}
 	return true
+}
+
+// isSafeWorkspaceSubdirGlobTarget 放行工作区非根子目录下的非隐藏文件名通配删除（如 dist/*.js、/abs/cwd/dist/*.js），
+// 根级 */*.go/.*、目录段含通配、隐藏文件通配（.* / .env*）及密钥通配一律拦截。
+func isSafeWorkspaceSubdirGlobTarget(raw string, scope workspace.Scope, staysInside bool) bool {
+	slash := filepath.ToSlash(strings.TrimSpace(raw))
+	if strings.HasSuffix(slash, "/") {
+		return false
+	}
+	lastSlash := strings.LastIndexByte(slash, '/')
+	if lastSlash <= 0 {
+		return false
+	}
+	dirPart := slash[:lastSlash]
+	basePart := slash[lastSlash+1:]
+	if dirPart == "" || dirPart == "." || dirPart == ".." || strings.ContainsAny(dirPart, "*?[") {
+		return false
+	}
+	if basePart == "" || basePart == "." || basePart == ".." || strings.HasPrefix(basePart, ".") {
+		return false
+	}
+	if strings.Contains(basePart, "**") || isBareGlob(basePart) || !hasGlobLiteralChar(basePart) {
+		return false
+	}
+	if matchesSecretGlob(slash) || matchesSecretGlob(basePart) {
+		return false
+	}
+	return isSafeWorkspaceSubdirTarget(filepath.FromSlash(dirPart), scope, staysInside)
+}
+
+func hasGlobLiteralChar(base string) bool {
+	inClass := false
+	for i := 0; i < len(base); i++ {
+		ch := base[i]
+		if inClass {
+			if ch == ']' {
+				inClass = false
+			}
+			continue
+		}
+		switch ch {
+		case '*', '?':
+			continue
+		case '[':
+			inClass = true
+			continue
+		default:
+			if ch != '.' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isProtectedWorkspaceSubpath(cwdCanon, abs string) bool {
+	cCmp, aCmp := cwdCanon, abs
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		cCmp = strings.ToLower(cCmp)
+		aCmp = strings.ToLower(aCmp)
+	}
+	rel, err := filepath.Rel(cCmp, aCmp)
+	if err != nil || rel == "." || rel == "" || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return true
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		low := strings.ToLower(seg)
+		if low == ".git" || low == ".plume" || low == ".claude" {
+			return true
+		}
+	}
+	return false
+}
+
+func hasProtectedDirSegment(abs, name string) bool {
+	lowName := strings.ToLower(name)
+	for _, seg := range strings.Split(filepath.ToSlash(workspace.Canonical(abs)), "/") {
+		if strings.ToLower(seg) == lowName {
+			return true
+		}
+	}
+	return false
+}
+
+func sameCanonicalPath(a, b string) bool {
+	ac := workspace.Canonical(a)
+	bc := workspace.Canonical(b)
+	if ac == "" || bc == "" {
+		return false
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(ac, bc)
+	}
+	return ac == bc
 }
 
 func underScratchOrTempSubpath(raw string, scope workspace.Scope) bool {
@@ -153,6 +296,9 @@ func underScratchOrTempSubpath(raw string, scope workspace.Scope) bool {
 		return false
 	}
 	abs := workspace.Canonical(raw)
+	if hasProtectedDirSegment(abs, ".plume") || workspace.IsProjectPlumeConfigPath(abs) {
+		return false
+	}
 	roots := []string{"/tmp", "/private/tmp", os.TempDir()}
 	roots = append(roots, scope.ScratchDirs...)
 	for _, r := range roots {
@@ -160,7 +306,7 @@ func underScratchOrTempSubpath(raw string, scope workspace.Scope) bool {
 			continue
 		}
 		rc := workspace.Canonical(r)
-		if rc != "" && workspace.WithinOrIs(rc, abs) && abs != rc {
+		if rc != "" && workspace.WithinOrIs(rc, abs) && !sameCanonicalPath(abs, rc) {
 			return true
 		}
 	}

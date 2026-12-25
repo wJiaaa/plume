@@ -91,6 +91,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 
 	if reg != nil {
 		toolsruntime.Register(reg, toolsruntime.Deps{BgJobs: bgMgr, Wakeups: wakeMgr})
+		RegisterDeliveryUndoReminderHook(reg)
 	}
 	if s.RT.Agent != nil {
 		s.RT.Agent.SetBgJobs(bgMgr)
@@ -103,6 +104,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 		s.RT.OnClose(store.OnDeleted(func(sessionID string) {
 			bgMgr.TerminateSession(sessionID)
 			wakeMgr.CancelSession(sessionID)
+			ClearDeliveryUndoReminder(sessionID)
 			if rt != nil && rt.Data != nil && rt.Data.NativeUIDiags != nil {
 				rt.Data.NativeUIDiags.Clear(sessionID)
 			}

@@ -516,6 +516,9 @@ func (a *view) computeTranscriptSnapWithCache(
 	if keepTodo {
 		items = cards.SpliceUnifiedPlanInContext(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
 	}
+	if !hasLater && cp != nil && cp.InlineRequestHost && chattools.HasInlineRequestOrExitingFor(a.app, cp) {
+		items = append(items, state.TranscriptItem{Kind: state.ItemInlineRequest, Key: "inline-request-" + sessionKey, TopGap: 8, RoundIdx: -1})
+	}
 	holding := now.Before(vp.HoldUntil)
 	turnRes := reconcileTurnAnchorSnap(vp, scrollSt, items, hasLater, holding, anchorIn)
 	if !now.Before(vp.SlackHoldUntil) && vp.Slack > 0 {

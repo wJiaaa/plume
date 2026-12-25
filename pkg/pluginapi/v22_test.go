@@ -125,6 +125,7 @@ func TestV22EngineDeclCapabilitiesAndSearchHints(t *testing.T) {
 					"contextEstimate": true,
 					"idleCompaction": true,
 					"sessionLock": true,
+					"livePermissionSwitch": true,
 					"approvalGranularity": "turn_only"
 				},
 				"nativeTools": ["fs", "shell", "search", "monitor", "subagents", "web", "interaction", "schedule"]
@@ -162,6 +163,7 @@ func TestV22EngineDeclCapabilitiesAndSearchHints(t *testing.T) {
 	if len(m.Engines) != 2 || m.Engines[0].Icon != "terminal" || m.Engines[0].ModelMode != EngineModelModeOwnModels ||
 		m.Engines[0].EffectiveModelMode() != EngineModelModeOwnModels ||
 		!m.Engines[0].Capabilities.Compact || !m.Engines[0].Capabilities.SessionLock ||
+		!m.Engines[0].Capabilities.LivePermissionSwitch ||
 		m.Engines[0].Capabilities.EffectiveApprovalGranularity() != EngineApprovalTurnOnly ||
 		len(m.Engines[0].NativeTools) != 8 {
 		t.Fatalf("unexpected v2.2 engine decl: %+v", m.Engines[0])
@@ -344,5 +346,11 @@ func TestManifestV2SchemaJSONValidAndHasV22Defs(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `"engine.list"`) {
 		t.Fatal("manifest-v2.schema.json missing engine.list capability enum")
+	}
+	if !strings.Contains(string(raw), `"livePermissionSwitch"`) {
+		t.Fatal("manifest-v2.schema.json missing engineCapabilities.livePermissionSwitch")
+	}
+	if !strings.Contains(string(raw), `"permissionCeiling": { "enum": ["ask", "auto", "bypass"] }`) {
+		t.Fatal("manifest-v2.schema.json permissionCeiling must use bypass instead of legacy full")
 	}
 }

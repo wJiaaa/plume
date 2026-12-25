@@ -486,6 +486,8 @@ const (
 	ItemTodoCard
 	ItemConversationCard
 	ItemTail
+	// ItemInlineRequest 为主对话消息流底部内联承载当前会话审批/提问/计划/MCP 表单请求的稳定行。
+	ItemInlineRequest
 	// ItemAgentStatus 为主会话对话流上下文尾部的独立稳定状态行（Key 仅绑定 sessionKey）。
 	ItemAgentStatus
 	ItemCompaction

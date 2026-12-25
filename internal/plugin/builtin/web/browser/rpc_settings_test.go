@@ -579,7 +579,7 @@ func TestOmniboxDeniedAndApprovalKindIsolation(t *testing.T) {
 		t.Fatalf("expected omnibox denial surfaced with OK=false and reason, got %+v", omniResp)
 	}
 
-	// 2. approve_origin(kind="eval", always="true") 仅写入 approvedEvalOrigins 并透传 kind/always，不污染 approvedOrigins。
+	// 2. approve_origin(kind="eval", always="true") 强制降级 always=false 且不污染 approvedOrigins；每次 eval 仍需确认（GrantOnce）。
 	if _, err := callWebSurfaceRPC(t, h, surfaceID, pluginapi.WebSurfaceRPCAction, pluginapi.WebSurfaceActionRequest{
 		MountSeq:   1,
 		ActionID:   "approve_origin",
@@ -604,8 +604,8 @@ func TestOmniboxDeniedAndApprovalKindIsolation(t *testing.T) {
 	if err := json.Unmarshal(evEval.Payload, &evalPayload); err != nil {
 		t.Fatalf("decode eval approval payload: %v", err)
 	}
-	if evalPayload.Kind != "eval" || !evalPayload.Always || !evalPayload.Approved {
-		t.Fatalf("expected kind=eval always=true approved=true, got %+v", evalPayload)
+	if evalPayload.Kind != "eval" || evalPayload.Always || !evalPayload.Approved {
+		t.Fatalf("expected kind=eval always=false approved=true, got %+v", evalPayload)
 	}
 
 	// 确认 approvedOrigins 未被 eval 授权污染：browser_open 仍需走审批。
@@ -619,15 +619,16 @@ func TestOmniboxDeniedAndApprovalKindIsolation(t *testing.T) {
 		t.Fatalf("eval approval must not bypass navigation approval, got %+v", approveReqs)
 	}
 
-	// 确认 approvedEvalOrigins 已生效：browser_act(eval) 直接执行且不再追加审批请求。
+	// 确认每次 browser_act(eval) 仍走单次审批（AllowAlways=false），绝不永久或会话免审。
 	if res, err := h.CallTool(ToolAct, map[string]any{"action": "eval", "script": "1+1"}); err != nil || res.Result.IsError {
-		t.Fatalf("eval after approve_origin(kind=eval) failed: err=%v res=%+v", err, res.Result)
+		t.Fatalf("eval on eval-only page failed: err=%v res=%+v", err, res.Result)
 	}
 	approveMu.Lock()
 	afterEvalCount := len(approveReqs)
+	evalReq := approveReqs[len(approveReqs)-1]
 	approveMu.Unlock()
-	if afterEvalCount != openApproveCount {
-		t.Fatalf("expected kind=eval approval to allow eval without re-prompting, got %d -> %d", openApproveCount, afterEvalCount)
+	if afterEvalCount != openApproveCount+1 || evalReq.Action != "browser_eval" || evalReq.AllowAlways {
+		t.Fatalf("expected eval to always prompt with AllowAlways=false, got %d -> %d last=%+v", openApproveCount, afterEvalCount, evalReq)
 	}
 
 	// 3. approve_origin(kind="local_file") 写入 approvedFiles 并透传 kind="local_file" 与 always=false。
@@ -708,8 +709,8 @@ func TestOmniboxDeniedAndApprovalKindIsolation(t *testing.T) {
 	afterNavEval := len(approveReqs)
 	lastReq := approveReqs[len(approveReqs)-1]
 	approveMu.Unlock()
-	if afterNavEval != afterNavOpen+1 || lastReq.Action != "browser_eval" || lastReq.Op != pluginsdk.ApproveOpConfirm || lastReq.ForceHuman || !lastReq.AllowAlways || !strings.HasPrefix(lastReq.Subject, "browser:eval:") {
-		t.Fatalf("navigation approval must not bypass eval approval, got count %d -> %d last=%+v", afterNavOpen, afterNavEval, lastReq)
+	if afterNavEval != afterNavOpen+1 || lastReq.Action != "browser_eval" || lastReq.Op != pluginsdk.ApproveOpConfirm || lastReq.ForceHuman || lastReq.AllowAlways || !strings.HasPrefix(lastReq.Subject, "browser:eval:") {
+		t.Fatalf("navigation approval must not bypass eval approval and eval must use GrantOnce, got count %d -> %d last=%+v", afterNavOpen, afterNavEval, lastReq)
 	}
 
 	// 云元数据即便传入 always=true 也必须降级为 always=false。

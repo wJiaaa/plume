@@ -21,31 +21,60 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func makeAskCardPA(id, sid, question, mode string, allowCustom bool, opts []statewf.AskUserOption) *state.PendingApproval {
+func makeAskCardPA(id, sid, question, mode string, allowCustom bool, opts []workflow.AskOption) *state.PendingApproval {
 	return &state.PendingApproval{
 		Kind:        statewf.RequestKindQuestion,
 		Req:         agent.ApprovalRequest{ID: id, SessionID: sid, Title: question, ToolName: "ask_user"},
 		HumanRespCh: make(chan workflow.HumanResponse, 1),
-		AskPayload: &statewf.AskUserPayload{
-			Question:         question,
-			SelectionMode:    mode,
-			AllowCustomInput: allowCustom,
-			Options:          opts,
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question:         question,
+				SelectionMode:    mode,
+				AllowCustomInput: allowCustom,
+				Options:          opts,
+			}},
+		},
+	}
+}
+
+func makeAskWizardSinglePA(id, sid, question string, opts []workflow.AskOption) *state.PendingApproval {
+	return &state.PendingApproval{
+		Kind:        statewf.RequestKindQuestion,
+		Req:         agent.ApprovalRequest{ID: id, SessionID: sid, Title: question, ToolName: "ask_user"},
+		HumanRespCh: make(chan workflow.HumanResponse, 1),
+		AskPayload: &workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{
+				{
+					ID:            "q1",
+					Question:      question,
+					SelectionMode: "single",
+					Options:       opts,
+				},
+				{
+					ID:            "q2",
+					Question:      "确认第二题",
+					SelectionMode: "single",
+					Options:       []workflow.AskOption{{Label: "继续"}},
+				},
+			},
 		},
 	}
 }
 
 func askRowKeycapRect(btnBounds ui.Rect) image.Rectangle {
-	return image.Rect(int(btnBounds.X)+5, int(btnBounds.Y)+4, int(btnBounds.X)+27, int(btnBounds.Y)+26)
+	midY := int(btnBounds.Y + btnBounds.H/2)
+	return image.Rect(int(btnBounds.X)+8, midY-15, int(btnBounds.X)+40, midY+15)
 }
 
 func askRowRightCheckRect(btnBounds ui.Rect) image.Rectangle {
-	return image.Rect(int(btnBounds.X+btnBounds.W)-22, int(btnBounds.Y)+6, int(btnBounds.X+btnBounds.W)-5, int(btnBounds.Y)+23)
+	midY := int(btnBounds.Y + btnBounds.H/2)
+	return image.Rect(int(btnBounds.X+btnBounds.W)-28, midY-10, int(btnBounds.X+btnBounds.W)-8, midY+10)
 }
 
 func askRowKeycapInnerRect(btnBounds ui.Rect) image.Rectangle {
-	// 避开 18×18 键帽四边圆角与按压缩放 0.86/Y+1 时的顶部/侧边抗锯齿边缘，只采样键帽深底内部。
-	return image.Rect(int(btnBounds.X)+10, int(btnBounds.Y)+11, int(btnBounds.X)+22, int(btnBounds.Y)+21)
+	// 避开居中 18×18 复选框四边圆角与按压缩放抗锯齿边缘，只采样复选框深底内部。
+	midY := int(btnBounds.Y + btnBounds.H/2)
+	return image.Rect(int(btnBounds.X)+18, midY-6, int(btnBounds.X)+30, midY+6)
 }
 
 func inkAndArea(img image.Image, r image.Rectangle, bg color.Color) (ink, area int) {
@@ -79,13 +108,18 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 			if reduced {
 				h.app.Prefs.ReduceMotion = "on"
 			}
-			opts := []statewf.AskUserOption{
+			opts := []workflow.AskOption{
 				{Label: longLabel, Description: longDesc},
 				{Label: "保持当前按需拉取策略"},
 			}
-			h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-				makeAskCardPA("ask-chk-"+mode, sess.ID, "请确认同步方案", selMode, isMulti, opts),
+			var pa *state.PendingApproval
+			if isMulti {
+				pa = makeAskCardPA("ask-chk-"+mode, sess.ID, "请确认同步方案", selMode, true, opts)
+			} else {
+				// 单题单选已改为点击直达提交；用双题向导第 1 题验收单选勾选态缩放淡入与固定槽位零回流。
+				pa = makeAskWizardSinglePA("ask-chk-"+mode, sess.ID, "请确认同步方案", opts)
 			}
+			h.app.AgentRuntime.Approvals = []*state.PendingApproval{pa}
 			h.app.Signals.Notify()
 			h.settle()
 
@@ -106,7 +140,7 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 				t.Fatal("应找到选项说明文本")
 			}
 			checkRect := askRowRightCheckRect(btnBefore.Bounds)
-			bgSamplePt := image.Pt(int(btnBefore.Bounds.X+btnBefore.Bounds.W)-3, int(btnBefore.Bounds.Y)+12)
+			bgSamplePt := image.Pt(int(btnBefore.Bounds.X+btnBefore.Bounds.W)-4, int(btnBefore.Bounds.Y+btnBefore.Bounds.H/2))
 			if isMulti {
 				checkRect = askRowKeycapInnerRect(btnBefore.Bounds)
 				bgSamplePt = image.Pt(checkRect.Min.X, checkRect.Max.Y-1)
@@ -214,8 +248,8 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 				if !ok {
 					t.Fatal("多选卡应显示「其他」标签按钮")
 				}
-				// 「其他」按钮本身无外框 Padding，键帽从 X+0 居中于 ~22px 高（18×18）。
-				otherInner := image.Rect(int(otherBtn.Bounds.X)+3, int(otherBtn.Bounds.Y)+5, int(otherBtn.Bounds.X)+15, int(otherBtn.Bounds.Y)+17)
+				// 「其他」按钮本身为 28×28 居中包裹 18×18 复选框。
+				otherInner := image.Rect(int(otherBtn.Bounds.X)+8, int(otherBtn.Bounds.Y)+8, int(otherBtn.Bounds.X)+20, int(otherBtn.Bounds.Y)+20)
 				if err := h.tester.Click("其他"); err != nil {
 					t.Fatalf("点击「其他」失败：%v", err)
 				}
@@ -237,7 +271,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 	t.Run("repeat_selected_and_extend_timer", func(t *testing.T) {
 		h, sess, _ := setupSwapSession(t, true)
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-			makeAskCardPA("ask-key-repeat", sess.ID, "请选择一项", "single", false, []statewf.AskUserOption{
+			makeAskWizardSinglePA("ask-key-repeat", sess.ID, "请选择一项", []workflow.AskOption{
 				{Label: "方案 A"},
 				{Label: "方案 B"},
 			}),
@@ -282,7 +316,7 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 	t.Run("fast_switch_keys_independent", func(t *testing.T) {
 		h, sess, _ := setupSwapSession(t, true)
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-			makeAskCardPA("ask-key-switch", sess.ID, "多选快切", "multi", false, []statewf.AskUserOption{
+			makeAskCardPA("ask-key-switch", sess.ID, "多选快切", "multi", false, []workflow.AskOption{
 				{Label: "第一项"},
 				{Label: "第二项"},
 			}),
@@ -329,14 +363,15 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 		key      ui.Key
 		wantTxt  string
 	}{
-		{"eight_options_custom_key_9", 8, ui.Key9, "9"},
-		{"nine_options_custom_key_0", 9, ui.Key0, "0"},
+		{"eight_options_custom_key_9", 8, ui.Key9, "I"},
+		{"nine_options_custom_key_0", 9, ui.Key0, "J"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, sess, _ := setupSwapSession(t, true)
-			opts := make([]statewf.AskUserOption, tc.optCount)
+			h.tester.Resize(1200, 980)
+			opts := make([]workflow.AskOption, tc.optCount)
 			for i := range tc.optCount {
-				opts[i] = statewf.AskUserOption{Label: fmt.Sprintf("选项 %d", i+1)}
+				opts[i] = workflow.AskOption{Label: fmt.Sprintf("选项 %d", i+1)}
 			}
 			h.app.AgentRuntime.Approvals = []*state.PendingApproval{
 				makeAskCardPA("ask-map-"+tc.name, sess.ID, "测试自定义映射", "single", true, opts),
@@ -351,9 +386,11 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 			if !h.tester.HasText(tc.wantTxt) {
 				t.Fatalf("自定义行键帽应显示 %q，texts=%q", tc.wantTxt, h.tester.Texts())
 			}
-			otherKeyRect := askRowKeycapRect(otherBtn.Bounds)
-			// 先点击其他再失焦记录已选中终态，随后从干净状态触发数字键。
-			_ = h.tester.Click("其他")
+			otherKeyRect := image.Rect(int(otherBtn.Bounds.X)-2, int(otherBtn.Bounds.Y)-2, int(otherBtn.Bounds.X+otherBtn.Bounds.W)+2, int(otherBtn.Bounds.Y+otherBtn.Bounds.H)+2)
+			// 先点击其他记录已选中终态，随后从干净状态触发数字键。
+			if err := h.tester.Click("其他"); err != nil {
+				t.Fatalf("点击「其他」失败: %v", err)
+			}
 			h.settle()
 			settled := cloneImage(h.tester.Image())
 			// 重新挂载卡片（未选中态）以测试按键直接聚焦「其他」卸载快捷键子树后定时器仍能复位。
@@ -386,8 +423,8 @@ func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
 	t.Run("cleanup_on_card_switch_and_reduced_no_press", func(t *testing.T) {
 		h, sess, _ := setupSwapSession(t, true)
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{
-			makeAskCardPA("ask-clean-1", sess.ID, "第一张卡", "single", false, []statewf.AskUserOption{{Label: "甲"}}),
-			makeAskCardPA("ask-clean-2", sess.ID, "第二张卡", "single", false, []statewf.AskUserOption{{Label: "乙"}}),
+			makeAskWizardSinglePA("ask-clean-1", sess.ID, "第一张卡", []workflow.AskOption{{Label: "甲"}}),
+			makeAskWizardSinglePA("ask-clean-2", sess.ID, "第二张卡", []workflow.AskOption{{Label: "乙"}}),
 		}
 		h.app.Signals.Notify()
 		h.settle()

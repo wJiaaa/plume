@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/project"
 )
 
@@ -50,7 +52,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 		if len(a.Workspace.WorkspaceCache) != 0 {
 			t.Fatalf("空 cwd 查询项目配置不得污染 WorkspaceCache，got=%+v", a.Workspace.WorkspaceCache)
 		}
-		if got := sessionops.ResolveSessionBasePermission(a, "sess-empty-cwd"); got != agent.PermissionAuto {
+		if got := sessionops.ResolveSessionPermission(a, "sess-empty-cwd").Mode; got != agent.PermissionAuto {
 			t.Fatalf("空 cwd 会话批准自动执行交接后应升档为 auto，got=%q", got)
 		}
 	})
@@ -81,7 +83,7 @@ func TestResolvePlanApprovalHandoffEnableAutoEmptyCWDAndProjectLock(t *testing.T
 		})
 		<-respCh
 
-		if got := sessionops.ResolveSessionBasePermission(a, "sess-locked"); got != agent.PermissionAsk {
+		if got := sessionops.ResolveSessionPermission(a, "sess-locked").Mode; got != agent.PermissionAsk {
 			t.Fatalf("项目级 ask 锁生效时不得覆写为 auto，got=%q", got)
 		}
 	})
@@ -165,9 +167,11 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 	t.Run("ask_user_waits_for_reveal_then_enqueues_and_resolves", func(t *testing.T) {
 		a, _, reply, uiCh := newEnv("sess-ask-reveal", "off", true)
 		requester := BuildHumanRequester(a, nil, "sess-ask-reveal")
-		payload, _ := json.Marshal(statewf.AskUserPayload{
-			Question: "采用哪一种方案？",
-			Options:  []statewf.AskUserOption{{Label: "方案 A"}, {Label: "方案 B"}},
+		payload, _ := json.Marshal(workflow.AskUserInput{
+			Questions: []workflow.AskQuestion{{
+				Question: "采用哪一种方案？",
+				Options:  []workflow.AskOption{{Label: "方案 A"}, {Label: "方案 B"}},
+			}},
 		})
 		type askOut struct {
 			resp workflow.HumanResponse
@@ -203,15 +207,18 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		drainUIUntil(t, uiCh, "等待播完后提问卡入队", func() bool {
 			return len(a.AgentRuntime.Approvals) == 1
 		})
-		ResolveAskUser(a, nil, "ask-reveal-1", statewf.AskUserReply{Answer: "方案 A"})
+		ResolveAskUser(a, nil, "ask-reveal-1", workflow.AskUserReply{
+			Outcome: workflow.AskOutcomeAnswered,
+			Answers: []workflow.AskAnswer{{CustomText: "方案 A"}},
+		})
 
 		select {
 		case out := <-doneCh:
 			if out.err != nil {
 				t.Fatalf("提问卡应正常返回用户作答，err=%v", out.err)
 			}
-			var got statewf.AskUserReply
-			if err := json.Unmarshal(out.resp.Payload, &got); err != nil || got.Answer != "方案 A" {
+			var got workflow.AskUserReply
+			if err := json.Unmarshal(out.resp.Payload, &got); err != nil || len(got.Answers) != 1 || got.Answers[0].CustomText != "方案 A" {
 				t.Fatalf("返回作答不符，got=%+v err=%v", got, err)
 			}
 		case <-time.After(2 * time.Second):
@@ -314,12 +321,12 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		drainUIUntil(t, uiCh, "等待播完后审批卡入队", func() bool {
 			return len(a.AgentRuntime.Approvals) == 1
 		})
-		a.AgentRuntime.Approvals[0].RespCh <- agent.DecisionAllowOnce
+		a.AgentRuntime.Approvals[0].RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 
 		select {
 		case out := <-doneCh:
-			if out.err != nil || out.dec != agent.DecisionAllowOnce {
-				t.Fatalf("播完后审批卡应正常返回放行结果，got dec=%v err=%v", out.dec, out.err)
+			if out.err != nil || out.dec.Verdict != agent.VerdictAllowOnce {
+				t.Fatalf("播完后审批卡应正常返回放行结果，got dec=%+v err=%v", out.dec, out.err)
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("等待审批卡响应超时")
@@ -345,8 +352,8 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		cancel()
 		select {
 		case out := <-cancelOut:
-			if out.dec != agent.DecisionDeny || !errors.Is(out.err, context.Canceled) {
-				t.Fatalf("等待播尾期间取消审批应返回 DecisionDeny+Canceled，got dec=%v err=%v", out.dec, out.err)
+			if out.dec.Verdict != agent.VerdictDeny || !errors.Is(out.err, context.Canceled) {
+				t.Fatalf("等待播尾期间取消审批应返回 VerdictDeny+Canceled，got dec=%+v err=%v", out.dec, out.err)
 			}
 		case <-time.After(2 * time.Second):
 			t.Fatal("取消审批等待超时")
@@ -490,7 +497,7 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			return reply.RevealGate.FastTail
 		})
 		drainPendingUI(uiCh)
-		if a.AgentRuntime.Elicitation.Active != nil {
+		if len(a.AgentRuntime.Approvals) != 0 {
 			t.Fatal("流式正文尚未播完前 MCP Elicitation 表单卡不应提前弹出")
 		}
 
@@ -499,15 +506,20 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 		reply.SetLiveRevealSettled(true, nil)
 
 		drainUIUntil(t, uiCh, "等待播完后 MCP 表单卡入队", func() bool {
-			return a.AgentRuntime.Elicitation.Active != nil && a.AgentRuntime.Elicitation.Active.ServerID == "srv-reveal"
+			return len(a.AgentRuntime.Approvals) == 1 &&
+				a.AgentRuntime.Approvals[0].Kind == statewf.RequestKindElicitation &&
+				a.AgentRuntime.Approvals[0].Elicit != nil &&
+				a.AgentRuntime.Approvals[0].Elicit.Req.ServerID == "srv-reveal"
 		})
-		a.AgentRuntime.Elicitation.SetTextDraft("env", "staging")
-		ans, ok := a.AgentRuntime.Elicitation.TryAccept()
+		pa := a.AgentRuntime.Approvals[0]
+		pa.Elicit.SetTextDraft("env", "staging")
+		ans, ok := pa.Elicit.TryAccept()
 		if !ok {
 			t.Fatal("MCP 表单卡 TryAccept 失败")
 		}
-		_ = a.AgentRuntime.Elicitation.OnResolve(ans)
-		a.AgentRuntime.Elicitation.Close()
+		if err := ResolveElicitation(a, nil, pa.Req.ID, ans); err != nil {
+			t.Fatalf("ResolveElicitation 失败: %v", err)
+		}
 
 		select {
 		case out := <-doneCh:
@@ -518,4 +530,70 @@ func TestBuildHumanRequesterAndApproverWaitForMountedReplyReveal(t *testing.T) {
 			t.Fatal("等待 MCP 表单卡响应超时")
 		}
 	})
+}
+
+func TestAskUserUnifiedTimeoutAutoExpires(t *testing.T) {
+	prevTimeout := AskUserTimeout
+	AskUserTimeout = 30 * time.Millisecond
+	t.Cleanup(func() {
+		AskUserTimeout = prevTimeout
+	})
+
+	newAskApp := func(sid string, mode approval.PermissionMode, notified *atomic.Int32) (*state.App, chan func()) {
+		uiCh := make(chan func(), 32)
+		rt := state.NewRuntime(state.RuntimeOptions{
+			DataDir:  t.TempDir(),
+			Dispatch: func(fn func()) { uiCh <- fn },
+		})
+		t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+		a := &state.App{
+			RT:        rt,
+			CurrentID: sid,
+			Prefs:     state.Preferences{PermissionMode: string(mode)},
+			Views:     map[string]*state.SessionView{sid: {Id: sid}},
+		}
+		a.Host.NotifyDesktop = func(_, _, _ string) {
+			if notified != nil {
+				notified.Add(1)
+			}
+		}
+		return a, uiCh
+	}
+
+	// 全档位（ask/auto/bypass）ask_user 卡片均使用统一 5 分钟有界倒计时，超时后自动移除卡片并返回 Expired=true。
+	for _, mode := range []approval.PermissionMode{approval.PermissionAsk, approval.PermissionAuto, approval.PermissionBypass} {
+		t.Run("mode_"+string(mode)+"_auto_expires", func(t *testing.T) {
+			var notified atomic.Int32
+			sid := "sess-ask-" + string(mode)
+			a, uiCh := newAskApp(sid, mode, &notified)
+			req := BuildHumanRequester(a, nil, sid)
+			payload, _ := json.Marshal(workflow.AskUserInput{
+				Questions: []workflow.AskQuestion{{Question: "确认默认？", Kind: workflow.AskKindText}},
+			})
+			resCh := make(chan workflow.HumanResponse, 1)
+			go func() {
+				resp, _ := req(context.Background(), workflow.HumanRequest{
+					ID: "q-" + string(mode), SessionID: sid, Kind: workflow.HumanKindQuestion, Title: "确认默认？", Payload: payload,
+				})
+				resCh <- resp
+			}()
+
+			drainUIUntil(t, uiCh, "提问卡入队", func() bool { return len(a.AgentRuntime.Approvals) == 1 })
+			if a.AgentRuntime.Approvals[0].ExpiresAt.IsZero() {
+				t.Fatalf("%s 提问卡必须带非零超时截止时间", mode)
+			}
+			select {
+			case resp := <-resCh:
+				if !resp.Expired {
+					t.Fatalf("%s 超时后应返回 Expired=true，got=%+v", mode, resp)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("%s 等待超时返回失败", mode)
+			}
+			drainUIUntil(t, uiCh, "超时后移除提问卡", func() bool { return len(a.AgentRuntime.Approvals) == 0 })
+			if got := notified.Load(); got != 1 {
+				t.Fatalf("%s 提问卡应仅发 1 次入队通知，got=%d", mode, got)
+			}
+		})
+	}
 }

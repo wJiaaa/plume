@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/plugin/runtime/mcpbridge"
 )
@@ -481,11 +482,15 @@ func BuildToolContext(
 	}
 	tc := &agent.ToolContext{
 		SessionID: req.SessionID, TurnID: turnID, CallID: turnID, IsTopLevel: isTopLevel,
-		Scope: req.Scope, Permission: agent.NormalizePermissionMode(req.Permission),
-		PermissionTightened: req.PermissionTightened, EffectiveReadOnly: effReadOnly,
+		Scope: req.Scope, Permission: approval.NormalizeMode(req.Permission),
+		Attendance: req.Attendance, PermissionTightened: req.PermissionTightened,
+		EffectiveReadOnly: effReadOnly, DisableStandingGrants: req.DisableStandingGrants,
 		Role: req.Prompt.Role, Store: store, Scratch: scratchMgr, HumanRequester: req.HumanRequester,
 		LaunchPlanSession: req.LaunchPlanSession, OnPlanApproved: req.OnPlanApproved,
 	}
 	tc.SetApprover(req.Approver)
+	tc.SetLivePermission(req.LivePermission)
+	tc.SetOnGrantCommitted(req.OnGrantCommitted)
+	tc.SetOnGrantSaveError(req.OnGrantSaveError)
 	return tc
 }

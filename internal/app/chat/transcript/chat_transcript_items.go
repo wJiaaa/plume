@@ -117,8 +117,9 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 		return
 	}
 	var pendingMembers []state.ToolGroupMember
-	var pendingCat, pendingKey string
+	var pendingCat, pendingKey, pendingMergeAnchor string
 	flushTools := func() {
+		pendingMergeAnchor = ""
 		if len(pendingMembers) == 0 {
 			return
 		}
@@ -139,13 +140,28 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 		}
 		thoughts = nil
 	}
+	callAnchorKey := func(msgID, idx int, tc *state.ToolCallEntry) string {
+		if id := tc.StableKey(); id != "" {
+			return fmt.Sprintf("%d-%s-%d", msgID, id, idx)
+		}
+		return fmt.Sprintf("%d-%s-%d", msgID, tc.Name, idx)
+	}
 	appendToolCalls := func(msgID int, calls []*state.ToolCallEntry) {
 		for idx, tc := range calls {
 			if chattools.IsUnclassifiedPendingTool(tc) {
+				// 因为未分类 pending bash 最终只会归入可合并的 explore 或 terminal，
+				// 所以提前用它为本段连续可合并工具组定锚，防止后续并行工具先上屏后因 bash 落定触发组键突变重挂。
+				if len(pendingMembers) > 0 && !chattools.ToolCategoryMerges(pendingCat) {
+					flushTools()
+				}
+				if len(pendingMembers) == 0 && pendingMergeAnchor == "" {
+					pendingMergeAnchor = callAnchorKey(msgID, idx, tc)
+				}
 				continue
 			}
 			cat := chattools.ToolCategory(tc)
-			if len(pendingMembers) > 0 && pendingCat != cat && !(chattools.ToolCategoryMerges(pendingCat) && chattools.ToolCategoryMerges(cat)) {
+			merges := chattools.ToolCategoryMerges(cat)
+			if len(pendingMembers) > 0 && pendingCat != cat && !(chattools.ToolCategoryMerges(pendingCat) && merges) {
 				flushTools()
 			}
 			if len(pendingMembers) == 0 {
@@ -153,12 +169,13 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 				// 工具胶囊 Pill 紧随其下，不再被合并吞进工具折叠标题里。
 				settleThoughts()
 				pendingCat = cat
-				if tc.Id != "" {
-					pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Id, idx)
+				if merges && pendingMergeAnchor != "" {
+					pendingKey = pendingMergeAnchor
 				} else {
-					pendingKey = fmt.Sprintf("%d-%s-%d", msgID, tc.Name, idx)
+					pendingKey = callAnchorKey(msgID, idx, tc)
 				}
-			} else if chattools.ToolCategoryMerges(cat) {
+				pendingMergeAnchor = ""
+			} else if merges {
 				pendingCat = cat
 			}
 			pendingMembers = append(pendingMembers, state.ToolGroupMember{Call: tc})

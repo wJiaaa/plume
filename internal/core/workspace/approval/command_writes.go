@@ -366,6 +366,96 @@ func CommandWritesDataDir(command string, scope workspace.Scope) bool {
 	return false
 }
 
+// CommandWritesProjectPlumeConfig 判断命令行是否明确写入、删除或重命名任意 .plume/config.json 或 .plume 目录。
+// 该检查不豁免 ScratchDirs，防止模型借临时目录或拍档目录篡改项目上限配置。
+func CommandWritesProjectPlumeConfig(command string, scope workspace.Scope) bool {
+	for _, abs := range CommandWriteTargets(command, scope.CWD) {
+		if workspace.IsProjectPlumeConfigPath(abs) {
+			return true
+		}
+	}
+	return commandMutatesPlumeDir(command, scope.CWD)
+}
+
+var destructivePlumeDirProgs = map[string]bool{
+	"rm": true, "rmdir": true, "unlink": true, "mv": true, "ln": true,
+	"remove-item": true, "rename-item": true, "move-item": true,
+	"del": true, "erase": true, "move": true, "ren": true,
+}
+
+func commandMutatesPlumeDir(command, cwd string) bool {
+	homeDir, _ := os.UserHomeDir()
+	for _, dialect := range []Dialect{DialectPOSIX, DialectPowerShell} {
+		for _, expandedCmd := range UnwrapCommands(command, dialect) {
+			curDir := cwd
+			for _, piece := range SplitPieces(expandedCmd, dialect) {
+				for _, stage := range SplitPipeline(piece, dialect) {
+					words := SplitWords(stage, dialect)
+					prog, args := extractStageCommand(words)
+					if isChangeDirCmd(prog) {
+						if nextDir, known := advanceTrackedCWD(curDir, args, homeDir); known {
+							curDir = nextDir
+						} else {
+							curDir = ""
+						}
+						continue
+					}
+					if !destructivePlumeDirProgs[prog] {
+						continue
+					}
+					for _, raw := range args {
+						tok := cleanWord(raw)
+						if tok == "" || strings.HasPrefix(tok, "-") {
+							continue
+						}
+						expanded := expandShellHomePrefix(tok, homeDir)
+						abs := workspace.ExpandAndAbs(curDir, expanded)
+						if abs != "" && strings.EqualFold(filepath.Base(workspace.Canonical(abs)), ".plume") {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// tokenTouchesProjectPlumeConfig 扫描词元中是否引用了任意 .plume/config.json 路径（含引号/括号粘连写法），先于 ScratchDirs 拦截。
+func tokenTouchesProjectPlumeConfig(tok, homeDir, baseDir string) bool {
+	if strings.TrimSpace(tok) == "" {
+		return false
+	}
+	expanded := tok
+	if homeDir != "" {
+		homeSlash := strings.TrimRight(filepath.ToSlash(homeDir), "/")
+		expanded = strings.ReplaceAll(expanded, "${HOME}/", homeSlash+"/")
+		expanded = strings.ReplaceAll(expanded, "$HOME/", homeSlash+"/")
+		expanded = strings.ReplaceAll(expanded, "~/", homeSlash+"/")
+		expanded = strings.ReplaceAll(expanded, `~\`, homeSlash+"/")
+		expanded = replaceHomeEnvInToken(expanded, homeSlash)
+	}
+	slashTok := filepath.ToSlash(expanded)
+	lowTok := strings.ToLower(slashTok)
+	const needle = ".plume/config.json"
+	for offset := 0; offset < len(lowTok); {
+		rel := strings.Index(lowTok[offset:], needle)
+		if rel < 0 {
+			break
+		}
+		idx := offset + rel
+		after := idx + len(needle)
+		validBefore := idx == 0 || lowTok[idx-1] == '/' || isPathSegmentBoundary(lowTok[idx-1])
+		validAfter := after == len(lowTok) || isPathSegmentBoundary(lowTok[after])
+		if validBefore && validAfter {
+			return true
+		}
+		offset = after
+	}
+	abs := workspace.ExpandAndAbs(baseDir, expandShellHomePrefix(tok, homeDir))
+	return workspace.IsProjectPlumeConfigPath(abs)
+}
+
 func extractTargetDirOption(opt string, args []string, idx int) (string, bool) {
 	lower := strings.ToLower(opt)
 	if lower == "--target-directory" {

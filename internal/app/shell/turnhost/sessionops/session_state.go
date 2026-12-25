@@ -2,77 +2,246 @@
 package sessionops
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace/project"
+	"plume/internal/core/workspace/approval"
+	"plume/internal/infra/locales"
 )
 
 var nextQueueItemSeq atomic.Uint64
 
-// SetSessionPermissionOverride 在主线程为指定会话记录会话级权限覆写（归属 SessionView，零锁无泄漏）。
-func SetSessionPermissionOverride(a *state.App, sessionID string, mode agent.PermissionMode) {
-	if a == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	v := a.Views[sessionID]
-	if v == nil {
-		return
-	}
-	v.PermOverride = agent.NormalizePermissionMode(mode)
-	a.Signals.Notify(kit.DomainComposer)
+// ResolveParentPermissionMode 在主线程沿父会话链（最多 4 层，防环）解析派生子会话应继承的父对话生效权限档位；
+// 顶层会话或无父会话返回空串（由 ResolvePermission 回退至全局默认档位）。
+func ResolveParentPermissionMode(a *state.App, sessionID string) approval.PermissionMode {
+	return resolveParentPermissionModeDepth(a, sessionID, 0)
 }
 
-// SessionPermissionOverride 在主线程查询指定会话是否存在会话级权限覆写。
-func SessionPermissionOverride(a *state.App, sessionID string) (agent.PermissionMode, bool) {
-	if a == nil || strings.TrimSpace(sessionID) == "" {
-		return "", false
+func resolveParentPermissionModeDepth(a *state.App, sessionID string, depth int) approval.PermissionMode {
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || sid == "" || depth >= 4 {
+		return ""
 	}
-	v := a.Views[sessionID]
-	if v == nil || v.PermOverride == "" {
-		return "", false
+	sum, ok := a.FindSession(sid)
+	if !ok {
+		return ""
 	}
-	return v.PermOverride, true
+	pid := strings.TrimSpace(sum.ParentID())
+	if pid == "" || pid == sid {
+		return ""
+	}
+	parentCWD := strings.TrimSpace(a.SessionCWD(pid))
+	parentIn := resolveSessionPermissionInputsDepth(a, pid, parentCWD, "", approval.AttendanceInteractive, false, false, depth+1)
+	return approval.ResolvePermission(parentIn).Mode
 }
 
-// ClearSessionPermissionOverride 在主线程清理已销毁或已删除会话的权限覆写。
-func ClearSessionPermissionOverride(a *state.App, sessionID string) {
-	if a == nil || strings.TrimSpace(sessionID) == "" {
-		return
-	}
-	if v := a.Views[sessionID]; v != nil {
-		v.PermOverride = ""
-		a.Signals.Notify(kit.DomainComposer)
-	}
+// ResolveSessionPermissionInputs 在主线程收集目标会话的五层权限求值输入（供 turnctl 实时快照与 UI 胶囊同源计算）。
+// projectCapOverride 非空时优先采用（供调用方传入实时项目配置上限），为空时自动从 WorkspaceCache 读取。
+func ResolveSessionPermissionInputs(
+	a *state.App,
+	sessionID, cwd string,
+	projectCapOverride approval.PermissionMode,
+	attendance approval.Attendance,
+	planReadOnly, turnOnly bool,
+) approval.PermissionInputs {
+	return resolveSessionPermissionInputsDepth(a, sessionID, cwd, projectCapOverride, attendance, planReadOnly, turnOnly, 0)
 }
 
-// ResolveSessionBasePermission 计算目标会话的基础权限档位：存在会话级权限覆写（含计划批准或交接继承）时优先采用，否则取全局偏好；
-// 插件启动会话时给过权限档位的（如拍档自己设的权限），再与它取更严的。
-func ResolveSessionBasePermission(a *state.App, sessionID string) agent.PermissionMode {
+func resolveSessionPermissionInputsDepth(
+	a *state.App,
+	sessionID, cwd string,
+	projectCapOverride approval.PermissionMode,
+	attendance approval.Attendance,
+	planReadOnly, turnOnly bool,
+	depth int,
+) approval.PermissionInputs {
 	if a == nil {
-		return agent.PermissionAuto
+		return approval.PermissionInputs{
+			DefaultMode:  approval.PermissionAuto,
+			Attendance:   attendance,
+			PlanReadOnly: planReadOnly,
+			TurnOnly:     turnOnly,
+		}
 	}
-	base := a.Prefs.ResolvedPermissionMode()
-	if override, ok := SessionPermissionOverride(a, sessionID); ok {
-		base = agent.NormalizePermissionMode(override)
+	sid := strings.TrimSpace(sessionID)
+	defaultMode := a.Prefs.ResolvedPermissionMode()
+	var (
+		parentMode  approval.PermissionMode
+		choice      approval.PermissionMode
+		roleCeiling approval.PermissionMode
+		spawnCap    approval.PermissionMode
+		projectCap  approval.PermissionMode
+	)
+	if sid == "" {
+		choice = a.AgentRuntime.Workflow.DraftPerm().Choice
+	} else {
+		if entry, ok := a.AgentRuntime.Workflow.SessionPerm(sid); ok {
+			choice = entry.Choice
+		}
+		if sum, ok := a.FindSession(sid); ok {
+			if pid := strings.TrimSpace(sum.ParentID()); pid != "" && pid != sid {
+				parentMode = resolveParentPermissionModeDepth(a, sid, depth)
+			}
+			spawnCap = approval.NormalizeCapMode(approval.PermissionMode(sum.PermissionMode))
+		}
+		if a.RT != nil && a.RT.Agent != nil {
+			if resolveRole := a.RT.Agent.RoleResolver(); resolveRole != nil {
+				if role := resolveRole(sid); role != nil {
+					roleCeiling = role.PermissionCeiling
+				}
+			}
+		}
 	}
-	// 因为启动方给的档位只能收紧不能放宽（计划批准等提档也越不过它），所以在这里统一取更严的；不认识的档位不起作用。
-	if sum, ok := a.FindSession(sessionID); ok && sum.PermissionMode != "" {
-		eff, _ := project.EffectivePermission(string(base), sum.PermissionMode)
-		base = agent.NormalizePermissionMode(agent.PermissionMode(eff))
+	if capOverride := approval.NormalizeCapMode(projectCapOverride); capOverride != "" {
+		projectCap = capOverride
+	} else if cleanCWD := strings.TrimSpace(cwd); cleanCWD != "" {
+		if cfg, ok := a.ProjectCfgFor(cleanCWD); ok {
+			projectCap = approval.NormalizeCapMode(approval.PermissionMode(cfg.PermissionMode))
+		}
 	}
-	return base
+	return approval.PermissionInputs{
+		DefaultMode:  defaultMode,
+		ParentMode:   parentMode,
+		Choice:       choice,
+		Attendance:   attendance,
+		Stewarded:    a.IsSessionStewardActive(sid),
+		RoleCeiling:  roleCeiling,
+		SpawnCap:     spawnCap,
+		ProjectCap:   projectCap,
+		PlanReadOnly: planReadOnly,
+		TurnOnly:     turnOnly,
+	}
+}
+
+// ResolveSessionPermission 在主线程基于缓存项目配置与会话投影计算目标会话当前生效权限快照。
+func ResolveSessionPermission(a *state.App, sessionID string) approval.PermissionResolution {
+	if a == nil {
+		return approval.PermissionResolution{Mode: approval.PermissionAuto, MaxGrant: approval.GrantAlways}
+	}
+	sid := strings.TrimSpace(sessionID)
+	cwd := strings.TrimSpace(a.SessionCWD(sid))
+	att := approval.AttendanceInteractive
+	if sid != "" {
+		if sum, ok := a.FindSession(sid); ok && (sum.IsChild() || strings.TrimSpace(sum.Owner) != "") {
+			att = approval.AttendanceDelegated
+		}
+	}
+	return approval.ResolvePermission(ResolveSessionPermissionInputs(a, sid, cwd, "", att, false, false))
+}
+
+// SetSessionPermissionAsync 在主线程执行单对话权限切换的升降权不对称安全持久化：
+//   - 草稿会话（sessionID == ""）：直接更新 permDraft 并回调 onEffective；
+//   - 降权（收紧）：立即收紧主线程投影并回调 onEffective（收紧 livePerms 与外部引擎），后台异步写盘并联动 PolicyRevision++ 与 EngineBinding.PendingReset；
+//   - 升权或同档切换：先置 Saving=true 经 DBWriter 持久化成功并核对 Rev 一致后再回调 onEffective 生效，写盘失败回滚原选择并弹错。
+func SetSessionPermissionAsync(
+	a *state.App,
+	sessionID string,
+	choice approval.PermissionMode,
+	onEffective func(sid string, tightened bool),
+) {
+	if a == nil {
+		return
+	}
+	sid := strings.TrimSpace(sessionID)
+	var normChoice approval.PermissionMode
+	if strings.TrimSpace(string(choice)) != "" {
+		normChoice = approval.NormalizeMode(choice)
+	}
+	if sid == "" {
+		a.AgentRuntime.Workflow.SetDraftPerm(normChoice)
+		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		if onEffective != nil {
+			onEffective("", false)
+		}
+		return
+	}
+
+	cwd := strings.TrimSpace(a.SessionCWD(sid))
+	prevEntry, _ := a.AgentRuntime.Workflow.SessionPerm(sid)
+	beforeIn := ResolveSessionPermissionInputs(a, sid, cwd, "", approval.AttendanceInteractive, false, false)
+	beforeRes := approval.ResolvePermission(beforeIn)
+	afterIn := beforeIn
+	afterIn.Choice = normChoice
+	afterRes := approval.ResolvePermission(afterIn)
+	tightened := approval.Rank(afterRes.Mode) < approval.Rank(beforeRes.Mode)
+
+	var store *session.Store
+	if a.RT != nil && a.RT.Data != nil {
+		store = a.RT.Data.Store
+	}
+
+	// 降权或无持久化存储：立即收紧内存投影与运行态，后台异步落盘推进 PolicyRevision 与 PendingReset。
+	if tightened || store == nil {
+		entry := a.AgentRuntime.Workflow.BeginSessionPermChange(sid, normChoice, store != nil)
+		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		if onEffective != nil {
+			onEffective(sid, tightened)
+		}
+		if store == nil {
+			return
+		}
+		rev := entry.Rev
+		if !state.SubmitSessionWrite(a.RT, func() (struct{}, error) {
+			err := store.SetSessionPermissionMode(context.Background(), sid, string(normChoice), tightened)
+			return struct{}{}, err
+		}, func(_ struct{}, err error) {
+			// 降权写盘失败时绝不把权限悄悄升回旧档位，保留已收紧的内存态并向用户弹错提示。
+			_, _ = a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev)
+			if err != nil {
+				log.Printf("plume: persist tightened permission for session %q failed: %v", sid, err)
+				a.PushToast(ui.Toast{Title: locales.PermSessionSaveFailedToast(err.Error()), Type: "error"})
+			}
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		}) {
+			_, _ = a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev)
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		}
+		return
+	}
+
+	// 升权或同档覆写：先经 BeginSessionPermUpgrade 保持已生效旧档位并标记 Saving=true，待 DBWriter 原子落盘成功后再晋升生效。
+	entry := a.AgentRuntime.Workflow.BeginSessionPermUpgrade(sid, normChoice)
+	rev := entry.Rev
+	prevChoice := prevEntry.Choice
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+	if !state.SubmitSessionWrite(a.RT, func() (struct{}, error) {
+		err := store.SetSessionPermissionMode(context.Background(), sid, string(normChoice), false)
+		return struct{}{}, err
+	}, func(_ struct{}, err error) {
+		if err != nil {
+			if _, ok := a.AgentRuntime.Workflow.RollbackSessionPermSave(sid, rev, prevChoice); ok {
+				log.Printf("plume: persist permission upgrade for session %q failed: %v", sid, err)
+				a.PushToast(ui.Toast{Title: locales.PermSessionSaveFailedToast(err.Error()), Type: "error"})
+				a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			}
+			return
+		}
+		if _, ok := a.AgentRuntime.Workflow.CompleteSessionPermSave(sid, rev); ok {
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+			if onEffective != nil {
+				onEffective(sid, false)
+			}
+		}
+	}) {
+		if _, ok := a.AgentRuntime.Workflow.RollbackSessionPermSave(sid, rev, prevChoice); ok {
+			a.PushToast(ui.Toast{Title: locales.PermSessionSaveFailedToast("writer closed"), Type: "error"})
+			a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		}
+	}
 }
 
 // SessionHasDraftAttachments 判断指定会话自身草稿上下文是否包含待发送附件或引用，不串读其他会话的输入框草稿。

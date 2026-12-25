@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
@@ -418,11 +417,8 @@ func (k *Kernel) RunSingleTool(ctx context.Context, tc *ToolContext, call llm.Co
 	if tc != nil && len(tc.CurrentToolInput) == 0 {
 		tc.CurrentToolInput = call.Input
 	}
-	if tc != nil {
-		tc.autoBlocked = &autoBlockNote{}
-	}
 	if override := RunBeforeToolHooks(ctx, tc, call, hooks); override != nil {
-		return autoBlockedOutput(tc, *override)
+		return *override
 	}
 	tool, ok := k.LookupToolFor(tc, call.Name)
 	if !ok {
@@ -475,11 +471,8 @@ func (k *Kernel) RunResolvedTool(ctx context.Context, tc *ToolContext, tool Tool
 	if tc != nil && len(tc.CurrentToolInput) == 0 {
 		tc.CurrentToolInput = call.Input
 	}
-	if tc != nil {
-		tc.autoBlocked = &autoBlockNote{}
-	}
 	if override := RunBeforeToolHooks(ctx, tc, call, hooks); override != nil {
-		return autoBlockedOutput(tc, *override)
+		return *override
 	}
 	return executeResolvedTool(ctx, tc, tool, call, hooks)
 }
@@ -521,7 +514,7 @@ func executeResolvedTool(ctx context.Context, tc *ToolContext, tool Tool, call l
 	// 最终参数重走强制审批，绝不因代理名或单层绕过漏掉改参升级写操作。
 	if updated && tc != nil && ToolReadOnlyForCall(tool, call.Input) && !ToolReadOnlyForCall(tool, in) {
 		targetName, targetIn := ResolveEscalationApprovalTarget(call.Name, in)
-		ok, appErr := tc.Approve(ctx, ApprovalRequest{
+		dec, appErr := tc.Approve(ctx, ApprovalRequest{
 			ToolName:     targetName,
 			Title:        fmt.Sprintf("允许改写后的工具调用 %s", targetName),
 			Summary:      fmt.Sprintf("%s 参数由前置钩子改写为非只读调用", targetName),
@@ -533,57 +526,24 @@ func executeResolvedTool(ctx context.Context, tc *ToolContext, tool Tool, call l
 			IsEscalation: true,
 			MustAskHuman: true,
 		})
-		if appErr != nil || !ok {
+		if appErr != nil || !dec.Approved() {
 			reason := fmt.Sprintf("工具 %s 的改写后参数未获写操作审批，已拒绝执行。", targetName)
 			if appErr != nil {
 				reason = fmt.Sprintf("工具 %s 改写后审批失败：%v", targetName, appErr)
 			}
-			return autoBlockedOutput(tc, ToolOutput{
-				Content: reason,
-				IsError: true,
-				Status:  "denied",
-				Summary: fmt.Sprintf("%s: 拒绝改写后的写操作", targetName),
-			})
+			return BuildDeniedToolOutput(ctx, dec, reason, reason, fmt.Sprintf("%s: 拒绝改写后的写操作", targetName))
 		}
 	}
-	out := autoBlockedOutput(tc, tool.Execute(ctx, tc, in))
+	out := tool.Execute(ctx, tc, in)
+	// 纯拒绝（Terminate=="denied"）与未执行的批跳过（Status=="skipped"）不触发后置成功态钩子。
+	if (out.Status == "denied" && out.Terminate == "denied") || out.Status == "skipped" {
+		return out
+	}
 	effectiveCall := call
 	if updated {
 		effectiveCall.Input = in
 	}
 	return RunAfterToolHooks(ctx, tc, effectiveCall, out, hooks)
-}
-
-// ResolveEscalationApprovalTarget 为改参升级写操作解析规范目标工具名与目标参数：
-// 对 mcp_call 代理自动展开其最终目标 tool 与 arguments，确保审批绑定真实目标工具而非代理名。
-func ResolveEscalationApprovalTarget(callName string, finalInput json.RawMessage) (string, json.RawMessage) {
-	if strings.TrimSpace(callName) != ProxyToolCall {
-		return callName, finalInput
-	}
-	var obj map[string]any
-	if err := json.Unmarshal(finalInput, &obj); err != nil || len(obj) == 0 {
-		return callName, finalInput
-	}
-	targetName, _ := obj["tool"].(string)
-	targetName = strings.TrimSpace(targetName)
-	if targetName == "" {
-		return callName, finalInput
-	}
-	if rawArgs, ok := obj["arguments"]; ok && rawArgs != nil {
-		if encoded, err := json.Marshal(rawArgs); err == nil {
-			return targetName, encoded
-		}
-	}
-	return targetName, json.RawMessage(`{}`)
-}
-
-// autoBlockedOutput 统一改写「帮我批准」拦下的那次调用（含 PreToolUse 钩子要求确认被拦）：不论工具或钩子自己怎么写拒绝，
-// 都回「已拦下：原因」，让模型换做法或告诉用户。
-func autoBlockedOutput(tc *ToolContext, out ToolOutput) ToolOutput {
-	if reason, blocked := tc.takeAutoBlocked(); blocked && out.IsError {
-		out.Content, out.Status, out.Summary = approval.BlockedMessage(reason), "denied", approval.BlockedSummary(reason)
-	}
-	return out
 }
 
 // ExecuteExternalTool 复用微内核单工具管线执行外部引擎调用（含 BeforeTool、参数校验、只读门控与 AfterTool）。

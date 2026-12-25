@@ -141,7 +141,7 @@ func IsSensitiveWritePath(cwd, target string) bool {
 // IsPersistenceOrCredWritePath 判断写入目标是否命中宿主持久化后门、高危凭证目录或外部编码代理 CLI 凭据
 // （如 Shell RC、LaunchAgents/LaunchDaemons、.git/hooks、~/.ssh、~/.aws、~/.codex/auth.json、~/.pi/agent/auth.json、
 // ~/.gemini/antigravity-cli、antigravity-oauth-token、~/.claude/.credentials.json、.git-credentials、chatgpt_auth.json 等）。
-// 命中此集合的路径即使在「完全访问」模式下也必须强制人工确认（MustAskHuman）。
+// 命中此集合的路径在 ask / auto 模式下强制人工确认（MustAskHuman），完全访问下按方案 B 直通。
 func IsPersistenceOrCredWritePath(target string) bool {
 	t := Canonical(target)
 	slash := filepath.ToSlash(t)
@@ -223,6 +223,43 @@ func isTempWriteRoot(target string) bool {
 	tempRoots := []string{"/tmp", "/private/tmp", "/var/folders", "/private/var/folders", os.TempDir()}
 	for _, root := range tempRoots {
 		if root != "" && WithinOrIs(root, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsProjectPlumeConfigPath 判断路径经规范化解软链后是否指向任意 .plume/config.json 项目配置文件。
+func IsProjectPlumeConfigPath(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
+	return slash == ".plume/config.json" || strings.HasSuffix(slash, "/.plume/config.json")
+}
+
+// IsProjectMCPConfigPath 判断路径经规范化解软链后是否指向项目级 MCP 配置文件（.mcp.json 或 .plume/mcp.json）。
+func IsProjectMCPConfigPath(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
+	return slash == ".mcp.json" || strings.HasSuffix(slash, "/.mcp.json") ||
+		slash == ".plume/mcp.json" || strings.HasSuffix(slash, "/.plume/mcp.json")
+}
+
+// IsProjectSensitiveConfigPath 判断路径经规范化解软链后是否落入项目敏感配置区：
+// 包括任意 .plume/ 或 .claude/ 目录及其下全部文件（hooks/rules/skills/config/mcp/settings*.json 等）以及 .mcp.json。
+func IsProjectSensitiveConfigPath(path string) bool {
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	if IsProjectMCPConfigPath(path) {
+		return true
+	}
+	slash := strings.ToLower(strings.ReplaceAll(filepath.ToSlash(Canonical(path)), `\`, "/"))
+	for _, seg := range strings.Split(slash, "/") {
+		if seg == ".plume" || seg == ".claude" {
 			return true
 		}
 	}
@@ -384,7 +421,8 @@ func CheckRead(scope Scope, target string) Decision {
 }
 
 // CheckWrite 判定写入/修改 target 的边界。
-// 命中 Plume 数据目录或密钥文件时，任何权限档都必须人工确认且不允许「以后不再问」。
+// 命中任意 .plume/config.json（先于 ScratchDirs 核验真实路径）或非临时区 Plume 数据目录时，
+// 置 BypassNonExempt=true、MustAskHuman=true 且禁止永久授权，防止完全访问下自我篡改权限配置。
 func CheckWrite(scope Scope, target string) Decision {
 	abs, ok := expandAndAbsChecked(scope.CWD, target)
 	if !ok {
@@ -397,20 +435,49 @@ func CheckWrite(scope Scope, target string) Decision {
 			IsOutside:    true,
 		}
 	}
-	if IsScratchPath(scope.ScratchDirs, abs) {
-		return Decision{Verdict: VerdictAllow, Path: abs, AllowAlways: true}
-	}
 	_, symlinkEscaped := CheckSymlinkWriteEscape(scope, target)
+	// 因为拍档/会话临时目录若允许写入 .plume/config.json 会被用来绕过项目上限，所以先于 IsScratchPath 核验真实路径。
+	if IsProjectPlumeConfigPath(abs) {
+		return Decision{
+			Verdict:         VerdictAsk,
+			Path:            abs,
+			Reason:          locales.WorkspaceWriteDataDir(),
+			MustAskHuman:    true,
+			BypassNonExempt: true,
+			AllowAlways:     false,
+			SymlinkEscape:   symlinkEscaped,
+		}
+	}
+	if IsScratchPath(scope.ScratchDirs, abs) {
+		return Decision{
+			Verdict:       VerdictAllow,
+			Path:          abs,
+			AllowAlways:   true,
+			SymlinkEscape: symlinkEscaped,
+		}
+	}
 	if IsDataDirPath(scope.DataDir, abs) {
 		return Decision{
-			Verdict:       VerdictAsk,
-			Path:          abs,
-			Reason:        locales.WorkspaceWriteDataDir(),
-			MustAskHuman:  true,
-			AllowAlways:   false,
-			IsDataDir:     true,
-			IsSecret:      IsDataDirSecretPath(scope.DataDir, abs),
-			SymlinkEscape: symlinkEscaped,
+			Verdict:         VerdictAsk,
+			Path:            abs,
+			Reason:          locales.WorkspaceWriteDataDir(),
+			MustAskHuman:    true,
+			BypassNonExempt: true,
+			AllowAlways:     false,
+			IsDataDir:       true,
+			IsSecret:        IsDataDirSecretPath(scope.DataDir, abs),
+			SymlinkEscape:   symlinkEscaped,
+		}
+	}
+	if IsProjectSensitiveConfigPath(abs) {
+		return Decision{
+			Verdict:          VerdictAsk,
+			Path:             abs,
+			Reason:           locales.WorkspaceWriteSensitive(),
+			MustAskHuman:     true,
+			AllowAlways:      false,
+			IsSensitiveWrite: true,
+			SymlinkEscape:    symlinkEscaped,
 		}
 	}
 	if IsSecretPath(abs) {
@@ -443,7 +510,7 @@ func CheckWrite(scope Scope, target string) Decision {
 	allRoots = append(allRoots, scope.ExtraRoots...)
 	if IsSensitiveWritePathForRoots(allRoots, abs) {
 		// 非后门类常规敏感路径（如 ~/.gitconfig、/usr/local、/opt 等）：
-		// 标记 IsSensitiveWrite=true 但 MustAskHuman=false，使 PermissionAuto 仍询问而 PermissionFull 静默放行。
+		// 标记 IsSensitiveWrite=true 但 MustAskHuman=false，使 PermissionAuto 询问而 PermissionBypass 直通。
 		return Decision{
 			Verdict:          VerdictAsk,
 			Path:             abs,

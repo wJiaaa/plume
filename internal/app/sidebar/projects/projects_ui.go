@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 )
@@ -55,8 +56,11 @@ func (a *view) effectivePermission() (mode agent.PermissionMode, tightened bool,
 	if !ok {
 		return global, false, nil
 	}
-	eff, tight := project.EffectivePermission(string(global), cfg.PermissionMode)
-	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
+	res := approval.ResolvePermission(approval.PermissionInputs{
+		DefaultMode: global,
+		ProjectCap:  approval.PermissionMode(cfg.PermissionMode),
+	})
+	return res.Mode, res.Tightened, cfg.Warnings
 }
 
 func cloneProjects(list []project.Project) []project.Project {

@@ -9,6 +9,7 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 )
 
 // ContextVersion 复用 prompt.ContextVersion，保证 Resolver、Compiler 与 RequestGate 共享单一零拷贝世代类型。
@@ -260,6 +261,7 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 		IsTopLevel:        control.IsTopLevel,
 		IsolatedContext:   isolated,
 		Stewarded:         control.Kind == ControlSteward,
+		Unattended:        purpose == PurposeBackgroundTask || req.Attendance == approval.AttendanceUnattended,
 		PlanMode:          planRO && control.AllowPlanMode,
 		EffectiveReadOnly: effReadOnly,
 		RoleAllowed:       roleInteractions,
@@ -268,13 +270,22 @@ func (r *ContextResolver) Resolve(ctx context.Context, in ResolveInput) (Executi
 	control.AllowChoices = interPol.AllowChoices
 	control.AllowFollowup = interPol.AllowFollowup
 
-	effPerm := NormalizePermissionMode(cmp.Or(in.Permission, req.Permission))
-	if roleIn != nil && roleIn.PermissionCeiling != "" {
-		effPerm = minPermissionMode(effPerm, NormalizePermissionMode(roleIn.PermissionCeiling))
+	var roleCeiling PermissionMode
+	if roleIn != nil {
+		roleCeiling = roleIn.PermissionCeiling
 	}
-	if hasSum && strings.TrimSpace(sum.PermissionMode) != "" {
-		effPerm = minPermissionMode(effPerm, NormalizePermissionMode(PermissionMode(sum.PermissionMode)))
+	var spawnCap PermissionMode
+	if hasSum {
+		spawnCap = PermissionMode(sum.PermissionMode)
 	}
+	effPerm := approval.ResolvePermission(approval.PermissionInputs{
+		DefaultMode:  cmp.Or(in.Permission, req.Permission),
+		Attendance:   req.Attendance,
+		Stewarded:    control.Kind == ControlSteward,
+		RoleCeiling:  roleCeiling,
+		SpawnCap:     spawnCap,
+		PlanReadOnly: effReadOnly,
+	}).Mode
 
 	scope := ExecutionScope{
 		CWD:                 req.Scope.CWD,
@@ -466,28 +477,9 @@ func resolveControlState(
 // ClampPermission 返回当前权限档位与上限档位中的较严格者，确保实时切档永不突破角色权限上限。
 func ClampPermission(cur, ceiling PermissionMode) PermissionMode {
 	if strings.TrimSpace(string(ceiling)) == "" {
-		return NormalizePermissionMode(cur)
+		return approval.NormalizeMode(cur)
 	}
-	return minPermissionMode(cur, ceiling)
-}
-
-func minPermissionMode(a, b PermissionMode) PermissionMode {
-	rank := func(m PermissionMode) int {
-		switch NormalizePermissionMode(m) {
-		case PermissionAsk:
-			return 0
-		case PermissionAuto:
-			return 1
-		case PermissionFull:
-			return 2
-		default:
-			return 1
-		}
-	}
-	if rank(a) <= rank(b) {
-		return NormalizePermissionMode(a)
-	}
-	return NormalizePermissionMode(b)
+	return approval.Tighter(cur, ceiling)
 }
 
 func buildStepID(turnID string, stepIdx int) string {

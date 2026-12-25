@@ -1,8 +1,7 @@
-// live_cards_reactivity_test.go 验证内联待办卡同步捕获 RenderPane、BuildRetryRowForLive 订阅刷新与停表，以及关联会话条实时更新。
+// live_cards_reactivity_test.go 验证内联待办卡同步捕获 RenderPane 与 BuildRetryRowForLive 订阅刷新及停表。
 package cards
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/workflow"
-	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -142,43 +140,6 @@ func TestBuildRetryRowForLiveUpdatesAndStopsTimer(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("upstream quota temporarily exceeded") {
 		t.Fatalf("展开后应显示错误详情，实际=%q", tt.Texts())
-	}
-	palSig.Set(theme.Compute(true, s.Hex("#3b82f6"), 0))
-	tt.Frame()
-	assertCleanReactive(t, tt)
-}
-
-func TestHandedOffStripUpdatesStepWithoutBreakingReactiveChecks(t *testing.T) {
-	a := &state.App{
-		CurrentID: "parent-s",
-		Sessions: []session.Summary{
-			{ID: "parent-s", Title: "主会话"},
-			{ID: "child-s", Title: "代码评审助手", SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: "parent-s"}, CreatedAt: 100},
-		},
-		Views: map[string]*state.SessionView{
-			"child-s": {Id: "child-s", Cancel: func() {}, ActiveToolStep: "正在扫描 diff"},
-		},
-	}
-	p := theme.Compute(false, s.Hex("#3b82f6"), 0)
-	palSig := ui.NewSignal(p)
-
-	tt := ui.NewTester(func() {
-		theme.Bind(palSig)
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-			BuildHandedOffStripForSession(a, nil, locales.In("zh-Hans"), "primary", "parent-s")
-		})
-	}, 640, 200)
-	tt.SetLocale("zh-Hans")
-	tt.Frame()
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "正在扫描 diff") {
-		t.Fatalf("应展示活跃关联会话步骤，实际=%q", tt.Texts())
-	}
-
-	a.Views["child-s"].ActiveToolStep = "正在汇总结论"
-	a.Signals.Notify(kit.DomainChat)
-	tt.Frame()
-	if !strings.Contains(strings.Join(tt.Texts(), " "), "正在汇总结论") {
-		t.Fatalf("更新步骤后应原地刷新文本，实际=%q", tt.Texts())
 	}
 	palSig.Set(theme.Compute(true, s.Hex("#3b82f6"), 0))
 	tt.Frame()

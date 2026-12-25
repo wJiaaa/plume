@@ -1,8 +1,7 @@
-// plan_todo.go 定义待办浮卡、ask_user 问答请求、计划审批卡评论修订与右侧「计划面板」的共享状态模型。
+// plan_todo.go 定义待办浮卡、计划审批卡评论修订、共用人工请求种类与右侧「计划面板」的共享状态模型。
 package workflow
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -12,44 +11,16 @@ import (
 	corewf "plume/internal/core/agent/workflow"
 )
 
-// HumanRequestKind 区分共用请求队列中的四类人工响应形态。
+// HumanRequestKind 区分共用请求队列中的五类人工响应形态。
 type HumanRequestKind string
 
 const (
-	RequestKindApproval HumanRequestKind = "approval"      // 5 分钟权限审批
-	RequestKindQuestion HumanRequestKind = "question"      // 30 分钟 ask_user 非审批问答
-	RequestKindPlan     HumanRequestKind = "plan"          // 30 分钟 submit_plan 计划审批
-	RequestKindOffer    HumanRequestKind = "session_offer" // 30 分钟另开会话询问（对齐 Electron SESSION_OFFER）
+	RequestKindApproval    HumanRequestKind = "approval"      // 权限审批卡
+	RequestKindQuestion    HumanRequestKind = "question"      // ask_user 多题提问卡
+	RequestKindPlan        HumanRequestKind = "plan"          // submit_plan 计划审批卡
+	RequestKindOffer       HumanRequestKind = "session_offer" // 另开会话询问卡
+	RequestKindElicitation HumanRequestKind = "elicitation"   // MCP Elicitation 表单卡
 )
-
-// AskUserOption 表示 ask_user 卡片中的一个候选项。
-type AskUserOption struct {
-	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
-	Recommended bool   `json:"recommended,omitempty"`
-}
-
-// AskUserPayload 携带 ask_user 工具向前端卡片展示的全部问题字段。
-type AskUserPayload struct {
-	Question           string          `json:"question"`
-	Options            []AskUserOption `json:"options"`
-	SelectionMode      string          `json:"selectionMode"` // "single" | "multi"
-	AllowCustomInput   bool            `json:"allowCustomInput"`
-	AllowSkip          bool            `json:"allowSkip"`
-	DefaultOptionIndex *int            `json:"defaultOptionIndex,omitempty"`
-	ChildTitle         string          `json:"childTitle,omitempty"`
-	ActionURL          string          `json:"actionUrl,omitempty"`
-	ActionLabel        string          `json:"actionLabel,omitempty"`
-	Meta               json.RawMessage `json:"meta,omitempty"`
-}
-
-// AskUserReply 表示用户在 ask_user 卡片上的作答。
-type AskUserReply struct {
-	Answer   any  `json:"answer,omitempty"` // string 或 []string
-	Skipped  bool `json:"skipped,omitempty"`
-	Declined bool `json:"declined,omitempty"`
-	Expired  bool `json:"expired,omitempty"`
-}
 
 // PlanComment 表示用户在右侧「计划面板」文档态划线留下的单条带序号评论（按纯文本偏移锚定）。
 type PlanComment struct {

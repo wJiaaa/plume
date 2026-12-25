@@ -144,6 +144,36 @@ func SplitPipeline(stmt string, dialect Dialect) []string {
 	return stages
 }
 
+// extractStageSegmentContaining 提取单行命令中包含偏移 pos 的引号外最小命令/管道阶段片段。
+func extractStageSegmentContaining(line string, pos int) string {
+	start, end := 0, len(line)
+	inSingle, inDouble := false, false
+	for i := 0; i < len(line); i++ {
+		next, quoted := stepPOSIXQuoteState(line, i, &inSingle, &inDouble)
+		if quoted {
+			i = next
+			continue
+		}
+		ch := line[i]
+		isSep := ch == ';' || ch == '|' || ch == '&'
+		if ch == '&' && ((i+1 < len(line) && line[i+1] == '>') || (i > 0 && line[i-1] == '>')) {
+			isSep = false
+		}
+		if ch == '|' && i > 0 && line[i-1] == '>' {
+			isSep = false
+		}
+		if isSep {
+			if i < pos {
+				start = i + 1
+			} else if i > pos {
+				end = i
+				break
+			}
+		}
+	}
+	return strings.TrimSpace(line[start:end])
+}
+
 // SplitWords 按指定方言将单段命令拆分为词元列表，独立拆出引号外重定向符号。
 func SplitWords(piece string, dialect Dialect) []ShellWord {
 	var words []ShellWord

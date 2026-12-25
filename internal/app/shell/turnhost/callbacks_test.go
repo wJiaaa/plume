@@ -9,6 +9,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -343,8 +344,8 @@ func TestBuildApproverTimeoutWrapsDeadlineExceeded(t *testing.T) {
 		ID:       "apr-timeout-1",
 		ToolName: "bash",
 	})
-	if dec != agent.DecisionDeny {
-		t.Fatalf("expected DecisionDeny on approval timeout, got %v", dec)
+	if dec.Verdict != agent.VerdictDeny || dec.Source != agent.SourceUnavailable {
+		t.Fatalf("expected VerdictDeny+SourceUnavailable on approval timeout, got %+v", dec)
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("approval timeout must wrap context.DeadlineExceeded, got %v", err)
@@ -354,55 +355,66 @@ func TestBuildApproverTimeoutWrapsDeadlineExceeded(t *testing.T) {
 	}
 }
 
-func TestBuildApproverStewardFailClosedAndNoUIRace(t *testing.T) {
+func TestBuildApproverUnifiedTimeoutAndNoUIRace(t *testing.T) {
 	ctx := context.Background()
-	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ses, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "steward-ses", Steward: "com.demo.st"})
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	// 1. 当后台 DB 报错（关闭 Store）时，DecisionAlwaysAllow 必须 fail-closed 降级为 DecisionAllowOnce。
-	if err := store.Close(); err != nil {
-		t.Fatal(err)
+	// 1. 审批卡统一设置非零超时截止时间，超时自动撤卡并返回包装 context.DeadlineExceeded 的 VerdictDeny；人工拍板则立即放行。
+	var notified atomic.Int32
+	app := &state.App{}
+	app.Host.NotifyDesktop = func(_, _, _ string) {
+		notified.Add(1)
 	}
-	app := &state.App{
-		RT: &state.Runtime{
-			Data: &state.DataHub{Store: store},
-			Ext:  &state.ExtensionHub{},
-		},
-	}
-	var observedAllowAlways bool
+	enqueued := make(chan *state.PendingApproval, 1)
 	approver := BuildApprover(CallbackDeps{
 		App:             app,
-		SessionID:       ses.ID,
-		ApprovalTimeout: time.Second,
+		SessionID:       "s-interactive",
+		ApprovalTimeout: 500 * time.Millisecond,
 		UpdateAndNotify: func(fn func()) {
 			fn()
 			if len(app.AgentRuntime.Approvals) > 0 {
-				pa := app.AgentRuntime.Approvals[len(app.AgentRuntime.Approvals)-1]
-				observedAllowAlways = pa.Req.AllowAlways
-				pa.RespCh <- agent.DecisionAlwaysAllow
+				select {
+				case enqueued <- app.AgentRuntime.Approvals[len(app.AgentRuntime.Approvals)-1]:
+				default:
+				}
 			}
 		},
 	})
-	dec, err := approver(ctx, agent.ApprovalRequest{
-		ID:          "apr-failclosed",
-		SessionID:   ses.ID,
-		ToolName:    "bash",
-		AllowAlways: true,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	type aprRes struct {
+		dec agent.ApprovalDecision
+		err error
 	}
-	if observedAllowAlways {
-		t.Fatal("DB 查验失败时应 fail-closed 剥离 AllowAlways")
+	outCh := make(chan aprRes, 1)
+	go func() {
+		dec, err := approver(ctx, agent.ApprovalRequest{
+			ID:          "apr-interactive-1",
+			SessionID:   "s-interactive",
+			ToolName:    "bash",
+			Title:       "运行命令",
+			AllowAlways: true,
+		})
+		outCh <- aprRes{dec, err}
+	}()
+
+	var pa *state.PendingApproval
+	select {
+	case pa = <-enqueued:
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待审批卡入队超时")
 	}
-	if dec != agent.DecisionAllowOnce {
-		t.Fatalf("DB 查验失败时 DecisionAlwaysAllow 必须 fail-closed 降级为 DecisionAllowOnce，got=%v", dec)
+	if pa.ExpiresAt.IsZero() {
+		t.Fatalf("统一超时契约下审批卡 ExpiresAt 不得为零值")
+	}
+	if got := notified.Load(); got != 1 {
+		t.Fatalf("入队审批应仅触发 1 次桌面通知，got=%d", got)
+	}
+	pa.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
+	select {
+	case res := <-outCh:
+		if res.err != nil || res.dec.Verdict != agent.VerdictAllowOnce {
+			t.Fatalf("人工拍板后应返回 VerdictAllowOnce，got=%+v", res)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("等待人工拍板返回超时")
 	}
 
 	// 2. 并发改写主线程 UI Steward.Active 横幅态时，后台 BuildApprover 绝不得触碰 UI 字段导致 -race 竞态。
@@ -447,7 +459,7 @@ func TestBuildApproverStewardFailClosedAndNoUIRace(t *testing.T) {
 				fn()
 				if len(app2.AgentRuntime.Approvals) > 0 {
 					pa := app2.AgentRuntime.Approvals[len(app2.AgentRuntime.Approvals)-1]
-					pa.RespCh <- agent.DecisionAlwaysAllow
+					pa.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways, Source: agent.SourceHuman}
 				}
 			}
 		},
@@ -504,8 +516,8 @@ func TestToolCallIDReconcileUpdatesEntryInPlaceBeforeToolDone(t *testing.T) {
 		t.Fatalf("expected 1 reconciled ToolCallEntry, got %d", len(reply.ToolCalls))
 	}
 	tc := reply.ToolCalls[0]
-	if tc.Id != "mcp-call-7" || !tc.Done || tc.Summary != "交接主会话" || string(tc.Details) != string(det) {
-		t.Fatalf("reconciled ToolCallEntry mismatch: %+v", tc)
+	if tc.Id != "mcp-call-7" || tc.StableKey() != "eng-tmp-1" || !tc.Done || tc.Summary != "交接主会话" || string(tc.Details) != string(det) {
+		t.Fatalf("reconciled ToolCallEntry mismatch: id=%q stableKey=%q entry=%+v", tc.Id, tc.StableKey(), tc)
 	}
 }
 

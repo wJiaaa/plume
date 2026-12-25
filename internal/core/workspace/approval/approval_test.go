@@ -44,45 +44,44 @@ func TestPermissionMatrixCorrections(t *testing.T) {
 
 	// 1. 「请求批准」(ask)：命令沙箱始终 read-only，写工作区外层必须走 escalate 提权。
 	bAsk := EvaluateBash(scope, "touch a.txt", PermissionAsk, false, false, "")
-	if bAsk.Sandbox != SandboxReadOnly || !bAsk.NeedAsk {
-		t.Fatalf("ask 档非只读命令应保持 read-only 沙箱并请求批准：%+v", bAsk)
+	if bAsk.Sandbox != SandboxReadOnly || !bAsk.NeedAsk || bAsk.MaxGrant != GrantAlways || bAsk.Subject == "" {
+		t.Fatalf("ask 档非只读简单命令应保持 read-only 沙箱、请求批准并生成精确命令键：%+v", bAsk)
 	}
 	bAskEsc := EvaluateBash(scope, "touch a.txt", PermissionAsk, false, true, "写入生成文件")
-	if bAskEsc.Sandbox != SandboxFullAccess || !bAskEsc.NeedAsk || !bAskEsc.MustAskHuman || bAskEsc.AllowAlways {
+	if bAskEsc.Sandbox != SandboxFullAccess || !bAskEsc.NeedAsk || !bAskEsc.MustAskHuman || !bAskEsc.IsEscalation || bAskEsc.MaxGrant != GrantOnce {
 		t.Fatalf("ask 档显式 escalate 应提权至 full 且强制人工确认：%+v", bAskEsc)
 	}
 
-	// 2. 「帮我批准」(auto)：读工作区外普通非密钥不问、写工作区外普通目录不问，仅拦风险路径。
+	// 2. 「帮我批准」(auto)：工作区内普通读写与工作区外非密钥读直通；工作区外写、密钥读、DataDir 写均置 NeedAsk。
 	rAutoOut := EvaluateRead(scope, outsideFile, PermissionAuto)
 	if rAutoOut.NeedAsk {
 		t.Fatalf("auto 档读项目外普通非密钥文件不应询问：%+v", rAutoOut)
 	}
-	// 帮我批准不出审批卡：读密钥文件自动拦下，原因回给模型。
-	requireFileBlocked(t, EvaluateRead(scope, envSecret, PermissionAuto), "auto 档读密钥文件")
+	requireFileNeedAsk(t, EvaluateRead(scope, envSecret, PermissionAuto), true, "auto 档读密钥文件")
 	wAutoOut := EvaluateWrite(scope, outsideFile, PermissionAuto, false)
-	if wAutoOut.NeedAsk {
-		t.Fatalf("auto 档写项目外普通目录不应询问：%+v", wAutoOut)
+	if wAutoOut.Denied || !wAutoOut.NeedAsk || wAutoOut.MustAskHuman || wAutoOut.MaxGrant != GrantAlways || wAutoOut.Subject != "write:"+workspace.Canonical(outside) {
+		t.Fatalf("auto 档写工作区外普通目录应询问并按父目录授权：%+v", wAutoOut)
 	}
-	requireFileBlocked(t, EvaluateWrite(scope, dataNonSecret, PermissionAuto, false), "auto 档写 DataDir")
-	// 同脉 scratch 目录虽在 DataDir 内，读写均应放行。
+	requireFileSelfConfigRedline(t, EvaluateWrite(scope, dataNonSecret, PermissionAuto, false), "auto 档写 DataDir")
+	// 同脉 scratch 目录虽在 DataDir 内，普通文件读写均应放行。
 	scratchFile := filepath.Join(scratchDir, "plan.md")
-	if d := EvaluateWrite(scope, scratchFile, PermissionAuto, false); d.NeedAsk {
+	if d := EvaluateWrite(scope, scratchFile, PermissionAuto, false); d.NeedAsk || d.Denied {
 		t.Fatalf("同脉 scratch 目录写入不应拦截：%+v", d)
 	}
 
-	// 3. 「完全访问」(full)：不出审批卡，读写 <dataDir>（含密钥）都直接放行。
-	requireFileAllowed(t, EvaluateRead(scope, dataNonSecret, PermissionFull), "full 档只读 DataDir 非密钥文件")
-	requireFileAllowed(t, EvaluateRead(scope, dataSecret, PermissionFull), "full 档读 DataDir 密钥文件")
-	requireFileAllowed(t, EvaluateWrite(scope, dataNonSecret, PermissionFull, false), "full 档写 DataDir")
+	// 3. 「完全访问」(bypass)：读取 DataDir 直通，写入非临时 DataDir 命中自保护红线 BypassNonExempt。
+	requireFileAllowed(t, EvaluateRead(scope, dataNonSecret, PermissionBypass), "bypass 档只读 DataDir 非密钥文件")
+	requireFileAllowed(t, EvaluateRead(scope, dataSecret, PermissionBypass), "bypass 档读 DataDir 密钥文件")
+	requireFileSelfConfigRedline(t, EvaluateWrite(scope, dataNonSecret, PermissionBypass, false), "bypass 档写 DataDir")
 
 	// 4. 计划模式 readOnly=true 强制拒写与锁死只读沙箱且禁提权。
-	if d := EvaluateWrite(scope, filepath.Join(ws, "a.go"), PermissionFull, true); !d.Denied {
+	if d := EvaluateWrite(scope, filepath.Join(ws, "a.go"), PermissionBypass, true); !d.Denied {
 		t.Fatalf("计划模式必须拒绝写文件：%+v", d)
 	}
-	if d := EvaluateBash(scope, "ls -la", PermissionFull, true, true, "need write"); !d.Denied || d.Sandbox != SandboxReadOnly {
+	if d := EvaluateBash(scope, "ls -la", PermissionBypass, true, true, "need write"); !d.Denied || d.Sandbox != SandboxReadOnly {
 		t.Fatalf("计划模式必须拒绝 escalate 并锁死只读沙箱：%+v", d)
 	}
-	if d := EvaluateBash(scope, "touch a.txt", PermissionFull, true, false, ""); !d.Denied || d.Sandbox != SandboxReadOnly {
+	if d := EvaluateBash(scope, "touch a.txt", PermissionBypass, true, false, ""); !d.Denied || d.Sandbox != SandboxReadOnly {
 		t.Fatalf("计划模式必须拒绝非只读命令：%+v", d)
 	}
 }

@@ -1,5 +1,5 @@
-// extensions_elicitation_state.go 定义对话区 MCP Elicitation 三出口表单卡状态机：
-// 维护当前待答请求、平铺字段输入草稿、FocusBind 句柄、schema 校验问题与 accept/decline/cancel 决策。
+// extensions_elicitation_state.go 定义单请求 MCP Elicitation 表单状态 ElicitationForm：
+// 挂入 state.PendingApproval 复用统一浮卡槽位，维护平铺字段草稿、焦点句柄、schema 校验问题与三出口一次性结算。
 package extensions
 
 import (
@@ -14,10 +14,9 @@ import (
 	"plume/internal/core/agent/runtime/mcp/content"
 )
 
-// ElicitationState 维护对话区输入框上方 MCP Elicitation 表单卡的完整交互状态与 FIFO 排队队列。
-type ElicitationState struct {
-	Active       *mcp.ElicitContext
-	QueuedCount  int
+// ElicitationForm 维护单条 MCP Elicitation 表单卡的交互草稿、焦点句柄、schema 校验问题与三出口结算状态（主线程独占，零锁）。
+type ElicitationForm struct {
+	Req          mcp.ElicitContext
 	Values       map[string]any
 	TextDrafts   map[string]string
 	FieldHandles map[string]*ui.Element
@@ -29,131 +28,79 @@ type ElicitationState struct {
 	OnResolve    func(ans mcp.ElicitAnswer) error
 	Scroll       *ui.ScrollState
 
-	activeToken uint64
-	nextToken   uint64
-	queue       []queuedElicitation
+	settled bool
 }
 
-// EnsureInit 惰性初始化内部字段映射表。
-func (s *ElicitationState) EnsureInit() {
-	if s == nil {
-		return
+// NewElicitationForm 为单条 MCP Elicitation 请求构造并初始化表单状态，深拷贝字段切片并按 schema 预填默认值。
+func NewElicitationForm(req mcp.ElicitContext, onResolve func(mcp.ElicitAnswer) error) *ElicitationForm {
+	cp := req
+	cp.Request.Fields = append([]content.FormField(nil), req.Request.Fields...)
+	f := &ElicitationForm{
+		Req:          cp,
+		Values:       make(map[string]any, len(cp.Request.Fields)),
+		TextDrafts:   make(map[string]string, len(cp.Request.Fields)),
+		FieldHandles: make(map[string]*ui.Element, len(cp.Request.Fields)),
+		Errors:       map[string]string{},
+		OnResolve:    onResolve,
+		Scroll:       ui.NewScrollState(),
 	}
-	if s.Values == nil {
-		s.Values = map[string]any{}
-	}
-	if s.TextDrafts == nil {
-		s.TextDrafts = map[string]string{}
-	}
-	if s.FieldHandles == nil {
-		s.FieldHandles = map[string]*ui.Element{}
-	}
-	if s.Errors == nil {
-		s.Errors = map[string]string{}
-	}
-	ensureScroll(&s.Scroll)
-}
-
-// ScrollState 返回表单卡的非空滚动状态（首次访问时惰性创建）。
-func (s *ElicitationState) ScrollState() *ui.ScrollState {
-	if s == nil {
-		return ui.NewScrollState()
-	}
-	return ensureScroll(&s.Scroll)
-}
-
-// Open 激活一张新的 MCP Elicitation 表单卡，按字段 schema 预填默认值并重置校验错误（向后兼容旧签名）。
-func (s *ElicitationState) Open(req mcp.ElicitContext, queued int, onResolve func(mcp.ElicitAnswer) error) {
-	if s == nil {
-		return
-	}
-	s.nextToken++
-	s.activateEntry(queuedElicitation{
-		token:     s.nextToken,
-		req:       cloneElicitContext(req),
-		onResolve: onResolve,
-	})
-	if len(s.queue) > queued {
-		s.QueuedCount = len(s.queue)
-	} else {
-		s.QueuedCount = max(0, queued)
-	}
-}
-
-// Close 关闭当前表单卡；若 FIFO 队列中仍有排队请求，自动出队激活下一条，否则清空全部交互状态。
-func (s *ElicitationState) Close() {
-	if s == nil {
-		return
-	}
-	if len(s.queue) > 0 {
-		next := s.queue[0]
-		s.queue = s.queue[1:]
-		s.activateEntry(next)
-		return
-	}
-	s.clearActive()
-}
-
-func (s *ElicitationState) activateEntry(entry queuedElicitation) {
-	cp := cloneElicitContext(entry.req)
-	s.Active = &cp
-	s.activeToken = entry.token
-	s.QueuedCount = len(s.queue)
-	s.Values = make(map[string]any, len(cp.Request.Fields))
-	s.TextDrafts = make(map[string]string, len(cp.Request.Fields))
-	s.FieldHandles = make(map[string]*ui.Element, len(cp.Request.Fields))
-	s.Errors = map[string]string{}
-	s.TriedSubmit = false
-	s.Submitting = false
-	s.SubmitError = ""
-	s.OnResolve = entry.onResolve
-	s.FocusField = ""
-	resetScroll(&s.Scroll)
-
-	for _, f := range cp.Request.Fields {
-		switch f.Type {
+	for _, field := range cp.Request.Fields {
+		switch field.Type {
 		case "boolean":
-			if def, ok := f.Default.(bool); ok {
-				s.Values[f.Name] = def
-			} else if f.Required {
-				s.Values[f.Name] = false
+			if def, ok := field.Default.(bool); ok {
+				f.Values[field.Name] = def
+			} else if field.Required {
+				f.Values[field.Name] = false
 			}
 		case "number", "integer":
-			if def, ok := asDefaultFloat(f.Default); ok {
-				if f.Type == "integer" && math.Trunc(def) == def {
-					s.TextDrafts[f.Name] = strconv.FormatInt(int64(def), 10)
-					s.Values[f.Name] = int64(def)
+			if def, ok := asDefaultFloat(field.Default); ok {
+				if field.Type == "integer" && math.Trunc(def) == def {
+					f.TextDrafts[field.Name] = strconv.FormatInt(int64(def), 10)
+					f.Values[field.Name] = int64(def)
 				} else {
-					s.TextDrafts[f.Name] = strconv.FormatFloat(def, 'f', -1, 64)
-					s.Values[f.Name] = def
+					f.TextDrafts[field.Name] = strconv.FormatFloat(def, 'f', -1, 64)
+					f.Values[field.Name] = def
 				}
 			}
 		default:
-			if def, ok := f.Default.(string); ok {
-				s.TextDrafts[f.Name] = def
-				s.Values[f.Name] = def
+			if def, ok := field.Default.(string); ok {
+				f.TextDrafts[field.Name] = def
+				f.Values[field.Name] = def
 			}
 		}
-		if s.FocusField == "" && isTextElicitField(f) {
-			s.FocusField = FocusTagForField(f.Name)
+		if f.FocusField == "" && isTextElicitField(field) {
+			f.FocusField = FocusTagForField(field.Name)
 		}
 	}
+	return f
 }
 
-func (s *ElicitationState) clearActive() {
-	s.Active = nil
-	s.activeToken = 0
-	s.QueuedCount = 0
-	s.Values = map[string]any{}
-	s.TextDrafts = map[string]string{}
-	s.FieldHandles = map[string]*ui.Element{}
-	s.FocusField = ""
-	s.Errors = map[string]string{}
-	s.TriedSubmit = false
-	s.Submitting = false
-	s.SubmitError = ""
-	s.OnResolve = nil
-	resetScroll(&s.Scroll)
+// EnsureInit 惰性初始化内部字段映射表与滚动句柄。
+func (f *ElicitationForm) EnsureInit() {
+	if f == nil {
+		return
+	}
+	if f.Values == nil {
+		f.Values = map[string]any{}
+	}
+	if f.TextDrafts == nil {
+		f.TextDrafts = map[string]string{}
+	}
+	if f.FieldHandles == nil {
+		f.FieldHandles = map[string]*ui.Element{}
+	}
+	if f.Errors == nil {
+		f.Errors = map[string]string{}
+	}
+	ensureScroll(&f.Scroll)
+}
+
+// ScrollState 返回表单卡的非空滚动状态（首次访问时惰性创建）。
+func (f *ElicitationForm) ScrollState() *ui.ScrollState {
+	if f == nil {
+		return ui.NewScrollState()
+	}
+	return ensureScroll(&f.Scroll)
 }
 
 // FocusTagForField 返回指定字段名在 ui.FocusBind 中使用的稳定焦点标识。
@@ -162,112 +109,112 @@ func FocusTagForField(fieldName string) string {
 }
 
 // HandleFor 返回指定字段名对应的持久 ui.Element 引用槽位（不存在时惰性创建）。
-func (s *ElicitationState) HandleFor(fieldName string) *ui.Element {
-	if s == nil {
+func (f *ElicitationForm) HandleFor(fieldName string) *ui.Element {
+	if f == nil {
 		return &ui.Element{}
 	}
-	s.EnsureInit()
-	h, ok := s.FieldHandles[fieldName]
+	f.EnsureInit()
+	h, ok := f.FieldHandles[fieldName]
 	if !ok || h == nil {
 		h = &ui.Element{}
-		s.FieldHandles[fieldName] = h
+		f.FieldHandles[fieldName] = h
 	}
 	return h
 }
 
 // BlurField 经 FocusBind 清空当前表单输入焦点（支持按 Esc 真正失焦）。
-func (s *ElicitationState) BlurField() {
-	if s == nil {
+func (f *ElicitationForm) BlurField() {
+	if f == nil {
 		return
 	}
-	s.FocusField = ""
+	f.FocusField = ""
 }
 
 // SetTextDraft 更新字符串或数字字段的输入草稿，并在已尝试提交过时即时重算字段校验。
-func (s *ElicitationState) SetTextDraft(fieldName, text string) {
-	if s == nil {
+func (f *ElicitationForm) SetTextDraft(fieldName, text string) {
+	if f == nil {
 		return
 	}
-	s.EnsureInit()
-	s.TextDrafts[fieldName] = text
-	s.SubmitError = ""
-	s.syncRawValueForField(fieldName)
-	if s.TriedSubmit {
-		_, probs := s.Validate()
-		s.Errors = probs
+	f.EnsureInit()
+	f.TextDrafts[fieldName] = text
+	f.SubmitError = ""
+	f.syncRawValueForField(fieldName)
+	if f.TriedSubmit {
+		_, probs := f.Validate()
+		f.Errors = probs
 	}
 }
 
 // SetBool 更新布尔字段取值并刷新校验。
-func (s *ElicitationState) SetBool(fieldName string, checked bool) {
-	if s == nil {
+func (f *ElicitationForm) SetBool(fieldName string, checked bool) {
+	if f == nil {
 		return
 	}
-	s.EnsureInit()
-	s.Values[fieldName] = checked
-	s.SubmitError = ""
-	if s.TriedSubmit {
-		_, probs := s.Validate()
-		s.Errors = probs
+	f.EnsureInit()
+	f.Values[fieldName] = checked
+	f.SubmitError = ""
+	if f.TriedSubmit {
+		_, probs := f.Validate()
+		f.Errors = probs
 	}
 }
 
 // SetOption 更新字符串枚举字段选中值并刷新校验。
-func (s *ElicitationState) SetOption(fieldName, optionValue string) {
-	if s == nil {
+func (f *ElicitationForm) SetOption(fieldName, optionValue string) {
+	if f == nil {
 		return
 	}
-	s.EnsureInit()
-	s.TextDrafts[fieldName] = optionValue
+	f.EnsureInit()
+	f.TextDrafts[fieldName] = optionValue
 	if optionValue == "" {
-		delete(s.Values, fieldName)
+		delete(f.Values, fieldName)
 	} else {
-		s.Values[fieldName] = optionValue
+		f.Values[fieldName] = optionValue
 	}
-	s.SubmitError = ""
-	if s.TriedSubmit {
-		_, probs := s.Validate()
-		s.Errors = probs
+	f.SubmitError = ""
+	if f.TriedSubmit {
+		_, probs := f.Validate()
+		f.Errors = probs
 	}
 }
 
 // CollectRawValues 将当前草稿转换为供 content.ValidateFormValues 校验的键值表。
-func (s *ElicitationState) CollectRawValues() map[string]any {
-	if s == nil || s.Active == nil {
+func (f *ElicitationForm) CollectRawValues() map[string]any {
+	if f == nil {
 		return nil
 	}
-	s.EnsureInit()
-	raw := make(map[string]any, len(s.Active.Request.Fields))
-	for _, f := range s.Active.Request.Fields {
-		switch f.Type {
+	f.EnsureInit()
+	raw := make(map[string]any, len(f.Req.Request.Fields))
+	for _, field := range f.Req.Request.Fields {
+		switch field.Type {
 		case "boolean":
-			if v, ok := s.Values[f.Name]; ok {
-				raw[f.Name] = v
+			if v, ok := f.Values[field.Name]; ok {
+				raw[field.Name] = v
 			}
 		case "number", "integer":
-			txt := strings.TrimSpace(s.TextDrafts[f.Name])
+			txt := strings.TrimSpace(f.TextDrafts[field.Name])
 			if txt == "" {
 				continue
 			}
 			if num, err := strconv.ParseFloat(txt, 64); err == nil && !math.IsNaN(num) && !math.IsInf(num, 0) {
-				raw[f.Name] = num
+				raw[field.Name] = num
 			} else {
 				// 无法解析为数字时保留原字符串，交由 ValidateFormValues 报 "type" 错误。
-				raw[f.Name] = txt
+				raw[field.Name] = txt
 			}
 		default:
-			if len(f.Options) > 0 {
-				if v, ok := s.Values[f.Name].(string); ok && v != "" {
-					raw[f.Name] = v
-				} else if txt := s.TextDrafts[f.Name]; txt != "" {
-					raw[f.Name] = txt
+			if len(field.Options) > 0 {
+				if v, ok := f.Values[field.Name].(string); ok && v != "" {
+					raw[field.Name] = v
+				} else if txt := f.TextDrafts[field.Name]; txt != "" {
+					raw[field.Name] = txt
 				}
 				continue
 			}
-			if txt, exists := s.TextDrafts[f.Name]; exists && txt != "" {
-				raw[f.Name] = txt
-			} else if v, ok := s.Values[f.Name].(string); ok && v != "" {
-				raw[f.Name] = v
+			if txt, exists := f.TextDrafts[field.Name]; exists && txt != "" {
+				raw[field.Name] = txt
+			} else if v, ok := f.Values[field.Name].(string); ok && v != "" {
+				raw[field.Name] = v
 			}
 		}
 	}
@@ -275,29 +222,29 @@ func (s *ElicitationState) CollectRawValues() map[string]any {
 }
 
 // Validate 调用 MCP 核心包 content.ValidateFormValues 执行与后端完全一致的字段校验。
-func (s *ElicitationState) Validate() (map[string]any, map[string]string) {
-	if s == nil || s.Active == nil {
+func (f *ElicitationForm) Validate() (map[string]any, map[string]string) {
+	if f == nil {
 		return nil, nil
 	}
-	vals, probs := content.ValidateFormValues(s.Active.Request.Fields, s.CollectRawValues())
+	vals, probs := content.ValidateFormValues(f.Req.Request.Fields, f.CollectRawValues())
 	if probs == nil {
 		probs = map[string]string{}
 	}
 	return vals, probs
 }
 
-// TryAccept 尝试按「提交（accept）」出口完成表单；校验不通过时写入 Errors 并返回 false。
-func (s *ElicitationState) TryAccept() (mcp.ElicitAnswer, bool) {
-	if s == nil || s.Active == nil {
+// TryAccept 尝试按「提交（accept）」出口完成表单；校验不通过时写入 Errors 并返回 false，保持卡片展开。
+func (f *ElicitationForm) TryAccept() (mcp.ElicitAnswer, bool) {
+	if f == nil {
 		return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, false
 	}
-	s.TriedSubmit = true
-	vals, probs := s.Validate()
-	s.Errors = probs
+	f.TriedSubmit = true
+	vals, probs := f.Validate()
+	f.Errors = probs
 	if len(probs) > 0 {
 		return mcp.ElicitAnswer{}, false
 	}
-	s.Values = vals
+	f.Values = vals
 	return mcp.ElicitAnswer{
 		Action:  mcp.ElicitAccept,
 		Content: vals,
@@ -305,41 +252,66 @@ func (s *ElicitationState) TryAccept() (mcp.ElicitAnswer, bool) {
 }
 
 // DeclineAnswer 构造「拒绝提供（decline）」协议出口回答。
-func (s *ElicitationState) DeclineAnswer() mcp.ElicitAnswer {
+func (f *ElicitationForm) DeclineAnswer() mcp.ElicitAnswer {
 	return mcp.ElicitAnswer{Action: mcp.ElicitDecline}
 }
 
 // CancelAnswer 构造「取消（cancel）」协议出口回答。
-func (s *ElicitationState) CancelAnswer() mcp.ElicitAnswer {
+func (f *ElicitationForm) CancelAnswer() mcp.ElicitAnswer {
 	return mcp.ElicitAnswer{Action: mcp.ElicitCancel}
 }
 
-func (s *ElicitationState) syncRawValueForField(fieldName string) {
-	if s.Active == nil {
+// Resolve 一次性投递表单回答并标记已结算（重复调用为空操作，避免重复回写通道）。
+func (f *ElicitationForm) Resolve(ans mcp.ElicitAnswer) error {
+	if f == nil || f.settled {
+		return nil
+	}
+	f.settled = true
+	cb := f.OnResolve
+	f.OnResolve = nil
+	if cb != nil {
+		return cb(ans)
+	}
+	return nil
+}
+
+// Cancel 无参取消当前表单并以 ElicitCancel 一次性唤醒阻塞协程，供上层状态包零 mcp 依赖安全清理。
+func (f *ElicitationForm) Cancel() {
+	if f == nil {
 		return
 	}
-	for _, f := range s.Active.Request.Fields {
-		if f.Name != fieldName {
+	resetScroll(&f.Scroll)
+	_ = f.Resolve(mcp.ElicitAnswer{Action: mcp.ElicitCancel})
+}
+
+// Settled 报告该表单是否已提交或取消结算。
+func (f *ElicitationForm) Settled() bool {
+	return f != nil && f.settled
+}
+
+func (f *ElicitationForm) syncRawValueForField(fieldName string) {
+	for _, field := range f.Req.Request.Fields {
+		if field.Name != fieldName {
 			continue
 		}
-		txt := s.TextDrafts[fieldName]
-		if f.Type == "number" || f.Type == "integer" {
+		txt := f.TextDrafts[fieldName]
+		if field.Type == "number" || field.Type == "integer" {
 			trimmed := strings.TrimSpace(txt)
 			if trimmed == "" {
-				delete(s.Values, fieldName)
+				delete(f.Values, fieldName)
 				return
 			}
 			if num, err := strconv.ParseFloat(trimmed, 64); err == nil {
-				s.Values[fieldName] = num
+				f.Values[fieldName] = num
 			} else {
-				s.Values[fieldName] = trimmed
+				f.Values[fieldName] = trimmed
 			}
 			return
 		}
 		if txt == "" {
-			delete(s.Values, fieldName)
+			delete(f.Values, fieldName)
 		} else {
-			s.Values[fieldName] = txt
+			f.Values[fieldName] = txt
 		}
 		return
 	}

@@ -486,9 +486,9 @@ func (a *HookAdapter) onBeforeTool(
 		return nil
 	} else if act == "ask" {
 		reason := cmp.Or(strings.TrimSpace(p.AskReason), strings.TrimSpace(resp.Reason), "plugin interceptor requested confirmation")
-		okAsk, askErr := false, error(nil)
+		dec, askErr := agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}, error(nil)
 		if tc != nil {
-			okAsk, askErr = tc.Approve(ctx, agent.ApprovalRequest{
+			dec, askErr = tc.Approve(ctx, agent.ApprovalRequest{
 				CallID:          call.ID,
 				SessionID:       tc.SessionID,
 				ToolName:        call.Name,
@@ -501,8 +501,12 @@ func (a *HookAdapter) onBeforeTool(
 				SkipPromptHooks: true,
 			})
 		}
-		if askErr != nil || !okAsk {
+		if askErr != nil || !dec.Approved() {
 			a.recordHookPass(sessID, call.ID, decl.Hook, pid, decl.Order, "denied", changedInput, false)
+			if askErr == nil && (dec.HasFeedback() || dec.Source == agent.SourceHuman || dec.Source == agent.SourceAutoBlocked) {
+				out := agent.BuildDeniedToolOutput(ctx, dec, reason, fmt.Sprintf("tool %q denied by hook: %s", call.Name, reason), "已拒绝 "+call.Name)
+				return &out
+			}
 			return denyTool(call.Name, reason)
 		}
 		if tc != nil {

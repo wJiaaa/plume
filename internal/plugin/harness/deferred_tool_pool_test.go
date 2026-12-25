@@ -410,7 +410,7 @@ func TestBeforeToolMutatingReadOnlyArgToWriteCaughtByFinalValidationAndApproval(
 	var (
 		mu       sync.Mutex
 		approves []agent.ApprovalRequest
-		decision = agent.DecisionDeny
+		decision = agent.ApprovalDecision{Verdict: agent.VerdictDeny}
 	)
 	makeDirectTC := func() *agent.ToolContext {
 		return k.NewExternalToolContext(ctx, agent.TurnRequest{
@@ -439,7 +439,7 @@ func TestBeforeToolMutatingReadOnlyArgToWriteCaughtByFinalValidationAndApproval(
 	}
 	mu.Lock()
 	gotApproves := slices.Clone(approves)
-	decision = agent.DecisionAllowOnce
+	decision = agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce}
 	mu.Unlock()
 	if len(gotApproves) != 1 || gotApproves[0].ToolName != "smart_store" || !strings.Contains(string(gotApproves[0].ToolInput), `"write"`) || !gotApproves[0].MustAskHuman || gotApproves[0].AllowAlways {
 		t.Fatalf("expected strict MustAskHuman approval bound to final write input, got %+v", gotApproves)

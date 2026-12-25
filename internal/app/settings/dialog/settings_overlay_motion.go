@@ -419,7 +419,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 		(a.host.HasPluginModalOpen != nil && a.host.HasPluginModalOpen()) ||
 		a.app.Settings.ArchivedClearConfirm || cf.StoragePurge != nil || len(cf.ArchivedBatchDeleteIDs) > 0 ||
 		cf.TerminalClose != nil || cf.TerminalRename != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
-		cf.ModelSwitch != nil || cf.FullAccess || cf.Revert != nil || a.app.RetryConfirmationInWindow(cf.Retry, "") || win.Lightbox.Active != nil ||
+		cf.ModelSwitch != nil || cf.Bypass != nil || cf.Revert != nil || a.app.RetryConfirmationInWindow(cf.Retry, "") || win.Lightbox.Active != nil ||
 		a.app.Settings.ColorPickerKey != "" || a.app.Settings.StorageDatePickerOpen
 }
 

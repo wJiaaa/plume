@@ -6,8 +6,13 @@ import (
 	"encoding/json"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	corewf "plume/internal/core/agent/workflow"
+	"plume/internal/core/session"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
@@ -38,7 +43,7 @@ func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
 	if !v.hasDockedPlanForPane(cp, sv) {
 		t.Fatal("草稿落盘后 hasDockedPlanForPane 必须按 sv.Id 命中底部停靠计划")
 	}
-	_, planOrTodo, _ := v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
+	planOrTodo, _ := v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
 	if !planOrTodo {
 		t.Fatal("草稿落盘后 composerAuxFlags 必须返回 planOrTodo=true")
 	}
@@ -46,7 +51,7 @@ func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
 	// 右侧停靠计划卡仍存活（例如退场中）时，底部辅助槽不得抢占间距。
 	envSt := a.EnvCardStateFor(cp)
 	envSt.SetRightPlanAlive(true)
-	_, planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
+	planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
 	if planOrTodo {
 		t.Fatal("右侧计划卡存活时 composerAuxFlags 不应返回 planOrTodo=true")
 	}
@@ -61,13 +66,69 @@ func TestComposerAuxFlagsMatchesPersistedDraftSessionKey(t *testing.T) {
 		Id:        1,
 		ToolCalls: []*state.ToolCallEntry{{Id: "tw-1", Name: "todo_write", Done: true, Details: raw}},
 	}}
-	_, planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
+	planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
 	if !planOrTodo {
 		t.Fatal("非嵌入态旧待办应返回 planOrTodo=true")
 	}
 	a.Prefs.TodoPosition = "transcript"
-	_, planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
+	planOrTodo, _ = v.composerAuxFlags(pc, false, false, func() *state.SessionView { return sv }, nil)
 	if planOrTodo {
 		t.Fatal("TodoInTranscript 开启时旧待办不应在 composerAuxFlags 返回 planOrTodo=true")
 	}
+}
+
+func TestComposerAuxSlotOmitsActiveSpawnedChildStrip(t *testing.T) {
+	a := newComposerTestApp()
+	a.Prefs.ReduceMotion = "on"
+	a.EnsurePanes()
+
+	parentView := &state.SessionView{Id: "sess-parent"}
+	childView := &state.SessionView{
+		Id:             "sess-spawned",
+		Cancel:         func() {},
+		ActiveToolStep: "正在查看 index.md",
+	}
+	a.CurrentID = parentView.Id
+	a.Sessions = []session.Summary{
+		{ID: parentView.Id, Title: "主会话"},
+		{
+			ID:              childView.Id,
+			Title:           "审查工作区改动",
+			SpawnedFromMeta: &session.SpawnedFromInfo{SessionID: parentView.Id},
+			CreatedAt:       100,
+		},
+	}
+	a.Views[parentView.Id] = parentView
+	a.Views[childView.Id] = childView
+
+	cp := a.ActivePane()
+	cp.SessionID = parentView.Id
+	v := newView(a, &Host{})
+	pc := v.composerBinding(cp)
+
+	planOrTodo, queue := v.composerAuxFlags(pc, false, false, func() *state.SessionView { return parentView }, nil)
+	if planOrTodo || queue {
+		t.Fatalf("活跃派生会话不应占据输入框辅助槽标记：planOrTodo=%v queue=%v", planOrTodo, queue)
+	}
+
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	pal.Reduced = true
+	var hostEl ui.Element
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			hostEl = ui.Column().Key("aux-host").Style(s.Width(s.Fill))
+			hostEl.Children(func() {
+				v.buildComposerAuxSlot(pc, theme.Reader(), false, false, func() *state.SessionView { return parentView }, func() float32 { return 640 })
+			})
+		})
+	}, 640, 240)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	if hostEl.Bounds().H > 0.5 || tt.HasText("审查工作区改动") || tt.HasText("正在查看 index.md") {
+		t.Fatalf("输入框上方不得展示派生会话运行条，h=%.1f texts=%q", hostEl.Bounds().H, tt.Texts())
+	}
+	assertComposerReactiveClean(t, tt)
 }

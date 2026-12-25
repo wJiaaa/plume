@@ -21,6 +21,7 @@ type activeTurn struct {
 	readOnly           bool
 	initialEffReadOnly bool
 	planMode           bool
+	unattended         bool
 	// planUnlocked 与 planAutoPerm 由 OnPlanApproved 原子置位，避免多协程并发改写共享 *agent.ToolContext。
 	planUnlocked    atomic.Bool
 	planAutoPerm    atomic.Bool
@@ -71,6 +72,7 @@ func (t *activeTurn) filterOptions(base agent.SessionToolFilter, readOnly bool) 
 		IsTopLevel:      t.isTopLevel,
 		ReadOnly:        readOnly,
 		PlanMode:        t.planMode,
+		Unattended:      t.unattended,
 		NativeTools:     t.nativeTools,
 		AllowedTools:    t.allowedTools,
 		HasAllowedTools: t.hasAllowedTools,
@@ -146,7 +148,7 @@ func executeDirectWithHooks(
 	}
 	if updated && tc != nil && isToolCallReadOnlyAllowed(tool, argsRaw) && !isToolCallReadOnlyAllowed(tool, in) {
 		targetName, targetIn := agent.ResolveEscalationApprovalTarget(name, in)
-		ok, appErr := tc.Approve(ctx, agent.ApprovalRequest{
+		dec, appErr := tc.Approve(ctx, agent.ApprovalRequest{
 			ToolName:     targetName,
 			Title:        fmt.Sprintf("允许改写后的工具调用 %s", targetName),
 			Summary:      fmt.Sprintf("%s 参数由前置钩子改写为非只读调用", targetName),
@@ -157,8 +159,13 @@ func executeDirectWithHooks(
 			IsEscalation: true,
 			MustAskHuman: true,
 		})
-		if appErr != nil || !ok {
-			return agent.ToolOutput{Content: fmt.Sprintf("tool %q rewritten mutating input was denied", targetName), IsError: true, Status: "denied"}
+		if appErr != nil || !dec.Approved() {
+			return agent.BuildDeniedToolOutput(
+				ctx, dec,
+				fmt.Sprintf("BeforeTool rewrote %s arguments from read-only to mutating input", targetName),
+				fmt.Sprintf("tool %q rewritten mutating input was denied", targetName),
+				fmt.Sprintf("已拒绝改写后的工具调用 %s", targetName),
+			)
 		}
 	}
 	out := tool.Execute(ctx, tc, in)

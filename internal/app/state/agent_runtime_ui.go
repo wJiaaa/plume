@@ -66,7 +66,6 @@ type AgentRuntimeState struct {
 	ExtHubCacheGen        uint64
 	SidebarNav            stateext.SidebarNavState
 	ExtensionsHub         stateext.HubState
-	Elicitation           stateext.ElicitationState
 	MemoryPreview         stateext.MemoryPreviewState
 	SettingsPluginsActive bool
 }

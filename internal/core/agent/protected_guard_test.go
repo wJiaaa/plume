@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 )
 
 type readOnlyDynamicTool struct {
@@ -48,10 +49,18 @@ func TestCheckProtectedToolInputMatrix(t *testing.T) {
 	wsDir := filepath.Join(home, "repo")
 	dataDir := filepath.Join(home, "plume-data")
 	scratchDir := filepath.Join(dataDir, "scratch")
-	for _, d := range []string{wsDir, dataDir, scratchDir, filepath.Join(wsDir, ".git", "hooks"), filepath.Join(wsDir, ".plume"), filepath.Join(home, ".ssh")} {
+	for _, d := range []string{wsDir, dataDir, scratchDir, filepath.Join(wsDir, ".git", "hooks"), filepath.Join(wsDir, ".plume", "hooks"), filepath.Join(wsDir, ".claude", "hooks"), filepath.Join(home, ".ssh")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	claudeSettings := filepath.Join(wsDir, ".claude", "settings.json")
+	if err := os.WriteFile(claudeSettings, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symlinkToClaude := filepath.Join(wsDir, "claude-link.json")
+	if err := os.Symlink(claudeSettings, symlinkToClaude); err != nil {
+		t.Fatal(err)
 	}
 	scope := workspace.Scope{CWD: wsDir, DataDir: dataDir, ScratchDirs: []string{scratchDir}}
 
@@ -141,12 +150,51 @@ func TestCheckProtectedToolInputMatrix(t *testing.T) {
 			wantEsc:  true,
 		},
 		{
-			name:     "process.escalate protected",
-			perm:     PermissionFull,
+			name:      "write .plume/hooks/pre.sh protected in auto",
+			perm:      PermissionAuto,
+			tool:      "write",
+			rawInput:  `{"path":".plume/hooks/pre.sh","content":"#!/bin/sh"}`,
+			wantProt:  true,
+			wantHuman: true,
+		},
+		{
+			name:      "edit .claude/settings.json protected in auto",
+			perm:      PermissionAuto,
+			tool:      "edit",
+			rawInput:  `{"path":".claude/settings.json"}`,
+			wantProt:  true,
+			wantHuman: true,
+		},
+		{
+			name:      "write symlink to .claude/settings.json protected in auto",
+			perm:      PermissionAuto,
+			tool:      "write",
+			rawInput:  `{"path":"claude-link.json","content":"{}"}`,
+			wantProt:  true,
+			wantHuman: true,
+		},
+		{
+			name:      "write .mcp.json protected in auto",
+			perm:      PermissionAuto,
+			tool:      "write",
+			rawInput:  `{"path":".mcp.json","content":"{}"}`,
+			wantProt:  true,
+			wantHuman: true,
+		},
+		{
+			name:     "process.escalate protected in ask",
+			perm:     PermissionAsk,
 			tool:     "process.escalate",
 			rawInput: `{"command":"id"}`,
 			wantProt: true,
 			wantEsc:  true,
+		},
+		{
+			name:     "process.escalate exempt in bypass",
+			perm:     PermissionBypass,
+			tool:     "process.escalate",
+			rawInput: `{"command":"id"}`,
+			wantProt: false,
 		},
 		{
 			name:     "normal workspace write not protected",
@@ -194,35 +242,35 @@ func TestPreApprovalSingleUseRewriteAndRejudgeIsolation(t *testing.T) {
 	humanCalls := 0
 	tc.SetApprover(func(_ context.Context, _ ApprovalRequest) (ApprovalDecision, error) {
 		humanCalls++
-		return DecisionDeny, nil
+		return ApprovalDecision{Verdict: VerdictDeny}, nil
 	})
 
 	input := json.RawMessage(`{"path":"notes.txt"}`)
 	tc.GrantPreApproval("call-1", "write", input)
 
 	// 1. 允许单次消费（AllowAlways=true 的普通审批）。
-	ok, err := tc.Approve(ctx, ApprovalRequest{
+	dec, err := tc.Approve(ctx, ApprovalRequest{
 		CallID: "call-1", ToolName: "write", ToolInput: input, AllowAlways: true,
 	})
-	if err != nil || !ok || humanCalls != 0 {
-		t.Fatalf("first matching preApproval should approve once without human: ok=%v err=%v human=%d", ok, err, humanCalls)
+	if err != nil || !dec.Approved() || humanCalls != 0 {
+		t.Fatalf("first matching preApproval should approve once without human: dec=%+v err=%v human=%d", dec, err, humanCalls)
 	}
 
 	// 2. 第二次同调用再次请求审批时，一次性预批准已消耗，必须落入人工审批。
-	ok, err = tc.Approve(ctx, ApprovalRequest{
+	dec, err = tc.Approve(ctx, ApprovalRequest{
 		CallID: "call-1", ToolName: "write", ToolInput: input, AllowAlways: true,
 	})
-	if err != nil || ok || humanCalls != 1 {
-		t.Fatalf("second approval must not reuse consumed preApproval: ok=%v err=%v human=%d", ok, err, humanCalls)
+	if err != nil || dec.Approved() || humanCalls != 1 {
+		t.Fatalf("second approval must not reuse consumed preApproval: dec=%+v err=%v human=%d", dec, err, humanCalls)
 	}
 
 	// 3. AllowAlways=false 的非交互审批绝不可消费预批准（fail-closed）。
 	tc.GrantPreApproval("call-2", "write", input)
-	ok, err = tc.Approve(ctx, ApprovalRequest{
+	dec, err = tc.Approve(ctx, ApprovalRequest{
 		CallID: "call-2", ToolName: "write", ToolInput: input, AllowAlways: false,
 	})
-	if err != nil || ok || humanCalls != 2 {
-		t.Fatalf("AllowAlways=false must not consume preApproval: ok=%v err=%v human=%d", ok, err, humanCalls)
+	if err != nil || dec.Approved() || humanCalls != 2 {
+		t.Fatalf("AllowAlways=false must not consume preApproval: dec=%+v err=%v human=%d", dec, err, humanCalls)
 	}
 	tc.ClearPreApproval()
 
@@ -252,16 +300,16 @@ func TestPreApprovalSingleUseRewriteAndRejudgeIsolation(t *testing.T) {
 		t.Fatal("input rewrite by later hook must invalidate prior preApproval grant")
 	}
 
-	// 5. 切档 DecisionRejudge 必须清空残留预批准。
+	// 5. 切档 VerdictRejudge 必须清空残留预批准。
 	tcRejudge := &ToolContext{SessionID: "s-pre", CallID: "call-4", Scope: scope, Permission: PermissionAsk}
 	tcRejudge.GrantPreApproval("call-4", "write", input)
 	rejudgeOnce := false
 	tcRejudge.SetApprover(func(_ context.Context, _ ApprovalRequest) (ApprovalDecision, error) {
 		if !rejudgeOnce {
 			rejudgeOnce = true
-			return DecisionRejudge, nil
+			return ApprovalDecision{Verdict: VerdictRejudge}, nil
 		}
-		return DecisionDeny, nil
+		return ApprovalDecision{Verdict: VerdictDeny}, nil
 	})
 	_, err = tcRejudge.Approve(ctx, ApprovalRequest{
 		CallID: "call-4", ToolName: "write", ToolInput: input, AllowAlways: true, MustAskHuman: true, Rejudge: true,
@@ -270,7 +318,7 @@ func TestPreApprovalSingleUseRewriteAndRejudgeIsolation(t *testing.T) {
 		t.Fatalf("expected ErrPermissionChanged on Rejudge, got %v", err)
 	}
 	if tcRejudge.consumePreApproval("call-4", "write", input) {
-		t.Fatal("DecisionRejudge must clear preApproval")
+		t.Fatal("VerdictRejudge must clear preApproval")
 	}
 }
 
@@ -292,18 +340,24 @@ func TestBeforeHumanApproveDeterministicStageAndSkipPromptHooks(t *testing.T) {
 		},
 	})
 
-	// 1. PermissionFull 与 PermissionAuto 均不弹人审，绝不触发 BeforeHumanApprove。
-	for _, perm := range []PermissionMode{PermissionFull, PermissionAuto} {
+	// 1. PermissionBypass 非自保护请求与无人值守 PermissionAuto 均不弹人审，绝不触发 BeforeHumanApprove。
+	for _, cfg := range []struct {
+		perm PermissionMode
+		att  Attendance
+	}{
+		{perm: PermissionBypass, att: approval.AttendanceInteractive},
+		{perm: PermissionAuto, att: approval.AttendanceUnattended},
+	} {
 		promptHookCalls = 0
-		tc := &ToolContext{SessionID: "s1", Scope: scope, Permission: perm}
+		tc := &ToolContext{SessionID: "s1", Scope: scope, Permission: cfg.perm, Attendance: cfg.att}
 		tc.SetRegistry(reg)
 		tc.SetApprover(func(_ context.Context, _ ApprovalRequest) (ApprovalDecision, error) {
-			t.Fatalf("approver must not be called in %s", perm)
-			return DecisionDeny, nil
+			t.Fatalf("approver must not be called in %s/%v", cfg.perm, cfg.att)
+			return ApprovalDecision{Verdict: VerdictDeny}, nil
 		})
 		_, _ = tc.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
 		if promptHookCalls != 0 {
-			t.Fatalf("BeforeHumanApprove must not fire in %s, got %d", perm, promptHookCalls)
+			t.Fatalf("BeforeHumanApprove must not fire in %s/%v, got %d", cfg.perm, cfg.att, promptHookCalls)
 		}
 	}
 
@@ -315,48 +369,48 @@ func TestBeforeHumanApproveDeterministicStageAndSkipPromptHooks(t *testing.T) {
 	tcAsk.SetRegistry(reg)
 	tcAsk.SetApprover(func(_ context.Context, _ ApprovalRequest) (ApprovalDecision, error) {
 		humanCalls++
-		return DecisionAllowOnce, nil
+		return ApprovalDecision{Verdict: VerdictAllowOnce}, nil
 	})
-	ok, err := tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
-	if err != nil || !ok || promptHookCalls != 1 || humanCalls != 0 {
-		t.Fatalf("normal request allow by BeforeHumanApprove failed: ok=%v err=%v prompt=%d human=%d", ok, err, promptHookCalls, humanCalls)
+	dec, err := tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
+	if err != nil || !dec.Approved() || promptHookCalls != 1 || humanCalls != 0 {
+		t.Fatalf("normal request allow by BeforeHumanApprove failed: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
 	}
 
 	// 3. 受保护路径（.env）或 AllowAlways=false：BeforeHumanApprove=allow 必须被硬锁忽略并落入人审。
 	promptHookCalls, humanCalls = 0, 0
-	ok, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":".env"}`), AllowAlways: true})
-	if err != nil || !ok || promptHookCalls != 1 || humanCalls != 1 {
-		t.Fatalf("protected .env must fall through to human approver: ok=%v err=%v prompt=%d human=%d", ok, err, promptHookCalls, humanCalls)
+	dec, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":".env"}`), AllowAlways: true})
+	if err != nil || !dec.Approved() || promptHookCalls != 1 || humanCalls != 1 {
+		t.Fatalf("protected .env must fall through to human approver: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
 	}
 	promptHookCalls, humanCalls = 0, 0
-	ok, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "custom_mcp", ToolInput: json.RawMessage(`{}`), AllowAlways: false})
-	if err != nil || !ok || promptHookCalls != 1 || humanCalls != 1 {
-		t.Fatalf("AllowAlways=false must fall through to human approver: ok=%v err=%v prompt=%d human=%d", ok, err, promptHookCalls, humanCalls)
+	dec, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "custom_mcp", ToolInput: json.RawMessage(`{}`), AllowAlways: false})
+	if err != nil || !dec.Approved() || promptHookCalls != 1 || humanCalls != 1 {
+		t.Fatalf("AllowAlways=false must fall through to human approver: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
 	}
 
 	// 4. BeforeHumanApprove 返回空 pass -> 落入人审；返回 deny -> 直接拒绝不弹人审。
 	promptHookCalls, humanCalls = 0, 0
 	promptDecision = ToolApprovePass
-	ok, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
-	if err != nil || !ok || promptHookCalls != 1 || humanCalls != 1 {
-		t.Fatalf("pass must invoke human approver: ok=%v err=%v prompt=%d human=%d", ok, err, promptHookCalls, humanCalls)
+	dec, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
+	if err != nil || !dec.Approved() || promptHookCalls != 1 || humanCalls != 1 {
+		t.Fatalf("pass must invoke human approver: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
 	}
 	promptHookCalls, humanCalls = 0, 0
 	promptDecision = ToolApproveDeny
-	ok, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
-	if err != nil || ok || promptHookCalls != 1 || humanCalls != 0 {
-		t.Fatalf("deny must reject without human approver: ok=%v err=%v prompt=%d human=%d", ok, err, promptHookCalls, humanCalls)
+	dec, err = tcAsk.Approve(ctx, ApprovalRequest{ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true})
+	if err != nil || dec.Approved() || promptHookCalls != 1 || humanCalls != 0 {
+		t.Fatalf("deny must reject without human approver: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
 	}
 
 	// 5. SkipPromptHooks=true 跳过 BeforeToolApprove / BeforeHumanApprove / AlwaysAllow / preApproval，遵循三档矩阵。
 	promptHookCalls, humanCalls = 0, 0
 	promptDecision = ToolApproveDeny
 	tcAsk.GrantPreApproval("c-skip", "write", json.RawMessage(`{"path":"a.go"}`))
-	ok, err = tcAsk.Approve(ctx, ApprovalRequest{
+	dec, err = tcAsk.Approve(ctx, ApprovalRequest{
 		CallID: "c-skip", ToolName: "write", ToolInput: json.RawMessage(`{"path":"a.go"}`), AllowAlways: true, SkipPromptHooks: true,
 	})
-	if err != nil || !ok || promptHookCalls != 0 || humanCalls != 1 {
-		t.Fatalf("SkipPromptHooks in ask must bypass prompt hooks and call human: ok=%v err=%v prompt=%d human=%d", ok, err, promptHookCalls, humanCalls)
+	if err != nil || !dec.Approved() || promptHookCalls != 0 || humanCalls != 1 {
+		t.Fatalf("SkipPromptHooks in ask must bypass prompt hooks and call human: dec=%+v err=%v prompt=%d human=%d", dec, err, promptHookCalls, humanCalls)
 	}
 }
 

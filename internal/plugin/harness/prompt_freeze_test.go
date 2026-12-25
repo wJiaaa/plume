@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 )
 
 type captureRichModel struct {
@@ -348,7 +349,7 @@ func TestHarnessPermissionAndModelSwitchPreserveSystemPrefixAndEmitPolicyEvent(t
 		SessionID:  summary.ID,
 		Text:       "turn full",
 		Scope:      workspace.Scope{CWD: cwd},
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 		ModelID:    "claude-opus-4-1",
 		Prompt:     agent.PromptConfig{ModelName: "claude-opus-4-1"},
 	}, agent.TurnCallbacks{}); err != nil {
@@ -388,8 +389,8 @@ func TestHarnessPermissionAndModelSwitchPreserveSystemPrefixAndEmitPolicyEvent(t
 		Text:       "switch permission mid-turn",
 		Scope:      workspace.Scope{CWD: cwd},
 		Permission: agent.PermissionAsk,
-		LivePermission: func(string) (agent.PermissionMode, uint64) {
-			return curPerm, permRev
+		LivePermission: func(string) (approval.PermissionResolution, uint64) {
+			return approval.PermissionResolution{Mode: curPerm, MaxGrant: approval.GrantAlways}, permRev
 		},
 	}, agent.TurnCallbacks{
 		OnToolDone: func(_ llm.Content, _ llm.Content) {

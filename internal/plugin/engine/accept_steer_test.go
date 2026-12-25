@@ -279,7 +279,7 @@ func TestPluginTurnEngineDrainsHeldAndRestoresOnPreStartErr(t *testing.T) {
 		SessionID:  sum.ID,
 		Text:       "third human prompt in full",
 		Scope:      workspace.Scope{CWD: t.TempDir()},
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 	}, cb)
 	if err3 != nil || res3.Stop.Reason != session.StopReasonDone {
 		t.Fatalf("attempt 3 should succeed, got res=%+v err=%v", res3, err3)

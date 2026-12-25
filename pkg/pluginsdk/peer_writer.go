@@ -63,7 +63,7 @@ func requestChannel(op pluginapi.Op) (channelKind, bool) {
 		return channelTool, true
 	case pluginapi.OpHookIntercept, pluginapi.OpMentionQuery, pluginapi.OpCommandList,
 		pluginapi.OpProviderList, pluginapi.OpProviderSave, pluginapi.OpProviderRemove, pluginapi.OpProviderFailed,
-		pluginapi.OpEngineModels, pluginapi.OpEngineTurnSteer:
+		pluginapi.OpEngineModels, pluginapi.OpEngineTurnSteer, pluginapi.OpEngineTurnPermission:
 		return channelSyncHook, true
 	case pluginapi.OpUIMount, pluginapi.OpUIUnmount, pluginapi.OpUIRPC, pluginapi.OpUIAction,
 		pluginapi.OpServiceCall, pluginapi.OpResourceList, pluginapi.OpResourceRead, pluginapi.OpHostCallback:

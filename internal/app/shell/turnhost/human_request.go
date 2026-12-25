@@ -1,14 +1,12 @@
-// human_request.go 编排非审批人工请求通道（ask_user 默认 5 分钟、submit_plan 默认 30 分钟）、新会话交接、计划开关与选择卡动作。
+// human_request.go 编排非审批人工请求通道（ask_user 统一 5 分钟超时与直回结算、submit_plan 30 分钟、MCP Elicitation 统一浮卡结算）、计划开关与选择卡动作。
 package turnhost
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"net/url"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -18,19 +16,25 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
-// AskUserTimeout 为 ask_user 问答卡片的默认超时时间（5 分钟，测试可覆写）。
+// AskUserTimeout 为全场景 ask_user 提问卡的默认自动推进等待时长（5 分钟，测试可覆写）。
 var AskUserTimeout = workflow.DefaultAskUserTimeout
 
 // HumanRequestTimeout 为 submit_plan 等计划审核类非审批通道的默认超时时间（30 分钟，测试可覆写）。
 var HumanRequestTimeout = 30 * time.Minute
 
-// BuildHumanRequester 构造独立于权限审批的非审批人工请求入口（ask_user 5 分钟、submit_plan 30 分钟），绕过权限模式、alwaysAllow 与审批钩子。
+const maxAskMetaBytes = 16 * 1024
+
+// BuildHumanRequester 构造独立于权限审批的非审批人工请求入口，绕过权限模式、永久授权与审批钩子：
+//   - ask_user：全档位（ask/auto/bypass）与全会话统一 5 分钟超时，到期自动按推荐推进；
+//   - submit_plan：保留 30 分钟计划审阅超时。
 func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.HumanRequester {
 	return func(ctx context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 		if a == nil || !a.RT.HasDispatch() {
@@ -40,6 +44,8 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			req.SessionID = sessionID
 		}
 		respCh := make(chan workflow.HumanResponse, 1)
+
+		kind := statewf.RequestKindQuestion
 		timeout := HumanRequestTimeout
 		if req.Kind == workflow.HumanKindQuestion {
 			timeout = AskUserTimeout
@@ -50,8 +56,8 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			timeout = 30 * time.Minute
 		}
 
-		kind := statewf.RequestKindQuestion
-		var askPayload *statewf.AskUserPayload
+		var askPayload *workflow.AskUserInput
+		var askMeta json.RawMessage
 		var planPayload *statewf.PlanPayload
 		if req.Kind == workflow.HumanKindPlan {
 			kind = statewf.RequestKindPlan
@@ -60,10 +66,13 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 				planPayload = &pp
 			}
 		} else if len(req.Payload) > 0 {
-			var ap statewf.AskUserPayload
-			if json.Unmarshal(req.Payload, &ap) == nil {
-				sanitizeAskUserAction(&ap)
-				askPayload = &ap
+			ap, meta := decodeHumanAskPayload(req.Payload)
+			if ap != nil {
+				if strings.TrimSpace(req.Title) == "" && len(ap.Questions) > 0 {
+					req.Title = strings.TrimSpace(ap.Questions[0].Question)
+				}
+				askPayload = ap
+				askMeta = meta
 			}
 		}
 		reqCopy := req
@@ -76,7 +85,7 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			}
 			pa := &state.PendingApproval{
 				Kind: kind, HumanReq: &reqCopy, HumanRespCh: respCh,
-				AskPayload: askPayload, PlanPayload: planPayload, ExpiresAt: now.Add(timeout),
+				AskPayload: askPayload, AskMeta: askMeta, PlanPayload: planPayload, ExpiresAt: now.Add(timeout),
 				Req: agent.ApprovalRequest{ID: reqCopy.ID, CallID: reqCopy.CallID, SessionID: reqCopy.SessionID, Title: reqCopy.Title, ToolName: reqToolName},
 			}
 			a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, pa)
@@ -90,7 +99,6 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 					mName, pID = mdl.Name, mdl.ProviderID
 				}
 				a.AgentRuntime.Workflow.Plans.LoadDraftFromPayload(reqCopy.SessionID, reqCopy.ID, mName, pID, planPayload)
-				// #010-D：计划草案由对话流计划卡片直接承接审核与编辑，不再自动弹出右侧计划侧边栏。
 			}
 			notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 			title := locales.NotifyDesktopQuestionTitle()
@@ -123,6 +131,25 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 	}
 }
 
+func decodeHumanAskPayload(raw json.RawMessage) (*workflow.AskUserInput, json.RawMessage) {
+	var env struct {
+		workflow.AskUserInput
+		Meta json.RawMessage `json:"meta,omitempty"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, nil
+	}
+	in := env.AskUserInput
+	if in.Action != nil && in.Action.DisplayHost() == "" {
+		in.Action = nil
+	}
+	var meta json.RawMessage
+	if trimmed := bytes.TrimSpace(env.Meta); len(trimmed) > 0 && len(trimmed) <= maxAskMetaBytes && !bytes.Equal(trimmed, []byte("null")) {
+		meta = append(json.RawMessage(nil), trimmed...)
+	}
+	return &in, meta
+}
+
 func removePendingHumanRequest(a *state.App, h *Host, id string) {
 	if a == nil || !a.RT.HasDispatch() {
 		return
@@ -152,10 +179,73 @@ func removePendingHumanRequest(a *state.App, h *Host, id string) {
 	})
 }
 
-// ResolveAskUser 将用户在 ask_user 卡片上的作答送回等待中的工具协程。
-func ResolveAskUser(a *state.App, h *Host, id string, reply statewf.AskUserReply) {
+// ResolveAskUser 将用户在 ask_user 卡片或对话直回上的纯单轨作答送回等待中的工具协程。
+func ResolveAskUser(a *state.App, h *Host, id string, reply workflow.AskUserReply) {
 	raw, _ := json.Marshal(reply)
-	settleHumanRequest(a, h, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
+	_ = settleHumanRequest(a, h, id, workflow.HumanResponse{
+		Payload:  raw,
+		Declined: reply.Outcome == workflow.AskOutcomeDismissed,
+		Expired:  reply.Outcome == workflow.AskOutcomeExpired,
+	})
+}
+
+// TryAnswerPendingQuestionFromChat 在 UI 主线程尝试用用户在聊天输入框直发的纯文本结算当前窗格绑定会话的队首 ask_user 卡片：
+// 严格匹配 pa.Req.SessionID == sid（绝不误答冒泡子会话），显式排除已挂起 choices OutcomeReply，并经 SettleOnce 保证与点卡/取消互斥。
+func TryAnswerPendingQuestionFromChat(a *state.App, h *Host, sessionID, text string) bool {
+	sid := strings.TrimSpace(sessionID)
+	msg := strings.TrimSpace(text)
+	if a == nil || sid == "" || msg == "" {
+		return false
+	}
+	if a.AgentRuntime.Workflow.PendingOutcomeReply != nil && a.AgentRuntime.Workflow.PendingOutcomeReply[sid] != nil {
+		return false
+	}
+	for _, pa := range a.AgentRuntime.Approvals {
+		if pa == nil || pa.Kind != statewf.RequestKindQuestion || pa.Answering || pa.Req.SessionID != sid {
+			continue
+		}
+		reply := workflow.AskUserReply{
+			Outcome:     workflow.AskOutcomeRepliedInChat,
+			ChatMessage: msg,
+		}
+		raw, _ := json.Marshal(reply)
+		return settleHumanRequest(a, h, pa.Req.ID, workflow.HumanResponse{Payload: raw})
+	}
+	return false
+}
+
+// ResolveElicitation 在 UI 主线程一次性结算统一浮卡槽位中的 MCP Elicitation 表单项（由卡片校验通过后调用）。
+func ResolveElicitation(a *state.App, h *Host, id string, ans mcp.ElicitAnswer) error {
+	if a == nil {
+		return nil
+	}
+	for i, pa := range a.AgentRuntime.Approvals {
+		if pa == nil || pa.Req.ID != id || pa.Kind != statewf.RequestKindElicitation {
+			continue
+		}
+		settled := false
+		pa.SettleOnce.Do(func() {
+			pa.Answering = true
+			settled = true
+		})
+		if !settled {
+			return nil
+		}
+		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals[:i], a.AgentRuntime.Approvals[i+1:]...)
+		a.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
+		a.ClearCollapsedApprovalID(id)
+		if h != nil && h.CleanupRequestCard != nil {
+			h.CleanupRequestCard(id)
+		}
+		var err error
+		if pa.Elicit != nil {
+			err = pa.Elicit.Resolve(ans)
+		}
+		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
+		deskwin.NotifyPopoutWindows(a)
+		return err
+	}
+	return nil
 }
 
 // ResolvePlanApproval 将用户在计划审批卡上的决策（接受/自动/新会话/修订/拒绝）送回等待中的 submit_plan。
@@ -174,7 +264,7 @@ func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanRep
 		reply.EnableAuto = false
 	}
 	if a != nil && reply.Accept && reply.Handoff && reply.EnableAuto {
-		applyHandoffEnableAutoOverride(a, id)
+		applyHandoffEnableAutoOverride(a, h, id)
 	}
 	if a != nil && a.AgentRuntime.Workflow.PlanReviews != nil {
 		delete(a.AgentRuntime.Workflow.PlanReviews, id)
@@ -207,7 +297,7 @@ func ResolvePlanApproval(a *state.App, h *Host, id string, reply statewf.PlanRep
 	settleHumanRequest(a, h, id, workflow.HumanResponse{Payload: raw, Declined: reply.Declined, Expired: reply.Expired})
 }
 
-func applyHandoffEnableAutoOverride(a *state.App, reqID string) {
+func applyHandoffEnableAutoOverride(a *state.App, h *Host, reqID string) {
 	var sid string
 	for _, pa := range a.AgentRuntime.Approvals {
 		if pa != nil && pa.Req.ID == reqID {
@@ -222,14 +312,19 @@ func applyHandoffEnableAutoOverride(a *state.App, reqID string) {
 	if cfg, ok := a.ProjectCfgFor(cwd); ok && strings.EqualFold(strings.TrimSpace(cfg.PermissionMode), string(agent.PermissionAsk)) {
 		return
 	}
-	if sessionops.ResolveSessionBasePermission(a, sid) == agent.PermissionAsk {
-		sessionops.SetSessionPermissionOverride(a, sid, agent.PermissionAuto)
+	if sessionops.ResolveSessionPermission(a, sid).Mode == agent.PermissionAsk {
+		var onApplied func(string, bool)
+		if h != nil && h.OnSessionPermissionApplied != nil {
+			cb := h.OnSessionPermissionApplied
+			onApplied = func(targetSID string, _ bool) { cb(targetSID) }
+		}
+		sessionops.SetSessionPermissionAsync(a, sid, approval.PermissionAuto, onApplied)
 	}
 }
 
-func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanResponse) {
+func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanResponse) bool {
 	if a == nil {
-		return
+		return false
 	}
 	for i, pa := range a.AgentRuntime.Approvals {
 		if pa.Req.ID != id {
@@ -241,7 +336,7 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 			settled = true
 		})
 		if !settled {
-			return
+			return false
 		}
 		a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals[:i], a.AgentRuntime.Approvals[i+1:]...)
 		a.SyncHumanWaitMetrics(pa.Req.SessionID, time.Now())
@@ -258,8 +353,9 @@ func settleHumanRequest(a *state.App, h *Host, id string, resp workflow.HumanRes
 		}
 		notifyDomains(a, kit.DomainOverlays, kit.DomainChat)
 		deskwin.NotifyPopoutWindows(a)
-		return
+		return true
 	}
+	return false
 }
 
 // SendChoiceCardMessageFor 按显式目标会话处理决策选择卡点击发送（对齐 Electron ChoiceCard.pick）：
@@ -392,47 +488,4 @@ func SaveNativeUIState(a *state.App, sessionID, blockKey string, stateJSON json.
 		return
 	}
 	task()
-}
-
-const (
-	maxAskActionURLLen   = 2048
-	maxAskActionLabelLen = 80
-)
-
-// sanitizeAskUserAction 在请求入队前复核 ask_user 外部操作链接，拦截非 https、含凭证、含控制字符/空白或超长链接。
-func sanitizeAskUserAction(ap *statewf.AskUserPayload) {
-	if ap == nil {
-		return
-	}
-	if len(ap.Meta) > 16*1024 {
-		ap.Meta = nil
-	}
-	if !isSafeAskActionURL(ap.ActionURL) {
-		ap.ActionURL = ""
-		ap.ActionLabel = ""
-		return
-	}
-	label := strings.TrimSpace(strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, ap.ActionLabel))
-	if runes := []rune(label); len(runes) > maxAskActionLabelLen {
-		label = strings.TrimSpace(string(runes[:maxAskActionLabelLen]))
-	}
-	ap.ActionLabel = label
-}
-
-func isSafeAskActionURL(rawURL string) bool {
-	if rawURL == "" || len(rawURL) > maxAskActionURLLen || !strings.HasPrefix(rawURL, "https://") || !utf8.ValidString(rawURL) {
-		return false
-	}
-	for _, r := range rawURL {
-		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
-			return false
-		}
-	}
-	u, err := url.Parse(rawURL)
-	return err == nil && u.Scheme == "https" && u.Host != "" && u.Hostname() != "" && u.User == nil
 }

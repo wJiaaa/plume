@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 )
 
@@ -14,15 +15,21 @@ type ToolFilterOptions struct {
 	IsTopLevel      bool
 	ReadOnly        bool
 	PlanMode        bool
+	Unattended      bool
 	NativeTools     []string
 	AllowedTools    map[string]struct{}
 	HasAllowedTools bool
 }
 
 // BuildToolFilterWithOptions 构造完整的 8 组声明式差集、顶层/子会话作用域、PlanMode 放行、
-// 回合级 model.context allowTools 交集收紧与只读门控过滤器。
+// 无人值守交互策略剥离、回合级 model.context allowTools 交集收紧与只读门控过滤器。
 func BuildToolFilterWithOptions(opts ToolFilterOptions) agent.SessionToolFilter {
 	excluded := ExcludedGroupsSet(opts.NativeTools)
+	interactions := workflow.ResolveInteractionPolicy(workflow.InteractionPolicyInput{
+		IsTopLevel: opts.IsTopLevel,
+		PlanMode:   opts.PlanMode,
+		Unattended: opts.Unattended,
+	})
 	return func(sessionID string, t agent.Tool) bool {
 		if t == nil {
 			return false
@@ -40,7 +47,19 @@ func BuildToolFilterWithOptions(opts ToolFilterOptions) agent.SessionToolFilter 
 		if !isToolAllowedForSessionScope(name, opts.IsTopLevel) {
 			return false
 		}
-		if opts.ReadOnly && !isToolListReadOnlyAllowed(t) && !isPlanModeSubmitAllowed(name, opts.IsTopLevel, opts.PlanMode) {
+		if opts.Unattended {
+			switch orchestrationName(name) {
+			case "ask_user":
+				if !interactions.AllowAskUser {
+					return false
+				}
+			case "submit_plan":
+				if !interactions.AllowSubmitPlan {
+					return false
+				}
+			}
+		}
+		if opts.ReadOnly && !isToolListReadOnlyAllowed(t) && !isPlanModeSubmitAllowed(name, opts.IsTopLevel, opts.PlanMode && interactions.AllowSubmitPlan) {
 			return false
 		}
 		if opts.Base != nil && !opts.Base(sessionID, t) {

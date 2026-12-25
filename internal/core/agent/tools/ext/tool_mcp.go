@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/llm"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/scratch"
 )
 
@@ -79,12 +80,18 @@ func (t *mcpDirectTool) Execute(ctx context.Context, tc *agent.ToolContext, inpu
 			SkipRepetition: true,
 		}
 	}
-	runCtx := buildMCPRunContext(t.bundle, tc)
+	runCtx, denied := buildMCPRunContext(t.bundle, tc)
 	res := t.bundle.MCP.CallTool(ctx, t.entry.Name, argsMap, runCtx)
-	return mcpResultToToolOutput(ctx, res, formatMCPSummary(res, t.entry.ServerName+" → "+t.entry.RawName))
+	return mcpResultToToolOutput(ctx, res, formatMCPSummary(res, t.entry.ServerName+" → "+t.entry.RawName), denied)
 }
 
-func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContext {
+type mcpApprovalCapture struct {
+	dec      agent.ApprovalDecision
+	reason   string
+	captured bool
+}
+
+func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) (mcp.ToolRunContext, *mcpApprovalCapture) {
 	var sc *scratch.Manager
 	if tc != nil && tc.Scratch != nil {
 		sc = tc.Scratch
@@ -94,37 +101,20 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 
 	sessionID := ""
 	callID := ""
-	permMode := string(agent.PermissionAuto)
 	var onProgress func(string)
 	if tc != nil {
 		sessionID = tc.SessionID
 		callID = tc.CallID
-		permMode = string(agent.NormalizePermissionMode(tc.Permission))
 		onProgress = tc.EmitOutput
 	}
+	captured := &mcpApprovalCapture{}
 
-	var isAlways func(string) bool
-	var grantAlways func(string) error
-	if bundle != nil && bundle.AlwaysAllow != nil {
-		store := bundle.AlwaysAllow
-		scopePrefix := ""
-		if tc != nil && strings.TrimSpace(tc.ScopeState.ApprovalScope) != "" {
-			scopePrefix = strings.TrimSpace(tc.ScopeState.ApprovalScope) + "::"
-		}
-		isAlways = func(subject string) bool {
-			return store.Has(agent.AlwaysAllowGrant{Subject: scopePrefix + subject, Plugin: PluginMCP})
-		}
-		grantAlways = func(subject string) error {
-			return store.Grant(agent.AlwaysAllowGrant{Subject: scopePrefix + subject, Plugin: PluginMCP})
-		}
-	}
-
-	approveFn := func(ctx context.Context, req mcp.ApprovalPrompt) (mcp.ApprovalDecision, error) {
+	approveFn := func(ctx context.Context, req mcp.ApprovalPrompt) (bool, error) {
 		if tc == nil {
-			return mcp.ApprovalDenied, nil
+			return false, nil
 		}
 		if tc.EffectiveReadOnly && !req.Meta.EffectiveReadOnly {
-			return mcp.ApprovalDenied, nil
+			return false, nil
 		}
 		var toolInput json.RawMessage
 		if len(req.ArgumentsMap) > 0 {
@@ -135,21 +125,18 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 			toolInput = json.RawMessage(trimmed)
 		}
 		for {
-			// 只有「请求批准」出审批卡：完全访问一律放行；帮我批准放行普通调用，标注会改动或删除数据（DestructiveHint）的
-			// 交给 tc.Approve 自动拦下并把原因回给模型。
-			switch agent.NormalizePermissionMode(tc.Permission) {
-			case agent.PermissionFull:
-				return mcp.ApprovalAllowedOnce, nil
-			case agent.PermissionAuto:
-				if !req.Meta.DestructiveHint {
-					return mcp.ApprovalAllowedOnce, nil
-				}
+			// auto 档下仅在非破坏性且未命中任何受保护红线（DataDir/.plume/config.json/畸形重复键 JSON 等）时直通；
+			// 破坏性调用、受保护入参、ask 档及完全访问全部统一收口到 tc.Approve 唯一闸门，杜绝 auto 弱于 bypass 的倒置。
+			if approval.NormalizeMode(tc.Permission) == agent.PermissionAuto &&
+				!req.Meta.DestructiveHint &&
+				!agent.CheckProtectedToolInput(tc.Scope, tc.Permission, tc.EffectiveReadOnly, req.Meta.QualifiedName, toolInput, nil).Protected() {
+				return true, nil
 			}
-			// 统一经 tc.Approve 执行权威安全矩阵与插件人审前拦截器（tool.approve prompt）。
-			ok, err := tc.Approve(ctx, agent.ApprovalRequest{
+			dec, err := tc.Approve(ctx, agent.ApprovalRequest{
 				ToolName:     req.Meta.QualifiedName,
 				Title:        req.Title,
 				Summary:      req.Title,
+				Reason:       req.Title,
 				Detail:       req.DetailJSON,
 				Subject:      req.Subject,
 				Plugin:       req.Meta.PluginNamespace,
@@ -159,38 +146,29 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 				Rejudge:      true,
 			})
 			if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
-				continue // 卡挂着时用户切了档：按新档位从头再判
+				continue // 卡挂着时用户切了档或命中新授权：按最新状态从头再判
 			}
-			return mcpApprovalResult(ok, err)
+			if err != nil || !dec.Approved() {
+				captured.dec = dec
+				captured.reason = req.Title
+				captured.captured = true
+				return false, err
+			}
+			return true, nil
 		}
 	}
 
 	return mcp.ToolRunContext{
-		SessionID:       sessionID,
-		CallID:          callID,
-		PermissionMode:  permMode,
-		ReaderTool:      "read",
-		Scratch:         sc,
-		IsAlwaysAllowed: isAlways,
-		GrantAlways:     grantAlways,
-		Approve:         approveFn,
-		OnProgress:      onProgress,
-	}
+		SessionID:  sessionID,
+		CallID:     callID,
+		ReaderTool: "read",
+		Scratch:    sc,
+		Approve:    approveFn,
+		OnProgress: onProgress,
+	}, captured
 }
 
-// mcpApprovalResult 把审批闸门的结论换成 MCP 的裁决。若宿主审批器选择了「以后不再问」，tc.Approve 已写入
-// tc.alwaysStore/会话内存；这里返回 ApprovalAllowedOnce 避免在一次批准中重复写入两次。
-func mcpApprovalResult(ok bool, err error) (mcp.ApprovalDecision, error) {
-	if err != nil {
-		return mcp.ApprovalDenied, err
-	}
-	if !ok {
-		return mcp.ApprovalDenied, nil
-	}
-	return mcp.ApprovalAllowedOnce, nil
-}
-
-func mcpResultToToolOutput(ctx context.Context, res mcp.ToolCallResult, summary string) agent.ToolOutput {
+func mcpResultToToolOutput(ctx context.Context, res mcp.ToolCallResult, summary string, captured *mcpApprovalCapture) agent.ToolOutput {
 	var images []llm.Content
 	if len(res.Images) > 0 {
 		images = make([]llm.Content, 0, len(res.Images))
@@ -204,16 +182,6 @@ func mcpResultToToolOutput(ctx context.Context, res mcp.ToolCallResult, summary 
 		}
 	}
 
-	status := ""
-	if res.Denied {
-		status = "denied"
-		if ctx != nil && ctx.Err() != nil {
-			status = "stopped"
-		}
-	} else if res.IsError && ctx != nil && ctx.Err() != nil {
-		status = "stopped"
-	}
-
 	var details json.RawMessage
 	if res.ServerName != "" || res.ToolName != "" || len(res.ShownImages) > 0 || len(res.Documents) > 0 || res.Spill != nil || res.Denied {
 		details = marshalDetails(MCPToolResultDetails{
@@ -224,6 +192,22 @@ func mcpResultToToolOutput(ctx context.Context, res mcp.ToolCallResult, summary 
 			Spill:       res.Spill,
 			Denied:      res.Denied,
 		})
+	}
+
+	if res.Denied && captured != nil && captured.captured {
+		out := agent.BuildDeniedToolOutput(ctx, captured.dec, captured.reason, res.Output, summary)
+		out.Details = details
+		return out
+	}
+
+	status := ""
+	if res.Denied {
+		status = "denied"
+		if ctx != nil && ctx.Err() != nil {
+			status = "stopped"
+		}
+	} else if res.IsError && ctx != nil && ctx.Err() != nil {
+		status = "stopped"
 	}
 
 	return agent.ToolOutput{

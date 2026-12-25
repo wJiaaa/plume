@@ -3,6 +3,8 @@
 package extensions
 
 import (
+	"strings"
+
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
@@ -67,4 +69,18 @@ func handleMarketInstallClick(st *stateext.HubState, sig *extmarket.HubSignals, 
 	if host.OnInstallMarketEntry != nil {
 		host.OnInstallMarketEntry(entry)
 	}
+}
+
+func filterPluginSources(sources []coremarket.ResolvedPluginSource, query string) []coremarket.ResolvedPluginSource {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return sources
+	}
+	out := make([]coremarket.ResolvedPluginSource, 0, len(sources))
+	for _, src := range sources {
+		if strings.Contains(strings.ToLower(src.ID), needle) || strings.Contains(strings.ToLower(string(src.Origin)), needle) || strings.Contains(strings.ToLower(src.Dir), needle) {
+			out = append(out, src)
+		}
+	}
+	return out
 }

@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
@@ -65,7 +66,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	store := k.Store()
 	req.TurnID = agent.EnsureTurnID(req.TurnID)
 	origCWD := strings.TrimSpace(req.Scope.CWD)
-	perm := agent.NormalizePermissionMode(req.Permission)
+	perm := approval.NormalizeMode(req.Permission)
 	var turn turnTraceState
 	finishStop := func(reason session.TurnStopReason, errMsg string) session.TurnStop {
 		return k.FinishTurnStop(ctx, req.SessionID, DefaultHarnessID, turn.turnNo, reason, errMsg)
@@ -103,15 +104,18 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		return result, nil
 	}
 	finalCWD := strings.TrimSpace(req.Scope.CWD)
-	if req.RecomputePermission != nil && finalCWD != "" && finalCWD != origCWD {
-		rePerm, reTight := req.RecomputePermission(finalCWD)
-		if rePerm != "" {
-			perm = agent.NormalizePermissionMode(rePerm)
+	if req.LivePermission != nil && finalCWD != "" && finalCWD != origCWD {
+		if res, _ := req.LivePermission(finalCWD); res.Mode != "" {
+			perm = approval.NormalizeMode(res.Mode)
+			req.Attendance = res.Attendance
+			if res.Tightened || approval.Rank(perm) < approval.Rank(req.Permission) {
+				req.PermissionTightened = true
+			}
+			if res.MaxGrant == approval.GrantOnce {
+				req.DisableStandingGrants = true
+			}
+			req.Permission = perm
 		}
-		if reTight || perm != agent.NormalizePermissionMode(req.Permission) {
-			req.PermissionTightened = true
-		}
-		req.Permission = perm
 	}
 	if fcMgr := k.FileChangesManager(); fcMgr != nil {
 		releasePrompt, lockErr := fcMgr.Lock.BeginPromptFor(req.Scope.CWD)
@@ -130,8 +134,8 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			result.UserSeq = seq
 		} else {
 			if req.LivePermission != nil {
-				if lp, _ := req.LivePermission(req.Scope.CWD); lp != "" {
-					perm = agent.NormalizePermissionMode(lp)
+				if res, _ := req.LivePermission(req.Scope.CWD); res.Mode != "" {
+					perm = approval.NormalizeMode(res.Mode)
 				}
 			}
 			h.drainHeldCollabIntoSession(ctx, req.SessionID, perm, cb)
@@ -499,7 +503,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 			result.Stop = finishStop(session.StopReasonAborted, "")
 			return result, nil
 		}
-		if workflow.IsSilentTerminate(term) {
+		if workflow.IsSilentTerminate(term) || term == "denied" {
 			result.Stop = finishStop(session.StopReasonDone, "")
 			return result, nil
 		}

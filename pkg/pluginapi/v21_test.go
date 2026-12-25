@@ -199,7 +199,7 @@ func TestIsValidAllowedBinaryNameMatrix(t *testing.T) {
 }
 
 func TestV21WireOpsAndFrames(t *testing.T) {
-	reqOps := []Op{OpEngineModels, OpEngineTurnStart, OpEngineTurnSteer}
+	reqOps := []Op{OpEngineModels, OpEngineTurnStart, OpEngineTurnSteer, OpEngineTurnPermission}
 	notifyOps := []Op{OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent}
 
 	for _, op := range reqOps {
@@ -255,15 +255,18 @@ func TestV21EngineDecodersValidAndInvalid(t *testing.T) {
 		}
 	}
 
-	// 2. engine.turn_start 请求与终态结果
-	turnReqRaw := json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","modelId":"model-a/v1","text":"hello","displayText":"hello","cwd":"/work","permissionMode":"default","thinkingEffort":"high","readOnly":false,"continue":true,"attachments":[{"uri":"media://img-1","mimeType":"image/png","alt":"shot"}]}`)
-	if tr, err := DecodeEngineTurnRequest(turnReqRaw); err != nil || tr.TurnID != "t-1" || !tr.Continue || len(tr.Attachments) != 1 {
+	// 2. engine.turn_start 请求与终态结果（含 permissionGen 与 interactive）
+	turnReqRaw := json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","modelId":"model-a/v1","text":"hello","displayText":"hello","cwd":"/work","permissionMode":"auto","permissionGen":7,"interactive":true,"thinkingEffort":"high","readOnly":false,"continue":true,"attachments":[{"uri":"media://img-1","mimeType":"image/png","alt":"shot"}]}`)
+	if tr, err := DecodeEngineTurnRequest(turnReqRaw); err != nil || tr.TurnID != "t-1" || tr.PermissionGen != 7 || !tr.Interactive || !tr.Continue || len(tr.Attachments) != 1 {
 		t.Fatalf("DecodeEngineTurnRequest failed: %+v err=%v", tr, err)
 	}
 	for _, bad := range []string{
 		`{"sessionId":"s-1","engineId":"demo-engine"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"BadEngine"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","unknown":true}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionGen":-1}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionGen":9007199254740992}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","interactive":"yes"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"` + strings.Repeat("x", MaxPayloadBytes+1) + `"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","attachments":[{"uri":""}]}`,
 	} {
@@ -291,35 +294,25 @@ func TestV21EngineDecodersValidAndInvalid(t *testing.T) {
 		}
 	}
 
-	// 3. engine.turn_steer 请求与响应（含可选 permissionMode / readOnly）
-	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"focus on tests"}`)); err != nil || sr.Text != "focus on tests" || sr.PermissionMode != "" || sr.ReadOnly != nil {
+	// 3. engine.turn_steer 请求与响应（零兼容清旧：拒绝遗留 permissionMode / readOnly 字段）
+	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"focus on tests"}`)); err != nil || sr.Text != "focus on tests" {
 		t.Fatalf("DecodeEngineTurnSteerRequest failed: %+v err=%v", sr, err)
-	}
-	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"switch mode","permissionMode":"plan","readOnly":true}`)); err != nil || sr.PermissionMode != "plan" || sr.ReadOnly == nil || !*sr.ReadOnly {
-		t.Fatalf("DecodeEngineTurnSteerRequest with permissionMode/readOnly=true failed: %+v err=%v", sr, err)
-	}
-	if sr, err := DecodeEngineTurnSteerRequest(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"allow edits","permissionMode":"default","readOnly":false}`)); err != nil || sr.PermissionMode != "default" || sr.ReadOnly == nil || *sr.ReadOnly {
-		t.Fatalf("DecodeEngineTurnSteerRequest with readOnly=false failed: %+v err=%v", sr, err)
 	}
 	steerEncoded, err := json.Marshal(EngineTurnSteerRequest{
 		TurnID: "t-1", SessionID: "s-1", EngineID: "demo-engine", Text: "go",
-		PermissionMode: "accept_edits", ReadOnly: BoolPtr(false),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sr, err := DecodeEngineTurnSteerRequest(steerEncoded); err != nil || sr.PermissionMode != "accept_edits" || sr.ReadOnly == nil || *sr.ReadOnly {
+	if sr, err := DecodeEngineTurnSteerRequest(steerEncoded); err != nil || sr.Text != "go" {
 		t.Fatalf("EngineTurnSteerRequest roundtrip failed: %+v err=%v", sr, err)
 	}
 	for _, bad := range []string{
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":""}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine"}`,
 		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","extra":1}`,
-		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","permissionMode":"bad\nmode"}`,
-		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","permissionMode":"` + strings.Repeat("p", 65) + `"}`,
-		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","permissionMode":123}`,
-		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","readOnly":"true"}`,
-		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","readOnly":null}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","permissionMode":"auto"}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","text":"ok","readOnly":true}`,
 	} {
 		if _, err := DecodeEngineTurnSteerRequest(json.RawMessage(bad)); err == nil {
 			t.Fatalf("expected error for bad engine.turn_steer request: %s", bad)
@@ -331,6 +324,34 @@ func TestV21EngineDecodersValidAndInvalid(t *testing.T) {
 	for _, bad := range []string{`{}`, `{"accepted":"yes"}`, `{"accepted":true,"extra":1}`} {
 		if _, err := DecodeEngineTurnSteerResponse(json.RawMessage(bad)); err == nil {
 			t.Fatalf("expected error for bad engine.turn_steer response: %s", bad)
+		}
+	}
+
+	// 3b. engine.turn_permission 热切权限请求与 ACK 响应
+	for _, mode := range []string{"ask", "auto", "bypass"} {
+		raw := json.RawMessage(fmt.Sprintf(`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionMode":%q,"readOnly":true,"generation":3}`, mode))
+		pr, err := DecodeEngineTurnPermissionRequest(raw)
+		if err != nil || pr.PermissionMode != mode || !pr.ReadOnly || pr.Generation != 3 {
+			t.Fatalf("DecodeEngineTurnPermissionRequest(%q) failed: %+v err=%v", mode, pr, err)
+		}
+	}
+	for _, bad := range []string{
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionMode":"full","generation":1}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionMode":"auto","generation":0}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionMode":"auto"}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionMode":"auto","generation":9007199254740992}`,
+		`{"turnId":"t-1","sessionId":"s-1","engineId":"demo-engine","permissionMode":"auto","generation":1,"extra":true}`,
+	} {
+		if _, err := DecodeEngineTurnPermissionRequest(json.RawMessage(bad)); err == nil {
+			t.Fatalf("expected error for bad engine.turn_permission request: %s", bad)
+		}
+	}
+	if resp, err := DecodeEngineTurnPermissionResponse(json.RawMessage(`{"accepted":true,"generation":3,"message":"applied"}`)); err != nil || !resp.Accepted || resp.Generation != 3 || resp.Message != "applied" {
+		t.Fatalf("DecodeEngineTurnPermissionResponse failed: %+v err=%v", resp, err)
+	}
+	for _, bad := range []string{`{}`, `{"accepted":"yes"}`, `{"accepted":true,"generation":-1}`, `{"accepted":true,"extra":1}`} {
+		if _, err := DecodeEngineTurnPermissionResponse(json.RawMessage(bad)); err == nil {
+			t.Fatalf("expected error for bad engine.turn_permission response: %s", bad)
 		}
 	}
 
@@ -564,36 +585,109 @@ func TestV21ExperienceContractsCommandsActionDiffAndAskHuman(t *testing.T) {
 		}
 	}
 
-	// 4. AskHumanRequest：ActionURL（仅无凭证 https:// 且 ≤ 2048）与 ActionLabel（1..80）
+	// 4. AskHumanRequest：纯单轨 Questions（1..4 题、三题型 choice/text/number、Header/Preview/Min/Max/Step/Unit）与 ActionURL/ActionLabel
 	exactURL := "https://example.com/" + strings.Repeat("p", MaxAskHumanActionURLLen-len("https://example.com/"))
 	exactLabel := strings.Repeat("验", 80)
+	defIdx := 0
+	minV, maxV, stepV := 1.0, 64.0, 1.0
 	validAskRaw, err := json.Marshal(AskHumanRequest{
-		Question:    "Please verify login",
+		Questions: []AskHumanQuestion{
+			{
+				ID:                 "q1",
+				Header:             "Auth",
+				Question:           "Please verify login",
+				Kind:               AskHumanKindChoice,
+				Options:            []AskHumanOption{{Label: "Done", Recommended: true, Preview: "```sh\nplume login\n```"}, {Label: "Later"}},
+				SelectionMode:      "single",
+				AllowCustomInput:   true,
+				AllowSkip:          true,
+				DefaultOptionIndex: &defIdx,
+			},
+			{
+				ID:          "q2",
+				Header:      "Notes",
+				Question:    "Any custom instructions?",
+				Kind:        AskHumanKindText,
+				Placeholder: "Optional guidance",
+				AllowSkip:   true,
+			},
+			{
+				ID:       "q3",
+				Header:   "Workers",
+				Question: "How many workers?",
+				Kind:     AskHumanKindNumber,
+				Min:      &minV,
+				Max:      &maxV,
+				Step:     &stepV,
+				Unit:     "threads",
+			},
+		},
 		ActionURL:   exactURL,
 		ActionLabel: exactLabel,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if parsed, err := DecodeAskHumanRequest(validAskRaw); err != nil || parsed.ActionURL != exactURL || parsed.ActionLabel != exactLabel {
+	if parsed, err := DecodeAskHumanRequest(validAskRaw); err != nil ||
+		len(parsed.Questions) != 3 || parsed.Questions[0].ID != "q1" || parsed.Questions[0].Header != "Auth" ||
+		!parsed.Questions[0].Options[0].Recommended || parsed.Questions[0].Options[0].Preview == "" ||
+		parsed.Questions[1].Kind != AskHumanKindText || parsed.Questions[2].Kind != AskHumanKindNumber ||
+		parsed.Questions[2].Min == nil || *parsed.Questions[2].Min != 1.0 || parsed.Questions[2].Unit != "threads" ||
+		parsed.ActionURL != exactURL || parsed.ActionLabel != exactLabel {
 		t.Fatalf("DecodeAskHumanRequest valid failed: %+v err=%v", parsed, err)
+	}
+	// 严禁旧顶层 question / options 兼容回潮，必须立即返回 CodeInvalidArgument。
+	for _, legacyRaw := range []string{
+		`{"question":"legacy single?"}`,
+		`{"question":"legacy","options":["A","B"]}`,
+		`{"questions":[{"question":"bad field","kind":"text","multiline":true}]}`,
+	} {
+		var perr *Error
+		if _, err := DecodeAskHumanRequest(json.RawMessage(legacyRaw)); !errors.As(err, &perr) || perr.Code != CodeInvalidArgument {
+			t.Fatalf("legacy AskHumanRequest %s expected CodeInvalidArgument, got %v", legacyRaw, err)
+		}
+	}
+
+	oneQ := []AskHumanQuestion{{Kind: AskHumanKindText, Question: "q"}}
+	twoOpts := []AskHumanOption{{Label: "A"}, {Label: "B"}}
+	negIdx := -1
+	outOfRangeIdx := 2
+	badMin, badMax, zeroStep := 10.0, 5.0, 0.0
+	tooManyQs := make([]AskHumanQuestion, MaxAskHumanQuestions+1)
+	for i := range tooManyQs {
+		tooManyQs[i] = AskHumanQuestion{Kind: AskHumanKindText, Question: "q"}
 	}
 	badAskCases := []AskHumanRequest{
 		{},
-		{Question: "q", ActionURL: "http://example.com/auth"},
-		{Question: "q", ActionURL: "javascript:alert(1)"},
-		{Question: "q", ActionURL: "file:///etc/passwd"},
-		{Question: "q", ActionURL: "https:///only-path"},
-		{Question: "q", ActionURL: "https://:443/no-host"},
-		{Question: "q", ActionURL: "https://user:pass@example.com/auth"},
-		{Question: "q", ActionURL: "https://user@example.com/auth"},
-		{Question: "q", ActionURL: "https://@example.com/auth"},
-		{Question: "q", ActionURL: "https://example.com/a\nb"},
-		{Question: "q", ActionURL: "https://example.com/a b"},
-		{Question: "q", ActionURL: exactURL + "x"},
-		{Question: "q", ActionLabel: strings.Repeat("验", 81)},
-		{Question: "q", ActionLabel: "bad\nlabel"},
-		{Question: "q", ActionLabel: "   "},
+		{Questions: []AskHumanQuestion{{Kind: AskHumanKindText, Question: ""}}},
+		{Questions: []AskHumanQuestion{{Question: "choice needs >=2 options", Options: []AskHumanOption{{Label: "OnlyOne"}}}}},
+		{Questions: []AskHumanQuestion{{Question: "choice dup labels", Options: []AskHumanOption{{Label: "Same"}, {Label: "Same"}}}}},
+		{Questions: []AskHumanQuestion{{Question: "preview too big", Options: []AskHumanOption{{Label: "A", Preview: strings.Repeat("x", MaxAskHumanPreviewBytes+1)}, {Label: "B"}}}}},
+		{Questions: []AskHumanQuestion{{Question: "q", Options: twoOpts, SelectionMode: "bad"}}},
+		{Questions: []AskHumanQuestion{{Question: "q", Options: []AskHumanOption{{Label: ""}, {Label: "B"}}}}},
+		{Questions: []AskHumanQuestion{{Question: "q", Options: twoOpts, DefaultOptionIndex: &negIdx}}},
+		{Questions: []AskHumanQuestion{{Question: "q", Options: twoOpts, DefaultOptionIndex: &outOfRangeIdx}}},
+		{Questions: []AskHumanQuestion{{Kind: AskHumanKindText, Question: "text with opts", Options: twoOpts}}},
+		{Questions: []AskHumanQuestion{{Kind: AskHumanKindNumber, Question: "num with opts", Options: twoOpts}}},
+		{Questions: []AskHumanQuestion{{Kind: AskHumanKindNumber, Question: "min > max", Min: &badMin, Max: &badMax}}},
+		{Questions: []AskHumanQuestion{{Kind: AskHumanKindNumber, Question: "step <= 0", Step: &zeroStep}}},
+		{Questions: []AskHumanQuestion{{Kind: AskHumanKindText, Header: strings.Repeat("标", MaxAskHumanHeaderRunes+1), Question: "long header"}}},
+		{Questions: []AskHumanQuestion{{ID: "q1", Kind: AskHumanKindText, Question: "a"}, {ID: "q1", Kind: AskHumanKindText, Question: "b"}}},
+		{Questions: tooManyQs},
+		{Questions: oneQ, ActionURL: "http://example.com/auth"},
+		{Questions: oneQ, ActionURL: "javascript:alert(1)"},
+		{Questions: oneQ, ActionURL: "file:///etc/passwd"},
+		{Questions: oneQ, ActionURL: "https:///only-path"},
+		{Questions: oneQ, ActionURL: "https://:443/no-host"},
+		{Questions: oneQ, ActionURL: "https://user:pass@example.com/auth"},
+		{Questions: oneQ, ActionURL: "https://user@example.com/auth"},
+		{Questions: oneQ, ActionURL: "https://@example.com/auth"},
+		{Questions: oneQ, ActionURL: "https://example.com/a\nb"},
+		{Questions: oneQ, ActionURL: "https://example.com/a b"},
+		{Questions: oneQ, ActionURL: exactURL + "x"},
+		{Questions: oneQ, ActionLabel: strings.Repeat("验", 81)},
+		{Questions: oneQ, ActionLabel: "bad\nlabel"},
+		{Questions: oneQ, ActionLabel: "   "},
 	}
 	for i, req := range badAskCases {
 		if err := ValidateAskHumanRequest(req); err == nil {
@@ -603,6 +697,14 @@ func TestV21ExperienceContractsCommandsActionDiffAndAskHuman(t *testing.T) {
 		if _, err := DecodeAskHumanRequest(raw); err == nil {
 			t.Fatalf("expected DecodeAskHumanRequest error for case #%d: %+v", i, req)
 		}
+	}
+	for _, outcome := range []string{AskHumanOutcomeAnswered, AskHumanOutcomeDismissed, AskHumanOutcomeExpired, AskHumanOutcomeRepliedInChat} {
+		if !ValidAskHumanOutcome(outcome) {
+			t.Fatalf("ValidAskHumanOutcome(%q) = false", outcome)
+		}
+	}
+	if ValidAskHumanOutcome("unknown") {
+		t.Fatal("ValidAskHumanOutcome must reject unknown outcome")
 	}
 }
 

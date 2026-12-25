@@ -14,7 +14,9 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/state"
+	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
@@ -265,9 +267,10 @@ func (*stubPopoutWin) Bounds() mygo.Rectangle                { return mygo.Recta
 func (*stubPopoutWin) OnClose(func(*mygo.CloseEvent)) func() { return func() {} }
 func (*stubPopoutWin) OnClosed(func()) func()                { return func() {} }
 
-// TestMCPElicitationFIFOQueueAndCancelByToken 验证并发 Elicitation 请求严格 FIFO 排队绝不覆写，
-// 且 ctx.Done 经 CancelByToken 精准取消。
-func TestMCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
+// TestElicitationSharesSingleApprovalFloatSlotAndProbe 验证并发 MCP Elicitation 请求共享唯一审批浮卡槽位：
+// 严格 FIFO 排队入 AgentRuntime.Approvals、向 ApprovalProbe/HasPendingApproval 暴露等待状态、
+// ctx.Done 精准取消不干扰活跃项，且 ResolveElicitation 单次结算。
+func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 	uiCh := make(chan func(), 32)
 	doneLoop := make(chan struct{})
 	go func() {
@@ -314,7 +317,6 @@ func TestMCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 		res1Ch <- ans
 	}()
 
-	// 等待 req1 成为 Active。
 	waitUI := func(cond func() bool) {
 		deadline := time.After(2 * time.Second)
 		tick := time.NewTicker(10 * time.Millisecond)
@@ -333,17 +335,29 @@ func TestMCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 		}
 	}
 	waitUI(func() bool {
-		return s.AgentRuntime.Elicitation.Active != nil && s.AgentRuntime.Elicitation.Active.ServerID == "srv-1"
+		return len(s.AgentRuntime.Approvals) == 1 &&
+			s.AgentRuntime.Approvals[0].Kind == statewf.RequestKindElicitation &&
+			s.AgentRuntime.Approvals[0].Elicit != nil &&
+			s.AgentRuntime.Approvals[0].Elicit.Req.ServerID == "srv-1"
 	})
 
-	// 并发发起 req2：必须进入 FIFO 队列而非覆写 req1。
+	// 验证审批探针可感知 Elicitation 挂起状态（WaitingApproval=true）。
+	probeOK := make(chan bool, 1)
+	s.RT.Dispatch(func() {
+		probeOK <- state.HasPendingApproval(s.AgentRuntime.Approvals, "sess-1")
+	})
+	if !<-probeOK {
+		t.Fatal("Elicitation 入队后 HasPendingApproval/ApprovalProbe 必须返回 WaitingApproval=true")
+	}
+
+	// 并发发起 req2：进入同一审批浮卡队列 FIFO 排队而非覆写 req1。
 	go func() {
 		_, err := handleMCPElicitation(s, ctx2, req2)
 		err2Ch <- err
 	}()
-	waitUI(func() bool { return s.AgentRuntime.Elicitation.QueueLen() == 1 })
+	waitUI(func() bool { return len(s.AgentRuntime.Approvals) == 2 })
 
-	// 取消 req2 的 ctx：仅精准取消队列中的 req2，不得影响活跃的 req1。
+	// 取消 req2 的 ctx：精准摘除队列中的 req2，不得影响活跃的 req1。
 	cancel2()
 	select {
 	case err := <-err2Ch:
@@ -354,21 +368,23 @@ func TestMCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 		t.Fatalf("等待 req2 取消返回超时")
 	}
 	waitUI(func() bool {
-		return s.AgentRuntime.Elicitation.QueueLen() == 0 &&
-			s.AgentRuntime.Elicitation.Active != nil &&
-			s.AgentRuntime.Elicitation.Active.ServerID == "srv-1"
+		return len(s.AgentRuntime.Approvals) == 1 &&
+			s.AgentRuntime.Approvals[0].Elicit != nil &&
+			s.AgentRuntime.Approvals[0].Elicit.Req.ServerID == "srv-1"
 	})
 
-	// 提交 req1：应正常唤醒第一个协程并返回 ElicitAccept。
+	// 通过 ResolveElicitation 提交 req1：应单次结算并唤醒第一个协程返回 ElicitAccept。
 	s.RT.Dispatch(func() {
-		s.AgentRuntime.Elicitation.SetTextDraft("k1", "val1")
-		ans, ok := s.AgentRuntime.Elicitation.TryAccept()
+		pa := s.AgentRuntime.Approvals[0]
+		pa.Elicit.SetTextDraft("k1", "val1")
+		ans, ok := pa.Elicit.TryAccept()
 		if !ok {
 			t.Errorf("req1 TryAccept 失败")
 			return
 		}
-		_ = s.AgentRuntime.Elicitation.OnResolve(ans)
-		s.AgentRuntime.Elicitation.Close()
+		if err := ResolveElicitation(s, nil, pa.Req.ID, ans); err != nil {
+			t.Errorf("ResolveElicitation 失败: %v", err)
+		}
 	})
 	select {
 	case ans := <-res1Ch:
@@ -378,6 +394,7 @@ func TestMCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatalf("等待 req1 决议超时")
 	}
+	waitUI(func() bool { return len(s.AgentRuntime.Approvals) == 0 })
 }
 
 // TestExtensionsHubCachePluginDataSkillsAndMemoryLimit 验证扩展中心 2s TTL 缓存、插件数据目录技能发现与 512KiB 记忆截断。
@@ -548,12 +565,28 @@ func TestArchiveSessionAsyncCleanupDoesNotBlockUI(t *testing.T) {
 	if _, _, err := s.RT.Ext.Wakeups.ScheduleWakeup("s-arch-slow", "call-slow-1", 120, "归档前唤醒", "检查"); err != nil {
 		t.Fatalf("schedule wakeup: %v", err)
 	}
-	s.AgentRuntime.Elicitation.Enqueue(mcp.ElicitContext{
+	elicitCh := make(chan mcp.ElicitAnswer, 1)
+	elicitForm := stateext.NewElicitationForm(mcp.ElicitContext{
 		ServerID:   "srv-arch",
 		ServerName: "ArchMCP",
 		SessionID:  "s-arch-slow",
 		Request:    content.FormRequest{Message: "归档前请求"},
-	}, func(mcp.ElicitAnswer) error { return nil })
+	}, func(ans mcp.ElicitAnswer) error {
+		select {
+		case elicitCh <- ans:
+		default:
+		}
+		return nil
+	})
+	s.AgentRuntime.Approvals = append(s.AgentRuntime.Approvals, &state.PendingApproval{
+		Kind: statewf.RequestKindElicitation,
+		Req: agent.ApprovalRequest{
+			ID:        "elicit-arch-1",
+			SessionID: "s-arch-slow",
+			ToolName:  "mcp_elicitation",
+		},
+		Elicit: elicitForm,
+	})
 
 	// 1. 主线程调用 OnSessionArchivedRuntime 必须在 < 50ms 返回。
 	start := time.Now()
@@ -565,8 +598,16 @@ func TestArchiveSessionAsyncCleanupDoesNotBlockUI(t *testing.T) {
 	if rem := s.RT.Ext.Wakeups.List("s-arch-slow"); len(rem) != 0 {
 		t.Fatalf("归档返回瞬间应已同步取消 Wakeups，剩余=%d", len(rem))
 	}
-	if s.AgentRuntime.Elicitation.Active != nil {
-		t.Fatalf("归档返回瞬间应已同步取消待答 Elicitation")
+	if len(s.AgentRuntime.Approvals) != 0 {
+		t.Fatalf("归档返回瞬间应已同步取消待答 Elicitation，剩余=%d", len(s.AgentRuntime.Approvals))
+	}
+	select {
+	case ans := <-elicitCh:
+		if ans.Action != mcp.ElicitCancel {
+			t.Fatalf("归档取消 Elicitation 应回写 ElicitCancel，got=%+v", ans)
+		}
+	default:
+		t.Fatal("归档取消 Elicitation 应同步写入 ElicitRespCh")
 	}
 
 	// 2. 等待后台异步归档清理协程收敛。

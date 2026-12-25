@@ -160,18 +160,6 @@ type ToolApprovalMeta struct {
 	PluginNamespace   string `json:"pluginNamespace"`   // 固定 "plume.mcp"
 }
 
-// ShouldSkipApproval 按工具注解、用户信任偏好、当前权限档与单工具持久化批准判断是否免审批放行。
-// 声明为破坏性（DestructiveHint）的工具永远不会因 TrustReadOnly 而自动放行。
-func (m ToolApprovalMeta) ShouldSkipApproval(permissionMode string, alwaysAllowed bool) bool {
-	if alwaysAllowed {
-		return true
-	}
-	if m.EffectiveReadOnly && m.TrustReadOnly && permissionMode != "ask" {
-		return true
-	}
-	return false
-}
-
 // ToolEntry 表示已向运行时登记的单个 MCP 工具定义与审批元数据。
 type ToolEntry struct {
 	Name        string
@@ -204,27 +192,14 @@ type ApprovalPrompt struct {
 	ArgumentsMap map[string]any
 }
 
-// ApprovalDecision 表示审批回调返回的结果。
-type ApprovalDecision int
-
-// ApprovalDenied、ApprovalAllowedOnce 与 ApprovalAllowedAlways 表示 MCP 工具调用的审批结论。
-const (
-	ApprovalDenied ApprovalDecision = iota
-	ApprovalAllowedOnce
-	ApprovalAllowedAlways
-)
-
-// ToolRunContext 封装单次 MCP 工具调用所属会话、权限模式、审批回调与落盘依赖。
+// ToolRunContext 封装单次 MCP 工具调用所属会话、统一审批回调与落盘依赖。
 type ToolRunContext struct {
-	SessionID       string
-	CallID          string
-	PermissionMode  string // "ask" | "auto" | "full"
-	ReaderTool      string
-	Scratch         *scratch.Manager
-	IsAlwaysAllowed func(subject string) bool
-	GrantAlways     func(subject string) error
-	Approve         func(ctx context.Context, req ApprovalPrompt) (ApprovalDecision, error)
-	OnProgress      func(line string)
+	SessionID  string
+	CallID     string
+	ReaderTool string
+	Scratch    *scratch.Manager
+	Approve    func(ctx context.Context, req ApprovalPrompt) (bool, error)
+	OnProgress func(line string)
 }
 
 // ToolCallResult 描述单次 MCP 工具执行的完整结果与展示元数据。

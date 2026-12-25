@@ -145,7 +145,7 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 			if d.deps.EffectivePermission != nil {
 				effMode, _, _ = d.deps.EffectivePermission(sid)
 			} else {
-				effMode = sessionops.ResolveSessionBasePermission(d.app, sid)
+				effMode = sessionops.ResolveSessionPermission(d.app, sid).Mode
 			}
 			sessPolicy := ""
 			if sum, ok := d.app.FindSession(sid); ok {

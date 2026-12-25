@@ -445,7 +445,7 @@ func TestOverlaysFineGrainedHoverCardContextAndEnvCardZeroCrossRebuild(t *testin
 
 	// === 场景 4：旧式直接写字段 + Notify(DomainOverlays) 桥接差量同步零串扰 ===
 	envAfter := probes.envCardShellBuilds
-	mainWin.Confirms.FullAccess = true
+	mainWin.Confirms.Bypass = &state.BypassConfirmState{IsGlobal: true, Generation: 1}
 	a.Signals.Notify(kit.DomainOverlays)
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "DomainOverlays 桥接差量打开 FullAccessConfirm")

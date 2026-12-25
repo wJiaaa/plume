@@ -9473,13 +9473,13 @@ func (msgs Messages) ApprovalAllowAlwaysTooltip() string {
 	return Catalog.Format(msgs.locale, "approvalAllowAlwaysTooltip", nil)
 }
 
-// ApprovalAllowAlwaysSubjectTooltip says "本次会话不再询问：{subject}"
+// ApprovalAllowAlwaysSubjectTooltip says "以后不再询问：{subject}"
 // in the language the app shows.
 func ApprovalAllowAlwaysSubjectTooltip(subject string) string {
 	return Catalog.Say("approvalAllowAlwaysSubjectTooltip", map[string]any{"subject": subject})
 }
 
-// ApprovalAllowAlwaysSubjectTooltip says "本次会话不再询问：{subject}"
+// ApprovalAllowAlwaysSubjectTooltip says "以后不再询问：{subject}"
 // in the language of msgs.
 func (msgs Messages) ApprovalAllowAlwaysSubjectTooltip(subject string) string {
 	return Catalog.Format(msgs.locale, "approvalAllowAlwaysSubjectTooltip", map[string]any{"subject": subject})
@@ -21019,6 +21019,30 @@ func (msgs Messages) AskUserJumpButton() string {
 	return Catalog.Format(msgs.locale, "askUserJumpButton", nil)
 }
 
+// AskUserPrevButton says "上一题"
+// in the language the app shows.
+func AskUserPrevButton() string {
+	return Catalog.Say("askUserPrevButton", nil)
+}
+
+// AskUserPrevButton says "上一题"
+// in the language of msgs.
+func (msgs Messages) AskUserPrevButton() string {
+	return Catalog.Format(msgs.locale, "askUserPrevButton", nil)
+}
+
+// AskUserNextButton says "下一题"
+// in the language the app shows.
+func AskUserNextButton() string {
+	return Catalog.Say("askUserNextButton", nil)
+}
+
+// AskUserNextButton says "下一题"
+// in the language of msgs.
+func (msgs Messages) AskUserNextButton() string {
+	return Catalog.Format(msgs.locale, "askUserNextButton", nil)
+}
+
 // AskUserSubmitButton says "确认选择"
 // in the language the app shows.
 func AskUserSubmitButton() string {
@@ -21031,6 +21055,18 @@ func (msgs Messages) AskUserSubmitButton() string {
 	return Catalog.Format(msgs.locale, "askUserSubmitButton", nil)
 }
 
+// AskUserSubmitAllButton says "确认提交"
+// in the language the app shows.
+func AskUserSubmitAllButton() string {
+	return Catalog.Say("askUserSubmitAllButton", nil)
+}
+
+// AskUserSubmitAllButton says "确认提交"
+// in the language of msgs.
+func (msgs Messages) AskUserSubmitAllButton() string {
+	return Catalog.Format(msgs.locale, "askUserSubmitAllButton", nil)
+}
+
 // AskUserSendButton says "发送回答"
 // in the language the app shows.
 func AskUserSendButton() string {
@@ -21041,6 +21077,42 @@ func AskUserSendButton() string {
 // in the language of msgs.
 func (msgs Messages) AskUserSendButton() string {
 	return Catalog.Format(msgs.locale, "askUserSendButton", nil)
+}
+
+// AskUserStepProgress says "{current} / {total}"
+// in the language the app shows.
+func AskUserStepProgress(current int, total int) string {
+	return Catalog.Say("askUserStepProgress", map[string]any{"current": current, "total": total})
+}
+
+// AskUserStepProgress says "{current} / {total}"
+// in the language of msgs.
+func (msgs Messages) AskUserStepProgress(current int, total int) string {
+	return Catalog.Format(msgs.locale, "askUserStepProgress", map[string]any{"current": current, "total": total})
+}
+
+// AskUserStepLabel says "第 {index} 题"
+// in the language the app shows.
+func AskUserStepLabel(index int) string {
+	return Catalog.Say("askUserStepLabel", map[string]any{"index": index})
+}
+
+// AskUserStepLabel says "第 {index} 题"
+// in the language of msgs.
+func (msgs Messages) AskUserStepLabel(index int) string {
+	return Catalog.Format(msgs.locale, "askUserStepLabel", map[string]any{"index": index})
+}
+
+// AskUserStepSkippedBadge says "已跳过"
+// in the language the app shows.
+func AskUserStepSkippedBadge() string {
+	return Catalog.Say("askUserStepSkippedBadge", nil)
+}
+
+// AskUserStepSkippedBadge says "已跳过"
+// in the language of msgs.
+func (msgs Messages) AskUserStepSkippedBadge() string {
+	return Catalog.Format(msgs.locale, "askUserStepSkippedBadge", nil)
 }
 
 // ChoiceCardPickedLabel says "已选择：{label}"
@@ -48081,4 +48153,712 @@ func CollabChainQuotaHitToast(title string, limit int) string {
 // in the language of msgs.
 func (msgs Messages) CollabChainQuotaHitToast(title string, limit int) string {
 	return Catalog.Format(msgs.locale, "collabChainQuotaHitToast", map[string]any{"title": title, "limit": limit})
+}
+
+// PermBypassSessionConfirmTitle says "仅在当前对话开启完全访问？"
+// in the language the app shows.
+func PermBypassSessionConfirmTitle() string {
+	return Catalog.Say("permBypassSessionConfirmTitle", nil)
+}
+
+// PermBypassSessionConfirmTitle says "仅在当前对话开启完全访问？"
+// in the language of msgs.
+func (msgs Messages) PermBypassSessionConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "permBypassSessionConfirmTitle", nil)
+}
+
+// PermBypassSessionConfirmDetail says "开启后，当前对话将直接执行读写与命令操作，不再逐一询问；仅修改 Plume 数据目录与 .…"
+// in the language the app shows.
+func PermBypassSessionConfirmDetail() string {
+	return Catalog.Say("permBypassSessionConfirmDetail", nil)
+}
+
+// PermBypassSessionConfirmDetail says "开启后，当前对话将直接执行读写与命令操作，不再逐一询问；仅修改 Plume 数据目录与 .…"
+// in the language of msgs.
+func (msgs Messages) PermBypassSessionConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "permBypassSessionConfirmDetail", nil)
+}
+
+// PermBypassSessionConfirmButton says "仅本对话开启"
+// in the language the app shows.
+func PermBypassSessionConfirmButton() string {
+	return Catalog.Say("permBypassSessionConfirmButton", nil)
+}
+
+// PermBypassSessionConfirmButton says "仅本对话开启"
+// in the language of msgs.
+func (msgs Messages) PermBypassSessionConfirmButton() string {
+	return Catalog.Format(msgs.locale, "permBypassSessionConfirmButton", nil)
+}
+
+// PermBypassGlobalConfirmTitle says "将「完全访问」设为新对话默认？"
+// in the language the app shows.
+func PermBypassGlobalConfirmTitle() string {
+	return Catalog.Say("permBypassGlobalConfirmTitle", nil)
+}
+
+// PermBypassGlobalConfirmTitle says "将「完全访问」设为新对话默认？"
+// in the language of msgs.
+func (msgs Messages) PermBypassGlobalConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "permBypassGlobalConfirmTitle", nil)
+}
+
+// PermBypassGlobalConfirmDetail says "…"
+// in the language the app shows.
+func PermBypassGlobalConfirmDetail() string {
+	return Catalog.Say("permBypassGlobalConfirmDetail", nil)
+}
+
+// PermBypassGlobalConfirmDetail says "…"
+// in the language of msgs.
+func (msgs Messages) PermBypassGlobalConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "permBypassGlobalConfirmDetail", nil)
+}
+
+// PermBypassGlobalConfirmButton says "设为默认"
+// in the language the app shows.
+func PermBypassGlobalConfirmButton() string {
+	return Catalog.Say("permBypassGlobalConfirmButton", nil)
+}
+
+// PermBypassGlobalConfirmButton says "设为默认"
+// in the language of msgs.
+func (msgs Messages) PermBypassGlobalConfirmButton() string {
+	return Catalog.Format(msgs.locale, "permBypassGlobalConfirmButton", nil)
+}
+
+// PermBypassSessionEnabledToast says "当前对话已开启「完全访问」"
+// in the language the app shows.
+func PermBypassSessionEnabledToast() string {
+	return Catalog.Say("permBypassSessionEnabledToast", nil)
+}
+
+// PermBypassSessionEnabledToast says "当前对话已开启「完全访问」"
+// in the language of msgs.
+func (msgs Messages) PermBypassSessionEnabledToast() string {
+	return Catalog.Format(msgs.locale, "permBypassSessionEnabledToast", nil)
+}
+
+// PermBypassGlobalEnabledToast says "已将「完全访问」设为新对话默认"
+// in the language the app shows.
+func PermBypassGlobalEnabledToast() string {
+	return Catalog.Say("permBypassGlobalEnabledToast", nil)
+}
+
+// PermBypassGlobalEnabledToast says "已将「完全访问」设为新对话默认"
+// in the language of msgs.
+func (msgs Messages) PermBypassGlobalEnabledToast() string {
+	return Catalog.Format(msgs.locale, "permBypassGlobalEnabledToast", nil)
+}
+
+// PermSessionSaveFailedToast says "保存当前对话权限失败：{reason}"
+// in the language the app shows.
+func PermSessionSaveFailedToast(reason string) string {
+	return Catalog.Say("permSessionSaveFailedToast", map[string]any{"reason": reason})
+}
+
+// PermSessionSaveFailedToast says "保存当前对话权限失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) PermSessionSaveFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "permSessionSaveFailedToast", map[string]any{"reason": reason})
+}
+
+// PermSavingBadge says "保存中…"
+// in the language the app shows.
+func PermSavingBadge() string {
+	return Catalog.Say("permSavingBadge", nil)
+}
+
+// PermSavingBadge says "保存中…"
+// in the language of msgs.
+func (msgs Messages) PermSavingBadge() string {
+	return Catalog.Format(msgs.locale, "permSavingBadge", nil)
+}
+
+// PermExternalDeferredToast says "当前外部引擎不支持运行中切档，新权限将在下一轮生效"
+// in the language the app shows.
+func PermExternalDeferredToast() string {
+	return Catalog.Say("permExternalDeferredToast", nil)
+}
+
+// PermExternalDeferredToast says "当前外部引擎不支持运行中切档，新权限将在下一轮生效"
+// in the language of msgs.
+func (msgs Messages) PermExternalDeferredToast() string {
+	return Catalog.Format(msgs.locale, "permExternalDeferredToast", nil)
+}
+
+// PermExternalTightenCancelledToast says "收紧权限时已中止当前外部引擎执行，请按新权限继续"
+// in the language the app shows.
+func PermExternalTightenCancelledToast() string {
+	return Catalog.Say("permExternalTightenCancelledToast", nil)
+}
+
+// PermExternalTightenCancelledToast says "收紧权限时已中止当前外部引擎执行，请按新权限继续"
+// in the language of msgs.
+func (msgs Messages) PermExternalTightenCancelledToast() string {
+	return Catalog.Format(msgs.locale, "permExternalTightenCancelledToast", nil)
+}
+
+// ApprovalDenyWithReason says "添加备注"
+// in the language the app shows.
+func ApprovalDenyWithReason() string {
+	return Catalog.Say("approvalDenyWithReason", nil)
+}
+
+// ApprovalDenyWithReason says "添加备注"
+// in the language of msgs.
+func (msgs Messages) ApprovalDenyWithReason() string {
+	return Catalog.Format(msgs.locale, "approvalDenyWithReason", nil)
+}
+
+// ApprovalDenyReasonPlaceholder says "说明拒绝原因或下一步建议（Enter 提交）…"
+// in the language the app shows.
+func ApprovalDenyReasonPlaceholder() string {
+	return Catalog.Say("approvalDenyReasonPlaceholder", nil)
+}
+
+// ApprovalDenyReasonPlaceholder says "说明拒绝原因或下一步建议（Enter 提交）…"
+// in the language of msgs.
+func (msgs Messages) ApprovalDenyReasonPlaceholder() string {
+	return Catalog.Format(msgs.locale, "approvalDenyReasonPlaceholder", nil)
+}
+
+// ApprovalDenyReasonSubmit says "发送拒绝"
+// in the language the app shows.
+func ApprovalDenyReasonSubmit() string {
+	return Catalog.Say("approvalDenyReasonSubmit", nil)
+}
+
+// ApprovalDenyReasonSubmit says "发送拒绝"
+// in the language of msgs.
+func (msgs Messages) ApprovalDenyReasonSubmit() string {
+	return Catalog.Format(msgs.locale, "approvalDenyReasonSubmit", nil)
+}
+
+// ApprovalProtectedFocusHint says "受保护操作：请先点击按钮或按 Tab 聚焦后再确认"
+// in the language the app shows.
+func ApprovalProtectedFocusHint() string {
+	return Catalog.Say("approvalProtectedFocusHint", nil)
+}
+
+// ApprovalProtectedFocusHint says "受保护操作：请先点击按钮或按 Tab 聚焦后再确认"
+// in the language of msgs.
+func (msgs Messages) ApprovalProtectedFocusHint() string {
+	return Catalog.Format(msgs.locale, "approvalProtectedFocusHint", nil)
+}
+
+// ApprovalGrantSaveFailedToast says "永久授权保存失败，已降级为本次允许：{reason}"
+// in the language the app shows.
+func ApprovalGrantSaveFailedToast(reason string) string {
+	return Catalog.Say("approvalGrantSaveFailedToast", map[string]any{"reason": reason})
+}
+
+// ApprovalGrantSaveFailedToast says "永久授权保存失败，已降级为本次允许：{reason}"
+// in the language of msgs.
+func (msgs Messages) ApprovalGrantSaveFailedToast(reason string) string {
+	return Catalog.Format(msgs.locale, "approvalGrantSaveFailedToast", map[string]any{"reason": reason})
+}
+
+// AskUserNotesLabel says "补充说明（可选）"
+// in the language the app shows.
+func AskUserNotesLabel() string {
+	return Catalog.Say("askUserNotesLabel", nil)
+}
+
+// AskUserNotesLabel says "补充说明（可选）"
+// in the language of msgs.
+func (msgs Messages) AskUserNotesLabel() string {
+	return Catalog.Format(msgs.locale, "askUserNotesLabel", nil)
+}
+
+// AskUserNotesPlaceholder says "补充上下文或约束条件…"
+// in the language the app shows.
+func AskUserNotesPlaceholder() string {
+	return Catalog.Say("askUserNotesPlaceholder", nil)
+}
+
+// AskUserNotesPlaceholder says "补充上下文或约束条件…"
+// in the language of msgs.
+func (msgs Messages) AskUserNotesPlaceholder() string {
+	return Catalog.Format(msgs.locale, "askUserNotesPlaceholder", nil)
+}
+
+// AskUserNumberRangeHint says "范围：{min} – {max}"
+// in the language the app shows.
+func AskUserNumberRangeHint(min string, max string) string {
+	return Catalog.Say("askUserNumberRangeHint", map[string]any{"min": min, "max": max})
+}
+
+// AskUserNumberRangeHint says "范围：{min} – {max}"
+// in the language of msgs.
+func (msgs Messages) AskUserNumberRangeHint(min string, max string) string {
+	return Catalog.Format(msgs.locale, "askUserNumberRangeHint", map[string]any{"min": min, "max": max})
+}
+
+// AskUserNumberRangeWithUnit says "范围：{min} – {max} {unit}"
+// in the language the app shows.
+func AskUserNumberRangeWithUnit(min string, max string, unit string) string {
+	return Catalog.Say("askUserNumberRangeWithUnit", map[string]any{"min": min, "max": max, "unit": unit})
+}
+
+// AskUserNumberRangeWithUnit says "范围：{min} – {max} {unit}"
+// in the language of msgs.
+func (msgs Messages) AskUserNumberRangeWithUnit(min string, max string, unit string) string {
+	return Catalog.Format(msgs.locale, "askUserNumberRangeWithUnit", map[string]any{"min": min, "max": max, "unit": unit})
+}
+
+// AskUserNumberMinHint says "不小于 {min}"
+// in the language the app shows.
+func AskUserNumberMinHint(min string) string {
+	return Catalog.Say("askUserNumberMinHint", map[string]any{"min": min})
+}
+
+// AskUserNumberMinHint says "不小于 {min}"
+// in the language of msgs.
+func (msgs Messages) AskUserNumberMinHint(min string) string {
+	return Catalog.Format(msgs.locale, "askUserNumberMinHint", map[string]any{"min": min})
+}
+
+// AskUserNumberMaxHint says "不大于 {max}"
+// in the language the app shows.
+func AskUserNumberMaxHint(max string) string {
+	return Catalog.Say("askUserNumberMaxHint", map[string]any{"max": max})
+}
+
+// AskUserNumberMaxHint says "不大于 {max}"
+// in the language of msgs.
+func (msgs Messages) AskUserNumberMaxHint(max string) string {
+	return Catalog.Format(msgs.locale, "askUserNumberMaxHint", map[string]any{"max": max})
+}
+
+// AskUserPreviewHeading says "方案预览"
+// in the language the app shows.
+func AskUserPreviewHeading() string {
+	return Catalog.Say("askUserPreviewHeading", nil)
+}
+
+// AskUserPreviewHeading says "方案预览"
+// in the language of msgs.
+func (msgs Messages) AskUserPreviewHeading() string {
+	return Catalog.Format(msgs.locale, "askUserPreviewHeading", nil)
+}
+
+// AskUserReplyInChatHint says "也可直接在下方输入框回复"
+// in the language the app shows.
+func AskUserReplyInChatHint() string {
+	return Catalog.Say("askUserReplyInChatHint", nil)
+}
+
+// AskUserReplyInChatHint says "也可直接在下方输入框回复"
+// in the language of msgs.
+func (msgs Messages) AskUserReplyInChatHint() string {
+	return Catalog.Format(msgs.locale, "askUserReplyInChatHint", nil)
+}
+
+// ExtElicitCardTitle says "MCP 参数补充"
+// in the language the app shows.
+func ExtElicitCardTitle() string {
+	return Catalog.Say("extElicitCardTitle", nil)
+}
+
+// ExtElicitCardTitle says "MCP 参数补充"
+// in the language of msgs.
+func (msgs Messages) ExtElicitCardTitle() string {
+	return Catalog.Format(msgs.locale, "extElicitCardTitle", nil)
+}
+
+// ExtElicitCardSource says "来自 {server}"
+// in the language the app shows.
+func ExtElicitCardSource(server string) string {
+	return Catalog.Say("extElicitCardSource", map[string]any{"server": server})
+}
+
+// ExtElicitCardSource says "来自 {server}"
+// in the language of msgs.
+func (msgs Messages) ExtElicitCardSource(server string) string {
+	return Catalog.Format(msgs.locale, "extElicitCardSource", map[string]any{"server": server})
+}
+
+// ExtElicitSubmitting says "提交中…"
+// in the language the app shows.
+func ExtElicitSubmitting() string {
+	return Catalog.Say("extElicitSubmitting", nil)
+}
+
+// ExtElicitSubmitting says "提交中…"
+// in the language of msgs.
+func (msgs Messages) ExtElicitSubmitting() string {
+	return Catalog.Format(msgs.locale, "extElicitSubmitting", nil)
+}
+
+// ExtElicitJumpButton says "前往填写"
+// in the language the app shows.
+func ExtElicitJumpButton() string {
+	return Catalog.Say("extElicitJumpButton", nil)
+}
+
+// ExtElicitJumpButton says "前往填写"
+// in the language of msgs.
+func (msgs Messages) ExtElicitJumpButton() string {
+	return Catalog.Format(msgs.locale, "extElicitJumpButton", nil)
+}
+
+// ExtElicitValidationSummary says "请先修正标红字段后再提交"
+// in the language the app shows.
+func ExtElicitValidationSummary() string {
+	return Catalog.Say("extElicitValidationSummary", nil)
+}
+
+// ExtElicitValidationSummary says "请先修正标红字段后再提交"
+// in the language of msgs.
+func (msgs Messages) ExtElicitValidationSummary() string {
+	return Catalog.Format(msgs.locale, "extElicitValidationSummary", nil)
+}
+
+// SettingsAlwaysAllowWriteDir says "写入目录 {path}"
+// in the language the app shows.
+func SettingsAlwaysAllowWriteDir(path string) string {
+	return Catalog.Say("settingsAlwaysAllowWriteDir", map[string]any{"path": path})
+}
+
+// SettingsAlwaysAllowWriteDir says "写入目录 {path}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowWriteDir(path string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowWriteDir", map[string]any{"path": path})
+}
+
+// SettingsAlwaysAllowBashScoped says "在 {cwd} 执行 {command}"
+// in the language the app shows.
+func SettingsAlwaysAllowBashScoped(cwd string, command string) string {
+	return Catalog.Say("settingsAlwaysAllowBashScoped", map[string]any{"cwd": cwd, "command": command})
+}
+
+// SettingsAlwaysAllowBashScoped says "在 {cwd} 执行 {command}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowBashScoped(cwd string, command string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowBashScoped", map[string]any{"cwd": cwd, "command": command})
+}
+
+// ExtElicitSendNotice says "提交后的内容将发送给连接器「{server}」。"
+// in the language the app shows.
+func ExtElicitSendNotice(server string) string {
+	return Catalog.Say("extElicitSendNotice", map[string]any{"server": server})
+}
+
+// ExtElicitSendNotice says "提交后的内容将发送给连接器「{server}」。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitSendNotice(server string) string {
+	return Catalog.Format(msgs.locale, "extElicitSendNotice", map[string]any{"server": server})
+}
+
+// ExtElicitPlaceholderText says "请输入{label}"
+// in the language the app shows.
+func ExtElicitPlaceholderText(label string) string {
+	return Catalog.Say("extElicitPlaceholderText", map[string]any{"label": label})
+}
+
+// ExtElicitPlaceholderText says "请输入{label}"
+// in the language of msgs.
+func (msgs Messages) ExtElicitPlaceholderText(label string) string {
+	return Catalog.Format(msgs.locale, "extElicitPlaceholderText", map[string]any{"label": label})
+}
+
+// ExtElicitPlaceholderInteger says "请输入整数"
+// in the language the app shows.
+func ExtElicitPlaceholderInteger() string {
+	return Catalog.Say("extElicitPlaceholderInteger", nil)
+}
+
+// ExtElicitPlaceholderInteger says "请输入整数"
+// in the language of msgs.
+func (msgs Messages) ExtElicitPlaceholderInteger() string {
+	return Catalog.Format(msgs.locale, "extElicitPlaceholderInteger", nil)
+}
+
+// ExtElicitPlaceholderNumber says "请输入数字"
+// in the language the app shows.
+func ExtElicitPlaceholderNumber() string {
+	return Catalog.Say("extElicitPlaceholderNumber", nil)
+}
+
+// ExtElicitPlaceholderNumber says "请输入数字"
+// in the language of msgs.
+func (msgs Messages) ExtElicitPlaceholderNumber() string {
+	return Catalog.Format(msgs.locale, "extElicitPlaceholderNumber", nil)
+}
+
+// ExtElicitErrRequired says "此项为必填项。"
+// in the language the app shows.
+func ExtElicitErrRequired() string {
+	return Catalog.Say("extElicitErrRequired", nil)
+}
+
+// ExtElicitErrRequired says "此项为必填项。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrRequired() string {
+	return Catalog.Format(msgs.locale, "extElicitErrRequired", nil)
+}
+
+// ExtElicitErrInteger says "请输入有效的整数。"
+// in the language the app shows.
+func ExtElicitErrInteger() string {
+	return Catalog.Say("extElicitErrInteger", nil)
+}
+
+// ExtElicitErrInteger says "请输入有效的整数。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrInteger() string {
+	return Catalog.Format(msgs.locale, "extElicitErrInteger", nil)
+}
+
+// ExtElicitErrNumber says "请输入有效的数字。"
+// in the language the app shows.
+func ExtElicitErrNumber() string {
+	return Catalog.Say("extElicitErrNumber", nil)
+}
+
+// ExtElicitErrNumber says "请输入有效的数字。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrNumber() string {
+	return Catalog.Format(msgs.locale, "extElicitErrNumber", nil)
+}
+
+// ExtElicitErrType says "输入类型不符合要求。"
+// in the language the app shows.
+func ExtElicitErrType() string {
+	return Catalog.Say("extElicitErrType", nil)
+}
+
+// ExtElicitErrType says "输入类型不符合要求。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrType() string {
+	return Catalog.Format(msgs.locale, "extElicitErrType", nil)
+}
+
+// ExtElicitErrMin says "数值不能小于 {val}。"
+// in the language the app shows.
+func ExtElicitErrMin(val string) string {
+	return Catalog.Say("extElicitErrMin", map[string]any{"val": val})
+}
+
+// ExtElicitErrMin says "数值不能小于 {val}。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrMin(val string) string {
+	return Catalog.Format(msgs.locale, "extElicitErrMin", map[string]any{"val": val})
+}
+
+// ExtElicitErrMax says "数值不能大于 {val}。"
+// in the language the app shows.
+func ExtElicitErrMax(val string) string {
+	return Catalog.Say("extElicitErrMax", map[string]any{"val": val})
+}
+
+// ExtElicitErrMax says "数值不能大于 {val}。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrMax(val string) string {
+	return Catalog.Format(msgs.locale, "extElicitErrMax", map[string]any{"val": val})
+}
+
+// ExtElicitErrMinLength says "至少需要输入 {n} 个字符。"
+// in the language the app shows.
+func ExtElicitErrMinLength(n int) string {
+	return Catalog.Say("extElicitErrMinLength", map[string]any{"n": n})
+}
+
+// ExtElicitErrMinLength says "至少需要输入 {n} 个字符。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrMinLength(n int) string {
+	return Catalog.Format(msgs.locale, "extElicitErrMinLength", map[string]any{"n": n})
+}
+
+// ExtElicitErrMaxLength says "最多允许输入 {n} 个字符。"
+// in the language the app shows.
+func ExtElicitErrMaxLength(n int) string {
+	return Catalog.Say("extElicitErrMaxLength", map[string]any{"n": n})
+}
+
+// ExtElicitErrMaxLength says "最多允许输入 {n} 个字符。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrMaxLength(n int) string {
+	return Catalog.Format(msgs.locale, "extElicitErrMaxLength", map[string]any{"n": n})
+}
+
+// ExtElicitErrFormat says "请填写符合 {format} 格式的内容。"
+// in the language the app shows.
+func ExtElicitErrFormat(format string) string {
+	return Catalog.Say("extElicitErrFormat", map[string]any{"format": format})
+}
+
+// ExtElicitErrFormat says "请填写符合 {format} 格式的内容。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrFormat(format string) string {
+	return Catalog.Format(msgs.locale, "extElicitErrFormat", map[string]any{"format": format})
+}
+
+// ExtElicitErrOption says "请从候选选项中选择一项。"
+// in the language the app shows.
+func ExtElicitErrOption() string {
+	return Catalog.Say("extElicitErrOption", nil)
+}
+
+// ExtElicitErrOption says "请从候选选项中选择一项。"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrOption() string {
+	return Catalog.Format(msgs.locale, "extElicitErrOption", nil)
+}
+
+// ExtElicitErrGeneric says "字段校验未通过：{code}"
+// in the language the app shows.
+func ExtElicitErrGeneric(code string) string {
+	return Catalog.Say("extElicitErrGeneric", map[string]any{"code": code})
+}
+
+// ExtElicitErrGeneric says "字段校验未通过：{code}"
+// in the language of msgs.
+func (msgs Messages) ExtElicitErrGeneric(code string) string {
+	return Catalog.Format(msgs.locale, "extElicitErrGeneric", map[string]any{"code": code})
+}
+
+// AskUserActionOpenLink says "打开链接"
+// in the language the app shows.
+func AskUserActionOpenLink() string {
+	return Catalog.Say("askUserActionOpenLink", nil)
+}
+
+// AskUserActionOpenLink says "打开链接"
+// in the language of msgs.
+func (msgs Messages) AskUserActionOpenLink() string {
+	return Catalog.Format(msgs.locale, "askUserActionOpenLink", nil)
+}
+
+// AskUserActionOpenUnavailable says "无法打开外部链接"
+// in the language the app shows.
+func AskUserActionOpenUnavailable() string {
+	return Catalog.Say("askUserActionOpenUnavailable", nil)
+}
+
+// AskUserActionOpenUnavailable says "无法打开外部链接"
+// in the language of msgs.
+func (msgs Messages) AskUserActionOpenUnavailable() string {
+	return Catalog.Format(msgs.locale, "askUserActionOpenUnavailable", nil)
+}
+
+// AskUserActionOpenFailed says "打开外部链接失败：{reason}"
+// in the language the app shows.
+func AskUserActionOpenFailed(reason string) string {
+	return Catalog.Say("askUserActionOpenFailed", map[string]any{"reason": reason})
+}
+
+// AskUserActionOpenFailed says "打开外部链接失败：{reason}"
+// in the language of msgs.
+func (msgs Messages) AskUserActionOpenFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "askUserActionOpenFailed", map[string]any{"reason": reason})
+}
+
+// AskUserTextPlaceholder says "请输入回答…"
+// in the language the app shows.
+func AskUserTextPlaceholder() string {
+	return Catalog.Say("askUserTextPlaceholder", nil)
+}
+
+// AskUserTextPlaceholder says "请输入回答…"
+// in the language of msgs.
+func (msgs Messages) AskUserTextPlaceholder() string {
+	return Catalog.Format(msgs.locale, "askUserTextPlaceholder", nil)
+}
+
+// ApprovalMoreOptionsAria says "更多允许选项"
+// in the language the app shows.
+func ApprovalMoreOptionsAria() string {
+	return Catalog.Say("approvalMoreOptionsAria", nil)
+}
+
+// ApprovalMoreOptionsAria says "更多允许选项"
+// in the language of msgs.
+func (msgs Messages) ApprovalMoreOptionsAria() string {
+	return Catalog.Format(msgs.locale, "approvalMoreOptionsAria", nil)
+}
+
+// ApprovalDiffExpand says "展开完整变更"
+// in the language the app shows.
+func ApprovalDiffExpand() string {
+	return Catalog.Say("approvalDiffExpand", nil)
+}
+
+// ApprovalDiffExpand says "展开完整变更"
+// in the language of msgs.
+func (msgs Messages) ApprovalDiffExpand() string {
+	return Catalog.Format(msgs.locale, "approvalDiffExpand", nil)
+}
+
+// ApprovalDiffCollapse says "收起完整变更"
+// in the language the app shows.
+func ApprovalDiffCollapse() string {
+	return Catalog.Say("approvalDiffCollapse", nil)
+}
+
+// ApprovalDiffCollapse says "收起完整变更"
+// in the language of msgs.
+func (msgs Messages) ApprovalDiffCollapse() string {
+	return Catalog.Format(msgs.locale, "approvalDiffCollapse", nil)
+}
+
+// ApprovalAwayPill says "需要你确认"
+// in the language the app shows.
+func ApprovalAwayPill() string {
+	return Catalog.Say("approvalAwayPill", nil)
+}
+
+// ApprovalAwayPill says "需要你确认"
+// in the language of msgs.
+func (msgs Messages) ApprovalAwayPill() string {
+	return Catalog.Format(msgs.locale, "approvalAwayPill", nil)
+}
+
+// AskUserAwayPill says "等你回复"
+// in the language the app shows.
+func AskUserAwayPill() string {
+	return Catalog.Say("askUserAwayPill", nil)
+}
+
+// AskUserAwayPill says "等你回复"
+// in the language of msgs.
+func (msgs Messages) AskUserAwayPill() string {
+	return Catalog.Format(msgs.locale, "askUserAwayPill", nil)
+}
+
+// PlanAwayPill says "有计划待确认"
+// in the language the app shows.
+func PlanAwayPill() string {
+	return Catalog.Say("planAwayPill", nil)
+}
+
+// PlanAwayPill says "有计划待确认"
+// in the language of msgs.
+func (msgs Messages) PlanAwayPill() string {
+	return Catalog.Format(msgs.locale, "planAwayPill", nil)
+}
+
+// AskUserSelectedCount says "已选 {count} 项"
+// in the language the app shows.
+func AskUserSelectedCount(count int) string {
+	return Catalog.Say("askUserSelectedCount", map[string]any{"count": count})
+}
+
+// AskUserSelectedCount says "已选 {count} 项"
+// in the language of msgs.
+func (msgs Messages) AskUserSelectedCount(count int) string {
+	return Catalog.Format(msgs.locale, "askUserSelectedCount", map[string]any{"count": count})
+}
+
+// AskUserSomethingElse says "其他想法…"
+// in the language the app shows.
+func AskUserSomethingElse() string {
+	return Catalog.Say("askUserSomethingElse", nil)
+}
+
+// AskUserSomethingElse says "其他想法…"
+// in the language of msgs.
+func (msgs Messages) AskUserSomethingElse() string {
+	return Catalog.Format(msgs.locale, "askUserSomethingElse", nil)
 }

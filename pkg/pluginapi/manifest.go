@@ -82,9 +82,9 @@ const (
 	RolePersonaPolicyReplace = "replace"
 	RolePersonaPolicyNone    = "none"
 
-	RolePermissionCeilingAsk  = "ask"
-	RolePermissionCeilingAuto = "auto"
-	RolePermissionCeilingFull = "full"
+	RolePermissionCeilingAsk    = "ask"
+	RolePermissionCeilingAuto   = "auto"
+	RolePermissionCeilingBypass = "bypass"
 
 	RoleMemoryAccessNone      = "none"
 	RoleMemoryAccessRead      = "read"
@@ -98,7 +98,7 @@ func ValidRolePersonaPolicy(p string) bool {
 
 // ValidRolePermissionCeiling 报告 c 是否为合法的角色权限天花板（空值表示不附加额外收紧）。
 func ValidRolePermissionCeiling(c string) bool {
-	return c == "" || c == RolePermissionCeilingAsk || c == RolePermissionCeilingAuto || c == RolePermissionCeilingFull
+	return c == "" || c == RolePermissionCeilingAsk || c == RolePermissionCeilingAuto || c == RolePermissionCeilingBypass
 }
 
 // ValidRoleMemoryAccess 报告 m 是否为合法的角色长期记忆访问级别（空值按默认 none 处理）。

@@ -64,10 +64,11 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 
 	cardBefore, ok := tt.AccessByRole(ui.RoleDialog, "操作审批："+approvalTitle)
 	if !ok {
-		t.Fatalf("未找到初始浮动审批卡，texts=%v", tt.Texts())
+		t.Fatalf("未找到初始内联审批卡，texts=%v", tt.Texts())
 	}
 	compBefore := cp.EnsureComposer().ComposerHandle.Bounds()
-	assertRectAligned(t, "初始常规宽度下审批卡与输入框", cardBefore.Bounds, compBefore, 1.5)
+	// 主对话内联审批卡与正文列左缘同轴且限宽 480px。
+	assertRectAligned(t, "初始常规宽度下内联审批卡与正文左缘", cardBefore.Bounds, ui.Rect{X: compBefore.X, W: 480}, 1.5)
 
 	// 切换至宽屏对话宽度并模拟双击放大窗口至 1440×900。
 	a.Prefs.WideChat = true
@@ -77,13 +78,13 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 
 	cardAfter, ok := tt.AccessByRole(ui.RoleDialog, "操作审批："+approvalTitle)
 	if !ok {
-		t.Fatalf("宽屏放大后找不到浮动审批卡")
+		t.Fatalf("宽屏放大后找不到内联审批卡")
 	}
 	compAfter := cp.EnsureComposer().ComposerHandle.Bounds()
 	if compAfter.W < kit.ContentWideMaxWidth-4 {
 		t.Fatalf("宽屏下输入框应扩展至 %.0f，实际 W=%.1f", kit.ContentWideMaxWidth, compAfter.W)
 	}
-	assertRectAligned(t, "宽屏放大后审批卡与输入框", cardAfter.Bounds, compAfter, 1.5)
+	assertRectAligned(t, "宽屏放大后内联审批卡与正文左缘", cardAfter.Bounds, ui.Rect{X: compAfter.X, W: 480}, 1.5)
 }
 
 // TestComposerMatchesTranscriptWithRightDockAndStaleStageW 验证当窗格带有未扣除右侧停靠栏的 StageW 时，

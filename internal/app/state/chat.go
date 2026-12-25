@@ -413,7 +413,7 @@ func (a *App) HasPopoutModalOpen(paneID string) bool {
 		return true
 	}
 	cf := &win.Confirms
-	if cf.FullAccess || cf.Revert != nil || cf.ModelSwitch != nil {
+	if cf.Bypass != nil || cf.Revert != nil || cf.ModelSwitch != nil {
 		return true
 	}
 	if win.HasSessionDialog() {

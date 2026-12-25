@@ -74,18 +74,18 @@ func TestNativeActionClickAuthMatrixAndIdempotency(t *testing.T) {
 	res = app.AuthorizeAndRunNativeAction(reg, NativeActionExecRequest{
 		Proposal:         workflow.NativeActionProposal{ProposalID: "p-unlisted", Action: "shell.exec_arbitrary", SessionID: sum.ID, Epoch: 0},
 		CurrentSessionID: sum.ID,
-		PermissionMode:   "full",
+		PermissionMode:   "bypass",
 		UserGesture:      true,
 	}, runOK)
 	if res.Executed || res.Decision.Allowed || runs != 0 {
 		t.Fatalf("未入白名单动作必须拒绝: res=%+v runs=%d", res, runs)
 	}
 
-	// 3. 需审批动作绝不绕过审批自动执行（即使 full 权限下 RequiresApproval=true 也不可自动执行）。
+	// 3. 需审批动作绝不绕过审批自动执行（即使 bypass 权限下 RequiresApproval=true 也不可自动执行）。
 	res = app.AuthorizeAndRunNativeAction(reg, NativeActionExecRequest{
 		Proposal:         workflow.NativeActionProposal{ProposalID: "p-approval", Action: "workspace.write_file", SessionID: sum.ID, Epoch: 0},
 		CurrentSessionID: sum.ID,
-		PermissionMode:   "full",
+		PermissionMode:   "bypass",
 		UserGesture:      true,
 	}, runOK)
 	if res.Executed || !res.Decision.Allowed || !res.Decision.NeedsApproval || runs != 0 {
@@ -98,7 +98,7 @@ func TestNativeActionClickAuthMatrixAndIdempotency(t *testing.T) {
 	res = app.AuthorizeAndRunNativeAction(reg, NativeActionExecRequest{
 		Proposal:         workflow.NativeActionProposal{ProposalID: "p-ro", Action: "workspace.write_file", SessionID: sum.ID, Epoch: 0},
 		CurrentSessionID: sum.ID,
-		PermissionMode:   "full",
+		PermissionMode:   "bypass",
 		UserGesture:      true,
 	}, runOK)
 	if res.Executed || res.Decision.Allowed || runs != 0 {

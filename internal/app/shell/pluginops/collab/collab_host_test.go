@@ -1123,13 +1123,13 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 	})
 
 	targetSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
-		Title:          "Full Access Session",
-		PermissionMode: string(agent.PermissionFull),
+		Title:          "Bypass Access Session",
+		PermissionMode: string(agent.PermissionBypass),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a.Prefs.PermissionMode = string(agent.PermissionFull)
+	a.Prefs.PermissionMode = string(agent.PermissionBypass)
 	a.Sessions = []session.Summary{targetSum}
 
 	sessCtl := sessionctl.New(a)
@@ -1213,14 +1213,14 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 		return paApprove != nil
 	})
 
-	// 2. 用户放行（DecisionAllowOnce）后迁为 queued + Trusted=true 并进入 Hub。
-	paApprove.RespCh <- agent.DecisionAllowOnce
+	// 2. 用户放行（VerdictAllowOnce）后迁为 queued + Trusted=true 并进入 Hub。
+	paApprove.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}
 	waitCond("放行后 let-approve 迁为 queued 并撤卡", func() bool {
 		rec, ok := ledger.Get("let-approve")
 		return ok && rec.Fate == delivery.LetterQueued && rec.Letter.Trusted && findApproval("let-approve") == nil
 	})
 
-	// 3. 用户拒收（DecisionDeny 且未驱逐）后迁为 refused("refused_by_user")。
+	// 3. 用户拒收（VerdictDeny 且未驱逐）后迁为 refused("refused_by_user")。
 	if _, err := hub.Submit(delivery.PeerLetter{
 		ID:            "let-refuse",
 		FromSessionID: "sess-low",
@@ -1237,7 +1237,7 @@ func TestPeerInboxMustAskHumanApproveRefuseRejudge(t *testing.T) {
 		paRefuse = findApproval("let-refuse")
 		return paRefuse != nil
 	})
-	paRefuse.RespCh <- agent.DecisionDeny
+	paRefuse.RespCh <- agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}
 	waitCond("拒收后 let-refuse 迁为 refused_by_user", func() bool {
 		rec, ok := ledger.Get("let-refuse")
 		return ok && rec.Fate == delivery.LetterRefused && rec.Reason == "refused_by_user" && findApproval("let-refuse") == nil

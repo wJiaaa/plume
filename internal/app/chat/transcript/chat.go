@@ -122,6 +122,13 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		s.Background(palShell(pal)),
 	)
 	cp.PaneHandle = paneEl
+	ui.OnCleanup(func() {
+		if cp.PaneHandle == paneEl {
+			cp.FloatingApprovalHost = false
+			cp.InlineRequestHost = false
+			cp.InlineRequestHandle = ui.Element{}
+		}
+	})
 	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 		a.setChatPaneHandle(paneEl)
 	}
@@ -199,6 +206,10 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		prevStageMode := uint8(0)
 		prevStageKey := ""
 		ui.DynamicOn(stageMemo.Get, func(sk chatPaneStageKey) {
+			// MyGo ui.DynamicOn 先构造新分支再执行旧分支 OnCleanup，必须在此同步更新宿主标志，
+			// 避免从对话态（mode==2）切回欢迎页/加载态时新挂载的 composer 读到陈旧 true 而漏挂审批横幅。
+			cp.FloatingApprovalHost = sk.mode == 2
+			cp.InlineRequestHost = sk.mode == 2
 			prevMode, prevKey := prevStageMode, prevStageKey
 			wasInit := hasStageInit
 			hasStageInit, prevStageMode, prevStageKey = true, sk.mode, sk.sessionKey
@@ -468,8 +479,8 @@ func (a *view) buildChatStageWithDock(cp *pane.ChatPane, opts stageBuildOpts, pa
 	stage := ui.Box().Key(paneScopedKey(cp, "chat-stage-row")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Height(s.Fill))
 	stageSize := stage.Size()
 	cp.FloatingApprovalHost = true
+	cp.InlineRequestHost = true
 	_, _ = cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
-	ui.OnCleanup(func() { cp.FloatingApprovalHost = false })
 	mainColTargetMemo := ui.NewMemo(func() float32 {
 		rawW := readRawW()
 		if rawW <= 0 {

@@ -597,6 +597,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			Req: agent.ApprovalRequest{
 				ID: "apr-datadir-1", SessionID: s1.ID, ToolName: "write_file",
 				Title: "写 DataDir", DiffPath: filepath.Join(env.h.app.DataDir, "preferences.json"),
+				BypassNonExempt: true,
 			},
 			ExpiresAt: time.Now().Add(time.Minute),
 		}

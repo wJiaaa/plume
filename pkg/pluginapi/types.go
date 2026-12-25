@@ -551,3 +551,83 @@ type TelemetryListResponse struct {
 	HasMore    bool             `json:"hasMore"`
 	Entries    []TelemetryEvent `json:"entries"`
 }
+
+// AskHumanKindChoice 等常量定义 human.request 题型、终态与字段边界上限。
+const (
+	AskHumanKindChoice = "choice"
+	AskHumanKindText   = "text"
+	AskHumanKindNumber = "number"
+
+	AskHumanOutcomeAnswered      = "answered"
+	AskHumanOutcomeDismissed     = "dismissed"
+	AskHumanOutcomeExpired       = "expired"
+	AskHumanOutcomeRepliedInChat = "replied_in_chat"
+
+	MaxAskHumanHeaderRunes  = 16
+	MaxAskHumanPreviewBytes = 8 * 1024
+)
+
+// ValidAskHumanOutcome 报告 outcome 是否为合法的 human.request 终态枚举。
+func ValidAskHumanOutcome(outcome string) bool {
+	switch outcome {
+	case AskHumanOutcomeAnswered, AskHumanOutcomeDismissed, AskHumanOutcomeExpired, AskHumanOutcomeRepliedInChat:
+		return true
+	default:
+		return false
+	}
+}
+
+// AskHumanOption 描述插件经 human.request 发起提问时的结构化候选项（与 workflow.AskOption JSON 字段 1:1 对齐）。
+type AskHumanOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	Recommended bool   `json:"recommended,omitempty"`
+	Preview     string `json:"preview,omitempty"`
+}
+
+// AskHumanQuestion 描述插件经 human.request 发起提问中的单个问题项（与 workflow.AskQuestion JSON 字段 1:1 对齐）。
+type AskHumanQuestion struct {
+	ID                 string           `json:"id,omitempty"`
+	Header             string           `json:"header,omitempty"`
+	Question           string           `json:"question"`
+	Kind               string           `json:"kind,omitempty"`          // "choice"(默认) | "text" | "number"
+	Options            []AskHumanOption `json:"options,omitempty"`       // choice 必填 2..8 项；text/number 严禁携带
+	SelectionMode      string           `json:"selectionMode,omitempty"` // "single"(默认) | "multi"
+	AllowCustomInput   bool             `json:"allowCustomInput,omitempty"`
+	AllowSkip          bool             `json:"allowSkip,omitempty"`
+	DefaultOptionIndex *int             `json:"defaultOptionIndex,omitempty"`
+	Placeholder        string           `json:"placeholder,omitempty"`
+	Min                *float64         `json:"min,omitempty"`
+	Max                *float64         `json:"max,omitempty"`
+	Step               *float64         `json:"step,omitempty"`
+	Unit               string           `json:"unit,omitempty"`
+}
+
+// AskHumanAnswer 表示插件经 human.request 发起提问后单个问题项的类型化作答（与 workflow.AskAnswer JSON 字段 1:1 对齐）。
+type AskHumanAnswer struct {
+	QuestionID string   `json:"questionId"`
+	Selected   []int    `json:"selected,omitempty"`
+	CustomText string   `json:"customText,omitempty"`
+	Number     *float64 `json:"number,omitempty"`
+	Notes      string   `json:"notes,omitempty"`
+	Skipped    bool     `json:"skipped,omitempty"`
+}
+
+// AskHumanRequest 是插件经 human.request 能力发起非审批人工请求的唯一标准载荷（问答统一经 Questions 承载，单题即 1 元素）。
+type AskHumanRequest struct {
+	Kind        string             `json:"kind,omitempty"`
+	Title       string             `json:"title,omitempty"`
+	Questions   []AskHumanQuestion `json:"questions,omitempty"`
+	Payload     json.RawMessage    `json:"payload,omitempty"`
+	Meta        json.RawMessage    `json:"meta,omitempty"`
+	ActionURL   string             `json:"actionUrl,omitempty"`
+	ActionLabel string             `json:"actionLabel,omitempty"`
+}
+
+// AskHumanResult 是宿主对 human.request 能力返回的类型化结果载荷。
+type AskHumanResult struct {
+	Outcome     string           `json:"outcome"`
+	Answers     []AskHumanAnswer `json:"answers,omitempty"`
+	ChatMessage string           `json:"chatMessage,omitempty"`
+	Payload     json.RawMessage  `json:"payload,omitempty"`
+}

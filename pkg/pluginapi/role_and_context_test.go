@@ -42,6 +42,12 @@ func TestManifestRolesStrictDecodeAndValidation(t *testing.T) {
 				MemoryAccess:      RoleMemoryAccessNone,
 				Interactions:      []string{"choices", "ui_block"},
 			},
+			{
+				ID:                "builder",
+				Duty:              "Execute delegated builds.",
+				PersonaPolicy:     RolePersonaPolicyInherit,
+				PermissionCeiling: RolePermissionCeilingBypass,
+			},
 		},
 	}
 
@@ -53,8 +59,11 @@ func TestManifestRolesStrictDecodeAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseManifest valid roles failed: %v", err)
 	}
-	if len(parsed.Roles) != 2 {
-		t.Fatalf("parsed roles len = %d, want 2", len(parsed.Roles))
+	if len(parsed.Roles) != 3 {
+		t.Fatalf("parsed roles len = %d, want 3", len(parsed.Roles))
+	}
+	if !ValidRolePermissionCeiling(RolePermissionCeilingBypass) || ValidRolePermissionCeiling("full") {
+		t.Fatal("ValidRolePermissionCeiling must accept bypass and reject legacy full")
 	}
 	// 空工具白名单指针必须完整保留为非 nil 空切片，严禁退化为 nil（不限）。
 	if parsed.Roles[0].AllowTools == nil || len(*parsed.Roles[0].AllowTools) != 0 {
@@ -72,7 +81,8 @@ func TestManifestRolesStrictDecodeAndValidation(t *testing.T) {
 		{"oversize_duty", RoleDecl{ID: "bad", Duty: strings.Repeat("x", MaxRoleDutyBytes+1)}},
 		{"empty_duty", RoleDecl{ID: "bad", Duty: "   \n\t  "}},
 		{"invalid_persona", RoleDecl{ID: "bad", Duty: "ok", PersonaPolicy: "merge"}},
-		{"invalid_perm", RoleDecl{ID: "bad", Duty: "ok", PermissionCeiling: "root"}},
+		{"invalid_perm_root", RoleDecl{ID: "bad", Duty: "ok", PermissionCeiling: "root"}},
+		{"legacy_perm_full", RoleDecl{ID: "bad", Duty: "ok", PermissionCeiling: "full"}},
 		{"invalid_memory", RoleDecl{ID: "bad", Duty: "ok", MemoryAccess: "all"}},
 		{"invalid_tool_ref", RoleDecl{ID: "bad", Duty: "ok", DenyTools: []string{"../escape"}}},
 		{"invalid_interaction", RoleDecl{ID: "bad", Duty: "ok", Interactions: []string{"BAD"}}},

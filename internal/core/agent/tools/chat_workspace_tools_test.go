@@ -33,6 +33,7 @@ func TestChatWorkspaceLazyProbeWriteUndoAndSandboxFlow(t *testing.T) {
 	tc := &agent.ToolContext{
 		SessionID:  "sess-fib-e2e",
 		Permission: agent.PermissionAuto,
+		Attendance: approval.AttendanceUnattended,
 		Scope: workspace.Scope{
 			CWD:               chatDir,
 			DataDir:           dataDir,
@@ -43,7 +44,7 @@ func TestChatWorkspaceLazyProbeWriteUndoAndSandboxFlow(t *testing.T) {
 	}
 	tc.SetApprover(func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		asked++
-		return agent.DecisionDeny, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny}, nil
 	})
 
 	// 1. 首次只读探测 ls / glob / grep：友好返回空结果，且绝不提前创建空目录。
@@ -108,7 +109,7 @@ func TestChatWorkspaceLazyProbeWriteUndoAndSandboxFlow(t *testing.T) {
 func TestWriteAndEditRejectEmptyCWDRelativePath(t *testing.T) {
 	tc := &agent.ToolContext{
 		SessionID:  "sess-empty-cwd",
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 		Scope:      workspace.Scope{},
 	}
 	wOut := (writeTool{}).Execute(context.Background(), tc, json.RawMessage(`{"path":"fibonacci.py","content":"x=1"}`))

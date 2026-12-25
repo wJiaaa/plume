@@ -105,37 +105,16 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	if !ok {
 		t.Fatalf("应渲染「允许一次」按钮，texts=%q", h.tester.Texts())
 	}
-	if allowBtn.Bounds.H > 29 {
-		t.Fatalf("授权弹窗按钮应紧凑为 28px 高对齐输入框工具栏，实际 H=%.1f", allowBtn.Bounds.H)
+	if allowBtn.Bounds.H > 32 {
+		t.Fatalf("授权卡片主按钮应保持紧凑高度（≤32px），实际 H=%.1f", allowBtn.Bounds.H)
 	}
-	if cardAcc.Bounds.H > 190 {
-		t.Fatalf("紧凑无分隔线授权弹窗高度应显著收敛（≤190px），实际 H=%.1f", cardAcc.Bounds.H)
-	}
-	composerRect := h.app.Composer.ComposerHandle.Bounds()
-	_ = composerRect
-	if sendBtn, ok := h.tester.AccessByRole(ui.RoleButton, "停止"); ok {
-		// 授权弹窗底部到输入框顶部应贴合为 ~8px 呼吸间距。
-		if gap := sendBtn.Bounds.Y - (cardAcc.Bounds.Y + cardAcc.Bounds.H); gap > 85 {
-			t.Fatalf("授权弹窗与下方输入框距离过大，cardBottom=%.1f stopBtnY=%.1f", cardAcc.Bounds.Y+cardAcc.Bounds.H, sendBtn.Bounds.Y)
-		}
+	if cardAcc.Bounds.W > 482 {
+		t.Fatalf("主会话内联审批卡宽度应约束在 480px，实际 W=%.1f", cardAcc.Bounds.W)
 	}
 	// 悬停主按钮再拍摄浅色与深色画面。
 	h.tester.MoveTo(ui.Point{X: allowBtn.Bounds.X + allowBtn.Bounds.W/2, Y: allowBtn.Bounds.Y + allowBtn.Bounds.H/2})
 	h.settle()
 	capture("01_light_approval")
-
-	// 验证折叠与重新展开授权卡。
-	if err := h.tester.Click("收起确认卡片"); err != nil {
-		t.Fatalf("点击收起授权卡失败：%v", err)
-	}
-	h.settle()
-	if h.tester.HasText("允许一次") {
-		t.Fatalf("收起后不应继续显示底部按钮")
-	}
-	if err := h.tester.Click("展开确认卡片"); err != nil {
-		t.Fatalf("重新展开授权卡失败：%v", err)
-	}
-	h.settle()
 
 	// 深色模式授权卡截图，并点击「允许一次」验证交互闭环。
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
@@ -151,8 +130,8 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	h.settle()
 	select {
 	case dec := <-apprCh:
-		if dec != agent.DecisionAllowOnce {
-			t.Fatalf("期望 DecisionAllowOnce，实际=%v", dec)
+		if dec.Verdict != agent.VerdictAllowOnce {
+			t.Fatalf("期望 VerdictAllowOnce，实际=%+v", dec)
 		}
 	default:
 		t.Fatal("点击允许一次后应立即写入决议")
@@ -178,25 +157,29 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 				ToolName:  "ask_user",
 			},
 			HumanRespCh: askSingleCh,
-			AskPayload: &statewf.AskUserPayload{
-				Question:         "本次 Plume 全局图标库按哪个方案立即重构？",
-				SelectionMode:    "single",
-				AllowCustomInput: true,
-				AllowSkip:        true,
-				Options: []statewf.AskUserOption{
-					{Label: "Satin 标准 Solar Icons 全仓 202 枚替换 + 部件级分段弹簧微动效", Recommended: true},
-					{Label: "仅对齐 Satin 标准 Solar Icons 全仓 202 枚（纯静态 + 统一悬停按压反馈）"},
-					{Label: "恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"},
-				},
+			AskPayload: &workflow.AskUserInput{
+				Questions: []workflow.AskQuestion{{
+					Question:         "本次 Plume 全局图标库按哪个方案立即重构？",
+					SelectionMode:    "single",
+					AllowCustomInput: true,
+					AllowSkip:        true,
+					Options: []workflow.AskOption{
+						{Label: "Satin 标准 Solar Icons 全仓 202 枚替换 + 部件级分段弹簧微动效", Recommended: true},
+						{Label: "仅对齐 Satin 标准 Solar Icons 全仓 202 枚（纯静态 + 统一悬停按压反馈）"},
+						{Label: "恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"},
+					},
+				}},
 			},
 			ExpiresAt: h.now().Add(29*time.Minute + 58*time.Second),
 		},
 		{
 			Kind: statewf.RequestKindQuestion,
 			Req:  agent.ApprovalRequest{ID: "ask-single-2", SessionID: sess.ID, Title: "第二个排队问题", ToolName: "ask_user"},
-			AskPayload: &statewf.AskUserPayload{
-				Question: "第二个排队问题",
-				Options:  []statewf.AskUserOption{{Label: "继续"}},
+			AskPayload: &workflow.AskUserInput{
+				Questions: []workflow.AskQuestion{{
+					Question: "第二个排队问题",
+					Options:  []workflow.AskOption{{Label: "继续"}},
+				}},
 			},
 		},
 	}
@@ -206,14 +189,13 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	if !queuedMoreShown(h.tester.Texts(), wantMore) {
 		t.Fatalf("有排队问题时右上角应展示 %q，texts=%q", wantMore, h.tester.Texts())
 	}
-	// 点击第 3 项（模拟截图 1 第 3 行高亮态）并把光标悬停在「确认选择」上。
-	if err := h.tester.Click("恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"); err != nil {
-		t.Fatalf("点击单选第 3 项失败：%v", err)
+	// 悬停第 3 项拍浅色/深色单选图，随后点击第 3 项直达提交（单题单选无冗余确认底栏）。
+	if optRect, ok := h.tester.Find("恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"); ok {
+		h.tester.MoveTo(optRect.Center())
+		h.settle()
 	}
-	h.settle()
 	capture("03_light_ask_single")
 
-	// 深色模式单选截图，再点击「确认选择」提交第 3 项。
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 	h.tester.SetDark(true)
 	for range 20 {
@@ -221,21 +203,21 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 		h.tester.Frame()
 	}
 	capture("04_dark_ask_single")
-	if err := h.tester.Click("确认选择"); err != nil {
-		t.Fatalf("单选点击确认选择失败：%v", err)
+	if err := h.tester.Click("恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"); err != nil {
+		t.Fatalf("点击单选第 3 项直达提交失败：%v", err)
 	}
 	h.settle()
 	select {
 	case resp := <-askSingleCh:
-		var ar statewf.AskUserReply
+		var ar workflow.AskUserReply
 		if err := json.Unmarshal(resp.Payload, &ar); err != nil {
 			t.Fatalf("解析单选响应失败：%v", err)
 		}
-		if ar.Answer != "恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案" {
+		if len(ar.Answers) != 1 || !slices.Equal(ar.Answers[0].Selected, []int{2}) {
 			t.Fatalf("单选点击提交结果不符：%+v", ar)
 		}
 	default:
-		t.Fatal("单选选中后点击确认选择应提交响应")
+		t.Fatal("单题单选点击选项应立即提交响应")
 	}
 
 	if queuedMoreShown(h.tester.Texts(), wantMore) {
@@ -259,44 +241,40 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 				ToolName:  "ask_user",
 			},
 			HumanRespCh: askMultiCh,
-			AskPayload: &statewf.AskUserPayload{
-				Question:         "请选择需要同步更新的目标模块？",
-				SelectionMode:    "multi",
-				AllowCustomInput: true,
-				AllowSkip:        true,
-				Options: []statewf.AskUserOption{
-					{Label: "授权审批浮卡", Description: "去除间隔线并收紧字阶与按钮尺寸", Recommended: true},
-					{Label: "单选 / 多选问答卡", Description: "支持数字键帽、多选勾选框与无框高亮条"},
-					{Label: "计划与补充信息卡", Description: "统一圆角、描边与按钮体量"},
-				},
+			AskPayload: &workflow.AskUserInput{
+				Questions: []workflow.AskQuestion{{
+					Question:         "请选择需要同步更新的目标模块？",
+					SelectionMode:    "multi",
+					AllowCustomInput: true,
+					AllowSkip:        true,
+					Options: []workflow.AskOption{
+						{Label: "授权审批浮卡", Description: "去除间隔线并收紧字阶与按钮尺寸", Recommended: true},
+						{Label: "单选 / 多选问答卡", Description: "支持数字键帽、多选勾选框与无框高亮条"},
+						{Label: "计划与补充信息卡", Description: "统一圆角、描边与按钮体量"},
+					},
+				}},
 			},
 			ExpiresAt: h.now().Add(29*time.Minute + 45*time.Second),
 		},
 	}
 	h.app.Signals.Notify()
 	h.settle()
-	if !h.tester.HasText("多选") {
-		t.Fatalf("多选模式顶栏应显示「多选」徽标，texts=%q", h.tester.Texts())
-	}
-	// 用点击勾选第 1 项，用快捷键 2 勾选第 2 项，检验双路径勾选。
+	// 用点击勾选第 1 项，用快捷键 2 勾选第 2 项，检验双路径勾选与底栏「已选 2 项」。
 	if err := h.tester.Click("授权审批浮卡"); err != nil {
 		t.Fatalf("勾选多选第 1 项失败：%v", err)
 	}
 	h.settle()
 	h.tester.Key(0, ui.Key2)
 	h.settle()
+	if !h.tester.HasText(locales.In("zh-Hans").AskUserSelectedCount(2)) {
+		t.Fatalf("多选勾选 2 项后底栏应显示已选计数，texts=%q", h.tester.Texts())
+	}
 	capture("05_light_ask_multi")
 
-	// 窄窗（680×720，侧栏抽屉收起态）核验：所有按钮均落在卡片边界内无裁切。
+	// 窄窗（680×720，侧栏抽屉收起态）核验：重建视图后 askDrafts 保留原已勾选两项，且所有按钮落在卡片边界内无裁切。
 	h.app.SidebarOpen = false
 	h.app.Signals.Notify()
 	h.replaceTester(func() *ui.Tester { return ui.NewTester(h.app.view, 680, 720) })
-	h.settle()
-	if err := h.tester.Click("授权审批浮卡"); err != nil {
-		t.Fatalf("窄窗勾选多选第 1 项失败：%v", err)
-	}
-	h.settle()
-	h.tester.Key(0, ui.Key2)
 	h.settle()
 	capture("06_narrow_ask_multi")
 
@@ -319,16 +297,12 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	h.settle()
 	select {
 	case resp := <-askMultiCh:
-		var ar statewf.AskUserReply
+		var ar workflow.AskUserReply
 		if err := json.Unmarshal(resp.Payload, &ar); err != nil {
 			t.Fatalf("解析多选响应失败：%v", err)
 		}
-		raw, _ := json.Marshal(ar.Answer)
-		var picked []string
-		_ = json.Unmarshal(raw, &picked)
-		want := []string{"授权审批浮卡", "单选 / 多选问答卡"}
-		if !slices.Equal(picked, want) {
-			t.Fatalf("多选提交结果不符：got=%v want=%v", picked, want)
+		if len(ar.Answers) != 1 || !slices.Equal(ar.Answers[0].Selected, []int{0, 1}) {
+			t.Fatalf("多选提交结果不符：%+v", ar)
 		}
 	default:
 		t.Fatal("多选点击确认选择应提交数组响应")
@@ -341,9 +315,11 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 			Kind:        statewf.RequestKindQuestion,
 			Req:         agent.ApprovalRequest{ID: "ask-close-1", SessionID: sess.ID, Title: "是否继续？", ToolName: "ask_user"},
 			HumanRespCh: declineCh,
-			AskPayload: &statewf.AskUserPayload{
-				Question: "是否继续？",
-				Options:  []statewf.AskUserOption{{Label: "是"}, {Label: "否"}},
+			AskPayload: &workflow.AskUserInput{
+				Questions: []workflow.AskQuestion{{
+					Question: "是否继续？",
+					Options:  []workflow.AskOption{{Label: "是"}, {Label: "否"}},
+				}},
 			},
 		},
 	}
@@ -355,10 +331,10 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	h.settle()
 	select {
 	case resp := <-declineCh:
-		var ar statewf.AskUserReply
+		var ar workflow.AskUserReply
 		_ = json.Unmarshal(resp.Payload, &ar)
-		if !ar.Declined {
-			t.Fatalf("点击右上角关闭按钮应提交 Declined=true，实际=%+v", ar)
+		if ar.Outcome != workflow.AskOutcomeDismissed {
+			t.Fatalf("点击右上角关闭按钮应提交 AskOutcomeDismissed，实际=%+v", ar)
 		}
 	default:
 		t.Fatal("点击右上角关闭按钮应立即写入取消响应")

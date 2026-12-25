@@ -118,25 +118,21 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	}
 
 	// 验证原子结算：连续两次 resolveApproval 仅放行一次且不阻塞。
-	chattools.ResolveApproval(&h.app.App, "req-1", agent.DecisionAllowOnce)
-	chattools.ResolveApproval(&h.app.App, "req-1", agent.DecisionDeny)
+	chattools.ResolveApproval(&h.app.App, "req-1", agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman})
+	chattools.ResolveApproval(&h.app.App, "req-1", agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman})
 	select {
 	case dec := <-respCh:
-		if dec != agent.DecisionAllowOnce {
-			t.Fatalf("首次结算应生效 DecisionAllowOnce，实际 %q", dec)
+		if dec.Verdict != agent.VerdictAllowOnce {
+			t.Fatalf("首次结算应生效 VerdictAllowOnce，实际 %+v", dec)
 		}
 	default:
 		t.Fatal("resolveApproval 应立即向 respCh 发送决策")
 	}
 
-	// 2. 验证真实 approver 计时器超时自动拒绝并清空待审批列表。
+	// 2. 验证真实 approver 计时器（统一 5 分钟超时契约）超时自动拒绝并清空待审批列表。
 	h.app.turns.ApprovalTimeout = 60 * time.Millisecond
-
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &approvalTestModel{} }
-	h.app.sessions.OpenSession(s1.ID)
-	h.settle()
-	view := h.app.CurrentView()
-	h.app.turns.StartTurn(view, "run", nil, false, h.app.Models[0])
+	h.app.turns.StartTurn(h.app.Views[s1.ID], "run", nil, false, h.app.Models[0])
 
 	h.applyUntil("approval timeout", func() bool {
 		return !h.app.IsRunning(s1.ID) && len(h.app.AgentRuntime.Approvals) == 0

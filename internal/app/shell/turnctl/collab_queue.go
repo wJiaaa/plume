@@ -567,14 +567,11 @@ func (t *Controller) SteerExternalSubsessionNonHuman(
 	steerCtx, cancel := context.WithTimeout(parentCtx, engineSteerTimeout)
 	defer cancel()
 	run := plan.ExtRun
-	ro := run.ReadOnly
 	accepted, _, steerErr := t.EngineRunner.SteerEngineTurn(steerCtx, run.PluginID, pluginapi.EngineTurnSteerRequest{
-		TurnID:         run.TurnID,
-		SessionID:      run.SessionID,
-		EngineID:       run.EngineID,
-		Text:           strings.TrimSpace(text),
-		PermissionMode: run.PermissionMode,
-		ReadOnly:       &ro,
+		TurnID:    run.TurnID,
+		SessionID: run.SessionID,
+		EngineID:  run.EngineID,
+		Text:      strings.TrimSpace(text),
 	})
 	if steerErr != nil || !accepted {
 		return false, steerErr

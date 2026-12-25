@@ -1,6 +1,5 @@
-// proposal_status_and_linkage_test.go 验证派生会话提案状态优先级、浮卡缓动曲线、模型思考档位联动与 composer 关联条去重：
-// floatCardTransition 使用 EasePlumeOut、模型能力与思考档位联动及 *string 重置、
-// 以及 composer_view 对 running/waiting 子会话与宿主 HandedOffStrip 的去重。
+// proposal_status_and_linkage_test.go 验证派生会话提案状态优先级、浮卡缓动曲线与模型思考档位联动：
+// floatCardTransition 使用 EasePlumeOut、模型能力与思考档位联动及 *string 重置。
 package spawnsession
 
 import (
@@ -144,17 +143,4 @@ func TestThinkingEffortLinksToModelCapabilitiesAndResetsEmptyString(t *testing.T
 		t.Fatalf("重置回默认模型必须显式传空字符串 *string，got=%v", resetMeta.Model)
 	}
 	assertCleanReactive(t, tt)
-}
-
-func TestComposerDeduplicatesActiveChildrenCoveredByHandedOffStrip(t *testing.T) {
-	in := []spawnLinkPayload{
-		{ChildSessionID: "c-run", Title: "Running Child", Status: "running"},
-		{ChildSessionID: "c-wait", Title: "Waiting Child", Status: "waiting"},
-		{ChildSessionID: "c-done", Title: "Done Child", Status: "done"},
-		{ChildSessionID: "c-fail", Title: "Failed Child", Status: "failed"},
-	}
-	got := collectVisibleChildren("sess-origin", spawnLinkPayload{}, in)
-	if len(got) != 2 || got[0].ChildSessionID != "c-done" || got[1].ChildSessionID != "c-fail" {
-		t.Fatalf("composer 关联条必须过滤 running/waiting 避免与宿主 HandedOffStrip 双条叠现，got=%+v", got)
-	}
 }

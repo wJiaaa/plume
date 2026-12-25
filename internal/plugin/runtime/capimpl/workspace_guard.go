@@ -17,6 +17,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/plugin/host/capgate"
 )
 
@@ -42,6 +43,7 @@ type writeTargetInfo struct {
 	inDataDir        bool
 	inScratch        bool
 	mustAskHuman     bool
+	bypassNonExempt  bool
 	isSensitive      bool
 }
 
@@ -123,74 +125,75 @@ func (r *Router) validateWriteTarget(scope workspace.Scope, rawPath string) (wri
 			return writeTargetInfo{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "path is outside workspace write boundary")
 		}
 	}
+	// .plume/config.json 在 workspace.CheckWrite 中先于 ScratchDirs 判定为 BypassNonExempt，不可被临时区豁免覆盖。
+	effScratch := inScratch && !wDec.BypassNonExempt
 	return writeTargetInfo{
 		abs:              abs,
 		effectiveDataDir: effectiveDataDir,
 		inDataDir:        inDataDir,
-		inScratch:        inScratch,
-		mustAskHuman:     !inScratch && (wDec.IsSecret || wDec.MustAskHuman),
-		isSensitive:      !inScratch && (wDec.IsSecret || wDec.IsSensitiveWrite),
+		inScratch:        effScratch,
+		mustAskHuman:     wDec.BypassNonExempt || (!effScratch && (wDec.IsSecret || wDec.MustAskHuman)),
+		bypassNonExempt:  wDec.BypassNonExempt,
+		isSensitive:      !effScratch && (wDec.IsSecret || wDec.IsSensitiveWrite),
 	}, nil
 }
 
 func (r *Router) approveFileCommit(ctx context.Context, tc *agent.ToolContext, caller capgate.CallerIdentity, engineID string, target writeTargetInfo, content string) error {
-	perm := agent.NormalizePermissionMode(tc.Permission)
-	needProtectedAsk := target.inDataDir || target.mustAskHuman || (target.isSensitive && perm != agent.PermissionFull)
-	if needProtectedAsk {
-		if !isSafePluginID(caller.PluginID) {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
-		}
-		reason := "插件请求写入受保护文件"
-		if target.inDataDir {
-			reason = "插件请求写入 Plume 数据目录，必须人工确认"
-		}
-		approved, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:     string(pluginapi.CapWorkspaceFileWrite),
-			Title:        "确认写入受保护文件",
-			Summary:      workspace.DisplayPath(tc.Scope.CWD, target.abs),
-			Reason:       reason,
-			Detail:       target.abs,
-			DiffPath:     target.abs,
-			DiffNew:      content,
-			Plugin:       agent.FormatPluginGrantNamespace(caller.PluginID, engineID),
-			AllowAlways:  false,
-			MustAskHuman: target.mustAskHuman || target.inDataDir,
-		})
-		if err != nil {
-			return mapApproveError(ctx, err)
-		}
-		if !approved {
-			return pluginapi.NewError(pluginapi.CodePermissionDenied, "write to protected path denied by user")
-		}
+	scope := tc.Scope
+	if strings.TrimSpace(scope.DataDir) == "" && target.effectiveDataDir != "" {
+		scope.DataDir = target.effectiveDataDir
+	}
+	perm := approval.NormalizeMode(tc.Permission)
+	wDec := approval.EvaluateWrite(scope, target.abs, perm, tc.EffectiveReadOnly)
+	if wDec.Denied {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, wDec.DenyMessage)
+	}
+	if !wDec.NeedAsk {
 		return nil
 	}
-	if !target.inScratch && agent.NormalizePermissionMode(tc.Permission) == agent.PermissionAsk {
-		if !isSafePluginID(caller.PluginID) {
-			return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
+	if !isSafePluginID(caller.PluginID) {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
+	}
+	protected := wDec.MustAskHuman || wDec.BypassNonExempt || target.inDataDir || target.bypassNonExempt
+	title := "确认写入工作区文件"
+	reason := firstNonEmpty(wDec.Reason, "当前会话处于请求批准模式")
+	if protected || target.isSensitive {
+		title = "确认写入受保护文件"
+		if target.inDataDir || wDec.BypassNonExempt {
+			reason = firstNonEmpty(wDec.Reason, "插件请求写入 Plume 受保护配置或数据目录，必须人工确认")
 		}
-		allowAlways := !caller.StewardActive
-		subject := ""
-		if allowAlways {
-			subject = "write:" + target.abs
+	}
+	maxGrant := wDec.MaxGrant
+	subject := strings.TrimSpace(wDec.Subject)
+	if protected || caller.StewardActive || tc.DisableStandingGrants || subject == "" {
+		maxGrant = approval.GrantOnce
+		subject = ""
+	}
+	dec, err := tc.Approve(ctx, agent.ApprovalRequest{
+		ToolName:        string(pluginapi.CapWorkspaceFileWrite),
+		Title:           title,
+		Summary:         workspace.DisplayPath(scope.CWD, target.abs),
+		Reason:          reason,
+		Detail:          target.abs,
+		DiffPath:        target.abs,
+		DiffNew:         content,
+		Subject:         subject,
+		Plugin:          agent.FormatPluginGrantNamespace(caller.PluginID, engineID),
+		AllowAlways:     maxGrant == approval.GrantAlways && subject != "",
+		MustAskHuman:    wDec.MustAskHuman || target.mustAskHuman || target.inDataDir,
+		BypassNonExempt: wDec.BypassNonExempt || target.bypassNonExempt,
+	})
+	if err != nil {
+		return mapApproveError(ctx, err)
+	}
+	if !dec.Approved() {
+		if dec.Source == agent.SourceAutoBlocked {
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, approval.BlockedMessage(reason))
 		}
-		approved, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:    string(pluginapi.CapWorkspaceFileWrite),
-			Title:       "确认写入工作区文件",
-			Summary:     workspace.DisplayPath(tc.Scope.CWD, target.abs),
-			Reason:      "当前会话处于请求批准模式",
-			Detail:      target.abs,
-			DiffPath:    target.abs,
-			DiffNew:     content,
-			Subject:     subject,
-			Plugin:      agent.FormatPluginGrantNamespace(caller.PluginID, engineID),
-			AllowAlways: allowAlways,
-		})
-		if err != nil {
-			return mapApproveError(ctx, err)
+		if protected {
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, "write to protected path denied by user")
 		}
-		if !approved {
-			return pluginapi.NewError(pluginapi.CodePermissionDenied, "write denied by user")
-		}
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, "write denied by user")
 	}
 	return nil
 }

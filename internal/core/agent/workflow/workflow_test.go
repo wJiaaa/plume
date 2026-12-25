@@ -69,68 +69,254 @@ func TestValidateTodosAndBlocks(t *testing.T) {
 func TestAskUserValidationAndReplyChecks(t *testing.T) {
 	defIdx := 0
 	in, err := ValidateAskUserInput(AskUserInput{
-		Question:           "选哪种缓存策略？",
-		Options:            []AskOption{{Label: "LRU", Recommended: true}, {Label: "LFU"}},
-		SelectionMode:      "single",
-		AllowCustomInput:   false,
-		AllowSkip:          true,
-		DefaultOptionIndex: &defIdx,
+		Questions: []AskQuestion{{
+			Question:           "选哪种缓存策略？",
+			Options:            []AskOption{{Label: "LRU", Recommended: true}, {Label: "LFU"}},
+			SelectionMode:      "single",
+			AllowCustomInput:   false,
+			AllowSkip:          true,
+			DefaultOptionIndex: &defIdx,
+		}},
 	})
 	if err != nil {
 		t.Fatalf("valid input failed: %v", err)
 	}
-	// 越界/未开放自定义输入必须拒收。
-	if _, _, _, err := CheckAskReply(in, AskUserReply{Answer: "自定义值"}); err == nil {
+	if in.Questions[0].ID != "q1" || in.Questions[0].Kind != AskKindChoice {
+		t.Fatalf("expected auto ID q1 and default kind choice, got %+v", in.Questions[0])
+	}
+	// 未开放自定义输入与越界选项索引必须拒收。
+	if _, _, _, err := CheckAskReply(in, AskUserReply{Outcome: AskOutcomeAnswered, Answers: []AskAnswer{{QuestionID: "q1", CustomText: "自定义值"}}}); err == nil {
 		t.Fatalf("expected custom input rejection")
 	}
-	// 合法单选通过。
-	sum, text, status, err := CheckAskReply(in, AskUserReply{Answer: "LFU"})
-	if err != nil || status != "" || !strings.Contains(text, "LFU") || !strings.Contains(sum, "LFU") {
+	if _, _, _, err := CheckAskReply(in, AskUserReply{Outcome: AskOutcomeAnswered, Answers: []AskAnswer{{QuestionID: "q1", Selected: []int{9}}}}); err == nil {
+		t.Fatalf("expected out-of-range selected index rejection")
+	}
+	// 合法单选通过且纯预设选择不前置强提示。
+	sum, text, status, err := CheckAskReply(in, AskUserReply{
+		Outcome: AskOutcomeAnswered,
+		Answers: []AskAnswer{{QuestionID: "q1", Selected: []int{1}}},
+	})
+	if err != nil || status != "" || !strings.Contains(text, "LFU") || !strings.Contains(sum, "LFU") || strings.Contains(text, "IMPORTANT:") {
 		t.Fatalf("single select failed: sum=%q text=%q status=%q err=%v", sum, text, status, err)
 	}
 	// 跳过采用默认项。
-	_, text, status, err = CheckAskReply(in, AskUserReply{Skipped: true})
+	_, text, status, err = CheckAskReply(in, AskUserReply{
+		Outcome: AskOutcomeAnswered,
+		Answers: []AskAnswer{{QuestionID: "q1", Skipped: true}},
+	})
 	if err != nil || status != "" || !strings.Contains(text, "LRU") {
 		t.Fatalf("skip default failed: text=%q status=%q err=%v", text, status, err)
 	}
 	// 取消返回 denied（「已取消」），超时返回 unanswered：有默认/推荐项时自动回传推荐项，无推荐项时回退「没人回答」。
-	sum, _, status, err = CheckAskReply(in, AskUserReply{Declined: true})
+	sum, _, status, err = CheckAskReply(in, AskUserReply{Outcome: AskOutcomeDismissed})
 	if err != nil || status != "denied" || sum != "已取消" {
 		t.Fatalf("declined expected denied/已取消: sum=%q status=%q err=%v", sum, status, err)
 	}
-	sum, text, status, err = CheckAskReply(in, AskUserReply{Expired: true})
+	sum, text, status, err = CheckAskReply(in, AskUserReply{Outcome: AskOutcomeExpired})
 	if err != nil || status != "unanswered" || sum != "超时未作答（按推荐：LRU）" || !strings.Contains(text, "5 minutes") || !strings.Contains(text, "LRU") {
 		t.Fatalf("expired with default/recommended expected auto-adopt LRU: sum=%q text=%q status=%q err=%v", sum, text, status, err)
 	}
 	recOnlyIn, err := ValidateAskUserInput(AskUserInput{
-		Question: "选哪种压缩算法？",
-		Options:  []AskOption{{Label: "gzip"}, {Label: "zstd", Recommended: true}},
+		Questions: []AskQuestion{{
+			Question: "选哪种压缩算法？",
+			Options:  []AskOption{{Label: "gzip"}, {Label: "zstd", Recommended: true}},
+		}},
 	})
 	if err != nil {
 		t.Fatalf("recOnlyIn failed: %v", err)
 	}
-	sum, text, status, err = CheckAskReply(recOnlyIn, AskUserReply{Expired: true})
+	sum, text, status, err = CheckAskReply(recOnlyIn, AskUserReply{Outcome: AskOutcomeExpired})
 	if err != nil || status != "unanswered" || sum != "超时未作答（按推荐：zstd）" || !strings.Contains(text, "zstd") {
 		t.Fatalf("expired with recommended only expected auto-adopt zstd: sum=%q text=%q status=%q err=%v", sum, text, status, err)
 	}
 
-	// 多选允许自定义输入（无默认且无推荐项时，超时回退「没人回答」）。
+	// 多选允许预设项叠加自定义输入，且自定义输入自动触发语气强化前缀。
 	multiIn, err := ValidateAskUserInput(AskUserInput{
-		Question:         "勾选目标平台",
-		Options:          []AskOption{{Label: "macOS"}, {Label: "Windows"}},
-		SelectionMode:    "multi",
-		AllowCustomInput: true,
+		Questions: []AskQuestion{{
+			Question:         "勾选目标平台",
+			Options:          []AskOption{{Label: "macOS"}, {Label: "Windows"}},
+			SelectionMode:    "multi",
+			AllowCustomInput: true,
+		}},
 	})
 	if err != nil {
 		t.Fatalf("multi input failed: %v", err)
 	}
-	sum, text, status, err = CheckAskReply(multiIn, AskUserReply{Expired: true})
+	sum, text, status, err = CheckAskReply(multiIn, AskUserReply{Outcome: AskOutcomeExpired})
 	if err != nil || status != "unanswered" || sum != "没人回答" || !strings.Contains(text, "5 minutes") {
 		t.Fatalf("expired without recommended expected unanswered/没人回答: sum=%q text=%q status=%q err=%v", sum, text, status, err)
 	}
-	_, text, _, err = CheckAskReply(multiIn, AskUserReply{Answer: []any{"macOS", "Linux"}})
-	if err != nil || !strings.Contains(text, "macOS, Linux") {
-		t.Fatalf("multi reply failed: text=%q err=%v", text, err)
+	_, text, _, err = CheckAskReply(multiIn, AskUserReply{
+		Outcome: AskOutcomeAnswered,
+		Answers: []AskAnswer{{QuestionID: "q1", Selected: []int{0}, CustomText: "Linux"}},
+	})
+	if err != nil || !strings.Contains(text, "macOS, Linux") || !strings.Contains(text, "IMPORTANT:") {
+		t.Fatalf("multi reply with custom text failed: text=%q err=%v", text, err)
+	}
+}
+
+func TestAskUserMultiQuestionSchemaAndToneEscalation(t *testing.T) {
+	// 1. 校验 1..4 题、三题型（choice/text/number）、显式与自动 ID 去重、Header <= 16 rune、Preview <= 8 KiB 与严格 HTTPS AskAction。
+	minV, maxV, stepV := 0.0, 100.0, 0.5
+	in, err := ValidateAskUserInput(AskUserInput{
+		Questions: []AskQuestion{
+			{
+				ID:       "q2",
+				Header:   "引擎",
+				Question: "选择存储引擎",
+				Kind:     AskKindChoice,
+				Options: []AskOption{
+					{Label: "SQLite", Recommended: true, Preview: "```sql\nPRAGMA journal_mode=WAL;\n```"},
+					{Label: "Postgres"},
+				},
+			},
+			{
+				Header:      "约束说明",
+				Question:    "请补充特殊约束",
+				Kind:        AskKindText,
+				Placeholder: "例如兼容旧 schema",
+			},
+			{
+				Header:   "并发上限",
+				Question: "期望最大并发度？",
+				Kind:     AskKindNumber,
+				Min:      &minV,
+				Max:      &maxV,
+				Step:     &stepV,
+				Unit:     "workers",
+			},
+			{
+				Header:    "迁移",
+				Question:  "是否迁移旧数据？",
+				Options:   []AskOption{{Label: "需要"}, {Label: "不需要"}},
+				AllowSkip: true,
+			},
+		},
+		Action: &AskAction{
+			URL:   "https://auth.example.com:8443/device",
+			Label: "打开授权页",
+		},
+	})
+	if err != nil {
+		t.Fatalf("valid 4-question input failed: %v", err)
+	}
+	if in.Questions[0].ID != "q2" || in.Questions[1].ID != "q1" || in.Questions[2].ID != "q3" || in.Questions[3].ID != "q4" {
+		t.Fatalf("auto ID assignment collided with explicit q2: %+v", []string{in.Questions[0].ID, in.Questions[1].ID, in.Questions[2].ID, in.Questions[3].ID})
+	}
+	if gotHost := in.Action.DisplayHost(); gotHost != "auth.example.com:8443" {
+		t.Fatalf("DisplayHost(non-443) = %q, want auth.example.com:8443", gotHost)
+	}
+	if gotHost := (AskAction{URL: "https://docs.example.com:443/guide"}).DisplayHost(); gotHost != "docs.example.com" {
+		t.Fatalf("DisplayHost(443) = %q, want docs.example.com", gotHost)
+	}
+	for _, badURL := range []string{
+		"",
+		"http://example.com",
+		"https://user:pass@example.com/a",
+		"https://example.com/has space",
+		"https://example.com/ctrl\n",
+		"javascript:alert(1)",
+	} {
+		if host := (AskAction{URL: badURL}).DisplayHost(); host != "" {
+			t.Fatalf("DisplayHost(%q) = %q, want empty", badURL, host)
+		}
+	}
+
+	// 2. 非法 schema 拦截：>4 题、单选项自纠偏提示、text/number 带 options、超长 Header/Preview、非法 Min/Max/Step。
+	fiveQs := make([]AskQuestion, MaxAskUserQuestions+1)
+	for i := range fiveQs {
+		fiveQs[i] = AskQuestion{Kind: AskKindText, Question: "q"}
+	}
+	if _, err := ValidateAskUserInput(AskUserInput{Questions: fiveQs}); err == nil {
+		t.Fatal("expected >4 questions rejected")
+	}
+	if _, err := ValidateAskUserInput(AskUserInput{
+		Questions: []AskQuestion{{Question: "single opt", Options: []AskOption{{Label: "Only"}}}},
+	}); err == nil || !strings.Contains(err.Error(), "kind='text'") {
+		t.Fatalf("expected single-option self-correction hint, got %v", err)
+	}
+	badMin, badMax, zeroStep := 10.0, 2.0, 0.0
+	for i, bad := range []AskUserInput{
+		{Questions: []AskQuestion{{Kind: AskKindText, Question: "t", Options: []AskOption{{Label: "A"}, {Label: "B"}}}}},
+		{Questions: []AskQuestion{{Kind: AskKindNumber, Question: "n", Options: []AskOption{{Label: "A"}, {Label: "B"}}}}},
+		{Questions: []AskQuestion{{Kind: AskKindNumber, Question: "n", Min: &badMin, Max: &badMax}}},
+		{Questions: []AskQuestion{{Kind: AskKindNumber, Question: "n", Step: &zeroStep}}},
+		{Questions: []AskQuestion{{Kind: AskKindText, Header: strings.Repeat("标", MaxAskHeaderRunes+1), Question: "h"}}},
+		{Questions: []AskQuestion{{Question: "p", Options: []AskOption{{Label: "A", Preview: strings.Repeat("x", MaxAskOptionPreviewBytes+1)}, {Label: "B"}}}}},
+		{Questions: []AskQuestion{{ID: "dup", Kind: AskKindText, Question: "a"}, {ID: "dup", Kind: AskKindText, Question: "b"}}},
+		{Questions: []AskQuestion{{Kind: AskKindText, Question: "a"}}, Action: &AskAction{URL: "http://insecure.example.com"}},
+	} {
+		if _, err := ValidateAskUserInput(bad); err == nil {
+			t.Fatalf("expected bad AskUserInput #%d rejected", i)
+		}
+	}
+
+	// 3. 差异化语气强化验证：
+	// (a) 纯预设选项 + 数值 0（验证 *float64 区分 0 与未答）+ 跳过且无 Notes -> 精炼结果，不带 IMPORTANT 前缀。
+	presetOnlyIn, err := ValidateAskUserInput(AskUserInput{
+		Questions: []AskQuestion{
+			{ID: "q1", Header: "策略", Question: "选策略", Options: []AskOption{{Label: "A", Recommended: true}, {Label: "B"}}},
+			{ID: "q2", Header: "重试", Question: "重试次数", Kind: AskKindNumber, Min: &minV, Max: &maxV, Unit: "次"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("presetOnlyIn failed: %v", err)
+	}
+	zeroNum := 0.0
+	sum, txt, st, err := CheckAskReply(presetOnlyIn, AskUserReply{
+		Outcome: AskOutcomeAnswered,
+		Answers: []AskAnswer{
+			{QuestionID: "q2", Number: &zeroNum}, // 乱序按 QuestionID 精准对齐
+			{QuestionID: "q1", Selected: []int{1}},
+		},
+	})
+	if err != nil || st != "" || sum != "已回答 2 个问题" || strings.Contains(txt, "IMPORTANT:") || !strings.Contains(txt, "0 次") || !strings.Contains(txt, "B") {
+		t.Fatalf("preset+number(0) reply unexpected: sum=%q txt=%q st=%q err=%v", sum, txt, st, err)
+	}
+
+	// (b) 预设选项附带 Notes -> 必须触发语气强化前缀并透传 Notes。
+	_, txtNotes, _, err := CheckAskReply(presetOnlyIn, AskUserReply{
+		Outcome: AskOutcomeAnswered,
+		Answers: []AskAnswer{
+			{QuestionID: "q1", Selected: []int{0}, Notes: "不要改动历史迁移表"},
+			{QuestionID: "q2", Number: &zeroNum},
+		},
+	})
+	if err != nil || !strings.Contains(txtNotes, "IMPORTANT:") || !strings.Contains(txtNotes, "不要改动历史迁移表") {
+		t.Fatalf("notes must escalate tone: txt=%q err=%v", txtNotes, err)
+	}
+
+	// (c) 含 Kind == text 的多题作答 -> 必须触发语气强化前缀。
+	workers := 8.0
+	sum, txtText, _, err := CheckAskReply(in, AskUserReply{
+		Outcome: AskOutcomeAnswered,
+		Answers: []AskAnswer{
+			{QuestionID: "q2", Selected: []int{1}},
+			{QuestionID: "q1", CustomText: "优先保证零停机"},
+			{QuestionID: "q3", Number: &workers},
+			{QuestionID: "q4", Skipped: true},
+		},
+	})
+	if err != nil || sum != "已回答 3/4 个问题" || !strings.Contains(txtText, "IMPORTANT:") || !strings.Contains(txtText, "优先保证零停机") || !strings.Contains(txtText, "8 workers") {
+		t.Fatalf("multi-question text reply unexpected: sum=%q txt=%q err=%v", sum, txtText, err)
+	}
+
+	// (d) replied_in_chat -> 必须触发专属直回强约束前缀并保留用户原文。
+	sum, txtChat, st, err := CheckAskReply(in, AskUserReply{
+		Outcome:     AskOutcomeRepliedInChat,
+		ChatMessage: "先别迁移数据库，改为加一个内存开关。",
+	})
+	if err != nil || st != "" || sum != "已在对话中回复" || !strings.Contains(txtChat, "IMPORTANT:") || !strings.Contains(txtChat, "replied directly in chat") || !strings.Contains(txtChat, "先别迁移数据库") {
+		t.Fatalf("replied_in_chat unexpected: sum=%q txt=%q st=%q err=%v", sum, txtChat, st, err)
+	}
+	if _, _, _, err := CheckAskReply(in, AskUserReply{Outcome: AskOutcomeRepliedInChat, ChatMessage: "   "}); err == nil {
+		t.Fatal("empty replied_in_chat chatMessage must be rejected")
+	}
+
+	// (e) bypass / delegated 5 分钟超时自动推进辅助：优先按推荐项继续，无推荐项给安全默认回退引导。
+	sum, txtExp, st := BuildAskAutoProceedResult(in)
+	if st != "unanswered" || sum != "超时未作答（按推荐继续）" || !strings.Contains(txtExp, "SQLite") || !strings.Contains(txtExp, "No default specified") {
+		t.Fatalf("BuildAskAutoProceedResult unexpected: sum=%q txt=%q st=%q", sum, txtExp, st)
 	}
 }
 

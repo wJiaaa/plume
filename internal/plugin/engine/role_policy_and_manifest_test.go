@@ -115,7 +115,7 @@ func TestExternalEngineRoleEnforcementAndManifest(t *testing.T) {
 
 	req := agent.TurnRequest{
 		SessionID:  sum.ID,
-		Permission: agent.PermissionFull,
+		Permission: agent.PermissionBypass,
 		Scope:      workspace.Scope{CWD: sum.CWD},
 		Prompt: agent.PromptConfig{
 			CustomInstructions: "USER_CUSTOM_INSTRUCTIONS_SECRET",

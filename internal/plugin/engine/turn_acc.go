@@ -310,6 +310,13 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		})
 	case "tool_use_delta":
 		tc.partial.WriteString(ev.Text)
+		// 因为外部 CLI 常在流式拼完参数后、发出 tool_start 前就触发 MCPVerified 预审回调，
+		// 所以一旦增量 JSON 对象闭合合法即提前向 ToolSession 刷新终态参数收据，消除先审后跑时序失配。
+		if tc.isPlumeMCP && acc.toolSession != nil && len(tc.input) == 0 {
+			if trimmed := strings.TrimSpace(tc.partial.String()); strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+				acc.toolSession.AnnounceEngineCall(id, tc.name, json.RawMessage(trimmed))
+			}
+		}
 		if ev.Text != "" {
 			return func() { callIf2(acc.cb.OnToolUseDelta, id, ev.Text) }
 		}

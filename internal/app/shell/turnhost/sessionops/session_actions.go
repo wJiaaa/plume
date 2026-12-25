@@ -407,7 +407,7 @@ func ForgetSessionScratchAsync(s *state.App, ids ...string) {
 		}()
 	}
 	for _, id := range ids {
-		ClearSessionPermissionOverride(s, id)
+		s.AgentRuntime.Workflow.ClearSessionPerm(id)
 	}
 	if s.RT.Agent != nil {
 		for _, id := range ids {

@@ -61,21 +61,26 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 			if err != nil || !app.IsApproved() {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "denied")
 			}
-			ans, err := run.AskHuman(ctx, pluginsdk.AskHumanRequest{Question: "target?"})
-			if err != nil || !ans.Answered {
+			ans, err := run.AskHuman(ctx, pluginsdk.AskHumanRequest{
+				Questions: []pluginsdk.AskHumanQuestion{{ID: "q1", Kind: pluginsdk.AskHumanKindText, Question: "target?"}},
+			})
+			if err != nil || ans.Outcome != pluginsdk.AskHumanOutcomeAnswered || len(ans.Answers) != 1 {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "declined")
 			}
-			if err := run.SessionStore().Set(ctx, "answer", ans.Answer); err != nil {
+			if err := run.SessionStore().Set(ctx, "answer", ans.Answers[0].CustomText); err != nil {
 				return pluginapi.EngineTurnResult{}, err
 			}
-			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "ok:" + ans.Answer}); err != nil {
+			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{Kind: "text", Text: "ok:" + ans.Answers[0].CustomText}); err != nil {
 				return pluginapi.EngineTurnResult{}, err
 			}
-			return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok:" + ans.Answer}, nil
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok:" + ans.Answers[0].CustomText}, nil
 		},
 		SteerTurn: func(_ context.Context, req pluginapi.EngineTurnSteerRequest, _ *pluginsdk.Host) (pluginapi.EngineTurnSteerResponse, error) {
 			steerCh <- req.Text
 			return pluginapi.EngineTurnSteerResponse{Accepted: true, Message: "delivered"}, nil
+		},
+		UpdateTurnPermission: func(_ context.Context, req pluginapi.EngineTurnPermissionRequest, _ *pluginsdk.Host) (pluginapi.EngineTurnPermissionResponse, error) {
+			return pluginapi.EngineTurnPermissionResponse{Accepted: true, Generation: req.Generation, Message: "updated:" + req.PermissionMode}, nil
 		},
 		CancelTurn: func(_ context.Context, body pluginapi.EngineTurnCancelBody, _ *pluginsdk.Host) error {
 			cancelCh <- body
@@ -94,7 +99,10 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 			return pluginsdk.ApproveResult{Decision: pluginsdk.ApproveDecisionAllowOnce}, nil
 		}),
 		plugintest.WithAskHumanHandler(func(_ context.Context, _ pluginsdk.AskHumanRequest) (pluginsdk.AskHumanResult, error) {
-			return pluginsdk.AskHumanResult{Answered: true, Answer: "staging"}, nil
+			return pluginsdk.AskHumanResult{
+				Outcome: pluginsdk.AskHumanOutcomeAnswered,
+				Answers: []pluginsdk.AskHumanAnswer{{QuestionID: "q1", CustomText: "staging"}},
+			}, nil
 		}),
 		plugintest.WithEngineEventHandler(func(ev pluginapi.EngineTurnEvent) {
 			liveMu.Lock()
@@ -144,6 +152,12 @@ func TestHarnessEngineModelsTurnEventsSteerAndCancel(t *testing.T) {
 	case <-turnEntered:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for steer turn start")
+	}
+	permResp, err := h.UpdateEngineTurnPermission(pluginapi.EngineTurnPermissionRequest{
+		TurnID: "t-steer", EngineID: "demo", PermissionMode: "bypass", Generation: 2,
+	})
+	if err != nil || !permResp.Accepted || permResp.Generation != 2 || permResp.Message != "updated:bypass" {
+		t.Fatalf("UpdateEngineTurnPermission failed: %+v err=%v", permResp, err)
 	}
 	steerResp, err := h.SteerEngineTurn(pluginapi.EngineTurnSteerRequest{TurnID: "t-steer", EngineID: "demo", Text: "pivot"})
 	if err != nil || !steerResp.Accepted || steerResp.Message != "delivered" {
@@ -341,15 +355,15 @@ func TestHarnessV21ExperienceRoundtrip(t *testing.T) {
 			// 验证假宿主同样拦截绕过 SDK 校验的原始非法 actionUrl。
 			var perr *pluginapi.Error
 			if _, err := run.Host.Capability(ctx, pluginapi.CapHumanRequest, "ask", run.Request.TurnID, run.Request.SessionID,
-				json.RawMessage(`{"question":"phish","actionUrl":"https://user:pass@example.com/auth"}`)); !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
+				json.RawMessage(`{"questions":[{"kind":"text","question":"phish"}],"actionUrl":"https://user:pass@example.com/auth"}`)); !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidArgument {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "fake host did not reject invalid actionUrl")
 			}
 			ans, err := run.AskHuman(ctx, pluginsdk.AskHumanRequest{
-				Question:    "Verify login",
+				Questions:   []pluginsdk.AskHumanQuestion{{ID: "q1", Kind: pluginsdk.AskHumanKindText, Question: "Verify login"}},
 				ActionURL:   "https://auth.example.com/device",
 				ActionLabel: "Sign in",
 			})
-			if err != nil || !ans.Answered || ans.Answer != "signed-in" {
+			if err != nil || ans.Outcome != pluginsdk.AskHumanOutcomeAnswered || len(ans.Answers) != 1 || ans.Answers[0].CustomText != "signed-in" {
 				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "askHuman mismatch")
 			}
 			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{
@@ -375,7 +389,10 @@ func TestHarnessV21ExperienceRoundtrip(t *testing.T) {
 		plugintest.WithAllCapabilities(),
 		plugintest.WithAskHumanHandler(func(_ context.Context, req pluginsdk.AskHumanRequest) (pluginsdk.AskHumanResult, error) {
 			seenAsk = req
-			return pluginsdk.AskHumanResult{Answered: true, Answer: "signed-in"}, nil
+			return pluginsdk.AskHumanResult{
+				Outcome: pluginsdk.AskHumanOutcomeAnswered,
+				Answers: []pluginsdk.AskHumanAnswer{{QuestionID: "q1", CustomText: "signed-in"}},
+			}, nil
 		}),
 	)
 	mResp, err := h.ListEngineModels("")

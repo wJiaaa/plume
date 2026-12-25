@@ -21,11 +21,12 @@ const (
 // 保证外部引擎调用与原生工具调用共用 BeforeTool/AfterTool、JSON Schema 参数校验与只读门控。
 type ToolExecutor func(ctx context.Context, tc *agent.ToolContext, name string, argsRaw json.RawMessage) agent.ToolOutput
 
-// ServerConfig 配置本地 MCP 工具桥服务器的注册表、会话过滤源、执行管线与身份元数据。
+// ServerConfig 配置本地 MCP 工具桥服务器的注册表、会话过滤源、执行管线、已宣告调用回调与身份元数据。
 type ServerConfig struct {
 	Registry          *agent.Registry
 	SessionToolFilter func() agent.SessionToolFilter
 	ToolExecutor      ToolExecutor
+	OnCallAnnounced   func(sessionID, turnID, callID, canonicalTool string, input json.RawMessage)
 	ServerName        string
 	ServerVersion     string
 	Instructions      string
@@ -44,6 +45,7 @@ type TurnBinding struct {
 	IsTopLevel      bool
 	ReadOnly        bool
 	PlanMode        bool
+	Unattended      bool
 	AllowedTools    map[string]struct{}
 	HasAllowedTools bool
 	ToolCtx         *agent.ToolContext

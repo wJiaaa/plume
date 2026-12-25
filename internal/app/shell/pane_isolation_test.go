@@ -136,12 +136,12 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 	seedPopoutParityModels(h.app)
-	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
+	h.app.Prefs.PermissionMode = string(agent.PermissionBypass)
 
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	dirC := t.TempDir()
-	writeProjectPermConfig(t, dirA, string(agent.PermissionFull))
+	writeProjectPermConfig(t, dirA, string(agent.PermissionBypass))
 	writeProjectPermConfig(t, dirB, string(agent.PermissionAuto))
 	writeProjectPermConfig(t, dirC, string(agent.PermissionAsk))
 
@@ -229,7 +229,7 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	permA, tightA, _ := h.app.chat.tools.EffectivePermission(sumA.ID)
 	permB, tightB, _ := h.app.chat.tools.EffectivePermission(sumB.ID)
 	permC, tightC, _ := h.app.chat.tools.EffectivePermission(sumC.ID)
-	if permA != agent.PermissionFull || tightA || permB != agent.PermissionAuto || !tightB || permC != agent.PermissionAsk || !tightC {
+	if permA != agent.PermissionBypass || tightA || permB != agent.PermissionAuto || !tightB || permC != agent.PermissionAsk || !tightC {
 		t.Fatalf("三窗格目录权限解析异常：A=(%v,%v) B=(%v,%v) C=(%v,%v)", permA, tightA, permB, tightB, permC, tightC)
 	}
 
@@ -265,8 +265,8 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	popoutApprovalTester.Frame()
 	select {
 	case dec := <-respC:
-		if dec != agent.DecisionAllowOnce {
-			t.Fatalf("弹出窗审批应返回 DecisionAllowOnce，实际=%v", dec)
+		if dec.Verdict != agent.VerdictAllowOnce {
+			t.Fatalf("弹出窗审批应返回 VerdictAllowOnce，实际=%+v", dec)
 		}
 	default:
 		t.Fatal("弹出窗点击允许后应立即向 respC 发送决策")

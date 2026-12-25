@@ -375,6 +375,19 @@ func (r *AgentRegistry) SteerTurn(ctx context.Context, pluginID string, req plug
 	return r.invoker.SteerEngineTurn(callCtx, pid, req)
 }
 
+// UpdateTurnPermission 向运行中的外部引擎回合下发权限实时切换控制请求（engine.turn_permission）。
+func (r *AgentRegistry) UpdateTurnPermission(ctx context.Context, pluginID string, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error) {
+	callCtx, pid, err := r.prepareCall(ctx, pluginID)
+	if err != nil {
+		return pluginapi.EngineTurnPermissionResponse{}, err
+	}
+	permInv, ok := r.invoker.(EnginePermissionInvoker)
+	if !ok {
+		return pluginapi.EngineTurnPermissionResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "engine invoker does not support live permission updates")
+	}
+	return permInv.UpdateEnginePermission(callCtx, pid, req)
+}
+
 // CancelTurn 请求中止指定插件的活跃引擎回合。
 func (r *AgentRegistry) CancelTurn(pluginID string, body pluginapi.EngineTurnCancelBody) error {
 	_, pid, err := r.prepareCall(nil, pluginID)

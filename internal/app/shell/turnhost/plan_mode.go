@@ -21,6 +21,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/infra/locales"
 )
 
@@ -219,14 +220,22 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 	if !ok && (wantHarnessID != "" || chosenModelID != "") {
 		return fmt.Errorf("plan handoff bound engine/model unavailable (harness=%q model=%q); refusing silent fallback", wantHarnessID, chosenModelID)
 	}
-	// 继承原会话审批档位，确保外部引擎与权限模式完整带入新执行会话。
-	inheritedPerm := sessionops.ResolveSessionBasePermission(a, src.ID)
+	// 继承原会话显式权限选择（无显式覆写则保持空串继续跟随默认/父档位），并在交接成功后落盘确保重启一致。
+	var inheritedChoice approval.PermissionMode
+	if srcEntry, ok := a.AgentRuntime.Workflow.SessionPerm(src.ID); ok {
+		inheritedChoice = srcEntry.Choice
+		if srcEntry.HasPending {
+			inheritedChoice = srcEntry.PendingChoice
+		}
+	}
 	view, createdView := a.EnsureSessionView(created.ID)
 	if view == nil {
 		return fmt.Errorf("plan handoff session view unavailable for %q", created.ID)
 	}
-	prevPerm := view.PermOverride
-	view.PermOverride = inheritedPerm
+	prevEntry, hadPrevPerm := a.AgentRuntime.Workflow.SessionPerm(created.ID)
+	if inheritedChoice != "" {
+		a.AgentRuntime.Workflow.BeginSessionPermChange(created.ID, inheritedChoice, false)
+	}
 	a.InsertSessionSummary(created, 0)
 	rollbackUI := func(forgetReport bool) {
 		if forgetReport && rt.Collab != nil && rt.Collab.SpawnedReports() != nil {
@@ -234,8 +243,11 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 		}
 		if createdView {
 			a.DiscardNewSessionView(created.ID, view)
-		} else {
-			view.PermOverride = prevPerm
+		}
+		if hadPrevPerm {
+			a.AgentRuntime.Workflow.BeginSessionPermChange(created.ID, prevEntry.Choice, prevEntry.Saving)
+		} else if inheritedChoice != "" {
+			a.AgentRuntime.Workflow.ClearSessionPerm(created.ID)
 		}
 		a.RemoveSessionSummaries(map[string]bool{created.ID: true})
 	}
@@ -271,6 +283,11 @@ func startPlanHandoff(a *state.App, h *Host, startTurn sessionops.StartTurnFn, s
 		rollbackUI(true)
 		notifyDomains(a, kit.DomainSidebar, kit.DomainChat, kit.DomainComposer)
 		return fmt.Errorf("plan handoff start turn rejected")
+	}
+	if inheritedChoice != "" {
+		PersistSessionContextAsync(a.RT, created.ID, func(cur *session.ContextRecord) {
+			cur.PermissionMode = string(inheritedChoice)
+		})
 	}
 	if needModelSync || needHarnessSync {
 		var reloadSessions func()

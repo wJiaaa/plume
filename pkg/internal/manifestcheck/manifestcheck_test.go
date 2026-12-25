@@ -380,3 +380,16 @@ func TestCheckInterceptorExpandedPhaseDedup(t *testing.T) {
 		t.Fatal("tool.execute(after) overlapping both must fail")
 	}
 }
+
+func TestCheckRolePermissionCeilingBypass(t *testing.T) {
+	for _, ceiling := range []string{"", "ask", "auto", "bypass"} {
+		if err := CheckRole("worker", "Execute tasks.", "inherit", nil, nil, ceiling, "none", nil, nil); err != nil {
+			t.Fatalf("CheckRole permissionCeiling=%q should pass, got %v", ceiling, err)
+		}
+	}
+	for _, bad := range []string{"full", "root", "BYPASS"} {
+		if err := CheckRole("worker", "Execute tasks.", "inherit", nil, nil, bad, "none", nil, nil); err == nil {
+			t.Fatalf("CheckRole permissionCeiling=%q must be rejected", bad)
+		}
+	}
+}

@@ -82,31 +82,60 @@ func applyProjectSecurityAndPerm(res *ProjectConfig, data map[string]any, global
 		res.Loosened = append(res.Loosened, "alwaysAllow")
 		res.Warnings = append(res.Warnings, locales.ProjectCfgSensitiveIgnored("alwaysAllow"))
 	}
-	// 3. permissionMode：仅允许收紧，禁止放宽。
+	// 3. permissionMode：项目 .plume/config.json 仅认 ask / auto 两档收紧上限（禁止 bypass 与未知值）。
+	// 无论全局默认是否与项目上限同档，都保留 res.PermissionMode 的原始有效上限，
+	// 确保全局 auto + 项目 auto 时单对话开启 bypass 仍被项目上限准确钳制为 auto。
 	pm, ok := data["permissionMode"].(string)
 	if !ok || strings.TrimSpace(pm) == "" {
 		return
 	}
 	pm = strings.TrimSpace(pm)
-	if _, valid := permStrictness(pm); !valid {
+	pmLow := strings.ToLower(pm)
+	if pmLow == "bypass" {
+		res.Loosened = append(res.Loosened, "permissionMode")
+		res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
+		return
+	}
+	projCap, capRank, validCap := projectCapMode(pmLow)
+	if !validCap {
 		res.Loosened = append(res.Loosened, "permissionMode")
 		res.Warnings = append(res.Warnings, locales.ProjectCfgInvalidPermissionMode(sanitizeConfigToken(pm)))
 		return
 	}
-	effGlobal := strings.TrimSpace(global.PermissionMode)
-	if effGlobal == "" {
-		effGlobal = PermAuto
-	}
-	eff, tightened := EffectivePermission(effGlobal, pm)
-	if tightened {
-		res.PermissionMode = eff
+	effGlobal, globalRank := normalizeGlobalPermMode(global.PermissionMode)
+	res.PermissionMode = projCap
+	switch {
+	case capRank < globalRank:
 		res.Overrides = append(res.Overrides, ConfigOverride{
 			Key: "permissionMode", Kind: "scalar",
-			ProjectValue: briefJSON(eff), GlobalValue: briefJSON(effGlobal),
+			ProjectValue: briefJSON(projCap), GlobalValue: briefJSON(effGlobal),
 		})
-	} else if pm != eff {
+	case capRank > globalRank:
+		// 相对全局默认不能放宽，仍告警并记入 Loosened；同时保留合法上限值以约束单对话 bypass。
 		res.Loosened = append(res.Loosened, "permissionMode")
 		res.Warnings = append(res.Warnings, locales.ProjectCfgLoosenPermissionIgnored(strconv.Quote(pm)))
+	}
+}
+
+func projectCapMode(mode string) (capMode string, rank int, ok bool) {
+	switch mode {
+	case PermAsk:
+		return PermAsk, 0, true
+	case PermAuto:
+		return PermAuto, 1, true
+	default:
+		return "", 0, false
+	}
+}
+
+func normalizeGlobalPermMode(mode string) (string, int) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case PermAsk:
+		return PermAsk, 0
+	case "bypass":
+		return "bypass", 2
+	default:
+		return PermAuto, 1
 	}
 }
 

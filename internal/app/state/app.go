@@ -235,9 +235,6 @@ func (a *App) SyncRuntimeConfig() {
 // SavePreferences 在主线程上同步只读配置快照并拍下当前偏好 JSON，交由后台顺序写入器落盘。
 func (a *App) SavePreferences() {
 	a.SyncRuntimeConfig()
-	if a.RT != nil && a.RT.Data != nil && a.RT.Data.AlwaysAllow != nil {
-		a.Prefs.AlwaysAllow = a.RT.Data.AlwaysAllow.List()
-	}
 	a.SyncSettingsSignals()
 	body, err := json.MarshalIndent(a.Prefs, "", "  ")
 	if err != nil {

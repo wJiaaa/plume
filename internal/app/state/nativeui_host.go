@@ -24,7 +24,7 @@ type NativeActionExecRequest struct {
 	Proposal         workflow.NativeActionProposal
 	CurrentSessionID string // 实际发生点击的会话 ID（留空则回退 ActiveSessionID）
 	CurrentEpoch     uint64 // 可选显式当前世代（存在持久化 Store 时以 Store 权威 Epoch 为准）
-	PermissionMode   string // 当前会话有效权限档位（"ask"|"auto"|"full"）
+	PermissionMode   string // 当前会话有效权限档位（"ask"|"auto"|"bypass"）
 	ReadOnly         bool   // 当前会话有效只读态
 	UserGesture      bool   // 必须为真实用户手势点击，模型提案绝不可自动执行
 }

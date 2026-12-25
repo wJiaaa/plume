@@ -139,6 +139,7 @@ type ContextRecord struct {
 	Runs                []CompactionRun       `json:"runs,omitempty"`
 	Estimate            *ContextEstimate      `json:"estimate,omitempty"`
 	PlanMode            bool                  `json:"planMode,omitempty"`
+	PermissionMode      string                `json:"permissionMode,omitempty"`
 	DismissedChoiceCard string                `json:"dismissedChoiceCard,omitempty"`
 	PendingPlanHandoff  *RecordDeliveryMeta   `json:"pendingPlanHandoff,omitempty"`
 }
@@ -155,6 +156,7 @@ func (r ContextRecord) IsEmpty() bool {
 		len(r.Runs) == 0 &&
 		r.Estimate == nil &&
 		!r.PlanMode &&
+		r.PermissionMode == "" &&
 		r.DismissedChoiceCard == "" &&
 		r.PendingPlanHandoff == nil
 }
@@ -495,12 +497,40 @@ func (s *Store) AppendCompactionAtomic(
 	return appended, err
 }
 
+// SetSessionPermissionMode 原子更新会话级权限覆盖档位（"" 表示跟随默认，"ask" / "auto" / "bypass"）。
+// 当 tightened 为真（权限收紧）时，在同一写锁内递增 PolicyRevision（拦截并发旧世代在途请求），
+// 且若已绑定外部引擎则同步置 PendingReset=true 供空闲外部 CLI 下一轮按干净状态重建。
+func (s *Store) SetSessionPermissionMode(ctx context.Context, sessionID, mode string, tightened bool) error {
+	if s == nil || s.eng == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	norm := strings.ToLower(strings.TrimSpace(mode))
+	switch norm {
+	case "", "ask", "auto", "bypass":
+	default:
+		norm = ""
+	}
+	return s.UpdateContext(ctx, sessionID, func(cur *ContextRecord) {
+		cur.PermissionMode = norm
+		if tightened {
+			cur.State.PolicyRevision++
+			if !cur.EngineBinding.IsZero() {
+				cp := *cur.EngineBinding
+				cp.PendingReset = true
+				cur.EngineBinding = &cp
+			}
+		}
+	})
+}
+
 // KeptContextRecordForRecords 根据仍存活的真实 Record 列表裁剪压缩边界、剪枝视图、拒收列表与运行记录。
-// 截断时递增 HistoryRevision 与 Epoch 并标记外部引擎待重置；分叉时生成独立子会话状态且绝不继承父会话外部引擎绑定。
+// 截断时递增 HistoryRevision 与 Epoch、保留会话权限覆盖并标记外部引擎待重置；
+// 分叉（remapSeq=true）时生成独立子会话状态、重置权限覆盖回到跟随默认且绝不继承父会话外部引擎绑定。
 // remapSeq=true（分叉重编号为 0..N-1）时将存活 CompactionRun.AfterSeq 精确重映射到新序号。
 func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq bool) ContextRecord {
 	var nextState ContextState
 	var nextBinding *EngineBinding
+	keptPermissionMode := ""
 	if remapSeq {
 		nextState = ContextState{
 			PersonaPresetID: rec.State.PersonaPresetID,
@@ -510,6 +540,7 @@ func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq
 		nextState = rec.State
 		nextState.HistoryRevision++
 		nextState.Epoch++
+		keptPermissionMode = rec.PermissionMode
 		if !rec.EngineBinding.IsZero() {
 			cp := *rec.EngineBinding
 			cp.PendingReset = true
@@ -517,11 +548,12 @@ func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq
 		}
 	}
 	if len(remaining) == 0 {
-		// 即使消息被全部截断，仍保留会话级版本演进、引擎重置标记、计划模式开关与已关闭选择卡记录。
+		// 即使消息被全部截断，仍保留会话级版本演进、引擎重置标记、计划模式开关、同会话权限覆盖与已关闭选择卡记录。
 		return ContextRecord{
 			State:               nextState,
 			EngineBinding:       nextBinding,
 			PlanMode:            rec.PlanMode,
+			PermissionMode:      keptPermissionMode,
 			DismissedChoiceCard: rec.DismissedChoiceCard,
 		}
 	}
@@ -530,6 +562,7 @@ func KeptContextRecordForRecords(rec ContextRecord, remaining []Record, remapSeq
 		EngineBinding:       nextBinding,
 		ViewsAt:             rec.ViewsAt,
 		PlanMode:            rec.PlanMode,
+		PermissionMode:      keptPermissionMode,
 		DismissedChoiceCard: rec.DismissedChoiceCard,
 	}
 	aliveTools := map[string]bool{}

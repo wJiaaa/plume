@@ -2,17 +2,24 @@ package turnhost
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/tools"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
 	corescripts "plume/internal/core/workspace/project/scripts"
 )
@@ -252,5 +259,144 @@ func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 	}
 	if len(a.PendingToasts) <= toastsBefore {
 		t.Fatal("ReadDir 真实错误应上报错误 Toast")
+	}
+}
+
+func TestDeliveryUndoInvalidatesReadStateAndQueuesOneShotReminder(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	cwd := t.TempDir()
+	sid := "sess-delivery-undo-remind"
+	t.Cleanup(func() { ClearDeliveryUndoReminder(sid) })
+
+	fileA := filepath.Join(cwd, "note.txt")
+	if err := os.WriteFile(fileA, []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr := filechanges.NewManager(dataDir)
+	before := "v1\n"
+	if err := os.WriteFile(fileA, []byte("v2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref := mgr.RecordAfterToolWrite(sid, cwd, fileA, &before, nil, "v2\n", "")
+	if ref == nil || len(ref.IDs) == 0 {
+		t.Fatalf("expected recorded change ref, got %+v", ref)
+	}
+
+	// 记录会话已读快照（落盘到 dataDir/read-files/）。
+	tools.MarkFileRead(dataDir, sid, fileA, false, true)
+	canonA := workspace.Canonical(fileA)
+	readFilesDir := filepath.Join(dataDir, "read-files")
+	hasPersistedRead := func() bool {
+		entries, err := os.ReadDir(readFilesDir)
+		if err != nil {
+			return false
+		}
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(readFilesDir, e.Name()))
+			if err != nil {
+				continue
+			}
+			var m map[string]json.RawMessage
+			if json.Unmarshal(raw, &m) == nil {
+				if _, ok := m[canonA]; ok {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !hasPersistedRead() {
+		t.Fatal("前置 MarkFileRead 应已将 note.txt 写入持久化 read-files 快照")
+	}
+
+	// 注册一次性交付撤销提醒 BeforePromptSubmit 钩子。
+	reg := agent.NewRegistry()
+	RegisterDeliveryUndoReminderHook(reg)
+	kern := agent.NewKernel(nil, reg)
+
+	origMsg := &state.ChatMessage{Id: 1, Mine: true, Text: "保留历史消息", Done: true}
+	view := &state.SessionView{Id: sid, Messages: []*state.ChatMessage{origMsg}}
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	a := &state.App{
+		RT:       rt,
+		DataDir:  dataDir,
+		Sessions: []session.Summary{{ID: sid, CWD: cwd}},
+		Views:    map[string]*state.SessionView{sid: view},
+	}
+	a.AgentRuntime.Workflow.FileChanges = mgr
+	a.AgentRuntime.Workflow.UndoConfirm = &statewf.DeliveryUndoConfirm{
+		SessionID: sid,
+		CWD:       cwd,
+		TurnKey:   "turn-undo-1",
+		ChangeIDs: ref.IDs,
+	}
+	ExecuteDeliveryUndo(a, nil)
+
+	// 1. 磁盘文件已还原为 v1。
+	gotDisk, err := os.ReadFile(fileA)
+	if err != nil || string(gotDisk) != "v1\n" {
+		t.Fatalf("交付撤销后文件应还原为 v1，got=%q err=%v", string(gotDisk), err)
+	}
+	// 2. 持久化与内存读状态均已失效（重启恢复后同样必须重读）。
+	if hasPersistedRead() {
+		t.Fatal("交付撤销后持久化 read-files 缓存必须清除已还原路径")
+	}
+	// 3. BeforePromptSubmit 钩子首轮一次性注入 <workspace_undo_notice>，次轮为空，且不改写对话历史消息。
+	firstCtx, _, firstBlocked := kern.RunBeforePromptSubmit(ctx, &agent.TurnRequest{SessionID: sid, Text: "继续修改"}, approval.PermissionAuto)
+	if firstBlocked || !strings.Contains(firstCtx, "<workspace_undo_notice>") || !strings.Contains(firstCtx, "note.txt") {
+		t.Fatalf("首轮 BeforePromptSubmit 应一次性注入撤销提醒，got=%q blocked=%v", firstCtx, firstBlocked)
+	}
+	secondCtx, _, secondBlocked := kern.RunBeforePromptSubmit(ctx, &agent.TurnRequest{SessionID: sid, Text: "下一轮"}, approval.PermissionAuto)
+	if secondBlocked || secondCtx != "" {
+		t.Fatalf("次轮 BeforePromptSubmit 不得重复注入撤销提醒，got=%q blocked=%v", secondCtx, secondBlocked)
+	}
+	if len(view.Messages) != 1 || view.Messages[0].Text != "保留历史消息" {
+		t.Fatalf("交付撤销提醒绝不得改写历史消息流，got=%+v", view.Messages)
+	}
+
+	// 4. 连文件撤回（ExecuteRevertWithFiles）还原磁盘后同样使已读快照失效。
+	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	revSess, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: cwd, Title: "Revert Test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Append(ctx, revSess.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "改 note.txt"}}})
+	if err := os.WriteFile(fileA, []byte("v3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ref2 := mgr.RecordAfterToolWrite(revSess.ID, cwd, fileA, &before, nil, "v3\n", "")
+	tools.MarkFileRead(dataDir, revSess.ID, fileA, false, true)
+	revRT := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
+	t.Cleanup(func() { revRT.Close(time.Second, nil, nil) })
+	revView := &state.SessionView{Id: revSess.ID, Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "改 note.txt"}}}
+	revApp := &state.App{
+		RT:        revRT,
+		DataDir:   dataDir,
+		CurrentID: revSess.ID,
+		Sessions:  []session.Summary{revSess},
+		Views:     map[string]*state.SessionView{revSess.ID: revView},
+	}
+	revApp.AgentRuntime.Workflow.FileChanges = mgr
+	revApp.AgentRuntime.Workflow.RevertModal = &statewf.RevertWithFilesState{
+		SessionID: revSess.ID,
+		CWD:       cwd,
+		Seq:       0,
+		ChangeIDs: ref2.IDs,
+	}
+	ExecuteRevertWithFiles(revApp, nil, true, nil)
+	if gotDisk2, err := os.ReadFile(fileA); err != nil || string(gotDisk2) != "v1\n" {
+		t.Fatalf("连文件撤回后文件应还原为 v1，got=%q err=%v", string(gotDisk2), err)
+	}
+	if hasPersistedRead() {
+		t.Fatal("连文件撤回后必须同步清理被还原文件的已读快照")
 	}
 }

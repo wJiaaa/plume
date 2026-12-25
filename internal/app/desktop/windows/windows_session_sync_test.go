@@ -507,3 +507,73 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 		t.Fatalf("独立会话窗应分别消费浅/深独立强调色：light=%v dark=%v", lightPal.Accent, darkPal.Accent)
 	}
 }
+
+func TestPopoutComposerSettlesPendingQuestionAndIgnoresSpecialPrefixes(t *testing.T) {
+	a := &state.App{
+		CurrentID:      "s-pop-ask",
+		RT:             &state.Runtime{Agent: &agent.Kernel{}},
+		Views:          map[string]*state.SessionView{"s-pop-ask": {Id: "s-pop-ask"}},
+		SessionWindows: map[string]*state.SessionPopoutWindow{},
+	}
+	sw := &state.SessionPopoutWindow{SessionID: "s-pop-ask"}
+	cp := sw.EnsurePane()
+	a.SessionWindows["s-pop-ask"] = sw
+
+	var answered []string
+	var sent []string
+	h := &Host{
+		SessionTurnHost: SessionTurnHost{
+			ModelForSession: func(string) (state.ComposerModel, bool) { return state.ComposerModel{Id: "m1"}, true },
+			TryAnswerPendingQuestionFromChat: func(sid, text string) bool {
+				answered = append(answered, sid+":"+text)
+				return true
+			},
+			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, rawText string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
+				sent = append(sent, rawText)
+				return true
+			},
+			ExpandComposerForSessionAsync: func(_ string, raw string, _ func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
+				return raw, commands.DeliveryDefault, "", false
+			},
+		},
+	}
+
+	// 1. 纯文本人类输入应走 TryAnswerPendingQuestionFromChat 结算挂起提问并清空草稿，不发新轮。
+	cp.Composer.Input = "选方案 A"
+	cleared := false
+	SubmitSessionWindowComposer(a, h, sw, "选方案 A", false, func(s string) { cleared = s == "" })
+	if len(answered) != 1 || answered[0] != "s-pop-ask:选方案 A" || len(sent) != 0 || !cleared {
+		t.Fatalf("纯文本应直回挂起提问且不发轮：answered=%v sent=%v cleared=%v", answered, sent, cleared)
+	}
+
+	// 2. later、斜杠/技能/文件前缀、带附件或引用均不得拦截，须照常走发轮路径。
+	for _, tc := range []struct {
+		name   string
+		text   string
+		later  bool
+		attach bool
+		quote  bool
+	}{
+		{"later_enqueue", "稍后处理", true, false, false},
+		{"slash_cmd", "/custom", false, false, false},
+		{"skill_prefix", "$review", false, false, false},
+		{"mention_prefix", "@main.go", false, false, false},
+		{"with_attachment", "看附件", false, true, false},
+		{"with_quote", "看引用", false, false, true},
+	} {
+		cp.Composer.Attachments = nil
+		cp.Composer.Quotes = nil
+		if tc.attach {
+			cp.Composer.Attachments = []state.PendingAttachment{{Name: "a.png"}}
+		}
+		if tc.quote {
+			cp.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "quoted"}}
+		}
+		beforeAns := len(answered)
+		beforeSent := len(sent)
+		SubmitSessionWindowComposer(a, h, sw, tc.text, tc.later, nil)
+		if len(answered) != beforeAns || len(sent) != beforeSent+1 {
+			t.Fatalf("场景 %s 不得拦截直回提问：answered=%v sent=%v", tc.name, answered, sent)
+		}
+	}
+}

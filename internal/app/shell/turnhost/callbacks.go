@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -38,79 +39,72 @@ type CallbackDeps struct {
 	OnSteeredRemoveItem     func(itemID string)
 }
 
-// isBackendSessionStewardActive 在后台审批协程通过原子探针与限时单行 SQLite 查询权威复核代管态；
-// 遇库查询报错或超时时 fail-closed 返回 true，且绝不触碰 state.App 任何主线程 UI 字段。
-func isBackendSessionStewardActive(rt *state.Runtime, sessionID string) bool {
-	if rt == nil {
-		return false
-	}
-	if rt.Ext != nil && rt.Ext.IsStewardActive() {
-		return true
-	}
-	if rt.Data == nil || rt.Data.Store == nil || strings.TrimSpace(sessionID) == "" {
-		return false
-	}
-	qctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	steward, err := rt.Data.Store.SessionSteward(qctx, sessionID)
-	if err != nil {
-		return true
-	}
-	return steward != ""
-}
-
-// BuildApprover 构造阻塞等待人工审批卡片回复或超时的 Approver 回调。
+// BuildApprover 构造统一 5 分钟超时的 Approver 回调（超时自动撤卡并返回包装 DeadlineExceeded 的 VerdictDeny）。
+// Steward 远端永久授权限制已统一归口 approval.ResolvePermission 的 MaxGrant == GrantOnce，不再在此重复剥离。
 func BuildApprover(d CallbackDeps) agent.Approver {
-	var rt *state.Runtime
-	if d.App != nil {
-		rt = d.App.RT
-	}
 	return func(actx context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		if req.SessionID == "" {
 			req.SessionID = d.SessionID
 		}
-		// 后端硬门禁：Steward 代管激活期强制剥离 AllowAlways，并在结算时二次复核降级。
-		if isBackendSessionStewardActive(rt, req.SessionID) {
-			req.AllowAlways = false
-		}
-		respCh, timeout := make(chan agent.ApprovalDecision, 1), d.ApprovalTimeout
+		respCh := make(chan agent.ApprovalDecision, 1)
+		timeout := d.ApprovalTimeout
 		if timeout <= 0 {
 			timeout = 5 * time.Minute
 		}
 		if err := enqueueAfterReplyReveal(actx, d.App, d.UpdateAndNotify, req.SessionID, func() {
 			chattools.EnqueueApproval(d.App, req, respCh, time.Now().Add(timeout))
 		}); err != nil {
-			return agent.DecisionDeny, err
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}, err
 		}
+		cancelOnUI := func() {
+			d.UpdateAndNotify(func() {
+				if d.Host != nil && d.Host.CancelApproval != nil {
+					d.Host.CancelApproval(req.ID)
+					return
+				}
+				chattools.CancelApproval(d.App, req.ID)
+			})
+		}
+
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
 		select {
 		case dec := <-respCh:
-			if dec == agent.DecisionAlwaysAllow && isBackendSessionStewardActive(rt, req.SessionID) {
-				dec = agent.DecisionAllowOnce
-			}
 			return dec, nil
 		case <-timer.C:
-			d.UpdateAndNotify(func() {
-				if d.Host != nil && d.Host.CancelApproval != nil {
-					d.Host.CancelApproval(req.ID)
-					return
-				}
-				chattools.CancelApproval(d.App, req.ID)
-			})
+			cancelOnUI()
 			// 包装 context.DeadlineExceeded 以便插件网关识别为 CodeDeadlineExceeded，而非误判为用户主动拒绝。
-			return agent.DecisionDeny, fmt.Errorf("%s: %w", locales.ApprovalTimedOut(), context.DeadlineExceeded)
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}, fmt.Errorf("%s: %w", locales.ApprovalTimedOut(), context.DeadlineExceeded)
 		case <-actx.Done():
-			d.UpdateAndNotify(func() {
-				if d.Host != nil && d.Host.CancelApproval != nil {
-					d.Host.CancelApproval(req.ID)
-					return
-				}
-				chattools.CancelApproval(d.App, req.ID)
-			})
-			return agent.DecisionDeny, actx.Err()
+			cancelOnUI()
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceUnavailable}, actx.Err()
 		}
 	}
+}
+
+// NotifyGrantCommitted 在永久授权（VerdictAllowAlways）原子落盘成功且后置钩子通过后回到主线程，
+// 仅对同会话、同插件命名空间、同非空 Subject 且非受保护红线的排队审批卡派发 VerdictRejudge 联审。
+func NotifyGrantCommitted(a *state.App, sessionID string, grant agent.AlwaysAllowGrant) {
+	sid := strings.TrimSpace(sessionID)
+	subj := strings.TrimSpace(grant.Subject)
+	if a == nil || a.RT == nil || sid == "" || subj == "" {
+		return
+	}
+	plugin := strings.TrimSpace(grant.Plugin)
+	a.RT.PostUI(func() {
+		chattools.RejudgeApprovals(a, func(pa *state.PendingApproval) bool {
+			if pa == nil || (pa.Kind != "" && pa.Kind != statewf.RequestKindApproval) {
+				return false
+			}
+			if pa.Req.SessionID != sid || strings.TrimSpace(pa.Req.Plugin) != plugin {
+				return false
+			}
+			if strings.TrimSpace(pa.Req.Subject) != subj {
+				return false
+			}
+			return !pa.Req.MustAskHuman && !pa.Req.IsEscalation && !pa.Req.BypassNonExempt
+		})
+	})
 }
 
 // BuildTurnCallbacks 构造单轮推演的流式增量、多步切换、工具起止与重试回调。
@@ -438,7 +432,7 @@ func attachToolCallbacks(cb *agent.TurnCallbacks, d CallbackDeps, live *liveTurn
 		// 留在主线程 FIFO 队列中与 OnToolUseStart/OnToolStart/OnToolDone 严格保序，防止先于入槽调用 ReconcileToolID。
 		runUpdate(func() {
 			if _, tc := sessionops.FindTurnToolCall(d.View, *d.CurReply, oldID); tc != nil {
-				tc.Id = newID
+				tc.ReconcileID(newID)
 			}
 			live.reconcileToolID(oldID, newID)
 		})

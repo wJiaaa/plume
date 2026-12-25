@@ -381,8 +381,14 @@ func formatSpecializedToolLabel(m locales.Messages, tc *state.ToolCallEntry, run
 		q := strings.TrimSpace(ExtractToolJSONString(raw, "query"))
 		return ToolCallLabel{Verb: m.ToolVerbMCPSearch(), Subject: q}, true
 	case "mcp_call":
-		toolName := strings.TrimSpace(ExtractToolJSONString(raw, "tool"))
-		if srv := strings.TrimSpace(ExtractToolJSONString(tc.Details, "serverName")); srv != "" {
+		toolName := strings.TrimSpace(cmp.Or(ExtractToolJSONString(raw, "tool"), state.ExtractStreamedJSONString(tc.PartialInput, "tool")))
+		srv := strings.TrimSpace(ExtractToolJSONString(tc.Details, "serverName"))
+		if srv == "" && toolName != "" && !strings.HasPrefix(toolName, "mcp__") && toolName != "mcp_call" && toolName != "mcp_search" {
+			if lbl, ok := formatDeferredProxyToolLabel(m, tc, toolName, raw, running, zh); ok {
+				return lbl, true
+			}
+		}
+		if srv != "" {
 			if rawName := strings.TrimSpace(ExtractToolJSONString(tc.Details, "toolName")); rawName != "" {
 				toolName = srv + " → " + rawName
 			}

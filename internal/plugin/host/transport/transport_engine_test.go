@@ -640,3 +640,247 @@ func TestStartEngineTurnInboundCapabilitySurvivesLongWaitAndCancelsWithTurn(t *t
 		t.Fatal("in-flight approval.request was not cascade-canceled when turn ctx canceled")
 	}
 }
+
+func TestEngineUpdatePermissionRequestResponseAndValidation(t *testing.T) {
+	h := newMockPipeHarness(t, Callbacks{PluginID: "com.example.eng", Generation: "inst:1"})
+
+	go func() {
+		for {
+			env, err := pluginapi.ReadFrame(h.inR)
+			if err != nil {
+				return
+			}
+			if env.Kind != pluginapi.KindRequest || env.Op != pluginapi.OpEngineTurnPermission {
+				continue
+			}
+			req, derr := pluginapi.DecodeEngineTurnPermissionRequest(env.Body)
+			if derr != nil {
+				_ = h.writePluginFrame(pluginapi.Envelope{
+					V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: env.ID,
+					OK: pluginapi.BoolPtr(false), Error: ToHostPluginErr(derr, pluginapi.CodeInvalidArgument),
+				})
+				continue
+			}
+			if req.TurnID == "turn-bad-resp" {
+				_ = h.writePluginFrame(pluginapi.Envelope{
+					V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: env.ID,
+					OK: pluginapi.BoolPtr(true), Body: json.RawMessage(`{"unexpected":true}`),
+				})
+				continue
+			}
+			body, _ := json.Marshal(pluginapi.EngineTurnPermissionResponse{
+				Accepted:   true,
+				Generation: req.Generation,
+				Message:    fmt.Sprintf("applied:%s:ro=%v", req.PermissionMode, req.ReadOnly),
+			})
+			_ = h.writePluginFrame(pluginapi.Envelope{
+				V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: env.ID,
+				OK: pluginapi.BoolPtr(true), Body: body,
+			})
+		}
+	}()
+
+	resp, err := h.tr.UpdateEnginePermission(context.Background(), pluginapi.EngineTurnPermissionRequest{
+		TurnID:         "turn-1",
+		SessionID:      "sess-1",
+		EngineID:       "demo-eng",
+		PermissionMode: "bypass",
+		ReadOnly:       false,
+		Generation:     3,
+	})
+	if err != nil {
+		t.Fatalf("UpdateEnginePermission failed: %v", err)
+	}
+	if !resp.Accepted || resp.Generation != 3 || resp.Message != "applied:bypass:ro=false" {
+		t.Fatalf("unexpected permission response: %+v", resp)
+	}
+
+	_, err = h.tr.UpdateEnginePermission(context.Background(), pluginapi.EngineTurnPermissionRequest{
+		TurnID: "turn-1", SessionID: "sess-1", EngineID: "demo-eng", PermissionMode: "full", Generation: 1,
+	})
+	assertCode(t, err, pluginapi.CodeInvalidArgument)
+
+	_, err = h.tr.UpdateEnginePermission(context.Background(), pluginapi.EngineTurnPermissionRequest{
+		TurnID: "turn-1", SessionID: "sess-1", EngineID: "demo-eng", PermissionMode: "auto", Generation: 0,
+	})
+	assertCode(t, err, pluginapi.CodeInvalidArgument)
+
+	_, err = h.tr.UpdateEnginePermission(context.Background(), pluginapi.EngineTurnPermissionRequest{
+		TurnID: "turn-bad-resp", SessionID: "sess-1", EngineID: "demo-eng", PermissionMode: "ask", Generation: 2,
+	})
+	assertCode(t, err, pluginapi.CodeInvalidResult)
+}
+
+func TestInboundInteractiveCapabilityWaitsBeyondFrameTimeout(t *testing.T) {
+	gate := capgate.NewGate(nil, capgate.QuotaConfig{MaxRequests: 60, Window: time.Minute})
+	const shortFrameTimeoutMs = 30
+
+	started := make(chan pluginapi.Capability, 8)
+	canceled := make(chan pluginapi.Capability, 8)
+	releaseInteractive := make(chan struct{})
+	releaseStore := make(chan struct{})
+	defer close(releaseStore)
+
+	interactiveHandler := func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		started <- req.Capability
+		if req.Action == "wait_cancel" {
+			<-ctx.Done()
+			canceled <- req.Capability
+			return nil, ctx.Err()
+		}
+		select {
+		case <-releaseInteractive:
+			return json.RawMessage(`{"ok":true}`), nil
+		case <-ctx.Done():
+			canceled <- req.Capability
+			return nil, ctx.Err()
+		}
+	}
+	gate.Register(pluginapi.CapApprovalRequest, interactiveHandler)
+	gate.Register(pluginapi.CapApprovalAskLayer, interactiveHandler)
+	gate.Register(pluginapi.CapHumanRequest, interactiveHandler)
+	gate.Register(pluginapi.CapStoreRead, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		started <- req.Capability
+		select {
+		case <-releaseStore:
+			return json.RawMessage(`{"ok":true}`), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+
+	h := newMockPipeHarness(t, Callbacks{
+		PluginID:         "com.example.interactive",
+		Generation:       "inst:1",
+		CapabilityRouter: gate,
+		Caller: func() capgate.CallerIdentity {
+			return capgate.CallerIdentity{
+				PluginID: "com.example.interactive",
+				Capabilities: []pluginapi.CapabilityGrant{
+					{Name: pluginapi.CapApprovalRequest},
+					{Name: pluginapi.CapApprovalAskLayer},
+					{Name: pluginapi.CapHumanRequest},
+					{Name: pluginapi.CapStoreRead},
+				},
+			}
+		},
+	})
+
+	sendCap := func(id string, capName pluginapi.Capability, action string) {
+		t.Helper()
+		raw, err := json.Marshal(pluginapi.CapabilityRequest{
+			Capability: capName,
+			Action:     action,
+			Payload:    json.RawMessage(`{}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.writePluginFrame(pluginapi.Envelope{
+			V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: id,
+			Op: pluginapi.OpCapabilityRequest, TimeoutMs: shortFrameTimeoutMs, Body: raw,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. 三类人工交互能力即使帧头 timeoutMs=30ms，超过 90ms 后仍不得被帧超时强杀。
+	interactiveCaps := []pluginapi.Capability{
+		pluginapi.CapApprovalRequest,
+		pluginapi.CapApprovalAskLayer,
+		pluginapi.CapHumanRequest,
+	}
+	for i, capName := range interactiveCaps {
+		sendCap(fmt.Sprintf("p:%d", i+1), capName, "wait_release")
+	}
+	for range interactiveCaps {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for interactive capability handlers to start")
+		}
+	}
+	beyondTimeout := time.NewTimer(90 * time.Millisecond)
+	select {
+	case got := <-canceled:
+		beyondTimeout.Stop()
+		t.Fatalf("interactive capability %q was prematurely timed out by short frame timeoutMs", got)
+	case <-beyondTimeout.C:
+	}
+	close(releaseInteractive)
+	seenResp := make(map[string]bool, len(interactiveCaps))
+	for range interactiveCaps {
+		resp, err := pluginapi.ReadFrame(h.inR)
+		if err != nil {
+			t.Fatalf("failed to read interactive response: %v", err)
+		}
+		if resp.OK == nil || !*resp.OK {
+			t.Fatalf("interactive capability %s should succeed after waiting past frame timeout, got %+v", resp.ID, resp)
+		}
+		seenResp[resp.ID] = true
+	}
+	if len(seenResp) != len(interactiveCaps) {
+		t.Fatalf("expected %d distinct interactive responses, got %v", len(interactiveCaps), seenResp)
+	}
+
+	// 2. 非交互能力（store.read）在同样 30ms 帧超时下必须继续按期返回 CodeDeadlineExceeded。
+	sendCap("p:4", pluginapi.CapStoreRead, "slow")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for store.read handler to start")
+	}
+	nonIntResp, err := pluginapi.ReadFrame(h.inR)
+	if err != nil {
+		t.Fatalf("failed to read store.read response: %v", err)
+	}
+	if nonIntResp.ID != "p:4" || nonIntResp.OK == nil || *nonIntResp.OK || nonIntResp.Error == nil || nonIntResp.Error.Code != pluginapi.CodeDeadlineExceeded {
+		t.Fatalf("non-interactive capability must still respect frame timeout, got %+v", nonIntResp)
+	}
+
+	// 3. 插件侧发送 OpCancel 可立即取消豁免超时的交互请求。
+	sendCap("p:5", pluginapi.CapApprovalRequest, "wait_cancel")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for p:5 handler to start")
+	}
+	cancelBody, _ := json.Marshal(pluginapi.CancelBody{RequestID: "p:5"})
+	if err := h.writePluginFrame(pluginapi.Envelope{
+		V: pluginapi.ProtocolVersion, Kind: pluginapi.KindNotify, Op: pluginapi.OpCancel, Body: cancelBody,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-canceled:
+		if got != pluginapi.CapApprovalRequest {
+			t.Fatalf("canceled = %q, want %q", got, pluginapi.CapApprovalRequest)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("interactive capability was not cancelled by OpCancel")
+	}
+	cancelResp, err := pluginapi.ReadFrame(h.inR)
+	if err != nil {
+		t.Fatalf("failed to read p:5 cancel response: %v", err)
+	}
+	if cancelResp.ID != "p:5" || cancelResp.Error == nil || cancelResp.Error.Code != pluginapi.CodeCancelled {
+		t.Fatalf("expected p:5 CodeCancelled, got %+v", cancelResp)
+	}
+
+	// 4. 插件连接关闭时，在途交互请求必须随之立即取消。
+	sendCap("p:6", pluginapi.CapHumanRequest, "wait_cancel")
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for p:6 handler to start")
+	}
+	h.tr.CloseWithErr(pluginapi.NewError(pluginapi.CodeProcessExited, "plugin disconnected"))
+	select {
+	case got := <-canceled:
+		if got != pluginapi.CapHumanRequest {
+			t.Fatalf("canceled on close = %q, want %q", got, pluginapi.CapHumanRequest)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("interactive capability was not cancelled when transport closed")
+	}
+}

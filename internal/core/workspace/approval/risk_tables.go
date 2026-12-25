@@ -125,6 +125,7 @@ var (
 		"npm":  {"--prefix": true, "-c": true, "--cwd": true, "--registry": true, "--userconfig": true, "-w": true, "--workspace": true, "--cache": true},
 		"pnpm": {"-c": true, "--dir": true, "--prefix": true, "--filter": true, "--registry": true},
 		"yarn": {"--cwd": true, "--registry": true},
+		"bun":  {"--cwd": true, "-c": true, "--config": true},
 	}
 
 	// secretGlobPattern 检测可能借通配符批量匹配密钥/私钥/凭据（含外部编码代理 CLI 凭据）的危险 glob 词元。
@@ -174,15 +175,21 @@ func matchesSecretGlob(tok string) bool {
 	return secretGlobPattern.MatchString(tok)
 }
 
-// isMustAskWriteTarget 判断写目标是否命中持久化后门或高危凭证路径（与 workspace.CheckWrite 100% 对齐，全档位含 PermissionFull 均须人工确认）。
+// isMustAskWriteTarget 判断写目标是否命中自保护配置、项目敏感配置区（.plume/*、.claude/*、.mcp.json）、持久化后门或高危凭证路径（与 workspace.CheckWrite 100% 对齐）。
 func isMustAskWriteTarget(scope workspace.Scope, rawTarget, homeDir string) bool {
 	if strings.TrimSpace(rawTarget) == "" {
 		return false
 	}
 	expanded := expandShellHomePrefix(rawTarget, homeDir)
 	abs := workspace.ExpandAndAbs(scope.CWD, expanded)
+	if workspace.IsProjectPlumeConfigPath(abs) {
+		return true
+	}
 	if workspace.IsScratchPath(scope.ScratchDirs, abs) {
 		return false
+	}
+	if workspace.IsProjectSensitiveConfigPath(abs) {
+		return true
 	}
 	if workspace.IsPersistenceOrCredWritePath(abs) {
 		return true
@@ -509,4 +516,52 @@ func wrapperTakesValue(prog, opt string) bool {
 	default:
 		return opt == "-n" || opt == "-u" || opt == "-s"
 	}
+}
+
+// assessRemotePackageRunner 识别可能拉取并即时执行远程包的命令（npx / pnpx / bunx / pnpm dlx / npm exec / yarn dlx / bun x）。
+// 允许走精确命令级授权（AllowAlways=true、非硬拒绝），避免在 auto 模式下无确认执行未知远端包。
+func assessRemotePackageRunner(prog string, args []string) CommandRisk {
+	switch prog {
+	case "npx", "pnpx", "bunx":
+		if isRunnerVersionOrHelpOnly(args) {
+			return CommandRisk{}
+		}
+		return CommandRisk{Risky: true, Reason: locales.RiskDangerousSubcommand(prog), AllowAlways: true}
+	case "npm", "pnpm", "yarn", "bun":
+		sub := firstSubcommandToken(prog, args)
+		if (prog == "npm" && sub == "exec") ||
+			((prog == "pnpm" || prog == "yarn") && sub == "dlx") ||
+			(prog == "bun" && sub == "x") {
+			return CommandRisk{Risky: true, Reason: locales.RiskDangerousSubcommand(prog + " " + sub), AllowAlways: true}
+		}
+	}
+	return CommandRisk{}
+}
+
+func isRunnerVersionOrHelpOnly(args []string) bool {
+	if len(args) != 1 {
+		return false
+	}
+	switch strings.ToLower(cleanWord(args[0])) {
+	case "--version", "-v", "-V", "--help", "-h":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstSubcommandToken(prog string, args []string) string {
+	valFlags := subcommandGlobalValueFlags[prog]
+	for i := 0; i < len(args); i++ {
+		tok := strings.ToLower(cleanWord(args[i]))
+		if valFlags != nil && valFlags[tok] {
+			i++
+			continue
+		}
+		if strings.HasPrefix(tok, "-") {
+			continue
+		}
+		return tok
+	}
+	return ""
 }

@@ -310,7 +310,7 @@ func TestBridgePlanApprovedRefusesAutoUpgradeWhenPermissionTightened(t *testing.
 	})
 
 	kernel := agent.NewKernel(nil, reg)
-	// 模拟 step 粒度外部引擎（如 com.plumeai.acp）：PermissionTightened=true 且 DisableAlwaysAllow=false。
+	// 模拟 step 粒度外部引擎（如 com.plumeai.acp）：PermissionTightened=true 且 DisableStandingGrants=false。
 	tc := kernel.NewExternalToolContext(context.Background(), agent.TurnRequest{
 		SessionID:           "s-tight-plan",
 		TurnID:              "t-tight-1",
@@ -318,9 +318,9 @@ func TestBridgePlanApprovedRefusesAutoUpgradeWhenPermissionTightened(t *testing.
 		PermissionTightened: true,
 		Prompt:              agent.PromptConfig{ReadOnly: true},
 	}, true, true)
-	if !tc.PermissionTightened || tc.DisableAlwaysAllow {
-		t.Fatalf("expected PermissionTightened=true and DisableAlwaysAllow=false, got tight=%v disableAlways=%v",
-			tc.PermissionTightened, tc.DisableAlwaysAllow)
+	if !tc.PermissionTightened || tc.DisableStandingGrants {
+		t.Fatalf("expected PermissionTightened=true and DisableStandingGrants=false, got tight=%v disableStanding=%v",
+			tc.PermissionTightened, tc.DisableStandingGrants)
 	}
 
 	srv := NewServer(ServerConfig{Registry: reg, ToolExecutor: kernel.ExecuteExternalTool})

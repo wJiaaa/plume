@@ -24,6 +24,7 @@ type InteractionPolicyInput struct {
 	PlanMode          bool
 	EffectiveReadOnly bool
 	NativeUIEnabled   bool
+	Unattended        bool     // 定时任务或后台无人值守轮次：关闭全部人机交互形态
 	RoleAllowed       []string // 源自 RoleBinding.Interactions；为空表示遵循场景默认资格矩阵
 }
 
@@ -55,10 +56,15 @@ func (p InteractionPolicy) Allows(kind InteractionKind) bool {
 }
 
 // ResolveInteractionPolicy 按统一场景资格矩阵计算默认交互上限，并在 RoleAllowed 非空时执行单向交集收紧：
+// - 无人值守（Unattended）：关闭 ask_user / submit_plan / choices / followup / native_action；
 // - 普通顶层非隔离非代管会话：开放 ask_user / choices / followup / native_action（需 NativeUIEnabled）；
 // - 顶层 PlanMode：开放 ask_user 与 submit_plan，关闭 choices 与 followup 防干扰计划审批；
 // - 子会话、侧聊、代管、隔离会话：默认关闭 choices / followup / submit_plan / native_action。
 func ResolveInteractionPolicy(in InteractionPolicyInput) InteractionPolicy {
+	// 因为无人值守轮次没有真人在场响应，所以源头关闭全部人机交互形态。
+	if in.Unattended {
+		return InteractionPolicy{}
+	}
 	pol := InteractionPolicy{
 		AllowAskUser: true,
 	}

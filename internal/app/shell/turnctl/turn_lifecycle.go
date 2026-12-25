@@ -270,6 +270,7 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 		return false
 	}
 	a.InsertSessionSummary(summary, 0)
+	_, _ = a.AgentRuntime.Workflow.PromoteDraftPerm(sid)
 	if planMode {
 		a.AgentRuntime.Workflow.EnsureInit()
 		a.AgentRuntime.Workflow.PlanModeBySess[sid] = true

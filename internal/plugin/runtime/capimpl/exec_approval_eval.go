@@ -2,6 +2,10 @@
 package capimpl
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 
@@ -12,15 +16,174 @@ import (
 	"plume/internal/plugin/host/capgate"
 )
 
+// ApprovalReceiptKey 唯一标识单次经宿主核验批准调用的一次性消费凭证，
+// 绑定 (sessionID, callID, canonicalTarget, sha256(finalArgs))，防止同轮重放与参数漂移绕过审批。
+type ApprovalReceiptKey struct {
+	SessionID       string
+	CallID          string
+	CanonicalTarget string
+	ArgsSHA256      string
+}
+
+type receiptSlotKey struct {
+	sessionID string
+	callID    string
+}
+
+type approvalReceiptSlot struct {
+	turnID          string
+	canonicalTarget string
+	argsSHA256      string
+	hasExplicitArgs bool
+	spent           bool
+}
+
+var emptyCanonicalArgsSHA256 = CanonicalArgsSHA256(nil)
+
+// CanonicalArgsSHA256 计算工具最终入参 JSON 的规范化 SHA-256 十六进制摘要（键排序稳定、空/null 归一化为 "{}"）。
+func CanonicalArgsSHA256(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte("{}")
+	} else {
+		var parsed any
+		if err := json.Unmarshal(trimmed, &parsed); err == nil {
+			if canon, mErr := json.Marshal(parsed); mErr == nil {
+				trimmed = canon
+			}
+		}
+	}
+	sum := sha256.Sum256(trimmed)
+	return hex.EncodeToString(sum[:])
+}
+
+func isValidNonEmptyJSONObject(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '{' || !json.Valid(trimmed) {
+		return false
+	}
+	return CanonicalArgsSHA256(trimmed) != emptyCanonicalArgsSHA256
+}
+
+// MintApprovalReceipt 为单次已核验批准的调用签发或刷新一次性消费凭证；
+// 同一 (sessionID, callID) 未消费前允许由流式增量刷新终态入参，一旦已核销则拒绝同轮二次签发以防晚到 tool_start 复活凭证。
+func (r *Router) MintApprovalReceipt(turnID, sessionID, callID, canonicalTarget string, finalArgs json.RawMessage) (ApprovalReceiptKey, bool) {
+	if r == nil {
+		return ApprovalReceiptKey{}, false
+	}
+	sid := strings.TrimSpace(sessionID)
+	cid := strings.TrimSpace(callID)
+	target := strings.TrimSpace(canonicalTarget)
+	if sid == "" || cid == "" || target == "" {
+		return ApprovalReceiptKey{}, false
+	}
+	argsSHA := CanonicalArgsSHA256(finalArgs)
+	slotKey := receiptSlotKey{sessionID: sid, callID: cid}
+	r.receiptsMu.Lock()
+	if r.receiptSlots == nil {
+		r.receiptSlots = make(map[receiptSlotKey]approvalReceiptSlot)
+	}
+	if prev, exists := r.receiptSlots[slotKey]; exists && prev.spent {
+		r.receiptsMu.Unlock()
+		return ApprovalReceiptKey{}, false
+	}
+	r.receiptSlots[slotKey] = approvalReceiptSlot{
+		turnID:          strings.TrimSpace(turnID),
+		canonicalTarget: target,
+		argsSHA256:      argsSHA,
+		hasExplicitArgs: argsSHA != emptyCanonicalArgsSHA256,
+	}
+	r.receiptsMu.Unlock()
+	return ApprovalReceiptKey{
+		SessionID:       sid,
+		CallID:          cid,
+		CanonicalTarget: target,
+		ArgsSHA256:      argsSHA,
+	}, true
+}
+
+// SpendApprovalReceipt 原子核销与 (sessionID, callID, canonicalTarget, sha256(finalArgs)) 精确匹配的一次性凭证；
+// 首次消费立即置 spent 墓碑（防后续流式事件重签复活），同轮重放或参数漂移一律返回 false。
+func (r *Router) SpendApprovalReceipt(sessionID, callID, canonicalTarget string, finalArgs json.RawMessage) bool {
+	if r == nil {
+		return false
+	}
+	sid := strings.TrimSpace(sessionID)
+	cid := strings.TrimSpace(callID)
+	target := strings.TrimSpace(canonicalTarget)
+	if sid == "" || cid == "" || target == "" {
+		return false
+	}
+	wantSHA := CanonicalArgsSHA256(finalArgs)
+	slotKey := receiptSlotKey{sessionID: sid, callID: cid}
+	r.receiptsMu.Lock()
+	defer r.receiptsMu.Unlock()
+	slot, ok := r.receiptSlots[slotKey]
+	if !ok || slot.spent || slot.canonicalTarget != target {
+		return false
+	}
+	// 若引擎仅发了空参 tool_use_start（未推送 tool_use_delta）就携带合法非空 JSON 入参请求预审，允许单次绑定核销；
+	// 一旦槽位已登记明确非空入参，则必须与 sha256(finalArgs) 严格一致（空 Details 或参数漂移均拒免）。
+	if wantSHA != slot.argsSHA256 && !(!slot.hasExplicitArgs && isValidNonEmptyJSONObject(finalArgs)) {
+		return false
+	}
+	slot.argsSHA256 = wantSHA
+	slot.hasExplicitArgs = slot.hasExplicitArgs || wantSHA != emptyCanonicalArgsSHA256
+	slot.spent = true
+	r.receiptSlots[slotKey] = slot
+	return true
+}
+
+// PurgeTurnApprovalReceipts 清理指定回合全部一次性审批凭证与已消费墓碑，返回被回收的未消费凭证数。
+func (r *Router) PurgeTurnApprovalReceipts(turnID string) int {
+	tid := strings.TrimSpace(turnID)
+	if r == nil || tid == "" {
+		return 0
+	}
+	removed := 0
+	r.receiptsMu.Lock()
+	for k, slot := range r.receiptSlots {
+		if slot.turnID == tid || k.callID == tid {
+			if !slot.spent {
+				removed++
+			}
+			delete(r.receiptSlots, k)
+		}
+	}
+	r.receiptsMu.Unlock()
+	return removed
+}
+
+// PurgeSessionApprovalReceipts 清理指定会话全部一次性审批凭证与已消费墓碑，返回被回收的未消费凭证数。
+func (r *Router) PurgeSessionApprovalReceipts(sessionID string) int {
+	sid := strings.TrimSpace(sessionID)
+	if r == nil || sid == "" {
+		return 0
+	}
+	removed := 0
+	r.receiptsMu.Lock()
+	for k, slot := range r.receiptSlots {
+		if k.sessionID == sid {
+			if !slot.spent {
+				removed++
+			}
+			delete(r.receiptSlots, k)
+		}
+	}
+	r.receiptsMu.Unlock()
+	return removed
+}
+
 type approvalEval struct {
-	denied       bool
-	denyReason   string
-	needAsk      bool
-	mustAskHuman bool
-	allowAlways  bool
-	subject      string
-	reason       string
-	isEscalation bool
+	denied          bool
+	denyReason      string
+	needAsk         bool
+	mustAskHuman    bool
+	bypassNonExempt bool
+	maxGrant        approval.GrantScope
+	subject         string
+	reason          string
+	isEscalation    bool
 }
 
 func (r *Router) isMCPVerifiedBypass(req capgate.Request, binding CallBinding, tc *agent.ToolContext, in pluginapi.ApproveRequest) bool {
@@ -30,7 +193,7 @@ func (r *Router) isMCPVerifiedBypass(req capgate.Request, binding CallBinding, t
 	if req.Capability == pluginapi.CapApprovalAskLayer {
 		return false
 	}
-	// 仅非文件/非命令/非网络/非权限扩展的 confirm 审批允许经引擎活跃 mcpbridge 路由免除重复外层弹窗。
+	// 仅非文件/非命令/非网络/非权限扩展的 confirm 审批允许经活跃 mcpbridge 路由与一次性已核验凭证免除重复外层弹窗。
 	if in.Op != pluginapi.ApproveOpConfirm {
 		return false
 	}
@@ -45,7 +208,15 @@ func (r *Router) isMCPVerifiedBypass(req capgate.Request, binding CallBinding, t
 	}
 	sessionID := firstNonEmpty(binding.SessionID, req.SessionID)
 	turnID := firstNonEmpty(tc.TurnID, req.CallID)
-	return r.hasActiveMCPTurnRoute(req.Caller.PluginID, req.Caller.InstanceGen, sessionID, turnID)
+	if !r.hasActiveMCPTurnRoute(req.Caller.PluginID, req.Caller.InstanceGen, sessionID, turnID) {
+		return false
+	}
+	receiptCallID := firstNonEmpty(in.RequestID, req.CallID, tc.CallID)
+	canonicalTarget := strings.TrimSpace(firstNonEmpty(in.ToolName, in.Action))
+	if resolved := r.resolveMCPToolName(sessionID, turnID, canonicalTarget); resolved != "" {
+		canonicalTarget = resolved
+	}
+	return r.SpendApprovalReceipt(sessionID, receiptCallID, canonicalTarget, in.Details)
 }
 
 func isPermissionExtensionRequest(in pluginapi.ApproveRequest) bool {
@@ -88,15 +259,34 @@ func evaluateConfirmApproval(scope workspace.Scope, perm approval.PermissionMode
 	}
 	for _, raw := range cleanApprovalPaths(in.Paths) {
 		resolved := resolveApprovalPath(scope.CWD, in.CWD, raw)
-		// 因为「帮我批准」下密钥/DataDir 读取直接判 Blocked（不再带 MustAskHuman），所以 Denied 也按红线处理，结算时会被拦下而不是放行。
 		if rDec := approval.EvaluateRead(scope, resolved, perm); rDec.MustAskHuman || rDec.Denied {
 			out.mustAskHuman = true
 			out.reason = firstNonEmpty(out.reason, rDec.Reason)
 		}
+		if wDec := approval.EvaluateWrite(scope, resolved, perm, false); wDec.BypassNonExempt {
+			out.bypassNonExempt = true
+			out.mustAskHuman = true
+			out.reason = firstNonEmpty(out.reason, wDec.Reason)
+		}
 	}
-	if !out.mustAskHuman && in.AllowAlways && strings.TrimSpace(in.Subject) != "" && !caller.StewardActive {
-		out.allowAlways = true
-		out.subject = strings.TrimSpace(in.Subject)
+	if cmd := strings.TrimSpace(in.Command); cmd != "" {
+		if risk := approval.AssessCommand(cmd, scope, perm); risk.MustAskHuman || risk.BypassNonExempt {
+			out.mustAskHuman = true
+			if risk.BypassNonExempt {
+				out.bypassNonExempt = true
+			}
+			out.reason = firstNonEmpty(out.reason, risk.Reason)
+		}
+	}
+	subj := strings.TrimSpace(in.Subject)
+	isBrowserSensitiveConfirm := strings.HasPrefix(subj, "browser:eval:") || strings.HasPrefix(subj, "browser:act:")
+	if perm == approval.PermissionAuto && !out.mustAskHuman && !out.bypassNonExempt && !in.ForceHuman && !in.Escalate && !isBrowserSensitiveConfirm {
+		out.needAsk = false
+		return out, nil
+	}
+	if !out.mustAskHuman && in.AllowAlways && subj != "" && !caller.StewardActive && !strings.HasPrefix(subj, "browser:eval:") {
+		out.maxGrant = approval.GrantAlways
+		out.subject = subj
 	}
 	return out, nil
 }
@@ -129,7 +319,7 @@ func evaluateReadApproval(scope workspace.Scope, perm approval.PermissionMode, i
 			if dec.MustAskHuman {
 				out.mustAskHuman = true
 				canAlways = false
-			} else if !dec.AllowAlways || dec.Subject == "" {
+			} else if dec.MaxGrant < approval.GrantAlways || dec.Subject == "" {
 				canAlways = false
 			} else if askSubject == "" {
 				askSubject = dec.Subject
@@ -138,18 +328,18 @@ func evaluateReadApproval(scope workspace.Scope, perm approval.PermissionMode, i
 			}
 		}
 	}
-	if incomplete && perm != approval.PermissionFull {
+	if incomplete && perm != approval.PermissionBypass {
 		out.needAsk = true
 		canAlways = false
 		out.reason = firstNonEmpty(out.reason, in.Reason, in.Description, "无法完整确认待读取路径")
 	}
 	if out.needAsk && canAlways && !incomplete && (!mixedRoots || len(paths) == 1) && askSubject != "" {
-		out.allowAlways = true
+		out.maxGrant = approval.GrantAlways
 		out.subject = askSubject
 	}
 	if in.Enforcement == pluginapi.EnforcementNativeAutoEscalated && perm == approval.PermissionAuto {
 		out.needAsk = true
-		out.allowAlways = false
+		out.maxGrant = approval.GrantOnce
 		out.subject = ""
 		out.reason = firstNonEmpty(out.reason, in.Reason, in.Description, "外部执行引擎主动上报读审批回调，须人工确认")
 	}
@@ -157,7 +347,7 @@ func evaluateReadApproval(scope workspace.Scope, perm approval.PermissionMode, i
 		out.needAsk = true
 		out.mustAskHuman = true
 		out.isEscalation = in.Escalate
-		out.allowAlways = false
+		out.maxGrant = approval.GrantOnce
 		out.subject = ""
 	}
 	return out
@@ -184,13 +374,16 @@ func evaluateWriteApproval(scope workspace.Scope, perm approval.PermissionMode, 
 			out.denyReason = firstNonEmpty(out.denyReason, dec.DenyMessage)
 			continue
 		}
+		if dec.BypassNonExempt {
+			out.bypassNonExempt = true
+		}
 		if dec.NeedAsk {
 			out.needAsk = true
 			out.reason = firstNonEmpty(out.reason, dec.Reason)
-			if dec.MustAskHuman {
+			if dec.MustAskHuman || dec.BypassNonExempt {
 				out.mustAskHuman = true
 				canAlways = false
-			} else if !dec.AllowAlways || dec.Subject == "" {
+			} else if dec.MaxGrant < approval.GrantAlways || dec.Subject == "" {
 				canAlways = false
 			} else if askSubject == "" {
 				askSubject = dec.Subject
@@ -206,18 +399,18 @@ func evaluateWriteApproval(scope workspace.Scope, perm approval.PermissionMode, 
 		out.needAsk = true
 		out.mustAskHuman = true
 		out.isEscalation = in.Escalate
-		out.allowAlways = false
+		out.maxGrant = approval.GrantOnce
 		out.subject = ""
 		out.reason = firstNonEmpty(out.reason, in.Reason, in.Description, "待写入路径列表为空或被截断，须人工确认")
 		return out
 	}
-	if out.needAsk && canAlways && !out.mustAskHuman && askSubject != "" {
-		out.allowAlways = true
+	if out.needAsk && canAlways && !out.mustAskHuman && !out.bypassNonExempt && askSubject != "" {
+		out.maxGrant = approval.GrantAlways
 		out.subject = askSubject
 	}
 	if in.Enforcement == pluginapi.EnforcementNativeAutoEscalated && perm == approval.PermissionAuto {
 		out.needAsk = true
-		out.allowAlways = false
+		out.maxGrant = approval.GrantOnce
 		out.subject = ""
 		out.reason = firstNonEmpty(out.reason, in.Reason, in.Description, "外部执行引擎主动上报写审批回调，须人工确认")
 	}
@@ -225,7 +418,7 @@ func evaluateWriteApproval(scope workspace.Scope, perm approval.PermissionMode, 
 		out.needAsk = true
 		out.mustAskHuman = true
 		out.isEscalation = in.Escalate
-		out.allowAlways = false
+		out.maxGrant = approval.GrantOnce
 		out.subject = ""
 	}
 	return out
@@ -259,13 +452,18 @@ func evaluateBashApproval(scope workspace.Scope, perm approval.PermissionMode, r
 	if dec.Denied {
 		return approvalEval{denied: true, denyReason: dec.DenyMessage}
 	}
+	maxGrant := dec.MaxGrant
+	if dec.MustAskHuman || dec.BypassNonExempt || customCWD {
+		maxGrant = approval.GrantOnce
+	}
 	out := approvalEval{
-		needAsk:      dec.NeedAsk,
-		mustAskHuman: dec.MustAskHuman,
-		allowAlways:  dec.AllowAlways && !dec.MustAskHuman && !customCWD,
-		subject:      dec.Subject,
-		reason:       dec.Reason,
-		isEscalation: in.Escalate && (perm != approval.PermissionFull || readOnly),
+		needAsk:         dec.NeedAsk,
+		mustAskHuman:    dec.MustAskHuman,
+		bypassNonExempt: dec.BypassNonExempt,
+		maxGrant:        maxGrant,
+		subject:         dec.Subject,
+		reason:          dec.Reason,
+		isEscalation:    in.Escalate && (perm != approval.PermissionBypass || readOnly),
 	}
 
 	isRO := approval.IsReadOnlyCommand(cmd)
@@ -283,7 +481,7 @@ func evaluateBashApproval(scope workspace.Scope, perm approval.PermissionMode, r
 				out.needAsk = true
 				out.reason = firstNonEmpty(out.reason, rDec.Reason)
 			}
-			if rDec.MustAskHuman || !rDec.AllowAlways {
+			if rDec.MustAskHuman || rDec.MaxGrant < approval.GrantAlways {
 				pathsDisallowAlways = true
 			}
 		}
@@ -295,21 +493,24 @@ func evaluateBashApproval(scope workspace.Scope, perm approval.PermissionMode, r
 			if wDec.Denied {
 				return approvalEval{denied: true, denyReason: wDec.DenyMessage}
 			}
+			if wDec.BypassNonExempt {
+				out.bypassNonExempt = true
+			}
 			if wDec.NeedAsk {
 				pathsNeedAsk = true
 				out.needAsk = true
 				out.reason = firstNonEmpty(out.reason, wDec.Reason)
-				if wDec.MustAskHuman || !wDec.AllowAlways {
+				if wDec.MustAskHuman || wDec.BypassNonExempt || wDec.MaxGrant < approval.GrantAlways {
 					pathsDisallowAlways = true
 				}
 			}
-			if wDec.MustAskHuman {
+			if wDec.MustAskHuman || wDec.BypassNonExempt {
 				out.mustAskHuman = true
 			}
 		}
 	}
 	if in.PathsTruncated > 0 || (in.PathsComplete != nil && !*in.PathsComplete) {
-		if !isRO || perm != approval.PermissionFull {
+		if !isRO || perm != approval.PermissionBypass {
 			pathsNeedAsk = true
 			pathsDisallowAlways = true
 			out.needAsk = true
@@ -319,8 +520,8 @@ func evaluateBashApproval(scope workspace.Scope, perm approval.PermissionMode, r
 			out.reason = firstNonEmpty(out.reason, in.Reason, in.Description, "命令关联路径被截断或不完整，须人工确认")
 		}
 	}
-	if out.mustAskHuman || pathsDisallowAlways {
-		out.allowAlways = false
+	if out.mustAskHuman || out.bypassNonExempt || pathsDisallowAlways {
+		out.maxGrant = approval.GrantOnce
 		out.subject = ""
 	}
 
@@ -337,22 +538,24 @@ func evaluateBashApproval(scope workspace.Scope, perm approval.PermissionMode, r
 	case pluginapi.EnforcementNativeAutoEscalated:
 		if perm == approval.PermissionAuto {
 			out.needAsk = true
-			out.allowAlways = false
+			out.maxGrant = approval.GrantOnce
 			out.subject = ""
 			out.reason = firstNonEmpty(out.reason, in.Reason, in.Description, "外部执行引擎主动上报审批回调，须人工确认")
 		}
 	}
 	canAutoBashAlways := unsandboxedTightened &&
-		!out.mustAskHuman && !dec.Risk.Risky && !customCWD &&
+		!out.mustAskHuman && !out.bypassNonExempt && !dec.Risk.Risky && !customCWD &&
 		!pathsNeedAsk && !pathsDisallowAlways && out.subject == ""
 	if canAutoBashAlways && approval.CanAllowAlwaysCommand(cmd) {
-		out.allowAlways = true
-		out.subject = "bash:" + cmd
+		if subj := approval.BashGrantSubject(scope.CWD, cmd); subj != "" {
+			out.maxGrant = approval.GrantAlways
+			out.subject = subj
+		}
 	}
 	if in.ForceHuman {
 		out.needAsk = true
 		out.mustAskHuman = true
-		out.allowAlways = false
+		out.maxGrant = approval.GrantOnce
 		out.subject = ""
 	}
 	return out
@@ -362,17 +565,23 @@ func evaluateNetworkApproval(scope workspace.Scope, perm approval.PermissionMode
 	var out approvalEval
 	for _, raw := range cleanApprovalPaths(in.Paths) {
 		resolved := resolveApprovalPath(scope.CWD, in.CWD, raw)
-		// 同 evaluateConfirmApproval：「帮我批准」下被拦的读取路径（Denied）也是红线，联网请求带上它就要拦下。
 		if rDec := approval.EvaluateRead(scope, resolved, perm); rDec.MustAskHuman || rDec.Denied {
 			out.needAsk = true
 			out.mustAskHuman = true
 			out.reason = firstNonEmpty(out.reason, rDec.Reason)
 		}
-	}
-	if cmd := strings.TrimSpace(in.Command); cmd != "" {
-		if risk := approval.AssessCommand(cmd, scope, perm); risk.MustAskHuman {
+		if wDec := approval.EvaluateWrite(scope, resolved, perm, false); wDec.BypassNonExempt {
 			out.needAsk = true
 			out.mustAskHuman = true
+			out.bypassNonExempt = true
+			out.reason = firstNonEmpty(out.reason, wDec.Reason)
+		}
+	}
+	if cmd := strings.TrimSpace(in.Command); cmd != "" {
+		if risk := approval.AssessCommand(cmd, scope, perm); risk.MustAskHuman || risk.BypassNonExempt {
+			out.needAsk = true
+			out.mustAskHuman = true
+			out.bypassNonExempt = risk.BypassNonExempt
 			out.reason = firstNonEmpty(out.reason, risk.Reason)
 		}
 	}
@@ -382,16 +591,16 @@ func evaluateNetworkApproval(scope workspace.Scope, perm approval.PermissionMode
 		out.isEscalation = in.Escalate
 		return out
 	}
-	if out.mustAskHuman {
+	if out.mustAskHuman || out.bypassNonExempt {
 		return out
 	}
-	if perm == approval.PermissionFull {
+	if perm == approval.PermissionBypass || perm == approval.PermissionAuto {
 		return out
 	}
 	out.needAsk = true
 	out.reason = firstNonEmpty(in.Reason, in.Description)
 	if in.AllowAlways && strings.TrimSpace(in.Subject) != "" {
-		out.allowAlways = true
+		out.maxGrant = approval.GrantAlways
 		out.subject = strings.TrimSpace(in.Subject)
 	}
 	return out

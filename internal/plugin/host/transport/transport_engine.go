@@ -10,8 +10,9 @@ import (
 )
 
 const (
-	defaultEngineModelsBudgetMs = 30000
-	defaultEngineSteerBudgetMs  = 5000
+	defaultEngineModelsBudgetMs     = 30000
+	defaultEngineSteerBudgetMs      = 5000
+	defaultEnginePermissionBudgetMs = 5000
 )
 
 // ListEngineModels 查询外部引擎插件暴露的可用模型列表（engine.models）。
@@ -209,6 +210,29 @@ func (t *HostTransport) SteerEngineTurn(ctx context.Context, req pluginapi.Engin
 		return pluginapi.EngineTurnSteerResponse{}, err
 	}
 	return pluginapi.DecodeEngineTurnSteerResponse(respBody)
+}
+
+// UpdateEnginePermission 向运行中的外部引擎回合下发权限实时切换控制请求（engine.turn_permission）。
+func (t *HostTransport) UpdateEnginePermission(ctx context.Context, req pluginapi.EngineTurnPermissionRequest) (pluginapi.EngineTurnPermissionResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return pluginapi.EngineTurnPermissionResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode engine.turn_permission")
+	}
+	if _, err := pluginapi.DecodeEngineTurnPermissionRequest(raw); err != nil {
+		return pluginapi.EngineTurnPermissionResponse{}, err
+	}
+	budget := EffectiveBudgetMs(ctx, defaultEnginePermissionBudgetMs)
+	if budget <= 0 {
+		return pluginapi.EngineTurnPermissionResponse{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine.turn_permission deadline exceeded")
+	}
+	respBody, _, err := t.Request(ctx, pluginapi.OpEngineTurnPermission, raw, budget, false, nil, nil)
+	if err != nil {
+		return pluginapi.EngineTurnPermissionResponse{}, err
+	}
+	return pluginapi.DecodeEngineTurnPermissionResponse(respBody)
 }
 
 // CancelEngineTurn 经控制通道发送引擎回合取消通知（engine.turn_cancel，control: true）。

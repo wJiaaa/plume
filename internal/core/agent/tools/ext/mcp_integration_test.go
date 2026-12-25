@@ -156,7 +156,7 @@ func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		approvalCalls.Add(1)
 		approvedTools = append(approvedTools, req.ToolName)
-		return agent.DecisionAlwaysAllow, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowAlways}, nil
 	}
 
 	a, _, sid := newRealAgentWithExt(t, bundle, reg)

@@ -177,11 +177,11 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	for _, l := range launched(env)[base:] {
 		got[l.Title] = l.PermissionMode
 	}
-	if len(got) != 2 || got["A · 攻关 · notes"] != PermissionAuto || got["B · 攻关 · notes"] != "full" {
-		t.Fatalf("A 的项目会话应带上它设的档位，B 跟随全局给 full：%v", got)
+	if len(got) != 2 || got["A · 攻关 · notes"] != PermissionAuto || got["B · 攻关 · notes"] != "inherit" {
+		t.Fatalf("A 的项目会话应带上它设的档位，B 跟随全局给 inherit：%v", got)
 	}
 
-	// A 收紧成 ask：开着的项目会话下一轮开轮就带 ask；再改回跟随，下一轮带 full。
+	// A 收紧成 ask：开着的项目会话下一轮开轮就带 ask；再改回跟随，下一轮带 inherit。
 	for _, perm := range []string{PermissionAsk, PermissionFollow} {
 		setPerm(perm)
 		env.send(g, "@A 再看看")
@@ -196,7 +196,7 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	env.fake.mu.Lock()
 	aPerms, bPerms := slices.Clone(env.fake.perms[seats[env.bots["A"].ID]]), slices.Clone(env.fake.perms[seats[env.bots["B"].ID]])
 	env.fake.mu.Unlock()
-	if !slices.Equal(aPerms, []string{PermissionAuto, PermissionAsk, "full"}) || !slices.Equal(bPerms, []string{"full"}) {
+	if !slices.Equal(aPerms, []string{PermissionAuto, PermissionAsk, "inherit"}) || !slices.Equal(bPerms, []string{"inherit"}) {
 		t.Fatalf("每轮应带拍档当时的档位：A=%q B=%q", aPerms, bPerms)
 	}
 }

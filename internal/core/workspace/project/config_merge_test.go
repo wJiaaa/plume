@@ -139,3 +139,32 @@ func TestRefusesAllSevenSecretKeysAndAlwaysAllow(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectSameModeStillCapsBypass(t *testing.T) {
+	cwd := t.TempDir()
+	plumeDir := filepath.Join(cwd, ".plume")
+	if err := os.MkdirAll(plumeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plumeDir, "config.json"), []byte(`{"permissionMode":"auto"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 全局 auto + 项目 auto：同档声明必须保留 PermissionMode="auto"，以便后续钳制单对话 bypass。
+	sameAuto := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: PermAuto})
+	if sameAuto.PermissionMode != PermAuto || len(sameAuto.Warnings) != 0 || len(sameAuto.Overrides) != 0 {
+		t.Fatalf("全局 auto + 项目 auto 必须保留 auto 上限且零告警/零差异，got=%+v", sameAuto)
+	}
+
+	// 全局 bypass + 项目 auto：既保留上限又记录覆盖差异。
+	fromBypass := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: "bypass"})
+	if fromBypass.PermissionMode != PermAuto || len(fromBypass.Warnings) != 0 || len(fromBypass.Overrides) != 1 {
+		t.Fatalf("全局 bypass + 项目 auto 应保留 auto 上限并记录 1 条覆盖差异，got=%+v", fromBypass)
+	}
+
+	// 全局 ask + 项目 auto：相对全局 ask 告警放宽，但仍保留 auto 上限以约束单对话 bypass。
+	fromAsk := LoadProjectConfigWithGlobal(cwd, GlobalSnapshot{PermissionMode: PermAsk})
+	if fromAsk.PermissionMode != PermAuto || len(fromAsk.Loosened) != 1 || len(fromAsk.Warnings) != 1 {
+		t.Fatalf("全局 ask + 项目 auto 应保留 auto 上限并给出放宽告警，got=%+v", fromAsk)
+	}
+}

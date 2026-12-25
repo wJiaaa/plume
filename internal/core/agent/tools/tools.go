@@ -260,46 +260,41 @@ func remapJSONAliases(raw json.RawMessage, aliases map[string]string) json.RawMe
 	return out
 }
 
-// deniedSummary 是被拒那张工具卡上的一句话：「帮我批准」自动拦下时写「已拦下：原因」，其余照旧。
-func deniedSummary(blocked bool, reason, fallback string) string {
-	if blocked {
-		return approval.BlockedSummary(reason)
-	}
-	return fallback
-}
-
 func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, rawPath string) (string, *agent.ToolOutput) {
 	for {
-		dec := approval.EvaluateRead(tc.Scope, rawPath, approval.PermissionMode(tc.Permission))
+		dec := approval.EvaluateRead(tc.Scope, rawPath, tc.Permission)
 		shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
 		if dec.Denied {
-			sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedRead(filepath.Base(shown)))
-			return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
+			return "", &agent.ToolOutput{
+				Content: dec.DenyMessage,
+				IsError: true,
+				Status:  "denied",
+				Summary: locales.ToolSummaryDeniedRead(filepath.Base(shown)),
+			}
 		}
 		if !dec.NeedAsk {
 			return dec.Path, nil
 		}
-		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:     toolName,
-			Title:        locales.ToolAskReadTitle(),
-			Summary:      shown,
-			Reason:       dec.Reason,
-			Detail:       dec.Path,
-			Subject:      dec.Subject,
-			Plugin:       dec.Plugin,
-			AllowAlways:  dec.AllowAlways,
-			MustAskHuman: dec.MustAskHuman,
-			Rejudge:      true,
+		res, err := tc.Approve(ctx, agent.ApprovalRequest{
+			ToolName:        toolName,
+			Title:           locales.ToolAskReadTitle(),
+			Summary:         shown,
+			Reason:          dec.Reason,
+			Detail:          dec.Path,
+			Subject:         dec.Subject,
+			Plugin:          dec.Plugin,
+			AllowAlways:     dec.MaxGrant == approval.GrantAlways,
+			IsEscalation:    dec.IsEscalation,
+			MustAskHuman:    dec.MustAskHuman,
+			BypassNonExempt: dec.BypassNonExempt,
+			Rejudge:         true,
 		})
 		if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
-			continue // 卡挂着时用户切了档：按新档位从头再判
+			continue // 卡挂着时用户切了档或命中新授权：按最新状态从头再判
 		}
-		if err != nil || !ok {
-			status := "denied"
-			if ctx.Err() != nil {
-				status = "stopped"
-			}
-			return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRead(filepath.Base(shown))}
+		if err != nil || !res.Approved() {
+			out := agent.BuildDeniedToolOutput(ctx, res, dec.Reason, "用户拒绝了读取："+shown, locales.ToolSummaryDeniedRead(filepath.Base(shown)))
+			return "", &out
 		}
 		return dec.Path, nil
 	}
@@ -307,11 +302,15 @@ func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, raw
 
 func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, rawPath, oldText, newText string) (string, *agent.ToolOutput) {
 	for {
-		dec := approval.EvaluateWrite(tc.Scope, rawPath, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly)
+		dec := approval.EvaluateWrite(tc.Scope, rawPath, tc.Permission, tc.EffectiveReadOnly)
 		shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
 		if dec.Denied {
-			sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedEdit(filepath.Base(shown)))
-			return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
+			return "", &agent.ToolOutput{
+				Content: dec.DenyMessage,
+				IsError: true,
+				Status:  "denied",
+				Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown)),
+			}
 		}
 		if !dec.NeedAsk {
 			return dec.Path, nil
@@ -320,30 +319,29 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 		if toolName == "write" {
 			title = locales.ToolAskWriteTitle()
 		}
-		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:     toolName,
-			Title:        title,
-			Summary:      shown,
-			Reason:       dec.Reason,
-			Detail:       dec.Path,
-			DiffPath:     shown,
-			DiffOld:      oldText,
-			DiffNew:      newText,
-			Subject:      dec.Subject,
-			Plugin:       dec.Plugin,
-			AllowAlways:  dec.AllowAlways,
-			MustAskHuman: dec.MustAskHuman,
-			Rejudge:      true,
+		res, err := tc.Approve(ctx, agent.ApprovalRequest{
+			ToolName:        toolName,
+			Title:           title,
+			Summary:         shown,
+			Reason:          dec.Reason,
+			Detail:          dec.Path,
+			DiffPath:        shown,
+			DiffOld:         oldText,
+			DiffNew:         newText,
+			Subject:         dec.Subject,
+			Plugin:          dec.Plugin,
+			AllowAlways:     dec.MaxGrant == approval.GrantAlways,
+			IsEscalation:    dec.IsEscalation,
+			MustAskHuman:    dec.MustAskHuman,
+			BypassNonExempt: dec.BypassNonExempt,
+			Rejudge:         true,
 		})
 		if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
-			continue // 卡挂着时用户切了档：按新档位从头再判
+			continue // 卡挂着时用户切了档或命中新授权：按最新状态从头再判
 		}
-		if err != nil || !ok {
-			status := "denied"
-			if ctx.Err() != nil {
-				status = "stopped"
-			}
-			return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown))}
+		if err != nil || !res.Approved() {
+			out := agent.BuildDeniedToolOutput(ctx, res, dec.Reason, "用户拒绝了写入："+shown, locales.ToolSummaryDeniedEdit(filepath.Base(shown)))
+			return "", &out
 		}
 		return dec.Path, nil
 	}

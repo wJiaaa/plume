@@ -127,6 +127,17 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 
 	atts := append([]state.PendingAttachment(nil), draft.Attachments...)
 	qs := append([]state.DraftQuote(nil), draft.Quotes...)
+	// 仅在独立会话窗人类直发纯文本（非排队、非斜杠/$/@命令、无附件/引文）且本窗绑定会话有未结算 ask_user 时直回结算。
+	if !later && trimmed != "" && len(atts) == 0 && len(qs) == 0 &&
+		!strings.HasPrefix(trimmed, "/") && !strings.HasPrefix(trimmed, "$") && !strings.HasPrefix(trimmed, "@") &&
+		a.host.TryAnswerPendingQuestionFromChat != nil &&
+		a.host.TryAnswerPendingQuestionFromChat(sw.SessionID, trimmed) {
+		a.clearSessionWindowInput(sw, setText)
+		if sw.Win != nil {
+			sw.Win.Update(func() {})
+		}
+		return
+	}
 	if trimmed == "" {
 		if a.host.SendMessageToViewWithDelivery(view, false, "", atts, qs, commands.DeliveryDefault, later) {
 			a.clearSessionWindowInput(sw, setText)

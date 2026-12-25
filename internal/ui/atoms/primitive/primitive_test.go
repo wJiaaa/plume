@@ -311,7 +311,7 @@ func TestGlideShaderGeometryAndScopedReactiveRepaint(t *testing.T) {
 	quietEndPix := advancePhase(0.95)
 	peakPix := advancePhase(GlidePeakCycleFrac)
 	if !bytes.Equal(quietStartPix, quietEndPix) {
-		t.Fatal("3s 扫光周期的首尾 15% 停顿区应保持一致的安静底色")
+		t.Fatal("2.5s 扫光周期的首尾 15% 停顿区应保持一致的安静底色")
 	}
 	if bytes.Equal(quietStartPix, peakPix) {
 		t.Fatal("theme.With 作用域下扫光文本应在安静停顿相位与峰值相位呈现明显差异")
@@ -331,8 +331,8 @@ func TestGlideShaderGeometryAndScopedReactiveRepaint(t *testing.T) {
 }
 
 func TestGlideSweepPhaseBreathCurve(t *testing.T) {
-	if GlidePeriodMs != 3000.0 {
-		t.Fatalf("期望扫光呼吸周期为 3000ms，实际 %.1f", GlidePeriodMs)
+	if GlidePeriodMs != 2500.0 {
+		t.Fatalf("期望扫光呼吸周期为 2500ms，实际 %.1f", GlidePeriodMs)
 	}
 	for _, quiet := range []float64{0, 0.05, 0.149, 0.851, 0.95} {
 		if got := GlideSweepPhase(quiet); got != glideQuietPhase {

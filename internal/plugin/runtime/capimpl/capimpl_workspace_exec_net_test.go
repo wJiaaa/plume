@@ -192,13 +192,16 @@ func TestWorkspaceDataDirApprovalOverrideAndHumanRequest(t *testing.T) {
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seenApprovals = append(seenApprovals, req)
 		if denyNext {
-			return agent.DecisionDeny, nil
+			return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 		}
-		return agent.DecisionAllowOnce, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictAllowOnce, Source: agent.SourceHuman}, nil
 	}
 	humanReq := func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 		return workflow.HumanResponse{
-			Payload: mustRaw(t, map[string]any{"answer": "blue", "titleSeen": req.Title}),
+			Payload: mustRaw(t, workflow.AskUserReply{
+				Outcome: workflow.AskOutcomeAnswered,
+				Answers: []workflow.AskAnswer{{QuestionID: "q1", CustomText: "blue"}},
+			}),
 		}, nil
 	}
 
@@ -280,16 +283,18 @@ func TestWorkspaceDataDirApprovalOverrideAndHumanRequest(t *testing.T) {
 			t.Fatalf("process.escalate approval invariant violated: %+v", seenApprovals[beforeEsc])
 		}
 
-		// 4. human.request 透传非审批提问并返回用户回答。
+		// 4. human.request 透传非审批提问并返回单轨类型化用户回答。
 		hRaw, err := r.Invoke(ctx, capgate.Request{
 			Caller: caller, Capability: pluginapi.CapHumanRequest, Action: "ask", CallID: tc.CallID,
-			Payload: mustRaw(t, map[string]any{"question": "Pick a color?"}),
+			Payload: mustRaw(t, map[string]any{
+				"questions": []map[string]any{{"kind": "text", "question": "Pick a color?"}},
+			}),
 		})
 		if err != nil {
 			t.Fatalf("human.request failed: %v", err)
 		}
-		var hResp humanRespResult
-		if err := json.Unmarshal(hRaw, &hResp); err != nil || !hResp.Answered || hResp.Answer != "blue" {
+		var hResp pluginapi.AskHumanResult
+		if err := json.Unmarshal(hRaw, &hResp); err != nil || hResp.Outcome != pluginapi.AskHumanOutcomeAnswered || len(hResp.Answers) != 1 || hResp.Answers[0].CustomText != "blue" {
 			t.Fatalf("unexpected human.request response: %s err=%v", hRaw, err)
 		}
 	})

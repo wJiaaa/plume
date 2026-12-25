@@ -8,14 +8,17 @@ import (
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"plume/internal/core/agent"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
 // MaxApprovalScopeBytes 是插件声明的批准共享域长度上限（不含宿主追加的插件 ID 前缀）。
 const MaxApprovalScopeBytes = 128
+
+// PermissionInherit 是子会话与拍档显式清除已存权限收紧上限、恢复跟随全局或父会话档位的哨兵值。
+const PermissionInherit = "inherit"
 
 // LaunchPolicy 是 sessions.subsession 的 Launch 与 Start 两条路径共享的唯一权威启动策略快照。
 type LaunchPolicy struct {
@@ -45,14 +48,14 @@ func NormalizePluginPeerInbound(raw string) (string, error) {
 	}
 }
 
-// NormalizePermissionMode 规整启动方声明的会话权限档位：未知值一律归空（绝不因此放宽权限），仅保留 ask/auto/full。
+// NormalizePermissionMode 规整启动方声明的会话权限上限：仅保留 ask / auto（由 approval.NormalizeCapMode 裁决）
+// 以及显式清除上限哨兵 inherit；其余未知值或宽松档位（含 "" / "full" / "bypass"）一律归空，绝不借此放宽权限。
 func NormalizePermissionMode(raw string) string {
-	switch m := agent.PermissionMode(strings.ToLower(strings.TrimSpace(raw))); m {
-	case agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull:
-		return string(m)
-	default:
-		return ""
+	norm := strings.ToLower(strings.TrimSpace(raw))
+	if norm == PermissionInherit {
+		return PermissionInherit
 	}
+	return string(approval.NormalizeCapMode(approval.PermissionMode(norm)))
 }
 
 // NormalizeApprovalScope 为插件声明的批准共享域强制追加调用方插件 ID 命名空间前缀，防止跨插件借用审批；

@@ -105,7 +105,7 @@ func (h *Host) surfaceAwaitingLetter(rec delivery.LetterReceipt) {
 			entry.evicted.Store(true)
 			h.peerCards.CompareAndDelete(letterID, entry)
 			select {
-			case entry.respCh <- agent.DecisionRejudge:
+			case entry.respCh <- agent.ApprovalDecision{Verdict: agent.VerdictRejudge}:
 			default:
 			}
 			return
@@ -128,7 +128,8 @@ func (h *Host) surfaceAwaitingLetter(rec delivery.LetterReceipt) {
 				MustAskHuman: true,
 				AllowAlways:  false,
 			},
-			RespCh: entry.respCh,
+			RespCh:        entry.respCh,
+			AllowFeedback: false,
 			OnDismiss: func() {
 				// 因为视图释放或切会话触发 DismissApprovalsForSession 属于界面驱逐而非用户拒收，
 				// 所以先置位 evicted 并立即释放 peerCards 槽位，保留 awaiting 状态，待会话重开时可即时重挂。
@@ -154,12 +155,12 @@ func (h *Host) surfaceAwaitingLetter(rec delivery.LetterReceipt) {
 			if entry.evicted.Load() {
 				return
 			}
-			switch dec {
-			case agent.DecisionAllowOnce, agent.DecisionAlwaysAllow:
+			switch dec.Verdict {
+			case agent.VerdictAllowOnce, agent.VerdictAllowAlways:
 				coord.ApproveLetter(letterID)
-			case agent.DecisionDeny:
+			case agent.VerdictDeny:
 				coord.RefuseLetter(letterID, "refused_by_user")
-			case agent.DecisionRejudge:
+			case agent.VerdictRejudge:
 			}
 		case <-lifeCtx.Done():
 			return
@@ -177,7 +178,7 @@ func (h *Host) dismissResolvedPeerCard(letterID string) {
 		if entry, ok := raw.(*peerInboxCard); ok {
 			entry.evicted.Store(true)
 			select {
-			case entry.respCh <- agent.DecisionRejudge:
+			case entry.respCh <- agent.ApprovalDecision{Verdict: agent.VerdictRejudge}:
 			default:
 			}
 		}
@@ -217,7 +218,7 @@ func (h *Host) closePeerInboxCards() {
 		if entry, ok := value.(*peerInboxCard); ok {
 			entry.evicted.Store(true)
 			select {
-			case entry.respCh <- agent.DecisionRejudge:
+			case entry.respCh <- agent.ApprovalDecision{Verdict: agent.VerdictRejudge}:
 			default:
 			}
 		}

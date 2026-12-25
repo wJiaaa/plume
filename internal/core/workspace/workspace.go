@@ -26,10 +26,12 @@ type Decision struct {
 	Verdict Verdict
 	Path    string
 	Reason  string
-	// MustAskHuman 为真时即使处于完全访问模式也必须由人点头，且不可「以后不再问」。
+	// MustAskHuman 为真时在 ask / auto 档必须由人确认，且不可「以后不再问」。
 	MustAskHuman bool
-	AllowAlways  bool
-	IsSecret     bool
+	// BypassNonExempt 标记完全访问（bypass）下唯一不豁免的自保护写红线（Plume DataDir 配置/核心库或任意 .plume/config.json）。
+	BypassNonExempt bool
+	AllowAlways     bool
+	IsSecret        bool
 	// IsWorkspaceEnv 标记本次命中的密钥文件为当前工作区内的本地 .env 配置文件（排除宿主机私钥、DataDir 与软链逃逸）。
 	IsWorkspaceEnv bool
 	// IsSSHMeta 标记本次命中的路径为 .ssh 下不含私钥材料的只读配置元数据或公钥（如 config、known_hosts、*.pub）。

@@ -21,7 +21,7 @@ func TestCloneToolContextForRequestClearsPreApproval(t *testing.T) {
 	humanCalls := 0
 	base.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		humanCalls++
-		return agent.DecisionDeny, nil
+		return agent.ApprovalDecision{Verdict: agent.VerdictDeny, Source: agent.SourceHuman}, nil
 	})
 	rawIn := json.RawMessage(`{"path":"a.txt"}`)
 	base.GrantPreApproval("outer-call-1", "write", rawIn)
@@ -30,10 +30,10 @@ func TestCloneToolContextForRequestClearsPreApproval(t *testing.T) {
 	if cloned == nil {
 		t.Fatal("cloned ToolContext must not be nil")
 	}
-	ok, err := cloned.Approve(context.Background(), agent.ApprovalRequest{
+	dec, err := cloned.Approve(context.Background(), agent.ApprovalRequest{
 		CallID: "outer-call-1", ToolName: "write", ToolInput: rawIn, AllowAlways: true,
 	})
-	if err != nil || ok || humanCalls != 1 {
-		t.Fatalf("cloned ToolContext must not inherit outer preApproval: ok=%v err=%v human=%d", ok, err, humanCalls)
+	if err != nil || dec.Approved() || humanCalls != 1 {
+		t.Fatalf("cloned ToolContext must not inherit outer preApproval: dec=%+v err=%v human=%d", dec, err, humanCalls)
 	}
 }

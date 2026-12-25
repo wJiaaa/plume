@@ -72,17 +72,17 @@ func TestToolApproveOnionOrderAndSecurityInvariants(t *testing.T) {
 	tc.SetApprover(func(_ context.Context, req ApprovalRequest) (ApprovalDecision, error) {
 		trace = append(trace, "human:1000")
 		humanSeenReq = req
-		return DecisionAllowOnce, nil
+		return ApprovalDecision{Verdict: VerdictAllowOnce}, nil
 	})
 
-	ok, err := tc.Approve(ctx, ApprovalRequest{
+	dec, err := tc.Approve(ctx, ApprovalRequest{
 		ToolName:    "custom_tool",
 		Reason:      "HOST_ORIGINAL_REASON",
 		Detail:      "HOST_ORIGINAL_DETAIL",
 		AllowAlways: true,
 	})
-	if err != nil || !ok {
-		t.Fatalf("expected approval success, got ok=%v err=%v", ok, err)
+	if err != nil || !dec.Approved() {
+		t.Fatalf("expected approval success, got dec=%+v err=%v", dec, err)
 	}
 	wantTrace := []string{"before:100", "human:1000", "before:1200"}
 	if !slices.Equal(trace, wantTrace) {
@@ -112,28 +112,28 @@ func TestToolApproveOnionOrderAndSecurityInvariants(t *testing.T) {
 	tcGuard.SetRegistry(allowReg)
 	tcGuard.SetApprover(func(_ context.Context, _ ApprovalRequest) (ApprovalDecision, error) {
 		humanCalls++
-		return DecisionDeny, nil
+		return ApprovalDecision{Verdict: VerdictDeny}, nil
 	})
 
-	escOK, err := tcGuard.Approve(ctx, ApprovalRequest{
+	escDec, err := tcGuard.Approve(ctx, ApprovalRequest{
 		ToolName: "bash", Reason: "escalate", Detail: "sudo make install", IsEscalation: true, AllowAlways: true,
 	})
-	if err != nil || escOK || humanCalls != 1 {
-		t.Fatalf("escalation must not be auto-allowed: ok=%v err=%v humanCalls=%d", escOK, err, humanCalls)
+	if err != nil || escDec.Approved() || humanCalls != 1 {
+		t.Fatalf("escalation must not be auto-allowed: dec=%+v err=%v humanCalls=%d", escDec, err, humanCalls)
 	}
 
-	dataOK, err := tcGuard.Approve(ctx, ApprovalRequest{
+	dataDec, err := tcGuard.Approve(ctx, ApprovalRequest{
 		ToolName: "write", Reason: "write settings", DiffPath: filepath.Join(dataDir, "settings.json"), AllowAlways: true,
 	})
-	if err != nil || dataOK || humanCalls != 2 {
-		t.Fatalf("DataDir write must not be auto-allowed: ok=%v err=%v humanCalls=%d", dataOK, err, humanCalls)
+	if err != nil || dataDec.Approved() || humanCalls != 2 {
+		t.Fatalf("DataDir write must not be auto-allowed: dec=%+v err=%v humanCalls=%d", dataDec, err, humanCalls)
 	}
 
-	benignOK, err := tcGuard.Approve(ctx, ApprovalRequest{
+	benignDec, err := tcGuard.Approve(ctx, ApprovalRequest{
 		ToolName: "write", Reason: "normal workspace write", DiffPath: filepath.Join(wsDir, "app.go"), AllowAlways: true,
 	})
-	if err != nil || !benignOK || humanCalls != 2 {
-		t.Fatalf("benign workspace request should allow via outer hook: ok=%v err=%v humanCalls=%d", benignOK, err, humanCalls)
+	if err != nil || !benignDec.Approved() || humanCalls != 2 {
+		t.Fatalf("benign workspace request should allow via outer hook: dec=%+v err=%v humanCalls=%d", benignDec, err, humanCalls)
 	}
 }
 

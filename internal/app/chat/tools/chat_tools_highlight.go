@@ -294,7 +294,7 @@ func groupLeadingIconKey(sn toolGroupSnap, headKey string) toolGlyph {
 	if sn.failedCount > 0 && sn.failedCount == len(sn.calls) {
 		return toolGlyph{key: "fail"}
 	}
-	if sn.waitingID != "" && headKey == "call:"+sn.waitingID {
+	if sn.waitingKey != "" && headKey == "call:"+sn.waitingKey {
 		return toolGlyph{key: "wait"}
 	}
 	ok := sn.runningCount == 0 && !sn.singleBgLive && sn.failedCount+sn.stoppedCount+sn.deniedCount == 0

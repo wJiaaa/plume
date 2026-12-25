@@ -258,28 +258,26 @@ const (
 	ApproveDecisionPolicyDeny  = pluginapi.ApproveDecisionPolicyDeny
 )
 
-// AskHumanRequest 描述非审批人工提问请求（human.request）。
-type AskHumanRequest struct {
-	Question         string   `json:"question"`
-	Placeholder      string   `json:"placeholder,omitempty"`
-	Options          []string `json:"options,omitempty"`
-	SelectionMode    string   `json:"selectionMode,omitempty"`
-	AllowCustomInput bool     `json:"allowCustomInput,omitempty"`
-	AllowSkip        bool     `json:"allowSkip,omitempty"`
-	Multiline        bool     `json:"multiline,omitempty"`
-	ActionURL        string   `json:"actionUrl,omitempty"`
-	ActionLabel      string   `json:"actionLabel,omitempty"`
-}
+// AskHumanOption 等人工提问请求与答复类型透明重导出自 pluginapi，确保插件 SDK 与宿主共享唯一单轨提问契约。
+type (
+	AskHumanOption   = pluginapi.AskHumanOption
+	AskHumanQuestion = pluginapi.AskHumanQuestion
+	AskHumanRequest  = pluginapi.AskHumanRequest
+	AskHumanAnswer   = pluginapi.AskHumanAnswer
+	AskHumanResult   = pluginapi.AskHumanResult
+)
 
-// AskHumanResult 是人工提问通道返回的用户回答。
-type AskHumanResult struct {
-	Answered bool     `json:"answered"`
-	Answer   string   `json:"answer,omitempty"`
-	Answers  []string `json:"answers,omitempty"`
-	Declined bool     `json:"declined,omitempty"`
-	Skipped  bool     `json:"skipped,omitempty"`
-	Expired  bool     `json:"expired,omitempty"`
-}
+// AskHumanKindChoice 与 AskHumanOutcomeAnswered 等人工提问题型与终态常量透明重导出自 pluginapi。
+const (
+	AskHumanKindChoice = pluginapi.AskHumanKindChoice
+	AskHumanKindText   = pluginapi.AskHumanKindText
+	AskHumanKindNumber = pluginapi.AskHumanKindNumber
+
+	AskHumanOutcomeAnswered      = pluginapi.AskHumanOutcomeAnswered
+	AskHumanOutcomeDismissed     = pluginapi.AskHumanOutcomeDismissed
+	AskHumanOutcomeExpired       = pluginapi.AskHumanOutcomeExpired
+	AskHumanOutcomeRepliedInChat = pluginapi.AskHumanOutcomeRepliedInChat
+)
 
 // FetchRequest 描述经宿主网络代理发起的 HTTP(S) 请求（net.fetch）。
 type FetchRequest struct {

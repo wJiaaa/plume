@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/approval"
 )
 
 func TestBuildPlanSessionLauncherWritesSpawnedFromMetaAndReportBack(t *testing.T) {
@@ -307,12 +308,24 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	uiCh := make(chan func(), 32)
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for fn := range uiCh {
+			fn()
+		}
+	}()
 	rt := state.NewRuntime(state.RuntimeOptions{
 		DataDir:  t.TempDir(),
 		Store:    store,
-		Dispatch: func(fn func()) { fn() },
+		Dispatch: func(fn func()) { uiCh <- fn },
 	})
-	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	t.Cleanup(func() {
+		rt.Close(time.Second, nil, nil)
+		close(uiCh)
+		<-uiDone
+	})
 	a := &state.App{
 		RT:        rt,
 		CurrentID: origin.ID,
@@ -328,19 +341,22 @@ func TestPlanHandoffInheritsExternalEngineModelAndApprovalTier(t *testing.T) {
 
 	// 通过 ResolvePlanApproval(Handoff=true, EnableAuto=true) 审批，验证原会话升档后交接给新执行会话。
 	respCh := make(chan workflow.HumanResponse, 1)
-	a.AgentRuntime.Approvals = []*state.PendingApproval{{
-		Kind:        statewf.RequestKindPlan,
-		Req:         agent.ApprovalRequest{ID: "plan-req-1", SessionID: origin.ID},
-		HumanRespCh: respCh,
-	}}
-	ResolvePlanApproval(a, nil, "plan-req-1", statewf.PlanReply{Accept: true, Handoff: true, EnableAuto: true})
+	rt.CallUI(ctx, func() {
+		a.AgentRuntime.Approvals = []*state.PendingApproval{{
+			Kind:        statewf.RequestKindPlan,
+			Req:         agent.ApprovalRequest{ID: "plan-req-1", SessionID: origin.ID},
+			HumanRespCh: respCh,
+		}}
+		ResolvePlanApproval(a, nil, "plan-req-1", statewf.PlanReply{Accept: true, Handoff: true, EnableAuto: true})
+	})
 	<-respCh
+	rt.FlushDB()
 
 	var gotModel state.ComposerModel
 	var gotPerm agent.PermissionMode
 	launcher := BuildPlanSessionLauncher(a, nil, func(view *state.SessionView, _ string, _ []llm.Content, _ bool, model state.ComposerModel, _ ...llm.FileAttachment) bool {
 		gotModel = model
-		gotPerm = sessionops.ResolveSessionBasePermission(a, view.Id)
+		gotPerm = sessionops.ResolveSessionPermission(a, view.Id).Mode
 		return true
 	})
 	newID, err := launcher(ctx, workflow.PlanHandoffRequest{
@@ -489,8 +505,9 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 			Prefs:     state.Preferences{PermissionMode: string(agent.PermissionAsk)},
 			Models:    []state.ComposerModel{{Id: "p/m1", ProviderID: "p", ModelID: "m1"}},
 			Sessions:  []session.Summary{origin},
-			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID, PermOverride: agent.PermissionAuto}},
+			Views:     map[string]*state.SessionView{origin.ID: {Id: origin.ID}},
 		}
+		a.AgentRuntime.Workflow.BeginSessionPermChange(origin.ID, approval.PermissionAuto, false)
 		a.EnsurePanes()
 		a.ActivePane().SessionID = origin.ID
 		a.ActivePane().EnsureComposer().Input = "keep origin draft"
@@ -505,8 +522,8 @@ func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 			if openCalls.Load() != 0 {
 				t.Error("OpenSession must not be called before startTurn acceptance")
 			}
-			if view.PermOverride != agent.PermissionAuto {
-				t.Errorf("expected inherited PermOverride=auto, got %q", view.PermOverride)
+			if got := sessionops.ResolveSessionPermission(a, view.Id).Mode; got != approval.PermissionAuto {
+				t.Errorf("expected inherited permission=auto, got %q", got)
 			}
 			// 模拟列表首位在受理期间插入了更新会话（列表首位变化）与目标视图换代。
 			a.InsertSessionSummary(session.Summary{ID: "head-newer", Title: "Newer Head"}, 0)

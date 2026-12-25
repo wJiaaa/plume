@@ -257,7 +257,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	anchoredMsgID := 0
 	anchoredRowH, anchoredContentH := float32(0), float32(0)
 	dockHSig := cp.EnsureComposerDockH()
-	effDockH := smoothDockHeight(cp, floatingComposer, readRed)
+	effDockH := a.smoothDockHeightFor(cp, floatingComposer, readRed)
 	snapMemo := ui.NewMemoFunc(func() transcriptSnap {
 		a.watchDomains(kit.DomainChat, kit.DomainSettings, kit.DomainOverlays, kit.DomainPlugins)
 		_, _ = vpTick.Get(), planSig.Get()
@@ -639,6 +639,8 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 		tailWrap := ui.Column().Style(s.Width(s.Fill))
 		applyTurnAnchorTailReveal(rc.turnTracker, vp, tailWrap, ui.Untrack(a.reducedReader(theme.Reader())))
 		tailWrap.Children(func() { buildTail(handoff) })
+	case state.ItemInlineRequest:
+		a.buildInlineRequestRow(cp)
 	case state.ItemAgentStatus:
 		a.buildTranscriptAgentStatusFor(view, cp, it, readSnap)
 	}

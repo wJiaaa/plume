@@ -92,7 +92,7 @@ func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
 		t.Fatalf("小猫的项目会话应在项目目录里启动：cwd=%q ok=%v", sum.CWD, ok)
 	}
 	// 小猫自己设的是「请求批准」，全局是默认的「帮我批准」：它的项目会话按更严的那档干活。
-	if got := sessionops.ResolveSessionBasePermission(&h.app.App, sum.ID); got != agent.PermissionAsk {
+	if got := sessionops.ResolveSessionPermission(&h.app.App, sum.ID).Mode; got != agent.PermissionAsk {
 		t.Fatalf("小猫的项目会话应按它自己设的 ask 干活，got=%q", got)
 	}
 }
@@ -213,7 +213,7 @@ func TestBotsGroupProjectSessionFollowsPartnerPermission(t *testing.T) {
 			}
 			return got >= n
 		})
-		return sessionops.ResolveSessionBasePermission(&h.app.App, botsProjectSession(t, call, g.ID, cat, project))
+		return sessionops.ResolveSessionPermission(&h.app.App, botsProjectSession(t, call, g.ID, cat, project)).Mode
 	}
 	if got := round(1); got != agent.PermissionAuto {
 		t.Fatalf("拍档和全局都是 auto 时应为 auto，got=%q", got)
