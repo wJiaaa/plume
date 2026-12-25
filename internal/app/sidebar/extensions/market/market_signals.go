@@ -65,8 +65,7 @@ type HubSignals struct {
 	ServerEditorError  *ui.Signal[string]
 	ServerEditorSaving *ui.Signal[bool]
 
-	ActionError  *ui.Signal[string]
-	ActionNotice *ui.Signal[string]
+	ActionError *ui.Signal[string]
 
 	ViewWidth          *ui.Signal[float32]
 	LiveWidth          func() float32
@@ -134,7 +133,6 @@ func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
 			ServerEditorError:    ui.NewSignal(st.ServerEditor.Error),
 			ServerEditorSaving:   ui.NewSignal(st.ServerEditor.Saving),
 			ActionError:          ui.NewSignal(st.ActionError),
-			ActionNotice:         ui.NewSignal(st.ActionNotice),
 			ViewWidth:            ui.NewSignal(st.Market.LastWidth),
 			ScrollViewH:          ui.NewSignal(st.Market.ScrollViewH),
 			ScrollContentTop:     ui.NewSignal(st.Market.ScrollContentTop),
@@ -245,7 +243,6 @@ func (s *HubSignals) SyncFromState() {
 	s.ServerEditorError.Set(st.ServerEditor.Error)
 	s.ServerEditorSaving.Set(st.ServerEditor.Saving)
 	s.ActionError.Set(st.ActionError)
-	s.ActionNotice.Set(st.ActionNotice)
 	if st.Market.LastWidth > 0 {
 		s.ViewWidth.Set(st.Market.LastWidth)
 	}

@@ -310,7 +310,7 @@ func saveServerEditor(st *stateext.HubState, sig *extmarket.HubSignals, host Hub
 		return
 	}
 	st.ActionError = ""
-	st.ActionNotice = locales.ExtSavedConnectorNotice(draft.Name)
+	emitHubNotice(host, locales.ExtSavedConnectorNotice(draft.Name))
 	ed.Close()
 	sig.SyncFromState()
 }
@@ -617,7 +617,7 @@ func buildPluginVarsPanel(st *stateext.HubState, sig *extmarket.HubSignals, host
 						return
 					}
 					st.ActionError = ""
-					st.ActionNotice = locales.ExtUpdatedPluginVarsNotice(cfg.Name)
+					emitHubNotice(host, locales.ExtUpdatedPluginVarsNotice(cfg.Name))
 					st.ClosePluginVars(cfg.ID)
 					sig.SyncFromState()
 				},

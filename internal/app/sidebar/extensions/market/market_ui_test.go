@@ -693,7 +693,7 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 				})
 			})
 			ui.Show(renderStewardOverlay, func() {
-				BuildStewardConfirmDialog(&hub, claimSteward)
+				BuildStewardConfirmDialog(&hub, claimSteward, nil)
 			})
 		})
 	}, 960, 960)
@@ -1120,16 +1120,19 @@ func TestDetailExternalMCPAuthorizationFlow(t *testing.T) {
 		return nil
 	}
 
+	var notices []string
+	onNotice := func(msg string) { notices = append(notices, msg) }
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
 			BuildDetailView(&hub, entry, "", false, "", "其他", DetailCallbacks{
+				OnNotice:                onNotice,
 				PluginEnabled:           func() (bool, bool) { return true, true },
 				ExternalMCPGranted:      func() bool { return granted },
 				OnSetExternalMCPGranted: onGrant,
 			})
 		})
-		BuildExternalMCPConfirmDialog(&hub, onGrant)
+		BuildExternalMCPConfirmDialog(&hub, onGrant, onNotice)
 	}, 960, 760)
 	tester.Frame()
 
@@ -1169,6 +1172,9 @@ func TestDetailExternalMCPAuthorizationFlow(t *testing.T) {
 	tester.Frame()
 	if granted || len(calls) != 2 || calls[1] {
 		t.Fatalf("撤销后应关闭外部 MCP 权限：granted=%v calls=%v", granted, calls)
+	}
+	if len(notices) != 2 {
+		t.Fatalf("外部 MCP 授权与撤销应分别触发瞬时通知回调：notices=%v", notices)
 	}
 	assertCleanMarketSignals(t, tester)
 }

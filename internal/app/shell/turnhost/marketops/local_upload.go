@@ -174,7 +174,6 @@ func InstallLocalPluginAsync(s *state.App, deps Deps, approval LocalUploadApprov
 			hub.CloseLocalUploadReview()
 			msg := "已信任并安装本地插件：" + src.ID
 			hub.ActionError = ""
-			hub.ActionNotice = msg
 			refreshAfterMutation(s, deps, msg)
 		})
 	})
@@ -263,7 +262,6 @@ func UninstallLocalPluginAsync(s *state.App, deps Deps, pluginID string) error {
 				msg = "已卸载本地版并恢复市场版：" + pluginID
 			}
 			hub.ActionError = ""
-			hub.ActionNotice = msg
 			refreshAfterMutation(s, deps, msg)
 		})
 	})

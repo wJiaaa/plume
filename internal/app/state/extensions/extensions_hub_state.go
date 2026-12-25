@@ -148,10 +148,9 @@ type HubState struct {
 	ExternalMCPConfirmName     string
 	InlineSettingsOpen         map[string]bool
 
-	ActionError  string
-	ActionNotice string
-	HubScroll    *ui.ScrollState
-	Market       HubMarketState
+	ActionError string
+	HubScroll   *ui.ScrollState
+	Market      HubMarketState
 }
 
 // EnsureInit 惰性初始化默认页签与内部映射表，避免空 map 写入。
@@ -203,6 +202,7 @@ func (s *HubState) SetTab(tab HubTab) {
 		return
 	}
 	s.BlurAllSearches()
+	s.ActionError = ""
 	s.ActiveTab = next
 	if next != TabSkills {
 		s.DrillCollectionID = ""

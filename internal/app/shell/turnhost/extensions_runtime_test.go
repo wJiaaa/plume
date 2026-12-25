@@ -491,7 +491,7 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 
 	// 4. 验证 OAuth 登出异步非阻塞与防重入。
 	s.AgentRuntime.ExtensionsHub.SetOAuthInFlight("srv-busy", true)
-	if err := triggerMCPOAuthLogin(s, s.RT.Ext.ExtBundle, "srv-busy", func() {}); err != nil {
+	if err := triggerMCPOAuthLogin(s, th, s.RT.Ext.ExtBundle, "srv-busy", func() {}); err != nil {
 		t.Fatalf("OAuth 登录进行中重入应静默跳过而非报错，实际=%v", err)
 	}
 	if err := triggerMCPOAuthLogout(s, s.RT.Ext.ExtBundle, "srv-busy", func() {}); err != nil {

@@ -30,6 +30,7 @@ type DetailCallbacks struct {
 	OnGoToInstalled         func(tab stateext.HubTab)
 	OnTryPrompt             func(prompt string)
 	OnOpenURL               func(rawURL string)
+	OnNotice                func(msg string)
 	PluginDir               string
 	ActiveOrigin            func() coremarket.PluginOrigin
 	Runtime                 string

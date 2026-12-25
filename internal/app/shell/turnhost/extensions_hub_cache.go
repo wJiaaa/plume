@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/turnhost/marketops"
 	"plume/internal/app/state"
@@ -218,7 +219,7 @@ func cancelMCPOAuthLogin(s *state.App, serverID string, notify func()) error {
 	return nil
 }
 
-func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, notify func()) error {
+func triggerMCPOAuthLogin(s *state.App, th *Host, b *toolsext.Bundle, serverID string, notify func()) error {
 	if b == nil || b.MCP == nil {
 		return errors.New("MCP 运行时未初始化")
 	}
@@ -236,9 +237,28 @@ func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, not
 	ctx, cancel := context.WithTimeout(parentCtx, 5*time.Minute)
 	gen := s.AgentRuntime.ExtensionsHub.BeginOAuth(serverID, cancel)
 	notify()
+	openAuthURL := mygo.Shell.OpenExternal
+	if th != nil && th.OpenURL != nil {
+		openURL := th.OpenURL
+		rt := s.RT
+		// 因为 LoginDefault 在后台协程执行，而宿主 OpenURL 涉及主线程窗口与外链路由，
+		// 所以经 Runtime.CallUI 切回主线程以统一复用协议校验、原生打开及单测替身，并响应 ctx 取消。
+		openAuthURL = func(rawURL string) error {
+			var openErr error
+			if !rt.CallUI(ctx, func() {
+				openErr = openURL(rawURL, "", true)
+			}) {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return context.Canceled
+			}
+			return openErr
+		}
+	}
 	run := func() {
 		defer cancel()
-		_, err := b.MCP.LoginDefault(ctx, srv, mygo.Shell.OpenExternal)
+		_, err := b.MCP.LoginDefault(ctx, srv, openAuthURL)
 		postUI(s, func() {
 			// 仅当未启动新一代登录流时才清理在途状态与提示，避免取消后立即重连被旧协程误清状态。
 			if !s.AgentRuntime.ExtensionsHub.FinishOAuth(serverID, gen) {
@@ -251,7 +271,7 @@ func triggerMCPOAuthLogin(s *state.App, b *toolsext.Bundle, serverID string, not
 				}
 			} else {
 				s.AgentRuntime.ExtensionsHub.ActionError = ""
-				s.AgentRuntime.ExtensionsHub.ActionNotice = "已完成 OAuth 授权并重新连接：" + srv.Name
+				s.PushToast(ui.Toast{Title: "已完成 OAuth 授权并重新连接：" + srv.Name, Type: "success"})
 			}
 			syncExtensionsHub(s)
 		})
@@ -292,7 +312,7 @@ func triggerMCPOAuthLogout(s *state.App, b *toolsext.Bundle, serverID string, no
 				s.AgentRuntime.ExtensionsHub.ActionError = err.Error()
 			} else {
 				s.AgentRuntime.ExtensionsHub.ActionError = ""
-				s.AgentRuntime.ExtensionsHub.ActionNotice = "已退出 OAuth 授权：" + srv.Name
+				s.PushToast(ui.Toast{Title: "已退出 OAuth 授权：" + srv.Name, Type: "success"})
 			}
 			syncExtensionsHub(s)
 		})

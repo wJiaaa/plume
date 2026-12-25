@@ -14,6 +14,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/oauth"
 	"plume/internal/core/commands/memory"
 )
 
@@ -105,7 +106,10 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 							Enabled:   true,
 							ManagedBy: mcp.ManagedByExternal,
 						},
-						Status: mcp.ServerStatus{State: mcp.StateConnected},
+						Status: mcp.ServerStatus{
+							State:       mcp.StateNeedsLogin,
+							LoginReason: oauth.ReasonNever,
+						},
 						Tools: []mcp.ToolEntry{
 							{
 								Name:     "mcp__ext__search",
@@ -165,6 +169,98 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 	}
 	if !allowCalled || !reconnectCalled || !oauthCalled || toggleErrCalls != 0 {
 		t.Fatalf("只读托管连接器回调状态异常：allow=%v reconnect=%v oauth=%v errCalls=%d", allowCalled, reconnectCalled, oauthCalled, toggleErrCalls)
+	}
+	assertCleanExtSignals(t, tester)
+}
+
+func TestConnectedNonOAuthConnectorHidesOAuthControls(t *testing.T) {
+	p := testPalette()
+	hub := &stateext.HubState{ActiveTab: stateext.TabConnectors}
+	hub.EnsureInit()
+
+	host := HubHost{
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+		MCPConnectorsHost: MCPConnectorsHost{
+			Connectors: func() []stateext.ConnectorItem {
+				return []stateext.ConnectorItem{
+					{
+						Config: mcp.ServerConfig{
+							ID:        "srv-magpie-local",
+							Name:      "magpie",
+							Transport: mcp.TransportHTTP,
+							URL:       "http://127.0.0.1:3425/mcp/magpie/hub",
+							Enabled:   true,
+							ManagedBy: mcp.ManagedByExternal,
+						},
+						Status:        mcp.ServerStatus{State: mcp.StateConnected},
+						AlwaysAllowed: map[string]bool{},
+						UsesOAuth:     true,
+						OAuthSignedIn: false,
+					},
+				}
+			},
+			OnOAuthLogin: func(string) error { return nil },
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(hub, host)
+	}, 960, 820)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.Frame()
+
+	for _, forbidden := range []string{"OAuth 登录", "重新授权", "退出登录"} {
+		if _, ok := tester.Find(forbidden); ok {
+			t.Fatalf("免 OAuth 已直连 HTTP 连接器不应误显按钮 %q，texts=%v", forbidden, tester.Texts())
+		}
+	}
+	assertCleanExtSignals(t, tester)
+}
+
+func TestHubActionErrorBannerDismissAndTabSwitchClear(t *testing.T) {
+	p := testPalette()
+	hub := &stateext.HubState{
+		ActiveTab:   stateext.TabConnectors,
+		ActionError: "mcp oauth noMetadata",
+	}
+	hub.EnsureInit()
+
+	host := HubHost{
+		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
+	}
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(hub, host)
+	}, 960, 820)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.Frame()
+
+	if !tester.HasText("mcp oauth noMetadata") {
+		t.Fatalf("存在 ActionError 时应展示错误横幅，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("关闭"); err != nil {
+		t.Fatalf("ActionError 横幅应提供可点击关闭按钮：%v", err)
+	}
+	tester.Frame()
+	if hub.ActionError != "" || tester.HasText("mcp oauth noMetadata") {
+		t.Fatalf("点击关闭后应清空 ActionError 并隐藏横幅：err=%q texts=%v", hub.ActionError, tester.Texts())
+	}
+
+	// 切换分类页签时也应自动清空上一页签遗留的 ActionError。
+	hub.ActionError = "connector error"
+	SyncHubState(hub)
+	tester.Frame()
+	if !tester.HasText("connector error") {
+		t.Fatalf("应重新展示错误横幅，texts=%v", tester.Texts())
+	}
+	hub.SetTab(stateext.TabSkills)
+	SyncHubState(hub)
+	tester.Frame()
+	if hub.ActionError != "" || tester.HasText("connector error") {
+		t.Fatalf("切换分类页签后应清空旧 ActionError：err=%q texts=%v", hub.ActionError, tester.Texts())
 	}
 	assertCleanExtSignals(t, tester)
 }

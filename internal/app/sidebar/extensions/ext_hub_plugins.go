@@ -362,7 +362,7 @@ func buildConnectorInlineEditorPanel(
 		d.Dirty, d.Error = false, ""
 		errSig.Set("")
 		st.ActionError = ""
-		st.ActionNotice = locales.ExtSavedConnectorNotice(draft.Name)
+		emitHubNotice(host, locales.ExtSavedConnectorNotice(draft.Name))
 		if closeAfter {
 			st.CloseInlineEdit(cfg.ID)
 		}

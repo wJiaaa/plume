@@ -42,8 +42,8 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	buildDeleteServerConfirm(r, st, sig, host, ic)
 	buildServerEditorDialog(r, st, sig, host, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
-	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward)
-	extmarket.BuildExternalMCPConfirmDialog(st, host.OnSetExternalMCPGranted)
+	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward, host.OnNotice)
+	extmarket.BuildExternalMCPConfirmDialog(st, host.OnSetExternalMCPGranted, host.OnNotice)
 	buildSourcesOverlays(st, host)
 }
 
@@ -77,7 +77,8 @@ func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, s
 						sig.SyncFromState()
 						return
 					}
-					st.ActionError, st.ActionNotice = "", fmt.Sprintf("已将技能「%s」移至废纸篓。", name)
+					st.ActionError = ""
+					emitHubNotice(host, fmt.Sprintf("已将技能「%s」移至废纸篓。", name))
 				}
 				sig.SyncFromState()
 			},
@@ -190,7 +191,8 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 									sig.SkillEditorError.Set(ed.Error)
 									return
 								}
-								st.ActionError, st.ActionNotice = "", fmt.Sprintf("已保存技能「%s」。", ed.SkillName)
+								st.ActionError = ""
+								emitHubNotice(host, fmt.Sprintf("已保存技能「%s」。", ed.SkillName))
 								ed.Close()
 								sig.SyncFromState()
 							},
@@ -232,7 +234,8 @@ func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState,
 						sig.SyncFromState()
 						return
 					}
-					st.ActionError, st.ActionNotice = "", fmt.Sprintf("已删除连接器「%s」。", name)
+					st.ActionError = ""
+					emitHubNotice(host, fmt.Sprintf("已删除连接器「%s」。", name))
 				}
 				sig.SyncFromState()
 			},
@@ -259,6 +262,7 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 		},
 		OnTryPrompt: host.OnTryMarketPrompt,
 		OnOpenURL:   host.OnOpenURL,
+		OnNotice:    host.OnNotice,
 		PluginDir:   pluginDir,
 		ActiveOrigin: func() coremarket.PluginOrigin {
 			if curSrc, ok := findPluginSource(host.pluginSources(), entry.ID); ok {
@@ -361,24 +365,45 @@ func confirmLocalUploadCallback(host HubHost) func(extmarket.LocalUploadApproval
 	return host.OnConfirmLocalUpload
 }
 
-func buildHubNotices(_ *stateext.HubState, sig *extmarket.HubSignals, ic Icons) {
-	render := func(boxKey, bannerKey string, tone feedback.BannerTone, icon *ui.SVG, textSig *ui.Signal[string]) {
-		ui.DynamicOn(func() string { return strings.TrimSpace(textSig.Get()) }, func(msg string) {
-			if msg == "" {
-				return
-			}
-			ui.Box().Key(boxKey).Style(style.Width(style.Fill), style.Padding(theme.Space12, 0, 0, 0)).Children(func() {
-				feedback.Banner(feedback.BannerSpec{
-					Key:    bannerKey,
-					Tone:   tone,
-					Icon:   icon,
-					Detail: func() string { return msg },
-				})
+func emitHubNotice(host HubHost, msg string) {
+	if host.OnNotice == nil {
+		return
+	}
+	if trimmed := strings.TrimSpace(msg); trimmed != "" {
+		host.OnNotice(trimmed)
+	}
+}
+
+func buildHubNotices(st *stateext.HubState, sig *extmarket.HubSignals, ic Icons) {
+	// 因为一次性成功事件统一经全局浮层 Toast 展示，所以页面顶部内联横幅仅承载需用户阅读排查的动作报错，
+	// 并提供关闭按钮允许用户随时手动收起。
+	ui.DynamicOn(func() string { return strings.TrimSpace(sig.ActionError.Get()) }, func(msg string) {
+		if msg == "" {
+			return
+		}
+		ui.Box().Key("ext-hub-err").Style(style.Width(style.Fill), style.Padding(theme.Space12, 0, 0, 0)).Children(func() {
+			feedback.Banner(feedback.BannerSpec{
+				Key:    "ext-hub-err-banner",
+				Tone:   feedback.BannerDanger,
+				Icon:   ic.Alert,
+				Detail: func() string { return msg },
+				Actions: func() {
+					action.IconButton(action.IconSpec{
+						Key:      "ext-hub-err-dismiss",
+						Icon:     ic.Close,
+						Label:    locales.ExtClose,
+						Tooltip:  locales.ExtClose,
+						Size:     theme.HeightSM,
+						IconSize: 12,
+						OnClick: func() {
+							st.ActionError = ""
+							sig.SyncFromState()
+						},
+					})
+				},
 			})
 		})
-	}
-	render("ext-hub-err", "ext-hub-err-banner", feedback.BannerDanger, ic.Alert, sig.ActionError)
-	render("ext-hub-note", "ext-hub-note-banner", feedback.BannerInfo, ic.Check, sig.ActionNotice)
+	})
 }
 
 func resolveBreadcrumbLeaf(st *stateext.HubState, host HubHost) string {

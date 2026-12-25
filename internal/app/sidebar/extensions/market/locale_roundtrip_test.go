@@ -119,7 +119,7 @@ func TestMarketLocaleRoundTripZeroRebuild(t *testing.T) {
 				})
 			})
 			BuildLocalUploadReviewDialog(&hub, nil)
-			BuildStewardConfirmDialog(&hub, nil)
+			BuildStewardConfirmDialog(&hub, nil, nil)
 		})
 	}, 1200, 1400)
 	defer tt.Close()

@@ -22,6 +22,15 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func emitMarketNotice(fn func(string), msg string) {
+	if fn == nil {
+		return
+	}
+	if trimmed := strings.TrimSpace(msg); trimmed != "" {
+		fn(trimmed)
+	}
+}
+
 type stewardViewSnap struct {
 	holder      string
 	statusTone  display.BadgeTone
@@ -132,7 +141,7 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 					if cb.OnStopSteward != nil {
 						cb.OnStopSteward()
 						st.ActionError = ""
-						st.ActionNotice = locales.In(locales.ActiveLocale()).ExtStewardStoppedNotice()
+						emitMarketNotice(cb.OnNotice, locales.In(locales.ActiveLocale()).ExtStewardStoppedNotice())
 						sig.SyncFromState()
 					}
 					return
@@ -193,7 +202,7 @@ func buildStewardSwitch(key string, labelFn func() string, checkedFn, disabledFn
 }
 
 // BuildStewardConfirmDialog 渲染开启 Steward 独占代管前的二次确认弹窗，强制告知安全边界。
-func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID string) error) {
+func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID string) error, onNotice func(string)) {
 	if st == nil {
 		return
 	}
@@ -249,7 +258,7 @@ func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID stri
 						return
 					}
 					st.ActionError = ""
-					st.ActionNotice = locales.In(locales.ActiveLocale()).ExtStewardClaimedNotice(name)
+					emitMarketNotice(onNotice, locales.In(locales.ActiveLocale()).ExtStewardClaimedNotice(name))
 					sig.SyncFromState()
 				},
 			})
@@ -388,7 +397,7 @@ func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry
 						return
 					}
 					st.ActionError = ""
-					st.ActionNotice = locales.In(locales.ActiveLocale()).ExtExternalMCPRevokedNotice()
+					emitMarketNotice(cb.OnNotice, locales.In(locales.ActiveLocale()).ExtExternalMCPRevokedNotice())
 					sig.SyncFromState()
 					return
 				}
@@ -400,7 +409,7 @@ func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry
 }
 
 // BuildExternalMCPConfirmDialog 渲染开启外部托管 MCP 权限前的二次确认弹窗，强制告知安全边界。
-func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID string, granted bool) error) {
+func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID string, granted bool) error, onNotice func(string)) {
 	if st == nil {
 		return
 	}
@@ -457,7 +466,7 @@ func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID 
 						return
 					}
 					st.ActionError = ""
-					st.ActionNotice = msgs.ExtExternalMCPGrantedNotice(name)
+					emitMarketNotice(onNotice, msgs.ExtExternalMCPGrantedNotice(name))
 					sig.SyncFromState()
 				},
 			})

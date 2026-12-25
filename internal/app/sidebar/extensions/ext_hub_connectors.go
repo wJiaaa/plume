@@ -14,6 +14,7 @@ import (
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/mcp/oauth"
 	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -489,7 +490,11 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 	ui.Show(func() bool {
 		_ = sig.Rev.Get()
 		it := curItem()
-		return it.UsesOAuth || it.Status.State == mcp.StateNeedsLogin
+		// 因为传输层 UsesOAuth 仅表示“未配静态 Authorization 头、允许在 401 时尝试 OAuth”，
+		// 所以仅当服务端实际要求登录、已持 OAuth 令牌或正在授权中才渲染按钮，避免对本地/免鉴权直连 HTTP 服务误显入口。
+		return it.Status.State == mcp.StateNeedsLogin ||
+			(it.UsesOAuth && it.OAuthSignedIn) ||
+			st.IsOAuthInFlight(serverID)
 	}, func() {
 		oauthBusyFn := extmarket.OnRev(sig.Rev, func() bool { return st.IsOAuthInFlight(serverID) })
 		action.Button(action.ButtonSpec{
@@ -503,7 +508,7 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 					return locales.ExtConnectorOAuthBusy()
 				}
 				it := curItem()
-				if it.OAuthSignedIn || it.Status.State == mcp.StateNeedsLogin {
+				if it.OAuthSignedIn || (it.Status.State == mcp.StateNeedsLogin && it.Status.LoginReason != "" && it.Status.LoginReason != oauth.ReasonNever) {
 					return locales.ExtConnectorOAuthReauth()
 				}
 				return locales.ExtConnectorOAuthLogin()
@@ -512,10 +517,9 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 				if host.OnOAuthLogin == nil {
 					return
 				}
-				st.SetOAuthInFlight(serverID, true)
-				if !applyHubErr(st, host.OnOAuthLogin(serverID)) {
-					st.SetOAuthInFlight(serverID, false)
-				}
+				// 因为宿主 triggerMCPOAuthLogin 以 IsOAuthInFlight 做防重入并由 BeginOAuth 登记取消句柄，
+				// 所以 UI 侧绝不可在回调前抢先置位 OAuthInFlight，避免宿主误判为已在途而直接跳过。
+				applyHubErr(st, host.OnOAuthLogin(serverID))
 				sig.SyncFromState()
 			},
 		})
@@ -535,7 +539,8 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 			})
 		})
 		canLogoutFn := extmarket.OnRev(sig.Rev, func() bool {
-			return curItem().OAuthSignedIn && host.OnOAuthLogout != nil
+			it := curItem()
+			return it.UsesOAuth && it.OAuthSignedIn && host.OnOAuthLogout != nil
 		})
 		ui.Show(canLogoutFn, func() {
 			action.Button(action.ButtonSpec{

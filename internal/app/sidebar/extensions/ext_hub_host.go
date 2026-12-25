@@ -140,7 +140,7 @@ type PluginDetailInfo struct {
 	HasSettings, HasInlineSettings                            bool
 }
 
-// WorkspaceContextHost 描述插件市场中心的窗口环境、项目切换与通用外部动作上下文（12 字段）。
+// WorkspaceContextHost 描述插件市场中心的窗口环境、项目切换与通用外部动作上下文（13 字段）。
 type WorkspaceContextHost struct {
 	Revision           *ui.Signal[uint64]
 	WorkspaceDir       string
@@ -153,6 +153,7 @@ type WorkspaceContextHost struct {
 	OnSelectProject    func(string)
 	OnOpenURL          func(string)
 	OnCopyText         func(string)
+	OnNotice           func(string)
 	OnOpenPath         func(path string) error
 }
 

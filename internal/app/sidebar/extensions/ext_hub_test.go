@@ -456,7 +456,11 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 				return nil
 			},
 			OnOAuthLogin: func(id string) error {
+				if hub.IsOAuthInFlight(id) {
+					t.Errorf("OnOAuthLogin 触发前 UI 不得抢先置位 OAuthInFlight(%q)，否则会与宿主防重入冲突", id)
+				}
 				oauthCalled = true
+				hub.SetOAuthInFlight(id, true)
 				return nil
 			},
 			OnSaveServer: func(_ store.ConfigScope, _ string, draft mcp.ServerDraft) error {

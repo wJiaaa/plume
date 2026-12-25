@@ -239,7 +239,7 @@ func buildShadowedConflictCard(
 								sig.SyncFromState()
 								return
 							}
-							st.ActionNotice = fmt.Sprintf("已将技能 %q 切换为来源 %s", grp.Name, shortPath(shadowed.Path))
+							emitHubNotice(host, fmt.Sprintf("已将技能 %q 切换为来源 %s", grp.Name, shortPath(shadowed.Path)))
 							st.CloseConflictDiff()
 							sig.SyncFromState()
 						},

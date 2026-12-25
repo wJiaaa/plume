@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/turnhost/marketops"
 	sidebarext "plume/internal/app/sidebar/extensions"
@@ -53,7 +54,7 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 		MarketOpsHost:        buildHubMarketOps(s, th, mktDeps, loadSnap, notify),
 		MarketSourcesHost:    buildHubMarketSources(s, mktDeps),
 		SkillsOpsHost:        buildHubSkillsOps(s, b, personalSkillsDir, mktDeps, currentSkillCWD, loadSnap, notify, invalidateSkills),
-		MCPConnectorsHost:    buildHubMCPConnectors(s, b, loadSnap, notify, invalidateHub),
+		MCPConnectorsHost:    buildHubMCPConnectors(s, th, b, loadSnap, notify, invalidateHub),
 		PluginsOpsHost:       buildHubPluginsOps(s, th, b, mktDeps, eager, loadSnap, notify, invalidateHub),
 	}
 }
@@ -83,6 +84,11 @@ func buildHubWorkspaceContext(
 			}
 		},
 		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
+		OnNotice: func(msg string) {
+			if trimmed := strings.TrimSpace(msg); trimmed != "" {
+				s.PushToast(ui.Toast{Title: trimmed, Type: "success"})
+			}
+		},
 	}
 }
 
@@ -287,6 +293,7 @@ func buildHubSkillsOps(
 
 func buildHubMCPConnectors(
 	s *state.App,
+	th *Host,
 	b *toolsext.Bundle,
 	loadSnap func() *extensionsHubSnapshot,
 	notify, invalidateHub func(),
@@ -349,7 +356,7 @@ func buildHubMCPConnectors(
 		invalidateHub()
 		return nil
 	}
-	ops.OnOAuthLogin = func(serverID string) error { return triggerMCPOAuthLogin(s, b, serverID, notify) }
+	ops.OnOAuthLogin = func(serverID string) error { return triggerMCPOAuthLogin(s, th, b, serverID, notify) }
 	ops.OnCancelOAuth = func(serverID string) error { return cancelMCPOAuthLogin(s, serverID, notify) }
 	ops.OnOAuthLogout = func(serverID string) error { return triggerMCPOAuthLogout(s, b, serverID, notify) }
 	return ops
