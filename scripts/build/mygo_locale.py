@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为 MyGo beta.15 应用语言统计、安装器、虚拟列表像素对齐、CoreText 中文标点、多 span 链接悬停、Shader.Fill 遮罩字形防渗色与划选边缘滚动补丁，并复用内容哈希缓存避免击穿 GOCACHE。
+"""为 MyGo beta.16 应用语言统计、安装器、虚拟列表像素对齐、CoreText 中文标点、多 span 链接悬停、Shader.Fill 遮罩字形防渗色与划选边缘滚动补丁，并复用内容哈希缓存避免击穿 GOCACHE。
 
 设计原则：
 1. 按 MyGo 版本、module Sum 与各份 patch 的 SHA-256 生成确定性缓存目录
@@ -27,8 +27,7 @@ except ImportError:  # Windows 等无 fcntl 平台降级为无锁原子替换
     fcntl = None
 
 MYGO_MODULE = "github.com/egoist/mygo"
-EXPECTED_VERSION = "v1.0.0-beta.15"
-EXPECTED_REPLACEMENT = ("github.com/kittors/mygo", "v1.0.0-beta.15.0.20261223093030-8022cdecae36")
+EXPECTED_VERSION = "v1.0.0-beta.16.0.20261225005710-61858ef9b5ef"
 
 
 def _resolve_patch_cache_root() -> Path:
@@ -136,10 +135,8 @@ def _ensure_patched_source(module: dict, patches: list[Path]) -> Path:
 def prepare_module(root: Path) -> Path:
     env = dict(os.environ, GOWORK="off")
     module = json.loads(subprocess.check_output(["go", "mod", "download", "-json", MYGO_MODULE], env=env))
-    # 只放行精确版本或受控 fork，MyGo 再次变动时强制复核全部补丁。
-    # 带 replace 时 go mod download 返回的是替换模块本身，Path 为 fork 路径。
-    found = (module["Path"], module["Version"])
-    if found not in ((MYGO_MODULE, EXPECTED_VERSION), EXPECTED_REPLACEMENT) or "Replace" in module:
+    # 只放行精确版本，MyGo 再次变动时强制复核全部补丁。
+    if (module["Path"], module["Version"]) != (MYGO_MODULE, EXPECTED_VERSION) or "Replace" in module:
         raise SystemExit("MyGo 依赖已变化，请复核跨线程语言、虚拟列表绘制、CoreText 中文标点与 Shader.Fill 遮罩字形回归并移除或更新 scripts/build/mygo-*.patch")
 
     script_dir = Path(__file__).resolve().parent

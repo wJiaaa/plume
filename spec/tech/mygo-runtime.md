@@ -1,6 +1,6 @@
 # MyGo 1.0 运行时、主题动效与防坑契约
 
-本规范沉淀 Plume 在 MyGo `v1.0.0-beta.15`（Retained Mode）下已实证的零重建主题、零重建语言与 17 类高危 API 陷阱，由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
+本规范沉淀 Plume 在 MyGo `v1.0.0-beta.16`（Retained Mode）下已实证的零重建主题、零重建语言与 17 类高危 API 陷阱，由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
 
 ## 开发准则
 
@@ -18,11 +18,12 @@
 - 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建）。
 - 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取。
 
-### 3. MyGo v1.0.0-beta.15 高危 API 契约（17 类防回归红线）
+### 3. MyGo v1.0.0-beta.16 高危 API 契约（17 类防回归红线）
 
 - **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
 - **信号写入与渲染纯净**：
   - 严禁在视图构建体或 `ui.Effect` 同步体内调用 `Signal.Set` 或 `Signals.Notify(...)`（触发 `OwnedWrites`，改用 `ui.NewMemo`、`ui.Watch` 回调或 `c.Post`）。
+  - 严禁在非主线程 goroutine 中读取信号（`Signal.Get()` 或向 `fmt.*` 传入信号，自 `beta.16` 起由 `go tool mygo vet .` 与开发期 Inspector 联合拦截），须在启动协程前于主线程取值或经 `c.Post` 读取。
   - 严禁在 `.Draw`/`.DrawOver` 回调内调用 `Signal.Get()` 或写回 `*Rects[...]` 命中缓存（改用 `Peek()` + `theme.RepaintOn` / `ui.Watch` 调 `el.Repaint()`，命中几何用稳定句柄 + `Element.Bounds()`）。
   - 严禁调用全窗 `win.Invalidate()`（改用响应式信号或目标元素 `el.Repaint()`）。
   - 元素 `.Size()` 必须在构建期绑定 `sz := el.Size()`，严禁在闭包内直接连调 `el.Size().Get()` 重复分配测量订阅（`c.Size().Get()` / `ctx.Size().Get()` 除外）。
@@ -34,8 +35,8 @@
   - 带 `terminal.View` 的终端必须配置 `Options.Theme` 与 `Options.DarkTheme` 并调用 `term.SetTheme(light, dark)`，严禁调用 `term.UseTheme(...)`（会被每帧覆写回默认浅色）。
 - **减弱动效瞬切与 `ui.List` 稳定**：
   - MyGo 零值 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会静默退化为 **500ms 默认 Smooth 弹簧**；瞬切必须使用 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（滚动瞬跳直接设 `ScrollState.Y`），严禁构造无 `Spring` 的 `Duration: 0` 动画或使用 `AnimOrInstant`。
-  - 严禁读取静态 `p.Reduced` / `pal.Reduced`，一律通过 `theme.Reduced()` / `theme.ReducedOf(r)` / `a.ReduceMotion()` 实时热响应。
-  - 传给 `ui.List` 的数据读取器必须经结构等值 `ui.NewMemoFunc` 稳定化，避免无关域刷新触发 `virtual.sync()` 清空行高缓存引起滚动漂移。
+  - 严禁读取静态 `p.Reduced` / `pal.Reduced`，一律通过 `theme.Reduced()` / `theme.ReducedOf(r)` / `a.ReduceMotion()` 实时热响应；自 `beta.16` 起无限重复的 `ui.Loop` / `Timeline` 遇到 `DisableAnimations()` 不再被打停，且在 `ReduceMotion` 开启时停在末值、关闭后自动从首帧恢复。
+  - 传给 `ui.List` / `ui.For` 的数据读取器必须经结构等值 `ui.NewMemoFunc` 稳定化（含切片的条目类型优先实现 `Equal(T) bool` 避免 `beta.16` 退化为 `reflect.DeepEqual`），避免无关域刷新触发 `virtual.sync()` 清空行高缓存引起滚动漂移。
 - **`ui.OnFrame`、`ui.Watch` 与 `Placer` 滚动**：
   - `ui.OnFrame` 回调返回 `false` 时，即使内部调用了 `loop.Start()` 也会被帧循环强制 `Stop()`；正确范式是挂载期单次创建 `loop` 并以 `needNextFrame` 返回值续帧。
   - **`ui.Watch` 在挂载期会以 `(initVal, zero)` 同步触发一次 `apply` 回调**；若仅需响应后续变更，须自行维护 `first` 守卫跳过首帧。

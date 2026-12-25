@@ -6,7 +6,7 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v1.0.0-beta.15
+	github.com/egoist/mygo v1.0.0-beta.16.0.20261225005710-61858ef9b5ef
 	github.com/egoist/mygo-tsx v0.0.0-20261220093749-6f10f026489e
 	github.com/klauspost/compress v1.18.6
 	github.com/wJiaaa/plume/pkg v1.0.0
@@ -37,6 +37,6 @@ require (
 
 replace github.com/wJiaaa/plume/pkg => ./pkg
 
-// 临时指向 fork：MyGo v1.0.0-beta.15 加 Theme.MenuHighlight（菜单高亮主题项），
-// 上游 egoist/mygo 合入并发版后删除这行，改为直接升级 MyGo。
-replace github.com/egoist/mygo => github.com/kittors/mygo v1.0.0-beta.15.0.20261223093030-8022cdecae36
+// 临时指向 fork：适配 MyGo v1.0.0-beta.16 将 ui.NumberInput 返回值改为 *ui.NumberInputElement（见 egoist/mygo-tsx#5），
+// 上游 egoist/mygo-tsx 合入后删除这行，改为直接升级 mygo-tsx。
+replace github.com/egoist/mygo-tsx => github.com/wJiaaa/mygo-tsx v0.0.0-20261225072057-b8e203113542
