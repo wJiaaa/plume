@@ -250,7 +250,7 @@ func (t *Controller) sendFromComposerCore(text string, later bool, setText func(
 			return composerSubmitRejected
 		}
 		// 因为本轮可能因文件撤销或压缩等前置守卫拒启，所以确认受理成功后再清空原草稿并触发一次成功提示，避免丢失未展开输入与附件引用。
-		if t.sendMessageToViewWithDeliveryCore(curView, true, res.Text, atts, qs, res.Deliver, later, true, nil, res.ReferencedSessionIDs) {
+		if t.sendMessageToViewWithDeliveryCore(curView, true, res.Text, res.DisplayText, atts, qs, res.Deliver, later, true, nil, res.ReferencedSessionIDs) {
 			chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
 			if onAccepted != nil {
 				onAccepted()
@@ -260,7 +260,7 @@ func (t *Controller) sendFromComposerCore(text string, later bool, setText func(
 		draft.ComposerFlightPending = false
 		return composerSubmitRejected
 	}
-	if t.sendMessageToViewWithDeliveryCore(curView, true, "", atts, qs, commands.DeliveryDefault, later, true, nil, nil) {
+	if t.sendMessageToViewWithDeliveryCore(curView, true, "", "", atts, qs, commands.DeliveryDefault, later, true, nil, nil) {
 		chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
 		if onAccepted != nil {
 			onAccepted()
@@ -333,7 +333,7 @@ func (t *Controller) finishAsyncComposerSend(
 		return
 	}
 	// 因为目标会话可能在异步展开期间进入文件撤销锁定或引擎失效，所以确认本控制器受理后再清稿并触发一次成功提示。
-	if !t.sendMessageToViewWithDeliveryCore(targetView, true, res.Text, atts, qs, res.Deliver, later, true, nil, res.ReferencedSessionIDs) {
+	if !t.sendMessageToViewWithDeliveryCore(targetView, true, res.Text, res.DisplayText, atts, qs, res.Deliver, later, true, nil, res.ReferencedSessionIDs) {
 		curDraft.ComposerFlightPending = false
 		return
 	}
@@ -451,7 +451,7 @@ func (t *Controller) DeliverBackgroundBatchToView(view *state.SessionView, paylo
 	if t == nil || t.App == nil || view == nil || view.Disposed {
 		return false
 	}
-	return t.sendMessageToViewWithDeliveryCore(view, false, payload, nil, nil, commands.DeliveryFollowUp, false, false, deliveryMeta, nil)
+	return t.sendMessageToViewWithDeliveryCore(view, false, payload, "", nil, nil, commands.DeliveryFollowUp, false, false, deliveryMeta, nil)
 }
 
 func cloneOutcomeReply(in *session.RecordOutcomeReply) *session.RecordOutcomeReply {
@@ -466,6 +466,7 @@ func queuedTurnMeta(item session.QueueItem) (turnLaunchMeta, delivery.TurnCause)
 	return turnLaunchMeta{
 		origin:       item.Origin,
 		fromPlugin:   item.FromPlugin,
+		displayText:  item.DisplayText,
 		outcomeReply: cloneOutcomeReply(item.OutcomeReply),
 	}, delivery.TurnCause{By: delivery.CauseHuman}
 }
@@ -498,25 +499,23 @@ func (t *Controller) SendMessageToViewWithDelivery(
 	deliver commands.Delivery,
 	later bool,
 ) bool {
-	return t.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, atts, quotes, deliver, later, true, nil, nil)
+	return t.sendMessageToViewWithDeliveryCore(view, allowCreateDraft, rawText, "", atts, quotes, deliver, later, true, nil, nil)
 }
 
 func (t *Controller) sendMessageToViewWithDeliveryCore(
-	view *state.SessionView,
-	allowCreateDraft bool,
-	rawText string,
-	atts []state.PendingAttachment,
-	quotes []state.DraftQuote,
-	deliver commands.Delivery,
-	later bool,
-	isHuman bool,
-	deliveryMeta *session.RecordDeliveryMeta,
-	peerGrants []string,
+	view *state.SessionView, allowCreateDraft bool, rawText, explicitDisplay string,
+	atts []state.PendingAttachment, quotes []state.DraftQuote,
+	deliver commands.Delivery, later, isHuman bool,
+	deliveryMeta *session.RecordDeliveryMeta, peerGrants []string,
 ) bool {
 	a := t.App
 	outText, images := deskmedia.ComposeOutgoingPayloadWithQuotes(rawText, quotes, atts)
 	if outText == "" && len(images) == 0 {
 		return false
+	}
+	displayText := ""
+	if explicitDisplay != "" {
+		displayText, _ = deskmedia.ComposeOutgoingPayloadWithQuotes(explicitDisplay, quotes, nil)
 	}
 	fileRefs := state.ExtractFileAttachmentRefs(atts)
 	targetSessionID := a.CurrentID
@@ -572,7 +571,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 	}
 	if view.Cancel != nil {
 		if !later && deliver != commands.DeliveryFollowUp {
-			if !t.enqueueSteeredToViewWithOutcome(view, outText, images, outcomeReply, fileRefs...) {
+			if !t.enqueueSteeredToViewWithOutcome(view, outText, displayText, images, outcomeReply, fileRefs...) {
 				return false
 			}
 			if isHuman {
@@ -581,7 +580,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 			}
 			return true
 		}
-		if !t.enqueueToViewWithDeliveryAndOutcome(view, outText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...) {
+		if !t.enqueueToViewWithDeliveryAndOutcome(view, outText, displayText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...) {
 			return false
 		}
 		if isHuman {
@@ -590,7 +589,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 		return true
 	}
 	if len(view.Queue) > 0 && (deliver != commands.DeliverySteer || later) {
-		if !t.enqueueToViewWithDeliveryAndOutcome(view, outText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...) {
+		if !t.enqueueToViewWithDeliveryAndOutcome(view, outText, displayText, images, isHuman, deliveryMeta, outcomeReply, fileRefs...) {
 			return false
 		}
 		if isHuman {
@@ -607,7 +606,7 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 	if isHuman {
 		cause = delivery.TurnCause{By: delivery.CauseHuman}
 	}
-	meta := turnLaunchMeta{outcomeReply: outcomeReply}
+	meta := turnLaunchMeta{displayText: displayText, outcomeReply: outcomeReply}
 	if isHuman && len(peerGrants) > 0 && targetSessionID == "" {
 		meta.peerGrants = slices.Clone(peerGrants)
 	}

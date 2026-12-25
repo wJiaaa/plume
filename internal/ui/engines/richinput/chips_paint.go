@@ -103,7 +103,7 @@ func measureChipVisual(chip InlineChip, availW, fontSize, lineHeight float32) ch
 	chromeW := 2*marginX + 2*padX + iconExtra
 	maxTextW := max(24, maxW-chromeW)
 	fontAttr := style.Of(style.FontSize(fontSize), style.LineHeight(1.0))
-	disp, drawText, tw, th, textBaseline := shapeTruncatedChipLabel(chip.Label, maxTextW, fontAttr, chip.Style == ChipStyleQuote)
+	disp, drawText, tw, th, textBaseline := shapeTruncatedChipLabel(chip.Label, maxTextW, fontAttr, chip.Style == ChipStyleQuote || chip.TruncateTail)
 	if textBaseline <= 0 {
 		textBaseline = baseAscent
 	}
@@ -140,11 +140,13 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 	changed := !hadPrev ||
 		prev.chip.Label != vis.chip.Label ||
 		prev.chip.Token != vis.chip.Token ||
+		prev.chip.RawToken != vis.chip.RawToken ||
 		prev.chip.CopyText != vis.chip.CopyText ||
 		prev.chip.Style != vis.chip.Style ||
 		prev.chip.Icon != vis.chip.Icon ||
 		prev.iconCol != vis.iconCol ||
 		prev.chip.MaxWidth != vis.chip.MaxWidth ||
+		prev.chip.TruncateTail != vis.chip.TruncateTail ||
 		prev.chip.Active != vis.chip.Active ||
 		prev.chip.Muted != vis.chip.Muted ||
 		prev.display != vis.display ||
@@ -153,7 +155,10 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 
 	s.chipVisuals[chip.ID] = &vis
 	tokenName := chip.PlaceholderToken()
-	meta := ChipMeta{ID: chip.ID, CopyText: chip.CopyText}
+	if chip.RawToken != "" {
+		tokenName = chip.RawToken
+	}
+	meta := ChipMeta{ID: chip.ID, CopyText: chip.CopyText, RawToken: chip.RawToken != ""}
 	// MyGo 1.0 richtext 内联对象以 ObjectHeight 置于基线之上（ObjectDescent=0），
 	// 传 baseAscent 可使整行 Ascent/Descent 与周边正文严格一致，插入/删除芯片 0px 基线和行高抖动。
 	boxH := max(float32(1), vis.ascent)

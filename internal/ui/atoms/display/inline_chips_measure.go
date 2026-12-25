@@ -31,8 +31,9 @@ type inlineChipVisual struct {
 }
 
 type inlineChipCacheKey struct {
-	label   string
-	hasIcon bool
+	label        string
+	hasIcon      bool
+	truncateTail bool
 }
 
 type inlineChipCache struct {
@@ -49,7 +50,7 @@ func (cache *inlineChipCache) get(chip *InlineChipItem, maxChipW, fontSize, line
 		cache.maxChipW = maxChipW
 		clear(cache.entries)
 	}
-	key := inlineChipCacheKey{label: chip.Label, hasIcon: chip.Icon != nil}
+	key := inlineChipCacheKey{label: chip.Label, hasIcon: chip.Icon != nil, truncateTail: chip.TruncateTail}
 	if vis, ok := cache.entries[key]; ok {
 		vis.icon = chip.Icon
 		vis.iconColor = chip.IconColor
@@ -93,7 +94,7 @@ func measureInlineChip(chip *InlineChipItem, maxChipW, fontSize, lineHeight floa
 	chromeW := 2*inlineChipMarginX + 2*inlineChipPadX + iconExtra
 	maxTextW := max(float32(24), maxW-chromeW)
 	textStyle := s.Of(s.FontSize(fontSize), s.LineHeight(1.0))
-	shaped := truncateInlineChipLabel(chip.Label, maxTextW, textStyle)
+	shaped := truncateInlineChipLabelWithMode(chip.Label, maxTextW, textStyle, chip.TruncateTail)
 
 	// 直接读取字体的真实 ascent/descent/baseline，保证芯片内文字与周边正文严格共基线（0px 偏移）；
 	// 轻微光学下移补偿 CoreText/PingFang 偏高的 ascent 余量，使胶囊底色与汉字视觉中线上下对称。
@@ -211,12 +212,39 @@ func shapeChipCandidate(text string, textStyle s.Attr) shapedChipText {
 }
 
 func truncateInlineChipLabel(label string, maxTextW float32, textStyle s.Attr) shapedChipText {
+	return truncateInlineChipLabelWithMode(label, maxTextW, textStyle, false)
+}
+
+func truncateInlineChipLabelWithMode(label string, maxTextW float32, textStyle s.Attr, tailOnly bool) shapedChipText {
 	if label == "" {
 		label = " "
 	}
 	full := shapeChipCandidate(label, textStyle)
 	if maxTextW <= 0 || full.w <= maxTextW {
 		return full
+	}
+	if tailOnly {
+		runes := []rune(label)
+		if len(runes) <= 1 {
+			return full
+		}
+		lo, hi := 1, len(runes)-1
+		best := shapeChipCandidate(string(runes[:1])+"…", textStyle)
+		for lo <= hi {
+			mid := (lo + hi) / 2
+			cand := strings.TrimRight(string(runes[:mid]), " \t")
+			if cand == "" {
+				cand = string(runes[:mid])
+			}
+			sh := shapeChipCandidate(cand+"…", textStyle)
+			if sh.w <= maxTextW {
+				best = sh
+				lo = mid + 1
+			} else {
+				hi = mid - 1
+			}
+		}
+		return best
 	}
 	stem, ext := splitInlineChipExt(label)
 	runes := []rune(stem)

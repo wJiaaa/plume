@@ -161,9 +161,9 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		return struct{}{}
 	})
 	inputSig, chipsRevSig := ui.NewSignal(pc.draft.Input), ui.NewSignal(pc.draft.AttachmentChips.Version^(pc.draft.QuoteChips.Version<<10))
-	lastChipsSnap := readComposerChipsSnap(pc.draft, initLoc, pc.sid())
+	lastChipsSnap := a.readComposerChipsSnap(pc.draft, initLoc, pc.sid())
 	syncChipsRev := func(loc, sid string) bool {
-		cur := readComposerChipsSnap(pc.draft, loc, sid)
+		cur := a.readComposerChipsSnap(pc.draft, loc, sid)
 		if cur == lastChipsSnap {
 			return false
 		}
@@ -449,7 +449,9 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		},
 		ChipsVersion: chipsRevSig.Get,
 		OnChipClick: func(id string, rect ui.Rect) {
-			if qid, ok := pane.ParseQuoteChipID(id); ok {
+			if sid, ok := pane.ParseSessionChipID(id); ok {
+				a.openSessionChipTargetFor(sid)
+			} else if qid, ok := pane.ParseQuoteChipID(id); ok {
 				a.toggleQuotePreviewFor(pc, qid, rect)
 			} else if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
 				a.openAttachmentTargetFor(pc, att)
@@ -506,7 +508,9 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		}
 	})
 	chipCtxMenu.Host(pc.scoped("composer-chip-ctx"), overlay.PopoverWidthCompact, func(id string, closeMenu func()) {
-		if qid, ok := pane.ParseQuoteChipID(id); ok {
+		if sid, ok := pane.ParseSessionChipID(id); ok {
+			a.renderSessionChipMenuFor(pc, sid, closeMenu)
+		} else if qid, ok := pane.ParseQuoteChipID(id); ok {
 			if q, found := pc.draft.FindQuoteByID(qid); found {
 				a.renderQuoteChipMenuFor(pc, peekCardW(), q, closeMenu)
 			}
@@ -535,6 +539,7 @@ func (a *view) watchComposerSync(
 		quoteVerBefore := pc.draft.QuoteChips.Version
 		a.reconcileAttachmentsFromEditorFor(loc, pc, cw)
 		a.reconcileQuotesFromEditorFor(pc)
+		a.materializeRawSessionChipsFor(pc, cw, loc)
 		if pc.draft.Input != next {
 			inputSig.Set(pc.draft.Input)
 		}
@@ -558,9 +563,9 @@ func (a *view) watchComposerSync(
 	})
 	lastSyncedSID := ui.Untrack(sidMemo.Get)
 	firstSyncWatch := true
-	ui.Watch(func() [3]uint64 {
-		return [3]uint64{a.app.Signals.Watch(kit.DomainComposer), kit.FnvMixString(1, c.Locale()), kit.FnvMixString(1, sidMemo.Get())}
-	}, func(_, _ [3]uint64) {
+	ui.Watch(func() [4]uint64 {
+		return [4]uint64{a.app.Signals.Watch(kit.DomainComposer), a.app.Signals.Watch(kit.DomainSidebar), kit.FnvMixString(1, c.Locale()), kit.FnvMixString(1, sidMemo.Get())}
+	}, func(_, _ [4]uint64) {
 		curSID := sidMemo.Peek()
 		sidChanged := curSID != lastSyncedSID
 		lastSyncedSID = curSID

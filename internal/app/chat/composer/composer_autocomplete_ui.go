@@ -2,8 +2,10 @@
 package composer
 
 import (
+	"cmp"
 	"path/filepath"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
@@ -79,6 +81,16 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 	plain := pc.draft.ComposerField.PlainText()
 	n := utf8.RuneCountInString(plain)
 	start, end := min(max(trig.StartRune, 0), n), min(max(trig.EndRune, min(max(trig.StartRune, 0), n)), n)
+	if item.Kind == state.AcKindSession && item.SessionID != "" {
+		runes := []rune(plain)
+		needSpace := end >= len(runes) || !unicode.IsSpace(runes[end])
+		title := cmp.Or(strings.TrimSpace(item.Title), item.SessionID)
+		_, fontSize, lineH := a.composerChipMetrics(0)
+		pc.draft.ComposerField.ReplacePlainRangeWithChip(start, end, makeInlineSessionChip(item.SessionID, title), needSpace, 0, fontSize, lineH, &pc.draft.Input)
+		a.syncDraftCrossWindow(pc)
+		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		return
+	}
 	insert := item.Insert
 	if insert == "" && item.Kind == state.AcKindClear {
 		insert = "/clear"

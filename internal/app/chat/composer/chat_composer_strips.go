@@ -31,31 +31,46 @@ type composerChipsSnap struct {
 	attCount       int
 	quoteCount     int
 	quotePreviewID string
+	sessionSig     uint64
 	locale         string
 	sid            string
 }
 
-func readComposerChipsSnap(draft *pane.ComposerDraftState, loc, sid string) composerChipsSnap {
+func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, loc, sid string) composerChipsSnap {
 	return composerChipsSnap{
 		attVer:         draft.AttachmentChips.Version,
 		quoteVer:       draft.QuoteChips.Version,
 		attCount:       len(draft.Attachments),
 		quoteCount:     len(draft.Quotes),
 		quotePreviewID: draft.QuotePreviewID,
+		sessionSig:     a.sessionChipsSignatureFor(draft, locales.In(loc)),
 		locale:         loc,
 		sid:            sid,
 	}
 }
 
 func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m locales.Messages) []richinput.InlineChip {
-	attChips, quoteChips := a.buildInlineAttachmentChipsFor(draft, m), draft.InlineQuoteChips(icons.QuoteOpen)
-	if len(quoteChips) == 0 {
+	attChips := a.buildInlineAttachmentChipsFor(draft, m)
+	quoteChips := draft.InlineQuoteChips(icons.QuoteOpen)
+	sessChips := a.buildInlineSessionChipsFor(draft, m)
+	total := len(attChips) + len(quoteChips) + len(sessChips)
+	if total == 0 {
+		return nil
+	}
+	if len(attChips) == total {
 		return attChips
 	}
-	if len(attChips) == 0 {
+	if len(quoteChips) == total {
 		return quoteChips
 	}
-	return append(append(make([]richinput.InlineChip, 0, len(attChips)+len(quoteChips)), attChips...), quoteChips...)
+	if len(sessChips) == total {
+		return sessChips
+	}
+	out := make([]richinput.InlineChip, 0, total)
+	out = append(out, attChips...)
+	out = append(out, quoteChips...)
+	out = append(out, sessChips...)
+	return out
 }
 func (a *view) materializePendingQuotesFor(pc paneComposer, cardW float32) bool {
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)

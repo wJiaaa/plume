@@ -4,11 +4,9 @@ package transcript
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
@@ -18,6 +16,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
@@ -132,13 +131,35 @@ func (a *view) buildUserBubbleFor(
 		persistErr bool
 		locale     string
 		fromPlugin string
+		sessionSig uint64
 	}
+	resolveBubbleSession := func(sid string, msgs locales.Messages) (string, bool) {
+		sum, ok := a.app.FindSession(sid)
+		if !ok || sum.SessionKind() == session.SessionKindChild {
+			return "", false
+		}
+		if title := strings.TrimSpace(sum.Title); title != "" {
+			return title, true
+		}
+		return msgs.TrayNewSessionFallback(), true
+	}
+	hasSessionMention := strings.Contains(m.Text, "@session:")
 	row.Children(func() {
 		ui.DynamicOn(func() bubbleKey {
 			a.watchDomains(kit.DomainChat)
 			key := bubbleKey{editing: m.InlineEditing, persistErr: m.PersistError != "", fromPlugin: m.FromPlugin}
-			if !key.editing && (len(m.Images) > 0 || len(m.FileRefs) > 0) {
+			if !key.editing && (len(m.Images) > 0 || len(m.FileRefs) > 0 || hasSessionMention) {
 				key.locale = c.Locale()
+			}
+			if !key.editing && hasSessionMention {
+				a.watchDomains(kit.DomainSidebar)
+				msgs := locales.In(key.locale)
+				var sig uint64 = 14695981039346656037
+				for _, sid := range kit.ExtractSessionMentionIDs(m.Text) {
+					title, exists := resolveBubbleSession(sid, msgs)
+					sig = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(sig, sid), title), exists)
+				}
+				key.sessionSig = sig
 			}
 			return key
 		}, func(key bubbleKey) {
@@ -151,7 +172,9 @@ func (a *view) buildUserBubbleFor(
 			if cp != nil && cp.Child.UserText != nil {
 				display = paneUserText(cp, m)
 			}
-			bubble := kit.ResolveSentBubble(m.Text, display, m.Images, m.FileRefs, messages)
+			bubble := kit.ResolveSentBubbleWithSessions(m.Text, display, m.Images, m.FileRefs, messages, func(sid string) (string, bool) {
+				return resolveBubbleSession(sid, messages)
+			})
 			lbImages := make([]state.LightboxImage, 0, len(m.Images))
 			for _, image := range m.Images {
 				name := image.Name
@@ -349,8 +372,31 @@ func (a *view) buildUserBubbleBodyFor(
 				chipSegs := make([]display.InlineChipSegment, 0, len(bubble.Segments))
 				chipImages := make([]*llm.Content, 0, len(bubble.Segments))
 				for segIdx, seg := range bubble.Segments {
-					if seg.File == nil {
+					if seg.File == nil && seg.Session == nil {
 						chipSegs = append(chipSegs, display.InlineChipSegment{Text: seg.Text})
+						continue
+					}
+					if seg.Session != nil {
+						sess := *seg.Session
+						var openFn func()
+						if sess.Exists && a.host.OpenSession != nil {
+							targetSID := sess.SessionID
+							openFn = func() { a.host.OpenSession(targetSID) }
+						}
+						chipImages = append(chipImages, nil)
+						chipSegs = append(chipSegs, display.InlineChipSegment{
+							Chip: &display.InlineChipItem{
+								Key:          paneScopedKey(cp, fmt.Sprintf("ubsess-%d-%d", m.Id, segIdx)),
+								Label:        sess.Title,
+								Tooltip:      sess.Title,
+								CopyText:     "@session:" + sess.SessionID,
+								TruncateTail: true,
+								Icon:         icons.MessagesSquare,
+								IconColor:    func(cur theme.Palette) s.Color { return cur.Accent },
+								Muted:        !sess.Exists,
+								OnClick:      openFn,
+							},
+						})
 						continue
 					}
 					file := *seg.File
@@ -551,71 +597,4 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 			})
 		})
 	})
-}
-
-type transcriptChipRegistry struct {
-	text  map[ui.Element]map[int]string
-	media map[ui.Element]map[int]llm.Content
-}
-
-func newTranscriptChipRegistry() *transcriptChipRegistry {
-	return &transcriptChipRegistry{
-		text:  map[ui.Element]map[int]string{},
-		media: map[ui.Element]map[int]llm.Content{},
-	}
-}
-
-func mapChipOffsetsToImages(copyMap map[int]string, chipImages []*llm.Content) map[int]llm.Content {
-	offsets := make([]int, 0, len(copyMap))
-	for off := range copyMap {
-		offsets = append(offsets, off)
-	}
-	slices.Sort(offsets)
-	var out map[int]llm.Content
-	for idx, off := range offsets {
-		if idx >= len(chipImages) || chipImages[idx] == nil {
-			continue
-		}
-		if out == nil {
-			out = make(map[int]llm.Content, len(offsets))
-		}
-		out[off] = *chipImages[idx]
-	}
-	return out
-}
-
-func (a *view) copyDataForTranscriptSelection(
-	parts []ui.SelectedText,
-	chips *transcriptChipRegistry,
-	msgs locales.Messages,
-) transfer.Data {
-	if chips == nil {
-		return display.CopyDataForSelection(parts, nil)
-	}
-	if len(chips.media) > 0 && a.host.Composer != nil && a.host.Composer.BuildMessageClipboardData != nil {
-		var selectedImgs []llm.Content
-		for _, part := range parts {
-			byOff := chips.media[part.Element]
-			if len(byOff) == 0 {
-				continue
-			}
-			var matched []int
-			for off := range byOff {
-				if off >= part.Start && off < part.End {
-					matched = append(matched, off)
-				}
-			}
-			slices.Sort(matched)
-			for _, off := range matched {
-				selectedImgs = append(selectedImgs, byOff[off])
-			}
-		}
-		if len(selectedImgs) > 0 {
-			selectedText := display.FormatSelectedTexts(parts, chips.text)
-			if data, ok := a.host.Composer.BuildMessageClipboardData(selectedText, selectedImgs, nil, "", msgs); ok {
-				return data
-			}
-		}
-	}
-	return display.CopyDataForSelection(parts, chips.text)
 }

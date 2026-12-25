@@ -248,6 +248,23 @@ func ParseQuoteChipID(chipID string) (string, bool) {
 	return id, ok && id != ""
 }
 
+// SessionChipPrefix 标识 richinput 中历史会话引用芯片的统一 ID 前缀（与附件、引文零冲突）。
+const SessionChipPrefix = "session:"
+
+// SessionChipID 返回指定历史会话 ID 对应的 richinput 芯片唯一 ID。
+func SessionChipID(sessionID string) string {
+	if sessionID == "" {
+		return ""
+	}
+	return SessionChipPrefix + sessionID
+}
+
+// ParseSessionChipID 判断芯片 ID 是否属于历史会话引用芯片，并还原目标会话 ID。
+func ParseSessionChipID(chipID string) (string, bool) {
+	id, ok := strings.CutPrefix(chipID, SessionChipPrefix)
+	return id, ok && id != ""
+}
+
 // DraftQuote 是输入框内联的一条对话或文件划词引用。
 type DraftQuote struct {
 	Id            string

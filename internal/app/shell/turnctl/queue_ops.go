@@ -23,18 +23,21 @@ import (
 
 // EnqueueSteeredToView 将消息作为步骤边界插话项插入队首插话段并同步到 DeliveryBus 与 SQLite。
 func (t *Controller) EnqueueSteeredToView(view *state.SessionView, text string, images []llm.Content, fileRefs ...llm.FileAttachment) bool {
-	return t.enqueueSteeredToViewWithOutcome(view, text, images, nil, fileRefs...)
+	return t.enqueueSteeredToViewWithOutcome(view, text, "", images, nil, fileRefs...)
 }
 
 func (t *Controller) enqueueSteeredToViewWithOutcome(
 	view *state.SessionView,
-	text string,
+	text, displayText string,
 	images []llm.Content,
 	outcomeReply *session.RecordOutcomeReply,
 	fileRefs ...llm.FileAttachment,
 ) bool {
 	a := t.App
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
+	if displayText != "" {
+		item.DisplayText = displayText
+	}
 	item.Steered = true
 	item.OutcomeReply = cloneOutcomeReply(outcomeReply)
 	view.Queue = delivery.InsertSteeredInSlice(view.Queue, item)
@@ -73,12 +76,12 @@ func (t *Controller) enqueueToViewWithDelivery(
 	deliveryMeta *session.RecordDeliveryMeta,
 	fileRefs ...llm.FileAttachment,
 ) bool {
-	return t.enqueueToViewWithDeliveryAndOutcome(view, text, images, isHuman, deliveryMeta, nil, fileRefs...)
+	return t.enqueueToViewWithDeliveryAndOutcome(view, text, "", images, isHuman, deliveryMeta, nil, fileRefs...)
 }
 
 func (t *Controller) enqueueToViewWithDeliveryAndOutcome(
 	view *state.SessionView,
-	text string,
+	text, displayText string,
 	images []llm.Content,
 	isHuman bool,
 	deliveryMeta *session.RecordDeliveryMeta,
@@ -86,6 +89,9 @@ func (t *Controller) enqueueToViewWithDeliveryAndOutcome(
 	fileRefs ...llm.FileAttachment,
 ) bool {
 	item := sessionops.NewQueueItem(text, images, fileRefs...)
+	if displayText != "" {
+		item.DisplayText = displayText
+	}
 	if deliveryMeta != nil {
 		cp := *deliveryMeta
 		item.Delivery = &cp

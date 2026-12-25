@@ -304,15 +304,7 @@ func RecordTouchedFile(view *state.SessionView, cwd, toolName string, input json
 // NewQueueItem 构造带唯一递增序号与内联附件展示文本的排队消息项。
 func NewQueueItem(text string, images []llm.Content, fileRefs ...llm.FileAttachment) session.QueueItem {
 	seq := nextQueueItemSeq.Add(1)
-	display := ""
-	if len(fileRefs) > 0 {
-		if stripped := kit.StripInlineAttachmentBlocks(text); stripped != "" && stripped != text {
-			display = stripped
-		}
-	}
-	if stripped := kit.StripTrailingInterfaceValues(text); display == "" && stripped != text {
-		display = stripped
-	}
+	display := kit.DeriveDisplayText(text, len(fileRefs) > 0)
 	return session.QueueItem{
 		ID:          fmt.Sprintf("q-%d-%d", time.Now().UnixNano(), seq),
 		Text:        text,

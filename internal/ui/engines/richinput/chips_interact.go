@@ -15,7 +15,7 @@ import (
 func (s *State) PresentChipIDs() []string {
 	doc := s.EnsureDoc()
 	var ids []string
-	for _, para := range doc.Text().Paragraphs() {
+	for _, para := range ui.Untrack(doc.Text).Paragraphs() {
 		for _, r := range para.Runs {
 			if meta, ok := chipMetaOf(r.Attributes); ok {
 				ids = append(ids, meta.ID)
@@ -76,6 +76,157 @@ func (s *State) InsertChipsAtCaret(chips []InlineChip, availW, fontSize, lineHei
 	s.bumpChips()
 }
 
+// ReplacePlainRangeWithChip 在文档 rune 坐标系中原地将 [startRune, endRune) 替换为单枚原子芯片（可选尾随空格），
+// 单步可撤销并同步写回 value，供 @ 自动补全直接落位会话/实体芯片。
+func (s *State) ReplacePlainRangeWithChip(
+	startRune, endRune int,
+	chip InlineChip,
+	trailingSpace bool,
+	availW, fontSize, lineHeight float32,
+	value *string,
+) {
+	s.rememberChipMetrics(availW, fontSize, lineHeight)
+	doc := s.EnsureDoc()
+	n := doc.Text().Len()
+	startRune = max(0, min(startRune, n))
+	endRune = max(startRune, min(endRune, n))
+	at, _ := s.ensureChipAttachment(chip, s.lastAvailW, s.lastFontSize, s.lastLineHeight)
+	obj := string(richtext.ObjectReplacement)
+	attrs := richtext.Attributes{
+		Attachment: at,
+		Link:       chipLinkPrefix + chip.ID,
+	}
+	doc.Edit(func(e *richtext.Edit) {
+		e.Name("Autocomplete")
+		e.ReplaceString(startRune, endRune, obj, attrs)
+		pos := startRune + 1
+		if trailingSpace {
+			e.ReplaceString(pos, pos, " ", richtext.Attributes{})
+			pos++
+		}
+		e.Select(pos, pos)
+	})
+	doc.SetTypingAttributes(richtext.Attributes{})
+	s.writeBackMarkdown(value)
+	s.bumpChips()
+}
+
+// MaterializeRawTokenChipsInDoc 将当前文档普通文本 run 中已完整的 RawToken 词元（跳过代码块、行内代码与链接）
+// 原地转换为原子内联芯片并保持选区偏移，供剪贴板粘贴或手输完整词元时实时芯片化。
+func (s *State) MaterializeRawTokenChipsInDoc(chips []InlineChip, availW, fontSize, lineHeight float32, value *string) bool {
+	if len(chips) == 0 {
+		return false
+	}
+	s.rememberChipMetrics(availW, fontSize, lineHeight)
+	doc := s.EnsureDoc()
+	t := doc.Text()
+	anchor, caret := doc.Selection()
+
+	type rawChipOp struct {
+		start int
+		end   int
+		chip  InlineChip
+		base  richtext.Attributes
+	}
+	var ops []rawChipOp
+	for paraStart, para := range t.Paragraphs() {
+		if para.Style.CodeBlock {
+			continue
+		}
+		pos := paraStart
+		for _, r := range para.Runs {
+			runLen := utf8.RuneCountInString(r.Text)
+			if r.Attributes.Code || r.Attributes.Link != "" || r.Attributes.Attachment != nil || r.Text == "" {
+				pos += runLen
+				continue
+			}
+			hits := scanRawTokenChips(r.Text, chips)
+			for _, hit := range hits {
+				startR := pos + utf8.RuneCountInString(r.Text[:hit.Start])
+				endR := pos + utf8.RuneCountInString(r.Text[:hit.End])
+				if anchor == caret && caret > startR && caret < endR {
+					continue
+				}
+				ops = append(ops, rawChipOp{start: startR, end: endR, chip: hit.Chip, base: r.Attributes})
+			}
+			pos += runLen
+		}
+	}
+	if len(ops) == 0 {
+		return false
+	}
+	obj := string(richtext.ObjectReplacement)
+	doc.Edit(func(e *richtext.Edit) {
+		e.Name("Mention Chip")
+		for i := len(ops) - 1; i >= 0; i-- {
+			op := ops[i]
+			at, _ := s.ensureChipAttachment(op.chip, s.lastAvailW, s.lastFontSize, s.lastLineHeight)
+			chipAttr := richtext.Attributes{
+				Weight:        op.base.Weight,
+				Italic:        op.base.Italic,
+				Strikethrough: op.base.Strikethrough,
+				Attachment:    at,
+				Link:          chipLinkPrefix + op.chip.ID,
+			}
+			oldLen := op.end - op.start
+			e.ReplaceString(op.start, op.end, obj, chipAttr)
+			anchor = remapRuneOffset(anchor, op.start, oldLen, 1)
+			caret = remapRuneOffset(caret, op.start, oldLen, 1)
+		}
+		n := e.Text().Len()
+		anchor = max(0, min(anchor, n))
+		caret = max(0, min(caret, n))
+		e.Select(anchor, caret)
+	})
+	doc.SetTypingAttributes(richtext.Attributes{})
+	s.writeBackMarkdown(value)
+	s.bumpChips()
+	return true
+}
+
+// RemoveChipsByID 从文档中删除所有匹配 chipID 的内联芯片并吸收相邻多余空格。
+func (s *State) RemoveChipsByID(chipID string, value *string) bool {
+	if chipID == "" {
+		return false
+	}
+	doc := s.EnsureDoc()
+	t := doc.Text()
+	var ops []chipEditOp
+	for paraStart, para := range t.Paragraphs() {
+		pos := paraStart
+		paraEnd := paraStart
+		for _, r := range para.Runs {
+			paraEnd += utf8.RuneCountInString(r.Text)
+		}
+		for _, r := range para.Runs {
+			n := utf8.RuneCountInString(r.Text)
+			if meta, ok := chipMetaOf(r.Attributes); ok && meta.ID == chipID {
+				delStart, delEnd := expandChipDeleteGap(t, paraStart, paraEnd, pos, pos+n)
+				ops = append(ops, chipEditOp{pos: delStart, end: delEnd, replacement: ""})
+			}
+			pos += n
+		}
+	}
+	if len(ops) == 0 {
+		return false
+	}
+	anchor, caret := doc.Selection()
+	doc.Edit(func(e *richtext.Edit) {
+		e.Name("Remove Chip")
+		for i := len(ops) - 1; i >= 0; i-- {
+			op := ops[i]
+			e.ReplaceString(op.pos, op.end, "", richtext.Attributes{})
+			anchor = remapRuneOffset(anchor, op.pos, op.end-op.pos, 0)
+			caret = remapRuneOffset(caret, op.pos, op.end-op.pos, 0)
+		}
+		n := e.Text().Len()
+		e.Select(max(0, min(anchor, n)), max(0, min(caret, n)))
+	})
+	s.writeBackMarkdown(value)
+	s.bumpChips()
+	return true
+}
+
 type chipEditOp struct {
 	pos         int
 	end         int
@@ -119,7 +270,7 @@ func (s *State) SyncChipsInDoc(chips []InlineChip, removeMissing bool, availW, f
 				pos += n
 				continue
 			}
-			if seen[meta.ID] {
+			if seen[meta.ID] && target.RawToken == "" {
 				// 同一附件或引文在正文中最多绑定 1 枚芯片；重复粘贴出的克隆降级为普通占位文本。
 				rep := target.CopyText
 				if rep == "" {
@@ -185,6 +336,9 @@ func expandChipDeleteGap(t richtext.Text, paraStart, paraEnd, start, end int) (i
 	nextSpace := end < paraEnd && isHorizontalSpaceRune(runeAt(t, end))
 	switch {
 	case prevSpace && nextSpace:
+		if end+1 == paraEnd {
+			return start - 1, end + 1
+		}
 		return start, end + 1
 	case prevSpace && end == paraEnd:
 		return start - 1, end
@@ -299,9 +453,12 @@ func chipAwarePlainText(t richtext.Text) string {
 		for _, r := range para.Runs {
 			if at := r.Attributes.Attachment; at != nil {
 				if meta, ok := chipMetaOf(r.Attributes); ok {
-					if meta.CopyText != "" {
+					switch {
+					case meta.CopyText != "":
 						b.WriteString(meta.CopyText)
-					} else {
+					case meta.RawToken:
+						b.WriteString(at.Name)
+					default:
 						b.WriteString(PlaceholderFor(at.Name))
 					}
 					continue

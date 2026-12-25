@@ -4,6 +4,7 @@ package kit
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,10 +27,21 @@ type SentAttachment struct {
 	ImageIndex int
 }
 
-// SentTextSegment 表示切分后的用户正文片段：纯文本或命中的单枚附件引用。
+// SentSessionRef 描述已发用户消息正文中的单个 @session:<id> 会话引用芯片元数据。
+type SentSessionRef struct {
+	SessionID string
+	Title     string
+	Exists    bool
+}
+
+// SessionRefResolver 按会话 ID 查询当前实时标题与是否可打开。
+type SessionRefResolver func(sessionID string) (title string, exists bool)
+
+// SentTextSegment 表示切分后的用户正文片段：纯文本、附件引用芯片或历史会话引用芯片。
 type SentTextSegment struct {
-	Text string
-	File *SentAttachment
+	Text    string
+	File    *SentAttachment
+	Session *SentSessionRef
 }
 
 // SentBubble 是用户气泡一次挂载所需的正文、附件与芯片片段。
@@ -42,21 +54,51 @@ type SentBubble struct {
 
 // ResolveSentBubble 从同一条消息解析展示正文和附件，按展示标签匹配行内芯片。
 func ResolveSentBubble(rawText, displayText string, images []llm.Content, fileRefs []llm.FileAttachment, messages locales.Messages) SentBubble {
+	return ResolveSentBubbleWithSessions(rawText, displayText, images, fileRefs, messages, nil)
+}
+
+// ResolveSentBubbleWithSessions 从同一条消息解析展示正文、附件与 @session:<id> 会话引用芯片。
+func ResolveSentBubbleWithSessions(
+	rawText, displayText string,
+	images []llm.Content,
+	fileRefs []llm.FileAttachment,
+	messages locales.Messages,
+	resolveSession SessionRefResolver,
+) SentBubble {
 	bubble := SentBubble{
 		Spoken: UserSpokenText(rawText, displayText),
 		Files:  ResolveSentAttachments(images, fileRefs, rawText, messages),
 	}
-	bubble.Segments, bubble.HasChips = SplitUserBubbleText(bubble.Spoken, bubble.Files)
+	var fallbackTitles map[string]string
+	if strings.Contains(bubble.Spoken, "@session:") {
+		fallbackTitles = ExtractReferencedSessionTitles(rawText)
+	}
+	bubble.Segments, bubble.HasChips = SplitUserBubbleTextWithSessions(bubble.Spoken, bubble.Files, resolveSession, fallbackTitles)
 	return bubble
 }
 
+// DeriveDisplayText 从已拼装的发送正文推导干净展示正文：
+// 按需剥离头部附件块及末尾宿主注入块（<interface-values>、<referenced_sessions>、<referenced_skills>）。
+// 当剥离后与原文一致或为空时返回空串，避免落盘冗余 DisplayText。
+func DeriveDisplayText(text string, hasFileRefs bool) string {
+	cur := text
+	if hasFileRefs {
+		cur = StripInlineAttachmentBlocks(cur)
+	}
+	cur = StripTrailingInjectedBlocks(cur)
+	if cur != "" && cur != text {
+		return cur
+	}
+	return ""
+}
+
 // UserSpokenText 返回用户消息用于气泡展示、复制、历史翻阅与编辑的纯正文：
-// 优先采用落盘的 DisplayText；缺失或为空时兜底剥离拼装进原始载荷的附件块、路径提示头与 <interface-values>。
+// 优先采用落盘的 DisplayText，并始终剥离末尾宿主注入块；缺失时兜底剥离附件块与注入块。
 func UserSpokenText(rawText, displayText string) string {
 	if displayText != "" {
-		return displayText
+		return StripTrailingInjectedBlocks(displayText)
 	}
-	return StripTrailingInterfaceValues(StripInlineAttachmentBlocks(rawText))
+	return StripTrailingInjectedBlocks(StripInlineAttachmentBlocks(rawText))
 }
 
 // StripTrailingInterfaceValues 剥离原生界面块按钮回发附带在末尾的 <interface-values>…</interface-values> 结构化载荷。
@@ -198,32 +240,96 @@ func containsColonName(line, name string) bool {
 // SplitUserBubbleText 按附件清单扫描用户正文中的【label】占位符：
 // 命中至少一枚时返回切分后的片段与 true；未命中（含普通中文【…】标点）返回 nil, false。
 func SplitUserBubbleText(spoken string, files []SentAttachment) ([]SentTextSegment, bool) {
-	if spoken == "" || len(files) == 0 || !strings.Contains(spoken, "【") {
+	return SplitUserBubbleTextWithSessions(spoken, files, nil, nil)
+}
+
+// SplitUserBubbleTextWithSessions 统一扫描用户正文中的【label】附件占位符与合法 @session:<id> 引用，
+// 按出现顺序合并为非重叠的文本与内联芯片片段；无有效芯片命中时返回 nil, false。
+func SplitUserBubbleTextWithSessions(
+	spoken string,
+	files []SentAttachment,
+	resolveSession SessionRefResolver,
+	fallbackTitles map[string]string,
+) ([]SentTextSegment, bool) {
+	if spoken == "" {
 		return nil, false
 	}
-	chips := make([]richinput.InlineChip, len(files))
-	for i, f := range files {
-		chips[i] = richinput.InlineChip{
-			ID:    strconv.Itoa(i),
-			Label: f.Label,
+	hasAttCand := len(files) > 0 && strings.Contains(spoken, "【")
+	hasSessCand := strings.Contains(spoken, "@session:") && (resolveSession != nil || len(fallbackTitles) > 0)
+	if !hasAttCand && !hasSessCand {
+		return nil, false
+	}
+
+	type bubbleHit struct {
+		start   int
+		end     int
+		file    *SentAttachment
+		session *SentSessionRef
+	}
+	var hits []bubbleHit
+
+	if hasAttCand {
+		chips := make([]richinput.InlineChip, len(files))
+		for i, f := range files {
+			chips[i] = richinput.InlineChip{
+				ID:    strconv.Itoa(i),
+				Label: f.Label,
+			}
+		}
+		for _, hit := range richinput.ScanChipPlaceholders(spoken, chips) {
+			idx, err := strconv.Atoi(hit.Chip.ID)
+			if err == nil && idx >= 0 && idx < len(files) {
+				f := files[idx]
+				hits = append(hits, bubbleHit{start: hit.Start, end: hit.End, file: &f})
+			}
 		}
 	}
-	hits := richinput.ScanChipPlaceholders(spoken, chips)
+
+	if hasSessCand {
+		for _, sp := range FindSessionMentionSpans(spoken) {
+			title := ""
+			exists := false
+			if resolveSession != nil {
+				if liveTitle, ok := resolveSession(sp.SessionID); ok {
+					title = strings.TrimSpace(liveTitle)
+					exists = true
+				}
+			}
+			if title == "" && len(fallbackTitles) > 0 {
+				title = strings.TrimSpace(fallbackTitles[sp.SessionID])
+			}
+			if !exists && title == "" {
+				continue
+			}
+			if title == "" {
+				title = sp.SessionID
+			}
+			ref := SentSessionRef{SessionID: sp.SessionID, Title: title, Exists: exists}
+			hits = append(hits, bubbleHit{start: sp.Start, end: sp.End, session: &ref})
+		}
+	}
+
 	if len(hits) == 0 {
 		return nil, false
 	}
+	slices.SortFunc(hits, func(a, b bubbleHit) int {
+		if a.start != b.start {
+			return a.start - b.start
+		}
+		return a.end - b.end
+	})
+
 	segs := make([]SentTextSegment, 0, len(hits)*2+1)
 	cursor := 0
 	for _, hit := range hits {
-		if hit.Start > cursor {
-			segs = append(segs, SentTextSegment{Text: spoken[cursor:hit.Start]})
+		if hit.start < cursor {
+			continue
 		}
-		idx, err := strconv.Atoi(hit.Chip.ID)
-		if err == nil && idx >= 0 && idx < len(files) {
-			f := files[idx]
-			segs = append(segs, SentTextSegment{File: &f})
+		if hit.start > cursor {
+			segs = append(segs, SentTextSegment{Text: spoken[cursor:hit.start]})
 		}
-		cursor = hit.End
+		segs = append(segs, SentTextSegment{File: hit.file, Session: hit.session})
+		cursor = hit.end
 	}
 	if cursor < len(spoken) {
 		segs = append(segs, SentTextSegment{Text: spoken[cursor:]})

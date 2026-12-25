@@ -533,3 +533,73 @@ func TestRichInputChipIconFollowsZeroRebuildThemeSwitch(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestRawTokenSessionChipsRoundTripAutocompleteAndMaterialize(t *testing.T) {
+	sid := "11111111-2222-4333-8444-555555555555"
+	sessChip := InlineChip{
+		ID:           "session:" + sid,
+		Label:        "排查脚本执行环境差异",
+		RawToken:     "@session:" + sid,
+		CopyText:     "@session:" + sid,
+		Icon:         icons.MessagesSquare,
+		TruncateTail: true,
+	}
+
+	// 1. Markdown 解析与往返：代码围栏、行内代码与转义外的重复 RawToken 全部芯片化并原样写回，不套【…】。
+	var st State
+	src := "参考 @session:" + sid + " 与重复 @session:" + sid + "，跳过 `@session:" + sid + "` 与 \\@session:" + sid + "\n```\n@session:" + sid + "\n```"
+	val := src
+	st.SyncExternalWithChips(&val, []InlineChip{sessChip}, 480, 14, 20.0/14.0)
+	if got := st.PresentChipIDs(); !slices.Equal(got, []string{"session:" + sid, "session:" + sid}) {
+		t.Fatalf("正文两处合法会话引用应全部转为芯片且跳过代码/转义，got=%v", got)
+	}
+	if got := st.Markdown(); got != src {
+		t.Fatalf("RawToken 芯片 Markdown 往返应完全无损:\ngot:  %q\nwant: %q", got, src)
+	}
+	// SyncChipsInDoc 刷新标题时不应对可复用的 RawToken 芯片做去重降级。
+	renamed := sessChip
+	renamed.Label = "重命名后的会话标题"
+	if !st.SyncChipsInDoc([]InlineChip{renamed}, false, 480, 14, 20.0/14.0, &val) {
+		t.Fatal("会话改名后 SyncChipsInDoc 应报告视觉变更")
+	}
+	if got := st.PresentChipIDs(); len(got) != 2 {
+		t.Fatalf("可复用 RawToken 芯片刷新后不应被去重降级，got=%v", got)
+	}
+
+	// 2. 自动补全原位替换为芯片 + 退格整块删除 + RemoveChipsByID。
+	var stAc State
+	acVal := "请看 @排查"
+	stAc.SyncExternal(&acVal)
+	stAc.ReplacePlainRangeWithChip(3, 6, sessChip, true, 480, 14, 20.0/14.0, &acVal)
+	if acVal != "请看 @session:"+sid+" " {
+		t.Fatalf("补全落位后序列化值应为原样 @session:<id> + 空格，got=%q", acVal)
+	}
+	if got := stAc.PresentChipIDs(); !slices.Equal(got, []string{"session:" + sid}) {
+		t.Fatalf("补全落位后应存在 1 枚会话芯片，got=%v", got)
+	}
+	if !stAc.RemoveChipsByID("session:"+sid, &acVal) {
+		t.Fatal("RemoveChipsByID 应删除已插入的会话芯片")
+	}
+	if acVal != "请看" || len(stAc.PresentChipIDs()) != 0 {
+		t.Fatalf("删除芯片后应收敛孤立空格并清空芯片，val=%q ids=%v", acVal, stAc.PresentChipIDs())
+	}
+
+	// 3. 粘贴纯文本 @session:<id> 后通过 MaterializeRawTokenChipsInDoc 原地芯片化并保持末尾光标。
+	var stPaste State
+	pasteVal := "查看 @session:" + sid + " 的原因"
+	stPaste.SyncExternal(&pasteVal)
+	stPaste.SetCaretEnd()
+	if !stPaste.MaterializeRawTokenChipsInDoc([]InlineChip{sessChip}, 480, 14, 20.0/14.0, &pasteVal) {
+		t.Fatal("MaterializeRawTokenChipsInDoc 应将粘贴的 @session:<id> 转为芯片")
+	}
+	if pasteVal != "查看 @session:"+sid+" 的原因" {
+		t.Fatalf("原地芯片化不应改变序列化文本，got=%q", pasteVal)
+	}
+	if got := stPaste.PresentChipIDs(); !slices.Equal(got, []string{"session:" + sid}) {
+		t.Fatalf("原地芯片化后应包含目标芯片，got=%v", got)
+	}
+	plainCopy := chipAwarePlainText(stPaste.EnsureDoc().Text())
+	if plainCopy != "查看 @session:"+sid+" 的原因" {
+		t.Fatalf("复制含 RawToken 芯片选区应还原为 @session:<id>，got=%q", plainCopy)
+	}
+}

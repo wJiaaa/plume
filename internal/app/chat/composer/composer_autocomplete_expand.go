@@ -51,8 +51,11 @@ type ComposerExpandSnapshot struct {
 }
 
 // ComposerExpandResult 承载斜杠命令、技能与会话引用的现读展开结果。
+// DisplayText 仅在末尾追加了宿主上下文块（<referenced_skills> / <referenced_sessions>）时非空，
+// 保存不含系统注入块的展示正文，避免内部提示词暴露到用户气泡、排队条与自动标题。
 type ComposerExpandResult struct {
 	Text                 string
+	DisplayText          string
 	Deliver              commands.Delivery
 	ErrMsg               string
 	Scanned              bool
@@ -191,6 +194,9 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 		}
 	}
 
+	// 1.5 在追加宿主上下文块前快照展示正文，确保 <referenced_skills> / <referenced_sessions> 不渗入界面展示。
+	displayBase := out
+
 	// 2. $技能引用：附带 SKILL.md 位置供模型读取。
 	if strings.Contains(out, "$") {
 		ensureExts()
@@ -303,8 +309,14 @@ func ExpandComposerTextWithSnapshot(raw string, snap ComposerExpandSnapshot) Com
 		}
 	}
 
+	displayText := ""
+	if out != displayBase {
+		displayText = displayBase
+	}
+
 	return ComposerExpandResult{
 		Text:                 out,
+		DisplayText:          displayText,
 		Deliver:              deliver,
 		Scanned:              scanned,
 		Cmds:                 cmds,
@@ -408,157 +420,7 @@ func (a *view) executeBuiltinManage(rest string, setText func(string)) bool {
 // ExtractSessionMentionIDs 单遍扫描原始输入并提取去重后的 @session:<id> 目标会话 ID，
 // 严格跳过围栏代码块（``` / ~~~）、行内代码（`...`）与反斜杠转义（\@session:）。
 func ExtractSessionMentionIDs(raw string) []string {
-	if !strings.Contains(raw, "@session:") {
-		return nil
-	}
-	const prefix = "@session:"
-	var (
-		out         []string
-		seen        = map[string]bool{}
-		inFence     bool
-		fenceChar   byte
-		fenceLen    int
-		atLineStart = true
-		n           = len(raw)
-	)
-	for i := 0; i < n; {
-		if atLineStart {
-			lineEnd := strings.IndexByte(raw[i:], '\n')
-			if lineEnd < 0 {
-				lineEnd = n
-			} else {
-				lineEnd += i
-			}
-			line := strings.TrimSuffix(raw[i:lineEnd], "\r")
-			if fc, fl, rest, ok := parseMarkdownFenceLine(line); ok {
-				if !inFence {
-					// CommonMark 约定反引号围栏信息串中不得包含反引号。
-					if fc != '`' || !strings.ContainsRune(rest, '`') {
-						inFence, fenceChar, fenceLen = true, fc, fl
-						i = lineEnd
-						if i < n && raw[i] == '\n' {
-							i++
-						}
-						continue
-					}
-				} else if fc == fenceChar && fl >= fenceLen && strings.TrimSpace(rest) == "" {
-					inFence, fenceChar, fenceLen = false, 0, 0
-					i = lineEnd
-					if i < n && raw[i] == '\n' {
-						i++
-					}
-					continue
-				}
-			}
-			if inFence {
-				i = lineEnd
-				if i < n && raw[i] == '\n' {
-					i++
-				}
-				continue
-			}
-			atLineStart = false
-		}
-		ch := raw[i]
-		if ch == '\n' {
-			atLineStart = true
-			i++
-			continue
-		}
-		if ch == '`' && !hasOddPrecedingBackslashes(raw, i) {
-			ticks := 1
-			for i+ticks < n && raw[i+ticks] == '`' {
-				ticks++
-			}
-			if closeIdx := findInlineCodeClose(raw, i+ticks, ticks); closeIdx >= 0 {
-				i = closeIdx + ticks
-				continue
-			}
-			i += ticks
-			continue
-		}
-		if ch == '@' && strings.HasPrefix(raw[i:], prefix) {
-			if !hasOddPrecedingBackslashes(raw, i) && validSessionMentionBoundary(raw, i) {
-				start := i + len(prefix)
-				end := start
-				for end < n {
-					r, size := utf8.DecodeRuneInString(raw[end:])
-					if !isSessionMentionIDRune(r) {
-						break
-					}
-					end += size
-				}
-				sid := strings.TrimRight(raw[start:end], ".")
-				if sid != "" && !seen[sid] {
-					seen[sid] = true
-					out = append(out, sid)
-				}
-				i = end
-				continue
-			}
-		}
-		_, size := utf8.DecodeRuneInString(raw[i:])
-		i += size
-	}
-	return out
-}
-
-func parseMarkdownFenceLine(line string) (fenceChar byte, fenceLen int, rest string, ok bool) {
-	spaces := 0
-	for spaces < len(line) && spaces < 3 && line[spaces] == ' ' {
-		spaces++
-	}
-	s := line[spaces:]
-	if len(s) < 3 || (s[0] != '`' && s[0] != '~') {
-		return 0, 0, "", false
-	}
-	fc := s[0]
-	fl := 0
-	for fl < len(s) && s[fl] == fc {
-		fl++
-	}
-	if fl < 3 {
-		return 0, 0, "", false
-	}
-	return fc, fl, s[fl:], true
-}
-
-func findInlineCodeClose(raw string, start, ticks int) int {
-	for i := start; i < len(raw); {
-		if raw[i] != '`' {
-			i++
-			continue
-		}
-		runLen := 1
-		for i+runLen < len(raw) && raw[i+runLen] == '`' {
-			runLen++
-		}
-		if runLen == ticks {
-			return i
-		}
-		i += runLen
-	}
-	return -1
-}
-
-func hasOddPrecedingBackslashes(raw string, pos int) bool {
-	count := 0
-	for j := pos - 1; j >= 0 && raw[j] == '\\'; j-- {
-		count++
-	}
-	return count%2 == 1
-}
-
-func validSessionMentionBoundary(raw string, pos int) bool {
-	if pos == 0 {
-		return true
-	}
-	r, _ := utf8.DecodeLastRuneInString(raw[:pos])
-	return unicode.IsSpace(r) || strings.ContainsRune("([{<\"'（【「《,;:，；：\\", r)
-}
-
-func isSessionMentionIDRune(r rune) bool {
-	return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.'
+	return kit.ExtractSessionMentionIDs(raw)
 }
 
 func sanitizeAttrValue(raw string) string {

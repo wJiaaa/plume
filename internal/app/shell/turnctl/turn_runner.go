@@ -30,6 +30,7 @@ type turnLaunchMeta struct {
 	queueItemID     string
 	origin          string
 	fromPlugin      string
+	displayText     string
 	interruptedPrev bool
 	outcomeReply    *session.RecordOutcomeReply
 	peerMeta        *session.RecordPeerMeta
@@ -127,11 +128,9 @@ func (t *Controller) appendTurnMessagesOnUI(
 	wasFirstTurn = len(view.Messages) == 0 && !isContinue
 	fromWelcome := view.Id == "" && wasFirstTurn
 	if !isContinue {
-		if len(fileRefs) > 0 {
-			displayText = kit.StripInlineAttachmentBlocks(text)
-		}
-		if stripped := kit.StripTrailingInterfaceValues(text); displayText == "" && stripped != text {
-			displayText = stripped
+		displayText = launchMeta.displayText
+		if displayText == "" {
+			displayText = kit.DeriveDisplayText(text, len(fileRefs) > 0)
 		}
 		user = t.NewMessage(true, text, now)
 		user.DisplayText = displayText

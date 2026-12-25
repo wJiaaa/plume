@@ -207,7 +207,7 @@ func writeInlineRuns(b *strings.Builder, runs []richtext.Run) {
 
 	for _, r := range runs {
 		if at := r.Attributes.Attachment; at != nil {
-			if _, isChip := chipMetaOf(r.Attributes); isChip {
+			if meta, isChip := chipMetaOf(r.Attributes); isChip {
 				chipAttrs := r.Attributes
 				chipAttrs.Link = ""
 				want := outerMarksOf(chipAttrs)
@@ -219,7 +219,11 @@ func writeInlineRuns(b *strings.Builder, runs []richtext.Run) {
 					open = append(open, m)
 					b.WriteString(m.open())
 				}
-				b.WriteString(PlaceholderFor(at.Name))
+				if meta.RawToken {
+					b.WriteString(at.Name)
+				} else {
+					b.WriteString(PlaceholderFor(at.Name))
+				}
 				continue
 			}
 			closeTo(0)

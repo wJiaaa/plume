@@ -23,12 +23,16 @@ const (
 	inlineChipHoverTime         = 120 * time.Millisecond
 )
 
-// InlineChipItem 描述嵌入只读富文本段落中的一枚交互式附件芯片。
+// InlineChipItem 描述嵌入只读富文本段落中的一枚交互式内联芯片（附件或会话引用）。
 type InlineChipItem struct {
 	Key     string
 	Label   string
 	Tooltip string
-	Icon    *ui.SVG
+	// CopyText 可选：选区复制该芯片时写入剪贴板的还原文本；为空时回退为「【Label】」。
+	CopyText string
+	// TruncateTail 为 true 时始终按尾部省略截断，避免把会话标题里的点号误判为文件扩展名。
+	TruncateTail bool
+	Icon         *ui.SVG
 	// IconColor 可选：按当前主题色板实时解析图标颜色；为空或返回零色时回退当前主题 InkMuted。
 	IconColor     func(theme.Palette) s.Color
 	Muted         bool
@@ -205,7 +209,11 @@ func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]stri
 			if copyMap == nil {
 				copyMap = make(map[int]string, 4)
 			}
-			copyMap[runeOffset] = "【" + chip.Label + "】"
+			copyText := chip.CopyText
+			if copyText == "" {
+				copyText = "【" + chip.Label + "】"
+			}
+			copyMap[runeOffset] = copyText
 			runeOffset++
 		}
 	})

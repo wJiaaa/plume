@@ -274,10 +274,7 @@ func RestoreAttachmentsFromMessage(a *state.App, msg *state.ChatMessage) (draftT
 		}
 		atts = append(atts, att)
 	}
-	if msg.DisplayText != "" {
-		return msg.DisplayText, atts
-	}
-	return kit.StripInlineAttachmentBlocks(msg.Text), atts
+	return kit.UserSpokenText(msg.Text, msg.DisplayText), atts
 }
 
 // extractInlineAttachmentBody 从消息文本中按动态围栏与完整路径优先提取指定未截断附件正文（防同名串内容与内嵌 ``` 截断）。
