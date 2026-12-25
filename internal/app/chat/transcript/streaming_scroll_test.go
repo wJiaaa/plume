@@ -16,6 +16,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer"
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -194,7 +196,7 @@ func TestStreamingTranscriptScrollbarDragTrackClickTrackpadAndWheel(t *testing.T
 		listRect := vp.ListEl.Bounds()
 		midPt := ui.Point{X: listRect.X + listRect.W/2, Y: listRect.Y + listRect.H/2}
 
-		// 先触发流式长高让 FollowAnimation 处于活跃滑行中，紧接着发触控板精准向上滚。
+		// 先触发流式长高让 GrowingReply 处于活跃追高期，紧接着发触控板精准向上滚。
 		appendStreamChunk(a, reply, 1)
 		tt.Frame()
 		beforeDist := st.MaxY() - st.Y()
@@ -320,6 +322,232 @@ func TestStreamingGrowingReplyPausesPinnedHeightWhenAway(t *testing.T) {
 	}
 	if posWrites <= posBeforeResume {
 		t.Fatalf("滚回底部恢复跟读后 buildGrowingReply 应自动恢复平滑追高：before=%d after=%d", posBeforeResume, posWrites)
+	}
+	assertTranscriptCleanReactive(t, tt)
+}
+
+// TestStreamingReplySingleMotionAboveFloatingComposer 验证主对话在悬浮输入框场景下的单一运动源流式跟底契约：
+// 1. 流式输出多段正文与表格期间，列表零滚动下压滞后（MaxY-Y <= 1px），GrowingReply 持续平滑追高且单帧无硬跳；
+// 2. 新行在 GrowingReply 追高途中完整渲染不被纵向切半（底缘墨迹完整），且不侵入悬浮输入框上沿；
+// 3. 流式结算后操作栏底边维持标准 34px 净距，不在输入框上方额外制造多余空白区。
+func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
+	posWrites := 0
+	prevHook := onGrowingReplyPinWrite
+	onGrowingReplyPinWrite = func(_ string, h float32) {
+		if h >= 0 {
+			posWrites++
+		}
+	}
+	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+
+	sv := makeMultiRoundView("sess-stream-above-composer", 8, false)
+	now := time.Unix(1_700_000_000, 0)
+	for i, msg := range sv.Messages {
+		if msg != nil && msg.Mine {
+			msg.Text = fmt.Sprintf("HISTORY-ANCHOR-%02d 请对比流式输出位置与输入框边界。", i)
+		}
+	}
+	user := &state.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "流式锚点提问：请持续输出多段正文与表格。"}
+	reply := &state.ChatMessage{
+		Id: 902, Seq: 902, Mine: false, Done: false, CreatedAt: now, StartedAt: now, FirstWordAt: now, ModelID: "model-a",
+		Text: "流式首段：验证新字在单运动源下完整清晰地平滑上移。\n",
+	}
+	sv.Messages = append(sv.Messages, user, reply)
+	sv.Cancel = func() {}
+
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "off"
+	a.CurrentID = sv.Id
+	a.Sessions = []session.Summary{{ID: sv.Id, Title: "悬浮输入区上方流式展开", CWD: "/tmp/proj"}}
+	a.Views[sv.Id] = sv
+
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.SessionID = sv.Id
+	cp.StageW = 860
+	a.Composer.Panes.Primary = cp
+	a.Composer.Panes.ActiveID = cp.ID
+
+	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		theme.Bind(ui.NewSignal(p))
+		BuildChatPaneFor(a, host, cp)
+	}, 860, 620)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	for range 6 {
+		tt.Advance(16 * time.Millisecond)
+	}
+
+	vp := a.TranscriptViewportFor(cp, sv)
+	if vp == nil || vp.ListEl == nil || vp.ScrollState == nil {
+		t.Fatalf("未挂载对话列表视口")
+	}
+	dockH := cp.EnsureComposerDockH().Peek()
+	if dockH < 80 {
+		t.Fatalf("悬浮输入区未测得有效高度：dockH=%.1f", dockH)
+	}
+
+	chunks := []string{
+		"\n\n### 第一节：单运动源展开",
+		"\n\n新生成的文字应保持完整字形不被纵向切半，同时消除外层滚动滞后下压。",
+		"\n\n- 列表条目一：连续折行检查跟底稳定",
+		"\n- 列表条目二：确保无双弹簧滞后",
+		"\n- 列表条目三：底部保持原 34px 紧凑净距",
+		"\n- 列表条目四：验证流式不冲淡新行",
+		"\n\n最后一段补齐正文，用于确认结束时操作栏平稳落位且不在输入框上方留出多余空白区。",
+	}
+
+	maxLag := float32(0)
+	maxJump := float32(0)
+	maxOverflowPastComposer := float32(0)
+	moveFrames := 0
+	var prevAnchorY float32
+	hasPrevAnchor := false
+	checkedUnclippedTail := false
+
+	checkFrameLayoutAndInk := func(frame int) {
+		lr := vp.ListEl.Bounds()
+		curDock := cp.EnsureComposerDockH().Peek()
+		composerTop := lr.Y + lr.H - curDock
+		// 1. 校验每帧对话流正文节点底边不越过悬浮输入框顶边（不掉入输入框背后再往上钻）。
+		for _, acc := range tt.AccessAll() {
+			if acc.Role == ui.RoleButton || acc.Role == ui.RoleTextField || acc.Bounds.H <= 0 || acc.Bounds.W <= 0 {
+				continue
+			}
+			// 仅检查对话流正文列（避开底部输入框工具栏文本：其 Y 起点已在 composerTop 以下）。
+			if acc.Bounds.Y < lr.Y || acc.Bounds.Y >= composerTop-2 {
+				continue
+			}
+			if acc.Bounds.X < lr.X+40 || acc.Bounds.X > lr.X+lr.W-40 {
+				continue
+			}
+			if over := acc.Bounds.Y + acc.Bounds.H - composerTop; over > maxOverflowPastComposer {
+				maxOverflowPastComposer = over
+			}
+		}
+		// 2. 当新行刚冒出且处于 GrowingReply 追高途中时，确认新行下半截字形仍有清晰墨迹（不被 ClipOverflow 横向切半）。
+		if !checkedUnclippedTail && frame >= 40 && frame <= 180 {
+			img := tt.Image()
+			if img == nil {
+				return
+			}
+			scale := float32(img.Bounds().Dx()) / 860.0
+			if scale < 1 {
+				scale = 1
+			}
+			b := img.Bounds()
+			topOff := img.PixOffset(b.Min.X+12, b.Min.Y+4)
+			br, bg, bb := int(img.Pix[topOff]), int(img.Pix[topOff+1]), int(img.Pix[topOff+2])
+			if r, ok := tt.Find("列表条目二：确保无双弹簧滞后"); ok && r.H >= 10 && r.Y+r.H < composerTop-20 {
+				ly0 := max(b.Min.Y, int(math.Round(float64((r.Y+r.H*0.55)*scale))))
+				ly1 := min(b.Max.Y, int(math.Round(float64((r.Y+r.H*0.95)*scale))))
+				lx0 := max(b.Min.X, int(math.Round(float64(r.X*scale))))
+				lx1 := min(b.Max.X, int(math.Round(float64((r.X+r.W)*scale))))
+				ink := 0
+				for y := ly0; y < ly1; y++ {
+					for x := lx0; x < lx1; x++ {
+						off := img.PixOffset(x, y)
+						dr := int(img.Pix[off]) - br
+						dg := int(img.Pix[off+1]) - bg
+						db := int(img.Pix[off+2]) - bb
+						if dr < 0 {
+							dr = -dr
+						}
+						if dg < 0 {
+							dg = -dg
+						}
+						if db < 0 {
+							db = -db
+						}
+						if dr+dg+db > 60 {
+							ink++
+						}
+					}
+				}
+				if ink > 20 {
+					checkedUnclippedTail = true
+				}
+			}
+		}
+	}
+
+	chunkIdx := 0
+	for frame := 0; frame < 200; frame++ {
+		if frame%22 == 0 && chunkIdx < len(chunks) {
+			reply.Text += chunks[chunkIdx]
+			reply.SyncStream(true)
+			a.Signals.Notify(kit.DomainChat)
+			chunkIdx++
+		}
+		tt.Advance(16 * time.Millisecond)
+		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > maxLag {
+			maxLag = lag
+		}
+		checkFrameLayoutAndInk(frame)
+		if anchor, ok := tt.Find(user.Text); ok {
+			if hasPrevAnchor {
+				dy := anchor.Y - prevAnchorY
+				if dy < 0 {
+					dy = -dy
+				}
+				if dy > 0.1 {
+					moveFrames++
+					if dy > maxJump {
+						maxJump = dy
+					}
+				}
+			}
+			prevAnchorY = anchor.Y
+			hasPrevAnchor = true
+		}
+	}
+
+	if maxLag > 1.0 {
+		t.Fatalf("流式跟底不应产生把内容压入输入框背面的滚动滞后：maxLag=%.2fpx（期望 <= 1.0px）", maxLag)
+	}
+	if maxOverflowPastComposer > 2.0 {
+		t.Fatalf("常规流式输出正文底边越入悬浮输入框区域：maxOverflow=%.2fpx（期望 <= 2.0px）", maxOverflowPastComposer)
+	}
+	if !checkedUnclippedTail {
+		t.Fatalf("流式追高途中新行下半截字形未呈现清晰墨迹（疑似被纵向裁切或冲淡）")
+	}
+	if posWrites == 0 || moveFrames < 8 {
+		t.Fatalf("GrowingReply 应持续驱动多帧平滑上移：posWrites=%d moveFrames=%d", posWrites, moveFrames)
+	}
+	if maxJump > 14 {
+		t.Fatalf("流式单帧位移过大出现硬顶：maxJump=%.2fpx（期望 <= 14px）", maxJump)
+	}
+
+	// 流式落定后验证操作栏底边相对悬浮输入框顶边维持原 34px 紧凑净距（±8px 误差）。
+	reply.Done = true
+	reply.FinishedAt = now.Add(3 * time.Second)
+	sv.Cancel = nil
+	reply.SyncStream(false)
+	a.Signals.Notify(kit.DomainChat)
+	for range 45 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	var actionBtn ui.Rect
+	foundAction := false
+	for _, acc := range tt.AccessAll() {
+		if acc.Role == ui.RoleButton && acc.Name == "复制" {
+			if !foundAction || acc.Bounds.Y > actionBtn.Y {
+				actionBtn = acc.Bounds
+				foundAction = true
+			}
+		}
+	}
+	if !foundAction {
+		t.Fatalf("流式结束后未找到末条助手回复复制按钮")
+	}
+	lr := vp.ListEl.Bounds()
+	curDock := cp.EnsureComposerDockH().Peek()
+	expectedBot := lr.Y + lr.H - (curDock + floatingComposerGap)
+	actualBot := actionBtn.Y + actionBtn.H
+	if math.Abs(float64(expectedBot-actualBot)) > 8 {
+		t.Fatalf("流式结算后底端净距不符：expectedBot=%.1f actualBot=%.1f diff=%.1f (dockH=%.1f)", expectedBot, actualBot, expectedBot-actualBot, curDock)
 	}
 	assertTranscriptCleanReactive(t, tt)
 }

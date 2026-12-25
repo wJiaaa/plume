@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/ui/atoms/display"
 )
 
 type followMetrics struct {
@@ -145,45 +145,26 @@ func streamFollowMetrics(t *testing.T, h *harness, chunk func(i int) string, gap
 	}
 }
 
-// TestFollowReleaseSmoothsFastOutput 对齐旧 Plume useFollowBottom 的释放层 + 两级弹簧：快速输出时正文一段一段台阶式长高，
-// 上移的速度不该每帧忽快忽慢。旧实现只有列表的单级弹簧，相邻帧速度差平均 3.1px、七成多的帧在变向；
-// 两级串起来以后每长一段只减速一次、之后平稳加速（约 2.3px、三成）。
-// 顺带验证追赶途中超出布局高度的最新一行照样画出来（不被行裁掉），从视口底边升上来。
+// TestFollowReleaseSmoothsFastOutput 验证单一运动源 GrowingReply 的释放层 + 双级临界阻尼弹簧：快速输出时正文台阶式长高，
+// 上移速度保持平稳且列表保持零下压滚动滞后（不开启行裁切以免切半新行，同时消除外层滚动下压）。
 func TestFollowReleaseSmoothsFastOutput(t *testing.T) {
 	h := newHarness(t)
 	fast := func(i int) string {
 		return fmt.Sprintf("第%03d段这是一段较快输出的正文内容用来填满整行的文字测试滚动跟随的平滑程度。\n\n", i)
 	}
-	inked := false
+	var endLag float32
 	m := streamFollowMetrics(t, h, fast, func(int) time.Duration { return 40 * time.Millisecond }, 220, func() {
-		// 输出中最靠下的那段字：它正落在追赶的那一截里，区域里应有字的墨迹。
-		bottom := ""
-		bottomY := float32(-1)
-		for _, acc := range h.tester.AccessAll() {
-			if strings.HasPrefix(acc.Name, "第") && acc.Bounds.Y > bottomY && acc.Bounds.Y < 600 {
-				bottom, bottomY = acc.Name, acc.Bounds.Y
-			}
-		}
-		r, ok := h.tester.Find(bottom)
-		if !ok {
-			return
-		}
-		img := h.tester.Image()
-		ref := img.At(int(r.X)+2, int(r.Y)-6)
-		for y := int(r.Y); y < int(r.Y+r.H) && y < img.Bounds().Dy(); y++ {
-			for x := int(r.X); x < int(r.X+r.W) && x < img.Bounds().Dx(); x++ {
-				if img.At(x, y) != ref {
-					inked = true
-					return
-				}
-			}
+		v := h.app.CurrentView()
+		if v != nil && v.ScrollState != nil {
+			endLag = kit.ScrollMaxY(v.ScrollState) - kit.ScrollY(v.ScrollState)
 		}
 	})
+	t.Logf("快速输出：均速 %.2fpx/帧，相邻帧速度差均值 %.2fpx，变向 %.1f%%，endLag=%.2fpx", m.meanSpeed, m.meanJump, m.reversals*100, endLag)
 	if m.meanJump > 2.7 || m.reversals > 0.45 {
 		t.Errorf("快速输出时正文上移不够平稳：相邻帧速度差平均 %.2fpx（应 ≤ 2.7），速度变向的帧占 %.0f%%（应 ≤ 45%%）", m.meanJump, m.reversals*100)
 	}
-	if !inked {
-		t.Error("追赶途中最靠下的那段字应照样画出来，不该被布局高度裁掉")
+	if endLag > 1.0 {
+		t.Errorf("快速输出时不应产生向下压入输入框背面的滚动滞后：endLag=%.2fpx（应 ≤ 1.0）", endLag)
 	}
 }
 
@@ -424,13 +405,13 @@ func TestFollowReleaseOpensFinishedReplyAtFullHeight(t *testing.T) {
 //     不再被 300–400ms 的慢速窗口拖到 1 秒以上；
 //  3. 停笔后末尾收尾迅速追平。
 func TestFollowReleaseCatchesUpBurstAndFinishQuickly(t *testing.T) {
-	if got, want := chattranscript.FollowReleaseSpeed(0.8, 40, 250, true), 0.8+40.0/chattranscript.FollowReleaseMs; math.Abs(got-want) > 1e-9 {
+	if got, want := display.FollowReleaseSpeed(0.8, 40, 250, true), 0.8+40.0/display.FollowReleaseMs; math.Abs(got-want) > 1e-9 {
 		t.Fatalf("快速输出释放速率 = %.4f, want %.4f", got, want)
 	}
-	if slowBig, slowLine := chattranscript.FollowReleaseSpeed(0.08, 220, 300, true), chattranscript.FollowReleaseSpeed(0.08, 21, 300, true); slowBig < slowLine*20 {
+	if slowBig, slowLine := display.FollowReleaseSpeed(0.08, 220, 300, true), display.FollowReleaseSpeed(0.08, 21, 300, true); slowBig < slowLine*20 {
 		t.Fatalf("慢速突发 220px 大块应远快于常规单行：大块 %.3fpx/ms，单行 %.3fpx/ms", slowBig, slowLine)
 	}
-	if tail, live := chattranscript.FollowReleaseSpeed(0.08, 24, 300, false), chattranscript.FollowReleaseSpeed(0.08, 24, 300, true); tail <= live*2 {
+	if tail, live := display.FollowReleaseSpeed(0.08, 24, 300, false), display.FollowReleaseSpeed(0.08, 24, 300, true); tail <= live*2 {
 		t.Fatalf("停笔收尾释放速率应明显快于慢速行间匀速：收尾 %.3fpx/ms，慢速 %.3fpx/ms", tail, live)
 	}
 

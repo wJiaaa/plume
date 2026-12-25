@@ -39,11 +39,10 @@ func (v *SessionView) RecordUnreadIfAway() {
 	v.TranscriptViewport.RecordUnreadIfAway()
 }
 
-// TranscriptViewport 封装单视口列表滚动、跟底弹簧、问题导航与划词引用态，供主窗与独立窗隔离滚动。
+// TranscriptViewport 封装单视口列表滚动、回合锚定、问题导航与划词引用态，供主窗与独立窗隔离滚动。
 type TranscriptViewport struct {
 	ListEl             *ui.ListElement[TranscriptItem, string]
 	ScrollState        *ui.ScrollState
-	FollowFlow         TranscriptFollowFlow
 	Returning          bool
 	ReturnEndAt        time.Time
 	ReturnGoal         float32
@@ -448,21 +447,6 @@ type RevertConfirmState struct {
 	Seq       int
 	Preview   string
 	Restore   string
-}
-
-// transcriptFollowFlow 跟踪转录内容长高速率，对齐 Electron useFollowBottom.ts 的自适应刚度公式
-// （FLOW_TAU=800ms、CHASE_LAG=36px、TAU_MIN=12ms、TAU_MAX=60ms、BOOST=1400）：
-// 慢速逐行输出时给更柔和的长周期（~430ms）把每行台阶连成平缓上移；高速突发输出时自动收紧周期（最低 120ms）不落后。
-type TranscriptFollowFlow struct {
-	LastMaxY float32
-	Amount   float64
-	At       time.Time
-	Since    time.Time
-	Anim     ui.Animation
-	// chaseOmega 是正在输出的回复这一帧第一级弹簧的刚度（1/ms，见 buildGrowingReply），chaseAt 是它记下的时刻：
-	// 有它时列表跟底弹簧就是第二级，刚度 2·chaseOmega，和 Electron 的两级弹簧一致。
-	ChaseOmega float64
-	ChaseAt    time.Time
 }
 
 type RateSample struct {

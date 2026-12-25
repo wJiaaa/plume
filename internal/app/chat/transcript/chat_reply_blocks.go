@@ -214,7 +214,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			var mdEl *markdown.ViewElement
 			var caughtUp ui.Reader[bool]
 			renderReply := func() {
-				caughtUp = a.buildGrowingReply(vp, paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
+				caughtUp = a.buildGrowingReply(paneScopedKey(cp, fmt.Sprintf("grow-%d", m.Id)), liveGrowthSig.Get, readFollow, func() ui.Element {
 					mdEl = markdown.StreamFrom(renderedSig, streamDoneSig, initSeed, msgOpts)
 					mdEl.Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 					return mdEl.Element

@@ -346,13 +346,14 @@ func TestStreamingMonotonicHeightGuardOnMarkdownReflow(t *testing.T) {
 	if maxDownBounce > 4.0 {
 		t.Fatalf("流式连续输出期间参照段不应出现剧烈向下反向跳动：maxDownBounce=%.1fpx（应 <= 4.0px）", maxDownBounce)
 	}
-	// 结束流式后确认 ChaseAt 衰减过渡后 FollowFlow.Anim 仍为合法弹簧参数。
+	// 结束流式后确认列表滚动坐标收敛贴底且无 NaN。
 	close(h.model.next)
 	h.tester.Advance(500 * time.Millisecond)
 	h.tester.Frame()
-	fa := h.app.CurrentView().FollowFlow.Anim
-	if math.IsNaN(fa.Spring.Stiffness) || math.IsNaN(fa.Spring.Damping) {
-		t.Fatalf("FollowFlow.Anim 弹簧参数出现 NaN：%+v", fa)
+	sv := h.app.CurrentView()
+	curY, maxY := kit.ScrollY(sv.ScrollState), kit.ScrollMaxY(sv.ScrollState)
+	if math.IsNaN(float64(curY)) || math.IsNaN(float64(maxY)) || maxY-curY > 1.0 {
+		t.Fatalf("流式结束后滚动位置异常：Y=%.2f MaxY=%.2f", curY, maxY)
 	}
 }
 

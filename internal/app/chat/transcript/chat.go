@@ -1,4 +1,4 @@
-// chat.go 负责对话主窗格装配、流式跟底平滑滚动状态机与回到底部控制。
+// chat.go 负责对话主窗格装配、对话舞台与停靠区编排及回到底部控制。
 package transcript
 
 import (
@@ -29,49 +29,7 @@ const (
 	SelectionDoubleClickWait         = 320 * time.Millisecond
 	selectionQuoteGap        float32 = 6
 	TranscriptHoldDuration           = 900 * time.Millisecond
-	followFlowTauMs                  = 800.0
-	followChaseLag                   = 36.0
-	followChaseMax                   = 200.0
-	followTauMinMs                   = 11.0
-	followTauMaxMs                   = 60.0
-	followBoost                      = 900.0
-	FollowDurMin                     = 110 * time.Millisecond
-	FollowDurMax                     = 440 * time.Millisecond
 )
-
-func updateSessionFollowAnimation(vp *state.TranscriptViewport, now time.Time) *ui.Animation {
-	f := &vp.FollowFlow
-	maxY, curY := kit.ScrollMaxY(vp.ScrollState), kit.ScrollY(vp.ScrollState)
-	grew := float64(maxY - f.LastMaxY)
-	if f.At.IsZero() {
-		f.At, f.Since = now, now
-	}
-	dtMs := max(0.0, float64(now.Sub(f.At))/float64(time.Millisecond))
-	kept, added := f.Amount*math.Exp(-dtMs/followFlowTauMs), 0.0
-	if f.LastMaxY > 0 && grew >= 1 {
-		added = min(grew, followChaseMax)
-	}
-	if added > 0 && kept < 1 {
-		f.Since = now
-	}
-	f.Amount, f.At, f.LastMaxY = kept+added, now, maxY
-	elapsedMs := max(150.0, float64(now.Sub(f.Since))/float64(time.Millisecond))
-	rate, lag := f.Amount/(followFlowTauMs*(1-math.Exp(-elapsedMs/followFlowTauMs))), max(0.0, float64(maxY-curY))
-	omega := min(1.0/followTauMinMs, max(1.0/followTauMaxMs, (3.0*rate)/followChaseLag, (lag-followChaseLag*0.5)/followBoost))
-	dur := min(FollowDurMax, max(FollowDurMin, time.Duration(math.Round((2*math.Pi*1.15)/omega/10.0)*10.0)*time.Millisecond))
-	f.Anim = ui.Animation{Spring: ui.SpringOptions{Duration: dur}}
-	if !f.ChaseAt.IsZero() {
-		if age := now.Sub(f.ChaseAt); age <= 300*time.Millisecond {
-			wFlow := (2 * math.Pi) / dur.Seconds()
-			w := max(wFlow, 2*f.ChaseOmega*1000)
-			if age > 100*time.Millisecond {
-				w += (wFlow - w) * float64(age-100*time.Millisecond) / float64(200*time.Millisecond)
-			}
-			f.Anim = ui.Animation{Spring: ui.SpringOptions{Stiffness: w * w, Damping: 2 * w}}
-		}
-	}
-	return &f.Anim
-}
 
 type chatPaneStageKey struct {
 	mode       uint8 // 0=loading, 1=empty, 2=chat

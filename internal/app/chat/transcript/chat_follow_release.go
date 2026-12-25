@@ -18,68 +18,19 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	// FollowReleaseMs 转发自 display.FollowReleaseMs，保持包内既有常量名。
-	FollowReleaseMs = display.FollowReleaseMs
-	followTail      = time.Second
-)
-
-// followAnimStiffness 将跟底弹簧参数换算为等效刚度，避免首次从 Duration 切入较低 Stiffness 时误清 glideFor 触发跳追。
-func followAnimStiffness(an ui.Animation) float64 {
-	if an.Spring.Stiffness > 0 {
-		return an.Spring.Stiffness
-	}
-	dur := an.Spring.Duration
-	if dur <= 0 {
-		dur = an.Duration
-	}
-	if dur <= 0 {
-		return 0
-	}
-	w := 2 * math.Pi / dur.Seconds()
-	return w * w
-}
-
-// shouldEscalateFollowAnim 判断活跃滑行期是否需要升级跟底弹簧：
-// 因为 MyGo ListElement.FollowAnimation 会清零 glideFor 触发单帧跳追，
-// 所以活跃滑行期仅在等效刚度显著提档（>1.8x）时放行，避免初始 Duration 切入刚度模式或速率小幅波动反复重置滑行。
-func shouldEscalateFollowAnim(prev *ui.Animation, next ui.Animation) bool {
-	if prev == nil {
-		return true
-	}
-	if next.Spring.Stiffness <= 0 {
-		return false
-	}
-	prevK := followAnimStiffness(*prev)
-	if prevK <= 0 {
-		return true
-	}
-	return next.Spring.Stiffness > prevK*1.8
-}
-
-// FollowReleaseSpeed 返回释放层此刻的放出速率（像素/毫秒），实现已下沉至 display.FollowReleaseSpeed。
-func FollowReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
-	return display.FollowReleaseSpeed(rate, buffered, gap, live)
-}
-
 // onGrowingReplyPinWrite 仅用于包内回归测试观测离底期间是否零 60fps 改写 pinnedHSig，生产环境恒为 nil。
 var onGrowingReplyPinWrite func(key string, h float32)
 
-// buildGrowingReply 画一条回复正文：复用 display.GrowingReply 按释放层和第一级弹簧追向真实高度；
+// buildGrowingReply 画一条回复正文：作为主对话流式增长的唯一平滑运动源（内置双级临界阻尼与亚像素释高），
+// 不开启 ClipOverflow 以免在单行释高途中将正在左到右淡入的新行横向切半或蒙白；
+// 配合零滞后原生 FollowEnd 与既有 34px 悬浮底距（流式纯正文自带下方 34px 透明尾槽），让新行完整清晰并平滑上移；
 // 用户一旦滚离底部或拖拽滚动条立即释放自然高度并停掉 60fps 帧循环，回底后无缝恢复。
-func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readLive, readFollow func() bool, body func() ui.Element) ui.Reader[bool] {
-	var onChase func(float64, time.Time)
-	if vp != nil {
-		onChase = func(omega float64, now time.Time) {
-			vp.FollowFlow.ChaseOmega, vp.FollowFlow.ChaseAt = omega, now
-		}
-	}
+func (a *view) buildGrowingReply(key string, readLive, readFollow func() bool, body func() ui.Element) ui.Reader[bool] {
 	return display.GrowingReply(display.GrowingReplySpec{
 		Key:        key,
 		Live:       readLive,
 		Follow:     readFollow,
 		Reduced:    a.app.ReduceMotion,
-		OnChase:    onChase,
 		OnPinWrite: onGrowingReplyPinWrite,
 		Body:       body,
 	})
@@ -196,8 +147,9 @@ func syncTranscriptWindowTrim(
 }
 
 const (
-	initialDockHeight = 128
-	approvalDockGap   = 8
+	initialDockHeight   = 128
+	approvalDockGap     = 8
+	floatingComposerGap = 34 // 悬浮输入框上方的标准净距（不额外增加静止空白）
 )
 
 func safeDockWidth(readWidth func() float32) float32 {
@@ -231,7 +183,7 @@ func transcriptBottomPadding(floating bool, effective, measured, viewport float3
 		if height <= 0.5 {
 			height = initialDockHeight
 		}
-		inset = height + 34
+		inset = height + floatingComposerGap
 	}
 	if viewport > 0 && inset > viewport-72 {
 		return float32(math.Round(float64(max(measured, viewport-72))))

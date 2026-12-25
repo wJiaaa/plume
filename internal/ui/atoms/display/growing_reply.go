@@ -49,8 +49,6 @@ type GrowingReplySpec struct {
 	WatchWhenIdle bool
 	// StartFromZero 为真时新挂载的行首帧以 0 高度起步并经同一套阻尼弹簧平滑长高（避免外层 RevealEntrance 叠加扣高与双重裁切）。
 	StartFromZero bool
-	// OnChase 可选：每次追高推进后回传本帧弹簧角频率与时间戳，供外层列表同步跟底曲线。
-	OnChase func(omega float64, now time.Time)
 	// OnPinWrite 可选：观测平滑固定高度写入（用于回归测试核验离底零每帧改写）。
 	OnPinWrite func(key string, h float32)
 	// FadeBg 可选：ClipOverflow 底边柔化渐隐条的底色（默认 cur.Shell，与主区滚动渐隐一致，零离屏层以防长回复超纹理上限）。
@@ -70,7 +68,7 @@ type replyGrowth struct {
 	natural, release, flow, gap                           float64
 	enterTarget                                           float64
 	measured, seenLive, catching, waitingHeight, entering bool
-	ramp, enterRamp                                       Spring
+	stage1, ramp                                          Spring
 	at, flowAt, since, lastGrow, endedAt                  time.Time
 }
 
@@ -181,7 +179,10 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 	}
 	st := &replyGrowth{seenLive: initLive || enterZero, measured: enterZero, catching: enterZero, waitingHeight: enterZero, entering: enterZero}
 	resetGrowth := func(clearSeen bool) {
-		st.ramp, st.release, st.catching = Spring{At: st.natural}, st.natural, false
+		st.stage1 = Spring{At: st.natural}
+		st.ramp = Spring{At: st.natural}
+		st.release = st.natural
+		st.catching = false
 		st.seenLive = st.seenLive && !clearSeen
 	}
 	var step func(time.Time) bool
@@ -200,7 +201,9 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			if st.measured {
 				st.addFlow(now, measured-st.natural)
 			} else {
-				st.ramp, st.release = Spring{At: measured}, measured
+				st.stage1 = Spring{At: measured}
+				st.ramp = Spring{At: measured}
+				st.release = measured
 			}
 			st.natural, st.measured, st.waitingHeight = measured, true, false
 		}
@@ -244,8 +247,8 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			resetGrowth(!output)
 		} else if st.entering && natural > 0 && pending >= 0.5 {
 			omega := 1.0 / revealRowsTauMs
-			AdvanceSpring(&st.enterRamp, natural, omega, dt)
-			AdvanceSpring(&st.ramp, st.enterRamp.At, 2*omega, dt)
+			AdvanceSpring(&st.stage1, natural, omega, dt)
+			AdvanceSpring(&st.ramp, st.stage1.At, 2*omega, dt)
 			if st.ramp.At > natural {
 				st.ramp = Spring{At: natural}
 			}
@@ -278,14 +281,19 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			} else {
 				st.release = natural
 			}
-			if st.release > st.ramp.At {
-				AdvanceSpring(&st.ramp, st.release, omega, dt)
+			// 两级临界阻尼串联（stage1@omega -> ramp@2*omega）全部收敛在容器内部，
+			// 兼具 C2 连续平滑度与零外层滚动下压（绝不把新行压进底部输入区背面）。
+			if st.release > st.stage1.At || st.stage1.Speed > 0 {
+				AdvanceSpring(&st.stage1, st.release, omega, dt)
+			}
+			if st.stage1.At > natural {
+				st.stage1 = Spring{At: natural}
+			}
+			if st.stage1.At > st.ramp.At || st.ramp.Speed > 0 {
+				AdvanceSpring(&st.ramp, st.stage1.At, 2*omega, dt)
 			}
 			if st.ramp.At > natural {
 				st.ramp = Spring{At: natural}
-			}
-			if spec.OnChase != nil {
-				spec.OnChase(omega, now)
 			}
 			pinned = true
 			if natural-st.ramp.At >= 0.5 {
@@ -297,7 +305,8 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 		}
 		nextPin := float32(-1)
 		if pinned {
-			nextPin = float32(math.Round(st.ramp.At))
+			// 保留亚像素浮点高度，消除 1px 整数取整在匀速慢流下制造的 2-2-2-1 台阶抖动与高频变向。
+			nextPin = float32(st.ramp.At)
 		}
 		setPinnedH(nextPin)
 		setBoolIfChanged(settledSig, settled)
@@ -355,12 +364,13 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 					// 从等待态切入实时输出的那一拍立刻锁定旧高度，防止切换首帧直接画出增高后的自然高度。
 					st.natural = h
 					st.release = h
+					st.stage1 = Spring{At: h}
 					st.ramp = Spring{At: h}
 					st.measured = true
 					st.seenLive = true
 					st.waitingHeight = false
 					st.at = time.Time{}
-					setPinnedH(float32(math.Round(h)))
+					setPinnedH(float32(h))
 				}
 			}
 			if live {

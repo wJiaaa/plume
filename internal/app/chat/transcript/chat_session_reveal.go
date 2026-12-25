@@ -1,4 +1,4 @@
-// chat_session_reveal.go 编排跨会话切换 ContentReveal、发送上顶错峰显影、边缘 GPU 羽化与插入跟底结算。
+// chat_session_reveal.go 编排跨会话切换 ContentReveal、发送上顶错峰显影、边缘 GPU 羽化与播尾结算。
 package transcript
 
 import (
@@ -481,54 +481,6 @@ func shouldTrimSlackOnSettle(vp *state.TranscriptViewport, now time.Time, prev, 
 	return settled || deliveryAppeared
 }
 
-// shouldSnapFollowOnInsert 在非置顶锚定的底端跟底态且列表新插入工具组/尾槽/交付卡时立即贴底，
-// 避免新增行被 180ms 弹簧滞后推入底部输入区背面吞没多帧。
-func shouldSnapFollowOnInsert(
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
-	scrollSt *ui.ScrollState,
-	prev, sn transcriptSnap,
-	userDragging, followReleased bool,
-) bool {
-	if len(prev.listItems) == 0 || len(sn.listItems) <= len(prev.listItems) {
-		return false
-	}
-	if vp == nil || vp.PendingScrollToEnd || vp.Returning || sn.holding || sn.slack > 0 || sn.hasLater {
-		return false
-	}
-	if vp.TurnAnchor.PendingScroll || vp.TurnAnchor.Gliding || vp.TurnAnchor.Frozen || sn.turnAnchorIdx >= 0 {
-		return false
-	}
-	if userDragging || followReleased || listEl == nil || !listEl.AtEnd() || (scrollSt != nil && scrollSt.Scrolling()) {
-		return false
-	}
-	last := sn.listItems[len(sn.listItems)-1]
-	return sn.tail.running && last.Kind != state.ItemSlack ||
-		last.Kind == state.ItemToolGroup || last.Kind == state.ItemTail || last.Kind == state.ItemDelivery ||
-		last.Kind == state.ItemFooter || last.Kind == state.ItemInlineRequest
-}
-
-func canSnapInsertedTranscript(
-	c *ui.Context,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
-	scrollSt *ui.ScrollState,
-	snapMemo *ui.Memo[transcriptSnap],
-	sameGen, userDragging, followReleased bool,
-) bool {
-	if !sameGen || userDragging || followReleased || listEl == nil || !listEl.Valid() || vp == nil {
-		return false
-	}
-	sn := ui.Untrack(snapMemo.Get)
-	if vp.Returning || c.Now().Before(vp.HoldUntil) || vp.Slack > 0 || sn.hasLater {
-		return false
-	}
-	if vp.TurnAnchor.PendingScroll || vp.TurnAnchor.Gliding || vp.TurnAnchor.Frozen || sn.turnAnchorIdx >= 0 {
-		return false
-	}
-	return scrollSt == nil || !scrollSt.Scrolling()
-}
-
 func watchTranscriptRevealSettle(
 	c *ui.Context,
 	vp *state.TranscriptViewport,
@@ -538,7 +490,6 @@ func watchTranscriptRevealSettle(
 	snapMemo *ui.Memo[transcriptSnap],
 	bumpWindow func(),
 	blocked func() bool,
-	onSettle func(running bool),
 ) {
 	first := true
 	ui.Watch(revealed.Get, func(rev, prev bool) {
@@ -550,9 +501,6 @@ func watchTranscriptRevealSettle(
 			return
 		}
 		sn := ui.Untrack(snapMemo.Get)
-		if onSettle != nil {
-			onSettle(sn.tail.running)
-		}
 		if vp != nil && !sn.holding && vp.Slack > 0 && !c.Now().Before(vp.SlackHoldUntil) {
 			vp.Slack = 0
 			c.Post(bumpWindow)
@@ -565,73 +513,4 @@ func watchTranscriptRevealSettle(
 			})
 		}
 	})
-}
-
-// followAnimDisable 通过负时长哨兵通知 MyGo 虚拟列表卸载残留的 FollowAnimation（v.glide），
-// 使会话结束流式回到静态态后恢复零滞后原生 FollowEnd（不改变导出方法集以保持裸 go vet/test 兼容）。
-var followAnimDisable = ui.Animation{Duration: -1}
-
-type followAnimCtrl struct {
-	arm          func(running bool)
-	settleOrSync func(running bool, vp *state.TranscriptViewport, now time.Time)
-}
-
-// newFollowAnimCtrl 按会话活跃态对称门控 ui.List.FollowAnimation：
-// 仅在运行中或流式显影未收敛时挂载跟底弹簧；回合落定且滑行收敛贴底（dist <= 0.5）后自动卸载，
-// 防止静态历史会话与已结算会话上的交互展开（如交付卡贴底向上张开）被旧流式弹簧拖出双动画滞后。
-func newFollowAnimCtrl(
-	view *state.SessionView,
-	listEl *ui.ListElement[state.TranscriptItem, string],
-	scrollSt *ui.ScrollState,
-	lastReplyRevealed *ui.Signal[bool],
-	readRed func() bool,
-) followAnimCtrl {
-	var lastFollow *ui.Animation
-	allowed := func(running bool) bool {
-		return running || (view != nil && view.Cancel != nil) || (lastReplyRevealed != nil && !lastReplyRevealed.Peek())
-	}
-	disarmIfSettled := func(running bool) {
-		if lastFollow == nil || allowed(running) {
-			return
-		}
-		if ui.Untrack(scrollSt.MaxY)-ui.Untrack(scrollSt.Y) > 0.5 {
-			return
-		}
-		listEl.FollowAnimation(followAnimDisable)
-		lastFollow = nil
-	}
-	apply := func(an ui.Animation) {
-		if ui.Untrack(scrollSt.MaxY)-ui.Untrack(scrollSt.Y) > 0.5 && !shouldEscalateFollowAnim(lastFollow, an) {
-			return
-		}
-		if lastFollow == nil || kit.ShouldUpdateFollowAnim(true, *lastFollow, an) {
-			listEl.FollowAnimation(an)
-			lastFollow = &an
-		}
-	}
-	arm := func(running bool) {
-		if !allowed(running) {
-			disarmIfSettled(running)
-			return
-		}
-		if lastFollow == nil && !ui.Untrack(readRed) {
-			apply(ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}})
-		}
-	}
-	return followAnimCtrl{
-		arm: arm,
-		settleOrSync: func(running bool, vp *state.TranscriptViewport, now time.Time) {
-			var animPtr *ui.Animation
-			if !ui.Untrack(readRed) {
-				animPtr = updateSessionFollowAnimation(vp, now)
-			}
-			if !allowed(running) {
-				disarmIfSettled(running)
-				return
-			}
-			if animPtr != nil {
-				apply(*animPtr)
-			}
-		},
-	}
 }

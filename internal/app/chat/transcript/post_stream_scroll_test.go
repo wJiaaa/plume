@@ -292,7 +292,7 @@ func TestPostStreamLongSessionBottomAndTrackpadUpScroll(t *testing.T) {
 				t.Fatalf("流式结束后未找到末条助手回复操作栏按钮，texts=%q", tt.Texts())
 			}
 			dockH := cp.EnsureComposerDockH().Peek()
-			expectedBot := listRect.Y + listRect.H - (dockH + 34)
+			expectedBot := listRect.Y + listRect.H - (dockH + floatingComposerGap)
 			actualBot := actionBtn.Y + actionBtn.H
 			blankGap := expectedBot - actualBot
 			t.Logf("[delay=%v] listRect=%.0fx%.0f dockH=%.1f expectedBot=%.1f actualBot=%.1f blankGap=%.1f Y=%.1f MaxY=%.1f AtEnd=%v",
@@ -467,7 +467,7 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 			}
 		}
 		dockH := cp.EnsureComposerDockH().Peek()
-		expectedBot := listRect.Y + listRect.H - (dockH + 34)
+		expectedBot := listRect.Y + listRect.H - (dockH + floatingComposerGap)
 		actualBot := actionBtn.Y + actionBtn.H
 		if math.Abs(float64(expectedBot-actualBot)) > 8 {
 			t.Fatalf("Slack 清理回底后底端仍残留假留白：expectedBot=%.1f actualBot=%.1f gap=%.1f Y=%.1f MaxY=%.1f",

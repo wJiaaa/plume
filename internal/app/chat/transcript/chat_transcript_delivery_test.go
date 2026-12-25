@@ -670,14 +670,6 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 	}
 	assertCleanReactive(t, tt)
 
-	// 等效刚度未显著提档（>1.8x）时，从 Duration 切入 Stiffness 不得放行以免重置滑行触发跳追。
-	prev := ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}}
-	if shouldEscalateFollowAnim(&prev, ui.Animation{Spring: ui.SpringOptions{Stiffness: 1111, Damping: 66}}) {
-		t.Fatal("较低等效刚度不得触发 FollowAnimation 升级重置")
-	}
-	if !shouldEscalateFollowAnim(&prev, ui.Animation{Spring: ui.SpringOptions{Stiffness: 4000, Damping: 126}}) {
-		t.Fatal("显著高于 1.8x 等效刚度应放行 FollowAnimation 升级")
-	}
 	// 回合刚结算且 SlackHoldUntil 已过期时应回收残留 Slack。
 	now := time.Now()
 	vp := &state.TranscriptViewport{Slack: 200, SlackHoldUntil: now.Add(-time.Second)}
@@ -687,6 +679,15 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 }
 
 func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
+	posWrites := 0
+	prevHook := onGrowingReplyPinWrite
+	onGrowingReplyPinWrite = func(_ string, h float32) {
+		if h >= 0 {
+			posWrites++
+		}
+	}
+	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+
 	sv := makeMultiRoundView("sess-static-no-glide", 8, false)
 	a := newWiringTestApp()
 	a.Prefs.ReduceMotion = "off"
@@ -718,7 +719,7 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 		t.Fatalf("前置历史会话应充分溢出，MaxY=%.1f", beforeMaxY)
 	}
 
-	// 静态历史会话（Cancel == nil）首帧后底部增高时，不应激活 180ms 弹簧留下滑行滞后。
+	// 静态历史会话（Cancel == nil）首帧后底部增高时，不应出现任何滚动滞后。
 	sv.Messages = append(sv.Messages, &state.ChatMessage{
 		Id: 901, Seq: 901, Mine: false, Done: true,
 		Text: "静态迟到补齐段落一。\n\n静态迟到补齐段落二。\n\n静态迟到补齐段落三。",
@@ -730,10 +731,10 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 		t.Fatalf("静态增高前置未生效：before=%.1f after=%.1f", beforeMaxY, afterStaticMaxY)
 	}
 	if lag := afterStaticMaxY - kit.ScrollY(vp.ScrollState); lag > 0.5 {
-		t.Fatalf("静态历史会话不应触发 FollowAnimation 滑行滞后：lag=%.2f", lag)
+		t.Fatalf("静态历史会话不应出现滚动滞后：lag=%.2f", lag)
 	}
 
-	// 一旦同一已挂载会话进入活跃运行态（Cancel != nil），流式增量应立刻激活 FollowAnimation 产生平滑滑行滞后。
+	// 一旦同一已挂载会话进入活跃运行态（Cancel != nil），由单一运动源 GrowingReply 平滑释放高度，同时列表保持零下压滚动滞后。
 	now := time.Unix(1_700_000_000, 0)
 	liveReply := &state.ChatMessage{
 		Id: 999, Seq: 999, Mine: false, Done: false, ModelID: "model-a",
@@ -745,21 +746,19 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	liveReply.SyncStream(true)
 	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
-	sawGlide := false
+	writesBeforeLive := posWrites
 	for step := 1; step <= 24; step++ {
-		liveReply.Text += "\n- 流式新增条目：持续拉高正文验证激活跟底弹簧滑行，确保多行折行触发高度增长。"
+		liveReply.Text += "\n- 流式新增条目：持续拉高正文验证单一运动源平滑增高且零滚动滞后。"
 		liveReply.SyncStream(true)
 		a.Signals.Notify(kit.DomainChat)
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
-		if kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 0.5 {
-			sawGlide = true
-			break
+		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
+			t.Fatalf("活跃流式输出第 %d 帧不应产生滚动下压滞后：lag=%.2f", step, lag)
 		}
 	}
-	if !sawGlide {
-		t.Fatalf("静态会话转入活跃流式输出后应自动激活 FollowAnimation 平滑滑行：Y=%.1f MaxY=%.1f",
-			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	if posWrites <= writesBeforeLive {
+		t.Fatalf("静态会话转入活跃流式输出后 GrowingReply 应持续驱动平滑追高：before=%d after=%d", writesBeforeLive, posWrites)
 	}
 	assertCleanReactive(t, tt)
 }
@@ -822,6 +821,15 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	a.Composer.Panes.Primary = cp
 	a.Composer.Panes.ActiveID = cp.ID
 
+	posWrites := 0
+	prevHook := onGrowingReplyPinWrite
+	onGrowingReplyPinWrite = func(_ string, h float32) {
+		if h >= 0 {
+			posWrites++
+		}
+	}
+	t.Cleanup(func() { onGrowingReplyPinWrite = prevHook })
+
 	const viewH = float32(520)
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
@@ -842,21 +850,19 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 		t.Fatal("未挂载对话列表视口")
 	}
 
-	// 0. 真实经历一轮流式输出使 followAnimCtrl 挂载 180ms FollowAnimation，随后结算并等落底，验证自动卸载 v.glide。
-	sawStreamGlide := false
+	// 0. 真实经历一轮流式输出使 GrowingReply 活跃追高且列表零滞后，随后结算并等落底。
 	for range 20 {
-		liveReply.Text += "\n- 流式补齐段落：持续增长触发原生 FollowAnimation 滑行。"
+		liveReply.Text += "\n- 流式补齐段落：持续增长触发 GrowingReply 平滑追高。"
 		liveReply.SyncStream(true)
 		a.Signals.Notify(kit.DomainChat)
 		tt.Advance(16 * time.Millisecond)
-		if kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 0.5 {
-			sawStreamGlide = true
-			break
+		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
+			t.Fatalf("前置：流式期间列表不应产生滚动滞后，Y=%.1f MaxY=%.1f lag=%.2f",
+				kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState), lag)
 		}
 	}
-	if !sawStreamGlide {
-		t.Fatalf("前置：流式期间应真正激活 FollowAnimation 滑行，Y=%.1f MaxY=%.1f",
-			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	if posWrites == 0 {
+		t.Fatalf("前置：流式期间 GrowingReply 应活跃执行高度平滑追高")
 	}
 	liveReply.Text = "已完成 7 个文件修改，请核对下方列表。"
 	liveReply.Done = true
@@ -890,7 +896,7 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	for f := 1; f <= 22; f++ {
 		tt.Advance(16 * time.Millisecond)
 		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.5 {
-			t.Fatalf("贴底一级展开第 %d 帧不应残留 FollowAnimation 滞后（若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行）：Y=%.1f MaxY=%.1f lag=%.2f",
+			t.Fatalf("贴底一级展开第 %d 帧不应出现滚动滞后（若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行）：Y=%.1f MaxY=%.1f lag=%.2f",
 				f, kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState), lag)
 		}
 	}
@@ -1010,7 +1016,7 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 		t.Fatalf("离底展开不得擅自将滚动条拉回底端：Y=%.1f MaxY=%.1f", kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
 	}
 
-	// 7. 下一轮再次进入流式输出时，followAnimCtrl 必须重新挂载 FollowAnimation 恢复平滑滑行。
+	// 7. 下一轮再次进入流式输出时，GrowingReply 必须继续平滑追高且列表保持零下压滚动滞后。
 	vp.ResetToLatest()
 	for range 4 {
 		tt.Advance(16 * time.Millisecond)
@@ -1028,20 +1034,19 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	nextReply.SyncStream(true)
 	a.Signals.Notify(kit.DomainChat)
 	tt.Frame()
-	rearmedGlide := false
+	writesBeforeNext := posWrites
 	for range 24 {
-		nextReply.Text += "\n- 新一轮流式增高条目：验证卸载后的 FollowAnimation 在下轮重新生效。"
+		nextReply.Text += "\n- 新一轮流式增高条目：验证单一运动源在下轮继续平滑追高。"
 		nextReply.SyncStream(true)
 		a.Signals.Notify(kit.DomainChat)
 		tt.Advance(16 * time.Millisecond)
-		if kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 0.5 {
-			rearmedGlide = true
-			break
+		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.0 {
+			t.Fatalf("下一轮流式输出不应产生滚动下压滞后：Y=%.1f MaxY=%.1f lag=%.2f",
+				kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState), lag)
 		}
 	}
-	if !rearmedGlide {
-		t.Fatalf("下一轮流式输出应重新挂载 FollowAnimation 平滑滑行：Y=%.1f MaxY=%.1f",
-			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	if posWrites <= writesBeforeNext {
+		t.Fatalf("下一轮流式输出 GrowingReply 应继续平滑追高：before=%d after=%d", writesBeforeNext, posWrites)
 	}
 	assertCleanReactive(t, tt)
 }
