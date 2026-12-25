@@ -1,4 +1,4 @@
-// chat_dividers.go 渲染对话流中的上下文压缩/模型切换分隔行以及 M2 协作来信/投递行与插件工具卡片派发。
+// chat_dividers.go 渲染对话流中的上下文压缩/模型切换分隔行、协作来信/投递行与插件工具卡片派发。
 package transcript
 
 import (
@@ -18,9 +18,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -508,77 +506,4 @@ func watchStreamBootstrap(a *view, sv *state.SessionView, bump func()) {
 		}
 		return [2]uint64{h, n}
 	}, func(_, _ [2]uint64) { bump() })
-}
-
-// buildMemoryUpdateHintBanner 在最近被后台整理进项目记忆的顶层会话顶部渲染可一键预览、可关闭的轻提示条。
-func (a *view) buildMemoryUpdateHintBanner(cp *pane.ChatPane, readMsgs func() locales.Messages) {
-	if cp != nil && cp.IsChild() {
-		return
-	}
-	type memHintSnap struct {
-		sid, summaryPath, fileName string
-		ok                         bool
-	}
-	hintMemo := ui.NewMemo(func() memHintSnap {
-		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
-		sid := paneSessionID(cp, a.app.CurrentView())
-		if sid == "" {
-			return memHintSnap{}
-		}
-		hint, ok := a.app.AgentRuntime.MemoryPreview.SessionHint(sid)
-		return memHintSnap{sid: sid, summaryPath: hint.SummaryPath, fileName: hint.FileName, ok: ok}
-	})
-	ui.Show(func() bool { return hintMemo.Get().ok }, func() {
-		pal := theme.Reader()
-		ui.Box().Key(paneScopedKey(cp, "memory-updated-banner")).Style(
-			s.Width(s.Fill),
-			s.Padding(8, 16, 0, 16),
-			theme.MotionAttr(motion.CollapseSpec()),
-		).Children(func() {
-			feedback.NoticeBar(feedback.NoticeBarSpec{
-				Key:     paneScopedKey(cp, "memory-updated-notice"),
-				Tone:    feedback.NoticeInfo,
-				Icon:    icons.Brain,
-				Compact: true,
-				Text: func() string {
-					sn := hintMemo.Get()
-					return readMsgs().MemoryUpdatedBanner(sn.fileName)
-				},
-				Actions: func() {
-					curP := pal.Peek()
-					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-						if a.host.OpenMemoryPreview != nil {
-							action.Button(action.ButtonSpec{
-								Key:   paneScopedKey(cp, "memory-updated-view"),
-								Label: func() string { return readMsgs().MemoryUpdatedViewAction() },
-								Tone:  action.ToneSecondary,
-								Size:  action.SizeSM,
-								OnClick: func() {
-									sn := hintMemo.Peek()
-									if sn.ok && a.host.OpenMemoryPreview != nil {
-										a.host.OpenMemoryPreview(sn.summaryPath, sn.fileName)
-									}
-								},
-							})
-						}
-						action.IconButton(action.IconSpec{
-							Key:      paneScopedKey(cp, "memory-updated-dismiss"),
-							Icon:     icons.Close,
-							Label:    func() string { return readMsgs().CommonDismissToast() },
-							Size:     24,
-							IconSize: 12,
-							Radius:   curP.RSM,
-							OnClick: func() {
-								sn := hintMemo.Peek()
-								if sn.sid != "" {
-									a.app.AgentRuntime.MemoryPreview.DismissSessionHint(sn.sid)
-									a.app.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
-								}
-							},
-						})
-					})
-				},
-			})
-		})
-	})
 }

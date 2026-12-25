@@ -322,6 +322,35 @@ func (a *groupTurnAnchor) editRowTopInContent(seq int64) (float32, bool) {
 	return max(0, a.editRowEl.Bounds().Y-a.contentEl.Bounds().Y), true
 }
 
+func (a *groupTurnAnchor) bindUserRow(seq int64, el ui.Element) {
+	if seq <= 0 {
+		return
+	}
+	if a.userRows == nil {
+		a.userRows = make(map[int64]ui.Element)
+	}
+	a.userRows[seq] = el
+	ui.OnCleanup(func() {
+		if a.userRows[seq] == el {
+			delete(a.userRows, seq)
+		}
+	})
+}
+
+func (a *groupTurnAnchor) userRowTopInContent(seq int64) (float32, bool) {
+	if !a.contentEl.Valid() || seq <= 0 {
+		return 0, false
+	}
+	el, ok := a.userRows[seq]
+	if !ok || !el.Valid() {
+		return 0, false
+	}
+	if el.LayoutBounds().H <= 0 {
+		return 0, false
+	}
+	return max(0, el.LayoutBounds().Y-a.contentEl.LayoutBounds().Y), true
+}
+
 func (a *groupTurnAnchor) realContentH() float32 {
 	if !a.contentEl.Valid() {
 		return 0
@@ -352,6 +381,10 @@ func (a *groupTurnAnchor) retargetMinHeight(curMin, realH float32) (float32, boo
 			return 0, true
 		}
 		return curMin, false
+	}
+	if top, ok := a.userRowTopInContent(a.seq); ok && math.Abs(float64(top-a.bubbleTopY)) > 0.5 {
+		// 异步刷新期间 startForMessage 读取的 realContentH 可能已含新增高度，用已布局行顶边校准。
+		a.bubbleTopY = top
 	}
 	wantMin := a.bubbleTopY + targetSpace
 	if !a.gliding && realH >= wantMin-0.5 {

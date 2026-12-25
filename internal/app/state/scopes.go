@@ -83,6 +83,7 @@ type WindowScope struct {
 	NotifyBtnHandle      ui.Element
 	FileCandidates       *FileCandidatesMenuState
 	ActivePluginRailPage string
+	OnRailPageChange     func(pageID string)
 	OnboardingOpen       bool
 
 	// 窗口级几何尺寸、修饰键与当前锚定/渲染窗格引用
@@ -91,6 +92,7 @@ type WindowScope struct {
 	RenderPane    *ChatPane
 	LastWinW      float32
 	ShiftHeld     bool
+	Maximized     bool
 
 	// 本窗口持有的持久窗格作用域表（按 paneID 持久存活，绝不每帧新建）
 	panes map[string]*PaneScope
@@ -178,6 +180,7 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	w.EnvRuntime.CloseMenus()
 	w.FileCandidates = nil
 	w.ActivePluginRailPage = ""
+	w.OnRailPageChange = nil
 	w.OnboardingOpen = false
 	w.AnchorPaneID = ""
 	w.AnchorPaneRef = nil

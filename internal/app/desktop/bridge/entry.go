@@ -51,13 +51,9 @@ func BuildWindowsCaptionButtons(a *state.App, h *Host, height float32) {
 	newView(a, h).buildWindowsCaptionButtons(height)
 }
 
-func BuildWindowsCaptionButtonsFor(a *state.App, h float32, keyPrefix string, dimmed bool, onMin, onMax, onClose func()) {
-	newView(a, nil).buildWindowsCaptionButtonsFor(h, keyPrefix, dimmed, onMin, onMax, onClose)
-}
-
-// BuildWindowsCaptionButtonsForLive 渲染响应式压暗态的 Windows 自绘窗口控制按钮，供零重建弹出窗使用。
-func BuildWindowsCaptionButtonsForLive(a *state.App, h float32, keyPrefix string, dimmedFn func() bool, onMin, onMax, onClose func()) {
-	newView(a, nil).buildWindowsCaptionButtonsForLive(h, keyPrefix, dimmedFn, onMin, onMax, onClose)
+// BuildWindowsCaptionButtonsForLive 渲染响应式压暗与最大化态的 Windows 自绘窗口控制按钮（每枚宽 46px），供零重建弹出窗使用。
+func BuildWindowsCaptionButtonsForLive(a *state.App, h float32, keyPrefix string, dimmedFn, maximizedFn func() bool, onMin, onMax, onClose func()) {
+	newView(a, nil).buildWindowsCaptionButtonsForLive(h, keyPrefix, dimmedFn, maximizedFn, onMin, onMax, onClose)
 }
 
 func ChangeLocale(a *state.App, tag string) {

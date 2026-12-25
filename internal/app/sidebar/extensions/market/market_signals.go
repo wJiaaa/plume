@@ -69,6 +69,8 @@ type HubSignals struct {
 	ActionNotice *ui.Signal[string]
 
 	ViewWidth          *ui.Signal[float32]
+	LiveWidth          func() float32
+	LiveWidthGen       uint64
 	ScrollViewH        *ui.Signal[float32]
 	ScrollContentTop   *ui.Signal[float32]
 	ScrollContentReady *ui.Signal[bool]
@@ -253,6 +255,65 @@ func (s *HubSignals) SyncFromState() {
 	s.ScrollContentTop.Set(st.Market.ScrollContentTop)
 	s.ScrollContentReady.Set(st.Market.ScrollContentReady)
 	s.Rev.Update(func(v uint64) uint64 { return v + 1 })
+}
+
+// BindLiveWidth 将宿主同帧容器宽度读取器绑定到信号图，并在当前组件卸载时按世代号安全恢复旧绑定。
+func (s *HubSignals) BindLiveWidth(liveWidth func() float32) {
+	if s == nil || liveWidth == nil {
+		return
+	}
+	// 因为 page.Size() 在画完后才更新，所以绑定宿主同帧内宽读取器，配合世代号防止重挂载时旧清理覆盖。
+	s.LiveWidthGen++
+	gen := s.LiveWidthGen
+	prev := s.LiveWidth
+	s.LiveWidth = liveWidth
+	ui.OnCleanup(func() {
+		if s.LiveWidthGen == gen {
+			s.LiveWidth = prev
+		}
+	})
+}
+
+// PeekViewWidth 无订阅读取当前可用宽度，供滑轨过渡动画初始化使用。
+func (s *HubSignals) PeekViewWidth() float32 {
+	if s == nil {
+		return 0
+	}
+	if s.LiveWidth != nil {
+		if w := ui.Untrack(s.LiveWidth); w > 0 {
+			return w
+		}
+	}
+	if s.ViewWidth != nil {
+		if w := s.ViewWidth.Peek(); w > 0 {
+			return w
+		}
+	}
+	if s.st != nil {
+		return s.st.Market.LastWidth
+	}
+	return 0
+}
+
+// ReadViewWidth 返回扩展中心当前帧可用宽：优先调用宿主绑定的响应式读取器，避免跨断点拖窗时滞后一帧读 page.Size()。
+func (s *HubSignals) ReadViewWidth() float32 {
+	if s == nil {
+		return 0
+	}
+	if s.LiveWidth != nil {
+		if w := s.LiveWidth(); w > 0 {
+			return w
+		}
+	}
+	if s.ViewWidth != nil {
+		if w := s.ViewWidth.Get(); w > 0 {
+			return w
+		}
+	}
+	if s.st != nil {
+		return s.st.Market.LastWidth
+	}
+	return 0
 }
 
 // SyncHubState 在外部宿主、异步回调或单测直接修改 HubState 后，将状态推送至全部已挂载的 1.0 信号图。

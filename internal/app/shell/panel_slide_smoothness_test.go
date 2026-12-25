@@ -16,7 +16,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -107,9 +106,6 @@ func findMarkerTextRect(h *harness, needle string) (ui.Rect, bool) {
 }
 
 func TestPanelSlideHeaderMonotonicNoFlashNoClipAndStableTranscript(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("macOS 顶行 panel-top-row 高频回归仅在 darwin 下运行")
-	}
 	h := newHarness(t)
 	h.tester.Resize(1312, 775)
 	h.app.SidebarOpen = true

@@ -358,6 +358,7 @@ func ExecuteRevertWithFiles(
 				}
 			}
 			view.Messages = kept
+			view.NativeUI.PruneFromSeq(seq)
 			sessionops.ApplyTruncatedHistory(a, view, updated, ctxRec)
 			a.AgentRuntime.Workflow.EnsureInit()
 			a.AgentRuntime.Workflow.Delivery.Bump()

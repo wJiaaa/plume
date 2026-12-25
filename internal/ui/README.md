@@ -35,7 +35,7 @@
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 3D 球面点阵思考球几何投影与帧缓冲复用绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
 | **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的插件 v2 原生轻槽位 60Hz 快照渲染引擎与本地草稿隔离（零 IPC 工具行与回复改写规则已归口 `internal/plugin/runtime/rules`） | `State`、`NewState`、`SetSurfaces`、`BuildSurfaceCard` |
 | **L2-3 Engines** | `engines/richinput/` (+`composer`) | 实时 Markdown 富文本对话输入器、Markdown↔`@` 胶囊双向编解码、双代际 IME 守卫、`:followup` 幽灵续写与 `2..8` 行增高；`composer` 子包把卡片、@ 候选、工具栏与发送/停止键拼成主对话、群聊和插件页共用的完整输入框 | `State`、`View`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip`、`composer.View`、`composer.SendButton`、`composer.ToolButton`、`composer.CardSurface` |
-| **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 22 类白名单组件声明式原生界面 DSL 解析求值器、8 项硬门限守卫与复制转 Markdown | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopy` |
+| **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 声明式智能界面 DSL 解析求值器（联动、本地动作、边写边显示）、8 项硬门限守卫与复制转 Markdown | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopy` |
 | **L2-3 Engines** | `engines/markdown/` (+4 子包) | 单 `ViewElement` 跨流式零闪白增量排版引擎（主包 + `diagram`/`tail`/`syntax`/`spans` 共 5 包，含纯离线 LaTeX 公式与 Mermaid 六类图表） | `View`、`Stream`、`StreamFrom`、`Options`、`diagram.RenderMath`、`diagram.RenderMermaid` |
 
 ---

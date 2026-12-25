@@ -14,13 +14,50 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
-// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成），以及当前已生效的作用域键。
+// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成）、当前生效作用域键与主壳顶行页头表。
 type railPanelState struct {
 	scopes  map[string]state.PanelScope
 	applied string
+	headers map[string]func(pluginsurface.View)
+}
+
+func (a *app) registerRailPageHeader(pluginID, slotID string, render func(pluginsurface.View)) {
+	key := strings.TrimSpace(pluginID) + "/" + strings.TrimSpace(slotID)
+	if key == "/" || render == nil {
+		return
+	}
+	if a.railPanel.headers == nil {
+		a.railPanel.headers = map[string]func(pluginsurface.View){}
+	}
+	a.railPanel.headers[key] = render
+}
+
+func (a *app) hasRailPageHeader(pageID string) bool {
+	if a.extUI == nil || len(a.railPanel.headers) == 0 {
+		return false
+	}
+	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
+	return ok && a.railPanel.headers[v.PluginID+"/"+v.SlotID] != nil
+}
+
+func (a *app) buildRailPageHeader(pageID string) bool {
+	if a.extUI == nil || len(a.railPanel.headers) == 0 {
+		return false
+	}
+	v, ok := a.extUI.BuiltinPageHeaderView(pageID)
+	if !ok {
+		return false
+	}
+	render := a.railPanel.headers[v.PluginID+"/"+v.SlotID]
+	if render == nil {
+		return false
+	}
+	render(v)
+	return true
 }
 
 // declareRailPanelScope 记录插件独立页 pageID 显示时右侧面板的作用域；scope.Key 为空表示取消借用。
@@ -48,6 +85,9 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 			a.panelCtrl.SyncOpenPanelsWorkspace(false)
 		}
 	}
+	if !a.AgentRuntime.SidebarNav.IsExtensions() && a.MainWindow().ActivePluginRailPage == pageID {
+		a.applyRailPanelScope(scope.Key)
+	}
 	a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 }
 
@@ -57,16 +97,24 @@ func sameDeclaredScope(x, y state.PanelScope) bool {
 		slices.Equal(x.Projects, y.Projects) && slices.Equal(x.Sessions, y.Sessions)
 }
 
-// railPanelFor 返回插件页 pageID 此刻已生效的面板作用域键：页面声明过、且面板已经切过去时才非空。
+// railPanelFor 返回插件页 pageID 已声明的面板作用域键；切到该页时首帧即可同步恢复面板开关与更新胶囊位置。
 func (a *app) railPanelFor(pageID string) string {
-	if sc, ok := a.railPanel.scopes[pageID]; pageID != "" && ok && sc.Key == a.railPanel.applied {
+	if sc, ok := a.railPanel.scopes[pageID]; pageID != "" && ok && sc.Key != "" {
 		return sc.Key
 	}
 	return ""
 }
 
-// watchRailPanelScope 让面板作用域跟着当前插件页声明的作用域走；切换放到下一拍执行，避开在响应式回调里改面板状态。
+// watchRailPanelScope 在页面切换命令与兜底监听两处保持面板作用域同步：
+// 常规入口（OpenPluginRailPage / LeavePluginRailPage）在发信号前同步切换，消除切回群聊首帧闪跳。
 func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
+	mainWin := a.MainWindow()
+	mainWin.OnRailPageChange = func(pageID string) {
+		a.applyRailPanelScope(a.railPanelFor(pageID))
+	}
+	ui.OnCleanup(func() {
+		mainWin.OnRailPageChange = nil
+	})
 	c := ui.Current()
 	ui.Watch(func() string {
 		a.watchDomains(kit.DomainLayout)
@@ -116,18 +164,34 @@ func (a *app) followRailPanelToFile(path string) {
 	}
 }
 
+func (a *app) railFrozenHooks(vs *shellViewState) (freeze func() bool, veil func() float32) {
+	freeze = func() bool {
+		return vs.layoutMemo.Get().railPanel && vs.stageFrozen()
+	}
+	veil = func() float32 {
+		if !vs.layoutMemo.Get().railPanel {
+			return 0
+		}
+		return vs.stageVeilProgress()
+	}
+	return freeze, veil
+}
+
 // buildRailPage 渲染插件独立页；页面借用了右侧面板时，在页面右边摆上主对话同一个面板，页面随面板开合让出宽度。
 func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState, railID string) {
 	if a.extUI == nil || !a.extUI.HasRailPage(railID) {
 		return
 	}
 	m := locales.In(ui.Untrack(ui.Current().Locale))
+	freeze, veil := a.railFrozenHooks(vs)
 	// 因为内置原生页经 mountNativeView.box.Size() 响应式更新宽高、外置 HTML 页经 Fill/Grow 弹性铺满，
-	// 所以不再按 frameInnerW/stageH 重建子树，防止拖窗或开关侧栏时反复重建页面。
-	ui.Box().Key("plugin-rail-page-"+railID).Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
-		s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
-	).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
+	// 所以不再按 frameInnerW/stageH 重建子树；借用右侧面板时与主对话共用冻结容器与淡出遮罩。
+	a.buildStageBodySlot(palRes, vs.stageW, freeze, veil, func() {
+		ui.Box().Key("plugin-rail-page-"+railID).Style(
+			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+			s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
+	})
 	a.buildRailBorrowedPanel(vs)
 }
 
@@ -137,7 +201,6 @@ func (a *app) buildRailBorrowedPanel(vs *shellViewState) {
 			InnerPanelW:    func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
 			PanelProgress:  vs.panelProgress,
 			MaxProgress:    vs.maxProgress,
-			InCardHeader:   vs.hasHeaderBar,
 			Compact:        vs.narrowDrawer,
 			ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
 		})
@@ -165,8 +228,9 @@ func (a *app) buildTSXRailStageMemos(pageMemo *ui.Memo[mainPageKey]) (*ui.Memo[s
 }
 
 // buildTSXRailKeepAliveHost 以 MyGo Element.Hidden 有限保活外部 TSX 独立页：
-// 切离时隐藏不销毁以保留草稿、筛选、开关与滚动现场，并由 PageKeepAlive 负责 LRU 上限与离页空闲卸载。
-func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], activeTSXPage *ui.Memo[string]) {
+// 切离时隐藏不销毁以保留草稿、筛选、开关与滚动现场，并由 PageKeepAlive 负责 LRU 上限与离页空闲卸载；
+// 借用右侧面板最大化/还原时与主对话及普通插件页共用冻结容器与淡出遮罩。
+func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], vs *shellViewState, activeTSXPage *ui.Memo[string]) {
 	if a.extUI == nil {
 		return
 	}
@@ -185,21 +249,28 @@ func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], activeT
 	keptMemo := ui.NewMemoFunc(func() []string {
 		return a.extUI.KeptTSXRailPages()
 	}, slices.Equal)
-	ui.Box().Key("tsx-rail-keepalive-host").Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
+	freeze, veil := a.railFrozenHooks(vs)
+	ui.Row().Key("tsx-rail-keepalive-host").Style(
+		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch),
 	).Hidden(func() bool {
-		return activeTSXPage.Get() == ""
+		return activeTSXPage.Get() == "" || (vs.layoutMemo.Get().railPanel && vs.maxProgress() >= 1)
 	}).Children(func() {
-		ui.For(keptMemo, func(id string) string { return id }, func(railID string) {
-			ui.Box().Key("plugin-rail-page-"+railID).Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-				s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
-			).Hidden(func() bool {
-				return activeTSXPage.Get() != railID
-			}).Children(func() {
-				m := locales.In(ui.Untrack(ui.Current().Locale))
-				a.extUI.BuildRailPage(m, railID, 0, 0)
-			})
-		})
+		panelframe.BuildFrozenStageSlot(
+			"tsx-stage-clip", "tsx-stage-inner", vs.stageW, freeze, freeze, veil,
+			func() (s.Color, bool) { return palRes.Peek().Shell, freeze() },
+			func() {
+				ui.For(keptMemo, func(id string) string { return id }, func(railID string) {
+					ui.Box().Key("plugin-rail-page-"+railID).Style(
+						s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+						s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+					).Hidden(func() bool {
+						return activeTSXPage.Get() != railID
+					}).Children(func() {
+						m := locales.In(ui.Untrack(ui.Current().Locale))
+						a.extUI.BuildRailPage(m, railID, 0, 0)
+					})
+				})
+			},
+		)
 	})
 }

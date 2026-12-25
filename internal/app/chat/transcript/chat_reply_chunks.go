@@ -352,7 +352,7 @@ func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, 
 	}
 	if a.canUseNativeUIFor(view, cp, m) {
 		states := nativeUIStatesByIndexForMessage(view, m)
-		text = nativeui.RenderMarkdownForCopy(text, func(blockIdx int) *nativeui.BlockState { return states[blockIdx] })
+		text = nativeui.RenderMarkdownForCopyAtLine(text, func(line int) *nativeui.BlockState { return states[line] })
 	}
 	return workflow.RenderChoicesForCopy(text)
 }

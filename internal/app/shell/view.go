@@ -2,7 +2,7 @@
 package shell
 
 import (
-	"runtime"
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
+	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -31,8 +32,9 @@ import (
 
 type shellLayoutSnap struct {
 	winW, winH, sidebarW, maxSidebarW, panelW, minPanelW, maxPanelW float32
-	panelToggleRight, panelTogglePad                                float32
-	topInsetH, headerStart, headerEnd, navStartX, collapsedPad      float32
+	panelToggleRight, panelTogglePad, togglePillPad, chromeEndPad   float32
+	topInsetH, collapsedPad                                         float32
+	chrome                                                          kit.WindowChrome
 	bar                                                             ui.TitleBar
 	narrowDrawer, inlineSidebarOpen, panelOpen, wantPanelMax        bool
 	inExtensions, inStandalonePage, railPanel                       bool
@@ -42,20 +44,21 @@ type shellLayoutSnap struct {
 type shellFrameGeom struct {
 	openProgress, inlineOpen, leftInset, curSidebarW float32
 	frameInnerW, stageW, targetStageW, fullPanelW    float32
-	stageH, chatPadRight, titlePadLeft               float32
+	stageH, titlePadLeft                             float32
 	panelTopLeftPad                                  float32
 	slide                                            panelframe.PanelSlideLayout
 	geom                                             panelframe.PanelHorizontalGeometry
 }
 
 type shellViewState struct {
-	hasHeaderBar                     bool
 	vibrancy                         ui.Reader[bool]
 	layoutMemo                       *ui.Memo[shellLayoutSnap]
 	geomMemo                         *ui.Memo[shellFrameGeom]
 	sidebarDragW, panelDragW         *ui.Signal[float32]
 	sidebarEdge, panelEdge           *ui.Signal[bool]
 	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
+	pillWidthAnim, pillPresenceAnim  *ui.Animated
+	navStartXAnim                    *ui.Animated
 	swipeNav                         *anim.SwipeNavController
 }
 
@@ -77,9 +80,9 @@ func (vs *shellViewState) stageVeilProgress() float32 {
 }
 func (vs *shellViewState) singleStacked() bool { return vs.geomMemo.Get().slide.SingleStacked }
 func (vs *shellViewState) narrowDrawer() bool  { return vs.layoutMemo.Get().narrowDrawer }
-func (vs *shellViewState) pillInCorner() bool {
+func (vs *shellViewState) cornerPillEligible() bool {
 	ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-	return !ls.inStandalonePage && !g.slide.SingleStacked && ls.panelOpen && (g.slide.WantMax || g.slide.MaxProgress > 0.01)
+	return (!ls.inStandalonePage || ls.railPanel) && !g.slide.SingleStacked && (ls.panelOpen || g.slide.PanelProgress > 0)
 }
 
 func (a *app) view() {
@@ -135,7 +138,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	mainWin := a.MainWindow()
 	sidebarDragW, panelDragW := ui.NewSignal(float32(0)), ui.NewSignal(float32(0))
 	sidebarEdge, panelEdge := ui.NewSignal(false), ui.NewSignal(false)
-	winSize, barSig, hasHeaderBar := c.Size(), c.TitleBar(), runtime.GOOS != "darwin"
+	winSize, barSig := c.Size(), c.TitleBar()
 	inlineMetrics := func(ls shellLayoutSnap, openP float32) (inlineOpen, curSideW, leftInset float32) {
 		if !ls.narrowDrawer {
 			inlineOpen = openP
@@ -151,34 +154,32 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		narrowDrawer := winW > 0 && winW < kit.CompactWindowWidth
 		inlineOpen := a.SidebarOpen && !narrowDrawer
 		sidebarW, maxSidebarW := sidebarrail.SidebarWidthFor(&a.App, winW)
-		panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*boolToFloat32(inlineOpen))
+		chrome := kit.ResolveWindowChrome(a.platformOS, bar)
+		panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*boolToFloat32(inlineOpen), chrome.RightInset)
 		inExtensions, railPageID := a.AgentRuntime.SidebarNav.IsExtensions(), a.actions.ResolveActiveRailPageID()
-		topBase, navStartX := kit.MainToolbarHeight, float32(86)
-		if hasHeaderBar {
-			topBase = kit.NativeHeaderHeight
-		}
-		if bar.Left > 0 {
-			navStartX = bar.Left + 10
-		}
+		chromeEndPad := max(float32(8), chrome.RightInset+8-kit.CardInset)
+		panelToggleRight := max(kit.CardInset+8, chrome.RightInset+8)
+		togglePillPad := panelToggleRight - kit.CardInset + 36
+		panelTogglePad := max(kit.PanelToggleRoom, panelToggleRight-kit.CardInset+34)
 		return shellLayoutSnap{
-			winW: winW, winH: winH, bar: bar, narrowDrawer: narrowDrawer, inlineSidebarOpen: inlineOpen,
+			winW: winW, winH: winH, bar: bar, chrome: chrome, narrowDrawer: narrowDrawer, inlineSidebarOpen: inlineOpen,
 			sidebarW: sidebarW, maxSidebarW: maxSidebarW, panelW: panelW, minPanelW: minPanelW, maxPanelW: maxPanelW,
 			panelOpen: a.panelCtrl.IsPanelOpen(), wantPanelMax: a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized(),
 			inExtensions: inExtensions, railPageID: railPageID, sessionID: a.PanelSessionID(), inStandalonePage: inExtensions || railPageID != "",
 			railPanel:        !inExtensions && a.railPanelFor(railPageID) != "",
-			panelToggleRight: max(kit.CardInset+8, bar.Right+8), panelTogglePad: max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset),
-			topInsetH: max(bar.Height, topBase), headerStart: max(bar.Left, float32(12)), headerEnd: bar.Right,
-			navStartX: navStartX, collapsedPad: max(float32(10), navStartX+sidebarrail.TopToolbarWidth+10),
+			panelToggleRight: panelToggleRight, panelTogglePad: panelTogglePad, togglePillPad: togglePillPad, chromeEndPad: chromeEndPad,
+			topInsetH: max(bar.Height, kit.MainToolbarHeight), collapsedPad: max(float32(10), chrome.NavStartX+sidebarrail.TopToolbarWidth+10),
 		}
 	})
 
 	a.watchRailPanelScope(layoutMemo)
 	var prevStandalone, prevNarrow bool
-	ui.Watch(func() [3]float32 {
+	ui.Watch(func() [4]float32 {
 		ls := layoutMemo.Get()
-		return [3]float32{ls.winW, boolToFloat32(ls.inStandalonePage), boolToFloat32(ls.narrowDrawer)}
-	}, func(cur, _ [3]float32) {
+		return [4]float32{ls.winW, boolToFloat32(ls.inStandalonePage), boolToFloat32(ls.narrowDrawer), ls.chrome.RightInset}
+	}, func(cur, _ [4]float32) {
 		mainWin.LastWinW = cur[0]
+		a.lastChromeRight = cur[3]
 		inStandalone, narrow := cur[1] > 0.5, cur[2] > 0.5
 		if inStandalone && narrow && (!prevStandalone || !prevNarrow) && a.SidebarOpen {
 			a.SidebarOpen = false
@@ -188,6 +189,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 	})
 
 	reducedFn := func() bool { return a.ReduceMotion() || palRes.Get().Reduced }
+	navStartXAnim := anim.NewNavStartXAnimated(func() float32 { return layoutMemo.Get().chrome.NavStartX }, reducedFn)
 	// 临界阻尼弹簧（Bounce=0）确保面板开合滑行全程单调零过冲，与右侧停靠栏交接严格平滑无回弹。
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0}}
 	sidebarOpenAnim := theme.AnimateToOrJump(func() float32 { return boolToFloat32(layoutMemo.Get().inlineSidebarOpen) }, slideAnim, reducedFn)
@@ -217,7 +219,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		_, curSideW, leftInset := inlineMetrics(ls, openP)
 		availW := max(float32(0), ls.winW-curSideW-leftInset-kit.CardInset)
 		availH := max(float32(0), ls.winH-ls.topInsetH-kit.CardInset-2*kit.MainFrameBorder)
-		return panelframe.ShouldStackSinglePanel(&a.App, availW, availH, false)
+		return panelframe.ShouldStackSinglePanel(&a.App, availW, availH, false, ls.chrome.RightInset)
 	}
 	wasMax, panelMaxAnim := initLS.wantPanelMax, ui.NewAnimated(boolToFloat32(initLS.wantPanelMax), slideAnim)
 	type panelMaxWatchKey struct {
@@ -297,18 +299,25 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		if ls.winH > 0 {
 			stageH = max(float32(1), ls.winH-ls.topInsetH-kit.CardInset-frameBorders)
 		}
-		chatPadRight := max(float32(14), ls.panelTogglePad-geom.CurPanelW)
-		titlePadLeft, panelTopLeftPad := 10+(1-inlineOpen)*(ls.collapsedPad-10), float32(10)
-		if stacked {
-			chatPadRight = ls.panelTogglePad
+		titlePadLeft, panelTopLeftPad := float32(10), float32(10)
+		// 因为侧栏宽 curSidebarW 已吸附到整像素，若直接叠加未取整左边距会产生 1px 颤动，
+		// 所以先用同一进度算出标题绝对 X 并取整，再减去已取整起点得到左边距。
+		curNavStartX := navStartXAnim.Get()
+		curCollapsedPad := max(float32(10), curNavStartX+sidebarrail.TopToolbarWidth+10)
+		titleAbsX := float32(math.Round(float64(ls.sidebarW*inlineOpen + 10 + (1-inlineOpen)*(curCollapsedPad-10))))
+		if inlineOpen < 1 {
+			titlePadLeft = max(float32(0), titleAbsX-curSidebarW)
+		} else {
+			titleAbsX = curSidebarW + 10
 		}
 		if maxP > 0 {
-			panelTopLeftPad = max(float32(10), titlePadLeft-geom.TopRowRemainingW)
+			panelAbsX := curSidebarW + geom.TopRowRemainingW
+			panelTopLeftPad = max(float32(10), float32(math.Round(float64(titleAbsX-panelAbsX))))
 		}
 		return shellFrameGeom{
 			openProgress: openP, inlineOpen: inlineOpen, leftInset: leftInset, curSidebarW: curSidebarW,
 			frameInnerW: frameInnerW, stageW: stageW, targetStageW: targetStageW, fullPanelW: fullPanelW, stageH: stageH, slide: slide, geom: geom,
-			chatPadRight: chatPadRight, titlePadLeft: titlePadLeft, panelTopLeftPad: panelTopLeftPad,
+			titlePadLeft: titlePadLeft, panelTopLeftPad: panelTopLeftPad,
 		}
 	})
 	firstGeomSync := true
@@ -389,14 +398,47 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		}
 		firstGeomSync = false
 	})
+	type pillWatchKey struct {
+		has     bool
+		status  state.UpdateStatus
+		targetW float32
+	}
+	// 与 NavStartXAnimation 共用 180ms smoothstep 曲线（峰值斜率 1.5），确保单帧位移 <= 24% 且零过冲。
+	pillAnim := anim.NavStartXAnimation()
+	pillKeyMemo := ui.NewMemo(func() pillWatchKey {
+		a.watchDomains(kit.DomainOverlays)
+		_ = c.Locale()
+		has := deskupdater.HasHeaderUpdatePill(&a.App)
+		w := deskupdater.MeasureHeaderUpdatePillWidth(&a.App, c)
+		return pillWatchKey{has: has, status: a.HostRuntime.Upd.Status, targetW: w}
+	})
+	initPill := ui.Untrack(pillKeyMemo.Get)
+	pillWidthAnim := ui.NewAnimated(initPill.targetW, pillAnim)
+	pillPresenceAnim := ui.NewAnimated(boolToFloat32(initPill.has), pillAnim)
+	firstPillWatch := true
+	ui.Watch(pillKeyMemo.Get, func(cur, prev pillWatchKey) {
+		if firstPillWatch {
+			firstPillWatch = false
+			return
+		}
+		if cur == prev {
+			return
+		}
+		instant := ui.Untrack(reducedFn)
+		anim.JumpOrAnimate(pillWidthAnim, cur.targetW, pillAnim, instant)
+		anim.JumpOrAnimate(pillPresenceAnim, boolToFloat32(cur.has), pillAnim, instant)
+	})
+
 	return &shellViewState{
-		hasHeaderBar: hasHeaderBar, vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,
+		vibrancy: vibrancy, layoutMemo: layoutMemo, geomMemo: geomMemo,
 		sidebarDragW: sidebarDragW, sidebarEdge: sidebarEdge, panelDragW: panelDragW, panelEdge: panelEdge,
 		sidebarEdgeAlpha: theme.AnimateToOrJump(func() float32 { return boolToFloat32(sidebarEdge.Get()) }, anim.HoverFadeAnimation(), reducedFn),
 		panelEdgeAlpha: theme.AnimateToOrJump(func() float32 {
 			g := geomMemo.Get()
 			return boolToFloat32(panelEdge.Get() && !g.slide.WantMax && g.slide.MaxProgress <= 0.01 && !g.slide.SingleStacked)
 		}, anim.HoverFadeAnimation(), reducedFn),
+		pillWidthAnim: pillWidthAnim, pillPresenceAnim: pillPresenceAnim,
+		navStartXAnim: navStartXAnim,
 	}
 }
 
@@ -420,7 +462,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 			panelframe.BuildPanelResizer(
 				&a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen),
 				ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.PanelProgress, g.slide.MaxProgress,
-				topInset, vs.panelDragW, vs.panelEdge,
+				topInset, ls.chrome.RightInset, vs.panelDragW, vs.panelEdge,
 			)
 		})
 		ui.Show(func() bool { return !vs.layoutMemo.Get().narrowDrawer }, func() {
@@ -440,65 +482,28 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 		ui.Show(func() bool { return !vs.layoutMemo.Get().inStandalonePage || vs.layoutMemo.Get().railPanel }, func() {
 			ui.DynamicOn(func() [2]float32 {
 				ls := vs.layoutMemo.Get()
-				if vs.hasHeaderBar {
-					return [2]float32{ls.topInsetH + (kit.MainToolbarHeight-28)/2, kit.CardInset + 8}
-				}
 				return [2]float32{(ls.topInsetH - 28) / 2, ls.panelToggleRight}
 			}, func(pos [2]float32) { panelframe.BuildPanelToggle(&a.panels.frame, pos[0], pos[1]) })
 		})
-	}
-	if vs.hasHeaderBar {
-		ui.Column().Key("app-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			outerBackdrop()
-			type headerKey struct {
-				topH, start, end float32
-				railID           string
-				inExt            bool
-			}
-			ui.DynamicOn(func() headerKey {
-				ls := vs.layoutMemo.Get()
-				return headerKey{ls.topInsetH, ls.headerStart, ls.headerEnd, ls.railPageID, ls.inExtensions}
-			}, func(hk headerKey) {
-				ui.Row().Key("window-header").Style(
-					s.Height(hk.topH), s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Gap(2),
-					s.Padding(0, hk.end, 0, hk.start), s.Overflow(s.Clip),
-				).DragWindow().Children(func() {
-					ui.Row().Key("window-header-leading").Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(2), s.Overflow(s.Clip)).Children(func() {
-						sidebarrail.BuildTopToolbarControlsForPage(&a.App, &a.sidebar.rail, true, a.resolvePageToolbarFn(palRes))
-						ui.Spacer()
-					})
-					var pillRight float32
-					if runtime.GOOS == "windows" {
-						pillRight = 8
-					}
-					deskupdater.BuildHeaderUpdatePill(&a.App, &a.desktop.updater, pillRight)
-					if runtime.GOOS == "windows" {
-						deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, hk.topH)
-					}
-				})
-			})
-			ui.Row().Key("shell-body").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch)).Children(func() {
-				buildResizersAndSidebar(0)
-				ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), framePad).Children(func() { a.buildMainFrame(palRes, vs, true) })
-			})
-			buildPanelToggle()
-		})
-		return
 	}
 	ui.Row().Key("app-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
 		outerBackdrop()
 		buildResizersAndSidebar(vs.layoutMemo.Peek().topInsetH)
 		ui.Column().Key("workspace-col").Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-			a.buildMacTopRow(palRes, vs)
-			ui.Column().Key("frame-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), framePad).Children(func() { a.buildMainFrame(palRes, vs, false) })
+			a.buildMainTopRow(palRes, vs)
+			ui.Column().Key("frame-wrap").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), framePad).Children(func() { a.buildMainFrame(palRes, vs) })
 		})
-		ui.DynamicOn(func() [2]float32 {
-			ls := vs.layoutMemo.Get()
-			return [2]float32{ls.navStartX, ls.topInsetH}
-		}, func(pos [2]float32) {
-			sidebarrail.BuildTopToolbarForPage(&a.App, &a.sidebar.rail, pos[0], pos[1], true, nil)
-		})
+		sidebarrail.BuildTopToolbarForPageLive(&a.App, &a.sidebar.rail, vs.navStartXAnim.Get, func() float32 { return vs.layoutMemo.Get().topInsetH }, true, nil)
 		buildPanelToggle()
+		ui.Show(func() bool { return vs.layoutMemo.Get().chrome.CustomButtons }, func() {
+			ui.DynamicOn(func() float32 { return vs.layoutMemo.Get().topInsetH }, func(topH float32) {
+				ui.Box().Key("win-caption-host").Style(
+					s.Position(s.Absolute), s.Top(0), s.Right(0), s.Height(topH), s.ZIndex(30),
+				).Children(func() {
+					deskbridge.BuildWindowsCaptionButtons(&a.App, &a.desktop.bridge, topH)
+				})
+			})
+		})
 	})
 }
 
@@ -515,8 +520,8 @@ func (a *app) watchHeaderUpdatePopoverAnchor(vs *shellViewState) {
 	})
 }
 
-func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState, inCardChatTop bool) {
-	mainFrame := ui.Row().Key("main-frame").Style(
+func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState) {
+	mainFrame := ui.Row().Key("main-frame").Ref(&a.mainFrameHandle).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.BorderWidth(kit.MainFrameBorder), s.Overflow(s.Clip),
 		theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.LineFloat.Alpha(0.75)), s.Background(cur.Shell))
@@ -574,22 +579,23 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 	activeTSXPageMemo, stageMemo := a.buildTSXRailStageMemos(pageMemo)
 	mainFrame.Children(func() {
 		ui.Row().Key("main-stage-reveal-host").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Justify(s.End), pageReveal.Attr()).Children(func() {
-			a.buildTSXRailKeepAliveHost(palRes, activeTSXPageMemo)
+			a.buildTSXRailKeepAliveHost(palRes, vs, activeTSXPageMemo)
 			ui.DynamicOn(stageMemo.Get, func(pk mainPageKey) {
 				switch pk.mode {
 				case "tsx-rail":
 					a.buildRailBorrowedPanel(vs)
 				case "ext":
-					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost)
+					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost, func() float32 { return vs.geomMemo.Get().frameInnerW })
 				case "rail":
 					a.buildRailPage(palRes, vs, pk.railID)
 				default:
 					a.buildStageBodySlot(palRes, vs.stageW, vs.stageFrozen, vs.stageVeilProgress, func() {
 						panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, panelframe.MainStageLayout{
-							StageH: vs.stageH, PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
+							StageH: vs.stageH, PanelW: func() float32 { return vs.geomMemo.Get().frameInnerW },
+							PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
 							Stacked: vs.singleStacked, Compact: vs.narrowDrawer,
 						}, func() {
-							a.buildChatStageContent(palRes, inCardChatTop, vs.geomMemo)
+							a.buildChatStageContent(palRes, vs.geomMemo)
 							a.buildMainSwipeNavOverlay(vs)
 						})
 					})
@@ -597,7 +603,7 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 						panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
 							InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
 							PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
-							InCardHeader: vs.hasHeaderBar, Compact: vs.narrowDrawer,
+							Compact:        vs.narrowDrawer,
 							ToggleRightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad },
 						})
 					})

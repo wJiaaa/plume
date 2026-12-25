@@ -108,6 +108,8 @@ type DesktopBridge struct {
 	offHide          func()
 	offMinimize      func()
 	offRestore       func()
+	offMaximize      func()
+	offUnmaximize    func()
 
 	awakeMu      sync.Mutex
 	awakeRelease func()
@@ -355,6 +357,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	b.offHide = window.OnHide(b.refreshTrayMenu)
 	b.offMinimize = window.OnMinimize(b.refreshTrayMenu)
 	b.offRestore = window.OnRestore(b.refreshTrayMenu)
+	b.offMaximize, b.offUnmaximize = bindMainWindowMaximizeState(window, a, window.Update)
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		window.OnLeaveFullScreen(func() {
 			if b.hideAfterFS {
@@ -413,17 +416,88 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 
 	window.OnClosed(func() {
 		host.SaveCurrentSessionPanelState()
-		for _, off := range []func(){
-			b.offLocaleChanged, b.offFocus, b.offBlur, b.offShow, b.offHide, b.offMinimize, b.offRestore,
-		} {
-			if off != nil {
-				off()
-			}
-		}
+		b.detachListeners()
 		b.stopOnce.Do(func() { close(b.stopUpdate) })
 		a.Host.SetKeepAwake(false, false)
 		host.CloseAllSessionTerminals()
 	})
 	go host.StartAutoUpdateLoop(b.stopUpdate)
 	return b
+}
+
+type maximizeStateWindow interface {
+	IsMaximized() bool
+	OnMaximize(func()) func()
+	OnUnmaximize(func()) func()
+}
+
+func bindMaximizeState(win maximizeStateWindow, apply func(bool), dispatch func(func())) (offMax, offUnmax func()) {
+	sync := func(maximized bool) {
+		run := func() { apply(maximized) }
+		if dispatch != nil {
+			dispatch(run)
+			return
+		}
+		run()
+	}
+	offMax = win.OnMaximize(func() { sync(true) })
+	offUnmax = win.OnUnmaximize(func() { sync(false) })
+	return offMax, offUnmax
+}
+
+// BindPopoutMaximizeState 为独立弹出窗口绑定 OnMaximize/OnUnmaximize 监听并同步初始态，
+// 返回可幂等调用的解绑函数以在窗口关闭或视图卸载时释放监听。
+func BindPopoutMaximizeState(win state.PopoutWindow, onChange func(maximized bool), dispatch func(func())) func() {
+	mw, ok := win.(maximizeStateWindow)
+	if !ok || mw == nil || onChange == nil {
+		return func() {}
+	}
+	onChange(mw.IsMaximized())
+	offMax, offUnmax := bindMaximizeState(mw, onChange, dispatch)
+	return func() {
+		if offMax != nil {
+			offMax()
+			offMax = nil
+		}
+		if offUnmax != nil {
+			offUnmax()
+			offUnmax = nil
+		}
+	}
+}
+
+// bindMainWindowMaximizeState 同步主窗口最大化状态至 WindowScope，监听双击顶行、快捷键与系统贴靠等所有状态来源。
+func bindMainWindowMaximizeState(win maximizeStateWindow, a *state.App, dispatch func(func())) (offMax, offUnmax func()) {
+	if win == nil || a == nil {
+		return nil, nil
+	}
+	mainWin := a.MainWindow()
+	mainWin.Maximized = win.IsMaximized()
+	return bindMaximizeState(win, func(maximized bool) {
+		if mainWin.Maximized == maximized {
+			return
+		}
+		mainWin.Maximized = maximized
+		a.Signals.Notify(kit.DomainOverlays)
+	}, dispatch)
+}
+
+func (b *DesktopBridge) detachListeners() {
+	for _, off := range []func(){
+		b.offLocaleChanged, b.offFocus, b.offBlur, b.offShow, b.offHide,
+		b.offMinimize, b.offRestore, b.offMaximize, b.offUnmaximize,
+	} {
+		if off != nil {
+			off()
+		}
+	}
+	b.offLocaleChanged = nil
+	b.offFocus = nil
+	b.offBlur = nil
+	b.offShow = nil
+	b.offHide = nil
+	b.offMinimize = nil
+	b.offRestore = nil
+	b.offMaximize = nil
+	b.offUnmaximize = nil
 }

@@ -81,8 +81,12 @@ func collapseWith[V ui.BoolValue](key string, open V, reducedFn func() bool, ani
 		return ui.NewMemo(func() float32 { return size.Get().Height })
 	}
 
+	initOpen := ui.Untrack(isOpen)
+	ready := ui.NewSignal(initOpen)
+
 	grow := theme.AnimateToOrJump(func() float32 {
-		if isOpen() {
+		// 因为内容在展开当帧才挂载、尺寸下一帧才就绪，所以须等高度量过一次再起步，避免第 2 帧合并两帧位移。
+		if isOpen() && (effReduced() || ready.Get()) {
 			return 1
 		}
 		return 0
@@ -99,11 +103,15 @@ func collapseWith[V ui.BoolValue](key string, open V, reducedFn func() bool, ani
 		ui.Watch(func() float32 { return clipSize.Get().Height }, func(h, _ float32) {
 			heightSig.Set(h)
 		})
-		ui.OnCleanup(func() { heightSig.Set(0) })
+		ui.OnCleanup(func() {
+			heightSig.Set(0)
+			ready.Set(false)
+		})
 
+		var body ui.Element
 		var bodySize ui.Reader[ui.Size]
 		clip.Children(func() {
-			body := ui.Column().Key(key+"-body").Style(
+			body = ui.Column().Key(key+"-body").Style(
 				s.Width(s.Fill), s.NoShrink(true),
 				s.When(func() bool { return grow.Get() < 1 },
 					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
@@ -113,8 +121,29 @@ func collapseWith[V ui.BoolValue](key string, open V, reducedFn func() bool, ani
 			if fn != nil {
 				body.Children(fn)
 			}
-
 		})
+
+		ui.Watch(func() float32 { return bodySize.Get().Height }, func(h, _ float32) {
+			if h > 0 && ui.Untrack(isOpen) && !ui.Untrack(ready.Get) {
+				ready.Set(true)
+			}
+		})
+		if !ui.Untrack(ready.Get) {
+			emptyFrames := 0
+			loop := ui.OnFrame(func(ui.Frame) bool {
+				if ui.Untrack(ready.Get) || !ui.Untrack(isOpen) {
+					return false
+				}
+				// 因为内容可能本身高度为 0（不触发尺寸变化），连量两帧仍无高度时放行，避免后续出现内容被永远裁成 0。
+				if body.Bounds().H > 0.5 || emptyFrames >= 2 {
+					ready.Set(true)
+					return false
+				}
+				emptyFrames++
+				return true
+			})
+			ui.OnCleanup(loop.Stop)
+		}
 
 		edgefade.Attach(clip, func() edgefade.Spec {
 			g := grow.Get()

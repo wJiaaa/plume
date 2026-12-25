@@ -485,7 +485,7 @@ func waitGroupJobsIdle(t *testing.T, h *harness, call func(string, any, any), gi
 		var st struct {
 			Rounds []struct {
 				Jobs []struct {
-					Status string `json:"status"`
+					State string `json:"state"`
 				} `json:"jobs"`
 			} `json:"rounds"`
 		}
@@ -493,7 +493,7 @@ func waitGroupJobsIdle(t *testing.T, h *harness, call func(string, any, any), gi
 		busy := false
 		for _, r := range st.Rounds {
 			for _, j := range r.Jobs {
-				if j.Status == "queued" || j.Status == "running" {
+				if j.State == "queued" || j.State == "running" {
 					busy = true
 				}
 			}
@@ -591,9 +591,14 @@ func TestBotsGroupBottomGapAfterReopen(t *testing.T) {
 		if err := h.tester.Click(groupName); err != nil {
 			t.Fatal(err)
 		}
-		h.applyUntil("说完后切回目标群", func() bool {
+		h.applyUntil("说完后切回目标群且操作行就绪", func() bool {
 			h.tester.Frame()
-			return h.tester.HasText(reply)
+			replyRect, ok := h.tester.Find(reply)
+			if !ok {
+				return false
+			}
+			copyBtn, ok := findMainLastCopy(h.tester, m.CommonCopy())
+			return ok && copyBtn.Y > replyRect.Y
 		})
 		for range 20 {
 			h.tester.Advance(16 * time.Millisecond)
@@ -663,7 +668,7 @@ func TestBotsGroupBottomGapShrinkMatchesMain(t *testing.T) {
 		}
 	}
 
-	// 2. 群聊对照：先测未填满双向重算（760 -> 560 -> 760），再测压矮填满回收（480 -> 760）
+	// 2. 群聊对照：先测未填满双向重算（760 -> 560 -> 760 -> 480），再测压矮到与旧 52px 顶栏同视口高（428）填满回收并拉回 760。
 	const groupName = "变矮留白群"
 	gh, gm, call, gid, _, _, waitUI, _ := seedLongHistoryGroup(t, groupName, false, false, 10)
 	sendScriptedTurn(t, gh, gm, call, gid, groupSent, shortReply, waitUI, shortReply)
@@ -674,7 +679,8 @@ func TestBotsGroupBottomGapShrinkMatchesMain(t *testing.T) {
 		{760, false},
 		{560, false},
 		{760, false},
-		{480, true},
+		{480, false},
+		{428, true},
 		{760, true},
 	}
 	var groupShrinkImg *image.RGBA
@@ -690,8 +696,8 @@ func TestBotsGroupBottomGapShrinkMatchesMain(t *testing.T) {
 		if !ok {
 			t.Fatalf("群聊在窗口高 %d 时找不到顶栏配置按钮", st.wh)
 		}
-		// 顶栏固定 52px 高，右侧配置按钮垂直居中于顶栏，底边即列表顶边。
-		groupListTop := cfgBtn.Bounds.Y + cfgBtn.Bounds.H/2 + 26
+		// 群聊页头已并入主窗口 40px 顶行，右侧配置按钮垂直居中于顶行，底边即列表顶边。
+		groupListTop := cfgBtn.Bounds.Y + cfgBtn.Bounds.H/2 + kit.MainToolbarHeight/2
 		cTop := findGroupComposerCardTop(t, gh, gm.BotsGroupPlaceholder(groupName))
 		gr, ok := findRightTextRect(gh.tester, groupSent, 250)
 		if !ok {
@@ -699,7 +705,7 @@ func TestBotsGroupBottomGapShrinkMatchesMain(t *testing.T) {
 		}
 		bTop, bBot := findBubbleBounds(gh.tester.Image(), gr, color.White)
 		groupDist := bTop - groupListTop
-		// 同窗口高下群聊多 52px 顶栏且段间距为 18px（主对话 24px），未填满时校验同一锚定公式误差 <= 2pt。
+		// 群聊与主对话共用 40px 顶栏，段间距为 18px（主对话 24px），未填满时校验同一锚定公式误差 <= 2pt。
 		groupViewH := cTop - groupListTop
 		wantGroupDist := layout.TurnAnchorTopPadding + (groupViewH - layout.TurnAnchorTopPadding - 34 - layout.ComputeTurnAnchorTargetSpace(groupViewH, 34)) + 18
 		formulaDiff := float32(math.Abs(float64(groupDist - wantGroupDist)))

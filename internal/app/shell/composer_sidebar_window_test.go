@@ -148,7 +148,7 @@ func TestComposerAutocompleteSlashAtDollarAndExpand(t *testing.T) {
 	if !strings.Contains(expanded, "<referenced_skills>") || !strings.Contains(expanded, "SKILL.md") {
 		t.Fatalf("$code-audit 应注入技能路径提示，实际=%q", expanded)
 	}
-	if !strings.Contains(expanded, "<referenced_sessions>") || !strings.Contains(expanded, "session://"+s1.ID) {
+	if !strings.Contains(expanded, "<referenced_sessions>") || !strings.Contains(expanded, `<session id="`+s1.ID+`"`) || !strings.Contains(expanded, "[user] 讨论分屏设计") {
 		t.Fatalf("@session 引用应注入历史会话上下文，实际=%q", expanded)
 	}
 }

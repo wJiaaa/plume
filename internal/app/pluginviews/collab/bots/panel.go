@@ -107,21 +107,29 @@ func (ws *botsWorkspace) requestLabel(g groupRecord, botID, dir string) string {
 	return label
 }
 
-// watchPanel 让右侧面板跟随当前选中的群：群页声明群的作用域，选中拍档或空状态时取消，页面卸载时也取消。
+// watchPanel 让右侧面板跟随当前选中的群：群页声明群的作用域，选中拍档或空状态时取消。
 // 在页面这一层监听，换群时直接改声明，不经过「取消」，面板不会闪一下。
+// 页面卸载离开去其他主视图时不清空宿主已登记的声明，避免切回群聊首帧面板开关消失、更新按钮右移。
 func (p *pageCtrl) watchPanel(c *ui.Context) {
 	declare := p.deps.PanelScope
 	if declare == nil {
 		return
 	}
-	ui.WatchFunc(func() pluginsurface.PanelScope {
+	currentScope := func() pluginsurface.PanelScope {
 		if k := p.key(); k.mode == modeGroup {
 			if g := p.ws.readGroup(k.id); g.ID != "" {
 				return p.ws.panelScopeOf(g)
 			}
 		}
 		return pluginsurface.PanelScope{}
-	}, func(sc, _ pluginsurface.PanelScope) {
+	}
+	syncNow := func() {
+		if !p.disposed {
+			declare(ui.Untrack(currentScope))
+		}
+	}
+	p.ws.panelScopeSync = syncNow
+	ui.WatchFunc(currentScope, func(sc, _ pluginsurface.PanelScope) {
 		// 声明会改宿主的布局状态，放到下一拍执行，避免构建体同步回调写宿主信号。
 		if c == nil {
 			declare(sc)
@@ -133,7 +141,11 @@ func (p *pageCtrl) watchPanel(c *ui.Context) {
 			}
 		})
 	}, samePanelScope)
-	ui.OnCleanup(func() { declare(pluginsurface.PanelScope{}) })
+	ui.OnCleanup(func() {
+		if p.ws.panelScopeSync != nil {
+			p.ws.panelScopeSync = nil
+		}
+	})
 }
 
 // panelScopeOf 把群换成右侧面板的作用域：群的工作项目可切换，默认选群里最近开工的项目；

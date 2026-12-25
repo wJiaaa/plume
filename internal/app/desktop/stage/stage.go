@@ -2,14 +2,12 @@
 package stage
 
 import (
-	"runtime"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -224,13 +222,7 @@ func (c *Controller) buildSplitPane(
 		Ease:     anim.EasePlumeOut,
 	}, reducedFn)
 
-	inCardHeaderH := float32(0)
-	if runtime.GOOS != "darwin" {
-		inCardHeaderH = kit.MainToolbarHeight
-	}
-
 	paneBox.Children(func() {
-		bodyH := max(float32(0), totalH-inCardHeaderH)
 		bodyWrap := ui.Box().Key("split-body-"+slotID).Style(
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 		)
@@ -251,7 +243,7 @@ func (c *Controller) buildSplitPane(
 				Split:     initLay.SplitRendered,
 				IsChild:   false,
 				Width:     initSlot.Width,
-				Height:    bodyH,
+				Height:    totalH,
 				HeaderSlot: StageHeaderSlot{
 					ShowClose: initLay.SplitRendered,
 					CloseTip:  locales.SplitClosePane,
@@ -264,9 +256,9 @@ func (c *Controller) buildSplitPane(
 				},
 			})
 
-			// 非焦点纯色压淡蒙层：macOS 覆满整个分屏卡片身子，Windows/Linux 覆在卡片首行标题栏下方。
+			// 非焦点纯色压淡蒙层：三端分屏标题均在窗口顶行，蒙层覆满整个分屏卡片内容区。
 			ui.Box().Key("split-veil-"+slotID).Style(
-				s.Position(s.Absolute), s.Left(0), s.Top(inCardHeaderH), s.Right(0), s.Bottom(0),
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
 				s.Background(func() s.Color {
 					a := theme.Lerp(0, splitUnfocusedVeilMax, veilProgress.Get())
 					if a <= 0.002 {

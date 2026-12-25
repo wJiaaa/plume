@@ -39,9 +39,21 @@ type rowEntry struct {
 	displayStarted   bool
 	waitedInQueue    bool
 	seenStream       bool
+	liveStarted      bool
 	settled          *ui.Signal[bool]
 	heightSettled    *ui.Signal[bool]
 	primed           *ui.Signal[bool]
+}
+
+// liveText 返回本轮的实时正文；会话还没真正开跑时读到的是上一轮回复，返回空以免把旧回复重播一遍。
+func (e *rowEntry) liveText(l memberLive) string {
+	if l.Running {
+		e.liveStarted = true
+	}
+	if !e.liveStarted {
+		return ""
+	}
+	return l.Text
 }
 
 // timelineSeg 是合并连续同人拍档发言后的一整段（用户消息和系统提示各自独立一段）。

@@ -1,10 +1,12 @@
-// dsl_parse.go 实现 ```ui 声明式 DSL 解析器（同时支持 JSX/XML 标签语法与 JSON 组件树），拒绝 HTML/脚本注入。
+// dsl_parse.go 实现 ```ui 声明式 DSL 解析器（同时支持 JSX/XML 标签语法与 JSON 组件树），拒绝 HTML/脚本注入；
+// 并从流式未闭合的 Chart.data/Table.rows 数组中提取已写完的元素。
 package nativeui
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -87,18 +89,29 @@ func jsonToNode(raw any, depth int) (*Node, error) {
 	if !AllowedComponents[typ] {
 		return nil, fmt.Errorf("unknown_component: %q is not in the 22 allowed components", typ)
 	}
-	n := &Node{Type: typ, Props: map[string]PropValue{}}
+	n := &Node{Type: typ, Props: map[string]PropValue{}, Complete: true, OpenComplete: true}
 	if txt, ok := m["text"].(string); ok {
 		n.Text = txt
 	}
 	if props, ok := m["props"].(map[string]any); ok {
-		for k, v := range props {
-			if err := setJSONProp(n, k, v); err != nil {
+		pKeys := make([]string, 0, len(props))
+		for k := range props {
+			pKeys = append(pKeys, k)
+		}
+		sort.Strings(pKeys)
+		for _, k := range pKeys {
+			if err := setJSONProp(n, k, props[k]); err != nil {
 				return nil, err
 			}
 		}
 	}
-	for k, v := range m {
+	topKeys := make([]string, 0, len(m))
+	for k := range m {
+		topKeys = append(topKeys, k)
+	}
+	sort.Strings(topKeys)
+	for _, k := range topKeys {
+		v := m[k]
 		if k == "type" || k == "component" || k == "props" || k == "children" || k == "data" {
 			continue
 		}
@@ -121,7 +134,7 @@ func jsonToNode(raw any, depth int) (*Node, error) {
 		case []any:
 			for _, item := range kids {
 				if s, ok := item.(string); ok {
-					n.Children = append(n.Children, &Node{Type: CompText, Props: map[string]PropValue{}, Text: s})
+					n.Children = append(n.Children, &Node{Type: CompText, Props: map[string]PropValue{}, Text: s, Complete: true, OpenComplete: true})
 					continue
 				}
 				child, err := jsonToNode(item, depth+1)
@@ -143,12 +156,19 @@ func setJSONProp(n *Node, k string, v any) error {
 	}
 	if s, ok := v.(string); ok && len(s) >= 2 && s[0] == '{' && s[len(s)-1] == '}' && !strings.Contains(s[1:len(s)-1], ":") {
 		if expr := strings.TrimSpace(s[1 : len(s)-1]); expr != "" && !strings.ContainsAny(expr, "\n\r") {
-			n.Props[k] = PropValue{Expr: expr, IsEx: true}
+			recordProp(n, k, PropValue{Expr: expr, IsEx: true})
 			return nil
 		}
 	}
-	n.Props[k] = PropValue{Raw: v}
+	recordProp(n, k, PropValue{Raw: v})
 	return nil
+}
+
+func recordProp(n *Node, k string, pv PropValue) {
+	if _, exists := n.Props[k]; !exists {
+		n.PropOrder = append(n.PropOrder, k)
+	}
+	n.Props[k] = pv
 }
 
 func isForbiddenPropName(k string) bool {
@@ -231,13 +251,19 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 		}
 		if strings.HasPrefix(p.src[p.pos:], "/>") {
 			p.pos += 2
+			node.OpenComplete = true
+			node.Complete = true
 			return node, nil
 		}
 		if p.src[p.pos] == '>' {
 			p.pos++
+			node.OpenComplete = true
 			break
 		}
-		key := p.readIdent()
+		key := p.readIdentMax(maxAttrIdentBytes + 1)
+		if len(key) > maxAttrIdentBytes {
+			return nil, fmt.Errorf("invalid_attr: attribute name exceeds %d characters in <%s>", maxAttrIdentBytes, tag)
+		}
 		if key == "" {
 			return nil, fmt.Errorf("invalid_attr: unexpected char %q in <%s>", p.src[p.pos], tag)
 		}
@@ -252,9 +278,9 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 			if err != nil {
 				return nil, fmt.Errorf("invalid_attr %s on <%s>: %w", key, tag, err)
 			}
-			node.Props[key] = pv
+			recordProp(node, key, pv)
 		} else {
-			node.Props[key] = PropValue{Raw: true}
+			recordProp(node, key, PropValue{Raw: true})
 		}
 	}
 
@@ -271,6 +297,7 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 				return nil, fmt.Errorf("mismatched_tag: expected </%s>, got </%s>", tag, closeTag)
 			}
 			p.pos++
+			node.Complete = true
 			break
 		}
 		if strings.HasPrefix(p.src[p.pos:], "<!--") {
@@ -302,8 +329,13 @@ func (p *tagParser) parseElement(depth int) (*Node, error) {
 }
 
 func (p *tagParser) readIdent() string {
+	return p.readIdentMax(len(p.src) - p.pos)
+}
+
+func (p *tagParser) readIdentMax(maxBytes int) string {
 	start := p.pos
-	for p.pos < len(p.src) {
+	limit := min(len(p.src), start+maxBytes)
+	for p.pos < limit {
 		ch := p.src[p.pos]
 		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
 			p.pos++
@@ -362,4 +394,118 @@ func (p *tagParser) readBalanced(openCh, closeCh byte) (string, error) {
 	s, next, err := scanBalanced(p.src, p.pos, openCh, closeCh)
 	p.pos = next
 	return s, err
+}
+
+func tryPartialArray(slice string, allowPartial bool, maxElems int, limitCode string) (PropValue, bool, error) {
+	if !allowPartial || !strings.HasPrefix(strings.TrimSpace(slice), "[") {
+		return PropValue{}, false, nil
+	}
+	arrStart := strings.IndexByte(slice, '[')
+	elems, err := extractCompletedArrayElements(slice[arrStart:], maxElems, limitCode)
+	if err != nil || len(elems) == 0 {
+		return PropValue{}, false, err
+	}
+	return PropValue{Raw: elems}, true, nil
+}
+
+func hasPartialStreamData(node *Node) bool {
+	if node == nil {
+		return false
+	}
+	switch node.Type {
+	case CompChart:
+		pv, ok := node.Props["data"]
+		if !ok {
+			return false
+		}
+		return pv.IsEx || len(toSlice(pv.Raw)) > 0
+	case CompTable:
+		pv, ok := node.Props["rows"]
+		if !ok {
+			return false
+		}
+		return pv.IsEx || len(toSlice(pv.Raw)) > 0
+	default:
+		return false
+	}
+}
+
+// extractCompletedArrayElements 从未闭合的 JSON/字面量数组前缀中提取已写完的顶级元素；
+// 全部元素共享同一份 MaxEvalSteps 预算，步数耗尽后立即停止并返回已提取前缀。
+func extractCompletedArrayElements(raw string, maxElems int, limitCode string) ([]any, error) {
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil, nil
+	}
+	var out []any
+	budget := newEvalBudget(MaxEvalSteps)
+	depth := 0
+	inQuote := byte(0)
+	elemStart := 1
+	for i := 1; i < len(raw); i++ {
+		ch := raw[i]
+		if inQuote != 0 {
+			if ch == '\\' && i+1 < len(raw) {
+				i++
+				continue
+			}
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			inQuote = ch
+		case '{', '[', '(':
+			depth++
+		case '}', ')', ']':
+			if ch == ']' && depth == 0 {
+				if v, ok := decodeCompletedElem(raw[elemStart:i], budget); ok {
+					out = append(out, v)
+					if len(out) > maxElems {
+						return nil, fmt.Errorf("%s: exceeds %d elements", limitCode, maxElems)
+					}
+				}
+				return out, nil
+			}
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				if v, ok := decodeCompletedElem(raw[elemStart:i], budget); ok {
+					out = append(out, v)
+					if len(out) > maxElems {
+						return nil, fmt.Errorf("%s: exceeds %d elements", limitCode, maxElems)
+					}
+				}
+				if budget.exhausted() {
+					return out, nil
+				}
+				elemStart = i + 1
+			}
+		}
+	}
+	return out, nil
+}
+
+func decodeCompletedElem(seg string, budget *evalBudget) (any, bool) {
+	if budget.exhausted() {
+		return nil, false
+	}
+	s := strings.TrimSpace(seg)
+	if s == "" {
+		return nil, false
+	}
+	if err := budget.spend(len(s)/8 + 1); err != nil {
+		return nil, false
+	}
+	var v any
+	if json.Unmarshal([]byte(s), &v) == nil {
+		return v, true
+	}
+	if val, err := evalExprWithBudget(s, nil, budget, 0); err == nil {
+		return val, true
+	}
+	return nil, false
 }

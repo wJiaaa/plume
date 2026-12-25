@@ -78,7 +78,6 @@ const (
 	ContentMinWidth     float32 = 420
 	CompactWindowWidth  float32 = 760
 	MainToolbarHeight   float32 = 40
-	NativeHeaderHeight  float32 = 32
 	CardInset           float32 = theme.CardInset
 	MainFrameBorder     float32 = 0.5
 	ContentMaxWidth     float32 = 760

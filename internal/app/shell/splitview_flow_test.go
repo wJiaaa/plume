@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"math"
 	"plume/internal/app/shell/appearancehost"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -187,24 +186,22 @@ func TestSmokeSplitFullAppLifecycle(t *testing.T) {
 	if leftRect.X+leftRect.W > rightRect.X+2 || rightRect.X+rightRect.W > 1600 {
 		t.Fatalf("左右分屏几何应并排且不越界: left=%+v right=%+v", leftRect, rightRect)
 	}
-	if runtime.GOOS == "darwin" {
-		// macOS 双分屏标题栏应位于 40px 窗口顶行（非卡片内），且左右两屏均有独立「更多」会话菜单按钮与环境开关。
-		topMenuCount := 0
-		topCloseCount := 0
-		for _, info := range h.tester.AccessAll() {
-			if info.Bounds.W <= 0 || info.Bounds.Y >= 40 {
-				continue
-			}
-			if info.Name == m.SidebarSessionActions() {
-				topMenuCount++
-			}
-			if info.Name == m.SplitClosePane() {
-				topCloseCount++
-			}
+	// 三端双分屏标题栏均位于 40px 窗口顶行（非卡片内），左右两屏均有独立「更多」会话菜单按钮与环境开关。
+	topMenuCount := 0
+	topCloseCount := 0
+	for _, info := range h.tester.AccessAll() {
+		if info.Bounds.W <= 0 || info.Bounds.Y >= 40 {
+			continue
 		}
-		if topMenuCount != 2 || topCloseCount != 2 {
-			t.Fatalf("macOS 窗口顶行（y<40）应同时渲染左右两屏的会话菜单与关闭按钮: menus=%d closes=%d", topMenuCount, topCloseCount)
+		if info.Name == m.SidebarSessionActions() {
+			topMenuCount++
 		}
+		if info.Name == m.SplitClosePane() {
+			topCloseCount++
+		}
+	}
+	if topMenuCount != 2 || topCloseCount != 2 {
+		t.Fatalf("窗口顶行（y<40）应同时渲染左右两屏的会话菜单与关闭按钮: menus=%d closes=%d", topMenuCount, topCloseCount)
 	}
 
 	// 验证侧栏双高亮与双屏完成通知抑制。

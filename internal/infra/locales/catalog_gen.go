@@ -11657,16 +11657,28 @@ func (msgs Messages) WindowMinimizeLabel() string {
 	return Catalog.Format(msgs.locale, "windowMinimizeLabel", nil)
 }
 
-// WindowMaximizeLabel says "最大化或还原"
+// WindowMaximizeLabel says "最大化"
 // in the language the app shows.
 func WindowMaximizeLabel() string {
 	return Catalog.Say("windowMaximizeLabel", nil)
 }
 
-// WindowMaximizeLabel says "最大化或还原"
+// WindowMaximizeLabel says "最大化"
 // in the language of msgs.
 func (msgs Messages) WindowMaximizeLabel() string {
 	return Catalog.Format(msgs.locale, "windowMaximizeLabel", nil)
+}
+
+// WindowRestoreLabel says "还原"
+// in the language the app shows.
+func WindowRestoreLabel() string {
+	return Catalog.Say("windowRestoreLabel", nil)
+}
+
+// WindowRestoreLabel says "还原"
+// in the language of msgs.
+func (msgs Messages) WindowRestoreLabel() string {
+	return Catalog.Format(msgs.locale, "windowRestoreLabel", nil)
 }
 
 // WindowCloseLabel says "关闭窗口"
@@ -28427,37 +28439,37 @@ func (msgs Messages) ShotActionCancel() string {
 	return Catalog.Format(msgs.locale, "shotActionCancel", nil)
 }
 
-// RichUiPluginName says "原生界面块与下一步建议"
+// RichUiPluginName says "智能界面"
 // in the language the app shows.
 func RichUiPluginName() string {
 	return Catalog.Say("richUiPluginName", nil)
 }
 
-// RichUiPluginName says "原生界面块与下一步建议"
+// RichUiPluginName says "智能界面"
 // in the language of msgs.
 func (msgs Messages) RichUiPluginName() string {
 	return Catalog.Format(msgs.locale, "richUiPluginName", nil)
 }
 
-// RichUiPluginDesc says "在助手回复中渲染交互式原生界面块（表格、图表、表单），并在输入框提供下一步建议。"
+// RichUiPluginDesc says "回答里直接出现可以操作的图表、清单和计算器，并给出下一步建议"
 // in the language the app shows.
 func RichUiPluginDesc() string {
 	return Catalog.Say("richUiPluginDesc", nil)
 }
 
-// RichUiPluginDesc says "在助手回复中渲染交互式原生界面块（表格、图表、表单），并在输入框提供下一步建议。"
+// RichUiPluginDesc says "回答里直接出现可以操作的图表、清单和计算器，并给出下一步建议"
 // in the language of msgs.
 func (msgs Messages) RichUiPluginDesc() string {
 	return Catalog.Format(msgs.locale, "richUiPluginDesc", nil)
 }
 
-// RichUiSettingsSummary says "启用后模型可按需输出 22 类原生交互界面块，并在轮末附带 Tab …"
+// RichUiSettingsSummary says "启用后模型可按需输出原生交互界面块，并在轮末附带 Tab …"
 // in the language the app shows.
 func RichUiSettingsSummary() string {
 	return Catalog.Say("richUiSettingsSummary", nil)
 }
 
-// RichUiSettingsSummary says "启用后模型可按需输出 22 类原生交互界面块，并在轮末附带 Tab …"
+// RichUiSettingsSummary says "启用后模型可按需输出原生交互界面块，并在轮末附带 Tab …"
 // in the language of msgs.
 func (msgs Messages) RichUiSettingsSummary() string {
 	return Catalog.Format(msgs.locale, "richUiSettingsSummary", nil)
@@ -28475,13 +28487,13 @@ func (msgs Messages) RichUiSettingsLimits() string {
 	return Catalog.Format(msgs.locale, "richUiSettingsLimits", nil)
 }
 
-// RichUiStreaming says "正在构建原生界面…"
+// RichUiStreaming says "正在生成界面…"
 // in the language the app shows.
 func RichUiStreaming() string {
 	return Catalog.Say("richUiStreaming", nil)
 }
 
-// RichUiStreaming says "正在构建原生界面…"
+// RichUiStreaming says "正在生成界面…"
 // in the language of msgs.
 func (msgs Messages) RichUiStreaming() string {
 	return Catalog.Format(msgs.locale, "richUiStreaming", nil)
@@ -28557,6 +28569,42 @@ func RichUiOff() string {
 // in the language of msgs.
 func (msgs Messages) RichUiOff() string {
 	return Catalog.Format(msgs.locale, "richUiOff", nil)
+}
+
+// RichUiNodeError says "此部分未能正常显示"
+// in the language the app shows.
+func RichUiNodeError() string {
+	return Catalog.Say("richUiNodeError", nil)
+}
+
+// RichUiNodeError says "此部分未能正常显示"
+// in the language of msgs.
+func (msgs Messages) RichUiNodeError() string {
+	return Catalog.Format(msgs.locale, "richUiNodeError", nil)
+}
+
+// RichUiViewSource says "查看源码"
+// in the language the app shows.
+func RichUiViewSource() string {
+	return Catalog.Say("richUiViewSource", nil)
+}
+
+// RichUiViewSource says "查看源码"
+// in the language of msgs.
+func (msgs Messages) RichUiViewSource() string {
+	return Catalog.Format(msgs.locale, "richUiViewSource", nil)
+}
+
+// RichUiFallbackTruncated says "（已显示前 {limit} 行，其余内容请展开下方源码查看）"
+// in the language the app shows.
+func RichUiFallbackTruncated(limit string) string {
+	return Catalog.Say("richUiFallbackTruncated", map[string]any{"limit": limit})
+}
+
+// RichUiFallbackTruncated says "（已显示前 {limit} 行，其余内容请展开下方源码查看）"
+// in the language of msgs.
+func (msgs Messages) RichUiFallbackTruncated(limit string) string {
+	return Catalog.Format(msgs.locale, "richUiFallbackTruncated", map[string]any{"limit": limit})
 }
 
 // FollowupTabHint says "Tab 填入"

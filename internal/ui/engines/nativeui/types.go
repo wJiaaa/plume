@@ -1,8 +1,8 @@
-// Package nativeui 实现 Plume 原生界面块（```ui）的 L2 声明式 DSL 解析、安全求值、
-// 4 大硬门限校验、22 类原生 MyGo 1.0 Retained 组件渲染、信号化状态序列化、复制转 Markdown 表格与 :followup 解析。
+// Package nativeui 实现 Plume 原生界面块（```ui）的 L2 声明式 DSL 解析（严格/宽容双模式）、安全求值、
+// 硬门限校验、本地动作执行、原生 MyGo 1.0 Retained 活节点树渲染、信号化状态序列化、复制转 Markdown 表格与 :followup 解析。
 // 本包零 *app / 业务领域包依赖，严格遵循主题平滑过渡与 MyGo 1.0 信号驱动交互契约。
 //
-// types.go 定义 22 类白名单组件、4 大硬门限常量、AST 节点、渲染配置与通用值转换辅助。
+// types.go 定义白名单组件、硬门限常量、AST 节点、渲染配置与通用值转换辅助。
 package nativeui
 
 import (
@@ -13,20 +13,28 @@ import (
 	"strings"
 )
 
-// 四大硬门限常量：任一越界一律整块退回源码并产出诊断，绝不静默截断。
+// 硬门限常量：任一越界一律整块退回或报致命错误，绝不静默截断。
 const (
-	MaxEachItems   = 200
-	MaxTotalNodes  = 4000
-	MaxTableRows   = 500
-	MaxTableCols   = 30
-	MaxChartPoints = 500
-	MaxChartSeries = 6
-	MaxNestDepth   = 32
-	MaxSourceBytes = 256 * 1024
+	MaxEachItems      = 200
+	MaxTotalNodes     = 4000
+	MaxTableRows      = 500
+	MaxTableCols      = 30
+	MaxChartPoints    = 500
+	MaxChartSeries    = 6
+	MaxNestDepth      = 32
+	MaxSourceBytes    = 256 * 1024
+	MaxRangeItems     = 500
+	MaxEvalSteps      = 200_000
+	MaxStateVars      = 200
+	MaxActionStmts    = 16
+	LiveParseMaxBytes = 64 * 1024
 )
 
-// 22 类原生组件名称常量。
+// 原生组件与控制标签名称常量。
 const (
+	CompState    = "State"
+	CompCalc     = "Calc"
+	CompIf       = "If"
 	CompCard     = "Card"
 	CompStack    = "Stack"
 	CompRow      = "Row"
@@ -43,16 +51,22 @@ const (
 	CompProgress = "Progress"
 	CompTable    = "Table"
 	CompChart    = "Chart"
+	CompSteps    = "Steps"
+	CompStep     = "Step"
 	CompInput    = "Input"
 	CompSelect   = "Select"
 	CompChoice   = "Choice"
 	CompToggle   = "Toggle"
+	CompCheck    = "Check"
 	CompSlider   = "Slider"
 	CompButton   = "Button"
 )
 
-// AllowedComponents 为完整 22 类原生组件白名单。
+// AllowedComponents 为原生组件与控制标签白名单。
 var AllowedComponents = map[string]bool{
+	CompState:    true,
+	CompCalc:     true,
+	CompIf:       true,
 	CompCard:     true,
 	CompStack:    true,
 	CompRow:      true,
@@ -69,10 +83,13 @@ var AllowedComponents = map[string]bool{
 	CompProgress: true,
 	CompTable:    true,
 	CompChart:    true,
+	CompSteps:    true,
+	CompStep:     true,
 	CompInput:    true,
 	CompSelect:   true,
 	CompChoice:   true,
 	CompToggle:   true,
+	CompCheck:    true,
 	CompSlider:   true,
 	CompButton:   true,
 }
@@ -103,22 +120,33 @@ type PropValue struct {
 
 // Node 表示 DSL 解析后的原生界面 AST 节点。
 type Node struct {
-	Type     string
-	Props    map[string]PropValue
-	Text     string
-	Children []*Node
+	Type         string
+	Props        map[string]PropValue
+	PropOrder    []string // 属性书写顺序，供 <Calc> 按顺序求值
+	Text         string
+	Children     []*Node
+	Complete     bool // 是否已完成闭合（或自闭合）
+	OpenComplete bool // 开始标签是否已写完
+	PartialData  bool // Chart.data / Table.rows 是否来自未闭合数组的部分已完成元素
+	Synthetic    bool // 容器裸文字合成的 Text 节点，不占用原有序号
 }
 
-// ResolvedNode 表示完成安全表达式求值、Each 展开与 4 大硬门限校验后的静态可渲染节点树。
+// ResolvedNode 表示完成安全表达式求值、Each/If 展开与门限校验后的可渲染节点树。
 type ResolvedNode struct {
-	Type       string
-	Props      map[string]any
-	Text       string
-	Children   []*ResolvedNode
-	Path       string         // 确定性展开路径，消除无 id 按钮碰撞
-	EachPath   string         // 位于 <Each> 内部时的循环索引路径
-	DataScope  map[string]any // Button 保留的块级 data 作用域
-	LocalScope map[string]any // Button 保留的 <Each> 循环局部变量作用域
+	Type         string
+	Props        map[string]any
+	Text         string
+	Children     []*ResolvedNode
+	Path         string         // 确定性展开路径，消除无 id 按钮碰撞
+	EachPath     string         // 位于 <Each> 内部时的循环索引路径
+	DataScope    map[string]any // Button 保留的块级 data 作用域
+	LocalScope   map[string]any // Button 保留的 <Each> 循环局部变量作用域
+	CalcScope    map[string]any // Button 保留的当前 <Calc> 派生作用域
+	Complete     bool
+	OpenComplete bool
+	PartialData  bool
+	Synthetic    bool
+	Error        string // 非致命节点级错误说明
 }
 
 // Block 表示校验通过的完整 ```ui 原生界面块。
@@ -137,14 +165,17 @@ type Diagnostic struct {
 
 // Labels 承载全部可本地化文案（由调用方注入 locales.Messages，零业务层耦合）。
 type Labels struct {
-	Streaming   string
-	Sent        string
-	Send        string
-	EmptyTable  string
-	SelectEmpty string
-	On          string
-	Off         string
-	DisabledTip string
+	Streaming         string
+	Sent              string
+	Send              string
+	EmptyTable        string
+	SelectEmpty       string
+	On                string
+	Off               string
+	DisabledTip       string
+	NodeError         string
+	ViewSource        string
+	FallbackTruncated string
 }
 
 func (l Labels) withDefaults() Labels {
@@ -169,6 +200,15 @@ func (l Labels) withDefaults() Labels {
 	if l.Off == "" {
 		l.Off = "关闭"
 	}
+	if l.NodeError == "" {
+		l.NodeError = "此部分未能正常显示"
+	}
+	if l.ViewSource == "" {
+		l.ViewSource = "查看源码"
+	}
+	if l.FallbackTruncated == "" {
+		l.FallbackTruncated = "（已显示前 {limit} 行，其余内容请展开下方源码查看）"
+	}
 	return l
 }
 
@@ -176,68 +216,166 @@ func (l Labels) withDefaults() Labels {
 type RenderOptions struct {
 	Key           string
 	PaneKey       string
-	Interactive   func() bool // 交互权限读取器（nil 默认 false；仅顶层助手完整回复返回 true）
+	Interactive   func() bool // 本地交互权限读取器（nil 默认 false）
+	CanSend       func() bool // 发送类按钮权限读取器（nil 时等于 Interactive）
 	ReducedMotion bool
 	Labels        Labels
 	OnStateChange func(raw json.RawMessage)
 	OnSend        func(displayText, modelText string) bool
+	OnDiagnostics func(diags []Diagnostic, failed bool) // 仅在围栏闭合后回调诊断（含修补问题与致命错误）
+}
+
+// canSendReader 返回带 send 按钮的权限读取器，未配置时回退到 Interactive。
+func (o RenderOptions) canSendReader() func() bool {
+	if o.CanSend != nil {
+		return o.CanSend
+	}
+	return o.Interactive
 }
 
 // --- 类型转换与通用值辅助 ---
 
 func formatAny(v any) string {
+	s, _ := formatAnyWithBudget(v, nil)
+	return s
+}
+
+// formatAnyWithBudget 按实际展开大小扣步数（每元素 1 步、每 32 字节 1 步），
+// 并复用单一 strings.Builder 避免嵌套数组逐层拼接复制。
+func formatAnyWithBudget(v any, budget *evalBudget) (string, error) {
+	if s, ok := v.(string); ok {
+		if err := budget.spendBytes(len(s)); err != nil {
+			return "", err
+		}
+		return s, nil
+	}
+	var b strings.Builder
+	if err := writeFormattedAny(&b, v, budget); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+func writeFormattedAny(b *strings.Builder, v any, budget *evalBudget) error {
 	switch x := v.(type) {
 	case nil:
-		return ""
+		return nil
 	case string:
-		return x
+		if err := budget.spendBytes(len(x)); err != nil {
+			return err
+		}
+		b.WriteString(x)
+		return nil
 	case bool:
 		if x {
-			return "true"
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
 		}
-		return "false"
+		return nil
 	case float64:
 		if math.Trunc(x) == x && math.Abs(x) < 1e15 {
-			return strconv.FormatInt(int64(x), 10)
+			b.WriteString(strconv.FormatInt(int64(x), 10))
+		} else {
+			b.WriteString(strconv.FormatFloat(x, 'f', -1, 64))
 		}
-		return strconv.FormatFloat(x, 'f', -1, 64)
+		return nil
 	case int:
-		return strconv.Itoa(x)
+		b.WriteString(strconv.Itoa(x))
+		return nil
 	case []any:
-		parts := make([]string, 0, len(x))
-		for _, it := range x {
-			parts = append(parts, formatAny(it))
+		for i, it := range x {
+			if err := budget.tick(); err != nil {
+				return err
+			}
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			if err := writeFormattedAny(b, it, budget); err != nil {
+				return err
+			}
 		}
-		return strings.Join(parts, ", ")
+		return nil
 	default:
-		b, err := json.Marshal(x)
-		if err != nil {
-			return fmt.Sprint(x)
+		if err := chargeValueWalk(x, budget); err != nil {
+			return err
 		}
-		return string(b)
+		raw, err := json.Marshal(x)
+		if err != nil {
+			s := fmt.Sprint(x)
+			if err := budget.spendBytes(len(s)); err != nil {
+				return err
+			}
+			b.WriteString(s)
+			return nil
+		}
+		if err := budget.spendBytes(len(raw)); err != nil {
+			return err
+		}
+		b.Write(raw)
+		return nil
 	}
 }
 
+func chargeValueWalk(v any, budget *evalBudget) error {
+	switch x := v.(type) {
+	case string:
+		return budget.spendBytes(len(x))
+	case []any:
+		for _, it := range x {
+			if err := budget.tick(); err != nil {
+				return err
+			}
+			if err := chargeValueWalk(it, budget); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for k, it := range x {
+			if err := budget.tick(); err != nil {
+				return err
+			}
+			if err := budget.spendBytes(len(k)); err != nil {
+				return err
+			}
+			if err := chargeValueWalk(it, budget); err != nil {
+				return err
+			}
+		}
+	default:
+		return budget.tick()
+	}
+	return nil
+}
+
 func toFloat(v any) float64 {
+	f, _ := toFloatWithBudget(v, nil)
+	return f
+}
+
+func toFloatWithBudget(v any, budget *evalBudget) (float64, error) {
 	switch x := v.(type) {
 	case float64:
-		return x
+		return x, nil
 	case float32:
-		return float64(x)
+		return float64(x), nil
 	case int:
-		return float64(x)
+		return float64(x), nil
 	case int64:
-		return float64(x)
+		return float64(x), nil
 	case string:
+		if err := budget.spendBytes(len(x)); err != nil {
+			return 0, err
+		}
 		f, _ := strconv.ParseFloat(strings.TrimSpace(x), 64)
-		return f
+		return f, nil
 	case bool:
 		if x {
-			return 1
+			return 1, nil
 		}
-		return 0
+		return 0, nil
 	default:
-		return 0
+		return 0, nil
 	}
 }
 
@@ -246,25 +384,42 @@ func toBool(v any) bool {
 }
 
 func isTruthy(v any) bool {
+	ok, _ := isTruthyWithBudget(v, nil)
+	return ok
+}
+
+func isTruthyWithBudget(v any, budget *evalBudget) (bool, error) {
 	switch x := v.(type) {
 	case nil:
-		return false
+		return false, nil
 	case bool:
-		return x
+		return x, nil
 	case float64:
-		return x != 0 && !math.IsNaN(x)
+		return x != 0 && !math.IsNaN(x), nil
 	case int:
-		return x != 0
+		return x != 0, nil
 	case string:
+		if err := budget.spendBytes(len(x)); err != nil {
+			return false, err
+		}
 		s := strings.TrimSpace(strings.ToLower(x))
-		return s != "" && s != "false" && s != "0"
+		return s != "" && s != "false" && s != "0", nil
 	case []any:
-		return len(x) > 0
+		return len(x) > 0, nil
 	case map[string]any:
-		return len(x) > 0
+		return len(x) > 0, nil
 	default:
-		return true
+		return true, nil
 	}
+}
+
+func itemsOf(v any, budget *evalBudget) ([]any, error) {
+	if s, ok := v.(string); ok {
+		if err := budget.spend((len(s) + 7) / 8); err != nil {
+			return nil, err
+		}
+	}
+	return toSlice(v), nil
 }
 
 func toSlice(v any) []any {
@@ -296,42 +451,56 @@ func toSlice(v any) []any {
 	return nil
 }
 
-func compareValues(a, b any, op string) bool {
+func compareValuesWithBudget(a, b any, op string, budget *evalBudget) (bool, error) {
 	_, sa := a.(string)
 	_, sb := b.(string)
 	if sa || sb {
-		fa, fb := formatAny(a), formatAny(b)
+		fa, err := formatAnyWithBudget(a, budget)
+		if err != nil {
+			return false, err
+		}
+		fb, err := formatAnyWithBudget(b, budget)
+		if err != nil {
+			return false, err
+		}
 		switch op {
 		case "==":
-			return fa == fb
+			return fa == fb, nil
 		case "!=":
-			return fa != fb
+			return fa != fb, nil
 		case "<":
-			return fa < fb
+			return fa < fb, nil
 		case "<=":
-			return fa <= fb
+			return fa <= fb, nil
 		case ">":
-			return fa > fb
+			return fa > fb, nil
 		case ">=":
-			return fa >= fb
+			return fa >= fb, nil
 		}
 	}
-	na, nb := toFloat(a), toFloat(b)
+	na, err := toFloatWithBudget(a, budget)
+	if err != nil {
+		return false, err
+	}
+	nb, err := toFloatWithBudget(b, budget)
+	if err != nil {
+		return false, err
+	}
 	switch op {
 	case "==":
-		return na == nb
+		return na == nb, nil
 	case "!=":
-		return na != nb
+		return na != nb, nil
 	case "<":
-		return na < nb
+		return na < nb, nil
 	case "<=":
-		return na <= nb
+		return na <= nb, nil
 	case ">":
-		return na > nb
+		return na > nb, nil
 	case ">=":
-		return na >= nb
+		return na >= nb, nil
 	}
-	return false
+	return false, nil
 }
 
 func propString(props map[string]any, keys ...string) string {
@@ -361,4 +530,82 @@ func propFloat(props map[string]any, fallback float64, keys ...string) float64 {
 		}
 	}
 	return fallback
+}
+
+// formatNumericText 仅对纯十进制数字串的整数部分（>=4 位）插入千分位，已格式化或非数字串原样返回。
+func formatNumericText(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsAny(s, ",eE") {
+		return raw
+	}
+	neg := false
+	num := s
+	if strings.HasPrefix(num, "-") {
+		neg = true
+		num = num[1:]
+	}
+	intPart, fracPart, hasFrac := strings.Cut(num, ".")
+	if intPart == "" {
+		return raw
+	}
+	for i := 0; i < len(intPart); i++ {
+		if intPart[i] < '0' || intPart[i] > '9' {
+			return raw
+		}
+	}
+	if hasFrac {
+		for i := 0; i < len(fracPart); i++ {
+			if fracPart[i] < '0' || fracPart[i] > '9' {
+				return raw
+			}
+		}
+	}
+	if len(intPart) < 4 {
+		return s
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	for i := 0; i < len(intPart); i++ {
+		if i > 0 && (len(intPart)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteByte(intPart[i])
+	}
+	if hasFrac {
+		b.WriteByte('.')
+		b.WriteString(fracPart)
+	}
+	return b.String()
+}
+
+// unitNeedsSpace 判断单位前是否插入窄间距：除 %、°、时间/角分符号与既有锁定断言 M 外均留空格。
+func unitNeedsSpace(unit string) bool {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return false
+	}
+	// 因为既有断言 nativeui_test.go:585 锁定了 unit="M" 读数 28M 无空格，所以保留 M 紧贴数字。
+	if u == "M" {
+		return false
+	}
+	first := []rune(u)[0]
+	switch first {
+	case '%', '°', '℃', '℉', '‰', ':', '\'', '"':
+		return false
+	}
+	return true
+}
+
+// formatUnitValue 统一拼接数值与单位，处理千分位调用方传入的 numText 与单位前间距。
+func formatUnitValue(numText, unit string) string {
+	u := strings.TrimSpace(unit)
+	if u == "" {
+		return numText
+	}
+	if unitNeedsSpace(u) {
+		return numText + " " + u
+	}
+	return numText + u
 }

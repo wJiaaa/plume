@@ -75,10 +75,17 @@ func (ws *botsWorkspace) focusSessionIfLoaded(sessionID string) bool {
 }
 
 type workspaceSnapshot struct {
-	Selected string
-	Tab      int
-	Seen     map[string]int64
-	Drafts   map[string]string
+	Selected              string
+	Tab                   int
+	Seen                  map[string]int64
+	Drafts                map[string]string
+	Bots                  []botRecord
+	Groups                []groupRecord
+	Loaded                bool
+	GroupsLoaded          bool
+	SelectedGroupMsgs     []groupMessage
+	SelectedGroupMsgEpoch int64
+	SelectedLoaded        bool
 }
 
 type mountedView struct {
@@ -112,16 +119,17 @@ type botsWorkspace struct {
 	seenRev      *ui.Signal[uint64]
 	deleteTarget *ui.Signal[string]
 
-	groups       []groupRecord
-	groupsLoaded bool
-	gLoading     bool
-	gPending     bool
-	convs        map[string]*groupConv
-	drafts       map[string]string
-	groupsRev    *ui.Signal[uint64]
-	newGroup     *ui.Signal[bool]
-	groupDraft   *groupDraft
-	groupDelete  *ui.Signal[string]
+	groups         []groupRecord
+	groupsLoaded   bool
+	gLoading       bool
+	gPending       bool
+	convs          map[string]*groupConv
+	drafts         map[string]string
+	groupsRev      *ui.Signal[uint64]
+	newGroup       *ui.Signal[bool]
+	groupDraft     *groupDraft
+	groupDelete    *ui.Signal[string]
+	panelScopeSync func()
 }
 
 // newWorkspace 用视图缓存里的快照作为初值新建工作区，信号建好后不再整体替换。
@@ -132,6 +140,10 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		cache:        cache,
 		seen:         map[string]int64{},
 		backfilling:  map[string]bool{},
+		loaded:       snap.Loaded,
+		groupsLoaded: snap.GroupsLoaded,
+		bots:         slices.Clone(snap.Bots),
+		groups:       slices.Clone(snap.Groups),
 		listRev:      ui.NewSignal(uint64(0)),
 		loadErr:      ui.NewSignal(""),
 		selected:     ui.NewSignal(snap.Selected),
@@ -151,6 +163,12 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 	}
 	for id, at := range snap.Seen {
 		ws.seen[id] = at
+	}
+	if snap.Selected != "" && snap.SelectedLoaded {
+		c := ws.conv(snap.Selected)
+		c.msgs = slices.Clone(snap.SelectedGroupMsgs)
+		c.msgEpoch = snap.SelectedGroupMsgEpoch
+		c.loaded = true
 	}
 	return ws
 }
@@ -240,7 +258,16 @@ func (ws *botsWorkspace) saveSnapshot() {
 	}
 	snap := workspaceSnapshot{
 		Selected: ws.selected.Peek(), Tab: ws.tab.Peek(), Seen: make(map[string]int64, len(ws.seen)),
-		Drafts: map[string]string{},
+		Drafts:       map[string]string{},
+		Bots:         slices.Clone(ws.bots),
+		Groups:       slices.Clone(ws.groups),
+		Loaded:       ws.loaded,
+		GroupsLoaded: ws.groupsLoaded,
+	}
+	if c := ws.convs[snap.Selected]; c != nil && c.loaded {
+		snap.SelectedGroupMsgs = slices.Clone(c.msgs)
+		snap.SelectedGroupMsgEpoch = c.msgEpoch
+		snap.SelectedLoaded = true
 	}
 	for id, text := range ws.drafts {
 		if _, open := ws.convs[id]; !open {
@@ -372,14 +399,31 @@ func (ws *botsWorkspace) ensureSelection() {
 	if _, ok := ws.groupByID(sel); ok {
 		return
 	}
-	next := ""
-	if ids := ui.Untrack(func() []string { return sortedBotIDs(ws.bots, ws.deps.meta, "") }); len(ids) > 0 {
-		next = ids[0]
-	} else if gids := sortedGroupIDs(ws.groups, ""); len(gids) > 0 {
-		next = gids[0]
+	ws.setSelected(ws.fallbackSelection(), tabChat)
+}
+
+// setSelected 统一更新选中项与页签；仅在值真正变化时向宿主同步右侧面板作用域。
+// 因为空列表异步载入结束时会再次调用 ensureSelection() -> setSelected("", tabChat)，
+// 若无条件调用 panelScopeSync 会绕过 WatchFunc 的 samePanelScope 去重、覆盖宿主已登记的作用域。
+func (ws *botsWorkspace) setSelected(id string, tab int) {
+	if ws.selected.Peek() == id && ws.tab.Peek() == tab {
+		return
 	}
-	ws.selected.Set(next)
-	ws.tab.Set(tabChat)
+	ws.selected.Set(id)
+	ws.tab.Set(tab)
+	if ws.panelScopeSync != nil {
+		ws.panelScopeSync()
+	}
+}
+
+func (ws *botsWorkspace) fallbackSelection() string {
+	if ids := ui.Untrack(func() []string { return sortedBotIDs(ws.bots, ws.deps.meta, "") }); len(ids) > 0 {
+		return ids[0]
+	}
+	if gids := sortedGroupIDs(ws.groups, ""); len(gids) > 0 {
+		return gids[0]
+	}
+	return ""
 }
 
 func (ws *botsWorkspace) botByID(id string) (botRecord, bool) {
@@ -445,8 +489,7 @@ func (ws *botsWorkspace) removeRecord(id string) {
 	ws.bots = slices.DeleteFunc(ws.bots, func(x botRecord) bool { return x.ID == id })
 	delete(ws.seen, id)
 	if ws.selected.Peek() == id {
-		ws.selected.Set("")
-		ws.ensureSelection()
+		ws.setSelected(ws.fallbackSelection(), tabChat)
 	}
 	ws.listRev.Set(ws.listRev.Peek() + 1)
 }
@@ -456,8 +499,7 @@ func (ws *botsWorkspace) selectBot(id string) {
 	if _, ok := ws.botByID(id); !ok {
 		return
 	}
-	ws.selected.Set(id)
-	ws.tab.Set(tabChat)
+	ws.setSelected(id, tabChat)
 }
 
 // openNewBot 打开「新建拍档」弹窗。
@@ -468,8 +510,7 @@ func (ws *botsWorkspace) completeCreate(b botRecord, focus bool) {
 	ws.applyRecord(b)
 	ws.markSeen(b.ID, b.CreatedAt)
 	if focus {
-		ws.selected.Set(b.ID)
-		ws.tab.Set(tabChat)
+		ws.setSelected(b.ID, tabChat)
 	}
 }
 

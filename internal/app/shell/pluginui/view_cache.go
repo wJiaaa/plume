@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -630,4 +631,20 @@ func (a *ExternalUIAdapter) buildComposerItemsWithFallback(sessionID string) boo
 		}
 	})
 	return hasLive || hasStatic
+}
+
+// BuiltinPageHeaderView 返回内置独立页顶行页头的同源 View 句柄（不覆盖 nativeInstance）。
+func (a *ExternalUIAdapter) BuiltinPageHeaderView(pageID string) (pluginsurface.View, bool) {
+	if a == nil || a.cfg.Manager == nil {
+		return pluginsurface.View{}, false
+	}
+	e, ok := a.findSlot(pluginapi.UISlotPage, pageID)
+	if !ok || strings.TrimSpace(e.Origin) != "builtin" {
+		return pluginsurface.View{}, false
+	}
+	winID := a.resolveWindowID("", false)
+	return pluginsurface.View{
+		PluginID: e.PluginID, SlotID: e.Slot.ID, SurfaceID: pageID, WindowID: winID,
+		Shown: ui.NewSignal(true), Cache: a.cfg.Manager.bindViewCache(e.PluginID, e.Generation, winID),
+	}, true
 }

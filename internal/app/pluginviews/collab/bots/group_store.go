@@ -176,8 +176,7 @@ func (ws *botsWorkspace) removeGroup(id string) {
 	delete(ws.drafts, id)
 	delete(ws.seen, id)
 	if ws.selected.Peek() == id {
-		ws.selected.Set("")
-		ws.ensureSelection()
+		ws.setSelected(ws.fallbackSelection(), tabChat)
 	}
 	ws.groupsRev.Set(ws.groupsRev.Peek() + 1)
 }
@@ -187,14 +186,12 @@ func (ws *botsWorkspace) selectGroup(id string) {
 	if _, ok := ws.groupByID(id); !ok {
 		return
 	}
-	ws.selected.Set(id)
-	ws.tab.Set(tabChat)
+	ws.setSelected(id, tabChat)
 }
 
 // openConfig 选中拍档或群组并打开它的配置弹窗。
 func (ws *botsWorkspace) openConfig(id string) {
-	ws.selected.Set(id)
-	ws.tab.Set(tabConfig)
+	ws.setSelected(id, tabConfig)
 }
 
 // conv 返回（必要时新建）群的会话状态；草稿从快照里恢复。

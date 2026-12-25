@@ -18,15 +18,54 @@ import (
 )
 
 const (
-	// 方案 A（轻推淡入）位移与节奏参数：旧页 95ms 快淡出并于 110ms 内反向轻撤 18px 卸载，新页 220ms 沿方向轻推 26px 淡入。
-	// 退场使用平方衰减尽快让出透明度，避免双透明层在中段叠加形成明显重影。
-	sidebarSlideEnterDist         = float32(26)
-	sidebarSlideExitDist          = float32(18)
-	sidebarSlideEnterDuration     = 220 * time.Millisecond
-	sidebarSlideExitDuration      = 110 * time.Millisecond
-	sidebarSlideExitFadeDuration  = 95 * time.Millisecond
-	sidebarSlideEnterFadeDuration = 175 * time.Millisecond
+	// 方案 A（轻推淡入）位移与节奏参数：旧页 60ms 内快淡出并反向轻撤 18px 卸载，
+	// 新页延迟至旧页退完后再淡入（总时长仍为 220ms），避免双透明层在中段叠加形成文字重影。
+	sidebarSlideEnterDist     = float32(26)
+	sidebarSlideExitDist      = float32(18)
+	sidebarSlideEnterDuration = 220 * time.Millisecond
+	sidebarSlideExitDuration  = 60 * time.Millisecond
 )
+
+// exitDurForAlpha 按退场层起始透明度计算退场时长：
+// 正常切换满 60ms；快速连点打断时按残余透明度缩短（<= 0.05 直接跳过），避免连续空白超过 2 帧。
+func exitDurForAlpha(alpha float32) time.Duration {
+	if alpha <= 0.05 {
+		return 0
+	}
+	if alpha >= 1 {
+		return sidebarSlideExitDuration
+	}
+	return time.Duration(float64(sidebarSlideExitDuration) * math.Sqrt(float64(alpha)))
+}
+
+func (st *sidebarBodySlideState) evalFrame(elapsed time.Duration) (showLeaving bool, outTx, outAlpha, inTx, inAlpha float32) {
+	exitDur := exitDurForAlpha(st.leavingStartAlpha)
+	if elapsed < exitDur {
+		pOut := max(float32(0), min(float32(1), float32(elapsed)/float32(exitDur)))
+		eOut := anim.EasePlumeOut(pOut)
+		exitDir := -st.direction
+		outTarget := exitDir * sidebarSlideExitDist
+		if exitDir*st.leavingStartTx > 0 {
+			// 折返打断时退场层已位于退场侧，沿退场方向顺势再撤出 18px（在 0 点与常规路径连续，绝不倒车或粘滞）。
+			outTarget = st.leavingStartTx + exitDir*sidebarSlideExitDist
+		}
+		outTx = float32(math.Round(float64(st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut)))
+		outAlpha = max(float32(0), st.leavingStartAlpha*(1-pOut)*(1-pOut))
+		showLeaving = outAlpha > 0.003
+	}
+	pIn := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterDuration)))
+	eIn := anim.EasePlumeOut(pIn)
+	// 整数像素对齐位移并在位移未归零前保持 fade < 1，避免后段过早 dropGroup 退回分数平铺裁剪。
+	inTx = float32(math.Round(float64(st.direction * sidebarSlideEnterDist * (1 - eIn))))
+	if elapsed >= exitDur {
+		fadeDur := max(time.Millisecond, sidebarSlideEnterDuration-exitDur)
+		inAlpha = max(float32(0), min(float32(1), float32(elapsed-exitDur)/float32(fadeDur)))
+	}
+	if inTx != 0 && inAlpha > 0.996 {
+		inAlpha = 0.996
+	}
+	return showLeaving, outTx, outAlpha, inTx, inAlpha
+}
 
 // sidebarBodyTarget 描述侧栏中部主体要呈现的目标身份：id 为空表示默认会话侧栏，非空为插件自定义侧栏 pageID。
 type sidebarBodyTarget struct {
@@ -227,30 +266,7 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 			return false
 		}
 
-		showLeaving := false
-		var outTx, outAlpha float32
-		if elapsed < sidebarSlideExitDuration && st.leavingStartAlpha > 0.01 {
-			pOut := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideExitDuration)))
-			eOut := anim.EasePlumeOut(pOut)
-			exitDir := -st.direction
-			outTarget := exitDir * sidebarSlideExitDist
-			if exitDir*st.leavingStartTx > 0 {
-				// 折返打断时退场层已位于退场侧，沿退场方向顺势再撤出 18px（在 0 点与常规路径连续，绝不倒车或粘滞）。
-				outTarget = st.leavingStartTx + exitDir*sidebarSlideExitDist
-			}
-			outTx = float32(math.Round(float64(st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut)))
-			pFadeOut := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideExitFadeDuration)))
-			outAlpha = max(float32(0), st.leavingStartAlpha*(1-pFadeOut)*(1-pFadeOut))
-			showLeaving = outAlpha > 0.003
-		}
-		pIn := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterDuration)))
-		eIn := anim.EasePlumeOut(pIn)
-		// 整数像素对齐位移并在位移未归零前保持 fade < 1，避免后段过早 dropGroup 退回分数平铺裁剪。
-		inTx := float32(math.Round(float64(st.direction * sidebarSlideEnterDist * (1 - eIn))))
-		inAlpha := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterFadeDuration)))
-		if inTx != 0 && inAlpha > 0.996 {
-			inAlpha = 0.996
-		}
+		showLeaving, outTx, outAlpha, inTx, inAlpha := st.evalFrame(elapsed)
 		st.lastInTx = inTx
 		st.lastInAlpha = inAlpha
 
@@ -299,7 +315,7 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 		prevID := st.current.id
 		st.syncTarget(next, nextOrder, currentW(), a.app.ReduceMotion() || r.Peek().Reduced)
 		if st.transitionActive && next.id != prevID {
-			showLeaving := st.leavingStartAlpha > 0.01
+			showLeaving := exitDurForAlpha(st.leavingStartAlpha) > 0
 			outTxSig.Set(st.leavingStartTx)
 			outAlphaSig.Set(st.leavingStartAlpha)
 			inTxSig.Set(st.direction * sidebarSlideEnterDist)

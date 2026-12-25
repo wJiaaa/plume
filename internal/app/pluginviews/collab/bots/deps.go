@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -75,11 +76,22 @@ type AvatarHost struct {
 type Deps struct {
 	pluginsurface.NativeHost
 	Avatar AvatarHost
+	// HostedHeader 为真表示页头已由主窗口顶行统一托管，页面本体不再绘制页头行。
+	HostedHeader bool
 }
 
 // hostKit 包一层宿主给「拍档」原生视图的通用能力与专属头像能力，补上判空与默认值。
 // 视图包不直接接触会话存储、文件系统或资源包。
 type hostKit struct{ Deps }
+
+func (k hostKit) fontSize() float32 {
+	if k.FontSize != nil {
+		if sz := k.FontSize(); sz > 0 {
+			return sz
+		}
+	}
+	return theme.FontBody
+}
 
 type (
 	sessionMeta   = pluginsurface.SessionInfo

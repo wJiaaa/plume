@@ -124,7 +124,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 						BuildSinglePanelTabContent(h, popTab, 0)
 						return
 					}
-					BuildPanel(h, 380, 1, 0, true, false, 10)
+					BuildPanel(h, 380, 1, 0, false, 10)
 				})
 			})
 		})

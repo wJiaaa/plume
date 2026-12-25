@@ -3,6 +3,8 @@
 package bots
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +75,90 @@ func TestConfigDialogOpensFromHeaderAndMenuFrameByFrame(t *testing.T) {
 		t.Fatalf("私聊页的配置按钮应弹出拍档配置弹窗，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
+}
+
+func TestBotHeaderAvatarHasDistinctConfigLabel(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	e := newBotsEnv(t, bridge, host)
+	e.click("小猫")
+	var names []string
+	for _, info := range e.tt.AccessAll() {
+		if info.Role == ui.RoleButton && strings.Contains(info.Name, m.BotsTabConfig()) {
+			names = append(names, info.Name)
+		}
+	}
+	wantAvatar := "小猫 " + m.BotsTabConfig()
+	if len(names) != 2 {
+		t.Fatalf("拍档页顶行应恰好有头像和齿轮两个配置按钮，实际 %v", names)
+	}
+	hasAvatar, hasGear := false, false
+	for _, n := range names {
+		if n == wantAvatar {
+			hasAvatar = true
+		}
+		if n == m.BotsTabConfig() {
+			hasGear = true
+		}
+	}
+	if !hasAvatar || !hasGear {
+		t.Fatalf("头像读屏名应为 %q、齿轮为 %q，实际 %v", wantAvatar, m.BotsTabConfig(), names)
+	}
+	e.clickAccess(ui.RoleButton, wantAvatar)
+	if !e.tt.HasText(m.CommonDone()) || !e.tt.HasText(m.BotsDeleteAgent()) {
+		t.Fatalf("点击头像按钮应打开配置弹窗，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+func TestBuildTopHeaderHiddenOnLoadingErrorEmpty(t *testing.T) {
+	m := locales.In("zh-Hans")
+	for _, tc := range []struct {
+		name string
+		hold string
+		err  bool
+	}{
+		{name: "loading", hold: rpcList},
+		{name: "error", err: true},
+		{name: "empty"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bridge, host := newFakeBridge(), newFakeHost()
+			bridge.hold = tc.hold
+			if tc.err {
+				bridge.errs[rpcList] = errors.New("load boom")
+			}
+			tt := ui.NewTester(func() {
+				v := pluginsurface.View{
+					PluginID:  "plume.bots",
+					SurfaceID: "ext:plume.bots:bots",
+					WindowID:  "hdr-" + tc.name,
+					Call:      bridge.call,
+					Subscribe: bridge.subscribe,
+				}
+				deps := host.native()
+				deps.HostedHeader = true
+				ui.Column().Children(func() {
+					BuildTopHeader(v, deps)
+					BuildPage(v, deps)
+				})
+			}, 800, 600)
+			t.Cleanup(tt.Close)
+			tt.SetLocale("zh-Hans")
+			for range 3 {
+				tt.Frame()
+			}
+			if _, ok := tt.AccessByRole(ui.RoleButton, m.BotsTabConfig()); ok {
+				t.Fatalf("%s 态下顶行不应显示配置齿轮", tc.name)
+			}
+			if tc.name == "empty" && !tt.HasText(m.BotsEmptyTitle()) {
+				t.Fatalf("empty 态下正文应显示空状态标题")
+			}
+			if tc.name == "error" && !tt.HasText(m.CommonRetry()) {
+				t.Fatalf("error 态下正文应显示重试按钮")
+			}
+		})
+	}
 }
 
 // stepUntilIdle 逐帧推进，要求动效至少持续两帧且在 60 帧内停下。

@@ -269,6 +269,7 @@ func truncateHistory(a *state.App, view *state.SessionView, fromSeq int, edit hi
 				fail(err)
 				return
 			}
+			view.NativeUI.PruneFromSeq(fromSeq)
 			ApplyTruncatedHistory(a, view, updated, ctxRec)
 			if view.Cancel == nil && edit.afterCommit != nil {
 				edit.afterCommit()

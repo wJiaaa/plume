@@ -17,6 +17,7 @@ import (
 // 使横排/上下排切换、面板开合与竖向全屏展开/折叠期间仅更新样式与底部面板子树，chatContent 始终零重挂载。
 type MainStageLayout struct {
 	StageH        func() float32
+	PanelW        func() float32
 	PanelProgress func() float32
 	MaxProgress   func() float32
 	Stacked       func() bool
@@ -25,6 +26,7 @@ type MainStageLayout struct {
 
 type stackedStageSnap struct {
 	stageH        float32
+	panelW        float32
 	panelProgress float32
 	maxProgress   float32
 	stacked       bool
@@ -42,13 +44,15 @@ type stackedStageSnap struct {
 	canVertResize bool
 }
 
-// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列时，是否应采用对话在上、面板在下的上下排轴向。
+// ShouldStackSinglePanel 判断单屏主窗口工作区宽度不足以同时容纳最小对话列与最小面板列（含顶行右侧窗口按钮让位 rightChrome）时，
+// 是否应采用对话在上、面板在下的上下排轴向。
 // 判定仅依赖几何尺寸与非全屏态，不绑定面板展开态，确保面板在窄窗执行关闭动画期间仍留在底部平滑收起。
-func ShouldStackSinglePanel(a *state.App, availableW, stageH float32, maximized bool) bool {
+func ShouldStackSinglePanel(a *state.App, availableW, stageH float32, maximized bool, rightChrome float32) bool {
 	if a == nil || maximized {
 		return false
 	}
-	if availableW <= 0 || availableW >= kit.ContentMinWidth+kit.PanelMinWidth {
+	rc := max(float32(0), rightChrome)
+	if availableW <= 0 || availableW >= kit.ContentMinWidth+kit.PanelMinWidth+rc {
 		return false
 	}
 	return stageH <= 0 || stageH >= paneStackedChatMin+paneStackedPanelMin+paneStackedGap
@@ -74,6 +78,9 @@ func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSn
 	var snap stackedStageSnap
 	if cfg.StageH != nil {
 		snap.stageH = cfg.StageH()
+	}
+	if cfg.PanelW != nil {
+		snap.panelW = cfg.PanelW()
 	}
 	if cfg.PanelProgress != nil {
 		snap.panelProgress = cfg.PanelProgress()
@@ -125,6 +132,19 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 	pal := theme.Reader()
 	snapMemo := ui.NewMemo(func() stackedStageSnap {
 		return c.computeStackedStageSnap(cfg)
+	})
+	// 因为 ui.Effect/ui.Watch 在布局后才更新 ChatSplit.StageH（会晚一帧），
+	// 所以把响应式读取器绑定到主舞台状态，配合世代号防止重挂载时旧清理覆盖新挂载。
+	c.app.ChatSplit.LiveStageHGen++
+	liveStageHGen := c.app.ChatSplit.LiveStageHGen
+	prevLiveStageH := c.app.ChatSplit.LiveStageH
+	c.app.ChatSplit.LiveStageH = func() float32 {
+		return snapMemo.Get().chatStageH
+	}
+	ui.OnCleanup(func() {
+		if c.app.ChatSplit.LiveStageHGen == liveStageHGen {
+			c.app.ChatSplit.LiveStageH = prevLiveStageH
+		}
 	})
 
 	ui.Effect(func() {
@@ -251,12 +271,28 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 		})
 		theme.RepaintOn(body, pal)
 		body.Children(func() {
-			ui.Row().Key("panel-stacked-header").Style(
+			header := ui.Row().Key("panel-stacked-header").Style(
 				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 				s.Align(s.Center), s.Padding(0, 8, 0, 10),
 				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
-			).Children(func() {
-				c.buildPanelHeaderControlsLive(func() bool { return snapMemo.Get().compact }, true, func() bool { return snapMemo.Get().maxProgress > 0 })
+			)
+			headerSize := header.Size()
+			clipWFn := func() float32 {
+				// 优先使用同帧算得的面板内宽，避免切入堆叠首帧 header.Size() 为 0 导致标签晚一帧展开。
+				if w := snapMemo.Get().panelW; w > 0 {
+					return w
+				}
+				return headerSize.Get().Width
+			}
+			header.Children(func() {
+				// 上下堆叠标签行左右内边距共 18px（left=10、right=8），传给最小宽计算以对齐并排顶行的 clipW-leftPad。
+				c.buildPanelHeaderControlsLive(
+					func() bool { return snapMemo.Get().compact },
+					func() bool { return snapMemo.Get().maxProgress > 0 },
+					clipWFn,
+					clipWFn,
+					func() float32 { return 18 },
+				)
 			})
 			c.buildPanelPane(nil, nil)
 		})

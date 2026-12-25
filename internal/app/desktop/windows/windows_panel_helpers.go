@@ -2,9 +2,13 @@
 package windows
 
 import (
+	"runtime"
+
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/desktop/bridge"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -13,6 +17,66 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func (a *view) effectivePopoutOS() string {
+	if a != nil && a.host != nil && a.host.PlatformOS != "" {
+		return a.host.PlatformOS
+	}
+	return runtime.GOOS
+}
+
+func (a *view) popoutHeaderChrome(bar ui.TitleBar) (headerH float32, chrome kit.WindowChrome) {
+	return max(bar.Height, kit.MainToolbarHeight), kit.ResolveWindowChrome(a.effectivePopoutOS(), bar)
+}
+
+func (a *view) applyPopoutPlatformWindowOptions(opts *mygo.WindowOptions) {
+	opts.TitleBarStyle = mygo.TitleBarHidden
+	opts.TitleBarHeight = int(kit.MainToolbarHeight)
+	switch a.effectivePopoutOS() {
+	case "darwin":
+		// 由 MyGo 原生按 TitleBarHeight(40) 自动垂直居中 macOS 红绿灯。
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
+	case "windows":
+		opts.HideWindowButtons = true
+	}
+}
+
+func (a *view) bindPopoutMaximizeWatcher(win state.PopoutWindow, scope *state.WindowScope) *ui.Signal[bool] {
+	initial := false
+	if mw, ok := win.(interface{ IsMaximized() bool }); ok {
+		initial = mw.IsMaximized()
+	}
+	sig := ui.NewSignal(initial)
+	if scope != nil {
+		scope.Maximized = initial
+	}
+	var dispatch func(func())
+	if win != nil {
+		dispatch = win.Update
+	}
+	off := bridge.BindPopoutMaximizeState(win, func(maximized bool) {
+		if scope != nil {
+			scope.Maximized = maximized
+		}
+		if sig.Peek() != maximized {
+			sig.Set(maximized)
+		}
+	}, dispatch)
+	ui.OnCleanup(off)
+	return sig
+}
+
+func (a *view) mountPopoutCaptionButtons(keyPrefix string, win state.PopoutWindow, headerHFn func() float32, dimmedFn func() bool, maxSig *ui.Signal[bool]) {
+	if !kit.ResolveWindowChrome(a.effectivePopoutOS(), ui.TitleBar{}).CustomButtons {
+		return
+	}
+	onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(win)
+	ui.Box().Key(keyPrefix+"-caption-host").Style(
+		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Height(headerHFn), s.ZIndex(30),
+	).Children(func() {
+		bridge.BuildWindowsCaptionButtonsForLive(a.app, 0, keyPrefix, dimmedFn, maxSig.Get, onMin, onMax, onClose)
+	})
+}
 
 // dispatchPanelWindowShortcuts 在独立面板弹出窗内挂载已启用插件的全局快捷键（如弹出浏览器窗 ⌘T 新建标签页）。
 func (a *view) dispatchPanelWindowShortcuts(pw *PanelPopoutWindow) {
@@ -29,14 +93,15 @@ func (a *view) dispatchPanelWindowShortcuts(pw *PanelPopoutWindow) {
 // popoutHeaderButton 渲染独立弹出窗顶栏单态纯图标按钮（文案、Tooltip 与色板全响应式零重建）。
 func (a *view) popoutHeaderButton(key string, tipFn func() string, icon *ui.SVG, palReader ui.Reader[theme.Palette], onClick func()) {
 	action.IconButton(action.IconSpec{
-		Key:      key,
-		Icon:     icon,
-		Label:    tipFn,
-		Tooltip:  tipFn,
-		Size:     26,
-		IconSize: 13.5,
-		Tone:     action.IconToneActiveAccent,
-		OnClick:  onClick,
+		Key:        key,
+		Icon:       icon,
+		Label:      tipFn,
+		Tooltip:    tipFn,
+		Size:       26,
+		IconSize:   13.5,
+		ShrinkZero: true,
+		Tone:       action.IconToneActiveAccent,
+		OnClick:    onClick,
 	})
 }
 
@@ -57,6 +122,7 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 		Radius:           primitive.RadiusSM,
 		Width:            26,
 		Height:           26,
+		ShrinkZero:       true,
 		Justify:          s.Center,
 		PressScale:       theme.PressScaleDown,
 		Active:           pinnedSig.Get,

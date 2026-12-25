@@ -62,7 +62,7 @@ func BuildCatalogView(
 		if cols > 0 {
 			return cols
 		}
-		return GridColsForWidth(sig.ViewWidth.Get() - 48)
+		return GridColsForWidth(sig.ReadViewWidth() - 48)
 	}
 	readEntries := func() []coremarket.Entry {
 		if cb.EntriesFunc != nil {

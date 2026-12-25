@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/plugins/sqlite"
 
+	"plume/internal/core/llm"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
@@ -163,5 +164,80 @@ func TestCollectMemoryExportStatementsSkipsMissingNativeUIStates(t *testing.T) {
 	rows, err := bakDB.Query(ctx, "SELECT id FROM sessions")
 	if err != nil || len(rows.Values) != 1 || sqlitedb.RowOf(rows.Values[0]).String(0) != "s1" {
 		t.Fatalf("旧内存库热备内容异常：rows=%+v err=%v", rows.Values, err)
+	}
+}
+
+func TestTruncateFromPrunesNativeUIStates(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "truncate-ui.db"))
+	if err != nil {
+		t.Fatalf("Open 失败：%v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	s1, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"u0", "a1", "a2"} {
+		if err := store.Append(ctx, s1.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: text}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, kv := range [][2]string{
+		{"seq:0:idx:1", `{"values":{"n":1}}`},
+		{"seq:1:idx:2", `{"values":{"n":8}}`},
+		{"seq:2:idx:3", `{"values":{"n":9}}`},
+		{"legacy-block", `{"values":{"keep":true}}`},
+	} {
+		if err := store.SaveNativeUIState(ctx, s1.ID, kv[0], json.RawMessage(kv[1])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveNativeUIState(ctx, s2.ID, "seq:2:idx:1", json.RawMessage(`{"values":{"other":1}}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.TruncateFrom(ctx, s1.ID, 1); err != nil {
+		t.Fatalf("TruncateFrom(1) 失败：%v", err)
+	}
+	states1, err := store.LoadNativeUIStates(ctx, s1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := states1["seq:0:idx:1"]; !ok {
+		t.Fatalf("seq:0:idx:1 应保留，got=%v", states1)
+	}
+	if _, ok := states1["legacy-block"]; !ok {
+		t.Fatalf("非 seq: 键应保留，got=%v", states1)
+	}
+	if _, ok := states1["seq:1:idx:2"]; ok {
+		t.Fatalf("seq:1:idx:2 应被删除，got=%v", states1)
+	}
+	if _, ok := states1["seq:2:idx:3"]; ok {
+		t.Fatalf("seq:2:idx:3 应被删除，got=%v", states1)
+	}
+	states2, err := store.LoadNativeUIStates(ctx, s2.ID)
+	if err != nil || len(states2) != 1 {
+		t.Fatalf("其他会话 s2 状态不应受影响：got=%v err=%v", states2, err)
+	}
+
+	// 验证 fromSeq=0 删除剩余 seq: 键，仍保留非 seq: 键。
+	if _, err := store.TruncateFrom(ctx, s1.ID, 0); err != nil {
+		t.Fatalf("TruncateFrom(0) 失败：%v", err)
+	}
+	states0, err := store.LoadNativeUIStates(ctx, s1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := states0["seq:0:idx:1"]; ok {
+		t.Fatalf("TruncateFrom(0) 后 seq:0:idx:1 应被删除，got=%v", states0)
+	}
+	if _, ok := states0["legacy-block"]; !ok {
+		t.Fatalf("TruncateFrom(0) 后非 seq: 键应保留，got=%v", states0)
 	}
 }

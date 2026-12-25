@@ -132,9 +132,9 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
-			BuildPanel(h, 400, 1, 0, false, false, 0)
+			BuildPanel(h, 400, 1, 0, false, 0)
 		})
-		resizerEl = BuildPanelResizer(h, 1000, 0, 400, 280, 680, 1, 0, 0, widthSig, activeSig)
+		resizerEl = BuildPanelResizer(h, 1000, 0, 400, 280, 680, 1, 0, 0, 0, widthSig, activeSig)
 	}, 1000, 600, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
@@ -195,10 +195,10 @@ func TestFramePanelResizerClearsChatScrollbarThumb(t *testing.T) {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, kit.CardInset, kit.CardInset, 0)).Children(func() {
 			ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.BorderWidth(0.5)).Children(func() {
 				chatBox = ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-				BuildPanel(h, 394, 1, 0, false, false, 0)
+				BuildPanel(h, 394, 1, 0, false, 0)
 			})
 		})
-		resizerEl = BuildPanelResizer(h, 1000, 0, 394, 280, 680, 1, 0, 0, widthSig, activeSig)
+		resizerEl = BuildPanelResizer(h, 1000, 0, 394, 280, 680, 1, 0, 0, 0, widthSig, activeSig)
 	}, 1000, 600, ui.TesterOptions{ReduceMotion: true})
 	defer tt.Close()
 	tt.Frame()

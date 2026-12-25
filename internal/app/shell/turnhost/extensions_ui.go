@@ -406,11 +406,16 @@ func BuildExtensionsTopBar(s *state.App, h *Host) {
 }
 
 // BuildExtensionsHubPage 渲染活动栏切换到「插件市场」页后的主工作区内容。
-func BuildExtensionsHubPage(s *state.App, h *Host) {
+// 可选 liveWidth 提供宿主同帧容器内宽，避免跨筛选折叠断点拖窗时滞后一帧。
+func BuildExtensionsHubPage(s *state.App, h *Host, liveWidth ...func() float32) {
 	if s == nil {
 		return
 	}
-	sidebarext.BuildHubPage(&s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, h, true))
+	hubHost := buildExtensionsHubHost(s, h, true)
+	if len(liveWidth) > 0 && liveWidth[0] != nil {
+		hubHost.LiveWidth = liveWidth[0]
+	}
+	sidebarext.BuildHubPage(&s.AgentRuntime.ExtensionsHub, hubHost)
 }
 
 // BuildExtensionsOverlays 挂载扩展中心弹窗与记忆文件只读弹窗。

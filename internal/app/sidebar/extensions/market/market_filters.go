@@ -27,7 +27,7 @@ type filterBarKey struct {
 
 func computeFilterBarKey(st *stateext.HubState, sig *HubSignals, tab stateext.HubTab) filterBarKey {
 	normTab := stateext.NormalizeHubTab(tab)
-	vw := sig.ViewWidth.Get()
+	vw := sig.ReadViewWidth()
 	srcID := sig.SelectedSourceID.Get()
 	_ = sig.Rev.Get()
 	kind := coremarket.KindPlugin

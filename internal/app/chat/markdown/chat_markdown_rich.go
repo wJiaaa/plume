@@ -136,10 +136,9 @@ func (a *view) buildMermaidBlock(cb *markdown.CodeBlockView, pal ui.Reader[theme
 	})
 }
 
-type nativeUIBlockKey struct {
-	enabled, interactive, loaded bool
-	epoch                        uint64
-	persistKey, code, locale     string
+type nativeUIOuterKey struct {
+	enabled bool
+	locale  string
 }
 
 func (a *view) buildNativeUIBlock(
@@ -172,160 +171,257 @@ func (a *view) buildNativeUIBlock(
 		}
 		return false
 	}
+	isStewarded := func(resolvedSID string) bool {
+		if a.app.AgentRuntime.Steward.Active {
+			return true
+		}
+		if resolvedSID != "" {
+			if sum, ok := a.app.FindSession(resolvedSID); ok && strings.TrimSpace(sum.Steward) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	currentPersistKey := func(owner *state.ChatMessage) string {
+		if owner != nil && owner.Seq >= 0 {
+			return fmt.Sprintf("seq:%d:idx:%d", owner.Seq, srcLine)
+		}
+		return fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
+	}
 
-	ui.DynamicOn(cb.Open, func(open bool) {
-		if open {
-			openMemo := ui.NewMemo(func() struct {
-				enabled bool
-				locale  string
-			} {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
-				return struct {
-					enabled bool
-					locale  string
-				}{enabled: a.app.NativeUIEnabled() && kind != KindThinking, locale: readLocale()}
-			})
-			ui.DynamicOn(openMemo.Get, func(okState struct {
-				enabled bool
-				locale  string
-			}) {
-				sv := a.resolveSessionView(sessionID)
-				resolvedSID := strings.TrimSpace(sessionID)
-				if sv != nil && sv.Id != "" {
-					resolvedSID = sv.Id
-				}
-				if okState.enabled && kind == KindReply && !resolveSubsession(resolvedSID) {
-					renderKey := fmt.Sprintf("nui-%s-%d-%d", paneID, msgID, srcLine)
-					if sv != nil {
-						renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", paneID, sv.UiKey(), msgID, srcLine)
-					}
-					nativeui.RenderStreamingPlaceholder(renderKey, nativeUILabelsFor(locales.In(okState.locale)), a.app.ReduceMotion())
-					return
-				}
-				a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
-			})
+	// 外层仅按「是否启用、语言」重建；流式写作中、闭合、拿到落库序号与存档恢复全程复用同一 RenderLive 与 BlockState。
+	outerMemo := ui.NewMemo(func() nativeUIOuterKey {
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Signals.Watch(kit.DomainPlugins)
+		return nativeUIOuterKey{
+			enabled: a.app.NativeUIEnabled() && kind != KindThinking,
+			locale:  readLocale(),
+		}
+	})
+
+	ui.DynamicOn(outerMemo.Get, func(okState nativeUIOuterKey) {
+		if !okState.enabled {
+			a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
 			return
 		}
+		sv := a.resolveSessionView(sessionID)
+		resolvedSID := strings.TrimSpace(sessionID)
+		if sv != nil && sv.Id != "" {
+			resolvedSID = sv.Id
+		}
+		if kind != KindReply || resolveSubsession(resolvedSID) {
+			a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
+			return
+		}
+		msgPersistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
+		ownerInit := findOwnerMessage(sv, msgID)
+		initPersistKey := currentPersistKey(ownerInit)
+		blockState := resolveBlockState(sv, initPersistKey)
+		a.ensureSessionNativeUIStatesLoaded(sv, resolvedSID)
 
-		// 已闭合块：一旦消息完成、落库序号就绪且会话持久化状态已加载，即停止订阅全局 DomainChat，
-		// 彻底杜绝后续新消息流式输出销毁重建旧消息的交互表单与下拉框。
-		// proposalEpoch 在块首次闭合落定时按会话锁定一次，绝不随后续 DomainPlugins/DomainSettings 通知静默刷新，
-		// 确保记忆撤销或上下文世代递增后旧卡片按钮在点击瞬间仍会被二次鉴权拦截。
 		var (
-			capturedEpoch    uint64
-			capturedEpochSID string
+			capturedEpoch uint64
+			epochLocked   bool
+			flushedSeqKey bool
+			reportedDiag  string
 		)
-		keyMemo := ui.NewMemo(func() nativeUIBlockKey {
-			_ = a.app.Signals.Watch(kit.DomainSettings)
+		hasStore := a.app.RT != nil && a.app.RT.Data != nil && a.app.RT.Data.Store != nil
+		watchMeta := func() struct {
+			interactive bool
+			canSend     bool
+			persistKey  string
+			open        bool
+		} {
 			_ = a.app.Signals.Watch(kit.DomainPlugins)
-			enabled := a.app.NativeUIEnabled() && kind != KindThinking
-			if !enabled {
-				return nativeUIBlockKey{enabled: false}
-			}
-			sv := a.resolveSessionView(sessionID)
-			ownerMsg := findOwnerMessage(sv, msgID)
-			needStoreLoad := sv != nil && !sv.NativeUI.Loaded && a.app.RT != nil && a.app.RT.Data != nil && a.app.RT.Data.Store != nil
-			if ownerMsg == nil || !ownerMsg.Done || (ownerMsg.Seq < 0 && msgID > 0) || needStoreLoad {
+			svCur := a.resolveSessionView(sessionID)
+			ownerCur := findOwnerMessage(svCur, msgID)
+			needLoad := svCur != nil && !svCur.NativeUI.Loaded && hasStore
+			if ownerCur == nil || !ownerCur.Done || (ownerCur.Seq < 0 && msgID > 0) || needLoad {
 				_ = a.app.Signals.Watch(kit.DomainChat)
-				sv = a.resolveSessionView(sessionID)
-				ownerMsg = findOwnerMessage(sv, msgID)
+				svCur = a.resolveSessionView(sessionID)
+				ownerCur = findOwnerMessage(svCur, msgID)
 			}
-			resolvedSID := strings.TrimSpace(sessionID)
-			if sv != nil && sv.Id != "" {
-				resolvedSID = sv.Id
+			sid := resolvedSID
+			if svCur != nil && svCur.Id != "" {
+				sid = svCur.Id
 			}
-			isSubsession := resolveSubsession(resolvedSID)
-			persistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
-			if ownerMsg != nil && ownerMsg.Seq >= 0 {
-				persistKey = fmt.Sprintf("seq:%d:idx:%d", ownerMsg.Seq, srcLine)
-			}
-			stewarded := a.app.AgentRuntime.Steward.Active
-			if !stewarded && resolvedSID != "" {
-				if sum, ok := a.app.FindSession(resolvedSID); ok && strings.TrimSpace(sum.Steward) != "" {
-					stewarded = true
-				}
-			}
-			interactive := kind == KindReply && !isSubsession && !stewarded &&
-				ownerMsg != nil && !ownerMsg.Mine && ownerMsg.Done && !ownerMsg.Stopped && ownerMsg.Failed == ""
-			if resolvedSID != "" && capturedEpochSID != resolvedSID {
-				capturedEpochSID = resolvedSID
-				capturedEpoch = a.app.SessionContextEpoch(resolvedSID)
-			}
-			loaded := sv != nil && sv.NativeUI.Loaded
-			return nativeUIBlockKey{
-				enabled:     true,
+			sub := resolveSubsession(sid)
+			stew := isStewarded(sid)
+			interactive := kind == KindReply && !sub && !stew && (ownerCur == nil || !ownerCur.Mine)
+			canSend := interactive && ownerCur != nil && ownerCur.Done && !ownerCur.Stopped && ownerCur.Failed == ""
+			return struct {
+				interactive bool
+				canSend     bool
+				persistKey  string
+				open        bool
+			}{
 				interactive: interactive,
-				epoch:       capturedEpoch,
-				persistKey:  persistKey,
-				loaded:      loaded,
-				code:        cb.Code(),
-				locale:      readLocale(),
+				canSend:     canSend,
+				persistKey:  currentPersistKey(ownerCur),
+				open:        cb.Open(),
 			}
-		})
-
-		ui.DynamicOn(keyMemo.Get, func(nk nativeUIBlockKey) {
-			if !nk.enabled {
-				a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
-				return
+		}
+		syncLifecycle := func(open bool, persistKey string) {
+			svCur := a.resolveSessionView(sessionID)
+			sid := resolvedSID
+			if svCur != nil && svCur.Id != "" {
+				sid = svCur.Id
 			}
-			sv := a.resolveSessionView(sessionID)
-			resolvedSID := strings.TrimSpace(sessionID)
-			if sv != nil && sv.Id != "" {
-				resolvedSID = sv.Id
+			if !open && sid != "" && !epochLocked {
+				capturedEpoch = a.app.SessionContextEpoch(sid)
+				epochLocked = true
 			}
-			isSubsession := resolveSubsession(resolvedSID)
-			a.ensureSessionNativeUIStatesLoaded(sv, resolvedSID)
-
-			msgPersistKey := fmt.Sprintf("msg:%d:idx:%d", msgID, srcLine)
-			if nk.persistKey != msgPersistKey && sv != nil && sv.NativeUI.Live != nil && msgID > 0 {
-				if prev, ok := sv.NativeUI.Live[msgPersistKey]; ok {
-					if _, exists := sv.NativeUI.Live[nk.persistKey]; !exists {
-						sv.NativeUI.Live[nk.persistKey] = prev
-					}
-					delete(sv.NativeUI.Live, msgPersistKey)
+			if persistKey != msgPersistKey && msgID > 0 && svCur != nil {
+				if svCur.NativeUI.Live == nil {
+					svCur.NativeUI.Live = map[string]*nativeui.BlockState{}
 				}
-			}
-			diagKey := nk.persistKey
-			if msgID > 0 {
-				diagKey = msgPersistKey
-			}
-			renderKey := fmt.Sprintf("nui-%s-%d-%d", paneID, msgID, srcLine)
-			if sv != nil {
-				renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", paneID, sv.UiKey(), msgID, srcLine)
-			}
-			blockState := resolveBlockState(sv, nk.persistKey)
-			opts := nativeui.RenderOptions{
-				Key:           renderKey,
-				PaneKey:       a.resolveNativeUIPaneKey(paneID),
-				Interactive:   func() bool { return nk.interactive },
-				ReducedMotion: a.app.ReduceMotion(),
-				Labels:        nativeUILabelsFor(locales.In(nk.locale)),
-				OnStateChange: func(raw json.RawMessage) {
-					if sv != nil {
-						if sv.NativeUI.Raw == nil {
-							sv.NativeUI.Raw = map[string]json.RawMessage{}
+				if _, exists := svCur.NativeUI.Live[persistKey]; !exists {
+					svCur.NativeUI.Live[persistKey] = blockState
+				}
+				if svCur.NativeUI.Live[msgPersistKey] == blockState {
+					delete(svCur.NativeUI.Live, msgPersistKey)
+				}
+				if !blockState.Dirty {
+					if raw, ok := svCur.NativeUI.Raw[persistKey]; ok && len(raw) > 0 {
+						_ = blockState.Restore(raw)
+					}
+				} else if !flushedSeqKey {
+					flushedSeqKey = true
+					if raw := blockState.MarshalState(); len(raw) > 0 {
+						if svCur.NativeUI.Raw == nil {
+							svCur.NativeUI.Raw = map[string]json.RawMessage{}
 						}
-						sv.NativeUI.Raw[nk.persistKey] = append(json.RawMessage(nil), raw...)
+						svCur.NativeUI.Raw[persistKey] = append(json.RawMessage(nil), raw...)
+						if sid != "" && a.host.SaveNativeUIState != nil {
+							a.host.SaveNativeUIState(sid, persistKey, raw)
+						}
 					}
-					if resolvedSID != "" && a.host.SaveNativeUIState != nil {
-						a.host.SaveNativeUIState(resolvedSID, nk.persistKey, raw)
-					}
-				},
-				OnSend: func(displayText, modelText string) bool {
-					if !nk.interactive || a.host.SendNativeUIMessage == nil {
-						return false
-					}
-					return a.host.SendNativeUIMessage(resolvedSID, nk.persistKey, displayText, modelText, nk.epoch)
-				},
-			}
-			if diag, err := nativeui.Render(nk.code, blockState, opts); err != nil {
-				if diag != nil && kind == KindReply && !isSubsession && resolvedSID != "" && a.host.RecordNativeUIDiagnostic != nil {
-					a.host.RecordNativeUIDiagnostic(resolvedSID, diagKey, diag.Message)
 				}
-				a.renderPlainCodeBlock(cb, msgID, sessionID, paneID)
 			}
+		}
+
+		interactiveMemo := ui.NewMemo(func() bool { return watchMeta().interactive })
+		canSendMemo := ui.NewMemo(func() bool { return watchMeta().canSend })
+		initMeta := ui.Untrack(watchMeta)
+		syncLifecycle(initMeta.open, initMeta.persistKey)
+		ui.Watch(watchMeta, func(cur, _ struct {
+			interactive bool
+			canSend     bool
+			persistKey  string
+			open        bool
+		}) {
+			syncLifecycle(cur.open, cur.persistKey)
 		})
+
+		renderKey := fmt.Sprintf("nui-%s-%d-%d", paneID, msgID, srcLine)
+		if sv != nil {
+			renderKey = fmt.Sprintf("nui-%s-%s-%d-%d", paneID, sv.UiKey(), msgID, srcLine)
+		}
+		diagKey := initPersistKey
+		if msgID > 0 {
+			diagKey = msgPersistKey
+		}
+		opts := nativeui.RenderOptions{
+			Key:           renderKey,
+			PaneKey:       a.resolveNativeUIPaneKey(paneID),
+			Interactive:   interactiveMemo.Get,
+			CanSend:       canSendMemo.Get,
+			ReducedMotion: a.app.ReduceMotion(),
+			Labels:        nativeUILabelsFor(locales.In(okState.locale)),
+			OnStateChange: func(raw json.RawMessage) {
+				svCur := a.resolveSessionView(sessionID)
+				ownerCur := findOwnerMessage(svCur, msgID)
+				key := currentPersistKey(ownerCur)
+				if svCur != nil {
+					if svCur.NativeUI.Raw == nil {
+						svCur.NativeUI.Raw = map[string]json.RawMessage{}
+					}
+					svCur.NativeUI.Raw[key] = append(json.RawMessage(nil), raw...)
+				}
+				// 无落库序号时仅暂存内存，待 Seq 回填迁移时由 syncLifecycle 补存一次。
+				if msgID > 0 && (ownerCur == nil || ownerCur.Seq < 0) {
+					return
+				}
+				sid := resolvedSID
+				if svCur != nil && svCur.Id != "" {
+					sid = svCur.Id
+				}
+				if sid != "" && a.host.SaveNativeUIState != nil {
+					a.host.SaveNativeUIState(sid, key, raw)
+				}
+			},
+			OnSend: func(displayText, modelText string) bool {
+				svCur := a.resolveSessionView(sessionID)
+				ownerCur := findOwnerMessage(svCur, msgID)
+				sid := resolvedSID
+				if svCur != nil && svCur.Id != "" {
+					sid = svCur.Id
+				}
+				if resolveSubsession(sid) || isStewarded(sid) || ownerCur == nil || ownerCur.Mine ||
+					!ownerCur.Done || ownerCur.Stopped || ownerCur.Failed != "" || a.host.SendNativeUIMessage == nil {
+					return false
+				}
+				if sid != "" && !epochLocked {
+					capturedEpoch = a.app.SessionContextEpoch(sid)
+					epochLocked = true
+				}
+				key := currentPersistKey(ownerCur)
+				return a.host.SendNativeUIMessage(sid, key, displayText, modelText, capturedEpoch)
+			},
+			OnDiagnostics: func(diags []nativeui.Diagnostic, failed bool) {
+				if len(diags) == 0 && !failed {
+					return
+				}
+				svCur := a.resolveSessionView(sessionID)
+				sid := resolvedSID
+				if svCur != nil && svCur.Id != "" {
+					sid = svCur.Id
+				}
+				if kind != KindReply || resolveSubsession(sid) || sid == "" || a.host.RecordNativeUIDiagnostic == nil {
+					return
+				}
+				merged := formatMergedDiagnostics(diags, failed)
+				if merged == "" || reportedDiag == merged {
+					return
+				}
+				reportedDiag = merged
+				a.host.RecordNativeUIDiagnostic(sid, diagKey, merged)
+			},
+		}
+		nativeui.RenderLive(cb.Code, cb.Open, blockState, opts)
 	})
+}
+
+func formatMergedDiagnostics(diags []nativeui.Diagnostic, failed bool) string {
+	if len(diags) == 0 && !failed {
+		return ""
+	}
+	var sb strings.Builder
+	seen := make(map[string]bool, len(diags))
+	for _, d := range diags {
+		part := strings.TrimSpace(d.Message)
+		if part == "" {
+			part = strings.TrimSpace(d.Code)
+		} else if d.Code != "" && !strings.HasPrefix(part, d.Code) {
+			part = d.Code + ": " + part
+		}
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		if sb.Len() > 0 {
+			sb.WriteString("; ")
+		}
+		if sb.Len()+len(part) > 600 {
+			sb.WriteString("…")
+			break
+		}
+		sb.WriteString(part)
+	}
+	if sb.Len() == 0 && failed {
+		return "render_error"
+	}
+	return sb.String()
 }
 
 func (a *view) resolveNativeUIPaneKey(paneID string) string {
@@ -343,13 +439,16 @@ func (a *view) resolveNativeUIPaneKey(paneID string) string {
 
 func nativeUILabelsFor(m locales.Messages) nativeui.Labels {
 	return nativeui.Labels{
-		Streaming:   m.RichUiStreaming(),
-		Sent:        m.RichUiSent(),
-		Send:        m.RichUiSend(),
-		EmptyTable:  m.RichUiEmptyTable(),
-		SelectEmpty: m.RichUiSelectPlaceholder(),
-		On:          m.RichUiOn(),
-		Off:         m.RichUiOff(),
+		Streaming:         m.RichUiStreaming(),
+		Sent:              m.RichUiSent(),
+		Send:              m.RichUiSend(),
+		EmptyTable:        m.RichUiEmptyTable(),
+		SelectEmpty:       m.RichUiSelectPlaceholder(),
+		On:                m.RichUiOn(),
+		Off:               m.RichUiOff(),
+		NodeError:         m.RichUiNodeError(),
+		ViewSource:        m.RichUiViewSource(),
+		FallbackTruncated: m.RichUiFallbackTruncated("{limit}"),
 	}
 }
 
@@ -396,7 +495,7 @@ func (a *view) ensureSessionNativeUIStatesLoaded(view *state.SessionView, sessio
 				view.NativeUI.Raw[k] = raw
 			}
 			if cur := view.NativeUI.Live[k]; cur != nil && !cur.Dirty {
-				view.NativeUI.Live[k] = nativeui.UnmarshalState(raw)
+				_ = cur.Restore(raw)
 			}
 		}
 		if notify {

@@ -442,6 +442,12 @@ func writeSessionPayloadsSQLite(
 // ExportMarkdown 经无锁只读 WAL 句柄读取单个会话并在锁外解码格式化为可读 Markdown 文档
 // （不含思考块，保留正文、附件名称及后台送达/会话来信/子智能体回报）。
 func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, error) {
+	return s.ExportMarkdownWithTransform(ctx, sessionID, nil)
+}
+
+// ExportMarkdownWithTransform 与 ExportMarkdown 相同，并允许调用方按记录序号转换助手正文
+// （例如将 ```ui 块转换为带交互状态的可读 Markdown），传 nil 时保持原文。
+func (s *Store) ExportMarkdownWithTransform(ctx context.Context, sessionID string, transformAssistant func(seq int, text string) string) (string, error) {
 	var (
 		rawSummary string
 		recRows    sqlitedb.Rows
@@ -534,6 +540,9 @@ func (s *Store) ExportMarkdown(ctx context.Context, sessionID string) (string, e
 			}
 		}
 		if text != "" {
+			if msg.Role != llm.RoleUser && transformAssistant != nil {
+				text = transformAssistant(rec.Seq, text)
+			}
 			b.WriteString(text)
 			b.WriteString("\n\n")
 		}

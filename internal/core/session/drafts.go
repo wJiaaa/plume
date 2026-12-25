@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -588,4 +589,45 @@ func (s *Store) ClearNativeUIStates(ctx context.Context, sessionID string) error
 		return errors.New("session: store is closed")
 	}
 	return err
+}
+
+// ParseNativeUIStateSeq 解析 `seq:<n>:<rest>` 格式的原生界面块状态键，返回消息序号 n。
+func ParseNativeUIStateSeq(blockKey string) (int, bool) {
+	if !strings.HasPrefix(blockKey, "seq:") {
+		return 0, false
+	}
+	rest := blockKey[len("seq:"):]
+	sep := strings.IndexByte(rest, ':')
+	if sep <= 0 {
+		return 0, false
+	}
+	seq, err := strconv.Atoi(rest[:sep])
+	if err != nil || seq < 0 {
+		return 0, false
+	}
+	return seq, true
+}
+
+func deleteNativeUIStatesFromSeqStmts(ctx context.Context, rw *sqlitedb.DB, sessionID string, fromSeq int) ([]sqlitedb.Statement, error) {
+	if fromSeq <= 0 {
+		return []sqlitedb.Statement{{
+			SQL:  "DELETE FROM native_ui_states WHERE session_id = ? AND block_key LIKE 'seq:%'",
+			Args: []any{sessionID},
+		}}, nil
+	}
+	rows, err := rw.Query(ctx, "SELECT block_key FROM native_ui_states WHERE session_id = ? AND block_key LIKE 'seq:%'", sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var stmts []sqlitedb.Statement
+	for _, r := range rows.Values {
+		key := sqlitedb.RowOf(r).String(0)
+		if seq, ok := ParseNativeUIStateSeq(key); ok && seq >= fromSeq {
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  "DELETE FROM native_ui_states WHERE session_id = ? AND block_key = ?",
+				Args: []any{sessionID, key},
+			})
+		}
+	}
+	return stmts, nil
 }

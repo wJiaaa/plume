@@ -44,9 +44,10 @@ func TestBotsGroupRemoveMemberInlineConfirmFrames(t *testing.T) {
 				return ok
 			})
 			h.tester.ClickAt(gear.Bounds.Center())
-			h.applyUntil("群配置列出小熊", func() bool {
+			h.applyUntil("群配置列出小熊及移出按钮", func() bool {
 				h.tester.Frame()
-				return h.tester.HasText("小熊") && h.tester.HasText(m.CommonDone())
+				_, hasRemove := h.tester.AccessByRole(ui.RoleButton, m.BotsGroupRemoveMember("小熊"))
+				return hasRemove && h.tester.HasText(m.CommonDone())
 			})
 			h.tester.MoveTo(ui.Point{X: 20, Y: 700})
 			h.tester.Advance(time.Second)

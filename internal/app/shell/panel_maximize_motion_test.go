@@ -4,7 +4,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -169,15 +168,12 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 	})
 
 	t.Run("CollapsedSidebarTrafficLightClearanceDuringExpand", func(t *testing.T) {
-		if runtime.GOOS != "darwin" {
-			t.Skip("红绿灯与顶栏避让仅适用于 macOS")
-		}
 		h, _, normalPanelRight, _, normalFullBtnX := newWideHarness(t, "off")
 		h.app.SidebarOpen = false
 		h.notifyAll()
 		h.settle()
 
-		toggleRect, ok := h.tester.Find("展开侧边栏 (⌘B)")
+		toggleRect, ok := h.tester.Find("展开侧边栏 (" + kit.ShortcutLabel("B") + ")")
 		if !ok {
 			t.Fatal("收起侧栏后找不到展开侧边栏按钮")
 		}

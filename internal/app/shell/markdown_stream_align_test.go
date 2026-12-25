@@ -499,14 +499,20 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	if runAccOpen.Disabled {
 		t.Fatal("流式未闭合代码块期间「在终端运行」按钮仍应可点击")
 	}
-	// 流式阶段真实点击运行，终端只能收到点击瞬间的代码快照。
+	readSent := func() string {
+		sentMu.Lock()
+		defer sentMu.Unlock()
+		return sentBuf.String()
+	}
+	// 流式阶段真实点击运行，终端通过异步输入队列写入，等待收到命令后再校验只能是点击瞬间的代码快照。
 	if err := h.tester.Click("在终端运行"); err != nil {
 		t.Fatalf("流式未闭合代码块点击运行失败：%v", err)
 	}
+	h.applyUntil("流式阶段终端收到命令快照", func() bool {
+		return strings.Contains(readSent(), "echo hi")
+	})
 	h.settle()
-	sentMu.Lock()
-	sentOpen := sentBuf.String()
-	sentMu.Unlock()
+	sentOpen := readSent()
 	if strings.Contains(sentOpen, "streaming-code-block-width-growth-check-1234567890") || !strings.Contains(sentOpen, "echo hi") {
 		t.Fatalf("流式阶段运行应使用点击瞬间快照，实际收到 %q", sentOpen)
 	}
@@ -578,11 +584,6 @@ func TestMarkdownStreamAlignStreamingCodeBlockGrowthCopyAndRun(t *testing.T) {
 	h.settle()
 	if !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("点击「在终端运行」后应打开右侧终端面板")
-	}
-	readSent := func() string {
-		sentMu.Lock()
-		defer sentMu.Unlock()
-		return sentBuf.String()
 	}
 	h.applyUntil("终端收到完整 shell 命令", func() bool {
 		s := readSent()

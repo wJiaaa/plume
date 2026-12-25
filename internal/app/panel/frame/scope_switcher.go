@@ -104,8 +104,37 @@ func (it scopeProjectItem) subtitle(m locales.Messages) string {
 	return strings.Join(parts, " · ")
 }
 
+// scopeSwitcherMinWidth 是切换器最窄仅保留「文件夹图标 + 间距 + 下拉箭头」时的宽度：左 6 + 图标 12 + 间距 3 + 箭头 11 + 右 6。
+const scopeSwitcherMinWidth float32 = 38
+
+// scopeSwitcherNaturalWidth 按切换器实际排版字号与内边距估算自然宽度（上限 260），
+// 供面板动画期间同帧推算标签滚动区可视宽，避免依赖滞后一帧的 scroll.Bounds().W。
+func scopeSwitcherNaturalWidth(it scopeProjectItem, uiCtx *ui.Context) float32 {
+	var fam, lang string
+	if uiCtx != nil {
+		fam = uiCtx.Theme().Font
+		lang = uiCtx.Locale()
+	}
+	shapeW := func(txt string, size float32, weight int) float32 {
+		if txt == "" {
+			return 0
+		}
+		var w float32
+		for _, g := range ui.Shape(txt, ui.Font{Family: fam, Size: size, Weight: weight, Lang: lang}) {
+			w = max(w, g.X+g.Advance)
+		}
+		return w
+	}
+	total := float32(6 + 12 + 5 + 2 + 3 + 11 + 6)
+	total += shapeW(it.name, 12.5, int(theme.WeightMedium))
+	if it.branch != "" {
+		total += 5 + 11 + 5 + shapeW(it.branch, 11.5, 400)
+	}
+	return min(float32(260), total)
+}
+
 // buildScopeProjectSwitcher 画项目切换器；面板没借给插件页、或作用域里没有项目时不占位。
-func (c *Controller) buildScopeProjectSwitcher() {
+func (c *Controller) buildScopeProjectSwitcher(minWidthFn func() float32) {
 	snap := ui.NewMemoFunc(func() scopeSwitcherSnap {
 		// git 状态刷新完通知的是输入区与浮层域，这里一起订阅，分支与改动数才会跟着变。
 		_, _ = c.app.Signals.Watch(kit.DomainPanel), c.app.Signals.Watch(kit.DomainComposer)
@@ -120,7 +149,7 @@ func (c *Controller) buildScopeProjectSwitcher() {
 		}
 		return strings.Join(dirs, "\n")
 	}, func(_, _ string) { c.refreshScopeGit(snap.Peek(), false) })
-	ui.Show(func() bool { return len(snap.Get().items) > 0 }, func() { c.buildScopeProjectChip(snap) })
+	ui.Show(func() bool { return len(snap.Get().items) > 0 }, func() { c.buildScopeProjectChip(snap, minWidthFn) })
 }
 
 // refreshScopeGit 刷新作用域里各项目的 git 状态；force 为假时跳过已有状态或正在刷新的目录。
@@ -143,23 +172,40 @@ func (c *Controller) selectScopeProject(dir string) {
 	}
 }
 
-func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
+func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], minWidthFn func() float32) {
 	pal := theme.Reader()
 	open := ui.NewSignal(false)
 	var anchor ui.Element
 	cur := func() scopeProjectItem { return snap.Get().current() }
 	muted := theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.InkMuted })
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:              "panel-scope-project",
-		Label:            locales.ProjectPickerLabel,
-		Tooltip:          func() string { return kit.ShortenHomePath(cur().dir) },
+	readMinW := func() s.Length {
+		if minWidthFn != nil {
+			return s.Px(minWidthFn())
+		}
+		return s.Px(0)
+	}
+	chip := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:   "panel-scope-project",
+		Label: locales.ProjectPickerLabel,
+		Tooltip: func() string {
+			it := cur()
+			if it.dir == "" {
+				return it.name
+			}
+			short := kit.ShortenHomePath(it.dir)
+			if it.name == "" {
+				return short
+			}
+			return it.name + " · " + short
+		},
 		TooltipPlacement: theme.TooltipBottom,
 		Tone:             primitive.ToneGhost,
 		Radius:           primitive.RadiusSM,
 		Height:           24,
 		MaxWidth:         260,
-		// 不跟页签一起被挤：空间不够时先压页签（页签能横向滚），这里始终看得到项目名和分支名。
-		ShrinkZero:  true,
+		// 空间充足时依靠 panel-tabs-wrap 的高收缩权重（Shrink(1000)）保持切换器自然宽；
+		// 当前标签放不下时由 minTabsW 顶起标签区，三端统一迫使切换器先连续收缩（先分支再项目名，最窄留图标与箭头）。
+		ExtraStyle:  []s.Attr{s.MinWidth(readMinW), s.Shrink(1), s.Overflow(s.Clip)},
 		Padding:     s.Padding(0, 6),
 		Active:      open.Get,
 		Expanded:    open.Get,
@@ -172,19 +218,43 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
 			open.Set(!open.Peek())
 		},
 		Children: func(primitive.InteractiveState) {
-			ui.Row().Style(s.Gap(5), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(0), s.Align(s.Center), s.MinWidth(0)).Children(func() {
 				ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(muted))
-				ui.Text(func() string { return cur().name }).Style(
-					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.Ink })),
-				)
-				ui.Show(func() bool { return cur().branch != "" }, func() {
-					ui.Icon(icons.GitBranch).Style(s.Width(11), s.Height(11), s.NoShrink(true), s.TextColor(muted))
-					ui.Text(func() string { return cur().branch }).Style(s.FontSize(11.5), s.SingleLine(true), s.MinWidth(0), s.TextColor(muted))
+				// 文字与分支包进可缩至 0 的裁剪容器：内层自留左右边距，满宽与原 Gap(5) 像素一致；
+				// 分支权重 1000 先于项目名收起，缩至 0 时仍完整保留文件夹图标与下拉箭头。
+				ui.Box().Key("panel-scope-project-text").Style(
+					s.MinWidth(0), s.Shrink(1), s.Overflow(s.Clip), s.Align(s.Center),
+				).Children(func() {
+					ui.Row().Style(s.Padding(0, 2, 0, 5), s.Gap(5), s.Align(s.Center), s.MinWidth(0), s.Shrink(1)).Children(func() {
+						ui.Text(func() string { return cur().name }).Style(
+							s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1),
+							s.TextColor(theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.Ink })),
+						)
+						ui.Show(func() bool { return cur().branch != "" }, func() {
+							ui.Box().Key("panel-scope-project-branch").Style(
+								s.MinWidth(0), s.Shrink(1000), s.Overflow(s.Clip), s.Align(s.Center),
+							).Children(func() {
+								ui.Row().Style(s.Gap(5), s.Align(s.Center), s.MinWidth(0), s.Shrink(1)).Children(func() {
+									ui.Icon(icons.GitBranch).Style(s.Width(11), s.Height(11), s.NoShrink(true), s.TextColor(muted))
+									ui.Text(func() string { return cur().branch }).Style(
+										s.FontSize(11.5), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0), s.Shrink(1), s.TextColor(muted),
+									)
+								})
+							})
+						})
+					})
 				})
+				ui.Box().Style(s.Width(3), s.NoShrink(true))
 				action.DropdownChevron("panel-scope-project-chev", open.Get, 11, muted)
 			})
 		},
+	})
+	chip.Description(func() string {
+		it := cur()
+		if it.branch != "" {
+			return it.name + " (" + it.branch + ")"
+		}
+		return it.name
 	})
 	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(overlay.PopoverSpec{

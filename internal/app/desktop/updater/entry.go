@@ -4,6 +4,8 @@ package updater
 import (
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/app/state"
 	"plume/internal/ui/tokens/theme"
 )
@@ -143,6 +145,29 @@ func BuildUpdateDialog(a *state.App, h *Host) {
 // HasHeaderUpdatePill 报告当前是否应在顶栏渲染更新提示胶囊（含已发现新版本后的下载失败重试态）。
 func HasHeaderUpdatePill(a *state.App) bool {
 	return newView(a, nil).hasHeaderUpdatePill()
+}
+
+// MeasureHeaderUpdatePillWidth 返回当前更新胶囊在给定 UI 上下文下的目标渲染宽度（无更新时返回 0）。
+// 下载中与已暂停按 100% 最长文案固定宽度，确保进度 1%→100% 期间左右边缘静止不动。
+func MeasureHeaderUpdatePillWidth(a *state.App, c *ui.Context) float32 {
+	if !HasHeaderUpdatePill(a) {
+		return 0
+	}
+	w, _ := headerUpdatePillMetrics(a, c)
+	return w
+}
+
+// HeaderUpdatePillLayoutSpec 描述外部宿主托管更新胶囊宽度过渡与内容透明度时的响应式覆盖源。
+type HeaderUpdatePillLayoutSpec struct {
+	Width        func() float32
+	ContentAlpha func() float32
+	IgnoreInput  func() bool
+	OnHandle     func(ui.Element)
+}
+
+// BuildHeaderUpdatePillWithLayout 渲染受外部宽度与透明度动画托管的更新胶囊，用于主窗口顶行平滑过渡。
+func BuildHeaderUpdatePillWithLayout(a *state.App, h *Host, spec HeaderUpdatePillLayoutSpec) {
+	newView(a, h).buildHeaderUpdatePillCore(spec)
 }
 
 // BuildHeaderUpdatePill 在顶栏流式行内渲染自然宽度、主题色更新提示胶囊（无更新时零渲染）。

@@ -183,7 +183,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 				p.Reduced = a.ReduceMotion()
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 					if rk.open {
-						panelframe.BuildPanel(&a.frameHost, rk.panelW, 1, 0, false, false, 0)
+						panelframe.BuildPanel(&a.frameHost, rk.panelW, 1, 0, false, 0)
 					}
 				})
 			})

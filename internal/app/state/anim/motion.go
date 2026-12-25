@@ -53,6 +53,16 @@ func HoverFadeAnimation() ui.Animation {
 	return theme.HoverFadeAnimation()
 }
 
+// NavStartXAnimation 是更新按钮占位过渡、Mac 进出全屏左上按钮与副窗口标题起点共用的 180ms smoothstep 曲线（峰值斜率 1.5、单帧 <= 24%、零过冲）。
+func NavStartXAnimation() ui.Animation {
+	return ui.Animation{Duration: 180 * time.Millisecond, Ease: func(t float32) float32 { return t * t * (3 - 2*t) }}
+}
+
+// NewNavStartXAnimated 创建跟踪窗口左上按钮起点 X 的响应式动画值；首帧与减弱动效时直达目标。
+func NewNavStartXAnimated(target func() float32, reduced func() bool) *ui.Animated {
+	return AnimateToOrJump(target, NavStartXAnimation(), reduced)
+}
+
 // FadeRevealOpacity 返回常驻占位元素的悬停显隐目标透明度（visible=true 为 1，否则 0）。
 func FadeRevealOpacity(visible bool) float32 {
 	if visible {

@@ -246,6 +246,7 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 			}
 			return s.Padding(c.msgTopGap(m.Seq), 0, 0, padLeft)
 		}))
+		anc.bindUserRow(m.Seq, row)
 		anc.applyBubbleArrive(row, m.Seq, ui.Untrack(theme.ReducedOf(r)))
 		row.Children(func() {
 			mountUserBubbleHeightWrap(key, editing, theme.ReducedOf(r), func() {
@@ -426,7 +427,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 				}
 				continue
 			}
-			if deps.live(c.rowSessionID(id)).Text != "" || e.lastText != "" {
+			if e.liveText(deps.live(c.rowSessionID(id))) != "" || e.lastText != "" {
 				return true
 			}
 		}

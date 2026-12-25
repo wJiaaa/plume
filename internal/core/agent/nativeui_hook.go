@@ -137,14 +137,36 @@ func (h *nativeUIPromptHook) StaticPromptSections(pctx PromptHookContext) []prom
 	if (h.enabled != nil && !h.enabled()) || pctx.IsChild {
 		return nil
 	}
-	body := strings.TrimSpace(`
-When an interactive form, structured dashboard, sortable summary table, or native chart genuinely helps the user act faster in a top-level conversation, call ` + "`ui_help`" + ` first if you need exact syntax, then emit a fenced ` + "```ui" + ` block using only the 22 allowed native components and staying strictly within hard limits (Each <= 200, nodes <= 4000, Table <= 500x30, Chart <= 500x6).
-When a top-level reply finishes (not ending on a tool call), you may optionally add one concise next-step suggestion on the very last line as:
-:followup[concise next action]
-Never emit :followup[...] inside code blocks or when ending with tool calls.`)
+	body := strings.TrimSpace(`Your reply can contain live native UI: put JSX-like tags in a fenced ` + "```" + `ui block and the app draws real controls while you write. Use it on your own initiative, without being asked, whenever the user would rather see, adjust, tick off or compare than read:
+- numbers over time or by category → Chart plus key figures; comparing options → Table or Stat grid; checklist → Check + Progress; how-to, itinerary, schedule → Steps; recipe, loan, savings, unit or other calculation → Slider/Input with live results; quiz → Choice + score; time zones → Progress with from.
+Do not use it for a one-line answer, code, casual chat, long prose, or when the user asks for plain text. Diagrams go in ` + "```" + `mermaid.
+Write one or two sentences outside the block with the takeaway, never repeat the block as text, and write all labels in the user's language. One Card per block; usually one block per reply. It looks finished without styling: ` +
+		"`style`, `class`, `on*`, `href`, HTML and JS are rejected.\n\n" +
+		"Tags: Card(title subtitle) Stack Row(justify) Grid(cols) Tabs/Tab(id label) Each(items as index) Divider(label) If(when) | Text(size tone bold) Heading Stat(label value unit delta tone) Badge(label tone) Callout(title tone) Progress(label value max from tone) Steps(current)/Step(title time) | Table(columns rows) Chart(name kind=line|area|bar|pie x y unit data) | Input Select Choice(options) Toggle Slider(min max step unit) — each takes name, label, default | Check(name value) adds its value to array `name` | Button(do send primary). tone: accent success warning danger muted.\n" +
+		"Logic: `<State a={1}/>` holds a value, `<Calc b={a*2}/>` derives one, declared before use. " +
+		"Control names are variables too. Any attribute or text may contain `{expr}`: " +
+		"+ - * / comparisons && || ! ?: and len sum avg min max round(x,d) num(x,d) floor ceil pow abs range(a,b) (both ends included) map(list,i,expr). " +
+		"Arrays and objects are literals: {[{day:\"Mon\",n:3}]}. " +
+		"`<Button do=\"a = a + 1\">` changes values locally, `do=\"reset()\"` restores them; " +
+		"`send=\"text {a}\"` posts a message to you. A chart named p gives p.label, p.value (selected point) and p.values.\n" +
+		"Put long `data`/`rows` last in the tag, keep amounts consistent with your text, and compute totals with expressions, not by hand. `ui_help` has the full reference if you need more.\n\n" +
+		"```ui\n" + `<Card title="Sign-ups, last 7 days">
+<Chart name="p" kind="area" x="day" y="n" data={[{day:"12/14",n:42},{day:"12/15",n:61},{day:"12/16",n:68}]}/>
+<Stat label="Total" value={sum(p.values)} unit="people"/>
+<Text tone="muted">Average {round(avg(p.values),1)} · Peak {max(p.values)}</Text>
+</Card>
+` + "```\n```ui\n" + `<Card title="Launch checklist">
+<State done={[]}/>
+<Progress label="Done" value={len(done)} max={2}/>
+<Check name="done" value="test">Tests pass</Check>
+<Check name="done" value="backup">Backup ready</Check>
+<If when={len(done) == 2}><Callout tone="success" title="Ready to launch"/></If>
+</Card>
+` + "```\n" + `When a top-level reply is finished and does not end on a tool call, you may add one short next-step suggestion on the very last line, outside any code block:
+:followup[concise next action]`)
 	return []prompt.Section{{
 		ID:   NativeUIPromptSectionID,
-		Text: "## Native UI Blocks & Follow-up Suggestions\n" + body,
+		Text: "## Intelligent UI & Follow-up Suggestions\n" + body,
 	}}
 }
 

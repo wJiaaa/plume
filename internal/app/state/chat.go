@@ -273,8 +273,14 @@ func (a *App) OpenPluginRailPage(pageID string) {
 	mainWin := a.MainWindow()
 	mainWin.ActivePluginRailPage = pageID
 	if pageID == "" {
+		if fn := mainWin.OnRailPageChange; fn != nil {
+			fn("")
+		}
 		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 		return
+	}
+	if fn := mainWin.OnRailPageChange; fn != nil {
+		fn(pageID)
 	}
 	a.CloseSettings()
 	mainWin.CmdK.Open = false
@@ -287,7 +293,11 @@ func (a *App) OpenPluginRailPage(pageID string) {
 // LeavePluginRailPage 退出主窗口当前插件活动栏独立页并回到聊天视图。
 func (a *App) LeavePluginRailPage() {
 	if a != nil {
-		a.MainWindow().ActivePluginRailPage = ""
+		mainWin := a.MainWindow()
+		mainWin.ActivePluginRailPage = ""
+		if fn := mainWin.OnRailPageChange; fn != nil {
+			fn("")
+		}
 		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 	}
 }

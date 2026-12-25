@@ -4,6 +4,7 @@ package sessionctl
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -15,15 +16,29 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/nativeui"
 )
 
-// ExportSessionMarkdown 经系统保存框导出单个会话为 Markdown。
+// ExportSessionMarkdown 经系统保存框导出单个会话为 Markdown（智能界面启用时同步带出用户修改过的值）。
 func (s *Controller) ExportSessionMarkdown(sessionID string) {
 	a := s.App
 	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || a.Host.SaveFileDialog == nil {
 		return
 	}
 	title := sanitizeFilename(s.SessionTitleByID(sessionID))
+	useNativeUI := a.NativeUIEnabled() && a.IsTopLevelSession(sessionID)
+	if useNativeUI {
+		if sum, ok := a.FindSession(sessionID); ok && strings.TrimSpace(sum.Steward) != "" {
+			useNativeUI = false
+		}
+	}
+	// 主线程先对内存中的界面状态拍值快照，后台协程绝不触碰 *state.App 或共享 BlockState 指针。
+	var memStates map[string]json.RawMessage
+	if useNativeUI {
+		if sv := a.Views[sessionID]; sv != nil {
+			memStates = snapshotNativeUIStates(sv.NativeUI.Raw, sv.NativeUI.Live)
+		}
+	}
 	rt, store, saveDlg := a.RT, a.RT.Data.Store, a.Host.SaveFileDialog
 	rt.Spawn(func() {
 		dst, err := saveDlg(mygo.SaveDialogOptions{
@@ -34,7 +49,29 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 		if err != nil || dst == "" {
 			return
 		}
-		md, err := store.ExportMarkdown(context.Background(), sessionID)
+		var transform func(seq int, text string) string
+		if useNativeUI {
+			stateRaws := map[string]json.RawMessage{}
+			if stored, lerr := store.LoadNativeUIStates(context.Background(), sessionID); lerr == nil {
+				for k, v := range stored {
+					stateRaws[k] = v
+				}
+			}
+			for k, v := range memStates {
+				stateRaws[k] = v
+			}
+			transform = func(seq int, text string) string {
+				return nativeui.RenderMarkdownForCopyAtLine(text, func(line int) *nativeui.BlockState {
+					key := fmt.Sprintf("seq:%d:idx:%d", seq, line)
+					raw, ok := stateRaws[key]
+					if !ok || len(raw) == 0 {
+						return nil
+					}
+					return nativeui.UnmarshalState(raw)
+				})
+			}
+		}
+		md, err := store.ExportMarkdownWithTransform(context.Background(), sessionID, transform)
 		if err == nil {
 			err = deskmedia.WriteFileAtomic(dst, []byte(md), 0o644)
 		}
@@ -52,6 +89,27 @@ func (s *Controller) ExportSessionMarkdown(sessionID string) {
 			})
 		})
 	})
+}
+
+func snapshotNativeUIStates(raws map[string]json.RawMessage, live map[string]*nativeui.BlockState) map[string]json.RawMessage {
+	if len(raws) == 0 && len(live) == 0 {
+		return nil
+	}
+	out := make(map[string]json.RawMessage, len(raws)+len(live))
+	for k, v := range raws {
+		if len(v) > 0 {
+			out[k] = append(json.RawMessage(nil), v...)
+		}
+	}
+	for k, st := range live {
+		if st == nil {
+			continue
+		}
+		if b := st.MarshalState(); len(b) > 0 {
+			out[k] = b
+		}
+	}
+	return out
 }
 
 // ExportSessionSQLite 经系统保存框导出单个会话为独立 SQLite 文件。

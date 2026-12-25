@@ -3,13 +3,16 @@ package sessionops
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/ui/engines/nativeui"
 )
 
 func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T) {
@@ -151,5 +154,75 @@ func TestRollbackRevertedDraftQuoteComparisonContracts(t *testing.T) {
 	rollbackRevertedDraft(aTransient, "s2", restoredMulti, prev)
 	if aTransient.SavedSessionDraft("s2").Text != prev.Text || !state.DraftQuotesEqual(aTransient.SavedSessionDraft("s2").Quotes, prev.Quotes) {
 		t.Fatalf("非激活会话仅瞬态字段不同时应判定未改动并回滚：got=%+v", aTransient.SavedSessionDraft("s2"))
+	}
+}
+
+func TestTruncateHistoryPrunesNativeUIMemoryAndStore(t *testing.T) {
+	ctx := context.Background()
+	st, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s1, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, txt := range []string{"u0", "a1"} {
+		if err := st.Append(ctx, s1.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: txt}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SaveNativeUIState(ctx, s1.ID, "seq:0:idx:1", json.RawMessage(`{"values":{"n":1}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveNativeUIState(ctx, s1.ID, "seq:1:idx:1", json.RawMessage(`{"values":{"n":8}}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir(), Store: st})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	oldLive := nativeui.NewBlockState()
+	oldLive.SetValue("n", float64(8))
+	keepLive := nativeui.NewBlockState()
+	keepLive.SetValue("n", float64(1))
+	view := &state.SessionView{
+		Id:       s1.ID,
+		Messages: []*state.ChatMessage{{Id: 1, Seq: 0, Mine: true, Text: "u0", Done: true}},
+		NativeUI: state.SessionNativeUIStates{
+			Loaded: true,
+			Raw: map[string]json.RawMessage{
+				"seq:0:idx:1": json.RawMessage(`{"values":{"n":1}}`),
+				"seq:1:idx:1": json.RawMessage(`{"values":{"n":8}}`),
+			},
+			Live: map[string]*nativeui.BlockState{
+				"seq:0:idx:1": keepLive,
+				"seq:1:idx:1": oldLive,
+			},
+		},
+	}
+	a := &state.App{RT: rt, CurrentID: s1.ID, Sessions: []session.Summary{s1}, Views: map[string]*state.SessionView{s1.ID: view}}
+	truncateHistory(a, view, 1, historyEdit{failureMessage: func(s string) string { return s }})
+
+	if _, ok := view.NativeUI.Raw["seq:1:idx:1"]; ok {
+		t.Fatalf("截断后内存 Raw 应删除 seq:1:idx:1，got=%v", view.NativeUI.Raw)
+	}
+	if _, ok := view.NativeUI.Live["seq:1:idx:1"]; ok {
+		t.Fatalf("截断后内存 Live 应删除 seq:1:idx:1，got=%v", view.NativeUI.Live)
+	}
+	if _, ok := view.NativeUI.Raw["seq:0:idx:1"]; !ok {
+		t.Fatalf("截断后低序号 Raw 应保留，got=%v", view.NativeUI.Raw)
+	}
+	if _, ok := view.NativeUI.Live["seq:0:idx:1"]; !ok {
+		t.Fatalf("截断后低序号 Live 应保留，got=%v", view.NativeUI.Live)
+	}
+	saved, err := st.LoadNativeUIStates(ctx, s1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := saved["seq:1:idx:1"]; ok {
+		t.Fatalf("截断后 SQLite 应删除 seq:1:idx:1，got=%v", saved)
+	}
+	if _, ok := saved["seq:0:idx:1"]; !ok {
+		t.Fatalf("截断后 SQLite 应保留 seq:0:idx:1，got=%v", saved)
 	}
 }
