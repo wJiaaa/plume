@@ -91,14 +91,24 @@ func TestSessionTitleOfferChipPopoverAcceptAndLocaleSwitch(t *testing.T) {
 		t.Fatalf("expected English chip label %q in %q", enChipLabel, tt.Texts())
 	}
 
-	// 点击芯片展开浮层并采纳建议标题。
+	// 点击芯片展开浮层并校验英文三枚操作按钮水平有序且互不重叠。
 	tt.Click(enChipLabel)
 	tt.Frame()
 
 	if !tt.HasText("重构缓存淘汰策略") {
 		t.Fatalf("expected proposed title in popover, got %q", tt.Texts())
 	}
-	acceptLabel := locales.In("en").TitleOfferAccept()
+	enMsgs := locales.In("en")
+	supRect, okSup := tt.Find(enMsgs.TitleOfferSuppress())
+	keepRect, okKeep := tt.Find(enMsgs.TitleOfferKeep())
+	acceptRect, okAccept := tt.Find(enMsgs.TitleOfferAccept())
+	if !okSup || !okKeep || !okAccept {
+		t.Fatalf("expected all popover actions visible: sup=%v keep=%v accept=%v", okSup, okKeep, okAccept)
+	}
+	if supRect.X+supRect.W > keepRect.X-1 || keepRect.X+keepRect.W > acceptRect.X-1 {
+		t.Fatalf("expected popover actions non-overlapping, got sup=%+v keep=%+v accept=%+v", supRect, keepRect, acceptRect)
+	}
+	acceptLabel := enMsgs.TitleOfferAccept()
 	tt.Click(acceptLabel)
 	tt.Frame()
 

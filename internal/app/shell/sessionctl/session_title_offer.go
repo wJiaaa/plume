@@ -17,13 +17,13 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 const (
-	titleOfferChipHeight   float32 = 24
-	titleOfferPopoverWidth float32 = 304
+	titleOfferChipHeight   float32 = theme.HeightXS
+	titleOfferDotSize      float32 = 5
+	titleOfferPopoverWidth float32 = 320
 )
 
 type titleOfferViewKey struct {
@@ -66,7 +66,7 @@ func (c *Controller) buildChatTitleOfferControl(
 			_ = a.Signals.Watch(kit.DomainOverlays)
 			return c.titleOfferOpen != nil && c.titleOfferOpen[keyPrefix]
 		}
-		accentCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
+		// 采用中性纸面细边胶囊配 5px 主题圆点，去掉高饱和蓝框与星光图标，避免在静谧顶栏中抢夺主标题层级。
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:   keyPrefix + "-title-offer-chip",
 			Label: locales.TitleOfferChipLabel,
@@ -77,38 +77,64 @@ func (c *Controller) buildChatTitleOfferControl(
 				return readMsgs().TitleOfferChipTooltip(key.proposedTitle)
 			},
 			TooltipPlacement: theme.TooltipBottom,
-			Tone:             primitive.ToneGhost,
-			Radius:           primitive.RadiusSM,
+			Tone:             primitive.ToneBare,
+			Radius:           primitive.RadiusPill,
 			Height:           titleOfferChipHeight,
-			Padding:          s.Padding(0, 7),
+			Padding:          s.Padding(0, 9, 0, 7),
 			Align:            s.Center,
+			PressScale:       theme.PressScaleDown,
 			Active:           openFn,
 			Expanded:         openFn,
 			HasExpanded:      true,
 			Ref:              &anchorHandle,
-			ExtraStyle: []s.Attr{
-				s.NoShrink(true),
+			ExtraStyle:       []s.Attr{s.NoShrink(true)},
+			SurfaceStyle: []s.Attr{
 				s.BorderWidth(1),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					open := openFn()
+					bg, border, fg := cur.Input, cur.Line, cur.InkMuted
+					hoverBg := cur.CardHover
+					if open {
+						bg, border, fg = cur.Elevated, cur.LineFloat, cur.Ink
+						hoverBg = cur.Elevated
+					}
+					// 因为设置了 PressScale + HasExpanded，ClickableBox 自动启用锚点隔离模式，
+					// 视觉层需使用 GroupHover/GroupPressed 响应外层按钮交互，确保浮层零抖动。
 					return s.Of(
-						s.Background(cur.Accent.Alpha(theme.Lerp(0.08, 0.14, cur.DarkMix))),
-						s.BorderColor(cur.Accent.Alpha(theme.Lerp(0.24, 0.34, cur.DarkMix))),
-						s.Hover(s.Background(cur.Accent.Alpha(theme.Lerp(0.14, 0.22, cur.DarkMix)))),
-						theme.HoverAttr(cur.Animating),
+						s.Background(bg),
+						s.BorderColor(border),
+						s.TextColor(fg),
+						s.GroupHover(
+							s.Background(hoverBg),
+							s.BorderColor(cur.LineFloat),
+							s.TextColor(cur.Ink),
+						),
+						s.GroupPressed(
+							s.Background(cur.Elevated),
+							s.BorderColor(cur.LineFloat),
+							s.TextColor(cur.Ink),
+						),
 					)
 				}),
 			},
 			OnClick: func() {
 				c.toggleTitleOfferPopover(cp, keyPrefix)
 			},
-			Children: func(_ primitive.InteractiveState) {
-				ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Icon(icons.Sparkles).Style(
-						s.Width(12), s.Height(12), s.TextColor(accentCol), s.NoShrink(true),
+			Children: func(st primitive.InteractiveState) {
+				ui.Row().Style(s.Align(s.Center), s.Gap(5)).Children(func() {
+					ui.Box().Key(keyPrefix+"-title-offer-dot").Style(
+						s.Width(titleOfferDotSize), s.Height(titleOfferDotSize),
+						s.Radius(titleOfferDotSize/2), s.NoShrink(true),
+						s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+							if st.Hovered() || st.Active() {
+								return cur.Accent
+							}
+							return cur.Accent.MixOklab(cur.InkMuted, theme.Lerp(0.18, 0.12, cur.DarkMix))
+						})),
 					)
 					ui.Text(locales.TitleOfferChipLabel).Style(
-						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-						s.TextColor(accentCol), s.SingleLine(true),
+						s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+						s.SingleLine(true),
 					)
 				})
 			},
@@ -149,75 +175,95 @@ func (c *Controller) buildTitleOfferPopover(
 		},
 		Body: func(_ ui.Element) {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(12, 14, 12, 14), s.Gap(10)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Icon(icons.Sparkles).Style(
-						s.Width(13), s.Height(13), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
-					)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 					primitive.Text(primitive.TextSpec{
 						Key:        keyPrefix + "-title-offer-head",
-						Size:       primitive.SizeCaption,
+						Size:       primitive.SizeLabel,
 						Weight:     theme.WeightMedium,
 						Tone:       primitive.TextMuted,
 						SingleLine: true,
 						Value:      locales.TitleOfferPopoverTitle,
 					})
+
+					ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+						primitive.Text(primitive.TextSpec{
+							Key:    keyPrefix + "-title-offer-proposed",
+							Size:   primitive.SizeTitle,
+							Weight: theme.WeightSemibold,
+							Tone:   primitive.TextInk,
+							Value:  func() string { return key.proposedTitle },
+						})
+						primitive.Text(primitive.TextSpec{
+							Key:        keyPrefix + "-title-offer-current",
+							Size:       primitive.SizeCaption,
+							Tone:       primitive.TextFaint,
+							SingleLine: true,
+							Value: func() string {
+								_ = a.Signals.Watch(kit.DomainSidebar)
+								curTitle := key.titleAtOffer
+								if sum, ok := a.FindSession(key.sid); ok && strings.TrimSpace(sum.Title) != "" {
+									curTitle = sum.Title
+								}
+								return readMsgs().TitleOfferCurrentLabel(curTitle)
+							},
+						})
+					})
 				})
 
-				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-					primitive.Text(primitive.TextSpec{
-						Key:    keyPrefix + "-title-offer-proposed",
-						Size:   primitive.SizeTitle,
-						Weight: theme.WeightSemibold,
-						Tone:   primitive.TextInk,
-						Value:  func() string { return key.proposedTitle },
-					})
-					primitive.Text(primitive.TextSpec{
-						Key:        keyPrefix + "-title-offer-current",
-						Size:       primitive.SizeCaption,
-						Tone:       primitive.TextFaint,
-						SingleLine: true,
-						Value: func() string {
-							_ = a.Signals.Watch(kit.DomainSidebar)
-							curTitle := key.titleAtOffer
-							if sum, ok := a.FindSession(key.sid); ok && strings.TrimSpace(sum.Title) != "" {
-								curTitle = sum.Title
-							}
-							return readMsgs().TitleOfferCurrentLabel(curTitle)
-						},
-					})
-				})
+				ui.Box().Style(
+					s.Width(s.Fill), s.Height(1),
+					s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+				)
 
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					action.Button(action.ButtonSpec{
-						Key:   keyPrefix + "-title-offer-accept",
-						Label: locales.TitleOfferAccept,
-						Icon:  icons.Check,
-						Tone:  action.TonePrimary,
-						Size:  action.SizeSM,
-						OnClick: func() {
-							c.AcceptTitleOffer(key.sid, key.ordinal)
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(8)).Children(func() {
+					// 使用负左边距抵消热区内边距，使文字左端与上方标题边缘像素级对齐。
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:        keyPrefix + "-title-offer-suppress",
+						Label:      locales.TitleOfferSuppress,
+						Tone:       primitive.ToneBare,
+						Radius:     primitive.RadiusSM,
+						Height:     theme.HeightSM,
+						Padding:    s.Padding(0, 6),
+						ShrinkZero: true,
+						ExtraStyle: []s.Attr{
+							s.Margin(0, 0, 0, -6),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(
+									s.TextColor(cur.InkFaint),
+									s.Hover(s.TextColor(cur.Ink), s.Background(cur.CardHover)),
+									s.Pressed(s.TextColor(cur.Ink), s.Background(cur.Elevated)),
+									theme.HoverAttr(cur.Animating),
+								)
+							}),
 						},
-					})
-					action.Button(action.ButtonSpec{
-						Key:   keyPrefix + "-title-offer-keep",
-						Label: locales.TitleOfferKeep,
-						Tone:  action.ToneGhost,
-						Size:  action.SizeSM,
-						OnClick: func() {
-							c.DismissTitleOffer(key.sid, key.ordinal, false)
-						},
-					})
-					ui.Spacer()
-					action.Button(action.ButtonSpec{
-						Key:   keyPrefix + "-title-offer-suppress",
-						Label: locales.TitleOfferSuppress,
-						Icon:  icons.BellOff,
-						Tone:  action.ToneGhost,
-						Size:  action.SizeSM,
 						OnClick: func() {
 							c.DismissTitleOffer(key.sid, key.ordinal, true)
 						},
+						Children: func(_ primitive.InteractiveState) {
+							ui.Text(locales.TitleOfferSuppress).Style(
+								s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightRegular), s.SingleLine(true),
+							)
+						},
+					})
+					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.NoShrink(true)).Children(func() {
+						action.Button(action.ButtonSpec{
+							Key:   keyPrefix + "-title-offer-keep",
+							Label: locales.TitleOfferKeep,
+							Tone:  action.ToneOutline,
+							Size:  action.SizeSM,
+							OnClick: func() {
+								c.DismissTitleOffer(key.sid, key.ordinal, false)
+							},
+						})
+						action.Button(action.ButtonSpec{
+							Key:   keyPrefix + "-title-offer-accept",
+							Label: locales.TitleOfferAccept,
+							Tone:  action.TonePrimary,
+							Size:  action.SizeSM,
+							OnClick: func() {
+								c.AcceptTitleOffer(key.sid, key.ordinal)
+							},
+						})
 					})
 				})
 			})
