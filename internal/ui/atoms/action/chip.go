@@ -92,11 +92,11 @@ func Chip(spec ChipSpec) ui.Element {
 			if spec.Icon != nil {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
 					ui.Icon(spec.Icon).Style(s.Width(12.5), s.Height(12.5), s.NoShrink(true))
-					ui.Text(spec.Label).Style(s.FontSize(fontSize), s.SingleLine(true))
+					ui.Text(spec.Label).Style(s.FontSize(fontSize), s.TextBoxTrim(s.TrimBoth), s.TextBoxEdge(s.EdgeIdeographic), s.SingleLine(true))
 				})
 				return
 			}
-			ui.Text(spec.Label).Style(s.FontSize(fontSize), s.SingleLine(true))
+			ui.Text(spec.Label).Style(s.FontSize(fontSize), s.TextBoxTrim(s.TrimBoth), s.TextBoxEdge(s.EdgeIdeographic), s.SingleLine(true))
 		},
 	})
 }
