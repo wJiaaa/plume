@@ -16,7 +16,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -233,8 +233,9 @@ func resumeNoteForStoppedTurn(m locales.Messages, view *state.SessionView, last 
 	return ""
 }
 
-// buildResumeRowFor 通过统一 L2 feedback.NoticeBar 渲染消息底部停机恢复轻提示条：
-// 异常停滞/上限/错误采用柔和琥珀告警态，用户中断采用中性暂停态，右侧使用明确文字动作按钮（零孤立圆点与裸图标）。
+// buildResumeRowFor 渲染消息底部的极简纯字停机恢复行：
+// 用户主动暂停采用零外框布局（极细双竖微标 + 静音说明 + 1px 细竖线 + 无描边纯字悬停动作），延续运行态轻盈呼吸感；
+// 异常停滞/上限/错误采用无描边极淡琥珀柔底 + 5px 状态点与同款纯字动作，杜绝套娃双框与多图标噪音。
 func (a *view) buildResumeRowFor(
 	cp *pane.ChatPane,
 	note string,
@@ -243,84 +244,174 @@ func (a *view) buildResumeRowFor(
 	readMsgs func() locales.Messages,
 	continueAction, retryAction, diagAction func(),
 ) {
-	tone := feedback.NoticeNeutral
-	icon := icons.Pause
-	switch stopReason {
-	case session.StopReasonStalled, session.StopReasonMaxTurns, session.StopReasonError:
-		tone = feedback.NoticeWarning
-		icon = icons.TriangleAlert
+	pal := theme.Reader()
+	isWarning := stopReason == session.StopReasonStalled ||
+		stopReason == session.StopReasonMaxTurns ||
+		stopReason == session.StopReasonError
+	hasActions := continueAction != nil || retryAction != nil || diagAction != nil
+
+	rowAttrs := []s.Attr{
+		s.AlignSelf(s.Start),
+		s.MaxWidth(s.Percent(100)),
+		s.MinHeight(26),
+		s.Align(s.Center),
+		s.Wrap(true),
+		s.GapX(theme.Space4),
+		s.GapY(theme.Space4),
 	}
-	spec := feedback.NoticeBarSpec{
-		Key:     paneScopedKey(cp, fmt.Sprintf("resume-%d", msgID)),
-		Tone:    tone,
-		Icon:    icon,
-		Text:    func() string { return note },
-		Compact: true,
-		Inline:  true,
+	if isWarning {
+		rowAttrs = append(rowAttrs,
+			s.Padding(5, 6, 5, 10),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				bg := cur.Warning.Alpha(theme.Lerp(0.06, 0.09, cur.DarkMix))
+				return s.Of(s.Radius(cur.RSM), s.Background(bg))
+			}),
+		)
 	}
-	actionCount := 0
-	for _, fn := range []func(){continueAction, retryAction, diagAction} {
-		if fn != nil {
-			actionCount++
-		}
-	}
-	switch {
-	case actionCount >= 2:
-		spec.Actions = func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-				if continueAction != nil {
-					action.Button(action.ButtonSpec{
-						Key:     paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)),
-						Label:   func() string { return readMsgs().ChatContinue() },
-						Tooltip: func() string { return readMsgs().ChatContinueTooltip() },
-						Icon:    icons.Play,
-						Tone:    action.ToneOutline,
-						Size:    action.SizeSM,
-						OnClick: continueAction,
-					})
+
+	ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
+		var rowEl, statusEl, actionsEl ui.Element
+		wrappedSig := ui.NewSignal(false)
+		if hasActions {
+			ui.AfterFrame(func() {
+				if !rowEl.Valid() || !statusEl.Valid() || !actionsEl.Valid() {
+					return
 				}
-				if retryAction != nil {
-					action.Button(action.ButtonSpec{
-						Key:     paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)),
-						Label:   func() string { return readMsgs().RetryConfirmButton() },
-						Tooltip: func() string { return readMsgs().ChatRegenerateTooltip() },
-						Icon:    icons.RotateCcw,
-						Tone:    action.ToneGhost,
-						Size:    action.SizeSM,
-						OnClick: retryAction,
-					})
+				rowR := rowEl.Bounds()
+				stR := statusEl.Bounds()
+				actR := actionsEl.Bounds()
+				if rowR.W <= 0 || stR.W <= 0 || actR.W <= 0 {
+					return
 				}
-				if diagAction != nil {
-					action.Button(action.ButtonSpec{
-						Key:     paneScopedKey(cp, fmt.Sprintf("resume-diag-%d", msgID)),
-						Label:   func() string { return readMsgs().ChatExportDiagnostic() },
-						Tooltip: func() string { return readMsgs().ChatExportDiagnosticTooltip() },
-						Icon:    icons.FileArchive,
-						Tone:    action.ToneGhost,
-						Size:    action.SizeSM,
-						OnClick: diagAction,
-					})
+				cur := wrappedSig.Peek()
+				next := cur
+				if !cur {
+					if actR.Y > stR.Y+8 {
+						next = true
+					}
+				} else if stR.H <= 22 && stR.W+actR.W+24 <= rowR.W {
+					// 预留 24px（含竖线宽度、间距与 8px 滞回带），避免容器临界宽度处隐藏/显现竖线来回抖动。
+					next = false
+				}
+				if next != cur {
+					wrappedSig.Set(next)
 				}
 			})
 		}
-	case continueAction != nil:
-		spec.ActionLabel = func() string { return readMsgs().ChatContinue() }
-		spec.ActionTooltip = func() string { return readMsgs().ChatContinueTooltip() }
-		spec.ActionIcon = icons.Play
-		spec.OnAction = continueAction
-	case retryAction != nil:
-		spec.ActionLabel = func() string { return readMsgs().RetryConfirmButton() }
-		spec.ActionTooltip = func() string { return readMsgs().ChatRegenerateTooltip() }
-		spec.ActionIcon = icons.RotateCcw
-		spec.OnAction = retryAction
-	case diagAction != nil:
-		spec.ActionLabel = func() string { return readMsgs().ChatExportDiagnostic() }
-		spec.ActionTooltip = func() string { return readMsgs().ChatExportDiagnosticTooltip() }
-		spec.ActionIcon = icons.FileArchive
-		spec.OnAction = diagAction
+
+		ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("resume-%d", msgID))).Ref(&rowEl).Style(rowAttrs...).Children(func() {
+			textTone := primitive.TextFaint
+			statusAlign := s.Center
+			if isWarning {
+				textTone = primitive.TextMuted
+				statusAlign = s.Start
+			}
+			ui.Row().Ref(&statusEl).Style(s.Align(statusAlign), s.Gap(theme.Space6), s.Shrink(1), s.MinWidth(0)).Children(func() {
+				if isWarning {
+					// 12.5px×1.4 首行几何中心为 6.25pt，叠加 0.75pt 中文字形光学下沉得到 7pt，保证单行与多行均贴合首行中线。
+					ui.Box().Style(
+						s.Width(5), s.Height(5), s.Radius(3), s.NoShrink(true),
+						s.Margin(7, 0, 0, 0),
+						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+					)
+				} else {
+					buildResumePauseMark(pal)
+				}
+				primitive.Text(primitive.TextSpec{
+					Value:      func() string { return note },
+					Size:       primitive.SizeSmall,
+					Tone:       textTone,
+					LineHeight: 1.4,
+					ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0)},
+				})
+			})
+			if !hasActions {
+				return
+			}
+			// 竖线左侧补 6px 外距配合 4px 行间距得到 10px 视觉留白，与右侧 4px 行间距加按钮 7px 左内边距（11px）光学对称；
+			// 视觉下沉 0.75pt 对齐中英文字形光学中线，窄容器换行到第二行时收起竖线，避免行首悬空残留分隔符。
+			ui.Show(func() bool { return !wrappedSig.Get() }, func() {
+				ui.Box().Style(
+					s.Width(1), s.Height(10), s.NoShrink(true),
+					s.Margin(0, 0, 0, theme.Space6),
+					s.Y(0.75),
+					s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+						if isWarning {
+							return cur.Warning.Alpha(theme.Lerp(0.22, 0.28, cur.DarkMix))
+						}
+						return cur.Line
+					})),
+				)
+			})
+			ui.Row().Ref(&actionsEl).Style(s.Align(s.Center), s.Gap(theme.Space2), s.Wrap(true), s.NoShrink(true)).Children(func() {
+				if continueAction != nil {
+					buildResumeTextAction(
+						paneScopedKey(cp, fmt.Sprintf("resume-cont-%d", msgID)),
+						func() string { return readMsgs().ChatContinue() },
+						func() string { return readMsgs().ChatContinueTooltip() },
+						true,
+						continueAction,
+					)
+				}
+				if retryAction != nil {
+					buildResumeTextAction(
+						paneScopedKey(cp, fmt.Sprintf("resume-retry-%d", msgID)),
+						func() string { return readMsgs().RetryConfirmButton() },
+						func() string { return readMsgs().ChatRegenerateTooltip() },
+						continueAction == nil,
+						retryAction,
+					)
+				}
+				if diagAction != nil {
+					buildResumeTextAction(
+						paneScopedKey(cp, fmt.Sprintf("resume-diag-%d", msgID)),
+						func() string { return readMsgs().ChatExportDiagnostic() },
+						func() string { return readMsgs().ChatExportDiagnosticTooltip() },
+						continueAction == nil && retryAction == nil,
+						diagAction,
+					)
+				}
+			})
+		})
+	})
+}
+
+func buildResumePauseMark(pal ui.Reader[theme.Palette]) {
+	barCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	// 因为中英文字形墨迹中线较行盒几何中心略低约 0.75pt，所以视觉微调下沉 0.75pt 与「已暂停」光学居中。
+	ui.Row().Style(s.Align(s.Center), s.Gap(2.5), s.NoShrink(true), s.Y(0.75)).Children(func() {
+		ui.Box().Style(s.Width(1.75), s.Height(9), s.Radius(1), s.Background(barCol))
+		ui.Box().Style(s.Width(1.75), s.Height(9), s.Radius(1), s.Background(barCol))
+	})
+}
+
+func buildResumeTextAction(key string, labelFn, tipFn func() string, primary bool, onClick func()) {
+	tone := primitive.ToneSubtle
+	weight := theme.WeightRegular
+	if primary {
+		tone = primitive.ToneGhost
+		weight = theme.WeightMedium
 	}
-	ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
-		feedback.NoticeBar(spec)
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        key,
+		Label:      labelFn,
+		Tooltip:    tipFn,
+		Tone:       tone,
+		Radius:     primitive.RadiusSM,
+		Height:     theme.HeightSM,
+		Padding:    s.Padding(0, 7),
+		ShrinkZero: true,
+		PressScale: theme.PressScaleDown,
+		OnClick:    onClick,
+		Children: func(st primitive.InteractiveState) {
+			primitive.Text(primitive.TextSpec{
+				Value:      labelFn,
+				Size:       primitive.SizeSmall,
+				Weight:     weight,
+				Color:      st.Fg,
+				SingleLine: true,
+			})
+		},
 	})
 }
 
