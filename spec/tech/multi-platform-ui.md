@@ -56,7 +56,7 @@
 | `TestTSXRailKeepAliveChromeLayoutMatrix` | `internal/app/shell/window_chrome_layout_test.go` | 常驻 TSX 插件独立页（借用右侧面板 + 3 个长标题标签）× 三端全矩阵：内容从 `y = 40` 下开始、标签不溢出且文字宽受上限约束、切走后不可见/不可点/读屏不可读、切回首帧不闪不移位且保活零重建。 |
 | `TestPanelMinWidthHeaderControlsVisibleAndClickable` | `internal/app/shell/window_chrome_layout_test.go` | Windows 与 Linux 在 1240/1000/900 宽下面板拖到最窄（对话与群聊页）：页签区宽 ≥ 24，「＋」、弹出、最大化完整可见可点且零重叠、不越界；上下堆叠时在卡片内。 |
 | `TestScopeSwitcherKeepsNaturalWidthWhenTabsOverflow` | `internal/app/shell/window_chrome_layout_test.go` | 宽度充足时项目切换器保持自然宽度；不足时先收缩切换器，标签区按总宽（上限单个最宽标签）预留且切换标签时切换器宽度不变。 |
-| `TestActiveTabPinnedWhileResizing` | `internal/app/shell/panel_tab_resize_test.go` | 三端 4 个长名标签依次选中 1–4，逐帧 1px/7px 拖分隔条、拖窗口边与拖侧栏：当帧标签与关闭按钮不越界、宽度单调且松手 3s 不漂移。 |
+| `TestActiveTabPinnedWhileResizing{Mac,Windows,LinuxRight}` | `internal/app/shell/panel_tab_resize_test.go` | 三端 4 个长名标签依次选中 1–4，逐帧 1px/7px 拖分隔条、拖窗口边与拖侧栏：当帧标签与关闭按钮不越界、宽度单调且松手 3s 不漂移。 |
 | `TestAudibleInlineTabFitsWithScopeSwitcher` | `internal/app/shell/panel_tab_resize_test.go` | Mac 群聊页长名可关闭且带声音内联标签在首/中/末位均完整落于标签区内，切换声音前后项目切换器宽度不变。 |
 | `TestPanelTabGeomMatchesLayout` / `TestPanelTabAlignX` | `internal/app/panel/frame/panel_header_tabs_test.go` | 估宽与实际布局误差 ≤ 0.5px（覆盖 8 短标签及图标/声音/关闭组合）；同帧对齐公式表格测试。 |
 | `TestMainWindowFramesAllPlatforms` | `internal/app/shell/chrome_frames_test.go` | 四平台全场景逐帧（16ms）：收放侧栏（含分组）、开合/最大化/还原面板（含中途反向与「环境」显隐次数）、拖分隔条与缩放窗口、更新按钮全生命周期（含群聊页与下载 1%–100% 定宽）、页面切换、常驻 TSX 独立页冻结与切回、Mac 进出全屏、窄窗抽屉及四态悬停/按下；检验不重叠、单向不反转、单帧不突跳、停稳 3s 无尾跳、悬停按下稳固。 |

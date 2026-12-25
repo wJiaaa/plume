@@ -114,6 +114,7 @@ func TestGroupLaterMemberWorksInOwnWorktreeAndOwnerMergesBack(t *testing.T) {
 	env.messages(g, 8)
 
 	// 项目目录空着时直接在项目目录里干，干完不用合回。
+	env.awaitIdle(g)
 	env.send(g, "@C 去 shop 收个尾")
 	sid := env.fake.awaitStart(t)
 	if l := launched(env); sid == sc.SessionID || l[len(l)-1].CWD != repo || l[len(l)-1].UseWorktree {
