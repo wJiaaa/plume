@@ -139,6 +139,15 @@ func (sb *Builder) addSpanWithEffect(text string, src, end int, exact bool, s St
 		radius = 2
 		padX = size * 0.125
 	}
+	if s.Background.A > 0 {
+		bg = s.Background
+		if s.Radius > 0 {
+			radius = s.Radius
+		}
+		if s.PadX > 0 {
+			padX = s.PadX
+		}
+	}
 	if s.Color.A > 0 {
 		col = s.Color
 	}

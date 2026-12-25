@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/ui/richtext"
+
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 )
@@ -245,5 +247,75 @@ func TestUserSpokenTextAndBubbleSessionChips(t *testing.T) {
 	}
 	if gotSessions[1].SessionID != sidDeleted || gotSessions[1].Title != "已归档的历史排查" || gotSessions[1].Exists {
 		t.Fatalf("已删会话芯片应回退历史快照标题并标记 Exists=false，got=%+v", gotSessions[1])
+	}
+}
+
+func TestSentTokenScannersAndReadablePreview(t *testing.T) {
+	rawSkillMsg := "$flows-role-comment 1\n\n<referenced_skills>\n以下为本次点名使用的本地技能文件，请先用 read 读取并遵循：\n- 技能 `flows-role-comment`：/tmp/skills/flows-role-comment/SKILL.md\n</referenced_skills>"
+	skills := ExtractReferencedSkills(rawSkillMsg)
+	ref, ok := skills["flows-role-comment"]
+	if !ok || ref.Name != "flows-role-comment" || !strings.HasSuffix(ref.Path, "SKILL.md") {
+		t.Fatalf("ExtractReferencedSkills 解析异常：got=%+v", skills)
+	}
+
+	// 1. $skill 扫描支持忽略大小写与中英文标点边界，且跳过反斜杠转义与粘连文本。
+	sample := `请用 $Flows-Role-Comment，跳过 \$flows-role-comment 和 foo$flows-role-comment 以及 $flows-role-commentX`
+	skSpans := FindSkillMentionSpans(sample, func(name string) (SentSkillRef, bool) {
+		r, hit := skills[strings.ToLower(name)]
+		return r, hit
+	})
+	if len(skSpans) != 1 || sample[skSpans[0].Start:skSpans[0].End] != "$Flows-Role-Comment" {
+		t.Fatalf("FindSkillMentionSpans 边界判定异常：got=%+v", skSpans)
+	}
+
+	// 2. @ 提及扫描支持相对路径、目录、带空格引号路径与中文成员，跳过邮箱、转义与 @session:。
+	atSample := `看下 @internal/app/foo.go，@docs/ @"dir/my file.md" @小明，忽略 a@b.com \@ghost @session:1234-5678`
+	atSpans := FindAtMentionSpans(atSample)
+	if len(atSpans) != 4 {
+		t.Fatalf("FindAtMentionSpans 应命中 4 项，got=%+v", atSpans)
+	}
+	wantTargets := []string{"internal/app/foo.go", "docs/", "dir/my file.md", "小明"}
+	for i, want := range wantTargets {
+		if atSpans[i].Target != want {
+			t.Fatalf("第 %d 项 @提及目标不符：got=%q want=%q", i, atSpans[i].Target, want)
+		}
+	}
+
+	// 3. 行首 /命令排除路径 /usr/local/bin。
+	if st, ed, name, hit := FindLeadingSlashCommandSpan("  /review 改动"); !hit || name != "review" || "  /review 改动"[st:ed] != "/review" {
+		t.Fatalf("行首 /review 未正确识别：st=%d ed=%d name=%q hit=%v", st, ed, name, hit)
+	}
+	if _, _, _, hit := FindLeadingSlashCommandSpan("/usr/local/bin/go version"); hit {
+		t.Fatal("Unix 路径 /usr/local/bin/go 不应误判为行首斜杠命令")
+	}
+
+	// 4. ResolveReadableSpokenText 同时剥离尾部注入块并把 @session:<id> 解码为可读标题。
+	sid := "11111111-2222-4333-8444-555555555555"
+	rawSess := "@session:" + sid + " 用 $flows-role-comment 对比\n\n<referenced_sessions>\n" +
+		`<session id="` + sid + `" title="旧会话快照标题" workspace="same">` + "\n</session>\n</referenced_sessions>"
+	readableLive := ResolveReadableSpokenText(rawSess, "", func(id string) (string, bool) {
+		if id == sid {
+			return "实时会话标题", true
+		}
+		return "", false
+	})
+	if readableLive != "@实时会话标题 用 $flows-role-comment 对比" {
+		t.Fatalf("在线会话预览解码异常：got=%q", readableLive)
+	}
+	readableFallback := ResolveReadableSpokenText(rawSess, "", nil)
+	if readableFallback != "@旧会话快照标题 用 $flows-role-comment 对比" {
+		t.Fatalf("离线快照会话预览解码异常：got=%q", readableFallback)
+	}
+
+	// 5. MatchComposerTokens 覆盖外部引擎 /命令、MCP 提示词与插件 $命令。
+	toks := MatchComposerTokens(
+		[]string{"review", "mcp:git:log", "deploy"},
+		[]string{"flows-role-comment", "plugin-cmd"},
+		0,
+		richtext.ParagraphStyle{},
+		"/mcp:git:log 配合 $plugin-cmd 与 $flows-role-comment",
+	)
+	if len(toks) != 3 {
+		t.Fatalf("MatchComposerTokens 应匹配 3 处命令/技能词元，got=%+v", toks)
 	}
 }

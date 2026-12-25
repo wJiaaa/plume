@@ -26,24 +26,9 @@ func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bo
 	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppFlags{})
 }
 
-// 只比较列表结构，避免无关信号重置 ui.List 的离屏行高估算。
+// 只比较已剥离易变字段的列表结构，复用 state.TranscriptItem.Equal 避免无关信号重置 ui.List 的离屏行高估算。
 func transcriptItemsEqual(left, right []state.TranscriptItem) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for index := range left {
-		first, second := &left[index], &right[index]
-		if first.Kind != second.Kind || first.Key != second.Key || first.TopGap != second.TopGap ||
-			first.Turn != second.Turn || first.RoundIdx != second.RoundIdx ||
-			first.WindowHiddenCount != second.WindowHiddenCount || first.WindowStepCount != second.WindowStepCount ||
-			first.Msg != second.Msg || first.ReplyDoc != second.ReplyDoc || first.ReplyChunkIdx != second.ReplyChunkIdx ||
-			first.ShowTimeSep != second.ShowTimeSep || first.GroupKey != second.GroupKey ||
-			first.Compaction != second.Compaction || first.FromModel != second.FromModel || first.ToModel != second.ToModel ||
-			!slices.Equal(first.TurnMessages, second.TurnMessages) {
-			return false
-		}
-	}
-	return true
+	return slices.EqualFunc(left, right, state.TranscriptItem.Equal)
 }
 
 type transcriptBuildOpts struct {
@@ -559,25 +544,6 @@ func newTranscriptChipRegistry() *transcriptChipRegistry {
 		text:  map[ui.Element]map[int]string{},
 		media: map[ui.Element]map[int]llm.Content{},
 	}
-}
-
-func mapChipOffsetsToImages(copyMap map[int]string, chipImages []*llm.Content) map[int]llm.Content {
-	offsets := make([]int, 0, len(copyMap))
-	for off := range copyMap {
-		offsets = append(offsets, off)
-	}
-	slices.Sort(offsets)
-	var out map[int]llm.Content
-	for idx, off := range offsets {
-		if idx >= len(chipImages) || chipImages[idx] == nil {
-			continue
-		}
-		if out == nil {
-			out = make(map[int]llm.Content, len(offsets))
-		}
-		out[off] = *chipImages[idx]
-	}
-	return out
 }
 
 func (a *view) copyDataForTranscriptSelection(

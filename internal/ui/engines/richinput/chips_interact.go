@@ -147,6 +147,11 @@ func (s *State) MaterializeRawTokenChipsInDoc(chips []InlineChip, availW, fontSi
 				if anchor == caret && caret > startR && caret < endR {
 					continue
 				}
+				// 因为 $技能名 可能存在短名是长名前缀的情况（如 $flows 与 $flows-role-comment），
+				// 所以光标停在词元末尾且后无边界字符时暂不抢先芯片化，待输入空白/标点或点选补全后再转换。
+				if anchor == caret && caret == endR && hit.End == len(r.Text) && strings.HasPrefix(hit.Chip.RawToken, "$") {
+					continue
+				}
 				ops = append(ops, rawChipOp{start: startR, end: endR, chip: hit.Chip, base: r.Attributes})
 			}
 			pos += runLen

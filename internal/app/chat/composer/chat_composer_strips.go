@@ -32,11 +32,12 @@ type composerChipsSnap struct {
 	quoteCount     int
 	quotePreviewID string
 	sessionSig     uint64
+	skillSig       uint64
 	locale         string
 	sid            string
 }
 
-func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, loc, sid string) composerChipsSnap {
+func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, ac *state.ComposerAutocompleteState, loc, sid string) composerChipsSnap {
 	return composerChipsSnap{
 		attVer:         draft.AttachmentChips.Version,
 		quoteVer:       draft.QuoteChips.Version,
@@ -44,32 +45,26 @@ func (a *view) readComposerChipsSnap(draft *pane.ComposerDraftState, loc, sid st
 		quoteCount:     len(draft.Quotes),
 		quotePreviewID: draft.QuotePreviewID,
 		sessionSig:     a.sessionChipsSignatureFor(draft, locales.In(loc)),
+		skillSig:       a.skillChipsSignatureFor(draft, ac),
 		locale:         loc,
 		sid:            sid,
 	}
 }
 
-func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, m locales.Messages) []richinput.InlineChip {
+func (a *view) buildComposerInlineChipsFor(draft *pane.ComposerDraftState, ac *state.ComposerAutocompleteState, m locales.Messages) []richinput.InlineChip {
 	attChips := a.buildInlineAttachmentChipsFor(draft, m)
 	quoteChips := draft.InlineQuoteChips(icons.QuoteOpen)
 	sessChips := a.buildInlineSessionChipsFor(draft, m)
-	total := len(attChips) + len(quoteChips) + len(sessChips)
+	skillChips := a.buildInlineSkillChipsFor(draft, ac)
+	total := len(attChips) + len(quoteChips) + len(sessChips) + len(skillChips)
 	if total == 0 {
 		return nil
-	}
-	if len(attChips) == total {
-		return attChips
-	}
-	if len(quoteChips) == total {
-		return quoteChips
-	}
-	if len(sessChips) == total {
-		return sessChips
 	}
 	out := make([]richinput.InlineChip, 0, total)
 	out = append(out, attChips...)
 	out = append(out, quoteChips...)
 	out = append(out, sessChips...)
+	out = append(out, skillChips...)
 	return out
 }
 func (a *view) materializePendingQuotesFor(pc paneComposer, cardW float32) bool {
@@ -102,7 +97,7 @@ func (a *view) reconcileQuotesFromEditorFor(pc paneComposer) {
 }
 func (a *view) pruneRemovedQuoteChipsFor(pc paneComposer, cardW float32, m locales.Messages) bool {
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	if !pc.draft.PruneRemovedQuoteChips(a.buildComposerInlineChipsFor(pc.draft, m), availW, fontSize, lineH) {
+	if !pc.draft.PruneRemovedQuoteChips(a.buildComposerInlineChipsFor(pc.draft, pc.ac, m), availW, fontSize, lineH) {
 		return false
 	}
 	a.syncDraftCrossWindow(pc)
@@ -147,7 +142,7 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 		a.clearPaneAnchor(pc.cp)
 	}
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	draft.ComposerField.SyncChipsInDoc(a.buildComposerInlineChipsFor(draft, locales.In(locale)), true, availW, fontSize, lineH, &draft.Input)
+	draft.ComposerField.SyncChipsInDoc(a.buildComposerInlineChipsFor(draft, pc.ac, locales.In(locale)), true, availW, fontSize, lineH, &draft.Input)
 	draft.SyncInsertedChips()
 	draft.QuoteChips.Version++
 	a.syncDraftCrossWindow(pc)

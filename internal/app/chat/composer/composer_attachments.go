@@ -355,7 +355,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m)
+	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 	a.app.Signals.Notify(kit.DomainComposer)
@@ -393,7 +393,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 	draft.Attachments = next
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m)
+	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
@@ -415,7 +415,7 @@ func (a *view) syncAttachmentLocaleOnChangeFor(loc string, pc paneComposer, card
 	relabelPendingAttachments(draft.Attachments, m)
 	draft.AttachmentChips.Version++
 	availW, fontSize, lineH := a.composerChipMetrics(cardW)
-	chips := a.buildComposerInlineChipsFor(draft, m)
+	chips := a.buildComposerInlineChipsFor(draft, pc.ac, m)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
 }
@@ -442,14 +442,13 @@ func (a *view) checkSentPathExists(m locales.Messages, label, name, srcPath stri
 	return true
 }
 
-func (a *view) appendPluginDollarCommandItems(out []state.AcItem, m locales.Messages, q string) []state.AcItem {
+func (a *view) appendPluginDollarCommandItemsScored(out []scoredAcItem, m locales.Messages, qm acQueryMatcher) []scoredAcItem {
 	if a.host.DollarCommands == nil {
 		return out
 	}
 	for _, entry := range a.host.DollarCommands(m) {
-		_, hitName := acMatchScore(q, entry.Name)
-		_, hitDesc := acMatchScore(q, entry.Description)
-		if q != "" && !hitName && !hitDesc {
+		rank, ok := acSkillMatchRank(qm, entry.Name, entry.Description)
+		if !ok {
 			continue
 		}
 		subtitle := entry.Description
@@ -458,10 +457,13 @@ func (a *view) appendPluginDollarCommandItems(out []state.AcItem, m locales.Mess
 		} else if subtitle == "" {
 			subtitle = entry.ArgumentHint
 		}
-		out = append(out, state.AcItem{
-			Id: "ext-dollar-" + entry.Source + "-" + entry.Name, GroupKey: "custom", Group: m.CmdGroupCustom(),
-			Kind: state.AcKindCommand, Title: "$" + entry.Name, Subtitle: subtitle,
-			Badge: entry.Source, Insert: "$" + entry.Name, CommandName: entry.Name, Icon: icons.Terminal,
+		out = append(out, scoredAcItem{
+			item: state.AcItem{
+				Id: "ext-dollar-" + entry.Source + "-" + entry.Name, GroupKey: "custom", Group: m.CmdGroupCustom(),
+				Kind: state.AcKindCommand, Title: "$" + entry.Name, Subtitle: subtitle,
+				Badge: entry.Source, Insert: "$" + entry.Name, CommandName: entry.Name, Icon: icons.Terminal,
+			},
+			rank: rank,
 		})
 	}
 	return out

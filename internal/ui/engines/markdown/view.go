@@ -53,14 +53,15 @@ type Options struct {
 	allowRemote  atomic.Bool
 
 	// 代码块、数学公式、HTML 与通用块级接管钩子（代码块钩子每块仅运行一次）。
-	CodeBlock  func(b *CodeBlockView)
-	Code       map[string]func(b *CodeBlockView)
-	WrapCode   bool
-	Math       func(tex string)
-	InlineMath func(tex string, size float32) (InlineObject, bool)
-	HTML       func(html string)
-	Block      func(d *parser.Document, i int) bool
-	BlockKinds uint32
+	CodeBlock    func(b *CodeBlockView)
+	Code         map[string]func(b *CodeBlockView)
+	WrapCode     bool
+	Math         func(tex string)
+	InlineMath   func(tex string, size float32) (InlineObject, bool)
+	InlineTokens func(text string, docOffset int) []InlineToken
+	HTML         func(html string)
+	Block        func(d *parser.Document, i int) bool
+	BlockKinds   uint32
 
 	// 流式揭示节奏与跨视图选区共享。
 	Reveal         *Reveal
@@ -353,6 +354,10 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	ext := o.Extensions
 	if ext == 0 {
 		ext = parser.Default
+	}
+	// 启用自定义行内词元扫描时关闭 GitHub 风格 ExtMentions，避免 @session:id 或 @path/file 被拆成零散节点。
+	if o.InlineTokens != nil {
+		ext &^= parser.ExtMentions
 	}
 	var initTh *Theme
 	if o.Theme != nil {

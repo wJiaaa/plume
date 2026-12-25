@@ -47,6 +47,7 @@ type (
 	RiseParams       = syntax.RiseParams
 	StreamTextConfig = syntax.StreamTextConfig
 	InlineObject     = syntax.InlineObject
+	InlineToken      = syntax.InlineToken
 	HTMLAlign        = syntax.HTMLAlign
 	HTMLContainer    = syntax.HTMLContainer
 	HTMLDetails      = syntax.HTMLDetails

@@ -374,3 +374,53 @@ func TestStoreOnInitialTitleHook(t *testing.T) {
 		t.Fatalf("取消订阅后仍收到回调：got=%v canceledCalls=%d", got, canceledCalls)
 	}
 }
+
+func TestDeriveInitialTitleStripsInjectedBlocksAndDecodesSessionMention(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	refID := "e75c342d-96dc-4c78-816c-80e72b4834d5"
+	sess1, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawWithSession := "@session:" + refID + " 对比排查结论\n\n<referenced_sessions>\n" +
+		`<session id="` + refID + `" title="沙箱权限排查" workspace="same">` + "\n</session>\n</referenced_sessions>"
+	if err := store.Append(ctx, sess1.ID, llm.Message{
+		Role:        llm.RoleUser,
+		DisplayText: "@session:" + refID + " 对比排查结论",
+		Content:     []llm.Content{{Type: "text", Text: rawWithSession}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sum1, err := store.Get(ctx, sess1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sum1.Title, refID) || !strings.Contains(sum1.Title, "沙箱权限排查") || !strings.Contains(sum1.Title, "对比排查结论") {
+		t.Fatalf("含 @session 引用首条消息的初始标题应替换为可读标题且不含裸 UUID，got=%q", sum1.Title)
+	}
+
+	sess2, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawWithSkill := "$demo-skill 检查构建\n\n<referenced_skills>\n以下为本次点名使用的本地技能文件：\n- 技能 `demo-skill`：/tmp/demo/SKILL.md\n</referenced_skills>"
+	if err := store.Append(ctx, sess2.ID, llm.Message{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: rawWithSkill}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sum2, err := store.Get(ctx, sess2.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sum2.Title, "<referenced_skills>") || sum2.Title != "$demo-skill 检查构建" {
+		t.Fatalf("缺失 DisplayText 时初始标题也应剥离 referenced_skills，got=%q", sum2.Title)
+	}
+}

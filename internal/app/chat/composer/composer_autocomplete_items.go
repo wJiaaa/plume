@@ -344,17 +344,15 @@ func (a *view) buildAutocompleteItemsWithSigFor(
 		if isSub && !isSide {
 			return nil
 		}
-		var out []state.AcItem
+		scored := make([]scoredAcItem, 0, len(ac.Skills))
 		for _, sk := range ac.Skills {
 			item := newSkillAcItem("skill-", sk, m)
-			if _, ok := acMatchScoreTarget(qm, sk.Name); !ok {
-				if _, ok2 := acMatchScoreTarget(qm, item.Subtitle); !ok2 {
-					continue
-				}
+			if rank, ok := acSkillMatchRank(qm, sk.Name, item.Subtitle); ok {
+				scored = append(scored, scoredAcItem{item: item, rank: rank})
 			}
-			out = append(out, item)
 		}
-		return a.appendPluginDollarCommandItems(out, m, q)
+		scored = a.appendPluginDollarCommandItemsScored(scored, m, qm)
+		return rankScoredAcItems(scored, qm.lower != "")
 
 	case state.TriggerAt:
 		fileItems := a.atFileAcItemsFor(pc, m, q, qm, touchedSig, hasTouchedSig)
@@ -485,4 +483,58 @@ func appendAtCompactItem(out []state.AcItem, m locales.Messages, q string) []sta
 		Title: "@compact", Subtitle: sub, Badge: m.AcBadgeBuiltin(),
 		Insert: "@compact", CommandName: "compact", Icon: icons.Minimize2,
 	})
+}
+
+type scoredAcItem struct {
+	item state.AcItem
+	rank int
+}
+
+// acSkillMatchRank 对 $ 技能与插件命令执行 6 档相关性打分（数值越小越靠前）：
+// 0 精确名、1 名前缀、2 名称分段前缀（-/:/_）、3 名称包含、4 名称子序列、5 说明连续子串；
+// 说明字段仅匹配连续子串，避免长英文描述因散落字母子序列压过真实技能名。
+func acSkillMatchRank(qm acQueryMatcher, name, description string) (int, bool) {
+	if qm.lower == "" {
+		return 0, true
+	}
+	nameLower := strings.ToLower(name)
+	switch {
+	case nameLower == qm.lower:
+		return 0, true
+	case strings.HasPrefix(nameLower, qm.lower):
+		return 1, true
+	}
+	for _, seg := range strings.FieldsFunc(nameLower, func(r rune) bool {
+		return r == '-' || r == ':' || r == '_'
+	}) {
+		if strings.HasPrefix(seg, qm.lower) {
+			return 2, true
+		}
+	}
+	if strings.Contains(nameLower, qm.lower) {
+		return 3, true
+	}
+	if _, ok := acMatchScorePrepped(qm, nameLower, nameLower); ok {
+		return 4, true
+	}
+	if strings.Contains(strings.ToLower(description), qm.lower) {
+		return 5, true
+	}
+	return -1, false
+}
+
+func rankScoredAcItems(scored []scoredAcItem, hasQuery bool) []state.AcItem {
+	if len(scored) == 0 {
+		return nil
+	}
+	if hasQuery {
+		sort.SliceStable(scored, func(i, j int) bool {
+			return scored[i].rank < scored[j].rank
+		})
+	}
+	out := make([]state.AcItem, len(scored))
+	for i, sc := range scored {
+		out[i] = sc.item
+	}
+	return out
 }

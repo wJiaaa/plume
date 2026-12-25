@@ -96,6 +96,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	sb.SettledBefore = st.settledBefore
 	sb.Notes = st.noteNumber
 	sb.Math, sb.LinkIcon, sb.Image = st.o.InlineMath, st.o.LinkIcon, st.inlineImage
+	sb.InlineTokens = st.o.InlineTokens
 	if st.th.KbdBorder.IsSet() {
 		sb.Kbd = st.kbdObject
 	} else {
@@ -178,6 +179,13 @@ func (st *viewState) syncPieces(r *blockRow, j int) {
 	} else if !same {
 		r.pieces.Set(rows)
 	}
+	if r.textEl.Valid() {
+		for _, obj := range r.para.Objects {
+			if obj.OnMount != nil {
+				obj.OnMount(r.textEl, obj.Rune)
+			}
+		}
+	}
 }
 
 func (row *pieceRow) shows(sp pieceSpec) bool {
@@ -187,6 +195,9 @@ func (row *pieceRow) shows(sp pieceSpec) bool {
 		}
 	}
 	if sp.kind&pieceObject != 0 {
+		if sp.obj.Build != nil || row.obj.Build != nil {
+			return false
+		}
 		return sp.size == row.sz
 	}
 	return slices.EqualFunc(sp.spans, row.cur, sameSpan)
@@ -339,6 +350,10 @@ func (st *viewState) piece(r *blockRow, row *pieceRow) {
 		}
 		return
 	}
+	if row.obj.Build != nil {
+		row.obj.Build()
+		return
+	}
 	isLink := row.kind&pieceLink != 0
 	look := func(sz [3]float32) style.Attr {
 		s := style.Of(style.Width(sz[0]), style.Height(sz[1]+sz[2]), style.NoShrink(true))
@@ -487,6 +502,11 @@ func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
 		})
 	}).Style(s)
 	r.textEl = el
+	for _, obj := range r.para.Objects {
+		if obj.OnMount != nil {
+			obj.OnMount(el, obj.Rune)
+		}
+	}
 	st.attachParagraphStreamOverlay(r, el)
 	st.ensureWrappedLinkPointerTrack(r)
 	st.note(el, r, nil, -1)

@@ -30,6 +30,11 @@ func (sb *Builder) inlines(from, to int, s Style) {
 				}
 			}
 			exact := n.End-n.Start == len(n.Text) && sb.Doc.Source()[n.Start:n.End] == n.Text
+			if exact && sb.InlineTokens != nil && !hs.InLink && !hs.Code && !hs.Kbd {
+				if sb.addPlainTextWithTokens(n, hs, link) {
+					continue
+				}
+			}
 			sb.addPlainText(n, exact, hs, link)
 		case parser.SoftBreak:
 			if sb.HardBreaks {
@@ -299,6 +304,76 @@ func (sb *Builder) kbdObject(n *parser.Inline, s Style, link int) bool {
 	sb.pushSpan(link, sp, false, 0)
 	p.Marks = append(p.Marks, RunMark{Rune: p.Runes, Src: n.Start, End: n.End})
 	p.Runes++
+	return true
+}
+
+func (sb *Builder) addPlainTextWithTokens(n *parser.Inline, s Style, link int) bool {
+	toks := sb.InlineTokens(n.Text, n.Start)
+	if len(toks) == 0 {
+		return false
+	}
+	size := sb.Theme.FontSize
+	if s.Size != 0 {
+		size = s.Size
+	}
+	cursor := 0
+	for _, tok := range toks {
+		if tok.Start < cursor || tok.End <= tok.Start || tok.End > len(n.Text) {
+			continue
+		}
+		if tok.Start > cursor {
+			sub := parser.Inline{
+				Kind:  parser.Text,
+				Text:  n.Text[cursor:tok.Start],
+				Start: n.Start + cursor,
+				End:   n.Start + tok.Start,
+			}
+			sb.addPlainText(&sub, true, s, link)
+		}
+		srcStart, srcEnd := n.Start+tok.Start, n.Start+tok.End
+		if tok.Build != nil {
+			p := sb.p
+			p.Objects = append(p.Objects, MathObject{
+				Rune:     p.Runes,
+				Src:      srcStart,
+				End:      srcEnd,
+				CopyText: tok.CopyText,
+				Build:    tok.Build,
+				OnMount:  tok.OnMount,
+			})
+			sp := ui.Span{Text: "\uFFFC", ObjectWidth: 1, ObjectHeight: 1, Style: style.FontSize(size)}
+			sb.pushSpan(link, sp, false, 0)
+			p.Marks = append(p.Marks, RunMark{Rune: p.Runes, Src: srcStart, End: srcEnd})
+			p.Runes++
+		} else {
+			ts := s
+			if tok.Color.A > 0 {
+				ts.Color = tok.Color
+			}
+			if tok.Background.A > 0 {
+				ts.Background = tok.Background
+				ts.Radius = tok.Radius
+				ts.PadX = tok.PadX
+			}
+			if tok.Weight > 0 {
+				ts.Weight = tok.Weight
+			}
+			sb.add(n.Text[tok.Start:tok.End], srcStart, srcEnd, true, ts, link)
+		}
+		cursor = tok.End
+	}
+	if cursor == 0 {
+		return false
+	}
+	if cursor < len(n.Text) {
+		sub := parser.Inline{
+			Kind:  parser.Text,
+			Text:  n.Text[cursor:],
+			Start: n.Start + cursor,
+			End:   n.End,
+		}
+		sb.addPlainText(&sub, true, s, link)
+	}
 	return true
 }
 

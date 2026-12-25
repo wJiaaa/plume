@@ -281,7 +281,7 @@ func TestTranscriptWindowQuestionNavCrossWindowJump(t *testing.T) {
 	if start != 15 || end != 25 {
 		t.Fatalf("预期默认窗 (15,25)，got (%d,%d)", start, end)
 	}
-	qs := collectNavQuestionsFor(msgs, items, sv.Messages)
+	qs := collectNavQuestionsFor(msgs, items, sv.Messages, nil)
 	if len(qs) != 25 {
 		t.Fatalf("问题导航应采集全部 25 个提问，got %d", len(qs))
 	}

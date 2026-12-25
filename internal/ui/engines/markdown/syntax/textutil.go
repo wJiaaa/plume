@@ -17,6 +17,23 @@ type InlineObject struct {
 	Draw                 func(p *ui.Painter, r ui.Rect)
 }
 
+// InlineToken 描述 Markdown 普通正文节点中的业务行内词元（自定义交互组件或行内着色）。
+// Start 与 End 为相对于当前纯文本节点 Text 的 UTF-8 字节偏移；
+// Build 非 nil 时该区间以原子组件原位嵌入 ui.RichText，复制时还原 CopyText（空则还原原文）；
+// Build 为 nil 时按 Color/Background/Radius/PadX/Weight 对原文区间直接着色。
+type InlineToken struct {
+	Start      int
+	End        int
+	CopyText   string
+	Build      func()
+	OnMount    func(paraEl ui.Element, runeOffset int)
+	Color      Color
+	Background Color
+	Radius     float32
+	PadX       float32
+	Weight     int
+}
+
 // LinePad returns how many spaces a code line starts with that are not
 // the source's at, standing for a tab partly taken by indentation.
 func LinePad(src, line string, at int) int {

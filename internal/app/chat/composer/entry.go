@@ -80,6 +80,7 @@ type TurnQueueHost struct {
 	SendQueueItemNow        func(v *state.SessionView, itemID string)
 	RemoveQueueItem         func(v *state.SessionView, itemID string)
 	EditQueueItem           func(v *state.SessionView, itemID string)
+	OnHumanComposerAccepted func(sessionID, raw string)
 }
 
 // PluginSlotsHost 封装输入框上方扩展槽、工具栏项、提示条、@提及、斜杠/美元命令与排队动作的插件窄回调契约。
@@ -219,9 +220,7 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	if pc.cp.Child.SteerMode {
 		deliver, later = commands.DeliverySteer, false
 	}
-	if a.host.SendMessageToViewWithDelivery(targetView, false, raw, atts, qs, deliver, later) {
-		clearDraft()
-	}
+	a.submitChildExpandedMessage(pc, targetView, sid, raw, atts, qs, deliver, later, clearDraft)
 }
 
 // ApplyScannedLocalExtensions 将后台扫描得到的本地命令与技能写回当前上下文缓存。

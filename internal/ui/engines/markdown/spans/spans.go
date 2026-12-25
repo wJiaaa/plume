@@ -44,9 +44,13 @@ type RunMark struct {
 // MathObject is math within a paragraph that Options.InlineMath made an
 // object of: its rune, the source of the math, delimiters included, and
 // how it draws. A link's icon (Options.LinkIcon) is one with no source.
+// Build 非 nil 时表示宿主在 RichText 内自建的交互组件（如内联芯片）。
 type MathObject struct {
 	Rune, Src, End int
+	CopyText       string
 	Draw           func(p *ui.Painter, r ui.Rect)
+	Build          func()
+	OnMount        func(paraEl ui.Element, runeOffset int)
 }
 
 // Para is what a paragraph, heading or cell shows.
@@ -90,6 +94,9 @@ type Style struct {
 	// Heading keeps strong text at its heading's weight.
 	Heading, Strong     bool
 	Color               syntax.Color
+	Background          syntax.Color
+	Radius              float32
+	PadX                float32
 	Size                float32
 	Font                string
 	LetterSpacing       float32
@@ -128,6 +135,8 @@ type Builder struct {
 	Image func(n *parser.Inline, size float32) (syntax.InlineObject, bool)
 	// Kbd makes bordered keycap inline objects for <kbd> runs when Theme.KbdBorder is set.
 	Kbd func(text string, size float32) (syntax.InlineObject, bool)
+	// InlineTokens 扫描普通纯文本节点中的业务词元（如内联芯片、技能、文件/成员提及或命令高亮）。
+	InlineTokens func(text string, docOffset int) []syntax.InlineToken
 	// Resolve makes mentions, references and code links (Options.Resolve
 	// and CodeLink), and Resolvers says which of those are set.
 	Resolve   func(in parser.Inline) (string, bool)

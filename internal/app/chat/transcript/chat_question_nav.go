@@ -85,7 +85,7 @@ func truncateUTF8Runes(str string, maxRunes int) string {
 	return str
 }
 
-func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem, messages []*state.ChatMessage) []navQuestion {
+func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem, messages []*state.ChatMessage, resolveSession kit.SessionRefResolver) []navQuestion {
 	itemIdxByMsgID := make(map[int]int, len(items))
 	for idx, it := range items {
 		if it.Kind == state.ItemUser && it.Msg != nil && !it.Msg.Steered {
@@ -113,7 +113,7 @@ func collectNavQuestionsFor(msgs locales.Messages, items []state.TranscriptItem,
 			}
 			out = append(out, navQuestion{
 				itemIdx: itemIdx, msgID: u.Id, roundIdx: roundIdx,
-				text:   kit.MessagePreviewFallback(u.SpokenText(), u.Images, u.FileRefs, msgs),
+				text:   kit.MessagePreviewFallback(kit.ResolveReadableSpokenText(u.Text, u.DisplayText, resolveSession), u.Images, u.FileRefs, msgs),
 				answer: truncateUTF8Runes(ans, 600),
 			})
 		}
@@ -186,7 +186,7 @@ func (a *view) buildQuestionNavFor(
 		if userCount < 2 {
 			return nil
 		}
-		if qs := collectNavQuestionsFor(readMsgs(), sn.items, view.Messages); len(qs) >= 2 {
+		if qs := collectNavQuestionsFor(readMsgs(), sn.items, view.Messages, a.resolveBubbleSessionFor(readMsgs())); len(qs) >= 2 {
 			rewriteNavQuestionText(cp, qs, view.Messages, readMsgs())
 			return qs
 		}

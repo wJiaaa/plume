@@ -2,7 +2,6 @@
 package composer
 
 import (
-	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -21,7 +20,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/engines/nativeui"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -188,20 +186,6 @@ func resetQueueDrag(view *state.SessionView) {
 	view.QueueDragID = ""
 	view.QueueDragDeltaY = 0
 }
-func queueItemPreview(q session.QueueItem, m locales.Messages) string {
-	preview := cmp.Or(strings.TrimSpace(q.Preview), strings.TrimSpace(q.DisplayText))
-	if preview == "" {
-		clean, _ := nativeui.StripInterfaceValues(q.Text)
-		preview = strings.TrimSpace(clean)
-	}
-	if nl := strings.IndexAny(preview, "\r\n"); nl >= 0 {
-		preview = preview[:nl]
-	}
-	if preview == "" && len(q.Attachments) > 0 {
-		return m.ChatQueueAttachmentsPreview(len(q.Attachments))
-	}
-	return preview
-}
 func queueRowDragOffset(view *state.SessionView, idx int, steered bool, rowH float32) float32 {
 	if !view.QueueDragging || steered {
 		return 0
@@ -243,7 +227,7 @@ func (a *view) buildQueueItemRow(
 					idx:          idx,
 					steeredCount: steeredCount,
 					totalCount:   len(human),
-					preview:      queueItemPreview(q, readMsgs()),
+					preview:      a.queueItemPreview(q, readMsgs()),
 					text:         q.Text,
 				}
 			}
@@ -321,9 +305,8 @@ func (a *view) buildQueueItemRow(
 				palAccent(pal), false,
 			)
 		})
-		ui.Text(func() string { return snapMemo.Get().preview }).Style(
-			s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium),
-			s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		ui.Spans(func() []ui.Span { return buildQueuePreviewSpans(snapMemo.Get().preview, pal) }).Style(
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		a.buildQueueRowActions(view, pc, itemID, snapMemo, readMsgs, pal)
 	})

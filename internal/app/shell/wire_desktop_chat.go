@@ -37,6 +37,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
+	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
@@ -194,9 +195,43 @@ func (a *app) wireChatHosts() {
 		OpenMemoryPreview:     bind2(s, turnhost.OpenMemoryFilePreview),
 		MediaThumbBitmapState: mediaThumb,
 		SubmitInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) {
-			sessionops.SubmitInlineEditFor(s, paneSID(cp), msg, func(app *state.App, sid string, m *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
-				turnhost.RequestEditResendWithFilesFor(app, &a.turnHost, sid, m, edited, fb)
-			}, a.turns.TruncateAndRunTurn)
+			sid := paneSID(cp)
+			if msg == nil {
+				return
+			}
+			rawEdited := strings.TrimSpace(msg.InlineEditDraft)
+			dispatchSubmit := func(expanded string) {
+				msg.InlineEditDraft = expanded
+				if rawEdited != "" && strings.Contains(rawEdited, "@session:") {
+					a.turns.GrantPeerSessionsFromRaw(sid, rawEdited)
+				}
+				sessionops.SubmitInlineEditFor(s, sid, msg, func(app *state.App, targetSID string, m *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
+					turnhost.RequestEditResendWithFilesFor(app, &a.turnHost, targetSID, m, edited, fb)
+				}, a.turns.TruncateAndRunTurn)
+			}
+			if rawEdited == "" {
+				dispatchSubmit("")
+				return
+			}
+			// 提交前退出原地编辑态，避免异步读取磁盘技能或引用会话期间重复触发提交。
+			msg.InlineEditing = false
+			msg.InlineEditDraft = ""
+			s.Signals.Notify(kit.DomainChat)
+			syncText, _, syncErr, async := chatcomposer.ExpandComposerForSessionAsync(s, sid, rawEdited, func(text string, _ commands.Delivery, errMsg string) {
+				if errMsg != "" {
+					s.PushToast(ui.Toast{Title: errMsg, Type: "error"})
+					return
+				}
+				dispatchSubmit(text)
+			})
+			if async {
+				return
+			}
+			if syncErr != "" {
+				s.PushToast(ui.Toast{Title: syncErr, Type: "error"})
+				return
+			}
+			dispatchSubmit(syncText)
 		},
 		CancelInlineEdit:   sessionops.CancelInlineEdit,
 		StopSessionSteward: bind1H(s, &a.sidebar.sessions, sidebarsess.StopSessionSteward),
@@ -274,6 +309,7 @@ func (a *app) buildComposerHost(
 			StopCurrent:                   a.turns.StopCurrent, StopSession: a.turns.StopSession,
 			MoveQueueItem: a.turns.MoveQueueItem, PromoteQueueItemToSteer: a.turns.PromoteQueueItemToSteer,
 			SendQueueItemNow: a.turns.SendQueueItemNow, RemoveQueueItem: a.turns.RemoveQueueItem, EditQueueItem: a.turns.EditQueueItem,
+			OnHumanComposerAccepted: a.turns.GrantPeerSessionsFromRaw,
 		},
 		PluginSlotsHost: a.chatComposerPluginSlots(),
 	}

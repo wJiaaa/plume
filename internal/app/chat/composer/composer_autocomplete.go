@@ -345,22 +345,19 @@ func (a *view) appendAtSkillAcItems(ac *state.ComposerAutocompleteState, out []s
 	if ac == nil || len(ac.Skills) == 0 {
 		return out
 	}
-	added := 0
+	qm := prepAcQuery(q)
+	scored := make([]scoredAcItem, 0, len(ac.Skills))
 	for _, sk := range ac.Skills {
-		if q != "" {
-			if _, ok := acMatchScore(q, sk.Name); !ok {
-				if _, ok2 := acMatchScore(q, sk.Description); !ok2 {
-					continue
-				}
-			}
-		}
-		out = append(out, newSkillAcItem("at-skill-", sk, m))
-		added++
-		if added >= 6 {
-			break
+		item := newSkillAcItem("at-skill-", sk, m)
+		if rank, ok := acSkillMatchRank(qm, sk.Name, item.Subtitle); ok {
+			scored = append(scored, scoredAcItem{item: item, rank: rank})
 		}
 	}
-	return out
+	ranked := rankScoredAcItems(scored, qm.lower != "")
+	if len(ranked) > 6 {
+		ranked = ranked[:6]
+	}
+	return append(out, ranked...)
 }
 
 // expandMCPSlashPrompt 尝试通过 MCP Manager 展开 /mcp:<srv>:<prompt> 提示词命令。

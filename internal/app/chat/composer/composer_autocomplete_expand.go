@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -350,6 +351,66 @@ func (a *view) expandComposerForSessionAsync(
 		a.applyScannedLocalExtensions(snap.ExtKey, res.Cmds, res.Skills)
 	}
 	return res.Text, res.Deliver, res.ErrMsg, false
+}
+
+// submitChildExpandedMessage 在子窗格/侧边聊天发送人类消息前异步或同步展开 /命令、$skill 与 @session:，
+// 确保侧边聊天发出的技能与会话引用同样注入上下文并登记跨会话授权。
+func (a *view) submitChildExpandedMessage(
+	pc paneComposer,
+	targetView *state.SessionView,
+	sid, raw string,
+	atts []state.PendingAttachment,
+	qs []state.DraftQuote,
+	deliver commands.Delivery,
+	later bool,
+	clearDraft func(),
+) {
+	if pc.ac.Expanding {
+		return
+	}
+	if strings.TrimSpace(raw) == "" {
+		if a.host.SendMessageToViewWithDelivery(targetView, false, "", atts, qs, deliver, later) {
+			clearDraft()
+		}
+		return
+	}
+	initialInput := pc.draft.Input
+	pc.ac.Expanding = true
+	dispatch := func(text string, expDeliver commands.Delivery) {
+		effDeliver := deliver
+		if effDeliver == "" {
+			effDeliver = expDeliver
+		}
+		if a.host.SendMessageToViewWithDelivery(targetView, false, text, atts, qs, effDeliver, later) {
+			if a.host.OnHumanComposerAccepted != nil {
+				a.host.OnHumanComposerAccepted(sid, raw)
+			}
+			clearDraft()
+		}
+	}
+	syncText, syncDeliver, syncErr, async := a.expandComposerForSessionAsync(sid, raw, func(text string, expDeliver commands.Delivery, errMsg string) {
+		pc.ac.Expanding = false
+		if errMsg != "" {
+			a.app.PushToast(ui.Toast{Title: errMsg, Type: "error"})
+			return
+		}
+		if pc.draft.Input != initialInput || !slices.Equal(pc.draft.Attachments, atts) || !state.DraftQuotesEqual(pc.draft.Quotes, qs) {
+			return
+		}
+		if targetView.Loading || targetView.Disposed || targetView.Truncating || targetView.Compacting {
+			return
+		}
+		dispatch(text, expDeliver)
+	})
+	if async {
+		return
+	}
+	pc.ac.Expanding = false
+	if syncErr != "" {
+		a.app.PushToast(ui.Toast{Title: syncErr, Type: "error"})
+		return
+	}
+	dispatch(syncText, syncDeliver)
 }
 
 func (a *view) applyScannedLocalExtensions(extKey string, cmds []commands.DiskCommand, skills []state.LocalSkill) {

@@ -526,7 +526,7 @@ func TestDeliveryExcludedFromQuestionNavAndChildHooks(t *testing.T) {
 		},
 	}
 	items := BuildTranscriptItemsForViewWithOptions(sv, false, false, false)
-	qs := collectNavQuestionsFor(locales.In("zh-Hans"), items, sv.Messages)
+	qs := collectNavQuestionsFor(locales.In("zh-Hans"), items, sv.Messages, nil)
 	if len(qs) != 1 || qs[0].msgID != 1 {
 		t.Fatalf("QuestionNav 应仅收录真实人类提问，排除 Delivery；got=%+v", qs)
 	}

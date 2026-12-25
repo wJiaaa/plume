@@ -91,8 +91,12 @@ func (st *viewState) writeText(b *strings.Builder, inf elemInfo, p ui.SelectedTe
 			}
 		}
 		k, found := slices.BinarySearchFunc(objects, r, func(o mathObject, r int) int { return o.Rune - r })
-		if found && c == '\uFFFC' && objects[k].End <= len(src) {
-			b.WriteString(src[objects[k].Src:objects[k].End])
+		if found && c == '\uFFFC' {
+			if objects[k].CopyText != "" {
+				b.WriteString(objects[k].CopyText)
+			} else if objects[k].End <= len(src) {
+				b.WriteString(src[objects[k].Src:objects[k].End])
+			}
 		} else {
 			b.WriteRune(c)
 		}

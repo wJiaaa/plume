@@ -265,6 +265,24 @@ func ParseSessionChipID(chipID string) (string, bool) {
 	return id, ok && id != ""
 }
 
+// SkillChipPrefix 标识 richinput 中本地技能引用芯片的统一 ID 前缀（与附件、引文、会话零冲突）。
+const SkillChipPrefix = "skill:"
+
+// SkillChipID 返回指定技能名对应的 richinput 芯片唯一 ID（统一小写规范化）。
+func SkillChipID(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return ""
+	}
+	return SkillChipPrefix + n
+}
+
+// ParseSkillChipID 判断芯片 ID 是否属于本地技能引用芯片，并还原规范化后的技能名。
+func ParseSkillChipID(chipID string) (string, bool) {
+	name, ok := strings.CutPrefix(chipID, SkillChipPrefix)
+	return name, ok && name != ""
+}
+
 // DraftQuote 是输入框内联的一条对话或文件划词引用。
 type DraftQuote struct {
 	Id            string

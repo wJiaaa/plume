@@ -119,6 +119,9 @@ func (d *ComposerDraftState) SyncInsertedChips() {
 		if _, isSession := ParseSessionChipID(id); isSession {
 			continue
 		}
+		if _, isSkill := ParseSkillChipID(id); isSkill {
+			continue
+		}
 		if nextAtt == nil {
 			nextAtt = map[string]bool{}
 		}

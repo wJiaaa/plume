@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -107,4 +108,9 @@ func PreviewMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
 
 func ReplyMarkdownTheme(a *state.App, p theme.Palette) *markdown.Theme {
 	return newView(a, nil).replyMarkdownTheme(p)
+}
+
+// ResolveWorkspaceFileRefFor 委托 filelink 解析当前工作区内的文件或目录引用（供气泡内联 @文件芯片复用）。
+func ResolveWorkspaceFileRefFor(a *state.App, cwd, sessionID, raw string, ctx *ui.Context) state.WorkspaceFileRef {
+	return filelink.ResolveWorkspaceFileRefFor(a, cwd, sessionID, raw, ctx)
 }

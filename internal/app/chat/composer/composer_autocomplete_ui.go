@@ -91,6 +91,16 @@ func (a *view) applyAutocompleteInsertRichFor(pc paneComposer, trig state.Compos
 		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		return
 	}
+	if item.Kind == state.AcKindSkill && item.SkillPath != "" && strings.HasPrefix(item.Insert, "$") {
+		skillName := strings.TrimPrefix(item.Insert, "$")
+		runes := []rune(plain)
+		needSpace := end >= len(runes) || !unicode.IsSpace(runes[end])
+		_, fontSize, lineH := a.composerChipMetrics(0)
+		pc.draft.ComposerField.ReplacePlainRangeWithChip(start, end, makeInlineSkillChip(skillName), needSpace, 0, fontSize, lineH, &pc.draft.Input)
+		a.syncDraftCrossWindow(pc)
+		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+		return
+	}
 	insert := item.Insert
 	if insert == "" && item.Kind == state.AcKindClear {
 		insert = "/clear"

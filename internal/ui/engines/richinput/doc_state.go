@@ -46,7 +46,9 @@ func (s *State) ensureSignals() {
 		return
 	}
 	if s.chipsRev == nil {
-		s.chipsRev = ui.NewSignal(s.chipsLayoutGen)
+		// 因为上层输入框的构建体与 ui.Watch 同步路径会经 SyncExternalWithChips / SetMarkdownWithChips / MaterializeRawTokenChipsInDoc 递增芯片版次，
+		// 所以此处与 markdown 引擎内部同步信号一致标记为 OwnedWrite，避免合法同步触发 OwnedWrites。
+		s.chipsRev = ui.NewSignal(s.chipsLayoutGen).OwnedWrite()
 	}
 	if s.composingSig == nil {
 		s.composingSig = ui.NewSignal(false)

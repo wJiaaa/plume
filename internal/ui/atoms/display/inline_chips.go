@@ -57,6 +57,15 @@ type InlineChipParagraphSpec struct {
 	Segments     []InlineChipSegment
 }
 
+// InlineChipBoxSpec 配置嵌入外部 ui.RichText（如 Markdown 段落）的单枚交互式内联芯片参数。
+type InlineChipBoxSpec struct {
+	Chip         *InlineChipItem
+	FontSize     float32
+	LineHeight   float32
+	MaxChipW     float32
+	ReduceMotion bool
+}
+
 type drawnInlineChip struct {
 	vis      inlineChipVisual
 	bg       s.Color
@@ -73,11 +82,137 @@ func inlineChipBgColor(cur theme.Palette, hovered bool) s.Color {
 	return cur.InkFaint.Alpha(theme.Lerp(0.13, 0.22, cur.DarkMix))
 }
 
+// InlineChipBox 在当前 ui.RichText 构建上下文中渲染单枚共基线交互式内联芯片，
+// 供 Markdown 引擎在保留完整富文本排版的同时原位嵌入附件、会话、技能与文件引用芯片。
+func InlineChipBox(spec InlineChipBoxSpec) ui.Element {
+	if spec.Chip == nil {
+		return ui.Element{}
+	}
+	fontSize := spec.FontSize
+	if fontSize <= 0 {
+		fontSize = theme.FontTitle
+	}
+	lineHeight := spec.LineHeight
+	if lineHeight <= 0 {
+		lineHeight = 24.0 / 14.0
+	}
+	vis := measureInlineChip(spec.Chip, spec.MaxChipW, fontSize, lineHeight)
+	return buildInlineChipBox(spec.Chip, vis, spec.Chip.Key, spec.ReduceMotion, theme.Reader())
+}
+
+func buildInlineChipBox(
+	chip *InlineChipItem,
+	vis inlineChipVisual,
+	chipKey string,
+	reduceMotion bool,
+	palReader ui.Reader[theme.Palette],
+) ui.Element {
+	controlCursor := theme.ControlCursor()
+	hovered := ui.NewSignal(false)
+	var bgAnim *ui.AnimatedColor
+	if !reduceMotion {
+		bgAnim = theme.AnimateColorTo(palReader, func() s.Color {
+			return inlineChipBgColor(palReader.Get(), hovered.Get())
+		}, ui.Animation{
+			Duration: inlineChipHoverTime,
+			Ease:     ui.EaseOut,
+		})
+	}
+
+	var chipEl ui.Element
+	chipEl = ui.Box()
+	if chipKey != "" {
+		chipEl.Key(chipKey)
+	}
+	chipEl.Role(ui.RoleButton).Label(chip.Label).Focusable().
+		Style(
+			s.Width(vis.width),
+			s.Height(vis.height),
+			s.BaselineShift(-vis.descent),
+			s.Cursor(controlCursor),
+		).
+		OnHover(hovered.Set).
+		Draw(func(pa *ui.Painter, rect ui.Rect) {
+			cur := palReader.Peek()
+			rad := cur.RXS
+			if rad <= 0 {
+				rad = 4
+			}
+			bg := inlineChipBgColor(cur, hovered.Peek())
+			if bgAnim != nil {
+				bg = bgAnim.Peek()
+			}
+			var iconCol s.Color
+			if vis.iconColor != nil {
+				iconCol = vis.iconColor(cur)
+			}
+			paintInlineChip(pa, rect, drawnInlineChip{
+				vis:      vis,
+				bg:       bg,
+				ink:      cur.Ink,
+				inkMuted: cur.InkMuted,
+				iconCol:  iconCol,
+				radius:   rad,
+			})
+		})
+	if bgAnim != nil {
+		ui.Watch(bgAnim.Get, func(_, _ s.Color) { chipEl.Repaint() })
+	} else {
+		ui.Watch(hovered.Get, func(_, _ bool) { chipEl.Repaint() })
+	}
+	theme.RepaintOn(chipEl, palReader)
+
+	if chip.OnClick != nil {
+		chipEl.OnClick(chip.OnClick)
+	}
+	if chip.OnContextMenu != nil {
+		onCtx := chip.OnContextMenu
+		c := ui.Current()
+		var pressedAt ui.Point
+		hasPressedAt := false
+		// 因为 MyGo 在 pointerDown 中先于 OnPointer 派发 ContextMenu，且芯片常位于可选区祖先内，
+		// 所以走 OnMenuPress 记录窗口坐标并挂空 ContextMenu 截断冒泡；atoms 层不可依赖 molecules/overlay。
+		chipEl.OnMenuPress(func(at ui.Point) {
+			pressedAt = at
+			hasPressedAt = true
+			if c != nil {
+				c.Post(func() { hasPressedAt = false })
+			}
+		}).ContextMenu(func(*ui.Menu) {
+			pt := pressedAt
+			if !hasPressedAt {
+				r := ui.Untrack(chipEl.Bounds)
+				pt = ui.Point{X: r.X + r.W/2, Y: r.Y + min(r.H, 32)}
+			}
+			hasPressedAt = false
+			if c != nil {
+				// 因为 ContextMenu 回调运行在 MyGo 内部 reactive.NewWatch 计算阶段，延后到 c.Post 避免计算期写信号。
+				c.Post(func() {
+					if chipEl.Valid() {
+						onCtx(pt)
+					}
+				})
+				return
+			}
+			ui.Untrack(func() struct{} {
+				onCtx(pt)
+				return struct{}{}
+			})
+		})
+	} else if chip.ContextMenu != nil {
+		chipEl.ContextMenu(chip.ContextMenu)
+	}
+	if chip.Tooltip != "" {
+		chipEl.Tooltip(chip.Tooltip)
+	} else if vis.display != chip.Label && chip.Label != "" {
+		chipEl.Tooltip(chip.Label)
+	}
+	return chipEl
+}
+
 // InlineChipParagraph 渲染包含行内附件芯片的只读富文本段落，支持自动折行、悬停平滑底色、左键点击与右键菜单。
 // 返回段落元素及「对象 rune 偏移 -> 【label】」映射，供外层容器在 CopyData 与划词引用中还原干净文本。
 func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]string) {
-	controlCursor := theme.ControlCursor()
-
 	palReader := theme.Reader()
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
@@ -108,103 +243,7 @@ func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]stri
 			if chipKey == "" {
 				chipKey = fmt.Sprintf("%s-chip-%d", spec.Key, idx)
 			}
-
-			hovered := ui.NewSignal(false)
-			var bgAnim *ui.AnimatedColor
-			if !spec.ReduceMotion {
-				bgAnim = theme.AnimateColorTo(palReader, func() s.Color {
-					return inlineChipBgColor(palReader.Get(), hovered.Get())
-				}, ui.Animation{
-					Duration: inlineChipHoverTime,
-					Ease:     ui.EaseOut,
-				})
-			}
-
-			var chipEl ui.Element
-			chipEl = ui.Box().Key(chipKey).
-				Role(ui.RoleButton).Label(chip.Label).Focusable().
-				Style(
-					s.Width(vis.width),
-					s.Height(vis.height),
-					s.BaselineShift(-vis.descent),
-					s.Cursor(controlCursor),
-				).
-				OnHover(hovered.Set).
-				Draw(func(pa *ui.Painter, rect ui.Rect) {
-					cur := palReader.Peek()
-					rad := cur.RXS
-					if rad <= 0 {
-						rad = 4
-					}
-					bg := inlineChipBgColor(cur, hovered.Peek())
-					if bgAnim != nil {
-						bg = bgAnim.Peek()
-					}
-					var iconCol s.Color
-					if vis.iconColor != nil {
-						iconCol = vis.iconColor(cur)
-					}
-					paintInlineChip(pa, rect, drawnInlineChip{
-						vis:      vis,
-						bg:       bg,
-						ink:      cur.Ink,
-						inkMuted: cur.InkMuted,
-						iconCol:  iconCol,
-						radius:   rad,
-					})
-				})
-			if bgAnim != nil {
-				ui.Watch(bgAnim.Get, func(_, _ s.Color) { chipEl.Repaint() })
-			} else {
-				ui.Watch(hovered.Get, func(_, _ bool) { chipEl.Repaint() })
-			}
-			theme.RepaintOn(chipEl, palReader)
-
-			if chip.OnClick != nil {
-				chipEl.OnClick(chip.OnClick)
-			}
-			if chip.OnContextMenu != nil {
-				onCtx := chip.OnContextMenu
-				c := ui.Current()
-				var pressedAt ui.Point
-				hasPressedAt := false
-				// 因为 MyGo 在 pointerDown 中先于 OnPointer 派发 ContextMenu，且芯片常位于可选区祖先内，
-				// 所以走 OnMenuPress 记录窗口坐标并挂空 ContextMenu 截断冒泡；atoms 层不可依赖 molecules/overlay。
-				chipEl.OnMenuPress(func(at ui.Point) {
-					pressedAt = at
-					hasPressedAt = true
-					if c != nil {
-						c.Post(func() { hasPressedAt = false })
-					}
-				}).ContextMenu(func(*ui.Menu) {
-					pt := pressedAt
-					if !hasPressedAt {
-						r := ui.Untrack(chipEl.Bounds)
-						pt = ui.Point{X: r.X + r.W/2, Y: r.Y + min(r.H, 32)}
-					}
-					hasPressedAt = false
-					if c != nil {
-						// 因为 ContextMenu 回调运行在 MyGo 内部 reactive.NewWatch 计算阶段，延后到 c.Post 避免计算期写信号。
-						c.Post(func() {
-							if chipEl.Valid() {
-								onCtx(pt)
-							}
-						})
-						return
-					}
-					ui.Untrack(func() struct{} {
-						onCtx(pt)
-						return struct{}{}
-					})
-				})
-			} else if chip.ContextMenu != nil {
-				chipEl.ContextMenu(chip.ContextMenu)
-			}
-			if chip.Tooltip != "" {
-				chipEl.Tooltip(chip.Tooltip)
-			} else if vis.display != chip.Label && chip.Label != "" {
-				chipEl.Tooltip(chip.Label)
-			}
+			buildInlineChipBox(chip, vis, chipKey, spec.ReduceMotion, palReader)
 
 			if copyMap == nil {
 				copyMap = make(map[int]string, 4)

@@ -146,12 +146,12 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		cw := resolveCardW()
 		a.syncAttachmentLocaleOnChangeFor(initLoc, pc, cw)
 		availW, fs, lh := a.composerChipMetrics(cw)
-		chips, prevSynced := a.buildComposerInlineChipsFor(pc.draft, initM), pc.draft.ComposerField.LastSyncedMD
+		chips, prevSynced := a.buildComposerInlineChipsFor(pc.draft, pc.ac, initM), pc.draft.ComposerField.LastSyncedMD
 		edited := pc.draft.ComposerField.SyncExternalWithChips(&pc.draft.Input, chips, availW, fs, lh)
 		if edited {
 			a.reconcileAttachmentsFromEditorFor(initLoc, pc, cw)
 			a.reconcileQuotesFromEditorFor(pc)
-			chips = a.buildComposerInlineChipsFor(pc.draft, initM)
+			chips = a.buildComposerInlineChipsFor(pc.draft, pc.ac, initM)
 		} else if pc.draft.ComposerField.LastSyncedMD != prevSynced {
 			syncInsertedChipSetFor(pc.draft)
 		}
@@ -161,9 +161,9 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 		return struct{}{}
 	})
 	inputSig, chipsRevSig := ui.NewSignal(pc.draft.Input), ui.NewSignal(pc.draft.AttachmentChips.Version^(pc.draft.QuoteChips.Version<<10))
-	lastChipsSnap := a.readComposerChipsSnap(pc.draft, initLoc, pc.sid())
+	lastChipsSnap := a.readComposerChipsSnap(pc.draft, pc.ac, initLoc, pc.sid())
 	syncChipsRev := func(loc, sid string) bool {
-		cur := a.readComposerChipsSnap(pc.draft, loc, sid)
+		cur := a.readComposerChipsSnap(pc.draft, pc.ac, loc, sid)
 		if cur == lastChipsSnap {
 			return false
 		}
@@ -441,16 +441,17 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		AutoFocus:    (centered && !hasHumanCard) || pendingFocus,
 		Ref:          pc.inputEl,
 		TokensVersion: func() int {
-			a.watchDomains(kit.DomainComposer)
-			return (pc.ac.ExtCacheGen << 20) ^ (len(pc.ac.Commands) << 10) ^ len(pc.ac.Skills)
+			return a.composerTokensVersionFor(pc, locales.In(ui.Untrack(c.Locale)))
 		},
 		Chips: func() []richinput.InlineChip {
-			return a.buildComposerInlineChipsFor(pc.draft, locales.In(ui.Untrack(c.Locale)))
+			return a.buildComposerInlineChipsFor(pc.draft, pc.ac, locales.In(ui.Untrack(c.Locale)))
 		},
 		ChipsVersion: chipsRevSig.Get,
 		OnChipClick: func(id string, rect ui.Rect) {
 			if sid, ok := pane.ParseSessionChipID(id); ok {
 				a.openSessionChipTargetFor(sid)
+			} else if skName, ok := pane.ParseSkillChipID(id); ok {
+				a.openSkillChipTargetFor(pc, skName)
 			} else if qid, ok := pane.ParseQuoteChipID(id); ok {
 				a.toggleQuotePreviewFor(pc, qid, rect)
 			} else if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
@@ -461,14 +462,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 			chipCtxMenu.Open(pt, "", id)
 		},
 		TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
-			var skillNames []string
-			if len(pc.ac.Skills) > 0 {
-				skillNames = make([]string, len(pc.ac.Skills))
-				for i, sk := range pc.ac.Skills {
-					skillNames[i] = sk.Name
-				}
-			}
-			return kit.MatchComposerCommandTokens(locales.In(ui.Untrack(c.Locale)), pc.ac.Commands, skillNames, paraIndex, style, text)
+			return a.composerMatchTokensFor(pc, locales.In(ui.Untrack(c.Locale)), paraIndex, style, text)
 		},
 		BuildChipCopyData: func(plain, _ string, chipIDs []string) (transfer.Data, bool) {
 			return a.buildComposerChipCopyDataFor(pc, plain, chipIDs, locales.In(ui.Untrack(c.Locale)))
@@ -510,6 +504,8 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 	chipCtxMenu.Host(pc.scoped("composer-chip-ctx"), overlay.PopoverWidthCompact, func(id string, closeMenu func()) {
 		if sid, ok := pane.ParseSessionChipID(id); ok {
 			a.renderSessionChipMenuFor(pc, sid, closeMenu)
+		} else if skName, ok := pane.ParseSkillChipID(id); ok {
+			a.renderSkillChipMenuFor(pc, skName, closeMenu)
 		} else if qid, ok := pane.ParseQuoteChipID(id); ok {
 			if q, found := pc.draft.FindQuoteByID(qid); found {
 				a.renderQuoteChipMenuFor(pc, peekCardW(), q, closeMenu)
@@ -545,7 +541,7 @@ func (a *view) watchComposerSync(
 		}
 		chipsChanged := syncChipsRev(loc, pc.sid())
 		a.syncDraftCrossWindow(pc)
-		if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") {
+		if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") || strings.ContainsRune(pc.draft.Input, '$') {
 			a.ensureLocalExtensionsLoadedFor(pc)
 		}
 		// 纯文本连续输入时发送按钮、幽灵建议与补全已分别经 inputSig / doc.Version 就地响应；
@@ -578,7 +574,7 @@ func (a *view) watchComposerSync(
 		cw, loc := peekCardW(), ui.Untrack(c.Locale)
 		a.syncAttachmentLocaleOnChangeFor(loc, pc, cw)
 		availW, fs, lh := a.composerChipMetrics(cw)
-		chips := a.buildComposerInlineChipsFor(pc.draft, locales.In(loc))
+		chips := a.buildComposerInlineChipsFor(pc.draft, pc.ac, locales.In(loc))
 		a.applyPendingDraftAndQuotes(loc, pc, cw, isPopout, false, chips, nil)
 		if sidChanged || pc.draft.Input != pc.draft.ComposerField.LastSyncedMD {
 			// 跨会话复用常驻输入框时即使草稿文本恰好同为空串也强制重置文档，清空旧会话撤销栈、选区与 IME 组合态。
@@ -588,7 +584,7 @@ func (a *view) watchComposerSync(
 		if inputSig.Peek() != pc.draft.Input {
 			inputSig.Set(pc.draft.Input)
 		}
-		if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") {
+		if strings.HasPrefix(strings.TrimLeft(pc.draft.Input, " \t"), "/") || strings.ContainsRune(pc.draft.Input, '$') {
 			a.ensureLocalExtensionsLoadedFor(pc)
 		}
 		if pc.draft.PendingFocus {

@@ -50,7 +50,17 @@ func OpenRevertConfirmFor(a *state.App, sessionID string, msg *state.ChatMessage
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Truncating || view.Compacting || msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
-	preview := strings.TrimSpace(msg.SpokenText())
+	resolveSession := func(sid string) (string, bool) {
+		sum, ok := a.FindSession(sid)
+		if !ok || sum.SessionKind() == session.SessionKindChild {
+			return "", false
+		}
+		if title := strings.TrimSpace(sum.Title); title != "" {
+			return title, true
+		}
+		return locales.TrayNewSessionFallback(), true
+	}
+	preview := strings.TrimSpace(kit.ResolveReadableSpokenText(msg.Text, msg.DisplayText, resolveSession))
 	if r := []rune(preview); len(r) > 60 {
 		preview = string(r[:60]) + "…"
 	}

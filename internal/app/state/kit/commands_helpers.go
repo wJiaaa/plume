@@ -213,6 +213,23 @@ func MatchComposerCommandTokens(
 	style richtext.ParagraphStyle,
 	text string,
 ) []richinput.TokenSpan {
+	entries := SlashCommandEntries(m, cmds)
+	slashNames := make([]string, 0, len(entries))
+	for _, e := range entries {
+		slashNames = append(slashNames, e.Name)
+	}
+	return MatchComposerTokens(slashNames, skillNames, paraIndex, style, text)
+}
+
+// MatchComposerTokens 按完整的已注册 /命令名集合（内置、磁盘、插件、外部引擎、MCP）与 $触发名集合（技能与插件命令），
+// 扫描段落内应以 TokenCommand 着色的 UTF-8 字节区间（支持精确匹配与磁盘命令唯一末段匹配）。
+func MatchComposerTokens(
+	slashNames []string,
+	dollarNames []string,
+	paraIndex int,
+	style richtext.ParagraphStyle,
+	text string,
+) []richinput.TokenSpan {
 	if style.CodeBlock || text == "" {
 		return nil
 	}
@@ -233,10 +250,9 @@ func MatchComposerCommandTokens(
 				matched := false
 				switch inv.Trigger {
 				case '/':
-					entries := SlashCommandEntries(m, cmds)
-					_, matched = commands.ResolveEntry(entries, inv.Name)
+					matched = hasSlashCommandName(slashNames, inv.Name)
 				case '$':
-					matched = hasSkillNameIgnoreCase(skillNames, inv.Name)
+					matched = hasSkillNameIgnoreCase(dollarNames, inv.Name)
 				}
 				if matched {
 					headMatchedStart = leadStart
@@ -250,7 +266,7 @@ func MatchComposerCommandTokens(
 		}
 	}
 
-	if len(skillNames) == 0 || !strings.ContainsRune(text, '$') {
+	if len(dollarNames) == 0 || !strings.ContainsRune(text, '$') {
 		return out
 	}
 
@@ -286,7 +302,7 @@ func MatchComposerCommandTokens(
 				continue
 			}
 		}
-		if hasSkillNameIgnoreCase(skillNames, text[i+1:j]) {
+		if hasSkillNameIgnoreCase(dollarNames, text[i+1:j]) {
 			out = append(out, richinput.TokenSpan{
 				StartByte: i,
 				EndByte:   j,
@@ -296,6 +312,27 @@ func MatchComposerCommandTokens(
 		i = j
 	}
 	return out
+}
+
+func hasSlashCommandName(names []string, query string) bool {
+	if query == "" || len(names) == 0 {
+		return false
+	}
+	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(query), "/"))
+	suffixHits := 0
+	for _, raw := range names {
+		cand := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(raw), "/"))
+		if cand == "" {
+			continue
+		}
+		if cand == q {
+			return true
+		}
+		if !strings.ContainsRune(q, ':') && strings.HasSuffix(cand, ":"+q) {
+			suffixHits++
+		}
+	}
+	return suffixHits == 1
 }
 
 // ContextSegmentColor 返回上下文用量多色分段条、图例与缓存复用条共享的主题语义色（委托给 theme 唯一事实源）。

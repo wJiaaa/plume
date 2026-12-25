@@ -8,6 +8,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
 
 	"plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
@@ -18,9 +19,9 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/richinput"
 	uicomposer "plume/internal/ui/engines/richinput/composer"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -95,6 +96,19 @@ func isChildSuppressedReply(view *state.SessionView, cp *pane.ChatPane, m *state
 		return false
 	}
 	return strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
+}
+
+func (a *view) resolveBubbleSessionFor(msgs locales.Messages) kit.SessionRefResolver {
+	return func(sid string) (string, bool) {
+		sum, ok := a.app.FindSession(sid)
+		if !ok || sum.SessionKind() == session.SessionKindChild {
+			return "", false
+		}
+		if title := strings.TrimSpace(sum.Title); title != "" {
+			return title, true
+		}
+		return msgs.TrayNewSessionFallback(), true
+	}
 }
 
 // buildUserBubbleFor 为目标 ChatPane 渲染用户消息气泡：
@@ -196,7 +210,9 @@ func (a *view) buildUserBubbleFor(
 					ui.Text(func() string { return readMsgs().StewardRelaySource(m.FromPlugin) }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
 				}
 				a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal, attCtxMenu)
-				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap, chipMediaMap, attCtxMenu, jumpFlash)
+				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, func(sid string) (string, bool) {
+					return resolveBubbleSession(sid, messages)
+				}, chipCopyMap, chipMediaMap, attCtxMenu, jumpFlash)
 				if strings.TrimSpace(bubble.Spoken) == "" && jumpFlash != nil {
 					jumpFlash.attach(content, m.Id, pal, func(cur theme.Palette) float32 { return cur.RBtn }, readRed)
 				}
@@ -316,6 +332,7 @@ func (a *view) buildUserBubbleBodyFor(
 	readMsgs func() locales.Messages,
 	readRed func() bool,
 	pal ui.Reader[theme.Palette],
+	resolveSession kit.SessionRefResolver,
 	chipCopyMap map[ui.Element]map[int]string,
 	chipMediaMap map[ui.Element]map[int]llm.Content,
 	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
@@ -367,89 +384,27 @@ func (a *view) buildUserBubbleBodyFor(
 			return s.Attr{}
 		}))
 		bodyBox.Children(func() {
-			if bubble.HasChips {
-				sid, msgs := paneSessionID(cp, view), ui.Untrack(readMsgs)
-				chipSegs := make([]display.InlineChipSegment, 0, len(bubble.Segments))
-				chipImages := make([]*llm.Content, 0, len(bubble.Segments))
-				for segIdx, seg := range bubble.Segments {
-					if seg.File == nil && seg.Session == nil {
-						chipSegs = append(chipSegs, display.InlineChipSegment{Text: seg.Text})
-						continue
-					}
-					if seg.Session != nil {
-						sess := *seg.Session
-						var openFn func()
-						if sess.Exists && a.host.OpenSession != nil {
-							targetSID := sess.SessionID
-							openFn = func() { a.host.OpenSession(targetSID) }
-						}
-						chipImages = append(chipImages, nil)
-						chipSegs = append(chipSegs, display.InlineChipSegment{
-							Chip: &display.InlineChipItem{
-								Key:          paneScopedKey(cp, fmt.Sprintf("ubsess-%d-%d", m.Id, segIdx)),
-								Label:        sess.Title,
-								Tooltip:      sess.Title,
-								CopyText:     "@session:" + sess.SessionID,
-								TruncateTail: true,
-								Icon:         icons.MessagesSquare,
-								IconColor:    func(cur theme.Palette) s.Color { return cur.Accent },
-								Muted:        !sess.Exists,
-								OnClick:      openFn,
-							},
-						})
-						continue
-					}
-					file := *seg.File
-					ic, iconColFn := kit.AttachmentIconAndColor(file.Name, file.Kind)
-					tip := ""
-					if file.Bodiless {
-						tip = msgs.ChatAttachmentFilenameOnly()
-					}
-					var previewFn func()
-					var imgCopy *llm.Content
-					if file.IsImage && file.ImageIndex >= 0 && file.ImageIndex < len(lbImages) {
-						targetIdx := file.ImageIndex
-						previewFn = func() { a.app.OpenImageLightboxFor(paneID(cp), lbImages, targetIdx) }
-					}
-					if file.IsImage && file.ImageIndex >= 0 && file.ImageIndex < len(m.Images) {
-						copiedImg := m.Images[file.ImageIndex]
-						if strings.TrimSpace(copiedImg.Label) == "" {
-							copiedImg.Label = file.Label
-						}
-						imgCopy = &copiedImg
-					}
-					chipImages = append(chipImages, imgCopy)
-					chipSegs = append(chipSegs, display.InlineChipSegment{
-						Chip: &display.InlineChipItem{
-							Key: paneScopedKey(cp, fmt.Sprintf("ubchip-%d-%d", m.Id, segIdx)), Label: file.Label,
-							Tooltip: tip, Icon: ic, IconColor: iconColFn, Muted: file.Bodiless,
-							OnClick: func() { composer.OpenSentAttachmentTargetFor(a.app, a.host.Composer, sid, file, previewFn) },
-							OnContextMenu: func(pt ui.Point) {
-								if attCtxMenu != nil {
-									attCtxMenu.Open(pt, file.Label, userBubbleAttMenuPayload{target: file, onPreviewImage: previewFn})
-								}
-							},
-						},
-					})
-				}
-				paraEl, copyMap := display.InlineChipParagraph(display.InlineChipParagraphSpec{
-					Key: paneScopedKey(cp, fmt.Sprintf("ubchips-%d", m.Id)), FontSize: bodySize, LineHeight: 24.0 / 14.0,
-					MaxChipW: min(float32(240), max(float32(96), innerTextW-8)), ReduceMotion: ui.Untrack(readRed), Segments: chipSegs,
-				})
-				if len(copyMap) > 0 && chipCopyMap != nil {
-					chipCopyMap[paraEl] = copyMap
-					ui.OnCleanup(func() { delete(chipCopyMap, paraEl) })
-				}
-				if len(copyMap) > 0 && chipMediaMap != nil {
-					if mediaByOffset := mapChipOffsetsToImages(copyMap, chipImages); len(mediaByOffset) > 0 {
-						chipMediaMap[paraEl] = mediaByOffset
-						ui.OnCleanup(func() { delete(chipMediaMap, paraEl) })
-					}
-				}
-			} else {
-				bubbleMD := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, curP, cwd, m.Id, chatmd.KindBubble)
-				markdown.View(spoken, bubbleMD).Key(paneScopedKey(cp, fmt.Sprintf("ubmd-%d", m.Id)))
-			}
+			sid, msgs := paneSessionID(cp, view), ui.Untrack(readMsgs)
+			bubbleMD := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, curP, cwd, m.Id, chatmd.KindBubble)
+			a.attachUserBubbleInlineTokens(bubbleMD, userBubbleTokenSpec{
+				cp:             cp,
+				msg:            m,
+				spoken:         spoken,
+				files:          bubble.Files,
+				lbImages:       lbImages,
+				cwd:            cwd,
+				sid:            sid,
+				bodySize:       bodySize,
+				maxChipW:       min(float32(240), max(float32(96), innerTextW-8)),
+				reduced:        ui.Untrack(readRed),
+				msgs:           msgs,
+				pal:            pal,
+				resolveSession: resolveSession,
+				attCtxMenu:     attCtxMenu,
+				chipCopyMap:    chipCopyMap,
+				chipMediaMap:   chipMediaMap,
+			})
+			markdown.View(spoken, bubbleMD).Key(paneScopedKey(cp, fmt.Sprintf("ubmd-%d", m.Id)))
 			ui.Show(foldedFn, func() {
 				fadeBox := ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("ubfade-%d", m.Id))).Style(
 					s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(foldH*0.30), s.ZIndex(10),
@@ -501,11 +456,43 @@ func (a *view) buildUserBubbleBodyFor(
 	})
 }
 
-// buildInlineMessageEditorFor 在用户气泡原地展开编辑框，提交时按显式窗格调用 SubmitInlineEdit。
+// buildInlineMessageEditorFor 在用户气泡原地展开富文本编辑框（保留附件、@session:、$skill 芯片与词元高亮），
+// 提交时按显式窗格调用 SubmitInlineEdit。
 func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages) {
 	sid := paneSessionID(cp, view)
+	fontSize := a.app.Prefs.FontSizeValue()
+	if fontSize <= 0 {
+		fontSize = uicomposer.DefaultFontSize
+	}
+	referencedSkills := kit.ExtractReferencedSkills(m.Text)
+	buildEditChips := func(text string, msgs locales.Messages) []richinput.InlineChip {
+		return composer.BuildInlineEditChips(a.app, m, text, msgs)
+	}
+
+	var editField richinput.State
+	var editEl ui.Element
+	initMsgs := ui.Untrack(readMsgs)
+	ui.Untrack(func() struct{} {
+		editField.SyncExternalWithChips(&m.InlineEditDraft, buildEditChips(m.InlineEditDraft, initMsgs), 0, fontSize, uicomposer.DefaultLineHeight)
+		return struct{}{}
+	})
 	draftSig := ui.NewSignal(m.InlineEditDraft)
-	ui.Watch(draftSig.Get, func(val, _ string) { m.InlineEditDraft = val })
+	chipsRevSig := ui.NewSignal(0)
+	ui.Watch(draftSig.Get, func(val, _ string) {
+		if val == m.InlineEditDraft {
+			return
+		}
+		m.InlineEditDraft = val
+		if strings.Contains(val, "@session:") || strings.ContainsRune(val, '$') {
+			chips := buildEditChips(val, ui.Untrack(readMsgs))
+			if editField.MaterializeRawTokenChipsInDoc(chips, 0, fontSize, uicomposer.DefaultLineHeight, &m.InlineEditDraft) {
+				if draftSig.Peek() != m.InlineEditDraft {
+					draftSig.Set(m.InlineEditDraft)
+				}
+				chipsRevSig.Set(chipsRevSig.Peek() + 1)
+			}
+		}
+	})
 
 	submitEdit := func() {
 		m.InlineEditDraft = draftSig.Peek()
@@ -538,32 +525,49 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		return false
 	})
 	box.Children(func() {
-		fontSize := a.app.Prefs.FontSizeValue()
-		if fontSize <= 0 {
-			fontSize = uicomposer.DefaultFontSize
-		}
-		in := ui.TextAreaBase(draftSig).Lines(1, 12)
-		in.Key(paneScopedKey(cp, fmt.Sprintf("msgedit-in-%d", m.Id))).Label(func() string { return readMsgs().ChatEditMessageLabel() }).Style(
-			s.Width(s.Fill),
-			s.Padding(uicomposer.InputPadTop, uicomposer.InputPadRight, uicomposer.InputPadBottom, uicomposer.InputPadLeft),
-			s.FontSize(fontSize), s.LineHeight(uicomposer.DefaultLineHeight), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
-		).AutoFocus().ContextMenu(theme.EditContextMenu)
-		m.InlineEditHandle = in.Element
+		richinput.View(&editField, draftSig, pal, richinput.Options{
+			Key:          paneScopedKey(cp, fmt.Sprintf("msgedit-in-%d", m.Id)),
+			Label:        func() string { return readMsgs().ChatEditMessageLabel() },
+			FontSize:     fontSize,
+			LineHeight:   uicomposer.DefaultLineHeight,
+			CodeFont:     a.app.ResolvedCodeFont(),
+			CodeFontSize: a.app.Prefs.CodeFontSizeValue(),
+			MinLines:     1,
+			MaxLines:     12,
+			PadTop:       uicomposer.InputPadTop,
+			PadRight:     uicomposer.InputPadRight,
+			PadBottom:    uicomposer.InputPadBottom,
+			PadLeft:      uicomposer.InputPadLeft,
+			AutoFocus:    true,
+			Ref:          &editEl,
+			Chips:        func() []richinput.InlineChip { return buildEditChips(draftSig.Peek(), ui.Untrack(readMsgs)) },
+			ChipsVersion: chipsRevSig.Get,
+			TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
+				skillNames := make([]string, 0, len(a.app.Composer.Ac.Skills)+len(referencedSkills))
+				for _, sk := range a.app.Composer.Ac.Skills {
+					skillNames = append(skillNames, sk.Name)
+				}
+				for _, ref := range referencedSkills {
+					skillNames = append(skillNames, ref.Name)
+				}
+				return kit.MatchComposerCommandTokens(ui.Untrack(readMsgs), a.app.Composer.Ac.Commands, skillNames, paraIndex, style, text)
+			},
+			OnSubmit: func(_ bool) { submitEdit() },
+			OnKey: func(key ui.Key, mods ui.Modifiers) bool {
+				if key == ui.KeyEscape && mods == 0 {
+					cancelEdit()
+					return true
+				}
+				return false
+			},
+		})
+		m.InlineEditHandle = editEl
 		if m.InlineEditFocus {
 			m.InlineEditFocus = false
-			in.Focus()
+			if editEl.Valid() {
+				editEl.Focus()
+			}
 		}
-		in.OnKey(func(ev ui.KeyEvent) bool {
-			if ev.Key == ui.KeyEscape && ev.Mods == 0 {
-				cancelEdit()
-				return true
-			}
-			if ev.Key == ui.KeyEnter && ev.Mods == 0 {
-				submitEdit()
-				return true
-			}
-			return false
-		})
 
 		readRed := a.reducedReader(pal)
 		canSubmitMemo := ui.NewMemo(func() bool {

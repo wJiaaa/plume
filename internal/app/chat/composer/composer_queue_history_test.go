@@ -717,3 +717,60 @@ func TestQueueStripMoreMenuRendersVisibleTitlesAndHotSwitchesLocale(t *testing.T
 	assertVisibleMenuItems("zh-hot-switch-back", "更多操作", []string{zhEdit, "在侧边聊天中打开"})
 	assertCleanReactive(t, tt)
 }
+
+func TestAutocompleteDollarSkillRankingAndNoiseFilter(t *testing.T) {
+	a := &state.App{
+		Sessions: []session.Summary{{ID: "s-rank"}},
+	}
+	mainCP := pane.NewChatPane("primary", pane.ModeFull)
+	mainCP.SessionID = "s-rank"
+	mainCP.EnsureComposer().Ac.Skills = []state.LocalSkill{
+		{Name: "audit", Description: "云舟 flows 评审检查"},
+		{Name: "check", Description: "Reviews diffs, PRs, release readiness, and publishing follow-through."},
+		{Name: "flows", Description: "精确同名技能"},
+		{Name: "flows-role-comment", Description: "角色评论生成技能"},
+		{Name: "my-flows-helper", Description: "名称分段前缀匹配"},
+		{Name: "preflows-wrap", Description: "名称内部包含匹配"},
+	}
+	v := newView(a, &Host{
+		PluginSlotsHost: PluginSlotsHost{
+			DollarCommands: func(_ locales.Messages) []commands.Entry {
+				return []commands.Entry{
+					{Name: "flows-plugin", Description: "插件命令前缀匹配", Source: "plugin"},
+					{Name: "unrelated-plugin", Description: "Reviews diffs and publishing follow-through.", Source: "plugin"},
+				}
+			},
+		},
+	})
+	m := locales.In("zh-Hans")
+	now := time.Now()
+
+	got := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, state.ComposerTrigger{Kind: state.TriggerDollar, Query: "flows"}, now)
+	gotTitles := make([]string, 0, len(got))
+	for _, it := range got {
+		gotTitles = append(gotTitles, it.Title)
+	}
+	wantTitles := []string{"$flows", "$flows-role-comment", "$flows-plugin", "$my-flows-helper", "$preflows-wrap", "$audit"}
+	if !slices.Equal(gotTitles, wantTitles) {
+		t.Fatalf("$flows 技能补全应按精确>前缀>分段前缀>名包含>说明包含排序并过滤长描述散落噪声：got=%v want=%v", gotTitles, wantTitles)
+	}
+
+	// 名称首字母缩写子序列（frc -> flows-role-comment）仍可召回。
+	subseq := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, state.ComposerTrigger{Kind: state.TriggerDollar, Query: "frc"}, now)
+	if len(subseq) != 1 || subseq[0].Title != "$flows-role-comment" {
+		t.Fatalf("$frc 名称子序列应命中 $flows-role-comment，got=%+v", subseq)
+	}
+
+	// @flows 附带的技能条目应复用同一排序规则且过滤 $check 噪声。
+	atItems := v.buildAutocompleteItemsFor(v.composerBinding(mainCP), m, state.ComposerTrigger{Kind: state.TriggerAt, Query: "flows"}, now)
+	var atSkills []string
+	for _, it := range atItems {
+		if it.Kind == state.AcKindSkill {
+			atSkills = append(atSkills, it.Title)
+		}
+	}
+	wantAtSkills := []string{"$flows", "$flows-role-comment", "$my-flows-helper", "$preflows-wrap", "$audit"}
+	if !slices.Equal(atSkills, wantAtSkills) {
+		t.Fatalf("@flows 技能补全应复用相关性排序并过滤噪声：got=%v want=%v", atSkills, wantAtSkills)
+	}
+}

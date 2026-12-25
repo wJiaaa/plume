@@ -20,6 +20,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
 
@@ -90,7 +91,21 @@ func (a *view) buildMessageClipboardData(
 		return transfer.Data{}, false
 	}
 	files := kit.ResolveSentAttachments(images, fileRefs, rawText, msgs)
-	segs, hasChips := kit.SplitUserBubbleText(spoken, files)
+	var resolveSession kit.SessionRefResolver
+	if a != nil && a.app != nil {
+		resolveSession = func(sid string) (string, bool) {
+			sum, ok := a.app.FindSession(sid)
+			if !ok || sum.SessionKind() == session.SessionKindChild {
+				return "", false
+			}
+			if title := strings.TrimSpace(sum.Title); title != "" {
+				return title, true
+			}
+			return msgs.TrayNewSessionFallback(), true
+		}
+	}
+	fallbackTitles := kit.ExtractReferencedSessionTitles(rawText)
+	segs, hasChips := kit.SplitUserBubbleTextWithSessions(spoken, files, resolveSession, fallbackTitles)
 
 	resolved := make([]resolvedClipboardImage, 0, len(images))
 	for idx, img := range images {
@@ -220,6 +235,9 @@ func isPureImageSpoken(spoken string, segs []kit.SentTextSegment, hasChips bool)
 	}
 	sawImage := false
 	for _, seg := range segs {
+		if seg.Session != nil {
+			return false
+		}
 		if seg.File != nil {
 			if !seg.File.IsImage {
 				return false
@@ -346,6 +364,10 @@ func buildMessageClipboardHTML(spoken string, segs []kit.SentTextSegment, hasChi
 	if hasChips {
 		out.WriteString("<p>")
 		for _, seg := range segs {
+			if seg.Session != nil {
+				out.WriteString(html.EscapeString("@" + seg.Session.Title))
+				continue
+			}
 			if seg.File == nil {
 				writeEscapedHTMLText(&out, seg.Text)
 				continue
