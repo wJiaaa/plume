@@ -476,9 +476,9 @@ func BadMask(el, m ui.Element) {
 	el.Mask(m)
 }
 """,
-            "[U4]",
+            "[U4] 禁止使用 .Mask(（复合真 Alpha 语义与 GPU 快路径不可保证）",
             "internal/ui/atoms/bad/mask.go:6",
-            [],
+            ["CPU 蒙版"],
         ),
         (
             "U4b-painter-clippath",
@@ -491,9 +491,9 @@ func BadClip(p painter) {
 	p.ClipPath(nil, func() {})
 }
 """,
-            "[U4]",
+            "[U4] 禁止使用 .ClipPath(（复合真 Alpha 语义与 GPU 快路径不可保证）",
             "internal/app/settings/bad_clip.go:6",
-            [],
+            ["CPU 蒙版"],
         ),
         (
             "U4c-bare-clippath",
@@ -506,9 +506,9 @@ func BadBareClip() {
 	ClipPath(nil, func() {})
 }
 """,
-            "[U4]",
+            "[U4] 禁止使用 ClipPath(（复合真 Alpha 语义与 GPU 快路径不可保证）",
             "internal/ui/engines/bad/clip.go:6",
-            [],
+            ["CPU 蒙版"],
         ),
         (
             "U5a-element-chain-selected",

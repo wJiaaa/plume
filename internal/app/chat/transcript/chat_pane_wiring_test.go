@@ -72,7 +72,7 @@ func (f *fakeChatSlots) BuildComposerAbove(_ locales.Messages, req stateplugins.
 	})
 }
 
-func (f *fakeChatSlots) SelectionActions(req stateplugins.SelectionActionReq, _ locales.Messages) []stateplugins.SelectionActionItem {
+func (f *fakeChatSlots) SelectionActions(req stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem {
 	f.selCalls = append(f.selCalls, req)
 	return []stateplugins.SelectionActionItem{{
 		Key:   "side-ask",
@@ -84,7 +84,7 @@ func (f *fakeChatSlots) SelectionActions(req stateplugins.SelectionActionReq, _ 
 	}}
 }
 
-func (f *fakeChatSlots) QueueActions(req stateplugins.QueueActionReq, _ locales.Messages) []stateplugins.QueueActionItem {
+func (f *fakeChatSlots) QueueActions(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
 	f.queueCalls = append(f.queueCalls, req)
 	return []stateplugins.QueueActionItem{{
 		Key:   "fork-side",

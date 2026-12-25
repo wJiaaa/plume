@@ -397,3 +397,60 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 		_ = sf.Close()
 	}
 }
+
+func TestAnimatedIconNamedBoolAndNilReaders(t *testing.T) {
+	type customBool bool
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	renderOne := func(build func()) *image.RGBA {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			theme.With(p, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
+			})
+		}, 64, 64)
+		defer tt.Close()
+		tt.Frame()
+		if u := tt.Untracked(); len(u) > 0 {
+			t.Fatalf("Untracked: %v", u)
+		}
+		if w := tt.OwnedWrites(); len(w) > 0 {
+			t.Fatalf("OwnedWrites: %v", w)
+		}
+		if se := tt.StaticEffects(); len(se) > 0 {
+			t.Fatalf("StaticEffects: %v", se)
+		}
+		return cloneRGBA(tt.Image())
+	}
+
+	plainIdle := renderOne(func() { AnimatedIcon("ai-plain-idle", icons.ArrowRight, 20, p.Ink, false) })
+	plainHover := renderOne(func() { AnimatedIcon("ai-plain-hover", icons.ArrowRight, 20, p.Ink, true) })
+	namedIdle := renderOne(func() { AnimatedIcon("ai-named-idle", icons.ArrowRight, 20, p.Ink, customBool(false)) })
+	namedHover := renderOne(func() { AnimatedIcon("ai-named-hover", icons.ArrowRight, 20, p.Ink, customBool(true)) })
+
+	if diffPixels(namedIdle, namedHover) == 0 {
+		t.Fatal("AnimatedIcon 传入具名 customBool(true) 不应退化为静息态")
+	}
+	if diffPixels(namedHover, plainHover) != 0 {
+		t.Fatal("AnimatedIcon 传入具名 customBool(true) 渲染像素应与 bool(true) 一致")
+	}
+	if diffPixels(namedIdle, plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入具名 customBool(false) 渲染像素应与 bool(false) 一致")
+	}
+
+	var (
+		nilFn    func() bool
+		nilSig   *ui.Signal[bool]
+		nilAsync *ui.Async[bool]
+	)
+	if diffPixels(renderOne(func() { AnimatedIcon("ai-nil-fn", icons.ArrowRight, 20, p.Ink, nilFn) }), plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入 nil func() bool 应安全退化为静息态")
+	}
+	if diffPixels(renderOne(func() { AnimatedIcon("ai-nil-sig", icons.ArrowRight, 20, p.Ink, nilSig) }), plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入 nil *ui.Signal[bool] 应安全退化为静息态")
+	}
+	if diffPixels(renderOne(func() { AnimatedIcon("ai-nil-async", icons.ArrowRight, 20, p.Ink, nilAsync) }), plainIdle) != 0 {
+		t.Fatal("AnimatedIcon 传入 nil *ui.Async[bool] 应安全退化为静息态")
+	}
+}

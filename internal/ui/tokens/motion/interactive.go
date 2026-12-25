@@ -38,17 +38,6 @@ func InteractivePressSpec() Spec {
 	}
 }
 
-// InteractiveFocusSpec 返回输入框与可聚焦控件的聚焦环/边框过渡规格（180ms EaseOut）。
-func InteractiveFocusSpec() Spec {
-	return Spec{
-		Transition: ui.Transition{
-			Animation: ui.Animation{Duration: DurationSmall, Ease: EaseOut},
-			Colors:    true,
-			Shadow:    true,
-		},
-	}
-}
-
 // InteractiveTransition 根据主题渐变期与是否启用按压姿态返回安全过渡属性。
 // 主题渐变期自动剥离 Colors/Shadow 滞后，避免背景/描边与全局 Oklab 插值撕裂。
 func InteractiveTransition(animating, includePose bool) s.Attr {

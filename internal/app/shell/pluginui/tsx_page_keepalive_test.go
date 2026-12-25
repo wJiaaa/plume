@@ -20,7 +20,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -149,7 +148,7 @@ export default function KeepAliveSidebar() {
 					ui.Box().Key("sb-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
 						return activePage.Get() != pid
 					}).Children(func() {
-						adapter.BuildRailPageSidebar(locales.In("en"), stateplugins.PageSidebarReq{
+						adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 							PageID: pid, Width: 220,
 						})
 					})
@@ -160,7 +159,7 @@ export default function KeepAliveSidebar() {
 					ui.Box().Key("pg-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
 						return activePage.Get() != pid
 					}).Children(func() {
-						adapter.BuildRailPage(locales.In("en"), pid, 0, 0)
+						adapter.BuildRailPage(pid, 0, 0)
 					})
 				})
 			})
@@ -301,7 +300,7 @@ export default function SimpleView() {
 					ui.Box().Key("sb-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
 						return activePage.Get() != pid
 					}).Children(func() {
-						adapter.BuildRailPageSidebar(locales.In("en"), stateplugins.PageSidebarReq{PageID: pid, Width: 180})
+						adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{PageID: pid, Width: 180})
 					})
 				})
 			})
@@ -310,7 +309,7 @@ export default function SimpleView() {
 					ui.Box().Key("pg-"+pid).Style(s.Width(s.Fill), s.Height(s.Fill)).Hidden(func() bool {
 						return activePage.Get() != pid
 					}).Children(func() {
-						adapter.BuildRailPage(locales.In("en"), pid, 0, 0)
+						adapter.BuildRailPage(pid, 0, 0)
 					})
 				})
 			})

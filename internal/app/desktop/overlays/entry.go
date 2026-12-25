@@ -142,7 +142,7 @@ type PluginSlotsHost struct {
 	PluginSnapshotVersion        func() uint64
 	PluginPanelSpecs             func(locales.Messages) []stateplugins.PluginPanelSpec
 	EnvironmentSections          func(stateplugins.EnvironmentSectionReq, locales.Messages) []envview.SectionSnapshot
-	CmdKEntries                  func(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry
+	CmdKEntries                  func(sessionID string) []stateplugins.PluginCmdKEntry
 	UninstalledMarketCmdKEntries func(m locales.Messages) []stateplugins.PluginCmdKEntry
 	OnCmdKOpened                 func()
 	RailPages                    func(locales.Messages) []stateplugins.RailPageSpec
@@ -292,9 +292,8 @@ func WindowOverlayPaneID(a *state.App) string {
 	return ""
 }
 
-// BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口作用域的全屏图片灯箱，并保留常驻 Overlay 节点以确保退场动画完整。
+// BuildPanelWindowLightbox 在独立面板窗内渲染归属该窗口作用域的全屏图片灯箱。
 func BuildPanelWindowLightbox(a *state.App, h *Host, win *state.WindowScope, paneID string) {
-	ui.Overlay(func() {})
 	if a == nil || paneID == "" {
 		return
 	}

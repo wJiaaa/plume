@@ -920,7 +920,7 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 				}
 				return []stateplugins.PluginPanelSpec{{Kind: "ext:demo.plug:live", Title: "Live", Multiple: true}}
 			},
-			BuildPluginPanelBody: func(_ locales.Messages, req stateplugins.PanelBodyReq) {
+			BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 				ui.Box().Key("live-plug-body").Style(s.Grow(1), s.Width(s.Fill))
 			},
 		},

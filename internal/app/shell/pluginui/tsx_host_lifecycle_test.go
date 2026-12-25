@@ -22,7 +22,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -109,11 +108,11 @@ export default function Panel() {
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
 		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true})
+			adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true})
 			ui.Show(showTab2.Get, func() {
-				adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{Kind: panelKey, TabID: 2, Shown: true})
+				adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 2, Shown: true})
 			})
-			adapter.BuildPanelTabOverlay(locales.Messages{})
+			adapter.BuildPanelTabOverlay()
 		})
 	}, 640, 480)
 	defer tt.Close()
@@ -400,8 +399,8 @@ export default function PanelOv() {
 		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildPluginSettingsBody(pluginID)
-			adapter.BuildRailPage(locales.Messages{}, pageID, 400, 140)
-			adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{Kind: panelKey, TabID: 3, Shown: true})
+			adapter.BuildRailPage(pageID, 400, 140)
+			adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 3, Shown: true})
 		})
 	}, 640, 520)
 	defer tt.Close()
@@ -538,7 +537,7 @@ export default function LinkPanel() {
 		theme.Bind(pal)
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
 		theme.ApplyContext(pal.Peek())
-		adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true, SessionID: "sess-link-1"})
+		adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true, SessionID: "sess-link-1"})
 	}, 520, 320)
 	defer tt.Close()
 
@@ -634,7 +633,7 @@ export default function SessView() {
 		theme.Bind(pal)
 		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildRailPage(locales.Messages{}, pageID, 400, 140)
+			adapter.BuildRailPage(pageID, 400, 140)
 			adapter.BuildNativeSlotOverlays()
 		})
 	}, 640, 480)

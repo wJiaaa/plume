@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestCollapseTransitionPreservesTransparentBackground(t *testing.T) {
+func TestCollapseDynamicPreservesTransparentBackground(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		pal := theme.Palette{}
 		if dark {

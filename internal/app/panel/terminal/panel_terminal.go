@@ -379,7 +379,7 @@ func (a *view) buildTerminalPane(ref statewf.PanelTabRef, frozenW func() float32
 			kit.PanelPlaceholder(kit.PlaceholderSpec{
 				Key:       fmt.Sprintf("panel-err-%d", st.ID),
 				Icon:      icons.SquareTerminal,
-				Title:     func() string { return locales.PanelTerminalStartFailed() },
+				Title:     locales.PanelTerminalStartFailed,
 				Subtitle:  func() string { return mode.initErr },
 				PadBottom: 20,
 				Actions: func() {

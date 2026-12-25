@@ -34,7 +34,7 @@ type Host struct {
 	Catalog                  func(m locales.Messages) []stateplugins.PluginOverview
 	SetEnabled               func(pluginID string, enabled bool) error
 	CanRenderSettings        func(pluginID string) bool
-	BuildSettingsBody        func(pluginID string, m locales.Messages) bool
+	BuildSettingsBody        func(pluginID string) bool
 	OnOpenDetail             func(pluginID string)
 	OnCloseDetail            func()
 	MarketAutoUpdateEnabled  func() bool

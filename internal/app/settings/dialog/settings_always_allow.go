@@ -462,7 +462,7 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 						})
 					})
 					ui.Spacer()
-					overlay.DialogActionButton("always-allow-done", m.CommonDone(), overlay.DialogTonePrimary, false, a.host.closeAlwaysAllow)
+					overlay.DialogActionButton("always-allow-done", m.CommonDone, overlay.DialogTonePrimary, false, a.host.closeAlwaysAllow)
 				})
 			})
 		},

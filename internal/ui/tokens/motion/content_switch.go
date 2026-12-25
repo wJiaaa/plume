@@ -32,42 +32,6 @@ const (
 	RevealLabel
 )
 
-// ContentSwitchOpacityAnim 返回当前窗口 Profile 对应的主内容区透明度入场动画规格。
-func ContentSwitchOpacityAnim() ui.Animation {
-	rp := Peek().Content
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve), NonMotion: true}
-}
-
-// ContentSwitchPoseAnim 返回当前窗口 Profile 对应的主内容区单调缓出姿态动画规格。
-func ContentSwitchPoseAnim() ui.Animation {
-	rp := Peek().Content
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve)}
-}
-
-// LabelSwapOpacityAnim 返回当前窗口 Profile 对应的标题轻换字透明度入场动画规格。
-func LabelSwapOpacityAnim() ui.Animation {
-	rp := Peek().Label
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve), NonMotion: true}
-}
-
-// LabelSwapPoseAnim 返回标题轻换字的静态/单调姿态动画规格。
-func LabelSwapPoseAnim() ui.Animation {
-	rp := Peek().Label
-	if rp.Duration <= 0 {
-		return ui.Animation{Duration: -1}
-	}
-	return ui.Animation{Duration: rp.Duration, Ease: Curve(rp.Curve)}
-}
-
 // ContentReveal 驱动单个内容容器或标题节点的纯 GPU 显影与可选轻姿态落定，
 // 稳态（alpha=1, y=0, scale=1）严格 0fps 停钟，不触发布局重算。
 type ContentReveal struct {

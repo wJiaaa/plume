@@ -42,7 +42,7 @@ type stubPopoutSlots struct {
 	shortcutSID  string
 }
 
-func (p *stubPopoutSlots) buildPanelOverlays(locales.Messages) {
+func (p *stubPopoutSlots) buildPanelOverlays() {
 	p.overlayBuilt++
 }
 

@@ -247,6 +247,7 @@ ALLOWED_MATRIX = {
     "plume/internal/ui/atoms/action": {
         "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/motion",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/atoms/display": {

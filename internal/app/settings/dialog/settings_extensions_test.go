@@ -298,7 +298,7 @@ func TestPluginsDetailDrillDownBreadcrumbAndVisualSnapshots(t *testing.T) {
 		HasSettings: func(pluginID string) bool {
 			return pluginID == "plume.demo-shot" || pluginID == "com.plumeai.codex"
 		},
-		BuildSettings: func(pluginID string, _ locales.Messages) {
+		BuildSettings: func(pluginID string) {
 			switch pluginID {
 			case "plume.demo-shot":
 				renderDialogStubSettingsCard()
@@ -447,7 +447,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			slots := &PluginSlotsHost{
 				IsEnabled:   func(id string) bool { return id == tc.pluginID },
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
@@ -468,7 +468,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 			slots := &PluginSlotsHost{
 				IsEnabled:   func(string) bool { return false },
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
@@ -500,7 +500,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 					}}
 				},
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
@@ -529,7 +529,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 					}}
 				},
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
@@ -558,7 +558,7 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 					}}
 				},
 				HasSettings: func(id string) bool { return id == tc.pluginID },
-				BuildSettings: func(id string, _ locales.Messages) {
+				BuildSettings: func(id string) {
 					renderFixedPluginSettingsBody(id)
 				},
 			}
@@ -605,7 +605,7 @@ func TestPluginSlotsNavEntriesToggleAndSideChatFallback(t *testing.T) {
 		HasSettings: func(pluginID string) bool {
 			return pluginID == "vendor.custom"
 		},
-		BuildSettings: func(pluginID string, _ locales.Messages) {
+		BuildSettings: func(pluginID string) {
 			r := theme.Reader()
 			ui.Text("dynamic-ext-settings:"+pluginID).Style(
 				s.FontSize(theme.FontControl),
@@ -664,7 +664,7 @@ func TestGeneralSettingsPluginRowsEmbeddedAndDeferredPrewarm(t *testing.T) {
 		RefreshGeneralSettings: func() {
 			refreshCalls++
 		},
-		BuildGeneralSettings: func(_ locales.Messages) {
+		BuildGeneralSettings: func() {
 			r := theme.Reader()
 			ui.Text("embedded-general-plugin-row").Style(
 				s.FontSize(theme.FontBody),

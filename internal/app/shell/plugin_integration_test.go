@@ -714,7 +714,7 @@ func TestExternalUIAdapterStaticSlotRoutesToSlotInvokeRPC(t *testing.T) {
 	actions := adapter.SelectionActions(stateplugins.SelectionActionReq{
 		SessionID:    "sess-static-1",
 		SelectedText: "选中文本",
-	}, locales.In("zh-Hans"))
+	})
 	if len(actions) != 1 {
 		t.Fatalf("期望 1 条外部选区动作，got=%d", len(actions))
 	}

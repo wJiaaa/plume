@@ -27,7 +27,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/appearance"
 	"plume/internal/core/appearance/background"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	capextappearance "plume/internal/plugin/runtime/capext/appearancehost"
@@ -132,7 +131,7 @@ export default function View() {
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
 		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+			adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 				Kind: panelKey, TabID: 3, SessionID: "sess-1", PanelW: 480, PanelH: 360, Shown: true,
 			})
 		})
@@ -256,7 +255,7 @@ func TestDailyQuoteInstalledTSXEndToEnd(t *testing.T) {
 					})
 					return
 				}
-				adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+				adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 					Kind: panelKey, TabID: 1, SessionID: "sess-real", PanelW: 480, PanelH: 700, Shown: true,
 				})
 			})

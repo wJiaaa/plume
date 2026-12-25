@@ -274,8 +274,8 @@ func (ctrl *videoPlayerCtrl) isReduced() bool {
 func (ctrl *videoPlayerCtrl) bind(c *ui.Context) {
 	ctrl.ctx = c
 	ctrl.anchorAt = ctrl.now()
-	ctrl.fsFlightAnim = ui.NewAnimated(float32(0), motion.FlightOpenAnim(false))
-	ctrl.fsBackdropAnim = ui.NewAnimated(float32(0), motion.FlightBackdropAnim(true, false))
+	ctrl.fsFlightAnim = ui.NewAnimated(float32(0), motion.FlightOpenAnim())
+	ctrl.fsBackdropAnim = ui.NewAnimated(float32(0), motion.FlightBackdropAnim(true))
 	if ctrl.vp == nil {
 		return
 	}

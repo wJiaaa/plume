@@ -131,7 +131,7 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 	}
 }
 
-func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(m locales.Messages, prompt *panelClosePrompt) {
+func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePrompt) {
 	r := theme.Reader()
 	dismiss := func() {
 		if a.closePrompt.CompareAndSwap(prompt, nil) {
@@ -139,10 +139,10 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(m locales.Messages, pro
 		}
 	}
 	dontAskSig := ui.NewSignal(false)
-	title := firstNonEmptyStr(prompt.title, m.BrowserCloseTab())
-	detail := firstNonEmptyStr(prompt.message, m.PromptPresetDiscardTitle())
-	confirmLabel := firstNonEmptyStr(prompt.confirmLabel, m.BrowserCloseTab())
-	dontAskLabel := firstNonEmptyStr(prompt.dontAskLabel, m.ApprovalAllowAlwaysTooltip())
+	titleFn := func() string { return firstNonEmptyStr(prompt.title, locales.BrowserCloseTab()) }
+	detailFn := func() string { return firstNonEmptyStr(prompt.message, locales.PromptPresetDiscardTitle()) }
+	confirmLabelFn := func() string { return firstNonEmptyStr(prompt.confirmLabel, locales.BrowserCloseTab()) }
+	dontAskLabelFn := func() string { return firstNonEmptyStr(prompt.dontAskLabel, locales.ApprovalAllowAlwaysTooltip()) }
 
 	var bodyFn func()
 	if prompt.showDontAsk {
@@ -153,21 +153,21 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(m locales.Messages, pro
 			).Children(func() {
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key:        "ext-panel-close-dontask-lbl",
-					Label:      func() string { return dontAskLabel },
+					Label:      dontAskLabelFn,
 					Tone:       primitive.ToneBare,
 					Align:      s.Center,
 					ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
 					OnClick:    func() { toggleDontAsk(!dontAskSig.Peek()) },
 					Children: func(_ primitive.InteractiveState) {
 						ui.Row().Style(s.Width(s.Fill)).Children(func() {
-							ui.Text(dontAskLabel).Style(
+							ui.Text(dontAskLabelFn).Style(
 								s.FontSize(theme.FontSmall),
 								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 							)
 						})
 					},
 				})
-				form.Switch("ext-panel-close-dontask-sw", dontAskLabel, dontAskSig, toggleDontAsk)
+				form.Switch("ext-panel-close-dontask-sw", dontAskLabelFn, dontAskSig, toggleDontAsk)
 			})
 		}
 	}
@@ -175,17 +175,17 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(m locales.Messages, pro
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey:  "ext-panel-close-backdrop",
 		DialogKey:    "ext-panel-close-dialog",
-		Label:        func() string { return title },
+		Label:        titleFn,
 		Icon:         icons.Trash2,
 		Width:        380,
 		MinWidth:     280,
-		Title:        func() string { return title },
-		Detail:       func() string { return detail },
+		Title:        titleFn,
+		Detail:       detailFn,
 		Body:         bodyFn,
 		CancelKey:    "ext-panel-close-cancel",
-		CancelLabel:  m.CommonCancel,
+		CancelLabel:  locales.CommonCancel,
 		ConfirmKey:   "ext-panel-close-confirm",
-		ConfirmLabel: func() string { return confirmLabel },
+		ConfirmLabel: confirmLabelFn,
 		ConfirmTone:  kit.DialogToneDanger,
 		OnCancel:     dismiss,
 		OnConfirm: func() {

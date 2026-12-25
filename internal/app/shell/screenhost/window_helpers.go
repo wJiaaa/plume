@@ -1,8 +1,11 @@
-// window_helpers.go 实现 screenhost 的原生窗口句柄适配、首帧就绪显窗、初始指针定位与居中穿透确认浮卡。
+// window_helpers.go 实现 screenhost 的原生窗口工厂、macOS 句柄面板提权、首帧就绪显窗、初始指针定位与居中穿透确认浮卡。
 package screenhost
 
 import (
+	"fmt"
 	"image"
+	"log"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -15,29 +18,44 @@ import (
 
 const windowRevealFailsafe = 200 * time.Millisecond
 
-type mygoWindowAdapter struct{ w *mygo.Window }
+var _ WindowHandle = (*mygo.Window)(nil)
 
-func (a mygoWindowAdapter) Close()                    { a.w.Close() }
-func (a mygoWindowAdapter) Focus()                    { a.w.Focus() }
-func (a mygoWindowAdapter) Show()                     { a.w.Show() }
-func (a mygoWindowAdapter) ShowInactive()             { a.w.ShowInactive() }
-func (a mygoWindowAdapter) Bounds() mygo.Rectangle    { return a.w.Bounds() }
-func (a mygoWindowAdapter) OnClosed(fn func()) func() { return a.w.OnClosed(fn) }
-func (a mygoWindowAdapter) OnReadyToShow(fn func()) func() {
-	return a.w.OnReadyToShow(fn)
+type nativeHandleProvider interface {
+	NativeHandle() uintptr
 }
-func (a mygoWindowAdapter) SetBounds(r mygo.Rectangle)  { a.w.SetBounds(r) }
-func (a mygoWindowAdapter) SetPosition(x, y int)        { a.w.SetPosition(x, y) }
-func (a mygoWindowAdapter) SetIgnoreMouseEvents(v bool) { a.w.SetIgnoreMouseEvents(v) }
-func (a mygoWindowAdapter) ConfigureOverlay(t string)   { screencap.ElevateScreenOverlay(t) }
-func (a mygoWindowAdapter) ConfigurePin(t string)       { screencap.ConfigurePinWindow(t) }
 
 func defaultWindowFactory(opts mygo.WindowOptions) WindowHandle {
 	w := mygo.NewWindow(opts)
 	if w == nil {
 		return nil
 	}
-	return mygoWindowAdapter{w: w}
+	return w
+}
+
+func configureOverlayWindow(win WindowHandle) error {
+	return applyNativePanelConfigForGOOS(runtime.GOOS, win, "overlay", screencap.ElevateScreenOverlay)
+}
+
+func configurePinWindow(win WindowHandle) error {
+	return applyNativePanelConfigForGOOS(runtime.GOOS, win, "pin", screencap.ConfigurePinWindow)
+}
+
+func applyNativePanelConfigForGOOS(goos string, win WindowHandle, kind string, apply func(uintptr) bool) error {
+	if goos != "darwin" || win == nil || apply == nil {
+		return nil
+	}
+	provider, ok := win.(nativeHandleProvider)
+	if !ok {
+		return nil
+	}
+	handle := provider.NativeHandle()
+	if handle == 0 {
+		return fmt.Errorf("%s window native handle is zero; macOS panel configuration skipped", kind)
+	}
+	if !apply(handle) {
+		return fmt.Errorf("%s window macOS panel configuration failed for handle=0x%x", kind, handle)
+	}
+	return nil
 }
 
 func (s *Service) openOverlayToastWindow(toast *overlayToast, hold time.Duration) {
@@ -77,8 +95,8 @@ func (s *Service) openOverlayToastWindow(toast *overlayToast, hold time.Duration
 	win.OnClosed(func() {
 		s.toastWin.CompareAndSwap(ref, nil)
 	})
-	if co, ok := win.(interface{ ConfigureOverlay(string) }); ok {
-		co.ConfigureOverlay(opts.Title)
+	if err := configureOverlayWindow(win); err != nil {
+		log.Printf("screenhost: %v", err)
 	}
 	if pt, ok := win.(interface{ SetIgnoreMouseEvents(bool) }); ok {
 		pt.SetIgnoreMouseEvents(true)

@@ -200,7 +200,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
 
 	resolveSelection := func() (selected mygo.ThemeSource, hasSkin bool) {
-		_, skinBase, ok := a.activeStudioSkinInfo(m)
+		_, skinBase, ok := a.activeStudioSkinInfo()
 		if ok {
 			if skinBase == "dark" {
 				return mygo.ThemeDark, true
@@ -215,7 +215,7 @@ func (a *view) buildThemeSourceCards(m locales.Messages, darkMemo *ui.Memo[bool]
 	}
 
 	previewAccent := func() s.Color {
-		if _, _, ok := a.activeStudioSkinInfo(m); ok {
+		if _, _, ok := a.activeStudioSkinInfo(); ok {
 			return r.Peek().Accent
 		}
 		return a.app.Prefs.ResolvedAccentColorFor(a.effectiveDarkMode())

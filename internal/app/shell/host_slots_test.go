@@ -50,7 +50,7 @@ func attachHostSlotTestHooks(a *app, h *hostSlotTestHarness) {
 		}
 		return false
 	}
-	a.desktop.overlays.CmdKEntries = func(_ string, _ locales.Messages) []stateplugins.PluginCmdKEntry {
+	a.desktop.overlays.CmdKEntries = func(_ string) []stateplugins.PluginCmdKEntry {
 		return []stateplugins.PluginCmdKEntry{{
 			ID:       "split-toggle",
 			Group:    "分屏",

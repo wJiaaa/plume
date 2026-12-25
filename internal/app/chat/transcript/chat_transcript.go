@@ -81,7 +81,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 			listEl.HoldPlace()
 		}
 		if vp.PendingScrollToEnd || vp.TurnAnchor.PendingScroll {
-			kit.SetSignalIfChanged(followReleasedSig, false)
+			followReleasedSig.Set(false)
 		}
 		a.applyTurnAnchorSnapEffects(
 			c, vp, listEl, scrollSt, sn, followReleasedSig,
@@ -403,7 +403,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(2).FollowEnd().OnWidth(func(w float32) {
 				if w > 0 {
 					resizeAnchor.OnWidth(w)
-					kit.SetSignalIfChanged(listW, w)
+					listW.Set(w)
 				}
 			})
 			// 因为 MyGo 划选边缘自动滚从选区宿主出发沿滚动容器查找，直接将 Selectable 挂在 listEl 上消除多余外层壳。

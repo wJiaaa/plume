@@ -480,9 +480,7 @@ func BuildCardLive(st *State, spec CardLiveSpec) {
 			})
 
 			ui.Show(func() bool { return !hasAnyMemo.Get() }, func() {
-				ui.DynamicOn(c.Locale, func(loc string) {
-					buildEmptySectionsPrompt(locales.In(loc), st)
-				})
+				buildEmptySectionsPrompt(locales.Messages{}, st)
 			})
 
 			ui.Show(func() bool { return footKey.Get().HasVisible }, func() {

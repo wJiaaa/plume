@@ -22,7 +22,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -457,15 +456,15 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 	slotKey := externalSlotKey(pluginID, slotID)
 	switch kind {
 	case pluginapi.UISlotPage:
-		adapter.BuildRailPage(locales.Messages{}, slotKey, 600, 400)
+		adapter.BuildRailPage(slotKey, 600, 400)
 		return true
 	case pluginapi.UISlotPageSidebar:
-		adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+		adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 			PageID: externalSlotKey(pluginID, "parent-page"),
 		})
 		return true
 	case pluginapi.UISlotPanel:
-		adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+		adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 			Kind: slotKey, TabID: 1, SessionID: "sess-1", PanelW: 500, PanelH: 400, Shown: true,
 		})
 		return true

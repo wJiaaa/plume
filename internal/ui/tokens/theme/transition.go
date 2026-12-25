@@ -14,14 +14,11 @@ func StripColorLag(tr ui.Transition) ui.Transition {
 	return motion.StripColorLag(tr)
 }
 
-// SanitizeMotion 清洗结构性出入场过渡规格：剥离颜色与阴影滞后，保留位移、缩放、折叠与淡入淡出。
-func SanitizeMotion(sp motion.Spec) motion.Spec {
-	return sp.WithoutColorLag()
-}
-
-// MotionAttr 返回已剥离颜色/阴影滞后的结构性过渡 style.Attr，可直接传入 el.Style(...)。
+// MotionAttr 是剥离颜色/阴影滞后并生成最终结构性过渡 style.Attr 的唯一入口，可直接传入 el.Style(...)。
+// 因为 MyGo 会把所有绘制/布局开关均为 false 的 ui.Transition 解释为“启用全部绘制属性（含 Colors）”，
+// 所以剥离 Colors/Shadow 后若剩余开关全空，此处经 motion.SanitizeSpec 直接返回 ui.Animate(nil) 彻底关闭过渡。
 func MotionAttr(sp motion.Spec) s.Attr {
-	return SanitizeMotion(sp).Attr()
+	return motion.SanitizeSpec(sp, true)
 }
 
 // ApplyMotion 是全站所有结构性过渡（弹窗、浮层、抽屉、遮罩、折叠、标签弹入、Toast、换词滚动）的统一安全入口。

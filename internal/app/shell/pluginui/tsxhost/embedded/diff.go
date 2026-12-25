@@ -1,7 +1,11 @@
-// diff.go 实现外部 TSX 插件通用的原生代码差异视图 <PlumeDiff>，复用 L2 diffstream、MyGo editor.DiffView 与嵌套滚动防穿透锁。
+// diff.go 实现外部 TSX 插件通用的原生代码差异视图 <PlumeDiff>，
+// 只读补丁经 MyGo 原生 editor.ParsePatch + DiffState.SetPatch 解析，并统一复用 kit.DiffView、kit.RefreshDiffState 与嵌套滚动防穿透锁。
 package embedded
 
 import (
+	"errors"
+	"fmt"
+	"path/filepath"
 	"strings"
 
 	tsx "github.com/egoist/mygo-tsx"
@@ -11,8 +15,10 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -27,6 +33,11 @@ const (
 	defaultPlumeDiffLineH  = float32(1.45)
 	minPlumeDiffLineH      = float32(1.1)
 	maxPlumeDiffLineH      = float32(2.2)
+)
+
+var (
+	errMalformedUnifiedPatch = errors.New("invalid unified patch: malformed hunk header")
+	errEmptyUnifiedPatch     = errors.New("invalid unified patch: no valid hunks found")
 )
 
 type plumeDiffProps struct {
@@ -55,11 +66,6 @@ type plumeDiffStyleKey struct {
 	wrap       bool
 	fontSize   float32
 	lineHeight float32
-}
-
-type plumeDiffMountKey struct {
-	locale string
-	rev    uint64
 }
 
 func mountPlumeDiff(p tsx.Props, h Hooks) {
@@ -94,7 +100,11 @@ func mountPlumeDiff(p tsx.Props, h Hooks) {
 	p.ApplyStyle(box)
 	box.Children(func() {
 		ui.DynamicOn(contentMemo.Get, func(ck plumeDiffContentKey) {
-			ds := buildPlumeDiffState(ck)
+			ds, parseErr := buildPlumeDiffState(ck)
+			if parseErr != nil {
+				renderPlumeDiffError(baseKey, parseErr)
+				return
+			}
 			if ds == nil {
 				return
 			}
@@ -120,8 +130,6 @@ func mountPlumeDiff(p tsx.Props, h Hooks) {
 			}
 			applyStyle(ui.Untrack(func() plumeDiffStyleKey { return readStyle(r.Peek()) }))
 
-			layoutRev := ui.NewSignal(uint64(0))
-			mountedLayout := ds.Layout
 			firstSync := true
 			ui.Watch(func() plumeDiffStyleKey {
 				return readStyle(r.Get())
@@ -131,83 +139,138 @@ func mountPlumeDiff(p tsx.Props, h Hooks) {
 					return
 				}
 				applyStyle(cur)
-				if ds.Layout != mountedLayout {
-					mountedLayout = ds.Layout
-					layoutRev.Set(layoutRev.Peek() + 1)
-					return
-				}
-				ds.Refresh()
+				kit.RefreshDiffState(ds)
 			})
-
-			renderView := func(fillHeight bool) {
-				ui.DynamicOn(func() plumeDiffMountKey {
-					return plumeDiffMountKey{
-						locale: locales.ActiveLocale(),
-						rev:    layoutRev.Get(),
-					}
-				}, func(plumeDiffMountKey) {
-					attrs := []s.Attr{s.Width(s.Fill)}
-					if fillHeight {
-						attrs = append(attrs, s.Height(s.Fill))
-					}
-					editor.DiffView(ds).Style(attrs...)
-				})
-			}
 
 			if ds.FitContent {
-				ui.Box().Key(baseKey + "-fit").Style(s.Width(s.Fill)).Children(func() {
-					renderView(false)
-				})
+				kit.DiffView(ds).Key(baseKey + "-fit").Style(s.Width(s.Fill))
 				return
 			}
-			hPx := ui.Untrack(func() float32 {
-				return clampDiffFloat(maxHeightFn(), minPlumeDiffHeight, maxPlumeDiffHeight, defaultPlumeDiffHeight)
-			})
 			scrollBox := ui.Box().Key(baseKey+"-box").Style(
-				s.Width(s.Fill), s.Height(hPx), s.Overflow(s.Clip),
+				s.Width(s.Fill),
+				s.Height(func() float32 {
+					return clampDiffFloat(maxHeightFn(), minPlumeDiffHeight, maxPlumeDiffHeight, defaultPlumeDiffHeight)
+				}),
+				s.Overflow(s.Clip),
 			)
 			// 因为 DiffView 滚动分发落在 Pass 2，所以挂防穿透锁避免滑到底时立刻穿透外层列表。
 			kit.GuardNestedEditorScroll(scrollBox, ds.ScrollY)
 			scrollBox.Children(func() {
-				renderView(true)
+				kit.DiffView(ds).Key(baseKey+"-dv").Style(s.Width(s.Fill), s.Height(s.Fill))
 			})
 		})
 	})
 }
 
-func buildPlumeDiffState(ck plumeDiffContentKey) *editor.DiffState {
+func renderPlumeDiffError(baseKey string, parseErr error) {
+	detail := parseErr.Error()
+	feedback.Banner(feedback.BannerSpec{
+		Key:    baseKey + "-err",
+		Tone:   feedback.BannerDanger,
+		Icon:   icons.CircleAlert,
+		Title:  locales.ExtMarketStatusLoadFailed,
+		Detail: func() string { return detail },
+	})
+}
+
+func buildPlumeDiffState(ck plumeDiffContentKey) (*editor.DiffState, error) {
 	totalBytes := len(ck.patch) + len(ck.oldText) + len(ck.newText)
 	if totalBytes == 0 || totalBytes > maxPlumeDiffBytes {
-		return nil
+		return nil, nil
 	}
-	oldText, newText := ck.oldText, ck.newText
-	if oldText == "" && newText == "" && ck.patch != "" {
-		oldText, newText = diffstream.ParseUnifiedPatch(ck.patch)
+	if ck.oldText != "" || ck.newText != "" {
+		return diffstream.BuildEditorDiffState(ck.path, ck.oldText, ck.newText), nil
 	}
-	ds := diffstream.BuildEditorDiffState(ck.path, oldText, newText)
-	if ds == nil {
-		return nil
+	return buildPatchDiffState(ck.path, ck.patch)
+}
+
+func buildPatchDiffState(filePath, patch string) (*editor.DiffState, error) {
+	if strings.TrimSpace(patch) == "" {
+		return nil, nil
 	}
-	// 隔离 MyGo DefaultSeparator 等布局期读取 c.Locale()，防止语言切换触发整窗重建。
-	ds.RenderSeparator = func(el ui.Element, sep *editor.DiffSeparator) {
-		ui.Untrack(func() struct{} {
-			editor.DefaultSeparator(el, sep)
-			return struct{}{}
-		})
+	files, err := editor.ParsePatch(patch)
+	if err != nil {
+		return nil, fmt.Errorf("invalid unified patch: %w", err)
 	}
-	ds.RenderGutterButton = func(el ui.Element, rng editor.DiffLineRange) {
-		ui.Untrack(func() struct{} {
-			editor.DefaultGutterButton(el, rng)
-			return struct{}{}
-		})
+	if len(files) == 0 {
+		if hasMalformedHunkMarker(patch) {
+			return nil, errMalformedUnifiedPatch
+		}
+		return nil, errEmptyUnifiedPatch
 	}
-	ds.RenderHunkActions = func(el ui.Element, act *editor.DiffHunkActions) {
-		ui.Untrack(func() struct{} {
-			editor.DefaultHunkActions(el, act)
-			return struct{}{}
-		})
+	fp, ok := selectPatchFile(files, filePath)
+	if !ok {
+		if hasMalformedHunkMarker(patch) {
+			return nil, errMalformedUnifiedPatch
+		}
+		if allMetadataOnlyPatches(files) {
+			return nil, nil
+		}
+		return nil, errEmptyUnifiedPatch
 	}
-	return ds
+	if fp.NewName == "" && fp.OldName == "" && filePath != "" {
+		fp.NewName = filePath
+	}
+	ds := &editor.DiffState{
+		Inline:       editor.DiffInlineWordAlt,
+		Indicators:   editor.DiffBars,
+		ContextLines: 3,
+	}
+	ds.SetPatch(fp)
+	if ds.New.Language() == nil && filePath != "" {
+		if lang := editor.LanguageFor(filePath); lang != nil {
+			ds.Old.SetLanguage(lang)
+			ds.New.SetLanguage(lang)
+		}
+	}
+	// 因为 buildPatchDiffState 运行在 ui.DynamicOn 构建期内，所以用 ui.Untrack 隔离 ds.Stats() 的内部信号读取。
+	ds.FitContent = ui.Untrack(func() bool {
+		added, deleted := ds.Stats()
+		if added+deleted > diffstream.DefaultDiffFitContentMaxLines {
+			return false
+		}
+		return max(ds.Old.LineCount(), ds.New.LineCount()) <= diffstream.DefaultDiffFitContentMaxLines
+	})
+	return ds, nil
+}
+
+func selectPatchFile(files []editor.FilePatch, filePath string) (editor.FilePatch, bool) {
+	want := filepath.ToSlash(strings.TrimSpace(filePath))
+	if want != "" {
+		for _, f := range files {
+			if f.Binary || len(f.Hunks) == 0 {
+				continue
+			}
+			if filepath.ToSlash(f.NewName) == want || filepath.ToSlash(f.OldName) == want {
+				return f, true
+			}
+		}
+	}
+	for _, f := range files {
+		if !f.Binary && len(f.Hunks) > 0 {
+			return f, true
+		}
+	}
+	return editor.FilePatch{}, false
+}
+
+func allMetadataOnlyPatches(files []editor.FilePatch) bool {
+	for _, f := range files {
+		if !f.Binary && f.OldMode == "" && f.NewMode == "" && f.OldName == f.NewName {
+			return false
+		}
+	}
+	return true
+}
+
+func hasMalformedHunkMarker(patch string) bool {
+	for _, raw := range strings.Split(patch, "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		if strings.HasPrefix(line, "@@") {
+			return true
+		}
+	}
+	return false
 }
 
 func resolvePlumeDiffTheme(custom func(theme.Palette) *editor.Theme, cur theme.Palette) *editor.Theme {

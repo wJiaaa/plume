@@ -334,7 +334,6 @@ func (a *view) buildSessionOpenInSubmenu(
 		OnClose: func() {
 			menu.OpenInSubmenu = false
 			menu.OpenInLeaveAt = time.Time{}
-			menu.OpenInPointerInside = false
 			a.app.Signals.Notify(kit.DomainOverlays)
 		},
 		OnCard: func(card ui.Element) {

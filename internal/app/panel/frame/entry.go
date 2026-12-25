@@ -25,10 +25,10 @@ import (
 type PluginSlotsHost struct {
 	PluginPanelSpecs         func(m locales.Messages) []stateplugins.PluginPanelSpec
 	HasPluginPanelKind       func(kind string) bool
-	BuildPluginPanelBody     func(m locales.Messages, req stateplugins.PanelBodyReq)
+	BuildPluginPanelBody     func(req stateplugins.PanelBodyReq)
 	PanelTabMeta             func(tabID int, kind string, m locales.Messages) (stateplugins.PanelTabMeta, bool)
 	InterceptClosePanelTab   func(tabID int, kind string, confirmClose func()) bool
-	BuildPluginPanelOverlays func(m locales.Messages)
+	BuildPluginPanelOverlays func()
 	PanelConsumesEscape      func(tabID int, kind string) bool
 	CleanupPanelTab          func(tabID int, kind string)
 	CleanupDocumentViewer    func(viewerID string)

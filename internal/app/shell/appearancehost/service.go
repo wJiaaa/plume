@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/appearance"
 	"plume/internal/core/appearance/background"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/theme"
 )
@@ -382,7 +381,7 @@ func HasActiveSkin(a *state.App) bool {
 }
 
 // ActiveSkinDisplayInfo 返回当前生效皮肤的名称与明暗基底。
-func ActiveSkinDisplayInfo(a *state.App, _ locales.Messages) (string, string, bool) {
+func ActiveSkinDisplayInfo(a *state.App) (string, string, bool) {
 	if a == nil {
 		return "", "", false
 	}

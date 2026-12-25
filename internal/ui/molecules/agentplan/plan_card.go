@@ -44,7 +44,7 @@ func Card(opts Options) ui.Element {
 	}
 	snapMemo := ui.NewMemoFunc(snapFn, snapshotEqual)
 	metricsMemo := ui.NewMemo(func() planMetrics { return computeMetrics(snapMemo.Get()) })
-	isDraftMemo := ui.NewMemo(func() bool { return isDraftSnapshot(snapMemo.Get(), opts.DraftMode) })
+	isDraftMemo := ui.NewMemo(func() bool { return isDraftSnapshot(snapMemo.Get()) })
 	visibleMemo := ui.NewMemo(func() bool { return opts.HoldCompleted || snapMemo.Get().Status != StatusCompleted })
 	selectedIDFn := func() string { return snapMemo.Get().SelectedStepID }
 

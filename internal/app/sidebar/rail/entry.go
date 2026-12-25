@@ -46,7 +46,7 @@ const (
 type PluginSlotsHost struct {
 	RailPages                func(m locales.Messages) []stateplugins.RailPageSpec
 	HasRailPageSidebar       func(pageID string) bool
-	BuildRailPageSidebar     func(m locales.Messages, req stateplugins.PageSidebarReq)
+	BuildRailPageSidebar     func(req stateplugins.PageSidebarReq)
 	KeptRailPageSidebars     func() []string
 	SidebarBadges            func(req stateplugins.SidebarSessionReq, m locales.Messages) []stateplugins.SidebarBadge
 	InterceptSidebarClick    func(sessionID string, mods ui.Modifiers) bool

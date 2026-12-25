@@ -394,17 +394,10 @@ func (c *Controller) buildPluginPanelOverlays() {
 	if c == nil || c.host == nil || c.host.BuildPluginPanelOverlays == nil {
 		return
 	}
-	type overlayKey struct {
-		pluginVer uint64
-		locale    string
-	}
-	ui.DynamicOn(func() overlayKey {
-		return overlayKey{
-			pluginVer: c.app.Signals.Watch(kit.DomainPlugins),
-			locale:    locales.ActiveLocale(),
-		}
-	}, func(k overlayKey) {
-		c.host.BuildPluginPanelOverlays(locales.In(k.locale))
+	ui.DynamicOn(func() uint64 {
+		return c.app.Signals.Watch(kit.DomainPlugins)
+	}, func(uint64) {
+		c.host.BuildPluginPanelOverlays()
 	})
 }
 
@@ -521,37 +514,30 @@ func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW f
 		return sz
 	})
 	host.Children(func() {
-		// 插件面板体接口接收 locales.Messages，语言作为 DynamicOn 键传入，避免构建体直接读语言。
-		ui.DynamicOn(locales.ActiveLocale, func(locale string) {
-			m := locales.In(locale)
-			spec, specOK := c.findPluginPanelSpec(ref.Kind, m)
-			hasKind := specOK || c.hasPluginPanelKind(ref.Kind)
-			initSize := liveSize.Peek()
-			if !hasKind || c.host == nil || c.host.BuildPluginPanelBody == nil {
-				ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", ref.ID)).Style(
-					s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-				)
-				return
-			}
-			if title := strings.TrimSpace(spec.Title); title != "" {
-				c.updateTabShellMeta(ref.ID, title, nil)
-			}
-			curWin := c.app.CurrentWindow()
-			req := stateplugins.PanelBodyReq{
-				TabID:          ref.ID,
-				TabKey:         ref.Key,
-				Kind:           ref.Kind,
-				SessionID:      sessionID,
-				OwnerSessionID: ownerSessionID,
-				CWD:            cwd,
-				PanelW:         initSize.Width,
-				PanelH:         initSize.Height,
-				Popout:         popout,
-				Shown:          popout || c.IsPanelOpen() || (curWin != nil && curWin.RenderPane != nil),
-				WindowID:       windowID,
-				NewWebView:     newWebView,
-			}
-			c.host.BuildPluginPanelBody(m, req)
-		})
+		// 面板主体不再包裹语言 DynamicOn，避免切语言重建插件面板；标签标题统一由 pluginTabLabelFor 响应式维护。
+		hasKind := c.hasPluginPanelKind(ref.Kind)
+		initSize := liveSize.Peek()
+		if !hasKind || c.host == nil || c.host.BuildPluginPanelBody == nil {
+			ui.Box().Key(fmt.Sprintf("panel-plugin-disabled-%d", ref.ID)).Style(
+				s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
+			)
+			return
+		}
+		curWin := c.app.CurrentWindow()
+		req := stateplugins.PanelBodyReq{
+			TabID:          ref.ID,
+			TabKey:         ref.Key,
+			Kind:           ref.Kind,
+			SessionID:      sessionID,
+			OwnerSessionID: ownerSessionID,
+			CWD:            cwd,
+			PanelW:         initSize.Width,
+			PanelH:         initSize.Height,
+			Popout:         popout,
+			Shown:          popout || c.IsPanelOpen() || (curWin != nil && curWin.RenderPane != nil),
+			WindowID:       windowID,
+			NewWebView:     newWebView,
+		}
+		c.host.BuildPluginPanelBody(req)
 	})
 }

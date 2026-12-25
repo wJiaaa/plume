@@ -104,7 +104,7 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 				ui.Row().Key("scripts-editor-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.DynamicOn(footerMemo.Get, func(fs footerBtnState) {
 						if editing {
-							overlay.DialogActionButton("scripts-ed-delete", locales.ScriptsDeleteScript(), overlay.DialogToneDanger, fs.saving, func() {
+							overlay.DialogActionButton("scripts-ed-delete", locales.ScriptsDeleteScript, overlay.DialogToneDanger, fs.saving, func() {
 								st.DeleteTarget = &corescripts.ProjectScript{
 									ID:      ed.EditingID,
 									Name:    ed.Name,
@@ -114,10 +114,10 @@ func buildScriptEditorDialog(st *statediag.ScriptsSettingsState, sig *stateSigna
 							})
 						}
 						ui.Spacer()
-						overlay.DialogActionButton("scripts-ed-cancel", locales.ScriptsCancel(), overlay.DialogToneSecondary, fs.saving, func() {
+						overlay.DialogActionButton("scripts-ed-cancel", locales.ScriptsCancel, overlay.DialogToneSecondary, fs.saving, func() {
 							closeEditor(st)
 						})
-						overlay.DialogActionButton("scripts-ed-save", locales.ScriptsSave(), overlay.DialogTonePrimary, !fs.canSave, func() {
+						overlay.DialogActionButton("scripts-ed-save", locales.ScriptsSave, overlay.DialogTonePrimary, !fs.canSave, func() {
 							_ = SaveEditorScript(st, host) // 校验与落盘错误由 ed.Error 内联展示。
 						})
 					})

@@ -152,10 +152,11 @@ func (a *view) buildProjectShowMore(
 }
 
 type carriedPillKey struct {
-	active     bool
-	kind       string // "project" | "group" | "session"
-	title      string
-	targetHint string
+	active       bool
+	kind         string // "project" | "group" | "session"
+	title        string
+	targetHint   string
+	hoverUngroup bool
 }
 
 // buildSidebarCarriedPill 在拖拽侧栏项目、逻辑分组或会话时挂载单次 Overlay，并经独立 DragY 信号实时平滑跟随指针。
@@ -180,14 +181,15 @@ func (a *view) buildSidebarCarriedPill() {
 		case a.app.SessionList.SessDrag.Started && a.app.SessionList.SessDrag.Title != "":
 			sd := a.app.SessionList.SessDrag
 			hint := ""
+			hoverUngroup := false
 			if sd.HoverGroupID != "" {
 				if grp, _ := a.app.FindGroup(sd.HoverGroupID); grp != nil {
 					hint = "→ " + grp.Name
 				}
 			} else if sd.HoverUngroup != "" {
-				hint = locales.In(c.Locale()).SidebarGroupDragUngroupPill()
+				hoverUngroup = true
 			}
-			return carriedPillKey{active: true, kind: "session", title: sd.Title, targetHint: hint}
+			return carriedPillKey{active: true, kind: "session", title: sd.Title, targetHint: hint, hoverUngroup: hoverUngroup}
 		default:
 			return carriedPillKey{}
 		}
@@ -246,6 +248,8 @@ func (a *view) buildSidebarCarriedPill() {
 				ui.Text(k.title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				if k.targetHint != "" {
 					ui.Text(k.targetHint).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true), s.NoShrink(true))
+				} else if k.hoverUngroup {
+					ui.Text(locales.SidebarGroupDragUngroupPill).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true), s.NoShrink(true))
 				}
 			})
 		})

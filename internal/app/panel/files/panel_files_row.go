@@ -392,7 +392,7 @@ func (a *view) buildFileTreeInlineRenameRow(st *TabState, it fileTreeItem, depth
 			InputKey:  "ftree-rename-in",
 			Value:     draftSig,
 			Ref:       &st.RenameInput,
-			Label:     func() string { return locales.FilesRenameLabel() },
+			Label:     locales.FilesRenameLabel,
 			Height:    24,
 			FontSize:  12.5,
 			AutoFocus: true,

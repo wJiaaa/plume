@@ -96,3 +96,58 @@ func TestDropdownChevronSymmetricRotationAndReduceMotion(t *testing.T) {
 		t.Fatal("ReduceMotion=true 关闭当帧即应直接还原至 0°")
 	}
 }
+
+func TestDropdownChevronNamedBoolAndNilReaders(t *testing.T) {
+	type customBool bool
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	renderOne := func(build func()) []byte {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
+		}, 64, 64)
+		defer tt.Close()
+		tt.Frame()
+		if u := tt.Untracked(); len(u) > 0 {
+			t.Fatalf("Untracked: %v", u)
+		}
+		if w := tt.OwnedWrites(); len(w) > 0 {
+			t.Fatalf("OwnedWrites: %v", w)
+		}
+		if se := tt.StaticEffects(); len(se) > 0 {
+			t.Fatalf("StaticEffects: %v", se)
+		}
+		return bytes.Clone(tt.Image().Pix)
+	}
+
+	plainOpen := renderOne(func() { DropdownChevron("chev-plain-open", true, 16, p.Ink) })
+	plainClosed := renderOne(func() { DropdownChevron("chev-plain-closed", false, 16, p.Ink) })
+	namedOpen := renderOne(func() { DropdownChevron("chev-named-open", customBool(true), 16, p.Ink) })
+	namedClosed := renderOne(func() { DropdownChevron("chev-named-closed", customBool(false), 16, p.Ink) })
+
+	if bytes.Equal(namedOpen, namedClosed) {
+		t.Fatal("DropdownChevron 传入具名 customBool(true) 不应退化为闭合 0°")
+	}
+	if !bytes.Equal(namedOpen, plainOpen) {
+		t.Fatal("DropdownChevron 传入具名 customBool(true) 渲染像素应与 bool(true) 完全一致")
+	}
+	if !bytes.Equal(namedClosed, plainClosed) {
+		t.Fatal("DropdownChevron 传入具名 customBool(false) 渲染像素应与 bool(false) 完全一致")
+	}
+
+	var (
+		nilFn    func() bool
+		nilSig   *ui.Signal[bool]
+		nilAsync *ui.Async[bool]
+	)
+	if !bytes.Equal(renderOne(func() { DropdownChevron("chev-nil-fn", nilFn, 16, p.Ink) }), plainClosed) {
+		t.Fatal("DropdownChevron 传入 nil func() bool 应安全退化为闭合态")
+	}
+	if !bytes.Equal(renderOne(func() { DropdownChevron("chev-nil-sig", nilSig, 16, p.Ink) }), plainClosed) {
+		t.Fatal("DropdownChevron 传入 nil *ui.Signal[bool] 应安全退化为闭合态")
+	}
+	if !bytes.Equal(renderOne(func() { DropdownChevron("chev-nil-async", nilAsync, 16, p.Ink) }), plainClosed) {
+		t.Fatal("DropdownChevron 传入 nil *ui.Async[bool] 应安全退化为闭合态")
+	}
+}

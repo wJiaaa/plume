@@ -164,7 +164,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 						buildPluginDetailDisabledHint(m, liveItem())
 						return
 					}
-					host.BuildSettingsBody(id, m)
+					host.BuildSettingsBody(id)
 				})
 			})
 		}

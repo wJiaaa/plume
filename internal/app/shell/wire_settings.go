@@ -22,7 +22,6 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 )
 
 func (a *app) wireSettingsHosts() {
@@ -48,7 +47,7 @@ func (a *app) wireSettingsHosts() {
 	}
 	a.settings.appearance = setappearance.Host{
 		ActiveSkinOverride:   bind0R(s, appearancehost.ActiveSkinOverride),
-		ActiveStudioSkinInfo: func(m locales.Messages) (string, string, bool) { return appearancehost.ActiveSkinDisplayInfo(s, m) },
+		ActiveStudioSkinInfo: func() (string, string, bool) { return appearancehost.ActiveSkinDisplayInfo(s) },
 		ApplySkinStudioID: func(id *string) bool {
 			return appearancehost.ApplyOrClearSkinID(s, &a.appearanceHost, id)
 		},

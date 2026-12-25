@@ -17,7 +17,6 @@ import (
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
@@ -25,6 +24,7 @@ import (
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -253,7 +253,7 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 		return func() string { return fn(locales.In(c.Locale())) }
 	}
 	chromeMotionAttr := s.Dynamic(func() s.Attr {
-		return theme.MotionAttr(anim.LightboxChromeTransition(ctrl.watchReduced()))
+		return theme.MotionAttr(motion.LightboxChromeTransition(ctrl.watchReduced()))
 	})
 	hoverAttr := theme.HoverOf(r)
 	glassIconBtn := func(key string, ic *ui.SVG, label, tip func(locales.Messages) string, tipSide theme.TooltipPlacement, onClick func()) {

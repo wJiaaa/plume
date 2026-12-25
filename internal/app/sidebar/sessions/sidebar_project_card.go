@@ -256,7 +256,6 @@ func (a *view) buildProjectHoverCard(
 		card.Children(func() {
 			type projectCardKey struct {
 				projectID string
-				locale    string
 				name      string
 				chats     int
 				folders   string
@@ -271,7 +270,6 @@ func (a *view) buildProjectHoverCard(
 				groups := a.sidebarGroups()
 				return projectCardKey{
 					projectID: pid,
-					locale:    c.Locale(),
 					name:      pr.Name,
 					chats:     len(groups.ByProject[pid]),
 					folders:   strings.Join(uniqueProjectFolders(*pr), "\x00"),
@@ -284,12 +282,12 @@ func (a *view) buildProjectHoverCard(
 				if pr == nil {
 					return
 				}
-				m := locales.In(k.locale)
+				chats := k.chats
 				folders := uniqueProjectFolders(*pr)
 				ui.Text(pr.Name).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
 				ui.Row().Style(s.Margin(4, 0, 0, 0), s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-					ui.Text(m.ProjectCardChats(k.chats)).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true))
+					ui.Text(func() string { return locales.In(c.Locale()).ProjectCardChats(chats) }).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true))
 				})
 				if len(folders) > 0 {
 					ui.Column().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.Gap(4)).Children(func() {

@@ -633,7 +633,7 @@ func (a *app) panelTabMeta(tabID int, kind string, m locales.Messages) (stateplu
 		return a.web.BrowserPanelTabMeta(tabID, m), true
 	}
 	if a.extUI != nil {
-		return a.extUI.PanelTabMeta(tabID, kind, m)
+		return a.extUI.PanelTabMeta(tabID, kind)
 	}
 	return stateplugins.PanelTabMeta{}, false
 }

@@ -58,7 +58,7 @@ func (p *testAvailabilitySlots) pluginSlotsHost() PluginSlotsHost {
 			}
 			return false
 		},
-		BuildPluginPanelBody: func(_ locales.Messages, req stateplugins.PanelBodyReq) {
+		BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 			ui.Column().Key(fmt.Sprintf("avail-body-%d", req.TabID)).Style(
 				s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
@@ -79,7 +79,7 @@ func (p *testAvailabilitySlots) pluginSlotsHost() PluginSlotsHost {
 			p.confirmFn = confirmClose
 			return true
 		},
-		BuildPluginPanelOverlays: func(_ locales.Messages) {
+		BuildPluginPanelOverlays: func() {
 			if p.interceptedTabID != 0 {
 				p.overlayRendered++
 				ui.Text("confirm-overlay-visible").Style(s.FontSize(12), s.TextColor(theme.Peek().Ink))

@@ -252,7 +252,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 								)
 							}
 						})
-						overlay.DialogActionButton("fetch-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
+						overlay.DialogActionButton("fetch-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
 						applyLabel, applyTone := m.FetchModelsApply(), overlay.DialogTonePrimary
 						switch {
 						case edits == 0:
@@ -263,7 +263,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 						default:
 							applyLabel = m.FetchModelsApplyBoth(edits)
 						}
-						overlay.DialogActionButton("fetch-apply", applyLabel, applyTone, edits == 0, apply)
+						overlay.DialogActionButton("fetch-apply", func() string { return applyLabel }, applyTone, edits == 0, apply)
 					})
 				})
 			})

@@ -23,7 +23,6 @@ import (
 
 // buildProjectFoldersDialog 画管理项目多源目录弹窗：设为主目录、移除额外目录、添加源目录。
 func (a *view) buildProjectFoldersDialog() {
-	c := ui.Current()
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -89,7 +88,7 @@ func (a *view) buildProjectFoldersDialog() {
 							},
 						})
 						box.Style(s.Grow(1), s.MinWidth(0))
-						kit.DialogActionButton("pedit-save-name", locales.ProjectEditSave(), kit.DialogToneSecondary, false, func() {
+						kit.DialogActionButton("pedit-save-name", locales.ProjectEditSave, kit.DialogToneSecondary, false, func() {
 							a.renameProject(projID, a.app.Workspace.ProjectEditName)
 						})
 					})
@@ -101,7 +100,6 @@ func (a *view) buildProjectFoldersDialog() {
 						found   bool
 						path    string
 						folders []string
-						locale  string
 					}
 					ui.DynamicOnFunc(func() projectFoldersKey {
 						_ = a.app.Signals.Watch(kit.DomainSidebar)
@@ -113,7 +111,6 @@ func (a *view) buildProjectFoldersDialog() {
 							found:   true,
 							path:    cur.Path,
 							folders: slices.Clone(cur.Folders),
-							locale:  c.Locale(),
 						}
 					}, func(key projectFoldersKey) {
 						if !key.found {
@@ -139,7 +136,7 @@ func (a *view) buildProjectFoldersDialog() {
 										ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 											ui.Text(filepath.Base(d)).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
 											if isPrimary {
-												ui.Text(locales.ProjectFoldersPrimaryBadge()).Style(
+												ui.Text(locales.ProjectFoldersPrimaryBadge).Style(
 													s.FontSize(11), s.FontWeight(theme.WeightMedium), s.Padding(1, 5), s.SingleLine(true),
 													theme.StyleOf(r, func(pal theme.Palette) s.Attr {
 														return s.Of(s.TextColor(pal.Accent), s.Radius(pal.RXS), s.Background(pal.AccentDim))
@@ -152,7 +149,7 @@ func (a *view) buildProjectFoldersDialog() {
 									if !isPrimary {
 										action.Button(action.ButtonSpec{
 											Key:     fmt.Sprintf("pfolder-pri-%d", i),
-											Label:   func() string { return locales.ProjectFoldersSetPrimary() },
+											Label:   locales.ProjectFoldersSetPrimary,
 											Tone:    action.ToneGhost,
 											Size:    action.SizeSM,
 											OnClick: func() { a.setPrimaryFolder(projID, d) },
@@ -163,7 +160,7 @@ func (a *view) buildProjectFoldersDialog() {
 											Key:      fmt.Sprintf("pfolder-rm-%d", i),
 											Icon:     icons.Close,
 											Label:    func() string { return locales.ProjectFoldersRemoveLabel(filepath.Base(d)) },
-											Tooltip:  func() string { return locales.ProjectFoldersRemoveTooltip() },
+											Tooltip:  locales.ProjectFoldersRemoveTooltip,
 											Size:     24,
 											IconSize: 12,
 											Radius:   r.Peek().RSM,
@@ -175,15 +172,15 @@ func (a *view) buildProjectFoldersDialog() {
 							}
 						})
 					}, func(a, b projectFoldersKey) bool {
-						return a.found == b.found && a.path == b.path && a.locale == b.locale && slices.Equal(a.folders, b.folders)
+						return a.found == b.found && a.path == b.path && slices.Equal(a.folders, b.folders)
 					})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 20, 20), s.Gap(8), s.Align(s.Center)).Children(func() {
-					kit.DialogActionButton("pfolders-add", locales.ProjectMenuAddFolder(), kit.DialogToneSecondary, false, func() {
+					kit.DialogActionButton("pfolders-add", locales.ProjectMenuAddFolder, kit.DialogToneSecondary, false, func() {
 						a.addFolderToProjectFromDialog(projID)
 					})
 					ui.Spacer()
-					kit.DialogActionButton("pfolders-done", locales.CommonDone(), kit.DialogTonePrimary, false, func() {
+					kit.DialogActionButton("pfolders-done", locales.CommonDone, kit.DialogTonePrimary, false, func() {
 						a.renameProject(projID, a.app.Workspace.ProjectEditName)
 						closeDialog()
 					})
@@ -292,22 +289,20 @@ func (a *view) buildProjectCreateDialog() {
 
 						type projectCreateFoldersKey struct {
 							folders []string
-							locale  string
 						}
 						ui.DynamicOnFunc(func() projectCreateFoldersKey {
 							_ = a.app.Signals.Watch(kit.DomainOverlays)
 							return projectCreateFoldersKey{
 								folders: slices.Clone(st.Folders),
-								locale:  c.Locale(),
 							}
 						}, func(_ projectCreateFoldersKey) {
 							ui.Row().Style(s.Width(s.Fill), s.Padding(20, 0, 8, 0), s.Align(s.Center)).Children(func() {
-								ui.Text(locales.ProjectCreateSourceFolders()).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
+								ui.Text(locales.ProjectCreateSourceFolders).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
 								ui.Spacer()
 								if len(st.Folders) > 0 {
 									ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 										ui.Icon(icons.Monitor).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
-										ui.Text(locales.ProjectCreateThisComputer()).Style(s.FontSize(13), s.TextColor(inkFaint), s.SingleLine(true))
+										ui.Text(locales.ProjectCreateThisComputer).Style(s.FontSize(13), s.TextColor(inkFaint), s.SingleLine(true))
 									})
 								}
 							})
@@ -317,10 +312,10 @@ func (a *view) buildProjectCreateDialog() {
 							).Children(func() {
 								if len(st.Folders) == 0 {
 									ui.Column().Style(s.Width(s.Fill), s.Padding(28, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
-										ui.Text(locales.ProjectCreateAddFolderTitle()).Style(s.FontSize(14), s.TextColor(inkMuted), s.SingleLine(true))
+										ui.Text(locales.ProjectCreateAddFolderTitle).Style(s.FontSize(14), s.TextColor(inkMuted), s.SingleLine(true))
 										action.Button(action.ButtonSpec{
 											Key:      "pcreate-add-first",
-											Label:    func() string { return locales.CommonAdd() },
+											Label:    locales.CommonAdd,
 											Icon:     icons.FolderPlus,
 											IconSize: 14,
 											Tone:     action.ToneSecondary,
@@ -346,13 +341,13 @@ func (a *view) buildProjectCreateDialog() {
 									Children: func(_ primitive.InteractiveState) {
 										ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 											ui.Icon(icons.FolderPlus).Style(s.Width(15), s.Height(15), s.NoShrink(true))
-											ui.Text(locales.ProjectCreateAddFolderButton()).Style(s.FontSize(14), s.SingleLine(true))
+											ui.Text(locales.ProjectCreateAddFolderButton).Style(s.FontSize(14), s.SingleLine(true))
 										})
 									},
 								})
 							})
 						}, func(a, b projectCreateFoldersKey) bool {
-							return a.locale == b.locale && slices.Equal(a.folders, b.folders)
+							return slices.Equal(a.folders, b.folders)
 						})
 					})
 				})
@@ -396,9 +391,9 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 		ui.Icon(icons.Folder).Style(s.Width(15), s.Height(15), s.TextColor(inkMuted), s.NoShrink(true))
 		ui.Text(name).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		if index == 0 {
-			ui.Text(locales.ProjectCreatePrimaryBadge()).Style(
+			ui.Text(locales.ProjectCreatePrimaryBadge).Style(
 				s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true), s.Padding(0, 6), s.NoShrink(true),
-			).Tooltip(locales.ProjectCreatePrimaryTooltip())
+			).Tooltip(locales.ProjectCreatePrimaryTooltip)
 		} else {
 			alpha := anim.AnimateToOrJump(func() float32 {
 				if rowHovered.Get() {
@@ -412,7 +407,7 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 			reveal.Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:     "pcreate-make-main-" + folder,
-					Label:   func() string { return locales.ProjectCreateSetPrimary() },
+					Label:   locales.ProjectCreateSetPrimary,
 					Tooltip: func() string { return locales.ProjectCreateSetPrimaryTooltip(name) },
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,

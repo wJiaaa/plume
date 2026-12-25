@@ -634,7 +634,7 @@ func TestCommandsSessionAvailabilityGateAndColdStartCache(t *testing.T) {
 	if !seenBlank["review"] {
 		t.Fatalf("空白会话应保留无需活跃会话的 /review，got=%+v", blankSlash)
 	}
-	for _, item := range cmds.CmdKEntries("", locales.Messages{}) {
+	for _, item := range cmds.CmdKEntries("") {
 		if item.ID == "ext-cmd:plume.side-chat:/side" || item.ID == "ext-cmd:plume.subagents:/subagents-panel" {
 			t.Fatalf("空白会话 Cmd+K 不应暴露会话受限命令，got=%+v", item)
 		}

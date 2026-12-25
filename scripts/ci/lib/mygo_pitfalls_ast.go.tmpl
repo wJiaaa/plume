@@ -1,0 +1,1277 @@
+// mygo_pitfalls_ast.go.tmpl 是 Plume 全仓基于 Go AST 的 MyGo API 契约与 Wave 1 防回归门禁工具源码。
+// 由 scripts/ci/check-mygo-pitfalls.sh 经 scripts/ci/lib/run_ast_checker.sh 编译执行，
+// 替代原 982 行 Python 正则/手写类型解析器，确保注释/字符串/多行语法零误报。
+//
+// 规则覆盖（仅扫描 internal/** 手写生产 .go 文件，自动跳过 *_test.go 与生成文件）：
+//
+//	P1  带 View 的终端严禁调 UseTheme(...)
+//	P2  严禁向动画原语传零值 ui.Animation{}、无 Spring 的 Duration:0 或定义/调用 AnimOrInstant
+//	P3  Toast 位于 coreOverlay 内部，严禁嵌套 Tooltip
+//	P5  存在全屏暗幕 backdrop 时严禁叠用 OnPressOutside
+//	P6  mygo.TrayOptions 已配置 Menu 时严禁注册 Tray.OnClick
+//	P8  严禁裸写非零 style.Color{...} 字面量（缺少未导出 set 字段）
+//	P9  严禁向 Left/Top/Right/Bottom/InsetStart/InsetEnd 传入负值 style.Px(-...)
+//	P10 严禁调用 Context.SetTheme(...) 锁死单主题
+//	P11 构建期绑定元素 Size Reader，基于同包 Go AST 类型解析仅放行 *ui.Context 接收者的 .Size().Get()
+//	P12 严禁重新引入 theme.DynamicPalette / theme.ResolveReader 或 palRes.Get 驱动 ui.DynamicOn
+//	P13 严禁使用 .OnShortcut(0, ui.KeyEscape, ...)
+//	P14 严禁在 ui.Effect 同步体内直接调用 Signals.Notify(...)（排除嵌套 Post 回调）
+//	P15 严禁在 .Draw/.DrawOver 回调中读写 *Rects[...] 命中缓存
+//	P16 严禁调用全窗 win/inv/a.w.Invalidate()
+//	P17 严禁读取静态 p/pal/palette.Reduced
+//	P18 [Wave 1] 严禁向 ui.NewAnimated/ui.AnimateTo/.Animate/.ScrollTo 传负 Duration 或从 ui.Animation 工厂返回负 Duration（合法 ui.Transition 短路放行）
+//	P19 [Wave 1] 严禁生产代码保留空 ui.Overlay(func() {})
+//	P20 [Wave 1] 严禁在 internal/app/state/kit/ 之外直调 editor.DiffView(...)（防止污染整窗 langInBody）
+//	P21 [Wave 1] 严禁为无参多语函数套一层冗余闭包 func() string { return locales.Xxx() }
+//	P22 [Wave 1] 严禁回流 Wave 1 已物理删除的旧符号，严禁在 tokens/motion/value_readers.go 之外手写 BoolValue/StringValue type-switch
+package main
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const (
+	mygoImportPath       = "github.com/egoist/mygo"
+	mygoUIImportPath     = "github.com/egoist/mygo/ui"
+	mygoEditorImportPath = "github.com/egoist/mygo/ui/editor"
+	localesImportPath    = "plume/internal/infra/locales"
+)
+
+var mygoStyleImportPaths = map[string]bool{
+	"github.com/egoist/mygo/style":    true,
+	"github.com/egoist/mygo/ui/style": true,
+}
+
+var skipDirs = map[string]bool{
+	".git":         true,
+	".mygo":        true,
+	"build":        true,
+	"node_modules": true,
+	"vendor":       true,
+	".agents":      true,
+	".claude":      true,
+	"testdata":     true,
+}
+
+var toastFiles = map[string]bool{
+	"internal/app/desktop/overlays/overlays_toast.go": true,
+	"internal/ui/atoms/feedback/toast_card.go":        true,
+}
+
+var negInsetMethods = map[string]bool{
+	"Left":       true,
+	"Top":        true,
+	"Right":      true,
+	"Bottom":     true,
+	"InsetStart": true,
+	"InsetEnd":   true,
+}
+
+var drawRectNames = map[string]bool{
+	"ProjRects":   true,
+	"SessRects":   true,
+	"TopNavRects": true,
+	"ItemRects":   true,
+}
+
+// wave1BannedSymbols 是 Wave 1 已彻底物理删除的旧符号，全仓禁止再次引入或引用。
+var wave1BannedSymbols = map[string]string{
+	"SetSignalIfChanged":     "已由 sig.Set 直接取代",
+	"UIMountHub":             "旧多窗挂载中心已废弃",
+	"NewUIMountHub":          "旧多窗挂载中心已废弃",
+	"GuardNestedScroll":      "旧嵌套滚动死入口已删除",
+	"ReadLocalesForUI":       "测试专用语言读取壳已删除",
+	"DiffStateCache":         "无生产调用的 Diff LRU 缓存已删除",
+	"NewDiffStateCache":      "无生产调用的 Diff LRU 缓存已删除",
+	"ParseUnifiedPatch":      "只读补丁已统一走原生 editor.ParsePatch + DiffState.SetPatch",
+	"parseUnifiedPatchLoose": "畸形补丁宽松容错壳已废弃",
+	"ExternalRenderer":       "无生产注册者的外部图表后端接口已删除",
+	"SetExternalRenderer":    "无生产注册者的外部图表后端注册口已删除",
+	"FlightResetAnim":        "无生产调用的负时长飞行动画工厂已删除",
+	"ImageFlightTrack":       "旧图片飞行轨道已删除",
+	"ImageSlideTrack":        "旧图片滑动轨道已删除",
+	"InteractiveFocusSpec":   "无生产调用的旧动效预设已删除",
+	"SmallFadeSpec":          "无生产调用的旧动效预设已删除",
+	"DialogSpec":             "无生产调用的旧动效预设已删除",
+	"CmdKSpec":               "无生产调用的旧动效预设已删除",
+	"TagPopSpec":             "无生产调用的旧动效预设已删除",
+	"CollapseTransition":     "无生产调用的旧折叠过渡包装已删除",
+	"SubtleScrollbarStyle":   "测试专用滚动条样式包装已删除",
+	"VerticalScrollThumb":    "无生产调用的旧滚动滑块包装已删除",
+	"VerticalEdgeFade":       "静态边缘渐隐旧壳已删除，请用动态版本",
+	"HorizontalEdgeFade":     "旧横向渐变包装已删除",
+	"OpenInPointerInside":    "侧栏会话菜单纯写死字段已删除",
+	"OpenInRowWasHovered":    "侧栏会话菜单纯写死字段已删除",
+	"BuildRoseSegments":      "thinking 旧玫瑰几何链已删除",
+	"DrawRoseWait":           "thinking 旧玫瑰绘制入口已删除",
+	"buildThinkingOrbFrame":  "无生产调用的旧思考球帧构建已删除",
+	"paintThinkingOrbFrame":  "无生产调用的旧思考球绘制转发已删除",
+	"findNSWindowByTitle":    "macOS 截图窗口已改用原生 w.NativeHandle()",
+	"mygoWindowAdapter":      "screenhost 透明窗口转发适配器已删除",
+}
+
+var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
+
+type violation struct {
+	rel  string
+	line int
+	msg  string
+}
+
+type importCtx struct {
+	uiAliases     map[string]bool
+	dotUI         bool
+	styleAliases  map[string]bool
+	mygoAliases   map[string]bool
+	editorAliases map[string]bool
+	localeAliases map[string]bool
+}
+
+type parsedFile struct {
+	rel  string
+	fset *token.FileSet
+	file *ast.File
+	imp  importCtx
+}
+
+type pkgTypeInfo struct {
+	structFields  map[string]map[string]string
+	pkgVars       map[string]string
+	funcReturns   map[string]string
+	methodReturns map[string]map[string]string
+}
+
+func newPkgTypeInfo() *pkgTypeInfo {
+	return &pkgTypeInfo{
+		structFields:  make(map[string]map[string]string),
+		pkgVars:       make(map[string]string),
+		funcReturns:   make(map[string]string),
+		methodReturns: make(map[string]map[string]string),
+	}
+}
+
+func isGeneratedGoFile(src []byte) bool {
+	for _, rawLine := range bytes.Split(src, []byte("\n")) {
+		line := strings.TrimRight(string(rawLine), "\r")
+		if reGenerated.MatchString(line) {
+			return true
+		}
+		if strings.HasPrefix(line, "package ") {
+			return false
+		}
+	}
+	return false
+}
+
+func isUIFile(rel string) bool {
+	return rel == "internal/ui" || strings.HasPrefix(rel, "internal/ui/") ||
+		rel == "internal/app" || strings.HasPrefix(rel, "internal/app/")
+}
+
+func inThemePkg(rel string) bool {
+	return rel == "internal/ui/tokens/theme" || strings.HasPrefix(rel, "internal/ui/tokens/theme/")
+}
+
+func collectImportCtx(f *ast.File) importCtx {
+	ctx := importCtx{
+		uiAliases:     make(map[string]bool),
+		styleAliases:  make(map[string]bool),
+		mygoAliases:   make(map[string]bool),
+		editorAliases: make(map[string]bool),
+		localeAliases: make(map[string]bool),
+	}
+	for _, spec := range f.Imports {
+		pathVal, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		alias := ""
+		if spec.Name != nil {
+			alias = spec.Name.Name
+		}
+		if alias == "_" {
+			continue
+		}
+		switch {
+		case pathVal == mygoUIImportPath:
+			if alias == "." {
+				ctx.dotUI = true
+			} else if alias != "" {
+				ctx.uiAliases[alias] = true
+			} else {
+				ctx.uiAliases["ui"] = true
+			}
+		case mygoStyleImportPaths[pathVal]:
+			if alias != "" && alias != "." {
+				ctx.styleAliases[alias] = true
+			} else {
+				ctx.styleAliases["style"] = true
+			}
+		case pathVal == mygoImportPath:
+			if alias != "" && alias != "." {
+				ctx.mygoAliases[alias] = true
+			} else {
+				ctx.mygoAliases["mygo"] = true
+			}
+		case pathVal == mygoEditorImportPath:
+			if alias != "" && alias != "." {
+				ctx.editorAliases[alias] = true
+			} else {
+				ctx.editorAliases["editor"] = true
+			}
+		case pathVal == localesImportPath:
+			if alias != "" && alias != "." {
+				ctx.localeAliases[alias] = true
+			} else {
+				ctx.localeAliases["locales"] = true
+			}
+		}
+	}
+	return ctx
+}
+
+func isUIIdent(expr ast.Expr, name string, imp importCtx) bool {
+	switch x := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := x.X.(*ast.Ident)
+		return ok && imp.uiAliases[id.Name] && x.Sel.Name == name
+	case *ast.Ident:
+		return imp.dotUI && x.Name == name
+	}
+	return false
+}
+
+func isStyleSelector(expr ast.Expr, name string, imp importCtx) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	if !ok {
+		return false
+	}
+	return imp.styleAliases[id.Name] || id.Name == "s" || id.Name == "style"
+}
+
+func isMygoSelector(expr ast.Expr, name string, imp importCtx) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && (imp.mygoAliases[id.Name] || id.Name == "mygo")
+}
+
+func isEditorSelector(expr ast.Expr, name string, imp importCtx) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && imp.editorAliases[id.Name]
+}
+
+func classifyTypeExpr(expr ast.Expr, imp importCtx) string {
+	if expr == nil {
+		return ""
+	}
+	switch t := expr.(type) {
+	case *ast.ParenExpr:
+		return classifyTypeExpr(t.X, imp)
+	case *ast.StarExpr:
+		if isUIIdent(t.X, "Context", imp) {
+			return "ui_context"
+		}
+		if id, ok := t.X.(*ast.Ident); ok {
+			return id.Name
+		}
+		return "other"
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return "other"
+	default:
+		return "other"
+	}
+}
+
+func buildPkgTypeInfo(files []*parsedFile) *pkgTypeInfo {
+	info := newPkgTypeInfo()
+	// 第一遍：收集结构体字段、函数/方法返回类型与显式类型包级变量。
+	for _, pf := range files {
+		for _, decl := range pf.file.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				if d.Tok == token.TYPE {
+					for _, sp := range d.Specs {
+						ts, ok := sp.(*ast.TypeSpec)
+						if !ok {
+							continue
+						}
+						st, ok := ts.Type.(*ast.StructType)
+						if !ok || st.Fields == nil {
+							continue
+						}
+						fields := info.structFields[ts.Name.Name]
+						if fields == nil {
+							fields = make(map[string]string)
+							info.structFields[ts.Name.Name] = fields
+						}
+						for _, f := range st.Fields.List {
+							tag := classifyTypeExpr(f.Type, pf.imp)
+							if len(f.Names) == 0 {
+								if emb := embeddedFieldName(f.Type); emb != "" {
+									fields[emb] = tag
+								}
+								continue
+							}
+							for _, n := range f.Names {
+								fields[n.Name] = tag
+							}
+						}
+					}
+				}
+				if d.Tok == token.VAR {
+					for _, sp := range d.Specs {
+						vs, ok := sp.(*ast.ValueSpec)
+						if !ok || vs.Type == nil {
+							continue
+						}
+						tag := classifyTypeExpr(vs.Type, pf.imp)
+						for _, n := range vs.Names {
+							info.pkgVars[n.Name] = tag
+						}
+					}
+				}
+			case *ast.FuncDecl:
+				if d.Type == nil || d.Type.Results == nil || len(d.Type.Results.List) == 0 {
+					continue
+				}
+				retTag := classifyTypeExpr(d.Type.Results.List[0].Type, pf.imp)
+				if d.Recv == nil || len(d.Recv.List) == 0 {
+					info.funcReturns[d.Name.Name] = retTag
+				} else {
+					recvTag := classifyTypeExpr(d.Recv.List[0].Type, pf.imp)
+					if recvTag != "" && recvTag != "other" {
+						if info.methodReturns[recvTag] == nil {
+							info.methodReturns[recvTag] = make(map[string]string)
+						}
+						info.methodReturns[recvTag][d.Name.Name] = retTag
+					}
+				}
+			}
+		}
+	}
+	// 第二遍：推断无显式类型的包级变量初始值类型。
+	for _, pf := range files {
+		for _, decl := range pf.file.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.VAR {
+				continue
+			}
+			for _, sp := range gd.Specs {
+				vs, ok := sp.(*ast.ValueSpec)
+				if !ok || vs.Type != nil {
+					continue
+				}
+				for i, n := range vs.Names {
+					if i < len(vs.Values) {
+						info.pkgVars[n.Name] = resolveExprType(vs.Values[i], nil, info, pf.imp)
+					}
+				}
+			}
+		}
+	}
+	return info
+}
+
+func embeddedFieldName(expr ast.Expr) string {
+	switch t := expr.(type) {
+	case *ast.StarExpr:
+		return embeddedFieldName(t.X)
+	case *ast.Ident:
+		return t.Name
+	case *ast.SelectorExpr:
+		return t.Sel.Name
+	default:
+		return ""
+	}
+}
+
+func lookupScope(scopes []map[string]string, name string, info *pkgTypeInfo) string {
+	for i := len(scopes) - 1; i >= 0; i-- {
+		if tag, ok := scopes[i][name]; ok {
+			return tag
+		}
+	}
+	if info != nil {
+		if tag, ok := info.pkgVars[name]; ok {
+			return tag
+		}
+	}
+	return ""
+}
+
+func resolveExprType(expr ast.Expr, scopes []map[string]string, info *pkgTypeInfo, imp importCtx) string {
+	if expr == nil {
+		return ""
+	}
+	switch x := expr.(type) {
+	case *ast.ParenExpr:
+		return resolveExprType(x.X, scopes, info, imp)
+	case *ast.Ident:
+		return lookupScope(scopes, x.Name, info)
+	case *ast.UnaryExpr:
+		if x.Op == token.AND {
+			return resolveExprType(x.X, scopes, info, imp)
+		}
+		return "other"
+	case *ast.CompositeLit:
+		return classifyTypeExpr(x.Type, imp)
+	case *ast.TypeAssertExpr:
+		return classifyTypeExpr(x.Type, imp)
+	case *ast.SelectorExpr:
+		recvTag := resolveExprType(x.X, scopes, info, imp)
+		if info != nil && recvTag != "" && recvTag != "other" {
+			if fields, ok := info.structFields[recvTag]; ok {
+				if tag, ok := fields[x.Sel.Name]; ok {
+					return tag
+				}
+			}
+		}
+		return "other"
+	case *ast.CallExpr:
+		if isUIIdent(x.Fun, "Current", imp) {
+			return "ui_context"
+		}
+		if id, ok := x.Fun.(*ast.Ident); ok && info != nil {
+			if tag, ok := info.funcReturns[id.Name]; ok {
+				return tag
+			}
+		}
+		if sel, ok := x.Fun.(*ast.SelectorExpr); ok && info != nil {
+			recvTag := resolveExprType(sel.X, scopes, info, imp)
+			if recvTag != "" && recvTag != "other" {
+				if methods, ok := info.methodReturns[recvTag]; ok {
+					if tag, ok := methods[sel.Sel.Name]; ok {
+						return tag
+					}
+				}
+			}
+		}
+		return "other"
+	default:
+		return "other"
+	}
+}
+
+func isZeroIntLit(expr ast.Expr) bool {
+	if p, ok := expr.(*ast.ParenExpr); ok {
+		return isZeroIntLit(p.X)
+	}
+	bl, ok := expr.(*ast.BasicLit)
+	if !ok {
+		return false
+	}
+	if bl.Kind == token.INT {
+		v, err := strconv.ParseInt(bl.Value, 0, 64)
+		return err == nil && v == 0
+	}
+	if bl.Kind == token.FLOAT {
+		v, err := strconv.ParseFloat(bl.Value, 64)
+		return err == nil && v == 0
+	}
+	return false
+}
+
+func isNegativeExpr(expr ast.Expr) bool {
+	switch x := expr.(type) {
+	case *ast.ParenExpr:
+		return isNegativeExpr(x.X)
+	case *ast.UnaryExpr:
+		return x.Op == token.SUB && !isZeroIntLit(x.X)
+	case *ast.BinaryExpr:
+		if x.Op == token.MUL || x.Op == token.QUO {
+			return isNegativeExpr(x.X) != isNegativeExpr(x.Y)
+		}
+	}
+	return false
+}
+
+func animationLitDurationState(expr ast.Expr, imp importCtx) (isAnim bool, empty bool, zeroDurNoSpring bool, negDur bool) {
+	if p, ok := expr.(*ast.ParenExpr); ok {
+		return animationLitDurationState(p.X, imp)
+	}
+	lit, ok := expr.(*ast.CompositeLit)
+	if !ok || !isUIIdent(lit.Type, "Animation", imp) {
+		return false, false, false, false
+	}
+	if len(lit.Elts) == 0 {
+		return true, true, false, false
+	}
+	hasSpring := false
+	hasZeroDur := false
+	hasNegDur := false
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		k, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		switch k.Name {
+		case "Spring":
+			hasSpring = true
+		case "Duration":
+			if isZeroIntLit(kv.Value) {
+				hasZeroDur = true
+			}
+			if isNegativeExpr(kv.Value) {
+				hasNegDur = true
+			}
+		}
+	}
+	return true, false, hasZeroDur && !hasSpring, hasNegDur
+}
+
+func funcReturnsUIAnimation(ft *ast.FuncType, imp importCtx) bool {
+	if ft == nil || ft.Results == nil {
+		return false
+	}
+	for _, f := range ft.Results.List {
+		if isUIIdent(f.Type, "Animation", imp) {
+			return true
+		}
+	}
+	return false
+}
+
+func isAnimTargetCall(call *ast.CallExpr, imp importCtx) bool {
+	if isUIIdent(call.Fun, "AnimateTo", imp) || isUIIdent(call.Fun, "NewAnimated", imp) {
+		return true
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	return sel.Sel.Name == "Animate" || sel.Sel.Name == "ScrollTo"
+}
+
+func isBoolOrStringSignalCase(expr ast.Expr, imp importCtx) bool {
+	star, ok := expr.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	idx, ok := star.X.(*ast.IndexExpr)
+	if !ok {
+		return false
+	}
+	if !isUIIdent(idx.X, "Signal", imp) {
+		return false
+	}
+	arg, ok := idx.Index.(*ast.Ident)
+	return ok && (arg.Name == "bool" || arg.Name == "string")
+}
+
+func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
+	var out []violation
+	rel := pf.rel
+	fset := pf.fset
+	imp := pf.imp
+	uiScope := isUIFile(rel)
+	themePkg := inThemePkg(rel)
+	inKitDir := rel == "internal/app/state/kit" || strings.HasPrefix(rel, "internal/app/state/kit/")
+	inAgentPlan := rel == "internal/ui/molecules/agentplan" || strings.HasPrefix(rel, "internal/ui/molecules/agentplan/")
+	// 仅放行全仓唯一规范实现 value_readers.go 与刻意不依赖 tokens/motion 的独立 markdown/view.go（已用 reflect.ValueOf 支持具名类型）。
+	isValueReadersFile := rel == "internal/ui/tokens/motion/value_readers.go" || rel == "internal/ui/engines/markdown/view.go"
+
+	add := func(pos token.Pos, msg string) {
+		out = append(out, violation{
+			rel:  rel,
+			line: fset.Position(pos).Line,
+			msg:  msg,
+		})
+	}
+
+	// 预收集文件级特征：backdrop 线索行号（P5）、TrayOptions{Menu:...} 与 Tray.OnClick（P6）。
+	var backdropLines []int
+	hasTrayOptionsWithMenu := false
+	hasTrayOnClick := false
+	trayOnClickPos := token.NoPos
+
+	ast.Inspect(pf.file, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.Ident:
+			if uiScope && (x.Name == "backdrop" || x.Name == "backdropPressed") {
+				backdropLines = append(backdropLines, fset.Position(x.Pos()).Line)
+			}
+			// P22: Wave 1 已删旧符号引用拦截（排除 struct 字段键之外的普通字段名？这里连同声明与引用一并检查）
+			if reason, banned := wave1BannedSymbols[x.Name]; banned {
+				add(x.Pos(), fmt.Sprintf("P22 禁止重新引入 Wave 1 已清理旧符号 %s（%s）", x.Name, reason))
+			}
+			if inAgentPlan && x.Name == "DraftMode" {
+				add(x.Pos(), "P22 禁止在 agentplan 重新引入已废弃的 DraftMode（唯一草案态为 StatusDraft）")
+			}
+		case *ast.CallExpr:
+			if uiScope {
+				if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "BackdropFade" {
+					backdropLines = append(backdropLines, fset.Position(x.Pos()).Line)
+				} else if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "BackdropFade" {
+					backdropLines = append(backdropLines, fset.Position(x.Pos()).Line)
+				}
+			}
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "OnClick" {
+				if isTrayReceiver(sel.X, imp) {
+					hasTrayOnClick = true
+					if trayOnClickPos == token.NoPos {
+						trayOnClickPos = x.Pos()
+					}
+				}
+			}
+		case *ast.CompositeLit:
+			if isMygoSelector(x.Type, "TrayOptions", imp) {
+				for _, elt := range x.Elts {
+					if kv, ok := elt.(*ast.KeyValueExpr); ok {
+						if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "Menu" {
+							hasTrayOptionsWithMenu = true
+						}
+					}
+				}
+			}
+		}
+		return true
+	})
+
+	if hasTrayOptionsWithMenu && hasTrayOnClick {
+		add(trayOnClickPos, "P6 mygo.TrayOptions 已配置 Menu 时禁止注册 Tray.OnClick(...)（仅无 Menu 时生效，且在 Linux AppIndicator 下会阻断单击弹菜单）")
+	}
+
+	sort.Ints(backdropLines)
+	hasRecentBackdrop := func(line int) bool {
+		idx := sort.SearchInts(backdropLines, line+1) - 1
+		return idx >= 0 && line-backdropLines[idx] <= 180
+	}
+
+	// 逐声明遍历（保留作用域栈以支撑 P11/P14/P15/P18）。
+	var inspectNode func(node ast.Node, scopes []map[string]string, inEffect, inDraw, returnsAnim bool)
+	inspectNode = func(node ast.Node, scopes []map[string]string, inEffect, inDraw, returnsAnim bool) {
+		if node == nil {
+			return
+		}
+		switch x := node.(type) {
+		case *ast.FuncDecl:
+			if uiScope && (x.Name.Name == "AnimOrInstant" || x.Name.Name == "animOrInstant") {
+				add(x.Pos(), "P2 禁止定义 AnimOrInstant/animOrInstant（零时长不会瞬切），请改用 theme.AnimateToOrJump 或 Jump")
+			}
+			if x.Name.Name == "BuildSettingsBody" && x.Recv != nil && len(x.Recv.List) > 0 {
+				if classifyTypeExpr(x.Recv.List[0].Type, imp) == "ExternalUIAdapter" {
+					add(x.Pos(), "P22 禁止重新引入零调用的 (*ExternalUIAdapter).BuildSettingsBody 兼容转发")
+				}
+			}
+			fnScope := make(map[string]string)
+			addFieldListToScope(x.Recv, fnScope, imp)
+			if x.Type != nil {
+				addFieldListToScope(x.Type.Params, fnScope, imp)
+				addFieldListToScope(x.Type.Results, fnScope, imp)
+			}
+			nextScopes := append(scopes, fnScope)
+			if x.Body != nil {
+				inspectNode(x.Body, nextScopes, false, false, funcReturnsUIAnimation(x.Type, imp))
+			}
+			return
+
+		case *ast.FuncLit:
+			// P21: 检查无参多语冗余闭包 func() string { return locales.Xxx() }
+			if locSel := redundantZeroArgLocaleClosure(x, imp); locSel != "" {
+				add(x.Pos(), fmt.Sprintf("P21 禁止为无参多语函数套一层冗余闭包 func() string { return %s() }，请直接传 %s", locSel, locSel))
+			}
+			fnScope := make(map[string]string)
+			if x.Type != nil {
+				addFieldListToScope(x.Type.Params, fnScope, imp)
+				addFieldListToScope(x.Type.Results, fnScope, imp)
+			}
+			nextScopes := append(scopes, fnScope)
+			if x.Body != nil {
+				// 嵌套 FuncLit 退出上层 Effect 同步体（如 c.Post(func(){...}) 属于合法异步投递）。
+				inspectNode(x.Body, nextScopes, false, inDraw, funcReturnsUIAnimation(x.Type, imp))
+			}
+			return
+
+		case *ast.BlockStmt:
+			blkScope := make(map[string]string)
+			nextScopes := append(scopes, blkScope)
+			for _, stmt := range x.List {
+				inspectNode(stmt, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			return
+
+		case *ast.IfStmt:
+			ifScope := make(map[string]string)
+			nextScopes := append(scopes, ifScope)
+			if x.Init != nil {
+				inspectNode(x.Init, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			inspectNode(x.Cond, nextScopes, inEffect, inDraw, returnsAnim)
+			inspectNode(x.Body, nextScopes, inEffect, inDraw, returnsAnim)
+			if x.Else != nil {
+				inspectNode(x.Else, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			return
+
+		case *ast.ForStmt:
+			loopScope := make(map[string]string)
+			nextScopes := append(scopes, loopScope)
+			if x.Init != nil {
+				inspectNode(x.Init, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			inspectNode(x.Cond, nextScopes, inEffect, inDraw, returnsAnim)
+			inspectNode(x.Post, nextScopes, inEffect, inDraw, returnsAnim)
+			inspectNode(x.Body, nextScopes, inEffect, inDraw, returnsAnim)
+			return
+
+		case *ast.RangeStmt:
+			loopScope := make(map[string]string)
+			nextScopes := append(scopes, loopScope)
+			inspectNode(x.X, nextScopes, inEffect, inDraw, returnsAnim)
+			if x.Tok == token.DEFINE {
+				if id, ok := x.Key.(*ast.Ident); ok && id.Name != "_" {
+					loopScope[id.Name] = "other"
+				}
+				if id, ok := x.Value.(*ast.Ident); ok && id.Name != "_" {
+					loopScope[id.Name] = "other"
+				}
+			}
+			inspectNode(x.Body, nextScopes, inEffect, inDraw, returnsAnim)
+			return
+
+		case *ast.SwitchStmt:
+			swScope := make(map[string]string)
+			nextScopes := append(scopes, swScope)
+			if x.Init != nil {
+				inspectNode(x.Init, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			inspectNode(x.Tag, nextScopes, inEffect, inDraw, returnsAnim)
+			inspectNode(x.Body, nextScopes, inEffect, inDraw, returnsAnim)
+			return
+
+		case *ast.TypeSwitchStmt:
+			// P22: 禁止在 value_readers.go 之外手写 BoolValue/StringValue type-switch
+			if !isValueReadersFile && x.Body != nil {
+				for _, st := range x.Body.List {
+					cc, ok := st.(*ast.CaseClause)
+					if !ok {
+						continue
+					}
+					for _, ce := range cc.List {
+						if isBoolOrStringSignalCase(ce, imp) {
+							add(x.Pos(), "P22 禁止手写 BoolValue/StringValue 局部 type-switch（易吞掉具名 ~bool/~string 类型），请统一复用 motion.BoolValueReader / motion.StringValueReader")
+							break
+						}
+					}
+				}
+			}
+			swScope := make(map[string]string)
+			nextScopes := append(scopes, swScope)
+			if x.Init != nil {
+				inspectNode(x.Init, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			inspectNode(x.Assign, nextScopes, inEffect, inDraw, returnsAnim)
+			inspectNode(x.Body, nextScopes, inEffect, inDraw, returnsAnim)
+			return
+
+		case *ast.CaseClause:
+			caseScope := make(map[string]string)
+			nextScopes := append(scopes, caseScope)
+			for _, e := range x.List {
+				inspectNode(e, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			for _, st := range x.Body {
+				inspectNode(st, nextScopes, inEffect, inDraw, returnsAnim)
+			}
+			return
+
+		case *ast.AssignStmt:
+			for _, rhs := range x.Rhs {
+				inspectNode(rhs, scopes, inEffect, inDraw, returnsAnim)
+			}
+			if x.Tok == token.DEFINE && len(scopes) > 0 {
+				cur := scopes[len(scopes)-1]
+				for i, lhs := range x.Lhs {
+					id, ok := lhs.(*ast.Ident)
+					if !ok || id.Name == "_" {
+						continue
+					}
+					if i < len(x.Rhs) {
+						cur[id.Name] = resolveExprType(x.Rhs[i], scopes, info, imp)
+					} else if len(x.Rhs) == 1 && i == 0 {
+						cur[id.Name] = resolveExprType(x.Rhs[0], scopes, info, imp)
+					} else {
+						cur[id.Name] = "other"
+					}
+				}
+			}
+			for _, lhs := range x.Lhs {
+				inspectNode(lhs, scopes, inEffect, inDraw, returnsAnim)
+			}
+			return
+
+		case *ast.ValueSpec:
+			for _, v := range x.Values {
+				inspectNode(v, scopes, inEffect, inDraw, returnsAnim)
+			}
+			if len(scopes) > 0 {
+				cur := scopes[len(scopes)-1]
+				for i, n := range x.Names {
+					if n.Name == "_" {
+						continue
+					}
+					if x.Type != nil {
+						cur[n.Name] = classifyTypeExpr(x.Type, imp)
+					} else if i < len(x.Values) {
+						cur[n.Name] = resolveExprType(x.Values[i], scopes, info, imp)
+					}
+				}
+			}
+			return
+
+		case *ast.ReturnStmt:
+			if uiScope && returnsAnim {
+				for _, res := range x.Results {
+					if isAnim, _, _, negDur := animationLitDurationState(res, imp); isAnim && negDur {
+						add(res.Pos(), "P18 禁止 ui.Animation 工厂返回负 Duration（传入 ui.NewAnimated/.Animate 会直接 panic）；瞬切请由调用方 Jump 或引擎减动效控制")
+					}
+				}
+			}
+			for _, res := range x.Results {
+				inspectNode(res, scopes, inEffect, inDraw, returnsAnim)
+			}
+			return
+
+		case *ast.CompositeLit:
+			if uiScope {
+				// P2: 无 Spring 且 Duration: 0 的 ui.Animation
+				if isAnim, _, zeroNoSpring, _ := animationLitDurationState(x, imp); isAnim && zeroNoSpring {
+					add(x.Pos(), "P2 禁止构造无 Spring 且 Duration: 0 的 ui.Animation（MyGo 会退化为默认 Smooth 弹簧），瞬切请用 Jump 或直接设静态属性")
+				}
+				// P8: 非零 style.Color{...} 字面量
+				if len(x.Elts) > 0 && isStyleSelector(x.Type, "Color", imp) {
+					add(x.Pos(), "P8 禁止裸写 style.Color{...} 非零字面量（无法设置未导出字段 set，MyGo 会静默忽略为未设置色值），请统一使用 style.RGB/RGBA/Hex 或 theme.Palette 语义色")
+				}
+			}
+
+		case *ast.SelectorExpr:
+			if uiScope && !themePkg {
+				// P12: theme.DynamicPalette / theme.ResolveReader
+				if id, ok := x.X.(*ast.Ident); ok && id.Name == "theme" &&
+					(x.Sel.Name == "DynamicPalette" || x.Sel.Name == "ResolveReader") {
+					add(x.Pos(), "P12 禁止使用 theme.DynamicPalette / theme.ResolveReader，请用 theme.Bind + theme.Reader() + theme.ColorOf/StyleOf/s.Palette.*")
+				}
+				// P17: 静态 p/pal/palette.Reduced
+				if id, ok := x.X.(*ast.Ident); ok && x.Sel.Name == "Reduced" &&
+					(id.Name == "p" || id.Name == "pal" || id.Name == "palette") {
+					add(x.Pos(), "P17 禁止读取静态 p.Reduced，请改用响应式的 theme.Reduced() / theme.ReducedOf(r) / a.ReduceMotion()")
+				}
+			}
+
+		case *ast.IndexExpr:
+			// P15: .Draw/.DrawOver 回调中读写 *Rects[...]
+			if uiScope && inDraw {
+				name := ""
+				switch bx := x.X.(type) {
+				case *ast.Ident:
+					name = bx.Name
+				case *ast.SelectorExpr:
+					name = bx.Sel.Name
+				}
+				if drawRectNames[name] {
+					add(x.Pos(), "P15 禁止在 .Draw/.DrawOver 渲染回调中写回 *Rects[...] 缓存，请改用稳定句柄与 Element.Bounds()")
+				}
+			}
+
+		case *ast.CallExpr:
+			// P19: 生产代码禁止空 ui.Overlay(func() {})
+			if isUIIdent(x.Fun, "Overlay", imp) && len(x.Args) == 1 {
+				if fl, ok := x.Args[0].(*ast.FuncLit); ok && fl.Body != nil && len(fl.Body.List) == 0 {
+					add(x.Pos(), "P19 禁止生产代码保留空 ui.Overlay(func() {})")
+				}
+			}
+			// P20: 禁止在 internal/app/state/kit/ 之外直调 editor.DiffView(...)
+			if !inKitDir && isEditorSelector(x.Fun, "DiffView", imp) {
+				add(x.Pos(), "P20 禁止在 internal/app/state/kit/ 之外直接调用 editor.DiffView(...)（易污染整窗 langInBody 致切语言整窗重建），请统一复用 kit.DiffView")
+			}
+
+			if uiScope {
+				// P1, P2, P3, P5, P9, P10, P11, P12, P13, P14, P16, P18
+				if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "AnimOrInstant" || id.Name == "animOrInstant") {
+					add(x.Pos(), "P2 禁止调用 AnimOrInstant/animOrInstant（零时长不会瞬切），请改用 theme.AnimateToOrJump 或 Jump")
+				}
+				if isAnimTargetCall(x, imp) {
+					for _, arg := range x.Args {
+						isAnim, empty, _, negDur := animationLitDurationState(arg, imp)
+						if !isAnim {
+							continue
+						}
+						if empty {
+							add(x.Pos(), "P2 禁止向 ui.AnimateTo/ui.NewAnimated/.Animate/.ScrollTo 传零值 ui.Animation{}（MyGo 会退化为默认 Smooth 弹簧），瞬切请用 theme.AnimateToOrJump / Jump / ScrollState.Y，需要弹簧请显式传 ui.Smooth")
+						}
+						if negDur {
+							add(x.Pos(), "P18 禁止向 ui.NewAnimated/ui.AnimateTo/.Animate/.ScrollTo 传负 Duration 的 ui.Animation（MYGO/ui/animated.go:144 会直接 panic），瞬切请用 Jump 或引擎减动效")
+						}
+					}
+				}
+				// P12: ui.DynamicOn(pal*.Get, ...)
+				if !themePkg && isUIIdent(x.Fun, "DynamicOn", imp) && len(x.Args) > 0 {
+					if sel, ok := x.Args[0].(*ast.SelectorExpr); ok && sel.Sel.Name == "Get" {
+						if id, ok := sel.X.(*ast.Ident); ok && (strings.HasPrefix(id.Name, "pal") || strings.HasPrefix(id.Name, "palette")) {
+							add(x.Pos(), "P12 禁止以 palRes.Get 驱动 ui.DynamicOn 重建子树，请用 theme.ColorOf/StyleOf/s.Palette.*")
+						}
+					}
+				}
+				// P9: s.Left/Top/Right/Bottom/InsetStart/InsetEnd(s.Px(-...))
+				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && negInsetMethods[sel.Sel.Name] && isStyleSelector(x.Fun, sel.Sel.Name, imp) && len(x.Args) == 1 {
+					if inner, ok := x.Args[0].(*ast.CallExpr); ok && isStyleSelector(inner.Fun, "Px", imp) && len(inner.Args) == 1 && isNegativeExpr(inner.Args[0]) {
+						add(x.Pos(), "P9 禁止向 s.Left/Top/Right/Bottom/InsetStart/InsetEnd 传入负值 s.Px(-...)（style.Px 会将 <=0 静默钳制为 0），负向定位请改用 s.Offset(-...) 或裸负数值")
+					}
+				}
+				// Selector calls on receivers
+				if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
+					switch sel.Sel.Name {
+					case "UseTheme":
+						add(x.Pos(), "P1 禁止对带 terminal.View 的终端调用 UseTheme(...)，请设置 Options.DarkTheme 并调用 SetTheme(light, dark)")
+					case "Tooltip":
+						if toastFiles[rel] {
+							add(x.Pos(), "P3 Toast 位于 coreOverlay 内部，禁止调用 .Tooltip(...) 触发嵌套 Overlay")
+						}
+					case "OnPressOutside":
+						if hasRecentBackdrop(fset.Position(x.Pos()).Line) {
+							add(x.Pos(), "P5 存在全屏暗幕 backdrop 时禁止使用 OnPressOutside，请改用 backdrop.OnPress 避免点击上层 Toast 误关弹窗")
+						}
+					case "SetTheme":
+						if isContextLikeSetThemeReceiver(sel.X, scopes, info, imp) {
+							add(x.Pos(), "P10 禁止调用 c.SetTheme(...) 锁死单主题覆盖系统外观，请交由 theme.Resolver 与响应式 Palette 驱动")
+						}
+					case "OnShortcut":
+						if len(x.Args) >= 2 && isZeroIntLit(x.Args[0]) && isUIIdent(x.Args[1], "KeyEscape", imp) {
+							add(x.Pos(), "P13 禁止使用 .OnShortcut(0, ui.KeyEscape, ...)，浮层请改用 .OverlayShortcut(0, ui.KeyEscape, ...) 或 ui.Show 门控的 ui.Shortcut")
+						}
+					case "Notify":
+						if inEffect {
+							if sigSel, ok := sel.X.(*ast.SelectorExpr); ok && sigSel.Sel.Name == "Signals" {
+								add(x.Pos(), "P14 禁止在 ui.Effect 同步体内直接调用 Signals.Notify(...)（触发 OwnedWrites），请改用 ui.Watch 回调或 c.Post")
+							}
+						}
+					case "Invalidate":
+						if len(x.Args) == 0 && isWindowInvalidateReceiver(sel.X) {
+							add(x.Pos(), "P16 禁止调用全窗 Invalidate() 强刷整窗，请改用响应式信号或目标元素 el.Repaint()")
+						}
+					case "Get":
+						// P11: <recv>.Size().Get()，非 *ui.Context 接收者一律拦截
+						if len(x.Args) == 0 {
+							if sizeCall, ok := sel.X.(*ast.CallExpr); ok && len(sizeCall.Args) == 0 {
+								if sizeSel, ok := sizeCall.Fun.(*ast.SelectorExpr); ok && sizeSel.Sel.Name == "Size" {
+									if resolveExprType(sizeSel.X, scopes, info, imp) != "ui_context" {
+										add(x.Pos(), "P11 禁止对非 *ui.Context 元素直接连调 .Size().Get()，请在构建期绑定 sz := el.Size() 后再读 sz.Get()")
+									}
+								}
+							}
+						}
+					}
+				}
+
+				// 特殊作用域下钻：ui.Effect(fn) 标记同步体；.Draw(fn)/.DrawOver(fn) 标记渲染体。
+				if isUIIdent(x.Fun, "Effect", imp) && len(x.Args) == 1 {
+					if fl, ok := x.Args[0].(*ast.FuncLit); ok && fl.Body != nil {
+						fnScope := make(map[string]string)
+						addFieldListToScope(fl.Type.Params, fnScope, imp)
+						inspectNode(fl.Body, append(scopes, fnScope), true, inDraw, false)
+						return
+					}
+				}
+				if sel, ok := x.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Draw" || sel.Sel.Name == "DrawOver") {
+					inspectNode(sel.X, scopes, inEffect, inDraw, returnsAnim)
+					for _, arg := range x.Args {
+						if fl, ok := arg.(*ast.FuncLit); ok && fl.Body != nil {
+							fnScope := make(map[string]string)
+							addFieldListToScope(fl.Type.Params, fnScope, imp)
+							inspectNode(fl.Body, append(scopes, fnScope), false, true, false)
+						} else {
+							inspectNode(arg, scopes, inEffect, inDraw, returnsAnim)
+						}
+					}
+					return
+				}
+			}
+		}
+
+		// 默认向下递归子节点。
+		ast.Inspect(node, func(child ast.Node) bool {
+			if child == nil || child == node {
+				return true
+			}
+			inspectNode(child, scopes, inEffect, inDraw, returnsAnim)
+			return false
+		})
+	}
+
+	for _, decl := range pf.file.Decls {
+		inspectNode(decl, nil, false, false, false)
+	}
+
+	return out
+}
+
+func addFieldListToScope(fl *ast.FieldList, scope map[string]string, imp importCtx) {
+	if fl == nil {
+		return
+	}
+	for _, f := range fl.List {
+		tag := classifyTypeExpr(f.Type, imp)
+		for _, n := range f.Names {
+			if n.Name != "_" {
+				scope[n.Name] = tag
+			}
+		}
+	}
+}
+
+func isTrayReceiver(expr ast.Expr, imp importCtx) bool {
+	switch x := expr.(type) {
+	case *ast.Ident:
+		low := strings.ToLower(x.Name)
+		return strings.HasPrefix(low, "tray") || strings.HasPrefix(low, "tr")
+	case *ast.CallExpr:
+		if isMygoSelector(x.Fun, "NewTray", imp) {
+			return true
+		}
+		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "NewTray" {
+			return true
+		}
+	}
+	return false
+}
+
+func isContextLikeSetThemeReceiver(expr ast.Expr, scopes []map[string]string, info *pkgTypeInfo, imp importCtx) bool {
+	if id, ok := expr.(*ast.Ident); ok && (id.Name == "c" || id.Name == "ctx") {
+		return true
+	}
+	return resolveExprType(expr, scopes, info, imp) == "ui_context"
+}
+
+func isWindowInvalidateReceiver(expr ast.Expr) bool {
+	if id, ok := expr.(*ast.Ident); ok {
+		return id.Name == "win" || id.Name == "inv"
+	}
+	if sel, ok := expr.(*ast.SelectorExpr); ok {
+		if id, ok := sel.X.(*ast.Ident); ok && id.Name == "a" && sel.Sel.Name == "w" {
+			return true
+		}
+	}
+	return false
+}
+
+func redundantZeroArgLocaleClosure(fl *ast.FuncLit, imp importCtx) string {
+	if fl == nil || fl.Type == nil || fl.Body == nil || len(imp.localeAliases) == 0 {
+		return ""
+	}
+	if fl.Type.Params != nil && len(fl.Type.Params.List) > 0 {
+		return ""
+	}
+	if fl.Type.Results == nil || len(fl.Type.Results.List) != 1 {
+		return ""
+	}
+	resField := fl.Type.Results.List[0]
+	if len(resField.Names) > 1 {
+		return ""
+	}
+	resIdent, ok := resField.Type.(*ast.Ident)
+	if !ok || resIdent.Name != "string" {
+		return ""
+	}
+	if len(fl.Body.List) != 1 {
+		return ""
+	}
+	ret, ok := fl.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return ""
+	}
+	call, ok := ret.Results[0].(*ast.CallExpr)
+	if !ok || len(call.Args) != 0 {
+		return ""
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	pkgIdent, ok := sel.X.(*ast.Ident)
+	if !ok || !imp.localeAliases[pkgIdent.Name] {
+		return ""
+	}
+	if sel.Sel.Name == "" || sel.Sel.Name[0] < 'A' || sel.Sel.Name[0] > 'Z' {
+		return ""
+	}
+	return pkgIdent.Name + "." + sel.Sel.Name
+}
+
+func main() {
+	rootFlag := flag.String("root", ".", "仓库根目录")
+	flag.Parse()
+
+	root, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 无法解析根目录 %s: %v\n", *rootFlag, err)
+		os.Exit(2)
+	}
+	internalRoot := filepath.Join(root, "internal")
+	if st, err := os.Stat(internalRoot); err != nil || !st.IsDir() {
+		fmt.Fprintf(os.Stderr, "FAIL: 未找到 internal 目录：%s\n", internalRoot)
+		os.Exit(1)
+	}
+
+	pkgFiles := make(map[string][]string)
+	var dirs []string
+	err = filepath.WalkDir(internalRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			if skipDirs[d.Name()] {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		dir := filepath.Dir(path)
+		if _, exists := pkgFiles[dir]; !exists {
+			dirs = append(dirs, dir)
+		}
+		pkgFiles[dir] = append(pkgFiles[dir], path)
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 扫描 internal 失败：%v\n", err)
+		os.Exit(1)
+	}
+	sort.Strings(dirs)
+
+	type pkgResult struct {
+		checked    int
+		skippedGen int
+		violations []violation
+		parseErr   error
+	}
+
+	results := make([]pkgResult, len(dirs))
+	workers := runtime.NumCPU()
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	var wg sync.WaitGroup
+	ch := make(chan int, len(dirs))
+	for i := range dirs {
+		ch <- i
+	}
+	close(ch)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range ch {
+				dir := dirs[idx]
+				paths := pkgFiles[dir]
+				sort.Strings(paths)
+				var parsed []*parsedFile
+				var res pkgResult
+				for _, full := range paths {
+					src, rerr := os.ReadFile(full)
+					if rerr != nil {
+						res.parseErr = rerr
+						break
+					}
+					if isGeneratedGoFile(src) {
+						res.skippedGen++
+						continue
+					}
+					fset := token.NewFileSet()
+					f, perr := parser.ParseFile(fset, full, src, 0)
+					if perr != nil {
+						res.parseErr = fmt.Errorf("%s: %w", full, perr)
+						break
+					}
+					rel, _ := filepath.Rel(root, full)
+					parsed = append(parsed, &parsedFile{
+						rel:  filepath.ToSlash(rel),
+						fset: fset,
+						file: f,
+						imp:  collectImportCtx(f),
+					})
+					res.checked++
+				}
+				if res.parseErr == nil && len(parsed) > 0 {
+					info := buildPkgTypeInfo(parsed)
+					for _, pf := range parsed {
+						res.violations = append(res.violations, checkFile(pf, info)...)
+					}
+				}
+				results[idx] = res
+			}
+		}()
+	}
+	wg.Wait()
+
+	totalChecked := 0
+	totalSkipped := 0
+	var allViolations []violation
+	for _, r := range results {
+		if r.parseErr != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: Go AST 解析失败：%v\n", r.parseErr)
+			os.Exit(1)
+		}
+		totalChecked += r.checked
+		totalSkipped += r.skippedGen
+		allViolations = append(allViolations, r.violations...)
+	}
+
+	sort.Slice(allViolations, func(i, j int) bool {
+		if allViolations[i].rel != allViolations[j].rel {
+			return allViolations[i].rel < allViolations[j].rel
+		}
+		if allViolations[i].line != allViolations[j].line {
+			return allViolations[i].line < allViolations[j].line
+		}
+		return allViolations[i].msg < allViolations[j].msg
+	})
+
+	if len(allViolations) > 0 {
+		for _, v := range allViolations {
+			fmt.Fprintf(os.Stderr, "FAIL: %s:%d: %s\n", v.rel, v.line, v.msg)
+		}
+		fmt.Fprintf(os.Stderr, "check-mygo-pitfalls: 共发现 %d 处违反 MyGo API 契约与 Wave 1 防回归门禁的问题。\n", len(allViolations))
+		os.Exit(1)
+	}
+
+	fmt.Printf("OK  check-mygo-pitfalls: 已用 Go AST 检查 %d 个生产文件（跳过 %d 个生成文件），零 MyGo 高危 API 陷阱与 Wave 1 回流违规。\n", totalChecked, totalSkipped)
+}

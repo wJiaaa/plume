@@ -289,37 +289,11 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	})
 }
 
-func stringValueReader[L ui.StringValue](v L) func() string {
-	switch x := any(v).(type) {
-	case string:
-		return func() string { return x }
-	case func() string:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x
-	case *ui.Signal[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	case *ui.Memo[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	case *ui.Async[string]:
-		if x == nil {
-			return func() string { return "" }
-		}
-		return x.Get
-	default:
-		return func() string { return "" }
+// DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮，label 接收响应式文案读取器。
+func DialogActionButton(key string, label func() string, tone DialogActionTone, disabled bool, onClick func()) {
+	if label == nil {
+		label = func() string { return "" }
 	}
-}
-
-// DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮，label 支持静态字符串与响应式读取器。
-func DialogActionButton[L ui.StringValue](key string, label L, tone DialogActionTone, disabled bool, onClick func()) {
 	btnTone := action.ToneSecondary
 	switch tone {
 	case DialogTonePrimary:
@@ -329,7 +303,7 @@ func DialogActionButton[L ui.StringValue](key string, label L, tone DialogAction
 	}
 	action.Button(action.ButtonSpec{
 		Key:      key,
-		Label:    stringValueReader(label),
+		Label:    label,
 		Tone:     btnTone,
 		Size:     action.SizeXL,
 		Disabled: func() bool { return disabled },

@@ -4,6 +4,7 @@
 package state
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -45,6 +46,8 @@ func cloneSummary(s session.Summary) session.Summary {
 		cp := *s.SpawnedFromMeta
 		s.SpawnedFromMeta = &cp
 	}
+	s.TitleRefresh = s.TitleRefresh.Clone()
+	s.PeerGrants = slices.Clone(s.PeerGrants)
 	return s
 }
 
@@ -271,7 +274,7 @@ func (a *App) InsertSessionSummary(sum session.Summary, index int) bool {
 }
 
 // PatchSessionSummary 在主线程按 ID 对命中会话摘要的独立副本同步执行局部补丁并提交，成功时递增列表修订号。
-// 空白 ID、目标缺失、回调为空或回调篡改 ID 均拒绝提交并返回 false；前后均深拷贝嵌套指针字段以隔绝别名泄漏。
+// 空白 ID、目标缺失、回调为空或回调篡改 ID 均拒绝提交并返回 false；前后均深拷贝嵌套指针与切片字段以隔绝别名泄漏。
 func (a *App) PatchSessionSummary(id string, change func(*session.Summary)) bool {
 	if a == nil || strings.TrimSpace(id) == "" || change == nil {
 		return false
@@ -285,7 +288,7 @@ func (a *App) PatchSessionSummary(id string, change func(*session.Summary)) bool
 	if draft.ID != id {
 		return false
 	}
-	// 因为回调可能保留副本内的 Stop/SpawnedFromMeta 指针或写入外部指针，所以提交时再次深拷贝以彻底隔离内部状态。
+	// 因为回调可能保留副本内的嵌套指针/切片引用或写入外部引用，所以提交时再次深拷贝以彻底隔离内部状态。
 	a.Sessions[idx] = cloneSummary(draft)
 	prevRev := a.sessionListRevision
 	a.sessionListRevision++

@@ -217,9 +217,9 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
-					overlay.DialogActionButton("medit-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
+					overlay.DialogActionButton("medit-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
 					ui.DynamicOn(func() bool { return valMemo.Get().ready }, func(ready bool) {
-						overlay.DialogActionButton("medit-save", m.CommonSave(), overlay.DialogTonePrimary, !ready, submit)
+						overlay.DialogActionButton("medit-save", m.CommonSave, overlay.DialogTonePrimary, !ready, submit)
 					})
 				})
 			})

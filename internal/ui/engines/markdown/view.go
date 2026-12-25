@@ -237,7 +237,6 @@ type viewState struct {
 	revealed                              *ui.Signal[bool]
 	tick, synced                          *ui.Signal[int]
 	imgTick, themeTick                    *ui.Signal[uint64]
-	themeRev                              uint64
 	stopTick                              func()
 	elems                                 map[uint64]elemNote
 	nested                                []*nestedView
@@ -276,9 +275,7 @@ func (st *viewState) making(r *blockRow, fn func()) {
 func (st *viewState) mountRoot(root ui.Element) {
 	c := st.c
 	root.Style(style.Dynamic(func() style.Attr {
-		if st.themeTick != nil {
-			_ = st.themeTick.Get()
-		}
+		st.watchTheme()
 		th := &st.th
 		return style.Of(
 			style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text),
@@ -359,12 +356,8 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	if o.InlineTokens != nil {
 		ext &^= parser.ExtMentions
 	}
-	var initTh *Theme
-	if o.Theme != nil {
-		initTh = ui.Untrack(o.Theme)
-	}
 	st := &viewState{
-		c: c, o: o, doc: parser.New(ext), ext: ext, th: resolve(initTh, DefaultTheme(ui.Untrack(c.Theme))),
+		c: c, o: o, doc: parser.New(ext), ext: ext, th: ui.Untrack(func() Theme { return resolveViewTheme(c, o) }),
 		initialShown: initialShown, root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
 		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.ImageRevision()), themeTick: ui.NewSignal[uint64](0),
 	}

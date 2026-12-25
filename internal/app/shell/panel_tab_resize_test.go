@@ -559,12 +559,12 @@ func setupMacAudibleInlineTab(t *testing.T, dark bool) (*harness, []string, *int
 	h.app.panels.frame.HasPluginPanelKind = func(kind string) bool {
 		return kind == inlineKind || (origHas != nil && origHas(kind))
 	}
-	h.app.panels.frame.BuildPluginPanelBody = func(msgs locales.Messages, req stateplugins.PanelBodyReq) {
+	h.app.panels.frame.BuildPluginPanelBody = func(req stateplugins.PanelBodyReq) {
 		if req.Kind == inlineKind {
 			return
 		}
 		if origBody != nil {
-			origBody(msgs, req)
+			origBody(req)
 		}
 	}
 	h.app.panels.frame.PanelTabMeta = func(tabID int, kind string, msgs locales.Messages) (stateplugins.PanelTabMeta, bool) {

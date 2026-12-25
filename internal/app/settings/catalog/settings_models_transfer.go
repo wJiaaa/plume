@@ -138,16 +138,22 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
 						s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
-					overlay.DialogActionButton("pimp-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
+					overlay.DialogActionButton("pimp-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
 					ui.DynamicOn(func() int {
 						_ = selRev.Get()
 						chosen, _, _, _ := computePlan()
 						return len(chosen)
 					}, func(chosenCount int) {
-						overlay.DialogActionButton("pimp-ok", m.ProviderTransferImportSelected(chosenCount), overlay.DialogTonePrimary, chosenCount == 0, func() {
-							chosen, _, _, _ := computePlan()
-							setproviders.ConfirmProviderImport(a.app, a.host.Providers, chosen)
-						})
+						overlay.DialogActionButton(
+							"pimp-ok",
+							func() string { return m.ProviderTransferImportSelected(chosenCount) },
+							overlay.DialogTonePrimary,
+							chosenCount == 0,
+							func() {
+								chosen, _, _, _ := computePlan()
+								setproviders.ConfirmProviderImport(a.app, a.host.Providers, chosen)
+							},
+						)
 					})
 				})
 			})

@@ -114,9 +114,9 @@ func TestStaticManifestSlotsInvokeUIRPCAndErrorToast(t *testing.T) {
 	m := locales.Messages{}
 
 	menuItems := adapter.SessionMenuItems(stateplugins.SidebarSessionReq{SessionID: "s1"}, m)
-	quoteItems := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hello"}, m)
-	queueItems := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "s1", ItemID: "q1", ItemText: "task"}, m)
-	cmdkItems := adapter.CmdKEntries("s1", m)
+	quoteItems := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hello"})
+	queueItems := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "s1", ItemID: "q1", ItemText: "task"})
+	cmdkItems := adapter.CmdKEntries("s1")
 	if len(menuItems) != 1 || len(quoteItems) != 1 || len(queueItems) != 1 || len(cmdkItems) < 2 {
 		t.Fatalf("unexpected static slot items: menu=%d quote=%d queue=%d cmdk=%d", len(menuItems), len(quoteItems), len(queueItems), len(cmdkItems))
 	}
@@ -306,7 +306,7 @@ func TestAdapterContributorsMetadataExtraSlotsAndCache(t *testing.T) {
 	panelKind := externalSlotKey("com.demo.ext", "inspect")
 	mgr.SetSlotTitle("com.demo.ext", panelSurfaceID(panelKind, 4, true), "Inspect (4)")
 	mgr.SetSlotUnread("com.demo.ext", panelSurfaceID(panelKind, 4, true), true)
-	if meta, ok := adapter.PanelTabMeta(4, panelKind, m); !ok || meta.Title != "Inspect (4)" || !meta.Unread {
+	if meta, ok := adapter.PanelTabMeta(4, panelKind); !ok || meta.Title != "Inspect (4)" || !meta.Unread {
 		t.Fatalf("unexpected PanelTabMeta: ok=%v meta=%+v", ok, meta)
 	}
 
@@ -726,7 +726,7 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 				ui.Text("settings-fallback")
 			})
 		})
-		adapter.BuildPanelTabOverlay(locales.In("zh-Hans"))
+		adapter.BuildPanelTabOverlay()
 	}, 640, 560)
 	tt.Frame()
 

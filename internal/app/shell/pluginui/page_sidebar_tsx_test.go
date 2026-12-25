@@ -15,7 +15,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -108,7 +107,7 @@ export default function OpsSidebar() {
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
 		theme.ApplyContext(pal.Peek())
-		adapter.BuildRailPageSidebar(locales.In("en"), stateplugins.PageSidebarReq{
+		adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 			PageID:    "ext:com.example.ops:ops",
 			KeyPrefix: "main-",
 			Width:     240,

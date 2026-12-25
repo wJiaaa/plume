@@ -348,8 +348,8 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
 					ui.DynamicOn(btnMemo.Get, func(bs btnState) {
-						overlay.DialogActionButton("cmd-create-cancel", m.CommonCancel(), overlay.DialogToneSecondary, bs.busy, closeModal)
-						overlay.DialogActionButton("cmd-create-submit", m.CmdCreateAndEdit(), overlay.DialogTonePrimary, !bs.ready, submit)
+						overlay.DialogActionButton("cmd-create-cancel", m.CommonCancel, overlay.DialogToneSecondary, bs.busy, closeModal)
+						overlay.DialogActionButton("cmd-create-submit", m.CmdCreateAndEdit, overlay.DialogTonePrimary, !bs.ready, submit)
 					})
 				})
 			})

@@ -336,7 +336,7 @@ func TestBrowserMultiWindowEmptyTitleStartPaneLiveLinksAndFocusRouting(t *testin
 			mZH.BrowserPanelTitle(), emptyMeta.Title, ok)
 	}
 	// 同时校验 ExternalUIAdapter.PanelTabMeta 对多实例槽位严格不回落全局 kind 键。
-	if extMeta, hasExt := h.app.extUI.PanelTabMeta(refEmpty.ID, browserKind, mZH); hasExt && extMeta.Title != "" {
+	if extMeta, hasExt := h.app.extUI.PanelTabMeta(refEmpty.ID, browserKind); hasExt && extMeta.Title != "" {
 		t.Fatalf("多实例槽位 PanelTabMeta 不得回落全局 kind 键标题，实际=%+v", extMeta)
 	}
 	h.app.panelCtrl.Close(refEmpty.ID, true)

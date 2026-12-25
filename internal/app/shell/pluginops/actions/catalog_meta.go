@@ -309,16 +309,16 @@ func (h *Host) InstalledPluginMetaMap() map[string]turnhost.InstalledPluginMeta 
 }
 
 // MergedCmdKEntries 合并外部 UI 槽位与外部命令中心提供的 Cmd+K 条目（须在 UI 主线程调用）。
-func (h *Host) MergedCmdKEntries(sessionID string, m locales.Messages) []stateplugins.PluginCmdKEntry {
+func (h *Host) MergedCmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 	if h == nil {
 		return nil
 	}
 	var uiEntries, cmdEntries []stateplugins.PluginCmdKEntry
 	if extUI := h.extUI(); extUI != nil {
-		uiEntries = extUI.CmdKEntries(sessionID, m)
+		uiEntries = extUI.CmdKEntries(sessionID)
 	}
 	if h.cmds != nil {
-		cmdEntries = h.cmds.CmdKEntries(sessionID, m)
+		cmdEntries = h.cmds.CmdKEntries(sessionID)
 	}
 	if len(cmdEntries) == 0 {
 		return uiEntries

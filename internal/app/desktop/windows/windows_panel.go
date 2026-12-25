@@ -396,7 +396,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			return a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
 		}, maxSig)
 	})
-	a.buildPanelWindowExtras(pw, locales.In(ui.Untrack(c.Locale)))
+	a.buildPanelWindowExtras(pw)
 	overlays.BuildPanelWindowLightbox(a.app, a.host.Overlays, winScope, paneID)
 	ui.DynamicOn(headerHFn, func(h float32) {
 		overlays.BuildToastViewportAt(a.app, h+8)

@@ -18,19 +18,6 @@ const (
 	revealRowsTauMs  = 70.0
 )
 
-// CollapseTransition 返回柔和展开上浮过渡规格（不保留收起残影，避免下方兄弟行上移重叠）。
-func CollapseTransition() motion.Spec {
-	return motion.Spec{
-		Transition: ui.Transition{
-			Animation: ui.Animation{Duration: 220 * time.Millisecond, Ease: theme.EasePlumeOut},
-			Opacity:   true,
-			Pose:      true,
-		},
-		Enter:    s.Of(s.Y(-4), s.Opacity(0)),
-		HasEnter: true,
-	}
-}
-
 // CollapsibleBlock 使用参与布局流的平滑高度裁切与透明度缓动展开/收起分组与说明块。
 func CollapsibleBlock[V ui.BoolValue](key string, open V, reduced bool, body func()) {
 	Collapse(key, open, reduced, body)

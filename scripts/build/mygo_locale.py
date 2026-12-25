@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -19,12 +21,19 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 import zipfile
 
 try:
     import fcntl
-except ImportError:  # Windows 等无 fcntl 平台降级为无锁原子替换
+except ImportError:
     fcntl = None
+
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None
 
 MYGO_MODULE = "github.com/egoist/mygo"
 EXPECTED_VERSION = "v1.0.0-beta.16.0.20261225005710-61858ef9b5ef"
@@ -70,26 +79,133 @@ def _compute_cache_key(version: str, mod_sum: str, patches: list[Path]) -> str:
     return f"{version}-{h.hexdigest()[:16]}"
 
 
+def _is_cache_ready(target_dir: Path, source_dir: Path, key: str) -> bool:
+    ready_marker = target_dir / ".ready"
+    if not (ready_marker.is_file() and source_dir.is_dir()):
+        return False
+    try:
+        return ready_marker.read_text(encoding="utf-8").strip() == key
+    except OSError:
+        return False
+
+
+def _remove_path_quietly(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _acquire_win_lock(lock_fd: int, target_dir: Path, source_dir: Path, key: str) -> bool:
+    # Windows msvcrt.LK_LOCK 仅重试 10 秒后会抛 EDEADLK，改用非阻塞轮询并随时复检目标就绪态，
+    # 避免慢盘或安全软件扫描触发超时误报，同时允许等待方在发布完成后立即复用缓存。
+    while True:
+        if _is_cache_ready(target_dir, source_dir, key):
+            return False
+        try:
+            os.lseek(lock_fd, 0, os.SEEK_SET)
+            msvcrt.locking(lock_fd, msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise
+            time.sleep(0.05)
+
+
+@contextmanager
+def _cache_lock(lock_path: Path, target_dir: Path, source_dir: Path, key: str):
+    lock_fd = None
+    locked = False
+    try:
+        if fcntl is not None:
+            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            locked = True
+        elif msvcrt is not None:
+            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+            locked = _acquire_win_lock(lock_fd, target_dir, source_dir, key)
+        yield locked
+    finally:
+        if lock_fd is not None:
+            if locked:
+                try:
+                    if fcntl is not None:
+                        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    elif msvcrt is not None:
+                        os.lseek(lock_fd, 0, os.SEEK_SET)
+                        msvcrt.locking(lock_fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+
+
+def _publish_stage_dir(
+    stage_dir: Path,
+    target_dir: Path,
+    source_dir: Path,
+    key: str,
+    locked: bool,
+) -> None:
+    # 目标目录按内容哈希不可变：只要已有有效 .ready，绝不删除或覆写，仅回收本次冗余暂存目录。
+    if _is_cache_ready(target_dir, source_dir, key):
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return
+
+    try:
+        os.rename(stage_dir, target_dir)
+        return
+    except OSError:
+        if _is_cache_ready(target_dir, source_dir, key):
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return
+        if not locked:
+            # 无锁路径下严禁清理已有 target_dir；短等并发发布方完成目录可见性同步后再复核。
+            for _ in range(10):
+                time.sleep(0.01)
+                if _is_cache_ready(target_dir, source_dir, key):
+                    shutil.rmtree(stage_dir, ignore_errors=True)
+                    return
+            raise
+
+    # 仅在持有跨进程独占锁且确认 target_dir 缺少有效 .ready（历史异常中断残留）时，
+    # 将残缺目录原子移离目标路径再发布，全程不对已发布活跃缓存执行删除覆写。
+    if _is_cache_ready(target_dir, source_dir, key):
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return
+
+    broken_dir = target_dir.parent / f".broken-{key}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    try:
+        os.rename(target_dir, broken_dir)
+    except OSError:
+        if _is_cache_ready(target_dir, source_dir, key):
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return
+        raise
+    try:
+        os.rename(stage_dir, target_dir)
+    except BaseException:
+        _remove_path_quietly(broken_dir)
+        raise
+    _remove_path_quietly(broken_dir)
+
+
 def _ensure_patched_source(module: dict, patches: list[Path]) -> Path:
     version = module["Version"]
     cache_root = _resolve_patch_cache_root()
     key = _compute_cache_key(version, str(module.get("Sum", "")), patches)
     target_dir = cache_root / key
-    ready_marker = target_dir / ".ready"
     source_dir = target_dir / (module["Path"] + "@" + version)
 
-    if ready_marker.is_file() and source_dir.is_dir():
+    if _is_cache_ready(target_dir, source_dir, key):
         return source_dir
 
     lock_path = cache_root / f"{key}.lock"
-    lock_fd = None
-    try:
-        if fcntl is not None:
-            lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-
+    with _cache_lock(lock_path, target_dir, source_dir, key) as locked:
         # 双重检查：等待期间其它并发会话可能已完成准备。
-        if ready_marker.is_file() and source_dir.is_dir():
+        if _is_cache_ready(target_dir, source_dir, key):
             return source_dir
 
         stage_dir = Path(tempfile.mkdtemp(prefix=f".stage-{key}-", dir=str(cache_root)))
@@ -112,22 +228,10 @@ def _ensure_patched_source(module: dict, patches: list[Path]) -> Path:
                 Path(lp).unlink(missing_ok=True)
             (stage_dir / ".ready").write_text(key + "\n", encoding="utf-8")
 
-            if target_dir.exists():
-                shutil.rmtree(target_dir, ignore_errors=True)
-            os.replace(stage_dir, target_dir)
+            _publish_stage_dir(stage_dir, target_dir, source_dir, key, locked)
         except BaseException:
             shutil.rmtree(stage_dir, ignore_errors=True)
             raise
-    finally:
-        if lock_fd is not None:
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
-            try:
-                os.close(lock_fd)
-            except OSError:
-                pass
 
     return source_dir
 
@@ -144,7 +248,6 @@ def prepare_module(root: Path) -> Path:
         script_dir / "mygo-locale.patch",
         script_dir / "mygo-windows.patch",
         script_dir / "mygo-virtual-paint.patch",
-        script_dir / "mygo-virtual-follow.patch",
         script_dir / "mygo-coretext-cjk-punct.patch",
         script_dir / "mygo-richtext-hover.patch",
         script_dir / "mygo-shader-masked-glyph.patch",

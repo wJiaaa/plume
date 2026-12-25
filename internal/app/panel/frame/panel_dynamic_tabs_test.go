@@ -47,7 +47,7 @@ func (p *testDynamicPanelSlots) pluginSlotsHost() PluginSlotsHost {
 			}
 			return false
 		},
-		BuildPluginPanelBody: func(_ locales.Messages, req stateplugins.PanelBodyReq) {
+		BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 			p.reqs = append(p.reqs, req)
 			label := fmt.Sprintf("插件面板:%s:%s:%s", req.Kind, req.SessionID, req.CWD)
 			ui.Column().Key(fmt.Sprintf("stub-body-%d", req.TabID)).Style(
@@ -244,4 +244,68 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 		t.Fatal("已停用插件标签绝不能错误回落为终端面板")
 	}
 	assertNoReactiveIssues(t, tester)
+}
+
+func TestPluginPanelBodyDoesNotRebuildOnLocaleSwitch(t *testing.T) {
+	buildCalls := 0
+	a := &state.App{
+		CurrentID: "sess-loc",
+		Sessions:  []session.Summary{{ID: "sess-loc", CWD: "/tmp/loc"}},
+	}
+	h := &Host{
+		PluginSlotsHost: PluginSlotsHost{
+			PluginPanelSpecs: func(m locales.Messages) []stateplugins.PluginPanelSpec {
+				title := "侧边聊天"
+				if m.CommonCancel() == locales.In("en").CommonCancel() {
+					title = "Side Chat"
+				}
+				return []stateplugins.PluginPanelSpec{{
+					Kind:  "side-chat",
+					Title: title,
+					Icon:  icons.MessagesSquare,
+				}}
+			},
+			HasPluginPanelKind: func(kind string) bool { return kind == "side-chat" },
+			BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
+				buildCalls++
+				ui.Box().Key(fmt.Sprintf("loc-body-%d", req.TabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+			},
+		},
+	}
+	ctrl := NewController(a, h)
+	ref, ok := ctrl.Open(OpenRequest{Kind: "side-chat", OpenPanel: true})
+	if !ok {
+		t.Fatal("打开插件面板标签失败")
+	}
+	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ctrl.buildPluginPanelTabContent(ref, nil)
+		})
+	}, 420, 560)
+	defer tt.Close()
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if buildCalls != 1 {
+		t.Fatalf("首帧插件面板主体应仅构建 1 次，got=%d", buildCalls)
+	}
+	if got := TabLabelFor(h, ref, locales.In("zh-Hans")); got != "侧边聊天" {
+		t.Fatalf("中文标签标题异常：got=%q", got)
+	}
+
+	// 切换语言往返后插件面板主体不得重建，而标题继续通过 pluginTabLabelFor 响应最新语言。
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if buildCalls != 1 {
+		t.Fatalf("切换语言不应重建插件面板主体，实际构建次数=%d", buildCalls)
+	}
+	if got := TabLabelFor(h, ref, locales.In("en")); got != "Side Chat" {
+		t.Fatalf("英文标签标题应由 pluginTabLabelFor 统一返回，got=%q", got)
+	}
+	assertNoReactiveIssues(t, tt)
 }

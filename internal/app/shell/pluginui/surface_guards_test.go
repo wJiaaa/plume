@@ -47,13 +47,13 @@ func TestReleaseNativeViewPreservesSlotMetaUntilClose(t *testing.T) {
 	if !mgr.ReleaseNativeViewMount(tabSID, seq, "view_unmounted") {
 		t.Fatal("ReleaseNativeViewMount must succeed")
 	}
-	if meta, has := adapter.PanelTabMeta(7, panelKind, locales.In("zh-Hans")); !has || meta.Title != "后台侧聊标题" || !meta.Unread {
+	if meta, has := adapter.PanelTabMeta(7, panelKind); !has || meta.Title != "后台侧聊标题" || !meta.Unread {
 		t.Fatalf("tab switch must preserve PanelTabMeta, got has=%v meta=%+v", has, meta)
 	}
 
 	// 真正关闭标签（CleanupPanelTab）时必须清理 SlotMeta。
 	adapter.CleanupPanelTab(7, panelKind)
-	if meta, has := adapter.PanelTabMeta(7, panelKind, locales.In("zh-Hans")); has {
+	if meta, has := adapter.PanelTabMeta(7, panelKind); has {
 		t.Fatalf("CleanupPanelTab must clear PanelTabMeta, got %+v", meta)
 	}
 }
@@ -93,14 +93,13 @@ func TestPanelCloseOverlayDontAskAgainAndConfirmRPC(t *testing.T) {
 		t.Fatal("mount native side-chat failed")
 	}
 
-	mZH := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
 		res := theme.NewResolver(func() theme.Target {
 			return theme.Target{Dark: false, Accent: s.Hex("#339cff"), Contrast: 0.5, Reduced: true}
 		})
 		theme.Bind(res)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildPanelTabOverlay(mZH)
+			adapter.BuildPanelTabOverlay()
 		})
 	}, 640, 480)
 	tt.Frame()
@@ -161,13 +160,13 @@ func TestSelectionQueueChildGuardAndToolCardStartedAtAndSettingsSession(t *testi
 		},
 	})
 
-	if got := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "child-1", IsChild: true, SelectedText: "hi"}, locales.In("zh-Hans")); len(got) != 0 {
+	if got := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "child-1", IsChild: true, SelectedText: "hi"}); len(got) != 0 {
 		t.Fatalf("child pane must block SelectionActions, got %d", len(got))
 	}
-	if got := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: activeSID, IsChild: false, SelectedText: "hi", FromLabel: "assistant"}, locales.In("zh-Hans")); len(got) != 1 {
+	if got := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: activeSID, IsChild: false, SelectedText: "hi", FromLabel: "assistant"}); len(got) != 1 {
 		t.Fatalf("main pane should expose SelectionActions, got %d", len(got))
 	}
-	if got := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "child-1", IsChild: true, ItemID: "q1", ItemText: "hi"}, locales.In("zh-Hans")); len(got) != 0 {
+	if got := adapter.QueueActions(stateplugins.QueueActionReq{SessionID: "child-1", IsChild: true, ItemID: "q1", ItemText: "hi"}); len(got) != 0 {
 		t.Fatalf("child pane must block QueueActions, got %d", len(got))
 	}
 
@@ -234,7 +233,7 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 		theme.Bind(res)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildPluginSettingsBody("plume.worktree")
-			adapter.BuildRailPage(locales.In("zh-Hans"), "ext:plume.bots:bots", 640, 480)
+			adapter.BuildRailPage("ext:plume.bots:bots", 640, 480)
 		})
 	}, 640, 480)
 	tt.Frame()
@@ -411,4 +410,127 @@ func TestNewActivePluginGestureVerifierAllSurfaces(t *testing.T) {
 	if verify("com.demo.trace", expTok) {
 		t.Fatal("expired gesture token must fail")
 	}
+}
+
+func TestBuildPanelTabOverlayHotSwitchesLocaleAndHTMLPanelFillsContainer(t *testing.T) {
+	mgr, rt, _ := newTestHarness(t)
+	var mu sync.Mutex
+	var lastConfirm map[string]any
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		var args map[string]any
+		_ = json.Unmarshal(req.Args, &args)
+		if args["phase"] == "check" {
+			// 刻意留空 message/confirmLabel/dontAskLabel，验证默认本地化兜底随语言热切且保留开关态。
+			return pluginapi.UIRPCResponse{
+				Result: json.RawMessage(`{"preventClose":true}`),
+			}, nil
+		}
+		mu.Lock()
+		lastConfirm = args
+		mu.Unlock()
+		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
+	}
+
+	panelKind := "ext:vendor.html:viewer"
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager: mgr,
+		CatalogFn: func() []ExternalSlotEntry {
+			return []ExternalSlotEntry{{
+				PluginID:    "vendor.html",
+				DisplayName: "HTML Viewer",
+				Origin:      "market",
+				Generation:  "g1",
+				Slot: pluginapi.UISlotDecl{
+					Kind:         pluginapi.UISlotPanel,
+					ID:           "viewer",
+					Presentation: pluginapi.PresentationHTML,
+					Entry:        "index.html",
+					Title:        "HTML Panel",
+				},
+			}}
+		},
+	})
+
+	// 1. HTML 面板使用 Grow(1) + MinHeight(0) 随容器缩放，不被初始 PanelH=160 锁死。
+	mgr.SetOcclusionState(true, false, false)
+	containerH := ui.NewSignal[float32](300)
+	var stageBox ui.Element
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: false, Accent: s.Hex("#339cff"), Contrast: 0.5, Reduced: true}
+		})
+		theme.Bind(res)
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.Height(func() s.Length { return s.Px(containerH.Get()) }),
+		).Ref(&stageBox).Children(func() {
+			adapter.BuildPanelBody(stateplugins.PanelBodyReq{
+				TabID:  5,
+				Kind:   panelKind,
+				PanelW: 320,
+				PanelH: 160,
+				Shown:  true,
+			})
+		})
+		adapter.BuildPanelTabOverlay()
+	}, 640, 640)
+	defer tt.Close()
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	smallCenter, ok := findTextCenterY(tt, "HTML Panel")
+	if !ok {
+		t.Fatalf("未找到 HTML 面板占位标题，texts=%q", tt.Texts())
+	}
+	containerH.Set(560)
+	tt.Frame()
+	largeCenter, ok := findTextCenterY(tt, "HTML Panel")
+	if !ok {
+		t.Fatalf("放大容器后未找到 HTML 面板占位标题，texts=%q", tt.Texts())
+	}
+	if largeCenter-smallCenter < 100 {
+		t.Fatalf("HTML 面板应随容器高度铺满（Grow(1)+MinHeight(0)），实际中心 Y 变化过小：small=%.1f large=%.1f containerH=%.1f",
+			smallCenter, largeCenter, stageBox.Bounds().H)
+	}
+
+	// 2. 关闭确认弹层打开并勾选「不再询问」后热切英文：兜底文案切换为英文且开关态不丢失。
+	if _, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
+		PluginID: "vendor.html", Generation: "g1", SlotID: "viewer", SurfaceID: panelKind, Slot: pluginapi.UISlotPanel,
+	}); !ok {
+		t.Fatal("mount active surface failed")
+	}
+	if !adapter.InterceptClosePanelTab(5, panelKind, func() {}) {
+		t.Fatal("expected InterceptClosePanelTab to block close")
+	}
+	tt.Frame()
+	zhDontAsk := locales.In("zh-Hans").ApprovalAllowAlwaysTooltip()
+	if err := tt.Click(zhDontAsk); err != nil {
+		t.Fatalf("勾选中文不再询问失败: %v", err)
+	}
+	tt.Frame()
+
+	tt.SetLocale("en")
+	tt.Frame()
+	enConfirm := locales.In("en").BrowserCloseTab()
+	if !tt.HasText(enConfirm) {
+		t.Fatalf("热切英文后关闭确认弹窗应切换为英文兜底文案 %q，实际=%q", enConfirm, tt.Texts())
+	}
+	if err := tt.Click(enConfirm); err != nil {
+		t.Fatalf("点击英文确认按钮失败: %v", err)
+	}
+	tt.Frame()
+	mu.Lock()
+	defer mu.Unlock()
+	if lastConfirm["dontAskAgain"] != true {
+		t.Fatalf("热切语言不应重建弹层丢失 dontAskAgain 开关态，got=%+v", lastConfirm)
+	}
+}
+
+func findTextCenterY(tt *ui.Tester, text string) (float32, bool) {
+	for _, info := range tt.AccessAll() {
+		if info.Name == text && info.Bounds.H > 0 {
+			return info.Bounds.Y + info.Bounds.H/2, true
+		}
+	}
+	return 0, false
 }

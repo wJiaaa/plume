@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -64,7 +65,7 @@ func ComputeTwoLevelSticky(topY, scrollY, maxY float32, l1s, l2s []StickyBand) S
 // PlumeHeldKey 对齐旧 Plume useHeldKey：短语变化后至少保持 hold（650ms）再切，避免连续快工具引起运行行/组标题频闪。
 // 返回响应式 Reader[string]，在组件卸载时自动取消挂起定时器。
 func PlumeHeldKey[T ui.StringValue](current T, hold time.Duration, reduced bool) ui.Reader[string] {
-	readCurrent, staticCurrent, isStatic := stringValueReader(current)
+	readCurrent, staticCurrent, isStatic := motion.StringValueReader(current)
 	if isStatic || hold <= 0 {
 		if isStatic {
 			return ui.NewSignal(staticCurrent)

@@ -60,7 +60,7 @@ func markStaticSettled(settled *ui.Signal[bool]) {
 	}
 	// 通过 Post 异步写回，避免在构建体内直接写外部信号或挂无依赖 StaticEffect。
 	if c := ui.Current(); c != nil {
-		c.Post(func() { kit.SetSignalIfChanged(settled, true) })
+		c.Post(func() { settled.Set(true) })
 	}
 }
 
@@ -601,10 +601,10 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 	advance = func(now time.Time) {
 		stopWake()
 		text, fin, isSettled, wake := eval(now)
-		kit.SetSignalIfChanged(textSig, text)
-		kit.SetSignalIfChanged(doneSig, fin)
+		textSig.Set(text)
+		doneSig.Set(fin)
 		if settled != nil {
-			kit.SetSignalIfChanged(settled, isSettled)
+			settled.Set(isSettled)
 		}
 		scheduleWake(now, wake)
 	}
@@ -613,7 +613,7 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 		return kit.FnvMixBool(kit.FnvMixBool(fnvMixStreamText(0, stream()), finished()), reduced())
 	}, func(_, _ uint64) { advance(c.Now()) })
 	if settled != nil && settled.Peek() != initSettled {
-		c.Post(func() { kit.SetSignalIfChanged(settled, initSettled) })
+		c.Post(func() { settled.Set(initSettled) })
 	}
 	opts.Reveal = replyReveal(a, ui.Untrack(reduced))
 	markdown.StreamFrom(textSig, doneSig, min(len(initText), prevShown), opts).Key(key)

@@ -98,7 +98,7 @@ type PluginSlotsHost struct {
 	ExecuteSlashCommand    func(sessionID, name, args string) stateplugins.CommandExecOutcome
 	DollarCommands         func(locales.Messages) []commands.Entry
 	ExecuteDollarCommand   func(sessionID, name, args string) bool
-	QueueActions           func(stateplugins.QueueActionReq, locales.Messages) []stateplugins.QueueActionItem
+	QueueActions           func(stateplugins.QueueActionReq) []stateplugins.QueueActionItem
 }
 
 // Host 组合 composer 包所需的正交跨业务域子契约与插件窄槽位契约。

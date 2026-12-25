@@ -291,7 +291,7 @@ func TestCollabSessionGatedSlashCommandsHiddenAndBlockedOnBlankChat(t *testing.T
 			t.Fatalf("空白新对话斜杠补全不应展示 %s", pair[1])
 		}
 	}
-	for _, pe := range h.app.actions.MergedCmdKEntries("", m) {
+	for _, pe := range h.app.actions.MergedCmdKEntries("") {
 		if strings.HasPrefix(pe.ID, "ext-cmd:plume.side-chat:") || strings.HasPrefix(pe.ID, "ext-cmd:plume.subagents:") {
 			t.Fatalf("空白新对话 Cmd+K 不应展示会话受限命令: %+v", pe)
 		}

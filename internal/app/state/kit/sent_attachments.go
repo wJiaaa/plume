@@ -52,11 +52,6 @@ type SentBubble struct {
 	HasChips bool
 }
 
-// ResolveSentBubble 从同一条消息解析展示正文和附件，按展示标签匹配行内芯片。
-func ResolveSentBubble(rawText, displayText string, images []llm.Content, fileRefs []llm.FileAttachment, messages locales.Messages) SentBubble {
-	return ResolveSentBubbleWithSessions(rawText, displayText, images, fileRefs, messages, nil)
-}
-
 // ResolveSentBubbleWithSessions 从同一条消息解析展示正文、附件与 @session:<id> 会话引用芯片。
 func ResolveSentBubbleWithSessions(
 	rawText, displayText string,
@@ -99,20 +94,6 @@ func UserSpokenText(rawText, displayText string) string {
 		return StripTrailingInjectedBlocks(displayText)
 	}
 	return StripTrailingInjectedBlocks(StripInlineAttachmentBlocks(rawText))
-}
-
-// StripTrailingInterfaceValues 剥离原生界面块按钮回发附带在末尾的 <interface-values>…</interface-values> 结构化载荷。
-func StripTrailingInterfaceValues(text string) string {
-	const openTag, closeTag = "<interface-values>", "</interface-values>"
-	idx := strings.LastIndex(text, openTag)
-	if idx < 0 {
-		return text
-	}
-	closeIdx := strings.Index(text[idx:], closeTag)
-	if closeIdx < 0 || strings.TrimSpace(text[idx+closeIdx+len(closeTag):]) != "" {
-		return text
-	}
-	return strings.TrimRight(text[:idx], " \t\r\n")
 }
 
 // MessagePreviewFallback 返回问题导航与撤回确认摘要：优先用户正文，纯附件消息按文件名或图片占位回退。
@@ -235,12 +216,6 @@ func containsColonName(line, name string) bool {
 		start = after
 	}
 	return false
-}
-
-// SplitUserBubbleText 按附件清单扫描用户正文中的【label】占位符：
-// 命中至少一枚时返回切分后的片段与 true；未命中（含普通中文【…】标点）返回 nil, false。
-func SplitUserBubbleText(spoken string, files []SentAttachment) ([]SentTextSegment, bool) {
-	return SplitUserBubbleTextWithSessions(spoken, files, nil, nil)
 }
 
 // SplitUserBubbleTextWithSessions 统一扫描用户正文中的【label】附件占位符与合法 @session:<id> 引用，

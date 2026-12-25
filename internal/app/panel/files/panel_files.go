@@ -232,12 +232,28 @@ func (a *view) refreshFilesPanel(st *TabState) {
 	}
 	collect(st.Roots)
 	for _, root := range st.Roots {
+		// 因为递增 TreeGen 会淘汰所有旧代次在途目录加载回调，所以先清除整棵树上的旧代次滞留 Loading。
+		clearStaleLoading(root, st.TreeGen)
 		a.loadFileTreeDir(st, root, openPaths)
 	}
 	if strings.TrimSpace(st.Query) != "" {
 		a.runFilesSearch(st)
 	}
 	a.notifyPanel()
+}
+
+// clearStaleLoading 递归清理归属非当前有效代次的滞留 Loading 标记，避免旧任务早退后复用节点永久卡死。
+func clearStaleLoading(node *FileTreeNode, activeGen int) {
+	if node == nil {
+		return
+	}
+	if node.Loading && node.loadingGen != activeGen {
+		node.Loading = false
+		node.loadingGen = 0
+	}
+	for _, child := range node.Children {
+		clearStaleLoading(child, activeGen)
+	}
 }
 
 func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[string]bool) {
@@ -250,6 +266,7 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 	}
 	gen := st.TreeGen
 	node.Loading = true
+	node.loadingGen = gen
 	node.LoadErr = ""
 	dirPath := node.Path
 	go func() {
@@ -284,9 +301,18 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 		}
 		update(func() {
 			if st.TreeGen != gen {
+				// 因为旧代次早退不会再写回目录内容，所以仅当节点当前 Loading 仍归属本代次时清除，
+				// 既防止折叠节点永久卡死，也不误清已接管的新代次在途加载。
+				if node.Loading && node.loadingGen == gen {
+					node.Loading = false
+					node.loadingGen = 0
+				}
 				return
 			}
-			node.Loading = false
+			if node.loadingGen == gen {
+				node.Loading = false
+				node.loadingGen = 0
+			}
 			node.Loaded = true
 			if err != nil {
 				node.LoadErr = err.Error()
@@ -304,6 +330,8 @@ func (a *view) loadFileTreeDir(st *TabState, node *FileTreeNode, openPaths map[s
 				for i, child := range kids {
 					if old, ok := prevByPath[child.Path]; ok && old.IsDir == child.IsDir {
 						old.Name = child.Name
+						// 外部递增 TreeGen 后复用折叠节点或子树时，递归清除归属旧代次的滞留 Loading。
+						clearStaleLoading(old, gen)
 						kids[i] = old
 					}
 				}

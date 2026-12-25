@@ -470,7 +470,7 @@ func releaseTranscriptFollow(
 		*followReleaseGen++
 	}
 	vp.PendingScrollToEnd = false
-	kit.SetSignalIfChanged(followReleasedSig, true)
+	followReleasedSig.Set(true)
 	listEl.ScrollTo(-1, 0)
 	listEl.HoldPlace()
 	needBump := freezeTurnAnchorOnUserScroll(vp)

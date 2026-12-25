@@ -260,8 +260,8 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 		ExecuteSlashCommand:    cmds.ExecuteSlashCommand,
 		DollarCommands:         cmds.DollarCommands,
 		ExecuteDollarCommand:   cmds.ExecuteDollarCommand,
-		QueueActions: func(req stateplugins.QueueActionReq, m locales.Messages) []stateplugins.QueueActionItem {
-			return a.extUI.QueueActions(req, m)
+		QueueActions: func(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
+			return a.extUI.QueueActions(req)
 		},
 	}
 }
@@ -275,8 +275,8 @@ func (a *app) chatTranscriptPluginSlots() chattranscript.PluginSlotsHost {
 		BuildConversationCards: func(req stateplugins.ConversationCardReq) bool {
 			return a.extUI.BuildConversationCards(req)
 		},
-		SelectionActions: func(req stateplugins.SelectionActionReq, m locales.Messages) []stateplugins.SelectionActionItem {
-			return a.extUI.SelectionActions(req, m)
+		SelectionActions: func(req stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem {
+			return a.extUI.SelectionActions(req)
 		},
 	}
 }
@@ -304,7 +304,7 @@ func (a *app) desktopWindowsPluginSlots() deskwin.PluginSlotsHost {
 		PluginPanelSpecs:           func(m locales.Messages) []stateplugins.PluginPanelSpec { return a.extUI.PanelSpecs(m) },
 		HasPluginPanelKind:         func(kind string) bool { return a.extUI.HasPanelKind(kind) },
 		HandlePluginGlobalShortcut: a.collab.HandlePanelShortcuts,
-		BuildPluginPanelOverlays:   func(m locales.Messages) { a.extUI.BuildPanelTabOverlay(m) },
+		BuildPluginPanelOverlays:   func() { a.extUI.BuildPanelTabOverlay() },
 		BuildSessionToolbar:        func(sessionID string) bool { return a.extUI.BuildSessionToolbar(sessionID) },
 		ExecutePluginSlashCommand:  a.actions.Commands().ExecuteSlashCommand,
 	}
@@ -314,7 +314,7 @@ func (a *app) sidebarRailPluginSlots() sidebarrail.PluginSlotsHost {
 	return sidebarrail.PluginSlotsHost{
 		RailPages:            func(m locales.Messages) []stateplugins.RailPageSpec { return a.extUI.RailPages(m) },
 		HasRailPageSidebar:   func(pageID string) bool { return a.extUI.HasRailPageSidebar(pageID) },
-		BuildRailPageSidebar: func(m locales.Messages, req stateplugins.PageSidebarReq) { a.extUI.BuildRailPageSidebar(m, req) },
+		BuildRailPageSidebar: func(req stateplugins.PageSidebarReq) { a.extUI.BuildRailPageSidebar(req) },
 		KeptRailPageSidebars: func() []string { return a.extUI.KeptTSXRailPageSidebars() },
 		SidebarBadges: func(req stateplugins.SidebarSessionReq, m locales.Messages) []stateplugins.SidebarBadge {
 			return a.extUI.SessionBadges(req, m)
@@ -329,12 +329,12 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 	return panelframe.PluginSlotsHost{
 		PluginPanelSpecs:     func(m locales.Messages) []stateplugins.PluginPanelSpec { return a.extUI.PanelSpecs(m) },
 		HasPluginPanelKind:   func(kind string) bool { return a.extUI.HasPanelKind(kind) },
-		BuildPluginPanelBody: func(m locales.Messages, req stateplugins.PanelBodyReq) { a.extUI.BuildPanelBody(m, req) },
+		BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) { a.extUI.BuildPanelBody(req) },
 		PanelTabMeta:         a.panelTabMeta,
 		InterceptClosePanelTab: func(tabID int, kind string, confirmClose func()) bool {
 			return a.extUI.InterceptClosePanelTab(tabID, kind, confirmClose)
 		},
-		BuildPluginPanelOverlays: func(m locales.Messages) { a.extUI.BuildPanelTabOverlay(m) },
+		BuildPluginPanelOverlays: func() { a.extUI.BuildPanelTabOverlay() },
 		PanelConsumesEscape:      func(tabID int, kind string) bool { return a.extUI.PanelConsumesEscape(tabID, kind) },
 		CleanupPanelTab: func(tabID int, kind string) {
 			if kind == prefs.CanonicalPanelKindSubagents {
@@ -363,8 +363,8 @@ func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 		HasSettings:            func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
 		IsHTMLSettings:         func(pluginID string) bool { return a.extUI != nil && a.extUI.HasHTMLSettingsSlot(pluginID) },
 		HasChildOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
-		BuildSettings:          func(pluginID string, _ locales.Messages) { a.extUI.BuildPluginSettingsBody(pluginID) },
-		BuildGeneralSettings:   func(_ locales.Messages) { a.extUI.BuildGeneralSettingsRows() },
+		BuildSettings:          func(pluginID string) { a.extUI.BuildPluginSettingsBody(pluginID) },
+		BuildGeneralSettings:   func() { a.extUI.BuildGeneralSettingsRows() },
 		RefreshGeneralSettings: func() { a.extUI.RefreshGeneralSettings() },
 		SettingsNavEntries:     func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
 	}

@@ -36,22 +36,6 @@ type NestedScrollLock struct {
 	boundaryPos     float64
 }
 
-// GuardNestedScroll 为标准 ui.ScrollView 容器附加防穿透滚动锁（可选传入外部已绑定的 *ui.ScrollState）。
-func GuardNestedScroll(sc ui.Element, state ...*ui.ScrollState) {
-	var st *ui.ScrollState
-	if len(state) > 0 && state[0] != nil {
-		st = state[0]
-	} else {
-		st = ui.NewScrollState()
-		sc.TrackScroll(st)
-	}
-	c := ui.Current()
-	lock := &NestedScrollLock{}
-	sc.OnScroll(func(ev ui.ScrollEvent) bool {
-		return lock.HandleScroll(ev, c.Now(), float64(st.Y()), float64(st.MaxY()))
-	})
-}
-
 // GuardNestedEditorScroll 为带独立滚动偏移的编辑器或 Diff 视图附加防穿透滚动锁。
 // 注意 MyGo 1.0 中 editor.View/DiffView 通过 Placer 挂在 Pass 2 滚动分发，而外层普通容器的 OnScroll 位于 Pass 1；
 // 因此这里通过追踪前一次放行后的实际位移增量精准探测编辑器的上下边界，未触界时放行给内层编辑器，触界后锁定同波连滚直至停顿。

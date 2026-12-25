@@ -20,10 +20,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const CopyFeedbackDuration = action.CopyFeedbackDuration
-
 type (
-	TooltipPlacement = theme.TooltipPlacement
 	CopyButtonSpec   = action.CopySpec
 	EdgeResizerState = layout.EdgeResizerState
 	EdgeResizerSpec  = layout.EdgeResizerSpec
@@ -31,12 +28,7 @@ type (
 	PlaceholderSpec  = feedback.EmptySpec
 )
 
-const (
-	TooltipTop    = theme.TooltipTop
-	TooltipBottom = theme.TooltipBottom
-	TooltipRight  = theme.TooltipRight
-	TooltipLeft   = theme.TooltipLeft
-)
+const TooltipBottom = theme.TooltipBottom
 
 // AnimatedIcon 渲染支持 Lucide Animated 风格悬停微动效的矢量图标。
 func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H) {
@@ -101,13 +93,6 @@ func WallNow(c *ui.Context) time.Time {
 		}
 	}
 	return time.Now()
-}
-
-// SetSignalIfChanged 仅在新值与当前信号值不同时写入，避免无意义触发下游响应式更新。
-func SetSignalIfChanged[T comparable](sig *ui.Signal[T], v T) {
-	if sig.Peek() != v {
-		sig.Set(v)
-	}
 }
 
 // StartIntervalTicker 在当前响应式作用域内按固定间隔触发回调，卸载时自动取消定时器。

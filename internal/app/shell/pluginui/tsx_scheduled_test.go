@@ -23,7 +23,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/ui/engines/pluginsurface"
@@ -312,7 +311,7 @@ func TestScheduledInstalledTSXEndToEnd(t *testing.T) {
 			s.Width(s.Fill), s.Height(s.Fill),
 			s.Background(theme.Color(func(pl theme.Palette) s.Color { return pl.Shell })),
 		).Children(func() {
-			adapter.BuildRailPage(locales.Messages{}, pageKey, 920, 760)
+			adapter.BuildRailPage(pageKey, 920, 760)
 		})
 	}, 920, 760)
 	defer tt.Close()

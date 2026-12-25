@@ -134,7 +134,7 @@ func StatusIsland(opts Options) ui.Element {
 	if initOpen {
 		initPop = 1
 	}
-	popAnim := ui.NewAnimated(initPop, motion.OverlayAnim(true, false))
+	popAnim := ui.NewAnimated(initPop, motion.OverlayAnim(true))
 	popEntering := ui.NewSignal(initOpen)
 	firstPopWatch := true
 	ui.Watch(func() struct{ open, reduced bool } {
@@ -158,7 +158,7 @@ func StatusIsland(opts Options) ui.Element {
 			popAnim.Jump(target)
 			return
 		}
-		popAnim.Animate(target, motion.OverlayAnim(cur.open, false))
+		popAnim.Animate(target, motion.OverlayAnim(cur.open))
 	})
 	popMounted := ui.NewMemo(func() bool { return openSig.Get() || popAnim.Get() > 0.01 })
 

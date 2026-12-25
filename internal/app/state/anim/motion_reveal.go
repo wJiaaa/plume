@@ -14,26 +14,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func stringValueReader[T ui.StringValue](v T) (read func() string, staticVal string, isStatic bool) {
-	switch x := any(v).(type) {
-	case string:
-		return func() string { return x }, x, true
-	case func() string:
-		if x == nil {
-			return func() string { return "" }, "", true
-		}
-		return x, "", false
-	case *ui.Signal[string]:
-		return x.Get, "", false
-	case *ui.Memo[string]:
-		return x.Get, "", false
-	case *ui.Async[string]:
-		return x.Get, "", false
-	default:
-		return func() string { return "" }, "", true
-	}
-}
-
 // ColorValue 约束静态或响应式前景色入参（支持 s.Color 与 func() s.Color）。
 type ColorValue interface {
 	s.Color | func() s.Color

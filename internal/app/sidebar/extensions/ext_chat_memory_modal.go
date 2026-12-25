@@ -268,7 +268,7 @@ func BuildMemoryFileModal(st *stateext.MemoryPreviewState, host MemoryModalHost)
 							})
 						})
 						ui.Spacer()
-						overlay.DialogActionButton("ext-mem-close", locales.ExtClose(), overlay.DialogToneSecondary, false, closeModal)
+						overlay.DialogActionButton("ext-mem-close", locales.ExtClose, overlay.DialogToneSecondary, false, closeModal)
 					})
 				})
 			},

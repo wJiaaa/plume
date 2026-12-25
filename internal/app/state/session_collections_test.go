@@ -519,3 +519,111 @@ func TestTranscriptItemEqual(t *testing.T) {
 		t.Fatal("标量字段变化时应判为不等")
 	}
 }
+
+func TestSessionSummaryCloneIsolatesTitleRefreshAndPeerGrants(t *testing.T) {
+	a := &App{}
+	inOffer := &session.TitleOffer{
+		Ordinal:       1,
+		ProposedTitle: "初始建议标题",
+		TitleAtOffer:  "原标题",
+		At:            1000,
+	}
+	inRefresh := &session.TitleRefreshState{
+		CheckCount:     2,
+		LastCheckTurn:  4,
+		SuggestionsOff: false,
+		PendingOffer:   inOffer,
+	}
+	inGrants := []string{"peer-a", "peer-b"}
+
+	if !a.InsertSessionSummary(session.Summary{
+		ID:           "s-iso",
+		Title:        "原标题",
+		TitleRefresh: inRefresh,
+		PeerGrants:   inGrants,
+	}, 0) {
+		t.Fatal("InsertSessionSummary 应成功")
+	}
+
+	// 1. 插入后原地修改调用方持有的 TitleRefresh、PendingOffer 与 PeerGrants，不得影响线上摘要。
+	inRefresh.CheckCount = 99
+	inRefresh.SuggestionsOff = true
+	inOffer.ProposedTitle = "外部篡改建议"
+	inGrants[0] = "peer-mutated-outside"
+
+	got, ok := a.FindSession("s-iso")
+	if !ok || got.TitleRefresh == nil || got.TitleRefresh.CheckCount != 2 || got.TitleRefresh.SuggestionsOff {
+		t.Fatalf("InsertSessionSummary 未深拷贝 TitleRefresh：got=%+v", got.TitleRefresh)
+	}
+	if got.TitleRefresh.PendingOffer == nil || got.TitleRefresh.PendingOffer.ProposedTitle != "初始建议标题" {
+		t.Fatalf("InsertSessionSummary 未深拷贝 PendingOffer：got=%+v", got.TitleRefresh.PendingOffer)
+	}
+	if !slices.Equal(got.PeerGrants, []string{"peer-a", "peer-b"}) {
+		t.Fatalf("InsertSessionSummary 未深拷贝 PeerGrants：got=%v", got.PeerGrants)
+	}
+
+	// 2. 被拒收的 PatchSessionSummary（回调篡改 ID）不得原地污染线上 TitleRefresh/PeerGrants，且不得推进修订号。
+	revBeforeReject := a.SessionListRevision()
+	if a.PatchSessionSummary("s-iso", func(s *session.Summary) {
+		s.ID = "hijacked"
+		s.TitleRefresh.CheckCount = 77
+		s.TitleRefresh.SuggestionsOff = true
+		s.TitleRefresh.PendingOffer.ProposedTitle = "被拒篡改建议"
+		s.PeerGrants[0] = "peer-hijacked"
+		s.PeerGrants = append(s.PeerGrants, "peer-extra")
+	}) {
+		t.Fatal("篡改 ID 的 PatchSessionSummary 必须被拒绝")
+	}
+	if a.SessionListRevision() != revBeforeReject {
+		t.Fatalf("被拒补丁不得推进 sessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject)
+	}
+	afterReject, ok := a.FindSession("s-iso")
+	if !ok || afterReject.TitleRefresh == nil || afterReject.TitleRefresh.CheckCount != 2 || afterReject.TitleRefresh.SuggestionsOff {
+		t.Fatalf("被拒补丁原地污染了线上 TitleRefresh：got=%+v", afterReject.TitleRefresh)
+	}
+	if afterReject.TitleRefresh.PendingOffer == nil || afterReject.TitleRefresh.PendingOffer.ProposedTitle != "初始建议标题" {
+		t.Fatalf("被拒补丁原地污染了线上 PendingOffer：got=%+v", afterReject.TitleRefresh.PendingOffer)
+	}
+	if !slices.Equal(afterReject.PeerGrants, []string{"peer-a", "peer-b"}) {
+		t.Fatalf("被拒补丁原地污染了线上 PeerGrants：got=%v", afterReject.PeerGrants)
+	}
+
+	// 3. 合法补丁双向隔离：回调保留内部指针/切片或写入外部引用并在返回后继续修改，均不得穿透到线上摘要。
+	var leakedRefresh *session.TitleRefreshState
+	var leakedOffer *session.TitleOffer
+	var leakedGrants []string
+	extOffer := &session.TitleOffer{Ordinal: 2, ProposedTitle: "新建议标题", TitleAtOffer: "原标题", At: 2000}
+	extRefresh := &session.TitleRefreshState{CheckCount: 3, PendingOffer: extOffer}
+	extGrants := []string{"peer-x", "peer-y"}
+
+	if !a.PatchSessionSummary("s-iso", func(s *session.Summary) {
+		leakedRefresh = s.TitleRefresh
+		leakedOffer = s.TitleRefresh.PendingOffer
+		leakedGrants = s.PeerGrants
+		s.TitleRefresh = extRefresh
+		s.PeerGrants = extGrants
+	}) {
+		t.Fatal("合法补丁应返回 true")
+	}
+	if a.SessionListRevision() != revBeforeReject+1 {
+		t.Fatalf("有效补丁应递增 sessionListRevision：got=%d want=%d", a.SessionListRevision(), revBeforeReject+1)
+	}
+
+	leakedRefresh.CheckCount = 500
+	leakedOffer.ProposedTitle = "leaked-offer"
+	leakedGrants[0] = "leaked-grant"
+	extRefresh.CheckCount = 600
+	extOffer.ProposedTitle = "ext-mutated-offer"
+	extGrants[1] = "ext-mutated-grant"
+
+	afterPatch, ok := a.FindSession("s-iso")
+	if !ok || afterPatch.TitleRefresh == nil || afterPatch.TitleRefresh.CheckCount != 3 {
+		t.Fatalf("合法补丁提交后 TitleRefresh 未隔离外部修改：got=%+v", afterPatch.TitleRefresh)
+	}
+	if afterPatch.TitleRefresh.PendingOffer == nil || afterPatch.TitleRefresh.PendingOffer.ProposedTitle != "新建议标题" {
+		t.Fatalf("合法补丁提交后 PendingOffer 未隔离外部修改：got=%+v", afterPatch.TitleRefresh.PendingOffer)
+	}
+	if !slices.Equal(afterPatch.PeerGrants, []string{"peer-x", "peer-y"}) {
+		t.Fatalf("合法补丁提交后 PeerGrants 未隔离外部修改：got=%v", afterPatch.PeerGrants)
+	}
+}

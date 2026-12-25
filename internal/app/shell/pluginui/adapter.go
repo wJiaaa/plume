@@ -234,7 +234,7 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 }
 
 // BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 tsx/html 视图。
-func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, width, height float32) {
+func (a *ExternalUIAdapter) BuildRailPage(pageID string, width, height float32) {
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
 		winID := a.resolveWindowID("", false)
 		nvCtx := a.nativeViewCtxFromEntry(e, pageID, "", "", nil, width, height)
@@ -337,7 +337,7 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 }
 
 // BuildPanelBody 渲染右侧面板或独立副窗中的插件标签页内容：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
-func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
+func (a *ExternalUIAdapter) BuildPanelBody(req stateplugins.PanelBodyReq) {
 	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
 		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)
 		sessID := firstNonEmptyStr(req.SessionID, req.OwnerSessionID)
@@ -376,7 +376,8 @@ func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.
 		desc := descriptorFromEntry(e, sid, uischema.SlotPanel, sessID)
 		desc.Popout, desc.WindowID, desc.NewWebView = req.Popout, winID, req.NewWebView
 		desc.InitialContext = initCtx
-		a.mountPane("ext-panel-body-"+sid, desc, 0, req.PanelH)
+		// 传 0 高度走 boxHeightAttr(0) → s.Grow(1) + s.MinHeight(0) 铺满面板容器，避免用初始快照锁死 HTML 面板高度。
+		a.mountPane("ext-panel-body-"+sid, desc, 0, 0)
 	}
 }
 

@@ -21,14 +21,15 @@ import (
 
 // FileTreeNode 表示文件树中的单个目录或文件节点（主线程独占）。
 type FileTreeNode struct {
-	Name     string
-	Path     string
-	IsDir    bool
-	Open     bool
-	Loaded   bool
-	Loading  bool
-	LoadErr  string
-	Children []*FileTreeNode
+	Name       string
+	Path       string
+	IsDir      bool
+	Open       bool
+	Loaded     bool
+	Loading    bool
+	loadingGen int
+	LoadErr    string
+	Children   []*FileTreeNode
 }
 
 // FileSearchHit 表示文件树搜索命中的单条文件路径与相对展示路径。

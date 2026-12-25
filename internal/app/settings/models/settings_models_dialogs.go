@@ -262,9 +262,9 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
-					overlay.DialogActionButton("padd-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, closeModal)
+					overlay.DialogActionButton("padd-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
 					ui.DynamicOn(readyMemo.Get, func(ready bool) {
-						overlay.DialogActionButton("padd-submit", m.ModelSettingsAddProvider(), overlay.DialogTonePrimary, !ready, submit)
+						overlay.DialogActionButton("padd-submit", m.ModelSettingsAddProvider, overlay.DialogTonePrimary, !ready, submit)
 					})
 				})
 			})

@@ -42,7 +42,7 @@ type PluginSlotsHost struct {
 	BuildReplyActions      func(sessionID string) bool
 	HasConversationCards   func(sessionID string) bool
 	BuildConversationCards func(stateplugins.ConversationCardReq) bool
-	SelectionActions       func(stateplugins.SelectionActionReq, locales.Messages) []stateplugins.SelectionActionItem
+	SelectionActions       func(stateplugins.SelectionActionReq) []stateplugins.SelectionActionItem
 }
 
 // Host 声明 transcript 包对跨业务域与外层控制器的显式回调依赖，取代隐式 state.Bus 访问。

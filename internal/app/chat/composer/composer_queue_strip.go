@@ -420,7 +420,7 @@ func (a *view) buildQueueRowActions(
 			ItemText:  snapMemo.Get().text,
 			IsChild:   pc.cp.IsChild(),
 		}
-		return a.host.QueueActions(req, readMsgs())
+		return a.host.QueueActions(req)
 	}, nil)
 
 	c := ui.Current()

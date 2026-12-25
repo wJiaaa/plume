@@ -173,15 +173,15 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	advancePace = func(now time.Time) {
 		stopWake()
 		txt, done, live, sup, wake := evalPace(now)
-		kit.SetSignalIfChanged(suppressedSig, sup)
+		suppressedSig.Set(sup)
 		if sup {
-			kit.SetSignalIfChanged(renderedSig, "")
+			renderedSig.Set("")
 		} else {
 			m.RevealedPrefix = max(m.RevealedPrefix, len(txt))
-			kit.SetSignalIfChanged(renderedSig, txt)
+			renderedSig.Set(txt)
 		}
-		kit.SetSignalIfChanged(streamDoneSig, done)
-		kit.SetSignalIfChanged(liveGrowthSig, live)
+		streamDoneSig.Set(done)
+		liveGrowthSig.Set(live)
 		scheduleWake(now, wake)
 	}
 	scheduleWake(c.Now(), initWake)

@@ -472,7 +472,7 @@ func (st *viewState) blockHook(r *blockRow) {
 			if made {
 				r.hookState = hookHandled
 				r.tab = nil
-				r.themeRev = st.themeRev
+				r.themeRev = st.themeRev()
 				if r.key.kind == parser.Table {
 					for k, row := range r.kidMap {
 						if row.pass != st.pass {

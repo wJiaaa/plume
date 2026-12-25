@@ -142,7 +142,7 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 				return errors.New("plugin not found")
 			}
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			if pluginID != "plume.sample-workspace" {
 				return false
 			}
@@ -362,7 +362,7 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 			toggledVal = enabled
 			return nil
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			ui.Text("外部插件内联设置表单").Key("ext-settings-body-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true
 		},
@@ -524,7 +524,7 @@ func TestPluginsSettingsExternalEngineProbeRowDetailAndErrors(t *testing.T) {
 				}},
 			}}
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			ui.Text("Codex 插件配置区").Key("codex-cfg-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true
 		},
@@ -881,7 +881,7 @@ func TestPluginsSettingsDetailActivatesSettingsAndEnginesWhenEnabled(t *testing.
 				Engines:        engines,
 			}}
 		},
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			buildBodyCalls++
 			// 镜像真实 extUI：外部插件未处于 enabled 态时不暴露配置槽位。
 			if !enabled {
@@ -949,7 +949,7 @@ func TestPluginsSettingsDetailHidesConfigSectionWhenUnusable(t *testing.T) {
 			}}
 		},
 		CanRenderSettings: func(string) bool { return canRender },
-		BuildSettingsBody: func(pluginID string, _ locales.Messages) bool {
+		BuildSettingsBody: func(pluginID string) bool {
 			buildBodyCalls++
 			ui.Text("Antigravity 配置主体-"+pluginID).Key("agy-body-"+pluginID).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.Peek().Ink))
 			return true

@@ -14,7 +14,7 @@ import (
 // Host 定义外观设置页所需的跨大域回调契约，取代对全局 state.Bus 的依赖。
 type Host struct {
 	ActiveSkinOverride         func() *theme.SkinOverride
-	ActiveStudioSkinInfo       func(m locales.Messages) (name, base string, ok bool)
+	ActiveStudioSkinInfo       func() (name, base string, ok bool)
 	ApplySkinStudioID          func(id *string) bool
 	NotifyPopoutWindows        func()
 	ResolvedDarkTarget         func() bool
@@ -84,11 +84,11 @@ func (a *view) newDarkModeMemo() *ui.Memo[bool] {
 	})
 }
 
-func (a *view) activeStudioSkinInfo(m locales.Messages) (string, string, bool) {
+func (a *view) activeStudioSkinInfo() (string, string, bool) {
 	if a.host.ActiveStudioSkinInfo == nil {
 		return "", "", false
 	}
-	return a.host.ActiveStudioSkinInfo(m)
+	return a.host.ActiveStudioSkinInfo()
 }
 
 func (a *view) applySkinStudioID(id *string) bool {

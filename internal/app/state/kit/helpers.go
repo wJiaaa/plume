@@ -1,4 +1,4 @@
-// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标、小型按钮、HTML ASCII 扫描与 UI 语言响应式读取辅助。
+// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标、小型按钮与 HTML ASCII 扫描辅助。
 package kit
 
 import (
@@ -252,9 +252,6 @@ func ComputeHorizontalDropTargetIndex(ids []string, rects map[string]ui.Rect, ke
 	return target
 }
 
-// FreshWindow 定义消息流与输入框入场动画的新鲜度窗口。
-const FreshWindow = 400 * time.Millisecond
-
 // RelativeDisplayPath 将工作区路径优先折叠为相对目录展示，越界时退回 ~ 缩写。
 func RelativeDisplayPath(cwd, rawPath string) string {
 	rawPath = strings.TrimSpace(rawPath)
@@ -365,19 +362,4 @@ func MatchPrefixFoldASCII(s, lowerPrefix string) bool {
 		}
 	}
 	return true
-}
-
-// ReadLocalesForUI 返回响应窗口语言变化的 locales.Messages 读取函数。
-// 当 c 非空且 c.Locale() 返回非空语言码时，每次求值均按最新语言解析词表并自动订阅语言变更；
-// 当 c 为空或语言码为空时退回 fallback。调用方应仅在响应式闭包、ui.NewMemo 或 ui.Watch 中调用，
-// 切勿在视图挂载体中直接求值触发整窗重建。
-func ReadLocalesForUI(c *ui.Context, fallback locales.Messages) func() locales.Messages {
-	return func() locales.Messages {
-		if c != nil {
-			if loc := strings.TrimSpace(c.Locale()); loc != "" {
-				return locales.In(loc)
-			}
-		}
-		return fallback
-	}
 }

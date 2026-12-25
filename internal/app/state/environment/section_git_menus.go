@@ -370,8 +370,8 @@ func buildDefaultBranchConfirmDialog(m locales.Messages, st *State, host Host) {
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				ui.Spacer()
-				overlay.DialogActionButton("env-git-default-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, onCancel)
-				overlay.DialogActionButton("env-git-default-ok", m.EnvGitDefaultBranchConfirm(), overlay.DialogTonePrimary, false, onConfirm)
+				overlay.DialogActionButton("env-git-default-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, onCancel)
+				overlay.DialogActionButton("env-git-default-ok", m.EnvGitDefaultBranchConfirm, overlay.DialogTonePrimary, false, onConfirm)
 			})
 		},
 	})

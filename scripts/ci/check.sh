@@ -85,6 +85,7 @@ fi
 
 run_sdk_gate=0
 run_imports_selftest=0
+run_pitfalls_selftest=0
 run_layout_selftest=0
 run_concurrency_selftest=0
 run_readability_selftest=0
@@ -95,6 +96,7 @@ run_builtin_views_selftest=0
 if [ -n "${CI:-}" ] || [ "${PLUME_CHECK_FULL:-0}" = "1" ]; then
 	run_sdk_gate=1
 	run_imports_selftest=1
+	run_pitfalls_selftest=1
 	run_layout_selftest=1
 	run_concurrency_selftest=1
 	run_readability_selftest=1
@@ -111,10 +113,14 @@ else
 			scripts/ci/check-imports.sh|scripts/ci/lib/check_imports.py|scripts/ci/lib/test_imports.py)
 				run_imports_selftest=1
 				;;
+			scripts/ci/check-mygo-pitfalls.sh|scripts/ci/lib/mygo_pitfalls_ast.go.tmpl|scripts/ci/lib/test_mygo_pitfalls.py)
+				run_pitfalls_selftest=1
+				;;
 			scripts/ci/check-package-layout.sh|scripts/ci/lib/check_package_layout.py|scripts/ci/lib/test_package_layout.py)
 				run_layout_selftest=1
 				;;
 			scripts/ci/lib/run_ast_checker.sh)
+				run_pitfalls_selftest=1
 				run_concurrency_selftest=1
 				run_readability_selftest=1
 				run_ui_comp_selftest=1
@@ -248,6 +254,11 @@ if [ "$run_imports_selftest" -eq 1 ]; then
 	launch_p1 "check-imports-selftest" python3 scripts/ci/lib/test_imports.py
 else
 	skipped_selftests="${skipped_selftests:+${skipped_selftests} }imports"
+fi
+if [ "$run_pitfalls_selftest" -eq 1 ]; then
+	launch_p1 "check-pitfalls-selftest" bash scripts/ci/check-mygo-pitfalls.sh --self-test
+else
+	skipped_selftests="${skipped_selftests:+${skipped_selftests} }pitfalls"
 fi
 if [ "$run_layout_selftest" -eq 1 ]; then
 	launch_p1 "check-layout-selftest" python3 scripts/ci/lib/test_package_layout.py

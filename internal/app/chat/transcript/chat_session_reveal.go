@@ -11,7 +11,6 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/atoms/layout"
@@ -186,18 +185,18 @@ func (t *transcriptContentBottomTracker) bind(
 			slackPx = 0
 		}
 		if !listEl.Valid() {
-			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			t.stateSig.Set(transcriptContentEndState{slackPx: slackPx})
 			return
 		}
 		listRect := listEl.Bounds()
 		if listRect.H <= 0.5 {
-			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			t.stateSig.Set(transcriptContentEndState{slackPx: slackPx})
 			return
 		}
 		items := ui.Untrack(listItemsMemo.Get)
 		lastRealIdx := lastRealTranscriptItemIndex(items)
 		if lastRealIdx < 0 {
-			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			t.stateSig.Set(transcriptContentEndState{slackPx: slackPx})
 			return
 		}
 		if el, ok := t.rows[items[lastRealIdx].Key]; ok && el.Valid() {
@@ -207,7 +206,7 @@ func (t *transcriptContentBottomTracker) bind(
 				if below < 0.5 {
 					below = 0
 				}
-				kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+				t.stateSig.Set(transcriptContentEndState{
 					tracked: true,
 					belowPx: below,
 					slackPx: slackPx,
@@ -216,7 +215,7 @@ func (t *transcriptContentBottomTracker) bind(
 			}
 		}
 		_, lastVis := listEl.Visible()
-		kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+		t.stateSig.Set(transcriptContentEndState{
 			unmountedBelow: lastVis <= lastRealIdx,
 			slackPx:        slackPx,
 		})

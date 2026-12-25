@@ -217,12 +217,6 @@ func RenderMermaid(src string, p theme.Palette) (MermaidResult, error) {
 	if val, err, hit := defaultMermaidCache.Get(cacheKey); hit {
 		return val, err
 	}
-	if ext := currentExternalRenderer(); ext != nil {
-		if res, handled, err := ext.RenderMermaid(src, pal); handled {
-			defaultMermaidCache.Put(cacheKey, res, err)
-			return res, err
-		}
-	}
 	res, err := renderMermaidBuiltin(src, pal)
 	defaultMermaidCache.Put(cacheKey, res, err)
 	return res, err

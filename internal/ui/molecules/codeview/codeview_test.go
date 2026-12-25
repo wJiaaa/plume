@@ -2,6 +2,7 @@
 package codeview
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"image/png"
@@ -499,4 +500,59 @@ func TestCodeViewLiveSpansCacheAndLargePayloadFallback(t *testing.T) {
 		t.Fatalf("展开/收起切换应命中缓存零重建，got=%d", rebuilds)
 	}
 	assertNoReactiveIssues(t, tt)
+}
+
+func TestBuildExpandToggleBarNamedBoolAndNilLabel(t *testing.T) {
+	type customBool bool
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	renderOne := func(build func()) ([]byte, bool) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			theme.With(p, func() {
+				ui.Box().Style(s.Width(200), s.Padding(8)).Children(build)
+			})
+		}, 200, 56)
+		defer tt.Close()
+		tt.Frame()
+		assertNoReactiveIssues(t, tt)
+		acc, ok := tt.AccessNamed("展开全部")
+		if !ok {
+			return bytes.Clone(tt.Image().Pix), false
+		}
+		return bytes.Clone(tt.Image().Pix), acc.Expanded
+	}
+
+	labelFn := func() string { return "展开全部" }
+	plainExpPix, plainExp := renderOne(func() {
+		BuildExpandToggleBar("cv-plain-open", labelFn, true, false, true, nil)
+	})
+	plainColPix, plainCol := renderOne(func() {
+		BuildExpandToggleBar("cv-plain-closed", labelFn, false, false, true, nil)
+	})
+	namedExpPix, namedExp := renderOne(func() {
+		BuildExpandToggleBar("cv-named-open", labelFn, customBool(true), false, true, nil)
+	})
+	namedColPix, namedCol := renderOne(func() {
+		BuildExpandToggleBar("cv-named-closed", labelFn, customBool(false), false, true, nil)
+	})
+
+	if !plainExp || plainCol {
+		t.Fatalf("基准 bool 展开态异常: open=%v closed=%v", plainExp, plainCol)
+	}
+	if !namedExp || namedCol || bytes.Equal(namedExpPix, namedColPix) {
+		t.Fatalf("BuildExpandToggleBar 具名 customBool 展开态异常: open=%v closed=%v", namedExp, namedCol)
+	}
+	if !bytes.Equal(namedExpPix, plainExpPix) || !bytes.Equal(namedColPix, plainColPix) {
+		t.Fatal("BuildExpandToggleBar 具名 customBool 渲染像素应与内置 bool 一致")
+	}
+
+	var nilSig *ui.Signal[bool]
+	_, nilExp := renderOne(func() {
+		BuildExpandToggleBar("cv-nil", nil, nilSig, false, true, nil)
+	})
+	if nilExp {
+		t.Fatal("BuildExpandToggleBar 传入 nil label 与 nil *ui.Signal[bool] 应安全退化为未展开")
+	}
 }

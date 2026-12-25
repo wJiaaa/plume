@@ -54,18 +54,16 @@ const (
 )
 
 type SessionMenuState struct {
-	SessionID           string
-	AnchorKey           string
-	FromPoint           bool
-	BelowAnchor         bool
-	Point               ui.Point
-	WindowID            string // 归属窗口 ID（空串默认主窗口），用于隔离主窗与独立副窗会话菜单
-	Mode                string // "" 主菜单 | "projects" 原地切换的项目页
-	OpenInSubmenu       bool
-	OpenInAnchorHandle  ui.Element
-	OpenInLeaveAt       time.Time
-	OpenInPointerInside bool
-	OpenInRowWasHovered bool
+	SessionID          string
+	AnchorKey          string
+	FromPoint          bool
+	BelowAnchor        bool
+	Point              ui.Point
+	WindowID           string // 归属窗口 ID（空串默认主窗口），用于隔离主窗与独立副窗会话菜单
+	Mode               string // "" 主菜单 | "projects" 原地切换的项目页
+	OpenInSubmenu      bool
+	OpenInAnchorHandle ui.Element
+	OpenInLeaveAt      time.Time
 }
 
 type SessionRenameState struct {

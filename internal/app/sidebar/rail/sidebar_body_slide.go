@@ -427,7 +427,7 @@ func (a *view) renderSidebarBodyTarget(m locales.Messages, req sidebarBodySlideR
 		if req.sidebarW != nil {
 			w = ui.Untrack(req.sidebarW)
 		}
-		a.host.BuildRailPageSidebar(m, state.PageSidebarReq{
+		a.host.BuildRailPageSidebar(state.PageSidebarReq{
 			PageID:        target.id,
 			KeyPrefix:     req.keyPrefix,
 			Width:         w,

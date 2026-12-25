@@ -112,7 +112,7 @@ func (l Labels) withDraftDefaults() Labels {
 	if l.ToggleLabel == nil {
 		l.ToggleLabel = func(sn Snapshot, open bool) string {
 			m := computeMetrics(sn)
-			if isDraftSnapshot(sn, false) {
+			if isDraftSnapshot(sn) {
 				return fmt.Sprintf("%s · %s", l.PlanTitle, l.StepCount(m.total))
 			}
 			return fmt.Sprintf("%s · %s %s", l.PlanTitle, l.StepCount(m.total), l.ProgressCount(m.done, m.total))
@@ -142,8 +142,8 @@ func FormatDuration(sec int) string {
 	return fmt.Sprintf("%dh %02dm", hrs, remM)
 }
 
-func isDraftSnapshot(sn Snapshot, optDraftMode bool) bool {
-	return sn.Status == StatusDraft || (optDraftMode && sn.Status == StatusIdle)
+func isDraftSnapshot(sn Snapshot) bool {
+	return sn.Status == StatusDraft
 }
 
 type planMetrics struct {

@@ -75,7 +75,8 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	iconRev := st.curLinkIconRev
 	resRev, resScope, resTracked := st.curResolveRev, st.curResolveScope, st.curResolveTracked
 	resolveFresh := resTracked && r.resolveRev == resRev && r.resolveScope == resScope && st.curResolvers == r.para.Resolvers
-	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == st.themeRev &&
+	curThemeRev := st.themeRev()
+	if r.built && r.rev == b.Revision() && r.end == b.End && r.base == base && r.themeRev == curThemeRev &&
 		(!r.para.QueriedImage || r.imageRev == imgRev) &&
 		(!r.para.QueriedLinkIcon || r.linkIconRev == iconRev) &&
 		r.para.Strip == st.o.StripEmoji && r.para.HardBreaks == st.o.HardBreaks && !r.para.Fading && !fading && !b.Healed() &&
@@ -87,7 +88,7 @@ func (st *viewState) syncPara(r *blockRow, j int, base spanStyle) bool {
 	r.end = b.End
 	r.imageRev = imgRev
 	r.linkIconRev = iconRev
-	r.themeRev = st.themeRev
+	r.themeRev = curThemeRev
 	r.resolveRev, r.resolveScope, r.base, r.built = resRev, resScope, base, true
 	sb := &st.sb
 	sb.Doc, sb.Theme, sb.Block = d, &st.th, j

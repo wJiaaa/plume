@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"bytes"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -35,7 +36,7 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		ui.Box().Key("host").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			SplitPaneToggle("split-btn", "切换侧栏", "展开或收起", true, false, func() {
+			SplitPaneToggle("split-btn", func() string { return "切换侧栏" }, func() string { return "展开或收起" }, true, false, func() {
 				toggled = true
 			})
 			EdgeResizer(&st, EdgeResizerSpec{
@@ -53,8 +54,13 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 			ui.ScrollView().Key("dummy-sc").TrackScroll(scrollSt).Style(s.Width(100), s.Height(200)).Children(func() {
 				ui.Box().Style(s.Width(s.Fill), s.Height(600))
 			})
-			VerticalScrollThumb("vthumb", scrollSt, float32(300), true)
-			HorizontalEdgeFade("hfade", p.Shell, float32(16), float32(16))
+			OverlayScrollbar(OverlayScrollbarSpec{
+				Key:         "vthumb",
+				State:       scrollSt,
+				ViewHeight:  func() float32 { return 300 },
+				HostHovered: func() bool { return true },
+			})
+			VerticalEdgeFadeDynamic("vfade", func() s.Color { return p.Shell }, float32(16), true, true)
 		})
 	}, 600, 400)
 	tester.Frame()
@@ -89,9 +95,6 @@ func TestLayoutComponentsRenderAndInteract(t *testing.T) {
 
 	if sb := ScrollbarStyle(p); sb.ThumbWidth != 4 || sb.TrackWidth != 8 {
 		t.Fatalf("标准滚动条尺寸异常：%+v", sb)
-	}
-	if sb := SubtleScrollbarStyle(p, 0); sb.TrackWidth != 8 {
-		t.Fatalf("轻滚动条默认轨道宽度异常：%+v", sb)
 	}
 	if g := EdgeFadeGradient(p.Shell, 180); len(g.Stops) != 8 {
 		t.Fatalf("边缘渐隐梯度段数应为 8，实际 %d", len(g.Stops))
@@ -171,4 +174,59 @@ func TestLayoutSpecsBoundaries(t *testing.T) {
 	edgeHov.Set(false)
 	tt.Frame()
 	assertCleanReactive(t, tt)
+}
+
+func TestSplitPaneToggleNamedBoolAndNilTip(t *testing.T) {
+	type customBool bool
+
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	renderOne := func(build func()) ([]byte, bool) {
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			theme.With(p, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
+			})
+		}, 64, 64)
+		defer tt.Close()
+		tt.Frame()
+		assertCleanReactive(t, tt)
+		acc, ok := tt.AccessNamed("切换侧栏")
+		if !ok {
+			t.Fatal("未找到分栏开关按钮的无障碍节点")
+		}
+		return bytes.Clone(tt.Image().Pix), acc.Expanded
+	}
+
+	labelFn := func() string { return "切换侧栏" }
+	plainOpenPix, plainOpenExp := renderOne(func() {
+		SplitPaneToggle("split-plain-open", labelFn, nil, true, false, nil)
+	})
+	plainClosedPix, plainClosedExp := renderOne(func() {
+		SplitPaneToggle("split-plain-closed", labelFn, nil, false, false, nil)
+	})
+	namedOpenPix, namedOpenExp := renderOne(func() {
+		SplitPaneToggle("split-named-open", labelFn, nil, customBool(true), false, nil)
+	})
+	namedClosedPix, namedClosedExp := renderOne(func() {
+		SplitPaneToggle("split-named-closed", labelFn, nil, customBool(false), false, nil)
+	})
+
+	if !plainOpenExp || plainClosedExp {
+		t.Fatalf("基准 bool 展开态异常: open=%v closed=%v", plainOpenExp, plainClosedExp)
+	}
+	if !namedOpenExp || namedClosedExp || bytes.Equal(namedOpenPix, namedClosedPix) {
+		t.Fatalf("具名 customBool 展开态异常: open=%v closed=%v", namedOpenExp, namedClosedExp)
+	}
+	if !bytes.Equal(namedOpenPix, plainOpenPix) || !bytes.Equal(namedClosedPix, plainClosedPix) {
+		t.Fatal("具名 customBool 渲染像素应与内置 bool 一致")
+	}
+
+	var nilSig *ui.Signal[bool]
+	nilPix, nilExp := renderOne(func() {
+		SplitPaneToggle("split-nil-sig", labelFn, nil, nilSig, false, nil)
+	})
+	if nilExp || !bytes.Equal(nilPix, plainClosedPix) {
+		t.Fatalf("nil *ui.Signal[bool] 应安全退化为闭合态: expanded=%v", nilExp)
+	}
 }

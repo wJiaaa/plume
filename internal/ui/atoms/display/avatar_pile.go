@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/mascot"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -224,28 +225,6 @@ func avatarMoodReader[M AvatarMoodValue](v M) (func() AvatarMood, bool) {
 	}
 }
 
-func resolveHostHoverReader[H ui.BoolValue](v H) (staticVal bool, dynamic func() bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return x, nil
-	case func() bool:
-		return false, x
-	case *ui.Signal[bool]:
-		if x != nil {
-			return false, x.Get
-		}
-	case *ui.Memo[bool]:
-		if x != nil {
-			return false, x.Get
-		}
-	case *ui.Async[bool]:
-		if x != nil {
-			return false, x.Get
-		}
-	}
-	return false, nil
-}
-
 // MascotVariantForShape 将规范家族名或历史 16 种持久化 AvatarShape 确定性无损映射为四大 Arc Mascot 家族。
 func MascotVariantForShape(shape AvatarShape) mascot.Variant {
 	switch AvatarShape(strings.ToLower(strings.TrimSpace(string(shape)))) {
@@ -360,7 +339,11 @@ func buildAgentMascot[M AvatarMoodValue, H ui.BoolValue](key string, avatar Avat
 	}
 	shape, color, _ := normalizeAvatar(avatar, AvatarMoodIdle)
 	readMood, staticMood := avatarMoodReader(mood)
-	staticHover, hostHoverFn := resolveHostHoverReader(hostHovered)
+	readHover, staticHover, hoverStatic := motion.BoolValueReader(hostHovered)
+	var hostHoverFn func() bool
+	if !hoverStatic {
+		hostHoverFn = readHover
+	}
 	var labelFn func() string
 	if label != "" {
 		labelFn = func() string { return label }

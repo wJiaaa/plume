@@ -45,7 +45,7 @@ func (a *view) buildAppearancePage(m locales.Messages) {
 	skinMemo := ui.NewMemo(func() skinBannerKey {
 		_ = ss.Theme.Get()
 		_ = a.app.Signals.Watch(kit.DomainTheme)
-		name, _, ok := a.activeStudioSkinInfo(m)
+		name, _, ok := a.activeStudioSkinInfo()
 		return skinBannerKey{hasSkin: ok, skinName: name}
 	})
 

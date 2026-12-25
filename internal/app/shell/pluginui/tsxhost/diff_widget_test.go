@@ -1,8 +1,10 @@
-// diff_widget_test.go 验证 <PlumeDiff> 补丁/双文本挂载、分栏/折行/主题切换、大载荷守卫、
-// PlumeHost.closeSidebarDrawer 桥接与 .d.ts 声明导出。
+// diff_widget_test.go 验证 <PlumeDiff> 补丁/双文本挂载、分栏/折行/主题切换、切语言零整窗重建、
+// 动态 maxHeight 生效、畸形补丁明确报错、PlumeHost.closeSidebarDrawer 桥接与 .d.ts 声明导出。
 package tsxhost
 
 import (
+	"fmt"
+	"math"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,8 +14,23 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
 )
+
+func assertCleanDiffReactive(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked signal reads in PlumeDiff: %v", u)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("unexpected owned writes in PlumeDiff: %v", ow)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected static effects in PlumeDiff: %v", se)
+	}
+}
 
 func TestDiffWidgetRenderToggleAndSidebarDrawerBridge(t *testing.T) {
 	src := `
@@ -76,20 +93,35 @@ export default function DiffSample() {
 		ctrl.Render(spec, true)
 	}, 960, 540)
 	defer tt.Close()
+	defer tt.SetLocale("")
 
+	tt.SetLocale("en")
 	tt.Frame()
 	if editorThemeCalls.Load() < 1 {
 		t.Fatal("expected EditorTheme hook invoked during PlumeDiff initial mount")
+	}
+	if !tt.HasText("@@ -1,2 +1,2 @@") {
+		t.Fatalf("expected native SetPatch hunk header, texts=%q", tt.Texts())
 	}
 
 	if err := tt.Click("ToggleSplit"); err != nil {
 		t.Fatalf("click ToggleSplit failed: %v, texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
+	if !tt.HasText("Old text") || !tt.HasText("New text") {
+		t.Fatalf("expected split diff to mount both sides, texts=%q", tt.Texts())
+	}
 	if err := tt.Click("ToggleWrap"); err != nil {
 		t.Fatalf("click ToggleWrap failed: %v, texts=%q", err, tt.Texts())
 	}
 	tt.Frame()
+	if err := tt.Click("ToggleSplit"); err != nil {
+		t.Fatalf("click ToggleSplit back to unified failed: %v, texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	if tt.HasText("Old text") || !tt.HasText("New text") {
+		t.Fatalf("expected unified diff to unmount old side, texts=%q", tt.Texts())
+	}
 	if err := tt.Click("CloseDrawer"); err != nil {
 		t.Fatalf("click CloseDrawer failed: %v, texts=%q", err, tt.Texts())
 	}
@@ -98,19 +130,394 @@ export default function DiffSample() {
 		t.Fatalf("expected CloseSidebarDrawer invoked once, got %d", drawerClosed.Load())
 	}
 
-	// 切换暗黑主题触发 ui.Watch 刷新，不应产生未追踪读取或静态副作用。
+	// 切换暗黑主题触发 ui.Watch 刷新，不应产生未追踪读取、非法写入或静态副作用。
 	beforeTheme := editorThemeCalls.Load()
 	darkSig.Set(true)
 	tt.Frame()
 	if editorThemeCalls.Load() <= beforeTheme {
 		t.Fatalf("expected EditorTheme invoked on theme change: before=%d after=%d", beforeTheme, editorThemeCalls.Load())
 	}
-	if u := tt.Untracked(); len(u) > 0 {
-		t.Fatalf("unexpected untracked signal reads in PlumeDiff: %v", u)
+	assertCleanDiffReactive(t, tt)
+}
+
+func TestDiffWidgetLocaleSwitchDoesNotRebuildRoot(t *testing.T) {
+	src := `
+import { Column, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeDiff } from "mygo/go"
+
+export default function DiffLocaleSample() {
+  const [split, setSplit] = createSignal(false)
+  const patch = [
+    "diff --git a/demo.go b/demo.go",
+    "--- a/demo.go",
+    "+++ b/demo.go",
+    "@@ -10,3 +10,3 @@ func run()",
+    " \ta()",
+    "-\tb()",
+    "+\tc()",
+    " \td()",
+    "@@ -40,2 +40,3 @@ func tail()",
+    " \te()",
+    "+\tf()",
+    " }",
+    "",
+  ].join("\n")
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 6 }}>
+      <PlumeButton key="loc-split" text="LocSplit" onClick={() => setSplit(!split())} />
+      <PlumeDiff key="loc-diff" path="demo.go" patch={patch} split={split()} />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DiffLocaleSample.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.diff-locale"
+		},
+		Locale: func() string {
+			if c := ui.Current(); c != nil {
+				if loc := strings.TrimSpace(c.Locale()); loc != "" {
+					return loc
+				}
+			}
+			return "en"
+		},
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.example.diff-locale",
+		Origin:     "market",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.example.diff-locale:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/DiffLocaleSample.tsx",
+		Title:      "DiffLocale",
 	}
-	if se := tt.StaticEffects(); len(se) > 0 {
-		t.Fatalf("unexpected static effects in PlumeDiff: %v", se)
+
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.ApplyContext(pal.Peek())
+		ui.Text(locales.SettingsTitle)
+		ctrl.Render(spec, true)
+	}, 960, 540)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if rootBuilds != 1 || !tt.HasText(locales.In("zh-Hans").SettingsTitle()) || !tt.HasText("新文本") {
+		t.Fatalf("初始中文挂载异常：rootBuilds=%d texts=%q", rootBuilds, tt.Texts())
 	}
+
+	tt.SetLocale("en")
+	tt.Frame()
+	if rootBuilds != 1 || !tt.HasText(locales.In("en").SettingsTitle()) || !tt.HasText("New text") {
+		t.Fatalf("切英文不应触发整窗重建且 DiffView 应更新语言：rootBuilds=%d texts=%q", rootBuilds, tt.Texts())
+	}
+
+	// 切换为分栏模式后再做语言往返，同样不得置位 langInBody 导致整窗重建。
+	if err := tt.Click("LocSplit"); err != nil {
+		t.Fatalf("click LocSplit failed: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("Old text") || !tt.HasText("New text") {
+		t.Fatalf("分栏切换后缺少双侧编辑区：texts=%q", tt.Texts())
+	}
+
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if rootBuilds != 1 || !tt.HasText(locales.In("zh-Hans").SettingsTitle()) || !tt.HasText("旧文本") || !tt.HasText("新文本") {
+		t.Fatalf("分栏态切回中文不应触发整窗重建：rootBuilds=%d texts=%q", rootBuilds, tt.Texts())
+	}
+	assertCleanDiffReactive(t, tt)
+}
+
+func TestDiffWidgetReactiveMaxHeight(t *testing.T) {
+	lineCount := diffstream.DefaultDiffFitContentMaxLines + 20
+	var patchB strings.Builder
+	fmt.Fprintf(&patchB, "--- /dev/null\n+++ b/big.go\n@@ -0,0 +1,%d @@\n", lineCount)
+	for i := 1; i <= lineCount; i++ {
+		fmt.Fprintf(&patchB, "+var line%d = %d\n", i, i)
+	}
+	bigPatch := patchB.String()
+
+	src := fmt.Sprintf(`
+import { Column, Row, Text, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeDiff } from "mygo/go"
+
+const bigPatch = %q
+
+export default function DiffMaxHeightSample() {
+  const [maxH, setMaxH] = createSignal(180)
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 4 }}>
+      <Row style={{ gap: 6 }}>
+        <PlumeButton key="h-420" text="Height420" onClick={() => setMaxH(420)} />
+        <PlumeButton key="h-low" text="HeightLow" onClick={() => setMaxH(40)} />
+      </Row>
+      <PlumeDiff key="big-diff" path="big.go" patch={bigPatch} maxHeight={maxH()} />
+      <Text>AfterBigDiff</Text>
+    </Column>
+  )
+}
+`, bigPatch)
+
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DiffMaxHeightSample.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.diff-height"
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.example.diff-height",
+		Origin:     "market",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.example.diff-height:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/DiffMaxHeightSample.tsx",
+		Title:      "DiffHeight",
+	}
+
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 960, 720)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	tt.SetLocale("en")
+	tt.Frame()
+	assertHeight := func(want float32, label string) ui.Rect {
+		t.Helper()
+		r, ok := tt.Find("New text")
+		if !ok {
+			t.Fatalf("%s: 未找到 DiffView（New text），texts=%q", label, tt.Texts())
+		}
+		if math.Abs(float64(r.H-want)) > 1.5 {
+			t.Fatalf("%s: DiffView 高度 = %.1f，期望 %.1f（bounds=%+v）", label, r.H, want, r)
+		}
+		return r
+	}
+
+	assertHeight(180, "initial maxHeight=180")
+	after180, ok := tt.Find("AfterBigDiff")
+	if !ok {
+		t.Fatalf("未找到 AfterBigDiff 锚点，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("Height420"); err != nil {
+		t.Fatalf("click Height420 failed: %v", err)
+	}
+	tt.Frame()
+	assertHeight(420, "reactive maxHeight=420")
+	after420, ok := tt.Find("AfterBigDiff")
+	if !ok {
+		t.Fatalf("更新 maxHeight 后未找到 AfterBigDiff")
+	}
+	if delta := after420.Y - after180.Y; math.Abs(float64(delta-240)) > 1.5 {
+		t.Fatalf("AfterBigDiff 纵坐标位移 = %.1f，期望 +240.0", delta)
+	}
+
+	// 小于最小高度（120）时应按边界钳制至 120。
+	if err := tt.Click("HeightLow"); err != nil {
+		t.Fatalf("click HeightLow failed: %v", err)
+	}
+	tt.Frame()
+	assertHeight(120, "clamped min maxHeight=120")
+
+	// 大文件滚动态切换语言同样不得重建整窗。
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if rootBuilds != 1 || !tt.HasText("新文本") {
+		t.Fatalf("大文件滚动态切语言异常：rootBuilds=%d texts=%q", rootBuilds, tt.Texts())
+	}
+	assertCleanDiffReactive(t, tt)
+}
+
+func TestDiffWidgetMalformedPatchShowsErrorAndRecovers(t *testing.T) {
+	src := `
+import { Column, Row, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeDiff } from "mygo/go"
+
+const truncatedPatch = "@@ -1,5 +1,5 @@\n-oldLine()\n+newLine()\n"
+const overflowPatch = "--- a/doc.md\n+++ b/doc.md\n@@ -1,2 +1,2 @@\n----\n--- sql comment\n+++counter\n keep\n"
+const garbagePatch = "not a unified patch at all"
+const brokenHeaderPatch = "@@-1,1 +1,1@@\n-old\n+new\n"
+const binaryPatch = "diff --git a/img.png b/img.png\nindex 1..2 100644\nBinary files a/img.png and b/img.png differ\n"
+const validPatch = "@@ -1,2 +1,2 @@\n-oldLine()\n+newLine()\n keepLine()\n"
+
+export default function DiffErrorSample() {
+  const [mode, setMode] = createSignal("truncated")
+  const curPatch = () => {
+    switch (mode()) {
+      case "overflow":
+        return overflowPatch
+      case "garbage":
+        return garbagePatch
+      case "brokenHeader":
+        return brokenHeaderPatch
+      case "binary":
+        return binaryPatch
+      case "valid":
+        return validPatch
+      case "dual":
+        return ""
+      default:
+        return truncatedPatch
+    }
+  }
+  const curOld = () => (mode() === "dual" ? "package p\nvar x = 1\n" : "")
+  const curNew = () => (mode() === "dual" ? "package p\nvar x = 2\n" : "")
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 6 }}>
+      <Row style={{ gap: 6 }}>
+        <PlumeButton key="m-ovf" text="ModeOverflow" onClick={() => setMode("overflow")} />
+        <PlumeButton key="m-gar" text="ModeGarbage" onClick={() => setMode("garbage")} />
+        <PlumeButton key="m-hdr" text="ModeBrokenHeader" onClick={() => setMode("brokenHeader")} />
+        <PlumeButton key="m-bin" text="ModeBinary" onClick={() => setMode("binary")} />
+        <PlumeButton key="m-ok" text="ModeValid" onClick={() => setMode("valid")} />
+        <PlumeButton key="m-dual" text="ModeDual" onClick={() => setMode("dual")} />
+      </Row>
+      <PlumeDiff key="err-diff" path="sample.go" patch={curPatch()} oldText={curOld()} newText={curNew()} />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DiffErrorSample.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.diff-err"
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.example.diff-err",
+		Origin:     "market",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.example.diff-err:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/DiffErrorSample.tsx",
+		Title:      "DiffErr",
+	}
+
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 960, 540)
+	defer tt.Close()
+	defer tt.SetLocale("")
+
+	containsText := func(substr string) bool {
+		for _, txt := range tt.Texts() {
+			if strings.Contains(txt, substr) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. 截断补丁必须明确报错，绝不回退渲染伪造 Diff 编辑器。
+	tt.SetLocale("en")
+	tt.Frame()
+	if tt.HasText("New text") {
+		t.Fatalf("截断补丁不应挂载 DiffView，texts=%q", tt.Texts())
+	}
+	if !tt.HasText(locales.In("en").ExtMarketStatusLoadFailed()) || !containsText("invalid unified patch") || !containsText("ends early") {
+		t.Fatalf("截断补丁缺少明确解析错误提示，texts=%q", tt.Texts())
+	}
+
+	// 错误横幅切换语言时也应零整窗重建并原位切词条。
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	if rootBuilds != 1 || !tt.HasText(locales.In("zh-Hans").ExtMarketStatusLoadFailed()) {
+		t.Fatalf("错误态切中文异常：rootBuilds=%d texts=%q", rootBuilds, tt.Texts())
+	}
+	tt.SetLocale("en")
+	tt.Frame()
+
+	// 2. hunk 行数与头声明不符的畸形补丁必须明确报错（不再走宽松容错）。
+	if err := tt.Click("ModeOverflow"); err != nil {
+		t.Fatalf("click ModeOverflow failed: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || !containsText("invalid unified patch") || !containsText("has more lines than it counts") {
+		t.Fatalf("hunk 行数越界补丁应明确报错，texts=%q", tt.Texts())
+	}
+
+	// 3. 无有效 hunk 的非补丁垃圾文本与畸形 @@ 头必须明确报错。
+	if err := tt.Click("ModeGarbage"); err != nil {
+		t.Fatalf("click ModeGarbage failed: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || !containsText("invalid unified patch") {
+		t.Fatalf("非补丁文本应明确报错，texts=%q", tt.Texts())
+	}
+
+	if err := tt.Click("ModeBrokenHeader"); err != nil {
+		t.Fatalf("click ModeBrokenHeader failed: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || !containsText("malformed hunk header") {
+		t.Fatalf("畸形 @@ 头应明确报错，texts=%q", tt.Texts())
+	}
+
+	// 4. 合法二进制补丁不属于解析错误，不应误弹错误横幅。
+	if err := tt.Click("ModeBinary"); err != nil {
+		t.Fatalf("click ModeBinary failed: %v", err)
+	}
+	tt.Frame()
+	if tt.HasText("New text") || containsText("invalid unified patch") {
+		t.Fatalf("合法二进制补丁不应误报解析错，texts=%q", tt.Texts())
+	}
+
+	// 5. 切换回合法补丁后错误态清除，正常挂载 DiffView。
+	if err := tt.Click("ModeValid"); err != nil {
+		t.Fatalf("click ModeValid failed: %v", err)
+	}
+	tt.Frame()
+	if containsText("invalid unified patch") || !tt.HasText("New text") {
+		t.Fatalf("切换至合法补丁后应清除错误并渲染 DiffView，texts=%q", tt.Texts())
+	}
+
+	// 5. 双文本模式（oldText/newText）继续经 BuildEditorDiffState 正常渲染。
+	if err := tt.Click("ModeDual"); err != nil {
+		t.Fatalf("click ModeDual failed: %v", err)
+	}
+	tt.Frame()
+	if containsText("invalid unified patch") || !tt.HasText("New text") {
+		t.Fatalf("双文本模式应正常渲染 DiffView，texts=%q", tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Fatalf("整个错误/恢复流程不应重建根视图：rootBuilds=%d", rootBuilds)
+	}
+	assertCleanDiffReactive(t, tt)
 }
 
 func TestDiffWidgetTypeDefsExport(t *testing.T) {

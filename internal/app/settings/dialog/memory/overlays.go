@@ -156,7 +156,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 						})
 					}
 					ui.Spacer()
-					overlay.DialogActionButton("memory-preview-close", locales.MemClose(), overlay.DialogTonePrimary, false, func() {
+					overlay.DialogActionButton("memory-preview-close", locales.MemClose, overlay.DialogTonePrimary, false, func() {
 						st.setPreview(nil)
 					})
 				})

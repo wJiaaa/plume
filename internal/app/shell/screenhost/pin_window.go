@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	_ "image/png"
+	"log"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -135,8 +136,6 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 	var win WindowHandle
 	opts := mygo.WindowOptions{
 		Title:         title,
-		X:             pos.X,
-		Y:             pos.Y,
 		Position:      &pos,
 		Width:         at.Width,
 		Height:        at.Height,
@@ -163,8 +162,8 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 	if win == nil {
 		return false
 	}
-	if cp, ok := win.(interface{ ConfigurePin(string) }); ok {
-		cp.ConfigurePin(opts.Title)
+	if err := configurePinWindow(win); err != nil {
+		log.Printf("screenhost: %v", err)
 	}
 	if sb, ok := win.(interface{ SetBounds(mygo.Rectangle) }); ok {
 		sb.SetBounds(at)

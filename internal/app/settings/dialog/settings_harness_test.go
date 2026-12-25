@@ -20,7 +20,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -102,7 +101,7 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 	}
 	a.appearanceHost = setappearance.Host{
 		ActiveSkinOverride:   func() *theme.SkinOverride { return nil },
-		ActiveStudioSkinInfo: func(locales.Messages) (string, string, bool) { return "", "", false },
+		ActiveStudioSkinInfo: func() (string, string, bool) { return "", "", false },
 		NotifyPopoutWindows:  func() {},
 		ResolvedDarkTarget: func() bool {
 			switch a.Prefs.Theme {

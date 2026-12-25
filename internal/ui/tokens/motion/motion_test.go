@@ -71,7 +71,7 @@ func TestStripColorLagAndSanitizeSpec(t *testing.T) {
 
 	_ = SanitizeSpec(HoverColorsSpec(), true)
 	_ = SanitizeSpec(PopoverSpec(), true)
-	_ = SanitizeSpec(DialogSpec(), false)
+	_ = SanitizeSpec(OverlayDialog(), false)
 }
 
 func TestEdgeTrackSyncSampleInterruptAndReduced(t *testing.T) {

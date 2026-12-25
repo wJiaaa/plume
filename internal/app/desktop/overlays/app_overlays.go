@@ -116,8 +116,7 @@ func (a *view) buildPaneOverlays(win *state.WindowScope, ps *state.PaneScope, b 
 }
 
 func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() float32) {
-	// 常驻 Overlay 节点以保证退场动画播完；同时挂载主窗专属粗→细差量桥接避免旧路径漏同步。
-	ui.Overlay(func() {})
+	// 挂载主窗专属粗→细差量桥接，避免旧路径漏同步。
 	win := a.app.MainWindow()
 	ovSig := win.OverlaySignals()
 	win.BindOverlaysDomainBridge()
@@ -291,7 +290,6 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 
 // buildSessionWindowOverlays 在独立会话窗口自身的 WindowScope/PaneScope 上挂载该窗独占弹层、确认框、Cmd+K 与灯箱。
 func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.PaneScope) {
-	ui.Overlay(func() {})
 	if win == nil || ps == nil || ps.Pane == nil {
 		return
 	}

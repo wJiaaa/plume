@@ -65,7 +65,8 @@ func (st *viewState) syncList(r *blockRow, j, listDepth int, base spanStyle) {
 		n++
 	}
 	st.setKids(r, &items)
-	if b.Ordered && (r.listOrderedCount != items.n || r.listOrderedStart != b.Number || r.listOrderedMarker != b.Marker || r.themeRev != st.themeRev) {
+	curThemeRev := st.themeRev()
+	if b.Ordered && (r.listOrderedCount != items.n || r.listOrderedStart != b.Number || r.listOrderedMarker != b.Marker || r.themeRev != curThemeRev) {
 		r.listOrderedCount, r.listOrderedStart, r.listOrderedMarker = items.n, b.Number, b.Marker
 		widest := orderedMarker(b.Number, listDepth, b.Marker)
 		if items.n > 1 {
@@ -83,7 +84,7 @@ func (st *viewState) syncList(r *blockRow, j, listDepth int, base spanStyle) {
 		l := st.c.ShapeText(widest, style.Of(style.Font(th.Font), style.FontSize(th.FontSize), style.FontFeatures("tnum")), 0)
 		r.width.Set(max(th.Em(th.ListIndent), l.Width+th.Em(0.5)))
 	}
-	r.themeRev = st.themeRev
+	r.themeRev = curThemeRev
 }
 
 func (st *viewState) taskName(j int) string {

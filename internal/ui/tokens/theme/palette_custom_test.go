@@ -189,3 +189,54 @@ func TestDarkWindowBgLighterThanShell(t *testing.T) {
 		}
 	}
 }
+
+func TestComputeWithColorsChartSemanticColorsAndMix(t *testing.T) {
+	base := BaseColors{
+		LightBg: s.Hex("#F8F4EC"),
+		LightFg: s.Hex("#2C2A29"),
+		DarkBg:  s.Hex("#121614"),
+		DarkFg:  s.Hex("#E6F2EC"),
+	}
+	accent := s.Hex("#3ECF8E")
+	defLight := Compute(false, accent, 0.6)
+	defDark := Compute(true, accent, 0.6)
+	customLight := ComputeWithColors(false, accent, 0.6, base)
+	customDark := ComputeWithColors(true, accent, 0.6, base)
+
+	if customLight.Chart2 != defLight.Chart2 || customLight.Chart3 != defLight.Chart3 || customLight.Chart5 != defLight.Chart5 {
+		t.Fatalf("浅色自定义色板应继承默认 Chart2/Chart3/Chart5: got=(%+v,%+v,%+v) want=(%+v,%+v,%+v)",
+			customLight.Chart2, customLight.Chart3, customLight.Chart5,
+			defLight.Chart2, defLight.Chart3, defLight.Chart5)
+	}
+	if customDark.Chart2 != defDark.Chart2 || customDark.Chart3 != defDark.Chart3 || customDark.Chart5 != defDark.Chart5 {
+		t.Fatalf("深色自定义色板应继承默认 Chart2/Chart3/Chart5: got=(%+v,%+v,%+v) want=(%+v,%+v,%+v)",
+			customDark.Chart2, customDark.Chart3, customDark.Chart5,
+			defDark.Chart2, defDark.Chart3, defDark.Chart5)
+	}
+	if customLight.Chart2.A == 0 || customLight.Chart3.A == 0 || customLight.Chart5.A == 0 ||
+		customDark.Chart2.A == 0 || customDark.Chart3.A == 0 || customDark.Chart5.A == 0 {
+		t.Fatalf("自定义色板 Chart2/Chart3/Chart5 不得退化为零值透明")
+	}
+
+	mid := Mix(customLight, customDark, 0.5)
+	want2 := customLight.Chart2.MixOklab(customDark.Chart2, 0.5)
+	want3 := customLight.Chart3.MixOklab(customDark.Chart3, 0.5)
+	want5 := customLight.Chart5.MixOklab(customDark.Chart5, 0.5)
+	if mid.Chart2 != want2 || mid.Chart3 != want3 || mid.Chart5 != want5 {
+		t.Fatalf("自定义浅深色板 Mix(0.5) 应对 Chart2/Chart3/Chart5 做纯 Oklab 插值: got=(%+v,%+v,%+v) want=(%+v,%+v,%+v)",
+			mid.Chart2, mid.Chart3, mid.Chart5, want2, want3, want5)
+	}
+	if mid.Chart2 == customLight.Chart2 || mid.Chart2 == customDark.Chart2 ||
+		mid.Chart3 == customLight.Chart3 || mid.Chart3 == customDark.Chart3 ||
+		mid.Chart5 == customLight.Chart5 || mid.Chart5 == customDark.Chart5 {
+		t.Fatalf("Mix(0.5) Chart2/Chart3/Chart5 应位于浅深两端之间: mid=(%+v,%+v,%+v)", mid.Chart2, mid.Chart3, mid.Chart5)
+	}
+
+	crossMid := Mix(defLight, customDark, 0.5)
+	if crossMid.Chart2 != defLight.Chart2.MixOklab(customDark.Chart2, 0.5) ||
+		crossMid.Chart3 != defLight.Chart3.MixOklab(customDark.Chart3, 0.5) ||
+		crossMid.Chart5 != defLight.Chart5.MixOklab(customDark.Chart5, 0.5) {
+		t.Fatalf("默认浅色与自定义深色 Mix(0.5) Chart2/Chart3/Chart5 插值异常: got=(%+v,%+v,%+v)",
+			crossMid.Chart2, crossMid.Chart3, crossMid.Chart5)
+	}
+}

@@ -43,7 +43,6 @@ func (a *view) pluginSelectionActions(
 	cp *pane.ChatPane,
 	view *state.SessionView,
 	quote, from string,
-	msgs locales.Messages,
 ) []stateplugins.SelectionActionItem {
 	if a.host.SelectionActions == nil {
 		return nil
@@ -54,7 +53,7 @@ func (a *view) pluginSelectionActions(
 		SelectedText: quote,
 		FromLabel:    from,
 		IsChild:      cp != nil && cp.IsChild(),
-	}, msgs)
+	})
 }
 
 // buildSelectionQuotePopoverFor 保留静态快照入口以兼容测试直接调用。
@@ -162,7 +161,6 @@ func (a *view) buildSelectionQuoteHostCore(
 		ui.OnCleanup(winScope.RegisterSelectionQuoteObserver(q, readScrollY))
 	}
 	winSize := c.Size()
-	readMsgs := localeMsgsReader(c)
 	geomMemo := ui.NewMemo(func() selQuoteGeom {
 		if quoteTick != nil {
 			_ = quoteTick.Get()
@@ -253,7 +251,7 @@ func (a *view) buildSelectionQuoteHostCore(
 		}
 		from, pSig := readFrom(), ""
 		canQuote := canQuoteToPaneComposer(cp)
-		actions := a.pluginSelectionActions(cp, view, selQuote, from, readMsgs())
+		actions := a.pluginSelectionActions(cp, view, selQuote, from)
 		if !canQuote && len(actions) == 0 {
 			return selQuoteGeom{}
 		}
@@ -302,7 +300,7 @@ func (a *view) buildSelectionQuoteHostCore(
 			q.Bump()
 		}
 		g := ui.Untrack(geomMemo.Get)
-		pluginActions := a.pluginSelectionActions(cp, view, g.quote, g.from, ui.Untrack(readMsgs))
+		pluginActions := a.pluginSelectionActions(cp, view, g.quote, g.from)
 		ui.Overlay(func() {
 			target := ui.Box().Key(paneScopedKey(cp, "selection-quote-anchor")).Style(
 				s.Position(s.Absolute), s.Width(1),
@@ -577,7 +575,7 @@ func (t *turnHoverTracker) sync() {
 			next = turn
 		}
 	}
-	kit.SetSignalIfChanged(t.sig, next)
+	t.sig.Set(next)
 }
 
 func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hover *turnHoverTracker, focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {

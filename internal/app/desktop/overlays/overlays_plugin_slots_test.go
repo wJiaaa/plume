@@ -21,7 +21,7 @@ type stubOverlaySlots struct {
 	ran     int
 }
 
-func (p *stubOverlaySlots) cmdKEntries(sessionID string, _ locales.Messages) []stateplugins.PluginCmdKEntry {
+func (p *stubOverlaySlots) cmdKEntries(sessionID string) []stateplugins.PluginCmdKEntry {
 	p.lastSID = sessionID
 	return []stateplugins.PluginCmdKEntry{
 		{

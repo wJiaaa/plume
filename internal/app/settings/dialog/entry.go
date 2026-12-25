@@ -39,8 +39,8 @@ type PluginSlotsHost struct {
 	HasSettings            func(pluginID string) bool
 	IsHTMLSettings         func(pluginID string) bool
 	HasChildOverlay        func(pluginID string) bool
-	BuildSettings          func(pluginID string, m locales.Messages)
-	BuildGeneralSettings   func(m locales.Messages)
+	BuildSettings          func(pluginID string)
+	BuildGeneralSettings   func()
 	RefreshGeneralSettings func()
 	SettingsNavEntries     func(m locales.Messages) []stateplugins.SettingsNavEntry
 }

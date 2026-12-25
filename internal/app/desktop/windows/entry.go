@@ -86,7 +86,7 @@ type PluginSlotsHost struct {
 	PluginPanelSpecs           func(locales.Messages) []stateplugins.PluginPanelSpec
 	HasPluginPanelKind         func(kind string) bool
 	HandlePluginGlobalShortcut func(activeSessionID string) bool
-	BuildPluginPanelOverlays   func(locales.Messages)
+	BuildPluginPanelOverlays   func()
 	BuildSessionToolbar        func(sessionID string) bool
 	ExecutePluginSlashCommand  func(sessionID, name, args string) stateplugins.CommandExecOutcome
 }

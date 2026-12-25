@@ -85,19 +85,10 @@ const (
 	WelcomeMaxWidth     float32 = 720
 )
 
-const (
-	CornerRadius               = theme.CornerRadius
-	ThemeTransitionDuration    = theme.DarkDuration
-	ThemeAccentDuration        = theme.AccentDuration
-	ThemeContrastDuration      = theme.ContrastDuration
-	ThemeTransitionSnapEpsilon = theme.SnapEpsilon
-)
+const ThemeTransitionSnapEpsilon = theme.SnapEpsilon
 
-type (
-	// ThemeResolver 与 ThemeTarget 透传 theme 的 1.0 响应式主题解析器类型。
-	ThemeResolver = theme.Resolver
-	ThemeTarget   = theme.Target
-)
+// ThemeTarget 透传 theme 的 1.0 响应式主题解析器目标类型。
+type ThemeTarget = theme.Target
 
 var (
 	PlumePalette           = theme.Compute
@@ -193,12 +184,6 @@ func (w TranscriptWindow) Bounds(total int) (start, end int) {
 		end = w.End
 	}
 	return max(0, end-size), end
-}
-
-// HiddenEarlier 返回当前窗口之前尚未挂载的更早回合数。
-func (w TranscriptWindow) HiddenEarlier(total int) int {
-	start, _ := w.Bounds(total)
-	return start
 }
 
 // HiddenLater 返回当前窗口之后尚未挂载的较新回合数。
@@ -327,11 +312,6 @@ func (w *TranscriptWindow) KeepLastWithMin(size, minTurns int) {
 	}
 	w.End = 0
 	w.Size = max(minTurns, size)
-}
-
-// KeepLast 将窗口钉回末尾并收缩到至少包含最近 size 轮（下限为默认 10 轮）。
-func (w *TranscriptWindow) KeepLast(size int) {
-	w.KeepLastWithMin(size, DefaultTranscriptWindowTurns)
 }
 
 // RevealForWeights 按字符权重将指定回合 roundIdx 移入窗口；已在窗内返回 false，否则重定位并返回 true。

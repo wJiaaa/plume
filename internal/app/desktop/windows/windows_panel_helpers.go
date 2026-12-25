@@ -154,11 +154,11 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 }
 
 // buildPanelWindowExtras 为独立面板弹出窗挂载插件面板关闭确认浮层。
-func (a *view) buildPanelWindowExtras(pw *PanelPopoutWindow, m locales.Messages) {
+func (a *view) buildPanelWindowExtras(pw *PanelPopoutWindow) {
 	if a == nil || pw == nil || a.host.BuildPluginPanelOverlays == nil {
 		return
 	}
-	a.host.BuildPluginPanelOverlays(m)
+	a.host.BuildPluginPanelOverlays()
 }
 
 // attachPopoutFocusRefresh 监听独立会话弹出窗获焦/失焦事件，同步原子聚焦态并清理对应窗口 ShiftHeld。

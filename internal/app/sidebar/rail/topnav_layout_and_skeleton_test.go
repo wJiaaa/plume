@@ -111,7 +111,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages:          func(locales.Messages) []stateplugins.RailPageSpec { return pages },
 			HasRailPageSidebar: func(pageID string) bool { return pageID == testSidebarShortcutHosts },
-			BuildRailPageSidebar: func(_ locales.Messages, req stateplugins.PageSidebarReq) {
+			BuildRailPageSidebar: func(req stateplugins.PageSidebarReq) {
 				if req.PageID != testSidebarShortcutHosts {
 					return
 				}

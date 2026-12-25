@@ -108,7 +108,7 @@ func TestModalDialogNestedInDialogHostBackdropShieldAndA11y(t *testing.T) {
 							ui.Text("模型设置标题")
 						})
 						ui.Column().Style(s.Grow(1), s.Padding(20), s.Gap(12)).Children(func() {
-							DialogActionButton("open-child-btn", "添加供应商", DialogTonePrimary, false, func() {
+							DialogActionButton("open-child-btn", func() string { return "添加供应商" }, DialogTonePrimary, false, func() {
 								childOpen.Set(true)
 							})
 						})
@@ -138,7 +138,7 @@ func TestModalDialogNestedInDialogHostBackdropShieldAndA11y(t *testing.T) {
 						ui.Box().Style(s.Width(s.Fill), s.Height(40))
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 							ui.Spacer()
-							DialogActionButton("nested-child-cancel", "取消", DialogToneSecondary, false, func() {
+							DialogActionButton("nested-child-cancel", func() string { return "取消" }, DialogToneSecondary, false, func() {
 								childCloses++
 								childOpen.Set(false)
 							})

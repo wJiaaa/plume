@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -182,7 +181,6 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 	if a.extUI == nil || !a.extUI.HasRailPage(railID) {
 		return
 	}
-	m := locales.In(ui.Untrack(ui.Current().Locale))
 	freeze, veil := a.railFrozenHooks(vs)
 	// 因为内置原生页经 mountNativeView.box.Size() 响应式更新宽高、外置 HTML 页经 Fill/Grow 弹性铺满，
 	// 所以不再按 frameInnerW/stageH 重建子树；借用右侧面板时与主对话共用冻结容器与淡出遮罩。
@@ -190,7 +188,7 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 		ui.Box().Key("plugin-rail-page-"+railID).Style(
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
 			s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
-		).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
+		).Children(func() { a.extUI.BuildRailPage(railID, 0, 0) })
 	})
 	a.buildRailBorrowedPanel(vs)
 }
@@ -266,8 +264,7 @@ func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], vs *she
 					).Hidden(func() bool {
 						return activeTSXPage.Get() != railID
 					}).Children(func() {
-						m := locales.In(ui.Untrack(ui.Current().Locale))
-						a.extUI.BuildRailPage(m, railID, 0, 0)
+						a.extUI.BuildRailPage(railID, 0, 0)
 					})
 				})
 			},

@@ -38,7 +38,7 @@ func TestReactiveThemeSyncAndCloseOverlayCleanSignals(t *testing.T) {
 				Slot:      uischema.SlotPage,
 				Title:     "Demo Surface",
 			}, 0, 260)
-			adapter.BuildPanelTabOverlay(locales.In("zh-Hans"))
+			adapter.BuildPanelTabOverlay()
 		})
 	}, 640, 400)
 	tester.Frame()

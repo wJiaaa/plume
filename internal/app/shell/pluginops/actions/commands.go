@@ -297,7 +297,7 @@ func MapEngineSlashCommands(raw []pluginapi.EngineSlashCommand) []commands.Entry
 }
 
 // CmdKEntries 将当前缓存的外部命令投影为 Cmd+K 命令面板条目（须在 UI 主线程调用）。
-func (c *Commands) CmdKEntries(sessionID string, _ locales.Messages) (out []stateplugins.PluginCmdKEntry) {
+func (c *Commands) CmdKEntries(sessionID string) (out []stateplugins.PluginCmdKEntry) {
 	if c == nil || c.host == nil || c.closed.Load() {
 		return nil
 	}

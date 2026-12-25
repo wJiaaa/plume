@@ -192,15 +192,9 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 				DrawModelBrandMark("openai-mark", "gpt-5.4", "GPT-5.4", 20, activeSig, hoverSig, false)
 				_, copiedSig = CopyIconButton(CopyButtonSpec{Key: "kit-copy", Text: func() string { return "hello" }})
 			})
-			BuildCommandArgHintRow("cmd-hint", 8, "plan", "[goal]")
 			BuildPopoverSearchBar("pop-search", querySig, nil, func() string { return "Search..." }, nil)
 			BuildProviderFieldRow("Model", "Hint", func() {
 				ui.Text("gpt-5.4")
-			})
-			sc := ui.ScrollView().Style(s.Width(200), s.Height(60))
-			GuardNestedScroll(sc)
-			sc.Children(func() {
-				ui.Box().Style(s.Width(200), s.Height(240))
 			})
 			BuildEdgeResizer(&resizerState, EdgeResizerSpec{
 				Key:          "kit-resizer",

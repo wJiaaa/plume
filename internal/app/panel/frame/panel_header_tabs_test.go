@@ -62,7 +62,7 @@ func TestPanelTabGeomMatchesLayout(t *testing.T) {
 	ctrl := NewController(a, h)
 
 	h.HasPluginPanelKind = func(kind string) bool { return kind == inlineKind }
-	h.BuildPluginPanelBody = func(locales.Messages, stateplugins.PanelBodyReq) {}
+	h.BuildPluginPanelBody = func(stateplugins.PanelBodyReq) {}
 	h.PanelTabMeta = func(_ int, kind string, _ locales.Messages) (stateplugins.PanelTabMeta, bool) {
 		if kind != inlineKind {
 			return stateplugins.PanelTabMeta{}, false

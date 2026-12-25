@@ -117,7 +117,6 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			}
 			menu.OpenInSubmenu = false
 			menu.OpenInLeaveAt = time.Time{}
-			menu.OpenInPointerInside = false
 			a.app.Signals.Notify(kit.DomainOverlays)
 		})
 	}
@@ -235,7 +234,6 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			submenuHovered = in
 			if in {
 				stopLeaveTimer()
-				menu.OpenInPointerInside = true
 				menu.OpenInLeaveAt = time.Time{}
 				return
 			}
@@ -343,7 +341,6 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 			stopLeaveTimer()
 			menu.OpenInSubmenu = true
 			menu.OpenInLeaveAt = time.Time{}
-			menu.OpenInPointerInside = *openInRowHovered
 			a.app.Signals.Notify(kit.DomainOverlays)
 		},
 	})
@@ -365,10 +362,8 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 			return
 		}
 		*openInRowHovered = in
-		menu.OpenInRowWasHovered = in
 		if in {
 			stopLeaveTimer()
-			menu.OpenInPointerInside = true
 			menu.OpenInLeaveAt = time.Time{}
 			if !menu.OpenInSubmenu {
 				menu.OpenInSubmenu = true

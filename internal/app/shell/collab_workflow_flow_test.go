@@ -552,12 +552,11 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 
 	// 1. 经真实 ExternalUIAdapter.SelectionActions(...).OnClick() 触发划选提问（零手填 gestureToken，完全依赖宿主自动签发）。
 	quoteText := "主线程单写与后台异步任务分离策略"
-	zhLoc := locales.In("zh-Hans")
 	selActions := h.app.extUI.SelectionActions(stateplugins.SelectionActionReq{
 		SessionID:    parentSum.ID,
 		SelectedText: quoteText,
 		FromLabel:    "assistant",
-	}, zhLoc)
+	})
 	var sideQuoteClick func()
 	for _, it := range selActions {
 		if strings.Contains(it.Key, collabsidechat.PluginID) {
@@ -666,7 +665,7 @@ func TestCollabSideChatQuotePanelAndDispatchToParentQueue(t *testing.T) {
 		SessionID: parentSum.ID,
 		ItemID:    qItems[0].ID,
 		ItemText:  qItems[0].Text,
-	}, zhLoc)
+	})
 	var sideQueueClick func()
 	for _, it := range queueActions {
 		if strings.Contains(it.Key, collabsidechat.PluginID) {

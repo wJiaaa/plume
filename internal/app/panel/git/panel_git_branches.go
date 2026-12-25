@@ -424,7 +424,7 @@ func (a *view) buildGitBranchListView(tabID int, st *TabState) {
 			action.Button(action.ButtonSpec{
 				Key:      fmt.Sprintf("git-br-new-ok-%d", tabID),
 				Label:    locales.GitBranchesCreateAndSwitch,
-				Tooltip:  func() string { return locales.GitBranchesCreateAndSwitch() },
+				Tooltip:  locales.GitBranchesCreateAndSwitch,
 				Icon:     icons.GitBranchPlus,
 				IconSize: 13.5,
 				Tone:     action.TonePrimary,

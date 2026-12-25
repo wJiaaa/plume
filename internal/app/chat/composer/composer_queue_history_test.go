@@ -26,7 +26,7 @@ type stubQueueActions struct {
 	clicks []string
 }
 
-func (p *stubQueueActions) QueueActions(req stateplugins.QueueActionReq, _ locales.Messages) []stateplugins.QueueActionItem {
+func (p *stubQueueActions) QueueActions(req stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
 	return []stateplugins.QueueActionItem{
 		{
 			Key:   "side-" + req.ItemID,
@@ -603,7 +603,8 @@ func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testi
 	assertCleanReactive(t, tt)
 }
 
-func bilingualQueueActions(_ stateplugins.QueueActionReq, m locales.Messages) []stateplugins.QueueActionItem {
+func bilingualQueueActions(_ stateplugins.QueueActionReq) []stateplugins.QueueActionItem {
+	m := locales.In(locales.ActiveLocale())
 	label := "在侧边聊天中打开"
 	if m.ChatEditMessageLabel() == locales.In("en").ChatEditMessageLabel() {
 		label = "Open in side chat"

@@ -173,7 +173,7 @@ func TestWelcomeCleanAndSubagentMultiTabHeaderE2E(t *testing.T) {
 		return h.app.actions.Commands().HasCommand("/", collabsubagents.CommandTogglePanel)
 	})
 	var toggle func()
-	for _, item := range h.app.actions.MergedCmdKEntries(curSess.ID, locales.In("zh-Hans")) {
+	for _, item := range h.app.actions.MergedCmdKEntries(curSess.ID) {
 		if strings.HasSuffix(item.ID, collabsubagents.CommandTogglePanel) {
 			toggle = item.Run
 			break

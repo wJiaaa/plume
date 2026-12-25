@@ -142,7 +142,6 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 		name      string
 		dark      bool
 		open      bool
-		draftMode bool
 		goal      string
 		modelName string
 		status    PlanStatus
@@ -152,7 +151,7 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 		{name: "light_expanded_two_line", dark: false, open: true, goal: "Add distributed rate limiting to public API", status: StatusRunning},
 		{name: "dark_expanded_two_line", dark: true, open: true, goal: "Add distributed rate limiting to public API", status: StatusRunning},
 		{name: "light_collapsed_single_line", dark: false, open: false, goal: "", status: StatusRunning},
-		{name: "light_draft_model_two_line", dark: false, open: true, draftMode: true, goal: "Review steps before execution", modelName: "Claude Sonnet 4", status: StatusDraft},
+		{name: "light_draft_model_two_line", dark: false, open: true, goal: "Review steps before execution", modelName: "Claude Sonnet 4", status: StatusDraft},
 	}
 
 	for _, sc := range scenarios {
@@ -178,10 +177,9 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 				theme.With(p, func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
 						Card(Options{
-							Key:       "hdr-align-" + sc.name,
-							Open:      openSig,
-							DraftMode: sc.draftMode,
-							Snapshot:  func() Snapshot { return snap },
+							Key:      "hdr-align-" + sc.name,
+							Open:     openSig,
+							Snapshot: func() Snapshot { return snap },
 						})
 					})
 				})

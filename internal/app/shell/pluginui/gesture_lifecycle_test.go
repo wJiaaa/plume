@@ -20,7 +20,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -575,7 +574,7 @@ func TestCatalogOriginFingerprintAndStaleClosureGuard(t *testing.T) {
 	})
 
 	snap1 := adapter.catalogSnapshot()
-	actions := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hi"}, locales.Messages{})
+	actions := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hi"})
 	if len(actions) != 1 {
 		t.Fatalf("expected 1 quote action, got %d", len(actions))
 	}
@@ -592,7 +591,7 @@ func TestCatalogOriginFingerprintAndStaleClosureGuard(t *testing.T) {
 	}
 
 	// 重新采集闭包正常触发一次，停用后旧闭包同样拦截。
-	freshActions := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hi"}, locales.Messages{})
+	freshActions := adapter.SelectionActions(stateplugins.SelectionActionReq{SessionID: "s1", SelectedText: "hi"})
 	freshActions[0].OnClick()
 	select {
 	case <-rpcDone:
@@ -659,7 +658,7 @@ func TestMultiWindowContextPropagation(t *testing.T) {
 	// 1. Popout 面板必须透传自身 WindowID，挂载期内可观测 WindowID，关闭后自动精确卸载。
 	ttPop := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+		adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 			TabID: 1, Kind: kindPanel, Shown: true, Popout: true, WindowID: "win-pop-7", PanelW: 400, PanelH: 300,
 		})
 	}, 400, 300)
@@ -679,7 +678,7 @@ func TestMultiWindowContextPropagation(t *testing.T) {
 	// Popout 且 WindowID 为空时严禁退回主窗 win-main-active。
 	ttPopEmpty := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+		adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 			TabID: 2, Kind: kindPanel, Shown: true, Popout: true, WindowID: "", PanelW: 400, PanelH: 300,
 		})
 	}, 400, 300)
@@ -692,7 +691,7 @@ func TestMultiWindowContextPropagation(t *testing.T) {
 	// 2. RailPage 透传当前窗口 WindowIDFn，BuildComposerChips 接收 3 参 (sessionID, paneID, windowID)。
 	ttPage := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildRailPage(locales.Messages{}, kindPage, 600, 400)
+		adapter.BuildRailPage(kindPage, 600, 400)
 		adapter.BuildComposerChips("sess-1", "pane-2", "win-main-active")
 	}, 600, 400)
 	ttPage.Frame()

@@ -99,7 +99,7 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 		)
 		a.buildPreferredEditorRow(m)
 		a.buildChatWorkspaceRootRow(m)
-		a.buildGeneralPluginSettingsRows(m)
+		a.buildGeneralPluginSettingsRows()
 	})
 
 	kit.SettingsSectionBlock(m.SettingsGeneralPermissionsGroup(), func() {
@@ -148,7 +148,7 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 	})
 }
 
-func (a *view) buildGeneralPluginSettingsRows(m locales.Messages) {
+func (a *view) buildGeneralPluginSettingsRows() {
 	p := a.pluginSlots()
 	if p == nil || p.BuildGeneralSettings == nil {
 		return
@@ -168,7 +168,7 @@ func (a *view) buildGeneralPluginSettingsRows(m locales.Messages) {
 			}
 		})
 	}
-	p.BuildGeneralSettings(m)
+	p.BuildGeneralSettings()
 }
 
 func (a *view) buildBoolSettingRowIcon(icon *ui.SVG, key, title, detail string, sig *ui.Signal[bool], onChange func(bool)) {

@@ -228,17 +228,17 @@ func buildPresetEditorFooter(r ui.Reader[theme.Palette], m locales.Messages, st 
 		ui.Show(confirmCancelSig, func() {
 			ui.Text(m.PromptPresetDiscardTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 			ui.Spacer()
-			overlay.DialogActionButton("pers-ed-keep", m.PromptPresetKeepEditing(), overlay.DialogToneSecondary, false, func() {
+			overlay.DialogActionButton("pers-ed-keep", m.PromptPresetKeepEditing, overlay.DialogToneSecondary, false, func() {
 				ed.ConfirmCancel = false
 				confirmCancelSig.Set(false)
 			})
-			overlay.DialogActionButton("pers-ed-discard", m.PromptPresetDiscard(), overlay.DialogToneDanger, false, func() {
+			overlay.DialogActionButton("pers-ed-discard", m.PromptPresetDiscard, overlay.DialogToneDanger, false, func() {
 				st.ClearDraft(ed.DraftKey)
 				st.closeEditor()
 			})
 		}, func() {
 			ui.Spacer()
-			overlay.DialogActionButton("pers-ed-cancel", m.CommonCancel(), overlay.DialogToneSecondary, false, func() {
+			overlay.DialogActionButton("pers-ed-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, func() {
 				if ed.IsDirty() {
 					ed.ConfirmCancel = true
 					confirmCancelSig.Set(true)
@@ -247,7 +247,7 @@ func buildPresetEditorFooter(r ui.Reader[theme.Palette], m locales.Messages, st 
 				st.ClearDraft(ed.DraftKey)
 				st.closeEditor()
 			})
-			overlay.DialogActionButton("pers-ed-save", m.CommonSave(), overlay.DialogTonePrimary, false, submit)
+			overlay.DialogActionButton("pers-ed-save", m.CommonSave, overlay.DialogTonePrimary, false, submit)
 		})
 	})
 }

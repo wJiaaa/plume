@@ -1,4 +1,4 @@
-// rose.go 实现三叶玫瑰曲线（r = cos 3θ）等待动画的 GPU 实例化 SDF 着色器、CPU 降级渲染与 1.6s 扫光标签。
+// rose.go 实现三叶玫瑰曲线（r = cos 3θ）等待动画的单 Quad 解析 SDF 着色器、软件光栅降级渲染与扫光着色器。
 package thinking
 
 import (
@@ -14,10 +14,6 @@ import (
 const (
 	// RoseFrameRate 控制三叶玫瑰曲线平滑追踪帧率（60fps）。
 	RoseFrameRate = 60
-	// RoseAngularSpeed 定义轨迹头沿 r = cos 3θ 行进的角速度（2 rad/s）。
-	RoseAngularSpeed = 2.0
-	// RoseTrailArc 定义高亮拖尾覆盖的弧度长度（1.6 rad）。
-	RoseTrailArc = 1.6
 	// RoseShimmerPeriodMs 定义旁侧「Thinking」标签亮带扫过周期（1.6s）。
 	RoseShimmerPeriodMs = 1600.0
 	// RoseEnterDelay 是首块若在 300ms 内到达则跳过等待态的门槛。
@@ -26,13 +22,6 @@ const (
 	RoseEnterDuration = 280 * time.Millisecond
 	// RoseExitDuration 是首块到达后平滑淡出的时长（200ms）。
 	RoseExitDuration = 200 * time.Millisecond
-
-	roseGuideSegments = 96
-	roseTrailSegments = 48
-	roseUnitSpace     = 64.0
-	roseRadiusUnits   = 26.0
-	roseGuideWidth    = 2.4
-	roseGuideAlpha    = 0.18
 )
 
 // roseSmoothShader 在单个 Quad 内解析计算三叶玫瑰曲线（r = cos 3θ）底轨与渐变粗细拖尾的精确 SDF 覆盖，
@@ -157,59 +146,6 @@ var (
 	roseShimmerLit   = roseShimmerShader.Uniform("LitColor")
 	roseShimmerPhase = roseShimmerShader.Uniform("Phase")
 )
-
-// RoseSegment 描述 64 单位空间内的一段胶囊线段几何，用于渲染与单测断言。
-type RoseSegment struct {
-	X1, Y1 float64
-	X2, Y2 float64
-	Radius float64
-	Alpha  float64
-}
-
-// RosePoint 计算极坐标三叶玫瑰曲线 r = cos(3θ) 在 64×64 单位空间内的笛卡尔坐标。
-func RosePoint(theta float64) (x, y float64) {
-	r := roseRadiusUnits * math.Cos(3*theta)
-	// 旋转 -π/2 使主花瓣自然居中向上，视觉重心端正。
-	angle := theta - math.Pi/2
-	return 32.0 + r*math.Cos(angle), 32.0 + r*math.Sin(angle)
-}
-
-// BuildRoseSegments 生成某时刻 elapsedSec 下的底轨与追踪轨迹胶囊线段集合（reduced=true 时冻结静态代表帧）。
-func BuildRoseSegments(elapsedSec float64, reduced bool, dst []RoseSegment) []RoseSegment {
-	out := dst[:0]
-	// 1. 完整底轨（θ ∈ [0, π] 恰好闭合三瓣玫瑰），宽 2.4 单位、不透明度 18%。
-	guideRad := roseGuideWidth * 0.5
-	px, py := RosePoint(0)
-	for i := 1; i <= roseGuideSegments; i++ {
-		th := math.Pi * float64(i) / float64(roseGuideSegments)
-		nx, ny := RosePoint(th)
-		out = append(out, RoseSegment{X1: px, Y1: py, X2: nx, Y2: ny, Radius: guideRad, Alpha: roseGuideAlpha})
-		px, py = nx, ny
-	}
-	if reduced {
-		return out
-	}
-	// 2. 轨迹点以 2 rad/s 前进，拖尾长 1.6 rad：从尾 s=0 到头 s=1，透明度 s^1.8、线宽 0.4 + 7*s^0.9。
-	head := RoseAngularSpeed * elapsedSec
-	tail := head - RoseTrailArc
-	px, py = RosePoint(tail)
-	for i := 1; i <= roseTrailSegments; i++ {
-		sMid := (float64(i) - 0.5) / float64(roseTrailSegments)
-		th := tail + RoseTrailArc*float64(i)/float64(roseTrailSegments)
-		nx, ny := RosePoint(th)
-		alpha := math.Pow(sMid, 1.8)
-		width := 0.4 + 7.0*math.Pow(sMid, 0.9)
-		if alpha > 0.005 {
-			out = append(out, RoseSegment{
-				X1: px, Y1: py, X2: nx, Y2: ny,
-				Radius: width * 0.5,
-				Alpha:  alpha,
-			})
-		}
-		px, py = nx, ny
-	}
-	return out
-}
 
 // glyphRasterScratch 归属单个等待指示器元素复用软件光栅缓冲区与位图，避免软件后端逐帧堆分配。
 type glyphRasterScratch struct {
@@ -467,11 +403,8 @@ func paintRoseRaster(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s
 	scratch.raster.flush(painter, pixW, pixH, ink, dst)
 }
 
-// RoseScratch 归属单个三叶玫瑰元素复用几何、着色器值与软件光栅缓冲，实现 60fps 零每帧堆分配。
+// RoseScratch 归属单个三叶玫瑰元素复用着色器值与软件光栅缓冲，实现 60fps 零每帧堆分配。
 type RoseScratch struct {
-	segs   []RoseSegment
-	quads  []ui.Rect
-	data   []float32
 	vals   *shader.Values
 	raster glyphRasterScratch
 }
@@ -500,44 +433,4 @@ func PaintRoseFrame(painter *ui.Painter, box ui.Rect, elapsedSec float64, ink s.
 		Float(roseElapsedUniform, float32(elapsedSec)).
 		Float(roseReducedUniform, red)
 	roseSmoothShader.Draw(painter, box, shader.Options{Values: scratch.vals})
-}
-
-// DrawRoseWait 渲染完整的三叶玫瑰曲线 + 1.6s 扫光等待标签（如「Thinking」），尺寸为字号的 1.5 倍。
-func DrawRoseWait(
-	key string,
-	label func() string,
-	fontSize float32,
-	ink func() s.Color,
-	muted func() s.Color,
-	reduced func() bool,
-) ui.Element {
-	if fontSize <= 0 {
-		fontSize = 13
-	}
-	iconSide := float32(math.Round(float64(fontSize * 1.5)))
-	rowH := max(iconSide, fontSize*1.5)
-	c := ui.Current()
-	origin := c.Now()
-	scratch := &RoseScratch{}
-
-	row := ui.Row().Key(key).Style(s.Align(s.Center), s.Gap(6), s.Height(rowH), s.NoShrink(true))
-	row.Children(func() {
-		iconBox := ui.Box().Key(key+"-rose").Style(s.Width(iconSide), s.Height(iconSide), s.NoShrink(true))
-		iconBox.AccessHidden(true)
-		iconBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
-			red := (reduced != nil && ui.Untrack(reduced)) || painter.ReduceMotion()
-			if !red {
-				painter.AnimationFrameRate(RoseFrameRate)
-			}
-			elapsed := max(0.0, painter.Now().Sub(origin).Seconds())
-			col := s.RGB(20, 20, 20)
-			if ink != nil {
-				col = ui.Untrack(ink)
-			}
-			PaintRoseFrame(painter, rect, elapsed, col, red, scratch)
-		})
-
-		_ = drawShimmerLabelWithOrigin(key+"-label", origin, label, fontSize, rowH, ink, muted, reduced)
-	})
-	return row
 }

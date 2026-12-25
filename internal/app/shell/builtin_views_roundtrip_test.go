@@ -535,12 +535,12 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ext.BuildRailPage(locales.Messages{}, "ext:plume.bots:bots", 960, 600)
-				ext.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+				ext.BuildRailPage("ext:plume.bots:bots", 960, 600)
+				ext.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 					PageID: "ext:plume.bots:bots", Width: 240,
 				})
 				ext.BuildPluginSettingsBody("plume.worktree")
-				ext.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+				ext.BuildPanelBody(stateplugins.PanelBodyReq{
 					TabID: 1, TabKey: "ext:plume.side-chat:side-chat:1", Kind: "ext:plume.side-chat:side-chat",
 					SessionID: s1.ID, PanelW: 420, PanelH: 520, Shown: true,
 				})
@@ -1792,7 +1792,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			pal.Reduced = true
 			tt := ui.NewTester(func() {
 				theme.Bind(ui.NewSignal(pal))
-				ext.BuildRailPage(locales.Messages{}, surfID, 640, 400)
+				ext.BuildRailPage(surfID, 640, 400)
 			}, 640, 400)
 			defer tt.Close()
 			tt.Frame()

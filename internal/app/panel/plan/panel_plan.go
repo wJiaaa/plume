@@ -333,7 +333,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 					Icon:      icons.FileText,
 					IconSize:  28,
 					IconColor: pal.Peek().InkFaint,
-					Title:     func() string { return locales.PlanPanelEmpty() },
+					Title:     locales.PlanPanelEmpty,
 					PadBottom: 20,
 				})
 			}

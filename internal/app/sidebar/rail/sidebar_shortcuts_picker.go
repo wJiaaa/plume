@@ -57,7 +57,7 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 		Surface:     overlay.SurfaceMenu,
 		ClosePolicy: overlay.KeepOpen,
 		Role:        ui.RoleDialog,
-		Label:       func() string { return locales.SidebarNavCustomize() },
+		Label:       locales.SidebarNavCustomize,
 		OnClose: func() {
 			drag.reset()
 			a.closeUnifiedNavCustomizer()
@@ -553,7 +553,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 			Align:     overlay.AlignStart,
 			Width:     overlay.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return locales.SidebarNavMenu() },
+			Label:     locales.SidebarNavMenu,
 			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {

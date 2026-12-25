@@ -88,7 +88,7 @@ func plumeScrollTextCore[T ui.StringValue, C ColorValue, A, R ui.BoolValue, SC C
 	const startDelay = 300 * time.Millisecond
 	const leftFadeDur = 150 * time.Millisecond
 
-	readText, _, textStatic := stringValueReader(text)
+	readText, staticText, textStatic := motion.StringValueReader(text)
 	readCol, _, _ := colorValueReader(colVal)
 	readStrikeCol, _, _ := colorValueReader(strikeColVal)
 	readActive, _, _ := motion.BoolValueReader(active)
@@ -115,7 +115,12 @@ func plumeScrollTextCore[T ui.StringValue, C ColorValue, A, R ui.BoolValue, SC C
 	boxH := max(fontSize*1.2, cachedLayout.Height)
 	wrap := ui.Box().Key(key).Style(
 		s.Grow(1), s.MinWidth(0), s.Height(boxH), s.Justify(s.Center), s.Overflow(s.Clip),
-	).Role(ui.RoleText).Label(text)
+	).Role(ui.RoleText)
+	if textStatic {
+		wrap.Label(staticText)
+	} else {
+		wrap.Label(readText)
+	}
 	wrapSize := wrap.Size()
 	theme.RepaintOnTheme(wrap)
 

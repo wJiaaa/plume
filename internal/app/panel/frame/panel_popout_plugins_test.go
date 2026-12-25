@@ -27,7 +27,7 @@ func TestPluginPanelBodyReqForwardsNewWebViewAndOwnerSessionID(t *testing.T) {
 			HasPluginPanelKind: func(kind string) bool {
 				return kind == "test-wv-kind"
 			},
-			BuildPluginPanelBody: func(_ locales.Messages, req stateplugins.PanelBodyReq) {
+			BuildPluginPanelBody: func(req stateplugins.PanelBodyReq) {
 				lastReq = req
 				ui.Box().Key("wv-body").Style(s.Width(s.Fill), s.Height(s.Fill))
 			},

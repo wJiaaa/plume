@@ -106,9 +106,10 @@ func (st *viewState) syncCode(r *blockRow, j int) {
 		}
 	}
 	n := d.LineCount(j)
-	themeChanged := r.themeRev != st.themeRev
+	curThemeRev := st.themeRev()
+	themeChanged := r.themeRev != curThemeRev
 	if themeChanged {
-		r.themeRev = st.themeRev
+		r.themeRev = curThemeRev
 		for _, ch := range cs.chunks {
 			ch.ok = false
 		}

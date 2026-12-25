@@ -25,11 +25,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildSettingsBody 渲染全部已启用外部插件的 HTML 设置视图与原生轻设置表单；无声明时零输出。
-func (a *ExternalUIAdapter) BuildSettingsBody(_ locales.Messages) {
-	a.BuildPluginSettingsBody("")
-}
-
 // HasPluginSettings 报告目标外部插件当前是否存在可用的 HTML/原生设置槽位或已发布原生轻设置表单。
 // 若插件仅声明了声明式 native_settings 且挂载已失败或首推宽限到期仍无文档，返回 false 以隐藏不可用配置区。
 func (a *ExternalUIAdapter) HasPluginSettings(pluginID string) bool {

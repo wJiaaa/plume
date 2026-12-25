@@ -154,7 +154,7 @@ func (a *view) appendCmdKActionEntries(col *cmdKEntryCollector, m locales.Messag
 		}, "archive")
 	}
 	if a.host.CmdKEntries != nil {
-		for idx, pe := range a.host.CmdKEntries(a.app.ActiveSessionID(), m) {
+		for idx, pe := range a.host.CmdKEntries(a.app.ActiveSessionID()) {
 			if pe.Title == "" {
 				continue
 			}

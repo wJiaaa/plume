@@ -19,6 +19,7 @@ import (
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -258,32 +259,12 @@ func plumeBrandMarkTransform(elapsed time.Duration, active, hovered, reduced boo
 	return 0, 0, 1, 1
 }
 
-func readBoolVal[V ui.BoolValue](v V) (func() bool, bool) {
-	switch x := any(v).(type) {
-	case bool:
-		return func() bool { return x }, true
-	case func() bool:
-		if x == nil {
-			return func() bool { return false }, true
-		}
-		return x, false
-	case *ui.Signal[bool]:
-		return x.Get, false
-	case *ui.Memo[bool]:
-		return x.Get, false
-	case *ui.Async[bool]:
-		return x.Get, false
-	default:
-		return func() bool { return false }, true
-	}
-}
-
 func attachBrandMarkMotion[A, H ui.BoolValue](
 	mark ui.Element, active A, hovered H, reduced bool,
 	sample func(elapsed time.Duration, active, hovered, red bool) (dy, rotDeg, scale, opacity float32),
 ) {
-	readActive, activeStatic := readBoolVal(active)
-	readHovered, hoveredStatic := readBoolVal(hovered)
+	readActive, _, activeStatic := motion.BoolValueReader(active)
+	readHovered, _, hoveredStatic := motion.BoolValueReader(hovered)
 	redFn := theme.Reduced()
 	readRed := func() bool { return reduced || redFn() }
 	c := ui.Current()

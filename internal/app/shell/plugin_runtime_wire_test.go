@@ -1157,9 +1157,9 @@ func TestWebHostNativeEventDirectedDeliveryI32(t *testing.T) {
 	panelKind := "ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID
 	prvKind := "ext:" + webpreview.PluginID + ":" + webpreview.PanelSlotID
 	render := func() {
-		ext.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{Kind: panelKind, SessionID: "sess-a", Shown: true, PanelW: 600, PanelH: 400})
+		ext.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKind, SessionID: "sess-a", Shown: true, PanelW: 600, PanelH: 400})
 		ext.BuildPluginSettingsBody(webbrowser.PluginID)
-		ext.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{Kind: prvKind, SessionID: "sess-b", Shown: true, PanelW: 600, PanelH: 400})
+		ext.BuildPanelBody(stateplugins.PanelBodyReq{Kind: prvKind, SessionID: "sess-b", Shown: true, PanelW: 600, PanelH: 400})
 	}
 	tt := ui.NewTester(render, 800, 600)
 	defer tt.Close()

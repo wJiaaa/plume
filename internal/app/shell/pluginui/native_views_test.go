@@ -438,7 +438,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+			adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 				PageID: "ext:plume.bots:bots", KeyPrefix: "drawer-", Width: 260, VibrantOuter: true, ReducedMotion: true,
 			})
 			adapter.BuildPluginSettingsBody("")
@@ -555,7 +555,7 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 800, 600)
+		adapter.BuildRailPage("ext:plume.image:gallery", 800, 600)
 	}, 800, 600)
 	tt.Frame()
 	tt.Frame()
@@ -606,7 +606,7 @@ waitRPC:
 	hitsBefore := builtinHits.Load()
 	ttExt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 800, 600)
+		adapter.BuildRailPage("ext:plume.image:gallery", 800, 600)
 	}, 800, 600)
 	ttExt.Frame()
 	ttExt.Close()
@@ -857,7 +857,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		pal.Reduced = true
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
-			adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
+			adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 				TabID:     7,
 				TabKey:    "ext:plume.side-chat:side-chat:side-42",
 				Kind:      kind,
@@ -919,7 +919,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		pal.Reduced = true
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
-			adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+			adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 				PageID: "ext:plume.ops:ops", Width: 240,
 			})
 		}, 240, 400)
@@ -970,7 +970,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		pal.Reduced = true
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
-			adapter.BuildRailPage(locales.Messages{}, "ext:plume.ops:ops", 1200, 720)
+			adapter.BuildRailPage("ext:plume.ops:ops", 1200, 720)
 		}, 1200, 720)
 		defer tt.Close()
 		tt.Frame()

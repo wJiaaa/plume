@@ -395,3 +395,45 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 	}
 	assertAnimCleanReactive(t, ttRed)
 }
+
+func TestAnimReadersNamedStringAndNilInputs(t *testing.T) {
+	type customText string
+
+	bg := s.Hex("#ffffff")
+	ink := s.Hex("#111111")
+	lit := s.Hex("#000000")
+
+	var (
+		heldNamed ui.Reader[string]
+		heldNil   ui.Reader[string]
+		nilFn     func() string
+		nilSig    *ui.Signal[string]
+	)
+
+	tt := ui.NewTester(func() {
+		heldNamed = PlumeHeldKey(customText("running"), 650*time.Millisecond, false)
+		heldNil = PlumeHeldKey(nilSig, 650*time.Millisecond, false)
+		ui.Column().Style(s.Width(280), s.Padding(8), s.Gap(6), s.Background(bg)).Children(func() {
+			PlumeSwapText("swap-named", customText("k-alpha"), customText("alpha-status"), 13, ink, lit, false, true)
+			PlumeSwapText("swap-nil", nilFn, nilSig, 13, ink, lit, false, true)
+			PlumeScrollText("scroll-named", customText("beta-title"), 13, 500, ink, false, true)
+			PlumeScrollText("scroll-nil", nilSig, 13, 500, ink, false, true)
+		})
+	}, 280, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	if got := heldNamed.Peek(); got != "running" {
+		t.Fatalf("PlumeHeldKey 传入具名 customText 期望 running，实际 %q", got)
+	}
+	if got := heldNil.Peek(); got != "" {
+		t.Fatalf("PlumeHeldKey 传入 nil *ui.Signal[string] 期望空串，实际 %q", got)
+	}
+	if !tt.HasText("alpha-status") {
+		t.Fatalf("PlumeSwapText 传入具名 customText 未渲染真实文案，texts=%v", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleText, "beta-title"); !ok {
+		t.Fatalf("PlumeScrollText 传入具名 customText 未写入真实文本标签")
+	}
+	assertAnimCleanReactive(t, tt)
+}

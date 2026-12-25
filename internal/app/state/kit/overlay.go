@@ -18,12 +18,9 @@ import (
 )
 
 const (
-	CommandMenuMaxWidth          = overlay.CommandMenuMaxWidth
-	CommandMenuDefaultWidth      = overlay.CommandMenuDefaultWidth
-	CommandMenuMaxHeight         = overlay.CommandMenuMaxHeight
-	CommandMenuCompactBreakpoint = overlay.CommandMenuCompactBreakpoint
-	CommandMenuSingleRowH        = overlay.CommandMenuSingleRowH
-	CommandMenuPadY              = overlay.CommandMenuPadY
+	CommandMenuMaxHeight  = overlay.CommandMenuMaxHeight
+	CommandMenuSingleRowH = overlay.CommandMenuSingleRowH
+	CommandMenuPadY       = overlay.CommandMenuPadY
 
 	DialogOverlayEpsilon float32 = 0.001
 )
@@ -97,8 +94,8 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	overlay.ConfirmDialog(spec)
 }
 
-// DialogActionButton 渲染弹窗底栏标准操作按钮，label 支持静态字符串与响应式读取器。
-func DialogActionButton[L ui.StringValue](key string, label L, tone DialogActionTone, disabled bool, onClick func()) {
+// DialogActionButton 渲染弹窗底栏标准操作按钮，label 接收响应式文案读取器。
+func DialogActionButton(key string, label func() string, tone DialogActionTone, disabled bool, onClick func()) {
 	overlay.DialogActionButton(key, label, tone, disabled, onClick)
 }
 

@@ -15,14 +15,12 @@ func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
 		name string
 		tr   ui.Transition
 	}{
-		{"Dialog", motion.DialogSpec().Transition},
-		{"CmdK", motion.CmdKSpec().Transition},
+		{"OverlayDialog", motion.OverlayDialog().Transition},
+		{"OverlayMenu", motion.OverlayMenu(motion.AnchorBottom).Transition},
 		{"Popover", motion.PopoverSpec().Transition},
 		{"Drawer", motion.DrawerSpec(false).Transition},
 		{"BackdropFade", motion.BackdropFadeSpec().Transition},
-		{"SmallFade", motion.SmallFadeSpec().Transition},
 		{"Collapse", motion.CollapseSpec().Transition},
-		{"TagPop", motion.TagPopSpec().Transition},
 		{"Toast", motion.ToastSpec().Transition},
 		{"HoverColors", motion.HoverColorsSpec().Transition},
 		{"Empty", ui.Transition{}},
@@ -38,25 +36,135 @@ func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
 	}
 }
 
-func TestSanitizeMotionStripsColorsWithoutMutatingInput(t *testing.T) {
-	for _, tc := range []struct {
+func TestMotionAttrDisablesColorOnlyTransitionWithoutFallback(t *testing.T) {
+	// 仅含 Colors/Shadow 的 Spec 经 MotionAttr 清洗后，所有绘制开关均为空，必须直接退化为 ui.Animate(nil)，
+	// 严禁把全零 ui.Transition 传给 MyGo 触发“默认启用全部绘制属性（含 Colors）”的颜色滞后回归。
+	cases := []struct {
 		name string
 		sp   motion.Spec
 	}{
-		{"Popover", motion.PopoverSpec()},
-		{"Dialog", motion.DialogSpec()},
-		{"CmdK", motion.CmdKSpec()},
-		{"Toast", motion.ToastSpec()},
-		{"TagPop", motion.TagPopSpec()},
-	} {
-		origColors := tc.sp.Transition.Colors
-		got := SanitizeMotion(tc.sp)
-		if got.Transition.Colors || got.Transition.Shadow {
-			t.Fatalf("%s: SanitizeMotion 必须关闭 Colors 与 Shadow: %+v", tc.name, got.Transition)
+		{
+			name: "ColorsOnly",
+			sp: motion.Spec{
+				Transition: ui.Transition{
+					Animation: ui.Animation{Duration: 400 * time.Millisecond, Ease: motion.EaseOut},
+					Colors:    true,
+				},
+			},
+		},
+		{
+			name: "HoverColorsSpec",
+			sp:   motion.HoverColorsSpec(),
+		},
+		{
+			name: "ColorsAndShadow",
+			sp:   motion.FieldFocusSpec(),
+		},
+		{
+			name: "ColorsOnlyWithEnterExit",
+			sp: motion.Spec{
+				Transition: ui.Transition{
+					Animation: ui.Animation{Duration: 400 * time.Millisecond, Ease: motion.EaseOut},
+					Colors:    true,
+				},
+				Enter:    s.Opacity(0),
+				Exit:     s.Opacity(0),
+				HasEnter: true,
+				HasExit:  true,
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			origColors := tc.sp.Transition.Colors
+			bgSig := ui.NewSignal(s.RGB(255, 255, 255))
+			tt := ui.NewTester(func() {
+				ui.Box().Key("target").Style(
+					s.Width(64), s.Height(64),
+					s.Background(bgSig.Get),
+					MotionAttr(tc.sp),
+				)
+			}, 64, 64)
+			defer tt.Close()
+			tt.Frame()
+			if tc.sp.Transition.Colors != origColors {
+				t.Fatalf("MotionAttr 不得原地修改入参 Spec")
+			}
+			if px := tt.Image().RGBAAt(32, 32); px.R != 255 || px.G != 255 || px.B != 255 {
+				t.Fatalf("初始像素应为纯白，got=%v", px)
+			}
+
+			bgSig.Set(s.RGB(0, 0, 0))
+			tt.Frame()
+			if px := tt.Image().RGBAAt(32, 32); px.R != 0 || px.G != 0 || px.B != 0 {
+				t.Fatalf("%s: 仅含 Colors/Shadow 的 Spec 经 MotionAttr 后不得产生颜色过渡，首帧应瞬切纯黑，got=%v", tc.name, px)
+			}
+			if tt.Animating() {
+				t.Fatalf("%s: 剥空后的 MotionAttr 必须返回 ui.Animate(nil) 且零动画帧", tc.name)
+			}
+			if u := tt.Untracked(); len(u) > 0 {
+				t.Fatalf("untracked signal reads: %v", u)
+			}
+			if st := tt.StaticEffects(); len(st) > 0 {
+				t.Fatalf("static effects: %v", st)
+			}
+		})
+	}
+}
+
+func TestLightboxChromeTransitionReducedMotionInstantSnap(t *testing.T) {
+	// 1. 静态规格契约：reduced=true 不得返回零时长（会被 MyGo 退化为 500ms Smooth 弹簧），必须以负时长关闭过渡。
+	sp := motion.LightboxChromeTransition(true)
+	if sp.Transition.Animation.Duration >= 0 || sp.Transition.ExitDuration >= 0 {
+		t.Fatalf("LightboxChromeTransition(true) 必须使用负时长禁用过渡，避免退化为 500ms Smooth 弹簧，got=%+v", sp.Transition)
+	}
+
+	// 2. 真实渲染入口：初始灯箱打开（reduced=false），随后热切换 reduced=true，下一次透明度变化/退场动作必须首帧瞬切到位。
+	reducedSig := ui.NewSignal(false)
+	showBarSig := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(0, 0, 0))).Children(func() {
+			ui.Show(showBarSig.Get, func() {
+				ui.Box().Key("lb-bar").Style(
+					s.Width(120), s.Height(40), s.Background(s.RGB(240, 40, 40)),
+					s.Dynamic(func() s.Attr {
+						return MotionAttr(motion.LightboxChromeTransition(reducedSig.Get()))
+					}),
+				)
+			})
+		})
+	}, 200, 100)
+	defer tt.Close()
+	tt.Frame()
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+
+	countRed := func() int {
+		img := tt.Image()
+		b := img.Bounds()
+		n := 0
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				px := img.RGBAAt(x, y)
+				if int(px.R) > 100 && int(px.R) > int(px.G)+40 {
+					n++
+				}
+			}
 		}
-		if tc.sp.Transition.Colors != origColors {
-			t.Fatalf("%s: SanitizeMotion 不得原地修改入参", tc.name)
-		}
+		return n
+	}
+	if before := countRed(); before < 1000 {
+		t.Fatalf("初始灯箱工具条应完整可见，redPixels=%d", before)
+	}
+
+	// 已打开状态下切换减弱动效，下一动作隐藏工具条：首帧必须立刻完全消失，无残影。
+	reducedSig.Set(true)
+	tt.Frame()
+	showBarSig.Set(false)
+	tt.Frame()
+	if left := countRed(); left != 0 {
+		t.Fatalf("已打开灯箱切换减弱动效后隐藏工具条应首帧瞬切消失，leftRedPixels=%d（存在退场拖尾/500ms 默认弹簧）", left)
 	}
 }
 
@@ -174,7 +282,7 @@ func TestResolveSmoothTransitionAndZeroLagHover(t *testing.T) {
 			ui.Box().Key("dlg").Style(
 				s.Width(200), s.Height(200),
 				s.Background(func() s.Color { return pal.Get().Shell }),
-				MotionAttr(motion.DialogSpec()),
+				MotionAttr(motion.PopoverSpec()),
 			)
 		})
 	}, 440, 220)

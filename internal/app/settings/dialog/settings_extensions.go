@@ -45,12 +45,12 @@ func (a *view) hasPluginSettings(pluginID string) bool {
 	return false
 }
 
-func (a *view) buildPluginSettingsBody(pluginID string, m locales.Messages) bool {
+func (a *view) buildPluginSettingsBody(pluginID string) bool {
 	p := a.pluginSlots()
 	if p == nil || p.BuildSettings == nil || !a.hasPluginSettings(pluginID) {
 		return false
 	}
-	p.BuildSettings(pluginID, m)
+	p.BuildSettings(pluginID)
 	return true
 }
 
@@ -366,7 +366,7 @@ func (a *view) buildPluginDrivenSettingsPage(m locales.Messages, pluginID, title
 			Title:    func() string { return title },
 			Subtitle: func() string { return intro },
 		})
-		if (!requireEnabled || a.isPluginEnabledForSettings(m, pluginID)) && a.buildPluginSettingsBody(pluginID, m) {
+		if (!requireEnabled || a.isPluginEnabledForSettings(m, pluginID)) && a.buildPluginSettingsBody(pluginID) {
 			return
 		}
 		ui.Row().Key("plugin-settings-disabled-"+pluginID).Style(

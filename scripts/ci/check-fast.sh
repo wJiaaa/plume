@@ -80,7 +80,9 @@ pkg_subpkgs=()
 need_smoke="${PLUME_FAST_SMOKE:-0}"
 pkg_touched=0
 shell_touched=0
+patch_regression_touched=0
 imports_gate_touched=0
+pitfalls_gate_touched=0
 layout_gate_touched=0
 concurrency_gate_touched=0
 readability_gate_touched=0
@@ -94,10 +96,17 @@ while IFS= read -r f; do
 		scripts/ci/check-imports.sh|scripts/ci/lib/check_imports.py|scripts/ci/lib/test_imports.py)
 			imports_gate_touched=1
 			;;
+		scripts/ci/check-mygo-pitfalls.sh|scripts/ci/lib/mygo_pitfalls_ast.go.tmpl|scripts/ci/lib/test_mygo_pitfalls.py)
+			pitfalls_gate_touched=1
+			;;
+		scripts/build/mygo-*.patch|scripts/build/mygo_locale.py|go.mod|internal/app/shell/locale_worker_test.go)
+			patch_regression_touched=1
+			;;
 		scripts/ci/check-package-layout.sh|scripts/ci/lib/check_package_layout.py|scripts/ci/lib/test_package_layout.py)
 			layout_gate_touched=1
 			;;
 		scripts/ci/lib/run_ast_checker.sh)
+			pitfalls_gate_touched=1
 			concurrency_gate_touched=1
 			readability_gate_touched=1
 			ui_comp_gate_touched=1
@@ -187,7 +196,7 @@ flush_tasks() {
 		log="${task_logs[$i]}"
 		if wait "${task_pids[$i]}"; then
 			case "$name" in
-				gofmt|check-imports|check-imports-selftest|check-theme|check-pitfalls|check-size|check-layout|check-layout-selftest|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|check-backend-contracts|check-backend-contracts-selftest|check-builtin-views|check-builtin-views-selftest|pkg-vet|race-changed)
+				gofmt|check-imports|check-imports-selftest|check-theme|check-pitfalls|check-pitfalls-selftest|check-size|check-layout|check-layout-selftest|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|check-backend-contracts|check-backend-contracts-selftest|check-builtin-views|check-builtin-views-selftest|pkg-vet|race-changed)
 					[ -s "$log" ] && cat "$log"
 					;;
 				mygo-vet)
@@ -198,6 +207,9 @@ flush_tasks() {
 					;;
 				smoke)
 					echo "OK  TestRegressionSmoke 真渲染冒烟通过"
+					;;
+				patch-regression)
+					echo "OK  patch-regression 通过（-tags=plume_mygo：locale_worker_test + TestRegressionSmoke + 补丁 UI 回归）"
 					;;
 				pkg-tests|internal-tests)
 					echo "OK  $name 通过"
@@ -269,12 +281,50 @@ run_smoke() {
 	fi
 }
 
+run_patch_regression() {
+	local shell_re='^(TestBackgroundLocaleReadDoesNotRemountWindow|TestConcurrentBackgroundTasksDuringLocaleSwitchNeverRemountsWindow|TestRegressionSmoke)'
+	local transcript_re='^(TestToolGroupExpand2xPixelsAboveNeverJitter|TestTranscriptDragSelectionAutoScrollsAndQuoteBarScrolls)$'
+	local preview_re='^TestPreviewMarkdownDragSelectionAutoScrollsAndQuoteBarScrolls$'
+	local markdown_re='^(TestInlineCodeSymmetricPaddingAfterCJKPunctuation|TestFileLinkUnderlineHoverAndTaskCheckboxRadius)$'
+
+	run_checked_patch_test() {
+		local pkg="$1"
+		local pat="$2"
+		local out
+		if [ "${#test_flags[@]}" -gt 0 ]; then
+			if ! out="$(CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test "${test_flags[@]}" -tags=plume_mygo -p "$TEST_P" -run "$pat" "$pkg" 2>&1)"; then
+				printf '%s\n' "$out" >&2
+				return 1
+			fi
+		else
+			if ! out="$(CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -tags=plume_mygo -p "$TEST_P" -run "$pat" "$pkg" 2>&1)"; then
+				printf '%s\n' "$out" >&2
+				return 1
+			fi
+		fi
+		if printf '%s\n' "$out" | grep -q "no tests to run"; then
+			echo "FAIL: patch-regression 未匹配到任何测试（pkg=${pkg}，pattern=${pat}）：" >&2
+			printf '%s\n' "$out" >&2
+			return 1
+		fi
+		printf '%s\n' "$out"
+	}
+
+	run_checked_patch_test "./internal/app/shell" "$shell_re"
+	run_checked_patch_test "./internal/app/chat/transcript" "$transcript_re"
+	run_checked_patch_test "./internal/app/panel/preview" "$preview_re"
+	run_checked_patch_test "./internal/ui/engines/markdown" "$markdown_re"
+}
+
 echo "==> [check-fast] 低载限流执行全部规范门禁、全仓 mygo vet 与改动子包单测（jobs=${MAX_JOBS}，-p ${TEST_P}）"
 
 # 1. 先跑极轻静态与 AST 红线（纯文件/缓存二进制扫描，毫秒级），再跑 Go 工具链与增量单测，避免 18 路瞬间打满本机。
 launch_task "gofmt" run_gofmt
 launch_task "check-theme" bash scripts/ci/check-theme-transitions.sh
 launch_task "check-pitfalls" bash scripts/ci/check-mygo-pitfalls.sh
+if [ "$pitfalls_gate_touched" -eq 1 ]; then
+	launch_task "check-pitfalls-selftest" bash scripts/ci/check-mygo-pitfalls.sh --self-test
+fi
 launch_task "check-size" bash scripts/ci/check-file-size.sh
 launch_task "check-layout" bash scripts/ci/check-package-layout.sh
 if [ "$layout_gate_touched" -eq 1 ]; then
@@ -317,7 +367,10 @@ if [ "$pkg_touched" -eq 1 ]; then
 	launch_task "pkg-vet" run_pkg_vet
 fi
 
-if [ "$need_smoke" -eq 1 ]; then
+if [ "$patch_regression_touched" -eq 1 ]; then
+	echo "-> 检测到 MyGo 补丁或 go.mod 改动：自动触发 -tags=plume_mygo 补丁与 UI 回归测试"
+	launch_task "patch-regression" run_patch_regression
+elif [ "$need_smoke" -eq 1 ]; then
 	launch_task "smoke" run_smoke
 fi
 
@@ -344,7 +397,7 @@ if [ "$failed" -ne 0 ]; then
 	exit 1
 fi
 
-if [ "$need_smoke" -eq 0 ]; then
+if [ "$need_smoke" -eq 0 ] && [ "$patch_regression_touched" -eq 0 ]; then
 	if [ "$clean_tree" -eq 1 ]; then
 		echo "SKIP TestRegressionSmoke（干净工作区；如需强跑可加 --smoke，全量测试在推送前由 make check 统一执行）"
 	else

@@ -318,7 +318,7 @@ func buildReportCopyButton(
 		return localeText("复制报告", "Copy report")
 	}
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key: key, Label: labelFn, Tooltip: func() string { return locales.CommonCopy() },
+		Key: key, Label: labelFn, Tooltip: locales.CommonCopy,
 		Tone: primitive.ToneBare, Radius: primitive.RadiusSM, Width: 22, Height: 22, Justify: s.Center,
 		ExtraStyle: []s.Attr{
 			s.Opacity(0), s.GroupHover(s.Opacity(1)), s.Focused(s.Opacity(1)), s.When(copiedSig, s.Opacity(1)),

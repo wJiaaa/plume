@@ -28,7 +28,7 @@ const (
 )
 
 // PanelTabMeta 返回外部插件通过 setTitle/setUnread 设置的面板动态标题与未读红点；多实例面板严格隔离专属键。
-func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string, _ locales.Messages) (stateplugins.PanelTabMeta, bool) {
+func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string) (stateplugins.PanelTabMeta, bool) {
 	if a == nil || a.cfg.Manager == nil || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return stateplugins.PanelTabMeta{}, false
 	}
@@ -94,7 +94,7 @@ func (a *ExternalUIAdapter) InterceptClosePanelTab(tabID int, kind string, confi
 }
 
 // BuildPanelTabOverlay 挂载外部插件面板关闭守卫的响应式原生确认对话框，遵循主题四红线与暗幕防误关契约。
-func (a *ExternalUIAdapter) BuildPanelTabOverlay(m locales.Messages) {
+func (a *ExternalUIAdapter) BuildPanelTabOverlay() {
 	if a == nil {
 		return
 	}
@@ -105,7 +105,7 @@ func (a *ExternalUIAdapter) BuildPanelTabOverlay(m locales.Messages) {
 		return a.closePrompt.Load()
 	}, func(prompt *panelClosePrompt) {
 		if prompt != nil {
-			a.renderPanelCloseOverlayModal(m, prompt)
+			a.renderPanelCloseOverlayModal(prompt)
 		}
 	})
 }
@@ -406,7 +406,7 @@ func (a *ExternalUIAdapter) BuildDeliveryRow(req stateplugins.DeliveryRowReq) {
 }
 
 // SelectionActions 返回外部插件声明的划选悬浮动作按钮，点击经 ui.rpc "slot.invoke" 路由；子窗格阻断透传防止泄露。
-func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq, _ locales.Messages) (out []stateplugins.SelectionActionItem) {
+func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq) (out []stateplugins.SelectionActionItem) {
 	if req.IsChild {
 		return nil
 	}
@@ -431,7 +431,7 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 }
 
 // QueueActions 返回外部插件声明的排队条扩展动作，点击经 ui.rpc "slot.invoke" 路由；子窗格阻断透传防止泄露。
-func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq, _ locales.Messages) (out []stateplugins.QueueActionItem) {
+func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq) (out []stateplugins.QueueActionItem) {
 	if req.IsChild {
 		return nil
 	}
@@ -452,7 +452,7 @@ func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq, _ loca
 }
 
 // CmdKEntries 返回外部插件静态声明的可执行槽位 Cmd+K 入口，点击统一经 ui.rpc "slot.invoke" 路由而非伪造 Revision。
-func (a *ExternalUIAdapter) CmdKEntries(sessionID string, _ locales.Messages) (out []stateplugins.PluginCmdKEntry) {
+func (a *ExternalUIAdapter) CmdKEntries(sessionID string) (out []stateplugins.PluginCmdKEntry) {
 	kinds := []pluginapi.UISlotKind{pluginapi.UISlotComposerItem, pluginapi.UISlotSessionToolbar}
 	if strings.TrimSpace(sessionID) != "" {
 		kinds = append(kinds, pluginapi.UISlotSessionMenuItem)

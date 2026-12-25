@@ -138,12 +138,37 @@ func OverlayBackdropExitOnly() Spec {
 	}
 }
 
-// OverlayAnim 返回供状态机或自定义显隐循环驱动的菜单开合 ui.Animation；
-// reduced 为真时显式返回 Duration: -1 瞬切，严防零值 ui.Animation{} 退化为 500ms 默认弹簧。
-func OverlayAnim(enter, reduced bool) ui.Animation {
+// LightboxChromeTransition 返回全屏灯箱顶栏、缩放条与翻页控件的 260ms 纯淡入淡出过渡（遵循三态 ReduceMotion）。
+// reduced 为 true 时以 ui.Transition 负时长短路关闭过渡并省略出入场样式，避免 MyGo 零时长退化为 500ms 默认弹簧。
+func LightboxChromeTransition(reduced bool) Spec {
 	if reduced {
-		return ui.Animation{Duration: -1}
+		return Spec{
+			Transition: ui.Transition{
+				Animation:    ui.Animation{Duration: -1},
+				Opacity:      true,
+				Pose:         true,
+				ExitDuration: -1,
+			},
+		}
 	}
+	return Spec{
+		Transition: ui.Transition{
+			Animation:    ui.Animation{Duration: DurationLightboxBackdrop, Ease: EaseOut},
+			Opacity:      true,
+			Pose:         true,
+			ExitDuration: DurationLightboxBackdrop,
+			ExitEase:     SatinBack,
+		},
+		Enter:    s.Opacity(0),
+		Exit:     s.Opacity(0),
+		HasEnter: true,
+		HasExit:  true,
+	}
+}
+
+// OverlayAnim 返回供状态机或自定义显隐循环驱动的菜单开合 ui.Animation（始终返回有效正时长）。
+// 因为 ui.NewAnimated/Animate 收到负时长会直接 panic，所以减弱动效瞬切须由调用方 Jump 或引擎减动效控制。
+func OverlayAnim(enter bool) ui.Animation {
 	if enter {
 		return ui.Animation{Duration: DurationOverlayIn, Ease: SatinOpen, NonMotion: true}
 	}

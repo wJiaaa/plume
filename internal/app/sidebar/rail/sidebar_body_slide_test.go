@@ -91,7 +91,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 				_, ok := sidebars[pageID]
 				return ok
 			},
-			BuildRailPageSidebar: func(_ locales.Messages, req stateplugins.PageSidebarReq) {
+			BuildRailPageSidebar: func(req stateplugins.PageSidebarReq) {
 				if sb, ok := sidebars[req.PageID]; ok {
 					sb.build(req)
 				}
@@ -487,9 +487,9 @@ func TestSidebarBodySlideDoesNotRemountLeavingPane(t *testing.T) {
 	fx := newSlideTestFixture(t, 2)
 	mounts := map[string]int{}
 	origBuild := fx.host.BuildRailPageSidebar
-	fx.host.BuildRailPageSidebar = func(m locales.Messages, req stateplugins.PageSidebarReq) {
+	fx.host.BuildRailPageSidebar = func(req stateplugins.PageSidebarReq) {
 		mounts[req.PageID]++
-		origBuild(m, req)
+		origBuild(req)
 	}
 
 	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
@@ -668,7 +668,7 @@ func TestSidebarBodySlideNoGhostOverlapOrLongBlank(t *testing.T) {
 	// 2. 真实渲染逐帧采样：把 PR 侧栏文字放在主页空白带下方，避免两层坐标重合误读对方墨迹，验证真实绘制结果无重影与长空白。
 	const sidebarW = float32(248)
 	fx := newSlideTestFixture(t, 1)
-	fx.host.BuildRailPageSidebar = func(_ locales.Messages, req stateplugins.PageSidebarReq) {
+	fx.host.BuildRailPageSidebar = func(req stateplugins.PageSidebarReq) {
 		ui.Column().Key(req.KeyPrefix+"slide-ghost-"+req.PageID).Style(s.Grow(1), s.Width(s.Fill), s.Padding(8, 10)).Children(func() {
 			if req.PageID == testSidebarShortcutPullRequests {
 				// 合入默认逻辑分组节头后默认侧栏内容更高，将验影文字放到下方空白带以避免误读旧层墨迹。
