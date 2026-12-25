@@ -252,7 +252,7 @@ func (a *view) buildSidebarShortcutRow(
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, reducedFn)
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}, reducedFn)
 
 	shell.Children(func() {
 		var consumeGesture func() bool

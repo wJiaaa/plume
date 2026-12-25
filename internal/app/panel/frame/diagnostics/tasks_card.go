@@ -223,7 +223,6 @@ func buildStopButton(st *statediag.JobsPanelState, host TasksHost, bridge *tasks
 
 func buildForceKillButton(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, jobID string, ic Icons, busy func() bool) {
 	pal := theme.Reader()
-	danger := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:      "diag-job-kill-" + jobID,
 		Label:    locales.DiagForceKill,
@@ -247,7 +246,7 @@ func buildForceKillButton(st *statediag.JobsPanelState, host TasksHost, bridge *
 			}
 		},
 		Children: func(primitive.InteractiveState) {
-			ui.Icon(ic.ForceKill).Style(s.Width(13), s.Height(13), s.TextColor(danger))
+			ui.Icon(ic.ForceKill).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Danger))
 		},
 	})
 }
@@ -273,7 +272,6 @@ func buildJobSubLines(
 	isExpanded func() bool,
 	live bool,
 ) {
-	pal := theme.Reader()
 	reduced := host.reducedFn()
 	if live {
 		cache := st.OutputCacheFor(jobID)
@@ -309,7 +307,7 @@ func buildJobSubLines(
 	}
 	ui.Show(func() bool { return errText() != "" }, func() {
 		ui.Box().Key("diag-job-err-"+jobID).Style(s.Width(s.Fill), s.Padding(0, theme.Space12, theme.Space8, rowIndent)).Children(func() {
-			ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
+			ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
@@ -322,7 +320,6 @@ func buildJobEndpoints(
 	ic Icons,
 ) {
 	pal := theme.Reader()
-	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	type epEntry struct {
 		idx int
 		ep  bgjobs.ServiceEndpoint
@@ -387,7 +384,7 @@ func buildJobEndpoints(
 					},
 					OnClick: onClick,
 					Children: func(primitive.InteractiveState) {
-						ui.Text(addr).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
+						ui.Text(addr).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					},
 				})
 				ui.Spacer()

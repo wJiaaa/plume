@@ -24,6 +24,8 @@
 //	P20 [Wave 1] 严禁在 internal/app/state/kit/ 之外直调 editor.DiffView(...)（防止污染整窗 langInBody）
 //	P21 [Wave 1] 严禁为无参多语函数套一层冗余闭包 func() string { return locales.Xxx() }
 //	P22 [Wave 1] 严禁回流 Wave 1 已物理删除的旧符号，严禁在 tokens/motion/value_readers.go 之外手写 BoolValue/StringValue type-switch
+//	P23 [Wave 2A] 严禁在 internal/ui/tokens/** 新增包级 map[*ui.Context]/map[*ui.Theme] 全局注册表，严禁回流 Wave 2A 已删旧符号
+//	P24 [Wave 2A] 严禁开启 DisableAutoDimming: true（破坏空态发送钮与原生输入框禁用变暗），严禁向 AnimationFrameRate 传 <=0
 package main
 
 import (
@@ -122,6 +124,21 @@ var wave1BannedSymbols = map[string]string{
 	"paintThinkingOrbFrame":  "无生产调用的旧思考球绘制转发已删除",
 	"findNSWindowByTitle":    "macOS 截图窗口已改用原生 w.NativeHandle()",
 	"mygoWindowAdapter":      "screenhost 透明窗口转发适配器已删除",
+}
+
+// wave2ABannedSymbols 是 Wave 2A 已彻底物理删除的主题/动效/焦点环旧符号，全仓禁止再次引入或引用。
+var wave2ABannedSymbols = map[string]string{
+	"windowBindings":   "已迁至 ui.ThemeKey[ui.Reader[...]]，严禁回流全局上下文锁表",
+	"windowSyncers":    "旧测试主题同步器全局表已删除",
+	"syncersMu":        "旧测试主题同步器全局锁已删除",
+	"windowSyncerFor":  "旧测试主题同步器查找函数已删除",
+	"motionBindings":   "已迁至 motion.Attach / ThemeKey[Reader]，严禁回流全局锁表",
+	"ApplyFocusRing":   "默认焦点环已收口至 BuildUITheme，隐藏焦点环请直调 .FocusRing(false)",
+	"FocusVisibleAttr": "死焦点环样式属性已删除",
+	"CaptureScope":     "已由 ThemedBox / ThemeKey 原生向下透传替代",
+	"LiveHoverWith":    "无生产调用的主题包装已删除",
+	"scopedStack":      "旧全局主题作用域栈已删除",
+	"scopedThemes":     "旧全局主题作用域表已删除",
 }
 
 var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
@@ -498,6 +515,22 @@ func isZeroIntLit(expr ast.Expr) bool {
 	return false
 }
 
+func isTrueIdent(expr ast.Expr) bool {
+	if p, ok := expr.(*ast.ParenExpr); ok {
+		return isTrueIdent(p.X)
+	}
+	id, ok := expr.(*ast.Ident)
+	return ok && id.Name == "true"
+}
+
+func isUIContextOrThemePtr(expr ast.Expr, imp importCtx) bool {
+	star, ok := expr.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	return isUIIdent(star.X, "Context", imp) || isUIIdent(star.X, "Theme", imp)
+}
+
 func isNegativeExpr(expr ast.Expr) bool {
 	switch x := expr.(type) {
 	case *ast.ParenExpr:
@@ -598,6 +631,7 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 	themePkg := inThemePkg(rel)
 	inKitDir := rel == "internal/app/state/kit" || strings.HasPrefix(rel, "internal/app/state/kit/")
 	inAgentPlan := rel == "internal/ui/molecules/agentplan" || strings.HasPrefix(rel, "internal/ui/molecules/agentplan/")
+	inTokensDir := rel == "internal/ui/tokens" || strings.HasPrefix(rel, "internal/ui/tokens/")
 	// 仅放行全仓唯一规范实现 value_readers.go 与刻意不依赖 tokens/motion 的独立 markdown/view.go（已用 reflect.ValueOf 支持具名类型）。
 	isValueReadersFile := rel == "internal/ui/tokens/motion/value_readers.go" || rel == "internal/ui/engines/markdown/view.go"
 
@@ -625,10 +659,47 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 			if reason, banned := wave1BannedSymbols[x.Name]; banned {
 				add(x.Pos(), fmt.Sprintf("P22 禁止重新引入 Wave 1 已清理旧符号 %s（%s）", x.Name, reason))
 			}
+			if reason, banned := wave2ABannedSymbols[x.Name]; banned {
+				add(x.Pos(), fmt.Sprintf("P23 禁止重新引入 Wave 2A 已清理旧符号 %s（%s）", x.Name, reason))
+			}
 			if inAgentPlan && x.Name == "DraftMode" {
 				add(x.Pos(), "P22 禁止在 agentplan 重新引入已废弃的 DraftMode（唯一草案态为 StatusDraft）")
 			}
+		case *ast.MapType:
+			// P23: 禁止在 internal/ui/tokens/** 重新引入 map[*ui.Context] / map[*ui.Theme] 上下文全局注册表
+			if inTokensDir && isUIContextOrThemePtr(x.Key, imp) {
+				add(x.Pos(), "P23 禁止在 internal/ui/tokens/** 引入以 *ui.Context/*ui.Theme 为键的全局注册表，请统一使用 ui.ThemeKey[ui.Reader[...]]")
+			}
+		case *ast.KeyValueExpr:
+			// P24: 禁止在结构体字面量中开启 DisableAutoDimming: true
+			if k, ok := x.Key.(*ast.Ident); ok && k.Name == "DisableAutoDimming" && isTrueIdent(x.Value) {
+				add(x.Pos(), "P24 严禁开启 DisableAutoDimming: true（会破坏空态发送钮与原生输入框禁用变暗）")
+			}
+		case *ast.AssignStmt:
+			// P24: 禁止赋值 *.DisableAutoDimming = true
+			if x.Tok == token.ASSIGN && len(x.Lhs) == len(x.Rhs) {
+				for i, lhs := range x.Lhs {
+					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "DisableAutoDimming" && isTrueIdent(x.Rhs[i]) {
+						add(lhs.Pos(), "P24 严禁赋值 DisableAutoDimming = true（会破坏空态发送钮与原生输入框禁用变暗）")
+					}
+				}
+			}
 		case *ast.CallExpr:
+			// P23: 禁止调用已废弃的 theme.With / markdownstyle.With / theme.ApplyContext
+			if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok {
+					if (id.Name == "theme" || id.Name == "markdownstyle") && sel.Sel.Name == "With" {
+						add(x.Pos(), fmt.Sprintf("P23 禁止重新引入已删除的 %s.With(...)，请改用 theme.ThemedBox + ThemeKey Attach", id.Name))
+					}
+					if id.Name == "theme" && strings.HasPrefix(sel.Sel.Name, "ApplyContext") {
+						add(x.Pos(), fmt.Sprintf("P23 禁止重新引入已删除的 theme.%s(...) 测试回退链", sel.Sel.Name))
+					}
+				}
+				// P24: 禁止向 AnimationFrameRate 传 <= 0（MyGo 会退化为全刷新率 AnimationFrame）
+				if sel.Sel.Name == "AnimationFrameRate" && len(x.Args) == 1 && (isZeroIntLit(x.Args[0]) || isNegativeExpr(x.Args[0])) {
+					add(x.Pos(), "P24 禁止向 Painter.AnimationFrameRate(...) 传 <= 0（MyGo 会退化为全刷新率），减动效请直接跳过申请帧")
+				}
+			}
 			if uiScope {
 				if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "BackdropFade" {
 					backdropLines = append(backdropLines, fset.Position(x.Pos()).Line)
@@ -1273,5 +1344,5 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("OK  check-mygo-pitfalls: 已用 Go AST 检查 %d 个生产文件（跳过 %d 个生成文件），零 MyGo 高危 API 陷阱与 Wave 1 回流违规。\n", totalChecked, totalSkipped)
+	fmt.Printf("OK  check-mygo-pitfalls: 已用 Go AST 检查 %d 个生产文件（跳过 %d 个生成文件），零 MyGo 高危 API 陷阱与 Wave 1/2A 回流违规。\n", totalChecked, totalSkipped)
 }

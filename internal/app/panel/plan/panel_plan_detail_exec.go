@@ -253,7 +253,7 @@ func (a *view) buildExecStepHeadCard(keyPrefix string, rc planReactiveColors, sn
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
 				ui.Text(func() string { return snapMemo.Get().step.Title }).Style(
 					s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.35),
-					s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.Width(s.Fill), s.MinWidth(0),
 				)
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(6)).Children(func() {
 					planPillBadge(keyPrefix+"-pos", func() string {
@@ -271,7 +271,7 @@ func (a *view) buildExecStepHeadCard(keyPrefix string, rc planReactiveColors, sn
 						ui.Row().Style(s.Height(theme.HeightXS), s.Padding(0, 4), s.Gap(4), s.Align(s.Center)).Children(func() {
 							ui.Icon(icons.Clock).Style(s.Width(11), s.Height(11), s.TextColor(rc.inkFaint), s.NoShrink(true))
 							ui.Text(func() string { return formatPlanDuration(snapMemo.Get().step.DurationSec) }).Style(
-								s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(rc.inkMuted), s.SingleLine(true),
+								s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 							)
 						})
 					})
@@ -293,14 +293,14 @@ func (a *view) buildExecStepErrorCard(keyPrefix, stepID string, rc planReactiveC
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-			ui.Icon(icons.CircleAlert).Style(s.Width(14), s.Height(14), s.TextColor(rc.danger), s.NoShrink(true))
+			ui.Icon(icons.CircleAlert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 			ui.Text(func() string { return msgsFn().PlanNodeErrorHeading() }).Style(
-				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.TextColor(rc.danger), s.SingleLine(true),
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Danger), s.SingleLine(true),
 			)
 		})
 		ui.Show(func() bool { return strings.TrimSpace(snapMemo.Get().step.Error) != "" }, func() {
 			ui.Text(func() string { return snapMemo.Get().step.Error }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(rc.ink), s.Width(s.Fill), s.MinWidth(0),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.Text), s.Width(s.Fill), s.MinWidth(0),
 			)
 		})
 		if a.host.OnRetryStep != nil || a.host.OnSkipStep != nil {
@@ -347,15 +347,15 @@ func (a *view) buildExecStepDesignCard(
 		ui.DynamicOn(notesKey.Get, func(_ string) {
 			sn := ui.Untrack(snapMemo.Get)
 			if strings.TrimSpace(sn.step.Note) != "" {
-				ui.Text(sn.step.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(rc.inkMuted), s.Width(s.Fill))
+				ui.Text(sn.step.Note).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted), s.Width(s.Fill))
 			}
 			if strings.TrimSpace(sn.step.DetailMarkdown) == "" && sn.summary != "" && sn.summary != strings.TrimSpace(sn.step.Note) {
-				ui.Text(sn.summary).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(rc.ink), s.Width(s.Fill))
+				ui.Text(sn.summary).Style(s.FontSize(theme.FontBody), s.LineHeight(1.55), s.TextColor(s.Palette.Text), s.Width(s.Fill))
 			}
 			for idx, cm := range sn.step.Comments {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(5, 6), s.Gap(6), s.Align(s.Start)).Children(func() {
 					ui.Text(fmt.Sprintf("#%d", idx+1)).Style(s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.TextColor(rc.inkFaint), s.NoShrink(true))
-					ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(rc.inkMuted), s.Grow(1), s.MinWidth(0))
+					ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 				})
 			}
 		})

@@ -117,10 +117,10 @@ func (a *view) buildThreadFoldedBadge(children []session.Summary, reduced bool) 
 	ui.Box().Style(
 		s.Height(16), s.MinWidth(18), s.Padding(0, 6), s.Radius(8), s.NoShrink(true),
 		s.Justify(s.Center), s.Align(s.Center),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(0.10) })),
+		s.Background(s.Palette.Text.Alpha(0.10)),
 	).Children(func() {
 		ui.Text(fmt.Sprintf("%d", len(children))).Style(
-			s.FontSize(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true),
+			s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 		)
 	})
 }

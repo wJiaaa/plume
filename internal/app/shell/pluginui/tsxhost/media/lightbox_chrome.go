@@ -121,7 +121,7 @@ func (ctrl *plumeLightboxCtrl) buildChromeBars(zoomIn, zoomOut func()) {
 					},
 					Children: func(_ primitive.InteractiveState) {
 						ui.Show(ctrl.copiedFn, func() {
-							ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })))
+							ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Success))
 						}, func() {
 							action.AnimatedIconGroup(key+"-copy-ic", icons.Copy, 15, plumeLBWhite)
 						})

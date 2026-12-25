@@ -140,10 +140,9 @@ func TestTodoCardParallelSevenSubagentsFullTraceHistoryAndFooterPause(t *testing
 	a.Prefs.TodoPosition = "transcript"
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-				BuildTranscriptTodoCard(a, host, view)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
+			BuildTranscriptTodoCard(a, host, view)
 		})
 	}, 620, 760)
 	tt.Frame()

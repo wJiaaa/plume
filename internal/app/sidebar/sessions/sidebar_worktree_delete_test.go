@@ -205,10 +205,9 @@ func TestSessionDeleteDialogButtonsRightAlignedAndInsideClickShielded(t *testing
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			v.buildSessionDeleteDialog(a.MainWindow())
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		v.buildSessionDeleteDialog(a.MainWindow())
 	}, 640, 480)
 	defer tester.Close()
 	tester.Frame()

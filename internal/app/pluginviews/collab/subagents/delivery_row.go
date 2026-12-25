@@ -289,8 +289,8 @@ func deliveryLabelAttrs(r ui.Reader[theme.Palette]) []s.Attr {
 	}
 }
 
-func deliveryFailAttrs(r ui.Reader[theme.Palette]) []s.Attr {
-	return []s.Attr{s.FontSize(theme.FontLabel), s.TextColor(palDanger(r)), s.SingleLine(true), s.NoShrink(true)}
+func deliveryFailAttrs() []s.Attr {
+	return []s.Attr{s.FontSize(theme.FontLabel), s.TextColor(s.Palette.Danger), s.SingleLine(true), s.NoShrink(true)}
 }
 
 func buildDeliveryFlowDot(r ui.Reader[theme.Palette]) {
@@ -410,7 +410,7 @@ func buildGenericDeliveryRow(r ui.Reader[theme.Palette], key string, snapMemo *u
 			sn := snapMemo.Get()
 			return firstNonEmpty(sn.Summary, sn.Body, sn.DeliveryKind, localeText("后台任务已回报", "Background delivery received"))
 		}).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(palMuted(r)),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 			s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 		)
 	})
@@ -521,7 +521,7 @@ func buildSingleDeliveryContent(
 					return ""
 				}
 				return deliveryEntryOutcomeText(entries[0])
-			}).Style(deliveryFailAttrs(r)...)
+			}).Style(deliveryFailAttrs()...)
 		})
 		buildDeliveryChevron(r)
 	})
@@ -598,7 +598,7 @@ func buildMultiDeliveryContent(
 		ui.Show(func() bool { return failedCountMemo.Get() > 0 }, func() {
 			ui.Text(func() string {
 				return fmt.Sprintf(localeText("%d 个出错", "%d failed"), failedCountMemo.Get())
-			}).Style(deliveryFailAttrs(r)...)
+			}).Style(deliveryFailAttrs()...)
 		})
 		buildDeliveryChevron(r)
 	})

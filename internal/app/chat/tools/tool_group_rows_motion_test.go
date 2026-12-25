@@ -83,12 +83,11 @@ func b3NewGroupTester(t *testing.T, groupKey string, initMembers []state.ToolGro
 	sv := &state.SessionView{GroupExpanded: map[string]bool{groupKey: true}}
 	sig := ui.NewSignalFunc(initMembers, nil)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				chattools.BuildToolGroupLive(a, &chattools.Host{}, sv, groupKey, sig.Get, func() bool { return live })
-				ui.Box().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
-					ui.Text("SENTINEL").Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			chattools.BuildToolGroupLive(a, &chattools.Host{}, sv, groupKey, sig.Get, func() bool { return live })
+			ui.Box().Style(s.Width(s.Fill), s.Padding(8, 0, 0, 0)).Children(func() {
+				ui.Text("SENTINEL").Style(s.FontSize(13), s.TextColor(p.Ink), s.SingleLine(true))
 			})
 		})
 	}, 520, 440)

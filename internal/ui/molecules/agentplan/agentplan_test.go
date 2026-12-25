@@ -98,16 +98,15 @@ func TestAgentPlanAllSixStatesDualThemeAndActions(t *testing.T) {
 			})
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-						Card(Options{
-							Key:      "arc-plan",
-							Snapshot: func() Snapshot { return *snapSig.Get() },
-							Callbacks: Callbacks{
-								OnRetryStep: func(id string) { retriedID = id },
-								OnSkipStep:  func(id string) { skippedID = id },
-							},
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+					Card(Options{
+						Key:      "arc-plan",
+						Snapshot: func() Snapshot { return *snapSig.Get() },
+						Callbacks: Callbacks{
+							OnRetryStep: func(id string) { retriedID = id },
+							OnSkipStep:  func(id string) { skippedID = id },
+						},
 					})
 				})
 			}, 560, 560)
@@ -233,13 +232,12 @@ func TestAgentPlanZeroRebuildCheckDrawProgressSpringAndAgentGlow(t *testing.T) {
 	})
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-				Card(Options{
-					Key:      "live-plan",
-					Open:     openSig,
-					Snapshot: func() Snapshot { return *snapSig.Get() },
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
+			Card(Options{
+				Key:      "live-plan",
+				Open:     openSig,
+				Snapshot: func() Snapshot { return *snapSig.Get() },
 			})
 		})
 	}, 520, 420)
@@ -429,10 +427,9 @@ func TestAgentPlanDoneCheckInkIgnoresAccent(t *testing.T) {
 			Steps:  []Step{{ID: "1", Title: "Done step", State: StepDone, DurationSec: 9}},
 		})
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-					Card(Options{Key: "glyph-ink", Snapshot: func() Snapshot { return *snapSig.Get() }})
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
+				Card(Options{Key: "glyph-ink", Snapshot: func() Snapshot { return *snapSig.Get() }})
 			})
 		}, 520, 200)
 		tt.Frame()

@@ -262,7 +262,7 @@ func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]stri
 	para.Style(
 		s.FontSize(fontSize),
 		s.LineHeight(lineHeight),
-		s.TextColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.Ink })),
+		s.TextColor(s.Palette.Text),
 	)
 	return para, copyMap
 }

@@ -415,8 +415,6 @@ func (a *view) toggleArchivedSelected(sessionID string) {
 
 type archivedPalette struct {
 	r        ui.Reader[theme.Palette]
-	ink      func() s.Color
-	inkMuted func() s.Color
 	inkFaint func() s.Color
 	accent   func() s.Color
 	lineSoft func() s.Color
@@ -427,8 +425,6 @@ func newArchivedPalette() archivedPalette {
 	r := theme.Reader()
 	return archivedPalette{
 		r:        r,
-		ink:      theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink }),
-		inkMuted: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }),
 		inkFaint: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint }),
 		accent:   theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent }),
 		lineSoft: theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft }),

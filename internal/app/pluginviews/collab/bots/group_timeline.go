@@ -160,7 +160,6 @@ func (t *timeline) build() {
 }
 
 func (t *timeline) buildEmpty() {
-	r := theme.Reader()
 	ws, gid := t.p.ws, t.c.gid
 	ui.Column().Key("bots-tl-empty-"+gid).Style(
 		s.Width(s.Fill), s.Padding(72, 0, 24, 0), s.Align(s.Center), s.Gap(theme.Space12),
@@ -169,11 +168,11 @@ func (t *timeline) buildEmpty() {
 			emptyPileSize, func(cur theme.Palette) s.Color { return cur.WindowBg })
 		ui.Text(func() string { return ws.readGroup(gid).Name }).Style(
 			s.FontSize(16), s.FontWeight(theme.WeightSemibold), s.TextAlign(s.Center),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 		ui.Text(locales.BotsGroupEmpty).Style(
 			s.FontSize(theme.FontSmall), s.TextAlign(s.Center),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 	})
 }
@@ -197,7 +196,6 @@ func (t *timeline) buildTimelineSeg(sg timelineSeg) {
 
 // buildNotice 渲染插件的系统提示：居中一行淡色字。「要把 X 加进工作项目吗」还在等回答时，下面给「加入」「不用」两个按钮。
 func (t *timeline) buildNotice(m groupMessage) {
-	r := theme.Reader()
 	ws, c, key := t.p.ws, t.c, t.msgKey(m.Seq)
 	name := func() string { return ws.projectName(c.gid, m.Project) }
 	var text func() string
@@ -214,7 +212,7 @@ func (t *timeline) buildNotice(m groupMessage) {
 	})).Children(func() {
 		ui.Text(text).Style(
 			s.FontSize(theme.FontLabel), s.TextAlign(s.Center),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		if m.Notice != noticeProjectSuggest {
 			return
@@ -467,12 +465,12 @@ func (t *timeline) buildReplySeg(segID uint64) {
 				})).Children(func() {
 					ui.Text(name).Style(
 						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					ui.Show(func() bool { return readHead().hasMsg && readHead().project != "" }, func() {
 						ui.Text(func() string { return "· " + ws.projectName(c.gid, readHead().project) }).Key(headKey+"-project").Style(
 							s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 						)
 					})
 					ui.Show(func() bool {

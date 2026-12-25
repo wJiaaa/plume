@@ -355,7 +355,7 @@ func renderInlineInput(
 	ui.Row().Key(inPrefix + "-inline").Style(rowAttrs...).Children(func() {
 		if iconName != "" {
 			ui.Icon(icons.ByName(iconName)).Style(
-				s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, colorInkMuted)), s.NoShrink(true),
+				s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 			)
 		}
 		ti := ui.TextInputBase(valSig).Placeholder(placeholderFn)
@@ -381,7 +381,7 @@ func renderInlineInput(
 			Style(
 				s.Grow(1), s.MinWidth(0),
 				s.FontSize(theme.FontBody),
-				s.TextColor(theme.ColorOf(r, colorInk)),
+				s.TextColor(s.Palette.Text),
 				s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
 			).
 			ContextMenu(theme.EditContextMenu).
@@ -443,7 +443,7 @@ func renderSingleLineInput(
 			Style(
 				s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
 				s.FontSize(theme.FontControl),
-				s.TextColor(theme.ColorOf(r, colorInk)),
+				s.TextColor(s.Palette.Text),
 				s.Grow(1), s.MinWidth(0),
 			).
 			ContextMenu(theme.EditContextMenu).
@@ -571,7 +571,7 @@ func renderMultilineInput(
 			Style(
 				s.Width(s.Fill), s.MinHeight(52), s.MaxHeight(140),
 				s.FontSize(theme.FontControl), s.LineHeight(1.55),
-				s.TextColor(theme.ColorOf(r, colorInk)), s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
+				s.TextColor(s.Palette.Text), s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
 			).
 			ContextMenu(theme.EditContextMenu).
 			OnFocus(func(in bool) {
@@ -597,13 +597,9 @@ func mapActionTone(st uischema.ActionStyle) action.ButtonTone {
 	}
 }
 
-func colorInk(cur theme.Palette) s.Color      { return cur.Ink }
-func colorInkMuted(cur theme.Palette) s.Color { return cur.InkMuted }
 func colorInkFaint(cur theme.Palette) s.Color { return cur.InkFaint }
-func colorDanger(cur theme.Palette) s.Color   { return cur.Danger }
 func colorAccent(cur theme.Palette) s.Color   { return cur.Accent }
 func colorCard(cur theme.Palette) s.Color     { return cur.Card }
-func colorLine(cur theme.Palette) s.Color     { return cur.Line }
 func colorLineSoft(cur theme.Palette) s.Color { return cur.LineSoft }
 
 func settingsCardStyle(r ui.Reader[theme.Palette]) s.Attr {

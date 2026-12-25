@@ -154,6 +154,7 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 	h.app = newSettingsApp(t, t.TempDir(), state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
 	h.tester = ui.NewTesterWith(func() {
 		h.app.winCtx = ui.Current()
+		h.app.BindWindowMotion(h.app.winCtx)
 		palRes := theme.NewResolver(func() theme.Target {
 			_ = h.app.Signals.Watch(kit.DomainTheme)
 			_ = h.app.Signals.Watch(kit.DomainSettings)
@@ -161,7 +162,7 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 				Dark:     h.app.appearanceHost.ResolvedDarkTarget(),
 				Accent:   state.AccentPresets[0].Color,
 				Contrast: 0.5,
-				Reduced:  h.app.ReduceMotion(),
+				Reduced:  h.app.WatchReduceMotion(),
 			}
 		})
 		theme.Bind(palRes)

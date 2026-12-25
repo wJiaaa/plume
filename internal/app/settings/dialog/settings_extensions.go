@@ -358,7 +358,6 @@ func (a *view) isPluginEnabledForSettings(m locales.Messages, pluginID string) b
 
 func (a *view) buildPluginDrivenSettingsPage(m locales.Messages, pluginID, title, intro, disabledMsg string, icon *ui.SVG, requireEnabled bool) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key("plugin-settings-page-"+pluginID).Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
 		kit.SettingsPageHeader(table.PageHeaderSpec{
 			Key:      "plugin-settings-header-" + pluginID,
@@ -374,7 +373,7 @@ func (a *view) buildPluginDrivenSettingsPage(m locales.Messages, pluginID, title
 			table.SectionCardStyle(r),
 		).Children(func() {
 			ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
-			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+			ui.Text(disabledMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
 				Key:   "plugin-open-plugins-" + pluginID,
 				Label: func() string { return m.SettingsAgentsOpenPlugins() },

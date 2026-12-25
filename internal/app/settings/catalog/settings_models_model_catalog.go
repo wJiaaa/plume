@@ -32,9 +32,7 @@ func (a *view) buildModelCatalogFill(
 	querySig := ui.NewSignal(d.CatalogQuery)
 	scrollSt := kit.EnsureScroll(&d.CatalogScroll)
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	hasSearchResults := ui.NewMemo(func() bool {
 		q := strings.TrimSpace(querySig.Get())
@@ -51,7 +49,7 @@ func (a *view) buildModelCatalogFill(
 			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line))
 		}),
 	).Children(func() {
-		ui.Text(m.CatalogFill()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+		ui.Text(m.CatalogFill()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 		ui.Text(m.CatalogFillDetail()).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkFaint))
 		form.TextField(form.TextFieldSpec{
 			BoxKey:      "medit-catalog-box",
@@ -90,7 +88,7 @@ func (a *view) buildModelCatalogFill(
 			}
 		})
 		ui.Show(missingResults, func() {
-			ui.Text(m.CatalogMissing()).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.Padding(theme.Space4, 0))
+			ui.Text(m.CatalogMissing()).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.Padding(theme.Space4, 0))
 		})
 		ui.Show(hasSearchResults, func() {
 			layout.NativeScroll("medit-catalog-scroll", scrollSt, layout.NativeScrollOptions{
@@ -124,8 +122,6 @@ func buildCatalogResultRow(
 	m locales.Messages,
 ) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	price := m.CatalogNoPrice()
 	if entry.Model.InputPrice != nil && entry.Model.OutputPrice != nil {
 		price = m.CatalogPrice(strconv.FormatFloat(*entry.Model.InputPrice, 'f', -1, 64), strconv.FormatFloat(*entry.Model.OutputPrice, 'f', -1, 64))
@@ -165,8 +161,8 @@ func buildCatalogResultRow(
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-				ui.Text(prefix+entry.Model.ID).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.MinWidth(0))
-				ui.Text(detail).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.MinWidth(0))
+				ui.Text(prefix+entry.Model.ID).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.MinWidth(0))
+				ui.Text(detail).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.MinWidth(0))
 			})
 		},
 	})

@@ -78,15 +78,10 @@ func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
 		return a.app.Prefs.UsePointerCursorEnabled()
 	}))
 	if a.host.ResolvedDarkTarget == nil && a.host.ResolvedThemePalette != nil {
-		memo := ui.NewMemo(func() theme.Palette {
+		return ui.NewMemo(func() theme.Palette {
 			a.app.Signals.Watch(kit.DomainTheme)
 			return a.host.ResolvedThemePalette()
 		})
-		ui.Effect(func() {
-			p := memo.Get()
-			anim.ApplyPlumeThemeContextWithFont(p, a.app.Prefs.UiFontStackFor(p.DarkMix >= 0.5))
-		})
-		return memo
 	}
 	return kit.NewThemeResolver(func() kit.ThemeTarget {
 		a.app.Signals.Watch(kit.DomainTheme)
@@ -193,6 +188,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	swScope.BindOverlaysDomainBridge()
 	c := ui.Current()
 	anim.BindWindowScrollClaim(c)
+	a.app.BindWindowMotion(c)
 
 	palReader := a.windowPaletteReader()
 	a.app.BindPopoutWindowAppearance(palReader)
@@ -222,7 +218,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 		h, _ := a.popoutHeaderChrome(barReader.Get())
 		return h
 	}
-	reducedFn := func() bool { return a.app.ReduceMotion() || palReader.Get().Reduced }
+	reducedFn := theme.ReducedOf(palReader)
 	navStartXAnim := anim.NewNavStartXAnimated(func() float32 {
 		_, ch := a.popoutHeaderChrome(barReader.Get())
 		return ch.NavStartX

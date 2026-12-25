@@ -333,8 +333,6 @@ func (st *settingsViewState) pickRootDir() {
 }
 
 func (st *settingsViewState) buildSettingsConfigCard(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	inputShellAttr := theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -353,10 +351,10 @@ func (st *settingsViewState) buildSettingsConfigCard(r ui.Reader[theme.Palette])
 		// 1. 工作树存放目录
 		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(wtLocFn(locales.Messages.WtSettingsRootLabel)).Style(
-				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 			)
 			ui.Text(wtLocFn(locales.Messages.WtSettingsRootDesc)).Style(
-				s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted),
+				s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 			)
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Row().Style(
@@ -410,10 +408,10 @@ func (st *settingsViewState) buildSettingsConfigCard(r ui.Reader[theme.Palette])
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(wtLocFn(locales.Messages.WtSettingsFetchLabel)).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(wtLocFn(locales.Messages.WtSettingsFetchDesc)).Style(
-					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted),
+					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			form.Switch("wt-cfg-fetch-switch", wtLocFn(locales.Messages.WtSettingsFetchLabel), st.fetchSig, func(next bool) {
@@ -427,10 +425,10 @@ func (st *settingsViewState) buildSettingsConfigCard(r ui.Reader[theme.Palette])
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(wtLocFn(locales.Messages.WtSettingsAutoCleanLabel)).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(wtLocFn(locales.Messages.WtSettingsAutoCleanDesc)).Style(
-					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted),
+					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			form.Switch(
@@ -449,10 +447,10 @@ func (st *settingsViewState) buildSettingsConfigCard(r ui.Reader[theme.Palette])
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(wtLocFn(locales.Messages.WtSettingsKeepLimitLabel)).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(wtLocFn(locales.Messages.WtSettingsKeepLimitDesc)).Style(
-					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(inkMuted),
+					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
@@ -484,7 +482,7 @@ func (st *settingsViewState) buildSettingsConfigCard(r ui.Reader[theme.Palette])
 					})
 					in.Key("wt-cfg-keep-in").
 						Label(wtLocFn(locales.Messages.WtSettingsKeepLimitLabel)).
-						Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+						Style(s.Font("monospace"), s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 						Ref(&st.keepInput).
 						OnFocus(func(focused bool) {
 							st.keepFocused = focused

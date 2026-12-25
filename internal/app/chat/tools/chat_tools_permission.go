@@ -222,14 +222,13 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 						ui.Row().Style(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Start),
 							s.Radius(overlay.PopoverRowRadius()),
-							s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+							s.Background(s.Palette.Surface),
 						).Children(func() {
-							muted := palMuted(pal)
-							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(muted), s.NoShrink(true))
+							ui.Icon(icons.FolderLock).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 							ui.Text(func() string {
 								m := locales.In(c.Locale())
 								return m.PermProjectConstraintNote(PermissionModeLabelFor(m, eff))
-							}).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
+							}).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 						})
 					}
 					for _, opt := range opts {
@@ -248,7 +247,7 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 					}
 					if len(warnings) > 0 {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 10, 4, 10), s.Gap(2), s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal))).Children(func() {
-							ui.Text(warnings[0]).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
+							ui.Text(warnings[0]).Style(s.FontSize(11.5), s.TextColor(s.Palette.Warning))
 						})
 					}
 				})

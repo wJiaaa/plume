@@ -107,11 +107,10 @@ func newPermanentSidebarTester(t *testing.T, a *state.App, h *Host, reduced bool
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = reduced
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-				BuildSidebar(a, h, sidebarW, 1, 40)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, sidebarW, 1, 40)
 		})
 	}, 920, 560)
 	tester.SetLocale("zh-Hans")
@@ -423,10 +422,9 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 
 	permTester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
 	drawerTester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebarDrawer(fx.app, fx.host, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebarDrawer(fx.app, fx.host, 40)
 	}, 520, 560)
 	drawerTester.SetLocale("zh-Hans")
 	t.Cleanup(func() { drawerTester.SetLocale("") })

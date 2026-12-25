@@ -69,13 +69,12 @@ func (st *browserPanelState) buildLoadErrorActions(ok browserViewportOverlayKey,
 		})
 		return
 	}
-	r := st.r
 	if fpPreview := formatCertFingerprintPreview(ok.certFP); fpPreview != "" {
 		ui.Text(func() string {
 			return locales.In(locales.ActiveLocale()).BrowserCertFingerprint(fpPreview)
 		}).Style(
 			s.FontSize(theme.FontLabel),
-			s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 	}
 	ui.Row().Key(st.kp+"-loaderr-cert-actions-"+seg).Style(
@@ -121,8 +120,6 @@ func (st *browserPanelState) buildSecurityPromptBars(snap *browserPanelSnap, bk 
 
 func (st *browserPanelState) buildSubresourceCertBar(tabID string, cert PanelCertError) {
 	r := st.r
-	ink := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	lineSoft := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	fpPreview := formatCertFingerprintPreview(cert.Fingerprint)
 	seg := panelSanitizeKey(tabID + "-" + cert.Host)
@@ -131,24 +128,24 @@ func (st *browserPanelState) buildSubresourceCertBar(tabID string, cert PanelCer
 		s.Width(s.Fill), s.MinHeight(38), s.NoShrink(true),
 		s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineSoft),
-		s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning.Alpha(0.10) })),
+		s.Background(s.Palette.Warning.Alpha(0.10)),
 	).Children(func() {
 		ui.Icon(icons.Shield).Style(
 			s.Width(14), s.Height(14), s.NoShrink(true),
-			s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+			s.TextColor(s.Palette.Warning),
 		)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(func() string {
 				return locales.In(locales.ActiveLocale()).BrowserCertErrorTitle(cert.Host)
 			}).Style(
-				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.Ellipsis("…"),
 			)
 			if fpPreview != "" {
 				ui.Text(func() string {
 					return locales.In(locales.ActiveLocale()).BrowserCertFingerprint(fpPreview)
 				}).Style(
-					s.FontSize(theme.FontLabel), s.TextColor(inkMuted),
+					s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true), s.Ellipsis("…"),
 				)
 			}
@@ -183,8 +180,6 @@ func (st *browserPanelState) buildSubresourceCertBar(tabID string, cert PanelCer
 
 func (st *browserPanelState) buildAuthPromptBar(tabID string, ap PanelAuthPrompt) {
 	r := st.r
-	ink := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	danger := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	lineSoft := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	hostLabel := formatAuthHostLabel(ap)
 	seg := panelSanitizeKey(tabID + "-" + hostLabel)
@@ -222,13 +217,13 @@ func (st *browserPanelState) buildAuthPromptBar(tabID string, ap PanelAuthPrompt
 			ui.Text(func() string {
 				return locales.In(locales.ActiveLocale()).BrowserAuthPromptTitle(hostLabel)
 			}).Style(
-				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 			)
 		})
 		if ap.FailedOnce {
 			ui.Text(panelLocFn(locales.Messages.BrowserAuthFailedHint)).Style(
-				s.FontSize(theme.FontLabel), s.TextColor(danger),
+				s.FontSize(theme.FontLabel), s.TextColor(s.Palette.Danger),
 				s.SingleLine(true), s.Ellipsis("…"),
 			)
 		}
@@ -277,7 +272,6 @@ func (st *browserPanelState) buildAuthPromptBar(tabID string, ap PanelAuthPrompt
 
 func (st *browserPanelState) buildPermissionPromptBar(tabID string, pp PanelPermissionPrompt) {
 	r := st.r
-	ink := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	lineSoft := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 	permsCopy := append([]string(nil), pp.Permissions...)
 	seg := panelSanitizeKey(tabID + "-" + pp.Origin + "-" + strings.Join(permsCopy, "-"))
@@ -295,7 +289,7 @@ func (st *browserPanelState) buildPermissionPromptBar(tabID string, pp PanelPerm
 		ui.Text(func() string {
 			return locales.In(locales.ActiveLocale()).BrowserPermPromptTitle(pp.Origin, localizePermissionList(permsCopy))
 		}).Style(
-			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 		)
 		action.Button(action.ButtonSpec{

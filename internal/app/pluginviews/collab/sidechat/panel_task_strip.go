@@ -110,7 +110,7 @@ func (c *panelController) buildTaskStripRow(bannerID string) {
 			)
 		})
 		ui.Text(titleFn).Style(
-			s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(c.r, palMuted)),
+			s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 		)
 
@@ -176,7 +176,7 @@ func (c *panelController) buildTaskHoverIconBtn(key string, icon *ui.SVG, labelF
 		Children: func(_ primitive.InteractiveState) {
 			ui.Icon(icon).Style(
 				s.Width(11), s.Height(11),
-				s.TextColor(theme.ColorOf(c.r, palMuted)),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		},
 	})
@@ -248,7 +248,7 @@ func (c *panelController) buildLocalQuoteBar(childSessionID string, cs *childSes
 					).Children(func() {
 						ui.Icon(icons.Quote).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(c.r, palFaint)), s.NoShrink(true))
 						ui.Text(q).Style(
-							s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(c.r, palMuted)),
+							s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 						)
 						action.IconButton(action.IconSpec{
@@ -314,7 +314,7 @@ func (c *panelController) buildFallbackChildPane(childSessionID string, cs *chil
 						txt := line
 						ui.Text(txt).Key(fmt.Sprintf("%s-line-%d", paneKey, idx)).Style(
 							s.FontSize(theme.FontSmall), s.LineHeight(1.5),
-							s.TextColor(theme.ColorOf(c.r, palInk)),
+							s.TextColor(s.Palette.Text),
 						)
 					}
 				})

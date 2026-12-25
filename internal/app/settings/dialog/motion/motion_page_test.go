@@ -237,9 +237,8 @@ func TestMotionSettingsPagePluginSuggestionsAndBreakpoints(t *testing.T) {
 
 	// 验证窄屏（360 DIP）+ 英文界面 + 插件建议芯片选用 + 调参脱离归属自定义。
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(m, st, host)
 	}, 360, 960)
 	tt.Frame()
 

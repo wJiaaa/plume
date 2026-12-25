@@ -73,13 +73,12 @@ func TestAskUserMultiKindChoiceTextNumberPreviewAndHeaderPills(t *testing.T) {
 	mount := func() *ui.Tester {
 		tt := ui.NewTester(func() {
 			p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					neutralBtn = ui.ButtonBase().Key("typed-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
-						ui.Text("非输入区")
-					})
-					newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				neutralBtn = ui.ButtonBase().Key("typed-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
+					ui.Text("非输入区")
 				})
+				newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
 			})
 		}, 720, 620)
 		tt.SetLocale("zh-Hans")
@@ -198,9 +197,8 @@ func TestAskUserSingleQuestionHidesStepperAndSupportsOptionalNotes(t *testing.T)
 
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
-		})
+		theme.Bind(theme.StaticReader(p))
+		newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
 	}, 680, 480)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
@@ -247,9 +245,8 @@ func TestAskUserSingleQuestionHidesStepperAndSupportsOptionalNotes(t *testing.T)
 	}
 	ttMulti := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			newView(a, hMulti).buildAskUserCardFor(cp, paMulti, nil, nil)
-		})
+		theme.Bind(theme.StaticReader(p))
+		newView(a, hMulti).buildAskUserCardFor(cp, paMulti, nil, nil)
 	}, 680, 480)
 	defer ttMulti.Close()
 	ttMulti.SetLocale("zh-Hans")

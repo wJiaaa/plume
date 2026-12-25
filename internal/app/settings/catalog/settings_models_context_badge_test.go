@@ -38,12 +38,11 @@ func TestImageModelRowReservesUnpaintedContextColumn(t *testing.T) {
 		tester := ui.NewTester(func() {
 			p := theme.Compute(dark, s.RGB(40, 120, 220), 1)
 			p.Reduced = true
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Card)).Children(func() {
-					for _, model := range []llm.ProviderModel{chat, image} {
-						setcatalog.BuildProviderModelRow(a, &setcatalog.Host{}, provider, model, false, false, locales.In(ui.Current().Locale()))
-					}
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Card)).Children(func() {
+				for _, model := range []llm.ProviderModel{chat, image} {
+					setcatalog.BuildProviderModelRow(a, &setcatalog.Host{}, provider, model, false, false, locales.In(ui.Current().Locale()))
+				}
 			})
 		}, 640, 120)
 		tester.Frame()

@@ -22,7 +22,6 @@ func (st *browserSettingsState) buildOverlays(r ui.Reader[theme.Palette]) {
 }
 
 func (st *browserSettingsState) buildProfileSelect() {
-	scopedPal, hasScoped := theme.Scoped()
 	sel := form.Select(form.SelectSpec{
 		Key:   "browser-set-chrome-profile-sel",
 		Value: st.selectedProfileDisplayLabel,
@@ -77,14 +76,7 @@ func (st *browserSettingsState) buildProfileSelect() {
 			})
 		})
 	}
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 func (st *browserSettingsState) buildSyncConfirmDialog(r ui.Reader[theme.Palette]) {
@@ -146,9 +138,6 @@ type settingsConfirmModalSpec struct {
 // buildSettingsConfirmModal 与 overlay.ConfirmDialog 保持像素一致的排版与按钮布局，
 // 但全部标题、说明与按钮文案均走响应式 func() string，确保打开弹窗期间切换语言零重建。
 func buildSettingsConfirmModal(r ui.Reader[theme.Palette], spec settingsConfirmModalSpec) {
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: spec.backdropKey,
 		DialogKey:   spec.dialogKey,
@@ -165,11 +154,11 @@ func buildSettingsConfirmModal(r ui.Reader[theme.Palette], spec settingsConfirmM
 						s.Width(18), s.Height(18), s.TextColor(spec.iconColor), s.NoShrink(true),
 					)
 					ui.Text(spec.title).Style(
-						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 					)
 				})
 				ui.Text(spec.detail).Style(
-					s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol),
+					s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			ui.Row().Style(

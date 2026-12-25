@@ -69,7 +69,6 @@ func buildMinimalPopoverBody(
 		}
 		return s.MaxHeight(mh)
 	}
-	scopedPal, hasScoped := theme.Scoped()
 	showBottomFade := ui.NewMemo(func() bool {
 		maxY := scrollSt.MaxY()
 		return maxY > 2 && maxY-scrollSt.Y() > 2
@@ -100,14 +99,7 @@ func buildMinimalPopoverBody(
 							}
 							return AgentItem{ID: itemID}
 						}, agentItemEqual)
-						renderRow := func() {
-							buildMinimalAgentRow(key+"-row-"+itemID, itemID, pal, itemMemo, readReduced, paused, labels, onSelect)
-						}
-						if hasScoped {
-							theme.With(scopedPal, renderRow)
-							return
-						}
-						renderRow()
+						buildMinimalAgentRow(key+"-row-"+itemID, itemID, pal, itemMemo, readReduced, paused, labels, onSelect)
 					})
 				})
 			})
@@ -136,7 +128,6 @@ func buildMinimalAgentRow(
 	labels labelSource,
 	onSelect func(id string),
 ) {
-	scopedPal, hasScoped := theme.Scoped()
 	rowHover := ui.NewSignal(false)
 	activeMemo := ui.NewMemo(func() bool { return isActiveAgentItem(itemMemo.Get()) })
 
@@ -173,16 +164,9 @@ func buildMinimalAgentRow(
 					}
 					return [2]string{col, string(resolveMascotVariant(it.Variant, it.Avatar))}
 				}, func(mk [2]string) {
-					render := func() {
-						buildAvatarMascotRow(rowKey+"-mascot-"+mk[1]+"-"+mk[0], display.Avatar{Color: display.AvatarColor(mk[0])}, mk[1], func() mascot.State {
-							return mascot.NormalizeState(itemMemo.Get().MascotState)
-						}, rowHover, paused)
-					}
-					if hasScoped {
-						theme.With(scopedPal, render)
-						return
-					}
-					render()
+					buildAvatarMascotRow(rowKey+"-mascot-"+mk[1]+"-"+mk[0], display.Avatar{Color: display.AvatarColor(mk[0])}, mk[1], func() mascot.State {
+						return mascot.NormalizeState(itemMemo.Get().MascotState)
+					}, rowHover, paused)
 				})
 
 				ui.Text(func() string {
@@ -246,7 +230,7 @@ func buildMinimalAgentRowStateBadge(
 					return labels.read().RunningLabel
 				}).Key(key+"-run-txt").Style(
 					s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true), s.NoShrink(true),
 				)
 			case StateNeedsInput:
@@ -254,19 +238,19 @@ func buildMinimalAgentRowStateBadge(
 				ui.Show(func() bool { return itemMemo.Get().StatusBadge != "" }, func() {
 					ui.Text(func() string { return itemMemo.Get().StatusBadge }).Style(
 						s.FontSize(theme.FontMicro),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.TextColor(s.Palette.Warning),
 						s.SingleLine(true), s.NoShrink(true),
 					)
 				})
 			case StateDone:
 				ui.Icon(icons.Check).Key(key+"-done").Style(
 					s.Width(12), s.Height(12), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ok.Alpha(0.75) })),
+					s.TextColor(s.Palette.Success.Alpha(0.75)),
 				)
 			case StateFailed:
 				ui.Icon(icons.CircleAlert).Key(key+"-fail").Style(
 					s.Width(12), s.Height(12), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.82) })),
+					s.TextColor(s.Palette.Danger.Alpha(0.82)),
 				)
 			default:
 				ui.Icon(icons.Pause).Key(key+"-paused").Style(

@@ -296,13 +296,13 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 				}
 
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-					ui.Icon(icons.GitCommit).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true))
+					ui.Icon(icons.GitCommit).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					ui.Text(func() string {
 						if hasChangesMemo.Get() {
 							return locales.GitOpenCommitDialog()
 						}
 						return snapMemo.Get().pushLabel
-					}).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					}).Style(s.FontSize(15), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					ui.Show(hasChangesMemo.Get, func() {
 						a.buildGitCommitGenButton(tabID, st, genUnavailableTipFn, genDisabledMemo.Get)
 						primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -384,7 +384,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 				ui.Show(generatingMemo.Get, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 						ui.Icon(icons.Sparkles).Style(s.Width(12.5), s.Height(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-						ui.Text(locales.GitP8CommitGenerating).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true))
+						ui.Text(locales.GitP8CommitGenerating).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
 				})
 				ui.Show(func() bool {
@@ -394,7 +394,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 						return a.resolveCommitGenPlan(false).reason
 					}).Style(
 						s.Width(s.Fill), s.FontSize(11.5), s.LineHeight(1.4),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				ui.Show(func() bool { return snapMemo.Get().unstagedCount > 0 }, func() {
@@ -422,7 +422,7 @@ func (a *view) buildGitCommitDialog(tabID int, st *TabState) {
 								}))
 								ui.Text(locales.GitCommitIncludeUnstaged).Style(
 									s.FontSize(12.5),
-									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+									s.TextColor(s.Palette.Text),
 									s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 								)
 								ui.DynamicOn(func() [2]int {

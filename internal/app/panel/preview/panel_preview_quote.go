@@ -467,12 +467,12 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 								ui.Icon(icons.QuoteOpen).Style(
 									s.Width(12.5),
 									s.Height(12.5),
-									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+									s.TextColor(s.Palette.TextMuted),
 								)
 								ui.Text(locales.ChatQuoteToComposer).Style(
 									s.FontSize(12),
 									s.FontWeight(theme.WeightMedium),
-									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+									s.TextColor(s.Palette.Text),
 									s.SingleLine(true),
 								)
 							},

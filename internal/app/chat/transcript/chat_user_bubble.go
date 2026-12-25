@@ -220,7 +220,7 @@ func (a *view) buildUserBubbleFor(
 					ui.Row().Style(s.Padding(4, 4, 0, 0), s.Align(s.Center), s.Gap(4)).Children(func() {
 						ui.Text(func() string { return readMsgs().ChatSteerPersistPendingNote() }).Style(
 							s.FontSize(theme.FontCaption),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+							s.TextColor(s.Palette.Danger),
 						)
 					})
 				}

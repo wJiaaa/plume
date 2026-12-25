@@ -112,15 +112,13 @@ func mountPlumeDialog(p tsx.Props, h Hooks) {
 			BlockClose:  cancelDisabledFn,
 			OnClose:     fireClose,
 			Body: func() {
-				r := theme.Reader()
-				inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 				ui.Column().Key(key+"-root").Style(
 					s.Width(s.Fill), s.Padding(16, 18, 16, 18), s.Gap(12),
 				).Children(func() {
 					ui.Row().Key(key+"-hd").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 						ui.Text(titleFn).Style(
 							s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
-							s.TextColor(inkCol), s.Grow(1), s.MinWidth(0),
+							s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 						)
 						if !hideClose {
 							action.IconButton(action.IconSpec{
@@ -228,8 +226,6 @@ func mountPlumeConfirmDialog(p tsx.Props, h Hooks) {
 			OnClose:     fireCancel,
 			Body: func() {
 				r := theme.Reader()
-				inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-				mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space10)).Children(func() {
 					ui.DynamicOn(iconFn, func(iconName string) {
 						if trimmed := strings.TrimSpace(iconName); trimmed != "" {
@@ -243,14 +239,14 @@ func mountPlumeConfirmDialog(p tsx.Props, h Hooks) {
 										return cur.Accent
 									})),
 								)
-								ui.Text(titleFn).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+								ui.Text(titleFn).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 							})
 							return
 						}
-						ui.Text(titleFn).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+						ui.Text(titleFn).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					})
 					ui.Show(func() bool { return strings.TrimSpace(detailFn()) != "" }, func() {
-						ui.Text(detailFn).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol))
+						ui.Text(detailFn).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 					})
 					p.MountChildren()
 				})

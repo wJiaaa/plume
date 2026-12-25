@@ -396,10 +396,9 @@ func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
 	m := locales.In("zh-Hans")
 	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {
-				BuildModelsPage(a, host, m)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {
+			BuildModelsPage(a, host, m)
 		})
 	}, 1024, 680)
 	tester.Frame()

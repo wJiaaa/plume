@@ -258,9 +258,8 @@ func TestApprovalCardUsesSyntaxHighlightedJSONForNonBashTools(t *testing.T) {
 	cp.SessionID = "s1"
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 760, 420)
 	tt.Frame()
 	joined := strings.Join(tt.Texts(), "\n")
@@ -428,9 +427,8 @@ func TestApprovalCardRendersSummaryWhenDistinctFromTitleAndReason(t *testing.T) 
 		cp := a.EnsurePanes().Primary
 		cp.SessionID = "s1"
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				v.buildApprovalBannerFor(cp)
-			})
+			theme.Bind(theme.StaticReader(p))
+			v.buildApprovalBannerFor(cp)
 		}, 760, 420)
 		tt.Frame()
 		return tt.Texts()
@@ -603,9 +601,8 @@ func TestApprovalCardNarrowSidebarNoTitleWrapOrButtonClip(t *testing.T) {
 			cp.SessionID = "s1"
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					v.buildApprovalBannerFor(cp)
-				})
+				theme.Bind(theme.StaticReader(p))
+				v.buildApprovalBannerFor(cp)
 			}, width, 420)
 			tt.Frame()
 			tt.Frame()

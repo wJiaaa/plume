@@ -327,8 +327,6 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 func (a *view) buildSettingsBreadcrumb() {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ss := a.app.SettingsSignals()
 	reducedFn := func() bool {
@@ -380,7 +378,7 @@ func (a *view) buildSettingsBreadcrumb() {
 		}).Style(
 			s.FontSize(theme.FontControl),
 			s.FontWeight(theme.WeightMedium),
-			s.TextColor(inkMuted),
+			s.TextColor(s.Palette.TextMuted),
 			s.NoShrink(true),
 		)
 		ui.Text("/").Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint), s.NoShrink(true))
@@ -396,7 +394,7 @@ func (a *view) buildSettingsBreadcrumb() {
 				m := locales.In(ck.loc)
 				secName := a.settingsSectionTitle(m, ck.sec)
 				if ck.detailName == "" {
-					ui.Text(secName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					ui.Text(secName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 					return
 				}
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -419,7 +417,7 @@ func (a *view) buildSettingsBreadcrumb() {
 					},
 				})
 				ui.Text("/").Style(s.FontSize(theme.FontControl), s.TextColor(inkFaint), s.NoShrink(true))
-				ui.Text(ck.detailName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(ck.detailName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			})
 		})
 	})

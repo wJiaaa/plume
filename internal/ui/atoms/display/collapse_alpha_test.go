@@ -20,11 +20,10 @@ func TestCollapseDynamicPreservesTransparentBackground(t *testing.T) {
 		open := ui.NewSignal(true)
 		var clip ui.Reader[float32]
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Current().Root().Style(s.Background(s.RGB(48, 126, 214)))
-				clip = CollapseDynamic("alpha-collapse", open, func() bool { return false }, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(180))
-				})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Current().Root().Style(s.Background(s.RGB(48, 126, 214)))
+			clip = CollapseDynamic("alpha-collapse", open, func() bool { return false }, func() {
+				ui.Box().Style(s.Width(s.Fill), s.Height(180))
 			})
 		}, 240, 260)
 		tt.Frame()
@@ -56,11 +55,10 @@ func TestCollapseExpandTailBottomFadeTapersWithoutLatePop(t *testing.T) {
 	open := ui.NewSignal(false)
 	var clip ui.Reader[float32]
 	tt := ui.NewTester(func() {
-		theme.With(theme.Palette{Shell: s.RGB(24, 24, 24)}, func() {
-			ui.Current().Root().Style(s.Background(s.RGB(24, 24, 24)))
-			clip = CollapseDynamic("tail-collapse", open, func() bool { return false }, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(92), s.Background(s.RGB(180, 180, 180)))
-			})
+		theme.Bind(theme.StaticReader(theme.Palette{Shell: s.RGB(24, 24, 24)}))
+		ui.Current().Root().Style(s.Background(s.RGB(24, 24, 24)))
+		clip = CollapseDynamic("tail-collapse", open, func() bool { return false }, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(92), s.Background(s.RGB(180, 180, 180)))
 		})
 	}, 240, 160)
 	defer tt.Close()

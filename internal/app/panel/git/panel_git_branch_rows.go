@@ -174,7 +174,7 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 	pal := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 		ui.Text(locales.GitCommitTo).Style(
-			s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.NoShrink(true),
+			s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 		)
 		ui.DynamicOn(func() bool {
 			_ = a.app.Signals.Watch(kit.DomainOverlays)
@@ -237,12 +237,12 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 						)
 						ui.Text(branchReader).Style(
 							s.FontSize(13), s.FontWeight(500),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.TextColor(s.Palette.Text),
 							s.SingleLine(true), s.MaxWidth(260),
 						)
 						kit.DropdownChevron(
 							fmt.Sprintf("git-cm-br-chev-%d", tabID), menuOpen, 12,
-							theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }),
+							s.Palette.TextMuted,
 						)
 					})
 				},

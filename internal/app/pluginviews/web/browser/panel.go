@@ -246,7 +246,7 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 
 	ui.Column().Key(st.kp).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-		s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 		s.Overflow(s.Clip),
 	).Children(func() {
 		if !st.deps.InlineHeaderTabs {
@@ -268,11 +268,11 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 			).Children(func() {
 				ui.Icon(icons.TriangleAlert).Style(
 					s.Width(14), s.Height(14), s.NoShrink(true),
-					s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+					s.TextColor(s.Palette.Warning),
 				)
 				ui.Text(panelLocFn(locales.Messages.BrowserRedirectLoopNotice)).Style(
 					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0), s.SingleLine(true), s.Ellipsis("…"),
-					s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				action.Button(action.ButtonSpec{
 					Key:     st.kp + "-loop-retry",
@@ -304,7 +304,7 @@ func BuildPanel(v pluginsurface.View, deps Deps) {
 				}
 				ui.Column().Key(st.kp+"-viewport-overlay-"+ok.mode).Style(
 					s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), s.ZIndex(3),
-					s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+					s.Background(s.Palette.Background),
 				).Children(func() {
 					if ok.mode == "empty" {
 						st.buildEmptyStartView()
@@ -370,7 +370,7 @@ func (st *browserPanelState) buildFallbackSingleViewport(ok browserViewportOverl
 		if ok.vpPreset != "" && ok.vpPreset != panelViewportResponsive && ok.vpW > 0 && ok.vpH > 0 {
 			frame.Style(
 				s.Width(float32(ok.vpW)), s.Height(float32(ok.vpH)), s.BorderWidth(0.5),
-				s.BorderColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.75) })),
+				s.BorderColor(s.Palette.BorderStrong.Alpha(0.75)),
 				s.Overflow(s.Clip),
 			)
 		} else {
@@ -383,7 +383,6 @@ func (st *browserPanelState) buildFallbackSingleViewport(ok browserViewportOverl
 }
 
 func (st *browserPanelState) buildViewportStateOverlay(ok browserViewportOverlayKey) {
-	r := st.r
 	seg := panelSanitizeKey(ok.tabID)
 	if ok.mode == "crashed" {
 		ui.Column().Key(st.kp+"-crash-"+seg).Style(
@@ -392,11 +391,11 @@ func (st *browserPanelState) buildViewportStateOverlay(ok browserViewportOverlay
 		).Children(func() {
 			ui.Icon(icons.TriangleAlert).Style(
 				s.Width(24), s.Height(24),
-				s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 			ui.Text(panelLocFn(locales.Messages.BrowserCrashTitle)).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-				s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			action.Button(action.ButtonSpec{
 				Key:     st.kp + "-crash-reload-" + seg,
@@ -416,19 +415,19 @@ func (st *browserPanelState) buildViewportStateOverlay(ok browserViewportOverlay
 		).Children(func() {
 			ui.Icon(icons.TriangleAlert).Style(
 				s.Width(24), s.Height(24),
-				s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+				s.TextColor(s.Palette.Warning),
 			)
 			if ok.certHost != "" {
 				ui.Text(func() string {
 					return locales.In(locales.ActiveLocale()).BrowserCertErrorTitle(ok.certHost)
 				}).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-					s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			} else {
 				ui.Text(panelLocFn(locales.Messages.BrowserLoadErrorTitle)).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-					s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			}
 			detail := ok.loadErr
@@ -437,7 +436,7 @@ func (st *browserPanelState) buildViewportStateOverlay(ok browserViewportOverlay
 			}
 			ui.Text(detail).Style(
 				s.FontSize(theme.FontCaption),
-				s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 			st.buildLoadErrorActions(ok, seg)
 		})
@@ -506,9 +505,6 @@ func (st *browserPanelState) buildApprovalAndNoticeBars(stateMemo *ui.Memo[*brow
 		}
 	})
 
-	ink := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	lineSoft := panelColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 
 	ui.DynamicOn(barsMemo.Get, func(bk browserBarsKey) {
@@ -524,20 +520,20 @@ func (st *browserPanelState) buildApprovalAndNoticeBars(stateMemo *ui.Memo[*brow
 				s.Width(s.Fill), s.MinHeight(38), s.NoShrink(true),
 				s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space8), s.Align(s.Center),
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineSoft),
-				s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning.Alpha(0.10) })),
+				s.Background(s.Palette.Warning.Alpha(0.10)),
 			).Children(func() {
 				ui.Icon(icons.TriangleAlert).Style(
 					s.Width(14), s.Height(14), s.NoShrink(true),
-					s.TextColor(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+					s.TextColor(s.Palette.Warning),
 				)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Text(panelFirstNonEmpty(item.Title, item.Origin)).Style(
-						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 						s.SingleLine(true), s.Ellipsis("…"),
 					)
 					if sub := panelFirstNonEmpty(item.Summary, item.Origin); sub != "" && sub != item.Title {
 						ui.Text(sub).Style(
-							s.FontSize(theme.FontLabel), s.TextColor(inkMuted),
+							s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Ellipsis("…"),
 						)
 					}
@@ -577,9 +573,9 @@ func (st *browserPanelState) buildApprovalAndNoticeBars(stateMemo *ui.Memo[*brow
 					s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineSoft),
 					s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Sidebar })),
 				).Children(func() {
-					ui.Icon(icons.Compass).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
+					ui.Icon(icons.Compass).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					ui.Text(wallMsg).Style(
-						s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
+						s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 					)
 				})
@@ -591,10 +587,10 @@ func (st *browserPanelState) buildApprovalAndNoticeBars(stateMemo *ui.Memo[*brow
 				s.Width(s.Fill), s.MinHeight(28), s.NoShrink(true),
 				s.Padding(theme.Space4, theme.Space10), s.Gap(theme.Space6), s.Align(s.Center),
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineSoft),
-				s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })),
+				s.Background(s.Palette.Danger.Alpha(0.10)),
 			).Children(func() {
 				ui.Text(bk.errText).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(danger),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger),
 					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
 				action.IconButton(action.IconSpec{

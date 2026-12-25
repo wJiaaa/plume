@@ -128,10 +128,11 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 			baseBG := s.RGB(230, 236, 244)
 
 			tt := ui.NewTesterWith(func() {
-				ui.Current().Root().Style(s.Background(baseBG))
-				theme.With(p, func() {
-					v.buildCmdKOverlay(a.MainWindow())
-				})
+				c := ui.Current()
+				a.BindWindowMotion(c)
+				c.Root().Style(s.Background(baseBG))
+				theme.Bind(theme.StaticReader(p))
+				v.buildCmdKOverlay(a.MainWindow())
 			}, 900, 660, ui.TesterOptions{Now: time.Unix(2000, 0)})
 			tt.SetLocale("zh-Hans")
 			tt.SetDark(tc.dark)
@@ -220,6 +221,7 @@ func TestCmdKBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 
 			// 4. ReduceMotion="on" 单帧瞬切并停稳零空转。
 			a.Prefs.ReduceMotion = "on"
+			a.SyncSettingsSignals()
 			a.MainWindow().CmdK.Open = false
 			a.Signals.Notify(kit.DomainOverlays)
 			tt.Frame()

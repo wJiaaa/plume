@@ -34,18 +34,17 @@ func TestIUIStateOverridesControlDefaults(t *testing.T) {
 		pal.Reduced = true
 
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-					RenderLive(func() string { return src }, nil, st, RenderOptions{
-						Key:           "state-override",
-						PaneKey:       "pane-state-override",
-						Interactive:   func() bool { return true },
-						ReducedMotion: true,
-						OnSend: func(_, model string) bool {
-							sent = model
-							return true
-						},
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+				RenderLive(func() string { return src }, nil, st, RenderOptions{
+					Key:           "state-override",
+					PaneKey:       "pane-state-override",
+					Interactive:   func() bool { return true },
+					ReducedMotion: true,
+					OnSend: func(_, model string) bool {
+						sent = model
+						return true
+					},
 				})
 			})
 		}, 680, 760)
@@ -393,14 +392,13 @@ func TestIUIResetKeepsEvaluatedDefaults(t *testing.T) {
 	pal.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-				RenderLive(func() string { return src }, nil, st, RenderOptions{
-					Key:           "reset-defaults",
-					PaneKey:       "pane-reset",
-					Interactive:   func() bool { return true },
-					ReducedMotion: true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "reset-defaults",
+				PaneKey:       "pane-reset",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
 			})
 		})
 	}, 640, 420)
@@ -464,14 +462,13 @@ func TestIUIBadgeCalloutButtonDynamicStyle(t *testing.T) {
 	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-				RenderLive(func() string { return src }, nil, st, RenderOptions{
-					Key:           "dyn-style",
-					PaneKey:       "pane-dyn-style",
-					Interactive:   func() bool { return true },
-					ReducedMotion: false,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "dyn-style",
+				PaneKey:       "pane-dyn-style",
+				Interactive:   func() bool { return true },
+				ReducedMotion: false,
 			})
 		})
 	}, 640, 420)

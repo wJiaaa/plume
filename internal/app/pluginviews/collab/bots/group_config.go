@@ -61,7 +61,6 @@ func newGroupConfig(p *pageCtrl, id string) *groupConfig {
 func (gc *groupConfig) group() groupRecord { return gc.p.ws.readGroup(gc.id) }
 
 func (gc *groupConfig) build() {
-	r := theme.Reader()
 	ui.OnCleanup(func() { gc.disposed = true })
 	gc.watchName()
 	layout.NativeScroll("bots-gcfg-scroll-"+gc.id, nil, layout.NativeScrollOptions{ShowBarOnHover: true}, func() {
@@ -77,7 +76,7 @@ func (gc *groupConfig) build() {
 				ui.Show(func() bool { return gc.errText.Get() != "" }, func() {
 					ui.Text(gc.errText).Style(
 						s.FontSize(theme.FontCaption), s.Padding(0, theme.Space4),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 				dangerCard("bots-gcfg-delete-"+gc.id, locales.BotsGroupDelete, locales.BotsGroupDeleteHint, func() { gc.p.ws.groupDelete.Set(gc.id) })
@@ -87,10 +86,10 @@ func (gc *groupConfig) build() {
 }
 
 // cardNote 是分组卡片下面的一行小字，和分组标题左边对齐。
-func cardNote(r ui.Reader[theme.Palette], text func() string) ui.Element {
+func cardNote(text func() string) ui.Element {
 	return ui.Text(text).Style(
 		s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.Padding(0, theme.Space4),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.TextColor(s.Palette.TextMuted),
 	)
 }
 
@@ -197,23 +196,22 @@ func (gc *groupConfig) memberIDs() []string {
 }
 
 func (gc *groupConfig) buildMembers() {
-	r := theme.Reader()
 	ids := ui.NewMemoFunc(func() []string { return gc.shown(gc.memberIDs(), "m:") }, slices.Equal)
 	ui.Column().Key("bots-gcfg-members-"+gc.id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		table.ReactiveSectionBlock(locales.BotsGroupFieldMembers, func() {
 			addBtn := headerAddButton("bots-gcfg-add-"+gc.id, locales.BotsGroupAddMember, icons.UserPlus, gc.addOpen, nil)
 			gc.bindAddMenu(addBtn)
 		}, func() {
-			ui.For(ids, func(id string) string { return id }, func(botID string) { gc.buildMemberRow(r, botID, ids) })
+			ui.For(ids, func(id string) string { return id }, func(botID string) { gc.buildMemberRow(botID, ids) })
 		})
 		ui.Show(func() bool { return gc.notice.Get() != "" }, func() {
-			cardNote(r, gc.notice.Get).Key("bots-gcfg-notice-" + gc.id)
+			cardNote(gc.notice.Get).Key("bots-gcfg-notice-" + gc.id)
 		})
 	})
 }
 
 // buildMemberRow 是成员卡片里的一行：头像、名字（群主带小标）、这位拍档在群里实际生效的权限，和移出按钮。
-func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, ids *ui.Memo[[]string]) {
+func (gc *groupConfig) buildMemberRow(botID string, ids *ui.Memo[[]string]) {
 	ws, deps := gc.p.ws, gc.p.deps
 	bot := func() botRecord { return ws.readRecord(botID) }
 	atMin := func() bool { return len(ids.Get()) <= minMembers }
@@ -236,7 +234,7 @@ func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, 
 				return locales.BotsMemberPermission(permLabel(effectivePerm(bot().Permission, deps.globalPermission())))
 			}).Style(
 				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.SingleLine(true), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		// 只剩 2 个成员时移出按钮整体变淡，悬停说明至少要留 2 个，点了也不动。
@@ -342,14 +340,12 @@ func (gc *groupConfig) candidates() []string {
 
 func (gc *groupConfig) bindAddMenu(anchor ui.Element) {
 	ws, deps := gc.p.ws, gc.p.deps
-	scopedPal, hasScoped := theme.Scoped()
 
 	m := anchor.MenuBase(gc.addOpen)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
 
 	renderPopup := func(panel ui.Element) {
-		r := theme.Reader()
 		panel.Label(locales.BotsGroupAddMember)
 		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
 			Key:       "bots-gcfg-add-pop-" + gc.id,
@@ -363,7 +359,7 @@ func (gc *groupConfig) bindAddMenu(anchor ui.Element) {
 				ui.Show(func() bool { return len(ids.Get()) == 0 }, func() {
 					ui.Text(locales.BotsGroupNoMoreBots).Style(
 						s.FontSize(theme.FontSmall), s.Padding(theme.Space10, theme.Space12),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				ui.For(ids, func(id string) string { return id }, func(botID string) {
@@ -384,14 +380,7 @@ func (gc *groupConfig) bindAddMenu(anchor ui.Element) {
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 // addMember 把拍档加进群；它在群里用的也是自己配置的模型。
@@ -437,7 +426,7 @@ func (gc *groupConfig) buildProjects() {
 		}, func() {
 			table.SectionHeader(locales.BotsGroupProject, addButton)
 		})
-		cardNote(r, locales.BotsGroupProjectHint)
+		cardNote(locales.BotsGroupProjectHint)
 	})
 	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(overlay.PopoverSpec{
@@ -470,7 +459,7 @@ func (gc *groupConfig) buildProjectRow(r ui.Reader[theme.Palette], dir string) {
 			)
 			ui.Text(display.ShortPath(dir, 72)).Style(
 				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.SingleLine(true), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			).Tooltip(dir)
 		})
 		action.IconButton(action.IconSpec{
@@ -633,6 +622,6 @@ func ownerBadge(key string) {
 	// 名字后面跟一个弱色的「群主」，不用灰底胶囊，免得和名字抢眼。
 	ui.Text(locales.BotsGroupOwner).Key(key).Style(
 		s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.SingleLine(true), s.NoShrink(true),
-		s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.TextColor(s.Palette.TextMuted),
 	)
 }

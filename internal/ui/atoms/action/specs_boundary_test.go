@@ -48,69 +48,68 @@ func TestActionSpecsBoundaries(t *testing.T) {
 	var copiedBuf, pillCopiedBuf string
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(320), s.Gap(4)).Children(func() {
-				// 1. ButtonSpec: 动态热更新 + nil/空串/false 边界
-				Button(ButtonSpec{
-					Key:      "t3-btn-dyn",
-					Label:    btnLabel.Get,
-					Tooltip:  btnTip.Get,
-					Disabled: btnDis.Get,
-					OnClick:  func() { btnClicks++ },
-				})
-				Button(ButtonSpec{
-					Key:     "t3-btn-nil",
-					Icon:    icons.Check,
-					OnClick: func() {},
-				})
-				// 2. ChipSpec: Selected 动态 + nil 边界
-				Chip(ChipSpec{
-					Key:      "t3-chip-dyn",
-					Label:    "筛选",
-					Selected: chipSel.Get,
-					OnClick:  func() { chipClicks++ },
-				})
-				Chip(ChipSpec{Key: "t3-chip-nil", Label: "默认芯片"})
-				// 3. CopySpec: Text 动态 + nil 边界
-				CopyButton(CopySpec{
-					Key:     "t3-copy-dyn",
-					Label:   "复制主文本",
-					Text:    copyText.Get,
-					OnWrite: func(v string) { copiedBuf = v },
-				})
-				CopyButton(CopySpec{
-					Key:     "t3-copy-nil",
-					Label:   "复制空文本",
-					OnWrite: func(v string) { copiedBuf = v },
-				})
-				// 4. CopyPillSpec: 5 组动态 + nil 边界
-				CopyPillButton(CopyPillSpec{
-					Key:        "t3-pill-dyn",
-					Label:      pillLabel.Get,
-					Tooltip:    pillTip.Get,
-					CopyText:   pillCopy.Get,
-					CopiedText: pillCopied.Get,
-					Text:       pillPayload.Get,
-					OnWrite:    func(v string) { pillCopiedBuf = v },
-				})
-				CopyPillButton(CopyPillSpec{
-					Key:     "t3-pill-nil",
-					OnWrite: func(v string) { pillCopiedBuf = v },
-				})
-				// 5. IconSpec: 6 组动态 + nil 边界
-				IconButton(IconSpec{
-					Key:      "t3-icon-dyn",
-					Icon:     icons.Search,
-					Label:    iconLabel.Get,
-					Tooltip:  iconTip.Get,
-					Active:   iconActive.Get,
-					Badge:    iconBadge.Get,
-					Disabled: iconDis.Get,
-					Expanded: iconExp.Get,
-					OnClick:  func() { iconClicks++ },
-				})
-				IconButton(IconSpec{Key: "t3-icon-nil", Icon: icons.Search})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(320), s.Gap(4)).Children(func() {
+			// 1. ButtonSpec: 动态热更新 + nil/空串/false 边界
+			Button(ButtonSpec{
+				Key:      "t3-btn-dyn",
+				Label:    btnLabel.Get,
+				Tooltip:  btnTip.Get,
+				Disabled: btnDis.Get,
+				OnClick:  func() { btnClicks++ },
 			})
+			Button(ButtonSpec{
+				Key:     "t3-btn-nil",
+				Icon:    icons.Check,
+				OnClick: func() {},
+			})
+			// 2. ChipSpec: Selected 动态 + nil 边界
+			Chip(ChipSpec{
+				Key:      "t3-chip-dyn",
+				Label:    "筛选",
+				Selected: chipSel.Get,
+				OnClick:  func() { chipClicks++ },
+			})
+			Chip(ChipSpec{Key: "t3-chip-nil", Label: "默认芯片"})
+			// 3. CopySpec: Text 动态 + nil 边界
+			CopyButton(CopySpec{
+				Key:     "t3-copy-dyn",
+				Label:   "复制主文本",
+				Text:    copyText.Get,
+				OnWrite: func(v string) { copiedBuf = v },
+			})
+			CopyButton(CopySpec{
+				Key:     "t3-copy-nil",
+				Label:   "复制空文本",
+				OnWrite: func(v string) { copiedBuf = v },
+			})
+			// 4. CopyPillSpec: 5 组动态 + nil 边界
+			CopyPillButton(CopyPillSpec{
+				Key:        "t3-pill-dyn",
+				Label:      pillLabel.Get,
+				Tooltip:    pillTip.Get,
+				CopyText:   pillCopy.Get,
+				CopiedText: pillCopied.Get,
+				Text:       pillPayload.Get,
+				OnWrite:    func(v string) { pillCopiedBuf = v },
+			})
+			CopyPillButton(CopyPillSpec{
+				Key:     "t3-pill-nil",
+				OnWrite: func(v string) { pillCopiedBuf = v },
+			})
+			// 5. IconSpec: 6 组动态 + nil 边界
+			IconButton(IconSpec{
+				Key:      "t3-icon-dyn",
+				Icon:     icons.Search,
+				Label:    iconLabel.Get,
+				Tooltip:  iconTip.Get,
+				Active:   iconActive.Get,
+				Badge:    iconBadge.Get,
+				Disabled: iconDis.Get,
+				Expanded: iconExp.Get,
+				OnClick:  func() { iconClicks++ },
+			})
+			IconButton(IconSpec{Key: "t3-icon-nil", Icon: icons.Search})
 		})
 	}, 360, 420)
 	defer tt.Close()
@@ -189,26 +188,25 @@ func TestIconSpecTooltipEmptySuppressesFallbackToLabel(t *testing.T) {
 	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	suppress := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Padding(24), s.Gap(24)).Children(func() {
-				IconButton(IconSpec{
-					Key:   "suppressed-tip-btn",
-					Icon:  icons.MoreHorizontal,
-					Label: func() string { return "会话操作" },
-					Tooltip: func() string {
-						if suppress.Get() {
-							return ""
-						}
-						return "会话操作提示"
-					},
-					Size: 28,
-				})
-				IconButton(IconSpec{
-					Key:   "fallback-tip-btn",
-					Icon:  icons.Search,
-					Label: func() string { return "仅标签回退" },
-					Size:  28,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Padding(24), s.Gap(24)).Children(func() {
+			IconButton(IconSpec{
+				Key:   "suppressed-tip-btn",
+				Icon:  icons.MoreHorizontal,
+				Label: func() string { return "会话操作" },
+				Tooltip: func() string {
+					if suppress.Get() {
+						return ""
+					}
+					return "会话操作提示"
+				},
+				Size: 28,
+			})
+			IconButton(IconSpec{
+				Key:   "fallback-tip-btn",
+				Icon:  icons.Search,
+				Label: func() string { return "仅标签回退" },
+				Size:  28,
 			})
 		})
 	}, 360, 200)

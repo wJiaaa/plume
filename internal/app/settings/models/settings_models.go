@@ -163,8 +163,6 @@ func (a *view) buildModelsPage(m locales.Messages) {
 
 func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	paneAttrs := []s.Attr{
@@ -229,9 +227,9 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 							OnClick: func() { setproviders.SelectSettingsProvider(a.app, id) },
 							Children: func(_ primitive.InteractiveState) {
 								buildProviderBrandBadge(item, 22)
-								nameFg := ink
+								nameFg := s.Palette.Text
 								if !item.Enabled {
-									nameFg = inkMuted
+									nameFg = s.Palette.TextMuted
 								}
 								ui.Text(item.Name).Style(
 									s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),

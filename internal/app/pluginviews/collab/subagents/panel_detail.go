@@ -242,7 +242,7 @@ func buildReportSection(r ui.Reader[theme.Palette], key string, detail panelTask
 	if pureError {
 		ui.Row().Key(key+"-err").Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space6)).Children(func() {
 			buildSmallIcon(icons.TriangleAlert, 14, palDanger(r))
-			ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(palDanger(r)), s.Grow(1), s.MinWidth(0)).Selectable()
+			ui.Text(errText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0)).Selectable()
 		})
 		return
 	}
@@ -293,7 +293,7 @@ func buildReportSection(r ui.Reader[theme.Palette], key string, detail panelTask
 		})
 		if partial && hasStructured {
 			if note := incompleteReportNote(errText, answer); note != "" {
-				ui.Text(note).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(palDanger(r))).Selectable()
+				ui.Text(note).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.Danger)).Selectable()
 			}
 		}
 		if hasStructured {
@@ -352,7 +352,7 @@ func buildYieldWarningsBox(r ui.Reader[theme.Palette], key string, warnings []st
 		ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			buildSmallIcon(icons.TriangleAlert, 12, palMuted(r))
 			ui.Text(func() string { return warningsSummaryText(len(warnings)) }).Style(
-				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(r)),
+				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		for idx, w := range warnings {
@@ -374,7 +374,7 @@ func buildStructuredReportBody(r ui.Reader[theme.Palette], keyBase string, sr St
 							val = localeText("是", "Yes")
 						}
 						return fmt.Sprintf("%s · %s", structuredKeyLabel(flag.Key), val)
-					}).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)), s.SingleLine(true))
+					}).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					continue
 				}
 				ic, lbl := icons.Close, func() string { return localeText("没通过", "Failed") }
@@ -396,7 +396,7 @@ func buildStructuredReportBody(r ui.Reader[theme.Palette], keyBase string, sr St
 	for i, item := range sr.Scalars {
 		ui.Row().Key(fmt.Sprintf("%s-kv-%d", keyBase, i)).Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Start)).Children(func() {
 			buildFaintLabel(r, keyLabel(item.Key), s.NoShrink(true))
-			buildSelectableText(r, item.Value, looksLikePathOrCmd(item.Value) || strings.EqualFold(item.Key, "command"), s.Grow(1), s.MinWidth(0))
+			buildSelectableText(item.Value, looksLikePathOrCmd(item.Value) || strings.EqualFold(item.Key, "command"), s.Grow(1), s.MinWidth(0))
 		})
 	}
 	section := func(k string, headingFn func() string, body func()) {
@@ -424,7 +424,7 @@ func buildStructuredReportBody(r ui.Reader[theme.Palette], keyBase string, sr St
 				buildStructuredRecordRow(r, fmt.Sprintf("%s-l%d-r%d", keyBase, li, ri), ri, list.Ordered, rec, depth)
 			}
 			for _, item := range list.PlainItems {
-				buildSelectableText(r, "• "+item, looksLikePathOrCmd(item), s.LineHeight(1.45))
+				buildSelectableText("• "+item, looksLikePathOrCmd(item), s.LineHeight(1.45))
 			}
 		})
 	}
@@ -474,8 +474,8 @@ func buildIndentBlock(r ui.Reader[theme.Palette], gap float32, body func()) {
 	).Children(body)
 }
 
-func buildSelectableText(r ui.Reader[theme.Palette], text string, mono bool, extra ...s.Attr) {
-	attrs := append([]s.Attr{s.FontSize(theme.FontCaption), s.TextColor(palInk(r))}, extra...)
+func buildSelectableText(text string, mono bool, extra ...s.Attr) {
+	attrs := append([]s.Attr{s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Text)}, extra...)
 	if mono {
 		attrs = append(attrs, s.Font("monospace"))
 	}
@@ -501,18 +501,18 @@ func buildStructuredRecordRow(r ui.Reader[theme.Palette], key string, ri int, or
 							func(cur theme.Palette) (s.Color, s.Color) { return severityColors(sev, cur) })
 					}
 					if rec.Path != "" {
-						ui.Text(rec.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(palMuted(r))).Selectable()
+						ui.Text(rec.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted)).Selectable()
 					}
 				})
 			}
 			if rec.Title != "" {
-				ui.Text(rec.Title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(r))).Selectable()
+				ui.Text(rec.Title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text)).Selectable()
 			}
 			if rec.Prose != "" {
 				if strings.ContainsAny(rec.Prose, "`*_[]") {
 					buildRichMarkdown(r, key+"-prose", rec.Prose)
 				} else {
-					ui.Text(rec.Prose).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)), s.LineHeight(1.45)).Selectable()
+					ui.Text(rec.Prose).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.LineHeight(1.45)).Selectable()
 				}
 			}
 			for ti, tx := range rec.Texts {
@@ -523,7 +523,7 @@ func buildStructuredRecordRow(r ui.Reader[theme.Palette], key string, ri int, or
 				} else {
 					ui.RichText(func() {
 						ui.Text(func() string { return structuredKeyLabel(tItem.Key) + " · " }).Style(s.FontSize(theme.FontLabel), s.TextColor(palFaint(r)))
-						ui.Text(tItem.Value).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)))
+						ui.Text(tItem.Value).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted))
 					}).Style(s.LineHeight(1.45))
 				}
 			}

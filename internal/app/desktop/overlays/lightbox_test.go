@@ -169,6 +169,7 @@ func TestLightboxKeepsBatchedDomainAndBitmapVersions(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
+		a.BindWindowMotion(c)
 		newView(a, nil).buildImageLightbox()
 	}, 1000, 700)
 	t.Cleanup(tester.Close)

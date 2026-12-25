@@ -206,12 +206,12 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 		ui.Row().Key(fmt.Sprintf("files-chat-ws-bar-%d", tabID)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+			s.Background(s.Palette.Surface),
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			ui.Icon(icons.FolderOpen).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 			c := ui.Current()
 			ui.Text(func() string {
@@ -221,7 +221,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 				return "临时工作区"
 			}).Tooltip(rootDir).Style(
 				s.FontSize(11.5), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 			kit.MiniActionButton(fmt.Sprintf("files-chat-ws-reveal-%d", tabID), icons.ExternalLink, locales.SettingsRevealInFinder, func() {
@@ -248,7 +248,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 		ui.Row().Key(fmt.Sprintf("files-scope-bar-%d", tabID)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(4, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+			s.Background(s.Palette.Surface),
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			ui.Icon(icons.FolderOpen).Style(
@@ -263,7 +263,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 				return st.SearchScope
 			}).Style(
 				s.FontSize(11.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 			kit.MiniActionButton(fmt.Sprintf("files-scope-clr-%d", tabID), icons.Close, locales.FilesFilterClear, func() {
 				st.SearchScope = ""
@@ -300,7 +300,7 @@ func (a *view) buildFilesSubBars(tabID int, st *TabState, panelRev *ui.Signal[ui
 		ui.Row().Key(fmt.Sprintf("files-create-bar-%d", tabID)).Style(
 			s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 10), s.Gap(6),
 			s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+			s.Background(s.Palette.Surface),
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
 			box, _ := form.TextField(form.TextFieldSpec{

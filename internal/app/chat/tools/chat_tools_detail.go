@@ -242,7 +242,8 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 	applyDiffTheme(pal.Peek())
 	ds := kit.AcquireDiffState(itemKey, tc.DiffState)
 	if theme.IsBound() {
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
+		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
+		theme.WatchOn(pal, func(cur, _ theme.Palette) {
 			applyDiffTheme(cur)
 			ds.Theme = tc.DiffState.Theme
 			ds.Refresh()
@@ -325,7 +326,8 @@ func (a *view) tryBuildToolReadCard(
 		}
 	}
 	if theme.IsBound() {
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
+		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
+		theme.WatchOn(pal, func(cur, _ theme.Palette) {
 			th := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur, nil))
 			tc.ReadEdState.Theme = th
 			tc.ReadEdState.Refresh()

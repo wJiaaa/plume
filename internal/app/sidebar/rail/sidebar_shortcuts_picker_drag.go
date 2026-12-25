@@ -363,12 +363,12 @@ func (d *pickerDragController) buildGhostOverlay(r ui.Reader[theme.Palette]) {
 				if sn.Icon != nil {
 					ui.Icon(sn.Icon).Style(
 						s.Width(14), s.Height(14), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 				}
 				ui.Text(func() string { return d.active.Get().Title }).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 		})

@@ -236,7 +236,7 @@ func (a *view) buildArchivedGroupHeaderRow(spec archivedGroupHeaderSpec, ap arch
 			return s.Of(attrs...)
 		}),
 	}
-	arrowCol := ui.AnimateColorTo(func() s.Color {
+	arrowCol := theme.AnimateColorTo(ap.r, func() s.Color {
 		if hovered.Get() {
 			return ap.r.Get().InkMuted
 		}
@@ -279,8 +279,8 @@ func (a *view) buildArchivedGroupHeaderRow(spec archivedGroupHeaderSpec, ap arch
 						ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }),
 					)
 				})
-				ui.Icon(icons.Folder).Style(s.Width(14), s.Height(14), s.TextColor(ap.inkMuted), s.NoShrink(true))
-				ui.Text(spec.label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(ap.ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Icon(icons.Folder).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(spec.label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				ui.Text(spec.count).Style(s.FontSize(11.5), s.TextColor(ap.inkFaint), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
 		},
@@ -349,7 +349,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 						if sess.Pinned {
 							ui.Icon(icons.Pin).Style(s.Width(12), s.Height(12), s.TextColor(ap.accent), s.NoShrink(true))
 						}
-						ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(ap.ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 					})
 					ui.Text(func() string {
 						_ = a.app.Signals.Watch(kit.DomainSettings)

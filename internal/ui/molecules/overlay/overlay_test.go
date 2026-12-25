@@ -192,6 +192,12 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		basePal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		palMemo := ui.NewMemo(func() theme.Palette {
+			p := basePal
+			p.Reduced = reduced.Get()
+			return p
+		})
+		theme.Bind(palMemo)
 		c.Root().Style(s.Background(basePal.Shell))
 		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
 			ui.ButtonBase().Key("bg-btn").Style(s.Width(80), s.Height(32), s.Background(basePal.Card)).Label("底层按钮").OnClick(func() {
@@ -199,20 +205,16 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 			})
 		})
 		ui.Show(open, func() {
-			p := basePal
-			p.Reduced = reduced.Peek()
-			theme.With(p, func() {
-				ModalDialog(ModalDialogSpec{
-					DialogKey: "demo-modal",
-					Label:     func() string { return "演示弹窗" },
-					Width:     320,
-					OnClose:   func() { open.Set(false) },
-					Body: func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(140), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							ui.Text("弹窗正文").Style(s.FontSize(14), s.TextColor(p.Ink))
-						})
-					},
-				})
+			ModalDialog(ModalDialogSpec{
+				DialogKey: "demo-modal",
+				Label:     func() string { return "演示弹窗" },
+				Width:     320,
+				OnClose:   func() { open.Set(false) },
+				Body: func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(140), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Text("弹窗正文").Style(s.FontSize(14), s.TextColor(basePal.Ink))
+					})
+				},
 			})
 		})
 	}, 640, 480)
@@ -374,27 +376,26 @@ func TestMenuSectionEmptyAndDialogActionButtonReactiveLabel(t *testing.T) {
 	clicked := false
 	tester := ui.NewTester(func() {
 		runs++
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(280), s.Gap(6)).Children(func() {
-				MenuSection("sec-live", func() string {
-					if lang.Get() == "en" {
-						return "Projects"
-					}
-					return "项目"
-				}, 4)
-				MenuEmpty(func() string {
-					if lang.Get() == "en" {
-						return "No matches"
-					}
-					return "无匹配项"
-				})
-				DialogActionButton("act-live", func() string {
-					if lang.Get() == "en" {
-						return "Save"
-					}
-					return "保存"
-				}, DialogTonePrimary, false, func() { clicked = true })
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(280), s.Gap(6)).Children(func() {
+			MenuSection("sec-live", func() string {
+				if lang.Get() == "en" {
+					return "Projects"
+				}
+				return "项目"
+			}, 4)
+			MenuEmpty(func() string {
+				if lang.Get() == "en" {
+					return "No matches"
+				}
+				return "无匹配项"
 			})
+			DialogActionButton("act-live", func() string {
+				if lang.Get() == "en" {
+					return "Save"
+				}
+				return "保存"
+			}, DialogTonePrimary, false, func() { clicked = true })
 		})
 	}, 320, 180)
 	defer tester.Close()
@@ -515,26 +516,25 @@ func TestModalAndConfirmDialogClickInsideDoesNotClose(t *testing.T) {
 	confirmed := 0
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Show(open, func() {
-				ConfirmDialog(ConfirmDialogSpec{
-					DialogKey:    "inside-click-confirm",
-					Title:        func() string { return "确认执行？" },
-					Detail:       func() string { return "点击弹窗正文或空白区域不应关闭弹窗。" },
-					CancelKey:    "inside-cancel",
-					CancelLabel:  func() string { return "取消" },
-					ConfirmKey:   "inside-confirm",
-					ConfirmLabel: func() string { return "确认" },
-					ConfirmTone:  DialogToneDanger,
-					OnCancel: func() {
-						closed++
-						open.Set(false)
-					},
-					OnConfirm: func() {
-						confirmed++
-						open.Set(false)
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Show(open, func() {
+			ConfirmDialog(ConfirmDialogSpec{
+				DialogKey:    "inside-click-confirm",
+				Title:        func() string { return "确认执行？" },
+				Detail:       func() string { return "点击弹窗正文或空白区域不应关闭弹窗。" },
+				CancelKey:    "inside-cancel",
+				CancelLabel:  func() string { return "取消" },
+				ConfirmKey:   "inside-confirm",
+				ConfirmLabel: func() string { return "确认" },
+				ConfirmTone:  DialogToneDanger,
+				OnCancel: func() {
+					closed++
+					open.Set(false)
+				},
+				OnConfirm: func() {
+					confirmed++
+					open.Set(false)
+				},
 			})
 		})
 	}, 640, 480)

@@ -109,7 +109,7 @@ func (a *view) buildQueueStripFor(view *state.SessionView, pc paneComposer) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
 					ui.Text(func() string { return readMsgs().ChatQueueListLabel() }).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(inkMutedCol), s.SingleLine(true), s.NoShrink(true),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 					)
 					anim.CountPill(anim.CountPillSpec{
 						Key:     pc.scoped("queue-count-pill"),

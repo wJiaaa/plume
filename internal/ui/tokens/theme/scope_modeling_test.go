@@ -108,7 +108,7 @@ func TestFontSyncDecoupledFromPaletteAndPropagatesToThemedBox(t *testing.T) {
 }
 
 // TestThemedBoxDelayedListRowsAndNestedScopes 验证 ThemedBox 嵌套预览与延迟生成的列表行/Show 子树
-// 无需手工 CaptureScope 也能读取到同一预览的 Plume 扩展色、原生色板及局部作用域标记。
+// 无需手工捕获作用域也能读取到同一预览的 Plume 扩展色、原生色板及局部作用域标记。
 func TestThemedBoxDelayedListRowsAndNestedScopes(t *testing.T) {
 	darkSig := ui.NewSignal(false)
 	showLazy := ui.NewSignal(false)
@@ -133,18 +133,18 @@ func TestThemedBoxDelayedListRowsAndNestedScopes(t *testing.T) {
 
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			theme.ThemedBox(outerDark, func() {
-				// 同步 With 覆写优先级应高于外层 ThemedBox。
-				theme.With(overrideWith, func() {
+				// 内层嵌套 ThemedBox 应优先于外层 ThemedBox。
+				theme.ThemedBox(overrideWith, func() {
 					withOverridePal = theme.Peek()
 				})
 
-				// 延迟打开的 Show 分支（无 CaptureScope）
+				// 延迟打开的 Show 分支（自动沿节点树继承）
 				ui.Show(showLazy, func() {
 					lazyShowPal = theme.Peek()
 					ui.Text("lazy-show").Style(s.TextColor(s.Palette.Text))
 				})
 
-				// 延迟生成的 List 行（无 CaptureScope）
+				// 延迟生成的 List 行（自动沿节点树继承）
 				ui.List(listItems, func(v string) string { return v }, func(v string, _ ui.ListRow) {
 					lazyListPal = theme.Peek()
 					_, lazyRowScoped = theme.Scoped()
@@ -171,7 +171,7 @@ func TestThemedBoxDelayedListRowsAndNestedScopes(t *testing.T) {
 
 	tt.Frame()
 	if withOverridePal.Accent != overrideWith.Accent {
-		t.Fatalf("同步 theme.With 应优先于外层 ThemedBox：got=%+v want=%+v", withOverridePal.Accent, overrideWith.Accent)
+		t.Fatalf("内层 ThemedBox 应优先于外层 ThemedBox：got=%+v want=%+v", withOverridePal.Accent, overrideWith.Accent)
 	}
 
 	// 下一帧才触发 Show 和 List 行构建，并切换外层主窗为深色（确保延迟行仍读到各自 ThemedBox 色板，而非外层主窗）。
@@ -209,9 +209,9 @@ func TestThemedBoxDelayedListRowsAndNestedScopes(t *testing.T) {
 	}
 }
 
-// TestWindowBindingIsolationAndApplyContextSyncReuse 验证多窗口独立绑定互不串色，
-// 且 ApplyContextWithFont 按窗口复用双缓冲同步器。
-func TestWindowBindingIsolationAndApplyContextSyncReuse(t *testing.T) {
+// TestWindowBindingIsolationAndReactiveSyncReuse 验证多窗口独立绑定互不串色，
+// 且各窗口通过独立 ThemeKey 与双缓冲同步器互不干扰地响应字体变更。
+func TestWindowBindingIsolationAndReactiveSyncReuse(t *testing.T) {
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
 	darkPal := theme.Compute(true, theme.AccentEmerald, 0.5)
 
@@ -229,14 +229,13 @@ func TestWindowBindingIsolationAndApplyContextSyncReuse(t *testing.T) {
 
 	fontSig := ui.NewSignal("FontB")
 	t2 := ui.NewTester(func() {
-		palSig := ui.NewSignal(darkPal)
-		theme.Bind(palSig)
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: true, Accent: theme.AccentEmerald, Contrast: 0.5, Reduced: true, UIFont: fontSig.Get()}
+		})
+		theme.Bind(res)
 		c := ui.Current()
 		ui.Effect(func() {
-			p := palSig.Get()
-			f := fontSig.Get()
-			theme.ApplyContextWithFont(p, f)
-			win2Font = ui.Untrack(c.Theme).Font
+			win2Font = c.Theme().Font
 		})
 		win2Shell = theme.Peek().Shell
 	}, 120, 80)
@@ -248,11 +247,11 @@ func TestWindowBindingIsolationAndApplyContextSyncReuse(t *testing.T) {
 		t.Fatalf("两窗口主题绑定不应串色：win1=%v want=%v win2=%v want=%v", win1Shell, lightPal.Shell, win2Shell, darkPal.Shell)
 	}
 	if win2Font != "FontB" {
-		t.Fatalf("ApplyContextWithFont 初始字体未生效：got=%q", win2Font)
+		t.Fatalf("窗口 2 初始字体未生效：got=%q", win2Font)
 	}
 	fontSig.Set("FontC")
 	t2.Frame()
 	if win2Font != "FontC" {
-		t.Fatalf("ApplyContextWithFont 切换字体未生效：got=%q", win2Font)
+		t.Fatalf("窗口 2 切换字体未生效：got=%q", win2Font)
 	}
 }

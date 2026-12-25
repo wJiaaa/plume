@@ -177,13 +177,14 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 
 	darkSig := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
-		ui.DynamicOn(darkSig.Get, func(dark bool) {
-			p := kit.PlumePalette(dark, theme.AccentBlue, 0.5)
+		palMemo := ui.NewMemo(func() theme.Palette {
+			p := kit.PlumePalette(darkSig.Get(), theme.AccentBlue, 0.5)
 			p.Reduced = true
-			theme.ApplyContextWithFont(p, "")
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				chattranscript.BuildTranscript(a, host, view)
-			})
+			return p
+		})
+		theme.Bind(palMemo)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+			chattranscript.BuildTranscript(a, host, view)
 		})
 	}, 960, 1080)
 	tt.SetLocale("zh-Hans")

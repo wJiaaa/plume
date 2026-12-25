@@ -280,7 +280,7 @@ func BuildHubPage(st *stateext.HubState, host HubHost) {
 
 	page := ui.Column().Key("ext-hub-page").Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	)
 	pageSize := page.Size()
 	ui.Watch(pageSize.Get, func(sz, _ ui.Size) {

@@ -43,7 +43,7 @@ func TestUserBubbleActionsAppearAfterSeqBackfill(t *testing.T) {
 	tt := ui.NewTester(func() {
 		p := kit.PlumePalette(false, theme.AccentBlue, 0.5)
 		p.Reduced = true
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		outerBuilds++
 		row := ui.Column().Key("seq-row").Style(s.Width(s.Fill), s.Background(p.Shell), s.Padding(12))
 		row.Children(func() {

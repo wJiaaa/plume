@@ -355,9 +355,8 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		cards.ApplyCompactionProgressToView(sv, st.stage, false, "auto", "", st.attempt, st.errText, 12, 4, nil)
 		run := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				cards.BuildCompactionRow("cmp-test", &run, false)
-			})
+			theme.Bind(theme.StaticReader(p))
+			cards.BuildCompactionRow("cmp-test", &run, false)
 		}, 700, 120)
 		tt.Frame()
 		if !strings.Contains(strings.Join(tt.Texts(), " "), st.want) {
@@ -374,9 +373,8 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	}
 	doneRun := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 	ttDone := ui.NewTester(func() {
-		theme.With(p, func() {
-			cards.BuildCompactionRow("cmp-done", &doneRun, false)
-		})
+		theme.Bind(theme.StaticReader(p))
+		cards.BuildCompactionRow("cmp-done", &doneRun, false)
 	}, 700, 120)
 	ttDone.Frame()
 	if !ttDone.HasText(m.CompactDoneSummary(12, 4)) {
@@ -388,9 +386,8 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	cards.ApplyCompactionProgressToView(svManual, "running", true, "manual", "", 0, "", 10, 3, &session.CompactionRun{Note: "保留接口设计"})
 	manRun := svManual.CompactionRuns[0]
 	ttMan := ui.NewTester(func() {
-		theme.With(p, func() {
-			cards.BuildCompactionRow("cmp-man", &manRun, false)
-		})
+		theme.Bind(theme.StaticReader(p))
+		cards.BuildCompactionRow("cmp-man", &manRun, false)
 	}, 700, 140)
 	ttMan.Frame()
 	joined := strings.Join(ttMan.Texts(), " ")
@@ -446,11 +443,10 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 
 	v := newView(a, nil)
 	ttFoot := ui.NewTester(func() {
-		theme.With(p, func() {
-			cards.BuildInlineTodoCard(a, nil, sv, 640)
-			v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
-			cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}})
-		})
+		theme.Bind(theme.StaticReader(p))
+		cards.BuildInlineTodoCard(a, nil, sv, 640)
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
+		cards.BuildToolMediaStripForGroup(a, nil, sv, cp, "s1", "grp-1", []state.ToolGroupMember{{Call: mcpCall}})
 	}, 900, 480)
 	ttFoot.Frame()
 	joined := strings.Join(ttFoot.Texts(), " ")
@@ -467,9 +463,8 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	// 子窗格未承接主计划卡时，仍保留未完成待办提示行。
 	childCP := &pane.ChatPane{ID: "child-1", SessionID: "s1", Mode: pane.ModeChild}
 	ttChild := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildTranscriptTailFor(sv, childCP, sv.Messages, sv.Messages[1], false, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildTranscriptTailFor(sv, childCP, sv.Messages, sv.Messages[1], false, true)
 	}, 800, 120)
 	ttChild.Frame()
 	if !strings.Contains(strings.Join(ttChild.Texts(), " "), "计划还有 2 项未完成") {
@@ -482,9 +477,8 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	a.Sessions = []session.Summary{{ID: "sub-2", ParentSessionID: "s1", Owner: "plume.subagents"}}
 	a.Views["sub-2"] = &state.SessionView{Id: "sub-2", Cancel: func() {}}
 	ttBlocked := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, sv.Messages[1], false, true)
 	}, 800, 120)
 	ttBlocked.Frame()
 	if ttBlocked.HasText(locales.In("").ChatContinue()) {
@@ -499,9 +493,8 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	abortedMsg := &state.ChatMessage{Id: 3, Seq: 3, Mine: false, Done: true, Stopped: true, Failed: "context canceled"}
 	sv.Messages = append(sv.Messages, abortedMsg)
 	ttAbort := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildTranscriptTailFor(sv, cp, sv.Messages, abortedMsg, false, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildTranscriptTailFor(sv, cp, sv.Messages, abortedMsg, false, true)
 	}, 800, 120)
 	ttAbort.Frame()
 	if ttAbort.HasText(locales.In("").RetryConfirmButton()) {
@@ -703,7 +696,6 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			BuildTranscriptFor(a, &Host{}, sv, cp)
@@ -833,7 +825,6 @@ func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testi
 	const viewH = float32(520)
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			BuildTranscriptFor(a, &Host{Cards: &cards.Host{

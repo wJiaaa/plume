@@ -75,13 +75,13 @@ func RenderFallback(key, src string, labels Labels, _ bool) {
 	card.Children(func() {
 		ui.Text(labels.NodeError).Style(
 			s.FontSize(theme.FontSmall),
-			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		for i, line := range fb.Lines {
 			ui.Text(line).Key(key+"-fb-l-"+strconv.Itoa(i)).Style(
 				s.FontSize(theme.FontBody),
 				s.LineHeight(1.45),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 		}
 		for ti, tbl := range fb.Tables {
@@ -91,7 +91,7 @@ func RenderFallback(key, src string, labels Labels, _ bool) {
 			msg := strings.ReplaceAll(labels.FallbackTruncated, "{limit}", strconv.Itoa(FallbackMaxLines))
 			ui.Text(msg).Style(
 				s.FontSize(theme.FontCaption),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		}
 		toggleRow := ui.Row().Key(key+"-fb-src-toggle").Style(
@@ -114,7 +114,7 @@ func RenderFallback(key, src string, labels Labels, _ bool) {
 				return "▸ " + labels.ViewSource
 			}).Style(
 				s.FontSize(theme.FontSmall),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		ui.Show(expanded.Get, func() {
@@ -179,7 +179,7 @@ func renderFallbackRow(key string, cells []string, header bool, pal ui.Reader[th
 				s.Grow(1),
 				s.MinWidth(0),
 				s.FontSize(theme.FontSmall),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			}
 			if header {
 				attrs = append(attrs, s.FontWeight(theme.WeightSemibold))

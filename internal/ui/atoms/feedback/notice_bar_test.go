@@ -76,42 +76,41 @@ func TestNoticeBarInlineHugsShortTextAndClampsLongText(t *testing.T) {
 	var shortEl, longEl, narrowEl ui.Element
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(640), s.Padding(12), s.Gap(12)).Children(func() {
-				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
-					shortEl = NoticeBar(NoticeBarSpec{
-						Key:         "inline-short",
-						Tone:        NoticeNeutral,
-						Text:        func() string { return "已暂停" },
-						ActionLabel: func() string { return "继续" },
-						OnAction:    func() {},
-						Compact:     true,
-						Inline:      true,
-					})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(640), s.Padding(12), s.Gap(12)).Children(func() {
+			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
+				shortEl = NoticeBar(NoticeBarSpec{
+					Key:         "inline-short",
+					Tone:        NoticeNeutral,
+					Text:        func() string { return "已暂停" },
+					ActionLabel: func() string { return "继续" },
+					OnAction:    func() {},
+					Compact:     true,
+					Inline:      true,
 				})
-				ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
-					longEl = NoticeBar(NoticeBarSpec{
-						Key:  "inline-long",
-						Tone: NoticeWarning,
-						Text: func() string {
-							return "智能体在重复操作中停滞，已主动停止；你可以先查看上方工具输出再决定继续或重新生成"
-						},
-						ActionLabel: func() string { return "继续" },
-						OnAction:    func() {},
-						Compact:     true,
-						Inline:      true,
-					})
+			})
+			ui.Box().Style(s.Width(s.Fill), s.MaxWidth(620)).Children(func() {
+				longEl = NoticeBar(NoticeBarSpec{
+					Key:  "inline-long",
+					Tone: NoticeWarning,
+					Text: func() string {
+						return "智能体在重复操作中停滞，已主动停止；你可以先查看上方工具输出再决定继续或重新生成"
+					},
+					ActionLabel: func() string { return "继续" },
+					OnAction:    func() {},
+					Compact:     true,
+					Inline:      true,
 				})
-				ui.Box().Style(s.Width(280)).Children(func() {
-					narrowEl = NoticeBar(NoticeBarSpec{
-						Key:         "inline-narrow",
-						Tone:        NoticeWarning,
-						Text:        func() string { return "智能体在重复操作中停滞，已主动停止，请检查后再继续" },
-						ActionLabel: func() string { return "继续" },
-						OnAction:    func() {},
-						Compact:     true,
-						Inline:      true,
-					})
+			})
+			ui.Box().Style(s.Width(280)).Children(func() {
+				narrowEl = NoticeBar(NoticeBarSpec{
+					Key:         "inline-narrow",
+					Tone:        NoticeWarning,
+					Text:        func() string { return "智能体在重复操作中停滞，已主动停止，请检查后再继续" },
+					ActionLabel: func() string { return "继续" },
+					OnAction:    func() {},
+					Compact:     true,
+					Inline:      true,
 				})
 			})
 		})

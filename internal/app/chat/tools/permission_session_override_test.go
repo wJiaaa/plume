@@ -99,18 +99,17 @@ func TestPermissionMenuSubtitlesStaySingleLine(t *testing.T) {
 	modes := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionBypass}
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Justify(s.End), s.Align(s.End)).Children(func() {
-				// 单行基准文本，跨平台消除字形度量差异。
-				ui.Text("ref-single-line").Key("perm-ref-line").Style(
-					s.FontSize(theme.FontCaption),
-					s.LineHeight(1.4),
-					s.SingleLine(true),
-				)
-				BuildPermissionTriggerFor(a, h, false, cp)
-			})
-			BuildPermissionMenu(a, h)
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Justify(s.End), s.Align(s.End)).Children(func() {
+			// 单行基准文本，跨平台消除字形度量差异。
+			ui.Text("ref-single-line").Key("perm-ref-line").Style(
+				s.FontSize(theme.FontCaption),
+				s.LineHeight(1.4),
+				s.SingleLine(true),
+			)
+			BuildPermissionTriggerFor(a, h, false, cp)
 		})
+		BuildPermissionMenu(a, h)
 	}, 900, 560)
 	defer func() {
 		tt.SetLocale("")

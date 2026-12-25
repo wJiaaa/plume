@@ -204,7 +204,7 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 					}
 				})
 				ui.Text(displayMemo).Style(
-					s.FontSize(theme.FontControl), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 				buildTriggerEffortSuffix(r, effortMemo)
@@ -248,8 +248,6 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 		}
 		return displayMemo.Get()
 	}
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	extra := []s.Attr{s.Shrink(1), s.MinWidth(0), s.Disabled(s.Opacity(0.42))}
 	if spec.Width > 0 {
 		extra = append(extra, s.MaxWidth(spec.Width))
@@ -275,11 +273,11 @@ func BuildCompactTrigger(st *State, spec TriggerSpec) {
 					}
 				})
 				ui.Text(displayMemo).Style(
-					s.FontSize(theme.FontControl), s.TextColor(inkCol),
+					s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 				buildTriggerEffortSuffix(r, effortMemo)
-				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(mutedCol))
+				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 			})
 		},
 	})

@@ -132,7 +132,6 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 }
 
 func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePrompt) {
-	r := theme.Reader()
 	dismiss := func() {
 		if a.closePrompt.CompareAndSwap(prompt, nil) {
 			a.promptNotif.Notify()
@@ -162,7 +161,7 @@ func (a *ExternalUIAdapter) renderPanelCloseOverlayModal(prompt *panelClosePromp
 						ui.Row().Style(s.Width(s.Fill)).Children(func() {
 							ui.Text(dontAskLabelFn).Style(
 								s.FontSize(theme.FontSmall),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+								s.TextColor(s.Palette.TextMuted),
 							)
 						})
 					},

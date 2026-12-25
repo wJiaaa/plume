@@ -135,7 +135,7 @@ func BuildSettings(v pluginsurface.View, deps Deps) {
 
 		ui.Show(func() bool { return visMemo.Get().notice != "" }, func() {
 			ui.Text(func() string { return visMemo.Get().notice }).Style(
-				s.FontSize(theme.FontCaption), s.TextColor(settingsMuted(r)),
+				s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 
@@ -252,10 +252,10 @@ func (st *settingsState) buildToolbar(
 							case settingsSourceBuiltin:
 								ic = icons.Bot
 							}
-							ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(settingsInk(r)), s.NoShrink(true))
+							ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Text), s.NoShrink(true))
 						})
 						ui.Text(scopeTitleFn).Style(
-							s.FontSize(theme.FontControl), s.TextColor(settingsInk(r)),
+							s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text),
 							s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 						)
 					})
@@ -307,7 +307,7 @@ func (st *settingsState) buildGroup(
 		ui.Row().Key("subagents-group-head-"+groupKey).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Row().Style(s.Align(s.Baseline), s.Gap(theme.Space6)).Children(func() {
 				ui.Text(titleFn).Style(
-					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(settingsInk(r)),
+					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 				)
 				settingsBuildTabularCount(r, func() int { return len(namesMemo.Get()) })
 			})
@@ -403,7 +403,7 @@ func (st *settingsState) buildAgentRow(
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 							ui.Text(name).Style(
 								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-								s.TextColor(settingsInk(r)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+								s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 							)
 							settingsBuildMetaTag(
 								func() bool { return snapMemo.Get().byName[name].Source == settingsSourceWorkspace },
@@ -429,7 +429,7 @@ func (st *settingsState) buildAgentRow(
 							desc := settingsRoleDesc(sn.byName[name], sm.en)
 							return settingsChooseStr(desc != "", desc, sm.noDescription)
 						}).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(settingsMuted(r)),
+							s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 						)
 					})
@@ -514,7 +514,7 @@ func (st *settingsState) buildAgentRowControls(
 			ui.Box().Key("subagents-alert-"+name).Style(
 				s.Width(22), s.Height(22), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			).Tooltip(func() string { return readSM().configUnavailableDetail }).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(15), s.Height(15), s.TextColor(settingsDanger(r)))
+				ui.Icon(icons.TriangleAlert).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Danger))
 			})
 		})
 

@@ -27,7 +27,8 @@ func TestInspectCardActiveBannerCapturedPillOmitsRawHTMLAndSends(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 680, 760)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()

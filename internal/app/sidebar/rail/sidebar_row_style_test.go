@@ -111,10 +111,9 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 	}
 	pal := kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5)
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(280), s.Height(360), s.Padding(8)).Children(func() {
-				BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s-wait", "s-done", "s-ext", "s-idle"}, false, now)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(280), s.Height(360), s.Padding(8)).Children(func() {
+			BuildSessionTreeNodes(a, h, "sess-", "", nodes, []string{"s-wait", "s-done", "s-ext", "s-idle"}, false, now)
 		})
 	}, 320, 400)
 	tester.SetLocale("zh-Hans")

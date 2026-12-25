@@ -137,8 +137,6 @@ export default function Panel() {
 		})
 		theme.Bind(pal)
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
-		ui.Effect(func() { theme.ApplyContext(pal.Get()) })
 		ctrl.Render(spec, true)
 	}, 640, 420)
 	defer tt.Close()
@@ -216,7 +214,6 @@ export default function Panel() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 480, 300)
 	defer tt.Close()
@@ -308,7 +305,6 @@ export default function Settings() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ui.Show(showSig.Get, func() {
 			ctrl.Render(spec, true)
 		})
@@ -535,7 +531,6 @@ export default function ModalView() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 640, 480)
 	defer tt.Close()
@@ -697,7 +692,6 @@ export default function PageView() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ctrl.Render(sidebarSpec, true)
 			ctrl.Render(pageSpec, true)

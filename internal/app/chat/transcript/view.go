@@ -199,7 +199,7 @@ func BuildFileDropOverlay(key string) {
 			buildDropIconCluster(pal, reduced)
 			ui.Text(locales.ChatDropToAttach).Style(
 				s.FontSize(14.5), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 		})
 	})
@@ -350,13 +350,13 @@ func inlineRequestAwayPill(key string, pal ui.Reader[theme.Palette], labelFn fun
 		Children: func(_ primitive.InteractiveState) {
 			ui.Box().Style(
 				s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
-				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+				s.Background(s.Palette.Warning),
 			)
 			ui.Text(labelFn).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				s.TextColor(palInk(pal)),
+				s.TextColor(s.Palette.Text),
 			)
-			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), s.TextColor(palMuted(pal)), s.NoShrink(true))
+			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		},
 	})
 }
@@ -457,10 +457,10 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 		ui.Show(func() bool { return errMemo.Get() != "" }, func() {
 			ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(
 				s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center),
-				s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })),
+				s.Background(s.Palette.Danger.Alpha(0.10)),
 				theme.MotionAttr(motion.CollapseSpec()),
 			).Children(func() {
-				ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.Grow(1), s.MinWidth(0)).Selectable()
+				ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0)).Selectable()
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key: paneScopedKey(cp, "error-dismiss"), Tone: primitive.ToneBare,
 					Radius: primitive.RadiusSM, Width: 22, Height: 22, Justify: s.Center,
@@ -470,7 +470,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 						a.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
 					},
 					Children: func(_ primitive.InteractiveState) {
-						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(palDanger(pal)))
+						ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Danger))
 					},
 				})
 			})
@@ -497,7 +497,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 				theme.MotionAttr(motion.CollapseSpec()),
 			).Children(func() {
 				ui.Icon(icons.ShieldCheck).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.NoShrink(true))
-				ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0))
+				ui.Text(stewardMemo.Get).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key: paneScopedKey(cp, "steward-stop-btn"), Tone: primitive.ToneCard,
 					Radius: primitive.RadiusSM, Height: 24, Padding: s.Padding(0, 10), Justify: s.Center,
@@ -510,7 +510,7 @@ func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.M
 						}
 					},
 					Children: func(_ primitive.InteractiveState) {
-						ui.Text(func() string { return readMsgs().StewardStopButton() }).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
+						ui.Text(func() string { return readMsgs().StewardStopButton() }).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					},
 				})
 			})

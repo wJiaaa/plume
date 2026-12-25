@@ -34,7 +34,7 @@ func EmptyState(spec EmptySpec) {
 	if spec.IconColor.IsSet() {
 		iconColorAttr = s.TextColor(spec.IconColor)
 	}
-	subColorAttr := s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))
+	subColorAttr := s.TextColor(s.Palette.TextMuted)
 	if spec.SubColor.IsSet() {
 		subColorAttr = s.TextColor(spec.SubColor)
 	}
@@ -60,7 +60,7 @@ func EmptyState(spec EmptySpec) {
 			ui.Show(func() bool { return spec.Title() != "" }, func() {
 				ui.Text(spec.Title).Style(
 					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 		}

@@ -525,12 +525,11 @@ func StyleMenuSeparator(el ui.Element) ui.Element {
 	if !el.Valid() {
 		return el
 	}
-	r := theme.Reader()
 	return el.Style(
 		s.Width(s.Fill),
 		s.Height(1),
 		s.Margin(5, 8),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.60) })),
+		s.Background(s.Palette.BorderStrong.Alpha(0.60)),
 	)
 }
 

@@ -111,6 +111,7 @@ func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
 func TestThemeReduceMotionInstantSnap(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.ReduceMotion = "on"
+	h.app.SyncSettingsSignals()
 	h.tester.SetDark(false)
 	h.settle()
 

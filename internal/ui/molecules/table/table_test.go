@@ -203,13 +203,12 @@ func TestSectionHeaderReactiveTitleAndOptionalAction(t *testing.T) {
 	clicked := false
 
 	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				SectionHeader(titleSig.Get, func() {
-					ui.ButtonBase().Label("清空全部").OnClick(func() { clicked = true }).Children(func() {
-						ui.Text("清空全部").Style(s.FontSize(12), s.TextColor(p.Ink))
-					})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			SectionHeader(titleSig.Get, func() {
+				ui.ButtonBase().Label("清空全部").OnClick(func() { clicked = true }).Children(func() {
+					ui.Text("清空全部").Style(s.FontSize(12), s.TextColor(p.Ink))
 				})
 			})
 		})
@@ -300,37 +299,36 @@ func TestTableSpecsBoundaries(t *testing.T) {
 	rowCountSig := ui.NewSignal(2)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
-				// 1. EnvironmentSplitRowSpec: Open 动态 + nil
-				EnvironmentSplitRow(EnvironmentSplitRowSpec{
-					Key:         "env-spec-dyn",
-					Icon:        icons.Folder,
-					Title:       "编辑器",
-					Open:        openSig.Get,
-					OnClick:     func() {},
-					OnMenuClick: func() {},
-				})
-				EnvironmentSplitRow(EnvironmentSplitRowSpec{
-					Key:         "env-spec-nil",
-					Icon:        icons.Folder,
-					Title:       "默认行",
-					OnMenuClick: func() {},
-				})
-				// 2. TableSpec: RowCount 动态（含 0 行边界）+ nil
-				Table(TableSpec{
-					Key:      "tbl-spec-dyn",
-					RowCount: rowCountSig.Get,
-					Columns:  []TableColumn{{Title: "名称", Grow: 1}},
-					RenderCell: func(rowIdx, _ int) {
-						ui.Text(fmt.Sprintf("行-%d", rowIdx))
-					},
-				})
-				Table(TableSpec{
-					Key:        "tbl-spec-nil",
-					Columns:    []TableColumn{{Title: "空表", Grow: 1}},
-					RenderCell: func(int, int) {},
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
+			// 1. EnvironmentSplitRowSpec: Open 动态 + nil
+			EnvironmentSplitRow(EnvironmentSplitRowSpec{
+				Key:         "env-spec-dyn",
+				Icon:        icons.Folder,
+				Title:       "编辑器",
+				Open:        openSig.Get,
+				OnClick:     func() {},
+				OnMenuClick: func() {},
+			})
+			EnvironmentSplitRow(EnvironmentSplitRowSpec{
+				Key:         "env-spec-nil",
+				Icon:        icons.Folder,
+				Title:       "默认行",
+				OnMenuClick: func() {},
+			})
+			// 2. TableSpec: RowCount 动态（含 0 行边界）+ nil
+			Table(TableSpec{
+				Key:      "tbl-spec-dyn",
+				RowCount: rowCountSig.Get,
+				Columns:  []TableColumn{{Title: "名称", Grow: 1}},
+				RenderCell: func(rowIdx, _ int) {
+					ui.Text(fmt.Sprintf("行-%d", rowIdx))
+				},
+			})
+			Table(TableSpec{
+				Key:        "tbl-spec-nil",
+				Columns:    []TableColumn{{Title: "空表", Grow: 1}},
+				RenderCell: func(int, int) {},
 			})
 		})
 	}, 460, 320)

@@ -83,6 +83,7 @@ func TestCommandMenuMinimalSingleLineAndMatchAnchor(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 			ui.Spacer()
@@ -90,17 +91,15 @@ func TestCommandMenuMinimalSingleLineAndMatchAnchor(t *testing.T) {
 				s.Width(func() s.Length { return s.Px(anchorW.Get()) }), s.Height(48),
 			).Label("输入框").Ref(&anchor)
 		})
-		theme.With(p, func() {
-			CommandMenu(CommandMenuSpec{
-				Key:         "test-cmd-menu",
-				Anchor:      anchor,
-				WidthMode:   WidthMatchAnchor,
-				HeaderTitle: "命令",
-				FooterHints: "↑↓ 选择 · Tab/Enter 确认",
-				ShowGroups:  true,
-				Items:       func() []CommandMenuItem { return items },
-				Active:      func() int { return 0 },
-			})
+		CommandMenu(CommandMenuSpec{
+			Key:         "test-cmd-menu",
+			Anchor:      anchor,
+			WidthMode:   WidthMatchAnchor,
+			HeaderTitle: "命令",
+			FooterHints: "↑↓ 选择 · Tab/Enter 确认",
+			ShowGroups:  true,
+			Items:       func() []CommandMenuItem { return items },
+			Active:      func() int { return 0 },
 		})
 	}, 800, 520)
 
@@ -207,22 +206,21 @@ func TestCommandMenuKeywordHighlightAndInteraction(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 			ui.Spacer()
 			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
-		theme.With(p, func() {
-			CommandMenu(CommandMenuSpec{
-				Key:       "test-cmd-hl",
-				Anchor:    anchor,
-				WidthMode: WidthMatchAnchor,
-				Label:     func() string { return "命令" },
-				Items:     itemsSig.Get,
-				Query:     querySig.Get,
-				Active:    activeSig.Get,
-				OnSelect:  func(idx int) { selected = idx },
-			})
+		CommandMenu(CommandMenuSpec{
+			Key:       "test-cmd-hl",
+			Anchor:    anchor,
+			WidthMode: WidthMatchAnchor,
+			Label:     func() string { return "命令" },
+			Items:     itemsSig.Get,
+			Query:     querySig.Get,
+			Active:    activeSig.Get,
+			OnSelect:  func(idx int) { selected = idx },
 		})
 	}, 720, 420)
 
@@ -282,28 +280,27 @@ func TestCommandMenuScrollAndHoverNoRemount(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		gate := NewPointerHoverGate()
+		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 			ui.Spacer()
 			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
-		theme.With(p, func() {
-			CommandMenu(CommandMenuSpec{
-				Key:         "test-cmd-scroll-stable",
-				Anchor:      anchor,
-				WidthMode:   WidthMatchAnchor,
-				Label:       func() string { return "命令" },
-				Items:       itemsSig.Get,
-				Query:       querySig.Get,
-				Active:      activeSig.Get,
-				ScrollState: scrollState,
-				PointerGate: gate,
-				OnCard:      func(ui.Element) { popoverMounts++ },
-				OnHover: func(idx int) {
-					gate.MarkPointerSelect(idx)
-					activeSig.Set(idx)
-				},
-			})
+		CommandMenu(CommandMenuSpec{
+			Key:         "test-cmd-scroll-stable",
+			Anchor:      anchor,
+			WidthMode:   WidthMatchAnchor,
+			Label:       func() string { return "命令" },
+			Items:       itemsSig.Get,
+			Query:       querySig.Get,
+			Active:      activeSig.Get,
+			ScrollState: scrollState,
+			PointerGate: gate,
+			OnCard:      func(ui.Element) { popoverMounts++ },
+			OnHover: func(idx int) {
+				gate.MarkPointerSelect(idx)
+				activeSig.Set(idx)
+			},
 		})
 	}, 720, 520)
 
@@ -404,22 +401,21 @@ func TestCommandMenuLightAndDarkRenderSanity(t *testing.T) {
 
 			tester := ui.NewTester(func() {
 				c := ui.Current()
+				theme.Bind(theme.StaticReader(p))
 				c.Root().Style(s.Background(p.Shell))
 				ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 					ui.Spacer()
 					ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 				})
 				ui.Show(open, func() {
-					theme.With(p, func() {
-						CommandMenu(CommandMenuSpec{
-							Key:       "sanity-cmd-menu",
-							Anchor:    anchor,
-							WidthMode: WidthMatchAnchor,
-							Label:     func() string { return "命令" },
-							Items:     func() []CommandMenuItem { return items },
-							Active:    func() int { return 1 },
-							OnClose:   func() { open.Set(false) },
-						})
+					CommandMenu(CommandMenuSpec{
+						Key:       "sanity-cmd-menu",
+						Anchor:    anchor,
+						WidthMode: WidthMatchAnchor,
+						Label:     func() string { return "命令" },
+						Items:     func() []CommandMenuItem { return items },
+						Active:    func() int { return 1 },
+						OnClose:   func() { open.Set(false) },
 					})
 				})
 			}, 760, 520)

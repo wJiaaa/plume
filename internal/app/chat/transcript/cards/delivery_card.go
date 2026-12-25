@@ -142,7 +142,6 @@ type deliveryCardCtx struct {
 	detailSize        float32
 	captionSize       float32
 	pal               ui.Reader[theme.Palette]
-	inScope           func(func())
 	readRed           func() bool
 	readMsgs          func() locales.Messages
 	resolvedCodeFont  func() string
@@ -175,7 +174,6 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		detailSize:       max(float32(11.5), uiSize-1),
 		captionSize:      max(float32(10.5), uiSize-2),
 		pal:              pal,
-		inScope:          theme.CaptureScope(),
 		readRed:          reducedReader(a, pal, false),
 		readMsgs:         localeMsgsReader(c, locales.Messages{}),
 		resolvedCodeFont: a.ResolvedCodeFont,
@@ -310,11 +308,11 @@ func buildDeliveryHeader(
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Align(s.Center), s.Gap(8), s.MinWidth(0), s.MaxWidth(s.Percent(100))).Children(func() {
 					ui.Text(titleFn).Style(
-						s.FontSize(detailSize), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)),
+						s.FontSize(detailSize), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 						s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
 					ui.Row().Style(s.Shrink(0), s.Align(s.Center), s.Gap(6)).Children(func() {
-						buildDeliveryCounts(pal, sum.TotalAdded, sum.TotalRemoved, captionSize)
+						buildDeliveryCounts(sum.TotalAdded, sum.TotalRemoved, captionSize)
 						ui.Icon(icons.Chevron).Key("delivery-chev-"+ctx.cacheKey).Style(
 							s.Width(12), s.Height(12), s.Shrink(0), s.TextColor(chevCol.Get),
 							ui.LivePose(func() s.Transform {
@@ -460,8 +458,8 @@ func buildDeliveryFileRow(ctx *deliveryCardCtx, idx int, f filechanges.ChangedFi
 	}
 
 	row.Children(func() {
-		buildDeliveryFileName(pal, f.DisplayPath, detailSize)
-		buildDeliveryCounts(pal, f.Added, f.Removed, captionSize)
+		buildDeliveryFileName(f.DisplayPath, detailSize)
+		buildDeliveryCounts(f.Added, f.Removed, captionSize)
 	})
 	attachDeliveryPreviewCard(ctx, row, idx, f, openSig)
 }

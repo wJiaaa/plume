@@ -255,10 +255,10 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 			ui.Text(func() string { return st.heading(st.readMsgs()) }).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-				s.TextColor(palInk(st.pal)), s.SingleLine(true),
+				s.TextColor(s.Palette.Text), s.SingleLine(true),
 			)
 			if st.subject != "" {
-				ui.Text(st.subject).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(st.pal)), s.SingleLine(true)).Tooltip(st.subject)
+				ui.Text(st.subject).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).Tooltip(st.subject)
 			}
 		})
 		renderExpiryMetaText(st.expiryReader, meta)
@@ -321,7 +321,7 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 								return cm.Note
 							}
 							return initCm.Note
-						}).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(palInk(st.pal)))
+						}).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(s.Palette.Text))
 					})
 					action.IconButton(action.IconSpec{
 						Key:      paneScopedKey(st.cp, "plan-cm-rm-"+st.reqID+"-"+cmKey),

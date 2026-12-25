@@ -63,7 +63,6 @@ func pluginEnginesStructKey(engines []stateplugins.PluginEngineOverview) string 
 
 func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, detailMode bool) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	id := item.ID
 	liveItem := func() stateplugins.PluginOverview {
 		if found, ok := findPluginByID(st, host, m, id); ok {
@@ -86,9 +85,9 @@ func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item st
 		if detailMode {
 			ui.Column().Key("plugin-detail-engines-"+cur.ID).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
-					ui.Icon(icons.Terminal).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted))
+					ui.Icon(icons.Terminal).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
 					ui.Text(m.SettingsPluginsEngineTitle()).Style(
-						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted),
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				ui.Column().Key("plugin-detail-engines-card-"+cur.ID).Style(
@@ -122,7 +121,6 @@ func buildPluginEngineEntry(
 	keyPrefix string, detailMode, topDivider bool,
 ) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	aid := eng.AgentID
 	pid := item.ID
 	engineCount := len(item.Engines)
@@ -170,7 +168,7 @@ func buildPluginEngineEntry(
 						if name == "" {
 							name = aid
 						}
-						ui.Text(name).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						ui.Text(name).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					}
 					display.Badge(display.BadgeSpec{
 						Key:  keyPrefix + "status-" + aid,

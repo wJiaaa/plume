@@ -25,7 +25,6 @@ import (
 func (a *view) newChatRow() {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	chargeSig := ui.NewSignal[float32](0)
 	var row ui.Element
@@ -78,7 +77,7 @@ func (a *view) newChatRow() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				kit.AnimatedIconGroup("btn-new-chat-plus", icons.Plus, 15, s.Color{})
 				ui.Text(locales.MenuNewChat).Style(
-					s.FontSize(13.5), s.LineHeight(1.2), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true),
+					s.FontSize(13.5), s.LineHeight(1.2), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true),
 				)
 			})
 		},

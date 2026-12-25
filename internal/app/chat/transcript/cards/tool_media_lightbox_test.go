@@ -41,10 +41,9 @@ func TestToolMediaInlineDataOnlyImageOpensLightbox(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildToolMediaStrip(a, nil, cp, "s1", "grp-1", nil, msgImages)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildToolMediaStrip(a, nil, cp, "s1", "grp-1", nil, msgImages)
 		})
 	}, 480, 220)
 	tester.SetLocale("zh-Hans")

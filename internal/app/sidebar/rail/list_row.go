@@ -335,7 +335,7 @@ func listRowStatus(app *state.App, st pluginsurface.RowStatus, r ui.Reader[theme
 }
 
 // listRowAge 画右侧相对时间，跟随侧栏的分钟刷新，样式与会话行一致。
-func listRowAge(app *state.App, c *ui.Context, updatedAt func() int64, r ui.Reader[theme.Palette]) {
+func listRowAge(app *state.App, c *ui.Context, updatedAt func() int64, _ ui.Reader[theme.Palette]) {
 	at := func() time.Time { return time.UnixMilli(updatedAt()) }
 	ui.Text(func() string {
 		if sig := app.SessionList.TimeTickSig; sig != nil {
@@ -344,7 +344,7 @@ func listRowAge(app *state.App, c *ui.Context, updatedAt func() int64, r ui.Read
 		return kit.SessionAgeFor(locales.In(c.Locale()), at(), kit.WallNow(c))
 	}).Style(
 		s.FontSize(12), s.LineHeight(1.2), s.FontFeatures("tnum"),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.TextColor(s.Palette.TextMuted),
 		s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
 	).Tooltip(func() string { return sidebarsess.SessionExactTime(at()) })
 }

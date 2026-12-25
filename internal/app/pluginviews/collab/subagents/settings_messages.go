@@ -298,24 +298,12 @@ func settingsHoverMascotMood(name string, hovered bool) display.AvatarMood {
 	}
 }
 
-func settingsInk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-}
-
-func settingsMuted(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-}
-
 func settingsFaint(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 }
 
 func settingsLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
-}
-
-func settingsDanger(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 }
 
 func settingsShell(r ui.Reader[theme.Palette]) func() s.Color {

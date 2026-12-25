@@ -165,9 +165,8 @@ func (a *view) buildUnifiedPlanPane(
 	a.buildUnifiedPlanHeader(tabID, headerSnapMemo, onOpenRawDoc)
 
 	enterSpec := ui.Animation{
-		Duration:  planDetailContentFadeDur,
-		Ease:      theme.EasePlumeOut,
-		NonMotion: true,
+		Duration: planDetailContentFadeDur,
+		Ease:     theme.EasePlumeOut,
 	}
 	enterProg := ui.NewAnimated(float32(1), enterSpec)
 	var slideDir float32 = 1
@@ -201,7 +200,7 @@ func (a *view) buildUnifiedPlanPane(
 
 	ui.Column().Key(fmt.Sprintf("plan-detail-stage-%d", tabID)).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 		ui.LiveOpacity(func() float32 { return 0.30 + 0.70*enterProg.Get() }),
 		ui.LivePose(func() s.Transform {
 			k := enterProg.Get()
@@ -234,16 +233,14 @@ func (a *view) buildUnifiedPlanHeader(
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 	plans := a.app.AgentRuntime.Workflow.Plans
 	btnRadius := theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RSM) })
-	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Row().Key(fmt.Sprintf("plan-detail-header-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Height(36),
 		s.Padding(0, 10, 0, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		ui.Icon(icons.FileText).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true))
+		ui.Icon(icons.FileText).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 
 		ui.Show(func() bool { return snapMemo.Get().isDraft }, func() {
 			ui.Text(func() string {
@@ -253,14 +250,14 @@ func (a *view) buildUnifiedPlanHeader(
 				return msgsFn().PlanPanelTab()
 			}).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-				s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 			)
 		}, func() {
 			// 执行态主视图顶部的 buildPlanProgressBanner 已完整展示多行计划标题，次顶栏仅保留简洁标签与阶段微标避免重复两遍。
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Text(func() string { return msgsFn().PlanPanelTab() }).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-					s.TextColor(ink), s.SingleLine(true), s.NoShrink(true),
+					s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true),
 				)
 				planPillBadge(
 					fmt.Sprintf("plan-header-phase-%d", tabID),
@@ -285,7 +282,7 @@ func (a *view) buildUnifiedPlanHeader(
 					return fmt.Sprintf("%d / %d", h.stepIdx+1, h.totalSteps)
 				}).Style(
 					s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-					s.TextColor(inkMuted), s.Padding(0, 4), s.SingleLine(true),
+					s.TextColor(s.Palette.TextMuted), s.Padding(0, 4), s.SingleLine(true),
 				)
 				action.IconButton(action.IconSpec{
 					Key:        fmt.Sprintf("plan-step-prev-%d", tabID),

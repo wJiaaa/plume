@@ -239,10 +239,9 @@ func BuildMainStageLayout(a *state.App, h *Host, cfg MainStageLayout, chatConten
 
 func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]) {
 	pal := theme.Reader()
-	shellBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
 	shell := ui.Column().Key("panel-shell").Ref(&c.panelHandle).Style(
 		s.Height(func() s.Length { return s.Px(snapMemo.Get().shownH) }),
-		s.NoShrink(true), s.Width(s.Fill), s.Background(shellBg),
+		s.NoShrink(true), s.Width(s.Fill), s.Background(s.Palette.Background),
 		s.BorderWidth(kit.MainFrameBorder, 0, 0, 0),
 		s.BorderColor(func() s.Color {
 			return pal.Get().LineFloat.Alpha(0.68 * max(float32(0), 1-snapMemo.Get().maxProgress))
@@ -254,7 +253,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 		// 内部保持目标定高并由外层按 shownH 裁切，避免开合滑行期间开始页居中抖动或终端逐帧触发 SIGWINCH。
 		body := ui.Column().Key("panel-body").Style(
 			s.Height(func() s.Length { return s.Px(snapMemo.Get().bodyH) }),
-			s.NoShrink(true), s.Width(s.Fill), s.Background(shellBg),
+			s.NoShrink(true), s.Width(s.Fill), s.Background(s.Palette.Background),
 		).IgnoreInput(func() bool { return !snapMemo.Get().panelOpen }).OnFileDrop(c.handlePanelChromeDrop)
 		body.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			if prog := snapMemo.Peek().panelProgress; prog < 0.999 {
@@ -274,7 +273,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 			header := ui.Row().Key("panel-stacked-header").Style(
 				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 				s.Align(s.Center), s.Padding(0, 8, 0, 10),
-				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
+				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(s.Palette.BorderStrong.Alpha(0.65)),
 			)
 			headerSize := header.Size()
 			clipWFn := func() float32 {

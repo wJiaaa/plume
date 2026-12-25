@@ -242,7 +242,7 @@ func (m *memorySection) build() {
 		ui.Show(func() bool { return m.errText.Get() != "" }, func() {
 			ui.Text(m.errText).Style(
 				s.FontSize(theme.FontCaption), s.Width(s.Fill), s.Padding(0, theme.Space4),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 		})
 	})
@@ -296,7 +296,7 @@ func (m *memorySection) buildRow(r ui.Reader[theme.Palette], row memoryRow, edit
 		).Children(func() {
 			ui.Text(row.Text).Style(
 				s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontControl), s.LineHeight(1.5), s.Padding(2, 0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Row().Key(key+"-acts").Style(
 				s.Gap(2), s.Align(s.Center), s.NoShrink(true),
@@ -359,7 +359,7 @@ func (m *memorySection) buildEditor(r ui.Reader[theme.Palette], key string) {
 			Style(
 				s.Width(s.Fill), s.MinHeight(0), s.FontSize(theme.FontControl), s.LineHeight(1.5),
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			).
 			ContextMenu(theme.EditContextMenu)
 		area.OnFocus(func(focused bool) {

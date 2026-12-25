@@ -112,7 +112,7 @@ func buildPreviewTranscript(m locales.Messages, st *State, host Host) {
 		).Children(func() {
 			ui.Text(promptText).Style(
 				s.FontSize(13.5), s.LineHeight(1.45),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 		})
 	})
@@ -270,13 +270,13 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 					if playing {
 						ui.Icon(icons.Stop).Style(
 							s.Width(10), s.Height(10),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+							s.TextColor(s.Palette.Background),
 						)
 						return
 					}
 					ui.Icon(icons.Send).Style(
 						s.Width(13), s.Height(13),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			},

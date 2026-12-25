@@ -239,10 +239,10 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				return s.Of(s.Background(cur.Warning.Alpha(0.08)), s.BorderColor(cur.LineSoft))
 			}),
 		).Children(func() {
-			ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
+			ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.Warning))
 			ui.Text(strings.Join(st.Summary.Warnings, "；")).Style(
 				s.FontSize(12),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.Grow(1), s.MinWidth(0),
 			)
 		})
@@ -486,8 +486,8 @@ func (a *view) buildReviewDiffBody(tabID int, st *ReviewTabState, f filechanges.
 				s.Width(s.Fill), s.Padding(4, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft)) }),
 			).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
-				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
+				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Warning))
+				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 				if f.Path != "" && !f.IsDeleted {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-reveal",
@@ -538,15 +538,15 @@ func (a *view) buildReviewImageDiffBody(st *ReviewTabState, f filechanges.Change
 	sz := max(img.OldSizeBytes, img.NewSizeBytes)
 	ui.Column().Key(rowKey+"-body").Style(
 		s.Width(s.Fill),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	).Children(func() {
 		if !f.CanUndo && f.UndoReason != "" {
 			ui.Row().Style(
 				s.Width(s.Fill), s.Padding(4, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft)) }),
 			).Children(func() {
-				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
-				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0))
+				ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.Warning))
+				ui.Text(f.UndoReason).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 				if f.Path != "" && !f.IsDeleted {
 					action.Button(action.ButtonSpec{
 						Key:     rowKey + "-reveal",

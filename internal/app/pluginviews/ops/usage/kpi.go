@@ -141,7 +141,7 @@ func buildKPIGridSection(st *usageViewState, c *ui.Context) {
 			}).Children(func() {
 				ui.Text(card.titleFn).Style(
 					s.FontSize(theme.FontLabel), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 				ui.Text(card.valueFn).Style(
 					s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold),
@@ -172,7 +172,7 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 			).Children(func() {
 				ui.Text(func() string { return liveMsgs(c).UsageMissTitle() }).Style(
 					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.Grow(1), s.MinWidth(0),
 				)
 				if cm.MissCount > 0 {
@@ -188,7 +188,7 @@ func buildCacheMissCard(st *usageViewState, c *ui.Context) {
 			if cm.MissCount == 0 {
 				ui.Text(func() string { return liveMsgs(c).UsageMissEmpty() }).Style(
 					s.FontSize(theme.FontSmall),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 				return
 			}
@@ -237,14 +237,14 @@ func buildCacheMissRow(
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(func() string { return missCauseLabel(liveMsgs(c), cause) }).Style(
 				s.FontSize(theme.FontSmall),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 			)
 			ui.Text(fmt.Sprintf("%dx · %s (%.1f%%) · +%s",
 				rowStat.Count, formatCompactInt(rowStat.MissTokens), rowStat.Share*100, formatCost(rowStat.MissCost, false),
 			)).Style(
 				s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.NoWrap(true), s.NoShrink(true),
 			)
 		})

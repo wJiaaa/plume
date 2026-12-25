@@ -36,7 +36,7 @@ func buildFetchAddRow(name string, onAdd func(), m locales.Messages) {
 			ui.Text(name).Style(
 				s.Font("monospace"),
 				s.FontSize(theme.FontControl),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.MinWidth(0),
 			)
 			ui.Spacer()
@@ -70,7 +70,7 @@ func buildFetchGroup(
 	}
 	ui.Column().Key("fetch-grp-"+groupKey).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, theme.Space6), s.Align(s.Center)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+			ui.Text(title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted))
 			ui.Text(fmt.Sprintf("%d", len(rows))).Style(
 				s.FontSize(theme.FontMicro), s.FontFeatures("tnum"),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(0, 0, 0, theme.Space6),

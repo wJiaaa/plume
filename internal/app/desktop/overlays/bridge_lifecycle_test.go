@@ -18,11 +18,10 @@ func TestGlobalOverlayBridgeRunsOncePerBatchAndCleansUp(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			ui.Show(mounted.Get, func() {
-				BuildGlobalOverlaysLive(a, &Host{}, nil)
-				a.MainWindow().WatchOverlaysDomainBridge()
-			})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Show(mounted.Get, func() {
+			BuildGlobalOverlaysLive(a, &Host{}, nil)
+			a.MainWindow().WatchOverlaysDomainBridge()
 		})
 	}, 800, 600)
 	t.Cleanup(tester.Close)
@@ -66,9 +65,8 @@ func TestOverlayBridgeWindowsKeepIndependentLifetimes(t *testing.T) {
 	var mainContext *ui.Context
 	main := ui.NewTester(func() {
 		mainContext = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			BuildGlobalOverlays(a, &Host{}, 0)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		BuildGlobalOverlays(a, &Host{}, 0)
 	}, 800, 600)
 	t.Cleanup(main.Close)
 	popWin := a.EnsureWindow("popout:session", true)
@@ -76,9 +74,8 @@ func TestOverlayBridgeWindowsKeepIndependentLifetimes(t *testing.T) {
 	popScope := popWin.EnsurePane(popPane)
 	popout := ui.NewTester(func() {
 		popWin.BindContext(ui.Current())
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			BuildSessionWindowOverlays(a, &Host{}, popWin, popScope)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		BuildSessionWindowOverlays(a, &Host{}, popWin, popScope)
 	}, 800, 600)
 	t.Cleanup(popout.Close)
 	main.Frame()
@@ -114,9 +111,8 @@ func TestStandaloneCmdKBridgeReleasesWithComponent(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			ui.Show(mounted.Get, func() { newView(a, nil).buildCmdKOverlay(a.MainWindow()) })
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Show(mounted.Get, func() { newView(a, nil).buildCmdKOverlay(a.MainWindow()) })
 	}, 800, 600)
 	t.Cleanup(tester.Close)
 	tester.Frame()

@@ -1,5 +1,5 @@
 // Package primitive 提供 Plume L2 原子化组合式 UI 底座：
-// ClickableBox（统一交互盒）、Surface（容器表面）、BackdropBlur（背景虚化）、Text（文本与安全扫光）与 FocusRing（键盘聚焦环）。
+// ClickableBox（统一交互盒）、Surface（容器表面）、BackdropBlur（背景虚化）与 Text（文本与安全扫光）。
 // 本包仅依赖 tokens/theme 与 tokens/motion，零业务状态依赖，供 atoms/action、atoms/feedback 与全部 molecules 统一组合复用。
 // 本文件实现全站可点击交互区的统一五态底座 ClickableBox。
 package primitive
@@ -51,7 +51,7 @@ type ClickableBoxSpec struct {
 	Disabled             func() bool
 	Expanded             func() bool
 	HasExpanded          bool
-	FocusRing            *FocusRingSpec
+	DisableFocusRing     bool     // true 时隐藏原生聚焦环（默认由窗口 ui.Theme.Focus 与 FocusRingOffset=1.5 统一呈现）
 	ExtraStyle           []s.Attr // 挂在外层交互/布局壳的附加样式（如 s.Grow/s.AlignSelf/s.Margin/s.Disabled 等）
 	SurfaceStyle         []s.Attr // 挂在视觉表面的附加样式（锚点隔离模式下自动落到内层缩放视觉层，普通模式紧随 ExtraStyle 合并）
 	Ref                  *ui.Element
@@ -203,10 +203,8 @@ func bindClickableMeta(btn ui.Element, spec ClickableBoxSpec, hovered *ui.Signal
 			btn.OnHover(onHover)
 		}
 	}
-	if spec.FocusRing != nil {
-		ApplyFocusRing(btn, *spec.FocusRing)
-	} else {
-		ApplyFocusRing(btn, FocusRingSpec{})
+	if spec.DisableFocusRing {
+		btn.FocusRing(false)
 	}
 	if spec.Ref != nil {
 		btn.Ref(spec.Ref)

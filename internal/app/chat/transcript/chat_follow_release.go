@@ -246,7 +246,7 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, has
 	}
 	dock := cp.EnsureComposerDockH()
 	readHeight := func() float32 { return max(0, dock.Peek()) }
-	shrink := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
+	shrink := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut}
 	smooth := ui.NewAnimated(readHeight(), shrink)
 	snapping, measured := true, false
 	preSuppressH := float32(0)
@@ -325,7 +325,7 @@ func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool, has
 func smoothApprovalBottom(cp *pane.ChatPane, reduced func() bool) ui.Reader[float32] {
 	dock, card := cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
 	exiting := cp.EnsureApprovalExiting()
-	move := ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
+	move := ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}
 	smooth := ui.NewAnimated(max(0, dock.Peek()), move)
 	snapping, measured := true, false
 	watchDockMeasurement(cp, func() {

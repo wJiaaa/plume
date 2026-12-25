@@ -148,7 +148,7 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 	var opts *uimd.Options
 	mdSrc := "已修改 [README.md:20](README.md#L20) 和 [README.md:100](README.md#L100)"
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(pal, "")
+		theme.Bind(theme.StaticReader(pal))
 		opts = OptionsForPane(app, &Host{}, cp, pal, dir, 1, KindReply)
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(pal.Shell)).Children(func() {
 			uimd.View(mdSrc, opts).Key("md-align")
@@ -291,7 +291,7 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 		var box ui.Element
 		dest := filelink.EncodeFileLinkDest(filepath.Join(dir, name), 0)
 		tt := ui.NewTester(func() {
-			theme.ApplyContextWithFont(pal, "")
+			theme.Bind(theme.StaticReader(pal))
 			opts = OptionsForPane(app, &Host{}, cp, pal, dir, 1, KindReply)
 			box = ui.Box().Style(s.Width(40), s.Height(40), s.Background(pal.Shell)).Draw(func(p *ui.Painter, r ui.Rect) {
 				if obj, ok := opts.LinkIcon(dest, 16); ok && obj.Draw != nil {
@@ -362,7 +362,7 @@ func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
 	// 验证同名候选菜单项保留真实文件路径 Path（而非仅父目录 Label），确保候选菜单图标与行内图标一致。
 	var dupOpts *uimd.Options
 	ttDup := ui.NewTester(func() {
-		theme.ApplyContextWithFont(pal, "")
+		theme.Bind(theme.StaticReader(pal))
 		dupOpts = OptionsForPane(app, &Host{}, cp, pal, dir, 2, KindReply)
 	}, 200, 80)
 	defer ttDup.Close()

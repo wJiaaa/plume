@@ -158,7 +158,7 @@ func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader
 		).Children(func() {
 			ui.Icon(icons.TriangleAlert).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+				s.TextColor(s.Palette.Warning),
 			)
 			ui.Text(func() string {
 				if len(plan.Warnings) > 0 {
@@ -167,7 +167,7 @@ func buildRevertPlanBody(checking bool, plan filechanges.RevertPlan, r ui.Reader
 				return locales.RevertFilesUnrecordedHint()
 			}).Style(
 				s.FontSize(12), s.Grow(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 	}
@@ -185,7 +185,7 @@ func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, r ui.Reader[theme
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(name).Style(
 				s.FontSize(12.5), s.FontWeight(500),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.SingleLine(true), s.NoShrink(true),
 			)
 			if dir != "" {
@@ -202,7 +202,7 @@ func buildRevertPlanFileRow(idx int, f filechanges.RevertFile, r ui.Reader[theme
 		if f.Problem != filechanges.ProblemNone && f.Reason != "" {
 			ui.Text(f.Reason).Style(
 				s.FontSize(11.5), s.LineHeight(1.35),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 		}
 	})

@@ -171,7 +171,6 @@ export default function View() {
 				pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 				theme.Bind(pal)
 				markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-				theme.ApplyContext(pal.Peek())
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					mountOK.Store(renderMatrixTSXSlot(adapter, kind, pluginID, slotID, func() {
 						fallbackCalled.Store(true)
@@ -367,7 +366,6 @@ func TestDocumentViewerRejectsTSXAndBuiltinCodeBlockFallsBack(t *testing.T) {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			docOK = adapter.BuildDocumentViewer(stateplugins.DocumentViewerReq{
 				ViewerID: "v1",

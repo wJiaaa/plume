@@ -72,20 +72,19 @@ func TestRunningRowRemountNoDimFlashAndStableGeometry(t *testing.T) {
 	var c *ui.Context
 	tt := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				ui.Box().Key("pill-1").Style(s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
-					ui.Text("查看 2 个文件").Style(s.FontSize(12.5), s.TextColor(p.Ink))
-				})
-				ui.DynamicOn(hostSlot.Get, func(slot int) {
-					if slot == 1 {
-						ui.Box().Key("pill-2").Style(s.Margin(10, 0, 0, 0), s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
-							ui.Text("正在更新待办").Style(s.FontSize(12.5), s.TextColor(p.Ink))
-						})
-					}
-					ui.Column().Key("tail-wrap").Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() {
-						chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return sv.Messages[len(sv.Messages)-1] })
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			ui.Box().Key("pill-1").Style(s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
+				ui.Text("查看 2 个文件").Style(s.FontSize(12.5), s.TextColor(p.Ink))
+			})
+			ui.DynamicOn(hostSlot.Get, func(slot int) {
+				if slot == 1 {
+					ui.Box().Key("pill-2").Style(s.Margin(10, 0, 0, 0), s.Height(26), s.Padding(0, 10), s.Align(s.Center), s.Background(p.Card)).Children(func() {
+						ui.Text("正在更新待办").Style(s.FontSize(12.5), s.TextColor(p.Ink))
 					})
+				}
+				ui.Column().Key("tail-wrap").Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0)).Children(func() {
+					chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return sv.Messages[len(sv.Messages)-1] })
 				})
 			})
 		})
@@ -155,10 +154,10 @@ func TestRunningRowReducedMotionInstantMount(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
-			})
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
 		})
 	}, 480, 80)
 	tt.Frame()
@@ -186,10 +185,9 @@ func TestRunningRowZeroBlankPhraseFramesOnRetryAndPhaseSwap(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage { return sv.Messages }, func() *state.ChatMessage { return msg })
 		})
 	}, 520, 80)
 	tt.SetLocale("zh-Hans")

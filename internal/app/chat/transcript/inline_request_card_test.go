@@ -55,7 +55,6 @@ func TestInlineRequestCardLayoutSplitMenuAndSteadyBounds(t *testing.T) {
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 1040, 760)
@@ -259,7 +258,6 @@ func TestInlineRequestAwayPillScrollAndComposerUpFocus(t *testing.T) {
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 1020, 720)

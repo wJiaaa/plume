@@ -176,8 +176,6 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 		activeCWD = activeProj.Path
 	}
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	closeModal := func() {
@@ -218,12 +216,12 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-					ui.Icon(icons.SquareTerminal).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
-					ui.Text(m.CmdNewCommand()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+					ui.Icon(icons.SquareTerminal).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+					ui.Text(m.CmdNewCommand()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 				})
 
 				ui.Column().Key("cmd-create-form").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-					ui.Text(m.CmdNameLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					ui.Text(m.CmdNameLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 
 					hasErr := func() bool {
 						ev := evalMemo.Get()
@@ -258,7 +256,7 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 							OnSubmit(submit)
 						in := ti.Key("cmd-create-name-in").
 							Label(m.CmdNameLabel()).
-							Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+							Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 							Disabled(isBusy).
 							Ref(&st.CreateInput).
 							ContextMenu(theme.EditContextMenu)

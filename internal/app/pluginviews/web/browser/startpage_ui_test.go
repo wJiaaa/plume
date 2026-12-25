@@ -313,7 +313,8 @@ func TestBrowserPanelInlineHeaderModePerTabLockLoadErrorAndLoopBanner(t *testing
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 680, 720)
 	t.Cleanup(tt.Close)
 	tt.SetLocale("zh-Hans")
@@ -407,7 +408,8 @@ func TestPanelSecurityPromptsCertAuthAndPermissions(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 720, 720)
 	t.Cleanup(tt.Close)
 	tt.SetLocale("zh-Hans")

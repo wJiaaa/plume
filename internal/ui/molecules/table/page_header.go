@@ -30,8 +30,6 @@ var (
 // PageHeader 渲染极简无框设置页头：左侧干净利落的 Lucide 图标同行标题与温润副标题，右侧可选操作区，靠自然留白取代分割线。
 func PageHeader(spec PageHeaderSpec) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	iconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 
 	wrap := ui.Row()
@@ -45,12 +43,12 @@ func PageHeader(spec PageHeaderSpec) {
 					ui.Icon(spec.Icon).Style(s.Width(19), s.Height(19), s.TextColor(iconCol), s.NoShrink(true))
 				}
 				if spec.Title != nil {
-					ui.Text(spec.Title).Style(pageHeaderTitleStyle, s.TextColor(ink))
+					ui.Text(spec.Title).Style(pageHeaderTitleStyle, s.TextColor(s.Palette.Text))
 				}
 			})
 			if spec.Subtitle != nil {
 				ui.Show(func() bool { return spec.Subtitle() != "" }, func() {
-					ui.Text(spec.Subtitle).Style(pageHeaderSubStyle, s.TextColor(inkMuted))
+					ui.Text(spec.Subtitle).Style(pageHeaderSubStyle, s.TextColor(s.Palette.TextMuted))
 				})
 			}
 		})

@@ -55,7 +55,7 @@ func TestFloatingApprovalCardMatchesComposerOnWideChatToggleAndZoom(t *testing.T
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 1280, 720)
 	defer tt.Close()
@@ -124,7 +124,7 @@ func TestComposerMatchesTranscriptWithRightDockAndStaleStageW(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, stageW, 720)
 	defer tt.Close()
@@ -164,7 +164,7 @@ func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 524, 720)
 	defer tt.Close()

@@ -130,7 +130,7 @@ func BuildModelBrandIcon(brand ModelBrand, size float32) ui.Element {
 		return ui.Icon(icons.Box).Style(s.Width(size), s.Height(size), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })), s.NoShrink(true))
 	}
 	if spec.Mono {
-		return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.NoShrink(true))
+		return ui.Icon(spec.SVG).Style(s.Width(size), s.Height(size), s.TextColor(s.Palette.Text), s.NoShrink(true))
 	}
 	return ui.Image(spec.SVG).Style(s.Width(size), s.Height(size), s.NoShrink(true))
 }
@@ -289,7 +289,10 @@ func attachBrandMarkMotion[A, H ui.BoolValue](
 	}
 	ui.OnCleanup(loop.Stop)
 
-	if activeStatic && hoveredStatic && (reduced || !theme.IsBound() || (!initActive && !initHovered)) {
+	// 因为静态作用域（StaticReader / ThemedBox）下 theme.Reduced() 返回常量闭包，
+	// 所以此处连同 !theme.IsBound() 一并短路，避免注册无信号依赖的 ui.Watch 触发 StaticEffects。
+	_, isStaticScope := theme.Scoped()
+	if activeStatic && hoveredStatic && (reduced || !theme.IsBound() || isStaticScope || (!initActive && !initHovered)) {
 		return
 	}
 	type stateTri struct{ active, hovered, red bool }
@@ -357,7 +360,6 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 	if size <= 0 {
 		size = 20
 	}
-	r := theme.Reader()
 	host := ui.Box().Key(key).Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Label(spec.Name)
 	sampleFn := func(elapsed time.Duration, act, hov, red bool) (dy, rotDeg, scale, opacity float32) {
 		if brand == BrandOpenAI || brand == BrandClaude {
@@ -389,7 +391,7 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 		attachBrandMarkMotion(mark, active, hovered, reduced, sampleFn)
 		mark.Children(func() {
 			if spec.Mono {
-				ui.Icon(spec.SVG).Key(key+"-svg").Style(s.Width(iconSide), s.Height(iconSide), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				ui.Icon(spec.SVG).Key(key+"-svg").Style(s.Width(iconSide), s.Height(iconSide), s.TextColor(s.Palette.Text))
 				return
 			}
 			ui.Image(spec.SVG).Fit(ui.Contain).Key(key+"-svg").Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill))

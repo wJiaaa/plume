@@ -148,10 +148,7 @@ type projectLayersKey struct {
 
 func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	ss := a.app.SettingsSignals()
 	ui.DynamicOn(func() projectLayersKey {
@@ -177,25 +174,25 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 					s.Width(s.Fill), s.Padding(14, 16), s.Gap(6), s.BorderWidth(1),
 					table.SectionCardStyle(r),
 				).Children(func() {
-					ui.Text(m.SettingsProjectConfigTitle(card.Name)).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(ink))
+					ui.Text(m.SettingsProjectConfigTitle(card.Name)).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text))
 					ui.Text(cfg.Path).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkFaint)).Selectable()
 
 					if cfg.Error != "" {
-						ui.Text(cfg.Error).Style(s.FontSize(12), s.TextColor(danger)).Selectable()
+						ui.Text(cfg.Error).Style(s.FontSize(12), s.TextColor(s.Palette.Danger)).Selectable()
 					}
 					if cfg.Error == "" && len(cfg.Overrides) == 0 && len(cfg.Loosened) == 0 && len(cfg.Refused) == 0 {
-						ui.Text(m.SettingsProjectConfigNoOverrides()).Style(s.FontSize(12), s.TextColor(inkMuted))
+						ui.Text(m.SettingsProjectConfigNoOverrides()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 					}
 					for _, ov := range cfg.Overrides {
 						ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(2, 0)).Children(func() {
-							ui.Text(ov.Key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
+							ui.Text(ov.Key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
 							ui.Row().Style(s.Padding(0, 0, 0, 12), s.Gap(4), s.Wrap(true)).Children(func() {
-								ui.Text(m.SettingsProjectConfigProjectVal()).Style(s.FontSize(12), s.TextColor(inkMuted))
-								ui.Text(ov.ProjectValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
+								ui.Text(m.SettingsProjectConfigProjectVal()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+								ui.Text(ov.ProjectValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
 							})
 							ui.Row().Style(s.Padding(0, 0, 0, 12), s.Gap(4), s.Wrap(true)).Children(func() {
-								ui.Text(m.SettingsProjectConfigGlobalVal()).Style(s.FontSize(12), s.TextColor(inkMuted))
-								ui.Text(ov.GlobalValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(inkMuted))
+								ui.Text(m.SettingsProjectConfigGlobalVal()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
+								ui.Text(ov.GlobalValue).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 								modeLabel := m.SettingsProjectConfigCovered()
 								if ov.Kind == "array" {
 									modeLabel = m.SettingsProjectConfigReplaced()
@@ -206,14 +203,14 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 					}
 					for _, key := range cfg.Loosened {
 						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
-							ui.Text(m.SettingsProjectConfigLoosened()).Style(s.FontSize(12), s.TextColor(inkMuted))
+							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
+							ui.Text(m.SettingsProjectConfigLoosened()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 					}
 					for _, key := range cfg.Refused {
 						ui.Row().Style(s.Gap(6), s.Wrap(true)).Children(func() {
-							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink))
-							ui.Text(m.SettingsProjectConfigRefused()).Style(s.FontSize(12), s.TextColor(inkMuted))
+							ui.Text(key).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(s.Palette.Text))
+							ui.Text(m.SettingsProjectConfigRefused()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 						})
 					}
 				})
@@ -227,8 +224,6 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 	errSig := ui.NewSignal("")
 	r := theme.Reader()
 	ss := a.app.SettingsSignals()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	isEN := strings.EqualFold(strings.TrimSpace(m.SettingsTitle()), "Settings")
 	rowTitle, detailPrefix, resetLbl, pickLbl, resetToast := "聊天临时工作区",
 		"无项目聊天写脚本或运行命令时使用的默认沙箱目录：", "恢复默认", "更改目录", "已恢复默认聊天临时工作区目录"
@@ -245,11 +240,11 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 				ui.Icon(icons.FolderOpen).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })))
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-				ui.Text(rowTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(rowTitle).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				ui.Text(func() string {
 					_ = ss.ChatWorkspaceRoot.Get()
 					return detailPrefix + a.app.ChatWorkspaceRoot()
-				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Selectable()
+				}).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted)).Selectable()
 			})
 		})
 		ui.Box().Style(s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
@@ -302,7 +297,7 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 	})
 	ui.Show(func() bool { return errSig.Get() != "" }, func() {
 		ui.Row().Key("set-chat-ws-err-row").Style(s.Width(s.Fill), s.Padding(0, 14, 10, 14)).Children(func() {
-			ui.Text(errSig).Style(s.FontSize(12), s.TextColor(danger))
+			ui.Text(errSig).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 		})
 	})
 }

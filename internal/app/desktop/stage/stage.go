@@ -103,12 +103,10 @@ func (c *Controller) BuildStageBody(
 		return palRed() || (c.app != nil && c.app.ReduceMotion())
 	}
 	readMsgs := c.messagesReader()
-	shellCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
-	lineFloatCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })
 
 	rev := c.ensureRev()
 	stageBox := ui.Box().Key("split-stage").Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.Background(shellCol),
+		s.Width(s.Fill), s.Height(s.Fill), s.Grow(1), s.MinWidth(0), s.Background(s.Palette.Background),
 	)
 	stageSize := stageBox.Size()
 	layMemo := ui.NewMemoFunc(func() pane.SplitLayout {
@@ -143,7 +141,7 @@ func (c *Controller) BuildStageBody(
 			})
 			ui.Show(showSplit, func() {
 				ui.Box().Key("split-divider-line").Style(
-					s.Width(pane.SplitDividerWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(lineFloatCol),
+					s.Width(pane.SplitDividerWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(s.Palette.BorderStrong),
 				)
 			})
 			ui.Show(showRight, func() {
@@ -186,7 +184,7 @@ func (c *Controller) buildSplitPane(
 	var paneAttrs []s.Attr
 	paneAttrs = append(paneAttrs,
 		s.Height(s.Fill),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 		s.Overflow(s.Clip),
 	)
 	if side == pane.SplitSideLeft {

@@ -24,6 +24,7 @@ import (
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -280,9 +281,11 @@ func TestPluginUIBridgeWithRealRuntime(t *testing.T) {
 		},
 	})
 	t.Cleanup(mgr.Close)
-	theme.With(theme.Compute(true, s.Hex("#339cff"), 0.5), func() {
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(theme.Compute(true, s.Hex("#339cff"), 0.5)))
 		mgr.SyncTheme()
-	})
+	}, 100, 100)
+	tt.Close()
 
 	mountSurf := func(id string) *surfaceInstance {
 		inst, merr := mgr.EnsureMounted(nil, SurfaceDescriptor{

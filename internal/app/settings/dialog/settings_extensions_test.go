@@ -126,12 +126,11 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
-				v.buildDefaultModelsSettingsPage(m)
-			})
-			v.buildExtSettingsOverlays()
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(24)).Children(func() {
+			v.buildDefaultModelsSettingsPage(m)
 		})
+		v.buildExtSettingsOverlays()
 	}, 760, 760)
 	tester.Frame()
 
@@ -429,10 +428,9 @@ func TestFixedPluginSettingsPagesHostEnablement(t *testing.T) {
 		v := newView(app, host)
 		tt := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space16)).Children(func() {
-					v.buildExtOrPluginSettingsSection(sec, m)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space16)).Children(func() {
+				v.buildExtOrPluginSettingsSection(sec, m)
 			})
 		}, 760, 480)
 		tt.SetDark(true)

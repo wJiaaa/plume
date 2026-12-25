@@ -168,15 +168,6 @@ func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
 func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
 }
-func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
-}
-func palShell(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Shell })
-}
-func palLine(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Line })
-}
 func localeMsgsReader(c *ui.Context) func() locales.Messages {
 	return func() locales.Messages { return locales.In(c.Locale()) }
 }

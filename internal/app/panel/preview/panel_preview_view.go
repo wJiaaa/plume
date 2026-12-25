@@ -438,7 +438,7 @@ func (a *view) buildLargeTextBanner(tabID int, st *TabState) {
 			return locales.PreviewLargeTextHeadNote(totalStr, shownStr)
 		}).Style(
 			s.FontSize(11.5),
-			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 			s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		action.Button(action.ButtonSpec{

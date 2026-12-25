@@ -289,7 +289,6 @@ export default function AuxView() {
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Show(showAux.Get, func() {
 				adapter.mountTSXSlot(auxEntry, auxSID, uischema.SlotPage, "sess-1", nil, false)

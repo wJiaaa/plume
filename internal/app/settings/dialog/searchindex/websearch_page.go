@@ -115,7 +115,7 @@ func buildRadioCircle(selected bool, ic Icons) {
 	)
 	if selected {
 		ui.Box().Style(radioBase, s.Background(accent)).Children(func() {
-			ui.Icon(ic.CheckBold).Style(s.Width(10), s.Height(10), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.OnAccent })))
+			ui.Icon(ic.CheckBold).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.AccentText))
 		})
 		return
 	}
@@ -131,20 +131,17 @@ func buildRadioCircle(selected bool, ic Icons) {
 }
 
 func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs providerRowState, ic Icons) {
-	r := theme.Reader()
-	okCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key("websearch-acts-"+spec.ID).Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 		switch {
 		case rs.showSaved:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				ui.Icon(ic.Check).Style(s.Width(12), s.Height(12), s.TextColor(okCol), s.NoShrink(true))
-				ui.Text(locales.SidxKeySavedStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(okCol), s.SingleLine(true))
+				ui.Icon(ic.Check).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Success), s.NoShrink(true))
+				ui.Text(locales.SidxKeySavedStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(s.Palette.Success), s.SingleLine(true))
 			})
 		case rs.hasKey:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				ui.Icon(ic.Check).Style(s.Width(12), s.Height(12), s.TextColor(okCol), s.NoShrink(true))
-				ui.Text(locales.SidxKeyConfiguredStatus).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
+				ui.Icon(ic.Check).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Success), s.NoShrink(true))
+				ui.Text(locales.SidxKeyConfiguredStatus).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
 		}
 
@@ -188,7 +185,7 @@ func buildSectionTitle(r ui.Reader[theme.Palette], title func() string) {
 		s.FontSize(theme.FontLabel),
 		s.FontWeight(s.Weight(theme.WeightMedium)),
 		s.LetterSpacing(0.32),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.TextColor(s.Palette.TextMuted),
 		s.Padding(0, theme.Space4),
 	)
 }

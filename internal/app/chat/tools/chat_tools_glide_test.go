@@ -40,10 +40,9 @@ func TestToolGroupAlreadyVisibleDoesNotFadeOnAppend(t *testing.T) {
 	}
 	membersSig := ui.NewSignalFunc(members, nil)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroupLive(a, &chattools.Host{}, v, "same", membersSig.Get, func() bool { return len(membersSig.Get()) > 14 })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255)), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroupLive(a, &chattools.Host{}, v, "same", membersSig.Get, func() bool { return len(membersSig.Get()) > 14 })
 		})
 	}, 520, 44)
 	ink := func() int {

@@ -498,9 +498,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 	canWrite := !opts.ReadOnly && !opts.ComposerDisabled
 	cp.bindVisibilityAndClaim(a, entry, id, chatPane, opts, canWrite)
 
-	r := theme.Reader()
-	shellCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
-	rootAttrs := []s.Attr{s.Background(shellCol), s.Overflow(s.Clip)}
+	rootAttrs := []s.Attr{s.Background(s.Palette.Background), s.Overflow(s.Clip)}
 	// 因为停靠面板与弹出窗由外层容器掌宽，所以仅在显式定宽高时锁定尺寸，避免单帧滞后引发裁切或右侧空缝。
 	if opts.Width > 0 && opts.Height > 0 {
 		rootAttrs = append(rootAttrs, s.Width(opts.Width), s.NoShrink(true))
@@ -539,7 +537,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 			return
 		}
 
-		cp.buildCustomChildPaneBody(a, chatPane, opts, canWrite, shellCol)
+		cp.buildCustomChildPaneBody(a, chatPane, opts, canWrite)
 	})
 }
 
@@ -548,13 +546,12 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 	chatPane *pane.ChatPane,
 	opts ChildPaneOptions,
 	canWrite bool,
-	shellCol func() s.Color,
 ) {
 	dragOver := ui.NewSignal(false)
 	isModalOpen := func() bool {
 		return cp.host != nil && cp.host.HasModalBackdropOpen != nil && cp.host.HasModalBackdropOpen()
 	}
-	paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(shellCol))
+	paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(s.Palette.Background))
 	chatPane.PaneHandle = paneEl
 	ui.AfterFrame(func() {
 		if paneEl.Valid() {

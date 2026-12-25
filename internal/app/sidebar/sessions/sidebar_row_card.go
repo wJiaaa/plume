@@ -162,8 +162,6 @@ func (a *view) buildRowHoverCard(
 	r ui.Reader[theme.Palette],
 ) {
 	c := ui.Current()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ovSig := a.app.MainWindow().OverlaySignals()
 	current := func() (string, pluginsurface.ListRowCard) {
@@ -183,19 +181,19 @@ func (a *view) buildRowHoverCard(
 			return rowCardContentKey{id: id, locale: c.Locale(), card: card}
 		}, func(k rowCardContentKey) {
 			if k.id != "" {
-				renderRowHoverCardBody(k.card, kit.WallNow(c), locales.In(k.locale), ink, inkMuted, inkFaint)
+				renderRowHoverCardBody(k.card, kit.WallNow(c), locales.In(k.locale), inkFaint)
 			}
 		})
 	})
 }
 
 // renderRowHoverCardBody 按会话卡的排版画插件行卡片：标题（最多两行）与相对时间、带文件夹图标的一行、浅色摘要。
-func renderRowHoverCardBody(card pluginsurface.ListRowCard, now time.Time, m locales.Messages, ink, inkMuted, inkFaint func() s.Color) {
+func renderRowHoverCardBody(card pluginsurface.ListRowCard, now time.Time, m locales.Messages, inkFaint func() s.Color) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(5)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
 			ui.Text(card.Title).Style(
 				s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.LineHeight(1.35),
-				s.TextColor(ink), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
 			)
 			if card.UpdatedAt > 0 {
 				ui.Text(formatCardWhen(time.UnixMilli(card.UpdatedAt), now, m)).Style(
@@ -206,7 +204,7 @@ func renderRowHoverCardBody(card pluginsurface.ListRowCard, now time.Time, m loc
 		if card.Folder != "" {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
 				ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-				ui.Text(card.Folder).Style(s.FontSize(12), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Text(card.Folder).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			})
 		}
 		if card.Summary != "" {

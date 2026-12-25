@@ -85,10 +85,8 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 	listedCount := len(cleanModelIDs(d.Listed))
 	scrollSt := kit.EnsureScroll(&d.Scroll)
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "fetch-models-dialog",
@@ -99,7 +97,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					ui.Text(m.FetchModelsTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+					ui.Text(m.FetchModelsTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					display.Badge(display.BadgeSpec{
 						Text:     func() string { return m.FetchModelsTotalCount(listedCount) },
 						Tone:     display.BadgeNeutral,
@@ -248,7 +246,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 							}
 							if fk.toRemove > 0 {
 								ui.Text(m.FetchModelsToRemove(fk.toRemove)).Style(
-									s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(danger), s.SingleLine(true),
+									s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger), s.SingleLine(true),
 								)
 							}
 						})

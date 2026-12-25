@@ -158,13 +158,12 @@ func TestPluginsSettingsPageRenderToggleSettingsAndThemes(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		ui.DynamicOn(dark.Get, func(isDark bool) {
-			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
-			theme.With(p, func() {
-				ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildPage(m, st, host)
-				})
-			})
+		pal := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(dark.Get(), s.Hex("#3B82F6"), 0)
+		})
+		theme.Bind(pal)
+		ui.ScrollView().Key("test-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 760, 860)
 
@@ -370,10 +369,9 @@ func TestPluginsSettingsExternalDiagnosticsAndInlineSettings(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("ext-diag-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("ext-diag-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 780, 960)
 
@@ -441,9 +439,8 @@ func TestPluginsSettingsPageEmptyExternalAndEnglish(t *testing.T) {
 	}
 	tester := ui.NewTester(func() {
 		p := theme.Compute(true, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(m, st, host)
 	}, 720, 600)
 
 	tester.Frame()
@@ -531,13 +528,12 @@ func TestPluginsSettingsExternalEngineProbeRowDetailAndErrors(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		ui.DynamicOn(dark.Get, func(isDark bool) {
-			p := theme.Compute(isDark, s.Hex("#3B82F6"), 0)
-			theme.With(p, func() {
-				ui.ScrollView().Key("engine-probe-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildPage(m, st, host)
-				})
-			})
+		pal := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(dark.Get(), s.Hex("#3B82F6"), 0)
+		})
+		theme.Bind(pal)
+		ui.ScrollView().Key("engine-probe-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 780, 860)
 
@@ -736,10 +732,9 @@ func TestPluginsSettingsDesiredEnabledFaultedSwitchStaysOn(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("faulted-phase-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("faulted-phase-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 780, 720)
 
@@ -822,10 +817,9 @@ func TestBuildPageSharesCatalogSnapshotPerPageRev(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("plugins-cache-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("plugins-cache-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 820, 860)
 
@@ -894,10 +888,9 @@ func TestPluginsSettingsDetailActivatesSettingsAndEnginesWhenEnabled(t *testing.
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("detail-enable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("detail-enable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 820, 860)
 
@@ -958,10 +951,9 @@ func TestPluginsSettingsDetailHidesConfigSectionWhenUnusable(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			ui.ScrollView().Key("detail-hide-unusable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().Key("detail-hide-unusable-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 820, 860)
 

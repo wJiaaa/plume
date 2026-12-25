@@ -242,17 +242,15 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 			).Children(func() {
 				ui.Show(func() bool { return readProf().Params.CodeStyle == markdownstyle.CodeTerminal }, func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(5), s.NoShrink(true)).Children(func() {
-						dot := func(pick func(theme.Palette) s.Color) {
+						dot := func(col s.Color) {
 							ui.Box().Style(
 								s.Width(7), s.Height(7), s.Radius(999),
-								s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-									return pick(cur).Alpha(0.75)
-								})),
+								s.Background(col),
 							)
 						}
-						dot(func(cur theme.Palette) s.Color { return cur.Danger })
-						dot(func(cur theme.Palette) s.Color { return cur.Warning })
-						dot(func(cur theme.Palette) s.Color { return cur.Ok })
+						dot(s.Palette.Danger.Alpha(0.75))
+						dot(s.Palette.Warning.Alpha(0.75))
+						dot(s.Palette.Success.Alpha(0.75))
 					})
 				})
 				ui.Text(func() string {

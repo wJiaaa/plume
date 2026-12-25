@@ -169,9 +169,9 @@ func (a *view) buildGitDiffFileItem(spec gitDiffFileItemSpec) {
 							)
 							nameAttrs := []s.Attr{s.FontSize(13), s.FontWeight(500), s.SingleLine(true), s.NoShrink(true)}
 							if deleted {
-								nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Strikethrough(true))
+								nameAttrs = append(nameAttrs, s.TextColor(s.Palette.TextMuted), s.Strikethrough(true))
 							} else {
-								nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })))
+								nameAttrs = append(nameAttrs, s.TextColor(s.Palette.Text))
 							}
 							ui.Text(name).Style(nameAttrs...)
 							faint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -568,7 +568,7 @@ func buildGitSectionBar(key, label string, count, added, removed int, actions fu
 	).Children(func() {
 		ui.Text(label).Style(
 			s.FontSize(12), s.FontWeight(500),
-			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 			s.SingleLine(true), s.NoShrink(true),
 		)
 		ui.Box().Style(s.MinWidth(18), s.Height(18), s.Padding(0, 5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),

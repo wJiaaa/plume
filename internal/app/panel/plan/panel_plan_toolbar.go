@@ -30,7 +30,6 @@ func (a *view) buildPlanToolbar(
 	c := ui.Current()
 	pal := theme.Reader()
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
-	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	type toolbarSnap struct {
@@ -75,7 +74,7 @@ func (a *view) buildPlanToolbar(
 	ui.Row().Key(fmt.Sprintf("plan-bar-%d", tabID)).Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Height(36),
 		s.Padding(0, 10, 0, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		ui.Show(func() bool { return snapMemo.Get().hasPlan }, func() {
@@ -117,14 +116,14 @@ func (a *view) buildPlanToolbar(
 					},
 					Children: func(primitive.InteractiveState) {
 						ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-							ui.Text(labelFn).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+							ui.Text(labelFn).Style(s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true))
 							action.DropdownChevron(fmt.Sprintf("plan-picker-chev-%d", tabID), func() bool { return snapMemo.Get().pickerOpen }, 11, inkFaint)
 						})
 					},
 				})
 			}, func() {
 				ui.Text(labelFn).Tooltip(pathFn).Style(
-					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.NoShrink(true),
+					s.FontSize(12.5), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true),
 				)
 			})
 

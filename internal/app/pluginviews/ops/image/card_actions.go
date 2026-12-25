@@ -424,7 +424,7 @@ func (ctrl *cardController) buildCardLightbox() {
 					return lm.LightboxLoadFailed(title)
 				}).Style(
 					s.FontSize(theme.FontControl),
-					s.TextColor(theme.ColorOf(ctrl.r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			})
 		},

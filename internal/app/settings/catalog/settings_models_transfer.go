@@ -44,9 +44,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 	bump := func() { selRev.Set(selRev.Peek() + 1) }
 	scrollSt := kit.EnsureScroll(&d.Scroll)
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	computePlan := func() (chosen []llm.ProviderConfig, adds, replaces int, allSelected bool) {
 		for _, entry := range d.Preview.Entries {
@@ -72,7 +70,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space12)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					ui.Text(m.ProviderTransferImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+					ui.Text(m.ProviderTransferImportTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					display.Badge(display.BadgeSpec{
 						Text:     func() string { return fmt.Sprintf("%d", len(d.Preview.Entries)) },
 						Tone:     display.BadgeNeutral,
@@ -136,7 +134,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 						return m.ProviderTransferImportPlan(adds, replaces)
 					}).Style(
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-						s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
 					overlay.DialogActionButton("pimp-cancel", m.CommonCancel, overlay.DialogToneSecondary, false, closeModal)
 					ui.DynamicOn(func() int {
@@ -163,9 +161,7 @@ func (a *view) buildProviderImportDialogBody(d *state.ProviderImportModalState, 
 
 func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.ProviderImportModalState, selRev *ui.Signal[uint64], onToggle func(), m locales.Messages) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	id := entry.Provider.ID
 	isChecked := ui.NewMemo(func() bool {
 		_ = selRev.Get()
@@ -210,7 +206,7 @@ func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.Provide
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-					ui.Text(entry.Provider.Name).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.SingleLine(true), s.MinWidth(0))
+					ui.Text(entry.Provider.Name).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.SingleLine(true), s.MinWidth(0))
 					badgeTxt, badgeTone := m.ProviderTransferBadgeAdd(), display.BadgeNeutral
 					if entry.Action == "replace" {
 						badgeTxt, badgeTone = m.ProviderTransferBadgeReplace(), display.BadgeInfo
@@ -224,9 +220,9 @@ func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.Provide
 				ui.Text(entry.Provider.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.MinWidth(0))
 				if entry.KeepsLocalKey && entry.HostChanged {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space4), s.Align(s.Center)).Children(func() {
-						ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(warning), s.NoShrink(true))
+						ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 						ui.Text(m.ProviderTransferKeyKeptHostChanged()).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(warning), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
+							s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Warning), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
 						)
 					})
 				}

@@ -154,36 +154,35 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 	pal := theme.Compute(false, style.Hex("#339cff"), 0)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.ScrollView().Key("outer-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).TrackScroll(outerScroll).Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Padding(20), style.Gap(12)).Children(func() {
-					for i := 0; i < 6; i++ {
-						ui.Text("外层上方占位段落，用于提供充足的上下滚动空间。").Style(style.FontSize(14), style.LineHeight(1.6))
-					}
-					ui.Dynamic(func() {
-						if !showEditor.Get() {
-							layout.NativeScroll("inner-nested-scroll", innerScroll, layout.NativeScrollOptions{
-								MaxHeight:   200,
-								GuardNested: true,
-								TopInset:    2,
-								BottomInset: func() float32 { return 2 },
-							}, func() {
-								ui.Box().Style(style.Width(style.Fill), style.Padding(6)).Children(func() {
-									ui.Text(longOut).Style(style.Font("monospace"), style.FontSize(12), style.LineHeight(1.5))
-								})
+		theme.Bind(theme.StaticReader(pal))
+		ui.ScrollView().Key("outer-scroll").Style(style.Width(style.Fill), style.Height(style.Fill)).TrackScroll(outerScroll).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Padding(20), style.Gap(12)).Children(func() {
+				for i := 0; i < 6; i++ {
+					ui.Text("外层上方占位段落，用于提供充足的上下滚动空间。").Style(style.FontSize(14), style.LineHeight(1.6))
+				}
+				ui.Dynamic(func() {
+					if !showEditor.Get() {
+						layout.NativeScroll("inner-nested-scroll", innerScroll, layout.NativeScrollOptions{
+							MaxHeight:   200,
+							GuardNested: true,
+							TopInset:    2,
+							BottomInset: func() float32 { return 2 },
+						}, func() {
+							ui.Box().Style(style.Width(style.Fill), style.Padding(6)).Children(func() {
+								ui.Text(longOut).Style(style.Font("monospace"), style.FontSize(12), style.LineHeight(1.5))
 							})
-						} else {
-							box := ui.Box().Key("inner-ed-box").Style(style.Width(style.Fill), style.Height(200), style.Overflow(style.Clip))
-							kit.GuardNestedEditorScroll(box, edState.ScrollY)
-							box.Children(func() {
-								editor.View(edState).Style(style.Width(style.Fill), style.Height(style.Fill))
-							})
-						}
-					})
-					for i := 0; i < 24; i++ {
-						ui.Text("外层下方占位段落，用于确保外层列表有充足的向下滚动余量。").Style(style.FontSize(14), style.LineHeight(1.6))
+						})
+					} else {
+						box := ui.Box().Key("inner-ed-box").Style(style.Width(style.Fill), style.Height(200), style.Overflow(style.Clip))
+						kit.GuardNestedEditorScroll(box, edState.ScrollY)
+						box.Children(func() {
+							editor.View(edState).Style(style.Width(style.Fill), style.Height(style.Fill))
+						})
 					}
 				})
+				for i := 0; i < 24; i++ {
+					ui.Text("外层下方占位段落，用于确保外层列表有充足的向下滚动余量。").Style(style.FontSize(14), style.LineHeight(1.6))
+				}
 			})
 		})
 	}, 760, 640)

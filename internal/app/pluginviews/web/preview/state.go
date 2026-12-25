@@ -507,9 +507,6 @@ type errorBarKey struct {
 }
 
 func (sc *surfaceController) buildErrorBar(keyPrefix string) {
-	danger := theme.ColorOf(sc.r, func(cur theme.Palette) s.Color { return cur.Danger })
-	errBg := theme.ColorOf(sc.r, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })
-
 	ui.DynamicOn(func() errorBarKey {
 		_ = sc.revSig.Get()
 		return errorBarKey{msg: sc.lastErr, unavailable: sc.lastErrUnavailable}
@@ -525,10 +522,10 @@ func (sc *surfaceController) buildErrorBar(keyPrefix string) {
 		}
 		ui.Row().Key(keyPrefix+"-err").Style(
 			s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10),
-			s.Align(s.Center), s.Gap(theme.Space8), s.Background(errBg),
+			s.Align(s.Center), s.Gap(theme.Space8), s.Background(s.Palette.Danger.Alpha(0.10)),
 		).Children(func() {
 			ui.Text(textFn).Style(
-				s.FontSize(theme.FontCaption), s.TextColor(danger),
+				s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger),
 				s.Grow(1), s.MinWidth(0),
 			)
 			action.Button(action.ButtonSpec{

@@ -399,14 +399,13 @@ func TestIUIButtonFreshScopeAndDoubleLimit(t *testing.T) {
 		pal.Reduced = true
 
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-					RenderLive(func() string { return src }, nil, st, RenderOptions{
-						Key:           "fresh-scope",
-						PaneKey:       "pane-fresh-scope",
-						Interactive:   func() bool { return true },
-						ReducedMotion: true,
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+				RenderLive(func() string { return src }, nil, st, RenderOptions{
+					Key:           "fresh-scope",
+					PaneKey:       "pane-fresh-scope",
+					Interactive:   func() bool { return true },
+					ReducedMotion: true,
 				})
 			})
 		}, 600, 400)

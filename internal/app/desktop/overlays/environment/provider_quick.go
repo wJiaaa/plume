@@ -198,11 +198,11 @@ func renderQuickPanelRow(spec quickPanelRowSpec) ui.Element {
 			if spec.badge != "" {
 				ui.Box().Style(
 					s.Padding(1, 6), s.Radius(999), s.NoShrink(true),
-					s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Elevated })),
+					s.Background(s.Palette.SurfacePressed),
 				).Children(func() {
 					ui.Text(spec.badge).Style(
 						s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 						s.SingleLine(true),
 					)
 				})
@@ -229,7 +229,6 @@ func bindPluginsMenu(ctx ProviderContext, anchor ui.Element, openSig *ui.Signal[
 	if rt == nil || openSig == nil {
 		return
 	}
-	scopedPal, hasScoped := theme.Scoped()
 	firstWatch := true
 	ui.Watch(openSig.Get, func(open, _ bool) {
 		if firstWatch {
@@ -308,12 +307,5 @@ func bindPluginsMenu(ctx ProviderContext, anchor ui.Element, openSig *ui.Signal[
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, place)
+	m.Popup(renderPopup, place)
 }

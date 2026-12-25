@@ -31,7 +31,6 @@ type deleteKey struct {
 
 // buildDeleteDialog 在 ws.deleteTarget 非空时弹出确认；同一时刻只处理一个删除。
 func (p *pageCtrl) buildDeleteDialog() {
-	r := theme.Reader()
 	ws := p.ws
 	deleting := ui.NewSignal(false)
 	errText := ui.NewSignal("")
@@ -72,13 +71,13 @@ func (p *pageCtrl) buildDeleteDialog() {
 				if owned != "" {
 					ui.Text(locales.BotsDeleteOwnerNote(owned)).Style(
 						s.FontSize(theme.FontControl), s.LineHeight(1.5),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				}
 				ui.Show(func() bool { return errText.Get() != "" }, func() {
 					ui.Text(errText).Style(
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 			},
@@ -240,7 +239,6 @@ func (d *newBotDialog) create() {
 }
 
 func (d *newBotDialog) build() {
-	r := theme.Reader()
 	ws := d.p.ws
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey:  "bots-newbot",
@@ -253,11 +251,11 @@ func (d *newBotDialog) build() {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 					ui.Text(locales.BotsNewAgent).Style(
 						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					ui.Text(locales.BotsDraftHint).Style(
 						s.FontSize(theme.FontSmall), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
@@ -285,12 +283,12 @@ func (d *newBotDialog) build() {
 						})
 					})
 				})
-				d.buildModel(r)
+				d.buildModel()
 				buildInstructionsField("bots-newbot-instr", d.instr, newBotInstrMinH, newBotInstrMaxH, false)
 				ui.Show(d.failed.Get, func() {
 					ui.Text(locales.BotsCreateFailed).Style(
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 			})
@@ -325,7 +323,7 @@ func (d *newBotDialog) build() {
 }
 
 // buildModel 渲染必选的模型菜单；一个文本模型都没有时说明去哪里添加，「创建」保持不可点。
-func (d *newBotDialog) buildModel(r ui.Reader[theme.Palette]) {
+func (d *newBotDialog) buildModel() {
 	deps := d.p.deps
 	ui.Column().Key("bots-newbot-model").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
@@ -345,7 +343,7 @@ func (d *newBotDialog) buildModel(r ui.Reader[theme.Palette]) {
 		ui.Show(func() bool { return len(deps.models()) == 0 }, func() {
 			ui.Text(locales.BotsNoTextModel).Style(
 				s.FontSize(theme.FontCaption), s.LineHeight(1.5),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+				s.TextColor(s.Palette.Warning),
 			)
 		})
 	})
@@ -457,7 +455,7 @@ func (d *newGroupDialog) build() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space16)).Children(func() {
 					ui.Text(locales.BotsNewGroup).Style(
 						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					table.ReactiveSectionBlock(nil, nil, func() {
 						table.ReactiveSettingRowWithIcon(icons.MessagesSquare, locales.BotsGroupNameLabel, nil, func() {
@@ -500,7 +498,7 @@ func (d *newGroupDialog) build() {
 					ui.Show(func() bool { return d.errText.Get() != "" }, func() {
 						ui.Text(d.errText).Style(
 							s.FontSize(theme.FontCaption), s.Padding(0, theme.Space4),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+							s.TextColor(s.Palette.Danger),
 						)
 					})
 				})
@@ -537,16 +535,16 @@ func (d *newGroupDialog) buildNewAgentRow(r ui.Reader[theme.Palette]) {
 			ui.Box().Style(
 				s.Width(memberAvatarSize), s.Height(memberAvatarSize), s.Radius(memberAvatarSize/2),
 				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1),
-				s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Line })),
+				s.BorderColor(s.Palette.Border),
 			).Children(func() {
 				ui.Icon(icons.Plus).Style(
 					s.Width(13), s.Height(13),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			ui.Text(locales.BotsNewAgent).Style(
 				s.FontSize(theme.FontControl), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		},
 	})
@@ -578,7 +576,7 @@ func (d *newGroupDialog) buildPick(r ui.Reader[theme.Palette], id string) {
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
 				ui.Text(func() string { return bot().Name }).Style(
 					s.FontSize(theme.FontControl), s.MinWidth(0), s.Shrink(1), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Show(func() bool { return d.ownerOf() == id }, func() { ownerBadge("bots-newgroup-owner-" + id) })
 			})
@@ -595,7 +593,7 @@ func (d *newGroupDialog) buildPick(r ui.Reader[theme.Palette], id string) {
 				ui.Show(picked, func() {
 					ui.Icon(icons.Check).Style(
 						s.Width(11), s.Height(11),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.OnAccent })),
+						s.TextColor(s.Palette.AccentText),
 					)
 				})
 			})

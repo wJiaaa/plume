@@ -249,12 +249,12 @@ func TestStreamingSettingsPageDeactivateStopsTimers(t *testing.T) {
 	m := locales.In("en")
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 
+	pal := ui.NewSignal(p)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, Host{
-				ReadConfig: func() markdown.StreamTextConfig { return stored },
-				SaveConfig: func(cfg markdown.StreamTextConfig) { stored = cfg },
-			})
+		theme.Bind(pal)
+		BuildPage(m, st, Host{
+			ReadConfig: func() markdown.StreamTextConfig { return stored },
+			SaveConfig: func(cfg markdown.StreamTextConfig) { stored = cfg },
 		})
 	}, 760, 860)
 
@@ -281,15 +281,15 @@ func TestStreamingSliderDragSmoothAndSingleSave(t *testing.T) {
 	m := locales.In("zh-Hans")
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 
+	pal := ui.NewSignal(p)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, Host{
-				ReadConfig: func() markdown.StreamTextConfig { return stored },
-				SaveConfig: func(cfg markdown.StreamTextConfig) {
-					stored = cfg
-					saveCount++
-				},
-			})
+		theme.Bind(pal)
+		BuildPage(m, st, Host{
+			ReadConfig: func() markdown.StreamTextConfig { return stored },
+			SaveConfig: func(cfg markdown.StreamTextConfig) {
+				stored = cfg
+				saveCount++
+			},
 		})
 	}, 780, 900)
 
@@ -378,11 +378,7 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 		pal := ui.NewMemo(func() theme.Palette {
 			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 0)
 		})
-		theme.ApplyContextWithFont(ui.Untrack(pal.Get), "")
 		theme.Bind(pal)
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-			theme.ApplyContextWithFont(cur, "")
-		})
 		c := ui.Current()
 		c.Root().Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Background(cur.Shell), s.Padding(24))

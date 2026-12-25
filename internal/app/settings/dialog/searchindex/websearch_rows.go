@@ -35,8 +35,6 @@ func buildProviderRow(
 	ic Icons,
 ) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	name := spec.displayName()
 
@@ -107,10 +105,10 @@ func buildProviderRow(
 						})
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(2), s.Wrap(true)).Children(func() {
-								ui.Text(name).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
+								ui.Text(name).Style(s.FontSize(theme.FontBody), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(s.Palette.Text))
 								ui.Text(spec.costText).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 							})
-							ui.Text(spec.descText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+							ui.Text(spec.descText).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 						})
 					})
 				},
@@ -136,7 +134,6 @@ func buildProviderRow(
 func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, name string, ic Icons) {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	keyID := spec.KeyID
 	focusVal := "key-" + string(keyID)
@@ -220,7 +217,7 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 					})
 				in.Key("websearch-keyin-"+spec.ID).Ref(handle).FocusBind(st.focusSig, focusVal).
 					OnFocus(func(on bool) { inputFocused.Set(on) }).Label(name+" API Key").
-					Style(s.PlaceholderColor(inkFaint), s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+					Style(s.PlaceholderColor(inkFaint), s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 					ContextMenu(theme.EditContextMenu)
 
 				ui.Show(func() bool { return draftSig.Get() != "" }, func() {

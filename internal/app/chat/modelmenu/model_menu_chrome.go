@@ -101,7 +101,7 @@ func (a *view) buildModelRail(
 	}
 	ui.Box().Key("model-rail-aside").Style(
 		s.Width(39), s.NoShrink(true), s.Height(s.Fill),
-		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+		s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.BorderStrong),
 	).Children(func() {
 		layout.NativeScroll("model-rail-scroll", nil, layout.NativeScrollOptions{
 			HideScrollbar: true,
@@ -123,7 +123,7 @@ func (a *view) buildModelRail(
 					}, func() { selectPick(state.RailPickFavourites) })
 				})
 
-				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+				ui.Box().Style(s.Margin(4, 0), s.Width(20), s.Height(1), s.NoShrink(true), s.Background(s.Palette.BorderStrong))
 				ui.For(housesMemo, func(h kit.ModelBrand) kit.ModelBrand { return h }, func(h kit.ModelBrand) {
 					pick := state.ModelRailPick(h)
 					act := func() bool { return pickSel.Is(pick) }

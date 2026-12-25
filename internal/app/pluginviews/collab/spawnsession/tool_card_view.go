@@ -188,10 +188,6 @@ func buildPendingSpawnCard(
 	st *spawnCardViewState,
 	cardKey string,
 ) {
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	dangerCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-
 	ui.Box().Key(cardKey).Style(
 		s.Width(s.Fill), s.MaxWidth(420), s.AlignSelf(s.Start), s.BorderWidth(1), s.Padding(12, 14),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -201,7 +197,7 @@ func buildPendingSpawnCard(
 		ui.Column().Style(s.Width(s.Fill)).Children(func() {
 			// 1. 头部：SquarePen 图标 + 标题（右侧让出 24px 给右上角收起图标按钮）。
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, 24, 0, 0), s.Align(s.Start), s.Gap(theme.Space6)).Children(func() {
-				ui.Icon(icons.SquarePen).Style(s.Width(14), s.Height(14), s.Margin(3, 0, 0, 0), s.TextColor(mutedCol), s.NoShrink(true))
+				ui.Icon(icons.SquarePen).Style(s.Width(14), s.Height(14), s.Margin(3, 0, 0, 0), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 				ui.Text(func() string {
 					if t := strings.TrimSpace(st.detSig.Get().Title); t != "" {
 						return t
@@ -209,7 +205,7 @@ func buildPendingSpawnCard(
 					return textCardWriting()
 				}).Style(
 					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-					s.TextColor(inkCol), s.Grow(1), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 				)
 			})
 
@@ -217,14 +213,14 @@ func buildPendingSpawnCard(
 			ui.Show(func() bool { return strings.TrimSpace(st.detSig.Get().Summary) != "" }, func() {
 				ui.Text(func() string { return strings.TrimSpace(st.detSig.Get().Summary) }).Style(
 					s.Margin(theme.Space2, 0, 0, 0), s.FontSize(theme.FontCaption), s.LineHeight(1.45),
-					s.TextColor(mutedCol), s.MaxLines(3),
+					s.TextColor(s.Palette.TextMuted), s.MaxLines(3),
 				)
 			})
 
 			// 3. 内联启动/操作错误提示（绝不静默吞错）。
 			ui.Show(func() bool { return st.errSig.Get() != "" }, func() {
 				ui.Text(st.errSig.Get).Style(
-					s.Margin(theme.Space4, 0, 0, 0), s.FontSize(theme.FontCaption), s.TextColor(dangerCol),
+					s.Margin(theme.Space4, 0, 0, 0), s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger),
 				)
 			})
 
@@ -292,7 +288,7 @@ func buildPendingSpawnCard(
 						}
 						return textModelDefault()
 					}).Style(
-						s.FontSize(theme.FontSmall), s.TextColor(mutedCol),
+						s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted),
 						s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 					)
 				}

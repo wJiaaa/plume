@@ -90,6 +90,7 @@ func (a *app) view() {
 	mainWin := a.MainWindow()
 	mainWin.BindOverlaysDomainBridge()
 	anim.BindWindowScrollClaim(c)
+	a.BindWindowMotion(c)
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
 	a.BindWindowAppearance(palRes)
 	theme.BindPointerCursor(ui.NewMemo(func() bool {
@@ -188,7 +189,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		prevStandalone, prevNarrow = inStandalone, narrow
 	})
 
-	reducedFn := func() bool { return a.ReduceMotion() || palRes.Get().Reduced }
+	reducedFn := theme.ReducedOf(palRes)
 	navStartXAnim := anim.NewNavStartXAnimated(func() float32 { return layoutMemo.Get().chrome.NavStartX }, reducedFn)
 	// 临界阻尼弹簧（Bounce=0）确保面板开合滑行全程单调零过冲，与右侧停靠栏交接严格平滑无回弹。
 	slideAnim := ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0}}

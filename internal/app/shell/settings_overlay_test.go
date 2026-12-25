@@ -436,6 +436,7 @@ func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
 
 	// 4. 应用内 ReduceMotion="on"：打开与关闭单帧瞬时落定。
 	h.app.Prefs.ReduceMotion = "on"
+	h.app.SyncSettingsSignals()
 	h.settle()
 	beforeReduced := regionPix(h.tester.Image(), cmdKTopRect)
 	h.tester.Key(ui.Cmd, ui.KeyK)

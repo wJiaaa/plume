@@ -128,7 +128,7 @@ func buildPillMascotCluster(
 	hostHover *ui.Signal[bool],
 	paused bool,
 ) {
-	scopedPal, hasScoped := theme.Scoped()
+	_, hasScoped := theme.Scoped()
 	sigMemo := ui.NewMemo(func() string {
 		return pillMascotsSignature(selectPillMascots(snapMemo.Get().Items))
 	})
@@ -211,10 +211,6 @@ func buildPillMascotCluster(
 					})
 				}
 			})
-		}
-		if hasScoped {
-			theme.With(scopedPal, render)
-			return
 		}
 		render()
 	})

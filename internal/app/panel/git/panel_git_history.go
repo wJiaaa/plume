@@ -241,7 +241,7 @@ func (a *view) buildGitCommitRow(tabID int, st *TabState, row gitutil.GraphRow, 
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 							ui.Text(commit.Subject).Style(
 								s.FontSize(13), s.SingleLine(true),
-								s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+								s.TextColor(s.Palette.Text),
 							)
 							ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 								ui.Text(commit.ShortSHA).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(faintCol), s.SingleLine(true), s.NoShrink(true))
@@ -260,7 +260,7 @@ func (a *view) buildGitCommitRow(tabID int, st *TabState, row gitutil.GraphRow, 
 									).Tooltip(ref).Children(func() {
 										ui.Text(ref).Style(
 											s.FontSize(11.5), s.SingleLine(true),
-											s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+											s.TextColor(s.Palette.TextMuted),
 										)
 									})
 								}

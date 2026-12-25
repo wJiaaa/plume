@@ -864,12 +864,11 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	}
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildHubPage(hub, host)
-			ui.Show(renderOverlays, func() {
-				BuildHubOverlays(hub, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildHubPage(hub, host)
+		ui.Show(renderOverlays, func() {
+			BuildHubOverlays(hub, host)
 		})
 	}, 1040, 900)
 	tester.Frame()

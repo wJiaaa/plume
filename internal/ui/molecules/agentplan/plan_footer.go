@@ -38,7 +38,6 @@ func buildDraftFooterBar(
 	metricsMemo *ui.Memo[planMetrics], compactMemo *ui.Memo[bool], ctrl *draftController,
 	readReduced func() bool, labels labelSource, cb Callbacks,
 ) {
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	reviewingMemo := ui.NewMemo(func() bool { return snapMemo.Get().Reviewing })
 	canApproveMemo := ui.NewMemo(func() bool {
@@ -65,7 +64,7 @@ func buildDraftFooterBar(
 			ui.Show(reviewingMemo, func() {
 				buildPulseDot(key+"-ft-review-dot", pal, reviewingMemo, readReduced)
 				labels.text(func(l Labels) string { return l.ReviewingPlan }).Key(key+"-ft-reviewing").Style(
-					s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 				)
 			}, func() {
@@ -131,7 +130,7 @@ func buildDraftFooterBar(
 					}
 				},
 				Children: func(_ primitive.InteractiveState) {
-					ui.Icon(icons.Sparkles).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(mutedCol))
+					ui.Icon(icons.Sparkles).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 					ui.Text(keepLabelFn).Style(
 						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
 					)

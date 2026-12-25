@@ -243,17 +243,37 @@ const (
 )
 
 // AnimateToOrJump 构造受 reduced 控制的 1.0 响应式动画数值：
-// 未启用减少动态效果时按 anim 平滑过渡；reduced 为 true 时直接 Jump 瞬切，
-// 避免传零时长 ui.Animation{} 退化为默认 500ms 弹簧。
+// 未启用减少动态效果时按 anim 平滑过渡；reduced 为 true（含动画播放中途热切开启减动效）时立即 Jump 瞬切至目标终值，
+// 避免传零时长 ui.Animation{} 退化为默认 500ms 弹簧或中途热开减动效时在途动画无法停止。
 func AnimateToOrJump(target func() float32, anim ui.Animation, reduced func() bool) *ui.Animated {
 	initVal := ui.Untrack(target)
 	val := ui.NewAnimated(initVal, anim)
-	ui.Watch(target, func(v, _ float32) {
-		if reduced != nil && reduced() {
-			val.Jump(v)
+	type sample struct {
+		val     float32
+		reduced bool
+	}
+	first := true
+	ui.Watch(func() sample {
+		red := false
+		if reduced != nil {
+			red = reduced()
+		}
+		return sample{val: target(), reduced: red}
+	}, func(cur, prev sample) {
+		if first {
+			first = false
 			return
 		}
-		val.Animate(v, anim)
+		if cur.reduced {
+			// 目标变更或动画播放中途热切开启减动效：立即收敛至目标终值并停帧。
+			val.Jump(cur.val)
+			return
+		}
+		if cur.val == prev.val {
+			// 仅热切关闭减动效且目标值未变：已在稳态终值，不重播旧动画。
+			return
+		}
+		val.Animate(cur.val, anim)
 	})
 	return val
 }

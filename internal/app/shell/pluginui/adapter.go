@@ -118,7 +118,7 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 	mgr, r := a.cfg.Manager, theme.Reader()
 	mgr.SyncTheme()
 	if theme.IsBound() {
-		ui.Watch(r.Get, func(next, _ theme.Palette) { mgr.SyncTheme() })
+		theme.WatchOn(r, func(next, _ theme.Palette) { mgr.SyncTheme() })
 	}
 	title, ver := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
 	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
@@ -419,13 +419,12 @@ func (a *ExternalUIAdapter) PanelConsumesEscape(tabID int, kind string) bool {
 }
 
 func (a *ExternalUIAdapter) mountPane(key string, desc SurfaceDescriptor, w, h float32) {
-	r := theme.Reader()
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill),
 		s.Grow(1),
 		s.MinHeight(0),
 		s.Overflow(s.Clip),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	).Children(func() {
 		a.BuildHTMLSurface(desc, w, h)
 	})

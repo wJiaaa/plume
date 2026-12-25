@@ -376,12 +376,11 @@ func TestSettingsFineGrainedDefaultModelsZeroPageRebuild(t *testing.T) {
 		appearanceRevHits = watchSignalHits(ss.AppearanceRev)
 		defaultModelsRevHits = watchSignalHits(ss.DefaultModelsRev)
 		pal := theme.Compute(false, theme.AccentBlue, 0.5)
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-				defaultmodels.BuildPage(m, st, host)
-			})
-			defaultmodels.BuildOverlays(m, st, host)
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+			defaultmodels.BuildPage(m, st, host)
 		})
+		defaultmodels.BuildOverlays(m, st, host)
 	}, 800, 800, ui.TesterOptions{Now: time.Now()})
 	tester.SetLocale("zh-Hans")
 	tester.Frame()

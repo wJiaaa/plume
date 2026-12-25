@@ -33,88 +33,87 @@ func TestFormSpecsBoundaries(t *testing.T) {
 	tfClear := ui.NewSignal("清除名称")
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(360), s.Gap(6)).Children(func() {
-				// 1. DateRangeSpec: ErrorText 动态 + nil
-				DateRangePicker(DateRangeSpec{
-					Key:       "t3-dr-dyn",
-					Start:     drStart,
-					End:       drEnd,
-					ErrorText: drErr.Get,
-				})
-				DateRangePicker(DateRangeSpec{
-					Key:   "t3-dr-nil",
-					Start: ui.NewSignal(""),
-					End:   ui.NewSignal(""),
-				})
-				// 2. FieldSpec: Error 动态 + nil
-				Field(FieldSpec{Key: "t3-fld-dyn", Label: "标题", Error: fieldErr.Get}, func() {
-					ui.Box().Style(s.Height(20))
-				})
-				Field(FieldSpec{Key: "t3-fld-nil", Label: "默认"}, func() {
-					ui.Box().Style(s.Height(20))
-				})
-				// 3. SearchBoxSpec: ClearLabel 动态 + nil
-				SearchBox(SearchBoxSpec{
-					BoxKey:     "t3-sb-dyn",
-					InputKey:   "t3-sb-in-dyn",
-					ClearKey:   "t3-sb-clr-dyn",
-					Query:      searchVal,
-					ClearLabel: searchClear.Get,
-				})
-				SearchBox(SearchBoxSpec{
-					BoxKey:   "t3-sb-nil",
-					InputKey: "t3-sb-in-nil",
-					ClearKey: "t3-sb-clr-nil",
-					Query:    ui.NewSignal("q"),
-				})
-				// 4. PopoverSearchSpec: Placeholder/ClearLabel 动态 + nil
-				PopoverSearchBar(PopoverSearchSpec{
-					BarKey:      "t3-ps-dyn",
-					InputKey:    "t3-ps-in-dyn",
-					ClearKey:    "t3-ps-clr-dyn",
-					Query:       popVal,
-					Placeholder: popPh.Get,
-					ClearLabel:  popClear.Get,
-				})
-				PopoverSearchBar(PopoverSearchSpec{
-					BarKey:   "t3-ps-nil",
-					InputKey: "t3-ps-in-nil",
-					ClearKey: "t3-ps-clr-nil",
-					Query:    ui.NewSignal("k"),
-				})
-				// 5. SegmentedOption: Label/Tooltip 动态 + nil
-				SegmentedOptions("t3-seg-dyn", segSel, []SegmentedOption{
-					{Label: segLbl.Get, Tooltip: segTip.Get},
-					{},
-				}, true)
-				// 6. SelectSpec: Value/Open 动态 + nil
-				Select(SelectSpec{
-					Key:   "t3-sel-dyn",
-					Value: selVal.Get,
-					Open:  selOpen.Get,
-				})
-				Select(SelectSpec{Key: "t3-sel-nil", Placeholder: "请选择"})
-				// 7. TextFieldSpec: Label/Placeholder/ClearLabel 动态 + nil
-				TextField(TextFieldSpec{
-					BoxKey:      "t3-tf-dyn",
-					InputKey:    "t3-tf-in-dyn",
-					ClearKey:    "t3-tf-clr-dyn",
-					Value:       tfVal,
-					Label:       tfLbl.Get,
-					Placeholder: tfPh.Get,
-					ClearLabel:  tfClear.Get,
-					Clearable:   true,
-				})
-				TextField(TextFieldSpec{
-					BoxKey:      "t3-tf-nil",
-					InputKey:    "t3-tf-in-nil",
-					ClearKey:    "t3-tf-clr-nil",
-					Value:       ui.NewSignal("v"),
-					Label:       func() string { return "" },
-					Placeholder: func() string { return "空标签回退占位" },
-					Clearable:   true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(360), s.Gap(6)).Children(func() {
+			// 1. DateRangeSpec: ErrorText 动态 + nil
+			DateRangePicker(DateRangeSpec{
+				Key:       "t3-dr-dyn",
+				Start:     drStart,
+				End:       drEnd,
+				ErrorText: drErr.Get,
+			})
+			DateRangePicker(DateRangeSpec{
+				Key:   "t3-dr-nil",
+				Start: ui.NewSignal(""),
+				End:   ui.NewSignal(""),
+			})
+			// 2. FieldSpec: Error 动态 + nil
+			Field(FieldSpec{Key: "t3-fld-dyn", Label: "标题", Error: fieldErr.Get}, func() {
+				ui.Box().Style(s.Height(20))
+			})
+			Field(FieldSpec{Key: "t3-fld-nil", Label: "默认"}, func() {
+				ui.Box().Style(s.Height(20))
+			})
+			// 3. SearchBoxSpec: ClearLabel 动态 + nil
+			SearchBox(SearchBoxSpec{
+				BoxKey:     "t3-sb-dyn",
+				InputKey:   "t3-sb-in-dyn",
+				ClearKey:   "t3-sb-clr-dyn",
+				Query:      searchVal,
+				ClearLabel: searchClear.Get,
+			})
+			SearchBox(SearchBoxSpec{
+				BoxKey:   "t3-sb-nil",
+				InputKey: "t3-sb-in-nil",
+				ClearKey: "t3-sb-clr-nil",
+				Query:    ui.NewSignal("q"),
+			})
+			// 4. PopoverSearchSpec: Placeholder/ClearLabel 动态 + nil
+			PopoverSearchBar(PopoverSearchSpec{
+				BarKey:      "t3-ps-dyn",
+				InputKey:    "t3-ps-in-dyn",
+				ClearKey:    "t3-ps-clr-dyn",
+				Query:       popVal,
+				Placeholder: popPh.Get,
+				ClearLabel:  popClear.Get,
+			})
+			PopoverSearchBar(PopoverSearchSpec{
+				BarKey:   "t3-ps-nil",
+				InputKey: "t3-ps-in-nil",
+				ClearKey: "t3-ps-clr-nil",
+				Query:    ui.NewSignal("k"),
+			})
+			// 5. SegmentedOption: Label/Tooltip 动态 + nil
+			SegmentedOptions("t3-seg-dyn", segSel, []SegmentedOption{
+				{Label: segLbl.Get, Tooltip: segTip.Get},
+				{},
+			}, true)
+			// 6. SelectSpec: Value/Open 动态 + nil
+			Select(SelectSpec{
+				Key:   "t3-sel-dyn",
+				Value: selVal.Get,
+				Open:  selOpen.Get,
+			})
+			Select(SelectSpec{Key: "t3-sel-nil", Placeholder: "请选择"})
+			// 7. TextFieldSpec: Label/Placeholder/ClearLabel 动态 + nil
+			TextField(TextFieldSpec{
+				BoxKey:      "t3-tf-dyn",
+				InputKey:    "t3-tf-in-dyn",
+				ClearKey:    "t3-tf-clr-dyn",
+				Value:       tfVal,
+				Label:       tfLbl.Get,
+				Placeholder: tfPh.Get,
+				ClearLabel:  tfClear.Get,
+				Clearable:   true,
+			})
+			TextField(TextFieldSpec{
+				BoxKey:      "t3-tf-nil",
+				InputKey:    "t3-tf-in-nil",
+				ClearKey:    "t3-tf-clr-nil",
+				Value:       ui.NewSignal("v"),
+				Label:       func() string { return "" },
+				Placeholder: func() string { return "空标签回退占位" },
+				Clearable:   true,
 			})
 		})
 	}, 420, 680)

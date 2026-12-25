@@ -416,11 +416,11 @@ func (a *view) buildQuestionNavFor(
 							s.FontSize(13.5),
 							s.FontWeight(theme.WeightMedium),
 							s.LineHeight(1.45),
-							s.TextColor(palInk(pal)),
+							s.TextColor(s.Palette.Text),
 							s.MaxLines(2),
 						)
 						ui.Show(func() bool { return previewMemo.Get().excerpt != "" }, func() {
-							ui.Text(func() string { return previewMemo.Get().excerpt }).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(palMuted(pal)), s.MaxLines(3))
+							ui.Text(func() string { return previewMemo.Get().excerpt }).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted), s.MaxLines(3))
 						})
 					})
 				})

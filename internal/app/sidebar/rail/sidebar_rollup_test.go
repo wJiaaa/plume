@@ -218,10 +218,9 @@ func TestSidebarExitsBreathingAndShowsDoneWhenTurnFinishesWithLingeringBgJob(t *
 	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	pal.Reduced = false
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
-				BuildSidebar(a, h, 260, 1, 0)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(260), s.Height(320)).Children(func() {
+			BuildSidebar(a, h, 260, 1, 0)
 		})
 	}, 280, 360)
 	defer tester.Close()

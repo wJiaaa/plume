@@ -1,5 +1,5 @@
 // preview.go 实现「设置 › 阅读排版」上半区实时隔离 Markdown 预览舞台：
-// 支持浅/深画布切换与 3 种场景（密集代码 / 长文文档 / 代码块），通过 markdownstyle.With 零重建联动草稿参数。
+// 支持浅/深画布切换与 3 种场景（密集代码 / 长文文档 / 代码块），通过 theme.ThemedBox + markdownstyle.Attach 零重建联动草稿参数。
 package reading
 
 import (
@@ -85,11 +85,11 @@ func buildPreviewStage(m locales.Messages, st *State) {
 			if (pal.DarkMix >= 0.5) != ck.dark {
 				pal = theme.Compute(ck.dark, outer.Accent, 0.55)
 			}
-			theme.With(pal, func() {
-				markdownstyle.With(st.previewProfSig, func() {
-					buildPreviewCanvas(m, st)
-				})
-			})
+			theme.ThemedBox(pal, func() {
+				buildPreviewCanvas(m, st)
+			}, func(th *ui.Theme) *ui.Theme {
+				return markdownstyle.Attach(th, st.previewProfSig)
+			}).Style(s.Width(s.Fill), s.Background(s.Transparent))
 		})
 	})
 }
@@ -344,15 +344,13 @@ func buildPreviewCodeBlock(st *State, r ui.Reader[theme.Palette], cb *markdown.C
 				}),
 			).Children(func() {
 				ui.Show(func() bool { return st.previewProfSig.Get().Params.CodeStyle == markdownstyle.CodeTerminal }, func() {
-					dot := func(pick func(theme.Palette) s.Color) {
-						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-							return pick(cur).Alpha(0.75)
-						})))
+					dot := func(col s.Color) {
+						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(999), s.Background(col.Alpha(0.75)))
 					}
 					ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-						dot(func(cur theme.Palette) s.Color { return cur.Danger })
-						dot(func(cur theme.Palette) s.Color { return cur.Warning })
-						dot(func(cur theme.Palette) s.Color { return cur.Ok })
+						dot(s.Palette.Danger)
+						dot(s.Palette.Warning)
+						dot(s.Palette.Success)
 					})
 				})
 				ui.Text(func() string {
@@ -363,11 +361,11 @@ func buildPreviewCodeBlock(st *State, r ui.Reader[theme.Palette], cb *markdown.C
 						return "terminal"
 					}
 					return ""
-				}).Style(s.Font(cs.Font), s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+				}).Style(s.Font(cs.Font), s.FontSize(11), s.TextColor(s.Palette.TextMuted))
 				ui.Spacer()
 				ui.Icon(icons.Copy).Style(
 					s.Width(12), s.Height(12), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted.Alpha(0.55) })),
+					s.TextColor(s.Palette.TextMuted.Alpha(0.55)),
 				)
 			})
 			ui.Show(func() bool { return st.previewProfSig.Get().Params.CodeStyle != markdownstyle.CodeBorderless }, func() {

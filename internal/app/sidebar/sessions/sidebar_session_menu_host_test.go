@@ -30,14 +30,13 @@ func TestSessionMenuPopoverHostInPlaceProjectsSwitchAndSortMenu(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(32), s.Gap(16), s.Align(s.Start)).Children(func() {
-				ui.ButtonBase().Key("sess-anchor").Style(s.Width(28), s.Height(28)).Label("会话更多").Ref(&a.SessionMenuAnchorHandle)
-				ui.ButtonBase().Key("sort-anchor").Style(s.Width(28), s.Height(28)).Label("项目排序").Ref(&a.SessionList.ProjectSortBtnHandle)
-			})
-			BuildSessionMenu(a, nil)
-			BuildProjectSortMenu(a, nil)
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(32), s.Gap(16), s.Align(s.Start)).Children(func() {
+			ui.ButtonBase().Key("sess-anchor").Style(s.Width(28), s.Height(28)).Label("会话更多").Ref(&a.SessionMenuAnchorHandle)
+			ui.ButtonBase().Key("sort-anchor").Style(s.Width(28), s.Height(28)).Label("项目排序").Ref(&a.SessionList.ProjectSortBtnHandle)
 		})
+		BuildSessionMenu(a, nil)
+		BuildProjectSortMenu(a, nil)
 	}, 640, 480)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")

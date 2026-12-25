@@ -135,7 +135,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 			ui.Show(func() bool { return hdrMemo.Get().parentCrumb != "" }, func() {
 				ui.Text(func() string { return hdrMemo.Get().parentCrumb }).Style(
 					s.FontSize(12.5), s.SingleLine(true), s.Shrink(2), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				).Tooltip(func() string { return hdrMemo.Get().path })
 				ui.Icon(icons.Chevron).Style(
 					s.Width(11), s.Height(11), s.NoShrink(true),
@@ -144,7 +144,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 			})
 			ui.Text(func() string { return hdrMemo.Get().baseName }).Style(
 				s.FontSize(12.5), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			).Tooltip(func() string { return hdrMemo.Get().path })
 
 			ui.Show(func() bool { return hdrMemo.Get().canPickTree }, func() {
@@ -175,7 +175,7 @@ func (a *view) buildPreviewHeader(tabID int, st *TabState) {
 					Children: func(primitive.InteractiveState) {
 						action.DropdownChevron(
 							fmt.Sprintf("prev-tree-ic-%d", tabID), treeOpenReader, 11,
-							theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }),
+							s.Palette.TextMuted,
 						)
 					},
 				})

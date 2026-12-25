@@ -174,7 +174,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 			Steady: func() {
 				ui.Text(displayTitleFn).Key(keyPrefix+"-text-steady").Style(
 					s.FontSize(fontSizeFn), s.FontWeight(theme.WeightRegular),
-					s.TextColor(inkCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				)
 			},
 		})
@@ -269,7 +269,6 @@ func (c *Controller) buildChatProjectBreadcrumb(
 ) {
 	a := c.App
 	tip := formatProjectBreadcrumbTooltip(proj)
-	inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	// 外层紧贴包裹「项目名」与「/」，统一左右视觉留白，并在新建项目对话时支持点击切换/退出项目。
@@ -341,7 +340,7 @@ func (c *Controller) buildChatProjectBreadcrumb(
 			tag.Children(func() {
 				ui.Text(proj.Name).Style(
 					s.FontSize(fontSizeFn), s.FontWeight(theme.WeightRegular),
-					s.TextColor(inkMutedCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 				)
 			})
 		}

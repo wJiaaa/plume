@@ -48,7 +48,6 @@ func (a *view) buildCmdKOverlayBody(
 	winSize := c.Size()
 	ovSig := win.OverlaySignals()
 	leavingReader := func() bool { return !openReader() }
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	querySig := ovSig.CmdKQuery
@@ -180,7 +179,7 @@ func (a *view) buildCmdKOverlayBody(
 					Label(locales.CmdKSearchLabel).
 					Ref(&win.CmdK.InputHandle).
 					AutoFocus().
-					Style(s.FontSize(14), s.TextColor(inkCol), s.PlaceholderColor(inkFaintCol), s.Grow(1), s.MinWidth(0))
+					Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.PlaceholderColor(inkFaintCol), s.Grow(1), s.MinWidth(0))
 				searchInput.OnChange(func() {
 					q := querySig.Peek()
 					win.CmdK.Query = q
@@ -244,7 +243,7 @@ func (a *view) buildCmdKOverlayBody(
 							})
 						})
 						ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
-							a.buildCmdKRow(win, rowKey, snapMemo, activeSig, r, inkCol, inkFaintCol, leavingReader, animating, pointerGate, execEntry)
+							a.buildCmdKRow(win, rowKey, snapMemo, activeSig, r, inkFaintCol, leavingReader, animating, pointerGate, execEntry)
 						})
 					})
 				})
@@ -265,7 +264,7 @@ func (a *view) buildCmdKOverlayBody(
 func (a *view) buildCmdKRow(
 	win *state.WindowScope,
 	rowKey string, snapMemo ui.Reader[cmdKViewSnap], activeSig *ui.Signal[int],
-	r ui.Reader[theme.Palette], inkCol, inkFaintCol func() s.Color,
+	r ui.Reader[theme.Palette], inkFaintCol func() s.Color,
 	leavingReader func() bool, animating ui.Reader[bool], pointerGate *overlay.PointerHoverGate,
 	execEntry func(CmdKEntry),
 ) {
@@ -342,7 +341,7 @@ func (a *view) buildCmdKRow(
 						return isSelected() || hoveredSig.Get()
 					})
 					ui.Text(func() string { return curEntry().Title }).Style(
-						s.FontSize(13.5), s.TextColor(inkCol), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						s.FontSize(13.5), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
 					ui.Show(func() bool { return curEntry().Subtitle != "" }, func() {
 						ui.Text(func() string { return curEntry().Subtitle }).Style(

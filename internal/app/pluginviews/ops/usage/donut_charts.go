@@ -51,7 +51,7 @@ func buildTokenPartsDonut(st *usageViewState, c *ui.Context) {
 		).Children(func() {
 			ui.Text(func() string { return liveMsgs(c).UsageTokenPartsTitle() }).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.Grow(1), s.MinWidth(0),
 			)
 			ui.Row().Key("usage-input-cache-shares").Style(s.Wrap(true), s.Align(s.Center), s.Gap(5)).Children(func() {
@@ -147,7 +147,7 @@ func buildTimingDonut(st *usageViewState, c *ui.Context) {
 	).Children(func() {
 		ui.Text(func() string { return liveMsgs(c).UsageTimingTitle() }).Style(
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 
 		ui.DynamicOn(st.timingLegendRevSig.Get, func(uint64) {
@@ -356,7 +356,7 @@ func drawInteractiveDonut(
 			}).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
 				s.FontFeatures("tnum"), s.NoWrap(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(func() string {
 				if k := hoveredKeySig.Get(); k != "" {
@@ -371,7 +371,7 @@ func drawInteractiveDonut(
 				return liveMsgs(c).UsageDonutTotal()
 			}).Style(
 				s.FontSize(9.5), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.NoWrap(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 	})

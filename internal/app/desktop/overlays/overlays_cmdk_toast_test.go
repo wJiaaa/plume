@@ -116,6 +116,7 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 	var ctx *ui.Context
 	tester := ui.NewTester(func() {
 		ctx = ui.Current()
+		a.BindWindowMotion(ctx)
 		BuildToastViewportAt(a, 20)
 	}, 640, 320)
 	tester.SetLocale("zh-Hans")

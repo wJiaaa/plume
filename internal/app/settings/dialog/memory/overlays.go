@@ -89,8 +89,6 @@ func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 	}
 
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
@@ -107,8 +105,8 @@ func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 				// 标题与只读元信息
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-						ui.Icon(ic.Eye).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
-						ui.Text(pv.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+						ui.Icon(ic.Eye).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+						ui.Text(pv.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 						if pv.Badge != "" {
 							display.Badge(display.BadgeSpec{Text: func() string { return pv.Badge }, Tone: display.BadgeInfo})
 						}
@@ -137,7 +135,7 @@ func buildReadOnlyPreviewDialog(st *State, host Host, ic Icons) {
 							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
 						}),
 					).Children(func() {
-						ui.Text(bodyText).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(ink))
+						ui.Text(bodyText).Style(s.Font("monospace"), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(s.Palette.Text))
 					})
 				})
 

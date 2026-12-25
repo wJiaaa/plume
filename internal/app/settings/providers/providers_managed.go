@@ -300,14 +300,13 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 	m locales.Messages,
 ) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
 		kit.BuildProviderFieldRow("Base URL", "", func() {
 			buildLockedFieldBox("readonly-url-box-"+prov.ID, r, func() {
 				ui.Text(prov.BaseURL).Style(
-					s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted),
+					s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				).Selectable()
 				ui.Icon(icons.Lock).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
@@ -331,7 +330,7 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 				).Children(func() {
 					buildLockedFieldBox("readonly-key-box-"+prov.ID, r, func() {
 						ui.Text("••••••••••••").Style(
-							s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted),
+							s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 						ui.Icon(icons.Lock).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))

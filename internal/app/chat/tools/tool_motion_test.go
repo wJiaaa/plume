@@ -463,11 +463,10 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	}
 	membersSig := ui.NewSignalFunc(members, nil)
 	ttLive := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroupLive(aLive, &chattools.Host{}, viewLive, "live-grp", membersSig.Get, func() bool { return true })
-				ui.Text("SENTINEL").Style(s.FontSize(12), s.SingleLine(true))
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroupLive(aLive, &chattools.Host{}, viewLive, "live-grp", membersSig.Get, func() bool { return true })
+			ui.Text("SENTINEL").Style(s.FontSize(12), s.SingleLine(true))
 		})
 	}, 520, 420)
 	ttLive.Advance(400 * time.Millisecond)
@@ -516,11 +515,10 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 		{Call: &state.ToolCallEntry{Id: "h3", Name: "edit", Input: mustJSON(map[string]any{"path": "c.go"}), Done: true}},
 	}
 	ttHist := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroup(aHist, &chattools.Host{}, viewHist, "hist-grp", histMembers, false)
-				ui.Text("HIST_END").Style(s.FontSize(12), s.SingleLine(true))
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroup(aHist, &chattools.Host{}, viewHist, "hist-grp", histMembers, false)
+			ui.Text("HIST_END").Style(s.FontSize(12), s.SingleLine(true))
 		})
 	}, 520, 420)
 	histFrame0, ok := ttHist.Find("HIST_END")
@@ -547,11 +545,11 @@ func TestToolMotionToolGroupLiveRowRevealVsHistoryOpen(t *testing.T) {
 	}
 	redSig := ui.NewSignalFunc(redMembers, nil)
 	ttRed := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroupLive(aRed, &chattools.Host{}, viewRed, "red-grp", redSig.Get, func() bool { return true })
-				ui.Text("RED_END").Style(s.FontSize(12), s.SingleLine(true))
-			})
+		aRed.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroupLive(aRed, &chattools.Host{}, viewRed, "red-grp", redSig.Get, func() bool { return true })
+			ui.Text("RED_END").Style(s.FontSize(12), s.SingleLine(true))
 		})
 	}, 520, 420)
 	redBase, _ := ttRed.Find("RED_END")

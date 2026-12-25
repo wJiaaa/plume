@@ -172,8 +172,6 @@ func buildJobSourceFilter(st *statediag.JobsPanelState, host TasksHost, bridge *
 		return host.currentSources()
 	}
 	ui.Show(func() bool { return len(sources()) > 1 }, func() {
-		pal := theme.Reader()
-		muted := theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.InkMuted })
 		open := ui.NewSignal(false)
 		var anchor ui.Element
 		current := func() (JobSource, bool) { return activeJobSource(sources(), st.Source) }
@@ -206,7 +204,7 @@ func buildJobSourceFilter(st *statediag.JobsPanelState, host TasksHost, bridge *
 							return jobSourceIcon(src)
 						}
 						return ic.Filter
-					}).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(muted))
+					}).Style(s.Width(12), s.Height(12), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 					ui.Text(func() string {
 						if src, ok := current(); ok {
 							return src.Title
@@ -214,9 +212,9 @@ func buildJobSourceFilter(st *statediag.JobsPanelState, host TasksHost, bridge *
 						return locales.DiagFilterAll()
 					}).Style(
 						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
-						s.TextColor(theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
-					action.DropdownChevron("diag-tasks-source-chev", open.Get, 11, muted)
+					action.DropdownChevron("diag-tasks-source-chev", open.Get, 11, s.Palette.TextMuted)
 				})
 			},
 		})

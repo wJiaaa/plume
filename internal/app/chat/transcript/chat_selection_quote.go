@@ -336,7 +336,7 @@ func (a *view) buildSelectionQuoteHostCore(
 					card.Children(func() {
 						needSep := false
 						if mk.canQuote {
-							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", pal, func() {
+							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", func() {
 								g := geomMemo.Peek()
 								a.addQuoteForPane(cp, g.quote, g.from)
 								dismiss()
@@ -346,10 +346,10 @@ func (a *view) buildSelectionQuoteHostCore(
 						for _, item := range pluginActions {
 							act := item
 							if needSep {
-								ui.Box().Style(s.Width(1), s.Height(16), s.Background(palLine(pal)))
+								ui.Box().Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
 							}
 							needSep = true
-							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, pal, func() {
+							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, func() {
 								if act.OnClick != nil {
 									act.OnClick()
 								}
@@ -363,7 +363,7 @@ func (a *view) buildSelectionQuoteHostCore(
 	})
 }
 
-func (a *view) selectionPopoverActionBtn(key string, icon *ui.SVG, labelFn func() string, tip string, pal ui.Reader[theme.Palette], onClick func()) {
+func (a *view) selectionPopoverActionBtn(key string, icon *ui.SVG, labelFn func() string, tip string, onClick func()) {
 	spec := primitive.ClickableBoxSpec{
 		Key:     key,
 		Label:   labelFn,
@@ -375,9 +375,9 @@ func (a *view) selectionPopoverActionBtn(key string, icon *ui.SVG, labelFn func(
 		OnClick: onClick,
 		Children: func(_ primitive.InteractiveState) {
 			if icon != nil {
-				ui.Icon(icon).Style(s.Width(12.5), s.Height(12.5), s.TextColor(palMuted(pal)))
+				ui.Icon(icon).Style(s.Width(12.5), s.Height(12.5), s.TextColor(s.Palette.TextMuted))
 			}
-			ui.Text(labelFn).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)), s.SingleLine(true))
+			ui.Text(labelFn).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true))
 		},
 	}
 	if tip != "" {
@@ -466,7 +466,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 		).Label(func() string { return readMsgs().ChatVersionStatus(verActive+1, verTotal) }).Children(func() {
 			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-prev-%d", m.Id)), icons.ChevronLeft, func() string { return readMsgs().ChatVersionPrev() }, sessionRunning || verActive <= 0, -1)
 			ui.Text(fmt.Sprintf("%d / %d", verActive+1, verTotal)).Style(
-				s.FontSize(12), s.TextColor(palMuted(pal)), s.FontFeatures("tnum"), s.Padding(0, 4), s.SingleLine(true),
+				s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.Padding(0, 4), s.SingleLine(true),
 			).Unselectable()
 			verBtn(paneScopedKey(cp, fmt.Sprintf("ver-next-%d", m.Id)), icons.Chevron, func() string { return readMsgs().ChatVersionNext() }, sessionRunning || verActive >= verTotal-1, +1)
 		})

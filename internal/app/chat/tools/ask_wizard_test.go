@@ -74,13 +74,12 @@ func TestAskUserWizardBackReviseAndSubmit(t *testing.T) {
 	var neutralBtn ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(true, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				neutralBtn = ui.ButtonBase().Key("wiz-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
-					ui.Text("非输入区")
-				})
-				newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("wiz-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("非输入区")
 			})
+			newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
 		})
 	}, 680, 520)
 	defer tt.Close()
@@ -220,13 +219,12 @@ func TestAskUserWizardJumpAheadAndCollapsePreservesDraft(t *testing.T) {
 	var neutralBtn ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				neutralBtn = ui.ButtonBase().Key("wiz2-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
-					ui.Text("非输入区")
-				})
-				newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("wiz2-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("非输入区")
 			})
+			newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
 		})
 	}, 680, 520)
 	defer tt.Close()

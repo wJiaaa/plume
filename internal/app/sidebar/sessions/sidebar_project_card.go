@@ -167,8 +167,6 @@ func (a *view) buildProjectHoverCard(
 ) {
 	c := ui.Current()
 	winSize := c.Size()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	reducedFn := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(r)() }
 
@@ -284,10 +282,10 @@ func (a *view) buildProjectHoverCard(
 				}
 				chats := k.chats
 				folders := uniqueProjectFolders(*pr)
-				ui.Text(pr.Name).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
+				ui.Text(pr.Name).Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.SingleLine(true))
 				ui.Row().Style(s.Margin(4, 0, 0, 0), s.Gap(6), s.Align(s.Center)).Children(func() {
 					ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-					ui.Text(func() string { return locales.In(c.Locale()).ProjectCardChats(chats) }).Style(s.FontSize(13), s.TextColor(inkMuted), s.SingleLine(true))
+					ui.Text(func() string { return locales.In(c.Locale()).ProjectCardChats(chats) }).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 				})
 				if len(folders) > 0 {
 					ui.Column().Style(s.Width(s.Fill), s.Margin(8, 0, 0, 0), s.Gap(4)).Children(func() {
@@ -296,7 +294,7 @@ func (a *view) buildProjectHoverCard(
 								ui.Box().Style(s.Padding(3, 0, 0, 0), s.NoShrink(true)).Children(func() {
 									ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint))
 								})
-								ui.Text(dir).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+								ui.Text(dir).Style(s.FontSize(13), s.LineHeight(1.35), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 							})
 						}
 					})
@@ -310,7 +308,7 @@ func (a *view) renderSessionHoverCardBody(
 	summary session.Summary,
 	now time.Time,
 	m locales.Messages,
-	ink, inkMuted, inkFaint func() s.Color,
+	inkFaint func() s.Color,
 ) {
 	stats, spend, hasSpend, loaded := a.ensureSessionCardStats(summary)
 	title := summary.Title
@@ -329,7 +327,7 @@ func (a *view) renderSessionHoverCardBody(
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
 			ui.Text(title).Style(
 				s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.LineHeight(1.35),
-				s.TextColor(ink), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.MaxLines(2), s.Grow(1), s.MinWidth(0),
 			)
 			if summary.UpdatedAt > 0 {
 				ui.Text(formatCardWhen(time.UnixMilli(summary.UpdatedAt), now, m)).Style(
@@ -342,7 +340,7 @@ func (a *view) renderSessionHoverCardBody(
 		if projectName != "" {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(5), s.Align(s.Center)).Children(func() {
 				ui.Icon(icons.Folder).Style(s.Width(12), s.Height(12), s.TextColor(inkFaint), s.NoShrink(true))
-				ui.Text(projectName).Style(s.FontSize(12), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Text(projectName).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 			})
 		}
 

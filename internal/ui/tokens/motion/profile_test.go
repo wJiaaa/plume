@@ -106,7 +106,7 @@ func TestMotionWindowBindingAndScopedIsolation(t *testing.T) {
 		ui.Effect(func() {
 			winSeen = r.Get()
 		})
-		With(StaticReader(Resolve(Preset(PresetFocus), false)), func() {
+		Scoped(StaticReader(Resolve(Preset(PresetFocus), false))).Children(func() {
 			scopedSeen = Peek()
 		})
 	}, 200, 100)

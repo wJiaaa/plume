@@ -251,26 +251,25 @@ func TestAutocompleteAndCmdKFilterHiddenSubsessionsAndShowAgentAvatars(t *testin
 	renderedAvatar := false
 	sampleAvatar := display.Avatar{Shape: "ghost", Color: "violet"}
 	menuTT := ui.NewTester(func() {
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(120, 20, 20, 20)).Children(func() {
-				anchor := ui.Box().Key("t52-ac-anchor").Style(s.Width(120), s.Height(28))
-				overlay.CommandMenu(overlay.CommandMenuSpec{
-					Key:    "t52-ac-menu",
-					Anchor: anchor,
-					Active: func() int { return 0 },
-					Items: func() []overlay.CommandMenuItem {
-						return []overlay.CommandMenuItem{{
-							Key:         agentItem.Id,
-							Name:        agentItem.Title,
-							Description: agentItem.Subtitle,
-							AvatarKey:   display.FormatAvatar(sampleAvatar),
-							RenderAvatar: func(size float32) {
-								renderedAvatar = true
-								display.AgentAvatar(sampleAvatar, size, display.AvatarMoodIdle)
-							},
-						}}
-					},
-				})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(120, 20, 20, 20)).Children(func() {
+			anchor := ui.Box().Key("t52-ac-anchor").Style(s.Width(120), s.Height(28))
+			overlay.CommandMenu(overlay.CommandMenuSpec{
+				Key:    "t52-ac-menu",
+				Anchor: anchor,
+				Active: func() int { return 0 },
+				Items: func() []overlay.CommandMenuItem {
+					return []overlay.CommandMenuItem{{
+						Key:         agentItem.Id,
+						Name:        agentItem.Title,
+						Description: agentItem.Subtitle,
+						AvatarKey:   display.FormatAvatar(sampleAvatar),
+						RenderAvatar: func(size float32) {
+							renderedAvatar = true
+							display.AgentAvatar(sampleAvatar, size, display.AvatarMoodIdle)
+						},
+					}}
+				},
 			})
 		})
 	}, 520, 320)
@@ -524,10 +523,9 @@ func TestRichInputDoesNotIndentOnBracketAndPopoutDoesNotStepMainHistory(t *testi
 	var st richinput.State
 	var sig *ui.Signal[string]
 	tt := ui.NewTester(func() {
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			sig = ui.NewSignal("- item one")
-			richinput.View(&st, sig, theme.Reader(), richinput.Options{AutoFocus: true})
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		sig = ui.NewSignal("- item one")
+		richinput.View(&st, sig, theme.Reader(), richinput.Options{AutoFocus: true})
 	}, 480, 120)
 	defer tt.Close()
 	tt.Frame()
@@ -575,9 +573,8 @@ func TestRichInputDoesNotIndentOnBracketAndPopoutDoesNotStepMainHistory(t *testi
 	popDraft.Input = "- popout item"
 	popDraft.PendingFocus = true
 	popTT := ui.NewTester(func() {
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			chatcomposer.BuildComposerCenteredFor(&h.app.App, &h.app.chat.composer, false, popPane)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		chatcomposer.BuildComposerCenteredFor(&h.app.App, &h.app.chat.composer, false, popPane)
 	}, 640, 220)
 	defer popTT.Close()
 	popTT.Frame()

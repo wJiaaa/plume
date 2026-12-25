@@ -46,16 +46,15 @@ func TestRunningTailStallAndResumeInPlaceSwap(t *testing.T) {
 					}
 					sv.Messages = []*state.ChatMessage{msg}
 				}
-				theme.With(p, func() {
-					ui.Column().Style(s.Width(rowW), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
-						chatrun.BuildRunningIndicatorForLive(
-							a,
-							sv,
-							cp,
-							func() []*state.ChatMessage { return sv.Messages },
-							func() *state.ChatMessage { return msg },
-						)
-					})
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(rowW), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
+					chatrun.BuildRunningIndicatorForLive(
+						a,
+						sv,
+						cp,
+						func() []*state.ChatMessage { return sv.Messages },
+						func() *state.ChatMessage { return msg },
+					)
 				})
 			}, rowW, 60)
 			tt.SetLocale("zh-Hans")
@@ -231,16 +230,15 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 			msg = &state.ChatMessage{Id: 210, Seq: 1, Done: false, CreatedAt: now, StartedAt: now}
 			sv.Messages = []*state.ChatMessage{msg}
 		}
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(
-					a,
-					sv,
-					cp,
-					func() []*state.ChatMessage { return sv.Messages },
-					func() *state.ChatMessage { return msg },
-				)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(
+				a,
+				sv,
+				cp,
+				func() []*state.ChatMessage { return sv.Messages },
+				func() *state.ChatMessage { return msg },
+			)
 		})
 	}, 640, 60)
 	tt.SetLocale("zh-Hans")
@@ -273,16 +271,15 @@ func TestRunningTailFirstTokenSyncAndReducedMotion(t *testing.T) {
 			msgRed = &state.ChatMessage{Id: 220, Seq: 1, Done: false, CreatedAt: now, StartedAt: now, Thinking: "初始思考"}
 			svRed.Messages = []*state.ChatMessage{msgRed}
 		}
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(
-					aRed,
-					svRed,
-					cpRed,
-					func() []*state.ChatMessage { return svRed.Messages },
-					func() *state.ChatMessage { return msgRed },
-				)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(640), s.Height(60), s.Padding(8), s.Background(p.Shell)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(
+				aRed,
+				svRed,
+				cpRed,
+				func() []*state.ChatMessage { return svRed.Messages },
+				func() *state.ChatMessage { return msgRed },
+			)
 		})
 	}, 640, 60)
 	ttRed.SetLocale("zh-Hans")

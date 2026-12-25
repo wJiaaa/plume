@@ -56,7 +56,6 @@ func setupStreamingScrollTranscript(t *testing.T, id string) (*state.App, *state
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			BuildTranscriptFor(a, &Host{}, sv, cp)
@@ -370,7 +369,6 @@ func TestStreamingReplySingleMotionAboveFloatingComposer(t *testing.T) {
 	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 620)

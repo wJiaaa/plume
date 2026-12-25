@@ -75,11 +75,10 @@ func TestWaitingIndicatorToReplyAlignedAndSmoothHandoff(t *testing.T) {
 	var c *ui.Context
 	tt := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 720, 320)
 	tt.SetLocale("zh-Hans")
@@ -179,11 +178,11 @@ func TestWaitingHandoffHoldsThroughDeferredStreamPrefix(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		a.BindWindowMotion(c)
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 680, 260)
 	tt.SetLocale("zh-Hans")
@@ -256,11 +255,11 @@ func TestWaitingHandoffReduceMotionAndSplicedTailTopGap(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		a.BindWindowMotion(c)
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 680, 260)
 	tt.SetLocale("zh-Hans")
@@ -299,11 +298,10 @@ func TestReplyEntranceSpringAfterThinkingWithoutHandoff(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 680, 320)
 	tt.SetLocale("zh-Hans")

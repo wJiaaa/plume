@@ -384,6 +384,7 @@ func TestCardGroupCollapseRunningDotAndExitMotion(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			BuildCard(m, st, host, 800, customSections)

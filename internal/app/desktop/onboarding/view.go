@@ -183,7 +183,7 @@ func (v *view) buildCanvas(
 
 	root := ui.Column().Key("ob-root").Style(
 		s.Width(s.Fill), s.Height(s.Fill),
-		s.Background(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	)
 	root.Draw(func(painter *ui.Painter, r ui.Rect) {
 		v.st.Wave.NoteAccelerated(painter.Accelerated())
@@ -248,7 +248,7 @@ func (v *view) buildLaunchHero(
 							s.FontWeight(theme.WeightSemibold),
 							s.LineHeight(1.14),
 							s.LetterSpacing(-1.3),
-							s.TextColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.TextColor(s.Palette.Text),
 							s.TextAlign(s.Center),
 						)
 					})

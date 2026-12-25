@@ -32,7 +32,6 @@ func (c *Controller) BuildStageTopRow(
 	}
 	r := theme.Reader()
 	readMsgs := c.messagesReader()
-	lineFloatCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	rev := c.ensureRev()
 	layMemo := ui.NewMemoFunc(func() pane.SplitLayout {
 		rev.Get()
@@ -54,7 +53,7 @@ func (c *Controller) BuildStageTopRow(
 				s.Width(pane.SplitDividerWidth), s.NoShrink(true), s.Height(s.Fill),
 				s.Align(s.Center), s.Justify(s.Center),
 			).Children(func() {
-				ui.Box().Style(s.Width(pane.SplitDividerWidth), s.Height(splitTopDividerHeight), s.Background(lineFloatCol))
+				ui.Box().Style(s.Width(pane.SplitDividerWidth), s.Height(splitTopDividerHeight), s.Background(s.Palette.BorderStrong))
 			})
 			c.buildTopRowPane(r, readMsgs, pane.SplitSideRight, layMemo, stageH, 10, rightPad, renderTitle)
 		})
@@ -156,7 +155,7 @@ func (c *Controller) buildFallbackTopTitle(
 		return c.resolveSessionTitle(slot.SessionID, readMsgs())
 	}).Style(
 		s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		s.TextColor(s.Palette.Text),
 		s.MaxLines(1), s.Shrink(1), s.MinWidth(0),
 	)
 	ui.Spacer().Style(s.MinWidth(4))

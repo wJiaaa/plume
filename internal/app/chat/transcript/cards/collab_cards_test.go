@@ -63,21 +63,20 @@ func TestPeerLetterRowExpandAndJumpLightDark(t *testing.T) {
 	var jumped []string
 
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
-			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-					BuildPeerLetterRow(PeerLetterSpec{
-						Key:           "letter-1",
-						FromSessionID: "sess-backend",
-						FromLabel:     "后端联调会话",
-						Summary:       "接口字段已对齐",
-						Body:          "已完成 v2 响应字段对齐，请前端验证列表分页参数。",
-						Status:        "read",
-						Reduced:       true,
-						OnOpenSource:  func(sid string) { jumped = append(jumped, sid) },
-					})
-				})
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
+		})
+		theme.Bind(palMemo)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			BuildPeerLetterRow(PeerLetterSpec{
+				Key:           "letter-1",
+				FromSessionID: "sess-backend",
+				FromLabel:     "后端联调会话",
+				Summary:       "接口字段已对齐",
+				Body:          "已完成 v2 响应字段对齐，请前端验证列表分页参数。",
+				Status:        "read",
+				Reduced:       true,
+				OnOpenSource:  func(sid string) { jumped = append(jumped, sid) },
 			})
 		})
 	}, 480, 320)
@@ -144,28 +143,27 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 	var toolUnmatched bool
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildDeliveryRow(a, host, DeliveryRowSpec{
-					Key:           "deliv-1",
-					PaneID:        "primary",
-					SessionID:     "sess-main",
-					DeliveryKind:  "subagent_report",
-					SourceSession: "sess-worker",
-					Status:        "done",
-					Summary:       "安全检查完成",
-					Body:          "未发现越权漏洞，全部 12 项单测通过。",
-					Reduced:       true,
-				})
-				toolMatched = TryBuildPluginToolCard(host, stateplugins.ToolCardReq{
-					CallID:   "call-1",
-					ToolName: "subagent_run",
-					Input:    json.RawMessage(`{"task":"audit"}`),
-				})
-				toolUnmatched = TryBuildPluginToolCard(host, stateplugins.ToolCardReq{
-					CallID:   "call-2",
-					ToolName: "read_file",
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildDeliveryRow(a, host, DeliveryRowSpec{
+				Key:           "deliv-1",
+				PaneID:        "primary",
+				SessionID:     "sess-main",
+				DeliveryKind:  "subagent_report",
+				SourceSession: "sess-worker",
+				Status:        "done",
+				Summary:       "安全检查完成",
+				Body:          "未发现越权漏洞，全部 12 项单测通过。",
+				Reduced:       true,
+			})
+			toolMatched = TryBuildPluginToolCard(host, stateplugins.ToolCardReq{
+				CallID:   "call-1",
+				ToolName: "subagent_run",
+				Input:    json.RawMessage(`{"task":"audit"}`),
+			})
+			toolUnmatched = TryBuildPluginToolCard(host, stateplugins.ToolCardReq{
+				CallID:   "call-2",
+				ToolName: "read_file",
 			})
 		})
 	}, 520, 360)
@@ -210,14 +208,13 @@ func TestAnsweredByLightDark(t *testing.T) {
 	darkSig := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {
-		ui.Dynamic(func() {
-			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-					BuildAnsweredBy("架构评审员")
-					BuildAnsweredBy("   ")
-				})
-			})
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
+		})
+		theme.Bind(palMemo)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildAnsweredBy("架构评审员")
+			BuildAnsweredBy("   ")
 		})
 	}, 520, 200)
 	tester.SetLocale("zh-Hans")
@@ -246,16 +243,15 @@ func TestDeliveryRowUsesMarkdown(t *testing.T) {
 	}
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildDeliveryRow(a, host, DeliveryRowSpec{
-					Key:           "md-deliv",
-					SessionID:     "parent",
-					SourceSession: "run-idle",
-					Title:         "刚起步的新会话",
-					Body:          "## 结论\n- 已完成",
-					DefaultOpen:   true,
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildDeliveryRow(a, host, DeliveryRowSpec{
+				Key:           "md-deliv",
+				SessionID:     "parent",
+				SourceSession: "run-idle",
+				Title:         "刚起步的新会话",
+				Body:          "## 结论\n- 已完成",
+				DefaultOpen:   true,
 			})
 		})
 	}, 520, 240)
@@ -309,14 +305,13 @@ func TestExtractSpawnedReportSpecsMultiAndFailedStatus(t *testing.T) {
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		p.Reduced = true
-		theme.With(p, func() {
-			ui.Column().Key("multi-deliv-root").Style(
-				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(6), s.Background(p.Shell),
-			).Children(func() {
-				for _, sp := range specs {
-					BuildDeliveryRow(nil, &Host{}, sp)
-				}
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Key("multi-deliv-root").Style(
+			s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(6), s.Background(p.Shell),
+		).Children(func() {
+			for _, sp := range specs {
+				BuildDeliveryRow(nil, &Host{}, sp)
+			}
 		})
 	}, 640, 240)
 	tester.SetLocale("zh-Hans")

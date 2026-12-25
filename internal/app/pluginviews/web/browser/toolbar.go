@@ -170,7 +170,7 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 	tb := ui.Row().Key(st.kp+"-toolbar").Style(
 		s.Width(s.Fill), s.Height(38), s.NoShrink(true),
 		s.Padding(0, theme.Space8), s.Gap(theme.Space4), s.Align(s.Center),
-		s.Background(panelColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	)
 	tbSize := tb.Size()
 	compactMemo := ui.NewMemo(func() bool {

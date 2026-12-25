@@ -94,11 +94,10 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
-			BuildTopRightMeters(a, h, 40, 46, 1000, true)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRightMeters(a, h, 40, 46, 1000, true)
 	}, 1000, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })

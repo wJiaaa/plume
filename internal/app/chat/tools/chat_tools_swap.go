@@ -142,9 +142,8 @@ func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func()
 		)
 	})
 	ui.Show(func() bool { return read().added > 0 }, func() {
-		okCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ok })
 		ui.Text("+").Style(
-			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(okCol), s.Padding(0, 0, 0, 6),
+			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Success), s.Padding(0, 0, 0, 6),
 			s.Dynamic(func() s.Attr {
 				_ = c.Theme()
 				if lift := toolMarkSignLift(c, fontSize, false); lift > 0 {
@@ -154,13 +153,12 @@ func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func()
 			}),
 		)
 		ui.Text(func() string { return strconv.Itoa(read().added) }).Style(
-			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(okCol),
+			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Success),
 		)
 	})
 	ui.Show(func() bool { return read().removed > 0 }, func() {
-		dangerCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
 		ui.Text("−").Style(
-			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(dangerCol),
+			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger),
 			s.Dynamic(func() s.Attr {
 				_ = c.Theme()
 				gap := float32(6)
@@ -175,7 +173,7 @@ func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func()
 			}),
 		)
 		ui.Text(func() string { return strconv.Itoa(read().removed) }).Style(
-			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(dangerCol),
+			s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger),
 		)
 	})
 }

@@ -128,17 +128,16 @@ func TestSelectDropdownChevronRotationAndOpenFunc(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Box().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-			theme.With(p, func() {
-				Select(SelectSpec{
-					Key:     "sel-rotate",
-					Label:   "语言",
-					Value:   func() string { return "简体中文" },
-					Width:   180,
-					Open:    openSig.Get,
-					OnClick: func() { openSig.Set(!openSig.Peek()) },
-				})
+			Select(SelectSpec{
+				Key:     "sel-rotate",
+				Label:   "语言",
+				Value:   func() string { return "简体中文" },
+				Width:   180,
+				Open:    openSig.Get,
+				OnClick: func() { openSig.Set(!openSig.Peek()) },
 			})
 		})
 	}, 260, 80)

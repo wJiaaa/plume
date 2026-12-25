@@ -138,7 +138,7 @@ func BuildCompactionRow(key string, run *session.CompactionRun, reduced bool) {
 						return s.Of(s.Radius(min(2*cur.RBtn, 16)), s.Background(cur.BubbleUserBg))
 					}),
 				).Children(func() {
-					ui.Text(cmdText).Style(s.FontSize(13.5), s.TextColor(palInk(pal))).Selectable()
+					ui.Text(cmdText).Style(s.FontSize(13.5), s.TextColor(s.Palette.Text)).Selectable()
 				})
 			})
 			buildCompactionStatusOrDivider(pal, key, run, reduced)
@@ -170,8 +170,8 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, ru
 	case "failed":
 		textFn := func() string { return readMsgs().CompactFailed(run.Error) }
 		ui.Row().Key(key+"-failed").Style(s.Width(s.Fill), s.Padding(4, 2), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(palDanger(pal)), s.Shrink(0))
-			ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
+			ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Danger), s.Shrink(0))
+			ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(s.Palette.Danger), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
 		})
 	case "cancelled", "canceled":
 		display.DividerRow(display.DividerRowSpec{
@@ -200,7 +200,7 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, ru
 func buildCompactionLiveRow(pal ui.Reader[theme.Palette], key string, textFn func() string, detail string, reduced bool) {
 	ui.Row().Key(key+"-live").Style(s.Width(s.Fill), s.Padding(4, 2), s.Gap(8), s.Align(s.Center)).Children(func() {
 		anim.DrawStatusSpinner(13, palAccent(pal), reduced)
-		ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(palMuted(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
+		ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
 		if detail != "" {
 			ui.Text(detail).Style(s.FontSize(12), s.TextColor(palFaint(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(detail)
 		}

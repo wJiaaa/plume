@@ -124,7 +124,7 @@ func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 			p.Reduced = true
 
 			tt := ui.NewTester(func() {
-				theme.ApplyContextWithFont(p, "")
+				theme.Bind(theme.StaticReader(p))
 				BuildChatPaneFor(a, host, cp)
 			}, tc.width, 640)
 			defer tt.Close()
@@ -229,7 +229,7 @@ func TestQuestionNavAutoHidesWhenRightDockShrinksGutter(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, stageW, 640)
 	defer tt.Close()

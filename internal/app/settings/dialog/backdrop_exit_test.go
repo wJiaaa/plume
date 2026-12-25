@@ -45,10 +45,10 @@ func TestSettingsBackdropExitSmoothDecayReopenAndReduced(t *testing.T) {
 
 			tester := ui.NewTesterWith(func() {
 				app.winCtx = ui.Current()
-				theme.With(p, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tc.bg)).Children(func() {
-						setdialog.BuildSettingsOverlay(&app.App, &app.dialogHost)
-					})
+				app.BindWindowMotion(app.winCtx)
+				theme.Bind(theme.StaticReader(p))
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(tc.bg)).Children(func() {
+					setdialog.BuildSettingsOverlay(&app.App, &app.dialogHost)
 				})
 			}, 1240, 760, ui.TesterOptions{Now: time.Unix(1000, 0)})
 			tester.SetLocale("zh-Hans")

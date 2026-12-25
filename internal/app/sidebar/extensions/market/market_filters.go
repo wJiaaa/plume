@@ -371,7 +371,6 @@ func buildOverflowShelvesButton(
 	if !interactive {
 		return btnEl
 	}
-	scopedPal, hasScoped := theme.Scoped()
 	m := btnEl.MenuBase(openSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	btnEl.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
@@ -405,14 +404,7 @@ func buildOverflowShelvesButton(
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 	return btnEl
 }
 

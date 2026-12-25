@@ -143,7 +143,6 @@ func (a *view) buildApprovalCardActions(
 			func() { decide(agent.VerdictDeny, "") },
 		)
 		if !allowAlways {
-			shellCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
 			*allowOnceBtn = primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:        paneScopedKey(cp, "approve-once-"+reqID),
 				Label:      func() string { return locales.In(c.Locale()).ApprovalAllowOnce() },
@@ -157,7 +156,7 @@ func (a *view) buildApprovalCardActions(
 				OnClick:    func() { decide(agent.VerdictAllowOnce, "") },
 				Children: func(_ primitive.InteractiveState) {
 					ui.Text(func() string { return locales.In(c.Locale()).ApprovalAllowOnce() }).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(shellCol), s.SingleLine(true),
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Background), s.SingleLine(true),
 					)
 					ui.Show(showKeys.Get, func() {
 						ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
@@ -174,7 +173,7 @@ func (a *view) buildApprovalCardActions(
 										)
 									}),
 								).Children(func() {
-									ui.Text(txt).Style(s.FontSize(10), s.FontWeight(theme.WeightMedium), s.TextColor(shellCol), s.SingleLine(true))
+									ui.Text(txt).Style(s.FontSize(10), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Background), s.SingleLine(true))
 								})
 							}
 						})
@@ -201,7 +200,6 @@ func (a *view) buildApprovalSplitPrimaryButton(
 	decide func(agent.ApprovalVerdict, string),
 ) {
 	c, reqID := ui.Current(), pa.Req.ID
-	shellCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
 
 	wrap := ui.Row().Key(paneScopedKey(cp, "approve-split-"+reqID)).Style(
 		s.Height(theme.HeightDefault),
@@ -239,7 +237,7 @@ func (a *view) buildApprovalSplitPrimaryButton(
 			OnClick: func() { decide(agent.VerdictAllowOnce, "") },
 			Children: func(_ primitive.InteractiveState) {
 				ui.Text(func() string { return locales.In(c.Locale()).ApprovalAllowOnce() }).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(shellCol), s.SingleLine(true),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Background), s.SingleLine(true),
 				)
 				ui.Show(showKeys.Get, func() {
 					ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
@@ -256,7 +254,7 @@ func (a *view) buildApprovalSplitPrimaryButton(
 									)
 								}),
 							).Children(func() {
-								ui.Text(txt).Style(s.FontSize(10), s.FontWeight(theme.WeightMedium), s.TextColor(shellCol), s.SingleLine(true))
+								ui.Text(txt).Style(s.FontSize(10), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Background), s.SingleLine(true))
 							})
 						}
 					})
@@ -265,7 +263,7 @@ func (a *view) buildApprovalSplitPrimaryButton(
 		})
 		ui.Box().Style(
 			s.Width(1), s.Margin(6, 0, 6, 0), s.NoShrink(true),
-			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell.Alpha(0.22) })),
+			s.Background(s.Palette.Background.Alpha(0.22)),
 		)
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:         paneScopedKey(cp, "approve-more-btn-"+reqID),
@@ -292,7 +290,7 @@ func (a *view) buildApprovalSplitPrimaryButton(
 				splitMenuOpen.Set(!splitMenuOpen.Peek())
 			},
 			Children: func(_ primitive.InteractiveState) {
-				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(shellCol), s.NoShrink(true))
+				ui.Icon(icons.ChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Background), s.NoShrink(true))
 			},
 		})
 	})
@@ -352,7 +350,7 @@ func (a *view) buildApprovalSplitMenu(
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 							ui.Text(func() string { return locales.In(c.Locale()).ApprovalAllowAlways() }).Style(
-								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0),
+								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 							)
 							ui.Text(strings.Join(kit.ShortcutKeycaps(true, "shift-cmd-enter"), "")).Style(
 								s.FontSize(theme.FontLabel), s.TextColor(palFaint(pal)), s.SingleLine(true), s.NoShrink(true),

@@ -161,7 +161,6 @@ func setupPostStreamLongChatPane(t *testing.T, id string) (*state.App, *state.Se
 	tt := ui.NewTester(func() {
 		c := ui.Current()
 		readNow = c.Now
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 980, 935)

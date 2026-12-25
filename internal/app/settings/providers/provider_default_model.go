@@ -61,7 +61,6 @@ func (a *view) buildProviderTestButton(
 	}
 	r := theme.Reader()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	okColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 	key := "provider-test-btn-" + providerID
 	switch {
 	case testing:
@@ -148,10 +147,10 @@ func (a *view) buildProviderTestButton(
 			},
 			OnClick: triggerTest,
 			Children: func(_ primitive.InteractiveState) {
-				ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(okColor), s.NoShrink(true))
+				ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Success), s.NoShrink(true))
 				ui.Text(lbl).Style(
 					s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption),
-					s.FontWeight(theme.WeightMedium), s.TextColor(okColor), s.SingleLine(true),
+					s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Success), s.SingleLine(true),
 				)
 			},
 		})

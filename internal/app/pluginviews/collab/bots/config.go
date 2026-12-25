@@ -219,7 +219,7 @@ func (f *configForm) buildIdentity() {
 					Style(
 						s.FontSize(theme.FontSmall), s.Grow(1), s.MinWidth(0),
 						s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					).
 					ContextMenu(theme.EditContextMenu).
 					Ref(&f.descEl)
@@ -261,7 +261,7 @@ func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
 			Style(
 				s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.Grow(1), s.MinWidth(0),
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			).
 			ContextMenu(theme.EditContextMenu).
 			Ref(&f.nameEl)
@@ -294,10 +294,9 @@ func inlineFieldStyle(r ui.Reader[theme.Palette], height float32) []s.Attr {
 }
 
 func fieldLabel(text func() string) {
-	r := theme.Reader()
 	ui.Text(text).Style(
 		s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		s.TextColor(s.Palette.Text),
 	)
 }
 
@@ -309,7 +308,6 @@ func (f *configForm) buildModelRow() {
 	}
 	ws := f.p.ws
 	id := f.botID
-	r := theme.Reader()
 	saving := ui.NewSignal(false)
 	errText := ui.NewSignal("")
 	// 没选模型，或选的模型已经从设置里删掉了，都提示换一个。
@@ -356,7 +354,7 @@ func (f *configForm) buildModelRow() {
 			ui.Text(hint).Style(
 				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.Margin(-4, 0, 0, 0),
 				s.Padding(0, theme.Space16, theme.Space12, settingRowTextInset),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 		})
 	})
@@ -435,7 +433,7 @@ func buildAreaField(sp areaFieldSpec) {
 					s.Width(s.Fill), s.MinHeight(sp.minHeight), s.MaxHeight(sp.maxHeight),
 					s.FontSize(theme.FontControl), s.LineHeight(1.55),
 					s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				).
 				ContextMenu(theme.EditContextMenu)
 		})
@@ -496,7 +494,7 @@ func (f *configForm) buildSaveError() {
 		).Children(func() {
 			ui.Text(func() string { return locales.BotsSaveFailedDetail(f.saveErr.Get()) }).Style(
 				s.FontSize(theme.FontSmall), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 			action.Button(action.ButtonSpec{
 				Key:      "bots-cfg-retry-" + id,

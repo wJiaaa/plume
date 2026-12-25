@@ -136,9 +136,10 @@ func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Elem
 			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
 			s.NoShrink(true),
 		}
-		// 无响应式主题绑定的静态/测试环境沿用静态 reduced；
+		// 无响应式主题绑定的静态/测试环境（含 StaticReader 与 ThemedBox）沿用静态 reduced；
 		// 绑定主窗响应式色板后直接由 MyGo beta.16 托管 ui.Loop，避免 DisableAnimations 打停并在 ReduceMotion 关闭后自动恢复。
-		if !theme.IsBound() && (reduced || pal.Peek().Reduced) {
+		_, isStaticScope := theme.Scoped()
+		if (!theme.IsBound() || isStaticScope) && (reduced || pal.Peek().Reduced) {
 			dotAttrs = append(dotAttrs, s.Opacity(0.75))
 		} else {
 			pulse := ui.Loop(1200*time.Millisecond, ui.Bounce(ui.EaseInOut))
@@ -150,10 +151,9 @@ func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Elem
 				return 0.35 + 0.55*v
 			}))
 		}
-		mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		ui.Box().Style(dotAttrs...)
-		ui.Icon(icons.Sparkles).Style(s.Width(14), s.Height(14), s.TextColor(mutedCol), s.NoShrink(true))
-		ui.Text(lbl.Streaming).Style(s.FontSize(theme.FontControl), s.TextColor(mutedCol), s.SingleLine(true))
+		ui.Icon(icons.Sparkles).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		ui.Text(lbl.Streaming).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	})
 	return card
 }
@@ -284,7 +284,7 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 						s.FontSize(theme.FontH3),
 						s.FontWeight(theme.WeightSemibold),
 						s.MinWidth(0),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 				})
 				ui.Show(hasSub, func() {
@@ -292,7 +292,7 @@ func (r *renderCtx) renderCard(n *ResolvedNode) {
 						s.FontSize(theme.FontSmall),
 						s.LineHeight(1.45),
 						s.MinWidth(0),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			})

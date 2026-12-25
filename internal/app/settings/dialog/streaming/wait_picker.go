@@ -50,9 +50,6 @@ var waitIndicatorChoices = []waitIndicatorChoice{
 }
 
 func buildWaitIndicatorSection(c *ui.Context, m locales.Messages, st *State, host Host) {
-	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	kit.SettingsSectionBlock(m.SettingsStreamingChatGroup(), func() {
 		ui.Column().Key("stream-wait-section-body").Style(
@@ -60,10 +57,10 @@ func buildWaitIndicatorSection(c *ui.Context, m locales.Messages, st *State, hos
 		).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 				ui.Text(m.SettingsStreamingWaitIndicatorTitle()).Style(
-					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink),
+					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(m.SettingsStreamingWaitIndicatorDetail()).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkMuted),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 
@@ -159,7 +156,7 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 					)
 					ui.Text(desc).Style(
 						s.FontSize(11), s.SingleLine(true), s.TextAlign(s.Center),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			})

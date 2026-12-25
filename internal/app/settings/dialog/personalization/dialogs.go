@@ -78,8 +78,6 @@ func buildPresetEditorDialog(m locales.Messages, st *State, host Host) {
 	}
 
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "pers-editor-backdrop",
@@ -91,11 +89,11 @@ func buildPresetEditorDialog(m locales.Messages, st *State, host Host) {
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(4)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-						ui.Icon(icons.Sparkles).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
-						ui.Text(ed.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+						ui.Icon(icons.Sparkles).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+						ui.Text(ed.Title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					})
 					if ed.Builtin {
-						ui.Text(m.PromptPresetBuiltinNote()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+						ui.Text(m.PromptPresetBuiltinNote()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 					}
 				})
 
@@ -113,8 +111,6 @@ func buildPresetEditorDialog(m locales.Messages, st *State, host Host) {
 }
 
 func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed *EditorSession, errSig *ui.Signal[string], confirmCancelSig *ui.Signal[bool]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	nameSig := ui.NewSignal(ed.Name)
 	idSig := ui.NewSignal(ed.Identity)
 	guideSig := ui.NewSignal(ed.Guidelines)
@@ -145,7 +141,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
 		if !ed.Builtin {
 			ui.Column().Key("pers-ed-name-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(m.PromptPresetNameLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Text(m.PromptPresetNameLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				ui.Row().Key("pers-ed-name-box").Style(fieldBoxAttr, s.Height(theme.HeightForm), s.Padding(0, theme.Space10), s.Align(s.Center)).Children(func() {
 					in := ui.TextInputBase(nameSig).
 						OnChange(func() {
@@ -154,7 +150,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 						}).
 						Key("pers-ed-name-in").
 						Label(m.PromptPresetNameLabel()).
-						Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+						Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 						ContextMenu(theme.EditContextMenu)
 					if ed.FocusField {
 						ed.FocusField = false
@@ -165,7 +161,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 		}
 
 		ui.Column().Key("pers-ed-id-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(m.PromptPresetIdentityLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(m.PromptPresetIdentityLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, ta := form.TextArea(form.TextAreaSpec{
 				BoxKey:      "pers-ed-id-box",
 				InputKey:    "pers-ed-id-in",
@@ -193,7 +189,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 		})
 
 		ui.Column().Key("pers-ed-guide-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(m.PromptPresetGuidelinesLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(m.PromptPresetGuidelinesLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			_, guideTa := form.TextArea(form.TextAreaSpec{
 				BoxKey:      "pers-ed-guide-box",
 				InputKey:    "pers-ed-guide-in",
@@ -217,16 +213,15 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 		})
 
 		ui.Show(func() bool { return errSig.Get() != "" }, func() {
-			ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(danger))
+			ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
 
 func buildPresetEditorFooter(r ui.Reader[theme.Palette], m locales.Messages, st *State, ed *EditorSession, confirmCancelSig *ui.Signal[bool], submit func()) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	ui.Row().Key("pers-ed-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 		ui.Show(confirmCancelSig, func() {
-			ui.Text(m.PromptPresetDiscardTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+			ui.Text(m.PromptPresetDiscardTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			ui.Spacer()
 			overlay.DialogActionButton("pers-ed-keep", m.PromptPresetKeepEditing, overlay.DialogToneSecondary, false, func() {
 				ed.ConfirmCancel = false

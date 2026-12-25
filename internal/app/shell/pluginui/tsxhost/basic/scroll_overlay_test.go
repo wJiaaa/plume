@@ -182,7 +182,6 @@ export default function StackedOverlayDemo() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip)).Children(func() {
 			ui.Untrack(func() int {
 				viewFn()

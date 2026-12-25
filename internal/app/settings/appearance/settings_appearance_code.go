@@ -18,7 +18,6 @@ import (
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/markdownstyle"
-	"plume/internal/ui/tokens/theme"
 )
 
 var (
@@ -233,7 +232,6 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 
 func (a *view) buildReadingEntryRow(m locales.Messages) {
 	ss := a.app.SettingsSignals()
-	r := theme.Reader()
 	kit.SettingsRowIcon(icons.BookOpen, m.SettingsAppearanceReadingEntryTitle(), m.SettingsAppearanceReadingEntryDetail(), func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			ui.Text(func() string {
@@ -257,7 +255,7 @@ func (a *view) buildReadingEntryRow(m locales.Messages) {
 				}
 			}).Style(
 				s.FontSize(12), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 			kit.SettingsButton("appearance-open-reading", m.SettingsAppearanceReadingEntryAction(), func() {
 				a.app.OpenSettings(state.SecReading)

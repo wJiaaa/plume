@@ -82,9 +82,8 @@ func TestAskUserCardActionURLValidRendersAndOpensExternalURL(t *testing.T) {
 	cp.SessionID = "s-ask-1"
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 760, 480)
 	tt.Frame()
 
@@ -156,9 +155,8 @@ func TestAskUserCardActionURLFallbackLabel(t *testing.T) {
 	cp.SessionID = "s-ask-fallback"
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 760, 480)
 	tt.SetDark(true)
 	tt.Frame()
@@ -225,9 +223,8 @@ func TestAskUserCardActionURLRejectsUnsafeSchemesAndPayloads(t *testing.T) {
 			cp.SessionID = "s-unsafe"
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					v.buildApprovalBannerFor(cp)
-				})
+				theme.Bind(theme.StaticReader(p))
+				v.buildApprovalBannerFor(cp)
 			}, 760, 480)
 			tt.Frame()
 
@@ -274,13 +271,12 @@ func TestPlanApprovalCardAndPermissionMenuReactiveLifecycle(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildPlanApprovalCardFor(a, h, cp, pa, 0)
-				BuildPermissionTriggerFor(a, h, false, cp)
-				BuildPermissionMenu(a, h)
-				BuildFullAccessConfirmDialog(a, h)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			BuildPlanApprovalCardFor(a, h, cp, pa, 0)
+			BuildPermissionTriggerFor(a, h, false, cp)
+			BuildPermissionMenu(a, h)
+			BuildFullAccessConfirmDialog(a, h)
 		})
 	}, 800, 620)
 	tt.Frame()

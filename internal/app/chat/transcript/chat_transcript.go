@@ -180,7 +180,6 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	}
 	c := ui.Current()
 	pal := theme.Reader()
-	inScope := theme.CaptureScope()
 	isChild := cp.Mode == pane.ModeChild
 
 	readRed := a.reducedReader(pal)
@@ -373,7 +372,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					contentCol := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(rowTopGap, 0, 0, 0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }))
 					bindTranscriptRowFocusHover(contentCol, it, hoveredTurn, focusedFrom, focusedRowRect)
 					contentCol.Children(func() {
-						inScope(func() { a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup) })
+						a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup)
 					})
 				})
 			}

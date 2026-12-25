@@ -197,9 +197,8 @@ func TestVideoNilPlayerErrorFallbackAndResponsiveRender(t *testing.T) {
 		MediaErr: "unsupported codec",
 	}
 	ttErr := ui.NewTester(func() {
-		theme.With(pal, func() {
-			v.buildVideoPreviewPane(21, errState)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		v.buildVideoPreviewPane(21, errState)
 	}, 480, 320)
 	ttErr.Frame()
 	if untracked := ttErr.Untracked(); len(untracked) > 0 {
@@ -231,10 +230,9 @@ func TestVideoNilPlayerErrorFallbackAndResponsiveRender(t *testing.T) {
 	}
 	mounted := ui.NewSignal(true)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Show(mounted.Get, func() {
-				v.buildVideoPreviewPane(22, st)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Show(mounted.Get, func() {
+			v.buildVideoPreviewPane(22, st)
 		})
 	}, 520, 320)
 	tt.Frame()
@@ -338,26 +336,25 @@ func TestVideoScrubberZeroDurationAndMediaControlBarResync(t *testing.T) {
 	var lastSeek time.Duration
 	acceptSeek := true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			v.buildMediaControlBar("test-bar", mediaControlSpec{
-				playing:  func() bool { return false },
-				pos:      posSig.Get,
-				dur:      durSig.Get,
-				muted:    func() bool { return false },
-				loop:     func() bool { return false },
-				rate:     func() float64 { return 1 },
-				onToggle: func() {},
-				onSeek: func(d time.Duration) {
-					seekCalls++
-					lastSeek = d
-					if acceptSeek {
-						posSig.Set(d)
-					}
-				},
-				onMute: func() {},
-				onLoop: func() {},
-				onRate: func(float64) {},
-			})
+		theme.Bind(theme.StaticReader(pal))
+		v.buildMediaControlBar("test-bar", mediaControlSpec{
+			playing:  func() bool { return false },
+			pos:      posSig.Get,
+			dur:      durSig.Get,
+			muted:    func() bool { return false },
+			loop:     func() bool { return false },
+			rate:     func() float64 { return 1 },
+			onToggle: func() {},
+			onSeek: func(d time.Duration) {
+				seekCalls++
+				lastSeek = d
+				if acceptSeek {
+					posSig.Set(d)
+				}
+			},
+			onMute: func() {},
+			onLoop: func() {},
+			onRate: func(float64) {},
 		})
 	}, 420, 80)
 	tt.Frame()
@@ -418,11 +415,10 @@ func TestVideoControllerShortcutsAndTimers(t *testing.T) {
 	var ctrl *videoPlayerCtrl
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ctrl = newVideoPlayerCtrl(vp, "movie.mp4", func() bool { return false }, nil, nil)
-			ctrl.bind(ui.Current())
-			ui.OnCleanup(ctrl.dispose)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		ctrl = newVideoPlayerCtrl(vp, "movie.mp4", func() bool { return false }, nil, nil)
+		ctrl.bind(ui.Current())
+		ui.OnCleanup(ctrl.dispose)
 	}, 400, 240)
 	tt.Frame()
 
@@ -550,17 +546,16 @@ func TestVideoFullscreenFlightInterruptAndLayerOrder(t *testing.T) {
 	bgClicks := 0
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Box().Style(s.Width(760), s.Height(s.Fill), s.Background(s.RGB(245, 245, 247))).Children(func() {
-					ui.Box().Key("bg-btn").Label("底层测试按钮").Style(s.Width(120), s.Height(40), s.Margin(24)).OnClick(func() {
-						bgClicks++
-					})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Width(760), s.Height(s.Fill), s.Background(s.RGB(245, 245, 247))).Children(func() {
+				ui.Box().Key("bg-btn").Label("底层测试按钮").Style(s.Width(120), s.Height(40), s.Margin(24)).OnClick(func() {
+					bgClicks++
 				})
-				ui.Column().Style(s.Width(520), s.Height(s.Fill)).Children(func() {
-					ui.Box().Style(s.Height(40), s.Width(s.Fill), s.Background(s.RGB(255, 255, 255)))
-					v.buildVideoPreviewPane(31, st)
-				})
+			})
+			ui.Column().Style(s.Width(520), s.Height(s.Fill)).Children(func() {
+				ui.Box().Style(s.Height(40), s.Width(s.Fill), s.Background(s.RGB(255, 255, 255)))
+				v.buildVideoPreviewPane(31, st)
 			})
 		})
 	}, 1280, 760)

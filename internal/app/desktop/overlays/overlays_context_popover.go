@@ -229,10 +229,9 @@ func (v *ctxPopoverView) render() {
 			).Children(func() {
 				ui.Text(locales.ContextNearLimit).Style(
 					s.FontSize(theme.FontCaption),
-					s.TextColor(theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Warning })),
+					s.TextColor(s.Palette.Warning),
 				)
 				ui.Show(func() bool { return v.canHandoffNewChat != nil && v.canHandoffNewChat() }, func() {
-					inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
 						Key:       "ctx-handoff-new-session",
 						Label:     locales.ContextHandoffNewSession,
@@ -251,10 +250,10 @@ func (v *ctxPopoverView) render() {
 						},
 						Children: func(_ primitive.InteractiveState) {
 							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-								ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), s.TextColor(inkCol), s.NoShrink(true))
+								ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Text), s.NoShrink(true))
 								ui.Text(locales.ContextHandoffNewSession).Style(
 									s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-									s.TextColor(inkCol), s.SingleLine(true),
+									s.TextColor(s.Palette.Text), s.SingleLine(true),
 								)
 							})
 						},
@@ -266,11 +265,9 @@ func (v *ctxPopoverView) render() {
 }
 
 func (v *ctxPopoverView) renderSummaryHeader() {
-	inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Style(s.Width(s.Fill), s.Padding(0, 8), s.Gap(theme.Space6)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-			ui.Text(locales.ContextWindowTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.SingleLine(true))
+			ui.Text(locales.ContextWindowTitle).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			ui.Spacer()
 			ui.Show(func() bool { return v.usage.Get().info.CompactionCount > 0 }, func() {
 				ui.Box().Key("ctx-compact-badge").Style(
@@ -280,7 +277,7 @@ func (v *ctxPopoverView) renderSummaryHeader() {
 					ui.Text(func() string {
 						return locales.ContextCompactedCount(v.usage.Get().info.CompactionCount)
 					}).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true),
+						s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true),
 					)
 				})
 			})
@@ -289,12 +286,12 @@ func (v *ctxPopoverView) renderSummaryHeader() {
 			ui.Text(func() string {
 				pctText := fmt.Sprintf("%.1f", min(max(v.usage.Get().info.Ratio, 0), 1)*100)
 				return locales.ContextUsedPercentDecimal(pctText)
-			}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(inkCol), s.FontFeatures("tnum"), s.SingleLine(true))
+			}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.SingleLine(true))
 			ui.Spacer()
 			ui.Text(func() string {
 				info := v.usage.Get().info
 				return fmt.Sprintf("%s / %s", kit.FormatTokens(info.UsedTokens), kit.FormatTokens(info.WindowTotal))
-			}).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.FontFeatures("tnum"), s.SingleLine(true))
+			}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.SingleLine(true))
 		})
 		barWrap := ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, 0, 0, 0))
 		barWrap.OnPointerMove(func(x, _ float32) {
@@ -448,8 +445,6 @@ func (v *ctxPopoverView) renderMetricRowEl(
 		return 1
 	}, anim.HoverFadeAnimation(), v.reducedFn)
 
-	inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	row := ui.Row().Key(key).Style(
@@ -481,7 +476,7 @@ func (v *ctxPopoverView) renderMetricRowEl(
 	row.Children(func() {
 		buildContextSwatch(v.r, kind, colFn)
 		ui.Text(func() string { return labelFn(locales.In(v.c.Locale())) }).Style(
-			s.FontSize(theme.FontControl), s.TextColor(inkCol), s.SingleLine(true),
+			s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.SingleLine(true),
 		)
 		if expandableFn != nil {
 			ui.Show(expandableFn, func() {
@@ -496,14 +491,14 @@ func (v *ctxPopoverView) renderMetricRowEl(
 		ui.Spacer()
 		ui.Row().Style(s.Width(ctxTokenColWidth), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 			ui.Text(func() string { return kit.FormatTokens(tokensFn()) }).Style(
-				s.FontSize(theme.FontSmall), s.TextColor(inkMutedCol),
+				s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted),
 				s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		})
 		ui.Row().Style(s.Width(ctxPctColWidth), s.Justify(s.End), s.NoShrink(true)).Children(func() {
 			ui.Text(func() string { return formatContextPercent(tokensFn(), totalFn()) }).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-				s.TextColor(inkCol), s.FontFeatures("tnum"), s.SingleLine(true),
+				s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.SingleLine(true),
 			)
 		})
 	})
@@ -531,7 +526,6 @@ func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) 
 		}
 		return out
 	}, slices.Equal)
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Show(func() bool { return v.memoryFilesOpen.Get() && hasFiles() }, func() {
 		ui.Column().Key("ctx-mem-files").Style(s.Width(s.Fill), s.Padding(2, 2, 4, 22), s.Gap(2)).Children(func() {
@@ -550,7 +544,7 @@ func (v *ctxPopoverView) renderMemoryFilesSegment(tokensFn, totalFn func() int) 
 				})
 				fRow.Children(func() {
 					ui.Text(kit.ShortenHomePath(filePath)).Style(
-						s.FontSize(theme.FontMicro), s.TextColor(inkMutedCol),
+						s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted),
 						s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 					).TruncateStart()
 					ui.Text(func() string {

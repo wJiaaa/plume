@@ -274,25 +274,24 @@ func TestGlideShaderGeometryAndScopedReactiveRepaint(t *testing.T) {
 		t.Fatal("峰值相位应点亮中心且两端回到底色")
 	}
 
-	// 验证 theme.With 静态作用域下响应式文本与扫光开关也能触发重绘且零 StaticEffects。
+	// 验证静态主题作用域下响应式文本与扫光开关也能触发重绘且零 StaticEffects。
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	txtSig := ui.NewSignal("查看 3 个文件，搜索 1 次")
 	glideSig := ui.NewSignal(true)
 	var c *ui.Context
 	tt := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(p, func() {
-			ui.Row().Style(s.Width(320), s.Height(32), s.Background(p.Shell), s.Align(s.Center)).Children(func() {
-				Text(TextSpec{
-					Key:           "scoped-glide",
-					Value:         txtSig.Get,
-					FontSize:      13,
-					Color:         func() s.Color { return p.InkFaint },
-					GlideLitColor: func() s.Color { return p.Ink },
-					TabularNums:   true,
-					SingleLine:    true,
-					Glide:         glideSig.Get,
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(320), s.Height(32), s.Background(p.Shell), s.Align(s.Center)).Children(func() {
+			Text(TextSpec{
+				Key:           "scoped-glide",
+				Value:         txtSig.Get,
+				FontSize:      13,
+				Color:         func() s.Color { return p.InkFaint },
+				GlideLitColor: func() s.Color { return p.Ink },
+				TabularNums:   true,
+				SingleLine:    true,
+				Glide:         glideSig.Get,
 			})
 		})
 	}, 320, 32)
@@ -350,4 +349,58 @@ func TestGlideSweepPhaseBreathCurve(t *testing.T) {
 	if peak := GlideSweepPhase(GlidePeakCycleFrac); math.Abs(float64(peak-0.5)) > 0.03 {
 		t.Fatalf("峰值采样相位应接近文字正中 0.50，实际 %.4f", peak)
 	}
+}
+
+func TestClickableBoxUnifiedThemeFocusRingAndDisableOption(t *testing.T) {
+	palSig := ui.NewSignal(theme.Compute(false, theme.AccentRose, 0.5))
+	var defaultBtn, noRingBtn ui.Element
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Gap(24), s.Background(s.Palette.Background)).Children(func() {
+			defaultBtn = ClickableBox(ClickableBoxSpec{
+				Key:    "ring-default",
+				Label:  func() string { return "默认焦点环" },
+				Tone:   ToneGhost,
+				Radius: RadiusBtn,
+				Width:  80,
+				Height: 28,
+				Ref:    &defaultBtn,
+			})
+			noRingBtn = ClickableBox(ClickableBoxSpec{
+				Key:              "ring-disabled",
+				Label:            func() string { return "无焦点环" },
+				Tone:             ToneGhost,
+				Radius:           RadiusBtn,
+				Width:            80,
+				Height:           28,
+				DisableFocusRing: true,
+				Ref:              &noRingBtn,
+			})
+		})
+	}, 260, 80)
+	defer tt.Close()
+	tt.Frame()
+	idlePix := append([]byte(nil), tt.Image().Pix...)
+
+	// Tab 聚焦默认按钮：应由 theme.BuildUITheme 统一绘制可见焦点环（像素相对无焦点状态发生变化）。
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if !defaultBtn.Focused() {
+		t.Fatal("第一次 Tab 应聚焦默认焦点环按钮")
+	}
+	if bytes.Equal(idlePix, tt.Image().Pix) {
+		t.Fatal("默认 ClickableBox 键盘聚焦时应绘制窗口 ui.Theme 统一焦点环")
+	}
+
+	// Tab 切到 DisableFocusRing=true 的按钮：不绘制焦点环（像素应与无焦点基准完全一致）。
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	if !noRingBtn.Focused() {
+		t.Fatal("第二次 Tab 应聚焦无焦点环按钮")
+	}
+	if !bytes.Equal(idlePix, tt.Image().Pix) {
+		t.Fatal("DisableFocusRing=true 时键盘聚焦不应绘制焦点环")
+	}
+	assertCleanDiagnostics(t, tt)
 }

@@ -93,8 +93,6 @@ func bindHubMenuOpen(st *stateext.HubState, sig *HubSignals, menuID string) *ui.
 
 func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	projects := func() []stateext.ProjectOption {
 		if spec.Projects != nil {
@@ -134,15 +132,14 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 					if isProj {
 						ic = icons.Folder
 					}
-					ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
+					ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 				})
-				ui.Text(func() string { return scopeMemo.Get().label }).Style(s.FontSize(marketFontLabel), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+				ui.Text(func() string { return scopeMemo.Get().label }).Style(s.FontSize(marketFontLabel), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 				action.DropdownChevron("market-project-chev", menuOpenFn, 13, inkFaint)
 			})
 		},
 	})
 
-	scopedPal, hasScoped := theme.Scoped()
 	m := btn.MenuBase(openSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	btn.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
@@ -200,14 +197,7 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 func primaryMenuIDForTab(tab stateext.HubTab) string {

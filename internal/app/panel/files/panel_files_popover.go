@@ -215,7 +215,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *TabState, openPath str
 							ui.Text(it.Text).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.Padding(2, 8, 2, 24+14*float32(depth)))
 							return
 						case flatFileErr:
-							ui.Text(it.Text).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })), s.Padding(2, 8, 2, 24+14*float32(depth)))
+							ui.Text(it.Text).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.Padding(2, 8, 2, 24+14*float32(depth)))
 							return
 						}
 						nodePath := it.Path
@@ -402,7 +402,7 @@ func (a *view) buildEmbeddedFileSearchResults(
 								ui.Icon(look.Icon).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(func() s.Color { return look.Color(pal.Get().DarkMix) }))
 								ui.Text(hit.Rel).Style(
 									s.FontSize(12.5),
-									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+									s.TextColor(s.Palette.Text),
 									s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 								)
 							})

@@ -38,14 +38,13 @@ func TestBuildProviderBrandBadgeRendersNoInitialText(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
-					BuildProviderBrandBadge(BrandOpenAI, llm.APIOpenAIResponses, 24, false)
-					BuildProviderBrandBadge(BrandQwen, llm.APIOpenAIChat, 34, true)
-					BuildProviderBrandBadge(BrandOther, llm.APIOpenAIResponses, 24, false)
-					BuildProviderBrandBadge(BrandOther, llm.APIAnthropicMessages, 24, false)
-					BuildProviderBrandBadge(BrandOther, llm.APIOpenAIChat, 24, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Row().Style(s.Padding(12), s.Gap(8)).Children(func() {
+				BuildProviderBrandBadge(BrandOpenAI, llm.APIOpenAIResponses, 24, false)
+				BuildProviderBrandBadge(BrandQwen, llm.APIOpenAIChat, 34, true)
+				BuildProviderBrandBadge(BrandOther, llm.APIOpenAIResponses, 24, false)
+				BuildProviderBrandBadge(BrandOther, llm.APIAnthropicMessages, 24, false)
+				BuildProviderBrandBadge(BrandOther, llm.APIOpenAIChat, 24, true)
 			})
 		}, 260, 80)
 		tt.SetDark(dark)
@@ -123,5 +122,30 @@ func TestBrandMarkNamedBoolAndNilReaders(t *testing.T) {
 		DrawModelBrandMark("bm-nil-async", "gpt-5", "GPT-5", 24, nilAsync, nilFn, false)
 	}); animating || !bytes.Equal(pix, plainIdle) {
 		t.Fatalf("nil *ui.Async/func 应安全退化为静息态: animating=%v", animating)
+	}
+}
+
+func TestBrandMarkStaticScopeZeroStaticEffects(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Padding(8), s.Gap(8)).Children(func() {
+			DrawModelBrandMark("bm-static-active", "gpt-5", "GPT-5", 24, true, false, false)
+			DrawPlumeBrandMark("pm-static-active", 24, true, false, false)
+			theme.ThemedBox(theme.Compute(true, theme.AccentViolet, 0.5), func() {
+				DrawModelBrandMark("bm-themedbox-active", "claude-sonnet-4", "Claude", 24, true, false, false)
+			})
+		})
+	}, 160, 64)
+	defer tt.Close()
+	tt.Frame()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Fatalf("StaticReader/ThemedBox 下品牌微动效存在 Untracked: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Fatalf("StaticReader/ThemedBox 下品牌微动效不应注册无依赖 Watch (StaticEffects): %v", got)
+	}
+	if !tt.FrameRequested() {
+		t.Fatal("StaticReader/ThemedBox 下 active=true 且 reduced=false 仍应保持帧循环运行")
 	}
 }

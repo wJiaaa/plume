@@ -154,7 +154,7 @@ func TestPlumeSwapTextZeroOverlapAndSnapshotIsolation(t *testing.T) {
 	keySig := ui.NewSignal("mood:old")
 	textSig := ui.NewSignal("Nearly there…")
 	ttSnap := ui.NewTester(func() {
-		ApplyPlumeThemeContextWithFont(pSnap, "")
+		theme.Bind(theme.StaticReader(pSnap))
 		ui.Row().Style(s.Width(360), s.Height(32), s.Padding(0, 8), s.Align(s.Center), s.Background(pSnap.Shell)).Children(func() {
 			PlumeSwapText("swap-snap", keySig, textSig, 13, redInk, redLit, true, false)
 		})
@@ -279,15 +279,14 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 
 	openSig := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			sep := PlumeReadoutSeparator()
-			ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
-				ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
-				PlumeReadout("rate-clip", openSig, true, sep, false, func() {
-					ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
-				})
-				ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+		theme.Bind(theme.StaticReader(p))
+		sep := PlumeReadoutSeparator()
+		ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
+			ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+			PlumeReadout("rate-clip", openSig, true, sep, false, func() {
+				ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
+			ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
 		})
 	}, 420, 28)
 	tt.Frame()
@@ -298,15 +297,14 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 
 	// 先在静态全开参照中定位 "6.3 tok/s" 的精确位置，切分前段（"6.3 "）与末尾字符（"s"）像素区。
 	ref := ui.NewTester(func() {
-		theme.With(p, func() {
-			sep := PlumeReadoutSeparator()
-			ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
-				ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
-				PlumeReadout("rate-ref", true, true, sep, true, func() {
-					ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
-				})
-				ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+		theme.Bind(theme.StaticReader(p))
+		sep := PlumeReadoutSeparator()
+		ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
+			ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+			PlumeReadout("rate-ref", true, true, sep, true, func() {
+				ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
+			ui.Text("TAIL").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
 		})
 	}, 420, 28)
 	rateRect, ok := ref.Find("6.3 tok/s")
@@ -377,13 +375,12 @@ func TestPlumeReadoutNoHardClipOnFirstAppearAndClose(t *testing.T) {
 	// 3. ReduceMotion 首帧即完整可见零硬裁。
 	redOpen := ui.NewSignal(false)
 	ttRed := ui.NewTester(func() {
-		theme.With(p, func() {
-			sep := PlumeReadoutSeparator()
-			ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
-				ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
-				PlumeReadout("rate-red", redOpen, true, sep, true, func() {
-					ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
-				})
+		theme.Bind(theme.StaticReader(p))
+		sep := PlumeReadoutSeparator()
+		ui.Row().Style(s.Width(420), s.Height(28), s.Padding(0, 8), s.Align(s.Center), s.Background(bg)).Children(func() {
+			ui.Text("HEAD").Style(s.FontSize(13), s.TextColor(otherCol), s.NoShrink(true))
+			PlumeReadout("rate-red", redOpen, true, sep, true, func() {
+				ui.Text("6.3 tok/s").Style(s.FontSize(13), s.TextColor(rateCol), s.FontFeatures("tnum"), s.NoShrink(true))
 			})
 		})
 	}, 420, 28)

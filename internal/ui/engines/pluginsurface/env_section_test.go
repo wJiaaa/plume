@@ -128,11 +128,10 @@ func TestBuildEnvSectionBodyCompactRowInteractionAndGenericFallback(t *testing.T
 			st.SetSurfaces([]Surface{compactSurf, genericSurf})
 
 			tt := ui.NewTester(func() {
-				theme.With(testPalette(dark), func() {
-					ui.Column().Style(s.Width(280), s.Padding(theme.Space6), s.Gap(theme.Space8)).Children(func() {
-						st.BuildEnvSectionBody(compactSurf)
-						st.BuildEnvSectionBody(genericSurf)
-					})
+				theme.Bind(theme.StaticReader(testPalette(dark)))
+				ui.Column().Style(s.Width(280), s.Padding(theme.Space6), s.Gap(theme.Space8)).Children(func() {
+					st.BuildEnvSectionBody(compactSurf)
+					st.BuildEnvSectionBody(genericSurf)
 				})
 			}, 320, 260)
 			tt.Frame()

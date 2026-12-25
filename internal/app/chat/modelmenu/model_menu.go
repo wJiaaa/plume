@@ -312,7 +312,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 	if cp != nil && cp.ID != "" {
 		chevKey = cp.ID + ":" + chevKey
 	}
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	iconMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })
 
 	lastScope := ui.Untrack(scopeMemo.Get)
@@ -381,7 +380,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 						row.Children(func() {
 							kit.BuildModelBrandIcon(ms.brand, 14)
 							ui.Text(ms.label).Style(
-								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
+								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 								s.Dynamic(func() s.Attr {
 									movingW := !isReduced() && math.Abs(float64(animW.Get()-targetSlotWMemo.Get())) > 0.5
 									if movingW {

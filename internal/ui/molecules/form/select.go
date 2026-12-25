@@ -177,8 +177,6 @@ func SelectMenu(spec SelectMenuSpec) ui.Element {
 	if openSig == nil {
 		openSig = ui.NewSignal(false)
 	}
-	scopedPal, hasScoped := theme.Scoped()
-
 	var anchor ui.Element
 	selSpec := spec.Select
 	selSpec.Open = openSig.Get
@@ -260,13 +258,6 @@ func SelectMenu(spec SelectMenuSpec) ui.Element {
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, place)
+	m.Popup(renderPopup, place)
 	return sel
 }

@@ -108,7 +108,13 @@ func mountScrollPhysics(key string, sc ui.Element, st *ui.ScrollState, horizonta
 }
 
 func (d *scrollPhysicsDriver) isReduced() bool {
-	return (d.reducedFn != nil && d.reducedFn()) || (d.c != nil && d.c.Preferences().ReduceMotion)
+	if d.reducedFn != nil {
+		return d.reducedFn()
+	}
+	if d.c != nil {
+		return ui.Untrack(d.c.Preferences).ReduceMotion
+	}
+	return false
 }
 
 func (d *scrollPhysicsDriver) syncFromState(pos, maxPos float32, scrolling bool) {

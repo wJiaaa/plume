@@ -34,7 +34,6 @@ func StatusIsland(opts Options) ui.Element {
 	c := ui.Current()
 	pal := theme.Reader()
 	readReduced := theme.ReducedOf(pal)
-	scopedPal, hasScoped := theme.Scoped()
 	key := opts.Key
 	if key == "" {
 		key = "agent-status-island"
@@ -124,8 +123,7 @@ func StatusIsland(opts Options) ui.Element {
 	})
 
 	pillWidthAnim := theme.AnimateToOrJump(targetPillWMemo.Get, ui.Animation{
-		Spring:    ui.SpringOptions{Duration: islandWidthSpringDur, Bounce: 0},
-		NonMotion: true,
+		Spring: ui.SpringOptions{Duration: islandWidthSpringDur, Bounce: 0},
 	}, readReduced)
 
 	// 统一消费 tokens/motion/overlay_motion.go：入场 150ms SatinOpen (0.97→1.0)，退场 110ms EaseIn (1.0→0.985)。
@@ -259,7 +257,7 @@ func StatusIsland(opts Options) ui.Element {
 						s.Radius(func() float32 { return pal.Get().RCard }),
 						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })),
 						s.BorderWidth(1),
-						s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+						s.BorderColor(s.Palette.BorderStrong),
 						s.Overflow(s.Clip), s.Shrink(1), s.MinHeight(0),
 						s.Dynamic(func() s.Attr { return theme.PopoverShadowAttr(pal.Get().DarkMix) }),
 					)
@@ -268,22 +266,15 @@ func StatusIsland(opts Options) ui.Element {
 					popCard.OverlayShortcut(0, ui.KeyEscape, closeOnce)
 
 					popCard.Children(func() {
-						renderBody := func() {
-							buildMinimalPopoverBody(
-								key+"-body", pal, snapMemo, scrollSt, readReduced, opts.Paused, labels,
-								func(id string) {
-									if opts.Callbacks.OnSelectAgent != nil {
-										opts.Callbacks.OnSelectAgent(id)
-									}
-									setOpen(false)
-								},
-							)
-						}
-						if hasScoped {
-							theme.With(scopedPal, renderBody)
-							return
-						}
-						renderBody()
+						buildMinimalPopoverBody(
+							key+"-body", pal, snapMemo, scrollSt, readReduced, opts.Paused, labels,
+							func(id string) {
+								if opts.Callbacks.OnSelectAgent != nil {
+									opts.Callbacks.OnSelectAgent(id)
+								}
+								setOpen(false)
+							},
+						)
 					})
 				})
 			})
@@ -386,7 +377,7 @@ func buildSharedIslandHeader(
 					ui.Show(showElapsed, func() {
 						ui.Text(func() string { return snapMemo.Get().Elapsed }).Key(key+"-elapsed").Style(
 							s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.NoShrink(true),
 							s.Margin(0, 0, 0, islandElapsedGapExtra),
 							s.Y(islandElapsedOpticalY),

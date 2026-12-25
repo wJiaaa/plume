@@ -75,7 +75,7 @@ func TestModelMenuSpeedFooterAndSessionPersistence(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Justify(s.End)).Children(func() {
 			BuildModelTriggerFor(a, h, false, cp)
 		})

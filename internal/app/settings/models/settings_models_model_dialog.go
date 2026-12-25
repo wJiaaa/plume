@@ -130,8 +130,6 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 		}
 		return min(float32(560), max(float32(200), h*0.58))
 	}
-	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "model-editor-dialog",
@@ -141,7 +139,7 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
-				ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(title).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 				ui.DynamicOn(ms.errText.Get, func(errMsg string) {
 					if errMsg == "" {
 						return
@@ -385,9 +383,8 @@ func buildModelEditorPrices(d *state.ModelEditorModalState, ms *modelEditorSigna
 }
 
 func buildCapSwitchRow(key, label string, checked *ui.Signal[bool], onChange func(bool)) {
-	ink := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Ink })
 	ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
+		ui.Text(label).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
 		form.Switch(key, label, checked, onChange)
 	})
 }

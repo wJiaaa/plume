@@ -210,12 +210,11 @@ func TestAppearanceMigratedStringsLocaleRoundTrip(t *testing.T) {
 		c := ui.Current()
 		pal := theme.Compute(false, theme.AccentBlue, 0.5)
 		pal.Reduced = true
-		theme.With(pal, func() {
-			ui.DynamicOn(c.Locale, func(loc string) {
-				ui.ScrollView().Key("app-locale-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
-						BuildAppearancePage(a, host, locales.In(loc))
-					})
+		theme.Bind(theme.StaticReader(pal))
+		ui.DynamicOn(c.Locale, func(loc string) {
+			ui.ScrollView().Key("app-locale-scroll").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(16)).Children(func() {
+					BuildAppearancePage(a, host, locales.In(loc))
 				})
 			})
 		})

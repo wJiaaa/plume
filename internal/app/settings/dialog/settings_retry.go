@@ -100,8 +100,6 @@ func (a *view) buildRetryFaultRow(
 ) {
 	keyPrefix := "set-retry-" + string(kind)
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ss := a.app.SettingsSignals()
 	openReader := func() bool {
@@ -110,7 +108,7 @@ func (a *view) buildRetryFaultRow(
 	hovered := ui.NewSignal(false)
 
 	ui.Column().Key(keyPrefix).Style(s.Width(s.Fill)).Children(func() {
-		arrowCol := ui.AnimateColorTo(func() s.Color {
+		arrowCol := theme.AnimateColorTo(r, func() s.Color {
 			cur := r.Get()
 			if hovered.Get() {
 				return cur.InkMuted
@@ -164,13 +162,13 @@ func (a *view) buildRetryFaultRow(
 						)
 					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Margin(0, 0, 0, theme.Space2), s.Gap(3)).Children(func() {
-						ui.Text(title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						ui.Text(title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 						ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkFaint))
 					})
 					ui.Text(func() string {
 						_ = ss.RetryRev.Get()
 						return formatRetryRuleSummary(m, a.retryRuleFor(kind))
-					}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(inkMuted), s.NoShrink(true))
+					}).Style(s.FontSize(12), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 				})
 			},
 		})
@@ -194,7 +192,6 @@ func retryRuleValues(rule llm.RetryRule) (unlimited bool, retries float64, inter
 
 func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, keyPrefix string, reducedFn func() bool) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	initUnlim, initRetries, initInterval, initMaxWait, initLinear := retryRuleValues(a.retryRuleFor(kind))
@@ -264,7 +261,7 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 							}
 						})
 					})
-					ui.Text(m.SettingsRetryUnlimited()).Style(s.FontSize(12), s.TextColor(inkMuted))
+					ui.Text(m.SettingsRetryUnlimited()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 				})
 			})
 
@@ -302,7 +299,7 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 							return m.SettingsRetryFirstWait()
 						}
 						return m.SettingsRetryInterval()
-					}).Style(s.FontSize(11.5), s.TextColor(inkMuted))
+					}).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 					form.NumberField(form.NumberFieldSpec{
 						Key:   keyPrefix + "-interval",
 						Label: m.SettingsRetryInterval(),
@@ -368,9 +365,8 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 }
 
 func retryLabeledField(label string, control func()) {
-	inkMuted := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Style(s.Gap(5)).Children(func() {
-		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(inkMuted))
+		ui.Text(label).Style(s.FontSize(11.5), s.TextColor(s.Palette.TextMuted))
 		control()
 	})
 }

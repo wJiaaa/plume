@@ -115,7 +115,7 @@ func (a *view) buildAudioPreviewPane(tabID int, st *TabState) {
 			})
 			ui.Text(filepath.Base(st.Path)).Style(
 				s.FontSize(14), s.FontWeight(600), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(func() string {
 				return fmt.Sprintf("%s · %s", locales.PreviewAudioTitle(), kit.FormatByteSize(st.SizeBytes))
@@ -256,7 +256,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 			return formatMediaDuration(ms.pos())
 		}).Style(
 			s.FontSize(11), s.FontFeatures("tnum"), s.NoShrink(true),
-			s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		ui.Box().Style(s.Grow(1), s.MinWidth(40)).Children(func() {
 			// form.SliderSpec.Max 与 Disabled 为静态标量，仅在有效时长或可用态变化时按键重建。
@@ -333,7 +333,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 						r = 1
 					}
 					return strconv.FormatFloat(r, 'f', -1, 64) + "x"
-				}).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })))
+				}).Style(s.FontSize(11), s.FontFeatures("tnum"), s.TextColor(s.Palette.TextMuted))
 			},
 		})
 
@@ -418,12 +418,12 @@ func (a *view) buildPDFPreviewPane(tabID int, st *TabState) {
 				ui.Text(locales.PreviewPdfFirstPageNote).Style(s.FontSize(12), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
 			} else {
 				ui.Icon(icons.FileText).Style(s.Width(32), s.Height(32), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkFaint })))
-				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.Ink })))
+				ui.Text(filepath.Base(st.Path)).Style(s.FontSize(14), s.FontWeight(500), s.TextColor(s.Palette.Text))
 				ui.Text(func() string {
 					return locales.PreviewPdfMeta(kit.FormatByteSize(st.SizeBytes))
 				}).Style(
 					s.FontSize(12.5),
-					s.TextColor(theme.ColorOf(pal, func(cp theme.Palette) s.Color { return cp.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			}
 			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-pdf-%d", tabID), st.Path, false, nil)

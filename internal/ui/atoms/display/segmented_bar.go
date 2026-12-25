@@ -156,9 +156,7 @@ func SegmentedBar(spec SegmentedBarSpec) ui.Element {
 		h = 6
 	}
 	r := h / 2
-	trackAttr := s.Background(theme.ColorOf(palReader, func(cur theme.Palette) s.Color {
-		return cur.Ink.Alpha(0.10)
-	}))
+	trackAttr := s.Background(s.Palette.Text.Alpha(0.10))
 	if spec.TrackColor.IsSet() && spec.TrackColor.A != 0 {
 		trackAttr = s.Background(spec.TrackColor)
 	}

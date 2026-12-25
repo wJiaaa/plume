@@ -161,7 +161,7 @@ func renderJobsSection(ctx JobsContext, running []bgjobs.JobSnapshot) {
 	ui.Column().Key("env-jobs-list").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 		if errMsg := strings.TrimSpace(ctx.Error); errMsg != "" {
 			ui.Box().Key("env-jobs-err").Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space10)).Children(func() {
-				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
+				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 			})
 		}
 		for _, raw := range running {

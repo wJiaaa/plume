@@ -165,20 +165,19 @@ func TestSidebarRowVerticalCenteringGeometry(t *testing.T) {
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(260), s.Padding(8), s.Gap(6)).Children(func() {
-				ui.Box().Key("wrap-plain").Style(s.Width(s.Fill)).Ref(&plainHost).Children(func() {
-					BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[0]}}, []string{"s-plain"}, false, now)
-				})
-				ui.Box().Key("wrap-approval").Style(s.Width(s.Fill)).Ref(&approvalHost).Children(func() {
-					BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[1]}}, []string{"s-approval"}, false, now)
-				})
-				ui.Box().Key("wrap-done").Style(s.Width(s.Fill)).Ref(&doneHost).Children(func() {
-					BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[2]}}, []string{"s-done"}, false, now)
-				})
-				ui.Box().Key("wrap-proj").Style(s.Width(s.Fill)).Ref(&projRowHost).Children(func() {
-					projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects[0], a.Sessions[:1], nil)
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(260), s.Padding(8), s.Gap(6)).Children(func() {
+			ui.Box().Key("wrap-plain").Style(s.Width(s.Fill)).Ref(&plainHost).Children(func() {
+				BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[0]}}, []string{"s-plain"}, false, now)
+			})
+			ui.Box().Key("wrap-approval").Style(s.Width(s.Fill)).Ref(&approvalHost).Children(func() {
+				BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[1]}}, []string{"s-approval"}, false, now)
+			})
+			ui.Box().Key("wrap-done").Style(s.Width(s.Fill)).Ref(&doneHost).Children(func() {
+				BuildSessionTreeNodes(a, h, "t-", "", []state.SessionTreeNode{{Summary: a.Sessions[2]}}, []string{"s-done"}, false, now)
+			})
+			ui.Box().Key("wrap-proj").Style(s.Width(s.Fill)).Ref(&projRowHost).Children(func() {
+				projects.BuildSidebarProjectStickyHeader(a, projHost, "tp-", a.Projects[0], a.Sessions[:1], nil)
 			})
 		})
 	}, 300, 320)
@@ -310,27 +309,26 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 
 	var borderedShell, borderedTitle ui.Element
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-				BuildSidebar(a, h, 260, 1, 0)
-				// 同窗独立验证 BorderWidth(1) 壳内的紧凑 PlumeScrollTextWithClear 标题文字盒与无边框行中心严格一致。
-				ui.Column().Style(s.Width(240), s.Padding(8)).Children(func() {
-					ui.Box().Key("border-probe-shell").Style(
-						s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
-						s.BorderWidth(1), s.BorderColor(pal.Warning), s.Radius(pal.RBtn),
-					).Ref(&borderedShell).Children(func() {
-						ui.ButtonBase().Key("border-probe-btn").Style(
-							s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 8, 0, 10),
-						).Label("外框按钮").Children(func() {
-							ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-								borderedTitle = anim.PlumeScrollTextWithClear(
-									"border-probe-title", "中英文混排标题 Probe", 14, theme.WeightRegular,
-									func() s.Color { return pal.Ink },
-									func() bool { return false },
-									func() bool { return false },
-									0, true,
-								)
-							})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+			BuildSidebar(a, h, 260, 1, 0)
+			// 同窗独立验证 BorderWidth(1) 壳内的紧凑 PlumeScrollTextWithClear 标题文字盒与无边框行中心严格一致。
+			ui.Column().Style(s.Width(240), s.Padding(8)).Children(func() {
+				ui.Box().Key("border-probe-shell").Style(
+					s.Width(s.Fill), s.Height(32), s.Align(s.Center), s.Justify(s.Center),
+					s.BorderWidth(1), s.BorderColor(pal.Warning), s.Radius(pal.RBtn),
+				).Ref(&borderedShell).Children(func() {
+					ui.ButtonBase().Key("border-probe-btn").Style(
+						s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 8, 0, 10),
+					).Label("外框按钮").Children(func() {
+						ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+							borderedTitle = anim.PlumeScrollTextWithClear(
+								"border-probe-title", "中英文混排标题 Probe", 14, theme.WeightRegular,
+								func() s.Color { return pal.Ink },
+								func() bool { return false },
+								func() bool { return false },
+								0, true,
+							)
 						})
 					})
 				})

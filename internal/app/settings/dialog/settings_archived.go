@@ -88,7 +88,7 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 		ui.Text(func() string {
 			_ = a.app.Signals.Watch(kit.DomainSettings)
 			return m.SettingsArchivedSectionTitle(len(resolveData(false).archived))
-		}).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(ap.inkMuted), s.Padding(0, 2), s.NoShrink(true))
+		}).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.Padding(0, 2), s.NoShrink(true))
 
 		ui.Show(func() bool { return len(groupKeysMemo.Get()) == 0 }, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(28, 16), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1), ap.card).Children(func() {
@@ -280,7 +280,7 @@ func (a *view) buildArchivedBatchBar(resolveData func(bool) archivedViewData, ap
 		ui.Text(func() string {
 			_ = a.app.Signals.Watch(kit.DomainSettings)
 			return m.SettingsArchivedSelectedCount(len(a.archivedSelectedIDs(resolveData(false).archived)))
-		}).Style(s.FontSize(12.5), s.TextColor(ap.inkMuted))
+		}).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
 		ui.Spacer()
 		ui.Show(func() bool {
 			_ = a.app.Signals.Watch(kit.DomainSettings)

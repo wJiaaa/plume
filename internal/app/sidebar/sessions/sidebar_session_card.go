@@ -470,8 +470,6 @@ func (a *view) buildSessionHoverCard(
 	r ui.Reader[theme.Palette],
 ) {
 	c := ui.Current()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ovSig := a.app.MainWindow().OverlaySignals()
 
@@ -511,7 +509,7 @@ func (a *view) buildSessionHoverCard(
 			if !ok {
 				return
 			}
-			a.renderSessionHoverCardBody(summary, c.Now(), locales.In(k.locale), ink, inkMuted, inkFaint)
+			a.renderSessionHoverCardBody(summary, c.Now(), locales.In(k.locale), inkFaint)
 		})
 	})
 }

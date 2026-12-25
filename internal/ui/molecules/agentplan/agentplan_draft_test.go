@@ -52,44 +52,43 @@ func TestAgentPlanDraftHeaderEditingAddDeleteAndKeyboardReorder(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-				Card(Options{
-					Key:      "draft-plan",
-					Snapshot: func() Snapshot { return *snapSig.Get() },
-					Callbacks: Callbacks{
-						OnEditStep: func(stepID, newTitle string) {
-							updateSnap(func(sn *Snapshot) {
-								for i := range sn.Steps {
-									if sn.Steps[i].ID == stepID {
-										sn.Steps[i].Title = newTitle
-									}
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+			Card(Options{
+				Key:      "draft-plan",
+				Snapshot: func() Snapshot { return *snapSig.Get() },
+				Callbacks: Callbacks{
+					OnEditStep: func(stepID, newTitle string) {
+						updateSnap(func(sn *Snapshot) {
+							for i := range sn.Steps {
+								if sn.Steps[i].ID == stepID {
+									sn.Steps[i].Title = newTitle
 								}
-							})
-						},
-						OnAddStep: func(title string) {
-							updateSnap(func(sn *Snapshot) {
-								sn.Steps = append(sn.Steps, Step{ID: fmt.Sprintf("s%d", nextID), Title: title})
-								nextID++
-							})
-						},
-						OnDeleteStep: func(stepID string) {
-							updateSnap(func(sn *Snapshot) {
-								sn.Steps = slices.DeleteFunc(sn.Steps, func(st Step) bool { return st.ID == stepID })
-							})
-						},
-						OnReorderStep: func(from, to int) {
-							updateSnap(func(sn *Snapshot) {
-								sn.Steps = reorderSlice(sn.Steps, from, to)
-							})
-						},
-						OnSelectStep: func(stepID string) {
-							updateSnap(func(sn *Snapshot) { sn.SelectedStepID = stepID })
-						},
-						OnKeepPlanning: func() { keepCount++ },
-						OnApprove:      func() { approveCount++ },
+							}
+						})
 					},
-				})
+					OnAddStep: func(title string) {
+						updateSnap(func(sn *Snapshot) {
+							sn.Steps = append(sn.Steps, Step{ID: fmt.Sprintf("s%d", nextID), Title: title})
+							nextID++
+						})
+					},
+					OnDeleteStep: func(stepID string) {
+						updateSnap(func(sn *Snapshot) {
+							sn.Steps = slices.DeleteFunc(sn.Steps, func(st Step) bool { return st.ID == stepID })
+						})
+					},
+					OnReorderStep: func(from, to int) {
+						updateSnap(func(sn *Snapshot) {
+							sn.Steps = reorderSlice(sn.Steps, from, to)
+						})
+					},
+					OnSelectStep: func(stepID string) {
+						updateSnap(func(sn *Snapshot) { sn.SelectedStepID = stepID })
+					},
+					OnKeepPlanning: func() { keepCount++ },
+					OnApprove:      func() { approveCount++ },
+				},
 			})
 		})
 	}, 560, 560)
@@ -312,12 +311,11 @@ func TestAgentPlanSuggestedStreamRevealWashAndZeroCPUSettle(t *testing.T) {
 	})
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-				Card(Options{
-					Key:      "suggest-plan",
-					Snapshot: func() Snapshot { return *snapSig.Get() },
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+			Card(Options{
+				Key:      "suggest-plan",
+				Snapshot: func() Snapshot { return *snapSig.Get() },
 			})
 		})
 	}, 520, 400)

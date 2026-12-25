@@ -114,7 +114,6 @@ func CommandMenu(spec CommandMenuSpec) {
 
 func renderCommandMenu(spec CommandMenuSpec) {
 	r := theme.Reader()
-	scope := theme.CaptureScope()
 	gate := spec.PointerGate
 	if gate == nil {
 		gate = NewPointerHoverGate()
@@ -185,12 +184,12 @@ func renderCommandMenu(spec CommandMenuSpec) {
 			}
 		},
 		Body: func(ui.Element) {
-			renderCommandMenuBodyHost(r, scope, spec, gate, scrollState)
+			renderCommandMenuBodyHost(r, spec, gate, scrollState)
 		},
 	})
 }
 
-func renderCommandMenuBodyHost(r ui.Reader[theme.Palette], scope func(func()), spec CommandMenuSpec, gate *PointerHoverGate, scrollState *ui.ScrollState) {
+func renderCommandMenuBodyHost(r ui.Reader[theme.Palette], spec CommandMenuSpec, gate *PointerHoverGate, scrollState *ui.ScrollState) {
 	overflowing := ui.NewMemo(func() bool { return scrollState.MaxY() > 0.5 })
 	readItems := func() []CommandMenuItem {
 		if spec.Items != nil {
@@ -214,14 +213,14 @@ func renderCommandMenuBodyHost(r ui.Reader[theme.Palette], scope func(func()), s
 
 	ui.Column().Key(spec.Key+"-list").Style(s.Width(s.Fill), s.Padding(CommandMenuPadY, 0)).Children(func() {
 		if !hasContent {
-			renderCommandMenuList(r, scope, spec, nil, "", "", gate, overflowing)
+			renderCommandMenuList(r, spec, nil, "", "", gate, overflowing)
 			return
 		}
 		contentRev := ui.NewMemo(func() uint64 {
 			return commandMenuContentHash(readItems(), readQuery(), readEmpty())
 		})
 		ui.DynamicOn(contentRev.Get, func(uint64) {
-			renderCommandMenuList(r, scope, spec, ui.Untrack(readItems), ui.Untrack(readQuery), ui.Untrack(readEmpty), gate, overflowing)
+			renderCommandMenuList(r, spec, ui.Untrack(readItems), ui.Untrack(readQuery), ui.Untrack(readEmpty), gate, overflowing)
 		})
 	})
 }
@@ -274,7 +273,6 @@ func commandMenuContentHash(items []CommandMenuItem, query, emptyText string) ui
 
 func renderCommandMenuList(
 	r ui.Reader[theme.Palette],
-	scope func(func()),
 	spec CommandMenuSpec,
 	items []CommandMenuItem,
 	query, emptyText string,
@@ -282,7 +280,7 @@ func renderCommandMenuList(
 	overflowing *ui.Memo[bool],
 ) {
 	if len(items) == 0 {
-		scope(func() { MenuEmpty(emptyText) })
+		MenuEmpty(emptyText)
 		return
 	}
 	activeFn := spec.Active

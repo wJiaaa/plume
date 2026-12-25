@@ -116,7 +116,8 @@ func TestBrowserPanelTabsSwitchCloseDormantWakeupAndDedup(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 700, 720)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -176,7 +177,8 @@ func TestBrowserPanelAgentLockBottomStopPillAndTakeover(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 680, 760)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -237,7 +239,8 @@ func TestBrowserPanelCrossOriginApprovalAndHostGesture(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 720, 760)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -306,7 +309,8 @@ func TestBrowserPanelPopupWritebackCrashRecoveryAndPopoutSync(t *testing.T) {
 	pal := theme.Compute(true, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 720, 760)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -384,7 +388,8 @@ func TestBrowserPanelEdgeCasesSchemeBlockSessionDeleteStaleEventAndFallback(t *t
 	pal.Reduced = true
 	mZH := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() { BuildPanel(v, deps) })
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 680, 720)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
@@ -442,7 +447,10 @@ func TestBrowserPanelUnavailableCrashBlankTabAndAgentLockInspect(t *testing.T) {
 	})
 	v1, deps1 := h1.buildView("ext:plume.browser:browser-panel", "sess-u", "main", 1, false, nil, nil)
 	deps1.WebViewAvailable = func() bool { return false }
-	tt1 := ui.NewTester(func() { theme.With(pal, func() { BuildPanel(v1, deps1) }) }, 680, 720)
+	tt1 := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v1, deps1)
+	}, 680, 720)
 	tt1.SetLocale("zh-Hans")
 	tt1.Frame()
 	tt1.Frame()
@@ -456,7 +464,10 @@ func TestBrowserPanelUnavailableCrashBlankTabAndAgentLockInspect(t *testing.T) {
 		Tabs: []pluginapi.BrowserTabView{{ID: "tab-c", URL: "https://example.com", Title: "Crashed", ActiveForUser: true, Loaded: true, IsCrashed: true}},
 	})
 	v2, deps2 := h2.buildView("ext:plume.browser:browser-panel", "sess-c", "main", 1, false, nil, nil)
-	tt2 := ui.NewTester(func() { theme.With(pal, func() { BuildPanel(v2, deps2) }) }, 680, 720)
+	tt2 := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v2, deps2)
+	}, 680, 720)
 	tt2.SetLocale("zh-Hans")
 	tt2.Frame()
 	tt2.Frame()
@@ -470,7 +481,10 @@ func TestBrowserPanelUnavailableCrashBlankTabAndAgentLockInspect(t *testing.T) {
 		Tabs: []pluginapi.BrowserTabView{{ID: "tab-i", URL: "https://example.com/a", Title: "Page A", ActiveForUser: true, Loaded: true}},
 	})
 	v3, deps3 := h3.buildView("ext:plume.browser:browser-panel", "sess-i", "main", 1, false, nil, nil)
-	tt3 := ui.NewTester(func() { theme.With(pal, func() { BuildPanel(v3, deps3) }) }, 680, 720)
+	tt3 := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v3, deps3)
+	}, 680, 720)
 	tt3.SetLocale("zh-Hans")
 	tt3.Frame()
 	tt3.Frame()
@@ -519,7 +533,10 @@ func TestBrowserPanelBookmarksAsyncOrdering(t *testing.T) {
 		baseEmptyCall(method, args, done)
 	}
 
-	ttEmpty := ui.NewTester(func() { theme.With(pal, func() { BuildPanel(vEmpty, depsEmpty) }) }, 720, 720)
+	ttEmpty := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(vEmpty, depsEmpty)
+	}, 720, 720)
 	ttEmpty.SetLocale("zh-Hans")
 	ttEmpty.Frame()
 	ttEmpty.Frame()
@@ -558,7 +575,10 @@ func TestBrowserPanelBookmarksAsyncOrdering(t *testing.T) {
 		},
 	})
 	vTab, depsTab := hTab.buildView("ext:plume.browser:browser-panel", "sess-bm-tab", "main", 1, false, nil, nil)
-	ttTab := ui.NewTester(func() { theme.With(pal, func() { BuildPanel(vTab, depsTab) }) }, 720, 720)
+	ttTab := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(vTab, depsTab)
+	}, 720, 720)
 	ttTab.SetLocale("zh-Hans")
 	ttTab.Frame()
 	ttTab.Frame()

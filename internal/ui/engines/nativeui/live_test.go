@@ -196,10 +196,9 @@ func TestRenderLiveThresholdKeepPreviousAndMotionOnce(t *testing.T) {
 	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 	mountOnce := func(expectAnim bool, name string) {
 		mtt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				box := ui.Box().Style(s.Width(100), s.Height(30))
-				attachNodeEnterMotion(box, "0", tr, theme.Reader(), false)
-			})
+			theme.Bind(theme.StaticReader(pal))
+			box := ui.Box().Style(s.Width(100), s.Height(30))
+			attachNodeEnterMotion(box, "0", tr, theme.Reader(), false)
 		}, 160, 80)
 		defer mtt.Close()
 		mtt.Frame()

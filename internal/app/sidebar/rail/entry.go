@@ -27,7 +27,7 @@ const (
 	shortcutRowSlotHeight = float32(32)
 )
 
-var shortcutRowMotionAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0}, NonMotion: true}
+var shortcutRowMotionAnim = ui.Animation{Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0}}
 
 func clamp01(v float32) float32 { return min(float32(1), max(float32(0), v)) }
 

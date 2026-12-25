@@ -394,7 +394,7 @@ func (a *view) buildAskOptionRow(
 				)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
-						ui.Text(o.Label).Style(s.FontSize(theme.FontBody), s.LineHeight(1.38), s.TextColor(palInk(pal)), s.Dynamic(func() s.Attr {
+						ui.Text(o.Label).Style(s.FontSize(theme.FontBody), s.LineHeight(1.38), s.TextColor(s.Palette.Text), s.Dynamic(func() s.Attr {
 							if pickedMemo.Get() {
 								return s.FontWeight(theme.WeightMedium)
 							}
@@ -526,7 +526,7 @@ func (a *view) buildAskCustomRow(
 					Children: func(_ primitive.InteractiveState) {
 						ui.Icon(icons.CornerDownLeft).Style(
 							s.Width(13), s.Height(13),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+							s.TextColor(s.Palette.Background),
 						)
 					},
 				})

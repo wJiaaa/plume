@@ -30,11 +30,10 @@ const (
 
 type planBadgeColors struct{ fg, bg, dot s.Color }
 
-// planReactiveColors 聚合详情视图高频响应式语义单色，消除跨文件重复 theme.ColorOf 样板。
+// planReactiveColors 聚合详情视图高频响应式扩展单色，消除跨文件重复 theme.ColorOf 样板。
 type planReactiveColors struct {
-	pal                                   ui.Reader[theme.Palette]
-	ink, inkMuted, inkFaint               func() s.Color
-	accent, accentDim, violet, danger, ok func() s.Color
+	pal                                 ui.Reader[theme.Palette]
+	inkFaint, accent, accentDim, violet func() s.Color
 }
 
 func newPlanReactiveColors() planReactiveColors {
@@ -42,14 +41,10 @@ func newPlanReactiveColors() planReactiveColors {
 	c := func(fn func(theme.Palette) s.Color) func() s.Color { return theme.ColorOf(pal, fn) }
 	return planReactiveColors{
 		pal:       pal,
-		ink:       c(func(p theme.Palette) s.Color { return p.Ink }),
-		inkMuted:  c(func(p theme.Palette) s.Color { return p.InkMuted }),
 		inkFaint:  c(func(p theme.Palette) s.Color { return p.InkFaint }),
 		accent:    c(func(p theme.Palette) s.Color { return p.Accent }),
 		accentDim: c(func(p theme.Palette) s.Color { return p.AccentDim }),
 		violet:    c(func(p theme.Palette) s.Color { return p.Violet }),
-		danger:    c(func(p theme.Palette) s.Color { return p.Danger }),
-		ok:        c(func(p theme.Palette) s.Color { return p.Ok }),
 	}
 }
 
@@ -284,7 +279,7 @@ func planSectionHeading(titleFn func() string, badge string, right func()) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6), s.MinWidth(0)).Children(func() {
 		ui.Text(titleFn).Style(
 			s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		if badge != "" {
 			ui.Text(badge).Style(
@@ -326,7 +321,7 @@ func planFileRowInDir(key, path, cwd string, onOpen func(string), onRemove func(
 			ui.Icon(icons.FileCode).Style(s.Width(12.5), s.Height(12.5), s.TextColor(icoCol), s.NoShrink(true))
 			ui.Text(base).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-				s.TextColor(rc.ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 			)
 			if dirHint != "" {
 				ui.Text(dirHint).Style(

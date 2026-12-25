@@ -137,8 +137,6 @@ func buildSpawnFallbackModelTrigger(
 			isMax: idx == len(opts)-1,
 		}
 	})
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:      key + "-fallback",
 		Label:    modelLbl,
@@ -160,7 +158,7 @@ func buildSpawnFallbackModelTrigger(
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.MinWidth(0)).Children(func() {
 				ui.Text(modelLbl).Style(
-					s.FontSize(theme.FontControl), s.TextColor(inkCol),
+					s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 				if len(opts) > 1 {
@@ -171,10 +169,10 @@ func buildSpawnFallbackModelTrigger(
 							func() bool { return effMemo.Get().isMax },
 						)
 						ui.Text(func() string { return effMemo.Get().lbl }).Style(
-							s.FontSize(theme.FontCaption), s.SingleLine(true), s.TextColor(mutedCol),
+							s.FontSize(theme.FontCaption), s.SingleLine(true), s.TextColor(s.Palette.TextMuted),
 						)
 					})
-					ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(mutedCol))
+					ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(s.Palette.TextMuted))
 				}
 			})
 		},

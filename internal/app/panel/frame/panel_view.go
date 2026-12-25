@@ -139,7 +139,6 @@ func (c *Controller) isFluidMediaTab(ref statewf.PanelTabRef) bool {
 // 正文容器实时跟随面板宽度排布，仅对终端等重排敏感视图按需冻结至过渡结束。
 func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 	pal := theme.Reader()
-	shellBg := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })
 	readF := func(fn func() float32) float32 {
 		if fn != nil {
 			return fn()
@@ -202,7 +201,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			}
 		})
 		shellAttrs := []s.Attr{
-			s.Height(s.Fill), s.Align(s.Stretch), s.Background(shellBg), s.Overflow(s.Clip),
+			s.Height(s.Fill), s.Align(s.Stretch), s.Background(s.Palette.Background), s.Overflow(s.Clip),
 			s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }), s.NoShrink(true),
 			s.Dynamic(func() s.Attr {
 				if b := metricsMemo.Get().borderLeft; b > 0 {
@@ -264,7 +263,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 				return [2]bool{c.isFluidMediaTab(tab), isBuiltinPanelKind(state.PanelTabKind(tab.Kind))}
 			})
 			body := ui.Column().Key("panel-body").Style(
-				s.Height(s.Fill), s.Background(shellBg),
+				s.Height(s.Fill), s.Background(s.Palette.Background),
 				s.Dynamic(func() s.Attr {
 					m := metricsMemo.Get()
 					if m.panelProgress < 0.999 && bodyModeMemo.Get()[0] {

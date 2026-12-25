@@ -30,9 +30,7 @@ func buildOfferDecisionBar(r ui.Reader[theme.Palette], spec offerCardSpec) {
 		})
 	}
 
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	faintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	shellCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })
 	isDisabled := func() bool { return spec.disabledFn != nil && spec.disabledFn() }
 
 	ui.Row().Key(spec.key+"-actions").Style(
@@ -63,7 +61,7 @@ func buildOfferDecisionBar(r ui.Reader[theme.Palette], spec offerCardSpec) {
 				ui.Text(textOfferOpenNew).Style(
 					s.FontSize(theme.FontControl),
 					s.FontWeight(theme.WeightMedium),
-					s.TextColor(shellCol),
+					s.TextColor(s.Palette.Background),
 					s.SingleLine(true),
 				)
 			},
@@ -113,7 +111,7 @@ func buildOfferDecisionBar(r ui.Reader[theme.Palette], spec offerCardSpec) {
 						ui.Text(textOfferNeverAsk).Style(
 							s.FontSize(theme.FontControl),
 							s.FontWeight(theme.WeightMedium),
-							s.TextColor(inkCol),
+							s.TextColor(s.Palette.Text),
 						)
 						ui.Text(textOfferNeverTip).Style(
 							s.FontSize(theme.FontLabel),
@@ -134,7 +132,6 @@ func buildOfferStaySplitButton(
 	anchorOut *ui.Element,
 	isDisabled func() bool,
 ) {
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	partHoverStyle := func(activeFn func() bool) s.Attr {
 		return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			if isDisabled() {
@@ -190,7 +187,7 @@ func buildOfferStaySplitButton(
 				ui.Text(textOfferStayHere).Style(
 					s.FontSize(theme.FontControl),
 					s.FontWeight(theme.WeightMedium),
-					s.TextColor(inkCol),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true),
 				)
 			},
@@ -199,7 +196,7 @@ func buildOfferStaySplitButton(
 			s.Width(1),
 			s.Margin(6, 0, 6, 0),
 			s.NoShrink(true),
-			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Line })),
+			s.Background(s.Palette.Border),
 		)
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:         spec.key + "-stay-more",

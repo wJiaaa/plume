@@ -227,7 +227,7 @@ func dynamicDimAttr(rd ui.Reader[float32], apply func(float32) s.Attr) s.Attr {
 }
 
 func (p *panelController) buildRoot() {
-	rootAttrs := []s.Attr{s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(palShell(p.r)), s.Overflow(s.Clip)}
+	rootAttrs := []s.Attr{s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(s.Palette.Background), s.Overflow(s.Clip)}
 	if p.v.Width != nil {
 		rootAttrs = append(rootAttrs, dynamicDimAttr(p.v.Width, func(v float32) s.Attr { return s.Width(v) }))
 	}
@@ -260,7 +260,7 @@ func (p *panelController) buildSingleAgentHeader() {
 
 	row := ui.Row().Key(hdrKey).Style(
 		s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space8, theme.Space10),
-		s.Gap(theme.Space10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLine(p.r)),
+		s.Gap(theme.Space10), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	)
 	row.OnHover(hdrHover.Set)
 	row.Children(func() {
@@ -285,7 +285,7 @@ func (p *panelController) buildSingleAgentHeader() {
 			ui.Row().Style(s.Width(s.Fill), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				ui.Text(func() string { return snapMemo.Get().Title }).Key(hdrKey+"-title").Style(
 					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(palInk(p.r)), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+					s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 				)
 				buildTintedPill(p.r, hdrKey+"-badge", nil, theme.FontMicro, func() string { return snapMemo.Get().Badge },
 					func(cur theme.Palette) (s.Color, s.Color) {
@@ -388,7 +388,7 @@ func (p *panelController) buildErrorBanner() {
 			}),
 		).Children(func() {
 			buildSmallIcon(icons.TriangleAlert, 13, palDanger(p.r))
-			ui.Text(func() string { return p.errorSig.Get() }).Style(s.FontSize(theme.FontLabel), s.TextColor(palDanger(p.r)), s.Grow(1), s.MinWidth(0))
+			ui.Text(func() string { return p.errorSig.Get() }).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0))
 			action.IconButton(action.IconSpec{
 				Key: p.viewKey + "-err-dismiss", Icon: icons.Close, Size: 20, IconSize: 11, ShrinkZero: true,
 				Label: locales.CommonDismissToast, Tooltip: locales.CommonDismissToast, OnClick: func() { p.errorSig.Set("") },
@@ -421,10 +421,10 @@ func (p *panelController) buildTopBanners() {
 					}
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 						if title := strings.TrimSpace(b.Title); title != "" {
-							ui.Text(title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(p.r)))
+							ui.Text(title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 						}
 						if txt := strings.TrimSpace(b.Text); txt != "" {
-							ui.Text(txt).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(palMuted(p.r)))
+							ui.Text(txt).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted))
 						}
 					})
 				})

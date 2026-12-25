@@ -383,9 +383,7 @@ func BuildTurnMetaInline(
 				s.Width(1),
 				s.Height(11),
 				s.NoShrink(true),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Background(cur.Line)
-				}),
+				s.Background(s.Palette.Border),
 			)
 		}
 		if hasMetrics {

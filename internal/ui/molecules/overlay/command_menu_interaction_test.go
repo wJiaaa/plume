@@ -50,26 +50,25 @@ func TestCommandMenuHoverFollowAndKeyboardLock(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24)).Children(func() {
 			ui.Spacer()
 			ui.ButtonBase().Key("composer-anchor").Style(s.Width(s.Fill), s.Height(48)).Label("输入框").Ref(&anchor)
 		})
 		ui.Dynamic(func() {
-			theme.With(p, func() {
-				CommandMenu(CommandMenuSpec{
-					Key:         "test-cmd-hover",
-					Anchor:      anchor,
-					Width:       CommandMenuDefaultWidth,
-					HeaderTitle: "命令",
-					FooterHints: "↑↓ 选择 · Tab/Enter 确认",
-					ShowGroups:  true,
-					Items:       func() []CommandMenuItem { return items },
-					Active:      func() int { return activeSig.Get() },
-					OnHover: func(idx int) {
-						activeSig.Set(idx)
-					},
-				})
+			CommandMenu(CommandMenuSpec{
+				Key:         "test-cmd-hover",
+				Anchor:      anchor,
+				Width:       CommandMenuDefaultWidth,
+				HeaderTitle: "命令",
+				FooterHints: "↑↓ 选择 · Tab/Enter 确认",
+				ShowGroups:  true,
+				Items:       func() []CommandMenuItem { return items },
+				Active:      func() int { return activeSig.Get() },
+				OnHover: func(idx int) {
+					activeSig.Set(idx)
+				},
 			})
 		})
 	}, 760, 520)

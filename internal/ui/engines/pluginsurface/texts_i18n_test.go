@@ -92,11 +92,10 @@ func TestPluginsurfaceTextResolverDynamicLocaleSwitch(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		p := testPalette(false)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Gap(theme.Space8)).Children(func() {
-				st.BuildSurfaceCard(cardSurf)
-				st.BuildNativeSettings("com.acme.i18n")
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Gap(theme.Space8)).Children(func() {
+			st.BuildSurfaceCard(cardSurf)
+			st.BuildNativeSettings("com.acme.i18n")
 		})
 	}, 1100, 1200)
 	defer tt.Close()
@@ -171,10 +170,9 @@ func TestSecretInputPasswordRevealAndDynamicLocaleSwitch(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		p := testPalette(false)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				st.BuildNativeSettings("com.acme.secret")
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			st.BuildNativeSettings("com.acme.secret")
 		})
 	}, 720, 420)
 	defer tt.Close()

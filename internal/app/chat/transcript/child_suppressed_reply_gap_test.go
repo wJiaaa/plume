@@ -92,6 +92,7 @@ func TestChildSuppressedLongReplyNoBlankGapAndToolToggleRestores(t *testing.T) {
 
 	p := kit.PlumePalette(true, s.Hex("#3b82f6"), 0)
 	tt := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, nil, childPane)
 	}, 760, 720)

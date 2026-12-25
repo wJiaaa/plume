@@ -34,7 +34,7 @@ func (c *startPageController) build(r ui.Reader[theme.Palette], uiCtx *ui.Contex
 	}
 	emptyHost := ui.Box().Key("browser-empty-host-"+p.PanelKey).Style(
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 	)
 	hostSize := emptyHost.Size()
 	availHFn := func() float32 {
@@ -432,7 +432,7 @@ func (c *startPageController) buildSearchCapsule(
 					})
 					ui.Icon(icons.ChevronDown).Style(
 						s.Width(11), s.Height(11), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			},
@@ -582,7 +582,7 @@ func (c *startPageController) buildEngineSwitcherPopover(r ui.Reader[theme.Palet
 									})
 								})
 								ui.Text(panelLocFn(locales.Messages.BrowserStartEngineAdd)).Style(s.FontSize(theme.FontMicro), s.SingleLine(true),
-									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+									s.TextColor(s.Palette.TextMuted))
 							})
 						},
 					})

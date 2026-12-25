@@ -58,7 +58,6 @@ func renderCommandMenuName(r ui.Reader[theme.Palette], item CommandMenuItem, que
 		boxAttrs = []s.Attr{s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)}
 	}
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	accentCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	ui.Box().Style(boxAttrs...).Children(func() {
 		segs, _ := matchHighlightSegments(item.Name, query)
@@ -69,12 +68,12 @@ func renderCommandMenuName(r ui.Reader[theme.Palette], item CommandMenuItem, que
 				)
 			}
 			for _, seg := range segs {
-				col := inkCol
+				colAttr := s.TextColor(s.Palette.Text)
 				if seg.matched {
-					col = accentCol
+					colAttr = s.TextColor(accentCol)
 				}
 				ui.Text(seg.text).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(col),
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), colAttr,
 				)
 			}
 		}).Style(s.SingleLine(true), s.Ellipsis("…"))

@@ -222,10 +222,7 @@ func attachDeliveryPreviewCard(
 		if ctrl.isBlocked(f.Path) {
 			return
 		}
-		// 因为 PreviewCardBase 回调在弹层展开时延迟执行，所以通过 ctx.inScope 重入挂载期的局部 theme.With 作用域。
-		ctx.inScope(func() {
-			buildDeliveryDiffPopoverPanel(ctx, panel, row, idx, f, openSig)
-		})
+		buildDeliveryDiffPopoverPanel(ctx, panel, row, idx, f, openSig)
 	}, ui.PreviewCardOptions{
 		Placement: ui.Placement{
 			Side:       ui.SideTop,
@@ -396,8 +393,8 @@ func buildDeliveryDiffPopoverPanel(
 				s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
 				s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
 			).Children(func() {
-				buildDeliveryFileName(pal, f.DisplayPath, ctx.detailSize)
-				buildDeliveryCounts(pal, f.Added, f.Removed, ctx.captionSize)
+				buildDeliveryFileName(f.DisplayPath, ctx.detailSize)
+				buildDeliveryCounts(f.Added, f.Removed, ctx.captionSize)
 				if ctx.host.RequestDeliveryUndo != nil {
 					tipFn := func() string {
 						if !f.CanUndo && f.UndoReason != "" {
@@ -531,7 +528,7 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 			msgFn = func() string { return locales.GitDiffBinarySized(szText) }
 		}
 		ui.Box().Key("delivery-pop-img-bin-"+turnKey).Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			ui.Text(msgFn).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
+			ui.Text(msgFn).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 		})
 		return
 	}
@@ -553,9 +550,9 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 				meta += kit.FormatByteSize(bytes)
 			}
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
+				ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				if meta != "" {
-					ui.Text(meta).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(pal)))
+					ui.Text(meta).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted))
 				}
 			})
 			if bmp != nil {
@@ -564,7 +561,7 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 					ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.MaxWidth(s.Fill), s.MaxHeight(216))
 				})
 			} else {
-				ui.Text(locales.GitP8ImageEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
+				ui.Text(locales.GitP8ImageEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			}
 		})
 	}
@@ -578,32 +575,32 @@ func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *s
 	})
 }
 
-// buildDeliveryFileName 渲染「dir/」(InkMuted) +「name」(Ink) 紧密拼接的单行路径，
-// 由调用方透传响应式色板 Reader，避免懒挂载折叠子树脱出局部 theme.With 作用域。
-func buildDeliveryFileName(pal ui.Reader[theme.Palette], displayPath string, fontSize float32) {
+// buildDeliveryFileName 渲染「dir/」(TextMuted) +「name」(Text) 紧密拼接的单行路径，
+// 通过原生 s.Palette.* 自动继承外层或局部 theme.ThemedBox 作用域主题。
+func buildDeliveryFileName(displayPath string, fontSize float32) {
 	dir, name := splitFileDisplay(displayPath)
 	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Overflow(s.Clip)).Children(func() {
 		if dir != "" {
-			ui.Text(dir+"/").Style(s.FontSize(fontSize), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(0))
+			ui.Text(dir+"/").Style(s.FontSize(fontSize), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(0))
 		} else {
-			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(name).Style(s.FontSize(fontSize), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
 	})
 }
 
-// buildDeliveryCounts 渲染界面字体 + tnum 的 +added / −removed 统计，显式沿用调用方色板 Reader，
+// buildDeliveryCounts 渲染界面字体 + tnum 的 +added / −removed 统计，
 // 并与工具胶囊保持一致：仅在数值大于 0 时显示，省略 0 值噪声。
-func buildDeliveryCounts(pal ui.Reader[theme.Palette], added, removed int, fontSize float32) {
+func buildDeliveryCounts(added, removed int, fontSize float32) {
 	if added <= 0 && removed <= 0 {
 		return
 	}
 	ui.Row().Style(s.Shrink(0), s.Align(s.Center), s.Gap(5)).Children(func() {
 		if added > 0 {
-			ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(palOk(pal)), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("+%d", added)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Success), s.SingleLine(true))
 		}
 		if removed > 0 {
-			ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(palDanger(pal)), s.SingleLine(true))
+			ui.Text(fmt.Sprintf("−%d", removed)).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), s.TextColor(s.Palette.Danger), s.SingleLine(true))
 		}
 	})
 }

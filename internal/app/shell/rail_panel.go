@@ -187,7 +187,7 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 	a.buildStageBodySlot(palRes, vs.stageW, freeze, veil, func() {
 		ui.Box().Key("plugin-rail-page-"+railID).Style(
 			s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
-			s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+			s.Background(s.Palette.Background),
 		).Children(func() { a.extUI.BuildRailPage(railID, 0, 0) })
 	})
 	a.buildRailBorrowedPanel(vs)
@@ -260,7 +260,7 @@ func (a *app) buildTSXRailKeepAliveHost(palRes ui.Reader[theme.Palette], vs *she
 				ui.For(keptMemo, func(id string) string { return id }, func(railID string) {
 					ui.Box().Key("plugin-rail-page-"+railID).Style(
 						s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
-						s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
+						s.Background(s.Palette.Background),
 					).Hidden(func() bool {
 						return activeTSXPage.Get() != railID
 					}).Children(func() {

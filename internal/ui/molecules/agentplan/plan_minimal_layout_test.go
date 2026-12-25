@@ -172,22 +172,21 @@ func TestPlanActiveGlideNeverCollidesWithTimerAndDetailsEntry(t *testing.T) {
 	var openedDetail int
 	var selectedID string
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
-				Card(Options{
-					Key:      "glide-timer-card",
-					Snapshot: func() Snapshot { return snap },
-					Labels: func() Labels {
-						return Labels{
-							PlanTitle:  "计划",
-							OpenDetail: "详情",
-						}
-					},
-					Callbacks: Callbacks{
-						OnOpenDetail: func() { openedDetail++ },
-						OnSelectStep: func(id string) { selectedID = id },
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12)).Children(func() {
+			Card(Options{
+				Key:      "glide-timer-card",
+				Snapshot: func() Snapshot { return snap },
+				Labels: func() Labels {
+					return Labels{
+						PlanTitle:  "计划",
+						OpenDetail: "详情",
+					}
+				},
+				Callbacks: Callbacks{
+					OnOpenDetail: func() { openedDetail++ },
+					OnSelectStep: func(id string) { selectedID = id },
+				},
 			})
 		})
 	}, 310, 320)
@@ -254,16 +253,15 @@ func TestPlanFlatStepListNoInlineSubstepsAndNoTitleClipping(t *testing.T) {
 
 	var pickedID string
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-				Card(Options{
-					Key:         "plan-flat-steps",
-					ScrollState: scrollSt,
-					Snapshot:    func() Snapshot { return snap },
-					Callbacks: Callbacks{
-						OnSelectStep: func(id string) { pickedID = id },
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+			Card(Options{
+				Key:         "plan-flat-steps",
+				ScrollState: scrollSt,
+				Snapshot:    func() Snapshot { return snap },
+				Callbacks: Callbacks{
+					OnSelectStep: func(id string) { pickedID = id },
+				},
 			})
 		})
 	}, 520, 480)

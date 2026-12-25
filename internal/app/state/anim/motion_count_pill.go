@@ -42,9 +42,8 @@ func CountPill(spec CountPillSpec) ui.Element {
 
 	pillScale := ui.NewAnimated(float32(1), ui.Animation{Duration: motion.DurationPillRoll, Ease: EasePlumeOut})
 	rollProg := ui.NewAnimated(float32(1), ui.Animation{
-		Duration:  motion.DurationPillRoll,
-		Ease:      EasePlumeOut,
-		NonMotion: true,
+		Duration: motion.DurationPillRoll,
+		Ease:     EasePlumeOut,
 	})
 	rollDir := ui.NewSignal(float32(1))
 
@@ -84,7 +83,7 @@ func CountPill(spec CountPillSpec) ui.Element {
 		rollProg.Play([]ui.Keyframe{
 			{At: 0, Value: 0},
 			{At: motion.DurationPillRoll, Value: 1, Ease: EasePlumeOut},
-		}, ui.KeyframeOptions{NonMotion: true})
+		})
 	})
 
 	box := ui.Row()

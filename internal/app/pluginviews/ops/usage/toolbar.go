@@ -117,11 +117,11 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 				Children: func(_ primitive.InteractiveState) {
 					ui.Icon(icons.ListFilter).Style(
 						s.Width(12.5), s.Height(12.5), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 					ui.Text(provLabelFn).Style(
 						s.FontSize(theme.FontSmall), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					action.DropdownChevron(
 						"usage-provider-chev",
@@ -192,7 +192,6 @@ type providerOption struct {
 }
 
 func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
-	scopedPal, hasScoped := theme.Scoped()
 	m := anchor.MenuBase(st.providerMenuOpenSig)
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
@@ -248,14 +247,7 @@ func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
 		})
 	}
 
-	m.Popup(func(panel ui.Element) {
-		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
-		if hasScoped {
-			theme.With(scopedPal, func() { renderPopup(panel) })
-			return
-		}
-		renderPopup(panel)
-	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
+	m.Popup(renderPopup, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 }
 
 const customDateDebounceDelay = 300 * time.Millisecond

@@ -44,10 +44,9 @@ func TestReadingPagePresetsDraftAndPreview(t *testing.T) {
 	tt := ui.NewTester(func() {
 		pal := theme.Compute(false, theme.AccentBlue, 0.55)
 		pal.Reduced = true
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(16)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(16)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 920, 1200)
 	defer tt.Close()
@@ -203,10 +202,9 @@ func TestReadingPageDumpQASnapshots(t *testing.T) {
 			},
 		}
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(20)).Children(func() {
-					BuildPage(m, st, host)
-				})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(20)).Children(func() {
+				BuildPage(m, st, host)
 			})
 		}, 920, float32(h))
 		defer tt.Close()

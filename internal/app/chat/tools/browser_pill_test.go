@@ -156,10 +156,9 @@ func TestBrowserToolGroupRendersOpenBrowserActionButton(t *testing.T) {
 	pal.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-				BuildToolGroupFor(a, host, sv, a.Composer.Panes.Primary, "grp-b1", members, true)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+			BuildToolGroupFor(a, host, sv, a.Composer.Panes.Primary, "grp-b1", members, true)
 		})
 	}, 720, 240)
 	tester.SetLocale("zh-Hans")

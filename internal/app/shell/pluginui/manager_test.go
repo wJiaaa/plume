@@ -17,6 +17,7 @@ import (
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -431,10 +432,12 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 		!strings.Contains(darkCSS, "--plume-success:") || !strings.Contains(darkCSS, "--plume-radius-card:") {
 		t.Fatalf("BuildPaletteCSS missing required tokens")
 	}
-	theme.With(dark, func() {
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(dark))
 		mgr.SyncTheme()
 		mgr.SyncTheme()
-	})
+	}, 100, 100)
+	tt.Close()
 	if (*created)[0].evalCount() != 1 || (*created)[1].evalCount() != 1 {
 		t.Fatalf("expected deduplicated single theme eval, got %d/%d", (*created)[0].evalCount(), (*created)[1].evalCount())
 	}
@@ -693,9 +696,11 @@ func TestExternalUIAdapterZeroOutputAndDualLayerSlots(t *testing.T) {
 func TestCreateIsolatedWebViewOmitsAboutBlankAndLocksNavigation(t *testing.T) {
 	mgr, _, created := newTestHarness(t)
 	darkPal := theme.Compute(true, s.Color{}, 0.5)
-	theme.With(darkPal, func() {
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(darkPal))
 		mgr.SyncTheme()
-	})
+	}, 100, 100)
+	tt.Close()
 
 	_, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
 		PluginID: "com.plumeai.codex", SurfaceID: "ext:com.plumeai.codex:codex-settings",

@@ -245,10 +245,9 @@ func TestAnimatedIconHoverMotionAndReducedMode(t *testing.T) {
 			hoveredRed := ui.NewSignal(false)
 			ttReduced := ui.NewTester(func() {
 				c := ui.Current()
+				theme.Bind(theme.StaticReader(pRed))
 				c.Root().Style(s.Background(pRed.Shell), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					theme.With(pRed, func() {
-						AnimatedIcon("anim-red-"+tc.name, tc.icon, 24, pRed.Ink, hoveredRed)
-					})
+					AnimatedIcon("anim-red-"+tc.name, tc.icon, 24, pRed.Ink, hoveredRed)
 				})
 			}, 64, 64)
 			ttReduced.Frame()
@@ -405,10 +404,9 @@ func TestAnimatedIconNamedBoolAndNilReaders(t *testing.T) {
 	renderOne := func(build func()) *image.RGBA {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
-			})
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
 		}, 64, 64)
 		defer tt.Close()
 		tt.Frame()

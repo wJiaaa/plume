@@ -32,11 +32,10 @@ func TestTranscriptReplyRevealGateFastTailWaiterAndUnmountRelease(t *testing.T) 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 720, 420)
 	defer tt.Close()
@@ -110,12 +109,11 @@ func TestTranscriptReplyRevealGateReleasesWaiterOnUnmount(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Show(mountedSig.Get, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildTranscript(a, &Host{}, sv)
-				})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Show(mountedSig.Get, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildTranscript(a, &Host{}, sv)
 			})
 		})
 	}, 720, 420)
@@ -161,11 +159,10 @@ func TestTranscriptReplyRevealGateFastTailSettlesWithoutDoneOrTools(t *testing.T
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.With(p, func() {
-			c.Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildTranscript(a, &Host{}, sv)
-			})
+		theme.Bind(theme.StaticReader(p))
+		c.Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildTranscript(a, &Host{}, sv)
 		})
 	}, 720, 420)
 	defer tt.Close()
@@ -228,11 +225,10 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 		tt := ui.NewTester(func() {
 			c := ui.Current()
-			theme.With(p, func() {
-				c.Root().Style(s.Background(p.Shell))
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-					BuildTranscript(a, &Host{}, sv)
-				})
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildTranscript(a, &Host{}, sv)
 			})
 		}, 720, 420)
 		defer tt.Close()
@@ -300,12 +296,11 @@ func TestTranscriptReplyRevealGateFirstFrameBeforeMountAndListUnmount(t *testing
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 		tt := ui.NewTester(func() {
 			c := ui.Current()
-			theme.With(p, func() {
-				c.Root().Style(s.Background(p.Shell))
-				ui.Show(mountedSig.Get, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-						BuildTranscript(a, &Host{}, sv)
-					})
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Show(mountedSig.Get, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildTranscript(a, &Host{}, sv)
 				})
 			})
 		}, 720, 420)

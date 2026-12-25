@@ -1455,48 +1455,74 @@ func TestScopeSwitcherShrinksBeforeActiveTabOnRightChrome(t *testing.T) {
 				assertPanelHeaderRequiredControls(t, h, "windows/group/w=900", true)
 			}
 
-			// 4. 开合与最大化逐帧检查（windows）：宽度单调连续无反转无突跳。
+			// 4. 开合与最大化逐帧检查（windows）：面板滑行单调平滑，切换器与页签区宽度单调无反转、单帧变化不超过面板宽增量。
 			if prof.name == "windows" {
 				h.tester.Resize(1240, 760)
 				h.app.Prefs.ReduceMotion = "off"
+				h.app.SyncSettingsSignals()
 				h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 				h.settle()
 				checkMotion := func(name string, trigger func()) {
 					trigger()
-					var sws, tls []float32
+					type widthSample struct {
+						panelW float32
+						val    float32
+					}
+					var pws []float32
+					var sws, tls []widthSample
 					for range 45 {
 						pumpHarnessUpdates(h)
 						h.tester.Frame()
+						pw := h.panelRect().W
+						pws = append(pws, pw)
 						if sCur, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel()); ok && sCur.Bounds.W > 0.5 {
-							sws = append(sws, sCur.Bounds.W)
+							sws = append(sws, widthSample{panelW: pw, val: sCur.Bounds.W})
 						}
 						if tCur, ok := h.tester.AccessByRole(ui.RoleTabList, m.PanelTabListLabel()); ok && tCur.Bounds.W > 0.5 {
-							tls = append(tls, tCur.Bounds.W)
+							tls = append(tls, widthSample{panelW: pw, val: tCur.Bounds.W})
 						}
 					}
-					checkMonotonicWidth := func(label string, vals []float32) {
-						if len(vals) < 2 {
+					// 先校验面板自身 300ms 弹簧滑行确实发生多帧动画且单帧无突跳（避免退化为减动效单帧瞬切而空过）。
+					pLo, pHi := pws[0], pws[0]
+					for _, w := range pws[1:] {
+						pLo, pHi = min(pLo, w), max(pHi, w)
+					}
+					pSpan := pHi - pLo
+					if pSpan < 1 {
+						t.Errorf("%s: 面板宽未发生动画变化 (span=%.2f)", name, pSpan)
+					} else {
+						for i := 1; i < len(pws); i++ {
+							dp := float32(math.Abs(float64(pws[i] - pws[i-1])))
+							if dp > pSpan*0.24+1.5 {
+								t.Errorf("%s: panel 宽度单帧跳变 %.2f -> %.2f (span=%.2f)", name, pws[i-1], pws[i], pSpan)
+							}
+						}
+					}
+					checkMonotonicWidth := func(label string, samples []widthSample) {
+						if len(samples) < 2 {
 							return
 						}
-						lo, hi := vals[0], vals[0]
-						for _, v := range vals[1:] {
-							lo, hi = min(lo, v), max(hi, v)
+						lo, hi := samples[0].val, samples[0].val
+						for _, s := range samples[1:] {
+							lo, hi = min(lo, s.val), max(hi, s.val)
 						}
 						span := hi - lo
 						if span < 1 {
 							return
 						}
 						dir := float32(1)
-						if vals[len(vals)-1]-vals[0] < 0 {
+						if samples[len(samples)-1].val-samples[0].val < 0 {
 							dir = -1
 						}
-						for i := 1; i < len(vals); i++ {
-							dv := vals[i] - vals[i-1]
+						for i := 1; i < len(samples); i++ {
+							dv := samples[i].val - samples[i-1].val
 							if dv*dir < -0.75 {
-								t.Errorf("%s: %s 宽度反转 prev=%.2f cur=%.2f (span=%.2f)", name, label, vals[i-1], vals[i], span)
+								t.Errorf("%s: %s 宽度反转 prev=%.2f cur=%.2f (span=%.2f)", name, label, samples[i-1].val, samples[i].val, span)
 							}
-							if float32(math.Abs(float64(dv))) > span*0.24+1.5 {
-								t.Errorf("%s: %s 宽度单帧跳变 %.2f -> %.2f (span=%.2f)", name, label, vals[i-1], vals[i], span)
+							// 切换器与页签区按优先级分段分配面板可用宽，单帧合法增减上限为当帧面板宽度变化量（同步骤 2 拖拽不变量）。
+							dPanel := float32(math.Abs(float64(samples[i].panelW - samples[i-1].panelW)))
+							if float32(math.Abs(float64(dv))) > dPanel+2.0 {
+								t.Errorf("%s: %s 宽度单帧跳变超过面板增量 %.2f -> %.2f (dPanel=%.2f, span=%.2f)", name, label, samples[i-1].val, samples[i].val, dPanel, span)
 							}
 						}
 					}

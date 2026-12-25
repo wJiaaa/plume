@@ -361,8 +361,6 @@ func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog) {
 	ss := a.app.SettingsSignals()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	iconMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })
 	query := ui.NewSignal("")
 	total := func() int {
@@ -403,9 +401,9 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 				ui.Column().Style(s.Width(s.Fill), s.NoShrink(true), s.Gap(theme.Space4)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 						ui.Icon(icons.Lock).Style(s.Width(16), s.Height(16), s.TextColor(iconMuted), s.NoShrink(true))
-						ui.Text(m.SettingsAlwaysAllowTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+						ui.Text(m.SettingsAlwaysAllowTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 					})
-					ui.Text(m.SettingsAlwaysAllowDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkMuted))
+					ui.Text(m.SettingsAlwaysAllowDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted))
 				})
 				ui.Show(func() bool {
 					if query.Get() != "" || total() >= alwaysAllowSearchMin {
@@ -471,7 +469,6 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 
 func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func()) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	grants := a.alwaysAllowGrants()
 	ownerName := a.alwaysAllowOwnerNamer(m)
@@ -494,7 +491,7 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func(
 		}
 		// 因为列表高度在搜索时被保住，所以空状态撑满这块区域并居中，不贴在顶上留一大片空白。
 		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(theme.Space24, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(empty).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMuted))
+			ui.Text(empty).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted))
 		})
 		return
 	}
@@ -509,7 +506,7 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func(
 			}
 			ui.Column().Key("always-allow-group-"+strconv.Itoa(kind)).Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space4, theme.Space4, theme.Space4)).Children(func() {
-					ui.Text(titles[kind]).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted))
+					ui.Text(titles[kind]).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted))
 					ui.Text(strconv.Itoa(len(items))).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 				})
 				// 行键取授权本身（插件 + 主题），撤销一条后下一条不会顶替它的键，串用悬停与提示状态。
@@ -523,7 +520,6 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func(
 
 func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView, hold func()) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	iconMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12), s.Padding(theme.Space6, theme.Space4)).Children(func() {
@@ -538,7 +534,7 @@ func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView,
 			theme.AttachTooltip(text, v.full, theme.TooltipTop)
 		}
 		text.Children(func() {
-			title := ui.Text(v.title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"))
+			title := ui.Text(v.title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"))
 			if v.mono {
 				title.Style(s.Font("monospace"), s.FontSize(theme.FontSmall))
 			}

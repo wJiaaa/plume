@@ -88,7 +88,6 @@ type navOverflowSpec struct {
 
 func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	spec := overlay.PopoverSpec{
 		Key:       cfg.Key,
 		Anchor:    cfg.Anchor,
@@ -136,12 +135,12 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 						).Children(func() { kit.AnimatedIconGroup(rowKey+"-ic", it.Icon, 15, s.Color{}) })
 						ui.Text(it.Title).Style(
 							s.FontSize(theme.FontControl), s.FontWeight(weight),
-							s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+							s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 						if it.BadgeCount > 0 {
 							buildShortcutBadgePill(rowKey+"-badge", it.BadgeCount, it.BadgeDanger)
 						} else if active {
-							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(ink))
+							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Text))
 						}
 					})
 				})
@@ -291,7 +290,7 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 			return 1
 		}
 		return 0
-	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return a.app.ReduceMotion() || r.Get().Reduced })
+	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut}, func() bool { return a.app.ReduceMotion() || r.Get().Reduced })
 
 	shell.Children(func() {
 		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{

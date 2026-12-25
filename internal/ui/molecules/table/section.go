@@ -100,10 +100,10 @@ func ReactiveSettingRow(titleFn, detailFn func() string, control func()) {
 
 // ReactiveSettingRowWithIcon 渲染带行首 Lucide 图标的响应式设置标准行。
 func ReactiveSettingRowWithIcon(icon *ui.SVG, titleFn, detailFn func() string, control func()) {
-	r := theme.Reader()
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Row().Style(settingLeadStyle).Children(func() {
 			if icon != nil {
+				r := theme.Reader()
 				ui.Box().Style(settingRowIconWrapStyle).Children(func() {
 					ui.Icon(icon).Style(
 						s.Width(16), s.Height(16),
@@ -116,7 +116,7 @@ func ReactiveSettingRowWithIcon(icon *ui.SVG, titleFn, detailFn func() string, c
 					ui.Text(titleFn).Style(settingTitleBaseStyle, s.TextColor(s.Palette.Text))
 				}
 				if detailFn != nil {
-					ui.Text(detailFn).Style(settingDetailBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Selectable()
+					ui.Text(detailFn).Style(settingDetailBaseStyle, s.TextColor(s.Palette.TextMuted)).Selectable()
 				}
 			})
 		})

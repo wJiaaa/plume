@@ -304,7 +304,7 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item stateplugin
 			svg, mono := resolveRailMeterVisualIcon(item.IconName, item.Icon)
 			attrs := []s.Attr{s.Width(iconSize), s.Height(iconSize), s.NoShrink(true)}
 			if mono {
-				attrs = append(attrs, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+				attrs = append(attrs, s.TextColor(s.Palette.Text))
 			}
 			if item.Disabled {
 				attrs = append(attrs, s.Opacity(0.45))

@@ -1,0 +1,495 @@
+// theme_transitions_ast.go.tmpl 是 Plume 全仓基于 Go AST 的主题切换同步性与过渡封装门禁工具源码。
+// 由 scripts/ci/check-theme-transitions.sh 经 scripts/ci/lib/run_ast_checker.sh 编译执行，
+// 替代旧版 Python 单行正则 check_theme_transitions.py，精确对齐 MyGo beta.16 的 ui.Animate 与 ui.AnimateColorTo 语义。
+//
+// 扫描范围：仓库根 *.go + internal/app/** + internal/ui/** 的手写生产 .go 文件（排除 internal/ui/tokens/theme/**、*_test.go 与生成文件）。
+//
+// 5 条精确规则（T1–T5）：
+//
+//	T1 禁止裸调旧 Transition(...) 以及不安全的 ui.Animate(...)（排除 internal/ui/tokens/motion/** 与独立 markdown/view_inline.go）：
+//	   - 放行 ui.Animate(nil) 与静态显式非颜色/非阴影字面量 &ui.Transition{..., Pose/Opacity/Radius/Position/Size/Width/Height/ClipInset: true}；
+//	   - 拦截全零属性 ui.Transition{}（MyGo 会默认开启含 Colors/Shadow 的全量绘制过渡）、Colors: true、Shadow: true 与非常量变量传入 ui.Animate(v)。
+//	T2 禁止裸调 Element.Cache()（明暗渐变期逐帧重建离屏纹理）。
+//	T3 禁止裸调 ui.AnimateColorTo(...)（零白名单）及非 Palette 接收者的 Element.AnimateColor(...)，统一经 theme.AnimateColorTo / theme.ColorOf / s.Palette.*。
+//	T4 禁止使用 p/b.P/pal/palette.Dark（或 .dark）布尔硬切颜色/透明度，请改用连续 DarkMix 与 theme.Lerp。
+//	T5 禁止已废弃按压旁路 LivePressMotion/LivePressMotionState/ApplyPressMotion，以及除 clickable_box.go 外的裸 s.Pressed/GroupPressed(...s.Scale(...))。
+package main
+
+import (
+	"bytes"
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+const mygoUIImportPath = "github.com/egoist/mygo/ui"
+
+var mygoStyleImportPaths = map[string]bool{
+	"github.com/egoist/mygo/style":    true,
+	"github.com/egoist/mygo/ui/style": true,
+}
+
+var skipDirs = map[string]bool{
+	".git":         true,
+	".mygo":        true,
+	"build":        true,
+	"node_modules": true,
+	"vendor":       true,
+	".agents":      true,
+	".claude":      true,
+	"testdata":     true,
+}
+
+var allowedAnimateVarFiles = map[string]bool{
+	"internal/ui/engines/markdown/view_inline.go": true,
+}
+
+var allowedPressedScaleFiles = map[string]bool{
+	"internal/ui/atoms/primitive/clickable_box.go": true,
+}
+
+var safeTransitionProps = map[string]bool{
+	"Opacity":   true,
+	"Radius":    true,
+	"Pose":      true,
+	"Position":  true,
+	"Size":      true,
+	"Width":     true,
+	"Height":    true,
+	"ClipInset": true,
+}
+
+var legacyPressMotionNames = map[string]bool{
+	"LivePressMotion":      true,
+	"LivePressMotionState": true,
+	"ApplyPressMotion":     true,
+}
+
+var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
+
+type violation struct {
+	rel  string
+	line int
+	msg  string
+}
+
+type importCtx struct {
+	uiAliases    map[string]bool
+	dotUI        bool
+	styleAliases map[string]bool
+}
+
+func isGeneratedGoFile(src []byte) bool {
+	for _, rawLine := range bytes.Split(src, []byte("\n")) {
+		line := strings.TrimRight(string(rawLine), "\r")
+		if reGenerated.MatchString(line) {
+			return true
+		}
+		if strings.HasPrefix(line, "package ") {
+			return false
+		}
+	}
+	return false
+}
+
+func collectImportCtx(f *ast.File) importCtx {
+	ctx := importCtx{
+		uiAliases:    make(map[string]bool),
+		styleAliases: make(map[string]bool),
+	}
+	for _, spec := range f.Imports {
+		pathVal, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			continue
+		}
+		alias := ""
+		if spec.Name != nil {
+			alias = spec.Name.Name
+		}
+		if alias == "_" {
+			continue
+		}
+		switch {
+		case pathVal == mygoUIImportPath:
+			if alias == "." {
+				ctx.dotUI = true
+			} else if alias != "" {
+				ctx.uiAliases[alias] = true
+			} else {
+				ctx.uiAliases["ui"] = true
+			}
+		case mygoStyleImportPaths[pathVal]:
+			if alias != "" && alias != "." {
+				ctx.styleAliases[alias] = true
+			} else {
+				ctx.styleAliases["style"] = true
+			}
+		}
+	}
+	return ctx
+}
+
+func isUIIdent(expr ast.Expr, name string, imp importCtx) bool {
+	switch x := expr.(type) {
+	case *ast.SelectorExpr:
+		id, ok := x.X.(*ast.Ident)
+		return ok && imp.uiAliases[id.Name] && x.Sel.Name == name
+	case *ast.Ident:
+		return imp.dotUI && x.Name == name
+	}
+	return false
+}
+
+func isStyleSelector(expr ast.Expr, name string, imp importCtx) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != name {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && (imp.styleAliases[id.Name] || id.Name == "s" || id.Name == "style")
+}
+
+func isBoolFalse(expr ast.Expr) bool {
+	if p, ok := expr.(*ast.ParenExpr); ok {
+		return isBoolFalse(p.X)
+	}
+	id, ok := expr.(*ast.Ident)
+	return ok && id.Name == "false"
+}
+
+func isBoolTrue(expr ast.Expr) bool {
+	if p, ok := expr.(*ast.ParenExpr); ok {
+		return isBoolTrue(p.X)
+	}
+	id, ok := expr.(*ast.Ident)
+	return ok && id.Name == "true"
+}
+
+func isAllowedPaletteReceiver(expr ast.Expr) bool {
+	switch x := expr.(type) {
+	case *ast.Ident:
+		return x.Name == "p" || x.Name == "pal" || x.Name == "palette"
+	case *ast.SelectorExpr:
+		if id, ok := x.X.(*ast.Ident); ok && id.Name == "b" && x.Sel.Name == "P" {
+			return true
+		}
+	}
+	return false
+}
+
+func containsStyleScale(node ast.Node, imp importCtx) bool {
+	found := false
+	ast.Inspect(node, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if isStyleSelector(call.Fun, "Scale", imp) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func validateUIAnimateArg(arg ast.Expr, imp importCtx) string {
+	// 1. 放行 ui.Animate(nil)
+	if p, ok := arg.(*ast.ParenExpr); ok {
+		return validateUIAnimateArg(p.X, imp)
+	}
+	if id, ok := arg.(*ast.Ident); ok && id.Name == "nil" {
+		return ""
+	}
+	// 2. 允许静态显式 &ui.Transition{...} 或 ui.Transition{...}（且仅限安全非颜色/非阴影开关）
+	expr := arg
+	if u, ok := expr.(*ast.UnaryExpr); ok && u.Op == token.AND {
+		expr = u.X
+	}
+	lit, ok := expr.(*ast.CompositeLit)
+	if !ok || !isUIIdent(lit.Type, "Transition", imp) {
+		return "T1 禁止将非常量变量或动态表达式直接传入 ui.Animate(...)，请统一经 theme.MotionAttr / theme.ApplyMotion 或显式安全的 &ui.Transition{..., Pose/Opacity: true}（取消过渡请用 ui.Animate(nil)）"
+	}
+
+	hasSafeProp := false
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			return "T1 ui.Transition 字面量必须使用具名字段并显式限定安全过渡开关（禁止位置初始化导致隐式开启 Colors/Shadow）"
+		}
+		k, ok := kv.Key.(*ast.Ident)
+		if !ok {
+			continue
+		}
+		switch k.Name {
+		case "Colors":
+			if !isBoolFalse(kv.Value) {
+				return "T1 禁止在裸 ui.Animate(&ui.Transition{Colors: ...}) 中开启 Colors 过渡（会与全局换肤插值叠加滞后），请改用 theme.HoverAttr / theme.LiveHover / theme.MotionAttr"
+			}
+		case "Shadow":
+			if !isBoolFalse(kv.Value) {
+				return "T1 禁止在裸 ui.Animate(&ui.Transition{Shadow: ...}) 中开启 Shadow 过渡（会与全局换肤插值叠加滞后），请改用 theme.MotionAttr / theme.ApplyMotion"
+			}
+		default:
+			if safeTransitionProps[k.Name] && isBoolTrue(kv.Value) {
+				hasSafeProp = true
+			}
+		}
+	}
+	if !hasSafeProp {
+		return "T1 禁止向 ui.Animate 传入未开启任何安全开关的 ui.Transition{}（MyGo 会把全零属性解释为开启含 Colors/Shadow 的全量绘制过渡），请显式指定 Pose/Opacity 等安全开关或改用 ui.Animate(nil)"
+	}
+	return ""
+}
+
+func checkFile(root, full string) (skippedGen bool, out []violation, err error) {
+	src, rerr := os.ReadFile(full)
+	if rerr != nil {
+		return false, nil, rerr
+	}
+	if isGeneratedGoFile(src) {
+		return true, nil, nil
+	}
+	fset := token.NewFileSet()
+	f, perr := parser.ParseFile(fset, full, src, 0)
+	if perr != nil {
+		return false, nil, fmt.Errorf("%s: %w", full, perr)
+	}
+
+	relRaw, _ := filepath.Rel(root, full)
+	rel := filepath.ToSlash(relRaw)
+	imp := collectImportCtx(f)
+	inMotionPkg := rel == "internal/ui/tokens/motion" || strings.HasPrefix(rel, "internal/ui/tokens/motion/")
+	allowAnimateVar := inMotionPkg || allowedAnimateVarFiles[rel]
+	allowPressedScale := allowedPressedScaleFiles[rel]
+
+	add := func(pos token.Pos, msg string) {
+		out = append(out, violation{
+			rel:  rel,
+			line: fset.Position(pos).Line,
+			msg:  msg,
+		})
+	}
+
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.SelectorExpr:
+			// T4: 禁止 p/b.P/pal/palette.Dark / .dark 布尔硬切
+			if (x.Sel.Name == "Dark" || x.Sel.Name == "dark") && isAllowedPaletteReceiver(x.X) {
+				add(x.Pos(), "T4 禁止使用 p.Dark 布尔硬切颜色/透明度，请使用连续 cur.DarkMix 与 theme.Lerp")
+			}
+
+		case *ast.CallExpr:
+			// T1a: 禁止旧版 .Transition(...) / s.Transition(...) / 裸 Transition(...)
+			switch fn := x.Fun.(type) {
+			case *ast.SelectorExpr:
+				switch fn.Sel.Name {
+				case "Transition":
+					add(x.Pos(), "T1 禁止裸调 Transition(...)，请改用 theme.HoverAttr / theme.HoverOf / theme.LiveHover / theme.MotionAttr / theme.ApplyMotion")
+				case "Cache":
+					if len(x.Args) == 0 {
+						add(x.Pos(), "T2 禁止裸调 Element.Cache()（明暗渐变期逐帧重建离屏纹理），请由主题安全封装或直接 GPU 绘制替代")
+					}
+				case "AnimateColor":
+					if !isAllowedPaletteReceiver(fn.X) {
+						add(x.Pos(), "T3 禁止裸调 Element.AnimateColor(...)，请改用 theme.AnimateColorTo 或响应式 theme.ColorOf / s.Palette.*")
+					}
+				default:
+					if legacyPressMotionNames[fn.Sel.Name] {
+						add(x.Pos(), "T5 禁止使用已废弃按压旁路 LivePressMotion/ApplyPressMotion，请统一经 primitive.ClickableBoxSpec.PressScale 受控单轨配置")
+					}
+				}
+			case *ast.Ident:
+				switch fn.Name {
+				case "Transition":
+					add(x.Pos(), "T1 禁止裸调 Transition(...)，请改用 theme.HoverAttr / theme.HoverOf / theme.LiveHover / theme.MotionAttr / theme.ApplyMotion")
+				case "Cache":
+					if len(x.Args) == 0 {
+						add(x.Pos(), "T2 禁止裸调 Cache()（明暗渐变期逐帧重建离屏纹理），请由主题安全封装或直接 GPU 绘制替代")
+					}
+				case "AnimateColor":
+					add(x.Pos(), "T3 禁止裸调 AnimateColor(...)，请改用 theme.AnimateColorTo 或响应式 theme.ColorOf / s.Palette.*")
+				default:
+					if legacyPressMotionNames[fn.Name] {
+						add(x.Pos(), "T5 禁止使用已废弃按压旁路 LivePressMotion/ApplyPressMotion，请统一经 primitive.ClickableBoxSpec.PressScale 受控单轨配置")
+					}
+				}
+			}
+
+			// T1b: 检查 MyGo beta.16 ui.Animate(...)
+			if !allowAnimateVar && isUIIdent(x.Fun, "Animate", imp) && len(x.Args) == 1 {
+				if msg := validateUIAnimateArg(x.Args[0], imp); msg != "" {
+					add(x.Pos(), msg)
+				}
+			}
+
+			// T3b: 检查 MyGo beta.16 裸 ui.AnimateColorTo(...)
+			if isUIIdent(x.Fun, "AnimateColorTo", imp) {
+				add(x.Pos(), "T3 禁止裸调 ui.AnimateColorTo(...)（换肤渐变期易产生颜色滞后），请统一改用 theme.AnimateColorTo(pal, ...) 或响应式 theme.ColorOf / s.Palette.*")
+			}
+
+			// T5b: 禁止在 ClickableBox 之外裸写 s.Pressed/GroupPressed(...s.Scale(...))
+			if !allowPressedScale && (isStyleSelector(x.Fun, "Pressed", imp) || isStyleSelector(x.Fun, "GroupPressed", imp)) {
+				for _, arg := range x.Args {
+					if containsStyleScale(arg, imp) {
+						add(x.Pos(), "T5 禁止在 ClickableBox 外裸写 s.Pressed/GroupPressed(...s.Scale(...))，请统一经 primitive.ClickableBoxSpec.PressScale 受控单轨配置")
+						break
+					}
+				}
+			}
+		}
+		return true
+	})
+
+	return false, out, nil
+}
+
+func collectUIFiles(root string) ([]string, error) {
+	var files []string
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !e.IsDir() && strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+			files = append(files, filepath.Join(root, name))
+		}
+	}
+	for _, sub := range []string{"internal/app", "internal/ui"} {
+		uiRoot := filepath.Join(root, filepath.FromSlash(sub))
+		st, serr := os.Stat(uiRoot)
+		if serr != nil || !st.IsDir() {
+			continue
+		}
+		werr := filepath.WalkDir(uiRoot, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if skipDirs[d.Name()] {
+					return filepath.SkipDir
+				}
+				relDir, _ := filepath.Rel(root, path)
+				relDir = filepath.ToSlash(relDir)
+				if relDir == "internal/ui/tokens/theme" || strings.HasPrefix(relDir, "internal/ui/tokens/theme/") {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			name := d.Name()
+			if strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") {
+				files = append(files, path)
+			}
+			return nil
+		})
+		if werr != nil {
+			return nil, werr
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func main() {
+	rootFlag := flag.String("root", ".", "仓库根目录")
+	flag.Parse()
+
+	root, err := filepath.Abs(*rootFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 无法解析根目录 %s: %v\n", *rootFlag, err)
+		os.Exit(2)
+	}
+	files, err := collectUIFiles(root)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "FAIL: 扫描 UI 文件失败：%v\n", err)
+		os.Exit(1)
+	}
+	if len(files) == 0 {
+		fmt.Fprintf(os.Stderr, "FAIL: %s 下未发现 UI 生产 Go 文件（拒绝空扫描误绿）\n", root)
+		os.Exit(1)
+	}
+
+	type fileRes struct {
+		skipped    bool
+		violations []violation
+		err        error
+	}
+	results := make([]fileRes, len(files))
+	workers := runtime.NumCPU()
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	var wg sync.WaitGroup
+	ch := make(chan int, len(files))
+	for i := range files {
+		ch <- i
+	}
+	close(ch)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range ch {
+				sk, v, ferr := checkFile(root, files[idx])
+				results[idx] = fileRes{skipped: sk, violations: v, err: ferr}
+			}
+		}()
+	}
+	wg.Wait()
+
+	checked := 0
+	skipped := 0
+	var all []violation
+	for _, r := range results {
+		if r.err != nil {
+			fmt.Fprintf(os.Stderr, "FAIL: Go AST 解析失败：%v\n", r.err)
+			os.Exit(1)
+		}
+		if r.skipped {
+			skipped++
+			continue
+		}
+		checked++
+		all = append(all, r.violations...)
+	}
+
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].rel != all[j].rel {
+			return all[i].rel < all[j].rel
+		}
+		if all[i].line != all[j].line {
+			return all[i].line < all[j].line
+		}
+		return all[i].msg < all[j].msg
+	})
+
+	if len(all) > 0 {
+		for _, v := range all {
+			fmt.Fprintf(os.Stderr, "FAIL: %s:%d: %s\n", v.rel, v.line, v.msg)
+		}
+		fmt.Fprintf(os.Stderr, "check-theme-transitions: 共发现 %d 处违反主题过渡同步封装约束的问题。\n", len(all))
+		os.Exit(1)
+	}
+
+	fmt.Printf("OK  check-theme-transitions: 已用 Go AST 检查 %d 个 UI 生产文件（跳过 %d 个生成文件），零非法 ui.Animate/AnimateColorTo/Cache/Pressed(Scale) 与零 p.Dark 硬切。\n", checked, skipped)
+}

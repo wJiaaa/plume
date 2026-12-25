@@ -56,14 +56,13 @@ func buildExpandableDiagNotice(
 	title string, items []skills.SkillDiagnostic, openPtr *bool, openSig *ui.Signal[bool],
 ) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8, theme.Space6, theme.Space12), s.Gap(theme.Space4),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(toneFn(cur).Alpha(0.09))) }),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Icon(icon).Style(s.Width(14), s.Height(14), s.TextColor(theme.ColorOf(r, toneFn)), s.NoShrink(true))
-			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0))
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0))
 			action.Button(action.ButtonSpec{
 				Key:  key + "-toggle",
 				Tone: action.ToneGhost,
@@ -84,7 +83,7 @@ func buildExpandableDiagNotice(
 			for i, d := range items {
 				ui.Row().Key(fmt.Sprintf("%s-item-%d", key, i)).Style(s.Width(s.Fill), s.Padding(2, 0, 2, 22)).Children(func() {
 					ui.Textf("%s — %s", d.Path, skillProblemText(d)).
-						Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+						Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 				})
 			}
 		})
@@ -96,7 +95,6 @@ func buildSkillConflictsSection(
 	conflicts []skills.ConflictGroup, ic Icons,
 ) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	openFn := sig.ConflictsOpen.Get
 
 	box := ui.Column().Key("ext-skill-conflicts").Style(
@@ -128,7 +126,7 @@ func buildSkillConflictsSection(
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Icon(ic.Chevron).Style(
-						s.Width(13), s.Height(13), s.TextColor(inkMuted), s.NoShrink(true),
+						s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 						s.Rotate(func() float32 {
 							if openFn() {
 								return 90
@@ -137,7 +135,7 @@ func buildSkillConflictsSection(
 						}),
 					)
 					ui.Textf("%d 组%s", len(conflicts), locales.ExtConflictSection()).
-						Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(inkMuted))
+						Style(s.FontSize(theme.FontSmall), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(s.Palette.TextMuted))
 				})
 			},
 		})
@@ -154,8 +152,6 @@ func buildShadowedConflictCard(
 	r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost,
 	grp skills.ConflictGroup,
 ) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("ext-conflict-card-"+grp.Name).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1),
@@ -164,14 +160,16 @@ func buildShadowedConflictCard(
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(grp.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(ink))
+			ui.Text(grp.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightSemibold)), s.TextColor(s.Palette.Text))
 			display.Badge(display.BadgeSpec{
 				Text: locales.ExtConflictWinner,
 				Tone: display.BadgeSuccess,
 				Dot:  true,
 			})
-			ui.Text(scopeLabelSkill(grp.Winner.Scope, grp.Winner.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
-			ui.Text(grp.Winner.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Text(scopeLabelSkill(grp.Winner.Scope, grp.Winner.Origin)).Style(
+				s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(s.Palette.Text),
+			)
+			ui.Text(grp.Winner.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
 
 		for _, sh := range grp.Shadowed {
@@ -193,7 +191,9 @@ func buildShadowedConflictCard(
 						Text: locales.ExtConflictShadowed,
 						Tone: display.BadgeWarning,
 					})
-					ui.Text(scopeLabelSkill(shadowed.Scope, shadowed.Origin)).Style(s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink))
+					ui.Text(scopeLabelSkill(shadowed.Scope, shadowed.Origin)).Style(
+						s.FontSize(theme.FontCaption), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(s.Palette.Text),
+					)
 					ui.Text(shadowed.Path).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 
 					action.Button(action.ButtonSpec{
@@ -259,7 +259,7 @@ func buildConflictDiffLines(r ui.Reader[theme.Palette], diff *stateext.SkillConf
 		return
 	}
 	if diff.LoadError != "" {
-		ui.Text("读取对比内容失败："+diff.LoadError).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
+		ui.Text("读取对比内容失败："+diff.LoadError).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		return
 	}
 	ui.Column().Key("ext-conflict-diff-box-"+diff.Shadowed.Path).Style(
@@ -269,7 +269,7 @@ func buildConflictDiffLines(r ui.Reader[theme.Palette], diff *stateext.SkillConf
 		}),
 	).Children(func() {
 		if len(diff.Lines) == 0 {
-			ui.Text("两份 SKILL.md 内容完全一致。").Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+			ui.Text("两份 SKILL.md 内容完全一致。").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			return
 		}
 		limit := min(len(diff.Lines), 60)

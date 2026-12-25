@@ -125,7 +125,7 @@ func buildPluginSourceBar(m locales.Messages, st *State) {
 				)
 				ui.Text(m.SettingsReadingSourceRowTitle()).Style(
 					s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 			ui.DynamicOn(st.skinRevSig.Get, func(uint64) {
@@ -189,8 +189,6 @@ func buildPluginPresetChip(st *State, r ui.Reader[theme.Palette], ext appearance
 
 func buildControlsBody(m locales.Messages, st *State) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 
 	followSig := ui.NewSignal(st.prefSig.Peek().Source == prefs.MarkdownSkin)
@@ -222,7 +220,7 @@ func buildControlsBody(m locales.Messages, st *State) {
 				}
 				t, _, _ := presetMeta(m, snap.Preset, false)
 				return t
-			}).Style(s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.25), s.TextColor(ink))
+			}).Style(s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.25), s.TextColor(s.Palette.Text))
 
 			ui.Text(func() string {
 				_ = st.skinRevSig.Get()
@@ -245,13 +243,13 @@ func buildControlsBody(m locales.Messages, st *State) {
 				}
 				_, d, _ := presetMeta(m, snap.Preset, false)
 				return d
-			}).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(inkMuted))
+			}).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 
 			ui.Row().Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
 				form.Switch("reading-follow-skin-switch", m.SettingsReadingFollowSkin(), followSig, func(on bool) {
 					st.SetFollowSkin(on)
 				})
-				ui.Text(m.SettingsReadingFollowSkin()).Style(s.FontSize(12), s.TextColor(inkMuted))
+				ui.Text(m.SettingsReadingFollowSkin()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
 			})
 
 			ui.Show(func() bool {

@@ -28,10 +28,9 @@ func TestTopToolbarOrderAndSearchClick(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildTopToolbarForPage(a, h, 82, 40, true, nil)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildTopToolbarForPage(a, h, 82, 40, true, nil)
 	}, 420, 80)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -72,10 +71,9 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebar(a, h, 248, 1, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebar(a, h, 248, 1, 40)
 	}, 320, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -141,10 +139,9 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebar(a, h, 248, 1, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebar(a, h, 248, 1, 40)
 	}, 1200, 600)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -181,10 +178,9 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 
 	// 3. 窄窗抽屉同样渲染自定义侧栏。
 	drawerTester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.WindowBg))
-			BuildSidebarDrawer(a, h, 40)
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		BuildSidebarDrawer(a, h, 40)
 	}, 520, 600)
 	drawerTester.SetLocale("zh-Hans")
 	drawerTester.Frame()

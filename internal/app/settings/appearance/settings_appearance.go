@@ -68,7 +68,6 @@ func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
 		return
 	}
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	ui.Row().Key("settings-skin-banner").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(10, 12), s.GapX(10), s.GapY(8),
 		s.Align(s.Center), s.BorderWidth(1),
@@ -78,7 +77,7 @@ func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
 	).Children(func() {
 		ui.Icon(icons.Palette).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
 		ui.Text(m.SkinStudioAppearanceBanner(k.skinName)).Style(
-			s.FontSize(12.5), s.TextColor(ink), s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
+			s.FontSize(12.5), s.TextColor(s.Palette.Text), s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
 		)
 		kit.SettingsButton("settings-skin-restore", m.SkinStudioRestore(), func() {
 			a.applySkinStudioID(nil)
@@ -219,7 +218,6 @@ func (a *view) buildTypographySection(m locales.Messages, diffLabels, widthLabel
 
 func (a *view) buildMotionSection(m locales.Messages, runStyleLabels []string) {
 	ss := a.app.SettingsSignals()
-	r := theme.Reader()
 	kit.SettingsSectionBlock(m.SettingsAppearanceMotionGroup(), func() {
 		kit.SettingsRowIcon(icons.Activity, m.SettingsRunningIndicatorTitle(), m.SettingsRunningIndicatorDetail(), func() {
 			runSig := watchFineSignal(ss.RunningIndicator, func() int {
@@ -256,7 +254,7 @@ func (a *view) buildMotionSection(m locales.Messages, runStyleLabels []string) {
 					}
 				}).Style(
 					s.FontSize(12), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 				kit.SettingsButton("appearance-open-motion", m.SettingsAppearanceMotionEntryAction(), func() {
 					a.app.OpenSettings(state.SecMotion)

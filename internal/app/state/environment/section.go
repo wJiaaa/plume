@@ -216,7 +216,7 @@ func attachSectionReveal(el ui.Element, reduced bool) {
 	if reduced {
 		return
 	}
-	spec := ui.Animation{Duration: CardSectionRevealDur, Ease: theme.EasePlumeOut, NonMotion: true}
+	spec := ui.Animation{Duration: CardSectionRevealDur, Ease: theme.EasePlumeOut}
 	prog := ui.NewAnimated(float32(0), spec)
 	prog.Animate(1, spec)
 	el.Style(
@@ -330,8 +330,7 @@ func BuildCardLive(st *State, spec CardLiveSpec) {
 	})
 
 	heightSpring := ui.Animation{
-		Spring:    ui.SpringOptions{Duration: CardHeightSpringDur, Bounce: 0},
-		NonMotion: true,
+		Spring: ui.SpringOptions{Duration: CardHeightSpringDur, Bounce: 0},
 	}
 	heightAnim := ui.NewAnimated(float32(0), heightSpring)
 	heightReady := ui.NewSignal(false)

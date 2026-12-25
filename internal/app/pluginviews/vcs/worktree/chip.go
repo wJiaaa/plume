@@ -474,21 +474,17 @@ func (st *chipViewState) buildCreateFailedPopover(r ui.Reader[theme.Palette]) {
 				if k.errText == "" {
 					return
 				}
-				warning := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
-				danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-				ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-				inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 				inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Gap(6)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-						ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warning), s.NoShrink(true))
+						ui.Icon(icons.CircleAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 						ui.Text(wtLocFn(locales.Messages.WtFailedTitle)).Style(
-							s.FontSize(k.uiSize), s.TextColor(ink), s.SingleLine(true),
+							s.FontSize(k.uiSize), s.TextColor(s.Palette.Text), s.SingleLine(true),
 						)
 					})
 					ui.Text(wtLocFn(locales.Messages.WtFailedDetail)).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(inkMuted),
+						s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 					)
 					ui.Box().Style(s.Width(s.Fill), s.MaxHeight(68), s.Overflow(s.Clip)).Children(func() {
 						ui.Text(k.errText).Style(
@@ -497,7 +493,7 @@ func (st *chipViewState) buildCreateFailedPopover(r ui.Reader[theme.Palette]) {
 					})
 					if k.errNote != "" {
 						ui.Text(k.errNote).Style(
-							s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(danger),
+							s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(s.Palette.Danger),
 						)
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(2, 0, 0, 0)).Children(func() {
@@ -526,7 +522,6 @@ func (st *chipViewState) buildWorktreeChip(
 	chipSize := max(float32(12), baseFontSize-1)
 	markSize := max(float32(11), chipSize-1.5)
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:   "wt-chip-" + st.slotKey,
@@ -602,7 +597,7 @@ func (st *chipViewState) buildWorktreeChip(
 						}
 						if conflicted {
 							ui.Icon(icons.CircleAlert).Style(
-								s.Width(12), s.Height(12), s.TextColor(warn), s.NoShrink(true),
+								s.Width(12), s.Height(12), s.TextColor(s.Palette.Warning), s.NoShrink(true),
 							)
 						}
 					})

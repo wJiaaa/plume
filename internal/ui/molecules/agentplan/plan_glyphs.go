@@ -268,7 +268,7 @@ func springCollapseFadeGrad(base s.Color) ui.LinearGradient {
 // springCollapse 使用统一 260ms 临界阻尼弹簧（Bounce: 0）平滑展开/收起列表体、子活动行、历史轨迹、失败详情与 Footer，
 // 收起途中阻断输入并叠加同底色柔化渐隐防文字腰斩，ReduceMotion 时单帧瞬切。
 func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedFn func() bool, surfaceBgFn func(theme.Palette) s.Color, fn func()) {
-	springSpec := ui.Animation{Spring: ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0}, NonMotion: true}
+	springSpec := ui.Animation{Spring: ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0}}
 	grow := theme.AnimateToOrJump(func() float32 {
 		if readOpen() {
 			return 1
@@ -276,7 +276,6 @@ func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedF
 		return 0
 	}, springSpec, reducedFn)
 
-	withScope := theme.CaptureScope()
 	mounted := ui.NewMemo(func() bool { return readOpen() || grow.Get() > 0.005 })
 	ui.Show(mounted, func() {
 		clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
@@ -290,7 +289,7 @@ func springCollapse(key string, pal ui.Reader[theme.Palette], readOpen, reducedF
 			).IgnoreInput(func() bool { return !readOpen() })
 			bodySize = body.Size()
 			if fn != nil {
-				body.Children(func() { withScope(fn) })
+				body.Children(fn)
 			}
 			ui.Show(func() bool {
 				g := grow.Get()

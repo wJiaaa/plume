@@ -83,8 +83,6 @@ func BuildDetailView(
 		return
 	}
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
 	sig, _ := AcquireHubSignals(st)
 	installMemo := ui.NewMemo(func() detailInstallSnap {
 		_ = sig.Rev.Get()
@@ -137,14 +135,14 @@ func BuildDetailView(
 					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {
 						ui.Text(entry.Name).Style(
 							style.FontSize(marketFontHeading), style.FontWeight(style.Weight(theme.WeightSemibold)),
-							style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+							style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
 						)
 						ui.DynamicOn(installMemo.Get, func(cur detailInstallSnap) {
 							buildDetailActionRow(entry, cur, cb)
 						})
 					})
 					if desc := strings.TrimSpace(entry.Description); desc != "" {
-						ui.Text(desc).Style(style.FontSize(marketFontLabel), style.LineHeight(1.5), style.TextColor(inkMuted))
+						ui.Text(desc).Style(style.FontSize(marketFontLabel), style.LineHeight(1.5), style.TextColor(style.Palette.TextMuted))
 					}
 					buildDetailMetaBadges(entry, installMemo, otherLabel, cb)
 				})
@@ -386,7 +384,7 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
 			ui.Text(locales.ExtMarketPermissionsTitle).Style(
 				style.FontSize(marketFontDetail), style.FontWeight(style.Weight(theme.WeightMedium)),
-				style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })),
+				style.TextColor(style.Palette.Text),
 			)
 			if observeAll {
 				display.Badge(display.BadgeSpec{
@@ -421,7 +419,7 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 		if observeAll {
 			ui.Text(locales.ExtMarketObserveAllNotice).Style(
 				style.FontSize(theme.FontCaption),
-				style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Warning })),
+				style.TextColor(style.Palette.Warning),
 			)
 		}
 	})
@@ -475,7 +473,7 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 				return DetailInstalledBannerText(installMemo.Get().activeOrigin)
 			}).Style(
 				style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightMedium)),
-				style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })),
+				style.TextColor(style.Palette.Text),
 			)
 			ui.Spacer()
 			ui.Show(func() bool { return toggleMemo.Get().canToggle }, func() {
@@ -493,7 +491,7 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 				ui.Row().Key("market-detail-enable-wrap").Style(style.Align(style.Center), style.Gap(theme.Space6), style.NoShrink(true)).Children(func() {
 					ui.Text(locales.ExtMarketDetailToggleLabel).Style(
 						style.FontSize(theme.FontCaption),
-						style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })),
+						style.TextColor(style.Palette.TextMuted),
 					)
 					form.Switch("market-detail-enable-switch", locales.ExtMarketDetailToggleLabel, checked, func(on bool) {
 						st.ActionError = ""

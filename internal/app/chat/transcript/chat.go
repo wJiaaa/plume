@@ -74,7 +74,7 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 		s.Grow(1),
 		s.MinWidth(0),
 		s.Height(s.Fill),
-		s.Background(palShell(pal)),
+		s.Background(s.Palette.Background),
 	)
 	cp.PaneHandle = paneEl
 	ui.OnCleanup(func() {

@@ -167,7 +167,6 @@ func computeModelValidation(d *state.ModelEditorModalState, id, ctxRaw, outRaw s
 
 func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uint64], m locales.Messages) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	isSelected := func(level llm.ThinkingEffort) bool {
 		_ = rev.Get()
@@ -180,7 +179,7 @@ func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uin
 	}
 
 	ui.Column().Key("medit-thinking-levels").Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Padding(theme.Space4, theme.Space12)).Children(func() {
-		ui.Text(m.ModelEditorThinkingLevels()).Style(s.FontSize(theme.FontLabel), s.TextColor(ink))
+		ui.Text(m.ModelEditorThinkingLevels()).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.Text))
 		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space4), s.GapY(theme.Space4)).Children(func() {
 			for _, rawLevel := range llm.StandardThinkingLevels {
 				level := rawLevel
@@ -223,7 +222,7 @@ func buildModelThinkingLevels(d *state.ModelEditorModalState, rev *ui.Signal[uin
 						rev.Set(rev.Peek() + 1)
 					},
 					Children: func(_ primitive.InteractiveState) {
-						ui.Text(label).Style(s.FontSize(theme.FontLabel), s.TextColor(ink), s.SingleLine(true))
+						ui.Text(label).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.Text), s.SingleLine(true))
 					},
 				})
 			}

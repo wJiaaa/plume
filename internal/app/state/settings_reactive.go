@@ -278,6 +278,35 @@ func (a *App) SyncMemorySettingsSignal(modelID string, autoEnabled bool) {
 	}
 }
 
+// MotionSettingFor 将三态「减少动态效果」偏好（"system"/"on"/"off"）映射为 MyGo 原生窗口动效策略。
+func MotionSettingFor(mode string) ui.MotionSetting {
+	switch mode {
+	case "on":
+		return ui.MotionReduced
+	case "off":
+		return ui.MotionFull
+	default:
+		return ui.MotionSystem
+	}
+}
+
+// BindWindowMotion 将应用三态 ReduceMotion 偏好唯一接入当前窗口的 c.SetMotion，
+// 使 c.Preferences().ReduceMotion 成为窗口动画、滚动物理与原生过渡的唯一减动效事实源。
+func (a *App) BindWindowMotion(c *ui.Context) {
+	if a == nil || c == nil {
+		return
+	}
+	ss := a.SettingsSignals()
+	ui.Watch(func() ui.MotionSetting {
+		_ = ss.ReduceMotion.Get()
+		_ = a.Signals.Watch(kit.DomainSettings)
+		_ = a.Signals.Watch(kit.DomainTheme)
+		return MotionSettingFor(a.Prefs.ReduceMotionMode())
+	}, func(setting, _ ui.MotionSetting) {
+		c.SetMotion(setting)
+	})
+}
+
 // BindWindowAppearance 为主窗口绑定主题色板与零重建交互动效 Profile 读取器（响应拖动草稿实时预览）。
 func (a *App) BindWindowAppearance(palette ui.Reader[theme.Palette]) {
 	a.bindWindowAppearanceInternal(palette, true)
@@ -294,9 +323,8 @@ func (a *App) bindWindowAppearanceInternal(palette ui.Reader[theme.Palette], acc
 		return
 	}
 	ss := a.SettingsSignals()
-	// 为减少动态效果建立独立布尔 Memo，彻底隔离主题 DarkMix 逐帧渐变信号。
+	// 为减少动态效果建立独立布尔 Memo，彻底隔离主题 DarkMix 逐帧渐变信号（直接订阅 c.Preferences().ReduceMotion 唯一真源）。
 	reducedMemo := ui.NewMemo(func() bool {
-		_ = ss.ReduceMotion.Get()
 		return a.WatchReduceMotion()
 	})
 	var readDraft func() prefs.MotionDraftSnap

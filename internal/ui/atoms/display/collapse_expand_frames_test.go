@@ -67,14 +67,13 @@ func TestCollapseExpandMatchesCloseAndCapsSingleFrameStep(t *testing.T) {
 			p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 			open := ui.NewSignal(false)
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Current().Root().Style(s.Background(p.Shell))
-					ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-						tc.build("expand-frames-"+tc.name, open, func() bool { return false }, func() {
-							ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
-						})
-						ui.Text("AFTER_ROW").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
+				theme.Bind(theme.StaticReader(p))
+				ui.Current().Root().Style(s.Background(p.Shell))
+				ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+					tc.build("expand-frames-"+tc.name, open, func() bool { return false }, func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
 					})
+					ui.Text("AFTER_ROW").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
 				})
 			}, 320, 180)
 			defer tt.Close()
@@ -146,14 +145,13 @@ func TestCollapseReducedAndMidCloseReopenDoNotWait(t *testing.T) {
 		open := ui.NewSignal(false)
 		reduced := ui.NewSignal(true)
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Current().Root().Style(s.Background(p.Shell))
-				ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-					CollapseDynamic("red-col", open, reduced.Get, func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
-					})
-					ui.Text("RED_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
+			theme.Bind(theme.StaticReader(p))
+			ui.Current().Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+				CollapseDynamic("red-col", open, reduced.Get, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
 				})
+				ui.Text("RED_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
 			})
 		}, 320, 180)
 		defer tt.Close()
@@ -187,14 +185,13 @@ func TestCollapseReducedAndMidCloseReopenDoNotWait(t *testing.T) {
 	t.Run("mid-close-reopen-no-wait", func(t *testing.T) {
 		open := ui.NewSignal(true)
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Current().Root().Style(s.Background(p.Shell))
-				ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-					CollapseDynamic("reopen-col", open, func() bool { return false }, func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
-					})
-					ui.Text("REOPEN_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
+			theme.Bind(theme.StaticReader(p))
+			ui.Current().Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+				CollapseDynamic("reopen-col", open, func() bool { return false }, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
 				})
+				ui.Text("REOPEN_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
 			})
 		}, 320, 180)
 		defer tt.Close()
@@ -233,14 +230,13 @@ func TestCollapseReducedAndMidCloseReopenDoNotWait(t *testing.T) {
 	t.Run("mid-expand-reverse-smooth", func(t *testing.T) {
 		open := ui.NewSignal(false)
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Current().Root().Style(s.Background(p.Shell))
-				ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-					CollapseDynamic("rev-col", open, func() bool { return false }, func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
-					})
-					ui.Text("REV_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
+			theme.Bind(theme.StaticReader(p))
+			ui.Current().Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+				CollapseDynamic("rev-col", open, func() bool { return false }, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(bodyH), s.Background(p.Card))
 				})
+				ui.Text("REV_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
 			})
 		}, 320, 180)
 		defer tt.Close()
@@ -281,16 +277,15 @@ func TestCollapseZeroHeightContentDoesNotStick(t *testing.T) {
 	showBody := ui.NewSignal(false)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-				CollapseDynamic("zero-col", open, func() bool { return false }, func() {
-					ui.Show(showBody.Get, func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(36), s.Background(p.Card))
-					})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			CollapseDynamic("zero-col", open, func() bool { return false }, func() {
+				ui.Show(showBody.Get, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(36), s.Background(p.Card))
 				})
-				ui.Text("ZERO_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
 			})
+			ui.Text("ZERO_AFTER").Style(s.FontSize(12), s.TextColor(p.Ink), s.Height(20))
 		})
 	}, 320, 180)
 	defer tt.Close()

@@ -115,22 +115,21 @@ func TestFeedbackSpecsBoundaries(t *testing.T) {
 	bannerDetail := ui.NewSignal("当前仅本地缓存可用")
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(360), s.Gap(8)).Children(func() {
-				EmptyState(EmptySpec{
-					Key:      "empty-spec-dyn",
-					Title:    emptyTitle.Get,
-					Subtitle: emptySub.Get,
-				})
-				EmptyState(EmptySpec{Key: "empty-spec-nil"})
-				Banner(BannerSpec{
-					Key:    "banner-spec-dyn",
-					Tone:   BannerWarning,
-					Title:  bannerTitle.Get,
-					Detail: bannerDetail.Get,
-				})
-				Banner(BannerSpec{Key: "banner-spec-nil", Tone: BannerInfo})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(360), s.Gap(8)).Children(func() {
+			EmptyState(EmptySpec{
+				Key:      "empty-spec-dyn",
+				Title:    emptyTitle.Get,
+				Subtitle: emptySub.Get,
 			})
+			EmptyState(EmptySpec{Key: "empty-spec-nil"})
+			Banner(BannerSpec{
+				Key:    "banner-spec-dyn",
+				Tone:   BannerWarning,
+				Title:  bannerTitle.Get,
+				Detail: bannerDetail.Get,
+			})
+			Banner(BannerSpec{Key: "banner-spec-nil", Tone: BannerInfo})
 		})
 	}, 400, 320)
 	defer tt.Close()

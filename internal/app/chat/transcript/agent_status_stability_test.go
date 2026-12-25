@@ -100,10 +100,9 @@ func TestAgentStatusInlineTailZeroRebuildZeroTeleportAndComposerAboveStability(t
 	}
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildChatPaneFor(a, h, cp)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildChatPaneFor(a, h, cp)
 		})
 	}, 960, 720)
 	defer tt.Close()

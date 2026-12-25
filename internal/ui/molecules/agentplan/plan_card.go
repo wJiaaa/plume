@@ -20,7 +20,6 @@ import (
 func Card(opts Options) ui.Element {
 	pal := theme.Reader()
 	readReduced := theme.ReducedOf(pal)
-	withScope := theme.CaptureScope()
 	key := opts.Key
 	if key == "" {
 		key = "agent-plan"
@@ -54,7 +53,7 @@ func Card(opts Options) ui.Element {
 			return 0
 		}
 		return 1
-	}, ui.Animation{Duration: planMorphCrossDur, Ease: theme.EasePlumeOut, NonMotion: true}, readReduced)
+	}, ui.Animation{Duration: planMorphCrossDur, Ease: theme.EasePlumeOut}, readReduced)
 
 	ctrl := newDraftController(snapMemo, opts.Callbacks)
 	ui.Watch(isDraftMemo.Get, func(nowDraft, wasDraft bool) {
@@ -215,26 +214,24 @@ func Card(opts Options) ui.Element {
 								initStep := ui.Untrack(stepMemo.Get)
 								isFresh := !initialIDs[stepID]
 								initialIDs[stepID] = true
-								withScope(func() {
-									buildPlanStepRow(stepRowArgs{
-										cardKey:         key,
-										stepID:          stepID,
-										pal:             pal,
-										readStep:        stepMemo.Get,
-										indexFn:         indexMemo.Get,
-										selectedIDFn:    selectedIDFn,
-										isDraftMemo:     isDraftMemo,
-										morphAnim:       morphAnim,
-										ctrl:            ctrl,
-										openSig:         openSig,
-										compactFn:       compactMemo.Get,
-										reducedFn:       readReduced,
-										isDynamicInsert: isFresh && initStep.AddedByAgent,
-										isNewSuggested:  isFresh && initStep.Suggested,
-										labels:          labels,
-										hooks:           opts.Hooks,
-										callbacks:       opts.Callbacks,
-									})
+								buildPlanStepRow(stepRowArgs{
+									cardKey:         key,
+									stepID:          stepID,
+									pal:             pal,
+									readStep:        stepMemo.Get,
+									indexFn:         indexMemo.Get,
+									selectedIDFn:    selectedIDFn,
+									isDraftMemo:     isDraftMemo,
+									morphAnim:       morphAnim,
+									ctrl:            ctrl,
+									openSig:         openSig,
+									compactFn:       compactMemo.Get,
+									reducedFn:       readReduced,
+									isDynamicInsert: isFresh && initStep.AddedByAgent,
+									isNewSuggested:  isFresh && initStep.Suggested,
+									labels:          labels,
+									hooks:           opts.Hooks,
+									callbacks:       opts.Callbacks,
 								})
 							})
 
@@ -258,8 +255,6 @@ func buildPlanHeader(
 	labels labelSource, hooks Hooks, cb Callbacks, onToggle func(),
 ) {
 	headHovered := ui.NewSignal(false)
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	head := ui.Row().Key(key+"-hd-wrap").Style(
@@ -317,7 +312,7 @@ func buildPlanHeader(
 						ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {
 							labels.text(func(l Labels) string { return l.PlanTitle }).Key(key+"-hd-title").Style(
 								s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-								s.TextColor(inkCol), s.SingleLine(true), s.Shrink(0),
+								s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(0),
 							)
 							ui.Text("·").Style(
 								s.FontSize(theme.FontCaption), s.TextColor(faintCol), s.SingleLine(true), s.Shrink(0),
@@ -325,13 +320,13 @@ func buildPlanHeader(
 							ui.Text(func() string {
 								return labels.read().StepCount(metricsMemo.Get().total)
 							}).Key(key+"-hd-steps").Style(
-								s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
+								s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 								s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 							)
 						})
 						ui.Show(func() bool { return snapMemo.Get().Goal != "" }, func() {
 							ui.Text(func() string { return snapMemo.Get().Goal }).Key(key+"-hd-goal").Style(
-								s.FontSize(theme.FontCaption), s.TextColor(mutedCol),
+								s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 								s.SingleLine(true), s.Ellipsis("…"), s.MinWidth(0),
 							)
 						})
@@ -350,7 +345,6 @@ func buildPlanHeaderTrailing(
 	metricsMemo *ui.Memo[planMetrics], isDraftMemo, compactMemo *ui.Memo[bool], morphAnim *ui.Animated,
 	openSig *ui.Signal[bool], readReduced func() bool, labels labelSource, hooks Hooks, cb Callbacks, onToggle func(),
 ) {
-	mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	showModel := ui.NewMemo(func() bool {
 		return !compactMemo.Get() && snapMemo.Get().ModelName != "" && (isDraftMemo.Get() || morphAnim.Get() < 0.98)
 	})
@@ -364,7 +358,7 @@ func buildPlanHeaderTrailing(
 			ui.Row().Style(s.MinWidth(28), s.MinHeight(16), s.Align(s.Center), s.Justify(s.End), s.Shrink(0), s.Y(-0.25)).Children(func() {
 				ui.Show(showModel, func() {
 					ui.Text(func() string { return snapMemo.Get().ModelName }).Key(key+"-hd-model").Style(
-						s.FontSize(theme.FontLabel), s.TextColor(mutedCol),
+						s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted),
 						s.SingleLine(true), s.Ellipsis("…"), s.MaxWidth(180), s.Shrink(0),
 						s.When(bothVisible.Get, s.Position(s.Absolute), s.Right(0)),
 						s.Opacity(func() float32 { return max(float32(0), 1-morphAnim.Get()) }),
@@ -384,7 +378,7 @@ func buildPlanHeaderTrailing(
 						return labels.read().ProgressCount(m.done, m.total)
 					}).Key(key+"-hd-count").Style(
 						s.FontSize(theme.FontLabel), s.FontFeatures("tnum"),
-						s.TextColor(mutedCol), s.SingleLine(true), s.Shrink(0),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(0),
 						s.Opacity(morphAnim.Get),
 						ui.LivePose(func() s.Transform {
 							k := morphAnim.Get()
@@ -455,7 +449,7 @@ func buildPlanHeaderTrailing(
 			OnClick:  onToggle,
 			Children: func(_ primitive.InteractiveState) {
 				if hooks.Chevron != nil {
-					hooks.Chevron(openSig, 13, mutedCol)
+					hooks.Chevron(openSig, 13, theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))
 				} else {
 					rot := theme.AnimateToOrJump(func() float32 {
 						if openSig.Get() {
@@ -465,7 +459,7 @@ func buildPlanHeaderTrailing(
 					}, ui.Animation{Spring: ui.SpringOptions{Duration: planMorphCrossDur, Bounce: 0}}, readReduced)
 					ui.Icon(icons.ChevronDown).Style(
 						s.Width(13), s.Height(13), s.NoShrink(true),
-						s.TextColor(mutedCol),
+						s.TextColor(s.Palette.TextMuted),
 						ui.LivePose(ui.AnimatedPose{Rotate: rot}),
 					)
 				}

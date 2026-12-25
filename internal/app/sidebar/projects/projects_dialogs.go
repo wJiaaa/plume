@@ -24,8 +24,6 @@ import (
 // buildProjectFoldersDialog 画管理项目多源目录弹窗：设为主目录、移除额外目录、添加源目录。
 func (a *view) buildProjectFoldersDialog() {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.DynamicOn(func() string {
@@ -64,9 +62,9 @@ func (a *view) buildProjectFoldersDialog() {
 							return locales.ProjectFoldersModalTitle(cur.Name)
 						}
 						return locales.ProjectFoldersModalTitle(proj.Name)
-					}).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					}).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					ui.Text(locales.ProjectFoldersModalDesc).
-						Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(inkMuted))
+						Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 						// 同一条消息只说一次再交给两处，说两次只有一次能被认领。
 						nameLabel := locales.ProjectEditNameLabel()
@@ -131,10 +129,10 @@ func (a *view) buildProjectFoldersDialog() {
 										return s.Of(s.Radius(pal.RBtn), s.Background(pal.Card), s.BorderColor(pal.LineSoft))
 									}),
 								).Children(func() {
-									ui.Icon(icons.FolderOpen).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
+									ui.Icon(icons.FolderOpen).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 									ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 										ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
-											ui.Text(filepath.Base(d)).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true))
+											ui.Text(filepath.Base(d)).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true))
 											if isPrimary {
 												ui.Text(locales.ProjectFoldersPrimaryBadge).Style(
 													s.FontSize(11), s.FontWeight(theme.WeightMedium), s.Padding(1, 5), s.SingleLine(true),
@@ -223,8 +221,6 @@ func (a *view) buildProjectRemoveDialog() {
 func (a *view) buildProjectCreateDialog() {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	reducedFn := func() bool { return a.app.ReduceMotion() || r.Get().Reduced }
 
@@ -252,7 +248,7 @@ func (a *view) buildProjectCreateDialog() {
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20)).Children(func() {
 					ui.Text(locales.ProjectCreateTitle).
-						Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				})
 				layout.NativeScroll("pcreate-scroll", nil, layout.NativeScrollOptions{
 					MaxHeight: min(float32(420), max(float32(220), winH*0.5)),
@@ -297,7 +293,7 @@ func (a *view) buildProjectCreateDialog() {
 							}
 						}, func(_ projectCreateFoldersKey) {
 							ui.Row().Style(s.Width(s.Fill), s.Padding(20, 0, 8, 0), s.Align(s.Center)).Children(func() {
-								ui.Text(locales.ProjectCreateSourceFolders).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
+								ui.Text(locales.ProjectCreateSourceFolders).Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.SingleLine(true))
 								ui.Spacer()
 								if len(st.Folders) > 0 {
 									ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -308,11 +304,11 @@ func (a *view) buildProjectCreateDialog() {
 							})
 
 							ui.Column().Key("pcreate-folders").Style(
-								s.Width(s.Fill), s.Radius(16), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Card })), s.Overflow(s.Clip),
+								s.Width(s.Fill), s.Radius(16), s.Background(s.Palette.Surface), s.Overflow(s.Clip),
 							).Children(func() {
 								if len(st.Folders) == 0 {
 									ui.Column().Style(s.Width(s.Fill), s.Padding(28, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
-										ui.Text(locales.ProjectCreateAddFolderTitle).Style(s.FontSize(14), s.TextColor(inkMuted), s.SingleLine(true))
+										ui.Text(locales.ProjectCreateAddFolderTitle).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 										action.Button(action.ButtonSpec{
 											Key:      "pcreate-add-first",
 											Label:    locales.CommonAdd,
@@ -378,8 +374,6 @@ func (a *view) buildProjectCreateDialog() {
 }
 
 func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state.ProjectCreateState, index int, folder string, reducedFn func() bool) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	name := filepath.Base(folder)
 	rowHovered := ui.NewSignal(false)
@@ -388,8 +382,8 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 	).Tooltip(folder)
 	row.OnHover(func(in bool) { rowHovered.Set(in) })
 	row.Children(func() {
-		ui.Icon(icons.Folder).Style(s.Width(15), s.Height(15), s.TextColor(inkMuted), s.NoShrink(true))
-		ui.Text(name).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		ui.Icon(icons.Folder).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+		ui.Text(name).Style(s.FontSize(14), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		if index == 0 {
 			ui.Text(locales.ProjectCreatePrimaryBadge).Style(
 				s.FontSize(12), s.TextColor(inkFaint), s.SingleLine(true), s.Padding(0, 6), s.NoShrink(true),

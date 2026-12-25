@@ -229,8 +229,6 @@ func BuildPluginSourceCard(
 
 	r := theme.Reader()
 	sig, _ := AcquireHubSignals(st)
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	id := src.ID
 	var openDetail func()
 	if cb.OnOpenDetail != nil {
@@ -266,7 +264,7 @@ func BuildPluginSourceCard(
 				Children: func(_ primitive.InteractiveState) {
 					ui.Text(id).Style(
 						s.Font("monospace"), s.FontSize(arcGalleryTitle), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill),
+						s.TextColor(s.Palette.Text), s.SingleLine(true), s.Ellipsis("…"), s.Width(s.Fill),
 					)
 				},
 			}
@@ -289,11 +287,11 @@ func BuildPluginSourceCard(
 						Align:     s.Stretch,
 						OnClick:   openDetail,
 						Children: func(_ primitive.InteractiveState) {
-							ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(inkMuted), s.MaxLines(2), s.Width(s.Fill))
+							ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted), s.MaxLines(2), s.Width(s.Fill))
 						},
 					})
 				} else {
-					ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(inkMuted), s.MaxLines(2))
+					ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted), s.MaxLines(2))
 				}
 			}
 		})
@@ -373,12 +371,12 @@ func RuntimeDisplayLabel(raw string) string {
 	}
 }
 
-func buildLocalBadgeRow(r ui.Reader[theme.Palette], labelFn func() string, keyPrefix string, items []string, tone display.BadgeTone) {
+func buildLocalBadgeRow(_ ui.Reader[theme.Palette], labelFn func() string, keyPrefix string, items []string, tone display.BadgeTone) {
 	if len(items) == 0 {
 		return
 	}
 	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-		ui.Text(labelFn).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		ui.Text(labelFn).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 		for idx, item := range items {
 			val := item
 			display.Badge(display.BadgeSpec{

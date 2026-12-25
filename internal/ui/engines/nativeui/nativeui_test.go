@@ -548,12 +548,11 @@ func TestChartPaletteMotionHoverAndReducedMotion(t *testing.T) {
 		st := NewBlockState()
 		lightPal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 		tt := ui.NewTester(func() {
-			theme.With(lightPal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(lightPal.Shell)).Children(func() {
-					if _, err := Render(src, st, RenderOptions{Key: "charts-anim", ReducedMotion: false}); err != nil {
-						t.Fatalf("render failed: %v", err)
-					}
-				})
+			theme.Bind(theme.StaticReader(lightPal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(lightPal.Shell)).Children(func() {
+				if _, err := Render(src, st, RenderOptions{Key: "charts-anim", ReducedMotion: false}); err != nil {
+					t.Fatalf("render failed: %v", err)
+				}
 			})
 		}, 760, 760)
 
@@ -632,12 +631,11 @@ func TestChartPaletteMotionHoverAndReducedMotion(t *testing.T) {
 		darkPal := theme.Compute(true, s.Hex("#339cff"), 0.6)
 		darkPal.Reduced = true
 		tt := ui.NewTester(func() {
-			theme.With(darkPal, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(darkPal.Shell)).Children(func() {
-					if _, err := Render(src, st, RenderOptions{Key: "charts-dark-rm", ReducedMotion: true}); err != nil {
-						t.Fatalf("render failed: %v", err)
-					}
-				})
+			theme.Bind(theme.StaticReader(darkPal))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(darkPal.Shell)).Children(func() {
+				if _, err := Render(src, st, RenderOptions{Key: "charts-dark-rm", ReducedMotion: true}); err != nil {
+					t.Fatalf("render failed: %v", err)
+				}
 			})
 		}, 760, 760)
 

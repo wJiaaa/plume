@@ -180,7 +180,6 @@ func (st *State) BuildSurfaceCard(surf Surface) {
 }
 
 func (st *State) buildSurfaceCardReactive(ms *mountedSurface) {
-	r := theme.Reader()
 	initSurf := ms.surfPeek()
 	keyPrefix := surfaceKeyPrefix(initSurf)
 
@@ -199,7 +198,7 @@ func (st *State) buildSurfaceCardReactive(ms *mountedSurface) {
 		ui.Row().Key(keyPrefix+"-meta").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(func() string { return st.text(TextPluginOwnerPrefix, surfaceOwnerLabel(ms.surf())) }).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 			ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
 				display.Badge(display.BadgeSpec{
@@ -212,12 +211,12 @@ func (st *State) buildSurfaceCardReactive(ms *mountedSurface) {
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
-				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)),
+				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 			)
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
@@ -321,7 +320,6 @@ func (st *State) renderInlineChipReactive(keyPrefix string, ms *mountedSurface) 
 }
 
 func (st *State) renderInlineNodesRowReactive(keyPrefix string, ms *mountedSurface) {
-	r := theme.Reader()
 	row := ui.Row().Key(keyPrefix).Style(
 		s.Align(s.Center),
 		s.Wrap(true),
@@ -338,7 +336,7 @@ func (st *State) renderInlineNodesRowReactive(keyPrefix string, ms *mountedSurfa
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true),
+				s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 			)
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
@@ -481,13 +479,13 @@ func (st *State) buildComposerAboveBannerReactive(ms *mountedSurface) {
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(r, colorInk)), s.SingleLine(true), s.NoShrink(true),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true),
 			)
 		})
 		ui.Column().Key(keyPrefix+"-body").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2), s.Padding(theme.Space2, 0)).Children(func() {
 			ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 				ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 				)
 			})
 			st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{compact: true})
@@ -537,13 +535,13 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 		}, func() {
 			ui.Row().Key(keyPrefix+"-hd").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
-					titleColFn := colorInk
+					titleCol := s.Palette.Text
 					if isDelete {
-						titleColFn = colorDanger
+						titleCol = s.Palette.Danger
 					}
 					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, titleColFn)), s.Grow(1), s.MinWidth(0),
+						s.TextColor(titleCol), s.Grow(1), s.MinWidth(0),
 					)
 				})
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
@@ -562,7 +560,7 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
@@ -579,9 +577,8 @@ func (st *State) buildValidationSummary(ms *mountedSurface) {
 	if errFn == nil {
 		return
 	}
-	r := theme.Reader()
 	ui.Show(func() bool { return errFn() != "" }, func() {
-		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
+		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 	})
 }
 

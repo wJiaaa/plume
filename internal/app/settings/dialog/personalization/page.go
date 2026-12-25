@@ -54,8 +54,6 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 	c := ui.Current()
 	r := theme.Reader()
-	okColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	dirtyMemo := ui.NewMemo(func() bool {
 		return st.instDraftSig.Get() != st.instCommittedSig.Get()
@@ -83,8 +81,8 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Ok.Alpha(0.12)))
 						}),
 					).Children(func() {
-						ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(okColor))
-						ui.Text(m.CommonSaved()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(okColor))
+						ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Success))
+						ui.Text(m.CommonSaved()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Success))
 					})
 					return
 				}
@@ -148,15 +146,13 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 		input.Style(s.MinHeight(140), s.MaxHeight(280), s.Font("monospace"))
 
 		ui.Show(hasErr, func() {
-			ui.Text(st.instErrSig).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+			ui.Text(st.instErrSig).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
 
 func buildToneSection(m locales.Messages, st *State, host Host) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Column().Key("pers-tone-sec").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		table.SectionHeader(func() string { return m.PersonalizationToneSection() }, nil)
@@ -167,8 +163,8 @@ func buildToneSection(m locales.Messages, st *State, host Host) {
 			table.SectionCardStyle(r),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(2)).Children(func() {
-				ui.Text(m.PersonalizationToneTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(m.PersonalizationToneDetail()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
+				ui.Text(m.PersonalizationToneTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+				ui.Text(m.PersonalizationToneDetail()).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			})
 			form.SelectMenu(form.SelectMenuSpec{
 				Select: form.SelectSpec{

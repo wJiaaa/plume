@@ -460,5 +460,3 @@ func palInk(cur theme.Palette) s.Color      { return cur.Ink }
 func palMuted(cur theme.Palette) s.Color    { return cur.InkMuted }
 func palFaint(cur theme.Palette) s.Color    { return cur.InkFaint }
 func palLineSoft(cur theme.Palette) s.Color { return cur.LineSoft }
-func palShell(cur theme.Palette) s.Color    { return cur.Shell }
-func palDanger(cur theme.Palette) s.Color   { return cur.Danger }

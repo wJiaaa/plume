@@ -341,7 +341,7 @@ func (a *view) buildAskHeader(
 				return readMsgs().AskUserCardTitle()
 			}).Key(paneScopedKey(cp, "ask-head-"+reqID)).Style(
 				s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.LineHeight(1.45),
-				s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 			)
 			ui.Row().Style(s.NoShrink(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 				if readSrc != nil {

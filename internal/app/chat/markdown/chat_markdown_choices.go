@@ -178,8 +178,6 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 				return
 			}
 			m := locales.In(sk.locale)
-			inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-			mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 			// 外框与 Electron .plume-choice 一致：max-width 480px、14×16 内边距、gap 12px、30% card 浅底、选完前后同宽。
 			card := ui.Column().Key("choice-card-"+renderKey).Style(
@@ -190,16 +188,16 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 			)
 			card.Children(func() {
 				if block.Summary != "" {
-					ui.Text(block.Summary).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol), s.Padding(0, 32, 0, 0))
+					ui.Text(block.Summary).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted), s.Padding(0, 32, 0, 0))
 				}
-				qStyle := []s.Attr{s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.LineHeight(1.5), s.TextColor(inkCol)}
+				qStyle := []s.Attr{s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.LineHeight(1.5), s.TextColor(s.Palette.Text)}
 				if block.Summary == "" {
 					qStyle = append(qStyle, s.Padding(0, 32, 0, 0))
 				}
 				if sk.pickedLabel != "" {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 						ui.Text(block.Question).Style(qStyle...)
-						ui.Text(sk.pickedLabel).Style(s.FontSize(theme.FontTitle), s.LineHeight(1.5), s.TextColor(mutedCol))
+						ui.Text(sk.pickedLabel).Style(s.FontSize(theme.FontTitle), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 					})
 					return
 				}
@@ -210,7 +208,7 @@ func (a *view) tryBuildChoicesBlock(b *markdown.CodeBlockView, msgID int, sessio
 					}
 				})
 				if sk.errMsg != "" {
-					ui.Text(sk.errMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })))
+					ui.Text(sk.errMsg).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
 				}
 				if sk.canSend && a.host.DismissChoiceCard != nil {
 					dismissTip := func() string { return m.ChoiceCardDismissTip() }

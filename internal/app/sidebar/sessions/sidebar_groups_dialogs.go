@@ -72,8 +72,6 @@ func (a *view) buildGroupMenu() {
 func (a *view) buildGroupDialog() {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.DynamicOn(func() *state.SessionGroupDialogState {
@@ -118,10 +116,10 @@ func (a *view) buildGroupDialog() {
 			OnClose:     closeDialog,
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20, 20, 0, 20), s.Gap(6)).Children(func() {
-					ui.Text(titleFn).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+					ui.Text(titleFn).Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					if attachTitle != "" {
 						ui.Text(func() string { return locales.In(c.Locale()).GroupCreateAttachDesc(attachTitle) }).
-							Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(inkMuted))
+							Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 					}
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Padding(16, 20, 0, 20)).Children(func() {
@@ -160,7 +158,7 @@ func (a *view) buildGroupDialog() {
 								ti.SetTextSelection(0, utf8.RuneCountInString(st.Draft))
 							}
 							ti.Key("group-name-input").Label(locales.GroupNameFieldLabel).
-								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
+								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 								ContextMenu(theme.EditContextMenu).
 								Ref(&st.Input).AutoFocus()
 						})

@@ -28,14 +28,11 @@ func TestSettingsUnifiedSystemSnapshots(t *testing.T) {
 	host := newNarrowSettingsHost()
 	host.Appearance.ResolvedDarkTarget = func() bool { return darkSig.Peek() }
 	tt := ui.NewTester(func() {
+		app.BindWindowMotion(ui.Current())
 		pal := ui.NewMemo(func() theme.Palette {
 			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 0)
 		})
-		theme.ApplyContextWithFont(ui.Untrack(pal.Get), "")
 		theme.Bind(pal)
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-			theme.ApplyContextWithFont(cur, "")
-		})
 		ui.Current().Root().Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Background(cur.Shell)
 		}))
@@ -132,6 +129,7 @@ func TestSettingsDialogBackgroundFollowsLightSkin(t *testing.T) {
 	host.Appearance.ActiveSkinOverride = func() *theme.SkinOverride { return skinSig.Peek() }
 
 	tt := ui.NewTester(func() {
+		app.BindWindowMotion(ui.Current())
 		pal := ui.NewMemo(func() theme.Palette {
 			base := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 			if sk := skinSig.Get(); sk != nil {
@@ -139,11 +137,7 @@ func TestSettingsDialogBackgroundFollowsLightSkin(t *testing.T) {
 			}
 			return base
 		})
-		theme.ApplyContextWithFont(ui.Untrack(pal.Get), "")
 		theme.Bind(pal)
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-			theme.ApplyContextWithFont(cur, "")
-		})
 		ui.Current().Root().Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Background(cur.Shell)
 		}))

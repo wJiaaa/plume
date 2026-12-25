@@ -13,7 +13,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const skeletonShimmerPeriod = 1500 * time.Millisecond
+const (
+	skeletonShimmerPeriod = 1500 * time.Millisecond
+	// skeletonShimmerFPS 控制骨架屏柔和扫光的目标帧率，借助 Painter.AnimationFrameRate 在高刷屏节能并自动随视口裁切停帧。
+	skeletonShimmerFPS = float32(30)
+)
 
 // SkeletonShape 定义原生骨架屏占位块的几何形态。
 type SkeletonShape uint8
@@ -120,60 +124,8 @@ func Skeleton(spec SkeletonSpec) ui.Element {
 	box.Style(attrs...)
 	theme.RepaintOn(box, r)
 
-	// 进度由主线程普通局部变量持有，Draw 回调严禁调用任何 Signal.Get()，避免订阅泄漏。
-	phase := float32(-1)
-	var elapsed time.Duration
-	initRed := ui.Untrack(isReduced)
-	if !initRed {
-		phase = 0
-	}
-
-	loop := ui.OnFrame(func(f ui.Frame) bool {
-		if ui.Untrack(isReduced) {
-			if phase >= 0 {
-				phase = -1
-				box.Repaint()
-			}
-			return false
-		}
-		if f.Delta > 0 {
-			elapsed += f.Delta
-			if elapsed >= skeletonShimmerPeriod {
-				elapsed %= skeletonShimmerPeriod
-			}
-		}
-		phase = float32(elapsed.Seconds() / skeletonShimmerPeriod.Seconds())
-		box.Repaint()
-		return true
-	})
-	if initRed {
-		loop.Stop()
-	}
-	syncReduced := func(red bool) {
-		if red {
-			if phase >= 0 {
-				phase = -1
-				loop.Stop()
-				box.Repaint()
-			}
-			return
-		}
-		if phase < 0 {
-			elapsed = 0
-			phase = 0
-			loop.Start()
-			box.Repaint()
-		}
-	}
-	// 使用 theme.WatchOn 监听窗口主题的 Reduced 热切，静态 theme.With 预览下零 StaticEffects。
-	firstPalRed := true
-	theme.WatchOn(r, func(_, _ theme.Palette) {
-		if firstPalRed {
-			firstPalRed = false
-			return
-		}
-		syncReduced(ui.Untrack(isReduced))
-	})
+	// 监听外部 Reduced 覆盖热切并触发重绘；窗口级 c.SetMotion/SetReduceMotion 由 MyGo 原生标脏重绘，
+	// 主题 r 的 Reduced 变化已由上方 theme.RepaintOn(box, r) 覆盖，静态预览下零 StaticEffects。
 	if spec.Reduced != nil {
 		firstSpecRed := true
 		ui.Watch(spec.Reduced, func(_, _ bool) {
@@ -181,13 +133,13 @@ func Skeleton(spec SkeletonSpec) ui.Element {
 				firstSpecRed = false
 				return
 			}
-			syncReduced(ui.Untrack(isReduced))
+			if box.Valid() {
+				box.Repaint()
+			}
 		})
 	}
-	ui.OnCleanup(func() {
-		loop.Stop()
-	})
 
+	var startAt time.Time
 	box.Draw(func(painter *ui.Painter, rect ui.Rect) {
 		if rect.W <= 0 || rect.H <= 0 {
 			return
@@ -195,6 +147,25 @@ func Skeleton(spec SkeletonSpec) ui.Element {
 		cur := r.Peek()
 		baseAlpha := theme.Lerp(0.095, 0.13, cur.DarkMix)
 		baseCol := cur.Ink.Alpha(baseAlpha)
+
+		reduced := painter.ReduceMotion() || ui.Untrack(isReduced)
+		phase := float32(-1)
+		if !reduced {
+			now := painter.Now()
+			if startAt.IsZero() {
+				startAt = now
+			}
+			elapsed := now.Sub(startAt)
+			if elapsed < 0 {
+				startAt = now
+				elapsed = 0
+			}
+			phase = float32((elapsed % skeletonShimmerPeriod).Seconds() / skeletonShimmerPeriod.Seconds())
+			// 仅在非减弱动效态按目标帧率申请重绘；减弱动效态严禁传 0（MyGo 会将 <=0 退化为全刷新率 AnimationFrame）。
+			painter.AnimationFrameRate(skeletonShimmerFPS)
+		} else {
+			startAt = time.Time{}
+		}
 
 		if spec.Shape == SkeletonRing {
 			dim := min(rect.W, rect.H)

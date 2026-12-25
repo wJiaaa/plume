@@ -125,7 +125,8 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
@@ -261,6 +262,7 @@ func TestFloatingApprovalCardEnterExitMotionAndNoOverlap(t *testing.T) {
 
 	// 6. 验证 ReduceMotion 瞬切规范：关闭动效时弹出/关闭即时完成，不滞留动画。
 	a.Prefs.ReduceMotion = "on"
+	a.SyncSettingsSignals()
 	pReduced := p
 	pReduced.Reduced = true
 	a.AgentRuntime.Approvals = []*state.PendingApproval{{
@@ -330,7 +332,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
@@ -488,7 +490,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	pDark := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 	compHost := &composer.Host{Tools: &chattools.Host{}}
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(pDark, "")
+		theme.Bind(theme.StaticReader(pDark))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Background(pDark.Shell)).Children(func() {
 			composer.BuildComposerFor(a, compHost, cp)
 		})
@@ -635,7 +637,8 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")
@@ -756,7 +759,8 @@ func TestChatToWelcomeTransitionMountsApprovalAndElicitationBanner(t *testing.T)
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		a.BindWindowMotion(ui.Current())
+		theme.Bind(theme.StaticReader(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 860, 720)
 	tt.SetLocale("zh-Hans")

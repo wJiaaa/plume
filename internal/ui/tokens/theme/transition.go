@@ -49,6 +49,9 @@ func HoverWithAttr(sp motion.Spec, animating bool) s.Attr {
 // 在全局主题渐变期、减少动态效果或主题 Epoch 世代切换时直接 Jump 到目标色（零滞后、零旧色回闪）；
 // 稳态交互下按 anim 平滑过渡。
 func AnimateColorTo(pal ui.Reader[Palette], target func() s.Color, anim ui.Animation) *ui.AnimatedColor {
+	if pal == nil {
+		return ui.AnimateColorTo(target, anim)
+	}
 	initP := pal.Peek()
 	initC := ui.Untrack(target)
 	ac := ui.NewAnimatedColor(initC, anim)

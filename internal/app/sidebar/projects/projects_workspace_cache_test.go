@@ -57,11 +57,10 @@ func TestWorkspaceCacheIsolatesDualPaneGitAndConfig(t *testing.T) {
 
 	p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Row().Style(s.Width(s.Fill)).Children(func() {
-				ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, left) })
-				ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, right) })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill)).Children(func() {
+			ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, left) })
+			ui.Column().Style(s.Grow(1)).Children(func() { BuildComposerWorkspaceBarFor(a, nil, right) })
 		})
 	}, 1000, 120)
 	tester.Frame()

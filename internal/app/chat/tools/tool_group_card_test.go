@@ -108,9 +108,12 @@ func TestToolGroupRowHotzoneUnifiedExecCardAndCollapse(t *testing.T) {
 
 	v := newView(a, nil)
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.5)
+		})
+		theme.Bind(palMemo)
 		ui.DynamicOn(darkSig.Get, func(isDark bool) {
 			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
-			theme.ApplyContextWithFont(p, "")
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Background(p.Shell)).Children(func() {
 				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-demo", members, false)
 			})
@@ -241,9 +244,12 @@ func TestLongToolGroupMaxHeightEdgeFadeScrollAndNoBlankReopen(t *testing.T) {
 	v := newView(a, nil)
 
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.Hex("#339cff"), 0.5)
+		})
+		theme.Bind(palMemo)
 		ui.DynamicOn(darkSig.Get, func(isDark bool) {
 			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
-			theme.ApplyContextWithFont(p, "")
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28), s.Gap(10), s.Background(p.Shell)).Children(func() {
 				v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-long", members, false)
 				ui.Text("BELOW_REPLY_SENTINEL: 助手正文应清晰可见且不被 24 条工具顶出视口。").Style(s.FontSize(14), s.TextColor(p.Ink))
@@ -386,7 +392,7 @@ func TestToolGroupSummaryPillVerticalAlignment2x(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Background(p.Shell)).Children(func() {
 			v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-align", members, false)
 		})

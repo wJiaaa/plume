@@ -168,7 +168,7 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 			})
 			input := ti.Key(spec.Key).
 				Label(spec.Label).
-				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0)).
+				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).
 				Disabled(spec.Disabled).
 				ContextMenu(theme.EditContextMenu)
 			input.OnFocus(func(in bool) {
@@ -179,7 +179,6 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 			})
 
 			if !spec.HideSteppers && !spec.Disabled && !spec.Empty {
-				stepIconCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 				renderStepBtn := func(suffix, sign string, ic *ui.SVG, delta float64) {
 					lbl := spec.Label + sign
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -193,7 +192,7 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 						Justify:      s.Center,
 						OnClick:      func() { applyStep(delta) },
 						Children: func(primitive.InteractiveState) {
-							ui.Icon(ic).Style(s.Width(10), s.Height(10), s.TextColor(stepIconCol))
+							ui.Icon(ic).Style(s.Width(10), s.Height(10), s.TextColor(s.Palette.TextMuted))
 						},
 					})
 				}

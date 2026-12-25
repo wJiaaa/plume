@@ -497,7 +497,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 					ui.Text(locales.TsxTerminalDisconnected).Key("tsx-term-disc-"+streamID).Style(
 						s.Padding(theme.Space12),
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 					return
 				}
@@ -519,7 +519,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 					ui.Text(err.Error()).Key("tsx-term-err-"+streamID).Style(
 						s.Padding(theme.Space12),
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 					return
 				}
@@ -534,7 +534,7 @@ func (a *app) bindTSXTerminal(extUI *pluginui.ExternalUIAdapter, pluginRT *plugi
 			}
 
 			firstTheme := true
-			ui.Watch(r.Get, func(_, _ theme.Palette) {
+			theme.WatchOn(r, func(_, _ theme.Palette) {
 				if firstTheme {
 					firstTheme = false
 					return

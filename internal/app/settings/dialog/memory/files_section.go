@@ -162,8 +162,6 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 }
 
 func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, wsRoot, wsName string, ic Icons, reducedFn func() bool) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ctxIcon := ic.Folder
 	if st.IsWorktree {
@@ -231,7 +229,10 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 								return cur.InkMuted
 							}),
 						)
-						ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
+						ui.Text(wsName).Style(
+							s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
+							s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+						)
 						ui.Icon(ic.ChevronDown).Style(
 							s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true),
 							ui.LivePose(func() s.Transform { return s.Transform{Rotate: caretDeg.Get()} }),
@@ -241,8 +242,8 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 			})
 		} else {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
-				ui.Icon(ctxIcon).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted), s.NoShrink(true))
-				ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+				ui.Icon(ctxIcon).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+				ui.Text(wsName).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			})
 		}
 
@@ -277,8 +278,6 @@ type memoryRowSpec struct {
 }
 
 func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, ic Icons) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	viewHovered := ui.NewSignal(false)
 	rowAttrs := []s.Attr{
@@ -316,13 +315,13 @@ func buildMemoryFileRow(r ui.Reader[theme.Palette], spec memoryRowSpec, ic Icons
 							return s.Of(s.Radius(cur.RSM), s.Background(cur.Elevated))
 						}),
 					).Children(func() {
-						ui.Icon(spec.Icon).Style(s.Width(15), s.Height(15), s.TextColor(inkMuted))
+						ui.Icon(spec.Icon).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.TextMuted))
 					})
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-							ui.Text(spec.Title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+							ui.Text(spec.Title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 							display.Badge(display.BadgeSpec{Text: spec.Badge, Tone: spec.BadgeTone})
-							ui.Text(spec.StatusText).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted))
+							ui.Text(spec.StatusText).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted))
 						})
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
 							ui.Icon(ic.Clock).Style(s.Width(11.5), s.Height(11.5), s.TextColor(inkFaint), s.NoShrink(true))

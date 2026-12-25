@@ -122,36 +122,35 @@ func TestLayoutSpecsBoundaries(t *testing.T) {
 	barNilSt := ui.NewScrollState()
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(320), s.Height(360), s.Gap(8)).Children(func() {
-				// 1. NativeScrollOptions: EdgeFadeColor 动态 + nil 边界
-				ui.Box().Style(s.Width(s.Fill), s.Height(100)).Children(func() {
-					NativeScroll("ns-spec-dyn", st1, NativeScrollOptions{
-						EdgeFadeColor: fadeCol.Get,
-					}, func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(300))
-					})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(320), s.Height(360), s.Gap(8)).Children(func() {
+			// 1. NativeScrollOptions: EdgeFadeColor 动态 + nil 边界
+			ui.Box().Style(s.Width(s.Fill), s.Height(100)).Children(func() {
+				NativeScroll("ns-spec-dyn", st1, NativeScrollOptions{
+					EdgeFadeColor: fadeCol.Get,
+				}, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(300))
 				})
-				ui.Box().Style(s.Width(s.Fill), s.Height(80)).Children(func() {
-					NativeScroll("ns-spec-nil", st2, NativeScrollOptions{}, func() {
-						ui.Box().Style(s.Width(s.Fill), s.Height(200))
-					})
+			})
+			ui.Box().Style(s.Width(s.Fill), s.Height(80)).Children(func() {
+				NativeScroll("ns-spec-nil", st2, NativeScrollOptions{}, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(200))
 				})
-				// 2. OverlayScrollbarSpec: 4 组动态 + nil 边界
-				ui.Box().Style(s.Width(s.Fill), s.Height(120)).Children(func() {
-					OverlayScrollbar(OverlayScrollbarSpec{
-						Key:         "bar-spec-dyn",
-						State:       barSt,
-						ViewHeight:  viewH.Get,
-						Overscroll:  overscroll.Get,
-						HostHovered: hostHov.Get,
-						EdgeHovered: edgeHov.Get,
-						ShowOnHover: true,
-					})
-					OverlayScrollbar(OverlayScrollbarSpec{
-						Key:   "bar-spec-nil",
-						State: barNilSt,
-					})
+			})
+			// 2. OverlayScrollbarSpec: 4 组动态 + nil 边界
+			ui.Box().Style(s.Width(s.Fill), s.Height(120)).Children(func() {
+				OverlayScrollbar(OverlayScrollbarSpec{
+					Key:         "bar-spec-dyn",
+					State:       barSt,
+					ViewHeight:  viewH.Get,
+					Overscroll:  overscroll.Get,
+					HostHovered: hostHov.Get,
+					EdgeHovered: edgeHov.Get,
+					ShowOnHover: true,
+				})
+				OverlayScrollbar(OverlayScrollbarSpec{
+					Key:   "bar-spec-nil",
+					State: barNilSt,
 				})
 			})
 		})
@@ -183,10 +182,9 @@ func TestSplitPaneToggleNamedBoolAndNilTip(t *testing.T) {
 	renderOne := func(build func()) ([]byte, bool) {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
-			})
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(build)
 		}, 64, 64)
 		defer tt.Close()
 		tt.Frame()

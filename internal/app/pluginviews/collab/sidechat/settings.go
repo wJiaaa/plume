@@ -255,8 +255,6 @@ func (c *settingsController) saveConfirmClose(nextConfirm, prevConfirm bool) {
 }
 
 func (c *settingsController) buildRoot() {
-	inkCol := theme.ColorOf(c.r, palInk)
-	mutedCol := theme.ColorOf(c.r, palMuted)
 	faintCol := theme.ColorOf(c.r, palFaint)
 
 	ui.Column().Key(c.viewKey).Style(
@@ -276,7 +274,7 @@ func (c *settingsController) buildRoot() {
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(textSettingsFollowMainLabel).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(textSettingsFollowMainHint).Style(
 					s.FontSize(theme.FontLabel), s.TextColor(faintCol),
@@ -311,7 +309,7 @@ func (c *settingsController) buildRoot() {
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(textSettingsDefaultModelLabel).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(textSettingsDefaultModelHint).Style(
 					s.FontSize(theme.FontLabel), s.TextColor(faintCol),
@@ -326,7 +324,7 @@ func (c *settingsController) buildRoot() {
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(textSettingsConfirmCloseLabel).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 				)
 				ui.Text(textSettingsConfirmCloseHint).Style(
 					s.FontSize(theme.FontLabel), s.TextColor(faintCol),
@@ -347,7 +345,7 @@ func (c *settingsController) buildRoot() {
 			s.BorderColor(theme.ColorOf(c.r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })),
 		).Children(func() {
 			ui.Text(textSettingsShortcutsLabel).Style(
-				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(mutedCol),
+				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted),
 			)
 			buildKeycapHint(c.r, textSettingsShortcutPanel, shortcutHint())
 			buildKeycapHint(c.r, textSettingsShortcutBtw, "/btw")
@@ -388,7 +386,7 @@ func (c *settingsController) buildSettingsModelControl() {
 		}),
 	).Children(func() {
 		ui.Text(displayFn).Style(
-			s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(c.r, palMuted)), s.SingleLine(true),
+			s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 		)
 	})
 }
@@ -397,7 +395,7 @@ func (c *settingsController) buildFeedbackSection() {
 	ui.Show(c.busySig.Get, func() {
 		ui.Row().Key(c.viewKey+"-saving").Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			ui.Icon(icons.RefreshCw).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(c.r, palFaint)))
-			ui.Text(locales.CommonLoading).Style(s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(c.r, palMuted)))
+			ui.Text(locales.CommonLoading).Style(s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted))
 		})
 	})
 
@@ -438,7 +436,7 @@ func (c *settingsController) buildFeedbackSection() {
 func buildKeycapHint(r ui.Reader[theme.Palette], labelFn func() string, keys string) {
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true)).Children(func() {
 		ui.Text(labelFn).Style(
-			s.FontSize(theme.FontLabel), s.TextColor(theme.ColorOf(r, palMuted)), s.SingleLine(true),
+			s.FontSize(theme.FontLabel), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 		)
 		ui.Box().Style(
 			s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.BorderWidth(1),
@@ -449,7 +447,7 @@ func buildKeycapHint(r ui.Reader[theme.Palette], labelFn func() string, keys str
 		).Children(func() {
 			ui.Text(keys).Style(
 				s.Font("monospace"), s.FontSize(theme.FontMicro),
-				s.TextColor(theme.ColorOf(r, palInk)), s.SingleLine(true),
+				s.TextColor(s.Palette.Text), s.SingleLine(true),
 			)
 		})
 	})

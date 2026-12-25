@@ -44,13 +44,12 @@ func TestRunningIndicatorExcludesHumanWaitDuration(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage {
-					return []*state.ChatMessage{m1}
-				}, func() *state.ChatMessage {
-					return m1
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, func() []*state.ChatMessage {
+				return []*state.ChatMessage{m1}
+			}, func() *state.ChatMessage {
+				return m1
 			})
 		})
 	}, 640, 120)

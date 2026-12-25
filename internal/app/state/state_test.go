@@ -302,13 +302,17 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 	a := &App{Prefs: DefaultPreferences()}
 	var watchedVal bool
 	var bodyInit bool
+	var winCtx *ui.Context
 
 	tt := ui.NewTester(func() {
+		winCtx = ui.Current()
+		a.BindWindowMotion(winCtx)
 		bodyInit = a.ReduceMotion()
 		watched := ui.NewMemo(func() bool { return a.WatchReduceMotion() })
 		ui.Effect(func() { watchedVal = watched.Get() })
 		ui.Text("rm")
 	}, 200, 120)
+	defer tt.Close()
 	tt.Frame()
 
 	if bodyInit {
@@ -317,29 +321,57 @@ func TestReduceMotionSnapshotAndWatchContract(t *testing.T) {
 	if watchedVal {
 		t.Fatal("默认系统未开启 ReduceMotion 时 WatchReduceMotion 应为 false")
 	}
+
+	// 1. MotionSystem 跟随系统偏好热切。
+	tt.SetReduceMotion(true)
+	tt.Frame()
+	if !watchedVal || !winCtx.Preferences().ReduceMotion {
+		t.Fatal("系统开启 ReduceMotion 后 WatchReduceMotion 与窗口偏好应同步更新为 true")
+	}
+
+	// 2. 系统保持 ReduceMotion=true，但应用偏好切至 "off"（MotionFull）：窗口唯一真源应覆盖为 false。
+	a.Prefs.ReduceMotion = "off"
+	a.SyncSettingsSignals()
+	tt.Frame()
+	if watchedVal || winCtx.Preferences().ReduceMotion {
+		t.Fatal("系统开启减动效但应用设为 off（MotionFull）时，窗口 ReduceMotion 应同步覆盖为 false")
+	}
+
+	// 3. 系统关闭 ReduceMotion，应用偏好切至 "on"（MotionReduced）：窗口唯一真源应覆盖为 true。
+	tt.SetReduceMotion(false)
+	a.Prefs.ReduceMotion = "on"
+	a.SyncSettingsSignals()
+	tt.Frame()
+	if !watchedVal || !winCtx.Preferences().ReduceMotion {
+		t.Fatal("系统关闭减动效但应用设为 on（MotionReduced）时，窗口 ReduceMotion 应同步覆盖为 true")
+	}
+
+	// 4. 切回 "system"：重新跟随系统关闭态。
+	a.Prefs.ReduceMotion = "system"
+	a.SyncSettingsSignals()
+	tt.Frame()
+	if watchedVal || winCtx.Preferences().ReduceMotion {
+		t.Fatal("切回 system 后应重新跟随系统 ReduceMotion=false")
+	}
+
 	if u := tt.Untracked(); len(u) > 0 {
-		t.Fatalf("视图构建体调用 ReduceMotion 不应产生 Untracked 读取: %v", u)
+		t.Fatalf("视图构建体与 BindWindowMotion 不应产生 Untracked 读取: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("BindWindowMotion 不应产生 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("BindWindowMotion 不应产生 StaticEffects: %v", se)
 	}
 
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Frame()
-	if !watchedVal {
-		t.Fatal("系统开启 ReduceMotion 后 WatchReduceMotion 应响应式更新为 true")
-	}
-
-	tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-	tt.Frame()
-	if watchedVal {
-		t.Fatal("系统关闭 ReduceMotion 后 WatchReduceMotion 应响应式恢复为 false")
-	}
-
+	// 5. 无窗口上下文的纯逻辑回退路径。
 	a.Prefs.ReduceMotion = "on"
 	if !a.ReduceMotion() || !a.WatchReduceMotion() {
-		t.Fatal("显式 ReduceMotion=on 时两套读取器均应返回 true")
+		t.Fatal("无窗口上下文且显式 ReduceMotion=on 时两套读取器均应返回 true")
 	}
 	a.Prefs.ReduceMotion = "off"
 	if a.ReduceMotion() || a.WatchReduceMotion() {
-		t.Fatal("显式 ReduceMotion=off 时两套读取器均应返回 false")
+		t.Fatal("无窗口上下文且显式 ReduceMotion=off 时两套读取器均应返回 false")
 	}
 }
 

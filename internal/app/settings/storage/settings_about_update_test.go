@@ -205,11 +205,7 @@ func TestAboutPageCheckingStateNoDuplicateTextAndMarkdownNotes(t *testing.T) {
 			p.Reduced = true
 			return p
 		})
-		theme.ApplyContextWithFont(ui.Untrack(pal.Get), "")
 		theme.Bind(pal)
-		ui.Watch(pal.Get, func(cur, _ theme.Palette) {
-			theme.ApplyContextWithFont(cur, "")
-		})
 		ui.Current().Root().Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Background(cur.Shell)
 		}))

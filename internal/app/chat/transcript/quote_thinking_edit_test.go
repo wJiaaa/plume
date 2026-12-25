@@ -181,7 +181,6 @@ func setupDragSelectionScrollChatPane(t *testing.T, id string) (*pane.ChatPane, 
 		c.Root().ObserveInput(func(ev ui.InputEvent) {
 			mainWin.ObserveRootInput(ev, c.Now())
 		})
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 900, 720)

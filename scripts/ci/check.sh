@@ -85,6 +85,7 @@ fi
 
 run_sdk_gate=0
 run_imports_selftest=0
+run_theme_selftest=0
 run_pitfalls_selftest=0
 run_layout_selftest=0
 run_concurrency_selftest=0
@@ -96,6 +97,7 @@ run_builtin_views_selftest=0
 if [ -n "${CI:-}" ] || [ "${PLUME_CHECK_FULL:-0}" = "1" ]; then
 	run_sdk_gate=1
 	run_imports_selftest=1
+	run_theme_selftest=1
 	run_pitfalls_selftest=1
 	run_layout_selftest=1
 	run_concurrency_selftest=1
@@ -113,6 +115,9 @@ else
 			scripts/ci/check-imports.sh|scripts/ci/lib/check_imports.py|scripts/ci/lib/test_imports.py)
 				run_imports_selftest=1
 				;;
+			scripts/ci/check-theme-transitions.sh|scripts/ci/lib/theme_transitions_ast.go.tmpl|scripts/ci/lib/test_theme_transitions.py)
+				run_theme_selftest=1
+				;;
 			scripts/ci/check-mygo-pitfalls.sh|scripts/ci/lib/mygo_pitfalls_ast.go.tmpl|scripts/ci/lib/test_mygo_pitfalls.py)
 				run_pitfalls_selftest=1
 				;;
@@ -120,6 +125,7 @@ else
 				run_layout_selftest=1
 				;;
 			scripts/ci/lib/run_ast_checker.sh)
+				run_theme_selftest=1
 				run_pitfalls_selftest=1
 				run_concurrency_selftest=1
 				run_readability_selftest=1
@@ -254,6 +260,11 @@ if [ "$run_imports_selftest" -eq 1 ]; then
 	launch_p1 "check-imports-selftest" python3 scripts/ci/lib/test_imports.py
 else
 	skipped_selftests="${skipped_selftests:+${skipped_selftests} }imports"
+fi
+if [ "$run_theme_selftest" -eq 1 ]; then
+	launch_p1 "check-theme-selftest" bash scripts/ci/check-theme-transitions.sh --self-test
+else
+	skipped_selftests="${skipped_selftests:+${skipped_selftests} }theme-transitions"
 fi
 if [ "$run_pitfalls_selftest" -eq 1 ]; then
 	launch_p1 "check-pitfalls-selftest" bash scripts/ci/check-mygo-pitfalls.sh --self-test

@@ -291,15 +291,15 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				return cur.IconMuted
 			}
 			spec := primitive.ClickableBoxSpec{
-				Key:        "snav-" + string(id),
-				Label:      func() string { return label },
-				Tone:       primitive.ToneBare,
-				Radius:     primitive.RadiusBtn,
-				FillWidth:  true,
-				Height:     theme.HeightForm,
-				PressScale: theme.PressScaleDown,
-				Active:     isSel,
-				FocusRing:  &primitive.FocusRingSpec{Disabled: true},
+				Key:              "snav-" + string(id),
+				Label:            func() string { return label },
+				Tone:             primitive.ToneBare,
+				Radius:           primitive.RadiusBtn,
+				FillWidth:        true,
+				Height:           theme.HeightForm,
+				PressScale:       theme.PressScaleDown,
+				Active:           isSel,
+				DisableFocusRing: true,
 				ExtraStyle: []s.Attr{
 					s.Overflow(s.Clip),
 					s.Dynamic(func() s.Attr {

@@ -22,10 +22,9 @@ func TestSearchIndexLocaleRoundTrip(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			ui.Column().Children(func() {
-				BuildWebSearchPage(wsState, WebSearchHost{})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Children(func() {
+			BuildWebSearchPage(wsState, WebSearchHost{})
 		})
 	}, 960, 900)
 	defer tt.Close()

@@ -328,7 +328,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 				case flatFileErr:
 					ui.Text(it.Text).Style(
 						s.FontSize(11.5), s.Padding(2, 8, 2, 26+14*float32(depth)),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 					return
 				}

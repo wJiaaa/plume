@@ -92,9 +92,6 @@ func (c *panelController) buildCloseConfirmOverlay() {
 			return
 		}
 		dontAskSig := ui.NewSignal(false)
-		inkCol := theme.ColorOf(c.r, palInk)
-		mutedCol := theme.ColorOf(c.r, palMuted)
-		dangerCol := theme.ColorOf(c.r, palDanger)
 		titleFn := func() string {
 			if strings.TrimSpace(dlg.Title) != "" {
 				return dlg.Title
@@ -119,14 +116,14 @@ func (c *panelController) buildCloseConfirmOverlay() {
 				).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 						ui.Icon(icons.Trash2).Style(
-							s.Width(18), s.Height(18), s.TextColor(dangerCol), s.NoShrink(true),
+							s.Width(18), s.Height(18), s.TextColor(s.Palette.Danger), s.NoShrink(true),
 						)
 						ui.Text(titleFn).Style(
-							s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol),
+							s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 						)
 					})
 					ui.Text(detailFn).Style(
-						s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol),
+						s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted),
 					)
 					ui.Row().Key(c.viewKey+"-close-dontask-row").Style(
 						s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Padding(theme.Space4, 0, 0, 0),
@@ -141,7 +138,7 @@ func (c *panelController) buildCloseConfirmOverlay() {
 							Children: func(_ primitive.InteractiveState) {
 								ui.Row().Style(s.Width(s.Fill)).Children(func() {
 									ui.Text(textCloseConfirmDontAsk).Style(
-										s.FontSize(theme.FontSmall), s.TextColor(mutedCol),
+										s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted),
 									)
 								})
 							},

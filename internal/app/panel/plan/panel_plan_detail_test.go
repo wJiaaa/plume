@@ -100,9 +100,8 @@ func TestUnifiedPlanDraftBidirectionalEditAndActions(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildPlanPane(a, host, ref)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPlanPane(a, host, ref)
 	}, 460, 860)
 	tt.Frame()
 	tt.Frame()
@@ -225,9 +224,8 @@ func TestUnifiedPlanNodeSwitchSmoothTransitionAndReduceMotion(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildPlanPane(a, &Host{}, ref)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPlanPane(a, &Host{}, ref)
 	}, 460, 760)
 	tt.Frame()
 	tt.Frame()
@@ -317,9 +315,8 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildPlanPane(a, host, ref)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPlanPane(a, host, ref)
 	}, 480, 900)
 	tt.Frame()
 	tt.Frame()
@@ -357,9 +354,8 @@ func TestUnifiedPlanExecArchiveTraceSubagentsAndRetrySkip(t *testing.T) {
 	// 4. 验证回调为 nil 时 Retry/Skip 按钮优雅隐藏。
 	ttNil := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildPlanPane(a, &Host{}, ref)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPlanPane(a, &Host{}, ref)
 	}, 460, 760)
 	ttNil.Frame()
 	if ttNil.HasText(m.PlanNodeRetryButton()) || ttNil.HasText(m.PlanNodeSkipButton()) {
@@ -396,9 +392,8 @@ func TestUnifiedPlanReportViewRemovedFallsBackToNodeDetail(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildPlanPane(a, host, ref)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPlanPane(a, host, ref)
 	}, 480, 920)
 	tt.Frame()
 	tt.Frame()
@@ -478,9 +473,8 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 		hostDraft := &Host{OnOpenFile: func(string) {}, OnKeepPlanning: func() {}, OnApprovePlan: func() {}}
 		ttDraft := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				BuildPlanPane(aDraft, hostDraft, refDraft)
-			})
+			theme.Bind(theme.StaticReader(p))
+			BuildPlanPane(aDraft, hostDraft, refDraft)
 		}, 460, 820)
 		ttDraft.SetScale(2)
 		ttDraft.Frame()
@@ -527,9 +521,8 @@ func TestUnifiedPlanVisual2xPNG(t *testing.T) {
 		refExec := statewf.PanelTabRef{ID: 20, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sidExec}}
 		ttExec := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				BuildPlanPane(aExec, hostExec, refExec)
-			})
+			theme.Bind(theme.StaticReader(p))
+			BuildPlanPane(aExec, hostExec, refExec)
 		}, 460, 880)
 		ttExec.SetScale(2)
 		ttExec.Frame()
@@ -584,9 +577,8 @@ func TestPlanDetailEnrichedOverviewActivitySummaryFilesAndOutlineSwitch(t *testi
 	var openedFile string
 	tt := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildPlanPane(a, &Host{OnOpenFile: func(fp string) { openedFile = fp }}, ref)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPlanPane(a, &Host{OnOpenFile: func(fp string) { openedFile = fp }}, ref)
 	}, 460, 760)
 	defer tt.Close()
 	tt.Frame()
@@ -669,7 +661,8 @@ func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
 		}
 		tt := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() { BuildPlanPane(a, host, ref) })
+			theme.Bind(theme.StaticReader(p))
+			BuildPlanPane(a, host, ref)
 		}, 460, 760)
 		defer tt.Close()
 		tt.Frame()
@@ -703,7 +696,8 @@ func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
 		}
 		tt := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() { BuildPlanPane(a, host, ref) })
+			theme.Bind(theme.StaticReader(p))
+			BuildPlanPane(a, host, ref)
 		}, 460, 760)
 		defer tt.Close()
 		tt.Frame()
@@ -724,7 +718,8 @@ func TestPlanExecActivitySubstepOpensTaskAndFallsBackToSubagent(t *testing.T) {
 		a, ref := setupApp()
 		tt := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() { BuildPlanPane(a, &Host{}, ref) })
+			theme.Bind(theme.StaticReader(p))
+			BuildPlanPane(a, &Host{}, ref)
 		}, 460, 760)
 		defer tt.Close()
 		tt.Frame()
@@ -791,7 +786,8 @@ func TestPlanExecFallbackLastStepDurationAndDedupSubsteps(t *testing.T) {
 	ref := statewf.PanelTabRef{ID: 95, Kind: "plan", Owner: statewf.PanelOwnerKey{SessionID: sid}}
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0.5)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() { BuildPlanPane(a, &Host{}, ref) })
+		theme.Bind(theme.StaticReader(p))
+		BuildPlanPane(a, &Host{}, ref)
 	}, 460, 760)
 	defer tt.Close()
 	tt.Frame()

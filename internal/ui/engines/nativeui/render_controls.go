@@ -88,12 +88,12 @@ func (r *renderCtx) renderSlider(n *ResolvedNode) {
 					ui.Text(lblFn).Style(
 						s.FontSize(theme.FontSmall),
 						s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 				ui.Text(func() string { return formatUnitValue(formatGroupedNumber(valSig.Get(), 0, false), unitFn()) }).Style(
 					s.FontSize(theme.FontSmall), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 

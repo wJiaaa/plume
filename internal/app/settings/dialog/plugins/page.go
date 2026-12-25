@@ -191,10 +191,9 @@ func findPluginByID(st *State, host Host, m locales.Messages, id string) (statep
 
 func buildPluginGroup(key, title string, countFn func() int, body func()) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Column().Key("plugins-grp-"+key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(0, theme.Space2), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted))
+			ui.Text(title).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted))
 			ui.DynamicOn(countFn, func(count int) {
 				if count > 0 {
 					display.Badge(display.BadgeSpec{
@@ -232,15 +231,12 @@ func buildMarketAutoUpdateRow(m locales.Messages, st *State, host Host) {
 			checked.Set(on)
 		}
 	})
-	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key("plugins-market-autoupdate-row").Style(pluginRowAttrs()...).Children(func() {
 		ui.Row().Style(s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 			buildPluginLeadingIcon(stateplugins.PluginOverview{Icon: icons.RefreshCw})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-				ui.Text(m.SettingsPluginsAutoUpdateTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-				ui.Text(m.SettingsPluginsAutoUpdateDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+				ui.Text(m.SettingsPluginsAutoUpdateTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+				ui.Text(m.SettingsPluginsAutoUpdateDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 		form.Switch("plugins-market-autoupdate-switch", m.SettingsPluginsAutoUpdateTitle(), checked, func(on bool) {
@@ -271,7 +267,7 @@ func buildEmptyPluginRow(key string, icon *ui.SVG, text string, topDivider bool)
 		ui.Text(text).Style(
 			s.FontSize(theme.FontCaption),
 			s.LineHeight(1.5),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 			s.Grow(1), s.MinWidth(0),
 		)
 	})

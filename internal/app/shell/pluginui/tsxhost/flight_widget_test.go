@@ -223,7 +223,6 @@ export default function SharedFlightDemo() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
 		motion.Bind(ui.NewMemo(func() motion.Profile {
 			if reducedSig.Get() {
 				return motion.Profile{Reduced: true}
@@ -421,7 +420,6 @@ export default function MediaFlightDemo() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
 		motion.Bind(ui.NewMemo(func() motion.Profile { return motion.DefaultProfile() }))
 		ctrl.Render(spec, true)
 	}, 840, 560)

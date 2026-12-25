@@ -130,13 +130,13 @@ func buildPluginMotionBar(m locales.Messages, st *State) {
 				)
 				ui.Text(m.SettingsMotionSourceRowTitle()).Style(
 					s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Spacer()
 				ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 					ui.Text(m.SettingsMotionFollowSkin()).Style(
 						s.FontSize(11.5), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 					form.Switch("motion-follow-skin-switch", m.SettingsMotionFollowSkin(), followSig, func(on bool) {
 						st.SetFollowSkin(on)
@@ -208,8 +208,6 @@ func buildPluginPresetChip(m locales.Messages, st *State, r ui.Reader[theme.Pale
 
 func buildMotionControlsBody(m locales.Messages, st *State) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 
 	// 调参区左右双栏在窄屏自动换行；滑块控件常驻，绝不因首次拖动自动切入「自定义」而重建导致丢指针捕获。
@@ -236,7 +234,7 @@ func buildMotionControlsBody(m locales.Messages, st *State) {
 				return t
 			}).Style(
 				s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.25),
-				s.TextColor(ink),
+				s.TextColor(s.Palette.Text),
 			)
 
 			ui.Text(func() string {
@@ -262,7 +260,7 @@ func buildMotionControlsBody(m locales.Messages, st *State) {
 				return d
 			}).Style(
 				s.FontSize(12.5), s.LineHeight(1.5),
-				s.TextColor(inkMuted),
+				s.TextColor(s.Palette.TextMuted),
 			)
 
 			ui.Show(func() bool {

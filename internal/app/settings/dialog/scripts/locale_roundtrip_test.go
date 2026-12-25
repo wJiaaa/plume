@@ -31,11 +31,10 @@ func TestScriptsLocaleRoundTrip(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			ui.Column().Children(func() {
-				BuildPage(st, Host{})
-				BuildSetupStatusBar(bar, Icons{}, now)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Children(func() {
+			BuildPage(st, Host{})
+			BuildSetupStatusBar(bar, Icons{}, now)
 		})
 	}, 900, 760)
 	defer tt.Close()

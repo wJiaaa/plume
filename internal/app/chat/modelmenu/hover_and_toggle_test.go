@@ -95,7 +95,7 @@ func TestModelMenuSearchableHoverFollowAndKeyboardLock(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Justify(s.End)).Children(func() {
 			BuildModelTriggerFor(a, nil, false, a.Composer.Panes.Primary)
 		})
@@ -248,7 +248,7 @@ func TestModelMenuTriggerReclickTogglesClosedAndSplitPanes(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(24), s.Gap(24), s.Align(s.End)).Children(func() {
 			BuildModelTriggerFor(a, nil, false, primary)
 			BuildModelTriggerFor(a, nil, false, secondary)

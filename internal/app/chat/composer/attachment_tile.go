@@ -162,7 +162,7 @@ func (a *view) attachmentTileBox(spec attTileSpec, pal ui.Reader[theme.Palette],
 
 // buildAttachmentThumb 画图片附件的缩略图：还在读取时转圈，解出来显示图片，解不出来显示图片图标。
 func (a *view) buildAttachmentThumb(snap func() attThumbSnap, pal ui.Reader[theme.Palette], readRed func() bool) {
-	inkFaintCol, inkMutedCol := palFaint(pal), palMuted(pal)
+	inkFaintCol := palFaint(pal)
 	thumbMemo := ui.NewMemo(func() thumbKey {
 		_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
 		sn := snap()
@@ -185,7 +185,7 @@ func (a *view) buildAttachmentThumb(snap func() attThumbSnap, pal ui.Reader[them
 		case tk.imgLoad:
 			ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(inkFaintCol))
 		default:
-			ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(inkMutedCol))
+			ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
 		}
 	})
 }

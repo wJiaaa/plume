@@ -106,7 +106,6 @@ export default function Panel() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true})
 			ui.Show(showTab2.Get, func() {
@@ -235,7 +234,6 @@ export default function ReqCard() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		adapter.BuildRequestCard(stateplugins.RequestCardReq{
 			SessionID: "sess-1", RequestID: "req-99", Kind: "approval", ToolName: "approval", Title: "Approve",
 		})
@@ -396,7 +394,6 @@ export default function PanelOv() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildPluginSettingsBody(pluginID)
 			adapter.BuildRailPage(pageID, 400, 140)
@@ -536,7 +533,6 @@ export default function LinkPanel() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
 		adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true, SessionID: "sess-link-1"})
 	}, 520, 320)
 	defer tt.Close()
@@ -631,7 +627,6 @@ export default function SessView() {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildRailPage(pageID, 400, 140)
 			adapter.BuildNativeSlotOverlays()

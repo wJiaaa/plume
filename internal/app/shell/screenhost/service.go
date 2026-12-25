@@ -48,6 +48,7 @@ type Config struct {
 	DataDir             string
 	LifeCtx             func() context.Context
 	PostUI              func(fn func())
+	BindMotion          func(c *ui.Context)
 	ReduceMotion        func() bool
 	UsePointerCursor    func() bool
 	SaveMedia           func(ctx context.Context, mime string, data []byte) (string, error)

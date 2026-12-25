@@ -261,7 +261,7 @@ func buildTodoSlot(
 			hold.clearSnap()
 			if isComposerSlot && !sessionSwitched() && !ui.Untrack(readRed) && renderPane != nil {
 				if ho := renderPane.EnsurePanelHandover().Peek(); ho.Active && ho.PanelOpen {
-					exitProg.Animate(1, ui.Animation{Duration: 160 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true})
+					exitProg.Animate(1, ui.Animation{Duration: 160 * time.Millisecond, Ease: anim.EasePlumeOut})
 					return
 				}
 			}
@@ -278,7 +278,7 @@ func buildTodoSlot(
 			if ho := renderPane.EnsurePanelHandover().Peek(); ho.Active && ho.CurPanelW > 0.5 {
 				hold.stop()
 				hold.clearSnap()
-				exitProg.Animate(0, ui.Animation{Duration: 120 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true})
+				exitProg.Animate(0, ui.Animation{Duration: 120 * time.Millisecond, Ease: anim.EasePlumeOut})
 				return
 			}
 		}

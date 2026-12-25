@@ -201,12 +201,12 @@ func TestExecCardAndOutputCardInteractionsAndEdgeFade(t *testing.T) {
 	dark := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(dark.Get(), s.Hex("#339cff"), 0.5)
+		})
+		theme.Bind(palMemo)
 		ui.DynamicOn(dark.Get, func(isDark bool) {
 			p := theme.Compute(isDark, s.Hex("#339cff"), 0.5)
-			ui.Untrack(func() struct{} {
-				theme.ApplyContextWithFont(p, "")
-				return struct{}{}
-			})
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Gap(16), s.Background(p.Shell)).Children(func() {
 				ExecCard(ExecCardSpec{
 					Key:        "fib-exec",
@@ -509,10 +509,9 @@ func TestBuildExpandToggleBarNamedBoolAndNilLabel(t *testing.T) {
 	renderOne := func(build func()) ([]byte, bool) {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
 			c.Root().Style(s.Background(p.Shell))
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(200), s.Padding(8)).Children(build)
-			})
+			ui.Box().Style(s.Width(200), s.Padding(8)).Children(build)
 		}, 200, 56)
 		defer tt.Close()
 		tt.Frame()

@@ -49,25 +49,24 @@ func TestActionRowHoverFadeAndReducedMotion(t *testing.T) {
 			var rowEl ui.Element
 			tt := ui.NewTester(func() {
 				p := theme.Compute(false, theme.AccentBlue, 0.5)
-				theme.With(p, func() {
-					ui.Column().Style(s.Width(300), s.Padding(16), s.Background(p.Shell)).Children(func() {
-						rowEl = ActionRow(ActionRowSpec{
-							Key:         "test-act-row",
-							Gap:         ActionRowReplyGap,
-							OffsetX:     ActionRowReplyOffsetX,
-							AlwaysShown: always.Get,
-							Hovered:     hovered.Get,
-							Copied:      copied,
-							Reduced:     red.Get,
-							Children: func() {
-								IconButton(IconSpec{
-									Key: "act-copy", Icon: icons.Copy, Label: func() string { return "Copy" },
-									Size: ActionRowButtonSize, IconSize: ActionRowIconSize, Radius: p.RBtn,
-								})
-							},
-						})
-						ui.Text("BELOW").Style(s.FontSize(14))
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(300), s.Padding(16), s.Background(p.Shell)).Children(func() {
+					rowEl = ActionRow(ActionRowSpec{
+						Key:         "test-act-row",
+						Gap:         ActionRowReplyGap,
+						OffsetX:     ActionRowReplyOffsetX,
+						AlwaysShown: always.Get,
+						Hovered:     hovered.Get,
+						Copied:      copied,
+						Reduced:     red.Get,
+						Children: func() {
+							IconButton(IconSpec{
+								Key: "act-copy", Icon: icons.Copy, Label: func() string { return "Copy" },
+								Size: ActionRowButtonSize, IconSize: ActionRowIconSize, Radius: p.RBtn,
+							})
+						},
 					})
+					ui.Text("BELOW").Style(s.FontSize(14))
 				})
 			}, 320, 120)
 			defer tt.Close()
@@ -162,31 +161,30 @@ func TestActionRowIgnoresScrollHoverUntilPointerMoves(t *testing.T) {
 	var row1, row2 ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, theme.AccentBlue, 0.5)
-		theme.With(p, func() {
-			ui.ScrollView().TrackScroll(scroll).Style(s.Width(300), s.Height(120), s.Background(p.Shell)).Children(func() {
-				ui.Column().Style(s.Width(300)).Children(func() {
-					buildMsg := func(key, text string, rowOut *ui.Element) {
-						hov := ui.NewSignal(false)
-						card := ui.Column().Key(key).Style(s.Width(300), s.Height(120), s.Padding(12)).OnHover(hov.Set)
-						card.Children(func() {
-							ui.Text(text).Style(s.FontSize(14))
-							*rowOut = ActionRow(ActionRowSpec{
-								Key:         key + "-acts",
-								Hovered:     hov.Get,
-								FocusTarget: card,
-								Reduced:     func() bool { return true },
-								Children: func() {
-									IconButton(IconSpec{
-										Key: key + "-copy", Icon: icons.Copy, Label: func() string { return "Copy" },
-										Size: ActionRowButtonSize, IconSize: ActionRowIconSize, Radius: p.RBtn,
-									})
-								},
-							})
+		theme.Bind(theme.StaticReader(p))
+		ui.ScrollView().TrackScroll(scroll).Style(s.Width(300), s.Height(120), s.Background(p.Shell)).Children(func() {
+			ui.Column().Style(s.Width(300)).Children(func() {
+				buildMsg := func(key, text string, rowOut *ui.Element) {
+					hov := ui.NewSignal(false)
+					card := ui.Column().Key(key).Style(s.Width(300), s.Height(120), s.Padding(12)).OnHover(hov.Set)
+					card.Children(func() {
+						ui.Text(text).Style(s.FontSize(14))
+						*rowOut = ActionRow(ActionRowSpec{
+							Key:         key + "-acts",
+							Hovered:     hov.Get,
+							FocusTarget: card,
+							Reduced:     func() bool { return true },
+							Children: func() {
+								IconButton(IconSpec{
+									Key: key + "-copy", Icon: icons.Copy, Label: func() string { return "Copy" },
+									Size: ActionRowButtonSize, IconSize: ActionRowIconSize, Radius: p.RBtn,
+								})
+							},
 						})
-					}
-					buildMsg("m1", "MSG-1", &row1)
-					buildMsg("m2", "MSG-2", &row2)
-				})
+					})
+				}
+				buildMsg("m1", "MSG-1", &row1)
+				buildMsg("m2", "MSG-2", &row2)
 			})
 		})
 	}, 320, 140)

@@ -189,7 +189,7 @@ func TabStrip(spec TabStripSpec) ui.Element {
 			if it.LeadingDivider {
 				ui.Box().Style(
 					s.Width(1), s.Height(16), s.Margin(0, theme.Space6), s.NoShrink(true),
-					s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
+					s.Background(s.Palette.Border),
 				)
 			}
 			itemEls[idx] = buildTabStripItem(spec, pal, isReducedFn, it, idx, readActive, itemH, fontSize, fontWeight, padX)

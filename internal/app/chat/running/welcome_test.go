@@ -101,17 +101,16 @@ func TestWelcomeAlwaysCenteredHorizontallyAndVerticallyAcrossWindowSizes(t *test
 
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(44, 8, 8, 0)).Children(func() {
-				ui.Box().Style(
-					s.Width(func() s.Length { return s.Px(sidebarWSig.Get()) }),
-					s.Height(s.Fill),
-					s.NoShrink(true),
-				)
-				paneBox = ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-				paneBox.Children(func() {
-					BuildWelcomeFor(app, host, app.PrimaryPane(), nil)
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(44, 8, 8, 0)).Children(func() {
+			ui.Box().Style(
+				s.Width(func() s.Length { return s.Px(sidebarWSig.Get()) }),
+				s.Height(s.Fill),
+				s.NoShrink(true),
+			)
+			paneBox = ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+			paneBox.Children(func() {
+				BuildWelcomeFor(app, host, app.PrimaryPane(), nil)
 			})
 		})
 	}, 1100, 760)

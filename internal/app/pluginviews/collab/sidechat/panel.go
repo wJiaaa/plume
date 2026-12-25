@@ -353,7 +353,7 @@ func (c *panelController) buildRoot() {
 	// 始终保持 Width(Fill)/Grow(1)/MinHeight(0) 自然贴合宿主面板容器，严禁用固定像素宽高覆写，避免面板展开/收起动画帧滞后。
 	ui.Column().Key(c.viewKey).Style(
 		s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip),
-		s.Background(theme.ColorOf(c.r, palShell)),
+		s.Background(s.Palette.Background),
 	).Children(func() {
 		c.buildScopedShortcuts()
 		c.buildErrorBanner()

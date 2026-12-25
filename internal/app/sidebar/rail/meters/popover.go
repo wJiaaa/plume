@@ -209,7 +209,6 @@ func (a *view) renderMeterPreviewCardPanel(
 	}
 
 	panel.Key(spec.key + "-layer").Style(panelAttrs...)
-	lineFloat := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })
 	motionWrap := ui.Column().Key(spec.key + "-motion").Style(wrapAttrs...)
 	motionWrap.Children(func() {
 		card := ui.Box().Key(spec.key).Role(ui.RoleDialog).Style(
@@ -234,7 +233,7 @@ func (a *view) renderMeterPreviewCardPanel(
 			if spec.header != nil {
 				ui.Column().Key(spec.key+"-header").Style(
 					s.Width(s.Fill), s.NoShrink(true),
-					s.BorderWidth(0, 0, 1, 0), s.BorderColor(lineFloat),
+					s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.BorderStrong),
 				).Children(spec.header)
 			}
 			ui.Column().Key(spec.key+"-body").Style(
@@ -249,8 +248,6 @@ func (a *view) renderMeterPreviewCardPanel(
 }
 
 func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stateplugins.RailMeterItem) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	ui.Row().Key("rail-meter-pop-hdr").Style(
 		s.Width(s.Fill), s.Padding(10, 10, 8, 12), s.Align(s.Center), s.Gap(6),
 	).Children(func() {
@@ -258,13 +255,13 @@ func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stat
 		if svg != nil {
 			attrs := []s.Attr{s.Width(14), s.Height(14), s.NoShrink(true)}
 			if mono {
-				attrs = append(attrs, s.TextColor(ink))
+				attrs = append(attrs, s.TextColor(s.Palette.Text))
 			}
 			ui.Image(svg).Fit(ui.Contain).Style(attrs...)
 		}
 		ui.Text(item.Title).Style(
 			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
-			s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 		)
 		if sub := strings.TrimSpace(item.Subtitle); sub != "" {
 			ui.Box().Style(
@@ -273,7 +270,7 @@ func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stat
 					return s.Of(s.Radius(cur.RSM), s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
 				}),
 			).Children(func() {
-				ui.Text(sub).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true))
+				ui.Text(sub).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
 		}
 		ui.Spacer()
@@ -334,8 +331,6 @@ func buildRailMeterPopoverBody(r ui.Reader[theme.Palette], item stateplugins.Rai
 func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring stateplugins.RailMeterRing) {
 	pct := int(math.Round(math.Min(100, math.Max(0, ring.RemainingPercent))))
 	ratio := math.Min(1, math.Max(0, ring.RemainingPercent/100))
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	colFn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return railMeterColor(ring.RemainingPercent, cur) })
 	trackFn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink.Alpha(theme.Lerp(0.10, 0.15, cur.DarkMix)) })
 
@@ -349,7 +344,7 @@ func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring stateplu
 				return locales.RailMeterMetricFallback()
 			}).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-				s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
 			ui.Text(fmt.Sprintf("%d%%", pct)).Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold),
@@ -361,7 +356,7 @@ func buildRailMeterRingRow(r ui.Reader[theme.Palette], key string, ring stateplu
 			s.Background(trackFn), s.TextColor(colFn),
 		)
 		if reset := strings.TrimSpace(ring.ResetText); reset != "" {
-			ui.Text(reset).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true))
+			ui.Text(reset).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 		}
 	})
 }
@@ -384,19 +379,17 @@ func buildRailMeterNotice(r ui.Reader[theme.Palette], text, tone string) {
 			return s.Of(s.Radius(cur.RSM), s.Background(accent.Alpha(0.12)), s.BorderColor(accent.Alpha(0.32)))
 		}),
 	).Children(func() {
-		ui.Text(text).Style(s.FontSize(theme.FontMicro), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+		ui.Text(text).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.Text))
 	})
 }
 
-func buildRailMeterKVRow(r ui.Reader[theme.Palette], kv stateplugins.RailMeterKV) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+func buildRailMeterKVRow(_ ui.Reader[theme.Palette], kv stateplugins.RailMeterKV) {
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 		if kv.Key != "" {
-			ui.Text(kv.Key).Style(s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true))
+			ui.Text(kv.Key).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
 			ui.Spacer()
 		}
-		ui.Text(kv.Value).Style(s.FontSize(theme.FontMicro), s.TextColor(ink), s.SingleLine(true))
+		ui.Text(kv.Value).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.Text), s.SingleLine(true))
 	})
 }
 

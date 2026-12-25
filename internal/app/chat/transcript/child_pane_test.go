@@ -65,6 +65,10 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			return theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
+		})
+		theme.Bind(palMemo)
 		ui.DynamicOn(func() buildKey {
 			return buildKey{
 				dark:      darkSig.Get(),
@@ -73,49 +77,46 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 				withAbove: withAboveSlotSig.Get(),
 			}
 		}, func(bk buildKey) {
-			p := theme.Compute(bk.dark, s.RGB(59, 130, 246), 1.0)
-			theme.With(p, func() {
-				opts := ChildPaneOptions{
-					PaneID:    "subagent-detail",
-					SessionID: bk.sid,
-					Width:     340,
-					Height:    640,
-					ReadOnly:  bk.readOnly,
-					HeaderSlot: func() {
-						pal := theme.Reader()
-						primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key:       "hdr-slot-btn",
-							Label:     func() string { return "子智能体头部槽" },
-							Tone:      primitive.ToneCard,
-							Height:    28,
-							FillWidth: true,
-							Padding:   s.Padding(0, 8),
-							OnClick:   func() { headerClicks++ },
-							Children: func(_ primitive.InteractiveState) {
-								ui.Text("子智能体头部槽").Style(s.FontSize(12), s.TextColor(palInk(pal)), s.SingleLine(true))
-							},
-						})
-					},
+			opts := ChildPaneOptions{
+				PaneID:    "subagent-detail",
+				SessionID: bk.sid,
+				Width:     340,
+				Height:    640,
+				ReadOnly:  bk.readOnly,
+				HeaderSlot: func() {
+					pal := theme.Reader()
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:       "hdr-slot-btn",
+						Label:     func() string { return "子智能体头部槽" },
+						Tone:      primitive.ToneCard,
+						Height:    28,
+						FillWidth: true,
+						Padding:   s.Padding(0, 8),
+						OnClick:   func() { headerClicks++ },
+						Children: func(_ primitive.InteractiveState) {
+							ui.Text("子智能体头部槽").Style(s.FontSize(12), s.TextColor(palInk(pal)), s.SingleLine(true))
+						},
+					})
+				},
+			}
+			if bk.withAbove {
+				opts.AboveComposerSlot = func() {
+					pal := theme.Reader()
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:       "above-slot-btn",
+						Label:     func() string { return "输入框上方协作槽" },
+						Tone:      primitive.ToneCard,
+						Height:    26,
+						FillWidth: true,
+						Padding:   s.Padding(0, 8),
+						OnClick:   func() { aboveClicks++ },
+						Children: func(_ primitive.InteractiveState) {
+							ui.Text("输入框上方协作槽").Style(s.FontSize(12), s.TextColor(palMuted(pal)), s.SingleLine(true))
+						},
+					})
 				}
-				if bk.withAbove {
-					opts.AboveComposerSlot = func() {
-						pal := theme.Reader()
-						primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key:       "above-slot-btn",
-							Label:     func() string { return "输入框上方协作槽" },
-							Tone:      primitive.ToneCard,
-							Height:    26,
-							FillWidth: true,
-							Padding:   s.Padding(0, 8),
-							OnClick:   func() { aboveClicks++ },
-							Children: func(_ primitive.InteractiveState) {
-								ui.Text("输入框上方协作槽").Style(s.FontSize(12), s.TextColor(palMuted(pal)), s.SingleLine(true))
-							},
-						})
-					}
-				}
-				cp.Build(a, opts)
-			})
+			}
+			cp.Build(a, opts)
 		})
 	}, 340, 640)
 	defer tester.Close()
@@ -234,31 +235,30 @@ func TestChildPaneIsolationApprovalClaimFocusAndMarkdown(t *testing.T) {
 	}
 
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.DynamicOn(func() side1Key {
-					return side1Key{sid: sidASig.Get(), claim: claimASig.Get()}
-				}, func(k side1Key) {
-					cp.Build(a, ChildPaneOptions{
-						PaneID:         "side-1",
-						SessionID:      k.sid,
-						Width:          340,
-						Height:         520,
-						ClaimApprovals: k.claim,
-						OnClaim:        claimFn,
-						HeaderSlot: func() {
-							BuildChildMarkdown(a, "brief-md", "**任务简报正文**")
-						},
-					})
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.DynamicOn(func() side1Key {
+				return side1Key{sid: sidASig.Get(), claim: claimASig.Get()}
+			}, func(k side1Key) {
 				cp.Build(a, ChildPaneOptions{
-					PaneID:         "side-2",
-					SessionID:      "s-b",
+					PaneID:         "side-1",
+					SessionID:      k.sid,
 					Width:          340,
 					Height:         520,
-					ClaimApprovals: true,
+					ClaimApprovals: k.claim,
 					OnClaim:        claimFn,
+					HeaderSlot: func() {
+						BuildChildMarkdown(a, "brief-md", "**任务简报正文**")
+					},
 				})
+			})
+			cp.Build(a, ChildPaneOptions{
+				PaneID:         "side-2",
+				SessionID:      "s-b",
+				Width:          340,
+				Height:         520,
+				ClaimApprovals: true,
+				OnClaim:        claimFn,
 			})
 		})
 	}, 700, 560)
@@ -320,24 +320,23 @@ func TestChildPaneDropRoutingPopoutIsolationAndReadOnly(t *testing.T) {
 		popout   bool
 	}
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.DynamicOn(func() dropKey {
-				return dropKey{readOnly: readOnlySig.Get(), popout: popoutSig.Get()}
-			}, func(k dropKey) {
-				cp.Build(a, ChildPaneOptions{
-					PaneID:    "sidechat-drop-1",
-					SessionID: "s-drop",
-					Width:     360,
-					Height:    520,
-					ReadOnly:  k.readOnly,
-					Popout:    k.popout,
-					EmptySlot: func() {
-						ui.Box().Key("empty-slot").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
-					},
-					AboveComposerSlot: func() {
-						ui.Box().Key("above-slot").Style(s.Height(20), s.Width(s.Fill))
-					},
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.DynamicOn(func() dropKey {
+			return dropKey{readOnly: readOnlySig.Get(), popout: popoutSig.Get()}
+		}, func(k dropKey) {
+			cp.Build(a, ChildPaneOptions{
+				PaneID:    "sidechat-drop-1",
+				SessionID: "s-drop",
+				Width:     360,
+				Height:    520,
+				ReadOnly:  k.readOnly,
+				Popout:    k.popout,
+				EmptySlot: func() {
+					ui.Box().Key("empty-slot").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
+				},
+				AboveComposerSlot: func() {
+					ui.Box().Key("above-slot").Style(s.Height(20), s.Width(s.Fill))
+				},
 			})
 		})
 	}, 360, 520)
@@ -495,10 +494,9 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 				opts.AboveComposerSlot = func() { ui.Text("输入框上方槽位") }
 			}
 			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					ui.Current().Root().Style(s.Background(pal.Shell))
-					child.Build(a, opts)
-				})
+				theme.Bind(theme.StaticReader(pal))
+				ui.Current().Root().Style(s.Background(pal.Shell))
+				child.Build(a, opts)
 			}, 420, 640)
 			defer tt.Close()
 			tt.Frame()
@@ -555,18 +553,17 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 		tt := ui.NewTester(func() {
 			c := ui.Current()
 			popWin.BindContext(c)
-			theme.With(pal, func() {
-				c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
-					popWin.ObserveRootInput(ev, c.Now())
-				})
-				child.Build(a, ChildPaneOptions{
-					PaneID:            "sidechat-popout-9",
-					SessionID:         sid,
-					Popout:            true,
-					Width:             460,
-					Height:            620,
-					AboveComposerSlot: func() { ui.Box().Style(s.Height(1)) },
-				})
+			theme.Bind(theme.StaticReader(pal))
+			c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
+				popWin.ObserveRootInput(ev, c.Now())
+			})
+			child.Build(a, ChildPaneOptions{
+				PaneID:            "sidechat-popout-9",
+				SessionID:         sid,
+				Popout:            true,
+				Width:             460,
+				Height:            620,
+				AboveComposerSlot: func() { ui.Box().Style(s.Height(1)) },
 			})
 		}, 460, 620)
 		defer tt.Close()
@@ -642,18 +639,17 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 			tt := ui.NewTester(func() {
 				c := ui.Current()
 				a.MainWindow().BindContext(c)
-				theme.With(pal, func() {
-					c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
-						a.MainWindow().ObserveRootInput(ev, c.Now())
-					})
-					child.Build(a, ChildPaneOptions{
-						PaneID:           "ro-child-pane",
-						SessionID:        sid,
-						Width:            460,
-						Height:           620,
-						ReadOnly:         tc.readOnly,
-						ComposerDisabled: tc.disabled,
-					})
+				theme.Bind(theme.StaticReader(pal))
+				c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
+					a.MainWindow().ObserveRootInput(ev, c.Now())
+				})
+				child.Build(a, ChildPaneOptions{
+					PaneID:           "ro-child-pane",
+					SessionID:        sid,
+					Width:            460,
+					Height:           620,
+					ReadOnly:         tc.readOnly,
+					ComposerDisabled: tc.disabled,
 				})
 			}, 460, 620)
 			defer tt.Close()
@@ -709,17 +705,16 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 	child := NewChildPane(h)
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			child.Build(a, ChildPaneOptions{
-				PaneID:    "sidechat-persisted",
-				SessionID: sid,
-				Width:     360,
-				Height:    520,
-				EmptySlot: func() {
-					emptyShown++
-					ui.Text("EMPTY_FLASH_SENTINEL")
-				},
-			})
+		theme.Bind(theme.StaticReader(pal))
+		child.Build(a, ChildPaneOptions{
+			PaneID:    "sidechat-persisted",
+			SessionID: sid,
+			Width:     360,
+			Height:    520,
+			EmptySlot: func() {
+				emptyShown++
+				ui.Text("EMPTY_FLASH_SENTINEL")
+			},
 		})
 	}, 360, 520)
 	defer tt.Close()
@@ -764,18 +759,17 @@ func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Box().Style(s.Grow(1), s.Height(s.Fill))
-				ui.Column().Style(
-					s.Width(func() s.Length { return s.Px(paneW.Get()) }),
-					s.Height(s.Fill),
-					s.NoShrink(true),
-				).Children(func() {
-					child.Build(a, ChildPaneOptions{
-						PaneID:    "ssh-ops",
-						SessionID: sid,
-					})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
+			ui.Column().Style(
+				s.Width(func() s.Length { return s.Px(paneW.Get()) }),
+				s.Height(s.Fill),
+				s.NoShrink(true),
+			).Children(func() {
+				child.Build(a, ChildPaneOptions{
+					PaneID:    "ssh-ops",
+					SessionID: sid,
 				})
 			})
 		})
@@ -856,19 +850,18 @@ func TestChildPaneVisibilityTogglesClaimAndVisibleRegistration(t *testing.T) {
 	visibleSig := ui.NewSignal(true)
 	pal := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Key("child-vis-wrap").Style(s.Width(360), s.Height(520)).Hidden(func() bool {
-				return !visibleSig.Get()
-			}).Children(func() {
-				cp.Build(a, ChildPaneOptions{
-					PaneID:         "plugin-chat-vis",
-					SessionID:      "s-vis",
-					Width:          360,
-					Height:         520,
-					ClaimApprovals: true,
-					OnClaim:        claimFn,
-					Visible:        visibleSig.Get,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Key("child-vis-wrap").Style(s.Width(360), s.Height(520)).Hidden(func() bool {
+			return !visibleSig.Get()
+		}).Children(func() {
+			cp.Build(a, ChildPaneOptions{
+				PaneID:         "plugin-chat-vis",
+				SessionID:      "s-vis",
+				Width:          360,
+				Height:         520,
+				ClaimApprovals: true,
+				OnClaim:        claimFn,
+				Visible:        visibleSig.Get,
 			})
 		})
 	}, 360, 520)

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/theme"
 )
@@ -152,9 +153,11 @@ func TestBuildPaletteCSSSatinTokensAndReducedMotion(t *testing.T) {
 	lightCSS := BuildPaletteCSS(lightPal)
 	darkCSS := BuildPaletteCSS(darkPal)
 	var reducedCSS string
-	theme.With(reducedPal, func() {
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(reducedPal))
 		reducedCSS = BuildPaletteCSS(reducedPal)
-	})
+	}, 100, 100)
+	tt.Close()
 
 	requiredVars := []string{
 		"--plume-window-bg:",

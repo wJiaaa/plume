@@ -73,25 +73,24 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 			return
 		}
 		ui.Column().Key(fmt.Sprintf("git-pane-%d", tabID)).Style(
-			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+			s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(s.Palette.Background),
 		).Children(func() {
 			a.buildGitHeader(tabID, st)
 			ui.Show(watchRev(panelRev, func() bool { return st.RiskyRepoKind != gitutil.RiskyRepoNone }), func() {
-				warnCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })
 				ui.Row().Key(fmt.Sprintf("git-risky-banner-%d", tabID)).Style(
 					s.NoShrink(true), s.Width(s.Fill), s.Padding(6, 12), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.Background(cur.Warning.Alpha(0.10)), s.BorderColor(cur.Warning.Alpha(0.28)))
 					}),
 				).Children(func() {
-					ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.TextColor(warnCol), s.NoShrink(true))
+					ui.Icon(icons.TriangleAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 					ui.Text(func() string {
 						_ = panelRev.Get()
 						if st.RiskyRepoKind == gitutil.RiskyRepoDotfiles {
 							return locales.GitP8RiskyDotfilesRepo()
 						}
 						return locales.GitP8RiskyHomeRepo()
-					}).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(warnCol), s.Grow(1), s.MinWidth(0))
+					}).Style(s.FontSize(11.5), s.LineHeight(1.4), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0))
 				})
 			})
 			ui.Show(watchRev(panelRev, func() bool { return st.ErrText != "" }), func() {
@@ -103,7 +102,7 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 				).Children(func() {
 					ui.Text(watchRev(panelRev, func() string { return st.ErrText })).Style(
 						s.FontSize(12),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 						s.Grow(1), s.MinWidth(0),
 					)
 				})
@@ -162,7 +161,7 @@ func (a *view) buildGitHeader(tabID int, st *TabState) {
 					return locales.CommonLoading()
 				}
 				return branchText
-			}).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.SingleLine(true), s.NoShrink(true))
+			}).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.NoShrink(true))
 
 			ui.Show(func() bool {
 				_ = panelRev.Get()
@@ -433,7 +432,6 @@ func (a *view) buildGitSyncControl(spec gitSyncControlSpec) {
 	} else {
 		onClick = spec.onClick
 	}
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        spec.key,
 		Label:      func() string { return tip },
@@ -450,8 +448,8 @@ func (a *view) buildGitSyncControl(spec gitSyncControlSpec) {
 		OnClick:    onClick,
 		Children: func(primitive.InteractiveState) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(4)).Children(func() {
-				ui.Icon(spec.icon).Style(s.Width(12), s.Height(12), s.TextColor(inkCol), s.NoShrink(true))
-				ui.Text(text).Style(s.FontSize(12), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(inkCol), s.SingleLine(true))
+				ui.Icon(spec.icon).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Text), s.NoShrink(true))
+				ui.Text(text).Style(s.FontSize(12), s.FontWeight(500), s.FontFeatures("tnum"), s.TextColor(s.Palette.Text), s.SingleLine(true))
 			})
 		},
 	})
@@ -508,7 +506,7 @@ func (a *view) buildGitRepoPickerBar(tabID int, st *TabState) {
 				}).Style(s.Width(12.5), s.Height(12.5), s.TextColor(faintCol), s.NoShrink(true))
 				ui.Text(func() string { return snapMemo.Get().label }).Style(
 					s.FontSize(13),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Text(func() string {

@@ -55,7 +55,6 @@ func setupTurnAnchorTranscript(
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 	p.Reduced = reduced
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			if floating {
@@ -460,7 +459,6 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {
-			theme.ApplyContextWithFont(p, "")
 			theme.Bind(ui.NewSignal(p))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 				BuildTranscriptFor(a, &Host{}, sv, cp)
@@ -495,7 +493,6 @@ func TestTurnAnchorFirstTurnHistoryWindowAndUnmountCleanup(t *testing.T) {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
 		p.Reduced = true
 		tt := ui.NewTester(func() {
-			theme.ApplyContextWithFont(p, "")
 			theme.Bind(ui.NewSignal(p))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 				ui.Show(mounted.Get, func() {

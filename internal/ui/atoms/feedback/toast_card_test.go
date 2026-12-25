@@ -86,15 +86,14 @@ func TestToastCardCloseLabelReactiveUpdate(t *testing.T) {
 	closeLbl := ui.NewSignal("关闭提示")
 	dismissed := false
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			ToastCard(ToastCardSpec{
-				Key:        "toast-live-close",
-				Tone:       BannerInfo,
-				CloseIcon:  icons.Close,
-				CloseLabel: closeLbl.Get,
-				Title:      "Saved",
-				OnDismiss:  func() { dismissed = true },
-			})
+		theme.Bind(theme.StaticReader(p))
+		ToastCard(ToastCardSpec{
+			Key:        "toast-live-close",
+			Tone:       BannerInfo,
+			CloseIcon:  icons.Close,
+			CloseLabel: closeLbl.Get,
+			Title:      "Saved",
+			OnDismiss:  func() { dismissed = true },
 		})
 	}, 360, 100)
 	defer tester.Close()

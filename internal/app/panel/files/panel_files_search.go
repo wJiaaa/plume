@@ -323,7 +323,7 @@ func (a *view) buildFilesSearchResults(tabID int, st *TabState, panelRev *ui.Sig
 								)
 								ui.Text(hit.Rel).Style(
 									s.FontSize(12.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
-									s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+									s.TextColor(s.Palette.Text),
 								)
 							})
 						},

@@ -272,7 +272,7 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 						s.FontWeight(theme.WeightRegular),
 						s.LineHeight(func() float32 { return layoutMemo.Get().heroLH }),
 						s.LetterSpacing(func() float32 { return layoutMemo.Get().heroTracking }),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 						s.TextAlign(s.Center),
 					)
 					a.buildWelcomeLine(pal, cp, lineMemo,

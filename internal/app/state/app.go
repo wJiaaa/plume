@@ -510,21 +510,19 @@ func currentUIContext() (c *ui.Context) {
 	return ui.Current()
 }
 
-// ReduceMotion 返回三态「减少动态效果」瞬时快照（视图构建体零 UntrackedRead）；
-// WatchReduceMotion 在跟随系统时订阅窗口偏好变更，供 theme.NewResolver/ui.NewMemo 等追踪闭包调用。
+// ReduceMotion 返回当前窗口的减弱动效瞬时快照（视图构建体零 UntrackedRead）；
+// WatchReduceMotion 订阅当前窗口的 c.Preferences().ReduceMotion（由窗口装配期 BindWindowMotion 经 c.SetMotion 同步三态偏好）。
+// 仅在无活跃窗口上下文的离线/纯逻辑路径中回退到持久化偏好（"on"）。
 func (a *App) ReduceMotion() bool      { return a.reduceMotion(false) }
 func (a *App) WatchReduceMotion() bool { return a.reduceMotion(true) }
 func (a *App) reduceMotion(track bool) bool {
-	if m := a.Prefs.ReduceMotionMode(); m != "system" {
-		return m == "on"
-	}
 	if c := currentUIContext(); c != nil {
 		if track {
 			return c.Preferences().ReduceMotion
 		}
 		return ui.Untrack(c.Preferences).ReduceMotion
 	}
-	return false
+	return a.Prefs.ReduceMotionMode() == "on"
 }
 
 // ChatMaxWidth 返回当前对话主栏内容最大宽度。

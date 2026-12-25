@@ -289,7 +289,7 @@ func buildToolImageThumbRow(a *state.App, h *Host, paneID, keyPrefix string, ima
 							ui.Image(srcMemo.Get).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
 							return
 						}
-						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(palMuted(pal)))
+						ui.Icon(icons.Image).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.TextMuted))
 					})
 				},
 			})
@@ -362,7 +362,7 @@ func buildToolDocumentCards(a *state.App, h *Host, cp *state.ChatPane, sid, keyP
 			)
 			row.Children(func() {
 				ui.Icon(icons.FileText).Style(s.Width(14), s.Height(14), s.TextColor(palAccent(pal)), s.Shrink(0))
-				ui.Text(name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(name)
+				ui.Text(name).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).Tooltip(name)
 				if sizeText != "" {
 					ui.Text(sizeText).Style(s.FontSize(11.5), s.TextColor(palFaint(pal)), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(0))
 				}

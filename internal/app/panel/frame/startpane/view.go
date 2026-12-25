@@ -300,7 +300,6 @@ func buildQuickEntries(
 	reduced bool,
 ) {
 	pal := theme.Reader()
-	ink := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	for _, item := range entries {
 		entry := item
 		rowKey := keyPrefix + "panel-start-item-" + entry.Key
@@ -341,7 +340,7 @@ func buildQuickEntries(
 					})
 					ui.Text(entry.Title).Style(
 						s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
-						s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					)
 					if entry.ShortcutHint != "" {
 						ui.Text(entry.ShortcutHint).Style(
@@ -412,7 +411,7 @@ func buildPluginsRow(
 				})
 				ui.Text(entryLabelFn).Style(
 					s.FontSize(theme.FontBody), s.FontWeight(theme.WeightRegular),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Icon(icons.Chevron).Style(

@@ -315,7 +315,7 @@ func (a *view) buildLightboxBars(ctrl *lightboxModalCtrl, zoomIn, zoomOut func()
 				},
 				Children: func(_ primitive.InteractiveState) {
 					ui.Show(ctrl.copiedSig.Get, func() {
-						ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })))
+						ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Success))
 					}, func() {
 						kit.AnimatedIconGroup("lightbox-copy-ic", icons.Copy, 15, lbWhite)
 					})

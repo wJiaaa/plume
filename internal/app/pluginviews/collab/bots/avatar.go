@@ -148,7 +148,7 @@ func buildAvatarPileWithCount(key string, deps hostKit, keys func() []string, si
 				s.Position(s.Absolute), s.Right(0), s.Bottom(0),
 				s.Height(13), s.Padding(0, 3), s.Radius(6.5), s.BorderWidth(1),
 				s.Align(s.Center), s.Justify(s.Center),
-				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Card })),
+				s.Background(s.Palette.Surface),
 				s.BorderColor(theme.ColorOf(r, ring)),
 			).Children(func() {
 				ui.Text(func() string {
@@ -158,7 +158,7 @@ func buildAvatarPileWithCount(key string, deps hostKit, keys func() []string, si
 					return ""
 				}).Style(
 					s.FontSize(9), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			})
 		})

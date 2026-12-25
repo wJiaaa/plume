@@ -86,14 +86,13 @@ func runFrameByFrameCase(t *testing.T, tc frameSampleCase) {
 	pal.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-				RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
-					Key:           "frame-" + tc.name,
-					PaneKey:       "pane-frame-" + tc.name,
-					Interactive:   func() bool { return true },
-					ReducedMotion: true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
+				Key:           "frame-" + tc.name,
+				PaneKey:       "pane-frame-" + tc.name,
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
 			})
 		})
 	}, 720, 960)
@@ -227,14 +226,13 @@ func TestIUICloseFramePixelIdentical(t *testing.T) {
 	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-				RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
-					Key:           "close-eq",
-					PaneKey:       "pane-close",
-					Interactive:   func() bool { return true },
-					ReducedMotion: false,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+			RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
+				Key:           "close-eq",
+				PaneKey:       "pane-close",
+				Interactive:   func() bool { return true },
+				ReducedMotion: false,
 			})
 		})
 	}, 720, 720)
@@ -276,14 +274,13 @@ func TestIUISlider60FramesZeroRebuild(t *testing.T) {
 	pal := theme.Compute(false, s.Hex("#339cff"), 0.6)
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
-				RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
-					Key:           "slider-60",
-					PaneKey:       "pane-slider",
-					Interactive:   func() bool { return true },
-					ReducedMotion: false,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Background(pal.Shell)).Children(func() {
+			RenderLive(srcSig.Get, openSig.Get, st, RenderOptions{
+				Key:           "slider-60",
+				PaneKey:       "pane-slider",
+				Interactive:   func() bool { return true },
+				ReducedMotion: false,
 			})
 		})
 	}, 720, 900)
@@ -376,14 +373,13 @@ func TestIUIInput20CharsFocusAndCursor(t *testing.T) {
 	pal.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
-				RenderLive(func() string { return src }, nil, st, RenderOptions{
-					Key:           "input-20",
-					PaneKey:       "pane-input",
-					Interactive:   func() bool { return true },
-					ReducedMotion: true,
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			RenderLive(func() string { return src }, nil, st, RenderOptions{
+				Key:           "input-20",
+				PaneKey:       "pane-input",
+				Interactive:   func() bool { return true },
+				ReducedMotion: true,
 			})
 		})
 	}, 600, 360)

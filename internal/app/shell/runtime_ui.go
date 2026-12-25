@@ -160,7 +160,7 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 			a.Signals.Watch(kit.DomainSettings)
 			return a.Prefs.UsePointerCursorEnabled()
 		},
-		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, ReduceMotion: a.WatchReduceMotion,
+		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, BindMotion: a.BindWindowMotion, ReduceMotion: a.WatchReduceMotion,
 		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
 			return saveScreenCaptureMedia(ctx, mediaStore, mime, data)
 		},

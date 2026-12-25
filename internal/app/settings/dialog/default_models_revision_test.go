@@ -27,9 +27,8 @@ func TestDefaultModelsHostSyncKeepsBatchedDomainVersions(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			v.buildDefaultModelsSettingsPage(locales.In("zh-Hans"))
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		v.buildDefaultModelsSettingsPage(locales.In("zh-Hans"))
 	}, 800, 800)
 	t.Cleanup(tester.Close)
 	tester.Frame()

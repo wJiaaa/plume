@@ -282,7 +282,7 @@ func (a *view) buildRunningIndicatorReactive(
 				).Children(func() {
 					ui.Box().Style(
 						s.Width(7), s.Height(7), s.Radius(99), s.NoShrink(true),
-						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.Background(s.Palette.Warning),
 					)
 				})
 				ui.Box().Style(
@@ -296,7 +296,7 @@ func (a *view) buildRunningIndicatorReactive(
 				).Children(func() {
 					ui.Text(func() string { return snapMemo.Get().waitText }).Style(
 						s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.TextColor(s.Palette.Warning),
 					)
 				})
 			})

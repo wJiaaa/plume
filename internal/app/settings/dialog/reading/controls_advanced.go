@@ -92,7 +92,6 @@ func buildAdvGroupHeader(r ui.Reader[theme.Palette], title string, withDivider b
 }
 
 func buildSwitchRow(key, label string, read func() bool, onChange func(bool)) {
-	r := theme.Reader()
 	sig := ui.NewSignal(ui.Untrack(read))
 	ui.Watch(read, func(next, _ bool) {
 		if sig.Peek() != next {
@@ -102,7 +101,7 @@ func buildSwitchRow(key, label string, read func() bool, onChange func(bool)) {
 	ui.Row().Key("reading-row-"+key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12), s.MinHeight(28)).Children(func() {
 		ui.Text(label).Style(
 			s.Width(ctrlLabelW), s.FontSize(12), s.SingleLine(true), s.NoShrink(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		ui.Spacer()
 		form.Switch("reading-sw-"+key, label, sig, onChange)
@@ -196,7 +195,6 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 	})
 
 	ui.Show(func() bool { return st.paramsSig.Get().InlineColorMode == markdownstyle.ColorCustom }, func() {
-		r := theme.Reader()
 		colorPair := func(key, label string, dark, isBg bool) {
 			readHex := func() string {
 				sp := st.inlineSpecSig.Get()
@@ -220,7 +218,7 @@ func buildAdvInlineGroup(m locales.Messages, st *State) {
 			ui.Row().Key("reading-color-"+key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(12)).Children(func() {
 				ui.Text(label).Style(
 					s.Grow(1), s.FontSize(12), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 				form.ColorField(form.ColorFieldSpec{
 					Key:      "reading-cf-" + key,

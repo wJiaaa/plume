@@ -308,7 +308,7 @@ func (a *view) buildProjectHeaderShell(
 						if isOpen {
 							folderIcon = icons.FolderOpen
 						}
-						ui.Icon(folderIcon).Style(s.Width(16), s.Height(16), s.TextColor(inkMuted), s.NoShrink(true))
+						ui.Icon(folderIcon).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 					})
 					anim.PlumeScrollTextWithClear(
 						rowKey+"-name", proj.Name, 14, theme.WeightRegular, inkMuted,

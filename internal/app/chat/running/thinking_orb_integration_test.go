@@ -189,10 +189,9 @@ func TestRunningIndicatorAndEffortMenuReactiveLifecycle(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *state.ChatMessage { return msg })
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			chatrun.BuildRunningIndicatorForLive(a, sv, cp, turnSig.Get, func() *state.ChatMessage { return msg })
 		})
 	}, 640, 480)
 	tt.Frame()

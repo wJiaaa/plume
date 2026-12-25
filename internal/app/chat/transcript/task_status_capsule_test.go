@@ -299,10 +299,9 @@ func TestTaskStatusCapsuleLocalAndProviderNativeAnchoringClickAndStop(t *testing
 	p := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	p.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildChatPaneFor(a, h, cp)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildChatPaneFor(a, h, cp)
 		})
 	}, 960, 960)
 	defer tt.Close()
@@ -508,10 +507,9 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 	p.Reduced = true
 	// 使用足够高的视口令 r0..r4 全部 5 个回合同时挂载在可视虚拟列表中，直接验证历史轮次零重建。
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildChatPaneFor(a, h, cp)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildChatPaneFor(a, h, cp)
 		})
 	}, 960, 1400)
 	defer tt.Close()

@@ -170,7 +170,7 @@ func LightboxChromeTransition(reduced bool) Spec {
 // 因为 ui.NewAnimated/Animate 收到负时长会直接 panic，所以减弱动效瞬切须由调用方 Jump 或引擎减动效控制。
 func OverlayAnim(enter bool) ui.Animation {
 	if enter {
-		return ui.Animation{Duration: DurationOverlayIn, Ease: SatinOpen, NonMotion: true}
+		return ui.Animation{Duration: DurationOverlayIn, Ease: SatinOpen}
 	}
-	return ui.Animation{Duration: DurationOverlayOut, Ease: EaseIn, NonMotion: true}
+	return ui.Animation{Duration: DurationOverlayOut, Ease: EaseIn}
 }

@@ -900,9 +900,8 @@ func TestBuildPluginSettingsBodyReactiveMountFromEmptyToPublished(t *testing.T) 
 	tester := ui.NewTester(func() {
 		buildCalls++
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			adapter.BuildPluginSettingsBody("com.demo.acp")
-		})
+		theme.Bind(theme.StaticReader(p))
+		adapter.BuildPluginSettingsBody("com.demo.acp")
 	}, 820, 640)
 	defer tester.Close()
 
@@ -1000,9 +999,8 @@ func TestBuildPluginSettingsBodyHidesSkeletonOnMountFailureAndGraceExpiry(t *tes
 
 		tester := ui.NewTester(func() {
 			p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-			theme.With(p, func() {
-				adapter.BuildPluginSettingsBody("com.demo.failing")
-			})
+			theme.Bind(theme.StaticReader(p))
+			adapter.BuildPluginSettingsBody("com.demo.failing")
 		}, 820, 640)
 		defer tester.Close()
 
@@ -1093,9 +1091,8 @@ func TestBuildPluginSettingsBodyHidesSkeletonOnMountFailureAndGraceExpiry(t *tes
 
 		tester := ui.NewTester(func() {
 			p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-			theme.With(p, func() {
-				adapter.BuildPluginSettingsBody("com.demo.silent")
-			})
+			theme.Bind(theme.StaticReader(p))
+			adapter.BuildPluginSettingsBody("com.demo.silent")
 		}, 820, 640)
 		defer tester.Close()
 
@@ -1171,9 +1168,8 @@ func TestBuildPluginSettingsBodyRemountsAfterInstanceRestart(t *testing.T) {
 	tester := ui.NewTester(func() {
 		buildCalls++
 		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
-		theme.With(p, func() {
-			adapter.BuildPluginSettingsBody("com.demo.magpie")
-		})
+		theme.Bind(theme.StaticReader(p))
+		adapter.BuildPluginSettingsBody("com.demo.magpie")
 	}, 820, 640)
 	defer tester.Close()
 

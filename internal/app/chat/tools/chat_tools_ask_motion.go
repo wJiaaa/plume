@@ -109,7 +109,7 @@ func renderAskCheckEnter(key string, size float32, colorFn func() s.Color, reduc
 			s.Transform{Scale: askCheckFromScale, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)},
 			s.Transform{Scale: 1, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)},
 			0, 1,
-			ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true},
+			ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut},
 		)
 	}
 }
@@ -217,7 +217,7 @@ func buildAskMetaPill(label func() string, pal ui.Reader[theme.Palette]) {
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RPill), s.Background(cur.Ink.Alpha(theme.Lerp(0.05, 0.09, cur.DarkMix))))
 		})).Children(func() {
-		ui.Text(label).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(pal)), s.SingleLine(true))
+		ui.Text(label).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 	})
 }
 

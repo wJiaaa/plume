@@ -145,7 +145,7 @@ func (dc *draftDetailCtx) buildHeaderBadges() {
 			}),
 		).Children(func() {
 			ui.Icon(icons.Sparkles).Style(s.Width(13), s.Height(13), s.TextColor(dc.rc.violet), s.NoShrink(true))
-			ui.Text(func() string { return dc.msgsFn().PlanNodeReviewingLockHint() }).Style(s.FontSize(theme.FontCaption), s.TextColor(dc.rc.ink), s.Grow(1), s.MinWidth(0))
+			ui.Text(func() string { return dc.msgsFn().PlanNodeReviewingLockHint() }).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
 		})
 	})
 }
@@ -182,7 +182,7 @@ func (dc *draftDetailCtx) buildTitleCard() {
 				}
 			})
 			ti.Key(dc.keyPrefix+"-title-in").Label(titlePH).Disabled(dc.isReviewing).
-				Style(s.Width(s.Fill), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(dc.rc.ink), s.PlaceholderColor(dc.rc.inkFaint)).
+				Style(s.Width(s.Fill), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.PlaceholderColor(dc.rc.inkFaint)).
 				ContextMenu(theme.EditContextMenu)
 		})
 	})
@@ -239,7 +239,7 @@ func (a *view) buildDraftDesignCard(dc *draftDetailCtx) {
 						}
 					})
 				ta.Key(dc.keyPrefix+"-detail-ta").Label(designPH).Disabled(dc.isReviewing).
-					Style(s.Width(s.Fill), s.MinHeight(94), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(dc.rc.ink), s.PlaceholderColor(dc.rc.inkFaint)).
+					Style(s.Width(s.Fill), s.MinHeight(94), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(s.Palette.Text), s.PlaceholderColor(dc.rc.inkFaint)).
 					ContextMenu(theme.EditContextMenu)
 			})
 		})
@@ -312,7 +312,7 @@ func (a *view) buildDraftCommentsCard(dc *draftDetailCtx, commentsKeyMemo *ui.Me
 									s.FontFeatures("tnum"), s.TextColor(dc.rc.accent), s.SingleLine(true),
 								)
 							})
-							ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(dc.rc.ink), s.Grow(1), s.MinWidth(0))
+							ui.Text(cm).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
 							if !sn.reviewing {
 								action.IconButton(action.IconSpec{
 									Key: fmt.Sprintf("%s-cm-rm-%d", dc.keyPrefix, cIdx), Icon: icons.Close,
@@ -338,7 +338,7 @@ func (a *view) buildDraftFooterActions(dc *draftDetailCtx) {
 	}
 	ui.Row().Key(dc.keyPrefix+"-footer").Style(
 		s.NoShrink(true), s.Width(s.Fill), s.Padding(10, 14), s.Gap(8), s.Align(s.Center), s.Justify(s.End), s.BorderWidth(1, 0, 0, 0),
-		s.Background(theme.ColorOf(dc.rc.pal, func(cur theme.Palette) s.Color { return cur.Shell })),
+		s.Background(s.Palette.Background),
 		s.BorderColor(theme.ColorOf(dc.rc.pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		if a.host.OnKeepPlanning != nil {
@@ -459,7 +459,7 @@ func (a *view) buildDraftInlineAddRow(
 				return false
 			})
 			ti.Key(key+"-in").Label(placeholderFn).Disabled(isReviewing).
-				Style(s.Width(s.Fill), s.FontSize(theme.FontCaption), s.TextColor(rc.ink), s.PlaceholderColor(rc.inkFaint))
+				Style(s.Width(s.Fill), s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Text), s.PlaceholderColor(rc.inkFaint))
 		})
 		action.Button(action.ButtonSpec{
 			Key:      key + "-add",

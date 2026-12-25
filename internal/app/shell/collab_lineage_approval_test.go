@@ -570,28 +570,29 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	darkSig := ui.NewSignal(false)
 
 	tester := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette {
+			if darkSig.Get() {
+				return pDark
+			}
+			return pLight
+		})
+		theme.Bind(palMemo)
 		ui.Dynamic(func() {
 			_ = revSig.Get()
-			pal := pLight
-			if darkSig.Get() {
-				pal = pDark
-			}
-			theme.With(pal, func() {
-				showChild := showChildSig.Get()
-				ui.Row().Key("m2-approval-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
-					ui.Column().Key("m2-parent-col").Style(s.Width(480), s.Height(s.Fill)).Children(func() {
-						chattools.BuildApprovalBannerFor(a, toolsHost, a.Composer.Panes.Primary)
-					})
-					if showChild {
-						cpChild.Build(a, chattranscript.ChildPaneOptions{
-							PaneID:         "subagents-panel",
-							SessionID:      "sess-child",
-							Width:          360,
-							Height:         600,
-							ClaimApprovals: true,
-						})
-					}
+			showChild := showChildSig.Get()
+			ui.Row().Key("m2-approval-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8)).Children(func() {
+				ui.Column().Key("m2-parent-col").Style(s.Width(480), s.Height(s.Fill)).Children(func() {
+					chattools.BuildApprovalBannerFor(a, toolsHost, a.Composer.Panes.Primary)
 				})
+				if showChild {
+					cpChild.Build(a, chattranscript.ChildPaneOptions{
+						PaneID:         "subagents-panel",
+						SessionID:      "sess-child",
+						Width:          360,
+						Height:         600,
+						ClaimApprovals: true,
+					})
+				}
 			})
 		})
 	}, 900, 640)

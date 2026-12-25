@@ -75,11 +75,10 @@ func TestDropdownChevronSymmetricRotationAndReduceMotion(t *testing.T) {
 	openRed := ui.NewSignal(false)
 	ttRed := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(pRed))
 		c.Root().Style(s.Background(pRed.Shell))
-		theme.With(pRed, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				DropdownChevron("test-chev-red", openRed, 16, pRed.Ink)
-			})
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			DropdownChevron("test-chev-red", openRed, 16, pRed.Ink)
 		})
 	}, 80, 80)
 	ttRed.Frame()

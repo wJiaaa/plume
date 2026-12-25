@@ -38,7 +38,7 @@ func TestRunningBashLiveOutputCappedHeight(t *testing.T) {
 	v := newView(a, nil)
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(24), s.Background(p.Shell)).Children(func() {
 			v.buildToolGroupFor(sv, a.Composer.Panes.Primary, "grp-live", members, false)
 		})

@@ -344,9 +344,9 @@ func FileItem(spec FileItemSpec) {
 							}
 							nameAttrs := []s.Attr{s.FontSize(13), s.FontWeight(500), s.SingleLine(true), s.NoShrink(true)}
 							if spec.Deleted {
-								nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Strikethrough(true))
+								nameAttrs = append(nameAttrs, s.TextColor(s.Palette.TextMuted), s.Strikethrough(true))
 							} else {
-								nameAttrs = append(nameAttrs, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+								nameAttrs = append(nameAttrs, s.TextColor(s.Palette.Text))
 							}
 							ui.Text(name).Style(nameAttrs...)
 							if spec.ShowDir && dir != "" {

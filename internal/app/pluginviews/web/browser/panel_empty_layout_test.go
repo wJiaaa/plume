@@ -38,9 +38,8 @@ func renderEmptyStart(t *testing.T, panelW, panelH float32, bookmarkCount int) (
 	mZH := locales.In("zh-Hans")
 
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildPanel(v, deps)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, panelW, panelH)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
@@ -137,9 +136,8 @@ func TestBrowserEmptyStartSearchAdaptiveLayout(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 	moreTester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildPanel(v, deps)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 280, 720)
 	moreTester.SetLocale("zh-Hans")
 	moreTester.Frame()
@@ -194,9 +192,8 @@ func TestBrowserCompactMoreMenuActionsAndLifecycle(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.6)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildPanel(v, deps)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildPanel(v, deps)
 	}, 280, 720)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()

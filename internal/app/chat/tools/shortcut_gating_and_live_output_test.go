@@ -73,16 +73,15 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	var neutralBtn ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(p))
 		ui.Shortcut(0, ui.Key1, func() { sentinelKey1++ })
 		ui.Shortcut(0, ui.KeyEscape, func() { sentinelEsc++ })
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				neutralBtn = ui.ButtonBase().Key("neutral-btn").Label("空白区域").Style(s.Width(80), s.Height(24)).Children(func() {
-					ui.Text("空白区域")
-				})
-				ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
-				newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("neutral-btn").Label("空白区域").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("空白区域")
 			})
+			ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
+			newView(a, h).buildAskUserCardFor(cp, pa, nil, nil)
 		})
 	}, 640, 480)
 	defer tt.Close()
@@ -168,15 +167,14 @@ func TestPlanApprovalShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	var neutralBtn ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		theme.Bind(theme.StaticReader(p))
 		ui.Shortcut(ui.Cmd, ui.KeyEnter, func() { sentinelCmdEnter++ })
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-				neutralBtn = ui.ButtonBase().Key("plan-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
-					ui.Text("非输入区")
-				})
-				ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
-				BuildPlanApprovalCardFor(a, h, cp, pa, 0)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+			neutralBtn = ui.ButtonBase().Key("plan-neutral").Label("非输入区").Style(s.Width(80), s.Height(24)).Children(func() {
+				ui.Text("非输入区")
 			})
+			ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
+			BuildPlanApprovalCardFor(a, h, cp, pa, 0)
 		})
 	}, 720, 520)
 	defer tt.Close()
@@ -223,10 +221,9 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill)).Children(func() {
-				newView(a, &Host{}).buildToolCallDetail("s-live-p4", "item-live-p4", tc, "")
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill)).Children(func() {
+			newView(a, &Host{}).buildToolCallDetail("s-live-p4", "item-live-p4", tc, "")
 		})
 	}, 640, 360)
 	defer tt.Close()
@@ -278,10 +275,9 @@ func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		p := theme.Compute(true, s.Hex("#339cff"), 0.5)
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
-				newView(a, &Host{}).buildAskUserCardFor(cp, pa, nil, nil)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
+			newView(a, &Host{}).buildAskUserCardFor(cp, pa, nil, nil)
 		})
 	}, 520, 360)
 	defer tt.Close()

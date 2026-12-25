@@ -1,4 +1,4 @@
-// skin_test.go 覆盖启用皮肤时对比度/强调色响应与 ApplyContextWithFont 全部语义色通道缓存更新。
+// skin_test.go 覆盖启用皮肤时对比度/强调色响应与 contextThemeSyncer 全部语义色通道缓存更新。
 package theme
 
 import (
@@ -52,7 +52,7 @@ func TestResolveWithSkinRespondsToContrastAndFallbackAccent(t *testing.T) {
 	}
 }
 
-func TestApplyContextWithFontUpdatesAllCustomChannels(t *testing.T) {
+func TestContextThemeSyncerUpdatesAllCustomChannels(t *testing.T) {
 	base := Compute(false, s.Hex("#339cff"), 1.0)
 	base.HasSkin = true
 	cur := ui.NewSignal(base)
@@ -87,7 +87,7 @@ func TestApplyContextWithFontUpdatesAllCustomChannels(t *testing.T) {
 		applied.Border != next.Line ||
 		applied.TextMuted != next.InkMuted ||
 		applied.AccentText != next.OnAccent {
-		t.Fatalf("ApplyContextWithFont 缓存未检测到次级语义色通道变更：got=%+v want=(%v,%v,%v,%v,%v)",
+		t.Fatalf("contextThemeSyncer 缓存未检测到次级语义色通道变更：got=%+v want=(%v,%v,%v,%v,%v)",
 			applied, next.CardHover, next.Elevated, next.Line, next.InkMuted, next.OnAccent)
 	}
 }

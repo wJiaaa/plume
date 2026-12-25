@@ -106,7 +106,6 @@ export default function OpsSidebar() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
 		adapter.BuildRailPageSidebar(stateplugins.PageSidebarReq{
 			PageID:    "ext:com.example.ops:ops",
 			KeyPrefix: "main-",

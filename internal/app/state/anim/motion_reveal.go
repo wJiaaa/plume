@@ -124,16 +124,11 @@ func ChevronHoverColor[H ui.BoolValue](pal ui.Reader[theme.Palette], hot H, idle
 		Ease:      EasePlumeOut,
 		NonMotion: true,
 	}
-	if pal == nil {
-		return ui.AnimateColorTo(func() s.Color {
-			if readHot() {
-				return active(theme.Palette{})
-			}
-			return idle(theme.Palette{})
-		}, animSpec)
-	}
 	return theme.AnimateColorTo(pal, func() s.Color {
-		p := pal.Get()
+		var p theme.Palette
+		if pal != nil {
+			p = pal.Get()
+		}
 		if readHot() {
 			return active(p)
 		}

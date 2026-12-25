@@ -127,10 +127,9 @@ func FloatCardPresence[K comparable](
 			initAlpha = 1
 		}
 	}
-	// 三态「减少动态效果」由外层 reducedFn 统一判定，内部动画均置 NonMotion:true，
-	// 避免系统开启减弱但应用强制关闭（"off"）时原生动画和过渡跳过帧或直接跳变。
-	enterAnim := ui.Animation{Duration: PlumeDurationBase, Ease: EasePlumeOut, NonMotion: true}
-	exitAnim := ui.Animation{Duration: FloatCardExitDuration, Ease: motion.EaseIn, NonMotion: true}
+	// 三态「减少动态效果」已由窗口级 c.SetMotion 统一写入引擎真源，此处位移/高度动画遵循引擎 ReduceMotion。
+	enterAnim := ui.Animation{Duration: PlumeDurationBase, Ease: EasePlumeOut}
+	exitAnim := ui.Animation{Duration: FloatCardExitDuration, Ease: motion.EaseIn}
 	shownKeySig, exitingSig := ui.NewSignal(initKey), ui.NewSignal(false)
 	alphaAnim, offsetYAnim := ui.NewAnimated(initAlpha, enterAnim), ui.NewAnimated(initOffsetY, enterAnim)
 	if enterOnMount {
@@ -354,8 +353,8 @@ type floatCardSwap[K comparable] struct {
 }
 
 func newFloatCardSwap[K comparable](c *ui.Context, initKey K, targetFn func() K, sameKey func(a, b K) bool, reduced func() bool) *floatCardSwap[K] {
-	in := ui.Animation{Duration: FloatCardSwapInDuration, Ease: EasePlumeOut, NonMotion: true}
-	spring := ui.Animation{Spring: floatCardSwapHeight, NonMotion: true}
+	in := ui.Animation{Duration: FloatCardSwapInDuration, Ease: EasePlumeOut}
+	spring := ui.Animation{Spring: floatCardSwapHeight}
 	return &floatCardSwap[K]{
 		c: c, targetFn: targetFn, sameKey: sameKey, reduced: reduced,
 		shown: ui.NewSignal(initKey), alpha: ui.NewAnimated(1, in), lift: ui.NewAnimated(0, in),
@@ -406,7 +405,7 @@ func (w *floatCardSwap[K]) onNaturalHeight(natH float32) {
 		return
 	}
 	w.targetH = natH
-	w.frameH.Animate(natH, ui.Animation{Spring: floatCardSwapHeight, NonMotion: true})
+	w.frameH.Animate(natH, ui.Animation{Spring: floatCardSwapHeight})
 }
 
 func (w *floatCardSwap[K]) beginIn(next K, gen uint64) {
@@ -420,7 +419,7 @@ func (w *floatCardSwap[K]) beginIn(next K, gen uint64) {
 	if !w.sameKey(w.targetFn(), next) {
 		return
 	}
-	in := ui.Animation{Duration: FloatCardSwapInDuration, Ease: EasePlumeOut, NonMotion: true}
+	in := ui.Animation{Duration: FloatCardSwapInDuration, Ease: EasePlumeOut}
 	w.phase = swapIn
 	w.holdH.Set(false)
 	if w.frozenH > 0.5 {

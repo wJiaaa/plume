@@ -19,8 +19,6 @@ import (
 
 func buildPluginDetailPage(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview) {
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	id := item.ID
 	liveItem := func() stateplugins.PluginOverview {
 		if found, ok := findPluginByID(st, host, m, id); ok {
@@ -78,7 +76,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 							buildPluginDetailTitleLine(m, liveItem())
 						})
 						if desc := strings.TrimSpace(item.Desc); desc != "" {
-							ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(inkMuted))
+							ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 						}
 						if item.Source == stateplugins.SourceExternal {
 							buildCapabilityBadges(id+"-detail", item.Capabilities, 0)
@@ -94,7 +92,7 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 								return strings.TrimSpace(liveItem().Reason)
 							}, func(reason string) {
 								if reason != "" {
-									ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(danger))
+									ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
 								}
 							})
 						}
@@ -157,8 +155,8 @@ func buildPluginDetailPage(m locales.Messages, st *State, host Host, item statep
 				}
 				ui.Column().Key("plugin-settings-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Padding(0, theme.Space2)).Children(func() {
-						ui.Icon(icons.Sliders).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted))
-						ui.Text(m.SettingsPluginsConfigTitle()).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted))
+						ui.Icon(icons.Sliders).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
+						ui.Text(m.SettingsPluginsConfigTitle()).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.TextMuted))
 					})
 					if k.disabledHint {
 						buildPluginDetailDisabledHint(m, liveItem())
@@ -178,7 +176,7 @@ func buildPluginDetailIcon(item stateplugins.PluginOverview) {
 func buildPluginDetailTitleLine(m locales.Messages, item stateplugins.PluginOverview) {
 	r := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-		ui.Text(item.Name).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+		ui.Text(item.Name).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 		if ver := strings.TrimSpace(item.Version); ver != "" {
 			if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
@@ -234,7 +232,7 @@ func buildPluginDetailDisabledHint(m locales.Messages, item stateplugins.PluginO
 		ui.Icon(icon).Style(s.Width(18), s.Height(18), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))
 		ui.Text(m.SettingsPluginDisabledGeneric()).Style(
 			s.FontSize(theme.FontCaption), s.LineHeight(1.45),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.Grow(1), s.MinWidth(0),
+			s.TextColor(s.Palette.TextMuted), s.Grow(1), s.MinWidth(0),
 		)
 	})
 }

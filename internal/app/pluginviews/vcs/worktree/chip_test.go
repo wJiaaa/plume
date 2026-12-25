@@ -59,9 +59,8 @@ func TestBuildChipProjectPickToggleAndEventFilter(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(pal, func() {
-			BuildChip(view, Deps{})
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildChip(view, Deps{})
 	}, 640, 240)
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
@@ -138,9 +137,8 @@ func TestBuildChipOmittedIsGitRepoDefaultsHidden(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildChip(view, Deps{})
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildChip(view, Deps{})
 	}, 640, 240)
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
@@ -183,10 +181,9 @@ func TestBuildChipCreateFailedPopoverAndClearError(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Y(260)).Children(func() {
-				BuildChip(view, Deps{})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Y(260)).Children(func() {
+			BuildChip(view, Deps{})
 		})
 	}, 640, 480)
 	t.Cleanup(tester.Close)
@@ -294,10 +291,9 @@ func TestBuildChipMenuDistanceConflictsActionsArchiveAndBatchedRefresh(t *testin
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(pal, func() {
-			ui.Box().Style(s.Y(360)).Children(func() {
-				BuildChip(view, deps)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Y(360)).Children(func() {
+			BuildChip(view, deps)
 		})
 	}, 720, 560)
 	t.Cleanup(tester.Close)
@@ -450,11 +446,10 @@ func TestBuildChipDualSplitIsolationAndFocusBinding(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tester := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(120), s.Y(320)).Children(func() {
-				BuildChip(vLeft, Deps{})
-				BuildChip(vRight, Deps{})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(120), s.Y(320)).Children(func() {
+			BuildChip(vLeft, Deps{})
+			BuildChip(vRight, Deps{})
 		})
 	}, 900, 480)
 	t.Cleanup(tester.Close)
@@ -512,11 +507,10 @@ func TestBuildChipCleanupUnsubscribesAndDiscardsLateCallback(t *testing.T) {
 	var c *ui.Context
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(pal, func() {
-			ui.Show(mounted.Get, func() {
-				BuildChip(view, Deps{
-					Reveal: func(string) error { return errors.New("unused") },
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Show(mounted.Get, func() {
+			BuildChip(view, Deps{
+				Reveal: func(string) error { return errors.New("unused") },
 			})
 		})
 	}, 640, 240)

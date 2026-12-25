@@ -112,13 +112,12 @@ func TestRetryCaptionRecoversAfterConfirmationCloses(t *testing.T) {
 	dimmed := false
 	tester := ui.NewTester(func() {
 		c = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			v.buildWindowsCaptionButtonsContentLive(32, 44, "retry-test", func() bool {
-				a.Signals.Watch(kit.DomainOverlays)
-				dimmed = v.hasModalBackdropOpen()
-				return dimmed
-			}, nil, nil, nil, nil)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		v.buildWindowsCaptionButtonsContentLive(32, 44, "retry-test", func() bool {
+			a.Signals.Watch(kit.DomainOverlays)
+			dimmed = v.hasModalBackdropOpen()
+			return dimmed
+		}, nil, nil, nil, nil)
 	}, 240, 60)
 	t.Cleanup(tester.Close)
 	c.Post(func() { a.RequestRetryConfirmation("primary", "session") })

@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func TestComputeWithColorsAndEpochAndApplyContextFont(t *testing.T) {
+func TestComputeWithColorsAndEpochAndResolverFont(t *testing.T) {
 	base := BaseColors{
 		LightBg: s.Hex("#F8F4EC"),
 		LightFg: s.Hex("#2C2A29"),
@@ -55,10 +55,10 @@ func TestComputeWithColorsAndEpochAndApplyContextFont(t *testing.T) {
 		t.Fatalf("修改自定义基底色后 Epoch 应递增：before=%d after=%d", ep0, got)
 	}
 	if gotThemeFont != "Inter, sans-serif" {
-		t.Fatalf("ApplyContextWithFont 应同步 ui.Theme.Font，实际=%q", gotThemeFont)
+		t.Fatalf("Resolver 应同步 ui.Theme.Font，实际=%q", gotThemeFont)
 	}
 	if gotThemeBg != base.DarkBg {
-		t.Fatalf("ApplyContextWithFont 应同步自定义背景色到 ui.Theme.Background：got=%+v want=%+v", gotThemeBg, base.DarkBg)
+		t.Fatalf("Resolver 应同步自定义背景色到 ui.Theme.Background：got=%+v want=%+v", gotThemeBg, base.DarkBg)
 	}
 	if u := tester.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked signal reads: %v", u)

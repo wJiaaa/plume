@@ -69,10 +69,9 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 		t.Fatalf("宽屏单栏历史 todo_write 应统一落位 TodoPlacementInline，实际=%v", got)
 	}
 	ttFloat := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildFloatingTodoCard(a, host, view, 960, 640)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildFloatingTodoCard(a, host, view, 960, 640)
 		})
 	}, 960, 640)
 	ttFloat.Frame()
@@ -82,10 +81,9 @@ func TestTodoCardArcLayoutHeaderOrderAndCollapse(t *testing.T) {
 
 	// 停靠在输入框正上方窄/宽列时均完整渲染，且 320px 紧凑宽度下超长条目单行不折行。
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(320), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildInlineTodoCard(a, host, view, 960)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(320), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildInlineTodoCard(a, host, view, 960)
 		})
 	}, 320, 640)
 	tt.Frame()
@@ -157,9 +155,8 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	hostPaused := &Host{}
 	vPaused := makeTodoSessionView("s-pause", baseItems, false, session.StopReasonAborted, "")
 	ttPaused := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildInlineTodoCard(aPaused, hostPaused, vPaused, 640)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildInlineTodoCard(aPaused, hostPaused, vPaused, 640)
 	}, 640, 360)
 	ttPaused.Frame()
 	ttPaused.Frame()
@@ -201,9 +198,8 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	}
 	vFail := makeTodoSessionView("s-fail", baseItems, false, session.StopReasonError, "2 of 12 tests failed: timeout")
 	ttFail := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildInlineTodoCard(aFail, hostFail, vFail, 640)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildInlineTodoCard(aFail, hostFail, vFail, 640)
 	}, 640, 420)
 	ttFail.Frame()
 	ttFail.Frame()
@@ -242,9 +238,8 @@ func TestTodoCardCarryOnRetrySkipAndZeroJumpHoverOffer(t *testing.T) {
 	aNotStart.AgentRuntime.Workflow.TodoOpen["s-ns"] = true
 	vNotStart := makeTodoSessionView("s-ns", notStartedItems, false, "", "")
 	ttNS := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildInlineTodoCard(aNotStart, nil, vNotStart, 640)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildInlineTodoCard(aNotStart, nil, vNotStart, 640)
 	}, 640, 360)
 	ttNS.Frame()
 	if !ttNS.HasText("0/2") || ttNS.HasText("待开始") {
@@ -342,9 +337,8 @@ func TestTodoTimelineAutoDerivationCachingAndZeroRebuild(t *testing.T) {
 	a.AgentRuntime.Workflow.EnsureInit()
 	view.Cancel = func() {}
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildInlineTodoCard(a, nil, view, 640)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildInlineTodoCard(a, nil, view, 640)
 	}, 640, 420)
 	tt.Frame()
 	tt.Frame()
@@ -389,12 +383,11 @@ func TestTodoCardFloatingPopupAndEnvSlideAnimation(t *testing.T) {
 	// 2. 注入历史 todo_write（HasActiveUnifiedPlan == false，含 19 条子项）后仅在停靠槽默认收起呈现，右上角浮卡槽 0 渲染；
 	// 3. 点击顶栏展开计划卡、再点击含 19 条子项的步骤并点「展开全部 19 条执行记录」，全部子项正常渲染不被裁切隐形。
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Background(p.Shell), s.Padding(16)).Children(func() {
-				BuildFloatingTodoCard(a, nil, view, 1280, 760)
-				ui.Box().Style(s.Width(760)).Children(func() {
-					BuildInlineTodoCard(a, nil, view, 1280)
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Background(p.Shell), s.Padding(16)).Children(func() {
+			BuildFloatingTodoCard(a, nil, view, 1280, 760)
+			ui.Box().Style(s.Width(760)).Children(func() {
+				BuildInlineTodoCard(a, nil, view, 1280)
 			})
 		})
 	}, 1280, 760)
@@ -453,12 +446,11 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	a.AgentRuntime.Workflow.TodoOpen[view.UiKey()] = true
 	a.Prefs.TodoPosition = "transcript"
 	ttCornerSkipped := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				BuildFloatingTodoCard(a, nil, view, 960, 640)
-				BuildDockedTodoCard(a, nil, view, 640)
-				BuildInlineTodoCard(a, nil, view, 600)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildFloatingTodoCard(a, nil, view, 960, 640)
+			BuildDockedTodoCard(a, nil, view, 640)
+			BuildInlineTodoCard(a, nil, view, 600)
 		})
 	}, 960, 640)
 	ttCornerSkipped.Frame()
@@ -468,10 +460,9 @@ func TestTodoCardTranscriptPositionModeSwitch(t *testing.T) {
 	assertCleanReactive(t, ttCornerSkipped)
 
 	ttTranscript := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-				BuildTranscriptTodoCard(a, nil, view)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			BuildTranscriptTodoCard(a, nil, view)
 		})
 	}, 720, 420)
 	ttTranscript.Frame()
@@ -506,7 +497,6 @@ func TestTodoCardIntegratedHooksChevronAndSwapStatus(t *testing.T) {
 	view := makeTodoSessionView("s-hooks", step1Items, true, "", "")
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		palMemo := ui.NewMemo(func() theme.Palette {
 			_ = a.Signals.Watch(kit.DomainSettings)
 			cur := p

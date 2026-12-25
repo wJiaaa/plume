@@ -324,6 +324,40 @@ func (a *ExternalUIAdapter) BuildSettingsBody() {}
         p22_hits = [f for f in fails if "P22" in f]
         self.assertEqual(len(p22_hits), 4, f"P22 应命中旧符号 + 手写 switch + DraftMode + ExternalUIAdapter.BuildSettingsBody 共 4 处，实际: {p22_hits}")
 
+    def test_p23_p24_wave2a_ratchet_rules(self):
+        """验证 Wave 2A 新增防回流规则：P23 tokens 全局上下文表与旧主题符号、P24 DisableAutoDimming:true 与 AnimationFrameRate<=0。"""
+        rc, fails, _ = _run_gate(
+            {
+                "internal/ui/tokens/motion/bad_registry.go": """package motion
+
+import "github.com/egoist/mygo/ui"
+
+var badCtxMap = map[*ui.Context]int{}
+""",
+                "internal/app/chat/bad_wave2a.go": """package chat
+
+import (
+	"github.com/egoist/mygo/ui"
+	"plume/internal/ui/tokens/theme"
+)
+
+func BadWave2A(p *ui.Painter, th *ui.Theme) {
+	_ = ui.Theme{DisableAutoDimming: true}
+	th.DisableAutoDimming = true
+	p.AnimationFrameRate(0)
+	p.AnimationFrameRate(-15)
+	theme.With(theme.Palette{}, func() {})
+	_ = ApplyFocusRing
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc, 0)
+        p23_hits = [f for f in fails if "P23" in f]
+        p24_hits = [f for f in fails if "P24" in f]
+        self.assertEqual(len(p23_hits), 3, f"P23 应命中 tokens map[*ui.Context] + theme.With + ApplyFocusRing 共 3 处，实际: {p23_hits}")
+        self.assertEqual(len(p24_hits), 4, f"P24 应命中 2 处 DisableAutoDimming=true + 2 处 AnimationFrameRate<=0 共 4 处，实际: {p24_hits}")
+
 
 def main() -> int:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestMygoPitfallsASTGate)

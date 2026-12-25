@@ -106,3 +106,60 @@ func TestEdgeTrackSyncSampleInterruptAndReduced(t *testing.T) {
 		t.Fatalf("reduced=true 应立即落定: l=%v r=%v moving=%v", lr, rr, mr)
 	}
 }
+
+func TestBindAndScopedIsolateMotionProfileViaThemeKey(t *testing.T) {
+	clearProf := Resolve(Preset(PresetClear), false)
+	focusProf := Resolve(Preset(PresetFocus), false)
+	breatheProf := Resolve(Preset(PresetBreathe), false)
+	instantProf := Resolve(Preset(PresetInstant), false)
+
+	winSig := ui.NewSignal(clearProf)
+	scopedSig := ui.NewSignal(focusProf)
+	showLazy := ui.NewSignal(false)
+
+	var winSeen, scopedSeen, lazySeen Profile
+	tt := ui.NewTester(func() {
+		Bind(winSig)
+		winReader := Reader()
+		ui.Effect(func() {
+			winSeen = winReader.Get()
+		})
+		Scoped(scopedSig).Children(func() {
+			scopedReader := Reader()
+			ui.Effect(func() {
+				scopedSeen = scopedReader.Get()
+			})
+			ui.Show(showLazy, func() {
+				lazySeen = Peek()
+			})
+		})
+	}, 160, 80)
+	defer tt.Close()
+
+	tt.Frame()
+	if winSeen != clearProf || scopedSeen != focusProf {
+		t.Fatalf("初始绑定异常：win=%+v scoped=%+v", winSeen.Content, scopedSeen.Content)
+	}
+
+	scopedSig.Set(breatheProf)
+	showLazy.Set(true)
+	tt.Frame()
+	if winSeen != clearProf || scopedSeen != breatheProf || lazySeen != breatheProf {
+		t.Fatalf("Scoped 更新与延迟子树隔离异常：win=%+v scoped=%+v lazy=%+v", winSeen.Content, scopedSeen.Content, lazySeen.Content)
+	}
+
+	winSig.Set(instantProf)
+	tt.Frame()
+	if winSeen != instantProf || scopedSeen != breatheProf {
+		t.Fatalf("窗口信号更新不应污染 Scoped 子树：win=%+v scoped=%+v", winSeen.Content, scopedSeen.Content)
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects=%v", se)
+	}
+}

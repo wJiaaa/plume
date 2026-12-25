@@ -43,9 +43,8 @@ func TestPeerInboxProtectedApprovalHidesFeedbackBox(t *testing.T) {
 	msgs := locales.In("zh-Hans")
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 720, 420)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
@@ -102,9 +101,8 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 		v := newView(a, &Host{})
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				v.buildApprovalBannerFor(cp)
-			})
+			theme.Bind(theme.StaticReader(p))
+			v.buildApprovalBannerFor(cp)
 		}, 780, 440)
 		defer tt.Close()
 		tt.SetLocale("zh-Hans")
@@ -175,9 +173,8 @@ func TestApprovalCardFourExitButtonsAllowAlwaysAndFeedbackSubmit(t *testing.T) {
 		v := newView(a, &Host{})
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				v.buildApprovalBannerFor(cp)
-			})
+			theme.Bind(theme.StaticReader(p))
+			v.buildApprovalBannerFor(cp)
 		}, 760, 420)
 		defer tt.Close()
 		tt.SetLocale("zh-Hans")
@@ -223,13 +220,12 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 		var neutralBtn ui.Element
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					neutralBtn = ui.ButtonBase().Key("cool-neutral").Label("空白区").Style(s.Width(60), s.Height(24)).Children(func() {
-						ui.Text("空白区")
-					})
-					v.buildApprovalBannerFor(cp)
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				neutralBtn = ui.ButtonBase().Key("cool-neutral").Label("空白区").Style(s.Width(60), s.Height(24)).Children(func() {
+					ui.Text("空白区")
 				})
+				v.buildApprovalBannerFor(cp)
 			})
 		}, 760, 420)
 		defer tt.Close()
@@ -291,13 +287,12 @@ func TestApprovalCardPopupCooldownAndProtectedEnterFocusGuard(t *testing.T) {
 		var neutralBtn ui.Element
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					neutralBtn = ui.ButtonBase().Key("prot-neutral").Label("外部按钮").Style(s.Width(80), s.Height(24)).Children(func() {
-						ui.Text("外部按钮")
-					})
-					v.buildApprovalBannerFor(cp)
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				neutralBtn = ui.ButtonBase().Key("prot-neutral").Label("外部按钮").Style(s.Width(80), s.Height(24)).Children(func() {
+					ui.Text("外部按钮")
 				})
+				v.buildApprovalBannerFor(cp)
 			})
 		}, 760, 440)
 		defer tt.Close()

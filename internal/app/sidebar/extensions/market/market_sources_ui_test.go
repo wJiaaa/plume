@@ -47,16 +47,15 @@ func TestSourcesModalAndFilterStripHeadless(t *testing.T) {
 		removedID   string
 	)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildSourceFilterStrip(&hub, true)
-			BuildSourcesModal(&hub, SourcesModalCallbacks{
-				OnAdd:            func(_, _ string) {},
-				OnRemove:         func(id string) { removedID = id },
-				OnToggle:         func(_ string, _ bool) {},
-				OnRefresh:        func(id string) { refreshedID = id },
-				OnSetOfficialURL: func(_ string) {},
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildSourceFilterStrip(&hub, true)
+		BuildSourcesModal(&hub, SourcesModalCallbacks{
+			OnAdd:            func(_, _ string) {},
+			OnRemove:         func(id string) { removedID = id },
+			OnToggle:         func(_ string, _ bool) {},
+			OnRefresh:        func(id string) { refreshedID = id },
+			OnSetOfficialURL: func(_ string) {},
 		})
 	}, 960, 760)
 	tt.Frame()
@@ -111,10 +110,9 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 
 	var confirmed coremarket.Entry
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildCommunityConfirmDialog(&hub, func(e coremarket.Entry) { confirmed = e })
-		})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		BuildCommunityConfirmDialog(&hub, func(e coremarket.Entry) { confirmed = e })
 	}, 880, 680)
 	tt.Frame()
 
@@ -174,26 +172,25 @@ func TestMarketProjectScopeAndOverflowShelvesMenuBaseFlow(t *testing.T) {
 	var pickedProject string
 	shelves := []string{"开发", "效率", "设计", "数据", "安全", "媒体"}
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Current().Root().Style(s.Background(p.Shell))
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-				BuildFilterBar(
-					&hub, stateext.TabSkills, shelves,
-					func() string { return "已安装" }, func() string { return "全部分类" },
-					func() string { return "更多" }, func() string { return "其他" }, 3,
-				)
-				ui.Row().Style(s.Width(s.Fill)).Children(func() {
-					BuildSecondaryFilterActions(&hub, stateext.TabSkills, true, KindHeaderSpec{
-						ShowProject:   func() bool { return true },
-						PersonalLabel: func() string { return "个人技能" },
-						ProjectsLabel: func() string { return "项目" },
-						Projects: func() []stateext.ProjectOption {
-							return []stateext.ProjectOption{
-								{ID: "p1", Name: "Plume Core", Path: "/ws/plume"},
-							}
-						},
-						OnSelectProject: func(path string) { pickedProject = path },
-					})
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
+			BuildFilterBar(
+				&hub, stateext.TabSkills, shelves,
+				func() string { return "已安装" }, func() string { return "全部分类" },
+				func() string { return "更多" }, func() string { return "其他" }, 3,
+			)
+			ui.Row().Style(s.Width(s.Fill)).Children(func() {
+				BuildSecondaryFilterActions(&hub, stateext.TabSkills, true, KindHeaderSpec{
+					ShowProject:   func() bool { return true },
+					PersonalLabel: func() string { return "个人技能" },
+					ProjectsLabel: func() string { return "项目" },
+					Projects: func() []stateext.ProjectOption {
+						return []stateext.ProjectOption{
+							{ID: "p1", Name: "Plume Core", Path: "/ws/plume"},
+						}
+					},
+					OnSelectProject: func(path string) { pickedProject = path },
 				})
 			})
 		})

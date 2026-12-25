@@ -143,7 +143,7 @@ func buildCustomizePopover(
 			).Children(func() {
 				ui.Text(lbl.CustomizeSections).Style(
 					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+					s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				ui.Show(func() bool {
 					_ = rev.Get()
@@ -382,7 +382,7 @@ func buildPluginsPopover(
 			if host.OpenPluginMarket != nil {
 				idx := itemIdx
 				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6)).Children(func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.BorderStrong))
 				})
 				marketTitle := lbl.OpenPluginMarket
 				el := overlay.MenuItem(overlay.MenuItemSpec{

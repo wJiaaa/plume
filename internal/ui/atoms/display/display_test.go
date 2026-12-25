@@ -221,28 +221,27 @@ func TestDisplaySpecsBoundaries(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(320), s.Gap(8)).Children(func() {
-				// 1. AvatarPileOptions: Expanded 动态 + nil 边界
-				AvatarPile(AvatarPileOptions{
-					Key:      "pile-spec-dyn",
-					Items:    items,
-					Size:     20,
-					Max:      3,
-					Expanded: expanded.Get,
-				})
-				AvatarPile(AvatarPileOptions{
-					Key:   "pile-spec-nil",
-					Items: items,
-					Size:  20,
-				})
-				// 2. BadgeSpec: Text 动态 + 空串 + nil 边界
-				Badge(BadgeSpec{Key: "badge-spec-dyn", Text: badgeText.Get, Tone: BadgeInfo})
-				Badge(BadgeSpec{Key: "badge-spec-nil", Tone: BadgeNeutral})
-				// 3. DividerRowSpec: Text 动态 + 空串 + nil 边界
-				DividerRow(DividerRowSpec{Key: "div-spec-dyn", Text: divText.Get})
-				DividerRow(DividerRowSpec{Key: "div-spec-nil"})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(320), s.Gap(8)).Children(func() {
+			// 1. AvatarPileOptions: Expanded 动态 + nil 边界
+			AvatarPile(AvatarPileOptions{
+				Key:      "pile-spec-dyn",
+				Items:    items,
+				Size:     20,
+				Max:      3,
+				Expanded: expanded.Get,
 			})
+			AvatarPile(AvatarPileOptions{
+				Key:   "pile-spec-nil",
+				Items: items,
+				Size:  20,
+			})
+			// 2. BadgeSpec: Text 动态 + 空串 + nil 边界
+			Badge(BadgeSpec{Key: "badge-spec-dyn", Text: badgeText.Get, Tone: BadgeInfo})
+			Badge(BadgeSpec{Key: "badge-spec-nil", Tone: BadgeNeutral})
+			// 3. DividerRowSpec: Text 动态 + 空串 + nil 边界
+			DividerRow(DividerRowSpec{Key: "div-spec-dyn", Text: divText.Get})
+			DividerRow(DividerRowSpec{Key: "div-spec-nil"})
 		})
 	}, 360, 260)
 	defer tt.Close()

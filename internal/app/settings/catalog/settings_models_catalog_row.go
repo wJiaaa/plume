@@ -41,9 +41,6 @@ func (a *view) buildProviderModelRow(
 	checked := st.SelectedModels[mod.ModelID]
 	rowKey := "pmrow-" + prov.ID + "-" + mod.ModelID
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
 	wrapAttrs := []s.Attr{s.Width(s.Fill)}
 	if topDivider {
@@ -136,11 +133,11 @@ func (a *view) buildProviderModelRow(
 					})
 					ui.Text(mod.ModelID).Style(
 						s.Font("monospace"), s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-						s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 					)
 					if alias != "" {
 						ui.Text(alias).Style(
-							s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
+							s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
 						)
 					}
@@ -220,7 +217,7 @@ func (a *view) buildProviderModelRow(
 					).Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
 						ui.Text(winText).Style(
 							s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro),
-							s.TextColor(inkMuted), s.SingleLine(true),
+							s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 						)
 					})
 				}
@@ -234,7 +231,7 @@ func (a *view) buildProviderModelRow(
 		if hasRes && !testRes.OK && !testing {
 			ui.Row().Style(s.Width(s.Fill), s.Padding(0, theme.Space12, theme.Space8, 46)).Children(func() {
 				ui.Text(m.ProviderModelsConnectFailed()+testRes.Message).Style(
-					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(danger), s.MinWidth(0),
+					s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(s.Palette.Danger), s.MinWidth(0),
 				)
 			})
 		}

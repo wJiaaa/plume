@@ -131,10 +131,9 @@ func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 	sv := &state.SessionView{GroupExpanded: map[string]bool{"grp": true}}
 	members := []state.ToolGroupMember{{Call: waiting}, {Call: started}}
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroup(a, &chattools.Host{}, sv, "grp", members, true)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroup(a, &chattools.Host{}, sv, "grp", members, true)
 		})
 	}, 520, 240)
 	tt.Advance(400 * time.Millisecond)
@@ -216,11 +215,9 @@ func TestToolGroupStreamWriteLinesNoShellDarkBoxOrWidthJitter(t *testing.T) {
 	members := []state.ToolGroupMember{{Call: tc}}
 
 	tt := ui.NewTester(func() {
-		anim.ApplyPlumeThemeContextWithFont(p, "")
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroup(a, &chattools.Host{}, view, "write-stream", members, true)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroup(a, &chattools.Host{}, view, "write-stream", members, true)
 		})
 	}, 420, 60)
 	tt.SetScale(2)
@@ -295,7 +292,7 @@ func TestSwapShrinkDoesNotMaskVisibleTail(t *testing.T) {
 	tt := ui.NewTester(func() {
 		p := kit.PlumePalette(true, s.Hex("#339cff"), 0)
 		p.Shell = shell
-		anim.ApplyPlumeThemeContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pillBg), s.Padding(8)).Children(func() {
 			// 外层主题背景为 shell=10，若缩小态仍绘制右缘渐隐则会把 pillBg 拉暗到接近 10。
 			anim.PlumeSwapText("shrink-no-fade", "same", textSig, 13, s.Hex("#cccccc"), s.Hex("#ffffff"), false, false)
@@ -332,11 +329,9 @@ func TestToolCapsuleDoneSwapNoDoubleTextOverlap(t *testing.T) {
 	members := []state.ToolGroupMember{{Call: tc}}
 
 	tt := ui.NewTester(func() {
-		anim.ApplyPlumeThemeContextWithFont(p, "")
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(8)).Children(func() {
-				chattools.BuildToolGroup(a, &chattools.Host{}, sv, "todo-swap", members, true)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(8)).Children(func() {
+			chattools.BuildToolGroup(a, &chattools.Host{}, sv, "todo-swap", members, true)
 		})
 	}, 320, 60)
 	tt.SetLocale("zh-Hans")

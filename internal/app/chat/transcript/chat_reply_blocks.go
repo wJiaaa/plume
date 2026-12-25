@@ -410,7 +410,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 				s.Width(s.Fill),
 				s.Margin(4, 0, 2, 0),
 				s.BorderWidth(0, 0, 0, 1.5),
-				s.BorderColor(palLine(pal)),
+				s.BorderColor(s.Palette.Border),
 				s.Padding(2, 0, 2, 12),
 			)
 			bodyBoxEl.Children(func() {

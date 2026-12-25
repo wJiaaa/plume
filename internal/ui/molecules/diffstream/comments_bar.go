@@ -40,7 +40,7 @@ func CommentsBar(spec CommentsBarSpec) {
 			s.FontSize(12.5),
 			s.FontWeight(500),
 			s.FontFeatures("tnum"),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 			s.SingleLine(true),
 			s.Shrink(1),
 			s.MinWidth(0),
@@ -67,13 +67,13 @@ func CommentsBar(spec CommentsBarSpec) {
 	})
 }
 
-func renderCommentRangeLabel(r ui.Reader[theme.Palette], label string, noShrink bool) {
+func renderCommentRangeLabel(label string, noShrink bool) {
 	attrs := []s.Attr{
 		s.Font("monospace"),
 		s.FontSize(11),
 		s.FontWeight(500),
 		s.FontFeatures("tnum"),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.TextColor(s.Palette.TextMuted),
 		s.SingleLine(true),
 	}
 	if noShrink {
@@ -109,10 +109,10 @@ func CommentCard(spec CommentCardSpec) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
 				if spec.RangeLabel != "" {
-					renderCommentRangeLabel(r, spec.RangeLabel, true)
+					renderCommentRangeLabel(spec.RangeLabel, true)
 				}
 				if spec.Stale && spec.StaleLabel != "" {
-					ui.Text(spec.StaleLabel).Style(s.FontSize(11), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })), s.SingleLine(true), s.NoShrink(true))
+					ui.Text(spec.StaleLabel).Style(s.FontSize(11), s.TextColor(s.Palette.Warning), s.SingleLine(true), s.NoShrink(true))
 				}
 				ui.Spacer().Style(s.MinWidth(4))
 				if spec.OnEdit != nil {
@@ -143,7 +143,7 @@ func CommentCard(spec CommentCardSpec) {
 					})
 				}
 			})
-			ui.Text(spec.Body).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+			ui.Text(spec.Body).Style(s.FontSize(12.5), s.LineHeight(1.45), s.TextColor(s.Palette.Text))
 		})
 	})
 }
@@ -178,7 +178,7 @@ func CommentComposer(spec CommentComposerSpec) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Icon(icons.MessageSquare).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
 				if spec.RangeLabel != "" {
-					renderCommentRangeLabel(r, spec.RangeLabel, false)
+					renderCommentRangeLabel(spec.RangeLabel, false)
 				}
 			})
 			ui.Box().Style(

@@ -734,7 +734,10 @@ func TestBrowserSettingsBookmarksAsyncOrderingAndConcurrentAdd(t *testing.T) {
 	}
 
 	pal := settingsTestLightPalette()
-	tt := ui.NewTester(func() { theme.With(pal, func() { BuildSettings(view) }) }, 760, 860)
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		BuildSettings(view)
+	}, 760, 860)
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
 	tt.Frame()

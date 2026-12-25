@@ -61,14 +61,13 @@ func TestPlanDoneAutoHidesZeroDockHeightAndNoRightPanelLink(t *testing.T) {
 	plans.LoadDraft(sid, "req-010", draft)
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12), s.Gap(12)).Children(func() {
-				BuildTranscriptTodoCard(a, host, view)
-				ui.Spacer()
-				ui.Column().Key("mock-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					BuildDockedComposerPlanLive(a, host, view, nil)
-					ui.Box().Key("mock-composer-box").Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(12), s.Gap(12)).Children(func() {
+			BuildTranscriptTodoCard(a, host, view)
+			ui.Spacer()
+			ui.Column().Key("mock-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				BuildDockedComposerPlanLive(a, host, view, nil)
+				ui.Box().Key("mock-composer-box").Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
 			})
 		})
 	}, 640, 680)
@@ -232,12 +231,11 @@ func TestLegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing.T) {
 	var dockEl ui.Element
 	const composerBaseH float32 = 60
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End), s.Padding(12)).Children(func() {
-				ui.Column().Key("legacy-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-					BuildInlineTodoCard(a, nil, view, 860)
-					ui.Box().Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Justify(s.End), s.Padding(12)).Children(func() {
+			ui.Column().Key("legacy-composer-dock").Ref(&dockEl).Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+				BuildInlineTodoCard(a, nil, view, 860)
+				ui.Box().Style(s.Width(s.Fill), s.Height(composerBaseH), s.Background(p.Float))
 			})
 		})
 	}, 860, 480)
@@ -350,9 +348,8 @@ func TestTodoCardDurationRoundingAndPendingFenceAndBareTool(t *testing.T) {
 	})
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildDockedTodoCardForPane(a2, nil, nil, func() *state.SessionView { return v2 }, func() float32 { return 720 }, func() bool { return true })
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildDockedTodoCardForPane(a2, nil, nil, func() *state.SessionView { return v2 }, func() float32 { return 720 }, func() bool { return true })
 	}, 320, 480)
 	defer tt.Close()
 	tt.Frame()

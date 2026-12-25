@@ -37,11 +37,10 @@ func TestTranscriptLiveStreamAppliesAllFiveEffectsAndWaitIndicators(t *testing.T
 			p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 			tt := ui.NewTester(func() {
 				c := ui.Current()
-				theme.With(p, func() {
-					c.Root().Style(s.Background(p.Shell))
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-						BuildTranscript(a, &Host{}, sv)
-					})
+				theme.Bind(theme.StaticReader(p))
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildTranscript(a, &Host{}, sv)
 				})
 			}, 720, 420)
 			tt.SetLocale("zh-Hans")
@@ -127,11 +126,10 @@ func TestTranscriptNarrationSettlesCleanlyWhenToolStartsWhileMessageNotDone(t *t
 			p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 			tt := ui.NewTester(func() {
 				c := ui.Current()
-				theme.With(p, func() {
-					c.Root().Style(s.Background(p.Shell))
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-						BuildTranscript(a, &Host{}, sv)
-					})
+				theme.Bind(theme.StaticReader(p))
+				c.Root().Style(s.Background(p.Shell))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildTranscript(a, &Host{}, sv)
 				})
 			}, 740, 360)
 			tt.SetLocale("zh-Hans")
@@ -236,7 +234,6 @@ func TestTranscriptHighSpeedStreamFollowsBottomAndPreservesVisualEffect(t *testi
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0)
 	tt := ui.NewTester(func() {
 		c := ui.Current()
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		c.Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {

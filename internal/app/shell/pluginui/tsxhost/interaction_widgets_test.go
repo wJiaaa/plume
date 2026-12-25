@@ -21,7 +21,6 @@ func mountInteractionTestSurface(t *testing.T, ctrl *Controller, spec MountSpec,
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, w, h)
 }

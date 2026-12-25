@@ -322,6 +322,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	winScope := pw.EnsureScope(a.app)
 	winScope.BindOverlaysDomainBridge()
 	anim.BindWindowScrollClaim(c)
+	a.app.BindWindowMotion(c)
 	paneID := panelPopoutPaneID(pw)
 	overlays.BindPanelPopoutPaneID(paneID)
 
@@ -344,7 +345,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 		h, _ := a.popoutHeaderChrome(barReader.Get())
 		return h
 	}
-	reducedFn := func() bool { return a.app.ReduceMotion() || palReader.Get().Reduced }
+	reducedFn := theme.ReducedOf(palReader)
 	navStartXAnim := anim.NewNavStartXAnimated(func() float32 {
 		_, ch := a.popoutHeaderChrome(barReader.Get())
 		return ch.NavStartX
@@ -366,7 +367,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			s.Height(headerHFn), s.NoShrink(true), s.Width(s.Fill),
 			s.Padding(headerPadFn), s.Gap(6), s.Align(s.Center),
 			s.BorderWidth(0, 0, 0.5, 0),
-			s.BorderColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
+			s.BorderColor(s.Palette.BorderStrong.Alpha(0.65)),
 		).DragWindow().Children(func() {
 			a.buildPopoutHeaderTitleOrInlineTabs(pw, palReader, c)
 

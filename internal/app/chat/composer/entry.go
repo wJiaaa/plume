@@ -373,8 +373,7 @@ func (a *view) buildComposerAuxSlot(
 	c := ui.Current()
 	readRed := a.reducedReader(pal)
 	auxSpring := ui.Animation{
-		Spring:    ui.SpringOptions{Duration: composerAuxSpringDur, Bounce: 0},
-		NonMotion: true,
+		Spring: ui.SpringOptions{Duration: composerAuxSpringDur, Bounce: 0},
 	}
 	fadeSpec := ui.Animation{Duration: composerAuxFadeInDur, Ease: anim.EasePlumeOut, NonMotion: true}
 

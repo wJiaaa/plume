@@ -101,14 +101,13 @@ func TestStatusIslandRendersDistinctFourMascotFamiliesAndLegacyParity(t *testing
 			},
 		}
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-					StatusIsland(Options{
-						Key:      "variant-render",
-						Open:     openSig,
-						Paused:   true,
-						Snapshot: func() Snapshot { return snap },
-					})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+				StatusIsland(Options{
+					Key:      "variant-render",
+					Open:     openSig,
+					Paused:   true,
+					Snapshot: func() Snapshot { return snap },
 				})
 			})
 		}, 460, 260)

@@ -527,12 +527,6 @@ func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
 func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.LineSoft })
 }
-func palLine(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Line })
-}
-func palShell(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Shell })
-}
 
 func cardSurfaceAttr(r ui.Reader[theme.Palette], danger bool) s.Attr {
 	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {

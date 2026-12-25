@@ -91,7 +91,7 @@ func (a *view) buildElicitationHeader(
 	).Children(func() {
 		ui.Text(func() string { return locales.In(c.Locale()).ExtElicitCardTitle() }).Style(
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-			s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
 		if serverName != "" {
 			ui.Text(func() string { return locales.In(c.Locale()).ExtElicitCardSource(serverName) }).Style(metaStyle)
@@ -138,7 +138,7 @@ func (a *view) buildElicitationBody(
 	renderForm := func() {
 		ui.Column().Key(paneScopedKey(cp, "elicit-body-"+reqID)).Style(s.Width(s.Fill), s.Padding(12, 16, 10, 16), s.Gap(theme.Space10)).Children(func() {
 			if msg := strings.TrimSpace(f.Req.Request.Message); msg != "" {
-				ui.Text(msg).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(palInk(pal)))
+				ui.Text(msg).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(s.Palette.Text))
 			}
 			if serverName != "" {
 				ui.Text(func() string { return locales.In(c.Locale()).ExtElicitSendNotice(serverName) }).Style(
@@ -150,12 +150,12 @@ func (a *view) buildElicitationBody(
 			}
 			ui.Show(hasValidationErrFn, func() {
 				ui.Text(func() string { return locales.In(c.Locale()).ExtElicitValidationSummary() }).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger),
 				)
 			})
 			ui.Show(hasSubmitErrFn, func() {
 				ui.Text(submitErrFn).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger),
 				)
 			})
 		})
@@ -242,20 +242,18 @@ func (a *view) buildElicitationField(
 		}
 		return ""
 	}
-	dangerCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
-
 	ui.Column().Key(paneScopedKey(cp, "elicit-f-"+reqID+"-"+field.Name)).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space4), s.Wrap(true)).Children(func() {
-			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
+			ui.Text(label).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 			if field.Required {
-				ui.Text("*").Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(dangerCol))
+				ui.Text("*").Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Danger))
 			}
 			if hint := elicitFieldConstraintHint(field); hint != "" {
 				ui.Text(hint).Style(s.FontSize(theme.FontLabel), s.TextColor(palFaint(pal)))
 			}
 		})
 		if desc := strings.TrimSpace(field.Description); desc != "" {
-			ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(palMuted(pal)))
+			ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted))
 		}
 		switch {
 		case field.Type == "boolean":
@@ -272,7 +270,7 @@ func (a *view) buildElicitationField(
 						return m.RichUiOn()
 					}
 					return m.RichUiOff()
-				}).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
+				}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			})
 		case field.Type == "string" && len(field.Options) > 0:
 			ui.Row().Key(paneScopedKey(cp, "elicit-enum-"+reqID+"-"+field.Name)).Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
@@ -300,7 +298,7 @@ func (a *view) buildElicitationField(
 		ui.Show(func() bool { return errCodeFn() != "" }, func() {
 			ui.Text(func() string {
 				return elicitProblemText(locales.In(c.Locale()), field, errCodeFn())
-			}).Style(s.FontSize(theme.FontCaption), s.TextColor(dangerCol))
+			}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 		})
 	})
 }
@@ -353,7 +351,7 @@ func (a *view) buildElicitationTextInput(
 			)
 		}),
 	).Children(func() {
-		inStyle := []s.Attr{s.PlaceholderColor(palFaint(pal)), s.FontSize(theme.FontControl), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0)}
+		inStyle := []s.Attr{s.PlaceholderColor(palFaint(pal)), s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)}
 		if field.Type == "number" || field.Type == "integer" {
 			inStyle = append(inStyle, s.Font("monospace"))
 		}

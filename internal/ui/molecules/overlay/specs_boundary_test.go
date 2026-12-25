@@ -40,31 +40,30 @@ func TestCommandMenuAndItemsBoundaries(t *testing.T) {
 
 	var anchorDyn, anchorNil ui.Element
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Row().Style(s.Width(s.Fill), s.Padding(20, 20), s.Gap(24)).Children(func() {
-				anchorDyn = ui.Box().Key("t3-cm-anchor-dyn").Style(s.Width(240), s.Height(28))
-				anchorNil = ui.Box().Key("t3-cm-anchor-nil").Style(s.Width(240), s.Height(28))
-			})
-			// 1. 全动态 CommandMenuSpec（含 Active=0 首行选中 + IconColor 动态）
-			CommandMenu(CommandMenuSpec{
-				Key:       "t3-cm-dyn",
-				Open:      openSig.Get,
-				Anchor:    anchorDyn,
-				Width:     240,
-				Label:     lblSig.Get,
-				Query:     querySig.Get,
-				EmptyText: emptySig.Get,
-				Items:     itemsSig.Get,
-				Active:    activeSig.Get,
-			})
-			// 2. Active == nil 无选中边界 + EmptyText/Items nil 边界
-			CommandMenu(CommandMenuSpec{
-				Key:    "t3-cm-nil",
-				Open:   func() bool { return true },
-				Anchor: anchorNil,
-				Width:  240,
-				Items:  func() []CommandMenuItem { return []CommandMenuItem{{Key: "only", Name: "only", Title: "/only"}} },
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Padding(20, 20), s.Gap(24)).Children(func() {
+			anchorDyn = ui.Box().Key("t3-cm-anchor-dyn").Style(s.Width(240), s.Height(28))
+			anchorNil = ui.Box().Key("t3-cm-anchor-nil").Style(s.Width(240), s.Height(28))
+		})
+		// 1. 全动态 CommandMenuSpec（含 Active=0 首行选中 + IconColor 动态）
+		CommandMenu(CommandMenuSpec{
+			Key:       "t3-cm-dyn",
+			Open:      openSig.Get,
+			Anchor:    anchorDyn,
+			Width:     240,
+			Label:     lblSig.Get,
+			Query:     querySig.Get,
+			EmptyText: emptySig.Get,
+			Items:     itemsSig.Get,
+			Active:    activeSig.Get,
+		})
+		// 2. Active == nil 无选中边界 + EmptyText/Items nil 边界
+		CommandMenu(CommandMenuSpec{
+			Key:    "t3-cm-nil",
+			Open:   func() bool { return true },
+			Anchor: anchorNil,
+			Width:  240,
+			Items:  func() []CommandMenuItem { return []CommandMenuItem{{Key: "only", Name: "only", Title: "/only"}} },
 		})
 	}, 640, 480)
 	defer tt.Close()
@@ -127,31 +126,30 @@ func TestModalAndConfirmDialogBlockCloseEscapeBoundaries(t *testing.T) {
 	var modalCloses, confirmCancels int
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-			ui.Show(modalOpen.Get, func() {
-				ModalDialog(ModalDialogSpec{
-					DialogKey:   "t3-modal",
-					Label:       modalLabel.Get,
-					Width:       260,
-					BlockClose:  blockClose.Get,
-					BlockEscape: blockEsc.Get,
-					OnClose:     func() { modalCloses++; modalOpen.Set(false) },
-					Body:        func() { ui.Text("弹窗正文") },
-				})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
+		ui.Show(modalOpen.Get, func() {
+			ModalDialog(ModalDialogSpec{
+				DialogKey:   "t3-modal",
+				Label:       modalLabel.Get,
+				Width:       260,
+				BlockClose:  blockClose.Get,
+				BlockEscape: blockEsc.Get,
+				OnClose:     func() { modalCloses++; modalOpen.Set(false) },
+				Body:        func() { ui.Text("弹窗正文") },
 			})
-			ui.Show(confirmOpen.Get, func() {
-				ConfirmDialog(ConfirmDialogSpec{
-					DialogKey:    "t3-confirm",
-					Title:        func() string { return "删除确认" },
-					CancelKey:    "t3-confirm-cancel",
-					ConfirmKey:   "t3-confirm-ok",
-					ConfirmLabel: func() string { return "删除" },
-					CancelLabel:  cancelLbl.Get,
-					BlockClose:   confirmBlock.Get,
-					OnCancel:     func() { confirmCancels++; confirmOpen.Set(false) },
-					OnConfirm:    func() {},
-				})
+		})
+		ui.Show(confirmOpen.Get, func() {
+			ConfirmDialog(ConfirmDialogSpec{
+				DialogKey:    "t3-confirm",
+				Title:        func() string { return "删除确认" },
+				CancelKey:    "t3-confirm-cancel",
+				ConfirmKey:   "t3-confirm-ok",
+				ConfirmLabel: func() string { return "删除" },
+				CancelLabel:  cancelLbl.Get,
+				BlockClose:   confirmBlock.Get,
+				OnCancel:     func() { confirmCancels++; confirmOpen.Set(false) },
+				OnConfirm:    func() {},
 			})
 		})
 	}, 600, 400)
@@ -233,38 +231,37 @@ func TestPopoverAndMenuItemBoundaries(t *testing.T) {
 
 	var popCard ui.Element
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(280), s.Gap(4)).Children(func() {
-				// MenuItemSpec: Selected/Active 动态 + nil
-				MenuItem(MenuItemSpec{
-					Key:      "t3-mi-dyn",
-					Title:    func() string { return "菜单条目" },
-					Selected: itemSel.Get,
-					Active:   itemAct.Get,
-				})
-				MenuItem(MenuItemSpec{Key: "t3-mi-nil", Title: func() string { return "默认条目" }})
-				// MenuItemShellSpec: Label/Selected/Active 动态 + nil
-				MenuItemShell(MenuItemShellSpec{
-					Key:      "t3-shell-dyn",
-					Label:    shellLbl.Get,
-					Selected: itemSel.Get,
-					Active:   itemAct.Get,
-				}, func() { ui.Text("壳内容") })
-				MenuItemShell(MenuItemShellSpec{Key: "t3-shell-nil"}, func() { ui.Text("空壳") })
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(280), s.Gap(4)).Children(func() {
+			// MenuItemSpec: Selected/Active 动态 + nil
+			MenuItem(MenuItemSpec{
+				Key:      "t3-mi-dyn",
+				Title:    func() string { return "菜单条目" },
+				Selected: itemSel.Get,
+				Active:   itemAct.Get,
 			})
+			MenuItem(MenuItemSpec{Key: "t3-mi-nil", Title: func() string { return "默认条目" }})
+			// MenuItemShellSpec: Label/Selected/Active 动态 + nil
+			MenuItemShell(MenuItemShellSpec{
+				Key:      "t3-shell-dyn",
+				Label:    shellLbl.Get,
+				Selected: itemSel.Get,
+				Active:   itemAct.Get,
+			}, func() { ui.Text("壳内容") })
+			MenuItemShell(MenuItemShellSpec{Key: "t3-shell-nil"}, func() { ui.Text("空壳") })
+		})
 
-			// PopoverSpec: 动态 AnchorRect + Label
-			Popover(PopoverSpec{
-				Key:        "t3-pop-dyn",
-				AnchorRect: popRect.Get,
-				Label:      popLbl.Get,
-				Placement:  PlacementBottom,
-				NoExit:     true,
-				Body: func(card ui.Element) {
-					popCard = card
-					ui.Text("浮层内容")
-				},
-			})
+		// PopoverSpec: 动态 AnchorRect + Label
+		Popover(PopoverSpec{
+			Key:        "t3-pop-dyn",
+			AnchorRect: popRect.Get,
+			Label:      popLbl.Get,
+			Placement:  PlacementBottom,
+			NoExit:     true,
+			Body: func(card ui.Element) {
+				popCard = card
+				ui.Text("浮层内容")
+			},
 		})
 	}, 640, 420)
 	defer tt.Close()

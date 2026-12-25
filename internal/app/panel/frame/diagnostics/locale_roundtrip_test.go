@@ -26,10 +26,9 @@ func TestDiagnosticsPanelsLocaleRoundTrip(t *testing.T) {
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
 		rootBuilds++
-		theme.With(pal, func() {
-			ui.Column().Children(func() {
-				BuildTasksPanel(tasksSt, TasksHost{})
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Children(func() {
+			BuildTasksPanel(tasksSt, TasksHost{})
 		})
 	}, 960, 860)
 	defer tt.Close()
@@ -114,10 +113,9 @@ func TestDiagnosticsMigratedButtonsAndExportLocaleRoundTrip(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			BuildTasksPanel(st, host)
-			BuildTasksOverlays(st, host)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		BuildTasksPanel(st, host)
+		BuildTasksOverlays(st, host)
 	}, 960, 860)
 	defer tt.Close()
 	defer tt.SetLocale("")

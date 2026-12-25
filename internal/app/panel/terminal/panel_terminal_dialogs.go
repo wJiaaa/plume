@@ -43,7 +43,7 @@ func (a *view) buildTerminalSearchBar(st *TabState, panelRev *ui.Signal[uint64])
 	ui.Row().Key(fmt.Sprintf("term-search-%d", st.ID)).Style(
 		s.NoShrink(true), s.Width(s.Fill),
 		s.Padding(6, 10), s.Gap(6), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
-		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
+		s.Background(s.Palette.Surface),
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		// 同一条消息只说一次再两处原样传入，MyGo 才能把这次语言读取认领为绑定。
@@ -240,7 +240,6 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	pal := theme.Reader()
 	overlayRev := a.app.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
@@ -271,7 +270,7 @@ func (a *view) buildTerminalRenameDialog(win *state.WindowScope) {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(14)).Children(func() {
 					ui.Text(locales.TerminalRenameTitle).Style(
 						s.FontSize(14), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					)
 					box, _ := form.TextField(form.TextFieldSpec{
 						BoxKey:      "term-ren-box",

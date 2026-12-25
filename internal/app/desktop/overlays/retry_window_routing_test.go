@@ -24,14 +24,14 @@ func TestRetryConfirmationRoutesAndConsumesEscapeInOwningWindow(t *testing.T) {
 	var mainContext *ui.Context
 	main := ui.NewTesterWith(func() {
 		mainContext = ui.Current()
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() { BuildGlobalOverlays(a, h, 0) })
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		BuildGlobalOverlays(a, h, 0)
 	}, 800, 600, ui.TesterOptions{ReduceMotion: true})
 	t.Cleanup(main.Close)
 	popout := ui.NewTesterWith(func() {
 		popWin.BindContext(ui.Current())
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			BuildSessionWindowOverlays(a, h, popWin, popScope)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		BuildSessionWindowOverlays(a, h, popWin, popScope)
 	}, 800, 600, ui.TesterOptions{ReduceMotion: true})
 	t.Cleanup(popout.Close)
 	main.SetLocale("zh-Hans")
@@ -89,12 +89,11 @@ func TestRetryBackdropBlocksInputUntilEscape(t *testing.T) {
 	tester := ui.NewTesterWith(func() {
 		c = ui.Current()
 		c.Root().Style(s.Background(s.RGB(255, 255, 255)))
-		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
-			ui.Button("Underlying action").Style(
-				s.Position(s.Absolute), s.Left(330), s.Top(280), s.Width(140), s.Height(32),
-			).OnClick(func() { clicks++ })
-			BuildGlobalOverlays(a, &Host{}, 0)
-		})
+		theme.Bind(theme.StaticReader(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Button("Underlying action").Style(
+			s.Position(s.Absolute), s.Left(330), s.Top(280), s.Width(140), s.Height(32),
+		).OnClick(func() { clicks++ })
+		BuildGlobalOverlays(a, &Host{}, 0)
 	}, 800, 600, ui.TesterOptions{ReduceMotion: true})
 	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")

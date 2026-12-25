@@ -214,14 +214,13 @@ func TestNativeScrollAndOverlayScrollbarEndToEndFrames(t *testing.T) {
 	pRed := testLayoutPalette(true)
 	testerRed := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(pRed))
 		c.Root().Style(s.Background(pRed.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			theme.With(pRed, func() {
-				NativeScroll("demo-reduced", stRed, NativeScrollOptions{}, func() {
-					for range 30 {
-						ui.Box().Style(s.Width(s.Fill), s.Height(40))
-					}
-				})
+			NativeScroll("demo-reduced", stRed, NativeScrollOptions{}, func() {
+				for range 30 {
+					ui.Box().Style(s.Width(s.Fill), s.Height(40))
+				}
 			})
 		})
 	}, 420, 320)
@@ -738,4 +737,69 @@ func TestOverlayScrollbarActiveDragAndFastFlickClear(t *testing.T) {
 		}
 		assertCleanReactive(t, tester)
 	})
+}
+
+func TestNativeScrollThreeStateSetMotionSingleSourceOfTruth(t *testing.T) {
+	st := ui.NewScrollState()
+	var winCtx *ui.Context
+	tester := ui.NewTester(func() {
+		winCtx = ui.Current()
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     true,
+				Accent:   theme.AccentBlue,
+				Contrast: 0.5,
+				Reduced:  winCtx.Preferences().ReduceMotion,
+			}
+		})
+		theme.Bind(res)
+		winCtx.Root().Style(s.Background(s.Palette.Background))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			NativeScroll("motion-three-state", st, NativeScrollOptions{}, func() {
+				for range 40 {
+					ui.Box().Style(s.Width(s.Fill), s.Height(48))
+				}
+			})
+		})
+	}, 420, 320)
+	defer tester.Close()
+	tester.Frame()
+
+	// 1. 系统开启 ReduceMotion 但应用设为 MotionFull：必须保持平滑滚动（修复旧双轨 || 误判）。
+	tester.SetReduceMotion(true)
+	winCtx.SetMotion(ui.MotionFull)
+	tester.Frame()
+	tester.Wheel(ui.Point{X: 200, Y: 160}, 0, 120, false, 0)
+	tester.Advance(48 * time.Millisecond)
+	midY := st.Y()
+	tester.Advance(200 * time.Millisecond)
+	if midY <= 0 || midY >= 120 {
+		t.Fatalf("系统减动效开启 + MotionFull 下滚轮应平滑过渡，不应被双轨覆盖为瞬切：midY=%.2f finalY=%.2f", midY, st.Y())
+	}
+	if abs32(st.Y()-120) > 1.5 {
+		t.Fatalf("MotionFull 平滑滚轮最终应收敛到 120：got=%.2f", st.Y())
+	}
+
+	// 2. 系统关闭 ReduceMotion 但应用设为 MotionReduced：滚轮必须 1 帧直达目标。
+	tester.SetReduceMotion(false)
+	winCtx.SetMotion(ui.MotionReduced)
+	tester.Frame()
+	baseY := st.Y()
+	tester.Wheel(ui.Point{X: 200, Y: 160}, 0, 80, false, 0)
+	tester.Frame()
+	if abs32(st.Y()-(baseY+80)) > 1.5 {
+		t.Fatalf("MotionReduced 下滚轮应 1 帧直达 %.1f：got=%.2f", baseY+80, st.Y())
+	}
+
+	// 3. 切回 MotionSystem 并热切系统 ReduceMotion：同步跟随系统偏好。
+	winCtx.SetMotion(ui.MotionSystem)
+	tester.SetReduceMotion(true)
+	tester.Frame()
+	baseY = st.Y()
+	tester.Wheel(ui.Point{X: 200, Y: 160}, 0, 80, false, 0)
+	tester.Frame()
+	if abs32(st.Y()-(baseY+80)) > 1.5 {
+		t.Fatalf("MotionSystem + 系统 ReduceMotion=true 应 1 帧直达 %.1f：got=%.2f", baseY+80, st.Y())
+	}
+	assertCleanReactive(t, tester)
 }

@@ -116,7 +116,6 @@ func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval
 		return
 	}
 	c, pal, reqID := ui.Current(), theme.Reader(), pa.Req.ID
-	muted := palMuted(pal)
 	ui.Row().Key(paneScopedKey(cp, "ask-action-row-"+reqID)).Style(
 		s.Width(s.Fill), s.Margin(10, 0, 0, 0), s.Padding(8, 12), s.Gap(10), s.BorderWidth(1), s.Align(s.Center),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -124,8 +123,8 @@ func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Icon(icons.Globe).Style(s.Width(14), s.Height(14), s.TextColor(muted), s.NoShrink(true))
-			ui.Text(displayHost).Style(s.FontSize(12.5), s.TextColor(muted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+			ui.Icon(icons.Globe).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
+			ui.Text(displayHost).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
 		action.Button(action.ButtonSpec{
 			Key:        paneScopedKey(cp, "ask-action-btn-"+reqID),

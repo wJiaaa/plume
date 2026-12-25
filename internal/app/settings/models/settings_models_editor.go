@@ -132,8 +132,6 @@ func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 
 func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 	st := &a.app.Settings.SettingsModels
-	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	initProv := setproviders.FindDisplayProvider(a.app, providerID)
 	if initProv == nil {
 		return
@@ -204,7 +202,7 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 				ti.Key("provider-rename-input-"+providerID).
 					Style(
 						s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space2, 0),
-						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink),
+						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 					).
 					Label(m.ProviderRename()).Ref(&st.RenameH).AutoFocus()
 			}, func() {
@@ -234,7 +232,7 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 									return cur.Name
 								}
 								return ""
-							}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+							}).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 						},
 					})
 				})

@@ -80,7 +80,7 @@ func buildHeatmapCard(st *usageViewState, c *ui.Context) {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 				ui.Text(func() string { return liveMsgs(c).UsageHeatmapTitle() }).Style(
 					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Text(func() string { return liveMsgs(c).UsageHeatmapNote() }).Style(
 					s.FontSize(theme.FontMicro),
@@ -103,7 +103,7 @@ func buildHeatmapCard(st *usageViewState, c *ui.Context) {
 				)
 			}).Key("usage-heatmap-readout").Style(
 				s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 				s.NoWrap(true),
 			)
 		})
@@ -182,7 +182,7 @@ func buildHeatmapPopover(
 		).Children(func() {
 			ui.Text(cell.Date).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.NoWrap(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(formatCompactInt(cell.Tokens)+" tok").Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.FontFeatures("tnum"), s.NoWrap(true),
@@ -193,7 +193,7 @@ func buildHeatmapPopover(
 			return fmt.Sprintf("%s · %d %s", formatCost(cell.Cost, false), cell.Requests, liveMsgs(c).UsageReqUnit())
 		}).Style(
 			s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.NoWrap(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 	})
 }

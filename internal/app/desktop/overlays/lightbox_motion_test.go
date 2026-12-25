@@ -85,6 +85,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 	mediaPath := saveGreenTestMedia(t, a, 640, 400)
 
 	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
 			BuildGlobalOverlays(a, nil, 0)
 		})
@@ -212,6 +213,7 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 
 	// 3. ReduceMotion=on 时单帧瞬切到终态并单帧关闭。
 	a.Prefs.ReduceMotion = "on"
+	a.SyncSettingsSignals()
 	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath, OriginRect: origin, OriginRadius: 10}}, 0)
 	tester.Frame()
 	instantBox, _ := lightboxColorBounds(tester.Image(), isGreenTint)
@@ -262,6 +264,7 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 
 	bgClicks := 0
 	tester := ui.NewTester(func() {
+		a.BindWindowMotion(ui.Current())
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
 			bgBtn := ui.ButtonBase().Key("bg-action").Style(s.Width(120), s.Height(32)).Label("背景按钮")
 			bgBtn.OnClick(func() { bgClicks++ })
@@ -335,6 +338,7 @@ func TestLightboxSlideTransitionAndModalTabFocus(t *testing.T) {
 
 	// 5. ReduceMotion=on 时切图瞬切，不残留旧图。
 	a.Prefs.ReduceMotion = "on"
+	a.SyncSettingsSignals()
 	tester.Key(0, ui.KeyRight)
 	tester.Frame()
 	if a.MainWindow().Lightbox.Active.Index != 0 {

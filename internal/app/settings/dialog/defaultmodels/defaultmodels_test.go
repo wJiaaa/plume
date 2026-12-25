@@ -209,10 +209,9 @@ func TestDefaultModelsEmptyStatesAndEnglishLocale(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
-				BuildPage(m, st, host)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(20)).Children(func() {
+			BuildPage(m, st, host)
 		})
 	}, 760, 720)
 	tester.SetLocale("en")

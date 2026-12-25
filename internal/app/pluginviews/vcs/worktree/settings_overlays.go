@@ -18,11 +18,6 @@ import (
 )
 
 func (st *settingsViewState) buildSettingsConfirmDialogs(r ui.Reader[theme.Palette]) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	warn := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
-
 	// 1. 移除单个受管工作树二次确认弹窗（严格锁定打开确认框时的选中目标会话与脏树保护）。
 	ui.DynamicOn(func() string {
 		_ = st.overlayRev.Get()
@@ -50,9 +45,9 @@ func (st *settingsViewState) buildSettingsConfirmDialogs(r ui.Reader[theme.Palet
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Icon(icons.TriangleAlert).Style(s.Width(16), s.Height(16), s.TextColor(danger), s.NoShrink(true))
+						ui.Icon(icons.TriangleAlert).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 						ui.Text(wtLocFn(locales.Messages.WtSettingsDeleteConfirmTitle)).Style(
-							s.FontSize(15), s.FontWeight(600), s.TextColor(ink),
+							s.FontSize(15), s.FontWeight(600), s.TextColor(s.Palette.Text),
 						)
 					})
 					ui.Text(func() string {
@@ -61,7 +56,7 @@ func (st *settingsViewState) buildSettingsConfirmDialogs(r ui.Reader[theme.Palet
 							firstNonEmpty(item.Root, item.CWD),
 							firstNonEmpty(item.Branch, item.SessionID),
 						)
-					}).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkMuted))
+					}).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 
 					if isDirty {
 						cnt := max(len(item.Uncommitted), len(item.ConflictFiles))
@@ -74,7 +69,7 @@ func (st *settingsViewState) buildSettingsConfirmDialogs(r ui.Reader[theme.Palet
 								return m.WtWhyConflicts()
 							}
 							return m.WtWhyUncommitted(cnt)
-						}).Style(s.FontSize(12), s.TextColor(danger))
+						}).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 					} else if item.UnmergedCount > 0 {
 						ui.Text(func() string {
 							branch := firstNonEmpty(item.Branch, item.SessionID)
@@ -88,7 +83,7 @@ func (st *settingsViewState) buildSettingsConfirmDialogs(r ui.Reader[theme.Palet
 								"分支 %s 还有 %d 个未合并提交；本次仅移除工作树目录，分支将保留。",
 								branch, item.UnmergedCount,
 							)
-						}).Style(s.FontSize(12), s.TextColor(warn))
+						}).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 					}
 
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
@@ -140,13 +135,13 @@ func (st *settingsViewState) buildSettingsConfirmDialogs(r ui.Reader[theme.Palet
 			Body: func() {
 				ui.Column().Style(s.Width(s.Fill), s.Padding(20), s.Gap(12)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
-						ui.Icon(icons.Trash2).Style(s.Width(16), s.Height(16), s.TextColor(warn), s.NoShrink(true))
+						ui.Icon(icons.Trash2).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.Warning), s.NoShrink(true))
 						ui.Text(wtLocFn(locales.Messages.WtSettingsCleanNow)).Style(
-							s.FontSize(15), s.FontWeight(600), s.TextColor(ink),
+							s.FontSize(15), s.FontWeight(600), s.TextColor(s.Palette.Text),
 						)
 					})
 					ui.Text(wtLocFn(locales.Messages.WtSettingsAutoCleanDesc)).Style(
-						s.FontSize(13), s.LineHeight(1.5), s.TextColor(inkMuted),
+						s.FontSize(13), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted),
 					)
 					if snap.dirty > 0 {
 						ui.Text(func() string {
@@ -154,7 +149,7 @@ func (st *settingsViewState) buildSettingsConfirmDialogs(r ui.Reader[theme.Palet
 								return fmt.Sprintf("%d worktree(s) with uncommitted changes will be skipped.", snap.dirty)
 							}
 							return fmt.Sprintf("将跳过 %d 个存在未提交改动的工作树。", snap.dirty)
-						}).Style(s.FontSize(12), s.TextColor(warn))
+						}).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
 						overlay.DialogActionButton(

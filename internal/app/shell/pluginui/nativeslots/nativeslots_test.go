@@ -446,7 +446,6 @@ func TestTSXModalOpensWithoutSkeletonTimeoutAndUnmountsOnClose(t *testing.T) {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.BuildModalOverlay()
 	}, 960, 720)
 	defer tt.Close()
@@ -533,7 +532,6 @@ func TestTSXModalPreservesContentAndTranslucentStyleDuringExitAnimation(t *testi
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(true, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.BuildModalOverlay()
 	}, 960, 720)
 	defer tt.Close()
@@ -683,7 +681,6 @@ func TestTSXModalChildOverlayProtectsEscapeAndBackdrop(t *testing.T) {
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
-		theme.ApplyContext(pal.Peek())
 		ctrl.BuildModalOverlay()
 	}, 960, 720)
 	defer tt.Close()

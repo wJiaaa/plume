@@ -82,6 +82,7 @@ pkg_touched=0
 shell_touched=0
 patch_regression_touched=0
 imports_gate_touched=0
+theme_gate_touched=0
 pitfalls_gate_touched=0
 layout_gate_touched=0
 concurrency_gate_touched=0
@@ -96,6 +97,9 @@ while IFS= read -r f; do
 		scripts/ci/check-imports.sh|scripts/ci/lib/check_imports.py|scripts/ci/lib/test_imports.py)
 			imports_gate_touched=1
 			;;
+		scripts/ci/check-theme-transitions.sh|scripts/ci/lib/theme_transitions_ast.go.tmpl|scripts/ci/lib/test_theme_transitions.py)
+			theme_gate_touched=1
+			;;
 		scripts/ci/check-mygo-pitfalls.sh|scripts/ci/lib/mygo_pitfalls_ast.go.tmpl|scripts/ci/lib/test_mygo_pitfalls.py)
 			pitfalls_gate_touched=1
 			;;
@@ -106,6 +110,7 @@ while IFS= read -r f; do
 			layout_gate_touched=1
 			;;
 		scripts/ci/lib/run_ast_checker.sh)
+			theme_gate_touched=1
 			pitfalls_gate_touched=1
 			concurrency_gate_touched=1
 			readability_gate_touched=1
@@ -196,7 +201,7 @@ flush_tasks() {
 		log="${task_logs[$i]}"
 		if wait "${task_pids[$i]}"; then
 			case "$name" in
-				gofmt|check-imports|check-imports-selftest|check-theme|check-pitfalls|check-pitfalls-selftest|check-size|check-layout|check-layout-selftest|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|check-backend-contracts|check-backend-contracts-selftest|check-builtin-views|check-builtin-views-selftest|pkg-vet|race-changed)
+				gofmt|check-imports|check-imports-selftest|check-theme|check-theme-selftest|check-pitfalls|check-pitfalls-selftest|check-size|check-layout|check-layout-selftest|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|check-backend-contracts|check-backend-contracts-selftest|check-builtin-views|check-builtin-views-selftest|pkg-vet|race-changed)
 					[ -s "$log" ] && cat "$log"
 					;;
 				mygo-vet)
@@ -321,6 +326,9 @@ echo "==> [check-fast] 低载限流执行全部规范门禁、全仓 mygo vet �
 # 1. 先跑极轻静态与 AST 红线（纯文件/缓存二进制扫描，毫秒级），再跑 Go 工具链与增量单测，避免 18 路瞬间打满本机。
 launch_task "gofmt" run_gofmt
 launch_task "check-theme" bash scripts/ci/check-theme-transitions.sh
+if [ "$theme_gate_touched" -eq 1 ]; then
+	launch_task "check-theme-selftest" bash scripts/ci/check-theme-transitions.sh --self-test
+fi
 launch_task "check-pitfalls" bash scripts/ci/check-mygo-pitfalls.sh
 if [ "$pitfalls_gate_touched" -eq 1 ]; then
 	launch_task "check-pitfalls-selftest" bash scripts/ci/check-mygo-pitfalls.sh --self-test

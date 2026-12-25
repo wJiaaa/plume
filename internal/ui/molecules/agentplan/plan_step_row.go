@@ -123,8 +123,7 @@ func buildPlanStepRowMemos(args stepRowArgs, streamSuggested bool, readReduced f
 func attachStepRowDragShift(args stepRowArgs, readReduced func() bool) *ui.Animated {
 	// 拖拽让位 260ms 临界阻尼弹簧位移（拖拽结束瞬归 0 与数据重排无缝落位，严禁回弹）。
 	shiftSpring := ui.Animation{
-		Spring:    ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0},
-		NonMotion: true,
+		Spring: ui.SpringOptions{Duration: planProgressSpringDur, Bounce: 0},
 	}
 	shiftAnim := ui.NewAnimated(float32(0), shiftSpring)
 	if args.ctrl == nil {
@@ -244,7 +243,6 @@ func buildStepRowExecTrailing(
 
 func buildPlanStepRowInner(args stepRowArgs, rowKey string, mot stepRowMotionOpts) {
 	pal, labels := args.pal, args.labels
-	withScope := theme.CaptureScope()
 	readReduced := func() bool { return args.reducedFn != nil && args.reducedFn() }
 	openFn := func() bool { return args.openSig == nil || args.openSig.Get() }
 
@@ -367,14 +365,10 @@ func buildPlanStepRowInner(args stepRowArgs, rowKey string, mot stepRowMotionOpt
 						ui.Show(args.isDraftMemo, func() {
 							buildDraftTitleArea(rowKey, args.stepID, pal, m.title, m.revealer, args.ctrl, args.compactFn, labels)
 						}, func() {
-							withScope(func() {
-								buildStepTitleLine(rowKey, pal, m.title, m.state, args.openSig, args.compactFn, readReduced, labels, args.hooks)
-							})
+							buildStepTitleLine(rowKey, pal, m.title, m.state, args.openSig, args.compactFn, readReduced, labels, args.hooks)
 						})
 						ui.Show(func() bool { return m.badge.Get() != "" }, func() {
-							withScope(func() {
-								buildAgentAddedBadge(rowKey, pal, m.badge, m.suggested, args.isDraftMemo, args.hooks)
-							})
+							buildAgentAddedBadge(rowKey, pal, m.badge, m.suggested, args.isDraftMemo, args.hooks)
 						})
 					})
 

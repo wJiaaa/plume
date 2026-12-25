@@ -148,13 +148,13 @@ func BuildPeerLetterRow(spec PeerLetterSpec) {
 								return icons.MailOpen
 							}
 							return icons.Mail
-						}).Style(s.Width(12.5), s.Height(12.5), s.TextColor(palMuted(pal)), s.Shrink(0))
+						}).Style(s.Width(12.5), s.Height(12.5), s.TextColor(s.Palette.TextMuted), s.Shrink(0))
 						ui.Text(headlineFn).Style(
-							s.FontSize(12.5), s.FontWeight(500), s.TextColor(palInk(pal)), s.SingleLine(true), s.Shrink(0),
+							s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(0),
 						)
 						ui.Show(func() bool { return !openSig.Get() && preview != "" }, func() {
 							ui.Text(preview).Style(
-								s.FontSize(12), s.TextColor(palMuted(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+								s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 							)
 						}, func() {
 							ui.Spacer().Style(s.MinWidth(4))
@@ -202,7 +202,7 @@ func BuildPeerLetterRow(spec PeerLetterSpec) {
 					s.Width(s.Fill), s.Padding(8, 12, 10, 26),
 					s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal)),
 				).Children(func() {
-					ui.Text(bodyText).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(palInk(pal))).Selectable()
+					ui.Text(bodyText).Style(s.FontSize(12.5), s.LineHeight(1.5), s.TextColor(s.Palette.Text)).Selectable()
 				})
 			})
 		}

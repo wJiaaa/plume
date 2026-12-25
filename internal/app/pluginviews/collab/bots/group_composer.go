@@ -166,7 +166,6 @@ func (cp *groupComposer) buildAttachments() {
 
 // buildSendError 在工具栏左侧显示上一次发送失败的原因；重新发送时清空。
 func (cp *groupComposer) buildSendError() {
-	r := theme.Reader()
 	c := cp.c
 	ui.Text(func() string {
 		if e := c.sendErr.Get(); e != "" {
@@ -175,7 +174,7 @@ func (cp *groupComposer) buildSendError() {
 		return ""
 	}).Style(
 		s.FontSize(theme.FontCaption), s.MinWidth(0), s.Shrink(1), s.SingleLine(true), s.Padding(0, 6),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+		s.TextColor(s.Palette.Danger),
 	)
 }
 
@@ -453,7 +452,7 @@ func (t *timeline) buildInlineEditor(m groupMessage) {
 				ui.Show(func() bool { return c.editErr.Get() != "" }, func() {
 					ui.Text(c.editErr).Style(
 						s.FontSize(theme.FontCaption), s.MinWidth(0), s.Shrink(1), s.SingleLine(true), s.Padding(0, 6),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 			},

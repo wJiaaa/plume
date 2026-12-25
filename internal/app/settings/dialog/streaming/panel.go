@@ -88,10 +88,7 @@ func buildEffectTabsBar(c *ui.Context, m locales.Messages, st *State) {
 }
 
 func buildEffectControlsArea(c *ui.Context, m locales.Messages, st *State) {
-	r := theme.Reader()
 	activeEffect := func() markdown.StreamEffectKind { return st.cfgSig.Get().Effect }
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Row().Key("stream-controls-body").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Align(s.Start), s.GapX(24), s.GapY(16),
@@ -105,11 +102,11 @@ func buildEffectControlsArea(c *ui.Context, m locales.Messages, st *State) {
 				ui.Column().Key("stream-meta-"+string(eff)).Style(s.Width(s.Fill), s.Gap(5)).Children(func() {
 					ui.Text(title).Style(
 						s.FontSize(18), s.FontWeight(theme.WeightSemibold), s.LineHeight(1.25),
-						s.TextColor(ink),
+						s.TextColor(s.Palette.Text),
 					)
 					ui.Text(desc).Style(
 						s.FontSize(12.5), s.LineHeight(1.5),
-						s.TextColor(inkMuted),
+						s.TextColor(s.Palette.TextMuted),
 					)
 				})
 			})
@@ -135,7 +132,6 @@ func buildEffectControlsArea(c *ui.Context, m locales.Messages, st *State) {
 
 func buildTuningActionButton(key, text string, icon *ui.SVG, ariaLabel string, onClick func()) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:          key,
 		Label:        func() string { return ariaLabel },
@@ -160,8 +156,8 @@ func buildTuningActionButton(key, text string, icon *ui.SVG, ariaLabel string, o
 		},
 		OnClick: onClick,
 		Children: func(_ primitive.InteractiveState) {
-			ui.Icon(icon).Style(s.Width(11.5), s.Height(11.5), s.TextColor(ink))
-			ui.Text(text).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.TextColor(ink))
+			ui.Icon(icon).Style(s.Width(11.5), s.Height(11.5), s.TextColor(s.Palette.Text))
+			ui.Text(text).Style(s.FontSize(12), s.FontWeight(theme.WeightMedium), s.SingleLine(true), s.TextColor(s.Palette.Text))
 		},
 	})
 }

@@ -48,10 +48,7 @@ var canonicalReadOnlyReasons = []manifestReadOnlySpec{
 }
 
 func (v *ctxPopoverView) renderManifestSection() {
-	inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaintCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	warnCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Warning })
 
 	ui.Column().Key("ctx-manifest-section").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, 8, 0, 8), s.Gap(theme.Space6),
@@ -60,7 +57,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 	).Children(func() {
 		ui.Text(locales.ContextManifestTitle).Style(
 			s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-			s.TextColor(inkMutedCol), s.SingleLine(true),
+			s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 		)
 
 		// 1. 身份与角色来源（含 PersonaPolicy）
@@ -77,7 +74,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 		}, func() {
 			ui.Row().Key("ctx-manifest-readonly").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 				ui.Text(locales.ContextManifestReadOnly).Style(
-					s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.SingleLine(true), s.NoShrink(true),
+					s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 				)
 				ui.Spacer()
 				ui.Row().Style(s.Wrap(true), s.Justify(s.End), s.Gap(theme.Space4), s.MinWidth(0), s.Shrink(1)).Children(func() {
@@ -97,7 +94,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 								}),
 							).Children(func() {
 								ui.Text(func() string { return labelFn(locales.In(v.c.Locale())) }).Style(
-									s.FontSize(theme.FontMicro), s.TextColor(warnCol), s.SingleLine(true),
+									s.FontSize(theme.FontMicro), s.TextColor(s.Palette.Warning), s.SingleLine(true),
 								)
 							})
 						})
@@ -127,13 +124,13 @@ func (v *ctxPopoverView) renderManifestSection() {
 					}, func() {
 						ui.Row().Key("ctx-manifest-layer-"+layerID).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 							ui.Text(func() string { return labelFn(locales.In(v.c.Locale())) }).Style(
-								s.FontSize(theme.FontSmall), s.TextColor(inkMutedCol), s.SingleLine(true),
+								s.FontSize(theme.FontSmall), s.TextColor(s.Palette.TextMuted), s.SingleLine(true),
 							)
 							ui.Spacer()
 							ui.Text(func() string {
 								return kit.FormatTokens(manifestLayerTokens(v.manifest.Get().info.Segments, layerID))
 							}).Style(
-								s.FontSize(theme.FontSmall), s.TextColor(inkCol),
+								s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text),
 								s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true),
 							)
 						})
@@ -156,7 +153,7 @@ func (v *ctxPopoverView) renderManifestSection() {
 				ui.Text(func() string {
 					ids := v.manifest.Get().info.TrimmedSegmentIDs
 					return locales.In(v.c.Locale()).ContextManifestTrimmedWarn(len(ids), strings.Join(ids, ", "))
-				}).Style(s.FontSize(theme.FontMicro), s.TextColor(warnCol), s.LineHeight(1.4))
+				}).Style(s.FontSize(theme.FontMicro), s.TextColor(s.Palette.Warning), s.LineHeight(1.4))
 			})
 		})
 
@@ -180,10 +177,8 @@ func (v *ctxPopoverView) renderManifestKVRow(
 	valueFn func(locales.Messages, state.ContextManifestInfo) string,
 	tabular bool,
 ) {
-	inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMutedCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	valStyle := []s.Attr{
-		s.FontSize(theme.FontSmall), s.TextColor(inkCol),
+		s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text),
 		s.TextAlign(s.End), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 	}
 	if tabular {
@@ -191,7 +186,7 @@ func (v *ctxPopoverView) renderManifestKVRow(
 	}
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 		ui.Text(func() string { return labelFn(locales.In(v.c.Locale())) }).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(inkMutedCol), s.SingleLine(true), s.NoShrink(true),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 		)
 		ui.Text(func() string {
 			return valueFn(locales.In(v.c.Locale()), v.manifest.Get().info)

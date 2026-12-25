@@ -128,7 +128,6 @@ func indexSliceMemo(countFn func() int) *ui.Memo[[]int] {
 }
 
 func renderSimpleSettingsHeaderReactive(keyPrefix string, ms *mountedSurface) {
-	r := theme.Reader()
 	ui.Column().Key(keyPrefix+"-hd").Style(
 		s.Width(s.Fill), s.Padding(theme.Space16, theme.Space16, theme.Space12, theme.Space16), s.Gap(theme.Space4),
 	).Children(func() {
@@ -140,7 +139,7 @@ func renderSimpleSettingsHeaderReactive(keyPrefix string, ms *mountedSurface) {
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
 					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
 						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(theme.ColorOf(r, colorInk)), s.Grow(1), s.MinWidth(0),
+						s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0),
 					)
 				})
 				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Badge) != "" }, func() {
@@ -155,7 +154,7 @@ func renderSimpleSettingsHeaderReactive(keyPrefix string, ms *mountedSurface) {
 		})
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
 			ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 			)
 		})
 	})
@@ -360,12 +359,12 @@ func (st *State) renderSettingsCalloutReactive(key string, ms *mountedSurface, n
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Show(func() bool { return nodeFn().Title != "" }, func() {
 				ui.Text(func() string { return nodeFn().Title }).Style(
-					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)),
+					s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 				)
 			})
 			ui.Show(func() bool { return nodeFn().Text != "" }, func() {
 				ui.Text(func() string { return nodeFn().Text }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			st.buildNodesReactive(key, ms, func() []uischema.Node { return nodeFn().Children }, nodeRenderMode{})
@@ -593,7 +592,7 @@ func (st *State) renderSettingsProgressGridReactive(key string, itemsFn func() [
 			ui.Column().Key(pKey).Style(s.Basis(240), s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
 					ui.Text(func() string { return nodeFn().Label }).Style(
-						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)),
+						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text),
 						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 					)
 					ui.Text(func() string {
@@ -604,11 +603,11 @@ func (st *State) renderSettingsProgressGridReactive(key string, itemsFn func() [
 						return fmt.Sprintf("%d%%", int(progressRatio(n)*100+0.5))
 					}).Style(
 						s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true), s.NoShrink(true),
+						s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 					)
 				})
 				ui.Box().Key(pKey+"-track").Style(
-					s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorLine)), s.Overflow(s.Clip),
+					s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(s.Palette.Border), s.Overflow(s.Clip),
 				).Children(func() {
 					ui.Box().Key(pKey+"-fill").Style(
 						s.Height(6), s.Radius(3),

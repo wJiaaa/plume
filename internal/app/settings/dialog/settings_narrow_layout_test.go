@@ -116,9 +116,8 @@ func renderSettingsInLocale(t *testing.T, app *state.App, sec state.SettingsSect
 	host := newNarrowSettingsHost()
 	tester := ui.NewTesterWith(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildSettingsOverlay(app, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildSettingsOverlay(app, host)
 	}, float32(w), float32(h), ui.TesterOptions{Now: time.Now()})
 	tester.SetLocale(locale)
 	tester.Frame()
@@ -438,7 +437,8 @@ func TestSettingsDialogLocaleFollowsWindow(t *testing.T) {
 		tester := ui.NewTesterWith(func() {
 			builds++
 			ui.Current().Root().Style(s.Background(p.Shell))
-			theme.With(p, func() { BuildSettingsOverlay(app, host) })
+			theme.Bind(theme.StaticReader(p))
+			BuildSettingsOverlay(app, host)
 		}, 760, 640, ui.TesterOptions{Now: time.Now()})
 		if i == 0 {
 			tester.SetLocale("zh-Hans")

@@ -164,7 +164,6 @@ func popoverColumnClampAttr(
 
 func buildPopoverContent(spec PopoverSpec, card ui.Element) {
 	pal := theme.Reader()
-	lineFloat := theme.ColorOf(pal, func(cur theme.Palette) style.Color { return cur.LineFloat })
 	scrollState := spec.ScrollState
 	if scrollState == nil {
 		scrollState = ui.NewScrollState()
@@ -246,14 +245,14 @@ func buildPopoverContent(spec PopoverSpec, card ui.Element) {
 	if spec.Header != nil {
 		hdrAttrs := []style.Attr{style.Width(style.Fill), style.NoShrink(true)}
 		if !spec.NoHeaderDivider && spec.Search == nil {
-			hdrAttrs = append(hdrAttrs, style.BorderWidth(0, 0, 1, 0), style.BorderColor(lineFloat))
+			hdrAttrs = append(hdrAttrs, style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.BorderStrong))
 		}
 		ui.Column().Key(spec.Key + "-header").Style(hdrAttrs...).Children(spec.Header)
 	}
 	if spec.Search != nil {
 		ui.Column().Key(spec.Key+"-search").Style(
 			style.Width(style.Fill), style.NoShrink(true),
-			style.BorderWidth(0, 0, 1, 0), style.BorderColor(lineFloat),
+			style.BorderWidth(0, 0, 1, 0), style.BorderColor(style.Palette.BorderStrong),
 		).Children(spec.Search)
 	}
 	if spec.Aside != nil {
@@ -267,7 +266,7 @@ func buildPopoverContent(spec PopoverSpec, card ui.Element) {
 	if spec.Footer != nil {
 		ftrAttrs := []style.Attr{style.Width(style.Fill), style.NoShrink(true)}
 		if !spec.NoFooterDivider {
-			ftrAttrs = append(ftrAttrs, style.BorderColor(lineFloat), style.BorderWidth(1, 0, 0, 0))
+			ftrAttrs = append(ftrAttrs, style.BorderColor(style.Palette.BorderStrong), style.BorderWidth(1, 0, 0, 0))
 		}
 		ui.Column().Key(spec.Key + "-footer").Style(ftrAttrs...).Children(spec.Footer)
 	}

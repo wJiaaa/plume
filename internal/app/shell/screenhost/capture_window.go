@@ -278,6 +278,9 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 		DisableShadow: true,
 		SkipTaskbar:   true,
 		Content: ui.View(func() {
+			if s.cfg.BindMotion != nil {
+				s.cfg.BindMotion(ui.Current())
+			}
 			if s.cfg.UsePointerCursor != nil {
 				theme.BindPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor))
 			}

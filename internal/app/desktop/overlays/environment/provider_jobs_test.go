@@ -35,12 +35,11 @@ func TestJobsProjectionKeepsTargetActionsAndHistoryLimit(t *testing.T) {
 	pal.Reduced = true
 	var count int
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Column().Style(s.Width(360)).Children(func() {
-				snap := buildJobsSection(ctx)
-				count = snap.ItemCount
-				snap.Render()
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(360)).Children(func() {
+			snap := buildJobsSection(ctx)
+			count = snap.ItemCount
+			snap.Render()
 		})
 	}, 400, 400)
 	defer tt.Close()

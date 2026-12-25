@@ -468,7 +468,7 @@ func (a *view) buildSessionQueueSlotFor(sv *state.SessionView, pc paneComposer) 
 		a.watchDomains(kit.DomainChat, kit.DomainComposer)
 		return !sessionSwitched() && hasHumanQueueItems(sv.Queue)
 	})
-	exitSpec := ui.Animation{Duration: motion.CollapseSpec().Transition.ExitDuration, Ease: motion.EaseIn, NonMotion: true}
+	exitSpec := ui.Animation{Duration: motion.CollapseSpec().Transition.ExitDuration, Ease: motion.EaseIn}
 	initVis := float32(0)
 	if ui.Untrack(hasQueueMemo.Get) {
 		initVis = 1

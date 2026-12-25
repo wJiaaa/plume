@@ -82,7 +82,7 @@ func plumeReadoutCore[O, S ui.BoolValue](key string, open O, separated S, sep fu
 	}
 
 	readRed := reducedReader(reduced)
-	tl := ui.NewTimeline(ui.TimelineOptions{Paused: true, NonMotion: true})
+	tl := ui.NewTimeline(ui.TimelineOptions{Paused: true})
 	widthFrac := tl.Tween(ui.Tween{
 		From:     0,
 		To:       1,

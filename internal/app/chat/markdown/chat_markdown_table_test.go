@@ -94,13 +94,12 @@ func TestMarkdownTableHorizontalScrollThumbWrapModeAndDrag(t *testing.T) {
 	var opts *uimd.Options
 	var hostEl ui.Element
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Current().Root().Style(s.Background(pal.Shell))
-			opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", 101, KindReply)
-			hostEl = ui.Column().Style(s.Width(520), s.Padding(16)).Selectable()
-			hostEl.Children(func() {
-				uimd.View(tblMD, opts).Key("tbl-thumb-md")
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Current().Root().Style(s.Background(pal.Shell))
+		opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", 101, KindReply)
+		hostEl = ui.Column().Style(s.Width(520), s.Padding(16)).Selectable()
+		hostEl.Children(func() {
+			uimd.View(tblMD, opts).Key("tbl-thumb-md")
 		})
 	}, 600, 420)
 	tt.Frame()
@@ -248,13 +247,12 @@ func TestMarkdownTableInitialWrapModeHasNoPhantomScrollbar(t *testing.T) {
 			var opts *uimd.Options
 			var hostEl ui.Element
 			tt := ui.NewTester(func() {
-				theme.With(pal, func() {
-					ui.Current().Root().Style(s.Background(pal.Shell))
-					opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", tc.msgID, KindReply)
-					hostEl = ui.Column().Style(s.Width(tc.width), s.Padding(16)).Selectable()
-					hostEl.Children(func() {
-						uimd.View(tblMD, opts).Key("tbl-init-wrap-" + tc.name)
-					})
+				theme.Bind(theme.StaticReader(pal))
+				ui.Current().Root().Style(s.Background(pal.Shell))
+				opts = OptionsForPane(app, nil, cp, pal, "/tmp/proj", tc.msgID, KindReply)
+				hostEl = ui.Column().Style(s.Width(tc.width), s.Padding(16)).Selectable()
+				hostEl.Children(func() {
+					uimd.View(tblMD, opts).Key("tbl-init-wrap-" + tc.name)
 				})
 			}, tc.width+80, 360)
 			tt.Frame()

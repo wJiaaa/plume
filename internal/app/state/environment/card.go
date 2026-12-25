@@ -390,7 +390,7 @@ func buildCardTopHeader(r ui.Reader[theme.Palette], st *State, host Host) {
 func buildCardBand(r ui.Reader[theme.Palette], key string, sections []SectionSnapshot, withTopBorder bool) {
 	attrs := []s.Attr{s.Width(s.Fill), s.NoShrink(true), s.Padding(theme.Space4, theme.Space6)}
 	if withTopBorder {
-		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.BorderStrong))
 	}
 	ui.Column().Key(key).Style(attrs...).Children(func() {
 		for _, sec := range sections {
@@ -408,7 +408,7 @@ func buildCardBand(r ui.Reader[theme.Palette], key string, sections []SectionSna
 func buildCardBody(r ui.Reader[theme.Palette], st *State, host Host, sections []SectionSnapshot, withTopBorder bool, readReduced func() bool) {
 	attrs := []s.Attr{s.Width(s.Fill), s.Shrink(1), s.MinHeight(0)}
 	if withTopBorder {
-		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.BorderStrong))
 	}
 	ui.Column().Key("env-card-body-wrap").Style(attrs...).Children(func() {
 		buildCardBodyScroll(r, st, func() {
@@ -467,7 +467,7 @@ func buildGroupWithReveal(r ui.Reader[theme.Palette], host Host, sec SectionSnap
 
 	groupAttrs := []s.Attr{s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6)}
 	if withTopBorder {
-		groupAttrs = append(groupAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
+		groupAttrs = append(groupAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.BorderStrong))
 	}
 
 	groupEl := ui.Column().Key("env-group-" + string(secID)).Style(groupAttrs...)
@@ -516,7 +516,7 @@ func buildGroupWithReveal(r ui.Reader[theme.Palette], host Host, sec SectionSnap
 						ui.Show(func() bool { return (sec.ShowCount || isCollapsed.Get()) && sec.ItemCount > 0 }, func() {
 							ui.Box().Key("env-group-count-"+string(secID)).Style(
 								s.Padding(1, 6), s.Radius(999), s.NoShrink(true),
-								s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Elevated })),
+								s.Background(s.Palette.SurfacePressed),
 							).Children(func() {
 								ui.Text(strconv.Itoa(sec.ItemCount)).Style(
 									s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.FontWeight(theme.WeightMedium),
@@ -530,7 +530,7 @@ func buildGroupWithReveal(r ui.Reader[theme.Palette], host Host, sec SectionSnap
 						ui.Show(func() bool { return sec.Running }, func() {
 							ui.Box().Key("env-group-running-"+string(secID)).Style(
 								s.Width(groupRunningDotSize), s.Height(groupRunningDotSize),
-								s.Radius(groupRunningDotSize/2), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })), s.NoShrink(true),
+								s.Radius(groupRunningDotSize/2), s.Background(s.Palette.Success), s.NoShrink(true),
 							).IgnoreInput(true)
 						})
 						ui.Spacer()

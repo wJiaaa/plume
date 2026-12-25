@@ -19,7 +19,7 @@ import (
 )
 
 var (
-	topNavCapsuleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.14}, NonMotion: true}
+	topNavCapsuleSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 260 * time.Millisecond, Bounce: 0.14}}
 	topNavColorAnim     = ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
 )
 

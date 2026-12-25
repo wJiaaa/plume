@@ -71,7 +71,7 @@ func BuildDockedTodoCardForPane(
 		}
 	})
 
-	enterSpec := ui.Animation{Duration: rightPlanEnterDur, Ease: anim.EasePlumeOut, NonMotion: true}
+	enterSpec := ui.Animation{Duration: rightPlanEnterDur, Ease: anim.EasePlumeOut}
 	fadeOutEase := ui.Easing(func(t float32) float32 { return t * t })
 	exitSpec := ui.Animation{Duration: rightPlanFadeOutDur, Ease: fadeOutEase, NonMotion: true}
 	doneExitSpec := todoDoneExitAnimation()

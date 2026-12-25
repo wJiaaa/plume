@@ -157,7 +157,6 @@ func buildDraftTitleArea(
 			revealer.finishNow()
 		}
 	})
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Show(isEditingMemo, func() {
@@ -242,7 +241,7 @@ func buildDraftTitleArea(
 				}
 			})
 			labels.setLabel(inp.Key(rowKey+"-edit-in"), func(l Labels) string { return l.StepTitleLabel }).AutoFocus().Style(
-				s.Width(s.Fill), s.FontSize(theme.FontControl), s.TextColor(inkCol), s.PlaceholderColor(faintCol),
+				s.Width(s.Fill), s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.PlaceholderColor(faintCol),
 			).OnFocus(func(focused bool) {
 				if focused {
 					return
@@ -305,7 +304,6 @@ func buildDraftAddStepSection(
 	if ctrl == nil {
 		return
 	}
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	faintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	floatCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Float })
 
@@ -390,7 +388,7 @@ func buildDraftAddStepSection(
 					})
 					inp.Key(cardKey+"-add-input").AutoFocus().Style(
 						s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontControl),
-						s.TextColor(inkCol), s.PlaceholderColor(faintCol),
+						s.TextColor(s.Palette.Text), s.PlaceholderColor(faintCol),
 					)
 
 					primitive.ClickableBox(primitive.ClickableBoxSpec{

@@ -17,7 +17,6 @@ import (
 
 func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, darkSpec codetheme.Spec) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	cs := a.app.Prefs.CodeStyle()
 	codeSize := cs.FontSize
 	lineHeight := cs.LineHeight
@@ -74,7 +73,7 @@ func (a *view) buildCodeAppearancePreviewRow(m locales.Messages, lightSpec, dark
 							ui.Text(part).Style(tAttrs...)
 						})
 					} else {
-						ui.Text(part).Style(s.FontSize(bodySize), s.TextColor(ink))
+						ui.Text(part).Style(s.FontSize(bodySize), s.TextColor(s.Palette.Text))
 					}
 				}
 			})

@@ -58,8 +58,6 @@ func buildReactiveAppearanceRow(_ ui.Reader[theme.Palette], icon *ui.SVG, titleF
 func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
 	r := theme.Reader()
 	ss := a.app.SettingsSignals()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	type colorSyncKey struct {
 		dark   bool
 		colors state.AppearanceColorsSnap
@@ -89,7 +87,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool]
 			return m.SettingsAppearancePresetLabel()
 		}, func() {
 			ui.Show(func() bool { return skinMemo.Get().hasSkin }, func() {
-				ui.Text(func() string { return skinMemo.Get().skinName }).Style(s.FontSize(12.5), s.TextColor(ink))
+				ui.Text(func() string { return skinMemo.Get().skinName }).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text))
 			}, func() {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 					for i := range theme.LightAppearancePresets {
@@ -218,7 +216,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool]
 				})
 				ui.Text(func() string {
 					return fmt.Sprintf("%d%%", int(math.Round(contrastSig.Get()*100)))
-				}).Style(s.FontSize(12), s.TextColor(inkMuted), s.FontFeatures("tnum"), s.Width(34))
+				}).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"), s.Width(34))
 			})
 		})
 

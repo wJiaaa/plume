@@ -320,12 +320,11 @@ func (a *view) buildWorkspaceGitChip(
 	}
 	if gitSt.ErrReason != "" {
 		warnTip := m.WorkspaceGitUnreadable(gitSt.ErrReason)
-		warnCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 		ui.Row().Key(paneScopedKey(cp, "workspace-git-unreadable")).Style(
 			s.Height(24), s.Padding(0, 8), s.Radius(func() float32 { return r.Get().RBtn }), s.Align(s.Center), s.Gap(4),
 		).Tooltip(warnTip).Label(warnTip).Children(func() {
-			ui.Icon(icons.TriangleAlert).Style(s.Width(14), s.Height(14), s.TextColor(warnCol), s.NoShrink(true))
-			ui.Text("Git").Style(s.FontSize(max(float32(11.5), uiSize-1)), s.TextColor(warnCol), s.SingleLine(true))
+			ui.Icon(icons.TriangleAlert).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.Warning), s.NoShrink(true))
+			ui.Text("Git").Style(s.FontSize(max(float32(11.5), uiSize-1)), s.TextColor(s.Palette.Warning), s.SingleLine(true))
 		})
 	}
 }

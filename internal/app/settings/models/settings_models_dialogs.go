@@ -69,7 +69,6 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 		a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	}
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	nameSig := ui.NewSignal(d.Name)
 	urlSig := ui.NewSignal(d.BaseURL)
@@ -140,7 +139,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 		OnClose:   closeModal,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space16)).Children(func() {
-				ui.Text(m.ProviderAddTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(m.ProviderAddTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text))
 
 				ui.DynamicOn(errSig.Get, func(errMsg string) {
 					if errMsg == "" {
@@ -252,7 +251,7 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 
 				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
-						ui.Text(m.ProviderAddAutoFetch()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						ui.Text(m.ProviderAddAutoFetch()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 						ui.Text(m.ProviderAddAutoFetchDetail()).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 					})
 					kit.SettingsSwitch("padd-autofetch", m.ProviderAddAutoFetch(), autoFetchSig, func(on bool) {

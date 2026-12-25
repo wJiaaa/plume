@@ -98,7 +98,7 @@ func (a *view) buildMarkdownDetails(d *parser.Document, blockIdx int, opts *mark
 					} else {
 						ui.Text(defaultSummaryFn).Style(
 							s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.TextColor(s.Palette.Text),
 						)
 					}
 				})

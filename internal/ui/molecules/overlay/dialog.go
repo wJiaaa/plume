@@ -234,11 +234,9 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 		BlockClose:  spec.BlockClose,
 		OnClose:     spec.OnCancel,
 		Body: func() {
-			r := theme.Reader()
-			inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-			mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(gap)).Children(func() {
 				if spec.Icon != nil {
+					r := theme.Reader()
 					iconSize := spec.IconSize
 					if iconSize <= 0 {
 						iconSize = 18
@@ -257,14 +255,14 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Gap(rowGap), s.Align(s.Center)).Children(func() {
 						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColorFn), s.NoShrink(true))
-						ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+						ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 					})
 				} else {
-					ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+					ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 				}
 				if spec.Detail != nil {
 					ui.Show(func() bool { return spec.Detail() != "" }, func() {
-						ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(mutedCol))
+						ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(s.Palette.TextMuted))
 					})
 				}
 				if spec.Body != nil {

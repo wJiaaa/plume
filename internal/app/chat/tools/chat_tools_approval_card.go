@@ -147,7 +147,7 @@ func (a *view) buildApprovalCardHeader(
 			s.FontSize(theme.FontTitle),
 			s.FontWeight(theme.WeightMedium),
 			s.LineHeight(1.38),
-			s.TextColor(palInk(pal)),
+			s.TextColor(s.Palette.Text),
 			s.MaxLines(2),
 			s.Grow(1),
 			s.MinWidth(0),
@@ -174,7 +174,7 @@ func (a *view) buildApprovalCardBody(
 	allowOnceBtn *ui.Element,
 ) {
 	c := ui.Current()
-	req, reqID, mutedCol := pa.Req, pa.Req.ID, palMuted(pal)
+	req, reqID := pa.Req, pa.Req.ID
 	allowAlways := effectiveApprovalAllowAlways(pa)
 	decide := func(verdict agent.ApprovalVerdict, feedback string) {
 		splitMenuOpen.Set(false)
@@ -207,20 +207,19 @@ func (a *view) buildApprovalCardBody(
 						)
 					}),
 				).Children(func() {
-					dangerCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })
-					ui.Icon(icons.ShieldAlert).Style(s.Width(13), s.Height(13), s.TextColor(dangerCol), s.NoShrink(true))
+					ui.Icon(icons.ShieldAlert).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 					ui.Text(func() string { return locales.In(c.Locale()).ApprovalProtectedFocusHint() }).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(dangerCol), s.Grow(1), s.MinWidth(0),
+						s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger), s.Grow(1), s.MinWidth(0),
 					)
 				})
 			}
 			if sum := approvalShownSummary(req, pa.DiffState != nil); sum != "" {
-				ui.Text(sum).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(mutedCol))
+				ui.Text(sum).Style(s.FontSize(theme.FontControl), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted))
 			}
 			if req.Reason != "" && strings.TrimSpace(req.Reason) != strings.TrimSpace(req.Detail) {
 				ui.Text(req.Reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(palFaint(pal)))
 			}
-			a.buildApprovalCardDetailContent(cp, pa, pal, mutedCol)
+			a.buildApprovalCardDetailContent(cp, pa, pal)
 		})
 	}
 
@@ -250,7 +249,7 @@ func (a *view) buildApprovalCardBody(
 	a.buildApprovalCardActions(cp, pa, pal, isNarrow, showKeys, allowAlways, feedbackOpen, feedbackFocusTarget, splitMenuOpen, allowOnceBtn, decide)
 }
 
-func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.PendingApproval, pal ui.Reader[theme.Palette], mutedCol func() s.Color) {
+func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.PendingApproval, pal ui.Reader[theme.Palette]) {
 	c, req := ui.Current(), pa.Req
 	if pa.DiffState != nil {
 		curP := pal.Peek()
@@ -263,7 +262,8 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 		pa.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
 		ds := kit.AcquireDiffState(paneScopedKey(cp, "approval-"+req.ID), pa.DiffState)
 		if theme.IsBound() {
-			ui.Watch(pal.Get, func(cur, _ theme.Palette) {
+			// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
+			theme.WatchOn(pal, func(cur, _ theme.Palette) {
 				th := chatmd.PlumeEditorTheme(a.app, cur, cur.Shell)
 				pa.DiffState.Theme, ds.Theme = th, th
 				ds.Refresh()
@@ -334,7 +334,7 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 							return m.ApprovalDiffCollapse()
 						}
 						return m.ApprovalDiffExpand()
-					}).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
+					}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 				},
 			})
 		})
@@ -359,7 +359,7 @@ func (a *view) buildApprovalCardDetailContent(cp *state.ChatPane, pa *state.Pend
 	).Children(func() {
 		ui.Text(strings.TrimSpace(req.Detail)).Style(
 			s.Width(s.Fill), s.MinWidth(0), s.Font(a.app.ResolvedCodeFont()),
-			s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(mutedCol),
+			s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(s.Palette.TextMuted),
 		).Selectable()
 	})
 }

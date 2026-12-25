@@ -255,13 +255,13 @@ func mountPlumeCallout(p tsx.Props) {
 			ui.Show(func() bool { return strings.TrimSpace(titleFn()) != "" }, func() {
 				ui.Text(titleFn).Style(
 					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 			ui.Show(func() bool { return strings.TrimSpace(textFn()) != "" }, func() {
 				ui.Text(textFn).Style(
 					s.FontSize(theme.FontCaption), s.LineHeight(1.45),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			p.MountChildren()

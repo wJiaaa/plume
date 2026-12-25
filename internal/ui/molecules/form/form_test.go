@@ -403,14 +403,13 @@ func TestSwitchReactiveLabelUpdatesInPlace(t *testing.T) {
 	runs := 0
 	tester := ui.NewTester(func() {
 		runs++
-		theme.With(p, func() {
-			Switch("sw-live", func() string {
-				if lang.Get() == "en" {
-					return "Auto save"
-				}
-				return "自动保存"
-			}, checked, nil)
-		})
+		theme.Bind(theme.StaticReader(p))
+		Switch("sw-live", func() string {
+			if lang.Get() == "en" {
+				return "Auto save"
+			}
+			return "自动保存"
+		}, checked, nil)
 	}, 240, 80)
 	defer tester.Close()
 	tester.Frame()
@@ -438,49 +437,48 @@ func TestFieldNativeAccessibilityBindings(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
-				Field(FieldSpec{
-					Key:      "fld-email",
-					Label:    "邮箱地址",
-					Required: true,
-					Hint:     "用于接收账单通知",
-					Error:    errSig.Get,
-				}, func() {
-					TextField(TextFieldSpec{
-						BoxKey:   "fld-email-box",
-						InputKey: "fld-email-in",
-						Value:    emailSig,
-					})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
+			Field(FieldSpec{
+				Key:      "fld-email",
+				Label:    "邮箱地址",
+				Required: true,
+				Hint:     "用于接收账单通知",
+				Error:    errSig.Get,
+			}, func() {
+				TextField(TextFieldSpec{
+					BoxKey:   "fld-email-box",
+					InputKey: "fld-email-in",
+					Value:    emailSig,
 				})
-				errOnlyCol = Field(FieldSpec{
-					Key:   "fld-err-only",
-					Label: "接口地址",
-					Error: errOnlySig.Get,
-				}, func() {
-					TextField(TextFieldSpec{
-						BoxKey:   "fld-err-only-box",
-						InputKey: "fld-err-only-in",
-						Value:    ui.NewSignal(""),
-					})
+			})
+			errOnlyCol = Field(FieldSpec{
+				Key:   "fld-err-only",
+				Label: "接口地址",
+				Error: errOnlySig.Get,
+			}, func() {
+				TextField(TextFieldSpec{
+					BoxKey:   "fld-err-only-box",
+					InputKey: "fld-err-only-in",
+					Value:    ui.NewSignal(""),
 				})
-				plainCol = Field(FieldSpec{
-					Key:   "fld-plain",
-					Label: "普通字段",
-				}, func() {
-					TextField(TextFieldSpec{
-						BoxKey:   "fld-plain-box",
-						InputKey: "fld-plain-in",
-						Value:    ui.NewSignal(""),
-					})
+			})
+			plainCol = Field(FieldSpec{
+				Key:   "fld-plain",
+				Label: "普通字段",
+			}, func() {
+				TextField(TextFieldSpec{
+					BoxKey:   "fld-plain-box",
+					InputKey: "fld-plain-in",
+					Value:    ui.NewSignal(""),
 				})
-				Field(FieldSpec{
-					Key:   "fld-proto",
-					Label: "协议格式",
-				}, func() {
-					Segmented("fld-proto-seg", segSig, []string{"OpenAI", "Anthropic"}, false)
-				})
+			})
+			Field(FieldSpec{
+				Key:   "fld-proto",
+				Label: "协议格式",
+			}, func() {
+				Segmented("fld-proto-seg", segSig, []string{"OpenAI", "Anthropic"}, false)
 			})
 		})
 	}, 460, 420)

@@ -375,7 +375,7 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 				reqTitle = locales.ExtElicitCardTitle()
 			}
 			return locales.ApprovalOtherSessionBanner(title, reqTitle)
-		}).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		}).Style(s.FontSize(13), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		renderExpiryMetaText(expiryReader, metaStyle)
 		action.Button(action.ButtonSpec{
 			Key:   btnKey,
@@ -596,7 +596,6 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 }
 
 func renderBypassConfirmScopeBody(pal ui.Reader[theme.Palette]) {
-	inkCol := palInk(pal)
 	faintCol := palFaint(pal)
 	accentCol := palAccent(pal)
 	mutedCol := palMuted(pal)
@@ -606,7 +605,7 @@ func renderBypassConfirmScopeBody(pal ui.Reader[theme.Palette]) {
 				ui.Icon(ic).Style(s.Width(20), s.Height(20), s.TextColor(icCol))
 			})
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-				ui.Text(rowTitle).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(inkCol))
+				ui.Text(rowTitle).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(s.Palette.Text))
 				ui.Text(rowDetail).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(faintCol))
 			})
 		})

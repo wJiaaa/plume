@@ -12,11 +12,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// ApplyPlumeThemeContextWithFont 透传 theme.ApplyContextWithFont 同步窗口主题与字体。
-func ApplyPlumeThemeContextWithFont(p theme.Palette, uiFont string) {
-	theme.ApplyContextWithFont(p, uiFont)
-}
-
 // ResizeScrollAnchor 透传 L2 原子层虚拟列表宽度拖拽重排阅读锚点锁定器。
 type ResizeScrollAnchor = layout.ResizeScrollAnchor
 

@@ -80,6 +80,9 @@ func (s *Service) openOverlayToastWindow(toast *overlayToast, hold time.Duration
 		DisableShadow: true,
 		SkipTaskbar:   true,
 		Content: ui.View(func() {
+			if s.cfg.BindMotion != nil {
+				s.cfg.BindMotion(ui.Current())
+			}
 			ui.Current().Root().Style(st.Background(st.Transparent))
 			ui.Box().Key("screenhost-toast-root").Style(st.Width(st.Fill), st.Height(st.Fill)).IgnoreInput(true).Children(func() {
 				buildOverlayToastCard(toast)

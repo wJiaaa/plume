@@ -25,7 +25,6 @@ func (st *State) BuildPopoverBody(surf Surface) {
 }
 
 func (st *State) buildPopoverBodyReactive(ms *mountedSurface) {
-	r := theme.Reader()
 	initSurf := ms.surfPeek()
 	kp := surfaceKeyPrefix(initSurf)
 
@@ -46,7 +45,7 @@ func (st *State) buildPopoverBodyReactive(ms *mountedSurface) {
 		}, func() {
 			ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Tooltip) != "" }, func() {
 				ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Tooltip) }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 		})
@@ -307,7 +306,7 @@ func (st *State) renderProgressNodeReactive(key string, nodeFn func() uischema.N
 	col.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space6)).Children(func() {
 			ui.Show(func() bool { return nodeFn().Label != "" }, func() {
-				ui.Text(func() string { return nodeFn().Label }).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkMuted)))
+				ui.Text(func() string { return nodeFn().Label }).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 			})
 			ui.Text(func() string {
 				n := nodeFn()
@@ -327,7 +326,7 @@ func (st *State) renderProgressNodeReactive(key string, nodeFn func() uischema.N
 			)
 		})
 		ui.Box().Key(key+"-track").Style(
-			s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorLine)), s.Overflow(s.Clip),
+			s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(s.Palette.Border), s.Overflow(s.Clip),
 		).Children(func() {
 			ui.Box().Key(key+"-fill").Style(
 				s.Height(6),
@@ -402,12 +401,12 @@ func (st *State) renderCalloutNodeReactive(key string, ms *mountedSurface, nodeF
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Show(func() bool { return nodeFn().Title != "" }, func() {
 				ui.Text(func() string { return nodeFn().Title }).Style(
-					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(r, colorInk)),
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold), s.TextColor(s.Palette.Text),
 				)
 			})
 			ui.Show(func() bool { return nodeFn().Text != "" }, func() {
 				ui.Text(func() string { return nodeFn().Text }).Style(
-					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(r, colorInkMuted)),
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 				)
 			})
 			childMode := mode
@@ -438,7 +437,7 @@ func renderKVNodeReactive(key string, nodeFn func() uischema.Node) {
 	})
 	row.Children(func() {
 		ui.Text(func() string { return nodeFn().Key }).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkMuted)), s.NoShrink(true),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.NoShrink(true),
 		)
 		ui.Text(func() string {
 			val, _ := nodeFn().StringValue()

@@ -73,7 +73,7 @@ func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW fl
 						ui.Text(locales.ChatWorkspaceTempLabel).Style(
 							s.FontSize(11.5),
 							s.FontWeight(theme.WeightMedium),
-							s.TextColor(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true),
 						)
 					})

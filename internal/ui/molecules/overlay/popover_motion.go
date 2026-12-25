@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/motion"
-	"plume/internal/ui/tokens/theme"
 )
 
 // MotionPreset 定义下拉菜单与锚点浮层的标准动效预设档位。
@@ -321,15 +320,8 @@ func PopoverHost(open func() bool, opts PopoverHostOptions, build func()) {
 		custom: opts.CustomMotion,
 		noExit: opts.NoExit,
 	}
-	scopedPal, hasScoped := theme.Scoped()
 	ui.Show(open, func() {
-		withPopoverHost(host, func() {
-			if hasScoped {
-				theme.With(scopedPal, build)
-				return
-			}
-			build()
-		})
+		withPopoverHost(host, build)
 	})
 }
 
@@ -343,17 +335,10 @@ func PopoverHostKeyed(keyFn func() string, opts PopoverHostOptions, build func(a
 		custom: opts.CustomMotion,
 		noExit: opts.NoExit,
 	}
-	scopedPal, hasScoped := theme.Scoped()
 	ui.DynamicOn(keyFn, func(curKey string) {
 		if curKey == "" {
 			return
 		}
-		withPopoverHost(host, func() {
-			if hasScoped {
-				theme.With(scopedPal, func() { build(curKey) })
-				return
-			}
-			build(curKey)
-		})
+		withPopoverHost(host, func() { build(curKey) })
 	})
 }

@@ -205,7 +205,7 @@ func (k *skillsSection) build() {
 		ui.Show(func() bool { return k.errText.Get() != "" }, func() {
 			ui.Text(k.errText).Style(
 				s.FontSize(theme.FontCaption), s.Padding(0, theme.Space4),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 		})
 	})
@@ -226,7 +226,7 @@ func (k *skillsSection) buildSkill(r ui.Reader[theme.Palette], name string) {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(name).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			ui.Text(desc).Style(
 				s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.MaxLines(2),
@@ -272,7 +272,7 @@ func (k *skillsSection) buildDraft(r ui.Reader[theme.Palette], d skillDraft) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 			ui.Text(d.Name).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			)
 			action.Button(action.ButtonSpec{
 				Key: key + "-reject", Label: locales.BotsSkillReject, Tone: action.ToneGhost, Size: action.SizeSM,
@@ -287,7 +287,7 @@ func (k *skillsSection) buildDraft(r ui.Reader[theme.Palette], d skillDraft) {
 		})
 		ui.Text(d.Description).Style(
 			s.FontSize(theme.FontLabel), s.LineHeight(1.5),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(s.Palette.TextMuted),
 		)
 		if d.Replaces {
 			sectionNote(r, locales.BotsSkillReplaces, true)
@@ -391,7 +391,7 @@ func (k *skillsSection) buildCard() {
 				)
 				ui.Text(func() string { return locales.BotsSkillDraftCard(ws.botName(k.botID), first().Name) }).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				action.Button(action.ButtonSpec{
 					Key: key + "-reject", Label: locales.BotsSkillReject, Tone: action.ToneGhost, Size: action.SizeSM,
@@ -406,7 +406,7 @@ func (k *skillsSection) buildCard() {
 			})
 			ui.Text(func() string { return first().Description }).Style(
 				s.FontSize(theme.FontLabel), s.LineHeight(1.5), s.MaxLines(2),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 			ui.Show(func() bool { return first().Replaces }, func() { sectionNote(r, locales.BotsSkillReplaces, true) })
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
@@ -450,7 +450,7 @@ func (k *skillsSection) buildCard() {
 			ui.Show(func() bool { return k.errText.Get() != "" }, func() {
 				ui.Text(k.errText).Style(
 					s.FontSize(theme.FontCaption),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+					s.TextColor(s.Palette.Danger),
 				)
 			})
 		})

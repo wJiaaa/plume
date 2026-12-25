@@ -80,9 +80,8 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	// 1. 主窗渲染：Popout=false, WindowID="main", NewWebView 转发主窗工厂。
 	a.MainWindow().RenderPane = nil
 	ttMain := ui.NewTester(func() {
-		theme.With(pal, func() {
-			newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g1", members, false, 480)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g1", members, false, 480)
 	}, 600, 300)
 	ttMain.Frame()
 	assertCleanReactive(t, ttMain)
@@ -107,9 +106,8 @@ func TestToolCardReqForwardsPopoutWindowIDAndNewWebView(t *testing.T) {
 	a.MainWindow().RenderPane = popPane
 	plug.reqs = nil
 	ttPop := ui.NewTester(func() {
-		theme.With(pal, func() {
-			newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g2", members, false, 480)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		newView(a, host).buildToolGroupOrPluginCardsFor(sv, cp, "g2", members, false, 480)
 	}, 600, 300)
 	ttPop.Frame()
 	assertCleanReactive(t, ttPop)

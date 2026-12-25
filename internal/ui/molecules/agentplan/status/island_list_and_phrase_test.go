@@ -75,14 +75,13 @@ func TestStatusIslandLongPhraseZeroCollisionWithElapsed(t *testing.T) {
 			}
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
-						StatusIsland(Options{
-							Key:      "island-021-" + tc.name,
-							Open:     openSig,
-							Paused:   !tc.shimmer,
-							Snapshot: func() Snapshot { return snap },
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(20)).Children(func() {
+					StatusIsland(Options{
+						Key:      "island-021-" + tc.name,
+						Open:     openSig,
+						Paused:   !tc.shimmer,
+						Snapshot: func() Snapshot { return snap },
 					})
 				})
 			}, float32(tc.canvasW), 120)
@@ -182,19 +181,18 @@ func TestStatusIslandActiveAgentsPinnedTopWithRunningIndicator(t *testing.T) {
 	}
 
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(280, 16, 16, 16)).Children(func() {
-				StatusIsland(Options{
-					Key:      "active-pinned-status",
-					Open:     openSig,
-					Snapshot: func() Snapshot { return snap },
-					Labels: func() Labels {
-						return Labels{
-							HeaderTitle:  "子智能体状态",
-							RunningLabel: "运行中",
-						}
-					},
-				})
+		theme.Bind(theme.StaticReader(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(280, 16, 16, 16)).Children(func() {
+			StatusIsland(Options{
+				Key:      "active-pinned-status",
+				Open:     openSig,
+				Snapshot: func() Snapshot { return snap },
+				Labels: func() Labels {
+					return Labels{
+						HeaderTitle:  "子智能体状态",
+						RunningLabel: "运行中",
+					}
+				},
 			})
 		})
 	}, 480, 420)
@@ -262,13 +260,12 @@ func TestStatusIslandSelectedRowHasNoBlueLeftSelbar(t *testing.T) {
 		p.Reduced = true
 		openSig := ui.NewSignal(true)
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-					StatusIsland(Options{
-						Key:      "subagents-status-island-selbar",
-						Open:     openSig,
-						Snapshot: func() Snapshot { return snap },
-					})
+			theme.Bind(theme.StaticReader(p))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+				StatusIsland(Options{
+					Key:      "subagents-status-island-selbar",
+					Open:     openSig,
+					Snapshot: func() Snapshot { return snap },
 				})
 			})
 		}, 620, 400)

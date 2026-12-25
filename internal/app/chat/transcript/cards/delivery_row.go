@@ -199,7 +199,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 					ui.Row().Style(s.Align(s.Center), s.Gap(6), s.MaxWidth(s.Percent(100))).Children(func() {
 						leadColAttr := s.TextColor(fgAnim.Get)
 						if failed {
-							leadColAttr = s.TextColor(palDanger(pal))
+							leadColAttr = s.TextColor(s.Palette.Danger)
 						}
 						ui.Icon(leadIcon).Style(s.Width(13), s.Height(13), leadColAttr, s.Shrink(0))
 						if targetID != "" {
@@ -225,7 +225,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 						if hasOutcome {
 							outColAttr := s.TextColor(fgAnim.Get)
 							if failed {
-								outColAttr = s.TextColor(palDanger(pal))
+								outColAttr = s.TextColor(s.Palette.Danger)
 							}
 							ui.Text(outcomeTextFn).Style(
 								s.FontSize(13), outColAttr, s.Margin(0, 0, 0, 2), s.SingleLine(true), s.Shrink(0),
@@ -270,7 +270,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 			anim.PlumeCollapseDynamic(rowKey+"-body", openSig, readRed, func() {
 				ui.Box().Key(rowKey+"-body-inner").Style(
 					s.Width(s.Fill), s.Margin(6, 0, 0, 0),
-					s.BorderWidth(0, 0, 0, 2), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })), s.Padding(0, 0, 0, 12),
+					s.BorderWidth(0, 0, 0, 2), s.BorderColor(s.Palette.Border), s.Padding(0, 0, 0, 12),
 				).Children(func() {
 					if h.BuildMarkdown != nil {
 						docDir := ""
@@ -280,7 +280,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 						h.BuildMarkdown(rowKey+"-md", bodyText, docDir)
 						return
 					}
-					ui.Text(bodyText).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(palMuted(pal))).Selectable()
+					ui.Text(bodyText).Style(s.FontSize(13), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted)).Selectable()
 				})
 			})
 		}
@@ -307,9 +307,6 @@ func CollectTurnChangeRefs(turnMsgs []*state.ChatMessage) []*llm.FileChangeRef {
 	return refs
 }
 
-func palInk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })
-}
 func palMuted(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.InkMuted })
 }
@@ -318,12 +315,6 @@ func palFaint(r ui.Reader[theme.Palette]) func() s.Color {
 }
 func palAccent(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Accent })
-}
-func palDanger(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Danger })
-}
-func palOk(r ui.Reader[theme.Palette]) func() s.Color {
-	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ok })
 }
 func palLineSoft(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.LineSoft })

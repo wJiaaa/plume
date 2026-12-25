@@ -83,10 +83,9 @@ func TestEnvironmentCardReviewDiffStatUpdatesOnLineCountChange(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			ui.Box().Style(s.Width(260), s.Height(480)).Children(func() {
-				BuildEnvironmentCard(app, host, sv, 1200)
-			})
+		theme.Bind(theme.StaticReader(pal))
+		ui.Box().Style(s.Width(260), s.Height(480)).Children(func() {
+			BuildEnvironmentCard(app, host, sv, 1200)
 		})
 	}, 320, 520)
 	defer tt.Close()

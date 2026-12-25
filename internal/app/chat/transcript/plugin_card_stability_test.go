@@ -50,14 +50,13 @@ func TestPluginToolCardsSurviveUnrelatedDomainChatBroadcasts(t *testing.T) {
 		},
 	})
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			v.buildToolGroupOrPluginCardsLiveFor(
-				sv, cp, "grp-1",
-				func() []state.ToolGroupMember { return members },
-				func() bool { return false },
-				func() float32 { return 720 },
-			)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		v.buildToolGroupOrPluginCardsLiveFor(
+			sv, cp, "grp-1",
+			func() []state.ToolGroupMember { return members },
+			func() bool { return false },
+			func() float32 { return 720 },
+		)
 	}, 900, 480)
 	tt.Frame()
 
@@ -103,14 +102,13 @@ func TestPluginToolCardsSurviveContinuousWidthResize(t *testing.T) {
 		},
 	})
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			v.buildToolGroupOrPluginCardsLiveFor(
-				sv, cp, "grp-resize",
-				func() []state.ToolGroupMember { return members },
-				func() bool { return false },
-				widthSig.Get,
-			)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		v.buildToolGroupOrPluginCardsLiveFor(
+			sv, cp, "grp-resize",
+			func() []state.ToolGroupMember { return members },
+			func() bool { return false },
+			widthSig.Get,
+		)
 	}, 900, 480)
 	t.Cleanup(tt.Close)
 	tt.Frame()
@@ -158,14 +156,13 @@ func TestMixedPluginCardAndToolGroupVerticalSpacing(t *testing.T) {
 		},
 	})
 	tt := ui.NewTester(func() {
-		theme.With(pal, func() {
-			v.buildToolGroupOrPluginCardsLiveFor(
-				sv, cp, "grp-gap",
-				func() []state.ToolGroupMember { return members },
-				func() bool { return false },
-				func() float32 { return 720 },
-			)
-		})
+		theme.Bind(theme.StaticReader(pal))
+		v.buildToolGroupOrPluginCardsLiveFor(
+			sv, cp, "grp-gap",
+			func() []state.ToolGroupMember { return members },
+			func() bool { return false },
+			func() float32 { return 720 },
+		)
 	}, 900, 480)
 	t.Cleanup(tt.Close)
 	tt.SetLocale("zh-Hans")

@@ -42,7 +42,7 @@ func (a *view) buildGitBrokenRepoEmpty(tabID int, st *TabState) {
 					ui.Box().Style(s.Width(s.Fill), s.Padding(10)).Children(func() {
 						ui.Text(watchRev(panelRev, func() string { return st.ErrText })).Style(
 							s.Font("monospace"), s.FontSize(12), s.LineHeight(1.5),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 						).Selectable()
 					})
 				}).Style(s.BorderWidth(1), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
@@ -81,7 +81,7 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *TabState) {
 		Actions: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
 				if len(st.SubRepos) > 0 {
-					ui.Text(locales.GitSubReposTitle).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+					ui.Text(locales.GitSubReposTitle).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted))
 					ui.Column().Style(s.MaxWidth(280), s.Width(s.Fill), s.Gap(4)).Children(func() {
 						for _, repoDir := range st.SubRepos {
 							targetDir, rel := repoDir, repoDir
@@ -114,11 +114,11 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *TabState) {
 									ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 										ui.Icon(icons.GitBranch).Style(
 											s.Width(12.5), s.Height(12.5), s.NoShrink(true),
-											s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+											s.TextColor(s.Palette.TextMuted),
 										)
 										ui.Text(rel).Style(
 											s.FontSize(12),
-											s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+											s.TextColor(s.Palette.Text),
 											s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 										).TruncateMiddle()
 									})

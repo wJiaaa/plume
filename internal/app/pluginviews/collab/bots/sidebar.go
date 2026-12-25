@@ -145,7 +145,7 @@ func (ctrl *sidebarCtrl) buildNewCapsule() {
 				action.AnimatedIconGroup("bots-new-plus", icons.Plus, 15, s.Color{})
 				ui.Text(lbl).Style(
 					s.FontSize(13.5), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 			})
 		},
@@ -190,7 +190,7 @@ func (ctrl *sidebarCtrl) buildSearchBox() {
 			Style(
 				s.FontSize(12.5), s.Grow(1), s.MinWidth(0),
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				s.TextColor(s.Palette.Text),
 			).
 			ContextMenu(theme.EditContextMenu).
 			Ref(&ctrl.searchEl)

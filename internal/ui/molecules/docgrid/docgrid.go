@@ -283,7 +283,6 @@ func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 		})
 	}
 
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Row().Key(spec.Key+"-footer").Style(
 		dgFooterBaseStyle,
@@ -291,7 +290,7 @@ func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		ui.Text(countLabelFn).Style(dgFooterCountStyle, s.TextColor(inkMuted))
+		ui.Text(countLabelFn).Style(dgFooterCountStyle, s.TextColor(s.Palette.TextMuted))
 		for _, noteFn := range noteFns {
 			ui.Text("·").Style(dgFooterDotStyle, s.TextColor(inkFaint))
 			ui.Text(noteFn).Style(dgFooterNoteStyle, s.TextColor(inkFaint))

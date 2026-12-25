@@ -86,13 +86,12 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 		}
 		const pad = 20
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
-					Card(Options{
-						Key:      "radius-check",
-						Open:     openSig,
-						Snapshot: func() Snapshot { return snap },
-					})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
+				Card(Options{
+					Key:      "radius-check",
+					Open:     openSig,
+					Snapshot: func() Snapshot { return snap },
 				})
 			})
 		}, 480, 160)
@@ -174,13 +173,12 @@ func TestPlanCardHeaderVerticalCenterRadiusAndNoBottomBar(t *testing.T) {
 
 			const pad = 20
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
-						Card(Options{
-							Key:      "hdr-align-" + sc.name,
-							Open:     openSig,
-							Snapshot: func() Snapshot { return snap },
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(pad)).Children(func() {
+					Card(Options{
+						Key:      "hdr-align-" + sc.name,
+						Open:     openSig,
+						Snapshot: func() Snapshot { return snap },
 					})
 				})
 			}, 540, 320)
@@ -253,14 +251,13 @@ func TestPlanActivePulseMatrixTopologyClockwiseWaveAndClockStop(t *testing.T) {
 
 			const canvas = 40
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					pal := theme.Reader()
-					ui.Box().Style(
-						s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float),
-						s.Align(s.Center), s.Justify(s.Center),
-					).Children(func() {
-						buildStepGlyph("pulse-test", pal, stateSig.Get, openSig.Get, reducedSig.Get, newLabelSource(Options{}))
-					})
+				theme.Bind(theme.StaticReader(p))
+				pal := theme.Reader()
+				ui.Box().Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float),
+					s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					buildStepGlyph("pulse-test", pal, stateSig.Get, openSig.Get, reducedSig.Get, newLabelSource(Options{}))
 				})
 			}, canvas, canvas)
 			tt.SetScale(2)

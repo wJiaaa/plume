@@ -59,7 +59,7 @@ func TestModelMenuEffortFooterVisibilityAndDirectStopSelection(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Justify(s.End)).Children(func() {
 			BuildModelTriggerFor(a, nil, false, cp)
 		})
@@ -152,7 +152,7 @@ func TestModelMenuRailedMinimalEffortFooter(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Justify(s.End)).Children(func() {
 			BuildModelTriggerFor(a, nil, false, cp)
 		})
@@ -220,7 +220,7 @@ func TestEmptyModelsModelMenuNoPanic(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			BuildModelMenuFor(a, nil, a.MainWindow(), ps)
 		})
@@ -263,7 +263,7 @@ func TestModelMenuEffortFooterPersistentSevenStops(t *testing.T) {
 	p.Reduced = true
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Justify(s.End)).Children(func() {
 			BuildModelTriggerFor(a, nil, false, cp)
 		})

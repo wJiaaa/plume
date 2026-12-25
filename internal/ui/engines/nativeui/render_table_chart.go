@@ -35,8 +35,6 @@ func (r *renderCtx) renderTable(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
-	pal := r.reader()
-	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 	rows := toSlice(n.Props["rows"])
 	cols := extractTableColumns(n.Props["columns"])
 	if len(cols) == 0 {
@@ -76,7 +74,7 @@ func (r *renderCtx) renderTableInner(n *ResolvedNode, key string) {
 			if specCols[colIdx].Numeric {
 				txt = formatNumericText(txt)
 			}
-			ui.Text(txt).Style(s.FontSize(theme.FontSmall), s.TextColor(inkCol), s.SingleLine(true)).Selectable()
+			ui.Text(txt).Style(s.FontSize(theme.FontSmall), s.TextColor(s.Palette.Text), s.SingleLine(true)).Selectable()
 		},
 	})
 }
@@ -385,15 +383,13 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 	card := ui.Column().Key(key).Style(cardAttrs...)
 	r.applyEnter(card, n)
 	card.Children(func() {
-		mutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
-		inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 		titleFn := func() string { return modelMemo.Get().title }
 		legKeyFn := func() string { return modelMemo.Get().legKey }
 		scaleKeyFn := func() string { return modelMemo.Get().scaleKey }
 
 		ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space4, 0), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(theme.Space8)).Children(func() {
 			ui.Show(func() bool { return titleFn() != "" }, func() {
-				ui.Text(titleFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol), s.MinWidth(0))
+				ui.Text(titleFn).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.MinWidth(0))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true), s.MinWidth(0)).Children(func() {
 				ui.DynamicOn(legKeyFn, func(lk string) {
@@ -403,13 +399,13 @@ func (r *renderCtx) renderChart(n *ResolvedNode) {
 					for si, yk := range strings.Split(lk, "\x1f") {
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
 							ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(chartSeriesColorOf(pal, si)))
-							ui.Text(yk).Style(s.FontSize(theme.FontCaption), s.TextColor(mutedCol), s.SingleLine(true))
+							ui.Text(yk).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 						})
 					}
 				})
 				ui.Spans(readoutSpansFn).Style(
 					s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-					s.TextColor(mutedCol), s.MinWidth(0),
+					s.TextColor(s.Palette.TextMuted), s.MinWidth(0),
 				)
 			})
 		})

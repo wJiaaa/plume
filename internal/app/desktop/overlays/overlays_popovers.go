@@ -52,8 +52,6 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 			return notifySnap{entries: entries, keys: keys, byKey: byKey}
 		}, nil)
 		keysMemo := ui.NewMemoFunc(func() []string { return snapMemo.Get().keys }, slices.Equal)
-		inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-		inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 		spec := overlay.PopoverSpec{
@@ -80,7 +78,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 		spec.Body = func(_ ui.Element) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Padding(4, 8, 6, 8), s.Align(s.Center)).Children(func() {
-					ui.Text(locales.RailNotifications).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(inkMutedCol))
+					ui.Text(locales.RailNotifications).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(s.Palette.TextMuted))
 					ui.Spacer()
 					ui.Show(func() bool { return len(keysMemo.Get()) > 0 }, func() {
 						ui.Text(func() string { return locales.NotifyItemCount(len(keysMemo.Get())) }).Style(s.FontSize(11.5), s.TextColor(inkFaintCol))
@@ -133,7 +131,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 									s.Background(func() s.Color { return lookup().Color }),
 								)
 								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-									ui.Text(func() string { return lookup().Title }).Style(s.FontSize(13), s.TextColor(inkCol), s.SingleLine(true))
+									ui.Text(func() string { return lookup().Title }).Style(s.FontSize(13), s.TextColor(s.Palette.Text), s.SingleLine(true))
 									ui.Text(func() string { return lookup().Status }).Style(
 										s.FontSize(11.5), s.SingleLine(true),
 										s.TextColor(func() s.Color { return lookup().Color }),
@@ -244,7 +242,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 						ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Padding(1, 0)).Children(func() {
 							ui.Text(current.Text).Style(
 								s.FontSize(13), s.LineHeight(1.5),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+								s.TextColor(s.Palette.Text),
 								s.MaxLines(6),
 							).Selectable()
 						})
@@ -292,7 +290,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 									)
 									ui.Text(srcRef).Style(
 										s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+										s.TextColor(s.Palette.TextMuted),
 									)
 								},
 							})
@@ -304,7 +302,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 								)
 								ui.Text(srcRef).Style(
 									s.FontSize(11.5), s.FontFeatures("tnum"), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+									s.TextColor(s.Palette.TextMuted),
 								).Tooltip(func() string { return srcRef })
 							})
 						}
@@ -314,7 +312,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 					ui.Box().Style(s.Width(s.Fill), s.MinWidth(0), s.Padding(0, 4, 1, 0)).Children(func() {
 						ui.Text(current.Text).Style(
 							s.FontSize(13), s.LineHeight(1.5),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+							s.TextColor(s.Palette.Text),
 							s.MaxLines(6),
 						).Selectable()
 					})

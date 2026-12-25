@@ -12,11 +12,11 @@
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
-| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、零重建窗口主题绑定、Oklab 插值与模态渲染效果 | `Palette`、`Compute`、`Mix`、`ParseHex`/`ParseHexOr`、`Bind`、`Reader`、`Peek`、`With`、`ThemedBox`、`Color`/`ColorOf`、`Style`/`StyleOf`、`Reduced`/`ReducedOf`、`HoverOf`、`RepaintOn`、`DialogMotionTrack`、`DialogScaleFadeEffect`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
+| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、基于 `ui.ThemeKey` 的零重建窗口主题绑定、Oklab 插值与模态渲染效果 | `Palette`、`Compute`、`Mix`、`ParseHex`/`ParseHexOr`、`Bind`、`StaticReader`、`Reader`、`Peek`、`ThemedBox`、`Color`/`ColorOf`、`Style`/`StyleOf`、`Reduced`/`ReducedOf`、`HoverOf`、`RepaintOn`、`DialogMotionTrack`、`DialogScaleFadeEffect`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
 | **L2-0 Tokens** | `tokens/motion/` | 标准动效时长、Satin 缓动与弹簧规格、浮层锚点微缩、双沿差速轨迹与共享元素飞行解算 | `EdgeTrack`、`ComputeSeenPart`、`InterpolateFlightPose`、`InteractiveTransition`、`OverlayMenu`、`OverlayDialog`、`FieldFocusSpec` 等 |
 | **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 Lucide 单色线形 SVG 图标库（218 枚，stroke-width 1.85）、双主题多色品牌徽标（28 枚）与文件视觉映射 | `ArrowLeft`、`Search`、`Settings`、`BrandBadge`、`ResolveColoredToolBadge`、`FileLookFor` 等 |
 | **L2-0 Tokens** | `tokens/codetheme/` | 19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎 | `SyntaxColors`、`SingleModeTheme`、`ReadableInk`、`ResolveInlineColors` |
-| **L2-1 Atoms** | `atoms/primitive/` | 全站可点击交互状态机与表面/毛玻璃/聚焦环/文本元原语底座 | `ClickableBox`（13 `BoxTone` × 8 `RadiusToken` + `HostElement`）、`Surface`、`BackdropBlur`、`ApplyFocusRing`、`Text`（含 `Glide` 安全流光） |
+| **L2-1 Atoms** | `atoms/primitive/` | 全站可点击交互状态机与表面/毛玻璃/文本元原语底座（默认焦点环统一由 `theme.BuildUITheme` 提供） | `ClickableBox`（13 `BoxTone` × 8 `RadiusToken` + `HostElement`）、`Surface`、`BackdropBlur`、`Text`（含 `Glide` 安全流光） |
 | **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、下拉旋转箭头、单选芯片与 **Lucide Animated** 部件级弹簧微动效（120 枚图标） | `Button`（9 色调 × 5 尺寸）、`IconButton`、`CopyButton`/`CopyPillButton`、`DropdownChevron`、`AnimatedIcon`/`AnimatedIconGroup`、`Chip` |
 | **L2-1 Atoms** | `atoms/display/` | 实面卡片、徽标、明暗双图原语、智能体头像与叠堆、形象选择器、代码改动统计、内联芯片、分段进度条与平滑折叠 | `Card`、`Badge`、`ThemedImage`、`AgentAvatar`、`AvatarPile`、`MascotPicker`、`DiffStat`、`DividerRow`、`InlineChips`、`SegmentedBar`、`Collapse` |
 | **L2-1 Atoms** | `atoms/feedback/` | 空状态占位、轻量恢复/状态提示条、状态圆点、语义横幅与标准化 Toast 卡片 | `EmptyState`、`NoticeBar`、`StatusDot`、`Banner`、`ToastCard` |

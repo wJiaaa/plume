@@ -304,8 +304,6 @@ func TestScheduledInstalledTSXEndToEnd(t *testing.T) {
 		})
 		theme.Bind(pal)
 		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
-		theme.ApplyContext(pal.Peek())
-		ui.Effect(func() { theme.ApplyContext(pal.Get()) })
 
 		ui.Column().Style(
 			s.Width(s.Fill), s.Height(s.Fill),

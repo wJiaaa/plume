@@ -471,13 +471,13 @@ func buildTaskGroup(spec taskGroupSpec, ic Icons, body func()) {
 					Children: func(primitive.InteractiveState) { renderTitle() },
 				})
 			} else {
-				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Children(renderTitle)
+				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(s.Palette.TextMuted)).Children(renderTitle)
 			}
 			ui.Spacer()
 			if spec.Alert != nil {
 				ui.Show(func() bool { return spec.Alert() != "" }, func() {
 					ui.Box().Key("diag-tasks-port-alert").Tooltip(spec.Alert).Label(spec.Alert).Children(func() {
-						ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
+						ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Warning))
 					})
 				})
 			}

@@ -373,13 +373,13 @@ func buildTaskCardErrorFallback(r ui.Reader[theme.Palette], key string, snapMemo
 			return firstNonEmpty(sn.ToolName, "task")
 		}).Style(
 			s.Font("monospace"), s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
-			s.TextColor(palDanger(r)), s.SingleLine(true), s.NoShrink(true),
+			s.TextColor(s.Palette.Danger), s.SingleLine(true), s.NoShrink(true),
 		)
 		ui.Text(func() string {
 			sn := snapMemo.Get()
 			return firstNonEmpty(sn.ErrorText, sn.Description, localeText("子任务派发失败", "Subagent dispatch failed"))
 		}).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(palDanger(r)),
+			s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger),
 			s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
 		)
 	})

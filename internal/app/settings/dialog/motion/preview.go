@@ -1,5 +1,5 @@
 // preview.go 实现「设置 › 交互动效」上半区的原生微型工作台互动预览舞台：
-// 通过 motion.With 注入局部隔离 Profile，实时复用生产 ContentReveal（内容与面包屑）、TabStrip、
+// 通过 motion.Scoped（ui.Themed + ThemeKey）注入局部隔离 Profile，实时复用生产 ContentReveal（内容与面包屑）、TabStrip、
 // Switch 与 DialogMotionTrack（舞台内局部锚定菜单与居中确认卡），支持 740/560/480/360 DIP 自适应不截断。
 package motion
 
@@ -64,8 +64,8 @@ func previewItemMeta(m locales.Messages, item previewNavItem) (label, cardTitle,
 
 func buildPreviewStage(m locales.Messages, st *State) {
 	r := theme.Reader()
-	stageWrap := ui.Column().Key("motion-preview-stage").Style(
-		s.Width(s.Fill), s.Align(s.Center), s.Gap(8),
+	stageWrap := motion.Scoped(st.previewProfSig).Key("motion-preview-stage").Style(
+		s.Width(s.Fill), s.Align(s.Center), s.Gap(8), s.Background(s.Transparent),
 	)
 	stageSize := stageWrap.Size()
 	modeMemo := ui.NewMemo(func() previewLayoutMode {
@@ -90,27 +90,26 @@ func buildPreviewStage(m locales.Messages, st *State) {
 		}
 	}))
 
-	// 用 motion.With 将微型工作台整体隔离到当前设置页局部 Profile，既复用生产组件数学又绝不干扰外层窗口。
-	motion.With(st.previewProfSig, func() {
-		stageWrap.Children(func() {
-			buildPreviewWorkspaceCard(m, st, r, modeMemo)
-			ui.Show(st.reducedSig.Get, func() {
-				ui.Row().Key("motion-preview-reduced-note").Style(
-					s.Width(s.Fill), s.Padding(6, 10), s.Radius(8), s.Gap(6), s.Align(s.Center),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						bg := cur.Ink.Alpha(theme.Lerp(0.045, 0.08, cur.DarkMix))
-						return s.Background(bg)
-					}),
-				).Children(func() {
-					ui.Icon(icons.Info).Style(
-						s.Width(13), s.Height(13), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
-					)
-					ui.Text(m.SettingsMotionPreviewReducedBanner()).Style(
-						s.FontSize(11.5), s.LineHeight(1.4), s.Grow(1), s.MinWidth(0),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-					)
-				})
+	// 通过 stageWrap 上的 motion.Scoped（ui.Themed + ThemeKey）将微型工作台整体隔离到当前设置页局部 Profile，
+	// 既复用生产组件数学又绝不干扰外层窗口。
+	stageWrap.Children(func() {
+		buildPreviewWorkspaceCard(m, st, r, modeMemo)
+		ui.Show(st.reducedSig.Get, func() {
+			ui.Row().Key("motion-preview-reduced-note").Style(
+				s.Width(s.Fill), s.Padding(6, 10), s.Radius(8), s.Gap(6), s.Align(s.Center),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					bg := cur.Ink.Alpha(theme.Lerp(0.045, 0.08, cur.DarkMix))
+					return s.Background(bg)
+				}),
+			).Children(func() {
+				ui.Icon(icons.Info).Style(
+					s.Width(13), s.Height(13), s.NoShrink(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
+				)
+				ui.Text(m.SettingsMotionPreviewReducedBanner()).Style(
+					s.FontSize(11.5), s.LineHeight(1.4), s.Grow(1), s.MinWidth(0),
+					s.TextColor(s.Palette.TextMuted),
+				)
 			})
 		})
 	})
@@ -335,8 +334,6 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 		contentReveal.Trigger(dir, st.reducedSig.Peek())
 	})
 
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Column().Key("motion-preview-main").Style(
@@ -348,7 +345,7 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 		).Children(func() {
 			if mode == previewModeRegular {
 				ui.Text(m.SettingsMotionPreviewWorkspace()).Style(
-					s.FontSize(12), s.TextColor(inkMuted), s.SingleLine(true), s.NoShrink(true),
+					s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true),
 				)
 				ui.Text("/").Style(s.FontSize(12), s.TextColor(inkFaint), s.NoShrink(true))
 			}
@@ -359,7 +356,7 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 					lbl, _, _, _ := previewItemMeta(m, st.previewItemSig.Get())
 					return lbl
 				}).Style(
-					s.FontSize(13), s.FontWeight(theme.WeightSemibold), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(ink),
+					s.FontSize(13), s.FontWeight(theme.WeightSemibold), s.SingleLine(true), s.Ellipsis("…"), s.TextColor(s.Palette.Text),
 				)
 			})
 			action.IconButton(action.IconSpec{
@@ -416,7 +413,7 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 					return title
 				}).Style(
 					s.FontSize(13), s.FontWeight(theme.WeightSemibold), s.SingleLine(true), s.Ellipsis("…"),
-					s.Grow(1), s.MinWidth(0), s.TextColor(ink),
+					s.Grow(1), s.MinWidth(0), s.TextColor(s.Palette.Text),
 				)
 				ui.Show(st.previewPinnedSig.Get, func() {
 					ui.Icon(icons.Check).Style(
@@ -430,7 +427,7 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 				_, _, body, _ := previewItemMeta(m, st.previewItemSig.Get())
 				return body
 			}).Style(
-				s.FontSize(12), s.LineHeight(1.45), s.TextColor(inkMuted),
+				s.FontSize(12), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted),
 			)
 			ui.Show(func() bool { return st.previewTabSig.Get() == "options" }, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {

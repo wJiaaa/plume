@@ -44,10 +44,9 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 
 		// 1. 无后台子智能体时：NoticeBar 渲染告警说明 + 明确文字按钮「继续」「重试」，彻底清除孤立「·」。
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 680, 140)
 		tt.Frame()
@@ -83,10 +82,9 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 		a.Sessions = []session.Summary{{ID: "child-run", ParentSessionID: "s-q4", Owner: "plume.subagents"}}
 		a.Views["child-run"] = &state.SessionView{Id: "child-run", Cancel: func() {}}
 		ttBg := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 680, 140)
 		ttBg.Frame()
@@ -100,10 +98,9 @@ func TestResumeNoticeBarActionsAndBgWorkSuppression(t *testing.T) {
 		a.Sessions = nil
 		sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 		ttAbort := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 680, 140)
 		ttAbort.Frame()
@@ -151,10 +148,9 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 			ExportSessionDiagnostic: func(sid string) { exportedSID = sid },
 		})
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 760, 140)
 		tt.Frame()
@@ -173,10 +169,9 @@ func TestDiagnosticExportActionOnErrorAndFailureCard(t *testing.T) {
 		// 2. 用户主动暂停（StopReasonAborted）不附加故障诊断按钮，保持轻量。
 		sv.LastStop = &session.TurnStop{Reason: session.StopReasonAborted}
 		ttAbort := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, stalledMsg, false, true)
 			})
 		}, 760, 140)
 		ttAbort.Frame()
@@ -209,10 +204,9 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 		})
 
 		tt := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					v.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				v.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
 			})
 		}, 680, 120)
 		tt.SetLocale("zh-Hans")
@@ -283,10 +277,9 @@ func TestResumeRowFramelessPausedLayoutAndNarrowWrap(t *testing.T) {
 			ExportSessionDiagnostic: func(string) {},
 		})
 		ttNarrow := ui.NewTester(func() {
-			theme.With(p, func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
-					vNarrow.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
-				})
+			theme.Bind(theme.StaticReader(p))
+			ui.Box().Style(s.Width(s.Fill), s.Padding(12), s.Background(p.Shell)).Children(func() {
+				vNarrow.buildTranscriptTailFor(sv, cp, sv.Messages, pausedMsg, false, true)
 			})
 		}, 320, 180)
 		ttNarrow.SetLocale("zh-Hans")

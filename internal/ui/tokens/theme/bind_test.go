@@ -42,7 +42,7 @@ func TestBindZeroRebuildOklabTransitionAndFocusPreserved(t *testing.T) {
 				s.TextColor(theme.Color(func(p theme.Palette) s.Color { return p.InkFaint })),
 			)
 			ui.TextInput(draftSig).Label("draft").Ref(&inputEl).AutoFocus()
-			theme.With(theme.Compute(true, theme.AccentViolet, 0.5), func() {
+			theme.ThemedBox(theme.Compute(true, theme.AccentViolet, 0.5), func() {
 				scopedDarkMix = theme.Peek().DarkMix
 			})
 		})
@@ -53,7 +53,7 @@ func TestBindZeroRebuildOklabTransitionAndFocusPreserved(t *testing.T) {
 		t.Fatalf("expected 1 initial mount, got %d", mounts)
 	}
 	if scopedDarkMix != 1 {
-		t.Fatalf("expected theme.With scoped DarkMix=1, got %v", scopedDarkMix)
+		t.Fatalf("expected theme.ThemedBox scoped DarkMix=1, got %v", scopedDarkMix)
 	}
 	if !inputEl.Focused() {
 		t.Fatalf("expected input focused before theme transition")

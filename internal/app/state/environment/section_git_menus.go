@@ -317,7 +317,6 @@ func gitActionsMenuNotice(st gitutil.Status, m locales.Messages) string {
 
 func renderGitMenuNotice(notice string) {
 	r := theme.Reader()
-	warnCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })
 	ui.Row().Key("env-git-menu-notice").Style(
 		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8),
 		s.Margin(0, 0, theme.Space4, 0), s.Gap(theme.Space6), s.Align(s.Start),
@@ -327,9 +326,9 @@ func renderGitMenuNotice(notice string) {
 		}),
 	).Children(func() {
 		ui.Box().Style(s.Padding(theme.Space2, 0, 0, 0), s.NoShrink(true)).Children(func() {
-			ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(warnCol))
+			ui.Icon(icons.TriangleAlert).Style(s.Width(12), s.Height(12), s.TextColor(s.Palette.Warning))
 		})
-		ui.Text(notice).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(warnCol), s.Grow(1), s.MinWidth(0))
+		ui.Text(notice).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Warning), s.Grow(1), s.MinWidth(0))
 	})
 }
 
@@ -357,7 +356,6 @@ func buildDefaultBranchConfirmDialog(m locales.Messages, st *State, host Host) {
 		}
 	}
 
-	r := theme.Reader()
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		DialogKey: "env-git-default-confirm",
 		Label:     func() string { return title },
@@ -365,8 +363,8 @@ func buildDefaultBranchConfirmDialog(m locales.Messages, st *State, host Host) {
 		OnClose:   onCancel,
 		Body: func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space8)).Children(func() {
-				ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
-				ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+				ui.Text(title).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
+				ui.Text(detail).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(s.Palette.TextMuted))
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				ui.Spacer()

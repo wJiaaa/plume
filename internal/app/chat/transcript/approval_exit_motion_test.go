@@ -103,7 +103,7 @@ func setupApprovalExitHarness(t *testing.T, dark bool, reduced string, stageW, s
 	p.Reduced = reduced == "on"
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		a.BindWindowMotion(ui.Current())
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, stageW, stageH)
@@ -421,7 +421,7 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 		target.SetApprovalFloatH(296)
 		var bottom ui.Reader[float32]
 		bt := ui.NewTester(func() {
-			theme.ApplyContextWithFont(p, "")
+			theme.Bind(theme.StaticReader(p))
 			bottom = smoothApprovalBottom(target, func() bool { return false })
 			ui.Box().Style(s.Width(100), s.Height(func() s.Length { return s.Px(bottom.Get()) }))
 		}, 400, 600)
@@ -545,7 +545,7 @@ func TestEffectiveFloatingDockHeightSingleSourceNoDoubleCharge(t *testing.T) {
 	var eff ui.Reader[float32]
 
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
+		theme.Bind(theme.StaticReader(p))
 		eff = smoothDockHeight(target, true, func() bool { return false })
 		ui.Box().Style(s.Width(100), s.Height(func() s.Length { return s.Px(eff.Get()) }))
 	}, 400, 600)

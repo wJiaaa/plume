@@ -47,7 +47,6 @@ func (p *pageCtrl) buildGroup(id string) {
 }
 
 func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
-	r := theme.Reader()
 	ws := p.ws
 	group := func() groupRecord { return ws.readGroup(id) }
 	ring := func(cur theme.Palette) s.Color { return cur.WindowBg }
@@ -67,7 +66,7 @@ func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
 		buildAvatarPile("bots-ghdr-pile-"+id, p.deps, func() []string { return pileKeys(ws, group()) }, pileHeaderSize, ring)
 		ui.Text(func() string { return group().Name }).Style(
 			s.FontSize(p.deps.fontSize), s.FontWeight(theme.WeightRegular), s.Shrink(1), s.MinWidth(0), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			s.TextColor(s.Palette.Text),
 		)
 		ui.Show(func() bool {
 			w := rowSz.Get().Width
@@ -75,7 +74,7 @@ func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
 		}, func() {
 			ui.Text(func() string { return locales.BotsGroupMembers(len(group().Members)) }).Style(
 				s.FontSize(theme.FontLabel), s.SingleLine(true), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		ui.Spacer().Style(s.MinWidth(4))
@@ -94,7 +93,6 @@ func (p *pageCtrl) buildGroupHeader(id string, hosted bool) {
 
 // buildGroupDeleteDialog 在 ws.groupDelete 非空时弹出删除群组确认。
 func (p *pageCtrl) buildGroupDeleteDialog() {
-	r := theme.Reader()
 	ws := p.ws
 	deleting := ui.NewSignal(false)
 	errText := ui.NewSignal("")
@@ -130,7 +128,7 @@ func (p *pageCtrl) buildGroupDeleteDialog() {
 				ui.Show(func() bool { return errText.Get() != "" }, func() {
 					ui.Text(errText).Style(
 						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						s.TextColor(s.Palette.Danger),
 					)
 				})
 			},
@@ -530,7 +528,6 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 	}
 	ws, c := t.p.ws, t.c
 	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
 		if done {
 			ui.Text(failText(m)).Key(key+"-status").Selectable().Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
@@ -543,10 +540,10 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 			}),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(danger), s.NoShrink(true))
+				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Danger), s.NoShrink(true))
 				ui.Text(failText(m)).Selectable().Style(
 					s.FontSize(13.5), s.LineHeight(1.45), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
 					action.IconButton(action.IconSpec{
@@ -557,7 +554,7 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 				})
 			})
 			ui.Show(func() bool { return retryErr.Get() != "" }, func() {
-				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.Danger))
 			})
 		})
 	})

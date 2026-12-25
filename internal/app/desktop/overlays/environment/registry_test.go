@@ -370,10 +370,9 @@ func TestQuickPanelsReviewDisplaysDiffStatAndBadge(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.DynamicOn(ctxRev.Get, func(uint64) {
-				reg.BuildCard(ctx, 420)
-			})
+		theme.Bind(theme.StaticReader(p))
+		ui.DynamicOn(ctxRev.Get, func(uint64) {
+			reg.BuildCard(ctx, 420)
 		})
 	}, 460, 420)
 	defer tester.Close()
@@ -462,10 +461,9 @@ func TestQuickPanelsPluginsMenuBaseOpenSelectAndEsc(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			secs := reg.BuildCard(ctx, 420)
-			reg.BuildOverlays(ctx, secs)
-		})
+		theme.Bind(theme.StaticReader(p))
+		secs := reg.BuildCard(ctx, 420)
+		reg.BuildOverlays(ctx, secs)
 	}, 460, 480)
 	defer tester.Close()
 	defer tester.SetLocale("")

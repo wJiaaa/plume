@@ -373,7 +373,6 @@ func buildCardCaption(
 	textFn func() string,
 	reducedOf func() bool,
 ) {
-	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	rollAttr := theme.MotionAttr(motion.Spec{
 		Transition: ui.Transition{
 			Animation:    ui.Animation{Duration: 160 * time.Millisecond, Ease: motion.EaseOutStrong},
@@ -396,7 +395,7 @@ func buildCardCaption(
 			ui.Text(txt).Key(key+"-t-"+txt).Style(
 				s.FontSize(theme.FontControl),
 				s.FontFeatures("tnum"),
-				s.TextColor(mutedCol),
+				s.TextColor(s.Palette.TextMuted),
 				s.SingleLine(true),
 				s.Dynamic(func() s.Attr {
 					if reducedOf() {
@@ -497,7 +496,7 @@ func (ctrl *cardController) buildLightboxChrome(zoomIn, zoomOut func()) {
 				},
 				Children: func(_ primitive.InteractiveState) {
 					ui.Show(ctrl.lbCopiedSig.Get, func() {
-						ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })))
+						ui.Icon(icons.Check).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Success))
 					}, func() {
 						action.AnimatedIconGroup(ctrl.cardKey+"-lb-copy-ic", icons.Copy, 15, cardLBWhite)
 					})

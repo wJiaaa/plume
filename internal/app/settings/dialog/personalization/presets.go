@@ -18,8 +18,6 @@ import (
 
 func buildPresetsSection(m locales.Messages, st *State, host Host) {
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
 	ui.Column().Key("pers-presets-sec").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		table.SectionHeader(func() string { return m.PromptPresetsTitle() }, nil)
@@ -77,8 +75,8 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 					},
 					Children: func(_ primitive.InteractiveState) {
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-							ui.Icon(icons.Plus).Style(s.Width(14), s.Height(14), s.TextColor(inkMuted))
-							ui.Text(m.PromptPresetCreate()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+							ui.Icon(icons.Plus).Style(s.Width(14), s.Height(14), s.TextColor(s.Palette.TextMuted))
+							ui.Text(m.PromptPresetCreate()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 						})
 					},
 				})
@@ -88,8 +86,6 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 }
 
 func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, item prompt.PresetItem, selected bool) {
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	row := ui.Row().Key("pers-preset-row-"+item.ID).Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
@@ -144,7 +140,7 @@ func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, h
 
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 						ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-							ui.Text(presetDisplayName(item, m)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+							ui.Text(presetDisplayName(item, m)).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 							kindLabel := m.PromptPresetCustom()
 							if item.Builtin {
 								kindLabel = m.PromptPresetBuiltin()
@@ -163,7 +159,7 @@ func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, h
 								})
 							}
 						})
-						ui.Text(presetDetailLine(item, m)).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.SingleLine(true))
+						ui.Text(presetDetailLine(item, m)).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 					})
 				})
 			},

@@ -52,10 +52,9 @@ func TestPersonalizationPageAndEditorDraftLifecycle(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-			BuildOverlays(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(m, st, host)
+		BuildOverlays(m, st, host)
 	}, 800, 720)
 
 	tester.Frame()
@@ -155,10 +154,9 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 	// 440px 矮视口下打开 640px 预设编辑弹窗：中间表单必须包在滚动容器内，底栏保存/取消按钮保持在视口内可见可点击。
 	const vpH = 440
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-			BuildOverlays(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(m, st, host)
+		BuildOverlays(m, st, host)
 	}, 720, vpH)
 
 	tester.Frame()
@@ -195,10 +193,9 @@ func TestPersonalizationToneSelectMenuOverlayLifecycle(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
 
 	tester := ui.NewTester(func() {
-		theme.With(p, func() {
-			BuildPage(m, st, host)
-			BuildOverlays(m, st, host)
-		})
+		theme.Bind(theme.StaticReader(p))
+		BuildPage(m, st, host)
+		BuildOverlays(m, st, host)
 	}, 800, 720)
 	defer tester.Close()
 

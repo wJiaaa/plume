@@ -223,12 +223,12 @@ func buildReceiptHeader(
 
 					ui.Icon(icons.Send).Style(
 						s.Width(12.5), s.Height(12.5), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						s.TextColor(s.Palette.TextMuted),
 					)
 
 					ui.Text(func() string { return stateSig.Get().headline(readEn()) }).Style(
 						s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 						s.SingleLine(true), s.NoShrink(true),
 					)
 
@@ -237,7 +237,7 @@ func buildReceiptHeader(
 					}, func() {
 						ui.Text(func() string { return stateSig.Get().preview }).Style(
 							s.FontSize(theme.FontCaption),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+							s.TextColor(s.Palette.TextMuted),
 							s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 						)
 					}, func() {
@@ -296,7 +296,7 @@ func buildReceiptBody(
 				ui.Show(func() bool { return stateSig.Get().bodyText != "" }, func() {
 					ui.Text(func() string { return stateSig.Get().bodyText }).Style(
 						s.FontSize(theme.FontSmall), s.LineHeight(1.5),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 					).Selectable()
 				})
 				ui.Show(func() bool { return stateSig.Get().reasonDisplay(readEn()) != "" }, func() {
@@ -328,11 +328,11 @@ func buildReceiptBody(
 		).Children(func() {
 			ui.Icon(icons.CircleAlert).Style(
 				s.Width(12), s.Height(12), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 			ui.Text(func() string { return actionErrSig.Get().text(readEn()) }).Style(
 				s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.Grow(1), s.MinWidth(0),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+				s.TextColor(s.Palette.Danger),
 			)
 		})
 	})

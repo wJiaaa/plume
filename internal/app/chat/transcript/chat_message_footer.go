@@ -133,8 +133,8 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 				}),
 			).Children(func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-					ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(palDanger(pal)), s.NoShrink(true))
-					ui.Text(tk.text).Style(s.FontSize(13.5), s.LineHeight(1.45), s.TextColor(palInk(pal)), s.Grow(1), s.MinWidth(0)).Selectable()
+					ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(s.Palette.Danger), s.NoShrink(true))
+					ui.Text(tk.text).Style(s.FontSize(13.5), s.LineHeight(1.45), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0)).Selectable()
 					if tk.hint == "check-key" || tk.hint == "check-model" {
 						tipFn := func() string {
 							if tk.hint == "check-model" {
@@ -312,7 +312,7 @@ func (a *view) buildResumeRowFor(
 					ui.Box().Style(
 						s.Width(5), s.Height(5), s.Radius(3), s.NoShrink(true),
 						s.Margin(7, 0, 0, 0),
-						s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
+						s.Background(s.Palette.Warning),
 					)
 				} else {
 					buildResumePauseMark(pal)

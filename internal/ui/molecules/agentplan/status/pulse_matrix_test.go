@@ -159,14 +159,13 @@ func TestStatusIslandWorkingPulseMatrixNoBlueSpinnerAndClockStop(t *testing.T) {
 			// 5. Paused=true 时同样严格停钟零空转，且无蓝色旋转像素。
 			pausedStateSig := ui.NewSignal(StateWorking)
 			ttPaused := ui.NewTester(func() {
-				theme.With(p, func() {
-					pal := theme.Reader()
-					ui.Box().Style(
-						s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float),
-						s.Align(s.Center), s.Justify(s.Center),
-					).Children(func() {
-						buildLiveRing("pulse-026-paused-"+tc.name, pal, pausedStateSig.Get, func() bool { return false }, true)
-					})
+				theme.Bind(theme.StaticReader(p))
+				pal := theme.Reader()
+				ui.Box().Style(
+					s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Float),
+					s.Align(s.Center), s.Justify(s.Center),
+				).Children(func() {
+					buildLiveRing("pulse-026-paused-"+tc.name, pal, pausedStateSig.Get, func() bool { return false }, true)
 				})
 			}, canvas, canvas)
 			ttPaused.SetScale(2)
@@ -190,13 +189,12 @@ func TestStatusIslandWorkingPulseMatrixNoBlueSpinnerAndClockStop(t *testing.T) {
 				Elapsed:  "08s",
 			})
 			ttIsland := ui.NewTester(func() {
-				theme.With(p, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
-						StatusIsland(Options{
-							Key:      "island-026-" + tc.name,
-							Open:     openSig,
-							Snapshot: func() Snapshot { return *snapSig.Get() },
-						})
+				theme.Bind(theme.StaticReader(p))
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell), s.Padding(16)).Children(func() {
+					StatusIsland(Options{
+						Key:      "island-026-" + tc.name,
+						Open:     openSig,
+						Snapshot: func() Snapshot { return *snapSig.Get() },
 					})
 				})
 			}, 480, 100)

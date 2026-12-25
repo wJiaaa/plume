@@ -165,7 +165,6 @@ func (a *view) buildSidebarCarriedPill() {
 	r := theme.Reader()
 	winSize := c.Size()
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	projDragY := sidebarsess.EnsureDragY(&a.app.SessionList.ProjDrag.DragY, 0)
 	grpDragY := sidebarsess.EnsureDragY(&a.app.SessionList.Groups.Drag.DragY, 0)
 	sessDragY := sidebarsess.EnsureDragY(&a.app.SessionList.SessDrag.DragY, 0)
@@ -245,7 +244,7 @@ func (a *view) buildSidebarCarriedPill() {
 			kit.ApplyPopoverShadow(pill)
 			pill.Children(func() {
 				ui.Icon(ic).Style(s.Width(14), s.Height(14), s.TextColor(accent), s.NoShrink(true))
-				ui.Text(k.title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				ui.Text(k.title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 				if k.targetHint != "" {
 					ui.Text(k.targetHint).Style(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.TextColor(accent), s.SingleLine(true), s.NoShrink(true))
 				} else if k.hoverUngroup {

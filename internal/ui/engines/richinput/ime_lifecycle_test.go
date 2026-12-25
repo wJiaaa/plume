@@ -22,12 +22,11 @@ func TestRichInputIMECollapseCloseReopenAndLateDetachSafety(t *testing.T) {
 		var events []string
 
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Show(show.Get, func() {
-					View(st, val, palSig, Options{
-						Key:             "t3-ime-collapse",
-						OnComposeChange: func(p string) { events = append(events, p) },
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Show(show.Get, func() {
+				View(st, val, palSig, Options{
+					Key:             "t3-ime-collapse",
+					OnComposeChange: func(p string) { events = append(events, p) },
 				})
 			})
 		}, 360, 140)
@@ -57,9 +56,8 @@ func TestRichInputIMECollapseCloseReopenAndLateDetachSafety(t *testing.T) {
 		val := ui.NewSignal("hello")
 
 		tt1 := ui.NewTester(func() {
-			theme.With(pal, func() {
-				View(st, val, palSig, Options{Key: "t3-ime-win1"})
-			})
+			theme.Bind(theme.StaticReader(pal))
+			View(st, val, palSig, Options{Key: "t3-ime-win1"})
 		}, 360, 140)
 		tt1.Frame()
 
@@ -74,11 +72,10 @@ func TestRichInputIMECollapseCloseReopenAndLateDetachSafety(t *testing.T) {
 		// 同一 *State 在新窗口重开。
 		var gen2Events []string
 		tt2 := ui.NewTester(func() {
-			theme.With(pal, func() {
-				View(st, val, palSig, Options{
-					Key:             "t3-ime-win2",
-					OnComposeChange: func(p string) { gen2Events = append(gen2Events, p) },
-				})
+			theme.Bind(theme.StaticReader(pal))
+			View(st, val, palSig, Options{
+				Key:             "t3-ime-win2",
+				OnComposeChange: func(p string) { gen2Events = append(gen2Events, p) },
 			})
 		}, 360, 140)
 		defer tt2.Close()
@@ -112,15 +109,14 @@ func TestRichInputIMECollapseCloseReopenAndLateDetachSafety(t *testing.T) {
 
 		var gen2Events []string
 		tt := ui.NewTester(func() {
-			theme.With(pal, func() {
-				ui.Show(showOld.Get, func() {
-					View(st, val, palSig, Options{Key: "t3-ime-old"})
-				})
-				ui.Show(showNew.Get, func() {
-					View(st, val, palSig, Options{
-						Key:             "t3-ime-new",
-						OnComposeChange: func(p string) { gen2Events = append(gen2Events, p) },
-					})
+			theme.Bind(theme.StaticReader(pal))
+			ui.Show(showOld.Get, func() {
+				View(st, val, palSig, Options{Key: "t3-ime-old"})
+			})
+			ui.Show(showNew.Get, func() {
+				View(st, val, palSig, Options{
+					Key:             "t3-ime-new",
+					OnComposeChange: func(p string) { gen2Events = append(gen2Events, p) },
 				})
 			})
 		}, 360, 200)

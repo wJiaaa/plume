@@ -122,11 +122,11 @@ func buildPreviewLocalConfirmLayer(m locales.Messages, st *State, r ui.Reader[th
 			card.Children(func() {
 				ui.Text(m.SettingsMotionPreviewConfirmTitle()).Style(
 					s.FontSize(13), s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					s.TextColor(s.Palette.Text),
 				)
 				ui.Text(m.SettingsMotionPreviewConfirmDesc()).Style(
 					s.FontSize(11.5), s.LineHeight(1.45),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					s.TextColor(s.Palette.TextMuted),
 				)
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Margin(2, 0, 0, 0)).Children(func() {
 					action.Button(action.ButtonSpec{

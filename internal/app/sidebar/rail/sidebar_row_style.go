@@ -256,7 +256,6 @@ func (a *view) buildSidebarRowTrailing(
 	selected, collapsed bool, dec pluginsurface.SessionRowDecoration, reduced bool,
 	now time.Time, r ui.Reader[theme.Palette], m locales.Messages,
 ) {
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	if len(opts.children) > 0 && collapsed {
 		sidebarsess.BuildThreadFoldedBadge(a.app, a.host.Sessions, opts.children, reduced)
 	}
@@ -288,13 +287,13 @@ func (a *view) buildSidebarRowTrailing(
 		ui.Box().Key(rowKey+"-draft").Style(
 			s.Width(14), s.Height(14), s.NoShrink(true), s.Justify(s.Center), s.Align(s.Center),
 		).Label(tip).Tooltip(tip).Children(func() {
-			ui.Icon(icons.PenLine).Style(s.Width(13), s.Height(13), s.TextColor(inkMuted))
+			ui.Icon(icons.PenLine).Style(s.Width(13), s.Height(13), s.TextColor(s.Palette.TextMuted))
 		})
 	} else if (!dec.Active || !dec.HideUpdatedAt) && summary.UpdatedAt > 0 {
 		at := time.UnixMilli(summary.UpdatedAt)
 		ui.Text(kit.SessionAgeFor(m, at, now)).Style(
 			s.FontSize(12), s.LineHeight(1.2), s.FontFeatures("tnum"),
-			s.TextColor(inkMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
+			s.TextColor(s.Palette.TextMuted), s.Margin(0, 0, 0, 4), s.SingleLine(true), s.NoShrink(true),
 		).Tooltip(sidebarsess.SessionExactTime(at))
 	}
 }

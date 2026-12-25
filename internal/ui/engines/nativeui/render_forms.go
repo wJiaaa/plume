@@ -68,7 +68,6 @@ func optionsFingerprint(opts []optionItem) string {
 }
 
 func (r *renderCtx) renderInput(n *ResolvedNode) {
-	pal := r.reader()
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "input")
 	lblFn := func() string { return propString(readNode().Props, "label", "title") }
@@ -88,7 +87,7 @@ func (r *renderCtx) renderInput(n *ResolvedNode) {
 			ui.Text(lblFn).Style(
 				s.FontSize(theme.FontSmall),
 				s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		ui.DynamicOn(keyFn, func(sk inputStructKey) {
@@ -151,7 +150,7 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 			ui.Text(lblFn).Style(
 				s.FontSize(theme.FontSmall),
 				s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		ui.DynamicOn(keyFn, func(sk optionsStructKey) {
@@ -224,7 +223,6 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 				},
 			})
 			if !disabled && len(opts) > 0 {
-				inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
 				accentCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })
 				ui.Show(openSig, func() {
 					ui.Column().Key(key+"-menu").Style(
@@ -260,7 +258,7 @@ func (r *renderCtx) renderSelect(n *ResolvedNode) {
 								},
 								Children: func(primitive.InteractiveState) {
 									ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-										ui.Text(item.Label).Style(s.FontSize(theme.FontControl), s.TextColor(inkCol), s.SingleLine(true))
+										ui.Text(item.Label).Style(s.FontSize(theme.FontControl), s.TextColor(s.Palette.Text), s.SingleLine(true))
 										ui.Show(isSelected, func() {
 											ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(accentCol), s.NoShrink(true))
 										})
@@ -320,7 +318,7 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 			ui.Text(lblFn).Style(
 				s.FontSize(theme.FontSmall),
 				s.FontWeight(theme.WeightMedium),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		})
 		ui.DynamicOn(keyFn, func(sk optionsStructKey) {
@@ -429,7 +427,6 @@ func (r *renderCtx) renderChoice(n *ResolvedNode) {
 }
 
 func (r *renderCtx) renderToggle(n *ResolvedNode) {
-	pal := r.reader()
 	readNode := r.nodeReader(n)
 	key := r.nodeKey(n, "toggle")
 	lblFn := func() string { return propString(readNode().Props, "label", "title") }
@@ -473,7 +470,7 @@ func (r *renderCtx) renderToggle(n *ResolvedNode) {
 				ui.Show(func() bool { return lblFn() != "" }, func() {
 					ui.Text(lblFn).Style(
 						s.FontSize(theme.FontControl),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })),
+						s.TextColor(s.Palette.Text),
 						s.Grow(1),
 						s.MinWidth(0),
 					)

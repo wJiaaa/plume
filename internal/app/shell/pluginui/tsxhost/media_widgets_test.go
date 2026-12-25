@@ -133,7 +133,6 @@ export default function MediaGestureView() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
 		theme.Bind(pal)
 		theme.BindPointerCursor(ui.NewSignal(true))
-		theme.ApplyContext(pal.Peek())
 		ctrl.Render(spec, true)
 	}, 640, 320)
 	defer tt.Close()

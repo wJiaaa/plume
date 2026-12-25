@@ -521,7 +521,7 @@ func (a *view) buildDisplayMathBlock(tex string, pal ui.Reader[theme.Palette], k
 		buildCenteredHScroll("", 0, 2, 0, func() {
 			ui.Text(tex).Style(
 				s.Font("monospace"), s.FontSize(theme.FontSmall),
-				s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 				s.NoWrap(true),
 			).Selectable()
 		})

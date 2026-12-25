@@ -72,9 +72,8 @@ func TestElicitationSharesSingleApprovalFloatSlotAndProbe(t *testing.T) {
 	p := kit.PlumePalette(false, s.Hex("#339cff"), 0)
 	msgs := locales.In("zh-Hans")
 	tt := ui.NewTester(func() {
-		theme.With(p, func() {
-			v.buildApprovalBannerFor(cp)
-		})
+		theme.Bind(theme.StaticReader(p))
+		v.buildApprovalBannerFor(cp)
 	}, 760, 560)
 	defer tt.Close()
 	tt.SetLocale("zh-Hans")
@@ -152,9 +151,8 @@ func TestElicitationDeclineAndCancelSettleOnce(t *testing.T) {
 			msgs := locales.In("zh-Hans")
 
 			tt := ui.NewTester(func() {
-				theme.With(p, func() {
-					v.buildApprovalBannerFor(cp)
-				})
+				theme.Bind(theme.StaticReader(p))
+				v.buildApprovalBannerFor(cp)
 			}, 720, 420)
 			defer tt.Close()
 			tt.SetLocale("zh-Hans")

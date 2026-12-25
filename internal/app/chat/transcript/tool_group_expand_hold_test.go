@@ -102,7 +102,6 @@ func setupToolExpandHoldPane(t *testing.T, id string, historyRounds int, withThi
 	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 920, viewH)
@@ -343,7 +342,6 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
 	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
 	tt := ui.NewTester(func() {
-		theme.ApplyContextWithFont(p, "")
 		theme.Bind(ui.NewSignal(p))
 		BuildChatPaneFor(a, host, cp)
 	}, 1000, 760)

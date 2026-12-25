@@ -131,42 +131,41 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tt := ui.NewTester(func() {
 		probes.ctx = ui.Current()
-		theme.With(pal, func() {
-			mainWin := a.MainWindow()
-			primaryPS := mainWin.EnsurePane(a.PrimaryPane())
-			ovSig := mainWin.OverlaySignals()
-			paneSig := primaryPS.PaneSignals()
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				// 锚点占位盒，供模型菜单与上下文弹层就地定位。
-				ui.Box().Key("anchor-model-btn").Ref(&primaryPS.Pane.ModelBtnHandle).Style(s.Position(s.Absolute), s.Left(240), s.Top(620), s.Width(120), s.Height(28))
-				ui.Box().Key("anchor-ctx-btn").Ref(&primaryPS.Pane.ContextBtnHandle).Style(s.Position(s.Absolute), s.Left(420), s.Top(620), s.Width(28), s.Height(28))
+		theme.Bind(theme.StaticReader(pal))
+		mainWin := a.MainWindow()
+		primaryPS := mainWin.EnsurePane(a.PrimaryPane())
+		ovSig := mainWin.OverlaySignals()
+		paneSig := primaryPS.PaneSignals()
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			// 锚点占位盒，供模型菜单与上下文弹层就地定位。
+			ui.Box().Key("anchor-model-btn").Ref(&primaryPS.Pane.ModelBtnHandle).Style(s.Position(s.Absolute), s.Left(240), s.Top(620), s.Width(120), s.Height(28))
+			ui.Box().Key("anchor-ctx-btn").Ref(&primaryPS.Pane.ContextBtnHandle).Style(s.Position(s.Absolute), s.Left(420), s.Top(620), s.Width(28), s.Height(28))
 
-				// 真实全局浮层树（含细粒度信号桥接、ModelMenu、CmdK、ConfirmDialogs、ContextPopover、EnvCard、SidebarHoverCard）。
-				deskoverlays.BuildGlobalOverlaysLive(&a.App, &a.desktop.overlays, nil)
+			// 真实全局浮层树（含细粒度信号桥接、ModelMenu、CmdK、ConfirmDialogs、ContextPopover、EnvCard、SidebarHoverCard）。
+			deskoverlays.BuildGlobalOverlaysLive(&a.App, &a.desktop.overlays, nil)
 
-				// 独立细粒度槽位探针：验证各窗口级与窗格级细粒度信号互不串扰唤醒。
-				ui.Show(ovSig.CmdKOpen.Get, func() {
-					probes.cmdKOuterRebuilds++
-				})
-				ui.Show(paneSig.ContextMenuOpen.Get, func() {
-					probes.contextShellBuilds++
-				})
-				ui.Show(func() bool { return ovSig.RevertConfirm.Get() != nil }, func() {
-					probes.confirmRevert++
-				})
-				ui.Show(func() bool { return ovSig.RetryConfirm.Get() != nil }, func() {
-					probes.confirmRetry++
-				})
-				ui.Show(func() bool {
-					_ = mainWin.EnvCard.Version()
-					_ = ovSig.EnvCardOverlayOpen.Get()
-					return mainWin.EnvCard.HasOpenOverlay()
-				}, func() {
-					probes.envCardShellBuilds++
-				})
-				ui.Show(paneSig.ModelMenuOpen.Get, func() {
-					probes.modelMenuCardMounts++
-				})
+			// 独立细粒度槽位探针：验证各窗口级与窗格级细粒度信号互不串扰唤醒。
+			ui.Show(ovSig.CmdKOpen.Get, func() {
+				probes.cmdKOuterRebuilds++
+			})
+			ui.Show(paneSig.ContextMenuOpen.Get, func() {
+				probes.contextShellBuilds++
+			})
+			ui.Show(func() bool { return ovSig.RevertConfirm.Get() != nil }, func() {
+				probes.confirmRevert++
+			})
+			ui.Show(func() bool { return ovSig.RetryConfirm.Get() != nil }, func() {
+				probes.confirmRetry++
+			})
+			ui.Show(func() bool {
+				_ = mainWin.EnvCard.Version()
+				_ = ovSig.EnvCardOverlayOpen.Get()
+				return mainWin.EnvCard.HasOpenOverlay()
+			}, func() {
+				probes.envCardShellBuilds++
+			})
+			ui.Show(paneSig.ModelMenuOpen.Get, func() {
+				probes.modelMenuCardMounts++
 			})
 		})
 	}, 1280, 760)

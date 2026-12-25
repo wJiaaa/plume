@@ -43,7 +43,6 @@ func pluginRowAttrs() []s.Attr {
 }
 
 func buildBuiltinPluginRow(m locales.Messages, st *State, host Host, item stateplugins.PluginOverview, topDivider bool) {
-	danger := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Danger })
 	id := item.ID
 	buildPluginItemShell(m, st, host, item, topDivider, "plugin-", s.Center, func() {
 		ui.DynamicOn(func() string {
@@ -54,7 +53,7 @@ func buildBuiltinPluginRow(m locales.Messages, st *State, host Host, item statep
 			return ""
 		}, func(reason string) {
 			if reason != "" {
-				ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(danger))
+				ui.Text(reason).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
 			}
 		})
 	}, true)
@@ -88,7 +87,6 @@ func buildPluginItemShell(
 	keyPrefix string, infoAlign s.Alignment, extraDetails func(), showAlwaysOn bool,
 ) {
 	canOpenDetail := pluginCanOpenDetail(item, host)
-	inkMuted := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })
 	id := item.ID
 
 	ui.Column().Key(keyPrefix + "item-" + item.ID).Style(pluginEntryAttrs(topDivider)...).Children(func() {
@@ -111,7 +109,7 @@ func buildPluginItemShell(
 						buildPluginTitleLine(m, cur)
 					})
 					if desc := strings.TrimSpace(item.Desc); desc != "" {
-						ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
+						ui.Text(desc).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(s.Palette.TextMuted))
 					}
 					if extraDetails != nil {
 						extraDetails()
@@ -211,7 +209,7 @@ func buildPluginIconBadge(item stateplugins.PluginOverview, boxSize, brandSize, 
 		if icon == nil {
 			icon = icons.Box
 		}
-		ui.Icon(icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		ui.Icon(icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(s.Palette.TextMuted))
 	})
 }
 
@@ -264,7 +262,7 @@ func makePluginDiagKey(item stateplugins.PluginOverview) pluginDiagKey {
 func buildPluginTitleLine(m locales.Messages, item stateplugins.PluginOverview) {
 	r := theme.Reader()
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6), s.Wrap(true)).Children(func() {
-		ui.Text(item.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
+		ui.Text(item.Name).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(s.Palette.Text))
 		if ver := strings.TrimSpace(item.Version); ver != "" {
 			if !strings.HasPrefix(ver, "v") {
 				ver = "v" + ver
@@ -361,7 +359,7 @@ func buildExternalDiagnosticLine(m locales.Messages, item stateplugins.PluginOve
 			ui.Text(explanation).Style(
 				s.FontSize(theme.FontCaption),
 				s.LineHeight(1.4),
-				s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				s.TextColor(s.Palette.TextMuted),
 			)
 		}
 	})

@@ -52,29 +52,28 @@ func TestPopoverRightPlacementNoNegativeYShiftAndZeroFrameJump(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(80, 40)).Children(func() {
-				ui.ButtonBase().Key("more-btn").Style(s.Width(28), s.Height(28)).Label("更多").Ref(&anchor)
-			})
-			Popover(PopoverSpec{
-				Key:       "zero-shift-right",
-				Open:      open.Get,
-				Anchor:    anchor,
-				Placement: PlacementRight,
-				Align:     AlignStart,
-				Width:     PopoverWidthCompact,
-				Surface:   SurfaceMenu,
-				Label:     func() string { return "右侧菜单" },
-				OnClose:   func() { open.Set(false) },
-				OnCard: func(card ui.Element) {
-					cardEl = card
-				},
-				Body: func(_ ui.Element) {
-					MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
-					MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "重命名" }})
-				},
-			})
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(80, 40)).Children(func() {
+			ui.ButtonBase().Key("more-btn").Style(s.Width(28), s.Height(28)).Label("更多").Ref(&anchor)
+		})
+		Popover(PopoverSpec{
+			Key:       "zero-shift-right",
+			Open:      open.Get,
+			Anchor:    anchor,
+			Placement: PlacementRight,
+			Align:     AlignStart,
+			Width:     PopoverWidthCompact,
+			Surface:   SurfaceMenu,
+			Label:     func() string { return "右侧菜单" },
+			OnClose:   func() { open.Set(false) },
+			OnCard: func(card ui.Element) {
+				cardEl = card
+			},
+			Body: func(_ ui.Element) {
+				MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
+				MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "重命名" }})
+			},
 		})
 	}, 520, 360)
 	defer tt.Close()
@@ -115,27 +114,26 @@ func TestPopoverEnterActuallyFadesInFromTransparent(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(s.Hex("#182026")))
-		theme.With(p, func() {
-			ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40)).Children(func() {
-				ui.ButtonBase().Key("trigger").Style(s.Width(32), s.Height(28)).Label("打开").Ref(&anchor)
-			})
-			Popover(PopoverSpec{
-				Key:       "enter-fade-pop",
-				Open:      open.Get,
-				Anchor:    anchor,
-				Placement: PlacementRight,
-				Align:     AlignStart,
-				Width:     PopoverWidthCompact,
-				Surface:   SurfaceMenu,
-				Label:     func() string { return "淡入菜单" },
-				OnClose:   func() { open.Set(false) },
-				OnCard:    func(card ui.Element) { cardEl = card },
-				Body: func(_ ui.Element) {
-					MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
-					MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "重命名" }})
-				},
-			})
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40)).Children(func() {
+			ui.ButtonBase().Key("trigger").Style(s.Width(32), s.Height(28)).Label("打开").Ref(&anchor)
+		})
+		Popover(PopoverSpec{
+			Key:       "enter-fade-pop",
+			Open:      open.Get,
+			Anchor:    anchor,
+			Placement: PlacementRight,
+			Align:     AlignStart,
+			Width:     PopoverWidthCompact,
+			Surface:   SurfaceMenu,
+			Label:     func() string { return "淡入菜单" },
+			OnClose:   func() { open.Set(false) },
+			OnCard:    func(card ui.Element) { cardEl = card },
+			Body: func(_ ui.Element) {
+				MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
+				MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "重命名" }})
+			},
 		})
 	}, 480, 320)
 	defer tt.Close()
@@ -177,38 +175,37 @@ func TestPopoverRightMenuZeroJitterWhenTriggerButtonClicked(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(80, 40)).Children(func() {
-				action.IconButton(action.IconSpec{
-					Key:         "row-more-btn",
-					Icon:        icons.MoreHorizontal,
-					Label:       func() string { return "会话操作" },
-					Size:        22,
-					IconSize:    13,
-					Active:      open.Get,
-					Expanded:    open.Get,
-					HasExpanded: true,
-					Ref:         &anchor,
-					OnClick:     func() { open.Set(!open.Peek()) },
-				})
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(80, 40)).Children(func() {
+			action.IconButton(action.IconSpec{
+				Key:         "row-more-btn",
+				Icon:        icons.MoreHorizontal,
+				Label:       func() string { return "会话操作" },
+				Size:        22,
+				IconSize:    13,
+				Active:      open.Get,
+				Expanded:    open.Get,
+				HasExpanded: true,
+				Ref:         &anchor,
+				OnClick:     func() { open.Set(!open.Peek()) },
 			})
-			Popover(PopoverSpec{
-				Key:       "no-jitter-right",
-				Open:      open.Get,
-				Anchor:    anchor,
-				Placement: PlacementRight,
-				Align:     AlignStart,
-				Width:     PopoverWidthCompact,
-				Surface:   SurfaceMenu,
-				Label:     func() string { return "会话操作菜单" },
-				OnClose:   func() { open.Set(false) },
-				OnCard:    func(card ui.Element) { cardEl = card },
-				Body: func(_ ui.Element) {
-					MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
-					MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "删除" }, Danger: true})
-				},
-			})
+		})
+		Popover(PopoverSpec{
+			Key:       "no-jitter-right",
+			Open:      open.Get,
+			Anchor:    anchor,
+			Placement: PlacementRight,
+			Align:     AlignStart,
+			Width:     PopoverWidthCompact,
+			Surface:   SurfaceMenu,
+			Label:     func() string { return "会话操作菜单" },
+			OnClose:   func() { open.Set(false) },
+			OnCard:    func(card ui.Element) { cardEl = card },
+			Body: func(_ ui.Element) {
+				MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
+				MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "删除" }, Danger: true})
+			},
 		})
 	}, 520, 360)
 	defer tt.Close()
@@ -257,21 +254,20 @@ func TestModalDialogUsesOverlayDialogMotionAndPreservesExit(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		c := ui.Current()
+		theme.Bind(theme.StaticReader(p))
 		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill))
-			ui.Show(open.Get, func() {
-				ModalDialog(ModalDialogSpec{
-					DialogKey: "unified-motion-dlg",
-					Label:     func() string { return "统一动效弹窗" },
-					Width:     320,
-					OnClose:   func() { open.Set(false) },
-					Body: func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
-							ui.Text("确认执行此操作").Style(s.FontSize(14), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
-						})
-					},
-				})
+		ui.Box().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill))
+		ui.Show(open.Get, func() {
+			ModalDialog(ModalDialogSpec{
+				DialogKey: "unified-motion-dlg",
+				Label:     func() string { return "统一动效弹窗" },
+				Width:     320,
+				OnClose:   func() { open.Set(false) },
+				Body: func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(16)).Children(func() {
+						ui.Text("确认执行此操作").Style(s.FontSize(14), s.FontWeight(theme.WeightSemibold), s.TextColor(p.Ink))
+					})
+				},
 			})
 		})
 	}, 480, 320)
