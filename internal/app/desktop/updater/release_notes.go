@@ -20,6 +20,12 @@ var embeddedReleaseNotes = map[string]string{
 - **拖一拖、点一点就有结果**：改滑杆、打勾、选选项，相关的数字、表格和曲线马上跟着变；图表可以点选查看每个点的数值。改过的内容会保存，下次打开还在，复制时也按改过的内容复制。
 - **随时可以关**：不需要时，在「设置 › 常规」里关闭「智能界面」。新开的对话效果最好。
 
+### 对话交互、流式动效与模型适配
+- **审批与提问搬进消息流底部**：工具审批、多题提问、计划确认和连接器表单不再弹窗打断，直接在对话底部操作；审批卡支持分体下拉选项、长代码改动就地展收和填写备注，提问卡支持多题向导、字母快捷键和自由输入，滚离时底部胶囊可一键回跳。
+- **流式跟底更顺滑，首条消息秒出标题**：重做主对话流式跟底、首帧入场与步骤落定等微动效，边生成边滚动不再发飘或滞后；发出第一条消息即刻生成初始标题并平滑显影（自动过滤图片和附件占位标记）；回复操作栏右侧直接显示耗时、Token、缓存命中率与估算费用，悬停可看明细。
+- **拍档群聊与关联会话状态更准**：修复群聊回复极快结束卡住、晚到整段蹦出及误播上轮内容的问题；环境区的关联会话与分叉会话统一显示准确的实时与结束状态。
+- **多厂商模型自愈与插件工具优化**：增强多厂商模型协议适配、缓存路由和参数报错自动降级重试；工具改为统一按需搜索与调用，插件工具卡片自动识别展示。
+
 ### 三端界面统一，动画更稳
 - **顶部合成一条**：Mac、Windows、Linux 的主窗口、拍档群聊和独立窗口，顶部都合成同一条窄栏。标题、更新按钮、面板标签和面板开关排在一行，不再占两层高度，也不再互相遮挡。
 - **不再碰到系统按钮**：Windows 和 Linux 上收起侧栏、拖窄面板时，标签和按钮会给最小化、最大化、关闭让出位置；Windows 窗口最大化后，按钮图标会换成「还原」。
@@ -34,6 +40,12 @@ var embeddedReleaseNotes = map[string]string{
 - **Replies you can use, not just read**: Ask about trends, comparisons, checklists, steps, trips, quizzes, or conversions and the reply shows live charts, checklists, and calculators. They appear as the reply is written and work before it is finished.
 - **Adjust and see the result**: Move a slider, tick a box, or pick an option and the related numbers, tables, and curves update at once; select any point on a chart to read its value. Your changes are saved, are still there next time, and are what you get when you copy.
 - **Easy to turn off**: Switch off **Intelligent UI** under **Settings › General** if you don't want it. It works best in a new chat.
+
+### Inline Approvals, Smoother Streaming & Model Fixes
+- **Approvals and questions right in the chat stream**: Tool approvals, multi-question prompts, plan confirmations, and connector forms now appear inline at the bottom of the chat instead of interrupting in popups. Approval cards offer a split dropdown, inline expand/collapse for long diffs, and custom notes; question cards support multi-step wizards, letter shortcuts, and free text, with a jump-back pill when scrolled away.
+- **Smoother streaming, instant titles & inline turn stats**: Reworked live scroll-following, first-frame entrance, and step transitions so streaming stays steady without lag. The first message immediately sets an initial title with a smooth reveal (stripping image and attachment placeholders), and turn duration, tokens, cache hit rate, and estimated cost now sit inline beside message actions with full breakdowns on hover.
+- **More reliable Partners group chats & linked sessions**: Fixed group-chat replies getting stuck after ultra-fast turns, popping in all at once on late arrival, or replaying the previous reply; linked and forked sessions in the environment card now always show accurate live and final statuses.
+- **Broader provider recovery & unified on-demand tools**: Improved multi-provider protocol handling, cache routing, and automatic parameter fallback on runtime errors; unified on-demand tool discovery and calls so plugin tool cards render consistently.
 
 ### One Consistent Top Bar, Smoother Motion
 - **A single top bar everywhere**: The main window, Partners group chats, and separate windows now share one slim top bar on Mac, Windows, and Linux. Titles, the update button, panel tabs, and the panel toggle sit on one row instead of two, and no longer cover each other.
