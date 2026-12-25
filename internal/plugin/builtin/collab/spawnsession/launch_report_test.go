@@ -408,10 +408,7 @@ func TestTurnFinishedStatusUpdateAndAutoArchive(t *testing.T) {
 			}
 		}),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionPeer, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
-			if req.Action == "list" {
-				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"items":[]}`)}, nil
-			}
-			t.Errorf("turn.finished must not invoke sessions.peer/%s", req.Action)
+			t.Errorf("spawnsession must not invoke sessions.peer/%s", req.Action)
 			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unexpected peer call")
 		}),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionsWrite, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {

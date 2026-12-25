@@ -93,14 +93,18 @@ func (s *spawnService) handleSessionLive(ctx context.Context, frame pluginapi.Se
 	switch {
 	case frame.WaitingCount > 0:
 		s.updateLinkStatusWaitingAndRefresh(ctx, host, sid, "waiting", true)
+		s.refreshForkOriginOnLive(ctx, host, sid, "waiting")
 	case frame.Running:
 		s.updateLinkStatusWaitingAndRefresh(ctx, host, sid, "running", false)
+		s.refreshForkOriginOnLive(ctx, host, sid, "running")
 	case frame.Done:
 		s.updateLinkStatusWaitingAndRefresh(ctx, host, sid, "done", false)
+		s.refreshForkOriginOnLive(ctx, host, sid, "idle")
 	default:
 		// FinishSession 帧在激活窗格、失败或自动归档路径下可能携带 Running=false/Done=false，
 		// 仅在链路仍滞留 running/waiting 时主动收敛为 done 并清除 WaitingApproval，不覆写已确立的终态。
 		s.convergeStaleRunningLinkAndRefresh(ctx, host, sid)
+		s.refreshForkOriginOnLive(ctx, host, sid, "idle")
 	}
 	return nil
 }
@@ -147,10 +151,24 @@ func (s *spawnService) handleSessionRemoved(ctx context.Context, host *pluginsdk
 		}
 	}
 	delete(s.mountedEnv, sid)
+	delete(s.envPublished, sid)
 	delete(s.publishedWorktre, sid)
 	if link, ok := s.links[sid]; ok {
 		originID = link.OriginSessionID
 		delete(s.links, sid)
+	}
+	if forkOrigin, ok := s.forkOriginByChild[sid]; ok {
+		if originID == "" {
+			originID = forkOrigin
+		}
+		delete(s.forkOriginByChild, sid)
+	}
+	delete(s.forkCoarseStatus, sid)
+	for cid, parent := range s.forkOriginByChild {
+		if parent == sid {
+			delete(s.forkOriginByChild, cid)
+			delete(s.forkCoarseStatus, cid)
+		}
 	}
 	s.mu.Unlock()
 
@@ -174,8 +192,14 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 	if !p.Archived {
 		s.mu.Lock()
 		delete(s.sessionElig, sid)
+		_, inLinks := s.links[sid]
+		forkOrigin := s.forkOriginByChild[sid]
 		s.mu.Unlock()
-		s.updateLinkStatusAndRefresh(ctx, host, sid, "started")
+		if inLinks {
+			s.updateLinkStatusAndRefresh(ctx, host, sid, "started")
+		} else if forkOrigin != "" {
+			_ = s.publishEnvironmentSection(ctx, host, forkOrigin)
+		}
 		return nil
 	}
 	s.cancelOffersForSession(sid)
@@ -192,6 +216,9 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 		link.WaitingApproval = false
 		s.links[sid] = link
 		originID = link.OriginSessionID
+	} else if forkOrigin := s.forkOriginByChild[sid]; forkOrigin != "" {
+		originID = forkOrigin
+		s.forkCoarseStatus[sid] = "idle"
 	}
 	s.mu.Unlock()
 
@@ -209,16 +236,20 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 // 迟到的 turn.started 不得将已进入待审批态的会话误回退为 running。
 func (s *spawnService) markLinkRunningOnTurnStarted(ctx context.Context, host *pluginsdk.Host, sid string) {
 	var originID string
+	var forkOrigin string
 	changed := false
 	s.mu.Lock()
-	if link, ok := s.links[sid]; ok && !(link.Status == "waiting" && link.WaitingApproval) {
-		if link.Status != "running" || link.WaitingApproval {
+	if link, ok := s.links[sid]; ok {
+		if !(link.Status == "waiting" && link.WaitingApproval) && (link.Status != "running" || link.WaitingApproval) {
 			link.Status = "running"
 			link.WaitingApproval = false
 			s.links[sid] = link
 			originID = link.OriginSessionID
 			changed = true
 		}
+	} else if fo := s.forkOriginByChild[sid]; fo != "" && s.forkCoarseStatus[sid] != "waiting" {
+		s.forkCoarseStatus[sid] = "running"
+		forkOrigin = fo
 	}
 	s.mu.Unlock()
 
@@ -227,6 +258,10 @@ func (s *spawnService) markLinkRunningOnTurnStarted(ctx context.Context, host *p
 			s.refreshSessionSurfaces(ctx, host, originID)
 		}
 		s.refreshLinkMountedCards(ctx, host, sid)
+		return
+	}
+	if forkOrigin != "" {
+		_ = s.publishEnvironmentSection(ctx, host, forkOrigin)
 	}
 }
 
@@ -330,4 +365,48 @@ func (s *spawnService) recordTurnStart(sid, turnID string) {
 		}
 	}
 	s.mu.Unlock()
+}
+
+func (s *spawnService) refreshForkOriginOnLive(ctx context.Context, host *pluginsdk.Host, sid, coarse string) {
+	var forkOrigin string
+	s.mu.Lock()
+	if _, inLinks := s.links[sid]; !inLinks {
+		if fo := s.forkOriginByChild[sid]; fo != "" && s.forkCoarseStatus[sid] != coarse {
+			s.forkCoarseStatus[sid] = coarse
+			forkOrigin = fo
+		}
+	}
+	s.mu.Unlock()
+	if forkOrigin != "" {
+		_ = s.publishEnvironmentSection(ctx, host, forkOrigin)
+	}
+}
+
+func (s *spawnService) refreshForkOriginOnTurnFinished(ctx context.Context, host *pluginsdk.Host, sid string) {
+	var forkOrigin string
+	s.mu.Lock()
+	if fo := s.forkOriginByChild[sid]; fo != "" {
+		s.forkCoarseStatus[sid] = "idle"
+		forkOrigin = fo
+	}
+	s.mu.Unlock()
+	if forkOrigin != "" {
+		_ = s.publishEnvironmentSection(ctx, host, forkOrigin)
+	}
+}
+
+func parseCanonicalStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "running", "waiting", "done", "stopped", "failed", "archived", "started":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
+func listedEntryStatus(entry listedSessionEntry) string {
+	if entry.Archived {
+		return "archived"
+	}
+	return parseCanonicalStatus(entry.Status)
 }

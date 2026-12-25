@@ -159,18 +159,9 @@ func (h *sessionHandler) readList(ctx context.Context, req capgate.Request) (jso
 		filtered = append(filtered, s)
 	}
 	total := len(filtered)
-	page := make([]json.RawMessage, 0, min(limit, max(0, total-offset)))
-	usedBytes := sessMessagesHeaderReserve
-	for i := offset; i < total && len(page) < limit; i++ {
-		item, mErr := json.Marshal(filtered[i])
-		if mErr != nil {
-			return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode session summary")
-		}
-		if len(page) > 0 && usedBytes+len(item)+1 > sessMessagesPageByteBudget {
-			break
-		}
-		page = append(page, json.RawMessage(item))
-		usedBytes += len(item) + 1
+	page, err := h.buildSessionListPage(ctx, store, filtered, offset, limit)
+	if err != nil {
+		return nil, err
 	}
 	nextOffset := offset + len(page)
 	return capimpl.MarshalJSON(map[string]any{
@@ -196,9 +187,11 @@ type sessionGetDetail struct {
 	TurnCause         string   `json:"turnCause,omitempty"`
 	WorktreeSupported *bool    `json:"worktreeSupported,omitempty"`
 	PlanMode          bool     `json:"planMode,omitempty"`
+	Status            string   `json:"status,omitempty"`
 	Running           bool     `json:"running,omitempty"`
 	WaitingApproval   bool     `json:"waitingApproval,omitempty"`
 	SubsessionsBusy   bool     `json:"subsessionsBusy,omitempty"`
+	StopReason        string   `json:"stopReason,omitempty"`
 	LastError         string   `json:"lastError,omitempty"`
 	IsTopLevel        bool     `json:"isTopLevel"`
 }
@@ -235,6 +228,7 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 			detail.ApprovedPlanNotes = strings.TrimSpace(plan.Notes)
 		}
 	}
+	var stopReason session.TurnStopReason
 	if rec, cErr := store.Context(ctx, sid); cErr == nil {
 		detail.PlanMode = rec.PlanMode
 		if detail.ApprovedPlanBody == "" && len(rec.Compactions) > 0 {
@@ -245,8 +239,11 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 				detail.ApprovedPlanNotes = strings.TrimSpace(plan.Notes)
 			}
 		}
-		if rec.Stop != nil && strings.TrimSpace(rec.Stop.Error) != "" {
-			detail.LastError = clipSessionTextRunes(strings.TrimSpace(rec.Stop.Error), 512)
+		if rec.Stop != nil {
+			stopReason = rec.Stop.Reason
+			if strings.TrimSpace(rec.Stop.Error) != "" {
+				detail.LastError = clipSessionTextRunes(strings.TrimSpace(rec.Stop.Error), 512)
+			}
 		}
 	}
 	if h.deps.CauseTracker != nil {
@@ -256,14 +253,17 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 			detail.TurnCause = strings.TrimSpace(string(cause.By))
 		}
 	}
+	var live PeerLiveInfo
 	if h.deps.PeerOps != nil {
 		if statuses := h.deps.PeerOps.LiveStatuses(ctx, []string{sid}); len(statuses) > 0 {
-			st := statuses[sid]
-			detail.Running = st.Running
-			detail.WaitingApproval = st.WaitingApproval
-			detail.SubsessionsBusy = st.SubsessionsBusy
+			live = statuses[sid]
+			detail.Running = live.Running
+			detail.SubsessionsBusy = live.SubsessionsBusy
 		}
 	}
+	var resolvedStop session.TurnStopReason
+	detail.Status, detail.WaitingApproval, resolvedStop = deriveSessionStatus(sum, live, stopReason)
+	detail.StopReason = string(resolvedStop)
 	if h.deps.WorktreeOps != nil {
 		isGit := false
 		if cwd := strings.TrimSpace(sum.CWD); cwd != "" {

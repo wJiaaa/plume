@@ -694,3 +694,163 @@ func TestSessionLiveHubRealTimerChannelSync(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionReadListAndGetDeriveAuthoritativeStatus(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatalf("session.Open: %v", err)
+	}
+	defer store.Close()
+
+	create := func(title string) session.Summary {
+		t.Helper()
+		sum, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: title, TitleEdited: true})
+		if err != nil {
+			t.Fatalf("create %s: %v", title, err)
+		}
+		return sum
+	}
+	appendDoneTurn := func(sid string) {
+		t.Helper()
+		if err := store.Append(ctx, sid, llm.Message{
+			Role:      llm.RoleUser,
+			Content:   []llm.Content{{Type: "text", Text: "hi"}},
+			Timestamp: 1000,
+		}); err != nil {
+			t.Fatalf("append user %s: %v", sid, err)
+		}
+		if err := store.Append(ctx, sid, llm.Message{
+			Role:       llm.RoleAssistant,
+			Content:    []llm.Content{{Type: "text", Text: "done"}},
+			StopReason: llm.StopDone,
+			Timestamp:  2000,
+		}); err != nil {
+			t.Fatalf("append assistant %s: %v", sid, err)
+		}
+	}
+
+	sFresh := create("Fresh Empty")
+	sRunning := create("Active Running")
+	sWaiting := create("Waiting Approval")
+	sDoneStop := create("Native Harness Done")
+	sDoneExt := create("External Engine Done")
+	sStopped := create("Manually Stopped")
+	sFailedErr := create("Error Failed")
+	sFailedMax := create("Max Turns Failed")
+	sArchived := create("Archived Error")
+
+	appendDoneTurn(sDoneStop.ID)
+	if err := store.SetTurnStop(ctx, sDoneStop.ID, &session.TurnStop{Reason: session.StopReasonDone}); err != nil {
+		t.Fatal(err)
+	}
+	// 外部引擎正常完成不落 Stop，仅保留消息记录。
+	appendDoneTurn(sDoneExt.ID)
+	appendDoneTurn(sStopped.ID)
+	if err := store.SetTurnStop(ctx, sStopped.ID, &session.TurnStop{Reason: session.StopReasonAborted}); err != nil {
+		t.Fatal(err)
+	}
+	appendDoneTurn(sFailedErr.ID)
+	if err := store.SetTurnStop(ctx, sFailedErr.ID, &session.TurnStop{Reason: session.StopReasonError, Error: "upstream 500"}); err != nil {
+		t.Fatal(err)
+	}
+	appendDoneTurn(sFailedMax.ID)
+	if err := store.SetTurnStop(ctx, sFailedMax.ID, &session.TurnStop{Reason: session.StopReasonMaxTurns}); err != nil {
+		t.Fatal(err)
+	}
+	appendDoneTurn(sArchived.ID)
+	if err := store.SetTurnStop(ctx, sArchived.ID, &session.TurnStop{Reason: session.StopReasonError, Error: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.SetArchived(ctx, sArchived.ID, true); err != nil {
+		t.Fatal(err)
+	}
+
+	peerOps := &fakePeerOps{
+		liveByID: map[string]PeerLiveInfo{
+			sRunning.ID:  {Running: true},
+			sWaiting.ID:  {Running: true, WaitingApproval: true, WaitingReason: "shell"},
+			sArchived.ID: {Running: true},
+		},
+	}
+	router := capimpl.New(capimpl.Config{})
+	registerSessionHandlers(router, Deps{Store: store, PeerOps: peerOps})
+	caller := testSessCaller("plume.spawn-session")
+
+	rawList, err := invokeSess(t, router, caller, pluginapi.CapSessionsRead, "list", "", map[string]any{
+		"includeArchived": true,
+		"limit":           50,
+	})
+	if err != nil {
+		t.Fatalf("sessions.read/list failed: %v", err)
+	}
+	var listResp struct {
+		Sessions []struct {
+			ID              string `json:"id"`
+			Status          string `json:"status"`
+			Running         bool   `json:"running"`
+			WaitingApproval bool   `json:"waitingApproval"`
+			StopReason      string `json:"stopReason"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(rawList, &listResp); err != nil {
+		t.Fatalf("unmarshal list: %v", err)
+	}
+
+	type wantRow struct {
+		status     string
+		running    bool
+		waiting    bool
+		stopReason string
+	}
+	wants := map[string]wantRow{
+		sFresh.ID:     {status: "started"},
+		sRunning.ID:   {status: "running", running: true},
+		sWaiting.ID:   {status: "waiting", running: true, waiting: true},
+		sDoneStop.ID:  {status: "done", stopReason: "done"},
+		sDoneExt.ID:   {status: "done"},
+		sStopped.ID:   {status: "stopped", stopReason: "aborted"},
+		sFailedErr.ID: {status: "failed", stopReason: "error"},
+		sFailedMax.ID: {status: "failed", stopReason: "max_turns"},
+		sArchived.ID:  {status: "archived", running: true, stopReason: "error"},
+	}
+	seen := make(map[string]bool, len(wants))
+	for _, got := range listResp.Sessions {
+		w, ok := wants[got.ID]
+		if !ok {
+			continue
+		}
+		seen[got.ID] = true
+		if got.Status != w.status || got.Running != w.running || got.WaitingApproval != w.waiting || got.StopReason != w.stopReason {
+			t.Fatalf("list[%s] got=(status=%q running=%v waiting=%v stop=%q), want=%+v",
+				got.ID, got.Status, got.Running, got.WaitingApproval, got.StopReason, w)
+		}
+	}
+	if len(seen) != len(wants) {
+		t.Fatalf("list returned %d/%d expected sessions", len(seen), len(wants))
+	}
+
+	// sessions.read/get 必须与 list 给出完全一致的权威 status 与 stopReason。
+	for sid, w := range wants {
+		rawGet, err := invokeSess(t, router, caller, pluginapi.CapSessionsRead, "get", sid, map[string]any{"sessionId": sid})
+		if err != nil {
+			t.Fatalf("sessions.read/get(%s) failed: %v", sid, err)
+		}
+		var getResp struct {
+			Session struct {
+				Status          string `json:"status"`
+				Running         bool   `json:"running"`
+				WaitingApproval bool   `json:"waitingApproval"`
+				StopReason      string `json:"stopReason"`
+			} `json:"session"`
+		}
+		if err := json.Unmarshal(rawGet, &getResp); err != nil {
+			t.Fatalf("unmarshal get(%s): %v", sid, err)
+		}
+		g := getResp.Session
+		if g.Status != w.status || g.Running != w.running || g.WaitingApproval != w.waiting || g.StopReason != w.stopReason {
+			t.Fatalf("get[%s] got=(status=%q running=%v waiting=%v stop=%q), want=%+v",
+				sid, g.Status, g.Running, g.WaitingApproval, g.StopReason, w)
+		}
+	}
+}

@@ -1,4 +1,5 @@
-// sessions_ops.go 实现后台任务跟踪（bgjobs.track）、唤醒调度（wakeups.schedule）、父队列透传及协作队列/任务 DTO 辅助转换。
+// sessions_ops.go 实现后台任务跟踪（bgjobs.track）、唤醒调度（wakeups.schedule）、父队列透传、
+// 会话权威状态推导与列表页装配，以及协作队列/任务 DTO 辅助转换。
 package capext
 
 import (
@@ -526,4 +527,85 @@ func alignDeletedSnapshots(deletedIDs []string, snapByID map[string]DeletedSessi
 		}
 	}
 	return snaps
+}
+
+type sessionListEntry struct {
+	session.Summary
+	Status          string `json:"status,omitempty"`
+	Running         bool   `json:"running,omitempty"`
+	WaitingApproval bool   `json:"waitingApproval,omitempty"`
+	StopReason      string `json:"stopReason,omitempty"`
+}
+
+// deriveSessionStatus 按单一权威优先级（archived > waiting > running > 持久化停机原因 > 消息有无）推导会话状态。
+func deriveSessionStatus(sum session.Summary, live PeerLiveInfo, stopReason session.TurnStopReason) (string, bool, session.TurnStopReason) {
+	resolvedStop := session.TurnStopReason(strings.TrimSpace(string(stopReason)))
+	if sum.Archived {
+		return "archived", false, resolvedStop
+	}
+	if live.WaitingApproval {
+		return "waiting", true, resolvedStop
+	}
+	if live.Running {
+		return "running", false, resolvedStop
+	}
+	switch resolvedStop {
+	case session.StopReasonAborted:
+		return "stopped", false, resolvedStop
+	case session.StopReasonError, session.StopReasonMaxTurns, session.StopReasonStalled, session.StopReasonInterrupted:
+		return "failed", false, resolvedStop
+	case session.StopReasonDone:
+		return "done", false, resolvedStop
+	}
+	if sum.MessageCount > 0 {
+		return "done", false, resolvedStop
+	}
+	return "started", false, resolvedStop
+}
+
+func (h *sessionHandler) buildSessionListPage(
+	ctx context.Context,
+	store *session.Store,
+	filtered []session.Summary,
+	offset, limit int,
+) ([]json.RawMessage, error) {
+	total := len(filtered)
+	if offset >= total || limit <= 0 {
+		return []json.RawMessage{}, nil
+	}
+	end := min(total, offset+limit)
+	window := filtered[offset:end]
+	ids := make([]string, 0, len(window))
+	for _, s := range window {
+		ids = append(ids, s.ID)
+	}
+	// 停机原因查询失败不阻断会话列表返回，退化为按运行态与消息计数推导。
+	stopReasons, _ := store.TurnStopReasons(ctx, ids)
+	var liveMap map[string]PeerLiveInfo
+	if h.deps.PeerOps != nil {
+		liveMap = h.deps.PeerOps.LiveStatuses(ctx, ids)
+	}
+	page := make([]json.RawMessage, 0, len(window))
+	usedBytes := sessMessagesHeaderReserve
+	for _, sum := range window {
+		live := liveMap[sum.ID]
+		status, waiting, stopReason := deriveSessionStatus(sum, live, stopReasons[sum.ID])
+		entry := sessionListEntry{
+			Summary:         sum,
+			Status:          status,
+			Running:         live.Running,
+			WaitingApproval: waiting,
+			StopReason:      string(stopReason),
+		}
+		item, mErr := json.Marshal(entry)
+		if mErr != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode session summary")
+		}
+		if len(page) > 0 && usedBytes+len(item)+1 > sessMessagesPageByteBudget {
+			break
+		}
+		page = append(page, json.RawMessage(item))
+		usedBytes += len(item) + 1
+	}
+	return page, nil
 }

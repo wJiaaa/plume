@@ -193,13 +193,13 @@ func compareSpawnLinks(a, b SpawnLink) int {
 
 func linkStatusTone(status string) uischema.Tone {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "running", "working", "active":
+	case "running":
 		return uischema.ToneInfo
-	case "waiting", "waiting_approval":
+	case "waiting":
 		return uischema.ToneWarning
-	case "done", "completed":
+	case "done":
 		return uischema.ToneSuccess
-	case "failed", "error":
+	case "failed":
 		return uischema.ToneDanger
 	default:
 		return uischema.ToneNeutral

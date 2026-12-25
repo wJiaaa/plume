@@ -537,3 +537,64 @@ func TestForkResetsSessionPermissionViaRemapSeq(t *testing.T) {
 		t.Fatalf("同会话全量截断（len(remaining)==0）也必须保留 PermissionMode=bypass，got=%q", emptyTruncCtx.PermissionMode)
 	}
 }
+
+func TestTurnStopReasonsBatchReadAndCorruptContextTolerance(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+
+	sDone, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sAborted, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sErr, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sEmpty, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sCorrupt, err := st.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.SetTurnStop(ctx, sDone.ID, &TurnStop{Reason: StopReasonDone}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTurnStop(ctx, sAborted.ID, &TurnStop{Reason: StopReasonAborted}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTurnStop(ctx, sErr.ID, &TurnStop{Reason: StopReasonError, Error: "timeout"}); err != nil {
+		t.Fatal(err)
+	}
+	// 注入包含 "stop" 子串的损坏非 JSON 上下文，验证 json_valid 守卫不拖垮整批查询。
+	if err := st.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, execErr := rw.Execute(ctx, `UPDATE sessions SET context = '{"stop":broken' WHERE id = ?`, sCorrupt.ID)
+		return execErr
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.TurnStopReasons(ctx, []string{"", sDone.ID, sDone.ID, sAborted.ID, sErr.ID, sEmpty.ID, sCorrupt.ID})
+	if err != nil {
+		t.Fatalf("TurnStopReasons failed: %v", err)
+	}
+	if got[sDone.ID] != StopReasonDone || got[sAborted.ID] != StopReasonAborted || got[sErr.ID] != StopReasonError {
+		t.Fatalf("unexpected stop reasons: %+v", got)
+	}
+	if _, exists := got[sEmpty.ID]; exists {
+		t.Fatalf("empty context session must not appear in stop reasons: %+v", got)
+	}
+	if _, exists := got[sCorrupt.ID]; exists {
+		t.Fatalf("corrupt context session must be skipped cleanly: %+v", got)
+	}
+}

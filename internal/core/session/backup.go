@@ -1,4 +1,4 @@
-// backup.go 导出源库覆写保护哨兵错误，并封装会话导出/诊断树快照的原始表读取、关联检索与递归脱敏辅助。
+// backup.go 导出源库覆写保护哨兵错误，并封装会话导出/诊断树快照的原始表读取、关联检索、批量停机原因查询与递归脱敏辅助。
 package session
 
 import (
@@ -426,6 +426,56 @@ func inClauseArgs(items []string) (string, []any) {
 		args[i] = item
 	}
 	return strings.Join(ph, ","), args
+}
+
+// TurnStopReasons 经独立只读 WAL 句柄批量查询指定会话持久化的最近一轮停机原因（仅提取 context.stop.reason）。
+func (s *Store) TurnStopReasons(ctx context.Context, sessionIDs []string) (map[string]TurnStopReason, error) {
+	if s == nil || s.eng == nil || len(sessionIDs) == 0 {
+		return nil, nil
+	}
+	unique := make([]string, 0, len(sessionIDs))
+	seen := make(map[string]struct{}, len(sessionIDs))
+	for _, raw := range sessionIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	if len(unique) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]TurnStopReason, len(unique))
+	const batchSize = 400
+	for start := 0; start < len(unique); start += batchSize {
+		end := min(start+batchSize, len(unique))
+		ph, args := inClauseArgs(unique[start:end])
+		rows, err := s.eng.QueryRowsRO(
+			ctx,
+			`SELECT id, COALESCE(json_extract(context, '$.stop.reason'), '')
+			 FROM sessions
+			 WHERE id IN (`+ph+`)
+			   AND context IS NOT NULL
+			   AND context != ''
+			   AND INSTR(context, '"stop"') > 0
+			   AND json_valid(context)`,
+			args...,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for _, raw := range rows.Values {
+			row := sqlitedb.RowOf(raw)
+			if reason := TurnStopReason(strings.TrimSpace(row.String(1))); reason != "" {
+				out[row.String(0)] = reason
+			}
+		}
+	}
+	return out, nil
 }
 
 func redactSummary(sum Summary, homeDir string) Summary {

@@ -113,7 +113,6 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 			Status            string           `json:"status,omitempty"`
 			Archived          bool             `json:"archived,omitempty"`
 			ParentID          string           `json:"parentId,omitempty"`
-			ParentSessionID   string           `json:"parentSessionId,omitempty"`
 			Owner             string           `json:"owner,omitempty"`
 			Kind              string           `json:"kind,omitempty"`
 			IsTopLevel        *bool            `json:"isTopLevel,omitempty"`
@@ -123,7 +122,6 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 			CanAutoSpawn      *bool            `json:"canAutoSpawn,omitempty"`
 			WorktreeSupported *bool            `json:"worktreeSupported,omitempty"`
 			SpawnedFromMeta   *spawnedFromWire `json:"spawnedFromMeta,omitempty"`
-			SpawnedFrom       *spawnedFromWire `json:"spawnedFrom,omitempty"`
 		} `json:"session"`
 	}
 	if err := json.Unmarshal(res.Data, &env); err != nil {
@@ -137,7 +135,7 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 		ProjectID:         strings.TrimSpace(got.ProjectID),
 		Status:            strings.TrimSpace(got.Status),
 		Archived:          got.Archived,
-		ParentSessionID:   firstNonEmpty(got.ParentID, got.ParentSessionID),
+		ParentSessionID:   strings.TrimSpace(got.ParentID),
 		Owner:             strings.TrimSpace(got.Owner),
 		Kind:              strings.TrimSpace(got.Kind),
 		IsTopLevel:        got.IsTopLevel,
@@ -157,11 +155,7 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 		archived: meta.Archived,
 	}
 	s.mu.Unlock()
-	sf := got.SpawnedFromMeta
-	if sf == nil {
-		sf = got.SpawnedFrom
-	}
-	if sf != nil {
+	if sf := got.SpawnedFromMeta; sf != nil {
 		meta.OriginID = strings.TrimSpace(sf.SessionID)
 		meta.SpawnName = strings.TrimSpace(sf.Name)
 		meta.ReportBack = sf.ReportBack
@@ -304,6 +298,9 @@ func (s *spawnService) launchSpawnedSession(
 
 	s.mu.Lock()
 	s.links[childID] = link
+	if tid := strings.TrimSpace(resp.TurnID); tid != "" {
+		s.activeTurnID[childID] = tid
+	}
 	if spec.ProposalID != "" {
 		s.startedByProposal[spec.ProposalID] = childID
 	}
