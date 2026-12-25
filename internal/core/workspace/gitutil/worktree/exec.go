@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"plume/internal/core/workspace/gitutil"
+	"plume/internal/infra/platform"
 )
 
 const (
@@ -66,6 +67,12 @@ func SupportsMergeTreeVersion(major, minor int) bool {
 	return major > 2 || (major == 2 && minor >= 38)
 }
 
+func buildGitVersionCommand(runCtx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(runCtx, "git", "--version")
+	platform.ConfigureProcessGroup(cmd)
+	return cmd
+}
+
 func detectGitVersion(ctx context.Context, override string) (major, minor, patch int, raw string, ok bool) {
 	if strings.TrimSpace(override) != "" {
 		maj, minV, pat, parsed := ParseGitVersion(override)
@@ -76,7 +83,7 @@ func detectGitVersion(ctx context.Context, override string) (major, minor, patch
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, "git", "--version").CombinedOutput()
+	out, err := buildGitVersionCommand(runCtx).CombinedOutput()
 	raw = strings.TrimSpace(string(out))
 	if err != nil {
 		return 0, 0, 0, raw, false

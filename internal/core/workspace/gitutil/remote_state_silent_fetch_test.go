@@ -118,3 +118,13 @@ func TestSilentFetchTrackerThrottleBackoffCancelAndSingleFlight(t *testing.T) {
 		t.Fatalf("单飞应只执行 1 次真实 fetch，got=%d", sfCalls.Load())
 	}
 }
+
+func TestBuildGitRemoteCommandConfiguresProcessGroup(t *testing.T) {
+	cmd := buildGitRemoteCommand(context.Background(), t.TempDir(), []string{"fetch"})
+	if cmd.SysProcAttr == nil {
+		t.Fatal("git 远端命令必须通过 platform.ConfigureProcessGroup 初始化 SysProcAttr（隐藏 Windows 控制台与进程组隔离）")
+	}
+	if cmd.Cancel == nil || cmd.WaitDelay <= 0 {
+		t.Fatalf("git 远端命令必须配置进程树 Cancel 与 WaitDelay：cancel=%v waitDelay=%v", cmd.Cancel != nil, cmd.WaitDelay)
+	}
+}

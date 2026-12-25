@@ -239,3 +239,13 @@ func TestFileToolsRejectVirtualMediaURI(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildRipgrepCommandConfiguresProcessGroup(t *testing.T) {
+	cmd := buildRipgrepCommand(context.Background(), "rg", []string{"--version"})
+	if cmd.SysProcAttr == nil {
+		t.Fatal("ripgrep 子进程必须通过 platform.ConfigureProcessGroup 初始化 SysProcAttr（隐藏 Windows 控制台与进程组隔离）")
+	}
+	if cmd.Cancel == nil || cmd.WaitDelay <= 0 {
+		t.Fatalf("ripgrep 子进程必须配置进程树 Cancel 与 WaitDelay：cancel=%v waitDelay=%v", cmd.Cancel != nil, cmd.WaitDelay)
+	}
+}

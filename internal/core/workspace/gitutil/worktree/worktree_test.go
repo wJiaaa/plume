@@ -419,3 +419,13 @@ func TestAutoCleanPruneOrphansAndMaliciousHookBlocked(t *testing.T) {
 		t.Fatalf("取消 fetchFirst 应返回错误并持久化失败原话：rec=%+v err=%v", failRec, err)
 	}
 }
+
+func TestBuildGitVersionCommandConfiguresProcessGroup(t *testing.T) {
+	cmd := buildGitVersionCommand(context.Background())
+	if cmd.SysProcAttr == nil {
+		t.Fatal("git --version 探测命令必须通过 platform.ConfigureProcessGroup 初始化 SysProcAttr（隐藏 Windows 控制台与进程组隔离）")
+	}
+	if cmd.Cancel == nil || cmd.WaitDelay <= 0 {
+		t.Fatalf("git --version 探测命令必须配置进程树 Cancel 与 WaitDelay：cancel=%v waitDelay=%v", cmd.Cancel != nil, cmd.WaitDelay)
+	}
+}

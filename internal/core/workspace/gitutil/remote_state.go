@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/platform"
 )
 
 // RemoteState 描述当前检出与远端跟踪分支的关系，供同步行按钮与空态文案统一消费。
@@ -179,6 +180,14 @@ func originDefaultBranch(ctx context.Context, root, remote string) string {
 	return strings.TrimPrefix(ref, prefix)
 }
 
+func buildGitRemoteCommand(runCtx context.Context, dir string, fullArgs []string) *exec.Cmd {
+	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
+	platform.ConfigureProcessGroup(cmd)
+	cmd.Dir = dir
+	cmd.Env = cleanGitEnv(false)
+	return cmd
+}
+
 func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New(locales.GitErrEmptyDir())
@@ -189,9 +198,7 @@ func runGitRemote(ctx context.Context, dir string, timeout time.Duration, args .
 		"-c", "core.quotepath=false", "-c", "gc.auto=0", "-c", "core.fsmonitor=false",
 		"-c", "protocol.ext.allow=never", "-c", "core.alternateRefsCommand=",
 	}, args...)
-	cmd := exec.CommandContext(runCtx, "git", fullArgs...)
-	cmd.Dir = dir
-	cmd.Env = cleanGitEnv(false)
+	cmd := buildGitRemoteCommand(runCtx, dir, fullArgs)
 	var out, stderr bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &stderr

@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/infra/platform"
 )
 
 // EditorIconPixels 以 64×64 像素提取系统应用图标，满足 Retina 下 16pt 原生菜单与 15px 选择框清晰显示。
@@ -390,25 +391,40 @@ func startDetachedCommand(cmd *exec.Cmd) error {
 	return nil
 }
 
+func buildEditorOpenCommand(ed DetectedEditor, absPath string, line int) *exec.Cmd {
+	if ed.Cmd != "" {
+		arg := absPath
+		var cmd *exec.Cmd
+		if line > 0 && (ed.ID == "zed" || ed.ID == "cursor" || ed.ID == "vscode" || ed.ID == "sublime") {
+			arg = fmt.Sprintf("%s:%d", absPath, line)
+			if ed.ID == "cursor" || ed.ID == "vscode" {
+				cmd = exec.Command(ed.Cmd, "-g", arg)
+			}
+		}
+		if cmd == nil {
+			cmd = exec.Command(ed.Cmd, arg)
+		}
+		// 因为 Windows 下 code/cursor/subl 等 CLI 入口可能是 .cmd 或控制台包装器，
+		// 所以仅附加 CREATE_NO_WINDOW 抑制闪框，不设 HideWindow 以免误隐藏 GUI 编辑器窗口。
+		platform.ConfigureDetachedNoConsole(cmd)
+		return cmd
+	}
+	if runtime.GOOS == "darwin" && ed.AppName != "" {
+		return exec.Command("open", "-a", ed.AppName, absPath)
+	}
+	return nil
+}
+
 // OpenPathInEditor 使用指定外部目标（代码编辑器、终端应用或记事本）打开绝对路径，支持主流编辑器行号跳转。
 func OpenPathInEditor(ed DetectedEditor, absPath string, line int) error {
 	if ed.IsTerminal {
 		return openDirInTerminalApp(ed, resolveTerminalTargetDir(absPath))
 	}
-	if ed.Cmd != "" {
-		arg := absPath
-		if line > 0 && (ed.ID == "zed" || ed.ID == "cursor" || ed.ID == "vscode" || ed.ID == "sublime") {
-			arg = fmt.Sprintf("%s:%d", absPath, line)
-			if ed.ID == "cursor" || ed.ID == "vscode" {
-				return startDetachedCommand(exec.Command(ed.Cmd, "-g", arg))
-			}
-		}
-		return startDetachedCommand(exec.Command(ed.Cmd, arg))
+	cmd := buildEditorOpenCommand(ed, absPath, line)
+	if cmd == nil {
+		return exec.ErrNotFound
 	}
-	if runtime.GOOS == "darwin" && ed.AppName != "" {
-		return startDetachedCommand(exec.Command("open", "-a", ed.AppName, absPath))
-	}
-	return exec.ErrNotFound
+	return startDetachedCommand(cmd)
 }
 
 func resolveTerminalTargetDir(absPath string) string {
@@ -422,31 +438,39 @@ func resolveTerminalTargetDir(absPath string) string {
 	return clean
 }
 
-func openDirInTerminalApp(ed DetectedEditor, targetDir string) error {
+func buildTerminalOpenCommand(ed DetectedEditor, targetDir string) *exec.Cmd {
 	if runtime.GOOS == "darwin" && ed.AppName != "" {
-		return startDetachedCommand(exec.Command("open", "-a", ed.AppName, targetDir))
+		return exec.Command("open", "-a", ed.AppName, targetDir)
 	}
-	if ed.Cmd != "" {
-		switch ed.ID {
-		case "windows-terminal":
-			return startDetachedCommand(exec.Command(ed.Cmd, "-d", targetDir))
-		case "wezterm":
-			return startDetachedCommand(exec.Command(ed.Cmd, "start", "--cwd", targetDir))
-		case "ghostty":
-			return startDetachedCommand(exec.Command(ed.Cmd, "--working-directory="+targetDir))
-		case "kitty":
-			return startDetachedCommand(exec.Command(ed.Cmd, "--directory", targetDir))
-		case "alacritty":
-			return startDetachedCommand(exec.Command(ed.Cmd, "--working-directory", targetDir))
-		case "gnome-terminal":
-			return startDetachedCommand(exec.Command(ed.Cmd, "--working-directory="+targetDir))
-		case "konsole":
-			return startDetachedCommand(exec.Command(ed.Cmd, "--workdir", targetDir))
-		default:
-			return startDetachedCommand(exec.Command(ed.Cmd, targetDir))
-		}
+	if ed.Cmd == "" {
+		return nil
 	}
-	return exec.ErrNotFound
+	switch ed.ID {
+	case "windows-terminal":
+		return exec.Command(ed.Cmd, "-d", targetDir)
+	case "wezterm":
+		return exec.Command(ed.Cmd, "start", "--cwd", targetDir)
+	case "ghostty":
+		return exec.Command(ed.Cmd, "--working-directory="+targetDir)
+	case "kitty":
+		return exec.Command(ed.Cmd, "--directory", targetDir)
+	case "alacritty":
+		return exec.Command(ed.Cmd, "--working-directory", targetDir)
+	case "gnome-terminal":
+		return exec.Command(ed.Cmd, "--working-directory="+targetDir)
+	case "konsole":
+		return exec.Command(ed.Cmd, "--workdir", targetDir)
+	default:
+		return exec.Command(ed.Cmd, targetDir)
+	}
+}
+
+func openDirInTerminalApp(ed DetectedEditor, targetDir string) error {
+	cmd := buildTerminalOpenCommand(ed, targetDir)
+	if cmd == nil {
+		return exec.ErrNotFound
+	}
+	return startDetachedCommand(cmd)
 }
 
 // DetectDefaultBrowserName 返回已缓存的系统默认浏览器展示名。

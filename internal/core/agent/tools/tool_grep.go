@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/platform"
 )
 
 const (
@@ -234,6 +235,14 @@ func runRipgrepSearch(
 	return nil, false, false
 }
 
+func buildRipgrepCommand(ctx context.Context, rgBin string, rgArgs []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, rgBin, rgArgs...)
+	// 因为 Plume 在 Windows 下以 GUI 子系统运行，直接拉起控制台程序 rg.exe 会弹出终端窗口，
+	// 所以统一套用进程组隔离与隐藏控制台配置，同时确保提前达到上限取消时回收子进程。
+	platform.ConfigureProcessGroup(cmd)
+	return cmd
+}
+
 func execRipgrepOnce(
 	ctx context.Context,
 	rgBin string,
@@ -248,7 +257,7 @@ func execRipgrepOnce(
 	defer cancel()
 
 	rgArgs := toolsruntime.BuildRipgrepArgs(args.Pattern, root, args.Glob, args.CaseInsensitive, args.FilesOnly, execOpts.fixedStrings, execOpts.noIgnore, args.Limit)
-	cmd := exec.CommandContext(rctx, rgBin, rgArgs...)
+	cmd := buildRipgrepCommand(rctx, rgBin, rgArgs)
 	stderr := &cappedBuffer{limit: 64 * 1024}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()

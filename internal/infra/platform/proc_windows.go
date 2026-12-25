@@ -38,3 +38,16 @@ func ConfigureProcessGroup(cmd *exec.Cmd) {
 		return cmd.Process.Kill()
 	}
 }
+
+// ConfigureDetachedNoConsole 在 Windows 下仅为脱离宿主生命周期的外部命令附加 CREATE_NO_WINDOW，
+// 避免 .cmd/.bat 或控制台包装器闪出终端窗口，同时不设置 HideWindow 以免误隐藏 GUI 应用主窗。
+func ConfigureDetachedNoConsole(cmd *exec.Cmd) {
+	if cmd == nil {
+		return
+	}
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	// 因为部分外部编辑器通过 .cmd/.bat 或控制台 shim 拉起 GUI 主进程，所以只禁控制台创建而不传 SW_HIDE。
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_NO_WINDOW
+}

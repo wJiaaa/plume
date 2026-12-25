@@ -34,3 +34,8 @@ func ConfigureProcessGroup(cmd *exec.Cmd) {
 		return err
 	}
 }
+
+// ConfigureDetachedNoConsole 在非 Windows 平台为空操作，与 Windows 端无控制台脱离启动保持统一调用签名。
+func ConfigureDetachedNoConsole(cmd *exec.Cmd) {
+	_ = cmd
+}
