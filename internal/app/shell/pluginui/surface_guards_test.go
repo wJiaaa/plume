@@ -452,7 +452,6 @@ func TestBuildPanelTabOverlayHotSwitchesLocaleAndHTMLPanelFillsContainer(t *test
 	})
 
 	// 1. HTML 面板使用 Grow(1) + MinHeight(0) 随容器缩放，不被初始 PanelH=160 锁死。
-	mgr.SetOcclusionState(true, false, false)
 	containerH := ui.NewSignal[float32](300)
 	var stageBox ui.Element
 	tt := ui.NewTester(func() {

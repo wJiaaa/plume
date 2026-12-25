@@ -4,7 +4,6 @@ package appearance
 import (
 	"fmt"
 	"math"
-	"runtime"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -212,7 +211,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool]
 			})
 		})
 
-		if runtime.GOOS == "darwin" {
+		ui.Show(ss.VibrancySupported.Get, func() {
 			kit.SettingsRowIcon(icons.Eye, m.SettingsVibrancyTitle(), m.SettingsVibrancyDetail(), func() {
 				kit.SettingsSwitch("set-vibrancy", m.SettingsVibrancyTitle(), ss.Vibrancy, func(on bool) {
 					if a.host.SetWindowVibrancy != nil {
@@ -222,7 +221,7 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool]
 					a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
 				})
 			})
-		}
+		}, nil)
 	})
 }
 

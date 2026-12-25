@@ -74,7 +74,12 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	out.HasSkin = true
 
 	out.WindowBg = pickColor(skin.WindowBg, out.WindowBg)
-	out.WindowTint = pickColor(skin.WindowTint, out.WindowBg)
+	if skin.WindowTint.A > 0 {
+		out.WindowTint = skin.WindowTint
+	} else {
+		// 皮肤未显式提供 window-tint 时沿用对应明暗的默认半透明叠色，避免回退不透明 WindowBg 遮死底层系统材质。
+		out.WindowTint = out.WindowBg.Alpha(defaultWindowTintAlpha(skin.Dark))
+	}
 	out.Shell = pickColor(skin.Shell, out.Shell)
 	out.Sidebar = pickColor(skin.Sidebar, out.Sidebar)
 	if skin.SidebarSurface.A > 0 {

@@ -19,9 +19,7 @@ import (
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -98,12 +96,12 @@ func (a *ExternalUIAdapter) InvalidateCatalogCache() {
 	}
 }
 
-// BuildHTMLSurface 挂载并渲染单个外部插件隔离 HTML 视图；按槽位分层判断遮挡（设置页不受自身弹窗遮挡）。
+// BuildHTMLSurface 挂载并渲染单个外部插件隔离 HTML 视图；保活句柄与呈现分离，按槽位分层响应模态键盘焦点退位。
 func (a *ExternalUIAdapter) BuildHTMLSurface(desc SurfaceDescriptor, width, height float32) {
 	a.BuildHTMLSurfaceWithFallback(desc, width, height, nil)
 }
 
-// BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；自动响应模态遮挡切换，挂载失败时回退至 fallback 或空态占位。
+// BuildHTMLSurfaceWithFallback 挂载并渲染单个隔离 HTML 视图；自动响应模态键盘焦点退位而不重载页面，挂载失败时回退至 fallback 或空态占位。
 func (a *ExternalUIAdapter) BuildHTMLSurfaceWithFallback(desc SurfaceDescriptor, width, height float32, fallback func()) bool {
 	return a.buildHTMLSurface(desc, width, height, 0, false, fallback)
 }
@@ -123,79 +121,57 @@ func (a *ExternalUIAdapter) buildHTMLSurface(desc SurfaceDescriptor, width, fixe
 	title, ver := firstNonEmptyStr(desc.Title, desc.DisplayName, desc.PluginID), ui.NewSignal(mgr.UIVersion())
 	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
 	heightAttr := surfaceHeightAttr(ver, mgr, desc.SurfaceID, fixedH, fallbackH, dynamicH)
-	initialOK, firstRun := false, true
-	ui.DynamicOn(func() bool {
-		_ = ver.Get()
-		return !desc.Popout && mgr.IsOccludedFor(desc.Slot)
-	}, func(occluded bool) {
-		ok := a.renderHTMLSurfaceBranch(r, mgr, ver, desc, title, width, heightAttr, occluded, fallback)
-		if firstRun {
-			firstRun, initialOK = false, ok
-		}
-	})
-	return initialOK
-}
 
-func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
-	r ui.Reader[theme.Palette], mgr *Manager, ver *ui.Signal[uint64], desc SurfaceDescriptor, title string,
-	width float32, heightAttr s.Attr, occluded bool, fallback func(),
-) bool {
-	if occluded {
-		ui.Column().Key("ext-wv-occ-"+desc.SurfaceID).Style(
-			s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
-			}),
-		).Children(func() {
-			ui.Text(title).Style(
-				s.FontSize(theme.FontCaption),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-					return cur.InkMuted.Alpha(theme.Lerp(0.75, 0.85, cur.DarkMix))
-				})),
-			)
-		})
-		return true
-	}
 	var win *mygo.Window
 	if !desc.Popout && a.cfg.WindowFn != nil {
 		win = a.cfg.WindowFn()
 	}
+	// 挂载保活与视图呈现解耦：组件挂载期单次调用 EnsureMounted 保活原生 WebView，
+	// 后续键盘模态打开仅让 ui.WebView 退出 placement 借三端隐藏路径安全回收 OS 焦点，不重建或重载页面。
 	inst, err := mgr.EnsureMounted(win, desc)
-	if err == nil && inst != nil && inst.WebView() != nil {
-		wAttr := s.Width(s.Fill)
-		if width > 0 {
-			wAttr = s.Width(width)
-		}
-		// 因为 MyGo 的 scene.OpHole 按绘制序擦除透明度，所以底层挂载真实 WebView 以完成后台加载与测高，
-		// 在其后叠加不透明原生统一骨架屏覆盖层，就绪后以 180ms Cross-Fade 平滑淡出并零重建撤罩。
-		ui.Box().Key("ext-wv-stage-"+desc.SurfaceID).Style(wAttr, heightAttr, s.Position(s.Relative), s.Overflow(s.Clip)).Children(func() {
-			ui.WebView(inst.WebView()).Key("ext-wv-"+desc.SurfaceID).Style(s.Width(s.Fill), s.Height(s.Fill))
-			renderSurfaceLoadingOverlay(r, mgr, ver, desc)
-		})
-		return true
-	}
-	if fallback != nil {
-		fallback()
+	wv := surfaceNativeWebView(inst)
+	if err != nil || wv == nil {
+		renderHTMLSurfaceFallback(r, desc, title, heightAttr, err, fallback)
 		return false
 	}
-	sub := "隔离视图就绪"
-	if err != nil {
-		sub = err.Error()
+
+	wAttr := s.Width(s.Fill)
+	if width > 0 {
+		wAttr = s.Width(width)
 	}
-	ui.Column().Key("ext-wv-fb-"+desc.SurfaceID).Style(
-		s.Width(s.Fill), heightAttr, s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Radius(cur.RCard))
-		}),
-	).Children(func() {
-		feedback.EmptyState(feedback.EmptySpec{
-			Key:      "ext-wv-empty-" + desc.SurfaceID,
-			Icon:     icons.ByName(desc.Icon),
-			Title:    func() string { return title },
-			Subtitle: func() string { return sub },
+	// 因为 MyGo 的 scene.OpHole 按绘制序擦除透明度，所以外层常驻容器保持尺寸占位，
+	// 内层按模态遮挡切换 ui.WebView placement（退出期间原生实例继续保活），就绪前叠加原生骨架屏并在就绪后 180ms 平滑淡出。
+	ui.Box().Key("ext-wv-stage-"+desc.SurfaceID).Style(wAttr, heightAttr, s.Position(s.Relative), s.Overflow(s.Clip)).Children(func() {
+		ui.Show(func() bool {
+			_ = ver.Get()
+			return desc.Popout || !mgr.IsOccludedFor(desc.Slot)
+		}, func() {
+			curWV := wv
+			var remountErr error
+			// 仅当隐藏期间实例被 LRU 驱逐或显式销毁时才按需重建恢复，常规开关模态零重复 EnsureMounted。
+			if inst == nil || inst.handle == nil || inst.handle.IsDestroyed() {
+				remounted, rErr := mgr.EnsureMounted(win, desc)
+				remountErr = rErr
+				if rErr == nil {
+					inst = remounted
+					curWV = surfaceNativeWebView(remounted)
+					wv = curWV
+				} else {
+					inst = nil
+					wv = nil
+					curWV = nil
+				}
+			}
+			if curWV == nil {
+				// 恢复挂载失败时直接呈现回退/错误空态，不叠加骨架屏以免永久转圈。
+				renderHTMLSurfaceFallback(r, desc, title, s.Height(s.Fill), remountErr, fallback)
+				return
+			}
+			ui.WebView(curWV).Key("ext-wv-"+desc.SurfaceID).Style(s.Width(s.Fill), s.Height(s.Fill))
+			renderSurfaceLoadingOverlay(r, mgr, ver, desc)
 		})
 	})
-	return false
+	return true
 }
 
 // RailPages 直接返回预编译只读的外部插件 page 槽位清单（已烘焙实时角标并按 m 匹配内置页双语标题），无声明时返回 nil；调用方不得修改返回切片。

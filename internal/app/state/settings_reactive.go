@@ -30,6 +30,7 @@ type SettingsReactiveSignals struct {
 	FontSize           *ui.Signal[float32]
 	FontSmoothing      *ui.Signal[bool]
 	Vibrancy           *ui.Signal[bool]
+	VibrancySupported  *ui.Signal[bool]
 	DiffMarkers        *ui.Signal[string]
 	WideChat           *ui.Signal[bool]
 	TodoPosition       *ui.Signal[string]
@@ -108,6 +109,7 @@ func (a *App) SettingsSignals() *SettingsReactiveSignals {
 		FontSize:                 ui.NewSignal(p.FontSizeValue()),
 		FontSmoothing:            ui.NewSignal(p.FontSmoothingEnabled()),
 		Vibrancy:                 ui.NewSignal(p.VibrancyEnabled()),
+		VibrancySupported:        ui.NewSignal(a.WindowVibrancySupported()),
 		DiffMarkers:              ui.NewSignal(p.DiffMarkersMode()),
 		WideChat:                 ui.NewSignal(p.WideChat),
 		TodoPosition:             ui.NewSignal(p.TodoPosition),
@@ -179,6 +181,7 @@ func (a *App) syncAppearanceSignals(s *SettingsReactiveSignals) {
 	changed = syncSettingsSignal(s.FontSize, p.FontSizeValue()) || changed
 	changed = syncSettingsSignal(s.FontSmoothing, p.FontSmoothingEnabled()) || changed
 	changed = syncSettingsSignal(s.Vibrancy, p.VibrancyEnabled()) || changed
+	changed = syncSettingsSignal(s.VibrancySupported, a.WindowVibrancySupported()) || changed
 	changed = syncSettingsSignal(s.DiffMarkers, p.DiffMarkersMode()) || changed
 	changed = syncSettingsSignal(s.WideChat, p.WideChat) || changed
 	changed = syncSettingsSignal(s.TodoPosition, p.TodoPosition) || changed

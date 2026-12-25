@@ -48,7 +48,7 @@
   "settingsContrastTitle": "Interface contrast",
   "settingsContrastDetail": "Adjust contrast across the sidebar, dividers, and popovers",
   "settingsVibrancyTitle": "Window translucency",
-  "settingsVibrancyDetail": "Show macOS window vibrancy behind the sidebar and frame; turn off for a solid theme surface",
+  "settingsVibrancyDetail": "Show the system window material behind the sidebar and frame; turn off for a solid theme surface",
   "settingsAppearanceTypographyGroup": "Typography & code",
   "settingsFontSizeTitle": "Interface font size",
   "settingsFontSizeDetail": "Base font size for messages and the composer (px)",

@@ -31,6 +31,7 @@ import (
 type fakeWebView struct {
 	mu          sync.Mutex
 	pg          *mygo.Page
+	testWV      *ui.TestWebView
 	opts        mygo.WebViewOptions
 	loadedURLs  []string
 	evalScripts []string
@@ -42,9 +43,15 @@ func newFakeWebView(opts mygo.WebViewOptions) *fakeWebView {
 }
 
 func (f *fakeWebView) WebView() *mygo.WebView { return nil }
-func (f *fakeWebView) Page() *mygo.Page       { return f.pg }
-func (f *fakeWebView) IsDestroyed() bool      { return f.destroyed.Load() }
-func (f *fakeWebView) Destroy()               { f.destroyed.Store(true) }
+func (f *fakeWebView) NativeWebView() ui.NativeWebView {
+	if f == nil || f.testWV == nil {
+		return nil
+	}
+	return f.testWV
+}
+func (f *fakeWebView) Page() *mygo.Page  { return f.pg }
+func (f *fakeWebView) IsDestroyed() bool { return f.destroyed.Load() }
+func (f *fakeWebView) Destroy()          { f.destroyed.Store(true) }
 
 func (f *fakeWebView) LoadURL(rawURL string) error {
 	f.mu.Lock()

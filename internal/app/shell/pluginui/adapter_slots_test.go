@@ -690,14 +690,26 @@ func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
 }
 
 func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
-	mgr, rt, _ := newTestHarness(t)
+	mgr, rt, created := newTestHarness(t)
 	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
 		if req.Method == "panel.beforeClose" {
 			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"preventClose":true,"message":"存在未保存草稿"}`)}, nil
 		}
 		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"ok":true}`)}, nil
 	}
+	baseFactory := mgr.cfg.WebViewFactory
+	mgr.cfg.WebViewFactory = func(win *mygo.Window, opts mygo.WebViewOptions) (WebViewHandle, error) {
+		h, err := baseFactory(win, opts)
+		if err != nil {
+			return nil, err
+		}
+		if fw, ok := h.(*fakeWebView); ok {
+			fw.testWV = &ui.TestWebView{}
+		}
+		return h, nil
+	}
 	panelKind := externalSlotKey("com.demo.ext", "inspect")
+	settingsSID := "ext:com.demo.ext:settings"
 	slots := []ExternalSlotEntry{
 		{PluginID: "com.demo.ext", DisplayName: "DemoExt", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "inspect", Title: "Inspector", Entry: "ui/panel.html"}},
 	}
@@ -705,15 +717,17 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 		Manager:   mgr,
 		CatalogFn: func() []ExternalSlotEntry { return slots },
 	})
-	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
+	preMounted, err := mgr.EnsureMounted(nil, SurfaceDescriptor{
 		PluginID: "com.demo.ext", SurfaceID: panelKind, Slot: uischema.SlotPanel, Entry: "ui/panel.html",
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	pal := theme.Compute(false, s.Hex("#3B82F6"), 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildHTMLSurfaceWithFallback(SurfaceDescriptor{
 				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: panelKind,
@@ -722,7 +736,7 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 				ui.Text("panel-fallback")
 			})
 			adapter.BuildHTMLSurfaceWithFallback(SurfaceDescriptor{
-				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: "ext:com.demo.ext:settings",
+				PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: settingsSID,
 				Slot: uischema.SlotSettings, Title: "Settings Surface", Entry: "ui/settings.html",
 			}, 0, 200, func() {
 				ui.Text("settings-fallback")
@@ -730,33 +744,77 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 		})
 		adapter.BuildPanelTabOverlay()
 	}, 640, 560)
+	defer tt.Close()
 	tt.Frame()
 
-	// 1. 初始未遮挡：两条视图均未进入遮挡占位，进入无头 fallback。
-	if !tt.HasText("panel-fallback") || !tt.HasText("settings-fallback") {
-		t.Fatalf("expected fallback texts before occlusion, got %v", tt.Texts())
+	panelInst, ok := mgr.Instance(panelKind)
+	if !ok {
+		t.Fatal("expected panel surface mounted")
+	}
+	settingsInst, ok := mgr.Instance(settingsSID)
+	if !ok {
+		t.Fatal("expected settings surface mounted")
+	}
+	panelWV := surfaceNativeWebView(panelInst)
+	settingsWV := surfaceNativeWebView(settingsInst)
+	if panelWV == nil || settingsWV == nil {
+		t.Fatalf("expected non-nil TestWebViews: panel=%v settings=%v", panelWV, settingsWV)
+	}
+	createdAfterMount := len(*created)
+	if createdAfterMount != 2 {
+		t.Fatalf("expected exactly 2 mounted webviews, got %d", createdAfterMount)
+	}
+	panelPt, settingsPt := ui.Point{X: 120, Y: 100}, ui.Point{X: 120, Y: 300}
+
+	// 1. 初始未遮挡：两条视图均进入 placement 且不渲染 fallback 或灰盒占位文案。
+	if tt.WebViewAt(panelPt) != panelWV || tt.WebViewAt(settingsPt) != settingsWV {
+		t.Fatalf("expected both webviews placed before occlusion: panel=%v settings=%v", tt.WebViewAt(panelPt), tt.WebViewAt(settingsPt))
+	}
+	if tt.HasText("panel-fallback") || tt.HasText("settings-fallback") || tt.HasText("Panel Surface") || tt.HasText("Settings Surface") {
+		t.Fatalf("unexpected fallback or gray-box placeholder text before occlusion: %v", tt.Texts())
 	}
 
-	// 2. 打开设置弹窗：SlotPanel 切至遮挡占位盒，SlotSettings 保持可见不受自身弹窗遮挡。
+	// 2. 打开设置弹窗：SlotPanel 仅退出 placement（实例保活、无灰盒文案），SlotSettings 保持 placement 不受自身弹窗遮挡。
 	mgr.SetOcclusionState(false, true, false)
 	tt.Frame()
-	if !tt.HasText("Panel Surface") || tt.HasText("panel-fallback") {
-		t.Fatalf("SlotPanel must switch to occlusion placeholder under settingsModalOpen, got %v", tt.Texts())
+	if tt.WebViewAt(panelPt) != nil {
+		t.Fatal("SlotPanel WebView must exit placement under settingsModalOpen to reclaim OS focus")
 	}
-	if !tt.HasText("settings-fallback") {
-		t.Fatalf("SlotSettings must remain unoccluded under settingsModalOpen, got %v", tt.Texts())
+	if tt.WebViewAt(settingsPt) != settingsWV {
+		t.Fatal("SlotSettings WebView must remain placed under settingsModalOpen")
+	}
+	if tt.HasText("Panel Surface") || tt.HasText("panel-fallback") {
+		t.Fatalf("occluded SlotPanel must not render gray-box placeholder text or fallback, got %v", tt.Texts())
+	}
+	if alive, ok := mgr.Instance(panelKind); !ok || alive.mountSeq != preMounted.mountSeq {
+		t.Fatalf("occluded SlotPanel instance must remain alive without reload: ok=%v seq=%d want=%d", ok, alive.mountSeq, preMounted.mountSeq)
 	}
 
-	// 3. 打开设置上方二级弹窗：SlotSettings 也切入遮挡占位；全关后双双恢复。
+	// 3. 打开设置上方二级弹窗：SlotSettings 也退出 placement；全关后双双原地恢复同一 WebView 实例且零重载。
 	mgr.SetOcclusionState(false, true, true)
 	tt.Frame()
-	if !tt.HasText("Settings Surface") || tt.HasText("settings-fallback") {
-		t.Fatalf("SlotSettings must be occluded under secondaryAboveSettings, got %v", tt.Texts())
+	if tt.WebViewAt(panelPt) != nil || tt.WebViewAt(settingsPt) != nil {
+		t.Fatalf("both WebViews must exit placement under secondaryAboveSettings: panel=%v settings=%v", tt.WebViewAt(panelPt), tt.WebViewAt(settingsPt))
 	}
+	if tt.HasText("Settings Surface") || tt.HasText("settings-fallback") {
+		t.Fatalf("occluded SlotSettings must not render gray-box placeholder text or fallback, got %v", tt.Texts())
+	}
+
 	mgr.SetOcclusionState(false, false, false)
 	tt.Frame()
-	if !tt.HasText("panel-fallback") || !tt.HasText("settings-fallback") {
-		t.Fatalf("both surfaces must recover after occlusion clears, got %v", tt.Texts())
+	if tt.WebViewAt(panelPt) != panelWV || tt.WebViewAt(settingsPt) != settingsWV {
+		t.Fatalf("both WebViews must recover placement in-place after occlusion clears: panel=%v settings=%v", tt.WebViewAt(panelPt), tt.WebViewAt(settingsPt))
+	}
+	if len(*created) != createdAfterMount {
+		t.Fatalf("modal occlusion toggle must not recreate WebViews: got=%d want=%d", len(*created), createdAfterMount)
+	}
+	for i, fw := range *created {
+		fw.mu.Lock()
+		nLoads := len(fw.loadedURLs)
+		fw.mu.Unlock()
+		if nLoads != 1 {
+			t.Fatalf("webview[%d] must not reload across occlusion toggles: loads=%d", i, nLoads)
+		}
 	}
 
 	// 4. 触发关闭守卫弹窗：响应式展示，点「取消」关闭且不调 confirmClose；再次触发点「仍然关闭」触发 confirmClose。
@@ -788,6 +846,146 @@ func TestPanelCloseOverlayAndOcclusionReactive(t *testing.T) {
 		t.Fatalf("confirm must dismiss overlay and call confirmClose once: confirmed=%d texts=%v", confirmed, tt.Texts())
 	}
 	assertNoReactiveIssues(t, tt)
+}
+
+func TestHTMLSurfaceEnsureMountedDecoupledFromInitialOcclusionAndEviction(t *testing.T) {
+	mgr, _, created := newTestHarness(t)
+	baseFactory := mgr.cfg.WebViewFactory
+	var failFactory atomic.Bool
+	mgr.cfg.WebViewFactory = func(win *mygo.Window, opts mygo.WebViewOptions) (WebViewHandle, error) {
+		if failFactory.Load() {
+			return nil, errors.New("backend crashed")
+		}
+		h, err := baseFactory(win, opts)
+		if err != nil {
+			return nil, err
+		}
+		if fw, ok := h.(*fakeWebView); ok {
+			fw.testWV = &ui.TestWebView{}
+		}
+		return h, nil
+	}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: mgr})
+	const sid = "ext:com.demo.ext:initial-occ"
+	desc := SurfaceDescriptor{
+		PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: sid,
+		Slot: uischema.SlotPanel, Title: "PreMounted Panel", Entry: "ui/panel.html",
+	}
+
+	// 1. 首帧即处于模态遮挡态：EnsureMounted 仍应立即保活实例，但 ui.WebView 不进入 placement 且无灰盒文案。
+	mgr.SetOcclusionState(true, false, false)
+	pal := theme.Compute(false, s.Hex("#3B82F6"), 0.5)
+	pal.Reduced = true
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			adapter.BuildHTMLSurfaceWithFallback(desc, 0, 220, func() { ui.Text("surface-fallback") })
+		})
+	}, 480, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	firstInst, ok := mgr.Instance(sid)
+	if !ok || len(*created) != 1 {
+		t.Fatalf("EnsureMounted must mount and keep instance alive even when initially occluded: ok=%v created=%d", ok, len(*created))
+	}
+	firstWV := surfaceNativeWebView(firstInst)
+	pt := ui.Point{X: 120, Y: 100}
+	if tt.WebViewAt(pt) != nil || tt.HasText("PreMounted Panel") || tt.HasText("surface-fallback") {
+		t.Fatalf("initially occluded view must stay out of placement with no gray-box text: wv=%v texts=%v", tt.WebViewAt(pt), tt.Texts())
+	}
+
+	// 2. 解除遮挡：原地复用首帧保活实例进入 placement，绝不重复创建或重载。
+	mgr.SetOcclusionState(false, false, false)
+	tt.Frame()
+	if tt.WebViewAt(pt) != firstWV || len(*created) != 1 {
+		t.Fatalf("unoccluding must place original kept-alive WebView without remount: gotWV=%v wantWV=%v created=%d", tt.WebViewAt(pt), firstWV, len(*created))
+	}
+
+	// 3. 若在遮挡期间底层实例被销毁（如 LRU 驱逐），解除遮挡时应自动恢复挂载新实例。
+	mgr.SetOcclusionState(true, false, false)
+	tt.Frame()
+	(*created)[0].Destroy()
+	mgr.SetOcclusionState(false, false, false)
+	tt.Frame()
+	recoveredInst, ok := mgr.Instance(sid)
+	if !ok || len(*created) != 2 {
+		t.Fatalf("destroyed handle during occlusion must recover on unocclude: ok=%v created=%d", ok, len(*created))
+	}
+	if tt.WebViewAt(pt) != surfaceNativeWebView(recoveredInst) {
+		t.Fatalf("expected recovered WebView placed after eviction, got %v", tt.WebViewAt(pt))
+	}
+	assertNoReactiveIssues(t, tt)
+
+	// 4. 若遮挡期间实例被销毁且恢复时后端报错：应立即呈现 fallback 且绝不残留死骨架屏；后端恢复后下轮解除遮挡可自愈。
+	mgr.SetOcclusionState(true, false, false)
+	tt.Frame()
+	(*created)[1].Destroy()
+	failFactory.Store(true)
+	mgr.SetOcclusionState(false, false, false)
+	tt.Frame()
+	if tt.WebViewAt(pt) != nil || !tt.HasText("surface-fallback") {
+		t.Fatalf("failed eviction recovery must render fallback: wv=%v texts=%v", tt.WebViewAt(pt), tt.Texts())
+	}
+	if hasStatusOverlay(tt) {
+		t.Fatal("failed eviction recovery must not leave infinite loading skeleton overlay")
+	}
+	assertNoReactiveIssues(t, tt)
+
+	failFactory.Store(false)
+	mgr.SetOcclusionState(true, false, false)
+	tt.Frame()
+	mgr.SetOcclusionState(false, false, false)
+	tt.Frame()
+	healedInst, ok := mgr.Instance(sid)
+	if !ok || len(*created) != 3 || tt.WebViewAt(pt) != surfaceNativeWebView(healedInst) {
+		t.Fatalf("surface should heal after backend recovers: ok=%v created=%d wv=%v", ok, len(*created), tt.WebViewAt(pt))
+	}
+	assertNoReactiveIssues(t, tt)
+
+	// 5. fallback 为 nil 时，遮挡期驱逐后恢复失败应展示真实错误空态且不残留骨架屏。
+	const errSID = "ext:com.demo.ext:evict-err-empty"
+	errDesc := SurfaceDescriptor{
+		PluginID: "com.demo.ext", DisplayName: "DemoExt", SurfaceID: errSID,
+		Slot: uischema.SlotPanel, Title: "Err Panel", Entry: "ui/panel.html",
+	}
+	errTT := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			adapter.BuildHTMLSurface(errDesc, 0, 220)
+		})
+	}, 480, 320)
+	defer errTT.Close()
+	errTT.Frame()
+	mgr.SetOcclusionState(true, false, false)
+	errTT.Frame()
+	(*created)[len(*created)-1].Destroy()
+	failFactory.Store(true)
+	mgr.SetOcclusionState(false, false, false)
+	errTT.Frame()
+	failFactory.Store(false)
+	if errTT.WebViewAt(pt) != nil || !errTT.HasText("backend crashed") {
+		t.Fatalf("nil-fallback recovery failure must show error empty state: wv=%v texts=%v", errTT.WebViewAt(pt), errTT.Texts())
+	}
+	if hasStatusOverlay(errTT) {
+		t.Fatal("nil-fallback recovery failure must not leave infinite loading skeleton overlay")
+	}
+	assertNoReactiveIssues(t, errTT)
+
+	// 6. 无可用原生 WebView 后端时直接走自定义 fallback，不渲染已废弃的灰盒占位文案。
+	noWVAdapter := NewExternalUIAdapter(ExternalUIAdapterConfig{Manager: NewManager(ManagerConfig{})})
+	t.Cleanup(noWVAdapter.cfg.Manager.Close)
+	noWVAdapter.cfg.Manager.SetOcclusionState(true, false, false)
+	fbTT := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		noWVAdapter.BuildHTMLSurfaceWithFallback(desc, 0, 200, func() { ui.Text("custom-fallback") })
+	}, 400, 260)
+	defer fbTT.Close()
+	fbTT.Frame()
+	if !fbTT.HasText("custom-fallback") || fbTT.HasText("PreMounted Panel") {
+		t.Fatalf("unavailable WebView must render fallback without gray-box placeholder, got %v", fbTT.Texts())
+	}
+	assertNoReactiveIssues(t, fbTT)
 }
 
 func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.T) {

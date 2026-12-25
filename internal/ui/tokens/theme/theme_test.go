@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -246,14 +247,26 @@ func TestMixAndWindowOuterColorAndQuantize(t *testing.T) {
 	if !light.Link.IsSet() || !dark.Link.IsSet() || mid.Link != light.Link.MixOklab(dark.Link, 0.5) {
 		t.Fatalf("Mix(0.5) Link 应对稳态两端做纯 Oklab 插值: light=%+v mid=%+v dark=%+v", light.Link, mid.Link, dark.Link)
 	}
-	if got := light.WindowOuterColor(true); got != light.WindowTint {
-		t.Fatalf("浅色稳态毛玻璃应返回 WindowTint: got=%+v want=%+v", got, light.WindowTint)
+	if got := light.WindowOuterColorFor("darwin", true); got != light.WindowTint {
+		t.Fatalf("macOS 浅色稳态毛玻璃应返回 WindowTint: got=%+v want=%+v", got, light.WindowTint)
 	}
-	if got := dark.WindowOuterColor(true); got != dark.WindowTint {
-		t.Fatalf("深色稳态毛玻璃应返回 WindowTint: got=%+v want=%+v", got, dark.WindowTint)
+	if got := dark.WindowOuterColorFor("darwin", true); got != dark.WindowTint {
+		t.Fatalf("macOS 深色稳态毛玻璃应返回 WindowTint: got=%+v want=%+v", got, dark.WindowTint)
 	}
-	if midOuter := mid.WindowOuterColor(true); midOuter.A <= mid.WindowTint.A {
-		t.Fatalf("过渡中点毛玻璃应柔和抬高透明度缓冲系统材质切换: got=%d <= %d", midOuter.A, mid.WindowTint.A)
+	if midOuter := mid.WindowOuterColorFor("darwin", true); midOuter.A <= mid.WindowTint.A {
+		t.Fatalf("macOS 过渡中点毛玻璃应柔和抬高透明度缓冲系统材质切换: got=%d <= %d", midOuter.A, mid.WindowTint.A)
+	}
+	winLight := light.WindowOuterColorFor("windows", true)
+	winDark := dark.WindowOuterColorFor("windows", true)
+	if winLight.A == 0 || winLight.A >= light.WindowTint.A || winDark.A == 0 || winDark.A >= dark.WindowTint.A {
+		t.Fatalf("Windows 稳态外圈应采用低于 macOS 的 Mica Alt 叠加透明度: light=%d/%d dark=%d/%d",
+			winLight.A, light.WindowTint.A, winDark.A, dark.WindowTint.A)
+	}
+	if winMid := mid.WindowOuterColorFor("windows", true); winMid.A <= winLight.A || winMid.A <= winDark.A {
+		t.Fatalf("Windows 过渡中点外圈应柔和抬高透明度缓冲系统切换: mid=%d light=%d dark=%d", winMid.A, winLight.A, winDark.A)
+	}
+	if light.WindowOuterColor(true) != light.WindowOuterColorFor(runtime.GOOS, true) {
+		t.Fatalf("WindowOuterColor 应委托至当前平台 WindowOuterColorFor(%s)", runtime.GOOS)
 	}
 	if QuantizedDarkMix(0) != 0 || QuantizedDarkMix(1) != 1 || QuantizedDarkMix(0.3) != 0.25 || QuantizedDarkMix(0.74) != 0.75 {
 		t.Fatalf("QuantizedDarkMix 异常: 0.3->%v 0.74->%v", QuantizedDarkMix(0.3), QuantizedDarkMix(0.74))

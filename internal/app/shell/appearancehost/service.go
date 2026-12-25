@@ -203,7 +203,8 @@ func SetThemeSource(a *state.App, h *Host, source mygo.ThemeSource) {
 	notifyPopout(h)
 }
 
-// SetWindowVibrancy 切换窗口毛玻璃并落盘偏好；底层窗口经 Host.SetVibrancy 钩子同步系统材质。
+// SetWindowVibrancy 切换主窗口系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）并落盘偏好；
+// 仅在当前主窗口具备系统材质能力时经 Host.SetVibrancy 钩子同步底层窗口材质。
 func SetWindowVibrancy(a *state.App, on bool) {
 	if a == nil {
 		return
@@ -214,7 +215,7 @@ func SetWindowVibrancy(a *state.App, on bool) {
 	v := on
 	a.Prefs.Vibrancy = &v
 	a.SavePreferences()
-	if a.Host.SetVibrancy != nil {
+	if a.WindowVibrancySupported() && a.Host.SetVibrancy != nil {
 		a.Host.SetVibrancy(on)
 	}
 	a.Signals.Notify(kit.DomainTheme, kit.DomainSettings)

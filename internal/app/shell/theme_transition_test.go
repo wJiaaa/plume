@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image/color"
+	"runtime"
 	"testing"
 	"time"
 
@@ -129,16 +130,29 @@ func TestThemeReduceMotionInstantSnap(t *testing.T) {
 func TestWindowVibrancySmoothOuterEnvelope(t *testing.T) {
 	lightPal := kit.PlumePalette(false, setdialog.AccentPresets[0].Color, 0.6)
 	darkPal := kit.PlumePalette(true, setdialog.AccentPresets[0].Color, 0.6)
-	if got := lightPal.WindowOuterColor(true); got != lightPal.WindowTint {
-		t.Fatalf("浅色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, lightPal.WindowTint)
+	if got := lightPal.WindowOuterColorFor("darwin", true); got != lightPal.WindowTint {
+		t.Fatalf("macOS 浅色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, lightPal.WindowTint)
 	}
-	if got := darkPal.WindowOuterColor(true); got != darkPal.WindowTint {
-		t.Fatalf("深色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, darkPal.WindowTint)
+	if got := darkPal.WindowOuterColorFor("darwin", true); got != darkPal.WindowTint {
+		t.Fatalf("macOS 深色稳态毛玻璃底色应保持 windowTint：got=%+v want=%+v", got, darkPal.WindowTint)
 	}
 	mid := kit.MixPalette(lightPal, darkPal, 0.5)
-	midOuter := mid.WindowOuterColor(true)
+	midOuter := mid.WindowOuterColorFor("darwin", true)
 	if midOuter.A <= mid.WindowTint.A {
-		t.Fatalf("过渡中点毛玻璃外圈应柔和抬高不透明度缓冲系统底层切换：midOuter.A=%d <= midTint.A=%d", midOuter.A, mid.WindowTint.A)
+		t.Fatalf("macOS 过渡中点毛玻璃外圈应柔和抬高不透明度缓冲系统底层切换：midOuter.A=%d <= midTint.A=%d", midOuter.A, mid.WindowTint.A)
+	}
+	winLight := lightPal.WindowOuterColorFor("windows", true)
+	winDark := darkPal.WindowOuterColorFor("windows", true)
+	if winLight.A == 0 || winLight.A >= lightPal.WindowTint.A || winDark.A == 0 || winDark.A >= darkPal.WindowTint.A {
+		t.Fatalf("Windows 稳态外圈底色应按平台收低不透明度透出 Mica Alt：light=%d/%d dark=%d/%d",
+			winLight.A, lightPal.WindowTint.A, winDark.A, darkPal.WindowTint.A)
+	}
+	if winMid := mid.WindowOuterColorFor("windows", true); winMid.A <= winLight.A || winMid.A <= winDark.A {
+		t.Fatalf("Windows 过渡中点外圈应柔和抬高不透明度缓冲系统底层切换：mid=%d light=%d dark=%d",
+			winMid.A, winLight.A, winDark.A)
+	}
+	if lightPal.WindowOuterColor(true) != lightPal.WindowOuterColorFor(runtime.GOOS, true) {
+		t.Fatalf("WindowOuterColor 应与当前平台 WindowOuterColorFor(%s) 一致", runtime.GOOS)
 	}
 }
 

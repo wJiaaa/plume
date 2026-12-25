@@ -28,6 +28,7 @@
 //	P24 [Wave 2A] 严禁开启 DisableAutoDimming: true（破坏空态发送钮与原生输入框禁用变暗），严禁向 AnimationFrameRate 传 <=0
 //	P25 [单写口锁定] c.SetThemes 仅允许在 internal/ui/tokens/theme/context.go 调用；c.SetMotion 仅允许在 internal/app/state/settings_reactive.go 调用
 //	P26 [Wave 2B] 严禁回流 Wave 2B 已清退的浮层三层壳/表单旧壳/richinput 双分支/liquidglass/pluginsurface O(N²) 链/nativeui 旧存档兼容符号，及 overlay OnHover(nil)、SliderSpec.OnChange、PageHeaderSpec.NoBorder
+//	P27 [Wave 3] 严禁回流 ext-wv-occ- 灰盒占位/renderHTMLSurfaceBranch/SetModalOccluded、SetVibrancyTint、主窗 Frameless:true、Windows 分支 VibrancyHUD、外观材质页硬编码 runtime.GOOS，及后台 0.004 WebView 漏挂 AccessHidden
 package main
 
 import (
@@ -184,6 +185,12 @@ var wave2BBannedSymbols = map[string]string{
 	"inactiveDefaults":          "旧存档 inactiveDefaults 兼容链已废弃",
 	"renderMarkdownForCopyWith": "旧代码块索引复制兼容包装已删除",
 	"RenderMarkdownForCopy":     "已收口为唯一源码行号入口 RenderMarkdownForCopyAtLine",
+}
+
+// wave3BannedSymbols 是 Wave 3（T15/T16）已彻底物理删除的旧符号，全仓禁止再次引入或引用。
+var wave3BannedSymbols = map[string]string{
+	"renderHTMLSurfaceBranch": "WebView 挂载保活与视图呈现已解耦，禁止回流遮挡灰盒分支",
+	"SetModalOccluded":        "旧 WebView 模态遮挡接口已删除",
 }
 
 var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
@@ -590,6 +597,34 @@ func isNegativeExpr(expr ast.Expr) bool {
 	return false
 }
 
+func isPositiveSubtleOpacityLit(expr ast.Expr) bool {
+	if p, ok := expr.(*ast.ParenExpr); ok {
+		return isPositiveSubtleOpacityLit(p.X)
+	}
+	bl, ok := expr.(*ast.BasicLit)
+	if !ok || bl.Kind != token.FLOAT {
+		return false
+	}
+	v, err := strconv.ParseFloat(bl.Value, 64)
+	return err == nil && v > 0 && v < 0.05
+}
+
+func caseMatchesStringLit(cc *ast.CaseClause, want string) bool {
+	if cc == nil {
+		return false
+	}
+	for _, e := range cc.List {
+		bl, ok := e.(*ast.BasicLit)
+		if !ok || bl.Kind != token.STRING {
+			continue
+		}
+		if s, err := strconv.Unquote(bl.Value); err == nil && s == want {
+			return true
+		}
+	}
+	return false
+}
+
 func animationLitDurationState(expr ast.Expr, imp importCtx) (isAnim bool, empty bool, zeroDurNoSpring bool, negDur bool) {
 	if p, ok := expr.(*ast.ParenExpr); ok {
 		return animationLitDurationState(p.X, imp)
@@ -682,6 +717,11 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 	inTableDir := rel == "internal/ui/molecules/table" || strings.HasPrefix(rel, "internal/ui/molecules/table/")
 	inAnnotateDir := rel == "internal/ui/engines/annotate" || strings.HasPrefix(rel, "internal/ui/engines/annotate/")
 	inPluginSurfaceDir := rel == "internal/ui/engines/pluginsurface" || strings.HasPrefix(rel, "internal/ui/engines/pluginsurface/")
+	isShellRunFile := rel == "internal/app/shell/run.go"
+	isVibrancyWinFile := rel == "internal/app/desktop/bridge/vibrancy_windows.go"
+	isVibrancyPlanFile := rel == "internal/app/desktop/bridge/vibrancy.go"
+	isAppearanceThemeFile := rel == "internal/app/settings/appearance/settings_appearance_theme.go"
+	isViewportStackFile := rel == "internal/app/shell/pluginops/web/viewport_stack.go"
 	// 仅放行全仓唯一规范实现 value_readers.go 与刻意不依赖 tokens/motion 的独立 markdown/view.go（已用 reflect.ValueOf 支持具名类型）。
 	isValueReadersFile := rel == "internal/ui/tokens/motion/value_readers.go" || rel == "internal/ui/engines/markdown/view.go"
 
@@ -704,14 +744,23 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 		}
 	}
 
-	// 预收集文件级特征：backdrop 线索行号（P5）、TrayOptions{Menu:...} 与 Tray.OnClick（P6）。
+	// 预收集文件级特征：backdrop 线索行号（P5）、TrayOptions{Menu:...} 与 Tray.OnClick（P6）、后台微透明度与 AccessHidden 配对（P27）。
 	var backdropLines []int
 	hasTrayOptionsWithMenu := false
 	hasTrayOnClick := false
 	trayOnClickPos := token.NoPos
+	viewportSubtleOpacityPos := token.NoPos
+	viewportHasAccessHidden := false
 
 	ast.Inspect(pf.file, func(n ast.Node) bool {
 		switch x := n.(type) {
+		case *ast.BasicLit:
+			// P27: 禁止重新引入 WebView 遮挡灰盒占位节点键前缀 ext-wv-occ-
+			if x.Kind == token.STRING {
+				if val, err := strconv.Unquote(x.Value); err == nil && strings.Contains(val, "ext-wv-occ-") {
+					add(x.Pos(), "P27 禁止重新引入无业务价值的 WebView 遮挡灰盒占位 ext-wv-occ-，模态退位应直接让 ui.WebView 退出 placement 并保活原生实例")
+				}
+			}
 		case *ast.Ident:
 			if uiScope && (x.Name == "backdrop" || x.Name == "backdropPressed") {
 				backdropLines = append(backdropLines, fset.Position(x.Pos()).Line)
@@ -725,6 +774,9 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 			}
 			if reason, banned := wave2BBannedSymbols[x.Name]; banned {
 				add(x.Pos(), fmt.Sprintf("P26 禁止重新引入 Wave 2B 已清理旧符号 %s（%s）", x.Name, reason))
+			}
+			if reason, banned := wave3BannedSymbols[x.Name]; banned {
+				add(x.Pos(), fmt.Sprintf("P27 禁止重新引入 Wave 3 已清理旧符号 %s（%s）", x.Name, reason))
 			}
 			if inAgentPlan && x.Name == "DraftMode" {
 				add(x.Pos(), "P22 禁止在 agentplan 重新引入已废弃的 DraftMode（唯一草案态为 StatusDraft）")
@@ -767,13 +819,46 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 			if k, ok := x.Key.(*ast.Ident); ok && k.Name == "DisableAutoDimming" && isTrueIdent(x.Value) {
 				add(x.Pos(), "P24 严禁开启 DisableAutoDimming: true（会破坏空态发送钮与原生输入框禁用变暗）")
 			}
+			// P27: 主窗口严禁开启 Frameless: true（Windows 必须保持 TitleBarHidden + HideWindowButtons）
+			if isShellRunFile {
+				if k, ok := x.Key.(*ast.Ident); ok && k.Name == "Frameless" && isTrueIdent(x.Value) {
+					add(x.Pos(), "P27 主窗口严禁启用 Frameless: true，请保持 TitleBarHidden + HideWindowButtons")
+				}
+			}
 		case *ast.AssignStmt:
-			// P24: 禁止赋值 *.DisableAutoDimming = true
+			// P24: 禁止赋值 *.DisableAutoDimming = true；P27: 主窗口严禁赋值 *.Frameless = true
 			if x.Tok == token.ASSIGN && len(x.Lhs) == len(x.Rhs) {
 				for i, lhs := range x.Lhs {
 					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "DisableAutoDimming" && isTrueIdent(x.Rhs[i]) {
 						add(lhs.Pos(), "P24 严禁赋值 DisableAutoDimming = true（会破坏空态发送钮与原生输入框禁用变暗）")
 					}
+					if isShellRunFile {
+						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Frameless" && isTrueIdent(x.Rhs[i]) {
+							add(lhs.Pos(), "P27 主窗口严禁赋值 Frameless = true，请保持 TitleBarHidden + HideWindowButtons")
+						}
+					}
+				}
+			}
+		case *ast.SelectorExpr:
+			// P27: Windows 材质文件禁止使用 VibrancyHUD（Acrylic）；外观材质页禁止硬编码 runtime.GOOS
+			if isVibrancyWinFile && isMygoSelector(x, "VibrancyHUD", imp) {
+				add(x.Pos(), "P27 Windows 主窗口禁止使用 mygo.VibrancyHUD（Acrylic），请统一使用 mygo.VibrancyTabbed（Mica Alt）")
+			}
+			if isAppearanceThemeFile {
+				if id, ok := x.X.(*ast.Ident); ok && id.Name == "runtime" && x.Sel.Name == "GOOS" {
+					add(x.Pos(), "P27 外观材质设置页禁止硬编码 runtime.GOOS，开关显隐必须由窗口材质能力态 VibrancySupported 驱动")
+				}
+			}
+		case *ast.CaseClause:
+			// P27: bridge/vibrancy.go 的 case "windows": 分支严禁映射 mygo.VibrancyHUD
+			if isVibrancyPlanFile && caseMatchesStringLit(x, "windows") {
+				for _, st := range x.Body {
+					ast.Inspect(st, func(sub ast.Node) bool {
+						if sel, ok := sub.(*ast.SelectorExpr); ok && isMygoSelector(sel, "VibrancyHUD", imp) {
+							add(sel.Pos(), "P27 Windows 分支严禁映射 mygo.VibrancyHUD（Acrylic），必须使用 mygo.VibrancyTabbed（Mica Alt）")
+						}
+						return true
+					})
 				}
 			}
 		case *ast.CallExpr:
@@ -805,6 +890,20 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 				if inOverlayDir && sel.Sel.Name == "OnHover" && len(x.Args) == 1 {
 					if argId, ok := x.Args[0].(*ast.Ident); ok && argId.Name == "nil" {
 						add(x.Pos(), "P26 禁止在 internal/ui/molecules/overlay/** 调用 OnHover(nil) 清空 MenuBase 原生导航与防抢焦语义")
+					}
+				}
+				// P27: 禁止依赖 Windows 上为空实现的 SetVibrancyTint；检测后台 0.004 WebView 是否配对 AccessHidden
+				if sel.Sel.Name == "SetVibrancyTint" {
+					add(x.Pos(), "P27 禁止调用 SetVibrancyTint(...)（Windows 上为空实现），窗口材质叠色不透明度统一在 theme.Palette.WindowOuterColorFor 控制")
+				}
+				if isViewportStackFile {
+					if sel.Sel.Name == "AccessHidden" {
+						viewportHasAccessHidden = true
+					}
+					if sel.Sel.Name == "Opacity" && isStyleSelector(x.Fun, "Opacity", imp) && len(x.Args) == 1 && isPositiveSubtleOpacityLit(x.Args[0]) {
+						if viewportSubtleOpacityPos == token.NoPos {
+							viewportSubtleOpacityPos = x.Pos()
+						}
 					}
 				}
 			}
@@ -839,6 +938,9 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 
 	if hasTrayOptionsWithMenu && hasTrayOnClick {
 		add(trayOnClickPos, "P6 mygo.TrayOptions 已配置 Menu 时禁止注册 Tray.OnClick(...)（仅无 Menu 时生效，且在 Linux AppIndicator 下会阻断单击弹菜单）")
+	}
+	if isViewportStackFile && viewportSubtleOpacityPos != token.NoPos && !viewportHasAccessHidden {
+		add(viewportSubtleOpacityPos, "P27 viewport_stack.go 后台极微透明度（如 Opacity(0.004)）槽位必须同步配对 .AccessHidden(...)，防止后台网页暴露给读屏无障碍树")
 	}
 
 	sort.Ints(backdropLines)
@@ -1458,5 +1560,5 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("OK  check-mygo-pitfalls: 已用 Go AST 检查 %d 个生产文件（跳过 %d 个生成文件），零 MyGo 高危 API 陷阱与 Wave 1/2A/2B 回流违规。\n", totalChecked, totalSkipped)
+	fmt.Printf("OK  check-mygo-pitfalls: 已用 Go AST 检查 %d 个生产文件（跳过 %d 个生成文件），零 MyGo 高危 API 陷阱与 Wave 1/2A/2B/3 回流违规。\n", totalChecked, totalSkipped)
 }

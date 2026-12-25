@@ -500,6 +500,106 @@ func badNativeUI() {
         p26_hits = [f for f in fails_bad if "P26" in f]
         self.assertEqual(len(p26_hits), 13, f"P26 应精确命中全部 13 处 Wave 2B 回流违规，实际: {p26_hits}")
 
+    def test_p27_wave3_ratchet_rules(self):
+        """验证 Wave 3 防回流规则 P27：放行 macOS VibrancyHUD/副窗 Frameless/带 AccessHidden 的 0.004 槽位，拦截 T15/T16 违规。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/app/desktop/bridge/vibrancy.go": """package bridge
+
+import "github.com/egoist/mygo"
+
+func material(goos string) mygo.Vibrancy {
+	switch goos {
+	case "darwin":
+		return mygo.VibrancyHUD
+	case "windows":
+		return mygo.VibrancyTabbed
+	default:
+		return mygo.VibrancyNone
+	}
+}
+""",
+                "internal/app/shell/screenhost/pin_window.go": """package screenhost
+
+import "github.com/egoist/mygo"
+
+func pinOpts() mygo.WindowOptions {
+	return mygo.WindowOptions{Frameless: true}
+}
+""",
+                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func buildStack(inactive func() bool) {
+	ui.Column().Style(s.Opacity(0.004)).IgnoreInput(inactive).AccessHidden(inactive)
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P27 合法跨平台材质/副窗/无障碍配对正例应通过，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/app/shell/pluginui/bad_wv.go": """package pluginui
+
+import "github.com/egoist/mygo/ui"
+
+func renderHTMLSurfaceBranch() {
+	ui.Box().Key("ext-wv-occ-demo")
+	_ = SetModalOccluded
+}
+""",
+                "internal/app/shell/run.go": """package shell
+
+import "github.com/egoist/mygo"
+
+func badMainWin(w *mygo.Window) {
+	opts := mygo.WindowOptions{Frameless: true}
+	opts.Frameless = true
+	w.SetVibrancyTint(0)
+}
+""",
+                "internal/app/desktop/bridge/vibrancy.go": """package bridge
+
+import "github.com/egoist/mygo"
+
+func badWinMaterial(goos string) mygo.Vibrancy {
+	switch goos {
+	case "windows":
+		return mygo.VibrancyHUD
+	default:
+		return mygo.VibrancyNone
+	}
+}
+""",
+                "internal/app/settings/appearance/settings_appearance_theme.go": """package appearance
+
+import "runtime"
+
+func badGate() bool { return runtime.GOOS == "darwin" }
+""",
+                "internal/app/shell/pluginops/web/viewport_stack.go": """package web
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+func badStack(inactive func() bool) {
+	ui.Column().Style(s.Opacity(0.004)).IgnoreInput(inactive)
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p27_hits = [f for f in fails_bad if "P27" in f]
+        self.assertEqual(len(p27_hits), 9, f"P27 应精确命中全部 9 处 Wave 3 违规，实际: {p27_hits}")
+
 
 def main() -> int:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestMygoPitfallsASTGate)

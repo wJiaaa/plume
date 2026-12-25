@@ -25,12 +25,13 @@ const maxPersistentBrowserWebViews = 8
 
 type persistentBrowserWebViewEntry struct {
 	tabID string
-	wv    *mygo.WebView
+	wv    ui.NativeWebView
 	mp    browserWebViewPage
 }
 
 type browserWebViewPage interface {
 	WebView() *mygo.WebView
+	IsClosed() bool
 	SetMounted(bool)
 	SetOffscreenMounted(bool)
 	SyncViewportLayoutOnUI(vp deskweb.ViewportSpec, availW float32)
@@ -294,7 +295,7 @@ func BuildBrowserPersistentWebViewStack(
 	ui.For(entriesMemo, func(e persistentBrowserWebViewEntry) string { return e.tabID }, func(e persistentBrowserWebViewEntry) {
 		isActiveMemo := ui.NewMemo(func() bool {
 			_ = revSig.Get()
-			return !suppressed.Get() && activeTabID.Get() == e.tabID && !e.wv.IsDestroyed()
+			return !suppressed.Get() && activeTabID.Get() == e.tabID && !e.mp.IsClosed()
 		})
 		tabVPMemo := ui.NewMemo(func() deskweb.ViewportSpec {
 			_ = revSig.Get()
@@ -332,6 +333,9 @@ func BuildBrowserPersistentWebViewStack(
 			e.mp.SyncScrollChrome(r)
 		})
 
+		inactiveReader := func() bool { return !isActiveMemo.Get() }
+		// 因为 IgnoreInput 仅屏蔽指针与键盘而不隐藏无障碍树，所以后台 Opacity(0.004) 槽位必须同步配对 AccessHidden，
+		// 防止屏幕阅读器读出后台网页内容，同时保持 ZIndex(1) 实底挡板完整拦截事件透穿。
 		ui.Column().Key("browser-wv-stage-"+e.tabID).Style(
 			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center),
 			s.Dynamic(func() s.Attr {
@@ -340,7 +344,7 @@ func BuildBrowserPersistentWebViewStack(
 				}
 				return s.Of(s.ZIndex(0), s.Opacity(0.004))
 			}),
-		).IgnoreInput(func() bool { return !isActiveMemo.Get() }).Children(func() {
+		).IgnoreInput(inactiveReader).AccessHidden(inactiveReader).Children(func() {
 			ui.WebView(e.wv).Key("browser-wv-" + e.tabID).Style(
 				s.Dynamic(func() s.Attr {
 					sz := stageSize.Get()
@@ -387,8 +391,13 @@ func selectPersistentBrowserWebViews(
 		if !ok || mp == nil {
 			return false
 		}
-		wv := mp.WebView()
-		if wv == nil || wv.IsDestroyed() {
+		var wv ui.NativeWebView
+		if realWV := mp.WebView(); realWV != nil && !realWV.IsDestroyed() {
+			wv = realWV
+		} else if nv, ok := handle.(interface{ NativeWebView() ui.NativeWebView }); ok && !mp.IsClosed() {
+			wv = nv.NativeWebView()
+		}
+		if wv == nil {
 			return false
 		}
 		byID[tabID] = persistentBrowserWebViewEntry{tabID: tabID, wv: wv, mp: mp}

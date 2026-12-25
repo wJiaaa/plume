@@ -305,7 +305,7 @@ func (a *view) resetAllAppearanceDefaults(m locales.Messages) {
 		go func() { _, _ = background.PruneOrphans(dir) }()
 	}
 	a.app.Prefs.Vibrancy = nil
-	if a.app.Host.SetVibrancy != nil {
+	if a.app.WindowVibrancySupported() && a.app.Host.SetVibrancy != nil {
 		a.app.Host.SetVibrancy(true)
 	}
 	a.app.Prefs.FontSmoothing = state.BoolPtr(false)

@@ -3,12 +3,26 @@ package theme
 
 import (
 	"math"
+	"runtime"
 	"sync"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
+
+const (
+	lightWindowTintAlpha        float32 = 0.80
+	darkWindowTintAlpha         float32 = 0.76
+	windowsWindowTintAlphaScale float32 = 0.45
+)
+
+func defaultWindowTintAlpha(dark bool) float32 {
+	if dark {
+		return darkWindowTintAlpha
+	}
+	return lightWindowTintAlpha
+}
 
 // CornerRadius 是全站主控件圆角基准（10px，推导克制和谐的 6/8/10/14/18 + 全胶囊 999 分层圆角阶梯）。
 const CornerRadius float32 = 10
@@ -140,7 +154,7 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 			Dark:               true,
 			DarkMix:            1,
 			WindowBg:           windowBg,
-			WindowTint:         windowBg.Alpha(0.76),
+			WindowTint:         windowBg.Alpha(darkWindowTintAlpha),
 			Shell:              bg,
 			Sidebar:            sidebarBase,
 			SidebarSurface:     sidebarSurface,
@@ -203,7 +217,7 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		Dark:               false,
 		DarkMix:            0,
 		WindowBg:           windowBg,
-		WindowTint:         bg.Alpha(0.80),
+		WindowTint:         bg.Alpha(lightWindowTintAlpha),
 		Shell:              bg,
 		Sidebar:            sidebarBase,
 		SidebarSurface:     sidebarSurface,
@@ -452,17 +466,44 @@ func Mix(from, to Palette, t float32) Palette {
 	}
 }
 
-// WindowOuterColor 返回窗口外圈底色：开启 macOS 毛玻璃且处于明暗过渡中时，
-// 用平滑钟形包络柔和缓冲底层 NSVisualEffectView 的瞬时切换，过渡完成后无缝恢复清透毛玻璃。
+func platformWindowTint(goos string, p Palette) s.Color {
+	tint := p.WindowTint
+	if tint.A == 0 {
+		tint = p.WindowBg.Alpha(defaultWindowTintAlpha(p.Dark))
+	}
+	if goos != "windows" {
+		return tint
+	}
+	// Windows 11 的 Mica Alt（VibrancyTabbed）本身带系统壁纸混合底色，且 SetVibrancyTint 为空实现；
+	// 在最终底色解析处按比例收低叠加不透明度，使默认色板、自定义色板与皮肤统一透出材质且保持侧栏可读性。
+	scaled := uint8(math.Round(float64(tint.A) * float64(windowsWindowTintAlphaScale)))
+	if scaled == 0 && tint.A > 0 {
+		scaled = 1
+	}
+	tint.A = scaled
+	return tint
+}
+
+// WindowOuterColor 返回当前平台的窗口外圈最终底色：关闭系统材质时为不透明 WindowBg，
+// 开启系统材质时按平台应用材质叠加不透明度，并在明暗过渡期用平滑钟形包络柔和缓冲底层系统材质的瞬时切换。
 func (p Palette) WindowOuterColor(vibrancy bool) s.Color {
+	return p.WindowOuterColorFor(runtime.GOOS, vibrancy)
+}
+
+// WindowOuterColorFor 返回指定目标平台（goos，空值回退 runtime.GOOS）的窗口外圈最终底色，供多端渲染与跨平台单测共用。
+func (p Palette) WindowOuterColorFor(goos string, vibrancy bool) s.Color {
 	if !vibrancy {
 		return p.WindowBg
 	}
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	tint := platformWindowTint(goos, p)
 	if p.DarkMix <= SnapEpsilon || p.DarkMix >= 1-SnapEpsilon {
-		return p.WindowTint
+		return tint
 	}
 	bell := float32(math.Sin(math.Pi * float64(p.DarkMix)))
-	return p.WindowTint.MixOklab(p.WindowBg, bell*0.72)
+	return tint.MixOklab(p.WindowBg, bell*0.72)
 }
 
 var frostedBackdropShader = shader.MustCompile(`package main

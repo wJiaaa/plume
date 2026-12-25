@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"plume/internal/app/state"
-	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -604,6 +603,9 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 			if p.WindowTint != wantTint {
 				t.Fatalf("windowTint = %+v, want %+v", p.WindowTint, wantTint)
 			}
+			if p.WindowOuterColorFor("darwin", true) != wantTint {
+				t.Fatalf("darwin WindowOuterColor = %+v, want %+v", p.WindowOuterColorFor("darwin", true), wantTint)
+			}
 
 			h := newHarness(t)
 			h.tester.SetDark(tc.dark)
@@ -611,7 +613,7 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 			h.settle()
 			img := h.tester.Image()
 
-			wantR, wantG, wantB, wantA := premul(p.WindowTint)
+			wantR, wantG, wantB, wantA := premul(p.WindowOuterColor(true))
 			for _, pt := range []struct {
 				label string
 				x, y  int
@@ -642,31 +644,43 @@ func TestWindowVibrancySurfaceAndToggle(t *testing.T) {
 		})
 	}
 
-	if runtime.GOOS != "darwin" {
-		return
-	}
-
-	// macOS 外观设置中的「窗口毛玻璃」开关应同步底层窗口并持久化偏好。
+	// 外观设置中的「窗口毛玻璃」开关严格由窗口材质能力态控制显隐，并同步底层窗口与持久化偏好（不写死平台）。
 	h := newHarness(t)
 	var calls []bool
 	h.app.Host.SetVibrancy = func(on bool) {
 		calls = append(calls, on)
 		h.tester.SetVibrancy(on)
 	}
-	h.tester.SetVibrancy(true)
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecAppearance
 	h.app.Signals.Notify()
 	h.settle()
 
-	findVibrancySwitch := func() ui.Rect {
+	findVibrancySwitchOpt := func() (ui.Rect, bool) {
 		for _, info := range h.tester.AccessAll() {
 			if info.Role == ui.RoleSwitch && info.Name == "窗口毛玻璃" {
-				return info.Bounds
+				return info.Bounds, true
 			}
 		}
-		t.Fatalf("在外观设置中找不到 RoleSwitch「窗口毛玻璃」")
-		return ui.Rect{}
+		return ui.Rect{}, false
+	}
+
+	// 能力关闭时隐藏开关（即使默认偏好为开启）。
+	if _, ok := findVibrancySwitchOpt(); ok {
+		t.Fatal("WindowVibrancySupported=false 时不应显示「窗口毛玻璃」开关")
+	}
+
+	// 能力开启后显示开关，且点击可双向切换并持久化。
+	h.app.SetWindowVibrancySupported(true)
+	h.tester.SetVibrancy(true)
+	h.settle()
+
+	findVibrancySwitch := func() ui.Rect {
+		rect, ok := findVibrancySwitchOpt()
+		if !ok {
+			t.Fatalf("在外观设置中找不到 RoleSwitch「窗口毛玻璃」")
+		}
+		return rect
 	}
 
 	swRect := findVibrancySwitch()

@@ -145,14 +145,38 @@ type HostBridgeState struct {
 	HasActiveTerminals                         func() bool
 }
 
-// HostRuntimeState 封装主线程独占的宿主桌面可变运行态（更新进度、通知去重与防休眠状态，零并发原语）。
+// HostRuntimeState 封装主线程独占的宿主桌面可变运行态（更新进度、通知去重、防休眠与窗口材质能力态，零并发原语）。
 type HostRuntimeState struct {
-	Upd                    UpdateState
-	notifiedApprovalKeys   map[string]bool
-	notifiedApprovalOrder  []string
-	pendingDoneNotify      map[string]bool
-	keepAwakeActive        bool
-	keepAwakeDisplayActive bool
+	Upd                     UpdateState
+	notifiedApprovalKeys    map[string]bool
+	notifiedApprovalOrder   []string
+	pendingDoneNotify       map[string]bool
+	keepAwakeActive         bool
+	keepAwakeDisplayActive  bool
+	windowVibrancySupported bool
+}
+
+// WindowVibrancySupported 返回当前主窗口是否具备系统材质（macOS 毛玻璃 / Windows 11 Mica Alt）能力。
+// 该能力态与用户意图 Prefs.VibrancyEnabled()、实时生效态 ui.Context.Vibrancy() 严格分离，仅控制设置开关显隐与宿主切换门控。
+func (a *App) WindowVibrancySupported() bool {
+	if a == nil {
+		return false
+	}
+	return a.HostRuntime.windowVibrancySupported
+}
+
+// SetWindowVibrancySupported 记录当前主窗口的系统材质能力态并差量同步设置域响应式信号。
+func (a *App) SetWindowVibrancySupported(supported bool) {
+	if a == nil || a.HostRuntime.windowVibrancySupported == supported {
+		return
+	}
+	a.HostRuntime.windowVibrancySupported = supported
+	if s := a.Settings.Reactive; s != nil {
+		if syncSettingsSignal(s.VibrancySupported, supported) {
+			bumpSettingsRev(s.AppearanceRev)
+		}
+	}
+	a.Signals.Notify(kit.DomainSettings)
 }
 
 // WorkspaceUIState 封装项目菜单、多源目录、分支菜单与按目录索引的唯一缓存 WorkspaceCache。

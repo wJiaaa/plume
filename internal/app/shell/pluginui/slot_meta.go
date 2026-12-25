@@ -127,7 +127,8 @@ func (m *Manager) IsModalOccluded() bool {
 	return occluded
 }
 
-// IsOccludedFor 报告指定槽位在当前分层模态状态下是否应隐藏原生 WebView 以防止穿透。
+// IsOccludedFor 报告指定槽位在当前分层模态状态下是否应让 ui.WebView 退出 placement（底层实例继续保活不重载），
+// 以便在 MyGo 补齐公开 WebView.Blur() 前借三端 PlaceWebViews 隐藏路径安全回收 OS 键盘焦点。
 func (m *Manager) IsOccludedFor(slot uischema.SlotKind) bool {
 	if m == nil || m.st == nil {
 		return false

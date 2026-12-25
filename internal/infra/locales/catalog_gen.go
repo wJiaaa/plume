@@ -611,13 +611,13 @@ func (msgs Messages) SettingsVibrancyTitle() string {
 	return Catalog.Format(msgs.locale, "settingsVibrancyTitle", nil)
 }
 
-// SettingsVibrancyDetail says "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色"
+// SettingsVibrancyDetail says "主窗口的侧栏和四周透出系统的窗口材质，关掉后用不透明的主题色"
 // in the language the app shows.
 func SettingsVibrancyDetail() string {
 	return Catalog.Say("settingsVibrancyDetail", nil)
 }
 
-// SettingsVibrancyDetail says "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色"
+// SettingsVibrancyDetail says "主窗口的侧栏和四周透出系统的窗口材质，关掉后用不透明的主题色"
 // in the language of msgs.
 func (msgs Messages) SettingsVibrancyDetail() string {
 	return Catalog.Format(msgs.locale, "settingsVibrancyDetail", nil)

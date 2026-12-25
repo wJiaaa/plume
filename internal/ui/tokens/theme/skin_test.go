@@ -148,3 +148,78 @@ func TestSettingsSurfaceTokensFollowLightSkinAndCustomColors(t *testing.T) {
 			darkOnlyCustom.SettingsBg, darkOnlyCustom.SettingsCard, defLight.SettingsBg, defLight.SettingsCard)
 	}
 }
+
+func TestSkinWindowTintFallbackAndPlatformOuterOpacity(t *testing.T) {
+	// 1. 浅色与深色皮肤省略 window-tint 时，不得回退为不透明 WindowBg（A==255），必须生成半透明 WindowTint。
+	lightSkin := SkinOverride{
+		Key:      "light-no-tint",
+		Dark:     false,
+		WindowBg: s.Hex("#F3F6FA"),
+		Shell:    s.Hex("#FFFFFF"),
+	}
+	lightPal := ApplySkin(Compute(false, AccentBlue, 0.6), lightSkin)
+	if lightPal.WindowTint != lightSkin.WindowBg.Alpha(lightWindowTintAlpha) {
+		t.Fatalf("浅色皮肤无 window-tint 应派生半透明 WindowTint：got=%+v want=%+v",
+			lightPal.WindowTint, lightSkin.WindowBg.Alpha(lightWindowTintAlpha))
+	}
+	if lightPal.WindowOuterColorFor("darwin", true) != lightPal.WindowTint {
+		t.Fatalf("macOS 浅色皮肤外圈色应等于 WindowTint：got=%+v want=%+v",
+			lightPal.WindowOuterColorFor("darwin", true), lightPal.WindowTint)
+	}
+	winLightSkinOuter := lightPal.WindowOuterColorFor("windows", true)
+	if winLightSkinOuter.A == 0 || winLightSkinOuter.A >= lightPal.WindowTint.A {
+		t.Fatalf("Windows 浅色皮肤外圈应按 Mica Alt 比例压低不透明度：winA=%d darwinA=%d",
+			winLightSkinOuter.A, lightPal.WindowTint.A)
+	}
+
+	darkSkin := SkinOverride{
+		Key:      "dark-no-tint",
+		Dark:     true,
+		WindowBg: s.Hex("#151922"),
+		Shell:    s.Hex("#10131A"),
+	}
+	darkPal := ApplySkin(Compute(true, AccentBlue, 0.6), darkSkin)
+	if darkPal.WindowTint != darkSkin.WindowBg.Alpha(darkWindowTintAlpha) {
+		t.Fatalf("深色皮肤无 window-tint 应派生半透明 WindowTint：got=%+v want=%+v",
+			darkPal.WindowTint, darkSkin.WindowBg.Alpha(darkWindowTintAlpha))
+	}
+	winDarkSkinOuter := darkPal.WindowOuterColorFor("windows", true)
+	if winDarkSkinOuter.A == 0 || winDarkSkinOuter.A >= darkPal.WindowTint.A {
+		t.Fatalf("Windows 深色皮肤外圈应按 Mica Alt 比例压低不透明度：winA=%d darwinA=%d",
+			winDarkSkinOuter.A, darkPal.WindowTint.A)
+	}
+
+	// 2. 皮肤显式提供 window-tint 时，macOS 精确保留，Windows 按同一比例映射且在关闭材质时回到不透明 WindowBg。
+	explicitTint := s.RGBA(0x11, 0x22, 0x33, 0.5)
+	explicitSkin := darkSkin
+	explicitSkin.WindowTint = explicitTint
+	explicitPal := ApplySkin(Compute(true, AccentBlue, 0.6), explicitSkin)
+	if explicitPal.WindowOuterColorFor("darwin", true) != explicitTint {
+		t.Fatalf("macOS 应保留皮肤显式 window-tint：got=%+v want=%+v",
+			explicitPal.WindowOuterColorFor("darwin", true), explicitTint)
+	}
+	winExplicit := explicitPal.WindowOuterColorFor("windows", true)
+	if winExplicit.R != explicitTint.R || winExplicit.G != explicitTint.G || winExplicit.B != explicitTint.B ||
+		winExplicit.A == 0 || winExplicit.A >= explicitTint.A {
+		t.Fatalf("Windows 应保留显式色相并应用平台透明度：got=%+v explicit=%+v", winExplicit, explicitTint)
+	}
+	if got := explicitPal.WindowOuterColorFor("windows", false); got != explicitPal.WindowBg || got.A != 255 {
+		t.Fatalf("Windows 关闭材质时应回退不透明 WindowBg：got=%+v want=%+v", got, explicitPal.WindowBg)
+	}
+
+	// 3. 自定义基底色与明暗过渡中段在 Windows 平台同样统一走平台不透明度与钟形缓冲包络。
+	customLight := ComputeWithColors(false, AccentBlue, 0.6, BaseColors{LightBg: s.Hex("#F8F4EC"), LightFg: s.Hex("#2C2A29")})
+	customDark := ComputeWithColors(true, AccentBlue, 0.6, BaseColors{DarkBg: s.Hex("#121614"), DarkFg: s.Hex("#EDF2EE")})
+	winCustomLight := customLight.WindowOuterColorFor("windows", true)
+	winCustomDark := customDark.WindowOuterColorFor("windows", true)
+	if winCustomLight.A >= customLight.WindowTint.A || winCustomDark.A >= customDark.WindowTint.A {
+		t.Fatalf("Windows 自定义色板外圈应保持低不透明度透出 Mica Alt：lightA=%d/%d darkA=%d/%d",
+			winCustomLight.A, customLight.WindowTint.A, winCustomDark.A, customDark.WindowTint.A)
+	}
+	mid := Mix(customLight, customDark, 0.5)
+	winMid := mid.WindowOuterColorFor("windows", true)
+	if winMid.A <= winCustomLight.A || winMid.A <= winCustomDark.A {
+		t.Fatalf("Windows 明暗过渡中段应经钟形包络抬高不透明度缓冲系统切换：midA=%d lightA=%d darkA=%d",
+			winMid.A, winCustomLight.A, winCustomDark.A)
+	}
+}

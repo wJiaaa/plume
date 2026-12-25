@@ -48,7 +48,7 @@
   "settingsContrastTitle": "界面对比度",
   "settingsContrastDetail": "调整侧栏、分隔线与浮层的层级反差",
   "settingsVibrancyTitle": "窗口毛玻璃",
-  "settingsVibrancyDetail": "主窗口的侧栏和四周透出 macOS 的窗口材质，关掉后用不透明的主题色",
+  "settingsVibrancyDetail": "主窗口的侧栏和四周透出系统的窗口材质，关掉后用不透明的主题色",
   "settingsAppearanceTypographyGroup": "排版与代码",
   "settingsFontSizeTitle": "界面字号",
   "settingsFontSizeDetail": "对话正文和输入框基准字号（px）",

@@ -290,7 +290,8 @@ func TestSetWindowVibrancyAndFontSmoothingPreference(t *testing.T) {
 	a.Host.SetVibrancy = func(on bool) { vibrancyCalls = append(vibrancyCalls, on) }
 	a.Host.SetFontSmoothing = func(on bool) { fontCalls = append(fontCalls, on) }
 
-	// 1. SetWindowVibrancy：变更时写偏好、回调宿主、发信号，重复相同值幂等跳过。
+	// 1. SetWindowVibrancy：能力开启时变更写偏好、回调宿主、发信号，重复相同值幂等跳过；无能力时仅落盘意图不调宿主钩子。
+	a.SetWindowVibrancySupported(true)
 	themeBefore := a.Signals.Signal(kit.DomainTheme).Peek()
 	settingsBefore := a.Signals.Signal(kit.DomainSettings).Peek()
 	SetWindowVibrancy(a, false)
@@ -307,6 +308,14 @@ func TestSetWindowVibrancyAndFontSmoothingPreference(t *testing.T) {
 	SetWindowVibrancy(a, false)
 	if !slices.Equal(vibrancyCalls, []bool{false}) {
 		t.Fatalf("重复设置相同 Vibrancy 不应重复回调：%v", vibrancyCalls)
+	}
+	a.SetWindowVibrancySupported(false)
+	SetWindowVibrancy(a, true)
+	if !a.Prefs.VibrancyEnabled() {
+		t.Fatal("无材质能力时写入偏好意图仍应更新为 true")
+	}
+	if !slices.Equal(vibrancyCalls, []bool{false}) {
+		t.Fatalf("无材质能力时不应调用 Host.SetVibrancy：%v", vibrancyCalls)
 	}
 
 	// 2. SetFontSmoothingPreference：默认关闭时传 false 幂等空操作；切 true 时落盘、回调并入队重启 Toast。

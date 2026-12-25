@@ -185,6 +185,7 @@ func Run() {
 		// 因为 mygo.App.Run 内部会调用 logCrashes 覆盖 debug.SetCrashOutput 到系统默认 PathLogs/crash.log，
 		// 所以这里在 WhenReady 开头重新绑定回 <dataDir>/logs/crash.log 并释放早期句柄。
 		rebindCrashOutput()
+		e2eHidden := os.Getenv("PLUME_E2E_HIDDEN") == "1"
 		options := mygo.WindowOptions{
 			Title:          "Plume",
 			Width:          1240,
@@ -195,19 +196,17 @@ func Run() {
 			TitleBarHeight: int(kit.MainToolbarHeight),
 			// 打开在上次关掉的位置。
 			StateKey: "main",
-			Hidden:   os.Getenv("PLUME_E2E_HIDDEN") == "1",
+			Hidden:   e2eHidden,
 			Content:  ui.View(a.view),
 		}
 		if runtime.GOOS == "darwin" {
 			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
 			options.TitleBarStyle = mygo.TitleBarHiddenInset
-			if prefs.VibrancyEnabled() {
-				options.Vibrancy = mygo.VibrancyHUD
-			}
 		} else if runtime.GOOS == "windows" {
-			// Windows 使用自绘三枚原生风控制钮，支持设置/弹窗遮罩打开时同步压暗按钮。
+			// Windows 使用自绘三枚原生风控制钮，保留 TitleBarHidden + HideWindowButtons（严禁改为 Frameless）。
 			options.HideWindowButtons = true
 		}
+		vibrancyPlan := deskbridge.PrepareMainWindowVibrancy(&options, prefs.VibrancyEnabled(), e2eHidden)
 		deskweb.RegisterProtocols()
 		win := mygo.NewWindow(options)
 		a.mainWin.Store(win)
@@ -220,17 +219,9 @@ func Run() {
 		}
 		// 窗口就绪后立即拉取一次 Steward 状态，防止窗口创建前发生的代管切换丢失。
 		a.steward.SyncBannerFromRuntime()
-		if runtime.GOOS == "darwin" {
-			a.Host.SetVibrancy = func(on bool) {
-				if on {
-					win.SetVibrancy(mygo.VibrancyHUD)
-					return
-				}
-				win.SetVibrancy(mygo.VibrancyNone)
-			}
-		}
 		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID})
 		_ = deskbridge.SetupDesktopBridge(win, &a.App, &a.desktop.bridge, pluginRT, deepLinks)
+		deskbridge.BindMainWindowVibrancy(win, &a.App, vibrancyPlan)
 		deskmedia.GarbageCollectMediaAsync(&a.App)
 		deskmedia.PruneOrphanScratchAsync(&a.App)
 		if pluginRT != nil {
