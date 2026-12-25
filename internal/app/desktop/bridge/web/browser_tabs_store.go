@@ -16,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/storage/actor"
 	"plume/internal/infra/storage/jsonstore"
 )
@@ -247,7 +248,7 @@ func hydrateDormantTabsLocked(st *browserManagerState, dataDir string, loaded pe
 				target:    target,
 				url:       target.URL,
 				title:     title,
-				viewport:  NormalizeViewport(item.Viewport),
+				viewport:  browserdata.NormalizeViewport(item.Viewport),
 				opGate:    make(chan struct{}, 1),
 			})
 		}

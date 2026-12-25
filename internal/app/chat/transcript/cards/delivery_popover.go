@@ -21,7 +21,6 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -293,21 +292,6 @@ func prepareDeliveryDiffPayload(
 	return ds, mountedDS, nil
 }
 
-func appendDeliveryMotionAttr(attrs []s.Attr, spec motion.Spec, reducedFn func() bool, dynamic bool) []s.Attr {
-	if dynamic {
-		return append(attrs, s.Dynamic(func() s.Attr {
-			if reducedFn() {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(spec)
-		}))
-	}
-	if !ui.Untrack(reducedFn) {
-		return append(attrs, theme.MotionAttr(spec))
-	}
-	return attrs
-}
-
 func buildDeliveryDiffPopoverPanel(
 	ctx *deliveryCardCtx,
 	panel ui.Element,
@@ -327,24 +311,6 @@ func buildDeliveryDiffPopoverPanel(
 	panel.AccessHidden(false)
 	panel.OverlayShortcut(0, ui.KeyEscape, func() { ctx.ctrl.dismissEscape(f.Path, openSig) })
 
-	enterSpec := motion.OverlayMenu(motion.AnchorTop)
-	enterSpec.HasBase = false
-	enterSpec.HasExit = false
-	enterSpec.Exit = s.Attr{}
-	enterSpec.Transition.ExitDuration = -1
-
-	ox, oy := motion.AnchorOriginAligned(motion.AnchorTop, 0)
-	exitSpec := motion.OverlayMenu(motion.AnchorTop)
-	exitSpec.Base = s.Origin(ox, oy)
-	exitSpec.HasBase = true
-	exitSpec.HasEnter = false
-	exitSpec.Enter = s.Attr{}
-	exitSpec.Transition.Animation = ui.Animation{
-		Duration: exitSpec.Transition.ExitDuration,
-		Ease:     exitSpec.Transition.ExitEase,
-	}
-	exitSpec.Exit = s.Of(s.Origin(ox, oy), s.Scale(motion.OverlayMenuScaleOut), s.Opacity(0))
-
 	anchorW := ui.Untrack(row.Bounds).W
 	if anchorW <= 0 {
 		anchorW = 480
@@ -358,90 +324,77 @@ func buildDeliveryDiffPopoverPanel(
 		return s.Px(min(float32(420), availH))
 	}
 
-	// 三层零 ClipMask 结构：panel 承接入场，motionWrap 承接退场（保留完整卡片零空壳），pop 承载圆角描边阴影与内容。
-	_, isStaticScope := theme.Scoped()
-	dynamicMotion := !isStaticScope && theme.IsBound()
-	panelAttrs := appendDeliveryMotionAttr(
-		[]s.Attr{s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible)},
-		enterSpec, ctx.readRed, dynamicMotion,
+	// 两层零 ClipMask 结构：panel 承定位/尺寸/入退场（无 Radius/Clip），pop 承载圆角描边阴影与内容。
+	panel.Key(popKey+"-layer").FocusRing(false).Style(
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
+		s.Width(widthFn), s.MaxHeight(maxHFn),
+		overlay.PopoverMotionAttr(overlay.MotionStandard),
 	)
-	wrapAttrs := appendDeliveryMotionAttr(
-		[]s.Attr{
-			s.Direction(s.Vertical), s.Align(s.Stretch), s.Shrink(1), s.MinHeight(0),
-			s.Overflow(s.Visible), s.Width(widthFn), s.MaxHeight(maxHFn),
-		},
-		exitSpec, ctx.readRed, dynamicMotion,
+	pop := ui.Column().Key(popKey).Style(
+		s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
+		s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Float),
+				s.BorderColor(cur.LineFloat),
+				theme.PopoverShadowAttr(cur.DarkMix),
+			)
+		}),
 	)
-
-	panel.Key(popKey + "-layer").Style(panelAttrs...)
-	motionWrap := ui.Column().Key(popKey + "-motion").Style(wrapAttrs...)
-	motionWrap.Children(func() {
-		pop := ui.Column().Key(popKey).Style(
-			s.Width(s.Fill), s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
-			s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RCard),
-					s.Background(cur.Float),
-					s.BorderColor(cur.LineFloat),
-					theme.PopoverShadowAttr(cur.DarkMix),
-				)
-			}),
-		)
-		pop.Children(func() {
-			ui.Row().Style(
-				s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
-				s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
-			).Children(func() {
-				buildDeliveryFileName(f.DisplayPath, ctx.detailSize)
-				buildDeliveryCounts(f.Added, f.Removed, ctx.captionSize)
-				if ctx.host.RequestDeliveryUndo != nil {
-					tipFn := func() string {
-						if !f.CanUndo && f.UndoReason != "" {
-							return f.UndoReason
-						}
-						return locales.DeliveryUndoFileTip()
+	pop.Children(func() {
+		ui.Row().Style(
+			s.Shrink(0), s.Width(s.Fill), s.Padding(8, 12), s.Gap(12), s.Align(s.Center),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(palLineSoft(pal)),
+		).Children(func() {
+			buildDeliveryFileName(f.DisplayPath, ctx.detailSize)
+			buildDeliveryCounts(f.Added, f.Removed, ctx.captionSize)
+			if ctx.host.RequestDeliveryUndo != nil {
+				tipFn := func() string {
+					if !f.CanUndo && f.UndoReason != "" {
+						return f.UndoReason
 					}
-					uiaction.IconButton(uiaction.IconSpec{
-						Key:      popKey + "-undo",
-						Icon:     icons.Undo2,
-						Label:    locales.DeliveryUndoButton,
-						Tooltip:  tipFn,
-						Size:     22,
-						IconSize: 14,
-						Radius:   curP.RBtn,
-						Disabled: func() bool { return entry.Undoing || !f.CanUndo },
-						OnClick: func() {
-							ctx.ctrl.clear()
-							ctx.host.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
-						},
-					})
+					return locales.DeliveryUndoFileTip()
 				}
-			})
-			layout.NativeScroll(popKey+"-scroll", nil, layout.NativeScrollOptions{
-				MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: func() float32 { return 4 },
-			}, func() {
-				if f.IsImage && imgDiff != nil {
-					buildDeliveryImagePreview(popKey, f, imgDiff)
-					return
-				}
-				diffEl := kit.DiffView(mountedDS).Key(popKey + "-diff").Style(s.Width(s.Fill))
-				if ctx.host.PlumeEditorTheme != nil {
-					firstThemeSync := true
-					theme.WatchOn(pal, func(next, _ theme.Palette) {
-						if firstThemeSync {
-							firstThemeSync = false
-							return
-						}
-						nextTheme := ctx.host.PlumeEditorTheme(next, next.Float)
-						ds.Theme = nextTheme
-						mountedDS.Theme = nextTheme
-						mountedDS.Refresh()
-						kit.SyncDiffClones(ds)
-						diffEl.Repaint()
-					})
-				}
-			})
+				uiaction.IconButton(uiaction.IconSpec{
+					Key:      popKey + "-undo",
+					Icon:     icons.Undo2,
+					Label:    locales.DeliveryUndoButton,
+					Tooltip:  tipFn,
+					Size:     22,
+					IconSize: 14,
+					Radius:   curP.RBtn,
+					Disabled: func() bool { return entry.Undoing || !f.CanUndo },
+					OnClick: func() {
+						ctx.ctrl.clear()
+						ctx.host.RequestDeliveryUndo(entry.SessionID, entry.CWD, entry.TurnKey, f.DisplayPath, f.ChangeIDs)
+					},
+				})
+			}
+		})
+		layout.NativeScroll(popKey+"-scroll", nil, layout.NativeScrollOptions{
+			MaxHeight: 372, GuardNested: true, TopInset: 4, BottomInset: func() float32 { return 4 },
+		}, func() {
+			if f.IsImage && imgDiff != nil {
+				buildDeliveryImagePreview(popKey, f, imgDiff)
+				return
+			}
+			diffEl := kit.DiffView(mountedDS).Key(popKey + "-diff").Style(s.Width(s.Fill))
+			if ctx.host.PlumeEditorTheme != nil {
+				firstThemeSync := true
+				theme.WatchOn(pal, func(next, _ theme.Palette) {
+					if firstThemeSync {
+						firstThemeSync = false
+						return
+					}
+					nextTheme := ctx.host.PlumeEditorTheme(next, next.Float)
+					ds.Theme = nextTheme
+					mountedDS.Theme = nextTheme
+					mountedDS.Refresh()
+					kit.SyncDiffClones(ds)
+					diffEl.Repaint()
+				})
+			}
 		})
 	})
 }

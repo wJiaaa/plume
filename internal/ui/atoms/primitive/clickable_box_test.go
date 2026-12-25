@@ -529,12 +529,11 @@ func TestClickableBoxExpandedAnchorAndFeedbackProfileGuardPressScale(t *testing.
 	var hasExpandedInner, expandedInner ui.Element
 
 	tt := ui.NewTester(func() {
-		theme.Bind(palSig)
-		motion.Bind(ui.NewMemo(func() motion.Profile {
+		theme.Bind(palSig, motion.Attach(ui.NewMemo(func() motion.Profile {
 			params := motion.Preset(motion.PresetClear)
 			params.Feedback = feedbackSig.Get()
 			return motion.Resolve(params, false)
-		}))
+		})))
 		ui.Row().Style(s.Padding(20), s.Gap(16)).Children(func() {
 			plainEl = ClickableBox(ClickableBoxSpec{
 				Key:        "plain-press",

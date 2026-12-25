@@ -353,7 +353,7 @@ func TestToolCardWorktreeModelEffortBusyRetryAndHandOff(t *testing.T) {
 					})
 				},
 			})
-			overlay.PopoverHost(popOpen.Get, overlay.PopoverHostOptions{}, func() {
+			overlay.PopoverHost(popOpen.Get, func() {
 				overlay.Popover(overlay.PopoverSpec{
 					Key:             opts.Key + "-pop",
 					Anchor:          popAnchor,

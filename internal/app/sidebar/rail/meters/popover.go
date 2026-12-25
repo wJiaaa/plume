@@ -16,7 +16,6 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -118,9 +117,9 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		}
 	})
 
-	side, anchor := ui.SideRight, motion.AnchorRight
+	side := ui.SideRight
 	if spec.topRight {
-		side, anchor = ui.SideBottom, motion.AnchorBottom
+		side = ui.SideBottom
 	}
 	place := ui.Placement{
 		Side:       side,
@@ -133,7 +132,7 @@ func (a *view) attachMeterPreviewCard(r ui.Reader[theme.Palette], spec meterPrev
 		if a.blocked() || rm.Suppressed == spec.id {
 			return
 		}
-		a.renderMeterPreviewCardPanel(r, panel, spec, anchor)
+		a.renderMeterPreviewCardPanel(r, panel, spec)
 	}, ui.PreviewCardOptions{
 		Placement:  place,
 		Delay:      railMeterPopoverOpenDelay,
@@ -147,32 +146,12 @@ func (a *view) renderMeterPreviewCardPanel(
 	r ui.Reader[theme.Palette],
 	panel ui.Element,
 	spec meterPreviewCardSpec,
-	anchor motion.OverlayAnchor,
 ) {
 	c := ui.Current()
 	winSize := c.Size()
-	reducedFn := theme.ReducedOf(r)
 
 	// PreviewCardBase 默认对面板标记 AccessHidden(true)；配额卡包含可点击的刷新/设置/插件按钮，须恢复无障碍树可见。
 	panel.AccessHidden(false)
-
-	enterSpec := motion.OverlayMenu(anchor)
-	enterSpec.HasBase = false
-	enterSpec.HasExit = false
-	enterSpec.Exit = s.Attr{}
-	enterSpec.Transition.ExitDuration = -1
-
-	ox, oy := motion.AnchorOriginAligned(anchor, 1)
-	exitSpec := motion.OverlayMenu(anchor)
-	exitSpec.Base = s.Origin(ox, oy)
-	exitSpec.HasBase = true
-	exitSpec.HasEnter = false
-	exitSpec.Enter = s.Attr{}
-	exitSpec.Transition.Animation = ui.Animation{
-		Duration: exitSpec.Transition.ExitDuration,
-		Ease:     exitSpec.Transition.ExitEase,
-	}
-	exitSpec.Exit = s.Of(s.Origin(ox, oy), s.Scale(motion.OverlayMenuScaleOut), s.Opacity(0))
 
 	widthFn := func() s.Length {
 		availW := max(float32(160), winSize.Get().Width-overlay.PopoverEdgeMargin*2)
@@ -183,66 +162,43 @@ func (a *view) renderMeterPreviewCardPanel(
 		return s.Px(min(float32(420), availH))
 	}
 
-	// 三层零 ClipMask 结构：panel 承接入场，motionWrap 承接退场（保留完整卡片零空壳），card 承载圆角描边阴影与内容。
-	panelAttrs := []s.Attr{s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible)}
-	wrapAttrs := []s.Attr{
-		s.Direction(s.Vertical), s.Align(s.Stretch), s.Shrink(1), s.MinHeight(0),
-		s.Overflow(s.Visible), s.Width(widthFn), s.MaxHeight(maxHFn),
+	// 两层零 ClipMask 结构：panel 承定位/尺寸/入退场（无 Radius/Clip），card 承载圆角描边阴影与内容。
+	panel.Key(spec.key+"-layer").FocusRing(false).Style(
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Overflow(s.Visible),
+		s.Width(widthFn), s.MaxHeight(maxHFn),
+		overlay.PopoverMotionAttr(overlay.MotionStandard),
+	)
+	card := ui.Box().Key(spec.key).Role(ui.RoleDialog).Style(
+		s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(s.Fill),
+		s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
+		s.Overflow(s.Clip), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.Float),
+				s.BorderColor(cur.LineFloat),
+				theme.PopoverShadowAttr(cur.DarkMix),
+			)
+		}),
+	)
+	if spec.label != nil {
+		card.Label(spec.label)
+	} else {
+		card.Label("")
 	}
-	_, isStaticScope := theme.Scoped()
-	if !isStaticScope && theme.IsBound() {
-		panelAttrs = append(panelAttrs, s.Dynamic(func() s.Attr {
-			if reducedFn() {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(enterSpec)
-		}))
-		wrapAttrs = append(wrapAttrs, s.Dynamic(func() s.Attr {
-			if reducedFn() {
-				return ui.Animate(nil)
-			}
-			return theme.MotionAttr(exitSpec)
-		}))
-	} else if !ui.Untrack(reducedFn) {
-		panelAttrs = append(panelAttrs, theme.MotionAttr(enterSpec))
-		wrapAttrs = append(wrapAttrs, theme.MotionAttr(exitSpec))
-	}
-
-	panel.Key(spec.key + "-layer").Style(panelAttrs...)
-	motionWrap := ui.Column().Key(spec.key + "-motion").Style(wrapAttrs...)
-	motionWrap.Children(func() {
-		card := ui.Box().Key(spec.key).Role(ui.RoleDialog).Style(
-			s.Direction(s.Vertical), s.Align(s.Stretch), s.Width(s.Fill),
-			s.Shrink(1), s.MinHeight(0), s.MaxHeight(maxHFn),
-			s.Overflow(s.Clip), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RCard),
-					s.Background(cur.Float),
-					s.BorderColor(cur.LineFloat),
-					theme.PopoverShadowAttr(cur.DarkMix),
-				)
-			}),
-		)
-		if spec.label != nil {
-			card.Label(spec.label)
-		} else {
-			card.Label("")
+	card.Children(func() {
+		if spec.header != nil {
+			ui.Column().Key(spec.key+"-header").Style(
+				s.Width(s.Fill), s.NoShrink(true),
+				s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.BorderStrong),
+			).Children(spec.header)
 		}
-		card.Children(func() {
-			if spec.header != nil {
-				ui.Column().Key(spec.key+"-header").Style(
-					s.Width(s.Fill), s.NoShrink(true),
-					s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.BorderStrong),
-				).Children(spec.header)
+		ui.Column().Key(spec.key+"-body").Style(
+			s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.MinHeight(0),
+		).Children(func() {
+			if spec.body != nil {
+				spec.body()
 			}
-			ui.Column().Key(spec.key+"-body").Style(
-				s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinWidth(0), s.MinHeight(0),
-			).Children(func() {
-				if spec.body != nil {
-					spec.body()
-				}
-			})
 		})
 	})
 }

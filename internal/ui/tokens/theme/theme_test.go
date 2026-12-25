@@ -26,7 +26,7 @@ func TestStripColorLagNeverFallsBackToAllProperties(t *testing.T) {
 		{"Empty", ui.Transition{}},
 	}
 	for _, tc := range presets {
-		got := StripColorLag(tc.tr)
+		got := motion.StripColorLag(tc.tr)
 		if got.Colors || got.Shadow {
 			t.Fatalf("%s: StripColorLag 必须关闭 Colors 与 Shadow: %+v", tc.name, got)
 		}
@@ -272,6 +272,7 @@ func TestResolveSmoothTransitionAndZeroLagHover(t *testing.T) {
 				Contrast: 0.6,
 			}
 		})
+		Bind(pal)
 		c.Root().Style(s.Background(func() s.Color { return pal.Get().Shell }))
 		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Key("card").Style(

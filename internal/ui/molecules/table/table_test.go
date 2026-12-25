@@ -32,8 +32,8 @@ func TestTableAndSectionComponents(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			SectionBlock("外观分组", func() {
-				SettingRow("紧凑密度", "压缩列表行高", func() {
+			SectionBlock(func() string { return "外观分组" }, nil, func() {
+				SettingRow(nil, func() string { return "紧凑密度" }, func() string { return "压缩列表行高" }, func() {
 					ui.Text("开启").Style(s.FontSize(12), s.TextColor(p.InkMuted))
 				})
 			})
@@ -148,8 +148,8 @@ func TestSettingRowWrapsOnNarrowWidthAndStaysSingleLineWide(t *testing.T) {
 	build := func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			SectionBlock("清理旧会话", func() {
-				SettingRow("按最后更新时间清理", "永久删除早于所选时间段的会话及其消息，操作不可撤销", func() {
+			SectionBlock(func() string { return "清理旧会话" }, nil, func() {
+				SettingRow(nil, func() string { return "按最后更新时间清理" }, func() string { return "永久删除早于所选时间段的会话及其消息，操作不可撤销" }, func() {
 					ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
 						for _, label := range []string{"清理 90 天前", "清理 30 天前", "清理 7 天前"} {
 							ui.ButtonBase().Style(s.Height(28), s.Padding(0, 10)).Label(label).Children(func() {
@@ -351,6 +351,56 @@ func TestTableSpecsBoundaries(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("行-0") {
 		t.Fatalf("RowCount 恢复为 1 后应渲染首行 0: %v", tt.Texts())
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestSectionBlockAndSettingRowReactiveUpdates(t *testing.T) {
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	secTitle := ui.NewSignal("外观")
+	rowTitle := ui.NewSignal("对比度")
+	rowDetail := ui.NewSignal("调整界面层次对比度")
+	actionClicked := false
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(pal))
+		ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
+			SectionBlock(secTitle.Get, func() {
+				ui.ButtonBase().Label("重置").OnClick(func() { actionClicked = true }).Children(func() {
+					ui.Text("重置").Style(s.FontSize(12), s.TextColor(pal.Ink))
+				})
+			}, func() {
+				SettingRow(icons.Folder, rowTitle.Get, rowDetail.Get, func() {
+					ui.Text("50%").Style(s.FontSize(12), s.TextColor(pal.InkMuted))
+				})
+				SettingRow(nil, func() string { return "无图标项" }, nil, nil)
+			})
+			SectionBlock(nil, nil, func() {
+				SettingRow(nil, func() string { return "无标题分组项" }, nil, nil)
+			})
+		})
+	}, 460, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	for _, want := range []string{"外观", "重置", "对比度", "调整界面层次对比度", "无图标项", "无标题分组项"} {
+		if !tt.HasText(want) {
+			t.Fatalf("初始渲染缺失 %q: %v", want, tt.Texts())
+		}
+	}
+	if err := tt.Click("重置"); err != nil || !actionClicked {
+		t.Fatalf("点击分组头右侧操作失败: err=%v clicked=%v", err, actionClicked)
+	}
+
+	secTitle.Set("Appearance")
+	rowTitle.Set("Contrast")
+	rowDetail.Set("Adjust interface contrast")
+	tt.Frame()
+
+	for _, want := range []string{"Appearance", "Contrast", "Adjust interface contrast"} {
+		if !tt.HasText(want) {
+			t.Fatalf("热更新后缺失 %q: %v", want, tt.Texts())
+		}
 	}
 	assertCleanReactive(t, tt)
 }

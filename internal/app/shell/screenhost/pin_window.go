@@ -152,7 +152,7 @@ func (s *Service) openPinWindowOnUI(pluginID, pinID, title string, img *image.NR
 				s.cfg.BindMotion(ui.Current())
 			}
 			if s.cfg.UsePointerCursor != nil {
-				theme.BindPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor))
+				theme.BindNative(theme.AttachPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor)))
 			}
 			buildPinWindowView(bmp, func() {
 				if win != nil {

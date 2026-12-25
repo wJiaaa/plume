@@ -4,7 +4,6 @@ package markdown
 import (
 	"reflect"
 	"slices"
-	"sync/atomic"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -50,7 +49,7 @@ type Options struct {
 	OnImageClick func(dest, alt string)
 	ImageScope   string
 	OpenImage    func(info ImageInfo)
-	allowRemote  atomic.Bool
+	Images       *ImageCache // 可选共享图片解码缓存；nil 时在渲染或开启远程图前按需初始化
 
 	// 代码块、数学公式、HTML 与通用块级接管钩子（代码块钩子每块仅运行一次）。
 	CodeBlock    func(b *CodeBlockView)
@@ -66,28 +65,16 @@ type Options struct {
 	// 流式揭示节奏与跨视图选区共享。
 	Reveal         *Reveal
 	ShareSelection bool
-
-	sharedImages *imageCache
-	ownImages    imageCache
 }
 
-// ShareImageCache 让当前 Options 与 base 共享同一份解码图片 LRU 缓存，
-// 在保持逐消息回调严格隔离的同时避免虚拟列表复用/重挂载重复解码本地高清图。
-func (o *Options) ShareImageCache(base *Options) {
-	if o == nil || base == nil || o == base {
-		return
-	}
-	o.sharedImages = base.imgCache()
-}
-
-func (o *Options) imgCache() *imageCache {
+func (o *Options) ensureImages() *ImageCache {
 	if o == nil {
 		return nil
 	}
-	if o.sharedImages != nil {
-		return o.sharedImages
+	if o.Images == nil {
+		o.Images = &ImageCache{}
 	}
-	return &o.ownImages
+	return o.Images
 }
 
 // FileLink 描述单个文件链接的可见标题、行号后缀、悬停提示、重名候选与悬停操作。
@@ -203,7 +190,7 @@ func boolReader[V ui.BoolValue](v V) func() bool {
 	return func() bool { return b }
 }
 
-var defaultOptions Options
+var defaultOptions = Options{Images: &ImageCache{}}
 
 type viewInput struct {
 	text      string
@@ -283,11 +270,12 @@ func (st *viewState) mountRoot(root ui.Element) {
 			optAttr(th.LetterSpacing != 0, style.LetterSpacing(th.Em(th.LetterSpacing))),
 		)
 	}))
+	ic := st.o.ensureImages()
 	alive := true
-	unsubImg := st.o.subscribeImageChange(st, func() {
+	unsubImg := ic.subscribeImageChange(st, func() {
 		c.Post(func() {
 			if alive {
-				st.imgTick.Set(st.o.ImageRevision())
+				st.imgTick.Set(ic.Revision())
 			}
 		})
 	})
@@ -348,6 +336,7 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	if o == nil {
 		o = &defaultOptions
 	}
+	ic := o.ensureImages()
 	ext := o.Extensions
 	if ext == 0 {
 		ext = parser.Default
@@ -359,7 +348,7 @@ func buildWithShown(src func() string, streaming func() bool, initialShown int, 
 	st := &viewState{
 		c: c, o: o, doc: parser.New(ext), ext: ext, th: ui.Untrack(func() Theme { return resolveViewTheme(c, o) }),
 		initialShown: initialShown, root: newRow(blockKey{kind: parser.Root}), footnotes: newRow(blockKey{kind: parser.Root}),
-		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(o.ImageRevision()), themeTick: ui.NewSignal[uint64](0),
+		revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite(), imgTick: ui.NewSignal(ic.Revision()), themeTick: ui.NewSignal[uint64](0),
 	}
 	kidsSignal(st.root)
 	kidsSignal(st.footnotes)

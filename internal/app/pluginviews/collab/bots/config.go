@@ -167,7 +167,7 @@ func (f *configForm) build() {
 				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(configMaxWidth), s.Gap(theme.Space24)).Children(func() {
 					f.buildIdentity()
 					// 和设置页一样：浅底上放白卡，一行一项，左边图标和名称，右边控件。
-					table.ReactiveSectionBlock(nil, nil, func() {
+					table.SectionBlock(nil, nil, func() {
 						f.buildModelRow()
 						f.buildPermission()
 						f.buildPeerContact()
@@ -324,7 +324,7 @@ func (f *configForm) buildModelRow() {
 		return ""
 	}
 	ui.Column().Key("bots-cfg-model-" + id).Style(s.Width(s.Fill)).Children(func() {
-		table.ReactiveSettingRowWithIcon(icons.Brain, locales.BotsFieldModel, nil, func() {
+		table.SettingRow(icons.Brain, locales.BotsFieldModel, nil, func() {
 			ui.DynamicOn(func() string { return ws.readRecord(id).Model }, func(sel string) {
 				deps.ModelMenu(modelMenuSpec{
 					Key: "bots-model-" + id, Selected: sel, Width: modelPickerWidth, NoEngines: true,
@@ -453,7 +453,7 @@ func (f *configForm) buildPermission() {
 			if strict {
 				detail = locales.BotsPermissionNoLooser
 			}
-			table.ReactiveSettingRowWithIcon(icons.ShieldCheck, locales.BotsFieldPermission, detail, func() {
+			table.SettingRow(icons.ShieldCheck, locales.BotsFieldPermission, detail, func() {
 				form.SegmentedOptions("bots-cfg-perm-seg-"+id, f.perm, []form.SegmentedOption{
 					{Label: locales.BotsPermissionFollow},
 					{Label: locales.SettingsPermissionAuto},
@@ -473,7 +473,7 @@ func (f *configForm) buildPermission() {
 // buildPeerContact 渲染「允许工作区会话联络」开关（默认关闭，开启后允许同工作区会话发现并与拍档互通）。
 func (f *configForm) buildPeerContact() {
 	id := f.botID
-	table.ReactiveSettingRowWithIcon(icons.Mail, locales.BotsFieldPeerContact, locales.BotsPeerContactDetail, func() {
+	table.SettingRow(icons.Mail, locales.BotsFieldPeerContact, locales.BotsPeerContactDetail, func() {
 		ui.DynamicOn(func() bool { return f.busy.Get() || !f.ready.Get() }, func(disabled bool) {
 			form.SwitchDisabled("bots-cfg-peer-"+id, locales.BotsFieldPeerContact, f.peerContact, disabled, func(on bool) {
 				f.peerContact.Set(on)

@@ -87,9 +87,6 @@ func TestFileImagesDirCreatedLaterAndRevealClockRollback(t *testing.T) {
 	if src, err := load("ok.svg"); err != nil || src == nil {
 		t.Fatalf("目录延后创建后合法相对 SVG 应加载成功：src=%v err=%v", src, err)
 	}
-	if got := itoa(-42); got != "-42" {
-		t.Fatalf("itoa(-42) = %q, want -42", got)
-	}
 
 	// 验证时钟回拨（now 早于 last）不会导致负下标 Panic。
 	rs := &revealState{}
@@ -307,6 +304,115 @@ func TestImageInfoReportsLoadingThenFailure(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("同一 URL 应只调用一次加载器，实际 %d 次", calls)
+	}
+	assertCleanTester(t, tt)
+}
+
+func TestOptionsValueCopyPreservesFieldsAndSharedImageCache(t *testing.T) {
+	sharedCache := &ImageCache{}
+	var localCalls, remoteCalls atomic.Int32
+	localLoaded := make(chan struct{}, 4)
+	remoteLoaded := make(chan struct{}, 4)
+
+	tokenScanner := func(text string, _ int) []InlineToken {
+		if text == "@token" {
+			return []InlineToken{{Start: 0, End: len(text)}}
+		}
+		return nil
+	}
+	srcOpts := &Options{
+		Images:         sharedCache,
+		ImageScope:     "shared-scope",
+		HardBreaks:     true,
+		WrapCode:       true,
+		ShareSelection: true,
+		InlineTokens:   tokenScanner,
+		LoadImage: func(rawURL string) (ui.ImageSource, error) {
+			if rawURL == "shared.svg" {
+				localCalls.Add(1)
+				localLoaded <- struct{}{}
+			} else {
+				remoteCalls.Add(1)
+				remoteLoaded <- struct{}{}
+			}
+			return ui.ParseSVG([]byte(tinySVG))
+		},
+	}
+
+	// 纯值拷贝不得触发 go vet copylocks，且完整保留 InlineTokens 等配置字段与共享 *ImageCache 指针。
+	copied := *srcOpts
+	if copied.Images != sharedCache {
+		t.Fatalf("值拷贝后 Images 指针不一致: got=%p want=%p", copied.Images, sharedCache)
+	}
+	if copied.ImageScope != srcOpts.ImageScope || !copied.HardBreaks || !copied.WrapCode || !copied.ShareSelection {
+		t.Fatalf("值拷贝遗漏基础配置字段: %+v", copied)
+	}
+	if copied.InlineTokens == nil || len(copied.InlineTokens("@token", 0)) != 1 {
+		t.Fatalf("值拷贝必须保留 InlineTokens 回调")
+	}
+
+	var viewA, viewB *ViewElement
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			viewA = View("inline ![local-a](shared.svg)", srcOpts)
+			viewA.Key("copy-a")
+			viewB = View("![local-b](shared.svg)\n\n![remote-b](https://example.com/r.svg)", &copied)
+			viewB.Key("copy-b")
+		})
+	}, 480, 320)
+	defer tt.Close()
+
+	waitChan := func(ch <-chan struct{}, label string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("等待 %s 超时", label)
+		}
+	}
+
+	tt.Frame()
+	waitChan(localLoaded, "共享本地图片首次解码")
+	tt.Frame()
+	if got := localCalls.Load(); got != 1 {
+		t.Fatalf("共享 *ImageCache 的两个视图应去重仅解码 1 次，actual=%d", got)
+	}
+	if remoteCalls.Load() != 0 {
+		t.Fatalf("默认关闭远程图时不应加载 HTTPS 图片，actual=%d", remoteCalls.Load())
+	}
+	if srcOpts.ImageRevision() != sharedCache.Revision() || copied.ImageRevision() != sharedCache.Revision() || sharedCache.Revision() == 0 {
+		t.Fatalf("共享缓存版本号不一致: src=%d copied=%d cache=%d",
+			srcOpts.ImageRevision(), copied.ImageRevision(), sharedCache.Revision())
+	}
+
+	// 在源 Options 上开启远程图，副本 Options 挂载的视图订阅者必须收到通知并加载远程图。
+	srcOpts.SetAllowRemoteImages(true)
+	if !copied.AllowsRemoteImages() || !sharedCache.AllowsRemote() {
+		t.Fatalf("共享缓存开启远程图后副本与缓存读值必须同步为 true")
+	}
+	tt.Frame()
+	waitChan(remoteLoaded, "副本视图响应远程图开关")
+	tt.Frame()
+	if got := remoteCalls.Load(); got != 1 {
+		t.Fatalf("开启远程图后应仅加载 1 次，actual=%d", got)
+	}
+
+	// 在副本 Options 上触发 ClearImages，必须清空共享缓存并唤醒双方订阅者（行内图片视图立即重载）。
+	revBeforeClear := sharedCache.Revision()
+	copied.ClearImages()
+	if sharedCache.Revision() <= revBeforeClear {
+		t.Fatalf("ClearImages 应递增共享缓存版本号: before=%d after=%d", revBeforeClear, sharedCache.Revision())
+	}
+	tt.Frame()
+	waitChan(localLoaded, "ClearImages 后行内图片视图重新加载共享本地图")
+	tt.Frame()
+	if got := localCalls.Load(); got != 2 {
+		t.Fatalf("ClearImages 后共享本地图应重载 1 次（总计 2 次），actual=%d", got)
+	}
+	wantRev := sharedCache.Revision()
+	if viewA.st.imgTick.Peek() != wantRev || viewB.st.imgTick.Peek() != wantRev {
+		t.Fatalf("双方视图订阅者均应同步至最新共享缓存版本号 %d: viewA=%d viewB=%d",
+			wantRev, viewA.st.imgTick.Peek(), viewB.st.imgTick.Peek())
 	}
 	assertCleanTester(t, tt)
 }

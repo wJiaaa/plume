@@ -160,8 +160,8 @@ func (a *view) buildFilesToolbar(tabID int, st *TabState, querySig *ui.Signal[st
 			ClearKey:    fmt.Sprintf("files-search-clr-%d", tabID),
 			Query:       querySig,
 			Ref:         &st.SearchInputHandle,
-			Label:       locales.FilesFilterLabel(),
-			Placeholder: locales.FilesFilterPlaceholder(),
+			Label:       locales.FilesFilterLabel,
+			Placeholder: locales.FilesFilterPlaceholder,
 			ClearLabel:  locales.FilesFilterClear,
 			OnChange: func(v string) {
 				st.Query = v

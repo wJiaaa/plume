@@ -196,7 +196,7 @@ func buildSpawnFallbackModelTrigger(
 			IsOff: strings.EqualFold(strings.TrimSpace(id), "off"),
 		}
 	}
-	overlay.PopoverHost(openSig.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(openSig.Get, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key:             key + "-fallback-pop",
 			Anchor:          anchor,

@@ -23,17 +23,6 @@ func assertCleanReactive(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-func TestVisibleRangeVirtualization(t *testing.T) {
-	start, end := VisibleRange(0, 280, RowHeight, 2000, VirtualOverscan)
-	if start != 0 || end > 40 || end < 10 {
-		t.Fatalf("expected small initial window, got [%d, %d)", start, end)
-	}
-	s2, e2 := VisibleRange(1000*RowHeight, 280, RowHeight, 2000, VirtualOverscan)
-	if s2 < 990 || s2 > 1000 || e2 <= 1010 || e2 > 1030 {
-		t.Fatalf("expected mid-table window around row 1000, got [%d, %d)", s2, e2)
-	}
-}
-
 func TestDocGridHeadlessTabsVirtualizationAndFooter(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	st := NewState()

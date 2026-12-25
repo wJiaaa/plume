@@ -61,7 +61,7 @@ func (a *view) resetCodeAppearanceDefaults() {
 
 func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[bool]) {
 	ss := a.app.SettingsSignals()
-	table.SectionBlockWithAction(m.SettingsCodeAppearanceGroup(), func() {
+	table.SectionBlock(m.SettingsCodeAppearanceGroup, func() {
 		action.Button(action.ButtonSpec{
 			Key:      "reset-code-appearance",
 			Label:    func() string { return m.SettingsCodeResetButton() },

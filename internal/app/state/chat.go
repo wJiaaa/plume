@@ -35,7 +35,6 @@ type (
 	WorkspaceFileRef           = pane.WorkspaceFileRef
 	WorkspacePathKind          = pane.WorkspacePathKind
 	WorkspacePathMatch         = pane.WorkspacePathMatch
-	MdOptionBinding            = pane.MdOptionBinding
 	PendingAttachment          = pane.PendingAttachment
 	AttachmentChipSessionState = pane.AttachmentChipSessionState
 	MediaBitmapEntry           = pane.MediaBitmapEntry

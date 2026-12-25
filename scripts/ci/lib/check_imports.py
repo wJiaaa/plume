@@ -281,9 +281,6 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/backdrop": set(),
-    "plume/internal/ui/engines/backdrop/liquidglass": {
-        "plume/internal/ui/tokens/theme",
-    },
     "plume/internal/ui/engines/markdown": {
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/engines/markdown/spans",

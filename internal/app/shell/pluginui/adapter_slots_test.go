@@ -513,9 +513,11 @@ func TestSessionMarkRowDecorationAndSessionBadgesNoDuplicate(t *testing.T) {
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotSessionMark,
 				ID:            "row:sess-done",
-				Badge:         "02:27",
-				Icon:          "check",
-				Nodes:         []uischema.Node{{Kind: uischema.NodeBadge, Label: "done", Tone: uischema.ToneSuccess}},
+				SessionMark: &uischema.SessionMarkSpec{
+					Tone:     uischema.ToneSuccess,
+					PillText: "02:27",
+					PillIcon: "check",
+				},
 			},
 		},
 	})

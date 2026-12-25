@@ -187,20 +187,16 @@ func (a *view) buildGitDiffFileItem(spec gitDiffFileItemSpec) {
 				})
 				ui.Show(showActions, func() {
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
-						btn, _ := kit.CopyIconButton(kit.CopyButtonSpec{
-							Key:      fmt.Sprintf("git-df-cp-%d-%s", tabID, item.Key),
-							Label:    locales.GitDiffCopyPath(),
-							Text:     func() string { return item.Path },
-							Copied:   copied,
-							Size:     22,
-							IconSize: 12,
-							Radius:   pal.Peek().RBtn,
-						})
-						btn.Tooltip(func() string {
-							if copied.Get() {
-								return locales.GitDiffCopiedPath()
-							}
-							return locales.GitDiffCopyPath()
+						kit.CopyIconButton(kit.CopyButtonSpec{
+							Key:           fmt.Sprintf("git-df-cp-%d-%s", tabID, item.Key),
+							Label:         locales.GitDiffCopyPath,
+							Tooltip:       locales.GitDiffCopyPath,
+							CopiedTooltip: locales.GitDiffCopiedPath,
+							Text:          func() string { return item.Path },
+							Copied:        copied,
+							Size:          22,
+							IconSize:      12,
+							Radius:        pal.Peek().RBtn,
 						})
 						if extraActions != nil {
 							extraActions()

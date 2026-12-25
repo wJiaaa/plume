@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/workspace/project"
 	pluginrules "plume/internal/plugin/runtime/rules"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 // App 是主线程独占的窗口与界面状态内核（零互斥锁）；
@@ -504,19 +505,13 @@ func (a *App) MountPendingToastConsumer(c *ui.Context, ownerKey any, pending *[]
 	})
 }
 
-// currentUIContext 返回当前渲染/事件回调绑定的窗口上下文，在无头纯逻辑调用中无活跃窗口时安全返回 nil。
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 // ReduceMotion 返回当前窗口的减弱动效瞬时快照（视图构建体零 UntrackedRead）；
 // WatchReduceMotion 订阅当前窗口的 c.Preferences().ReduceMotion（由窗口装配期 BindWindowMotion 经 c.SetMotion 同步三态偏好）。
 // 仅在无活跃窗口上下文的离线/纯逻辑路径中回退到持久化偏好（"on"）。
 func (a *App) ReduceMotion() bool      { return a.reduceMotion(false) }
 func (a *App) WatchReduceMotion() bool { return a.reduceMotion(true) }
 func (a *App) reduceMotion(track bool) bool {
-	if c := currentUIContext(); c != nil {
+	if c := theme.TryCurrentUI(); c != nil {
 		if track {
 			return c.Preferences().ReduceMotion
 		}
@@ -581,7 +576,7 @@ func (a *App) WindowPopout() *SessionPopoutWindow {
 	if a == nil || len(a.SessionWindows) == 0 {
 		return nil
 	}
-	c := currentUIContext()
+	c := theme.TryCurrentUI()
 	if c == nil {
 		return nil
 	}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent/runtime/websearch"
 )
 
@@ -150,7 +151,7 @@ func (r *SearchRunner) EngineName() string {
 			return "Custom URL"
 		}
 	}
-	return SearchEngineLabel(st.SearchEngine)
+	return browserdata.SearchEngineLabel(st.SearchEngine)
 }
 
 // Close 停止空闲清理协程并销毁全部后台搜索 WebView 槽位。
@@ -216,7 +217,7 @@ func (r *SearchRunner) Search(ctx context.Context, req websearch.SearchRequest) 
 		if parsed.Stale || isBlankOrUncommittedURL(parsed.URL) {
 			return websearch.SearchResult{}, false, nil
 		}
-		if wall := DetectWall(parsed.WallSignals); wall.Wall != WallNone {
+		if wall := browserdata.DetectWall(parsed.WallSignals); wall.Wall != WallNone {
 			r.handoffVerificationToPanel(firstNonEmptyString(parsed.URL, searchURL))
 			return websearch.SearchResult{}, true, &websearch.SearchError{
 				Code:    websearch.ErrCodeRateLimited,
@@ -247,7 +248,7 @@ func (r *SearchRunner) RenderPage(ctx context.Context, targetURL string) (websea
 		return websearch.RenderedPage{}, errors.New("browser renderer unavailable")
 	}
 	scheme, _, host, ok := NormalizeOrigin(targetURL)
-	if !ok || (scheme != "http" && scheme != "https") || IsPrivateOrLoopbackHost(host) || IsCloudMetadataHost(host) {
+	if !ok || (scheme != "http" && scheme != "https") || IsPrivateOrLoopbackHost(host) || browserdata.IsCloudMetadataHost(host) {
 		return websearch.RenderedPage{}, errors.New("Refused: browser renderer only allows public http/https URLs")
 	}
 
@@ -265,7 +266,7 @@ func (r *SearchRunner) RenderPage(ctx context.Context, targetURL string) (websea
 			return websearch.RenderedPage{}, false, nil
 		}
 		last = parsed
-		if wall := DetectWall(parsed.WallSignals); wall.Wall != WallNone {
+		if wall := browserdata.DetectWall(parsed.WallSignals); wall.Wall != WallNone {
 			return websearch.RenderedPage{}, true, fmt.Errorf("target page requires %s (%s)", wall.Wall, wall.Reason)
 		}
 		if parsed.Ready && len(strings.TrimSpace(parsed.Text)) >= 80 {
@@ -529,7 +530,7 @@ func allowSearchSlotNavigation(pol *slotNavPolicy, rawURL string) bool {
 		return true
 	}
 	scheme, _, host, ok := NormalizeOrigin(trimmed)
-	if !ok || (scheme != "http" && scheme != "https") || IsPrivateOrLoopbackHost(host) || IsCloudMetadataHost(host) {
+	if !ok || (scheme != "http" && scheme != "https") || IsPrivateOrLoopbackHost(host) || browserdata.IsCloudMetadataHost(host) {
 		return false
 	}
 	if pol == nil || pol.allowAnyPublic {

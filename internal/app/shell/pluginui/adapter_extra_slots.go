@@ -608,15 +608,20 @@ func (a *ExternalUIAdapter) compileSessionBadges(accent s.Color) []stateplugins.
 	}
 	var out []stateplugins.SidebarBadge
 	for _, surf := range items {
-		if strings.HasPrefix(surf.Document.ID, "row:") {
+		sm := surf.Document.SessionMark
+		if surf.Document.Disabled || sm == nil || strings.HasPrefix(surf.Document.ID, "row:") {
 			continue
 		}
-		if lbl := firstNonEmptyStr(surf.Document.Badge, surf.Document.Title); lbl != "" {
+		if lbl := strings.TrimSpace(sm.PillText); lbl != "" {
+			var icon *ui.SVG
+			if sm.PillIcon != "" {
+				icon = icons.ByName(sm.PillIcon)
+			}
 			out = append(out, stateplugins.SidebarBadge{
 				Key:     externalSlotKey(surf.Owner, surf.Document.ID),
 				Label:   lbl,
-				Tooltip: surf.Document.Tooltip,
-				Icon:    icons.ByName(surf.Document.Icon),
+				Tooltip: sm.PillTooltip,
+				Icon:    icon,
 				Color:   accent,
 			})
 		}

@@ -309,11 +309,6 @@ type TurnSpendInput struct {
 	HasParts    bool
 }
 
-// ComputeSpendCost 按模型基础/阶梯定价计算单次调用费用。
-func ComputeSpendCost(u llm.Usage, pricing *llm.ModelPricing) (float64, bool) {
-	return compaction.ComputeSpendCost(u, pricing)
-}
-
 // ResolveEffectivePricing 解析生效定价（优先显式定价，否则按 chatgpt 零费率或内置目录回退）。
 func ResolveEffectivePricing(provider, modelID string, pricing *llm.ModelPricing) *llm.ModelPricing {
 	if pricing != nil {
@@ -382,7 +377,7 @@ func (k *Kernel) RecordSpend(ctx context.Context, entry TurnSpendInput) error {
 	rec.AttemptOutput = max(outTok, rec.AttemptOutput)
 	if !rec.Priced {
 		effPricing := ResolveEffectivePricing(rec.Provider, rec.Model, entry.Pricing)
-		rec.Cost, rec.Priced = ComputeSpendCost(llm.Usage{Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok}, effPricing)
+		rec.Cost, rec.Priced = compaction.ComputeSpendCost(llm.Usage{Input: inTok, Output: outTok, CacheRead: crTok, CacheWrite: cwTok}, effPricing)
 	}
 	if rec.Timestamp == 0 {
 		rec.Timestamp = entry.FinishedAt

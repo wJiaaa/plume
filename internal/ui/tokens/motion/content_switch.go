@@ -56,7 +56,7 @@ func NewContentRevealWithReader(preset ContentRevealPreset, reader ui.Reader[Pro
 	if reader == nil {
 		reader = Reader()
 	}
-	ctx := safeMotionContext()
+	ctx := ui.Current()
 	baseAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: EaseOut, NonMotion: true}
 	poseAnim := ui.Animation{Duration: 140 * time.Millisecond, Ease: EaseOut}
 	r := &ContentReveal{
@@ -68,20 +68,18 @@ func NewContentRevealWithReader(preset ContentRevealPreset, reader ui.Reader[Pro
 		scale:   ui.NewAnimated(1, poseAnim),
 	}
 	// 运行中若热切换至减少动态效果或全局瞬切，立即收束在途轨迹至终态 0fps。
-	if ctx != nil {
-		first := true
-		ui.Watch(func() bool {
-			return reader.Get().IsInstant()
-		}, func(instant, _ bool) {
-			if first {
-				first = false
-				return
-			}
-			if instant {
-				r.Reset()
-			}
-		})
-	}
+	first := true
+	ui.Watch(func() bool {
+		return reader.Get().IsInstant()
+	}, func(instant, _ bool) {
+		if first {
+			first = false
+			return
+		}
+		if instant {
+			r.Reset()
+		}
+	})
 	return r
 }
 
@@ -140,8 +138,6 @@ func (r *ContentReveal) TriggerWithSize(dir int, reduced bool, width, height flo
 	now := time.Now()
 	if r.ctx != nil {
 		now = r.ctx.Now()
-	} else if c := safeMotionContext(); c != nil {
-		now = c.Now()
 	}
 	rapid := !r.lastTrigger.IsZero() && now.Sub(r.lastTrigger) < rapidSwitchWindow
 	r.lastTrigger = now

@@ -307,19 +307,19 @@ func (a *App) BindWindowMotion(c *ui.Context) {
 	})
 }
 
-// BindWindowAppearance 为主窗口绑定主题色板与零重建交互动效 Profile 读取器（响应拖动草稿实时预览）。
+// BindWindowAppearance 为主窗口一次性挂载色板、字体、交互动效、阅读排版与指针光标 ThemeKey（响应拖动草稿实时预览）。
 func (a *App) BindWindowAppearance(palette ui.Reader[theme.Palette]) {
 	a.bindWindowAppearanceInternal(palette, true)
 }
 
-// BindPopoutWindowAppearance 为独立会话/面板副窗绑定主题色板与交互动效 Profile 读取器（仅响应已提交配置，拖动期零跨窗扰动）。
+// BindPopoutWindowAppearance 为独立会话/面板副窗一次性挂载色板、字体、交互动效、阅读排版与指针光标 ThemeKey（仅响应已提交配置，拖动期零跨窗扰动）。
 func (a *App) BindPopoutWindowAppearance(palette ui.Reader[theme.Palette]) {
 	a.bindWindowAppearanceInternal(palette, false)
 }
 
 func (a *App) bindWindowAppearanceInternal(palette ui.Reader[theme.Palette], acceptDraft bool) {
-	theme.Bind(palette)
 	if a == nil {
+		theme.Bind(palette)
 		return
 	}
 	ss := a.SettingsSignals()
@@ -338,16 +338,15 @@ func (a *App) bindWindowAppearanceInternal(palette ui.Reader[theme.Palette], acc
 		_ = a.Signals.Watch(kit.DomainPlugins)
 		return a.Appearance.View
 	}
-	prefs.BindWindowMotion(
-		ss.InteractionMotion.Get,
-		readDraft,
-		readAppearanceView,
-		reducedMemo.Get,
-	)
-	prefs.BindWindowMarkdownStyle(
-		ss.MarkdownStyle.Get,
-		readMDDraft,
-		readAppearanceView,
+	pointerMemo := ui.NewMemo(func() bool {
+		a.Signals.Watch(kit.DomainSettings)
+		return a.Prefs.UsePointerCursorEnabled()
+	})
+	theme.Bind(
+		palette,
+		prefs.MotionThemeDecorator(ss.InteractionMotion.Get, readDraft, readAppearanceView, reducedMemo.Get),
+		prefs.MarkdownStyleThemeDecorator(ss.MarkdownStyle.Get, readMDDraft, readAppearanceView),
+		theme.AttachPointerCursor(pointerMemo),
 	)
 }
 

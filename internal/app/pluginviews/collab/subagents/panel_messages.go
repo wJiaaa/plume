@@ -443,18 +443,6 @@ func sanitizeKeySeg(raw string) string {
 	return b.String()
 }
 
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
-func uiNow() time.Time {
-	if c := currentUIContext(); c != nil {
-		return c.Now()
-	}
-	return time.Now()
-}
-
 // postToUI 确保异步回调或事件通知经受控 UI 队列回到主线程，并在视图已卸载后静默丢弃。
 func postToUI(c *ui.Context, alive *bool, fn func()) {
 	if fn == nil {
@@ -474,10 +462,7 @@ func postToUI(c *ui.Context, alive *bool, fn func()) {
 
 // mountSecondTicker 在存在活跃任务时每秒递增节拍信号，无活跃任务或卸载后立即停钟零空转。
 func mountSecondTicker(activeFn func() bool) *ui.Signal[uint64] {
-	tickSig, c := ui.NewSignal[uint64](0), currentUIContext()
-	if c == nil {
-		return tickSig
-	}
+	tickSig, c := ui.NewSignal[uint64](0), ui.Current()
 	var cancel func()
 	stop := func() {
 		if cancel != nil {

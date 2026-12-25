@@ -27,7 +27,6 @@ type previewSelQuoteGeom struct {
 	visible    bool
 	readyAt    time.Time
 	side       ui.Side
-	placement  overlay.PopoverPlacement
 	anchorWinX float32
 	top        float32
 	h          float32
@@ -337,9 +336,9 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 		}
 		visTop := max(viewTop, vpRect.Y)
 		visBot := max(visTop+1, min(viewBot, vpRect.Y+vpRect.H))
-		placement, side := overlay.PlacementTop, ui.SideTop
+		side := ui.SideTop
 		if visTop-previewSelectionQuoteGap-30 < vpRect.Y && visBot+previewSelectionQuoteGap+30 <= vpRect.Y+vpRect.H {
-			placement, side = overlay.PlacementBottom, ui.SideBottom
+			side = ui.SideBottom
 		}
 		halfW := q.CardWidth / 2
 		if halfW <= 0 {
@@ -355,7 +354,6 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 		return previewSelQuoteGeom{
 			visible:    true,
 			side:       side,
-			placement:  placement,
 			anchorWinX: anchorWinX,
 			top:        visTop,
 			h:          visBot - visTop,
@@ -386,13 +384,12 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 	})
 
 	type barMountKey struct {
-		visible   bool
-		side      ui.Side
-		placement overlay.PopoverPlacement
+		visible bool
+		side    ui.Side
 	}
 	mountMemo := ui.NewMemo(func() barMountKey {
 		g := geomMemo.Get()
-		return barMountKey{visible: g.visible, side: g.side, placement: g.placement}
+		return barMountKey{visible: g.visible, side: g.side}
 	})
 
 	ui.DynamicOn(mountMemo.Get, func(mk barMountKey) {
@@ -417,67 +414,65 @@ func (a *view) mountPreviewSelectionQuoteHost(st *TabState, q *state.SelectionQu
 				Offset:     previewSelectionQuoteGap,
 				EdgeMargin: overlay.PopoverEdgeMargin,
 			}
-			ui.AttachTo(target, place, func(_ ui.Element) {
-				motionWrap := theme.ApplyMotion(
-					ui.Box().Key(src.keyPrefix+"-motion").Style(s.Overflow(s.Visible)),
-					overlay.PopoverMotion(mk.placement),
+			ui.AttachTo(target, place, func(panel ui.Element) {
+				panel.Key(src.keyPrefix+"-layer").Style(
+					s.Overflow(s.Visible),
+					overlay.PopoverMotionAttr(overlay.MotionStandard),
 				)
-				motionWrap.Children(func() {
-					card := ui.Row().Key(src.keyPrefix+"-bar").Style(
-						s.Align(s.Center),
-						s.BorderWidth(1),
-						s.Overflow(s.Clip),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(
-								s.Radius(cur.RBtn),
-								s.Background(cur.Float),
-								s.BorderColor(cur.LineFloat),
-								theme.PopoverShadowAttr(cur.DarkMix),
-							)
-						}),
-					).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
-					card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
-					if src.onCardScroll != nil {
-						// 因为预览划词浮条挂在独立 Overlay 层，不在滚动容器父子链中，所以透传竖向滚轮以免卡死双指滚动。
-						card.OnScroll(src.onCardScroll)
-					}
-					card.OverlayShortcut(0, ui.KeyEscape, dismiss)
-					ui.AfterFrame(func() {
-						if card.Valid() {
-							if r := card.Bounds(); r.W > 0 {
-								q.CardWidth = r.W
-							}
+				card := ui.Row().Key(src.keyPrefix+"-bar").Style(
+					s.Align(s.Center),
+					s.BorderWidth(1),
+					s.Overflow(s.Clip),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(
+							s.Radius(cur.RBtn),
+							s.Background(cur.Float),
+							s.BorderColor(cur.LineFloat),
+							theme.PopoverShadowAttr(cur.DarkMix),
+						)
+					}),
+				).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
+				card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
+				if src.onCardScroll != nil {
+					// 因为预览划词浮条挂在独立 Overlay 层，不在滚动容器父子链中，所以透传竖向滚轮以免卡死双指滚动。
+					card.OnScroll(src.onCardScroll)
+				}
+				card.OverlayShortcut(0, ui.KeyEscape, dismiss)
+				ui.AfterFrame(func() {
+					if card.Valid() {
+						if r := card.Bounds(); r.W > 0 {
+							q.CardWidth = r.W
 						}
-					})
-					card.Children(func() {
-						primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key:     src.keyPrefix + "-btn",
-							Label:   locales.ChatQuoteToComposer,
-							Tone:    primitive.ToneGhost,
-							Height:  28,
-							Padding: s.Padding(0, 10),
-							Gap:     6,
-							Role:    ui.RoleMenuItem,
-							OnClick: func() {
-								g := geomMemo.Peek()
-								a.quotePreviewSelection(st, g.quote, g.startLine, g.endLine)
-								dismiss()
-							},
-							Children: func(_ primitive.InteractiveState) {
-								ui.Icon(icons.QuoteOpen).Style(
-									s.Width(12.5),
-									s.Height(12.5),
-									s.TextColor(s.Palette.TextMuted),
-								)
-								ui.Text(locales.ChatQuoteToComposer).Style(
-									s.FontSize(12),
-									s.FontWeight(theme.WeightMedium),
-									s.TextColor(s.Palette.Text),
-									s.SingleLine(true),
-								)
-							},
-						}).KeepFocus()
-					})
+					}
+				})
+				card.Children(func() {
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:     src.keyPrefix + "-btn",
+						Label:   locales.ChatQuoteToComposer,
+						Tone:    primitive.ToneGhost,
+						Height:  28,
+						Padding: s.Padding(0, 10),
+						Gap:     6,
+						Role:    ui.RoleMenuItem,
+						OnClick: func() {
+							g := geomMemo.Peek()
+							a.quotePreviewSelection(st, g.quote, g.startLine, g.endLine)
+							dismiss()
+						},
+						Children: func(_ primitive.InteractiveState) {
+							ui.Icon(icons.QuoteOpen).Style(
+								s.Width(12.5),
+								s.Height(12.5),
+								s.TextColor(s.Palette.TextMuted),
+							)
+							ui.Text(locales.ChatQuoteToComposer).Style(
+								s.FontSize(12),
+								s.FontWeight(theme.WeightMedium),
+								s.TextColor(s.Palette.Text),
+								s.SingleLine(true),
+							)
+						},
+					}).KeepFocus()
 				})
 			})
 		})

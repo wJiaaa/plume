@@ -51,7 +51,7 @@ func (a *view) buildLiveOutputBox(key string, tc *state.ToolCallEntry, codeFont 
 		ui.Column().Key(key).Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(codeview.CardSurface(cur, nil)))
+				return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(codeview.CardSurface(cur)))
 			}),
 		).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(28), s.Padding(0, 6, 0, 10), s.Align(s.Center)).Children(func() {
@@ -224,7 +224,7 @@ func (a *view) buildToolCallDetail(sessionID, itemKey string, tc *state.ToolCall
 
 func (a *view) editorCardStyle(pal ui.Reader[theme.Palette]) s.Attr {
 	return theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-		bg := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur, nil)).Background
+		bg := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur)).Background
 		return s.Of(s.Radius(cur.RBtn), s.BorderColor(codeview.CardBorder(cur)), s.Background(bg))
 	})
 }
@@ -235,7 +235,7 @@ func (a *view) buildToolDiffCard(itemKey string, tc *state.ToolCallEntry, cwd, c
 	}
 	applyDiffTheme := func(cur theme.Palette) {
 		tc.DiffState.Indicators = a.app.Prefs.DiffIndicators()
-		tc.DiffState.Theme = chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur, nil))
+		tc.DiffState.Theme = chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur))
 		tc.DiffState.Font = editor.Font{Family: codeFont, Size: codeSize}
 		tc.DiffState.LineHeight = a.app.Prefs.CodeLineHeightValue()
 	}
@@ -304,7 +304,7 @@ func (a *view) tryBuildToolReadCard(
 		return false
 	}
 	curPal := pal.Peek()
-	tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal, nil))
+	tc.ReadEdState.Theme = chatmd.PlumeEditorTheme(a.app, curPal, codeview.CardSurface(curPal))
 	tc.ReadEdState.Font = editor.Font{Family: codeFont, Size: codeSize}
 	tc.ReadEdState.LineHeight = a.app.Prefs.CodeLineHeightValue()
 
@@ -328,7 +328,7 @@ func (a *view) tryBuildToolReadCard(
 	if theme.IsBound() {
 		// 因为 StaticReader / ThemedBox 作用域内色板静态不可变，所以通过 theme.WatchOn 跳过无效 Watch 避免 StaticEffects。
 		theme.WatchOn(pal, func(cur, _ theme.Palette) {
-			th := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur, nil))
+			th := chatmd.PlumeEditorTheme(a.app, cur, codeview.CardSurface(cur))
 			tc.ReadEdState.Theme = th
 			tc.ReadEdState.Refresh()
 			kit.SyncEditorClones(tc.ReadEdState)

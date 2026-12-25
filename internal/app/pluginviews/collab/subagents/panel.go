@@ -103,7 +103,7 @@ type panelController struct {
 func BuildPanel(v pluginsurface.View, deps Deps) {
 	initModel := decodePanelState(v.InitialContext, v.SessionID)
 	ctrl := &panelController{
-		v: v, deps: deps, r: theme.Reader(), c: currentUIContext(), alive: true,
+		v: v, deps: deps, r: theme.Reader(), c: ui.Current(), alive: true,
 		viewKey:        fmt.Sprintf("subagents-panel-%s-%d", sanitizeKeySeg(firstNonEmpty(v.SurfaceID, v.PaneID, "main")), v.TabID),
 		stateSig:       ui.NewSignal(&initModel),
 		stoppingSig:    ui.NewSignal(""),
@@ -255,7 +255,7 @@ func (p *panelController) buildSingleAgentHeader() {
 		if runningMemo.Get() {
 			_ = tickSig.Get()
 		}
-		return p.computeHeaderSnap(m, p.stoppingSig.Get(), uiNow())
+		return p.computeHeaderSnap(m, p.stoppingSig.Get(), p.c.Now())
 	})
 
 	row := ui.Row().Key(hdrKey).Style(

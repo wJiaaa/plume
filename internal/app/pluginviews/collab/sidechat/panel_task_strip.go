@@ -280,7 +280,7 @@ func (c *panelController) buildFallbackChildPane(childSessionID string, cs *chil
 		if ph := strings.TrimSpace(c.stateSig.Get().Placeholder); ph != "" {
 			return ph
 		}
-		return textComposerPlaceholder()
+		return ComposerPlaceholder()
 	}
 
 	ui.Column().Key(paneKey).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {

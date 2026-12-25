@@ -255,7 +255,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 	overlay.PopoverHost(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return st.CommitBranchMenuOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		branch := ui.Untrack(branchReader)
 		locals := st.Branches.Local
 		if len(locals) == 0 && branch != "" {
@@ -307,7 +307,7 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 	overlay.PopoverHost(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return st.CommitLangMenuOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       fmt.Sprintf("git-cm-lang-menu-%d", tabID),
 			Anchor:    st.CommitLangAnchor,

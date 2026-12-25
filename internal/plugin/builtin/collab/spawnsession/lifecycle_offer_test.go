@@ -285,12 +285,11 @@ func TestManifestObserveAndSingleTrackSessionEvents(t *testing.T) {
 
 func TestOneStepOfferValidatesBriefingBeforeAwaiting(t *testing.T) {
 	offerPosted := false
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		withOfferPendingHook(func(_ PendingOffer) {
+	srv, _ := newTestServer(t, func(s *spawnService) {
+		s.onOfferPending = func(_ PendingOffer) {
 			offerPosted = true
-		}),
-	)
+		}
+	})
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-main"),
@@ -532,12 +531,11 @@ func TestGuidePromptSectionEligibility(t *testing.T) {
 
 func TestTwoStepOfferDedupAndIncompleteStep2Retry(t *testing.T) {
 	offerReady := make(chan PendingOffer, 4)
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		withOfferPendingHook(func(o PendingOffer) {
+	srv, _ := newTestServer(t, func(s *spawnService) {
+		s.onOfferPending = func(o PendingOffer) {
 			offerReady <- o
-		}),
-	)
+		}
+	})
 
 	launchCount := 0
 	var mu sync.Mutex
@@ -903,8 +901,7 @@ func TestCrossChannelTurnFinishedVsLateLiveFrameAndIdleConvergence(t *testing.T)
 }
 
 func TestEnvironmentSectionAuthoritativeStatusAndForkLiveRefresh(t *testing.T) {
-	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
+	srv, svc := newTestServer(t, nil)
 
 	var (
 		mu         sync.Mutex

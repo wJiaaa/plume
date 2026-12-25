@@ -1,5 +1,5 @@
 // session_mark.go 暴露纯 L2 值类型的侧栏会话行装饰快照查询（SessionRowDecoration），
-// 兼容带 SessionMarkSpec 的新声明式文档与既有外部 session_mark 插件文档，避免 L3 侧栏直引 pkg/uischema。
+// 仅按唯一 Document.SessionMark 契约映射并计算内容指纹，避免 L3 侧栏直引 pkg/uischema。
 package pluginsurface
 
 import (
@@ -40,8 +40,7 @@ type SessionRowDecoration struct {
 }
 
 // SessionRowDecoration 按优先级顺序查找匹配目标 sessionID 的有效 session_mark 侧栏行装饰快照。
-// 匹配规则为 Document.ID == "row:"+sessionID 或 strings.TrimSpace(Document.Subtitle) == sessionID；
-// 若文档携带 SessionMarkSpec 则按其精确映射，否则回落沿用既有外部 session_mark 插件映射语义。
+// 仅匹配未禁用、携带 Document.SessionMark 且 Document.ID == "row:"+sessionID 的文档。
 func (st *State) SessionRowDecoration(sessionID string) (SessionRowDecoration, bool) {
 	if st == nil {
 		return SessionRowDecoration{}, false
@@ -56,16 +55,16 @@ func (st *State) SessionRowDecoration(sessionID string) (SessionRowDecoration, b
 	}
 	rowDocID := "row:" + sid
 	for _, surf := range src {
-		if surf.Document.Disabled {
+		if surf.Document.Disabled || surf.Document.SessionMark == nil {
 			continue
 		}
 		if surf.SessionID != "" && surf.SessionID != sid {
 			continue
 		}
-		if surf.Document.ID != rowDocID && strings.TrimSpace(surf.Document.Subtitle) != sid {
+		if surf.Document.ID != rowDocID {
 			continue
 		}
-		return buildSessionRowDecoration(surf), true
+		return buildSessionRowDecoration(surf.Owner, surf.Document.SessionMark), true
 	}
 	return SessionRowDecoration{}, false
 }
@@ -96,7 +95,7 @@ func (st *State) SetSurfacesWithChange(surfaces []Surface) SurfaceChange {
 	}
 }
 
-// SessionMarkFingerprint 返回当前全部 session_mark 快照的确定性内容指纹，
+// SessionMarkFingerprint 返回当前全部有效 session_mark 快照的确定性内容指纹，
 // 供应用壳层在 SetSurfaces 更新后精确判定侧栏行装饰是否变化，避免无变更时误刷侧栏。
 func (st *State) SessionMarkFingerprint() uint64 {
 	if st == nil {
@@ -130,8 +129,13 @@ func (st *State) SessionMarkFingerprint() uint64 {
 		}
 		_, _ = h.Write([]byte{0}) // hash.Hash.Write 永不返回错误
 	}
-	writeU64(uint64(len(src)))
+	count := uint64(0)
 	for _, surf := range src {
+		sm := surf.Document.SessionMark
+		if sm == nil {
+			continue
+		}
+		count++
 		doc := surf.Document
 		writeStr(surf.Owner)
 		writeStr(surf.Generation)
@@ -140,80 +144,57 @@ func (st *State) SessionMarkFingerprint() uint64 {
 		writeU64(surf.Revision)
 		writeStr(doc.ID)
 		writeBool(doc.Disabled)
-		writeStr(doc.Title)
-		writeStr(doc.Subtitle)
-		writeStr(doc.Badge)
-		writeStr(doc.Icon)
-		writeStr(doc.Tooltip)
-		if sm := doc.SessionMark; sm != nil {
-			writeBool(true)
-			writeStr(string(sm.Tone))
-			writeStr(sm.PillText)
-			writeStr(sm.PillIcon)
-			writeStr(sm.PillTooltip)
-			writeBool(sm.PillMono)
-			writeStr(sm.TrailingIcon)
-			writeStr(sm.TrailingTooltip)
-			writeBool(sm.HideLeadingStatus)
-			writeBool(sm.HideUpdatedAt)
-			writeBool(sm.HideDefaultBadges)
-			writeU64(uint64(sm.RefreshAfterMs))
-		} else {
-			writeBool(false)
-			if len(doc.Nodes) > 0 {
-				writeStr(string(doc.Nodes[0].EffectiveTone()))
-			}
-		}
+		writeStr(string(sm.Tone))
+		writeStr(sm.PillText)
+		writeStr(sm.PillIcon)
+		writeStr(sm.PillTooltip)
+		writeBool(sm.PillMono)
+		writeStr(sm.TrailingIcon)
+		writeStr(sm.TrailingTooltip)
+		writeBool(sm.HideLeadingStatus)
+		writeBool(sm.HideUpdatedAt)
+		writeBool(sm.HideDefaultBadges)
+		writeU64(uint64(sm.RefreshAfterMs))
 	}
+	if count == 0 {
+		return 0
+	}
+	writeU64(count)
 	return h.Sum64()
 }
 
-func buildSessionRowDecoration(surf Surface) SessionRowDecoration {
-	doc := surf.Document
-	if sm := doc.SessionMark; sm != nil {
-		return SessionRowDecoration{
-			Active:            true,
-			Owner:             surf.Owner,
-			Tone:              mapSessionMarkTone(sm.Tone),
-			HasPill:           sm.PillText != "" || sm.PillIcon != "",
-			PillText:          sm.PillText,
-			PillIcon:          sm.PillIcon,
-			PillTooltip:       sm.PillTooltip,
-			PillMono:          sm.PillMono,
-			TrailingIcon:      sm.TrailingIcon,
-			TrailingTooltip:   sm.TrailingTooltip,
-			HideLeadingStatus: sm.HideLeadingStatus,
-			HideUpdatedAt:     sm.HideUpdatedAt,
-			HideDefaultBadges: sm.HideDefaultBadges,
-			RefreshAfterMs:    sm.RefreshAfterMs,
+func (st *State) sessionMarkTooltip(surf Surface) string {
+	if sm := surf.Document.SessionMark; sm != nil {
+		if tip := strings.TrimSpace(sm.PillTooltip); tip != "" {
+			return tip
+		}
+		if tip := strings.TrimSpace(sm.TrailingTooltip); tip != "" {
+			return tip
 		}
 	}
+	if owner := surfaceOwnerLabel(surf); owner != "" {
+		return st.text(TextPluginOwnerPrefix, owner)
+	}
+	return ""
+}
 
-	tone := ToneInfo
-	if len(doc.Nodes) > 0 {
-		tone = mapSessionMarkTone(doc.Nodes[0].EffectiveTone())
-	}
-	pillText := strings.TrimSpace(doc.Badge)
-	if pillText == "" {
-		pillText = strings.TrimSpace(doc.Title)
-	}
-	pillIcon := strings.TrimSpace(doc.Icon)
-	hasPill := pillText != "" || pillIcon != ""
-	dec := SessionRowDecoration{
+func buildSessionRowDecoration(owner string, sm *uischema.SessionMarkSpec) SessionRowDecoration {
+	return SessionRowDecoration{
 		Active:            true,
-		Owner:             surf.Owner,
-		Tone:              tone,
-		HasPill:           hasPill,
-		HideLeadingStatus: true,
-		HideUpdatedAt:     true,
+		Owner:             owner,
+		Tone:              mapSessionMarkTone(sm.Tone),
+		HasPill:           sm.PillText != "" || sm.PillIcon != "",
+		PillText:          sm.PillText,
+		PillIcon:          sm.PillIcon,
+		PillTooltip:       sm.PillTooltip,
+		PillMono:          sm.PillMono,
+		TrailingIcon:      sm.TrailingIcon,
+		TrailingTooltip:   sm.TrailingTooltip,
+		HideLeadingStatus: sm.HideLeadingStatus,
+		HideUpdatedAt:     sm.HideUpdatedAt,
+		HideDefaultBadges: sm.HideDefaultBadges,
+		RefreshAfterMs:    sm.RefreshAfterMs,
 	}
-	if hasPill {
-		dec.PillText = pillText
-		dec.PillIcon = pillIcon
-		dec.PillTooltip = doc.Tooltip
-		dec.PillMono = true
-	}
-	return dec
 }
 
 func mapSessionMarkTone(tone uischema.Tone) SessionMarkTone {

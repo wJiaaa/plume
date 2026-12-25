@@ -4,7 +4,6 @@ package docgrid
 import (
 	"fmt"
 	"math"
-	"slices"
 	"strconv"
 
 	s "github.com/egoist/mygo/style"
@@ -15,15 +14,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type rowWindow struct {
-	start int
-	end   int
-}
-
 var (
 	dgEmptyBodyStyle    = s.Of(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center))
 	dgHostStyle         = s.Of(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip))
 	dgHScrollStyle      = s.Of(s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill), s.Height(s.Fill))
+	dgVWrapStyle        = s.Of(s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Width(s.Fill), s.Overflow(s.Clip))
+	dgVListStyle        = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	dgVListRowStyle     = s.Of(s.Radius(0), s.Padding(0))
 	dgHeaderBaseStyle   = s.Of(s.NoShrink(true), s.Height(HeaderHeight), s.BorderWidth(0, 0, 1, 0), s.Align(s.Center))
 	dgRowNumCellStyle   = s.Of(s.Width(RowNumColWidth), s.NoShrink(true), s.Padding(0, 10, 0, 8), s.Justify(s.End))
 	dgRowNumHeadText    = s.Of(s.FontSize(11.5), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.SingleLine(true))
@@ -65,7 +62,6 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 	host := ui.Box().Key(spec.Key + "-grid-host").Style(dgHostStyle)
 	hostHoveredSig := ui.NewSignal(false)
 	host.OnHover(hostHoveredSig.Set)
-	hostSize := host.Size()
 
 	rowStyle := s.Of(
 		dgDataRowBaseStyle,
@@ -79,6 +75,11 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 			)
 		}),
 	)
+
+	rowIndices := make([]int, len(tbl.Rows))
+	for i := range rowIndices {
+		rowIndices[i] = i
+	}
 
 	host.Children(func() {
 		hsc := ui.ScrollView().Key(spec.Key + "-hscroll").Scrollbars(false).TrackScroll(st.HScroll).Style(dgHScrollStyle)
@@ -99,46 +100,29 @@ func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx 
 				// 固定列头（0 竖线，仅 1px 底横线）
 				buildHeaderRow(r, spec.Key, tbl, colWidths, totalW)
 
-				// 竖向滚动正文：全站统一 layout.NativeScroll + ui.For 虚拟化行窗口切片
-				layout.NativeScroll(fmt.Sprintf("%s-vscroll-%d", spec.Key, tabIdx), st.VScroll, layout.NativeScrollOptions{
-					TopInset:    4,
-					BottomInset: func() float32 { return 10 },
-				}, func() {
-					visWindow := ui.NewMemo(func() rowWindow {
-						viewH := hostSize.Get().Height
-						if viewH <= HeaderHeight+8 {
-							viewH = 560
-						}
-						start, end := VisibleRange(st.VScroll.Y(), viewH-HeaderHeight, RowHeight, len(tbl.Rows), VirtualOverscan)
-						return rowWindow{start: start, end: end}
-					})
-					visibleRows := ui.NewMemoFunc(func() []int {
-						w := visWindow.Get()
-						if w.end <= w.start {
-							return nil
-						}
-						ids := make([]int, w.end-w.start)
-						for i := range ids {
-							ids[i] = w.start + i
-						}
-						return ids
-					}, slices.Equal)
-
-					ui.Column().Key(fmt.Sprintf("%s-vrows-%d", spec.Key, tabIdx)).Style(s.Width(totalW)).Children(func() {
-						ui.Box().Key("dg-sp-top").Style(
-							s.Width(totalW),
-							s.NoShrink(true),
-							s.Height(func() s.Length { return s.Px(float32(visWindow.Get().start) * RowHeight) }),
-						)
-						ui.For(visibleRows, func(rIdx int) int { return rIdx }, func(rIdx int) {
-							buildDataRow(spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, inkFaint)
-						})
-						ui.Box().Key("dg-sp-bot").Style(
-							s.Width(totalW),
-							s.NoShrink(true),
-							s.Height(func() s.Length { return s.Px(float32(len(tbl.Rows)-visWindow.Get().end) * RowHeight) }),
-						)
-					})
+				// 竖向滚动正文：原生 ui.List 固定行高虚拟化 + AttachNativeListPhysics 统一物理与滚动条。
+				vwrap := ui.Box().Key(fmt.Sprintf("%s-vwrap-%d", spec.Key, tabIdx)).Style(dgVWrapStyle)
+				vwrap.Children(func() {
+					listEl := ui.List(rowIndices, func(rIdx int) int { return rIdx }, func(rIdx int, _ ui.ListRow) {
+						buildDataRow(spec.Key, tabIdx, rIdx, tbl, colWidths, rowStyle, inkFaint)
+					}).
+						RowHeight(RowHeight).
+						Overscan(VirtualOverscan).
+						RowStyle(dgVListRowStyle)
+					listEl.Key(fmt.Sprintf("%s-vlist-%d", spec.Key, tabIdx)).
+						Style(dgVListStyle).
+						TrackScroll(st.VScroll).
+						Scrollbars(false)
+					layout.AttachNativeListPhysics(
+						fmt.Sprintf("%s-vscroll-%d", spec.Key, tabIdx),
+						vwrap,
+						listEl.Element,
+						st.VScroll,
+						layout.NativeScrollOptions{
+							TopInset:    4,
+							BottomInset: func() float32 { return 10 },
+						},
+					)
 				})
 			})
 		})

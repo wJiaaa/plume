@@ -87,8 +87,7 @@ export default function DiffSample() {
 	darkSig := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 960, 540)
 	defer tt.Close()
@@ -201,8 +200,7 @@ export default function DiffLocaleSample() {
 	tt := ui.NewTester(func() {
 		rootBuilds++
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ui.Text(locales.SettingsTitle)
 		ctrl.Render(spec, true)
 	}, 960, 540)
@@ -293,8 +291,7 @@ export default function DiffMaxHeightSample() {
 	tt := ui.NewTester(func() {
 		rootBuilds++
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 960, 720)
 	defer tt.Close()
@@ -423,8 +420,7 @@ export default function DiffErrorSample() {
 	tt := ui.NewTester(func() {
 		rootBuilds++
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 960, 540)
 	defer tt.Close()
@@ -596,8 +592,7 @@ export default function PrimitivesSample() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.Bind(pal, theme.AttachPointerCursor(ui.NewSignal(true)))
 		ctrl.Render(spec, true)
 	}, 900, 520)
 	defer tt.Close()

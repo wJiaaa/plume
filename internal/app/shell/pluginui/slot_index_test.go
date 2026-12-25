@@ -119,7 +119,12 @@ func buildRichTestSurfaces() []pluginsurface.Surface {
 			Owner: "com.acme.alpha", OwnerName: "Alpha", Generation: "g1", Revision: 1,
 			Document: uischema.Document{
 				SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotSessionMark, ID: "badge1",
-				Badge: "Synced", Tooltip: "Workspace synced", Icon: "check",
+				SessionMark: &uischema.SessionMarkSpec{
+					Tone:        uischema.ToneInfo,
+					PillText:    "Synced",
+					PillTooltip: "Workspace synced",
+					PillIcon:    "check",
+				},
 			},
 		},
 		{
@@ -336,7 +341,7 @@ func TestSlotCacheInvalidationPrecisionAndResizeOcclusionStability(t *testing.T)
 
 	// 3. 仅 Surfaces.SetSurfaces 变更 RevPeek() 时精确失效第二层表面缓存，不触发 CatalogFn 重扫。
 	nextSurfaces := buildRichTestSurfaces()
-	nextSurfaces[2].Document.Badge = "Updated"
+	nextSurfaces[2].Document.SessionMark.PillText = "Updated"
 	surfaces.SetSurfaces(nextSurfaces)
 	if adapter.ComposerAboveSignature() == baseSig {
 		t.Fatalf("ComposerAboveSignature must change after SetSurfaces: %q", baseSig)
@@ -587,7 +592,11 @@ func TestHighFrequencySlotSnapshotReadsP95Budget(t *testing.T) {
 					Owner: pid, OwnerName: name, Generation: "g1", Revision: 1,
 					Document: uischema.Document{
 						SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotSessionMark, ID: fmt.Sprintf("b%d", i),
-						Badge: "OK", Icon: "check",
+						SessionMark: &uischema.SessionMarkSpec{
+							Tone:     uischema.ToneInfo,
+							PillText: "OK",
+							PillIcon: "check",
+						},
 					},
 				},
 			)

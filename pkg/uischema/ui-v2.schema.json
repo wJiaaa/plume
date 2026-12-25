@@ -43,6 +43,10 @@
       "then": {"not": {"required": ["position"]}}
     },
     {
+      "if": {"properties": {"slot": {"const": "session_mark"}}},
+      "then": {"required": ["sessionMark"]}
+    },
+    {
       "if": {"properties": {"slot": {"not": {"const": "session_mark"}}}},
       "then": {
         "not": {"required": ["sessionMark"]},

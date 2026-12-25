@@ -69,7 +69,7 @@ func FitClampedEffort(ep CompatEndpoint, requested ThinkingEffort) ThinkingEffor
 	if requested == "" || requested == ThinkingOff || strings.EqualFold(string(requested), "none") {
 		return requested
 	}
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.RLock()
 	allowed := globalCompat.effortAllowed[k]
 	globalCompat.mu.RUnlock()
@@ -127,7 +127,7 @@ func LearnEffortClamp(ep CompatEndpoint, errText string, sent *SentParams) bool 
 	if next == "" || next == sentEffort || next == ThinkingOff {
 		return false
 	}
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.Lock()
 	globalCompat.effortAllowed[k] = opts
 	globalCompat.mu.Unlock()

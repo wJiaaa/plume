@@ -127,8 +127,7 @@ export default function View() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildPanelBody(stateplugins.PanelBodyReq{
 				Kind: panelKey, TabID: 3, SessionID: "sess-1", PanelW: 480, PanelH: 360, Shown: true,
@@ -236,8 +235,7 @@ func TestDailyQuoteInstalledTSXEndToEnd(t *testing.T) {
 		pal := ui.NewMemo(func() theme.Palette {
 			return theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
 		})
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 
 		ui.Column().Style(
 			s.Width(s.Fill), s.Height(s.Fill),
@@ -548,8 +546,7 @@ func TestSkinStudioInstalledTSXEndToEnd(t *testing.T) {
 		pal := ui.NewMemo(func() theme.Palette {
 			return theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
 		})
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 
 		// 底层模拟 Plume 窗口主界面，验证换肤工坊半透明暗幕可透见后方界面。
 		ui.Row().Style(

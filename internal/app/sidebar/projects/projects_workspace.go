@@ -350,11 +350,6 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 	}()
 }
 
-func safeCurrentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func (a *view) refreshProjectConfigFor(cwd string) {
 	a.refreshProjectConfig(cwd, false)
 }
@@ -394,9 +389,7 @@ func (a *view) refreshProjectConfig(cwd string, inRender bool) {
 		}
 		// 因为渲染期同步回落（update == nil）位于 MyGo DynamicOn 反应体内，直接写信号会触发 OwnedWrites，所以延后到帧外 UI 队列同步模型与思考档位。
 		if deferSync {
-			if c := safeCurrentUIContext(); c != nil {
-				c.Post(a.app.SyncSessionModelAndEffortOnSwitch)
-			}
+			ui.Current().Post(a.app.SyncSessionModelAndEffortOnSwitch)
 			return
 		}
 		a.app.SyncSessionModelAndEffortOnSwitch()

@@ -245,12 +245,11 @@ func TestProposalApprovalLaunchWorktreeFailureRollbackAndRetry(t *testing.T) {
 
 func TestOfferTwoStepFlowAndHandOffLaunch(t *testing.T) {
 	offerReady := make(chan PendingOffer, 2)
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		withOfferPendingHook(func(o PendingOffer) {
+	srv, _ := newTestServer(t, func(s *spawnService) {
+		s.onOfferPending = func(o PendingOffer) {
 			offerReady <- o
-		}),
-	)
+		}
+	})
 
 	var (
 		mu         sync.Mutex
@@ -363,8 +362,7 @@ func TestOfferTwoStepFlowAndHandOffLaunch(t *testing.T) {
 }
 
 func TestTurnFinishedStatusUpdateAndAutoArchive(t *testing.T) {
-	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
+	srv, svc := newTestServer(t, nil)
 
 	archivedCh := make(chan string, 4)
 
@@ -534,10 +532,9 @@ func TestTurnFinishedStatusUpdateAndAutoArchive(t *testing.T) {
 }
 
 func TestOfferTimeoutExpiresCleanly(t *testing.T) {
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		withOfferTimeout(15*time.Millisecond),
-	)
+	srv, _ := newTestServer(t, func(s *spawnService) {
+		s.offerTimeout = 15 * time.Millisecond
+	})
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-timeout"),
@@ -564,8 +561,7 @@ func TestOfferTimeoutExpiresCleanly(t *testing.T) {
 }
 
 func TestSessionMetaParentIDAndSpawnedFromMetaCompat(t *testing.T) {
-	var svc *spawnService
-	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, func(s *spawnService) { svc = s })
+	srv, svc := newTestServer(t, nil)
 	archivedCh := make(chan string, 2)
 
 	h := plugintest.New(t, srv,

@@ -12,6 +12,7 @@ import (
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/ui/tokens/theme"
 )
 
 // MainWindowID 是主窗口作用域的固定标识，进程生命周期内始终存活且不可 Dispose。
@@ -202,7 +203,7 @@ func (a *App) ResolveConfirmWindowID(sessionID string) string {
 	if a == nil {
 		return MainWindowID
 	}
-	if c := currentUIContext(); c != nil {
+	if c := theme.TryCurrentUI(); c != nil {
 		cur := a.WindowForContext(c)
 		if cur != nil && cur.Popout && !strings.HasPrefix(cur.WindowID, "popout:panel:") {
 			return cur.WindowID
@@ -250,7 +251,7 @@ func (a *App) CurrentWindow() *WindowScope {
 	if a == nil {
 		return nil
 	}
-	return a.WindowForContext(currentUIContext())
+	return a.WindowForContext(theme.TryCurrentUI())
 }
 
 // WindowForPaneID 按窗格或窗口 ID 解析所属 WindowScope（独立会话窗、独立面板窗或主窗口）。

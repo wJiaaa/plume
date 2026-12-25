@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
@@ -51,7 +52,7 @@ func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
 		"169.254.169.254", "0xa9fea9fe", "2852039166", "169.254.43518",
 		"100.100.100.200", "192.0.0.192", "fd00:ec2::254", "metadata.google.internal",
 	} {
-		if !IsCloudMetadataHost(host) {
+		if !browserdata.IsCloudMetadataHost(host) {
 			t.Fatalf("expected cloud metadata host blocked: %q", host)
 		}
 	}

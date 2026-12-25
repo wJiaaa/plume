@@ -2,6 +2,7 @@
 package markdown
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -266,7 +267,7 @@ func (st *viewState) checkBox(item *blockRow) {
 func orderedMarker(n, depth int, marker byte) string {
 	switch depth {
 	case 0:
-		return itoa(n) + string(marker)
+		return strconv.Itoa(n) + string(marker)
 	case 1:
 		return lowerAlpha(n) + string(marker)
 	default:
@@ -276,7 +277,7 @@ func orderedMarker(n, depth int, marker byte) string {
 
 func lowerAlpha(n int) string {
 	if n <= 0 {
-		return itoa(n)
+		return strconv.Itoa(n)
 	}
 	var buf [16]byte
 	i := len(buf)
@@ -291,7 +292,7 @@ func lowerAlpha(n int) string {
 
 func lowerRoman(n int) string {
 	if n <= 0 || n >= 4000 {
-		return itoa(n)
+		return strconv.Itoa(n)
 	}
 	vals := [...]struct {
 		v int
@@ -433,7 +434,7 @@ func (st *viewState) headingNamed(name string) int {
 		anchor := slug
 		for _, taken := seen[anchor]; taken; _, taken = seen[anchor] {
 			seen[slug]++
-			anchor = slug + "-" + itoa(seen[slug])
+			anchor = slug + "-" + strconv.Itoa(seen[slug])
 		}
 		seen[anchor] = 0
 		if anchor == name {

@@ -97,7 +97,7 @@ func (c *Controller) scheduleFlushClosingGhost() {
 	if c == nil || c.closingGhost == nil {
 		return
 	}
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 		uiCtx.Post(c.flushClosingGhost)
 		return
 	}

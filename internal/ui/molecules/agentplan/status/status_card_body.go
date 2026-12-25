@@ -32,20 +32,24 @@ func isActiveAgentItem(it AgentItem) bool {
 	return st == mascot.StateThinking || st == mascot.StateWriting || st == mascot.StateListening
 }
 
-// orderedAgentItemIDs 将正在运行/等待输入的子智能体稳定排在列表顶部，已完结条目排在下方，各自保持原有相对顺序。
-func orderedAgentItemIDs(items []AgentItem) []string {
-	ids := make([]string, 0, len(items))
+// orderedAgentItems 将正在运行/等待输入的子智能体稳定排在列表顶部，已完结条目排在下方，各自保持原有相对顺序。
+func orderedAgentItems(items []AgentItem) []AgentItem {
+	ordered := make([]AgentItem, 0, len(items))
 	for _, it := range items {
 		if isActiveAgentItem(it) {
-			ids = append(ids, it.ID)
+			ordered = append(ordered, it)
 		}
 	}
 	for _, it := range items {
 		if !isActiveAgentItem(it) {
-			ids = append(ids, it.ID)
+			ordered = append(ordered, it)
 		}
 	}
-	return ids
+	return ordered
+}
+
+func agentItemsEqual(a, b []AgentItem) bool {
+	return slices.EqualFunc(a, b, agentItemEqual)
 }
 
 func buildMinimalPopoverBody(
@@ -58,9 +62,9 @@ func buildMinimalPopoverBody(
 	labels labelSource,
 	onSelect func(id string),
 ) {
-	itemIDsMemo := ui.NewMemoFunc(func() []string {
-		return orderedAgentItemIDs(snapMemo.Get().Items)
-	}, slices.Equal)
+	orderedItemsMemo := ui.NewMemoFunc(func() []AgentItem {
+		return orderedAgentItems(snapMemo.Get().Items)
+	}, agentItemsEqual)
 
 	maxHAttr := func() s.Attr {
 		mh := snapMemo.Get().ListMaxHeight
@@ -90,16 +94,9 @@ func buildMinimalPopoverBody(
 				OnScrollElement: func(sc ui.Element) { sc.Style(s.Dynamic(maxHAttr)) },
 			}, func() {
 				ui.Column().Key(key+"-items").Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
-					ui.For(itemIDsMemo, func(id string) string { return id }, func(itemID string) {
-						itemMemo := ui.NewMemoFunc(func() AgentItem {
-							for _, it := range snapMemo.Get().Items {
-								if it.ID == itemID {
-									return it
-								}
-							}
-							return AgentItem{ID: itemID}
-						}, agentItemEqual)
-						buildMinimalAgentRow(key+"-row-"+itemID, itemID, pal, itemMemo, readReduced, paused, labels, onSelect)
+					ui.ForStore(orderedItemsMemo, func(it AgentItem) string { return it.ID }, func(item *ui.Store[AgentItem]) {
+						itemID := item.Peek().ID
+						buildMinimalAgentRow(key+"-row-"+itemID, itemID, pal, item, readReduced, paused, labels, onSelect)
 					})
 				})
 			})
@@ -122,14 +119,14 @@ func buildMinimalPopoverBody(
 func buildMinimalAgentRow(
 	rowKey, itemID string,
 	pal ui.Reader[theme.Palette],
-	itemMemo *ui.Memo[AgentItem],
+	item *ui.Store[AgentItem],
 	readReduced func() bool,
 	paused bool,
 	labels labelSource,
 	onSelect func(id string),
 ) {
 	rowHover := ui.NewSignal(false)
-	activeMemo := ui.NewMemo(func() bool { return isActiveAgentItem(itemMemo.Get()) })
+	activeMemo := item.Select(func(it *AgentItem) bool { return isActiveAgentItem(*it) })
 
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        rowKey,
@@ -140,9 +137,9 @@ func buildMinimalAgentRow(
 		ShrinkZero: true,
 		Padding:    s.Padding(0, 8),
 		Role:       ui.RoleButton,
-		Selected:   func() bool { return itemMemo.Get().Selected },
+		Selected:   func() bool { return item.Get().Selected },
 		Label: func() string {
-			it := itemMemo.Get()
+			it := item.Get()
 			if it.Title != "" {
 				return it.Title
 			}
@@ -157,7 +154,7 @@ func buildMinimalAgentRow(
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
 				ui.DynamicOn(func() [2]string {
-					it := itemMemo.Get()
+					it := item.Get()
 					col := string(it.Avatar.Color)
 					if col == "" {
 						col = "blue"
@@ -165,12 +162,12 @@ func buildMinimalAgentRow(
 					return [2]string{col, string(resolveMascotVariant(it.Variant, it.Avatar))}
 				}, func(mk [2]string) {
 					buildAvatarMascotRow(rowKey+"-mascot-"+mk[1]+"-"+mk[0], display.Avatar{Color: display.AvatarColor(mk[0])}, mk[1], func() mascot.State {
-						return mascot.NormalizeState(itemMemo.Get().MascotState)
+						return mascot.NormalizeState(item.Get().MascotState)
 					}, rowHover, paused)
 				})
 
 				ui.Text(func() string {
-					it := itemMemo.Get()
+					it := item.Get()
 					if it.Title != "" {
 						return it.Title
 					}
@@ -185,7 +182,7 @@ func buildMinimalAgentRow(
 					}),
 					s.TextColor(func() s.Color {
 						cur := pal.Get()
-						if activeMemo.Get() || itemMemo.Get().Selected {
+						if activeMemo.Get() || item.Get().Selected {
 							return cur.Ink
 						}
 						return cur.InkMuted
@@ -193,7 +190,7 @@ func buildMinimalAgentRow(
 					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
 
-				buildMinimalAgentRowStateBadge(rowKey+"-state", pal, itemMemo, readReduced, paused, labels)
+				buildMinimalAgentRowStateBadge(rowKey+"-state", pal, item, readReduced, paused, labels)
 			})
 		},
 	})
@@ -202,17 +199,16 @@ func buildMinimalAgentRow(
 func buildMinimalAgentRowStateBadge(
 	key string,
 	pal ui.Reader[theme.Palette],
-	itemMemo *ui.Memo[AgentItem],
+	item *ui.Store[AgentItem],
 	readReduced func() bool,
 	paused bool,
 	labels labelSource,
 ) {
-	stateKindMemo := ui.NewMemo(func() State {
-		it := itemMemo.Get()
+	stateKindMemo := item.Select(func(it *AgentItem) State {
 		if it.NeedsInput || it.State == StateNeedsInput {
 			return StateNeedsInput
 		}
-		if isActiveAgentItem(it) {
+		if isActiveAgentItem(*it) {
 			return StateWorking
 		}
 		return it.State
@@ -224,7 +220,7 @@ func buildMinimalAgentRowStateBadge(
 			case StateWorking:
 				buildRunningPulseDot(key+"-dot", pal, readReduced, paused, false)
 				ui.Text(func() string {
-					if el := itemMemo.Get().Elapsed; el != "" {
+					if el := item.Get().Elapsed; el != "" {
 						return el
 					}
 					return labels.read().RunningLabel
@@ -235,8 +231,8 @@ func buildMinimalAgentRowStateBadge(
 				)
 			case StateNeedsInput:
 				buildRunningPulseDot(key+"-wait-dot", pal, readReduced, paused, true)
-				ui.Show(func() bool { return itemMemo.Get().StatusBadge != "" }, func() {
-					ui.Text(func() string { return itemMemo.Get().StatusBadge }).Style(
+				ui.Show(func() bool { return item.Get().StatusBadge != "" }, func() {
+					ui.Text(func() string { return item.Get().StatusBadge }).Style(
 						s.FontSize(theme.FontMicro),
 						s.TextColor(s.Palette.Warning),
 						s.SingleLine(true), s.NoShrink(true),

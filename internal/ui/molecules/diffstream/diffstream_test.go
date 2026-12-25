@@ -54,18 +54,18 @@ func TestDiffStreamToolbarNarrowHidesSplitAndRendersStickyItem(t *testing.T) {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			Toolbar(ToolbarSpec{
 				Key:            "ds-bar",
-				FileCountText:  "2 个文件",
+				FileCountText:  func() string { return "2 个文件" },
 				TotalAdded:     12,
 				TotalRemoved:   3,
 				AnyExpanded:    true,
 				CanSplit:       canSplit,
 				Split:          func() bool { return splitMode },
 				Wrap:           false,
-				ExpandAllTip:   "全部展开",
-				CollapseAllTip: "全部折叠",
-				UnifiedLabel:   "统一视图",
-				SplitLabel:     "分栏视图",
-				WrapTip:        "自动换行",
+				ExpandAllTip:   func() string { return "全部展开" },
+				CollapseAllTip: func() string { return "全部折叠" },
+				UnifiedLabel:   func() string { return "统一视图" },
+				SplitLabel:     func() string { return "分栏视图" },
+				WrapTip:        func() string { return "自动换行" },
 				OnToggleAll:    func() { toggledAll = true },
 				OnSplitChange:  func(s bool) { splitMode = s },
 				OnWrapToggle:   func() { wrapToggled = true },
@@ -79,8 +79,8 @@ func TestDiffStreamToolbarNarrowHidesSplitAndRendersStickyItem(t *testing.T) {
 				StatusBadge:  "M",
 				Open:         true,
 				ShowDir:      true,
-				CopyTip:      "复制路径",
-				CopiedTip:    "已复制",
+				CopyTip:      func() string { return "复制路径" },
+				CopiedTip:    func() string { return "已复制" },
 				OnToggle:     func() { itemToggled = true },
 				OnCopy:       func(path string) { copiedPath = path },
 				OnRightClick: func(_, _ float32) { rightClicked = true },
@@ -128,14 +128,14 @@ func TestToolbarSplitFuncSyncsSegmentedSelection(t *testing.T) {
 	tt := ui.NewTester(func() {
 		Toolbar(ToolbarSpec{
 			Key:           "tb-split-sync",
-			FileCountText: "2 files",
+			FileCountText: func() string { return "2 files" },
 			CanSplit:      true,
 			Split:         splitSig.Get,
 			Reduced:       true,
-			UnifiedLabel:  "Unified",
-			SplitLabel:    "Split",
-			WrapTip:       "Wrap",
-			ExpandAllTip:  "Expand",
+			UnifiedLabel:  func() string { return "Unified" },
+			SplitLabel:    func() string { return "Split" },
+			WrapTip:       func() string { return "Wrap" },
+			ExpandAllTip:  func() string { return "Expand" },
 			OnSplitChange: func(sp bool) {
 				gotSplit = append(gotSplit, sp)
 				splitSig.Set(sp)
@@ -154,6 +154,108 @@ func TestToolbarSplitFuncSyncsSegmentedSelection(t *testing.T) {
 	tt.Frame()
 	if len(gotSplit) != 1 || gotSplit[0] != false {
 		t.Fatalf("clicking Unified after external splitSig=true should trigger OnSplitChange(false), got %v", gotSplit)
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestDiffStreamSpecsReactiveLabels(t *testing.T) {
+	fileCount := ui.NewSignal("2 个文件")
+	expandTip := ui.NewSignal("全部展开")
+	unifiedLbl := ui.NewSignal("统一")
+	splitLbl := ui.NewSignal("分栏")
+	wrapTip := ui.NewSignal("换行")
+	copyTip := ui.NewSignal("复制路径")
+	copiedTip := ui.NewSignal("已复制")
+	countLbl := ui.NewSignal("1 条评论")
+	clearLbl := ui.NewSignal("清除")
+	sendLbl := ui.NewSignal("发送")
+	staleLbl := ui.NewSignal("已过期")
+	editTip := ui.NewSignal("编辑")
+	delTip := ui.NewSignal("删除")
+	phLbl := ui.NewSignal("输入评审意见")
+	cancelLbl := ui.NewSignal("取消")
+	saveLbl := ui.NewSignal("保存")
+	draft := ui.NewSignal("note")
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			Toolbar(ToolbarSpec{
+				Key:           "dyn-tb",
+				FileCountText: fileCount.Get,
+				CanSplit:      true,
+				ExpandAllTip:  expandTip.Get,
+				UnifiedLabel:  unifiedLbl.Get,
+				SplitLabel:    splitLbl.Get,
+				WrapTip:       wrapTip.Get,
+			})
+			FileItem(FileItemSpec{
+				Key:       "dyn-fi",
+				Path:      "a/b.go",
+				Open:      true,
+				ShowDir:   true,
+				CopyTip:   copyTip.Get,
+				CopiedTip: copiedTip.Get,
+				OnCopy:    func(string) {},
+			})
+			CommentCard(CommentCardSpec{
+				Key:        "dyn-cc",
+				RangeLabel: "L1",
+				Body:       "body",
+				Stale:      true,
+				StaleLabel: staleLbl.Get,
+				EditTip:    editTip.Get,
+				DeleteTip:  delTip.Get,
+				OnEdit:     func() {},
+				OnDelete:   func() {},
+			})
+			CommentComposer(CommentComposerSpec{
+				Key:         "dyn-comp",
+				RangeLabel:  "L2",
+				Draft:       draft,
+				Placeholder: phLbl.Get,
+				CancelLabel: cancelLbl.Get,
+				SaveLabel:   saveLbl.Get,
+			})
+			CommentsBar(CommentsBarSpec{
+				Key:        "dyn-bar",
+				Count:      1,
+				CountLabel: countLbl.Get,
+				ClearLabel: clearLbl.Get,
+				SendLabel:  sendLbl.Get,
+			})
+		})
+	}, 640, 520)
+	defer tt.Close()
+	tt.Frame()
+
+	for _, want := range []string{"2 个文件", "1 条评论", "清除", "发送", "已过期", "取消", "保存"} {
+		if !tt.HasText(want) {
+			t.Fatalf("初始文案缺失 %q，实际=%v", want, tt.Texts())
+		}
+	}
+
+	fileCount.Set("2 files")
+	expandTip.Set("Expand all")
+	unifiedLbl.Set("Unified")
+	splitLbl.Set("Split")
+	wrapTip.Set("Wrap")
+	copyTip.Set("Copy path")
+	copiedTip.Set("Copied")
+	countLbl.Set("1 comment")
+	clearLbl.Set("Clear")
+	sendLbl.Set("Send")
+	staleLbl.Set("Outdated")
+	editTip.Set("Edit")
+	delTip.Set("Delete")
+	phLbl.Set("Write review")
+	cancelLbl.Set("Cancel")
+	saveLbl.Set("Save")
+	tt.Frame()
+
+	for _, want := range []string{"2 files", "1 comment", "Clear", "Send", "Outdated", "Cancel", "Save"} {
+		if !tt.HasText(want) {
+			t.Fatalf("热更新后文案缺失 %q，实际=%v", want, tt.Texts())
+		}
 	}
 	assertNoReactiveIssues(t, tt)
 }

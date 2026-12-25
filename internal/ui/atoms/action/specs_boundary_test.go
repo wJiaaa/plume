@@ -31,6 +31,9 @@ func TestActionSpecsBoundaries(t *testing.T) {
 	btnTip := ui.NewSignal("保存修改")
 	btnDis := ui.NewSignal(false)
 	chipSel := ui.NewSignal(false)
+	copyLabel := ui.NewSignal("复制主文本")
+	copyTip := ui.NewSignal("复制提示")
+	copyDoneTip := ui.NewSignal("已复制提示")
 	copyText := ui.NewSignal("first-copy")
 	pillLabel := ui.NewSignal("复制代码")
 	pillTip := ui.NewSignal("点击复制")
@@ -71,16 +74,17 @@ func TestActionSpecsBoundaries(t *testing.T) {
 				OnClick:  func() { chipClicks++ },
 			})
 			Chip(ChipSpec{Key: "t3-chip-nil", Label: "默认芯片"})
-			// 3. CopySpec: Text 动态 + nil 边界
+			// 3. CopySpec: Label/Tooltip/CopiedTooltip/Text 动态 + nil 边界
 			CopyButton(CopySpec{
-				Key:     "t3-copy-dyn",
-				Label:   "复制主文本",
-				Text:    copyText.Get,
-				OnWrite: func(v string) { copiedBuf = v },
+				Key:           "t3-copy-dyn",
+				Label:         copyLabel.Get,
+				Tooltip:       copyTip.Get,
+				CopiedTooltip: copyDoneTip.Get,
+				Text:          copyText.Get,
+				OnWrite:       func(v string) { copiedBuf = v },
 			})
 			CopyButton(CopySpec{
 				Key:     "t3-copy-nil",
-				Label:   "复制空文本",
 				OnWrite: func(v string) { copiedBuf = v },
 			})
 			// 4. CopyPillSpec: 5 组动态 + nil 边界
@@ -128,8 +132,8 @@ func TestActionSpecsBoundaries(t *testing.T) {
 	if err := tt.Click("复制主文本"); err != nil || copiedBuf != "first-copy" {
 		t.Fatalf("CopySpec 动态文本复制异常: err=%v got=%q", err, copiedBuf)
 	}
-	if err := tt.Click("复制空文本"); err != nil || copiedBuf != "" {
-		t.Fatalf("CopySpec nil Text 应复制空串: err=%v got=%q", err, copiedBuf)
+	if err := tt.Click("Copy"); err != nil || copiedBuf != "" {
+		t.Fatalf("CopySpec nil Label/Text 应回退默认 Copy 并复制空串: err=%v got=%q", err, copiedBuf)
 	}
 	if err := tt.Click("复制代码"); err != nil || pillCopiedBuf != "payload-1" {
 		t.Fatalf("CopyPillSpec 复制异常: err=%v got=%q", err, pillCopiedBuf)
@@ -147,6 +151,9 @@ func TestActionSpecsBoundaries(t *testing.T) {
 	btnTip.Set("")
 	btnDis.Set(true)
 	chipSel.Set(true)
+	copyLabel.Set("Copy Primary")
+	copyTip.Set("Copy tip")
+	copyDoneTip.Set("Copied tip")
 	copyText.Set("second-copy")
 	pillLabel.Set("Copy Code")
 	pillTip.Set("Click to copy")
@@ -172,8 +179,8 @@ func TestActionSpecsBoundaries(t *testing.T) {
 	if iconClicks != 1 {
 		t.Fatalf("IconSpec Disabled 热更新为 true 后不应触发点击，clicks=%d", iconClicks)
 	}
-	if err := tt.Click("复制主文本"); err != nil || copiedBuf != "second-copy" {
-		t.Fatalf("CopySpec Text 热更新后复制值未变化: err=%v got=%q", err, copiedBuf)
+	if err := tt.Click("Copy Primary"); err != nil || copiedBuf != "second-copy" {
+		t.Fatalf("CopySpec Label/Text 热更新后点击或复制值异常: err=%v got=%q", err, copiedBuf)
 	}
 	if n, ok := tt.AccessByRole(ui.RoleButton, "Menu"); !ok || !n.Disabled {
 		t.Fatalf("IconSpec 热更新后无障碍标签或禁用位未生效: ok=%v node=%+v", ok, n)

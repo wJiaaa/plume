@@ -299,7 +299,7 @@ func isTaskCardFallbackError(sn TaskCardSnapshot) bool {
 // 零停止按钮、零引擎胶囊、零错误子行；若派发前即报错且无任务 ID，降级为不可点击的单行错误提示。
 func BuildTask(v pluginsurface.View, deps Deps) {
 	r := theme.Reader()
-	c := currentUIContext()
+	c := ui.Current()
 	alive := true
 
 	initSnap := ParseTaskCardInitialContext(v.InitialContext, v.SessionID)

@@ -24,9 +24,6 @@ func isTimestampExpiredFor(c *ui.Context, ts time.Time) bool {
 	if ts.IsZero() {
 		return false
 	}
-	if c == nil {
-		c = currentUIContext()
-	}
 	if c != nil {
 		now := c.Now()
 		if (now.Year() < 2020) == (ts.Year() < 2020) {
@@ -58,10 +55,7 @@ func mountOfferExpiryMemo(
 	disposed *bool,
 	onExpired func(),
 ) *ui.Memo[string] {
-	c := currentUIContext()
-	if c == nil {
-		return nil
-	}
+	c := ui.Current()
 	tickSig := ui.NewSignal[uint64](0)
 	var cancel func()
 	stopTimer := func() {

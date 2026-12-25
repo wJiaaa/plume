@@ -159,7 +159,7 @@ func TestGlobGrepWriteAndRiskApproval(t *testing.T) {
 	if r := agent.AssessCommand("git push --force origin main", tc.Scope); !r.Risky {
 		t.Fatal("git push --force 应判为高风险")
 	}
-	if !agent.IsReadOnlyCommand("git status") || agent.IsReadOnlyCommand("git push") {
+	if !approval.IsReadOnlyCommand("git status") || approval.IsReadOnlyCommand("git push") {
 		t.Fatal("IsReadOnlyCommand 判定异常")
 	}
 }

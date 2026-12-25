@@ -272,6 +272,7 @@ func styleEditorSpans(
 	doc *richtext.Document,
 	st *State,
 	initPal, p theme.Palette,
+	boundTheme bool,
 	codeFont string,
 	matcher TokenMatcher,
 	paraIndex int,
@@ -291,25 +292,33 @@ func styleEditorSpans(
 		var extras []s.Attr
 		switch {
 		case pStyle.CodeBlock && spans[i].Text != objText:
-			if !col.IsSet() || col == initPal.Ink {
+			if !boundTheme && (!col.IsSet() || col == initPal.Ink) {
 				extras = append(extras, s.TextColor(p.Ink))
 			}
 		case rs.Strikethrough() && (!col.IsSet() || col == initPal.Ink):
-			extras = append(extras, s.TextColor(p.InkMuted))
-		case !col.IsSet() && spans[i].Text != objText:
-			if pStyle.Quote {
-				extras = append(extras, s.TextColor(p.InkMuted))
+			if boundTheme {
+				extras = append(extras, s.TextColor(s.Palette.TextMuted))
 			} else {
-				extras = append(extras, s.TextColor(p.Ink))
+				extras = append(extras, s.TextColor(p.InkMuted))
 			}
-		case col == initPal.Accent && p.Accent != initPal.Accent:
+		case !col.IsSet() && spans[i].Text != objText:
+			// theme.IsBound() 下 LiveComposerTheme 已将 Text/QuoteText 绑定至 s.Palette.* 令牌，
+			// 普通正文留 unset 由 richtext 原生按实时主题绘制，避免写死静态 RGB 快照。
+			if !boundTheme {
+				if pStyle.Quote {
+					extras = append(extras, s.TextColor(p.InkMuted))
+				} else {
+					extras = append(extras, s.TextColor(p.Ink))
+				}
+			}
+		case !boundTheme && col == initPal.Accent && p.Accent != initPal.Accent:
 			extras = append(extras, s.TextColor(p.Accent))
-		case col == initPal.Ink && p.Ink != initPal.Ink && spans[i].Text != objText:
+		case !boundTheme && col == initPal.Ink && p.Ink != initPal.Ink && spans[i].Text != objText:
 			extras = append(extras, s.TextColor(p.Ink))
-		case col == initPal.InkMuted && p.InkMuted != initPal.InkMuted:
+		case !boundTheme && col == initPal.InkMuted && p.InkMuted != initPal.InkMuted:
 			extras = append(extras, s.TextColor(p.InkMuted))
 		}
-		if bg == initPal.CardHover && p.CardHover != initPal.CardHover {
+		if !boundTheme && bg == initPal.CardHover && p.CardHover != initPal.CardHover {
 			extras = append(extras, s.Background(p.CardHover))
 		}
 		if len(extras) > 0 {

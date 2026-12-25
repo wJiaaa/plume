@@ -186,7 +186,7 @@ func (h *DefaultHarness) observeModelStep(
 	}
 	var usageSnap *telemetry.UsageSnapshot
 	if reply.Usage != nil {
-		cost, _ := agent.ComputeSpendCost(*reply.Usage, req.Pricing)
+		cost, _ := compaction.ComputeSpendCost(*reply.Usage, req.Pricing)
 		usageSnap = &telemetry.UsageSnapshot{
 			Input:      max(0, reply.Usage.Input),
 			Output:     max(0, reply.Usage.Output),

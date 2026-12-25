@@ -283,7 +283,7 @@ func (acc *TurnAcc) emitFinalizeTelemetry(
 	var usageSnap *telemetry.UsageSnapshot
 	if usage != nil {
 		effPricing := agent.ResolveEffectivePricing(acc.agentID, acc.model.ModelID, acc.pricing)
-		cost, _ := agent.ComputeSpendCost(*usage, effPricing)
+		cost, _ := compaction.ComputeSpendCost(*usage, effPricing)
 		usageSnap = &telemetry.UsageSnapshot{
 			Input:      max(0, usage.Input),
 			Output:     max(0, usage.Output),

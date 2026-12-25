@@ -215,12 +215,9 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 		}
 		inlineUnsubs = nil
 	}
-	uiCtx := currentUIContext()
+	uiCtx := ui.Current()
 	bindInlineSubs := func() {
 		clearInlineSubs()
-		if uiCtx == nil {
-			return
-		}
 		m := locales.In(ui.Untrack(locales.ActiveLocale))
 		if layout := c.layouts[c.activeScope.SessionID]; layout != nil {
 			for _, ref := range layout.Tabs {

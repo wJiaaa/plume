@@ -1,5 +1,5 @@
 // wave_transition.go 实现全屏液态玻璃波面转场生命周期状态机、几何指标计算与 89 颗波前微光粒子/软件波环绘制。
-package liquidglass
+package onboarding
 
 import (
 	"math"
@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	waveTravelSec   = 1.65 // 桌面端调校：保留原站 cubic-bezier(0.22,1,0.36,1) 爆发横扫与拖尾节奏，约 1.1s 揭开全屏、1.95s 彩晕柔和收尾
+	waveTravelSec   = 1.65 // 桌面端调校：保留 cubic-bezier(0.22,1,0.36,1) 爆发横扫与拖尾节奏，约 1.1s 揭开全屏、1.95s 彩晕柔和收尾
 	waveRimFadeSec  = 1.95
 	waveReducedDur  = 220 * time.Millisecond
 	waveParticleCnt = 89
@@ -29,8 +29,8 @@ type WaveState struct {
 	Active         bool
 	StartedAt      time.Time
 	Origin         ui.Point
-	Particles      []waveParticle
-	OnCompleted    func()
+	particles      []waveParticle
+	onCompleted    func()
 	gpuDetected    bool
 	gpuAccelerated bool
 	onWake         *func()
@@ -48,8 +48,7 @@ func (w *WaveState) notifyWake() {
 	}
 }
 
-// NoteAccelerated 在首帧绘制回调中记录当前窗口后端是否支持 GPU 硬件着色器。
-func (w *WaveState) NoteAccelerated(accelerated bool) {
+func (w *WaveState) noteAccelerated(accelerated bool) {
 	if w == nil {
 		return
 	}
@@ -61,7 +60,6 @@ func (w *WaveState) NoteAccelerated(accelerated bool) {
 	}
 }
 
-// useGPUShaders 返回当前是否应挂载全屏 GPU LayerEffect 着色器（无头 CPU 测试自动走高速矢量回退）。
 func (w *WaveState) useGPUShaders() bool {
 	if w == nil || !w.gpuDetected {
 		return true
@@ -77,24 +75,22 @@ func (w *WaveState) Start(origin ui.Point, now time.Time, onCompleted func()) {
 	w.Active = true
 	w.StartedAt = now
 	w.Origin = origin
-	w.OnCompleted = onCompleted
-	if len(w.Particles) != waveParticleCnt {
-		w.Particles = makeWaveParticles(waveParticleCnt)
+	w.onCompleted = onCompleted
+	if len(w.particles) != waveParticleCnt {
+		w.particles = makeWaveParticles(waveParticleCnt)
 	}
 	w.notifyWake()
 }
 
-// Stop 立即终止波面转场并复位。
-func (w *WaveState) Stop() {
+func (w *WaveState) stop() {
 	if w == nil {
 		return
 	}
 	w.Active = false
-	w.OnCompleted = nil
+	w.onCompleted = nil
 	w.notifyWake()
 }
 
-// makeWaveParticles 使用确定性黄金比例序列生成 89 颗均匀且有机的波前飘散微光粒子。
 func makeWaveParticles(n int) []waveParticle {
 	out := make([]waveParticle, n)
 	const goldenAngle = 2.399963229728653
@@ -119,32 +115,30 @@ func makeWaveParticles(n int) []waveParticle {
 	return out
 }
 
-// WaveFrameMetrics 汇总一帧波面推进几何，供 GPU Shader 与粒子/软件兜底共享。
-type WaveFrameMetrics struct {
-	Elapsed  float64
-	ScaleK   float32
-	Radius   float32
-	Energy   float32
-	Held     float32
-	RimAmt   float32
-	HairAmt  float32
-	FadeOut  float32
-	Finished bool
+type waveFrameMetrics struct {
+	elapsed  float64
+	scaleK   float32
+	radius   float32
+	energy   float32
+	held     float32
+	rimAmt   float32
+	hairAmt  float32
+	fadeOut  float32
+	finished bool
 }
 
-// ComputeMetrics 计算当前时刻全屏波面的逻辑半径、能量、边缘光晕与结束状态。
-func (w *WaveState) ComputeMetrics(now time.Time, winW, winH float32, reduced bool) WaveFrameMetrics {
+func (w *WaveState) computeMetrics(now time.Time, winW, winH float32, reduced bool) waveFrameMetrics {
 	elapsed := max(0.0, now.Sub(w.StartedAt).Seconds())
 	if reduced {
-		t := Clamp64(elapsed/waveReducedDur.Seconds(), 0, 1)
-		return WaveFrameMetrics{
-			Elapsed:  elapsed,
-			FadeOut:  float32(1.0 - t),
-			Finished: t >= 1.0,
+		t := clamp64(elapsed/waveReducedDur.Seconds(), 0, 1)
+		return waveFrameMetrics{
+			elapsed:  elapsed,
+			fadeOut:  float32(1.0 - t),
+			finished: t >= 1.0,
 		}
 	}
 	const phoneArea = 393.0 * 852.0
-	k := float32(Clamp64(math.Sqrt(max(1.0, float64(winW)*float64(winH))/phoneArea), 0.6, 2.2))
+	k := float32(clamp64(math.Sqrt(max(1.0, float64(winW)*float64(winH))/phoneArea), 0.6, 2.2))
 	ox, oy := w.Origin.X, w.Origin.Y
 	if ox <= 0 && oy <= 0 {
 		ox, oy = winW*0.5, winH*0.5
@@ -158,40 +152,40 @@ func (w *WaveState) ComputeMetrics(now time.Time, winW, winH float32, reduced bo
 		}
 	}
 	maxRadius := far + 120.0
-	travelT := Clamp64(elapsed/waveTravelSec, 0, 1)
-	radius := float32(EaseWaveFront(travelT)) * maxRadius
+	travelT := clamp64(elapsed/waveTravelSec, 0, 1)
+	radius := float32(easeWaveFrontAt(travelT)) * maxRadius
 
 	energy := float32(1.0 - 0.35*math.Pow(travelT, 2.2))
-	held := float32(1.0 - Clamp64((elapsed-1.15)/0.70, 0, 1))
-	rimT := Clamp64((elapsed-0.45)/(waveRimFadeSec-0.45), 0, 1)
-	rimAmt := float32(1.0 - EaseRimFade(rimT))
-	hairAmt := float32(1.0 - Clamp64((elapsed-0.55)/1.30, 0, 1))
-	fadeOut := float32(1.0 - Clamp64((elapsed-1.55)/0.40, 0, 1))
+	held := float32(1.0 - clamp64((elapsed-1.15)/0.70, 0, 1))
+	rimT := clamp64((elapsed-0.45)/(waveRimFadeSec-0.45), 0, 1)
+	rimAmt := float32(1.0 - easeRimFadeAt(rimT))
+	hairAmt := float32(1.0 - clamp64((elapsed-0.55)/1.30, 0, 1))
+	fadeOut := float32(1.0 - clamp64((elapsed-1.55)/0.40, 0, 1))
 	finished := elapsed >= waveRimFadeSec
 
-	return WaveFrameMetrics{
-		Elapsed:  elapsed,
-		ScaleK:   k,
-		Radius:   radius,
-		Energy:   energy,
-		Held:     held,
-		RimAmt:   rimAmt,
-		HairAmt:  hairAmt,
-		FadeOut:  fadeOut,
-		Finished: finished,
+	return waveFrameMetrics{
+		elapsed:  elapsed,
+		scaleK:   k,
+		radius:   radius,
+		energy:   energy,
+		held:     held,
+		rimAmt:   rimAmt,
+		hairAmt:  hairAmt,
+		fadeOut:  fadeOut,
+		finished: finished,
 	}
 }
 
-func drawWaveParticles(painter *ui.Painter, origin ui.Point, pts []waveParticle, m WaveFrameMetrics) {
-	k := float64(m.ScaleK)
-	radPx := float64(m.Radius) * k
+func drawWaveParticles(painter *ui.Painter, origin ui.Point, pts []waveParticle, m waveFrameMetrics) {
+	k := float64(m.scaleK)
+	radPx := float64(m.radius) * k
 	for _, pt := range pts {
-		life := Clamp64((m.Elapsed-pt.phase*0.45)/1.35, 0, 1)
+		life := clamp64((m.elapsed-pt.phase*0.45)/1.35, 0, 1)
 		if life <= 0 || life >= 1 {
 			continue
 		}
 		fade := float32(math.Sin(life * math.Pi))
-		alpha := fade * 0.85 * m.FadeOut
+		alpha := fade * 0.85 * m.fadeOut
 		if alpha <= 0.02 {
 			continue
 		}
@@ -206,14 +200,14 @@ func drawWaveParticles(painter *ui.Painter, origin ui.Point, pts []waveParticle,
 	}
 }
 
-func drawSoftwareWaveRing(painter *ui.Painter, origin ui.Point, m WaveFrameMetrics) {
-	rad := m.Radius * m.ScaleK
+func drawSoftwareWaveRing(painter *ui.Painter, origin ui.Point, m waveFrameMetrics) {
+	rad := m.radius * m.scaleK
 	if rad <= 2 {
 		return
 	}
-	rgb := CosinePaletteRGB(math.Mod(m.Elapsed*0.25, 1.0))
-	col := s.RGB(uint8(rgb[0]*255), uint8(rgb[1]*255), uint8(rgb[2]*255)).Alpha(0.52 * m.FadeOut)
+	rgb := cosinePaletteRGB(math.Mod(m.elapsed*0.25, 1.0))
+	col := s.RGB(uint8(rgb[0]*255), uint8(rgb[1]*255), uint8(rgb[2]*255)).Alpha(0.52 * m.fadeOut)
 	ring := ui.Rect{X: origin.X - rad, Y: origin.Y - rad, W: rad * 2, H: rad * 2}
-	painter.Border(ring, col, max(float32(10), 28*m.ScaleK*m.Held), rad)
-	painter.Border(ring, s.RGB(255, 255, 255).Alpha(0.65*m.FadeOut), 2, rad)
+	painter.Border(ring, col, max(float32(10), 28*m.scaleK*m.held), rad)
+	painter.Border(ring, s.RGB(255, 255, 255).Alpha(0.65*m.fadeOut), 2, rad)
 }

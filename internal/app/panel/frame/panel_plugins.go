@@ -18,14 +18,8 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// currentUIContext 返回当前渲染/事件回调绑定的窗口上下文，在无头纯逻辑或外部快捷键调用中无活跃窗口时安全返回 nil。
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func currentLocale() string {
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 		return uiCtx.Locale()
 	}
 	return ""
@@ -53,7 +47,7 @@ func focusElementDeferred(ref *ui.Element) {
 		ref.Focus()
 		return
 	}
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 		uiCtx.Post(func() {
 			if ref.Valid() {
 				ref.Focus()
@@ -468,13 +462,10 @@ func (c *Controller) buildPluginPanelTabContent(ref statewf.PanelTabRef, bodyW f
 		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.MinWidth(0),
 	)
 	hostSize := host.Size()
-	readWinSize := func() (float32, float32) { return 0, 0 }
-	if uiCtx := currentUIContext(); uiCtx != nil {
-		winSizeSig := uiCtx.Size()
-		readWinSize = func() (float32, float32) {
-			sz := winSizeSig.Get()
-			return sz.Width, sz.Height
-		}
+	winSizeSig := ui.Current().Size()
+	readWinSize := func() (float32, float32) {
+		sz := winSizeSig.Get()
+		return sz.Width, sz.Height
 	}
 	fallbackSize := func() (float32, float32) {
 		winW, winH := readWinSize()

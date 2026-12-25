@@ -1,4 +1,4 @@
-// page_header.go 提供全站设置子页共享的统一页头分子组件（图标徽章 + 主副标题 + 右侧操作槽 + 细腻底线）。
+// page_header.go 提供全站设置子页共享的统一无框页头分子组件（图标徽章 + 主副标题 + 右侧操作槽）。
 package table
 
 import (
@@ -15,7 +15,6 @@ type PageHeaderSpec struct {
 	Title    func() string
 	Subtitle func() string
 	Actions  func()
-	NoBorder bool
 }
 
 var (

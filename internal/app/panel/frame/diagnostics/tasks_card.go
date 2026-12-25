@@ -427,8 +427,8 @@ func buildEndpointSecondary(host TasksHost, rowKey string, ep bgjobs.ServiceEndp
 	}
 	action.CopyButton(action.CopySpec{
 		Key:      rowKey + "-copy",
-		Label:    locales.DiagCopyURL(),
-		Tooltip:  locales.DiagCopyURL(),
+		Label:    locales.DiagCopyURL,
+		Tooltip:  locales.DiagCopyURL,
 		Text:     func() string { return copyVal },
 		Size:     theme.HeightXS,
 		IconSize: 12,

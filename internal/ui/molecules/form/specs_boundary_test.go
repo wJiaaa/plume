@@ -18,6 +18,8 @@ func TestFormSpecsBoundaries(t *testing.T) {
 	drErr := ui.NewSignal("日期错误")
 	fieldErr := ui.NewSignal("字段必填")
 	searchVal := ui.NewSignal("abc")
+	searchLbl := ui.NewSignal("搜索文件")
+	searchPh := ui.NewSignal("输入关键词")
 	searchClear := ui.NewSignal("清除搜索")
 	popVal := ui.NewSignal("xyz")
 	popPh := ui.NewSignal("过滤模型")
@@ -54,13 +56,15 @@ func TestFormSpecsBoundaries(t *testing.T) {
 			Field(FieldSpec{Key: "t3-fld-nil", Label: "默认"}, func() {
 				ui.Box().Style(s.Height(20))
 			})
-			// 3. SearchBoxSpec: ClearLabel 动态 + nil
+			// 3. SearchBoxSpec: Label/Placeholder/ClearLabel 动态 + nil
 			SearchBox(SearchBoxSpec{
-				BoxKey:     "t3-sb-dyn",
-				InputKey:   "t3-sb-in-dyn",
-				ClearKey:   "t3-sb-clr-dyn",
-				Query:      searchVal,
-				ClearLabel: searchClear.Get,
+				BoxKey:      "t3-sb-dyn",
+				InputKey:    "t3-sb-in-dyn",
+				ClearKey:    "t3-sb-clr-dyn",
+				Query:       searchVal,
+				Label:       searchLbl.Get,
+				Placeholder: searchPh.Get,
+				ClearLabel:  searchClear.Get,
 			})
 			SearchBox(SearchBoxSpec{
 				BoxKey:   "t3-sb-nil",
@@ -126,12 +130,17 @@ func TestFormSpecsBoundaries(t *testing.T) {
 		}
 	}
 
+	if err := tt.Focus("搜索文件"); err != nil {
+		t.Fatalf("SearchBox 初始动态 Label 应可聚焦: %v", err)
+	}
 	if err := tt.Focus("空标签回退占位"); err != nil {
 		t.Fatalf("TextField Label 返回空串时应回退到 Placeholder 作为无障碍标签: %v", err)
 	}
 	// 热更新全部动态字段
 	drErr.Set("Invalid range")
 	fieldErr.Set("Required")
+	searchLbl.Set("Search files")
+	searchPh.Set("Type keyword")
 	searchClear.Set("Clear search")
 	popPh.Set("Filter")
 	popClear.Set("Reset")
@@ -148,6 +157,9 @@ func TestFormSpecsBoundaries(t *testing.T) {
 		if !tt.HasText(want) {
 			t.Fatalf("热更新表单文案未同步 %q: %v", want, tt.Texts())
 		}
+	}
+	if err := tt.Focus("Search files"); err != nil {
+		t.Fatalf("SearchBox 热更新 Label 后应可按新标签聚焦: %v", err)
 	}
 
 	// 置空与 false 边界

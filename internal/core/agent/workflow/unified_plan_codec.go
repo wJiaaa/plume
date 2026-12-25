@@ -12,10 +12,6 @@ import (
 
 // NormalizePlanSteps 清洗步骤列表：可选滤除空标题、补齐唯一 ID、清洗状态与文件清单。
 func NormalizePlanSteps(raw []PlanStep, dropEmptyTitles bool) []PlanStep {
-	return normalizePlanSteps(raw, dropEmptyTitles)
-}
-
-func normalizePlanSteps(raw []PlanStep, dropEmptyTitles bool) []PlanStep {
 	if len(raw) == 0 {
 		return nil
 	}
@@ -93,7 +89,7 @@ func PlanDetailsToUnifiedPlan(det PlanDetails, planID, sessionID string) *Unifie
 		Goal:      goal,
 		Phase:     NormalizePlanPhase(det.Phase, PhaseDraft),
 		PlanFile:  strings.TrimSpace(det.File),
-		Steps:     normalizePlanSteps(det.Steps, false),
+		Steps:     NormalizePlanSteps(det.Steps, false),
 	}
 }
 
@@ -148,7 +144,7 @@ func DecodeUnifiedPlanJSON(raw json.RawMessage) (*UnifiedPlan, bool) {
 	if up.PlanID == "" && up.Goal == "" && up.Title == "" && len(up.Steps) == 0 {
 		return nil, false
 	}
-	up.Steps = normalizePlanSteps(up.Steps, false)
+	up.Steps = NormalizePlanSteps(up.Steps, false)
 	up.Phase = NormalizePlanPhase(up.Phase, PhaseDraft)
 	return &up, true
 }

@@ -257,7 +257,6 @@ func TestPopoverAndMenuItemBoundaries(t *testing.T) {
 			AnchorRect: popRect.Get,
 			Label:      popLbl.Get,
 			Placement:  PlacementBottom,
-			NoExit:     true,
 			Body: func(card ui.Element) {
 				popCard = card
 				ui.Text("浮层内容")

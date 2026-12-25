@@ -68,11 +68,11 @@ func TestThinkingOrbParityWithUpstreamEngine(t *testing.T) {
 	}
 
 	for _, tc := range cases {
-		res := resolveOrbPreset(tc.mood, tc.size)
+		res := ResolvePreset(tc.mood, tc.size)
 		if res.mode != tc.mode || !near(res.speed, tc.speed) {
 			t.Fatalf("%s@%.0f: preset=(%s, %v), want (%s, %v)", tc.mood, tc.size, res.mode, res.speed, tc.mode, tc.speed)
 		}
-		f := buildThinkingOrbFrameInto(&res, tc.size, tc.sec, nil)
+		f := BuildFrameInto(&res, tc.size, tc.sec, nil)
 		if len(f.dots) != tc.nd || len(f.lines) != tc.nl {
 			t.Fatalf("%s@%.0f t=%v: dots=%d lines=%d, want dots=%d lines=%d", tc.mood, tc.size, tc.sec, len(f.dots), len(f.lines), tc.nd, tc.nl)
 		}

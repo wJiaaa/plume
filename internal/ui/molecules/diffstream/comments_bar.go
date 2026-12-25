@@ -16,9 +16,9 @@ import (
 type CommentsBarSpec struct {
 	Key        string
 	Count      int
-	CountLabel string
-	ClearLabel string
-	SendLabel  string
+	CountLabel func() string
+	ClearLabel func() string
+	SendLabel  func() string
 	Disabled   bool
 	OnClear    func()
 	OnSend     func()
@@ -36,7 +36,7 @@ func CommentsBar(spec CommentsBarSpec) {
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Shell), s.BorderColor(cur.Line)) }),
 	).Children(func() {
 		ui.Icon(icons.MessageSquare).Style(s.Width(13.5), s.Height(13.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })), s.NoShrink(true))
-		ui.Text(spec.CountLabel).Style(
+		countStyle := s.Of(
 			s.FontSize(12.5),
 			s.FontWeight(500),
 			s.FontFeatures("tnum"),
@@ -45,10 +45,15 @@ func CommentsBar(spec CommentsBarSpec) {
 			s.Shrink(1),
 			s.MinWidth(0),
 		)
+		if spec.CountLabel != nil {
+			ui.Text(spec.CountLabel).Style(countStyle)
+		} else {
+			ui.Text("").Style(countStyle)
+		}
 		ui.Spacer().Style(s.MinWidth(4))
 		action.Button(action.ButtonSpec{
 			Key:      spec.Key + "-clear",
-			Label:    func() string { return spec.ClearLabel },
+			Label:    spec.ClearLabel,
 			Tone:     action.ToneGhost,
 			Size:     action.SizeXS,
 			Disabled: func() bool { return spec.Disabled },
@@ -56,7 +61,7 @@ func CommentsBar(spec CommentsBarSpec) {
 		})
 		action.Button(action.ButtonSpec{
 			Key:      spec.Key + "-send",
-			Label:    func() string { return spec.SendLabel },
+			Label:    spec.SendLabel,
 			Icon:     icons.Send,
 			IconSize: 12,
 			Tone:     action.TonePrimary,
@@ -88,9 +93,9 @@ type CommentCardSpec struct {
 	RangeLabel string
 	Body       string
 	Stale      bool
-	StaleLabel string
-	EditTip    string
-	DeleteTip  string
+	StaleLabel func() string
+	EditTip    func() string
+	DeleteTip  func() string
 	OnEdit     func()
 	OnDelete   func()
 }
@@ -111,16 +116,18 @@ func CommentCard(spec CommentCardSpec) {
 				if spec.RangeLabel != "" {
 					renderCommentRangeLabel(spec.RangeLabel, true)
 				}
-				if spec.Stale && spec.StaleLabel != "" {
-					ui.Text(spec.StaleLabel).Style(s.FontSize(11), s.TextColor(s.Palette.Warning), s.SingleLine(true), s.NoShrink(true))
+				if spec.Stale && spec.StaleLabel != nil {
+					ui.Show(func() bool { return spec.StaleLabel() != "" }, func() {
+						ui.Text(spec.StaleLabel).Style(s.FontSize(11), s.TextColor(s.Palette.Warning), s.SingleLine(true), s.NoShrink(true))
+					})
 				}
 				ui.Spacer().Style(s.MinWidth(4))
 				if spec.OnEdit != nil {
 					action.IconButton(action.IconSpec{
 						Key:        spec.Key + "-edit",
 						Icon:       icons.Pencil,
-						Label:      func() string { return spec.EditTip },
-						Tooltip:    func() string { return spec.EditTip },
+						Label:      spec.EditTip,
+						Tooltip:    spec.EditTip,
 						Size:       20,
 						IconSize:   11.5,
 						Radius:     initP.RSM,
@@ -132,8 +139,8 @@ func CommentCard(spec CommentCardSpec) {
 					action.IconButton(action.IconSpec{
 						Key:        spec.Key + "-del",
 						Icon:       icons.Trash2,
-						Label:      func() string { return spec.DeleteTip },
-						Tooltip:    func() string { return spec.DeleteTip },
+						Label:      spec.DeleteTip,
+						Tooltip:    spec.DeleteTip,
 						Size:       20,
 						IconSize:   11.5,
 						Radius:     initP.RSM,
@@ -154,9 +161,9 @@ type CommentComposerSpec struct {
 	RangeLabel  string
 	Draft       *ui.Signal[string]
 	InputRef    *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 InputHandle *ui.Handle）
-	Placeholder string
-	CancelLabel string
-	SaveLabel   string
+	Placeholder func() string
+	CancelLabel func() string
+	SaveLabel   func() string
 	OnCancel    func()
 	OnSave      func()
 }
@@ -187,7 +194,12 @@ func CommentComposer(spec CommentComposerSpec) {
 					return s.Of(s.Radius(cur.RSM), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
 				}),
 			).Children(func() {
-				ta := ui.TextAreaBase(draft).Placeholder(spec.Placeholder).Lines(2, 6)
+				ta := ui.TextAreaBase(draft).Lines(2, 6)
+				if spec.Placeholder != nil {
+					ta.Placeholder(spec.Placeholder)
+				} else {
+					ta.Placeholder("")
+				}
 				ta.OnTextKey(func(k ui.TextKey) bool {
 					if k.Key == ui.KeyEscape && k.Mods == 0 {
 						if spec.OnCancel != nil {
@@ -210,8 +222,12 @@ func CommentComposer(spec CommentComposerSpec) {
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 							return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
 						}),
-					).
-					Label(spec.Placeholder)
+					)
+				if spec.Placeholder != nil {
+					in.Label(spec.Placeholder)
+				} else {
+					in.Label("")
+				}
 				if spec.InputRef != nil {
 					in.Ref(spec.InputRef)
 				}
@@ -219,14 +235,14 @@ func CommentComposer(spec CommentComposerSpec) {
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.Gap(6)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:     spec.Key + "-cancel",
-					Label:   func() string { return spec.CancelLabel },
+					Label:   spec.CancelLabel,
 					Tone:    action.ToneGhost,
 					Size:    action.SizeXS,
 					OnClick: spec.OnCancel,
 				})
 				action.Button(action.ButtonSpec{
 					Key:      spec.Key + "-save",
-					Label:    func() string { return spec.SaveLabel },
+					Label:    spec.SaveLabel,
 					Tone:     action.TonePrimary,
 					Size:     action.SizeXS,
 					Disabled: func() bool { return strings.TrimSpace(draft.Get()) == "" },

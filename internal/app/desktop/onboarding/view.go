@@ -1,5 +1,5 @@
 // view.go 渲染极致纯粹的液态玻璃开始页：
-// 丝绸晨雾 GPU 氛围微光 + Plume 羽灵呼吸玻璃徽章 + 一句寓意主字 + 1:1 复刻 LiquidGlass 液态玻璃滑动开启与全屏波面转场。
+// 丝绸晨雾 GPU 氛围微光 + Plume 羽灵呼吸玻璃徽章 + 一句寓意主字 + 液态玻璃滑动开启与全屏波面转场。
 package onboarding
 
 import (
@@ -13,13 +13,11 @@ import (
 
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/engines/backdrop/liquidglass"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 var (
-	springLogoPop = liquidglass.SpringParams{Omega: 14.0, Zeta: 0.62}
 	brandLogoOnce sync.Once
 	brandLogoBmp  *ui.Bitmap
 )
@@ -34,86 +32,86 @@ func brandLogoBitmap() *ui.Bitmap {
 }
 
 type onboardingAnim struct {
-	opBadge   *ui.Signal[float32]
-	offBadge  *ui.Signal[float32]
-	opTitle   *ui.Signal[float32]
-	offTitle  *ui.Signal[float32]
-	opSlide   *ui.Signal[float32]
-	offSlide  *ui.Signal[float32]
-	logoScale *ui.Signal[float32]
+	opBadge   *ui.Animated
+	offBadge  *ui.Animated
+	opTitle   *ui.Animated
+	offTitle  *ui.Animated
+	opSlide   *ui.Animated
+	offSlide  *ui.Animated
+	logoScale *ui.Animated
 }
 
-func (v *view) newOnboardingAnim(now time.Time, reduced bool) *onboardingAnim {
-	if reduced {
-		v.st.LogoPop = liquidglass.Spring{X: 1}
-		v.st.LastTick = now
+func newOnboardingAnim(initReduced bool, reducedMemo ui.Reader[bool]) *onboardingAnim {
+	risePair := func(delay, dur time.Duration, risePx float32) (*ui.Animated, *ui.Animated) {
+		opAnim := ui.Animation{Duration: dur, Delay: delay, Ease: easeWaveFront, NonMotion: true}
+		offAnim := ui.Animation{Duration: dur, Delay: delay, Ease: easeWaveFront}
+		if initReduced {
+			return ui.NewAnimated(1, opAnim), ui.NewAnimated(0, offAnim)
+		}
+		op := ui.NewAnimated(0, opAnim)
+		op.Animate(1, opAnim)
+		off := ui.NewAnimated(risePx, offAnim)
+		off.Animate(0, offAnim)
+		return op, off
 	}
-	opB, offB, _ := liquidglass.RiseIn(now, v.st.EnteredAt, 30*time.Millisecond, 660*time.Millisecond, 10, reduced)
-	opT, offT, _ := liquidglass.RiseIn(now, v.st.EnteredAt, 130*time.Millisecond, 780*time.Millisecond, 12, reduced)
-	opS, offS, _ := liquidglass.RiseIn(now, v.st.EnteredAt, 250*time.Millisecond, 840*time.Millisecond, 10, reduced)
-	return &onboardingAnim{
-		opBadge:   ui.NewSignal(opB),
-		offBadge:  ui.NewSignal(offB),
-		opTitle:   ui.NewSignal(opT),
-		offTitle:  ui.NewSignal(offT),
-		opSlide:   ui.NewSignal(opS),
-		offSlide:  ui.NewSignal(offS),
-		logoScale: ui.NewSignal(liquidglass.Clamp32(float32(v.st.LogoPop.X), 0.90, 1.10)),
+	logoAnim := ui.Animation{
+		Spring: ui.SpringOptions{Stiffness: 196, Damping: 17.36, Velocity: 2.4},
 	}
-}
-
-func setFloat32IfChanged(sig *ui.Signal[float32], val float32) {
-	if sig.Peek() != val {
-		sig.Set(val)
+	opBadge, offBadge := risePair(30*time.Millisecond, 660*time.Millisecond, 10)
+	opTitle, offTitle := risePair(130*time.Millisecond, 780*time.Millisecond, 12)
+	opSlide, offSlide := risePair(250*time.Millisecond, 840*time.Millisecond, 10)
+	var logoScale *ui.Animated
+	if initReduced {
+		logoScale = ui.NewAnimated(1, logoAnim)
+	} else {
+		logoScale = ui.NewAnimated(0.92, logoAnim)
+		logoScale.Animate(1, logoAnim)
 	}
+	anim := &onboardingAnim{
+		opBadge:   opBadge,
+		offBadge:  offBadge,
+		opTitle:   opTitle,
+		offTitle:  offTitle,
+		opSlide:   opSlide,
+		offSlide:  offSlide,
+		logoScale: logoScale,
+	}
+	if !initReduced {
+		first := true
+		ui.Watch(reducedMemo.Get, func(reduced, _ bool) {
+			if first {
+				first = false
+				return
+			}
+			if !reduced {
+				return
+			}
+			anim.opBadge.Jump(1)
+			anim.offBadge.Jump(0)
+			anim.opTitle.Jump(1)
+			anim.offTitle.Jump(0)
+			anim.opSlide.Jump(1)
+			anim.offSlide.Jump(0)
+			anim.logoScale.Jump(1)
+		})
+	}
+	return anim
 }
 
 func (v *view) buildRoot() {
 	c := ui.Current()
 	palReader := theme.Reader()
-	lpMemo := ui.NewMemo(func() liquidglass.Palette {
-		return liquidglass.ResolvePalette(palReader.Get())
+	lpMemo := ui.NewMemo(func() glassPalette {
+		return resolveGlassPalette(palReader.Get())
 	})
 	reducedMemo := ui.NewMemo(func() bool {
 		return v.reduceMotion() || theme.ReducedOf(palReader)()
 	})
 	initReduced := ui.Untrack(reducedMemo.Get)
-	now := c.Now()
-	if v.st.EnteredAt.IsZero() {
-		v.st.Reset(now)
-	}
-
-	anim := v.newOnboardingAnim(now, initReduced)
-	if !initReduced {
-		ui.OnFrame(func(f ui.Frame) bool {
-			if reducedMemo.Peek() {
-				v.st.LogoPop = liquidglass.Spring{X: 1}
-				setFloat32IfChanged(anim.logoScale, 1)
-				setFloat32IfChanged(anim.opBadge, 1)
-				setFloat32IfChanged(anim.offBadge, 0)
-				setFloat32IfChanged(anim.opTitle, 1)
-				setFloat32IfChanged(anim.offTitle, 0)
-				setFloat32IfChanged(anim.opSlide, 1)
-				setFloat32IfChanged(anim.offSlide, 0)
-				return false
-			}
-			logoActive := v.stepLogoSpring(f.Now)
-			setFloat32IfChanged(anim.logoScale, liquidglass.Clamp32(float32(v.st.LogoPop.X), 0.90, 1.10))
-			opB, offB, a0 := liquidglass.RiseIn(f.Now, v.st.EnteredAt, 30*time.Millisecond, 660*time.Millisecond, 10, false)
-			opT, offT, a1 := liquidglass.RiseIn(f.Now, v.st.EnteredAt, 130*time.Millisecond, 780*time.Millisecond, 12, false)
-			opS, offS, a2 := liquidglass.RiseIn(f.Now, v.st.EnteredAt, 250*time.Millisecond, 840*time.Millisecond, 10, false)
-			setFloat32IfChanged(anim.opBadge, opB)
-			setFloat32IfChanged(anim.offBadge, offB)
-			setFloat32IfChanged(anim.opTitle, opT)
-			setFloat32IfChanged(anim.offTitle, offT)
-			setFloat32IfChanged(anim.opSlide, opS)
-			setFloat32IfChanged(anim.offSlide, offS)
-			return logoActive || a0 || a1 || a2
-		})
-	}
+	anim := newOnboardingAnim(initReduced, reducedMemo)
 
 	triggerSlide := func() {
-		if v.st.Phase == PhaseLaunch && v.st.Slide.Phase == liquidglass.SlideIdle {
+		if v.st.Phase == PhaseLaunch && v.st.Slide.Phase == SlideIdle {
 			v.st.Slide.TriggerAutoSlide(c.Now())
 		}
 	}
@@ -126,7 +124,7 @@ func (v *view) buildRoot() {
 		if w <= 0 {
 			return 50
 		}
-		return liquidglass.Clamp32(w*0.044, 34, 54)
+		return clamp32(w*0.044, 34, 54)
 	})
 	maxSlideW := ui.NewMemo(func() float32 {
 		w := winSize.Get().Width
@@ -136,25 +134,25 @@ func (v *view) buildRoot() {
 		return min(float32(384), max(float32(280), w-96))
 	})
 
-	liquidglass.BuildEffectHost(liquidglass.EffectHostSpec{
-		Key:     "plume-onboarding",
-		Palette: lpMemo.Get,
-		Wave:    &v.st.Wave,
-		Slide:   &v.st.Slide,
-		Reduced: reducedMemo.Get,
-		Gather: func(now time.Time, win ui.Size) liquidglass.GatherParams {
+	buildEffectHost(effectHostSpec{
+		key:     "plume-onboarding",
+		palette: lpMemo.Get,
+		wave:    &v.st.Wave,
+		slide:   &v.st.Slide,
+		reduced: reducedMemo.Get,
+		gather: func(now time.Time, win ui.Size) gatherParams {
 			if v.st.Phase != PhaseLaunch {
-				return liquidglass.GatherParams{}
+				return gatherParams{}
 			}
 			trackW := min(float32(384), max(float32(280), win.Width-96))
 			travel := float64(trackW - trackW*0.25)
-			g, hz, rf, ra := v.st.Slide.GatherStrength(now, travel)
-			return liquidglass.GatherParams{
-				Origin:    v.st.Slide.ThumbCenter,
-				Gather:    g,
-				Haze:      hz,
-				RingFront: rf,
-				RingAmp:   ra,
+			g, hz, rf, ra := v.st.Slide.gatherStrength(now, travel)
+			return gatherParams{
+				origin:    v.st.Slide.ThumbCenter,
+				gather:    g,
+				haze:      hz,
+				ringFront: rf,
+				ringAmp:   ra,
 			}
 		},
 	}, func() {
@@ -162,33 +160,21 @@ func (v *view) buildRoot() {
 	})
 }
 
-func (v *view) stepLogoSpring(now time.Time) bool {
-	dt := now.Sub(v.st.LastTick).Seconds()
-	if dt < 0 {
-		dt = 0
-	}
-	if dt > 0.05 {
-		dt = 0.05
-	}
-	v.st.LastTick = now
-	return liquidglass.StepSpring(&v.st.LogoPop, 1.0, springLogoPop, dt)
-}
-
 func (v *view) buildCanvas(
-	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[liquidglass.Palette],
+	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[glassPalette],
 	reducedMemo ui.Reader[bool], heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
 ) {
 	bar := c.TitleBar()
-	auraVals := liquidglass.AuraShader.NewValues()
+	auraVals := auraShader.NewValues()
 
 	root := ui.Column().Key("ob-root").Style(
 		s.Width(s.Fill), s.Height(s.Fill),
 		s.Background(s.Palette.Background),
 	)
 	root.Draw(func(painter *ui.Painter, r ui.Rect) {
-		v.st.Wave.NoteAccelerated(painter.Accelerated())
+		v.st.Wave.noteAccelerated(painter.Accelerated())
 		curP := palReader.Peek()
-		liquidglass.DrawAmbientAura(painter, r, 0.50, 0.36, lpMemo.Peek(), curP.Accent, reducedMemo.Peek(), auraVals)
+		drawAmbientAura(painter, r, 0.50, 0.36, lpMemo.Peek(), curP.Accent, reducedMemo.Peek(), auraVals)
 	})
 	theme.RepaintOn(root, palReader)
 	root.Children(func() {
@@ -215,7 +201,7 @@ func (v *view) buildCanvas(
 }
 
 func (v *view) buildLaunchHero(
-	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[liquidglass.Palette],
+	c *ui.Context, palReader ui.Reader[theme.Palette], lpMemo ui.Reader[glassPalette],
 	reducedMemo ui.Reader[bool], heroSize, maxSlideW ui.Reader[float32], anim *onboardingAnim,
 ) {
 	slideLabelMemo := ui.NewMemo(locales.OnboardingSlideLabel)
@@ -230,7 +216,7 @@ func (v *view) buildLaunchHero(
 				ui.Box().Key("ob-launch-badge-wrap").
 					Style(
 						ui.LiveOpacity(anim.opBadge),
-						ui.LivePose(func() s.Transform { return s.Transform{Y: anim.offBadge.Get()} }),
+						ui.LivePose(ui.AnimatedPose{Y: anim.offBadge}),
 					).
 					Children(func() {
 						v.buildBrandBadge(palReader, 62, reducedMemo, anim.logoScale)
@@ -240,7 +226,7 @@ func (v *view) buildLaunchHero(
 					Style(
 						s.Margin(28, 0, 0, 0),
 						ui.LiveOpacity(anim.opTitle),
-						ui.LivePose(func() s.Transform { return s.Transform{Y: anim.offTitle.Get()} }),
+						ui.LivePose(ui.AnimatedPose{Y: anim.offTitle}),
 					).
 					Children(func() {
 						ui.Text(locales.OnboardingLaunchTitle).Style(
@@ -257,17 +243,17 @@ func (v *view) buildLaunchHero(
 					Style(
 						s.Margin(40, 0, 0, 0),
 						ui.LiveOpacity(anim.opSlide),
-						ui.LivePose(func() s.Transform { return s.Transform{Y: anim.offSlide.Get()} }),
+						ui.LivePose(ui.AnimatedPose{Y: anim.offSlide}),
 					).
 					Children(func() {
-						liquidglass.BuildSlideToConfirm(lpMemo.Peek(), &v.st.Slide, liquidglass.SlideSpec{
-							Key:          "ob-liquid-slide",
-							Palette:      lpMemo,
-							Label:        slideLabelMemo.Get,
-							PendingLabel: slidePendingMemo.Get,
-							MaxWidth:     maxSlideW.Get,
-							Reduced:      reducedMemo.Get,
-							OnSweepStart: func(origin ui.Point) {
+						buildSlideToConfirm(&v.st.Slide, slideSpec{
+							key:          "ob-liquid-slide",
+							palette:      lpMemo.Get,
+							label:        slideLabelMemo.Get,
+							pendingLabel: slidePendingMemo.Get,
+							maxWidth:     maxSlideW.Get,
+							reduced:      reducedMemo.Get,
+							onSweepStart: func(origin ui.Point) {
 								v.startWaveAndComplete(c, origin)
 							},
 						})
@@ -279,7 +265,7 @@ func (v *view) buildLaunchHero(
 }
 
 // buildBrandBadge 渲染居中悬浮的 Plume 羽灵玻璃徽章：真高斯蓝紫缓慢呼吸光晕 + 顶部 1px 内高光 + 透明双瓣羽毛 Logo。
-func (v *view) buildBrandBadge(palReader ui.Reader[theme.Palette], size float32, reducedMemo ui.Reader[bool], logoScale ui.Reader[float32]) {
+func (v *view) buildBrandBadge(palReader ui.Reader[theme.Palette], size float32, reducedMemo ui.Reader[bool], logoScale *ui.Animated) {
 	logoSz := size * 0.62
 	rad := size * 0.29
 
@@ -288,9 +274,9 @@ func (v *view) buildBrandBadge(palReader ui.Reader[theme.Palette], size float32,
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		s.BorderWidth(1),
 		theme.StyleOf(palReader, func(cur theme.Palette) s.Attr {
-			d := cur.DarkMix
-			tileBg := liquidglass.MixColor(s.RGB(255, 255, 255), s.RGB(30, 32, 38), d)
-			tileBorder := liquidglass.MixColor(s.RGBA(15, 23, 42, 20.0/255.0), s.RGBA(255, 255, 255, 30.0/255.0), d)
+			d := clamp32(cur.DarkMix, 0, 1)
+			tileBg := s.RGB(255, 255, 255).Mix(s.RGB(30, 32, 38), d)
+			tileBorder := s.RGBA(15, 23, 42, 20.0/255.0).Mix(s.RGBA(255, 255, 255, 30.0/255.0), d)
 			return s.Of(
 				s.Background(tileBg),
 				s.BorderColor(tileBorder),
@@ -300,14 +286,11 @@ func (v *view) buildBrandBadge(palReader ui.Reader[theme.Palette], size float32,
 				),
 			)
 		}),
-		ui.LivePose(func() s.Transform {
-			sc := logoScale.Get()
-			return s.Transform{ScaleX: sc, ScaleY: sc}
-		}),
+		ui.LivePose(ui.AnimatedPose{Scale: logoScale}),
 	)
 
 	tile.Draw(func(painter *ui.Painter, r ui.Rect) {
-		d := palReader.Peek().DarkMix
+		d := clamp32(palReader.Peek().DarkMix, 0, 1)
 		breathe := float32(0.5)
 		if !reducedMemo.Peek() {
 			painter.AnimationFrameRate(30)
@@ -319,14 +302,14 @@ func (v *view) buildBrandBadge(palReader ui.Reader[theme.Palette], size float32,
 		}
 		blur1 := size * (0.58 + 0.10*breathe)
 		blur2 := size * (0.44 + 0.08*(1-breathe))
-		g1 := liquidglass.MixColor(s.RGB(74, 146, 255), s.RGB(62, 138, 255), d).Alpha(theme.Lerp(0.22, 0.34, d) * (0.78 + 0.22*breathe))
-		g2 := liquidglass.MixColor(s.RGB(146, 110, 252), s.RGB(128, 94, 245), d).Alpha(theme.Lerp(0.18, 0.28, d) * (0.78 + 0.22*(1-breathe)))
+		g1 := s.RGB(74, 146, 255).Mix(s.RGB(62, 138, 255), d).Alpha(theme.Lerp(0.22, 0.34, d) * (0.78 + 0.22*breathe))
+		g2 := s.RGB(146, 110, 252).Mix(s.RGB(128, 94, 245), d).Alpha(theme.Lerp(0.18, 0.28, d) * (0.78 + 0.22*(1-breathe)))
 		painter.Shadow(r, rad, -3, 2, blur1, 0, g1)
 		painter.Shadow(r, rad, 4, 3, blur2, 0, g2)
 	})
 	tile.DrawOver(func(painter *ui.Painter, r ui.Rect) {
-		d := palReader.Peek().DarkMix
-		hi := liquidglass.MixColor(s.RGBA(255, 255, 255, 215.0/255.0), s.RGBA(255, 255, 255, 42.0/255.0), d)
+		d := clamp32(palReader.Peek().DarkMix, 0, 1)
+		hi := s.RGBA(255, 255, 255, 215.0/255.0).Mix(s.RGBA(255, 255, 255, 42.0/255.0), d)
 		painter.Line(r.X+rad*0.7, r.Y+0.8, r.X+r.W-rad*0.7, r.Y+0.8, 1, hi)
 	})
 	theme.RepaintOn(tile, palReader)

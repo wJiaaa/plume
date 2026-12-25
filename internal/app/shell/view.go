@@ -93,10 +93,6 @@ func (a *app) view() {
 	a.BindWindowMotion(c)
 	palRes := appearancehost.NewThemeResolver(&a.App, &a.appearanceHost)
 	a.BindWindowAppearance(palRes)
-	theme.BindPointerCursor(ui.NewMemo(func() bool {
-		a.Signals.Watch(kit.DomainSettings)
-		return a.Prefs.UsePointerCursorEnabled()
-	}))
 
 	a.MountPendingToastConsumer(c, nil, &a.PendingToasts, func() bool { return !mainWin.OnboardingOpen })
 	firstFlushPanel := true

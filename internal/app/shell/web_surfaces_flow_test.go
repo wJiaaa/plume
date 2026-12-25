@@ -32,6 +32,7 @@ import (
 	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
@@ -326,7 +327,7 @@ func (p *e2eFakeBrowserPage) Act(_ context.Context, req deskweb.ActRequest) (des
 
 func (p *e2eFakeBrowserPage) SetViewport(_ context.Context, vp deskweb.ViewportSpec) error {
 	p.mu.Lock()
-	p.vp = deskweb.NormalizeViewport(vp)
+	p.vp = browserdata.NormalizeViewport(vp)
 	p.mu.Unlock()
 	return nil
 }

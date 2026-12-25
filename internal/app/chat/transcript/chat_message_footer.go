@@ -596,8 +596,8 @@ func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *
 	readMsgs := localeMsgsReader(ui.Current())
 	spec := kit.CopyButtonSpec{
 		Key:      paneScopedKey(cp, fmt.Sprintf("copy-%d", m.Id)),
-		Label:    ui.Untrack(readMsgs).CommonCopy(),
-		Tooltip:  ui.Untrack(readMsgs).ChatCopyMessageTooltip(),
+		Label:    locales.CommonCopy,
+		Tooltip:  locales.ChatCopyMessageTooltip,
 		Text:     func() string { return a.formatMessageForCopy(view, cp, m) },
 		Copied:   copiedSig,
 		Size:     30,
@@ -615,6 +615,5 @@ func (a *view) copyMiniButtonFor(view *state.SessionView, cp *pane.ChatPane, m *
 			c.WriteClipboard(fallbackText)
 		}
 	}
-	btn, _ := kit.CopyIconButton(spec)
-	btn.Label(locales.CommonCopy).Tooltip(locales.ChatCopyMessageTooltip)
+	kit.CopyIconButton(spec)
 }

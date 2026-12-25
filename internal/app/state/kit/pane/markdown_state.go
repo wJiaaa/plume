@@ -1,11 +1,10 @@
-// markdown_state.go 定义 Markdown 主题键、窗格级回调绑定、工作区文件引用模型及多槽 LRU 解析缓存。
+// markdown_state.go 定义 Markdown 主题键、窗格级图片缓存、工作区文件引用模型及多槽 LRU 解析缓存。
 package pane
 
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/markdownstyle"
@@ -246,31 +245,14 @@ type WorkspacePathMatch struct {
 	Kind    WorkspacePathKind
 }
 
-// MdOptionBinding 复用挂载在指定 markdown.Options 上的回调上下文，
-// 按窗格/会话独立持有 Cwd、SessionID、PaneID 与 MsgID，避免双分屏同帧渲染互相覆写。
-// Ctx 在 UI 线程通过 ui.Current() 捕获（替代 0.x ui.Services），供链接回调与后台工作区索引通过 Post 回推 UI 线程。
-type MdOptionBinding struct {
-	Bound        bool
-	P            theme.Palette
-	Cwd          string
-	SessionID    string
-	PaneID       string
-	ChildMode    bool
-	MsgID        int
-	Msgs         locales.Messages
-	Ctx          *ui.Context
-	Opts         *markdown.Options
-	OpenImageFn  func(markdown.ImageInfo)
-	LoadImageDir string
-	LoadImageFn  func(url string) (ui.ImageSource, error)
-}
-
-// PaneMarkdownState 封装单个聊天窗格独立持有的正文/气泡/思考区 Markdown 选项与回调绑定。
+// PaneMarkdownState 封装单个聊天窗格独立持有的正文/气泡/思考区 Markdown 选项、共享图片缓存与工作区图片加载器缓存。
 type PaneMarkdownState struct {
-	Md             markdown.Options
-	BubbleMD       markdown.Options
-	ThinkingMD     markdown.Options
-	MdBind         MdOptionBinding
-	BubbleMDBind   MdOptionBinding
-	ThinkingMDBind MdOptionBinding
+	Md              markdown.Options
+	BubbleMD        markdown.Options
+	ThinkingMD      markdown.Options
+	MdCache         markdown.ImageCache
+	BubbleMDCache   markdown.ImageCache
+	ThinkingMDCache markdown.ImageCache
+	LoadImageDir    string
+	LoadImageFn     func(url string) (ui.ImageSource, error)
 }

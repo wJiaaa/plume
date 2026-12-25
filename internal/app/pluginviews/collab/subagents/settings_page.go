@@ -275,14 +275,12 @@ func (st *settingsState) buildToolbar(
 		st.bindScopeMenu(scopeBtn, scopeOpenSig, readSM)
 
 		ui.Box().Style(s.Grow(1), s.Basis(180), s.MinWidth(120), s.MaxWidth(220)).Children(func() {
-			ui.DynamicOn(st.localeTag, func(loc string) {
-				smLoc := settingsTextFor(locales.In(loc))
-				form.SearchBox(form.SearchBoxSpec{
-					BoxKey: "subagents-search-box", InputKey: "subagents-search-in", ClearKey: "subagents-search-clear",
-					Query: st.querySig, Label: smLoc.searchPlaceholder, Placeholder: smLoc.searchPlaceholder,
-					Height: theme.HeightDefault, Ref: &st.searchHandle,
-					OnChange: func(v string) { st.query = v },
-				})
+			searchPlaceholderFn := func() string { return readSM().searchPlaceholder }
+			form.SearchBox(form.SearchBoxSpec{
+				BoxKey: "subagents-search-box", InputKey: "subagents-search-in", ClearKey: "subagents-search-clear",
+				Query: st.querySig, Label: searchPlaceholderFn, Placeholder: searchPlaceholderFn,
+				Height: theme.HeightDefault, Ref: &st.searchHandle,
+				OnChange: func(v string) { st.query = v },
 			})
 		})
 	})

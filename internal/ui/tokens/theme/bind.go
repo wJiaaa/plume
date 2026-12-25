@@ -48,7 +48,10 @@ type fontReaderProvider interface {
 	Font() ui.Reader[string]
 }
 
-func safeCurrentContext() (c *ui.Context) {
+// TryCurrentUI 返回当前活跃窗口绑定的 *ui.Context；若当前不在窗口构建或事件回调内（如无头纯逻辑单测）则返回 nil。
+// 因为 MyGo 当前未提供窗外只读查询接口（ui.Current() 在窗外会 panic），所以此处作为全仓唯一双上下文探针收口，
+// 仅限确有「无头单测 + 活跃窗口」双上下文需求的路径调用；活跃窗口渲染体与 UI 事件回调内须直接调用 ui.Current()。
+func TryCurrentUI() (c *ui.Context) {
 	defer func() {
 		if recover() != nil {
 			c = nil
@@ -62,42 +65,35 @@ func StaticReader(p Palette) ui.Reader[Palette] {
 	return staticPaletteReader{p: p}
 }
 
-// Bind 将窗口的 Palette 读取器（及 Resolver 携带的字体同步读取器）经 ui.ThemeKey 绑定到当前窗口，
-// 同步维护原生 ui.Theme 语义色、焦点环、Tooltip 卡片样式与 Popover 菜单风格。
-func Bind(r ui.Reader[Palette]) {
-	c := safeCurrentContext()
-	if c == nil || r == nil {
+// Bind 是接入 Plume 色板窗口的唯一主题挂载入口：在当前窗口构建期一次性将 Palette、可选 UI 字体读取器
+// 及全部附加 ThemeKey 装饰器（motion / markdownstyle / pointerCursor 等）附着到原生 ui.Theme，
+// 首帧严格只调用 1 次 c.SetThemes，后续随色板与字体增量双缓冲同步。
+func Bind(r ui.Reader[Palette], decorate ...func(*ui.Theme) *ui.Theme) {
+	if r == nil {
 		return
 	}
+	c := ui.Current()
 	var fontReader ui.Reader[string]
 	if fp, ok := r.(fontReaderProvider); ok {
 		fontReader = fp.Font()
 	}
-	attach := func(t *ui.Theme) *ui.Theme {
+	allDecorators := make([]func(*ui.Theme) *ui.Theme, 0, 1+len(decorate))
+	allDecorators = append(allDecorators, func(t *ui.Theme) *ui.Theme {
 		t = paletteKey.With(t, r)
 		if fontReader != nil {
 			t = fontKey.With(t, fontReader)
 		}
 		return t
-	}
-
-	// Resolver 已自带双缓冲 contextThemeSyncer 监听 (palette, font) 并同步 c.SetThemes；
-	// 此处仅在挂载期附着 paletteKey/fontKey，避免重复 Watch 与重复 SetThemes。
-	if _, isResolver := r.(*Resolver); isResolver {
-		attachWindowThemes(c, attach)
-		c.SetTooltipStyle(tooltipCardStyle(r.Peek()))
-		c.SetMenuPresentation(ui.PopoverMenus)
-		return
-	}
+	})
+	allDecorators = append(allDecorators, decorate...)
 
 	// 静态读取器仅同步一次原生 ui.Theme 与 ThemeKey，不注册 Watch（零 StaticEffects）。
 	if sr, isStatic := r.(staticPaletteReader); isStatic {
 		var syncer contextThemeSyncer
-		syncer.applyWith(c, sr.p, "", attach)
+		syncer.apply(c, sr.p, "", allDecorators)
 		return
 	}
 
-	// 外部响应式 Reader（如单测信号或只读投影 Memo）：随变更增量同步原生 ui.Theme 并保留已附着扩展。
 	syncer := &contextThemeSyncer{}
 	if fontReader != nil {
 		type sample struct {
@@ -107,13 +103,19 @@ func Bind(r ui.Reader[Palette]) {
 		ui.Watch(func() sample {
 			return sample{p: r.Get(), font: fontReader.Get()}
 		}, func(cur, _ sample) {
-			syncer.applyWith(c, cur.p, cur.font, attach)
+			syncer.apply(c, cur.p, cur.font, allDecorators)
 		})
 		return
 	}
 	ui.Watch(r.Get, func(cur, _ Palette) {
-		syncer.applyWith(c, cur, "", attach)
+		syncer.apply(c, cur, "", allDecorators)
 	})
+}
+
+// BindNative 是不接入 Plume 色板的原生轻量窗口唯一主题挂载入口（如截图/贴图窗与独立组件测试）：
+// 直接基于 MyGo 原生浅/深主题一次性附着全部 ThemeKey 装饰器，首帧严格只调用 1 次 c.SetThemes。
+func BindNative(decorate ...func(*ui.Theme) *ui.Theme) {
+	bindNativeThemes(ui.Current(), decorate)
 }
 
 // Scoped 返回当前作用域是否绑定为静态色板（ThemedBox 局部预览或 StaticReader 静态窗口绑定）及其色板。
@@ -133,11 +135,7 @@ func Scoped() (Palette, bool) {
 // 通过 ui.ThemeKey 附着静态色板读取器、继承外层窗口的扩展键（如 pointer/motion/markdownstyle）与字体热同步，
 // 并支持通过可选 decorate 回调在同一容器上附着附加 ThemeKey（如阅读排版预览读取器）。
 func ThemedBox(p Palette, fn func(), decorate ...func(*ui.Theme) *ui.Theme) ui.Element {
-	c := safeCurrentContext()
-	var base *ui.Theme
-	if c != nil {
-		base = ui.Untrack(c.Theme)
-	}
+	base := ui.Untrack(ui.Current().Theme)
 	fontReader, _ := fontKey.Lookup(base)
 	buildScoped := func(uiFont string) *ui.Theme {
 		th := buildUIThemeFrom(base, p, p.Dark, uiFont)
@@ -171,7 +169,7 @@ func ThemedBox(p Palette, fn func(), decorate ...func(*ui.Theme) *ui.Theme) ui.E
 
 // BoundReader 返回当前局部 ThemedBox 作用域或窗口绑定的 Palette 读取器；未绑定时返回 (nil, false)。
 func BoundReader() (ui.Reader[Palette], bool) {
-	c := safeCurrentContext()
+	c := TryCurrentUI()
 	if c == nil {
 		return nil, false
 	}
@@ -187,7 +185,7 @@ func Reader() ui.Reader[Palette] {
 	if r, ok := BoundReader(); ok {
 		return r
 	}
-	return fallbackContextReader{c: safeCurrentContext()}
+	return fallbackContextReader{c: TryCurrentUI()}
 }
 
 // Peek 零追踪读取当前作用域的最新 Palette，适用于 Draw / DrawOver 与事件处理函数。
@@ -457,22 +455,21 @@ func RepaintOnTheme(el ui.Element) {
 	RepaintOn(el, Reader())
 }
 
-// BindPointerCursor 在窗口挂载期一次性将普通控件光标偏好读取器附着到当前窗口主题，
-// 保留链接、文本与拖拽等专用光标；调节偏好仅更新 Reader 内信号，不触发窗口 SetThemes。
-func BindPointerCursor(enabled ui.Reader[bool]) {
-	c := safeCurrentContext()
-	if c == nil || enabled == nil {
-		return
-	}
-	attachWindowThemes(c, func(t *ui.Theme) *ui.Theme {
+// AttachPointerCursor 返回将普通控件光标偏好读取器附着到 *ui.Theme 的装饰器，
+// 供 theme.Bind / theme.BindNative / theme.ThemedBox 一次性挂载；调节偏好仅更新 Reader 内信号，不触发 SetThemes。
+func AttachPointerCursor(enabled ui.Reader[bool]) func(*ui.Theme) *ui.Theme {
+	return func(t *ui.Theme) *ui.Theme {
+		if t == nil || enabled == nil {
+			return t
+		}
 		return pointerKey.With(t, enabled)
-	})
+	}
 }
 
 // ControlCursor 返回当前窗口或局部作用域普通交互控件的响应式光标，未接入宿主偏好的独立组件沿用默认手型。
 func ControlCursor() func() s.CursorShape {
 	var pointer ui.Reader[bool]
-	if c := safeCurrentContext(); c != nil {
+	if c := TryCurrentUI(); c != nil {
 		pointer, _ = pointerKey.Lookup(ui.Untrack(c.Theme))
 	}
 	return func() s.CursorShape {

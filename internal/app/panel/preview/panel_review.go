@@ -84,11 +84,6 @@ type reviewStructKey struct {
 }
 type reviewToolbarKey struct {
 	anyExpanded, canSplit, split, wrap, undoing, reduced bool
-	loc                                                  string
-}
-type reviewFileHdrKey struct {
-	open bool
-	loc  string
 }
 
 // buildReviewPane 渲染隐藏审核面板的固定 Diff 工具栏与可折叠吸顶文件 Diff 流（外壳常驻，单文件独立 ui.Show 展开不重建其他 DiffView）。
@@ -141,7 +136,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		})
 	})
 
-	overlay.PopoverHost(func() bool { return ctxMenu.Get() != nil }, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(func() bool { return ctxMenu.Get() != nil }, func() {
 		if st := a.host.reviewState(tabID); st != nil {
 			a.buildReviewContextMenu(tabID, st, ctxMenu)
 		}
@@ -149,7 +144,7 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 }
 
 func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *ui.Memo[bool], ctxMenu *ui.Signal[*reviewCtxMenuState]) {
-	c, pal, panelRev := ui.Current(), theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
+	pal, panelRev := theme.Reader(), a.app.Signals.Signal(kit.DomainPanel)
 	files := filterReviewFiles(st)
 	totalAdded, totalRemoved := 0, 0
 	var undoableIDs []string
@@ -172,19 +167,18 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 		}
 		return reviewToolbarKey{
 			anyExpanded: anyExpanded, canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit,
-			wrap: a.app.Prefs.DiffWrapEnabled(), undoing: st.Undoing, reduced: a.app.ReduceMotion() || pal.Get().Reduced, loc: c.Locale(),
+			wrap: a.app.Prefs.DiffWrapEnabled(), undoing: st.Undoing, reduced: a.app.ReduceMotion() || pal.Get().Reduced,
 		}
 	})
 
 	ui.DynamicOn(toolbarKeyMemo.Get, func(tk reviewToolbarKey) {
-		m := locales.In(tk.loc)
-		wrapTip := m.GitDiffWrap()
+		wrapTip := locales.GitDiffWrap
 		if tk.wrap {
-			wrapTip = m.GitDiffUnwrap()
+			wrapTip = locales.GitDiffUnwrap
 		}
 		diffstream.Toolbar(diffstream.ToolbarSpec{
 			Key:            fmt.Sprintf("review-bar-%d", tabID),
-			FileCountText:  m.GitDiffFileCount(len(files)),
+			FileCountText:  func() string { return locales.GitDiffFileCount(len(files)) },
 			TotalAdded:     totalAdded,
 			TotalRemoved:   totalRemoved,
 			AnyExpanded:    tk.anyExpanded,
@@ -192,10 +186,10 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 			Split:          func() bool { return tk.split },
 			Wrap:           tk.wrap,
 			Reduced:        tk.reduced,
-			ExpandAllTip:   m.GitDiffExpandAll(),
-			CollapseAllTip: m.GitDiffCollapseAll(),
-			UnifiedLabel:   m.GitDiffUnified(),
-			SplitLabel:     m.GitDiffSplit(),
+			ExpandAllTip:   locales.GitDiffExpandAll,
+			CollapseAllTip: locales.GitDiffCollapseAll,
+			UnifiedLabel:   locales.GitDiffUnified,
+			SplitLabel:     locales.GitDiffSplit,
 			WrapTip:        wrapTip,
 			OnToggleAll: func() {
 				next := !tk.anyExpanded
@@ -220,7 +214,7 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 				}
 				action.Button(action.ButtonSpec{
 					Key:      fmt.Sprintf("review-undo-all-%d", tabID),
-					Label:    func() string { return m.DeliveryUndoButton() },
+					Label:    locales.DeliveryUndoButton,
 					Icon:     icons.Undo,
 					IconSize: 12,
 					Tone:     action.ToneGhost,
@@ -266,13 +260,13 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 					ui.Box().Key(rowKey+"-stick").Style(
 						s.Width(s.Fill), s.NoShrink(true), s.When(openMemo.Get, s.Position(s.Sticky), s.Top(0), s.ZIndex(10)),
 					).Children(func() {
-						ui.DynamicOn(func() reviewFileHdrKey { return reviewFileHdrKey{open: openMemo.Get(), loc: c.Locale()} }, func(hk reviewFileHdrKey) {
-							m, curP := locales.In(hk.loc), pal.Peek()
+						ui.DynamicOn(openMemo.Get, func(open bool) {
+							curP := pal.Peek()
 							badge, badgeCol := reviewStatusBadge(f, curP)
 							diffstream.FileItem(diffstream.FileItemSpec{
 								Key: rowKey, Path: f.DisplayPath, Icon: icons.FileCode, IconColor: curP.InkMuted,
 								Added: f.Added, Removed: f.Removed, StatusBadge: badge, StatusColor: badgeCol,
-								Deleted: f.IsDeleted, Open: hk.open, ShowDir: true, CopyTip: m.GitDiffCopyPath(), CopiedTip: m.GitDiffCopiedPath(),
+								Deleted: f.IsDeleted, Open: open, ShowDir: true, CopyTip: locales.GitDiffCopyPath, CopiedTip: locales.GitDiffCopiedPath,
 								OnToggle: func() {
 									st.OpenFiles[f.Path] = !st.OpenFiles[f.Path]
 									a.app.Signals.Notify(kit.DomainPanel)
@@ -289,8 +283,8 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 										action.IconButton(action.IconSpec{
 											Key:        rowKey + "-open",
 											Icon:       icons.ExternalLink,
-											Label:      func() string { return m.MdContextOpenInFiles() },
-											Tooltip:    func() string { return m.MdContextOpenInFiles() },
+											Label:      locales.MdContextOpenInFiles,
+											Tooltip:    locales.MdContextOpenInFiles,
 											Size:       22,
 											IconSize:   12,
 											Radius:     curP.RBtn,
@@ -302,8 +296,8 @@ func (a *view) renderReviewContent(tabID int, st *ReviewTabState, canSplitMemo *
 										action.IconButton(action.IconSpec{
 											Key:        rowKey + "-undo",
 											Icon:       icons.Undo,
-											Label:      func() string { return m.DeliveryUndoButton() },
-											Tooltip:    func() string { return m.DeliveryUndoFileTip() },
+											Label:      locales.DeliveryUndoButton,
+											Tooltip:    locales.DeliveryUndoFileTip,
 											Size:       22,
 											IconSize:   12,
 											Radius:     curP.RBtn,

@@ -246,7 +246,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 		}
 		return it.name
 	})
-	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(open.Get, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key:          "panel-scope-project-menu",
 			Anchor:       anchor,

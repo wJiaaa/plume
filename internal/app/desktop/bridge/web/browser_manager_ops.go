@@ -360,7 +360,7 @@ func (m *BrowserManager) defaultViewport() ViewportSpec {
 	if m.settings != nil {
 		zoom = m.settings.Get().DefaultZoom
 	}
-	return NormalizeViewport(ViewportSpec{Zoom: zoom})
+	return browserdata.NormalizeViewport(ViewportSpec{Zoom: zoom})
 }
 
 func loadedHandlesInState(st *browserManagerState, sid string) []BrowserPageHandle {
@@ -393,7 +393,7 @@ func preserveZoomIfUnset(vp ViewportSpec, currentZoom, defaultZoom float64) View
 			vp.Zoom = defaultZoom
 		}
 	}
-	return NormalizeViewport(vp)
+	return browserdata.NormalizeViewport(vp)
 }
 
 // ResolveSessionForTab 根据首选会话与目标 tabID 解析实际归属会话（优先首选会话，再扫描温会话）。

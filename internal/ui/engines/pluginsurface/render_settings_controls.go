@@ -571,12 +571,12 @@ func (st *State) renderGeneralSettingsToggleRowReactive(
 		valSig.Set(on)
 		commitField()
 	}
-	iconNameFn := func() string {
+	iconNameMemo := ui.NewMemo(func() string {
 		if ic := strings.TrimSpace(nodeFn().Icon); ic != "" {
 			return ic
 		}
 		return strings.TrimSpace(ms.surf().Document.Icon)
-	}
+	})
 	ui.Row().Key(key+"-tgl-row-"+initNode.ID).Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(12, theme.Space16),
 		s.GapX(theme.Space16), s.GapY(theme.Space8), s.Align(s.Center),
@@ -591,15 +591,17 @@ func (st *State) renderGeneralSettingsToggleRowReactive(
 			s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)),
 			s.Align(s.Start), s.Gap(theme.Space12),
 		).Children(func() {
-			ui.DynamicOn(iconNameFn, func(iconName string) {
-				if iconName == "" {
-					return
-				}
+			ui.Show(func() bool { return iconNameMemo.Get() != "" }, func() {
 				ui.Box().Style(
 					s.Width(18), s.Height(18), s.Margin(2, 0, 0, 0),
 					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				).Children(func() {
-					ui.Icon(icons.ByName(iconName)).Style(
+					ui.Icon(func() *ui.SVG {
+						if name := iconNameMemo.Get(); name != "" {
+							return icons.ByName(name)
+						}
+						return nil
+					}).Style(
 						s.Width(16), s.Height(16),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
 					)

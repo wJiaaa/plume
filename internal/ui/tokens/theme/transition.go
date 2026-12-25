@@ -8,12 +8,6 @@ import (
 	"plume/internal/ui/tokens/motion"
 )
 
-// StripColorLag 剥离 Transition 上的 Colors 与 Shadow 颜色滞后，
-// 防止 mygo/ui 在主题逐帧 Oklab 渐变期间不断重置计时器导致拖尾撕裂。
-func StripColorLag(tr ui.Transition) ui.Transition {
-	return motion.StripColorLag(tr)
-}
-
 // MotionAttr 是剥离颜色/阴影滞后并生成最终结构性过渡 style.Attr 的唯一入口，可直接传入 el.Style(...)。
 // 因为 MyGo 会把所有绘制/布局开关均为 false 的 ui.Transition 解释为“启用全部绘制属性（含 Colors）”，
 // 所以剥离 Colors/Shadow 后若剩余开关全空，此处经 motion.SanitizeSpec 直接返回 ui.Animate(nil) 彻底关闭过渡。

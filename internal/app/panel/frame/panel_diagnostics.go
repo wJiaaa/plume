@@ -17,6 +17,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func (c *Controller) openSingletonDiagTab(kind state.PanelTabKind) {
@@ -35,7 +36,7 @@ func (c *Controller) openTasksPanel(locateJobID string) {
 }
 
 func (c *Controller) copyDiagText(text string) {
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 		uiCtx.WriteClipboard(text)
 	} else if c.app.Host.WriteClipboardText != nil {
 		c.app.Host.WriteClipboardText(text)
@@ -305,7 +306,7 @@ func discoverJobEndpointsForApp(
 	}
 	if len(jobs) == 0 {
 		agentRuntime.JobsPanel.SetEndpoints(sessionID, map[string][]bgjobs.ServiceEndpoint{}, "", time.Now())
-		if uiCtx := currentUIContext(); uiCtx != nil {
+		if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 			uiCtx.Post(notifyPanel)
 			return
 		}

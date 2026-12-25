@@ -170,15 +170,6 @@ func EffectiveDarkTarget(a *state.App, h *Host) bool {
 	return resolvedDarkTarget(a, h)
 }
 
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
-}
-
 // ResolvedDarkTarget 返回本帧目标明暗：显式固定为浅色/深色时当帧零等待生效（不等 macOS AppKit 异步 KVO 回调），
 // 跟随系统时安全读取原生窗口主题。
 func ResolvedDarkTarget(a *state.App) bool {
@@ -191,7 +182,7 @@ func ResolvedDarkTarget(a *state.App) bool {
 	case mygo.ThemeLight:
 		return false
 	default:
-		if c := currentUIContext(); c != nil {
+		if c := theme.TryCurrentUI(); c != nil {
 			return c.Theme().Dark
 		}
 		return false

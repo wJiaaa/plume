@@ -1007,7 +1007,7 @@ func TestComposerMentionSkipsCodeBlocksAndGrantsOneHopOnly(t *testing.T) {
 		"忽略转义 \\@session:" + peerD.ID + " 与邮箱 foo@session:" + peerC.ID,
 		"请参考 @session:" + peerB.ID + " 与重复的 @session:" + peerB.ID + "（同时屏蔽私有子代理 @session:" + childPriv.ID + "）",
 	}, "\n")
-	gotIDs := chatcomposer.ExtractSessionMentionIDs(raw)
+	gotIDs := kit.ExtractSessionMentionIDs(raw)
 	if !slices.Equal(gotIDs, []string{peerB.ID, childPriv.ID}) {
 		t.Fatalf("ExtractSessionMentionIDs 未正确跳过代码块/转义或未去重: got=%v", gotIDs)
 	}

@@ -443,7 +443,8 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 }
 
 func copyTextToClipboard(s *state.App, text string) {
-	if writeCurrentClipboard(text) {
+	if cur := theme.TryCurrentUI(); cur != nil {
+		cur.WriteClipboard(text)
 		return
 	}
 	if s != nil && s.Host.WriteClipboardText != nil {

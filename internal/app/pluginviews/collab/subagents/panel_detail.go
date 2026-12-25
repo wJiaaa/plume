@@ -263,7 +263,8 @@ func buildReportSection(r ui.Reader[theme.Palette], key string, detail panelTask
 	}
 
 	copyText := BuildReportCopyText(detail.Yielded, detail.ResultText, detail.Error)
-	now := uiNow()
+	c := ui.Current()
+	now := c.Now()
 	copiedSig := ui.NewSignal(now.Before(copiedUntil[detail.ID]))
 	var cancelCopyTimer func()
 	armCopyReset := func(d time.Duration) {
@@ -271,7 +272,7 @@ func buildReportSection(r ui.Reader[theme.Palette], key string, detail panelTask
 			cancelCopyTimer()
 			cancelCopyTimer = nil
 		}
-		if c := currentUIContext(); c != nil && d > 0 {
+		if d > 0 {
 			cancelCopyTimer = c.After(d, func() { copiedSig.Set(false) })
 		}
 	}
@@ -326,10 +327,9 @@ func buildReportCopyButton(
 			theme.HoverOf(r),
 		},
 		OnClick: func() {
-			if c := currentUIContext(); c != nil {
-				c.WriteClipboard(copyText)
-			}
-			copiedUntil[taskID] = uiNow().Add(reportCopyHold)
+			c := ui.Current()
+			c.WriteClipboard(copyText)
+			copiedUntil[taskID] = c.Now().Add(reportCopyHold)
 			copiedSig.Set(true)
 			armReset(reportCopyHold)
 		},

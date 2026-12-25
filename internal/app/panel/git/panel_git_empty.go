@@ -203,7 +203,7 @@ func (a *view) buildGitRepoPickerPopover(tabID int, st *TabState) {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainPanel)
 		return st.RepoMenuOpen && (len(st.Worktrees) > 1 || len(st.SubRepos) > 1)
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		entries := gitRepoPickerEntries(st, a.app.PanelSessionCWD())
 		if len(entries) <= 1 {
 			return

@@ -111,8 +111,8 @@ func orbFrameWeb(size, t float64, o orbOpts, pre *orbPrecomputed, scratch *orbRe
 	return scratch.finalize(dots, lines, o.rMin)
 }
 
-// buildThinkingOrbFrameInto 复用调用方 scratch 缓冲计算一帧思考球几何体，运行时热路径零堆分配。
-func buildThinkingOrbFrameInto(resolved *orbResolved, size, t float64, scratch *orbRenderScratch) orbFrame {
+// BuildFrameInto 复用调用方 scratch 缓冲计算指定时刻的思考球几何帧，运行时热路径零堆分配。
+func BuildFrameInto(resolved *Resolved, size, t float64, scratch *RenderScratch) Frame {
 	switch resolved.mode {
 	case "orbits":
 		return orbFrameOrbits(size, t, resolved.opts, &resolved.pre, scratch)
@@ -135,9 +135,9 @@ func buildThinkingOrbFrameInto(resolved *orbResolved, size, t float64, scratch *
 	}
 }
 
-// paintThinkingOrbFrameWithScratch 在 GPU 路径走零分配实例化 SDF 着色器（无连线时走无分支 5-float 圆点着色器），
+// PaintFrameWithScratch 在 GPU 路径走零分配实例化 SDF 着色器（无连线时走无分支 5-float 圆点着色器），
 // 在软件后端走等价解析 SDF 原生 Go 光栅化，彻底避开 Kage CPU 字节码解释器开销。
-func paintThinkingOrbFrameWithScratch(painter *ui.Painter, box ui.Rect, frame orbFrame, darkMix float32, scratch *orbRenderScratch) {
+func PaintFrameWithScratch(painter *ui.Painter, box ui.Rect, frame Frame, darkMix float32, scratch *RenderScratch) {
 	total := len(frame.lines) + len(frame.dots)
 	if total == 0 {
 		return

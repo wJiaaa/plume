@@ -298,11 +298,6 @@ func InvalidateAutocompleteCaches(a *state.App) {
 	newView(a, nil).invalidateAutocompleteCaches()
 }
 
-// ApplyCompletionInsert 替换输入框中的补全区间并返回新文本与光标位置。
-func ApplyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
-	return applyCompletionInsert(text, startRune, endRune, baseInsert)
-}
-
 // AttachPendingAttachmentsFor 为指定 ChatPane 追加附件编号并在光标处落下内联芯片。
 func AttachPendingAttachmentsFor(a *state.App, h *Host, cp *pane.ChatPane, added []state.PendingAttachment, locale string) {
 	newView(a, h).attachPendingAttachmentsFor(cp, added, locale)

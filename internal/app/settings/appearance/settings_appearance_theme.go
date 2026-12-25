@@ -38,21 +38,13 @@ func (a *view) buildThemeAndColorsSections(m locales.Messages, darkMemo *ui.Memo
 func (a *view) readModeColors(r ui.Reader[theme.Palette], darkMode, hasSkin bool) (accentHex, bgHex, fgHex string) {
 	if hasSkin {
 		cur := r.Peek()
-		return form.ColorToHex(cur.Accent), form.ColorToHex(cur.Shell), form.ColorToHex(cur.Ink)
+		return theme.ColorToHex(cur.Accent), theme.ColorToHex(cur.Shell), theme.ColorToHex(cur.Ink)
 	}
 	accentHex = a.app.Prefs.AccentHexFor(darkMode)
 	if darkMode {
 		return accentHex, a.app.Prefs.DarkBgHex(), a.app.Prefs.DarkFgHex()
 	}
 	return accentHex, a.app.Prefs.LightBgHex(), a.app.Prefs.LightFgHex()
-}
-
-func buildReactiveAppearanceSection(_ ui.Reader[theme.Palette], titleFn func() string, rows func()) {
-	table.ReactiveSectionBlock(titleFn, nil, rows)
-}
-
-func buildReactiveAppearanceRow(_ ui.Reader[theme.Palette], icon *ui.SVG, titleFn func() string, control func()) {
-	table.ReactiveSettingRowWithIcon(icon, titleFn, nil, control)
 }
 
 func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool], skinMemo *ui.Memo[skinBannerKey]) {
@@ -74,18 +66,18 @@ func (a *view) buildModeColorSection(m locales.Messages, darkMemo *ui.Memo[bool]
 		return contrastSyncKey{dark: darkMemo.Get(), prefs: ss.ModePrefs.Get()}
 	})
 
-	buildReactiveAppearanceSection(r, func() string {
+	table.SectionBlock(func() string {
 		if darkMemo.Get() {
 			return m.SettingsAppearanceDarkThemeGroup()
 		}
 		return m.SettingsAppearanceLightThemeGroup()
-	}, func() {
-		buildReactiveAppearanceRow(r, icons.Sparkles, func() string {
+	}, nil, func() {
+		table.SettingRow(icons.Sparkles, func() string {
 			if skinMemo.Get().hasSkin {
 				return m.SettingsAppearanceCurrentSkin()
 			}
 			return m.SettingsAppearancePresetLabel()
-		}, func() {
+		}, nil, func() {
 			ui.Show(func() bool { return skinMemo.Get().hasSkin }, func() {
 				ui.Text(func() string { return skinMemo.Get().skinName }).Style(s.FontSize(12.5), s.TextColor(s.Palette.Text))
 			}, func() {
@@ -295,7 +287,7 @@ func buildColorFieldWithPicker[S comparable](
 	if readOnly {
 		return
 	}
-	overlay.PopoverHost(func() bool { return ss.ColorPickerKey.Get() == key }, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(func() bool { return ss.ColorPickerKey.Get() == key }, func() {
 		a.renderColorPickerPopover(*anchor, key, label, hexSig, onChange)
 	})
 }
@@ -316,15 +308,14 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, he
 		}
 	})
 	overlay.Popover(overlay.PopoverSpec{
-		Key:         "popover-" + key,
-		Anchor:      anchor,
-		Placement:   overlay.PlacementBottom,
-		Align:       overlay.AlignEnd,
-		Width:       260,
-		Surface:     overlay.SurfacePanel,
-		ClosePolicy: overlay.KeepOpen,
-		Role:        ui.RoleDialog,
-		Label:       func() string { return label },
+		Key:       "popover-" + key,
+		Anchor:    anchor,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
+		Width:     260,
+		Surface:   overlay.SurfacePanel,
+		Role:      ui.RoleDialog,
+		Label:     func() string { return label },
 		OnClose: func() {
 			if a.app.Settings.ColorPickerKey == key {
 				a.app.Settings.ColorPickerKey = ""
@@ -337,7 +328,7 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, he
 				ui.ColorPicker(colSig).Key("cp-" + key).OnChange(func() {
 					col := colSig.Peek()
 					col.A = 255
-					if nextHex := form.ColorToHex(col); onChange != nil && nextHex != hexSig.Peek() {
+					if nextHex := theme.ColorToHex(col); onChange != nil && nextHex != hexSig.Peek() {
 						hexSig.Set(nextHex)
 						onChange(nextHex)
 					}

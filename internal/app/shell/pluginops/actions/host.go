@@ -405,12 +405,3 @@ func uiDispatchErr(ctx context.Context) error {
 	}
 	return errors.New("ui dispatch unavailable")
 }
-
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
-}

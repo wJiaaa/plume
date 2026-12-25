@@ -1,4 +1,4 @@
-// canvas_toolbar_test.go 覆盖 annotate.BuildCanvas、CanvasOptions.Viewport 与 ToolbarConfig 边界及 Watch 版本更新无碰撞。
+// canvas_toolbar_test.go 覆盖 annotate.BuildCanvasWithOptions、CanvasOptions.Viewport 与 ToolbarConfig 边界及 Watch 版本更新无碰撞。
 package annotate
 
 import (
@@ -32,14 +32,15 @@ func TestAnnotateSpecsBoundaries(t *testing.T) {
 	confirmDisSig := ui.NewSignal(false)
 	grabbingSig := ui.NewSignal(false)
 
+	phSig := ui.NewSignal("输入")
 	var confirmClicks int
 	tt := ui.NewTester(func() {
 		ui.Box().Key("t3-ann-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildCanvasWithOptions("t3-cv-dyn", bmp, doc, st, "输入", CanvasOptions{
+			BuildCanvasWithOptions("t3-cv-dyn", bmp, doc, st, phSig.Get, CanvasOptions{
 				SrcImg:   src,
 				Viewport: vpSig.Get,
 			})
-			BuildCanvasWithOptions("t3-cv-nil", bmp, doc, &CanvasState{}, "输入", CanvasOptions{
+			BuildCanvasWithOptions("t3-cv-nil", bmp, doc, &CanvasState{}, nil, CanvasOptions{
 				SrcImg: src,
 			})
 			ui.Box().Key("t3-tb-dyn-wrap").Style(s.Position(s.Absolute), s.Left(40), s.Top(160)).Children(func() {
@@ -69,7 +70,8 @@ func TestAnnotateSpecsBoundaries(t *testing.T) {
 		t.Fatalf("ConfirmDisabled=false 时点击确认应触发回调: err=%v clicks=%d", err, confirmClicks)
 	}
 
-	// 热更新全部字段：禁用确认、翻转气泡方向、更新视口与拖拽态
+	// 热更新全部字段：禁用确认、翻转气泡方向、更新视口、占位文案与拖拽态
+	phSig.Set("Type annotation")
 	vpSig.Set(ViewportMapping{ImgRect: ui.Rect{X: 20, Y: 20, W: 240, H: 180}, Scale: 2})
 	sideSig.Set(BubbleBelow)
 	vwSig.Set(0)
@@ -108,14 +110,15 @@ func TestCanvasWatchNoXORCollisionOnTextSelect(t *testing.T) {
 	doc := NewDocument(120, 80)
 	st := &CanvasState{}
 
+	phSig := ui.NewSignal("Type...")
 	tt := ui.NewTester(func() {
-		BuildCanvas("canvas-watch", bmp, doc, st, "Type...")
+		BuildCanvasWithOptions("canvas-watch", bmp, doc, st, phSig.Get, CanvasOptions{ShowMosaic: true})
 	}, 240, 160)
 	defer tt.Close()
 	tt.Frame()
 
 	// 制造旧异或公式会碰撞的状态：docRev 增 2、stRev 增 1（2 ^ (1<<1) == 0）。
-	txt := doc.AddItem(Item{Kind: ToolText, Start: Point{X: 10, Y: 10}, Text: "hello", TextWidth: 100, FontSize: 16})
+	txt := doc.AddItem(Item{Kind: ToolText, Start: Point{X: 10, Y: 10}, Text: "", TextWidth: 100, FontSize: 16})
 	doc.Select(txt.ID) // docRev 累计 +2
 	st.PendingTextFocus = true
 	st.bump() // stRev +1 -> 旧公式下 (2 ^ (1<<1)) == 0 与初始值 0 碰撞！
@@ -126,6 +129,19 @@ func TestCanvasWatchNoXORCollisionOnTextSelect(t *testing.T) {
 	}
 	if st.PendingTextFocus {
 		t.Fatalf("PendingTextFocus should have been consumed by Watch")
+	}
+	// 验证响应式占位文案直传 MyGo Placeholder 并在切换语言/信号后零重建热更新。
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "Type..."); !ok {
+		t.Fatalf("expected initial reactive placeholder 'Type...' on RoleTextField")
+	}
+	textElBefore := st.TextEl
+	phSig.Set("请输入标注")
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleTextField, "请输入标注"); !ok {
+		t.Fatalf("expected updated reactive placeholder '请输入标注' on RoleTextField")
+	}
+	if st.TextEl != textElBefore {
+		t.Fatalf("updating reactive placeholder must not rebuild inline TextArea element")
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("unexpected untracked reads: %v", u)

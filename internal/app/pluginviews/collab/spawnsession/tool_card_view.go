@@ -80,9 +80,10 @@ func buildSpawnToolCard(
 		return
 	}
 
+	uiCtx := ui.Current()
 	initDet := parseSpawnDetails(ctx)
 	initStreaming := !ctx.Done || ctx.Pending
-	initStatus := resolveEffectiveProposalStatus(initDet, firstNonEmpty(v.SessionID, ctx.SessionID), currentWallTime())
+	initStatus := resolveEffectiveProposalStatus(initDet, firstNonEmpty(v.SessionID, ctx.SessionID), wallTimeFor(uiCtx))
 	initWT := initDet.UseWorktree
 	if initDet.WorktreeSupported != nil && !*initDet.WorktreeSupported {
 		initWT = false
@@ -108,7 +109,7 @@ func buildSpawnToolCard(
 			if st.disposed || strings.TrimSpace(topic) != topicCardUpdated {
 				return
 			}
-			applySpawnCardUpdate(v, st, payload)
+			applySpawnCardUpdate(v, uiCtx, st, payload)
 		})
 	}
 	ui.OnCleanup(func() {
@@ -452,7 +453,7 @@ func dismissProposal(v pluginsurface.View, st *spawnCardViewState) {
 	})
 }
 
-func applySpawnCardUpdate(v pluginsurface.View, st *spawnCardViewState, raw json.RawMessage) {
+func applySpawnCardUpdate(v pluginsurface.View, uiCtx *ui.Context, st *spawnCardViewState, raw json.RawMessage) {
 	var incoming spawnToolDetails
 	if !decodeJSON(raw, &incoming) {
 		return
@@ -474,7 +475,7 @@ func applySpawnCardUpdate(v pluginsurface.View, st *spawnCardViewState, raw json
 	}
 
 	merged := mergeSpawnDetails(cur, incoming)
-	nextStatus := resolveEffectiveProposalStatus(merged, firstNonEmpty(v.SessionID, merged.OriginSessionID), currentWallTime())
+	nextStatus := resolveEffectiveProposalStatus(merged, firstNonEmpty(v.SessionID, merged.OriginSessionID), wallTimeFor(uiCtx))
 	st.detSig.Set(merged)
 	st.streamingSig.Set(false)
 	st.statusSig.Set(nextStatus)

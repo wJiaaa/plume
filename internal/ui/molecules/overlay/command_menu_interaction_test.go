@@ -58,14 +58,12 @@ func TestCommandMenuHoverFollowAndKeyboardLock(t *testing.T) {
 		})
 		ui.Dynamic(func() {
 			CommandMenu(CommandMenuSpec{
-				Key:         "test-cmd-hover",
-				Anchor:      anchor,
-				Width:       CommandMenuDefaultWidth,
-				HeaderTitle: "命令",
-				FooterHints: "↑↓ 选择 · Tab/Enter 确认",
-				ShowGroups:  true,
-				Items:       func() []CommandMenuItem { return items },
-				Active:      func() int { return activeSig.Get() },
+				Key:    "test-cmd-hover",
+				Anchor: anchor,
+				Width:  CommandMenuDefaultWidth,
+				Label:  func() string { return "命令" },
+				Items:  func() []CommandMenuItem { return items },
+				Active: func() int { return activeSig.Get() },
 				OnHover: func(idx int) {
 					activeSig.Set(idx)
 				},
@@ -153,11 +151,10 @@ func TestCommandMenuResize20StepsZeroRebuild(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(200, 20, 20, 20)).Children(func() {
 			anchor = ui.Box().Key("cmd-anchor").Style(s.Width(120), s.Height(28))
 			CommandMenu(CommandMenuSpec{
-				Key:         "resize-cmd-menu",
-				Anchor:      anchor,
-				HeaderTitle: "Commands",
-				FooterHints: "↑/↓ move · Enter run",
-				Active:      activeSig.Get,
+				Key:    "resize-cmd-menu",
+				Anchor: anchor,
+				Label:  func() string { return "Commands" },
+				Active: activeSig.Get,
 				Items: func() []CommandMenuItem {
 					return []CommandMenuItem{
 						{Key: "help", Prefix: "/", Name: "help", Description: "Show help"},

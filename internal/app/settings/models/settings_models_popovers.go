@@ -20,7 +20,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return st.TransferMenuOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		closeTransfer := func() {
 			st.TransferMenuOpen = false
 			a.app.Signals.Notify(kit.DomainOverlays)
@@ -66,7 +66,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			return ""
 		}
 		return st.RowMenuProviderID + "/" + st.RowMenuModelID
-	}, overlay.PopoverHostOptions{}, func(string) {
+	}, func(string) {
 		providerID := st.RowMenuProviderID
 		modelID := st.RowMenuModelID
 		prov := setproviders.FindDisplayProvider(a.app, providerID)

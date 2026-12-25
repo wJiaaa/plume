@@ -417,45 +417,6 @@ func renderSingleLineInput(
 			}
 		})
 	}
-	buildTextInput := func(masked bool) {
-		ti := ui.TextInputBase(valSig).Placeholder(placeholderFn)
-		if masked {
-			ti.Password(true)
-		}
-		if secret {
-			ti.InputMethod(false)
-		}
-		ti.OnChange(onChange)
-		ti.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEnter && onCommit != nil {
-				if valSig.Peek() != k.Text() {
-					valSig.Set(k.Text())
-					onChange()
-				}
-				onCommit()
-				return true
-			}
-			return false
-		})
-		ti.Key(inPrefix+"-ed").
-			Label(labelFn).
-			Disabled(disabledFn).
-			Style(
-				s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
-				s.FontSize(theme.FontControl),
-				s.TextColor(s.Palette.Text),
-				s.Grow(1), s.MinWidth(0),
-			).
-			ContextMenu(theme.EditContextMenu).
-			OnFocus(func(in bool) {
-				if !in && onCommit != nil {
-					onCommit()
-				}
-			})
-		// 绑定真实输入法预编辑探针，在 syncDraft 协调发布值时避免打断进行中的 IME 组合文本。
-		field.bindComposing(func() bool { return ui.Untrack(ti.Composing) })
-		ui.OnCleanup(func() { field.unbindComposing() })
-	}
 
 	ui.Row().Key(inPrefix+"-box").Style(
 		s.Width(s.Fill),
@@ -491,36 +452,79 @@ func renderSingleLineInput(
 				s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.NoShrink(true),
 			)
 		}
+		// 保持单常驻 TextInputBase 并通过 ti.Password(fn) 原地切换掩码态，避免重建引发焦点丢失与 unbindComposing 清理竞态。
+		ti := ui.TextInputBase(valSig).Placeholder(placeholderFn)
+		if secret {
+			ti.Password(func() bool { return !revealSig.Get() })
+			ti.InputMethod(false)
+		}
+		ti.OnChange(onChange)
+		ti.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEnter && onCommit != nil {
+				if valSig.Peek() != k.Text() {
+					valSig.Set(k.Text())
+					onChange()
+				}
+				onCommit()
+				return true
+			}
+			return false
+		})
+		ti.Key(inPrefix+"-ed").
+			Label(labelFn).
+			Disabled(disabledFn).
+			Style(
+				s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
+				s.FontSize(theme.FontControl),
+				s.TextColor(s.Palette.Text),
+				s.Grow(1), s.MinWidth(0),
+			).
+			ContextMenu(theme.EditContextMenu).
+			OnFocus(func(in bool) {
+				if !in && onCommit != nil {
+					onCommit()
+				}
+			})
+		// 绑定真实输入法预编辑探针，在 syncDraft 协调发布值时避免打断进行中的 IME 组合文本。
+		field.bindComposing(func() bool { return ui.Untrack(ti.Composing) })
+		ui.OnCleanup(func() { field.unbindComposing() })
+
 		if !secret {
-			buildTextInput(false)
 			return
 		}
-		ui.DynamicOn(revealSig.Get, func(revealed bool) {
-			buildTextInput(!revealed)
-		})
-		ui.DynamicOn(revealSig.Get, func(revealed bool) {
-			ic := icons.Eye
-			tip := func() string { return st.text(TextShowPassword, "") }
-			if revealed {
-				ic = icons.EyeOff
-				tip = func() string { return st.text(TextHidePassword, "") }
+		tip := func() string {
+			if revealSig.Get() {
+				return st.text(TextHidePassword, "")
 			}
-			action.IconButton(action.IconSpec{
-				Key:        inPrefix + "-eye",
-				Icon:       ic,
-				Label:      tip,
-				Tooltip:    tip,
-				Size:       22,
-				IconSize:   13,
-				Disabled:   disabledFn,
-				ShrinkZero: true,
-				OnClick: func() {
-					if !ui.Untrack(disabledFn) {
-						revealSig.Set(!revealSig.Peek())
+			return st.text(TextShowPassword, "")
+		}
+		// 使用常驻按钮 + KeepFocus + 动态图标，点击切换显隐时不夺走输入框焦点且零重建。
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:        inPrefix + "-eye",
+			Label:      tip,
+			Tooltip:    tip,
+			Tone:       primitive.ToneSubtle,
+			Radius:     primitive.RadiusSM,
+			Width:      22,
+			Height:     22,
+			Justify:    s.Center,
+			ShrinkZero: true,
+			PressScale: theme.PressScaleDown,
+			Disabled:   disabledFn,
+			OnClick: func() {
+				if !ui.Untrack(disabledFn) {
+					revealSig.Set(!revealSig.Peek())
+				}
+			},
+			Children: func(primitive.InteractiveState) {
+				ui.Icon(func() *ui.SVG {
+					if revealSig.Get() {
+						return icons.EyeOff
 					}
-				},
-			})
-		})
+					return icons.Eye
+				}).Style(s.Width(13), s.Height(13))
+			},
+		}).KeepFocus()
 	})
 }
 
@@ -616,23 +620,5 @@ func settingsCardStyle(r ui.Reader[theme.Palette]) s.Attr {
 func settingsDivider(r ui.Reader[theme.Palette]) {
 	ui.Box().Style(s.Width(s.Fill), s.Padding(0, theme.Space16)).Children(func() {
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })))
-	})
-}
-
-func calloutBoxStyle(r ui.Reader[theme.Palette], tone uischema.Tone, cardRadius bool) s.Attr {
-	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		_, bg, border := calloutColors(cur, tone)
-		rad := cur.RBtn
-		if cardRadius {
-			rad = cur.RCard
-		}
-		return s.Of(s.Radius(rad), s.Background(bg), s.BorderColor(border))
-	})
-}
-
-func calloutAccentOf(r ui.Reader[theme.Palette], tone uischema.Tone) func() s.Color {
-	return theme.ColorOf(r, func(cur theme.Palette) s.Color {
-		accent, _, _ := calloutColors(cur, tone)
-		return accent
 	})
 }

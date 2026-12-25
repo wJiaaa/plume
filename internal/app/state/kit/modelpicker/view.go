@@ -20,7 +20,7 @@ func BuildPopover(st *State, spec Spec) {
 		return
 	}
 	st.ensureSignals()
-	overlay.PopoverHost(st.openSig.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(st.openSig.Get, func() {
 		buildPopoverOpen(st, spec)
 	})
 }

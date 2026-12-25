@@ -299,9 +299,9 @@ func BuildBrowserPersistentWebViewStack(
 		tabVPMemo := ui.NewMemo(func() deskweb.ViewportSpec {
 			_ = revSig.Get()
 			if info, ok := mgr.TabInfoByID(resolvePoolSID(), e.tabID); ok {
-				return deskweb.NormalizeViewport(info.Viewport)
+				return browserdata.NormalizeViewport(info.Viewport)
 			}
-			return deskweb.NormalizeViewport(deskweb.ViewportSpec{})
+			return browserdata.NormalizeViewport(deskweb.ViewportSpec{})
 		})
 
 		ui.Effect(func() {

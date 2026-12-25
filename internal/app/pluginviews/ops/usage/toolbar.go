@@ -134,23 +134,21 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 
 			bindProviderMenu(st, c, provBtn)
 
-			ui.DynamicOn(c.Locale, func(loc string) {
-				lm := locales.In(loc)
-				searchBox := form.SearchBox(form.SearchBoxSpec{
-					BoxKey:      "usage-search-box",
-					InputKey:    "usage-search-input",
-					ClearKey:    "usage-search-clear",
-					Query:       st.querySig,
-					Label:       lm.UsageSearchPlaceholder(),
-					Placeholder: lm.UsageSearchPlaceholder(),
-					ClearLabel:  func() string { return liveMsgs(c).CommonClearSearch() },
-					Height:      theme.HeightMD,
-					OnChange: func(q string) {
-						st.scheduleSearchQuery(q)
-					},
-				})
-				searchBox.Style(s.Grow(1), s.MinWidth(180))
+			searchPlaceholderFn := func() string { return liveMsgs(c).UsageSearchPlaceholder() }
+			searchBox := form.SearchBox(form.SearchBoxSpec{
+				BoxKey:      "usage-search-box",
+				InputKey:    "usage-search-input",
+				ClearKey:    "usage-search-clear",
+				Query:       st.querySig,
+				Label:       searchPlaceholderFn,
+				Placeholder: searchPlaceholderFn,
+				ClearLabel:  func() string { return liveMsgs(c).CommonClearSearch() },
+				Height:      theme.HeightMD,
+				OnChange: func(q string) {
+					st.scheduleSearchQuery(q)
+				},
 			})
+			searchBox.Style(s.Grow(1), s.MinWidth(180))
 		})
 
 		// 第三行：自定义起止日期（仅选择「自定义」区间时展开）

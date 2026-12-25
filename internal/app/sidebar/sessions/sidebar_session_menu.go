@@ -39,7 +39,7 @@ func (a *view) buildSessionMenu(win *state.WindowScope) {
 			return fmt.Sprintf("pending:%p:%s", menu, menu.SessionID)
 		}
 		return fmt.Sprintf("ready:%p:%s:%t:%s", menu, menu.SessionID, menu.BelowAnchor, c.Locale())
-	}, overlay.PopoverHostOptions{}, func(activeKey string) {
+	}, func(activeKey string) {
 		menu := a.app.SessionList.Menu
 		if menu == nil {
 			return
@@ -226,7 +226,7 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	overlay.PopoverHost(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return a.app.SessionList.Menu == menu && menu.Mode == "" && menu.OpenInSubmenu
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		a.buildSessionOpenInSubmenu(menu, summary, openInPluginItems, func(in bool) {
 			if disposed {
 				return

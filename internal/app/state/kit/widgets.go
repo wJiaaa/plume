@@ -42,9 +42,8 @@ func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color) {
 
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
 func CopyIconButton(spec CopyButtonSpec) (ui.Element, *ui.Signal[bool]) {
-	if spec.Label == "" {
-		// 包级函数走 i18n.Say，原样交给按钮 Label/Tooltip 时由 MyGo 认领为绑定，切语言原地更新、不重建视图。
-		spec.Label = locales.CommonCopy()
+	if spec.Label == nil {
+		spec.Label = locales.CommonCopy
 	}
 	return action.CopyButton(spec)
 }

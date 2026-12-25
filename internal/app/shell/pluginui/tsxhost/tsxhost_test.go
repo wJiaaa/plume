@@ -135,8 +135,7 @@ export default function Panel() {
 		pal := ui.NewMemo(func() theme.Palette {
 			return theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
 		})
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 		ctrl.Render(spec, true)
 	}, 640, 420)
 	defer tt.Close()

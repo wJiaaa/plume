@@ -441,7 +441,7 @@ func (c *Controller) BuildFooterPopover() {
 		return c.lastAnchorRect[k]
 	}
 
-	overlay.PopoverHost(openFn, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(openFn, func() {
 		item := c.popoverOpenItem
 		surf, ok := c.host.Surfaces.FooterSurface(item.PluginID, item.SlotID)
 		if !ok {

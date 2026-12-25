@@ -207,6 +207,7 @@ func TestNonEmptyDocIMECompositionDetectionKeyYieldAndNoGap(t *testing.T) {
 		st,
 		pal.Peek(),
 		pal.Peek(),
+		false,
 		"monospace",
 		func(paraIndex int, _ richtext.ParagraphStyle, text string) []TokenSpan {
 			if paraIndex == 0 && text == "/plan" {
@@ -258,6 +259,7 @@ func TestNonEmptyDocIMECompositionDetectionKeyYieldAndNoGap(t *testing.T) {
 		st,
 		pal.Peek(),
 		pal.Peek(),
+		false,
 		"monospace",
 		func(paraIndex int, _ richtext.ParagraphStyle, text string) []TokenSpan {
 			if paraIndex == 0 && text == "/plan" {

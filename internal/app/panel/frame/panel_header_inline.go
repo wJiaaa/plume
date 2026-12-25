@@ -195,13 +195,10 @@ func (c *Controller) buildPanelInlineTabChip(
 	inlineCtxMenu *overlay.PointMenuController[inlineTabCtxTarget],
 ) {
 	controlCursor := theme.ControlCursor()
-	uiCtx := currentUIContext()
+	uiCtx := ui.Current()
 	pal := theme.Reader()
 	msgsFn := func() locales.Messages {
-		if uiCtx != nil {
-			return locales.In(uiCtx.Locale())
-		}
-		return locales.In("")
+		return locales.In(uiCtx.Locale())
 	}
 	readInline := func() (stateplugins.PanelInlineTab, bool) {
 		_ = c.app.Signals.Watch(kit.DomainPanel)

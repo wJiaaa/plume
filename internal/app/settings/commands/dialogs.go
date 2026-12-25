@@ -26,7 +26,7 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 	}
 	st.ensureSignals()
 
-	overlay.PopoverHost(st.scopeMenuSig.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(st.scopeMenuSig.Get, func() {
 		buildScopePopover(m, st, DeduplicateProjects(host.currentProjects()), host)
 	})
 	ui.Show(st.creatingSig, func() {

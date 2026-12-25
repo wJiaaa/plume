@@ -252,16 +252,13 @@ func (c *Controller) prepareStartPaneView(
 		Sections:    sections,
 		Reduced:     c.app.ReduceMotion(),
 	}
+	uiCtx := ui.Current()
 	host := startpane.Host{
 		Revision: c.app.Signals.Signal(kit.DomainPanel),
 		OnNotify: func() {
 			c.app.Signals.Notify(kit.DomainPanel)
 			// 延后到同帧 Post 通知浮层域，确保 startpane 内按钮因 active 态重建写回新 Ref 后再挂载 Popover 锚点。
-			if uiCtx := currentUIContext(); uiCtx != nil {
-				uiCtx.Post(func() { c.app.Signals.Notify(kit.DomainOverlays) })
-			} else {
-				c.app.Signals.Notify(kit.DomainOverlays)
-			}
+			uiCtx.Post(func() { c.app.Signals.Notify(kit.DomainOverlays) })
 		},
 		IsSectionHidden: func(id startpane.SectionID) bool {
 			return c.app.Prefs.StartPanePrefs().IsSectionHidden(string(id))

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 // PaneRenderReq 描述主舞台渲染单个会话窗格时的纯值请求参数。
@@ -249,27 +250,20 @@ func (c *Controller) emitPaneFocusChanged(sessionID, paneID string) {
 	c.host.OnPaneFocusChanged(sessionID, paneID)
 }
 
-func tryCurrentUI() (ctx *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func (c *Controller) messages() locales.Messages {
-	if ctx := tryCurrentUI(); ctx != nil {
+	if ctx := theme.TryCurrentUI(); ctx != nil {
 		return locales.In(ui.Untrack(ctx.Locale))
 	}
 	return locales.In(i18n.Locale())
 }
 
 func (c *Controller) messagesReader() func() locales.Messages {
-	if ctx := tryCurrentUI(); ctx != nil {
-		return func() locales.Messages { return locales.In(ctx.Locale()) }
-	}
-	return func() locales.Messages { return locales.In(i18n.Locale()) }
+	ctx := ui.Current()
+	return func() locales.Messages { return locales.In(ctx.Locale()) }
 }
 
 func (c *Controller) windowWidth() float32 {
-	if ctx := tryCurrentUI(); ctx != nil {
+	if ctx := theme.TryCurrentUI(); ctx != nil {
 		if sz := ui.Untrack(ctx.Size().Get); sz.Width > 0 {
 			return sz.Width
 		}

@@ -103,7 +103,7 @@ func resolveSessionRowToneStyle(tone pluginsurface.SessionMarkTone, p theme.Pale
 			trailingColor: c.MixOklab(p.Icon, theme.Lerp(0.18, 0.28, p.DarkMix)),
 		}
 	default:
-		// ToneInfo 与 ToneNeutral 均映射到主题强调色，与既往外部 session_mark 插件表现保持一致。
+		// ToneInfo 与 ToneNeutral 均映射到主题强调色。
 		c := p.Accent
 		return sessionRowToneStyle{
 			bg:            c.Alpha(theme.Lerp(0.08, 0.14, p.DarkMix)),

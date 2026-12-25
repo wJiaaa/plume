@@ -23,7 +23,6 @@ import (
 	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -602,11 +601,6 @@ func (a *ExternalUIAdapter) BindTSXChatPane(hooks TSXChatPaneHooks) {
 
 // TSXTerminalHooks 重导出 TSX 宿主通用流式原生终端桥接回调集合。
 type TSXTerminalHooks = tsxhost.TerminalBridge
-
-// ApplyTSXTerminalThemeJSON 将外部 TSX 终端可选 JSON 配色叠加到宿主默认终端色板。
-func ApplyTSXTerminalThemeJSON(base theme.TerminalColors, raw string) theme.TerminalColors {
-	return tsxhost.ApplyTerminalThemeJSON(base, raw)
-}
 
 // BindTSXTerminal 注入或清理外部 TSX 视图使用的通用流式原生终端回调。
 func (a *ExternalUIAdapter) BindTSXTerminal(hooks TSXTerminalHooks) {

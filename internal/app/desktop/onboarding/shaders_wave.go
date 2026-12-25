@@ -1,10 +1,10 @@
-// shaders_wave.go 定义全屏向心吸合涟漪着色器（GatherShader）与全屏双页液态玻璃波面横扫着色器（WaveShader）。
-package liquidglass
+// shaders_wave.go 定义全屏向心吸合涟漪着色器（gatherShader）与全屏双页液态玻璃波面横扫着色器（waveShader）。
+package onboarding
 
 import "github.com/egoist/mygo/ui/shader"
 
-// GatherShader 1:1 复刻 glass-gather.ts：将整页向滑块中心弯曲吸合并扩散一道带 RGB 色散与柔雾的径向涟漪。
-var GatherShader = shader.MustCompile(`package main
+// gatherShader 将整页向滑块中心弯曲吸合并扩散一道带 RGB 色散与柔雾的径向涟漪。
+var gatherShader = shader.MustCompile(`package main
 
 var Origin vec2
 var Span float
@@ -57,10 +57,9 @@ func LayerEffect(pos vec2) vec4 {
 }
 `)
 
-// WaveShader 1:1 复刻 glass-wave-renderer.ts 主波面着色器：
-// 单 Pass 同步采样旧页（layerSample）与底层新页（backdropSample），以有机双谐波环形波前横扫全屏，
+// waveShader 单 Pass 同步采样旧页（layerSample）与底层新页（backdropSample），以有机双谐波环形波前横扫全屏，
 // 叠加波面透镜折射、光谱色散、非对称前后模糊、青蓝紫余弦光带、波峰纯白高光与四边 7 鼓包呼吸彩晕。
-var WaveShader = shader.MustCompile(`package main
+var waveShader = shader.MustCompile(`package main
 
 var Origin vec2
 var Radius float
@@ -219,23 +218,23 @@ func LayerEffect(pos vec2) vec4 {
 `)
 
 var (
-	gatherOrigin    = GatherShader.Uniform("Origin")
-	gatherSpan      = GatherShader.Uniform("Span")
-	gatherAmount    = GatherShader.Uniform("Gather")
-	gatherHaze      = GatherShader.Uniform("Haze")
-	gatherRingFront = GatherShader.Uniform("RingFront")
-	gatherRingWidth = GatherShader.Uniform("RingWidth")
-	gatherRingAmp   = GatherShader.Uniform("RingAmp")
-	gatherSplitPx   = GatherShader.Uniform("SplitPx")
+	gatherOrigin    = gatherShader.Uniform("Origin")
+	gatherSpan      = gatherShader.Uniform("Span")
+	gatherAmount    = gatherShader.Uniform("Gather")
+	gatherHaze      = gatherShader.Uniform("Haze")
+	gatherRingFront = gatherShader.Uniform("RingFront")
+	gatherRingWidth = gatherShader.Uniform("RingWidth")
+	gatherRingAmp   = gatherShader.Uniform("RingAmp")
+	gatherSplitPx   = gatherShader.Uniform("SplitPx")
 
-	waveOrigin  = WaveShader.Uniform("Origin")
-	waveRadius  = WaveShader.Uniform("Radius")
-	waveTime    = WaveShader.Uniform("Time")
-	waveEnergy  = WaveShader.Uniform("Energy")
-	waveHeld    = WaveShader.Uniform("Held")
-	waveScaleK  = WaveShader.Uniform("ScaleK")
-	waveRimAmt  = WaveShader.Uniform("RimAmt")
-	waveHairAmt = WaveShader.Uniform("HairAmt")
-	waveFadeOut = WaveShader.Uniform("FadeOut")
-	waveDarkMix = WaveShader.Uniform("DarkMix")
+	waveOrigin  = waveShader.Uniform("Origin")
+	waveRadius  = waveShader.Uniform("Radius")
+	waveTime    = waveShader.Uniform("Time")
+	waveEnergy  = waveShader.Uniform("Energy")
+	waveHeld    = waveShader.Uniform("Held")
+	waveScaleK  = waveShader.Uniform("ScaleK")
+	waveRimAmt  = waveShader.Uniform("RimAmt")
+	waveHairAmt = waveShader.Uniform("HairAmt")
+	waveFadeOut = waveShader.Uniform("FadeOut")
+	waveDarkMix = waveShader.Uniform("DarkMix")
 )

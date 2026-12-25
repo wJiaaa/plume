@@ -29,32 +29,27 @@ func popoverPlacement(placement PopoverPlacement, align PopoverAlign, gap float3
 	return ui.Placement{Side: side, Align: al, Offset: gap, EdgeMargin: PopoverEdgeMargin}
 }
 
-func predictAttachAlongAxis(t0, tsize, at, self, size, limit, edge float32) float32 {
-	pos := func(a, s float32) float32 { return t0 + a*tsize - s*size }
-	over := func(v float32) float32 {
-		return max(float32(0), edge-v) + max(float32(0), v+size-(limit-edge))
-	}
-	p := pos(at, self)
-	if over(p) > 0 {
-		if q := pos(1-at, 1-self); over(q) < over(p) {
-			p = q
+// predictAttachAlongAxis 对齐 MYGO/ui/layer.go:429-450 的真实水平放置算法：
+// RTL 下镜像 Start/End 对齐，随后仅按窗口边距钳制到 [edge, limit-edge-size]，不再模拟已过时的横向翻转。
+func predictAttachAlongAxis(t0, tsize float32, align PopoverAlign, size, limit, edge float32, rtl bool) float32 {
+	if rtl {
+		switch align {
+		case AlignEnd:
+			align = AlignStart
+		case AlignStart:
+			align = AlignEnd
 		}
 	}
-	if over(p) > 0 {
-		p = max(edge, min(p, limit-edge-size))
-	}
-	return p
-}
-
-func alignFraction(align PopoverAlign) float32 {
+	var v float32
 	switch align {
 	case AlignCenter:
-		return 0.5
+		v = t0 + tsize/2 - size/2
 	case AlignEnd:
-		return 1
+		v = t0 + tsize - size
 	default:
-		return 0
+		v = t0
 	}
+	return max(min(v, limit-edge-size), edge)
 }
 
 func makePopoverWidthSolver(
@@ -117,6 +112,11 @@ func makePopoverWidthSolver(
 	return solve, useFixed
 }
 
+type popoverColumnGeom struct {
+	col ui.Rect
+	tgt ui.Rect
+}
+
 func popoverColumnClampAttr(
 	spec PopoverSpec,
 	winSize ui.Reader[ui.Size],
@@ -125,24 +125,40 @@ func popoverColumnClampAttr(
 	readAnchorRect func() ui.Rect,
 	calcWantWidth func(float32) (float32, bool),
 ) style.Attr {
-	colSize := spec.Column.Size()
-	var targetSize ui.Reader[ui.Size]
-	if target.Valid() {
-		targetSize = target.Size()
+	c := ui.Current()
+	readGeom := func() popoverColumnGeom {
+		var tgt ui.Rect
+		if !hasRectAnchor && target.Valid() {
+			tgt = target.Bounds()
+		}
+		return popoverColumnGeom{
+			col: spec.Column.Bounds(),
+			tgt: tgt,
+		}
 	}
+	// 用 AfterFrame 回读 Column 与锚点的真实窗口矩形，同时覆盖尺寸变化与纯位移变化（如侧栏展开推动列平移）；
+	// 几何未变时不写入信号，稳态零额外帧。
+	geomSig := ui.NewSignal(readGeom())
+	ui.AfterFrame(func() {
+		if !spec.Column.Valid() {
+			return
+		}
+		next := readGeom()
+		if next != geomSig.Peek() {
+			geomSig.Set(next)
+		}
+	})
 	return style.Dynamic(func() style.Attr {
 		winW := winSize.Get().Width
-		_ = colSize.Get()
-		if targetSize != nil {
-			_ = targetSize.Get()
-		}
+		rtl := c.Direction() == ui.RightToLeft
+		geom := geomSig.Get()
 		availW := max(float32(160), winW-PopoverEdgeMargin*2)
 		cardW, hasFixed := calcWantWidth(availW)
 		if !hasFixed || cardW <= 0 {
 			return style.Attr{}
 		}
-		col := spec.Column.Bounds()
-		t := target.Bounds()
+		col := geom.col
+		t := geom.tgt
 		if hasRectAnchor {
 			t = readAnchorRect()
 		}
@@ -150,8 +166,7 @@ func popoverColumnClampAttr(
 			colLeft := max(PopoverEdgeMargin, col.X+4)
 			colRight := min(winW-PopoverEdgeMargin, col.X+col.W-4)
 			if colRight-colLeft >= cardW {
-				f := alignFraction(spec.Align)
-				predicted := predictAttachAlongAxis(t.X, t.W, f, f, cardW, winW, PopoverEdgeMargin)
+				predicted := predictAttachAlongAxis(t.X, t.W, spec.Align, cardW, winW, PopoverEdgeMargin, rtl)
 				want := min(max(colLeft, predicted), colRight-cardW)
 				if dx := want - predicted; math.Abs(float64(dx)) > 0.5 {
 					return style.X(dx)

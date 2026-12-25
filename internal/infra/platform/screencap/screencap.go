@@ -49,12 +49,6 @@ type CaptureResult struct {
 	HasCursor bool
 }
 
-// UnroundedMouseLocation 在 macOS 上返回未舍入的 AppKit 鼠标坐标（主屏左下原点），
-// 规避 MyGo CursorScreenPoint 内部 math.Round 导致的双屏接缝亚像素误判；非 macOS 平台返回 false。
-func UnroundedMouseLocation() (x, y float64, ok bool) {
-	return unroundedMouseLocation()
-}
-
 // AppKitMouseToTopLeft 将 macOS AppKit 未舍入鼠标坐标（主屏左下原点）经 math.Floor 转换为
 // 桌面逻辑坐标（主屏左上原点），保住双屏接缝亚像素归属（如 1439.75 -> 1439，不误判到右屏 1440）。
 func AppKitMouseToTopLeft(x, y, primaryHeight float64) image.Point {

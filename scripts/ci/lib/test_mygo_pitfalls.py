@@ -358,6 +358,148 @@ func BadWave2A(p *ui.Painter, th *ui.Theme) {
         self.assertEqual(len(p23_hits), 3, f"P23 应命中 tokens map[*ui.Context] + theme.With + ApplyFocusRing 共 3 处，实际: {p23_hits}")
         self.assertEqual(len(p24_hits), 4, f"P24 应命中 2 处 DisableAutoDimming=true + 2 处 AnimationFrameRate<=0 共 4 处，实际: {p24_hits}")
 
+    def test_p25_single_writer_and_core_window_bind_guard(self):
+        """验证 P25 单写口锁定（SetThemes 仅限 theme/context.go，SetMotion 仅限 state/settings_reactive.go）及核心分散 Bind 拦截。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/ui/tokens/theme/context.go": """package theme
+
+import "github.com/egoist/mygo/ui"
+
+func bindOk(c *ui.Context, lt, dt *ui.Theme) {
+	c.SetThemes(lt, dt)
+}
+""",
+                "internal/app/state/settings_reactive.go": """package state
+
+import "github.com/egoist/mygo/ui"
+
+func bindMotionOk(c *ui.Context) {
+	c.SetMotion(ui.MotionSystem)
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P25 唯一写口白名单应通过，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/ui/tokens/motion/bad_bind.go": """package motion
+
+import "github.com/egoist/mygo/ui"
+
+func Bind(c *ui.Context, lt, dt *ui.Theme) {
+	c.SetThemes(lt, dt)
+}
+""",
+                "internal/app/shell/bad_motion_writer.go": """package shell
+
+import "github.com/egoist/mygo/ui"
+
+func badWriter(c *ui.Context) {
+	c.SetMotion(ui.MotionReduced)
+	_ = AttachWindowTheme
+	_ = BindPointerCursor
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p23_hits = [f for f in fails_bad if "P23" in f]
+        p25_hits = [f for f in fails_bad if "P25" in f]
+        self.assertEqual(len(p23_hits), 3, f"P23 应命中 motion.Bind、AttachWindowTheme 与 BindPointerCursor 共 3 处，实际: {p23_hits}")
+        self.assertEqual(len(p25_hits), 2, f"P25 应命中跨文件 SetThemes 与 SetMotion 共 2 处，实际: {p25_hits}")
+
+    def test_p26_wave2b_ratchet_rules(self):
+        """验证 Wave 2B 防回流规则 P26：放行新入口，精确拦截已删旧符号、liquidglass 导入、overlay OnHover(nil) 与旧结构体字段。"""
+        rc_ok, fails_ok, out_ok = _run_gate(
+            {
+                "internal/ui/engines/nativeui/ok_copy.go": """package nativeui
+
+func RenderMarkdownForCopyAtLine(md string) string { return md }
+""",
+                "internal/ui/engines/pluginsurface/ok_draft.go": """package pluginsurface
+
+func setFieldErrorKey(k string) { _ = k }
+""",
+                "internal/ui/engines/annotate/ok_canvas.go": """package annotate
+
+func BuildCanvasWithOptions() {}
+""",
+                "internal/ui/molecules/form/ok_color.go": """package form
+
+type ColorFieldSpec struct {
+	OnChange func(string)
+}
+""",
+                "internal/ui/molecules/overlay/ok_menu.go": """package overlay
+
+import "github.com/egoist/mygo/ui"
+
+func bindOk(el ui.Element) {
+	el.OnHover(func(bool) {})
+}
+""",
+            }
+        )
+        self.assertEqual(rc_ok, 0, f"P26 合法新入口应放行，实际: {out_ok}")
+        self.assertEqual(fails_ok, [])
+
+        rc_bad, fails_bad, _ = _run_gate(
+            {
+                "internal/ui/molecules/overlay/bad_overlay.go": """package overlay
+
+import "github.com/egoist/mygo/ui"
+
+func badOverlay(el ui.Element) {
+	motionWrap := ui.Box()
+	_ = motionWrap
+	_ = activePopoverHost
+	el.OnHover(nil)
+}
+""",
+                "internal/ui/molecules/form/bad_slider.go": """package form
+
+type SliderSpec struct {
+	OnChange func(float64)
+}
+""",
+                "internal/ui/molecules/table/bad_header.go": """package table
+
+type PageHeaderSpec struct {
+	NoBorder bool
+}
+""",
+                "internal/app/desktop/onboarding/bad_glass.go": """package onboarding
+
+import _ "plume/internal/ui/engines/backdrop/liquidglass"
+""",
+                "internal/ui/engines/annotate/bad_canvas.go": """package annotate
+
+func BuildCanvas() {}
+""",
+                "internal/ui/engines/pluginsurface/bad_surface.go": """package pluginsurface
+
+func badSurface() {
+	_ = keyedNodesEqual
+	_ = setFieldError
+	_ = textSignal
+}
+""",
+                "internal/ui/engines/nativeui/bad_nativeui.go": """package nativeui
+
+func badNativeUI() {
+	_ = inactiveDefaults
+	_ = RenderMarkdownForCopy
+}
+""",
+            }
+        )
+        self.assertNotEqual(rc_bad, 0)
+        p26_hits = [f for f in fails_bad if "P26" in f]
+        self.assertEqual(len(p26_hits), 13, f"P26 应精确命中全部 13 处 Wave 2B 回流违规，实际: {p26_hits}")
+
 
 def main() -> int:
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestMygoPitfallsASTGate)

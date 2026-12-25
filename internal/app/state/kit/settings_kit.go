@@ -30,17 +30,25 @@ func SettingsPageHeader(spec table.PageHeaderSpec) {
 
 // SettingsSectionBlock 渲染设置页分组标题与内容卡片容器。
 func SettingsSectionBlock(title string, rows func()) {
-	table.SectionBlock(title, rows)
+	var titleFn func() string
+	if title != "" {
+		titleFn = func() string { return title }
+	}
+	table.SectionBlock(titleFn, nil, rows)
 }
 
 // SettingsRow 渲染设置页标准「标题/说明 + 右侧控件」行。
 func SettingsRow(title, detail string, control func()) {
-	table.SettingRow(title, detail, control)
+	SettingsRowIcon(nil, title, detail, control)
 }
 
 // SettingsRowIcon 渲染带行首纯净 Lucide 图标的设置标准行。
 func SettingsRowIcon(icon *ui.SVG, title, detail string, control func()) {
-	table.SettingRowWithIcon(icon, title, detail, control)
+	var detailFn func() string
+	if detail != "" {
+		detailFn = func() string { return detail }
+	}
+	table.SettingRow(icon, func() string { return title }, detailFn, control)
 }
 
 // SettingsSwitch 渲染设置页开关控件，label 支持静态字符串与响应式读取器。

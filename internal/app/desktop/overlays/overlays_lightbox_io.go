@@ -28,17 +28,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func currentUIContextSafe() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-func currentLocaleSafe() string {
-	if c := currentUIContextSafe(); c != nil {
-		return c.Locale()
-	}
-	return ""
-}
-
 func (a *view) readLightboxImageBytes(img state.LightboxImage) ([]byte, error) {
 	return media.ReadLightboxImageBytes(a.app, img)
 }
@@ -227,7 +216,7 @@ func (a *view) openContentImagesLightboxFor(paneID string, imgs []llm.Content, i
 		return
 	}
 	fallback := locales.ChatImageAttachmentFallback()
-	if loc := currentLocaleSafe(); loc != "" {
+	if loc := ui.Untrack(ui.Current().Locale); loc != "" {
 		fallback = locales.In(loc).ChatImageAttachmentFallback()
 	}
 	lbImages := make([]state.LightboxImage, 0, len(imgs))

@@ -42,7 +42,7 @@ func (e openErrState) text(en bool) string {
 func BuildReceipt(v pluginsurface.View, deps Deps) {
 	r := theme.Reader()
 	readReduced := theme.ReducedOf(r)
-	uiCtx := currentUIContext()
+	uiCtx := ui.Current()
 	readEn := func() bool { return isEnglishLocale(uiCtx) }
 
 	fallbackSID := firstNonEmpty(v.SessionID, v.OwnerSessionID)

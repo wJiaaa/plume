@@ -9,7 +9,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
@@ -46,7 +45,7 @@ func TestReadableInkWCAGAndInlineCodeModes(t *testing.T) {
 	samples := []string{"#FFFFFF", "#000000", "#F4F4F5", "#242424", "#339CFF", "#E6B800", "#6B21A8", "#10B981"}
 	for _, bgHex := range samples {
 		fgHex := codetheme.ReadableInk(bgHex)
-		if _, ok := form.CanonicalHex(fgHex); !ok {
+		if _, ok := theme.CanonicalHex(fgHex); !ok {
 			t.Fatalf("ReadableInk(%s) 返回非法色值 %q", bgHex, fgHex)
 		}
 		ratio, ok := codetheme.ContrastRatioHex(bgHex, fgHex)

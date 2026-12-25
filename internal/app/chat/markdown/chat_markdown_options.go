@@ -56,28 +56,25 @@ func (a *view) themeForKind(p theme.Palette, kind OptionKind) *markdown.Theme {
 	}
 }
 
-func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *markdown.Options {
+func (a *view) sharedImageCacheFor(target *state.ChatPane, kind OptionKind) *markdown.ImageCache {
 	if target == nil {
 		target = a.app.PrimaryPane()
 	}
-	if target == nil {
-		switch kind {
-		case KindBubble:
-			return &a.app.Composer.BubbleMD
-		case KindThinking:
-			return &a.app.Composer.ThinkingMD
-		default:
-			return &a.app.Composer.Md
-		}
+	comp := &a.app.Composer.ComposerUIState
+	if target != nil {
+		comp = target.EnsureComposer()
 	}
-	comp := target.EnsureComposer()
+	// 同步绑定窗格槽位 Options.Images，保证外部按窗格调用 ClearImages 时精准清空对应共享缓存。
 	switch kind {
 	case KindBubble:
-		return &comp.BubbleMD
+		comp.BubbleMD.Images = &comp.BubbleMDCache
+		return &comp.BubbleMDCache
 	case KindThinking:
-		return &comp.ThinkingMD
+		comp.ThinkingMD.Images = &comp.ThinkingMDCache
+		return &comp.ThinkingMDCache
 	default:
-		return &comp.Md
+		comp.Md.Images = &comp.MdCache
+		return &comp.MdCache
 	}
 }
 
@@ -95,8 +92,8 @@ func (a *view) optionsForPane(target *state.ChatPane, p theme.Palette, cwd strin
 		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       a.resolvedMarkdownProfile().Params.CodeWrap,
 		ShareSelection: true,
+		Images:         a.sharedImageCacheFor(target, kind),
 	}
-	opts.ShareImageCache(a.sharedImageCacheFor(target, kind))
 	a.bindMarkdownOptions(opts, cwd, target.SessionID, target.ID, target.IsChild(), msgID, kind)
 	return opts
 }
@@ -109,8 +106,8 @@ func (a *view) optionsForSession(p theme.Palette, cwd, sessionID string, msgID i
 		Theme:          func() *markdown.Theme { return initTheme },
 		WrapCode:       a.resolvedMarkdownProfile().Params.CodeWrap,
 		ShareSelection: true,
+		Images:         a.sharedImageCacheFor(nil, kind),
 	}
-	opts.ShareImageCache(a.sharedImageCacheFor(nil, kind))
 	a.bindMarkdownOptions(opts, cwd, sessionID, "", false, msgID, kind)
 	return opts
 }
@@ -318,10 +315,10 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		opts.ImageScope = filepath.Clean(cwd)
 	}
 	// 对话回复支持相对路径、本机绝对路径与本机软链（统一受 workspace.IsSafeLocalPreviewPath 校验），远程图维持链接胶囊。
-	if a.app.Composer.MdBind.LoadImageFn == nil || a.app.Composer.MdBind.LoadImageDir != cwd {
-		a.app.Composer.MdBind.LoadImageDir = cwd
-		a.app.Composer.MdBind.LoadImageFn = a.replyImageLoader(cwd)
+	if a.app.Composer.LoadImageFn == nil || a.app.Composer.LoadImageDir != cwd {
+		a.app.Composer.LoadImageDir = cwd
+		a.app.Composer.LoadImageFn = a.replyImageLoader(cwd)
 	}
-	opts.LoadImage = a.app.Composer.MdBind.LoadImageFn
+	opts.LoadImage = a.app.Composer.LoadImageFn
 	opts.OnImageClick = nil
 }

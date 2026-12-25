@@ -104,8 +104,7 @@ export default function Panel() {
 	showTab2 := ui.NewSignal(false)
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true})
 			ui.Show(showTab2.Get, func() {
@@ -531,8 +530,7 @@ export default function LinkPanel() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 		adapter.BuildPanelBody(stateplugins.PanelBodyReq{Kind: panelKey, TabID: 1, Shown: true, SessionID: "sess-link-1"})
 	}, 520, 320)
 	defer tt.Close()

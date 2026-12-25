@@ -60,15 +60,6 @@ type Options struct {
 	OnAcceptGhost     func(suggestion string)
 }
 
-const (
-	// MyGo richtext.resolve 将 Padding[1]==0 回退为默认 10px；用精确二进制极小值保留横向 padX（全宽与右滚动条槽），
-	// 上下留白交由外层 wrap，使裁剪盒紧贴纯文本视口、滚动时不侵入顶部圆角边框或底部留白。
-	editorMinPadY float32 = 1.0 / 256.0
-	// MyGo richtext.Editor 会在 ContentHeight 中计入上下各 1px 的内置 editorBorder，首帧估算须同步加上，
-	// 才能与第 2 帧 measureTargetHeight 保持一致（不改动已有稳态高度语义）。
-	styledEditorBorderY float32 = 2
-)
-
 type richInputLayout struct {
 	fontSize         float32
 	lineHeight       float32
@@ -76,7 +67,6 @@ type richInputLayout struct {
 	lineMaxH         float32
 	initMaxH         float32
 	padX             float32
-	useEditorPadX    bool
 	key              string
 	resolvedCodeFont string
 }
@@ -102,7 +92,7 @@ func resolveRichInputLayout(opts Options) richInputLayout {
 	lineH := fontSize * lineHeight
 	minH := float32(minLines) * lineH
 	lineMaxH := float32(maxLines) * lineH
-	padX := min(opts.PadLeft, opts.PadRight)
+	padX := max(float32(0), min(opts.PadLeft, opts.PadRight))
 	return richInputLayout{
 		fontSize:         fontSize,
 		lineHeight:       lineHeight,
@@ -110,7 +100,6 @@ func resolveRichInputLayout(opts Options) richInputLayout {
 		lineMaxH:         lineMaxH,
 		initMaxH:         ui.Untrack(func() float32 { return opts.maxHeight(minH, lineMaxH) }),
 		padX:             padX,
-		useEditorPadX:    padX > 0,
 		key:              cmp.Or(opts.Key, "richinput"),
 		resolvedCodeFont: cmp.Or(opts.CodeFont, "monospace"),
 	}
@@ -206,9 +195,6 @@ func estimateRichInputHeight(c *ui.Context, text string, availW float32, layout 
 			total += lineH
 		}
 	}
-	if layout.useEditorPadX {
-		total += styledEditorBorderY
-	}
 	return max(layout.minH, min(total, layout.initMaxH))
 }
 
@@ -282,9 +268,6 @@ func (v *richInputViewCtx) measureTargetHeight() (float32, bool) {
 	if !ok {
 		return 0, false
 	}
-	if v.layout.useEditorPadX {
-		ch -= 2 * editorMinPadY
-	}
 	return max(v.layout.minH, min(ch, v.curMaxH)), true
 }
 
@@ -319,14 +302,12 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 		menuFn(m)
 	}
 
+	boundTheme := theme.IsBound()
 	var rtTheme *richtext.Theme
-	if theme.IsBound() {
+	if boundTheme {
 		rtTheme = LiveComposerTheme(v.layout.fontSize, v.layout.resolvedCodeFont, v.opts.CodeFontSize)
 	} else {
 		rtTheme = ComposerTheme(v.initPal, v.layout.fontSize, v.layout.resolvedCodeFont, v.opts.CodeFontSize)
-	}
-	if v.layout.useEditorPadX {
-		rtTheme.Padding = [2]float32{v.layout.padX, editorMinPadY}
 	}
 
 	type spansVerKey struct{ tokens, chips, stChips, hover, theme int }
@@ -362,7 +343,7 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 			}
 		},
 		Spans: func(paraIndex int, pStyle richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
-			return styleEditorSpans(v.c, v.doc, v.st, v.initPal, v.pal.Peek(), v.layout.resolvedCodeFont, v.opts.TokenMatcher, paraIndex, pStyle, spans)
+			return styleEditorSpans(v.c, v.doc, v.st, v.initPal, v.pal.Peek(), boundTheme, v.layout.resolvedCodeFont, v.opts.TokenMatcher, paraIndex, pStyle, spans)
 		},
 		SpansVersion: func() int {
 			cur := spansVerKey{v.opts.tokensVersion(), v.opts.chipsVersion(), v.st.chipsVersion(), v.hoverChipRev.Get(), v.themeRev.Get()}
@@ -377,18 +358,14 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 
 func (v *richInputViewCtx) renderChildren(editorOpts richtext.EditorOptions) {
 	ui.Box().Key(v.layout.key+"-clip").Style(s.Width(s.Fill), s.Overflow(s.Clip)).Children(func() {
-		if v.layout.useEditorPadX {
-			v.ed = richtext.Editor(v.doc, editorOpts).Key(v.layout.key).Style(
-				s.Radius(0), s.Background(s.Transparent), s.BorderWidth(0), s.MinHeight(0),
-				s.Width(s.Fill),
-				s.Height(func() s.Length { return s.Px(v.heightSig.Get() + 2*editorMinPadY) }),
-			)
-		} else {
-			v.ed = richtext.EditorBase(v.doc, editorOpts).Key(v.layout.key).FocusRing(false).Style(
-				s.Width(s.Fill),
-				s.Height(func() s.Length { return s.Px(v.heightSig.Get()) }),
-			)
-		}
+		// 统一使用 richtext.EditorBase 并显式清零 MinHeight(40) 与承接横向 padX，
+		// 既确保单行输入框不被默认 MinHeight 撑高、滚动条紧贴右边缘，又将上下留白留给外层 wrap 防滚出裁切区。
+		v.ed = richtext.EditorBase(v.doc, editorOpts).Key(v.layout.key).FocusRing(false).Style(
+			s.MinHeight(0),
+			s.Padding(0, v.layout.padX),
+			s.Width(s.Fill),
+			s.Height(func() s.Length { return s.Px(v.heightSig.Get()) }),
+		)
 		if v.opts.Label != nil {
 			v.ed.Label(v.opts.Label)
 		}
@@ -433,6 +410,8 @@ func (v *richInputViewCtx) bindWatchers() {
 		animating bool
 		accent    s.Color
 		ink       s.Color
+		inkFaint  s.Color
+		inkMuted  s.Color
 		cardHover s.Color
 	}
 	spanKeyOf := func(p theme.Palette) themeSpanKey {
@@ -448,6 +427,8 @@ func (v *richInputViewCtx) bindWatchers() {
 			animating: false,
 			accent:    p.Accent,
 			ink:       p.Ink,
+			inkFaint:  p.InkFaint,
+			inkMuted:  p.InkMuted,
 			cardHover: p.CardHover,
 		}
 	}
@@ -521,10 +502,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 	}
 	v := newRichInputViewCtx(c, st, value, pal, opts)
 
-	wrapPad := s.Padding(opts.PadTop, opts.PadRight, opts.PadBottom, opts.PadLeft)
-	if v.layout.useEditorPadX {
-		wrapPad = s.Padding(opts.PadTop, opts.PadRight-v.layout.padX, opts.PadBottom, opts.PadLeft-v.layout.padX)
-	}
+	wrapPad := s.Padding(opts.PadTop, opts.PadRight-v.layout.padX, opts.PadBottom, opts.PadLeft-v.layout.padX)
 	v.wrap = ui.Box().Key(v.layout.key+"-wrap").Ref(&v.wrap).Ref(&st.wrapEl).Style(s.Width(s.Fill), wrapPad)
 	wireWrapInteractions(st, v.wrap, &v.ed, v.hoverChipRev, &v.modsDown, &v.modsUp, opts.OnChipRightClick)
 	ui.AfterFrame(func() {

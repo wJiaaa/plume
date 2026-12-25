@@ -119,7 +119,8 @@ func TestBindAndScopedIsolateMotionProfileViaThemeKey(t *testing.T) {
 
 	var winSeen, scopedSeen, lazySeen Profile
 	tt := ui.NewTester(func() {
-		Bind(winSig)
+		c := ui.Current()
+		c.SetThemes(Attach(winSig)(ui.LightTheme()), Attach(winSig)(ui.DarkTheme()))
 		winReader := Reader()
 		ui.Effect(func() {
 			winSeen = winReader.Get()

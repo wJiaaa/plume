@@ -271,7 +271,7 @@ func DateRangePicker(spec DateRangeSpec) {
 		})
 	})
 
-	overlay.PopoverHost(st.open.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(st.open.Get, func() {
 		renderDateRangeCalendarPopover(spec, st, startLabel, endLabel, c.Now().In(time.Local), setOpen)
 	})
 }

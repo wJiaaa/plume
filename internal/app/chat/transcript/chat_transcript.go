@@ -49,7 +49,7 @@ type transcriptRowCtx struct {
 func (a *view) buildTranscriptMarkdownOpts(cp *pane.ChatPane, pal ui.Reader[theme.Palette], cwd string, initRed bool) *markdown.Options {
 	mdOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, pal.Peek(), cwd, 0, chatmd.KindReply)
 	mdOpts.Reveal = replyReveal(a.app, initRed)
-	syncPaneMarkdownOptions(&cp.EnsureComposer().Md, mdOpts)
+	cp.EnsureComposer().Md = *mdOpts
 	return mdOpts
 }
 

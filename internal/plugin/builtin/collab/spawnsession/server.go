@@ -47,28 +47,6 @@ type mountedComposerSurface struct {
 	MountSeq  uint64
 }
 
-type serviceOption func(*spawnService)
-
-func withClock(fn func() time.Time) serviceOption {
-	return func(s *spawnService) {
-		if fn != nil {
-			s.clock = fn
-		}
-	}
-}
-
-func withOfferTimeout(d time.Duration) serviceOption {
-	return func(s *spawnService) {
-		s.offerTimeout = d
-	}
-}
-
-func withOfferPendingHook(fn func(PendingOffer)) serviceOption {
-	return func(s *spawnService) {
-		s.onOfferPending = fn
-	}
-}
-
 type spawnService struct {
 	identity       pluginapi.Identity
 	clock          func() time.Time
@@ -121,7 +99,11 @@ type spawnService struct {
 
 // NewServer 构造发行身份参数化的 plume.spawn-session 纯契约插件服务端与对应 v2 清单。
 func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
-	return newServerWithOptions(id)
+	normID := normalizeIdentity(id)
+	manifest := buildManifest(normID)
+	srv := pluginsdk.New(normID)
+	newSpawnService(normID, srv.Locale()).bindServer(srv)
+	return srv, manifest
 }
 
 // ContractSpec 返回便于应用壳层零 pluginsdk 导入装配的内置契约插件清单与双向流运行器。
@@ -130,22 +112,18 @@ func ContractSpec(id pluginapi.Identity) (pluginapi.Manifest, func(context.Conte
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
 	return manifest, func(ctx context.Context, in io.Reader, out io.Writer) error {
-		srv, _ := newServerWithOptions(normID)
+		srv, _ := NewServer(normID)
 		return srv.RunStream(ctx, in, out)
 	}
 }
 
-func newServerWithOptions(id pluginapi.Identity, opts ...serviceOption) (*pluginsdk.Server, pluginapi.Manifest) {
-	normID := normalizeIdentity(id)
-	manifest := buildManifest(normID)
-	srv := pluginsdk.New(normID)
-
-	svc := &spawnService{
+func newSpawnService(normID pluginapi.Identity, locale string) *spawnService {
+	return &spawnService{
 		identity:           normID,
 		clock:              time.Now,
 		offerTimeout:       DefaultOfferTimeout,
 		readyCh:            make(chan struct{}),
-		locale:             srv.Locale(),
+		locale:             locale,
 		offersEnabled:      true,
 		dismissed:          NewDismissedStore(nil),
 		proposals:          make(map[string]Proposal),
@@ -173,41 +151,36 @@ func newServerWithOptions(id pluginapi.Identity, opts ...serviceOption) (*plugin
 		publishedWorktre:   make(map[string]pluginapi.WorktreeStatusResponse),
 		revs:               make(map[string]uint64),
 	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(svc)
-		}
-	}
+}
 
+func (s *spawnService) bindServer(srv *pluginsdk.Server) {
 	// 以下注册项均使用静态有效标识符与预校验 Schema，在未启动的新 Server 上恒定成功。
-	_ = srv.OnStarted(svc.handleStarted)
-	mustRegisterTool(ToolSpawnSession, srv.Tool(ToolSpawnSession, spawnSessionSchema, svc.handleSpawnSession))
-	mustRegisterTool(ToolHandOffToSession, srv.Tool(ToolHandOffToSession, handOffSchema, svc.handleHandOffToSession))
-	mustRegisterTool(ToolDismissTask, srv.Tool(ToolDismissTask, dismissTaskSchema, svc.handleDismissTask))
-	mustRegisterTool(ToolArchiveSession, srv.Tool(ToolArchiveSession, archiveSessionSchema, svc.handleArchiveSession))
-	_ = srv.OnCommandList(svc.handleCommandList)
-	_ = srv.OnCommand(CmdViewLinked, svc.handleViewLinkedCommand)
-	_ = srv.OnCommand(CmdOpenSession, svc.handleOpenLinkedCommand)
+	_ = srv.OnStarted(s.handleStarted)
+	mustRegisterTool(ToolSpawnSession, srv.Tool(ToolSpawnSession, spawnSessionSchema, s.handleSpawnSession))
+	mustRegisterTool(ToolHandOffToSession, srv.Tool(ToolHandOffToSession, handOffSchema, s.handleHandOffToSession))
+	mustRegisterTool(ToolDismissTask, srv.Tool(ToolDismissTask, dismissTaskSchema, s.handleDismissTask))
+	mustRegisterTool(ToolArchiveSession, srv.Tool(ToolArchiveSession, archiveSessionSchema, s.handleArchiveSession))
+	_ = srv.OnCommandList(s.handleCommandList)
+	_ = srv.OnCommand(CmdViewLinked, s.handleViewLinkedCommand)
+	_ = srv.OnCommand(CmdOpenSession, s.handleOpenLinkedCommand)
 	for i := 1; i <= maxDynamicCmdChildren; i++ {
 		slotName := fmt.Sprintf("%s%d", CmdOpenPrefix, i)
-		_ = srv.OnCommand(slotName, svc.handleOpenLinkedCommand)
+		_ = srv.OnCommand(slotName, s.handleOpenLinkedCommand)
 	}
-	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, svc.handleModelContextIntercept)
-	_ = srv.OnIntercept(pluginapi.InterceptPromptSubmit, pluginapi.PhaseBefore, svc.handlePromptSubmitIntercept)
-	_ = srv.OnHook(string(pluginapi.EventSessionOpened), svc.handleHookEvent)
-	_ = srv.OnHook(string(pluginapi.EventSessionClosed), svc.handleHookEvent)
-	_ = srv.OnHook(string(pluginapi.EventSessionArchived), svc.handleHookEvent)
-	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), svc.handleHookEvent)
-	_ = srv.OnHook(string(pluginapi.EventTurnStarted), svc.handleHookEvent)
-	_ = srv.OnHook(string(pluginapi.EventTurnFinished), svc.handleHookEvent)
-	_ = srv.OnSessionLive(svc.handleSessionLive)
-	_ = srv.OnUIMount(svc.handleUIMount)
-	_ = srv.OnUIUnmount(svc.handleUIUnmount)
-	_ = srv.OnUIAction(svc.handleUIAction)
-	_ = srv.OnUIRPC(svc.handleUIRPC)
-	_ = srv.OnLocaleChanged(svc.handleLocaleChanged)
-
-	return srv, manifest
+	_ = srv.OnIntercept(pluginapi.InterceptModelContext, pluginapi.PhaseBefore, s.handleModelContextIntercept)
+	_ = srv.OnIntercept(pluginapi.InterceptPromptSubmit, pluginapi.PhaseBefore, s.handlePromptSubmitIntercept)
+	_ = srv.OnHook(string(pluginapi.EventSessionOpened), s.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventSessionClosed), s.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventSessionArchived), s.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventSessionDeleted), s.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventTurnStarted), s.handleHookEvent)
+	_ = srv.OnHook(string(pluginapi.EventTurnFinished), s.handleHookEvent)
+	_ = srv.OnSessionLive(s.handleSessionLive)
+	_ = srv.OnUIMount(s.handleUIMount)
+	_ = srv.OnUIUnmount(s.handleUIUnmount)
+	_ = srv.OnUIAction(s.handleUIAction)
+	_ = srv.OnUIRPC(s.handleUIRPC)
+	_ = srv.OnLocaleChanged(s.handleLocaleChanged)
 }
 
 func (s *spawnService) handleStarted(ctx context.Context, host *pluginsdk.Host) {

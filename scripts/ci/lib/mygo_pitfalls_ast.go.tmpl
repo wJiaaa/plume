@@ -24,8 +24,10 @@
 //	P20 [Wave 1] 严禁在 internal/app/state/kit/ 之外直调 editor.DiffView(...)（防止污染整窗 langInBody）
 //	P21 [Wave 1] 严禁为无参多语函数套一层冗余闭包 func() string { return locales.Xxx() }
 //	P22 [Wave 1] 严禁回流 Wave 1 已物理删除的旧符号，严禁在 tokens/motion/value_readers.go 之外手写 BoolValue/StringValue type-switch
-//	P23 [Wave 2A] 严禁在 internal/ui/tokens/** 新增包级 map[*ui.Context]/map[*ui.Theme] 全局注册表，严禁回流 Wave 2A 已删旧符号
+//	P23 [Wave 2A] 严禁在 internal/ui/tokens/** 新增包级 map[*ui.Context]/map[*ui.Theme] 全局注册表，严禁回流 Wave 2A 已删旧符号与分散 Bind 入口
 //	P24 [Wave 2A] 严禁开启 DisableAutoDimming: true（破坏空态发送钮与原生输入框禁用变暗），严禁向 AnimationFrameRate 传 <=0
+//	P25 [单写口锁定] c.SetThemes 仅允许在 internal/ui/tokens/theme/context.go 调用；c.SetMotion 仅允许在 internal/app/state/settings_reactive.go 调用
+//	P26 [Wave 2B] 严禁回流 Wave 2B 已清退的浮层三层壳/表单旧壳/richinput 双分支/liquidglass/pluginsurface O(N²) 链/nativeui 旧存档兼容符号，及 overlay OnHover(nil)、SliderSpec.OnChange、PageHeaderSpec.NoBorder
 package main
 
 import (
@@ -90,7 +92,7 @@ var drawRectNames = map[string]bool{
 	"ItemRects":   true,
 }
 
-// wave1BannedSymbols 是 Wave 1 已彻底物理删除的旧符号，全仓禁止再次引入或引用。
+// wave1BannedSymbols 是 Wave 1 已彻底物理删除的旧符号，用于多分支重构期防合流回流（Wave 6 T31 收官稳定后可按需精简一次性死符号）。
 var wave1BannedSymbols = map[string]string{
 	"SetSignalIfChanged":     "已由 sig.Set 直接取代",
 	"UIMountHub":             "旧多窗挂载中心已废弃",
@@ -126,19 +128,62 @@ var wave1BannedSymbols = map[string]string{
 	"mygoWindowAdapter":      "screenhost 透明窗口转发适配器已删除",
 }
 
-// wave2ABannedSymbols 是 Wave 2A 已彻底物理删除的主题/动效/焦点环旧符号，全仓禁止再次引入或引用。
+// wave2ABannedSymbols 是 Wave 2A 已彻底物理删除的主题/动效/焦点环旧符号，用于多分支重构期防合流回流（T31 后仅留核心架构红线）。
 var wave2ABannedSymbols = map[string]string{
-	"windowBindings":   "已迁至 ui.ThemeKey[ui.Reader[...]]，严禁回流全局上下文锁表",
-	"windowSyncers":    "旧测试主题同步器全局表已删除",
-	"syncersMu":        "旧测试主题同步器全局锁已删除",
-	"windowSyncerFor":  "旧测试主题同步器查找函数已删除",
-	"motionBindings":   "已迁至 motion.Attach / ThemeKey[Reader]，严禁回流全局锁表",
-	"ApplyFocusRing":   "默认焦点环已收口至 BuildUITheme，隐藏焦点环请直调 .FocusRing(false)",
-	"FocusVisibleAttr": "死焦点环样式属性已删除",
-	"CaptureScope":     "已由 ThemedBox / ThemeKey 原生向下透传替代",
-	"LiveHoverWith":    "无生产调用的主题包装已删除",
-	"scopedStack":      "旧全局主题作用域栈已删除",
-	"scopedThemes":     "旧全局主题作用域表已删除",
+	"windowBindings":    "已迁至 ui.ThemeKey[ui.Reader[...]]，严禁回流全局上下文锁表",
+	"windowSyncers":     "旧测试主题同步器全局表已删除",
+	"syncersMu":         "旧测试主题同步器全局锁已删除",
+	"windowSyncerFor":   "旧测试主题同步器查找函数已删除",
+	"motionBindings":    "已迁至 motion.Attach / ThemeKey[Reader]，严禁回流全局锁表",
+	"ApplyFocusRing":    "默认焦点环已收口至 BuildUITheme，隐藏焦点环请直调 .FocusRing(false)",
+	"FocusVisibleAttr":  "死焦点环样式属性已删除",
+	"CaptureScope":      "已由 ThemedBox / ThemeKey 原生向下透传替代",
+	"LiveHoverWith":     "无生产调用的主题包装已删除",
+	"scopedStack":       "旧全局主题作用域栈已删除",
+	"scopedThemes":      "旧全局主题作用域表已删除",
+	"AttachWindowTheme": "窗口 ThemeKey 附着已收口到 theme.Bind / theme.BindNative 唯一入口，禁止导出转发壳",
+	"BindPointerCursor": "已收口为 theme.AttachPointerCursor 装饰器传入 theme.Bind / theme.BindNative",
+}
+
+// wave2BBannedSymbols 是 Wave 2B（T11/T12/T13/T14/T29）已彻底物理删除的旧符号，全仓禁止再次引入或引用。
+var wave2BBannedSymbols = map[string]string{
+	// T11: 浮层两层化合一、菜单与命令菜单清理
+	"motionWrap":                     "浮层已统一为 panel + card 两层零 ClipMask 底座，禁止回流第三层 motionWrap",
+	"activePopoverHost":              "全局可变 PopoverHost 指针已删除",
+	"popoverHostCtx":                 "全局 PopoverHost 上下文已删除",
+	"PopoverHostOptions":             "废弃 PopoverHostOptions 兼容壳已删除",
+	"ClosePolicy":                    "伪契约 ClosePolicy 已删除",
+	"ResolveMotionConfig":            "旧浮层动效解析壳已收口为 PopoverMotionAttr",
+	"ResolveMotionConfigWithProfile": "旧浮层动效解析壳已收口为 PopoverMotionAttr",
+	"DropdownMotionConfig":           "旧下拉动效自定义配置已删除",
+	"EaseDropdownOut":                "旧浮层动效缓动常量已删除",
+	"CommandMenuCompactBreakpoint":   "命令菜单废弃断点常量已删除",
+	"EnterOffset":                    "旧 PopoverSpec 偏移字段已删除",
+	"ExitOffset":                     "旧 PopoverSpec 偏移字段已删除",
+	"EnterAlphaDuration":             "旧 PopoverSpec 时长字段已删除",
+	"CustomMotion":                   "旧 PopoverSpec 自定义动效字段已删除",
+	"NoExit":                         "旧 PopoverSpec 兼容字段已删除",
+	// T12: 表格/设置分组多入口合并
+	"SectionBlockWithAction":     "已合并为唯一响应式 table.SectionBlock",
+	"ReactiveSectionBlock":       "已合并为唯一响应式 table.SectionBlock",
+	"ReactiveSettingRow":         "已合并为唯一响应式 table.SettingRow",
+	"ReactiveSettingRowWithIcon": "已合并为唯一响应式 table.SettingRow",
+	"SettingRowWithIcon":         "已合并为唯一响应式 table.SettingRow",
+	// T13: richinput 单路径 EditorBase
+	"editorMinPadY":       "richinput 已统一切换为 richtext.EditorBase + s.Padding(0, padX)",
+	"styledEditorBorderY": "richinput 已统一切换为 richtext.EditorBase，禁止回流双分支补丁",
+	"useEditorPadX":       "richinput 已统一切换为 richtext.EditorBase 单路径",
+	// T14: pluginsurface ForStore 与死函数清理
+	"keyedNodesEqual": "forKeyedNodes 已迁至原生 ui.ForStore，禁止回流 O(N²) 深比较链",
+	"findKeyedNode":   "forKeyedNodes 已迁至原生 ui.ForStore，禁止回流线性扫描",
+	"keyedNodeKeys":   "forKeyedNodes 已迁至原生 ui.ForStore，禁止回流键列表二次投影",
+	"calloutBoxStyle": "无调用死样式函数已删除",
+	"calloutAccentOf": "无调用死样式函数已删除",
+	"setFieldError":   "旧草稿错误写入死函数已删除，请使用 setFieldErrorKey",
+	// T29: nativeui 旧存档与旧复制索引清理
+	"inactiveDefaults":          "旧存档 inactiveDefaults 兼容链已废弃",
+	"renderMarkdownForCopyWith": "旧代码块索引复制兼容包装已删除",
+	"RenderMarkdownForCopy":     "已收口为唯一源码行号入口 RenderMarkdownForCopyAtLine",
 }
 
 var reGenerated = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
@@ -632,6 +677,11 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 	inKitDir := rel == "internal/app/state/kit" || strings.HasPrefix(rel, "internal/app/state/kit/")
 	inAgentPlan := rel == "internal/ui/molecules/agentplan" || strings.HasPrefix(rel, "internal/ui/molecules/agentplan/")
 	inTokensDir := rel == "internal/ui/tokens" || strings.HasPrefix(rel, "internal/ui/tokens/")
+	inOverlayDir := rel == "internal/ui/molecules/overlay" || strings.HasPrefix(rel, "internal/ui/molecules/overlay/")
+	inFormDir := rel == "internal/ui/molecules/form" || strings.HasPrefix(rel, "internal/ui/molecules/form/")
+	inTableDir := rel == "internal/ui/molecules/table" || strings.HasPrefix(rel, "internal/ui/molecules/table/")
+	inAnnotateDir := rel == "internal/ui/engines/annotate" || strings.HasPrefix(rel, "internal/ui/engines/annotate/")
+	inPluginSurfaceDir := rel == "internal/ui/engines/pluginsurface" || strings.HasPrefix(rel, "internal/ui/engines/pluginsurface/")
 	// 仅放行全仓唯一规范实现 value_readers.go 与刻意不依赖 tokens/motion 的独立 markdown/view.go（已用 reflect.ValueOf 支持具名类型）。
 	isValueReadersFile := rel == "internal/ui/tokens/motion/value_readers.go" || rel == "internal/ui/engines/markdown/view.go"
 
@@ -641,6 +691,17 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 			line: fset.Position(pos).Line,
 			msg:  msg,
 		})
+	}
+
+	// P26: 禁止重新引入独立 liquidglass 引擎包或 onboarding/liquidglass 子包导入。
+	for _, sp := range pf.file.Imports {
+		pathVal, err := strconv.Unquote(sp.Path.Value)
+		if err != nil {
+			continue
+		}
+		if strings.Contains(pathVal, "engines/backdrop/liquidglass") || strings.Contains(pathVal, "onboarding/liquidglass") {
+			add(sp.Pos(), fmt.Sprintf("P26 禁止重新引入已合并至 package onboarding 的 liquidglass 包（%s）", pathVal))
+		}
 	}
 
 	// 预收集文件级特征：backdrop 线索行号（P5）、TrayOptions{Menu:...} 与 Tray.OnClick（P6）。
@@ -662,8 +723,39 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 			if reason, banned := wave2ABannedSymbols[x.Name]; banned {
 				add(x.Pos(), fmt.Sprintf("P23 禁止重新引入 Wave 2A 已清理旧符号 %s（%s）", x.Name, reason))
 			}
+			if reason, banned := wave2BBannedSymbols[x.Name]; banned {
+				add(x.Pos(), fmt.Sprintf("P26 禁止重新引入 Wave 2B 已清理旧符号 %s（%s）", x.Name, reason))
+			}
 			if inAgentPlan && x.Name == "DraftMode" {
 				add(x.Pos(), "P22 禁止在 agentplan 重新引入已废弃的 DraftMode（唯一草案态为 StatusDraft）")
+			}
+			if inAnnotateDir && x.Name == "BuildCanvas" {
+				add(x.Pos(), "P26 禁止在 annotate 重新引入仅测试用的默认转发壳 BuildCanvas，请统一使用 BuildCanvasWithOptions")
+			}
+			if inPluginSurfaceDir && x.Name == "textSignal" {
+				add(x.Pos(), "P26 禁止在 pluginsurface 重新引入已清理的死函数 textSignal")
+			}
+		case *ast.TypeSpec:
+			// P26: 锁定已删除的特定结构体兼容字段（SliderSpec.OnChange、PageHeaderSpec.NoBorder）
+			if st, ok := x.Type.(*ast.StructType); ok && st.Fields != nil {
+				if inFormDir && x.Name.Name == "SliderSpec" {
+					for _, f := range st.Fields.List {
+						for _, n := range f.Names {
+							if n.Name == "OnChange" {
+								add(n.Pos(), "P26 禁止在 form.SliderSpec 重新引入旧回退字段 OnChange，请使用分离式 OnPreview / OnCommit")
+							}
+						}
+					}
+				}
+				if inTableDir && x.Name.Name == "PageHeaderSpec" {
+					for _, f := range st.Fields.List {
+						for _, n := range f.Names {
+							if n.Name == "NoBorder" {
+								add(n.Pos(), "P26 禁止在 table.PageHeaderSpec 重新引入已废弃字段 NoBorder")
+							}
+						}
+					}
+				}
 			}
 		case *ast.MapType:
 			// P23: 禁止在 internal/ui/tokens/** 重新引入 map[*ui.Context] / map[*ui.Theme] 上下文全局注册表
@@ -685,7 +777,7 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 				}
 			}
 		case *ast.CallExpr:
-			// P23: 禁止调用已废弃的 theme.With / markdownstyle.With / theme.ApplyContext
+			// P23: 禁止调用已废弃的 theme.With / markdownstyle.With / theme.ApplyContext / 分散 Bind / 转发壳
 			if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
 				if id, ok := sel.X.(*ast.Ident); ok {
 					if (id.Name == "theme" || id.Name == "markdownstyle") && sel.Sel.Name == "With" {
@@ -694,10 +786,26 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 					if id.Name == "theme" && strings.HasPrefix(sel.Sel.Name, "ApplyContext") {
 						add(x.Pos(), fmt.Sprintf("P23 禁止重新引入已删除的 theme.%s(...) 测试回退链", sel.Sel.Name))
 					}
+					if (id.Name == "motion" || id.Name == "markdownstyle") && sel.Sel.Name == "Bind" {
+						add(x.Pos(), fmt.Sprintf("P23 禁止重新引入分散窗口绑定 %s.Bind(...)，请改为 %s.Attach(...) 传入单次 theme.Bind / theme.BindNative", id.Name, id.Name))
+					}
+				}
+				// P25: 唯一写口引擎 API 锁定（SetThemes 仅限 theme/context.go，SetMotion 仅限 state/settings_reactive.go）
+				if uiScope && sel.Sel.Name == "SetThemes" && len(x.Args) == 2 && rel != "internal/ui/tokens/theme/context.go" {
+					add(x.Pos(), "P25 禁止在 internal/ui/tokens/theme/context.go 之外调用 SetThemes(...)（严禁分散多写口与跨包复制主题拷贝，请通过 theme.Bind / theme.BindNative 传入装饰器）")
+				}
+				if uiScope && sel.Sel.Name == "SetMotion" && len(x.Args) == 1 && rel != "internal/app/state/settings_reactive.go" {
+					add(x.Pos(), "P25 禁止在 internal/app/state/settings_reactive.go 之外调用 SetMotion(...)（窗口减动效必须保持唯一写口）")
 				}
 				// P24: 禁止向 AnimationFrameRate 传 <= 0（MyGo 会退化为全刷新率 AnimationFrame）
 				if sel.Sel.Name == "AnimationFrameRate" && len(x.Args) == 1 && (isZeroIntLit(x.Args[0]) || isNegativeExpr(x.Args[0])) {
 					add(x.Pos(), "P24 禁止向 Painter.AnimationFrameRate(...) 传 <= 0（MyGo 会退化为全刷新率），减动效请直接跳过申请帧")
+				}
+				// P26: 禁止在 overlay 菜单层清空 MenuBase 原生 OnHover(nil) 补丁
+				if inOverlayDir && sel.Sel.Name == "OnHover" && len(x.Args) == 1 {
+					if argId, ok := x.Args[0].(*ast.Ident); ok && argId.Name == "nil" {
+						add(x.Pos(), "P26 禁止在 internal/ui/molecules/overlay/** 调用 OnHover(nil) 清空 MenuBase 原生导航与防抢焦语义")
+					}
 				}
 			}
 			if uiScope {
@@ -754,6 +862,12 @@ func checkFile(pf *parsedFile, info *pkgTypeInfo) []violation {
 				if classifyTypeExpr(x.Recv.List[0].Type, imp) == "ExternalUIAdapter" {
 					add(x.Pos(), "P22 禁止重新引入零调用的 (*ExternalUIAdapter).BuildSettingsBody 兼容转发")
 				}
+			}
+			// P23: 禁止在 motion / markdownstyle 包内重新定义分散窗口 Bind(...)
+			if x.Recv == nil && x.Name.Name == "Bind" &&
+				(strings.HasPrefix(rel, "internal/ui/tokens/motion/") ||
+					strings.HasPrefix(rel, "internal/ui/tokens/markdownstyle/")) {
+				add(x.Pos(), "P23 禁止在 motion/markdownstyle 重新定义窗口级 Bind(...)，请仅保留纯装饰器 Attach(r) 传入 theme.Bind / theme.BindNative")
 			}
 			fnScope := make(map[string]string)
 			addFieldListToScope(x.Recv, fnScope, imp)
@@ -1344,5 +1458,5 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("OK  check-mygo-pitfalls: 已用 Go AST 检查 %d 个生产文件（跳过 %d 个生成文件），零 MyGo 高危 API 陷阱与 Wave 1/2A 回流违规。\n", totalChecked, totalSkipped)
+	fmt.Printf("OK  check-mygo-pitfalls: 已用 Go AST 检查 %d 个生产文件（跳过 %d 个生成文件），零 MyGo 高危 API 陷阱与 Wave 1/2A/2B 回流违规。\n", totalChecked, totalSkipped)
 }

@@ -148,7 +148,7 @@ func BuildChip(v pluginsurface.View, deps Deps) {
 	overlay.PopoverHost(func() bool {
 		_ = st.statusRev.Get()
 		return st.failOpen.Get() && strings.TrimSpace(st.status.Error) != "" && !st.status.HasActiveWorktree
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		st.buildCreateFailedPopover(r)
 	})
 
@@ -156,7 +156,7 @@ func BuildChip(v pluginsurface.View, deps Deps) {
 	overlay.PopoverHost(func() bool {
 		_ = st.statusRev.Get()
 		return st.menuOpen.Get() && st.status.HasActiveWorktree
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		st.buildWorktreeMenuPopover(r)
 	})
 }

@@ -1,5 +1,5 @@
-// slide_state.go 实现 1:1 复刻 GlassSlideToConfirm 的物理状态机、弹簧步进、速度采样与转场时序编排。
-package liquidglass
+// slide_state.go 实现液态玻璃滑动确认控件的物理状态机、弹簧步进、速度采样与转场时序编排。
+package onboarding
 
 import (
 	"math"
@@ -12,9 +12,13 @@ import (
 type SlidePhase uint8
 
 const (
+	// SlideIdle 表示滑块静置等待拖动。
 	SlideIdle SlidePhase = iota
+	// SlidePending 表示滑块到达终点并处于收拢加载阶段。
 	SlidePending
+	// SlideSuccess 表示滑块进入亮蓝对勾确认态。
 	SlideSuccess
+	// SlideSweepTriggered 表示已触发全屏液态玻璃波面横扫转场。
 	SlideSweepTriggered
 )
 
@@ -107,8 +111,7 @@ func (s *SlideState) TriggerAutoSlide(now time.Time) {
 	s.notifyWake()
 }
 
-// BeginDrag 在指针按下开始拖动时记录基准位移。
-func (s *SlideState) BeginDrag(now time.Time) {
+func (s *SlideState) beginDrag(now time.Time) {
 	if s == nil || s.Phase != SlideIdle {
 		return
 	}
@@ -122,8 +125,7 @@ func (s *SlideState) BeginDrag(now time.Time) {
 	s.notifyWake()
 }
 
-// UpdateDrag 按水平增量推进目标位置，到达终点立即进入 SlidePending。
-func (s *SlideState) UpdateDrag(dx float64, travel float64, now time.Time) {
+func (s *SlideState) updateDrag(dx float64, travel float64, now time.Time) {
 	if s == nil || !s.Dragging || s.Phase != SlideIdle {
 		return
 	}
@@ -131,9 +133,9 @@ func (s *SlideState) UpdateDrag(dx float64, travel float64, now time.Time) {
 	raw := s.DragStartPos + s.DragAccumX
 	target := raw
 	if raw < 0 {
-		target = RubberBand(raw, slideOverflow, 0.55)
+		target = rubberBand(raw, slideOverflow, 0.55)
 	} else if raw > travel {
-		target = travel + RubberBand(raw-travel, slideOverflow, 0.55)
+		target = travel + rubberBand(raw-travel, slideOverflow, 0.55)
 	}
 	s.Pos.X = target
 	s.pushSample(now, target)
@@ -143,8 +145,7 @@ func (s *SlideState) UpdateDrag(dx float64, travel float64, now time.Time) {
 	s.notifyWake()
 }
 
-// EndDrag 结束拖动：达到终点阈值或快速前甩时确认，否则松手弹簧回弹。
-func (s *SlideState) EndDrag(travel float64, now time.Time) {
+func (s *SlideState) endDrag(travel float64, now time.Time) {
 	if s == nil || !s.Dragging {
 		return
 	}
@@ -161,13 +162,12 @@ func (s *SlideState) EndDrag(travel float64, now time.Time) {
 		return
 	}
 	// 将释放瞬时速度带入弹簧，回弹触左壁时自然产生挤压感。
-	s.Pos.V = Clamp64(vel, -2400, 1400)
+	s.Pos.V = clamp64(vel, -2400, 1400)
 	s.LastHintAt = now
 	s.notifyWake()
 }
 
-// CancelDrag 在失焦/手势打断时安全清态（对应 MyGo 1.0 ui.PointerCancel 契约）。
-func (s *SlideState) CancelDrag(now time.Time) {
+func (s *SlideState) cancelDrag(now time.Time) {
 	if s == nil || !s.Dragging {
 		return
 	}
@@ -215,8 +215,8 @@ func (s *SlideState) recentVelocity(now time.Time) float64 {
 	return (newest.x - oldest.x) / dt
 }
 
-// GatherStrength 返回当前向心弯曲吸合强度（0 ~ 1.8）与径向涟漪进度，供外部 GatherShader 直接消费。
-func (s *SlideState) GatherStrength(now time.Time, travel float64) (gather, haze, ringFront, ringAmp float32) {
+// gatherStrength 返回当前向心弯曲吸合强度（0 ~ 1.8）与径向涟漪进度，供 gatherShader 消费。
+func (s *SlideState) gatherStrength(now time.Time, travel float64) (gather, haze, ringFront, ringAmp float32) {
 	if s == nil {
 		return 0, 0, 0, 0
 	}
@@ -225,38 +225,38 @@ func (s *SlideState) GatherStrength(now time.Time, travel float64) (gather, haze
 		if travel <= 0 || (!s.Dragging && !s.AutoSliding) {
 			return 0, 0, 0, 0
 		}
-		prog := Clamp64(s.Pos.X/travel, 0, 1)
+		prog := clamp64(s.Pos.X/travel, 0, 1)
 		// 拖拽后段三次方发力微吸合（drag=0.2, dragCurve=3）
 		g := float32(0.22 * prog * prog * prog)
 		return g, g * 4.0, 0, 0
 	case SlidePending:
-		t := Clamp64(now.Sub(s.PhaseStart).Seconds()/slidePendingDur.Seconds(), 0, 1)
-		eased := EaseWaveFront(min(1.0, t*1.35))
-		g := float32(Lerp64(0.22, 1.35, eased))
-		hz := float32(Lerp64(1.0, 11.0, eased))
+		t := clamp64(now.Sub(s.PhaseStart).Seconds()/slidePendingDur.Seconds(), 0, 1)
+		eased := easeWaveFrontAt(min(1.0, t*1.35))
+		g := float32(lerp64(0.22, 1.35, eased))
+		hz := float32(lerp64(1.0, 11.0, eased))
 		// 径向涟漪自 120ms 起向外扫出
-		ringT := Clamp64((now.Sub(s.PhaseStart).Seconds()-0.12)/0.95, 0, 1)
+		ringT := clamp64((now.Sub(s.PhaseStart).Seconds()-0.12)/0.95, 0, 1)
 		var rAmp float32
 		if ringT > 0 && ringT < 1 {
 			rAmp = float32(math.Sin(ringT * math.Pi))
 		}
-		return g, hz, float32(Lerp64(36, 560, EaseWaveFront(ringT))), rAmp
+		return g, hz, float32(lerp64(36, 560, easeWaveFrontAt(ringT))), rAmp
 	case SlideSuccess:
 		elapsed := now.Sub(s.PhaseStart)
 		if elapsed <= slideBeatDur {
 			return 1.35, 11.0, 560, 0
 		}
 		// snap 蓄力阶段：最后 180ms 从 1.35 猛拉到 1.8
-		snapT := Clamp64(float64(elapsed-slideBeatDur)/float64(slideSnapDur), 0, 1)
+		snapT := clamp64(float64(elapsed-slideBeatDur)/float64(slideSnapDur), 0, 1)
 		land := 1.0 - math.Pow(1.0-snapT, 3)
-		return float32(Lerp64(1.35, 1.80, land)), float32(Lerp64(11.0, 16.0, land)), 560, 0
+		return float32(lerp64(1.35, 1.80, land)), float32(lerp64(11.0, 16.0, land)), 560, 0
 	default:
 		return 1.80, 16.0, 560, 0
 	}
 }
 
-// Step 推进一帧全部物理弹簧与阶段切换，返回 (是否需要继续请求动画帧, 本帧是否刚刚触发全屏波面转场)。
-func (s *SlideState) Step(now time.Time, travel float64, reduced bool) (animating bool, triggerSweep bool) {
+// step 推进一帧全部物理弹簧与阶段切换，返回 (是否需要继续请求动画帧, 本帧是否刚刚触发全屏波面转场)。
+func (s *SlideState) step(now time.Time, travel float64, reduced bool) (animating bool, triggerSweep bool) {
 	if s == nil {
 		return false, false
 	}
@@ -276,8 +276,8 @@ func (s *SlideState) Step(now time.Time, travel float64, reduced bool) (animatin
 
 	// 自动键盘滑行：0.55s 内平滑滑到终点并确认
 	if s.AutoSliding && s.Phase == SlideIdle {
-		t := Clamp64(now.Sub(s.PhaseStart).Seconds()/0.55, 0, 1)
-		eased := EaseWaveFront(t)
+		t := clamp64(now.Sub(s.PhaseStart).Seconds()/0.55, 0, 1)
+		eased := easeWaveFrontAt(t)
 		s.Pos.X = eased * travel
 		s.Pos.V = travel * 1.8 * (1.0 - t)
 		if t >= 1 {
@@ -296,7 +296,7 @@ func (s *SlideState) Step(now time.Time, travel float64, reduced bool) (animatin
 
 	// 推进滑块位置
 	if s.Phase == SlideIdle && !s.Dragging && !s.AutoSliding {
-		if StepSpring(&s.Pos, 0, SpringSlide, dt) {
+		if stepSpring(&s.Pos, 0, springSlide, dt) {
 			animating = true
 		}
 		if s.Pos.X < 0 {
@@ -352,19 +352,19 @@ func (s *SlideState) Step(now time.Time, travel float64, reduced bool) (animatin
 	if s.Dragging || s.AutoSliding {
 		memTarget = 1.0
 	}
-	step := func(sp *Spring, target float64, p SpringParams) {
-		if StepSpring(sp, target, p, dt) {
+	advance := func(sp *Spring, target float64, p springParams) {
+		if stepSpring(sp, target, p, dt) {
 			animating = true
 		}
 	}
-	step(&s.Press, pressTarget, SpringPress)
-	step(&s.Collapse, collapseTarget, SpringDraw)
-	step(&s.Spin, spinTarget, SpringSpin)
-	step(&s.Dissolve, dissolveTarget, SpringDissolve)
-	step(&s.Morph, morphTarget, SpringMorph)
-	step(&s.PopX, 0, SpringHoverX)
-	step(&s.PopY, 0, SpringHoverY)
-	step(&s.Membrane, memTarget, SpringMembrane)
+	advance(&s.Press, pressTarget, springPress)
+	advance(&s.Collapse, collapseTarget, springDraw)
+	advance(&s.Spin, spinTarget, springSpin)
+	advance(&s.Dissolve, dissolveTarget, springDissolve)
+	advance(&s.Morph, morphTarget, springMorph)
+	advance(&s.PopX, 0, springHoverX)
+	advance(&s.PopY, 0, springHoverY)
+	advance(&s.Membrane, memTarget, springMembrane)
 	if s.Flash > 0.002 {
 		s.Flash *= math.Exp(-5.2 * dt)
 		animating = true

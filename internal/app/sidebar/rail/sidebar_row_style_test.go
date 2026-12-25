@@ -68,7 +68,7 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 			},
 		},
 		{
-			// 外部第三方插件沿用旧式 session_mark 文档（无 SessionMarkSpec）。
+			// 外部第三方插件统一通过 SessionMarkSpec 发布行装饰。
 			Owner:      "com.vendor.sync",
 			Generation: "g1",
 			Revision:   1,
@@ -76,10 +76,15 @@ func TestSidebarRowStyleDecoratorRenderHoverAndHotDisable(t *testing.T) {
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotSessionMark,
 				ID:            "row:s-ext",
-				Badge:         "SYNC",
-				Icon:          "clock",
-				Tooltip:       "外部同步中",
-				Nodes:         []uischema.Node{{Kind: uischema.NodeBadge, Text: "sync", Tone: uischema.ToneInfo}},
+				SessionMark: &uischema.SessionMarkSpec{
+					Tone:              uischema.ToneInfo,
+					PillText:          "SYNC",
+					PillIcon:          "clock",
+					PillTooltip:       "外部同步中",
+					PillMono:          true,
+					HideLeadingStatus: true,
+					HideUpdatedAt:     true,
+				},
 			},
 		},
 	})

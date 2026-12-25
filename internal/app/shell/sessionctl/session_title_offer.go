@@ -166,7 +166,6 @@ func (c *Controller) buildTitleOfferPopover(
 		Align:        overlay.AlignStart,
 		Width:        titleOfferPopoverWidth,
 		Surface:      overlay.SurfacePanel,
-		ClosePolicy:  overlay.KeepOpen,
 		HandleEscape: true,
 		Role:         ui.RoleDialog,
 		Label:        locales.TitleOfferPopoverTitle,

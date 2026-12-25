@@ -33,7 +33,7 @@ func (a *view) buildModelMenuFor(win *state.WindowScope, ps *state.PaneScope) {
 	}
 	paneSig := ps.PaneSignals()
 	win.WatchOverlaysDomainBridge()
-	overlay.PopoverHost(paneSig.ModelMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(paneSig.ModelMenuOpen.Get, func() {
 		a.buildModelMenuOpenFor(win, ps)
 	})
 }

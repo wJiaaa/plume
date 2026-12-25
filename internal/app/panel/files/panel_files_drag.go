@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/workspace"
+	"plume/internal/ui/tokens/theme"
 )
 
 func cancelDragHoverTimer(st *TabState) {
@@ -138,7 +139,8 @@ func (a *view) finalizeFileTreeDrag(st *TabState, rows []FlatFileRow, frameRects
 		a.notifyPanel()
 		return
 	}
-	c := currentUIContext()
+	// 因为导出的 FinalizeFileTreeDrag 会被无头单测在窗口外直接调用，所以经唯一双上下文探针读取 ui.Context。
+	c := theme.TryCurrentUI()
 	now := time.Now()
 	if c != nil {
 		now = c.Now()

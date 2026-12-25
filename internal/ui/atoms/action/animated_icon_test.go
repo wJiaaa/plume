@@ -270,7 +270,7 @@ func TestActionControlsDefaultEnableLucideAnimated(t *testing.T) {
 		c.Root().Style(s.Background(p.Shell), s.Padding(16), s.Gap(12), s.Align(s.Center)).Children(func() {
 			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 				IconButton(IconSpec{Key: "def-trash", Icon: icons.Trash2, Label: func() string { return "删除" }})
-				CopyButton(CopySpec{Key: "def-copy", Label: "复制", Text: func() string { return "hello" }})
+				CopyButton(CopySpec{Key: "def-copy", Label: func() string { return "复制" }, Text: func() string { return "hello" }})
 				Button(ButtonSpec{
 					Key:   "def-allow",
 					Label: func() string { return "允许一次" },

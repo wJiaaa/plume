@@ -236,7 +236,7 @@ func (a *view) buildComposerAutocompletePopoverFor(win *state.WindowScope, ps *s
 			return paneID + ":dollar"
 		}
 		return paneID + ":at"
-	}, overlay.PopoverHostOptions{MotionPreset: overlay.MotionCrisp}, func(kindKey string) {
+	}, func(kindKey string) {
 		kind := state.TriggerAt
 		if strings.HasSuffix(kindKey, ":slash") {
 			kind = state.TriggerSlash
@@ -294,8 +294,6 @@ func projectAutocompleteMenuItems(r ui.Reader[theme.Palette], pc paneComposer, a
 		}
 		out[i] = kit.CommandMenuItem{
 			Key:          pc.scoped("ac-item-" + it.Id),
-			GroupKey:     it.GroupKey,
-			Group:        it.Group,
 			Prefix:       prefix,
 			Name:         name,
 			Title:        it.Title,
@@ -365,7 +363,7 @@ func (a *view) buildAutocompleteMenuPopoverFor(win *state.WindowScope, ps *state
 		itemsSig.Set(projectAutocompleteMenuItems(r, curPC, curAC, kind))
 	})
 
-	kit.CommandMenu(kit.CommandMenuSpec{
+	overlay.CommandMenu(overlay.CommandMenuSpec{
 		Key:       ps.ScopedOverlayKey("composer-ac"),
 		Anchor:    a.resolveAcAnchorEl(pc),
 		Column:    ps.PaneHandle(),

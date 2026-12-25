@@ -208,7 +208,7 @@ func (sb *Builder) inlines(from, to int, s Style) {
 			}
 			label := n.Text
 			if num > 0 {
-				label = Itoa(num)
+				label = strconv.Itoa(num)
 			}
 			sb.add("["+label+"]", n.Start, n.End, false, cs, -2-k)
 		}
@@ -392,11 +392,6 @@ func mathStart(src string, n *parser.Inline) int {
 		i++
 	}
 	return i
-}
-
-// Itoa formats an integer as base-10 text.
-func Itoa(n int) string {
-	return strconv.Itoa(n)
 }
 
 // inlineHTML applies the inline HTML tags of formatting language models

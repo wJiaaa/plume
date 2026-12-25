@@ -18,30 +18,36 @@ import (
 )
 
 func TestPopoverZeroOffsetConfigAndAnchors(t *testing.T) {
-	std := StandardMotionConfig()
-	crisp := CrispMotionConfig()
-	if std.EnterOffset != 0 || std.ExitOffset != 0 {
-		t.Fatalf("StandardMotionConfig 位移必须归零，got enter=%v exit=%v", std.EnterOffset, std.ExitOffset)
+	prof := motion.DefaultProfile()
+	std := popoverPanelMotionSpec(MotionStandard, false, prof)
+	crisp := popoverPanelMotionSpec(MotionCrisp, false, prof)
+	if std.Transition.Animation.Duration != prof.Menu.Enter || std.Transition.ExitDuration != prof.Menu.Exit {
+		t.Fatalf("MotionStandard 时长应与 DefaultProfile.Menu 对齐: got=(%v,%v) want=(%v,%v)",
+			std.Transition.Animation.Duration, std.Transition.ExitDuration, prof.Menu.Enter, prof.Menu.Exit)
 	}
-	if crisp.EnterOffset != 0 || crisp.ExitOffset != 0 {
-		t.Fatalf("CrispMotionConfig 位移必须归零，got enter=%v exit=%v", crisp.EnterOffset, crisp.ExitOffset)
+	if crisp.Transition.Animation.Duration != prof.Crisp.Enter || crisp.Transition.ExitDuration != prof.Crisp.Exit {
+		t.Fatalf("MotionCrisp 时长应与 DefaultProfile.Crisp 对齐: got=(%v,%v) want=(%v,%v)",
+			crisp.Transition.Animation.Duration, crisp.Transition.ExitDuration, prof.Crisp.Enter, prof.Crisp.Exit)
 	}
-	if std.EnterDuration != motion.DurationOverlayIn || std.ExitDuration != motion.DurationOverlayOut {
-		t.Fatalf("StandardMotionConfig 时长应与 motion.OverlayMenu 对齐: enter=%v exit=%v", std.EnterDuration, std.ExitDuration)
-	}
-
-	// 即便调用方通过 CustomMotion 传入历史非零 Offset，ResolveMotionConfig 也必须强制归零位移。
-	resolved := ResolveMotionConfig(MotionStandard, &DropdownMotionConfig{
-		EnterOffset: 12,
-		ExitOffset:  8,
-	}, false, false)
-	if resolved.EnterOffset != 0 || resolved.ExitOffset != 0 {
-		t.Fatalf("ResolveMotionConfig 必须强制屏蔽像素位移，got enter=%v exit=%v", resolved.EnterOffset, resolved.ExitOffset)
+	if std.Transition.Flip || crisp.Transition.Flip {
+		t.Fatal("浮层零位移微缩严禁开启 Transition.Flip")
 	}
 
-	reducedCfg := ResolveMotionConfig(MotionStandard, nil, false, true)
-	if !reducedCfg.Instant {
-		t.Fatal("ReduceMotion=true 时必须归并为 InstantMotionConfig")
+	// 空 Profile 回退标准常量时长。
+	fallbackStd := popoverPanelMotionSpec(MotionStandard, false, motion.Profile{})
+	fallbackCrisp := popoverPanelMotionSpec(MotionCrisp, false, motion.Profile{})
+	if fallbackStd.Transition.Animation.Duration != motion.DurationOverlayIn || fallbackStd.Transition.ExitDuration != motion.DurationOverlayOut {
+		t.Fatalf("空 Profile 下 MotionStandard 时长应回退常量: enter=%v exit=%v",
+			fallbackStd.Transition.Animation.Duration, fallbackStd.Transition.ExitDuration)
+	}
+	if fallbackCrisp.Transition.Animation.Duration != motion.DurationOverlayCrispIn || fallbackCrisp.Transition.ExitDuration != motion.DurationOverlayCrispOut {
+		t.Fatalf("空 Profile 下 MotionCrisp 时长应回退常量: enter=%v exit=%v",
+			fallbackCrisp.Transition.Animation.Duration, fallbackCrisp.Transition.ExitDuration)
+	}
+
+	reducedSpec := popoverPanelMotionSpec(MotionStandard, true, prof)
+	if reducedSpec.HasEnter || reducedSpec.HasExit {
+		t.Fatal("ReduceMotion=true 时必须归并为瞬切空规格")
 	}
 }
 
@@ -106,7 +112,7 @@ func TestPopoverRightPlacementNoNegativeYShiftAndZeroFrameJump(t *testing.T) {
 }
 
 // TestPopoverEnterActuallyFadesInFromTransparent 先红后绿回归：
-// 防止 Enter 挂在 panel 子节点 motionWrap 上被 MyGo enters() 静默跳过（导致首帧即 100% 实底硬蹦）。
+// 验证 Enter 挂在根层 panel（l.root）上时 MyGo enters() 100% 生效，首帧从半透明渐入而非 100% 实底硬蹦。
 func TestPopoverEnterActuallyFadesInFromTransparent(t *testing.T) {
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	open := ui.NewSignal(false)

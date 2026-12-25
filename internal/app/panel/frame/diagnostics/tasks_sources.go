@@ -218,7 +218,7 @@ func buildJobSourceFilter(st *statediag.JobsPanelState, host TasksHost, bridge *
 				})
 			},
 		})
-		overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
+		overlay.PopoverHost(open.Get, func() {
 			overlay.Popover(overlay.PopoverSpec{
 				Key:          "diag-tasks-source-menu",
 				Anchor:       anchor,

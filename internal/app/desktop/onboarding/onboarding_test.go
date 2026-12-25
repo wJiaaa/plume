@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
-	"plume/internal/ui/engines/backdrop/liquidglass"
 )
 
 func TestShouldAutoShowRules(t *testing.T) {
@@ -91,7 +90,7 @@ func TestPureLiquidGlassLaunchFlowAndShortcutsRestore(t *testing.T) {
 	if shortcutsSuspended {
 		t.Fatal("开始页关闭后应恢复全局热键挂起状态为 false")
 	}
-	if st.Slide.Phase != liquidglass.SlideSweepTriggered {
+	if st.Slide.Phase != SlideSweepTriggered {
 		t.Fatalf("期望滑块达到 SlideSweepTriggered，实际 %v", st.Slide.Phase)
 	}
 	if _, ok := tester.Find("思绪，就此起风。"); ok {

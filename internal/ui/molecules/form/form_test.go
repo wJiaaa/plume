@@ -62,8 +62,8 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 				InputKey:    "sb-input",
 				ClearKey:    "sb-clear",
 				Query:       query,
-				Label:       "搜索文件",
-				Placeholder: "搜索",
+				Label:       func() string { return "搜索文件" },
+				Placeholder: func() string { return "搜索" },
 				ClearLabel:  func() string { return "清空搜索" },
 			})
 			PopoverSearchBar(PopoverSearchSpec{
@@ -128,6 +128,78 @@ func TestFormComponentsRenderAndInteract(t *testing.T) {
 		t.Fatal("未按 Esc 时不应触发 OnEscape")
 	}
 	assertNoReactiveIssues(t, tester)
+}
+
+func TestSearchControlsAccessSearchAndPopoverEscape(t *testing.T) {
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	sbQuery := ui.NewSignal("")
+	popQuery := ui.NewSignal("hello")
+	expQuery := ui.NewSignal("active")
+	var changeLog []string
+	clearCount := 0
+	escapeCount := 0
+
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.StaticReader(p))
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
+			SearchBox(SearchBoxSpec{
+				BoxKey:      "srch-box",
+				InputKey:    "srch-in",
+				ClearKey:    "srch-clr",
+				Query:       sbQuery,
+				Label:       func() string { return "搜索代码" },
+				Placeholder: func() string { return "关键词" },
+			})
+			PopoverSearchBar(PopoverSearchSpec{
+				BarKey:      "pop-srch-bar",
+				InputKey:    "pop-srch-in",
+				ClearKey:    "pop-srch-clr",
+				Query:       popQuery,
+				Placeholder: func() string { return "筛选条目" },
+				OnChange:    func(v string) { changeLog = append(changeLog, v) },
+				OnClear:     func() { clearCount++ },
+				OnEscape:    func() { escapeCount++ },
+			})
+			ExpandingSearch(ExpandingSearchSpec{
+				Key:         "exp-srch",
+				Query:       expQuery,
+				Label:       func() string { return "展开搜索" },
+				Placeholder: func() string { return "展开搜索" },
+			})
+		})
+	}, 480, 260)
+	defer tt.Close()
+	tt.Frame()
+
+	for _, name := range []string{"搜索代码", "筛选条目", "展开搜索"} {
+		node, ok := tt.AccessNamed(name)
+		if !ok {
+			t.Fatalf("找不到搜索输入框无障碍节点 %q", name)
+		}
+		if !node.Search {
+			t.Fatalf("搜索输入框 %q 应启用原生 .Search() 无障碍语义", name)
+		}
+	}
+
+	if err := tt.Focus("筛选条目"); err != nil {
+		t.Fatalf("聚焦 PopoverSearchBar 失败: %v", err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if popQuery.Peek() != "" {
+		t.Fatalf("首次按 Esc 应清空查询词，got=%q", popQuery.Peek())
+	}
+	if len(changeLog) != 1 || changeLog[0] != "" || clearCount != 1 || escapeCount != 0 {
+		t.Fatalf("首次按 Esc 回调计数异常：changes=%v clear=%d escape=%d", changeLog, clearCount, escapeCount)
+	}
+
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if escapeCount != 1 {
+		t.Fatalf("查询为空后再按 Esc 应触发 OnEscape，got=%d", escapeCount)
+	}
+	assertNoReactiveIssues(t, tt)
 }
 
 func TestSegmentedUnselectedMinusOneCanPickFirstOption(t *testing.T) {

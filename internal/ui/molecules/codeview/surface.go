@@ -91,7 +91,7 @@ func (l Labels) resolved() Labels {
 }
 
 // CardSurface 返回与对话主画布一致的清爽纯净卡片底色（去除灰底填色，由外边框与细腻分区线界定层次）。
-func CardSurface(p theme.Palette, _ *editor.Theme) s.Color {
+func CardSurface(p theme.Palette) s.Color {
 	return p.Shell
 }
 
@@ -105,14 +105,14 @@ func SectionDivider(p theme.Palette) s.Color {
 	return p.LineSoft.Alpha(theme.Lerp(0.85, 0.78, p.DarkMix))
 }
 
-func cardFrameStyle(r ui.Reader[theme.Palette], ct *editor.Theme, softFill bool) s.Attr {
+func cardFrameStyle(r ui.Reader[theme.Palette], softFill bool) s.Attr {
 	return s.Of(
 		s.Width(s.Fill), s.Overflow(s.Clip),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			if softFill {
 				return s.Of(s.Background(cur.Card), s.Radius(cur.RBtn))
 			}
-			return s.Of(s.Background(CardSurface(cur, ct)), s.BorderWidth(1), s.BorderColor(CardBorder(cur)), s.Radius(cur.RBtn))
+			return s.Of(s.Background(CardSurface(cur)), s.BorderWidth(1), s.BorderColor(CardBorder(cur)), s.Radius(cur.RBtn))
 		}),
 	)
 }

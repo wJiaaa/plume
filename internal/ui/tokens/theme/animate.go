@@ -89,12 +89,12 @@ func computeSteadyPalette(t targetSnapshot) Palette {
 }
 
 // Resolver 是窗口级响应式主题解析器：在视图挂载期创建一次，通过 MyGo 1.0 Animated 数值与信号
-// 驱动明暗、强调色、对比度、自定义基底色与换肤工坊的 Oklab 平滑插值，并独立同步全局 UI 字体与原生 ui.Theme。
+// 驱动明暗、强调色、对比度、自定义基底色与换肤工坊的 Oklab 平滑插值，并提供独立的全局 UI 字体读取器。
+// 原生 ui.Theme 同步由窗口挂载期唯一的 theme.Bind(res, ...) 统一接管，避免重复 SetThemes。
 type Resolver struct {
 	palette *ui.Memo[Palette]
 	font    *ui.Signal[string]
 	epoch   *ui.Signal[uint64]
-	syncer  *contextThemeSyncer
 }
 
 // Get 返回当前帧的响应式 Palette 并订阅变更。
@@ -106,11 +106,10 @@ func (r *Resolver) Peek() Palette { return r.palette.Peek() }
 // Font 返回当前窗口的响应式 UI 字体栈读取器（与色板插值解耦，纯字体切换不触发色板闭包重算）。
 func (r *Resolver) Font() ui.Reader[string] { return r.font }
 
-// NewResolver 在当前窗口上下文中创建响应式主题解析器，跟随 target 信号平滑过渡并同步 ui.Theme。
+// NewResolver 在当前窗口上下文中创建响应式主题解析器，跟随 target 信号平滑过渡色板与 UI 字体。
 func NewResolver(target func() Target) *Resolver {
 	initT := snapshotTarget(ui.Untrack(target))
 	initPal := computeSteadyPalette(initT)
-	c := ui.Current()
 
 	darkAnimSpec := ui.Animation{Duration: DarkDuration, Ease: motion.EaseOut, NonMotion: true}
 	accentAnimSpec := ui.Animation{Duration: AccentDuration, Ease: motion.EaseOutStrong, NonMotion: true}
@@ -276,19 +275,7 @@ func NewResolver(target func() Target) *Resolver {
 		}
 	})
 
-	syncer := &contextThemeSyncer{}
-	type themeSyncSample struct {
-		p    Palette
-		font string
-	}
-	// 同时订阅色板与独立字体信号：纯字体切换时也能精准同步原生 ui.Theme.Font，而不会触发色板插值重算。
-	ui.Watch(func() themeSyncSample {
-		return themeSyncSample{p: palMemo.Get(), font: fontSig.Get()}
-	}, func(cur, _ themeSyncSample) {
-		syncer.apply(c, cur.p, cur.font)
-	})
-
-	return &Resolver{palette: palMemo, font: fontSig, epoch: epochSig, syncer: syncer}
+	return &Resolver{palette: palMemo, font: fontSig, epoch: epochSig}
 }
 
 type paletteEndpointCache struct {

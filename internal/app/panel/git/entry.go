@@ -485,7 +485,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 		})
 	}
 	ds.Annotations = anns
-	renderAnnotation := func(ann editor.DiffAnnotation, m locales.Messages) {
+	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
 		keyStr, _ := ann.Key.(string)
 		if strings.HasPrefix(keyStr, "draft:") && hasDraft {
 			sig := draft.ensureTextSig("")
@@ -493,7 +493,7 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 			diffstream.CommentComposer(diffstream.CommentComposerSpec{
 				Key: fmt.Sprintf("git-dc-ed-%d-%s", tabID, item.Key), RangeLabel: rng,
 				Draft: sig, InputRef: &draft.input,
-				Placeholder: m.GitP8CommentPlaceholder(), CancelLabel: m.GitP8CommentCancel(), SaveLabel: m.GitP8CommentSave(),
+				Placeholder: locales.GitP8CommentPlaceholder, CancelLabel: locales.GitP8CommentCancel, SaveLabel: locales.GitP8CommentSave,
 				OnCancel: func() {
 					a.setDiffDraftFor(root, nil)
 					clearSel()
@@ -537,8 +537,8 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 			}
 			diffstream.CommentCard(diffstream.CommentCardSpec{
 				Key: fmt.Sprintf("git-dc-card-%d-%s", tabID, cm.ID), RangeLabel: cm.LineRangeLabel(),
-				Body: cm.Body, Stale: cm.Stale, StaleLabel: m.GitP8CommentStale(),
-				EditTip: m.GitP8CommentEdit(), DeleteTip: m.GitP8CommentDelete(),
+				Body: cm.Body, Stale: cm.Stale, StaleLabel: locales.GitP8CommentStale,
+				EditTip: locales.GitP8CommentEdit, DeleteTip: locales.GitP8CommentDelete,
 				OnEdit: func() {
 					a.setDiffDraftFor(root, &diffCommentDraft{
 						repoRoot: root, itemKey: item.Key, path: cleanDiffCommentPath(cm.Path),
@@ -553,9 +553,5 @@ func (a *view) wireGitDiffComments(tabID int, st *TabState, item gitutil.DiffIte
 				},
 			})
 		}
-	}
-	ds.RenderAnnotation = func(ann editor.DiffAnnotation) {
-		// 批注文案经 diffstream 组件转进子体，无法被认领为绑定：以语言为键只重建这一条批注。
-		ui.DynamicOn(ui.Current().Locale, func(loc string) { renderAnnotation(ann, locales.In(loc)) })
 	}
 }

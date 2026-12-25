@@ -22,6 +22,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
@@ -58,7 +59,7 @@ func TestSecurityGuardBlocksForbiddenImportsAndSkipsNonScriptAssets(t *testing.T
 	}
 	for _, tc := range blockedCases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateTSXModuleSource("Panel.tsx", []byte(tc.src))
+			err := pluginruntime.ValidateTSXModuleSource("Panel.tsx", []byte(tc.src))
 			if !errors.Is(err, ErrForbiddenTSXAPI) {
 				t.Fatalf("expected ErrForbiddenTSXAPI for %s, got %v", tc.name, err)
 			}
@@ -79,7 +80,7 @@ func TestSecurityGuardBlocksForbiddenImportsAndSkipsNonScriptAssets(t *testing.T
 	}
 	for _, tc := range allowedCases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := validateTSXModuleSource("Panel.tsx", []byte(tc.src)); err != nil {
+			if err := pluginruntime.ValidateTSXModuleSource("Panel.tsx", []byte(tc.src)); err != nil {
 				t.Fatalf("unexpected error for allowed case %s: %v", tc.name, err)
 			}
 		})
@@ -368,8 +369,7 @@ export default function SecurityView() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(pal, markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())))
 		ctrl.Render(MountSpec{
 			PluginID:   "com.acme.sec",
 			Origin:     "local",

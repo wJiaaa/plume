@@ -59,7 +59,10 @@ const (
 
 var markdownImageSem = make(chan struct{}, markdownImageWorkers)
 
-type imageCache struct {
+// ImageCache 承载 Markdown 视图的异步解码图片 LRU 缓存、远程图片开关状态与变更订阅表。
+// 内部包含 sync.Map、atomic 与 sync.Mutex 同步原语，仅可按指针共享，严禁值拷贝。
+type ImageCache struct {
+	allowRemote   atomic.Bool
 	images        sync.Map // ImageScope + URL → *imageEntry
 	imageCount    atomic.Int32
 	imageBytes    atomic.Int64
@@ -69,9 +72,8 @@ type imageCache struct {
 	imgSubs       map[*viewState]func()
 }
 
-// ClearImages 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
-func (o *Options) ClearImages() {
-	ic := o.imgCache()
+// Clear 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
+func (ic *ImageCache) Clear() {
 	if ic == nil {
 		return
 	}
@@ -82,8 +84,29 @@ func (o *Options) ClearImages() {
 	ic.notifyImageChange()
 }
 
-func (o *Options) subscribeImageChange(st *viewState, fn func()) func() {
-	ic := o.imgCache()
+// SetAllowRemote 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
+func (ic *ImageCache) SetAllowRemote(allow bool) {
+	if ic == nil || ic.allowRemote.Swap(allow) == allow {
+		return
+	}
+	ic.imageRevision.Add(1)
+	ic.notifyImageChange()
+}
+
+// AllowsRemote 报告是否允许在文档预览模式安全拉取 HTTPS 远程图片。
+func (ic *ImageCache) AllowsRemote() bool {
+	return ic != nil && ic.allowRemote.Load()
+}
+
+// Revision 返回当前图片缓存的就绪版本号（原子读取，支持跨协程观测）。
+func (ic *ImageCache) Revision() uint64 {
+	if ic == nil {
+		return 0
+	}
+	return ic.imageRevision.Load()
+}
+
+func (ic *ImageCache) subscribeImageChange(st *viewState, fn func()) func() {
 	if ic == nil {
 		return func() {}
 	}
@@ -100,7 +123,7 @@ func (o *Options) subscribeImageChange(st *viewState, fn func()) func() {
 	}
 }
 
-func (ic *imageCache) notifyImageChange() {
+func (ic *ImageCache) notifyImageChange() {
 	ic.imgSubsMu.Lock()
 	if len(ic.imgSubs) == 0 {
 		ic.imgSubsMu.Unlock()
@@ -116,27 +139,42 @@ func (ic *imageCache) notifyImageChange() {
 	}
 }
 
-// SetAllowRemoteImages 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
-func (o *Options) SetAllowRemoteImages(allow bool) {
-	if o == nil || o.allowRemote.Swap(allow) == allow {
+// ClearImages 清空已缓存的解码图片条目，释放内存并唤醒关联视图重新加载。
+func (o *Options) ClearImages() {
+	if o == nil || o.Images == nil {
 		return
 	}
-	ic := o.imgCache()
-	ic.imageRevision.Add(1)
-	ic.notifyImageChange()
+	o.Images.Clear()
+}
+
+// SetAllowRemoteImages 控制是否在文档预览场景自动拉取 HTTPS 远程图片（默认关闭）。
+func (o *Options) SetAllowRemoteImages(allow bool) {
+	if o == nil {
+		return
+	}
+	if o.Images == nil {
+		if !allow {
+			return
+		}
+		o.Images = &ImageCache{}
+	}
+	o.Images.SetAllowRemote(allow)
 }
 
 // AllowsRemoteImages 报告是否允许在文档预览模式安全拉取 HTTPS 远程图片。
 func (o *Options) AllowsRemoteImages() bool {
-	return o != nil && o.allowRemote.Load()
+	if o == nil || o.Images == nil {
+		return false
+	}
+	return o.Images.AllowsRemote()
 }
 
 // ImageRevision 返回当前 Options 的图片就绪缓存版本号。
 func (o *Options) ImageRevision() uint64 {
-	if ic := o.imgCache(); ic != nil {
-		return ic.imageRevision.Load()
+	if o == nil || o.Images == nil {
+		return 0
 	}
-	return 0
+	return o.Images.Revision()
 }
 
 func imageLoaderFromPath(resolveFn func(string) (string, error)) func(string) (ui.ImageSource, error) {
@@ -180,7 +218,7 @@ func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInf
 		return info
 	}
 	o := st.o
-	ic := o.imgCache()
+	ic := o.ensureImages()
 	cacheKey := o.ImageScope + "\x00" + rawURL
 	value, loaded := ic.images.Load(cacheKey)
 	if !loaded {
@@ -228,7 +266,7 @@ func (st *viewState) imageInfo(rawURL, alt, title string, pending bool) ImageInf
 	return info
 }
 
-func (ic *imageCache) evictOldestImages(count int) {
+func (ic *ImageCache) evictOldestImages(count int) {
 	if count <= 0 {
 		return
 	}

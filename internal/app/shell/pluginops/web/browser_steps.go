@@ -50,7 +50,7 @@ func RunBrowserActSteps(
 	var lastOut deskweb.ActOutcome
 	for i, step := range steps {
 		actReq := toDeskActRequest(step)
-		mgr.SetTabAgentLock(poolSID, info.ID, actor, deskweb.DescribeActLabel(actReq), i+1, len(steps))
+		mgr.SetTabAgentLock(poolSID, info.ID, actor, browserdata.DescribeActLabel(actReq), i+1, len(steps))
 		beforeURL := cmp.Or(strings.TrimSpace(handle.URL()), info.URL)
 		var out deskweb.ActOutcome
 		var sErr error
@@ -72,7 +72,7 @@ func RunBrowserActSteps(
 		if sErr != nil {
 			return pluginapi.WebBrowserActResponse{}, false, sErr
 		}
-		dialogs = deskweb.MergeDialogs(dialogs, out.Dialogs)
+		dialogs = browserdata.MergeDialogs(dialogs, out.Dialogs)
 		lastOut = out
 		if !out.OK {
 			return buildActFailResp(info, handle, step.Action, out, i, len(steps), dialogs), false, nil

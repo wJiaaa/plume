@@ -17,16 +17,12 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/tokens/theme"
 )
 
 const maxPreviewPDFBytes = 32 * 1024 * 1024 // PDF 首屏光栅化上限 32 MiB
 
 // openFilePreview 打开或复用指定路径的「文件预览」标签页。
-func tryPreviewUI() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func (a *view) openFilePreview(filePath string) {
 	a.openFilePreviewAtLine(filePath, 0)
 }
@@ -96,7 +92,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 				st.Ed.Refresh()
 				kit.SyncEditorClones(st.Ed)
 				st.TargetLine = 0
-				if cur := tryPreviewUI(); cur != nil {
+				if cur := theme.TryCurrentUI(); cur != nil {
 					st.RevealAt = cur.Now()
 				}
 				a.refreshPreviewIfChangedAt(ref.ID, st, line)

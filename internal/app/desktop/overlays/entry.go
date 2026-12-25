@@ -269,10 +269,9 @@ func UnreadNotificationCount(a *state.App, h *Host) int {
 
 // BindPanelPopoutPaneID 将独立面板窗的归属窗格 ID 绑定到当前渲染窗口上下文，供弹出预览面板内的图片灯箱识别所属独立窗。
 func BindPanelPopoutPaneID(paneID string) {
-	if c := currentUIContextSafe(); c != nil {
-		panelPopoutByCtx.Store(c, paneID)
-		ui.OnCleanup(func() { panelPopoutByCtx.Delete(c) })
-	}
+	c := ui.Current()
+	panelPopoutByCtx.Store(c, paneID)
+	ui.OnCleanup(func() { panelPopoutByCtx.Delete(c) })
 }
 
 // WindowOverlayPaneID 返回当前渲染窗口的独立窗格 ID（同时支持独立会话窗与独立面板窗），主窗口返回空串。
@@ -282,11 +281,9 @@ func WindowOverlayPaneID(a *state.App) string {
 			return id
 		}
 	}
-	if c := currentUIContextSafe(); c != nil {
-		if v, ok := panelPopoutByCtx.Load(c); ok {
-			if id, ok := v.(string); ok {
-				return id
-			}
+	if v, ok := panelPopoutByCtx.Load(ui.Current()); ok {
+		if id, ok := v.(string); ok {
+			return id
 		}
 	}
 	return ""

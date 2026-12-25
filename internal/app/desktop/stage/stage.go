@@ -73,10 +73,9 @@ func slotForSide(lay pane.SplitLayout, side pane.SplitSide) (pane.SplitPaneSlot,
 }
 
 func (c *Controller) reactiveWindowWidth(fallback float32) float32 {
-	if ctx := tryCurrentUI(); ctx != nil {
-		if sz := ctx.Size().Get(); sz.Width > 0 {
-			return sz.Width
-		}
+	ctx := ui.Current()
+	if sz := ctx.Size().Get(); sz.Width > 0 {
+		return sz.Width
 	}
 	if c.app != nil {
 		if mainWin := c.app.MainWindow(); mainWin != nil && mainWin.LastWinW > 0 {

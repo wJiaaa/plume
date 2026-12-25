@@ -504,17 +504,16 @@ func (t *timeline) buildReplyActions(
 }
 
 func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal[bool]) {
-	btn, _ := action.CopyButton(action.CopySpec{
+	action.CopyButton(action.CopySpec{
 		Key:      key,
-		Label:    locales.CommonCopy(),
-		Tooltip:  locales.CommonCopy(),
+		Label:    locales.CommonCopy,
+		Tooltip:  locales.CommonCopy,
 		Text:     textFn,
 		Copied:   copied,
 		Size:     action.ActionRowButtonSize,
 		IconSize: action.ActionRowIconSize,
 		Radius:   theme.Peek().RBtn,
 	})
-	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
 }
 
 // buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；

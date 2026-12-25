@@ -447,6 +447,7 @@ func ExpandingSearch(spec ExpandingSearchSpec) ui.Element {
 				s.Dynamic(func() s.Attr { return s.Opacity(inputAlphaSig.Get()) }),
 			).Children(func() {
 				ti := ui.TextInputBase(querySig).
+					Search().
 					Placeholder(placeholderFn).
 					OnChange(func() {
 						v := querySig.Peek()

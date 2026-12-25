@@ -248,6 +248,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 	if o == nil {
 		o = &defaultOptions
 	}
+	ic := o.ensureImages()
 	ch := prep.chunks[chunkIdx]
 	st := &viewState{
 		c:          c,
@@ -262,7 +263,7 @@ func ViewChunk(prep *PreparedDocument, chunkIdx int, o *Options) *ViewElement {
 		footnotes:  newRow(blockKey{kind: parser.Root}),
 		revealed:   ui.NewSignal(true),
 		tick:       ui.NewSignal(0).OwnedWrite(),
-		imgTick:    ui.NewSignal(o.ImageRevision()),
+		imgTick:    ui.NewSignal(ic.Revision()),
 		themeTick:  ui.NewSignal[uint64](0),
 	}
 	kidsSignal(st.root)

@@ -134,7 +134,7 @@ func LoadRefImageDiff(ctx context.Context, root, base, head string, ch RefFileCh
 }
 
 func readGitObjectBytes(ctx context.Context, root, spec string) (raw []byte, exists bool, tooLarge bool, size int64, err error) {
-	out, err := runGitSafeLimited(ctx, root, MaxDiffImageBytes, "show", spec)
+	out, err := RunSafeReadLimited(ctx, root, MaxDiffImageBytes, "show", spec)
 	if err != nil {
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "does not exist") || strings.Contains(lower, "exists on disk, but not in") ||

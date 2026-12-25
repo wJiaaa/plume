@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -247,7 +248,7 @@ func TestAgentComputeSpendCostTierCacheFallbackParity(t *testing.T) {
 			// CacheRead / CacheWrite 留空应回落到外层 pricing.CacheRead / CacheWrite（与 session_cost.go 一致）。
 		}},
 	}
-	cost, priced := agent.ComputeSpendCost(llm.Usage{Input: 150_000, CacheRead: 100_000, Output: 20_000}, pricing)
+	cost, priced := compaction.ComputeSpendCost(llm.Usage{Input: 150_000, CacheRead: 100_000, Output: 20_000}, pricing)
 	// 150k*6/1e6 + 100k*0.3/1e6 + 20k*22.5/1e6 = 0.9 + 0.03 + 0.45 = 1.38
 	if !priced || cost < 1.379 || cost > 1.381 {
 		t.Fatalf("长上下文阶梯缓存回落口径应与 session_cost 一致 (1.38)，got=(%.4f, %v)", cost, priced)

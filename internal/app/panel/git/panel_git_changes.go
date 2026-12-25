@@ -43,13 +43,11 @@ type gitChangesToolbarKey struct {
 	files, added, removed              int
 	anyExpanded, canSplit, split, wrap bool
 	treeView, reduced                  bool
-	loc                                string
 }
 
 type gitCommentsKey struct {
 	root  string
 	count int
-	loc   string
 }
 
 type gitChangesListKey struct {
@@ -138,11 +136,11 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 					files: len(cache.stagedItems) + len(cache.unstagedItems), added: cache.stagedAdded + cache.unstagedAdded,
 					removed: cache.stagedRemoved + cache.unstagedRemoved, anyExpanded: anyExpandedMemo.Get(),
 					canSplit: canSplitMemo.Get(), split: a.app.Prefs.DiffSplit, wrap: a.app.Prefs.DiffWrapEnabled(),
-					treeView: a.app.Prefs.DiffTreeView, reduced: a.app.ReduceMotion() || pal.Get().Reduced, loc: c.Locale(),
+					treeView: a.app.Prefs.DiffTreeView, reduced: a.app.ReduceMotion() || pal.Get().Reduced,
 				}
 			})
 			ui.DynamicOn(toolbarKeyMemo.Get, func(tk gitChangesToolbarKey) {
-				a.buildGitDiffToolbar(tabID, tk.files, tk.added, tk.removed, tk.anyExpanded, tk.canSplit, tk.reduced, locales.In(tk.loc), func() {
+				a.buildGitDiffToolbar(tabID, tk.files, tk.added, tk.removed, tk.anyExpanded, tk.canSplit, tk.reduced, func() {
 					_, sc, uc := a.ensureGitChangesCache(st)
 					a.toggleAllGitChanges(st, sc, uc)
 				})
@@ -209,18 +207,18 @@ func (a *view) buildGitChangesView(tabID int, st *TabState) {
 			if st.Status.Root == "" {
 				return gitCommentsKey{}
 			}
-			return gitCommentsKey{root: st.Status.Root, count: gitDiffComments.Count(st.Status.Root), loc: c.Locale()}
+			return gitCommentsKey{root: st.Status.Root, count: gitDiffComments.Count(st.Status.Root)}
 		}, func(ck gitCommentsKey) {
 			if ck.root == "" || ck.count == 0 {
 				return
 			}
-			m, repoRoot := locales.In(ck.loc), ck.root
+			repoRoot, count := ck.root, ck.count
 			diffstream.CommentsBar(diffstream.CommentsBarSpec{
 				Key:        fmt.Sprintf("git-comments-bar-%d", tabID),
-				Count:      ck.count,
-				CountLabel: m.GitP8CommentsCount(ck.count),
-				ClearLabel: m.GitP8CommentsClear(),
-				SendLabel:  m.GitP8CommentsSend(),
+				Count:      count,
+				CountLabel: func() string { return locales.GitP8CommentsCount(count) },
+				ClearLabel: locales.GitP8CommentsClear,
+				SendLabel:  locales.GitP8CommentsSend,
 				OnClear: func() {
 					a.clearDiffComments(repoRoot)
 				},
@@ -292,15 +290,15 @@ func gitChangeDiffItems(changes []gitutil.FileChange, staged bool) (items []gitu
 }
 
 // buildGitDiffToolbar 复用 diffstream.Toolbar 渲染 34px 固定工具栏，并附加树形/平铺切换按钮。
-func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, canSplit, reduced bool, m locales.Messages, onToggleAll func()) {
+func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, canSplit, reduced bool, onToggleAll func()) {
 	wrapEnabled := a.app.Prefs.DiffWrapEnabled()
-	wrapTip := m.GitDiffWrap()
+	wrapTip := locales.GitDiffWrap
 	if wrapEnabled {
-		wrapTip = m.GitDiffUnwrap()
+		wrapTip = locales.GitDiffUnwrap
 	}
 	diffstream.Toolbar(diffstream.ToolbarSpec{
 		Key:            fmt.Sprintf("git-diff-bar-%d", tabID),
-		FileCountText:  m.GitDiffFileCount(files),
+		FileCountText:  func() string { return locales.GitDiffFileCount(files) },
 		TotalAdded:     added,
 		TotalRemoved:   removed,
 		AnyExpanded:    expanded,
@@ -308,10 +306,10 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 		Split:          func() bool { return a.app.Prefs.DiffSplit },
 		Wrap:           wrapEnabled,
 		Reduced:        reduced,
-		ExpandAllTip:   m.GitDiffExpandAll(),
-		CollapseAllTip: m.GitDiffCollapseAll(),
-		UnifiedLabel:   m.GitDiffUnified(),
-		SplitLabel:     m.GitDiffSplit(),
+		ExpandAllTip:   locales.GitDiffExpandAll,
+		CollapseAllTip: locales.GitDiffCollapseAll,
+		UnifiedLabel:   locales.GitDiffUnified,
+		SplitLabel:     locales.GitDiffSplit,
 		WrapTip:        wrapTip,
 		OnToggleAll:    onToggleAll,
 		OnSplitChange: func(split bool) {
@@ -325,15 +323,15 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 			a.app.Signals.Notify(kit.DomainPanel)
 		},
 		TailSlot: func() {
-			treeTip, treeIcon := m.GitDiffTreeView(), icons.FolderTree
+			treeTip, treeIcon := locales.GitDiffTreeView, icons.FolderTree
 			if a.app.Prefs.DiffTreeView {
-				treeTip, treeIcon = m.GitDiffFlatView(), icons.List
+				treeTip, treeIcon = locales.GitDiffFlatView, icons.List
 			}
 			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("git-diff-tree-%d", tabID),
 				Icon:       treeIcon,
-				Label:      func() string { return treeTip },
-				Tooltip:    func() string { return treeTip },
+				Label:      treeTip,
+				Tooltip:    treeTip,
 				Size:       22,
 				IconSize:   13,
 				Radius:     theme.Reader().Peek().RBtn,

@@ -292,7 +292,7 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 	overlay.PopoverHost(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return st.TreePopoverOpen && st.TreeKey != "" && a.host.BuildPreviewFileTree != nil && a.host.PreparePreviewFileTree != nil
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		a.buildPreviewFileTreePopover(tabID, st)
 	})
 }

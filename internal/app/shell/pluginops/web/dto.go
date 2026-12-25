@@ -14,6 +14,7 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/desktop/bridge/web/chromesync"
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/locales"
 	"plume/internal/plugin/runtime/capext/webhost"
 )
@@ -259,7 +260,7 @@ func toAPIBrowserOpenResp(info deskweb.TabInfo, h deskweb.BrowserPageHandle, sna
 		})
 	}
 	var wall *pluginapi.BrowserWallInfo
-	if w := deskweb.DetectWall(snap.WallSignals); w.Wall != deskweb.WallNone {
+	if w := browserdata.DetectWall(snap.WallSignals); w.Wall != browserdata.WallNone {
 		wall = &pluginapi.BrowserWallInfo{
 			Kind:     string(w.Wall),
 			Provider: w.Provider,

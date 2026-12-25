@@ -63,7 +63,7 @@ func TestContextThemeSyncerUpdatesAllCustomChannels(t *testing.T) {
 		ui.Effect(func() {
 			p := cur.Get()
 			ui.Untrack(func() struct{} {
-				syncer.apply(c, p, "Inter")
+				syncer.apply(c, p, "Inter", nil)
 				applied = *c.Theme()
 				return struct{}{}
 			})

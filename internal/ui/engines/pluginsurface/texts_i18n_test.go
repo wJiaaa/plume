@@ -178,25 +178,69 @@ func TestSecretInputPasswordRevealAndDynamicLocaleSwitch(t *testing.T) {
 	defer tt.Close()
 	tt.Frame()
 
+	// 聚焦密码输入框并键入前缀，验证点击眼睛按钮切换显隐时零重建、保焦点且不误清 composingFn。
+	if err := tt.Click("API Key"); err != nil {
+		t.Fatalf("click secret input failed: %v", err)
+	}
+	tt.Type("-a")
+	tt.Frame()
+	if !tt.Focused("API Key") {
+		t.Fatal("expected API Key input to hold focus before reveal toggle")
+	}
+	draft := findSingleDraftForDoc(t, st, "com.acme.secret", "secret_doc")
+	if draft == nil {
+		t.Fatal("expected mounted draft for secret_doc")
+	}
+	apiField := draft.fields[draftFieldKey{id: "api_key", kind: uischema.NodeInput}]
+	if apiField == nil || apiField.composingFn == nil {
+		t.Fatal("expected permanent composing probe bound on secret input")
+	}
+
+	remakesBefore := len(tt.Remakes())
 	// 初始为掩码态，眼睛按钮可见且遵循中文解析器。
 	if err := tt.Click("显示密码"); err != nil {
 		t.Fatalf("click show-password button failed: %v", err)
 	}
 	tt.Frame()
+	for _, r := range tt.Remakes()[remakesBefore:] {
+		if r.Remade() {
+			t.Fatalf("toggling password reveal must not remake controls: %s made %d (%s)", r.At, r.Made, r.Cause)
+		}
+	}
+	if !tt.Focused("API Key") {
+		t.Fatal("KeepFocus eye button must leave focus on API Key input")
+	}
+	if apiField.composingFn == nil {
+		t.Fatal("toggling password reveal must not clear composingFn via cleanup race")
+	}
+	tt.Type("-b")
+	tt.Frame()
+	if got := apiField.textSig.Peek(); got != "sk-demo-1234-a-b" {
+		t.Fatalf("continued typing after reveal toggle = %q, want %q", got, "sk-demo-1234-a-b")
+	}
 
 	// 切至明文态后，无重建实时切换语言信号，按钮标签须同步切换为英文 Hide password。
+	remakesBefore = len(tt.Remakes())
 	lang.Set("en")
 	tt.Frame()
 	if err := tt.Click("Hide password"); err != nil {
 		t.Fatalf("click hide-password button after locale switch failed: %v", err)
 	}
 	tt.Frame()
+	if !tt.Focused("API Key") || apiField.composingFn == nil {
+		t.Fatal("masking password again must preserve focus and composing probe")
+	}
 
-	// 再次点回掩码态，应出现英文 Show password 按钮。
+	// 再次点回掩码态，应出现英文 Show password 按钮且全程零重建。
 	if err := tt.Click("Show password"); err != nil {
 		t.Fatalf("expected Show password button after masking again: %v", err)
 	}
 	tt.Frame()
+	for _, r := range tt.Remakes()[remakesBefore:] {
+		if r.Remade() {
+			t.Fatalf("password mask/locale toggles must not remake controls: %s made %d (%s)", r.At, r.Made, r.Cause)
+		}
+	}
 
 	assertCleanReactive(t, tt)
 }

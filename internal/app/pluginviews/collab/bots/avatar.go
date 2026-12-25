@@ -71,7 +71,7 @@ type avatarPickerSpec struct {
 func buildAvatarPicker(spec avatarPickerSpec) {
 	r := theme.Reader()
 	keys := spec.deps.Avatar.Keys
-	overlay.PopoverHost(spec.open.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(spec.open.Get, func() {
 		used := spec.used()
 		overlay.Popover(overlay.PopoverSpec{
 			Key:       spec.key + "-pop",

@@ -76,84 +76,30 @@ func buildUIThemeFrom(base *ui.Theme, p Palette, dark bool, uiFont string) ui.Th
 	return th
 }
 
-func matchesDefaultVisual(cur, def *ui.Theme) bool {
-	return cur.Font == def.Font &&
-		cur.Background == def.Background &&
-		cur.Surface == def.Surface &&
-		cur.Text == def.Text &&
-		cur.Border == def.Border &&
-		cur.ScrollbarStyle == def.ScrollbarStyle
+func applyThemeDecorators(base *ui.Theme, decorate []func(*ui.Theme) *ui.Theme) *ui.Theme {
+	cur := base
+	for _, fn := range decorate {
+		if fn == nil {
+			continue
+		}
+		if next := fn(cur); next != nil {
+			cur = next
+		}
+	}
+	return cur
 }
 
-func copyThemeVisualKeepingExtensions(def, src *ui.Theme) ui.Theme {
-	th := *src
-	th.Dark = def.Dark
-	th.DisableAutoDimming = def.DisableAutoDimming
-	th.DisabledOpacity = def.DisabledOpacity
-	th.Background = def.Background
-	th.Surface = def.Surface
-	th.SurfaceHover = def.SurfaceHover
-	th.SurfacePressed = def.SurfacePressed
-	th.Border = def.Border
-	th.Text = def.Text
-	th.TextMuted = def.TextMuted
-	th.Accent = def.Accent
-	th.AccentHover = def.AccentHover
-	th.AccentPressed = def.AccentPressed
-	th.AccentText = def.AccentText
-	th.InactiveAccent = def.InactiveAccent
-	th.Danger = def.Danger
-	th.Warning = def.Warning
-	th.Success = def.Success
-	th.Selection = def.Selection
-	th.Focus = def.Focus
-	th.FocusRingWidth = def.FocusRingWidth
-	th.FocusRingOffset = def.FocusRingOffset
-	th.Scrollbar = def.Scrollbar
-	th.ScrollbarWidth = def.ScrollbarWidth
-	th.ScrollbarStyle = def.ScrollbarStyle
-	th.BorderStrong = def.BorderStrong
-	th.Inverse = def.Inverse
-	th.InverseText = def.InverseText
-	th.MenuHighlight = def.MenuHighlight
-	th.MenuHighlightText = def.MenuHighlightText
-	th.Radius = def.Radius
-	th.FontSize = def.FontSize
-	th.Font = def.Font
-	th.Spacing = def.Spacing
-	th.TooltipDelay = def.TooltipDelay
-	th.TooltipWarm = def.TooltipWarm
-	return th
-}
-
-// AttachWindowTheme 在当前窗口现有主题 pair 上附加 ThemeKey 扩展，
-// 保持 lt.Dark=false / dt.Dark=true 保护系统外观检测，并保留未接入 Plume 主题窗口的默认明暗配色。
-func AttachWindowTheme(decorate func(*ui.Theme) *ui.Theme) {
-	attachWindowThemes(safeCurrentContext(), decorate)
-}
-
-func attachWindowThemes(c *ui.Context, decorate func(*ui.Theme) *ui.Theme) {
-	if c == nil || decorate == nil {
+// bindNativeThemes 为不接入 Plume 色板的原生外观窗口一次性挂载 ThemeKey 扩展，
+// 直接基于 MyGo 原生浅/深主题副本构建并单次调用 c.SetThemes，保持 lt.Dark=false / dt.Dark=true 跟随系统外观。
+func bindNativeThemes(c *ui.Context, decorate []func(*ui.Theme) *ui.Theme) {
+	if c == nil {
 		return
 	}
-	cur := ui.Untrack(c.Theme)
-	if cur == nil {
-		cur = nativeLightTheme
-	}
-	lt := *cur
-	dt := *cur
-	if cur.Dark {
-		if matchesDefaultVisual(cur, nativeDarkTheme) {
-			lt = copyThemeVisualKeepingExtensions(nativeLightTheme, cur)
-		}
-	} else {
-		if matchesDefaultVisual(cur, nativeLightTheme) {
-			dt = copyThemeVisualKeepingExtensions(nativeDarkTheme, cur)
-		}
-	}
+	lt := *nativeLightTheme
+	dt := *nativeDarkTheme
 	lt.Dark = false
 	dt.Dark = true
-	c.SetThemes(decorate(&lt), decorate(&dt))
+	c.SetThemes(applyThemeDecorators(&lt, decorate), applyThemeDecorators(&dt, decorate))
 }
 
 type themeSyncKey struct {
@@ -212,11 +158,7 @@ type contextThemeSyncer struct {
 	darkBuf  [2]ui.Theme
 }
 
-func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string) {
-	cache.applyWith(c, p, uiFont, nil)
-}
-
-func (cache *contextThemeSyncer) applyWith(c *ui.Context, p Palette, uiFont string, decorate func(*ui.Theme) *ui.Theme) {
+func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string, decorate []func(*ui.Theme) *ui.Theme) {
 	if c == nil {
 		return
 	}
@@ -230,13 +172,14 @@ func (cache *contextThemeSyncer) applyWith(c *ui.Context, p Palette, uiFont stri
 	nextSlot := 1 - cache.slot
 	cache.lightBuf[nextSlot] = buildUIThemeFrom(cur, p, false, uiFont)
 	cache.darkBuf[nextSlot] = buildUIThemeFrom(cur, p, true, uiFont)
-	// 首帧或外部尚未附着 paletteKey 时执行 decorate；后续过渡帧已由 buildUIThemeFrom 继承 cur.extensions，避免重复拷贝 map。
-	if decorate != nil {
+	// 首帧或外部尚未附着 paletteKey 时一次性应用全部 ThemeKey 装饰器；
+	// 后续过渡帧已由 buildUIThemeFrom 继承 cur.extensions，避免重复拷贝 map。
+	if len(decorate) > 0 {
 		if _, hasPal := paletteKey.Lookup(cur); !wasValid || !hasPal {
-			if next := decorate(&cache.lightBuf[nextSlot]); next != nil {
+			if next := applyThemeDecorators(&cache.lightBuf[nextSlot], decorate); next != nil {
 				cache.lightBuf[nextSlot] = *next
 			}
-			if next := decorate(&cache.darkBuf[nextSlot]); next != nil {
+			if next := applyThemeDecorators(&cache.darkBuf[nextSlot], decorate); next != nil {
 				cache.darkBuf[nextSlot] = *next
 			}
 		}

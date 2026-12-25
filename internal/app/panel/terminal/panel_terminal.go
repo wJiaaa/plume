@@ -21,11 +21,6 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func (a *view) focusElementDeferred(ref *ui.Element) {
 	if ref == nil {
 		return
@@ -35,7 +30,7 @@ func (a *view) focusElementDeferred(ref *ui.Element) {
 			ref.Focus()
 		}
 	}
-	if c := currentUIContext(); c != nil {
+	if c := theme.TryCurrentUI(); c != nil {
 		c.Post(focus)
 		return
 	}

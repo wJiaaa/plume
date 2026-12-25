@@ -190,7 +190,7 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 	}
 	pal, paneSig := theme.Reader(), ps.PaneSignals()
 	win.WatchOverlaysDomainBridge()
-	overlay.PopoverHost(paneSig.PermOpen.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(paneSig.PermOpen.Get, func() {
 		c := ui.Current()
 		targetPane := ps.Pane
 		if targetPane == nil {

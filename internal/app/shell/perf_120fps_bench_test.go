@@ -400,7 +400,7 @@ func runHeavyHighResImagesScroll120(tb testing.TB) frameLatencyStats {
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
 		deadline := time.After(maxWait)
-		prevRev := h.app.Composer.Md.ImageRevision()
+		prevRev := h.app.Composer.MdCache.Revision()
 		prevLen := h.app.Composer.MediaBitmaps.Len()
 		stable := 0
 		for {
@@ -408,7 +408,7 @@ func runHeavyHighResImagesScroll120(tb testing.TB) frameLatencyStats {
 			case <-tick.C:
 				h.drain()
 				h.tester.Frame()
-				rev := h.app.Composer.Md.ImageRevision()
+				rev := h.app.Composer.MdCache.Revision()
 				curLen := h.app.Composer.MediaBitmaps.Len()
 				if rev == prevRev && curLen == prevLen && (rev > 0 || curLen > 0) {
 					stable++
@@ -444,7 +444,7 @@ func runHeavyHighResImagesScroll120(tb testing.TB) frameLatencyStats {
 		h.tester.Frame()
 	}
 	waitImagesSettled(2*time.Second, 5*time.Millisecond, 6)
-	mdImgRevBefore := h.app.Composer.Md.ImageRevision()
+	mdImgRevBefore := h.app.Composer.MdCache.Revision()
 	cacheLenBefore := h.app.Composer.MediaBitmaps.Len()
 
 	samples := make([]time.Duration, 0, 120)
@@ -470,7 +470,7 @@ func runHeavyHighResImagesScroll120(tb testing.TB) frameLatencyStats {
 	if movedSteps < 60 {
 		tb.Fatalf("多图滚屏空测告警：120 步仅有效移动 %d 步 (y=%.1f maxY=%.1f)", movedSteps, vp.ScrollState.Y(), vp.ScrollState.MaxY())
 	}
-	if revAfter := h.app.Composer.Md.ImageRevision(); revAfter != mdImgRevBefore {
+	if revAfter := h.app.Composer.MdCache.Revision(); revAfter != mdImgRevBefore {
 		tb.Fatalf("多图滚屏稳态不应发生 Markdown 图片缓存淘汰重解: beforeRev=%d afterRev=%d", mdImgRevBefore, revAfter)
 	}
 	if cacheLenAfter := h.app.Composer.MediaBitmaps.Len(); cacheLenAfter < cacheLenBefore {

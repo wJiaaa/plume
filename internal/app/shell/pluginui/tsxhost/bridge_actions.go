@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/app/shell/pluginui/tsxhost/embedded"
 )
 
 const (
@@ -414,7 +416,7 @@ func (b *pluginHostBridge) deliverToChatPane(
 	if b == nil || b.rec == nil || b.rec.closed.Load() {
 		return false, errors.New("tsx surface closed")
 	}
-	normScope, err := NormalizeChatPaneScopeKey(scopeKey)
+	normScope, err := embedded.NormalizeChatPaneScopeKey(scopeKey)
 	if err != nil {
 		return false, err
 	}

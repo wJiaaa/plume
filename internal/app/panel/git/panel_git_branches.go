@@ -562,7 +562,7 @@ func (a *view) buildGitCompareBranchPopovers(tabID int, st *TabState) {
 				return st.CompareBaseMenuOpen
 			}
 			return st.CompareHeadMenuOpen
-		}, overlay.PopoverHostOptions{}, func() {
+		}, func() {
 			anchor := st.CompareHeadAnchor
 			selected := st.CompareHead
 			if isBase {

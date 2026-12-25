@@ -175,15 +175,13 @@ func (st *State) renderCompactEnvRow(key string, ms *mountedSurface, actionID st
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.MinWidth(0)).Children(func() {
 				ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.DynamicOn(iconNameMemo.Get, func(iconName string) {
-						ui.Icon(icons.ByName(iconName)).Style(
-							s.Width(envCompactRowIcon), s.Height(envCompactRowIcon),
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								base := envRowIconColor(cur, rowFn().tone)
-								return s.Of(s.TextColor(base), s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
-							}),
-						)
-					})
+					ui.Icon(func() *ui.SVG { return icons.ByName(iconNameMemo.Get()) }).Style(
+						s.Width(envCompactRowIcon), s.Height(envCompactRowIcon),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							base := envRowIconColor(cur, rowFn().tone)
+							return s.Of(s.TextColor(base), s.GroupHover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
+						}),
+					)
 				})
 				ui.Text(titleFn).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),

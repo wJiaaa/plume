@@ -153,7 +153,7 @@ func TestPointerPreferenceMarkdownControlsAndLinks(t *testing.T) {
 		LoadImage:    func(string) (ui.ImageSource, error) { return bmp, nil },
 	}
 	tt := ui.NewTester(func() {
-		theme.BindPointerCursor(enabled)
+		theme.BindNative(theme.AttachPointerCursor(enabled))
 		markdown.View(src, opts)
 	}, 480, 420)
 	defer tt.Close()

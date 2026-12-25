@@ -185,7 +185,7 @@ func TestDispatchCardFourDestinationsPeersModelEffortAndOpenSessionJump(t *testi
 							ui.Text(lbl).Style(s.FontSize(theme.FontControl))
 						},
 					})
-					overlay.PopoverHost(popOpen3.Get, overlay.PopoverHostOptions{}, func() {
+					overlay.PopoverHost(popOpen3.Get, func() {
 						overlay.Popover(overlay.PopoverSpec{
 							Key:             opts.Key + "-pop",
 							Anchor:          popAnchor3,

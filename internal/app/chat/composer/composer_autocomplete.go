@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/commands/skills"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -114,8 +115,8 @@ func completionInsertReplacement(text string, endRune int, baseInsert string) st
 	return baseInsert
 }
 
-// applyCompletionInsert 替换补全区间：若被替换段之后紧跟空白字符则不重复追加空格，否则追加一个空格。
-func applyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
+// ApplyCompletionInsert 替换输入框中的补全区间：若被替换段之后紧跟空白字符则不重复追加空格，否则追加一个空格。
+func ApplyCompletionInsert(text string, startRune, endRune int, baseInsert string) (next string, cursorRunes int) {
 	rep := completionInsertReplacement(text, endRune, baseInsert)
 	return replaceRuneRange(text, startRune, endRune, rep)
 }
@@ -401,6 +402,6 @@ func discoverManagedSkills(mgr *skills.SkillManager, cwd, dataDir string) []stat
 }
 func scrollAutocompleteActiveIntoViewFor(ac *state.ComposerAutocompleteState) {
 	scroll := ac.EnsureScroll()
-	viewH := cmp.Or(ac.MenuViewH, kit.CommandMenuMaxHeight-kit.CommandMenuPadY*2)
-	scroll.ScrollTo(0, kit.CommandMenuActiveScrollY(ac.SlashCommandMenuItems(nil), ac.Active, false, false, "", viewH, scroll.Y()))
+	viewH := cmp.Or(ac.MenuViewH, overlay.CommandMenuMaxHeight-overlay.CommandMenuPadY*2)
+	scroll.ScrollTo(0, overlay.CommandMenuActiveScrollY(len(ac.Items), ac.Active, viewH, scroll.Y()))
 }

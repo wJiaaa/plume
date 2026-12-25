@@ -49,7 +49,7 @@ func (c *Controller) handlePanelTabScrollInput(ev ui.ScrollEvent, reduced bool) 
 		return false
 	}
 	now := time.Now()
-	if uiCtx := currentUIContext(); uiCtx != nil {
+	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 		now = uiCtx.Now()
 	}
 	if !c.header.LastWheelAt.IsZero() && now.Sub(c.header.LastWheelAt) > panelTabNativeWheelSpan {
@@ -239,13 +239,10 @@ func (c *Controller) buildPanelTabChip(
 	tabCtxMenu *overlay.PointMenuController[int],
 ) {
 	controlCursor := theme.ControlCursor()
-	uiCtx := currentUIContext()
+	uiCtx := ui.Current()
 	pal := theme.Reader()
 	msgsFn := func() locales.Messages {
-		if uiCtx != nil {
-			return locales.In(uiCtx.Locale())
-		}
-		return locales.In("")
+		return locales.In(uiCtx.Locale())
 	}
 	labelFn := func() string {
 		_ = c.app.Signals.Watch(kit.DomainPanel)

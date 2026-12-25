@@ -34,7 +34,6 @@ type selQuoteGeom struct {
 	canQuote              bool
 	readyAt               time.Time
 	side                  ui.Side
-	placement             overlay.PopoverPlacement
 	anchorWinX, top, h    float32
 	quote, from, pluginID string
 }
@@ -225,9 +224,9 @@ func (a *view) buildSelectionQuoteHostCore(
 		}
 		visTop := max(viewTop, listRect.Y)
 		visBot := max(visTop+1, min(viewBot, listRect.Y+listRect.H))
-		placement, side := overlay.PlacementTop, ui.SideTop
+		side := ui.SideTop
 		if visTop-selectionQuoteGap-30 < listRect.Y && visBot+selectionQuoteGap+30 <= listRect.Y+listRect.H {
-			placement, side = overlay.PlacementBottom, ui.SideBottom
+			side = ui.SideBottom
 		}
 		anchorWinX, halfW := listRect.X+q.AnchorLocalX, q.CardWidth/2
 		if halfW <= 0 {
@@ -259,7 +258,7 @@ func (a *view) buildSelectionQuoteHostCore(
 			pSig += "|" + it.Key + ":" + it.Label
 		}
 		q.LastQuote = selQuote
-		return selQuoteGeom{true, canQuote, time.Time{}, side, placement, anchorWinX, visTop, visBot - visTop, selQuote, from, pSig}
+		return selQuoteGeom{true, canQuote, time.Time{}, side, anchorWinX, visTop, visBot - visTop, selQuote, from, pSig}
 	})
 	var readyCancel func()
 	stopReady := func() {
@@ -284,12 +283,11 @@ func (a *view) buildSelectionQuoteHostCore(
 		visible   bool
 		canQuote  bool
 		side      ui.Side
-		placement overlay.PopoverPlacement
 		pluginSig string
 	}
 	mountMemo := ui.NewMemo(func() barMountKey {
 		g := geomMemo.Get()
-		return barMountKey{g.visible, g.canQuote, g.side, g.placement, g.pluginID}
+		return barMountKey{g.visible, g.canQuote, g.side, g.pluginID}
 	})
 	ui.DynamicOn(mountMemo.Get, func(mk barMountKey) {
 		if !mk.visible {
@@ -309,54 +307,52 @@ func (a *view) buildSelectionQuoteHostCore(
 				s.Height(func() s.Length { return s.Px(max(float32(1), geomMemo.Get().h)) }),
 			).IgnoreInput(true)
 			ui.AttachTo(target, ui.Placement{Side: mk.side, Align: s.Center, Offset: selectionQuoteGap, EdgeMargin: overlay.PopoverEdgeMargin}, func(panel ui.Element) {
-				motionWrap := theme.ApplyMotion(
-					ui.Box().Key(paneScopedKey(cp, "selection-quote-motion")).Style(s.Overflow(s.Visible)),
-					overlay.PopoverMotion(mk.placement),
+				panel.Key(paneScopedKey(cp, "selection-quote-layer")).Style(
+					s.Overflow(s.Visible),
+					overlay.PopoverMotionAttr(overlay.MotionStandard),
 				)
-				motionWrap.Children(func() {
-					card := ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
-						s.Align(s.Center), s.BorderWidth(1), s.Overflow(s.Clip),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
-						}),
-					).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
-					card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
-					if onCardScroll != nil {
-						// 因为选区浮条挂在独立 Overlay 层，不在列表父子链中，所以手动透传竖向滚轮以免阻断双指滚动。
-						card.OnScroll(onCardScroll)
+				card := ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
+					s.Align(s.Center), s.BorderWidth(1), s.Overflow(s.Clip),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RBtn), s.Background(cur.Float), s.BorderColor(cur.LineFloat), theme.PopoverShadowAttr(cur.DarkMix))
+					}),
+				).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
+				card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
+				if onCardScroll != nil {
+					// 因为选区浮条挂在独立 Overlay 层，不在列表父子链中，所以手动透传竖向滚轮以免阻断双指滚动。
+					card.OnScroll(onCardScroll)
+				}
+				card.OverlayShortcut(0, ui.KeyEscape, dismiss)
+				ui.AfterFrame(func() {
+					if card.Valid() {
+						if r := card.Bounds(); r.W > 0 {
+							q.CardWidth = r.W
+						}
 					}
-					card.OverlayShortcut(0, ui.KeyEscape, dismiss)
-					ui.AfterFrame(func() {
-						if card.Valid() {
-							if r := card.Bounds(); r.W > 0 {
-								q.CardWidth = r.W
+				})
+				card.Children(func() {
+					needSep := false
+					if mk.canQuote {
+						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", func() {
+							g := geomMemo.Peek()
+							a.addQuoteForPane(cp, g.quote, g.from)
+							dismiss()
+						})
+						needSep = true
+					}
+					for _, item := range pluginActions {
+						act := item
+						if needSep {
+							ui.Box().Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
+						}
+						needSep = true
+						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, func() {
+							if act.OnClick != nil {
+								act.OnClick()
 							}
-						}
-					})
-					card.Children(func() {
-						needSep := false
-						if mk.canQuote {
-							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", func() {
-								g := geomMemo.Peek()
-								a.addQuoteForPane(cp, g.quote, g.from)
-								dismiss()
-							})
-							needSep = true
-						}
-						for _, item := range pluginActions {
-							act := item
-							if needSep {
-								ui.Box().Style(s.Width(1), s.Height(16), s.Background(s.Palette.Border))
-							}
-							needSep = true
-							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, func() {
-								if act.OnClick != nil {
-									act.OnClick()
-								}
-								dismiss()
-							})
-						}
-					})
+							dismiss()
+						})
+					}
 				})
 			})
 		})

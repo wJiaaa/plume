@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 // Open 按 OpenRequest 统一执行单实例复用、多实例新建、开始页原地替换、叶子初始化、显隐切换与单点落盘。
@@ -324,7 +325,7 @@ func (c *Controller) Close(tabID int, force bool) bool {
 			activeKey:  panelHeaderSlotKey{id: ref.ID, kind: ref.Kind},
 			showPopout: ref.Kind != string(state.PanelStart),
 		}
-		if uiCtx := currentUIContext(); uiCtx != nil {
+		if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 			ghost.cancelFlush = uiCtx.After(480*time.Millisecond, c.flushClosingGhost)
 		}
 		c.closingGhost = ghost

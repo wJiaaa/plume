@@ -71,12 +71,8 @@ func (a *view) resolvedWindowPaletteAndFont() (theme.Palette, string) {
 	return out, t.UIFont
 }
 
-// windowPaletteReader 为独立弹出窗口构造响应式主题读取器，自动同步原生 ui.Theme 与 UI 字体栈。
+// windowPaletteReader 为独立弹出窗口构造响应式主题读取器，供 BindPopoutWindowAppearance 一次性同步原生 ui.Theme 与字体栈。
 func (a *view) windowPaletteReader() ui.Reader[theme.Palette] {
-	theme.BindPointerCursor(ui.NewMemo(func() bool {
-		a.app.Signals.Watch(kit.DomainSettings)
-		return a.app.Prefs.UsePointerCursorEnabled()
-	}))
 	if a.host.ResolvedDarkTarget == nil && a.host.ResolvedThemePalette != nil {
 		return ui.NewMemo(func() theme.Palette {
 			a.app.Signals.Watch(kit.DomainTheme)

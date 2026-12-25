@@ -340,11 +340,7 @@ func (h *Host) ResolveSpawnThinking(sessionID, modelID string) viewsspawn.ModelT
 		DefaultModelName: cmp.Or(strings.TrimSpace(m.Name), strings.TrimSpace(m.ModelID), strings.TrimSpace(m.Id)),
 	}
 	if m.SupportsThinking {
-		lang := ""
-		if c := currentUIContext(); c != nil {
-			lang = ui.Untrack(c.Locale)
-		}
-		msg := locales.In(lang)
+		msg := locales.In(ui.Untrack(ui.Current().Locale))
 		for _, opt := range kit.ThinkingOptionsForModel(true, m.ThinkingOptions) {
 			isDef := slices.ContainsFunc(m.ThinkingOptions, func(x llm.ThinkingOption) bool {
 				return x.ID == opt.Value && x.IsDefault
@@ -551,13 +547,4 @@ func (h *Host) NewSubagentsViewDeps(v pluginsurface.View, onChildOverlayChange f
 		ChildLiveMeta:        h.SubagentChildLiveMeta,
 		OnChildOverlayChange: onChildOverlayChange,
 	}
-}
-
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
 }

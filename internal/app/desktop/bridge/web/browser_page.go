@@ -17,6 +17,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state/extensions/browserdata"
 )
 
 const (
@@ -81,13 +83,11 @@ func newBrowserPage(
 	if isBlankOrUncommittedURL(initURL) {
 		initURL = ""
 	}
-	bp := &browserPage{
-		driver: driver, svc: svc, binding: normBind, wv: wv, stopCh: make(chan struct{}),
-	}
+	bp := &browserPage{driver: driver, svc: svc, binding: normBind, wv: wv, stopCh: make(chan struct{})}
 	bp.st.Store(&browserPageState{
 		sessionID: normBind.SessionID, policyOpts: polOpts, lastURL: initURL, lastTitle: lastTitle,
 		agentMode: fromAgent, mountSeq: normBind.MountSeq,
-		viewport: NormalizeViewport(ViewportSpec{}), lastAppliedZoom: 1.0,
+		viewport: browserdata.NormalizeViewport(ViewportSpec{}), lastAppliedZoom: 1.0,
 	})
 	return bp
 }

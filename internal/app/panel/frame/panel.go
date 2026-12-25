@@ -246,15 +246,12 @@ func (c *Controller) buildPanelResizer(
 	widthSig *ui.Signal[float32],
 	activeSig *ui.Signal[bool],
 ) ui.Element {
-	liveWinW := func() float32 { return winW }
-	if uiCtx := currentUIContext(); uiCtx != nil {
-		winSizeSig := uiCtx.Size()
-		liveWinW = func() float32 {
-			if w := winSizeSig.Get().Width; w > 0 {
-				return w
-			}
-			return winW
+	winSizeSig := ui.Current().Size()
+	liveWinW := func() float32 {
+		if w := winSizeSig.Get().Width; w > 0 {
+			return w
 		}
+		return winW
 	}
 	liveSideW := func(ww float32) float32 {
 		if !c.app.SidebarOpen || (ww > 0 && ww < kit.CompactWindowWidth) {

@@ -325,7 +325,7 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 			}
 			return sent || drafted
 		}
-		if currentUIContext() == nil && a.RT != nil && a.RT.HasDispatch() {
+		if theme.TryCurrentUI() == nil && a.RT != nil && a.RT.HasDispatch() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			ok := false
@@ -435,7 +435,7 @@ func buildTSXTerminalTheme(r ui.Reader[theme.Palette], customJSON string) *termi
 	} else {
 		cur = theme.Peek()
 	}
-	c := pluginui.ApplyTSXTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
+	c := theme.ApplyTerminalThemeJSON(theme.ResolveTerminalColors(cur), customJSON)
 	return &terminal.Theme{
 		Background: c.Background,
 		Foreground: c.Foreground,

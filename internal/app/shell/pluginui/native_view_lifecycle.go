@@ -13,6 +13,8 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 const maxPendingNativeEvents = 64
@@ -611,11 +613,6 @@ func (m *Manager) teardownNativeViewInstance(inst *nativeViewInstance, reason st
 	}
 }
 
-func safeCurrentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 // syncNativeViewSignals 在复入挂载时同步更新原生视图单轨尺寸/显隐信号；
 // 位于 UI 构建期内时通过 c.Post 延迟写入，严格避免触发 MyGo OwnedWrites。
 func syncNativeViewSignals(wSig, hSig *ui.Signal[float32], sSig *ui.Signal[bool], w, h float32, shown bool) {
@@ -636,7 +633,7 @@ func syncNativeViewSignals(wSig, hSig *ui.Signal[float32], sSig *ui.Signal[bool]
 			sSig.Set(shown)
 		}
 	}
-	if uiCtx := safeCurrentUIContext(); uiCtx != nil {
+	if uiCtx := theme.TryCurrentUI(); uiCtx != nil {
 		uiCtx.Post(apply)
 		return
 	}

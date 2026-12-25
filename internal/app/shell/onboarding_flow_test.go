@@ -15,7 +15,6 @@ import (
 
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskonboarding "plume/internal/app/desktop/onboarding"
-	"plume/internal/ui/engines/backdrop/liquidglass"
 )
 
 func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
@@ -119,7 +118,7 @@ func TestGenerateOnboardingVisualSheet(t *testing.T) {
 			// 3. 深色亮蓝 ✓ 确认态
 			h.app.Prefs.Theme = string(mygo.ThemeDark)
 			h.tester.SetDark(true)
-			h.app.onboarding.Slide.Phase = liquidglass.SlideSuccess
+			h.app.onboarding.Slide.Phase = deskonboarding.SlideSuccess
 			h.app.onboarding.Slide.PhaseStart = h.now()
 			h.app.onboarding.Slide.Pos.X = 288
 			h.app.onboarding.Slide.Press.X = 1

@@ -20,12 +20,11 @@ func TestSpawnSessionAndHandOffModelOverrideFlow(t *testing.T) {
 	var launches []pluginapi.SubsessionLaunchRequest
 	offerReady := make(chan PendingOffer, 2)
 
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		withOfferPendingHook(func(o PendingOffer) {
+	srv, _ := newTestServer(t, func(s *spawnService) {
+		s.onOfferPending = func(o PendingOffer) {
 			offerReady <- o
-		}),
-	)
+		}
+	})
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithSessionID("sess-origin"),

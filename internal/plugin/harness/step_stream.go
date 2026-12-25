@@ -222,7 +222,7 @@ func (h *DefaultHarness) recordStepSpend(
 		modelID = strings.TrimSpace(fallbackModel)
 	}
 	effPricing := agent.ResolveEffectivePricing(provider, modelID, pricing)
-	cost, priced := agent.ComputeSpendCost(u, effPricing)
+	cost, priced := compaction.ComputeSpendCost(u, effPricing)
 	tmp := session.SpendRecord{
 		SessionID: sessionID, Provider: provider, Model: modelID,
 		Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite,

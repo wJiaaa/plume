@@ -118,7 +118,7 @@ func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (C
 		needsIO = true
 	}
 	if strings.Contains(raw, "@session:") {
-		for _, sid := range ExtractSessionMentionIDs(raw) {
+		for _, sid := range kit.ExtractSessionMentionIDs(raw) {
 			if sid == snap.sessionID {
 				continue
 			}
@@ -476,12 +476,6 @@ func (a *view) executeBuiltinManage(rest string, setText func(string)) bool {
 		a.host.OpenCommandsSettings()
 	}
 	return true
-}
-
-// ExtractSessionMentionIDs 单遍扫描原始输入并提取去重后的 @session:<id> 目标会话 ID，
-// 严格跳过围栏代码块（``` / ~~~）、行内代码（`...`）与反斜杠转义（\@session:）。
-func ExtractSessionMentionIDs(raw string) []string {
-	return kit.ExtractSessionMentionIDs(raw)
 }
 
 func sanitizeAttrValue(raw string) string {

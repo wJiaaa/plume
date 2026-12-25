@@ -14,7 +14,6 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	chatcomposer "plume/internal/app/chat/composer"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -461,7 +460,7 @@ func (t *Controller) GrantPeerSessionsOnUI(sessionID string, targetIDs []string)
 
 // GrantPeerSessionsFromRaw 须在 UI 主线程调用：从人类原始输入中提取单遍 @session:<id> 并登记单跳 PeerGrants。
 func (t *Controller) GrantPeerSessionsFromRaw(sessionID, raw string) {
-	if ids := chatcomposer.ExtractSessionMentionIDs(raw); len(ids) > 0 {
+	if ids := kit.ExtractSessionMentionIDs(raw); len(ids) > 0 {
 		t.GrantPeerSessionsOnUI(sessionID, ids)
 	}
 }

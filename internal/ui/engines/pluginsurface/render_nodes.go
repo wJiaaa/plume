@@ -4,8 +4,6 @@ package pluginsurface
 import (
 	"fmt"
 	"math"
-	"reflect"
-	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -61,8 +59,9 @@ type nodeRenderMode struct {
 }
 
 type keyedNode struct {
-	key  string
-	node uischema.Node
+	key     string
+	isFirst bool
+	node    uischema.Node
 }
 
 func nodeStructuralKey(n uischema.Node, pos int) string {
@@ -109,56 +108,22 @@ func buildKeyedNodes(nodes []uischema.Node) []keyedNode {
 		if counts[base] > 1 {
 			key = fmt.Sprintf("%s#%d", base, counts[base])
 		}
-		out[i] = keyedNode{key: key, node: n}
+		out[i] = keyedNode{key: key, isFirst: i == 0, node: n}
 	}
 	return out
 }
 
-func keyedNodesEqual(a, b []keyedNode) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].key != b[i].key || !reflect.DeepEqual(a[i].node, b[i].node) {
-			return false
-		}
-	}
-	return true
-}
-
-func findKeyedNode(list []keyedNode, key string) (uischema.Node, bool) {
-	for i := range list {
-		if list[i].key == key {
-			return list[i].node, true
-		}
-	}
-	return uischema.Node{}, false
-}
-
 func forKeyedNodes(nodesFn func() []uischema.Node, render func(nk string, initNode uischema.Node, nodeFn func() uischema.Node, isFirst func() bool)) {
-	nodeList := ui.NewMemoFunc(func() []keyedNode {
+	ui.ForStore(func() []keyedNode {
 		return buildKeyedNodes(nodesFn())
-	}, keyedNodesEqual)
-	keysMemo := ui.NewMemoFunc(func() []string {
-		return keyedNodeKeys(nodeList.Get())
-	}, slices.Equal)
-
-	ui.For(keysMemo, func(k string) string { return k }, func(nk string) {
-		initNode, ok := findKeyedNode(nodeList.Peek(), nk)
-		if !ok {
-			return
-		}
-		nodeMemo := ui.NewMemoFunc(func() uischema.Node {
-			if cur, found := findKeyedNode(nodeList.Get(), nk); found {
-				return cur
-			}
-			return initNode
-		}, func(a, b uischema.Node) bool { return reflect.DeepEqual(a, b) })
-		isFirst := func() bool {
-			ks := keysMemo.Get()
-			return len(ks) > 0 && ks[0] == nk
-		}
-		render(nk, initNode, nodeMemo.Get, isFirst)
+	}, func(kn keyedNode) string { return kn.key }, func(item *ui.Store[keyedNode]) {
+		init := item.Peek()
+		render(
+			init.key,
+			init.node,
+			func() uischema.Node { return item.Get().node },
+			func() bool { return item.Get().isFirst },
+		)
 	})
 }
 
@@ -385,14 +350,17 @@ func (st *State) renderCalloutNodeReactive(key string, ms *mountedSurface, nodeF
 			accent, _, _ := calloutColors(cur, nodeFn().EffectiveTone())
 			return accent
 		})
-		ui.DynamicOn(iconMemo.Get, func(iconName string) {
-			if iconName != "" {
-				ui.Icon(icons.ByName(iconName)).Style(
-					s.Width(14), s.Height(14), s.Margin(2, 0, 0, 0), s.NoShrink(true),
-					s.TextColor(accentFn),
-				)
-				return
-			}
+		ui.Show(func() bool { return iconMemo.Get() != "" }, func() {
+			ui.Icon(func() *ui.SVG {
+				if name := iconMemo.Get(); name != "" {
+					return icons.ByName(name)
+				}
+				return nil
+			}).Style(
+				s.Width(14), s.Height(14), s.Margin(2, 0, 0, 0), s.NoShrink(true),
+				s.TextColor(accentFn),
+			)
+		}, func() {
 			ui.Box().Style(
 				s.Width(6), s.Height(6), s.Radius(3), s.Margin(5, 0, 0, 0), s.NoShrink(true),
 				s.Background(accentFn),

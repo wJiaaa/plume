@@ -294,7 +294,7 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 		_ = ss.AlwaysAllowRev.Get()
 		return len(a.alwaysAllowGrants())
 	}
-	table.ReactiveSettingRowWithIcon(icons.Lock, m.SettingsAlwaysAllowTitle, func() string {
+	table.SettingRow(icons.Lock, m.SettingsAlwaysAllowTitle, func() string {
 		if n := count(); n > 0 {
 			return m.SettingsAlwaysAllowCount(n)
 		}
@@ -418,8 +418,8 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 							InputKey:    "always-allow-search-input",
 							ClearKey:    "always-allow-search-clear",
 							Query:       query,
-							Label:       m.SettingsAlwaysAllowSearch(),
-							Placeholder: m.SettingsAlwaysAllowSearch(),
+							Label:       m.SettingsAlwaysAllowSearch,
+							Placeholder: m.SettingsAlwaysAllowSearch,
 							ClearLabel:  m.CommonClearSearch,
 						})
 					})

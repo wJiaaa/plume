@@ -27,7 +27,7 @@ const (
 // ToolbarSpec 描述 34px 固定 Diff 工具栏的参数与回调。
 type ToolbarSpec struct {
 	Key            string
-	FileCountText  string
+	FileCountText  func() string
 	TotalAdded     int
 	TotalRemoved   int
 	AnyExpanded    bool
@@ -35,11 +35,11 @@ type ToolbarSpec struct {
 	Split          func() bool // 分栏态读取器（nil 默认 false；供外层同步更新 SegmentedOptions）
 	Wrap           bool
 	Reduced        bool
-	ExpandAllTip   string
-	CollapseAllTip string
-	UnifiedLabel   string
-	SplitLabel     string
-	WrapTip        string
+	ExpandAllTip   func() string
+	CollapseAllTip func() string
+	UnifiedLabel   func() string
+	SplitLabel     func() string
+	WrapTip        func() string
 	OnToggleAll    func()
 	OnSplitChange  func(split bool)
 	OnWrapToggle   func()
@@ -60,8 +60,8 @@ type FileItemSpec struct {
 	Open         bool
 	Indent       float32
 	ShowDir      bool
-	CopyTip      string
-	CopiedTip    string
+	CopyTip      func() string
+	CopiedTip    func() string
 	OnToggle     func()
 	OnCopy       func(path string)
 	OnRightClick func(x, y float32)
@@ -123,13 +123,18 @@ func Toolbar(spec ToolbarSpec) {
 		s.BorderWidth(0, 0, 1, 0),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Of(s.Background(cur.Shell), s.BorderColor(cur.LineSoft)) }),
 	).Children(func() {
-		ui.Text(spec.FileCountText).Style(
+		countStyle := s.Of(
 			s.FontSize(12),
 			s.FontFeatures("tnum"),
 			s.TextColor(s.Palette.TextMuted),
 			s.SingleLine(true),
 			s.NoShrink(true),
 		)
+		if spec.FileCountText != nil {
+			ui.Text(spec.FileCountText).Style(countStyle)
+		} else {
+			ui.Text("").Style(countStyle)
+		}
 		StatRow(spec.TotalAdded, spec.TotalRemoved, false)
 
 		ui.Spacer().Style(s.MinWidth(4))
@@ -144,8 +149,8 @@ func Toolbar(spec ToolbarSpec) {
 			action.IconButton(action.IconSpec{
 				Key:        spec.Key + "-toggle-all",
 				Icon:       toggleIcon,
-				Label:      func() string { return toggleTip },
-				Tooltip:    func() string { return toggleTip },
+				Label:      toggleTip,
+				Tooltip:    toggleTip,
 				Size:       22,
 				IconSize:   13,
 				Radius:     initP.RBtn,
@@ -183,15 +188,15 @@ func Toolbar(spec ToolbarSpec) {
 				}
 				opts := []form.SegmentedOption{
 					{
-						Label:    func() string { return spec.UnifiedLabel },
-						Tooltip:  func() string { return spec.UnifiedLabel },
+						Label:    spec.UnifiedLabel,
+						Tooltip:  spec.UnifiedLabel,
 						Icon:     icons.Rows3,
 						IconSize: 12.5,
 						IconOnly: true,
 					},
 					{
-						Label:    func() string { return spec.SplitLabel },
-						Tooltip:  func() string { return spec.SplitLabel },
+						Label:    spec.SplitLabel,
+						Tooltip:  spec.SplitLabel,
 						Icon:     icons.Columns,
 						IconSize: 12.5,
 						IconOnly: true,
@@ -207,8 +212,8 @@ func Toolbar(spec ToolbarSpec) {
 			action.IconButton(action.IconSpec{
 				Key:        spec.Key + "-wrap",
 				Icon:       icons.WrapText,
-				Label:      func() string { return spec.WrapTip },
-				Tooltip:    func() string { return spec.WrapTip },
+				Label:      spec.WrapTip,
+				Tooltip:    spec.WrapTip,
 				Size:       22,
 				IconSize:   13,
 				Radius:     initP.RBtn,
@@ -365,15 +370,16 @@ func FileItem(spec FileItemSpec) {
 					ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 						if spec.OnCopy != nil {
 							action.CopyButton(action.CopySpec{
-								Key:      spec.Key + "-cp",
-								Label:    spec.CopyTip,
-								Tooltip:  spec.CopyTip,
-								Text:     func() string { return spec.Path },
-								Copied:   copied,
-								Size:     22,
-								IconSize: 12,
-								Radius:   r.Peek().RBtn,
-								OnWrite:  spec.OnCopy,
+								Key:           spec.Key + "-cp",
+								Label:         spec.CopyTip,
+								Tooltip:       spec.CopyTip,
+								CopiedTooltip: spec.CopiedTip,
+								Text:          func() string { return spec.Path },
+								Copied:        copied,
+								Size:          22,
+								IconSize:      12,
+								Radius:        r.Peek().RBtn,
+								OnWrite:       spec.OnCopy,
 							})
 						}
 						if spec.ExtraActions != nil {

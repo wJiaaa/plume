@@ -118,7 +118,6 @@ var (
 	isAlnum            = syntax.IsAlnum
 	completeStreamTail = tail.CompleteStreamTail
 	codeStart          = spans.CodeStart
-	itoa               = spans.Itoa
 	imagesOnly         = spans.ImagesOnly
 	stripEmoji         = spans.StripEmoji
 	appendCodeSpan     = spans.AppendCodeSpan

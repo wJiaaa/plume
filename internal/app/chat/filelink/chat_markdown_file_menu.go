@@ -385,20 +385,19 @@ func BindMarkdownFileChoiceMenu(link ui.Element, getChoices func() []markdown.Fi
 		}
 	})
 	overlay.Popover(overlay.PopoverSpec{
-		Key:         "md-file-choice-pop",
-		Open:        openSig.Get,
-		Anchor:      link,
-		Placement:   overlay.PlacementBottom,
-		Align:       overlay.AlignStart,
-		WidthMode:   overlay.WidthClamp,
-		MinWidth:    overlay.PopoverWidthCompact,
-		MaxWidth:    360,
-		MaxHeight:   overlay.PopoverMaxHeight,
-		Surface:     overlay.SurfaceMenu,
-		ClosePolicy: overlay.CloseOnSelect,
-		Role:        ui.RoleMenu,
-		Label:       locales.MdFileCandidatesTitle,
-		OnClose:     closeMenu,
+		Key:       "md-file-choice-pop",
+		Open:      openSig.Get,
+		Anchor:    link,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		WidthMode: overlay.WidthClamp,
+		MinWidth:  overlay.PopoverWidthCompact,
+		MaxWidth:  360,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleMenu,
+		Label:     locales.MdFileCandidatesTitle,
+		OnClose:   closeMenu,
 		Body: func(ui.Element) {
 			if getChoices == nil {
 				return

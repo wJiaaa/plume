@@ -123,7 +123,11 @@ func (s *Service) buildAnnotatePhase(palReader ui.Reader[theme.Palette], locFn f
 				return st.Of(st.Left(selR.X), st.Top(selR.Y), st.Width(selR.W), st.Height(selR.H))
 			}),
 		).Children(func() {
-			eng.BuildCanvasWithOptions("shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, initM.AnnotateTextPlaceholder(), eng.CanvasOptions{
+			placeholderFn := locales.AnnotateTextPlaceholder
+			if locFn != nil {
+				placeholderFn = func() string { return locales.In(locFn()).AnnotateTextPlaceholder() }
+			}
+			eng.BuildCanvasWithOptions("shot-ann-canvas", sess.fullBmp, sess.doc, &sess.canvas, placeholderFn, eng.CanvasOptions{
 				SrcImg: sess.res.Image,
 				Viewport: func() eng.ViewportMapping {
 					bounds := ui.Untrack(resolveBounds)

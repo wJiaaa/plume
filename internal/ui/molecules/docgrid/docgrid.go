@@ -131,7 +131,7 @@ var (
 	dgFooterBadgeStyle = s.Of(s.FontSize(11), s.SingleLine(true), s.NoShrink(true))
 )
 
-// Build 渲染完整的只读数据网格：表切换标签栏 + 双向虚拟化网格（layout.NativeScroll + ui.For 窗口切片）+ 底部统计条。
+// Build 渲染完整的只读数据网格：表切换标签栏 + 双向虚拟化网格（横向滚动 + 原生 ui.List 纵向虚拟化）+ 底部统计条。
 func Build(st *State, spec Spec) {
 	r := theme.Reader()
 	if st == nil {

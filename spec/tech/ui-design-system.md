@@ -15,7 +15,7 @@
 
 - **可点击交互控件**：一切新增可点击块、按钮、菜单项、芯片与交互行必须优先组合 `atoms/primitive.ClickableBox`（13 `BoxTone` × 8 `RadiusToken`）+ `primitive.Text`（单行截断/安全扫光）+ `atoms/action.AnimatedIconGroup`（或既有 `atoms/action.Button` / `IconButton` / `Chip`），严禁重复手写 `ui.ButtonBase` 五态变色。
 - **容器与表面**：优先使用 `primitive.Surface` / `BackdropBlur`；边缘渐隐使用 `atoms/edgefade` 纯 GPU Kage `ColorEffect`（零 `ClipMask`）。
-- **锚定浮层与菜单**：上下拉、右键菜单、命令补全及内嵌于模态窗的浮层一律复用 `molecules/overlay.Popover` 三层零 `ClipMask` 底座。
+- **锚定浮层与菜单**：上下拉、右键菜单、命令补全及内嵌于模态窗的浮层一律复用 `molecules/overlay.Popover` 两层零 `ClipMask` 底座（`panel` 承定位/列约束/入退场 + `card` 承圆角/裁切/描边/阴影）。
 - **对话式输入框**：主对话、群聊与插件页的输入框统一组合 `engines/richinput/composer`（卡片、@ 候选、工具栏插槽与发送/停止键），严禁在视图里再手写 TextArea + 发送键；插件原生视图常用组件速查见 `internal/ui/README.md` 第四节。
 - **表单与滚动**：表单校验统一走 `molecules/form.Field` 内联展示；滚动容器统一走 `atoms/layout.NativeScroll` 及 `AttachNativeListPhysics` / `AttachNativeHorizontalPhysics`；**对话流卡片内严禁嵌套独立滚动条**。
 

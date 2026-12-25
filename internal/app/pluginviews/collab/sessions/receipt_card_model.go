@@ -433,11 +433,6 @@ func firstNonEmptyLine(raw string) string {
 	return ""
 }
 
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func isEnglishLocale(c *ui.Context) bool {
 	if c != nil {
 		if loc := strings.TrimSpace(c.Locale()); loc != "" {

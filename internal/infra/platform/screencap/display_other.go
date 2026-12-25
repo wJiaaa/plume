@@ -4,6 +4,7 @@
 // （Windows 等平台由 screenhost 通过 mygo.Screen.CursorScreenPoint 获取已向下取整的逻辑光标坐标）。
 package screencap
 
-func unroundedMouseLocation() (float64, float64, bool) {
+// UnroundedMouseLocation 在非 macOS 平台上返回零值与 false。
+func UnroundedMouseLocation() (x, y float64, ok bool) {
 	return 0, 0, false
 }

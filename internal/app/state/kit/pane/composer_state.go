@@ -64,7 +64,7 @@ type ComposerUIState struct {
 	PlaceholderOverride string
 }
 
-// InitDefaults 原地初始化窗格级输入框状态的默认历史与补全游标，避免拷贝内嵌 markdown.Options 中的同步原语。
+// InitDefaults 原地初始化窗格级输入框状态的默认历史与补全游标，避免拷贝内嵌 PaneMarkdownState 中的图片缓存同步原语。
 func (s *ComposerUIState) InitDefaults() {
 	if s == nil {
 		return
@@ -114,7 +114,7 @@ func NewComposerUIState() *ComposerUIState {
 }
 
 // CopyInteractiveStateFrom 将另一窗格的交互草稿、历史游标、补全态与占位符复制到当前窗格，
-// 刻意跳过含同步原语的 PaneMarkdownState 以避免复制锁状态。
+// 刻意跳过含图片缓存同步原语的 PaneMarkdownState 以避免复制锁状态。
 func (s *ComposerUIState) CopyInteractiveStateFrom(src *ComposerUIState) {
 	if s == nil || src == nil || s == src {
 		return
@@ -125,7 +125,7 @@ func (s *ComposerUIState) CopyInteractiveStateFrom(src *ComposerUIState) {
 	s.PlaceholderOverride = src.PlaceholderOverride
 }
 
-// SwapInteractiveState 原地互换两个窗格的交互草稿、历史游标、补全态与占位符，不触碰含锁的 Markdown 选项缓存。
+// SwapInteractiveState 原地互换两个窗格的交互草稿、历史游标、补全态与占位符，不触碰含图片缓存锁的 PaneMarkdownState。
 func SwapInteractiveState(a, b *ComposerUIState) {
 	if a == nil || b == nil || a == b {
 		return
@@ -519,8 +519,8 @@ func (ac *ComposerAutocompleteState) SlashCommandMenuItems(keyFn func(id string)
 			key = keyFn(it.Id)
 		}
 		out[i] = kit.CommandMenuItem{
-			Key: key, GroupKey: it.GroupKey, Group: it.Group, Prefix: "/",
-			Name: strings.TrimPrefix(it.Title, "/"), Title: it.Title, ArgHint: it.ArgHint,
+			Key: key, Prefix: "/",
+			Name: strings.TrimPrefix(it.Title, "/"), Title: it.Title,
 			Description: it.Subtitle, Source: it.Badge, Icon: it.Icon,
 		}
 	}

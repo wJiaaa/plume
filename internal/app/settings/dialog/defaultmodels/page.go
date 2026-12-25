@@ -48,12 +48,12 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 			})
 		})
 
-		table.ReactiveSectionBlock(func() string { return readMsg().SettingsDefaultModelsCoreGroup() }, nil, func() {
+		table.SectionBlock(func() string { return readMsg().SettingsDefaultModelsCoreGroup() }, nil, func() {
 			buildDefaultChatRow(r, readMsg, st, host)
 			buildDefaultImageRow(r, readMsg, st, host)
 		})
 
-		table.ReactiveSectionBlock(func() string { return readMsg().SettingsDefaultModelsFeaturesGroup() }, nil, func() {
+		table.SectionBlock(func() string { return readMsg().SettingsDefaultModelsFeaturesGroup() }, nil, func() {
 			buildTitleModelRow(r, readMsg, st, host)
 			buildMemoryModelRow(r, readMsg, st, host)
 			buildSideChatModelRow(r, readMsg, st, host)
@@ -62,7 +62,7 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 }
 
 func buildReactiveRow(_ ui.Reader[theme.Palette], icon *ui.SVG, titleFn, detailFn func() string, control func()) {
-	table.ReactiveSettingRowWithIcon(icon, titleFn, detailFn, control)
+	table.SettingRow(icon, titleFn, detailFn, control)
 }
 
 func chatEffortSpecOf(host Host) *modelpicker.EffortSpec {

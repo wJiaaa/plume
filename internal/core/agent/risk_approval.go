@@ -100,36 +100,7 @@ func AssessCommandFor(command string, scope workspace.Scope, perm PermissionMode
 	return approval.AssessCommand(command, scope, approval.NormalizeMode(perm))
 }
 
-// IsCompoundCommand 判断命令是否包含管道、重定向、后台符或子 Shell 等复合语法。
-func IsCompoundCommand(command string) bool {
-	return approval.IsCompoundCommand(command)
-}
-
-// IsReadOnlyCommand 判定一条命令是否为纯只读（单一权威入口，与 IsReadOnlyShellCommand 同源）。
-func IsReadOnlyCommand(command string) bool {
-	return approval.IsReadOnlyCommand(command)
-}
-
-func expandShellHomePrefix(tok, homeDir string) string {
-	return approval.ExpandShellHomePrefix(tok, homeDir)
-}
-
-// CommandWriteTargets 提取 shell 命令中明确声明的写目标绝对路径。
-func CommandWriteTargets(command, cwd string) []string {
-	return approval.CommandWriteTargets(command, cwd)
-}
-
-// CommandWritesDataDir 判断命令行是否明确向 Plume 数据目录执行写/改/删操作。
-func CommandWritesDataDir(command string, scope workspace.Scope) bool {
-	return approval.CommandWritesDataDir(command, scope)
-}
-
-// CommandWritesProjectPlumeConfig 判断命令行是否明确写入、删除或重命名任意 .plume/config.json 或 .plume 目录。
-func CommandWritesProjectPlumeConfig(command string, scope workspace.Scope) bool {
-	return approval.CommandWritesProjectPlumeConfig(command, scope)
-}
-
-// IsReadOnlyShellCommand 判断 Shell 命令串是否仅执行安全只读操作（与 IsReadOnlyCommand 共用同一引擎）。
+// IsReadOnlyShellCommand 判断非空 Shell 命令串是否仅执行安全只读操作（空串返回 false，避免流式未到齐命令被误判为 explore）。
 func IsReadOnlyShellCommand(cmd string) bool {
 	if strings.TrimSpace(cmd) == "" {
 		return false

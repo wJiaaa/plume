@@ -29,7 +29,7 @@ func (a *view) buildSidebarShortcutsPicker() {
 	overlay.PopoverHost(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return st.TopNavPickerOpen || st.PickerOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		anchor := st.TopAnchorHandle
 		fallback := ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
 		if st.TopNavPickerOpen || !anchor.Valid() {
@@ -47,16 +47,15 @@ func (a *view) buildUnifiedNavCustomizerPopover(anchor ui.Element, fallback ui.P
 	drag := newPickerDragController(a)
 
 	spec := overlay.PopoverSpec{
-		Key:         "sidebar-nav-customizer",
-		Anchor:      anchor,
-		Placement:   overlay.PlacementRight,
-		Align:       overlay.AlignStart,
-		Width:       280,
-		MaxHeight:   460,
-		Surface:     overlay.SurfaceMenu,
-		ClosePolicy: overlay.KeepOpen,
-		Role:        ui.RoleDialog,
-		Label:       locales.SidebarNavCustomize,
+		Key:       "sidebar-nav-customizer",
+		Anchor:    anchor,
+		Placement: overlay.PlacementRight,
+		Align:     overlay.AlignStart,
+		Width:     280,
+		MaxHeight: 460,
+		Surface:   overlay.SurfaceMenu,
+		Role:      ui.RoleDialog,
+		Label:     locales.SidebarNavCustomize,
 		OnClose: func() {
 			drag.reset()
 			a.closeUnifiedNavCustomizer()
@@ -520,7 +519,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 		}
 		lastMenu = menu
 		return menu.ItemID + "@" + string(menu.Slot) + "@" + c.Locale()
-	}, overlay.PopoverHostOptions{}, func(activeKey string) {
+	}, func(activeKey string) {
 		menu := lastMenu
 		if menu == nil {
 			return

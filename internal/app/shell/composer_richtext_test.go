@@ -558,10 +558,14 @@ func TestComposerLongInputDoesNotOverflowCardBorder(t *testing.T) {
 	// 8 行短文本占满 MaxLines 且不滚动，用作上下留白、卡片边框、工作区条与底部工具栏的基线像素。
 	h.app.Composer.PendingDraft = "1\n2\n3\n4\n5\n6\n7\n8"
 	h.app.Composer.PendingDraftSet = true
+	h.notifyAll()
 	h.settle()
 	baseRect, ok := h.tester.Find("消息")
 	if !ok {
 		t.Fatal("未找到主输入框")
+	}
+	if h.app.Composer.ComposerField.PlainText() != "1\n2\n3\n4\n5\n6\n7\n8" || baseRect.H < 100 {
+		t.Fatalf("8 行基线草稿未生效或高度未撑开：plain=%q rect=%+v", h.app.Composer.ComposerField.PlainText(), baseRect)
 	}
 	baseImg := h.tester.Image()
 
@@ -577,10 +581,14 @@ func TestComposerLongInputDoesNotOverflowCardBorder(t *testing.T) {
 	h.app.Composer.PendingDraft = longPrompt
 	h.app.Composer.PendingDraftSet = true
 	h.app.Composer.PendingFocusEnd = true
+	h.notifyAll()
 	h.settle()
 	longRect, ok := h.tester.Find("消息")
 	if !ok || longRect != baseRect {
 		t.Fatalf("长文本态输入框几何异常：ok=%v base=%+v long=%+v", ok, baseRect, longRect)
+	}
+	if len(h.app.Composer.ComposerField.PlainText()) < len(longPrompt)/2 {
+		t.Fatalf("长文本草稿未生效：plainLen=%d", len(h.app.Composer.ComposerField.PlainText()))
 	}
 	x0, x1 := int(longRect.X), int(longRect.X+longRect.W)
 	imgBottom := h.tester.Image()

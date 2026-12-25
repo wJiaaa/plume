@@ -89,9 +89,11 @@ func TestBindTSXChatPaneDraftPromptDoesNotAutoSend(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
-		markdownstyle.Bind(markdownstyle.StaticReader(markdownstyle.DefaultProfile()))
+		theme.Bind(
+			pal,
+			theme.AttachPointerCursor(ui.NewSignal(true)),
+			markdownstyle.Attach(markdownstyle.StaticReader(markdownstyle.DefaultProfile())),
+		)
 		hooks.Build(pluginID, surfaceID, pluginui.TSXChatPaneOptions{
 			ScopeKey: scopeKey,
 			Title:    "PR Review Assistant",

@@ -64,7 +64,6 @@ func (a *view) buildHeaderUpdatePopover() {
 		Align:          overlay.AlignEnd,
 		Width:          headerUpdatePopoverWidth,
 		Surface:        overlay.SurfacePanel,
-		ClosePolicy:    overlay.KeepOpen,
 		SwallowOutside: true,
 		Role:           ui.RoleDialog,
 		Label:          func() string { return msgsFn().UpdaterDialogTitle() },

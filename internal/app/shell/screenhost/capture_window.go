@@ -282,7 +282,7 @@ func (s *Service) openCaptureOverlayWindow(sess *captureSession) {
 				s.cfg.BindMotion(ui.Current())
 			}
 			if s.cfg.UsePointerCursor != nil {
-				theme.BindPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor))
+				theme.BindNative(theme.AttachPointerCursor(ui.NewMemo(s.cfg.UsePointerCursor)))
 			}
 			s.buildCaptureOverlayView(sess)
 		}),

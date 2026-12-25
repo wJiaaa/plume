@@ -38,12 +38,11 @@ func textPanelTitle() string { return say("侧边聊天", "Side chat") }
 func textEmptySubtitle() string {
 	return say("围绕当前对话聊一聊", "Talk about the current conversation")
 }
-func textComposerPlaceholder() string {
-	return say("问点关于这个会话的事", "Ask something about this session")
-}
 
 // ComposerPlaceholder 返回侧边聊天子会话输入框的响应式中英占位文案。
-func ComposerPlaceholder() string { return textComposerPlaceholder() }
+func ComposerPlaceholder() string {
+	return say("问点关于这个会话的事", "Ask something about this session")
+}
 
 func textStartSideChat() string { return say("开始侧边聊天", "Start side chat") }
 func textSendLabel() string     { return locales.CommonSend() }

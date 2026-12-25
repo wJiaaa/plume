@@ -53,7 +53,7 @@ func (a *view) showPopoverOverlay(fn func(), cond func() bool, domains ...kit.UI
 			}
 		}
 		return cond()
-	}, overlay.PopoverHostOptions{}, fn)
+	}, fn)
 }
 
 func (a *view) showOverlay(fn func(), cond func() bool, domains ...kit.UIDomain) {
@@ -76,7 +76,7 @@ func (a *view) showPopoverByCond(fn func(), cond func() bool) {
 	if fn == nil {
 		return
 	}
-	overlay.PopoverHost(cond, overlay.PopoverHostOptions{}, fn)
+	overlay.PopoverHost(cond, fn)
 }
 
 func (a *view) showByCond(fn func(), cond func() bool) {
@@ -325,7 +325,7 @@ func (a *view) buildSessionWindowOverlays(win *state.WindowScope, ps *state.Pane
 		_ = win.EnvRuntime.Version()
 		_ = ovSig.EnvCardOverlayOpen.Get()
 		return win.EnvCard.HasOpenOverlay() || win.EnvRuntime.HasOpenMenu()
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		a.buildEnvironmentOverlaysFor(cp)
 	})
 	if b.BuildFileCandidatesPopover != nil {

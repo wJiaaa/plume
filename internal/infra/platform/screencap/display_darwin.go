@@ -44,7 +44,9 @@ func initMacMouseLocation() error {
 	return macMouseErr
 }
 
-func unroundedMouseLocation() (float64, float64, bool) {
+// UnroundedMouseLocation 在 macOS 上返回未舍入的 AppKit 鼠标坐标（主屏左下原点），
+// 规避 MyGo CursorScreenPoint 内部 math.Round 导致的双屏接缝亚像素误判；非 macOS 平台返回 false。
+func UnroundedMouseLocation() (x, y float64, ok bool) {
 	if err := initMacMouseLocation(); err != nil {
 		return 0, 0, false
 	}

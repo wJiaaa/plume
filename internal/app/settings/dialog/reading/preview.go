@@ -87,9 +87,7 @@ func buildPreviewStage(m locales.Messages, st *State) {
 			}
 			theme.ThemedBox(pal, func() {
 				buildPreviewCanvas(m, st)
-			}, func(th *ui.Theme) *ui.Theme {
-				return markdownstyle.Attach(th, st.previewProfSig)
-			}).Style(s.Width(s.Fill), s.Background(s.Transparent))
+			}, markdownstyle.Attach(st.previewProfSig)).Style(s.Width(s.Fill), s.Background(s.Transparent))
 		})
 	})
 }

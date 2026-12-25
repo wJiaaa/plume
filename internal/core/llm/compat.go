@@ -176,10 +176,6 @@ func RegisterCompatReset(fn func()) {
 
 // CompatEndpointKey 返回端点四元组的规范化隔离键，供各协议私有学习表复用同一键空间。
 func CompatEndpointKey(ep CompatEndpoint) string {
-	return compatKey(ep)
-}
-
-func compatKey(ep CompatEndpoint) string {
 	return strings.ToLower(strings.TrimSpace(ep.ProviderID)) +
 		"\x00" + NormalizeCompatBaseURL(ep.BaseURL) +
 		"\x00" + strings.ToLower(strings.TrimSpace(string(ep.WireProtocol))) +
@@ -188,7 +184,7 @@ func compatKey(ep CompatEndpoint) string {
 
 // IsParamDropped 报告该端点是否已学到应撤回指定请求参数。
 func IsParamDropped(ep CompatEndpoint, param DroppedParam) bool {
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.RLock()
 	defer globalCompat.mu.RUnlock()
 	return globalCompat.dropped[k][param]
@@ -240,7 +236,7 @@ func LearnDroppedParamFor(ep CompatEndpoint, errText string, sent *SentParams, a
 	if len(hits) == 0 {
 		return false
 	}
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.Lock()
 	defer globalCompat.mu.Unlock()
 	set := globalCompat.dropped[k]
@@ -260,7 +256,7 @@ func LearnDroppedParamFor(ep CompatEndpoint, errText string, sent *SentParams, a
 
 // GetReasoningReplay 返回指定端点当前应采用的推理回放档位（缺省为 ReasoningReplayAll）。
 func GetReasoningReplay(ep CompatEndpoint) ReasoningReplay {
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.RLock()
 	defer globalCompat.mu.RUnlock()
 	if v, ok := globalCompat.replay[k]; ok {
@@ -271,7 +267,7 @@ func GetReasoningReplay(ep CompatEndpoint) ReasoningReplay {
 
 // PadsMissingReasoning 返回 Chat Completions 历史工具助手轮缺推理时是否应补空串 reasoning_content。
 func PadsMissingReasoning(ep CompatEndpoint) bool {
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.RLock()
 	defer globalCompat.mu.RUnlock()
 	return globalCompat.padded[k]
@@ -282,7 +278,7 @@ func LearnReasoningPadding(ep CompatEndpoint, errText string) bool {
 	if !reasoningRequiresRe.MatchString(errText) {
 		return false
 	}
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.Lock()
 	defer globalCompat.mu.Unlock()
 	cur := globalCompat.replay[k]
@@ -301,7 +297,7 @@ func LearnReasoningCompat(ep CompatEndpoint, errText string) bool {
 	if strings.TrimSpace(errText) == "" {
 		return false
 	}
-	k := compatKey(ep)
+	k := CompatEndpointKey(ep)
 	globalCompat.mu.Lock()
 	defer globalCompat.mu.Unlock()
 	cur := globalCompat.replay[k]

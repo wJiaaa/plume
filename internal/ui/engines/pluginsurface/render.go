@@ -137,6 +137,8 @@ func isHiddenSlotSurface(slot uischema.SlotKind, surf Surface) bool {
 	switch slot {
 	case uischema.SlotComposerItem:
 		return doc.Disabled && isIconOnlySurface(doc)
+	case uischema.SlotSessionMark:
+		return doc.Disabled || doc.SessionMark == nil
 	case uischema.SlotReplyAction, uischema.SlotComposerAbove, uischema.SlotWelcomeLine, uischema.SlotComposerHint, uischema.SlotDeleteNote, uischema.SlotGeneralSettings:
 		// 回复底栏动作、横幅、提醒与常规页嵌入行发布 Disabled 且空 Nodes 视作显式清空，不渲染空占位。
 		return doc.Disabled && len(doc.Nodes) == 0
@@ -354,22 +356,34 @@ func (st *State) renderInlineNodesRowReactive(keyPrefix string, ms *mountedSurfa
 }
 
 func (st *State) buildMarkSurfaceReactive(ms *mountedSurface) {
-	initSurf := ms.surfPeek()
-	keyPrefix := surfaceKeyPrefix(initSurf)
+	keyPrefix := surfaceKeyPrefix(ms.surfPeek())
+	pillTextFn := func() string {
+		if sm := ms.surf().Document.SessionMark; sm != nil {
+			return strings.TrimSpace(sm.PillText)
+		}
+		return ""
+	}
+	toneMemo := ui.NewMemo(func() uischema.Tone {
+		if sm := ms.surf().Document.SessionMark; sm != nil && sm.Tone != "" {
+			return sm.Tone
+		}
+		return uischema.ToneInfo
+	})
 	row := ui.Row().Key(keyPrefix).Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space4)).Tooltip(func() string {
-		return st.inlineTooltip(ms.surf())
+		return st.sessionMarkTooltip(ms.surf())
 	})
 	row.Children(func() {
-		ui.Show(func() bool { return inlineLabel(ms.surf().Document) != "" }, func() {
-			display.Badge(display.BadgeSpec{
-				Key:      keyPrefix + "-mark",
-				Text:     func() string { return inlineLabel(ms.surf().Document) },
-				Tone:     display.BadgeInfo,
-				Dot:      true,
-				FontSize: theme.FontMicro,
+		ui.Show(func() bool { return pillTextFn() != "" }, func() {
+			ui.DynamicOn(toneMemo.Get, func(tone uischema.Tone) {
+				display.Badge(display.BadgeSpec{
+					Key:      keyPrefix + "-mark",
+					Text:     pillTextFn,
+					Tone:     mapBadgeTone(tone),
+					Dot:      true,
+					FontSize: theme.FontMicro,
+				})
 			})
 		})
-		st.buildNodesReactive(keyPrefix, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{compact: true})
 	})
 	bindDisplayedSurface(row, ms)
 }
@@ -453,18 +467,18 @@ func (st *State) buildComposerAboveBannerReactive(ms *mountedSurface) {
 		}),
 	).Tooltip(func() string { return strings.TrimSpace(ms.surf().Document.Tooltip) })
 
+	iconNameMemo := ui.NewMemo(func() string { return strings.TrimSpace(ms.surf().Document.Icon) })
 	banner.Children(func() {
-		ui.DynamicOn(func() string { return strings.TrimSpace(ms.surf().Document.Icon) }, func(iconName string) {
-			if iconName == "" {
-				return
-			}
-			ic := icons.ByName(iconName)
-			if ic == nil {
-				return
-			}
-			ui.Icon(ic).Style(
+		ui.Show(func() bool { return iconNameMemo.Get() != "" }, func() {
+			ui.Icon(func() *ui.SVG {
+				if name := iconNameMemo.Get(); name != "" {
+					return icons.ByName(name)
+				}
+				return nil
+			}).Style(
 				s.Width(13), s.Height(13), s.NoShrink(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					iconName := iconNameMemo.Get()
 					nodes := ms.surf().Document.Nodes
 					if strings.EqualFold(iconName, "clock") || hasToneNodes(nodes, uischema.ToneDanger) {
 						return cur.Danger

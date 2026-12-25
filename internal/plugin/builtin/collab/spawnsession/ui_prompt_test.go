@@ -331,12 +331,11 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 
 func TestComposerOfferEventRPCAndProposalDismissClear(t *testing.T) {
 	offerReady := make(chan PendingOffer, 2)
-	srv, _ := newServerWithOptions(
-		pluginapi.Identity{ID: PluginID},
-		withOfferPendingHook(func(o PendingOffer) {
+	srv, _ := newTestServer(t, func(s *spawnService) {
+		s.onOfferPending = func(o PendingOffer) {
 			offerReady <- o
-		}),
-	)
+		}
+	})
 
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	chatcards "plume/internal/app/chat/transcript/cards"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskstage "plume/internal/app/desktop/stage"
 	deskupdater "plume/internal/app/desktop/updater"
@@ -75,7 +76,7 @@ func (a *app) syncStageGeometryForCurrentSession() {
 	dockW := float32(0)
 	if mainWin.EnvCard.CanDockWidth(stageW) {
 		sv := a.ViewForPane(cp)
-		if a.Prefs.EnvironmentCardPrefs().Open || (sv != nil && chattranscript.HasRightDockedPlan(&a.App, sv)) {
+		if a.Prefs.EnvironmentCardPrefs().Open || (sv != nil && chatcards.HasRightDockedPlan(&a.App, sv, "")) {
 			dockW = kit.SplitShellWidth(mainWin.EnvCard.DockLaneWidth(), 1)
 		}
 	}

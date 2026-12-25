@@ -494,17 +494,10 @@ func BindMenuItem(el ui.Element, spec MenuItemSpec) ui.Element {
 		el.Ref(spec.Ref)
 	}
 	// 仅在存在业务点击回调时覆写 OnClick，避免清空 m.Item() 默认 clickable 行为；
-	// m.Item() 的选后关层挂在内部 choose 钩子中，始终先于 OnClick 执行。
+	// m.Item() 的选后关层挂在内部 choose 钩子中，始终先于 OnClick 执行；
+	// 保留 MyGo MenuBase 原生 OnHover 与 p.rest 导航语义，不再清空 OnHover。
 	if !spec.Disabled && spec.OnClick != nil {
 		el.OnClick(spec.OnClick)
-	}
-	// 因为 MyGo popupBase.key 导航滚动触发 rehover 时不会刷新 p.rest，静止鼠标下条目会经 OnHover 抢走焦点，
-	// 所以改由真实指针移动（OnPointerMove）同步焦点高亮，彻底免疫滚动重算抢焦。
-	el.OnHover(nil)
-	if !spec.Disabled {
-		el.OnPointerMove(func(_, _ float32) {
-			el.Focus(ui.FocusOptions{PreventScroll: true, NoRing: true})
-		})
 	}
 	rowAlign := s.Center
 	if spec.MultilineSubtitle {

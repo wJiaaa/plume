@@ -4,7 +4,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
@@ -273,11 +272,7 @@ func (a *app) buildComposerHost(
 			RemoveQuote:              a.sessions.RemoveQuote, MediaThumbBitmapState: mediaThumb,
 			OpenFilePreview: a.openFilePreview,
 			CopyImageToClipboard: func(relPath string) error {
-				c := currentUIContext()
-				if c == nil {
-					return errors.New("clipboard unavailable")
-				}
-				return deskmedia.CopyMediaImageToClipboard(s, c.Clipboard(), relPath)
+				return deskmedia.CopyMediaImageToClipboard(s, ui.Current().Clipboard(), relPath)
 			},
 			BuildMessageClipboardData: func(spoken string, images []llm.Content, fileRefs []llm.FileAttachment, rawText string, msgs locales.Messages) (transfer.Data, bool) {
 				return deskmedia.BuildMessageClipboardData(s, spoken, images, fileRefs, rawText, msgs)
@@ -354,13 +349,4 @@ func (a *app) onActiveSessionChanged(sessionID string) {
 	if a.pluginUIMgr != nil {
 		a.pluginUIMgr.NotifySessionChanged(sessionID)
 	}
-}
-
-func currentUIContext() (c *ui.Context) {
-	defer func() {
-		if recover() != nil {
-			c = nil
-		}
-	}()
-	return ui.Current()
 }

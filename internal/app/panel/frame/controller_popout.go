@@ -248,12 +248,8 @@ func (c *Controller) scheduleReconcileCatalog() {
 	if c == nil || c.reconcileScheduled || !c.needsCatalogReconcile() {
 		return
 	}
-	uiCtx := currentUIContext()
-	if uiCtx == nil {
-		return
-	}
 	c.reconcileScheduled = true
-	uiCtx.Post(func() {
+	ui.Current().Post(func() {
 		c.reconcileScheduled = false
 		c.ReconcileCatalog()
 	})

@@ -198,7 +198,7 @@ func (a *view) renderPlainCodeBlock(b *markdown.CodeBlockView, msgID int, sessio
 
 			action.CopyButton(action.CopySpec{
 				Key:      "code-copy-" + suffix + copyKey,
-				Label:    locales.MdCopyCode(),
+				Label:    locales.MdCopyCode,
 				Size:     22,
 				IconSize: 13.5,
 				Radius:   6,

@@ -60,9 +60,9 @@ func orbNearestPresetSize(size float64) int {
 	}
 }
 
-// resolveOrbPreset 对齐 thinking-orbs 的 resolvePreset(state, size)，并一次性预计算与帧时刻无关的静态几何表。
-func resolveOrbPreset(state string, size float64) orbResolved {
-	mode, ok := orbStateToMode[state]
+// ResolvePreset 按情绪名与像素尺寸解析思考球预设并一次性预计算与帧时刻无关的静态几何表（对齐 thinking-orbs 的 resolvePreset）。
+func ResolvePreset(mood string, size float64) Resolved {
+	mode, ok := orbStateToMode[mood]
 	if !ok {
 		mode = "ring"
 	}

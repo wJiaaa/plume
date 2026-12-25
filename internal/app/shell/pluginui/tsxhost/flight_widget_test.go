@@ -221,14 +221,16 @@ export default function SharedFlightDemo() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
-		motion.Bind(ui.NewMemo(func() motion.Profile {
-			if reducedSig.Get() {
-				return motion.Profile{Reduced: true}
-			}
-			return motion.DefaultProfile()
-		}))
+		theme.Bind(
+			pal,
+			theme.AttachPointerCursor(ui.NewSignal(true)),
+			motion.Attach(ui.NewMemo(func() motion.Profile {
+				if reducedSig.Get() {
+					return motion.Profile{Reduced: true}
+				}
+				return motion.DefaultProfile()
+			})),
+		)
 		ctrl.Render(spec, true)
 	}, 860, 560)
 	defer tt.Close()
@@ -418,9 +420,11 @@ export default function MediaFlightDemo() {
 
 	tt := ui.NewTester(func() {
 		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
-		theme.Bind(pal)
-		theme.BindPointerCursor(ui.NewSignal(true))
-		motion.Bind(ui.NewMemo(func() motion.Profile { return motion.DefaultProfile() }))
+		theme.Bind(
+			pal,
+			theme.AttachPointerCursor(ui.NewSignal(true)),
+			motion.Attach(ui.NewMemo(func() motion.Profile { return motion.DefaultProfile() })),
+		)
 		ctrl.Render(spec, true)
 	}, 840, 560)
 	defer tt.Close()

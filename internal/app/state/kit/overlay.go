@@ -71,16 +71,6 @@ func BuildPopoverSearchBarEx(spec PopoverSearchBarSpec) {
 	form.PopoverSearchBar(spec)
 }
 
-// CommandMenu 渲染面向斜杠等前缀命令补全的专用浮层菜单。
-func CommandMenu(spec CommandMenuSpec) {
-	overlay.CommandMenu(spec)
-}
-
-// CommandMenuActiveScrollY 计算命令菜单当前选中项滚入视口所需的纵向滚动偏移。
-func CommandMenuActiveScrollY(items []CommandMenuItem, active int, showGroups, compactTwoLine bool, headerTitle string, viewH, curY float32) float32 {
-	return overlay.CommandMenuActiveScrollY(items, active, showGroups, compactTwoLine, headerTitle, viewH, curY)
-}
-
 // ModalDialog 渲染标准全屏暗幕模态弹窗。
 func ModalDialog(spec ModalDialogSpec) {
 	overlay.ModalDialog(spec)
@@ -175,7 +165,7 @@ func mountReadOnlyEditorMenuHost(
 			return ""
 		}
 		return fmt.Sprintf("%s-%d", baseKey, cur.seq)
-	}, overlay.PopoverHostOptions{}, func(activeKey string) {
+	}, func(activeKey string) {
 		p := menuSig.Peek()
 		if p == nil {
 			return

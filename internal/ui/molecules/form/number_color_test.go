@@ -65,15 +65,15 @@ func TestCanonicalHexAndContrastingInk(t *testing.T) {
 		{"", "", false},
 	}
 	for _, tc := range cases {
-		got, ok := CanonicalHex(tc.in)
+		got, ok := theme.CanonicalHex(tc.in)
 		if ok != tc.ok || got != tc.want {
-			t.Errorf("CanonicalHex(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
+			t.Errorf("theme.CanonicalHex(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.ok)
 		}
 	}
-	if ink := ContrastingHexInk("#FFFFFF"); ink != s.Hex("#1a1c1f") {
+	if ink := theme.ContrastingHexInk("#FFFFFF"); ink != s.Hex("#1a1c1f") {
 		t.Fatalf("浅色底应配深字，实际=%+v", ink)
 	}
-	if ink := ContrastingHexInk("#191919"); ink != s.Hex("#ffffff") {
+	if ink := theme.ContrastingHexInk("#191919"); ink != s.Hex("#ffffff") {
 		t.Fatalf("深色底应配白字，实际=%+v", ink)
 	}
 }

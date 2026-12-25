@@ -355,12 +355,12 @@ func normalizeRawMarkdownStyle(raw []byte, p *Preferences) {
 	p.MarkdownStyle = &norm
 }
 
-// BindWindowMarkdownStyle 为当前窗口上下文绑定零重建阅读排版 Profile 读取器。
-func BindWindowMarkdownStyle(
+// MarkdownStyleThemeDecorator 构造零重建阅读排版 Profile 的 *ui.Theme 装饰器，供窗口挂载期单次 theme.Bind 附着。
+func MarkdownStyleThemeDecorator(
 	readSnap func() MarkdownStyleSnapshot,
 	readDraft func() MarkdownStyleDraftSnap,
 	readSkinView func() appearance.View,
-) {
+) func(*ui.Theme) *ui.Theme {
 	profMemo := ui.NewMemo(func() markdownstyle.Profile {
 		if readDraft != nil {
 			if draft := readDraft(); draft.Active {
@@ -378,5 +378,5 @@ func BindWindowMarkdownStyle(
 		prof, _ := ResolveMarkdownStyleSnapshot(snap, skinView)
 		return prof
 	})
-	markdownstyle.Bind(profMemo)
+	return markdownstyle.Attach(profMemo)
 }

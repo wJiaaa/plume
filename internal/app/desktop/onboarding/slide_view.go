@@ -1,23 +1,23 @@
-// slide_view.go 实现 1:1 复刻 GlassSlideToConfirm 的 MyGo 1.0 Retained 组件壳层、响应式信号绑定、OnPointer 指针手势与 OnFrame 物理步进。
-package liquidglass
+// slide_view.go 实现液态玻璃滑动确认控件的 MyGo 1.0 Retained 组件壳层、响应式信号绑定、OnPointer 指针手势与 OnFrame 物理步进。
+package onboarding
 
 import (
 	"math"
-	"plume/internal/ui/tokens/theme"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
-// SlideSpec 定义液态玻璃滑动确认控件的展示文案、响应式信号来源与回调。
-type SlideSpec struct {
-	Key          string
-	Palette      ui.Reader[Palette] // 可选：响应式色板来源；为空时回退使用 BuildSlideToConfirm 的 lp 参数
-	Label        func() string      // 轨道提示文字读取器（nil 视为空串；支持语言热更新）
-	PendingLabel func() string      // 收拢态左侧文字读取器（nil 视为空串）
-	MaxWidth     func() float32     // 最大宽度读取器（nil 默认 0 -> slideDefaultW）
-	Reduced      func() bool        // 减弱动效标志读取器（nil 默认 false）
-	OnSweepStart func(origin ui.Point)
+type slideSpec struct {
+	key          string
+	palette      func() glassPalette // 响应式色板来源（nil 返回零值 glassPalette）
+	label        func() string       // 轨道提示文字读取器（nil 视为空串；支持语言热更新）
+	pendingLabel func() string       // 收拢态左侧文字读取器（nil 视为空串）
+	maxWidth     func() float32      // 最大宽度读取器（nil 默认 0 -> slideDefaultW）
+	reduced      func() bool         // 减弱动效标志读取器（nil 默认 false）
+	onSweepStart func(origin ui.Point)
 }
 
 // slideSpill 为液态玻璃扩展渲染留出的 28px 溢出空间，避免阴影与折射边缘被裁剪。
@@ -49,56 +49,56 @@ func slideGeometry(maxWidth float32) (trackW, trackH, scaleRatio, pad, thumbD fl
 	return
 }
 
-func (spec SlideSpec) peekPalette(fallback Palette) Palette {
-	if spec.Palette != nil {
-		return spec.Palette.Peek()
+func (spec slideSpec) peekPalette() glassPalette {
+	if spec.palette != nil {
+		return ui.Untrack(spec.palette)
 	}
-	return fallback
+	return glassPalette{}
 }
 
-func (spec SlideSpec) peekLabel() string {
-	if spec.Label != nil {
-		return ui.Untrack(spec.Label)
-	}
-	return ""
-}
-
-func (spec SlideSpec) peekPending() string {
-	if spec.PendingLabel != nil {
-		return ui.Untrack(spec.PendingLabel)
+func (spec slideSpec) peekLabel() string {
+	if spec.label != nil {
+		return ui.Untrack(spec.label)
 	}
 	return ""
 }
 
-func (spec SlideSpec) peekMaxWidth() float32 {
-	if spec.MaxWidth != nil {
-		return ui.Untrack(spec.MaxWidth)
+func (spec slideSpec) peekPending() string {
+	if spec.pendingLabel != nil {
+		return ui.Untrack(spec.pendingLabel)
+	}
+	return ""
+}
+
+func (spec slideSpec) peekMaxWidth() float32 {
+	if spec.maxWidth != nil {
+		return ui.Untrack(spec.maxWidth)
 	}
 	return 0
 }
 
-func (spec SlideSpec) peekReduced() bool {
-	if spec.Reduced != nil {
-		return ui.Untrack(spec.Reduced)
+func (spec slideSpec) peekReduced() bool {
+	if spec.reduced != nil {
+		return ui.Untrack(spec.reduced)
 	}
 	return false
 }
 
-// BuildSlideToConfirm 构建 384x96px（窄窗等比自适应）液态玻璃滑动确认控件（MyGo 1.0 Retained + Signals）。
-func BuildSlideToConfirm(lp Palette, st *SlideState, spec SlideSpec) {
+// buildSlideToConfirm 构建 384x96px（窄窗等比自适应）液态玻璃滑动确认控件（MyGo 1.0 Retained + Signals）。
+func buildSlideToConfirm(st *SlideState, spec slideSpec) {
 	if st == nil {
 		return
 	}
 	sizeAttrs := slideSizeAttrs(spec)
 
 	var host ui.Element
-	host = ui.Box().Key(spec.Key).
+	host = ui.Box().Key(spec.key).
 		Style(s.Of(sizeAttrs...), s.NoShrink(true), s.Cursor(theme.ControlCursor())).
 		Role(ui.RoleButton).
 		Ref(&host).
 		Ref(&st.Element)
-	if spec.Label != nil {
-		host.Label(spec.Label)
+	if spec.label != nil {
+		host.Label(spec.label)
 	} else {
 		host.Label("")
 	}
@@ -109,13 +109,13 @@ func BuildSlideToConfirm(lp Palette, st *SlideState, spec SlideSpec) {
 	loop := ui.OnFrame(func(f ui.Frame) bool {
 		_, _, _, _, _, travel := slideGeometry(spec.peekMaxWidth())
 		reduced := spec.peekReduced()
-		animating, triggerSweep := st.Step(f.Now, travel, reduced)
-		if triggerSweep && spec.OnSweepStart != nil {
+		animating, triggerSweep := st.step(f.Now, travel, reduced)
+		if triggerSweep && spec.onSweepStart != nil {
 			origin := st.ThumbCenter
 			if origin.X == 0 && origin.Y == 0 {
 				origin = host.Bounds().Center()
 			}
-			spec.OnSweepStart(origin)
+			spec.onSweepStart(origin)
 		}
 		host.Repaint()
 		return animating || (!reduced && st.Phase == SlideIdle)
@@ -129,22 +129,22 @@ func BuildSlideToConfirm(lp Palette, st *SlideState, spec SlideSpec) {
 	ui.OnCleanup(func() { st.clearViewWake(&wakeFn) })
 	watchSlideReaders(spec, wakeFn)
 
-	lensVals := LensShader.NewValues()
-	shimmerVals := ShimmerShader.NewValues()
+	lensVals := lensShader.NewValues()
+	shimmerVals := shimmerShader.NewValues()
 	host.Draw(func(painter *ui.Painter, r ui.Rect) {
-		drawSlideControl(painter, r, spec.peekPalette(lp), st, spec, lensVals, shimmerVals)
+		drawSlideControl(painter, r, spec.peekPalette(), st, spec, lensVals, shimmerVals)
 	})
 }
 
-func slideSizeAttrs(spec SlideSpec) []s.Attr {
-	if spec.MaxWidth != nil {
+func slideSizeAttrs(spec slideSpec) []s.Attr {
+	if spec.maxWidth != nil {
 		return []s.Attr{
 			s.Width(func() s.Length {
-				w, _, _, _, _, _ := slideGeometry(spec.MaxWidth())
+				w, _, _, _, _, _ := slideGeometry(spec.maxWidth())
 				return s.Px(w + 2*slideSpill)
 			}),
 			s.Height(func() s.Length {
-				_, h, _, _, _, _ := slideGeometry(spec.MaxWidth())
+				_, h, _, _, _, _ := slideGeometry(spec.maxWidth())
 				return s.Px(h + 2*slideSpill)
 			}),
 		}
@@ -153,7 +153,7 @@ func slideSizeAttrs(spec SlideSpec) []s.Attr {
 	return []s.Attr{s.Width(trackW + 2*slideSpill), s.Height(trackH + 2*slideSpill)}
 }
 
-func attachSlidePointer(host ui.Element, st *SlideState, spec SlideSpec) {
+func attachSlidePointer(host ui.Element, st *SlideState, spec slideSpec) {
 	c := ui.Current()
 	var (
 		pressed  bool
@@ -169,48 +169,48 @@ func attachSlidePointer(host ui.Element, st *SlideState, spec SlideSpec) {
 			}
 			pressed = true
 			lastWinX = ev.Window.X
-			st.BeginDrag(now)
+			st.beginDrag(now)
 		case ui.PointerMove:
 			if !pressed || !st.Dragging {
 				return
 			}
 			dx := float64(ev.Window.X - lastWinX)
 			lastWinX = ev.Window.X
-			st.UpdateDrag(dx, travel, now)
+			st.updateDrag(dx, travel, now)
 		case ui.PointerRelease:
 			if !pressed {
 				return
 			}
 			pressed = false
-			st.EndDrag(travel, now)
+			st.endDrag(travel, now)
 		case ui.PointerCancel:
 			pressed = false
-			st.CancelDrag(now)
+			st.cancelDrag(now)
 		}
 	})
 }
 
-func watchSlideReaders(spec SlideSpec, wake func()) {
-	if spec.Palette == nil && spec.Label == nil && spec.PendingLabel == nil && spec.MaxWidth == nil && spec.Reduced == nil {
+func watchSlideReaders(spec slideSpec, wake func()) {
+	if spec.palette == nil && spec.label == nil && spec.pendingLabel == nil && spec.maxWidth == nil && spec.reduced == nil {
 		return
 	}
 	winSize := ui.Current().Size()
 	ui.Effect(func() {
 		_ = winSize.Get()
-		if spec.Palette != nil {
-			spec.Palette.Get()
+		if spec.palette != nil {
+			spec.palette()
 		}
-		if spec.Label != nil {
-			spec.Label()
+		if spec.label != nil {
+			spec.label()
 		}
-		if spec.PendingLabel != nil {
-			spec.PendingLabel()
+		if spec.pendingLabel != nil {
+			spec.pendingLabel()
 		}
-		if spec.MaxWidth != nil {
-			spec.MaxWidth()
+		if spec.maxWidth != nil {
+			spec.maxWidth()
 		}
-		if spec.Reduced != nil {
-			spec.Reduced()
+		if spec.reduced != nil {
+			spec.reduced()
 		}
 		wake()
 	})

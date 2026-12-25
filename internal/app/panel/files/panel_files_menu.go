@@ -32,29 +32,15 @@ type FlatFileRow struct {
 	Text   string
 }
 
-func currentUIContext() (c *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
 func (a *view) focusElementDeferred(ref *ui.Element) {
 	if ref == nil {
 		return
 	}
-	focus := func() {
+	ui.Current().Post(func() {
 		if ref.Valid() {
 			ref.Focus()
 		}
-	}
-	if c := currentUIContext(); c != nil {
-		c.Post(focus)
-		return
-	}
-	if a.app.RT != nil && a.app.RT.HasDispatch() {
-		a.app.RT.Dispatch(focus)
-		return
-	}
-	focus()
+	})
 }
 
 func findFlatRowIndex(rows []FlatFileRow, path string) int {

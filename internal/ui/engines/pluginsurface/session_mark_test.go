@@ -1,4 +1,4 @@
-// session_mark_test.go 验证 L2 SessionRowDecoration 快照查询对新式 SessionMarkSpec 与旧式外部 session_mark 文档的双形态映射。
+// session_mark_test.go 验证 L2 SessionRowDecoration 快照查询与指纹对单轨 Document.SessionMark 契约的精确映射。
 package pluginsurface
 
 import (
@@ -7,7 +7,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
-func TestSessionRowDecorationWithSpecAndLegacyExternalDocs(t *testing.T) {
+func TestSessionRowDecorationSingleTrackSpecContract(t *testing.T) {
 	var nilState *State
 	if _, ok := nilState.SessionRowDecoration("s1"); ok {
 		t.Fatal("nil state must return ok=false")
@@ -48,30 +48,29 @@ func TestSessionRowDecorationWithSpecAndLegacyExternalDocs(t *testing.T) {
 			},
 		},
 		{
-			Owner:      "com.vendor.legacy",
+			Owner:      "com.vendor.missing-spec",
 			Generation: "g1",
 			Revision:   1,
 			Document: uischema.Document{
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotSessionMark,
-				ID:            "row:sess-done",
+				ID:            "row:sess-missing-spec",
 				Badge:         "02:27",
 				Icon:          "check",
-				Tooltip:       "已完成",
+				Tooltip:       "缺失 SessionMarkSpec",
 				Nodes:         []uischema.Node{{Kind: uischema.NodeBadge, Text: "done", Tone: uischema.ToneSuccess}},
 			},
 		},
 		{
-			Owner:      "com.vendor.subtitle",
+			Owner:      "com.vendor.subtitle-only",
 			Generation: "g1",
 			Revision:   1,
 			Document: uischema.Document{
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotSessionMark,
 				ID:            "mark_by_sub",
-				Title:         "同步中",
-				Subtitle:      "  sess-sub  ",
-				Tooltip:       "按 Subtitle 匹配",
+				Subtitle:      "sess-sub",
+				SessionMark:   &uischema.SessionMarkSpec{Tone: uischema.ToneInfo, PillText: "同步中"},
 			},
 		},
 		{
@@ -100,7 +99,7 @@ func TestSessionRowDecorationWithSpecAndLegacyExternalDocs(t *testing.T) {
 		},
 	})
 
-	// 1. 带 SessionMarkSpec 的新式文档精确映射。
+	// 1. 携带 SessionMarkSpec 且匹配 row:<sessionID> 的文档精确映射。
 	waitDec, ok := st.SessionRowDecoration("sess-wait")
 	if !ok {
 		t.Fatal("expected SessionRowDecoration hit for sess-wait")
@@ -114,36 +113,35 @@ func TestSessionRowDecorationWithSpecAndLegacyExternalDocs(t *testing.T) {
 		t.Fatalf("unexpected spec decoration: %+v", waitDec)
 	}
 
-	// 2. 旧式外部 session_mark（无 SessionMarkSpec，带 Nodes[0] 语义色与 Badge/Icon/Tooltip）。
-	doneDec, ok := st.SessionRowDecoration("sess-done")
-	if !ok {
-		t.Fatal("expected SessionRowDecoration hit for legacy sess-done")
+	// 2. 缺失 SessionMarkSpec 或仅靠 Subtitle 匹配的文档必须被拒绝，严禁回退旧格式解析。
+	if _, ok := st.SessionRowDecoration("sess-missing-spec"); ok {
+		t.Fatal("session_mark document without SessionMarkSpec must not match")
 	}
-	if !doneDec.Active || doneDec.Owner != "com.vendor.legacy" || doneDec.Tone != ToneSuccess ||
-		!doneDec.HasPill || doneDec.PillText != "02:27" || doneDec.PillIcon != "check" ||
-		doneDec.PillTooltip != "已完成" || !doneDec.PillMono ||
-		!doneDec.HideLeadingStatus || !doneDec.HideUpdatedAt || doneDec.HideDefaultBadges ||
-		doneDec.RefreshAfterMs != 0 {
-		t.Fatalf("unexpected legacy decoration: %+v", doneDec)
+	if _, ok := st.SessionRowDecoration("sess-sub"); ok {
+		t.Fatal("session_mark document matched only via Subtitle must not match")
 	}
 
-	// 3. 旧式外部 session_mark（按 Subtitle 匹配且无 Nodes 时默认 info/accent，Title 回退为 PillText）。
-	subDec, ok := st.SessionRowDecoration("sess-sub")
-	if !ok {
-		t.Fatal("expected SessionRowDecoration hit for subtitle-matched sess-sub")
-	}
-	if !subDec.Active || subDec.Owner != "com.vendor.subtitle" || subDec.Tone != ToneInfo ||
-		!subDec.HasPill || subDec.PillText != "同步中" || subDec.PillTooltip != "按 Subtitle 匹配" || !subDec.PillMono ||
-		!subDec.HideLeadingStatus || !subDec.HideUpdatedAt {
-		t.Fatalf("unexpected subtitle legacy decoration: %+v", subDec)
-	}
-
-	// 4. Disabled 文档与会话作用域不匹配的文档均不得命中。
+	// 3. Disabled 文档与会话作用域不匹配的文档均不得命中。
 	if _, ok := st.SessionRowDecoration("sess-disabled"); ok {
 		t.Fatal("disabled session_mark document must not match")
 	}
 	if _, ok := st.SessionRowDecoration("sess-scoped-mismatch"); ok {
 		t.Fatal("mismatched session scope must not match")
+	}
+
+	// 4. 仅含缺失 SessionMarkSpec 的 session_mark 文档不应产生有效指纹。
+	onlyInvalid := NewState(nil)
+	onlyInvalid.SetSurfaces([]Surface{{
+		Owner: "com.vendor.invalid", Generation: "g1", Revision: 1,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotSessionMark,
+			ID:            "row:s-invalid",
+			Badge:         "OLD",
+		},
+	}})
+	if fp := onlyInvalid.SessionMarkFingerprint(); fp != 0 {
+		t.Fatalf("session_mark without SessionMarkSpec must yield zero fingerprint, got %d", fp)
 	}
 
 	// 5. 原有 SurfacesForSlot(SlotSessionMark) 行为不受破坏。

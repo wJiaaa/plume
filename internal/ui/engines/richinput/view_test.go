@@ -562,3 +562,87 @@ func TestResizeTriggersChipSyncAndLiveThemeRecolorsCodeBlock(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestEditorBaseSingleLineHeightBoundPlainUnsetAndSpanKeyColors(t *testing.T) {
+	// 1. 验证统一 EditorBase + s.MinHeight(0) 下单行输入不被 baseEditorStyle 的 MinHeight(40) 撑高。
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	palSig := ui.NewSignal(pal)
+	var st State
+	val := ui.NewSignal("one line")
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		View(&st, val, palSig, Options{
+			Key:       "single-line",
+			Label:     func() string { return "single-line-editor" },
+			MinLines:  1,
+			MaxLines:  4,
+			PadTop:    10,
+			PadRight:  16,
+			PadBottom: 10,
+			PadLeft:   16,
+		})
+	}, 420, 200)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	rect, ok := tt.Find("single-line-editor")
+	if !ok {
+		t.Fatal("single-line-editor not found")
+	}
+	if rect.W != 420 {
+		t.Fatalf("EditorBase with padX must span full width 420, got %+v", rect)
+	}
+	if rect.H >= 35 {
+		t.Fatalf("single-line EditorBase must honor s.MinHeight(0) instead of default 40px, got height=%.1f", rect.H)
+	}
+
+	// 2. 验证 theme.IsBound() 下 styleEditorSpans 保持普通正文颜色为 unset，而未绑定态回退静态 Ink。
+	boundOut := styleEditorSpans(nil, st.EnsureDoc(), &st, pal, pal, true, "monospace", nil, 0, richtext.ParagraphStyle{}, []ui.Span{{Text: "plain body"}})
+	if got := mygostyle.Resolve(boundOut[0].Style).TextColor(); got.IsSet() {
+		t.Fatalf("bound theme plain body text must remain unset, got %+v", got)
+	}
+	unboundOut := styleEditorSpans(nil, st.EnsureDoc(), &st, pal, pal, false, "monospace", nil, 0, richtext.ParagraphStyle{}, []ui.Span{{Text: "plain body"}})
+	if got := mygostyle.Resolve(unboundOut[0].Style).TextColor(); got != pal.Ink {
+		t.Fatalf("unbound theme plain body text = %+v, want %+v", got, pal.Ink)
+	}
+
+	// 3. 验证仅变更 InkFaint 或 InkMuted（其余字段相同）时仍能驱动 Spans 重算而不漏刷。
+	val.Set("**syntax** ~~strike~~")
+	tt.Frame()
+	baseCalls := 0
+	var stKey State
+	valKey := ui.NewSignal("**hi**")
+	palKey := ui.NewSignal(pal)
+	ttKey := ui.NewTester(func() {
+		View(&stKey, valKey, palKey, Options{
+			Key: "span-key-colors",
+			TokenMatcher: func(int, richtext.ParagraphStyle, string) []TokenSpan {
+				baseCalls++
+				return nil
+			},
+		})
+	}, 360, 180)
+	defer ttKey.Close()
+	ttKey.Frame()
+	afterInit := baseCalls
+
+	nextFaint := pal
+	nextFaint.InkFaint = mygostyle.RGB(111, 122, 133)
+	palKey.Set(nextFaint)
+	ttKey.Frame()
+	if baseCalls <= afterInit {
+		t.Fatalf("changing InkFaint alone must trigger spans recompute: before=%d after=%d", afterInit, baseCalls)
+	}
+	afterFaint := baseCalls
+
+	nextMuted := nextFaint
+	nextMuted.InkMuted = mygostyle.RGB(88, 99, 110)
+	palKey.Set(nextMuted)
+	ttKey.Frame()
+	if baseCalls <= afterFaint {
+		t.Fatalf("changing InkMuted alone must trigger spans recompute: before=%d after=%d", afterFaint, baseCalls)
+	}
+	assertCleanReactive(t, tt)
+	assertCleanReactive(t, ttKey)
+}

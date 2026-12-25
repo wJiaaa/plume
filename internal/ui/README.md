@@ -8,7 +8,7 @@
 
 > **完整设计系统与七大子系统封装蓝图**：五层单向拓扑、原语底座、双轨 SVG 与部件微动效、五级弹窗、Satin 表单与三级输入控件、双轨表格、流式 Markdown 与双声明式 UI 协议、Canvas 与纯 GPU 着色器管线的完整架构规范详见 [docs/features/ui-ux-design-system.md](../../docs/features/ui-ux-design-system.md)。
 
-`internal/ui/` 下严格划分为 **4 个递增层级**，共 **35** 个原子包（`286` 个手写生产文件、`173` 个单测文件；单包均 ≤ 20 生产文件、单文件均 ≤ 650 行）：
+`internal/ui/` 下严格划分为 **4 个递增层级**，共 **34** 个原子包（单包均 ≤ 20 生产文件、单文件均 ≤ 650 行）：
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
@@ -24,18 +24,18 @@
 | **L2-1 Atoms** | `atoms/edgefade/` | 纯 GPU Kage `ColorEffect` 四边预乘 Alpha 边缘渐隐与吸顶透明挖空原语（零 `ClipMask`） | `Spec`、`New`、`Attach`、`AttachVerticalScroll` |
 | **L2-1 Atoms** | `atoms/mascot/` | Arc 四大家族（Pebble / Ghost / Cube / Pixel）× 7 连续表情态纯 GPU 矢量骨骼角色引擎（终态 `0fps` 停钟） | `View`、`Variant`、`State`、`Options`、`ResolveColors`、`BlendPose` |
 | **L2-2 Molecules** | `molecules/form/` | Satin 零弹窗内联校验字段容器、单行输入、搜索框、草稿隔离数字框、液态分段器、开关、滑杆、下拉、颜色与日期区间选择 | `Field`、`TextField`、`SearchBox`、`PopoverSearchBar`、`NumberField`、`Switch`、`Segmented`、`Slider`、`Select`、`ColorField`、`DateRangePicker` |
-| **L2-2 Molecules** | `molecules/overlay/` (+`lightbox`) | 三层零蒙版锚点浮层套件、上下拉/命令补全菜单、模态与确认框，以及单层共享元素飞入看图灯箱（2 包） | `Popover`、`PopoverHost`、`PointerHoverGate`、`MenuItem`、`MenuItemShell`、`CommandMenu`、`BindDialogHost`、`ModalDialog`、`ConfirmDialog`、`lightbox.View` |
+| **L2-2 Molecules** | `molecules/overlay/` (+`lightbox`) | 两层零蒙版锚点浮层套件、上下拉/命令补全菜单、模态与确认框，以及单层共享元素飞入看图灯箱（2 包） | `Popover`、`PopoverHost`、`PointerHoverGate`、`MenuItem`、`MenuItemShell`、`CommandMenu`、`BindDialogHost`、`ModalDialog`、`ConfirmDialog`、`lightbox.View` |
 | **L2-2 Molecules** | `molecules/table/` | 设置分组块、设置行、环境卡片行、0 竖线 + `tnum` + `ui.For` 零重建重排数据表格与横向滚动滑块 | `SectionBlock`、`SettingRow`、`EnvironmentRow`、`EnvironmentSplitRow`、`Table`、`HorizontalScrollThumb` |
 | **L2-2 Molecules** | `molecules/docgrid/` | 百万格双向虚拟化只读办公文档与数据库网格（Excel/ODS/SQLite 多表标签切换、列宽缓存与截断统计条） | `Build`、`NewState`、`State`、`TableData`、`ComputeColumnWidths` |
 | **L2-2 Molecules** | `molecules/codeview/` | 零内部滚动条的命令行执行卡片、工具输出卡片与代码框（紧凑截断预览 + 一键原地展开） | `ExecCard`、`OutputCard`、`CodeBox`、`ClipSpansForPreview`、`BuildExpandToggleBar` |
 | **L2-2 Molecules** | `molecules/diffstream/` | 统一 Diff 视图工具栏、单文件增删统计行、行段评论栏与图片对比组件 | `Toolbar`、`FileItem`、`StatRow`、`CommentsBar`、`CommentComposer`、`ImageDiff` |
 | **L2-2 Molecules** | `molecules/agentplan/` (+`status`) | Arc 6 态统一计划卡片（Draft 拖拽编辑 / Running 多步轨迹）与主会话多智能体灵动岛状态胶囊（2 包） | `agentplan.Card`、`status.StatusIsland` |
 | **L2-3 Engines** | `engines/annotate/` | 双向像素映射 8 工具标注画布引擎（实时马赛克分块缓存、按需挂载行内文字框、纯 Go CJK 导出与撤销栈） | `Document`、`CanvasState`、`BuildCanvasWithOptions`、`ViewportMapping`、`ExportPNG` |
-| **L2-3 Engines** | `engines/backdrop/` (+`liquidglass`) | 首页背景图 7 滤镜纯 Go 离屏烘焙缓存、GIF 动效保留、无偏色微噪点与 Kage 光学折射流光玻璃引擎（2 包） | `Cache`、`BakeEffect`、`BuildBackdropOverlay`、`DrawGrain`、`liquidglass.BuildEffectHost` |
+| **L2-3 Engines** | `engines/backdrop/` | 首页背景图 7 滤镜纯 Go 离屏烘焙缓存、GIF 动效保留与无偏色微噪点引擎 | `Cache`、`BakeEffect`、`BuildBackdropOverlay`、`DrawGrain` |
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 3D 球面点阵思考球几何投影与帧缓冲复用绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
 | **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的插件 v2 原生轻槽位 60Hz 快照渲染引擎与本地草稿隔离（零 IPC 工具行与回复改写规则已归口 `internal/plugin/runtime/rules`） | `State`、`NewState`、`SetSurfaces`、`BuildSurfaceCard` |
 | **L2-3 Engines** | `engines/richinput/` (+`composer`) | 实时 Markdown 富文本对话输入器、Markdown↔`@` 胶囊双向编解码、双代际 IME 守卫、`:followup` 幽灵续写与 `2..8` 行增高；`composer` 子包把卡片、@ 候选、工具栏与发送/停止键拼成主对话、群聊和插件页共用的完整输入框 | `State`、`View`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip`、`composer.View`、`composer.SendButton`、`composer.ToolButton`、`composer.CardSurface` |
-| **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 声明式智能界面 DSL 解析求值器（联动、本地动作、边写边显示）、8 项硬门限守卫与复制转 Markdown | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopy` |
+| **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 声明式智能界面 DSL 解析求值器（联动、本地动作、边写边显示）、8 项硬门限守卫与复制转 Markdown | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopyAtLine` |
 | **L2-3 Engines** | `engines/markdown/` (+4 子包) | 单 `ViewElement` 跨流式零闪白增量排版引擎（主包 + `diagram`/`tail`/`syntax`/`spans` 共 5 包，含纯离线 LaTeX 公式与 Mermaid 六类图表） | `View`、`Stream`、`StreamFrom`、`Options`、`diagram.RenderMath`、`diagram.RenderMermaid` |
 
 ---
@@ -58,7 +58,7 @@ Tier 2 · molecules (9) : overlay/lightbox (-> primitive, motion, theme) | table
                          diffstream (-> action, primitive, form, icons, theme)
                          agentplan (-> action, display, layout, primitive, icons, theme) | agentplan/status (+mascot, motion)
                              ▲
-Tier 3 · engines (13)  : thinking (0) | backdrop (0) | backdrop/liquidglass (-> theme)
+Tier 3 · engines (12)  : thinking (0) | backdrop (0)
                          annotate (-> primitive, icons, theme) | richinput (-> theme)
                          richinput/composer (-> action, primitive, overlay, richinput, icons, theme)
                          markdown/{tail (0), syntax (0), spans (-> syntax), diagram (-> theme), . (-> layout, spans, syntax, tail)}

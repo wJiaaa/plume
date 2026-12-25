@@ -46,7 +46,7 @@ func (a *view) buildProjectSortMenu() {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		return a.app.SessionList.ProjectSortMenuOpen && a.app.SessionList.ProjectSortBtnHandle.Valid()
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		anchor := a.app.SessionList.ProjectSortBtnHandle
 		if !anchor.Valid() {
 			return

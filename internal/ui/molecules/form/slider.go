@@ -8,7 +8,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// SliderSpec 描述水平连续滑杆的范围、尺寸与回调（支持零破坏向后兼容 OnChange 以及分离式 OnPreview/OnCommit）。
+// SliderSpec 描述水平连续滑杆的范围、尺寸与分离式 OnPreview/OnCommit 回调。
 type SliderSpec struct {
 	Key          string
 	Label        string
@@ -21,7 +21,6 @@ type SliderSpec struct {
 	Disabled     bool
 	CancelPolicy SliderCancelPolicy
 	ResetGen     ui.Reader[uint64]
-	OnChange     func(float64)
 	OnPreview    func(float64)
 	OnCommit     func(float64)
 	OnDragState  func(bool)
@@ -65,10 +64,6 @@ func Slider(spec SliderSpec) ui.Element {
 	}
 	sl := ui.SliderBase(val, minVal, maxVal, opts...).Key(spec.Key).Style(attrs...).
 		Label(spec.Label).Disabled(spec.Disabled)
-	previewFn := spec.OnPreview
-	if previewFn == nil {
-		previewFn = spec.OnChange
-	}
 	ctrl := AttachSliderInteraction(sl, SliderInteractionConfig{
 		Value:        val,
 		Min:          minVal,
@@ -79,7 +74,7 @@ func Slider(spec SliderSpec) ui.Element {
 		Disabled:     spec.Disabled,
 		CancelPolicy: spec.CancelPolicy,
 		ResetGen:     spec.ResetGen,
-		OnPreview:    previewFn,
+		OnPreview:    spec.OnPreview,
 		OnCommit:     spec.OnCommit,
 		OnDragState:  spec.OnDragState,
 	})

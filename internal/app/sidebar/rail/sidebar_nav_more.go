@@ -24,7 +24,7 @@ func (a *view) buildTopNavMorePopover() {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		return a.app.SessionList.Shortcuts.TopMoreOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		// 溢出项标题来自按语言构建的目录，语言作键随切换重建菜单，body 不再直接读语言。
 		ui.DynamicOn(func() ui.Font {
 			return ui.Font{Family: c.Theme().Font, Size: 13, Weight: int(theme.WeightMedium), Lang: c.Locale()}
@@ -56,7 +56,7 @@ func (a *view) buildShortcutListMorePopover() {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainSidebar)
 		return a.app.SessionList.Shortcuts.ListMoreOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		ui.DynamicOn(c.Locale, func(loc string) {
 			st := &a.app.SessionList.Shortcuts
 			m := locales.In(loc)

@@ -299,16 +299,9 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 }
 
 func (c *Controller) buildStackedVertResizer(snapMemo *ui.Memo[stackedStageSnap]) {
-	uiCtx := currentUIContext()
-	labelFn := func() string {
-		if uiCtx != nil {
-			return locales.PanelResizeLabel()
-		}
-		return locales.In("").PanelResizeLabel()
-	}
 	var dragStartWinY float32
 	var dragLayout *scopeLayout
-	hit := ui.Box().Key("single-panel-vert-resizer").Role(ui.RoleSplitter).Label(labelFn).Style(
+	hit := ui.Box().Key("single-panel-vert-resizer").Role(ui.RoleSplitter).Label(locales.PanelResizeLabel).Style(
 		s.Position(s.Absolute), s.Left(0), s.Right(0),
 		s.Top(func() s.Length { return s.Px(max(float32(0), snapMemo.Get().chatH-2)) }),
 		s.Height(paneSplitterHit), s.ZIndex(20), s.Cursor(s.CursorResizeRow),

@@ -1,6 +1,6 @@
-// shaders_aura.go 定义欢迎页专用的极克制 GPU 丝绸晨雾微光着色器，
-// 为三步设置与液态玻璃开始页提供缓慢呼吸的空气感层次与可折射光学背景（无头软件渲染自动走轻渐变兜底）。
-package liquidglass
+// shaders_aura.go 定义欢迎页专用的 GPU 丝绸晨雾微光着色器与软件渐变兜底，
+// 以及从 Plume 连续主题色板派生的液态玻璃局部色板 glassPalette。
+package onboarding
 
 import (
 	"math"
@@ -8,11 +8,39 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
+
+	"plume/internal/ui/tokens/theme"
 )
 
-// AuraShader 在 Plume 原生 Shell 底色之上叠加三团超柔慢速流动的极光晨雾（浅色 5.5% 珍珠蓝紫银雾，深色 10.5% 冷月星云），
+type glassPalette struct {
+	Background s.Color // 直接复用 p.Shell
+	Ink        s.Color // 直接复用 p.Ink
+	InkMuted   s.Color // 直接复用 p.InkMuted
+	BorderHi   s.Color // 滑块软渲染描边
+	TrackBed   s.Color // 滑块胶囊柔和底槽
+	ThumbTint  s.Color // 液态玻璃圆球静置磨砂底色
+	Brand      s.Color // #3291FF 确认态液态亮蓝
+	DarkMix    float32
+}
+
+// resolveGlassPalette 基于 Plume 连续主题过渡色板派生液态玻璃控件所需色值（零 p.Dark 硬切）。
+func resolveGlassPalette(p theme.Palette) glassPalette {
+	dm := clamp32(p.DarkMix, 0, 1)
+	return glassPalette{
+		Background: p.Shell,
+		Ink:        p.Ink,
+		InkMuted:   p.InkMuted,
+		BorderHi:   p.Line,
+		TrackBed:   s.RGBA(0, 0, 0, 16.0/255.0).Mix(s.RGBA(255, 255, 255, 24.0/255.0), dm),
+		ThumbTint:  s.RGB(255, 255, 255).Mix(s.RGB(46, 48, 54), dm),
+		Brand:      brandBlue,
+		DarkMix:    dm,
+	}
+}
+
+// auraShader 在 Plume 原生 Shell 底色之上叠加三团超柔慢速流动的极光晨雾（浅色 5.5% 珍珠蓝紫银雾，深色 10.5% 冷月星云），
 // 焦点随步骤弹簧平滑漂移，并注入亚像素 dither 彻底消除 8-bit 渐变色带。
-var AuraShader = shader.MustCompile(`package main
+var auraShader = shader.MustCompile(`package main
 
 var BaseColor vec4
 var AccentColor vec4
@@ -76,15 +104,15 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 var (
-	auraBaseColor   = AuraShader.Uniform("BaseColor")
-	auraAccentColor = AuraShader.Uniform("AccentColor")
-	auraFocusPos    = AuraShader.Uniform("FocusPos")
-	auraTime        = AuraShader.Uniform("Time")
-	auraDarkMix     = AuraShader.Uniform("DarkMix")
+	auraBaseColor   = auraShader.Uniform("BaseColor")
+	auraAccentColor = auraShader.Uniform("AccentColor")
+	auraFocusPos    = auraShader.Uniform("FocusPos")
+	auraTime        = auraShader.Uniform("Time")
+	auraDarkMix     = auraShader.Uniform("DarkMix")
 )
 
-// DrawAmbientAura 在全屏画布绘制丝绸晨雾微光背景；GPU 走 AuraShader，无头软件渲染自动降级为柔和双色渐变与光晕圆。
-func DrawAmbientAura(painter *ui.Painter, r ui.Rect, focusX, focusY float32, lp Palette, accent s.Color, reduced bool, vals *shader.Values) {
+// drawAmbientAura 在全屏画布绘制丝绸晨雾微光背景；GPU 走 auraShader，无头软件渲染自动降级为柔和双色渐变。
+func drawAmbientAura(painter *ui.Painter, r ui.Rect, focusX, focusY float32, lp glassPalette, accent s.Color, reduced bool, vals *shader.Values) {
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
@@ -101,21 +129,21 @@ func DrawAmbientAura(painter *ui.Painter, r ui.Rect, focusX, focusY float32, lp 
 		vals.
 			Color(auraBaseColor, lp.Background).
 			Color(auraAccentColor, accent).
-			Vec2(auraFocusPos, Clamp32(focusX, 0.15, 0.85), Clamp32(focusY, 0.12, 0.72)).
+			Vec2(auraFocusPos, clamp32(focusX, 0.15, 0.85), clamp32(focusY, 0.12, 0.72)).
 			Float(auraTime, sec).
 			Float(auraDarkMix, lp.DarkMix)
-		AuraShader.Draw(painter, r, shader.Options{Values: vals})
+		auraShader.Draw(painter, r, shader.Options{Values: vals})
 		return
 	}
 
 	// 软件渲染兜底：纯线性丝绸晨雾微阶渐变（绝不绘制硬边缘实心圆，保持通透洁净）
-	topTint := MixColor(s.RGB(242, 246, 255), s.RGB(22, 27, 40), lp.DarkMix)
-	midTint := MixColor(s.RGB(249, 248, 254), s.RGB(24, 24, 34), lp.DarkMix)
+	topTint := s.RGB(242, 246, 255).Mix(s.RGB(22, 27, 40), lp.DarkMix)
+	midTint := s.RGB(249, 248, 254).Mix(s.RGB(24, 24, 34), lp.DarkMix)
 	painter.FillGradient(r, ui.LinearGradient{
 		Angle: 145,
 		Stops: []ui.GradientStop{
-			{Color: MixColor(lp.Background, topTint, 0.85), At: 0},
-			{Color: MixColor(lp.Background, midTint, 0.55), At: 0.48},
+			{Color: lp.Background.Mix(topTint, 0.85), At: 0},
+			{Color: lp.Background.Mix(midTint, 0.55), At: 0.48},
 			{Color: lp.Background, At: 1},
 		},
 	}, 0)

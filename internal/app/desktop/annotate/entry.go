@@ -1,4 +1,4 @@
-// entry.go 定义 annotate 原子业务包的最小 Host 契约（含主线程独占标注会话）与对外公开入口。
+// entry.go 定义 annotate 原子业务包的最小 Host 契约（含主线程独占标注会话）与状态查询/关闭入口。
 package annotate
 
 import (
@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
-	"plume/internal/infra/locales"
 )
 
 // Host 定义看图器标注模态浮层所需的最小跨大域回调契约，并持有主线程独占的当前标注会话（零锁、零全局 map）。
@@ -88,34 +87,4 @@ func Close(h *Host) {
 		return
 	}
 	h.setSession(nil)
-}
-
-// Open 读取目标图片并打开看图器标注模态浮层。
-func Open(h *Host, srcPath string, fromBubble bool, sessionID string) {
-	openAnnotate(h, srcPath, fromBubble, sessionID)
-}
-
-// OpenWithCallback 读取目标图片并打开标注模态浮层，完成时把合成 PNG 直接交回 onAttach 而非回填对话输入框。
-func OpenWithCallback(h *Host, srcPath, sessionID string, onAttach func(rawPNG []byte)) {
-	openAnnotateWithCallback(h, srcPath, sessionID, onAttach)
-}
-
-// CommitInsertToComposer 将当前标注合成导出 PNG，并以「标注图.png」回填至输入框附件。
-func CommitInsertToComposer(h *Host, m locales.Messages) error {
-	return commitInsertToComposer(h, m)
-}
-
-// CommitSaveOriginal 将标注合成 PNG 原子覆盖保存回原文件路径（仅气泡外本地文件）。
-func CommitSaveOriginal(h *Host, m locales.Messages) error {
-	return commitSaveOriginal(h, m)
-}
-
-// CommitSaveAs 导出合成 PNG 并通过系统另存为对话框原子写盘。
-func CommitSaveAs(h *Host, m locales.Messages) error {
-	return commitSaveAs(h, m)
-}
-
-// BuildOverlay 渲染全屏深色标注模态浮层（严禁同时检查 PressedOutside 与 backdrop.Pressed）。
-func BuildOverlay(h *Host) {
-	buildOverlay(h)
 }

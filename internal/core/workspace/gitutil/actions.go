@@ -215,7 +215,7 @@ func FileDiffTexts(ctx context.Context, root string, change FileChange, staged b
 }
 
 func readGitObjectDetail(ctx context.Context, root, spec string) (text string, exists bool, binary bool, size int64, err error) {
-	out, err := runGitSafeLimited(ctx, root, maxDiffFileBytes, "show", spec)
+	out, err := RunSafeReadLimited(ctx, root, maxDiffFileBytes, "show", spec)
 	if err != nil {
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "does not exist") || strings.Contains(lower, "exists on disk, but not in") ||

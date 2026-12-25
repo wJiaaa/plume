@@ -395,15 +395,6 @@ func ExecuteRevertWithFiles(
 	rt.Spawn(func() { run(true) })
 }
 
-func writeCurrentClipboard(text string) (ok bool) {
-	defer func() { _ = recover() }()
-	if cur := ui.Current(); cur != nil {
-		cur.WriteClipboard(text)
-		return true
-	}
-	return false
-}
-
 func syncExtensionsHub(s *state.App) {
 	if s == nil {
 		return

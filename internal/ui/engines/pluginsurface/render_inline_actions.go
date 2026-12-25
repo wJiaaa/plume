@@ -70,9 +70,7 @@ func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *moun
 		},
 		OnClick: func() { guard.submitClick(ms, actionIDFn) },
 		Children: func(primitive.InteractiveState) {
-			ui.DynamicOn(iconMemo.Get, func(name string) {
-				ui.Icon(icons.ByName(name)).Style(s.Width(15), s.Height(15))
-			})
+			ui.Icon(func() *ui.SVG { return icons.ByName(iconMemo.Get()) }).Style(s.Width(15), s.Height(15))
 		},
 	})
 	guard.attachPress(el, ms, actionIDFn)
@@ -120,25 +118,23 @@ func (st *State) renderIconOnlyReplyActionButtonReactive(keyPrefix string, ms *m
 		},
 		OnClick: func() { guard.submitClick(ms, actionIDFn) },
 		Children: func(ist primitive.InteractiveState) {
-			ui.DynamicOn(iconMemo.Get, func(name string) {
-				ui.Icon(icons.ByName(name)).Style(
-					s.Width(12.5), s.Height(12.5),
-					s.TextColor(func() s.Color {
-						sub := strings.ToLower(strings.TrimSpace(ms.surf().Document.Subtitle))
-						cur := r.Get()
-						switch sub {
-						case "danger":
-							return cur.Danger
-						case "warning":
-							return cur.Warning
-						}
-						if name == "shield-alert" {
-							return cur.Warning
-						}
-						return ist.IconColor()
-					}),
-				)
-			})
+			ui.Icon(func() *ui.SVG { return icons.ByName(iconMemo.Get()) }).Style(
+				s.Width(12.5), s.Height(12.5),
+				s.TextColor(func() s.Color {
+					sub := strings.ToLower(strings.TrimSpace(ms.surf().Document.Subtitle))
+					cur := r.Get()
+					switch sub {
+					case "danger":
+						return cur.Danger
+					case "warning":
+						return cur.Warning
+					}
+					if iconMemo.Get() == "shield-alert" {
+						return cur.Warning
+					}
+					return ist.IconColor()
+				}),
+			)
 		},
 	})
 	guard.attachPress(el, ms, actionIDFn)
@@ -214,17 +210,6 @@ func (st *State) renderSettingsActionRowReactive(key string, ms *mountedSurface,
 			})
 		})
 	})
-}
-
-func keyedNodeKeys(list []keyedNode) []string {
-	if len(list) == 0 {
-		return nil
-	}
-	out := make([]string, len(list))
-	for i, kn := range list {
-		out[i] = kn.key
-	}
-	return out
 }
 
 func (st *State) renderSettingsRowTrailingReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node) {

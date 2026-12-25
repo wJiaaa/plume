@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -212,7 +213,7 @@ func TestReviewCopyMarkdownParagraphEnd(t *testing.T) {
 func TestReviewCopyMarkdownCodeChunk(t *testing.T) {
 	var lines []string
 	for i := range 40 {
-		lines = append(lines, "line"+itoa(i))
+		lines = append(lines, "line"+strconv.Itoa(i))
 	}
 	src := ui.NewSignal("```\n" + strings.Join(lines, "\n") + "\n```\n")
 	_, st := rvView(t, src, nil)

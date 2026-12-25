@@ -1,11 +1,11 @@
-// shaders_lens.go 定义液态玻璃透镜折射着色器与轨道文字微光扫射着色器（1:1 对齐参考站点 engine.ts）。
-package liquidglass
+// shaders_lens.go 定义液态玻璃透镜折射着色器与轨道文字微光扫射着色器。
+package onboarding
 
 import "github.com/egoist/mygo/ui/shader"
 
-// LensShader 读取 backdropSample 实时折射底层像素，叠加内部放大、3-tap RGB 色散、三层内倒角暗部、
+// lensShader 读取 backdropSample 实时折射底层像素，叠加内部放大、3-tap RGB 色散、三层内倒角暗部、
 // 6 次方菲涅耳高光、棚拍边缘光、点击白光闪耀、底部暖色焦散、确认态亮蓝融色与双层软阴影。
-var LensShader = shader.MustCompile(`package main
+var lensShader = shader.MustCompile(`package main
 
 var Center vec2
 var HalfSize vec2
@@ -141,8 +141,8 @@ func Fragment(dst vec4, pos vec2) vec4 {
 }
 `)
 
-// ShimmerShader 实现 2.0s 周期的轨道文字流动高光扫射。
-var ShimmerShader = shader.MustCompile(`package main
+// shimmerShader 实现 2.0s 周期的轨道文字流动高光扫射。
+var shimmerShader = shader.MustCompile(`package main
 
 var BaseColor vec4
 var LitColor vec4
@@ -163,28 +163,28 @@ func Fragment(dst vec4, pos vec2) vec4 {
 `)
 
 var (
-	lensCenter     = LensShader.Uniform("Center")
-	lensHalfSize   = LensShader.Uniform("HalfSize")
-	lensRadius     = LensShader.Uniform("Radius")
-	lensBevel      = LensShader.Uniform("Bevel")
-	lensRefract    = LensShader.Uniform("Refract")
-	lensMagnify    = LensShader.Uniform("Magnify")
-	lensDispersion = LensShader.Uniform("Dispersion")
-	lensFrost      = LensShader.Uniform("Frost")
-	lensDissolve   = LensShader.Uniform("Dissolve")
-	lensRim        = LensShader.Uniform("Rim")
-	lensInner      = LensShader.Uniform("Inner")
-	lensCaustic    = LensShader.Uniform("Caustic")
-	lensLightFlash = LensShader.Uniform("LightFlash")
-	lensShadowAmt  = LensShader.Uniform("ShadowAmt")
-	lensShadowSoft = LensShader.Uniform("ShadowSoft")
-	lensShadowOff  = LensShader.Uniform("ShadowOff")
-	lensDarkMix    = LensShader.Uniform("DarkMix")
-	lensTintColor  = LensShader.Uniform("TintColor")
-	lensFillColor  = LensShader.Uniform("FillColor")
+	lensCenter     = lensShader.Uniform("Center")
+	lensHalfSize   = lensShader.Uniform("HalfSize")
+	lensRadius     = lensShader.Uniform("Radius")
+	lensBevel      = lensShader.Uniform("Bevel")
+	lensRefract    = lensShader.Uniform("Refract")
+	lensMagnify    = lensShader.Uniform("Magnify")
+	lensDispersion = lensShader.Uniform("Dispersion")
+	lensFrost      = lensShader.Uniform("Frost")
+	lensDissolve   = lensShader.Uniform("Dissolve")
+	lensRim        = lensShader.Uniform("Rim")
+	lensInner      = lensShader.Uniform("Inner")
+	lensCaustic    = lensShader.Uniform("Caustic")
+	lensLightFlash = lensShader.Uniform("LightFlash")
+	lensShadowAmt  = lensShader.Uniform("ShadowAmt")
+	lensShadowSoft = lensShader.Uniform("ShadowSoft")
+	lensShadowOff  = lensShader.Uniform("ShadowOff")
+	lensDarkMix    = lensShader.Uniform("DarkMix")
+	lensTintColor  = lensShader.Uniform("TintColor")
+	lensFillColor  = lensShader.Uniform("FillColor")
 
-	shimmerBase  = ShimmerShader.Uniform("BaseColor")
-	shimmerLit   = ShimmerShader.Uniform("LitColor")
-	shimmerPhase = ShimmerShader.Uniform("Phase")
-	shimmerBandW = ShimmerShader.Uniform("BandWidth")
+	shimmerBase  = shimmerShader.Uniform("BaseColor")
+	shimmerLit   = shimmerShader.Uniform("LitColor")
+	shimmerPhase = shimmerShader.Uniform("Phase")
+	shimmerBandW = shimmerShader.Uniform("BandWidth")
 )

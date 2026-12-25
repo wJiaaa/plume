@@ -67,9 +67,9 @@ func (gc *groupConfig) build() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space12, theme.Space24, theme.Space24, theme.Space24)).Children(func() {
 			ui.Column().Key("bots-gcfg-"+gc.id).Style(s.Width(s.Fill), s.MaxWidth(groupConfigWidth), s.Gap(theme.Space24)).Children(func() {
 				// 和设置页一样：浅底上放白卡，一行一项，左边图标、名称和一行说明，右边控件。
-				table.ReactiveSectionBlock(nil, nil, func() {
-					table.ReactiveSettingRowWithIcon(icons.MessagesSquare, locales.BotsGroupNameLabel, nil, gc.buildName)
-					table.ReactiveSettingRowWithIcon(icons.User, locales.BotsGroupOwner, locales.BotsGroupOwnerHint, gc.buildOwner)
+				table.SectionBlock(nil, nil, func() {
+					table.SettingRow(icons.MessagesSquare, locales.BotsGroupNameLabel, nil, gc.buildName)
+					table.SettingRow(icons.User, locales.BotsGroupOwner, locales.BotsGroupOwnerHint, gc.buildOwner)
 				})
 				gc.buildMembers()
 				gc.buildProjects()
@@ -198,7 +198,7 @@ func (gc *groupConfig) memberIDs() []string {
 func (gc *groupConfig) buildMembers() {
 	ids := ui.NewMemoFunc(func() []string { return gc.shown(gc.memberIDs(), "m:") }, slices.Equal)
 	ui.Column().Key("bots-gcfg-members-"+gc.id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		table.ReactiveSectionBlock(locales.BotsGroupFieldMembers, func() {
+		table.SectionBlock(locales.BotsGroupFieldMembers, func() {
 			addBtn := headerAddButton("bots-gcfg-add-"+gc.id, locales.BotsGroupAddMember, icons.UserPlus, gc.addOpen, nil)
 			gc.bindAddMenu(addBtn)
 		}, func() {
@@ -420,7 +420,7 @@ func (gc *groupConfig) buildProjects() {
 	ui.Column().Key("bots-gcfg-projects-"+gc.id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		// 还没有项目时只留标题和「添加项目」，不放一张空卡片。
 		ui.Show(func() bool { return len(dirs.Get()) > 0 }, func() {
-			table.ReactiveSectionBlock(locales.BotsGroupProject, addButton, func() {
+			table.SectionBlock(locales.BotsGroupProject, addButton, func() {
 				ui.For(dirs, func(dir string) string { return dir }, func(dir string) { gc.buildProjectRow(r, dir) })
 			})
 		}, func() {
@@ -428,7 +428,7 @@ func (gc *groupConfig) buildProjects() {
 		})
 		cardNote(locales.BotsGroupProjectHint)
 	})
-	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(open.Get, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key: "bots-gcfg-project-pop-" + gc.id, Anchor: anchor, Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
 			Width: projectMenuWidth, MaxHeight: 360, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu,

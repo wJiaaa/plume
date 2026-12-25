@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -171,17 +172,29 @@ func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
 }
 
 func TestPopoverMotionAvoidsFadeScaleClipMask(t *testing.T) {
-	for _, placement := range []PopoverPlacement{PlacementTop, PlacementBottom, PlacementRight} {
-		sp := PopoverMotion(placement)
+	for _, preset := range []MotionPreset{MotionStandard, MotionCrisp} {
+		sp := popoverPanelMotionSpec(preset, false, motion.DefaultProfile())
 		if !sp.HasEnter || !sp.HasExit {
-			t.Fatalf("placement=%v: Enter/Exit 不能为空", placement)
+			t.Fatalf("preset=%v: Enter/Exit 不能为空", preset)
 		}
-		if !sp.Transition.Flip {
-			t.Fatalf("placement=%v: 应保留 Flip 镜像翻转", placement)
+		if sp.Transition.Flip {
+			t.Fatalf("preset=%v: 严禁开启 Transition.Flip", preset)
+		}
+		if sp.HasBase {
+			t.Fatalf("preset=%v: 不应硬写 Base Origin，交由 MyGo attachedOrigin 自动贴边", preset)
 		}
 		if !sp.Transition.Pose || !sp.Transition.Opacity {
-			t.Fatalf("placement=%v: 应保留位移与透明度过渡", placement)
+			t.Fatalf("preset=%v: 应保留缩放与透明度过渡", preset)
 		}
+		if sp.Transition.Animation.Duration <= 0 || sp.Transition.ExitDuration <= 0 {
+			t.Fatalf("preset=%v: 入退场时长必须大于 0: enter=%v exit=%v", preset, sp.Transition.Animation.Duration, sp.Transition.ExitDuration)
+		}
+	}
+	if inst := popoverPanelMotionSpec(MotionInstant, false, motion.DefaultProfile()); inst.HasEnter || inst.HasExit {
+		t.Fatalf("MotionInstant 不应生成入退场过渡：%#v", inst)
+	}
+	if red := popoverPanelMotionSpec(MotionStandard, true, motion.DefaultProfile()); red.HasEnter || red.HasExit {
+		t.Fatalf("ReduceMotion=true 不应生成入退场过渡：%#v", red)
 	}
 }
 
@@ -283,7 +296,7 @@ func TestModalDialogLegacyMotionBackdropShieldAndReducedMotion(t *testing.T) {
 	assertNoReactiveIssues(t, tester)
 }
 
-func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
+func TestOverlayPopoverNoHeaderDividerAndInstantClose(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	var anchor ui.Element
 	popOpen := ui.NewSignal(false)
@@ -306,7 +319,7 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 				Surface:         SurfaceMenu,
 				Label:           func() string { return "清爽浮层" },
 				NoHeaderDivider: true,
-				NoExit:          true,
+				MotionPreset:    MotionInstant,
 				OnClose:         func() { popOpen.Set(false) },
 				Header: func() {
 					ui.Row().Key("clean-hdr").Style(s.Width(s.Fill), s.Padding(8, 10, 2, 10)).Children(func() {
@@ -355,7 +368,7 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 		}
 	}
 
-	// 2. 点击菜单项关闭浮层：NoExit=true 必须在当帧瞬间彻底还原底图，无半透明滞留残影。
+	// 2. 点击菜单项关闭浮层：MotionInstant 必须在当帧瞬间彻底还原底图，无半透明滞留残影。
 	if err := tester.Click("第一项"); err != nil {
 		t.Fatalf("点击第一项失败：%v", err)
 	}
@@ -364,7 +377,7 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 		t.Fatal("点击第一项后浮层应关闭")
 	}
 	if !bytes.Equal(basePix, tester.Image().Pix) {
-		t.Fatal("NoExit=true 关闭当帧应立刻还原底图，不得残留半透明退场拖影")
+		t.Fatal("MotionInstant 关闭当帧应立刻还原底图，不得残留半透明退场拖影")
 	}
 	assertNoReactiveIssues(t, tester)
 }

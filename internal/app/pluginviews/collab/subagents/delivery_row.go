@@ -307,7 +307,7 @@ func buildDeliveryChevron(r ui.Reader[theme.Palette]) {
 // BuildDelivery 渲染对话流中的后台回报投递行（对应 UISlotAgentDelivery）。
 func BuildDelivery(v pluginsurface.View, _ Deps) {
 	r := theme.Reader()
-	c := currentUIContext()
+	c := ui.Current()
 	alive := true
 
 	initSnap := ParseDeliveryRowContext(v.InitialContext, v.SessionID)

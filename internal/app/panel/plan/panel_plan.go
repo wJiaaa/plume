@@ -348,7 +348,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		}
 		_, _, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		a.buildPlanPickerPopover(tabID, revTick, bump)
 	})
 
@@ -356,7 +356,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		_ = revTick()
 		st := a.host.tabState(tabID)
 		return modeMemo.Get() == planPaneMarkdown && extMenuOpen.Get() && st != nil && st.FilePath != ""
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		if st := a.host.tabState(tabID); st != nil {
 			a.buildPlanExternalAppMenu(tabID, st.FilePath, &extMenuEl, extMenuOpen)
 		}

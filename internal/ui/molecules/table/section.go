@@ -23,20 +23,6 @@ var (
 	settingControlWrapStyle = s.Of(s.NoShrink(true), s.MaxWidth(s.Percent(100)))
 )
 
-// SectionBlock 渲染带分组标题的清透设置列表容器（浅色纯白浮卡、无内部冗余间隔线）。
-func SectionBlock(title string, rows func()) {
-	SectionBlockWithAction(title, nil, rows)
-}
-
-// SectionBlockWithAction 渲染带分组标题与可选右侧头部操作（如独立「恢复默认」）的设置分组容器。
-func SectionBlockWithAction(title string, headerAction func(), rows func()) {
-	var titleFn func() string
-	if title != "" {
-		titleFn = func() string { return title }
-	}
-	ReactiveSectionBlock(titleFn, headerAction, rows)
-}
-
 // SectionCardStyle 返回全站设置页权威卡片表面样式（浅色纯白浮卡 + 空气微影，深色柔和提亮底）。
 // 供无法直接复用 SectionBlock（需自定义内部布局/内边距）的设置卡片共享单一事实源。
 func SectionCardStyle(r ui.Reader[theme.Palette]) s.Attr {
@@ -68,9 +54,9 @@ func SectionHeader(titleFn func() string, headerAction func()) {
 	})
 }
 
-// ReactiveSectionBlock 渲染支持响应式分组标题与右侧头部操作的设置分组容器：
+// SectionBlock 渲染带可选响应式分组标题与右侧头部操作的设置分组容器：
 // 浅色模式下以纯净雪白浮卡配空气微影悬浮于珍珠白画布上，去掉内部贯穿横线以保持整洁呼吸感。
-func ReactiveSectionBlock(titleFn func() string, headerAction func(), rows func()) {
+func SectionBlock(titleFn func() string, headerAction func(), rows func()) {
 	r := theme.Reader()
 	ui.Column().Style(sectionOuterStyle).Children(func() {
 		SectionHeader(titleFn, headerAction)
@@ -78,28 +64,9 @@ func ReactiveSectionBlock(titleFn func() string, headerAction func(), rows func(
 	})
 }
 
-// SettingRow 渲染设置分组中的标准项：左侧标题+可选可复制说明，右侧紧凑控件槽。
+// SettingRow 渲染设置分组中的唯一响应式标准项：左侧可选纯净 Lucide 图标 + 标题/可选可复制说明，右侧紧凑控件槽。
 // 容器过窄时保留左侧最低可读宽度，右侧控件自动换至下一行，避免正文被压成竖条或顶出卡片。
-func SettingRow(title, detail string, control func()) {
-	SettingRowWithIcon(nil, title, detail, control)
-}
-
-// SettingRowWithIcon 渲染带行首纯净 Lucide 图标的标准设置项，以无框线性图标增强扫视锚点。
-func SettingRowWithIcon(icon *ui.SVG, title, detail string, control func()) {
-	var detailFn func() string
-	if detail != "" {
-		detailFn = func() string { return detail }
-	}
-	ReactiveSettingRowWithIcon(icon, func() string { return title }, detailFn, control)
-}
-
-// ReactiveSettingRow 渲染支持响应式标题与说明文案的标准设置行。
-func ReactiveSettingRow(titleFn, detailFn func() string, control func()) {
-	ReactiveSettingRowWithIcon(nil, titleFn, detailFn, control)
-}
-
-// ReactiveSettingRowWithIcon 渲染带行首 Lucide 图标的响应式设置标准行。
-func ReactiveSettingRowWithIcon(icon *ui.SVG, titleFn, detailFn func() string, control func()) {
+func SettingRow(icon *ui.SVG, titleFn, detailFn func() string, control func()) {
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Row().Style(settingLeadStyle).Children(func() {
 			if icon != nil {

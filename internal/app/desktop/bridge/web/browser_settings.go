@@ -19,15 +19,6 @@ const (
 	defaultCustomSearchTmpl = browserdata.DefaultCustomSearchTmpl
 )
 
-// BuiltinSearchEngines 返回所有预置搜索引擎（默认必应）。
-func BuiltinSearchEngines() []SearchEnginePreset { return browserdata.BuiltinSearchEngines() }
-
-// SearchEngineLabel 返回搜索引擎 ID 对应的展示名称。
-func SearchEngineLabel(id string) string { return browserdata.SearchEngineLabel(id) }
-
-// BuiltinZoomPresets 返回内置浏览器设置页可选的默认缩放比例挡位。
-func BuiltinZoomPresets() []float64 { return browserdata.BuiltinZoomPresets() }
-
 // BrowserSettings 是内置浏览器宿主级持久化配置结构（落盘至 browser.json）。
 type BrowserSettings struct {
 	DefaultOpenLinks    bool                 `json:"defaultOpenLinks"`
@@ -72,13 +63,13 @@ func (s BrowserSettings) Normalize() BrowserSettings {
 		out.DefaultZoom = 2.0
 	}
 	reserved := []string{customSearchEngineID}
-	for _, p := range BuiltinSearchEngines() {
+	for _, p := range browserdata.BuiltinSearchEngines() {
 		reserved = append(reserved, p.ID)
 	}
 	out.CustomSearchEngines = browserdata.NormalizeCustomSearchEngines(out.CustomSearchEngines, reserved)
 	out.SearchEngine = strings.TrimSpace(strings.ToLower(out.SearchEngine))
 	validEngine := out.SearchEngine == customSearchEngineID
-	for _, p := range BuiltinSearchEngines() {
+	for _, p := range browserdata.BuiltinSearchEngines() {
 		if p.ID == out.SearchEngine {
 			validEngine = true
 			break

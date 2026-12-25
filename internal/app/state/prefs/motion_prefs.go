@@ -348,13 +348,13 @@ func normalizeRawInteractionMotion(raw []byte, p *Preferences) {
 	p.InteractionMotion = &norm
 }
 
-// BindWindowMotion 为当前窗口上下文绑定零重建交互动效 Profile 读取器（封装对 motion.Bind 的跨层调用）。
-func BindWindowMotion(
+// MotionThemeDecorator 构造零重建交互动效 Profile 的 *ui.Theme 装饰器，供窗口挂载期单次 theme.Bind 附着。
+func MotionThemeDecorator(
 	readSnap func() MotionSnapshot,
 	readDraft func() MotionDraftSnap,
 	readSkinView func() appearance.View,
 	readReduced func() bool,
-) {
+) func(*ui.Theme) *ui.Theme {
 	profMemo := ui.NewMemo(func() motion.Profile {
 		reduced := readReduced != nil && readReduced()
 		if readDraft != nil {
@@ -373,5 +373,5 @@ func BindWindowMotion(
 		prof, _ := ResolveMotionSnapshot(snap, skinView, reduced)
 		return prof
 	})
-	motion.Bind(profMemo)
+	return motion.Attach(profMemo)
 }

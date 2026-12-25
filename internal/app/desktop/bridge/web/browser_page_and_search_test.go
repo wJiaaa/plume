@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/core/agent/runtime/websearch"
 )
 
@@ -434,7 +435,7 @@ func TestBrowserSecurityPromptsCertAuthAndPermissions(t *testing.T) {
 	if err != nil || tgt6.URL != "http://[::1]:8000/api" {
 		t.Fatalf("ResolveTarget([::]) want http://[::1]:8000/api, got=%+v err=%v", tgt6, err)
 	}
-	if !IsCloudMetadataHost("169.254.169.254") || !IsCloudMetadataHost("100.100.100.200") || !IsCloudMetadataHost("0.0.0.0") {
+	if !browserdata.IsCloudMetadataHost("169.254.169.254") || !browserdata.IsCloudMetadataHost("100.100.100.200") || !browserdata.IsCloudMetadataHost("0.0.0.0") {
 		t.Fatal("cloud metadata & raw unspecified hosts must stay blocked in metadata guard")
 	}
 

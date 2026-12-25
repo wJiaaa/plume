@@ -30,7 +30,7 @@ func (a *view) buildNotifyMenu(win *state.WindowScope) {
 	overlay.PopoverHost(func() bool {
 		a.app.Signals.Watch(kit.DomainOverlays)
 		return win.NotifyOpen
-	}, overlay.PopoverHostOptions{}, func() {
+	}, func() {
 		c := ui.Current()
 		type notifySnap struct {
 			entries []NotificationEntry
@@ -165,7 +165,7 @@ func (a *view) buildQuotePreviewPopoverFor(win *state.WindowScope, ps *state.Pan
 			return ps.Pane.EnsureComposer().QuotePreviewID
 		}
 		return a.app.Composer.QuotePreviewID
-	}, overlay.PopoverHostOptions{}, func(quoteID string) {
+	}, func(quoteID string) {
 		draft := &a.app.Composer.ComposerDraftState
 		if ps != nil && ps.Pane != nil {
 			draft = &ps.Pane.EnsureComposer().ComposerDraftState

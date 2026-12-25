@@ -1,5 +1,5 @@
 // security_guard.go 实施 Plume 侧对外部 TSX 模块的纵深安全过滤：
-// 复用 trust/pluginruntime 统一静态扫描器拦截禁用导入/小写高危 JSX 标签/动态 import 绕过，并收口 console 日志与外链协议白名单。
+// 重导出统一禁用原语哨兵错误，并收口 console 日志净化与外链协议白名单校验。
 package tsxhost
 
 import (
@@ -15,18 +15,6 @@ const maxConsoleMessageBytes = 1024
 
 // ErrForbiddenTSXAPI 表示外部 TSX 模块试图导入、渲染或访问绕过 Plume 能力网关的宿主机原语。
 var ErrForbiddenTSXAPI = pluginruntime.ErrForbiddenTSXAPI
-
-// isTSXModuleAsset 报告相对路径是否属于 TSX/JS 模块或 JSON 资产；
-// 过滤图片、字体、CSS/HTML 等非脚本文件，避免大型静态资源挤占 4 MiB 模块内存预算。
-func isTSXModuleAsset(relPath string) bool {
-	return pluginruntime.IsTSXModuleAsset(relPath)
-}
-
-// validateTSXModuleSource 在加载进内存只读 FS 前复用统一静态安全扫描器，
-// 与 plume-plugin check 保持完全一致的拦截规则。
-func validateTSXModuleSource(relPath string, raw []byte) error {
-	return pluginruntime.ValidateTSXModuleSource(relPath, raw)
-}
 
 // makeSafeConsoleHandler 拦截插件 console.* 输出，避免未受控日志直接写入宿主全局标准日志。
 func makeSafeConsoleHandler(pluginID string, onConsole func(pluginID, level, message string)) func(level, message string) {

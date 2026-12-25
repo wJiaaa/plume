@@ -369,27 +369,15 @@ func (st *State) renderSettingsCalloutReactive(key string, ms *mountedSurface, n
 			})
 			st.buildNodesReactive(key, ms, func() []uischema.Node { return nodeFn().Children }, nodeRenderMode{})
 		})
-		cmdMemo := ui.NewMemo(func() [3]string {
-			cmd := extractInlineCommand(nodeFn().Text)
-			if cmd == "" {
-				return [3]string{}
-			}
-			return [3]string{
-				cmd,
-				st.text(TextCopyCommand, ""),
-				st.text(TextCopyCommandTooltip, cmd),
-			}
+		cmdMemo := ui.NewMemo(func() string {
+			return extractInlineCommand(nodeFn().Text)
 		})
-		ui.DynamicOn(cmdMemo.Get, func(info [3]string) {
-			if info[0] == "" {
-				return
-			}
-			cmd := info[0]
+		ui.Show(func() bool { return cmdMemo.Get() != "" }, func() {
 			copyBtn, _ := action.CopyButton(action.CopySpec{
 				Key:     key + "-copy",
-				Label:   info[1],
-				Tooltip: info[2],
-				Text:    func() string { return cmd },
+				Label:   func() string { return st.text(TextCopyCommand, "") },
+				Tooltip: func() string { return st.text(TextCopyCommandTooltip, cmdMemo.Get()) },
+				Text:    func() string { return cmdMemo.Peek() },
 				Size:    theme.HeightSM,
 			})
 			copyBtn.Style(s.Background(theme.ColorOf(r, colorCard)))
@@ -498,23 +486,15 @@ func (st *State) renderSettingsModelDirectoryReactive(
 	ui.Row().Key(stableKey+"-msearch-bar").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
 	).Children(func() {
-		searchTextMemo := ui.NewMemo(func() [2]string {
-			return [2]string{
-				st.text(TextFilterModelsLabel, ""),
-				st.text(TextFilterModelsPlaceholder, ""),
-			}
-		})
-		ui.DynamicOn(searchTextMemo.Get, func(lbl [2]string) {
-			form.SearchBox(form.SearchBoxSpec{
-				BoxKey:      stableKey + "-msearch-box",
-				InputKey:    stableKey + "-msearch-in",
-				ClearKey:    stableKey + "-msearch-clr",
-				Query:       uiSt.modelQuery,
-				Label:       lbl[0],
-				Placeholder: lbl[1],
-				ClearLabel:  func() string { return st.text(TextClearFilter, "") },
-				Height:      theme.HeightMD,
-			})
+		form.SearchBox(form.SearchBoxSpec{
+			BoxKey:      stableKey + "-msearch-box",
+			InputKey:    stableKey + "-msearch-in",
+			ClearKey:    stableKey + "-msearch-clr",
+			Query:       uiSt.modelQuery,
+			Label:       func() string { return st.text(TextFilterModelsLabel, "") },
+			Placeholder: func() string { return st.text(TextFilterModelsPlaceholder, "") },
+			ClearLabel:  func() string { return st.text(TextClearFilter, "") },
+			Height:      theme.HeightMD,
 		})
 		ui.Text(func() string {
 			nodes := nodesFn()

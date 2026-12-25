@@ -19,8 +19,6 @@ func sampleCommandMenuItems() []CommandMenuItem {
 	return []CommandMenuItem{
 		{
 			Key:         "cmd-clear",
-			GroupKey:    "builtin",
-			Group:       "命令",
 			Prefix:      "/",
 			Name:        "clear",
 			Title:       "/clear",
@@ -29,31 +27,23 @@ func sampleCommandMenuItems() []CommandMenuItem {
 		},
 		{
 			Key:         "cmd-compact",
-			GroupKey:    "builtin",
-			Group:       "命令",
 			Prefix:      "/",
 			Name:        "compact",
 			Title:       "/compact",
-			ArgHint:     "[关注重点]",
 			Description: "压缩当前上下文",
 			Icon:        icons.Minimize2,
 		},
 		{
 			Key:         "cmd-git-commit",
-			GroupKey:    "custom",
-			Group:       "自定义命令",
 			Prefix:      "/",
 			Name:        "git:commit",
 			Title:       "/git:commit",
-			ArgHint:     "[scope]",
 			Description: "生成规范提交信息",
 			Source:      "项目",
 			Icon:        icons.Terminal,
 		},
 		{
 			Key:         "cmd-mcp-pr",
-			GroupKey:    "mcp",
-			Group:       "MCP",
 			Prefix:      "/",
 			Name:        "mcp:github:pr",
 			Title:       "/mcp:github:pr",
@@ -63,12 +53,9 @@ func sampleCommandMenuItems() []CommandMenuItem {
 		},
 		{
 			Key:         "cmd-plan",
-			GroupKey:    "builtin",
-			Group:       "命令",
 			Prefix:      "/",
 			Name:        "plan",
 			Title:       "/plan",
-			ArgHint:     "[要规划的任务]",
 			Description: "先规划 plan 方案再执行",
 			Icon:        icons.ListChecks,
 		},
@@ -92,14 +79,12 @@ func TestCommandMenuMinimalSingleLineAndMatchAnchor(t *testing.T) {
 			).Label("输入框").Ref(&anchor)
 		})
 		CommandMenu(CommandMenuSpec{
-			Key:         "test-cmd-menu",
-			Anchor:      anchor,
-			WidthMode:   WidthMatchAnchor,
-			HeaderTitle: "命令",
-			FooterHints: "↑↓ 选择 · Tab/Enter 确认",
-			ShowGroups:  true,
-			Items:       func() []CommandMenuItem { return items },
-			Active:      func() int { return 0 },
+			Key:       "test-cmd-menu",
+			Anchor:    anchor,
+			WidthMode: WidthMatchAnchor,
+			Label:     func() string { return "命令" },
+			Items:     func() []CommandMenuItem { return items },
+			Active:    func() int { return 0 },
 		})
 	}, 800, 520)
 
@@ -359,30 +344,27 @@ func TestCommandMenuScrollAndHoverNoRemount(t *testing.T) {
 }
 
 func TestCommandMenuActiveScrollY(t *testing.T) {
-	items := make([]CommandMenuItem, 12)
-	for i := range items {
-		items[i] = CommandMenuItem{Prefix: "/", Name: fmt.Sprintf("cmd%d", i)}
-	}
+	const count = 12
 	viewH := float32(140) // 约可完整容纳 4 行（4 * 34 = 136）
-	if got := CommandMenuActiveScrollY(items, 3, false, false, "", viewH, 0); got != 0 {
+	if got := CommandMenuActiveScrollY(count, 3, viewH, 0); got != 0 {
 		t.Fatalf("item 3 仍在视口内应保持 Y=0，got=%.1f", got)
 	}
 	// item 4: bot = 5 * 34 = 170 -> scrollY = 170 - 140 = 30
-	y4 := CommandMenuActiveScrollY(items, 4, false, false, "", viewH, 0)
+	y4 := CommandMenuActiveScrollY(count, 4, viewH, 0)
 	if y4 != 30 {
 		t.Fatalf("item 4 向下滚动目标应为 30，got=%.1f", y4)
 	}
 	// item 8: bot = 9 * 34 = 306 -> scrollY = 306 - 140 = 166
-	y8 := CommandMenuActiveScrollY(items, 8, false, false, "", viewH, y4)
+	y8 := CommandMenuActiveScrollY(count, 8, viewH, y4)
 	if y8 != 166 {
 		t.Fatalf("item 8 向下滚动目标应为 166，got=%.1f", y8)
 	}
 	// 从 y8=166 向上回到 item 4: top = 4 * 34 = 136 < 166 -> scrollY = 136
-	if got := CommandMenuActiveScrollY(items, 4, false, false, "", viewH, y8); got != 136 {
+	if got := CommandMenuActiveScrollY(count, 4, viewH, y8); got != 136 {
 		t.Fatalf("向上回到 item 4 应滚到 136，got=%.1f", got)
 	}
 	// 回到 item 0 归零
-	if got := CommandMenuActiveScrollY(items, 0, false, false, "", viewH, 136); got != 0 {
+	if got := CommandMenuActiveScrollY(count, 0, viewH, 136); got != 0 {
 		t.Fatalf("回到 item 0 应滚回 0，got=%.1f", got)
 	}
 }

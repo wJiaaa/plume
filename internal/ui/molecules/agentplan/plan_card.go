@@ -16,6 +16,20 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+type indexedStep struct {
+	step  Step
+	index int
+}
+
+// Equal 复用 stepEqual 供 ui.ForStore O(1) 判定行数据是否变化，避免含 Substeps 切片退化为 reflect.DeepEqual。
+func (a indexedStep) Equal(b indexedStep) bool {
+	return a.index == b.index && stepEqual(a.step, b.step)
+}
+
+func indexedStepsEqual(a, b []indexedStep) bool {
+	return slices.EqualFunc(a, b, func(x, y indexedStep) bool { return x.Equal(y) })
+}
+
 // Card 渲染对齐 Arc Agent Plan 全生命周期规范的通用 L2 计划卡片（常驻挂载、同实例原地无缝变形，零整卡销毁重建）。
 func Card(opts Options) ui.Element {
 	pal := theme.Reader()
@@ -85,14 +99,14 @@ func Card(opts Options) ui.Element {
 	if opts.Floating {
 		cardAttrs = append(cardAttrs, theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return theme.PopoverShadowAttr(cur.DarkMix) }))
 	}
-	stepIDsMemo := ui.NewMemoFunc(func() []string {
+	indexedStepsMemo := ui.NewMemoFunc(func() []indexedStep {
 		steps := snapMemo.Get().Steps
-		ids := make([]string, len(steps))
+		out := make([]indexedStep, len(steps))
 		for i, st := range steps {
-			ids[i] = st.ID
+			out[i] = indexedStep{step: st, index: i}
 		}
-		return ids
-	}, slices.Equal)
+		return out
+	}, indexedStepsEqual)
 
 	// 当执行态存在活跃/失败步骤且位于长列表下方时，自动温和滚入可视区（保留上方 2-3 步上下文，不抢用户手动滚动）。
 	activeScrollKey := ui.NewMemo(func() struct {
@@ -199,19 +213,11 @@ func Card(opts Options) ui.Element {
 								return s.Of(s.Padding(2, 10, 8, 10), s.Gap(4))
 							}),
 						).Children(func() {
-							ui.For(stepIDsMemo, func(id string) string { return id }, func(stepID string) {
-								stepMemo := ui.NewMemoFunc(func() Step {
-									for _, st := range snapMemo.Get().Steps {
-										if st.ID == stepID {
-											return st
-										}
-									}
-									return Step{ID: stepID}
-								}, stepEqual)
-								indexMemo := ui.NewMemo(func() int {
-									return slices.Index(stepIDsMemo.Get(), stepID)
-								})
-								initStep := ui.Untrack(stepMemo.Get)
+							ui.ForStore(indexedStepsMemo, func(it indexedStep) string { return it.step.ID }, func(item *ui.Store[indexedStep]) {
+								initItem := item.Peek()
+								stepID := initItem.step.ID
+								stepMemo := item.SelectFunc(func(it *indexedStep) Step { return it.step }, stepEqual)
+								indexMemo := item.Select(func(it *indexedStep) int { return it.index })
 								isFresh := !initialIDs[stepID]
 								initialIDs[stepID] = true
 								buildPlanStepRow(stepRowArgs{
@@ -227,8 +233,8 @@ func Card(opts Options) ui.Element {
 									openSig:         openSig,
 									compactFn:       compactMemo.Get,
 									reducedFn:       readReduced,
-									isDynamicInsert: isFresh && initStep.AddedByAgent,
-									isNewSuggested:  isFresh && initStep.Suggested,
+									isDynamicInsert: isFresh && initItem.step.AddedByAgent,
+									isNewSuggested:  isFresh && initItem.step.Suggested,
 									labels:          labels,
 									hooks:           opts.Hooks,
 									callbacks:       opts.Callbacks,

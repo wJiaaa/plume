@@ -24,7 +24,7 @@ func BuildMemoryOverlays(st *State, host Host) {
 	st.mount(host)
 	ic := host.Icons.Resolve()
 
-	overlay.PopoverHost(st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(st.projectMenuSig.Get, func() {
 		buildWorkspacePopover(st, host, ic)
 	})
 	ui.Show(st.previewOpenSig, func() {

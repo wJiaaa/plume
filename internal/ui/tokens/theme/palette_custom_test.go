@@ -39,6 +39,7 @@ func TestComputeWithColorsAndEpochAndResolverFont(t *testing.T) {
 				UIFont:   "Inter, sans-serif",
 			}
 		})
+		Bind(pal)
 		ui.Effect(func() {
 			_ = pal.Get()
 			th := c.Theme()

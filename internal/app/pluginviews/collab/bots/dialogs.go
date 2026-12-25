@@ -457,8 +457,8 @@ func (d *newGroupDialog) build() {
 						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
 						s.TextColor(s.Palette.Text),
 					)
-					table.ReactiveSectionBlock(nil, nil, func() {
-						table.ReactiveSettingRowWithIcon(icons.MessagesSquare, locales.BotsGroupNameLabel, nil, func() {
+					table.SectionBlock(nil, nil, func() {
+						table.SettingRow(icons.MessagesSquare, locales.BotsGroupNameLabel, nil, func() {
 							ui.Box().Style(s.Width(defaultSelectSize)).Children(func() {
 								form.TextField(form.TextFieldSpec{
 									BoxKey:      "bots-newgroup-name-box",
@@ -472,7 +472,7 @@ func (d *newGroupDialog) build() {
 							})
 						})
 					})
-					table.ReactiveSectionBlock(locales.BotsGroupPickMembers, nil, func() {
+					table.SectionBlock(locales.BotsGroupPickMembers, nil, func() {
 						// 勾选行悬停时有浅色底，卡片两边留一点边距，底色不贴着卡片边。
 						ui.Column().Style(s.Width(s.Fill), s.Padding(0, theme.Space4), s.Gap(2)).Children(func() {
 							layout.NativeScroll("bots-newgroup-list", nil, layout.NativeScrollOptions{MaxHeight: 300, FitContent: true}, func() {
@@ -483,8 +483,8 @@ func (d *newGroupDialog) build() {
 							d.buildNewAgentRow(r)
 						})
 					})
-					table.ReactiveSectionBlock(nil, nil, func() {
-						table.ReactiveSettingRowWithIcon(icons.User, locales.BotsGroupOwner, locales.BotsGroupOwnerHint, func() {
+					table.SectionBlock(nil, nil, func() {
+						table.SettingRow(icons.User, locales.BotsGroupOwner, locales.BotsGroupOwnerHint, func() {
 							// 新建群的弹窗窄，下拉收窄些，让「该谁回复」的说明留在一行。
 							buildOwnerSelect(ws, ownerSelectSpec{
 								key:     "bots-newgroup-owner",
@@ -615,8 +615,8 @@ func (ws *botsWorkspace) ownedGroupNames(botID string) string {
 // dangerCard 是配置弹窗最底下的删除入口：和设置页一样一张白卡一行，左边垃圾桶，中间标题和一句后果，
 // 右边红框「删除」；点了仍弹确认框。
 func dangerCard(key string, title, consequence func() string, onClick func()) {
-	table.ReactiveSectionBlock(nil, nil, func() {
-		table.ReactiveSettingRowWithIcon(icons.Trash2, title, consequence, func() {
+	table.SectionBlock(nil, nil, func() {
+		table.SettingRow(icons.Trash2, title, consequence, func() {
 			action.Button(action.ButtonSpec{Key: key, Label: locales.CommonDelete, Tone: action.ToneDangerOutline, OnClick: onClick})
 		})
 	})

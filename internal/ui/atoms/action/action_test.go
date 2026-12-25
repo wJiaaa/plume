@@ -88,7 +88,7 @@ func TestActionComponentsLightDarkAndInteractions(t *testing.T) {
 				})
 				_, copiedSig = CopyButton(CopySpec{
 					Key:     "btn-copy",
-					Label:   "复制文本",
+					Label:   func() string { return "复制文本" },
 					Text:    func() string { return "hello plume" },
 					OnWrite: func(text string) { written = text },
 				})

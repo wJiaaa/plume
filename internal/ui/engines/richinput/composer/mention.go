@@ -148,7 +148,7 @@ func (m *mentionState) selectRow(idx int, items []MentionItem) {
 	m.pop.Set(pop)
 	m.gate.SyncExternalActive(idx)
 	viewH := overlay.CommandMenuMaxHeight - overlay.CommandMenuPadY*2
-	m.scroll.ScrollTo(0, overlay.CommandMenuActiveScrollY(menuItems(items), idx, false, false, "", viewH, m.scroll.Y()))
+	m.scroll.ScrollTo(0, overlay.CommandMenuActiveScrollY(len(items), idx, viewH, m.scroll.Y()))
 }
 
 // insert 用「@名字 」替换光标前的「@查询」，光标落在空格之后，焦点留在输入框。

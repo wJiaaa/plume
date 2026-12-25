@@ -350,26 +350,6 @@ const (
 	MaxCustomViewportHeight = browserdata.MaxCustomViewportHeight
 )
 
-// AgentColorIndex 为任意 Agent ID 计算确定性的柔和色槽索引（0..5）。
-func AgentColorIndex(agentID string) int { return browserdata.AgentColorIndex(agentID) }
-
-// DetectWall 根据页面信号判定是否命中验证墙或登录墙（验证墙优先于登录墙）。
-func DetectWall(sig WallSignals) WallResult { return browserdata.DetectWall(sig) }
-
-// NormalizeViewport 归一化视口预设与缩放倍率（缩放 0.25..3.0，自定义宽高 320..3840 × 240..2160）。
-func NormalizeViewport(v ViewportSpec) ViewportSpec { return browserdata.NormalizeViewport(v) }
-
-// MergeDialogs 合并动作阶段与后续读页阶段收集到的弹窗日志。
-func MergeDialogs(a, b []DialogRecord) []DialogRecord { return browserdata.MergeDialogs(a, b) }
-
-// IsSensitiveBrowserTarget 根据选择器或标签判断当前输入是否为密码等敏感凭据字段（用于界面脱敏）。
-func IsSensitiveBrowserTarget(selector, label string) bool {
-	return browserdata.IsSensitiveBrowserTarget(selector, label)
-}
-
-// DescribeActLabel 将单步浏览器动作转换为供虚拟光标与锁定提示展示的简洁中文短语。
-func DescribeActLabel(req ActRequest) string { return browserdata.DescribeActLabel(req) }
-
 // TabInfo 是对外暴露的只读标签页元信息快照。
 type TabInfo struct {
 	ID             string            `json:"id"`

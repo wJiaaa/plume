@@ -1,5 +1,4 @@
-// widget_register.go 统一装配 basic、form、interaction、media 与 embedded 五个 TSX 组件功能子包，
-// 并对外重导出聊天窗格命名空间校验与终端配色叠加等稳定工具入口。
+// widget_register.go 统一装配 basic、form、interaction、media 与 embedded 五个 TSX 组件功能子包。
 package tsxhost
 
 import (
@@ -12,22 +11,11 @@ import (
 	"plume/internal/app/shell/pluginui/tsxhost/interaction"
 	"plume/internal/app/shell/pluginui/tsxhost/media"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/tokens/theme"
 )
 
 // RegisterPlumeWidgets 向指定 tsx.App 暴露跨插件高复用 Plume 原生公共组件（无宿主媒体上下文版本）。
 func RegisterPlumeWidgets(app *tsx.App) {
 	registerPlumeWidgets(app, nil, nil)
-}
-
-// NormalizeChatPaneScopeKey 校验并规范化插件内聊天窗格命名空间键，仅允许 [a-z0-9_-] 且最长 32 字节。
-func NormalizeChatPaneScopeKey(raw string) (string, error) {
-	return embedded.NormalizeChatPaneScopeKey(raw)
-}
-
-// ApplyTerminalThemeJSON 将可选 JSON 终端配色叠加到宿主默认终端色板；空串、超长或非法 JSON 时原样返回基线色板。
-func ApplyTerminalThemeJSON(base theme.TerminalColors, raw string) theme.TerminalColors {
-	return embedded.ApplyTerminalThemeJSON(base, raw)
 }
 
 func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {

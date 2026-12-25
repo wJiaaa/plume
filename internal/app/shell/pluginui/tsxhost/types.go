@@ -22,6 +22,7 @@ import (
 
 	"plume/internal/app/shell/pluginui/tsxhost/embedded"
 	"plume/internal/app/shell/pluginui/tsxhost/media"
+	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -61,9 +62,6 @@ type PathPickResult = media.PathPickResult
 
 // ChatPaneOptions 描述外部 TSX 视图嵌入受控专属会话聊天窗格（PlumeChatPane）的配置参数。
 type ChatPaneOptions = embedded.ChatPaneOptions
-
-// TerminalThemePayload 描述外部 TSX 插件可选传入 <PlumeTerminal> 的自定义终端配色 JSON 载荷。
-type TerminalThemePayload = embedded.TerminalThemePayload
 
 // ResolveRequestFunc 封装 request_card 槽位提交用户裁决时回调宿主的签名。
 type ResolveRequestFunc func(
@@ -215,7 +213,7 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 			continue
 		}
 		rel := strings.TrimPrefix(p, "ui/")
-		if rel == "" || !fs.ValidPath(rel) || !isTSXModuleAsset(rel) {
+		if rel == "" || !fs.ValidPath(rel) || !pluginruntime.IsTSXModuleAsset(rel) {
 			continue
 		}
 		full := filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
@@ -255,7 +253,7 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 		if total > MaxStagedTSXTotalBytes {
 			return nil, "", fmt.Errorf("staged tsx assets exceed %d bytes limit", MaxStagedTSXTotalBytes)
 		}
-		if verr := validateTSXModuleSource(rel, raw); verr != nil {
+		if verr := pluginruntime.ValidateTSXModuleSource(rel, raw); verr != nil {
 			return nil, "", verr
 		}
 		files[rel] = raw

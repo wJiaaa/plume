@@ -12,6 +12,7 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
+	chatcards "plume/internal/app/chat/transcript/cards"
 	deskannotate "plume/internal/app/desktop/annotate"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
@@ -272,7 +273,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 	return turnhost.Host{
 		SessionOps: turnhost.SessionOps{
 			FileLink:                     &a.chat.filelink,
-			ApplyCompactionProgress:      chattranscript.ApplyCompactionProgressToView,
+			ApplyCompactionProgress:      chatcards.ApplyCompactionProgressToView,
 			InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
 			OpenMemoryDocumentPreview: func(sessionID, docID, name string, raw []byte) error {
 				return panelpreview.OpenMemoryDocumentPreview(s, &a.panels.preview, sessionID, docID, name, raw)

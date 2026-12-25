@@ -108,10 +108,15 @@ func TestDecodeDocumentAllNativeSlotsAndNodes(t *testing.T) {
 			SchemaVersion: SchemaVersion,
 			Slot:          slot,
 			ID:            "slot_doc",
-			Title:         "状态",
 		}
-		if slot == SlotEnvSection {
+		switch slot {
+		case SlotEnvSection:
+			d.Title = "状态"
 			d.Position = EnvPositionBeforeTools
+		case SlotSessionMark:
+			d.SessionMark = &SessionMarkSpec{Tone: ToneInfo, PillText: "状态"}
+		default:
+			d.Title = "状态"
 		}
 		data, err := json.Marshal(d)
 		if err != nil {
@@ -380,6 +385,8 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 		raw  string
 	}{
 		{"wrong_slot", `{"schemaVersion":2,"slot":"composer_chip","id":"chip_1","title":"x","sessionMark":{"tone":"info"}}`},
+		{"missing_session_mark_row", `{"schemaVersion":2,"slot":"session_mark","id":"row:s1","badge":"01:00"}`},
+		{"missing_session_mark_legacy_fields", `{"schemaVersion":2,"slot":"session_mark","id":"mark_old","title":"同步中","subtitle":"s1","nodes":[{"kind":"badge","text":"ok","tone":"success"}]}`},
 		{"row_id_on_non_session_mark", `{"schemaVersion":2,"slot":"composer_chip","id":"row:s1","title":"x"}`},
 		{"empty_row_id_suffix", `{"schemaVersion":2,"slot":"session_mark","id":"row:","sessionMark":{"tone":"info"}}`},
 		{"row_id_with_space", `{"schemaVersion":2,"slot":"session_mark","id":"row:s 1","sessionMark":{"tone":"info"}}`},
@@ -424,6 +431,14 @@ func TestSessionMarkSpecDecodeCloneAndValidation(t *testing.T) {
 		SessionMark:   &SessionMarkSpec{RefreshAfterMs: MaxSessionMarkRefreshMs + 1},
 	}).Validate(); err == nil {
 		t.Fatal("expected struct with out-of-range RefreshAfterMs to fail Validate")
+	}
+	if err := (Document{
+		SchemaVersion: SchemaVersion,
+		Slot:          SlotSessionMark,
+		ID:            "row:s1",
+		Badge:         "01:00",
+	}).Validate(); err == nil {
+		t.Fatal("expected session_mark struct without SessionMark to fail Validate")
 	}
 }
 
