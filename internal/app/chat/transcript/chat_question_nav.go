@@ -453,12 +453,13 @@ func (a *view) buildBackToLatestButton(
 		if chattools.HasVisibleFloatingBannerFor(a.app, cp) {
 			return 0
 		}
-		if vp.Returning || vp.TurnAnchor.PendingScroll || vp.TurnAnchor.Gliding {
-			return 0
-		}
+		// 因为 vp.Returning 与 TurnAnchor 标志非响应式信号，须先订阅 readSnap 与滚动状态再早退，否则回底后按钮永久失活。
 		hasLater := readSnap().hasLater
 		atEnd := listEl.AtEnd()
 		below := readContentBelow()
+		if vp.Returning || vp.TurnAnchor.PendingScroll || vp.TurnAnchor.Gliding {
+			return 0
+		}
 		if chattools.HasInlineRequestFor(a.app, cp) && (hasLater || (!atEnd && below > inlineRequestAwayThreshold)) {
 			return 2
 		}
