@@ -7,6 +7,10 @@ import (
 	"strings"
 )
 
+// browserPanelSlotSurface 是尚未绑定具体多实例面板标签（ext:<pid>:<slot>:<tabID>）时的槽位级 SurfaceID，
+// 由 resolveBrowserSurface 在无已挂载浏览器实例时返回，供首个挂载面板通过 adoptUnassigned 认领。
+const browserPanelSlotSurface = "ext:" + BrowserPluginID + ":browser-panel"
+
 func clonePoolSurfaceMaps(dst, src *sessionPool) {
 	dst.surfaceActiveID = maps.Clone(src.surfaceActiveID)
 	dst.surfaceWindowKeys = maps.Clone(src.surfaceWindowKeys)
@@ -120,7 +124,8 @@ func (p *sessionPool) reconcileAllSurfaceActives() {
 }
 
 func isUnassignedBrowserSurface(surfaceID string) bool {
-	return strings.TrimSpace(surfaceID) == ""
+	s := strings.TrimSpace(surfaceID)
+	return s == "" || s == browserPanelSlotSurface
 }
 
 func matchesSurfaceForOpen(existingSurf, reqSurf string, fromAgent bool) bool {
