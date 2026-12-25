@@ -3,6 +3,8 @@ package bridge
 import (
 	"testing"
 
+	"github.com/egoist/mygo"
+
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -37,5 +39,33 @@ func TestTrayFiltersHiddenSubsessionsDynamicLabelsAndWindowsCloseFallback(t *tes
 	}
 	if shouldPreventMainWindowClose("darwin", true, true) {
 		t.Fatal("应用主动退出态不应拦截关窗")
+	}
+
+	b := &DesktopBridge{
+		sessions: func() []session.Summary { return sessions },
+	}
+	menu := b.BuildTrayMenuFor(m, func() {})
+	seen := map[string]bool{}
+	var checkItems func(items []*mygo.MenuItem)
+	checkItems = func(items []*mygo.MenuItem) {
+		for _, it := range items {
+			if it.Type == mygo.MenuItemSeparator {
+				continue
+			}
+			if it.ID == "" {
+				t.Fatalf("托盘菜单项 %q 必须配置稳定 ID 以支持 OnMenuWillOpen 就地更新", it.Label)
+			}
+			if seen[it.ID] {
+				t.Fatalf("托盘菜单项 ID 重复：%q", it.ID)
+			}
+			seen[it.ID] = true
+			checkItems(it.Submenu)
+		}
+	}
+	checkItems(menu.Items())
+	for _, want := range []string{"tray.toggle-window", "tray.recent", "tray.recent.top-1", "tray.recent.top-2", "tray.quit"} {
+		if !seen[want] {
+			t.Fatalf("托盘菜单缺少预期稳定 ID：%q（实际=%v）", want, seen)
+		}
 	}
 }

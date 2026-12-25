@@ -551,7 +551,6 @@ func (a *view) buildGitCompareBranchPicker(tabID int, st *TabState, isBase bool,
 }
 
 func (a *view) buildGitCompareBranchPopovers(tabID int, st *TabState) {
-	c := ui.Current()
 	renderPicker := func(isBase bool) {
 		side := "head"
 		if isBase {
@@ -587,39 +586,36 @@ func (a *view) buildGitCompareBranchPopovers(tabID int, st *TabState) {
 					}
 				}),
 				Body: func(ui.Element) {
-					ui.DynamicOn(c.Locale, func(loc string) {
-						m := locales.In(loc)
-						emitList := func(sectionTitle string, items []string) {
-							if len(items) == 0 {
-								return
-							}
-							overlay.MenuSection("", sectionTitle, 4)
-							for _, br := range items {
-								branchName := br
-								overlay.MenuItem(overlay.MenuItemSpec{
-									Key:      fmt.Sprintf("git-cmp-opt-%s-%d-%s", side, tabID, branchName),
-									Title:    branchName,
-									Icon:     icons.GitBranch,
-									IconSize: 12,
-									Selected: func() bool { return branchName == selected },
-									OnClick: func() {
-										nextBase, nextHead := st.CompareBase, st.CompareHead
-										if isBase {
-											nextBase = branchName
-										} else {
-											nextHead = branchName
-										}
-										a.startGitBranchCompare(st, nextBase, nextHead)
-									},
-								})
-							}
+					emitList := func(sectionTitle func() string, items []string) {
+						if len(items) == 0 {
+							return
 						}
-						emitList(m.GitBranchesLocal(), locals)
-						if len(locals) > 0 && len(remotes) > 0 {
-							overlay.MenuSeparator()
+						overlay.MenuSection("", sectionTitle, 4)
+						for _, br := range items {
+							branchName := br
+							overlay.MenuItem(overlay.MenuItemSpec{
+								Key:      fmt.Sprintf("git-cmp-opt-%s-%d-%s", side, tabID, branchName),
+								Title:    func() string { return branchName },
+								Icon:     icons.GitBranch,
+								IconSize: 12,
+								Selected: func() bool { return branchName == selected },
+								OnClick: func() {
+									nextBase, nextHead := st.CompareBase, st.CompareHead
+									if isBase {
+										nextBase = branchName
+									} else {
+										nextHead = branchName
+									}
+									a.startGitBranchCompare(st, nextBase, nextHead)
+								},
+							})
 						}
-						emitList(m.GitBranchesRemote(), remotes)
-					})
+					}
+					emitList(locales.GitBranchesLocal, locals)
+					if len(locals) > 0 && len(remotes) > 0 {
+						overlay.MenuSeparator()
+					}
+					emitList(locales.GitBranchesRemote, remotes)
 				},
 			})
 		})

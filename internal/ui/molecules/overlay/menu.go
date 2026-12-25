@@ -13,17 +13,17 @@ import (
 // MenuItemSpec 描述浮层菜单里的单行或双行条目，供下拉、右键与补全菜单共用。
 type MenuItemSpec struct {
 	Key                   string
-	Title                 string
-	Subtitle              string
+	Title                 func() string
+	Subtitle              func() string
 	MultilineSubtitle     bool
-	Label                 string
-	Tooltip               string
+	Label                 func() string
+	Tooltip               func() string
 	Icon                  *ui.SVG
 	IconSize              float32
 	LeadingImage          ui.ImageSource // 可选前置位图/矢量图像（如外部编辑器应用图标），优先于 Icon
 	LeadingImageSize      float32        // 0 时默认 15
 	IconSlotWidth         float32        // 0 时单行默认 18，负值表示直接贴合图标宽度
-	IconColor             s.Color
+	IconColor             func(theme.Palette) s.Color
 	TitleSize             float32
 	TitleWeight           s.Weight
 	Monospace             bool
@@ -36,9 +36,8 @@ type MenuItemSpec struct {
 	Disabled              bool
 	TrailingIcon          *ui.SVG
 	TrailingSize          float32
-	TrailingColor         s.Color
-	TrailingText          string
-	Badge                 string
+	TrailingText          func() string
+	Badge                 func() string
 	Ref                   *ui.Element       // 可选元素引用捕获（替代 0.x 的 Anchor *ui.Handle）
 	PointerGate           *PointerHoverGate // 可选键鼠防抢焦门控（启用后由行自身 OnPointerMove 判定真实位移，零冒泡依赖）
 	OnHover               func()
@@ -94,11 +93,13 @@ func resolveMenuItemColors(cur theme.Palette, spec MenuItemSpec) menuItemColors 
 			mc.hoverIconCol = cur.Accent
 		}
 	}
-	if spec.IconColor.IsSet() && !spec.Disabled {
-		mc.baseIconCol = spec.IconColor
-		mc.activeIconCol = spec.IconColor
-		mc.hoverIconCol = spec.IconColor
-		mc.pressIcon = spec.IconColor
+	if spec.IconColor != nil && !spec.Disabled {
+		if ic := spec.IconColor(cur); ic.IsSet() {
+			mc.baseIconCol = ic
+			mc.activeIconCol = ic
+			mc.hoverIconCol = ic
+			mc.pressIcon = ic
+		}
 	}
 	return mc
 }
@@ -197,8 +198,8 @@ func renderMenuItemLeadingIcon(r ui.Reader[theme.Palette], spec MenuItemSpec, tw
 		slotW = 18
 	}
 	iconKey := spec.Key
-	if iconKey == "" {
-		iconKey = spec.Title
+	if iconKey == "" && spec.Title != nil {
+		iconKey = ui.Untrack(spec.Title)
 	}
 	iconBoxAttrs := []s.Attr{
 		s.NoShrink(true),
@@ -266,13 +267,16 @@ func renderMenuItemLabels(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLine
 	if spec.Monospace {
 		titleAttrs = append(titleAttrs, s.Font("monospace"))
 	}
-	title := spec.Title
-	if title == "" {
-		title = spec.Label
+	titleFn := spec.Title
+	if titleFn == nil {
+		titleFn = spec.Label
+	}
+	if titleFn == nil {
+		titleFn = func() string { return "" }
 	}
 	if !twoLine {
 		titleAttrs = append(titleAttrs, s.Grow(1), s.MinWidth(0))
-		ui.Text(title).Style(titleAttrs...)
+		ui.Text(titleFn).Style(titleAttrs...)
 		return
 	}
 	gap := float32(1)
@@ -280,7 +284,7 @@ func renderMenuItemLabels(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLine
 		gap = 2
 	}
 	ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(gap)).Children(func() {
-		ui.Text(title).Style(titleAttrs...)
+		ui.Text(titleFn).Style(titleAttrs...)
 		subAttrs := []s.Attr{s.TextColor(inkFaint)}
 		if spec.MultilineSubtitle {
 			subAttrs = append(subAttrs, s.FontSize(theme.FontCaption), s.LineHeight(1.4))
@@ -292,19 +296,23 @@ func renderMenuItemLabels(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLine
 }
 
 func renderMenuItemTrailing(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLine bool, inkFaint func() s.Color) {
-	if spec.TrailingText != "" {
-		ui.Text(spec.TrailingText).Style(
-			s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
-		)
+	if spec.TrailingText != nil {
+		ui.Show(func() bool { return spec.TrailingText() != "" }, func() {
+			ui.Text(spec.TrailingText).Style(
+				s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true), s.NoShrink(true),
+			)
+		})
 	}
-	if spec.Badge != "" {
-		ui.Box().Style(
-			s.NoShrink(true), s.Padding(1, 5), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
-		).Children(func() {
-			ui.Text(spec.Badge).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
+	if spec.Badge != nil {
+		ui.Show(func() bool { return spec.Badge() != "" }, func() {
+			ui.Box().Style(
+				s.NoShrink(true), s.Padding(1, 5), s.BorderWidth(1),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				}),
+			).Children(func() {
+				ui.Text(spec.Badge).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
+			})
 		})
 	}
 	if spec.TrailingIcon == nil && spec.Selected != nil {
@@ -315,12 +323,7 @@ func renderMenuItemTrailing(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLi
 				checkSize = 14
 			}
 		}
-		checkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color {
-			if spec.TrailingColor.IsSet() && spec.TrailingColor.A > 0 {
-				return spec.TrailingColor
-			}
-			return cur.Accent
-		})
+		checkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		if spec.MultilineSubtitle {
 			ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
 				renderMenuCheckSlot(spec.ReserveCheckSlot, spec.Selected, checkSize, checkCol)
@@ -335,12 +338,7 @@ func renderMenuItemTrailing(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLi
 		if trailingSize <= 0 {
 			trailingSize = 13
 		}
-		trailingCol := theme.ColorOf(r, func(cur theme.Palette) s.Color {
-			if spec.TrailingColor.IsSet() && spec.TrailingColor.A > 0 {
-				return spec.TrailingColor
-			}
-			return cur.InkFaint
-		})
+		trailingCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 		if spec.MultilineSubtitle {
 			ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
 				ui.Icon(spec.TrailingIcon).Style(s.Width(trailingSize), s.Height(trailingSize), s.TextColor(trailingCol))
@@ -357,25 +355,32 @@ func renderMenuItemTrailing(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLi
 	}
 }
 
+func resolveMenuItemTexts(spec *MenuItemSpec) (labelFn func() string, twoLine bool) {
+	if spec.Title == nil && spec.Label != nil {
+		spec.Title = spec.Label
+	}
+	if spec.Title == nil {
+		spec.Title = func() string { return "" }
+	}
+	labelFn = spec.Label
+	if labelFn == nil {
+		labelFn = spec.Title
+	}
+	twoLine = spec.Subtitle != nil && ui.Untrack(spec.Subtitle) != ""
+	return labelFn, twoLine
+}
+
 // MenuItem 渲染浮层菜单项，自动处理同心圆角、悬停/按下/激活/危险/禁用五态与勾选标记。
 func MenuItem(spec MenuItemSpec) ui.Element {
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	if spec.Title == "" && spec.Label != "" {
-		spec.Title = spec.Label
-	}
-	label := spec.Label
-	if label == "" {
-		label = spec.Title
-	}
-	twoLine := spec.Subtitle != ""
+	labelFn, twoLine := resolveMenuItemTexts(&spec)
 	tone, extra := menuItemLook(r, spec)
 	height, pad := menuItemRowMetrics(spec, twoLine)
 
 	var tooltipFn func() string
-	if !spec.Disabled && spec.Tooltip != "" {
-		tip := spec.Tooltip
-		tooltipFn = func() string { return tip }
+	if !spec.Disabled && spec.Tooltip != nil {
+		tooltipFn = spec.Tooltip
 	}
 	var disFn func() bool
 	if spec.Disabled {
@@ -396,7 +401,7 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        spec.Key,
-		Label:      func() string { return label },
+		Label:      labelFn,
 		Tooltip:    tooltipFn,
 		Tone:       tone,
 		Radius:     primitive.RadiusMenuItem,
@@ -430,14 +435,7 @@ func BindMenuItem(el ui.Element, spec MenuItemSpec) ui.Element {
 	}
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	if spec.Title == "" && spec.Label != "" {
-		spec.Title = spec.Label
-	}
-	label := spec.Label
-	if label == "" {
-		label = spec.Title
-	}
-	twoLine := spec.Subtitle != ""
+	labelFn, twoLine := resolveMenuItemTexts(&spec)
 	height, pad := menuItemRowMetrics(spec, twoLine)
 	controlCursor := theme.ControlCursor()
 
@@ -482,16 +480,15 @@ func BindMenuItem(el ui.Element, spec MenuItemSpec) ui.Element {
 		el.Key(spec.Key)
 	}
 	// MenuBase 菜单项以 Satin 背景填充表达焦点高亮，关闭默认外轮廓聚焦环。
-	el.Style(attrs...).Label(func() string { return label }).Group().FocusRing(false)
+	el.Style(attrs...).Label(labelFn).Group().FocusRing(false)
 	if spec.Disabled {
 		el.Disabled(true).DimDisabled(false)
 	}
 	if spec.Selected != nil {
 		el.Checked(spec.Selected)
 	}
-	if !spec.Disabled && spec.Tooltip != "" {
-		tip := spec.Tooltip
-		el.Tooltip(func() string { return tip })
+	if !spec.Disabled && spec.Tooltip != nil {
+		el.Tooltip(spec.Tooltip)
 	}
 	if spec.Ref != nil {
 		el.Ref(spec.Ref)

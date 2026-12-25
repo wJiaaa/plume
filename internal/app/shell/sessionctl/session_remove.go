@@ -149,9 +149,6 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 		s.ResetActiveSession()
 	}
 	app.SyncKeepAwake()
-	if app.Host.RefreshTray != nil {
-		app.Host.RefreshTray()
-	}
 	app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainSettings, kit.DomainOverlays)
 }
 

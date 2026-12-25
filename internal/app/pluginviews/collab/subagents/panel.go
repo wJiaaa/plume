@@ -472,14 +472,39 @@ func (p *panelController) buildScrollableDetail(taskID string) {
 		layout.NativeScroll(detailKey+"-scroll", p.scroll, layout.NativeScrollOptions{
 			OnScrollElement: func(sc ui.Element) { edgefade.AttachVerticalScroll(sc, p.scroll, 14, 24) },
 		}, func() {
-			ui.DynamicOn(func() string {
+			type subagentDetailKey struct {
+				id                 string
+				state              pluginapi.CollabTaskState
+				provider           string
+				promptLen          int
+				activityDigest     string
+				resultLen          int
+				errorLen           int
+				yieldedCount       int
+				yieldWarningsCount int
+				resumable          bool
+				resumedCount       int
+				stopReason         string
+				incomplete         bool
+			}
+			ui.DynamicOn(func() subagentDetailKey {
 				det := selectedTaskDetail(*p.stateMemo.Get())
-				return fmt.Sprintf("%s|%s|%s|%d|%s|%d|%d|%d|%d|%t|%d|%s|%t",
-					det.ID, det.State, det.Provider, len(det.Prompt),
-					nativeActivityFingerprint(det.ActivityLog, det.CurrentActivity),
-					len(det.ResultText), len(det.Error), len(det.Yielded), len(det.YieldWarnings),
-					det.Resumable, det.ResumedCount, det.StopReason, det.Incomplete)
-			}, func(_ string) {
+				return subagentDetailKey{
+					id:                 det.ID,
+					state:              det.State,
+					provider:           det.Provider,
+					promptLen:          len(det.Prompt),
+					activityDigest:     nativeActivityFingerprint(det.ActivityLog, det.CurrentActivity),
+					resultLen:          len(det.ResultText),
+					errorLen:           len(det.Error),
+					yieldedCount:       len(det.Yielded),
+					yieldWarningsCount: len(det.YieldWarnings),
+					resumable:          det.Resumable,
+					resumedCount:       det.ResumedCount,
+					stopReason:         det.StopReason,
+					incomplete:         det.Incomplete,
+				}
+			}, func(_ subagentDetailKey) {
 				m := *p.stateMemo.Peek()
 				det := selectedTaskDetail(m)
 				showWB := det.showWayBack()

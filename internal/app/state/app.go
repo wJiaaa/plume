@@ -120,7 +120,6 @@ type HostBridgeState struct {
 	IsWindowFocused                            func() bool
 	FocusMainWindow, MinimizeMainWindow        func()
 	ToggleMaximizeMainWindow, CloseMainWindow  func()
-	RefreshTray                                func()
 	OpenAtLogin                                func() bool
 	SetOpenAtLogin                             func(bool) error
 	ChosenLocale                               func() string

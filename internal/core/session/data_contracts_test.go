@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -172,12 +171,7 @@ func TestFourSessionLineagesSemanticsTreeModelInputAndDeletion(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 
-	// 1. 验证 ParentID() 严格优先级：真父 ParentSessionID > SpawnedFromMeta.SessionID > ForkedFrom，
-	//    同时验证旧 JSON 字符串 "spawnedFrom" 在反序列化边界无损折算为 SpawnedFromMeta。
-	var upgradedLegacy Summary
-	if err := json.Unmarshal([]byte(`{"id":"s-legacy-spawn","spawnedFrom":"legacy-spawn","forkedFrom":"fork-src"}`), &upgradedLegacy); err != nil {
-		t.Fatalf("旧 spawnedFrom JSON 解码失败：%v", err)
-	}
+	// 1. 验证 ParentID() 严格优先级：真父 ParentSessionID > SpawnedFromMeta.SessionID > ForkedFrom。
 	prioCases := []struct {
 		name string
 		sum  Summary
@@ -202,11 +196,6 @@ func TestFourSessionLineagesSemanticsTreeModelInputAndDeletion(t *testing.T) {
 				ForkedFrom:      "fork-src",
 			},
 			want: "meta-spawn",
-		},
-		{
-			name: "upgraded legacy json spawn beats fork",
-			sum:  upgradedLegacy,
-			want: "legacy-spawn",
 		},
 		{
 			name: "fork fallback",

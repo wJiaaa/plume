@@ -71,8 +71,8 @@ func TestPopoverRightPlacementNoNegativeYShiftAndZeroFrameJump(t *testing.T) {
 					cardEl = card
 				},
 				Body: func(_ ui.Element) {
-					MenuItem(MenuItemSpec{Key: "m1", Title: "置顶"})
-					MenuItem(MenuItemSpec{Key: "m2", Title: "重命名"})
+					MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
+					MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "重命名" }})
 				},
 			})
 		})
@@ -132,8 +132,8 @@ func TestPopoverEnterActuallyFadesInFromTransparent(t *testing.T) {
 				OnClose:   func() { open.Set(false) },
 				OnCard:    func(card ui.Element) { cardEl = card },
 				Body: func(_ ui.Element) {
-					MenuItem(MenuItemSpec{Key: "m1", Title: "置顶"})
-					MenuItem(MenuItemSpec{Key: "m2", Title: "重命名"})
+					MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
+					MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "重命名" }})
 				},
 			})
 		})
@@ -205,8 +205,8 @@ func TestPopoverRightMenuZeroJitterWhenTriggerButtonClicked(t *testing.T) {
 				OnClose:   func() { open.Set(false) },
 				OnCard:    func(card ui.Element) { cardEl = card },
 				Body: func(_ ui.Element) {
-					MenuItem(MenuItemSpec{Key: "m1", Title: "置顶"})
-					MenuItem(MenuItemSpec{Key: "m2", Title: "删除", Danger: true})
+					MenuItem(MenuItemSpec{Key: "m1", Title: func() string { return "置顶" }})
+					MenuItem(MenuItemSpec{Key: "m2", Title: func() string { return "删除" }, Danger: true})
 				},
 			})
 		})

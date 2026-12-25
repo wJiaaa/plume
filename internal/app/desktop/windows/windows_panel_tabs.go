@@ -223,7 +223,7 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:   fmt.Sprintf("pw-inline-move-win-%d-%s", pw.ID, inlineID),
 							Icon:  icons.ExternalLink,
-							Title: locales.BrowserMoveTabToNewWindow(),
+							Title: locales.BrowserMoveTabToNewWindow,
 							OnClick: func() {
 								closeMenu()
 								moveOut()
@@ -235,7 +235,7 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:   fmt.Sprintf("pw-inline-close-%d-%s", pw.ID, inlineID),
 							Icon:  icons.Close,
-							Title: locales.BrowserCloseTab(),
+							Title: locales.BrowserCloseTab,
 							OnClick: func() {
 								closeMenu()
 								closeFn()

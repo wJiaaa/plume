@@ -33,7 +33,6 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -115,7 +114,7 @@ type m2CollabCardProbe struct {
 func (p *m2CollabCardProbe) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.enabled && p.matchTool != "" && req.ToolName == p.matchTool
 }
-func (p *m2CollabCardProbe) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *m2CollabCardProbe) BuildToolCard(req stateplugins.ToolCardReq) {
 	p.mu.Lock()
 	p.toolHits++
 	p.lastTool = req
@@ -129,7 +128,7 @@ func (p *m2CollabCardProbe) BuildToolCard(_ locales.Messages, req stateplugins.T
 func (p *m2CollabCardProbe) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
 	return p.enabled && p.matchDeliv != "" && req.DeliveryKind == p.matchDeliv
 }
-func (p *m2CollabCardProbe) BuildDeliveryRow(_ locales.Messages, req stateplugins.DeliveryRowReq) {
+func (p *m2CollabCardProbe) BuildDeliveryRow(req stateplugins.DeliveryRowReq) {
 	p.mu.Lock()
 	p.delivHits++
 	p.lastDeliv = req

@@ -470,8 +470,7 @@ func mountDeliveryRowContextMenu(ctx *deliveryCardCtx) {
 	ctrl := ctx.ctrl
 	c := ctrl.c
 	ctrl.ctxMenu.Host("delivery-ctx-"+ctx.cacheKey, overlay.PopoverWidthCompact, func(f filechanges.ChangedFile, closeMenu func()) {
-		m := ui.Untrack(ctx.readMsgs)
-		add := func(key, title string, run func()) {
+		add := func(key string, title func() string, run func()) {
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   key,
 				Title: title,
@@ -484,19 +483,19 @@ func mountDeliveryRowContextMenu(ctx *deliveryCardCtx) {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 			if !f.IsDeleted {
 				if h.OpenFilePreview != nil {
-					add("open-preview", m.MdContextOpenInFiles(), func() {
+					add("open-preview", locales.MdContextOpenInFiles, func() {
 						h.OpenFilePreview(f.Path)
 					})
 				}
-				add("reveal", m.SettingsRevealInFinder(), func() {
+				add("reveal", locales.SettingsRevealInFinder, func() {
 					mygo.Shell.ShowItemInFolder(f.Path)
 				})
 				overlay.MenuSeparator()
 			}
-			add("copy-rel", m.MdContextCopyRelPath(), func() {
+			add("copy-rel", locales.MdContextCopyRelPath, func() {
 				c.WriteClipboard(f.DisplayPath)
 			})
-			add("copy-abs", m.MdContextCopyAbsPath(), func() {
+			add("copy-abs", locales.MdContextCopyAbsPath, func() {
 				c.WriteClipboard(f.Path)
 			})
 		})
@@ -523,61 +522,59 @@ func buildCompactDiffState(f filechanges.ChangedFile) *editor.DiffState {
 }
 
 func buildDeliveryImagePreview(turnKey string, f filechanges.ChangedFile, img *statewf.ReviewImageDiff) {
-	c, pal := ui.Current(), theme.Reader()
-	ui.DynamicOn(c.Locale, func(loc string) {
-		lm := locales.In(loc)
-		if img.OldBmp == nil && img.NewBmp == nil {
-			sz := max(img.OldSizeBytes, img.NewSizeBytes)
-			msg := lm.GitDiffBinary()
-			if sz > 0 {
-				msg = lm.GitDiffBinarySized(kit.FormatByteSize(sz))
-			}
-			ui.Box().Key("delivery-pop-img-bin-"+turnKey).Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-				ui.Text(msg).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
-			})
-			return
+	pal := theme.Reader()
+	if img.OldBmp == nil && img.NewBmp == nil {
+		sz := max(img.OldSizeBytes, img.NewSizeBytes)
+		msgFn := locales.GitDiffBinary
+		if sz > 0 {
+			szText := kit.FormatByteSize(sz)
+			msgFn = func() string { return locales.GitDiffBinarySized(szText) }
 		}
-		renderPane := func(key, label string, bmp *ui.Bitmap, w, h int, bytes int64) {
-			ui.Column().Key(key).Style(
-				s.Grow(1), s.MinWidth(0), s.Gap(6), s.Padding(8), s.BorderWidth(1),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-				}),
-			).Children(func() {
-				meta := ""
-				if w > 0 && h > 0 {
-					meta = fmt.Sprintf("%d×%d", w, h)
+		ui.Box().Key("delivery-pop-img-bin-"+turnKey).Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
+			ui.Text(msgFn).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
+		})
+		return
+	}
+	renderPane := func(key string, label func() string, bmp *ui.Bitmap, w, h int, bytes int64) {
+		ui.Column().Key(key).Style(
+			s.Grow(1), s.MinWidth(0), s.Gap(6), s.Padding(8), s.BorderWidth(1),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
+		).Children(func() {
+			meta := ""
+			if w > 0 && h > 0 {
+				meta = fmt.Sprintf("%d×%d", w, h)
+			}
+			if bytes > 0 {
+				if meta != "" {
+					meta += " · "
 				}
-				if bytes > 0 {
-					if meta != "" {
-						meta += " · "
-					}
-					meta += kit.FormatByteSize(bytes)
+				meta += kit.FormatByteSize(bytes)
+			}
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
+				if meta != "" {
+					ui.Text(meta).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(pal)))
 				}
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(6)).Children(func() {
-					ui.Text(label).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(palInk(pal)))
-					if meta != "" {
-						ui.Text(meta).Style(s.FontSize(theme.FontLabel), s.TextColor(palMuted(pal)))
-					}
+			})
+			if bmp != nil {
+				src := bmp
+				ui.Box().Style(s.Width(s.Fill), s.MaxHeight(220), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() {
+					ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.MaxWidth(s.Fill), s.MaxHeight(216))
 				})
-				if bmp != nil {
-					src := bmp
-					ui.Box().Style(s.Width(s.Fill), s.MaxHeight(220), s.Align(s.Center), s.Justify(s.Center), s.Overflow(s.Clip)).Children(func() {
-						ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.MaxWidth(s.Fill), s.MaxHeight(216))
-					})
-				} else {
-					ui.Text(lm.GitP8ImageEmpty()).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
-				}
-			})
-		}
-		ui.Row().Key("delivery-pop-img-"+turnKey).Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(10), s.Align(s.Stretch)).Children(func() {
-			if !f.IsNew {
-				renderPane("delivery-pop-img-old-"+turnKey, lm.GitP8ImageBefore(), img.OldBmp, img.OldW, img.OldH, img.OldSizeBytes)
-			}
-			if !f.IsDeleted {
-				renderPane("delivery-pop-img-new-"+turnKey, lm.GitP8ImageAfter(), img.NewBmp, img.NewW, img.NewH, img.NewSizeBytes)
+			} else {
+				ui.Text(locales.GitP8ImageEmpty).Style(s.FontSize(theme.FontCaption), s.TextColor(palMuted(pal)))
 			}
 		})
+	}
+	ui.Row().Key("delivery-pop-img-"+turnKey).Style(s.Width(s.Fill), s.Padding(8, 12), s.Gap(10), s.Align(s.Stretch)).Children(func() {
+		if !f.IsNew {
+			renderPane("delivery-pop-img-old-"+turnKey, locales.GitP8ImageBefore, img.OldBmp, img.OldW, img.OldH, img.OldSizeBytes)
+		}
+		if !f.IsDeleted {
+			renderPane("delivery-pop-img-new-"+turnKey, locales.GitP8ImageAfter, img.NewBmp, img.NewW, img.NewH, img.NewSizeBytes)
+		}
 	})
 }
 

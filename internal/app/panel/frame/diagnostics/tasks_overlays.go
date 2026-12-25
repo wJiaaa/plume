@@ -55,12 +55,12 @@ func buildForceKillDialog(st *statediag.JobsPanelState, host TasksHost, bridge *
 		BackdropKey:  "diag-kill-backdrop",
 		DialogKey:    "diag-kill-dialog",
 		Icon:         ic.Alert,
-		Title:        locales.DiagKillConfirmTitle(),
-		Detail:       cmd,
+		Title:        locales.DiagKillConfirmTitle,
+		Detail:       func() string { return cmd },
 		CancelKey:    "diag-kill-cancel",
 		CancelLabel:  locales.DiagCancel,
 		ConfirmKey:   "diag-kill-confirm",
-		ConfirmLabel: locales.DiagForceKill(),
+		ConfirmLabel: locales.DiagForceKill,
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.CancelForceKill()

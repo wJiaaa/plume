@@ -385,7 +385,7 @@ func (a *view) buildModelMenuCard(
 			return len(a.app.Models) == 0
 		}, func() {
 			overlay.MenuItem(overlay.MenuItemSpec{
-				Key: "model-menu-add-provider", Icon: icons.Plus, Title: ui.Untrack(readMsgs).ModelSettingsAddProvider(),
+				Key: "model-menu-add-provider", Icon: icons.Plus, Title: func() string { return readMsgs().ModelSettingsAddProvider() },
 				OnClick: func() {
 					a.closeModelMenuFor(ps)
 					a.host.OpenProviderSettings()

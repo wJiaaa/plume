@@ -102,12 +102,9 @@ type DesktopBridge struct {
 	stopUpdate       chan struct{}
 	stopOnce         sync.Once
 	offLocaleChanged func()
+	offMenuWillOpen  func()
 	offFocus         func()
 	offBlur          func()
-	offShow          func()
-	offHide          func()
-	offMinimize      func()
-	offRestore       func()
 	offMaximize      func()
 	offUnmaximize    func()
 
@@ -179,9 +176,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
 			}
-			if a.Host.RefreshTray != nil {
-				a.Host.RefreshTray()
-			}
 			a.Signals.Notify(kit.DomainOverlays)
 		})
 	})
@@ -191,9 +185,6 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 			a.MainWindow().ShiftHeld = false
 			if host.NotifyPopoutWindows != nil {
 				host.NotifyPopoutWindows()
-			}
-			if a.Host.RefreshTray != nil {
-				a.Host.RefreshTray()
 			}
 			a.Signals.Notify(kit.DomainOverlays)
 		})
@@ -225,7 +216,6 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	showMain := func() {
 		window.Show()
 		window.Focus()
-		b.refreshTrayMenu()
 	}
 
 	a.Host.MainWindowBounds = func() mygo.Rectangle { return window.Bounds() }
@@ -353,17 +343,12 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 
 	// 5. 系统托盘（左键显隐 + 右键完整菜单）与关窗隐藏到托盘（macOS 与 Windows 统一保留后台任务与终端）。
 	b.setupTray(showMain)
-	b.offShow = window.OnShow(b.refreshTrayMenu)
-	b.offHide = window.OnHide(b.refreshTrayMenu)
-	b.offMinimize = window.OnMinimize(b.refreshTrayMenu)
-	b.offRestore = window.OnRestore(b.refreshTrayMenu)
 	b.offMaximize, b.offUnmaximize = bindMainWindowMaximizeState(window, a, window.Update)
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
 		window.OnLeaveFullScreen(func() {
 			if b.hideAfterFS {
 				b.hideAfterFS = false
 				window.Hide()
-				b.refreshTrayMenu()
 			}
 		})
 		window.OnClose(func(e *mygo.CloseEvent) {
@@ -378,7 +363,6 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 				return
 			}
 			window.Hide()
-			b.refreshTrayMenu()
 		})
 		if runtime.GOOS == "darwin" {
 			mygo.App.OnActivate(func(hasVisibleWindows bool) {
@@ -484,20 +468,16 @@ func bindMainWindowMaximizeState(win maximizeStateWindow, a *state.App, dispatch
 
 func (b *DesktopBridge) detachListeners() {
 	for _, off := range []func(){
-		b.offLocaleChanged, b.offFocus, b.offBlur, b.offShow, b.offHide,
-		b.offMinimize, b.offRestore, b.offMaximize, b.offUnmaximize,
+		b.offLocaleChanged, b.offMenuWillOpen, b.offFocus, b.offBlur, b.offMaximize, b.offUnmaximize,
 	} {
 		if off != nil {
 			off()
 		}
 	}
 	b.offLocaleChanged = nil
+	b.offMenuWillOpen = nil
 	b.offFocus = nil
 	b.offBlur = nil
-	b.offShow = nil
-	b.offHide = nil
-	b.offMinimize = nil
-	b.offRestore = nil
 	b.offMaximize = nil
 	b.offUnmaximize = nil
 }

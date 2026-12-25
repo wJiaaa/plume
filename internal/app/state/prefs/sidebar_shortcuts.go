@@ -97,17 +97,12 @@ func filterOutIDs(ids, exclude []string) []string {
 	return out
 }
 
-// ResolvedSidebarTopNav 返回生效的顶部横向胶囊导航栏 ID 顺序（永远保证 home 位于首位且与自定义快捷列表互斥去重）。
+// ResolvedSidebarTopNav 返回生效的顶部横向胶囊导航栏 ID 顺序（永远保证 home 位于首位）。
 func (p Preferences) ResolvedSidebarTopNav() []string {
 	if p.SidebarTopNav != nil {
 		return normalizeTopNavIDs(*p.SidebarTopNav)
 	}
-	base := DefaultSidebarTopNav()
-	if p.SidebarShortcuts != nil {
-		// 兼容旧版偏好迁移：用户此前已手动放到快捷列表的条目不再重复出现在默认顶部导航中。
-		base = normalizeTopNavIDs(filterOutIDs(base, normalizeShortcutIDs(*p.SidebarShortcuts)))
-	}
-	return base
+	return DefaultSidebarTopNav()
 }
 
 // ResolvedSidebarShortcuts 返回生效的新对话下方快捷入口 ID 顺序：

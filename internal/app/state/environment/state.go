@@ -14,10 +14,8 @@ import (
 type CardMode uint8
 
 const (
-	// ModeFloating 表示非响应式的默认悬浮模式（用于独立组件测试或未启用响应式布局时，直接按 Prefs.Open 悬浮渲染）。
-	ModeFloating CardMode = iota
 	// ModeDocked 表示宽屏并排停靠态：在对话窗格右侧独立栏位流式排布，不遮挡消息流，点击外部不关闭，开关持久化 Prefs.Open。
-	ModeDocked
+	ModeDocked CardMode = iota
 	// ModeOverlay 表示窄屏按需悬浮态：不占布局宽度，仅在 OverlayOpen 为真时以浮层弹出，点击外部或按 Esc 自动收起。
 	ModeOverlay
 )

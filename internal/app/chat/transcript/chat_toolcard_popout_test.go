@@ -13,7 +13,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -45,7 +44,7 @@ type stubToolCardSlots struct {
 func (p *stubToolCardSlots) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return req.ToolName == "web_preview"
 }
-func (p *stubToolCardSlots) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *stubToolCardSlots) BuildToolCard(req stateplugins.ToolCardReq) {
 	p.reqs = append(p.reqs, req)
 	ui.Box().Key("stub-card-"+req.CallID).Style(s.Height(24), s.Width(s.Fill))
 }

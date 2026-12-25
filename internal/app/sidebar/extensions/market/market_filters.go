@@ -390,7 +390,7 @@ func buildOverflowShelvesButton(
 					shelf := cat
 					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 						Key:              "market-more-" + shelf,
-						Title:            nameOf(shelf),
+						Title:            func() string { return nameOf(shelf) },
 						Icon:             shelfIconFor(shelf),
 						Selected:         func() bool { return filterSig.Get() == shelf },
 						ReserveCheckSlot: true,

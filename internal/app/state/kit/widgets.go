@@ -14,7 +14,6 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
@@ -80,21 +79,6 @@ func BuildEdgeResizer(st *EdgeResizerState, spec EdgeResizerSpec) ui.Element {
 	return layout.EdgeResizer(st, spec)
 }
 
-// SplitPaneToggleButton 渲染侧栏/右侧面板折叠切换按钮。
-func SplitPaneToggleButton[V ui.BoolValue, L ui.StringValue](key string, label, tip L, open V, rightSide bool, onClick func()) ui.Element {
-	return layout.SplitPaneToggle(key, label, tip, open, rightSide, onClick)
-}
-
-// PlumeSwitch 渲染带平滑滑动旋钮的布尔开关，label 支持静态字符串与响应式读取器。
-func PlumeSwitch[L ui.StringValue](key string, label L, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
-	return form.Switch(key, label, checked, onChange)
-}
-
-// DrawWhiteKnob 绘制开关或滑块上的白色高光圆钮。
-func DrawWhiteKnob(painter *ui.Painter, rect ui.Rect, radius float32, darkMix float32) {
-	form.DrawWhiteKnob(painter, rect, radius, darkMix)
-}
-
 // SearchInputBox 渲染带清除按钮的搜索输入框（自动填充默认响应式清除标签）。
 func SearchInputBox(spec SearchInputSpec) ui.Element {
 	if spec.ClearLabel == nil {
@@ -106,21 +90,6 @@ func SearchInputBox(spec SearchInputSpec) ui.Element {
 // PanelPlaceholder 渲染空状态提示块。
 func PanelPlaceholder(spec PlaceholderSpec) {
 	feedback.EmptyState(spec)
-}
-
-// DiffStat 渲染绿 +N / 红 −M 改动行数统计。
-func DiffStat(added, removed int, fontSize, gap float32, grouped, showZero bool) {
-	display.DiffStat(added, removed, fontSize, gap, grouped, showZero)
-}
-
-// StatusDot 渲染实心或空心状态指示圆点。
-func StatusDot(size float32, col s.Color, hollow bool) ui.Element {
-	return feedback.StatusDot(size, col, hollow)
-}
-
-// MarkNumber 渲染实心强调色圆形白字序号标（供计划审批卡与计划面板评论序号复用）。
-func MarkNumber(n int) ui.Element {
-	return display.MarkNumber(n)
 }
 
 // WallNow 返回用于与持久化 Unix 时间戳做日历/相对时长比对的当前墙钟时间：

@@ -80,15 +80,14 @@ func (st *chipViewState) buildWorktreeMenuPopover(r ui.Reader[theme.Palette]) {
 					overlay.MenuSeparator()
 				}
 
-				curP := ui.Untrack(r.Get)
-				mergeIconCol := s.Color{}
+				var mergeIconCol func(theme.Palette) s.Color
 				if k.busy == "merge" {
-					mergeIconCol = curP.Accent
+					mergeIconCol = func(cur theme.Palette) s.Color { return cur.Accent }
 				}
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:           "wt-act-merge-" + st.slotKey,
-					Title:         curM.WtMenuMergeToBase(baseLabel),
-					Subtitle:      mergeWhy,
+					Title:         func() string { return curM.WtMenuMergeToBase(baseLabel) },
+					Subtitle:      func() string { return mergeWhy },
 					TitleSize:     theme.FontTitle,
 					TitleWeight:   theme.WeightRegular,
 					Icon:          icons.GitMerge,
@@ -100,14 +99,14 @@ func (st *chipViewState) buildWorktreeMenuPopover(r ui.Reader[theme.Palette]) {
 				})
 
 				if !conflicted {
-					syncIconCol := s.Color{}
+					var syncIconCol func(theme.Palette) s.Color
 					if k.busy == "sync" {
-						syncIconCol = curP.Accent
+						syncIconCol = func(cur theme.Palette) s.Color { return cur.Accent }
 					}
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:           "wt-act-sync-" + st.slotKey,
-						Title:         curM.WtMenuSyncFromBase(baseLabel),
-						Subtitle:      syncWhy,
+						Title:         func() string { return curM.WtMenuSyncFromBase(baseLabel) },
+						Subtitle:      func() string { return syncWhy },
 						TitleSize:     theme.FontTitle,
 						TitleWeight:   theme.WeightRegular,
 						Icon:          icons.RefreshCw,
@@ -122,7 +121,7 @@ func (st *chipViewState) buildWorktreeMenuPopover(r ui.Reader[theme.Palette]) {
 				revealTarget := firstNonEmpty(cur.CWD, cur.Root)
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:           "wt-act-reveal-" + st.slotKey,
-					Title:         revealMenuLabel(curM),
+					Title:         func() string { return revealMenuLabel(curM) },
 					TitleSize:     theme.FontTitle,
 					TitleWeight:   theme.WeightRegular,
 					Icon:          icons.FolderOpen,
@@ -251,7 +250,7 @@ func (st *chipViewState) buildWorktreeConflictSection(
 	}
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:           "wt-act-resolve-" + st.slotKey,
-		Title:         m.WtMenuResolveConflict(),
+		Title:         m.WtMenuResolveConflict,
 		TitleSize:     theme.FontTitle,
 		TitleWeight:   theme.WeightRegular,
 		Icon:          icons.MessageSquare,
@@ -264,7 +263,7 @@ func (st *chipViewState) buildWorktreeConflictSection(
 	})
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:           "wt-act-abort-" + st.slotKey,
-		Title:         m.WtMenuAbortSync(),
+		Title:         m.WtMenuAbortSync,
 		TitleSize:     theme.FontTitle,
 		TitleWeight:   theme.WeightRegular,
 		Icon:          icons.Undo,
@@ -308,7 +307,7 @@ func (st *chipViewState) buildWorktreeMenuFooter(
 			ui.Box().Style(s.Width(s.Fill), s.Margin(0, -8)).Children(func() {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:           "wt-act-archive-" + st.slotKey,
-					Title:         m.WtMenuArchive(),
+					Title:         m.WtMenuArchive,
 					TitleSize:     theme.FontTitle,
 					TitleWeight:   theme.WeightRegular,
 					Icon:          icons.Archive,

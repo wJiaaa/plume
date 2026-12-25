@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -364,7 +365,7 @@ func (a *view) buildWorkspaceChangesControls(cp *state.ChatPane, cwd string, git
 		ShrinkZero: true,
 		OnClick:    openGit,
 		Children: func(_ primitive.InteractiveState) {
-			kit.DiffStat(gitSt.Added, gitSt.Removed, statSize, 6, true, true)
+			display.DiffStat(gitSt.Added, gitSt.Removed, statSize, 6, true, true)
 		},
 	})
 

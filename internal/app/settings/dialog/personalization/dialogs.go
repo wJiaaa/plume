@@ -260,12 +260,12 @@ func buildResetConfirmDialog(m locales.Messages, st *State, host Host) {
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "pers-reset-backdrop",
 		DialogKey:    "pers-reset-confirm",
-		Title:        m.PromptPresetResetTitle(presetDisplayName(*target, m)),
-		Detail:       m.PromptPresetResetDetail(),
+		Title:        func() string { return m.PromptPresetResetTitle(presetDisplayName(*target, m)) },
+		Detail:       m.PromptPresetResetDetail,
 		CancelKey:    "pers-reset-cancel",
 		CancelLabel:  func() string { return m.CommonCancel() },
 		ConfirmKey:   "pers-reset-ok",
-		ConfirmLabel: m.PromptPresetReset(),
+		ConfirmLabel: m.PromptPresetReset,
 		ConfirmTone:  overlay.DialogTonePrimary,
 		OnCancel:     func() { st.setResetTarget(nil) },
 		OnConfirm: func() {
@@ -296,12 +296,12 @@ func buildDeleteConfirmDialog(m locales.Messages, st *State, host Host) {
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "pers-del-backdrop",
 		DialogKey:    "pers-del-confirm",
-		Title:        m.PromptPresetRemoveTitle(presetDisplayName(*target, m)),
-		Detail:       m.PromptPresetRemoveDetail(),
+		Title:        func() string { return m.PromptPresetRemoveTitle(presetDisplayName(*target, m)) },
+		Detail:       m.PromptPresetRemoveDetail,
 		CancelKey:    "pers-del-cancel",
 		CancelLabel:  func() string { return m.CommonCancel() },
 		ConfirmKey:   "pers-del-ok",
-		ConfirmLabel: m.PromptPresetRemove(),
+		ConfirmLabel: m.PromptPresetRemove,
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel:     func() { st.setDeleteTarget(nil) },
 		OnConfirm: func() {

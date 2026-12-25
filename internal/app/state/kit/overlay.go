@@ -230,8 +230,8 @@ func mountReadOnlyEditorMenuHost(
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:          "ed-ctx-copy",
 							Icon:         icons.Copy,
-							Title:        m.CommonCopy(),
-							TrailingText: ShortcutLabel("C"),
+							Title:        m.CommonCopy,
+							TrailingText: func() string { return ShortcutLabel("C") },
 							Disabled:     !hasSel,
 							OnClick: func() {
 								closeMenu()
@@ -248,8 +248,8 @@ func mountReadOnlyEditorMenuHost(
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:          "ed-ctx-select-all",
 							Icon:         icons.CheckSquare,
-							Title:        m.CommonSelectAll(),
-							TrailingText: ShortcutLabel("A"),
+							Title:        m.CommonSelectAll,
+							TrailingText: func() string { return ShortcutLabel("A") },
 							OnClick: func() {
 								closeMenu()
 								st.Run(editor.SelectAll)
@@ -260,8 +260,8 @@ func mountReadOnlyEditorMenuHost(
 							overlay.MenuItem(overlay.MenuItemSpec{
 								Key:          "ed-ctx-find",
 								Icon:         icons.Search,
-								Title:        m.ToolVerbFind(),
-								TrailingText: ShortcutLabel("F"),
+								Title:        m.ToolVerbFind,
+								TrailingText: func() string { return ShortcutLabel("F") },
 								OnClick: func() {
 									closeMenu()
 									st.Run(editor.Find)

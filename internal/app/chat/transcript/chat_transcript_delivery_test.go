@@ -356,7 +356,7 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 		run := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 		tt := ui.NewTester(func() {
 			theme.With(p, func() {
-				cards.BuildCompactionRow(m, "cmp-test", &run, false)
+				cards.BuildCompactionRow("cmp-test", &run, false)
 			})
 		}, 700, 120)
 		tt.Frame()
@@ -375,7 +375,7 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	doneRun := sv.CompactionRuns[len(sv.CompactionRuns)-1]
 	ttDone := ui.NewTester(func() {
 		theme.With(p, func() {
-			cards.BuildCompactionRow(m, "cmp-done", &doneRun, false)
+			cards.BuildCompactionRow("cmp-done", &doneRun, false)
 		})
 	}, 700, 120)
 	ttDone.Frame()
@@ -389,7 +389,7 @@ func TestCompactionProgressRowsAndManualCompactBubble(t *testing.T) {
 	manRun := svManual.CompactionRuns[0]
 	ttMan := ui.NewTester(func() {
 		theme.With(p, func() {
-			cards.BuildCompactionRow(m, "cmp-man", &manRun, false)
+			cards.BuildCompactionRow("cmp-man", &manRun, false)
 		})
 	}, 700, 140)
 	ttMan.Frame()

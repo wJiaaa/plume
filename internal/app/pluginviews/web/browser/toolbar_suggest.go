@@ -252,11 +252,10 @@ func (st *browserPanelState) buildMoreToolsPopover(
 			st.bumpOverlay()
 		},
 		Body: func(_ ui.Element) {
-			curM := panelLocNow()
 			snap := stateMemo.Peek()
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   st.kp + "-more-vp",
-				Title: curM.BrowserViewportLabel(),
+				Title: panelLocFn(locales.Messages.BrowserViewportLabel),
 				Icon:  icons.Monitor,
 				OnClick: func() {
 					st.moreMenuOpen = false
@@ -267,7 +266,7 @@ func (st *browserPanelState) buildMoreToolsPopover(
 			})
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      st.kp + "-more-inspect",
-				Title:    curM.BrowserInspect(),
+				Title:    panelLocFn(locales.Messages.BrowserInspect),
 				Icon:     icons.Telescope,
 				Selected: inspectActiveMemo.Get,
 				OnClick: func() {
@@ -278,7 +277,7 @@ func (st *browserPanelState) buildMoreToolsPopover(
 			})
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   st.kp + "-more-devtools",
-				Title: curM.BrowserDevTools(),
+				Title: panelLocFn(locales.Messages.BrowserDevTools),
 				Icon:  icons.Code2,
 				OnClick: func() {
 					st.moreMenuOpen = false
@@ -291,7 +290,7 @@ func (st *browserPanelState) buildMoreToolsPopover(
 			overlay.MenuSeparator()
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      st.kp + "-more-ext-open",
-				Title:    curM.BrowserOpenExternal(),
+				Title:    panelLocFn(locales.Messages.BrowserOpenExternal),
 				Icon:     icons.ExternalLink,
 				Disabled: snap.curURL == "",
 				OnClick: func() {

@@ -158,20 +158,6 @@ func filterJobsBySource(jobs []bgjobs.JobSnapshot, sources []JobSource, key stri
 	return out
 }
 
-// jobSourcesKey 把来源列表压成菜单的重建键：来源增减、改名或换了分组时菜单重画。
-func jobSourcesKey(sources []JobSource) string {
-	var b strings.Builder
-	for _, src := range sources {
-		b.WriteString(src.Key)
-		b.WriteByte('\x00')
-		b.WriteString(src.Title)
-		b.WriteByte('\x00')
-		b.WriteString(strconv.FormatBool(src.Project))
-		b.WriteByte('\x01')
-	}
-	return b.String()
-}
-
 func jobSourceIcon(src JobSource) *ui.SVG {
 	if src.Project {
 		return icons.Folder
@@ -248,9 +234,21 @@ func buildJobSourceFilter(st *statediag.JobsPanelState, host TasksHost, bridge *
 				HandleEscape: true,
 				OnClose:      func() { open.Set(false) },
 				Body: func(_ ui.Element) {
-					ui.DynamicOn(func() string { return locales.ActiveLocale() + "\x02" + jobSourcesKey(sources()) }, func(string) {
+					type jobSourceEntryKey struct {
+						key     string
+						title   string
+						project bool
+					}
+					ui.DynamicOnFunc(func() []jobSourceEntryKey {
+						list := sources()
+						items := make([]jobSourceEntryKey, len(list))
+						for i, src := range list {
+							items[i] = jobSourceEntryKey{key: src.Key, title: src.Title, project: src.Project}
+						}
+						return items
+					}, func(_ []jobSourceEntryKey) {
 						buildJobSourceMenu(ui.Untrack(sources), current, choose)
-					})
+					}, slices.Equal)
 				},
 			})
 		})
@@ -259,7 +257,7 @@ func buildJobSourceFilter(st *statediag.JobsPanelState, host TasksHost, bridge *
 
 // buildJobSourceMenu 渲染来源菜单：先是全部，再按成员、项目分段，段间用细线隔开。
 func buildJobSourceMenu(list []JobSource, current func() (JobSource, bool), choose func(key string)) {
-	item := func(elemKey, key, title string, icon *ui.SVG, tooltip string) {
+	item := func(elemKey, key string, title func() string, icon *ui.SVG, tooltip func() string) {
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:           elemKey,
 			Icon:          icon,
@@ -276,11 +274,13 @@ func buildJobSourceMenu(list []JobSource, current func() (JobSource, bool), choo
 			OnClick:          func() { choose(key) },
 		})
 	}
-	item("diag-tasks-source-all", "", locales.DiagFilterAll(), icons.ListFilter, "")
+	item("diag-tasks-source-all", "", locales.DiagFilterAll, icons.ListFilter, nil)
 	for i, src := range list {
 		if i == 0 || src.Project != list[i-1].Project {
 			overlay.MenuSeparator()
 		}
-		item("diag-tasks-source-"+strconv.Itoa(i), src.Key, src.Title, jobSourceIcon(src), src.Title)
+		srcTitle := src.Title
+		titleFn := func() string { return srcTitle }
+		item("diag-tasks-source-"+strconv.Itoa(i), src.Key, titleFn, jobSourceIcon(src), titleFn)
 	}
 }

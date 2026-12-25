@@ -9,7 +9,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -33,9 +32,9 @@ type Host struct {
 	StopCurrent                 func()
 	StopSession                 func(sessionID string)
 	MatchToolCard               func(stateplugins.ToolCardReq) bool
-	BuildToolCard               func(locales.Messages, stateplugins.ToolCardReq)
+	BuildToolCard               func(stateplugins.ToolCardReq)
 	MatchDeliveryRow            func(stateplugins.DeliveryRowReq) bool
-	BuildDeliveryRow            func(locales.Messages, stateplugins.DeliveryRowReq)
+	BuildDeliveryRow            func(stateplugins.DeliveryRowReq)
 }
 
 func (h *Host) orEmpty() *Host {

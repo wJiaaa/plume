@@ -241,10 +241,10 @@ func SelectMenu(spec SelectMenuSpec) ui.Element {
 					if itemKey == "" {
 						itemKey = fmt.Sprintf("%s-opt-%d", baseKey, i)
 					}
-					selected := opt.Selected
+					selected, optTitle := opt.Selected, opt.Title
 					menuItem := overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 						Key:              itemKey,
-						Title:            opt.Title,
+						Title:            func() string { return optTitle },
 						LeadingImage:     opt.LeadingImage,
 						Monospace:        opt.Monospace,
 						Selected:         func() bool { return selected },

@@ -477,3 +477,45 @@ func TestSessionIndexAndHiddenSubsessionsCache(t *testing.T) {
 		t.Fatal("夹具原地改名后 FindSession 仍应重建索引命中")
 	}
 }
+
+func TestTranscriptItemEqual(t *testing.T) {
+	msgA := &ChatMessage{Id: 1}
+	msgB := &ChatMessage{Id: 2}
+	callA := &ToolCallEntry{Id: "tc-1"}
+	base := TranscriptItem{
+		Kind:         ItemToolGroup,
+		Key:          "grp-1",
+		TopGap:       8,
+		Turn:         2,
+		Msg:          msgA,
+		GroupKey:     "g-1",
+		GroupMembers: []ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: true}},
+		TurnMessages: []*ChatMessage{msgA},
+		FromModel:    "a",
+		ToModel:      "b",
+	}
+	same := base
+	same.GroupMembers = []ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: true}}
+	same.TurnMessages = []*ChatMessage{msgA}
+	if !base.Equal(same) {
+		t.Fatal("内容一致的 TranscriptItem 应判为相等")
+	}
+
+	diffSlice := same
+	diffSlice.TurnMessages = []*ChatMessage{msgB}
+	if base.Equal(diffSlice) {
+		t.Fatal("TurnMessages 变化时应判为不等")
+	}
+
+	diffMember := same
+	diffMember.GroupMembers = []ToolGroupMember{{Call: callA, ThinkingMsg: msgA, ThinkingLive: false}}
+	if base.Equal(diffMember) {
+		t.Fatal("GroupMembers 变化时应判为不等")
+	}
+
+	diffField := same
+	diffField.ToModel = "c"
+	if base.Equal(diffField) {
+		t.Fatal("标量字段变化时应判为不等")
+	}
+}

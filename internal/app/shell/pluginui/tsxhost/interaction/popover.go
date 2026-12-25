@@ -188,11 +188,12 @@ func renderPopoverItems(key, raw string, h Hooks, onClose, onSelect func(...any)
 			if isCheckbox || checked {
 				selectedFn = func() bool { return checked }
 			}
+			subtitle, trailingText := it.Subtitle, it.TrailingText
 			btn := overlay.MenuItem(overlay.MenuItemSpec{
 				Key:              fmt.Sprintf("%s-item-%d", key, i),
-				Title:            title,
-				Subtitle:         it.Subtitle,
-				TrailingText:     it.TrailingText,
+				Title:            func() string { return title },
+				Subtitle:         func() string { return subtitle },
+				TrailingText:     func() string { return trailingText },
 				Icon:             icon,
 				Selected:         selectedFn,
 				ReserveCheckSlot: hasCheckSlot,

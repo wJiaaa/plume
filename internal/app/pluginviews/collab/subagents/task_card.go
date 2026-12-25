@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -411,10 +410,15 @@ func buildTaskCardMainButton(
 		OnHover: cardHover.Set, OnClick: onOpen,
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
-				ui.DynamicOn(func() string {
+				type taskCardAvatarKey struct {
+					taskID   string
+					agent    string
+					roleSlot int
+				}
+				ui.DynamicOn(func() taskCardAvatarKey {
 					sn := snapMemo.Get()
-					return sn.TaskID + "|" + sn.Agent + "|" + strconv.Itoa(sn.RoleSlot)
-				}, func(_ string) {
+					return taskCardAvatarKey{taskID: sn.TaskID, agent: sn.Agent, roleSlot: sn.RoleSlot}
+				}, func(_ taskCardAvatarKey) {
 					sn := snapMemo.Peek()
 					base := display.HashedAvatar(normalizeAgentName(sn.Agent), nil)
 					av := display.DistinctAvatarVariant(base, sn.RoleSlot)

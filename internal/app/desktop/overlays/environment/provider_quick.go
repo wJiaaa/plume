@@ -263,50 +263,47 @@ func bindPluginsMenu(ctx ProviderContext, anchor ui.Element, openSig *ui.Signal[
 			MaxHeight:  pluginsPopoverMaxH,
 			MatchWidth: true,
 		}, func() {
-			c := ui.Current()
-			ui.DynamicOn(c.Locale, func(loc string) {
-				lm := locales.In(loc)
-				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					if len(ctx.PluginEntries) == 0 {
-						overlay.MenuEmpty(lm.EnvRegPluginsEmpty())
-					} else {
-						prevGroup := ""
-						for _, raw := range ctx.PluginEntries {
-							item := raw
-							if prevGroup != "" && item.Group != "" && item.Group != prevGroup {
-								overlay.StyleMenuSeparator(m.Separator())
-							}
-							prevGroup = item.Group
-							ic := item.Icon
-							if ic == nil {
-								ic = icons.Puzzle
-							}
-							overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
-								Key:      "env-plug-item-" + item.Key,
-								Title:    item.Title,
-								Icon:     ic,
-								IconSize: 14,
-								OnClick: func() {
-									if item.OnClick != nil {
-										item.OnClick()
-									}
-								},
-							})
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				if len(ctx.PluginEntries) == 0 {
+					overlay.MenuEmpty(locales.EnvRegPluginsEmpty)
+				} else {
+					prevGroup := ""
+					for _, raw := range ctx.PluginEntries {
+						item := raw
+						if prevGroup != "" && item.Group != "" && item.Group != prevGroup {
+							overlay.StyleMenuSeparator(m.Separator())
 						}
-					}
-					if ctx.OnOpenPluginMarket != nil {
-						overlay.StyleMenuSeparator(m.Separator())
+						prevGroup = item.Group
+						ic := item.Icon
+						if ic == nil {
+							ic = icons.Puzzle
+						}
+						itemTitle := item.Title
 						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
-							Key:      "env-plug-market",
-							Title:    lm.EnvRegPluginsMarket(),
-							Icon:     icons.Puzzle,
+							Key:      "env-plug-item-" + item.Key,
+							Title:    func() string { return itemTitle },
+							Icon:     ic,
 							IconSize: 14,
 							OnClick: func() {
-								ctx.OnOpenPluginMarket()
+								if item.OnClick != nil {
+									item.OnClick()
+								}
 							},
 						})
 					}
-				})
+				}
+				if ctx.OnOpenPluginMarket != nil {
+					overlay.StyleMenuSeparator(m.Separator())
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:      "env-plug-market",
+						Title:    locales.EnvRegPluginsMarket,
+						Icon:     icons.Puzzle,
+						IconSize: 14,
+						OnClick: func() {
+							ctx.OnOpenPluginMarket()
+						},
+					})
+				}
 			})
 		})
 	}

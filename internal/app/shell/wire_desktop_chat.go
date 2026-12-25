@@ -124,9 +124,9 @@ func (a *app) wireChatHosts() {
 		ResolvePlanApproval: resolvePlanApproval, RetryTurnFromTodo: s.RequestRetryConfirmation,
 		StopCurrent: a.turns.StopCurrent, StopSession: a.turns.StopSession,
 		MatchToolCard:    func(req stateplugins.ToolCardReq) bool { return a.extUI.MatchToolCard(req) },
-		BuildToolCard:    func(m locales.Messages, req stateplugins.ToolCardReq) { a.extUI.BuildToolCard(m, req) },
+		BuildToolCard:    func(req stateplugins.ToolCardReq) { a.extUI.BuildToolCard(req) },
 		MatchDeliveryRow: func(req stateplugins.DeliveryRowReq) bool { return a.extUI.MatchDeliveryRow(req) },
-		BuildDeliveryRow: func(m locales.Messages, req stateplugins.DeliveryRowReq) { a.extUI.BuildDeliveryRow(m, req) },
+		BuildDeliveryRow: func(req stateplugins.DeliveryRowReq) { a.extUI.BuildDeliveryRow(req) },
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),

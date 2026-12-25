@@ -245,7 +245,7 @@ func (st *settingsState) buildEditorScopeSelect(ed *settingsEditorState, scopeLa
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 						Key:              "subagents-ed-scope-user",
-						Title:            smLoc.allProjects,
+						Title:            func() string { return smLoc.allProjects },
 						Icon:             icons.Monitor,
 						IconSize:         14,
 						Selected:         func() bool { return ed.scopeSig.Get() == settingsSourceUser },
@@ -256,7 +256,7 @@ func (st *settingsState) buildEditorScopeSelect(ed *settingsEditorState, scopeLa
 						projTitle := settingsChooseStr(ed.projectName != "", ed.projectName, smLoc.currentProject)
 						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 							Key:              "subagents-ed-scope-project",
-							Title:            projTitle,
+							Title:            func() string { return projTitle },
 							Icon:             icons.Folder,
 							IconSize:         14,
 							Selected:         func() bool { return ed.scopeSig.Get() == settingsSourceWorkspace },

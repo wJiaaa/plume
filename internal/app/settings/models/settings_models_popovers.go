@@ -38,7 +38,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "models-import",
 					Icon:  icons.Download,
-					Title: m.ProviderTransferImport(),
+					Title: m.ProviderTransferImport,
 					OnClick: func() {
 						closeTransfer()
 						setproviders.OpenProviderImportPicker(a.app)
@@ -47,7 +47,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "models-export",
 					Icon:     icons.ArrowUpRight,
-					Title:    m.ProviderTransferExport(),
+					Title:    m.ProviderTransferExport,
 					Disabled: len(a.app.Providers) == 0,
 					OnClick: func() {
 						st.TransferMenuOpen = false
@@ -107,7 +107,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "pm-menu-default",
 					Icon:     icons.Check,
-					Title:    m.ProviderModelsMakeDefault(),
+					Title:    m.ProviderModelsMakeDefault,
 					Selected: func() bool { return isDefault },
 					Disabled: isDefault || !prov.Enabled,
 					OnClick: func() {
@@ -119,9 +119,9 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 						}
 					},
 				})
-				starLbl, starIc := m.ModelMenuFavoriteTooltip(), icons.Star
+				starLbl, starIc := m.ModelMenuFavoriteTooltip, icons.Star
 				if isStarred {
-					starLbl, starIc = m.ModelMenuUnfavoriteTooltip(), icons.StarFilled
+					starLbl, starIc = m.ModelMenuUnfavoriteTooltip, icons.StarFilled
 				}
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:              "pm-menu-star",
@@ -140,7 +140,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "pm-menu-edit",
 					Icon:  icons.Pencil,
-					Title: m.ProviderModelsEdit(),
+					Title: m.ProviderModelsEdit,
 					OnClick: func() {
 						st.RowMenuModelID = ""
 						st.RowMenuProviderID = ""
@@ -152,7 +152,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:    "pm-menu-del",
 					Icon:   icons.Trash2,
-					Title:  m.ProviderModelsDelete(),
+					Title:  m.ProviderModelsDelete,
 					Danger: true,
 					OnClick: func() {
 						st.RowMenuModelID = ""

@@ -1,4 +1,4 @@
-// rail_meters_test.go 验证左侧活动栏环形配额指示器（rail_meter）的空隐藏、双环渲染配色、悬停详情浮层、刷新回调、点击跳转设置与 4 项上限。
+// rail_meters_test.go 验证顶栏环形配额指示器（rail_meter）的空隐藏、双环渲染配色、悬停详情浮层、刷新回调、点击跳转设置与溢出折叠。
 package rail
 
 import (
@@ -30,8 +30,8 @@ func TestRailMetersHiddenWhenEmpty(t *testing.T) {
 		}
 		tester := ui.NewTester(func() {
 			ui.Current().Root().Style(s.Background(p.Shell))
-			BuildRail(a, h, 0)
-		}, 360, 560)
+			BuildTopRightMeters(a, h, 40, 46, 1000, true)
+		}, 1000, 120)
 		tester.SetLocale("zh-Hans")
 		t.Cleanup(func() { tester.SetLocale("") })
 		tester.Frame()
@@ -46,8 +46,11 @@ func TestRailMetersHiddenWhenEmpty(t *testing.T) {
 		return n
 	}
 
-	if got, want := countButtons(func() []stateplugins.RailMeterItem { return nil }), countButtons(nil); got != want {
-		t.Fatalf("无可见 rail_meter 时左侧栏按钮数应保持零变化：got=%d want=%d", got, want)
+	if got := countButtons(func() []stateplugins.RailMeterItem { return nil }); got != 0 {
+		t.Fatalf("无可见 rail_meter 时顶栏配额按钮数应为 0：got=%d", got)
+	}
+	if got := countButtons(nil); got != 0 {
+		t.Fatalf("未注册 rail_meter 时顶栏配额按钮数应为 0：got=%d", got)
 	}
 }
 
@@ -91,28 +94,21 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 	p.Reduced = true
 
 	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.WindowBg))
-		ui.Row().Key("root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildRail(a, h, 0)
-			ui.Box().Key("stage").Style(s.Grow(1), s.Height(s.Fill), s.Background(p.Shell))
+		theme.With(p, func() {
+			ui.Current().Root().Style(s.Background(p.WindowBg))
+			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+			BuildTopRightMeters(a, h, 40, 46, 1000, true)
 		})
-	}, 480, 560)
+	}, 1000, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tester.Frame()
 
-	// 1. 应渲染在搜索按钮上方，且双环同时呈现外环健康绿（p.Ok）与内环危急红（p.Danger）。
+	// 1. 应渲染在顶栏右上角，且双环同时呈现外环健康绿（p.Ok）与内环危急红（p.Danger）。
 	meterRect, ok := tester.Find("Codex CLI")
 	if !ok {
-		t.Fatal("未找到左侧活动栏 Codex CLI 环形配额按钮")
-	}
-	searchRect, ok := tester.Find("搜索")
-	if !ok {
-		t.Fatal("未找到左侧活动栏搜索按钮")
-	}
-	if !(meterRect.Y < searchRect.Y) {
-		t.Fatalf("配额环应位于搜索按钮上方：meter.Y=%v search.Y=%v", meterRect.Y, searchRect.Y)
+		t.Fatal("未找到顶栏 Codex CLI 环形配额按钮")
 	}
 	if !rectHasColor(t, tester, meterRect, p.Ok, 36) {
 		t.Fatalf("外环 78%% 余量应渲染绿色 p.Ok=%+v", p.Ok)
@@ -121,7 +117,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 		t.Fatalf("内环 8%% 余量应渲染红色 p.Danger=%+v", p.Danger)
 	}
 
-	// 2. 悬停满 120ms 后弹出右侧详情卡，包含标题、余量与刷新按钮；点击刷新触发回调。
+	// 2. 悬停满 120ms 后弹出详情卡，包含标题、余量与刷新按钮；点击刷新触发回调。
 	bx, by := meterRect.X+meterRect.W/2, meterRect.Y+meterRect.H/2
 	tester.MoveTo(ui.Point{X: bx, Y: by})
 	tester.Frame()
@@ -134,7 +130,7 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 		t.Fatal("悬停超过 120ms 后应弹出详情卡")
 	}
 	if _, ok := tester.Find("刷新"); !ok {
-		t.Fatal("回退详情卡应渲染通用「刷新」按钮")
+		t.Fatal("详情卡应渲染通用「刷新」按钮")
 	}
 	if err := tester.Click("刷新"); err != nil {
 		t.Fatalf("点击详情卡「刷新」失败: %v", err)
@@ -144,9 +140,9 @@ func TestRailMetersDualRingHoverRefreshAndClickSettings(t *testing.T) {
 		t.Fatalf("点击「刷新」应触发 OnRefresh，got=%d", refreshed)
 	}
 
-	// 3. 点击左侧环形按钮应关闭悬停卡并回调 OpenPluginSettings("com.plumeai.codex")。
+	// 3. 点击环形按钮应关闭悬停卡并回调 OpenPluginSettings("com.plumeai.codex")。
 	if err := tester.Click("Codex CLI"); err != nil {
-		t.Fatalf("点击左侧栏 Codex CLI 配额按钮失败: %v", err)
+		t.Fatalf("点击顶栏 Codex CLI 配额按钮失败: %v", err)
 	}
 	tester.Frame()
 	if openedSettingsID != "com.plumeai.codex" {
@@ -182,16 +178,22 @@ func TestRailMetersCapAtFour(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildRail(a, h, 0)
-	}, 120, 640)
+		BuildTopRightMeters(a, h, 40, 46, 1000, true)
+	}, 1000, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
-	for _, want := range titles[:4] {
-		if _, ok := tester.Find(want); !ok {
-			t.Fatalf("前 4 项配额环应可见，缺失 %q", want)
-		}
+	// 顶栏 5 项输入按 4 项上限截断后露出 2 项 + 溢出 `···`，第 5 项不应出现在溢出详情卡中。
+	moreRect, ok := tester.Find("更多状态 (2)")
+	if !ok {
+		t.Fatal("5 项配额环应折叠出「更多状态 (2)」溢出按钮")
+	}
+	tester.MoveTo(ui.Point{X: moreRect.X + moreRect.W/2, Y: moreRect.Y + moreRect.H/2})
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if _, ok := tester.Find("Meter 4"); !ok {
+		t.Fatal("第 4 项配额环应在溢出卡内可见")
 	}
 	if _, ok := tester.Find("Meter 5"); ok {
 		t.Fatal("第 5 项配额环应被 4 项上限截断")

@@ -1,5 +1,5 @@
-// golden_upgrade_test.go 覆盖 D3/D4/D10 历史语料黄金回归：v1/v3/v5 旧库升级至 v6 并将旧顶层 "spawnedFrom" 字符串
-// 无损折算为 SpawnedFromMeta、持久化不再残留旧键，以及 D4 流式思考草稿单轨编解码往返与空思考防误吞 Text 校验。
+// golden_upgrade_test.go 覆盖历史语料黄金回归：v1/v5 旧库升级至当前 Schema 并保留 spawnedFromMeta 规范字段，
+// 以及流式思考草稿单轨编解码往返与空思考防误吞 Text 校验。
 package session
 
 import (
@@ -12,26 +12,24 @@ import (
 	"plume/internal/infra/storage/sqlitedb"
 )
 
-func TestGoldenSessionDBUpgradeV1ToV6AndLegacySpawnedFrom(t *testing.T) {
+func TestGoldenSessionDBUpgradeV1ToCurrent(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 
-	// 1. 构造真实 v1 旧库：含顶层旧字符串 "spawnedFrom"、同时带旧字符串与完整 "spawnedFromMeta"（不覆盖验证）、
-	//    真子会话及历史 submit_plan / todo_write 工具结果记录。
+	// 1. 构造真实 v1 旧库（含完整 spawnedFromMeta 顶层派生会话与 submit_plan 历史工具结果记录）。
 	v1Path := filepath.Join(tmp, "golden-v1.db")
 	execSQLStatements(t, ctx, v1Path, []string{
 		`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL, context TEXT)`,
 		`CREATE TABLE records (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, seq INTEGER NOT NULL, body TEXT NOT NULL, UNIQUE (session_id, seq))`,
 		`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-root', 1000, '{"id":"s-root","title":"历史根会话","projectId":"proj-1","createdAt":1000,"updatedAt":1000}')`,
-		`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-old-spawn', 1100, '{"id":"s-old-spawn","title":"旧派生字符串","projectId":"proj-1","spawnedFrom":"s-root","createdAt":1050,"updatedAt":1100}')`,
-		`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-meta-spawn', 1200, '{"id":"s-meta-spawn","title":"新旧共存保留完整元信息","projectId":"proj-1","spawnedFrom":"stale-id","spawnedFromMeta":{"sessionId":"s-root","toolCallId":"call-42","name":"audit","reportBack":true},"createdAt":1080,"updatedAt":1200}')`,
+		`INSERT INTO sessions (id, updated_at, summary) VALUES ('s-meta-spawn', 1200, '{"id":"s-meta-spawn","title":"完整派生元信息","projectId":"proj-1","spawnedFromMeta":{"sessionId":"s-root","toolCallId":"call-42","name":"audit","reportBack":true},"createdAt":1080,"updatedAt":1200}')`,
 		`INSERT INTO records (session_id, seq, body) VALUES ('s-root', 0, '{"role":"assistant","content":[{"type":"tool_result","id":"c-plan","name":"submit_plan","result":"{\"title\":\"历史计划\",\"plan\":\"1. 完成步骤一\",\"status\":\"approved\"}"}]}')`,
 		`PRAGMA user_version = 1`,
 	})
 
 	st, err := Open(ctx, v1Path)
 	if err != nil {
-		t.Fatalf("v1 黄金旧库升级至 v6 失败：%v", err)
+		t.Fatalf("v1 黄金旧库升级失败：%v", err)
 	}
 	defer func() { _ = st.Close() }()
 
@@ -39,34 +37,24 @@ func TestGoldenSessionDBUpgradeV1ToV6AndLegacySpawnedFrom(t *testing.T) {
 		t.Fatalf("期望升级后版本=%d，实际=%d err=%v", CurrentSchemaVersion, ver, err)
 	}
 
-	// 验证旧顶层 "spawnedFrom" 字符串已自动折算入 SpawnedFromMeta，且保持顶层会话身份。
-	oldSpawn, err := st.Get(ctx, "s-old-spawn")
-	if err != nil {
-		t.Fatalf("读取旧派生会话失败：%v", err)
-	}
-	if oldSpawn.IsChild() || oldSpawn.SessionKind() != SessionKindTop {
-		t.Fatalf("旧派生会话不应被误判为子会话：%+v", oldSpawn)
-	}
-	if oldSpawn.SpawnedFromMeta == nil || oldSpawn.SpawnedFromMeta.SessionID != "s-root" || oldSpawn.SpawnOriginID() != "s-root" {
-		t.Fatalf("旧顶层 spawnedFrom 未折算入 SpawnedFromMeta：%+v", oldSpawn)
-	}
-
-	// 验证同时存在旧字符串与完整 SpawnedFromMeta 时，绝不覆盖已有完整元信息。
 	metaSpawn, err := st.Get(ctx, "s-meta-spawn")
 	if err != nil {
 		t.Fatalf("读取完整派生会话失败：%v", err)
 	}
+	if metaSpawn.IsChild() || metaSpawn.SessionKind() != SessionKindTop {
+		t.Fatalf("顶层派生会话不应被误判为子会话：%+v", metaSpawn)
+	}
 	if metaSpawn.SpawnedFromMeta == nil || metaSpawn.SpawnedFromMeta.SessionID != "s-root" ||
 		metaSpawn.SpawnedFromMeta.ToolCallID != "call-42" || metaSpawn.SpawnedFromMeta.Name != "audit" ||
 		!metaSpawn.SpawnedFromMeta.ReportBack {
-		t.Fatalf("已有 SpawnedFromMeta 不应被旧字段覆盖：%+v", metaSpawn.SpawnedFromMeta)
+		t.Fatalf("升级后 SpawnedFromMeta 异常：%+v", metaSpawn.SpawnedFromMeta)
 	}
 
-	// 触发一次摘要写回，确认落盘 JSON 仅含单一 spawnedFromMeta 且不再残留顶层 "spawnedFrom" 旧键。
-	if _, err := st.Rename(ctx, "s-old-spawn", "已升级派生会话"); err != nil {
+	// 触发一次摘要写回，确认落盘 JSON 保留单一 spawnedFromMeta 规范字段。
+	if _, err := st.Rename(ctx, "s-meta-spawn", "已升级派生会话"); err != nil {
 		t.Fatalf("重命名写回失败：%v", err)
 	}
-	rawRow, found, err := st.eng.QueryRowRO(ctx, `SELECT summary FROM sessions WHERE id = ?`, "s-old-spawn")
+	rawRow, found, err := st.eng.QueryRowRO(ctx, `SELECT summary FROM sessions WHERE id = ?`, "s-meta-spawn")
 	if err != nil || !found || len(rawRow) == 0 {
 		t.Fatalf("读取写回后原始 summary 失败：found=%v err=%v", found, err)
 	}
@@ -74,14 +62,11 @@ func TestGoldenSessionDBUpgradeV1ToV6AndLegacySpawnedFrom(t *testing.T) {
 	if err := json.Unmarshal([]byte(sqlitedb.RowOf(rawRow).String(0)), &rawMap); err != nil {
 		t.Fatalf("写回后 summary JSON 无效：%v", err)
 	}
-	if _, hasOld := rawMap["spawnedFrom"]; hasOld {
-		t.Fatalf("写回后 summary 不应再残留旧顶层 spawnedFrom 字段：%v", rawMap)
-	}
 	if _, hasMeta := rawMap["spawnedFromMeta"]; !hasMeta {
 		t.Fatalf("写回后 summary 必须保留 spawnedFromMeta：%v", rawMap)
 	}
 
-	// 2. 构造真实 v5 旧库（同样含旧顶层 "spawnedFrom"），确认 v5->v6 升级后无损折算。
+	// 2. 构造真实 v5 旧库，确认 v5 升级至当前版本后无损保留派生元信息。
 	v5Path := filepath.Join(tmp, "golden-v5.db")
 	v5Stmts := []string{
 		`CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, summary TEXT NOT NULL, context TEXT, parent_id TEXT NOT NULL DEFAULT '')`,
@@ -98,7 +83,7 @@ func TestGoldenSessionDBUpgradeV1ToV6AndLegacySpawnedFrom(t *testing.T) {
 		sessionBaselineDDL[13],
 		sessionBaselineDDL[14],
 		`INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES ('v5-root', 2000, '{"id":"v5-root","title":"V5主会话","createdAt":2000,"updatedAt":2000}', '')`,
-		`INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES ('v5-spawn', 2100, '{"id":"v5-spawn","title":"V5旧派生","spawnedFrom":"v5-root","createdAt":2050,"updatedAt":2100}', '')`,
+		`INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES ('v5-spawn', 2100, '{"id":"v5-spawn","title":"V5派生","spawnedFromMeta":{"sessionId":"v5-root"},"createdAt":2050,"updatedAt":2100}', '')`,
 		`PRAGMA user_version = 5`,
 	}
 	execSQLStatements(t, ctx, v5Path, v5Stmts)
@@ -114,7 +99,7 @@ func TestGoldenSessionDBUpgradeV1ToV6AndLegacySpawnedFrom(t *testing.T) {
 		t.Fatalf("读取 v5 派生会话失败：%v", err)
 	}
 	if v5Spawn.SpawnedFromMeta == nil || v5Spawn.SpawnedFromMeta.SessionID != "v5-root" || v5Spawn.SpawnOriginID() != "v5-root" {
-		t.Fatalf("v5 升级后旧顶层 spawnedFrom 折算异常：%+v", v5Spawn)
+		t.Fatalf("v5 升级后 SpawnedFromMeta 异常：%+v", v5Spawn)
 	}
 }
 

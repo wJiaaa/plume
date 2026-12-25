@@ -40,12 +40,16 @@ var (
 func buildGridViewport(r ui.Reader[theme.Palette], st *State, spec Spec, tabIdx int, tbl TableData, colWidths []float32) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if len(tbl.Headers) == 0 || len(tbl.Rows) == 0 {
-		emptyText := spec.Labels.EmptyTable
-		if emptyText == "" {
-			emptyText = "Empty"
+		emptyTextFn := func() string {
+			if spec.Labels.EmptyTable != nil {
+				if txt := spec.Labels.EmptyTable(); txt != "" {
+					return txt
+				}
+			}
+			return "Empty"
 		}
 		ui.Column().Key(spec.Key + "-empty-body").Style(dgEmptyBodyStyle).Children(func() {
-			ui.Text(emptyText).Style(s.FontSize(13), s.TextColor(inkFaint))
+			ui.Text(emptyTextFn).Style(s.FontSize(13), s.TextColor(inkFaint))
 		})
 		return
 	}

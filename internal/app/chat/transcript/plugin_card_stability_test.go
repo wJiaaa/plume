@@ -12,7 +12,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -23,7 +22,7 @@ type countingCardSlots struct {
 func (*countingCardSlots) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return req.ToolName == "task"
 }
-func (p *countingCardSlots) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *countingCardSlots) BuildToolCard(req stateplugins.ToolCardReq) {
 	p.builds.Add(1)
 	ui.Text("card-" + req.CallID)
 }

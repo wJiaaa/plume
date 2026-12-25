@@ -368,10 +368,11 @@ func (gc *groupConfig) bindAddMenu(anchor ui.Element) {
 				})
 				ui.For(ids, func(id string) string { return id }, func(botID string) {
 					rec := ui.Untrack(func() botRecord { return ws.readRecord(botID) })
+					nameFn := func() string { return rec.Name }
 					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 						Key:              "bots-gcfg-add-row-" + botID,
-						Title:            rec.Name,
-						Label:            rec.Name,
+						Title:            nameFn,
+						Label:            nameFn,
 						LeadingImage:     deps.avatar(rec.Avatar),
 						LeadingImageSize: memberRowAvatarSize,
 						IconSlotWidth:    memberRowAvatarSize,
@@ -493,13 +494,19 @@ func (gc *groupConfig) buildProjectMenu(closeMenu func()) {
 	deps := gc.p.deps
 	have := ui.Untrack(gc.projectDirs)
 	listed := false
-	for _, pj := range ui.Untrack(deps.projects) {
+	for _, raw := range ui.Untrack(deps.projects) {
+		pj := raw
 		if slices.Contains(have, pj.Path) {
 			continue
 		}
 		listed = true
+		shortPath := display.ShortPath(pj.Path, 46)
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "bots-gcfg-project-opt-" + pj.ID, Title: pj.Name, Subtitle: display.ShortPath(pj.Path, 46), Tooltip: pj.Path, Icon: icons.Folder,
+			Key:      "bots-gcfg-project-opt-" + pj.ID,
+			Title:    func() string { return pj.Name },
+			Subtitle: func() string { return shortPath },
+			Tooltip:  func() string { return pj.Path },
+			Icon:     icons.Folder,
 			OnClick: func() {
 				closeMenu()
 				gc.addProject(groupProject{Dir: pj.Path, ID: pj.ID, Name: pj.Name})
@@ -513,7 +520,7 @@ func (gc *groupConfig) buildProjectMenu(closeMenu func()) {
 		overlay.MenuSeparator()
 	}
 	overlay.MenuItem(overlay.MenuItemSpec{
-		Key: "bots-gcfg-project-folder", Title: locales.BotsGroupProjectPick(), Icon: icons.FolderOpen,
+		Key: "bots-gcfg-project-folder", Title: locales.BotsGroupProjectPick, Icon: icons.FolderOpen,
 		OnClick: func() {
 			closeMenu()
 			deps.PickFolder(func(dir string) { gc.addProject(groupProject{Dir: dir}) })

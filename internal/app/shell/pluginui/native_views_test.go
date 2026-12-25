@@ -1051,7 +1051,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 			theme.Bind(ui.NewSignal(pal))
 			// 模拟 WideChat 切换：DynamicOn 先构建新作用域（复用同 surfaceID/mountSeq），随后清理旧作用域。
 			ui.DynamicOn(wideSig.Get, func(bool) {
-				adapter.BuildToolCard(locales.Messages{}, stateplugins.ToolCardReq{
+				adapter.BuildToolCard(stateplugins.ToolCardReq{
 					SessionID: "sess-1", PaneID: "pane-1", CallID: "call-r2-sa-1", ToolName: "spawn_agent", Width: 600,
 				})
 			})

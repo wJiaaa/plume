@@ -129,13 +129,13 @@ func TestImageDiffAndCommentsBarRender(t *testing.T) {
 				NewHeight:    8,
 				OldSizeBytes: 512,
 				NewSizeBytes: 1024,
-				BeforeLabel:  "改动前",
-				AfterLabel:   "改动后",
+				BeforeLabel:  func() string { return "改动前" },
+				AfterLabel:   func() string { return "改动后" },
 			})
 			ImageDiff(ImageDiffSpec{
 				Key:                "img-bin",
 				Mode:               ImageDiffSideBySide,
-				BinaryFallbackText: "二进制文件 (2.0 KB)",
+				BinaryFallbackText: func() string { return "二进制文件 (2.0 KB)" },
 			})
 			CommentComposer(CommentComposerSpec{
 				Key:         "cc-1",

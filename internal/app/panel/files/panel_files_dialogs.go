@@ -44,7 +44,6 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 		return
 	}
 	winID := windowScopeID(win)
-	c := ui.Current()
 	overlayRev := a.app.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
@@ -56,28 +55,25 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 		if dc == nil || len(dc.Paths) == 0 {
 			return
 		}
-		// ConfirmDialog 的标题/说明/按钮文案在浮层 body 内才使用、只收 string，语言作为 DynamicOn 键传入。
-		ui.DynamicOn(c.Locale, func(locale string) {
-			m := locales.In(locale)
-			kit.ConfirmDialog(kit.ConfirmDialogSpec{
-				BackdropKey:  "files-delete-backdrop",
-				DialogKey:    "files-delete-confirm",
-				Width:        400,
-				EstHeight:    172,
-				Title:        m.FilesDeleteConfirmTitle(),
-				Detail:       m.FilesDeleteConfirmDetail(filepath.Base(dc.Paths[0]), len(dc.Paths)),
-				CancelKey:    "files-delete-cancel",
-				ConfirmKey:   "files-delete-confirm-ok",
-				ConfirmLabel: m.FilesDeletePermanentLabel(),
-				ConfirmTone:  kit.DialogToneDanger,
-				OnCancel: func() {
-					a.host.clearConfirmDeleteTab(winID)
-					win.Confirms.FileDelete = nil
-					win.SyncConfirmDialogSignals()
-					a.app.Signals.Notify(kit.DomainOverlays)
-				},
-				OnConfirm: func() { a.confirmPermanentDeleteFilesFor(win) },
-			})
+		firstName, count := filepath.Base(dc.Paths[0]), len(dc.Paths)
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+			BackdropKey:  "files-delete-backdrop",
+			DialogKey:    "files-delete-confirm",
+			Width:        400,
+			EstHeight:    172,
+			Title:        locales.FilesDeleteConfirmTitle,
+			Detail:       func() string { return locales.FilesDeleteConfirmDetail(firstName, count) },
+			CancelKey:    "files-delete-cancel",
+			ConfirmKey:   "files-delete-confirm-ok",
+			ConfirmLabel: locales.FilesDeletePermanentLabel,
+			ConfirmTone:  kit.DialogToneDanger,
+			OnCancel: func() {
+				a.host.clearConfirmDeleteTab(winID)
+				win.Confirms.FileDelete = nil
+				win.SyncConfirmDialogSignals()
+				a.app.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() { a.confirmPermanentDeleteFilesFor(win) },
 		})
 	})
 
@@ -89,36 +85,34 @@ func (a *view) buildFilesConfirmDialogs(win *state.WindowScope) {
 		if fc == nil {
 			return
 		}
-		ui.DynamicOn(c.Locale, func(locale string) {
-			m := locales.In(locale)
-			kit.ConfirmDialog(kit.ConfirmDialogSpec{
-				BackdropKey:  "files-conflict-backdrop",
-				DialogKey:    "files-conflict-confirm",
-				Width:        400,
-				EstHeight:    172,
-				Title:        m.FilesConflictTitle(),
-				Detail:       m.FilesConflictDetail(fc.Name),
-				CancelKey:    "files-conflict-cancel",
-				ConfirmKey:   "files-conflict-confirm-ok",
-				ConfirmLabel: m.FilesConflictReplace(),
-				ConfirmTone:  kit.DialogTonePrimary,
-				OnCancel: func() {
-					a.host.clearConfirmConflictTab(winID)
-					win.Confirms.FileConflict = nil
-					win.SyncConfirmDialogSignals()
-					a.app.Signals.Notify(kit.DomainOverlays)
-				},
-				OnConfirm: func() {
-					cur := win.Confirms.FileConflict
-					st := a.host.takeConfirmConflictTab(winID)
-					win.Confirms.FileConflict = nil
-					win.SyncConfirmDialogSignals()
-					a.app.Signals.Notify(kit.DomainOverlays)
-					if cur != nil {
-						a.moveOrCopyFilePaths(st, cur.Srcs, cur.DstDir, cur.Cut, true)
-					}
-				},
-			})
+		conflictName := fc.Name
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+			BackdropKey:  "files-conflict-backdrop",
+			DialogKey:    "files-conflict-confirm",
+			Width:        400,
+			EstHeight:    172,
+			Title:        locales.FilesConflictTitle,
+			Detail:       func() string { return locales.FilesConflictDetail(conflictName) },
+			CancelKey:    "files-conflict-cancel",
+			ConfirmKey:   "files-conflict-confirm-ok",
+			ConfirmLabel: locales.FilesConflictReplace,
+			ConfirmTone:  kit.DialogTonePrimary,
+			OnCancel: func() {
+				a.host.clearConfirmConflictTab(winID)
+				win.Confirms.FileConflict = nil
+				win.SyncConfirmDialogSignals()
+				a.app.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() {
+				cur := win.Confirms.FileConflict
+				st := a.host.takeConfirmConflictTab(winID)
+				win.Confirms.FileConflict = nil
+				win.SyncConfirmDialogSignals()
+				a.app.Signals.Notify(kit.DomainOverlays)
+				if cur != nil {
+					a.moveOrCopyFilePaths(st, cur.Srcs, cur.DstDir, cur.Cut, true)
+				}
+			},
 		})
 	})
 }

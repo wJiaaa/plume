@@ -513,11 +513,12 @@ func (c *startPageController) buildContextMenu(panelKey string) {
 	st := c.ctxMenu
 	m := panelLocNow()
 	addItem := func(key string, icon *ui.SVG, title string, danger bool, onClick func()) {
+		titleFn := func() string { return title }
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:    key,
 			Icon:   icon,
-			Title:  title,
-			Label:  title,
+			Title:  titleFn,
+			Label:  titleFn,
 			Danger: danger,
 			OnClick: func() {
 				c.ctxMenuOpenSig.Set(false)
@@ -595,17 +596,17 @@ func (c *startPageController) buildContextMenu(panelKey string) {
 
 func (c *startPageController) buildDeleteConfirmDialog() {
 	st := c.delConfirm
-	m := panelLocNow()
+	appName := st.appName
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		DialogKey:    "sp-delete-confirm",
 		Icon:         icons.Trash2,
-		Title:        m.BrowserStartDeleteConfirmTitle(st.appName),
-		Detail:       m.BrowserStartDeleteConfirmDetail(),
+		Title:        func() string { return panelLocNow().BrowserStartDeleteConfirmTitle(appName) },
+		Detail:       panelLocFn(locales.Messages.BrowserStartDeleteConfirmDetail),
 		Width:        360,
 		CancelKey:    "sp-delete-cancel",
 		CancelLabel:  panelLocFn(locales.Messages.CommonCancel),
 		ConfirmKey:   "sp-delete-ok",
-		ConfirmLabel: m.CommonDelete(),
+		ConfirmLabel: panelLocFn(locales.Messages.CommonDelete),
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			c.delConfirmOpenSig.Set(false)

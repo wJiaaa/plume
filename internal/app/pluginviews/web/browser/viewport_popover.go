@@ -113,14 +113,14 @@ func (st *browserPanelState) buildViewportPopover(
 				{panelViewportMobile, icons.Smartphone, splitViewportPresetTitle(curM.BrowserViewportMobile(), "390×844"), "390×844"},
 			}
 			for _, item := range presets {
-				pr := item.preset
+				pr, title, dims := item.preset, item.title, item.dims
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:              st.kp + "-vp-" + pr,
 					Icon:             item.icon,
 					IconSize:         vpMenuIconSize,
 					IconSlotWidth:    vpMenuIconSlot,
-					Title:            item.title,
-					TrailingText:     item.dims,
+					Title:            func() string { return title },
+					TrailingText:     func() string { return dims },
 					ReserveCheckSlot: true,
 					Selected:         func() bool { return stateMemo.Get().curVP.Preset == pr },
 					OnClick: func() {

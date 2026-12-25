@@ -55,7 +55,7 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 					MenuSection("sec-1", "操作", 4)
 					MenuItem(MenuItemSpec{
 						Key:   "mi-rename",
-						Title: "重命名",
+						Title: func() string { return "重命名" },
 						Icon:  icons.Pencil,
 						OnClick: func() {
 							menuPicked = true
@@ -66,7 +66,7 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 					MenuSeparator()
 					MenuItem(MenuItemSpec{
 						Key:      "mi-disabled",
-						Title:    "不可用项",
+						Title:    func() string { return "不可用项" },
 						Disabled: true,
 					})
 				},
@@ -75,13 +75,13 @@ func TestOverlayPopoverMenuAndConfirmDialog(t *testing.T) {
 		ui.Show(dialogOpen, func() {
 			ConfirmDialog(ConfirmDialogSpec{
 				DialogKey:    "test-confirm",
-				Title:        "确认执行？",
-				Detail:       "该操作仅用于组件单测验证。",
+				Title:        func() string { return "确认执行？" },
+				Detail:       func() string { return "该操作仅用于组件单测验证。" },
 				Icon:         icons.TriangleAlert,
 				CancelKey:    "btn-cancel",
 				CancelLabel:  func() string { return "取消" },
 				ConfirmKey:   "btn-confirm",
-				ConfirmLabel: "确认删除",
+				ConfirmLabel: func() string { return "确认删除" },
 				ConfirmTone:  DialogToneDanger,
 				OnCancel:     func() { dialogOpen.Set(false) },
 				OnConfirm: func() {
@@ -139,7 +139,7 @@ func TestOverlayPopoverOverflowScrollFadeOverlays(t *testing.T) {
 					name := fmt.Sprintf("菜单条目 %02d", i)
 					MenuItem(MenuItemSpec{
 						Key:   fmt.Sprintf("mi-%d", i),
-						Title: name,
+						Title: func() string { return name },
 						OnClick: func() {
 							clicked = name
 						},
@@ -314,7 +314,7 @@ func TestOverlayPopoverNoHeaderDividerAndNoExit(t *testing.T) {
 				Body: func(_ ui.Element) {
 					MenuItem(MenuItemSpec{
 						Key:   "clean-item-1",
-						Title: "第一项",
+						Title: func() string { return "第一项" },
 						OnClick: func() {
 							popOpen.Set(false)
 						},
@@ -472,13 +472,13 @@ func TestMenuItemTitleFallsBackToLabelWhenEmpty(t *testing.T) {
 				MenuItem(MenuItemSpec{
 					Key:   "mi-label-only",
 					Icon:  icons.Pencil,
-					Label: "编辑消息",
+					Label: func() string { return "编辑消息" },
 				})
 				MenuItem(MenuItemSpec{
 					Key:      "mi-two-line-label-only",
 					Icon:     icons.FileText,
-					Label:    "打开文件",
-					Subtitle: "在预览面板查看",
+					Label:    func() string { return "打开文件" },
+					Subtitle: func() string { return "在预览面板查看" },
 				})
 			},
 		})
@@ -519,12 +519,12 @@ func TestModalAndConfirmDialogClickInsideDoesNotClose(t *testing.T) {
 			ui.Show(open, func() {
 				ConfirmDialog(ConfirmDialogSpec{
 					DialogKey:    "inside-click-confirm",
-					Title:        "确认执行？",
-					Detail:       "点击弹窗正文或空白区域不应关闭弹窗。",
+					Title:        func() string { return "确认执行？" },
+					Detail:       func() string { return "点击弹窗正文或空白区域不应关闭弹窗。" },
 					CancelKey:    "inside-cancel",
 					CancelLabel:  func() string { return "取消" },
 					ConfirmKey:   "inside-confirm",
-					ConfirmLabel: "确认",
+					ConfirmLabel: func() string { return "确认" },
 					ConfirmTone:  DialogToneDanger,
 					OnCancel: func() {
 						closed++

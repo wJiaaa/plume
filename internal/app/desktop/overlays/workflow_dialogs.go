@@ -40,22 +40,22 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 	if st == nil || !win.OwnsSharedConfirm(st.WindowID) {
 		return
 	}
-	initP := r.Peek()
-	title := ui.Untrack(locales.RevertFilesTitle)
-	onlyChatLabel := ui.Untrack(locales.RevertOnlyChatButton)
-	withFilesLabel := ui.Untrack(locales.RevertWithFilesButton)
+	title := locales.RevertFilesTitle
+	onlyChatLabel := locales.RevertOnlyChatButton
+	withFilesLabel := locales.RevertWithFilesButton
 	if st.IsEditResend {
-		title = ui.Untrack(locales.RevertFilesEditTitle)
-		onlyChatLabel = ui.Untrack(locales.RevertOnlyChatResendButton)
-		withFilesLabel = ui.Untrack(locales.RevertWithFilesResendButton)
+		title = locales.RevertFilesEditTitle
+		onlyChatLabel = locales.RevertOnlyChatResendButton
+		withFilesLabel = locales.RevertWithFilesResendButton
 	}
 
 	allSafe := !st.Checking && len(st.Plan.Files) > 0 && st.Plan.AllSafe()
-	detail := ui.Untrack(func() string { return locales.RevertFilesDetail(len(st.Plan.Files)) })
+	fileCount := len(st.Plan.Files)
+	detail := func() string { return locales.RevertFilesDetail(fileCount) }
 	if st.Checking {
-		detail = ui.Untrack(locales.RevertFilesChecking)
-	} else if !allSafe && (len(st.Plan.Files) > 0 || st.Plan.Unrecorded) {
-		detail = ui.Untrack(locales.RevertFilesBlockedDetail)
+		detail = locales.RevertFilesChecking
+	} else if !allSafe && (fileCount > 0 || st.Plan.Unrecorded) {
+		detail = locales.RevertFilesBlockedDetail
 	}
 
 	spec := kit.ConfirmDialogSpec{
@@ -66,11 +66,11 @@ func (a *view) renderRevertWithFilesDialog(win *state.WindowScope, r ui.Reader[t
 		BlockClose:     func() bool { return st.Submitting },
 		Icon:           icons.TriangleAlert,
 		IconSize:       18,
-		IconColor:      initP.Warning,
+		IconColor:      func(cur theme.Palette) s.Color { return cur.Warning },
 		Title:          title,
 		Detail:         detail,
 		CancelKey:      "revert-files-cancel",
-		CancelLabel:    func() string { return ui.Untrack(locales.CommonCancel) },
+		CancelLabel:    locales.CommonCancel,
 		CancelDisabled: st.Submitting,
 		OnCancel: func() {
 			if !st.Submitting {
@@ -217,7 +217,7 @@ func (a *view) buildDeliveryUndoConfirmDialog(win *state.WindowScope) {
 	if req == nil || !win.OwnsSharedConfirm(req.WindowID) {
 		return
 	}
-	initP := theme.Reader().Peek()
+	reqTitle, reqDetail := req.Title, req.Detail
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey:  "delivery-undo-backdrop",
 		DialogKey:    "delivery-undo-dialog",
@@ -225,13 +225,12 @@ func (a *view) buildDeliveryUndoConfirmDialog(win *state.WindowScope) {
 		EstHeight:    180,
 		Icon:         icons.Undo,
 		IconSize:     18,
-		IconColor:    initP.Danger,
-		Title:        req.Title,
-		Detail:       req.Detail,
+		Title:        func() string { return reqTitle },
+		Detail:       func() string { return reqDetail },
 		CancelKey:    "delivery-undo-cancel",
-		CancelLabel:  func() string { return ui.Untrack(locales.CommonCancel) },
+		CancelLabel:  locales.CommonCancel,
 		ConfirmKey:   "delivery-undo-ok",
-		ConfirmLabel: ui.Untrack(locales.DeliveryUndoConfirmButton),
+		ConfirmLabel: locales.DeliveryUndoConfirmButton,
 		ConfirmTone:  kit.DialogToneDanger,
 		OnCancel: func() {
 			a.app.AgentRuntime.Workflow.UndoConfirm = nil
@@ -257,8 +256,8 @@ func (a *view) buildRevertConfirmDialog(win *state.WindowScope) {
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "revert-backdrop", DialogKey: "revert-dialog", Width: 400, EstHeight: 168,
-		Title: ui.Untrack(locales.RevertConfirmTitle), Detail: ui.Untrack(locales.RevertConfirmDetail),
-		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: ui.Untrack(locales.RevertConfirmButton), ConfirmTone: kit.DialogToneDanger,
+		Title: locales.RevertConfirmTitle, Detail: locales.RevertConfirmDetail,
+		CancelKey: "revert-cancel", ConfirmKey: "revert-ok", ConfirmLabel: locales.RevertConfirmButton, ConfirmTone: kit.DialogToneDanger,
 		OnCancel: func() {
 			win.Confirms.Revert = nil
 			win.ClearConfirmTarget()
@@ -284,8 +283,8 @@ func (a *view) buildRetryConfirmDialog(win *state.WindowScope) {
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
-		Title: ui.Untrack(locales.RetryConfirmTitle), Detail: ui.Untrack(locales.RetryConfirmDetail),
-		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: ui.Untrack(locales.RetryConfirmButton), ConfirmTone: kit.DialogToneDanger,
+		Title: locales.RetryConfirmTitle, Detail: locales.RetryConfirmDetail,
+		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: locales.RetryConfirmButton, ConfirmTone: kit.DialogToneDanger,
 		OnCancel: func() { a.app.CloseRetryConfirmation(win) },
 		OnConfirm: func() {
 			request := win.Confirms.Retry
@@ -307,8 +306,8 @@ func (a *view) buildArchivedClearDialog() {
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "arch-clear-backdrop", DialogKey: "arch-clear-dialog", Width: 400, EstHeight: 168,
-		Title: ui.Untrack(locales.ArchivedClearConfirmTitle), Detail: ui.Untrack(locales.ArchivedClearConfirmDetail),
-		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: ui.Untrack(locales.ArchivedClearConfirmButton), ConfirmTone: kit.DialogToneDanger,
+		Title: locales.ArchivedClearConfirmTitle, Detail: locales.ArchivedClearConfirmDetail,
+		CancelKey: "arch-clear-cancel", ConfirmKey: "arch-clear-ok", ConfirmLabel: locales.ArchivedClearConfirmButton, ConfirmTone: kit.DialogToneDanger,
 		OnCancel: func() {
 			a.app.Settings.ArchivedClearConfirm = false
 			a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)

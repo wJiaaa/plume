@@ -114,7 +114,7 @@ func makeStubModelPicker(nextModel, nextLabel string) Deps {
 					Body: func(_ ui.Element) {
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:   opts.Key + "-pick-next",
-							Title: nextLabel,
+							Title: func() string { return nextLabel },
 							OnClick: func() {
 								openSig.Set(false)
 								if opts.OnSelect != nil {

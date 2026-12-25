@@ -338,9 +338,7 @@ func (a *view) removeSkillChipFor(pc paneComposer, skillName string) {
 }
 
 func (a *view) renderSkillChipMenuFor(pc paneComposer, skillName string, closeMenu func()) {
-	c := ui.Current()
-	m := locales.In(ui.Untrack(c.Locale))
-	add := func(key, title string, danger bool, run func()) {
+	add := func(key string, title func() string, danger bool, run func()) {
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key: key, Title: title, Danger: danger,
 			OnClick: func() {
@@ -351,12 +349,12 @@ func (a *view) renderSkillChipMenuFor(pc paneComposer, skillName string, closeMe
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		if sk, ok := a.lookupDraftSkill(pc.ac, skillName); ok && strings.TrimSpace(sk.Path) != "" {
-			add("skill-open", m.ChatAttachmentMenuOpen(), false, func() {
+			add("skill-open", locales.ChatAttachmentMenuOpen, false, func() {
 				a.openSkillChipTargetFor(pc, skillName)
 			})
 			overlay.MenuSeparator()
 		}
-		add("skill-rm", m.CommonRemove(), true, func() {
+		add("skill-rm", locales.CommonRemove, true, func() {
 			a.removeSkillChipFor(pc, skillName)
 		})
 	})
@@ -526,9 +524,7 @@ func (a *view) removeSessionChipFor(pc paneComposer, sessionID string) {
 }
 
 func (a *view) renderSessionChipMenuFor(pc paneComposer, sessionID string, closeMenu func()) {
-	c := ui.Current()
-	m := locales.In(ui.Untrack(c.Locale))
-	add := func(key, title string, danger bool, run func()) {
+	add := func(key string, title func() string, danger bool, run func()) {
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key: key, Title: title, Danger: danger,
 			OnClick: func() {
@@ -539,12 +535,12 @@ func (a *view) renderSessionChipMenuFor(pc paneComposer, sessionID string, close
 	}
 	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 		if a.host.SessionActions != nil {
-			add("sess-open", m.ChatAttachmentMenuOpen(), false, func() {
+			add("sess-open", locales.ChatAttachmentMenuOpen, false, func() {
 				a.openSessionChipTargetFor(sessionID)
 			})
 			overlay.MenuSeparator()
 		}
-		add("sess-rm", m.CommonRemove(), true, func() {
+		add("sess-rm", locales.CommonRemove, true, func() {
 			a.removeSessionChipFor(pc, sessionID)
 		})
 	})

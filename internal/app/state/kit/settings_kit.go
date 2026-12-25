@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
@@ -44,7 +45,7 @@ func SettingsRowIcon(icon *ui.SVG, title, detail string, control func()) {
 
 // SettingsSwitch 渲染设置页开关控件，label 支持静态字符串与响应式读取器。
 func SettingsSwitch[L ui.StringValue](key string, label L, checked *ui.Signal[bool], onChange func(bool)) ui.Element {
-	return PlumeSwitch(key, label, checked, onChange)
+	return form.Switch(key, label, checked, onChange)
 }
 
 // SettingsButton 渲染设置页常规轮廓按钮。

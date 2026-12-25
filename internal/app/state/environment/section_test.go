@@ -355,7 +355,7 @@ func TestCardBodyLastSectionVerticalSymmetry(t *testing.T) {
 						SessionID: "sess-sym",
 						CWD:       "/work/plume",
 						Reduced:   true,
-						Mode:      ModeFloating,
+						Mode:      ModeDocked,
 						Prefs:     func() Prefs { return prefs },
 					},
 				}

@@ -57,11 +57,12 @@ func buildWorkspacePopover(st *State, host Host, ic Icons) {
 		Body: func(ui.Element) {
 			for _, raw := range host.Projects {
 				pr := raw
+				sub := compactDisplayPath(pr.RootPath)
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:              "memory-ws-opt-" + pr.ID,
-					Title:            pr.Name,
-					Subtitle:         compactDisplayPath(pr.RootPath),
-					Label:            locales.MemWorkspaceLabel() + " · " + pr.Name,
+					Title:            func() string { return pr.Name },
+					Subtitle:         func() string { return sub },
+					Label:            func() string { return locales.MemWorkspaceLabel() + " · " + pr.Name },
 					Icon:             ic.Folder,
 					IconSize:         14,
 					Selected:         func() bool { return pr.RootPath == wsRoot },
@@ -169,18 +170,17 @@ func buildClearConfirmDialog(st *State, host Host, ic Icons) {
 	if target == nil {
 		return
 	}
-	confirmLabel := target.ConfirmText
-	if confirmLabel == "" {
-		confirmLabel = locales.MemConfirmDelete()
+	confirmLabel := locales.MemConfirmDelete
+	if custom := target.ConfirmText; custom != "" {
+		confirmLabel = func() string { return custom }
 	}
-	r := theme.Reader()
+	title, detail := target.Title, target.Detail
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:     "memory-clear-backdrop",
 		DialogKey:       "memory-clear-confirm",
 		Icon:            ic.Trash,
-		IconColor:       r.Peek().Danger,
-		Title:           target.Title,
-		Detail:          target.Detail,
+		Title:           func() string { return title },
+		Detail:          func() string { return detail },
 		CancelKey:       "memory-clear-cancel",
 		CancelLabel:     locales.MemCancel,
 		ConfirmKey:      "memory-clear-ok",

@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
-	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -43,7 +42,7 @@ type stubCollabCards struct {
 func (p *stubCollabCards) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return p.matchTool && req.ToolName == "subagent_run"
 }
-func (p *stubCollabCards) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
+func (p *stubCollabCards) BuildToolCard(req stateplugins.ToolCardReq) {
 	p.toolCardCalls = append(p.toolCardCalls, req)
 	ui.Box().Key("custom-tool-"+req.CallID).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(theme.Peek().Card)).Children(func() {
 		ui.Text(p.customTool+":"+req.ToolName).Style(s.FontSize(12.5), s.TextColor(theme.Peek().Ink))
@@ -52,7 +51,7 @@ func (p *stubCollabCards) BuildToolCard(_ locales.Messages, req stateplugins.Too
 func (p *stubCollabCards) MatchDeliveryRow(req stateplugins.DeliveryRowReq) bool {
 	return p.matchDelivery && req.DeliveryKind == "subagent_report"
 }
-func (p *stubCollabCards) BuildDeliveryRow(_ locales.Messages, req stateplugins.DeliveryRowReq) {
+func (p *stubCollabCards) BuildDeliveryRow(req stateplugins.DeliveryRowReq) {
 	p.deliveryCalls = append(p.deliveryCalls, req)
 	ui.Box().Key("custom-deliv-"+req.SourceSession).Style(s.Width(s.Fill), s.Padding(6, 10), s.Background(theme.Peek().Card)).Children(func() {
 		ui.Text(p.customDelivery+":"+req.Summary).Style(s.FontSize(12.5), s.TextColor(theme.Peek().Ink))
@@ -66,10 +65,9 @@ func TestPeerLetterRowExpandAndJumpLightDark(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
 			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
-			m := locales.In(ui.Current().Locale())
 			theme.With(p, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
-					BuildPeerLetterRow(m, PeerLetterSpec{
+					BuildPeerLetterRow(PeerLetterSpec{
 						Key:           "letter-1",
 						FromSessionID: "sess-backend",
 						FromLabel:     "后端联调会话",
@@ -146,10 +144,9 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 	var toolUnmatched bool
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
-		m := locales.In(ui.Current().Locale())
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildDeliveryRow(a, host, m, DeliveryRowSpec{
+				BuildDeliveryRow(a, host, DeliveryRowSpec{
 					Key:           "deliv-1",
 					PaneID:        "primary",
 					SessionID:     "sess-main",
@@ -160,12 +157,12 @@ func TestDeliveryRowFallbackPluginOverrideAndToolCardDispatch(t *testing.T) {
 					Body:          "未发现越权漏洞，全部 12 项单测通过。",
 					Reduced:       true,
 				})
-				toolMatched = TryBuildPluginToolCard(host, m, stateplugins.ToolCardReq{
+				toolMatched = TryBuildPluginToolCard(host, stateplugins.ToolCardReq{
 					CallID:   "call-1",
 					ToolName: "subagent_run",
 					Input:    json.RawMessage(`{"task":"audit"}`),
 				})
-				toolUnmatched = TryBuildPluginToolCard(host, m, stateplugins.ToolCardReq{
+				toolUnmatched = TryBuildPluginToolCard(host, stateplugins.ToolCardReq{
 					CallID:   "call-2",
 					ToolName: "read_file",
 				})
@@ -215,11 +212,10 @@ func TestAnsweredByLightDark(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Dynamic(func() {
 			p := theme.Compute(darkSig.Get(), s.RGB(59, 130, 246), 1.0)
-			m := locales.In(ui.Current().Locale())
 			theme.With(p, func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-					BuildAnsweredBy(m, "架构评审员")
-					BuildAnsweredBy(m, "   ")
+					BuildAnsweredBy("架构评审员")
+					BuildAnsweredBy("   ")
 				})
 			})
 		})
@@ -250,10 +246,9 @@ func TestDeliveryRowUsesMarkdown(t *testing.T) {
 	}
 	tester := ui.NewTester(func() {
 		p := theme.Compute(false, s.RGB(59, 130, 246), 1.0)
-		m := locales.In(ui.Current().Locale())
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(8)).Children(func() {
-				BuildDeliveryRow(a, host, m, DeliveryRowSpec{
+				BuildDeliveryRow(a, host, DeliveryRowSpec{
 					Key:           "md-deliv",
 					SessionID:     "parent",
 					SourceSession: "run-idle",
@@ -319,7 +314,7 @@ func TestExtractSpawnedReportSpecsMultiAndFailedStatus(t *testing.T) {
 				s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Gap(6), s.Background(p.Shell),
 			).Children(func() {
 				for _, sp := range specs {
-					BuildDeliveryRow(nil, &Host{}, locales.In("zh-Hans"), sp)
+					BuildDeliveryRow(nil, &Host{}, sp)
 				}
 			})
 		})

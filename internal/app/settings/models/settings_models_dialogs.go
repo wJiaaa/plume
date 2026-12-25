@@ -274,7 +274,6 @@ func (a *view) buildProviderAddDialogBody(d *state.ProviderAddModalState, m loca
 
 func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 	st := &a.app.Settings.SettingsModels
-	r := theme.Reader()
 	ui.DynamicOn(func() *state.ProviderDeleteConfirmState {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
@@ -286,12 +285,12 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey:    "provider-delete-confirm",
 			Icon:         icons.TriangleAlert,
-			Title:        m.ProviderDeleteConfirm(conf.ProviderName),
-			Detail:       m.ProviderDeleteDetail(conf.ModelCount),
+			Title:        func() string { return m.ProviderDeleteConfirm(conf.ProviderName) },
+			Detail:       func() string { return m.ProviderDeleteDetail(conf.ModelCount) },
 			CancelKey:    "pdel-cancel",
-			CancelLabel:  func() string { return m.CommonCancel() },
+			CancelLabel:  m.CommonCancel,
 			ConfirmKey:   "pdel-ok",
-			ConfirmLabel: m.CommonDelete(),
+			ConfirmLabel: m.CommonDelete,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				st.DeleteProviderConf = nil
@@ -313,20 +312,21 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 		if conf == nil {
 			return
 		}
-		title := m.ProviderModelsDeleteManyConfirm(len(conf.ModelIDs))
+		title := func() string { return m.ProviderModelsDeleteManyConfirm(len(conf.ModelIDs)) }
 		if len(conf.ModelIDs) == 1 {
-			title = m.ProviderModelsDeleteConfirm(conf.ModelIDs[0])
+			modelID := conf.ModelIDs[0]
+			title = func() string { return m.ProviderModelsDeleteConfirm(modelID) }
 		}
 		// 删掉的若有当前默认模型，先说清楚之后要另选一个。
-		detail := ""
+		var detail func() string
 		if active, ok := a.app.ActiveModel(); ok {
 			for _, id := range conf.ModelIDs {
 				if active.Id != conf.ProviderID+"/"+id {
 					continue
 				}
-				detail = m.ProviderModelsDeleteManyDefaultDetail()
+				detail = m.ProviderModelsDeleteManyDefaultDetail
 				if len(conf.ModelIDs) == 1 {
-					detail = m.ProviderModelsDeleteDefaultDetail()
+					detail = m.ProviderModelsDeleteDefaultDetail
 				}
 			}
 		}
@@ -336,9 +336,9 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 			Title:        title,
 			Detail:       detail,
 			CancelKey:    "mdel-cancel",
-			CancelLabel:  func() string { return m.CommonCancel() },
+			CancelLabel:  m.CommonCancel,
 			ConfirmKey:   "mdel-ok",
-			ConfirmLabel: m.CommonDelete(),
+			ConfirmLabel: m.CommonDelete,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				st.DeleteModelsConf = nil
@@ -365,13 +365,13 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey:    "providers-export-confirm",
 			Icon:         icons.TriangleAlert,
-			IconColor:    r.Peek().Warning,
-			Title:        m.ProviderTransferExportConfirm(),
-			Detail:       m.ProviderTransferExportDetail(),
+			IconColor:    func(cur theme.Palette) s.Color { return cur.Warning },
+			Title:        m.ProviderTransferExportConfirm,
+			Detail:       m.ProviderTransferExportDetail,
 			CancelKey:    "pexp-cancel",
-			CancelLabel:  func() string { return m.CommonCancel() },
+			CancelLabel:  m.CommonCancel,
 			ConfirmKey:   "pexp-ok",
-			ConfirmLabel: m.ProviderTransferExportAction(),
+			ConfirmLabel: m.ProviderTransferExportAction,
 			ConfirmTone:  overlay.DialogTonePrimary,
 			OnCancel: func() {
 				st.ExportConfirm = false

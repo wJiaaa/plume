@@ -36,15 +36,15 @@ type TableData struct {
 	TruncatedCols  bool
 }
 
-// Labels 集中传入所有本地化展示文案，使分子组件彻底脱离业务与 i18n 包耦合。
+// Labels 集中传入所有响应式本地化展示文案读取器，使分子组件彻底脱离业务与 i18n 包耦合且零重建切语言。
 type Labels struct {
-	EmptyNoTables  string
-	EmptyTable     string
+	EmptyNoTables  func() string
+	EmptyTable     func() string
 	RowCountText   func(count int) string
 	RowPartialText func(shown, total int) string
 	ColTruncText   func(shown, total int) string
 	TableTruncText func(shown, total int) string
-	ReadOnlyBadge  string
+	ReadOnlyBadge  func() string
 }
 
 // State 持有单份文档预览网格的标签选中信号、1.0 双向滚动状态与列宽缓存。
@@ -140,15 +140,19 @@ func Build(st *State, spec Spec) {
 		st.ensureInit()
 	}
 	if len(spec.Tables) == 0 {
-		emptyText := spec.Labels.EmptyNoTables
-		if emptyText == "" {
-			emptyText = "No sheets or tables found"
+		emptyTitle := func() string {
+			if spec.Labels.EmptyNoTables != nil {
+				if txt := spec.Labels.EmptyNoTables(); txt != "" {
+					return txt
+				}
+			}
+			return "No sheets or tables found"
 		}
 		feedback.EmptyState(feedback.EmptySpec{
 			Key:      spec.Key + "-empty-all",
 			Icon:     icons.FileSpreadsheet,
-			Title:    func() string { return emptyText },
-			Subtitle: func() string { return spec.Labels.ReadOnlyBadge },
+			Title:    emptyTitle,
+			Subtitle: spec.Labels.ReadOnlyBadge,
 		})
 		return
 	}
@@ -246,33 +250,37 @@ func buildTabStrip(r ui.Reader[theme.Palette], st *State, spec Spec, activeIdx *
 func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 	shownRows := len(tbl.Rows)
 	totalRows := max(tbl.TotalRows, shownRows)
-	var countLabel string
-	if tbl.TruncatedRows || totalRows > shownRows {
-		if spec.Labels.RowPartialText != nil {
-			countLabel = spec.Labels.RowPartialText(shownRows, totalRows)
-		} else {
-			countLabel = fmt.Sprintf("显示 %d / %d 行", shownRows, totalRows)
+	countLabelFn := func() string {
+		if tbl.TruncatedRows || totalRows > shownRows {
+			if spec.Labels.RowPartialText != nil {
+				return spec.Labels.RowPartialText(shownRows, totalRows)
+			}
+			return fmt.Sprintf("显示 %d / %d 行", shownRows, totalRows)
 		}
-	} else if spec.Labels.RowCountText != nil {
-		countLabel = spec.Labels.RowCountText(shownRows)
-	} else {
-		countLabel = fmt.Sprintf("%d 行", shownRows)
+		if spec.Labels.RowCountText != nil {
+			return spec.Labels.RowCountText(shownRows)
+		}
+		return fmt.Sprintf("%d 行", shownRows)
 	}
 
-	var notes []string
+	var noteFns []func() string
 	if tbl.TruncatedCols && tbl.TotalCols > len(tbl.Headers) {
-		if spec.Labels.ColTruncText != nil {
-			notes = append(notes, spec.Labels.ColTruncText(len(tbl.Headers), tbl.TotalCols))
-		} else {
-			notes = append(notes, fmt.Sprintf("仅展示前 %d 列（共 %d 列）", len(tbl.Headers), tbl.TotalCols))
-		}
+		shownCols, totalCols := len(tbl.Headers), tbl.TotalCols
+		noteFns = append(noteFns, func() string {
+			if spec.Labels.ColTruncText != nil {
+				return spec.Labels.ColTruncText(shownCols, totalCols)
+			}
+			return fmt.Sprintf("仅展示前 %d 列（共 %d 列）", shownCols, totalCols)
+		})
 	}
 	if spec.TruncatedTables && spec.TotalTables > len(spec.Tables) {
-		if spec.Labels.TableTruncText != nil {
-			notes = append(notes, spec.Labels.TableTruncText(len(spec.Tables), spec.TotalTables))
-		} else {
-			notes = append(notes, fmt.Sprintf("仅展示前 %d 个表（共 %d 个）", len(spec.Tables), spec.TotalTables))
-		}
+		shownTables, totalTables := len(spec.Tables), spec.TotalTables
+		noteFns = append(noteFns, func() string {
+			if spec.Labels.TableTruncText != nil {
+				return spec.Labels.TableTruncText(shownTables, totalTables)
+			}
+			return fmt.Sprintf("仅展示前 %d 个表（共 %d 个）", shownTables, totalTables)
+		})
 	}
 
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -283,14 +291,16 @@ func buildFooterBar(r ui.Reader[theme.Palette], spec Spec, tbl TableData) {
 			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		ui.Text(countLabel).Style(dgFooterCountStyle, s.TextColor(inkMuted))
-		for _, note := range notes {
+		ui.Text(countLabelFn).Style(dgFooterCountStyle, s.TextColor(inkMuted))
+		for _, noteFn := range noteFns {
 			ui.Text("·").Style(dgFooterDotStyle, s.TextColor(inkFaint))
-			ui.Text(note).Style(dgFooterNoteStyle, s.TextColor(inkFaint))
+			ui.Text(noteFn).Style(dgFooterNoteStyle, s.TextColor(inkFaint))
 		}
 		ui.Spacer()
-		if spec.Labels.ReadOnlyBadge != "" {
-			ui.Text(spec.Labels.ReadOnlyBadge).Style(dgFooterBadgeStyle, s.TextColor(inkFaint))
+		if spec.Labels.ReadOnlyBadge != nil {
+			ui.Show(func() bool { return spec.Labels.ReadOnlyBadge() != "" }, func() {
+				ui.Text(spec.Labels.ReadOnlyBadge).Style(dgFooterBadgeStyle, s.TextColor(inkFaint))
+			})
 		}
 	})
 }

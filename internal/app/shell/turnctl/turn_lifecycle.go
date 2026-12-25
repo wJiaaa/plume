@@ -310,9 +310,6 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 		a.SyncSplitOnSessionOpened(sid)
 	}
 	a.Signals.Notify(kit.DomainChat, kit.DomainSidebar, kit.DomainLayout)
-	if a.Host.RefreshTray != nil {
-		a.Host.RefreshTray()
-	}
 	return true
 }
 
@@ -321,9 +318,6 @@ func (t *Controller) refreshPopoutAndTray() {
 		t.NotifyPopoutWindows()
 	} else {
 		deskwin.NotifyPopoutWindows(t.App)
-	}
-	if t.App.Host.RefreshTray != nil {
-		t.App.Host.RefreshTray()
 	}
 }
 

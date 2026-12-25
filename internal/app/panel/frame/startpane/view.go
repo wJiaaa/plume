@@ -2,6 +2,7 @@
 package startpane
 
 import (
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -92,15 +93,7 @@ func Build(st *state.StartPaneState, data ViewData, host Host) {
 					curData := resolveData(c.Locale())
 					return FilterQuickEntries(curData.Quick, curData.PluginItems, querySig.Get())
 				}, func(a, b []QuickEntry) bool {
-					if len(a) != len(b) {
-						return false
-					}
-					for i := range a {
-						if a[i].Key != b[i].Key || a[i].Title != b[i].Title || a[i].Description != b[i].Description || a[i].ShortcutHint != b[i].ShortcutHint {
-							return false
-						}
-					}
-					return true
+					return slices.EqualFunc(a, b, QuickEntry.Equal)
 				})
 				ui.For(quickMemo.Get, func(item QuickEntry) string {
 					return item.Key + "\x00" + item.Title

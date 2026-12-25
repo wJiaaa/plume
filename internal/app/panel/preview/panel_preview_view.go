@@ -270,17 +270,21 @@ func (a *view) buildPreviewPane(ref statewf.PanelTabRef) {
 			case ModeDocument:
 				a.buildDocumentPreviewPane(tabID, st)
 			default: // ModeBinary
-				ui.DynamicOn(c.Locale, func(loc string) {
-					fallbackIcon, fallbackSubtitle := previewFallbackPresentation(locales.In(loc), st)
-					kit.PanelPlaceholder(kit.PlaceholderSpec{
-						Key:      fmt.Sprintf("prev-bin-%d", tabID),
-						Icon:     fallbackIcon,
-						Title:    func() string { return filepath.Base(st.Path) },
-						Subtitle: func() string { return fallbackSubtitle },
-						Actions: func() {
-							a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-bin-%d", tabID), st.Path, false, nil)
-						},
-					})
+				fallbackIcon := icons.File
+				if st.FallbackReason == FallbackImageTooLarge || st.FallbackReason == FallbackImageDecodeFailed {
+					fallbackIcon = icons.Image
+				}
+				kit.PanelPlaceholder(kit.PlaceholderSpec{
+					Key:   fmt.Sprintf("prev-bin-%d", tabID),
+					Icon:  fallbackIcon,
+					Title: func() string { return filepath.Base(st.Path) },
+					Subtitle: func() string {
+						_, sub := previewFallbackPresentation(locales.In(c.Locale()), st)
+						return sub
+					},
+					Actions: func() {
+						a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-bin-%d", tabID), st.Path, false, nil)
+					},
 				})
 			}
 		})
@@ -361,7 +365,7 @@ func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, sel
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "prev-ed-ctx-quote",
 					Icon:  icons.QuoteOpen,
-					Title: m.ChatQuoteToComposer(),
+					Title: m.ChatQuoteToComposer,
 					OnClick: func() {
 						closeMenu()
 						a.quotePreviewSelection(st, selected, lines[0], lines[1])
@@ -377,10 +381,10 @@ func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, sel
 			return
 		}
 		overlay.MenuSeparator()
-		copyTitle := m.SettingsModelsCopyPath()
+		copyTitle := m.SettingsModelsCopyPath
 		copyTarget := filePath
 		if relPath != "" {
-			copyTitle = m.MdContextCopyRelPath()
+			copyTitle = m.MdContextCopyRelPath
 			copyTarget = relPath
 		}
 		overlay.MenuItem(overlay.MenuItemSpec{
@@ -398,7 +402,7 @@ func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, sel
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:   "prev-ed-ctx-reveal",
 			Icon:  icons.FolderOpen,
-			Title: m.SettingsRevealInFinder(),
+			Title: m.SettingsRevealInFinder,
 			OnClick: func() {
 				closeMenu()
 				mygo.Shell.ShowItemInFolder(filePath)
@@ -407,7 +411,7 @@ func (a *view) previewEditorExtraMenu(st *TabState, mountedEd *editor.State, sel
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:   "prev-ed-ctx-open-default",
 			Icon:  icons.ExternalLink,
-			Title: m.PreviewOpenDefault(),
+			Title: m.PreviewOpenDefault,
 			OnClick: func() {
 				closeMenu()
 				a.app.OpenLocalPath(filePath)

@@ -274,3 +274,41 @@ func (s *Store) ClearSpawnedFrom(ctx context.Context, sessionID string) (Summary
 	})
 	return updated, err
 }
+
+func titleRefreshStateEqual(a, b *TitleRefreshState) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	offerEq := a.PendingOffer == b.PendingOffer ||
+		(a.PendingOffer != nil && b.PendingOffer != nil && *a.PendingOffer == *b.PendingOffer)
+	return a.CheckCount == b.CheckCount && a.LastCheckTurn == b.LastCheckTurn &&
+		a.LastCheckAt == b.LastCheckAt && a.TitleTurn == b.TitleTurn &&
+		a.SuggestionsOff == b.SuggestionsOff && offerEq
+}
+
+func ptrEqual[T comparable](a, b *T) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
+}
+
+// Equal 按值比较两条会话摘要，供 MyGo beta.16+ 的 ui.List/ui.For 直接判等，避免退化为 reflect.DeepEqual。
+func (s Summary) Equal(other Summary) bool {
+	return s.ID == other.ID && s.Title == other.Title && s.TitleEdited == other.TitleEdited &&
+		s.ProjectID == other.ProjectID && s.GroupID == other.GroupID && s.CWD == other.CWD &&
+		s.ParentSessionID == other.ParentSessionID && s.Owner == other.Owner &&
+		s.ForkedFrom == other.ForkedFrom && s.Steward == other.Steward &&
+		s.Restricted == other.Restricted && s.IsolatedContext == other.IsolatedContext &&
+		s.RequireWorktree == other.RequireWorktree && s.PinModel == other.PinModel &&
+		s.Pinned == other.Pinned && s.Archived == other.Archived && s.Unread == other.Unread &&
+		s.Model == other.Model && s.ThinkingEffort == other.ThinkingEffort &&
+		s.ServiceTier == other.ServiceTier && s.HarnessID == other.HarnessID &&
+		s.MessageCount == other.MessageCount && s.PermissionMode == other.PermissionMode &&
+		s.PeerInbound == other.PeerInbound && s.ApprovalScope == other.ApprovalScope &&
+		s.CreatedAt == other.CreatedAt && s.UpdatedAt == other.UpdatedAt &&
+		titleRefreshStateEqual(s.TitleRefresh, other.TitleRefresh) &&
+		ptrEqual(s.SpawnedFromMeta, other.SpawnedFromMeta) &&
+		ptrEqual(s.Stop, other.Stop) &&
+		slices.Equal(s.PeerGrants, other.PeerGrants)
+}

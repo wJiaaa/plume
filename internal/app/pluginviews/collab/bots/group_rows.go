@@ -63,6 +63,10 @@ type timelineSeg struct {
 	items  []uint64
 }
 
+func (a timelineSeg) Equal(b timelineSeg) bool {
+	return a.id == b.id && a.author == b.author && slices.Equal(a.items, b.items)
+}
+
 // timelineRowTable 维护当前群聊内消息与进行中回复的唯一内存行身份表（不持久化、重启重新分配）。
 type timelineRowTable struct {
 	nextID      uint64

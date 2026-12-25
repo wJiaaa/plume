@@ -34,10 +34,10 @@ type ImageDiffSpec struct {
 	NewHeight          int
 	OldSizeBytes       int64
 	NewSizeBytes       int64
-	BeforeLabel        string
-	AfterLabel         string
-	EmptyLabel         string
-	BinaryFallbackText string
+	BeforeLabel        func() string
+	AfterLabel         func() string
+	EmptyLabel         func() string
+	BinaryFallbackText func() string
 }
 
 // ImageDiff 渲染图片视觉 Diff：按 Mode 决定单侧或并排卡片，若无有效位图则回落为二进制大小提示。
@@ -46,23 +46,39 @@ func ImageDiff(spec ImageDiffSpec) {
 	hasOld := spec.OldBmp != nil
 	hasNew := spec.NewBmp != nil
 	if !hasOld && !hasNew {
+		fallbackFn := spec.BinaryFallbackText
+		if fallbackFn == nil {
+			fallbackFn = func() string { return "" }
+		}
 		ui.Box().Key(spec.Key+"-bin-fallback").Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-			ui.Text(spec.BinaryFallbackText).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+			ui.Text(fallbackFn).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 		})
 		return
 	}
 
-	beforeLbl := spec.BeforeLabel
-	if beforeLbl == "" {
-		beforeLbl = "Before"
+	beforeLbl := func() string {
+		if spec.BeforeLabel != nil {
+			if txt := spec.BeforeLabel(); txt != "" {
+				return txt
+			}
+		}
+		return "Before"
 	}
-	afterLbl := spec.AfterLabel
-	if afterLbl == "" {
-		afterLbl = "After"
+	afterLbl := func() string {
+		if spec.AfterLabel != nil {
+			if txt := spec.AfterLabel(); txt != "" {
+				return txt
+			}
+		}
+		return "After"
 	}
-	emptyLbl := spec.EmptyLabel
-	if emptyLbl == "" {
-		emptyLbl = "—"
+	emptyLbl := func() string {
+		if spec.EmptyLabel != nil {
+			if txt := spec.EmptyLabel(); txt != "" {
+				return txt
+			}
+		}
+		return "—"
 	}
 	okAccent := func(cur theme.Palette) s.Color { return cur.Ok }
 	dangerAccent := func(cur theme.Palette) s.Color { return cur.Danger }
@@ -86,7 +102,16 @@ func ImageDiff(spec ImageDiffSpec) {
 	})
 }
 
-func buildImageDiffCard(r ui.Reader[theme.Palette], key, title string, bmp *ui.Bitmap, w, h int, sizeBytes int64, emptyLabel string, accentOf func(theme.Palette) s.Color) {
+func buildImageDiffCard(
+	r ui.Reader[theme.Palette],
+	key string,
+	title func() string,
+	bmp *ui.Bitmap,
+	w, h int,
+	sizeBytes int64,
+	emptyLabel func() string,
+	accentOf func(theme.Palette) s.Color,
+) {
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),

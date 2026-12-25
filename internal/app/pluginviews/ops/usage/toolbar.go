@@ -188,7 +188,7 @@ func (st *usageViewState) selectProvider(provider string) {
 type providerOption struct {
 	key   string
 	value string
-	title string
+	title func() string
 }
 
 func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
@@ -197,10 +197,6 @@ func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
 
-	type providerMenuKey struct {
-		rev uint64
-		loc string
-	}
 	renderPopup := func(panel ui.Element) {
 		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
 			Key:       "usage-provider-dropdown",
@@ -209,25 +205,23 @@ func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
 			Width:     overlay.PopoverWidthDefault,
 			MaxHeight: 280,
 		}, func() {
-			ui.DynamicOn(func() providerMenuKey {
-				loc := ""
+			ui.DynamicOn(st.reportRevSig.Get, func(uint64) {
+				allTitle := locales.UsageProviderAll
 				if c != nil {
-					loc = c.Locale()
+					allTitle = func() string { return locales.In(c.Locale()).UsageProviderAll() }
 				}
-				return providerMenuKey{rev: st.reportRevSig.Get(), loc: loc}
-			}, func(k providerMenuKey) {
-				lm := locales.In(k.loc)
 				opts := make([]providerOption, 0, len(st.providers)+1)
 				opts = append(opts, providerOption{
 					key:   "usage-prov-opt-all",
 					value: "",
-					title: lm.UsageProviderAll(),
+					title: allTitle,
 				})
 				for _, prov := range st.providers {
+					pName := prov
 					opts = append(opts, providerOption{
-						key:   "usage-prov-opt-" + prov,
-						value: prov,
-						title: prov,
+						key:   "usage-prov-opt-" + pName,
+						value: pName,
+						title: func() string { return pName },
 					})
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {

@@ -97,7 +97,6 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		return
 	}
 	tabID := ref.ID
-	c, pal := ui.Current(), theme.Reader()
 	host := ui.Column().Key(fmt.Sprintf("review-host-%d", tabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 	hostSize := host.Size()
 	canSplitMemo := ui.NewMemo(func() bool {
@@ -123,15 +122,12 @@ func (a *view) buildReviewPane(ref statewf.PanelTabRef) {
 		ui.DynamicOn(structKeyMemo.Get, func(sk reviewStructKey) {
 			st := sk.st
 			if st == nil || sk.fileCount == 0 {
-				ui.DynamicOn(c.Locale, func(loc string) {
-					kit.PanelPlaceholder(kit.PlaceholderSpec{
-						Key:       fmt.Sprintf("review-empty-%d", tabID),
-						Icon:      icons.Check,
-						IconSize:  28,
-						IconColor: pal.Peek().InkFaint,
-						Title:     func() string { return locales.In(loc).DeliveryReviewEmpty() },
-						PadBottom: 20,
-					})
+				kit.PanelPlaceholder(kit.PlaceholderSpec{
+					Key:       fmt.Sprintf("review-empty-%d", tabID),
+					Icon:      icons.Check,
+					IconSize:  28,
+					Title:     locales.DeliveryReviewEmpty,
+					PadBottom: 20,
 				})
 				return
 			}
@@ -352,45 +348,42 @@ func (a *view) buildReviewContextMenu(tabID int, st *ReviewTabState, ctxMenu *ui
 		Label:     func() string { return menu.DisplayPath },
 		OnClose:   closeMenu,
 		Body: func(_ ui.Element) {
-			ui.DynamicOn(ui.Current().Locale, func(loc string) {
-				m := locales.In(loc)
-				addItem := func(key string, icon *ui.SVG, title string, run func()) {
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:   key,
-						Icon:  icon,
-						Title: title,
-						OnClick: func() {
-							closeMenu()
-							run()
-						},
+			addItem := func(key string, icon *ui.SVG, title func() string, run func()) {
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key:   key,
+					Icon:  icon,
+					Title: title,
+					OnClick: func() {
+						closeMenu()
+						run()
+					},
+				})
+			}
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				if !menu.IsDeleted {
+					addItem("rctx-open", icons.ExternalLink, locales.MdContextOpenInFiles, func() {
+						a.openFilePreview(menu.Path)
+					})
+					addItem("rctx-default", icons.FileCode, locales.PreviewOpenDefault, func() {
+						a.app.OpenLocalPath(menu.Path)
+					})
+					addItem("rctx-reveal", icons.FolderOpen, locales.SettingsRevealInFinder, func() {
+						mygo.Shell.ShowItemInFolder(menu.Path)
+					})
+					overlay.MenuSeparator()
+				}
+				addItem("rctx-copy-rel", icons.Copy, locales.MdContextCopyRelPath, func() {
+					ui.Current().WriteClipboard(menu.DisplayPath)
+				})
+				addItem("rctx-copy-abs", icons.Copy, locales.MdContextCopyAbsPath, func() {
+					ui.Current().WriteClipboard(menu.Path)
+				})
+				if menu.CanUndo && a.host.RequestDeliveryUndo != nil && !st.Undoing {
+					overlay.MenuSeparator()
+					addItem("rctx-undo", icons.Undo, locales.DeliveryUndoButton, func() {
+						a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
 					})
 				}
-				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					if !menu.IsDeleted {
-						addItem("rctx-open", icons.ExternalLink, m.MdContextOpenInFiles(), func() {
-							a.openFilePreview(menu.Path)
-						})
-						addItem("rctx-default", icons.FileCode, m.PreviewOpenDefault(), func() {
-							a.app.OpenLocalPath(menu.Path)
-						})
-						addItem("rctx-reveal", icons.FolderOpen, m.SettingsRevealInFinder(), func() {
-							mygo.Shell.ShowItemInFolder(menu.Path)
-						})
-						overlay.MenuSeparator()
-					}
-					addItem("rctx-copy-rel", icons.Copy, m.MdContextCopyRelPath(), func() {
-						ui.Current().WriteClipboard(menu.DisplayPath)
-					})
-					addItem("rctx-copy-abs", icons.Copy, m.MdContextCopyAbsPath(), func() {
-						ui.Current().WriteClipboard(menu.Path)
-					})
-					if menu.CanUndo && a.host.RequestDeliveryUndo != nil && !st.Undoing {
-						overlay.MenuSeparator()
-						addItem("rctx-undo", icons.Undo, m.DeliveryUndoButton(), func() {
-							a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
-						})
-					}
-				})
 			})
 		},
 	})
@@ -521,7 +514,7 @@ func reviewImageDiffMode(f filechanges.ChangedFile) diffstream.ImageDiffMode {
 }
 
 func (a *view) buildReviewImageDiffBody(st *ReviewTabState, f filechanges.ChangedFile, rowKey string) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	if st.ImageDiffs == nil {
 		st.ImageDiffs = map[string]*statewf.ReviewImageDiff{}
 	}
@@ -565,28 +558,26 @@ func (a *view) buildReviewImageDiffBody(st *ReviewTabState, f filechanges.Change
 				}
 			})
 		}
-		ui.DynamicOn(c.Locale, func(loc string) {
-			m := locales.In(loc)
-			fallback := m.GitDiffBinary()
-			if sz > 0 {
-				fallback = m.GitDiffBinarySized(kit.FormatByteSize(sz))
-			}
-			diffstream.ImageDiff(diffstream.ImageDiffSpec{
-				Key:                rowKey + "-img-diff",
-				Mode:               mode,
-				OldBmp:             img.OldBmp,
-				OldWidth:           img.OldW,
-				OldHeight:          img.OldH,
-				OldSizeBytes:       img.OldSizeBytes,
-				NewBmp:             img.NewBmp,
-				NewWidth:           img.NewW,
-				NewHeight:          img.NewH,
-				NewSizeBytes:       img.NewSizeBytes,
-				BeforeLabel:        m.GitP8ImageBefore(),
-				AfterLabel:         m.GitP8ImageAfter(),
-				EmptyLabel:         m.GitP8ImageEmpty(),
-				BinaryFallbackText: fallback,
-			})
+		fallback := locales.GitDiffBinary
+		if sz > 0 {
+			szText := kit.FormatByteSize(sz)
+			fallback = func() string { return locales.GitDiffBinarySized(szText) }
+		}
+		diffstream.ImageDiff(diffstream.ImageDiffSpec{
+			Key:                rowKey + "-img-diff",
+			Mode:               mode,
+			OldBmp:             img.OldBmp,
+			OldWidth:           img.OldW,
+			OldHeight:          img.OldH,
+			OldSizeBytes:       img.OldSizeBytes,
+			NewBmp:             img.NewBmp,
+			NewWidth:           img.NewW,
+			NewHeight:          img.NewH,
+			NewSizeBytes:       img.NewSizeBytes,
+			BeforeLabel:        locales.GitP8ImageBefore,
+			AfterLabel:         locales.GitP8ImageAfter,
+			EmptyLabel:         locales.GitP8ImageEmpty,
+			BinaryFallbackText: fallback,
 		})
 	})
 }

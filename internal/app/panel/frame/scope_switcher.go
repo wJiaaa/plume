@@ -40,14 +40,6 @@ func (x scopeSwitcherSnap) equal(y scopeSwitcherSnap) bool {
 	return x.selected == y.selected && x.canAdd == y.canAdd && slices.Equal(x.items, y.items)
 }
 
-func (x scopeSwitcherSnap) itemsKey() string {
-	var b strings.Builder
-	for _, it := range x.items {
-		b.WriteString(it.dir + "\x00" + it.name + "\x00" + it.branch + "\x00" + strconv.Itoa(it.changes) + "\n")
-	}
-	return b.String()
-}
-
 func (x scopeSwitcherSnap) current() scopeProjectItem {
 	if x.selected == "" {
 		return scopeProjectItem{name: locales.In(locales.ActiveLocale()).PanelScopeAllProjects()}
@@ -270,15 +262,21 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 			HandleEscape: true,
 			OnClose:      func() { open.Set(false) },
 			Body: func(_ ui.Element) {
-				// 菜单开着时分支、改动数或语言变了也要重画，所以把它们一起放进重建键。
-				ui.DynamicOn(func() string { return locales.ActiveLocale() + "\x00" + snap.Get().itemsKey() }, func(string) {
-					m := locales.In(locales.ActiveLocale())
+				// 菜单开着时分支或改动数变了也要更新列表，语言变化则由 MenuItemSpec 闭包原地响应式刷新。
+				type scopeMenuKey struct {
+					items  []scopeProjectItem
+					canAdd bool
+				}
+				ui.DynamicOnFunc(func() scopeMenuKey {
+					cur := snap.Get()
+					return scopeMenuKey{items: cur.items, canAdd: cur.canAdd}
+				}, func(_ scopeMenuKey) {
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:              "panel-scope-project-all",
 						Icon:             icons.Layers,
 						IconSize:         13,
 						IconSlotWidth:    -1,
-						Title:            m.PanelScopeAllProjects(),
+						Title:            locales.PanelScopeAllProjects,
 						TitleWeight:      theme.WeightRegular,
 						Selected:         func() bool { return snap.Get().selected == "" },
 						ReserveCheckSlot: true,
@@ -287,17 +285,19 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 							c.selectScopeProject("")
 						},
 					})
-					for i, it := range snap.Peek().items {
+					for i, raw := range snap.Peek().items {
+						it := raw
 						dir := it.dir
+						shortDir := kit.ShortenHomePath(dir)
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:              "panel-scope-project-" + strconv.Itoa(i),
 							Icon:             icons.Folder,
 							IconSize:         13,
 							IconSlotWidth:    -1,
-							Title:            it.name,
-							Subtitle:         it.subtitle(m),
+							Title:            func() string { return it.name },
+							Subtitle:         func() string { return it.subtitle(locales.In(locales.ActiveLocale())) },
 							TitleWeight:      theme.WeightRegular,
-							Tooltip:          kit.ShortenHomePath(dir),
+							Tooltip:          func() string { return shortDir },
 							Selected:         func() bool { return snap.Get().selected == dir },
 							ReserveCheckSlot: true,
 							OnClick: func() {
@@ -312,7 +312,7 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 							Icon:             icons.FolderPlus,
 							IconSize:         13,
 							IconSlotWidth:    -1,
-							Title:            m.PanelScopeAddProject(),
+							Title:            locales.PanelScopeAddProject,
 							TitleWeight:      theme.WeightRegular,
 							ReserveCheckSlot: true,
 							OnClick: func() {
@@ -323,6 +323,8 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap], min
 							},
 						})
 					}
+				}, func(a, b scopeMenuKey) bool {
+					return a.canAdd == b.canAdd && slices.Equal(a.items, b.items)
 				})
 			},
 		})

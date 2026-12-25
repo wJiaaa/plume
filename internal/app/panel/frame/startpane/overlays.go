@@ -180,12 +180,13 @@ func buildCustomizePopover(
 				}
 				idx := i
 				title := lbl.SectionTitle(itemSpec.ID)
+				ariaLbl := lbl.ToggleSectionAria(title)
 				el := overlay.MenuItem(overlay.MenuItemSpec{
 					Key:       data.KeyPrefix + "panel-start-cust-item-" + string(itemSpec.ID),
-					Title:     title,
-					Label:     lbl.ToggleSectionAria(title),
+					Title:     func() string { return title },
+					Label:     func() string { return ariaLbl },
 					TitleSize: theme.FontBody,
-					Badge:     badge,
+					Badge:     func() string { return badge },
 					Selected: func() bool {
 						_ = rev.Get()
 						return host.IsSectionHidden == nil || !host.IsSectionHidden(itemSpec.ID)
@@ -345,8 +346,8 @@ func buildPluginsPopover(
 					item, idx := raw, itemIdx
 					itemIdx++
 					el := overlay.MenuItem(overlay.MenuItemSpec{
-						Key: data.KeyPrefix + "start-plug-panel-" + item.Key, Title: item.Title,
-						Tooltip: item.Description, Icon: item.Icon, TrailingText: item.ShortcutHint,
+						Key: data.KeyPrefix + "start-plug-panel-" + item.Key, Title: func() string { return item.Title },
+						Tooltip: func() string { return item.Description }, Icon: item.Icon, TrailingText: func() string { return item.ShortcutHint },
 						OnHover: func() { setIdx(idx) },
 						OnClick: actions[idx],
 					})
@@ -363,8 +364,8 @@ func buildPluginsPopover(
 					item, idx := raw, itemIdx
 					itemIdx++
 					el := overlay.MenuItem(overlay.MenuItemSpec{
-						Key: data.KeyPrefix + "start-plug-page-" + item.Key, Title: item.Title,
-						Tooltip: item.Description, Icon: item.Icon, TrailingText: item.ShortcutHint,
+						Key: data.KeyPrefix + "start-plug-page-" + item.Key, Title: func() string { return item.Title },
+						Tooltip: func() string { return item.Description }, Icon: item.Icon, TrailingText: func() string { return item.ShortcutHint },
 						OnHover: func() { setIdx(idx) },
 						OnClick: actions[idx],
 					})
@@ -383,8 +384,9 @@ func buildPluginsPopover(
 				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space6)).Children(func() {
 					ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 				})
+				marketTitle := lbl.OpenPluginMarket
 				el := overlay.MenuItem(overlay.MenuItemSpec{
-					Key: data.KeyPrefix + "start-plug-market", Title: lbl.OpenPluginMarket, Icon: icons.Store,
+					Key: data.KeyPrefix + "start-plug-market", Title: func() string { return marketTitle }, Icon: icons.Store,
 					OnHover: func() { setIdx(idx) },
 					OnClick: actions[idx],
 				})

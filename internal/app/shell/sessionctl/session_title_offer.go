@@ -290,9 +290,6 @@ func (c *Controller) AcceptTitleOffer(sessionID string, ordinal int) {
 			cur.Title = updated.Title
 			cur.TitleRefresh = updated.TitleRefresh.Clone()
 		}) {
-			if a.Host.RefreshTray != nil {
-				a.Host.RefreshTray()
-			}
 			deskwin.NotifyPopoutWindows(a)
 			a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
 		}

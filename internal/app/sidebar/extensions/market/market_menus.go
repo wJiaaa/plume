@@ -156,50 +156,46 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 			Width:     overlay.PopoverWidthCompact,
 			MaxHeight: overlay.PopoverMaxHeight,
 		}, func() {
-			ui.DynamicOn(locales.ActiveLocale, func(_ string) {
-				list := ui.Untrack(projects)
-				chosen := st.Market.ResolveProject(list)
-				personalTitle := ui.Untrack(func() string { return readLabel(spec.PersonalLabel) })
-				projectsTitle := ui.Untrack(func() string { return readLabel(spec.ProjectsLabel) })
-				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
-						Key:              "market-proj-personal",
-						Title:            personalTitle,
-						Icon:             icons.Monitor,
-						Selected:         func() bool { return chosen == nil },
-						ReserveCheckSlot: true,
-						OnClick: func() {
-							st.Market.SelectedProjectPath = ""
-							st.Market.CloseMenu()
-							sig.SyncFromState()
-							if spec.OnSelectProject != nil {
-								spec.OnSelectProject("")
-							}
-						},
-					})
-					if len(list) > 0 {
-						overlay.StyleMenuSeparator(m.Separator())
-						overlay.MenuSection("market-proj-sec", projectsTitle, 4)
-						for _, proj := range list {
-							pr := proj
-							overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
-								Key:              "market-proj-" + pr.ID,
-								Title:            pr.Name,
-								Icon:             icons.Folder,
-								Selected:         func() bool { return chosen != nil && chosen.Path == pr.Path },
-								ReserveCheckSlot: true,
-								OnClick: func() {
-									st.Market.SelectedProjectPath = pr.Path
-									st.Market.CloseMenu()
-									sig.SyncFromState()
-									if spec.OnSelectProject != nil {
-										spec.OnSelectProject(pr.Path)
-									}
-								},
-							})
+			list := ui.Untrack(projects)
+			chosen := st.Market.ResolveProject(list)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+					Key:              "market-proj-personal",
+					Title:            labelReader(spec.PersonalLabel),
+					Icon:             icons.Monitor,
+					Selected:         func() bool { return chosen == nil },
+					ReserveCheckSlot: true,
+					OnClick: func() {
+						st.Market.SelectedProjectPath = ""
+						st.Market.CloseMenu()
+						sig.SyncFromState()
+						if spec.OnSelectProject != nil {
+							spec.OnSelectProject("")
 						}
-					}
+					},
 				})
+				if len(list) > 0 {
+					overlay.StyleMenuSeparator(m.Separator())
+					overlay.MenuSection("market-proj-sec", labelReader(spec.ProjectsLabel), 4)
+					for _, proj := range list {
+						pr := proj
+						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+							Key:              "market-proj-" + pr.ID,
+							Title:            func() string { return pr.Name },
+							Icon:             icons.Folder,
+							Selected:         func() bool { return chosen != nil && chosen.Path == pr.Path },
+							ReserveCheckSlot: true,
+							OnClick: func() {
+								st.Market.SelectedProjectPath = pr.Path
+								st.Market.CloseMenu()
+								sig.SyncFromState()
+								if spec.OnSelectProject != nil {
+									spec.OnSelectProject(pr.Path)
+								}
+							},
+						})
+					}
+				}
 			})
 		})
 	}
@@ -304,11 +300,17 @@ func buildKindActionButtonGroup(st *stateext.HubState, sig *HubSignals, spec Kin
 		HandleEscape: true,
 		OnClose:      WithSync(st.Market.CloseMenu, sig.SyncFromState),
 		Body: func(_ ui.Element) {
-			ui.DynamicOn(func() string {
-				return locales.ActiveLocale() + "|" + string(sig.ActiveTab.Get()) + "|" + sig.ConnectorsFilter.Get()
-			}, func(_ string) {
-				tab := ui.Untrack(sig.ActiveTab.Get)
-				switch tab {
+			type marketActionMenuKey struct {
+				tab    stateext.HubTab
+				filter string
+			}
+			ui.DynamicOn(func() marketActionMenuKey {
+				return marketActionMenuKey{
+					tab:    sig.ActiveTab.Get(),
+					filter: sig.ConnectorsFilter.Get(),
+				}
+			}, func(mk marketActionMenuKey) {
+				switch mk.tab {
 				case stateext.TabSkills:
 					buildAddSkillMenuItems(st, sig, spec)
 				case stateext.TabConnectors:
@@ -322,13 +324,9 @@ func buildKindActionButtonGroup(st *stateext.HubState, sig *HubSignals, spec Kin
 }
 
 func buildAddSkillMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
-	writeTitle := ui.Untrack(func() string { return readLabel(spec.WriteSkillLabel) })
-	writeSub := ui.Untrack(func() string { return readLabel(spec.WriteSkillDetail) })
-	openTitle := ui.Untrack(func() string { return readLabel(spec.OpenSkillDirLabel) })
-	openSub := ui.Untrack(func() string { return readLabel(spec.OpenSkillDirDetail) })
 	if spec.OnWriteSkill != nil {
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "market-skill-write-ai", Title: writeTitle, Subtitle: writeSub,
+			Key: "market-skill-write-ai", Title: labelReader(spec.WriteSkillLabel), Subtitle: labelReader(spec.WriteSkillDetail),
 			Icon: icons.Sparkles,
 			OnClick: func() {
 				st.Market.CloseMenu()
@@ -339,7 +337,7 @@ func buildAddSkillMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHea
 	}
 	if spec.OnOpenSkillDir != nil {
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "market-skill-open-dir", Title: openTitle, Subtitle: openSub,
+			Key: "market-skill-open-dir", Title: labelReader(spec.OpenSkillDirLabel), Subtitle: labelReader(spec.OpenSkillDirDetail),
 			Icon: icons.FolderOpen,
 			OnClick: func() {
 				st.Market.CloseMenu()
@@ -352,14 +350,15 @@ func buildAddSkillMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHea
 }
 
 func buildAddConnectorMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
-	msgs := locales.In(ui.Untrack(locales.ActiveLocale))
-	addTitle := ui.Untrack(func() string { return readLabel(spec.AddConnectorLabel) })
-	if addTitle == "" {
-		addTitle = msgs.ExtAddConnector()
+	addTitleFn := func() string {
+		if v := readLabel(spec.AddConnectorLabel); v != "" {
+			return v
+		}
+		return locales.ExtAddConnector()
 	}
 	if spec.OnAddConnector != nil {
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "market-connector-add-new", Title: addTitle, Icon: icons.Plus,
+			Key: "market-connector-add-new", Title: addTitleFn, Icon: icons.Plus,
 			OnClick: func() {
 				st.Market.CloseMenu()
 				sig.SyncFromState()
@@ -369,14 +368,14 @@ func buildAddConnectorMenuItems(st *stateext.HubState, sig *HubSignals, spec Kin
 	}
 	curFilter := ui.Untrack(sig.ConnectorsFilter.Get)
 	if spec.OnToggleConnectorFilter != nil {
-		title := msgs.ExtFilterInstalled()
+		titleFn := locales.ExtFilterInstalled
 		icon := icons.CheckCircle
 		if curFilter == stateext.FilterInstalled {
-			title = msgs.ExtFilterAll()
+			titleFn = locales.ExtFilterAll
 			icon = icons.Store
 		}
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "market-connector-toggle-filter", Title: title, Icon: icon,
+			Key: "market-connector-toggle-filter", Title: titleFn, Icon: icon,
 			OnClick: func() {
 				st.Market.CloseMenu()
 				sig.SyncFromState()
@@ -388,10 +387,9 @@ func buildAddConnectorMenuItems(st *stateext.HubState, sig *HubSignals, spec Kin
 }
 
 func buildNewPluginMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
-	msgs := locales.In(ui.Untrack(locales.ActiveLocale))
 	if spec.OnCreatePlugin != nil {
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "market-plugin-write-ai", Title: msgs.ExtMarketWritePluginWithAI(), Subtitle: msgs.ExtMarketWritePluginWithAIDesc(), Icon: icons.Sparkles,
+			Key: "market-plugin-write-ai", Title: locales.ExtMarketWritePluginWithAI, Subtitle: locales.ExtMarketWritePluginWithAIDesc, Icon: icons.Sparkles,
 			OnClick: func() {
 				st.Market.CloseMenu()
 				sig.SyncFromState()
@@ -401,7 +399,7 @@ func buildNewPluginMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHe
 	}
 	if spec.OnPickLocalPlugin != nil {
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "market-plugin-upload-local", Title: msgs.ExtMarketUploadLocal(), Subtitle: msgs.ExtMarketUploadLocalDesc(), Icon: icons.FolderOpen,
+			Key: "market-plugin-upload-local", Title: locales.ExtMarketUploadLocal, Subtitle: locales.ExtMarketUploadLocalDesc, Icon: icons.FolderOpen,
 			OnClick: func() {
 				st.Market.CloseMenu()
 				sig.SyncFromState()
@@ -416,12 +414,11 @@ func appendManageSourcesMenuItem(st *stateext.HubState, sig *HubSignals, spec Ki
 	if spec.OnOpenSources == nil {
 		return
 	}
-	msgs := locales.In(ui.Untrack(locales.ActiveLocale))
 	overlay.MenuSeparator()
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:      "market-manage-sources",
-		Title:    msgs.ExtMarketManageSources(),
-		Subtitle: msgs.ExtMarketManageSourcesDesc(),
+		Title:    locales.ExtMarketManageSources,
+		Subtitle: locales.ExtMarketManageSourcesDesc,
 		Icon:     icons.Globe,
 		OnClick: func() {
 			st.Market.CloseMenu()

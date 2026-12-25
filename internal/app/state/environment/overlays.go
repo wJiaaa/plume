@@ -111,7 +111,7 @@ func buildOpenInPopover(m locales.Messages, st *State, host Host) {
 				iconSVG, _ := openTargetIcons(t)
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "env-openin-item-" + t.ID,
-					Title:    t.Label,
+					Title:    func() string { return t.Label },
 					Icon:     iconSVG,
 					IconSize: openInMenuSVGSize,
 					Selected: func() bool { return selected },
@@ -193,10 +193,10 @@ func buildSectionsPopover(m locales.Messages, st *State, host Host, sections []S
 				})
 			})
 			for _, meta := range catalog {
-				secID := meta.ID
+				secID, secLabel := meta.ID, meta.Label
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "env-sec-toggle-" + string(secID),
-					Title:    meta.Label,
+					Title:    func() string { return secLabel },
 					Selected: func() bool { return !host.currentPrefs().IsHidden(secID) },
 					OnClick: func() {
 						// 若菜单原本锚定空态按钮，恢复分区会让空态按钮卸载；提前固化为坐标锚点确保可连续勾选。

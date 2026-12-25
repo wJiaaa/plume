@@ -32,7 +32,7 @@ func (c *Controller) buildPanelToggle(top, right float32) {
 		}
 		return locales.PanelToggleOpen()
 	}
-	kit.SplitPaneToggleButton("panel-toggle", labelFn, labelFn, openFn, true, func() {
+	layout.SplitPaneToggle("panel-toggle", labelFn, labelFn, openFn, true, func() {
 		c.togglePanel()
 	}).Style(s.Position(s.Absolute), s.Top(top), s.Right(right), s.ZIndex(30))
 }
@@ -452,7 +452,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   "panel-tab-rename",
-						Title: locales.TerminalRenameAction(),
+						Title: locales.TerminalRenameAction,
 						OnClick: func() {
 							closeMenu()
 							terminal.OpenRenameDialog(c.app, c.host.Terminal, termTabID)
@@ -471,7 +471,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:   "panel-inline-move-new-window",
 							Icon:  icons.ExternalLink,
-							Title: locales.BrowserMoveTabToNewWindow(),
+							Title: locales.BrowserMoveTabToNewWindow,
 							OnClick: func() {
 								closeMenu()
 								moveOut()
@@ -483,7 +483,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn, maxMoving func() bo
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:   "panel-inline-close",
 							Icon:  icons.Close,
-							Title: locales.BrowserCloseTab(),
+							Title: locales.BrowserCloseTab,
 							OnClick: func() {
 								closeMenu()
 								closeFn()

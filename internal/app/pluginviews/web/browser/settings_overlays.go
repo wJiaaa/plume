@@ -33,10 +33,6 @@ func (st *browserSettingsState) buildProfileSelect() {
 	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
 	sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
 
-	type profileMenuKey struct {
-		rev uint64
-		loc string
-	}
 	renderPopup := func(panel ui.Element) {
 		panel.Label(locales.BrowserSettingsChromeProfileTitle)
 		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
@@ -45,14 +41,11 @@ func (st *browserSettingsState) buildProfileSelect() {
 			Align:  overlay.AlignEnd,
 			Width:  210,
 		}, func() {
-			ui.DynamicOn(func() profileMenuKey {
-				loc := ""
+			ui.DynamicOn(st.revSig.Get, func(uint64) {
+				autoTitle := locales.BrowserSettingsChromeProfileAuto
 				if st.uiCtx != nil {
-					loc = st.uiCtx.Locale()
+					autoTitle = func() string { return locales.In(st.uiCtx.Locale()).BrowserSettingsChromeProfileAuto() }
 				}
-				return profileMenuKey{rev: st.revSig.Get(), loc: loc}
-			}, func(pk profileMenuKey) {
-				autoTitle := locales.In(pk.loc).BrowserSettingsChromeProfileAuto()
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 						Key:              "browser-prof-auto",
@@ -73,8 +66,8 @@ func (st *browserSettingsState) buildProfileSelect() {
 						}
 						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 							Key:              "browser-prof-" + dir,
-							Title:            name,
-							Subtitle:         subtitle,
+							Title:            func() string { return name },
+							Subtitle:         func() string { return subtitle },
 							Selected:         func() bool { return st.chromeProfileSig.Get() == dir },
 							ReserveCheckSlot: true,
 							OnClick:          func() { st.setChromeProfile(dir) },

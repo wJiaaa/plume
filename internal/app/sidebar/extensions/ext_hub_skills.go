@@ -74,20 +74,24 @@ func buildSkillsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHo
 	}, slices.Equal)
 
 	ui.Column().Key("ext-skills-installed").Style(style.Width(style.Fill), style.Padding(theme.Space20, 0, 0, 0), style.Gap(theme.Space24)).Children(func() {
-		ui.DynamicOn(func() string {
+		type skillDiagKey struct {
+			path    string
+			problem skills.SkillProblem
+		}
+		ui.DynamicOnFunc(func() []skillDiagKey {
 			_ = sig.Rev.Get()
-			var b strings.Builder
+			var out []skillDiagKey
 			for _, d := range host.skillResult().Diagnostics {
 				if d.Problem != skills.SkillProblemShadowed {
-					b.WriteString(d.Path + ":" + string(d.Problem) + "\x00")
+					out = append(out, skillDiagKey{path: d.Path, problem: d.Problem})
 				}
 			}
-			return b.String()
-		}, func(k string) {
-			if k != "" {
+			return out
+		}, func(keys []skillDiagKey) {
+			if len(keys) > 0 {
 				buildSkillDiagnosticNotices(st, sig, host.skillResult().Diagnostics, ic)
 			}
-		})
+		}, slices.Equal)
 		ui.DynamicOn(modeMemo.Get, func(mk skillsModeKey) {
 			switch mk.mode {
 			case 1:
@@ -107,22 +111,32 @@ func buildSkillsTab(st *stateext.HubState, sig *extmarket.HubSignals, host HubHo
 				}
 				buildSkillDirSection(lc, st, sig, host, colsFn, sec.id, sec.title, sec.root, ic)
 			})
-			ui.DynamicOn(func() string {
+			type skillConflictKey struct {
+				name     string
+				winner   string
+				shadowed []string
+			}
+			ui.DynamicOnFunc(func() []skillConflictKey {
 				q := sig.SkillsQuery.Get()
 				_ = sig.Rev.Get()
-				var b strings.Builder
-				for _, c := range stateext.VisibleConflicts(host.skillResult().Conflicts, q) {
-					b.WriteString(c.Name + ":" + c.Winner.Path)
-					for _, sh := range c.Shadowed {
-						b.WriteString("," + sh.Path)
+				conflicts := stateext.VisibleConflicts(host.skillResult().Conflicts, q)
+				out := make([]skillConflictKey, len(conflicts))
+				for i, c := range conflicts {
+					shPaths := make([]string, len(c.Shadowed))
+					for j, sh := range c.Shadowed {
+						shPaths[j] = sh.Path
 					}
-					b.WriteByte('\x00')
+					out[i] = skillConflictKey{name: c.Name, winner: c.Winner.Path, shadowed: shPaths}
 				}
-				return b.String()
-			}, func(ck string) {
-				if ck != "" {
+				return out
+			}, func(keys []skillConflictKey) {
+				if len(keys) > 0 {
 					buildSkillConflictsSection(st, sig, host, stateext.VisibleConflicts(host.skillResult().Conflicts, sig.SkillsQuery.Peek()), ic)
 				}
+			}, func(a, b []skillConflictKey) bool {
+				return slices.EqualFunc(a, b, func(x, y skillConflictKey) bool {
+					return x.name == y.name && x.winner == y.winner && slices.Equal(x.shadowed, y.shadowed)
+				})
 			})
 		})
 	})

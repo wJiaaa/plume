@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -98,15 +97,26 @@ func (a *view) buildProjectFoldersDialog() {
 				layout.NativeScroll("pfolders-scroll", nil, layout.NativeScrollOptions{
 					MaxHeight: 240, TopInset: 4, BottomInset: func() float32 { return 4 },
 				}, func() {
-					ui.DynamicOn(func() string {
+					type projectFoldersKey struct {
+						found   bool
+						path    string
+						folders []string
+						locale  string
+					}
+					ui.DynamicOnFunc(func() projectFoldersKey {
 						_ = a.app.Signals.Watch(kit.DomainSidebar)
 						cur, _ := a.app.FindProject(projID)
 						if cur == nil {
-							return ""
+							return projectFoldersKey{}
 						}
-						return cur.Path + "\x00" + strings.Join(cur.Folders, "\x00") + "\x00" + c.Locale()
-					}, func(key string) {
-						if key == "" {
+						return projectFoldersKey{
+							found:   true,
+							path:    cur.Path,
+							folders: slices.Clone(cur.Folders),
+							locale:  c.Locale(),
+						}
+					}, func(key projectFoldersKey) {
+						if !key.found {
 							return
 						}
 						cur, _ := a.app.FindProject(projID)
@@ -164,6 +174,8 @@ func (a *view) buildProjectFoldersDialog() {
 								})
 							}
 						})
+					}, func(a, b projectFoldersKey) bool {
+						return a.found == b.found && a.path == b.path && a.locale == b.locale && slices.Equal(a.folders, b.folders)
 					})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(16, 20, 20, 20), s.Gap(8), s.Align(s.Center)).Children(func() {
@@ -183,35 +195,24 @@ func (a *view) buildProjectFoldersDialog() {
 
 // buildProjectRemoveDialog 画移除项目确认框（仅从 Plume 列表移除，不删本地磁盘文件）。
 func (a *view) buildProjectRemoveDialog() {
-	c := ui.Current()
-	// 确认框标题/说明/按钮文案在浮层体内才显示，外层说出的文案无法被认领，语言并进键随切换重建。
-	type removeDialogKey struct {
-		st     *state.ProjectRemoveState
-		locale string
-	}
-	ui.DynamicOn(func() removeDialogKey {
+	ui.DynamicOn(func() *state.ProjectRemoveState {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		if a.app.Workspace.ProjectRemoveConfirm == nil {
-			return removeDialogKey{}
-		}
-		return removeDialogKey{st: a.app.Workspace.ProjectRemoveConfirm, locale: c.Locale()}
-	}, func(k removeDialogKey) {
-		st := k.st
+		return a.app.Workspace.ProjectRemoveConfirm
+	}, func(st *state.ProjectRemoveState) {
 		if st == nil {
 			return
 		}
-		m := locales.In(k.locale)
-		pid := st.ProjectID
+		pid, name := st.ProjectID, st.Name
 		closeDialog := func() {
 			a.app.Workspace.ProjectRemoveConfirm = nil
 			a.app.Signals.Notify(kit.DomainOverlays)
 		}
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey: "premove-backdrop", DialogKey: "premove-dialog",
-			Label: m.ProjectRemoveDialogLabel(), Width: 400, EstHeight: 176,
-			Title: m.ProjectRemoveDialogTitle(st.Name), Detail: m.ProjectRemoveDialogDetail(),
+			Label: locales.ProjectRemoveDialogLabel, Width: 400, EstHeight: 176,
+			Title: func() string { return locales.ProjectRemoveDialogTitle(name) }, Detail: locales.ProjectRemoveDialogDetail,
 			CancelKey: "premove-cancel", ConfirmKey: "premove-confirm",
-			ConfirmLabel: m.CommonRemove(), ConfirmTone: kit.DialogToneDanger,
+			ConfirmLabel: locales.CommonRemove, ConfirmTone: kit.DialogToneDanger,
 			OnCancel: closeDialog,
 			OnConfirm: func() {
 				closeDialog()
@@ -289,10 +290,17 @@ func (a *view) buildProjectCreateDialog() {
 							},
 						})
 
-						ui.DynamicOn(func() string {
+						type projectCreateFoldersKey struct {
+							folders []string
+							locale  string
+						}
+						ui.DynamicOnFunc(func() projectCreateFoldersKey {
 							_ = a.app.Signals.Watch(kit.DomainOverlays)
-							return strings.Join(st.Folders, "\x00") + "\x00" + c.Locale()
-						}, func(_ string) {
+							return projectCreateFoldersKey{
+								folders: slices.Clone(st.Folders),
+								locale:  c.Locale(),
+							}
+						}, func(_ projectCreateFoldersKey) {
 							ui.Row().Style(s.Width(s.Fill), s.Padding(20, 0, 8, 0), s.Align(s.Center)).Children(func() {
 								ui.Text(locales.ProjectCreateSourceFolders()).Style(s.FontSize(14), s.TextColor(ink), s.SingleLine(true))
 								ui.Spacer()
@@ -343,6 +351,8 @@ func (a *view) buildProjectCreateDialog() {
 									},
 								})
 							})
+						}, func(a, b projectCreateFoldersKey) bool {
+							return a.locale == b.locale && slices.Equal(a.folders, b.folders)
 						})
 					})
 				})

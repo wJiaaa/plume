@@ -2,7 +2,6 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -116,33 +115,6 @@ func (s Summary) SessionKind() string {
 	default:
 		return SessionKindTop
 	}
-}
-
-var legacySpawnedFromJSONKey = []byte(`"spawnedFrom"`)
-
-// UnmarshalJSON 在反序列化边界自动将旧版顶层字符串 "spawnedFrom" 折算入 SpawnedFromMeta；
-// 若已存在完整 SpawnedFromMeta.SessionID 则保持原元信息不覆盖。
-func (s *Summary) UnmarshalJSON(data []byte) error {
-	type summaryAlias Summary
-	if !bytes.Contains(data, legacySpawnedFromJSONKey) {
-		return json.Unmarshal(data, (*summaryAlias)(s))
-	}
-	var aux struct {
-		summaryAlias
-		SpawnedFromStr string `json:"spawnedFrom,omitempty"`
-	}
-	if err := json.Unmarshal(data, &aux); err != nil {
-		return err
-	}
-	*s = Summary(aux.summaryAlias)
-	if originID := strings.TrimSpace(aux.SpawnedFromStr); originID != "" {
-		if s.SpawnedFromMeta == nil {
-			s.SpawnedFromMeta = &SpawnedFromInfo{SessionID: originID}
-		} else if strings.TrimSpace(s.SpawnedFromMeta.SessionID) == "" {
-			s.SpawnedFromMeta.SessionID = originID
-		}
-	}
-	return nil
 }
 
 // SpawnOriginID 返回顶层派生会话的来源会话 ID（唯一权威字段为 SpawnedFromMeta.SessionID）。

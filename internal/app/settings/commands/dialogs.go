@@ -74,7 +74,7 @@ func buildScopePopover(m locales.Messages, st *State, choices []ProjectChoice, h
 		Body: func(_ ui.Element) {
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:              "cmd-scope-personal",
-				Title:            m.CmdSourcePersonal(),
+				Title:            m.CmdSourcePersonal,
 				Icon:             icons.Monitor,
 				IconSize:         14,
 				Selected:         func() bool { return activeProj == nil },
@@ -89,7 +89,7 @@ func buildScopePopover(m locales.Messages, st *State, choices []ProjectChoice, h
 					selected := activeProj != nil && activeProj.Path == choice.Path
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      fmt.Sprintf("cmd-scope-proj-%d", idx),
-						Title:    choice.Name,
+						Title:    func() string { return choice.Name },
 						Icon:     icons.Folder,
 						IconSize: 14,
 						Selected: func() bool { return selected },
@@ -366,12 +366,12 @@ func buildDeleteConfirmDialog(m locales.Messages, st *State, choices []ProjectCh
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "cmd-delete-backdrop",
 		DialogKey:    "cmd-delete-confirm",
-		Title:        m.CmdDeleteConfirm(target.Name),
-		Detail:       deleteDetailText(m),
+		Title:        func() string { return m.CmdDeleteConfirm(target.Name) },
+		Detail:       func() string { return deleteDetailText(m) },
 		CancelKey:    "cmd-delete-cancel",
 		CancelLabel:  func() string { return m.CommonCancel() },
 		ConfirmKey:   "cmd-delete-ok",
-		ConfirmLabel: m.CommonDelete(),
+		ConfirmLabel: func() string { return m.CommonDelete() },
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.setDeleteTarget(nil)

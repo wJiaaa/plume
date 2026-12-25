@@ -406,7 +406,6 @@ func BindMarkdownFileChoiceMenu(link ui.Element, getChoices func() []markdown.Fi
 				return
 			}
 			choices := getChoices()
-			r := theme.Reader()
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				for i, ch := range choices {
 					choice := ch
@@ -417,9 +416,9 @@ func BindMarkdownFileChoiceMenu(link ui.Element, getChoices func() []markdown.Fi
 					look := icons.FileLookFor(path, false, false)
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:       fmt.Sprintf("md-fc-%d", i),
-						Title:     choice.Label,
+						Title:     func() string { return choice.Label },
 						Icon:      look.Icon,
-						IconColor: look.Color(r.Peek().DarkMix),
+						IconColor: func(cur theme.Palette) s.Color { return look.Color(cur.DarkMix) },
 						OnClick: func() {
 							closeMenu()
 							if choice.OnClick != nil {

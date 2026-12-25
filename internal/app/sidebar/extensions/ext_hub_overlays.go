@@ -37,9 +37,9 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	extmarket.WatchExternalRevision(host.Revision, sig.SyncFromState)
 	ic := host.Icons.Resolve()
 
-	buildSkillTrashConfirm(r, st, sig, host, ic)
+	buildSkillTrashConfirm(st, sig, host, ic)
 	buildSkillEditorDialog(r, st, sig, host, ic)
-	buildDeleteServerConfirm(r, st, sig, host, ic)
+	buildDeleteServerConfirm(st, sig, host, ic)
 	buildServerEditorDialog(r, st, sig, host, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward, host.OnNotice)
@@ -47,25 +47,25 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	buildSourcesOverlays(st, host)
 }
 
-func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
+func buildSkillTrashConfirm(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
 	ui.Show(sig.TrashOpen, func() {
 		target := st.TrashTarget
 		if target == nil {
 			return
 		}
+		targetName, targetPath := target.Name, target.Path
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "ext-skill-trash-backdrop",
 			DialogKey:    "ext-skill-trash-dialog",
-			Label:        locales.ExtSkillTrashTitle(),
+			Label:        locales.ExtSkillTrashTitle,
 			Width:        420,
 			Icon:         ic.Trash,
-			IconColor:    r.Peek().Danger,
-			Title:        fmt.Sprintf("将技能「%s」移至废纸篓？", target.Name),
-			Detail:       locales.ExtSkillTrashDetail() + "\n路径：" + target.Path,
+			Title:        func() string { return fmt.Sprintf("将技能「%s」移至废纸篓？", targetName) },
+			Detail:       func() string { return locales.ExtSkillTrashDetail() + "\n路径：" + targetPath },
 			CancelKey:    "ext-skill-trash-cancel",
 			CancelLabel:  locales.ExtCancel,
 			ConfirmKey:   "ext-skill-trash-confirm",
-			ConfirmLabel: locales.ExtSkillTrashConfirm(),
+			ConfirmLabel: locales.ExtSkillTrashConfirm,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel:     extmarket.WithSync(st.CloseTrashConfirm, sig.SyncFromState),
 			OnConfirm: func() {
@@ -204,25 +204,25 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 	})
 }
 
-func buildDeleteServerConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
+func buildDeleteServerConfirm(st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
 	ui.Show(sig.DeleteServerOpen, func() {
 		target := st.DeleteServerTarget
 		if target == nil {
 			return
 		}
+		targetName := target.Name
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			BackdropKey:  "ext-srv-del-backdrop",
 			DialogKey:    "ext-srv-del-dialog",
-			Label:        locales.ExtConnectorDeleteTitle(),
+			Label:        locales.ExtConnectorDeleteTitle,
 			Width:        420,
 			Icon:         ic.Trash,
-			IconColor:    r.Peek().Danger,
-			Title:        fmt.Sprintf("删除连接器「%s」？", target.Name),
-			Detail:       locales.ExtConnectorDeleteDesc(),
+			Title:        func() string { return fmt.Sprintf("删除连接器「%s」？", targetName) },
+			Detail:       locales.ExtConnectorDeleteDesc,
 			CancelKey:    "ext-srv-del-cancel",
 			CancelLabel:  locales.ExtCancel,
 			ConfirmKey:   "ext-srv-del-confirm",
-			ConfirmLabel: locales.ExtDelete(),
+			ConfirmLabel: locales.ExtDelete,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel:     extmarket.WithSync(st.CloseDeleteServerConfirm, sig.SyncFromState),
 			OnConfirm: func() {

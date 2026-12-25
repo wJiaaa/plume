@@ -136,7 +136,9 @@ func RenderStreamingPlaceholder(key string, labels Labels, reduced bool) ui.Elem
 			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Accent })),
 			s.NoShrink(true),
 		}
-		if reduced || (!theme.IsBound() && pal.Peek().Reduced) {
+		// 无响应式主题绑定的静态/测试环境沿用静态 reduced；
+		// 绑定主窗响应式色板后直接由 MyGo beta.16 托管 ui.Loop，避免 DisableAnimations 打停并在 ReduceMotion 关闭后自动恢复。
+		if !theme.IsBound() && (reduced || pal.Peek().Reduced) {
 			dotAttrs = append(dotAttrs, s.Opacity(0.75))
 		} else {
 			pulse := ui.Loop(1200*time.Millisecond, ui.Bounce(ui.EaseInOut))

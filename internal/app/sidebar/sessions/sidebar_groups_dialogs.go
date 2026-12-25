@@ -56,11 +56,11 @@ func (a *view) buildGroupMenu() {
 			spec.Anchor = a.app.SessionList.Groups.MenuAnchor
 		}
 		spec.Body = func(_ ui.Element) {
-			SessionMenuItem("gmenu-rename", icons.Pencil, locales.GroupMenuRename(), false, func() {
+			SessionMenuItem("gmenu-rename", icons.Pencil, locales.GroupMenuRename, false, func() {
 				a.openGroupRenameDialog(gid)
 			})
 			overlay.MenuSeparator()
-			SessionMenuItem("gmenu-delete", icons.Trash2, locales.GroupMenuDelete(), true, func() {
+			SessionMenuItem("gmenu-delete", icons.Trash2, locales.GroupMenuDelete, true, func() {
 				a.openGroupDeleteConfirm(gid)
 			})
 		}
@@ -193,27 +193,17 @@ func (a *view) buildGroupDialog() {
 
 // buildGroupDeleteDialog 渲染安全删除逻辑分组的二次确认弹窗。
 func (a *view) buildGroupDeleteDialog() {
-	c := ui.Current()
-	type deleteDialogKey struct {
-		st     *state.SessionGroupDeleteState
-		locale string
-	}
-	ui.DynamicOn(func() deleteDialogKey {
+	ui.DynamicOn(func() *state.SessionGroupDeleteState {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		if a.app.SessionList.Groups.DeleteConfirm == nil {
-			return deleteDialogKey{}
-		}
-		return deleteDialogKey{st: a.app.SessionList.Groups.DeleteConfirm, locale: c.Locale()}
-	}, func(k deleteDialogKey) {
-		st := k.st
+		return a.app.SessionList.Groups.DeleteConfirm
+	}, func(st *state.SessionGroupDeleteState) {
 		if st == nil {
 			return
 		}
-		m := locales.In(k.locale)
-		gid := st.GroupID
-		detail := m.GroupDeleteDialogDetailEmpty()
-		if st.SessionCount > 0 {
-			detail = m.GroupDeleteDialogDetailWithSessions(st.SessionCount)
+		gid, name, sessCount := st.GroupID, st.Name, st.SessionCount
+		detail := locales.GroupDeleteDialogDetailEmpty
+		if sessCount > 0 {
+			detail = func() string { return locales.GroupDeleteDialogDetailWithSessions(sessCount) }
 		}
 		closeDialog := func() {
 			a.app.SessionList.Groups.DeleteConfirm = nil
@@ -222,14 +212,14 @@ func (a *view) buildGroupDeleteDialog() {
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "gdelete-backdrop",
 			DialogKey:    "gdelete-dialog",
-			Label:        m.GroupDeleteDialogLabel(),
+			Label:        locales.GroupDeleteDialogLabel,
 			Width:        400,
 			EstHeight:    184,
-			Title:        m.GroupDeleteDialogTitle(st.Name),
+			Title:        func() string { return locales.GroupDeleteDialogTitle(name) },
 			Detail:       detail,
 			CancelKey:    "gdelete-cancel",
 			ConfirmKey:   "gdelete-confirm",
-			ConfirmLabel: m.GroupMenuDelete(),
+			ConfirmLabel: locales.GroupMenuDelete,
 			ConfirmTone:  kit.DialogToneDanger,
 			OnCancel:     closeDialog,
 			OnConfirm: func() {

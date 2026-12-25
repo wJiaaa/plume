@@ -80,12 +80,12 @@ func TestPopoverControlledExitRetainsFullContentNoWhiteShell(t *testing.T) {
 							ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 								MenuItem(MenuItemSpec{
 									Key:              "it-1",
-									Title:            "深度代码审查报告",
+									Title:            func() string { return "深度代码审查报告" },
 									Icon:             icons.Sparkles,
 									Selected:         func() bool { return true },
 									ReserveCheckSlot: true,
 								})
-								MenuItem(MenuItemSpec{Key: "it-2", Title: "性能火焰图诊断", Icon: icons.Terminal, ReserveCheckSlot: true})
+								MenuItem(MenuItemSpec{Key: "it-2", Title: func() string { return "性能火焰图诊断" }, Icon: icons.Terminal, ReserveCheckSlot: true})
 							})
 						},
 					})
@@ -186,7 +186,7 @@ func TestPopoverMotionPresetsCrispInstantAndReduced(t *testing.T) {
 				Popover(PopoverSpec{
 					Key: "crisp-pop", Open: open.Get, Anchor: anchor,
 					Placement: PlacementBottom, Width: 180, MotionPreset: MotionCrisp,
-					Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "c1", Title: "/commit"}) },
+					Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "c1", Title: func() string { return "/commit" }}) },
 				})
 			})
 		}, 400, 260)
@@ -235,7 +235,7 @@ func TestPopoverMotionPresetsCrispInstantAndReduced(t *testing.T) {
 						Popover(PopoverSpec{
 							Key: "inst-pop", Open: open.Get, Anchor: anchor,
 							Placement: PlacementBottom, Width: 180, MotionPreset: tc.preset,
-							Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "i1", Title: "瞬切项"}) },
+							Body: func(_ ui.Element) { MenuItem(MenuItemSpec{Key: "i1", Title: func() string { return "瞬切项" }}) },
 						})
 					})
 				}, 400, 260)
@@ -290,7 +290,7 @@ func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
 				Body: func(_ ui.Element) {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						MenuItem(MenuItemSpec{
-							Key: "opt-a", Title: "任务甲", TrailingText: "21s",
+							Key: "opt-a", Title: func() string { return "任务甲" }, TrailingText: func() string { return "21s" },
 							Selected: func() bool { return true }, ReserveCheckSlot: true,
 							OnClick: func() {
 								open.Set(false)
@@ -298,11 +298,11 @@ func TestPopoverReserveCheckSlotWidthMatchAnchorAndClosePolicy(t *testing.T) {
 							},
 						})
 						MenuItem(MenuItemSpec{
-							Key: "opt-disabled", Title: "禁用项", Disabled: true, ReserveCheckSlot: true,
+							Key: "opt-disabled", Title: func() string { return "禁用项" }, Disabled: true, ReserveCheckSlot: true,
 							OnClick: func() { picked = "DISABLED" },
 						})
 						MenuItem(MenuItemSpec{
-							Key: "opt-b", Title: "任务乙", TrailingText: "14s", ReserveCheckSlot: true,
+							Key: "opt-b", Title: func() string { return "任务乙" }, TrailingText: func() string { return "14s" }, ReserveCheckSlot: true,
 							OnClick: func() {
 								open.Set(false)
 								picked = "B"

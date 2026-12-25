@@ -1,4 +1,4 @@
-// Package meters 渲染顶栏右上角与兼容竖条活动栏的插件原生环形配额指示器（rail_meter 轻槽位）、溢出聚合与悬停详情浮层。
+// Package meters 渲染顶栏右上角的插件原生环形配额指示器（rail_meter 轻槽位）、溢出聚合与悬停详情浮层。
 package meters
 
 import (
@@ -93,11 +93,6 @@ const (
 	topMeterSepReserve = float32(13) // 左侧间距 6 + 1px 淡竖线 + 右侧间距 6
 )
 
-// BuildRailMeters 在兼容竖条活动栏底部垂直渲染插件环形配额指示器。
-func BuildRailMeters(meter *kit.RailMeterPopoverState, signals *kit.UISignals, h *Host) {
-	newView(meter, signals, h).buildRailMeters()
-}
-
 // TopRightReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
 func TopRightReservedWidth(meter *kit.RailMeterPopoverState, signals *kit.UISignals, h *Host, winW float32, withSeparator bool) float32 {
 	return newView(meter, signals, h).topRightMetersReservedWidth(winW, withSeparator)
@@ -142,46 +137,6 @@ func meterItemsSnapshotSig(items []stateplugins.RailMeterItem, visibleCount int,
 		b.WriteByte(';')
 	}
 	return b.String()
-}
-
-func (a *view) buildRailMeters() {
-	r := theme.Reader()
-	snapMemo := ui.NewMemo(func() string {
-		_ = a.signals.Watch(kit.DomainPlugins)
-		items := a.visibleRailMeters()
-		return meterItemsSnapshotSig(items, len(items), false, false)
-	})
-	ui.DynamicOn(snapMemo.Get, func(sig string) {
-		items := a.visibleRailMeters()
-		if sig == "" || len(items) == 0 {
-			a.resetRailMeterState()
-			return
-		}
-		rm := a.meter
-		rm.TopRight = false
-		rm.VisibleCount = len(items)
-		if rm.ShownID != "" {
-			foundShown := false
-			for _, it := range items {
-				if it.ID == rm.ShownID {
-					foundShown = true
-					break
-				}
-			}
-			if !foundShown {
-				rm.ShownID = ""
-			}
-		}
-		ui.Column().Key("rail-meters").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-			for _, item := range items {
-				a.buildRailMeterButton(r, item, false)
-			}
-			ui.Box().Key("rail-meters-sep").Style(
-				s.Width(22), s.Height(1), s.Margin(2, 0),
-				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
-			)
-		})
-	})
 }
 
 // computeTopRightMeterLayout 按会话窗（或顶栏）可用宽度计算直接露出的用量环数量与是否折叠出 `···` 溢出按钮。

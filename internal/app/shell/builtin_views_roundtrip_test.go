@@ -548,10 +548,10 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				ext.BuildComposerAbove(locales.Messages{}, stateplugins.ComposerAboveReq{
 					PaneID: "pane-main", WindowID: state.MainWindowID, SessionID: s1.ID, Width: 560,
 				})
-				ext.BuildToolCard(locales.Messages{}, stateplugins.ToolCardReq{
+				ext.BuildToolCard(stateplugins.ToolCardReq{
 					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-sessions", ToolName: "send_message", Width: 520,
 				})
-				ext.BuildToolCard(locales.Messages{}, stateplugins.ToolCardReq{
+				ext.BuildToolCard(stateplugins.ToolCardReq{
 					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-image", ToolName: "image_generate", Width: 520,
 				})
 				ext.BuildRequestCard(stateplugins.RequestCardReq{

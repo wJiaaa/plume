@@ -141,9 +141,8 @@ func TestInitialSessionTitleAppearsBeforeTurnCompletes(t *testing.T) {
 
 	tc, _, a, _, updates, engModel := newEngineTestHarness(t, runner)
 	tc.BindSessionSync()
-	var popoutRefreshes, trayRefreshes int
+	var popoutRefreshes int
 	tc.NotifyPopoutWindows = func() { popoutRefreshes++ }
-	a.Host.RefreshTray = func() { trayRefreshes++ }
 
 	draft := a.CreateDraftView()
 	a.EnsurePanes().Primary.SessionID = ""
@@ -175,9 +174,9 @@ func TestInitialSessionTitleAppearsBeforeTurnCompletes(t *testing.T) {
 		close(releaseTurn)
 		t.Fatal("初始标题同步后应通知侧栏与对话顶栏信号")
 	}
-	if popoutRefreshes == 0 || trayRefreshes == 0 {
+	if popoutRefreshes == 0 {
 		close(releaseTurn)
-		t.Fatalf("初始标题就绪后应同步刷新弹出窗与托盘：popout=%d tray=%d", popoutRefreshes, trayRefreshes)
+		t.Fatalf("初始标题就绪后应同步刷新弹出窗：popout=%d", popoutRefreshes)
 	}
 
 	close(releaseTurn)
@@ -218,9 +217,8 @@ func TestInitialSessionTitleInExistingEmptySessionAndSmartUpgrade(t *testing.T) 
 	a.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return blockingDirectModel{started: started, release: release}
 	}
-	var popoutRefreshes, trayRefreshes int
+	var popoutRefreshes int
 	tc.NotifyPopoutWindows = func() { popoutRefreshes++ }
-	a.Host.RefreshTray = func() { trayRefreshes++ }
 
 	emptySess, err := store.Create(context.Background())
 	if err != nil {
@@ -242,9 +240,9 @@ func TestInitialSessionTitleInExistingEmptySessionAndSmartUpgrade(t *testing.T) 
 		cur, ok := a.FindSession(emptySess.ID)
 		return ok && cur.Title == prompt
 	})
-	if popoutRefreshes == 0 || trayRefreshes == 0 {
+	if popoutRefreshes == 0 {
 		close(release)
-		t.Fatalf("初始标题同步应触发弹出窗与托盘刷新：popout=%d tray=%d", popoutRefreshes, trayRefreshes)
+		t.Fatalf("初始标题同步应触发弹出窗刷新：popout=%d", popoutRefreshes)
 	}
 
 	// 智能标题随后到达时，应可平滑覆盖初始截取标题。

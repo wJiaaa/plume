@@ -200,7 +200,7 @@ func TestDispatchCardFourDestinationsPeersModelEffortAndOpenSessionJump(t *testi
 							Body: func(_ ui.Element) {
 								overlay.MenuItem(overlay.MenuItemSpec{
 									Key:   opts.Key + "-pick-gpt5",
-									Title: "gpt-5",
+									Title: func() string { return "gpt-5" },
 									OnClick: func() {
 										popOpen3.Set(false)
 										if opts.OnOpenChange != nil {

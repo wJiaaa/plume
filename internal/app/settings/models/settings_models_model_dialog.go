@@ -388,6 +388,6 @@ func buildCapSwitchRow(key, label string, checked *ui.Signal[bool], onChange fun
 	ink := theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Ink })
 	ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Align(s.Center)).Children(func() {
 		ui.Text(label).Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0))
-		kit.PlumeSwitch(key, label, checked, onChange)
+		form.Switch(key, label, checked, onChange)
 	})
 }

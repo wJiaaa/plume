@@ -43,17 +43,17 @@ type DeliveryRowSpec struct {
 
 // TryBuildPluginToolCard 查询宿主插件回调是否声明接管目标工具调用卡片；
 // 命中时交由插件自绘并返回 true，未命中返回 false 由宿主回落默认工具组渲染。
-func TryBuildPluginToolCard(h *Host, m locales.Messages, req stateplugins.ToolCardReq) bool {
+func TryBuildPluginToolCard(h *Host, req stateplugins.ToolCardReq) bool {
 	if h == nil || h.MatchToolCard == nil || h.BuildToolCard == nil || !h.MatchToolCard(req) {
 		return false
 	}
-	h.BuildToolCard(m, req)
+	h.BuildToolCard(req)
 	return true
 }
 
 // BuildDeliveryRow 渲染关联会话投递/汇报行：优先委托匹配的插件回调自绘，
 // 未命中插件时回落为对齐 Electron DefaultDelivery 的无框过程行与右侧跳转按钮。
-func BuildDeliveryRow(a *state.App, h *Host, m locales.Messages, spec DeliveryRowSpec) {
+func BuildDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	host := h.orEmpty()
 	summary := strings.TrimSpace(spec.Summary)
 	if summary == "" {
@@ -75,7 +75,7 @@ func BuildDeliveryRow(a *state.App, h *Host, m locales.Messages, spec DeliveryRo
 	}
 	render := func() {
 		if host.MatchDeliveryRow != nil && host.BuildDeliveryRow != nil && host.MatchDeliveryRow(req) {
-			host.BuildDeliveryRow(m, req)
+			host.BuildDeliveryRow(req)
 			return
 		}
 		buildFallbackDeliveryRow(a, host, spec)

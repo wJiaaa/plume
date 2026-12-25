@@ -266,36 +266,36 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 	closeMenu, stopLeaveTimer, scheduleSubmenuLeave := ctx.closeMenu, ctx.stopLeaveTimer, ctx.scheduleSubmenuLeave
 	disposed, openInRowHovered := ctx.disposed, ctx.openInRowHovered
 	if summary.Steward != "" {
-		SessionMenuItem("smenu-stop-steward", icons.ShieldCheck, m.StewardStopButton(), false, func() {
+		SessionMenuItem("smenu-stop-steward", icons.ShieldCheck, m.StewardStopButton, false, func() {
 			closeMenu()
 			a.stopSessionSteward(summary.ID)
 		})
 	}
 	if !summary.Archived {
-		pinIcon, pinLabel := icons.Pin, m.SessionMenuPin()
+		pinIcon, pinLabel := icons.Pin, m.SessionMenuPin
 		if summary.Pinned {
-			pinIcon, pinLabel = icons.PinOff, m.SessionMenuUnpin()
+			pinIcon, pinLabel = icons.PinOff, m.SessionMenuUnpin
 		}
 		SessionMenuItem("smenu-pin", pinIcon, pinLabel, false, func() {
 			closeMenu()
 			a.setSessionPinned(summary.ID, !summary.Pinned)
 		})
 	}
-	SessionMenuItem("smenu-rename", icons.Pencil, m.SessionMenuRename(), false, func() {
+	SessionMenuItem("smenu-rename", icons.Pencil, m.SessionMenuRename, false, func() {
 		a.openSessionRenameFor(summary, popoutPaneID)
 	})
-	archiveIcon, archiveLabel := icons.Archive, m.SessionMenuArchive()
+	archiveIcon, archiveLabel := icons.Archive, m.SessionMenuArchive
 	if summary.Archived {
-		archiveIcon, archiveLabel = icons.ArchiveRestore, m.SettingsArchivedRestore()
+		archiveIcon, archiveLabel = icons.ArchiveRestore, m.SettingsArchivedRestore
 	}
 	SessionMenuItem("smenu-archive", archiveIcon, archiveLabel, false, func() {
 		closeMenu()
 		a.setSessionArchived(summary.ID, !summary.Archived)
 	})
 	if !summary.Archived {
-		readIcon, readLabel := icons.Mail, m.SessionMenuMarkUnread()
+		readIcon, readLabel := icons.Mail, m.SessionMenuMarkUnread
 		if summary.Unread {
-			readIcon, readLabel = icons.MailOpen, m.SessionMenuMarkRead()
+			readIcon, readLabel = icons.MailOpen, m.SessionMenuMarkRead
 		}
 		SessionMenuItem("smenu-unread", readIcon, readLabel, false, func() {
 			closeMenu()
@@ -309,7 +309,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 			Key:      "smenu-group",
 			Icon:     icons.Layers,
 			IconSize: 13,
-			Title:    m.SessionMenuMoveToGroup(),
+			Title:    m.SessionMenuMoveToGroup,
 			OnClick: func() {
 				stopLeaveTimer()
 				menu.Mode = "groups"
@@ -322,7 +322,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 		Key:      "smenu-project",
 		Icon:     icons.Folder,
 		IconSize: 13,
-		Title:    m.SessionMenuProject(),
+		Title:    m.SessionMenuProject,
 		Disabled: isRunning,
 		OnClick: func() {
 			stopLeaveTimer()
@@ -335,7 +335,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 		Key:          "smenu-open-in",
 		Icon:         icons.ExternalLink,
 		IconSize:     13,
-		Title:        m.SessionMenuOpenIn(),
+		Title:        m.SessionMenuOpenIn,
 		TrailingIcon: icons.Chevron,
 		TrailingSize: 13,
 		Ref:          &menu.OpenInAnchorHandle,
@@ -386,48 +386,48 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 	overlay.MenuSeparator()
 	if cwd := a.app.SessionCWD(summary.ID); cwd != "" {
 		dir := cwd
-		SessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, m.SettingsRevealInFinder(), false, func() {
+		SessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, m.SettingsRevealInFinder, false, func() {
 			closeMenu()
 			mygo.Shell.ShowItemInFolder(dir)
 		})
-		SessionMenuItem("smenu-copy-cwd", icons.Copy, m.SessionMenuCopyCWD(), false, func() {
+		SessionMenuItem("smenu-copy-cwd", icons.Copy, m.SessionMenuCopyCWD, false, func() {
 			c.WriteClipboard(dir)
 			closeMenu()
 			a.app.PushToast(ui.Toast{Title: locales.SessionMenuCopiedCWDToast(), Type: "success"})
 		})
 	}
-	SessionMenuItem("smenu-export-diag", icons.FileArchive, m.SessionMenuExportDiagnostic(), false, func() {
+	SessionMenuItem("smenu-export-diag", icons.FileArchive, m.SessionMenuExportDiagnostic, false, func() {
 		closeMenu()
 		if a.host.ExportSessionDiagnostic != nil {
 			a.host.ExportSessionDiagnostic(summary.ID)
 		}
 	})
-	SessionMenuItem("smenu-export-db", icons.FileDown, m.SessionMenuExportSQLite(), false, func() {
+	SessionMenuItem("smenu-export-db", icons.FileDown, m.SessionMenuExportSQLite, false, func() {
 		closeMenu()
 		if a.host.ExportSessionSQLite != nil {
 			a.host.ExportSessionSQLite(summary.ID)
 		}
 	})
-	SessionMenuItem("smenu-export-md", icons.FileDown, m.SessionMenuExportMarkdown(), false, func() {
+	SessionMenuItem("smenu-export-md", icons.FileDown, m.SessionMenuExportMarkdown, false, func() {
 		closeMenu()
 		if a.host.ExportSessionMarkdown != nil {
 			a.host.ExportSessionMarkdown(summary.ID)
 		}
 	})
-	SessionMenuItem("smenu-copy-id", icons.Copy, m.SessionMenuCopyID(), false, func() {
+	SessionMenuItem("smenu-copy-id", icons.Copy, m.SessionMenuCopyID, false, func() {
 		c.WriteClipboard(summary.ID)
 		closeMenu()
 		a.app.PushToast(ui.Toast{Title: locales.SessionMenuCopiedIDToast(), Type: "success"})
 	})
 
 	overlay.MenuSeparator()
-	SessionMenuItem("smenu-delete", icons.Trash2, m.CommonDelete(), true, func() {
+	SessionMenuItem("smenu-delete", icons.Trash2, m.CommonDelete, true, func() {
 		a.openSessionDeleteConfirmFor(summary, popoutPaneID)
 	})
 }
 
 // SessionMenuItem 绘制会话和项目菜单共用的图标操作项。
-func SessionMenuItem(key string, icon *ui.SVG, label string, danger bool, onClick func()) {
+func SessionMenuItem(key string, icon *ui.SVG, label func() string, danger bool, onClick func()) {
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:      key,
 		Icon:     icon,

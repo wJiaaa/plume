@@ -234,9 +234,6 @@ type UnifiedPlan struct {
 	UpdatedAt  int64      `json:"updatedAt,omitempty"`
 }
 
-// PlanDraft 为 UnifiedPlan 的语义别名，供草案阶段调用方直接使用。
-type PlanDraft = UnifiedPlan
-
 // Clone 返回 UnifiedPlan 的完整深拷贝。
 func (p *UnifiedPlan) Clone() *UnifiedPlan {
 	if p == nil {

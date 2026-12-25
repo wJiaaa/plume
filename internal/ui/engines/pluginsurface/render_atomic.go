@@ -27,19 +27,12 @@ type cardGridRow struct {
 	ids    []string
 }
 
+func (a cardGridRow) Equal(b cardGridRow) bool {
+	return a.key == b.key && a.cols == b.cols && a.isLast == b.isLast && slices.Equal(a.ids, b.ids)
+}
+
 func cardGridRowsEqual(a, b []cardGridRow) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].key != b[i].key || a[i].cols != b[i].cols || a[i].isLast != b[i].isLast {
-			return false
-		}
-		if !slices.Equal(a[i].ids, b[i].ids) {
-			return false
-		}
-	}
-	return true
+	return slices.EqualFunc(a, b, cardGridRow.Equal)
 }
 
 func buildCardGridRows(g *uischema.CardGridSpec, cols int) []cardGridRow {

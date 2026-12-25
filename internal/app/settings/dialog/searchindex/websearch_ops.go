@@ -10,7 +10,6 @@ import (
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
-	"plume/internal/ui/tokens/theme"
 )
 
 func activeProviderID(view websearch.SettingsView) string {
@@ -164,13 +163,12 @@ func BuildWebSearchOverlays(st *WebSearchState, host WebSearchHost) {
 			BackdropKey:  "websearch-clear-backdrop",
 			DialogKey:    "websearch-clear-confirm",
 			Icon:         ic.Trash,
-			IconColor:    theme.Reader().Peek().Danger,
-			Title:        locales.SidxClearConfirmTitle(name),
-			Detail:       locales.SidxClearConfirmDetail(),
+			Title:        func() string { return locales.SidxClearConfirmTitle(name) },
+			Detail:       locales.SidxClearConfirmDetail,
 			CancelKey:    "websearch-clear-cancel",
 			CancelLabel:  locales.SidxCancel,
 			ConfirmKey:   "websearch-clear-ok",
-			ConfirmLabel: locales.SidxClearKeyAction(),
+			ConfirmLabel: locales.SidxClearKeyAction,
 			ConfirmTone:  overlay.DialogToneDanger,
 			OnCancel: func() {
 				st.setConfirmClear("")

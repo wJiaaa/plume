@@ -553,37 +553,35 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	c, pal, ovSig := ui.Current(), theme.Reader(), win.OverlaySignals()
+	pal, ovSig := theme.Reader(), win.OverlaySignals()
 	win.WatchOverlaysDomainBridge()
 	type bypassDialogKey struct {
 		open, isGlobal bool
 		gen            uint64
-		locale         string
 	}
 	ui.DynamicOn(func() bypassDialogKey {
 		st := ovSig.BypassConfirm.Get()
 		if st == nil {
 			return bypassDialogKey{}
 		}
-		return bypassDialogKey{open: true, isGlobal: st.IsGlobal, gen: st.Generation, locale: c.Locale()}
+		return bypassDialogKey{open: true, isGlobal: st.IsGlobal, gen: st.Generation}
 	}, func(k bypassDialogKey) {
 		if !k.open {
 			return
 		}
-		m, curP := locales.In(k.locale), pal.Peek()
-		title := m.PermBypassSessionConfirmTitle()
-		detail := m.PermBypassSessionConfirmDetail()
-		confirmLabel := m.PermBypassSessionConfirmButton()
+		title := locales.PermBypassSessionConfirmTitle
+		detail := locales.PermBypassSessionConfirmDetail
+		confirmLabel := locales.PermBypassSessionConfirmButton
 		if k.isGlobal {
-			title = m.PermBypassGlobalConfirmTitle()
-			detail = m.PermBypassGlobalConfirmDetail()
-			confirmLabel = m.PermBypassGlobalConfirmButton()
+			title = locales.PermBypassGlobalConfirmTitle
+			detail = locales.PermBypassGlobalConfirmDetail
+			confirmLabel = locales.PermBypassGlobalConfirmButton
 		}
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey: "fullaccess-backdrop", DialogKey: "fullaccess-dialog",
-			Width: 480, MinWidth: 320, EstHeight: 340, Icon: icons.TriangleAlert, IconSize: 17, IconColor: curP.Danger,
+			Width: 480, MinWidth: 320, EstHeight: 340, Icon: icons.TriangleAlert, IconSize: 17,
 			Title: title, TitleSize: 15, Detail: detail, DetailSize: 13.5,
-			Body:         func() { renderBypassConfirmScopeBody(m, pal) },
+			Body:         func() { renderBypassConfirmScopeBody(pal) },
 			CancelKey:    "fullaccess-cancel",
 			ConfirmKey:   "fullaccess-ok",
 			ConfirmLabel: confirmLabel,
@@ -597,12 +595,12 @@ func (a *view) buildFullAccessConfirmDialogFor(win *state.WindowScope) {
 	})
 }
 
-func renderBypassConfirmScopeBody(m locales.Messages, pal ui.Reader[theme.Palette]) {
+func renderBypassConfirmScopeBody(pal ui.Reader[theme.Palette]) {
 	inkCol := palInk(pal)
 	faintCol := palFaint(pal)
 	accentCol := palAccent(pal)
 	mutedCol := palMuted(pal)
-	scopeRow := func(ic *ui.SVG, icCol func() s.Color, rowTitle, rowDetail string) {
+	scopeRow := func(ic *ui.SVG, icCol func() s.Color, rowTitle, rowDetail func() string) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start)).Children(func() {
 			ui.Box().Style(s.Padding(1, 0, 0, 0), s.NoShrink(true)).Children(func() {
 				ui.Icon(ic).Style(s.Width(20), s.Height(20), s.TextColor(icCol))
@@ -617,9 +615,9 @@ func renderBypassConfirmScopeBody(m locales.Messages, pal ui.Reader[theme.Palett
 		s.Width(s.Fill), s.Gap(12), s.Padding(14, 16),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RCard), s.Background(cur.Card)) }),
 	).Children(func() {
-		scopeRow(icons.Folder, accentCol, m.PermFullScopeFilesTitle(), m.PermFullScopeFilesDetail())
-		scopeRow(icons.Terminal, mutedCol, m.PermFullScopeTerminalTitle(), m.PermFullScopeTerminalDetail())
-		scopeRow(icons.Globe, accentCol, m.PermFullScopeNetworkTitle(), m.PermFullScopeNetworkDetail())
+		scopeRow(icons.Folder, accentCol, locales.PermFullScopeFilesTitle, locales.PermFullScopeFilesDetail)
+		scopeRow(icons.Terminal, mutedCol, locales.PermFullScopeTerminalTitle, locales.PermFullScopeTerminalDetail)
+		scopeRow(icons.Globe, accentCol, locales.PermFullScopeNetworkTitle, locales.PermFullScopeNetworkDetail)
 	})
-	ui.Text(m.PermFullConfirmWarning()).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(faintCol))
+	ui.Text(locales.PermFullConfirmWarning).Style(s.FontSize(12), s.LineHeight(1.45), s.TextColor(faintCol))
 }

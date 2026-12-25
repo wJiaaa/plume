@@ -52,16 +52,6 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 		t.Fatalf("SpawnOriginID/ParentID 异常：origin=%q parent=%q", spawnedNew.SpawnOriginID(), spawnedNew.ParentID())
 	}
 
-	var spawnedLegacy Summary
-	if err := json.Unmarshal([]byte(`{"id":"spawn-legacy","spawnedFrom":"top-1"}`), &spawnedLegacy); err != nil {
-		t.Fatalf("反序列化旧版顶层 spawnedFrom 字符串失败：%v", err)
-	}
-	if spawnedLegacy.IsChild() || spawnedLegacy.SessionKind() != SessionKindTop ||
-		spawnedLegacy.SpawnedFromMeta == nil || spawnedLegacy.SpawnedFromMeta.SessionID != "top-1" ||
-		spawnedLegacy.SpawnOriginID() != "top-1" || spawnedLegacy.ParentID() != "top-1" {
-		t.Fatalf("旧版顶层 spawnedFrom 字符串边界折算异常：%+v", spawnedLegacy)
-	}
-
 	forked := Summary{ID: "fork-1", ForkedFrom: "top-1"}
 	if forked.IsChild() || forked.SessionKind() != SessionKindTop || forked.ParentID() != "top-1" {
 		t.Fatalf("ForkedFrom 会话语义异常：%+v", forked)
@@ -135,7 +125,7 @@ func TestSchemaV3ToV4MigrationBackupAndBackfill(t *testing.T) {
 		`CREATE TABLE draft_chunks (session_id TEXT NOT NULL REFERENCES drafts(session_id) ON DELETE CASCADE, n INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY (session_id, n))`,
 		`INSERT INTO sessions (id, updated_at, summary) VALUES ('root-1', 1000, '{"id":"root-1","title":"根会话","createdAt":1000,"updatedAt":1000}')`,
 		`INSERT INTO sessions (id, updated_at, summary) VALUES ('child-1', 1100, '{"id":"child-1","title":"子会话","parentId":"root-1","owner":"plume.subagents","createdAt":1100,"updatedAt":1100}')`,
-		`INSERT INTO sessions (id, updated_at, summary) VALUES ('spawn-top', 1200, '{"id":"spawn-top","title":"顶层派生","spawnedFrom":"root-1","createdAt":1200,"updatedAt":1200}')`,
+		`INSERT INTO sessions (id, updated_at, summary) VALUES ('spawn-top', 1200, '{"id":"spawn-top","title":"顶层派生","spawnedFromMeta":{"sessionId":"root-1"},"createdAt":1200,"updatedAt":1200}')`,
 		`INSERT INTO sessions (id, updated_at, summary) VALUES ('fork-top', 1300, '{"id":"fork-top","title":"普通分叉","forkedFrom":"root-1","createdAt":1300,"updatedAt":1300}')`,
 		"PRAGMA user_version = 3",
 	} {

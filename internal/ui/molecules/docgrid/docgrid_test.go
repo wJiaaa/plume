@@ -74,13 +74,13 @@ func TestDocGridHeadlessTabsVirtualizationAndFooter(t *testing.T) {
 		TotalTables: 2,
 		Reduced:     true,
 		Labels: Labels{
-			EmptyNoTables: "无表",
-			EmptyTable:    "空表",
+			EmptyNoTables: func() string { return "无表" },
+			EmptyTable:    func() string { return "空表" },
 			RowCountText:  func(n int) string { return fmt.Sprintf("%d 行", n) },
 			RowPartialText: func(shown, total int) string {
 				return fmt.Sprintf("显示 %d / %d 行", shown, total)
 			},
-			ReadOnlyBadge: "只读预览",
+			ReadOnlyBadge: func() string { return "只读预览" },
 		},
 	}
 
@@ -149,8 +149,8 @@ func TestDocGridEmptyStatesAndZeroStateSafe(t *testing.T) {
 			Build(st, Spec{
 				Key: "empty-dg",
 				Labels: Labels{
-					EmptyNoTables: "未找到数据表",
-					ReadOnlyBadge: "只读",
+					EmptyNoTables: func() string { return "未找到数据表" },
+					ReadOnlyBadge: func() string { return "只读" },
 				},
 			})
 		})

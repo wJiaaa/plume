@@ -106,10 +106,11 @@ func mountPlumeContextMenu(p tsx.Props, h Hooks) {
 			if iconName := strings.TrimSpace(it.Icon); iconName != "" {
 				icon = icons.ByName(iconName)
 			}
+			itTitle, itSub := it.Title, it.Subtitle
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      fmt.Sprintf("%s-item-%d", key, i),
-				Title:    it.Title,
-				Subtitle: it.Subtitle,
+				Title:    func() string { return itTitle },
+				Subtitle: func() string { return itSub },
 				Icon:     icon,
 				Danger:   it.Danger,
 				Disabled: it.Disabled,

@@ -65,9 +65,6 @@ func (s *Controller) ReloadSessions() {
 			}
 			a.ReplaceSessionList(list)
 			a.Signals.Notify(kit.DomainSidebar)
-			if a.Host.RefreshTray != nil {
-				a.Host.RefreshTray()
-			}
 			deskwin.NotifyPopoutWindowsWithHost(a, s.DeskWin)
 		})
 	}) {

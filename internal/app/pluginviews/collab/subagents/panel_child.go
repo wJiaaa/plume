@@ -113,12 +113,35 @@ func (p *panelController) buildChildPaneConfig(taskID string) ChildPaneConfig {
 // buildChildTurnFooter 在本地子会话消息流底部响应式渲染结构化回报卡与 WayBack 续跑/重派入口。
 func (p *panelController) buildChildTurnFooter(taskID string) {
 	footerKey := fmt.Sprintf("%s-turn-footer-%s", p.viewKey, sanitizeKeySeg(taskID))
-	ui.DynamicOn(func() string {
+	type subagentTurnFooterKey struct {
+		id                 string
+		state              pluginapi.CollabTaskState
+		resultLen          int
+		errorLen           int
+		yieldedCount       int
+		yieldWarningsCount int
+		resumable          bool
+		resumedCount       int
+		stopReason         string
+		incomplete         bool
+		finishedAt         int64
+	}
+	ui.DynamicOn(func() subagentTurnFooterKey {
 		det := selectedTaskDetail(*p.stateMemo.Get())
-		return fmt.Sprintf("%s|%s|%d|%d|%d|%d|%t|%d|%s|%t|%d",
-			det.ID, det.State, len(det.ResultText), len(det.Error), len(det.Yielded), len(det.YieldWarnings),
-			det.Resumable, det.ResumedCount, det.StopReason, det.Incomplete, det.FinishedAt)
-	}, func(_ string) {
+		return subagentTurnFooterKey{
+			id:                 det.ID,
+			state:              det.State,
+			resultLen:          len(det.ResultText),
+			errorLen:           len(det.Error),
+			yieldedCount:       len(det.Yielded),
+			yieldWarningsCount: len(det.YieldWarnings),
+			resumable:          det.Resumable,
+			resumedCount:       det.ResumedCount,
+			stopReason:         det.StopReason,
+			incomplete:         det.Incomplete,
+			finishedAt:         det.FinishedAt,
+		}
+	}, func(_ subagentTurnFooterKey) {
 		m := *p.stateMemo.Peek()
 		det := selectedTaskDetail(m)
 		hasReport := det.hasReportOutput()

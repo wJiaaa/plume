@@ -143,10 +143,10 @@ func TestModalAndConfirmDialogBlockCloseEscapeBoundaries(t *testing.T) {
 			ui.Show(confirmOpen.Get, func() {
 				ConfirmDialog(ConfirmDialogSpec{
 					DialogKey:    "t3-confirm",
-					Title:        "删除确认",
+					Title:        func() string { return "删除确认" },
 					CancelKey:    "t3-confirm-cancel",
 					ConfirmKey:   "t3-confirm-ok",
-					ConfirmLabel: "删除",
+					ConfirmLabel: func() string { return "删除" },
 					CancelLabel:  cancelLbl.Get,
 					BlockClose:   confirmBlock.Get,
 					OnCancel:     func() { confirmCancels++; confirmOpen.Set(false) },
@@ -238,11 +238,11 @@ func TestPopoverAndMenuItemBoundaries(t *testing.T) {
 				// MenuItemSpec: Selected/Active 动态 + nil
 				MenuItem(MenuItemSpec{
 					Key:      "t3-mi-dyn",
-					Title:    "菜单条目",
+					Title:    func() string { return "菜单条目" },
 					Selected: itemSel.Get,
 					Active:   itemAct.Get,
 				})
-				MenuItem(MenuItemSpec{Key: "t3-mi-nil", Title: "默认条目"})
+				MenuItem(MenuItemSpec{Key: "t3-mi-nil", Title: func() string { return "默认条目" }})
 				// MenuItemShellSpec: Label/Selected/Active 动态 + nil
 				MenuItemShell(MenuItemShellSpec{
 					Key:      "t3-shell-dyn",

@@ -2,6 +2,7 @@
 package scripts
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -38,18 +39,18 @@ func buildResetConfirmDialog(st *statediag.ScriptsSettingsState, host Host, ic I
 	if proj == nil {
 		return
 	}
-	r := theme.Reader()
+	projName := proj.Name
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "scripts-reset-backdrop",
 		DialogKey:    "scripts-reset-confirm",
 		Icon:         ic.Reset,
-		IconColor:    r.Peek().Warning,
-		Title:        locales.ScriptsResetConfirmTitle(proj.Name),
-		Detail:       locales.ScriptsResetConfirmDetail(),
+		IconColor:    func(cur theme.Palette) s.Color { return cur.Warning },
+		Title:        func() string { return locales.ScriptsResetConfirmTitle(projName) },
+		Detail:       locales.ScriptsResetConfirmDetail,
 		CancelKey:    "scripts-reset-cancel",
 		CancelLabel:  locales.ScriptsCancel,
 		ConfirmKey:   "scripts-reset-ok",
-		ConfirmLabel: locales.ScriptsResetConfirmAction(),
+		ConfirmLabel: locales.ScriptsResetConfirmAction,
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			setConfirmReset(st, false)
@@ -65,18 +66,17 @@ func buildDeleteConfirmDialog(st *statediag.ScriptsSettingsState, host Host, ic 
 	if target == nil {
 		return
 	}
-	r := theme.Reader()
+	targetName := target.Name
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "scripts-del-backdrop",
 		DialogKey:    "scripts-del-confirm",
 		Icon:         ic.Delete,
-		IconColor:    r.Peek().Danger,
-		Title:        locales.ScriptsDeleteConfirmTitle(target.Name),
-		Detail:       locales.ScriptsDeleteConfirmDetail(),
+		Title:        func() string { return locales.ScriptsDeleteConfirmTitle(targetName) },
+		Detail:       locales.ScriptsDeleteConfirmDetail,
 		CancelKey:    "scripts-del-cancel",
 		CancelLabel:  locales.ScriptsCancel,
 		ConfirmKey:   "scripts-del-ok",
-		ConfirmLabel: locales.ScriptsDeleteConfirmAction(),
+		ConfirmLabel: locales.ScriptsDeleteConfirmAction,
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.DeleteTarget = nil

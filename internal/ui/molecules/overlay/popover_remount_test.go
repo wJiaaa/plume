@@ -62,12 +62,12 @@ func TestPopoverNormalClosePreservesChildrenDuringExit(t *testing.T) {
 				Body: func(_ ui.Element) {
 					MenuItem(MenuItemSpec{
 						Key:   "mi-copy",
-						Title: "复制内容",
+						Title: func() string { return "复制内容" },
 						Icon:  icons.Copy,
 					})
 					MenuItem(MenuItemSpec{
 						Key:   "mi-del",
-						Title: "删除条目",
+						Title: func() string { return "删除条目" },
 						Icon:  icons.Trash2,
 					})
 				},
@@ -144,7 +144,7 @@ func TestPopoverAndModalDialogStayOpaqueDuringThemeRemount(t *testing.T) {
 				Body: func(_ ui.Element) {
 					MenuItem(MenuItemSpec{
 						Key:   "mi-act",
-						Title: "过渡期点击项",
+						Title: func() string { return "过渡期点击项" },
 						Icon:  icons.Palette,
 						OnClick: func() {
 							clickedMidTransition = true

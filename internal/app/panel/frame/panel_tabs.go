@@ -427,10 +427,10 @@ func (c *Controller) buildPanelAddMenuPopover(m locales.Messages) {
 				el := overlay.MenuItem(overlay.MenuItemSpec{
 					Key:          "panel-add-item-" + string(entry.kind),
 					Icon:         entry.icon,
-					Title:        entry.title,
-					Tooltip:      entry.description,
+					Title:        func() string { return entry.title },
+					Tooltip:      func() string { return entry.description },
 					Disabled:     !isEnabled,
-					TrailingText: entry.shortcutHint,
+					TrailingText: func() string { return entry.shortcutHint },
 					OnHover: func() {
 						if isEnabled {
 							setIdx(idx)

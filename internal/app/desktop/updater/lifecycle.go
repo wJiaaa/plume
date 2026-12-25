@@ -131,7 +131,4 @@ func (a *view) toggleOpenAtLogin(enabled bool) {
 	a.app.Settings.OpenAtLoginState = enabled
 	a.app.Settings.OpenAtLoginLoaded = true
 	a.app.Signals.Notify(kit.DomainSettings)
-	if a.app.Host.RefreshTray != nil {
-		a.app.Host.RefreshTray()
-	}
 }

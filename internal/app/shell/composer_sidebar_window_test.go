@@ -506,10 +506,8 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	}
 	h.app.Host.Updater = fu
 	loginOn := false
-	trayRefreshes := 0
 	h.app.Host.OpenAtLogin = func() bool { return loginOn }
 	h.app.Host.SetOpenAtLogin = func(v bool) error { loginOn = v; return nil }
-	h.app.Host.RefreshTray = func() { trayRefreshes++ }
 
 	// 1. 触发检查更新 -> 发现新版本 -> 活动栏出现更新提示圆点 -> 下载安装 -> 就绪重启。
 	deskupdater.OpenAboutAndCheckUpdates(&h.app.App)
@@ -555,8 +553,8 @@ func TestUpdaterOpenAtLoginAndRecentSessionsTray(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: swInfo.Bounds.X + swInfo.Bounds.W/2, Y: swInfo.Bounds.Y + swInfo.Bounds.H/2})
 	h.settle()
-	if !loginOn || trayRefreshes == 0 {
-		t.Fatalf("切换开机自启应更新状态并刷新托盘：loginOn=%v refreshes=%d", loginOn, trayRefreshes)
+	if !loginOn || !deskupdater.IsOpenAtLogin(&h.app.App) {
+		t.Fatalf("切换开机自启应更新状态与缓存：loginOn=%v cached=%v", loginOn, deskupdater.IsOpenAtLogin(&h.app.App))
 	}
 
 	// 3. 托盘「最近会话」列表过滤归档并按更新时间倒序截断。
@@ -576,7 +574,6 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	h := newHarness(t)
 	loginOn := false
 	readCalls := 0
-	trayReadValue := false
 	h.app.Host.OpenAtLogin = func() bool {
 		readCalls++
 		return loginOn
@@ -584,9 +581,6 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	h.app.Host.SetOpenAtLogin = func(v bool) error {
 		loginOn = v
 		return nil
-	}
-	h.app.Host.RefreshTray = func() {
-		trayReadValue = deskupdater.IsOpenAtLogin(&h.app.App)
 	}
 
 	// 进入常规设置页：仅查询一次系统开机启动状态。
@@ -618,8 +612,8 @@ func TestSettingsGeneralScrollCachesOpenAtLogin(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: swInfo.Bounds.X + swInfo.Bounds.W/2, Y: swInfo.Bounds.Y + swInfo.Bounds.H/2})
 	h.settle()
-	if !loginOn || !trayReadValue || readCalls != 1 {
-		t.Fatalf("切换开关应更新状态且复用缓存：loginOn=%v trayReadValue=%v readCalls=%d", loginOn, trayReadValue, readCalls)
+	if !loginOn || !deskupdater.IsOpenAtLogin(&h.app.App) || readCalls != 1 {
+		t.Fatalf("切换开关应更新状态且复用缓存：loginOn=%v cached=%v readCalls=%d", loginOn, deskupdater.IsOpenAtLogin(&h.app.App), readCalls)
 	}
 
 	// 离开常规页后（如切到外观页或关闭设置），外部修改了系统登录项，再次进入常规页应重新同步一次。

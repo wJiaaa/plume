@@ -395,7 +395,7 @@ func (a *view) buildGitDiffFileBody(tabID int, st *TabState, item gitutil.DiffIt
 }
 
 func (a *view) buildGitImageDiffBody(tabID int, item gitutil.DiffItem, entry *DiffEntry) {
-	c, pal := ui.Current(), theme.Reader()
+	pal := theme.Reader()
 	if entry.ImageTooLarge && entry.OldImage == nil && entry.NewImage == nil {
 		ui.Box().Style(s.Width(s.Fill), s.Padding(14, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Text(locales.GitP8ImageTooLarge).Style(s.FontSize(12.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
@@ -408,19 +408,16 @@ func (a *view) buildGitImageDiffBody(tabID int, item gitutil.DiffItem, entry *Di
 	} else if item.Status == 'D' {
 		mode = diffstream.ImageDiffBeforeOnly
 	}
-	// 图片对比的标签与兜底文案经 diffstream 组件转进子体，无法被认领：以语言为键只重建这块对比。
-	ui.DynamicOn(c.Locale, func(loc string) {
-		m := locales.In(loc)
-		fallback := m.GitDiffBinary()
-		if sz > 0 {
-			fallback = m.GitDiffBinarySized(kit.FormatByteSize(sz))
-		}
-		diffstream.ImageDiff(diffstream.ImageDiffSpec{
-			Key: fmt.Sprintf("git-img-%d-%s-%d", tabID, item.Key, entry.Gen), Mode: mode,
-			OldBmp: entry.OldImage, OldWidth: entry.OldImgW, OldHeight: entry.OldImgH, OldSizeBytes: entry.OldSizeBytes,
-			NewBmp: entry.NewImage, NewWidth: entry.NewImgW, NewHeight: entry.NewImgH, NewSizeBytes: entry.NewSizeBytes,
-			BeforeLabel: m.GitP8ImageBefore(), AfterLabel: m.GitP8ImageAfter(), EmptyLabel: m.GitP8ImageEmpty(), BinaryFallbackText: fallback,
-		})
+	fallback := locales.GitDiffBinary
+	if sz > 0 {
+		szText := kit.FormatByteSize(sz)
+		fallback = func() string { return locales.GitDiffBinarySized(szText) }
+	}
+	diffstream.ImageDiff(diffstream.ImageDiffSpec{
+		Key: fmt.Sprintf("git-img-%d-%s-%d", tabID, item.Key, entry.Gen), Mode: mode,
+		OldBmp: entry.OldImage, OldWidth: entry.OldImgW, OldHeight: entry.OldImgH, OldSizeBytes: entry.OldSizeBytes,
+		NewBmp: entry.NewImage, NewWidth: entry.NewImgW, NewHeight: entry.NewImgH, NewSizeBytes: entry.NewSizeBytes,
+		BeforeLabel: locales.GitP8ImageBefore, AfterLabel: locales.GitP8ImageAfter, EmptyLabel: locales.GitP8ImageEmpty, BinaryFallbackText: fallback,
 	})
 }
 

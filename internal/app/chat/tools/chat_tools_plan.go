@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -305,7 +306,7 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 				delTip := func() string { return st.readMsgs().PlanDeleteCommentTip() }
 				ui.Row().Key(paneScopedKey(st.cp, "plan-cm-"+st.reqID+"-"+cmKey)).Style(s.Width(s.Fill), s.Padding(8, 6, 8, 10), s.Gap(10), s.Align(s.Start),
 					theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card)) })).Children(func() {
-					ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() { kit.MarkNumber(initIdx + 1) })
+					ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() { display.MarkNumber(initIdx + 1) })
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 						if q := strings.Join(strings.Fields(initCm.Quote), " "); q != "" {
 							faintCol := palFaint(st.pal)

@@ -145,7 +145,6 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 	if win == nil {
 		return
 	}
-	c := ui.Current()
 	overlayRev := a.app.Signals.Signal(kit.DomainOverlays)
 
 	ui.Show(func() bool {
@@ -156,38 +155,35 @@ func (a *view) buildTerminalCloseConfirmDialog(win *state.WindowScope) {
 		if st == nil {
 			return
 		}
-		// ConfirmDialog 的标题/说明/按钮文案在浮层 body 内才使用、只收 string，语言作为 DynamicOn 键传入。
-		ui.DynamicOn(c.Locale, func(locale string) {
-			m := locales.In(locale)
-			kit.ConfirmDialog(kit.ConfirmDialogSpec{
-				BackdropKey:  "term-close-backdrop",
-				DialogKey:    "term-close-dialog",
-				Width:        400,
-				EstHeight:    172,
-				Title:        m.PanelTerminalCloseConfirmTitle(),
-				Detail:       m.PanelTerminalCloseConfirmDetail(st.Title),
-				CancelKey:    "term-close-cancel",
-				ConfirmKey:   "term-close-ok",
-				ConfirmLabel: m.PanelTerminalCloseConfirmButton(),
-				ConfirmTone:  kit.DialogToneDanger,
-				OnCancel: func() {
-					win.Confirms.TerminalClose = nil
-					win.SyncConfirmDialogSignals()
-					a.app.Signals.Notify(kit.DomainOverlays)
-				},
-				OnConfirm: func() {
-					target := win.Confirms.TerminalClose
-					win.Confirms.TerminalClose = nil
-					win.SyncConfirmDialogSignals()
-					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
-					if target == nil || target.TabID == 0 {
-						return
-					}
-					if a.host.ForceClosePanelTab != nil {
-						a.host.ForceClosePanelTab(target.TabID)
-					}
-				},
-			})
+		termTitle := st.Title
+		kit.ConfirmDialog(kit.ConfirmDialogSpec{
+			BackdropKey:  "term-close-backdrop",
+			DialogKey:    "term-close-dialog",
+			Width:        400,
+			EstHeight:    172,
+			Title:        locales.PanelTerminalCloseConfirmTitle,
+			Detail:       func() string { return locales.PanelTerminalCloseConfirmDetail(termTitle) },
+			CancelKey:    "term-close-cancel",
+			ConfirmKey:   "term-close-ok",
+			ConfirmLabel: locales.PanelTerminalCloseConfirmButton,
+			ConfirmTone:  kit.DialogToneDanger,
+			OnCancel: func() {
+				win.Confirms.TerminalClose = nil
+				win.SyncConfirmDialogSignals()
+				a.app.Signals.Notify(kit.DomainOverlays)
+			},
+			OnConfirm: func() {
+				target := win.Confirms.TerminalClose
+				win.Confirms.TerminalClose = nil
+				win.SyncConfirmDialogSignals()
+				a.app.Signals.Notify(kit.DomainOverlays, kit.DomainPanel)
+				if target == nil || target.TabID == 0 {
+					return
+				}
+				if a.host.ForceClosePanelTab != nil {
+					a.host.ForceClosePanelTab(target.TabID)
+				}
+			},
 		})
 	})
 }

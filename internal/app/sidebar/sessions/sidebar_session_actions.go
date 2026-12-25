@@ -472,9 +472,6 @@ func (a *view) applyArchiveTransition(change session.ArchiveChange) {
 	} else if wasArchived {
 		a.notifySessionUnarchivedIfUnwired(id)
 	}
-	if a.app.Host.RefreshTray != nil {
-		a.app.Host.RefreshTray()
-	}
 	a.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainSettings, kit.DomainOverlays)
 }
 
@@ -534,9 +531,6 @@ func (a *view) submitSessionRenameFor(win *state.WindowScope) {
 			}
 		}) {
 			return
-		}
-		if a.app.Host.RefreshTray != nil {
-			a.app.Host.RefreshTray()
 		}
 		a.app.Signals.Notify(kit.DomainSidebar)
 	}

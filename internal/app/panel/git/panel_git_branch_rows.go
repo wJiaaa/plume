@@ -252,7 +252,6 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *TabState, newBrSig *
 }
 
 func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReader func() string) {
-	c := ui.Current()
 	overlay.PopoverHost(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		return st.CommitBranchMenuOpen
@@ -272,37 +271,34 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 			Label:     locales.GitCommitTo,
 			OnClose:   a.onOverlayAction(func() { st.CommitBranchMenuOpen = false }),
 			Body: func(ui.Element) {
-				// 菜单项文案经 overlay 组件转进子体，无法被认领：以语言为键只重建菜单内容，不重播浮层动效。
-				ui.DynamicOn(c.Locale, func(loc string) {
-					overlay.MenuSection("", locales.In(loc).GitCommitTo(), 4)
-					for _, name := range locals {
-						bName := name
-						overlay.MenuItem(overlay.MenuItemSpec{
-							Key:      fmt.Sprintf("git-cm-br-%d-%s", tabID, bName),
-							Title:    bName,
-							Icon:     icons.GitBranch,
-							IconSize: 12,
-							Selected: func() bool { return bName == branch },
-							OnClick: func() {
-								st.CommitBranchMenuOpen, st.CommitTargetNew = false, false
-								a.app.Signals.Notify(kit.DomainOverlays)
-								if bName == branch {
-									return
-								}
-								a.runGitMutation(st, locales.GitBranchesSwitchTo(), func(ctx context.Context, root string) error {
-									return gitutil.SwitchBranch(ctx, root, bName)
-								}, nil)
-							},
-						})
-					}
-					overlay.MenuSeparator()
+				overlay.MenuSection("", locales.GitCommitTo, 4)
+				for _, name := range locals {
+					bName := name
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key: fmt.Sprintf("git-cm-br-new-%d", tabID), Title: locales.In(loc).GitCommitNewBranch(), Icon: icons.Plus, IconSize: 12,
+						Key:      fmt.Sprintf("git-cm-br-%d-%s", tabID, bName),
+						Title:    func() string { return bName },
+						Icon:     icons.GitBranch,
+						IconSize: 12,
+						Selected: func() bool { return bName == branch },
 						OnClick: func() {
-							st.CommitBranchMenuOpen, st.CommitTargetNew, st.CommitNewBranch = false, true, ""
+							st.CommitBranchMenuOpen, st.CommitTargetNew = false, false
 							a.app.Signals.Notify(kit.DomainOverlays)
+							if bName == branch {
+								return
+							}
+							a.runGitMutation(st, locales.GitBranchesSwitchTo(), func(ctx context.Context, root string) error {
+								return gitutil.SwitchBranch(ctx, root, bName)
+							}, nil)
 						},
 					})
+				}
+				overlay.MenuSeparator()
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key: fmt.Sprintf("git-cm-br-new-%d", tabID), Title: locales.GitCommitNewBranch, Icon: icons.Plus, IconSize: 12,
+					OnClick: func() {
+						st.CommitBranchMenuOpen, st.CommitTargetNew, st.CommitNewBranch = false, true, ""
+						a.app.Signals.Notify(kit.DomainOverlays)
+					},
 				})
 			},
 		})
@@ -322,20 +318,18 @@ func (a *view) buildGitCommitDialogPopovers(tabID int, st *TabState, branchReade
 			Label:     locales.GitP8CommitLangTitle,
 			OnClose:   a.onOverlayAction(func() { st.CommitLangMenuOpen = false }),
 			Body: func(ui.Element) {
-				ui.DynamicOn(c.Locale, func(loc string) {
-					for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
-						ch := choice
-						overlay.MenuItem(overlay.MenuItemSpec{
-							Key:      fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)),
-							Title:    commitLangLabel(ch, locales.In(loc)),
-							Selected: func() bool { return commitLangChoice(st.CommitLang) == ch },
-							OnClick: func() {
-								st.CommitLang, st.CommitLangMenuOpen = string(ch), false
-								a.app.Signals.Notify(kit.DomainOverlays)
-							},
-						})
-					}
-				})
+				for _, choice := range []commitLangChoice{commitLangAuto, commitLangZh, commitLangEn} {
+					ch := choice
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:      fmt.Sprintf("git-cm-lang-%d-%s", tabID, string(ch)),
+						Title:    func() string { return commitLangLabel(ch, locales.In(locales.ActiveLocale())) },
+						Selected: func() bool { return commitLangChoice(st.CommitLang) == ch },
+						OnClick: func() {
+							st.CommitLang, st.CommitLangMenuOpen = string(ch), false
+							a.app.Signals.Notify(kit.DomainOverlays)
+						},
+					})
+				}
 			},
 		})
 	})

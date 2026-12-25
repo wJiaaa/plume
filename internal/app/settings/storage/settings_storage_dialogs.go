@@ -222,13 +222,12 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 		rootCount    int
 		childCount   int
 		previewErr   string
-		loc          string
 	}
 	ui.DynamicOn(func() purgeKey {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		pc := win.Confirms.StoragePurge
 		if pc == nil {
-			return purgeKey{loc: c.Locale()}
+			return purgeKey{}
 		}
 		return purgeKey{
 			pc:           pc,
@@ -237,25 +236,22 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 			rootCount:    pc.RootCount,
 			childCount:   pc.ChildCount,
 			previewErr:   pc.PreviewErr,
-			loc:          c.Locale(),
 		}
 	}, func(k purgeKey) {
 		pc := k.pc
 		if pc == nil {
 			return
 		}
-		m := locales.In(k.loc)
-		detail := formatPurgeConfirmDetail(m, pc)
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "storage-purge-backdrop",
 			DialogKey:    "storage-purge-confirm",
 			Width:        420,
 			EstHeight:    196,
-			Title:        m.SettingsStoragePurgeConfirmTitle(),
-			Detail:       detail,
+			Title:        locales.SettingsStoragePurgeConfirmTitle,
+			Detail:       func() string { return formatPurgeConfirmDetail(locales.In(c.Locale()), pc) },
 			CancelKey:    "storage-purge-cancel",
 			ConfirmKey:   "storage-purge-ok",
-			ConfirmLabel: m.SettingsStoragePurgeConfirmAction(),
+			ConfirmLabel: locales.SettingsStoragePurgeConfirmAction,
 			ConfirmTone:  kit.DialogToneDanger,
 			OnCancel: func() {
 				win.Confirms.StoragePurge = nil
@@ -279,29 +275,23 @@ func (a *view) buildStorageAndArchiveConfirmDialogs(win *state.WindowScope) {
 		})
 	})
 
-	type batchKey struct {
-		count int
-		loc   string
-	}
-	ui.DynamicOn(func() batchKey {
+	ui.DynamicOn(func() int {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
-		return batchKey{count: len(win.Confirms.ArchivedBatchDeleteIDs), loc: c.Locale()}
-	}, func(k batchKey) {
-		count := k.count
+		return len(win.Confirms.ArchivedBatchDeleteIDs)
+	}, func(count int) {
 		if count == 0 {
 			return
 		}
-		m := locales.In(k.loc)
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "arch-bdel-backdrop",
 			DialogKey:    "arch-bdel-confirm",
 			Width:        400,
 			EstHeight:    176,
-			Title:        m.SettingsArchivedBatchDeleteConfirmTitle(),
-			Detail:       m.SettingsArchivedBatchDeleteConfirmDetail(count),
+			Title:        locales.SettingsArchivedBatchDeleteConfirmTitle,
+			Detail:       func() string { return locales.SettingsArchivedBatchDeleteConfirmDetail(count) },
 			CancelKey:    "arch-bdel-cancel",
 			ConfirmKey:   "arch-bdel-ok",
-			ConfirmLabel: m.CommonDelete(),
+			ConfirmLabel: locales.CommonDelete,
 			ConfirmTone:  kit.DialogToneDanger,
 			OnCancel: func() {
 				win.Confirms.ArchivedBatchDeleteIDs = nil

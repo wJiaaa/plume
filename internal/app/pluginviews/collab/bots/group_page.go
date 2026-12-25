@@ -111,18 +111,19 @@ func (p *pageCtrl) buildGroupDeleteDialog() {
 		if k.id == "" || !ok {
 			return
 		}
-		title := locales.BotsGroupDeleteTitle(g.Name)
+		groupName := g.Name
+		titleFn := func() string { return locales.BotsGroupDeleteTitle(groupName) }
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey:       "bots-gdelete-confirm",
-			Label:           title,
+			Label:           titleFn,
 			Icon:            icons.Trash2,
-			Title:           title,
-			Detail:          locales.BotsGroupDeleteDetail(),
+			Title:           titleFn,
+			Detail:          locales.BotsGroupDeleteDetail,
 			CancelKey:       "bots-gdelete-cancel",
 			CancelLabel:     locales.CommonCancel,
 			CancelDisabled:  k.deleting,
 			ConfirmKey:      "bots-gdelete-ok",
-			ConfirmLabel:    locales.CommonDelete(),
+			ConfirmLabel:    locales.CommonDelete,
 			ConfirmTone:     overlay.DialogToneDanger,
 			ConfirmDisabled: k.deleting,
 			Body: func() {

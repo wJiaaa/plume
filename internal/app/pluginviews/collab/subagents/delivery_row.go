@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -471,13 +472,17 @@ func buildSingleDeliveryContent(
 		return isFail
 	})
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
-		ui.DynamicOn(func() string {
+		type singleDeliveryAvatarKey struct {
+			taskID string
+			agent  string
+		}
+		ui.DynamicOn(func() singleDeliveryAvatarKey {
 			entries := snapMemo.Get().Entries
 			if len(entries) == 0 {
-				return ""
+				return singleDeliveryAvatarKey{}
 			}
-			return entries[0].TaskID + "|" + entries[0].Agent
-		}, func(_ string) {
+			return singleDeliveryAvatarKey{taskID: entries[0].TaskID, agent: entries[0].Agent}
+		}, func(_ singleDeliveryAvatarKey) {
 			entries := snapMemo.Peek().Entries
 			if len(entries) == 0 {
 				return
@@ -536,14 +541,25 @@ func buildMultiDeliveryContent(
 		return count
 	})
 	ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MaxWidth(s.Percent(100))).Children(func() {
-		ui.DynamicOn(func() string {
+		type deliveryPileEntryKey struct {
+			taskID     string
+			agent      string
+			status     string
+			stopReason string
+		}
+		ui.DynamicOnFunc(func() []deliveryPileEntryKey {
 			entries := snapMemo.Get().Entries
-			parts := make([]string, 0, len(entries))
-			for _, e := range entries {
-				parts = append(parts, e.TaskID+":"+e.Agent+":"+e.Status+":"+e.StopReason)
+			keys := make([]deliveryPileEntryKey, len(entries))
+			for i, e := range entries {
+				keys[i] = deliveryPileEntryKey{
+					taskID:     e.TaskID,
+					agent:      e.Agent,
+					status:     e.Status,
+					stopReason: e.StopReason,
+				}
 			}
-			return strings.Join(parts, "|")
-		}, func(_ string) {
+			return keys
+		}, func(_ []deliveryPileEntryKey) {
 			entries := snapMemo.Peek().Entries
 			roleSlots := make(map[string]int, len(entries))
 			items := make([]display.AvatarPileItem, 0, len(entries))
@@ -565,7 +581,7 @@ func buildMultiDeliveryContent(
 				Max:      4,
 				Expanded: hoveredFn,
 			})
-		})
+		}, slices.Equal)
 		ui.Text(func() string {
 			n := len(snapMemo.Get().Entries)
 			return fmt.Sprintf(localeText("消息来自 %d 个子智能体", "Messages from %d sub-agents"), n)

@@ -29,7 +29,7 @@ func (ctrl *cardController) buildCardContextMenu() {
 	}
 	ctrl.ctxMenu.Host(ctrl.cardKey+"-ctx", overlay.PopoverWidthCompact, func(p cardShotMenuPayload, closeMenu func()) {
 		lm := cardPeekMessages(ctrl.c)
-		add := func(key, title string, run func()) {
+		add := func(key string, title func() string, run func()) {
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   key,
 				Title: title,
@@ -40,20 +40,20 @@ func (ctrl *cardController) buildCardContextMenu() {
 			})
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			add("open-tab", lm.ImgGenMenuOpenInTab(), func() {
+			add("open-tab", lm.ImgGenMenuOpenInTab, func() {
 				ctrl.openShotInTab(p.idx, p.shot, p.tile.Bounds(), ctrl.r.Peek().RCard)
 			})
-			add("add-chat", lm.ImgGenMenuAddToChat(), func() {
+			add("add-chat", lm.ImgGenMenuAddToChat, func() {
 				ctrl.attachShot(p.shot)
 			})
-			add("copy", lm.ImgGenMenuCopy(), func() {
+			add("copy", lm.ImgGenMenuCopy, func() {
 				ctrl.copyShot(p.shot, nil)
 			})
 			overlay.MenuSeparator()
-			add("reveal", cardRevealMenuLabel(lm), func() {
+			add("reveal", func() string { return cardRevealMenuLabel(lm) }, func() {
 				ctrl.revealShot(p.shot)
 			})
-			add("download", lm.ImgGenMenuDownload(), func() {
+			add("download", lm.ImgGenMenuDownload, func() {
 				ctrl.downloadShot(p.shot)
 			})
 		})

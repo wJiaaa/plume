@@ -66,6 +66,15 @@ type QuickEntry struct {
 	OnClick      func()
 }
 
+// Equal 按展示与身份字段比较两条快捷入口，跳过 OnClick 闭包避免 ui.For 退化为 reflect.DeepEqual 误判重建。
+func (a QuickEntry) Equal(b QuickEntry) bool {
+	return a.Key == b.Key &&
+		a.Title == b.Title &&
+		a.Description == b.Description &&
+		a.Icon == b.Icon &&
+		a.ShortcutHint == b.ShortcutHint
+}
+
 // PluginMenuItem 描述收纳在「插件 >」子菜单里的扩展面板或插件独立页入口。
 type PluginMenuItem struct {
 	Key          string

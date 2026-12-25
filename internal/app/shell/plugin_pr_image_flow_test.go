@@ -278,7 +278,7 @@ func TestImageGenerateToolCardLineageAndAttachAuth(t *testing.T) {
 	tt := ui.NewTester(func() {
 		theme.Bind(palSig)
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			h.app.extUI.BuildToolCard(locales.In("zh-Hans"), stateplugins.ToolCardReq{
+			h.app.extUI.BuildToolCard(stateplugins.ToolCardReq{
 				SessionID: s1.ID,
 				CallID:    "call-plan08-img-2",
 				ToolName:  "plume.image/image_generate",

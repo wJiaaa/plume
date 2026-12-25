@@ -217,14 +217,11 @@ func (a *view) buildPlanPickerPopover(
 	if st == nil {
 		return
 	}
-	c := ui.Current()
-	// 待审计划无标题时回落的文案参与条件拼装，语言并进条目重建键，避免浮层构建体直接读语言。
 	type pickerKey struct {
 		hasPending   bool
 		pendingID    string
 		pendingTitle string
 		plansSig     uint64
-		locale       string
 	}
 	overlay.Popover(overlay.PopoverSpec{
 		Key:       fmt.Sprintf("plan-picker-%d", tabID),
@@ -244,10 +241,10 @@ func (a *view) buildPlanPickerPopover(
 				_ = revTick()
 				cur := a.host.tabState(tabID)
 				if cur == nil {
-					return pickerKey{locale: c.Locale()}
+					return pickerKey{}
 				}
 				pending, _, _ := a.syncPlanMetadata(cur)
-				k := pickerKey{locale: c.Locale()}
+				var k pickerKey
 				if pending != nil && pending.PlanPayload != nil {
 					k.hasPending = true
 					k.pendingID = pending.Req.ID
@@ -261,24 +258,24 @@ func (a *view) buildPlanPickerPopover(
 				}
 				k.plansSig = h
 				return k
-			}, func(k pickerKey) {
+			}, func(_ pickerKey) {
 				cur := a.host.tabState(tabID)
 				if cur == nil {
 					return
 				}
-				m := locales.In(k.locale)
 				pending, _, _ := a.syncPlanMetadata(cur)
 				if pending != nil && pending.PlanPayload != nil {
 					pp := pending.PlanPayload
 					reqID := pending.Req.ID
-					label := pp.Title
-					if strings.TrimSpace(label) == "" {
-						label = m.PlanPanelTab()
+					titleFn := locales.PlanPanelTab
+					if strings.TrimSpace(pp.Title) != "" {
+						rawTitle := pp.Title
+						titleFn = func() string { return rawTitle }
 					}
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   fmt.Sprintf("plan-pick-pending-%d", tabID),
 						Icon:  icons.FileText,
-						Title: label,
+						Title: titleFn,
 						Selected: func() bool {
 							_ = revTick()
 							active := a.host.tabState(tabID)
@@ -308,7 +305,7 @@ func (a *view) buildPlanPickerPopover(
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   fmt.Sprintf("plan-pick-%d-%d", tabID, idx),
 						Icon:  icons.FileText,
-						Title: pl.Title,
+						Title: func() string { return pl.Title },
 						Selected: func() bool {
 							_ = revTick()
 							active := a.host.tabState(tabID)
@@ -357,7 +354,6 @@ func (a *view) buildPlanExternalAppMenu(
 	anchor *ui.Element,
 	open *ui.Signal[bool],
 ) {
-	c := ui.Current()
 	var anchorEl ui.Element
 	if anchor != nil {
 		anchorEl = *anchor
@@ -372,14 +368,9 @@ func (a *view) buildPlanExternalAppMenu(
 		Label:     locales.PlanSwitchExternalAppTip,
 		OnClose:   func() { open.Set(false) },
 		Body: func(_ ui.Element) {
-			type menuKey struct {
-				locale   string
-				revision uint64
-			}
-			ui.DynamicOn(func() menuKey {
-				return menuKey{c.Locale(), a.app.Signals.Watch(kit.DomainEditors)}
-			}, func(key menuKey) {
-				m := locales.In(key.locale)
+			ui.DynamicOn(func() uint64 {
+				return a.app.Signals.Watch(kit.DomainEditors)
+			}, func(uint64) {
 				editors, _ := kit.CachedInstalledEditors()
 				pref := strings.TrimSpace(a.app.Prefs.PreferredEditor)
 				for _, item := range editors {
@@ -387,7 +378,7 @@ func (a *view) buildPlanExternalAppMenu(
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
 						Icon:     icons.ExternalLink,
-						Title:    ed.Name,
+						Title:    func() string { return ed.Name },
 						Selected: func() bool { return pref == ed.ID },
 						OnClick: func() {
 							open.Set(false)
@@ -402,7 +393,7 @@ func (a *view) buildPlanExternalAppMenu(
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
 					Icon:     icons.FileText,
-					Title:    m.PreviewOpenDefault(),
+					Title:    locales.PreviewOpenDefault,
 					Selected: func() bool { return pref == "" },
 					OnClick: func() {
 						open.Set(false)
@@ -412,7 +403,7 @@ func (a *view) buildPlanExternalAppMenu(
 				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   fmt.Sprintf("plan-ext-reveal-%d", tabID),
 					Icon:  icons.FolderOpen,
-					Title: kit.PreferredEditorRevealLabel(m),
+					Title: func() string { return kit.PreferredEditorRevealLabel(locales.In(locales.ActiveLocale())) },
 					OnClick: func() {
 						open.Set(false)
 						mygo.Shell.ShowItemInFolder(filePath)

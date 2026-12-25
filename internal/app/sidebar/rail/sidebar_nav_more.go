@@ -163,7 +163,7 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 
 			overlay.MenuSeparator()
 			overlay.MenuItem(overlay.MenuItemSpec{
-				Key: cfg.Key + "-customize", Icon: icons.Sliders, Title: cfg.CustomizeTitle,
+				Key: cfg.Key + "-customize", Icon: icons.Sliders, Title: func() string { return cfg.CustomizeTitle },
 				OnClick: func() {
 					cfg.OnClose()
 					a.openUnifiedNavCustomizer(cfg.Slot == state.SidebarNavSlotTopBar)

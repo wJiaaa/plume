@@ -195,25 +195,23 @@ func (st *State) buildDashboardSettingsSurfaceReactive(
 			})
 		})
 
-		tabLabelsKey := ui.NewMemo(func() string {
-			tabs := vmFn().tabs
-			labels := make([]string, len(tabs))
-			for i, tab := range tabs {
-				labels[i] = tab.label
-			}
-			return strings.Join(labels, "\x00")
-		})
-
 		ui.Row().Key(keyPrefix+"-tabbar").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.GapX(theme.Space12), s.GapY(theme.Space8),
 		).Children(func() {
-			ui.DynamicOn(tabLabelsKey.Get, func(joined string) {
-				if joined == "" {
+			ui.DynamicOnFunc(func() []string {
+				tabs := vmFn().tabs
+				labels := make([]string, len(tabs))
+				for i, tab := range tabs {
+					labels[i] = tab.label
+				}
+				return labels
+			}, func(labels []string) {
+				if len(labels) == 0 {
 					return
 				}
-				form.Segmented(keyPrefix+"-tabs", uiSt.activeTab, strings.Split(joined, "\x00"), false)
-			})
+				form.Segmented(keyPrefix+"-tabs", uiSt.activeTab, labels, false)
+			}, slices.Equal)
 			ui.Show(func() bool { return len(vmFn().headerActions) > 0 }, func() {
 				ui.Row().Key(keyPrefix+"-hdr-acts").Style(
 					s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space6), s.NoShrink(true),

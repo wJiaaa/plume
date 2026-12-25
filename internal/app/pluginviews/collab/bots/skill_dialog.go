@@ -184,20 +184,20 @@ func (k *skillsSection) buildRemoveConfirm(name string) {
 			k.removing.Set("")
 		}
 	}
-	title := locales.BotsSkillDeleteTitle(name)
+	titleFn := func() string { return locales.BotsSkillDeleteTitle(name) }
 	ui.DynamicOn(deleting.Get, func(busy bool) {
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey:       "bots-skill-delete",
-			Label:           title,
+			Label:           titleFn,
 			Icon:            icons.Trash2,
-			Title:           title,
-			Detail:          locales.BotsSkillDeleteDetail(),
+			Title:           titleFn,
+			Detail:          locales.BotsSkillDeleteDetail,
 			BlockClose:      deleting.Get,
 			CancelKey:       "bots-skill-delete-cancel",
 			CancelLabel:     locales.CommonCancel,
 			CancelDisabled:  busy,
 			ConfirmKey:      "bots-skill-delete-ok",
-			ConfirmLabel:    locales.CommonDelete(),
+			ConfirmLabel:    locales.CommonDelete,
 			ConfirmTone:     overlay.DialogToneDanger,
 			ConfirmDisabled: busy,
 			Body: func() {

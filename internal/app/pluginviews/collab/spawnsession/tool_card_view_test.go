@@ -363,7 +363,7 @@ func TestToolCardWorktreeModelEffortBusyRetryAndHandOff(t *testing.T) {
 					Body: func(_ ui.Element) {
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:   opts.Key + "-pick-beta",
-							Title: "Model Beta",
+							Title: func() string { return "Model Beta" },
 							OnClick: func() {
 								popOpen.Set(false)
 								if opts.OnSelect != nil {

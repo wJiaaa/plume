@@ -196,7 +196,7 @@ func (a *view) attachFileTreeContextMenu(ctxMenu *overlay.PointMenuController[fi
 func (a *view) mountFileTreeContextMenu(key string, st *TabState, ctxMenu *overlay.PointMenuController[fileTreeCtxPayload]) {
 	c := ui.Current()
 	ctxMenu.Host(key, overlay.PopoverWidthDefault, func(p fileTreeCtxPayload, closeMenu func()) {
-		add := func(id, title string, danger bool, run func()) {
+		add := func(id string, title func() string, danger bool, run func()) {
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:    id,
 				Title:  title,
@@ -208,10 +208,10 @@ func (a *view) mountFileTreeContextMenu(key string, st *TabState, ctxMenu *overl
 			})
 		}
 		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			add("new-file", locales.FilesNewFileLabel(), false, func() { a.startFilesCreate(st, p.targetDir, false) })
-			add("new-folder", locales.FilesNewFolderLabel(), false, func() { a.startFilesCreate(st, p.targetDir, true) })
+			add("new-file", locales.FilesNewFileLabel, false, func() { a.startFilesCreate(st, p.targetDir, false) })
+			add("new-folder", locales.FilesNewFolderLabel, false, func() { a.startFilesCreate(st, p.targetDir, true) })
 			if p.nodeIsDir {
-				add("search-dir", locales.FilesSearchInFolder(), false, func() {
+				add("search-dir", locales.FilesSearchInFolder, false, func() {
 					st.SearchScope = p.nodePath
 					if st.Query != "" {
 						a.runFilesSearch(st)
@@ -221,40 +221,40 @@ func (a *view) mountFileTreeContextMenu(key string, st *TabState, ctxMenu *overl
 			}
 			overlay.MenuSeparator()
 			if !p.isRoot {
-				add("rename", locales.FilesRenameLabel(), false, func() { a.startFilesRename(st, p.nodePath) })
-				add("cut", locales.FilesCutLabel(), false, func() {
+				add("rename", locales.FilesRenameLabel, false, func() { a.startFilesRename(st, p.nodePath) })
+				add("cut", locales.FilesCutLabel, false, func() {
 					a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, p.nodePath), true)
 				})
 			}
-			add("copy", locales.FilesCopyLabel(), false, func() {
+			add("copy", locales.FilesCopyLabel, false, func() {
 				a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, p.nodePath), false)
 			})
 			if len(st.Clipboard.Paths) > 0 {
-				add("paste", locales.FilesPasteLabel(), false, func() {
+				add("paste", locales.FilesPasteLabel, false, func() {
 					a.moveOrCopyFilePaths(st, st.Clipboard.Paths, p.targetDir, st.Clipboard.Cut, false)
 				})
 			}
 			if !p.isRoot {
-				add("dup", locales.FilesDuplicateLabel(), false, func() {
+				add("dup", locales.FilesDuplicateLabel, false, func() {
 					a.duplicateFilePaths(st, a.filesEffectiveSelection(st, p.nodePath))
 				})
 			}
 			overlay.MenuSeparator()
 			if !p.isRoot {
-				add("trash", locales.FilesTrashLabel(), true, func() {
+				add("trash", locales.FilesTrashLabel, true, func() {
 					a.trashFilePaths(st, a.filesEffectiveSelection(st, p.nodePath))
 				})
-				add("del-perm", locales.FilesDeletePermanentLabel(), true, func() {
+				add("del-perm", locales.FilesDeletePermanentLabel, true, func() {
 					a.requestPermanentDeleteFiles(st, a.filesEffectiveSelection(st, p.nodePath))
 				})
 				overlay.MenuSeparator()
 			}
-			add("open-default", locales.PreviewOpenDefault(), false, func() {
+			add("open-default", locales.PreviewOpenDefault, false, func() {
 				a.app.OpenLocalPath(p.nodePath)
 			})
-			add("reveal", locales.SettingsRevealInFinder(), false, func() { mygo.Shell.ShowItemInFolder(p.nodePath) })
-			add("open-term", locales.FilesOpenInTerminal(), false, func() { a.openDirInTerminalTab(p.targetDir) })
-			add("copy-path", locales.SettingsModelsCopyPath(), false, func() {
+			add("reveal", locales.SettingsRevealInFinder, false, func() { mygo.Shell.ShowItemInFolder(p.nodePath) })
+			add("open-term", locales.FilesOpenInTerminal, false, func() { a.openDirInTerminalTab(p.targetDir) })
+			add("copy-path", locales.SettingsModelsCopyPath, false, func() {
 				c.WriteClipboard(p.nodePath)
 				a.app.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
 			})

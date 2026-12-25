@@ -206,41 +206,31 @@ func BuildStewardConfirmDialog(st *stateext.HubState, onClaim func(pluginID stri
 	if st == nil {
 		return
 	}
-	r := theme.Reader()
 	sig, _ := AcquireHubSignals(st)
-	type stewardConfirmKey struct {
-		pid  string
-		lang string
-	}
 	ui.Show(func() bool { return strings.TrimSpace(sig.StewardConfirmID.Get()) != "" }, func() {
-		ui.DynamicOn(func() stewardConfirmKey {
-			return stewardConfirmKey{
-				pid:  strings.TrimSpace(sig.StewardConfirmID.Get()),
-				lang: locales.ActiveLocale(),
-			}
-		}, func(ck stewardConfirmKey) {
-			if ck.pid == "" {
+		ui.DynamicOn(func() string {
+			return strings.TrimSpace(sig.StewardConfirmID.Get())
+		}, func(pid string) {
+			if pid == "" {
 				return
 			}
-			pid := ck.pid
 			name := st.StewardConfirmName
 			if name == "" {
 				name = pid
 			}
-			msgs := locales.In(ck.lang)
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 				BackdropKey:  "market-steward-confirm-backdrop",
 				DialogKey:    "market-steward-confirm-dialog",
-				Label:        msgs.ExtStewardConfirmAria(),
+				Label:        locales.ExtStewardConfirmAria,
 				Width:        460,
 				Icon:         icons.ShieldAlert,
-				IconColor:    r.Peek().Warning,
-				Title:        msgs.ExtStewardConfirmTitle(name),
-				Detail:       msgs.ExtStewardConfirmDetail(),
+				IconColor:    func(cur theme.Palette) style.Color { return cur.Warning },
+				Title:        func() string { return locales.ExtStewardConfirmTitle(name) },
+				Detail:       locales.ExtStewardConfirmDetail,
 				CancelKey:    "market-steward-confirm-cancel",
 				CancelLabel:  locales.ExtCancel,
 				ConfirmKey:   "market-steward-confirm-ok",
-				ConfirmLabel: msgs.ExtStewardConfirmOk(),
+				ConfirmLabel: locales.ExtStewardConfirmOk,
 				ConfirmTone:  overlay.DialogToneDanger,
 				OnCancel: func() {
 					st.CloseStewardConfirm()
@@ -413,41 +403,31 @@ func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID 
 	if st == nil {
 		return
 	}
-	r := theme.Reader()
 	sig, _ := AcquireHubSignals(st)
-	type extMCPConfirmKey struct {
-		pid  string
-		lang string
-	}
 	ui.Show(func() bool { return strings.TrimSpace(sig.ExternalMCPConfirmID.Get()) != "" }, func() {
-		ui.DynamicOn(func() extMCPConfirmKey {
-			return extMCPConfirmKey{
-				pid:  strings.TrimSpace(sig.ExternalMCPConfirmID.Get()),
-				lang: locales.ActiveLocale(),
-			}
-		}, func(ck extMCPConfirmKey) {
-			if ck.pid == "" {
+		ui.DynamicOn(func() string {
+			return strings.TrimSpace(sig.ExternalMCPConfirmID.Get())
+		}, func(pid string) {
+			if pid == "" {
 				return
 			}
-			pid := ck.pid
 			name := st.ExternalMCPConfirmName
 			if name == "" {
 				name = pid
 			}
-			msgs := locales.In(ck.lang)
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 				BackdropKey:  "market-external-mcp-confirm-backdrop",
 				DialogKey:    "market-external-mcp-confirm-dialog",
-				Label:        msgs.ExtExternalMCPConfirmAria(),
+				Label:        locales.ExtExternalMCPConfirmAria,
 				Width:        460,
 				Icon:         icons.ShieldAlert,
-				IconColor:    r.Peek().Warning,
-				Title:        msgs.ExtExternalMCPConfirmTitle(name),
-				Detail:       msgs.ExtExternalMCPConfirmDetail(),
+				IconColor:    func(cur theme.Palette) style.Color { return cur.Warning },
+				Title:        func() string { return locales.ExtExternalMCPConfirmTitle(name) },
+				Detail:       locales.ExtExternalMCPConfirmDetail,
 				CancelKey:    "market-external-mcp-confirm-cancel",
 				CancelLabel:  locales.ExtCancel,
 				ConfirmKey:   "market-external-mcp-confirm-ok",
-				ConfirmLabel: msgs.ExtExternalMCPConfirmOk(),
+				ConfirmLabel: locales.ExtExternalMCPConfirmOk,
 				ConfirmTone:  overlay.DialogToneDanger,
 				OnCancel: func() {
 					st.CloseExternalMCPConfirm()
@@ -456,7 +436,7 @@ func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID 
 				OnConfirm: func() {
 					st.CloseExternalMCPConfirm()
 					if onGrant == nil {
-						st.ActionError = msgs.ExtExternalMCPErrHostUnavailable()
+						st.ActionError = locales.ExtExternalMCPErrHostUnavailable()
 						sig.SyncFromState()
 						return
 					}
@@ -466,7 +446,7 @@ func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID 
 						return
 					}
 					st.ActionError = ""
-					emitMarketNotice(onNotice, msgs.ExtExternalMCPGrantedNotice(name))
+					emitMarketNotice(onNotice, locales.ExtExternalMCPGrantedNotice(name))
 					sig.SyncFromState()
 				},
 			})

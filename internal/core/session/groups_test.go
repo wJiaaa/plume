@@ -129,3 +129,40 @@ func TestStoreSetGroupAndClearGroupPreserveProjectAndCWD(t *testing.T) {
 		t.Fatalf("s3 in other group must remain untouched: %+v", got)
 	}
 }
+
+func TestSummaryEqual(t *testing.T) {
+	base := Summary{
+		ID:              "s-1",
+		Title:           "标题",
+		PeerGrants:      []string{"peer-a", "peer-b"},
+		TitleRefresh:    &TitleRefreshState{CheckCount: 2, PendingOffer: &TitleOffer{Ordinal: 1, ProposedTitle: "新标题"}},
+		SpawnedFromMeta: &SpawnedFromInfo{SessionID: "parent-1", Name: "helper"},
+		Stop:            &TurnStop{Reason: StopReasonInterrupted, Error: "err"},
+	}
+	same := base
+	same.PeerGrants = []string{"peer-a", "peer-b"}
+	same.TitleRefresh = &TitleRefreshState{CheckCount: 2, PendingOffer: &TitleOffer{Ordinal: 1, ProposedTitle: "新标题"}}
+	same.SpawnedFromMeta = &SpawnedFromInfo{SessionID: "parent-1", Name: "helper"}
+	same.Stop = &TurnStop{Reason: StopReasonInterrupted, Error: "err"}
+	if !base.Equal(same) {
+		t.Fatal("值一致的 Summary 应判为相等")
+	}
+
+	diffGrant := same
+	diffGrant.PeerGrants = []string{"peer-a"}
+	if base.Equal(diffGrant) {
+		t.Fatal("PeerGrants 变化时应判为不等")
+	}
+
+	diffOffer := same
+	diffOffer.TitleRefresh = &TitleRefreshState{CheckCount: 2, PendingOffer: &TitleOffer{Ordinal: 1, ProposedTitle: "另一个标题"}}
+	if base.Equal(diffOffer) {
+		t.Fatal("PendingOffer 变化时应判为不等")
+	}
+
+	diffStop := same
+	diffStop.Stop = nil
+	if base.Equal(diffStop) {
+		t.Fatal("Stop 指针变化时应判为不等")
+	}
+}

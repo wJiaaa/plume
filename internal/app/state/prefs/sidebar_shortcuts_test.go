@@ -104,18 +104,6 @@ func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
 	}
 }
 
-func TestSidebarTopNavLegacyMigrationAvoidsDuplicates(t *testing.T) {
-	// 仅配置过 sidebarShortcuts 且 sidebarTopNav 为 nil 时，双区应保持互斥无重复。
-	legacy := []string{SidebarShortcutExtensions, testGalleryShortcut}
-	p := Preferences{SidebarShortcuts: &legacy}
-	if got := p.ResolvedSidebarTopNav(); !slices.Equal(got, []string{SidebarTopNavHome}) {
-		t.Fatalf("默认顶部导航应仅保留 home：got=%v", got)
-	}
-	if got := p.ResolvedSidebarShortcuts(); !slices.Equal(got, legacy) {
-		t.Fatalf("已有快捷列表配置应保持原样：got=%v", got)
-	}
-}
-
 func TestSidebarNavDeserializeTrimDedupAndNoLegacyGalleryRewrite(t *testing.T) {
 	// 1. 反序列化时清理空白、保持原序、去重与双栏互斥，且不再将裸 ID "gallery" 改写为旧内置 ID。
 	rawJSON := `{

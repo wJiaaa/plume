@@ -172,8 +172,8 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 				isGlobal := st.Scope == statediag.ScopeGlobal
 				overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 					Key:              "scripts-scope-global",
-					Title:            locales.ScriptsGlobalDefaults(),
-					Label:            locales.ScriptsScopeLabel() + " · " + locales.ScriptsGlobalDefaults(),
+					Title:            locales.ScriptsGlobalDefaults,
+					Label:            func() string { return locales.ScriptsScopeLabel() + " · " + locales.ScriptsGlobalDefaults() },
 					Icon:             ic.Global,
 					IconSize:         14,
 					Selected:         func() bool { return isGlobal },
@@ -185,14 +185,14 @@ func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals,
 				})
 				if len(host.Projects) > 0 {
 					overlay.StyleMenuSeparator(m.Separator())
-					overlay.MenuSection("scripts-scope-projects-head", locales.ScriptsProjectsGroup(), theme.Space4)
+					overlay.MenuSection("scripts-scope-projects-head", locales.ScriptsProjectsGroup, theme.Space4)
 					for _, raw := range host.Projects {
 						pr := raw
 						selected := st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID
 						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 							Key:              "scripts-scope-proj-" + pr.ID,
-							Title:            pr.Name,
-							Label:            locales.ScriptsScopeLabel() + " · " + pr.Name,
+							Title:            func() string { return pr.Name },
+							Label:            func() string { return locales.ScriptsScopeLabel() + " · " + pr.Name },
 							Icon:             ic.Project,
 							IconSize:         14,
 							Selected:         func() bool { return selected },

@@ -221,16 +221,17 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 				if len(ctx.Scripts) > 0 {
 					overlay.MenuSeparator()
 				}
-				overlay.MenuSection("env-scripts-repo-head", locales.EnvRegFromRepoFile(), theme.Space4)
+				overlay.MenuSection("env-scripts-repo-head", locales.EnvRegFromRepoFile, theme.Space4)
 				for i, raw := range ctx.ImportableScripts {
 					cand := raw
+					candName := cand.Name
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:          fmt.Sprintf("env-script-import-%d", i),
-						Title:        cand.Name,
+						Title:        func() string { return candName },
 						Icon:         ic.ScriptIcon(cand.Icon),
 						IconSize:     14,
 						TrailingIcon: ic.Import,
-						Tooltip:      locales.EnvRegImportLabel(cand.Name),
+						Tooltip:      func() string { return locales.EnvRegImportLabel(candName) },
 						OnClick: func() {
 							rt.ScriptsMenuOpen = false
 							rt.Touch()
@@ -246,7 +247,7 @@ func buildScriptsMenuPopover(ctx ProviderContext) {
 			}
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      "env-script-add",
-				Title:    locales.EnvRegAddScript(),
+				Title:    locales.EnvRegAddScript,
 				Icon:     ic.Add,
 				IconSize: 14,
 				OnClick: func() {

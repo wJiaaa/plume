@@ -85,8 +85,8 @@ func settingsBindIconMenuItem(
 ) {
 	overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 		Key:              key,
-		Title:            title,
-		Subtitle:         subtitle,
+		Title:            func() string { return title },
+		Subtitle:         func() string { return subtitle },
 		Icon:             icon,
 		IconSize:         14,
 		Selected:         func() bool { return selected },
@@ -191,20 +191,13 @@ func (st *settingsState) buildOverlays(
 		})
 	})
 
-	type delKey struct {
-		target *settingsRoleSpec
-		loc    string
-	}
-	delMemo := ui.NewMemo(func() delKey {
+	delMemo := ui.NewMemo(func() *settingsRoleSpec {
 		_ = st.overlaySig.Get()
-		if st.deleteTarget == nil {
-			return delKey{}
-		}
-		return delKey{target: st.deleteTarget, loc: st.localeTag()}
+		return st.deleteTarget
 	})
-	ui.DynamicOn(delMemo.Get, func(k delKey) {
-		if k.target != nil {
-			st.buildDeleteConfirmDialog(settingsTextFor(locales.In(k.loc)), k.target)
+	ui.DynamicOn(delMemo.Get, func(target *settingsRoleSpec) {
+		if target != nil {
+			st.buildDeleteConfirmDialog(target)
 		}
 	})
 }
@@ -552,17 +545,18 @@ func (st *settingsState) buildAvatarPickerPopover(
 	})
 }
 
-func (st *settingsState) buildDeleteConfirmDialog(sm settingsTextSet, target *settingsRoleSpec) {
+func (st *settingsState) buildDeleteConfirmDialog(target *settingsRoleSpec) {
 	name := target.Name
+	readSM := func() settingsTextSet { return settingsTextFor(locales.In(st.localeTag())) }
 	overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 		BackdropKey:  "subagents-del-backdrop",
 		DialogKey:    "subagents-del-confirm",
-		Title:        fmt.Sprintf(sm.removeConfirm, name),
-		Detail:       sm.removeDetail,
+		Title:        func() string { return fmt.Sprintf(readSM().removeConfirm, name) },
+		Detail:       func() string { return readSM().removeDetail },
 		CancelKey:    "subagents-del-cancel",
-		CancelLabel:  func() string { return sm.cancel },
+		CancelLabel:  func() string { return readSM().cancel },
 		ConfirmKey:   "subagents-del-ok",
-		ConfirmLabel: sm.moveToTrash,
+		ConfirmLabel: func() string { return readSM().moveToTrash },
 		ConfirmTone:  overlay.DialogToneDanger,
 		OnCancel: func() {
 			st.clearDeleteTarget()
@@ -577,7 +571,7 @@ func (st *settingsState) buildDeleteConfirmDialog(sm settingsTextSet, target *se
 			}
 			st.clearDeleteTarget()
 			st.bumpOverlay()
-			st.deleteRole(name, delScope, delCWD, fromEditor, sm)
+			st.deleteRole(name, delScope, delCWD, fromEditor, readSM())
 		},
 	})
 }

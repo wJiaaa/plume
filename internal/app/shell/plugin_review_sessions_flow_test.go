@@ -23,7 +23,6 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
-	"plume/internal/infra/locales"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
@@ -363,7 +362,7 @@ func TestSessionsSendMessageReceiptLiveUpdateJumpAndIsolation(t *testing.T) {
 	tt := ui.NewTester(func() {
 		theme.Bind(palSig)
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-			h.app.extUI.BuildToolCard(locales.In("zh-Hans"), stateplugins.ToolCardReq{
+			h.app.extUI.BuildToolCard(stateplugins.ToolCardReq{
 				SessionID: peerA.ID,
 				CallID:    "call-send-peer-1",
 				ToolName:  "plume.sessions/send_message",

@@ -558,7 +558,7 @@ func (a *view) buildSidebarShortcutContextMenu() {
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key: "sc-ctx-customize", Icon: icons.Sliders, Title: m.SidebarNavCustomize(),
+						Key: "sc-ctx-customize", Icon: icons.Sliders, Title: m.SidebarNavCustomize,
 						OnClick: func() {
 							top := isTopSlot
 							closeMenu()
@@ -567,9 +567,9 @@ func (a *view) buildSidebarShortcutContextMenu() {
 					})
 					if targetItem != nil && !targetItem.Locked {
 						targetID := targetItem.ID
-						otherSlot, moveTitle := state.RailNavSlotTopBar, m.SidebarNavMoveTop()
+						otherSlot, moveTitle := state.RailNavSlotTopBar, m.SidebarNavMoveTop
 						if isTopSlot {
-							otherSlot, moveTitle = state.RailNavSlotShortcutList, m.SidebarNavMoveList()
+							otherSlot, moveTitle = state.RailNavSlotShortcutList, m.SidebarNavMoveList
 						}
 						if targetItem.NavPlacement.AllowsSlot(otherSlot) {
 							overlay.MenuItem(overlay.MenuItemSpec{
@@ -581,9 +581,9 @@ func (a *view) buildSidebarShortcutContextMenu() {
 							})
 						}
 						overlay.MenuSeparator()
-						removeTitle := m.SidebarNavRemoveList()
+						removeTitle := m.SidebarNavRemoveList
 						if isTopSlot {
-							removeTitle = m.SidebarNavRemoveTop()
+							removeTitle = m.SidebarNavRemoveTop
 						}
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key: "sc-ctx-remove", Icon: icons.Close, Title: removeTitle, Danger: true,

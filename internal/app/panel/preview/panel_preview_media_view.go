@@ -353,14 +353,12 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 }
 
 func (a *view) buildMediaFallbackPane(tabID int, st *TabState, ic *ui.SVG) {
-	ui.DynamicOn(ui.Current().Locale, func(loc string) {
-		kit.PanelPlaceholder(kit.PlaceholderSpec{
-			Key:      fmt.Sprintf("prev-media-fb-%d", tabID),
-			Icon:     ic,
-			Title:    func() string { return filepath.Base(st.Path) },
-			Subtitle: func() string { return locales.In(loc).PreviewMediaUnsupported() },
-			Actions:  func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tabID), st.Path, false, nil) },
-		})
+	kit.PanelPlaceholder(kit.PlaceholderSpec{
+		Key:      fmt.Sprintf("prev-media-fb-%d", tabID),
+		Icon:     ic,
+		Title:    func() string { return filepath.Base(st.Path) },
+		Subtitle: locales.PreviewMediaUnsupported,
+		Actions:  func() { a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-mf-%d", tabID), st.Path, false, nil) },
 	})
 }
 

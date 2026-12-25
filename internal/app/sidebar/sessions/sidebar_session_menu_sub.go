@@ -65,12 +65,10 @@ func (a *view) buildProjectSortMenu() {
 			Label:     locales.ProjectSortMenuLabel,
 			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
-				c := ui.Current()
 				type sortBodyKey struct {
 					mode         string
 					allCollapsed bool
 					projCount    int
-					locale       string
 				}
 				ui.DynamicOn(func() sortBodyKey {
 					_ = a.app.Signals.Watch(kit.DomainSidebar)
@@ -86,18 +84,17 @@ func (a *view) buildProjectSortMenu() {
 						mode:         a.app.Prefs.ResolvedProjectSortMode(),
 						allCollapsed: allCollapsed,
 						projCount:    len(a.app.Projects),
-						locale:       c.Locale(),
 					}
 				}, func(sk sortBodyKey) {
-					curM := locales.In(sk.locale)
-					overlay.MenuSection("psort-label", curM.ProjectSortBy(), 4)
+					overlay.MenuSection("psort-label", locales.ProjectSortBy, 4)
 					sortOpts := []struct {
-						mode, label string
-						icon        *ui.SVG
+						mode  string
+						label func() string
+						icon  *ui.SVG
 					}{
-						{"manual", curM.ProjectSortManual(), icons.GripVertical},
-						{"updated", curM.ProjectSortUpdated(), icons.Clock},
-						{"created", curM.ProjectSortCreated(), icons.CalendarPlus},
+						{"manual", locales.ProjectSortManual, icons.GripVertical},
+						{"updated", locales.ProjectSortUpdated, icons.Clock},
+						{"created", locales.ProjectSortCreated, icons.CalendarPlus},
 					}
 					for _, opt := range sortOpts {
 						mode := opt.mode
@@ -119,12 +116,12 @@ func (a *view) buildProjectSortMenu() {
 						overlay.MenuSeparator()
 						foldKey := "psort-collapse-all"
 						foldIcon := icons.ChevronsDownUp
-						foldTitle := curM.ProjectCollapseAll()
+						foldTitle := locales.ProjectCollapseAll
 						nextCollapsed := true
 						if sk.allCollapsed {
 							foldKey = "psort-expand-all"
 							foldIcon = icons.ChevronsUpDown
-							foldTitle = curM.ProjectExpandAll()
+							foldTitle = locales.ProjectExpandAll
 							nextCollapsed = false
 						}
 						overlay.MenuItem(overlay.MenuItemSpec{
@@ -155,7 +152,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 		Key:      "smenu-grp-back",
 		Icon:     icons.ChevronLeft,
 		IconSize: 13,
-		Title:    m.CommonBack(),
+		Title:    m.CommonBack,
 		OnClick: func() {
 			menu.Mode = ""
 			a.app.Signals.Notify(kit.DomainOverlays)
@@ -169,15 +166,15 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 		for _, grp := range a.app.SessionList.Groups.Items {
 			g := grp
 			isCurrent := summary.GroupID == g.ID
-			trailing := ""
+			var trailing func() string
 			if isCurrent {
-				trailing = m.SessionMenuCurrentGroup()
+				trailing = m.SessionMenuCurrentGroup
 			}
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:          "smenu-grp-" + g.ID,
 				Icon:         icons.Layers,
 				IconSize:     13,
-				Title:        g.Name,
+				Title:        func() string { return g.Name },
 				TrailingText: trailing,
 				Disabled:     isCurrent,
 				OnClick: func() {
@@ -198,7 +195,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 			Key:      "smenu-grp-remove",
 			Icon:     icons.FolderInput,
 			IconSize: 13,
-			Title:    m.SessionMenuRemoveFrom(removeName),
+			Title:    func() string { return m.SessionMenuRemoveFrom(removeName) },
 			OnClick: func() {
 				closeMenu()
 				a.moveSessionToGroup(summary.ID, "")
@@ -211,7 +208,7 @@ func (a *view) buildSessionMenuGroupsPage(menu *state.SessionMenuState, summary 
 		Key:      "smenu-grp-new",
 		Icon:     icons.Plus,
 		IconSize: 13,
-		Title:    m.SessionMenuNewGroup(),
+		Title:    m.SessionMenuNewGroup,
 		OnClick: func() {
 			closeMenu()
 			a.openGroupCreateDialog(summary.ID)
@@ -232,7 +229,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		Key:      "smenu-proj-back",
 		Icon:     icons.FolderInput,
 		IconSize: 13,
-		Title:    locales.CommonBack(),
+		Title:    locales.CommonBack,
 		OnClick: func() {
 			menu.Mode = ""
 			a.app.Signals.Notify(kit.DomainOverlays)
@@ -243,15 +240,15 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 	for _, proj := range a.app.Projects {
 		prj := proj
 		isCurrent := summary.ProjectID == prj.ID
-		trailing := ""
+		var trailing func() string
 		if isCurrent {
-			trailing = locales.SessionMenuCurrentProject()
+			trailing = locales.SessionMenuCurrentProject
 		}
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:          "smenu-proj-" + prj.ID,
 			Icon:         icons.Folder,
 			IconSize:     13,
-			Title:        prj.Name,
+			Title:        func() string { return prj.Name },
 			TrailingText: trailing,
 			Disabled:     isRunning || isCurrent,
 			OnClick: func() {
@@ -273,7 +270,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 			Key:      "smenu-proj-remove",
 			Icon:     icons.FolderInput,
 			IconSize: 13,
-			Title:    locales.SessionMenuRemoveFrom(removeName),
+			Title:    func() string { return locales.SessionMenuRemoveFrom(removeName) },
 			Disabled: isRunning,
 			OnClick: func() {
 				closeMenu()
@@ -295,13 +292,13 @@ func (a *view) renderSidebarPluginMenuItems(keyPrefix string, items []stateplugi
 		if key == "" {
 			key = fmt.Sprintf("%d", idx)
 		}
-		onClick := item.OnClick
+		title, trailing, onClick := item.Title, item.TrailingText, item.OnClick
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:          keyPrefix + "-" + key,
 			Icon:         item.Icon,
 			IconSize:     13,
-			Title:        item.Title,
-			TrailingText: item.TrailingText,
+			Title:        func() string { return title },
+			TrailingText: func() string { return trailing },
 			Disabled:     item.Disabled,
 			Danger:       item.Danger,
 			OnClick: func() {
@@ -350,7 +347,7 @@ func (a *view) buildSessionOpenInSubmenu(
 				Key:      "smenu-open-window",
 				Icon:     icons.ExternalLink,
 				IconSize: 13,
-				Title:    locales.SessionMenuNewWindow(),
+				Title:    locales.SessionMenuNewWindow,
 				OnClick: func() {
 					a.app.CloseSessionMenu()
 					a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
@@ -364,7 +361,7 @@ func (a *view) buildSessionOpenInSubmenu(
 					Key:      "smenu-open-split",
 					Icon:     icons.Columns,
 					IconSize: 13,
-					Title:    locales.SplitMenuOpenIn(),
+					Title:    locales.SplitMenuOpenIn,
 					OnClick: func() {
 						a.app.CloseSessionMenu()
 						a.app.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)

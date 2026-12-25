@@ -476,7 +476,7 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 		adapter.BuildNativeSlotOverlays()
 		return true
 	case pluginapi.UISlotToolCard:
-		adapter.BuildToolCard(locales.Messages{}, stateplugins.ToolCardReq{
+		adapter.BuildToolCard(stateplugins.ToolCardReq{
 			SessionID: "sess-1", CallID: "call-1", ToolName: "matrix_tool", Width: 500, BuildFallback: fallback,
 		})
 		return true
@@ -489,7 +489,7 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 			SessionID: "sess-1", BlockID: "blk-1", Language: "matrixlang", Code: "graph TD; A-->B", Width: 500, BuildFallback: fallback,
 		})
 	case pluginapi.UISlotAgentDelivery:
-		adapter.BuildDeliveryRow(locales.Messages{}, stateplugins.DeliveryRowReq{
+		adapter.BuildDeliveryRow(stateplugins.DeliveryRowReq{
 			SessionID: "sess-1", MessageSeq: 7, Width: 500,
 		})
 		return true

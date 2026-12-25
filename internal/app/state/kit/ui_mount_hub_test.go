@@ -274,7 +274,7 @@ func TestReadOnlyEditorContextMenuActionsAndStyle(t *testing.T) {
 			overlay.MenuSeparator()
 			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:   "test-extra",
-				Title: m.SettingsRevealInFinder(),
+				Title: m.SettingsRevealInFinder,
 				OnClick: func() {
 					closeMenu()
 					extraClicked = true

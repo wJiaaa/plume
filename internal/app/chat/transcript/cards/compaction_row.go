@@ -120,7 +120,7 @@ func isLiveCompactionStatus(status string) bool {
 // BuildCompactionRow 根据自动/手动与当前阶段渲染压缩状态行：
 // - 手动 /compact 渲染用户气泡 + 下方进度/结果行；
 // - 自动压缩进行中/等重试/本地降级/失败渲染紧凑状态行，压完（done）转为分隔线。
-func BuildCompactionRow(m locales.Messages, key string, run *session.CompactionRun, reduced bool) {
+func BuildCompactionRow(key string, run *session.CompactionRun, reduced bool) {
 	if run == nil {
 		return
 	}
@@ -141,15 +141,15 @@ func BuildCompactionRow(m locales.Messages, key string, run *session.CompactionR
 					ui.Text(cmdText).Style(s.FontSize(13.5), s.TextColor(palInk(pal))).Selectable()
 				})
 			})
-			buildCompactionStatusOrDivider(pal, m, key, run, reduced)
+			buildCompactionStatusOrDivider(pal, key, run, reduced)
 		})
 		return
 	}
-	buildCompactionStatusOrDivider(pal, m, key, run, reduced)
+	buildCompactionStatusOrDivider(pal, key, run, reduced)
 }
 
-func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], m locales.Messages, key string, run *session.CompactionRun, reduced bool) {
-	readMsgs := localeMsgsReader(ui.Current(), m)
+func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], key string, run *session.CompactionRun, reduced bool) {
+	readMsgs := localeMsgsReader(ui.Current(), locales.Messages{})
 	status := strings.ToLower(strings.TrimSpace(run.Status))
 	detail := strings.TrimSpace(run.Note)
 	if run.Manual {
@@ -174,16 +174,13 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], m locales.Mess
 			ui.Text(textFn).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)).Tooltip(textFn)
 		})
 	case "cancelled", "canceled":
-		cur := pal.Peek()
 		display.DividerRow(display.DividerRowSpec{
 			Key:    key,
 			Icon:   icons.Minimize2,
 			Text:   func() string { return readMsgs().CompactCancelled() },
 			Detail: detail,
-			Color:  cur.InkFaint,
 		})
 	default:
-		cur := pal.Peek()
 		textFn := func() string {
 			curM := readMsgs()
 			if run.Via == "fallback" || run.Via == "dropped" {
@@ -196,7 +193,6 @@ func buildCompactionStatusOrDivider(pal ui.Reader[theme.Palette], m locales.Mess
 			Icon:   icons.Minimize2,
 			Text:   textFn,
 			Detail: detail,
-			Color:  cur.InkFaint,
 		})
 	}
 }

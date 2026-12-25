@@ -48,17 +48,9 @@ func (b *DesktopBridge) shouldHideMainWindow() bool {
 func (b *DesktopBridge) toggleMainWindow(showMain func()) {
 	if b.shouldHideMainWindow() {
 		b.window.Hide()
-		b.refreshTrayMenu()
 		return
 	}
 	showMain()
-	b.refreshTrayMenu()
-}
-
-func (b *DesktopBridge) refreshTrayMenu() {
-	if b != nil && b.appHost != nil && b.appHost.RefreshTray != nil {
-		b.appHost.RefreshTray()
-	}
 }
 
 // trayWindowActionLabel 根据主窗当前是否处于可隐藏态返回动态托盘文案（隐藏/显示 Plume）。
@@ -88,13 +80,12 @@ func (b *DesktopBridge) setupTray(showMain func()) {
 	}
 	b.tray = tray
 	// 按 MyGo Tray.OnClick 契约，托盘已挂 Menu 时不注册 OnClick（避免 Linux 降级为双击超时或 macOS 无效注册）。
-	if b.appHost != nil {
-		b.appHost.RefreshTray = func() {
-			if b.tray != nil {
-				b.tray.SetMenu(b.buildTrayMenu(showMain))
-			}
+	// 统一通过 OnMenuWillOpen 在弹出菜单前一刻按需重建最新窗口显隐、最近会话与开机自启状态。
+	b.offMenuWillOpen = tray.OnMenuWillOpen(func() {
+		if b.tray != nil {
+			b.tray.SetMenu(b.buildTrayMenu(showMain))
 		}
-	}
+	})
 }
 
 func (b *DesktopBridge) buildTrayMenu(showMain func()) *mygo.Menu {
@@ -115,6 +106,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 	var recentItems []*mygo.MenuItem
 	if len(recent) == 0 {
 		recentItems = []*mygo.MenuItem{{
+			ID:       "tray.recent.empty",
 			Label:    m.TrayNoSessions(),
 			Disabled: true,
 		}}
@@ -129,6 +121,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 				title = string(r[:32]) + "…"
 			}
 			recentItems = append(recentItems, &mygo.MenuItem{
+				ID:    "tray.recent." + sid,
 				Label: title,
 				Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 					showMain()
@@ -151,6 +144,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{
+			ID:    "tray.toggle-window",
 			Label: trayWindowActionLabel(m, b.shouldHideMainWindow()),
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				b.toggleMainWindow(showMain)
@@ -158,6 +152,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 		},
 		mygo.Separator(),
 		{
+			ID:          "tray.new-chat",
 			Label:       m.MenuNewChat(),
 			Accelerator: "CmdOrCtrl+N",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
@@ -168,11 +163,13 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			},
 		},
 		{
+			ID:      "tray.recent",
 			Label:   m.TrayRecentSessions(),
 			Type:    mygo.MenuItemSubmenu,
 			Submenu: recentItems,
 		},
 		{
+			ID:          "tray.command-palette",
 			Label:       m.MenuCommandPalette(),
 			Accelerator: "CmdOrCtrl+K",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
@@ -199,6 +196,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			},
 		},
 		{
+			ID:          "tray.settings",
 			Label:       m.MenuSettings(),
 			Accelerator: "CmdOrCtrl+,",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
@@ -212,6 +210,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 			},
 		},
 		{
+			ID:    "tray.check-updates",
 			Label: m.TrayCheckUpdates(),
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
 				showMain()
@@ -225,6 +224,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 		},
 		mygo.Separator(),
 		{
+			ID:      "tray.launch-at-login",
 			Label:   m.TrayLaunchAtLogin(),
 			Type:    mygo.MenuItemCheckbox,
 			Checked: callBool(host.IsOpenAtLogin),
@@ -235,6 +235,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 		},
 		mygo.Separator(),
 		{
+			ID:    "tray.quit",
 			Label: m.TrayQuitApp(),
 			Role:  mygo.RoleQuit,
 		},

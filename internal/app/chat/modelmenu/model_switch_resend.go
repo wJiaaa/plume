@@ -87,29 +87,21 @@ func (a *view) buildModelSwitchConfirmDialogFor(win *state.WindowScope) {
 	ovSig := win.OverlaySignals()
 	win.WatchOverlaysDomainBridge()
 
-	c := ui.Current()
-	type confirmKey struct {
-		st  *state.ModelSwitchConfirmState
-		loc string
-	}
-	ui.DynamicOn(func() confirmKey {
-		return confirmKey{st: ovSig.ModelSwitchConfirm.Get(), loc: c.Locale()}
-	}, func(k confirmKey) {
-		st := k.st
+	ui.DynamicOn(ovSig.ModelSwitchConfirm.Get, func(st *state.ModelSwitchConfirmState) {
 		if st == nil {
 			return
 		}
-		m := locales.In(k.loc)
+		modelName := st.ModelName
 		kit.ConfirmDialog(kit.ConfirmDialogSpec{
 			BackdropKey:  "mswitch-backdrop",
 			DialogKey:    "mswitch-dialog",
 			Width:        400,
 			EstHeight:    176,
-			Title:        m.ModelSwitchResendTitle(),
-			Detail:       m.ModelSwitchResendDetail(st.ModelName),
+			Title:        locales.ModelSwitchResendTitle,
+			Detail:       func() string { return locales.ModelSwitchResendDetail(modelName) },
 			CancelKey:    "mswitch-cancel",
 			ConfirmKey:   "mswitch-confirm",
-			ConfirmLabel: m.ModelSwitchResendConfirm(),
+			ConfirmLabel: locales.ModelSwitchResendConfirm,
 			ConfirmTone:  kit.DialogTonePrimary,
 			OnCancel: func() {
 				win.Confirms.ModelSwitch = nil

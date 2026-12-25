@@ -41,17 +41,17 @@ type ModalDialogSpec struct {
 type ConfirmDialogSpec struct {
 	BackdropKey       string
 	DialogKey         string
-	Label             string
+	Label             func() string // 可选无障碍标签读取器（nil 或空串时回退 Title）
 	Width             float32
 	MinWidth          float32
 	EstHeight         float32
 	BlockClose        func() bool // 可选阻断关闭回调（nil 默认 false）
 	Icon              *ui.SVG
 	IconSize          float32
-	IconColor         s.Color
-	Title             string
+	IconColor         func(theme.Palette) s.Color // 可选图标配色映射（nil 默认 cur.Danger）
+	Title             func() string
 	TitleSize         float32
-	Detail            string
+	Detail            func() string
 	DetailSize        float32
 	DetailLH          float32
 	Body              func()
@@ -59,11 +59,11 @@ type ConfirmDialogSpec struct {
 	CancelLabel       func() string // 可选取消按钮文案读取器（nil 或返回空串时默认 "Cancel"）
 	CancelDisabled    bool
 	AlternateKey      string // 可选次确认按钮（如「只撤回对话」与「连文件一起撤回」并列）
-	AlternateLabel    string
+	AlternateLabel    func() string
 	AlternateTone     DialogActionTone
 	AlternateDisabled bool
 	ConfirmKey        string
-	ConfirmLabel      string
+	ConfirmLabel      func() string
 	ConfirmTone       DialogActionTone
 	ConfirmDisabled   bool
 	OnCancel          func()
@@ -187,9 +187,17 @@ func ModalDialog(spec ModalDialogSpec) {
 
 // ConfirmDialog 渲染标准确认弹窗，取消按钮居左、确认按钮固定居右。
 func ConfirmDialog(spec ConfirmDialogSpec) {
-	label := spec.Label
-	if label == "" {
-		label = spec.Title
+	titleFn := spec.Title
+	if titleFn == nil {
+		titleFn = func() string { return "" }
+	}
+	labelFn := func() string {
+		if spec.Label != nil {
+			if v := spec.Label(); v != "" {
+				return v
+			}
+		}
+		return titleFn()
 	}
 	titleSize := spec.TitleSize
 	if titleSize <= 0 {
@@ -219,7 +227,7 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	ModalDialog(ModalDialogSpec{
 		BackdropKey: spec.BackdropKey,
 		DialogKey:   spec.DialogKey,
-		Label:       func() string { return label },
+		Label:       labelFn,
 		Width:       spec.Width,
 		MinWidth:    spec.MinWidth,
 		EstHeight:   spec.EstHeight,
@@ -236,8 +244,10 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 						iconSize = 18
 					}
 					iconColorFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
-						if spec.IconColor.IsSet() && spec.IconColor.A > 0 {
-							return spec.IconColor
+						if spec.IconColor != nil {
+							if c := spec.IconColor(cur); c.IsSet() && c.A > 0 {
+								return c
+							}
 						}
 						return cur.Danger
 					})
@@ -247,13 +257,15 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 					}
 					ui.Row().Style(s.Width(s.Fill), s.Gap(rowGap), s.Align(s.Center)).Children(func() {
 						ui.Icon(spec.Icon).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(iconColorFn), s.NoShrink(true))
-						ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+						ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
 					})
 				} else {
-					ui.Text(spec.Title).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+					ui.Text(titleFn).Style(s.FontSize(titleSize), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
 				}
-				if spec.Detail != "" {
-					ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(mutedCol))
+				if spec.Detail != nil {
+					ui.Show(func() bool { return spec.Detail() != "" }, func() {
+						ui.Text(spec.Detail).Style(s.FontSize(detailSize), s.LineHeight(detailLH), s.TextColor(mutedCol))
+					})
 				}
 				if spec.Body != nil {
 					spec.Body()
@@ -268,7 +280,7 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 					Disabled: func() bool { return spec.CancelDisabled },
 					OnClick:  spec.OnCancel,
 				})
-				if spec.AlternateLabel != "" {
+				if spec.AlternateLabel != nil {
 					DialogActionButton(spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
 				}
 				DialogActionButton(spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, spec.ConfirmDisabled, spec.OnConfirm)

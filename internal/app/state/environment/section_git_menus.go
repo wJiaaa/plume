@@ -158,8 +158,8 @@ func buildBranchPopover(m locales.Messages, st *State, host Host) {
 						targetNew := sanitizedNew
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:           "env-branch-create-" + targetNew,
-							Title:         m.EnvGitCreateBranch(targetNew),
-							Tooltip:       targetNew,
+							Title:         func() string { return m.EnvGitCreateBranch(targetNew) },
+							Tooltip:       func() string { return targetNew },
 							Icon:          icons.Plus,
 							IconSize:      branchMenuIconSize,
 							IconSlotWidth: -1,
@@ -219,15 +219,15 @@ func renderEnvBranchItem(host Host, cwd, keyPrefix, name string, isCurrent bool,
 	}
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:           keyPrefix + name,
-		Title:         name,
-		Tooltip:       name,
+		Title:         func() string { return target },
+		Tooltip:       func() string { return target },
 		Icon:          icons.GitBranch,
 		IconSize:      branchMenuIconSize,
 		IconSlotWidth: -1,
 		TitleSize:     theme.FontSmall,
 		Monospace:     true,
 		Selected:      func() bool { return isCurrent },
-		TrailingText:  syncText,
+		TrailingText:  func() string { return syncText },
 		TrailingSize:  branchMenuIconSize,
 		OnClick: func() {
 			closeMenu()
@@ -277,11 +277,11 @@ func buildGitActionsPopover(m locales.Messages, st *State, host Host) {
 				it := item
 				btn := overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "env-git-act-" + it.ID,
-					Title:    it.Label,
+					Title:    func() string { return it.Label },
 					Icon:     gitActionSVG(it.Icon),
 					IconSize: gitMenuIconSize,
 					Disabled: it.Disabled,
-					Tooltip:  it.DisabledReason,
+					Tooltip:  func() string { return it.DisabledReason },
 					OnClick: func() {
 						st.GitActionsMenu = false
 						st.Touch()

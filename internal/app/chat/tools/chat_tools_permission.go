@@ -232,22 +232,20 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 							}).Style(s.FontSize(12), s.LineHeight(1.4), s.TextColor(muted), s.Grow(1), s.MinWidth(0))
 						})
 					}
-					ui.DynamicOn(c.Locale, func(loc string) {
-						m := locales.In(loc)
-						for _, opt := range opts {
-							mode := opt
-							overlay.MenuItem(overlay.MenuItemSpec{
-								Key: "perm-opt-" + string(mode), Icon: permissionMenuIcon(mode), IconSize: 14, IconSlotWidth: -1,
-								Title: PermissionModeLabelFor(m, mode), Subtitle: permissionModeDescFor(m, mode),
-								MultilineSubtitle: true, TitleSize: 13.5, ReserveCheckSlot: true, Danger: mode == agent.PermissionBypass,
-								Selected: func() bool { return mode == selectedSessionMode },
-								OnClick: func() {
-									closeMenu()
-									a.requestSessionPermissionChangeFor(win, ps.PaneID, sid, mode)
-								},
-							})
-						}
-					})
+					for _, opt := range opts {
+						mode := opt
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key: "perm-opt-" + string(mode), Icon: permissionMenuIcon(mode), IconSize: 14, IconSlotWidth: -1,
+							Title:             func() string { return PermissionModeLabelFor(locales.In(c.Locale()), mode) },
+							Subtitle:          func() string { return permissionModeDescFor(locales.In(c.Locale()), mode) },
+							MultilineSubtitle: true, TitleSize: 13.5, ReserveCheckSlot: true, Danger: mode == agent.PermissionBypass,
+							Selected: func() bool { return mode == selectedSessionMode },
+							OnClick: func() {
+								closeMenu()
+								a.requestSessionPermissionChangeFor(win, ps.PaneID, sid, mode)
+							},
+						})
+					}
 					if len(warnings) > 0 {
 						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 10, 4, 10), s.Gap(2), s.BorderWidth(1, 0, 0, 0), s.BorderColor(palLineSoft(pal))).Children(func() {
 							ui.Text(warnings[0]).Style(s.FontSize(11.5), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))

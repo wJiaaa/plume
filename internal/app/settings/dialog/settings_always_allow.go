@@ -332,16 +332,17 @@ func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 	})
 	ui.Show(func() bool { return dlg.open.Get() && dlg.confirm.Get() && count() > 0 }, func() {
 		ui.DynamicOn(ss.AlwaysAllowRev.Get, func(uint64) {
+			countNow := len(a.alwaysAllowGrants())
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 				BackdropKey:  "always-allow-clear-backdrop",
 				DialogKey:    "always-allow-clear-confirm",
 				Icon:         icons.Lock,
-				Title:        m.SettingsAlwaysAllowClearTitle(len(a.alwaysAllowGrants())),
-				Detail:       m.SettingsAlwaysAllowClearDetail(),
+				Title:        func() string { return m.SettingsAlwaysAllowClearTitle(countNow) },
+				Detail:       m.SettingsAlwaysAllowClearDetail,
 				CancelKey:    "always-allow-clear-cancel",
 				CancelLabel:  m.CommonCancel,
 				ConfirmKey:   "always-allow-clear-ok",
-				ConfirmLabel: m.SettingsAlwaysAllowClear(),
+				ConfirmLabel: m.SettingsAlwaysAllowClear,
 				ConfirmTone:  overlay.DialogToneDanger,
 				OnCancel:     func() { dlg.confirm.Set(false) },
 				OnConfirm: func() {

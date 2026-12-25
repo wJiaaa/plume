@@ -11,6 +11,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
+	"slices"
 	"strings"
 	"time"
 )
@@ -511,6 +512,21 @@ type TranscriptItem struct {
 	Compaction        *session.CompactionRun
 	FromModel         string
 	ToModel           string
+}
+
+// Equal 按值比较两条对话流渲染项，供 MyGo beta.16+ 的 ui.List/ui.For 直接判等，避免退化为 reflect.DeepEqual。
+func (a TranscriptItem) Equal(b TranscriptItem) bool {
+	return a.Kind == b.Kind && a.Key == b.Key && a.TopGap == b.TopGap &&
+		a.Turn == b.Turn && a.RoundIdx == b.RoundIdx &&
+		a.WindowHiddenCount == b.WindowHiddenCount && a.WindowStepCount == b.WindowStepCount &&
+		a.Msg == b.Msg && a.ReplyDoc == b.ReplyDoc && a.ReplyChunkIdx == b.ReplyChunkIdx &&
+		a.IsLastUser == b.IsLastUser && a.ShowTimeSep == b.ShowTimeSep && a.GroupKey == b.GroupKey &&
+		a.IsTurnTail == b.IsTurnTail && a.IsLastRound == b.IsLastRound && a.UserSeq == b.UserSeq &&
+		a.TurnStats == b.TurnStats && a.ThinkingLive == b.ThinkingLive && a.HasTail == b.HasTail &&
+		a.LastReplyMsg == b.LastReplyMsg && a.SessionActive == b.SessionActive &&
+		a.Compaction == b.Compaction && a.FromModel == b.FromModel && a.ToModel == b.ToModel &&
+		slices.Equal(a.GroupMembers, b.GroupMembers) &&
+		slices.Equal(a.TurnMessages, b.TurnMessages)
 }
 
 type ModelSwitchConfirmState struct {

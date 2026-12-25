@@ -20,7 +20,6 @@ import (
 	"plume/internal/plugin/builtin/documents"
 	"plume/internal/ui/molecules/docgrid"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 type docPreviewRuntimeState struct {
@@ -274,46 +273,38 @@ func (a *view) loadMemoryDocumentPreview(tabID int, st *TabState, sessionID stri
 }
 
 func (a *view) buildDocumentPreviewPane(tabID int, st *TabState) {
-	c, pal := ui.Current(), theme.Reader()
 	rt := st.Doc
 	if rt == nil || rt.Preview == nil {
-		// 文档预览各占位/表格的文案经组件转进子体，无法被认领：以语言为键只重建对应这块。
-		ui.DynamicOn(c.Locale, func(loc string) {
-			kit.PanelPlaceholder(kit.PlaceholderSpec{
-				Key:       fmt.Sprintf("prev-doc-empty-%d", tabID),
-				Icon:      icons.FileText,
-				IconSize:  24,
-				IconColor: pal.Peek().InkFaint,
-				Title:     func() string { return locales.In(loc).PreviewOpenFailedTitle() },
-				Subtitle:  func() string { return st.ErrText },
-			})
+		kit.PanelPlaceholder(kit.PlaceholderSpec{
+			Key:      fmt.Sprintf("prev-doc-empty-%d", tabID),
+			Icon:     icons.FileText,
+			IconSize: 24,
+			Title:    locales.PreviewOpenFailedTitle,
+			Subtitle: func() string { return st.ErrText },
 		})
 		return
 	}
 
 	if rt.Preview.Kind == documents.KindGrid {
-		ui.DynamicOn(c.Locale, func(loc string) {
-			m := locales.In(loc)
-			badge := m.DocPrevReadOnlyBadge()
-			if st.DocMemoryID != "" {
-				badge = m.DocPrevMemoryBadge()
-			}
-			docgrid.Build(&rt.GridState, docgrid.Spec{
-				Key:             fmt.Sprintf("prev-doc-grid-%d-%d", tabID, st.ContentGen),
-				Tables:          rt.GridData,
-				TotalTables:     rt.Preview.TotalTables,
-				TruncatedTables: rt.Preview.TruncatedTables,
-				Reduced:         a.app.ReduceMotion(),
-				Labels: docgrid.Labels{
-					EmptyNoTables:  m.DocPrevNoTables(),
-					EmptyTable:     m.DocPrevEmptyTable(),
-					RowCountText:   m.DocPrevRowCount,
-					RowPartialText: m.DocPrevRowCountPartial,
-					ColTruncText:   m.DocPrevColTruncated,
-					TableTruncText: m.DocPrevTableTruncated,
-					ReadOnlyBadge:  badge,
-				},
-			})
+		badgeFn := locales.DocPrevReadOnlyBadge
+		if st.DocMemoryID != "" {
+			badgeFn = locales.DocPrevMemoryBadge
+		}
+		docgrid.Build(&rt.GridState, docgrid.Spec{
+			Key:             fmt.Sprintf("prev-doc-grid-%d-%d", tabID, st.ContentGen),
+			Tables:          rt.GridData,
+			TotalTables:     rt.Preview.TotalTables,
+			TruncatedTables: rt.Preview.TruncatedTables,
+			Reduced:         a.app.ReduceMotion(),
+			Labels: docgrid.Labels{
+				EmptyNoTables:  locales.DocPrevNoTables,
+				EmptyTable:     locales.DocPrevEmptyTable,
+				RowCountText:   locales.DocPrevRowCount,
+				RowPartialText: locales.DocPrevRowCountPartial,
+				ColTruncText:   locales.DocPrevColTruncated,
+				TableTruncText: locales.DocPrevTableTruncated,
+				ReadOnlyBadge:  badgeFn,
+			},
 		})
 		return
 	}
@@ -326,27 +317,24 @@ func (a *view) buildDocumentPreviewPane(tabID int, st *TabState) {
 		return
 	}
 
-	ui.DynamicOn(c.Locale, func(loc string) {
-		m := locales.In(loc)
-		fallbackSub := m.DocPrevWebViewFallback()
-		if st.Path == "" {
-			fallbackSub = m.DocPrevMemoryFallback()
-		}
-		title := st.RelPath
-		if st.Path != "" {
-			title = filepath.Base(st.Path)
-		}
-		kit.PanelPlaceholder(kit.PlaceholderSpec{
-			Key:      fmt.Sprintf("prev-doc-fb-%d", tabID),
-			Icon:     icons.FileText,
-			Title:    func() string { return title },
-			Subtitle: func() string { return fallbackSub },
-			Actions: func() {
-				if st.Path == "" {
-					return
-				}
-				a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-doc-%d", tabID), st.Path, true, st)
-			},
-		})
+	fallbackSub := locales.DocPrevWebViewFallback
+	if st.Path == "" {
+		fallbackSub = locales.DocPrevMemoryFallback
+	}
+	title := st.RelPath
+	if st.Path != "" {
+		title = filepath.Base(st.Path)
+	}
+	kit.PanelPlaceholder(kit.PlaceholderSpec{
+		Key:      fmt.Sprintf("prev-doc-fb-%d", tabID),
+		Icon:     icons.FileText,
+		Title:    func() string { return title },
+		Subtitle: fallbackSub,
+		Actions: func() {
+			if st.Path == "" {
+				return
+			}
+			a.buildPreviewOpenRevealActions(fmt.Sprintf("prev-doc-%d", tabID), st.Path, true, st)
+		},
 	})
 }

@@ -48,7 +48,7 @@ func BuildSections(m locales.Messages, st *State, host Host) []SectionSnapshot {
 
 // BuildCard 渲染实底环境卡片：
 // 宽屏并排态（DockedActive）直接以流式子元素落位在右侧独立槽位中，不遮挡消息流；
-// 窄屏悬浮态（ModeOverlay）与兼容悬浮态（ModeFloating）以右上角浮层渲染（空处点击穿透），
+// 窄屏悬浮态（ModeOverlay）以右上角浮层渲染（空处点击穿透），
 // 并在悬浮开合期间挂载 150ms/120ms 离屏缩放淡变，稳态零离屏纹理开销。
 func BuildCard(m locales.Messages, st *State, host Host, stageWidth float32, sections []SectionSnapshot) {
 	if st == nil {

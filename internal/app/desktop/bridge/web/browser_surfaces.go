@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-const legacyBrowserPanelSurface = "ext:" + BrowserPluginID + ":browser-panel"
-
 func clonePoolSurfaceMaps(dst, src *sessionPool) {
 	dst.surfaceActiveID = maps.Clone(src.surfaceActiveID)
 	dst.surfaceWindowKeys = maps.Clone(src.surfaceWindowKeys)
@@ -122,8 +120,7 @@ func (p *sessionPool) reconcileAllSurfaceActives() {
 }
 
 func isUnassignedBrowserSurface(surfaceID string) bool {
-	s := strings.TrimSpace(surfaceID)
-	return s == "" || s == legacyBrowserPanelSurface
+	return strings.TrimSpace(surfaceID) == ""
 }
 
 func matchesSurfaceForOpen(existingSurf, reqSurf string, fromAgent bool) bool {

@@ -497,7 +497,7 @@ func (a *view) buildQueueRowActions(
 						actsHash: queueMoreActionsHash(pluginActsMemo.Get()),
 					}
 				}, func(k queueMoreMenuKey) {
-					editLabel := locales.In(k.locale).ChatEditMessageLabel()
+					editLabel := locales.In(k.locale).ChatEditMessageLabel
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   pc.scoped("qmore-edit-" + itemID),
 						Icon:  icons.Pencil,
@@ -510,11 +510,12 @@ func (a *view) buildQueueRowActions(
 					})
 					for _, item := range pluginActsMemo.Peek() {
 						act := item
+						actLabel := func() string { return act.Label }
 						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:      pc.scoped("qplug-" + itemID + "-" + act.Key),
 							Icon:     act.Icon,
-							Title:    act.Label,
-							Label:    act.Label,
+							Title:    actLabel,
+							Label:    actLabel,
 							Disabled: act.Disabled,
 							OnClick: func() {
 								moreOpen.Set(false)

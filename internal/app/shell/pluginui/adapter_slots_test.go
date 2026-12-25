@@ -419,7 +419,7 @@ func TestPopoutPanelWebViewFactoryAndToolCardPayloadFallback(t *testing.T) {
 	pal := theme.Compute(false, s.Color{}, 0.5)
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
-		adapter.BuildToolCard(locales.Messages{}, req)
+		adapter.BuildToolCard(req)
 	}, 480, 320)
 	tt.Frame()
 	if !fallbackHit {

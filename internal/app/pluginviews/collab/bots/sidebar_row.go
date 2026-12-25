@@ -203,12 +203,12 @@ type rowActions struct {
 }
 
 func (a rowActions) build(closeMenu func()) {
-	pinTitle, muteTitle := locales.BotsMenuPin(), locales.BotsMenuMute()
+	pinTitle, muteTitle := locales.BotsMenuPin, locales.BotsMenuMute
 	if a.pinned {
-		pinTitle = locales.BotsMenuUnpin()
+		pinTitle = locales.BotsMenuUnpin
 	}
 	if a.muted {
-		muteTitle = locales.BotsMenuUnmute()
+		muteTitle = locales.BotsMenuUnmute
 	}
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:   "bots-row-menu-pin",
@@ -229,9 +229,9 @@ func (a rowActions) build(closeMenu func()) {
 		},
 	})
 	if a.setArchived != nil {
-		archiveTitle, archiveIcon := locales.SessionMenuArchive(), icons.Archive
+		archiveTitle, archiveIcon := locales.SessionMenuArchive, icons.Archive
 		if a.archived {
-			archiveTitle, archiveIcon = locales.SidebarRowUnarchive(), icons.ArchiveRestore
+			archiveTitle, archiveIcon = locales.SidebarRowUnarchive, icons.ArchiveRestore
 		}
 		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:   "bots-row-menu-archive",
@@ -245,7 +245,7 @@ func (a rowActions) build(closeMenu func()) {
 	}
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:   "bots-row-menu-config",
-		Title: locales.BotsTabConfig(),
+		Title: locales.BotsTabConfig,
 		Icon:  icons.Settings,
 		OnClick: func() {
 			closeMenu()
@@ -254,7 +254,7 @@ func (a rowActions) build(closeMenu func()) {
 	})
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:   "bots-row-menu-rename",
-		Title: locales.SessionMenuRename(),
+		Title: locales.SessionMenuRename,
 		Icon:  icons.PenLine,
 		OnClick: func() {
 			closeMenu()
@@ -264,7 +264,7 @@ func (a rowActions) build(closeMenu func()) {
 	overlay.MenuSeparator()
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:    "bots-row-menu-delete",
-		Title:  locales.CommonDelete(),
+		Title:  locales.CommonDelete,
 		Icon:   icons.Trash2,
 		Danger: true,
 		OnClick: func() {
@@ -300,8 +300,8 @@ func (ctrl *sidebarCtrl) buildRenameDialog() {
 		}
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey: "bots-rename",
-			Label:     locales.SessionMenuRename(),
-			Title:     locales.SessionMenuRename(),
+			Label:     locales.SessionMenuRename,
+			Title:     locales.SessionMenuRename,
 			Body: func() {
 				form.TextField(form.TextFieldSpec{
 					Value: ctrl.renameDraft, Label: locales.SessionMenuRename, AutoFocus: true, OnSubmit: submit,
@@ -309,7 +309,7 @@ func (ctrl *sidebarCtrl) buildRenameDialog() {
 			},
 			CancelLabel:  locales.CommonCancel,
 			ConfirmKey:   "bots-rename-save",
-			ConfirmLabel: locales.CommonSave(),
+			ConfirmLabel: locales.CommonSave,
 			OnCancel:     closeDialog,
 			OnConfirm:    submit,
 		})

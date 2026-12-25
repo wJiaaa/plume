@@ -17,6 +17,7 @@ import (
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -106,45 +107,6 @@ type view struct {
 
 func newView(a *state.App, h *Host) *view {
 	return &view{app: a, host: h.orEmpty()}
-}
-
-// BuildRail 渲染兼容竖条活动栏配额指示与检索槽位（供独立测试与插件槽位验证使用）。
-func BuildRail(a *state.App, h *Host, topSpacerH float32) {
-	newView(a, h).buildRail(topSpacerH)
-}
-
-// buildRail 渲染轻量兼容竖条容器（底部挂接配额环与搜索入口，供独立槽位验证测试使用）。
-func (a *view) buildRail(topSpacerH float32) {
-	r := theme.Reader()
-	ui.Column().Key("app-rail").Style(
-		s.Width(48), s.Height(s.Fill), s.NoShrink(true),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.WindowBg })),
-	).Children(func() {
-		if topSpacerH > 0 {
-			ui.Box().Style(s.Height(topSpacerH), s.NoShrink(true))
-		}
-		ui.Box().Style(s.Grow(1))
-		ui.Column().Key("rail-bottom").Style(
-			s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Padding(6, 0, 8, 0), s.Gap(6),
-		).Children(func() {
-			railmeters.BuildRailMeters(&a.app.SessionList.RailMeter, &a.app.Signals, a.host.metersHostFor(a.app))
-			action.IconButton(action.IconSpec{
-				Key:      "rail-search",
-				Icon:     icons.Search,
-				Label:    locales.RailSearch,
-				Size:     32,
-				IconSize: 17,
-				Radius:   r.Peek().RBtn,
-				Tone:     action.IconToneMuted,
-				Active:   a.isCmdKOpenLive,
-				OnClick: func() {
-					if a.host.ToggleCmdK != nil {
-						a.host.ToggleCmdK()
-					}
-				},
-			})
-		})
-	})
 }
 
 // TopRightMetersReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
@@ -379,7 +341,7 @@ func (a *view) buildSidebarToggleButton() {
 		}
 		return locales.ToolbarExpandSidebar(kit.ShortcutLabel("B"))
 	}
-	kit.SplitPaneToggleButton("sidebar-toggle", labelFn, labelFn, openFn, false, func() {
+	layout.SplitPaneToggle("sidebar-toggle", labelFn, labelFn, openFn, false, func() {
 		if a.host.ToggleSidebarClean != nil {
 			a.host.ToggleSidebarClean()
 		}

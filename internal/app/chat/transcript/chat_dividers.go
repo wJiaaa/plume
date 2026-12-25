@@ -26,9 +26,7 @@ func (a *view) buildCompactionRowFor(cp *pane.ChatPane, run *session.CompactionR
 	if run == nil {
 		return
 	}
-	ui.DynamicOn(ui.Current().Locale, func(loc string) {
-		cards.BuildCompactionRow(locales.In(loc), paneScopedKey(cp, "cmp-div-"+run.ID), run, ui.Untrack(a.reducedReader(theme.Reader())))
-	})
+	cards.BuildCompactionRow(paneScopedKey(cp, "cmp-div-"+run.ID), run, ui.Untrack(a.reducedReader(theme.Reader())))
 }
 func (a *view) buildModelSwitchRowFor(cp *pane.ChatPane, key, fromModel, toModel string) {
 	display.DividerRow(display.DividerRowSpec{
@@ -51,9 +49,7 @@ func (a *view) buildPeerLetterMessageFor(cp *pane.ChatPane, msg *state.ChatMessa
 	if len(specs) == 0 {
 		return
 	}
-	ui.DynamicOn(ui.Current().Locale, func(loc string) {
-		cards.BuildPeerLetterGroup(locales.In(loc), baseKey, specs)
-	})
+	cards.BuildPeerLetterGroup(baseKey, specs)
 }
 
 func (a *view) buildCollabMessageRowsFor(view *state.SessionView, cp *pane.ChatPane, msg *state.ChatMessage, width float32, showDelivery, showPeer bool) {
@@ -127,16 +123,14 @@ func (a *view) buildDeliveryMessageFor(view *state.SessionView, cp *pane.ChatPan
 			}
 		}
 	}
-	ui.DynamicOn(ui.Current().Locale, func(loc string) {
-		if len(specs) == 1 {
-			cards.BuildDeliveryRow(a.app, a.host.Cards, locales.In(loc), specs[0])
-			return
+	if len(specs) == 1 {
+		cards.BuildDeliveryRow(a.app, a.host.Cards, specs[0])
+		return
+	}
+	ui.Column().Key(spec.Key+"-multi").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		for _, sp := range specs {
+			cards.BuildDeliveryRow(a.app, a.host.Cards, sp)
 		}
-		ui.Column().Key(spec.Key+"-multi").Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-			for _, sp := range specs {
-				cards.BuildDeliveryRow(a.app, a.host.Cards, locales.In(loc), sp)
-			}
-		})
 	})
 }
 func (a *view) buildToolCardReqFor(cp *pane.ChatPane, sid string, tc *state.ToolCallEntry, width float32) stateplugins.ToolCardReq {
@@ -184,7 +178,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 	readTailLive func() bool,
 	readWidth func() float32,
 ) {
-	c, sid := ui.Current(), paneSessionID(cp, view)
+	sid := paneSessionID(cp, view)
 	specialMemo := ui.NewMemo(func() bool {
 		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
 		hp, ha := a.hasSpecialToolGroupMembers(cp, sid, readMembers())
@@ -256,7 +250,7 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 						chattools.BuildToolGroupFor(a.app, a.host.Tools, view, cp, subKey, segMembers, isTail)
 						for _, pmb := range segMembers {
 							if pmb.Call != nil && strings.TrimSpace(pmb.Call.AnsweredBy) != "" {
-								ui.DynamicOn(c.Locale, func(loc string) { cards.BuildAnsweredBy(locales.In(loc), pmb.Call.AnsweredBy) })
+								cards.BuildAnsweredBy(pmb.Call.AnsweredBy)
 							}
 						}
 					})
@@ -276,12 +270,10 @@ func (a *view) buildToolGroupOrPluginCardsLiveFor(
 							prevKind = segKindPlugin
 							cardKey := fmt.Sprintf("tcard-%s-%d-%s", groupKey, idx, mb.Call.StableKey())
 							ui.Column().Key(paneScopedKey(cp, cardKey)).Style(s.Width(s.Fill), s.Padding(topGap, 0, 0, 0), s.Gap(3)).Children(func() {
-								ui.DynamicOn(c.Locale, func(loc string) {
-									cards.TryBuildPluginToolCard(a.host.Cards, locales.In(loc), req)
-									if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
-										cards.BuildAnsweredBy(locales.In(loc), mb.Call.AnsweredBy)
-									}
-								})
+								cards.TryBuildPluginToolCard(a.host.Cards, req)
+								if strings.TrimSpace(mb.Call.AnsweredBy) != "" {
+									cards.BuildAnsweredBy(mb.Call.AnsweredBy)
+								}
 							})
 							continue
 						}

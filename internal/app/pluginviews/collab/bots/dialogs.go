@@ -52,19 +52,20 @@ func (p *pageCtrl) buildDeleteDialog() {
 		if !ok {
 			return
 		}
-		title := locales.BotsDeleteTitle(b.Name)
+		botName := b.Name
+		titleFn := func() string { return locales.BotsDeleteTitle(botName) }
 		owned := ws.ownedGroupNames(k.id)
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey:       "bots-delete-confirm",
-			Label:           title,
+			Label:           titleFn,
 			Icon:            icons.Trash2,
-			Title:           title,
-			Detail:          locales.BotsDeleteDetail(),
+			Title:           titleFn,
+			Detail:          locales.BotsDeleteDetail,
 			CancelKey:       "bots-delete-cancel",
 			CancelLabel:     locales.CommonCancel,
 			CancelDisabled:  k.deleting,
 			ConfirmKey:      "bots-delete-ok",
-			ConfirmLabel:    locales.CommonDelete(),
+			ConfirmLabel:    locales.CommonDelete,
 			ConfirmTone:     overlay.DialogToneDanger,
 			ConfirmDisabled: k.deleting,
 			Body: func() {

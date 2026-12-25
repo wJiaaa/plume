@@ -15,7 +15,7 @@ import (
 )
 
 // BuildAnsweredBy 在工具卡片底部渲染轻量的「由 X 代答」归属注脚行。
-func BuildAnsweredBy(_ locales.Messages, byLabel string) {
+func BuildAnsweredBy(byLabel string) {
 	who := strings.TrimSpace(byLabel)
 	if who == "" {
 		return
