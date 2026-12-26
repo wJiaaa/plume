@@ -3,6 +3,7 @@
 package transcript
 
 import (
+	"encoding/json"
 	"math"
 	"reflect"
 	"strings"
@@ -45,6 +46,21 @@ func findAccessRectContaining(tt *ui.Tester, substr string) (ui.Rect, bool) {
 		}
 	}
 	return ui.Rect{}, false
+}
+
+func findLeafAccessRectContaining(tt *ui.Tester, substr string) (ui.Rect, bool) {
+	var best ui.Rect
+	found := false
+	for _, acc := range tt.AccessAll() {
+		if !strings.Contains(acc.Name, substr) || acc.Bounds.W <= 0 || acc.Bounds.H <= 0 {
+			continue
+		}
+		if !found || acc.Bounds.W*acc.Bounds.H < best.W*best.H {
+			best = acc.Bounds
+			found = true
+		}
+	}
+	return best, found
 }
 
 func findListItemByKey(items []state.TranscriptItem, key string) (state.TranscriptItem, bool) {
@@ -306,4 +322,166 @@ func TestStreamReplyRemountWithPendingPaceNeverFlashesZero(t *testing.T) {
 		t.Fatalf("m.Done=true && m.Pace!=nil 重挂首帧出现正文白闪归零：ink=%d", ink)
 	}
 	assertTranscriptCleanReactive(t, tt)
+}
+
+func TestStreamReplyNoReplayWhenToolCapsuleAppearsOrFastTailActivates(t *testing.T) {
+	setupSettledReply := func(t *testing.T, id, intro string, firstTool *state.ToolCallEntry) (*state.App, *state.SessionView, *state.ChatMessage, *ui.Tester) {
+		t.Helper()
+		now := time.Unix(1_700_000_000, 0)
+		a := newWiringTestApp()
+		a.Prefs.SetReduceMotion("off")
+		user := &state.ChatMessage{Id: 1, Seq: 0, Mine: true, Done: true, Text: "检查一下页面交互并定位原因。", CreatedAt: now}
+		reply := &state.ChatMessage{Id: 2, Seq: 1, Mine: false, Done: false, CreatedAt: now, StartedAt: now}
+		sv := &state.SessionView{Id: id, Messages: []*state.ChatMessage{user, reply}, Cancel: func() {}}
+		a.CurrentID = sv.Id
+		a.Views = map[string]*state.SessionView{sv.Id: sv}
+
+		p := theme.Compute(false, s.RGB(59, 130, 246), 0)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			theme.Bind(theme.StaticReader(p))
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				BuildTranscript(a, &Host{}, sv)
+			})
+		}, 720, 420)
+		t.Cleanup(tt.Close)
+		tt.SetLocale("zh-Hans")
+		tt.Frame()
+
+		// 先按流式方式放出引导正文并推进至稳定态，再接入首个工具调用使 StreamPace 放完尾字并清回 nil。
+		reply.Text = intro
+		reply.SyncStream(true)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
+		for range 80 {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+		reply.ToolCalls = []*state.ToolCallEntry{firstTool}
+		reply.SyncStream(true)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
+		for range 30 {
+			tt.Advance(32 * time.Millisecond)
+			tt.Frame()
+		}
+		if reply.Pace != nil {
+			t.Fatalf("首个工具到达并播完尾字后 m.Pace 应已清空：revealed=%d/%d", reply.RevealedPrefix, len(reply.Text))
+		}
+		if reply.Done {
+			t.Fatal("工具执行期间消息 m.Done 应保持 false")
+		}
+		return a, sv, reply, tt
+	}
+
+	t.Run("并发追加第二个工具时已播完正文不得重置白闪", func(t *testing.T) {
+		intro := "我会把初始化和无子会话提示分开处理，先补回归测试再修复并验证。"
+		first := &state.ToolCallEntry{Id: "tc-read-1", Name: "read", Input: json.RawMessage(`{"path":"README.md"}`), Pending: true}
+		a, sv, reply, tt := setupSettledReply(t, "sess-parallel-tool-no-replay", intro, first)
+
+		proseRect, ok := findLeafAccessRectContaining(tt, "分开处理")
+		if !ok {
+			t.Fatalf("触发前未找到已渲染正文，texts=%q", tt.Texts())
+		}
+		inkBefore := countInkPixelsInRect(tt, proseRect)
+		if inkBefore < 120 {
+			t.Fatalf("触发前正文墨水像素过少：inkBefore=%d", inkBefore)
+		}
+
+		reply.ToolCalls = append(reply.ToolCalls, &state.ToolCallEntry{Id: "tc-bash-2", Name: "bash", Input: json.RawMessage(`{"command":"go test ./..."}`), Pending: true})
+		reply.SyncStream(true)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
+
+		for step := range 5 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+			rNow, ok := findLeafAccessRectContaining(tt, "分开处理")
+			if !ok {
+				t.Fatalf("第 %d 帧正文被清空消失", step)
+			}
+			if inkNow := countInkPixelsInRect(tt, rNow); inkNow < inkBefore*8/10 {
+				t.Fatalf("第 %d 帧正文发生白闪重播：inkBefore=%d inkNow=%d", step, inkBefore, inkNow)
+			}
+			if reply.Pace != nil {
+				t.Fatalf("第 %d 帧并发工具触发了已播完正文的空 StreamPace 重建", step)
+			}
+		}
+		assertTranscriptCleanReactive(t, tt)
+	})
+
+	t.Run("未分类bash后收到第二个工具使胶囊首次显身时正文不闪", func(t *testing.T) {
+		intro := "先执行命令确认当前状态，再读取相关文件核对调用链。"
+		first := &state.ToolCallEntry{Id: "tc-bash-unclassified", Name: "bash", Pending: true}
+		a, sv, reply, tt := setupSettledReply(t, "sess-capsule-first-appear-no-replay", intro, first)
+
+		proseRect, ok := findLeafAccessRectContaining(tt, "确认当前状态")
+		if !ok {
+			t.Fatalf("触发前未找到已渲染正文，texts=%q", tt.Texts())
+		}
+		inkBefore := countInkPixelsInRect(tt, proseRect)
+
+		if strings.Contains(strings.Join(tt.Texts(), " "), "查看") {
+			t.Fatalf("仅未分类 pending bash 时工具胶囊不应提前显现，texts=%q", tt.Texts())
+		}
+
+		reply.ToolCalls = append(reply.ToolCalls, &state.ToolCallEntry{Id: "tc-read-2", Name: "read", Input: json.RawMessage(`{"path":"main.go"}`), Pending: true})
+		reply.SyncStream(true)
+		a.ViewSignal(sv.Id, sv).BumpMessages()
+
+		for step := range 5 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+			rNow, ok := findLeafAccessRectContaining(tt, "确认当前状态")
+			if !ok {
+				t.Fatalf("胶囊首次显身第 %d 帧正文消失", step)
+			}
+			if inkNow := countInkPixelsInRect(tt, rNow); inkNow < inkBefore*8/10 {
+				t.Fatalf("胶囊首次显身第 %d 帧正文骤降白闪：inkBefore=%d(rect=%+v) inkNow=%d(rect=%+v)", step, inkBefore, proseRect, inkNow, rNow)
+			}
+			if reply.Pace != nil {
+				t.Fatalf("胶囊首次显身第 %d 帧误重建了 StreamPace", step)
+			}
+		}
+		if !strings.Contains(strings.Join(tt.Texts(), " "), "查看") {
+			t.Fatalf("追加 read 工具后胶囊应已显身，texts=%q", tt.Texts())
+		}
+		assertTranscriptCleanReactive(t, tt)
+	})
+
+	t.Run("长回复播完后工具期间开启FastTail不塌缩回跳", func(t *testing.T) {
+		var paras []string
+		for i := range 10 {
+			paras = append(paras, strings.Repeat("这是第 "+string(rune('0'+i))+" 段用于撑满视口并验证长回复停底滚动稳定性的说明文本。", 3))
+		}
+		longIntro := strings.Join(paras, "\n\n")
+		first := &state.ToolCallEntry{Id: "tc-read-long", Name: "read", Input: json.RawMessage(`{"path":"go.mod"}`), Pending: true}
+		a, sv, reply, tt := setupSettledReply(t, "sess-long-fasttail-no-collapse", longIntro, first)
+
+		vp := a.TranscriptViewportFor(a.ActivePane(), sv)
+		scrollSt := kit.EnsureScroll(&vp.ScrollState)
+		scrollBefore := ui.Untrack(scrollSt.Y)
+		if scrollBefore < 100 {
+			t.Fatalf("长回复停底后 scrollY 应明显大于 100，got=%.2f", scrollBefore)
+		}
+		upperRect := ui.Rect{X: 0, Y: 0, W: 720, H: 260}
+		inkBefore := countInkPixelsInRect(tt, upperRect)
+
+		reply.ArmFastTailReveal()
+		a.ViewSignal(sv.Id, sv).BumpMessages()
+
+		for step := range 5 {
+			tt.Advance(16 * time.Millisecond)
+			tt.Frame()
+			if reply.Pace != nil {
+				t.Fatalf("FastTail 开启后第 %d 帧误重建了 StreamPace", step)
+			}
+			scrollNow := ui.Untrack(scrollSt.Y)
+			if scrollBefore-scrollNow > 8 {
+				t.Fatalf("FastTail 触发长回复塌缩回跳：before=%.2f after=%.2f", scrollBefore, scrollNow)
+			}
+			if inkNow := countInkPixelsInRect(tt, upperRect); inkNow < inkBefore*8/10 {
+				t.Fatalf("FastTail 第 %d 帧视口上半区正文白闪：inkBefore=%d inkNow=%d", step, inkBefore, inkNow)
+			}
+		}
+		assertTranscriptCleanReactive(t, tt)
+	})
 }

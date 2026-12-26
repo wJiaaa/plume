@@ -133,8 +133,9 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			return "", true, false, true, time.Time{}
 		}
 		cfg := ui.Untrack(a.app.Prefs.ResolvedStreamText)
-		// 活流式消息若在首帧挂载前就已进入工具调用或快收尾，先建 StreamPace 避免被当成静态历史短路跳过动画。
-		if m.Pace == nil && !m.Done && raw != "" && !ui.Untrack(isReduced) {
+		// 因为首帧挂载前就已进入工具调用或快收尾的活流式消息尚未播过前缀，所以仅在未显影且未落定时先建 StreamPace 避免跳过动画；
+		// 一旦已放出过可见前缀或已落定（如首段播完后又追加并发工具或开启 FastTail），禁止重建空 StreamPace 导致正文清空重播。
+		if m.Pace == nil && !m.Done && raw != "" && m.RevealedPrefix == 0 && !m.RevealGate.Settled && !ui.Untrack(isReduced) {
 			m.Pace = &anim.StreamPace{}
 		}
 		if m.RevealGate.FastTail && m.Pace != nil {
