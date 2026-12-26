@@ -49,7 +49,7 @@ func TestReactiveThemeSyncAndCloseOverlayCleanSignals(t *testing.T) {
 
 	// 打开面板关闭守卫确认弹窗并切换明暗主题，验证零重建、CSS 变量实时同步与弹窗像素响应。
 	confirmed := false
-	adapter.closePrompt.Store(&panelClosePrompt{
+	adapter.setClosePrompt(&panelClosePrompt{
 		pluginID: "com.demo.p8", surfaceID: "ext:com.demo.p8:panel:1", tabID: 1, kind: "ext:com.demo.p8:panel",
 		title: "未保存修改", message: "确认关闭此插件面板？",
 		confirmClose: func() { confirmed = true },
@@ -77,7 +77,7 @@ func TestReactiveThemeSyncAndCloseOverlayCleanSignals(t *testing.T) {
 		t.Fatalf("click confirm close failed: %v", err)
 	}
 	tester.Frame()
-	if !confirmed || adapter.closePrompt.Load() != nil {
+	if !confirmed || adapter.closePromptForWindow("") != nil {
 		t.Fatalf("expected close confirmation to run and clear prompt: confirmed=%v", confirmed)
 	}
 

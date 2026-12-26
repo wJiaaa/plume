@@ -184,7 +184,6 @@ class TestTwoTierImportRules(unittest.TestCase):
         positive = [
             (rules_pkg, f"{ci.P}/uischema"),
             ("plume/internal/app/state", rules_pkg),
-            ("plume/internal/app/shell", rules_pkg),
         ]
         for src, dst in positive:
             with self.subTest(positive=f"{src} -> {dst}"):
@@ -208,6 +207,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/app/chat/transcript", rules_pkg),
             ("plume/internal/app/chat/tools", rules_pkg),
             ("plume/internal/app/panel/git", rules_pkg),
+            ("plume/internal/app/shell", rules_pkg),
             ("plume/internal/app/shell/pluginui", rules_pkg),
             ("plume/internal/app/shell/pluginops/actions", rules_pkg),
             ("plume/internal/plugin/runtime", rules_pkg),

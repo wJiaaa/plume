@@ -482,7 +482,6 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/core/appearance", f"{P}/uischema"),
     ("plume/internal/plugin/cli", "plume/internal/plugin/host/trust"),
     ("plume/internal/plugin/runtime", "plume/internal/ui/engines/pluginsurface"),
-    ("plume/internal/app/shell", "plume/internal/plugin/runtime/rules"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sessions"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sidechat"),

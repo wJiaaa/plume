@@ -3,6 +3,7 @@
 package pluginui
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -651,5 +652,195 @@ func TestPanelClosePromptWindowOwnershipAndReactiveModalState(t *testing.T) {
 	}
 	if ow := mainTT.OwnedWrites(); len(ow) > 0 {
 		t.Fatalf("main window owned writes: %v", ow)
+	}
+}
+
+func TestPanelCloseGuardFailClosedConcurrentWindowsAndDockCancellation(t *testing.T) {
+	oldTimeout := panelCloseGuardTimeout
+	panelCloseGuardTimeout = 40 * time.Millisecond
+	t.Cleanup(func() { panelCloseGuardTimeout = oldTimeout })
+
+	var toastMu sync.Mutex
+	var toasts []string
+	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
+		cfg.OnErrorToast = func(msg string) {
+			toastMu.Lock()
+			toasts = append(toasts, msg)
+			toastMu.Unlock()
+		}
+	})
+	const pluginID = "com.demo.closeguard"
+	const slotID = "side"
+	panelKind := externalSlotKey(pluginID, slotID)
+	entry := ExternalSlotEntry{
+		PluginID: pluginID, DisplayName: "SideChat", Origin: "builtin",
+		Slot: pluginapi.UISlotDecl{ID: slotID, Kind: pluginapi.UISlotPanel, Title: "侧聊", MultiInstance: true},
+	}
+
+	var uiQueueMu sync.Mutex
+	var uiQueue []func()
+	runAsync := func(bg func() func()) bool {
+		done := make(chan func(), 1)
+		go func() { done <- bg() }()
+		fn := <-done
+		uiQueueMu.Lock()
+		uiQueue = append(uiQueue, fn)
+		uiQueueMu.Unlock()
+		return true
+	}
+	drainUI := func() {
+		uiQueueMu.Lock()
+		pending := uiQueue
+		uiQueue = nil
+		uiQueueMu.Unlock()
+		for _, fn := range pending {
+			if fn != nil {
+				fn()
+			}
+		}
+	}
+
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager: mgr,
+		CatalogFn: func() []ExternalSlotEntry {
+			return []ExternalSlotEntry{entry}
+		},
+		CatalogVersionFn: func() uint64 { return 1 },
+		RunAsyncUI:       runAsync,
+	})
+
+	mountTab := func(tabID int, winID string, popout bool) uint64 {
+		sid := panelSurfaceID(panelKind, tabID, true)
+		seq, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
+			PluginID: pluginID, Generation: "inst-1", SlotID: slotID, SurfaceID: sid,
+			Slot: pluginapi.UISlotPanel, WindowID: winID, Popout: popout,
+		})
+		if !ok || seq == 0 {
+			t.Fatalf("mount tab %d failed", tabID)
+		}
+		return seq
+	}
+
+	const popWinID = "panel-win-9"
+	mountTab(11, "main", false)
+	mountTab(22, popWinID, true)
+	mountTab(33, popWinID, true)
+
+	// 1. 校验失败（超时、内部错误、空响应、表面失效 CodeNotFound）全部 Fail-Closed：不得调用 confirmClose 且须提示错误。
+	failCases := []struct {
+		name string
+		fn   func(string, pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
+	}{
+		{
+			name: "timeout",
+			fn: func(_ string, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{}, context.DeadlineExceeded
+			},
+		},
+		{
+			name: "handler_err",
+			fn: func(_ string, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeHandlerError, "db busy")
+			},
+		},
+		{
+			name: "empty_result",
+			fn: func(_ string, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{}, nil
+			},
+		},
+		{
+			name: "surface_not_active",
+			fn: func(_ string, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+				return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "target ui surface mount is not active")
+			},
+		},
+	}
+	for _, tc := range failCases {
+		toastMu.Lock()
+		toasts = nil
+		toastMu.Unlock()
+		rt.rpcFn = tc.fn
+		confirmed := 0
+		if !adapter.InterceptClosePanelTabInWindow(11, panelKind, "main", func() { confirmed++ }) {
+			t.Fatalf("%s: expected InterceptClosePanelTabInWindow true", tc.name)
+		}
+		drainUI()
+		if confirmed != 0 {
+			t.Fatalf("%s: 关闭校验失败绝不能放行 confirmClose，got=%d", tc.name, confirmed)
+		}
+		if adapter.closePromptForWindow("") != nil {
+			t.Fatalf("%s: 失败路径不应留下伪确认弹窗", tc.name)
+		}
+		toastMu.Lock()
+		gotToasts := len(toasts)
+		toastMu.Unlock()
+		if gotToasts == 0 {
+			t.Fatalf("%s: 关闭校验失败应通过 OnErrorToast 提示重试", tc.name)
+		}
+	}
+
+	// 2. 普通插件未实现 panel.beforeClose（CodeUnsupported 或未知方法 CodeNotFound）：保持正常放行。
+	for _, allowErr := range []error{
+		pluginapi.NewError(pluginapi.CodeUnsupported, "ui.rpc handler not registered"),
+		pluginapi.NewError(pluginapi.CodeNotFound, `unknown ui rpc method "panel.beforeClose"`),
+	} {
+		rt.rpcFn = func(_ string, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+			return pluginapi.UIRPCResponse{}, allowErr
+		}
+		confirmed := 0
+		if !adapter.InterceptClosePanelTabInWindow(11, panelKind, "main", func() { confirmed++ }) {
+			t.Fatal("async close check should return true while running")
+		}
+		drainUI()
+		if confirmed != 1 {
+			t.Fatalf("未实现关闭守卫的普通插件应正常放行，err=%v confirmed=%d", allowErr, confirmed)
+		}
+	}
+
+	// 3. P2-1 双窗口并发待确认弹窗独立隔离、互不覆盖。
+	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		return pluginapi.UIRPCResponse{
+			Result: json.RawMessage(`{"preventClose":true,"title":"` + req.SurfaceID + `","message":"has messages"}`),
+		}, nil
+	}
+	if !adapter.InterceptClosePanelTabInWindow(11, panelKind, "main", func() {}) {
+		t.Fatal("main close check should block")
+	}
+	if !adapter.InterceptClosePanelTabInWindow(22, panelKind, popWinID, func() {}) {
+		t.Fatal("popout close check should block")
+	}
+	drainUI()
+	mainP := adapter.closePromptForWindow("")
+	popP := adapter.closePromptForWindow(popWinID)
+	if mainP == nil || mainP.tabID != 11 || popP == nil || popP.tabID != 22 {
+		t.Fatalf("双窗口待确认弹窗不得互相覆盖：main=%+v pop=%+v", mainP, popP)
+	}
+	if !adapter.HasNativeModalOpen() {
+		t.Fatal("主窗存在待确认弹窗时 HasNativeModalOpen 应为 true")
+	}
+	adapter.CleanupPanelTab(22, panelKind)
+	if adapter.closePromptForWindow(popWinID) != nil || adapter.closePromptForWindow("") == nil || !adapter.HasNativeModalOpen() {
+		t.Fatalf("清理副窗确认框不得误清主窗确认框：main=%+v pop=%+v modal=%v",
+			adapter.closePromptForWindow(""), adapter.closePromptForWindow(popWinID), adapter.HasNativeModalOpen())
+	}
+	adapter.CleanupPanelTab(11, panelKind)
+	if adapter.HasNativeModalOpen() {
+		t.Fatal("清理主窗确认框后 HasNativeModalOpen 应归 false")
+	}
+
+	// 4. 异步关闭检查在途期间标签回停靠（SyncPanelMountSeq 切回主窗）：迟到放行响应必须丢弃。
+	rt.rpcFn = func(_ string, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"preventClose":false,"allow":true}`)}, nil
+	}
+	confirmedAfterDock := 0
+	if !adapter.InterceptClosePanelTabInWindow(33, panelKind, popWinID, func() { confirmedAfterDock++ }) {
+		t.Fatal("popout tab 33 close check should start async")
+	}
+	// 异步回调尚在 uiQueue 中未投递时，用户点击回停靠触发 SyncPanelMountSeq(main)。
+	adapter.SyncPanelMountSeq(33, panelKind, "main", 99)
+	drainUI()
+	if confirmedAfterDock != 0 {
+		t.Fatalf("已回停靠后的迟到关闭检查响应绝不能触发 confirmClose，got=%d", confirmedAfterDock)
 	}
 }

@@ -517,7 +517,7 @@ func TestInterceptClosePanelTabCoversNativeInstanceAndExactUnmount(t *testing.T)
 	}
 
 	prevent := adapter.InterceptClosePanelTab(1, kind, func() {})
-	prompt := adapter.closePrompt.Load()
+	prompt := adapter.closePromptForWindow("")
 	if !prevent || prompt == nil || prompt.message != "unsaved native edits" || prompt.surfaceID != kind {
 		t.Fatalf("InterceptClosePanelTab 必须覆盖原生面板实例，got prevent=%v prompt=%+v", prevent, prompt)
 	}

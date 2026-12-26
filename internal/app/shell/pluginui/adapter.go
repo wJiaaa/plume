@@ -57,12 +57,12 @@ type ExternalUIAdapter struct {
 	surfaceCache      atomic.Pointer[slotSurfaceCache]
 	railMetersMounted atomic.Pointer[railMeterMountMark]
 	invalidationSeq   atomic.Uint64
-	closePrompt       atomic.Pointer[panelClosePrompt]
+	closePrompts      atomic.Pointer[map[string]*panelClosePrompt]
 	promptNotif       uiNotifier
 	modalRev          *ui.Signal[uint64]
-	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页的过期结果。
+	// 仅在 UI 主线程（含 PostUI 回调）读写，用于去重同标签在途关页探测并丢弃已关页或换窗的过期结果。
 	closeCheckSeq     uint64
-	pendingCloseCheck map[closeCheckKey]uint64
+	pendingCloseCheck map[closeCheckKey]pendingCloseCheckEntry
 	nativeSlots       *nativeslots.Controller
 	tsxHost           *tsxhost.Controller
 	tsxKeepAlive      *tsxhost.PageKeepAlive
@@ -305,14 +305,15 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	if a.cfg.Manager != nil {
 		clearedAll, removedSurfaces = a.cfg.Manager.unmountPluginTracked(pluginID, maxMountSeq)
 	}
-	if cur := a.closePrompt.Load(); cur != nil && cur.pluginID == pluginID {
+	if a.deleteClosePromptsMatching(func(cur *panelClosePrompt) bool {
+		if cur.pluginID != pluginID {
+			return false
+		}
 		_, surfaceRemoved := removedSurfaces[cur.surfaceID]
 		seqExpired := cur.mountSeq > 0 && cur.mountSeq <= maxMountSeq
-		if clearedAll || surfaceRemoved || seqExpired {
-			if a.closePrompt.CompareAndSwap(cur, nil) {
-				a.notifyClosePromptChanged()
-			}
-		}
+		return clearedAll || surfaceRemoved || seqExpired
+	}) {
+		a.notifyClosePromptChanged()
 	}
 	if !a.cleanupTSXPluginBefore(pluginID, maxMountSeq, "plugin_disabled") {
 		clearedAll = false
@@ -384,8 +385,20 @@ func (a *ExternalUIAdapter) SyncPanelMountSeq(tabID int, kind, windowID string, 
 	if !found {
 		return "", "", 0, false
 	}
+	a.clearStaleCloseStateForWindow(tabID, kind, normalizeModalWindowID(windowID))
 	sid := panelSurfaceID(kind, tabID, e.Slot.MultiInstance)
 	return e.PluginID, sid, a.cfg.Manager.SyncNativeViewMountSeq(sid, windowID, mountSeq), true
+}
+
+func (a *ExternalUIAdapter) closePromptForWindow(windowID string) *panelClosePrompt {
+	if a == nil {
+		return nil
+	}
+	cur := a.closePrompts.Load()
+	if cur == nil {
+		return nil
+	}
+	return (*cur)[normalizeModalWindowID(windowID)]
 }
 
 func (a *ExternalUIAdapter) resolveWindowID(explicit string, popout bool) string {

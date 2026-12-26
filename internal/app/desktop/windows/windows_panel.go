@@ -190,6 +190,18 @@ func (a *view) popoutPanelTab(tabID int) {
 					a.app.Host.FocusMainWindow()
 				}
 			})
+			return
+		}
+		if strings.HasPrefix(pw.TabRef.Kind, "ext:") && host.ClosePanelTab != nil {
+			// 因为契约插件面板可能声明 panel.beforeClose 销毁前确认守卫（如侧聊删除子会话），
+			// 所以原生关窗须先阻止系统直接销毁，统一经 ClosePanelTab(tabID, false) 走关闭守卫链路。
+			e.PreventDefault()
+			rt.PostUI(func() {
+				if pw.Closing || pw.Docking {
+					return
+				}
+				host.ClosePanelTab(pw.TabRef.ID, false)
+			})
 		}
 	})
 	a.attachPanelPopoutFocus(pw, win)

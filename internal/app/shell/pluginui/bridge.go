@@ -608,3 +608,40 @@ func (m *Manager) ResolveTSXRequest(
 	}
 	return res, nil
 }
+
+func (a *ExternalUIAdapter) applyPanelCloseCheckOutcome(
+	e ExternalSlotEntry, prompt *panelClosePrompt, outcome panelCloseCheckOutcome, checkErr error, confirmClose func(),
+) {
+	switch outcome {
+	case panelCloseConfirm:
+		if prompt != nil {
+			prompt.confirmClose = confirmClose
+			a.activatePanelClosePrompt(prompt)
+		}
+	case panelCloseFailed:
+		// 关闭前校验超时或异常时绝不默认放行销毁，保留标签并提示用户重试。
+		if a.cfg.Manager != nil {
+			a.cfg.Manager.notifyErrorToast(firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID), checkErr)
+		}
+	default:
+		if confirmClose != nil {
+			confirmClose()
+		}
+	}
+}
+
+func (a *ExternalUIAdapter) deleteClosePromptsMatching(pred func(*panelClosePrompt) bool) bool {
+	if pred == nil {
+		return false
+	}
+	return a.updateClosePrompts(func(next map[string]*panelClosePrompt) bool {
+		changed := false
+		for k, p := range next {
+			if p != nil && pred(p) {
+				delete(next, k)
+				changed = true
+			}
+		}
+		return changed
+	})
+}

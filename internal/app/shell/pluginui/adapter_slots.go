@@ -21,10 +21,11 @@ import (
 )
 
 const (
-	panelCloseGuardTimeout = 300 * time.Millisecond
-	linkOpenerRPCTimeout   = 500 * time.Millisecond
-	deleteNoteRPCTimeout   = 300 * time.Millisecond
+	linkOpenerRPCTimeout = 500 * time.Millisecond
+	deleteNoteRPCTimeout = 300 * time.Millisecond
 )
+
+var panelCloseGuardTimeout = 1500 * time.Millisecond
 
 // PanelTabMeta 返回外部插件通过 setTitle/setUnread 设置的面板动态标题与未读红点；多实例面板严格隔离专属键。
 func (a *ExternalUIAdapter) PanelTabMeta(tabID int, kind string) (stateplugins.PanelTabMeta, bool) {
@@ -76,38 +77,31 @@ func (a *ExternalUIAdapter) InterceptClosePanelTabInWindow(tabID int, kind, wind
 		ownerWinID = a.currentOverlayWindowID()
 	}
 	// 运行态将 panel.beforeClose 卸载到后台协程，避免插件内部回查宿主能力（如 sessions.read/get -> LiveStatuses）与 UI 线程互等死锁。
+	normWinID := normalizeModalWindowID(ownerWinID)
 	if a.cfg.RunAsyncUI != nil {
 		key := closeCheckKey{tabID: tabID, kind: kind}
-		tok, acquired := a.beginCloseCheck(key)
+		tok, acquired := a.beginCloseCheck(key, normWinID)
 		if !acquired {
 			return true
 		}
 		if a.cfg.RunAsyncUI(func() func() {
-			prompt, prevent := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, ownerWinID, useActiveSurface)
+			prompt, outcome, checkErr := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, normWinID, useActiveSurface)
 			return func() {
 				if !a.finishCloseCheck(key, tok) {
 					return
 				}
-				if prevent && prompt != nil {
-					prompt.confirmClose = confirmClose
-					a.activatePanelClosePrompt(prompt)
-					return
-				}
-				if confirmClose != nil {
-					confirmClose()
-				}
+				a.applyPanelCloseCheckOutcome(e, prompt, outcome, checkErr, confirmClose)
 			}
 		}) {
 			return true
 		}
 		a.finishCloseCheck(key, tok)
 	}
-	prompt, prevent := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, ownerWinID, useActiveSurface)
-	if !prevent || prompt == nil {
+	prompt, outcome, checkErr := a.runPanelBeforeCloseCheck(e, tabID, kind, sid, normWinID, useActiveSurface)
+	if outcome == panelCloseAllow {
 		return false
 	}
-	prompt.confirmClose = confirmClose
-	a.activatePanelClosePrompt(prompt)
+	a.applyPanelCloseCheckOutcome(e, prompt, outcome, checkErr, confirmClose)
 	return true
 }
 

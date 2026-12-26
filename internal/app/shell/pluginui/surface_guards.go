@@ -498,7 +498,7 @@ func (a *ExternalUIAdapter) HasNativeModalOpen() bool {
 	if a.nativeSlots != nil && a.nativeSlots.HasModalOpen() {
 		return true
 	}
-	if cur := a.closePrompt.Load(); cur != nil && normalizeModalWindowID(cur.windowID) == "" {
+	if a.closePromptForWindow("") != nil {
 		return true
 	}
 	return a.cfg.Manager != nil && a.cfg.Manager.HasMainWindowNonSettingsModal()
@@ -529,11 +529,7 @@ func (a *ExternalUIAdapter) BuildPanelTabOverlayForWindow(windowID string) {
 	ui.OnCleanup(a.promptNotif.Watch(ui.Current(), func() { ver.Set(a.promptNotif.Version()) }))
 	ui.DynamicOn(func() *panelClosePrompt {
 		_ = ver.Get()
-		prompt := a.closePrompt.Load()
-		if prompt == nil || normalizeModalWindowID(prompt.windowID) != wantWinID {
-			return nil
-		}
-		return prompt
+		return a.closePromptForWindow(wantWinID)
 	}, func(prompt *panelClosePrompt) {
 		if prompt != nil {
 			a.renderPanelCloseOverlayModal(prompt)
@@ -595,7 +591,9 @@ func (a *ExternalUIAdapter) hasPanelEscapeOverlay(tabID int, kind string) bool {
 	if a == nil || !strings.HasPrefix(kind, externalSlotPrefix) {
 		return false
 	}
-	if cur := a.closePrompt.Load(); cur != nil && cur.tabID == tabID && cur.kind == kind {
+	if a.hasClosePromptMatching(func(cur *panelClosePrompt) bool {
+		return cur.tabID == tabID && cur.kind == kind
+	}) {
 		return true
 	}
 	if a.cfg.Manager == nil {
@@ -610,4 +608,29 @@ func (a *ExternalUIAdapter) hasPanelEscapeOverlay(tabID int, kind string) bool {
 		return a.cfg.Manager.HasSurfaceOverlay(kind) || a.cfg.Manager.HasFocusedTerminal(kind)
 	}
 	return false
+}
+
+func (a *ExternalUIAdapter) setClosePrompt(prompt *panelClosePrompt) {
+	if prompt == nil {
+		return
+	}
+	winID := normalizeModalWindowID(prompt.windowID)
+	a.updateClosePrompts(func(next map[string]*panelClosePrompt) bool {
+		next[winID] = prompt
+		return true
+	})
+}
+
+func (a *ExternalUIAdapter) deleteClosePrompt(target *panelClosePrompt) bool {
+	if target == nil {
+		return false
+	}
+	winID := normalizeModalWindowID(target.windowID)
+	return a.updateClosePrompts(func(next map[string]*panelClosePrompt) bool {
+		if next[winID] != target {
+			return false
+		}
+		delete(next, winID)
+		return true
+	})
 }

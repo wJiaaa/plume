@@ -639,5 +639,9 @@ func (m *Manager) verifyPanelCloseIdentity(pluginID, surfaceID, wantGen string, 
 	if wantGen != "" && activeGen != "" && activeGen != wantGen {
 		return "", 0, false
 	}
+	// 未挂载静态确认 RPC 须成对传空代际与零序号，避免 CleanupPlugin 水位 mountSeq 触发 CodeInvalidArgument。
+	if wantGen == "" {
+		return "", 0, true
+	}
 	return wantGen, wantSeq, true
 }

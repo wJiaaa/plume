@@ -544,3 +544,96 @@ func (m *Manager) commitPendingHTMLMount(surfaceID string, inst *surfaceInstance
 		m.invalidate()
 	}
 }
+
+func (a *ExternalUIAdapter) beginCloseCheck(key closeCheckKey, windowID string) (uint64, bool) {
+	if a.pendingCloseCheck == nil {
+		a.pendingCloseCheck = make(map[closeCheckKey]pendingCloseCheckEntry)
+	}
+	if _, exists := a.pendingCloseCheck[key]; exists {
+		return 0, false
+	}
+	a.closeCheckSeq++
+	tok := a.closeCheckSeq
+	a.pendingCloseCheck[key] = pendingCloseCheckEntry{tok: tok, windowID: normalizeModalWindowID(windowID)}
+	return tok, true
+}
+
+func (a *ExternalUIAdapter) finishCloseCheck(key closeCheckKey, tok uint64) bool {
+	if cur, exists := a.pendingCloseCheck[key]; !exists || cur.tok != tok {
+		return false
+	}
+	delete(a.pendingCloseCheck, key)
+	return true
+}
+
+func (a *ExternalUIAdapter) clearCloseCheck(key closeCheckKey) {
+	delete(a.pendingCloseCheck, key)
+}
+
+func (a *ExternalUIAdapter) clearStaleCloseStateForWindow(tabID int, kind, targetWinID string) {
+	key := closeCheckKey{tabID: tabID, kind: kind}
+	if cur, exists := a.pendingCloseCheck[key]; exists && cur.windowID != targetWinID {
+		delete(a.pendingCloseCheck, key)
+	}
+	if a.deleteClosePromptsMatching(func(cur *panelClosePrompt) bool {
+		return cur.tabID == tabID && cur.kind == kind && normalizeModalWindowID(cur.windowID) != targetWinID
+	}) {
+		a.notifyClosePromptChanged()
+	}
+}
+
+func (a *ExternalUIAdapter) updateClosePrompts(mutate func(next map[string]*panelClosePrompt) bool) bool {
+	if a == nil {
+		return false
+	}
+	for {
+		oldPtr := a.closePrompts.Load()
+		next := make(map[string]*panelClosePrompt)
+		if oldPtr != nil {
+			for k, v := range *oldPtr {
+				next[k] = v
+			}
+		}
+		if !mutate(next) {
+			return false
+		}
+		var nextPtr *map[string]*panelClosePrompt
+		if len(next) > 0 {
+			nextPtr = &next
+		}
+		if a.closePrompts.CompareAndSwap(oldPtr, nextPtr) {
+			return true
+		}
+	}
+}
+
+func isBeforeCloseUnsupportedError(err error) bool {
+	var pe *pluginapi.Error
+	if !errors.As(err, &pe) || pe == nil {
+		return false
+	}
+	if pe.Code == pluginapi.CodeUnsupported {
+		return !strings.Contains(strings.ToLower(pe.Message), "runtime unavailable")
+	}
+	if pe.Code == pluginapi.CodeNotFound {
+		msg := strings.ToLower(strings.TrimSpace(pe.Message))
+		return strings.Contains(msg, "method") || strings.Contains(msg, "beforeclose")
+	}
+	return false
+}
+
+func (a *ExternalUIAdapter) hasClosePromptMatching(pred func(*panelClosePrompt) bool) bool {
+	if a == nil || pred == nil {
+		return false
+	}
+	cur := a.closePrompts.Load()
+	if cur == nil {
+		return false
+	}
+	for _, p := range *cur {
+		if p != nil && pred(p) {
+			return true
+		}
+	}
+	return false
+}
