@@ -6,7 +6,7 @@
 
 ### 1. 五大垂直域解耦与单轨 `Host`
 
-- `internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域严禁横向 `import`（且 `panel/*` 六个叶子面板包彼此零互引，仅 `panel/frame` 单向组合）。
+- `internal/app/{panel,settings,desktop,sidebar,chat}/**` 五大垂直业务域严禁横向 `import`（且 `panel/*` 五个叶子面板包彼此零互引，仅 `panel/frame` 单向组合）。
 - 跨大域联动统一经各包最小显式单轨 `Host` 子契约由 `internal/app/shell/wire*.go` 装配；严禁新增 `Foo/FooFunc` 或 `Foo/FooFor` 双轨字段，严禁回添 `Bus` 文件/类型。
   - **多动作会话契约与壳层单点方法**：跨业务域高频会话动作收口于 `internal/app/state/workflow.SessionActions`（`OpenSession` / `ShowSession` / `SessionTitleByID` / `ReloadSessions` / `DiscardDraft`，`*sessionctl.Controller` 唯一生产实现，零生产 `Nop*`），**仅**注入同时消费 `≥ 2` 项会话动作的 6 个 Host（`sidebar/projects.Host`、`desktop/windows.SessionPopoutHost`、`chat/composer.SessionSyncHost`、`desktop/stage.Host`、`panel/frame.Host`、`chat/tools.Host`），单动作消费者保留最小显式回调。`internal/app/shell/app_actions.go` 直接在私有 `*app` 上提供单点编排方法（`notifyPopoutWindows`、`hasModalBackdropOpen`、`openFilePreview`、`openFilePreviewAtLine`、`openChatFilePreviewAtLine`、`openPlanPanel`），取代 `wire*.go` 重复匿名闭包，且 `panel/frame` 不保留双轨回退。
   - **控制器四分边界与 `Deps` 单点装配**：`sessionctl.Controller` 与 `turnctl.Controller` 将静态跨域依赖收敛为匿名嵌入 `Deps` 结构体，在 `wireHosts()` 末尾一次性赋值（不重建控制器实例）；构造期依赖（`App`/`Worktree`/`Sessions`/`ApprovalTimeout`）、运行期内部状态与动态生命周期钩子（`OnSessionLoaded`/`WakeCollabSession`/`EngineRunner`）留在顶层不进 `Deps`，由 `wire_test.go` 反射校验（`assertAllFuncFieldsWired`）守护。

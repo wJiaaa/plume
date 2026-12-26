@@ -117,12 +117,12 @@
 
 ## 8. 工程分层落点与验证门禁
 
-- **分层落点（严守单包 ≤ 12 生产 `.go` 文件、单文件 ≤ 650 行与零横向跨域依赖）**：
-  - L1 领域层：`internal/plugin/builtin/web/browser/`（`driver.go`、`manager.go`、`manager_ops.go`、`tools_schema.go`、`tools.go`、`skill_browser.md`）
+- **分层落点（严守单包默认 ≤ 20 生产 `.go` 文件、单文件 ≤ 650 行与零横向跨域依赖）**：
+  - L1 领域层：`internal/plugin/builtin/web/browser/`（纯契约内置插件后端、`tools_schema.go`、`tools.go` 等）
   - L2 图标与本地化：`internal/ui/tokens/icons/brand_badges.go`、`internal/infra/locales/{zh-Hans,en}.json`（重新生成 `catalog_gen.go`）
-  - L3 浏览器插件宿主：`internal/app/shell/builtin/web/browser/`（`plugin.go`、`panel.go`、`toolbar.go`、`commands.go`、`inspect_card.go`、`mygo_page.go`、`mygo_page_guard.go`、`preload.go`、`preload.js`、`preload_overlay.js`）与 `internal/app/shell/builtin/register.go`
-  - L3 对话流工具展示：`internal/app/chat/tools/`（`chat_tools.go`、`chat_tools_label.go`、`chat_tools_diff.go`、`chat_tools_highlight.go`、`chat_tools_group.go`、`entry.go`）与 `internal/app/shell/wire*.go`（注入打开浏览器面板回调）
+  - L3 浏览器桌面桥接、原生视图与主壳宿主：`internal/app/desktop/bridge/web/`（含 `chromesync/`）、`internal/app/pluginviews/web/browser/`、`internal/app/shell/pluginops/web/` 与 `internal/app/shell/wire_builtin_views.go`（历史 `internal/app/shell/builtin/` 已永久退役）
+  - L3 对话流工具展示：`internal/app/chat/tools/` 与 `internal/app/shell/wire*.go`（注入打开浏览器面板回调）
 - **验证档位**：
-  - L2 跨大域验证：`make check-fast`、`make test`、`make race-changed`、`make check-sdk`、`GOWORK=off CGO_ENABLED=0 go tool mygo i18n check`；
+  - 日常默认档与定向验证：`make check-fast`、`make race-changed`、`make check-sdk`（推送或合入主干前统一执行 `make check` + `make merge-parity`）；
   - 专项回归测试：热停用与热恢复、5 类自动解锁不死锁、工具栏锁定态、`steps` 批量执行与遮挡短路、对话流浏览器图标与聚合胶囊渲染；
-  - 零干扰后台 E2E（`-tags=e2e` + `scripts/e2e/bg_driver.py`）与截图核验，随后 `make build` 更新本地运行中的 `Plume.app`。
+  - 按需零干扰后台 E2E（`-tags=e2e` + `scripts/e2e/bg_driver.py`）与截图核验，随后按 `.agents/skills/plume-release-ops` 更新本地 `Plume.app`。

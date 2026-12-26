@@ -1,4 +1,4 @@
-# Plume v2 插件开发最佳实践与避坑指南（v2.12）
+# Plume v2 插件开发最佳实践与避坑指南（v2.13）
 
 本指南面向**不持有 Plume 宿主源码**的外部插件开发者与 AI 编程助手，汇总官方市场 20 款生产插件在多次协议演进与真机迭代中验证过的架构取舍、保留模式 TSX 铁律、Go 后端并发范式与发版检查项。
 
@@ -7,7 +7,7 @@
 - **原生 TSX / 隔离 HTML 视图运行时**：`mygo/ui`、`mygo/go`（`presentation: "tsx"`）或 `window.plume` Bridge（`presentation: "html"`）。
 - **开发者命令行工具**：随桌面端自动释放至 `<DataDir>/bin/plume-plugin`（默认 `~/.plume-mygo/bin/plume-plugin`，支持 `PLUME_MYGO_HOME` 覆盖）。
 
-> **关联规范**：完整线协议帧格式、61 项能力枚举与清单字段定义见 [Plume 插件体系 v2 规范](./v2.md)；拦截器、定向回调、会话事件与实时运行态帧的详细载荷 Schema 见 [插件钩子、回调、事件与实时流架构指南（v2.12）](./hooks-and-events.md)。
+> **关联规范**：完整线协议帧格式、能力枚举与清单字段定义见 [Plume 插件体系 v2 规范](./v2.md)；拦截器、定向回调、会话事件与实时运行态帧的详细载荷 Schema 见 [插件钩子、回调、事件与实时流架构指南（v2.13）](./hooks-and-events.md)。
 
 ---
 

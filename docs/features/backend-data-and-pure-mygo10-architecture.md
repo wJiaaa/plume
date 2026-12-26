@@ -1,14 +1,16 @@
 # Plume 后端内核、统一持久化数据层与纯血 MyGo 1.0 单轨架构规范
 
-本文档是 Plume 原生桌面端（基于 Go `1.27.4`、独立契约子模块 `pkg` Go `1.22.0` 与 MyGo `v1.0.0-beta.8`）**后端运行时内核、L0 统一数据存储底座、零双轨状态与窗格契约、零旧世代兼容包袱、高可读模块封装及 CI AST 机械治理体系**的权威工程规格说明书，与前端视觉规范 [docs/features/ui-ux-design-system.md](./ui-ux-design-system.md) 共同构成全栈前后端双支柱单一事实源。
+> **归档说明（2026-12-10 历史改造蓝图与验收快照）**：本文档记录针对 MyGo `v1.0.0-beta.8`（基线提交 `13917496`）开展的 `#016` 后端单轨化、L0 统一存储（`sqlitedb` / `jsonstore`）与纯血 MyGo 1.0 改造方案及当时盘点数据（120/120 已验收达成）。后续仓库已升级至 MyGo `v1.0.0-beta.16`、`sessions.db` Schema **v9**、插件协议 **`v2.13`**，并进一步拆除 `UISignals`、外置 `diagnostics.db`/`skinstudio`、退役 `internal/app/shell/builtin/`；**现行有效架构与工程红线请以 [`ARCHITECTURE.md`](../../ARCHITECTURE.md)、[`spec/tech/architecture-layout.md`](../../spec/tech/architecture-layout.md)、[`spec/tech/backend-storage.md`](../../spec/tech/backend-storage.md)、[`spec/tech/app-concurrency.md`](../../spec/tech/app-concurrency.md) 与 [`spec/comments.md`](../../spec/comments.md) 为唯一权威口径**。
 
-相关单一事实源与执行清单：
-- **本规范配套逐项 TodoList（含总计/完成率仪表盘与强制同步规程）**：[需求 #016：后端内核、统一数据层与纯血 MyGo 1.0 单轨架构逐项 TodoList](../requirements/2026-12-10/016-20261210-2135-backend-data-and-pure-mygo10-single-track-todolist.md)（当前进度 **`120 / 120 · 100.0% · 已全部验收达成`**） · [需求总清单](../requirements/todolist.md)
+本文档是 Plume 原生桌面端在 `#016` 阶段（基于 Go `1.27.4`、独立契约子模块 `pkg` Go `1.22.0` 与 MyGo `v1.0.0-beta.8`）**后端运行时内核、L0 统一数据存储底座、零双轨状态与窗格契约、零旧世代兼容包袱、高可读模块封装及 CI AST 机械治理体系**的工程规格与实施归档，与前端视觉规范 [docs/features/ui-ux-design-system.md](./ui-ux-design-system.md) 配套留档。
+
+相关单一事实源：
+- **本规范历史验收状态**：原 `#016` 逐项 TodoList（`120 / 120 · 100.0% · 已全部验收达成`，旧 `docs/requirements/` 任务目录已完成迁移归档，日常缺陷与需求现统一在云舟追踪）
 - 原生 UI/UX 五层原子封装与七大渲染子系统规范：[docs/features/ui-ux-design-system.md](./ui-ux-design-system.md)
 - 全仓原子化分层与目录硬红线：[ADR-0005](../adr/0005-atomic-modular-architecture.md) · [ARCHITECTURE.md](../../ARCHITECTURE.md)
 - 插件沙箱边界与 v2 双模块契约：[ADR-0002](../adr/0002-native-plugin-boundary.md) · [ADR-0006](../adr/0006-plugin-v2-architecture.md) · [插件市场与 v2 生态](./plugins-and-market.md)
-- 工程协作、分级验证与代码可读性规范：[AGENTS.md](../../AGENTS.md)
-- 前置技术栈收口、去重与耦合审计档案：[需求 #011](../requirements/2026-12-10/011-20261210-0942-mygo10-cleanup-zero-compat-plan.md) · [需求 #012](../requirements/2026-12-10/012-20261210-0954-cohesive-abstractions-and-maintainability.md) · [需求 #014](../requirements/2026-12-10/014-20261210-1715-architecture-cohesion-coupling-deep-audit.md)
+- 工程协作、两档验证与代码可读性规范：[AGENTS.md](../../AGENTS.md)
+- 前置技术栈收口、去重与耦合审计记录：历史专项 `#011`（MyGo 1.0 清旧零兼容）、`#012`（高内聚抽象与可维护性）与 `#014`（架构内聚与耦合深度审计），核心长期红线均已沉淀至 `spec/` 与 `scripts/ci/`
 
 ---
 
@@ -417,7 +419,7 @@ scripts/ci/
 
 ## 十二、分批零风险实施路线与逐项 TodoList（联动需求 `#016`）
 
-> **完整 120 项逐文件可勾选清单、实时总进度/百分比仪表盘与更新规程**已建档于：[需求 #016：后端内核、统一数据层与纯血 MyGo 1.0 单轨架构逐项 TodoList](../requirements/2026-12-10/016-20261210-2135-backend-data-and-pure-mygo10-single-track-todolist.md)，并已同步挂载至 [需求总清单](../requirements/todolist.md)。
+> **历史记录说明**：本节原配套的 `#016` 120 项逐文件 TodoList 已 100% 验收完成，历史 `docs/requirements/` 任务目录已迁出归档；以下 8 阶段摘要保留供追溯改造脉络。
 
 按以下 **8 个正交可回退阶段（Phase A – Phase H）** 推进，任何时刻工作区均保持 `make check` 100% 绿灯：
 

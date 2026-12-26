@@ -39,7 +39,7 @@ Plume 是基于 Go `1.27.4` 与 MyGo `v1.0.0-beta.16` 的单进程原生 GPU 渲
 - `internal/core/`（L1）：零 GUI 核心业务领域（LLM、Provider、工作区、SQLite 会话、Agent 主循环、命令/市场、换肤）。
 - `internal/plugin/`（L1/L3）：内置插件内核、外部插件 v2 宿主、受控进程启动器（`launcher`）、运行时桥接与 `plume-plugin` CLI。
 - `internal/ui/`（L2）：四级原子设计原生 UI 体系（`tokens → atoms → molecules → engines`，零 `*app`、零业务依赖）。
-- `internal/app/`（L3）：共享状态内核 `state/` + 五大零横向互引业务域（`panel`/`settings`/`desktop`/`sidebar`/`chat`）+ 唯一装配主壳 `shell/`。
+- `internal/app/`（L3）：共享状态内核 `state/` + 五大零横向互引业务域（`panel`/`settings`/`desktop`/`sidebar`/`chat`）+ 内置插件原生视图域 `pluginviews/` + 唯一装配主壳 `shell/`。
 - `spec/` 与 `docs/`：`spec/` 存放精炼可执行的长期规范卡片；`docs/` 归档 ADR、长篇架构蓝图与插件协议（日常缺陷、需求与优化统一在云舟建单追踪）；私有草稿放 `/notes/`。
 
 ## 4) 两档验证与本机多会话降载策略（仅推送前跑全量）

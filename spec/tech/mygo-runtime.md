@@ -1,6 +1,6 @@
 # MyGo 1.0 运行时、主题动效与防坑契约
 
-本规范沉淀 Plume 在 MyGo `v1.0.0-beta.16`（Retained Mode）下已实证的零重建主题、零重建语言与 17 类高危 API 陷阱，由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
+本规范沉淀 Plume 在 MyGo `v1.0.0-beta.16`（Retained Mode）下已实证的零重建主题、零重建语言与 25 条高危 API 及架构防回流红线（`P1–P27`），由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
 
 ## 开发准则
 
@@ -15,10 +15,10 @@
 
 ### 2. 零重建语言切换契约
 
-- 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建）。
-- 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取。
+- 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建），亦严禁在 `internal/app/state/kit/` 之外直调 `editor.DiffView(...)`（P20，统一复用 `kit.DiffView`）。
+- 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取；无参多语函数直接传 `locales.Xxx`，严禁套一层冗余闭包 `func() string { return locales.Xxx() }`（P21）。
 
-### 3. MyGo v1.0.0-beta.16 高危 API 契约（17 类防回归红线）
+### 3. MyGo v1.0.0-beta.16 高危 API 与架构防回流契约（25 条防回归红线，P1–P27）
 
 - **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
 - **信号写入与渲染纯净**：
@@ -35,7 +35,7 @@
   - 严禁调用 `c.SetTheme(...)` 锁死单主题覆盖系统外观。
   - 带 `terminal.View` 的终端必须配置 `Options.Theme` 与 `Options.DarkTheme` 并调用 `term.SetTheme(light, dark)`，严禁调用 `term.UseTheme(...)`（会被每帧覆写回默认浅色）。
 - **减弱动效瞬切与 `ui.List` 稳定**：
-  - MyGo 零值 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会静默退化为 **500ms 默认 Smooth 弹簧**；瞬切必须使用 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（滚动瞬跳直接设 `ScrollState.Y`），严禁构造无 `Spring` 的 `Duration: 0` 动画或使用 `AnimOrInstant`。
+  - MyGo 零值 `ui.Animation{}`（`Duration == 0` 且无 `Spring`）会静默退化为 **500ms 默认 Smooth 弹簧**；瞬切必须使用 `theme.AnimateToOrJump` / `Jump`（滚动瞬跳直接设 `ScrollState.Y`），严禁构造无 `Spring` 的 `Duration: 0` 动画、向动画原语/工厂传入或返回负 `Duration`（P18，合法 `ui.Transition` 短路放行）或使用 `AnimOrInstant`。
   - 严禁读取静态 `p.Reduced` / `pal.Reduced`；窗口级减动效统一经 `c.SetMotion` 写入，滚动物理等窗口级交互优先直读 `c.Preferences().ReduceMotion`（防止局部静态 `theme.ThemedBox` 预览绕过窗口减动效），主题组件通过 `theme.Reduced()` / `theme.ReducedOf(r)` / `a.ReduceMotion()` 实时热响应；自 `beta.16` 起无限重复的 `ui.Loop` / `Timeline` 遇到 `DisableAnimations()` 不再被打停，且在 `ReduceMotion` 开启时停在末值、关闭后自动从首帧恢复。
   - 传给 `ui.List` / `ui.For` 的数据读取器必须经结构等值 `ui.NewMemoFunc` 稳定化（含切片的条目类型优先实现 `Equal(T) bool` 避免 `beta.16` 退化为 `reflect.DeepEqual`），避免无关域刷新触发 `virtual.sync()` 清空行高缓存引起滚动漂移。
 - **`ui.OnFrame`、`ui.Watch` 与 `Placer` 滚动**：
@@ -45,7 +45,7 @@
   - 布局/几何回读优先使用原生 `ui.AfterFrame`（绑定组件生命周期、支持批量写信号且稳态零额外帧），避免借 `.DrawOver` + `c.Post` 延迟回写。
   - 主窗关窗拦截统一消费原生 `CloseEvent.Quitting` 区分用户关窗与应用退出，不再手工串联 `OnBeforeQuit`/`OnQuitCanceled` 布尔状态。
 - **Overlay、Tooltip、Modal、三层快捷键与 Toast 防误关**：
-  - `ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁调用 `.Tooltip(...)`。
+  - `ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁调用 `.Tooltip(...)`；生产代码严禁保留空 `ui.Overlay(func() {})`（P19）。
   - 全屏暗幕模态弹窗已有 `backdrop.OnPress` 时严禁叠写 `card.OnPressOutside` / `PressedOutside`（防点击上层 Toast 误关弹窗）。
   - `Modal()` 会使底层整棵树 inert 并屏蔽无障碍与 Hover：预热帧/退场不可见态绝不可挂 `.Modal()` 且须挂载透明离屏效果；常驻可复开大弹窗统一使用 `overlay.BindDialogHost`、`DialogHost.Build` 与 `BindCard`，由同一宿主处理首绘、退场、重开和键鼠焦点归还。
   - MyGo 1.0 `Tooltip` 带 `layerEscape` 且依赖稳定 `nodeID`，交互开关按钮不得在点击后通过 `ui.Dynamic` 销毁重建；内嵌于模态窗的浮层统一使用 `overlay.Popover`。
@@ -53,6 +53,13 @@
 - **拖拽与托盘契约**：
   - 状态化拖拽使用 `DragEnded()` 时必须配套 `PressCanceled()` 清态防卡死；`Dragged()` 返回单帧位移增量，严禁对其做 `dx*dx+dy*dy` 阈值判断（须累计位移并用指针坐标命中 `Bounds`）。
   - `mygo.Tray.OnClick` 仅在无 `Menu` 时生效，配置了 `Menu:` 的托盘严禁注册 `OnClick`。
+- **单写口、平台材质、WebView 与架构防回流（P22–P27）**：
+  - `internal/ui/tokens/**` 严禁新增以 `*ui.Context` / `*ui.Theme` 为键的全局上下文锁表，统一使用 `ui.ThemeKey`（P22）。
+  - 严禁开启 `DisableAutoDimming: true`，严禁向 `AnimationFrameRate` 传 `<= 0`（P23）。
+  - 单写口约束（P24）：`c.SetThemes` 仅允许在 `internal/ui/tokens/theme/context.go` 调用；`c.SetMotion` 仅允许在 `internal/app/state/settings_reactive.go` 调用。
+  - 核心架构防回流（P25）：严禁回流 `UISignals` / `UIDomain` 粗粒度总线、`activePopoverHost` 全局浮层宿主与已合并退役的独立 `liquidglass` 包导入。
+  - Win11 / WebView 平台红线（P26）：主窗严禁启用 `Frameless: true`（Windows 保持 `TitleBarHidden + HideWindowButtons`）；Windows 分支禁 `VibrancyHUD`；外观材质页禁硬编码 `runtime.GOOS`；全仓禁 `SetVibrancyTint`；`viewport_stack.go` 后台极微透明度（如 `Opacity(0.004)`）WebView 槽位必须在同一元素链配对非 `false` 的 `.AccessHidden(...)` 隔离无障碍树。
+  - 交互子树稳定性（P27）：`internal/app/chat/**` 严禁调用 `ReparentTo` 强行搬运节点（每窗格保持单实例常驻 Composer 派生布局模式）；`internal/app/settings/**` 严禁以 Locale 驱动 `ui.DynamicOn` 重建子树（精确排除关于页两处只读发布说明 Markdown 渲染）。
 
 ## 检查点
 

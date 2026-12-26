@@ -12,10 +12,11 @@
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
-| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、基于 `ui.ThemeKey` 的零重建窗口主题绑定、Oklab 插值与模态渲染效果 | `Palette`、`Compute`、`Mix`、`ParseHex`/`ParseHexOr`、`Bind`、`StaticReader`、`Reader`、`Peek`、`ThemedBox`、`Color`/`ColorOf`、`Style`/`StyleOf`、`Reduced`/`ReducedOf`、`HoverOf`、`RepaintOn`、`DialogMotionTrack`、`DialogScaleFadeEffect`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
+| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、基于 `ui.ThemeKey` 的零重建窗口主题绑定、Oklab 插值与模态渲染效果 | `Palette`、`Compute`、`Mix`、`ParseHex`/`ParseHexOr`、`Bind`、`StaticReader`、`Reader`、`Peek`、`ThemedBox`、`Color`/`ColorOf`、`Style`/`StyleOf`、`Reduced`/`ReducedOf`、`HoverOf`、`RepaintOn`、`DialogMotionTrack`、`DialogScaleFadeEffect`、`AnimateToOrJump`、`JumpOrAnimate` |
 | **L2-0 Tokens** | `tokens/motion/` | 标准动效时长、Satin 缓动与弹簧规格、浮层锚点微缩、双沿差速轨迹与共享元素飞行解算 | `EdgeTrack`、`ComputeSeenPart`、`InterpolateFlightPose`、`InteractiveTransition`、`OverlayMenu`、`OverlayDialog`、`FieldFocusSpec` 等 |
 | **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 Lucide 单色线形 SVG 图标库（218 枚，stroke-width 1.85）、双主题多色品牌徽标（28 枚）与文件视觉映射 | `ArrowLeft`、`Search`、`Settings`、`BrandBadge`、`ResolveColoredToolBadge`、`FileLookFor` 等 |
 | **L2-0 Tokens** | `tokens/codetheme/` | 19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎 | `SyntaxColors`、`SingleModeTheme`、`ReadableInk`、`ResolveInlineColors` |
+| **L2-0 Tokens** | `tokens/markdownstyle/` | 全站统一阅读排版参数契约、内置预设、浅深双模式表面合成、WCAG AA 对比度保护与每窗口零重建 Profile 绑定 | `Profile`、`Parameters`、`Preset`、`Attach`、`Reader`、`Peek`、`Resolve`、`EnsureContrast` |
 | **L2-1 Atoms** | `atoms/primitive/` | 全站可点击交互状态机与表面/毛玻璃/文本元原语底座（默认焦点环统一由 `theme.BuildUITheme` 提供） | `ClickableBox`（13 `BoxTone` × 8 `RadiusToken` + `HostElement`）、`Surface`、`BackdropBlur`、`Text`（含 `Glide` 安全流光） |
 | **L2-1 Atoms** | `atoms/action/` | 扁平动作按钮、纯图标按钮、复制反馈按钮、下拉旋转箭头、单选芯片与 **Lucide Animated** 部件级弹簧微动效（120 枚图标） | `Button`（9 色调 × 5 尺寸）、`IconButton`、`CopyButton`/`CopyPillButton`、`DropdownChevron`、`AnimatedIcon`/`AnimatedIconGroup`、`Chip` |
 | **L2-1 Atoms** | `atoms/display/` | 实面卡片、徽标、明暗双图原语、智能体头像与叠堆、形象选择器、代码改动统计、内联芯片、分段进度条与平滑折叠 | `Card`、`Badge`、`ThemedImage`、`AgentAvatar`、`AvatarPile`、`MascotPicker`、`DiffStat`、`DividerRow`、`InlineChips`、`SegmentedBar`、`Collapse` |
@@ -43,12 +44,12 @@
 ## 二、严格单向无环依赖（`scripts/ci/check-imports.sh` 强制校验）
 
 ```text
-Tier 0 · tokens (4)    : motion (0) | icons (0) | theme (-> motion) | codetheme (-> theme, infra/locales)
+Tier 0 · tokens (5)    : motion (0) | icons (0) | theme (-> motion) | codetheme (-> theme, infra/locales) | markdownstyle (-> theme)
                              ▲
 Tier 1 · atoms (8)     : layout/viewport (0) | edgefade (0) | mascot (-> theme)
                          primitive (-> motion, theme) | layout (-> primitive, motion, theme)
                          feedback (-> primitive, theme) | display (-> edgefade, mascot, primitive, motion, theme)
-                         action (-> primitive, icons, theme)
+                         action (-> primitive, icons, motion, theme)
                              ▲
 Tier 2 · molecules (9) : overlay/lightbox (-> primitive, motion, theme) | table (-> layout, primitive, icons, motion, theme)
                          codeview (-> action, primitive, icons, motion, theme)
@@ -61,9 +62,9 @@ Tier 2 · molecules (9) : overlay/lightbox (-> primitive, motion, theme) | table
 Tier 3 · engines (12)  : thinking (0) | backdrop (0)
                          annotate (-> primitive, icons, theme) | richinput (-> theme)
                          richinput/composer (-> action, primitive, overlay, richinput, icons, theme)
-                         markdown/{tail (0), syntax (0), spans (-> syntax), diagram (-> theme), . (-> layout, spans, syntax, tail)}
+                         markdown/{tail (0), syntax (0), spans (-> syntax), diagram (-> theme), . (-> layout, spans, syntax, tail, theme)}
                          nativeui (-> action, display, primitive, form, table, icons, theme)
-                         pluginsurface (-> action, display, edgefade, layout, primitive, form, icons, motion, theme, pkg/uischema)
+                         pluginsurface (-> action, display, layout, primitive, form, icons, motion, theme, pkg/uischema)
 ```
 
 **三条架构红线**：
@@ -78,10 +79,10 @@ Tier 3 · engines (12)  : thinking (0) | backdrop (0)
 1. **令牌唯一源**：颜色取自 `theme.Palette`，字号/字重/间距/控件高度取自 `theme.Font*` / `theme.Weight*` / `theme.Space*` / `theme.Height*`，禁止业务层硬编码 `#hex` 与魔法尺寸。
 2. **颜色只表达状态**：`p.Ok` / `p.Warning` / `p.Danger` / `p.Accent` 只用于明确状态和主焦点，不做大面积彩色装饰块或渐变堆砌。
 3. **主题过渡零撕裂与零重建（CI 强制）**：除 `internal/ui/tokens/theme/` 外，严禁裸写 `.Transition(...)`、`.Cache()`、`el.AnimateColor(...)`、`p.Dark` 布尔硬切或 `theme.DynamicPalette`；统一经 `theme.Bind` / `theme.Reader()` / `theme.ColorOf` / `theme.StyleOf` / `s.Palette.*`、`theme.HoverAttr` / `theme.HoverOf` / `theme.LiveHover`、`theme.MotionAttr` / `theme.ApplyMotion`、`theme.AnimateColorTo` 与连续 `cur.DarkMix` 驱动。
-4. **全站统一原生滚动**：除 `atoms/layout/native_scroll*.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll` / `anim.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics` / `anim.AttachNativeListPhysics`，横向容器统一挂 `layout.AttachNativeHorizontalPhysics` / `anim.AttachNativeHorizontalPhysics`（仅真实触控板手势触发边界回弹，鼠标滚轮含平滑滚轮一律零回弹），内嵌编辑器与多行输入由应用层 `kit.GuardNestedEditorScroll` 防止外层抢跑与滚透。
+4. **全站统一原生滚动**：除 `atoms/layout/native_scroll*.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics`，横向容器统一挂 `layout.AttachNativeHorizontalPhysics`（仅真实触控板手势触发边界回弹，鼠标滚轮含平滑滚轮一律零回弹），内嵌编辑器与多行输入由应用层 `kit.GuardNestedEditorScroll` 防止外层抢跑与滚透。
 5. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`theme.LivePopoverShadow`）与模态弹窗（`theme.LiveDialogShadow`）。
-6. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
-7. **新增组件准入清单**：放对四级目录、单文件 ≤ 650 行、单包 ≤ 20 文件、附独立无头单测，跑通 `make check && make race` 后合入。
+6. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `Jump`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
+7. **新增组件准入清单**：放对四级目录、单文件 ≤ 650 行、单包 ≤ 20 文件、附独立无头单测，日常开发跑通 `make check-fast`，推送合并前跑通 `make check && make merge-parity` 后合入。
 
 ---
 

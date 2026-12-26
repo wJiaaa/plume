@@ -44,4 +44,4 @@
    - **日常默认档（2–8s，开发 / 多会话 / Swarm 子任务统一用此档）**：`make check-fast`（全量静态/AST 规范红线 + 全仓 `mygo vet .` & `i18n` + 改动子包增量单测）；改并发/插件/状态时补 `make race-changed`（或 `bash scripts/ci/check-fast.sh --race`）。**禁止**在此阶段各自跑 `make check`、`make check-full`、`make race` 或默认后台 E2E。
    - **推送 / 合并主干前（集中执行 1 次）**：`make check` + `make merge-parity`；Swarm 多分支并行全部合入主干后也只统一执行这一次。
    - **后台 E2E（按需）**：仅用户明确要求，或改动触及无头单测无法覆盖的原生窗口/焦点/渲染交互时按需执行 `scripts/e2e/bg_driver.py`。
-3. **如实汇报交付**：写清做了什么、改动文件、实际执行的验证命令与结果、跳过或未验证项及原因；如产生新的长期约束，写入最窄 rule 并同步 [`index.md`](./index.md)。若改动关联云舟任务且用户要求提交，按 `.agents/skills/plume-flows-ship` 同步完成提交登记、验收评论与关单闭环。
+3. **如实汇报交付**：写清做了什么、改动文件、实际执行的验证命令与结果、跳过或未验证项及原因；如产生新的长期约束，写入最窄 rule 并同步 [`index.md`](./index.md)。若改动关联云舟任务且用户要求提交，按 `.agents/skills/plume-flows-ship` 同步完成验收评论、Todo 勾选与关单闭环（本项目不在云舟登记关联 Git 提交）。

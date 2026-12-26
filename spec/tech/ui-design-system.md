@@ -7,7 +7,7 @@
 ### 1. 四级原子层级与零业务依赖
 
 - 通用 UI 组件与纯视觉引擎按原子级别归入 `internal/ui/{tokens,atoms,molecules,engines}/`：
-  - `tokens/`（`theme`、`motion`、`icons`、`codetheme`）→ `atoms/`（`primitive`、`action`、`display`、`feedback`、`layout`、`edgefade`、`mascot`）→ `molecules/`（`form`、`overlay`、`table`、`codeview`、`diffstream`、`docgrid`、`agentplan`）→ `engines/`（`markdown`、`nativeui`、`pluginsurface`、`richinput`、`thinking`、`annotate`、`backdrop`）。
+  - `tokens/`（`theme`、`motion`、`icons`、`codetheme`、`markdownstyle`）→ `atoms/`（`primitive`、`action`、`display`、`feedback`、`layout`、`edgefade`、`mascot`）→ `molecules/`（`form`、`overlay`、`table`、`codeview`、`diffstream`、`docgrid`、`agentplan`）→ `engines/`（`markdown`、`nativeui`、`pluginsurface`、`richinput`、`thinking`、`annotate`、`backdrop`）。
 - 严禁逆向依赖；全系零 `*app`、零业务领域包、零 `plugin/host` 与 `pkg/pluginsdk` 依赖（仅 `tokens/codetheme` 允许 `infra/locales`，`engines/pluginsurface` 允许 `pkg/uischema`）。
 - 严禁在业务包内重复手搓通用控件或硬编码 `#hex` 色值；新增通用 UI 组件必须零 Emoji 图标并附独立无头单测。
 
